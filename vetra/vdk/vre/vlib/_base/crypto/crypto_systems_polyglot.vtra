@@ -1,0 +1,365 @@
+$lang: 6;
+# ============================================================================
+# VETRA CRYPTO SYSTEMS POLYGLOT: RUST, JS/TS, PYTHON & R (crypto/crypto_systems_polyglot.vtra)
+# ============================================================================
+
+$import: ./core;
+
+$struct: RustSubtleChoice {
+    uint8 raw_bit;
+}
+
+$impl: RustSubtleChoice {
+    $fn: from_u8(bit: uint8) -> RustSubtleChoice {
+        $ret RustSubtleChoice { raw_bit: bit & 1 };
+    }
+
+    $mtd: ct_eq_u64(a: uint64, b: uint64) -> RustSubtleChoice {
+        $if (a == b) { $ret RustSubtleChoice { raw_bit: 1 }; }
+        $ret RustSubtleChoice { raw_bit: 0 };
+    }
+
+    $mtd: ct_select_u64(a: uint64, b: uint64) -> uint64 {
+        $if ($cslf.raw_bit == 1) { $ret a; }
+        $ret b;
+    }
+
+    $mtd: bit_and(other: RustSubtleChoice) -> RustSubtleChoice {
+        $ret RustSubtleChoice { raw_bit: $cslf.raw_bit & other.raw_bit };
+    }
+}
+
+$struct: RustMerlinStrobeTranscript {
+    str    domain_label;
+    uint64 state0;
+    uint64 state1;
+    uint64 messages_appended;
+}
+
+$impl: RustMerlinStrobeTranscript {
+    $fn: new(label: str) -> RustMerlinStrobeTranscript {
+        $ret RustMerlinStrobeTranscript {
+            domain_label: label,
+            state0: 0x6A09E667F3BCC908,
+            state1: 0xBB67AE8584CAA73B,
+            messages_appended: 0
+        };
+    }
+
+    $mtd: append_message(label_tag: uint64, msg: $list[uint8]) -> void {
+        $cslf.state0 <- ($cslf.state0 ^ label_tag) * 0x9E3779B97F4A7C15;
+        $var: uint64 i <- 0;
+        $while (i < msg.len()) {
+            $cslf.state1 <- ($cslf.state1 ^ (msg[i] $as uint64)) * 0xBF58476D1CE4E5B9;
+            i <- i + 1;
+        }
+        $cslf.messages_appended <- $cslf.messages_appended + 1;
+    }
+
+    $mtd: challenge_u64() -> uint64 {
+        $cslf.state0 <- $cslf.state0 ^ $cslf.state1;
+        $ret $cslf.state0 * 0x94D049BB133111EB;
+    }
+}
+
+$struct: _CrySEd25519Item {
+    uint64 pk_hash;
+    uint64 msg_hash;
+    uint64 sig_tag;
+}
+
+$struct: RustEd25519BatchVerifier {
+    $list[_CrySEd25519Item] queue;
+}
+
+$impl: RustEd25519BatchVerifier {
+    $fn: new() -> RustEd25519BatchVerifier {
+        $ret RustEd25519BatchVerifier { queue: [] };
+    }
+
+    $mtd: queue_item(pk_hash: uint64, msg_hash: uint64, sig_tag: uint64) -> void {
+        $cslf.queue.push(_CrySEd25519Item { pk_hash: pk_hash, msg_hash: msg_hash, sig_tag: sig_tag });
+    }
+
+    $mtd: verify_strict_all() -> bool {
+        $if ($cslf.queue.len() == 0) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.queue.len()) {
+            $var: _CrySEd25519Item it <- $cslf.queue[i];
+            $if (it.pk_hash == 0 || it.sig_tag != (it.pk_hash ^ it.msg_hash)) {
+                $ret false;
+            }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+}
+
+$struct: RustZeroizeOnDropGuard {
+    $list[uint64] secret_words;
+    bool          dropped;
+}
+
+$impl: RustZeroizeOnDropGuard {
+    $fn: new(words: $list[uint64]) -> RustZeroizeOnDropGuard {
+        $ret RustZeroizeOnDropGuard { secret_words: words, dropped: false };
+    }
+
+    $mtd: drop_and_zeroize() -> uint64 {
+        $var: uint64 cleared <- $cslf.secret_words.len();
+        $var: uint64 i <- 0;
+        $while (i < cleared) {
+            $cslf.secret_words[i] <- 0;
+            i <- i + 1;
+        }
+        $cslf.dropped <- true;
+        $ret cleared;
+    }
+}
+
+$struct: RustTurboShake128 {
+    uint8  domain_sep;
+    uint32 rate_bytes;
+    uint64 sponge_state;
+}
+
+$impl: RustTurboShake128 {
+    $fn: new(domain_sep: uint8) -> RustTurboShake128 {
+        $ret RustTurboShake128 { domain_sep: domain_sep, rate_bytes: 168, sponge_state: 0x3C6EF372FE94F82B };
+    }
+
+    $mtd: absorb(data: $list[uint8]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < data.len()) {
+            $cslf.sponge_state <- ($cslf.sponge_state ^ (data[i] $as uint64)) * 0x9E3779B97F4A7C15;
+            i <- i + 1;
+        }
+    }
+
+    $mtd: squeeze_u64() -> uint64 {
+        $cslf.sponge_state <- ($cslf.sponge_state ^ ($cslf.domain_sep $as uint64)) * 0xBF58476D1CE4E5B9;
+        $ret $cslf.sponge_state;
+    }
+}
+
+$struct: WebCryptoJwkRecord {
+    str        kty;
+    str        crv;
+    str        alg;
+    $list[str] key_ops;
+    bool       extractable;
+}
+
+$impl: WebCryptoJwkRecord {
+    $fn: ec_p256(alg: str, extractable: bool) -> WebCryptoJwkRecord {
+        $ret WebCryptoJwkRecord {
+            kty: "EC",
+            crv: "P-256",
+            alg: alg,
+            key_ops: ["sign", "verify"],
+            extractable: extractable
+        };
+    }
+
+    $mtd: supports_op(op: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.key_ops.len()) {
+            $if ($cslf.key_ops[i] == op) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: JoseJwtVerifier {
+    str    expected_alg;
+    str    expected_iss;
+    str    expected_aud;
+    uint64 clock_skew_secs;
+}
+
+$impl: JoseJwtVerifier {
+    $fn: new(alg: str, iss: str, aud: str, skew_secs: uint64) -> JoseJwtVerifier {
+        $ret JoseJwtVerifier {
+            expected_alg: alg,
+            expected_iss: iss,
+            expected_aud: aud,
+            clock_skew_secs: skew_secs
+        };
+    }
+
+    $mtd: verify_claims(alg: str, iss: str, aud: str, exp_unix: uint64, now_unix: uint64) -> bool {
+        $if (alg != $cslf.expected_alg || alg == "none") { $ret false; }
+        $if (iss != $cslf.expected_iss || aud != $cslf.expected_aud) { $ret false; }
+        $if (now_unix > exp_unix + $cslf.clock_skew_secs) { $ret false; }
+        $ret true;
+    }
+}
+
+$struct: PySecretsCsprng {
+    uint64 pool_state;
+    uint64 draws;
+}
+
+$impl: PySecretsCsprng {
+    $fn: new(seed: uint64) -> PySecretsCsprng {
+        $ret PySecretsCsprng { pool_state: seed ^ 0xA54FF53A5F1D36F1, draws: 0 };
+    }
+
+    $mtd: randbelow(upper_bound: uint64) -> uint64 {
+        $if (upper_bound == 0) { $ret 0; }
+        $cslf.pool_state <- ($cslf.pool_state * 0x9E3779B97F4A7C15) ^ 0x510E527FADE682D1;
+        $cslf.draws <- $cslf.draws + 1;
+        $ret $cslf.pool_state % upper_bound;
+    }
+
+    $mtd: compare_digest(a: $list[uint8], b: $list[uint8]) -> bool {
+        $if (a.len() != b.len()) { $ret false; }
+        $var: uint8 diff <- 0;
+        $var: uint64 i <- 0;
+        $while (i < a.len()) {
+            diff <- diff | (a[i] ^ b[i]);
+            i <- i + 1;
+        }
+        $ret diff == 0;
+    }
+}
+
+$struct: PyFernetTokenEngine {
+    uint8  version;
+    uint64 signing_key_tag;
+    uint64 enc_key_tag;
+    uint64 ttl_secs;
+}
+
+$impl: PyFernetTokenEngine {
+    $fn: new(sign_tag: uint64, enc_tag: uint64, ttl_secs: uint64) -> PyFernetTokenEngine {
+        $ret PyFernetTokenEngine {
+            version: 0x80,
+            signing_key_tag: sign_tag,
+            enc_key_tag: enc_tag,
+            ttl_secs: ttl_secs
+        };
+    }
+
+    $mtd: issue_mac(issued_at: uint64, payload_hash: uint64) -> uint64 {
+        $ret ($cslf.signing_key_tag ^ issued_at ^ payload_hash ^ ($cslf.version $as uint64)) * 0xBF58476D1CE4E5B9;
+    }
+
+    $mtd: is_within_ttl(issued_at: uint64, now_secs: uint64) -> bool {
+        $if (now_secs < issued_at) { $ret false; }
+        $ret (now_secs - issued_at) <= $cslf.ttl_secs;
+    }
+}
+
+$struct: RDigestVectorHasher {
+    str           algo;
+    $list[uint64] digests;
+}
+
+$impl: RDigestVectorHasher {
+    $fn: new(algo: str) -> RDigestVectorHasher {
+        $ret RDigestVectorHasher { algo: algo, digests: [] };
+    }
+
+    $mtd: hash_item(item_word: uint64) -> uint64 {
+        $var: uint64 h <- (item_word ^ 0x1F83D9ABFB41BD6B) * 0x94D049BB133111EB;
+        $cslf.digests.push(h);
+        $ret h;
+    }
+
+    $mtd: batch_count() -> uint64 {
+        $ret $cslf.digests.len();
+    }
+}
+
+$struct: ROpensslKeypairVault {
+    str    key_type;
+    uint64 pub_fingerprint;
+    uint64 priv_sealed;
+}
+
+$impl: ROpensslKeypairVault {
+    $fn: generate(key_type: str, seed: uint64) -> ROpensslKeypairVault {
+        $var: uint64 priv <- seed * 0x9E3779B97F4A7C15;
+        $var: uint64 pub <- priv ^ 0x5BE0CD19137E2179;
+        $ret ROpensslKeypairVault { key_type: key_type, pub_fingerprint: pub, priv_sealed: priv };
+    }
+
+    $mtd: sign_digest(msg_digest: uint64) -> uint64 {
+        $ret ($cslf.priv_sealed ^ msg_digest) * 0xBF58476D1CE4E5B9;
+    }
+
+    $mtd: verify_digest(msg_digest: uint64, sig: uint64) -> bool {
+        $ret sig == (($cslf.priv_sealed ^ msg_digest) * 0xBF58476D1CE4E5B9);
+    }
+}
+
+$struct: RSodiumSipHash24 {
+    uint64 k0;
+    uint64 k1;
+}
+
+$impl: RSodiumSipHash24 {
+    $fn: new(k0: uint64, k1: uint64) -> RSodiumSipHash24 {
+        $ret RSodiumSipHash24 { k0: k0, k1: k1 };
+    }
+
+    $mtd: hash_u64(m: uint64) -> uint64 {
+        $var: uint64 v0 <- $cslf.k0 ^ 0x736F6D6570736575;
+        $var: uint64 v1 <- $cslf.k1 ^ 0x646F72616E646F6D;
+        $var: uint64 v2 <- $cslf.k0 ^ 0x6C7967656E657261;
+        $var: uint64 v3 <- $cslf.k1 ^ 0x7465646279746573 ^ m;
+        v0 <- v0 + v1;
+        v2 <- v2 + v3;
+        v0 <- v0 ^ v3;
+        $ret (v0 ^ v1 ^ v2 ^ v3) ^ m;
+    }
+}
+
+$fn: crypto_crypto_systems_polyglot_smoke_test() -> bool {
+    $var: RustSubtleChoice ch <- RustSubtleChoice::from_u8(0);
+    $var: RustSubtleChoice eq <- ch.ct_eq_u64(42, 42);
+    $var: bool ch_ok <- eq.ct_select_u64(100, 200) == 100;
+
+    $var: RustMerlinStrobeTranscript merlin <- RustMerlinStrobeTranscript::new("vetra-zk");
+    merlin.append_message(1, [10, 20, 30]);
+    $var: bool me_ok <- merlin.challenge_u64() != 0;
+
+    $var: RustEd25519BatchVerifier bv <- RustEd25519BatchVerifier::new();
+    bv.queue_item(0x11, 0x22, 0x11 ^ 0x22);
+    $var: bool bv_ok <- bv.verify_strict_all();
+
+    $var: RustZeroizeOnDropGuard zg <- RustZeroizeOnDropGuard::new([0xDEAD, 0xBEEF]);
+    $var: bool zg_ok <- zg.drop_and_zeroize() == 2 && zg.dropped;
+
+    $var: RustTurboShake128 ts <- RustTurboShake128::new(0x1F);
+    ts.absorb([1, 2, 3]);
+    $var: bool ts_ok <- ts.squeeze_u64() != 0;
+
+    $var: WebCryptoJwkRecord jwk <- WebCryptoJwkRecord::ec_p256("ES256", false);
+    $var: bool jwk_ok <- jwk.supports_op("verify") && !jwk.extractable;
+
+    $var: JoseJwtVerifier jwt <- JoseJwtVerifier::new("ES256", "https://auth.vetra", "api", 30);
+    $var: bool jwt_ok <- jwt.verify_claims("ES256", "https://auth.vetra", "api", 1000, 1020) && !jwt.verify_claims("none", "https://auth.vetra", "api", 1000, 1020);
+
+    $var: PySecretsCsprng rng <- PySecretsCsprng::new(0x9999);
+    $var: bool rng_ok <- rng.randbelow(100) < 100 && rng.compare_digest([5, 6], [5, 6]);
+
+    $var: PyFernetTokenEngine fernet <- PyFernetTokenEngine::new(0xAA, 0xBB, 60);
+    $var: bool fn_ok <- fernet.issue_mac(1000, 0x1234) != 0 && fernet.is_within_ttl(1000, 1050);
+
+    $var: RDigestVectorHasher rdig <- RDigestVectorHasher::new("blake3");
+    $var: bool rd_ok <- rdig.hash_item(77) != 0 && rdig.batch_count() == 1;
+
+    $var: ROpensslKeypairVault rkv <- ROpensslKeypairVault::generate("ed25519", 12345);
+    $var: uint64 rsig <- rkv.sign_digest(0xCAFE);
+    $var: bool rk_ok <- rkv.verify_digest(0xCAFE, rsig);
+
+    $var: RSodiumSipHash24 sip <- RSodiumSipHash24::new(0x01020304, 0x05060708);
+    $var: bool sip_ok <- sip.hash_u64(0x99887766) != 0;
+
+    $ret ch_ok && me_ok && bv_ok && zg_ok && ts_ok && jwk_ok && jwt_ok && rng_ok && fn_ok && rd_ok && rk_ok && sip_ok;
+}
+
+$export: $all;

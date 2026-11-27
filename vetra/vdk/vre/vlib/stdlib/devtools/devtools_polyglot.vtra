@@ -1,0 +1,388 @@
+$lang: 6;
+# ============================================================================
+# VETRA DEVTOOLS POLYGLOT ECOSYSTEM MIGRATIONS
+# (vetra/lib/stdlib/devtools/devtools_polyglot.vtra)
+# Rust, Python, Go, JS/TS, C++, R devtools migrations in pure Vetra $lang: 6.
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+$import: ./core;
+
+# ----------------------------------------------------------------------------
+# 1. RUST ECOSYSTEM: CARGO, TREE-SITTER, RUFF
+# ----------------------------------------------------------------------------
+
+$struct: RustCargoWorkspaceResolver {
+    $list[str] members;
+    uint32     msrv_minor;
+    uint32     resolved_features;
+}
+
+$impl: RustCargoWorkspaceResolver {
+    $fn: create(msrv_minor: uint32) -> RustCargoWorkspaceResolver {
+        $ret RustCargoWorkspaceResolver {
+            members: [],
+            msrv_minor: msrv_minor,
+            resolved_features: 0
+        };
+    }
+
+    $mtd: add_member(crate_name: str, feature_bits: uint32) -> uint32 {
+        $cslf.members.push(crate_name);
+        $cslf.resolved_features <- $cslf.resolved_features | feature_bits;
+        $ret $cslf.members.len() as uint32;
+    }
+
+    $mtd: check_msrv(required_minor: uint32) -> bool {
+        $ret $cslf.msrv_minor >= required_minor;
+    }
+}
+
+$struct: RustTreeSitterQueryCursor {
+    uint32        pattern_count;
+    $list[uint32] captured_nodes;
+}
+
+$impl: RustTreeSitterQueryCursor {
+    $fn: create(pattern_count: uint32) -> RustTreeSitterQueryCursor {
+        $ret RustTreeSitterQueryCursor { pattern_count: pattern_count, captured_nodes: [] };
+    }
+
+    $mtd: match_node(node_id: uint32, start_byte: uint32, end_byte: uint32) -> uint32 {
+        $if (end_byte > start_byte) {
+            $cslf.captured_nodes.push(node_id);
+        }
+        $ret $cslf.captured_nodes.len() as uint32;
+    }
+}
+
+$struct: RustRuffLintRulePass {
+    $list[str] enabled_rules;
+    uint32     violations;
+    uint32     autofixed;
+}
+
+$impl: RustRuffLintRulePass {
+    $fn: create() -> RustRuffLintRulePass {
+        $ret RustRuffLintRulePass { enabled_rules: [], violations: 0, autofixed: 0 };
+    }
+
+    $mtd: enable_rule(code: str) -> uint32 {
+        $cslf.enabled_rules.push(code);
+        $ret $cslf.enabled_rules.len() as uint32;
+    }
+
+    $mtd: report_diagnostic(fixable: bool) -> uint32 {
+        $cslf.violations <- $cslf.violations + 1;
+        $if (fixable) {
+            $cslf.autofixed <- $cslf.autofixed + 1;
+        }
+        $ret $cslf.violations;
+    }
+}
+
+# ----------------------------------------------------------------------------
+# 2. PYTHON ECOSYSTEM: RICH & BASEDPYRIGHT
+# ----------------------------------------------------------------------------
+
+$struct: PyRichConsoleTheme {
+    uint8      color_system;
+    $list[str] style_names;
+}
+
+$impl: PyRichConsoleTheme {
+    $fn: create(color_system: uint8) -> PyRichConsoleTheme {
+        $ret PyRichConsoleTheme { color_system: color_system, style_names: [] };
+    }
+
+    $mtd: register_style(name: str) -> uint32 {
+        $cslf.style_names.push(name);
+        $ret $cslf.style_names.len() as uint32;
+    }
+
+    $mtd: downgrade_rgb(r: uint8, g: uint8, b: uint8) -> uint8 {
+        $if ($cslf.color_system >= 3) {
+            $ret 255;
+        }
+        $var: uint16 lum <- ((r as uint16) + (g as uint16) + (b as uint16)) / 3;
+        $ret (16 + (lum / 12)) as uint8;
+    }
+}
+
+$struct: PyBasedpyrightNarrowing {
+    bool   strict_mode;
+    uint64 union_mask;
+}
+
+$impl: PyBasedpyrightNarrowing {
+    $fn: create(strict_mode: bool, initial_union: uint64) -> PyBasedpyrightNarrowing {
+        $ret PyBasedpyrightNarrowing { strict_mode: strict_mode, union_mask: initial_union };
+    }
+
+    $mtd: apply_isinstance(target_bit: uint64) -> uint64 {
+        $cslf.union_mask <- $cslf.union_mask & target_bit;
+        $ret $cslf.union_mask;
+    }
+
+    $mtd: exclude_none(none_bit: uint64) -> uint64 {
+        $cslf.union_mask <- $cslf.union_mask & (~none_bit);
+        $ret $cslf.union_mask;
+    }
+}
+
+# ----------------------------------------------------------------------------
+# 3. GO, JS/TS, C++, R ECOSYSTEMS
+# ----------------------------------------------------------------------------
+
+$struct: GoBubbleteaModelLoop {
+    int64  model_state;
+    uint32 msg_processed;
+    bool   quitting;
+}
+
+$impl: GoBubbleteaModelLoop {
+    $fn: create(initial: int64) -> GoBubbleteaModelLoop {
+        $ret GoBubbleteaModelLoop { model_state: initial, msg_processed: 0, quitting: false };
+    }
+
+    $mtd: update(msg_kind: uint8, delta: int64) -> int64 {
+        $cslf.msg_processed <- $cslf.msg_processed + 1;
+        $if (msg_kind == 255) {
+            $cslf.quitting <- true;
+            $ret $cslf.model_state;
+        }
+        $cslf.model_state <- $cslf.model_state + delta;
+        $ret $cslf.model_state;
+    }
+}
+
+$struct: JsViteHmrGraph {
+    $list[str] hmr_boundaries;
+    uint32     invalidations;
+}
+
+$impl: JsViteHmrGraph {
+    $fn: create() -> JsViteHmrGraph {
+        $ret JsViteHmrGraph { hmr_boundaries: [], invalidations: 0 };
+    }
+
+    $mtd: register_boundary(mod_path: str) -> uint32 {
+        $cslf.hmr_boundaries.push(mod_path);
+        $ret $cslf.hmr_boundaries.len() as uint32;
+    }
+
+    $mtd: invalidate_module(mod_path: str) -> bool {
+        $cslf.invalidations <- $cslf.invalidations + 1;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.hmr_boundaries.len()) {
+            $if ($cslf.hmr_boundaries[i] == mod_path) {
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: CppImguiDrawList {
+    uint32 vertex_count;
+    uint32 index_count;
+    uint32 cmd_count;
+}
+
+$impl: CppImguiDrawList {
+    $fn: create() -> CppImguiDrawList {
+        $ret CppImguiDrawList { vertex_count: 0, index_count: 0, cmd_count: 0 };
+    }
+
+    $mtd: add_rect_filled() -> uint32 {
+        $cslf.vertex_count <- $cslf.vertex_count + 4;
+        $cslf.index_count <- $cslf.index_count + 6;
+        $cslf.cmd_count <- $cslf.cmd_count + 1;
+        $ret $cslf.cmd_count;
+    }
+}
+
+$struct: RDevtoolsPkgCheck {
+    uint32 errors;
+    uint32 warnings;
+    uint32 notes;
+}
+
+$impl: RDevtoolsPkgCheck {
+    $fn: create() -> RDevtoolsPkgCheck {
+        $ret RDevtoolsPkgCheck { errors: 0, warnings: 0, notes: 0 };
+    }
+
+    $mtd: record_issue(level: uint8) -> bool {
+        $if (level == 3) {
+            $cslf.errors <- $cslf.errors + 1;
+        } $else {
+            $if (level == 2) {
+                $cslf.warnings <- $cslf.warnings + 1;
+            } $else {
+                $cslf.notes <- $cslf.notes + 1;
+            }
+        }
+        $ret $cslf.errors == 0 && $cslf.warnings == 0;
+    }
+}
+
+$struct: PyCoverageBranchTracker {
+    uint32 executed_lines;
+    uint32 total_lines;
+    uint32 executed_arcs;
+    uint32 total_arcs;
+}
+
+$impl: PyCoverageBranchTracker {
+    $fn: create(total_lines: uint32, total_arcs: uint32) -> PyCoverageBranchTracker {
+        $ret PyCoverageBranchTracker {
+            executed_lines: 0,
+            total_lines: total_lines,
+            executed_arcs: 0,
+            total_arcs: total_arcs
+        };
+    }
+
+    $mtd: record_hit(lines: uint32, arcs: uint32) -> uint32 {
+        $cslf.executed_lines <- $cslf.executed_lines + lines;
+        $if ($cslf.executed_lines > $cslf.total_lines) {
+            $cslf.executed_lines <- $cslf.total_lines;
+        }
+        $cslf.executed_arcs <- $cslf.executed_arcs + arcs;
+        $if ($cslf.executed_arcs > $cslf.total_arcs) {
+            $cslf.executed_arcs <- $cslf.total_arcs;
+        }
+        $var: uint32 denom <- $cslf.total_lines + $cslf.total_arcs;
+        $if (denom == 0) {
+            $ret 100;
+        }
+        $ret (($cslf.executed_lines + $cslf.executed_arcs) * 100) / denom;
+    }
+}
+
+$struct: GoDelveGoroutineInspector {
+    $list[uint64] goroutine_ids;
+    uint64        selected_gid;
+    uint32        watch_hits;
+}
+
+$impl: GoDelveGoroutineInspector {
+    $fn: create() -> GoDelveGoroutineInspector {
+        $ret GoDelveGoroutineInspector {
+            goroutine_ids: [],
+            selected_gid: 0,
+            watch_hits: 0
+        };
+    }
+
+    $mtd: attach_goroutine(gid: uint64) -> uint32 {
+        $cslf.goroutine_ids.push(gid);
+        $if ($cslf.selected_gid == 0) {
+            $cslf.selected_gid <- gid;
+        }
+        $ret $cslf.goroutine_ids.len() as uint32;
+    }
+
+    $mtd: select_goroutine(gid: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.goroutine_ids.len()) {
+            $if ($cslf.goroutine_ids[i] == gid) {
+                $cslf.selected_gid <- gid;
+                $cslf.watch_hits <- $cslf.watch_hits + 1;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: CppClangTidyModernizePass {
+    uint32 checks_run;
+    uint32 warnings_emitted;
+    uint32 fixits_applied;
+}
+
+$impl: CppClangTidyModernizePass {
+    $fn: create() -> CppClangTidyModernizePass {
+        $ret CppClangTidyModernizePass {
+            checks_run: 0,
+            warnings_emitted: 0,
+            fixits_applied: 0
+        };
+    }
+
+    $mtd: run_check(has_warning: bool, apply_fixit: bool) -> uint32 {
+        $cslf.checks_run <- $cslf.checks_run + 1;
+        $if (has_warning) {
+            $cslf.warnings_emitted <- $cslf.warnings_emitted + 1;
+            $if (apply_fixit) {
+                $cslf.fixits_applied <- $cslf.fixits_applied + 1;
+            }
+        }
+        $ret $cslf.fixits_applied;
+    }
+}
+
+$struct: JsPrettierAstPrinter {
+    uint32 print_width;
+    uint32 tab_width;
+    bool   use_tabs;
+    uint32 lines_printed;
+}
+
+$impl: JsPrettierAstPrinter {
+    $fn: create(print_width: uint32, tab_width: uint32) -> JsPrettierAstPrinter {
+        $ret JsPrettierAstPrinter {
+            print_width: print_width,
+            tab_width: tab_width,
+            use_tabs: false,
+            lines_printed: 0
+        };
+    }
+
+    $mtd: emit_line(col_len: uint32) -> bool {
+        $cslf.lines_printed <- $cslf.lines_printed + 1;
+        $ret col_len <= $cslf.print_width;
+    }
+}
+
+$fn: devtools_devtools_polyglot_smoke_test() -> bool {
+    $var: RustCargoWorkspaceResolver cargo <- RustCargoWorkspaceResolver::create(78);
+    cargo.add_member("vetra-cli", 3);
+    $var: bool msrv_ok <- cargo.check_msrv(75);
+
+    $var: RustTreeSitterQueryCursor ts <- RustTreeSitterQueryCursor::create(2);
+    $var: uint32 caps <- ts.match_node(7, 10, 24);
+
+    $var: RustRuffLintRulePass ruff <- RustRuffLintRulePass::create();
+    ruff.enable_rule("E501");
+    ruff.report_diagnostic(true);
+
+    $var: PyRichConsoleTheme theme <- PyRichConsoleTheme::create(2);
+    theme.register_style("repr.number");
+    $var: uint8 c8 <- theme.downgrade_rgb(120, 120, 120);
+
+    $var: PyBasedpyrightNarrowing pyright <- PyBasedpyrightNarrowing::create(true, 3);
+    $var: uint64 narrowed <- pyright.exclude_none(1);
+
+    $var: GoBubbleteaModelLoop tea <- GoBubbleteaModelLoop::create(10);
+    $var: int64 st <- tea.update(1, 5);
+
+    $var: JsViteHmrGraph vite <- JsViteHmrGraph::create();
+    vite.register_boundary("src/App.tsx");
+    $var: bool hmr_ok <- vite.invalidate_module("src/App.tsx");
+
+    $var: CppImguiDrawList imgui <- CppImguiDrawList::create();
+    imgui.add_rect_filled();
+
+    $var: RDevtoolsPkgCheck rpkg <- RDevtoolsPkgCheck::create();
+    $var: bool cran_ok <- rpkg.record_issue(1);
+
+    $ret msrv_ok && caps == 1 && ruff.autofixed == 1 && c8 >= 16
+        && narrowed == 2 && st == 15 && hmr_ok
+        && imgui.index_count == 6 && cran_ok;
+}
+
+$export: $all;

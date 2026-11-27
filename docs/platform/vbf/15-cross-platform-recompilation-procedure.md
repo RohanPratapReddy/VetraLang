@@ -14,7 +14,8 @@
 7. [Atomic Install and Caching](#7-atomic-install-and-caching)
 8. [Concurrency and Resources](#8-concurrency-and-resources)
 9. [Worked Walk-Through](#9-worked-walk-through)
-10. [Cross-Links](#10-cross-links)
+10. [Unified 64-Bit Framing, UVCF, and `adv-math-calc` in VRE (Additive)](#10-unified-64-bit-framing-uvcf-and-adv-math-calc-in-vre-additive)
+11. [Cross-Links](#11-cross-links)
 
 ---
 
@@ -144,6 +145,14 @@ A Linux x86-64 vendor ships `app.sealed` with a Linux x86-64 slice and a VBF pay
 | 9 | installed by rename; provenance record written; cache entry added |
 | 10 | plaintext erased; the program runs |
 
-# 10. Cross-Links
+# 10. Unified 64-Bit Framing, UVCF, and `adv-math-calc` in VRE (Additive)
+
+| VRE Phase | Requirement |
+| :--- | :--- |
+| **Step 3 (UVCF Unwrapping)** | Unwrap UVCF segments ([`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md), `[Count:32 \| Value:32]` + `K*N` payload, `Domain 26` subtype `3` `N=64` for 64-bit word streams). For `compressed=1` (`[codec:16][raw_length:64][frame]`), enforce `raw_length` and the `1024×` cap before decompression; honor `encrypted=1` and `sealed=1` wrappers on `N=8` byte scalar segments. |
+| **Steps 4–5 (MSB Classifiers & DAG Verify)** | Validate 64-bit MSB classifiers `[Byte 7 MSB Classifier:8 \| Bytes 6..4 Header:24 \| Bytes 3..0 Payload/IDs:32]`: reject reserved `0x05–0x1F` (`27`) and unassigned `0x25–0x7F` (`91`); check session capability grants for `0x01` Fast-Ctrl (`__pipeline__`/`__vetragot__`/`__vctrl__` `n >> 10,000` async tasks) and `0x80` User IRQs (`R3<->R3` + `0x80->0x01` chaining); verify `0x84` containers against `SEMH(43)` (`canonical_dataflow` `h7`/`h3`/`h1`, `D_32` (`0x21`), piecewise breakpoints) and `GRAD(42)`/`GRPH(8)`/`INOD(16)`/`ELNK(41)` DAGs. |
+| **Steps 5–6 (Error Band & Lowering)** | Report verification/lowering failures via the `0x00` 56-bit Error Band (`[0x00:8 \| ns:24 \| local:32]`, `err.vrg`, `ns` `0..16777215`) alongside Section 5 registry entries; lower `0x02` (`$vmem`), `0x03` (Dunders & Kernels), `0x04` (Translational Engine Forward path), `0x20–0x24` system domains, and `0x82–0x84` dynamic packages/imports/modules. |
+
+# 11. Cross-Links
 
 [`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) · [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) · [`14-lowering-to-backends.md`](14-lowering-to-backends.md) · [`16-libraries-modules-and-linking.md`](16-libraries-modules-and-linking.md) · [`../seal/1-overview-goals-and-threat-model.md`](../seal/1-overview-goals-and-threat-model.md) · [`../vre/1-runtime-contents-and-installed-layout.md`](../vre/1-runtime-contents-and-installed-layout.md) · [`../vre/7-installation-upgrade-and-distribution.md`](../vre/7-installation-upgrade-and-distribution.md) · [`../1-platform-overview-and-layering.md`](../1-platform-overview-and-layering.md)

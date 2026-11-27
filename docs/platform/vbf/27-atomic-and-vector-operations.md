@@ -15,6 +15,7 @@
 8. [Canonical Form, Hashes and Link Passes](#8-canonical-form-hashes-and-link-passes)
 9. [Lowering](#9-lowering)
 10. [Tests](#10-tests)
+11. [64-Bit Word Framing, UVCF Tensor/Vector Storage & Analytical Signatures](#11-64-bit-word-framing-uvcf-tensorvector-storage--analytical-signatures)
 
 ---
 
@@ -135,3 +136,12 @@ The writer emits an extension opcode as `FE` plus the ULEB. A vector type is has
 # 10. Tests
 
 `vetra/tests/platform/vbf/check_atomic_vector.vtra` assembles `atomic_vector.vbfs` (every atomic operation, every order form, every vector operation with at least one legal shape), writes, verifies, prints and parses again (text to bytes to text is the identity), runs the link passes, verifies a small canonical module, and checks fourteen mutated listings, each rejected by the rule that names the defect. `vetra/tests/platform/vdk/lowering/run.sh` lowers 65 generated vector listings twice (rows and fallback) on the host and compares standard output with an independent scalar oracle.
+
+# 11. 64-Bit Word Framing, UVCF Tensor/Vector Storage & Analytical Signatures
+
+1. **Unified 64-Bit (8-Byte) Classifier Mapping**:
+   - `0x20` (Core/ALU/Control/Containers): houses the portable atomic operations and fences (`98`–`A9`, Section 1).
+   - `0x23` (Math/Science/Automata/Engines) & `0x03` (Dunder Objects & Kernels Registry): house vector/tensor math (`B0`–`B9`, `100`–`157`) and CPU/GPU/TPU/VSEAL kernel dispatch.
+   - `0x02` (`$vmem` Control): encodes `TIER_ID`, `VMEM_OP`, `SYNC_GATE`, `RESIDENCY_STATE`, `POLICY_FLAGS`, `ADDR_MODE`, `PKEY_DOMAIN`, `GOT_EPOCH_LOW4` + `[tenant:12 | extent:20]` for tiered vector/tensor memory residency.
+2. **UVCF Bulk Vector & Tensor Storage**: Large homogeneous vector/tensor constants and weights in `CNST(4)`/`DATA(5)` use UVCF 8-byte header factoring (`[Count Header:32 (run_meta:16 | B:16) | Value Header:32 (mode, domain, subtype, flags, N)] + K + K * N` bits) with zero per-element header and `run_meta` compression/encryption/seal wrappers (`Domain 26` subtype `3`, `N = 64` for 64-bit word streams).
+3. **`adv-math-calc` Vector/Tensor Analytical Signatures**: `$tensor`/`$poly`/`$vec`/`$mat` emit `0x84` container words keyed to `SEMH(43)` (`VBFsem1` `canonical_dataflow` `h7`/`h3`/`h1` + analytical signature: `D_32` domain/codomain, arity, purity, differentiability, piecewise breakpoints, algebraic properties) and link into `GRPH(8)` + `INOD(16)` + `ELNK(41)` + `GRAD(42)` UVCF segments for direct AST-free differentiation and linear-algebra DAG construction.

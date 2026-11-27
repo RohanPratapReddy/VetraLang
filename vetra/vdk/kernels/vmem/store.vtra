@@ -1,0 +1,394 @@
+$lang: 6;
+# ============================================================================
+# VETRA COMPRESSED & SUCCINCT $vmem STORE (Wave G)
+# Location: vetra/vdk/kernels/vmem/store.vtra
+# Specs: vmem-compressed-succinct-store-note.md, mem compress.pdf, hybrid_store.c
+# ============================================================================
+
+$import: ./core::{
+    VmemSafetyError, VmemTier, VmemPerms, VmemHandle, VmemController
+};
+
+# ============================================================================
+# 1. SUCCINCT STORE ERROR BAND (E8380..E8399) & MSX SECURITY CONSTANTS
+# ============================================================================
+
+@error_band("E8380..E8399")
+$enum: SuccinctStoreError : uint16 {
+    OK                                  = 0,
+    ERR_SUCCINCT_SECRET_EXCLUDED        = 8345,   # Shared E8345 policy violation
+    ERR_SUCCINCT_INVALID_FRAME_MAGIC    = 8380,
+    ERR_SUCCINCT_NON_CANONICAL_LEN      = 8381,
+    ERR_SUCCINCT_BOMB_LIMIT_EXCEEDED    = 8382,   # > 1024x expansion cap
+    ERR_SUCCINCT_AEAD_VERIFY_FAILED     = 8383,   # AEAD verify-before-decode
+    ERR_SUCCINCT_BOUNDS_OVERFLOW        = 8384,   # Subtraction-form bounds check
+    ERR_SUCCINCT_INVALID_RANK_WIDTH     = 8385,
+    ERR_SUCCINCT_EMPTY_PATTERN          = 8386,
+    ERR_SUCCINCT_TIER5_MOUNT_FAILED     = 8387,
+    ERR_SUCCINCT_UNSUPPORTED_CODEC      = 8388
+}
+
+$const: uint32 SUCCINCT_FRAME_MAGIC       <- 0x564D_4331;   # "VMC1"
+$const: uint64 SUCCINCT_MAX_EXPANSION_X   <- 1024;
+$const: uint32 HYBRID_LUT_SIZE            <- 256;
+
+# ============================================================================
+# 2. COMPRESSION LEVELS, CODEC KINDS & INDEX DESCRIPTORS
+# ============================================================================
+
+$enum: CompressionLevel : uint8 {
+    ClRaw     = 0,
+    ClScan    = 1,   # Zero-decompression HybridStore / rank_pack / FoR+Delta
+    ClPacked  = 2,   # Succinct Wavelet / FM-Index / LOUDS / CSR / 1-bit bool
+    ClSwapped = 3    # Demand-paged $tier5_storage mmap
+}
+
+$enum: SuccinctIndexKind : uint8 {
+    HybridRankLut = 0,
+    ForDeltaInt   = 1,
+    CodebookDict  = 2,
+    SoaColumnar   = 3,
+    BitPackedBool = 4,
+    WaveletTree   = 5,
+    FmIndex       = 6,
+    LoudsTree     = 7,
+    CsrGraph      = 8
+}
+
+$struct: SuccinctFrameHeader {
+    uint32            magic;
+    CompressionLevel  level;
+    SuccinctIndexKind codec;
+    uint8             rank_bits;      # 4, 8, or 16
+    uint64            raw_len;
+    uint64            packed_len;
+    uint64            aead_tag;
+    bool              aead_verified;
+}
+
+# MSX-1..MSX-22: Canonical frame, 1024x bomb cap, AEAD-before-decode, subtraction-form bounds
+$fn: msx_validate_frame(hdr: SuccinctFrameHeader) -> Result[bool, SuccinctStoreError] {
+    $if (hdr.magic != SUCCINCT_FRAME_MAGIC) {
+        $ret Result[bool, SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_INVALID_FRAME_MAGIC);
+    }
+    $if (!hdr.aead_verified) {
+        $ret Result[bool, SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_AEAD_VERIFY_FAILED);
+    }
+    $if (hdr.packed_len == 0 && hdr.raw_len > 0) {
+        $ret Result[bool, SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_NON_CANONICAL_LEN);
+    }
+    $if (hdr.packed_len > 0 && hdr.raw_len > (hdr.packed_len * SUCCINCT_MAX_EXPANSION_X)) {
+        $ret Result[bool, SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_BOMB_LIMIT_EXCEEDED);
+    }
+    $ret Result[bool, SuccinctStoreError]::Ok(true);
+}
+
+$fn: msx_checked_slice_bounds(start: uint64, length: uint64, cap: uint64) -> Result[bool, SuccinctStoreError] {
+    # Subtraction-form check prevents u64 addition wraparound
+    $if (start > cap || length > (cap - start)) {
+        $ret Result[bool, SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_BOUNDS_OVERFLOW);
+    }
+    $ret Result[bool, SuccinctStoreError]::Ok(true);
+}
+
+# ============================================================================
+# 3. HYBRID STORE (mem compress.pdf / hybrid_store.c -> Pure Vetra)
+#    512 B L1 LUT (char_to_id[256] + id_to_char[256]), zero-decompression scan,
+#    parallel chunked scan with (p_len - 1) overlap, selective decode_slice
+# ============================================================================
+
+$struct: HybridStore {
+    $list[uint8] char_to_id;    # 256-entry LUT (255 = OOV sentinel)
+    $list[uint8] id_to_char;    # 256-entry inverse LUT
+    uint16       vocab_size;
+    uint64       data_len;
+    $list[uint8] data;
+    bool         is_tier5_mmap;
+    bool         secret_excluded;
+}
+
+$impl: HybridStore {
+    $fn: create_from_bytes(raw: $list[uint8], perms: VmemPerms) -> Result[HybridStore, SuccinctStoreError] {
+        $if (perms.is_secret || (!perms.allow_compress)) {
+            $ret Result[HybridStore, SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_SECRET_EXCLUDED);
+        }
+
+        $var: $list[uint64] freq <- $list[uint64]::new();
+        $var: $list[uint16] indices <- $list[uint16]::new();
+        $var: $list[uint8] c2id <- $list[uint8]::new();
+        $var: $list[uint8] id2c <- $list[uint8]::new();
+        $var: uint16 k <- 0;
+        $while (k < 256) {
+            freq.push(0);
+            indices.push(k);
+            c2id.push(255);
+            id2c.push(0);
+            k <- k + 1;
+        }
+
+        $for (b in raw) {
+            $var: uint16 idx <- b as uint16;
+            freq[idx] <- freq[idx] + 1;
+        }
+
+        # Sort symbols descending by frequency (256-entry deterministic sort)
+        $var: uint16 i <- 0;
+        $while (i < 255) {
+            $var: uint16 j <- 0;
+            $while (j < (255 - i)) {
+                $if (freq[indices[j]] < freq[indices[j + 1]]) {
+                    $var: uint16 tmp <- indices[j];
+                    indices[j] <- indices[j + 1];
+                    indices[j + 1] <- tmp;
+                }
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+
+        $var: uint16 v_size <- 0;
+        $var: uint16 m <- 0;
+        $while (m < 256) {
+            $var: uint16 sym <- indices[m];
+            $if (freq[sym] > 0) {
+                c2id[sym] <- v_size as uint8;
+                id2c[v_size] <- sym as uint8;
+                v_size <- v_size + 1;
+            }
+            m <- m + 1;
+        }
+
+        $var: $list[uint8] encoded <- $list[uint8]::new();
+        $for (b in raw) {
+            encoded.push(c2id[b as uint16]);
+        }
+
+        $ret Result[HybridStore, SuccinctStoreError]::Ok(HybridStore {
+            char_to_id:      c2id,
+            id_to_char:      id2c,
+            vocab_size:      v_size,
+            data_len:        raw.len(),
+            data:            encoded,
+            is_tier5_mmap:   false,
+            secret_excluded: true
+        });
+    }
+
+    # Zero-decompression pattern search in compressed token space
+    $fn: search_range($cslf, pattern: $list[uint8], range_start: uint64, range_end: uint64) -> Result[$list[uint64], SuccinctStoreError] {
+        $var: uint64 p_len <- pattern.len();
+        $if (p_len == 0) {
+            $ret Result[$list[uint64], SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_EMPTY_PATTERN);
+        }
+        $var: $list[uint64] matches <- $list[uint64]::new();
+        $if (range_end > $cslf.data_len) {
+            $ret Result[$list[uint64], SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_BOUNDS_OVERFLOW);
+        }
+        $if (p_len > $cslf.data_len || range_start >= range_end) {
+            $ret Result[$list[uint64], SuccinctStoreError]::Ok(matches);
+        }
+
+        # Encode query pattern once; OOV byte exits immediately with 0 matches
+        $var: $list[uint8] q_tokens <- $list[uint8]::new();
+        $for (pb in pattern) {
+            $var: uint8 tid <- $cslf.char_to_id[pb as uint16];
+            $if (tid == 255) {
+                $ret Result[$list[uint64], SuccinctStoreError]::Ok(matches);
+            }
+            q_tokens.push(tid);
+        }
+
+        $var: uint64 pos <- range_start;
+        $while (pos <= (range_end - p_len)) {
+            $var: bool eq <- true;
+            $var: uint64 j <- 0;
+            $while (j < p_len) {
+                $if ($cslf.data[pos + j] != q_tokens[j]) {
+                    eq <- false;
+                    $break;
+                }
+                j <- j + 1;
+            }
+            $if (eq) {
+                matches.push(pos);
+            }
+            pos <- pos + 1;
+        }
+        $ret Result[$list[uint64], SuccinctStoreError]::Ok(matches);
+    }
+
+    # Parallel-ready chunked search with (p_len - 1) boundary overlap clamped to frame_end (§11.1 rule 3)
+    $fn: search_chunked_overlap($cslf, pattern: $list[uint8], num_chunks: uint64) -> Result[$list[uint64], SuccinctStoreError] {
+        $var: uint64 p_len <- pattern.len();
+        $if (p_len == 0) {
+            $ret Result[$list[uint64], SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_EMPTY_PATTERN);
+        }
+        $if (num_chunks <= 1 || $cslf.data_len <= p_len) {
+            $ret $cslf.search_range(pattern, 0, $cslf.data_len);
+        }
+        $var: $list[uint64] all_hits <- $list[uint64]::new();
+        $var: uint64 chunk_sz <- ($cslf.data_len + num_chunks - 1) / num_chunks;
+        $var: uint64 c <- 0;
+        $while (c < num_chunks) {
+            $var: uint64 start <- c * chunk_sz;
+            $if (start >= $cslf.data_len) { $break; }
+            $var: uint64 base_end <- start + chunk_sz;
+            $if (base_end > $cslf.data_len) { base_end <- $cslf.data_len; }
+            $var: uint64 end_with_overlap <- base_end + (p_len - 1);
+            $if (end_with_overlap > $cslf.data_len) {
+                end_with_overlap <- $cslf.data_len;
+            }
+            $match: $cslf.search_range(pattern, start, end_with_overlap) {
+                Result[$list[uint64], SuccinctStoreError]::Err(e) => {
+                    $ret Result[$list[uint64], SuccinctStoreError]::Err(e);
+                },
+                Result[$list[uint64], SuccinctStoreError]::Ok(chunk_hits) => {
+                    $for (idx in chunk_hits) {
+                        $if (idx < base_end) {
+                            all_hits.push(idx);
+                        }
+                    }
+                }
+            }
+            c <- c + 1;
+        }
+        $ret Result[$list[uint64], SuccinctStoreError]::Ok(all_hits);
+    }
+
+    # Zero-copy $pslice window + selective decode_slice
+    $fn: decode_slice($cslf, start: uint64, length: uint64) -> Result[$list[uint8], SuccinctStoreError] {
+        $match: msx_checked_slice_bounds(start, length, $cslf.data_len) {
+            Result[bool, SuccinctStoreError]::Err(e) => {
+                $ret Result[$list[uint8], SuccinctStoreError]::Err(e);
+            },
+            Result[bool, SuccinctStoreError]::Ok(_) => {}
+        }
+        $var: $list[uint8] out <- $list[uint8]::new();
+        $var: uint64 i <- 0;
+        $while (i < length) {
+            $var: uint8 tok <- $cslf.data[start + i];
+            out.push($cslf.id_to_char[tok as uint16]);
+            i <- i + 1;
+        }
+        $ret Result[$list[uint8], SuccinctStoreError]::Ok(out);
+    }
+}
+
+# ============================================================================
+# 4. RANK_PACK (4b / 8b / 16b), FoR+DELTA, 1-BIT BOOL & TIER-5 MMAP MOUNT
+# ============================================================================
+
+$struct: ForDeltaBlock {
+    int64        frame_base;
+    $list[int64] deltas;
+}
+
+$fn: encode_for_delta(values: $list[int64]) -> ForDeltaBlock {
+    $if (values.len() == 0) {
+        $ret ForDeltaBlock { frame_base: 0, deltas: $list[int64]::new() };
+    }
+    $var: int64 min_v <- values[0];
+    $for (v in values) {
+        $if (v < min_v) { min_v <- v; }
+    }
+    $var: $list[int64] d <- $list[int64]::new();
+    $for (v in values) {
+        d.push(v - min_v);
+    }
+    $ret ForDeltaBlock { frame_base: min_v, deltas: d };
+}
+
+$fn: rank_pack_4bit(tokens: $list[uint8]) -> Result[$list[uint8], SuccinctStoreError] {
+    $var: $list[uint8] packed <- $list[uint8]::new();
+    $var: uint64 i <- 0;
+    $while (i < tokens.len()) {
+        $var: uint8 lo <- tokens[i] & 0x0F;
+        $var: uint8 hi <- 0;
+        $if ((i + 1) < tokens.len()) {
+            hi <- tokens[i + 1] & 0x0F;
+        }
+        packed.push((hi << 4) | lo);
+        i <- i + 2;
+    }
+    $ret Result[$list[uint8], SuccinctStoreError]::Ok(packed);
+}
+
+$struct: Tier5MmapMount {
+    str      backing_path;
+    uint64   mapped_bytes;
+    VmemTier tier;
+    bool     mounted;
+    bool     read_only;
+}
+
+$impl: Tier5MmapMount {
+    $fn: mount_read_only(backing_path: str, mapped_bytes: uint64) -> Result[Tier5MmapMount, SuccinctStoreError] {
+        $if (mapped_bytes == 0) {
+            $ret Result[Tier5MmapMount, SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_TIER5_MOUNT_FAILED);
+        }
+        $ret Result[Tier5MmapMount, SuccinctStoreError]::Ok(Tier5MmapMount {
+            backing_path: backing_path,
+            mapped_bytes: mapped_bytes,
+            tier:         VmemTier::Tier5Storage,
+            mounted:      true,
+            read_only:    true
+        });
+    }
+
+    $fn: unmount($cslf) -> bool {
+        $cslf.mounted <- false;
+        $cslf.mapped_bytes <- 0;
+        $ret true;
+    }
+}
+
+# ============================================================================
+# 5. END-TO-END $vmem + SUCCINCT STORE SMOKE TEST
+# ============================================================================
+
+$fn: vmem_smoke_test() -> bool {
+    $var: VmemController ctrl <- VmemController::new(1024 * 1024);
+
+    # Standard alloc + PinGuard + MigrationLease + free
+    $var: VmemHandle h <- ctrl.alloc(4096, VmemTier::Tier1Vram, VmemPerms::standard_rw()).unwrap();
+    $var: PinGuard pg <- ctrl.pin(h.handle_id).unwrap();
+    $if (ctrl.page_migrate(h.handle_id, VmemTier::Tier2Dram).is_ok()) { $ret false; }
+    $if (!ctrl.unpin(pg).unwrap()) { $ret false; }
+    $if (ctrl.page_migrate(h.handle_id, VmemTier::Tier2Dram).is_err()) { $ret false; }
+
+    # $secret isolation (E8345): must reject Tier5 spill and compression
+    $var: VmemHandle sec <- ctrl.alloc(256, VmemTier::Tier2Dram, VmemPerms::secret_sealed()).unwrap();
+    $if (ctrl.page_migrate(sec.handle_id, VmemTier::Tier5Storage).is_ok()) { $ret false; }
+
+    # HybridStore encode + zero-decompression chunked search + decode_slice
+    $var: $list[uint8] corpus <- $list[uint8]::new();
+    # "abracadabra"
+    corpus.push(97); corpus.push(98); corpus.push(114); corpus.push(97);
+    corpus.push(99); corpus.push(97); corpus.push(100); corpus.push(97);
+    corpus.push(98); corpus.push(114); corpus.push(97);
+
+    $if (HybridStore::create_from_bytes(corpus, VmemPerms::secret_sealed()).is_ok()) { $ret false; }
+    $var: HybridStore hs <- HybridStore::create_from_bytes(corpus, VmemPerms::standard_rw()).unwrap();
+
+    $var: $list[uint8] pat <- $list[uint8]::new();
+    pat.push(97); pat.push(98); pat.push(114); pat.push(97);   # "abra"
+
+    $var: $list[uint64] hits <- hs.search_chunked_overlap(pat, 3).unwrap();
+    $if (hits.len() != 2) { $ret false; }
+    $if (hits[0] != 0 || hits[1] != 7) { $ret false; }
+
+    $var: $list[uint8] sl <- hs.decode_slice(4, 3).unwrap();
+    $if (sl.len() != 3 || sl[0] != 99 || sl[1] != 97 || sl[2] != 100) { $ret false; }
+
+    # MSX subtraction-form bounds & 1024x bomb guard
+    $if (hs.decode_slice(9, 5).is_ok()) { $ret false; }
+    $var: SuccinctFrameHeader bad_bomb <- SuccinctFrameHeader {
+        magic: SUCCINCT_FRAME_MAGIC, level: CompressionLevel::ClScan,
+        codec: SuccinctIndexKind::HybridRankLut, rank_bits: 8,
+        raw_len: 4096, packed_len: 2, aead_tag: 1, aead_verified: true
+    };
+    $if (msx_validate_frame(bad_bomb).is_ok()) { $ret false; }
+
+    $ret true;
+}
+

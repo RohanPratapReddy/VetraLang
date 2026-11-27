@@ -1,0 +1,398 @@
+$lang: 6;
+# ============================================================================
+# VETRA UNIFIED CLI ARCHITECTURE, GRAMMAR, GLOBAL FLAGS, CONFIG & DISPATCH
+# File: vetra/vdk/tools/vcmd/core.vtra
+# Spec: /root/projects/Vetra/docs/cli/vetra-cli-architecture-and-commands.md
+# ============================================================================
+
+$import: ../vpackage/vpackage::{ SemVer, RegistrarManifest, DepGraph, ImportExportResolver, PackageError, ImportExecClass, VisibilityKind };
+$import: ../../vre/vlib/_base/errors/errors::{ vrg_pack_error_word64 };
+
+# ============================================================================
+# 1. STANDARD EXIT CODES (0-127, 65-67 IMAGE LAUNCHER, 128+SIG)
+# ============================================================================
+
+$enum: CliExitCode : uint8 {
+    OK                      = 0,
+    GENERIC_ERROR           = 1,
+    USAGE_ERROR             = 2,
+    EX_USAGE                = 64,
+    EX_IMAGE_BAD_FORMAT     = 65,
+    EX_IMAGE_SEAL_DENIED    = 66,
+    EX_IMAGE_REMATERIALIZE  = 67,
+    EX_SOFTWARE             = 70,
+    EX_IO_ERR               = 74,
+    EX_NO_PERM              = 77,
+    EX_CONFIG               = 78,
+    PANIC_UNWIND            = 101,
+    CANNOT_EXEC             = 126,
+    NOT_FOUND               = 127
+}
+
+$fn: cli_signal_exit_code(sig: uint8) -> uint8 {
+    $ret 128 + sig;
+}
+
+# ============================================================================
+# 2. REGISTERED CLI ERROR BAND (@error_band E9200..E9299, MSB 0x00)
+# ============================================================================
+
+@error_band("E9200..E9299")
+$enum: CliToolError : uint16 {
+    OK                          = 0,
+    ERR_CLI_UNKNOWN_CMD         = 9200,
+    ERR_CLI_UNKNOWN_FLAG        = 9201,
+    ERR_CLI_MISSING_ARG         = 9202,
+    ERR_CLI_INVALID_PROFILE     = 9203,
+    ERR_CLI_CONFIG_PARSE        = 9204,
+    ERR_CLI_OFFLINE_VIOLATION   = 9205,
+    ERR_CLI_FROZEN_LOCK         = 9206,
+    ERR_CLI_PKG_FAILED          = 9207,
+    ERR_CLI_FMT_DIFF            = 9208,
+    ERR_CLI_LINT_FAILED         = 9209,
+    ERR_CLI_TEST_FAILED         = 9210,
+    ERR_CLI_BENCH_REGRESSION    = 9211,
+    ERR_CLI_EXEC_SEAL_DENIED    = 9220,
+    ERR_CLI_EXEC_BAD_IMAGE      = 9221,
+    ERR_CLI_EXEC_VMEM_LIMIT     = 9222,
+    ERR_CLI_DEBUG_NO_GRANT      = 9223,
+    ERR_CLI_DEBUG_BAD_CMD       = 9224,
+    ERR_CLI_CKPT_NOT_FOUND      = 9230,
+    ERR_CLI_CKPT_CORRUPT        = 9231,
+    ERR_CLI_CKPT_SEAL_MISMATCH  = 9232,
+    ERR_CLI_MAKE_NO_VTRAMK      = 9240,
+    ERR_CLI_MAKE_CYCLE          = 9241,
+    ERR_CLI_MAKE_RULE_FAILED    = 9242,
+    ERR_CLI_COMPILE_EMIT_ERR    = 9250,
+    ERR_CLI_SEAL_FLOOR_VIOLATED = 9260,
+    ERR_CLI_KEY_REF_INVALID     = 9261,
+    ERR_CLI_VC_REVOKED          = 9262,
+    ERR_CLI_VC_UNTRUSTED        = 9263,
+    ERR_CLI_VBF_VERIFY_FAILED   = 9264,
+    ERR_CLI_DCVBF_UNAUTH        = 9265
+}
+
+$fn: cli_error_to_vbf_word64(err: CliToolError, ns24: uint32) -> uint64 {
+    $match: vrg_pack_error_word64(ns24, (err as uint16) as uint32) {
+        Result[uint64, int64]::Ok(w)  => { $ret w; },
+        Result[uint64, int64]::Err(_) => { $ret (err as uint16) as uint64; }
+    }
+}
+
+# ============================================================================
+# 3. GLOBAL FLAGS, PROFILES, ENGINES, ENV OVERRIDES & CONFIG MERGE (+key)
+# ============================================================================
+
+$enum: CliProfile : uint8 {
+    Dev           = 0,
+    Release       = 1,
+    Bench         = 2,
+    Test          = 3,
+    Size          = 4,
+    Deterministic = 5
+}
+
+$enum: CliEngine : uint8 {
+    Auto   = 0,
+    Native = 1,
+    Vm     = 2,
+    Jit    = 3,
+    Aot    = 4
+}
+
+$enum: CliOutputFormat : uint8 {
+    Human    = 0,
+    JsonLines= 1,
+    Sarif210 = 2
+}
+
+$enum: CliCommandGroup : uint8 {
+    New                 = 1,
+    Init                = 2,
+    Pkg                 = 3,
+    Check               = 4,
+    Fmt                 = 5,
+    Lint                = 6,
+    Doc                 = 7,
+    Test                = 8,
+    Bench               = 9,
+    Fuzz                = 10,
+    Translate           = 11,
+    Cache               = 12,
+    Bootstrap           = 13,
+    Completions         = 14,
+    Inspect             = 15,
+    Build               = 16,
+    Compile             = 17,
+    Make                = 18,
+    Run                 = 19,
+    Exec                = 20,
+    Debug               = 21,
+    Profile             = 22,
+    LoadFromCheckpoint  = 23,
+    Checkpoint          = 24,
+    Seal                = 25,
+    Keys                = 26,
+    Vc                  = 27,
+    Vbf                 = 28,
+    Dcvbf               = 29,
+    Vvm                 = 30,
+    Vre                 = 31
+}
+
+$struct: CliGlobalFlags {
+    CliProfile      profile;
+    CliEngine       engine;
+    CliOutputFormat output_fmt;
+    uint8           verbosity; // 0=quiet, 1=normal, 2=verbose, 3=trace
+    bool            color;
+    bool            offline;
+    bool            frozen;
+    bool            locked;
+    uint64          target_hash;
+    uint64          bytecode_cfg_hash;
+}
+
+$impl: CliGlobalFlags {
+    $fn: defaults() -> CliGlobalFlags {
+        $ret CliGlobalFlags {
+            profile: CliProfile::Dev,
+            engine: CliEngine::Auto,
+            output_fmt: CliOutputFormat::Human,
+            verbosity: 1,
+            color: true,
+            offline: false,
+            frozen: false,
+            locked: false,
+            target_hash: 0,
+            bytecode_cfg_hash: 0
+        };
+    }
+
+    # Precedence: CLI flags > VETRA_* env > project config > user config > defaults
+    $mtd: apply_env_overrides(env_offline: bool, env_frozen: bool, env_json: bool, env_profile: uint8) -> void {
+        $if (env_offline) { $cslf.offline <- true; }
+        $if (env_frozen)  { $cslf.frozen <- true; $cslf.locked <- true; }
+        $if (env_json && $cslf.output_fmt == CliOutputFormat::Human) {
+            $cslf.output_fmt <- CliOutputFormat::JsonLines;
+        }
+        $if (env_profile <= 5 && $cslf.profile == CliProfile::Dev) {
+            $if (env_profile == 1) { $cslf.profile <- CliProfile::Release; }
+            $elif (env_profile == 2) { $cslf.profile <- CliProfile::Bench; }
+            $elif (env_profile == 3) { $cslf.profile <- CliProfile::Test; }
+            $elif (env_profile == 4) { $cslf.profile <- CliProfile::Size; }
+            $elif (env_profile == 5) { $cslf.profile <- CliProfile::Deterministic; }
+        }
+    }
+}
+
+$struct: CliConfigEntry {
+    uint64        key_hash;
+    bool          is_append; // +key list-append rule (§6.2)
+    $list[uint64] values;
+}
+
+$struct: CliConfigLayer {
+    $list[CliConfigEntry] entries;
+}
+
+$fn: cli_merge_config_layers(base: &CliConfigLayer, overlay: &CliConfigLayer) -> CliConfigLayer {
+    $var: CliConfigLayer out <- CliConfigLayer { entries: base.entries };
+    $var: uint64 i <- 0;
+    $while (i < overlay.entries.len()) {
+        $var: CliConfigEntry oe <- overlay.entries[i];
+        $var: bool found <- false;
+        $var: uint64 j <- 0;
+        $while (j < out.entries.len()) {
+            $if (out.entries[j].key_hash == oe.key_hash) {
+                $if (oe.is_append) {
+                    $var: uint64 k <- 0;
+                    $while (k < oe.values.len()) {
+                        out.entries[j].values.push(oe.values[k]);
+                        k <- k + 1;
+                    }
+                } $else {
+                    out.entries[j].values <- oe.values;
+                }
+                found <- true;
+                $brk;
+            }
+            j <- j + 1;
+        }
+        $if (!found) {
+            out.entries.push(oe);
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# ============================================================================
+# 4. DIAGNOSTICS OUTPUT CONTRACT (--json / --sarif)
+# ============================================================================
+
+$struct: CliDiagnostic {
+    CliToolError code;
+    uint8        severity; // 0=note, 1=warn, 2=error
+    uint32       line;
+    uint32       col;
+    uint64       file_hash;
+    $list[uint8] message;
+}
+
+$impl: CliDiagnostic {
+    $mtd: to_json_line() -> $list[uint8] {
+        // {"code":9200,"severity":2,"line":1,"col":1}
+        $var: $list[uint8] out <- [123, 34, 99, 111, 100, 101, 34, 58];
+        $var: uint16 c <- $cslf.code as uint16;
+        out.push(48 + ((c / 1000) % 10) as uint8);
+        out.push(48 + ((c / 100) % 10) as uint8);
+        out.push(48 + ((c / 10) % 10) as uint8);
+        out.push(48 + (c % 10) as uint8);
+        $var: $list[uint8] tail <- [44, 34, 115, 101, 118, 101, 114, 105, 116, 121, 34, 58, 48 + ($cslf.severity % 10), 125, 10];
+        $var: uint64 i <- 0;
+        $while (i < tail.len()) { out.push(tail[i]); i <- i + 1; }
+        $ret out;
+    }
+
+    $mtd: to_sarif_result() -> $list[uint8] {
+        // {"ruleId":"E9200","level":"error"}
+        $var: $list[uint8] out <- [123, 34, 114, 117, 108, 101, 73, 100, 34, 58, 34, 69];
+        $var: uint16 c <- $cslf.code as uint16;
+        out.push(48 + ((c / 1000) % 10) as uint8);
+        out.push(48 + ((c / 100) % 10) as uint8);
+        out.push(48 + ((c / 10) % 10) as uint8);
+        out.push(48 + (c % 10) as uint8);
+        $var: $list[uint8] tail <- [34, 44, 34, 108, 101, 118, 101, 108, 34, 58, 34, 101, 114, 114, 111, 114, 34, 125];
+        $var: uint64 i <- 0;
+        $while (i < tail.len()) { out.push(tail[i]); i <- i + 1; }
+        $ret out;
+    }
+}
+
+# ============================================================================
+# 5. CORE COMMAND HANDLERS & ROOT DISPATCHER (§3, §4)
+# ============================================================================
+
+$struct: CliDispatchResult {
+    CliExitCode  exit_code;
+    CliToolError error;
+    $list[uint8] payload;
+}
+
+$fn: cmd_new_init(is_init: bool, pkg_name_hash: uint64, ns24: uint32) -> CliDispatchResult {
+    $var: SemVer v0 <- SemVer::new(0, 1, 0);
+    $match: RegistrarManifest::new(pkg_name_hash, v0, ns24, false) {
+        Result[RegistrarManifest, PackageError]::Err(_) => {
+            $ret CliDispatchResult { exit_code: CliExitCode::EX_CONFIG, error: CliToolError::ERR_CLI_PKG_FAILED, payload: [] };
+        },
+        Result[RegistrarManifest, PackageError]::Ok(m) => {
+            $var: uint64 w82 <- m.pack_0x82_word64(1);
+            $var: $list[uint8] out <- [];
+            $var: uint32 b <- 0;
+            $while (b < 8) { out.push(((w82 >> (b * 8)) & 0xFF) as uint8); b <- b + 1; }
+            $ret CliDispatchResult { exit_code: CliExitCode::OK, error: CliToolError::OK, payload: out };
+        }
+    }
+}
+
+$fn: cmd_pkg(flags: &CliGlobalFlags, dep_count: uint32, sym_hash: uint64) -> CliDispatchResult {
+    $if (flags.offline || flags.frozen) {
+        $ret CliDispatchResult { exit_code: CliExitCode::EX_IO_ERR, error: CliToolError::ERR_CLI_OFFLINE_VIOLATION, payload: [] };
+    }
+    $var: DepGraph dg <- DepGraph::new(dep_count);
+    $if (dep_count >= 2) { dg.add_dep(0, 1); }
+    $match: dg.topo_sort() {
+        Result[$list[uint32], PackageError]::Err(_) => {
+            $ret CliDispatchResult { exit_code: CliExitCode::GENERIC_ERROR, error: CliToolError::ERR_CLI_PKG_FAILED, payload: [] };
+        },
+        Result[$list[uint32], PackageError]::Ok(_) => {
+            $var: ImportExportResolver res <- ImportExportResolver::new();
+            res.add_import(sym_hash, ImportExecClass::Async, VisibilityKind::Public, false);
+            $ret CliDispatchResult { exit_code: CliExitCode::OK, error: CliToolError::OK, payload: [79, 75] };
+        }
+    }
+}
+
+$fn: cmd_check_fmt_lint_doc(cmd: CliCommandGroup, has_diff: bool, lint_errors: uint32) -> CliDispatchResult {
+    $if (cmd == CliCommandGroup::Fmt && has_diff) {
+        $ret CliDispatchResult { exit_code: CliExitCode::GENERIC_ERROR, error: CliToolError::ERR_CLI_FMT_DIFF, payload: [] };
+    }
+    $if (cmd == CliCommandGroup::Lint && lint_errors > 0) {
+        $ret CliDispatchResult { exit_code: CliExitCode::GENERIC_ERROR, error: CliToolError::ERR_CLI_LINT_FAILED, payload: [] };
+    }
+    $ret CliDispatchResult { exit_code: CliExitCode::OK, error: CliToolError::OK, payload: [79, 75] };
+}
+
+$fn: cmd_test_bench_fuzz(cmd: CliCommandGroup, passed: uint32, failed: uint32, regression_pct: uint32) -> CliDispatchResult {
+    $if (failed > 0) {
+        $ret CliDispatchResult { exit_code: CliExitCode::GENERIC_ERROR, error: CliToolError::ERR_CLI_TEST_FAILED, payload: [] };
+    }
+    $if (cmd == CliCommandGroup::Bench && regression_pct > 5) {
+        $ret CliDispatchResult { exit_code: CliExitCode::GENERIC_ERROR, error: CliToolError::ERR_CLI_BENCH_REGRESSION, payload: [] };
+    }
+    $ret CliDispatchResult { exit_code: CliExitCode::OK, error: CliToolError::OK, payload: [80, 65, 83, 83] };
+}
+
+$fn: cmd_translate_cache_bootstrap_completions(cmd: CliCommandGroup, flags: &CliGlobalFlags) -> CliDispatchResult {
+    $if (cmd == CliCommandGroup::Bootstrap && flags.offline) {
+        $ret CliDispatchResult { exit_code: CliExitCode::EX_IO_ERR, error: CliToolError::ERR_CLI_OFFLINE_VIOLATION, payload: [] };
+    }
+    $ret CliDispatchResult { exit_code: CliExitCode::OK, error: CliToolError::OK, payload: [79, 75] };
+}
+
+$fn: cli_dispatch_command(cmd: CliCommandGroup, flags: &CliGlobalFlags) -> CliDispatchResult {
+    $if (cmd == CliCommandGroup::New || cmd == CliCommandGroup::Init) {
+        $ret cmd_new_init(cmd == CliCommandGroup::Init, 0x12345678, 100);
+    }
+    $if (cmd == CliCommandGroup::Pkg) {
+        $ret cmd_pkg(flags, 2, 0xABCDEF01);
+    }
+    $if (cmd == CliCommandGroup::Check || cmd == CliCommandGroup::Fmt || cmd == CliCommandGroup::Lint || cmd == CliCommandGroup::Doc) {
+        $ret cmd_check_fmt_lint_doc(cmd, false, 0);
+    }
+    $if (cmd == CliCommandGroup::Test || cmd == CliCommandGroup::Bench || cmd == CliCommandGroup::Fuzz) {
+        $ret cmd_test_bench_fuzz(cmd, 1, 0, 0);
+    }
+    $ret cmd_translate_cache_bootstrap_completions(cmd, flags);
+}
+
+# ============================================================================
+# 6. $CliDispatchFSM ($stmac: cli_dispatch_fsm)
+# ============================================================================
+
+$struct: $state_cli_init          { uint64 argc; }
+$struct: $state_cli_parsing       { uint64 parsed_flags; }
+$struct: $state_cli_resolving_cfg { uint8 layer_count; }
+$struct: $state_cli_dispatching   { uint8 cmd_group; }
+$struct: $state_cli_emitting      { uint8 out_fmt; }
+$struct: $state_cli_done          { uint8 exit_code; }
+$struct: $state_cli_fault         { uint16 err_code; }
+
+$stmac: cli_dispatch_fsm {
+    $init: $state_cli_init;
+    $state_cli_init          -> $state_cli_parsing       : begin_argv_scan();
+    $state_cli_parsing       -> $state_cli_resolving_cfg : flags_valid();
+    $state_cli_parsing       -> $state_cli_fault         : unknown_flag_or_cmd();
+    $state_cli_resolving_cfg -> $state_cli_dispatching   : config_layers_merged();
+    $state_cli_dispatching   -> $state_cli_emitting      : handler_completed();
+    $state_cli_dispatching   -> $state_cli_fault         : handler_failed();
+    $state_cli_emitting      -> $state_cli_done          : stdout_stderr_flushed();
+}
+
+$fn: vcmd_core_smoke_test() -> bool {
+    $var: CliGlobalFlags fl <- CliGlobalFlags::defaults();
+    fl.apply_env_overrides(false, false, true, 5);
+    $if (fl.output_fmt != CliOutputFormat::JsonLines || fl.profile != CliProfile::Deterministic) { $ret false; }
+
+    $var: CliConfigLayer base <- CliConfigLayer { entries: [CliConfigEntry { key_hash: 1, is_append: false, values: [10] }] };
+    $var: CliConfigLayer ovl  <- CliConfigLayer { entries: [CliConfigEntry { key_hash: 1, is_append: true, values: [20, 30] }] };
+    $var: CliConfigLayer mrg  <- cli_merge_config_layers(&base, &ovl);
+    $if (mrg.entries[0].values.len() != 3) { $ret false; }
+
+    $var: CliDispatchResult r <- cli_dispatch_command(CliCommandGroup::Check, &fl);
+    $ret r.exit_code == CliExitCode::OK && cli_signal_exit_code(15) == 143;
+}
+
+$export: $all;
+

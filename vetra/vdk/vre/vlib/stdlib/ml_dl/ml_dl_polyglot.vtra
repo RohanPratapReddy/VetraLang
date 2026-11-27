@@ -1,0 +1,317 @@
+$lang: 6;
+# ============================================================================
+# ML / DL POLYGLOT MIGRATIONS (vetra/lib/stdlib/ml_dl/ml_dl_polyglot.vtra)
+# Pure Vetra migrations from Python (PyTorch, JAX, Flax, vLLM), C++ (ggml, ONNX, TensorRT),
+# Rust (candle, burn, tokenizers), R (tidymodels, glmnet), Julia (Flux.jl, Zygote.jl).
+# ============================================================================
+
+$import: ./core;
+
+$struct: PyTorchDispatchKey {
+    str key_name;
+    uint32 priority;
+    bool autograd_enabled;
+}
+
+$impl: PyTorchDispatchKey {
+    $fn: new(key_name: str, priority: uint32, autograd_enabled: bool) -> PyTorchDispatchKey {
+        $ret PyTorchDispatchKey { key_name: key_name, priority: priority, autograd_enabled: autograd_enabled };
+    }
+
+    $mtd: should_record_grad() -> bool {
+        $ret $cslf.autograd_enabled && $cslf.key_name != "InferenceMode";
+    }
+}
+
+$struct: JaxPytreeFlattener {
+    uint64 leaf_count;
+    $list[uint64] arities;
+}
+
+$impl: JaxPytreeFlattener {
+    $fn: new() -> JaxPytreeFlattener {
+        $ret JaxPytreeFlattener { leaf_count: 0, arities: [] };
+    }
+
+    $mtd: register_node(arity: uint64) -> uint64 {
+        $cslf.arities.push(arity);
+        $cslf.leaf_count <- $cslf.leaf_count + arity;
+        $ret $cslf.leaf_count;
+    }
+}
+
+$struct: VllmContinuousScheduler {
+    uint64 max_num_seqs;
+    uint64 running_seqs;
+    uint64 waiting_seqs;
+}
+
+$impl: VllmContinuousScheduler {
+    $fn: new(max_num_seqs: uint64) -> VllmContinuousScheduler {
+        $ret VllmContinuousScheduler { max_num_seqs: max_num_seqs, running_seqs: 0, waiting_seqs: 0 };
+    }
+
+    $mtd: admit_request() -> bool {
+        $if ($cslf.running_seqs < $cslf.max_num_seqs) {
+            $cslf.running_seqs <- $cslf.running_seqs + 1;
+            $ret true;
+        }
+        $cslf.waiting_seqs <- $cslf.waiting_seqs + 1;
+        $ret false;
+    }
+}
+
+$struct: CppGgmlQuantBlock {
+    uint64 block_elems;
+    float64 delta_scale;
+    $list[int64] quants;
+}
+
+$impl: CppGgmlQuantBlock {
+    $fn: new(block_elems: uint64, delta_scale: float64, quants: $list[int64]) -> CppGgmlQuantBlock {
+        $ret CppGgmlQuantBlock { block_elems: block_elems, delta_scale: delta_scale, quants: quants };
+    }
+
+    $mtd: dequantize_dot(act: $list[float64]) -> float64 {
+        $var: float64 acc <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.quants.len() && i < act.len()) {
+            acc <- acc + (($cslf.quants[i] as float64) * $cslf.delta_scale) * act[i];
+            i <- i + 1;
+        }
+        $ret acc;
+    }
+}
+
+$struct: CppOnnxGraphSession {
+    str execution_provider;
+    uint64 opt_level;
+    uint64 node_count;
+}
+
+$impl: CppOnnxGraphSession {
+    $fn: new(execution_provider: str, opt_level: uint64, node_count: uint64) -> CppOnnxGraphSession {
+        $ret CppOnnxGraphSession {
+            execution_provider: execution_provider, opt_level: opt_level, node_count: node_count
+        };
+    }
+
+    $mtd: fused_node_estimate() -> uint64 {
+        $if ($cslf.opt_level >= 2) { $ret ($cslf.node_count * 3) / 4; }
+        $ret $cslf.node_count;
+    }
+}
+
+$struct: RustCandleVarBuilder {
+    str prefix;
+    MlDType dtype;
+    uint64 loaded_tensors;
+}
+
+$impl: RustCandleVarBuilder {
+    $fn: new(prefix: str, dtype: MlDType) -> RustCandleVarBuilder {
+        $ret RustCandleVarBuilder { prefix: prefix, dtype: dtype, loaded_tensors: 0 };
+    }
+
+    $mtd: child(sub: str) -> RustCandleVarBuilder {
+        $ret RustCandleVarBuilder::new($cslf.prefix + "." + sub, $cslf.dtype);
+    }
+
+    $mtd: load_tensor_count(n: uint64) -> uint64 {
+        $cslf.loaded_tensors <- $cslf.loaded_tensors + n;
+        $ret $cslf.loaded_tensors;
+    }
+}
+
+$struct: RustHfBpeTokenizer {
+    uint64 vocab_size;
+    uint64 merge_count;
+    uint64 unk_id;
+}
+
+$impl: RustHfBpeTokenizer {
+    $fn: new(vocab_size: uint64, merge_count: uint64, unk_id: uint64) -> RustHfBpeTokenizer {
+        $ret RustHfBpeTokenizer { vocab_size: vocab_size, merge_count: merge_count, unk_id: unk_id };
+    }
+
+    $mtd: token_id_or_unk(cand_id: uint64) -> uint64 {
+        $if (cand_id < $cslf.vocab_size) { $ret cand_id; }
+        $ret $cslf.unk_id;
+    }
+}
+
+$struct: RTidymodelsRecipe {
+    str outcome_col;
+    uint64 step_count;
+    bool prepped;
+}
+
+$impl: RTidymodelsRecipe {
+    $fn: new(outcome_col: str) -> RTidymodelsRecipe {
+        $ret RTidymodelsRecipe { outcome_col: outcome_col, step_count: 0, prepped: false };
+    }
+
+    $mtd: add_step_normalize() -> uint64 {
+        $cslf.step_count <- $cslf.step_count + 1;
+        $ret $cslf.step_count;
+    }
+
+    $mtd: prep() -> bool {
+        $cslf.prepped <- $cslf.step_count > 0;
+        $ret $cslf.prepped;
+    }
+}
+
+$struct: JuliaFluxChain {
+    uint64 layer_count;
+    $list[uint64] layer_widths;
+}
+
+$impl: JuliaFluxChain {
+    $fn: new(layer_widths: $list[uint64]) -> JuliaFluxChain {
+        $ret JuliaFluxChain { layer_count: layer_widths.len(), layer_widths: layer_widths };
+    }
+
+    $mtd: total_dense_params() -> uint64 {
+        $if ($cslf.layer_widths.len() < 2) { $ret 0; }
+        $var: uint64 total <- 0;
+        $var: uint64 i <- 1;
+        $while (i < $cslf.layer_widths.len()) {
+            total <- total + ($cslf.layer_widths[i - 1] * $cslf.layer_widths[i]) + $cslf.layer_widths[i];
+            i <- i + 1;
+        }
+        $ret total;
+    }
+}
+
+$struct: SklearnPipelineTransformer {
+    $list[str] stage_names;
+    bool fitted;
+}
+
+$impl: SklearnPipelineTransformer {
+    $fn: new(stage_names: $list[str]) -> SklearnPipelineTransformer {
+        $ret SklearnPipelineTransformer { stage_names: stage_names, fitted: false };
+    }
+
+    $mtd: fit_transform_count() -> uint64 {
+        $cslf.fitted <- true;
+        $ret $cslf.stage_names.len();
+    }
+}
+
+$struct: FlaxLinenModuleState {
+    str scope_name;
+    uint64 param_count;
+    uint64 batch_stats_count;
+}
+
+$impl: FlaxLinenModuleState {
+    $fn: init(scope_name: str, param_count: uint64, batch_stats_count: uint64) -> FlaxLinenModuleState {
+        $ret FlaxLinenModuleState {
+            scope_name: scope_name, param_count: param_count, batch_stats_count: batch_stats_count
+        };
+    }
+
+    $mtd: total_state_leaves() -> uint64 {
+        $ret $cslf.param_count + $cslf.batch_stats_count;
+    }
+}
+
+$struct: TensorRtEngineProfile {
+    uint64 min_batch;
+    uint64 opt_batch;
+    uint64 max_batch;
+    bool fp16_enabled;
+}
+
+$impl: TensorRtEngineProfile {
+    $fn: new(min_batch: uint64, opt_batch: uint64, max_batch: uint64, fp16_enabled: bool) -> TensorRtEngineProfile {
+        $ret TensorRtEngineProfile {
+            min_batch: min_batch, opt_batch: opt_batch, max_batch: max_batch, fp16_enabled: fp16_enabled
+        };
+    }
+
+    $mtd: accepts_batch(b: uint64) -> bool {
+        $ret b >= $cslf.min_batch && b <= $cslf.max_batch;
+    }
+}
+
+$struct: RustBurnModuleState {
+    str backend_name;
+    uint64 record_items;
+}
+
+$impl: RustBurnModuleState {
+    $fn: new(backend_name: str, record_items: uint64) -> RustBurnModuleState {
+        $ret RustBurnModuleState { backend_name: backend_name, record_items: record_items };
+    }
+
+    $mtd: is_ready() -> bool {
+        $ret $cslf.record_items > 0;
+    }
+}
+
+$struct: RGlmnetPenaltyPath {
+    float64 alpha_mix;
+    $list[float64] lambdas;
+}
+
+$impl: RGlmnetPenaltyPath {
+    $fn: new(alpha_mix: float64, lambdas: $list[float64]) -> RGlmnetPenaltyPath {
+        $ret RGlmnetPenaltyPath { alpha_mix: alpha_mix, lambdas: lambdas };
+    }
+
+    $mtd: effective_l1(idx: uint64) -> float64 {
+        $if (idx >= $cslf.lambdas.len()) { $ret 0.0; }
+        $ret $cslf.alpha_mix * $cslf.lambdas[idx];
+    }
+}
+
+$struct: JuliaZygotePullback {
+    float64 primal_val;
+    float64 seed_cotangent;
+}
+
+$impl: JuliaZygotePullback {
+    $fn: new(primal_val: float64, seed_cotangent: float64) -> JuliaZygotePullback {
+        $ret JuliaZygotePullback { primal_val: primal_val, seed_cotangent: seed_cotangent };
+    }
+
+    $mtd: pullback_scale(local_deriv: float64) -> float64 {
+        $ret $cslf.seed_cotangent * local_deriv;
+    }
+}
+
+$struct: DiffusersUnetsScheduler {
+    uint64 num_inference_steps;
+    float64 guidance_scale;
+}
+
+$impl: DiffusersUnetsScheduler {
+    $fn: new(num_inference_steps: uint64, guidance_scale: float64) -> DiffusersUnetsScheduler {
+        $ret DiffusersUnetsScheduler {
+            num_inference_steps: num_inference_steps, guidance_scale: guidance_scale
+        };
+    }
+
+    $mtd: cfg_combine(uncond: float64, cond: float64) -> float64 {
+        $ret uncond + $cslf.guidance_scale * (cond - uncond);
+    }
+}
+
+$fn: ml_dl_ml_dl_polyglot_smoke_test() -> bool {
+    $var: PyTorchDispatchKey dk <- PyTorchDispatchKey::new("CUDA", 10, true);
+    $var: JaxPytreeFlattener pt <- JaxPytreeFlattener::new();
+    $var: uint64 leaves <- pt.register_node(3);
+    $var: VllmContinuousScheduler vs <- VllmContinuousScheduler::new(4);
+    $var: bool adm <- vs.admit_request();
+    $var: CppGgmlQuantBlock gb <- CppGgmlQuantBlock::new(4, 0.5, [2, 4]);
+    $var: float64 gdot <- gb.dequantize_dot([1.0, 1.0]);
+    $var: JuliaFluxChain fc <- JuliaFluxChain::new([4, 8, 2]);
+    $var: TensorRtEngineProfile trt <- TensorRtEngineProfile::new(1, 8, 32, true);
+    $var: DiffusersUnetsScheduler diff <- DiffusersUnetsScheduler::new(20, 7.5);
+    $ret dk.should_record_grad() && leaves == 3 && adm && gdot == 3.0 && fc.total_dense_params() == 58 && trt.accepts_batch(8) && diff.cfg_combine(1.0, 3.0) == 16.0;
+}
+
+$export: $all;

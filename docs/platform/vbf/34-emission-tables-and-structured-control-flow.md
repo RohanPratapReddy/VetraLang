@@ -14,7 +14,8 @@
 7. [Residual Constructs and Representability](#7-residual-constructs-and-representability)
 8. [Verification of an Emission Table](#8-verification-of-an-emission-table)
 9. [Add-Only `.vbfs` Declarations](#9-add-only-vbfs-declarations)
-10. [Cross-Links](#10-cross-links)
+10. [Unified 64-Bit Framing, `0x04` Reverse Emission, and `adv-math-calc` DAG Emission (Additive)](#10-unified-64-bit-framing-0x04-reverse-emission-and-adv-math-calc-dag-emission-additive)
+11. [Cross-Links](#11-cross-links)
 
 ---
 
@@ -153,6 +154,14 @@ emhtdecl    = "emht" entity { tagword int } NL ;
 
 The operations print as `(u) -> - : frt.enter`, `(u) -> - : frt.leave`, `(u, [args]) -> %v : pay.run`, `(%v) -> %v : exc.class`, `() -> - : frt.poll`. Canonical printing orders declarations by their section kind and rows ascending; the assembler accepts them only with the feature word `poly` (`features poly`).
 
-# 10. Cross-Links
+# 10. Unified 64-Bit Framing, `0x04` Reverse Emission, and `adv-math-calc` DAG Emission (Additive)
+
+| Feature | Emission Rule |
+| :--- | :--- |
+| **`0x04` Translational Engine (Pure Vetra / Mixed / Pure Foreign)** | `.vemt` tables drive the **Reverse** pipeline (`Vetra/VBF/DCVBF -> Target Source -> Compile & Exec`), complementing **Forward** lowering (`Foreign -> VBF/DCVBF -> Machine Code`). **Pure Vetra**, **Mixed (Vetra + Foreign)**, and **Pure Foreign** units share the same structured control-flow recovery (Section 4) and shim prelude (Section 6). |
+| **Unified 64-Bit Domains in `.vemt`** | `[Byte 7 MSB Classifier:8 \| Bytes 6..4 Header:24 \| Bytes 3..0 Payload/IDs:32]` (UVCF `Domain 26` subtype `3`, `N=64`): `0x20–0x24` system domains (`0x21` `D_32` dtypes, `0x23` Math/Science/Automata/Engines, `0x24` Fixed Constants `0x0000–0x00CF`) map to `.vemt` type/operation/constant rows; `0x81` emits DCVBF Comments/Docstrings/Trivia; `0x82` Dynamic Packages and `0x83` Dynamic Imports (`IMPI`/`FRIT`/`RIMP`) emit target import/require headers; `0x84` Dynamic Modules & Containers (`$mod`/`$struct`/`$cls`/`$fn`/`$trait`/`$enum`/`$stmac`/`$pl`/`$ppl`/Foreign `PGLM`/`GPUM`) emit structured declarations. |
+| **`adv-math-calc` & UVCF Emission** | `0x84` containers linked to `SEMH(43)` (`canonical_dataflow` `h7`/`h3`/`h1`, `D_32` domain/codomain, differentiability, piecewise breakpoints) and `GRAD(42)`/`GRPH(8)`/`INOD(16)`/`ELNK(41)` UVCF DAGs emit idiomatic piecewise/calculus/transform/tensor code. Large homogeneous `CNST`/`DATA`, tensors, and `INOD`/`ELNK` arrays unpack from UVCF (`[Count:32 \| Value:32]` + `K*N`, `compressed=1` `[codec:16][raw_length:64][frame]`, `1024×` cap) prior to template substitution. |
+
+# 11. Cross-Links
 
 [`32-polyglot-sections-and-foreign-lowering.md`](32-polyglot-sections-and-foreign-lowering.md) · [`33-polyglot-worked-example.md`](33-polyglot-worked-example.md) · [`17-textual-form-vbfs.md`](17-textual-form-vbfs.md) · [`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md) · [`6-operation-set.md`](6-operation-set.md) · [`../dcvbf/8-emission-and-back-conversion-procedures.md`](../dcvbf/8-emission-and-back-conversion-procedures.md) · [`../../engines/translational-engine.md`](../../engines/translational-engine.md) Part 25 · [`../../engines/memory-safety.md`](../../engines/memory-safety.md) Section 18.11

@@ -16,6 +16,7 @@
 8. [Open Points](#8-open-points)
 9. [Cross-Links](#9-cross-links)
 10. [DCVBF: The Recoverable Variant](#10-dcvbf-the-recoverable-variant)
+11. [Unified 64-Bit Framing, UVCF Storage, and Analytical DAGs (Additive)](#11-unified-64-bit-framing-uvcf-storage-and-analytical-dags-additive)
 
 ---
 
@@ -176,3 +177,15 @@ Plain VBF is **not** designed for source recovery: it holds no names at all, loo
 | trust | recovery requires the VC; the format of the certificate and the checks belong to the DCVBF set |
 
 This set keeps its section ids, feature bits and version rules stable so DCVBF can extend them ([`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md)).
+
+---
+
+# 11. Unified 64-Bit Framing, UVCF Storage, and Analytical DAGs (Additive)
+
+The v2.0 profile above is extended additively by the **Unified 64-Bit (8-Byte) Word Framing**, **UVCF** bulk storage, and the **`adv-math-calc`** analytical signature & DAG pipeline (preserving all v2.0 semantics, `.vmar` lowering, and DCVBF recovery contracts):
+
+| Layer | Specification | Relation to VIR / `.vmar` / Source |
+| :--- | :--- | :--- |
+| **Unified 64-Bit Word Framing** | `[Byte 7 MSB Classifier:8 (bits[63:56]) \| Bytes 6..4 Header:24 (bits[55:32]) \| Bytes 3..0 Payload/IDs:32 (bits[31:0])]` (UVCF `Domain 26` subtype `3`, `N=64`) | `0x00`: 56-bit Error Band (`[0x00:8 \| ns:24 \| local:32]`, `err.vrg`, `ns` `0..16777215`); `0x01`: Signals/Syscalls/`SIGTERM`/IRQs (3B ~1–10 cycle Ring-0<->3 Fast-Ctrl for `__pipeline__`/`__vetragot__`/`__vctrl__` governing `n >> 10,000` serial/parallel async tasks + 4B bands/wave desc); `0x02`: `$vmem` Control; `0x03`: Dunders & Kernels; `0x04`: Translational Engine (**Forward**: Foreign -> VBF/DCVBF -> Machine Code; **Reverse**: Vetra/VBF/DCVBF -> Target Source -> Compile & Exec); `0x05–0x1F`: Reserved (`27`); `0x20–0x24`: 5 Consolidated System Domains (`0x20` Core/ALU/Control/Containers, `0x21` `D_32` Dtypes, `0x22` IO/Formatting, `0x23` Math/Science/Automata/Engines, `0x24` Fixed Constants `0x0000–0x00CF`); `0x25–0x7F`: Free Sys (`91`); `0x80`: User Custom IRQs (`R3<->R3` + `0x80->0x01` chaining); `0x81`: DCVBF Comments/Docstrings/Trivia; `0x82`: Dynamic Packages; `0x83`: Dynamic Imports (`IMPI`/`FRIT`/`RIMP`); `0x84`: Dynamic Modules & Containers (`$mod`/`$struct`/`$cls`/`$fn`/`$trait`/`$enum`/`$stmac`/`$pl`/`$ppl`/Foreign `PGLM`/`GPUM`); `0x85–0xFF`: Dynamic Workspace/3rd-Party/FFI/JIT |
+| **UVCF Bulk Storage & Compression** | [`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md): 8-byte header factoring (`[Count:32 \| Value:32]` + `K*N` payload) | Used for large homogeneous values (`CNST`/`DATA`, tensors, `INOD`/`ELNK` DAG arrays) and `Domain 26` subtype `3` (`N=64`) word streams; supports `compressed=1` (`[codec:16][raw_length:64][frame]`, `1024×` cap), `encrypted=1`, and `sealed=1` |
+| **`adv-math-calc` Analytical Signatures & DAGs** | `$fn`, `$cls`/`$struct`, `$piecewise`, `$pl`/`$ppl`, `$stmac`, `$tensor`/`$poly` emit `0x84` container words | Linked to `SEMH(43)` (`canonical_dataflow` `h7`/`h3`/`h1` + domain/codomain `D_32`, differentiability, piecewise breakpoints) and `GRPH(8)`/`INOD(16)`/`ELNK(41)`/`GRAD(42)` UVCF DAGs for calculus (gradients, integrals, limits, residues, ODE/PDE), transforms, discrete/logic/proofs, and math/series |

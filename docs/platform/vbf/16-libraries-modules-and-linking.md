@@ -15,7 +15,8 @@
 7. [Type Identity Values (`$typeid`) Carry No Name](#7-type-identity-values-typeid-carry-no-name)
 8. [Initialization Order](#8-initialization-order)
 9. [Cross-Compilation With Libraries](#9-cross-compilation-with-libraries)
-10. [Cross-Links](#10-cross-links)
+10. [Unified 64-Bit Dynamic Linking (`0x04`, `0x82`–`0x84`), UVCF, and `adv-math-calc` (Additive)](#10-unified-64-bit-dynamic-linking-0x04-0x82-0x84-uvcf-and-adv-math-calc-additive)
+11. [Cross-Links](#11-cross-links)
 
 ---
 
@@ -161,6 +162,18 @@ VBF has no static initializer section. Global initializers are constants (the `i
 
 A cross build on host `H` for target `T` imports libraries as VBF (not as host objects): the VDK lowers the merged module for `T` with `T`'s standard library, which is available as VBF in the VDK ([`../vdk/10-cross-compilation-and-target-matrices.md`](../vdk/10-cross-compilation-and-target-matrices.md) Section 6). The VBF form of the standard library is therefore a VDK installation component, and the VRE ships the lowered form; the same module bytes (`core_hash`) produce both, which is how the rebuild check `vre-verify --rebuild` ([`../vre/7-installation-upgrade-and-distribution.md`](../vre/7-installation-upgrade-and-distribution.md) Section 10) can compare a lowered library with its VBF source of truth.
 
-# 10. Cross-Links
+# 10. Unified 64-Bit Dynamic Linking (`0x04`, `0x82`–`0x84`), UVCF, and `adv-math-calc` (Additive)
+
+Within the Unified 64-Bit (8-Byte) Word Framing (`[Byte 7 MSB Classifier:8 (bits[63:56]) | Bytes 6..4 Header:24 (bits[55:32]) | Bytes 3..0 Payload/IDs:32 (bits[31:0])]`, UVCF `Domain 26` subtype `3`, `N=64`), library packaging, imports, and polyglot linking map to dedicated MSB bands:
+
+| Band / Mechanism | Role in Linking & Lowering |
+| :--- | :--- |
+| **`0x82` Dynamic Packages** | Package-level identity and `.vlib`/`.vdep` closure metadata in 64-bit framed streams. |
+| **`0x83` Dynamic Imports (`IMPI`/`FRIT`/`RIMP`)** | Binds VBF `IMPI` (`core_hash` + ordinals), foreign runtime imports `FRIT`, and DCVBF `RIMP` import statements uniformly across link units. |
+| **`0x84` Dynamic Modules & Containers** | Frames `$mod`, `$struct`, `$cls`, `$fn`, `$trait`, `$enum`, `$stmac`, `$pl`, `$ppl`, and Foreign `PGLM`/`GPUM` containers; `0x85–0xFF` carries Dynamic Workspace/3rd-Party/FFI/JIT extensions. |
+| **`0x04` Translational Engine (Pure Vetra / Mixed / Pure Foreign)** | **Pure Vetra**: links `0x82–0x84` closures via `IMPI` and lowers to native/VVM targets. **Mixed (Vetra + Foreign)**: resolves `0x83` (`IMPI` + `FRIT`) and `0x84` (`$mod`/`$fn` + `PGLM`/`GPUM`), running **Forward** lowering (`Foreign -> VBF/DCVBF -> Machine Code`) or **Reverse** emission (`Vetra/VBF/DCVBF -> Target Source -> Compile & Exec`). **Pure Foreign**: links `PGLM`/`GPUM`/`FRIT`/`FPAY` closures and executes Forward lowering or Reverse emission without a Vetra entry point. |
+| **UVCF & `adv-math-calc` Across `vbf link`** | Linked `CNST`/`DATA`, tensors, and `INOD`/`ELNK` DAG arrays use UVCF (`[Count:32 \| Value:32]` + `K*N` payload, `compressed=1` `[codec:16][raw_length:64][frame]` with `1024×` cap, `encrypted=1`, `sealed=1`). `vbf link` remaps `0x84` container uids and preserves `SEMH(43)` (`canonical_dataflow` `h7`/`h3`/`h1`, `D_32` domain/codomain, differentiability, piecewise breakpoints) and `GRAD(42)`/`GRPH(8)`/`INOD(16)`/`ELNK(41)` DAGs across merged modules. |
+
+# 11. Cross-Links
 
 [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) · [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) · [`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) · [`14-lowering-to-backends.md`](14-lowering-to-backends.md) · [`19-tooling-and-cli-commands.md`](19-tooling-and-cli-commands.md) · [`../vre/3-module-discovery-resolution-and-versioning.md`](../vre/3-module-discovery-resolution-and-versioning.md) · [`../vre/4-standard-library-as-shipped.md`](../vre/4-standard-library-as-shipped.md) · [`../../conventions/modules-and-package-manager.md`](../../conventions/modules-and-package-manager.md) · [`../../conventions/imports-and-exports.md`](../../conventions/imports-and-exports.md) · [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md)

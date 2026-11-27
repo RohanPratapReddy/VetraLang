@@ -1,0 +1,72 @@
+$lang: 6;
+# ============================================================================
+# PACKAGE FACADE (vetra/lib/_base/routines/vpi.vtra)
+# Spec: docs/std/{core,crypto,cache,systems}/std-*-library.md; docs/engines/memory-safety.md; docs/conventions/imports-and-exports.md §11
+# ============================================================================
+
+$pub $module: core;
+$pub $module: scheduler_tc;
+$pub $module: pipelines_rob;
+$pub $module: async_context;
+$pub $module: routines_ext;
+$pub $module: routines_polyglot;
+$pub $module: routines_systems_polyglot;
+
+$const: str BASE_ROUTINES_PKG_NAME <- "std_base_routines";
+$const: uint32 BASE_ROUTINES_REEXPORT_COUNT <- 85;
+
+# --- Exhaustive Selective Import from ./core (24 public symbols) ---
+$import: ./core::{
+    RTN_DEFAULT_STACK_BYTES, RTN_MICRO_FRAME_MAX_BYTES, RTN_NANO_GPR_SLOTS,
+    RTN_PREEMPT_QUANTUM_US, RTN_ROB_MAX_ENTRIES, RoutinesError, RoutineScale, RoutineExecMode,
+    RoutinePriority, WorkStealingMode, RtnHazardKind, RtnBackpressureAction, rtn_error_code,
+    rtn_scale_default_stack, $state_rtn_exec_created, $state_rtn_exec_queued_local,
+    $state_rtn_exec_stolen_global, $state_rtn_exec_running_smt, $state_rtn_exec_chan_blocked,
+    $state_rtn_exec_preempted, $state_rtn_exec_completed, $state_rtn_exec_cancelled,
+    routines_execution_fsm, routines_core_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./scheduler_tc (7 public symbols) ---
+$import: ./scheduler_tc::{
+    ChaseLevTaskDeque, WorkStealingScheduler, BackpressureController,
+    TrafficControllerGovernor, SchedEvent, EventScheduler, routines_scheduler_tc_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./pipelines_rob (6 public symbols) ---
+$import: ./pipelines_rob::{
+    ReorderBuffer, PipelineLatch, PipelineHazardUnit, SerialPipeline,
+    ParallelSuperscalarPipeline, routines_pipelines_rob_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./async_context (9 public symbols) ---
+$import: ./async_context::{
+    StopToken, StopSource, RoutineHandle, TaskGroup, AsyncScope, ContextToken,
+    ExecutionContext, ContextVar, routines_async_context_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./routines_ext (9 public symbols) ---
+$import: ./routines_ext::{
+    CoroutineFramePool, StructuredCancelTree, PriorityWorkStealingPool, DeadlineWheelScheduler,
+    AdaptiveBackpressureQueue, ReactiveStreamSubscription, PipelineStageMetrics,
+    SupervisionRestartPolicy, routines_routines_ext_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./routines_polyglot (13 public symbols) ---
+$import: ./routines_polyglot::{
+    LoomVirtualThreadCarrier, LoomContinuationScope, StructuredTaskScope, ScopedValueSnapshot,
+    JsEventLoopScheduler, JsPromiseWithResolvers, JsAsyncDisposableStack, PyAsyncioTaskGroup,
+    PyContextVarsHamt, RCoroGenerator, RLaterEventLoop, RPromisesChain,
+    routines_routines_polyglot_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./routines_systems_polyglot (17 public symbols) ---
+$import: ./routines_systems_polyglot::{
+    CppCoroutinePromise, CppSymmetricTransfer, StdExecSenderPipeline, StdExecRunLoop,
+    StdExecWhenAllState, BoostFiberStealer, GoGmpLocalRunQueue, GoGmpGlobalScheduler,
+    GoSysmonPreemptor, GoStackCopier, TokioWorkerStealer, TokioCoopBudget, TokioJoinSet,
+    TokioCancelTree, RustWakerVtableState, FuturesUnorderedQueue,
+    routines_routines_systems_polyglot_smoke_test
+};
+
+$export: $all;
+# exports: end

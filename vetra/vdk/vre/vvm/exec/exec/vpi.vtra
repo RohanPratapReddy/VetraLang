@@ -1,0 +1,47 @@
+$lang: 6;
+# ============================================================================
+# PACKAGE FACADE (vetra/vdk/vre/vvm/exec/exec/vpi.vtra)
+# ============================================================================
+
+$pub $module: core;
+$pub $module: sched;
+$pub $module: async;
+
+$const: str EXEC_PKG_NAME <- "vdk_vre_vvm_exec";
+$const: uint32 EXEC_PKG_REEXPORT_COUNT <- 54;
+
+$import: ./core::{
+    ExecEngineError, exec_error_to_vbf_word64, RoutineScale, ExecModel,
+    ArchMemoryOrder, SpawnOpts, PoolStats, CheckpointPolicy,
+    EARLY_BOOT_ARENA_BYTES, EarlyBootstrapAllocator, HardwareHandoverContext,
+    RuntimeBootstrapper, $state_runtime_entry_trapped,
+    $state_runtime_early_alloc_active, $state_runtime_hardware_probed,
+    $state_runtime_vmem_mapped, $state_runtime_subsystems_ignited,
+    $state_runtime_main_dispatched, runtime_bootstrap_ignition_fsm
+};
+$import: ./sched::{
+    RoutineHandle, TrafficController, WorkStealingPool, mise_vote_arbiter,
+    GilScope, DlpackDescriptor, dlpack_validate_pair
+};
+$import: ./async::{
+    pipeline_commit_slot_sync, page_migrate_async, cache_flush_line,
+    cache_writeback_line, cache_set_cat_mask, gc_collect, dfrag_compact,
+    PingPongCheckpoint, checkpoint_now, checkpoint_restore,
+    $state_async_idle, $state_async_pipeline_waitlist,
+    $state_async_lookahead_predicting, $state_async_pipeline_prearmed,
+    $state_async_rate_limited, $state_async_worker_scaling,
+    $state_async_os_giveaway_yielding, $state_async_dispatched,
+    $state_async_in_flight, $state_async_intr_top_half,
+    $state_async_intr_bottom_half, $state_async_near_miss_repurposed,
+    $state_async_completed, $state_async_catastrophic_fault,
+    $state_async_sync_fallback, UniversalAsyncInterruptCoordinatorFSM,
+    exec_smoke_test
+};
+
+$fn: exec_all_smoke_tests() -> bool {
+    $ret exec_smoke_test();
+}
+
+$export: $all;
+# exports: end
+

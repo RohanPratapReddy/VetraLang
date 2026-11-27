@@ -1,0 +1,167 @@
+$lang: 6;
+# ============================================================================
+# GRAPHS & RULE-TREE FORMAT CORE (vetra/lib/stdlib/graphs/core.vtra)
+# .vgr and .vgt .. .vhnk magic bytes, header constants, and @error_band enums.
+# ============================================================================
+
+$const: uint32 VGR_MAGIC_U32         <- 0x56475231; # "VGR1"
+$const: uint16 VGR_VERSION_U16       <- 1;
+$const: uint64 VGR_HEADER_SIZE       <- 64;
+$const: uint64 VGR_SECTION_ALIGN     <- 64;
+
+# 23 Frozen Rule-Tree Container Magic Bytes (.vgt .. .vhnk)
+$const: uint32 VGT_GRAD_MAGIC        <- 0x56475401; # .vgt  GradTreeContainer
+$const: uint32 VINT_INTEGRAL_MAGIC   <- 0x56494E02; # .vint IntegralTreeContainer
+$const: uint32 VLIM_LIMIT_MAGIC      <- 0x564C4D03; # .vlim LimitTreeContainer
+$const: uint32 VRES_RESIDUE_MAGIC    <- 0x56525304; # .vres ResidueTreeContainer
+$const: uint32 VCRL_CURL_MAGIC       <- 0x56435205; # .vcrl CurlTreeContainer
+$const: uint32 VDIV_DIV_MAGIC        <- 0x56445606; # .vdiv DivergenceTreeContainer
+$const: uint32 VODE_ODE_MAGIC        <- 0x564F4407; # .vode OdeTreeContainer
+$const: uint32 VPDE_PDE_MAGIC        <- 0x56504408; # .vpde PdeTreeContainer
+$const: uint32 VFEX_FACTOR_MAGIC     <- 0x56465809; # .vfex FactorExpandTreeContainer
+$const: uint32 VSLV_SOLVE_MAGIC      <- 0x56534C0A; # .vslv SolveTreeContainer
+$const: uint32 VEIG_EIGEN_MAGIC      <- 0x5645470B; # .veig EigenTreeContainer
+$const: uint32 VMAT_MATRIX_MAGIC     <- 0x564D540C; # .vmat MatrixTreeContainer
+$const: uint32 VPFR_PARTFRAC_MAGIC   <- 0x5650460D; # .vpfr PartialFractionTreeContainer
+$const: uint32 VSEQ_SEQUENCE_MAGIC   <- 0x5653510E; # .vseq SequenceTreeContainer
+$const: uint32 VSER_SERIES_MAGIC     <- 0x5653520F; # .vser SeriesTreeContainer
+$const: uint32 VFTR_FOURIER_MAGIC    <- 0x56465410; # .vftr FourierTreeContainer
+$const: uint32 VIFR_INVFOURIER_MAGIC <- 0x56494611; # .vifr InvFourierTreeContainer
+$const: uint32 VLPL_LAPLACE_MAGIC    <- 0x564C5012; # .vlpl LaplaceTreeContainer
+$const: uint32 VILP_INVLAPLACE_MAGIC <- 0x56494C13; # .vilp InvLaplaceTreeContainer
+$const: uint32 VZTR_ZTRANS_MAGIC     <- 0x565A5414; # .vztr ZTransformTreeContainer
+$const: uint32 VIZT_INVZTRANS_MAGIC  <- 0x56495A15; # .vizt InvZTransformTreeContainer
+$const: uint32 VMLN_MELLIN_MAGIC     <- 0x564D4C16; # .vmln MellinTreeContainer
+$const: uint32 VHNK_HANKEL_MAGIC     <- 0x56484E17; # .vhnk HankelTreeContainer
+
+# ============================================================================
+# SECTION 1: REGISTERED @error_band ENUMS (graphs/core.vtra ONLY)
+# ============================================================================
+
+@error_band("E12600..E12619")
+$enum: VgrFormatError : uint16 {
+    ERR_VGR_BAD_MAGIC         = 12600,
+    ERR_VGR_UNSUPPORTED_VER   = 12601,
+    ERR_VGR_BAD_HEADER_SIZE   = 12602,
+    ERR_VGR_CRC_MISMATCH      = 12603,
+    ERR_VGR_SECTION_OOB       = 12604,
+    ERR_VGR_ALIGN_VIOLATION   = 12605,
+    ERR_VGR_CSR_OFFSET_SORT   = 12606,
+    ERR_VGR_LOUDS_BIT_OOB     = 12607,
+    ERR_VGR_COL_LEN_MISMATCH  = 12608,
+    ERR_VGR_SLICE_EMPTY       = 12609
+}
+
+@error_band("E12620..E12979")
+$enum: RuleTreeContainerError : uint16 {
+    ERR_RTC_BAD_MAGIC         = 12620,
+    ERR_RTC_ARENA_FULL        = 12621,
+    ERR_RTC_PHF_COLLISION     = 12622,
+    ERR_RTC_PHF_MISS          = 12623,
+    ERR_RTC_EPOCH_STALE       = 12624,
+    ERR_RTC_FROZEN_WRITE      = 12625,
+    ERR_RTC_RULE_ID_OOB       = 12626,
+    ERR_RTC_DEPTH_LIMIT       = 12627,
+    ERR_RTC_SHADOW_MISMATCH   = 12628,
+    ERR_RTC_KIND_MISMATCH     = 12629
+}
+
+$fn: vgr_format_error_code(err: VgrFormatError) -> uint16 { $ret err as uint16; }
+$fn: rule_tree_container_error_code(err: RuleTreeContainerError) -> uint16 { $ret err as uint16; }
+
+# ============================================================================
+# SECTION 2: CORE GRAPH FORMAT DESCRIPTORS & HASH HELPERS
+# ============================================================================
+
+$enum: VgrSectionKind : uint8 {
+    SEC_CSR_TOPOLOGY = 0,
+    SEC_LOUDS_TREE = 1,
+    SEC_NODE_PROPS = 2,
+    SEC_EDGE_PROPS = 3,
+    SEC_STRING_POOL = 4,
+    SEC_RULE_ARENA = 5
+}
+
+$enum: VgrEdgeDirection : uint8 {
+    DIR_DIRECTED = 0,
+    DIR_UNDIRECTED = 1,
+    DIR_BIDIRECTED = 2
+}
+
+$enum: VgrCompressionKind : uint8 {
+    COMP_NONE = 0,
+    COMP_LZ4 = 1,
+    COMP_ZSTD = 2
+}
+
+$struct: VgrSliceRange {
+    uint64 start_idx;
+    uint64 end_idx;
+}
+
+$impl: VgrSliceRange {
+    $fn: new(start_idx: uint64, end_idx: uint64) -> VgrSliceRange {
+        $ret VgrSliceRange { start_idx: start_idx, end_idx: end_idx };
+    }
+
+    $mtd: len() -> uint64 {
+        $if ($cslf.end_idx <= $cslf.start_idx) { $ret 0; }
+        $ret $cslf.end_idx - $cslf.start_idx;
+    }
+}
+
+$fn: vgr_crc32_step(crc: uint32, byte_val: uint8) -> uint32 {
+    $var: uint32 c <- crc ^ (byte_val as uint32);
+    $var: uint64 b <- 0;
+    $while (b < 8) {
+        $if ((c & 1) != 0) { c <- (c >> 1) ^ 0xEDB88320; }
+        $else { c <- c >> 1; }
+        b <- b + 1;
+    }
+    $ret c;
+}
+
+$struct: VgrSectionEntry {
+    VgrSectionKind kind;
+    uint64 offset;
+    uint64 byte_len;
+    uint32 crc32;
+}
+
+$impl: VgrSectionEntry {
+    $fn: new(kind: VgrSectionKind, offset: uint64, byte_len: uint64, crc32: uint32) -> VgrSectionEntry {
+        $ret VgrSectionEntry { kind: kind, offset: offset, byte_len: byte_len, crc32: crc32 };
+    }
+
+    $mtd: end_offset() -> uint64 {
+        $ret $cslf.offset + $cslf.byte_len;
+    }
+}
+
+$fn: vgr_align_up(val: uint64, align: uint64) -> uint64 {
+    $if (align == 0) { $ret val; }
+    $var: uint64 rem <- val % align;
+    $if (rem == 0) { $ret val; }
+    $ret val + (align - rem);
+}
+
+$fn: vgr_fnv1a_64(seed: uint64, key: str) -> uint64 {
+    $var: uint64 h <- 0xCBF29CE484222325 ^ seed;
+    $var: uint64 n <- key.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        h <- h ^ ((i + 1) * 131);
+        h <- h * 0x100000001B3;
+        i <- i + 1;
+    }
+    $ret h;
+}
+
+$fn: graphs_core_smoke_test() -> bool {
+    $var: VgrSectionEntry sec <- VgrSectionEntry::new(VgrSectionKind::SEC_CSR_TOPOLOGY, 64, 128, 0x12345678);
+    $var: uint64 al <- vgr_align_up(65, VGR_SECTION_ALIGN);
+    $var: uint64 h <- vgr_fnv1a_64(0, "grad");
+    $ret sec.end_offset() == 192 && al == 128 && h != 0 && VGR_MAGIC_U32 == 0x56475231;
+}
+
+$export: $all;

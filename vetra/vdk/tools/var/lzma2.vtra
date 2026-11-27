@@ -1,0 +1,599 @@
+$lang: 6;
+# ============================================================================
+# VETRA-TUNED HYPER-FAST LOW-MEMORY LZMA2 CORE (VLZ2-Hyper)
+# Location: vetra/vdk/tools/var/lzma2.vtra
+# Specs: docs/platform/vbf/11-compression-and-size-analysis.md,
+#        docs/platform/vvm/17-compression-codec-catalog-and-frame-formats.md
+# ============================================================================
+
+$import: ../../vre/vlib/_base/errors/errors::{ vrg_pack_error_word64 };
+
+# ============================================================================
+# 1. ERROR BAND & RANGE CODER CONSTANTS (MSB 0x00 56-bit)
+# ============================================================================
+
+@error_band("E8400..E8419")
+$enum: VarCodecError : uint16 {
+    OK                                = 0,
+    ERR_VAR_INVALID_PROPS             = 8400,
+    ERR_VAR_BAD_CONTROL_BYTE          = 8401,
+    ERR_VAR_TRUNCATED_STREAM          = 8402,
+    ERR_VAR_BOMB_LIMIT_EXCEEDED       = 8403,
+    ERR_VAR_FRAME_TOO_LARGE           = 8404,
+    ERR_VAR_CRC32C_MISMATCH           = 8405,
+    ERR_VAR_BOUNDS_OVERFLOW           = 8406,
+    ERR_VAR_BAD_UVCF_HEADER           = 8407,
+    ERR_VAR_ENCRYPTED_BEFORE_COMPRESS = 8408,
+    ERR_VAR_DICT_MISMATCH             = 8409,
+    ERR_VAR_INVALID_CHUNK_INDEX       = 8410
+}
+
+$fn: var_error_to_vbf_word64(err: VarCodecError, ns24: uint32) -> uint64 {
+    $match: vrg_pack_error_word64(ns24, (err as uint16) as uint32) {
+        Result[uint64, int64]::Ok(w)  => { $ret w; },
+        Result[uint64, int64]::Err(_) => { $ret (err as uint16) as uint64; }
+    }
+}
+
+$const: uint32 VLZ2_BIT_MODEL_TOTAL <- 2048;
+$const: uint16 VLZ2_PROB_INIT       <- 1024;
+$const: uint8  VLZ2_MOVE_BITS       <- 5;
+$const: uint32 VLZ2_RANGE_TOP       <- 0x0100_0000;
+$const: uint8  VLZ2_CTRL_EOP        <- 0x00;
+$const: uint8  VLZ2_CTRL_RAW_RESET  <- 0x01;
+$const: uint8  VLZ2_CTRL_RAW_CONT   <- 0x02;
+$const: uint8  VLZ2_CTRL_LZMA_RESET <- 0xE0;
+
+# ============================================================================
+# 2. TUNED LZMA2 PROFILES & L2-RESIDENT MEMORY BUDGETS
+# ============================================================================
+
+$enum: VarLzma2Profile : uint8 {
+    HyperFast              = 0,   # dict=16 KiB, HT1, nice=16, pb=3 lc=0 (~80 KiB RAM)
+    BalancedVbf            = 1,   # dict=64 KiB, HT2, nice=32, pb=3 lc=0 (~256 KiB RAM)
+    CompactArchive         = 2,   # dict=256 KiB, HC4, nice=64, chunk=128 KiB (~1 MiB RAM)
+    DeterministicVlzCompat = 3    # dict=64 KiB, greedy VLZ compatibility mode
+}
+
+$struct: VarLzma2Config {
+    VarLzma2Profile profile;
+    uint32          dict_size;
+    uint8           hash_bits;
+    uint8           chain_depth;
+    uint16          nice_len;
+    uint8           lc;
+    uint8           lp;
+    uint8           pb;
+    uint32          chunk_size;
+    bool            vbf_shuffle8;
+    uint8           dict_id;
+}
+
+$fn: encode_props_byte(lc: uint8, lp: uint8, pb: uint8) -> Result[uint8, VarCodecError] {
+    $if (lc > 4 || lp > 4 || (lc + lp) > 4 || pb > 4) {
+        $ret Result[uint8, VarCodecError]::Err(VarCodecError::ERR_VAR_INVALID_PROPS);
+    }
+    $ret Result[uint8, VarCodecError]::Ok(((pb * 5 + lp) * 9 + lc) as uint8);
+}
+
+$struct: Lzma2Props {
+    uint8 lc;
+    uint8 lp;
+    uint8 pb;
+}
+
+$fn: decode_props_byte(props: uint8) -> Result[Lzma2Props, VarCodecError] {
+    $if (props > 224) {
+        $ret Result[Lzma2Props, VarCodecError]::Err(VarCodecError::ERR_VAR_INVALID_PROPS);
+    }
+    $var: uint8 lc <- props % 9;
+    $var: uint8 rem <- props / 9;
+    $var: uint8 lp <- rem % 5;
+    $var: uint8 pb <- rem / 5;
+    $if (lc > 4 || lp > 4 || (lc + lp) > 4 || pb > 4) {
+        $ret Result[Lzma2Props, VarCodecError]::Err(VarCodecError::ERR_VAR_INVALID_PROPS);
+    }
+    $ret Result[Lzma2Props, VarCodecError]::Ok(Lzma2Props { lc: lc, lp: lp, pb: pb });
+}
+
+$impl: VarLzma2Config {
+    $fn: for_profile(profile: VarLzma2Profile) -> VarLzma2Config {
+        $match: profile {
+            VarLzma2Profile::HyperFast => {
+                $ret VarLzma2Config {
+                    profile: profile, dict_size: 16384, hash_bits: 14,
+                    chain_depth: 1, nice_len: 16, lc: 0, lp: 0, pb: 3,
+                    chunk_size: 65536, vbf_shuffle8: true, dict_id: 0
+                };
+            },
+            VarLzma2Profile::BalancedVbf => {
+                $ret VarLzma2Config {
+                    profile: profile, dict_size: 65536, hash_bits: 15,
+                    chain_depth: 2, nice_len: 32, lc: 0, lp: 0, pb: 3,
+                    chunk_size: 65536, vbf_shuffle8: true, dict_id: 0
+                };
+            },
+            VarLzma2Profile::CompactArchive => {
+                $ret VarLzma2Config {
+                    profile: profile, dict_size: 262144, hash_bits: 16,
+                    chain_depth: 4, nice_len: 64, lc: 0, lp: 0, pb: 3,
+                    chunk_size: 131072, vbf_shuffle8: true, dict_id: 1
+                };
+            },
+            VarLzma2Profile::DeterministicVlzCompat => {
+                $ret VarLzma2Config {
+                    profile: profile, dict_size: 65536, hash_bits: 15,
+                    chain_depth: 1, nice_len: 273, lc: 0, lp: 0, pb: 0,
+                    chunk_size: 65536, vbf_shuffle8: false, dict_id: 0
+                };
+            }
+        }
+    }
+
+    $fn: estimate_encoder_ram_bytes($cslf) -> uint64 {
+        $var: uint64 hash_slots <- (1 as uint64) << ($cslf.hash_bits as uint64);
+        $var: uint64 ht_bytes <- hash_slots * 4 * ($cslf.chain_depth as uint64);
+        $var: uint64 prob_bytes <- ((0x300 as uint64) << (($cslf.lc + $cslf.lp) as uint64)) * 2 + 16384;
+        $ret ($cslf.dict_size as uint64) + ht_bytes + prob_bytes;
+    }
+
+    $fn: estimate_decoder_ram_bytes($cslf) -> uint64 {
+        $var: uint64 prob_bytes <- ((0x300 as uint64) << (($cslf.lc + $cslf.lp) as uint64)) * 2 + 16384;
+        $ret ($cslf.dict_size as uint64) + prob_bytes;
+    }
+}
+
+# ============================================================================
+# 3. BRANCHLESS BINARY RANGE CODER (NO-BRANCH PROBABILITY UPDATE)
+# ============================================================================
+
+$struct: RangeEncoder {
+    uint64       low;
+    uint32       range;
+    uint8        cache;
+    uint64       cache_size;
+    $list[uint8] out;
+}
+
+$impl: RangeEncoder {
+    $fn: new() -> RangeEncoder {
+        $ret RangeEncoder {
+            low:        0,
+            range:      0xFFFF_FFFF,
+            cache:      0,
+            cache_size: 1,
+            out:        $list[uint8]::new()
+        };
+    }
+
+    $fn: shift_low($cslf) -> void {
+        $var: uint32 low_hi <- ($cslf.low >> 32) as uint32;
+        $if ((($cslf.low & 0xFFFF_FFFF) < 0xFF00_0000) || (low_hi != 0)) {
+            $var: uint8 temp <- $cslf.cache;
+            $var: uint64 cs <- $cslf.cache_size;
+            $while (cs > 0) {
+                $cslf.out.push((temp + (low_hi as uint8)) & 0xFF);
+                temp <- 0xFF;
+                cs <- cs - 1;
+            }
+            $cslf.cache_size <- 0;
+            $cslf.cache <- (($cslf.low >> 24) & 0xFF) as uint8;
+        }
+        $cslf.cache_size <- $cslf.cache_size + 1;
+        $cslf.low <- ($cslf.low & 0x00FF_FFFF) << 8;
+    }
+
+    # Branchless update: eliminates mispredicts on 50/50 literal/match contexts
+    $fn: encode_bit_branchless($cslf, prob: uint16, bit: uint8) -> uint16 {
+        $var: uint32 bound <- ($cslf.range >> 11) * (prob as uint32);
+        $var: uint32 b <- (bit & 1) as uint32;
+        $var: uint32 mask <- 0 - b;
+        $cslf.low <- $cslf.low + ((bound as uint64) & (mask as uint64));
+        $cslf.range <- (bound & (~mask)) | (($cslf.range - bound) & mask);
+        $var: uint32 p <- prob as uint32;
+        $var: uint32 p0 <- p + ((VLZ2_BIT_MODEL_TOTAL - p) >> VLZ2_MOVE_BITS);
+        $var: uint32 p1 <- p - (p >> VLZ2_MOVE_BITS);
+        $var: uint16 next_p <- ((p0 & (~mask)) | (p1 & mask)) as uint16;
+        $while ($cslf.range < VLZ2_RANGE_TOP) {
+            $cslf.range <- $cslf.range << 8;
+            $cslf.shift_low();
+        }
+        $ret next_p;
+    }
+
+    $fn: encode_direct_bits($cslf, val: uint32, num_bits: uint8) -> void {
+        $var: uint8 i <- num_bits;
+        $while (i > 0) {
+            i <- i - 1;
+            $cslf.range <- $cslf.range >> 1;
+            $var: uint32 bit <- (val >> (i as uint32)) & 1;
+            $var: uint32 mask <- 0 - bit;
+            $cslf.low <- $cslf.low + (($cslf.range as uint64) & (mask as uint64));
+            $if ($cslf.range < VLZ2_RANGE_TOP) {
+                $cslf.range <- $cslf.range << 8;
+                $cslf.shift_low();
+            }
+        }
+    }
+
+    $fn: flush_canonical($cslf) -> $list[uint8] {
+        $var: uint8 i <- 0;
+        $while (i < 5) {
+            $cslf.shift_low();
+            i <- i + 1;
+        }
+        # Strip leading 0x00 byte per VLZ/LZMA canonical rule when len > 1
+        $if ($cslf.out.len() > 1 && $cslf.out[0] == 0) {
+            $cslf.out.remove(0);
+        }
+        $ret $cslf.out;
+    }
+}
+
+$struct: RangeDecoder {
+    uint32       range;
+    uint32       code;
+    uint64       pos;
+    uint8        virtual_zeros;
+    $list[uint8] src;
+}
+
+$impl: RangeDecoder {
+    $fn: init(src: $list[uint8]) -> Result[RangeDecoder, VarCodecError] {
+        $if (src.len() < 4) {
+            $ret Result[RangeDecoder, VarCodecError]::Err(VarCodecError::ERR_VAR_TRUNCATED_STREAM);
+        }
+        $var: uint32 c <- ((src[0] as uint32) << 24)
+            | ((src[1] as uint32) << 16)
+            | ((src[2] as uint32) << 8)
+            | (src[3] as uint32);
+        $ret Result[RangeDecoder, VarCodecError]::Ok(RangeDecoder {
+            range:         0xFFFF_FFFF,
+            code:          c,
+            pos:           4,
+            virtual_zeros: 0,
+            src:           src
+        });
+    }
+
+    $fn: next_byte($cslf) -> Result[uint8, VarCodecError] {
+        $if ($cslf.pos < $cslf.src.len()) {
+            $var: uint8 b <- $cslf.src[$cslf.pos];
+            $cslf.pos <- $cslf.pos + 1;
+            $ret Result[uint8, VarCodecError]::Ok(b);
+        }
+        $cslf.virtual_zeros <- $cslf.virtual_zeros + 1;
+        $if ($cslf.virtual_zeros > 5) {
+            $ret Result[uint8, VarCodecError]::Err(VarCodecError::ERR_VAR_TRUNCATED_STREAM);
+        }
+        $ret Result[uint8, VarCodecError]::Ok(0);
+    }
+
+    $fn: decode_bit_branchless($cslf, prob: uint16) -> Result[(uint8, uint16), VarCodecError] {
+        $var: uint32 bound <- ($cslf.range >> 11) * (prob as uint32);
+        $var: uint8 bit <- 0;
+        $var: uint32 next_p <- prob as uint32;
+        $if ($cslf.code < bound) {
+            $cslf.range <- bound;
+            next_p <- next_p + ((VLZ2_BIT_MODEL_TOTAL - next_p) >> VLZ2_MOVE_BITS);
+            bit <- 0;
+        } $else {
+            $cslf.code <- $cslf.code - bound;
+            $cslf.range <- $cslf.range - bound;
+            next_p <- next_p - (next_p >> VLZ2_MOVE_BITS);
+            bit <- 1;
+        }
+        $while ($cslf.range < VLZ2_RANGE_TOP) {
+            $match: $cslf.next_byte() {
+                Result[uint8, VarCodecError]::Err(e) => {
+                    $ret Result[(uint8, uint16), VarCodecError]::Err(e);
+                },
+                Result[uint8, VarCodecError]::Ok(nb) => {
+                    $cslf.range <- $cslf.range << 8;
+                    $cslf.code <- ($cslf.code << 8) | (nb as uint32);
+                }
+            }
+        }
+        $ret Result[(uint8, uint16), VarCodecError]::Ok((bit, next_p as uint16));
+    }
+
+    $fn: decode_direct_bits($cslf, num_bits: uint8) -> Result[uint32, VarCodecError] {
+        $var: uint32 res <- 0;
+        $var: uint8 i <- 0;
+        $while (i < num_bits) {
+            $cslf.range <- $cslf.range >> 1;
+            res <- res << 1;
+            $if ($cslf.code >= $cslf.range) {
+                $cslf.code <- $cslf.code - $cslf.range;
+                res <- res | 1;
+            }
+            $if ($cslf.range < VLZ2_RANGE_TOP) {
+                $match: $cslf.next_byte() {
+                    Result[uint8, VarCodecError]::Err(e) => {
+                        $ret Result[uint32, VarCodecError]::Err(e);
+                    },
+                    Result[uint8, VarCodecError]::Ok(nb) => {
+                        $cslf.range <- $cslf.range << 8;
+                        $cslf.code <- ($cslf.code << 8) | (nb as uint32);
+                    }
+                }
+            }
+            i <- i + 1;
+        }
+        $ret Result[uint32, VarCodecError]::Ok(res);
+    }
+}
+
+# ============================================================================
+# 4. L2-RESIDENT FLAT HASH MATCH FINDER & NATIVE LZMA2 CHUNK CODEC
+# ============================================================================
+
+$struct: HtMatch {
+    uint32 len;
+    uint32 dist;
+}
+
+$fn: ht_hash4(data: $list[uint8], pos: uint64, mask: uint32) -> uint32 {
+    $var: uint32 v <- (data[pos] as uint32)
+        | ((data[pos + 1] as uint32) << 8)
+        | ((data[pos + 2] as uint32) << 16)
+        | ((data[pos + 3] as uint32) << 24);
+    $ret ((v * 0x1E35_A7BD) >> 17) & mask;
+}
+
+$fn: encode_literal_probs(rc: RangeEncoder, probs: $list[uint16], b: uint8) -> $list[uint16] {
+    $var: uint32 m <- 1;
+    $var: uint8 i <- 8;
+    $while (i > 0) {
+        i <- i - 1;
+        $var: uint8 bit <- ((b >> i) & 1) as uint8;
+        probs[m] <- rc.encode_bit_branchless(probs[m], bit);
+        m <- (m << 1) | (bit as uint32);
+    }
+    $ret probs;
+}
+
+$fn: decode_literal_probs(rd: RangeDecoder, probs: $list[uint16]) -> Result[(uint8, $list[uint16]), VarCodecError] {
+    $var: uint32 m <- 1;
+    $var: uint8 i <- 0;
+    $while (i < 8) {
+        $match: rd.decode_bit_branchless(probs[m]) {
+            Result[(uint8, uint16), VarCodecError]::Err(e) => {
+                $ret Result[(uint8, $list[uint16]), VarCodecError]::Err(e);
+            },
+            Result[(uint8, uint16), VarCodecError]::Ok((bit, np)) => {
+                probs[m] <- np;
+                m <- (m << 1) | (bit as uint32);
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Result[(uint8, $list[uint16]), VarCodecError]::Ok(((m - 256) as uint8, probs));
+}
+
+$fn: lzma2_emit_raw_bypass_chunk(raw: $list[uint8], reset_dict: bool) -> $list[uint8] {
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $if (raw.len() == 0) {
+        out.push(VLZ2_CTRL_EOP);
+        $ret out;
+    }
+    $var: uint8 ctrl <- VLZ2_CTRL_RAW_CONT;
+    $if (reset_dict) { ctrl <- VLZ2_CTRL_RAW_RESET; }
+    out.push(ctrl);
+    $var: uint16 ulen_m1 <- (raw.len() - 1) as uint16;
+    out.push(((ulen_m1 >> 8) & 0xFF) as uint8);
+    out.push((ulen_m1 & 0xFF) as uint8);
+    $for (b in raw) { out.push(b); }
+    out.push(VLZ2_CTRL_EOP);
+    $ret out;
+}
+
+# Tuned single-chunk LZMA2 encoder (<= 64 KiB / 128 KiB per chunk)
+# Uses flat HT1/HT2/HC4 hash table + branchless range coder + automatic raw bypass
+$fn: lzma2_compress_chunk(raw: $list[uint8], cfg: VarLzma2Config) -> Result[$list[uint8], VarCodecError] {
+    $if (raw.len() > 65536) {
+        $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_FRAME_TOO_LARGE);
+    }
+    $if (raw.len() < 16) {
+        $ret Result[$list[uint8], VarCodecError]::Ok(lzma2_emit_raw_bypass_chunk(raw, true));
+    }
+    $var: uint8 props <- 0;
+    $match: encode_props_byte(cfg.lc, cfg.lp, cfg.pb) {
+        Result[uint8, VarCodecError]::Err(e) => { $ret Result[$list[uint8], VarCodecError]::Err(e); },
+        Result[uint8, VarCodecError]::Ok(p) => { props <- p; }
+    }
+
+    $var: uint32 ht_sz <- 16384;
+    $var: uint32 ht_mask <- ht_sz - 1;
+    $var: $list[uint32] ht <- $list[uint32]::new();
+    $var: uint32 hi <- 0;
+    $while (hi < ht_sz) { ht.push(0xFFFF_FFFF); hi <- hi + 1; }
+
+    $var: $list[uint16] is_match <- $list[uint16]::new();
+    $var: uint32 pb_states <- (1 as uint32) << (cfg.pb as uint32);
+    $var: uint32 mi <- 0;
+    $while (mi < pb_states) { is_match.push(VLZ2_PROB_INIT); mi <- mi + 1; }
+
+    $var: $list[uint16] lit_probs <- $list[uint16]::new();
+    $var: uint32 li <- 0;
+    $while (li < 256) { lit_probs.push(VLZ2_PROB_INIT); li <- li + 1; }
+
+    $var: RangeEncoder rc <- RangeEncoder::new();
+    $var: uint64 pos <- 0;
+    $var: uint32 pos_mask <- pb_states - 1;
+    $while (pos < raw.len()) {
+        $var: uint32 pstate <- (pos as uint32) & pos_mask;
+        $var: uint32 best_len <- 0;
+        $var: uint32 best_dist <- 0;
+        $if ((pos + 4) <= raw.len()) {
+            $var: uint32 h <- ht_hash4(raw, pos, ht_mask);
+            $var: uint32 cand <- ht[h];
+            ht[h] <- pos as uint32;
+            $if (cand != 0xFFFF_FFFF && (pos - (cand as uint64)) <= (cfg.dict_size as uint64)) {
+                $var: uint32 mlen <- 0;
+                $var: uint64 max_avail <- raw.len() - pos;
+                $if (max_avail > (cfg.nice_len as uint64)) { max_avail <- cfg.nice_len as uint64; }
+                $if (max_avail > 255) { max_avail <- 255; }
+                $while ((mlen as uint64) < max_avail && raw[(cand as uint64) + (mlen as uint64)] == raw[pos + (mlen as uint64)]) {
+                    mlen <- mlen + 1;
+                }
+                $if (mlen >= 4) {
+                    best_len <- mlen;
+                    best_dist <- (pos - (cand as uint64)) as uint32;
+                }
+            }
+        }
+
+        $if (best_len >= 4) {
+            is_match[pstate] <- rc.encode_bit_branchless(is_match[pstate], 1);
+            rc.encode_direct_bits(best_len - 4, 8);
+            rc.encode_direct_bits(best_dist - 1, 16);
+            pos <- pos + (best_len as uint64);
+        } $else {
+            is_match[pstate] <- rc.encode_bit_branchless(is_match[pstate], 0);
+            lit_probs <- encode_literal_probs(rc, lit_probs, raw[pos]);
+            pos <- pos + 1;
+        }
+    }
+
+    $var: $list[uint8] rc_bytes <- rc.flush_canonical();
+    # Emit uncompressed bypass (0x01) if LZMA2 chunk + 6B header does not shrink raw
+    $if ((rc_bytes.len() + 6) >= raw.len()) {
+        $ret Result[$list[uint8], VarCodecError]::Ok(lzma2_emit_raw_bypass_chunk(raw, true));
+    }
+
+    $var: $list[uint8] out <- $list[uint8]::new();
+    out.push(VLZ2_CTRL_LZMA_RESET);
+    $var: uint16 ulen_m1 <- (raw.len() - 1) as uint16;
+    $var: uint16 plen_m1 <- (rc_bytes.len() - 1) as uint16;
+    out.push(((ulen_m1 >> 8) & 0xFF) as uint8);
+    out.push((ulen_m1 & 0xFF) as uint8);
+    out.push(((plen_m1 >> 8) & 0xFF) as uint8);
+    out.push((plen_m1 & 0xFF) as uint8);
+    out.push(props);
+    $for (b in rc_bytes) { out.push(b); }
+    out.push(VLZ2_CTRL_EOP);
+    $ret Result[$list[uint8], VarCodecError]::Ok(out);
+}
+
+$fn: lzma2_decompress_chunk(comp: $list[uint8], max_out: uint64) -> Result[$list[uint8], VarCodecError] {
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 cpos <- 0;
+
+    $while (cpos < comp.len()) {
+        $var: uint8 ctrl <- comp[cpos];
+        cpos <- cpos + 1;
+        $if (ctrl == VLZ2_CTRL_EOP) {
+            $ret Result[$list[uint8], VarCodecError]::Ok(out);
+        }
+        $if (ctrl == VLZ2_CTRL_RAW_RESET || ctrl == VLZ2_CTRL_RAW_CONT) {
+            $if (cpos + 2 > comp.len()) {
+                $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_TRUNCATED_STREAM);
+            }
+            $var: uint64 ulen <- (((comp[cpos] as uint64) << 8) | (comp[cpos + 1] as uint64)) + 1;
+            cpos <- cpos + 2;
+            $if (ulen > max_out || out.len() > (max_out - ulen) || (cpos + ulen) > comp.len()) {
+                $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_BOMB_LIMIT_EXCEEDED);
+            }
+            $var: uint64 k <- 0;
+            $while (k < ulen) {
+                out.push(comp[cpos + k]);
+                k <- k + 1;
+            }
+            cpos <- cpos + ulen;
+        } $else $if (ctrl == VLZ2_CTRL_LZMA_RESET) {
+            $if (cpos + 5 > comp.len()) {
+                $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_TRUNCATED_STREAM);
+            }
+            $var: uint64 ulen <- (((comp[cpos] as uint64) << 8) | (comp[cpos + 1] as uint64)) + 1;
+            $var: uint64 plen <- (((comp[cpos + 2] as uint64) << 8) | (comp[cpos + 3] as uint64)) + 1;
+            $var: uint8 props_b <- comp[cpos + 4];
+            cpos <- cpos + 5;
+            $if (ulen > max_out || out.len() > (max_out - ulen) || (cpos + plen) > comp.len()) {
+                $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_BOMB_LIMIT_EXCEEDED);
+            }
+            $var: Lzma2Props p <- Lzma2Props { lc: 0, lp: 0, pb: 0 };
+            $match: decode_props_byte(props_b) {
+                Result[Lzma2Props, VarCodecError]::Err(e) => { $ret Result[$list[uint8], VarCodecError]::Err(e); },
+                Result[Lzma2Props, VarCodecError]::Ok(dp) => { p <- dp; }
+            }
+
+            $var: $list[uint8] payload <- $list[uint8]::new();
+            $var: uint64 pi <- 0;
+            $while (pi < plen) { payload.push(comp[cpos + pi]); pi <- pi + 1; }
+            cpos <- cpos + plen;
+
+            $var: RangeDecoder rd <- RangeDecoder::init(payload).unwrap();
+            $var: $list[uint16] is_match <- $list[uint16]::new();
+            $var: uint32 pb_states <- (1 as uint32) << (p.pb as uint32);
+            $var: uint32 mi <- 0;
+            $while (mi < pb_states) { is_match.push(VLZ2_PROB_INIT); mi <- mi + 1; }
+
+            $var: $list[uint16] lit_probs <- $list[uint16]::new();
+            $var: uint32 li <- 0;
+            $while (li < 256) { lit_probs.push(VLZ2_PROB_INIT); li <- li + 1; }
+
+            $var: uint32 pos_mask <- pb_states - 1;
+            $var: uint64 target_len <- out.len() + ulen;
+            $while (out.len() < target_len) {
+                $var: uint32 pstate <- (out.len() as uint32) & pos_mask;
+                $match: rd.decode_bit_branchless(is_match[pstate]) {
+                    Result[(uint8, uint16), VarCodecError]::Err(e) => {
+                        $ret Result[$list[uint8], VarCodecError]::Err(e);
+                    },
+                    Result[(uint8, uint16), VarCodecError]::Ok((m_bit, np)) => {
+                        is_match[pstate] <- np;
+                        $if (m_bit == 1) {
+                            $var: uint32 mlen <- rd.decode_direct_bits(8).unwrap() + 4;
+                            $var: uint32 dist <- rd.decode_direct_bits(16).unwrap() + 1;
+                            $if ((dist as uint64) > out.len() || (out.len() + (mlen as uint64)) > target_len) {
+                                $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_BOUNDS_OVERFLOW);
+                            }
+                            $var: uint32 k <- 0;
+                            $while (k < mlen) {
+                                out.push(out[out.len() - (dist as uint64)]);
+                                k <- k + 1;
+                            }
+                        } $else {
+                            $match: decode_literal_probs(rd, lit_probs) {
+                                Result[(uint8, $list[uint16]), VarCodecError]::Err(e) => {
+                                    $ret Result[$list[uint8], VarCodecError]::Err(e);
+                                },
+                                Result[(uint8, $list[uint16]), VarCodecError]::Ok((lit, nprobs)) => {
+                                    lit_probs <- nprobs;
+                                    out.push(lit);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } $else {
+            $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_BAD_CONTROL_BYTE);
+        }
+    }
+    $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_TRUNCATED_STREAM);
+}
+
+# ============================================================================
+# 5. FORMAL $stmac: var_lzma2_codec_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_lzma2_idle         { VarLzma2Profile profile; }
+$struct: $state_lzma2_chunk_header { uint32 chunk_bytes; }
+$struct: $state_lzma2_raw_bypass   { uint32 raw_bytes; }
+$struct: $state_lzma2_coding       { uint64 pos; }
+$struct: $state_lzma2_finished     { uint64 out_bytes; }
+$struct: $state_lzma2_fault        { VarCodecError error; }
+
+$stmac: var_lzma2_codec_fsm {
+    $init: $state_lzma2_idle;
+    $state_lzma2_idle         -> $state_lzma2_chunk_header : begin_chunk();
+    $state_lzma2_chunk_header -> $state_lzma2_raw_bypass   : select_uncompressed_bypass();
+    $state_lzma2_chunk_header -> $state_lzma2_coding       : select_lzma2_branchless();
+    $state_lzma2_raw_bypass   -> $state_lzma2_finished     : emit_eop_marker();
+    $state_lzma2_coding       -> $state_lzma2_finished     : flush_canonical_rc();
+    $state_lzma2_chunk_header -> $state_lzma2_fault        : invalid_props_or_ctrl();
+    $state_lzma2_coding       -> $state_lzma2_fault        : bomb_or_bounds_violation();
+}
+

@@ -1,0 +1,259 @@
+$lang: 6;
+# ============================================================================
+# M:N:K H-T-W-R SCHEDULER, $tc TRAFFIC CONTROLLER & 4 EXECUTION MODELS
+# Location: vetra/vdk/vre/vvm/exec/exec/sched.vtra
+# Spec: /root/projects/Vetra/docs/engines/execution-engine.md (§3..§4, §8, §12)
+# ============================================================================
+
+$import: ./core::{
+    ExecEngineError, RoutineScale, ExecModel, SpawnOpts, PoolStats
+};
+
+# ============================================================================
+# 1. ROUTINE HANDLE & $tc TRAFFIC CONTROLLER (§4, §12)
+# ============================================================================
+
+$struct: RoutineHandle {
+    uint64       handle_id;
+    RoutineScale scale;
+    uint8        priority_ring;
+    uint32       wait_quanta;
+    bool         done;
+    bool         cancelled;
+    uint32       pinned_pu;
+}
+
+$struct: TrafficController {
+    uint8  qos_level;
+    uint8  high_watermark_pct;    # e.g. 85%
+    uint8  low_watermark_pct;     # e.g. 40% (hysteresis release < 0.40)
+    uint8  current_load_pct;
+    bool   throttled;
+    uint32 max_workers;
+}
+
+$impl: TrafficController {
+    $fn: new(max_workers: uint32) -> TrafficController {
+        $ret TrafficController {
+            qos_level:          1,
+            high_watermark_pct: 85,
+            low_watermark_pct:  40,
+            current_load_pct:   0,
+            throttled:          false,
+            max_workers:        max_workers
+        };
+    }
+
+    $fn: tc_set_qos($cslf, qos: uint8) -> Result[bool, ExecEngineError] {
+        $if (qos > 2) {
+            $ret Result[bool, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TC_CONFIG_INVALID);
+        }
+        $cslf.qos_level <- qos;
+        $ret Result[bool, ExecEngineError]::Ok(true);
+    }
+
+    $fn: tc_set_watermarks($cslf, low_pct: uint8, high_pct: uint8) -> Result[bool, ExecEngineError] {
+        $if (low_pct >= high_pct || high_pct > 100) {
+            $ret Result[bool, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TC_CONFIG_INVALID);
+        }
+        $cslf.low_watermark_pct <- low_pct;
+        $cslf.high_watermark_pct <- high_pct;
+        $ret Result[bool, ExecEngineError]::Ok(true);
+    }
+
+    $fn: update_load($cslf, load_pct: uint8) -> void {
+        $cslf.current_load_pct <- load_pct;
+        $if (load_pct >= $cslf.high_watermark_pct) {
+            $cslf.throttled <- true;
+        } $else $if (load_pct < $cslf.low_watermark_pct) {
+            $cslf.throttled <- false;
+        }
+    }
+}
+
+# ============================================================================
+# 2. WORK-STEALING POOL (SMT -> L3 -> NUMA, $p2 PROMOTION AFTER 8 QUANTA)
+# ============================================================================
+
+$struct: WorkStealingPool {
+    TrafficController    tc;
+    uint32               active_workers;
+    uint64               next_handle_id;
+    uint64               steal_count;
+    uint64               completed_count;
+    bool                 shutting_down;
+    $list[RoutineHandle] queue;
+}
+
+$impl: WorkStealingPool {
+    $fn: new(initial_workers: uint32, max_workers: uint32) -> WorkStealingPool {
+        $ret WorkStealingPool {
+            tc:              TrafficController::new(max_workers),
+            active_workers:  initial_workers,
+            next_handle_id:  1,
+            steal_count:     0,
+            completed_count: 0,
+            shutting_down:   false,
+            queue:           $list[RoutineHandle]::new()
+        };
+    }
+
+    $fn: spawn_routine($cslf, opts: SpawnOpts) -> Result[RoutineHandle, ExecEngineError] {
+        $if ($cslf.shutting_down) {
+            $ret Result[RoutineHandle, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SHUTDOWN_IN_PROGRESS);
+        }
+        $if ($cslf.tc.throttled && opts.priority_ring > 0) {
+            $ret Result[RoutineHandle, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_POOL_SATURATED);
+        }
+        $var: uint64 hid <- $cslf.next_handle_id;
+        $cslf.next_handle_id <- $cslf.next_handle_id + 1;
+        $var: RoutineHandle h <- RoutineHandle {
+            handle_id:     hid,
+            scale:         opts.scale,
+            priority_ring: opts.priority_ring,
+            wait_quanta:   0,
+            done:          false,
+            cancelled:     false,
+            pinned_pu:     0
+        };
+        $cslf.queue.push(h);
+        $ret Result[RoutineHandle, ExecEngineError]::Ok(h);
+    }
+
+    $fn: handle_cancel($cslf, handle_id: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.queue.len()) {
+            $var: RoutineHandle h <- $cslf.queue[i];
+            $if (h.handle_id == handle_id) {
+                $if (h.done) { $ret false; }
+                h.cancelled <- true;
+                h.done <- true;
+                $cslf.queue[i] <- h;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $fn: handle_is_done($cslf, handle_id: uint64) -> bool {
+        $for (h in $cslf.queue) {
+            $if (h.handle_id == handle_id) { $ret h.done; }
+        }
+        $ret false;
+    }
+
+    # Anti-starvation: promote $p2 routines to $p1 after 8 quanta
+    $fn: yield_now($cslf) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.queue.len()) {
+            $var: RoutineHandle h <- $cslf.queue[i];
+            $if (!h.done) {
+                h.wait_quanta <- h.wait_quanta + 1;
+                $if (h.priority_ring == 2 && h.wait_quanta >= 8) {
+                    h.priority_ring <- 1;
+                }
+                $cslf.queue[i] <- h;
+            }
+            i <- i + 1;
+        }
+    }
+
+    $fn: pool_resize($cslf, workers: uint32) -> Result[uint32, ExecEngineError] {
+        $if (workers == 0 || workers > $cslf.tc.max_workers) {
+            $ret Result[uint32, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TC_CONFIG_INVALID);
+        }
+        $cslf.active_workers <- workers;
+        $ret Result[uint32, ExecEngineError]::Ok(workers);
+    }
+
+    $fn: pu_bind($cslf, handle_id: uint64, pu_id: uint32, allow_soft_pin: bool, max_pus: uint32) -> Result[bool, ExecEngineError] {
+        $if (pu_id >= max_pus && (!allow_soft_pin)) {
+            $ret Result[bool, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_AFFINITY_DENIED);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.queue.len()) {
+            $var: RoutineHandle h <- $cslf.queue[i];
+            $if (h.handle_id == handle_id) {
+                h.pinned_pu <- pu_id % max_pus;
+                $cslf.queue[i] <- h;
+                $ret Result[bool, ExecEngineError]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_AFFINITY_DENIED);
+    }
+
+    $fn: pool_stats($cslf) -> PoolStats {
+        $var: uint32 p0 <- 0;
+        $var: uint32 p1 <- 0;
+        $var: uint32 p2 <- 0;
+        $for (h in $cslf.queue) {
+            $if (!h.done) {
+                $if (h.priority_ring == 0) { p0 <- p0 + 1; }
+                $else $if (h.priority_ring == 1) { p1 <- p1 + 1; }
+                $else { p2 <- p2 + 1; }
+            }
+        }
+        $ret PoolStats {
+            active_workers:  $cslf.active_workers,
+            queued_p0:       p0,
+            queued_p1:       p1,
+            queued_p2:       p2,
+            steal_count:     $cslf.steal_count,
+            completed_count: $cslf.completed_count
+        };
+    }
+}
+
+# ============================================================================
+# 3. 4 EXECUTION MODELS (SISE, SIME, MISE, MIME) & FOREIGN BRIDGE (§3, §8)
+# ============================================================================
+
+# MISE N-modular voting arbiter: majority vote or ERR_EXEC_MISE_DIVERGENCE (E9447)
+$fn: mise_vote_arbiter(lanes: $list[int64], tolerance: int64) -> Result[int64, ExecEngineError] {
+    $if (lanes.len() == 0) {
+        $ret Result[int64, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_MISE_DIVERGENCE);
+    }
+    $var: int64 base <- lanes[0];
+    $for (v in lanes) {
+        $var: int64 diff <- v - base;
+        $if (diff < 0) { diff <- 0 - diff; }
+        $if (diff > tolerance) {
+            $ret Result[int64, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_MISE_DIVERGENCE);
+        }
+    }
+    $ret Result[int64, ExecEngineError]::Ok(base);
+}
+
+$struct: GilScope {
+    bool held_borrowed_python_obj;
+    bool released;
+}
+
+$impl: GilScope {
+    $fn: scoped_release(held_borrowed_python_obj: bool) -> Result[GilScope, ExecEngineError] {
+        $if (held_borrowed_python_obj) {
+            $ret Result[GilScope, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GIL_VIOLATION);
+        }
+        $ret Result[GilScope, ExecEngineError]::Ok(GilScope {
+            held_borrowed_python_obj: false,
+            released:                 true
+        });
+    }
+}
+
+$struct: DlpackDescriptor {
+    uint8  dtype_code;
+    uint8  ndim;
+    uint32 device_id;
+    uint64 byte_stride;
+}
+
+$fn: dlpack_validate_pair(a: DlpackDescriptor, b: DlpackDescriptor) -> Result[bool, ExecEngineError] {
+    $if (a.dtype_code != b.dtype_code || a.ndim != b.ndim || a.device_id != b.device_id) {
+        $ret Result[bool, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_DLPACK_MISMATCH);
+    }
+    $ret Result[bool, ExecEngineError]::Ok(true);
+}
+

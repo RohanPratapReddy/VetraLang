@@ -1,0 +1,34 @@
+$lang: 6;
+# ============================================================================
+# PACKAGE FACADE (vetra/vdk/vre/vvm/exec/interpreter/vpi.vtra)
+# ============================================================================
+
+$pub $module: core;
+$pub $module: vm;
+$pub $module: jit;
+
+$const: str INTERP_PKG_NAME <- "vdk_vre_vvm_interpreter";
+$const: uint32 INTERP_PKG_REEXPORT_COUNT <- 32;
+
+$import: ./core::{
+    InterpError, interp_error_to_vbf_word64, EvalMode, TierKind,
+    SandboxLimits, SessionConfig, TierStats, InterpValueKind, InterpValue,
+    SessionFnEntry, Session
+};
+$import: ./vm::{
+    VmOp, VmInsn, VmCode, verify_bytecode, VmFrame, vm_run,
+    InlineCacheSlot, DeltaSymbolResolver
+};
+$import: ./jit::{
+    CodePageState, CodePage, CodeCache, OsrMapEntry, JitCompiler,
+    $state_seed_unloaded, $state_seed_tier1_loaded, $state_seed_tier2_warmed,
+    $state_seed_stage1_emitted, $state_seed_fault,
+    interpreter_bootstrap_seeding_fsm, interp_smoke_test
+};
+
+$fn: interp_all_smoke_tests() -> bool {
+    $ret interp_smoke_test();
+}
+
+$export: $all;
+# exports: end

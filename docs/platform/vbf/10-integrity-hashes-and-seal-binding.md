@@ -13,7 +13,8 @@
 5. [The Interface Hash](#5-the-interface-hash)
 6. [Comparison With `.vmar` Integrity](#6-comparison-with-vmar-integrity)
 7. [Algorithm Agility](#7-algorithm-agility)
-8. [Cross-Links](#8-cross-links)
+8. [UVCF Containers, 64-Bit Word Streams, and Analytical Sections (Additive)](#8-uvcf-containers-64-bit-word-streams-and-analytical-sections-additive)
+9. [Cross-Links](#9-cross-links)
 
 ---
 
@@ -176,6 +177,14 @@ Accidental corruption in transit is detected by the same SHA-256 recomputation; 
 
 SHA-256 is fixed for major version 2. A change of hash function is a **major** version change (the field widths in the header would change too); the seal manifest's algorithm agility ([`../seal/1-overview-goals-and-threat-model.md`](../seal/1-overview-goals-and-threat-model.md), cryptographic design file) is independent: it governs signatures and encryption, not VBF content hashes.
 
-# 8. Cross-Links
+# 8. UVCF Containers, 64-Bit Word Streams, and Analytical Sections (Additive)
+
+| Aspect | Rule |
+| :--- | :--- |
+| **UVCF Leaf Hashing** | Sections or bulk arrays encoded with UVCF ([`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)) — 8-byte header factoring (`[Count:32 \| Value:32]` + `K*N` payload) for `CNST`/`DATA`, tensors, `INOD`/`ELNK` DAG arrays, and `Domain 26` subtype `3` (`N=64`) 64-bit word streams — are hashed over their **raw (decompressed, decrypted)** payload. When `compressed=1` (`[codec:16][raw_length:64][frame]`, `1024×` cap), `encrypted=1`, or `sealed=1` is set on a byte scalar (`N=8`) wrapper, leaf hashes and `core_hash` bind the logical UVCF bytes before transport wrapping. |
+| **Core vs. Full Coverage of 64-Bit Domains** | Core sections (`core_hash`) cover `0x00` (56-bit Error Band), `0x01` (Fast-Ctrl Signals/Syscalls/IRQs), `0x02` (`$vmem`), `0x03` (Dunders & Kernels), `0x04` (Translational Engine), `0x20–0x24` (5 Consolidated System Domains), `0x80` (User IRQs), `0x82–0x84` (Dynamic Packages/Imports/Modules & Containers including `PGLM`/`GPUM`/`FRIT`/`GRPH`/`INOD`), and `0x85–0xFF` core payloads. Non-core sections (`full_hash` only) cover `0x81` (DCVBF Comments/Docstrings/Trivia), `ELNK(41)`, `GRAD(42)`, and `SEMH(43)`. |
+| **`adv-math-calc` `SEMH(43)` Binding** | `SEMH(43)` stores `canonical_dataflow` (`h7`/`h3`/`h1`) semantic hashes plus `D_32` domain/codomain, differentiability, and piecewise breakpoints for `$fn`, `$cls`/`$struct`, `$piecewise`, `$pl`/`$ppl`, `$stmac`, and `$tensor`/`$poly`. Because `SEMH(43)` and `GRAD(42)` are non-core (`OPTIONAL`), stripping them preserves `core_hash` while `full_hash` binds them when present. |
+
+# 9. Cross-Links
 
 [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`8-debug-and-optional-sections.md`](8-debug-and-optional-sections.md) · [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) · [`15-cross-platform-recompilation-procedure.md`](15-cross-platform-recompilation-procedure.md) · [`18-worked-example.md`](18-worked-example.md) · [`23-implementation-status-and-pending-conventions.md`](23-implementation-status-and-pending-conventions.md) · [`../seal/1-overview-goals-and-threat-model.md`](../seal/1-overview-goals-and-threat-model.md) · [`../vvm/2-bytecode-and-vmar-image-format.md`](../vvm/2-bytecode-and-vmar-image-format.md)

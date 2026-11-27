@@ -166,6 +166,16 @@ For kind 3 a `ULEB` count of blank lines follows; for every other kind the text 
 
 Example (COMPUTED by hand): one leading line comment `# keep for later` on node 1. `item_count 1`, `node_delta 1`, `pk = 0 | (0 << 3) = 00`: `01 01 00`; the text `# keep for later` followed by NUL is the first string of S5.
 
+- **Unified 64-Bit Wire Word (`CLS = 0x81`)**: In the unified 64-bit operational framing (`operational-bytecodes-v14.xlsx` `Header Classifier` & `VBF & DCVBF Spec` Tables 1 & 4–12), every operational word is `[Byte 7 MSB Classifier:8 (bits[63:56]) | Bytes 6..4 Header:24 (bits[55:32]) | Bytes 3..0 Payload/IDs:32 (bits[31:0])]`:
+  - `0x00`: 56-bit Error Band (`[0x00:8 | ns:24 | local:32]`, `err.vrg`, `DcvbfError` `E7680..E7699`); `0x01`–`0x80`: signals/syscalls/`$vmem`/dunders/translational/system domains/user custom IRQs.
+  - **`0x81`**: DCVBF comments, docstrings, trivia & source-recovery annotations (`RTRV`/`RLIT`/`RSRC`/`RTX2`) — `bits[55:32]` carry `TRIVIA_KIND[55:52]`, `ATTACH_POS[51:49]`, `STRIPPABLE[48]`, `DCV_TIER[47:46]`, `FIDELITY[45:44]`, `TEXT_CODEC[43:42]`, `DOC_FMT[41:40]`, `DCV_SECTION[39:36]`, `SEG_OR_FLAGS[35:32]`, and `bits[31:0]` carry `[node_or_inode_id:15 | rtx2_str_or_blank_cnt:16]` or a 31-bit dense row index. Strippable in **O(1)** without altering `core_hash`.
+  - **`0x82`**: Dynamic Packages (Pure Vetra, Mixed, Pure Foreign); **`0x83`**: Dynamic Imports (`IMPI`/`FRIT`/`RIMP`); **`0x84`**: Dynamic Modules & Containers (`$mod`/`$struct`/`$cls`/`$fn`/`$trait`/`$enum`/`$stmac`/`$pl`/`$ppl`/Foreign `PGLM`/`GPUM`); **`0x85–0xFF`**: Dynamic Workspace/3rd-Party/FFI/JIT.
+
+## 5.1 UVCF Bulk Storage & `adv-math-calc` DAG Recovery
+
+- **UVCF (`../../conventions/unified-value-container-format.md`)**: Large homogeneous recovery arrays (`RAST`/`RTRV`/`RLIT`/`RTX1`/`RTX2`) use 8-byte header factoring (`[Count:32 | Value:32]` + `K*N` payload) in `Domain 26` subtype `3` (`N=64`), with `compressed=1` (`[codec:16][raw_length:64][frame]`, VLZ `dict_id=1/2`), `encrypted=1` (Tier 1/2 segment AEAD), and `sealed=1` (VSEAL manifest tag `0017`).
+- **`adv-math-calc` Analytical Signature & DAG Recovery**: `RALT(65)`, `RDER(66)`, `RLNK(64)`, `RAST(55)`, `RTRV(53)`, and `0x81`–`0x84` recover functions, `$cls`, `$struct`, `$piecewise`, `$pl`/`$ppl` pipelines, and symbolic derivative/integral/transform/discrete/logic rule DAGs without losing `SEMH` `canonical_dataflow` equivalence.
+
 # 6. `RLIT` (54): Literal Spellings
 
 | Part | Encoding |

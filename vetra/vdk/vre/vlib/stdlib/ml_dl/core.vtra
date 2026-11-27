@@ -1,0 +1,410 @@
+$lang: 6;
+# ============================================================================
+# ML / DL CORE (vetra/lib/stdlib/ml_dl/core.vtra)
+# Shared @error_band enums, tensor metadata, math primitives, and RNG state.
+# ============================================================================
+
+$const: float64 MLDL_EPS_F64        <- 0.000000000001;
+$const: float64 MLDL_LOG_MIN_F64    <- -88.0;
+$const: float64 MLDL_INF_F64        <- 1000000000000000000.0;
+$const: float64 MLDL_PI_F64         <- 3.141592653589793;
+$const: float64 MLDL_SQRT_2PI_F64   <- 2.5066282746310002;
+$const: uint32  MLDL_MAX_DIMS       <- 8;
+$const: uint32  MLDL_DEFAULT_SEED   <- 424242;
+$const: uint32  MLDL_KV_BLOCK_SIZE  <- 16;
+
+# ============================================================================
+# SECTION 1: REGISTERED @error_band ENUMS (ml_dl/core.vtra ONLY)
+# ============================================================================
+
+@error_band("E6001..E6099")
+$enum: DlEngineError : uint16 {
+    ERR_DL_BAD_SHAPE          = 6001,
+    ERR_DL_DTYPE_MISMATCH     = 6002,
+    ERR_DL_DEVICE_OOM         = 6003,
+    ERR_DL_TAPE_DETACHED      = 6004,
+    ERR_DL_NON_CONTIGUOUS     = 6005,
+    ERR_DL_BROADCAST_FAIL     = 6006,
+    ERR_DL_GRAD_NAN           = 6007,
+    ERR_DL_KERNEL_UNSUPPORTED = 6008,
+    ERR_DL_RANK_OVERFLOW      = 6009,
+    ERR_DL_KV_CACHE_EXHAUSTED = 6010
+}
+
+@error_band("E8401..E8419")
+$enum: DataLoaderError : uint16 {
+    ERR_LOADER_EMPTY_DATASET  = 8401,
+    ERR_LOADER_BAD_BATCH_SIZE = 8402,
+    ERR_LOADER_SHARD_OOB      = 8403,
+    ERR_LOADER_PREFETCH_FULL  = 8404,
+    ERR_LOADER_CORRUPT_RECORD = 8405,
+    ERR_LOADER_EOF_REACHED    = 8406
+}
+
+@error_band("E8870..E8889")
+$enum: MdlError : uint16 {
+    ERR_MDL_BAD_HEADER        = 8870,
+    ERR_MDL_UNSUPPORTED_VER   = 8871,
+    ERR_MDL_TENSOR_MISSING    = 8872,
+    ERR_MDL_CHECKSUM_MISMATCH = 8873,
+    ERR_MDL_ALIGN_FAULT       = 8874,
+    ERR_MDL_TRUNCATED_PAYLOAD = 8875
+}
+
+@error_band("E9540..E9569")
+$enum: PreprocError : uint16 {
+    ERR_PREPROC_NOT_FITTED    = 9540,
+    ERR_PREPROC_ZERO_VARIANCE = 9541,
+    ERR_PREPROC_UNKNOWN_CAT   = 9542,
+    ERR_PREPROC_IMPUTE_EMPTY  = 9543,
+    ERR_PREPROC_DIM_MISMATCH  = 9544,
+    ERR_PREPROC_INVALID_QUANT = 9545
+}
+
+@error_band("E9570..E9599")
+$enum: ClusterManifoldError : uint16 {
+    ERR_CLUST_BAD_K           = 9570,
+    ERR_CLUST_EMPTY_CLUSTER   = 9571,
+    ERR_CLUST_EPS_NONPOS      = 9572,
+    ERR_CLUST_SINGULAR_COV    = 9573,
+    ERR_CLUST_PERPLEXITY_OOB  = 9574,
+    ERR_CLUST_NO_CONVERGENCE  = 9575
+}
+
+@error_band("E9600..E9619")
+$enum: MlError : uint16 {
+    ERR_ML_NOT_FITTED         = 9600,
+    ERR_ML_FEATURE_MISMATCH   = 9601,
+    ERR_ML_LABEL_MISMATCH     = 9602,
+    ERR_ML_INVALID_ALPHA      = 9603,
+    ERR_ML_SOLVER_DIVERGED    = 9604,
+    ERR_ML_EMPTY_INPUT        = 9605
+}
+
+@error_band("E9620..E9639")
+$enum: TreeEnsembleError : uint16 {
+    ERR_TREE_MAX_DEPTH_ZERO   = 9620,
+    ERR_TREE_NO_VALID_SPLIT   = 9621,
+    ERR_TREE_BAD_BIN_COUNT    = 9622,
+    ERR_TREE_EMPTY_FOREST     = 9623,
+    ERR_TREE_LEAF_OVERFLOW    = 9624,
+    ERR_TREE_FEATURE_OOB      = 9625
+}
+
+@error_band("E9640..E9659")
+$enum: QuantError : uint16 {
+    ERR_QUANT_BAD_GROUP_SIZE  = 9640,
+    ERR_QUANT_SCALE_ZERO      = 9641,
+    ERR_QUANT_BITWIDTH_UNSUP  = 9642,
+    ERR_QUANT_CALIB_EMPTY     = 9643,
+    ERR_QUANT_PACK_OVERFLOW   = 9644
+}
+
+@error_band("E9660..E9669")
+$enum: MlEvalError : uint16 {
+    ERR_EVAL_LEN_MISMATCH     = 9660,
+    ERR_EVAL_SINGLE_CLASS     = 9661,
+    ERR_EVAL_BAD_FOLDS        = 9662,
+    ERR_EVAL_ZERO_WEIGHT_SUM  = 9663
+}
+
+@error_band("E9690..E9699")
+$enum: LinearNeighborsError : uint16 {
+    ERR_LIN_SINGULAR_MATRIX   = 9690,
+    ERR_LIN_K_EXCEEDS_N       = 9691,
+    ERR_LIN_BAD_METRIC        = 9692,
+    ERR_LIN_KERNEL_NOT_PSD    = 9693
+}
+
+@error_band("E14700..E14799")
+$enum: LangGraphError : uint16 {
+    ERR_LG_MISSING_NODE       = 14700,
+    ERR_LG_CYCLE_LIMIT        = 14701,
+    ERR_LG_NO_ENTRY_EDGE      = 14702,
+    ERR_LG_CHECKPOINT_MISS    = 14703,
+    ERR_LG_PARSE_JSON_FAIL    = 14704,
+    ERR_LG_SANDBOX_TIMEOUT    = 14705,
+    ERR_LG_HANDOFF_UNKNOWN    = 14706,
+    ERR_LG_EMPTY_PROMPT_VAR   = 14707
+}
+
+$fn: dl_engine_error_code(err: DlEngineError) -> uint16 { $ret err as uint16; }
+$fn: data_loader_error_code(err: DataLoaderError) -> uint16 { $ret err as uint16; }
+$fn: mdl_error_code(err: MdlError) -> uint16 { $ret err as uint16; }
+$fn: preproc_error_code(err: PreprocError) -> uint16 { $ret err as uint16; }
+$fn: cluster_manifold_error_code(err: ClusterManifoldError) -> uint16 { $ret err as uint16; }
+$fn: ml_error_code(err: MlError) -> uint16 { $ret err as uint16; }
+$fn: tree_ensemble_error_code(err: TreeEnsembleError) -> uint16 { $ret err as uint16; }
+$fn: quant_error_code(err: QuantError) -> uint16 { $ret err as uint16; }
+$fn: ml_eval_error_code(err: MlEvalError) -> uint16 { $ret err as uint16; }
+$fn: linear_neighbors_error_code(err: LinearNeighborsError) -> uint16 { $ret err as uint16; }
+$fn: lang_graph_error_code(err: LangGraphError) -> uint16 { $ret err as uint16; }
+
+# ============================================================================
+# SECTION 2: CORE ENUMS & DESCRIPTORS
+# ============================================================================
+
+$enum: MlDType : uint8 {
+    DTYPE_F64 = 0,
+    DTYPE_F32 = 1,
+    DTYPE_F16 = 2,
+    DTYPE_BF16 = 3,
+    DTYPE_I8 = 4,
+    DTYPE_NF4 = 5,
+    DTYPE_I32 = 6,
+    DTYPE_I64 = 7
+}
+
+$enum: MlDeviceKind : uint8 {
+    DEV_CPU = 0,
+    DEV_CUDA = 1,
+    DEV_ROCM = 2,
+    DEV_METAL = 3,
+    DEV_TPU = 4
+}
+
+$enum: MlActivationKind : uint8 {
+    ACT_NONE = 0,
+    ACT_RELU = 1,
+    ACT_GELU = 2,
+    ACT_SILU = 3,
+    ACT_SIGMOID = 4,
+    ACT_TANH = 5
+}
+
+$enum: MlNormKind : uint8 {
+    NORM_BATCH = 0,
+    NORM_LAYER = 1,
+    NORM_RMS = 2,
+    NORM_GROUP = 3
+}
+
+$enum: MlMetricKind : uint8 {
+    METRIC_L2 = 0,
+    METRIC_COSINE = 1,
+    METRIC_DOT = 2,
+    METRIC_MANHATTAN = 3
+}
+
+$struct: MlTensorShape {
+    $list[uint64] dims;
+    $list[uint64] strides;
+    uint64 numel;
+    MlDType dtype;
+}
+
+$impl: MlTensorShape {
+    $fn: from_dims(dims: $list[uint64], dtype: MlDType) -> MlTensorShape {
+        $var: uint64 rank <- dims.len();
+        $var: $list[uint64] strides <- [];
+        $var: uint64 acc <- 1;
+        $var: uint64 i <- 0;
+        $while (i < rank) {
+            strides.push(1);
+            i <- i + 1;
+        }
+        $var: int64 j <- (rank as int64) - 1;
+        $while (j >= 0) {
+            $var: uint64 idx <- j as uint64;
+            strides[idx] <- acc;
+            acc <- acc * dims[idx];
+            j <- j - 1;
+        }
+        $ret MlTensorShape { dims: dims, strides: strides, numel: acc, dtype: dtype };
+    }
+
+    $mtd: rank() -> uint64 {
+        $ret $cslf.dims.len();
+    }
+
+    $mtd: byte_size() -> uint64 {
+        $var: uint64 elem_bytes <- 8;
+        $match: $cslf.dtype {
+            MlDType::DTYPE_F32 => { elem_bytes <- 4; },
+            MlDType::DTYPE_F16 => { elem_bytes <- 2; },
+            MlDType::DTYPE_BF16 => { elem_bytes <- 2; },
+            MlDType::DTYPE_I8 => { elem_bytes <- 1; },
+            MlDType::DTYPE_NF4 => { elem_bytes <- 1; },
+            MlDType::DTYPE_I32 => { elem_bytes <- 4; },
+            _ => { elem_bytes <- 8; }
+        }
+        $if ($cslf.dtype == MlDType::DTYPE_NF4) {
+            $ret ($cslf.numel + 1) / 2;
+        }
+        $ret $cslf.numel * elem_bytes;
+    }
+}
+
+$struct: MlRngState {
+    uint64 state;
+    uint64 inc;
+}
+
+$impl: MlRngState {
+    $fn: seed(s: uint64) -> MlRngState {
+        $var: uint64 st <- s ^ 0x9E3779B97F4A7C15;
+        $ret MlRngState { state: st, inc: 0xDA3E39CB94B95BDB };
+    }
+
+    $mtd: next_u64() -> uint64 {
+        $var: uint64 x <- $cslf.state;
+        x <- x ^ (x >> 12);
+        x <- x ^ (x << 25);
+        x <- x ^ (x >> 27);
+        $cslf.state <- x + $cslf.inc;
+        $ret x * 0x2545F4914F6CDD1D;
+    }
+
+    $mtd: next_f64() -> float64 {
+        $var: uint64 v <- $cslf.next_u64() >> 11;
+        $ret (v as float64) / 9007199254740992.0;
+    }
+
+    $mtd: next_normal() -> float64 {
+        $var: float64 sum <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < 6) {
+            sum <- sum + $cslf.next_f64();
+            i <- i + 1;
+        }
+        $ret (sum - 3.0) * 1.4142135623730951;
+    }
+}
+
+# ============================================================================
+# SECTION 3: CORE NUMERICAL & TENSOR PRIMITIVES
+# ============================================================================
+
+$fn: mldl_abs_f64(x: float64) -> float64 {
+    $if (x < 0.0) { $ret -x; }
+    $ret x;
+}
+
+$fn: mldl_clamp_f64(x: float64, lo: float64, hi: float64) -> float64 {
+    $if (x < lo) { $ret lo; }
+    $if (x > hi) { $ret hi; }
+    $ret x;
+}
+
+$fn: mldl_sqrt_approx(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret 0.0; }
+    $var: float64 g <- x;
+    $if (g < 1.0) { g <- 1.0; }
+    $var: uint64 i <- 0;
+    $while (i < 16) {
+        g <- 0.5 * (g + x / g);
+        i <- i + 1;
+    }
+    $ret g;
+}
+
+$fn: mldl_exp_approx(x: float64) -> float64 {
+    $var: float64 xc <- mldl_clamp_f64(x, -40.0, 40.0);
+    $var: float64 term <- 1.0;
+    $var: float64 sum <- 1.0;
+    $var: uint64 k <- 1;
+    $while (k <= 18) {
+        term <- term * xc / (k as float64);
+        sum <- sum + term;
+        k <- k + 1;
+    }
+    $if (sum < 0.0) { $ret 0.0; }
+    $ret sum;
+}
+
+$fn: mldl_ln_approx(x: float64) -> float64 {
+    $if (x <= MLDL_EPS_F64) { $ret MLDL_LOG_MIN_F64; }
+    $var: float64 y <- (x - 1.0) / (x + 1.0);
+    $var: float64 y2 <- y * y;
+    $var: float64 term <- y;
+    $var: float64 acc <- 0.0;
+    $var: uint64 k <- 1;
+    $while (k <= 15) {
+        acc <- acc + term / ((2 * k - 1) as float64);
+        term <- term * y2;
+        k <- k + 1;
+    }
+    $ret 2.0 * acc;
+}
+
+$fn: mldl_sigmoid(x: float64) -> float64 {
+    $if (x >= 0.0) {
+        $var: float64 z <- mldl_exp_approx(-x);
+        $ret 1.0 / (1.0 + z);
+    }
+    $var: float64 z <- mldl_exp_approx(x);
+    $ret z / (1.0 + z);
+}
+
+$fn: mldl_tanh_approx(x: float64) -> float64 {
+    $var: float64 e2 <- mldl_exp_approx(2.0 * mldl_clamp_f64(x, -15.0, 15.0));
+    $ret (e2 - 1.0) / (e2 + 1.0);
+}
+
+$fn: mldl_relu(x: float64) -> float64 {
+    $if (x > 0.0) { $ret x; }
+    $ret 0.0;
+}
+
+$fn: mldl_silu(x: float64) -> float64 {
+    $ret x * mldl_sigmoid(x);
+}
+
+$fn: mldl_gelu(x: float64) -> float64 {
+    $var: float64 inner <- 0.7978845608028654 * (x + 0.044715 * x * x * x);
+    $ret 0.5 * x * (1.0 + mldl_tanh_approx(inner));
+}
+
+$fn: mldl_dot_f64(a: $list[float64], b: $list[float64]) -> float64 {
+    $var: uint64 n <- a.len();
+    $if (b.len() < n) { n <- b.len(); }
+    $var: float64 acc <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        acc <- acc + a[i] * b[i];
+        i <- i + 1;
+    }
+    $ret acc;
+}
+
+$fn: mldl_l2_norm(a: $list[float64]) -> float64 {
+    $ret mldl_sqrt_approx(mldl_dot_f64(a, a));
+}
+
+$fn: mldl_softmax_vec(logits: $list[float64]) -> $list[float64] {
+    $var: uint64 n <- logits.len();
+    $if (n == 0) { $ret []; }
+    $var: float64 max_v <- logits[0];
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (logits[i] > max_v) { max_v <- logits[i]; }
+        i <- i + 1;
+    }
+    $var: $list[float64] exps <- [];
+    $var: float64 sum_e <- 0.0;
+    i <- 0;
+    $while (i < n) {
+        $var: float64 e <- mldl_exp_approx(logits[i] - max_v);
+        exps.push(e);
+        sum_e <- sum_e + e;
+        i <- i + 1;
+    }
+    $if (sum_e <= MLDL_EPS_F64) { sum_e <- 1.0; }
+    i <- 0;
+    $while (i < n) {
+        exps[i] <- exps[i] / sum_e;
+        i <- i + 1;
+    }
+    $ret exps;
+}
+
+$fn: ml_dl_core_smoke_test() -> bool {
+    $var: MlTensorShape sh <- MlTensorShape::from_dims([2, 4, 8], MlDType::DTYPE_F32);
+    $var: MlRngState rng <- MlRngState::seed(MLDL_DEFAULT_SEED as uint64);
+    $var: float64 rnd <- rng.next_f64();
+    $var: $list[float64] probs <- mldl_softmax_vec([1.0, 2.0, 3.0]);
+    $var: float64 psum <- probs[0] + probs[1] + probs[2];
+    $ret sh.rank() == 3 && sh.byte_size() == 256 && rnd >= 0.0 && mldl_abs_f64(psum - 1.0) < 0.001;
+}
+
+$export: $all;

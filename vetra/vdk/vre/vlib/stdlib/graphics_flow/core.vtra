@@ -1,0 +1,292 @@
+$lang: 6;
+# ============================================================================
+# GRAPHICS_FLOW CORE (vetra/lib/stdlib/graphics_flow/core.vtra)
+# Registered error bands, color spaces, blend modes, 2D/3D vector & matrix primitives
+# ============================================================================
+
+$const: uint32 GFX_COLOR_SPACE_SRGB         <- 0;
+$const: uint32 GFX_COLOR_SPACE_LINEAR_SRGB  <- 1;
+$const: uint32 GFX_COLOR_SPACE_OKLAB        <- 2;
+$const: uint32 GFX_COLOR_SPACE_ACES_CG      <- 3;
+$const: uint32 GFX_COLOR_SPACE_BT2020_PQ    <- 4;
+$const: uint32 GFX_COLOR_SPACE_BT2020_HLG   <- 5;
+
+$const: uint32 GFX_BLEND_SRC_OVER           <- 0;
+$const: uint32 GFX_BLEND_MULTIPLY           <- 1;
+$const: uint32 GFX_BLEND_SCREEN             <- 2;
+$const: uint32 GFX_BLEND_OVERLAY            <- 3;
+$const: uint32 GFX_BLEND_ADDITIVE           <- 4;
+$const: uint32 GFX_BLEND_PORTER_DUFF_COPY   <- 5;
+
+$const: float64 GFX_PI                      <- 3.14159265358979323846;
+$const: float64 GFX_EPSILON                 <- 0.000001;
+
+# ============================================================================
+# SECTION 1: REGISTERED @error_band ENUMS (graphics_flow/core.vtra ONLY)
+# ============================================================================
+
+@error_band("E9510..E9539")
+$enum: DispError : uint16 {
+    ERR_DISP_SWAPCHAIN_OUT_OF_DATE   = 9510,
+    ERR_DISP_SWAPCHAIN_SUBOPTIMAL    = 9511,
+    ERR_DISP_EDID_CHECKSUM_INVALID   = 9512,
+    ERR_DISP_EDID_UNSUPPORTED_TIMING = 9513,
+    ERR_DISP_HDR_METADATA_INVALID    = 9514,
+    ERR_DISP_VSYNC_MISSED_DEADLINE   = 9515,
+    ERR_DISP_DAMAGE_RECT_OVERFLOW    = 9516,
+    ERR_DISP_SURFACE_LOST            = 9517,
+    ERR_DISP_MODE_SET_FAILED         = 9518,
+    ERR_DISP_GAMMA_LUT_SIZE          = 9519
+}
+
+@error_band("E11040..E11059")
+$enum: GraphicsError : uint16 {
+    ERR_GFX_INVALID_COLOR_SPACE      = 11040,
+    ERR_GFX_SINGULAR_MATRIX          = 11041,
+    ERR_GFX_PATH_EMPTY               = 11042,
+    ERR_GFX_TESSELLATION_LIMIT       = 11043,
+    ERR_GFX_BVH_EMPTY_SCENE          = 11044,
+    ERR_GFX_RASTER_ZERO_AREA         = 11045,
+    ERR_GFX_VIEWPORT_INVALID         = 11046,
+    ERR_GFX_SHADER_PARAM_RANGE       = 11047,
+    ERR_GFX_CHART_EMPTY_SERIES       = 11048,
+    ERR_GFX_SCALE_ZERO_SPAN          = 11049,
+    ERR_GFX_SVG_EXPORT_FAILED        = 11050,
+    ERR_GFX_BLEND_MODE_UNSUPPORTED   = 11051
+}
+
+$fn: disp_error_code(err: DispError) -> uint16 {
+    $ret err as uint16;
+}
+
+$fn: graphics_error_code(err: GraphicsError) -> uint16 {
+    $ret err as uint16;
+}
+
+# ============================================================================
+# SECTION 2: CORE VECTOR, COLOR & MATH HELPERS
+# ============================================================================
+
+$fn: gfx_clamp_f64(v: float64, lo: float64, hi: float64) -> float64 {
+    $if (v < lo) { $ret lo; }
+    $if (v > hi) { $ret hi; }
+    $ret v;
+}
+
+$fn: gfx_lerp_f64(a: float64, b: float64, t: float64) -> float64 {
+    $ret a + (b - a) * t;
+}
+
+$fn: gfx_abs_f64(v: float64) -> float64 {
+    $if (v < 0.0) { $ret -v; }
+    $ret v;
+}
+
+$fn: gfx_sqrt_f64(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret 0.0; }
+    $var: float64 g <- x;
+    $if (g < 1.0) { g <- 1.0; }
+    $var: uint32 i <- 0;
+    $while (i < 16) {
+        g <- 0.5 * (g + x / g);
+        i <- i + 1;
+    }
+    $ret g;
+}
+
+$struct: GfxVec2 {
+    float64 x;
+    float64 y;
+}
+
+$impl: GfxVec2 {
+    $fn: new(x: float64, y: float64) -> GfxVec2 {
+        $ret GfxVec2 { x: x, y: y };
+    }
+
+    $mtd: add(o: GfxVec2) -> GfxVec2 {
+        $ret GfxVec2 { x: $cslf.x + o.x, y: $cslf.y + o.y };
+    }
+
+    $mtd: sub(o: GfxVec2) -> GfxVec2 {
+        $ret GfxVec2 { x: $cslf.x - o.x, y: $cslf.y - o.y };
+    }
+
+    $mtd: scale(s: float64) -> GfxVec2 {
+        $ret GfxVec2 { x: $cslf.x * s, y: $cslf.y * s };
+    }
+
+    $mtd: length() -> float64 {
+        $ret gfx_sqrt_f64($cslf.x * $cslf.x + $cslf.y * $cslf.y);
+    }
+}
+
+$struct: GfxVec3 {
+    float64 x;
+    float64 y;
+    float64 z;
+}
+
+$impl: GfxVec3 {
+    $fn: new(x: float64, y: float64, z: float64) -> GfxVec3 {
+        $ret GfxVec3 { x: x, y: y, z: z };
+    }
+
+    $mtd: add(o: GfxVec3) -> GfxVec3 {
+        $ret GfxVec3 { x: $cslf.x + o.x, y: $cslf.y + o.y, z: $cslf.z + o.z };
+    }
+
+    $mtd: sub(o: GfxVec3) -> GfxVec3 {
+        $ret GfxVec3 { x: $cslf.x - o.x, y: $cslf.y - o.y, z: $cslf.z - o.z };
+    }
+
+    $mtd: scale(s: float64) -> GfxVec3 {
+        $ret GfxVec3 { x: $cslf.x * s, y: $cslf.y * s, z: $cslf.z * s };
+    }
+
+    $mtd: dot(o: GfxVec3) -> float64 {
+        $ret $cslf.x * o.x + $cslf.y * o.y + $cslf.z * o.z;
+    }
+
+    $mtd: cross(o: GfxVec3) -> GfxVec3 {
+        $ret GfxVec3 {
+            x: $cslf.y * o.z - $cslf.z * o.y,
+            y: $cslf.z * o.x - $cslf.x * o.z,
+            z: $cslf.x * o.y - $cslf.y * o.x
+        };
+    }
+
+    $mtd: normalize() -> GfxVec3 {
+        $var: float64 len <- gfx_sqrt_f64($cslf.dot($cslf));
+        $if (len <= GFX_EPSILON) { $ret GfxVec3 { x: 0.0, y: 0.0, z: 0.0 }; }
+        $ret $cslf.scale(1.0 / len);
+    }
+}
+
+$struct: GfxRgba {
+    float64 r;
+    float64 g;
+    float64 b;
+    float64 a;
+}
+
+$impl: GfxRgba {
+    $fn: new(r: float64, g: float64, b: float64, a: float64) -> GfxRgba {
+        $ret GfxRgba {
+            r: gfx_clamp_f64(r, 0.0, 1.0),
+            g: gfx_clamp_f64(g, 0.0, 1.0),
+            b: gfx_clamp_f64(b, 0.0, 1.0),
+            a: gfx_clamp_f64(a, 0.0, 1.0)
+        };
+    }
+
+    $mtd: blend_with(dst: GfxRgba, mode: uint32) -> GfxRgba {
+        $if (mode == GFX_BLEND_MULTIPLY) {
+            $ret GfxRgba.new($cslf.r * dst.r, $cslf.g * dst.g, $cslf.b * dst.b, $cslf.a);
+        }
+        $if (mode == GFX_BLEND_SCREEN) {
+            $ret GfxRgba.new(
+                1.0 - (1.0 - $cslf.r) * (1.0 - dst.r),
+                1.0 - (1.0 - $cslf.g) * (1.0 - dst.g),
+                1.0 - (1.0 - $cslf.b) * (1.0 - dst.b),
+                $cslf.a
+            );
+        }
+        $if (mode == GFX_BLEND_ADDITIVE) {
+            $ret GfxRgba.new($cslf.r + dst.r, $cslf.g + dst.g, $cslf.b + dst.b, $cslf.a);
+        }
+        $var: float64 inv_a <- 1.0 - $cslf.a;
+        $ret GfxRgba.new(
+            $cslf.r * $cslf.a + dst.r * inv_a,
+            $cslf.g * $cslf.a + dst.g * inv_a,
+            $cslf.b * $cslf.a + dst.b * inv_a,
+            $cslf.a + dst.a * inv_a
+        );
+    }
+}
+
+$fn: gfx_smoothstep_f64(edge0: float64, edge1: float64, x: float64) -> float64 {
+    $var: float64 span <- edge1 - edge0;
+    $if (gfx_abs_f64(span) <= GFX_EPSILON) { $ret 0.0; }
+    $var: float64 t <- gfx_clamp_f64((x - edge0) / span, 0.0, 1.0);
+    $ret t * t * (3.0 - 2.0 * t);
+}
+
+$struct: GfxRect {
+    float64 x;
+    float64 y;
+    float64 w;
+    float64 h;
+}
+
+$impl: GfxRect {
+    $fn: new(x: float64, y: float64, w: float64, h: float64) -> GfxRect {
+        $var: float64 sw <- w;
+        $if (sw < 0.0) { sw <- 0.0; }
+        $var: float64 sh <- h;
+        $if (sh < 0.0) { sh <- 0.0; }
+        $ret GfxRect { x: x, y: y, w: sw, h: sh };
+    }
+
+    $mtd: area() -> float64 {
+        $ret $cslf.w * $cslf.h;
+    }
+
+    $mtd: contains(px: float64, py: float64) -> bool {
+        $ret px >= $cslf.x && px <= $cslf.x + $cslf.w && py >= $cslf.y && py <= $cslf.y + $cslf.h;
+    }
+
+    $mtd: intersects(o: GfxRect) -> bool {
+        $ret $cslf.x < o.x + o.w && $cslf.x + $cslf.w > o.x && $cslf.y < o.y + o.h && $cslf.y + $cslf.h > o.y;
+    }
+}
+
+$struct: GfxMat4 {
+    $list[float64] m;
+}
+
+$impl: GfxMat4 {
+    $fn: identity() -> GfxMat4 {
+        $ret GfxMat4 {
+            m: [
+                1.0, 0.0, 0.0, 0.0,
+                0.0, 1.0, 0.0, 0.0,
+                0.0, 0.0, 1.0, 0.0,
+                0.0, 0.0, 0.0, 1.0
+            ]
+        };
+    }
+
+    $fn: translation(tx: float64, ty: float64, tz: float64) -> GfxMat4 {
+        $var: GfxMat4 mat <- GfxMat4.identity();
+        mat.m[3] <- tx;
+        mat.m[7] <- ty;
+        mat.m[11] <- tz;
+        $ret mat;
+    }
+
+    $mtd: transform_point(v: GfxVec3) -> GfxVec3 {
+        $var: float64 nx <- $cslf.m[0] * v.x + $cslf.m[1] * v.y + $cslf.m[2] * v.z + $cslf.m[3];
+        $var: float64 ny <- $cslf.m[4] * v.x + $cslf.m[5] * v.y + $cslf.m[6] * v.z + $cslf.m[7];
+        $var: float64 nz <- $cslf.m[8] * v.x + $cslf.m[9] * v.y + $cslf.m[10] * v.z + $cslf.m[11];
+        $ret GfxVec3.new(nx, ny, nz);
+    }
+}
+
+$fn: graphics_flow_core_smoke_test() -> bool {
+    $var: GfxVec3 a <- GfxVec3.new(1.0, 0.0, 0.0);
+    $var: GfxVec3 b <- GfxVec3.new(0.0, 1.0, 0.0);
+    $var: GfxVec3 c <- a.cross(b);
+    $var: GfxRgba c1 <- GfxRgba.new(0.8, 0.4, 0.2, 0.5);
+    $var: GfxRgba c2 <- GfxRgba.new(0.2, 0.6, 0.8, 1.0);
+    $var: GfxRgba out <- c1.blend_with(c2, GFX_BLEND_SRC_OVER);
+    $var: GfxRect rc <- GfxRect.new(0.0, 0.0, 10.0, 20.0);
+    $var: GfxMat4 tr <- GfxMat4.translation(2.0, 3.0, 4.0);
+    $var: GfxVec3 tp <- tr.transform_point(GfxVec3.new(1.0, 1.0, 1.0));
+    $var: uint16 dc <- disp_error_code(DispError.ERR_DISP_SWAPCHAIN_OUT_OF_DATE);
+    $var: uint16 gc <- graphics_error_code(GraphicsError.ERR_GFX_INVALID_COLOR_SPACE);
+    $ret gfx_abs_f64(c.z - 1.0) < 0.001 && out.r > 0.4 && rc.contains(5.0, 5.0) &&
+         gfx_abs_f64(tp.x - 3.0) < 0.001 && dc == 9510 && gc == 11040;
+}
+
+$export: $all;

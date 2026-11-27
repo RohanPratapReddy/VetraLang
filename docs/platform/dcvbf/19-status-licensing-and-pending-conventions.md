@@ -82,6 +82,8 @@ Each id has a default that is applied until the owner decides. The prototype of 
 | 8 | vbf 19 | `vbf strip` | must refuse modules with bit 12; `vbf lower` and `vbf verify` must accept DCVBF modules |
 | 9 | seal 2 Section 8.1 | domain tags `vetra-seal/v1/` | reused for VC signatures and revocation; DCVBF-only tags use `vetra-dcvbf/v1/` |
 | 10 | `trust.yml` v2 | organizations, signers, revoked | VC roots and organization CAs are `organizations` entries; no new file |
+| 11 | `operational-bytecodes-v14.xlsx` (`Header Classifier` & `VBF & DCVBF Spec` Tables 1 & 4–12) | Unified 64-Bit (8-Byte) Word Framing `[Byte 7 MSB Classifier:8 \| Bytes 6..4 Header:24 \| Bytes 3..0 Payload/IDs:32]` | aligned across bands: `0x00` 56-bit Error Band (`[0x00:8 \| ns:24 \| local:32]`), `0x01` Signals/Syscalls/`SIGTERM`/IRQs, `0x02` `$vmem` Control, `0x03` Dunders & Kernels, `0x04` Translational Engine, `0x05–0x1F` Reserved (`27`), `0x20–0x24` 5 System Domains, `0x25–0x7F` Free Sys (`91`), `0x80` User Custom IRQs (`R3<->R3` + `0x01` chaining), `0x81` DCVBF Comments/Docstrings/Trivia (`RTRV`/`RLIT`/`RSRC`/`RTX2`), `0x82` Dynamic Packages, `0x83` Dynamic Imports, `0x84` Dynamic Modules & Containers, `0x85–0xFF` Dynamic Workspace/3rd-Party/FFI/JIT |
+| 12 | UVCF ([`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)) | bulk pool & wrapper storage for VBF/DCVBF | Domain 26 subtype `3` (`unified 64-bit VBF/DCVBF word 64`, `N = 64`) carries `INOD`/`ELNK` DAG arrays and bulk `CNST`/`DATA`/`RTX1`/`RTX2` runs inside `compressed=1`/`encrypted=1`/`sealed=1` wrappers |
 
 # 4. Licensing Note (Not Legal Advice)
 

@@ -1,0 +1,384 @@
+$lang: 6;
+# ============================================================================
+# PHASE-0 CLOSED DUNDER REGISTRY, MSB 0x03 WIRE CODEC & ANTI-DUNDER AUDITOR
+# Location: vetra/vdk/kernels/priority/registry.vtra
+# Spec: /root/projects/Vetra/docs/conventions/dunder-variables-and-special-identifiers.md
+# NOTE: All dunder-based kernels live strictly under vetra/vdk/kernels/priority/
+# ============================================================================
+
+$import: ../../../vre/vlib/_base/errors/errors::{ vrg_pack_error_word64 };
+
+# ============================================================================
+# 1. ERROR BAND & DIAGNOSTIC CONSTANTS (MSB 0x00 56-bit)
+# ============================================================================
+
+@error_band("E0801..E0818")
+$enum: DunderError : uint16 {
+    OK                                  = 0,
+    E_DUNDER_IN_FUNCTION                = 801,
+    E_DUNDER_IN_CLASS                   = 802,
+    E_DUNDER_IN_STRUCT_OR_TRAIT         = 803,
+    E_DUNDER_DUPLICATE_OR_ALIAS         = 804,
+    E_UNREGISTERED_DUNDER               = 805,
+    E_DUNDER_LENGTH_EXCEEDED            = 806,
+    E_LEGACY_DUNDER_FORBIDDEN           = 807,
+    E_DUNDER_NORMAL_USAGE_VIOLATION     = 808,
+    E_FORBIDDEN_DOLLAR_UNDER_INHERIT    = 809,
+    E_FORBIDDEN_UNDER_DOLLAR_OBJECT_CALL = 810,
+    E_MISSING_REQUIRED_ENGINE_DUNDER    = 814,
+    E_IDENT_RESERVED_FORM               = 818,
+    ERR_MOD_501_FORBIDDEN_DUNDER_EXPORT = 501,
+    E_VCTRL_ORDER_REJECTED              = 9924
+}
+
+$fn: dunder_error_to_vbf_word64(err: DunderError, ns24: uint32) -> uint64 {
+    $match: vrg_pack_error_word64(ns24, (err as uint16) as uint32) {
+        Result[uint64, int64]::Ok(w)  => { $ret w; },
+        Result[uint64, int64]::Err(_) => { $ret (err as uint16) as uint64; }
+    }
+}
+
+# ============================================================================
+# 2. MSB 0x03 UNIFIED 64-BIT WIRE CODEC (DUNDER OBJECTS & KERNELS)
+# ============================================================================
+# bits[63:56] = 0x03
+# bits[55:53] = OBJ_KIND (3 bits)
+# bits[52:50] = LIFECYCLE_OP (3 bits)
+# bits[49:48] = PRIV_SCOPE (2 bits: 0=Phase0, 1=Engine, 2=Ring0Sealed, 3=Hardware)
+# bits[47:45] = WIDTH_OR_ARCH (3 bits: 1=128b, 2=256b, 3=512b)
+# bits[44:42] = DET_SEAL (3 bits)
+# bits[41:40] = EXEC_CLASS (2 bits)
+# bits[39:36] = DOMAIN_BANK (4 bits)
+# bits[35:32] = ABI_REV (4 bits)
+# bits[31:0]  = dunder_id (0x0000..0xFFFF) or [module_id:16 | kernel_uid:16]
+
+$const: uint8 VBF_MSB_DUNDER_KERNEL <- 3;
+$const: uint8 TRIGGER_TARGET_PIPELINE <- 8;
+$const: uint8 TRIGGER_TARGET_VETRAGOT <- 4;
+$const: uint8 TRIGGER_TARGET_VCTRL    <- 2;
+
+$enum: DunderWidthClass : uint8 {
+    Bits128 = 1,   # L <= 12 inner chars, <= 16 B total
+    Bits256 = 2,   # L <= 28 inner chars, <= 32 B total
+    Bits512 = 3    # L <= 60 inner chars, <= 64 B total
+}
+
+$enum: DunderPrivScope : uint8 {
+    Phase0Config = 0,
+    EngineOnly   = 1,
+    Ring0Sealed  = 2,
+    HardwareRoot = 3
+}
+
+$enum: DunderSubsystem : uint8 {
+    Compiler    = 0,
+    Executor    = 1,
+    Interpreter = 2,
+    Debugger    = 3,
+    Vmem        = 4,
+    Autograd    = 5,
+    Network     = 6,
+    Database    = 7,
+    Build       = 8
+}
+
+$struct: DunderKernelWord64 {
+    uint8  obj_kind;
+    uint8  lifecycle_op;
+    uint8  priv_scope;
+    uint8  width_or_arch;
+    uint8  det_seal;
+    uint8  exec_class;
+    uint8  domain_bank;
+    uint8  abi_rev;
+    uint32 dunder_or_kernel_id;
+}
+
+$fn: pack_dunder_kernel_word64(hdr: DunderKernelWord64) -> uint64 {
+    $var: uint64 w <- ((VBF_MSB_DUNDER_KERNEL as uint64) << 56);
+    w <- w | (((hdr.obj_kind as uint64) & 0x07) << 53);
+    w <- w | (((hdr.lifecycle_op as uint64) & 0x07) << 50);
+    w <- w | (((hdr.priv_scope as uint64) & 0x03) << 48);
+    w <- w | (((hdr.width_or_arch as uint64) & 0x07) << 45);
+    w <- w | (((hdr.det_seal as uint64) & 0x07) << 42);
+    w <- w | (((hdr.exec_class as uint64) & 0x03) << 40);
+    w <- w | (((hdr.domain_bank as uint64) & 0x0F) << 36);
+    w <- w | (((hdr.abi_rev as uint64) & 0x0F) << 32);
+    w <- w | (hdr.dunder_or_kernel_id as uint64);
+    $ret w;
+}
+
+$fn: unpack_dunder_kernel_word64(word: uint64) -> Result[DunderKernelWord64, DunderError] {
+    $var: uint8 msb <- ((word >> 56) & 0xFF) as uint8;
+    $if (msb != VBF_MSB_DUNDER_KERNEL) {
+        $ret Result[DunderKernelWord64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+    }
+    $ret Result[DunderKernelWord64, DunderError]::Ok(DunderKernelWord64 {
+        obj_kind:            ((word >> 53) & 0x07) as uint8,
+        lifecycle_op:        ((word >> 50) & 0x07) as uint8,
+        priv_scope:          ((word >> 48) & 0x03) as uint8,
+        width_or_arch:       ((word >> 45) & 0x07) as uint8,
+        det_seal:            ((word >> 42) & 0x07) as uint8,
+        exec_class:          ((word >> 40) & 0x03) as uint8,
+        domain_bank:         ((word >> 36) & 0x0F) as uint8,
+        abi_rev:             ((word >> 32) & 0x0F) as uint8,
+        dunder_or_kernel_id: (word & 0xFFFF_FFFF) as uint32
+    });
+}
+
+# ============================================================================
+# 3. CLOSED PHASE-0 DUNDER REGISTRY (128b / 256b / 512b)
+# ============================================================================
+
+$struct: Phase0DunderEntry {
+    uint16           id;
+    str              name;
+    uint8            inner_len;
+    DunderWidthClass width_class;
+    DunderSubsystem  subsystem;
+    DunderPrivScope  priv_scope;
+    bool             mandatory;
+    uint8            trigger_targets;
+    bool             bound;
+    uint64           wire_word64;
+}
+
+$fn: make_entry(
+    id: uint16,
+    name: str,
+    inner_len: uint8,
+    width_class: DunderWidthClass,
+    subsystem: DunderSubsystem,
+    priv_scope: DunderPrivScope,
+    mandatory: bool,
+    trigger_targets: uint8
+) -> Phase0DunderEntry {
+    $var: uint64 wire <- pack_dunder_kernel_word64(DunderKernelWord64 {
+        obj_kind:            1,
+        lifecycle_op:        0,
+        priv_scope:          priv_scope as uint8,
+        width_or_arch:       width_class as uint8,
+        det_seal:            1,
+        exec_class:          1,
+        domain_bank:         subsystem as uint8,
+        abi_rev:             1,
+        dunder_or_kernel_id: id as uint32
+    });
+    $ret Phase0DunderEntry {
+        id:              id,
+        name:            name,
+        inner_len:       inner_len,
+        width_class:     width_class,
+        subsystem:       subsystem,
+        priv_scope:      priv_scope,
+        mandatory:       mandatory,
+        trigger_targets: trigger_targets,
+        bound:           false,
+        wire_word64:     wire
+    };
+}
+
+$struct: Phase0DunderRegistry {
+    $list[Phase0DunderEntry] entries;
+    bool                     sealed;
+}
+
+$impl: Phase0DunderRegistry {
+    $fn: new_closed() -> Phase0DunderRegistry {
+        $var: $list[Phase0DunderEntry] list <- $list[Phase0DunderEntry]::new();
+
+        # --- Section A: 128-bit Format Singletons (L <= 12) ---
+        list.push(make_entry(1,  "__comp_opt__",    8,  DunderWidthClass::Bits128, DunderSubsystem::Compiler,    DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(2,  "__comp_isa__",    8,  DunderWidthClass::Bits128, DunderSubsystem::Compiler,    DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(3,  "__comp_passes__", 11, DunderWidthClass::Bits128, DunderSubsystem::Compiler,    DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(4,  "__comp_gates__",  10, DunderWidthClass::Bits128, DunderSubsystem::Compiler,    DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(5,  "__par_dep__",     7,  DunderWidthClass::Bits128, DunderSubsystem::Compiler,    DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(6,  "__dep_delta__",   9,  DunderWidthClass::Bits128, DunderSubsystem::Compiler,    DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(7,  "__exec_sched__",  10, DunderWidthClass::Bits128, DunderSubsystem::Executor,    DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(8,  "__exec_steal__",  10, DunderWidthClass::Bits128, DunderSubsystem::Executor,    DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(9,  "__pipeline__",    8,  DunderWidthClass::Bits128, DunderSubsystem::Executor,    DunderPrivScope::Ring0Sealed,  true,  TRIGGER_TARGET_PIPELINE));
+        list.push(make_entry(10, "__tc_rings__",    8,  DunderWidthClass::Bits128, DunderSubsystem::Executor,    DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(11, "__hw_pu_map__",   9,  DunderWidthClass::Bits128, DunderSubsystem::Executor,    DunderPrivScope::HardwareRoot, false, 0));
+        list.push(make_entry(12, "__vm_tierup__",   9,  DunderWidthClass::Bits128, DunderSubsystem::Interpreter, DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(13, "__vm_icache__",   9,  DunderWidthClass::Bits128, DunderSubsystem::Interpreter, DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(14, "__vm_osr_map__",  10, DunderWidthClass::Bits128, DunderSubsystem::Interpreter, DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(15, "__dbg_ttd__",     7,  DunderWidthClass::Bits128, DunderSubsystem::Debugger,    DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(16, "__dbg_dwarf__",   9,  DunderWidthClass::Bits128, DunderSubsystem::Debugger,    DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(17, "__dbg_watch__",   9,  DunderWidthClass::Bits128, DunderSubsystem::Debugger,    DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(18, "__vmem_tiers__",  10, DunderWidthClass::Bits128, DunderSubsystem::Vmem,        DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(19, "__vmem_addrs__",  10, DunderWidthClass::Bits128, DunderSubsystem::Vmem,        DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(20, "__vmem_slabs__",  10, DunderWidthClass::Bits128, DunderSubsystem::Vmem,        DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(21, "__vmem_numa__",   9,  DunderWidthClass::Bits128, DunderSubsystem::Vmem,        DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(22, "__vmem_dfrag__",  10, DunderWidthClass::Bits128, DunderSubsystem::Vmem,        DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(23, "__stackpointer__", 12, DunderWidthClass::Bits128, DunderSubsystem::Vmem,       DunderPrivScope::Ring0Sealed,  false, 0));
+        list.push(make_entry(24, "__vetragot__",    8,  DunderWidthClass::Bits128, DunderSubsystem::Vmem,        DunderPrivScope::Ring0Sealed,  false, TRIGGER_TARGET_VETRAGOT));
+        list.push(make_entry(25, "__vctrl__",       5,  DunderWidthClass::Bits128, DunderSubsystem::Executor,    DunderPrivScope::Ring0Sealed,  false, TRIGGER_TARGET_VCTRL));
+        list.push(make_entry(26, "__ag_mode__",     7,  DunderWidthClass::Bits128, DunderSubsystem::Autograd,    DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(27, "__ag_clip__",     7,  DunderWidthClass::Bits128, DunderSubsystem::Autograd,    DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(28, "__ag_ckpt__",     7,  DunderWidthClass::Bits128, DunderSubsystem::Autograd,    DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(29, "__autograd_dni__", 12, DunderWidthClass::Bits128, DunderSubsystem::Autograd,   DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(30, "__autograd_ff__", 11, DunderWidthClass::Bits128, DunderSubsystem::Autograd,    DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(31, "__autograd_jit__", 12, DunderWidthClass::Bits128, DunderSubsystem::Autograd,   DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(32, "__nete_io__",     7,  DunderWidthClass::Bits128, DunderSubsystem::Network,     DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(33, "__nete_slab__",   9,  DunderWidthClass::Bits128, DunderSubsystem::Network,     DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(34, "__nete_h2__",     7,  DunderWidthClass::Bits128, DunderSubsystem::Network,     DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(35, "__nete_tls__",    8,  DunderWidthClass::Bits128, DunderSubsystem::Network,     DunderPrivScope::Ring0Sealed,  false, 0));
+        list.push(make_entry(36, "__nete_jit__",    8,  DunderWidthClass::Bits128, DunderSubsystem::Network,     DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(37, "__nete_dom__",    8,  DunderWidthClass::Bits128, DunderSubsystem::Network,     DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(38, "__dbe_bpool__",   9,  DunderWidthClass::Bits128, DunderSubsystem::Database,    DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(39, "__dbe_wal__",     7,  DunderWidthClass::Bits128, DunderSubsystem::Database,    DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(40, "__dbe_idx__",     7,  DunderWidthClass::Bits128, DunderSubsystem::Database,    DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(41, "__dbe_mvcc__",    8,  DunderWidthClass::Bits128, DunderSubsystem::Database,    DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(42, "__dbe_jit__",     7,  DunderWidthClass::Bits128, DunderSubsystem::Database,    DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(43, "__dbe_uow__",     7,  DunderWidthClass::Bits128, DunderSubsystem::Database,    DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(44, "__mk_jobs__",     7,  DunderWidthClass::Bits128, DunderSubsystem::Build,       DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(45, "__mk_arch__",     7,  DunderWidthClass::Bits128, DunderSubsystem::Build,       DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(46, "__mk_prof__",     7,  DunderWidthClass::Bits128, DunderSubsystem::Build,       DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(47, "__mk_hash__",     7,  DunderWidthClass::Bits128, DunderSubsystem::Build,       DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(48, "__mk_cache__",    8,  DunderWidthClass::Bits128, DunderSubsystem::Build,       DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(49, "__mk_vmem__",     7,  DunderWidthClass::Bits128, DunderSubsystem::Build,       DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(50, "__mk_ecc__",      6,  DunderWidthClass::Bits128, DunderSubsystem::Build,       DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(51, "__mk_strict__",   9,  DunderWidthClass::Bits128, DunderSubsystem::Build,       DunderPrivScope::Phase0Config, false, 0));
+
+        # --- Section B: 256-bit Format Singletons (L <= 28) ---
+        list.push(make_entry(52, "__comp_pass_schedule__",         18, DunderWidthClass::Bits256, DunderSubsystem::Compiler,    DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(53, "__comp_ir_lowering_flags__",     22, DunderWidthClass::Bits256, DunderSubsystem::Compiler,    DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(54, "__vmem_addr_partition_map__",    23, DunderWidthClass::Bits256, DunderSubsystem::Vmem,        DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(55, "__addr_trans_table__",           16, DunderWidthClass::Bits256, DunderSubsystem::Vmem,        DunderPrivScope::Ring0Sealed,  false, 0));
+        list.push(make_entry(56, "__addr_ref_table__",             14, DunderWidthClass::Bits256, DunderSubsystem::Vmem,        DunderPrivScope::Ring0Sealed,  false, 0));
+        list.push(make_entry(57, "__tc_ring_topology_table__",     22, DunderWidthClass::Bits256, DunderSubsystem::Executor,    DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(58, "__autograd_preg_slot_map__",     22, DunderWidthClass::Bits256, DunderSubsystem::Autograd,    DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(59, "__autograd_jit_kernel_table__",  25, DunderWidthClass::Bits256, DunderSubsystem::Autograd,    DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(60, "__nete_vmem_ring_map__",         18, DunderWidthClass::Bits256, DunderSubsystem::Network,     DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(61, "__nete_jit_parser_table__",      21, DunderWidthClass::Bits256, DunderSubsystem::Network,     DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(62, "__dbe_vmem_tier_layout__",       20, DunderWidthClass::Bits256, DunderSubsystem::Database,    DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(63, "__dbe_jit_plan_cache__",         18, DunderWidthClass::Bits256, DunderSubsystem::Database,    DunderPrivScope::EngineOnly,   false, 0));
+        list.push(make_entry(64, "__mk_default_target__",          17, DunderWidthClass::Bits256, DunderSubsystem::Build,       DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(65, "__mk_shell_sandbox__",           16, DunderWidthClass::Bits256, DunderSubsystem::Build,       DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(66, "__mk_artifact_dir__",            15, DunderWidthClass::Bits256, DunderSubsystem::Build,       DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(67, "__mk_phase0_pass_env__",         18, DunderWidthClass::Bits256, DunderSubsystem::Build,       DunderPrivScope::Phase0Config, false, 0));
+
+        # --- Section C: 512-bit Format Singletons (L <= 60) ---
+        list.push(make_entry(68, "__comp_target_isa_vector_extension_override__", 41, DunderWidthClass::Bits512, DunderSubsystem::Compiler, DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(69, "__vmem_tier5_nvme_direct_io_partition_table__", 41, DunderWidthClass::Bits512, DunderSubsystem::Vmem,     DunderPrivScope::HardwareRoot, false, 0));
+        list.push(make_entry(70, "__mk_vmem_build_tier_policy_descriptor__",      36, DunderWidthClass::Bits512, DunderSubsystem::Build,    DunderPrivScope::Phase0Config, false, 0));
+        list.push(make_entry(71, "__mk_cross_target_toolchain_matrix_map__",      36, DunderWidthClass::Bits512, DunderSubsystem::Build,    DunderPrivScope::Phase0Config, false, 0));
+
+        $ret Phase0DunderRegistry { entries: list, sealed: false };
+    }
+
+    $fn: count($cslf) -> uint64 {
+        $ret $cslf.entries.len();
+    }
+
+    $fn: find_by_name($cslf, name: str) -> Result[Phase0DunderEntry, DunderError] {
+        $for (e in $cslf.entries) {
+            $if (e.name == name) {
+                $ret Result[Phase0DunderEntry, DunderError]::Ok(e);
+            }
+        }
+        $ret Result[Phase0DunderEntry, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+    }
+
+    $fn: bind_singleton($cslf, name: str, caller_is_ring0: bool) -> Result[Phase0DunderEntry, DunderError] {
+        $if ($cslf.sealed) {
+            $ret Result[Phase0DunderEntry, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $var: Phase0DunderEntry e <- $cslf.entries[i];
+            $if (e.name == name) {
+                $if ((e.priv_scope == DunderPrivScope::Ring0Sealed) && (!caller_is_ring0)) {
+                    $ret Result[Phase0DunderEntry, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+                }
+                $if (e.bound) {
+                    $ret Result[Phase0DunderEntry, DunderError]::Err(DunderError::E_DUNDER_DUPLICATE_OR_ALIAS);
+                }
+                e.bound <- true;
+                $cslf.entries[i] <- e;
+                $ret Result[Phase0DunderEntry, DunderError]::Ok(e);
+            }
+            i <- i + 1;
+        }
+        $ret Result[Phase0DunderEntry, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+    }
+
+    $fn: verify_and_seal($cslf) -> Result[bool, DunderError] {
+        $for (e in $cslf.entries) {
+            $if (e.mandatory && (!e.bound)) {
+                $ret Result[bool, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER);
+            }
+        }
+        $cslf.sealed <- true;
+        $ret Result[bool, DunderError]::Ok(true);
+    }
+}
+
+# ============================================================================
+# 4. LEXICAL SCOPE & CLASS ANTI-DUNDER AUDITOR ($_, _$, $_..._$)
+# ============================================================================
+
+$enum: AstScopeKind : uint8 {
+    TopLevelPhase0 = 0,
+    FunctionOrClosure = 1,
+    Routine = 2,
+    ClassOrObject = 3,
+    StructOrTrait = 4,
+    RuntimeExprOrStmac = 5,
+    ExportBlock = 6
+}
+
+$fn: audit_dunder_scope(scope: AstScopeKind, ident: str, inner_len: uint8, max_mode: DunderWidthClass) -> Result[bool, DunderError] {
+    $if (scope == AstScopeKind::FunctionOrClosure || scope == AstScopeKind::Routine) {
+        $ret Result[bool, DunderError]::Err(DunderError::E_DUNDER_IN_FUNCTION);
+    }
+    $if (scope == AstScopeKind::ClassOrObject) {
+        $ret Result[bool, DunderError]::Err(DunderError::E_DUNDER_IN_CLASS);
+    }
+    $if (scope == AstScopeKind::StructOrTrait) {
+        $ret Result[bool, DunderError]::Err(DunderError::E_DUNDER_IN_STRUCT_OR_TRAIT);
+    }
+    $if (scope == AstScopeKind::ExportBlock) {
+        $ret Result[bool, DunderError]::Err(DunderError::ERR_MOD_501_FORBIDDEN_DUNDER_EXPORT);
+    }
+    $if (scope == AstScopeKind::RuntimeExprOrStmac) {
+        $ret Result[bool, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+    }
+    $var: uint8 limit <- 12;
+    $if (max_mode == DunderWidthClass::Bits256) { limit <- 28; }
+    $if (max_mode == DunderWidthClass::Bits512) { limit <- 60; }
+    $if (inner_len > limit || inner_len > 60) {
+        $ret Result[bool, DunderError]::Err(DunderError::E_DUNDER_LENGTH_EXCEEDED);
+    }
+    $ret Result[bool, DunderError]::Ok(true);
+}
+
+$fn: audit_class_anti_dunder(member_name: str, is_inherit_attempt: bool, is_external_obj_call: bool) -> Result[bool, DunderError] {
+    $if (member_name.starts_with("$_") && is_inherit_attempt) {
+        $ret Result[bool, DunderError]::Err(DunderError::E_FORBIDDEN_DOLLAR_UNDER_INHERIT);
+    }
+    $if (member_name.ends_with("_$") && is_external_obj_call) {
+        $ret Result[bool, DunderError]::Err(DunderError::E_FORBIDDEN_UNDER_DOLLAR_OBJECT_CALL);
+    }
+    $ret Result[bool, DunderError]::Ok(true);
+}
+
+# ============================================================================
+# 5. FORMAL $stmac: dunder_control_registry_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_dunder_unbound       { uint16 bound_count; }
+$struct: $state_dunder_bootstrapping { uint16 bound_count; bool pipeline_bound; }
+$struct: $state_dunder_verified      { uint16 bound_count; uint64 digest; }
+$struct: $state_dunder_sealed        { uint64 seal_epoch; }
+$struct: $state_dunder_faulted       { DunderError error; }
+
+$stmac: dunder_control_registry_fsm {
+    $init: $state_dunder_unbound;
+    $state_dunder_unbound       -> $state_dunder_bootstrapping : begin_phase0_scan();
+    $state_dunder_bootstrapping -> $state_dunder_verified      : verify_mandatory_pipeline();
+    $state_dunder_bootstrapping -> $state_dunder_faulted       : missing_or_invalid_dunder();
+    $state_dunder_verified      -> $state_dunder_sealed        : seal_phase0_registry();
+    $state_dunder_sealed        -> $state_dunder_faulted       : ring0_violation_detected();
+}
+

@@ -1,0 +1,191 @@
+$lang: 6;
+# ============================================================================
+# MANDATORY RING-0 SUPERVISORY WAITLIST KERNEL (__pipeline__)
+# Location: vetra/vdk/kernels/priority/__pipeline__/kernel.vtra
+# Spec: /root/projects/Vetra/docs/conventions/dunder-variables-and-special-identifiers.md §D
+# ============================================================================
+
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, TRIGGER_TARGET_PIPELINE
+};
+
+# ============================================================================
+# 1. WAITLIST SLOT & PB-FCFE PRIORITY TYPES
+# ============================================================================
+
+$enum: PipelinePriority : uint8 {
+    P0_CriticalRing0 = 0,
+    P1_Interactive   = 1,
+    P2_Background    = 2
+}
+
+$enum: PipelineHalf : uint8 {
+    TopHalfSyncCommit = 0,
+    BottomHalfAsyncDequeue = 1
+}
+
+$struct: PipelineSlot {
+    uint64           slot_id;
+    uint64           work_node_id;
+    PipelinePriority priority;
+    uint64           enqueue_seq;
+    uint64           vctrl_order_sig;
+    bool             committed;
+    bool             completed;
+}
+
+$struct: PipelineDepEdge {
+    uint64 from_node;
+    uint64 to_node;
+}
+
+# ============================================================================
+# 2. SUPERVISORY __pipeline__ KERNEL (MANDATORY SINGLETON)
+# ============================================================================
+
+$struct: PipelineKernel {
+    bool                    initialized;
+    uint32                  token_bucket_tokens;
+    uint32                  token_bucket_cap;
+    uint64                  next_seq;
+    uint64                  committed_count;
+    uint64                  diverted_waitlist_count;
+    $list[PipelineSlot]     waitlist;
+    $list[PipelineDepEdge]  dep_edges;
+}
+
+$impl: PipelineKernel {
+    $fn: bootstrap_singleton(reg: Phase0DunderRegistry) -> Result[PipelineKernel, DunderError] {
+        $match: reg.bind_singleton("__pipeline__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[PipelineKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {
+                $ret Result[PipelineKernel, DunderError]::Ok(PipelineKernel {
+                    initialized:             true,
+                    token_bucket_tokens:     64,
+                    token_bucket_cap:        64,
+                    next_seq:                1,
+                    committed_count:         0,
+                    diverted_waitlist_count: 0,
+                    waitlist:                $list[PipelineSlot]::new(),
+                    dep_edges:               $list[PipelineDepEdge]::new()
+                });
+            }
+        }
+    }
+
+    $fn: add_dependency($cslf, from_node: uint64, to_node: uint64) -> Result[bool, DunderError] {
+        $if (from_node == to_node) {
+            $ret Result[bool, DunderError]::Err(DunderError::E_VCTRL_ORDER_REJECTED);
+        }
+        $cslf.dep_edges.push(PipelineDepEdge { from_node: from_node, to_node: to_node });
+        $if ($cslf.has_dependency_cycle()) {
+            $cslf.dep_edges.pop();
+            $ret Result[bool, DunderError]::Err(DunderError::E_VCTRL_ORDER_REJECTED);
+        }
+        $ret Result[bool, DunderError]::Ok(true);
+    }
+
+    $fn: has_dependency_cycle($cslf) -> bool {
+        $for (e1 in $cslf.dep_edges) {
+            $var: uint64 cur <- e1.to_node;
+            $var: uint64 hops <- 0;
+            $while (hops <= $cslf.dep_edges.len()) {
+                $if (cur == e1.from_node) { $ret true; }
+                $var: bool stepped <- false;
+                $for (e2 in $cslf.dep_edges) {
+                    $if (e2.from_node == cur) {
+                        cur <- e2.to_node;
+                        stepped <- true;
+                        $break;
+                    }
+                }
+                $if (!stepped) { $break; }
+                hops <- hops + 1;
+            }
+        }
+        $ret false;
+    }
+
+    # Top-half synchronous atomic slot commit (non-destructive diversion when bucket empty)
+    $fn: enqueue_and_commit($cslf, work_node_id: uint64, priority: PipelinePriority, vctrl_order_sig: uint64) -> Result[uint64, DunderError] {
+        $if (!$cslf.initialized) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER);
+        }
+        $if (vctrl_order_sig == 0) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_VCTRL_ORDER_REJECTED);
+        }
+        $var: uint64 sid <- $cslf.next_seq;
+        $cslf.next_seq <- $cslf.next_seq + 1;
+        $if ($cslf.token_bucket_tokens == 0) {
+            $cslf.diverted_waitlist_count <- $cslf.diverted_waitlist_count + 1;
+        } $else {
+            $cslf.token_bucket_tokens <- $cslf.token_bucket_tokens - 1;
+        }
+        $cslf.waitlist.push(PipelineSlot {
+            slot_id:         sid,
+            work_node_id:    work_node_id,
+            priority:        priority,
+            enqueue_seq:     sid,
+            vctrl_order_sig: vctrl_order_sig,
+            committed:       true,
+            completed:       false
+        });
+        $cslf.committed_count <- $cslf.committed_count + 1;
+        $ret Result[uint64, DunderError]::Ok(sid);
+    }
+
+    # Bottom-half PB-FCFE dequeue (lowest Priority enum, then lowest enqueue_seq)
+    $fn: dequeue_next($cslf) -> Option[PipelineSlot] {
+        $if ($cslf.waitlist.len() == 0) {
+            $ret Option[PipelineSlot]::None;
+        }
+        $var: uint64 best_idx <- 0;
+        $var: uint64 i <- 1;
+        $while (i < $cslf.waitlist.len()) {
+            $var: PipelineSlot cur <- $cslf.waitlist[i];
+            $var: PipelineSlot best <- $cslf.waitlist[best_idx];
+            $var: uint8 cp <- cur.priority as uint8;
+            $var: uint8 bp <- best.priority as uint8;
+            $if ((cp < bp) || ((cp == bp) && (cur.enqueue_seq < best.enqueue_seq))) {
+                best_idx <- i;
+            }
+            i <- i + 1;
+        }
+        $var: PipelineSlot chosen <- $cslf.waitlist[best_idx];
+        $cslf.waitlist.remove(best_idx);
+        $if ($cslf.token_bucket_tokens < $cslf.token_bucket_cap) {
+            $cslf.token_bucket_tokens <- $cslf.token_bucket_tokens + 1;
+        }
+        $ret Option[PipelineSlot]::Some(chosen);
+    }
+
+    $fn: depth($cslf) -> uint64 {
+        $ret $cslf.waitlist.len();
+    }
+
+    $fn: trigger_target_mask($cslf) -> uint8 {
+        $ret TRIGGER_TARGET_PIPELINE;
+    }
+}
+
+# ============================================================================
+# 3. FORMAL $stmac: pipeline_supervisory_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_pl_uninitialized { uint8 zero; }
+$struct: $state_pl_top_half_commit { uint64 slot_id; }
+$struct: $state_pl_waitlist_parked { uint64 depth; }
+$struct: $state_pl_bottom_half_run { uint64 active_node; }
+$struct: $state_pl_frozen          { uint64 drained_count; }
+
+$stmac: pipeline_supervisory_fsm {
+    $init: $state_pl_uninitialized;
+    $state_pl_uninitialized   -> $state_pl_top_half_commit : bootstrap_pipeline();
+    $state_pl_top_half_commit -> $state_pl_waitlist_parked : atomic_slot_commit();
+    $state_pl_waitlist_parked -> $state_pl_bottom_half_run : pb_fcfe_dequeue();
+    $state_pl_bottom_half_run -> $state_pl_waitlist_parked : dispatch_complete();
+    $state_pl_waitlist_parked -> $state_pl_frozen          : freeze_supervisor();
+}
+

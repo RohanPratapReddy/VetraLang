@@ -1,0 +1,219 @@
+$lang: 6;
+# ============================================================================
+# VETRA DEBUG ENGINE: CONCURRENCY, $tc, $stmac, $pl, POLYGLOT, BOOTSTRAP & HOOKS
+# File: vetra/vdk/tools/vdb/async.vtra
+# Spec: /root/projects/Vetra/docs/engines/debug-engine.md (§6..§10, §12..§16)
+# ============================================================================
+
+$import: ./core::{ DebugError, StopEvent, StopReason };
+
+# ============================================================================
+# 1. 4 CONCURRENCY MODELS (§6), $tc QUEUES (§7) & DEADLOCK DETECTOR (§13.3)
+# ============================================================================
+
+$enum: ConcurrencyModel : uint8 {
+    SISE = 0,
+    SIME = 1,
+    MISE = 2,
+    MIME = 3
+}
+
+$struct: TcQueueSnapshot {
+    uint32 p0_depth;
+    uint32 p1_depth;
+    uint32 p2_depth;
+    uint32 high_watermark;
+    uint64 dma_stalls;
+}
+
+$impl: TcQueueSnapshot {
+    $mtd: is_backpressured() -> bool {
+        $ret ($cslf.p0_depth + $cslf.p1_depth + $cslf.p2_depth) >= $cslf.high_watermark;
+    }
+}
+
+$struct: WaitForEdge {
+    uint32 waiter_task;
+    uint32 holder_task;
+    uint64 chan_id;
+}
+
+$struct: DeadlockDetector {
+    $list[WaitForEdge] edges;
+}
+
+$impl: DeadlockDetector {
+    $fn: new() -> DeadlockDetector {
+        $ret DeadlockDetector { edges: [] };
+    }
+
+    $mtd: add_wait(waiter: uint32, holder: uint32, chan_id: uint64) -> void {
+        $cslf.edges.push(WaitForEdge { waiter_task: waiter, holder_task: holder, chan_id: chan_id });
+    }
+
+    $mtd: has_deadlock_cycle() -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.edges.len()) {
+            $var: WaitForEdge e1 <- $cslf.edges[i];
+            $if (e1.waiter_task == e1.holder_task) { $ret true; }
+            $var: uint64 j <- 0;
+            $while (j < $cslf.edges.len()) {
+                $var: WaitForEdge e2 <- $cslf.edges[j];
+                $if (e1.holder_task == e2.waiter_task && e2.holder_task == e1.waiter_task) {
+                    $ret true;
+                }
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+# ============================================================================
+# 2. $stmac TRACER (§8), $pl PROBE (§9), POLYGLOT (§10), BOOTSTRAP (§12), HOOKS (§15)
+# ============================================================================
+
+$struct: StmacTraceEntry {
+    uint64 epoch;
+    uint32 from_state;
+    uint32 to_state;
+    bool   guard_result;
+    float64 integrator_err;
+}
+
+$struct: StmacDebugger {
+    $list[StmacTraceEntry] trace;
+    float64                max_integrator_tol;
+}
+
+$impl: StmacDebugger {
+    $fn: new(tol: float64) -> StmacDebugger {
+        $ret StmacDebugger { trace: [], max_integrator_tol: tol };
+    }
+
+    $mtd: record_transition(from_s: uint32, to_s: uint32, guard_ok: bool, err: float64) -> Result[bool, DebugError] {
+        $var: uint64 ep <- $cslf.trace.len() + 1;
+        $cslf.trace.push(StmacTraceEntry {
+            epoch: ep,
+            from_state: from_s,
+            to_state: to_s,
+            guard_result: guard_ok,
+            integrator_err: err
+        });
+        $if (err > $cslf.max_integrator_tol) {
+            $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_TTD_DIVERGED);
+        }
+        $ret Result[bool, DebugError]::Ok(true);
+    }
+}
+
+$struct: PipelineTapProbe {
+    uint64 stage_id;
+    uint64 items_seen;
+    uint64 ack_pending;
+    uint64 max_latency_ns;
+}
+
+$struct: PolyglotBridgeInspector {
+    bool   gil_held;
+    uint64 dlpack_ptr;
+    bool   dlpack_aligned_64;
+}
+
+$impl: PolyglotBridgeInspector {
+    $mtd: validate_dlpack() -> Result[bool, DebugError] {
+        $if ($cslf.dlpack_ptr == 0 || !$cslf.dlpack_aligned_64) {
+            $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_SANITIZER_REPORT);
+        }
+        $ret Result[bool, DebugError]::Ok(true);
+    }
+}
+
+$struct: BootstrapBisector {
+    uint32 lo_pass;
+    uint32 hi_pass;
+    uint64 expected_hash;
+}
+
+$impl: BootstrapBisector {
+    $mtd: next_mid() -> uint32 {
+        $ret $cslf.lo_pass + (($cslf.hi_pass - $cslf.lo_pass) >> 1);
+    }
+
+    $mtd: step_bisect(mid_hash: uint64) -> uint32 {
+        $var: uint32 mid <- $cslf.next_mid();
+        $if (mid_hash == $cslf.expected_hash) {
+            $cslf.lo_pass <- mid + 1;
+        } $else {
+            $cslf.hi_pass <- mid;
+        }
+        $ret $cslf.next_mid();
+    }
+}
+
+$struct: DeltaOffsetWorkerPair {
+    uint64 worker_a_pc;
+    uint64 worker_b_pc;
+    uint64 delta_ticks;
+}
+
+$struct: WatchpointHook {
+    uint32 hook_id;
+    uint64 vmem_addr;
+    bool   observe_only;
+    uint64 hit_count;
+}
+
+# ============================================================================
+# 3. FORMAL DEBUGGER $stmac STATE MACHINES (§12.4 & §16.7 — E4001)
+# ============================================================================
+
+# §16.7 Async Debug State Machine
+$struct: $state_vdb_detached   { uint64 epoch; }
+$struct: $state_vdb_attaching  { uint64 pid; }
+$struct: $state_vdb_running    { uint64 handle_id; }
+$struct: $state_vdb_stopped    { uint64 pc; uint8 reason; }
+$struct: $state_vdb_evaluating { uint32 steps_left; }
+$struct: $state_vdb_fault      { uint16 err_code; }
+
+$stmac: vdb_async_debug_fsm {
+    $init: $state_vdb_detached;
+    $state_vdb_detached   -> $state_vdb_attaching  : attach_or_launch();
+    $state_vdb_attaching  -> $state_vdb_stopped    : entry_stop_received();
+    $state_vdb_attaching  -> $state_vdb_fault      : attach_denied();
+    $state_vdb_stopped    -> $state_vdb_running    : resume_target();
+    $state_vdb_running    -> $state_vdb_stopped    : trap_or_interrupt();
+    $state_vdb_stopped    -> $state_vdb_evaluating : eval_expr();
+    $state_vdb_evaluating -> $state_vdb_stopped    : eval_settled();
+    $state_vdb_stopped    -> $state_vdb_detached   : detach_restore_patches();
+}
+
+# §12.4 Bootstrap Debugger State Machine
+$struct: $state_boot_dbg_init     { uint32 pass_count; }
+$struct: $state_boot_dbg_bisect   { uint32 lo; uint32 hi; }
+$struct: $state_boot_dbg_isolated { uint32 culprit_pass; }
+
+$stmac: vdb_bootstrap_debug_fsm {
+    $init: $state_boot_dbg_init;
+    $state_boot_dbg_init   -> $state_boot_dbg_bisect   : hash_mismatch_detected();
+    $state_boot_dbg_bisect -> $state_boot_dbg_bisect   : narrow_pass_range();
+    $state_boot_dbg_bisect -> $state_boot_dbg_isolated : single_pass_isolated();
+}
+
+$fn: vdb_concurrency_fsm_pl_smoke_test() -> bool {
+    $var: DeadlockDetector dd <- DeadlockDetector::new();
+    dd.add_wait(1, 2, 10);
+    dd.add_wait(2, 1, 11);
+    $if (!dd.has_deadlock_cycle()) { $ret false; }
+
+    $var: StmacDebugger sd <- StmacDebugger::new(0.01);
+    $if (sd.record_transition(0, 1, true, 0.001).is_err()) { $ret false; }
+    $if (sd.record_transition(1, 2, true, 0.5).is_ok()) { $ret false; }
+
+    $var: BootstrapBisector bb <- BootstrapBisector { lo_pass: 0, hi_pass: 10, expected_hash: 0xAA };
+    $ret bb.step_bisect(0xAA) == 8;
+}
+
+$export: $all;
+

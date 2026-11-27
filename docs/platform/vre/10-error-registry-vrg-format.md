@@ -4,7 +4,7 @@ Owner: runtime library `platform/vre/registry/` (package `vre_registry`, import 
 
 ## 10.1 Codes and namespaces
 
-A code is 64 bits: the top 32 bits are the **namespace**, the bottom 32 bits are the **local** number; the pair is unique.
+A code is a **56-bit** error band `[namespace:24 | local:32]` embedded in a 64-bit word with MSB classifier byte `0x00` (`(0x00 << 56) | (namespace:u24 << 32) | local:u32`): Byte 7 (MSB) is fixed to `0x00`, Bytes 6..4 (`bits[55:32]`) are the **namespace** (`0..16777215`, `u24`), and Bytes 3..0 (`bits[31:0]`) are the **local** number (`u32`); the pair is unique.
 
 | Namespace | Meaning |
 | --: | :-- |
@@ -56,7 +56,7 @@ File length is `pool offset + pool length + signature length`. Tables follow in 
 
 ### Band table (32 bytes per entry, ascending by start, no overlap)
 
-`start u64` | `end u64` (both are full 64 bit codes) | `owner u16` (module id, `0` shared) | `status u16` (`0` assigned, `1` reserved) | `label_ref u32` (pool offset of a NUL terminated text) | `row_count u32` | `spare u32`. The master bands of namespace `0` come first; then one band `[ns<<32 | 1, ns<<32 | 0xFFFFFFFF]` for every module namespace.
+`start u64` | `end u64` (both are 56-bit codes under MSB classifier `0x00`: `[0x00:8 | namespace:24 | local:32]`) | `owner u16` (module id, `0` shared) | `status u16` (`0` assigned, `1` reserved) | `label_ref u32` (pool offset of a NUL terminated text) | `row_count u32` | `spare u32`. The master bands of namespace `0` come first; then one band `[ns<<32 | 1, ns<<32 | 0xFFFFFFFF]` (`ns <= 0xFFFFFF`) for every module namespace.
 
 ### Row (512 bits = 64 bytes), sorted by code
 

@@ -23,7 +23,8 @@
 14. [Domain Operations: `$vmem`, `$async`, `$pl`, State Machines, Secrets](#14-domain-operations-vmem-async-pl-state-machines-secrets)
 15. [Intrinsics and Target Operations](#15-intrinsics-and-target-operations)
 16. [Opcode Map Summary](#16-opcode-map-summary)
-17. [Cross-Links](#17-cross-links)
+17. [Unified 64-Bit (8-Byte) Classifier & Consolidated Domain Mapping](#17-unified-64-bit-8-byte-classifier--consolidated-domain-mapping)
+18. [Cross-Links](#18-cross-links)
 
 ---
 
@@ -553,6 +554,31 @@ Opcode `FF` is invalid; `FE` is the extension prefix (a `ULEB` extended opcode f
 
 Count: terminators 13, fused branches 20, constants and addresses 12 (7 general, 5 compact), integer arithmetic 43 (28 v1, 2 floor, 13 immediate), bitwise 19, compare 12, float 10, conversions 12, memory and checks 28 (16 v1, 6 compact, 6 checks, aggregates, cast), atomics 18, vectors 10, calls 2, domain 24; total **223** assigned operations (the 171 of version 1, minus `iaddr` and `call.imp` = 169, plus 2 terminator forms, 5 compact constants, 2 floor operations, 6 compact memory operations, 6 check, aggregate and cast operations, 13 immediate operations and 20 fused branches).
 
-# 17. Cross-Links
+# 17. Unified 64-Bit (8-Byte) Classifier & Consolidated Domain Mapping
+
+When operations, control signals, or container directives are emitted as unified 64-bit (8-byte) VBF/DCVBF words (UVCF `Domain 26` subtype `3`, `N = 64`), every word has the framing `[Byte 7 MSB Classifier:8 (bits[63:56]) | Bytes 6..4 Header:24 (bits[55:32]) | Bytes 3..0 Payload/IDs:32 (bits[31:0])]` (canonical table in `.dmp/.vbf/operational-bytecodes-v14.xlsx` `Header Classifier` & `VBF & DCVBF Spec` Tables 1 & 4–12):
+
+| Classifier (`Byte 7`) | Band / Domain | Mapping & Semantics |
+| :-: | :--- | :--- |
+| `0x00` | Error Band & Diagnostics | `[0x00:8 | ns:24 | local:32]`, `err.vrg`, `ns` `0..16777215` |
+| `0x01` | Signals, Syscalls, `SIGTERM` & Interrupts | 3B ~1–10 cycle Ring-0<->3 Fast-Ctrl for `__pipeline__`/`__vetragot__`/`__vctrl__` governing `n >> 10,000` serial/parallel async tasks + 4B bands/wave desc |
+| `0x02` | `$vmem` Control | `TIER_ID`, `VMEM_OP`, `SYNC_GATE`, `RESIDENCY_STATE`, `POLICY_FLAGS`, `ADDR_MODE`, `PKEY_DOMAIN`, `GOT_EPOCH_LOW4` + `[tenant:12 | extent:20]` |
+| `0x03` | Dunder Objects & Kernels Registry | 70 Phase-0 `__xxx__` + CPU/GPU/TPU/VSEAL kernels |
+| `0x04` | Translational Engine | Forward Foreign->VBF/DCVBF->Machine Code; Reverse Vetra/VBF/DCVBF->Target Source->Compile & Exec |
+| `0x05–0x1F` | System Reserved | `27` reserved system slots |
+| `0x20` | Consolidated Domain: Core / ALU / Control / Containers | Maps the v2.0 core integer, bitwise, compare, memory, call, and terminator operations (Sections 3–6, 8–10, 12–13) |
+| `0x21` | Consolidated Domain: `D_32` Dtypes | Canonical `D_32` dtype descriptors |
+| `0x22` | Consolidated Domain: IO / Formatting | Native IO and formatting operations |
+| `0x23` | Consolidated Domain: Math / Science / Automata / Engines | Float, vector, `$tensor`/`$poly`/`$vec`/`$mat`, and `adv-math-calc` analytical operations |
+| `0x24` | Consolidated Domain: Fixed Constants | Fixed constants `0x0000–0x00CF` |
+| `0x25–0x7F` | Free System Expansion | `91` expansion slots |
+| `0x80` | Custom User-Defined Interrupts | `Ring-3 <-> Ring-3` + mandatory `0x80 -> 0x01` dependency chaining for `Ring-0 <-> Ring-3` |
+| `0x81` | DCVBF Comments, Docstrings, Trivia & Recovery | `RTRV`/`RLIT`/`RSRC`/`RTX2`, `O(1)` strippable |
+| `0x82` | Dynamic Packages, Imports & Management | Per-code/task; Pure Vetra, Mixed, Pure Foreign |
+| `0x83` | Dynamic Imports & Symbol Bindings | `IMPI`/`FRIT`/`RIMP`, dead-import eliminated |
+| `0x84` | Dynamic Modules & Containers | `$mod`/`$struct`/`$cls`/`$fn`/`$trait`/`$enum`/`$stmac`/`$pl`/`$ppl`/Foreign `PGLM`/`GPUM` + `SEMH` analytical signature binding |
+| `0x85–0xFF` | Dynamic Workspace, 3rd-Party, FFI & JIT | Workspace (`27`), 3rd-Party Packages, FFI/Plugins & JIT/Ephemeral Extensions |
+
+# 18. Cross-Links
 
 [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) · [`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md) · [`7-target-independence-and-layout.md`](7-target-independence-and-layout.md) · [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) · [`11-compression-and-size-analysis.md`](11-compression-and-size-analysis.md) · [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) · [`14-lowering-to-backends.md`](14-lowering-to-backends.md) · [`17-textual-form-vbfs.md`](17-textual-form-vbfs.md) · [`../vvm/3-instruction-set-reference.md`](../vvm/3-instruction-set-reference.md) · [`../vvm/9-exceptions-traps-and-error-enums.md`](../vvm/9-exceptions-traps-and-error-enums.md) · [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) · [`../../engines/memory-safety.md`](../../engines/memory-safety.md)

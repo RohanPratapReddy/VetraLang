@@ -15,7 +15,8 @@
 6. [Document Set Map](#6-document-set-map)
 7. [Terms](#7-terms)
 8. [Cross-Links](#8-cross-links)
-9. [Revision Notes](#9-revision-notes-20-to-21)
+9. [Revision Notes](#9-revision-notes-20-to-21-and-22)
+10. [Unified 64-Bit (8-Byte) Word Framing, UVCF & Analytical DAG Pipeline](#10-unified-64-bit-8-byte-word-framing-uvcf--analytical-dag-pipeline)
 
 ---
 
@@ -210,3 +211,14 @@ Reading order: 1, 2, 3, 4, 5, 6, 7 define the format; 9, 10, 12, 13 define its g
 | link | incremental merge, link-time inliner, dce, icf |
 | runtime | async protocol (await by uid or hash, cancel, error propagation) |
 | compatibility | a 2.0 reader accepts a canonical 2.1 module that sets no new bit; stream form and `GENI` require a 2.1 reader (unknown required feature refuses) |
+
+# 10. Unified 64-Bit (8-Byte) Word Framing, UVCF & Analytical DAG Pipeline
+
+Additive architectural alignment across VBF/DCVBF, the Unified Value Container Format (`UVCF`, [`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)), and the `adv-math-calc` analytical pipeline (canonical table in `.dmp/.vbf/operational-bytecodes-v14.xlsx` `Header Classifier` & `VBF & DCVBF Spec` Tables 1 & 4–12):
+
+1. **Unified 64-Bit (8-Byte) Word Framing**: Every unified VBF/DCVBF instruction or control word uses `[Byte 7 MSB Classifier:8 (bits[63:56]) | Bytes 6..4 Header:24 (bits[55:32]) | Bytes 3..0 Payload/IDs:32 (bits[31:0])]`:
+   - **System & Control (`0x00`–`0x04`)**: `0x00` 56-bit Error Band & Diagnostics (`[0x00:8 | ns:24 | local:32]`, `err.vrg`, `ns` `0..16777215`); `0x01` Signals, Syscalls, `SIGTERM` & Interrupts (3B ~1–10 cycle Ring-0<->3 Fast-Ctrl for `__pipeline__`/`__vetragot__`/`__vctrl__` governing `n >> 10,000` serial/parallel async tasks + 4B bands/wave desc); `0x02` `$vmem` Control (`TIER_ID`, `VMEM_OP`, `SYNC_GATE`, `RESIDENCY_STATE`, `POLICY_FLAGS`, `ADDR_MODE`, `PKEY_DOMAIN`, `GOT_EPOCH_LOW4` + `[tenant:12 | extent:20]`); `0x03` Dunder Objects & Kernels Registry (70 Phase-0 `__xxx__` + CPU/GPU/TPU/VSEAL kernels); `0x04` Translational Engine (Forward Foreign->VBF/DCVBF->Machine Code, Reverse Vetra/VBF/DCVBF->Target Source->Compile & Exec).
+   - **Reserved & Consolidated System Domains (`0x05`–`0x7F`)**: `0x05–0x1F` System Reserved (`27` slots); `0x20–0x24` 5 Consolidated System Domains (`0x20` Core/ALU/Control/Containers, `0x21` `D_32` Dtypes, `0x22` IO/Formatting, `0x23` Math/Science/Automata/Engines, `0x24` Fixed Constants `0x0000–0x00CF`); `0x25–0x7F` Free System Expansion (`91` slots).
+   - **Dynamic & Recovery (`0x80`–`0xFF`)**: `0x80` Custom User-Defined Interrupts (`Ring-3 <-> Ring-3` + mandatory `0x80 -> 0x01` dependency chaining for `Ring-0 <-> Ring-3`); `0x81` DCVBF Comments, Docstrings, Trivia & Source-Recovery Annotations (`RTRV`/`RLIT`/`RSRC`/`RTX2`, `O(1)` strippable); `0x82` Dynamic Packages, Package Imports & Management (per-code/task; Pure Vetra, Mixed, Pure Foreign); `0x83` Dynamic Imports & Symbol Bindings (`IMPI`/`FRIT`/`RIMP`, dead-import eliminated); `0x84` Dynamic Modules & Containers (`$mod`/`$struct`/`$cls`/`$fn`/`$trait`/`$enum`/`$stmac`/`$pl`/`$ppl`/Foreign `PGLM`/`GPUM`); `0x85–0xFF` Dynamic Workspace (`27`), 3rd-Party Packages, FFI/Plugins & JIT/Ephemeral Extensions.
+2. **UVCF Bulk Storage & Compression**: Large homogeneous sections (`CNST`/`DATA` bulk pools, tensors, weights, images, audio, `INOD`/`ELNK` flat DAG arrays, `RTX1`/`RTX2` text runs, `FPAY` blobs) use UVCF 8-byte header factoring (`[Count Header:32 (run_meta:16 | B:16) | Value Header:32 (mode, domain, subtype, flags, N)] + K + K * N` payload bits) with zero per-element header, `run_meta` wrappers (bit 5 `compressed=1` `[codec:16][raw_length:64][frame]` over the VVM codec catalog: Zstd, VLZ `dict_id=0/1/2`, LZ4, neural codecs with pre-allocation `raw_length` bound & `1024×` cap; bit 6 `encrypted=1`; bit 7 `sealed=1`), and `Domain 26` subtype `3` (`N = 64`) for 64-bit VBF/DCVBF word runs.
+3. **`adv-math-calc` Analytical Signature & Direct DAG Pipeline**: Functions (`$fn`/`$mtd`/`$lambda`), classes/structs (`$cls`/`$struct`), `$piecewise` (domain-partition predicates + per-piece sub-expressions), `$pl`/`$ppl` (differentiable pipelines + parametric vs static tags `E6001..E6005`), `$stmac`, and `$tensor`/`$poly`/`$vec`/`$mat` emit `0x84` container words keyed to `SEMH` (`VBFsem1` `canonical_dataflow` `h7`/`h3`/`h1` + analytical signature: `D_32` domain/codomain, arity, purity, differentiability, piecewise breakpoints, algebraic properties). `GRPH(8)` + `INOD(16)` + `ELNK(41)` + `GRAD(42)` store flat pointer-free preorder DAGs and CSR adjacency as UVCF homogeneous segments so all 4 `adv-math-calc` domains build computation/rule DAGs directly from VBF/DCVBF without an AST.

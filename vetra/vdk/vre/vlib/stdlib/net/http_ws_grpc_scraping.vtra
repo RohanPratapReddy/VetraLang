@@ -1,0 +1,434 @@
+$lang: 6;
+$import: ./core;
+# ============================================================================
+# VETRA HTTP/1.1-3, WEBSOCKET, gRPC & SCRAPING (net/http_ws_grpc_scraping.vtra)
+# ============================================================================
+
+$struct: _NhgsPoolSlot {
+    str    origin;
+    uint32 uses;
+    uint64 last_used_ms;
+    bool   in_use;
+}
+
+$struct: Http11KeepAlivePool {
+    uint32               max_idle_per_host;
+    uint64               idle_timeout_ms;
+    $list[_NhgsPoolSlot] slots;
+}
+
+$impl: Http11KeepAlivePool {
+    $fn: new(max_idle: uint32, idle_timeout_ms: uint64) -> Http11KeepAlivePool {
+        $ret Http11KeepAlivePool {
+            max_idle_per_host: max_idle,
+            idle_timeout_ms: idle_timeout_ms,
+            slots: []
+        };
+    }
+
+    $mtd: acquire(origin: str, now_ms: uint64) -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.slots.len()) {
+            $if (!$cslf.slots[i].in_use && $cslf.slots[i].origin == origin) {
+                $if ((now_ms - $cslf.slots[i].last_used_ms) <= $cslf.idle_timeout_ms) {
+                    $cslf.slots[i].in_use <- true;
+                    $cslf.slots[i].uses <- $cslf.slots[i].uses + 1;
+                    $ret i as int64;
+                }
+            }
+            i <- i + 1;
+        }
+        $cslf.slots.push(_NhgsPoolSlot {
+            origin: origin,
+            uses: 1,
+            last_used_ms: now_ms,
+            in_use: true
+        });
+        $ret ($cslf.slots.len() - 1) as int64;
+    }
+
+    $mtd: release(slot_idx: uint64, now_ms: uint64) -> bool {
+        $if (slot_idx >= $cslf.slots.len()) {
+            $ret false;
+        }
+        $cslf.slots[slot_idx].in_use <- false;
+        $cslf.slots[slot_idx].last_used_ms <- now_ms;
+        $ret true;
+    }
+}
+
+$struct: _NhgsHpackEntry {
+    str name;
+    str val;
+}
+
+$struct: Http2HpackMultiplexer {
+    uint32                 max_table_size;
+    uint32                 current_table_size;
+    $list[_NhgsHpackEntry] dynamic_table;
+    uint32                 next_client_stream_id;
+    uint32                 max_concurrent_streams;
+    uint32                 open_streams;
+}
+
+$impl: Http2HpackMultiplexer {
+    $fn: new(max_table_size: uint32, max_concurrent_streams: uint32) -> Http2HpackMultiplexer {
+        $ret Http2HpackMultiplexer {
+            max_table_size: max_table_size,
+            current_table_size: 0,
+            dynamic_table: [],
+            next_client_stream_id: 1,
+            max_concurrent_streams: max_concurrent_streams,
+            open_streams: 0
+        };
+    }
+
+    $mtd: insert_header(name: str, val: str, entry_bytes: uint32) -> bool {
+        $if (entry_bytes > $cslf.max_table_size) {
+            $cslf.dynamic_table <- [];
+            $cslf.current_table_size <- 0;
+            $ret false;
+        }
+        $cslf.dynamic_table.push(_NhgsHpackEntry { name: name, val: val });
+        $cslf.current_table_size <- $cslf.current_table_size + entry_bytes;
+        $ret true;
+    }
+
+    $mtd: open_stream() -> int64 {
+        $if ($cslf.open_streams >= $cslf.max_concurrent_streams) {
+            $ret -1;
+        }
+        $var: uint32 sid <- $cslf.next_client_stream_id;
+        $cslf.next_client_stream_id <- $cslf.next_client_stream_id + 2;
+        $cslf.open_streams <- $cslf.open_streams + 1;
+        $ret sid as int64;
+    }
+
+    $mtd: close_stream() -> uint32 {
+        $if ($cslf.open_streams > 0) {
+            $cslf.open_streams <- $cslf.open_streams - 1;
+        }
+        $ret $cslf.open_streams;
+    }
+}
+
+$struct: Http3QpackStream {
+    uint64 required_insert_count;
+    uint64 known_received_count;
+    uint64 blocked_streams;
+    uint64 max_blocked_streams;
+}
+
+$impl: Http3QpackStream {
+    $fn: new(max_blocked_streams: uint64) -> Http3QpackStream {
+        $ret Http3QpackStream {
+            required_insert_count: 0,
+            known_received_count: 0,
+            blocked_streams: 0,
+            max_blocked_streams: max_blocked_streams
+        };
+    }
+
+    $mtd: record_insert() -> uint64 {
+        $cslf.required_insert_count <- $cslf.required_insert_count + 1;
+        $ret $cslf.required_insert_count;
+    }
+
+    $mtd: acknowledge_insert(count: uint64) -> uint64 {
+        $cslf.known_received_count <- $cslf.known_received_count + count;
+        $ret $cslf.known_received_count;
+    }
+
+    $mtd: is_stream_ready(req_ric: uint64) -> bool {
+        $ret $cslf.known_received_count >= req_ric;
+    }
+}
+
+$struct: _NhgsCookie {
+    str    name;
+    str    val;
+    str    domain;
+    str    path;
+    bool   secure_only;
+    bool   http_only;
+    uint64 expires_sec;
+}
+
+$struct: Rfc6265CookieJar {
+    $list[_NhgsCookie] cookies;
+}
+
+$impl: Rfc6265CookieJar {
+    $fn: new() -> Rfc6265CookieJar {
+        $ret Rfc6265CookieJar { cookies: [] };
+    }
+
+    $mtd: set_cookie(name: str, val: str, domain: str, path: str, secure_only: bool, http_only: bool, expires_sec: uint64) -> uint64 {
+        $cslf.cookies.push(_NhgsCookie {
+            name: name,
+            val: val,
+            domain: domain,
+            path: path,
+            secure_only: secure_only,
+            http_only: http_only,
+            expires_sec: expires_sec
+        });
+        $ret $cslf.cookies.len();
+    }
+
+    $mtd: count_matching(domain: str, is_https: bool, now_sec: uint64) -> uint64 {
+        $var: uint64 cnt <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.cookies.len()) {
+            $var: _NhgsCookie c <- $cslf.cookies[i];
+            $if (c.domain == domain && now_sec < c.expires_sec) {
+                $if (!c.secure_only || is_https) {
+                    cnt <- cnt + 1;
+                }
+            }
+            i <- i + 1;
+        }
+        $ret cnt;
+    }
+}
+
+$struct: WebSocketRfc6455Codec {
+    uint8  last_opcode;
+    bool   fin_flag;
+    bool   masked;
+    uint64 frames_encoded;
+}
+
+$impl: WebSocketRfc6455Codec {
+    $fn: new(masked: bool) -> WebSocketRfc6455Codec {
+        $ret WebSocketRfc6455Codec {
+            last_opcode: 1,
+            fin_flag: true,
+            masked: masked,
+            frames_encoded: 0
+        };
+    }
+
+    $mtd: encode_header(opcode: uint8, payload_len: uint64, fin: bool) -> $list[uint8] {
+        $cslf.last_opcode <- opcode & 15;
+        $cslf.fin_flag <- fin;
+        $cslf.frames_encoded <- $cslf.frames_encoded + 1;
+        $var: uint8 b0 <- $cslf.last_opcode;
+        $if (fin) {
+            b0 <- b0 | 128;
+        }
+        $var: uint8 b1 <- 0;
+        $if ($cslf.masked) {
+            b1 <- 128;
+        }
+        $if (payload_len < 126) {
+            b1 <- b1 | (payload_len as uint8);
+        } $else {
+            b1 <- b1 | 126;
+        }
+        $ret [b0, b1];
+    }
+
+    $mtd: apply_mask(payload: $list[uint8], mask_key: $list[uint8]) -> $list[uint8] {
+        $var: $list[uint8] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < payload.len()) {
+            $var: uint8 m <- mask_key[i % 4];
+            out.push(payload[i] ^ m);
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: GrpcProtobufChannel {
+    str    authority;
+    uint32 deadline_ms;
+    uint64 calls_completed;
+    uint32 last_status_code;
+}
+
+$impl: GrpcProtobufChannel {
+    $fn: new(authority: str, deadline_ms: uint32) -> GrpcProtobufChannel {
+        $ret GrpcProtobufChannel {
+            authority: authority,
+            deadline_ms: deadline_ms,
+            calls_completed: 0,
+            last_status_code: 0
+        };
+    }
+
+    $mtd: frame_message(compressed: bool, msg_len: uint32) -> $list[uint8] {
+        $cslf.calls_completed <- $cslf.calls_completed + 1;
+        $var: uint8 comp_flag <- 0;
+        $if (compressed) {
+            comp_flag <- 1;
+        }
+        $ret [
+            comp_flag,
+            ((msg_len >> 24) & 255) as uint8,
+            ((msg_len >> 16) & 255) as uint8,
+            ((msg_len >> 8) & 255) as uint8,
+            (msg_len & 255) as uint8
+        ];
+    }
+}
+
+$struct: _NhgsDomNode {
+    str tag;
+    str css_class;
+    str text_content;
+}
+
+$struct: HtmlDomCssScraper {
+    $list[_NhgsDomNode] nodes;
+}
+
+$impl: HtmlDomCssScraper {
+    $fn: new() -> HtmlDomCssScraper {
+        $ret HtmlDomCssScraper { nodes: [] };
+    }
+
+    $mtd: add_node(tag: str, css_class: str, text_content: str) -> uint64 {
+        $cslf.nodes.push(_NhgsDomNode {
+            tag: tag,
+            css_class: css_class,
+            text_content: text_content
+        });
+        $ret $cslf.nodes.len();
+    }
+
+    $mtd: select_by_tag_and_class(tag: str, css_class: str) -> $list[str] {
+        $var: $list[str] matches <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $var: _NhgsDomNode n <- $cslf.nodes[i];
+            $if ((tag == "*" || n.tag == tag) && (css_class == "" || n.css_class == css_class)) {
+                matches.push(n.text_content);
+            }
+            i <- i + 1;
+        }
+        $ret matches;
+    }
+}
+
+$struct: RobotsTxtExclusionParser {
+    str        user_agent;
+    $list[str] disallowed_prefixes;
+    $list[str] allowed_prefixes;
+    uint32     crawl_delay_ms;
+}
+
+$impl: RobotsTxtExclusionParser {
+    $fn: new(user_agent: str, crawl_delay_ms: uint32) -> RobotsTxtExclusionParser {
+        $ret RobotsTxtExclusionParser {
+            user_agent: user_agent,
+            disallowed_prefixes: [],
+            allowed_prefixes: [],
+            crawl_delay_ms: crawl_delay_ms
+        };
+    }
+
+    $mtd: add_disallow(prefix: str) -> uint64 {
+        $cslf.disallowed_prefixes.push(prefix);
+        $ret $cslf.disallowed_prefixes.len();
+    }
+
+    $mtd: add_allow(prefix: str) -> uint64 {
+        $cslf.allowed_prefixes.push(prefix);
+        $ret $cslf.allowed_prefixes.len();
+    }
+
+    $mtd: is_path_allowed(path: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.allowed_prefixes.len()) {
+            $if ($cslf.allowed_prefixes[i] == path) {
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $var: uint64 j <- 0;
+        $while (j < $cslf.disallowed_prefixes.len()) {
+            $if ($cslf.disallowed_prefixes[j] == path) {
+                $ret false;
+            }
+            j <- j + 1;
+        }
+        $ret true;
+    }
+}
+
+$struct: HeadlessCdpBrowserSession {
+    str        target_id;
+    uint64     next_cmd_id;
+    $list[str] sent_methods;
+    bool       attached;
+}
+
+$impl: HeadlessCdpBrowserSession {
+    $fn: new(target_id: str) -> HeadlessCdpBrowserSession {
+        $ret HeadlessCdpBrowserSession {
+            target_id: target_id,
+            next_cmd_id: 1,
+            sent_methods: [],
+            attached: true
+        };
+    }
+
+    $mtd: send_command(method: str) -> uint64 {
+        $if (!$cslf.attached) {
+            $ret 0;
+        }
+        $var: uint64 cid <- $cslf.next_cmd_id;
+        $cslf.next_cmd_id <- $cslf.next_cmd_id + 1;
+        $cslf.sent_methods.push(method);
+        $ret cid;
+    }
+
+    $mtd: detach() -> bool {
+        $cslf.attached <- false;
+        $ret true;
+    }
+}
+
+$fn: net_http_ws_grpc_scraping_smoke_test() -> bool {
+    $var: Http11KeepAlivePool pool <- Http11KeepAlivePool::new(8, 30000);
+    $var: int64 s0 <- pool.acquire("https://api.vetra.dev", 1000);
+    pool.release(s0 as uint64, 1200);
+    $var: int64 s1 <- pool.acquire("https://api.vetra.dev", 2000);
+
+    $var: Http2HpackMultiplexer h2 <- Http2HpackMultiplexer::new(4096, 100);
+    h2.insert_header("x-vetra", "6", 40);
+    $var: int64 strm <- h2.open_stream();
+
+    $var: Http3QpackStream qpack <- Http3QpackStream::new(16);
+    qpack.record_insert();
+    qpack.acknowledge_insert(1);
+
+    $var: Rfc6265CookieJar jar <- Rfc6265CookieJar::new();
+    jar.set_cookie("sid", "abc", "vetra.dev", "/", true, true, 5000);
+
+    $var: WebSocketRfc6455Codec ws <- WebSocketRfc6455Codec::new(true);
+    $var: $list[uint8] hdr <- ws.encode_header(1, 4, true);
+    $var: $list[uint8] masked <- ws.apply_mask([1, 2, 3, 4], [10, 20, 30, 40]);
+
+    $var: GrpcProtobufChannel grpc <- GrpcProtobufChannel::new("dns:///vetra.svc:50051", 5000);
+    $var: $list[uint8] gframe <- grpc.frame_message(false, 256);
+
+    $var: HtmlDomCssScraper scraper <- HtmlDomCssScraper::new();
+    scraper.add_node("a", "nav-link", "Docs");
+    $var: $list[str] links <- scraper.select_by_tag_and_class("a", "nav-link");
+
+    $var: RobotsTxtExclusionParser robots <- RobotsTxtExclusionParser::new("VetraBot", 500);
+    robots.add_disallow("/admin");
+
+    $var: HeadlessCdpBrowserSession cdp <- HeadlessCdpBrowserSession::new("page-1");
+    $var: uint64 cid <- cdp.send_command("Page.navigate");
+
+    $ret s0 == s1 && strm == 1 && qpack.is_stream_ready(1)
+        && jar.count_matching("vetra.dev", true, 1000) == 1
+        && hdr[0] == 129 && masked[0] == 11 && gframe[4] == 0
+        && links.len() == 1 && !robots.is_path_allowed("/admin") && cid == 1;
+}
+
+$export: $all;

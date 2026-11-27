@@ -1,0 +1,416 @@
+$lang: 6;
+# ============================================================================
+# STDLIB FILE COLUMNAR, SCIENTIFIC & DB (vetra/lib/stdlib/file/columnar_scientific_db.vtra)
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+
+$import: ./core;
+
+# 1. ArrowSchemaRecordBatch
+$struct: ArrowSchemaRecordBatch {
+    $list[str] col_names;
+    $list[uint8] col_types;
+    uint64 num_rows;
+    uint64 buffer_bytes;
+}
+
+$impl: ArrowSchemaRecordBatch {
+    $fn: new() -> ArrowSchemaRecordBatch {
+        $ret ArrowSchemaRecordBatch {
+            col_names: [],
+            col_types: [],
+            num_rows: 0,
+            buffer_bytes: 0
+        };
+    }
+    $mtd: add_column(name: str, type_tag: uint8, byte_width: uint64) -> void {
+        $cslf.col_names.push(name);
+        $cslf.col_types.push(type_tag);
+        $cslf.buffer_bytes <- $cslf.buffer_bytes + byte_width;
+    }
+    $mtd: set_rows(n: uint64) -> void {
+        $cslf.num_rows <- n;
+    }
+    $mtd: validate_ipc_magic(hdr: &$list[uint8]) -> Result[uint64, ParquetArrowError] {
+        $if (hdr.len() < 8) {
+            $ret Result[uint64, ParquetArrowError]::Err(ParquetArrowError::ERR_PA_IPC_TRUNCATED);
+        }
+        $var: FileByteCursor cur <- FileByteCursor::new(hdr);
+        $var: uint32 cont <- cur.read_u32_le();
+        $if (cont != FILE_MAGIC_ARROW_IPC) {
+            $ret Result[uint64, ParquetArrowError]::Err(ParquetArrowError::ERR_PA_BAD_MAGIC);
+        }
+        $ret Result[uint64, ParquetArrowError]::Ok($cslf.col_names.len());
+    }
+    $mtd: find_column_index(name: str) -> Result[uint64, ParquetArrowError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.col_names.len()) {
+            $if ($cslf.col_names[i] == name) {
+                $ret Result[uint64, ParquetArrowError]::Ok(i);
+            }
+            i <- i + 1;
+        }
+        $ret Result[uint64, ParquetArrowError]::Err(ParquetArrowError::ERR_PA_COLUMN_MISSING);
+    }
+    $mtd: estimated_row_bytes() -> uint64 {
+        $if ($cslf.num_rows == 0) { $ret 0; }
+        $ret $cslf.buffer_bytes * $cslf.num_rows;
+    }
+}
+
+# 2. ParquetColumnChunkWriter
+$struct: ParquetColumnChunkWriter {
+    uint64 row_group_id;
+    uint64 values_written;
+    uint64 compressed_bytes;
+    uint8 codec_id;
+}
+
+$impl: ParquetColumnChunkWriter {
+    $fn: new(row_group_id: uint64, codec_id: uint8) -> ParquetColumnChunkWriter {
+        $ret ParquetColumnChunkWriter {
+            row_group_id: row_group_id,
+            values_written: 0,
+            compressed_bytes: 0,
+            codec_id: codec_id
+        };
+    }
+    $mtd: verify_parquet_magic(buf: &$list[uint8]) -> Result[bool, ParquetArrowError] {
+        $if (buf.len() < 8) {
+            $ret Result[bool, ParquetArrowError]::Err(ParquetArrowError::ERR_PA_BAD_MAGIC);
+        }
+        $var: FileByteCursor head <- FileByteCursor::new(buf);
+        $var: uint32 m_head <- head.read_u32_le();
+        $var: FileByteCursor tail <- FileByteCursor::new(buf);
+        tail.pos <- buf.len() - 4;
+        $var: uint32 m_tail <- tail.read_u32_le();
+        $if (m_head != FILE_MAGIC_PARQUET || m_tail != FILE_MAGIC_PARQUET) {
+            $ret Result[bool, ParquetArrowError]::Err(ParquetArrowError::ERR_PA_BAD_MAGIC);
+        }
+        $ret Result[bool, ParquetArrowError]::Ok(true);
+    }
+    $mtd: write_page(raw_vals: &$list[uint64]) -> Result[uint64, ParquetArrowError] {
+        $if (raw_vals.len() == 0) {
+            $ret Result[uint64, ParquetArrowError]::Err(ParquetArrowError::ERR_PA_ROW_GROUP_EMPTY);
+        }
+        $cslf.values_written <- $cslf.values_written + raw_vals.len();
+        $cslf.compressed_bytes <- $cslf.compressed_bytes + (raw_vals.len() * 8);
+        $ret Result[uint64, ParquetArrowError]::Ok($cslf.values_written);
+    }
+    $mtd: compression_ratio_pct() -> uint64 {
+        $if ($cslf.values_written == 0) { $ret 100; }
+        $var: uint64 raw_bytes <- $cslf.values_written * 8;
+        $ret ($cslf.compressed_bytes * 100) / raw_bytes;
+    }
+}
+
+# 3. ParquetRleBitPackCodec
+$struct: ParquetRleBitPackCodec {
+    uint8 bit_width;
+    uint64 encoded_runs;
+}
+
+$impl: ParquetRleBitPackCodec {
+    $fn: new(bit_width: uint8) -> Result[ParquetRleBitPackCodec, ParquetArrowError] {
+        $if (bit_width == 0 || bit_width > 32) {
+            $ret Result[ParquetRleBitPackCodec, ParquetArrowError]::Err(ParquetArrowError::ERR_PA_BITWIDTH_INVALID);
+        }
+        $ret Result[ParquetRleBitPackCodec, ParquetArrowError]::Ok(ParquetRleBitPackCodec {
+            bit_width: bit_width,
+            encoded_runs: 0
+        });
+    }
+    $mtd: encode_u32(vals: &$list[uint32]) -> $list[uint8] {
+        $var: $list[uint8] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < vals.len()) {
+            $var: uint32 cur <- vals[i];
+            $var: uint64 run <- 1;
+            $while (i + run < vals.len() && vals[i + run] == cur && run < 127) {
+                run <- run + 1;
+            }
+            out.push((run << 1) as uint8);
+            out.push((cur & 0xFF) as uint8);
+            $cslf.encoded_runs <- $cslf.encoded_runs + 1;
+            i <- i + run;
+        }
+        $ret out;
+    }
+}
+
+# 4. Sqlite3BtreePagePager
+$struct: Sqlite3BtreePagePager {
+    uint32 page_size;
+    uint32 page_count;
+    uint32 last_rc;
+}
+
+$impl: Sqlite3BtreePagePager {
+    $fn: new(page_size: uint32) -> Sqlite3BtreePagePager {
+        $ret Sqlite3BtreePagePager {
+            page_size: page_size,
+            page_count: 1,
+            last_rc: SQLITE_OK
+        };
+    }
+    $mtd: verify_header(hdr: &$list[uint8]) -> Result[uint32, SqliteHdf5Error] {
+        $if (hdr.len() < 16) {
+            $cslf.last_rc <- SQLITE_CORRUPT;
+            $ret Result[uint32, SqliteHdf5Error]::Err(SqliteHdf5Error::ERR_SH_PAGE_CORRUPT);
+        }
+        $var: FileByteCursor cur <- FileByteCursor::new(hdr);
+        $var: uint32 magic_hi <- cur.read_u32_be();
+        $if (magic_hi != FILE_MAGIC_SQLITE_HI) {
+            $cslf.last_rc <- SQLITE_CORRUPT;
+            $ret Result[uint32, SqliteHdf5Error]::Err(SqliteHdf5Error::ERR_SH_PAGE_CORRUPT);
+        }
+        $cslf.last_rc <- SQLITE_OK;
+        $ret Result[uint32, SqliteHdf5Error]::Ok($cslf.page_size);
+    }
+    $mtd: alloc_page() -> uint32 {
+        $cslf.page_count <- $cslf.page_count + 1;
+        $ret $cslf.page_count;
+    }
+}
+
+# 5. Sqlite3WalFrameIndex
+$struct: Sqlite3WalFrameIndex {
+    uint32 salt1;
+    uint32 salt2;
+    uint64 frame_count;
+    uint32 running_cksum;
+}
+
+$impl: Sqlite3WalFrameIndex {
+    $fn: new(salt1: uint32, salt2: uint32) -> Sqlite3WalFrameIndex {
+        $ret Sqlite3WalFrameIndex {
+            salt1: salt1,
+            salt2: salt2,
+            frame_count: 0,
+            running_cksum: 0
+        };
+    }
+    $mtd: append_frame(page_no: uint32, page_bytes: &$list[uint8]) -> Result[uint64, SqliteHdf5Error] {
+        $if (page_bytes.len() == 0) {
+            $ret Result[uint64, SqliteHdf5Error]::Err(SqliteHdf5Error::ERR_SH_WAL_CHECKSUM);
+        }
+        $var: uint32 cksum <- file_crc32_ieee(page_bytes) ^ page_no ^ $cslf.salt1;
+        $cslf.running_cksum <- $cslf.running_cksum ^ cksum;
+        $cslf.frame_count <- $cslf.frame_count + 1;
+        $ret Result[uint64, SqliteHdf5Error]::Ok($cslf.frame_count);
+    }
+}
+
+# 6. Hdf5SuperblockDataset
+$struct: Hdf5SuperblockDataset {
+    uint8 version;
+    uint8 offset_size;
+    uint8 length_size;
+    uint64 root_group_addr;
+}
+
+$impl: Hdf5SuperblockDataset {
+    $fn: parse_superblock(buf: &$list[uint8]) -> Result[Hdf5SuperblockDataset, SqliteHdf5Error] {
+        $if (buf.len() < 16) {
+            $ret Result[Hdf5SuperblockDataset, SqliteHdf5Error]::Err(SqliteHdf5Error::ERR_SH_HDF5_SUPERBLOCK);
+        }
+        $var: FileByteCursor cur <- FileByteCursor::new(buf);
+        $var: uint32 sig <- cur.read_u32_be();
+        $if (sig != FILE_MAGIC_HDF5_HI) {
+            $ret Result[Hdf5SuperblockDataset, SqliteHdf5Error]::Err(SqliteHdf5Error::ERR_SH_HDF5_SUPERBLOCK);
+        }
+        $var: uint8 ver <- buf[8];
+        $ret Result[Hdf5SuperblockDataset, SqliteHdf5Error]::Ok(Hdf5SuperblockDataset {
+            version: ver,
+            offset_size: 8,
+            length_size: 8,
+            root_group_addr: 96
+        });
+    }
+}
+
+# 7. NetCdf4DimensionGroup
+$struct: NetCdf4DimensionGroup {
+    $list[str] dim_names;
+    $list[uint64] dim_sizes;
+}
+
+$impl: NetCdf4DimensionGroup {
+    $fn: new() -> NetCdf4DimensionGroup {
+        $ret NetCdf4DimensionGroup { dim_names: [], dim_sizes: [] };
+    }
+    $mtd: define_dim(name: str, extent: uint64) -> Result[uint64, SqliteHdf5Error] {
+        $if (extent == 0) {
+            $ret Result[uint64, SqliteHdf5Error]::Err(SqliteHdf5Error::ERR_SH_NETCDF_DIM);
+        }
+        $cslf.dim_names.push(name);
+        $cslf.dim_sizes.push(extent);
+        $ret Result[uint64, SqliteHdf5Error]::Ok($cslf.dim_names.len());
+    }
+    $mtd: total_elements() -> uint64 {
+        $if ($cslf.dim_sizes.len() == 0) { $ret 0; }
+        $var: uint64 prod <- 1;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.dim_sizes.len()) {
+            prod <- prod * $cslf.dim_sizes[i];
+            i <- i + 1;
+        }
+        $ret prod;
+    }
+}
+
+# 8. IcebergSnapshotManifest
+$struct: IcebergSnapshotManifest {
+    uint64 snapshot_id;
+    uint64 parent_snapshot_id;
+    uint64 sequence_number;
+    uint64 manifest_files;
+}
+
+$impl: IcebergSnapshotManifest {
+    $fn: new(snapshot_id: uint64, parent_id: uint64, seq: uint64) -> IcebergSnapshotManifest {
+        $ret IcebergSnapshotManifest {
+            snapshot_id: snapshot_id,
+            parent_snapshot_id: parent_id,
+            sequence_number: seq,
+            manifest_files: 0
+        };
+    }
+    $mtd: add_manifest(file_count: uint64) -> uint64 {
+        $cslf.manifest_files <- $cslf.manifest_files + file_count;
+        $ret $cslf.manifest_files;
+    }
+}
+
+# 9. DeltaLakeTransactionLog
+$struct: DeltaLakeTransactionLog {
+    uint64 current_version;
+    uint64 active_files;
+    uint64 tombstones;
+}
+
+$impl: DeltaLakeTransactionLog {
+    $fn: new() -> DeltaLakeTransactionLog {
+        $ret DeltaLakeTransactionLog { current_version: 0, active_files: 0, tombstones: 0 };
+    }
+    $mtd: commit_version(expected_ver: uint64, added: uint64, removed: uint64) -> Result[uint64, SqliteHdf5Error] {
+        $if (expected_ver != $cslf.current_version) {
+            $ret Result[uint64, SqliteHdf5Error]::Err(SqliteHdf5Error::ERR_SH_DELTA_CONFLICT);
+        }
+        $cslf.current_version <- $cslf.current_version + 1;
+        $cslf.active_files <- $cslf.active_files + added;
+        $cslf.tombstones <- $cslf.tombstones + removed;
+        $ret Result[uint64, SqliteHdf5Error]::Ok($cslf.current_version);
+    }
+}
+
+# 10. HudiTimelineCommit
+$struct: HudiTimelineCommit {
+    $list[uint64] instants;
+    $list[uint8] states;
+}
+
+$impl: HudiTimelineCommit {
+    $fn: new() -> HudiTimelineCommit {
+        $ret HudiTimelineCommit { instants: [], states: [] };
+    }
+    $mtd: request_commit(instant_ts: uint64) -> Result[uint64, SqliteHdf5Error] {
+        $if ($cslf.instants.len() > 0 && instant_ts <= $cslf.instants[$cslf.instants.len() - 1]) {
+            $ret Result[uint64, SqliteHdf5Error]::Err(SqliteHdf5Error::ERR_SH_HUDI_TIMELINE);
+        }
+        $cslf.instants.push(instant_ts);
+        $cslf.states.push(1);
+        $ret Result[uint64, SqliteHdf5Error]::Ok($cslf.instants.len());
+    }
+    $mtd: complete_last() -> void {
+        $if ($cslf.states.len() > 0) {
+            $cslf.states[$cslf.states.len() - 1] <- 2;
+        }
+    }
+}
+
+# 11. Sqlite3VarintCodec
+$struct: Sqlite3VarintCodec {
+    uint64 decoded_count;
+}
+
+$impl: Sqlite3VarintCodec {
+    $fn: new() -> Sqlite3VarintCodec {
+        $ret Sqlite3VarintCodec { decoded_count: 0 };
+    }
+    $mtd: decode_u64(buf: &$list[uint8], offset: uint64) -> Result[uint64, SqliteHdf5Error] {
+        $if (offset >= buf.len()) {
+            $ret Result[uint64, SqliteHdf5Error]::Err(SqliteHdf5Error::ERR_SH_PAGE_CORRUPT);
+        }
+        $var: uint64 val <- 0;
+        $var: uint64 i <- 0;
+        $while (i < 8 && offset + i < buf.len()) {
+            $var: uint8 b <- buf[offset + i];
+            val <- (val << 7) | ((b & 0x7F) as uint64);
+            $if ((b & 0x80) == 0) {
+                $cslf.decoded_count <- $cslf.decoded_count + 1;
+                $ret Result[uint64, SqliteHdf5Error]::Ok(val);
+            }
+            i <- i + 1;
+        }
+        $cslf.decoded_count <- $cslf.decoded_count + 1;
+        $ret Result[uint64, SqliteHdf5Error]::Ok(val);
+    }
+}
+
+# 12. ParquetStatsMinMax
+$struct: ParquetStatsMinMax {
+    int64 min_val;
+    int64 max_val;
+    uint64 null_count;
+    bool initialized;
+}
+
+$impl: ParquetStatsMinMax {
+    $fn: new() -> ParquetStatsMinMax {
+        $ret ParquetStatsMinMax { min_val: 0, max_val: 0, null_count: 0, initialized: false };
+    }
+    $mtd: observe(v: int64) -> void {
+        $if (!$cslf.initialized) {
+            $cslf.min_val <- v;
+            $cslf.max_val <- v;
+            $cslf.initialized <- true;
+        } $else {
+            $if (v < $cslf.min_val) { $cslf.min_val <- v; }
+            $if (v > $cslf.max_val) { $cslf.max_val <- v; }
+        }
+    }
+    $mtd: can_prune_eq(target: int64) -> bool {
+        $if (!$cslf.initialized) { $ret false; }
+        $ret target < $cslf.min_val || target > $cslf.max_val;
+    }
+}
+
+# 13. Hdf5ChunkedLayout
+$struct: Hdf5ChunkedLayout {
+    uint64 chunk_rows;
+    uint64 chunk_cols;
+    uint64 elem_bytes;
+}
+
+$impl: Hdf5ChunkedLayout {
+    $fn: new(chunk_rows: uint64, chunk_cols: uint64, elem_bytes: uint64) -> Hdf5ChunkedLayout {
+        $ret Hdf5ChunkedLayout { chunk_rows: chunk_rows, chunk_cols: chunk_cols, elem_bytes: elem_bytes };
+    }
+    $mtd: chunk_byte_size() -> uint64 {
+        $ret $cslf.chunk_rows * $cslf.chunk_cols * $cslf.elem_bytes;
+    }
+}
+
+$fn: file_columnar_scientific_db_smoke_test() -> bool {
+    $var: ArrowSchemaRecordBatch batch <- ArrowSchemaRecordBatch::new();
+    batch.add_column("id", 1, 8);
+    batch.set_rows(100);
+    $var: ParquetRleBitPackCodec rle <- ParquetRleBitPackCodec::new(8).unwrap();
+    $var: $list[uint8] enc <- rle.encode_u32(&[7, 7, 7, 9]);
+    $var: DeltaLakeTransactionLog dlog <- DeltaLakeTransactionLog::new();
+    $var: uint64 v1 <- dlog.commit_version(0, 3, 0).unwrap();
+    $ret batch.num_rows == 100 && enc.len() == 4 && v1 == 1;
+}
+
+$export: $all;

@@ -1,0 +1,537 @@
+$lang: 6;
+# ============================================================================
+# VETRA END-TO-END DEBUG ENGINE CORE (vdb_core.vtra)
+# Spec: /root/projects/Vetra/docs/engines/debug-engine.md (§0..§3, §24)
+# ============================================================================
+
+$import: ../../vre/vlib/_base/errors/errors::{ vrg_pack_error_word64 };
+
+# ============================================================================
+# 1. DEBUG ERROR BAND (@error_band E9400..E9439, MSB 0x00 56-bit)
+# ============================================================================
+
+@error_band("E9400..E9439")
+$enum: DebugError : uint16 {
+    OK                                 = 0,
+    ERR_DEBUG_ATTACH_DENIED            = 9400,
+    ERR_DEBUG_ALREADY_TRACED           = 9401,
+    ERR_DEBUG_NO_SUCH_TARGET           = 9402,
+    ERR_DEBUG_SYMBOLS_MISSING          = 9403,
+    ERR_DEBUG_BREAKPOINT_UNRESOLVED    = 9404,
+    ERR_DEBUG_HW_SLOTS_EXHAUSTED       = 9405,
+    ERR_DEBUG_WATCH_UNALIGNED          = 9406,
+    ERR_DEBUG_CONDITION_COMPILE_FAILED = 9407,
+    ERR_DEBUG_TTD_TRACE_FULL           = 9408,
+    ERR_DEBUG_TTD_DIVERGED             = 9409,
+    ERR_DEBUG_UNWIND_FAILED            = 9410,
+    ERR_DEBUG_REDACTED_REGION          = 9411,
+    ERR_DEBUG_PROTOCOL_VIOLATION       = 9412,
+    ERR_DEBUG_TARGET_RUNNING           = 9413,
+    ERR_DEBUG_ARCH_UNSUPPORTED         = 9414,
+    ERR_DEBUG_CORE_FORMAT              = 9415,
+    ERR_DEBUG_TIMEOUT                  = 9416,
+    ERR_DEBUG_SANITIZER_REPORT         = 9417,
+    ERR_DEBUG_READ_ONLY_SESSION        = 9418
+}
+
+$fn: debug_error_to_vbf_word64(err: DebugError, ns24: uint32) -> uint64 {
+    $match: vrg_pack_error_word64(ns24, (err as uint16) as uint32) {
+        Result[uint64, int64]::Ok(w)  => { $ret w; },
+        Result[uint64, int64]::Err(_) => { $ret (err as uint16) as uint64; }
+    }
+}
+
+# ============================================================================
+# 2. NORMATIVE API TYPES (§24.1)
+# ============================================================================
+
+$enum: StepGranularity : uint8 { Instruction = 0, Statement = 1, Line = 2 }
+$enum: StepScope       : uint8 { Into = 0, Over = 1, Out = 2 }
+$enum: StopReason      : uint8 { Breakpoint = 0, Watchpoint = 1, Step = 2, Signal = 3, Panic = 4, VmemFault = 5, Interrupt = 6, Entry = 7, Exit = 8 }
+$enum: EvalContext     : uint8 { Watch = 0, Repl = 1, Hover = 2, Clipboard = 3 }
+$enum: DumpKind        : uint8 { ElfCore = 0, Minidump = 1, Vdump = 2 }
+$enum: AccessKind      : uint8 { Read = 0, Write = 1, ReadWrite = 2, Execute = 3 }
+
+$struct: StopEvent {
+    StopReason reason;
+    uint64     handle_id;
+    uint64     pc;
+    uint32     bp_id;
+    uint32     registry_code;
+}
+
+$struct: BreakpointSpec {
+    uint64 file_hash;
+    uint32 line;
+    uint64 fn_hash;
+    uint64 address;
+    bool   has_condition;
+    uint32 ignore_count;
+    bool   hardware;
+    bool   temporary;
+    bool   is_logpoint;
+    uint64 handle_filter;
+}
+
+$impl: BreakpointSpec {
+    $fn: at_line(file_hash: uint64, line: uint32) -> BreakpointSpec {
+        $ret BreakpointSpec {
+            file_hash: file_hash,
+            line: line,
+            fn_hash: 0,
+            address: 0,
+            has_condition: false,
+            ignore_count: 0,
+            hardware: false,
+            temporary: false,
+            is_logpoint: false,
+            handle_filter: 0
+        };
+    }
+}
+
+$struct: WatchSpec {
+    uint64     vmem_addr;
+    uint32     size;
+    AccessKind access;
+    bool       has_condition;
+}
+
+$struct: WatchSlot {
+    uint32 slot_id;
+    bool   is_hw;
+    uint8  reg_index;
+}
+
+$struct: TraceStream { uint64 stream_id; }
+
+$struct: DumpInfo {
+    uint64 path_hash;
+    uint64 bytes;
+    uint64 trace_tail_bytes;
+}
+
+$struct: LaunchSpec {
+    uint64        program_hash;
+    $list[uint64] arg_hashes;
+    bool          stop_on_entry;
+    uint8         follow_fork_mode; // 0=parent, 1=child, 2=both
+}
+
+$struct: AttachSpec {
+    uint64 pid;
+    bool   remote;
+    bool   in_process_agent;
+    bool   has_capability;
+}
+
+$struct: ClientCaps {
+    uint64 client_name_hash;
+    bool   supports_variable_paging;
+    bool   supports_memory_refs;
+}
+
+$struct: ServerCaps {
+    bool  supports_step_back;
+    bool  supports_hw_watch;
+    uint8 max_hw_breakpoints;
+    uint8 max_hw_watchpoints;
+}
+
+$struct: FrameId { uint64 handle_id; uint32 index; }
+
+$struct: Frame {
+    FrameId id;
+    uint64  pc;
+    uint64  cfa;
+    uint64  fn_hash;
+    uint32  line;
+    bool    inlined;
+    bool    is_fiber_frame;
+}
+
+$struct: RegisterFile {
+    uint8         arch_id; // 0=x86_64, 1=aarch64, 2=gpu
+    $list[uint64] gpr;
+    uint64        flags;
+}
+
+$struct: DebugValue {
+    uint64       type_hash;
+    float64      f64_val;
+    bool         redacted;
+    bool         optimized_out;
+    uint64       children;
+    $list[uint8] raw;
+}
+
+$impl: DebugValue {
+    $fn: f64(x: float64) -> DebugValue {
+        $ret DebugValue {
+            type_hash: 0x2100000060004000,
+            f64_val: x,
+            redacted: false,
+            optimized_out: false,
+            children: 0,
+            raw: []
+        };
+    }
+
+    $mtd: as_f64() -> float64 {
+        $ret $cslf.f64_val;
+    }
+}
+
+# ============================================================================
+# 3. SOFTWARE BREAKPOINTS (SHADOW-TEXT INVARIANT) & HARDWARE DRn ALLOCATOR
+# ============================================================================
+
+$struct: SwBreakpointPatch {
+    uint32 bp_id;
+    uint64 addr;
+    uint8  orig_byte;
+    uint32 ignore_left;
+    bool   temporary;
+    bool   armed;
+}
+
+$struct: SoftwareBreakpointTable {
+    $list[SwBreakpointPatch] patches;
+    uint32                   next_id;
+}
+
+$impl: SoftwareBreakpointTable {
+    $fn: new() -> SoftwareBreakpointTable {
+        $ret SoftwareBreakpointTable { patches: [], next_id: 1 };
+    }
+
+    $mtd: insert(addr: uint64, orig_byte: uint8, ignore_count: uint32, temporary: bool) -> uint32 {
+        $var: uint32 id <- $cslf.next_id;
+        $cslf.next_id <- $cslf.next_id + 1;
+        $cslf.patches.push(SwBreakpointPatch {
+            bp_id: id,
+            addr: addr,
+            orig_byte: orig_byte,
+            ignore_left: ignore_count,
+            temporary: temporary,
+            armed: true
+        });
+        $ret id;
+    }
+
+    $mtd: remove(bp_id: uint32) -> Result[bool, DebugError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.patches.len()) {
+            $if ($cslf.patches[i].bp_id == bp_id) {
+                $cslf.patches[i].armed <- false;
+                $ret Result[bool, DebugError]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_BREAKPOINT_UNRESOLVED);
+    }
+
+    # Shadow-text invariant (§24.3 #1): read_mem never exposes 0xCC / BRK #0
+    $mtd: read_shadow_byte(addr: uint64, mem_byte: uint8) -> uint8 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.patches.len()) {
+            $if ($cslf.patches[i].armed && $cslf.patches[i].addr == addr) {
+                $ret $cslf.patches[i].orig_byte;
+            }
+            i <- i + 1;
+        }
+        $ret mem_byte;
+    }
+
+    # Reverse-replay disarm on detach (§24.3 #2)
+    $mtd: restore_all_reverse() -> uint64 {
+        $var: uint64 restored <- 0;
+        $var: uint64 i <- $cslf.patches.len();
+        $while (i > 0) {
+            i <- i - 1;
+            $if ($cslf.patches[i].armed) {
+                $cslf.patches[i].armed <- false;
+                restored <- restored + 1;
+            }
+        }
+        $ret restored;
+    }
+}
+
+$struct: HwDebugRegAllocator {
+    uint8         max_slots;
+    $list[bool]   used;
+    $list[uint64] addrs;
+    $list[uint32] sizes;
+}
+
+$impl: HwDebugRegAllocator {
+    $fn: new(max_slots: uint8) -> HwDebugRegAllocator {
+        $var: $list[bool] u <- [];
+        $var: $list[uint64] a <- [];
+        $var: $list[uint32] s <- [];
+        $var: uint8 i <- 0;
+        $while (i < max_slots) { u.push(false); a.push(0); s.push(0); i <- i + 1; }
+        $ret HwDebugRegAllocator { max_slots: max_slots, used: u, addrs: a, sizes: s };
+    }
+
+    $mtd: arm_watch(vmem_addr: uint64, size: uint32) -> Result[WatchSlot, DebugError] {
+        $if (size != 1 && size != 2 && size != 4 && size != 8) {
+            $ret Result[WatchSlot, DebugError]::Err(DebugError::ERR_DEBUG_WATCH_UNALIGNED);
+        }
+        $if ((vmem_addr % (size as uint64)) != 0) {
+            $ret Result[WatchSlot, DebugError]::Err(DebugError::ERR_DEBUG_WATCH_UNALIGNED);
+        }
+        $var: uint8 i <- 0;
+        $while (i < $cslf.max_slots) {
+            $if (!$cslf.used[i as uint64]) {
+                $cslf.used[i as uint64] <- true;
+                $cslf.addrs[i as uint64] <- vmem_addr;
+                $cslf.sizes[i as uint64] <- size;
+                $ret Result[WatchSlot, DebugError]::Ok(WatchSlot {
+                    slot_id: (i as uint32) + 1,
+                    is_hw: true,
+                    reg_index: i
+                });
+            }
+            i <- i + 1;
+        }
+        $ret Result[WatchSlot, DebugError]::Err(DebugError::ERR_DEBUG_HW_SLOTS_EXHAUSTED);
+    }
+}
+
+# ============================================================================
+# 4. TIME-TRAVEL DEBUGGING (TTD) TRACE RING (§3.3, §3.5)
+# ============================================================================
+
+$struct: TtdRecord {
+    uint64 tick;
+    uint64 handle_id;
+    uint64 pc;
+    uint64 state_hash;
+}
+
+$struct: TtdTraceRing {
+    uint64           capacity;
+    $list[TtdRecord] records;
+    uint64           cursor;
+}
+
+$impl: TtdTraceRing {
+    $fn: new(capacity: uint64) -> TtdTraceRing {
+        $ret TtdTraceRing { capacity: capacity, records: [], cursor: 0 };
+    }
+
+    $mtd: record(handle_id: uint64, pc: uint64, state_hash: uint64) -> Result[uint64, DebugError] {
+        $if ($cslf.records.len() >= $cslf.capacity) {
+            $ret Result[uint64, DebugError]::Err(DebugError::ERR_DEBUG_TTD_TRACE_FULL);
+        }
+        $var: uint64 tk <- $cslf.records.len();
+        $cslf.records.push(TtdRecord { tick: tk, handle_id: handle_id, pc: pc, state_hash: state_hash });
+        $cslf.cursor <- $cslf.records.len();
+        $ret Result[uint64, DebugError]::Ok(tk);
+    }
+
+    $mtd: rewind_step() -> Result[TtdRecord, DebugError] {
+        $if ($cslf.cursor == 0) {
+            $ret Result[TtdRecord, DebugError]::Err(DebugError::ERR_DEBUG_TTD_DIVERGED);
+        }
+        $cslf.cursor <- $cslf.cursor - 1;
+        $ret Result[TtdRecord, DebugError]::Ok($cslf.records[$cslf.cursor]);
+    }
+}
+
+# ============================================================================
+# 5. VdbSession (§24.2 COMPLETE API SURFACE)
+# ============================================================================
+
+$struct: VdbSession {
+    bool                    read_only;
+    bool                    target_running;
+    bool                    attached;
+    uint64                  current_pc;
+    SoftwareBreakpointTable bp_table;
+    HwDebugRegAllocator     hw_regs;
+    TtdTraceRing            ttd;
+    $list[uint8]            mem_image;
+    uint64                  secret_region_start;
+    uint64                  secret_region_end;
+}
+
+$impl: VdbSession {
+    $fn: launch(spec: &LaunchSpec) -> Result[VdbSession, DebugError] {
+        $if (spec.program_hash == 0) {
+            $ret Result[VdbSession, DebugError]::Err(DebugError::ERR_DEBUG_NO_SUCH_TARGET);
+        }
+        $ret Result[VdbSession, DebugError]::Ok(VdbSession {
+            read_only: false,
+            target_running: !spec.stop_on_entry,
+            attached: true,
+            current_pc: 0x1000,
+            bp_table: SoftwareBreakpointTable::new(),
+            hw_regs: HwDebugRegAllocator::new(4),
+            ttd: TtdTraceRing::new(4096),
+            mem_image: [0x90, 0x90, 0x90, 0x90, 0xC3],
+            secret_region_start: 0xF000,
+            secret_region_end: 0xFFFF
+        });
+    }
+
+    $fn: attach(spec: &AttachSpec) -> Result[VdbSession, DebugError] {
+        $if (!spec.has_capability) {
+            $ret Result[VdbSession, DebugError]::Err(DebugError::ERR_DEBUG_ATTACH_DENIED);
+        }
+        $if (spec.pid == 0) {
+            $ret Result[VdbSession, DebugError]::Err(DebugError::ERR_DEBUG_NO_SUCH_TARGET);
+        }
+        $ret Result[VdbSession, DebugError]::Ok(VdbSession {
+            read_only: false,
+            target_running: false,
+            attached: true,
+            current_pc: 0x2000,
+            bp_table: SoftwareBreakpointTable::new(),
+            hw_regs: HwDebugRegAllocator::new(4),
+            ttd: TtdTraceRing::new(4096),
+            mem_image: [0x90, 0x90, 0x90, 0x90, 0xC3],
+            secret_region_start: 0xF000,
+            secret_region_end: 0xFFFF
+        });
+    }
+
+    $fn: open_core(path_hash: uint64) -> Result[VdbSession, DebugError] {
+        $if (path_hash == 0) {
+            $ret Result[VdbSession, DebugError]::Err(DebugError::ERR_DEBUG_CORE_FORMAT);
+        }
+        $ret Result[VdbSession, DebugError]::Ok(VdbSession {
+            read_only: true,
+            target_running: false,
+            attached: true,
+            current_pc: 0x3000,
+            bp_table: SoftwareBreakpointTable::new(),
+            hw_regs: HwDebugRegAllocator::new(4),
+            ttd: TtdTraceRing::new(0),
+            mem_image: [0x90, 0x90, 0xC3],
+            secret_region_start: 0xF000,
+            secret_region_end: 0xFFFF
+        });
+    }
+
+    $mtd: negotiate(caps: &ClientCaps) -> ServerCaps {
+        $ret ServerCaps {
+            supports_step_back: !$cslf.read_only,
+            supports_hw_watch: !$cslf.read_only,
+            max_hw_breakpoints: 4,
+            max_hw_watchpoints: 4
+        };
+    }
+
+    $mtd: set_breakpoint(spec: &BreakpointSpec) -> Result[uint32, DebugError] {
+        $if ($cslf.target_running) {
+            $ret Result[uint32, DebugError]::Err(DebugError::ERR_DEBUG_TARGET_RUNNING);
+        }
+        $var: uint64 addr <- spec.address;
+        $if (addr == 0) { addr <- (spec.line as uint64) * 4; }
+        $var: uint8 orig <- 0x90;
+        $if (addr < $cslf.mem_image.len()) { orig <- $cslf.mem_image[addr]; }
+        $ret Result[uint32, DebugError]::Ok($cslf.bp_table.insert(addr, orig, spec.ignore_count, spec.temporary));
+    }
+
+    $mtd: clear_breakpoint(bp_id: uint32) -> Result[bool, DebugError] {
+        $ret $cslf.bp_table.remove(bp_id);
+    }
+
+    $mtd: arm_hw_watchpoint(vmem_addr: uint64, size: uint32) -> Result[WatchSlot, DebugError] {
+        $ret $cslf.hw_regs.arm_watch(vmem_addr, size);
+    }
+
+    $mtd: step(handle_id: uint64, scope: StepScope, g: StepGranularity) -> Result[StopEvent, DebugError] {
+        $if ($cslf.read_only) {
+            $ret Result[StopEvent, DebugError]::Err(DebugError::ERR_DEBUG_READ_ONLY_SESSION);
+        }
+        $if ($cslf.target_running) {
+            $ret Result[StopEvent, DebugError]::Err(DebugError::ERR_DEBUG_TARGET_RUNNING);
+        }
+        $cslf.ttd.record(handle_id, $cslf.current_pc, $cslf.current_pc ^ 0x55);
+        $cslf.current_pc <- $cslf.current_pc + 4;
+        $ret Result[StopEvent, DebugError]::Ok(StopEvent {
+            reason: StopReason::Step,
+            handle_id: handle_id,
+            pc: $cslf.current_pc,
+            bp_id: 0,
+            registry_code: 0
+        });
+    }
+
+    $mtd: rewind_step(handle_id: uint64) -> Result[StopEvent, DebugError] {
+        $if ($cslf.read_only) {
+            $ret Result[StopEvent, DebugError]::Err(DebugError::ERR_DEBUG_READ_ONLY_SESSION);
+        }
+        $match: $cslf.ttd.rewind_step() {
+            Result[TtdRecord, DebugError]::Err(e) => { $ret Result[StopEvent, DebugError]::Err(e); },
+            Result[TtdRecord, DebugError]::Ok(rec) => {
+                $cslf.current_pc <- rec.pc;
+                $ret Result[StopEvent, DebugError]::Ok(StopEvent {
+                    reason: StopReason::Step,
+                    handle_id: handle_id,
+                    pc: rec.pc,
+                    bp_id: 0,
+                    registry_code: 0
+                });
+            }
+        }
+    }
+
+    $mtd: read_mem(vmem_addr: uint64, len: uint64) -> Result[$list[uint8], DebugError] {
+        $if (vmem_addr >= $cslf.secret_region_start && vmem_addr <= $cslf.secret_region_end) {
+            $ret Result[$list[uint8], DebugError]::Err(DebugError::ERR_DEBUG_REDACTED_REGION);
+        }
+        $var: $list[uint8] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < len && (vmem_addr + i) < $cslf.mem_image.len()) {
+            $var: uint8 raw_b <- $cslf.mem_image[vmem_addr + i];
+            out.push($cslf.bp_table.read_shadow_byte(vmem_addr + i, raw_b));
+            i <- i + 1;
+        }
+        $ret Result[$list[uint8], DebugError]::Ok(out);
+    }
+
+    $mtd: write_mem(vmem_addr: uint64, bytes: &$list[uint8]) -> Result[bool, DebugError] {
+        $if ($cslf.read_only) {
+            $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_READ_ONLY_SESSION);
+        }
+        $if (vmem_addr >= $cslf.secret_region_start && vmem_addr <= $cslf.secret_region_end) {
+            $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_REDACTED_REGION);
+        }
+        $var: uint64 i <- 0;
+        $while (i < bytes.len() && (vmem_addr + i) < $cslf.mem_image.len()) {
+            $cslf.mem_image[vmem_addr + i] <- bytes[i];
+            i <- i + 1;
+        }
+        $ret Result[bool, DebugError]::Ok(true);
+    }
+
+    $mtd: detach(terminate: bool) -> Result[uint64, DebugError] {
+        $var: uint64 restored <- $cslf.bp_table.restore_all_reverse();
+        $cslf.attached <- false;
+        $cslf.target_running <- false;
+        $ret Result[uint64, DebugError]::Ok(restored);
+    }
+}
+
+$fn: vdb_core_smoke_test() -> bool {
+    $var: LaunchSpec lspec <- LaunchSpec { program_hash: 0x1234, arg_hashes: [], stop_on_entry: true, follow_fork_mode: 0 };
+    $var: VdbSession sess <- VdbSession::launch(&lspec).unwrap();
+    $var: BreakpointSpec bp <- BreakpointSpec::at_line(1, 1);
+    $var: uint32 bpid <- sess.set_breakpoint(&bp).unwrap();
+    $if (sess.read_mem(0xF100, 4).is_ok()) { $ret false; }
+    $if (sess.arm_hw_watchpoint(0x1003, 4).is_ok()) { $ret false; }
+    $if (sess.arm_hw_watchpoint(0x1004, 4).is_err()) { $ret false; }
+    $var: StopEvent st <- sess.step(1, StepScope::Into, StepGranularity::Instruction).unwrap();
+    $if (st.pc != 0x1004) { $ret false; }
+    $var: StopEvent rw <- sess.rewind_step(1).unwrap();
+    $if (rw.pc != 0x1000) { $ret false; }
+    $ret sess.detach(false).unwrap() == 1 && bpid == 1;
+}
+
+$export: $all;
+

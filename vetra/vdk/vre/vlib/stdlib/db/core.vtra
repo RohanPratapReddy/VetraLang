@@ -1,0 +1,193 @@
+$lang: 6;
+# ============================================================================
+# VETRA DATABASE CORE (db/core.vtra — $std::db::core)
+# ============================================================================
+
+$const: uint32 DB_DEFAULT_POOL_MAX      <- 32;
+$const: uint32 DB_DEFAULT_PAGE_BYTES    <- 8192;
+$const: uint64 DB_INVALID_LSN           <- 0;
+$const: uint64 DB_TX_INF_XMAX           <- 18446744073709551615;
+$const: uint32 DB_DEFAULT_BATCH_ROWS    <- 2048;
+
+# ============================================================================
+# SECTION 1: REGISTERED ERROR BANDS (core.vtra exclusive)
+# ============================================================================
+
+@error_band("E8001..E8029")
+$enum: DbDriverError : uint16 {
+    ERR_DBDRV_CONNECT_FAILED      = 8001,
+    ERR_DBDRV_AUTH_FAILED         = 8002,
+    ERR_DBDRV_PROTOCOL_DESYNC     = 8003,
+    ERR_DBDRV_TLS_REQUIRED        = 8004,
+    ERR_DBDRV_STMT_PREPARE_FAILED = 8005,
+    ERR_DBDRV_BIND_TYPE_MISMATCH  = 8006,
+    ERR_DBDRV_CURSOR_EXHAUSTED    = 8007,
+    ERR_DBDRV_DRIVER_CLOSED       = 8008,
+    ERR_DBDRV_TIMEOUT             = 8009,
+    ERR_DBDRV_COPY_STREAM_ABORTED = 8010
+}
+
+@error_band("E8030..E8049")
+$enum: SqlEngineError : uint16 {
+    ERR_SQLENG_SYNTAX_ERROR       = 8030,
+    ERR_SQLENG_UNKNOWN_TABLE      = 8031,
+    ERR_SQLENG_UNKNOWN_COLUMN     = 8032,
+    ERR_SQLENG_UNIQUE_VIOLATION   = 8033,
+    ERR_SQLENG_FK_VIOLATION       = 8034,
+    ERR_SQLENG_NOT_NULL_VIOLATION = 8035,
+    ERR_SQLENG_CHECK_VIOLATION    = 8036,
+    ERR_SQLENG_DIV_BY_ZERO        = 8037,
+    ERR_SQLENG_PAGE_CORRUPT       = 8038,
+    ERR_SQLENG_BTREE_SPLIT_FAIL   = 8039,
+    ERR_SQLENG_PLAN_COST_OVERFLOW = 8040
+}
+
+@error_band("E8050..E8069")
+$enum: TxPoolError : uint16 {
+    ERR_TXPOOL_POOL_EXHAUSTED     = 8050,
+    ERR_TXPOOL_ACQUIRE_TIMEOUT    = 8051,
+    ERR_TXPOOL_CONN_UNHEALTHY     = 8052,
+    ERR_TXPOOL_SERIALIZATION_FAIL = 8053,
+    ERR_TXPOOL_DEADLOCK_DETECTED  = 8054,
+    ERR_TXPOOL_READ_ONLY_TX       = 8055,
+    ERR_TXPOOL_WAL_WRITE_FAILED   = 8056,
+    ERR_TXPOOL_2PC_PREPARE_ABORT  = 8057,
+    ERR_TXPOOL_2PC_HEURISTIC_MIX  = 8058
+}
+
+@error_band("E8500..E8519")
+$enum: OrmMigrationError : uint16 {
+    ERR_ORMMIG_SCHEMA_MISMATCH    = 8500,
+    ERR_ORMMIG_DETACHED_ENTITY    = 8501,
+    ERR_ORMMIG_STALE_VERSION      = 8502,
+    ERR_ORMMIG_CYCLE_IN_DAG       = 8503,
+    ERR_ORMMIG_MISSING_REVISION   = 8504,
+    ERR_ORMMIG_DOWNGRADE_BLOCKED  = 8505,
+    ERR_ORMMIG_REL_NOT_LOADED     = 8506
+}
+
+@error_band("E8520..E8539")
+$enum: NoSqlEngineError : uint16 {
+    ERR_NOSQL_RESP_PARSE_FAIL     = 8520,
+    ERR_NOSQL_CLUSTER_MOVED       = 8521,
+    ERR_NOSQL_BSON_DEPTH_EXCEED   = 8522,
+    ERR_NOSQL_TOMBSTONE_LIMIT     = 8523,
+    ERR_NOSQL_QUORUM_UNREACHABLE  = 8524,
+    ERR_NOSQL_CYPHER_SYNTAX       = 8525
+}
+
+@error_band("E8540..E8559")
+$enum: DataFrameError : uint16 {
+    ERR_DF_COLUMN_NOT_FOUND       = 8540,
+    ERR_DF_LENGTH_MISMATCH        = 8541,
+    ERR_DF_DTYPE_INCOMPATIBLE     = 8542,
+    ERR_DF_JOIN_KEY_AMBIGUOUS     = 8543,
+    ERR_DF_EMPTY_GROUP            = 8544,
+    ERR_DF_PIVOT_DUPLICATE_INDEX  = 8545,
+    ERR_DF_WINDOW_INVALID_SIZE    = 8546
+}
+
+@error_band("E8580..E8599")
+$enum: VectorTimeSeriesError : uint16 {
+    ERR_VECTS_DIM_MISMATCH        = 8580,
+    ERR_VECTS_INDEX_NOT_TRAINED   = 8581,
+    ERR_VECTS_HNSW_EMPTY_GRAPH    = 8582,
+    ERR_VECTS_DISKANN_IO_ERR      = 8583,
+    ERR_VECTS_TS_OUT_OF_ORDER     = 8584,
+    ERR_VECTS_LINE_PROTO_BAD      = 8585,
+    ERR_VECTS_GORILLA_OVERFLOW    = 8586
+}
+
+# ============================================================================
+# SECTION 2: CORE DATABASE ENUMS, VALUES & DIAGNOSTICS
+# ============================================================================
+
+$enum: DbIsolationLevel : uint8 {
+    ReadUncommitted <- 0,
+    ReadCommitted   <- 1,
+    RepeatableRead  <- 2,
+    Snapshot        <- 3,
+    Serializable    <- 4
+}
+
+$enum: DbColumnType : uint8 {
+    NullType   <- 0,
+    BoolType   <- 1,
+    Int64Type  <- 2,
+    Float64Type <- 3,
+    TextType   <- 4,
+    BlobType   <- 5,
+    VectorType <- 6
+}
+
+$struct: DbCellValue {
+    DbColumnType dtype;
+    bool         is_null;
+    int64        i64_val;
+    float64      f64_val;
+    str          text_val;
+}
+
+$impl: DbCellValue {
+    $fn: null_val() -> DbCellValue {
+        $ret DbCellValue { dtype: DbColumnType::NullType, is_null: true, i64_val: 0, f64_val: 0.0, text_val: "" };
+    }
+
+    $fn: from_i64(v: int64) -> DbCellValue {
+        $ret DbCellValue { dtype: DbColumnType::Int64Type, is_null: false, i64_val: v, f64_val: 0.0, text_val: "" };
+    }
+
+    $fn: from_f64(v: float64) -> DbCellValue {
+        $ret DbCellValue { dtype: DbColumnType::Float64Type, is_null: false, i64_val: 0, f64_val: v, text_val: "" };
+    }
+
+    $fn: from_text(s: str) -> DbCellValue {
+        $ret DbCellValue { dtype: DbColumnType::TextType, is_null: false, i64_val: 0, f64_val: 0.0, text_val: s };
+    }
+}
+
+$struct: DbErrorRecord {
+    uint16 code;
+    str    sqlstate;
+    bool   transient;
+    str    detail;
+}
+
+$impl: DbErrorRecord {
+    $fn: new(code: uint16, sqlstate: str, transient: bool, detail: str) -> DbErrorRecord {
+        $ret DbErrorRecord { code: code, sqlstate: sqlstate, transient: transient, detail: detail };
+    }
+
+    $mtd: is_transient() -> bool {
+        $ret $cslf.transient;
+    }
+}
+
+$fn: db_core_is_transient(code: uint16) -> bool {
+    $if (code == 8009 || code == 8050 || code == 8051 || code == 8053 || code == 8054 || code == 8524) {
+        $ret true;
+    }
+    $ret false;
+}
+
+$fn: db_core_error_name(code: uint16) -> str {
+    $if (code == 8001) { $ret "ERR_DBDRV_CONNECT_FAILED"; }
+    $if (code == 8033) { $ret "ERR_SQLENG_UNIQUE_VIOLATION"; }
+    $if (code == 8053) { $ret "ERR_TXPOOL_SERIALIZATION_FAIL"; }
+    $if (code == 8054) { $ret "ERR_TXPOOL_DEADLOCK_DETECTED"; }
+    $if (code == 8503) { $ret "ERR_ORMMIG_CYCLE_IN_DAG"; }
+    $if (code == 8521) { $ret "ERR_NOSQL_CLUSTER_MOVED"; }
+    $if (code == 8541) { $ret "ERR_DF_LENGTH_MISMATCH"; }
+    $if (code == 8580) { $ret "ERR_VECTS_DIM_MISMATCH"; }
+    $ret "ERR_DB_UNKNOWN";
+}
+
+$fn: db_core_smoke_test() -> bool {
+    $var: DbCellValue c1 <- DbCellValue::from_i64(42);
+    $var: DbCellValue c2 <- DbCellValue::from_text("vetra");
+    $var: DbErrorRecord rec <- DbErrorRecord::new(8054, "40P01", true, "deadlock");
+    $ret !c1.is_null && c1.i64_val == 42 && c2.text_val == "vetra"
+        && rec.is_transient() && db_core_is_transient(8053) && DB_DEFAULT_POOL_MAX == 32;
+}
+
+$export: $all;

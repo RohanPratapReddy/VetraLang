@@ -247,6 +247,16 @@ The canonical level adds one family of rows that exist only in version 2, identi
 | V2-06 | `decl` | unsorted keys in a sorted array (`IMPI.used`, `TREQ`, `GRPH` events, profile and line tables) |
 | V2-07 | `container` | a section stored with VLZ although the stored size is not smaller than the raw size (the stream-ends-in-`0x00` form is rejected already at the safe level by `V1.13`) |
 
+## 4.10 Unified 64-Bit Framing, UVCF, and `adv-math-calc` Checks (Additive)
+
+The verifier enforces these additive rules (mapping to `ERR_INTERP_BYTECODE_VERIFY` (`E9467`) and the `0x00` 56-bit Error Band of Section 7):
+
+| Area | Rule |
+| :--- | :--- |
+| **64-Bit Word & MSB Classifier** (`Domain 26` subtype `3`, `N=64`) | Every 64-bit word must decode `[Byte 7 MSB Classifier:8 (bits[63:56]) \| Bytes 6..4 Header:24 (bits[55:32]) \| Bytes 3..0 Payload/IDs:32 (bits[31:0])]`. Reserved MSB classifiers `0x05–0x1F` (`27`) and unallocated `0x25–0x7F` (`91`) are rejected (`opcode`/`features`). `0x01` Fast-Ctrl (3B Ring-0<->3 for `__pipeline__`/`__vetragot__`/`__vctrl__` + 4B bands/wave desc) and `0x80` User IRQs (`R3<->R3` + `0x80->0x01` chaining) require session capability grant (`native`). `0x24` Fixed Constants are bounded to `0x0000–0x00CF`. |
+| **UVCF `raw_length` & Wrappers** | For UVCF segments ([`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md), `[Count:32 \| Value:32]` + `K*N` payload for `CNST`/`DATA`, tensors, `INOD`/`ELNK` DAG arrays), `compressed=1`, `encrypted=1`, and `sealed=1` are valid **only** on byte scalar (`N=8`) segments (`container`). When `compressed=1`, `[codec:16][raw_length:64][frame]` is checked so `raw_length` fits policy limits and the `1024×` decompression ratio cap **before** allocating or decompressing. |
+| **`SEMH(43)` / `GRAD(42)` & `$piecewise` / `$ppl` DAGs** | `0x84` container words (`$fn`, `$cls`/`$struct`, `$piecewise`, `$pl`/`$ppl`, `$stmac`, `$tensor`/`$poly`) linked to `SEMH(43)` (`canonical_dataflow` `h7`/`h3`/`h1`, `D_32` (`0x21`) domain/codomain, differentiability) and `GRAD(42)` / `GRPH(8)` / `INOD(16)` / `ELNK(41)` UVCF DAGs are checked for: (1) valid `D_32` domain/codomain tags; (2) strictly ascending, non-overlapping `$piecewise` breakpoints (`V18.20`/`V18.21`); (3) acyclic `GRPH`/`INOD`/`ELNK` DAGs for `$pl`/`$ppl` and `$stmac` (`V7.10`); (4) matching `GRAD(42)` derivative signatures (`V18.10–V18.15`). |
+
 # 5. Resource Limits
 
 The global limits of [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) apply (file size `2^32 - 1`, 64 sections, `raw_size` of one section `2^31 - 1`, total `raw_size` 2 GiB, ratio 1024). Additional limits enforced by `limits` (design defaults, tightened by policy):
@@ -302,6 +312,7 @@ Payload texts are stable within a release line and tests compare them exactly (t
 | time or memory budget exceeded during verification | `ERR_INTERP_TIMEOUT` (`E9464`), `ERR_INTERP_MEMORY_LIMIT` (`E9465`) | |
 | a DCVBF module fails check 18 `recovery` | a `DcvbfError` member ([`../dcvbf/12-dcvbf-error-enum.md`](../dcvbf/12-dcvbf-error-enum.md), `E7680..E7699`) as the cause of `ERR_INTERP_BYTECODE_VERIFY` | check name `recovery` |
 | hash or signature mismatch against the seal manifest | the seal set's `SealError` entries | defined by [`../seal/1-overview-goals-and-threat-model.md`](../seal/1-overview-goals-and-threat-model.md) and its later files, not here |
+| Unified 64-bit `0x00` 56-bit Error Band (`err.vrg`) | `[0x00:8 \| ns:24 \| local:32]` (`ns` `0..16777215`) | 64-bit word encoding for all registry entries above (`E9467`, `E9221..E9227`, `E9463..E9465`, `E7680..E7699`, `E1-1000..E1-1139`) |
 
 The row "a producer cannot express a name in the alphabet" of version 1 is gone: a module has no names. Process exit statuses follow the unified CLI table ([`../../cli/vetra-cli-architecture-and-commands.md`](../../cli/vetra-cli-architecture-and-commands.md) Section 1.2): `1` for compile-class failures; `8` for signature or registry failures; `6` is reserved for checkpoint integrity and is **not** used for VBF; the VM-tool statuses `65` (verifier rejection) and `67` (load failure) are the closest precedents and are reused only by a `vbf`-aware VVM tool, **PENDING CONVENTION (R8-VBF-22)**.
 

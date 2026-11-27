@@ -1,0 +1,649 @@
+$lang: 6;
+# ============================================================================
+# VETRA COORDINATION, HAZARD/EPOCH RECLAMATION & RING-0 SYNCHRONIZERS
+# (sync/coordination_ring0.vtra — $std::sync::barrier, $std::systems::supervisor_sync)
+# Specs:
+#   docs/std/core/std-sync-library.md
+#   docs/std/systems/std-ring0-synchronizers-library.md
+# ============================================================================
+
+$import: ./core;
+
+$struct: CountingSemaphore {
+    uint64 permits;
+    uint64 max_permits;
+}
+
+$impl: CountingSemaphore {
+    $fn: new(initial: uint64, max_permits: uint64) -> Result[CountingSemaphore, SyncError] {
+        $if (max_permits == 0 || initial > max_permits) {
+            $ret Result[CountingSemaphore, SyncError]::Err(SyncError::ERR_SYNC_SEMAPHORE_OVERFLOW);
+        }
+        $ret Result[CountingSemaphore, SyncError]::Ok(CountingSemaphore {
+            permits: initial,
+            max_permits: max_permits
+        });
+    }
+
+    $mtd: try_acquire(count: uint64) -> bool {
+        $if ($cslf.permits >= count) {
+            $cslf.permits <- $cslf.permits - count;
+            $ret true;
+        }
+        $ret false;
+    }
+
+    $mtd: release(count: uint64) -> Result[uint64, SyncError] {
+        $if ($cslf.permits + count > $cslf.max_permits) {
+            $ret Result[uint64, SyncError]::Err(SyncError::ERR_SYNC_SEMAPHORE_OVERFLOW);
+        }
+        $cslf.permits <- $cslf.permits + count;
+        $ret Result[uint64, SyncError]::Ok($cslf.permits);
+    }
+
+    $mtd: available() -> uint64 {
+        $ret $cslf.permits;
+    }
+
+    $mtd: drain() -> uint64 {
+        $var: uint64 taken <- $cslf.permits;
+        $cslf.permits <- 0;
+        $ret taken;
+    }
+}
+
+$struct: BinarySemaphore {
+    bool permit;
+}
+
+$impl: BinarySemaphore {
+    $fn: new(initial_set: bool) -> BinarySemaphore {
+        $ret BinarySemaphore { permit: initial_set };
+    }
+
+    $mtd: try_acquire() -> bool {
+        $if ($cslf.permit) {
+            $cslf.permit <- false;
+            $ret true;
+        }
+        $ret false;
+    }
+
+    $mtd: release() -> Result[bool, SyncError] {
+        $if ($cslf.permit) {
+            $ret Result[bool, SyncError]::Err(SyncError::ERR_SYNC_SEMAPHORE_OVERFLOW);
+        }
+        $cslf.permit <- true;
+        $ret Result[bool, SyncError]::Ok(true);
+    }
+}
+
+$struct: Latch {
+    uint64 count;
+}
+
+$impl: Latch {
+    $fn: new(expected: uint64) -> Latch {
+        $ret Latch { count: expected };
+    }
+
+    $mtd: count_down(n: uint64) -> void {
+        $if ($cslf.count <= n) {
+            $cslf.count <- 0;
+        } $else {
+            $cslf.count <- $cslf.count - n;
+        }
+    }
+
+    $mtd: try_wait() -> bool {
+        $ret $cslf.count == 0;
+    }
+
+    $mtd: remaining() -> uint64 {
+        $ret $cslf.count;
+    }
+}
+
+$struct: Barrier {
+    uint64 parties;
+    uint64 arrived;
+    uint64 generation_num;
+    bool   broken;
+}
+
+$impl: Barrier {
+    $fn: new(parties: uint64) -> Result[Barrier, SyncError] {
+        $if (parties == 0) {
+            $ret Result[Barrier, SyncError]::Err(SyncError::ERR_SYNC_INVALID_PARTY_COUNT);
+        }
+        $ret Result[Barrier, SyncError]::Ok(Barrier {
+            parties: parties,
+            arrived: 0,
+            generation_num: 0,
+            broken: false
+        });
+    }
+
+    $mtd: arrive_step() -> Result[uint64, SyncError] {
+        $if ($cslf.broken) {
+            $ret Result[uint64, SyncError]::Err(SyncError::ERR_SYNC_BROKEN_BARRIER);
+        }
+        $var: uint64 cur_gen <- $cslf.generation_num;
+        $cslf.arrived <- $cslf.arrived + 1;
+        $if ($cslf.arrived >= $cslf.parties) {
+            $cslf.arrived <- 0;
+            $cslf.generation_num <- $cslf.generation_num + 1;
+        }
+        $ret Result[uint64, SyncError]::Ok(cur_gen);
+    }
+
+    $mtd: arrive_and_drop() -> Result[uint64, SyncError] {
+        $if ($cslf.parties <= 1) {
+            $ret Result[uint64, SyncError]::Err(SyncError::ERR_SYNC_INVALID_PARTY_COUNT);
+        }
+        $cslf.parties <- $cslf.parties - 1;
+        $if ($cslf.arrived >= $cslf.parties) {
+            $cslf.arrived <- 0;
+            $cslf.generation_num <- $cslf.generation_num + 1;
+        }
+        $ret Result[uint64, SyncError]::Ok($cslf.generation_num);
+    }
+
+    $mtd: reset() -> void {
+        $cslf.broken <- true;
+        $cslf.arrived <- 0;
+    }
+
+    $mtd: generation() -> uint64 {
+        $ret $cslf.generation_num;
+    }
+}
+
+$struct: OnceFlag {
+    uint32 state;
+    uint64 owner_routine;
+}
+
+$impl: OnceFlag {
+    $fn: new() -> OnceFlag {
+        $ret OnceFlag { state: 0, owner_routine: 0 };
+    }
+
+    $mtd: try_begin(caller_id: uint64) -> Result[bool, SyncError] {
+        $if ($cslf.state == 2) {
+            $ret Result[bool, SyncError]::Ok(false);
+        }
+        $if ($cslf.state == 3) {
+            $ret Result[bool, SyncError]::Err(SyncError::ERR_SYNC_POISONED);
+        }
+        $if ($cslf.state == 1) {
+            $if ($cslf.owner_routine == caller_id) {
+                $ret Result[bool, SyncError]::Err(SyncError::ERR_SYNC_ONCE_REENTRANT);
+            }
+            $ret Result[bool, SyncError]::Ok(false);
+        }
+        $cslf.state <- 1;
+        $cslf.owner_routine <- caller_id;
+        $ret Result[bool, SyncError]::Ok(true);
+    }
+
+    $mtd: mark_done() -> void {
+        $cslf.state <- 2;
+        $cslf.owner_routine <- 0;
+    }
+
+    $mtd: mark_poisoned() -> void {
+        $cslf.state <- 3;
+        $cslf.owner_routine <- 0;
+    }
+
+    $mtd: is_completed() -> bool {
+        $ret $cslf.state == 2;
+    }
+}
+
+$struct: OnceLock {
+    OnceFlag flag;
+    bool     has_value;
+    int64    val;
+}
+
+$impl: OnceLock {
+    $fn: new() -> OnceLock {
+        $ret OnceLock {
+            flag: OnceFlag::new(),
+            has_value: false,
+            val: 0
+        };
+    }
+
+    $mtd: get() -> Option[int64] {
+        $if ($cslf.has_value) {
+            $ret Option[int64]::Some($cslf.val);
+        }
+        $ret Option[int64]::None;
+    }
+
+    $mtd: set(value: int64) -> Result[bool, int64] {
+        $if ($cslf.has_value) {
+            $ret Result[bool, int64]::Err(value);
+        }
+        $cslf.val <- value;
+        $cslf.has_value <- true;
+        $cslf.flag.mark_done();
+        $ret Result[bool, int64]::Ok(true);
+    }
+
+    $mtd: get_or_init_val(caller_id: uint64, init_val: int64) -> Result[int64, SyncError] {
+        $if ($cslf.has_value) {
+            $ret Result[int64, SyncError]::Ok($cslf.val);
+        }
+        $var: Result[bool, SyncError] begun <- $cslf.flag.try_begin(caller_id);
+        $match: begun {
+            Result::Err(e) => { $ret Result[int64, SyncError]::Err(e); },
+            Result::Ok(won) => {
+                $if (won) {
+                    $cslf.val <- init_val;
+                    $cslf.has_value <- true;
+                    $cslf.flag.mark_done();
+                }
+                $ret Result[int64, SyncError]::Ok($cslf.val);
+            }
+        }
+    }
+}
+
+$struct: LazyLock {
+    OnceFlag flag;
+    int64    seed_val;
+    bool     initialized;
+    int64    cached_val;
+}
+
+$impl: LazyLock {
+    $fn: new(seed_val: int64) -> LazyLock {
+        $ret LazyLock {
+            flag: OnceFlag::new(),
+            seed_val: seed_val,
+            initialized: false,
+            cached_val: 0
+        };
+    }
+
+    $mtd: force(caller_id: uint64) -> Result[int64, SyncError] {
+        $if ($cslf.initialized) {
+            $ret Result[int64, SyncError]::Ok($cslf.cached_val);
+        }
+        $var: Result[bool, SyncError] begun <- $cslf.flag.try_begin(caller_id);
+        $match: begun {
+            Result::Err(e) => { $ret Result[int64, SyncError]::Err(e); },
+            Result::Ok(won) => {
+                $if (won) {
+                    $cslf.cached_val <- $cslf.seed_val;
+                    $cslf.initialized <- true;
+                    $cslf.flag.mark_done();
+                }
+                $ret Result[int64, SyncError]::Ok($cslf.cached_val);
+            }
+        }
+    }
+
+    $mtd: is_initialized() -> bool {
+        $ret $cslf.initialized;
+    }
+}
+
+$struct: HazardPointerDomain {
+    uint32        slots_per_worker;
+    uint32        max_workers;
+    $list[uint64] hazard_slots;
+    $list[uint64] retired_ptrs;
+    uint64        freed_count;
+}
+
+$impl: HazardPointerDomain {
+    $fn: new(slots_per_worker: uint32, max_workers: uint32) -> Result[HazardPointerDomain, SyncError] {
+        $if (slots_per_worker == 0 || max_workers == 0) {
+            $ret Result[HazardPointerDomain, SyncError]::Err(SyncError::ERR_SYNC_INVALID_PARTY_COUNT);
+        }
+        $var: uint64 total <- (slots_per_worker as uint64) * (max_workers as uint64);
+        $var: $list[uint64] slots <- [];
+        $var: uint64 i <- 0;
+        $while (i < total) {
+            slots.push(0);
+            i <- i + 1;
+        }
+        $ret Result[HazardPointerDomain, SyncError]::Ok(HazardPointerDomain {
+            slots_per_worker: slots_per_worker,
+            max_workers: max_workers,
+            hazard_slots: slots,
+            retired_ptrs: [],
+            freed_count: 0
+        });
+    }
+
+    $mtd: protect(worker_id: uint32, ptr: uint64) -> Result[uint64, SyncError] {
+        $if (worker_id >= $cslf.max_workers) {
+            $ret Result[uint64, SyncError]::Err(SyncError::ERR_SYNC_INVALID_PARTY_COUNT);
+        }
+        $var: uint64 base <- (worker_id as uint64) * ($cslf.slots_per_worker as uint64);
+        $var: uint64 i <- 0;
+        $while (i < ($cslf.slots_per_worker as uint64)) {
+            $if ($cslf.hazard_slots[base + i] == 0) {
+                $cslf.hazard_slots[base + i] <- ptr;
+                $ret Result[uint64, SyncError]::Ok(base + i);
+            }
+            i <- i + 1;
+        }
+        $ret Result[uint64, SyncError]::Err(SyncError::ERR_SYNC_HAZARD_EXHAUSTED);
+    }
+
+    $mtd: clear(slot_idx: uint64) -> void {
+        $if (slot_idx < $cslf.hazard_slots.len()) {
+            $cslf.hazard_slots[slot_idx] <- 0;
+        }
+    }
+
+    $mtd: retire(ptr: uint64) -> void {
+        $cslf.retired_ptrs.push(ptr);
+    }
+
+    $mtd: scan_and_reclaim() -> uint64 {
+        $var: $list[uint64] remaining <- [];
+        $var: uint64 reclaimed <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.retired_ptrs.len()) {
+            $var: uint64 p <- $cslf.retired_ptrs[i];
+            $var: bool protected <- false;
+            $var: uint64 h <- 0;
+            $while (h < $cslf.hazard_slots.len()) {
+                $if ($cslf.hazard_slots[h] == p) {
+                    protected <- true;
+                    $break;
+                }
+                h <- h + 1;
+            }
+            $if (protected) {
+                remaining.push(p);
+            } $else {
+                reclaimed <- reclaimed + 1;
+            }
+            i <- i + 1;
+        }
+        $cslf.retired_ptrs <- remaining;
+        $cslf.freed_count <- $cslf.freed_count + reclaimed;
+        $ret reclaimed;
+    }
+}
+
+$struct: EpochReclaimer {
+    uint64        global_epoch;
+    $list[bool]   active_flags;
+    $list[uint64] worker_epochs;
+    $list[uint64] retire_ptrs;
+    $list[uint64] retire_epochs;
+    uint64        reclaimed_total;
+}
+
+$impl: EpochReclaimer {
+    $fn: new(num_workers: uint32) -> EpochReclaimer {
+        $var: uint32 nw <- num_workers;
+        $if (nw == 0) { nw <- 1; }
+        $var: $list[bool] act <- [];
+        $var: $list[uint64] eps <- [];
+        $var: uint32 i <- 0;
+        $while (i < nw) {
+            act.push(false);
+            eps.push(0);
+            i <- i + 1;
+        }
+        $ret EpochReclaimer {
+            global_epoch: 0,
+            active_flags: act,
+            worker_epochs: eps,
+            retire_ptrs: [],
+            retire_epochs: [],
+            reclaimed_total: 0
+        };
+    }
+
+    $mtd: pin(worker_id: uint32) -> uint64 {
+        $var: uint64 idx <- (worker_id as uint64) % $cslf.active_flags.len();
+        $cslf.active_flags[idx] <- true;
+        $cslf.worker_epochs[idx] <- $cslf.global_epoch;
+        $ret $cslf.global_epoch;
+    }
+
+    $mtd: unpin(worker_id: uint32) -> void {
+        $var: uint64 idx <- (worker_id as uint64) % $cslf.active_flags.len();
+        $cslf.active_flags[idx] <- false;
+    }
+
+    $mtd: retire(ptr: uint64) -> void {
+        $cslf.retire_ptrs.push(ptr);
+        $cslf.retire_epochs.push($cslf.global_epoch);
+    }
+
+    $mtd: try_advance() -> Result[uint64, Ring0SyncError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.active_flags.len()) {
+            $if ($cslf.active_flags[i] && $cslf.worker_epochs[i] != $cslf.global_epoch) {
+                $ret Result[uint64, Ring0SyncError]::Err(Ring0SyncError::ERR_RING0_EPOCH_BEHIND);
+            }
+            i <- i + 1;
+        }
+        $cslf.global_epoch <- $cslf.global_epoch + 1;
+        $ret Result[uint64, Ring0SyncError]::Ok($cslf.global_epoch);
+    }
+
+    $mtd: poll_reclaim(batch_max: uint32) -> uint64 {
+        $if ($cslf.global_epoch < 2) {
+            $ret 0;
+        }
+        $var: uint64 safe_ep <- $cslf.global_epoch - 2;
+        $var: $list[uint64] kept_ptrs <- [];
+        $var: $list[uint64] kept_eps <- [];
+        $var: uint64 freed <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.retire_ptrs.len()) {
+            $if (freed < (batch_max as uint64) && $cslf.retire_epochs[i] <= safe_ep) {
+                freed <- freed + 1;
+            } $else {
+                kept_ptrs.push($cslf.retire_ptrs[i]);
+                kept_eps.push($cslf.retire_epochs[i]);
+            }
+            i <- i + 1;
+        }
+        $cslf.retire_ptrs <- kept_ptrs;
+        $cslf.retire_epochs <- kept_eps;
+        $cslf.reclaimed_total <- $cslf.reclaimed_total + freed;
+        $ret freed;
+    }
+}
+
+$struct: Ring0CommitGate {
+    uint64 word;
+    uint64 generation;
+    uint32 retry_budget;
+}
+
+$impl: Ring0CommitGate {
+    $fn: new(initial_word: uint64, retry_budget: uint32) -> Ring0CommitGate {
+        $var: uint32 b <- retry_budget;
+        $if (b == 0) { b <- SYNC_GATE_RETRY_MAX; }
+        $ret Ring0CommitGate {
+            word: initial_word,
+            generation: 1,
+            retry_budget: b
+        };
+    }
+
+    $mtd: cas_once(expected: uint64, desired: uint64) -> Result[uint64, Ring0SyncError] {
+        $if ($cslf.word == expected) {
+            $cslf.word <- desired;
+            $cslf.generation <- $cslf.generation + 1;
+            $ret Result[uint64, Ring0SyncError]::Ok(desired);
+        }
+        $ret Result[uint64, Ring0SyncError]::Err(Ring0SyncError::ERR_RING0_BOUND_EXCEEDED);
+    }
+
+    $mtd: tagged_cas_once(exp_word: uint64, exp_gen: uint64, desired_word: uint64) -> Result[uint64, Ring0SyncError] {
+        $if ($cslf.generation != exp_gen) {
+            $ret Result[uint64, Ring0SyncError]::Err(Ring0SyncError::ERR_RING0_STALE_TAG);
+        }
+        $if ($cslf.word != exp_word) {
+            $ret Result[uint64, Ring0SyncError]::Err(Ring0SyncError::ERR_RING0_BOUND_EXCEEDED);
+        }
+        $cslf.word <- desired_word;
+        $cslf.generation <- $cslf.generation + 1;
+        $ret Result[uint64, Ring0SyncError]::Ok($cslf.generation);
+    }
+}
+
+$struct: IpiTlbAckRing {
+    uint64        ticket_seq;
+    uint32        capacity;
+    uint32        pending_acks;
+    $list[uint64] tlb_starts;
+    $list[uint64] tlb_ends;
+    $list[uint16] asid_tags;
+    uint64        completed_tickets;
+}
+
+$impl: IpiTlbAckRing {
+    $fn: new(capacity: uint32) -> IpiTlbAckRing {
+        $var: uint32 cap <- capacity;
+        $if (cap == 0) { cap <- 16; }
+        $ret IpiTlbAckRing {
+            ticket_seq: 0,
+            capacity: cap,
+            pending_acks: 0,
+            tlb_starts: [],
+            tlb_ends: [],
+            asid_tags: [],
+            completed_tickets: 0
+        };
+    }
+
+    $mtd: post_shootdown(start_va: uint64, end_va: uint64, asid: uint16, target_cpus: uint32) -> Result[uint64, Ring0SyncError] {
+        $if (target_cpus == 0) {
+            $ret Result[uint64, Ring0SyncError]::Err(Ring0SyncError::ERR_RING0_IPI_TARGET_OFFLINE);
+        }
+        $if ($cslf.tlb_starts.len() >= ($cslf.capacity as uint64)) {
+            $ret Result[uint64, Ring0SyncError]::Err(Ring0SyncError::ERR_RING0_RING_FULL);
+        }
+        $cslf.ticket_seq <- $cslf.ticket_seq + 1;
+        $cslf.pending_acks <- $cslf.pending_acks + target_cpus;
+        $cslf.tlb_starts.push(start_va);
+        $cslf.tlb_ends.push(end_va);
+        $cslf.asid_tags.push(asid);
+        $ret Result[uint64, Ring0SyncError]::Ok($cslf.ticket_seq);
+    }
+
+    $mtd: ack_one() -> Result[bool, Ring0SyncError] {
+        $if ($cslf.pending_acks == 0) {
+            $ret Result[bool, Ring0SyncError]::Err(Ring0SyncError::ERR_RING0_OVER_ARRIVAL);
+        }
+        $cslf.pending_acks <- $cslf.pending_acks - 1;
+        $if ($cslf.pending_acks == 0) {
+            $cslf.completed_tickets <- $cslf.completed_tickets + 1;
+            $if ($cslf.tlb_starts.len() > 0) {
+                $cslf.tlb_starts.pop();
+                $cslf.tlb_ends.pop();
+                $cslf.asid_tags.pop();
+            }
+            $ret Result[bool, Ring0SyncError]::Ok(true);
+        }
+        $ret Result[bool, Ring0SyncError]::Ok(false);
+    }
+
+    $mtd: poll_ticket() -> Result[bool, Ring0SyncError] {
+        $if ($cslf.pending_acks > 0) {
+            $ret Result[bool, Ring0SyncError]::Err(Ring0SyncError::ERR_RING0_ACK_PENDING);
+        }
+        $ret Result[bool, Ring0SyncError]::Ok(true);
+    }
+}
+
+$fn: sync_coordination_ring0_smoke_test() -> bool {
+    $var: CountingSemaphore csem <- CountingSemaphore::new(2, 4).unwrap();
+    $var: bool cs_ok <- csem.try_acquire(2) && !csem.try_acquire(1) && csem.release(1).is_ok() && csem.release(9).is_err();
+
+    $var: BinarySemaphore bsem <- BinarySemaphore::new(true);
+    $var: bool bs_ok <- bsem.try_acquire() && !bsem.try_acquire() && bsem.release().is_ok();
+
+    $var: Latch lat <- Latch::new(2);
+    lat.count_down(1);
+    $var: bool lat1 <- !lat.try_wait();
+    lat.count_down(1);
+    $var: bool lat2 <- lat.try_wait();
+
+    $var: Barrier bar <- Barrier::new(2).unwrap();
+    $var: bool bar_ok <- bar.arrive_step().unwrap() == 0 && bar.arrive_step().unwrap() == 0 && bar.generation() == 1;
+
+    $var: OnceLock ol <- OnceLock::new();
+    $var: bool ol_ok <- ol.get_or_init_val(1, 77).unwrap() == 77 && ol.set(88).is_err();
+
+    $var: LazyLock ll <- LazyLock::new(99);
+    $var: bool ll_ok <- !ll.is_initialized() && ll.force(1).unwrap() == 99 && ll.is_initialized();
+
+    $var: HazardPointerDomain hp <- HazardPointerDomain::new(1, 2).unwrap();
+    $var: uint64 slot <- hp.protect(0, 1000).unwrap();
+    $var: bool hp_full <- hp.protect(0, 2000).is_err();
+    hp.retire(1000);
+    hp.retire(3000);
+    $var: uint64 r1 <- hp.scan_and_reclaim();
+    hp.clear(slot);
+    $var: uint64 r2 <- hp.scan_and_reclaim();
+
+    $var: EpochReclaimer er <- EpochReclaimer::new(2);
+    er.pin(0);
+    er.retire(4096);
+    er.unpin(0);
+    $var: bool er_ok <- er.try_advance().is_ok() && er.try_advance().is_ok() && (er.poll_reclaim(8) == 1);
+
+    $var: Ring0CommitGate gate <- Ring0CommitGate::new(7, 8);
+    $var: bool gate_ok <- gate.cas_once(7, 8).is_ok() && gate.tagged_cas_once(8, 1, 9).is_err() && gate.tagged_cas_once(8, 2, 9).is_ok();
+
+    $var: IpiTlbAckRing ipi <- IpiTlbAckRing::new(8);
+    $var: bool ipi_post <- ipi.post_shootdown(4096, 8192, 1, 2).is_ok();
+    $var: bool ipi_pend <- ipi.poll_ticket().is_err();
+    $var: bool ipi_ack1 <- !ipi.ack_one().unwrap();
+    $var: bool ipi_ack2 <- ipi.ack_one().unwrap();
+    $var: bool ipi_over <- ipi.ack_one().is_err();
+    $var: bool ipi_done <- ipi.poll_ticket().is_ok();
+
+    $ret cs_ok && bs_ok && lat1 && lat2 && bar_ok && ol_ok && ll_ok && hp_full && (r1 == 1) && (r2 == 1) && er_ok && gate_ok && ipi_post && ipi_pend && ipi_ack1 && ipi_ack2 && ipi_over && ipi_done;
+}
+
+// ============================================================================
+// VBF v2.2 0x01 O(1) Wave/Batch Fast-Ctrl Gate (n >> 10,000 tasks)
+// ============================================================================
+
+$struct: Ring0FastCtrlGate {
+    uint8  epoch_tag;
+    uint64 waves_dispatched;
+}
+
+$impl: Ring0FastCtrlGate {
+    $fn: new(epoch_tag: uint8) -> Ring0FastCtrlGate {
+        $ret Ring0FastCtrlGate { epoch_tag: epoch_tag & 0x07, waves_dispatched: 0 };
+    }
+
+    $mtd: emit_wave_word0x01(ctrl_mask: uint8, exec_mode: uint8, ctrl_action: uint8, batch_scale_log2: uint8, descriptor32: uint32) -> uint64 {
+        $var: uint32 h <- (((ctrl_mask & 0x07) as uint32) << 21)
+            | (1 << 17) // sync_gate = 1
+            | (((exec_mode & 0x03) as uint32) << 12)
+            | (((ctrl_action & 0x0F) as uint32) << 8)
+            | (((batch_scale_log2 & 0x1F) as uint32) << 3)
+            | ($cslf.epoch_tag as uint32);
+        $cslf.waves_dispatched <- $cslf.waves_dispatched + 1;
+        $ret (0x0100000000000000) | (((h & 0x00FFFFFF) as uint64) << 32) | (descriptor32 as uint64);
+    }
+
+    $fn: is_valid_0x01_word(word64: uint64) -> bool {
+        $ret ((word64 >> 56) & 0xFF) == 0x01;
+    }
+}
+
+$export: $all;

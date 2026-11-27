@@ -50,7 +50,7 @@ Per-function granularity: a query decrypts and decodes only the segments of the 
 | debugging | VBF `DBGL`, `DBGS`, `DBGI`; `RMAP` for source |
 | generics | `RSYM` rows of instances point to the generic uid through the VBF `INST` provenance |
 
-Revision 2.2: every recovery row above may be keyed by VBF inode id and navigated in `O(1)` through the inode arrays; see [`21-recovery-inode-links.md`](21-recovery-inode-links.md).
+Revision 2.2: every recovery row above may be keyed by VBF inode id and navigated in `O(1)` through the inode arrays; see [`21-recovery-inode-links.md`](21-recovery-inode-links.md). Under the Unified 64-Bit (8-Byte) Word Framing (`[Classifier:8 | Header:24 | Payload/IDs:32]`), streamed `RTRV`/`RLIT`/`RSRC`/`RTX2` records carry classifier `0x81` and module/container records carry `0x84`, while bulk `INOD`/`ELNK` DAG arrays and `RTX1`/`RTX2` text runs pack into UVCF `domain 26 subtype 3` (`N = 64`) and `compressed=1`/`encrypted=1`/`sealed=1` wrappers ([`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)).
 
 # 5. Revision Notes
 

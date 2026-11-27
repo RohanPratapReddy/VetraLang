@@ -73,7 +73,10 @@ Plain VBF is deliberately **not** source-recoverable and, in version 2, holds no
 | certificate | VC: canonical TLV, fields and scope names identical to the seal set, Ed25519 signature over `vetra-seal/v1/keycert\0 || body` | [`../seal/12-vc-binary-format-and-pem-armor.md`](../seal/12-vc-binary-format-and-pem-armor.md) |
 | scope of recovery | `source-recovery` scope plus constraints on modules, publishers, hashes, tier | [`../seal/13-vc-scopes-constraints-and-extensions.md`](../seal/13-vc-scopes-constraints-and-extensions.md) |
 | time-of-use enforcement | online release service or dual control (shares); direct wraps enforce key possession only | [`../seal/18-vc-recovery-authorization-workflow-and-audit-log.md`](../seal/18-vc-recovery-authorization-workflow-and-audit-log.md) |
-| errors | `VcError` `E7660..E7679`, `DcvbfError` `E7680..E7699` (complete, no new code in v2) | [`12-dcvbf-error-enum.md`](12-dcvbf-error-enum.md) |
+| errors | `VcError` `E7660..E7679`, `DcvbfError` `E7680..E7699` (complete, no new code in v2); mapped in the 56-bit `0x00` error band (`[0x00:8 \| ns:24 \| local:32]`, `err.vrg`) | [`12-dcvbf-error-enum.md`](12-dcvbf-error-enum.md) |
+| 64-bit word framing | Unified 64-bit (8-byte) operational word `[CLS:8 (bits[63:56]) \| Header:24 (bits[55:32]) \| Payload/IDs:32 (bits[31:0])]`: `0x00` errors, `0x01`–`0x80` system/IRQs, `0x81` O(1)-strippable DCVBF trivia/recovery (`RTRV`/`RLIT`/`RSRC`/`RTX2`), `0x82` dynamic packages, `0x83` dynamic imports (`IMPI`/`FRIT`/`RIMP`), `0x84` dynamic modules & containers, `0x85–0xFF` workspace/FFI/JIT | [`2-relation-to-vbf-and-extension-mechanism.md`](2-relation-to-vbf-and-extension-mechanism.md), [`6-recovery-payload-sections.md`](6-recovery-payload-sections.md) |
+| bulk storage (UVCF) | UVCF (`../../conventions/unified-value-container-format.md`) 8-byte header factoring (`[Count:32 \| Value:32]` + `K*N` payload) for large homogeneous recovery arrays (`RAST`/`RTRV`/`RLIT`/`RTX1`/`RTX2`), `Domain 26` subtype `3` (`N=64`), `compressed=1` (`[codec:16][raw_length:64][frame]`, VLZ `dict_id=1/2`), `encrypted=1`, `sealed=1` (tag `0017`) | [`6-recovery-payload-sections.md`](6-recovery-payload-sections.md), [`7-recovery-encryption-and-key-wrapping.md`](7-recovery-encryption-and-key-wrapping.md) |
+| `adv-math-calc` DAG recovery | `RALT(65)`, `RDER(66)`, `RLNK(64)`, `RAST(55)`, `RTRV(53)` and `0x81`–`0x84` recover functions, `$cls`, `$struct`, `$piecewise`, `$pl`/`$ppl` pipelines, and symbolic derivative/integral/transform/discrete/logic rule DAGs without losing `SEMH` `canonical_dataflow` equivalence | [`3-inventory-of-recovered-information.md`](3-inventory-of-recovered-information.md), [`22-alternative-source-forms.md`](22-alternative-source-forms.md) |
 
 # 5. Where DCVBF Sits
 
@@ -153,11 +156,14 @@ Reading order: 1 to 9 define DCVBF; 10 and 11 integrate the VC and the seal; 12,
 
 [`2-relation-to-vbf-and-extension-mechanism.md`](2-relation-to-vbf-and-extension-mechanism.md) · [`../vbf/1-overview-and-goals.md`](../vbf/1-overview-and-goals.md) · [`../seal/1-overview-goals-and-threat-model.md`](../seal/1-overview-goals-and-threat-model.md) · [`../0-index.md`](../0-index.md)
 
-# 9. Revision Notes (2.0 to 2.1 and 2.2)
+# 9. Revision Notes (2.0 to 2.1, 2.2, and Unified 64-Bit / UVCF / `adv-math-calc` Alignment)
 
-| Area | Change in 2.2 |
+| Area | Change in 2.2+ |
 | :--- | :--- |
 | structure | recovery rows keyed by VBF inode ids; new kind 64 `RLNK` (kind number PENDING CONVENTION, band 48 to 63 exhausted); `RAST` hangs off inodes; [`21-recovery-inode-links.md`](21-recovery-inode-links.md) |
+| 64-bit word framing | Unified 8-byte operational framing `[Byte 7 MSB Classifier:8 \| Bytes 6..4 Header:24 \| Bytes 3..0 Payload/IDs:32]` (`operational-bytecodes-v14.xlsx`); `0x00` 56-bit error band (`DcvbfError` `E7680..E7699`), `0x81` O(1)-strippable DCVBF trivia/recovery (`RTRV`/`RLIT`/`RSRC`/`RTX2`) without altering `core_hash`, `0x82`–`0x84` dynamic packages/imports/modules & containers, `0x85–0xFF` dynamic workspace/3rd-party/FFI/JIT |
+| UVCF bulk containers | Large homogeneous recovery arrays (`RAST`/`RTRV`/`RLIT`/`RTX1`/`RTX2`) adopt UVCF (`../../conventions/unified-value-container-format.md`) `Domain 26` subtype `3` (`N=64`) with `[Count:32 \| Value:32]` + `K*N` payload, `compressed=1`, `encrypted=1`, `sealed=1` (tag `0017`) |
+| `adv-math-calc` DAGs | `RALT(65)`, `RDER(66)`, `RLNK(64)`, `RAST(55)`, `RTRV(53)`, `0x81`–`0x84` recover `$cls`, `$struct`, `$piecewise`, `$pl`/`$ppl` pipelines, and symbolic derivative/integral/transform/discrete/logic rule DAGs preserving `SEMH` `canonical_dataflow` equivalence |
 
 2.1 changes:
 

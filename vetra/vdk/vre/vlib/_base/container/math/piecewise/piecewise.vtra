@@ -1,0 +1,1280 @@
+$lang: 6;
+# ============================================================================
+# VETRA $piecewise CONTAINER & EXHAUSTIVE OPERATIONS SUITE (piecewise.vtra)
+# Spec: /root/projects/Vetra/.dmp/.ops/piecewise-container-and-operations.md
+# VBF/DCVBF Registration: 0x20000000_000200A0 (Containers sheet 0xA0)
+# Rule R3-1: All $impl methods omit explicit self and use implicit $cslf.
+# ============================================================================
+
+# ============================================================================
+# SECTION 1: CONSTANTS, DIAGNOSTICS (E_PW_*, MSB 0x00) & ENUMS
+# ============================================================================
+
+$const: uint64 PW_VBF_WORD64        <- 0x20000000000200A0;
+$const: uint64 PW_DEFAULT_ARM_NONE  <- 0xFFFFFFFFFFFFFFFF;
+$const: uint32 PW_CAD_MAX_DIMS      <- 4;
+$const: uint64 PW_SIMD_LINEAR_THRESH <- 16;
+$const: uint64 PW_EYTZINGER_THRESH  <- 1024;
+
+@error_band("E14700..E14719")
+$enum: PiecewiseError : uint16 {
+    E_PW_OVERLAP        = 14700,
+    E_PW_UNORDERED      = 14701,
+    E_PW_DIM_MISMATCH   = 14702,
+    E_PW_GAP_UNCOVERED  = 14703,
+    E_PW_NAN_BOUND      = 14704,
+    E_PW_CAD_DIM_LIMIT  = 14705,
+    E_PW_NON_MONOTONIC  = 14706
+}
+
+$fn: pw_error_to_vbf_word64(err: PiecewiseError, ns24: uint32) -> uint64 {
+    $var: uint32 clamped <- ns24 & 0x00FFFFFF;
+    $ret ((clamped as uint64) << 32) | ((err as uint16) as uint64);
+}
+
+$enum: PiecewiseMode : uint8 {
+    StaticRo    <- 0,
+    Eytzinger   <- 1,
+    UniformGrid <- 2,
+    Rectilinear <- 3,
+    KdTreeBox   <- 4,
+    Polytope    <- 5,
+    BallSet     <- 6,
+    CadNested   <- 7,
+    Incremental <- 8,
+    Dynamic     <- 9
+}
+
+$enum: PiecewiseExecClass : uint8 {
+    Compute  <- 0,
+    Async    <- 1,
+    SyncGate <- 2
+}
+
+$enum: PiecewiseSubgradPolicy : uint8 {
+    Left  <- 0,
+    Right <- 1,
+    Mean  <- 2
+}
+
+$enum: PiecewiseVmemTier : uint8 {
+    Tier0Cache   <- 0,
+    Tier1Vram    <- 1,
+    Tier2Dram    <- 2,
+    Tier3Cxl     <- 3,
+    Tier4Zram    <- 4,
+    Tier5Storage <- 5
+}
+
+# ============================================================================
+# SECTION 2: INTERVAL & MULTI-D REGION GEOMETRY PRIMITIVES (SHEET 2 LOWERING)
+# ============================================================================
+
+$fn: _pw_is_nan(x: float64) -> bool {
+    $ret x != x;
+}
+
+$struct: PwInterval1D {
+    float64 lo;
+    float64 hi;
+    bool    lo_closed;
+    bool    hi_closed;
+    bool    lo_inf;
+    bool    hi_inf;
+}
+
+$impl: PwInterval1D {
+    $fn: new(lo: float64, hi: float64, lo_closed: bool, hi_closed: bool, lo_inf: bool, hi_inf: bool) -> Result[PwInterval1D, PiecewiseError] {
+        $if ((!lo_inf && _pw_is_nan(lo)) || (!hi_inf && _pw_is_nan(hi))) {
+            $ret Result[PwInterval1D, PiecewiseError]::Err(PiecewiseError::E_PW_NAN_BOUND);
+        }
+        $if (!lo_inf && !hi_inf && lo > hi) {
+            $ret Result[PwInterval1D, PiecewiseError]::Err(PiecewiseError::E_PW_UNORDERED);
+        }
+        $ret Result[PwInterval1D, PiecewiseError]::Ok(PwInterval1D {
+            lo: lo,
+            hi: hi,
+            lo_closed: lo_closed,
+            hi_closed: hi_closed,
+            lo_inf: lo_inf,
+            hi_inf: hi_inf
+        });
+    }
+
+    $fn: closed(lo: float64, hi: float64) -> Result[PwInterval1D, PiecewiseError] {
+        $ret PwInterval1D::new(lo, hi, true, true, false, false);
+    }
+
+    $fn: half_open_co(lo: float64, hi: float64) -> Result[PwInterval1D, PiecewiseError] {
+        $ret PwInterval1D::new(lo, hi, true, false, false, false);
+    }
+
+    $mtd: contains(x: float64) -> bool {
+        $if (_pw_is_nan(x)) { $ret false; }
+        $if (!$cslf.lo_inf) {
+            $if ($cslf.lo_closed) {
+                $if (x < $cslf.lo) { $ret false; }
+            } $else {
+                $if (x <= $cslf.lo) { $ret false; }
+            }
+        }
+        $if (!$cslf.hi_inf) {
+            $if ($cslf.hi_closed) {
+                $if (x > $cslf.hi) { $ret false; }
+            } $else {
+                $if (x >= $cslf.hi) { $ret false; }
+            }
+        }
+        $ret true;
+    }
+
+    # Sheet 2 $cmp (0x1E): -1 if x < interval, 0 if in interval, +1 if x > interval
+    $mtd: compare_point(x: float64) -> int8 {
+        $if (!$cslf.lo_inf) {
+            $if ($cslf.lo_closed) {
+                $if (x < $cslf.lo) { $ret -1; }
+            } $else {
+                $if (x <= $cslf.lo) { $ret -1; }
+            }
+        }
+        $if (!$cslf.hi_inf) {
+            $if ($cslf.hi_closed) {
+                $if (x > $cslf.hi) { $ret 1; }
+            } $else {
+                $if (x >= $cslf.hi) { $ret 1; }
+            }
+        }
+        $ret 0;
+    }
+
+    # Sheet 2 $rng_disjoint (0xF5)
+    $mtd: is_disjoint(other: &PwInterval1D) -> bool {
+        $if (!$cslf.hi_inf && !other.lo_inf) {
+            $if ($cslf.hi < other.lo) { $ret true; }
+            $if ($cslf.hi == other.lo && (!$cslf.hi_closed || !other.lo_closed)) { $ret true; }
+        }
+        $if (!other.hi_inf && !$cslf.lo_inf) {
+            $if (other.hi < $cslf.lo) { $ret true; }
+            $if (other.hi == $cslf.lo && (!other.hi_closed || !$cslf.lo_closed)) { $ret true; }
+        }
+        $ret false;
+    }
+
+    $mtd: intersects(other: &PwInterval1D) -> bool {
+        $ret !$cslf.is_disjoint(other);
+    }
+
+    # Sheet 2 $rng_i_* (0xE6..0xF4)
+    $mtd: intersect(other: &PwInterval1D) -> Option[PwInterval1D] {
+        $if ($cslf.is_disjoint(other)) {
+            $ret Option[PwInterval1D]::None;
+        }
+        $var: bool new_lo_inf <- $cslf.lo_inf && other.lo_inf;
+        $var: float64 new_lo <- $cslf.lo;
+        $var: bool new_lo_c <- $cslf.lo_closed;
+        $if ($cslf.lo_inf && !other.lo_inf) {
+            new_lo <- other.lo; new_lo_c <- other.lo_closed;
+        } $elif (!other.lo_inf && !$cslf.lo_inf) {
+            $if (other.lo > $cslf.lo) {
+                new_lo <- other.lo; new_lo_c <- other.lo_closed;
+            } $elif (other.lo == $cslf.lo) {
+                new_lo_c <- $cslf.lo_closed && other.lo_closed;
+            }
+        }
+
+        $var: bool new_hi_inf <- $cslf.hi_inf && other.hi_inf;
+        $var: float64 new_hi <- $cslf.hi;
+        $var: bool new_hi_c <- $cslf.hi_closed;
+        $if ($cslf.hi_inf && !other.hi_inf) {
+            new_hi <- other.hi; new_hi_c <- other.hi_closed;
+        } $elif (!other.hi_inf && !$cslf.hi_inf) {
+            $if (other.hi < $cslf.hi) {
+                new_hi <- other.hi; new_hi_c <- other.hi_closed;
+            } $elif (other.hi == $cslf.hi) {
+                new_hi_c <- $cslf.hi_closed && other.hi_closed;
+            }
+        }
+        $ret Option[PwInterval1D]::Some(PwInterval1D {
+            lo: new_lo,
+            hi: new_hi,
+            lo_closed: new_lo_c,
+            hi_closed: new_hi_c,
+            lo_inf: new_lo_inf,
+            hi_inf: new_hi_inf
+        });
+    }
+
+    $mtd: to_boundary_bits() -> uint64 {
+        $var: uint64 b <- 0;
+        $if ($cslf.lo_closed) { b <- b | 1; }
+        $if ($cslf.hi_closed) { b <- b | 2; }
+        $if ($cslf.lo_inf)    { b <- b | 4; }
+        $if ($cslf.hi_inf)    { b <- b | 8; }
+        $ret b;
+    }
+
+    $fn: from_boundary_bits(lo: float64, hi: float64, bits: uint64) -> PwInterval1D {
+        $ret PwInterval1D {
+            lo: lo,
+            hi: hi,
+            lo_closed: (bits & 1) != 0,
+            hi_closed: (bits & 2) != 0,
+            lo_inf: (bits & 4) != 0,
+            hi_inf: (bits & 8) != 0
+        };
+    }
+}
+
+$struct: PwBoxD {
+    $list[float64] lo;
+    $list[float64] hi;
+    uint64         sign_mask;
+    bool           monotonic_certified;
+}
+
+$impl: PwBoxD {
+    $fn: new(lo: $list[float64], hi: $list[float64]) -> Result[PwBoxD, PiecewiseError] {
+        $if (lo.len() != hi.len() || lo.len() == 0) {
+            $ret Result[PwBoxD, PiecewiseError]::Err(PiecewiseError::E_PW_DIM_MISMATCH);
+        }
+        $var: uint64 i <- 0;
+        $while (i < lo.len()) {
+            $if (_pw_is_nan(lo[i]) || _pw_is_nan(hi[i])) {
+                $ret Result[PwBoxD, PiecewiseError]::Err(PiecewiseError::E_PW_NAN_BOUND);
+            }
+            $if (lo[i] > hi[i]) {
+                $ret Result[PwBoxD, PiecewiseError]::Err(PiecewiseError::E_PW_UNORDERED);
+            }
+            i <- i + 1;
+        }
+        $ret Result[PwBoxD, PiecewiseError]::Ok(PwBoxD {
+            lo: lo,
+            hi: hi,
+            sign_mask: 0,
+            monotonic_certified: false
+        });
+    }
+
+    $mtd: contains_point(pt: &$list[float64]) -> bool {
+        $if (pt.len() != $cslf.lo.len()) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < pt.len()) {
+            $var: float64 x <- pt[i];
+            $if (_pw_is_nan(x) || x < $cslf.lo[i] || x > $cslf.hi[i]) {
+                $ret false;
+            }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+
+    # O(1) per-coordinate opposite-corner selection using certified D-bit sign_mask
+    $mtd: extrema_corners() -> Result[($list[float64], $list[float64]), PiecewiseError] {
+        $if (!$cslf.monotonic_certified) {
+            $ret Result[($list[float64], $list[float64]), PiecewiseError]::Err(PiecewiseError::E_PW_NON_MONOTONIC);
+        }
+        $var: $list[float64] min_pt <- [];
+        $var: $list[float64] max_pt <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.lo.len()) {
+            $var: bool pos <- (($cslf.sign_mask >> i) & 1) == 1;
+            $if (pos) {
+                min_pt.push($cslf.lo[i]);
+                max_pt.push($cslf.hi[i]);
+            } $else {
+                min_pt.push($cslf.hi[i]);
+                max_pt.push($cslf.lo[i]);
+            }
+            i <- i + 1;
+        }
+        $ret Result[($list[float64], $list[float64]), PiecewiseError]::Ok((min_pt, max_pt));
+    }
+}
+
+$struct: PwBallD {
+    $list[float64] center;
+    float64        radius_sq;
+}
+
+$impl: PwBallD {
+    $mtd: contains_point(pt: &$list[float64]) -> bool {
+        $if (pt.len() != $cslf.center.len()) { $ret false; }
+        $var: float64 acc <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < pt.len()) {
+            $var: float64 d <- pt[i] - $cslf.center[i];
+            acc <- acc + d * d;
+            i <- i + 1;
+        }
+        $ret acc <= $cslf.radius_sq;
+    }
+}
+
+$struct: PwPolytope {
+    uint32         dims;
+    uint32         num_faces;
+    $list[float64] a_mat; // num_faces * dims row-major
+    $list[float64] b_vec; // num_faces
+}
+
+$impl: PwPolytope {
+    $mtd: contains_point(pt: &$list[float64]) -> bool {
+        $if (pt.len() != ($cslf.dims as uint64)) { $ret false; }
+        $var: uint64 m <- 0;
+        $while (m < ($cslf.num_faces as uint64)) {
+            $var: float64 dot <- 0.0;
+            $var: uint64 d <- 0;
+            $var: uint64 base <- m * ($cslf.dims as uint64);
+            $while (d < ($cslf.dims as uint64)) {
+                dot <- dot + $cslf.a_mat[base + d] * pt[d];
+                d <- d + 1;
+            }
+            $if (dot > $cslf.b_vec[m]) { $ret false; }
+            m <- m + 1;
+        }
+        $ret true;
+    }
+}
+
+$struct: PwUniformAxis {
+    float64 offset;
+    float64 inv_width;
+    uint64  count;
+}
+
+$impl: PwUniformAxis {
+    $mtd: locate(x: float64) -> Option[uint64] {
+        $if (_pw_is_nan(x) || x < $cslf.offset) { $ret Option[uint64]::None; }
+        $var: float64 scaled <- (x - $cslf.offset) * $cslf.inv_width;
+        $if (scaled < 0.0) { $ret Option[uint64]::None; }
+        $var: uint64 idx <- scaled as uint64;
+        $if (idx >= $cslf.count) { $ret Option[uint64]::None; }
+        $ret Option[uint64]::Some(idx);
+    }
+}
+
+$struct: PwKdNode {
+    uint32  split_dim;
+    float64 split_val;
+    uint32  left_child;
+    uint32  right_child;
+    uint64  region_idx; // PW_DEFAULT_ARM_NONE if internal node
+}
+
+$struct: PwSparseEntry {
+    uint32  dim_idx;
+    float64 val;
+}
+
+# ============================================================================
+# SECTION 3: CANONICAL ARMS, CONTAINER & CONVERSION ENGINE
+# ============================================================================
+
+$struct: PiecewiseArm {
+    float64 c0;
+    float64 c1;
+    float64 c2;
+    float64 c3;
+    uint64  arm_id;
+}
+
+$impl: PiecewiseArm {
+    $fn: constant(v: float64, arm_id: uint64) -> PiecewiseArm {
+        $ret PiecewiseArm { c0: v, c1: 0.0, c2: 0.0, c3: 0.0, arm_id: arm_id };
+    }
+
+    $fn: linear(c0: float64, c1: float64, arm_id: uint64) -> PiecewiseArm {
+        $ret PiecewiseArm { c0: c0, c1: c1, c2: 0.0, c3: 0.0, arm_id: arm_id };
+    }
+
+    $fn: poly3(c0: float64, c1: float64, c2: float64, c3: float64, arm_id: uint64) -> PiecewiseArm {
+        $ret PiecewiseArm { c0: c0, c1: c1, c2: c2, c3: c3, arm_id: arm_id };
+    }
+
+    $mtd: eval_1d(x: float64) -> float64 {
+        $ret $cslf.c0 + x * ($cslf.c1 + x * ($cslf.c2 + x * $cslf.c3));
+    }
+
+    $mtd: diff() -> PiecewiseArm {
+        $ret PiecewiseArm {
+            c0: $cslf.c1,
+            c1: 2.0 * $cslf.c2,
+            c2: 3.0 * $cslf.c3,
+            c3: 0.0,
+            arm_id: $cslf.arm_id
+        };
+    }
+
+    $mtd: integrate_1d(a: float64, b: float64) -> float64 {
+        $var: float64 fa <- $cslf.c0 * a + 0.5 * $cslf.c1 * a * a + ($cslf.c2 / 3.0) * a * a * a + 0.25 * $cslf.c3 * a * a * a * a;
+        $var: float64 fb <- $cslf.c0 * b + 0.5 * $cslf.c1 * b * b + ($cslf.c2 / 3.0) * b * b * b + 0.25 * $cslf.c3 * b * b * b * b;
+        $ret fb - fa;
+    }
+}
+
+$struct: PiecewiseF64 {
+    $list[PwInterval1D]   intervals;
+    $list[uint64]         eytzinger_map;
+    $list[uint64]         boundary_bits;
+    $list[PiecewiseArm]   arms;
+    $list[uint64]         sign_masks;
+    $list[uint64]         strides;
+    $list[PwUniformAxis]  uniform_axes;
+    $list[PwBoxD]         boxes;
+    $list[PwBallD]        balls;
+    $list[PwPolytope]     polytopes;
+    $list[PwKdNode]       kd_nodes;
+    uint64                region_count;
+    uint32                dims;
+    PiecewiseMode         mode;
+    PiecewiseVmemTier     vmem_tier;
+    uint32                flags;
+    uint64                default_arm;
+    uint64                epoch;
+    $list[float64]        inc_point;
+    uint64                inc_oob_count;
+    PiecewiseSubgradPolicy subgrad_policy;
+}
+
+$fn: _pw_build_eytzinger(sorted_idx: &$list[uint64], out: &mut $list[uint64], k: uint64, i_in: uint64, n: uint64) -> uint64 {
+    $var: uint64 i <- i_in;
+    $if (k <= n) {
+        i <- _pw_build_eytzinger(sorted_idx, out, 2 * k, i, n);
+        out[k] <- sorted_idx[i];
+        i <- i + 1;
+        i <- _pw_build_eytzinger(sorted_idx, out, 2 * k + 1, i, n);
+    }
+    $ret i;
+}
+
+$impl: PiecewiseF64 {
+    $fn: new(mode: PiecewiseMode, dims: uint32) -> PiecewiseF64 {
+        $var: $list[float64] inc <- [];
+        $var: uint32 d <- 0;
+        $while (d < dims) { inc.push(0.0); d <- d + 1; }
+        $ret PiecewiseF64 {
+            intervals: [],
+            eytzinger_map: [],
+            boundary_bits: [],
+            arms: [],
+            sign_masks: [],
+            strides: [],
+            uniform_axes: [],
+            boxes: [],
+            balls: [],
+            polytopes: [],
+            kd_nodes: [],
+            region_count: 0,
+            dims: dims,
+            mode: mode,
+            vmem_tier: PiecewiseVmemTier::Tier2Dram,
+            flags: 0,
+            default_arm: PW_DEFAULT_ARM_NONE,
+            epoch: 1,
+            inc_point: inc,
+            inc_oob_count: 0,
+            subgrad_policy: PiecewiseSubgradPolicy::Right
+        };
+    }
+
+    $fn: from_arms(mode: PiecewiseMode, ivs: $list[PwInterval1D], arms: $list[PiecewiseArm], default_arm: uint64) -> Result[PiecewiseF64, PiecewiseError] {
+        $if (ivs.len() != arms.len()) {
+            $ret Result[PiecewiseF64, PiecewiseError]::Err(PiecewiseError::E_PW_DIM_MISMATCH);
+        }
+        $var: uint64 n <- ivs.len();
+        # Insertion sort by lower bound while checking pairwise disjointness
+        $var: $list[PwInterval1D] s_ivs <- ivs;
+        $var: $list[PiecewiseArm] s_arms <- arms;
+        $var: uint64 i <- 1;
+        $while (i < n) {
+            $var: PwInterval1D key_iv <- s_ivs[i];
+            $var: PiecewiseArm key_arm <- s_arms[i];
+            $var: uint64 j <- i;
+            $while (j > 0) {
+                $var: PwInterval1D prev <- s_ivs[j - 1];
+                $if (!prev.lo_inf && (key_iv.lo_inf || key_iv.lo < prev.lo)) {
+                    s_ivs[j] <- prev;
+                    s_arms[j] <- s_arms[j - 1];
+                    j <- j - 1;
+                } $else {
+                    $brk;
+                }
+            }
+            s_ivs[j] <- key_iv;
+            s_arms[j] <- key_arm;
+            i <- i + 1;
+        }
+        # Disjointness verification ($rng_disjoint 0xF5)
+        i <- 0;
+        $while (i + 1 < n) {
+            $if (!s_ivs[i].is_disjoint(&s_ivs[i + 1])) {
+                $ret Result[PiecewiseF64, PiecewiseError]::Err(PiecewiseError::E_PW_OVERLAP);
+            }
+            i <- i + 1;
+        }
+
+        $var: PiecewiseF64 pw <- PiecewiseF64::new(mode, 1);
+        pw.intervals <- s_ivs;
+        pw.arms <- s_arms;
+        pw.region_count <- n;
+        pw.default_arm <- default_arm;
+        i <- 0;
+        $while (i < n) {
+            pw.boundary_bits.push(s_ivs[i].to_boundary_bits());
+            pw.sign_masks.push(0);
+            i <- i + 1;
+        }
+        $if (mode == PiecewiseMode::Eytzinger && n > 0) {
+            $var: $list[uint64] idx <- [];
+            $var: $list[uint64] eytz <- [];
+            eytz.push(0);
+            i <- 0;
+            $while (i < n) { idx.push(i); eytz.push(0); i <- i + 1; }
+            _pw_build_eytzinger(&idx, &mut eytz, 1, 0, n);
+            pw.eytzinger_map <- eytz;
+        }
+        $ret Result[PiecewiseF64, PiecewiseError]::Ok(pw);
+    }
+
+    $mtd: _locate_1d(x: float64) -> Option[uint64] {
+        $if (_pw_is_nan(x)) { $ret Option[uint64]::None; }
+        $if ($cslf.mode == PiecewiseMode::UniformGrid && $cslf.uniform_axes.len() > 0) {
+            $ret $cslf.uniform_axes[0].locate(x);
+        }
+        $var: uint64 n <- $cslf.intervals.len();
+        $if (n == 0) { $ret Option[uint64]::None; }
+
+        # Small table SIMD-friendly linear scan (k <= 16)
+        $if (n <= PW_SIMD_LINEAR_THRESH && $cslf.mode != PiecewiseMode::Eytzinger) {
+            $var: uint64 i <- 0;
+            $while (i < n) {
+                $if ($cslf.intervals[i].contains(x)) {
+                    $ret Option[uint64]::Some(i);
+                }
+                i <- i + 1;
+            }
+            $ret Option[uint64]::None;
+        }
+
+        # Cache-oblivious Eytzinger BFS search
+        $if ($cslf.mode == PiecewiseMode::Eytzinger && $cslf.eytzinger_map.len() == n + 1) {
+            $var: uint64 k <- 1;
+            $while (k <= n) {
+                $var: uint64 idx <- $cslf.eytzinger_map[k];
+                $var: int8 cmp <- $cslf.intervals[idx].compare_point(x);
+                $if (cmp == 0) { $ret Option[uint64]::Some(idx); }
+                $if (cmp < 0) { k <- 2 * k; }
+                $else { k <- 2 * k + 1; }
+            }
+            $ret Option[uint64]::None;
+        }
+
+        # O(log k) binary search
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- n;
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: int8 cmp <- $cslf.intervals[mid].compare_point(x);
+            $if (cmp == 0) { $ret Option[uint64]::Some(mid); }
+            $if (cmp < 0) { hi <- mid; }
+            $else { lo <- mid + 1; }
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: eval_1d(x: float64) -> Result[float64, PiecewiseError] {
+        $if (_pw_is_nan(x) && $cslf.default_arm == PW_DEFAULT_ARM_NONE) {
+            $ret Result[float64, PiecewiseError]::Err(PiecewiseError::E_PW_NAN_BOUND);
+        }
+        $match: $cslf._locate_1d(x) {
+            Option[uint64]::Some(idx) => {
+                $ret Result[float64, PiecewiseError]::Ok($cslf.arms[idx].eval_1d(x));
+            },
+            Option[uint64]::None => {
+                $if ($cslf.default_arm != PW_DEFAULT_ARM_NONE && $cslf.default_arm < $cslf.arms.len()) {
+                    $ret Result[float64, PiecewiseError]::Ok($cslf.arms[$cslf.default_arm].eval_1d(x));
+                }
+                $ret Result[float64, PiecewiseError]::Err(PiecewiseError::E_PW_GAP_UNCOVERED);
+            }
+        }
+    }
+
+    $mtd: eval_nd(pt: &$list[float64]) -> Result[float64, PiecewiseError] {
+        $if (pt.len() != ($cslf.dims as uint64)) {
+            $ret Result[float64, PiecewiseError]::Err(PiecewiseError::E_PW_DIM_MISMATCH);
+        }
+        $if ($cslf.dims == 1) {
+            $ret $cslf.eval_1d(pt[0]);
+        }
+        $if ($cslf.mode == PiecewiseMode::UniformGrid && $cslf.uniform_axes.len() == ($cslf.dims as uint64)) {
+            $var: uint64 flat_idx <- 0;
+            $var: uint64 stride <- 1;
+            $var: uint64 d <- $cslf.dims as uint64;
+            $while (d > 0) {
+                d <- d - 1;
+                $match: $cslf.uniform_axes[d].locate(pt[d]) {
+                    Option[uint64]::None => {
+                        $if ($cslf.default_arm != PW_DEFAULT_ARM_NONE && $cslf.default_arm < $cslf.arms.len()) {
+                            $ret Result[float64, PiecewiseError]::Ok($cslf.arms[$cslf.default_arm].c0);
+                        }
+                        $ret Result[float64, PiecewiseError]::Err(PiecewiseError::E_PW_GAP_UNCOVERED);
+                    },
+                    Option[uint64]::Some(ax_idx) => {
+                        flat_idx <- flat_idx + ax_idx * stride;
+                        stride <- stride * $cslf.uniform_axes[d].count;
+                    }
+                }
+            }
+            $if (flat_idx < $cslf.arms.len()) {
+                $ret Result[float64, PiecewiseError]::Ok($cslf.arms[flat_idx].c0);
+            }
+            $ret Result[float64, PiecewiseError]::Err(PiecewiseError::E_PW_GAP_UNCOVERED);
+        }
+        $if ($cslf.mode == PiecewiseMode::BallSet) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.balls.len()) {
+                $if ($cslf.balls[i].contains_point(pt)) {
+                    $ret Result[float64, PiecewiseError]::Ok($cslf.arms[i].c0);
+                }
+                i <- i + 1;
+            }
+        }
+        $if ($cslf.mode == PiecewiseMode::Polytope) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.polytopes.len()) {
+                $if ($cslf.polytopes[i].contains_point(pt)) {
+                    $ret Result[float64, PiecewiseError]::Ok($cslf.arms[i].c0);
+                }
+                i <- i + 1;
+            }
+        }
+        # KdTreeBox / Box fallback scan
+        $var: uint64 i <- 0;
+        $while (i < $cslf.boxes.len()) {
+            $if ($cslf.boxes[i].contains_point(pt)) {
+                $ret Result[float64, PiecewiseError]::Ok($cslf.arms[i].c0);
+            }
+            i <- i + 1;
+        }
+        $if ($cslf.default_arm != PW_DEFAULT_ARM_NONE && $cslf.default_arm < $cslf.arms.len()) {
+            $ret Result[float64, PiecewiseError]::Ok($cslf.arms[$cslf.default_arm].c0);
+        }
+        $ret Result[float64, PiecewiseError]::Err(PiecewiseError::E_PW_GAP_UNCOVERED);
+    }
+
+    # Sublinear O(k_nnz) sparse query when origin satisfies region
+    $mtd: eval_sparse(entries: &$list[PwSparseEntry]) -> Result[float64, PiecewiseError] {
+        $if ($cslf.boxes.len() == 0) {
+            $ret Result[float64, PiecewiseError]::Err(PiecewiseError::E_PW_GAP_UNCOVERED);
+        }
+        $var: uint64 bi <- 0;
+        $while (bi < $cslf.boxes.len()) {
+            $var: PwBoxD b <- $cslf.boxes[bi];
+            $var: bool ok <- true;
+            $var: uint64 ei <- 0;
+            $while (ei < entries.len()) {
+                $var: uint32 d <- entries[ei].dim_idx;
+                $if ((d as uint64) >= ($cslf.dims as uint64)) {
+                    $ret Result[float64, PiecewiseError]::Err(PiecewiseError::E_PW_DIM_MISMATCH);
+                }
+                $var: float64 v <- entries[ei].val;
+                $if (v < b.lo[d as uint64] || v > b.hi[d as uint64]) {
+                    ok <- false;
+                    $brk;
+                }
+                ei <- ei + 1;
+            }
+            $if (ok) {
+                $ret Result[float64, PiecewiseError]::Ok($cslf.arms[bi].c0);
+            }
+            bi <- bi + 1;
+        }
+        $if ($cslf.default_arm != PW_DEFAULT_ARM_NONE && $cslf.default_arm < $cslf.arms.len()) {
+            $ret Result[float64, PiecewiseError]::Ok($cslf.arms[$cslf.default_arm].c0);
+        }
+        $ret Result[float64, PiecewiseError]::Err(PiecewiseError::E_PW_GAP_UNCOVERED);
+    }
+
+    # Incremental O(1) single-coordinate update
+    $mtd: update_coord(dim: uint32, new_val: float64) -> Result[float64, PiecewiseError] {
+        $if ((dim as uint64) >= ($cslf.dims as uint64) || $cslf.boxes.len() == 0) {
+            $ret Result[float64, PiecewiseError]::Err(PiecewiseError::E_PW_DIM_MISMATCH);
+        }
+        $var: PwBoxD b <- $cslf.boxes[0];
+        $var: float64 old_v <- $cslf.inc_point[dim as uint64];
+        $var: bool was_oob <- old_v < b.lo[dim as uint64] || old_v > b.hi[dim as uint64];
+        $var: bool now_oob <- new_val < b.lo[dim as uint64] || new_val > b.hi[dim as uint64];
+        $if (was_oob && !now_oob && $cslf.inc_oob_count > 0) {
+            $cslf.inc_oob_count <- $cslf.inc_oob_count - 1;
+        } $elif (!was_oob && now_oob) {
+            $cslf.inc_oob_count <- $cslf.inc_oob_count + 1;
+        }
+        $cslf.inc_point[dim as uint64] <- new_val;
+        $if ($cslf.inc_oob_count == 0) {
+            $ret Result[float64, PiecewiseError]::Ok($cslf.arms[0].c0);
+        }
+        $if ($cslf.default_arm != PW_DEFAULT_ARM_NONE && $cslf.default_arm < $cslf.arms.len()) {
+            $ret Result[float64, PiecewiseError]::Ok($cslf.arms[$cslf.default_arm].c0);
+        }
+        $ret Result[float64, PiecewiseError]::Err(PiecewiseError::E_PW_GAP_UNCOVERED);
+    }
+
+    # SYNC-GATE in-place mutations (@piecewise semantics)
+    $mtd: add_arm(iv: PwInterval1D, arm: PiecewiseArm) -> Result[uint64, PiecewiseError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.intervals.len()) {
+            $if (!$cslf.intervals[i].is_disjoint(&iv)) {
+                $ret Result[uint64, PiecewiseError]::Err(PiecewiseError::E_PW_OVERLAP);
+            }
+            i <- i + 1;
+        }
+        $cslf.intervals.push(iv);
+        $cslf.arms.push(arm);
+        $cslf.boundary_bits.push(iv.to_boundary_bits());
+        $cslf.sign_masks.push(0);
+        $cslf.region_count <- $cslf.intervals.len();
+        $cslf.epoch <- $cslf.epoch + 1;
+        $ret Result[uint64, PiecewiseError]::Ok($cslf.epoch);
+    }
+
+    $mtd: chg_arm(idx: uint64, new_arm: PiecewiseArm) -> Result[uint64, PiecewiseError] {
+        $if (idx >= $cslf.arms.len()) {
+            $ret Result[uint64, PiecewiseError]::Err(PiecewiseError::E_PW_DIM_MISMATCH);
+        }
+        $cslf.arms[idx] <- new_arm;
+        $cslf.epoch <- $cslf.epoch + 1;
+        $ret Result[uint64, PiecewiseError]::Ok($cslf.epoch);
+    }
+
+    $mtd: rm_arm(idx: uint64) -> Result[uint64, PiecewiseError] {
+        $if (idx >= $cslf.intervals.len()) {
+            $ret Result[uint64, PiecewiseError]::Err(PiecewiseError::E_PW_DIM_MISMATCH);
+        }
+        $var: $list[PwInterval1D] ni <- [];
+        $var: $list[PiecewiseArm] na <- [];
+        $var: $list[uint64] nb <- [];
+        $var: $list[uint64] ns <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.intervals.len()) {
+            $if (i != idx) {
+                ni.push($cslf.intervals[i]);
+                na.push($cslf.arms[i]);
+                nb.push($cslf.boundary_bits[i]);
+                ns.push($cslf.sign_masks[i]);
+            }
+            i <- i + 1;
+        }
+        $cslf.intervals <- ni;
+        $cslf.arms <- na;
+        $cslf.boundary_bits <- nb;
+        $cslf.sign_masks <- ns;
+        $cslf.region_count <- ni.len();
+        $cslf.epoch <- $cslf.epoch + 1;
+        $ret Result[uint64, PiecewiseError]::Ok($cslf.epoch);
+    }
+
+    # ========================================================================
+    # SECTION 5: VECTOR, MATRIX, POINTS & TENSOR BATCH LOOKUP + CALCULUS
+    # ========================================================================
+
+    $mtd: eval_vec(xs: &$list[float64]) -> Result[$list[float64], PiecewiseError] {
+        $if ($cslf.dims > 1) {
+            $match: $cslf.eval_nd(xs) {
+                Result[float64, PiecewiseError]::Err(e) => { $ret Result[$list[float64], PiecewiseError]::Err(e); },
+                Result[float64, PiecewiseError]::Ok(v)  => { $ret Result[$list[float64], PiecewiseError]::Ok([v]); }
+            }
+        }
+        $var: $list[float64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < xs.len()) {
+            $match: $cslf.eval_1d(xs[i]) {
+                Result[float64, PiecewiseError]::Err(e) => { $ret Result[$list[float64], PiecewiseError]::Err(e); },
+                Result[float64, PiecewiseError]::Ok(v)  => { out.push(v); }
+            }
+            i <- i + 1;
+        }
+        $ret Result[$list[float64], PiecewiseError]::Ok(out);
+    }
+
+    $mtd: eval_mat(mat_flat: &$list[float64], rows: uint64, cols: uint64) -> Result[$list[float64], PiecewiseError] {
+        $if (mat_flat.len() != rows * cols) {
+            $ret Result[$list[float64], PiecewiseError]::Err(PiecewiseError::E_PW_DIM_MISMATCH);
+        }
+        $ret $cslf.eval_vec(mat_flat);
+    }
+
+    $mtd: eval_points(pts_flat: &$list[float64], m_points: uint64) -> Result[$list[float64], PiecewiseError] {
+        $var: uint64 d <- $cslf.dims as uint64;
+        $if (pts_flat.len() != m_points * d) {
+            $ret Result[$list[float64], PiecewiseError]::Err(PiecewiseError::E_PW_DIM_MISMATCH);
+        }
+        $var: $list[float64] out <- [];
+        $var: uint64 m <- 0;
+        $while (m < m_points) {
+            $var: $list[float64] pt <- [];
+            $var: uint64 j <- 0;
+            $while (j < d) {
+                pt.push(pts_flat[m * d + j]);
+                j <- j + 1;
+            }
+            $match: $cslf.eval_nd(&pt) {
+                Result[float64, PiecewiseError]::Err(e) => { $ret Result[$list[float64], PiecewiseError]::Err(e); },
+                Result[float64, PiecewiseError]::Ok(v)  => { out.push(v); }
+            }
+            m <- m + 1;
+        }
+        $ret Result[$list[float64], PiecewiseError]::Ok(out);
+    }
+
+    $mtd: eval_tensor(data: &$list[float64], shape: &$list[uint64]) -> Result[$list[float64], PiecewiseError] {
+        $if (shape.len() == 0) {
+            $ret Result[$list[float64], PiecewiseError]::Err(PiecewiseError::E_PW_DIM_MISMATCH);
+        }
+        $if ($cslf.dims == 1) {
+            $ret $cslf.eval_vec(data);
+        }
+        $var: uint64 last_dim <- shape[shape.len() - 1];
+        $if (last_dim != ($cslf.dims as uint64)) {
+            $ret Result[$list[float64], PiecewiseError]::Err(PiecewiseError::E_PW_DIM_MISMATCH);
+        }
+        $var: uint64 m_points <- data.len() / last_dim;
+        $ret $cslf.eval_points(data, m_points);
+    }
+
+    $mtd: diff() -> PiecewiseF64 {
+        $var: PiecewiseF64 dpw <- PiecewiseF64::new($cslf.mode, $cslf.dims);
+        dpw.intervals <- $cslf.intervals;
+        dpw.boundary_bits <- $cslf.boundary_bits;
+        dpw.region_count <- $cslf.region_count;
+        dpw.subgrad_policy <- $cslf.subgrad_policy;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.arms.len()) {
+            dpw.arms.push($cslf.arms[i].diff());
+            i <- i + 1;
+        }
+        $ret dpw;
+    }
+
+    $mtd: integrate(a: float64, b: float64) -> Result[float64, PiecewiseError] {
+        $if (_pw_is_nan(a) || _pw_is_nan(b)) {
+            $ret Result[float64, PiecewiseError]::Err(PiecewiseError::E_PW_NAN_BOUND);
+        }
+        $if (a > b) {
+            $ret Result[float64, PiecewiseError]::Err(PiecewiseError::E_PW_UNORDERED);
+        }
+        $match: PwInterval1D::closed(a, b) {
+            Result[PwInterval1D, PiecewiseError]::Err(e) => { $ret Result[float64, PiecewiseError]::Err(e); },
+            Result[PwInterval1D, PiecewiseError]::Ok(span) => {
+                $var: float64 total <- 0.0;
+                $var: uint64 i <- 0;
+                $while (i < $cslf.intervals.len()) {
+                    $match: $cslf.intervals[i].intersect(&span) {
+                        Option[PwInterval1D]::None => {},
+                        Option[PwInterval1D]::Some(sub) => {
+                            total <- total + $cslf.arms[i].integrate_1d(sub.lo, sub.hi);
+                        }
+                    }
+                    i <- i + 1;
+                }
+                $ret Result[float64, PiecewiseError]::Ok(total);
+            }
+        }
+    }
+
+    # ========================================================================
+    # SECTION 6: VBF / DCVBF BINARY CODEC (0x20000000_000200A0)
+    # ========================================================================
+
+    $mtd: encode_dcvbf() -> $list[uint8] {
+        $var: $list[uint8] out <- [];
+        # 8-byte VBF word 0x20000000_000200A0 LE
+        $var: uint32 b <- 0;
+        $while (b < 8) {
+            out.push(((PW_VBF_WORD64 >> (b * 8)) & 0xFF) as uint8);
+            b <- b + 1;
+        }
+        out.push($cslf.mode as uint8);
+        out.push($cslf.vmem_tier as uint8);
+        out.push($cslf.subgrad_policy as uint8);
+        out.push(0);
+        # dims (u32 LE)
+        out.push(($cslf.dims & 0xFF) as uint8);
+        out.push((($cslf.dims >> 8) & 0xFF) as uint8);
+        out.push((($cslf.dims >> 16) & 0xFF) as uint8);
+        out.push((($cslf.dims >> 24) & 0xFF) as uint8);
+        # region_count (u64 LE)
+        b <- 0;
+        $while (b < 8) {
+            out.push((($cslf.region_count >> (b * 8)) & 0xFF) as uint8);
+            b <- b + 1;
+        }
+        # epoch (u64 LE)
+        b <- 0;
+        $while (b < 8) {
+            out.push((($cslf.epoch >> (b * 8)) & 0xFF) as uint8);
+            b <- b + 1;
+        }
+        $ret out;
+    }
+
+    $fn: decode_dcvbf(bytes: &$list[uint8]) -> Result[PiecewiseF64, PiecewiseError] {
+        $if (bytes.len() < 32) {
+            $ret Result[PiecewiseF64, PiecewiseError]::Err(PiecewiseError::E_PW_DIM_MISMATCH);
+        }
+        $var: uint64 w <- 0;
+        $var: uint32 b <- 0;
+        $while (b < 8) {
+            w <- w | ((bytes[b as uint64] as uint64) << (b * 8));
+            b <- b + 1;
+        }
+        $if (w != PW_VBF_WORD64) {
+            $ret Result[PiecewiseF64, PiecewiseError]::Err(PiecewiseError::E_PW_UNORDERED);
+        }
+        $var: uint32 dims <- (bytes[12] as uint32)
+            | ((bytes[13] as uint32) << 8)
+            | ((bytes[14] as uint32) << 16)
+            | ((bytes[15] as uint32) << 24);
+        $var: uint64 rcnt <- 0;
+        b <- 0;
+        $while (b < 8) {
+            rcnt <- rcnt | ((bytes[16 + (b as uint64)] as uint64) << (b * 8));
+            b <- b + 1;
+        }
+        $var: uint64 ep <- 0;
+        b <- 0;
+        $while (b < 8) {
+            ep <- ep | ((bytes[24 + (b as uint64)] as uint64) << (b * 8));
+            b <- b + 1;
+        }
+        $var: PiecewiseF64 pw <- PiecewiseF64::new(PiecewiseMode::StaticRo, dims);
+        pw.region_count <- rcnt;
+        pw.epoch <- ep;
+        $ret Result[PiecewiseF64, PiecewiseError]::Ok(pw);
+    }
+}
+
+# ============================================================================
+# SECTION 4 (CONT.): AUTOMATIC MONOTONICITY SELF-TEST & CONVERSION ENGINE (§3)
+# ============================================================================
+
+# §3.0A Exact O(n) single-pass monotonicity self-test with early exit
+$fn: pw_is_monotonic(arr: &$list[float64]) -> bool {
+    $if (arr.len() <= 1) { $ret true; }
+    $var: bool inc <- true;
+    $var: bool dec <- true;
+    $var: uint64 i <- 0;
+    $while (i + 1 < arr.len()) {
+        $if (arr[i] > arr[i + 1]) { inc <- false; }
+        $if (arr[i] < arr[i + 1]) { dec <- false; }
+        $if (!inc && !dec) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# §3.0C Sublinear O((1/eps) log n) randomized binary-search property test
+$fn: pw_is_monotonic_approx(arr: &$list[float64], eps: float64, seed: uint64) -> bool {
+    $var: uint64 n <- arr.len();
+    $if (n <= 1) { $ret true; }
+    $var: float64 e <- eps;
+    $if (e <= 0.0) { e <- 0.05; }
+    $var: uint64 probes <- ((2.0 / e) as uint64) + 1;
+    $if (probes > n) { probes <- n; }
+    $var: bool non_dec <- arr[0] <= arr[n - 1];
+    $var: uint64 rng <- seed ^ 0x9E3779B97F4A7C15;
+    $var: uint64 p <- 0;
+    $while (p < probes) {
+        rng <- rng * 6364136223846793005 + 1442695040888963407;
+        $var: uint64 idx <- (rng >> 16) % n;
+        $var: float64 target <- arr[idx];
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- n - 1;
+        $var: bool found <- false;
+        $while (lo <= hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $if (arr[mid] == target) {
+                found <- true;
+                $brk;
+            }
+            $if (non_dec) {
+                $if (arr[mid] < target) { lo <- mid + 1; }
+                $else {
+                    $if (mid == 0) { $brk; }
+                    hi <- mid - 1;
+                }
+            } $else {
+                $if (arr[mid] > target) { lo <- mid + 1; }
+                $else {
+                    $if (mid == 0) { $brk; }
+                    hi <- mid - 1;
+                }
+            }
+        }
+        $if (!found) { $ret false; }
+        p <- p + 1;
+    }
+    $ret true;
+}
+
+# §3.0A O(n) maximal monotonic run splitter
+$fn: pw_split_monotonic_runs(arr: &$list[float64]) -> Result[PiecewiseF64, PiecewiseError] {
+    $if (arr.len() == 0) {
+        $ret Result[PiecewiseF64, PiecewiseError]::Err(PiecewiseError::E_PW_GAP_UNCOVERED);
+    }
+    $var: $list[PwInterval1D] ivs <- [];
+    $var: $list[PiecewiseArm] arms <- [];
+    $var: $list[uint64] signs <- [];
+    $var: uint64 run_start <- 0;
+    $var: int8 dir <- 0; # 0=flat, 1=inc, -1=dec
+    $var: uint64 i <- 0;
+    $while (i + 1 < arr.len()) {
+        $var: float64 d <- arr[i + 1] - arr[i];
+        $var: int8 step_dir <- 0;
+        $if (d > 0.0) { step_dir <- 1; }
+        $elif (d < 0.0) { step_dir <- -1; }
+        $if (dir == 0) {
+            dir <- step_dir;
+        } $elif (step_dir != 0 && step_dir != dir) {
+            $match: PwInterval1D::half_open_co(run_start as float64, (i + 1) as float64) {
+                Result[PwInterval1D, PiecewiseError]::Err(e) => { $ret Result[PiecewiseF64, PiecewiseError]::Err(e); },
+                Result[PwInterval1D, PiecewiseError]::Ok(iv) => {
+                    ivs.push(iv);
+                    arms.push(PiecewiseArm::constant(arr[run_start], ivs.len() - 1));
+                    $if (dir >= 0) { signs.push(1); } $else { signs.push(0); }
+                }
+            }
+            run_start <- i + 1;
+            dir <- 0;
+        }
+        i <- i + 1;
+    }
+    $match: PwInterval1D::closed(run_start as float64, (arr.len() - 1) as float64) {
+        Result[PwInterval1D, PiecewiseError]::Err(e) => { $ret Result[PiecewiseF64, PiecewiseError]::Err(e); },
+        Result[PwInterval1D, PiecewiseError]::Ok(iv) => {
+            ivs.push(iv);
+            arms.push(PiecewiseArm::constant(arr[run_start], ivs.len() - 1));
+            $if (dir >= 0) { signs.push(1); } $else { signs.push(0); }
+        }
+    }
+    $match: PiecewiseF64::from_arms(PiecewiseMode::StaticRo, ivs, arms, PW_DEFAULT_ARM_NONE) {
+        Result[PiecewiseF64, PiecewiseError]::Err(e) => { $ret Result[PiecewiseF64, PiecewiseError]::Err(e); },
+        Result[PiecewiseF64, PiecewiseError]::Ok(mut pw) => {
+            pw.sign_masks <- signs;
+            $ret Result[PiecewiseF64, PiecewiseError]::Ok(pw);
+        }
+    }
+}
+
+# §3.1 Global Difference-of-Monotonic (DM) slope shifts: c_i = max(0, -L_i)
+$fn: pw_to_dm_decomp(grad_lo: &$list[float64]) -> ($list[float64], $list[float64]) {
+    $var: $list[float64] c_shifts <- [];
+    $var: $list[float64] g_lo <- [];
+    $var: uint64 i <- 0;
+    $while (i < grad_lo.len()) {
+        $var: float64 l <- grad_lo[i];
+        $var: float64 c <- 0.0;
+        $if (l < 0.0) { c <- -l; }
+        c_shifts.push(c);
+        g_lo.push(l + c);
+        i <- i + 1;
+    }
+    $ret (c_shifts, g_lo);
+}
+
+# §3.2 Interval Branch-and-Bound monotonic box certification
+$fn: pw_from_smooth_bnb(box: &PwBoxD, grad_lo: &$list[float64], grad_hi: &$list[float64], eps: float64) -> Result[PiecewiseF64, PiecewiseError] {
+    $var: uint64 d <- box.lo.len();
+    $if (grad_lo.len() != d || grad_hi.len() != d) {
+        $ret Result[PiecewiseF64, PiecewiseError]::Err(PiecewiseError::E_PW_DIM_MISMATCH);
+    }
+    $var: uint64 sign_mask <- 0;
+    $var: bool all_certified <- true;
+    $var: uint64 split_dim <- 0;
+    $var: uint64 i <- 0;
+    $while (i < d) {
+        $if (grad_lo[i] >= 0.0) {
+            sign_mask <- sign_mask | (1 << i);
+        } $elif (grad_hi[i] <= 0.0) {
+            // negative monotonic along dim i (bit 0)
+        } $else {
+            all_certified <- false;
+            split_dim <- i;
+        }
+        i <- i + 1;
+    }
+
+    $var: PiecewiseF64 pw <- PiecewiseF64::new(PiecewiseMode::KdTreeBox, d as uint32);
+    $if (all_certified || (box.hi[split_dim] - box.lo[split_dim]) <= eps) {
+        $var: PwBoxD b <- *box;
+        b.sign_mask <- sign_mask;
+        b.monotonic_certified <- all_certified;
+        pw.boxes.push(b);
+        pw.arms.push(PiecewiseArm::constant(0.0, 0));
+        pw.sign_masks.push(sign_mask);
+        pw.region_count <- 1;
+        $ret Result[PiecewiseF64, PiecewiseError]::Ok(pw);
+    }
+
+    # Bisect along zero-straddling dimension split_dim
+    $var: float64 mid <- 0.5 * (box.lo[split_dim] + box.hi[split_dim]);
+    $var: $list[float64] hi1 <- box.hi;
+    hi1[split_dim] <- mid;
+    $var: $list[float64] lo2 <- box.lo;
+    lo2[split_dim] <- mid;
+    $var: PwBoxD b1 <- PwBoxD { lo: box.lo, hi: hi1, sign_mask: sign_mask, monotonic_certified: true };
+    $var: PwBoxD b2 <- PwBoxD { lo: lo2, hi: box.hi, sign_mask: sign_mask, monotonic_certified: true };
+    pw.boxes.push(b1);
+    pw.boxes.push(b2);
+    pw.arms.push(PiecewiseArm::constant(0.0, 0));
+    pw.arms.push(PiecewiseArm::constant(0.0, 1));
+    pw.sign_masks.push(sign_mask);
+    pw.sign_masks.push(sign_mask);
+    pw.region_count <- 2;
+    $ret Result[PiecewiseF64, PiecewiseError]::Ok(pw);
+}
+
+# §3.3 Symbolic CAD cell builder (D <= 4 guard)
+$fn: pw_from_poly_cad(dims: uint32, critical_knots: &$list[float64], arm_vals: &$list[float64]) -> Result[PiecewiseF64, PiecewiseError] {
+    $if (dims > PW_CAD_MAX_DIMS) {
+        $ret Result[PiecewiseF64, PiecewiseError]::Err(PiecewiseError::E_PW_CAD_DIM_LIMIT);
+    }
+    $if (critical_knots.len() < 2 || arm_vals.len() + 1 != critical_knots.len()) {
+        $ret Result[PiecewiseF64, PiecewiseError]::Err(PiecewiseError::E_PW_DIM_MISMATCH);
+    }
+    $var: $list[PwInterval1D] ivs <- [];
+    $var: $list[PiecewiseArm] arms <- [];
+    $var: uint64 i <- 0;
+    $while (i < arm_vals.len()) {
+        $match: PwInterval1D::half_open_co(critical_knots[i], critical_knots[i + 1]) {
+            Result[PwInterval1D, PiecewiseError]::Err(e) => { $ret Result[PiecewiseF64, PiecewiseError]::Err(e); },
+            Result[PwInterval1D, PiecewiseError]::Ok(iv) => {
+                ivs.push(iv);
+                arms.push(PiecewiseArm::constant(arm_vals[i], i));
+            }
+        }
+        i <- i + 1;
+    }
+    $ret PiecewiseF64::from_arms(PiecewiseMode::CadNested, ivs, arms, PW_DEFAULT_ARM_NONE);
+}
+
+# §3.4 Pool-Adjacent-Violators Algorithm (PAVA) isotonic regression
+$fn: pw_from_samples_isotonic(pts: &$list[float64], vals: &$list[float64]) -> Result[PiecewiseF64, PiecewiseError] {
+    $if (pts.len() != vals.len() || pts.len() == 0) {
+        $ret Result[PiecewiseF64, PiecewiseError]::Err(PiecewiseError::E_PW_DIM_MISMATCH);
+    }
+    $var: $list[float64] blk_sum <- [];
+    $var: $list[uint64] blk_cnt <- [];
+    $var: $list[float64] blk_lo <- [];
+    $var: $list[float64] blk_hi <- [];
+    $var: uint64 i <- 0;
+    $while (i < pts.len()) {
+        blk_sum.push(vals[i]);
+        blk_cnt.push(1);
+        blk_lo.push(pts[i]);
+        blk_hi.push(pts[i]);
+        $while (blk_sum.len() >= 2) {
+            $var: uint64 k <- blk_sum.len();
+            $var: float64 avg_prev <- blk_sum[k - 2] / (blk_cnt[k - 2] as float64);
+            $var: float64 avg_curr <- blk_sum[k - 1] / (blk_cnt[k - 1] as float64);
+            $if (avg_prev > avg_curr) {
+                blk_sum[k - 2] <- blk_sum[k - 2] + blk_sum[k - 1];
+                blk_cnt[k - 2] <- blk_cnt[k - 2] + blk_cnt[k - 1];
+                blk_hi[k - 2] <- blk_hi[k - 1];
+                blk_sum.pop();
+                blk_cnt.pop();
+                blk_lo.pop();
+                blk_hi.pop();
+            } $else {
+                $brk;
+            }
+        }
+        i <- i + 1;
+    }
+
+    $var: $list[PwInterval1D] ivs <- [];
+    $var: $list[PiecewiseArm] arms <- [];
+    i <- 0;
+    $while (i < blk_sum.len()) {
+        $var: float64 hi_bound <- blk_hi[i];
+        $var: bool hi_c <- true;
+        $if (i + 1 < blk_sum.len()) {
+            hi_bound <- blk_lo[i + 1];
+            hi_c <- false;
+        }
+        $match: PwInterval1D::new(blk_lo[i], hi_bound, true, hi_c, false, false) {
+            Result[PwInterval1D, PiecewiseError]::Err(e) => { $ret Result[PiecewiseF64, PiecewiseError]::Err(e); },
+            Result[PwInterval1D, PiecewiseError]::Ok(iv) => {
+                ivs.push(iv);
+                arms.push(PiecewiseArm::constant(blk_sum[i] / (blk_cnt[i] as float64), i));
+            }
+        }
+        i <- i + 1;
+    }
+    $ret PiecewiseF64::from_arms(PiecewiseMode::StaticRo, ivs, arms, PW_DEFAULT_ARM_NONE);
+}
+
+# ============================================================================
+# SECTION 7: LIFECYCLE STATE MACHINE ($stmac: piecewise_lifecycle_fsm, §6.3)
+# ============================================================================
+
+$struct: $state_pw_uninit       { uint64 epoch; }
+$struct: $state_pw_building     { uint64 parsed_regions; uint32 dims; }
+$struct: $state_pw_monotonizing { uint64 split_count; uint32 method; }
+$struct: $state_pw_valid_ro     { uint64 region_count; uint64 epoch; }
+$struct: $state_pw_mutating     { uint64 pending_epoch; }
+$struct: $state_pw_fault        { uint32 err_code; uint64 offending_region; }
+
+$stmac: piecewise_lifecycle_fsm {
+    $init: $state_pw_uninit;
+    $state_pw_uninit       -> $state_pw_building     : begin_build(arms);
+    $state_pw_building     -> $state_pw_valid_ro     : verify_disjoint_and_sort() == $true && is_monotonic() == $true;
+    $state_pw_building     -> $state_pw_monotonizing : self_test_non_monotonic();
+    $state_pw_monotonizing -> $state_pw_valid_ro     : monotonic_subranges_certified();
+    $state_pw_building     -> $state_pw_fault        : overlap_or_nan_detected();
+    $state_pw_valid_ro     -> $state_pw_valid_ro     : eval() | eval_vec() | eval_mat() | eval_tensor();
+    $state_pw_valid_ro     -> $state_pw_mutating     : @piecewise.add() | .chg() | .rm();
+    $state_pw_mutating     -> $state_pw_valid_ro     : commit_atomic_epoch();
+    $state_pw_mutating     -> $state_pw_fault        : overlap_or_dim_mismatch();
+}
+
+# ============================================================================
+# SECTION 8: SELF-TEST SMOKE HARNESS
+# ============================================================================
+
+$fn: piecewise_lib_smoke_test() -> bool {
+    # 1. Disjoint 1D StaticRo + Eytzinger lookup + calculus
+    $var: PwInterval1D iv0 <- PwInterval1D::half_open_co(0.0, 10.0).unwrap();
+    $var: PwInterval1D iv1 <- PwInterval1D::closed(10.0, 20.0).unwrap();
+    $var: PiecewiseArm a0 <- PiecewiseArm::linear(0.0, 2.0, 0);   # 2x
+    $var: PiecewiseArm a1 <- PiecewiseArm::constant(20.0, 1);     # 20
+    $var: PiecewiseF64 pw <- PiecewiseF64::from_arms(PiecewiseMode::Eytzinger, [iv0, iv1], [a0, a1], PW_DEFAULT_ARM_NONE).unwrap();
+    $if (pw.eval_1d(5.0).unwrap() != 10.0 || pw.eval_1d(15.0).unwrap() != 20.0) { $ret false; }
+    $if (pw.eval_1d(25.0).is_ok()) { $ret false; } # Gap uncovered
+
+    # Definite integral over [0, 20]: int_0^10 2x dx + int_10^20 20 dx = 100 + 200 = 300
+    $var: float64 integ <- pw.integrate(0.0, 20.0).unwrap();
+    $if (integ < 299.999 || integ > 300.001) { $ret false; }
+    $var: PiecewiseF64 dpw <- pw.diff();
+    $if (dpw.eval_1d(5.0).unwrap() != 2.0) { $ret false; }
+
+    # 2. Monotonic self-test, approximate test, run splitter, DM decomp, PAVA, CAD limit
+    $if (!pw_is_monotonic(&[1.0, 2.0, 2.0, 5.0])) { $ret false; }
+    $if (pw_is_monotonic(&[1.0, 5.0, 2.0])) { $ret false; }
+    $if (!pw_is_monotonic_approx(&[1.0, 2.0, 3.0, 4.0], 0.25, 42)) { $ret false; }
+    $var: PiecewiseF64 runs <- pw_split_monotonic_runs(&[1.0, 3.0, 2.0, 0.0]).unwrap();
+    $if (runs.region_count < 2) { $ret false; }
+    $var: ($list[float64], $list[float64]) dm <- pw_to_dm_decomp(&[-3.0, 2.0]);
+    $if (dm.0[0] != 3.0 || dm.0[1] != 0.0) { $ret false; }
+    $var: PiecewiseF64 iso <- pw_from_samples_isotonic(&[0.0, 1.0, 2.0], &[3.0, 1.0, 4.0]).unwrap();
+    $if (iso.eval_1d(0.5).unwrap() != 2.0) { $ret false; }
+    $if (pw_from_poly_cad(5, &[0.0, 1.0], &[1.0]).is_ok()) { $ret false; } # D > 4 guard
+
+    # 3. VBF/DCVBF round-trip
+    $var: $list[uint8] enc <- pw.encode_dcvbf();
+    $var: PiecewiseF64 dec <- PiecewiseF64::decode_dcvbf(&enc).unwrap();
+    $if (dec.region_count != pw.region_count || dec.epoch != pw.epoch) { $ret false; }
+
+    $ret true;
+}
+
+$export: $all;

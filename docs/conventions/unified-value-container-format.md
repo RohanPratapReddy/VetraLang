@@ -121,7 +121,7 @@ Sixteen subtypes (D4). `N` is the element width; the **canonical value rules** o
 
 #### 4.1.1 Compressed wrapper
 
-`compressed = 1` on a byte scalar segment (`N = 8`) says that the `K` payload bytes are `[codec: 16 bits][raw_length: 64 bits][frame]`, with the codec numbering of [`../platform/vvm/17-compression-codec-catalog-and-frame-formats.md`](../platform/vvm/17-compression-codec-catalog-and-frame-formats.md). A decoder bounds `raw_length` by its profile **before** decompressing and never trusts the frame's own size field. The reference codec treats such a wrapper as an opaque byte run and refuses to open it (`ERR_VALUE_CONTAINER_UNSUPPORTED_TRANSFORM`); wiring the codecs is a later step (Section 17).
+`compressed = 1` on a byte scalar segment (`N = 8`) says that the `K` payload bytes are `[codec: 16 bits][raw_length: 64 bits][frame]`, with the codec numbering of [`../platform/vvm/17-compression-codec-catalog-and-frame-formats.md`](../platform/vvm/17-compression-codec-catalog-and-frame-formats.md). A decoder bounds `raw_length` by its profile **before** decompressing and never trusts the frame's own size field. The reference codec treats such a wrapper as an opaque byte run and refuses to open it (`ERR_VALUE_CONTAINER_UNSUPPORTED_TRANSFORM`); wiring the codecs is a later step (Section 17). VBF/DCVBF bulk pools (`CNST`/`DATA`, `INOD`/`ELNK` DAG arrays, and `RTX1`/`RTX2` text runs) use this `compressed = 1` wrapper alongside `encrypted = 1` and `sealed = 1` wrappers (Section 11) when transported or stored in UVCF.
 
 ### 4.2 Complex (domain 1)
 
@@ -173,7 +173,7 @@ Mode 0 only. Domains 8 to 31 have an exact `N` and flags 0 per subtype:
 | 22 | signature | 0: Ed25519 512 |
 | 24 | graph edge | 0: two uint32 64; 1: two uint64 128 |
 | 25 | tree node | 0: parent uint32 32 |
-| 26 | bytecode | 0: byte 8; 1: halfword 16; 2: word 32 |
+| 26 | bytecode | 0: byte 8; 1: halfword 16; 2: word 32; 3: unified 64-bit VBF/DCVBF word 64 |
 | 27 | closure reference | 0: content hash of the function 256 |
 | 28 | pattern | 0: utf8 source units 8 |
 | 14, 15, 23, 29, 30, 31 | reserved | refused |
@@ -230,6 +230,8 @@ Multi byte integer fields (indexed offsets, tensor descriptor, address fields) a
 ### 6.3 Homogeneous bulk data: header factoring
 
 An image, an audio track or a weight matrix is one scalar, pixel or audio segment with `K` = the element count. The 8 byte fixed part replaces a 32 bit header per element (a saving of 100 to 400 percent of the raw size for small elements): 1080p RGB888 costs `3 * 2073600` bytes plus 8 bytes plus `B`. The dimensions go in a tensor descriptor (6.4) or in a metadata struct.
+
+Similarly, VBF/DCVBF bulk pools—`CNST`/`DATA` constant and data runs, `INOD`/`ELNK` DAG arrays (stored as domain 26 subtype 3 `N = 64` unified 64-bit VBF/DCVBF word runs), and `RTX1`/`RTX2` text runs—factor their segment header once across the entire run and compose directly with `compressed = 1` (Section 4.1.1), `encrypted = 1`, and `sealed = 1` (Section 11) wrappers.
 
 ### 6.4 Tensor (domain 6)
 

@@ -1,0 +1,83 @@
+$lang: 6;
+# ============================================================================
+# PACKAGE FACADE (vetra/vdk/kernels/priority/vpi.vtra)
+# ALL Dunder-Based Kernels Live Exclusively Under vetra/vdk/kernels/priority/
+# ============================================================================
+
+$pub $module: registry;
+$pub $module: __pipeline__;
+$pub $module: __vctrl__;
+$pub $module: __vetragot__;
+$pub $module: __vmmu__;
+
+$const: str PRIORITY_PKG_NAME <- "vdk_kernels_priority";
+$const: uint32 PRIORITY_PKG_REEXPORT_COUNT <- 49;
+
+$import: ./registry::{
+    DunderError, dunder_error_to_vbf_word64, VBF_MSB_DUNDER_KERNEL,
+    TRIGGER_TARGET_PIPELINE, TRIGGER_TARGET_VETRAGOT, TRIGGER_TARGET_VCTRL,
+    DunderWidthClass, DunderPrivScope, DunderSubsystem, DunderKernelWord64,
+    pack_dunder_kernel_word64, unpack_dunder_kernel_word64,
+    Phase0DunderEntry, Phase0DunderRegistry, AstScopeKind,
+    audit_dunder_scope, audit_class_anti_dunder, dunder_control_registry_fsm
+};
+$import: ./__pipeline__/vpi::{
+    PipelinePriority, PipelineHalf, PipelineSlot, PipelineDepEdge,
+    PipelineKernel, pipeline_supervisory_fsm
+};
+$import: ./__vctrl__/vpi::{
+    ComputePool, MemoryTierHint, DeviceTelemetry, PlacementOrder,
+    sign_placement_order, VctrlKernel, vctrl_placement_fsm
+};
+$import: ./__vetragot__/vpi::{
+    ERR_FORBIDDEN_VETRAGOT_ACCESS, ERR_GOT_EPOCH_EXPIRED, ERR_GOT_TMR_CORRUPTION,
+    GotDeltaMode, GotTmrWord, VetraGotSlot, GotShardClone,
+    GotAeadRecoveryManifest, VetraGotKernel, vetragot_epoch_fsm
+};
+$import: ./__vmmu__/vpi::{
+    VmmuTier, ComputeNodeKind, PressureSignal, AddrTransEntry, AddrRefEntry,
+    VmmuKernel, vmmu_compaction_fsm
+};
+
+$fn: priority_kernels_smoke_test() -> bool {
+    $var: Phase0DunderRegistry reg <- Phase0DunderRegistry::new_closed();
+    $if (reg.count() < 70) { $ret false; }
+
+    # Mandatory __pipeline__ singleton check: fails E0814 before binding
+    $if (reg.verify_and_seal().is_ok()) { $ret false; }
+
+    $var: PipelineKernel pl <- PipelineKernel::bootstrap_singleton(reg).unwrap();
+    $var: VctrlKernel vc <- VctrlKernel::bootstrap_singleton(reg, 0xCAFE_BABE).unwrap();
+    $var: VetraGotKernel got <- VetraGotKernel::bootstrap_singleton(reg, 0x1234_5678).unwrap();
+    $var: VmmuKernel vmmu <- VmmuKernel::bootstrap_singletons(reg).unwrap();
+
+    $if (reg.verify_and_seal().is_err()) { $ret false; }
+
+    # __vctrl__ signs placement order -> __pipeline__ commits -> PB-FCFE dequeues
+    $var: DeviceTelemetry tel <- DeviceTelemetry {
+        cpu_load_pct: 25, gpu_load_pct: 40, vram_used_pct: 30,
+        dram_used_pct: 35, gpu_available: true, npu_available: false
+    };
+    $var: PlacementOrder ord <- vc.decide_and_sign(101, true, tel).unwrap();
+    $if (vc.verify_order(ord).is_err()) { $ret false; }
+    $if (pl.enqueue_and_commit(ord.work_node_id, PipelinePriority::P0_CriticalRing0, ord.signature).is_err()) { $ret false; }
+    $if (pl.depth() != 1) { $ret false; }
+
+    # __vetragot__ Ring-0 enforcement (E8306) & Origin +/- Delta CoW + Epoch flip
+    $if (got.enforce_ring0_gate(false).is_ok()) { $ret false; }
+    $var: uint64 oid <- got.insert_origin(0x1000_0000, 0x9000_0000, true).unwrap();
+    $if (!got.link_delta_clone(0x2000_0000, oid, 64, true).is_ok()) { $ret false; }
+    $var: uint64 ep2 <- got.rotate_csprng_epoch(0x9999_AAAA);
+    $if (got.resolve_phys_ptr(0x2000_0000, 1, true).is_ok()) { $ret false; }
+    $if (got.resolve_phys_ptr(0x2000_0000, ep2, true).unwrap() != 0x9000_0040) { $ret false; }
+
+    # __vmmu__ invariant logical mapping + elastic compaction
+    vmmu.map_logical_block(0x1000_0000, VmmuTier::Tier1Vram, ComputeNodeKind::GpuMesh, 0x9000_0000, 4096, 1);
+    $if (!vmmu.elastic_compact_and_spill(0x1000_0000, VmmuTier::Tier2Dram, 0xA000_0000, PressureSignal::GpuFull)) { $ret false; }
+    $if (vmmu.sync_ebr_epoch(ep2) != ep2) { $ret false; }
+
+    $ret true;
+}
+
+$export: $all;
+# exports: end

@@ -1,0 +1,2629 @@
+$lang: 6;
+# ============================================================================
+# UNIFIED VALUE CONTAINER FORMAT — EXHAUSTIVE ENGINE & ADAPTER SUITE (ucf.vtra)
+# Spec: /root/projects/Vetra/docs/conventions/unified-value-container-format.md (§1..§18)
+# Integrates with:
+#   - $stdlib::core::value_container::{base, sealed}
+#   - $stdlib::crypto::{core, primitives}
+#   - $stdlib::core::hash::digest::sha256
+#   - $stdlib::graphs::vgr
+#   - $stdlib::vre::registry          (vetra/platform/vre/registry)
+#   - $stdlib::vvm::compression::base (vetra/platform/vvm/compression/base)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export:$all
+# ============================================================================
+
+$import: $stdlib::core::value_container::base;
+$import: $stdlib::core::value_container::sealed;
+$import: $stdlib::crypto::core;
+$import: $stdlib::crypto::primitives;
+$import: $stdlib::core::hash::digest::sha256;
+$import: $stdlib::graphs::vgr;
+$import: $stdlib::vre::registry;
+$import: $stdlib::vvm::compression::base;
+
+# ============================================================================
+# SECTION 1: ERROR BAND (E14900..E14921), CANONICAL RULES (R1..R16) & DECISIONS (D1..D13)
+# ============================================================================
+
+$const: int64  UCF_OK                              <- 0;
+$const: int64  UCF_ERR_TRUNCATED_INPUT             <- 14900;
+$const: int64  UCF_ERR_RESERVED_BITS_SET           <- 14901;
+$const: int64  UCF_ERR_COUNT_TOO_WIDE              <- 14902;
+$const: int64  UCF_ERR_NON_CANONICAL_ENCODING      <- 14903;
+$const: int64  UCF_ERR_LIMIT_EXCEEDED              <- 14904;
+$const: int64  UCF_ERR_BAD_DOMAIN_OR_SUBTYPE       <- 14905;
+$const: int64  UCF_ERR_BAD_ELEMENT_WIDTH           <- 14906;
+$const: int64  UCF_ERR_BAD_FLAGS                   <- 14907;
+$const: int64  UCF_ERR_BAD_RUN_META                <- 14908;
+$const: int64  UCF_ERR_INVALID_VALUE               <- 14909;
+$const: int64  UCF_ERR_SIZE_OVERFLOW               <- 14910;
+$const: int64  UCF_ERR_BAD_STRUCT                  <- 14911;
+$const: int64  UCF_ERR_BAD_TENSOR                  <- 14912;
+$const: int64  UCF_ERR_BAD_ADDRESS                 <- 14913;
+$const: int64  UCF_ERR_DEPTH_EXCEEDED              <- 14914;
+$const: int64  UCF_ERR_CHUNK_VIOLATION             <- 14915;
+$const: int64  UCF_ERR_SEAL_MISMATCH               <- 14916;
+$const: int64  UCF_ERR_ENVELOPE_INVALID            <- 14917;
+$const: int64  UCF_ERR_DESTINATION_TOO_SMALL       <- 14918;
+$const: int64  UCF_ERR_UNSUPPORTED_TRANSFORM       <- 14919;
+$const: int64  UCF_ERR_TRAILING_DATA               <- 14920;
+$const: int64  UCF_ERR_UNSUPPORTED_WIDTH           <- 14921;
+$const: uint64 UCF_ALL_ONES                        <- 0xFFFFFFFFFFFFFFFF;
+$const: uint64 UCF_STORAGE_TAG_BASE                <- 0x5643535400000000; # 'VCST' << 32
+$const: uint64 UCF_STORAGE_VERSION                 <- 1;
+$const: uint64 UCF_BYTECODE_SUBTYPE_VBF64          <- 3;
+$const: uint64 UCF_VBF64_MAX_EXPANSION_RATIO       <- 1024;
+
+$enum: UcfError : int64 {
+    OK                      = 0,
+    TRUNCATED_INPUT         = 14900,
+    RESERVED_BITS_SET       = 14901,
+    COUNT_TOO_WIDE          = 14902,
+    NON_CANONICAL_ENCODING  = 14903,
+    LIMIT_EXCEEDED          = 14904,
+    BAD_DOMAIN_OR_SUBTYPE   = 14905,
+    BAD_ELEMENT_WIDTH       = 14906,
+    BAD_FLAGS               = 14907,
+    BAD_RUN_META            = 14908,
+    INVALID_VALUE           = 14909,
+    SIZE_OVERFLOW           = 14910,
+    BAD_STRUCT              = 14911,
+    BAD_TENSOR              = 14912,
+    BAD_ADDRESS             = 14913,
+    DEPTH_EXCEEDED          = 14914,
+    CHUNK_VIOLATION         = 14915,
+    SEAL_MISMATCH           = 14916,
+    ENVELOPE_INVALID        = 14917,
+    DESTINATION_TOO_SMALL   = 14918,
+    UNSUPPORTED_TRANSFORM   = 14919,
+    TRAILING_DATA           = 14920,
+    UNSUPPORTED_WIDTH       = 14921
+}
+
+# Section 8 Canonical Encoding Rules (R1..R16)
+$enum: UcfCanonicalRule : uint8 {
+    R1_CANONICAL_COUNT_WIDTH    = 1,
+    R2_MODE1_GT_65535           = 2,
+    R3_ZERO_RESERVED_BITS       = 3,
+    R4_ZERO_PADDING_ALIGNMENT   = 4,
+    R5_NO_REDUNDANT_PADDING     = 5,
+    R6_PROFILE_ALIGN_LITTLE     = 6,
+    R7_CANONICAL_QUIET_NAN      = 7,
+    R8_REDUCED_FRAC_NORM_DEC    = 8,
+    R9_WELL_FORMED_SHORT_TEXT   = 9,
+    R10_STRICT_SORTED_MAP_KEYS  = 10,
+    R11_EXACT_INDEXED_OFFSETS   = 11,
+    R12_TENSOR_HINT_EXACT_DESC  = 12,
+    R13_FORCED_CHUNK_CHAINS     = 13,
+    R14_SEAL_FIRST_SEG_48B      = 14,
+    R15_EXACT_BUFFER_END        = 15,
+    R16_HINT_PLANAR_TRANSFORM   = 16
+}
+
+# Section 16 Recorded Design Decisions (D1..D13)
+$enum: UcfDecisionId : uint8 {
+    D1_RUN_META_LAYOUT          = 1,
+    D2_CANONICAL_COUNT_B        = 2,
+    D3_EXTENSION_DOMAINS        = 3,
+    D4_SCALAR_SUBTYPES          = 4,
+    D5_CANONICAL_NAN            = 5,
+    D6_MEDIA_FLAGS              = 6,
+    D7_STRUCT_SUBTYPES          = 7,
+    D8_TENSOR_DESCRIPTOR        = 8,
+    D9_ADDRESS_SUBTYPES         = 9,
+    D10_CHUNK_CONTINUED_BIT     = 10,
+    D11_ELEMENT_BYTE_ORDER      = 11,
+    D12_HMAC_AEAD_KEYREF        = 12,
+    D13_EXISTING_FORMAT_WRAP    = 13
+}
+
+$fn: ucf_error_to_code(err: UcfError) -> int64 {
+    $ret err as int64;
+}
+
+$fn: ucf_error_from_code(code: int64) -> UcfError {
+    $match: code {
+        0     => { $ret UcfError::OK; },
+        14900 => { $ret UcfError::TRUNCATED_INPUT; },
+        14901 => { $ret UcfError::RESERVED_BITS_SET; },
+        14902 => { $ret UcfError::COUNT_TOO_WIDE; },
+        14903 => { $ret UcfError::NON_CANONICAL_ENCODING; },
+        14904 => { $ret UcfError::LIMIT_EXCEEDED; },
+        14905 => { $ret UcfError::BAD_DOMAIN_OR_SUBTYPE; },
+        14906 => { $ret UcfError::BAD_ELEMENT_WIDTH; },
+        14907 => { $ret UcfError::BAD_FLAGS; },
+        14908 => { $ret UcfError::BAD_RUN_META; },
+        14909 => { $ret UcfError::INVALID_VALUE; },
+        14910 => { $ret UcfError::SIZE_OVERFLOW; },
+        14911 => { $ret UcfError::BAD_STRUCT; },
+        14912 => { $ret UcfError::BAD_TENSOR; },
+        14913 => { $ret UcfError::BAD_ADDRESS; },
+        14914 => { $ret UcfError::DEPTH_EXCEEDED; },
+        14915 => { $ret UcfError::CHUNK_VIOLATION; },
+        14916 => { $ret UcfError::SEAL_MISMATCH; },
+        14917 => { $ret UcfError::ENVELOPE_INVALID; },
+        14918 => { $ret UcfError::DESTINATION_TOO_SMALL; },
+        14919 => { $ret UcfError::UNSUPPORTED_TRANSFORM; },
+        14920 => { $ret UcfError::TRAILING_DATA; },
+        14921 => { $ret UcfError::UNSUPPORTED_WIDTH; },
+        _     => { $ret UcfError::INVALID_VALUE; }
+    }
+}
+
+$fn: ucf_error_name(code: int64) -> str {
+    $match: code {
+        0     => { $ret "OK"; },
+        14900 => { $ret "ERR_VALUE_CONTAINER_TRUNCATED_INPUT"; },
+        14901 => { $ret "ERR_VALUE_CONTAINER_RESERVED_BITS_SET"; },
+        14902 => { $ret "ERR_VALUE_CONTAINER_COUNT_TOO_WIDE"; },
+        14903 => { $ret "ERR_VALUE_CONTAINER_NON_CANONICAL_ENCODING"; },
+        14904 => { $ret "ERR_VALUE_CONTAINER_LIMIT_EXCEEDED"; },
+        14905 => { $ret "ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE"; },
+        14906 => { $ret "ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH"; },
+        14907 => { $ret "ERR_VALUE_CONTAINER_BAD_FLAGS"; },
+        14908 => { $ret "ERR_VALUE_CONTAINER_BAD_RUN_META"; },
+        14909 => { $ret "ERR_VALUE_CONTAINER_INVALID_VALUE"; },
+        14910 => { $ret "ERR_VALUE_CONTAINER_SIZE_OVERFLOW"; },
+        14911 => { $ret "ERR_VALUE_CONTAINER_BAD_STRUCT"; },
+        14912 => { $ret "ERR_VALUE_CONTAINER_BAD_TENSOR"; },
+        14913 => { $ret "ERR_VALUE_CONTAINER_BAD_ADDRESS"; },
+        14914 => { $ret "ERR_VALUE_CONTAINER_DEPTH_EXCEEDED"; },
+        14915 => { $ret "ERR_VALUE_CONTAINER_CHUNK_VIOLATION"; },
+        14916 => { $ret "ERR_VALUE_CONTAINER_SEAL_MISMATCH"; },
+        14917 => { $ret "ERR_VALUE_CONTAINER_ENVELOPE_INVALID"; },
+        14918 => { $ret "ERR_VALUE_CONTAINER_DESTINATION_TOO_SMALL"; },
+        14919 => { $ret "ERR_VALUE_CONTAINER_UNSUPPORTED_TRANSFORM"; },
+        14920 => { $ret "ERR_VALUE_CONTAINER_TRAILING_DATA"; },
+        14921 => { $ret "ERR_VALUE_CONTAINER_UNSUPPORTED_WIDTH"; },
+        _     => { $ret ""; }
+    }
+}
+
+$fn: ucf_rule_error(rule: UcfCanonicalRule) -> UcfError {
+    $match: rule {
+        UcfCanonicalRule::R1_CANONICAL_COUNT_WIDTH   => { $ret UcfError::NON_CANONICAL_ENCODING; },
+        UcfCanonicalRule::R2_MODE1_GT_65535          => { $ret UcfError::NON_CANONICAL_ENCODING; },
+        UcfCanonicalRule::R3_ZERO_RESERVED_BITS      => { $ret UcfError::RESERVED_BITS_SET; },
+        UcfCanonicalRule::R4_ZERO_PADDING_ALIGNMENT  => { $ret UcfError::NON_CANONICAL_ENCODING; },
+        UcfCanonicalRule::R5_NO_REDUNDANT_PADDING    => { $ret UcfError::NON_CANONICAL_ENCODING; },
+        UcfCanonicalRule::R6_PROFILE_ALIGN_LITTLE    => { $ret UcfError::BAD_RUN_META; },
+        UcfCanonicalRule::R7_CANONICAL_QUIET_NAN     => { $ret UcfError::INVALID_VALUE; },
+        UcfCanonicalRule::R8_REDUCED_FRAC_NORM_DEC   => { $ret UcfError::INVALID_VALUE; },
+        UcfCanonicalRule::R9_WELL_FORMED_SHORT_TEXT  => { $ret UcfError::INVALID_VALUE; },
+        UcfCanonicalRule::R10_STRICT_SORTED_MAP_KEYS => { $ret UcfError::BAD_STRUCT; },
+        UcfCanonicalRule::R11_EXACT_INDEXED_OFFSETS  => { $ret UcfError::BAD_STRUCT; },
+        UcfCanonicalRule::R12_TENSOR_HINT_EXACT_DESC => { $ret UcfError::BAD_TENSOR; },
+        UcfCanonicalRule::R13_FORCED_CHUNK_CHAINS    => { $ret UcfError::CHUNK_VIOLATION; },
+        UcfCanonicalRule::R14_SEAL_FIRST_SEG_48B     => { $ret UcfError::SEAL_MISMATCH; },
+        UcfCanonicalRule::R15_EXACT_BUFFER_END       => { $ret UcfError::TRAILING_DATA; },
+        UcfCanonicalRule::R16_HINT_PLANAR_TRANSFORM  => { $ret UcfError::BAD_RUN_META; }
+    }
+}
+
+$fn: ucf_rule_statement(rule: UcfCanonicalRule) -> str {
+    $match: rule {
+        UcfCanonicalRule::R1_CANONICAL_COUNT_WIDTH   => { $ret "R1: B is canonical width of K; K=0 is B=1 or 8; B=0 only for end marker"; },
+        UcfCanonicalRule::R2_MODE1_GT_65535          => { $ret "R2: mode 1 iff N > 65535"; },
+        UcfCanonicalRule::R3_ZERO_RESERVED_BITS      => { $ret "R3: all reserved run_meta, flags, and subtype bits must be zero"; },
+        UcfCanonicalRule::R4_ZERO_PADDING_ALIGNMENT  => { $ret "R4: all padding bits must be zero and segments start at alignment"; },
+        UcfCanonicalRule::R5_NO_REDUNDANT_PADDING    => { $ret "R5: padding is exact minimum required by alignment"; },
+        UcfCanonicalRule::R6_PROFILE_ALIGN_LITTLE    => { $ret "R6: align and little must match the decoder profile"; },
+        UcfCanonicalRule::R7_CANONICAL_QUIET_NAN     => { $ret "R7: float NaN must be canonical quiet NaN (sign=0, top mantissa bit=1)"; },
+        UcfCanonicalRule::R8_REDUCED_FRAC_NORM_DEC   => { $ret "R8: fractions reduced with gcd=1 and zero as 0/1; decimals normalized"; },
+        UcfCanonicalRule::R9_WELL_FORMED_SHORT_TEXT  => { $ret "R9: text must be well formed and shortest form"; },
+        UcfCanonicalRule::R10_STRICT_SORTED_MAP_KEYS => { $ret "R10: map keys strictly increasing in segment bit order, no duplicates"; },
+        UcfCanonicalRule::R11_EXACT_INDEXED_OFFSETS  => { $ret "R11: indexed struct offsets must equal computed align8 byte offsets"; },
+        UcfCanonicalRule::R12_TENSOR_HINT_EXACT_DESC => { $ret "R12: tensor dim hint equals min(rank, 4) and exact descriptor match"; },
+        UcfCanonicalRule::R13_FORCED_CHUNK_CHAINS    => { $ret "R13: chunks must use forced floor(chunk_limit_bits/N) size; no short chunking"; },
+        UcfCanonicalRule::R14_SEAL_FIRST_SEG_48B     => { $ret "R14: sealed flag on first segment only with 48-byte seal trailer"; },
+        UcfCanonicalRule::R15_EXACT_BUFFER_END       => { $ret "R15: buffer holds exact value or stream to end marker with zero tail bits"; },
+        UcfCanonicalRule::R16_HINT_PLANAR_TRANSFORM  => { $ret "R16: nonzero dim only on tensor; planar only on domains 3..4; transform only on byte wrapper"; }
+    }
+}
+
+$fn: ucf_decision_summary(d: UcfDecisionId) -> str {
+    $match: d {
+        UcfDecisionId::D1_RUN_META_LAYOUT       => { $ret "D1: run_meta bits align(15..13), planar(12), little(11), dim(10..8), sealed(7), encrypted(6), compressed(5), continued(4), reserved(3..0)"; },
+        UcfDecisionId::D2_CANONICAL_COUNT_B     => { $ret "D2: canonical B minimal bit length (packed) or byte-rounded (aligned); B>64 refused"; },
+        UcfDecisionId::D3_EXTENSION_DOMAINS     => { $ret "D3: 56 extension domains (8..31 fixed N per subtype, 32..63 user/application)"; },
+        UcfDecisionId::D4_SCALAR_SUBTYPES       => { $ret "D4: 16 scalar subtypes (0..10 assigned, 11..15 reserved)"; },
+        UcfDecisionId::D5_CANONICAL_NAN         => { $ret "D5: canonical quiet NaN; NaN payloads stripped on canonical encode"; },
+        UcfDecisionId::D6_MEDIA_FLAGS           => { $ret "D6: pixel chroma/alpha/BGR and audio layout/unsigned flag meanings"; },
+        UcfDecisionId::D7_STRUCT_SUBTYPES       => { $ret "D7: struct subtypes sequential(0), indexed(1), map(2), variant(3)"; },
+        UcfDecisionId::D8_TENSOR_DESCRIPTOR     => { $ret "D8: tensor descriptor (rank, dims, optional strides, shared element segment)"; },
+        UcfDecisionId::D9_ADDRESS_SUBTYPES      => { $ret "D9: address subtypes absolute(0), relative(1), content hash(2), store ref(3)"; },
+        UcfDecisionId::D10_CHUNK_CONTINUED_BIT  => { $ret "D10: chunk chains linked via continued bit with fixed chunk cap"; },
+        UcfDecisionId::D11_ELEMENT_BYTE_ORDER   => { $ret "D11: LE bytes when little=1 and N%8==0 else MSB-first bits"; },
+        UcfDecisionId::D12_HMAC_AEAD_KEYREF     => { $ret "D12: HMAC-SHA-256 seal trailer & ChaCha20-Poly1305 wrapper with external key refs"; },
+        UcfDecisionId::D13_EXISTING_FORMAT_WRAP => { $ret "D13: existing self-framed formats (.vbf/.vgr/.vmar/err.vrg) wrapped; internal formats replaced"; }
+    }
+}
+
+
+# ============================================================================
+# SECTION 2: DOMAINS (0..63), SUBTYPES, MEDIA FLAGS & EXTENSION TABLE (§4)
+# ============================================================================
+
+$enum: UcfDomain : uint8 {
+    SCALAR                  = 0,
+    COMPLEX                 = 1,
+    TEXT                    = 2,
+    PIXEL                   = 3,
+    AUDIO                   = 4,
+    STRUCT                  = 5,
+    TENSOR                  = 6,
+    ADDRESS                 = 7,
+    TIMESTAMP               = 8,
+    DURATION                = 9,
+    UUID                    = 10,
+    NETWORK_ADDRESS         = 11,
+    OS_HANDLE               = 12,
+    BITSET                  = 13,
+    DIGEST                  = 16,
+    PUBLIC_KEY              = 17,
+    SECRET_KEY              = 18,
+    ELLIPTIC_CURVE_POINT    = 19,
+    QUATERNION              = 20,
+    INTERVAL                = 21,
+    SIGNATURE               = 22,
+    GRAPH_EDGE              = 24,
+    TREE_NODE               = 25,
+    BYTECODE                = 26,
+    CLOSURE_REFERENCE       = 27,
+    PATTERN                 = 28
+}
+
+$enum: UcfScalarSubtype : uint8 {
+    BOOL        = 0,
+    BYTE        = 1,
+    INT         = 2,
+    UINT        = 3,
+    FLOAT       = 4,
+    BFLOAT      = 5,
+    MICRO_FLOAT = 6,
+    FRACTION    = 7,
+    DECIMAL     = 8,
+    CHAR        = 9,
+    VOID        = 10
+}
+
+$enum: UcfMicroFloatFormat : uint8 {
+    F4_E2M1 = 0, # N=4, flags=0 (no NaN)
+    F8_E3M4 = 1, # N=8, flags=0 (canonical NaN 0x78)
+    F8_E4M3 = 2, # N=8, flags=1 (canonical NaN 0x7F; 0xFF refused)
+    F8_E5M2 = 3  # N=8, flags=2 (canonical NaN 0x7E)
+}
+
+$enum: UcfComplexSubtype : uint8 {
+    INT         = 0,
+    UINT        = 1,
+    FLOAT       = 2,
+    BFLOAT      = 3,
+    MICRO_FLOAT = 4
+}
+
+$enum: UcfTextSubtype : uint8 {
+    UTF8        = 0,
+    UTF16       = 1,
+    UTF32       = 2,
+    CSTR        = 3,
+    BSTR        = 4,
+    ASCII7      = 5
+}
+
+$enum: UcfPixelSubtype : uint8 {
+    GRAY        = 0,
+    INDEXED     = 1,
+    PACKED_RGB  = 2,
+    XRGB        = 3,
+    ARGB_RGBA   = 4,
+    CMY         = 5,
+    CMYK        = 6,
+    YUV_YCBCR   = 7,
+    FLOAT_RGBA  = 8
+}
+
+$enum: UcfChromaSubsampling : uint8 {
+    CHROMA_444 = 0,
+    CHROMA_422 = 1,
+    CHROMA_420 = 2,
+    CHROMA_411 = 3
+}
+
+$enum: UcfAudioSubtype : uint8 {
+    LPCM_INT     = 0,
+    FLOAT_PCM    = 1,
+    MU_LAW       = 2,
+    A_LAW        = 3,
+    SPECTRAL_BIN = 4,
+    MIDI         = 5,
+    OSC          = 6,
+    CODEC_FRAME  = 7
+}
+
+$enum: UcfAudioChannelLayout : uint8 {
+    MONO        = 0,
+    STEREO      = 1,
+    THREE_CH    = 2,
+    FOUR_CH     = 3,
+    SURROUND_51 = 4,
+    SURROUND_71 = 5
+}
+
+$enum: UcfStructSubtype : uint8 {
+    SEQUENTIAL  = 0,
+    INDEXED     = 1,
+    MAP         = 2,
+    VARIANT     = 3
+}
+
+$enum: UcfTensorSubtype : uint8 {
+    DENSE       = 0,
+    STRIDED     = 1
+}
+
+$enum: UcfAddressSubtype : uint8 {
+    ABSOLUTE     = 0,
+    RELATIVE     = 1,
+    CONTENT_HASH = 2,
+    STORE_REF    = 3
+}
+
+# §4.4 Pack Pixel Flags (bits 1..0 chroma for subtype 7; bit 2 premult alpha for 4/8; bit 3 BGR not 0/1/7)
+$fn: ucf_pixel_flags_pack(
+    sub: UcfPixelSubtype,
+    chroma: UcfChromaSubsampling = UcfChromaSubsampling::CHROMA_444,
+    premultiplied_alpha: bool = false,
+    reversed_bgr: bool = false
+) -> Result[uint64, UcfError] {
+    $var: uint64 f <- 0;
+    $var: uint64 c <- chroma as uint64;
+    $if (c != 0 && sub != UcfPixelSubtype::YUV_YCBCR) {
+        $ret Result[uint64, UcfError]::Err(UcfError::BAD_FLAGS);
+    }
+    f <- c;
+    $if (premultiplied_alpha) {
+        $if (sub != UcfPixelSubtype::ARGB_RGBA && sub != UcfPixelSubtype::FLOAT_RGBA) {
+            $ret Result[uint64, UcfError]::Err(UcfError::BAD_FLAGS);
+        }
+        f <- f | 4;
+    }
+    $if (reversed_bgr) {
+        $if (sub == UcfPixelSubtype::GRAY || sub == UcfPixelSubtype::INDEXED || sub == UcfPixelSubtype::YUV_YCBCR) {
+            $ret Result[uint64, UcfError]::Err(UcfError::BAD_FLAGS);
+        }
+        f <- f | 8;
+    }
+    $ret Result[uint64, UcfError]::Ok(f);
+}
+
+# §4.4 Pack Audio Flags (bits 2..0 channel layout 0..5; bit 3 unsigned samples for LPCM only)
+$fn: ucf_audio_flags_pack(
+    sub: UcfAudioSubtype,
+    channels: UcfAudioChannelLayout = UcfAudioChannelLayout::MONO,
+    unsigned_samples: bool = false
+) -> Result[uint64, UcfError] {
+    $var: uint64 f <- channels as uint64;
+    $if (unsigned_samples) {
+        $if (sub != UcfAudioSubtype::LPCM_INT) {
+            $ret Result[uint64, UcfError]::Err(UcfError::BAD_FLAGS);
+        }
+        f <- f | 8;
+    }
+    $ret Result[uint64, UcfError]::Ok(f);
+}
+
+$fn: ucf_is_reserved_extension_domain(domain: uint64) -> bool {
+    $ret domain == 14 || domain == 15 || domain == 23 || domain == 29 || domain == 30 || domain == 31;
+}
+
+# §4.5 Exact bit width N for extension domains 8..31 (0 = invalid/reserved subtype or domain)
+$fn: ucf_extension_width(domain: uint64, sub: uint64) -> uint64 {
+    $match: domain {
+        8 => { # timestamp: 0 int64 ns since 1970 UTC, 1 int64 s
+            $if (sub <= 1) { $ret 64; }
+            $ret 0;
+        },
+        9 => { # duration: 0 int64 ns
+            $if (sub == 0) { $ret 64; }
+            $ret 0;
+        },
+        10 => { # uuid: 0 -> 128
+            $if (sub == 0) { $ret 128; }
+            $ret 0;
+        },
+        11 => { # network address: 0 IPv4 32, 1 IPv6 128, 2 MAC 48
+            $if (sub == 0) { $ret 32; }
+            $if (sub == 1) { $ret 128; }
+            $if (sub == 2) { $ret 48; }
+            $ret 0;
+        },
+        12 => { # OS handle: 0 -> 64
+            $if (sub == 0) { $ret 64; }
+            $ret 0;
+        },
+        13 => { # bitset: 0 -> 1
+            $if (sub == 0) { $ret 1; }
+            $ret 0;
+        },
+        16 => { # digest: 0 SHA-256 (256), 1 SHA-512 (512), 2 SHA-384 (384), 3 SHA3-256 (256)
+            $if (sub == 0 || sub == 3) { $ret 256; }
+            $if (sub == 1) { $ret 512; }
+            $if (sub == 2) { $ret 384; }
+            $ret 0;
+        },
+        17 => { # public key: 0 Ed25519 (256), 1 X25519 (256)
+            $if (sub <= 1) { $ret 256; }
+            $ret 0;
+        },
+        18 => { # secret key: 0/1 -> 256
+            $if (sub <= 1) { $ret 256; }
+            $ret 0;
+        },
+        19 => { # elliptic curve point: 0 P-256 comp (264), 1 P-256 uncomp (520), 2 Edwards (256)
+            $if (sub == 0) { $ret 264; }
+            $if (sub == 1) { $ret 520; }
+            $if (sub == 2) { $ret 256; }
+            $ret 0;
+        },
+        20 => { # quaternion: 0 float32x4 (128), 1 float64x4 (256)
+            $if (sub == 0) { $ret 128; }
+            $if (sub == 1) { $ret 256; }
+            $ret 0;
+        },
+        21 => { # interval: 0 int64 pair (128), 1 uint64 pair (128), 2 float64 pair (128)
+            $if (sub <= 2) { $ret 128; }
+            $ret 0;
+        },
+        22 => { # signature: 0 Ed25519 (512)
+            $if (sub == 0) { $ret 512; }
+            $ret 0;
+        },
+        24 => { # graph edge: 0 two uint32 (64), 1 two uint64 (128)
+            $if (sub == 0) { $ret 64; }
+            $if (sub == 1) { $ret 128; }
+            $ret 0;
+        },
+        25 => { # tree node: 0 parent uint32 (32)
+            $if (sub == 0) { $ret 32; }
+            $ret 0;
+        },
+        26 => { # bytecode: 0 byte (8), 1 halfword (16), 2 word (32), 3 unified 64-bit VBF/DCVBF word (64)
+            $if (sub == 0) { $ret 8; }
+            $if (sub == 1) { $ret 16; }
+            $if (sub == 2) { $ret 32; }
+            $if (sub == 3) { $ret 64; }
+            $ret 0;
+        },
+        27 => { # closure reference: content hash (256)
+            $if (sub == 0) { $ret 256; }
+            $ret 0;
+        },
+        28 => { # pattern: utf8 source units (8)
+            $if (sub == 0) { $ret 8; }
+            $ret 0;
+        },
+        _ => { $ret 0; }
+    }
+}
+
+
+# ============================================================================
+# SECTION 3: DTYPE TAG <-> CONTAINER CODE CROSS-REFERENCE (§5) & CANONICAL NaN (§4.1 D5)
+# ============================================================================
+
+$struct: UcfContainerCode {
+    uint64 domain;
+    uint64 subtype;
+    uint64 elem_bits;
+    uint64 flags;
+    uint64 fixed_count; # 0 = arbitrary K, 1 = void singleton (K=1)
+    bool   storable;    # false for never (0x10) / any (0x20)
+}
+
+# §5 Complete mapping from Vetra dtype tag byte (0x00..0xFF) + optional $frac/$decimal params
+$fn: ucf_code_from_dtype_tag(tag: uint8, dec_exp_digits: uint64 = 1, dec_mant_digits: uint64 = 1) -> Option[UcfContainerCode] {
+    $var: uint64 t <- tag as uint64;
+    $var: uint64 hi <- t >&s 4;
+    $var: uint64 lo <- t & 15;
+    $if (t == 0x00) { # void
+        $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 0, subtype: 10, elem_bits: 0, flags: 0, fixed_count: 1, storable: true });
+    }
+    $if (t == 0x10 || t == 0x20) { # never / any
+        $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 0, subtype: 0, elem_bits: 0, flags: 0, fixed_count: 0, storable: false });
+    }
+    $if (t == 0x30) { # bool
+        $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 0, subtype: 0, elem_bits: 1, flags: 0, fixed_count: 0, storable: true });
+    }
+    $if (hi == 0x04) { # signed int 0x40..0x4B
+        $var: uint64 w <- 0;
+        $if (lo <= 7) { w <- 8 <&s lo; }
+        $else $if (lo == 8) { w <- 4; }
+        $else $if (lo == 9) { w <- 2048; }
+        $else $if (lo == 10) { w <- 4096; }
+        $else $if (lo == 11) { w <- 8192; }
+        $if (w == 0) { $ret Option[UcfContainerCode]::None; }
+        $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 0, subtype: 2, elem_bits: w, flags: 0, fixed_count: 0, storable: true });
+    }
+    $if (hi == 0x05) { # unsigned uint 0x50..0x5C
+        $var: uint64 w <- 0;
+        $if (lo <= 7) { w <- 8 <&s lo; }
+        $else $if (lo == 8) { w <- 4; }
+        $else $if (lo == 9) { w <- 2048; }
+        $else $if (lo == 10) { w <- 4096; }
+        $else $if (lo == 11) { w <- 8192; }
+        $else $if (lo == 12) { w <- 16384; }
+        $if (w == 0) { $ret Option[UcfContainerCode]::None; }
+        $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 0, subtype: 3, elem_bits: w, flags: 0, fixed_count: 0, storable: true });
+    }
+    $if (hi == 0x06) { # float & micro float 0x61..0x6E
+        $if (lo >= 1 && lo <= 7) {
+            $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 0, subtype: 4, elem_bits: 8 <&s lo, flags: 0, fixed_count: 0, storable: true });
+        }
+        $if (lo == 8) { # float4-2e1m
+            $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 0, subtype: 6, elem_bits: 4, flags: 0, fixed_count: 0, storable: true });
+        }
+        $if (lo == 9) { # float8-3e4m
+            $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 0, subtype: 6, elem_bits: 8, flags: 0, fixed_count: 0, storable: true });
+        }
+        $if (lo == 10) { # float8-4e3m (E4M3)
+            $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 0, subtype: 6, elem_bits: 8, flags: 1, fixed_count: 0, storable: true });
+        }
+        $if (lo >= 11 && lo <= 14) { # float2k..float16k (2048..16384)
+            $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 0, subtype: 4, elem_bits: 2048 <&s (lo - 11), flags: 0, fixed_count: 0, storable: true });
+        }
+        $ret Option[UcfContainerCode]::None;
+    }
+    $if (t >= 0x70 && t <= 0x72) { # char8, char16, char32
+        $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 0, subtype: 9, elem_bits: 8 <&s lo, flags: 0, fixed_count: 0, storable: true });
+    }
+    $if (hi == 0x08) { # byte 0x80..0x88
+        $var: uint64 w <- 0;
+        $if (lo <= 7) { w <- 8 <&s lo; }
+        $else $if (lo == 8) { w <- 4; }
+        $if (w == 0) { $ret Option[UcfContainerCode]::None; }
+        $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 0, subtype: 1, elem_bits: w, flags: 0, fixed_count: 0, storable: true });
+    }
+    $if (t >= 0x90 && t <= 0x92) { # str/str8, str16, str32
+        $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 2, subtype: lo, elem_bits: 8 <&s lo, flags: 0, fixed_count: 0, storable: true });
+    }
+    $if (t == 0x98 || t == 0x99) { # cstr (sub 3), bstr (sub 4)
+        $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 2, subtype: lo - 5, elem_bits: 8, flags: 0, fixed_count: 0, storable: true });
+    }
+    $if (hi == 0x0A) { # complex family 0xA0..0xAF
+        $if (lo <= 7) { # cmplx-float8..cmplx-float1k -> domain 1, sub 2, 2*width
+            $var: uint64 cw <- 8 <&s lo;
+            $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 1, subtype: 2, elem_bits: 2 * cw, flags: 0, fixed_count: 0, storable: true });
+        }
+        $if (lo >= 8 && lo <= 11) { # cmplx-int8..cmplx-int64 -> sub 0
+            $var: uint64 cw <- 8 <&s (lo - 8);
+            $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 1, subtype: 0, elem_bits: 2 * cw, flags: 0, fixed_count: 0, storable: true });
+        }
+        # cmplx-uint8..cmplx-uint64 -> sub 1
+        $var: uint64 cw <- 8 <&s (lo - 12);
+        $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 1, subtype: 1, elem_bits: 2 * cw, flags: 0, fixed_count: 0, storable: true });
+    }
+    $if (hi == 0x0B) { # $frac(T) -> width variant lo gives component width 8 <&s lo (e.g. 0xB3 -> uint64 W=64, N=129)
+        $if (lo > 3) { $ret Option[UcfContainerCode]::None; }
+        $var: uint64 w <- 8 <&s lo;
+        $ret Option[UcfContainerCode]::Some(UcfContainerCode { domain: 0, subtype: 7, elem_bits: 2 * w + 1, flags: 0, fixed_count: 0, storable: true });
+    }
+    $if (hi == 0x0C) { # $decimal(E, M) -> (0, 8, 1 + 4*(E + M), E - 1)
+        $if (dec_exp_digits < 1 || dec_exp_digits > 32 || dec_mant_digits < 1) {
+            $ret Option[UcfContainerCode]::None;
+        }
+        $ret Option[UcfContainerCode]::Some(UcfContainerCode {
+            domain: 0,
+            subtype: 8,
+            elem_bits: 1 + 4 * (dec_exp_digits + dec_mant_digits),
+            flags: dec_exp_digits - 1,
+            fixed_count: 0,
+            storable: true
+        });
+    }
+    $ret Option[UcfContainerCode]::None;
+}
+
+# Gap G1 explicit code for bfloat16 (0, 5, 16, 0) & micro-float E5M2 (0, 6, 8, 2) & ascii7 (2, 5, 7, 0)
+$fn: ucf_code_bfloat16() -> UcfContainerCode {
+    $ret UcfContainerCode { domain: 0, subtype: 5, elem_bits: 16, flags: 0, fixed_count: 0, storable: true };
+}
+
+$fn: ucf_code_micro_e5m2() -> UcfContainerCode {
+    $ret UcfContainerCode { domain: 0, subtype: 6, elem_bits: 8, flags: 2, fixed_count: 0, storable: true };
+}
+
+$fn: ucf_code_ascii7() -> UcfContainerCode {
+    $ret UcfContainerCode { domain: 2, subtype: 5, elem_bits: 7, flags: 0, fixed_count: 0, storable: true };
+}
+
+# Reverse map container code -> Vetra dtype tag byte (None where §5 notes no language tag: e.g. G1 bfloat16, E5M2, ascii7, int/uint16k custom)
+$fn: ucf_dtype_tag_from_code(domain: uint64, sub: uint64, elem_bits: uint64, flags: uint64) -> Option[uint8] {
+    $if (domain == 0) {
+        $if (sub == 10 && elem_bits == 0) { $ret Option[uint8]::Some(0x00); }
+        $if (sub == 0 && elem_bits == 1 && flags == 0) { $ret Option[uint8]::Some(0x30); }
+        $if (sub == 1 && flags == 0) {
+            $if (elem_bits == 4) { $ret Option[uint8]::Some(0x88); }
+            $var: uint64 l <- 0;
+            $while (l <= 7) {
+                $if (elem_bits == (8 <&s l)) { $ret Option[uint8]::Some((0x80 | l) as uint8); }
+                l <- l + 1;
+            }
+            $ret Option[uint8]::None;
+        }
+        $if (sub == 2 && flags == 0) {
+            $if (elem_bits == 4) { $ret Option[uint8]::Some(0x48); }
+            $if (elem_bits == 2048) { $ret Option[uint8]::Some(0x49); }
+            $if (elem_bits == 4096) { $ret Option[uint8]::Some(0x4A); }
+            $if (elem_bits == 8192) { $ret Option[uint8]::Some(0x4B); }
+            $var: uint64 l <- 0;
+            $while (l <= 7) {
+                $if (elem_bits == (8 <&s l)) { $ret Option[uint8]::Some((0x40 | l) as uint8); }
+                l <- l + 1;
+            }
+            $ret Option[uint8]::None;
+        }
+        $if (sub == 3 && flags == 0) {
+            $if (elem_bits == 4) { $ret Option[uint8]::Some(0x58); }
+            $if (elem_bits == 2048) { $ret Option[uint8]::Some(0x59); }
+            $if (elem_bits == 4096) { $ret Option[uint8]::Some(0x5A); }
+            $if (elem_bits == 8192) { $ret Option[uint8]::Some(0x5B); }
+            $if (elem_bits == 16384) { $ret Option[uint8]::Some(0x5C); }
+            $var: uint64 l <- 0;
+            $while (l <= 7) {
+                $if (elem_bits == (8 <&s l)) { $ret Option[uint8]::Some((0x50 | l) as uint8); }
+                l <- l + 1;
+            }
+            $ret Option[uint8]::None;
+        }
+        $if (sub == 4 && flags == 0) {
+            $if (elem_bits == 2048) { $ret Option[uint8]::Some(0x6B); }
+            $if (elem_bits == 4096) { $ret Option[uint8]::Some(0x6C); }
+            $if (elem_bits == 8192) { $ret Option[uint8]::Some(0x6D); }
+            $if (elem_bits == 16384) { $ret Option[uint8]::Some(0x6E); }
+            $var: uint64 l <- 1;
+            $while (l <= 7) {
+                $if (elem_bits == (8 <&s l)) { $ret Option[uint8]::Some((0x60 | l) as uint8); }
+                l <- l + 1;
+            }
+            $ret Option[uint8]::None;
+        }
+        $if (sub == 6) {
+            $if (elem_bits == 4 && flags == 0) { $ret Option[uint8]::Some(0x68); }
+            $if (elem_bits == 8 && flags == 0) { $ret Option[uint8]::Some(0x69); }
+            $if (elem_bits == 8 && flags == 1) { $ret Option[uint8]::Some(0x6A); }
+            $ret Option[uint8]::None;
+        }
+        $if (sub == 7 && flags == 0) {
+            $if (elem_bits == 17)  { $ret Option[uint8]::Some(0xB0); }
+            $if (elem_bits == 33)  { $ret Option[uint8]::Some(0xB1); }
+            $if (elem_bits == 65)  { $ret Option[uint8]::Some(0xB2); }
+            $if (elem_bits == 129) { $ret Option[uint8]::Some(0xB3); }
+            $ret Option[uint8]::None;
+        }
+        $if (sub == 8) {
+            $ret Option[uint8]::Some(0xC0);
+        }
+        $if (sub == 9 && flags == 0) {
+            $if (elem_bits == 8)  { $ret Option[uint8]::Some(0x70); }
+            $if (elem_bits == 16) { $ret Option[uint8]::Some(0x71); }
+            $if (elem_bits == 32) { $ret Option[uint8]::Some(0x72); }
+            $ret Option[uint8]::None;
+        }
+        $ret Option[uint8]::None;
+    }
+    $if (domain == 1 && flags == 0) {
+        $if (sub == 2) {
+            $var: uint64 l <- 0;
+            $while (l <= 7) {
+                $if (elem_bits == 2 * (8 <&s l)) { $ret Option[uint8]::Some((0xA0 | l) as uint8); }
+                l <- l + 1;
+            }
+        }
+        $if (sub == 0) {
+            $var: uint64 l <- 0;
+            $while (l <= 3) {
+                $if (elem_bits == 2 * (8 <&s l)) { $ret Option[uint8]::Some((0xA8 | l) as uint8); }
+                l <- l + 1;
+            }
+        }
+        $if (sub == 1) {
+            $var: uint64 l <- 0;
+            $while (l <= 3) {
+                $if (elem_bits == 2 * (8 <&s l)) { $ret Option[uint8]::Some((0xAC | l) as uint8); }
+                l <- l + 1;
+            }
+        }
+        $ret Option[uint8]::None;
+    }
+    $if (domain == 2 && flags == 0) {
+        $if (sub == 0 && elem_bits == 8)  { $ret Option[uint8]::Some(0x90); }
+        $if (sub == 1 && elem_bits == 16) { $ret Option[uint8]::Some(0x91); }
+        $if (sub == 2 && elem_bits == 32) { $ret Option[uint8]::Some(0x92); }
+        $if (sub == 3 && elem_bits == 8)  { $ret Option[uint8]::Some(0x98); }
+        $if (sub == 4 && elem_bits == 8)  { $ret Option[uint8]::Some(0x99); }
+        $ret Option[uint8]::None;
+    }
+    $ret Option[uint8]::None;
+}
+
+# §4.1 D5 Canonical Quiet NaN Patterns (0 when format has no NaN, e.g. F4_E2M1)
+$fn: ucf_canonical_nan_f16() -> uint64 { $ret 0x7E00; }
+$fn: ucf_canonical_nan_bf16() -> uint64 { $ret 0x7FC0; }
+$fn: ucf_canonical_nan_f32() -> uint64 { $ret 0x7FC00000; }
+$fn: ucf_canonical_nan_f64() -> uint64 { $ret 0x7FF8000000000000; }
+
+$fn: ucf_canonical_nan_micro(fmt: UcfMicroFloatFormat) -> uint64 {
+    $match: fmt {
+        UcfMicroFloatFormat::F4_E2M1 => { $ret 0; },
+        UcfMicroFloatFormat::F8_E3M4 => { $ret 0x78; },
+        UcfMicroFloatFormat::F8_E4M3 => { $ret 0x7F; },
+        UcfMicroFloatFormat::F8_E5M2 => { $ret 0x7E; }
+    }
+}
+
+$fn: ucf_canonicalize_f16_bits(bits: uint64) -> uint64 {
+    $var: uint64 u <- bits & 0xFFFF;
+    $var: uint64 abs_u <- u & 0x7FFF;
+    $if (abs_u > 0x7C00) { $ret 0x7E00; }
+    $ret u;
+}
+
+$fn: ucf_canonicalize_bf16_bits(bits: uint64) -> uint64 {
+    $var: uint64 u <- bits & 0xFFFF;
+    $var: uint64 abs_u <- u & 0x7FFF;
+    $if (abs_u > 0x7F80) { $ret 0x7FC0; }
+    $ret u;
+}
+
+$fn: ucf_canonicalize_f32_bits(bits: uint64) -> uint64 {
+    $var: uint64 u <- bits & 0xFFFFFFFF;
+    $var: uint64 abs_u <- u & 0x7FFFFFFF;
+    $if (abs_u > 0x7F800000) { $ret 0x7FC00000; }
+    $ret u;
+}
+
+$fn: ucf_canonicalize_f64_bits(bits: uint64) -> uint64 {
+    $var: uint64 abs_u <- bits & 0x7FFFFFFFFFFFFFFF;
+    $if (abs_u > 0x7FF0000000000000) { $ret 0x7FF8000000000000; }
+    $ret bits;
+}
+
+
+# ============================================================================
+# SECTION 4: PROFILES, LIMITS, BITSTREAM, COUNT, ELEMENTS & 64-BIT HEADER (§1..§3, §7, §9, §10)
+# ============================================================================
+
+$enum: UcfAlignMode : uint64 {
+    PACKED     = 0, # 1 bit payload / 1 bit segment
+    BYTE       = 1, # 8 bit / 8 bit
+    WORD32     = 2, # 32 bit / 32 bit
+    WORD64     = 3, # 64 bit / 64 bit
+    CACHELINE  = 4  # 512 bit (64B) payload / 64 bit segment
+}
+
+$enum: UcfLayout : uint64 {
+    PACKED = 0,
+    BYTES  = 1,
+    MAPPED = 2
+}
+
+$enum: UcfLimitClass : uint64 {
+    STORAGE   = 0,
+    NETWORK   = 1,
+    UNTRUSTED = 2
+}
+
+$struct: UcfLimits {
+    uint64 align_lo;
+    uint64 align_hi;
+    uint64 align_write;
+    uint64 little;
+    uint64 max_elem_bits;
+    uint64 max_count;
+    uint64 max_payload_bits;
+    uint64 chunk_limit_bits;
+    uint64 max_depth;
+    uint64 max_rank;
+    uint64 max_children;
+    uint64 allow_user_domains;
+    uint64 allow_local_addresses;
+    uint64 allow_secret_domain;
+    uint64 verify_payload;
+}
+
+$impl: UcfLimits {
+    $fn: make(layout: UcfLayout, klass: UcfLimitClass) -> Result[UcfLimits, UcfError] {
+        $var: UcfLimits lim <- UcfLimits {
+            align_lo: 0, align_hi: 0, align_write: 0, little: 0,
+            max_elem_bits: 0, max_count: 0, max_payload_bits: 0, chunk_limit_bits: 0,
+            max_depth: 0, max_rank: 0, max_children: 0,
+            allow_user_domains: 0, allow_local_addresses: 0, allow_secret_domain: 0,
+            verify_payload: 1
+        };
+        $match: layout {
+            UcfLayout::PACKED => {
+                lim.align_lo <- 0; lim.align_hi <- 0; lim.align_write <- 0; lim.little <- 0;
+            },
+            UcfLayout::BYTES => {
+                lim.align_lo <- 1; lim.align_hi <- 1; lim.align_write <- 1; lim.little <- 0;
+            },
+            UcfLayout::MAPPED => {
+                lim.align_lo <- 2; lim.align_hi <- 4; lim.align_write <- 3; lim.little <- 1;
+            }
+        }
+        $match: klass {
+            UcfLimitClass::STORAGE => {
+                lim.max_elem_bits <- 16777215;
+                lim.max_count <- 70368744177664;      # 2^46
+                lim.max_payload_bits <- 70368744177664;
+                lim.chunk_limit_bits <- 70368744177664;
+                lim.max_depth <- 64;
+                lim.max_rank <- 32;
+                lim.max_children <- 1048576;
+                lim.allow_user_domains <- 1;
+            },
+            UcfLimitClass::NETWORK => {
+                lim.max_elem_bits <- 16777215;
+                lim.max_count <- 4294967296;          # 2^32
+                lim.max_payload_bits <- 4294967296;
+                lim.chunk_limit_bits <- 67108864;     # 2^26
+                lim.max_depth <- 32;
+                lim.max_rank <- 16;
+                lim.max_children <- 65536;
+                lim.allow_user_domains <- 1;
+            },
+            UcfLimitClass::UNTRUSTED => {
+                lim.max_elem_bits <- 1048576;         # 2^20
+                lim.max_count <- 67108864;            # 2^26
+                lim.max_payload_bits <- 67108864;
+                lim.chunk_limit_bits <- 8388608;      # 2^23
+                lim.max_depth <- 16;
+                lim.max_rank <- 8;
+                lim.max_children <- 4096;
+                lim.allow_user_domains <- 0;
+            }
+        }
+        $ret Result[UcfLimits, UcfError]::Ok(lim);
+    }
+
+    $mtd: to_std() -> ValueLimits {
+        $ret ValueLimits {
+            align_lo: $cslf.align_lo,
+            align_hi: $cslf.align_hi,
+            align_write: $cslf.align_write,
+            little: $cslf.little,
+            max_elem_bits: $cslf.max_elem_bits,
+            max_count: $cslf.max_count,
+            max_payload_bits: $cslf.max_payload_bits,
+            chunk_limit_bits: $cslf.chunk_limit_bits,
+            max_depth: $cslf.max_depth,
+            max_rank: $cslf.max_rank,
+            max_children: $cslf.max_children,
+            allow_user_domains: $cslf.allow_user_domains,
+            allow_local_addresses: $cslf.allow_local_addresses,
+            allow_secret_domain: $cslf.allow_secret_domain,
+            verify_payload: $cslf.verify_payload
+        };
+    }
+
+    $fn: from_std(lim: &ValueLimits) -> UcfLimits {
+        $ret UcfLimits {
+            align_lo: lim.align_lo,
+            align_hi: lim.align_hi,
+            align_write: lim.align_write,
+            little: lim.little,
+            max_elem_bits: lim.max_elem_bits,
+            max_count: lim.max_count,
+            max_payload_bits: lim.max_payload_bits,
+            chunk_limit_bits: lim.chunk_limit_bits,
+            max_depth: lim.max_depth,
+            max_rank: lim.max_rank,
+            max_children: lim.max_children,
+            allow_user_domains: lim.allow_user_domains,
+            allow_local_addresses: lim.allow_local_addresses,
+            allow_secret_domain: lim.allow_secret_domain,
+            verify_payload: lim.verify_payload
+        };
+    }
+
+    $mtd: with_secret_domain(allow: bool) -> UcfLimits {
+        $var: UcfLimits out <- $cslf;
+        $if (allow) { out.allow_secret_domain <- 1; } $else { out.allow_secret_domain <- 0; }
+        $ret out;
+    }
+
+    $mtd: with_local_addresses(allow: bool) -> UcfLimits {
+        $var: UcfLimits out <- $cslf;
+        $if (allow) { out.allow_local_addresses <- 1; } $else { out.allow_local_addresses <- 0; }
+        $ret out;
+    }
+
+    $mtd: with_verify_payload(verify: bool) -> UcfLimits {
+        $var: UcfLimits out <- $cslf;
+        $if (verify) { out.verify_payload <- 1; } $else { out.verify_payload <- 0; }
+        $ret out;
+    }
+
+    $mtd: with_align_write(mode: UcfAlignMode) -> UcfLimits {
+        $var: UcfLimits out <- $cslf;
+        out.align_write <- mode as uint64;
+        $ret out;
+    }
+}
+
+$struct: UcfHeader {
+    uint64 kind;         # 0 = value segment, 1 = end marker
+    uint64 start;        # bit offset of segment start
+    uint64 run_meta;
+    uint64 align;
+    uint64 planar;
+    uint64 little;
+    uint64 dim;
+    uint64 sealed;
+    uint64 encrypted;
+    uint64 compressed;
+    uint64 continued;
+    uint64 b;
+    uint64 count;
+    uint64 mode;
+    uint64 domain;
+    uint64 subtype;
+    uint64 flags;
+    uint64 elem_bits;
+    uint64 payload_bits;
+    uint64 data_start;
+    uint64 payload_end;
+    uint64 end;
+}
+
+$impl: UcfHeader {
+    $fn: empty() -> UcfHeader {
+        $ret UcfHeader {
+            kind: 0, start: 0, run_meta: 0, align: 0, planar: 0, little: 0, dim: 0,
+            sealed: 0, encrypted: 0, compressed: 0, continued: 0, b: 0, count: 0, mode: 0,
+            domain: 0, subtype: 0, flags: 0, elem_bits: 0, payload_bits: 0,
+            data_start: 0, payload_end: 0, end: 0
+        };
+    }
+
+    $mtd: to_std() -> ContainerHeader {
+        $ret ContainerHeader {
+            kind: $cslf.kind, start: $cslf.start, run_meta: $cslf.run_meta,
+            align: $cslf.align, planar: $cslf.planar, little: $cslf.little, dim: $cslf.dim,
+            sealed: $cslf.sealed, encrypted: $cslf.encrypted, compressed: $cslf.compressed,
+            continued: $cslf.continued, b: $cslf.b, count: $cslf.count, mode: $cslf.mode,
+            domain: $cslf.domain, subtype: $cslf.subtype, flags: $cslf.flags,
+            elem_bits: $cslf.elem_bits, payload_bits: $cslf.payload_bits,
+            data_start: $cslf.data_start, payload_end: $cslf.payload_end, end: $cslf.end
+        };
+    }
+
+    $fn: from_std(h: &ContainerHeader) -> UcfHeader {
+        $ret UcfHeader {
+            kind: h.kind, start: h.start, run_meta: h.run_meta,
+            align: h.align, planar: h.planar, little: h.little, dim: h.dim,
+            sealed: h.sealed, encrypted: h.encrypted, compressed: h.compressed,
+            continued: h.continued, b: h.b, count: h.count, mode: h.mode,
+            domain: h.domain, subtype: h.subtype, flags: h.flags,
+            elem_bits: h.elem_bits, payload_bits: h.payload_bits,
+            data_start: h.data_start, payload_end: h.payload_end, end: h.end
+        };
+    }
+
+    # §14 Total bytes needed up to h.end (byte-aligned up)
+    $mtd: end_byte() -> uint64 {
+        $ret ($cslf.end + 7) >&s 3;
+    }
+
+    $mtd: element_bit_offset(i: uint64) -> uint64 {
+        $ret $cslf.data_start + i * $cslf.elem_bits;
+    }
+}
+
+# --- Bitstream primitives (delegating & Vetra $lang: 6 clean) ---
+
+$fn: ucf_bits_mask(n: uint64) -> uint64 {
+    $if (n >= 64) { $ret UCF_ALL_ONES; }
+    $ret (1 <&s n) - 1;
+}
+
+$fn: ucf_bits_inside(b: &[uint8], pos: uint64, n: uint64) -> bool {
+    $var: uint64 total <- b.len * 8;
+    $if (pos > total) { $ret false; }
+    $ret n <= total - pos;
+}
+
+$fn: ucf_bits_length(v: uint64) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 x <- v;
+    $while (x != 0) {
+        n <- n + 1;
+        x <- x >&s 1;
+    }
+    $ret n;
+}
+
+$fn: ucf_bits_get(b: &[uint8], pos: uint64, n: uint64) -> uint64 {
+    $ret value_container_bits_get(b, pos, n);
+}
+
+$fn: ucf_bits_put(b: &[uint8], pos: uint64, n: uint64, v: uint64) {
+    value_container_bits_put(b, pos, n, v);
+    $ret;
+}
+
+$fn: ucf_bits_copy(src: &[uint8], sp: uint64, dst: &[uint8], dp: uint64, n: uint64) {
+    value_container_bits_copy(src, sp, dst, dp, n);
+    $ret;
+}
+
+$fn: ucf_bits_zero(b: &[uint8], pos: uint64, n: uint64) -> bool {
+    $ret value_container_bits_zero(b, pos, n);
+}
+
+$fn: ucf_load_be(b: &[uint8], at: uint64, n: uint64) -> uint64 {
+    $ret value_container_load_be(b, at, n);
+}
+
+$fn: ucf_load_le(b: &[uint8], at: uint64, n: uint64) -> uint64 {
+    $ret value_container_load_le(b, at, n);
+}
+
+$fn: ucf_store_be(b: &[uint8], at: uint64, n: uint64, v: uint64) {
+    value_container_store_be(b, at, n, v);
+    $ret;
+}
+
+$fn: ucf_store_le(b: &[uint8], at: uint64, n: uint64, v: uint64) {
+    value_container_store_le(b, at, n, v);
+    $ret;
+}
+
+# --- Alignment & Count K ---
+
+$fn: ucf_align_payload_bits(mode: uint64) -> uint64 {
+    $ret value_container_align_payload_bits(mode);
+}
+
+$fn: ucf_align_segment_bits(mode: uint64) -> uint64 {
+    $ret value_container_align_segment_bits(mode);
+}
+
+$fn: ucf_align_up(x: uint64, a: uint64) -> uint64 {
+    $ret value_container_align_up(x, a);
+}
+
+$fn: ucf_count_width(k: uint64, mode: uint64) -> uint64 {
+    $ret value_container_count_width(k, mode);
+}
+
+$fn: ucf_count_read(b: &[uint8], pos: uint64, width: uint64, little: uint64) -> uint64 {
+    $ret value_container_count_read(b, pos, width, little);
+}
+
+$fn: ucf_count_write(b: &[uint8], pos: uint64, width: uint64, little: uint64, k: uint64) {
+    value_container_count_write(b, pos, width, little, k);
+    $ret;
+}
+
+# --- Element indexing & byte order (D11) ---
+
+$fn: ucf_pattern_reversed(little: uint64, n: uint64) -> bool {
+    $ret value_container_pattern_reversed(little, n);
+}
+
+$fn: ucf_element_start(h: &UcfHeader, i: uint64) -> uint64 {
+    $ret h.data_start + i * h.elem_bits;
+}
+
+$fn: ucf_pattern_get(b: &[uint8], estart: uint64, n: uint64, little: uint64, off: uint64, w: uint64) -> uint64 {
+    $ret value_container_pattern_get(b, estart, n, little, off, w);
+}
+
+$fn: ucf_element_get(b: &[uint8], h: &UcfHeader, i: uint64) -> uint64 {
+    $var: ContainerHeader sh <- h.to_std();
+    $ret value_container_element_get(b, &sh, i);
+}
+
+$fn: ucf_element_put(b: &[uint8], h: &UcfHeader, i: uint64, v: uint64) {
+    $var: ContainerHeader sh <- h.to_std();
+    value_container_element_put(b, &sh, i, v);
+    $ret;
+}
+
+# --- Fixed part header checks, encode & decode ---
+
+$fn: ucf_float_width_ok(n: uint64) -> bool {
+    $ret value_container_float_width_ok(n);
+}
+
+$fn: ucf_float_exp_bits(n: uint64) -> uint64 {
+    $ret value_container_float_exp_bits(n);
+}
+
+$fn: ucf_field_read(b: &[uint8], pos: uint64, nbytes: uint64, little: uint64) -> uint64 {
+    $ret value_container_field_read(b, pos, nbytes, little);
+}
+
+$fn: ucf_field_write(b: &[uint8], pos: uint64, nbytes: uint64, little: uint64, v: uint64) {
+    value_container_field_write(b, pos, nbytes, little, v);
+    $ret;
+}
+
+$fn: ucf_scalar_check(sub: uint64, n: uint64, flags: uint64, k: uint64) -> UcfError {
+    $ret ucf_error_from_code(value_container_scalar_check(sub, n, flags, k));
+}
+
+$fn: ucf_complex_check(sub: uint64, n: uint64, flags: uint64) -> UcfError {
+    $ret ucf_error_from_code(value_container_complex_check(sub, n, flags));
+}
+
+$fn: ucf_text_check(sub: uint64, n: uint64, flags: uint64, k: uint64) -> UcfError {
+    $ret ucf_error_from_code(value_container_text_check(sub, n, flags, k));
+}
+
+$fn: ucf_media_check(domain: uint64, sub: uint64, n: uint64, flags: uint64) -> UcfError {
+    $ret ucf_error_from_code(value_container_media_check(domain, sub, n, flags));
+}
+
+$fn: ucf_address_width(sub: uint64) -> uint64 {
+    $ret value_container_address_width(sub);
+}
+
+$fn: ucf_domain_check(lim: &UcfLimits, h: &UcfHeader) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: ContainerHeader sh <- h.to_std();
+    $ret ucf_error_from_code(value_container_domain_check(&sl, &sh));
+}
+
+$fn: ucf_run_meta_check(lim: &UcfLimits, h: &UcfHeader) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: ContainerHeader sh <- h.to_std();
+    $ret ucf_error_from_code(value_container_run_meta_check(&sl, &sh));
+}
+
+$fn: ucf_header_layout(lim: &UcfLimits, h: &UcfHeader) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: ContainerHeader sh <- h.to_std();
+    $var: int64 st <- value_container_header_layout(&sl, &sh);
+    *h <- UcfHeader::from_std(&sh);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_header_decode(buf: &[uint8], start: uint64, lim: &UcfLimits, h: &UcfHeader) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: ContainerHeader sh <- h.to_std();
+    $var: int64 st <- value_container_header_decode(buf, start, &sl, &sh);
+    *h <- UcfHeader::from_std(&sh);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_header_encode(lim: &UcfLimits, h: &UcfHeader, dst: &[uint8]) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: ContainerHeader sh <- h.to_std();
+    $var: int64 st <- value_container_header_encode(&sl, &sh, dst);
+    *h <- UcfHeader::from_std(&sh);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_end_encode(lim: &UcfLimits, start: uint64, dst: &[uint8], end: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $ret ucf_error_from_code(value_container_end_encode(&sl, start, dst, end));
+}
+
+
+# ============================================================================
+# SECTION 5: VALUE VERIFIERS, COMPOSITE DOMAINS, CANONICAL CODEC,
+#            TRANSCODING & COMPRESSED WRAPPER (§4, §6, §8, §10, §17)
+# ============================================================================
+
+$fn: ucf_gcd(a: uint64, b: uint64) -> uint64 {
+    $ret value_container_gcd(a, b);
+}
+
+$fn: ucf_scalar_verify(b: &[uint8], h: &UcfHeader, lim: &UcfLimits) -> UcfError {
+    $var: ContainerHeader sh <- h.to_std();
+    $var: ValueLimits sl <- lim.to_std();
+    $ret ucf_error_from_code(value_container_scalar_verify(b, &sh, &sl));
+}
+
+$fn: ucf_text_verify(b: &[uint8], h: &UcfHeader, lim: &UcfLimits) -> UcfError {
+    $var: ContainerHeader sh <- h.to_std();
+    $var: ValueLimits sl <- lim.to_std();
+    $ret ucf_error_from_code(value_container_text_verify(b, &sh, &sl));
+}
+
+$fn: ucf_address_resolve(b: &[uint8], h: &UcfHeader, i: uint64, target_byte: &uint64, length_bytes: &uint64) -> UcfError {
+    $var: ContainerHeader sh <- h.to_std();
+    $ret ucf_error_from_code(value_container_address_resolve(b, &sh, i, target_byte, length_bytes));
+}
+
+$fn: ucf_address_verify(b: &[uint8], h: &UcfHeader, lim: &UcfLimits) -> UcfError {
+    $var: ContainerHeader sh <- h.to_std();
+    $var: ValueLimits sl <- lim.to_std();
+    $ret ucf_error_from_code(value_container_address_verify(b, &sh, &sl));
+}
+
+$fn: ucf_tensor_hint(rank: uint64) -> uint64 {
+    $ret value_container_tensor_hint(rank);
+}
+
+$fn: ucf_tensor_verify(b: &[uint8], h: &UcfHeader, lim: &UcfLimits) -> UcfError {
+    $var: ContainerHeader sh <- h.to_std();
+    $var: ValueLimits sl <- lim.to_std();
+    $ret ucf_error_from_code(value_container_tensor_verify(b, &sh, &sl));
+}
+
+$fn: ucf_tensor_encode(
+    lim: &UcfLimits, subtype: uint64, flags: uint64, rank: uint64,
+    dims: &[uint64], strides: &[uint64], element: &UcfHeader,
+    payload: &[uint8], dst: &[uint8], start: uint64, out: &UcfHeader
+) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: ContainerHeader se <- element.to_std();
+    $var: ContainerHeader so <- out.to_std();
+    $var: int64 st <- value_container_tensor_encode(&sl, subtype, flags, rank, dims, strides, &se, payload, dst, start, &so);
+    *element <- UcfHeader::from_std(&se);
+    *out <- UcfHeader::from_std(&so);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_bits_compare(b: &[uint8], p1: uint64, n1: uint64, p2: uint64, n2: uint64) -> int64 {
+    $ret value_container_bits_compare(b, p1, n1, p2, n2);
+}
+
+$fn: ucf_verify_segment(b: &[uint8], start: uint64, lim: &UcfLimits, depth: uint64, h: &UcfHeader) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: ContainerHeader sh <- h.to_std();
+    $var: int64 st <- value_container_verify_segment(b, start, &sl, depth, &sh);
+    *h <- UcfHeader::from_std(&sh);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_verify_chain(b: &[uint8], start: uint64, lim: &UcfLimits, depth: uint64, end: &uint64, sealed: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $ret ucf_error_from_code(value_container_verify_chain(b, start, &sl, depth, end, sealed));
+}
+
+$fn: ucf_verify_value(b: &[uint8], start: uint64, lim: &UcfLimits, depth: uint64, end: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $ret ucf_error_from_code(value_container_verify_value(b, start, &sl, depth, end));
+}
+
+$fn: ucf_struct_encode(lim: &UcfLimits, subtype: uint64, body: &[uint8], body_bits: uint64, dst: &[uint8], start: uint64, out: &UcfHeader) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: ContainerHeader so <- out.to_std();
+    $var: int64 st <- value_container_struct_encode(&sl, subtype, body, body_bits, dst, start, &so);
+    *out <- UcfHeader::from_std(&so);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_struct_indexed_body(lim: &UcfLimits, src: &[uint8], child_bytes: &[uint64], f: uint64, dst: &[uint8], body_bits: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $ret ucf_error_from_code(value_container_struct_indexed_body(&sl, src, child_bytes, f, dst, body_bits));
+}
+
+# §6.1 O(1) indexed field bit range lookup: returns [field_start_bit, field_end_bit)
+$fn: ucf_struct_indexed_field_range(lim: &UcfLimits, b: &[uint8], struct_hdr: &UcfHeader, field_idx: uint64, field_start_bit: &uint64, field_end_bit: &uint64) -> UcfError {
+    $if (struct_hdr.domain != 5 || struct_hdr.subtype != 1) {
+        $ret UcfError::BAD_DOMAIN_OR_SUBTYPE;
+    }
+    $var: uint64 bs <- struct_hdr.data_start;
+    $var: uint64 be <- struct_hdr.payload_end;
+    $if ((bs & 7) != 0 || ((be - bs) & 7) != 0 || be - bs < 32) {
+        $ret UcfError::BAD_STRUCT;
+    }
+    $var: uint64 f <- ucf_field_read(b, bs, 4, struct_hdr.little);
+    $if (field_idx >= f) {
+        $ret UcfError::BAD_STRUCT;
+    }
+    $var: uint64 rel <- ucf_field_read(b, bs + 32 + 32 * field_idx, 4, struct_hdr.little);
+    $var: uint64 fstart <- bs + rel * 8;
+    $if (fstart >= be) {
+        $ret UcfError::BAD_STRUCT;
+    }
+    $var: uint64 fend <- 0;
+    $var: UcfError err <- ucf_verify_value(b, fstart, lim, 1, &fend);
+    $if (err != UcfError::OK) { $ret err; }
+    *field_start_bit <- fstart;
+    *field_end_bit <- fend;
+    $ret UcfError::OK;
+}
+
+# §6.1 Variant struct builder (two sequential children: uint scalar tag + value segment)
+$fn: ucf_struct_variant_encode(
+    lim: &UcfLimits, case_tag: uint64, val_segment: &[uint8], val_bits: uint64,
+    body_scratch: &[uint8], dst: &[uint8], start: uint64, out: &UcfHeader
+) -> UcfError {
+    $var: UcfHeader tag_h <- UcfHeader::empty();
+    $var: Arr[uint64:1] tag_arr <- [case_tag; 1];
+    $var: UcfError err <- ucf_encode_elements(lim, 0, 3, 0, 32, tag_arr[0:1], 0, 0, body_scratch, 0, &tag_h);
+    $if (err != UcfError::OK) { $ret err; }
+    $if (!ucf_bits_inside(body_scratch, tag_h.end, val_bits) || !ucf_bits_inside(val_segment, 0, val_bits)) {
+        $ret UcfError::DESTINATION_TOO_SMALL;
+    }
+    ucf_bits_copy(val_segment, 0, body_scratch, tag_h.end, val_bits);
+    $var: uint64 total_bits <- tag_h.end + val_bits;
+    $ret ucf_struct_encode(lim, 3, body_scratch, total_bits, dst, start, out);
+}
+
+$fn: ucf_encode_payload(
+    lim: &UcfLimits, domain: uint64, subtype: uint64, flags: uint64, n: uint64,
+    count: uint64, planar: uint64, dim: uint64, payload: &[uint8], dst: &[uint8],
+    start: uint64, out: &UcfHeader
+) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: ContainerHeader so <- out.to_std();
+    $var: int64 st <- value_container_encode_payload(&sl, domain, subtype, flags, n, count, planar, dim, payload, dst, start, &so);
+    *out <- UcfHeader::from_std(&so);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_encode_elements(
+    lim: &UcfLimits, domain: uint64, subtype: uint64, flags: uint64, n: uint64,
+    values: &[uint64], planar: uint64, dim: uint64, dst: &[uint8],
+    start: uint64, out: &UcfHeader
+) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: ContainerHeader so <- out.to_std();
+    $var: int64 st <- value_container_encode_elements(&sl, domain, subtype, flags, n, values, planar, dim, dst, start, &so);
+    *out <- UcfHeader::from_std(&so);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_encode_chunked(
+    lim: &UcfLimits, domain: uint64, subtype: uint64, flags: uint64, n: uint64,
+    count: uint64, payload: &[uint8], dst: &[uint8], start: uint64, end: &uint64
+) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $ret ucf_error_from_code(value_container_encode_chunked(&sl, domain, subtype, flags, n, count, payload, dst, start, end));
+}
+
+$fn: ucf_encode_end(lim: &UcfLimits, dst: &[uint8], start: uint64, end: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $ret ucf_error_from_code(value_container_encode_end(&sl, dst, start, end));
+}
+
+$fn: ucf_decode_value(b: &[uint8], start: uint64, lim: &UcfLimits, h: &UcfHeader, end: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: ContainerHeader sh <- h.to_std();
+    $var: int64 st <- value_container_decode_value(b, start, &sl, &sh, end);
+    *h <- UcfHeader::from_std(&sh);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_canonical_check(b: &[uint8], lim: &UcfLimits, marker: uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $ret ucf_error_from_code(value_container_canonical_check(b, &sl, marker));
+}
+
+# §4.1.1 Compressed wrapper descriptor & encode/inspect (header [codec:u16][raw_len:u64][frame])
+$struct: UcfCompressedMeta {
+    uint64 codec_id;
+    uint64 raw_length;
+    uint64 frame_offset_bytes;
+    uint64 frame_length_bytes;
+}
+
+$fn: ucf_compressed_wrapper_encode(
+    lim: &UcfLimits, codec_id: uint64, raw_length: uint64, frame: &[uint8],
+    scratch: &[uint8], dst: &[uint8], start: uint64, out: &UcfHeader
+) -> UcfError {
+    $if (frame.len > 0xFFFFFFFFFFFFFFF5) { $ret UcfError::SIZE_OVERFLOW; }
+    $var: uint64 need_bytes <- 10 + frame.len;
+    $if (scratch.len < need_bytes) { $ret UcfError::DESTINATION_TOO_SMALL; }
+    ucf_field_write(scratch, 0,  2, lim.little, codec_id);
+    ucf_field_write(scratch, 16, 8, lim.little, raw_length);
+    $var: uint64 i <- 0;
+    $while (i < frame.len) {
+        scratch[10 + i] <- frame[i];
+        i <- i + 1;
+    }
+    $var: ContainerHeader sh <- out.to_std();
+    sh.kind <- 0; sh.start <- start; sh.planar <- 0; sh.dim <- 0;
+    sh.sealed <- 0; sh.encrypted <- 0; sh.compressed <- 1; sh.continued <- 0;
+    sh.count <- need_bytes; sh.domain <- 0; sh.subtype <- 1; sh.flags <- 0; sh.elem_bits <- 8;
+    $var: ValueLimits sl <- lim.to_std();
+    $var: int64 st <- value_container_header_encode(&sl, &sh, dst);
+    $if (st != 0) { $ret ucf_error_from_code(st); }
+    value_container_bits_copy(scratch, 0, dst, sh.data_start, sh.payload_bits);
+    st <- value_container_verify_segment(dst, start, &sl, 0, &sh);
+    *out <- UcfHeader::from_std(&sh);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_compressed_wrapper_inspect(lim: &UcfLimits, buf: &[uint8], start: uint64, meta: &UcfCompressedMeta) -> UcfError {
+    $var: UcfHeader h <- UcfHeader::empty();
+    $var: uint64 end <- 0;
+    $var: UcfError err <- ucf_decode_value(buf, start, lim, &h, &end);
+    $if (err != UcfError::OK) { $ret err; }
+    $if (h.compressed == 0 || h.domain != 0 || h.subtype != 1 || h.elem_bits != 8 || h.count < 10) {
+        $ret UcfError::UNSUPPORTED_TRANSFORM;
+    }
+    $var: uint64 dpos <- h.data_start;
+    meta.codec_id <- ucf_field_read(buf, dpos, 2, h.little);
+    meta.raw_length <- ucf_field_read(buf, dpos + 16, 8, h.little);
+    meta.frame_offset_bytes <- (dpos + 80) >&s 3;
+    meta.frame_length_bytes <- h.count - 10;
+    $ret UcfError::OK;
+}
+
+# §8 / §17 Segment transcode across layouts (packed <-> bytes <-> mapped) for dense segments (N <= 64)
+$fn: ucf_transcode_segment(
+    src_lim: &UcfLimits, dst_lim: &UcfLimits, src: &[uint8], src_start: uint64,
+    dst: &[uint8], dst_start: uint64, out_hdr: &UcfHeader
+) -> UcfError {
+    $var: UcfHeader sh <- UcfHeader::empty();
+    $var: UcfError err <- ucf_header_decode(src, src_start, src_lim, &sh);
+    $if (err != UcfError::OK) { $ret err; }
+    $if (sh.kind != 0 || sh.domain == 5 || sh.domain == 6 || sh.sealed != 0 || sh.encrypted != 0 || sh.continued != 0) {
+        $ret UcfError::UNSUPPORTED_TRANSFORM;
+    }
+    $if (sh.elem_bits > 64) { $ret UcfError::UNSUPPORTED_WIDTH; }
+    $var: UcfHeader dh <- sh;
+    dh.start <- dst_start;
+    dh.align <- dst_lim.align_write;
+    dh.little <- dst_lim.little;
+    err <- ucf_header_encode(dst_lim, &dh, dst);
+    $if (err != UcfError::OK) { $ret err; }
+    $var: uint64 i <- 0;
+    $while (i < sh.count) {
+        $var: uint64 v <- ucf_element_get(src, &sh, i);
+        ucf_element_put(dst, &dh, i, v);
+        i <- i + 1;
+    }
+    err <- ucf_verify_segment(dst, dst_start, dst_lim, 0, &dh);
+    *out_hdr <- dh;
+    $ret err;
+}
+
+
+# ============================================================================
+# SECTION 6: RECORD BUILDER/READER & CRYPTOGRAPHIC ENVELOPE (§8, §11, §13)
+# ============================================================================
+
+$struct: UcfRecordWriter {
+    uint64 pos;
+    int64  status;
+}
+
+$struct: UcfRecordReader {
+    uint64 pos;
+    uint64 end;
+}
+
+$impl: UcfRecordWriter {
+    $fn: new() -> UcfRecordWriter {
+        $ret UcfRecordWriter { pos: 0, status: 0 };
+    }
+
+    $mtd: to_std() -> RecordWriter {
+        $ret RecordWriter { pos: $cslf.pos, status: $cslf.status };
+    }
+
+    $fn: from_std(w: &RecordWriter) -> UcfRecordWriter {
+        $ret UcfRecordWriter { pos: w.pos, status: w.status };
+    }
+}
+
+$impl: UcfRecordReader {
+    $fn: new() -> UcfRecordReader {
+        $ret UcfRecordReader { pos: 0, end: 0 };
+    }
+
+    $mtd: to_std() -> RecordReader {
+        $ret RecordReader { pos: $cslf.pos, end: $cslf.end };
+    }
+
+    $fn: from_std(rd: &RecordReader) -> UcfRecordReader {
+        $ret UcfRecordReader { pos: rd.pos, end: rd.end };
+    }
+}
+
+$fn: ucf_record_begin(w: &UcfRecordWriter) {
+    w.pos <- 0;
+    w.status <- 0;
+    $ret;
+}
+
+$fn: ucf_record_put_run(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8], domain: uint64, sub: uint64, n: uint64, v: &[uint64]) {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordWriter sw <- w.to_std();
+    value_container_record_put_run(&sl, &sw, body, domain, sub, n, v);
+    *w <- UcfRecordWriter::from_std(&sw);
+    $ret;
+}
+
+$fn: ucf_record_put_scalar(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8], sub: uint64, n: uint64, v: uint64) {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordWriter sw <- w.to_std();
+    value_container_record_put_scalar(&sl, &sw, body, sub, n, v);
+    *w <- UcfRecordWriter::from_std(&sw);
+    $ret;
+}
+
+$fn: ucf_record_put_uint(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8], v: uint64) {
+    ucf_record_put_scalar(lim, w, body, 3, 64, v);
+    $ret;
+}
+
+$fn: ucf_record_put_int(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8], v: int64) {
+    ucf_record_put_scalar(lim, w, body, 2, 64, v as uint64);
+    $ret;
+}
+
+$fn: ucf_record_put_void(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8]) {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordWriter sw <- w.to_std();
+    value_container_record_put_void(&sl, &sw, body);
+    *w <- UcfRecordWriter::from_std(&sw);
+    $ret;
+}
+
+$fn: ucf_record_put_int_run(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8], n: uint64, v: &[uint64]) {
+    ucf_record_put_run(lim, w, body, 0, 2, n, v);
+    $ret;
+}
+
+$fn: ucf_record_put_float_run(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8], n: uint64, v: &[uint64]) {
+    ucf_record_put_run(lim, w, body, 0, 4, n, v);
+    $ret;
+}
+
+$fn: ucf_record_put_text(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8], s: &[uint8]) {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordWriter sw <- w.to_std();
+    value_container_record_put_text(&sl, &sw, body, s);
+    *w <- UcfRecordWriter::from_std(&sw);
+    $ret;
+}
+
+$fn: ucf_record_put_bytes(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8], b: &[uint8]) {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordWriter sw <- w.to_std();
+    value_container_record_put_bytes(&sl, &sw, body, b);
+    *w <- UcfRecordWriter::from_std(&sw);
+    $ret;
+}
+
+$fn: ucf_record_put_tensor(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8], edomain: uint64, esub: uint64, en: uint64, rank: uint64, dims: &[uint64], payload: &[uint8], ecount: uint64) {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordWriter sw <- w.to_std();
+    value_container_record_put_tensor(&sl, &sw, body, edomain, esub, en, rank, dims, payload, ecount);
+    *w <- UcfRecordWriter::from_std(&sw);
+    $ret;
+}
+
+$fn: ucf_record_put_address_hash(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8], data: &[uint8]) {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordWriter sw <- w.to_std();
+    value_container_record_put_address_hash(&sl, &sw, body, data);
+    *w <- UcfRecordWriter::from_std(&sw);
+    $ret;
+}
+
+$fn: ucf_record_put_address_store(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8], store_id: uint64, offset: uint64, length: uint64) {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordWriter sw <- w.to_std();
+    value_container_record_put_address_store(&sl, &sw, body, store_id, offset, length);
+    *w <- UcfRecordWriter::from_std(&sw);
+    $ret;
+}
+
+$fn: ucf_record_put_child(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8], seg: &[uint8], bits: uint64) {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordWriter sw <- w.to_std();
+    value_container_record_put_child(&sl, &sw, body, seg, bits);
+    *w <- UcfRecordWriter::from_std(&sw);
+    $ret;
+}
+
+$fn: ucf_record_put_nested(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8], inner: &UcfRecordWriter, inner_body: &[uint8], scratch: &[uint8]) {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordWriter sw <- w.to_std();
+    $var: RecordWriter si <- inner.to_std();
+    value_container_record_put_nested(&sl, &sw, body, &si, inner_body, scratch);
+    *w <- UcfRecordWriter::from_std(&sw);
+    *inner <- UcfRecordWriter::from_std(&si);
+    $ret;
+}
+
+$fn: ucf_record_finish(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8], dst: &[uint8], start: uint64, end: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordWriter sw <- w.to_std();
+    $var: int64 st <- value_container_record_finish(&sl, &sw, body, dst, start, end);
+    *w <- UcfRecordWriter::from_std(&sw);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_record_open(lim: &UcfLimits, buf: &[uint8], start: uint64, rd: &UcfRecordReader, end: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordReader sr <- rd.to_std();
+    $var: int64 st <- value_container_record_open(&sl, buf, start, &sr, end);
+    *rd <- UcfRecordReader::from_std(&sr);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_record_peek(lim: &UcfLimits, buf: &[uint8], rd: &UcfRecordReader, c: &UcfHeader) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordReader sr <- rd.to_std();
+    $var: ContainerHeader sc <- c.to_std();
+    $var: int64 st <- value_container_record_peek(&sl, buf, &sr, &sc);
+    *c <- UcfHeader::from_std(&sc);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_record_close(rd: &UcfRecordReader) -> UcfError {
+    $var: RecordReader sr <- rd.to_std();
+    $ret ucf_error_from_code(value_container_record_close(&sr));
+}
+
+$fn: ucf_record_next_uint(lim: &UcfLimits, buf: &[uint8], rd: &UcfRecordReader, v: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordReader sr <- rd.to_std();
+    $var: int64 st <- value_container_record_next_uint(&sl, buf, &sr, v);
+    *rd <- UcfRecordReader::from_std(&sr);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_record_next_int(lim: &UcfLimits, buf: &[uint8], rd: &UcfRecordReader, v: &int64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordReader sr <- rd.to_std();
+    $var: int64 st <- value_container_record_next_int(&sl, buf, &sr, v);
+    *rd <- UcfRecordReader::from_std(&sr);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_record_next_scalar(lim: &UcfLimits, buf: &[uint8], rd: &UcfRecordReader, v: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordReader sr <- rd.to_std();
+    $var: int64 st <- value_container_record_next_scalar(&sl, buf, &sr, v);
+    *rd <- UcfRecordReader::from_std(&sr);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_record_next_text(lim: &UcfLimits, buf: &[uint8], rd: &UcfRecordReader, dst: &[uint8], len: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordReader sr <- rd.to_std();
+    $var: int64 st <- value_container_record_next_text(&sl, buf, &sr, dst, len);
+    *rd <- UcfRecordReader::from_std(&sr);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_record_next_bytes(lim: &UcfLimits, buf: &[uint8], rd: &UcfRecordReader, dst: &[uint8], len: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordReader sr <- rd.to_std();
+    $var: int64 st <- value_container_record_next_bytes(&sl, buf, &sr, dst, len);
+    *rd <- UcfRecordReader::from_std(&sr);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_record_next_text_limited(lim: &UcfLimits, buf: &[uint8], rd: &UcfRecordReader, dst: &[uint8], len: &uint64, max: uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordReader sr <- rd.to_std();
+    $var: int64 st <- value_container_record_next_text_limited(&sl, buf, &sr, dst, len, max);
+    *rd <- UcfRecordReader::from_std(&sr);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_record_next_bytes_limited(lim: &UcfLimits, buf: &[uint8], rd: &UcfRecordReader, dst: &[uint8], len: &uint64, max: uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordReader sr <- rd.to_std();
+    $var: int64 st <- value_container_record_next_bytes_limited(&sl, buf, &sr, dst, len, max);
+    *rd <- UcfRecordReader::from_std(&sr);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_record_next_run(lim: &UcfLimits, buf: &[uint8], rd: &UcfRecordReader, dst: &[uint64], count: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordReader sr <- rd.to_std();
+    $var: int64 st <- value_container_record_next_run(&sl, buf, &sr, dst, count);
+    *rd <- UcfRecordReader::from_std(&sr);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_record_next_tensor(lim: &UcfLimits, buf: &[uint8], rd: &UcfRecordReader, dims: &[uint64], payload: &[uint8], e: &UcfHeader, rank: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordReader sr <- rd.to_std();
+    $var: ContainerHeader se <- e.to_std();
+    $var: int64 st <- value_container_record_next_tensor(&sl, buf, &sr, dims, payload, &se, rank);
+    *rd <- UcfRecordReader::from_std(&sr);
+    *e <- UcfHeader::from_std(&se);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_record_next_address_hash(lim: &UcfLimits, buf: &[uint8], rd: &UcfRecordReader, digest32: &[uint8], length: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordReader sr <- rd.to_std();
+    $var: int64 st <- value_container_record_next_address_hash(&sl, buf, &sr, digest32, length);
+    *rd <- UcfRecordReader::from_std(&sr);
+    $ret ucf_error_from_code(st);
+}
+
+$fn: ucf_record_next_child(lim: &UcfLimits, buf: &[uint8], rd: &UcfRecordReader, dst: &[uint8], bits: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $var: RecordReader sr <- rd.to_std();
+    $var: int64 st <- value_container_record_next_child(&sl, buf, &sr, dst, bits);
+    *rd <- UcfRecordReader::from_std(&sr);
+    $ret ucf_error_from_code(st);
+}
+
+# --- Envelope: HMAC-SHA-256 seal trailer & ChaCha20-Poly1305 wrapper + Identity (§8, §11) ---
+
+$fn: ucf_envelope_aligned(lim: &UcfLimits) -> bool {
+    $ret lim.align_write >= 1 && lim.align_lo >= 1;
+}
+
+$fn: ucf_seal_value(lim: &UcfLimits, key32: &[uint8], key_ref16: &[uint8], buf: &[uint8], start: uint64, end: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $ret ucf_error_from_code(value_container_seal_value(&sl, key32, key_ref16, buf, start, end));
+}
+
+$fn: ucf_seal_check(lim: &UcfLimits, key32: &[uint8], buf: &[uint8], start: uint64, end: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $ret ucf_error_from_code(value_container_seal_check(&sl, key32, buf, start, end));
+}
+
+$fn: ucf_seal_key_reference(lim: &UcfLimits, buf: &[uint8], start: uint64, out16: &[uint8]) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $ret ucf_error_from_code(value_container_seal_key_reference(&sl, buf, start, out16));
+}
+
+$fn: ucf_envelope_encrypt(lim: &UcfLimits, key32: &[uint8], key_ref16: &[uint8], nonce12: &[uint8], inner: &[uint8], dst: &[uint8], start: uint64, end: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $ret ucf_error_from_code(value_container_envelope_encrypt(&sl, key32, key_ref16, nonce12, inner, dst, start, end));
+}
+
+$fn: ucf_envelope_decrypt(lim: &UcfLimits, key32: &[uint8], buf: &[uint8], start: uint64, out: &[uint8], out_len: &uint64, end: &uint64) -> UcfError {
+    $var: ValueLimits sl <- lim.to_std();
+    $ret ucf_error_from_code(value_container_envelope_decrypt(&sl, key32, buf, start, out, out_len, end));
+}
+
+# §8 Value Identity: verify canonical encoding in the BYTES layout and compute SHA-256 digest
+$fn: ucf_value_identity_sha256(bytes_layout_buf: &[uint8], out_digest32: &[uint8]) -> UcfError {
+    $if (out_digest32.len < 32) { $ret UcfError::DESTINATION_TOO_SMALL; }
+    $match: UcfLimits::make(UcfLayout::BYTES, UcfLimitClass::STORAGE) {
+        Result[UcfLimits, UcfError]::Ok(lim) => {
+            $var: UcfError err <- ucf_canonical_check(bytes_layout_buf, &lim, 0);
+            $if (err != UcfError::OK) { $ret err; }
+            hash_sha256_digest(bytes_layout_buf, out_digest32[0:32]);
+            $ret UcfError::OK;
+        },
+        Result[UcfLimits, UcfError]::Err(e) => { $ret e; }
+    }
+}
+
+
+# ============================================================================
+# SECTION 7: STORAGE ARTIFACTS INVENTORY (§15, 27 ROWS) & PLATFORM ADAPTERS (§18)
+# ============================================================================
+
+$enum: UcfArtifactId : uint64 {
+    VGR        = 1,
+    FRAME      = 2,
+    PAGE       = 3,
+    CHECKPOINT = 4,
+    SNAPSHOT   = 5,
+    REGISTRY   = 6,
+    FS_OBJECT  = 7,
+    STATE      = 8
+}
+
+$enum: UcfArtifactStrategy : uint8 {
+    WRAP         = 0, # Keeps native format bytes; wrapped as byte run + optional address/seal
+    REPLACE      = 1, # Internal format replaced by native container segments/framing
+    ADAPTER      = 2, # Bidirectional adapter between external/legacy format and container values
+    UNTOUCHED    = 3  # In-memory dtype/collection/separate trust format untouched (Owner Decision 2)
+}
+
+$enum: UcfArtifactPriority : uint8 {
+    P0 = 0,
+    P1 = 1,
+    P2 = 2,
+    P3 = 3,
+    NA = 255
+}
+
+$struct: UcfArtifactEntry {
+    str                 name;
+    UcfArtifactStrategy strategy;
+    bool                keeps_native_bytes;
+    UcfArtifactPriority priority;
+    str                 mapping_summary;
+}
+
+# §15 Exhaustive 27-Row Storage Artifact Inventory
+$fn: ucf_inventory_count() -> uint64 {
+    $ret 27;
+}
+
+$fn: ucf_inventory_entry(idx: uint64) -> Option[UcfArtifactEntry] {
+    $match: idx {
+        0  => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: ".vbf", strategy: UcfArtifactStrategy::WRAP, keeps_native_bytes: true, priority: UcfArtifactPriority::P0, mapping_summary: "sections as chunked byte segments, section table indexed struct of addresses, sealed" }); },
+        1  => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "VBF network segments", strategy: UcfArtifactStrategy::REPLACE, keeps_native_bytes: false, priority: UcfArtifactPriority::P0, mapping_summary: "framing replaced: container values/chunk chains/encryption wrapper" }); },
+        2  => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: ".dcvbf", strategy: UcfArtifactStrategy::WRAP, keeps_native_bytes: true, priority: UcfArtifactPriority::P1, mapping_summary: "wrap as byte run and optional encrypted wrapper" }); },
+        3  => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: ".vmar", strategy: UcfArtifactStrategy::WRAP, keeps_native_bytes: true, priority: UcfArtifactPriority::P2, mapping_summary: "wrap bytecode image for transfer and cache" }); },
+        4  => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: ".vseal / .vsig", strategy: UcfArtifactStrategy::UNTOUCHED, keeps_native_bytes: true, priority: UcfArtifactPriority::P3, mapping_summary: "not wrapped; container uses §11 HMAC seal trailer" }); },
+        5  => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "err.vrg", strategy: UcfArtifactStrategy::WRAP, keeps_native_bytes: true, priority: UcfArtifactPriority::P3, mapping_summary: "wrap as byte run with SHA-256 content check for distribution" }); },
+        6  => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: ".vgr", strategy: UcfArtifactStrategy::WRAP, keeps_native_bytes: true, priority: UcfArtifactPriority::P2, mapping_summary: "wrap file bytes (vgr_view_open); node columns as dense dtype runs" }); },
+        7  => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: ".vckpt", strategy: UcfArtifactStrategy::ADAPTER, keeps_native_bytes: true, priority: UcfArtifactPriority::P1, mapping_summary: "map/slot bundle of tensors & scalars; ChaCha20-Poly1305 hot slot wrapper" }); },
+        8  => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: ".vpkg", strategy: UcfArtifactStrategy::WRAP, keeps_native_bytes: true, priority: UcfArtifactPriority::P3, mapping_summary: "wrap package archive/manifest/lock as byte run" }); },
+        9  => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "$vmem $tier4_zram/$tier5_storage", strategy: UcfArtifactStrategy::REPLACE, keeps_native_bytes: false, priority: UcfArtifactPriority::P1, mapping_summary: "mapped 64B-aligned tensor/dense int/uint runs and compressed page records" }); },
+        10 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "$vmem SoA $frac/cmplx", strategy: UcfArtifactStrategy::UNTOUCHED, keeps_native_bytes: true, priority: UcfArtifactPriority::P1, mapping_summary: "in-memory SoA untouched; stored as AoS frac/cmplx or planar runs" }); },
+        11 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "std/db pages & rows", strategy: UcfArtifactStrategy::REPLACE, keeps_native_bytes: false, priority: UcfArtifactPriority::P1, mapping_summary: "columns as dense runs, rows as structs, pages sealed" }); },
+        12 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "SQLite/shelve/dbm", strategy: UcfArtifactStrategy::ADAPTER, keeps_native_bytes: true, priority: UcfArtifactPriority::P3, mapping_summary: "adapter between external files and native container values" }); },
+        13 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "compression frames (VLZ/zstd/lz4/...)", strategy: UcfArtifactStrategy::WRAP, keeps_native_bytes: true, priority: UcfArtifactPriority::P2, mapping_summary: "compressed wrapper (4.1.1) carries frame with codec & raw_len" }); },
+        14 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "std/cache & model caches", strategy: UcfArtifactStrategy::REPLACE, keeps_native_bytes: false, priority: UcfArtifactPriority::P1, mapping_summary: "entry as map struct + tensor segments" }); },
+        15 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: ".zip / .tar archives", strategy: UcfArtifactStrategy::WRAP, keeps_native_bytes: true, priority: UcfArtifactPriority::P3, mapping_summary: "wrap archive as byte run only" }); },
+        16 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "JSON / JSONL", strategy: UcfArtifactStrategy::ADAPTER, keeps_native_bytes: true, priority: UcfArtifactPriority::P2, mapping_summary: "adapter mapping JSON values to map, struct, scalar, and text segments" }); },
+        17 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "CSV/XML/YAML/TOML/Office", strategy: UcfArtifactStrategy::ADAPTER, keeps_native_bytes: true, priority: UcfArtifactPriority::P3, mapping_summary: "on-demand adapter preserving external interchange formats" }); },
+        18 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "Parquet/Arrow/HDF5", strategy: UcfArtifactStrategy::ADAPTER, keeps_native_bytes: true, priority: UcfArtifactPriority::P2, mapping_summary: "adapter mapping columns & datasets to dense runs and tensors" }); },
+        19 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "image/audio/video codecs", strategy: UcfArtifactStrategy::ADAPTER, keeps_native_bytes: true, priority: UcfArtifactPriority::P2, mapping_summary: "adapter mapping decoded pixels & PCM/spectral samples to domains 3 & 4" }); },
+        20 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "safetensors/GGUF/ONNX", strategy: UcfArtifactStrategy::ADAPTER, keeps_native_bytes: true, priority: UcfArtifactPriority::P1, mapping_summary: "adapter mapping model weights to mapped tensor segments" }); },
+        21 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "training checkpoints & optimizer state", strategy: UcfArtifactStrategy::REPLACE, keeps_native_bytes: false, priority: UcfArtifactPriority::P1, mapping_summary: "map struct of tensor segments" }); },
+        22 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "lakehouse/geo/notebook/external stores", strategy: UcfArtifactStrategy::ADAPTER, keeps_native_bytes: true, priority: UcfArtifactPriority::P3, mapping_summary: "on-demand storage adapters" }); },
+        23 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "time_series & vector_index", strategy: UcfArtifactStrategy::REPLACE, keeps_native_bytes: false, priority: UcfArtifactPriority::P2, mapping_summary: "timestamps & values as dense runs, embeddings as tensors" }); },
+        24 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "compiler IR/syntax/manifest exchange", strategy: UcfArtifactStrategy::REPLACE, keeps_native_bytes: false, priority: UcfArtifactPriority::P1, mapping_summary: "framing replaced by container transport records" }); },
+        25 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "profiler & debugger traces", strategy: UcfArtifactStrategy::ADAPTER, keeps_native_bytes: true, priority: UcfArtifactPriority::P3, mapping_summary: "adapter preserving exported trace text" }); },
+        26 => { $ret Option[UcfArtifactEntry]::Some(UcfArtifactEntry { name: "in-memory dtypes & collections", strategy: UcfArtifactStrategy::UNTOUCHED, keeps_native_bytes: true, priority: UcfArtifactPriority::NA, mapping_summary: "Owner Decision 2: runtime variables & tags completely untouched" }); },
+        _  => { $ret Option[UcfArtifactEntry]::None; }
+    }
+}
+
+# --- Section 18 Storage Adapters (common, bundle, fs_object, registry_export, vgr_profile, vmem_tiers) ---
+
+$fn: ucf_storage_wrap_begin(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8], artifact: UcfArtifactId) {
+    ucf_record_begin(w);
+    ucf_record_put_uint(lim, w, body, UCF_STORAGE_TAG_BASE | (artifact as uint64));
+    ucf_record_put_uint(lim, w, body, UCF_STORAGE_VERSION);
+    $ret;
+}
+
+$fn: ucf_storage_wrap_finish(lim: &UcfLimits, w: &UcfRecordWriter, body: &[uint8], dst: &[uint8], out_len: &uint64) -> UcfError {
+    $var: uint64 end <- 0;
+    $var: UcfError err <- ucf_record_finish(lim, w, body, dst, 0, &end);
+    $if (err != UcfError::OK) { $ret err; }
+    *out_len <- (end + 7) >&s 3;
+    $ret UcfError::OK;
+}
+
+$fn: ucf_storage_unwrap_open(lim: &UcfLimits, buf: &[uint8], artifact: UcfArtifactId, rd: &UcfRecordReader) -> UcfError {
+    $var: uint64 end <- 0;
+    $var: uint64 tag <- 0;
+    $var: uint64 ver <- 0;
+    $var: UcfError err <- ucf_canonical_check(buf, lim, 0);
+    $if (err != UcfError::OK) { $ret err; }
+    err <- ucf_record_open(lim, buf, 0, rd, &end);
+    $if (err != UcfError::OK) { $ret err; }
+    err <- ucf_record_next_uint(lim, buf, rd, &tag);
+    $if (err != UcfError::OK) { $ret err; }
+    err <- ucf_record_next_uint(lim, buf, rd, &ver);
+    $if (err != UcfError::OK) { $ret err; }
+    $if (tag != (UCF_STORAGE_TAG_BASE | (artifact as uint64)) || ver != UCF_STORAGE_VERSION) {
+        $ret UcfError::BAD_STRUCT;
+    }
+    $ret UcfError::OK;
+}
+
+$fn: ucf_storage_column_put(lim: &UcfLimits, subtype: uint64, n: uint64, vals: &[uint64], dst: &[uint8], out_len: &uint64) -> UcfError {
+    $var: UcfHeader h <- UcfHeader::empty();
+    $var: UcfError err <- ucf_encode_elements(lim, 0, subtype, 0, n, vals, 0, 0, dst, 0, &h);
+    $if (err != UcfError::OK) { $ret err; }
+    *out_len <- h.end_byte();
+    $ret UcfError::OK;
+}
+
+$fn: ucf_storage_column_get(lim: &UcfLimits, subtype: uint64, n: uint64, src: &[uint8], out: &[uint64], count: &uint64) -> UcfError {
+    $var: UcfHeader h <- UcfHeader::empty();
+    $var: uint64 end <- 0;
+    $var: uint64 i <- 0;
+    $var: UcfError err <- ucf_canonical_check(src, lim, 0);
+    $if (err != UcfError::OK) { $ret err; }
+    err <- ucf_decode_value(src, 0, lim, &h, &end);
+    $if (err != UcfError::OK) { $ret err; }
+    $if (h.domain != 0 || h.subtype != subtype || h.elem_bits != n || h.continued != 0) {
+        $ret UcfError::BAD_DOMAIN_OR_SUBTYPE;
+    }
+    $if (h.count > out.len) { $ret UcfError::DESTINATION_TOO_SMALL; }
+    $while (i < h.count) {
+        out[i] <- ucf_element_get(src, &h, i);
+        i <- i + 1;
+    }
+    *count <- h.count;
+    $ret UcfError::OK;
+}
+
+# --- Slot Bundle Adapter (.vckpt, snapshot, state) ---
+
+$struct: UcfBundleWriter {
+    UcfRecordWriter w;
+    uint64          declared;
+    uint64          put;
+}
+
+$struct: UcfBundleReader {
+    UcfRecordReader r;
+    uint64          declared;
+    uint64          got;
+}
+
+$fn: ucf_bundle_artifact_ok(artifact: UcfArtifactId) -> bool {
+    $ret artifact == UcfArtifactId::CHECKPOINT || artifact == UcfArtifactId::SNAPSHOT || artifact == UcfArtifactId::STATE;
+}
+
+$fn: ucf_bundle_begin(lim: &UcfLimits, bw: &UcfBundleWriter, body: &[uint8], artifact: UcfArtifactId, declared: uint64) {
+    bw.declared <- declared;
+    bw.put <- 0;
+    ucf_storage_wrap_begin(lim, &bw.w, body, artifact);
+    $if (!ucf_bundle_artifact_ok(artifact) && bw.w.status == 0) {
+        bw.w.status <- UCF_ERR_INVALID_VALUE;
+    }
+    ucf_record_put_uint(lim, &bw.w, body, declared);
+    $ret;
+}
+
+$fn: _ucf_bundle_slot(lim: &UcfLimits, bw: &UcfBundleWriter, body: &[uint8], name: &[uint8], kind: uint64) {
+    ucf_record_put_text(lim, &bw.w, body, name);
+    ucf_record_put_uint(lim, &bw.w, body, kind);
+    bw.put <- bw.put + 1;
+    $ret;
+}
+
+$fn: ucf_bundle_put_uint(lim: &UcfLimits, bw: &UcfBundleWriter, body: &[uint8], name: &[uint8], v: uint64) {
+    _ucf_bundle_slot(lim, bw, body, name, 0);
+    ucf_record_put_uint(lim, &bw.w, body, v);
+    $ret;
+}
+
+$fn: ucf_bundle_put_bytes(lim: &UcfLimits, bw: &UcfBundleWriter, body: &[uint8], name: &[uint8], data: &[uint8]) {
+    _ucf_bundle_slot(lim, bw, body, name, 1);
+    ucf_record_put_bytes(lim, &bw.w, body, data);
+    $ret;
+}
+
+$fn: ucf_bundle_put_text(lim: &UcfLimits, bw: &UcfBundleWriter, body: &[uint8], name: &[uint8], text: &[uint8]) {
+    _ucf_bundle_slot(lim, bw, body, name, 2);
+    ucf_record_put_text(lim, &bw.w, body, text);
+    $ret;
+}
+
+$fn: ucf_bundle_put_tensor(lim: &UcfLimits, bw: &UcfBundleWriter, body: &[uint8], name: &[uint8], dtype: uint64, data: &[uint8]) {
+    _ucf_bundle_slot(lim, bw, body, name, 3);
+    ucf_record_put_uint(lim, &bw.w, body, dtype);
+    ucf_record_put_bytes(lim, &bw.w, body, data);
+    $ret;
+}
+
+$fn: ucf_bundle_finish(lim: &UcfLimits, bw: &UcfBundleWriter, body: &[uint8], dst: &[uint8], out_len: &uint64) -> UcfError {
+    $if (bw.w.status == 0 && bw.put != bw.declared) { $ret UcfError::BAD_STRUCT; }
+    $ret ucf_storage_wrap_finish(lim, &bw.w, body, dst, out_len);
+}
+
+$fn: ucf_bundle_open(lim: &UcfLimits, buf: &[uint8], artifact: UcfArtifactId, br: &UcfBundleReader) -> UcfError {
+    $if (!ucf_bundle_artifact_ok(artifact)) { $ret UcfError::INVALID_VALUE; }
+    $var: UcfError err <- ucf_storage_unwrap_open(lim, buf, artifact, &br.r);
+    $if (err != UcfError::OK) { $ret err; }
+    br.got <- 0;
+    $ret ucf_record_next_uint(lim, buf, &br.r, &br.declared);
+}
+
+$fn: ucf_bundle_next(lim: &UcfLimits, buf: &[uint8], br: &UcfBundleReader, name: &[uint8], name_len: &uint64, kind: &uint64, num: &uint64, data: &[uint8], data_len: &uint64) -> UcfError {
+    $var: uint64 k <- 0;
+    $var: uint64 dl <- 0;
+    $var: uint64 nl <- 0;
+    $if (br.got >= br.declared) { $ret UcfError::BAD_STRUCT; }
+    $var: UcfError err <- ucf_record_next_text(lim, buf, &br.r, name, &nl);
+    $if (err != UcfError::OK) { $ret err; }
+    err <- ucf_record_next_uint(lim, buf, &br.r, &k);
+    $if (err != UcfError::OK) { $ret err; }
+    $if (k > 3) { $ret UcfError::BAD_STRUCT; }
+    *num <- 0;
+    $if (k == 0) { err <- ucf_record_next_uint(lim, buf, &br.r, num); }
+    $if (k == 1) { err <- ucf_record_next_bytes(lim, buf, &br.r, data, &dl); }
+    $if (k == 2) { err <- ucf_record_next_text(lim, buf, &br.r, data, &dl); }
+    $if (k == 3) {
+        err <- ucf_record_next_uint(lim, buf, &br.r, num);
+        $if (err == UcfError::OK) { err <- ucf_record_next_bytes(lim, buf, &br.r, data, &dl); }
+    }
+    $if (err != UcfError::OK) { $ret err; }
+    *name_len <- nl;
+    *kind <- k;
+    *data_len <- dl;
+    br.got <- br.got + 1;
+    $ret UcfError::OK;
+}
+
+$fn: ucf_bundle_close(br: &UcfBundleReader) -> UcfError {
+    $if (br.got != br.declared) { $ret UcfError::BAD_STRUCT; }
+    $ret ucf_record_close(&br.r);
+}
+
+$fn: ucf_bundle_seal_hot(lim: &UcfLimits, key32: &[uint8], key_ref16: &[uint8], nonce12: &[uint8], bundle: &[uint8], dst: &[uint8], end: &uint64) -> UcfError {
+    $ret ucf_envelope_encrypt(lim, key32, key_ref16, nonce12, bundle, dst, 0, end);
+}
+
+$fn: ucf_bundle_open_hot(lim: &UcfLimits, key32: &[uint8], buf: &[uint8], out: &[uint8], out_len: &uint64) -> UcfError {
+    $var: uint64 end <- 0;
+    $var: UcfError err <- ucf_envelope_decrypt(lim, key32, buf, 0, out, out_len, &end);
+    $if (err != UcfError::OK) { $ret err; }
+    $if (end != buf.len * 8) { $ret UcfError::TRAILING_DATA; }
+    $ret UcfError::OK;
+}
+
+# --- FS Object Adapter (0 object, 1 token, 2 canonical value) ---
+
+$fn: ucf_fs_name_ok(name: &[uint8]) -> bool {
+    $if (name.len == 0) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < name.len) {
+        $if (name[i] == 0) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: ucf_fs_object_wrap(lim: &UcfLimits, kind: uint64, name: &[uint8], mode: uint64, mtime: int64, payload: &[uint8], body: &[uint8], dst: &[uint8], out_len: &uint64) -> UcfError {
+    $if (kind > 2 || !ucf_fs_name_ok(name)) { $ret UcfError::INVALID_VALUE; }
+    $if (kind == 2) {
+        $var: UcfError ce <- ucf_canonical_check(payload, lim, 0);
+        $if (ce != UcfError::OK) { $ret ce; }
+    }
+    $var: UcfRecordWriter w <- UcfRecordWriter::new();
+    ucf_storage_wrap_begin(lim, &w, body, UcfArtifactId::FS_OBJECT);
+    ucf_record_put_uint(lim, &w, body, kind);
+    ucf_record_put_text(lim, &w, body, name);
+    ucf_record_put_uint(lim, &w, body, mode);
+    ucf_record_put_int(lim, &w, body, mtime);
+    ucf_record_put_bytes(lim, &w, body, payload);
+    $ret ucf_storage_wrap_finish(lim, &w, body, dst, out_len);
+}
+
+$fn: ucf_fs_object_unwrap(lim: &UcfLimits, wrapped: &[uint8], kind: &uint64, name: &[uint8], name_len: &uint64, mode: &uint64, mtime: &int64, payload: &[uint8], payload_len: &uint64) -> UcfError {
+    $var: UcfRecordReader rd <- UcfRecordReader::new();
+    $var: uint64 k <- 0;
+    $var: uint64 nl <- 0;
+    $var: uint64 pl <- 0;
+    $var: uint64 m <- 0;
+    $var: int64 t <- 0;
+    $var: UcfError err <- ucf_storage_unwrap_open(lim, wrapped, UcfArtifactId::FS_OBJECT, &rd);
+    $if (err != UcfError::OK) { $ret err; }
+    err <- ucf_record_next_uint(lim, wrapped, &rd, &k);
+    $if (err != UcfError::OK) { $ret err; }
+    $if (k > 2) { $ret UcfError::INVALID_VALUE; }
+    err <- ucf_record_next_text(lim, wrapped, &rd, name, &nl);
+    $if (err != UcfError::OK) { $ret err; }
+    err <- ucf_record_next_uint(lim, wrapped, &rd, &m);
+    $if (err != UcfError::OK) { $ret err; }
+    err <- ucf_record_next_int(lim, wrapped, &rd, &t);
+    $if (err != UcfError::OK) { $ret err; }
+    err <- ucf_record_next_bytes(lim, wrapped, &rd, payload, &pl);
+    $if (err != UcfError::OK) { $ret err; }
+    err <- ucf_record_close(&rd);
+    $if (err != UcfError::OK) { $ret err; }
+    $if (!ucf_fs_name_ok(name[0:nl])) { $ret UcfError::INVALID_VALUE; }
+    $if (k == 2) {
+        err <- ucf_canonical_check(payload[0:pl], lim, 0);
+        $if (err != UcfError::OK) { $ret err; }
+    }
+    *kind <- k;
+    *name_len <- nl;
+    *mode <- m;
+    *mtime <- t;
+    *payload_len <- pl;
+    $ret UcfError::OK;
+}
+
+# --- err.vrg Registry Wrap / Unwrap Adapter ---
+
+$fn: ucf_registry_wrap(lim: &UcfLimits, file: &[uint8], body: &[uint8], dst: &[uint8], out_len: &uint64) -> int64 {
+    $var: int64 r <- vrg_verify(file);
+    $if (r != 0) { $ret r; }
+    $var: Arr[uint8:32] h <- [0; 32];
+    r <- hash_oneshot(HashAlg::Sha256, file, h[0:32]);
+    $if (r != 0) { $ret UCF_ERR_ENVELOPE_INVALID; }
+    $var: UcfRecordWriter w <- UcfRecordWriter::new();
+    ucf_storage_wrap_begin(lim, &w, body, UcfArtifactId::REGISTRY);
+    ucf_record_put_uint(lim, &w, body, file.len);
+    ucf_record_put_bytes(lim, &w, body, h[0:32]);
+    ucf_record_put_bytes(lim, &w, body, file);
+    $ret ucf_error_to_code(ucf_storage_wrap_finish(lim, &w, body, dst, out_len));
+}
+
+$fn: ucf_registry_unwrap(lim: &UcfLimits, wrapped: &[uint8], out: &[uint8], len: &uint64) -> int64 {
+    $var: UcfRecordReader rd <- UcfRecordReader::new();
+    $var: Arr[uint8:32] want <- [0; 32];
+    $var: Arr[uint8:32] have <- [0; 32];
+    $var: uint64 flen <- 0;
+    $var: uint64 hl <- 0;
+    $var: uint64 got <- 0;
+    $var: UcfError err <- ucf_storage_unwrap_open(lim, wrapped, UcfArtifactId::REGISTRY, &rd);
+    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
+    err <- ucf_record_next_uint(lim, wrapped, &rd, &flen);
+    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
+    err <- ucf_record_next_bytes(lim, wrapped, &rd, want[0:32], &hl);
+    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
+    $if (hl != 32) { $ret UCF_ERR_BAD_STRUCT; }
+    err <- ucf_record_next_bytes(lim, wrapped, &rd, out, &got);
+    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
+    err <- ucf_record_close(&rd);
+    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
+    $if (got != flen) { $ret UCF_ERR_BAD_STRUCT; }
+    $var: int64 r <- hash_oneshot(HashAlg::Sha256, out[0:got], have[0:32]);
+    $if (r != 0) { $ret UCF_ERR_ENVELOPE_INVALID; }
+    $var: uint64 i <- 0;
+    $var: uint64 diff <- 0;
+    $while (i < 32) {
+        diff <- diff | ((want[i] ^ have[i]) as uint64);
+        i <- i + 1;
+    }
+    $if (diff != 0) { $ret UCF_ERR_SEAL_MISMATCH; }
+    r <- vrg_verify(out[0:got]);
+    $if (r != 0) { $ret r; }
+    *len <- got;
+    $ret UCF_OK;
+}
+
+# --- .vgr Profile Adapter & Node Value Columns ---
+
+$fn: ucf_vgr_subtype(tag: uint64) -> uint64 {
+    $var: uint64 hi <- tag >&s 4;
+    $if (hi == 4) { $ret 2; }
+    $if (hi == 5) { $ret 3; }
+    $if (hi == 6) { $ret 4; }
+    $if (tag == 0x80) { $ret 1; }
+    $ret 0;
+}
+
+$fn: ucf_vgr_tag_bits(tag: uint64) -> uint64 {
+    $var: uint64 sub <- ucf_vgr_subtype(tag);
+    $if (sub == 0) { $ret 0; }
+    $var: uint64 lo <- tag & 15;
+    $if (tag == 0x80) { $ret 8; }
+    $if (lo > 3) { $ret 0; }
+    $ret 8 * (1 <&s lo);
+}
+
+$fn: ucf_vgr_wrap(lim: &UcfLimits, file: &[uint8], body: &[uint8], dst: &[uint8], out_len: &uint64) -> int64 {
+    $var: VgrView v;
+    $var: int64 r <- vgr_view_open(file, &v);
+    $if (r != 0) { $ret r; }
+    $var: UcfRecordWriter w <- UcfRecordWriter::new();
+    ucf_storage_wrap_begin(lim, &w, body, UcfArtifactId::VGR);
+    ucf_record_put_uint(lim, &w, body, file.len);
+    ucf_record_put_bytes(lim, &w, body, file);
+    $ret ucf_error_to_code(ucf_storage_wrap_finish(lim, &w, body, dst, out_len));
+}
+
+$fn: ucf_vgr_unwrap(lim: &UcfLimits, wrapped: &[uint8], out: &[uint8], len: &uint64) -> int64 {
+    $var: UcfRecordReader rd <- UcfRecordReader::new();
+    $var: VgrView v;
+    $var: uint64 flen <- 0;
+    $var: uint64 got <- 0;
+    $var: UcfError err <- ucf_storage_unwrap_open(lim, wrapped, UcfArtifactId::VGR, &rd);
+    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
+    err <- ucf_record_next_uint(lim, wrapped, &rd, &flen);
+    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
+    err <- ucf_record_next_bytes(lim, wrapped, &rd, out, &got);
+    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
+    err <- ucf_record_close(&rd);
+    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
+    $if (got != flen) { $ret UCF_ERR_BAD_STRUCT; }
+    $var: int64 r <- vgr_view_open(out[0:got], &v);
+    $if (r != 0) { $ret r; }
+    *len <- got;
+    $ret UCF_OK;
+}
+
+$fn: ucf_vgr_open_any(lim: &UcfLimits, src: &[uint8], out: &[uint8], len: &uint64, kind: &uint64) -> int64 {
+    $var: VgrView v;
+    $if (src.len >= 8 && src[0] == 0x89 && src[1] == 0x56 && src[2] == 0x47 && src[3] == 0x52) {
+        $var: int64 r <- vgr_view_open(src, &v);
+        $if (r != 0) { $ret r; }
+        *kind <- 0;
+        *len <- src.len;
+        $ret UCF_OK;
+    }
+    $var: int64 r <- ucf_vgr_unwrap(lim, src, out, len);
+    $if (r != 0) { $ret r; }
+    *kind <- 1;
+    $ret UCF_OK;
+}
+
+$fn: ucf_vgr_column_put(lim: &UcfLimits, tag: uint64, vals: &[uint64], dst: &[uint8], out_len: &uint64) -> int64 {
+    $var: uint64 sub <- ucf_vgr_subtype(tag);
+    $var: uint64 bits <- ucf_vgr_tag_bits(tag);
+    $if (sub == 0 || bits == 0) { $ret ERR_VGR_DTYPE; }
+    $ret ucf_error_to_code(ucf_storage_column_put(lim, sub, bits, vals, dst, out_len));
+}
+
+$fn: ucf_vgr_column_get(lim: &UcfLimits, tag: uint64, src: &[uint8], out: &[uint64], count: &uint64) -> int64 {
+    $var: uint64 sub <- ucf_vgr_subtype(tag);
+    $var: uint64 bits <- ucf_vgr_tag_bits(tag);
+    $if (sub == 0 || bits == 0) { $ret ERR_VGR_DTYPE; }
+    $ret ucf_error_to_code(ucf_storage_column_get(lim, sub, bits, src, out, count));
+}
+
+# --- $vmem Cold Tiers & Compression Frame Adapter ---
+
+$fn: ucf_frame_wrap(lim: &UcfLimits, frame: &[uint8], max_out: uint64, body: &[uint8], dst: &[uint8], out_len: &uint64) -> int64 {
+    $var: CmpFrame fr;
+    $var: int64 r <- cmp_frame_read(frame, max_out, &fr);
+    $if (r != 0) { $ret r; }
+    $var: UcfRecordWriter w <- UcfRecordWriter::new();
+    ucf_storage_wrap_begin(lim, &w, body, UcfArtifactId::FRAME);
+    ucf_record_put_uint(lim, &w, body, fr.codec);
+    ucf_record_put_uint(lim, &w, body, fr.raw_len);
+    ucf_record_put_bytes(lim, &w, body, frame);
+    $ret ucf_error_to_code(ucf_storage_wrap_finish(lim, &w, body, dst, out_len));
+}
+
+$fn: ucf_frame_unwrap(lim: &UcfLimits, wrapped: &[uint8], max_out: uint64, out: &[uint8], len: &uint64) -> int64 {
+    $var: UcfRecordReader rd <- UcfRecordReader::new();
+    $var: CmpFrame fr;
+    $var: uint64 codec <- 0;
+    $var: uint64 raw <- 0;
+    $var: uint64 got <- 0;
+    $var: UcfError err <- ucf_storage_unwrap_open(lim, wrapped, UcfArtifactId::FRAME, &rd);
+    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
+    err <- ucf_record_next_uint(lim, wrapped, &rd, &codec);
+    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
+    err <- ucf_record_next_uint(lim, wrapped, &rd, &raw);
+    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
+    err <- ucf_record_next_bytes(lim, wrapped, &rd, out, &got);
+    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
+    err <- ucf_record_close(&rd);
+    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
+    $var: int64 r <- cmp_frame_read(out[0:got], max_out, &fr);
+    $if (r != 0) { $ret r; }
+    $if (fr.codec != codec || fr.raw_len != raw) { $ret UCF_ERR_BAD_STRUCT; }
+    *len <- got;
+    $ret UCF_OK;
+}
+
+$fn: ucf_page_wrap(lim: &UcfLimits, tier: uint64, extent: uint64, version: uint64, page: &[uint8], body: &[uint8], dst: &[uint8], out_len: &uint64) -> UcfError {
+    $if (tier != 4 && tier != 5) { $ret UcfError::INVALID_VALUE; }
+    $var: UcfRecordWriter w <- UcfRecordWriter::new();
+    ucf_storage_wrap_begin(lim, &w, body, UcfArtifactId::PAGE);
+    ucf_record_put_uint(lim, &w, body, tier);
+    ucf_record_put_uint(lim, &w, body, extent);
+    ucf_record_put_uint(lim, &w, body, version);
+    ucf_record_put_bytes(lim, &w, body, page);
+    $ret ucf_storage_wrap_finish(lim, &w, body, dst, out_len);
+}
+
+$fn: ucf_page_unwrap(lim: &UcfLimits, wrapped: &[uint8], out: &[uint8], len: &uint64, tier: &uint64, extent: &uint64, version: &uint64) -> UcfError {
+    $var: UcfRecordReader rd <- UcfRecordReader::new();
+    $var: uint64 t <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 got <- 0;
+    $var: UcfError err <- ucf_storage_unwrap_open(lim, wrapped, UcfArtifactId::PAGE, &rd);
+    $if (err != UcfError::OK) { $ret err; }
+    err <- ucf_record_next_uint(lim, wrapped, &rd, &t);
+    $if (err != UcfError::OK) { $ret err; }
+    err <- ucf_record_next_uint(lim, wrapped, &rd, &e);
+    $if (err != UcfError::OK) { $ret err; }
+    err <- ucf_record_next_uint(lim, wrapped, &rd, &v);
+    $if (err != UcfError::OK) { $ret err; }
+    err <- ucf_record_next_bytes(lim, wrapped, &rd, out, &got);
+    $if (err != UcfError::OK) { $ret err; }
+    err <- ucf_record_close(&rd);
+    $if (err != UcfError::OK) { $ret err; }
+    $if (t != 4 && t != 5) { $ret UcfError::INVALID_VALUE; }
+    *len <- got;
+    *tier <- t;
+    *extent <- e;
+    *version <- v;
+    $ret UcfError::OK;
+}
+
+$fn: ucf_stream_put(lim: &UcfLimits, signed_elems: bool, n: uint64, vals: &[uint64], dst: &[uint8], out_len: &uint64) -> UcfError {
+    $var: uint64 sub <- 3;
+    $if (signed_elems) { sub <- 2; }
+    $ret ucf_storage_column_put(lim, sub, n, vals, dst, out_len);
+}
+
+$fn: ucf_stream_get(lim: &UcfLimits, signed_elems: bool, n: uint64, src: &[uint8], out: &[uint64], count: &uint64) -> UcfError {
+    $var: uint64 sub <- 3;
+    $if (signed_elems) { sub <- 2; }
+    $ret ucf_storage_column_get(lim, sub, n, src, out, count);
+}
+
+
+# ============================================================================
+# SECTION 8: WORKED VECTORS (§14) & TOP-LEVEL RUNTIME ENGINE ($cls: UcfEngine)
+# ============================================================================
+
+$struct: UcfWorkedVectors {}
+
+$impl: UcfWorkedVectors {
+    # [14.1] uint16 [1, 2, 3], bytes layout -> 20000008 03000010 03 000100020003 (15 bytes)
+    $fn: verify_u16_bytes_vector(buf: &[uint8]) -> bool {
+        $if (buf.len < 15) { $ret false; }
+        $var: Arr[uint64:3] vals <- [1, 2, 3];
+        $var: UcfHeader h <- UcfHeader::empty();
+        $match: UcfLimits::make(UcfLayout::BYTES, UcfLimitClass::STORAGE) {
+            Result[UcfLimits, UcfError]::Ok(lim) => {
+                $var: UcfError e <- ucf_encode_elements(&lim, 0, 3, 0, 16, vals[0:3], 0, 0, buf, 0, &h);
+                $if (e != UcfError::OK || h.end_byte() != 15) { $ret false; }
+                $ret buf[0] == 0x20 && buf[1] == 0x00 && buf[2] == 0x00 && buf[3] == 0x08 &&
+                     buf[4] == 0x03 && buf[5] == 0x00 && buf[6] == 0x00 && buf[7] == 0x10 &&
+                     buf[8] == 0x03 && buf[9] == 0x00 && buf[10] == 0x01 && buf[11] == 0x00 &&
+                     buf[12] == 0x02 && buf[13] == 0x00 && buf[14] == 0x03;
+            },
+            Result[UcfLimits, UcfError]::Err(_) => { $ret false; }
+        }
+    }
+
+    # [14.2] uint16 [1, 2, 3], packed layout -> 00000002 03000010 c00040008000c0 (15 bytes)
+    $fn: verify_u16_packed_vector(buf: &[uint8]) -> bool {
+        $if (buf.len < 15) { $ret false; }
+        $var: Arr[uint64:3] vals <- [1, 2, 3];
+        $var: UcfHeader h <- UcfHeader::empty();
+        $match: UcfLimits::make(UcfLayout::PACKED, UcfLimitClass::STORAGE) {
+            Result[UcfLimits, UcfError]::Ok(lim) => {
+                $var: UcfError e <- ucf_encode_elements(&lim, 0, 3, 0, 16, vals[0:3], 0, 0, buf, 0, &h);
+                $if (e != UcfError::OK || h.end != 114) { $ret false; }
+                $ret buf[0] == 0x00 && buf[1] == 0x00 && buf[2] == 0x00 && buf[3] == 0x02 &&
+                     buf[4] == 0x03 && buf[5] == 0x00 && buf[6] == 0x00 && buf[7] == 0x10 &&
+                     buf[8] == 0xC0 && buf[9] == 0x00 && buf[10] == 0x40 && buf[11] == 0x00 &&
+                     buf[12] == 0x80 && buf[13] == 0x00 && buf[14] == 0xC0;
+            },
+            Result[UcfLimits, UcfError]::Err(_) => { $ret false; }
+        }
+    }
+
+    # [14.3] uint32 [1, 0xDEADBEEF], mapped layout -> 68000008 03000020 02 00..00(7B) 01000000 efbeadde (24 bytes)
+    $fn: verify_u32_mapped_vector(buf: &[uint8]) -> bool {
+        $if (buf.len < 24) { $ret false; }
+        $var: Arr[uint64:2] vals <- [1, 0xDEADBEEF];
+        $var: UcfHeader h <- UcfHeader::empty();
+        $match: UcfLimits::make(UcfLayout::MAPPED, UcfLimitClass::STORAGE) {
+            Result[UcfLimits, UcfError]::Ok(lim) => {
+                $var: UcfError e <- ucf_encode_elements(&lim, 0, 3, 0, 32, vals[0:2], 0, 0, buf, 0, &h);
+                $if (e != UcfError::OK || h.data_start != 128 || h.end_byte() != 24) { $ret false; }
+                $ret buf[0] == 0x68 && buf[4] == 0x03 && buf[7] == 0x20 && buf[8] == 0x02 &&
+                     buf[16] == 0x01 && buf[20] == 0xEF && buf[21] == 0xBE && buf[22] == 0xAD && buf[23] == 0xDE;
+            },
+            Result[UcfLimits, UcfError]::Err(_) => { $ret false; }
+        }
+    }
+
+    # [14.4] bool x 5 [1,0,1,1,0], bytes layout -> 20000008 00000001 05 b0 (10 bytes)
+    $fn: verify_bool5_bytes_vector(buf: &[uint8]) -> bool {
+        $if (buf.len < 10) { $ret false; }
+        $var: Arr[uint64:5] vals <- [1, 0, 1, 1, 0];
+        $var: UcfHeader h <- UcfHeader::empty();
+        $match: UcfLimits::make(UcfLayout::BYTES, UcfLimitClass::STORAGE) {
+            Result[UcfLimits, UcfError]::Ok(lim) => {
+                $var: UcfError e <- ucf_encode_elements(&lim, 0, 0, 0, 1, vals[0:5], 0, 0, buf, 0, &h);
+                $if (e != UcfError::OK || h.end_byte() != 10) { $ret false; }
+                $ret buf[0] == 0x20 && buf[3] == 0x08 && buf[7] == 0x01 && buf[8] == 0x05 && buf[9] == 0xB0;
+            },
+            Result[UcfLimits, UcfError]::Err(_) => { $ret false; }
+        }
+    }
+
+    # [14.7] utf8 "héllo" -> 20000008 20000008 06 68c3a96c6c6f (15 bytes)
+    $fn: verify_utf8_hello_vector(buf: &[uint8]) -> bool {
+        $if (buf.len < 15) { $ret false; }
+        $var: Arr[uint8:6] txt <- [0x68, 0xC3, 0xA9, 0x6C, 0x6C, 0x6F];
+        $var: UcfHeader h <- UcfHeader::empty();
+        $match: UcfLimits::make(UcfLayout::BYTES, UcfLimitClass::STORAGE) {
+            Result[UcfLimits, UcfError]::Ok(lim) => {
+                $var: UcfError e <- ucf_encode_payload(&lim, 2, 0, 0, 8, 6, 0, 0, txt[0:6], buf, 0, &h);
+                $if (e != UcfError::OK || h.end_byte() != 15) { $ret false; }
+                $ret buf[0] == 0x20 && buf[4] == 0x20 && buf[7] == 0x08 && buf[8] == 0x06 &&
+                     buf[9] == 0x68 && buf[10] == 0xC3 && buf[14] == 0x6F;
+            },
+            Result[UcfLimits, UcfError]::Err(_) => { $ret false; }
+        }
+    }
+}
+
+$cls: ($name <- "UcfEngine") {
+    $attr: limits: UcfLimits;
+
+    $build: (layout: UcfLayout = UcfLayout::BYTES, klass: UcfLimitClass = UcfLimitClass::STORAGE) {
+        $match: UcfLimits::make(layout, klass) {
+            Result[UcfLimits, UcfError]::Ok(lim) => { $cslf.limits <- lim; },
+            Result[UcfLimits, UcfError]::Err(_)  => {}
+        }
+    }
+
+    $method: "set_profile"(layout: UcfLayout, klass: UcfLimitClass) {
+        $match: UcfLimits::make(layout, klass) {
+            Result[UcfLimits, UcfError]::Ok(lim) => { $cslf.limits <- lim; },
+            Result[UcfLimits, UcfError]::Err(_)  => {}
+        }
+    }
+
+    $method: "allow_secret_domain"(allow: bool) {
+        $cslf.limits <- $cslf.limits.with_secret_domain(allow);
+    }
+
+    $method: "allow_local_addresses"(allow: bool) {
+        $cslf.limits <- $cslf.limits.with_local_addresses(allow);
+    }
+
+    $method: "set_verify_payload"(verify: bool) {
+        $cslf.limits <- $cslf.limits.with_verify_payload(verify);
+    }
+
+    $method: "dtype_to_container_code"(tag: uint8, dec_e: uint64 = 1, dec_m: uint64 = 1) -> Option[UcfContainerCode] {
+        $ret ucf_code_from_dtype_tag(tag, dec_e, dec_m);
+    }
+
+    $method: "encode_elements"(domain: uint64, subtype: uint64, flags: uint64, n: uint64, values: &[uint64], planar: uint64, dim: uint64, dst: &[uint8], start: uint64, out: &UcfHeader) -> UcfError {
+        $ret ucf_encode_elements(&$cslf.limits, domain, subtype, flags, n, values, planar, dim, dst, start, out);
+    }
+
+    $method: "encode_payload"(domain: uint64, subtype: uint64, flags: uint64, n: uint64, count: uint64, planar: uint64, dim: uint64, payload: &[uint8], dst: &[uint8], start: uint64, out: &UcfHeader) -> UcfError {
+        $ret ucf_encode_payload(&$cslf.limits, domain, subtype, flags, n, count, planar, dim, payload, dst, start, out);
+    }
+
+    $method: "encode_chunked"(domain: uint64, subtype: uint64, flags: uint64, n: uint64, count: uint64, payload: &[uint8], dst: &[uint8], start: uint64, end: &uint64) -> UcfError {
+        $ret ucf_encode_chunked(&$cslf.limits, domain, subtype, flags, n, count, payload, dst, start, end);
+    }
+
+    $method: "encode_end"(dst: &[uint8], start: uint64, end: &uint64) -> UcfError {
+        $ret ucf_encode_end(&$cslf.limits, dst, start, end);
+    }
+
+    $method: "encode_tensor"(subtype: uint64, flags: uint64, rank: uint64, dims: &[uint64], strides: &[uint64], element: &UcfHeader, payload: &[uint8], dst: &[uint8], start: uint64, out: &UcfHeader) -> UcfError {
+        $ret ucf_tensor_encode(&$cslf.limits, subtype, flags, rank, dims, strides, element, payload, dst, start, out);
+    }
+
+    $method: "encode_struct"(subtype: uint64, body: &[uint8], body_bits: uint64, dst: &[uint8], start: uint64, out: &UcfHeader) -> UcfError {
+        $ret ucf_struct_encode(&$cslf.limits, subtype, body, body_bits, dst, start, out);
+    }
+
+    $method: "decode_value"(buf: &[uint8], start: uint64, out_hdr: &UcfHeader, end: &uint64) -> UcfError {
+        $ret ucf_decode_value(buf, start, &$cslf.limits, out_hdr, end);
+    }
+
+    $method: "canonical_check"(buf: &[uint8], expect_end_marker: bool = false) -> UcfError {
+        $var: uint64 m <- 0;
+        $if (expect_end_marker) { m <- 1; }
+        $ret ucf_canonical_check(buf, &$cslf.limits, m);
+    }
+
+    $method: "transcode_to"(target: &UcfLimits, src: &[uint8], src_start: uint64, dst: &[uint8], dst_start: uint64, out_hdr: &UcfHeader) -> UcfError {
+        $ret ucf_transcode_segment(&$cslf.limits, target, src, src_start, dst, dst_start, out_hdr);
+    }
+
+    $method: "seal"(key32: &[uint8], key_ref16: &[uint8], buf: &[uint8], start: uint64, end: &uint64) -> UcfError {
+        $ret ucf_seal_value(&$cslf.limits, key32, key_ref16, buf, start, end);
+    }
+
+    $method: "verify_seal"(key32: &[uint8], buf: &[uint8], start: uint64, end: &uint64) -> UcfError {
+        $ret ucf_seal_check(&$cslf.limits, key32, buf, start, end);
+    }
+
+    $method: "encrypt"(key32: &[uint8], key_ref16: &[uint8], nonce12: &[uint8], inner: &[uint8], dst: &[uint8], start: uint64, end: &uint64) -> UcfError {
+        $ret ucf_envelope_encrypt(&$cslf.limits, key32, key_ref16, nonce12, inner, dst, start, end);
+    }
+
+    $method: "decrypt"(key32: &[uint8], buf: &[uint8], start: uint64, out: &[uint8], out_len: &uint64, end: &uint64) -> UcfError {
+        $ret ucf_envelope_decrypt(&$cslf.limits, key32, buf, start, out, out_len, end);
+    }
+
+    $method: "identity_sha256"(bytes_layout_buf: &[uint8], digest32: &[uint8]) -> UcfError {
+        $ret ucf_value_identity_sha256(bytes_layout_buf, digest32);
+    }
+
+    $method: "inventory_item"(idx: uint64) -> Option[UcfArtifactEntry] {
+        $ret ucf_inventory_entry(idx);
+    }
+}
+
+$fn: ucf_encode_vbf64_stream(words: &$list[uint64], compressed: bool) -> $list[uint8] {
+    $var: uint8 cflag <- 0;
+    $if (compressed) { cflag <- 1; }
+    $var: uint32 cnt <- words.len() as uint32;
+    $var: $list[uint8] out <- [
+        26,
+        UCF_BYTECODE_SUBTYPE_VBF64 as uint8,
+        64,
+        cflag,
+        (cnt & 0xFF) as uint8,
+        ((cnt >> 8) & 0xFF) as uint8,
+        ((cnt >> 16) & 0xFF) as uint8,
+        ((cnt >> 24) & 0xFF) as uint8
+    ];
+    $if (!compressed) {
+        $var: uint64 i <- 0;
+        $while (i < words.len()) {
+            $var: uint64 w <- words[i];
+            $var: uint32 b <- 0;
+            $while (b < 8) {
+                out.push(((w >> (b * 8)) & 0xFF) as uint8);
+                b <- b + 1;
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+    $var: uint64 i <- 0;
+    $while (i < words.len()) {
+        $var: uint64 w <- words[i];
+        $var: uint64 run <- 1;
+        $while (i + run < words.len() && words[i + run] == w && run < 255) {
+            run <- run + 1;
+        }
+        out.push(run as uint8);
+        $var: uint32 b <- 0;
+        $while (b < 8) {
+            out.push(((w >> (b * 8)) & 0xFF) as uint8);
+            b <- b + 1;
+        }
+        i <- i + run;
+    }
+    $ret out;
+}
+
+$fn: ucf_decode_vbf64_stream(buf: &$list[uint8]) -> Result[$list[uint64], UcfError] {
+    $if (buf.len() < 8) {
+        $ret Result[$list[uint64], UcfError]::Err(UcfError::TRUNCATED_INPUT);
+    }
+    $if (buf[0] != 26 || buf[1] != (UCF_BYTECODE_SUBTYPE_VBF64 as uint8) || buf[2] != 64 || buf[3] > 1) {
+        $ret Result[$list[uint64], UcfError]::Err(UcfError::BAD_DOMAIN_OR_SUBTYPE);
+    }
+    $var: uint32 cnt <- (buf[4] as uint32)
+        | ((buf[5] as uint32) << 8)
+        | ((buf[6] as uint32) << 16)
+        | ((buf[7] as uint32) << 24);
+    $var: uint64 expected_bytes <- (cnt as uint64) * 8;
+    $if (expected_bytes > buf.len() * UCF_VBF64_MAX_EXPANSION_RATIO) {
+        $ret Result[$list[uint64], UcfError]::Err(UcfError::LIMIT_EXCEEDED);
+    }
+    $var: $list[uint64] words <- [];
+    $var: uint64 pos <- 8;
+    $if (buf[3] == 0) {
+        $var: uint64 i <- 0;
+        $while (i < (cnt as uint64)) {
+            $if (pos + 8 > buf.len()) {
+                $ret Result[$list[uint64], UcfError]::Err(UcfError::TRUNCATED_INPUT);
+            }
+            $var: uint64 w <- 0;
+            $var: uint32 b <- 0;
+            $while (b < 8) {
+                w <- w | ((buf[pos + (b as uint64)] as uint64) << (b * 8));
+                b <- b + 1;
+            }
+            words.push(w);
+            pos <- pos + 8;
+            i <- i + 1;
+        }
+        $ret Result[$list[uint64], UcfError]::Ok(words);
+    }
+    $while (words.len() < (cnt as uint64)) {
+        $if (pos + 9 > buf.len()) {
+            $ret Result[$list[uint64], UcfError]::Err(UcfError::TRUNCATED_INPUT);
+        }
+        $var: uint64 run <- buf[pos] as uint64;
+        pos <- pos + 1;
+        $if (run == 0 || words.len() + run > (cnt as uint64)) {
+            $ret Result[$list[uint64], UcfError]::Err(UcfError::NON_CANONICAL_ENCODING);
+        }
+        $var: uint64 w <- 0;
+        $var: uint32 b <- 0;
+        $while (b < 8) {
+            w <- w | ((buf[pos + (b as uint64)] as uint64) << (b * 8));
+            b <- b + 1;
+        }
+        pos <- pos + 8;
+        $var: uint64 r <- 0;
+        $while (r < run) {
+            words.push(w);
+            r <- r + 1;
+        }
+    }
+    $ret Result[$list[uint64], UcfError]::Ok(words);
+}
+
+# ============================================================================
+# Exports every public non-private symbol of this module
+# ============================================================================
+$export:$all

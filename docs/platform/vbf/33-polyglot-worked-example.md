@@ -12,6 +12,8 @@
 6. [Reverse Emission to JavaScript](#6-reverse-emission-to-javascript)
 7. [Expected Results](#7-expected-results)
 8. [Open Items](#8-open-items)
+9. [Unified 64-Bit Word Framing and UVCF Mapping](#9-unified-64-bit-word-framing-and-uvcf-mapping)
+10. [Cross-Links](#10-cross-links)
 
 ---
 
@@ -211,6 +213,14 @@ Names `sum_sq`, `twice_plus_one`, `fused_main` come from the DCVBF name table (`
 
 The complete byte image (`META`, `TYPS`, `ENTY`, `EXPT`, `FLOW`, header hashes) of the linked module and a recomputation of the hashes with a real writer are not in this file (the writer for the new sections does not exist); they are added when the implementation backlog item "polyglot section writer" lands (translational engine Part 30).
 
-# 9. Cross-Links
+# 9. Unified 64-Bit Word Framing and UVCF Mapping
+
+When the linked polyglot module above is encoded in the **Unified 64-Bit (8-Byte) Word Framing** (`operational-bytecodes-v14.xlsx` `Header Classifier` & `VBF & DCVBF Spec` Tables 1 & 4–12: `[Byte 7 Classifier:8 | Bytes 6..4 Header:24 | Bytes 3..0 Payload/IDs:32]`):
+
+- **Core execution (`@e0` `fused_main`, `@e1` `sum_sq`, `@e2` `twice_plus_one`)**: Instructions (`call`, `sext`, `brcmp.sle`, `mul.ovf.s`, `add.ovf.s`, `add.i`, `ret`) map to Consolidated System Domain `0x20` (Core/ALU/Control/Containers), `i32`/`i64` types to `0x21` (`D_32` Dtypes), and small constants (`#0`, `#1`, `#2`) to `0x24` (Fixed Constants `0x0000–0x00CF`).
+- **Translational & Foreign Boundaries**: `PGLM`/`FTYP` marshaling and cross-language lowering metadata map to classifier `0x04` (Translational Engine), dynamic foreign imports/FFI/JIT bridges (when `FRIT`/`FPAY` are present) to `0x82–0x85` (`0x82` Dynamic Packages, `0x83` Dynamic Imports, `0x84` Dynamic Modules & Containers, `0x85` Dynamic Workspace/3rd-Party/FFI/JIT), and overflow traps (`overflow` (2)) to the `0x00` 56-bit `err.vrg` Error Band (`[0x00:8 | ns:24 | local:32]`).
+- **UVCF bulk storage**: `FLOW`, `PGLM`, and `CNST`/`DATA` payloads use **UVCF** ([`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)) 8-byte header factoring (`[Count:32 | Value:32]` + `K*N`), with 64-bit instruction runs stored as `Domain 26` subtype `3` (`N=64`) and optional `compressed=1` (`[codec:16][raw_length:64][frame]`, `1024×` cap).
+
+# 10. Cross-Links
 
 [`32-polyglot-sections-and-foreign-lowering.md`](32-polyglot-sections-and-foreign-lowering.md) · [`34-emission-tables-and-structured-control-flow.md`](34-emission-tables-and-structured-control-flow.md) · [`18-worked-example.md`](18-worked-example.md) · [`../dcvbf/25-polyglot-recovery-worked-example.md`](../dcvbf/25-polyglot-recovery-worked-example.md) · [`../../engines/translational-engine.md`](../../engines/translational-engine.md)

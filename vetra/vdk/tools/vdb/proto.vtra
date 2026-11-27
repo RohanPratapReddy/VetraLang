@@ -1,0 +1,169 @@
+$lang: 6;
+# ============================================================================
+# VETRA DEBUG ENGINE: DAP, GDB RSP & REMOTE ATTACH SECURITY
+# File: vetra/vdk/tools/vdb/proto.vtra
+# Spec: /root/projects/Vetra/docs/engines/debug-engine.md (§17, §21, §23, §25)
+# ============================================================================
+
+$import: ./core::{ DebugError, VdbSession, ClientCaps, ServerCaps };
+
+# ============================================================================
+# 1. DAP REQUEST CATALOG & CONTENT-LENGTH FRAMING (§17.1)
+# ============================================================================
+
+$enum: DapRequestKind : uint8 {
+    Initialize       = 1,
+    Launch           = 2,
+    Attach           = 3,
+    ConfigurationDone= 4,
+    SetBreakpoints   = 5,
+    Continue         = 6,
+    Next             = 7,
+    StepIn           = 8,
+    StepOut          = 9,
+    StepBack         = 10,
+    ReverseContinue  = 11,
+    Threads          = 12,
+    StackTrace       = 13,
+    Scopes           = 14,
+    Variables        = 15,
+    Evaluate         = 16,
+    ReadMemory       = 17,
+    WriteMemory      = 18,
+    Disconnect       = 19
+}
+
+$struct: DapFrame {
+    uint32         seq;
+    DapRequestKind kind;
+    $list[uint8]   body;
+}
+
+$struct: DapProtocolCodec {
+    uint64 frames_decoded;
+}
+
+$impl: DapProtocolCodec {
+    $fn: new() -> DapProtocolCodec {
+        $ret DapProtocolCodec { frames_decoded: 0 };
+    }
+
+    $mtd: validate_content_length(header_len: uint64, body_len: uint64) -> Result[bool, DebugError] {
+        $if (header_len == 0 || header_len != body_len) {
+            $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_PROTOCOL_VIOLATION);
+        }
+        $cslf.frames_decoded <- $cslf.frames_decoded + 1;
+        $ret Result[bool, DebugError]::Ok(true);
+    }
+}
+
+# ============================================================================
+# 2. GDB REMOTE SERIAL PROTOCOL (RSP) $packet#checksum (§17.2)
+# ============================================================================
+
+$fn: _rsp_hex_digit(n: uint8) -> uint8 {
+    $var: uint8 v <- n & 0x0F;
+    $if (v < 10) { $ret 48 + v; }
+    $ret 87 + v;
+}
+
+$fn: _rsp_hex_val(ch: uint8) -> int16 {
+    $if (ch >= 48 && ch <= 57) { $ret (ch - 48) as int16; }
+    $if (ch >= 97 && ch <= 102) { $ret (ch - 87) as int16; }
+    $if (ch >= 65 && ch <= 70) { $ret (ch - 55) as int16; }
+    $ret -1;
+}
+
+$fn: rsp_encode_packet(payload: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- [36]; // '$'
+    $var: uint8 sum <- 0;
+    $var: uint64 i <- 0;
+    $while (i < payload.len()) {
+        $var: uint8 b <- payload[i];
+        out.push(b);
+        sum <- (sum + b) & 0xFF;
+        i <- i + 1;
+    }
+    out.push(35); // '#'
+    out.push(_rsp_hex_digit(sum >> 4));
+    out.push(_rsp_hex_digit(sum & 0x0F));
+    $ret out;
+}
+
+$fn: rsp_decode_packet(frame: &$list[uint8]) -> Result[$list[uint8], DebugError] {
+    $if (frame.len() < 4 || frame[0] != 36 || frame[frame.len() - 3] != 35) {
+        $ret Result[$list[uint8], DebugError]::Err(DebugError::ERR_DEBUG_PROTOCOL_VIOLATION);
+    }
+    $var: int16 hi <- _rsp_hex_val(frame[frame.len() - 2]);
+    $var: int16 lo <- _rsp_hex_val(frame[frame.len() - 1]);
+    $if (hi < 0 || lo < 0) {
+        $ret Result[$list[uint8], DebugError]::Err(DebugError::ERR_DEBUG_PROTOCOL_VIOLATION);
+    }
+    $var: uint8 expected <- (((hi as uint8) << 4) | (lo as uint8));
+    $var: uint8 sum <- 0;
+    $var: $list[uint8] body <- [];
+    $var: uint64 i <- 1;
+    $while (i < frame.len() - 3) {
+        $var: uint8 b <- frame[i];
+        body.push(b);
+        sum <- (sum + b) & 0xFF;
+        i <- i + 1;
+    }
+    $if (sum != expected) {
+        $ret Result[$list[uint8], DebugError]::Err(DebugError::ERR_DEBUG_PROTOCOL_VIOLATION);
+    }
+    $ret Result[$list[uint8], DebugError]::Ok(body);
+}
+
+# ============================================================================
+# 3. REMOTE ATTACH MODES & SECURITY GUARD (§21)
+# ============================================================================
+
+$enum: AttachMode : uint8 {
+    LocalPtrace    = 0,
+    RemoteTls      = 1,
+    InProcessAgent = 2,
+    CoreOnly       = 3
+}
+
+$struct: RemoteAttachGuard {
+    bool   already_traced;
+    bool   has_ptrace_cap;
+    bool   target_sealed;
+    bool   has_debug_grant;
+    uint64 tracer_owner_id;
+}
+
+$impl: RemoteAttachGuard {
+    $mtd: authorize(mode: AttachMode) -> Result[bool, DebugError] {
+        $if ($cslf.already_traced && mode != AttachMode::CoreOnly) {
+            $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_ALREADY_TRACED);
+        }
+        $if (!$cslf.has_ptrace_cap && mode != AttachMode::CoreOnly) {
+            $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_ATTACH_DENIED);
+        }
+        $if ($cslf.target_sealed && !$cslf.has_debug_grant) {
+            $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_ATTACH_DENIED);
+        }
+        $ret Result[bool, DebugError]::Ok(true);
+    }
+}
+
+$fn: vdb_protocol_dap_rsp_smoke_test() -> bool {
+    $var: $list[uint8] pkt <- rsp_encode_packet(&[103]); // "g" -> "$g#67"
+    $var: $list[uint8] dec <- rsp_decode_packet(&pkt).unwrap();
+    $if (dec.len() != 1 || dec[0] != 103) { $ret false; }
+
+    $var: RemoteAttachGuard g <- RemoteAttachGuard {
+        already_traced: true,
+        has_ptrace_cap: true,
+        target_sealed: false,
+        has_debug_grant: false,
+        tracer_owner_id: 99
+    };
+    $if (g.authorize(AttachMode::LocalPtrace).is_ok()) { $ret false; }
+    $ret g.authorize(AttachMode::CoreOnly).is_ok();
+}
+
+$export: $all;
+

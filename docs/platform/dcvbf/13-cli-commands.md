@@ -95,6 +95,8 @@ vetra dcvbf inspect <module|container> [--json] [--wraps] [--sections]
 
 Prints the cleartext `DCVM` (versions, suite, policy, fidelity, features including `INNER_VLZ`, `rec_id`, `plain_core_hash`, `recovery_authority`, sections with kind, tier, `inner_comp`, `enc_len`, `raw_len`; the text streams `RTX1` and `RTX2` appear as kinds 58 and 59 with their lengths), the wrap records' `recipient_key_id`, tier and kind (never key material), the three hashes, and findings such as "policy 1 but no wraps". Never prints plaintext or keys: a name of the module is not available without a tier 1 key, because the core holds none.
 
+When inspecting or emitting modules under the **Unified 64-Bit (8-Byte) Word Framing** (`[Byte 7 MSB Classifier:8 | Bytes 6..4 Header:24 | Bytes 3..0 Payload/IDs:32]`), `inspect` and `verify` also recognize the `0x81` (DCVBF comments/docstrings/trivia: `RTRV`/`RLIT`/`RSRC`/`RTX2`), `0x82` (dynamic packages), `0x83` (dynamic imports), and `0x84` (dynamic modules & containers) word classifiers alongside UVCF bulk storage and compression wrappers (`domain 26 subtype 3`, `N = 64` for `INOD`/`ELNK` DAG arrays, `CNST`/`DATA`, and `RTX1`/`RTX2` text runs under `compressed=1`/`encrypted=1`/`sealed=1`; see [`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)).
+
 # 5. `vetra dcvbf verify`
 
 ```text

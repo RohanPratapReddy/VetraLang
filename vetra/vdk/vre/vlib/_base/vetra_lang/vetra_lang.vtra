@@ -1,0 +1,319 @@
+$lang: 6;
+# ============================================================================
+# VETRA LANGUAGE CORE, OOP, CONTROL FLOW, DTYPE ABI & FSM V2
+# File: vetra/vdk/vre/vlib/_base/vetra_lang/vetra_lang.vtra
+# Specs:
+#   - naming-and-identifiers.md, language-keywords-and-state-machines-reference.md
+#   - conditional,control-and-loops.md, constants,notations-and-operators.md
+#   - operations.md, struct,classes-and-functions.md, oop-and-meta-programming.md
+#   - datatypes,buffers,registers-and-containers.md, containers-and-constants.md
+#   - state-machines.md, state-machine-v2-format.md
+# ============================================================================
+
+@error_band("E14820..E14839")
+$enum: LangCoreError : uint16 {
+    OK                          = 0,
+    ERR_LANG_INVALID_IDENT      = 14820,
+    ERR_LANG_DUNDER_FORBIDDEN   = 14821,
+    ERR_LANG_ARITH_OVERFLOW     = 14822,
+    ERR_LANG_INVALID_DTYPE_ABI  = 14823,
+    ERR_LANG_CONTROL_UNBALANCED = 14824,
+    ERR_LANG_FSM_INVALID_TRANS  = 14825,
+    ERR_LANG_TRAIT_MISSING      = 14826
+}
+
+# ============================================================================
+# 1. IDENTIFIER VALIDATOR & PREFIX SEMANTICS ($, @, $@)
+# ============================================================================
+
+$enum: VetraIdentKind : uint8 {
+    PlainIdent     = 0,
+    DollarCtor     = 1, // $...
+    AtMutate       = 2, // @...
+    DollarAtWrap   = 3, // $@...
+    DunderReserved = 4  // __...__
+}
+
+$struct: VetraIdentValidator {
+    uint64 validated_count;
+}
+
+$impl: VetraIdentValidator {
+    $fn: new() -> VetraIdentValidator {
+        $ret VetraIdentValidator { validated_count: 0 };
+    }
+
+    $mtd: classify(name: &$list[uint8]) -> Result[VetraIdentKind, LangCoreError] {
+        $if (name.len() == 0) {
+            $ret Result[VetraIdentKind, LangCoreError]::Err(LangCoreError::ERR_LANG_INVALID_IDENT);
+        }
+        $cslf.validated_count <- $cslf.validated_count + 1;
+        $if (name.len() >= 3 && name[0] == 36 && name[1] == 64) {
+            $ret Result[VetraIdentKind, LangCoreError]::Ok(VetraIdentKind::DollarAtWrap);
+        }
+        $if (name[0] == 36) {
+            $ret Result[VetraIdentKind, LangCoreError]::Ok(VetraIdentKind::DollarCtor);
+        }
+        $if (name[0] == 64) {
+            $ret Result[VetraIdentKind, LangCoreError]::Ok(VetraIdentKind::AtMutate);
+        }
+        $if (name.len() >= 5 && name[0] == 95 && name[1] == 95 && name[name.len() - 2] == 95 && name[name.len() - 1] == 95) {
+            $ret Result[VetraIdentKind, LangCoreError]::Ok(VetraIdentKind::DunderReserved);
+        }
+        $var: uint8 b0 <- name[0];
+        $var: bool valid_start <- (b0 >= 65 && b0 <= 90) || (b0 >= 97 && b0 <= 122) || b0 == 95;
+        $if (!valid_start) {
+            $ret Result[VetraIdentKind, LangCoreError]::Err(LangCoreError::ERR_LANG_INVALID_IDENT);
+        }
+        $ret Result[VetraIdentKind, LangCoreError]::Ok(VetraIdentKind::PlainIdent);
+    }
+}
+
+# ============================================================================
+# 2. OPERATORS, PRECEDENCE, CHECKED/SATURATING ARITHMETIC & SCANS (+++ / ---)
+# ============================================================================
+
+$enum: VetraOpAssoc : uint8 {
+    Left  = 0,
+    Right = 1,
+    None  = 2
+}
+
+$struct: VetraOpSpec {
+    uint16       op_code;
+    uint8        precedence;
+    VetraOpAssoc assoc;
+    uint8        arity;
+}
+
+$fn: checked_add_u64(a: uint64, b: uint64) -> Result[uint64, LangCoreError] {
+    $var: uint64 s <- a + b;
+    $if (s < a) {
+        $ret Result[uint64, LangCoreError]::Err(LangCoreError::ERR_LANG_ARITH_OVERFLOW);
+    }
+    $ret Result[uint64, LangCoreError]::Ok(s);
+}
+
+$fn: saturating_add_u64(a: uint64, b: uint64) -> uint64 {
+    $var: uint64 s <- a + b;
+    $if (s < a) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $ret s;
+}
+
+$fn: saturating_sub_u64(a: uint64, b: uint64) -> uint64 {
+    $if (b > a) { $ret 0; }
+    $ret a - b;
+}
+
+# Prefix inclusive/exclusive scan operators (+++ and ---)
+$fn: scan_plus_plus_plus(arr: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: float64 acc <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < arr.len()) {
+        acc <- acc + arr[i];
+        out.push(acc);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: scan_minus_minus_minus(arr: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: float64 acc <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < arr.len()) {
+        $if (i == 0) { acc <- arr[0]; }
+        $else { acc <- acc - arr[i]; }
+        out.push(acc);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# ============================================================================
+# 3. DTYPE PASSING ABI (D_8 <= D_16 <= D_32, MSB 0x21) & $vmem BUFFERS (0x02)
+# D_32: [type:4 | bitset:3 | count:17 | var8:8]
+# ============================================================================
+
+$enum: VetraRegisterClass : uint8 {
+    RegGpr64  = 0,
+    RegVec128 = 1,
+    RegVec256 = 2,
+    RegVec512 = 3,
+    RegGpuTile= 4
+}
+
+$struct: VetraDtypeAbi32 {
+    uint8  type_nibble;
+    uint8  bitset3;
+    uint32 count17;
+    uint8  var8;
+}
+
+$impl: VetraDtypeAbi32 {
+    $fn: new(type_nibble: uint8, bitset3: uint8, count17: uint32, var8: uint8) -> VetraDtypeAbi32 {
+        $ret VetraDtypeAbi32 {
+            type_nibble: type_nibble & 0x0F,
+            bitset3: bitset3 & 0x07,
+            count17: count17 & 0x1FFFF,
+            var8: var8
+        };
+    }
+
+    $mtd: pack_d32() -> uint32 {
+        $ret (($cslf.type_nibble as uint32) << 28)
+            | (($cslf.bitset3 as uint32) << 25)
+            | (($cslf.count17 as uint32) << 8)
+            | ($cslf.var8 as uint32);
+    }
+
+    $mtd: pack_0x21_word64() -> uint64 {
+        $ret 0x2100000000000000 | ($cslf.pack_d32() as uint64);
+    }
+
+    $fn: unpack_d32(d32: uint32) -> VetraDtypeAbi32 {
+        $ret VetraDtypeAbi32 {
+            type_nibble: ((d32 >> 28) & 0x0F) as uint8,
+            bitset3: ((d32 >> 25) & 0x07) as uint8,
+            count17: (d32 >> 8) & 0x1FFFF,
+            var8: (d32 & 0xFF) as uint8
+        };
+    }
+}
+
+# ============================================================================
+# 4. OOP ($struct + $impl + $cls, Rule R3-1 $cslf) & TRAIT DISPATCH
+# ============================================================================
+
+$struct: VetraClassMeta {
+    uint64 class_hash;
+    uint32 field_count;
+    uint32 method_count;
+    uint32 trait_count;
+    bool   sealed_cls;
+}
+
+$struct: VetraTraitMethod {
+    uint64 trait_hash;
+    uint64 method_hash;
+    uint32 vtable_slot;
+}
+
+$struct: VetraTraitDispatch {
+    $list[VetraTraitMethod] slots;
+}
+
+$impl: VetraTraitDispatch {
+    $fn: new() -> VetraTraitDispatch {
+        $ret VetraTraitDispatch { slots: [] };
+    }
+
+    $mtd: register_slot(trait_hash: uint64, method_hash: uint64) -> uint32 {
+        $var: uint32 slot <- $cslf.slots.len() as uint32;
+        $cslf.slots.push(VetraTraitMethod {
+            trait_hash: trait_hash,
+            method_hash: method_hash,
+            vtable_slot: slot
+        });
+        $ret slot;
+    }
+
+    $mtd: resolve_slot(trait_hash: uint64, method_hash: uint64) -> Result[uint32, LangCoreError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.slots.len()) {
+            $if ($cslf.slots[i].trait_hash == trait_hash && $cslf.slots[i].method_hash == method_hash) {
+                $ret Result[uint32, LangCoreError]::Ok($cslf.slots[i].vtable_slot);
+            }
+            i <- i + 1;
+        }
+        $ret Result[uint32, LangCoreError]::Err(LangCoreError::ERR_LANG_TRAIT_MISSING);
+    }
+}
+
+# ============================================================================
+# 5. CONTROL FLOW FRAMES & STATE MACHINE V2 FORMAT
+# ============================================================================
+
+$enum: VetraControlFlowKind : uint8 {
+    CfIf    = 1,
+    CfMatch = 2,
+    CfLoop  = 3,
+    CfTry   = 4,
+    CfDefer = 5
+}
+
+$struct: VetraControlFlowFrame {
+    VetraControlFlowKind kind;
+    uint32               entry_pc;
+    uint32               exit_pc;
+}
+
+$struct: VetraFsmV2Transition {
+    uint32 from_state;
+    uint32 to_state;
+    uint64 event_hash;
+    uint32 guard_id;
+}
+
+$struct: VetraStateMachineV2 {
+    uint32                     current_state;
+    uint32                     init_state;
+    uint32                     fault_state;
+    $list[VetraFsmV2Transition] transitions;
+}
+
+$impl: VetraStateMachineV2 {
+    $fn: new(init_state: uint32, fault_state: uint32) -> VetraStateMachineV2 {
+        $ret VetraStateMachineV2 {
+            current_state: init_state,
+            init_state: init_state,
+            fault_state: fault_state,
+            transitions: []
+        };
+    }
+
+    $mtd: add_transition(from_s: uint32, to_s: uint32, event_hash: uint64, guard_id: uint32) -> void {
+        $cslf.transitions.push(VetraFsmV2Transition {
+            from_state: from_s,
+            to_state: to_s,
+            event_hash: event_hash,
+            guard_id: guard_id
+        });
+    }
+
+    $mtd: step(event_hash: uint64, guard_ok: bool) -> Result[uint32, LangCoreError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.transitions.len()) {
+            $var: VetraFsmV2Transition t <- $cslf.transitions[i];
+            $if (t.from_state == $cslf.current_state && t.event_hash == event_hash && guard_ok) {
+                $cslf.current_state <- t.to_state;
+                $ret Result[uint32, LangCoreError]::Ok($cslf.current_state);
+            }
+            i <- i + 1;
+        }
+        $cslf.current_state <- $cslf.fault_state;
+        $ret Result[uint32, LangCoreError]::Err(LangCoreError::ERR_LANG_FSM_INVALID_TRANS);
+    }
+}
+
+$fn: vetra_lang_smoke_test() -> bool {
+    $var: VetraIdentValidator iv <- VetraIdentValidator::new();
+    $if (iv.classify(&[36, 102, 110]).unwrap() != VetraIdentKind::DollarCtor) { $ret false; }
+    $if (iv.classify(&[64, 112, 119]).unwrap() != VetraIdentKind::AtMutate) { $ret false; }
+    $if (iv.classify(&[36, 64, 119]).unwrap() != VetraIdentKind::DollarAtWrap) { $ret false; }
+
+    $var: $list[float64] sc <- scan_plus_plus_plus(&[1.0, 2.0, 3.0]);
+    $if (sc.len() != 3 || sc[2] != 6.0) { $ret false; }
+
+    $var: VetraDtypeAbi32 dt <- VetraDtypeAbi32::new(6, 0, 32, 0);
+    $if ((dt.pack_0x21_word64() >> 56) != 0x21) { $ret false; }
+
+    $var: VetraStateMachineV2 fsm <- VetraStateMachineV2::new(0, 99);
+    fsm.add_transition(0, 1, 777, 1);
+    $if (fsm.step(777, true).unwrap() != 1) { $ret false; }
+    $ret fsm.step(888, true).is_err() && fsm.current_state == 99;
+}
+
+$export: $all;
+

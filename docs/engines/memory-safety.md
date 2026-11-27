@@ -152,6 +152,8 @@ $vmem: ($name <- "global_unified_vmem"){
 ## 2.3 Phase-0 `$vmem` Unified Memory Array Updates (`__vmem_*__`)
 Before `$vmem` tier descriptors initialize for runtime execution, top-level Phase-0 engine dunders (`__vmem_tiers__`, `__vmem_addrs__`, `__vmem_slabs__`, `__vmem_numa__`, `__vmem_dfrag__`, `__vmem_addr_partition_map__`, and `__vmem_tier5_nvme_direct_io_partition_table__`) execute first in the compiler to mutate `$vmem` tier/slab/NUMA arrays directly; they are 1-to-1 unique, width-bounded (`<=12`/`28`/`60` inner chars), closed-registry verified, and strictly forbidden inside functions or classes ([`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md)).
 
+- **`$vmem` Control Wire Word (`CLS = 0x02`)**: Runtime `$vmem` control commands use MSB classifier `0x02` (`bits[63:56]`) + 3B `$vmem` header (`bits[55:32]`: `TIER_ID[55:53]`, `VMEM_OP[52:49]`, `SYNC_GATE[48]`, `RESIDENCY_STATE[47:45]`, `POLICY_FLAGS[44:42]`, `ADDR_MODE[41:40]`, `PKEY_DOMAIN[39:36]`, `GOT_EPOCH_LOW4[35:32]`) + 4B `[tenant_or_pool_id:12 | extent_or_slab_id:20]` payload (`bits[31:0]`).
+
 ## 2.4 `$vmem` Controller Keys, Defaults & Validation Rules
 
 | Key | Type | Default | Validation (violation -> error) | Notes |

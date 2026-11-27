@@ -35,6 +35,8 @@
 | 14 | **nominal identity** of structurally equal types (the structural merge rule of `TYPS` makes `CStrtol` and `CStrtoul` one type unless `NOMINAL` is set) | structural uniqueness | `RAST` type nodes and the type-name rows of `RNAM` (role 5, keyed by the type uid) | `0x8305` type name, `0x8700` named type | semantic, canonical |
 | 15 | the module name and `$lang`/edition pragmas: `META` carries no module name | names are DCVBF only | `RAST` pragma and module nodes; module path segment names are source-only uids | `0xB002` `$module`, `0x8A00` language pragma, `0x8A01` edition pragma, `0x8308` module path segment | canonical |
 | 16 | the order and form of exports as written (an export block) | `EXPT` keeps only runs of local uids | `RAST` export statements; the exported entities are named by the function and global rows of `RNAM` | `0x8609` export statement, `0x8808` export category list, `0x8A03` export group, `0xB103` `$export` | canonical |
+| 17 | `adv-math-calc` analytical signatures, `$cls`, `$struct`, `$piecewise`, `$pl`/`$ppl` pipelines, and symbolic derivative/integral/transform/discrete/logic rule DAGs | VBF unifies equivalent source forms into one entity and `SEMH` `canonical_dataflow` hash | `RALT(65)`, `RDER(66)`, `RLNK(64)`, `RAST(55)`, `RTRV(53)`, and `0x81`–`0x84` classifiers | `0x84` container/pipeline descriptors, `0x81` O(1)-strippable annotations, `RALT`/`RDER` segment tags | semantic (`SEMH` equivalence), canonical |
+| 18 | dynamic packages, imports (`IMPI`/`FRIT`/`RIMP`), modules/containers (`$mod`/`$struct`/`$cls`/`$fn`/`$trait`/`$enum`/`$stmac`/`$pl`/`$ppl`/`PGLM`/`GPUM`), and workspace/FFI/JIT metadata | lowered to core uids and stripped of source-level packaging | `0x82`–`0xFF` 64-bit classifier words (`RIMP`, `RAST`, `RFBL`–`RFRC`, `RLNK`) | `0x82` packages, `0x83` imports, `0x84` modules/containers, `0x85–0xFF` workspace/FFI/JIT | semantic, canonical |
 
 # 2. Source Constructs and Their Recovery
 
@@ -55,6 +57,8 @@ The list of language constructs comes from the convention documents; the **node 
 | struct, enum, class declarations and field order | abstract layout, declaration order only | full declaration trees (`$struct` = `0xA100`, `$enum` = `0xA101`); field names are rows of `RNAM` keyed by the field uid |
 | attributes on items (`$export`, visibility) | `EXPT` keeps the export, not the statement form | statement nodes (`0x8609`, item wrapper `0x8607`) and visibility attribute `0x8B07` |
 | written types and containers | lowered to `TYPS` entries | type-spelling nodes with the 8-bit dtype tag or container tag as an attribute (`0x8707`, `0x8708`) |
+| `$cls`, `$struct`, `$piecewise`, `$pl`/`$ppl` pipelines, and `adv-math-calc` symbolic rule DAGs | unified into single SSA entities and `SEMH` `canonical_dataflow` hashes | `RALT(65)`, `RDER(66)`, `RLNK(64)`, `RAST(55)`, `RTRV(53)` with `0x81`–`0x84` classifiers recover alternative source forms and derivative/integral/transform/discrete/logic rule DAGs without losing `SEMH` equivalence |
+| large homogeneous recovery arrays (`RAST`/`RTRV`/`RLIT`/`RTX1`/`RTX2`) | flat variable-length streams without O(1) header factoring | UVCF (`../../conventions/unified-value-container-format.md`) `Domain 26` subtype `3` (`N=64`) 8-byte header factoring (`[Count:32 \| Value:32]` + `K*N` payload) with `compressed=1`, `encrypted=1`, `sealed=1` |
 
 # 3. Names
 

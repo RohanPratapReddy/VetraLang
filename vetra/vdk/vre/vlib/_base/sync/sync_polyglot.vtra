@@ -1,0 +1,669 @@
+$lang: 6;
+# ============================================================================
+# VETRA POLYGLOT SYNC: JAVA, GO, JS/TS, PYTHON, R (sync/sync_polyglot.vtra)
+# ============================================================================
+
+$import: ./core;
+
+# --- Java AQS, StampedLock, Phaser, Exchanger, CyclicBarrier & VarHandle ---
+
+$struct: _SpgAqsNode {
+    uint64 tid;
+    bool   shared;
+    uint64 wait_status;
+}
+
+$struct: JavaAqsSynchronizer {
+    int64  state;
+    uint64 exclusive_owner_tid;
+    $list[_SpgAqsNode] clh_queue;
+}
+
+$impl: JavaAqsSynchronizer {
+    $fn: new(initial_state: int64) -> JavaAqsSynchronizer {
+        $ret JavaAqsSynchronizer {
+            state: initial_state,
+            exclusive_owner_tid: 0,
+            clh_queue: [],
+        };
+    }
+
+    $mtd: try_acquire(tid: uint64, arg: int64) -> bool {
+        $if ($cslf.state == 0) {
+            $cslf.state <- arg;
+            $cslf.exclusive_owner_tid <- tid;
+            $ret true;
+        }
+        $if ($cslf.exclusive_owner_tid == tid) {
+            $cslf.state <- $cslf.state + arg;
+            $ret true;
+        }
+        $ret false;
+    }
+
+    $mtd: enqueue_waiter(tid: uint64, shared: bool) -> uint64 {
+        $cslf.clh_queue.push(_SpgAqsNode { tid: tid, shared: shared, wait_status: 1 });
+        $ret $cslf.clh_queue.len();
+    }
+
+    $mtd: release(arg: int64) -> int64 {
+        $cslf.state <- $cslf.state - arg;
+        $if ($cslf.state <= 0) {
+            $cslf.state <- 0;
+            $cslf.exclusive_owner_tid <- 0;
+            $if ($cslf.clh_queue.len() > 0) {
+                $var: uint64 woken <- $cslf.clh_queue[0].tid;
+                $var: $list[_SpgAqsNode] rest <- [];
+                $var: uint64 i <- 1;
+                $while (i < $cslf.clh_queue.len()) {
+                    rest.push($cslf.clh_queue[i]);
+                    i <- i + 1;
+                }
+                $cslf.clh_queue <- rest;
+                $ret woken $as int64;
+            }
+        }
+        $ret 0;
+    }
+}
+
+$struct: JavaStampedLock {
+    uint64 stamp;
+    bool   write_locked;
+    uint64 readers;
+}
+
+$impl: JavaStampedLock {
+    $fn: new() -> JavaStampedLock {
+        $ret JavaStampedLock { stamp: 256, write_locked: false, readers: 0 };
+    }
+
+    $mtd: write_lock() -> uint64 {
+        $if ($cslf.write_locked || $cslf.readers > 0) { $ret 0; }
+        $cslf.write_locked <- true;
+        $cslf.stamp <- $cslf.stamp + 128;
+        $ret $cslf.stamp;
+    }
+
+    $mtd: unlock_write(s: uint64) -> bool {
+        $if (!$cslf.write_locked || s != $cslf.stamp) { $ret false; }
+        $cslf.write_locked <- false;
+        $cslf.stamp <- $cslf.stamp + 128;
+        $ret true;
+    }
+
+    $mtd: try_optimistic_read() -> uint64 {
+        $if ($cslf.write_locked) { $ret 0; }
+        $ret $cslf.stamp;
+    }
+
+    $mtd: validate(observed_stamp: uint64) -> bool {
+        $ret observed_stamp != 0 && !$cslf.write_locked && observed_stamp == $cslf.stamp;
+    }
+}
+
+$struct: JavaTieredPhaser {
+    uint64 phase;
+    uint64 parties;
+    uint64 arrived;
+    bool   terminated;
+}
+
+$impl: JavaTieredPhaser {
+    $fn: new(parties: uint64) -> JavaTieredPhaser {
+        $ret JavaTieredPhaser {
+            phase: 0,
+            parties: parties,
+            arrived: 0,
+            terminated: parties == 0,
+        };
+    }
+
+    $mtd: register_party() -> uint64 {
+        $cslf.parties <- $cslf.parties + 1;
+        $cslf.terminated <- false;
+        $ret $cslf.phase;
+    }
+
+    $mtd: arrive_and_await_advance() -> uint64 {
+        $if ($cslf.terminated) { $ret $cslf.phase; }
+        $cslf.arrived <- $cslf.arrived + 1;
+        $if ($cslf.arrived >= $cslf.parties) {
+            $cslf.phase <- $cslf.phase + 1;
+            $cslf.arrived <- 0;
+        }
+        $ret $cslf.phase;
+    }
+}
+
+$struct: JavaExchangerArena {
+    uint64 num_slots;
+    $list[int64] slots;
+    $list[bool] occupied;
+    uint64 exchanges;
+}
+
+$impl: JavaExchangerArena {
+    $fn: new(num_slots: uint64) -> JavaExchangerArena {
+        $var: uint64 ns <- num_slots;
+        $if (ns == 0) { ns <- 4; }
+        $var: $list[int64] s <- [];
+        $var: $list[bool] occ <- [];
+        $var: uint64 i <- 0;
+        $while (i < ns) {
+            s.push(0);
+            occ.push(false);
+            i <- i + 1;
+        }
+        $ret JavaExchangerArena { num_slots: ns, slots: s, occupied: occ, exchanges: 0 };
+    }
+
+    $mtd: exchange_on_slot(slot_idx: uint64, val: int64) -> int64 {
+        $var: uint64 idx <- slot_idx % $cslf.num_slots;
+        $if ($cslf.occupied[idx]) {
+            $var: int64 peer <- $cslf.slots[idx];
+            $cslf.occupied[idx] <- false;
+            $cslf.exchanges <- $cslf.exchanges + 1;
+            $ret peer;
+        }
+        $cslf.slots[idx] <- val;
+        $cslf.occupied[idx] <- true;
+        $ret -1;
+    }
+}
+
+$struct: JavaCyclicBarrier {
+    uint64 parties;
+    uint64 count;
+    uint64 generation;
+    bool   broken;
+}
+
+$impl: JavaCyclicBarrier {
+    $fn: new(parties: uint64) -> JavaCyclicBarrier {
+        $var: uint64 p <- parties;
+        $if (p == 0) { p <- 1; }
+        $ret JavaCyclicBarrier { parties: p, count: p, generation: 0, broken: false };
+    }
+
+    $mtd: await_barrier() -> int64 {
+        $if ($cslf.broken) { $ret -1; }
+        $cslf.count <- $cslf.count - 1;
+        $if ($cslf.count == 0) {
+            $cslf.generation <- $cslf.generation + 1;
+            $cslf.count <- $cslf.parties;
+            $ret 0;
+        }
+        $ret $cslf.count $as int64;
+    }
+
+    $mtd: reset() -> bool {
+        $cslf.generation <- $cslf.generation + 1;
+        $cslf.count <- $cslf.parties;
+        $cslf.broken <- false;
+        $ret true;
+    }
+}
+
+$struct: JavaVarHandleFence {
+    uint64 full_fences;
+    uint64 acquire_fences;
+    uint64 release_fences;
+    uint64 load_load_fences;
+    uint64 store_store_fences;
+}
+
+$impl: JavaVarHandleFence {
+    $fn: new() -> JavaVarHandleFence {
+        $ret JavaVarHandleFence {
+            full_fences: 0,
+            acquire_fences: 0,
+            release_fences: 0,
+            load_load_fences: 0,
+            store_store_fences: 0,
+        };
+    }
+
+    $mtd: full_fence() -> uint64 {
+        $cslf.full_fences <- $cslf.full_fences + 1;
+        $ret $cslf.full_fences;
+    }
+
+    $mtd: acquire_fence() -> uint64 {
+        $cslf.acquire_fences <- $cslf.acquire_fences + 1;
+        $ret $cslf.acquire_fences;
+    }
+
+    $mtd: release_fence() -> uint64 {
+        $cslf.release_fences <- $cslf.release_fences + 1;
+        $ret $cslf.release_fences;
+    }
+}
+
+# --- Go Sync Primitives (Starving Mutex, RWMutex, WaitGroup, OnceValue, sync.Map) ---
+
+$struct: GoStarvingMutex {
+    bool   locked;
+    bool   starving;
+    $list[uint64] waiters;
+    uint64 wait_start_ns;
+    uint64 handoffs;
+}
+
+$impl: GoStarvingMutex {
+    $fn: new() -> GoStarvingMutex {
+        $ret GoStarvingMutex {
+            locked: false,
+            starving: false,
+            waiters: [],
+            wait_start_ns: 0,
+            handoffs: 0,
+        };
+    }
+
+    $mtd: lock(gid: uint64, now_ns: uint64) -> bool {
+        $if (!$cslf.locked && !$cslf.starving) {
+            $cslf.locked <- true;
+            $ret true;
+        }
+        $if ($cslf.waiters.len() == 0) {
+            $cslf.wait_start_ns <- now_ns;
+        }
+        $cslf.waiters.push(gid);
+        $if (now_ns >= $cslf.wait_start_ns + 1000000) {
+            $cslf.starving <- true;
+        }
+        $ret false;
+    }
+
+    $mtd: unlock() -> int64 {
+        $if (!$cslf.locked) { $ret -1; }
+        $if ($cslf.starving && $cslf.waiters.len() > 0) {
+            $var: uint64 next_g <- $cslf.waiters[0];
+            $var: $list[uint64] rest <- [];
+            $var: uint64 i <- 1;
+            $while (i < $cslf.waiters.len()) {
+                rest.push($cslf.waiters[i]);
+                i <- i + 1;
+            }
+            $cslf.waiters <- rest;
+            $cslf.handoffs <- $cslf.handoffs + 1;
+            $if ($cslf.waiters.len() == 0) { $cslf.starving <- false; }
+            $ret next_g $as int64;
+        }
+        $cslf.locked <- false;
+        $ret 0;
+    }
+}
+
+$struct: GoRwMutexBatch {
+    int64  reader_count;
+    int64  reader_wait;
+    bool   writer_pending;
+    bool   writer_active;
+}
+
+$impl: GoRwMutexBatch {
+    $fn: new() -> GoRwMutexBatch {
+        $ret GoRwMutexBatch {
+            reader_count: 0,
+            reader_wait: 0,
+            writer_pending: false,
+            writer_active: false,
+        };
+    }
+
+    $mtd: rlock() -> bool {
+        $if ($cslf.writer_pending || $cslf.writer_active) { $ret false; }
+        $cslf.reader_count <- $cslf.reader_count + 1;
+        $ret true;
+    }
+
+    $mtd: runlock() -> bool {
+        $if ($cslf.reader_count <= 0) { $ret false; }
+        $cslf.reader_count <- $cslf.reader_count - 1;
+        $if ($cslf.reader_wait > 0) {
+            $cslf.reader_wait <- $cslf.reader_wait - 1;
+            $if ($cslf.reader_wait == 0 && $cslf.writer_pending) {
+                $cslf.writer_pending <- false;
+                $cslf.writer_active <- true;
+            }
+        }
+        $ret true;
+    }
+
+    $mtd: lock_writer() -> bool {
+        $if ($cslf.writer_active || $cslf.writer_pending) { $ret false; }
+        $if ($cslf.reader_count == 0) {
+            $cslf.writer_active <- true;
+            $ret true;
+        }
+        $cslf.writer_pending <- true;
+        $cslf.reader_wait <- $cslf.reader_count;
+        $ret false;
+    }
+}
+
+$struct: GoWaitGroup64 {
+    int64  counter;
+    uint64 waiters;
+    uint64 releases;
+}
+
+$impl: GoWaitGroup64 {
+    $fn: new() -> GoWaitGroup64 {
+        $ret GoWaitGroup64 { counter: 0, waiters: 0, releases: 0 };
+    }
+
+    $mtd: add(delta: int64) -> bool {
+        $var: int64 next <- $cslf.counter + delta;
+        $if (next < 0) { $ret false; }
+        $cslf.counter <- next;
+        $if ($cslf.counter == 0 && $cslf.waiters > 0) {
+            $cslf.releases <- $cslf.releases + $cslf.waiters;
+            $cslf.waiters <- 0;
+        }
+        $ret true;
+    }
+
+    $mtd: wait() -> bool {
+        $if ($cslf.counter == 0) { $ret true; }
+        $cslf.waiters <- $cslf.waiters + 1;
+        $ret false;
+    }
+}
+
+$struct: GoOnceValueCell {
+    bool   done;
+    int64  value;
+    uint64 calls_observed;
+}
+
+$impl: GoOnceValueCell {
+    $fn: new() -> GoOnceValueCell {
+        $ret GoOnceValueCell { done: false, value: 0, calls_observed: 0 };
+    }
+
+    $mtd: get_or_init(computed: int64) -> int64 {
+        $cslf.calls_observed <- $cslf.calls_observed + 1;
+        $if (!$cslf.done) {
+            $cslf.value <- computed;
+            $cslf.done <- true;
+        }
+        $ret $cslf.value;
+    }
+}
+
+$struct: _SpgMapKv {
+    str   key;
+    int64 val;
+    bool  expunged;
+}
+
+$struct: GoSyncMapDual {
+    $list[_SpgMapKv] read_map;
+    $list[_SpgMapKv] dirty_map;
+    uint64 misses;
+    uint64 promotions;
+}
+
+$impl: GoSyncMapDual {
+    $fn: new() -> GoSyncMapDual {
+        $ret GoSyncMapDual { read_map: [], dirty_map: [], misses: 0, promotions: 0 };
+    }
+
+    $mtd: store(key: str, val: int64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.read_map.len()) {
+            $if ($cslf.read_map[i].key == key && !$cslf.read_map[i].expunged) {
+                $cslf.read_map[i].val <- val;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $var: uint64 j <- 0;
+        $while (j < $cslf.dirty_map.len()) {
+            $if ($cslf.dirty_map[j].key == key) {
+                $cslf.dirty_map[j].val <- val;
+                $ret true;
+            }
+            j <- j + 1;
+        }
+        $cslf.dirty_map.push(_SpgMapKv { key: key, val: val, expunged: false });
+        $ret true;
+    }
+
+    $mtd: load(key: str) -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.read_map.len()) {
+            $if ($cslf.read_map[i].key == key && !$cslf.read_map[i].expunged) {
+                $ret $cslf.read_map[i].val;
+            }
+            i <- i + 1;
+        }
+        $cslf.misses <- $cslf.misses + 1;
+        $var: int64 found <- -1;
+        $var: uint64 j <- 0;
+        $while (j < $cslf.dirty_map.len()) {
+            $if ($cslf.dirty_map[j].key == key) {
+                found <- $cslf.dirty_map[j].val;
+            }
+            j <- j + 1;
+        }
+        $if ($cslf.misses >= $cslf.dirty_map.len() && $cslf.dirty_map.len() > 0) {
+            $cslf.read_map <- $cslf.dirty_map;
+            $cslf.dirty_map <- [];
+            $cslf.misses <- 0;
+            $cslf.promotions <- $cslf.promotions + 1;
+        }
+        $ret found;
+    }
+}
+
+# --- JS/TS Atomics, Python RLock/CriticalSection & R Flock/Synchronicity ---
+
+$struct: JsAtomicsFutexQueue {
+    int64  cell_value;
+    $list[uint64] waiters;
+}
+
+$impl: JsAtomicsFutexQueue {
+    $fn: new(initial: int64) -> JsAtomicsFutexQueue {
+        $ret JsAtomicsFutexQueue { cell_value: initial, waiters: [] };
+    }
+
+    $mtd: wait(agent_id: uint64, expected: int64) -> str {
+        $if ($cslf.cell_value != expected) {
+            $ret "not-equal";
+        }
+        $cslf.waiters.push(agent_id);
+        $ret "ok";
+    }
+
+    $mtd: notify(count: uint64) -> uint64 {
+        $var: uint64 woken <- 0;
+        $while (woken < count && $cslf.waiters.len() > 0) {
+            $var: $list[uint64] rest <- [];
+            $var: uint64 i <- 1;
+            $while (i < $cslf.waiters.len()) {
+                rest.push($cslf.waiters[i]);
+                i <- i + 1;
+            }
+            $cslf.waiters <- rest;
+            woken <- woken + 1;
+        }
+        $ret woken;
+    }
+}
+
+$struct: PyThreadingRLock {
+    uint64 owner_tid;
+    uint64 recursion_count;
+}
+
+$impl: PyThreadingRLock {
+    $fn: new() -> PyThreadingRLock {
+        $ret PyThreadingRLock { owner_tid: 0, recursion_count: 0 };
+    }
+
+    $mtd: acquire(tid: uint64) -> bool {
+        $if ($cslf.recursion_count == 0) {
+            $cslf.owner_tid <- tid;
+            $cslf.recursion_count <- 1;
+            $ret true;
+        }
+        $if ($cslf.owner_tid == tid) {
+            $cslf.recursion_count <- $cslf.recursion_count + 1;
+            $ret true;
+        }
+        $ret false;
+    }
+
+    $mtd: release(tid: uint64) -> bool {
+        $if ($cslf.recursion_count == 0 || $cslf.owner_tid != tid) { $ret false; }
+        $cslf.recursion_count <- $cslf.recursion_count - 1;
+        $if ($cslf.recursion_count == 0) {
+            $cslf.owner_tid <- 0;
+        }
+        $ret true;
+    }
+}
+
+$struct: PyCriticalSection {
+    uint64 mutex_addr;
+    uint64 owner_tid;
+    bool   locked;
+    $list[uint64] parking_lot_waiters;
+    uint64 nested_suspends;
+}
+
+$impl: PyCriticalSection {
+    $fn: new(mutex_addr: uint64) -> PyCriticalSection {
+        $ret PyCriticalSection {
+            mutex_addr: mutex_addr,
+            owner_tid: 0,
+            locked: false,
+            parking_lot_waiters: [],
+            nested_suspends: 0,
+        };
+    }
+
+    $mtd: begin_section(tid: uint64) -> bool {
+        $if (!$cslf.locked) {
+            $cslf.locked <- true;
+            $cslf.owner_tid <- tid;
+            $ret true;
+        }
+        $cslf.parking_lot_waiters.push(tid);
+        $ret false;
+    }
+
+    $mtd: suspend_for_nested_lock() -> bool {
+        $if (!$cslf.locked) { $ret false; }
+        $cslf.locked <- false;
+        $cslf.owner_tid <- 0;
+        $cslf.nested_suspends <- $cslf.nested_suspends + 1;
+        $ret true;
+    }
+
+    $mtd: end_section() -> uint64 {
+        $cslf.locked <- false;
+        $cslf.owner_tid <- 0;
+        $if ($cslf.parking_lot_waiters.len() > 0) {
+            $var: uint64 next_tid <- $cslf.parking_lot_waiters.pop();
+            $cslf.locked <- true;
+            $cslf.owner_tid <- next_tid;
+            $ret next_tid;
+        }
+        $ret 0;
+    }
+}
+
+$struct: RFlockDescriptor {
+    str    lock_path;
+    bool   exclusive_held;
+    uint64 shared_holders;
+}
+
+$impl: RFlockDescriptor {
+    $fn: new(lock_path: str) -> RFlockDescriptor {
+        $ret RFlockDescriptor { lock_path: lock_path, exclusive_held: false, shared_holders: 0 };
+    }
+
+    $mtd: lock(exclusive: bool) -> bool {
+        $if (exclusive) {
+            $if ($cslf.exclusive_held || $cslf.shared_holders > 0) { $ret false; }
+            $cslf.exclusive_held <- true;
+            $ret true;
+        }
+        $if ($cslf.exclusive_held) { $ret false; }
+        $cslf.shared_holders <- $cslf.shared_holders + 1;
+        $ret true;
+    }
+
+    $mtd: unlock() -> bool {
+        $if ($cslf.exclusive_held) {
+            $cslf.exclusive_held <- false;
+            $ret true;
+        }
+        $if ($cslf.shared_holders > 0) {
+            $cslf.shared_holders <- $cslf.shared_holders - 1;
+            $ret true;
+        }
+        $ret false;
+    }
+}
+
+$struct: RSynchronicityMutex {
+    str    resource_name;
+    bool   locked;
+    uint64 lock_count;
+}
+
+$impl: RSynchronicityMutex {
+    $fn: new(resource_name: str) -> RSynchronicityMutex {
+        $ret RSynchronicityMutex { resource_name: resource_name, locked: false, lock_count: 0 };
+    }
+
+    $mtd: lock() -> bool {
+        $if ($cslf.locked) { $ret false; }
+        $cslf.locked <- true;
+        $cslf.lock_count <- $cslf.lock_count + 1;
+        $ret true;
+    }
+
+    $mtd: unlock() -> bool {
+        $if (!$cslf.locked) { $ret false; }
+        $cslf.locked <- false;
+        $ret true;
+    }
+}
+
+$fn: sync_sync_polyglot_smoke_test() -> bool {
+    $var: JavaAqsSynchronizer aqs <- JavaAqsSynchronizer::new(0);
+    $if (!aqs.try_acquire(1, 1) || !aqs.try_acquire(1, 1)) { $ret false; }
+    $if (aqs.try_acquire(2, 1)) { $ret false; }
+    aqs.enqueue_waiter(2, false);
+    aqs.release(1);
+    $if (aqs.release(1) != 2) { $ret false; }
+
+    $var: JavaStampedLock sl <- JavaStampedLock::new();
+    $var: uint64 opt <- sl.try_optimistic_read();
+    $if (!sl.validate(opt)) { $ret false; }
+    $var: uint64 ws <- sl.write_lock();
+    $if (sl.validate(opt) || !sl.unlock_write(ws)) { $ret false; }
+
+    $var: GoStarvingMutex sm <- GoStarvingMutex::new();
+    $if (!sm.lock(1, 0) || sm.lock(2, 2000000)) { $ret false; }
+    $if (sm.unlock() != 2 || sm.handoffs != 1) { $ret false; }
+
+    $var: GoSyncMapDual smap <- GoSyncMapDual::new();
+    smap.store("k1", 42);
+    $if (smap.load("k1") != 42 || smap.promotions != 1) { $ret false; }
+
+    $var: PyCriticalSection cs <- PyCriticalSection::new(0x5000);
+    $if (!cs.begin_section(10) || cs.begin_section(20) || cs.end_section() != 20) { $ret false; }
+    $ret true;
+}
+
+$export: $all;

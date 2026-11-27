@@ -68,9 +68,11 @@ State of the committed CSV (2026-11-21, after the front end learned callables an
 | :--- | :--- | :--- |
 | `calculus/grad/derivatives-unified.csv` | 44 columns, expression, derivative, forms, hex | built (prose rows excluded) |
 | `calculus/grad/derivatives-unified.csv` trailing rows | `@domain` rows (domain table) and `@set` rows (regex pattern sets) | no forms: the identification path of prose rows; skipped by `extract_forms.awk` |
-| `limits`, `residues`, `vector-calc`, `transforms`, `discrete` (md catalogs and tree containers) | markdown tables of limits, residues, transforms, vector calculus and discrete mathematics | no CSV, no function expressions in a converted form: not indexable by this pipeline today |
+| `limits`, `residues`, `vector-calc`, `transforms`, `discrete` (md catalogs and tree containers) | markdown tables of limits, residues, transforms, vector calculus and discrete mathematics | no CSV, no function expressions in a converted form in the legacy single-block pipeline; target of the generalized `adv-math-calc` analytical signature capture & direct DAG construction (`$cls`, `$struct`, `$piecewise`, `$pl`/`$ppl`, `$stmac`, `$tensor`/`$poly`) across `calculus/`, `transforms/`, `discrete/`, and `math/` |
 
 There is no integral, series or inverse-function table in `docs/adv-math-calc`. The pipeline is column based (`extract_forms.awk` reads columns 2, 7, 15, 26, 42, 43 and 44) and indexes any CSV with the 44 column layout; a catalog of another domain needs a table with converted forms first (the converter `derivative_segments` or an equivalent), then `build_index.sh -c <csv> -o <index>`.
+
+To extend `VFIDX`, `SEMH`, and `GRAD` across all 4 `adv-math-calc` domains (`calculus/` gradients/integrals/limits/residues/ODE/PDE, `transforms/` Fourier/Laplace/Z/Mellin/Wavelet/NTT, `discrete/` difference eqs/sums/boolean/logic/proofs/sets/graphs, `math/` series/polys/linalg/optimization), analytical signature capture and direct DAG construction generalize beyond pure single-block functions to `$cls` (classes), `$struct`, `$piecewise`, `$pl`/`$ppl` pipelines, `$stmac`, and `$tensor`/`$poly`. In the Unified 64-Bit (8-Byte) Word Framing (`0x23` Math/Science/Automata/Engines), bulk `VFIDX`/`SEMH`/`GRAD` and `$tensor`/`$poly` constant arrays use **UVCF** ([`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)) 8-byte header factoring (`[Count:32 | Value:32]` + `K*N`, `Domain 26` subtype `3` `N=64`, `compressed=1` `1024×` cap).
 
 # 8. Optional Section Maintenance
 

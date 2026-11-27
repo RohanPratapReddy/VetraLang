@@ -41,7 +41,7 @@ $enum: DcvbfError : u16 {
 }
 ```
 
-The enum is complete in its band (20 of 20). DCVBF 2.0 introduces **no new code**: the new failure causes of the VLZ text streams and the uid-keyed tables map onto the entries above (Section 2).
+The enum is complete in its band (20 of 20). DCVBF 2.0 introduces **no new code**: the new failure causes of the VLZ text streams, the uid-keyed tables, UVCF `Domain 26` subtype `3` (`N=64`) bulk recovery arrays, and `adv-math-calc` `RALT(65)`/`RDER(66)`/`RLNK(64)` DAG checks map onto the entries above (Section 2). In the unified 64-bit operational word framing (`[CLS:8 | Header:24 | Payload/IDs:32]`, `operational-bytecodes-v14.xlsx`), `DcvbfError` (`E7680..E7699`) occupies the **`0x00` 56-bit Error Band** (`[0x00:8 | ns:24 | local:32]`, `err.vrg`).
 
 # 2. Meaning and Typical Causes
 

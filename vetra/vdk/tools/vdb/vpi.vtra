@@ -1,0 +1,48 @@
+$lang: 6;
+# ============================================================================
+# PACKAGE FACADE (vetra/vdk/tools/vdb/vpi.vtra)
+# End-to-End Vetra Debug Engine (vdb) Facade
+# ============================================================================
+
+$pub $module: core;
+$pub $module: inspect;
+$pub $module: async;
+$pub $module: proto;
+
+$const: str VDB_PKG_NAME <- "vdk_tools_vdb";
+$const: uint32 VDB_PKG_REEXPORT_COUNT <- 61;
+
+$import: ./core::{
+    DebugError, debug_error_to_vbf_word64, StepGranularity, StepScope, StopReason,
+    EvalContext, DumpKind, AccessKind, StopEvent, BreakpointSpec, WatchSpec,
+    WatchSlot, TraceStream, DumpInfo, LaunchSpec, AttachSpec, ClientCaps,
+    ServerCaps, FrameId, Frame, RegisterFile, DebugValue, SwBreakpointPatch,
+    SoftwareBreakpointTable, HwDebugRegAllocator, TtdRecord, TtdTraceRing,
+    VdbSession, vdb_core_smoke_test
+};
+$import: ./inspect::{
+    CfiRow, GpuWarpState, CfiUnwinder, SanitizerKind, SanitizerReport,
+    HeapAllocSlot, SanitizerEngine, DwarfLineEntry, DwarfV5Index,
+    ExprEvaluator, write_core_dump, vdb_inspect_sanitizers_smoke_test
+};
+$import: ./async::{
+    ConcurrencyModel, TcQueueSnapshot, WaitForEdge, DeadlockDetector,
+    StmacTraceEntry, StmacDebugger, PipelineTapProbe, PolyglotBridgeInspector,
+    BootstrapBisector, DeltaOffsetWorkerPair, WatchpointHook,
+    vdb_concurrency_fsm_pl_smoke_test
+};
+$import: ./proto::{
+    DapRequestKind, DapFrame, DapProtocolCodec, rsp_encode_packet,
+    rsp_decode_packet, AttachMode, RemoteAttachGuard,
+    vdb_protocol_dap_rsp_smoke_test
+};
+
+$fn: vdb_all_smoke_tests() -> bool {
+    $ret vdb_core_smoke_test()
+        && vdb_inspect_sanitizers_smoke_test()
+        && vdb_concurrency_fsm_pl_smoke_test()
+        && vdb_protocol_dap_rsp_smoke_test();
+}
+
+$export: $all;
+# exports: end

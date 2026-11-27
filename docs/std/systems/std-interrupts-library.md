@@ -757,6 +757,31 @@ Delivery path (steps map to the `$stmac` of Section 8):
 
 Overflow policy: if the ring is full the top half increments `lost_events` (never blocks, never allocates) and still acknowledges the interrupt; consumers detect gaps through the `sequence` field. Level-triggered lines are masked by the top half until the bottom half has cleared the device condition (`unmask_after_service <- true`), edge-triggered lines are left unmasked (an edge arriving during service is latched by hardware and delivered after the EOI).
 
+## 10.0 Unified 64-Bit Fast-Control Wire Word (MSB Classifier `0x01`)
+
+For ~1–10 CPU/GPU cycle Ring-0 <-> Ring-3 control across `n >> 10,000` serial or parallel async executions, signals, syscalls, `SIGTERM` drains, and interrupts share a single 64-bit register-resident word under MSB classifier byte `0x01` (see `operational-bytecodes-v14.xlsx` `VBF & DCVBF Spec` Table 4):
+
+| Bit Range | Field | Encoding & Semantics |
+| :--- | :--- | :--- |
+| `bits[63:56]` | `CLS = 0x01` | Signals, Syscalls, SIGTERM & Interrupts classifier |
+| `bits[55:53]` | `CTRL_MASK` | `bit55=__pipeline__`, `bit54=__vetragot__`, `bit53=__vctrl__` (`0b111` broadcasts to all 3 in 1 cycle) |
+| `bits[52:51]` | `RING_DIR` | `00=R3->R0`, `01=R0->R3`, `10=R0<->R0`, `11=R0<->DEV` (GPU/TPU) |
+| `bits[50:49]` | `LANE_PRIO` | `00=$p2`, `01=$p1`, `10=$p0` (`SIGTERM`), `11=NMI/HARD-PREEMPT` (`SIGKILL`/ECC) |
+| `bit[48]` | `SYNC_GATE` | `0=ASYNC` (wait-free SPSC/doorbell), `1=SYNC-GATE` (single-attempt `gate_cas_once_u64` / EOI) |
+| `bits[47:45]` | `EVENT_CLASS` | `0=POSIX/Lifecycle`, `1=Termination`, `2=Syscall`, `3=HW IRQ`, `4=CPU Trap/NMI`, `5=IPI`, `6=Timer/$intr_cycle`, `7=Custom/GPU` |
+| `bits[44:43]` | `EXEC_MODE` | `00=SINGLE`, `01=SERIAL_CHAIN`, `10=PARALLEL_FANOUT`, `11=SIMD_WAVE_BROADCAST` |
+| `bits[42:40]` | `CTRL_ACTION` | `0=DISPATCH`, `1=ACK/EOI`, `2=PAUSE/FREEZE`, `3=RESUME/THAW`, `4=CANCEL/DRAIN`, `5=PREEMPT/KILL`, `6=EPOCH_BUMP`, `7=CHECKPOINT/LOCKDOWN` |
+| `bits[39:35]` | `BATCH_SCALE_LOG2` | `0..30 => n = 2^exp` (`1..1,073,741,824`; e.g. `14=16K`, `16=64K`, `20=1M`), `31 => DESCRIPTOR/ALL-IN-FLIGHT` |
+| `bits[34:32]` | `EPOCH_TAG` | Rolling 3-bit `__vetragot__`/queue generation tag for 1-cycle ABA/stale filtering |
+| `bits[31:0]` | `PAYLOAD / BAND` | 8 x 64K bands (`0x0000_0000..0x0007_FFFF`) or 31-bit `$tier0_cache` wave-batch descriptor index (`bit31==1`) |
+
+### 10.0.1 Custom User-Defined Interrupts (`CLS = 0x80`, `Ring-3 <-> Ring-3` & `0x80 -> 0x01` Dependency Chaining)
+
+User-defined interrupts (`CustomInterruptBuilder`, `SoftInterrupt`) use MSB classifier **`0x80`** (`bits[63:56]`, see `operational-bytecodes-v14.xlsx` `VBF & DCVBF Spec` Table 8) and execute **strictly in `Ring-3 <-> Ring-3`** (`E8203` on any direct Ring-0 attempt):
+- **3B Header (`bits[55:32]`)**: `PLANE_MODE[55:54]` (`00=R3->R3 Local`, `01=R3->R3 Cross-Routine`, `10=R3->R3->0x01 Chained`, `11=Virtual/Sim`), `EXEC_MODE[53:52]`, `USER_PRIO[51:50]` (never preempts Ring-0), `CHAIN_TO_01[49]`, `COALESCE[48]`, `CHAIN_LEN[47:44]`, `USER_ACTION[43:40]` (`6=CHAIN_COMMIT`), `BATCH_SCALE_LOG2[39:35]`, `CAP_EPOCH[34:32]`.
+- **4B Payload (`bits[31:0]`)**: `[user_domain_id:15 | custom_irq_id:16]` (`bit31==0`) or 31-bit `CustomInterrupt` / `0x80->0x01` dependency-chain descriptor index (`bit31==1`).
+- **Mandatory `0x80 -> 0x01` Dependency Chaining**: When a `0x80` user interrupt requires a kernel `Ring-0 <-> Ring-3` signal transition, it sets `CHAIN_TO_01 = 1` (`PLANE_MODE = 10`) to invoke a pre-validated set of existing **`0x01`** interrupts/signals, which perform the actual `Ring-0 <-> Ring-3` transition via `__pipeline__` / `__vetragot__` / `__vctrl__`.
+
 ## 10.1 Execution class of every API
 
 | API group | Class | Rule |

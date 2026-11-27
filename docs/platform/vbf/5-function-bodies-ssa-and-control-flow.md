@@ -17,7 +17,8 @@
 8. [Exceptions and Unwinding](#8-exceptions-and-unwinding)
 9. [Structural Rules](#9-structural-rules)
 10. [Instruction Encoding Grammar](#10-instruction-encoding-grammar)
-11. [Cross-Links](#11-cross-links)
+11. [Unified 64-Bit Word Framing & Analytical DAG Pipeline](#11-unified-64-bit-word-framing--analytical-dag-pipeline)
+12. [Cross-Links](#12-cross-links)
 
 ---
 
@@ -233,6 +234,16 @@ Operand template letters are defined in [`6-operation-set.md`](6-operation-set.m
 
 Byte-level example (COMPUTED; the `FLOW` of `demo_sum`, 25 bytes, `body_size` 24): `18 | 1a 00 | 01 01 02 01 01 | ee 01 04 00 04 | 20 02 01 | c3 02 01 | 01 06 02 01 | 00 04`. The annotated decoding is in [`18-worked-example.md`](18-worked-example.md).
 
-# 11. Cross-Links
+# 11. Unified 64-Bit Word Framing & Analytical DAG Pipeline
+
+1. **64-Bit (8-Byte) Word Framing & `Domain 26` Bytecode Runs**: Alongside the compact byte-stream `FLOW` encoding of Section 10, unified VBF/DCVBF word streams frame each operation as `[Byte 7 MSB Classifier:8 (bits[63:56]) | Bytes 6..4 Header:24 (bits[55:32]) | Bytes 3..0 Payload/IDs:32 (bits[31:0])]` and are transported/stored in UVCF as `Domain 26` subtype `3: unified 64-bit VBF/DCVBF word (N = 64)` (`../../conventions/unified-value-container-format.md`).
+2. **Fast-Ctrl & Interrupt Chaining in Control Flow**:
+   - `0x01` (Signals, Syscalls, `SIGTERM` & Interrupts): 3B ~1–10 cycle Ring-0<->3 Fast-Ctrl for `__pipeline__`/`__vetragot__`/`__vctrl__` governing `n >> 10,000` serial/parallel async tasks + 4B bands/wave descriptors.
+   - `0x80` (Custom User-Defined Interrupts): `Ring-3 <-> Ring-3` dispatch with mandatory `0x80 -> 0x01` dependency chaining for `Ring-0 <-> Ring-3` transitions.
+3. **Analytical Signature Capture & AST-Free DAG Construction (`adv-math-calc`)**:
+   - `$fn`/`$mtd`/`$lambda`, `$cls`/`$struct`, `$piecewise` (domain-partition predicates + per-piece sub-expressions), `$pl`/`$ppl` (differentiable pipelines + parametric vs static tags `E6001..E6005`), `$stmac`, and `$tensor`/`$poly`/`$vec`/`$mat` emit `0x84` container words keyed to `SEMH(43)` (`VBFsem1` `canonical_dataflow` `h7`/`h3`/`h1` + analytical signature: `D_32` domain/codomain, arity, purity, differentiability, piecewise breakpoints, algebraic properties).
+   - Combined with `GRPH(8)` + `INOD(16)` + `ELNK(41)` + `GRAD(42)` stored as UVCF homogeneous segments, all 4 `adv-math-calc` domains build computation/rule DAGs directly from VBF/DCVBF without an AST.
+
+# 12. Cross-Links
 
 [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) · [`6-operation-set.md`](6-operation-set.md) · [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) · [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) · [`14-lowering-to-backends.md`](14-lowering-to-backends.md) · [`18-worked-example.md`](18-worked-example.md) · [`../vvm/4-loading-linking-verification-and-initialization.md`](../vvm/4-loading-linking-verification-and-initialization.md) · [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md)

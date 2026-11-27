@@ -15,7 +15,8 @@
 8. [Specialization](#8-specialization)
 9. [Target Queries](#9-target-queries)
 10. [What the Producer Must Do](#10-what-the-producer-must-do)
-11. [Cross-Links](#11-cross-links)
+11. [Unified 64-Bit Domains, UVCF Containers, and Analytical Metadata (Additive)](#11-unified-64-bit-domains-uvcf-containers-and-analytical-metadata-additive)
+12. [Cross-Links](#12-cross-links)
 
 ---
 
@@ -205,6 +206,18 @@ A query byte not defined in the reader's minor is rejected. A module whose contr
 | keep ABI details out of types and calls | Section 3 |
 | not embed a path, host name, time or CPU feature probe (`--mcpu=native` is forbidden under `--deterministic`, [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) Section 10.2) | determinism |
 
-# 11. Cross-Links
+# 11. Unified 64-Bit Domains, UVCF Containers, and Analytical Metadata (Additive)
+
+Target independence extends to the Unified 64-Bit (8-Byte) Word Framing (`[Byte 7 MSB Classifier:8 (bits[63:56]) | Bytes 6..4 Header:24 (bits[55:32]) | Bytes 3..0 Payload/IDs:32 (bits[31:0])]`, UVCF `Domain 26` subtype `3`, `N=64`):
+
+| Domain / Mechanism | Target-Independence Rule | Resolved At |
+| :--- | :--- | :--- |
+| `0x01` Signals/Syscalls/`SIGTERM`/IRQs & `0x80` User Custom IRQs | Portable 3B ~1–10 cycle Ring-0<->3 Fast-Ctrl descriptors for `__pipeline__`/`__vetragot__`/`__vctrl__` governing `n >> 10,000` serial/parallel async tasks + 4B bands/wave desc; `0x80` (`R3<->R3` + `0x80->0x01` chaining) stays OS/arch-erased | Lowering / VRE runtime |
+| `0x02` `$vmem` Control & `0x03` Dunders & Kernels | Abstract `$vmem` tier controls and portable kernel/dunder descriptors; no physical page table or ISA register encoding | Lowering (`targets.md` Section 2) |
+| `0x20–0x24` Consolidated System Domains | `0x20` Core/ALU/Control/Containers, `0x21` `D_32` Dtypes, `0x22` IO/Formatting, `0x23` Math/Science/Automata/Engines, `0x24` Fixed Constants (`0x0000–0x00CF`); `0x05–0x1F` (`27`) reserved, `0x25–0x7F` (`91`) free sys | Lowering |
+| `0x84` Dynamic Modules & Containers & `adv-math-calc` | `$mod`/`$struct`/`$cls`/`$fn`/`$trait`/`$enum`/`$stmac`/`$pl`/`$ppl`/Foreign `PGLM`/`GPUM` emit `0x84` container words linked to `SEMH(43)` (`canonical_dataflow` `h7`/`h3`/`h1` + `D_32` domain/codomain, differentiability, piecewise breakpoints) and `GRPH(8)`/`INOD(16)`/`ELNK(41)`/`GRAD(42)` UVCF DAGs; analytical structure stays target-erased | Lowering / kernel selection |
+| UVCF Bulk Storage ([`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)) | 8-byte header factoring (`[Count:32 \| Value:32]` + `K*N` payload) for large homogeneous `CNST`/`DATA`, tensors, and `INOD`/`ELNK` DAG arrays; `compressed=1` (`[codec:16][raw_length:64][frame]`, `1024×` cap), `encrypted=1`, `sealed=1`; endianness (`run_meta.little`) and alignment stay explicit and target-safe | Lowering / deserialization |
+
+# 12. Cross-Links
 
 [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) · [`6-operation-set.md`](6-operation-set.md) · [`14-lowering-to-backends.md`](14-lowering-to-backends.md) · [`15-cross-platform-recompilation-procedure.md`](15-cross-platform-recompilation-procedure.md) · [`../vdk/10-cross-compilation-and-target-matrices.md`](../vdk/10-cross-compilation-and-target-matrices.md) · [`../../vetra/targets.md`](../../vetra/targets.md) · [`../../conventions/directives-and-build-profiles.md`](../../conventions/directives-and-build-profiles.md)

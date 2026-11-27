@@ -40,8 +40,8 @@ Honest reading: with **direct wraps** a holder of the private key can decrypt wi
 
 | Holder | Wrap | Gets | Typical VC |
 | :--- | :--- | :--- | :--- |
-| debugger or crash symbolization service | tier 1 | the name table and its names (`RNAM`, `RTX1`), source map, file table | `source-recovery` with `recovery_max_tier` 1 |
-| author, organization recovery officer, escrowed auditor | tier 2 | everything (adds `RTX2`: comment, literal and layout texts) | `source-recovery` with `recovery_max_tier` 2 |
+| debugger or crash symbolization service | tier 1 | the name table and its names (`RNAM`, `RTX1`), source map, file table, plus `RLNK(64)`, `RALT(65)`, `RDER(66)` (`adv-math-calc` / `SEMH` links) | `source-recovery` with `recovery_max_tier` 1 |
+| author, organization recovery officer, escrowed auditor | tier 2 | everything (adds `RTX2`, `0x81`–`0x84` recovery payloads, UVCF `Domain 26` subtype `3` bulk arrays: comment, literal, AST and layout texts) | `source-recovery` with `recovery_max_tier` 2 |
 | approver in dual control | tier 2 share | a share only | `source-recovery` with the `recovery_approver` constraint |
 
 # 4. Matching a VC to a Module
@@ -73,5 +73,7 @@ An absent constraint means "no restriction" for that dimension; a constraint pre
 For `payload_kind` 3 the seal agent additionally requires the conditions of [`../seal/6-verification-pipeline-and-error-codes.md`](../seal/6-verification-pipeline-and-error-codes.md) Section 7.5 (V1 to V8, `seal.allow_source_recovery` true, subject key is the installation or a group key it holds); this file's rules are the DCVBF-side counterpart and both must hold. Recovery wraps are container-level records in that case ([`11-relation-to-sealing.md`](11-relation-to-sealing.md) Section 4).
 
 # 7. Cross-Links
+
+- **Unified 64-bit (8-byte) & UVCF alignment**: Recovery authorization covers `RLNK(64)`/`RALT(65)`/`RDER(66)` and `0x81`–`0x84` 64-bit (8-byte) operational words (`[MSB Classifier:8 | Header:24 | Payload/IDs:32]`), wrapped in `UVCF` `Domain 26` subtype `3` (`N = 64`) encrypted/sealed segments ([`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)).
 
 [`8-emission-and-back-conversion-procedures.md`](8-emission-and-back-conversion-procedures.md) · [`11-relation-to-sealing.md`](11-relation-to-sealing.md) · [`../seal/11-vc-overview-and-relation-to-x509.md`](../seal/11-vc-overview-and-relation-to-x509.md) · [`../seal/4-keys-trust-and-distribution.md`](../seal/4-keys-trust-and-distribution.md)

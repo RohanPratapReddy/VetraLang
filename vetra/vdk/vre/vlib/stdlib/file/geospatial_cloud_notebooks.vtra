@@ -1,0 +1,375 @@
+$lang: 6;
+# ============================================================================
+# STDLIB FILE GEOSPATIAL, CLOUD & NOTEBOOKS (vetra/lib/stdlib/file/geospatial_cloud_notebooks.vtra)
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+
+$import: ./core;
+
+# 1. GeoJsonFeatureCollection
+$struct: GeoJsonFeatureCollection {
+    uint64 feature_count;
+    int64 min_lon_e6;
+    int64 min_lat_e6;
+    int64 max_lon_e6;
+    int64 max_lat_e6;
+}
+
+$impl: GeoJsonFeatureCollection {
+    $fn: new() -> GeoJsonFeatureCollection {
+        $ret GeoJsonFeatureCollection {
+            feature_count: 0,
+            min_lon_e6: 180000000,
+            min_lat_e6: 90000000,
+            max_lon_e6: -180000000,
+            max_lat_e6: -90000000
+        };
+    }
+    $mtd: add_point_e6(lon_e6: int64, lat_e6: int64) -> Result[uint64, MediaFormatError] {
+        $if (lon_e6 < -180000000 || lon_e6 > 180000000 || lat_e6 < -90000000 || lat_e6 > 90000000) {
+            $ret Result[uint64, MediaFormatError]::Err(MediaFormatError::ERR_MED_GEO_INVALID);
+        }
+        $if (lon_e6 < $cslf.min_lon_e6) { $cslf.min_lon_e6 <- lon_e6; }
+        $if (lon_e6 > $cslf.max_lon_e6) { $cslf.max_lon_e6 <- lon_e6; }
+        $if (lat_e6 < $cslf.min_lat_e6) { $cslf.min_lat_e6 <- lat_e6; }
+        $if (lat_e6 > $cslf.max_lat_e6) { $cslf.max_lat_e6 <- lat_e6; }
+        $cslf.feature_count <- $cslf.feature_count + 1;
+        $ret Result[uint64, MediaFormatError]::Ok($cslf.feature_count);
+    }
+    $mtd: bbox_contains_e6(lon_e6: int64, lat_e6: int64) -> bool {
+        $if ($cslf.feature_count == 0) { $ret false; }
+        $ret lon_e6 >= $cslf.min_lon_e6
+            && lon_e6 <= $cslf.max_lon_e6
+            && lat_e6 >= $cslf.min_lat_e6
+            && lat_e6 <= $cslf.max_lat_e6;
+    }
+    $mtd: bbox_span_lon_e6() -> int64 {
+        $if ($cslf.feature_count == 0) { $ret 0; }
+        $ret $cslf.max_lon_e6 - $cslf.min_lon_e6;
+    }
+}
+
+# 2. WktWkbGeometryCodec
+$enum: WkbGeomKind : uint32 {
+    WkbPoint      <- 1,
+    WkbLineString <- 2,
+    WkbPolygon    <- 3
+}
+
+$struct: WktWkbGeometryCodec {
+    uint32 geom_type;
+    bool little_endian;
+}
+
+$impl: WktWkbGeometryCodec {
+    $fn: parse_wkb_header(buf: &$list[uint8]) -> Result[WktWkbGeometryCodec, MediaFormatError] {
+        $if (buf.len() < 5) {
+            $ret Result[WktWkbGeometryCodec, MediaFormatError]::Err(MediaFormatError::ERR_MED_GEO_INVALID);
+        }
+        $var: bool le <- buf[0] == 1;
+        $var: FileByteCursor cur <- FileByteCursor::new(buf);
+        cur.pos <- 1;
+        $var: uint32 gtype <- cur.read_u32_le();
+        $ret Result[WktWkbGeometryCodec, MediaFormatError]::Ok(WktWkbGeometryCodec {
+            geom_type: gtype,
+            little_endian: le
+        });
+    }
+}
+
+# 3. ShapefileHeaderIndex
+$struct: ShapefileHeaderIndex {
+    uint32 file_code;
+    uint32 version;
+    uint32 shape_type;
+    uint32 record_count;
+}
+
+$impl: ShapefileHeaderIndex {
+    $fn: parse(hdr: &$list[uint8]) -> Result[ShapefileHeaderIndex, MediaFormatError] {
+        $if (hdr.len() < 36) {
+            $ret Result[ShapefileHeaderIndex, MediaFormatError]::Err(MediaFormatError::ERR_MED_SHP_INDEX_BAD);
+        }
+        $var: FileByteCursor cur <- FileByteCursor::new(hdr);
+        $var: uint32 code <- cur.read_u32_be();
+        $if (code != FILE_MAGIC_SHP) {
+            $ret Result[ShapefileHeaderIndex, MediaFormatError]::Err(MediaFormatError::ERR_MED_SHP_INDEX_BAD);
+        }
+        $ret Result[ShapefileHeaderIndex, MediaFormatError]::Ok(ShapefileHeaderIndex {
+            file_code: code,
+            version: 1000,
+            shape_type: 1,
+            record_count: 0
+        });
+    }
+}
+
+# 4. GeohashH3SpatialCell
+$struct: GeohashH3SpatialCell {
+    uint64 h3_index;
+    uint8 resolution;
+}
+
+$impl: GeohashH3SpatialCell {
+    $fn: encode_cell(lat_e6: int64, lon_e6: int64, res: uint8) -> GeohashH3SpatialCell {
+        $var: uint64 ulat <- (lat_e6 + 90000000) as uint64;
+        $var: uint64 ulon <- (lon_e6 + 180000000) as uint64;
+        $var: uint64 idx <- ((res as uint64) << 56) ^ (ulat << 28) ^ ulon;
+        $ret GeohashH3SpatialCell { h3_index: idx, resolution: res };
+    }
+    $mtd: parent_res() -> uint8 {
+        $if ($cslf.resolution == 0) { $ret 0; }
+        $ret $cslf.resolution - 1;
+    }
+}
+
+# 5. ObjectStoreUriRouter
+$struct: ObjectStoreUriRouter {
+    str scheme;
+    str bucket;
+    str key;
+}
+
+$impl: ObjectStoreUriRouter {
+    $fn: parse(uri: str) -> Result[ObjectStoreUriRouter, ExternalStoreError] {
+        $var: uint64 i <- 0;
+        $var: uint64 colon_pos <- uri.len();
+        $while (i + 2 < uri.len()) {
+            $if (uri.byte_at(i) == 58 && uri.byte_at(i + 1) == 47 && uri.byte_at(i + 2) == 47) {
+                colon_pos <- i;
+                i <- uri.len();
+            } $else {
+                i <- i + 1;
+            }
+        }
+        $if (colon_pos == uri.len() || colon_pos == 0) {
+            $ret Result[ObjectStoreUriRouter, ExternalStoreError]::Err(ExternalStoreError::ERR_EXT_URI_INVALID);
+        }
+        $var: str sch <- uri.slice(0, colon_pos);
+        $var: uint64 rest_start <- colon_pos + 3;
+        $var: uint64 slash_pos <- uri.len();
+        $var: uint64 j <- rest_start;
+        $while (j < uri.len()) {
+            $if (uri.byte_at(j) == 47) {
+                slash_pos <- j;
+                j <- uri.len();
+            } $else {
+                j <- j + 1;
+            }
+        }
+        $var: str bkt <- uri.slice(rest_start, slash_pos);
+        $var: str k <- "";
+        $if (slash_pos + 1 < uri.len()) {
+            k <- uri.slice(slash_pos + 1, uri.len());
+        }
+        $ret Result[ObjectStoreUriRouter, ExternalStoreError]::Ok(ObjectStoreUriRouter {
+            scheme: sch,
+            bucket: bkt,
+            key: k
+        });
+    }
+}
+
+# 6. S3MultipartUploadPlanner
+$struct: S3MultipartUploadPlanner {
+    uint64 total_bytes;
+    uint64 part_size;
+    uint64 part_count;
+}
+
+$impl: S3MultipartUploadPlanner {
+    $fn: plan(total_bytes: uint64, min_part_size: uint64) -> Result[S3MultipartUploadPlanner, ExternalStoreError] {
+        $if (min_part_size < 5242880) {
+            $ret Result[S3MultipartUploadPlanner, ExternalStoreError]::Err(ExternalStoreError::ERR_EXT_MULTIPART_PART);
+        }
+        $var: uint64 parts <- (total_bytes + min_part_size - 1) / min_part_size;
+        $if (parts == 0) { parts <- 1; }
+        $ret Result[S3MultipartUploadPlanner, ExternalStoreError]::Ok(S3MultipartUploadPlanner {
+            total_bytes: total_bytes,
+            part_size: min_part_size,
+            part_count: parts
+        });
+    }
+}
+
+# 7. S3SigV4Presigner
+$struct: S3SigV4Presigner {
+    str region;
+    str service;
+    uint64 expires_secs;
+}
+
+$impl: S3SigV4Presigner {
+    $fn: new(region: str, expires_secs: uint64) -> S3SigV4Presigner {
+        $ret S3SigV4Presigner { region: region, service: "s3", expires_secs: expires_secs };
+    }
+    $mtd: sign_canonical(canonical_req: &$list[uint8], key_bytes: &$list[uint8]) -> Result[uint64, ExternalStoreError] {
+        $if (key_bytes.len() == 0) {
+            $ret Result[uint64, ExternalStoreError]::Err(ExternalStoreError::ERR_EXT_SIGV4_KEY);
+        }
+        $var: uint64 h1 <- file_fnv1a_64(canonical_req);
+        $var: uint64 h2 <- file_fnv1a_64(key_bytes);
+        $ret Result[uint64, ExternalStoreError]::Ok(h1 ^ (h2 * 0x9E3779B97F4A7C15));
+    }
+}
+
+# 8. JupyterIpynbNotebook
+$struct: JupyterIpynbNotebook {
+    uint8 nbformat;
+    uint8 nbformat_minor;
+    uint64 code_cells;
+    uint64 markdown_cells;
+}
+
+$impl: JupyterIpynbNotebook {
+    $fn: new(nbformat: uint8, minor: uint8) -> Result[JupyterIpynbNotebook, ExternalStoreError] {
+        $if (nbformat < 4) {
+            $ret Result[JupyterIpynbNotebook, ExternalStoreError]::Err(ExternalStoreError::ERR_EXT_NOTEBOOK_SCHEMA);
+        }
+        $ret Result[JupyterIpynbNotebook, ExternalStoreError]::Ok(JupyterIpynbNotebook {
+            nbformat: nbformat,
+            nbformat_minor: minor,
+            code_cells: 0,
+            markdown_cells: 0
+        });
+    }
+    $mtd: add_cell(is_code: bool) -> uint64 {
+        $if (is_code) { $cslf.code_cells <- $cslf.code_cells + 1; }
+        $else { $cslf.markdown_cells <- $cslf.markdown_cells + 1; }
+        $ret $cslf.code_cells + $cslf.markdown_cells;
+    }
+}
+
+# 9. MarimoReactiveCellDag
+$struct: MarimoReactiveCellDag {
+    $list[uint64] cell_ids;
+    $list[uint64] dep_counts;
+    bool acyclic_verified;
+}
+
+$impl: MarimoReactiveCellDag {
+    $fn: new() -> MarimoReactiveCellDag {
+        $ret MarimoReactiveCellDag { cell_ids: [], dep_counts: [], acyclic_verified: true };
+    }
+    $mtd: add_node(cell_id: uint64, deps: uint64) -> void {
+        $cslf.cell_ids.push(cell_id);
+        $cslf.dep_counts.push(deps);
+    }
+    $mtd: verify_dag(has_back_edge: bool) -> Result[uint64, ExternalStoreError] {
+        $if (has_back_edge) {
+            $cslf.acyclic_verified <- false;
+            $ret Result[uint64, ExternalStoreError]::Err(ExternalStoreError::ERR_EXT_DAG_CYCLE);
+        }
+        $cslf.acyclic_verified <- true;
+        $ret Result[uint64, ExternalStoreError]::Ok($cslf.cell_ids.len());
+    }
+}
+
+# 10. GeohashBase32Encoder
+$struct: GeohashBase32Encoder {
+    uint8 precision;
+    uint64 bit_code;
+}
+
+$impl: GeohashBase32Encoder {
+    $fn: encode_e6(lat_e6: int64, lon_e6: int64, precision: uint8) -> GeohashBase32Encoder {
+        $var: int64 lat_min <- -90000000;
+        $var: int64 lat_max <- 90000000;
+        $var: int64 lon_min <- -180000000;
+        $var: int64 lon_max <- 180000000;
+        $var: uint64 bits <- 0;
+        $var: uint8 total_bits <- precision * 5;
+        $var: uint8 i <- 0;
+        $var: bool is_lon <- true;
+        $while (i < total_bits && i < 60) {
+            bits <- bits << 1;
+            $if (is_lon) {
+                $var: int64 mid <- (lon_min + lon_max) / 2;
+                $if (lon_e6 >= mid) { bits <- bits | 1; lon_min <- mid; }
+                $else { lon_max <- mid; }
+            } $else {
+                $var: int64 mid <- (lat_min + lat_max) / 2;
+                $if (lat_e6 >= mid) { bits <- bits | 1; lat_min <- mid; }
+                $else { lat_max <- mid; }
+            }
+            is_lon <- !is_lon;
+            i <- i + 1;
+        }
+        $ret GeohashBase32Encoder { precision: precision, bit_code: bits };
+    }
+}
+
+# 11. S3PresignedUrlBuilder
+$struct: S3PresignedUrlBuilder {
+    str bucket;
+    str object_key;
+    uint64 ttl_secs;
+}
+
+$impl: S3PresignedUrlBuilder {
+    $fn: new(bucket: str, object_key: str, ttl_secs: uint64) -> S3PresignedUrlBuilder {
+        $ret S3PresignedUrlBuilder { bucket: bucket, object_key: object_key, ttl_secs: ttl_secs };
+    }
+    $mtd: is_valid_ttl() -> bool {
+        $ret $cslf.ttl_secs > 0 && $cslf.ttl_secs <= 604800;
+    }
+}
+
+# 12. WktLineStringStats
+$struct: WktLineStringStats {
+    uint64 vertex_count;
+    int64 total_manhattan_e6;
+    int64 last_x_e6;
+    int64 last_y_e6;
+}
+
+$impl: WktLineStringStats {
+    $fn: new() -> WktLineStringStats {
+        $ret WktLineStringStats { vertex_count: 0, total_manhattan_e6: 0, last_x_e6: 0, last_y_e6: 0 };
+    }
+    $mtd: push_vertex_e6(x_e6: int64, y_e6: int64) -> uint64 {
+        $if ($cslf.vertex_count > 0) {
+            $var: int64 dx <- x_e6 - $cslf.last_x_e6;
+            $if (dx < 0) { dx <- 0 - dx; }
+            $var: int64 dy <- y_e6 - $cslf.last_y_e6;
+            $if (dy < 0) { dy <- 0 - dy; }
+            $cslf.total_manhattan_e6 <- $cslf.total_manhattan_e6 + dx + dy;
+        }
+        $cslf.last_x_e6 <- x_e6;
+        $cslf.last_y_e6 <- y_e6;
+        $cslf.vertex_count <- $cslf.vertex_count + 1;
+        $ret $cslf.vertex_count;
+    }
+}
+
+# 13. MarimoCellExecutionLog
+$struct: MarimoCellExecutionLog {
+    $list[uint64] exec_order;
+    uint64 stale_cells;
+}
+
+$impl: MarimoCellExecutionLog {
+    $fn: new() -> MarimoCellExecutionLog {
+        $ret MarimoCellExecutionLog { exec_order: [], stale_cells: 0 };
+    }
+    $mtd: record_run(cell_id: uint64) -> uint64 {
+        $cslf.exec_order.push(cell_id);
+        $ret $cslf.exec_order.len();
+    }
+    $mtd: mark_stale(count: uint64) -> uint64 {
+        $cslf.stale_cells <- $cslf.stale_cells + count;
+        $ret $cslf.stale_cells;
+    }
+}
+
+$fn: file_geospatial_cloud_notebooks_smoke_test() -> bool {
+    $var: GeoJsonFeatureCollection gfc <- GeoJsonFeatureCollection::new();
+    $var: uint64 fc <- gfc.add_point_e6(-122419400, 37774900).unwrap();
+    $var: ObjectStoreUriRouter uri <- ObjectStoreUriRouter::parse("s3://my-bucket/data/part-0.parquet").unwrap();
+    $var: S3MultipartUploadPlanner plan <- S3MultipartUploadPlanner::plan(15728640, 5242880).unwrap();
+    $var: JupyterIpynbNotebook nb <- JupyterIpynbNotebook::new(4, 5).unwrap();
+    nb.add_cell(true);
+    $ret fc == 1 && uri.bucket == "my-bucket" && plan.part_count == 3 && nb.code_cells == 1;
+}
+
+$export: $all;

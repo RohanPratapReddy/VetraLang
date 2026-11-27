@@ -1,0 +1,1582 @@
+$lang: 6;
+// ============================================================================
+// Vetra Unified VBF v2.2 + DCVBF v2.2 Zero-AST Streaming Lexer
+// File: vetra/vdk/tools/vetrac/vbf/vbf_lexer.vtra
+// Purpose: Single-pass UTF-8 streaming lexer with 16-slot circular lookahead,
+//          0x81 trivia/comment/docstring capture for DCVBF L1/L2/L3, and
+//          direct token-to-64-bit-word streaming without building an AST.
+// ============================================================================
+
+$enum: VbfLexError : uint32 {
+    OK                          = 0x00000000,
+    ERR_LEX_INVALID_UTF8        = 0x00001001,
+    ERR_LEX_UNTERMINATED_STR    = 0x00001002,
+    ERR_LEX_UNTERMINATED_CHAR   = 0x00001003,
+    ERR_LEX_UNTERMINATED_BLKCMT = 0x00001004,
+    ERR_LEX_INVALID_ESCAPE      = 0x00001005,
+    ERR_LEX_INVALID_NUMBER      = 0x00001006,
+    ERR_LEX_INVALID_SUFFIX      = 0x00001007,
+    ERR_LEX_UNEXPECTED_CHAR     = 0x00001008,
+    ERR_LEX_RING_UNDERFLOW      = 0x00001009,
+    ERR_LEX_RING_OVERFLOW       = 0x0000100A,
+    ERR_LEX_COMPLEX_MALFORMED   = 0x0000100B,
+    ERR_LEX_EMPTY_CHAR_LITERAL  = 0x0000100C,
+    ERR_LEX_UNICODE_OUT_OF_RANGE= 0x0000100D
+}
+
+$enum: VbfTokenKind : uint16 {
+    TK_EOF              = 0,
+    TK_ERROR            = 1,
+    TK_IDENT            = 2,
+    TK_DUNDER_IDENT     = 3,
+    TK_ATTR_IDENT       = 4,
+
+    // Literals
+    TK_INT_LIT          = 10,
+    TK_FLOAT_LIT        = 11,
+    TK_COMPLEX_LIT      = 12,
+    TK_STRING_LIT       = 13,
+    TK_RAW_STRING_LIT   = 14,
+    TK_BYTE_STRING_LIT  = 15,
+    TK_CHAR_LIT         = 16,
+    TK_BYTE_LIT         = 17,
+    TK_BOOL_TRUE        = 18,
+    TK_BOOL_FALSE       = 19,
+    TK_VOID_LIT         = 20,
+
+    // Vetra $ Keywords
+    TK_KW_LANG          = 30,
+    TK_KW_IMPORT        = 31,
+    TK_KW_EXPORT        = 32,
+    TK_KW_MOD           = 33,
+    TK_KW_PKG           = 34,
+    TK_KW_FN            = 35,
+    TK_KW_MTD           = 36,
+    TK_KW_CLS           = 37,
+    TK_KW_STRUCT        = 38,
+    TK_KW_ENUM          = 39,
+    TK_KW_IMPL          = 40,
+    TK_KW_TRAIT         = 41,
+    TK_KW_IF            = 42,
+    TK_KW_ELIF          = 43,
+    TK_KW_ELSE          = 44,
+    TK_KW_MATCH         = 45,
+    TK_KW_LOOP          = 46,
+    TK_KW_WHILE         = 47,
+    TK_KW_FOR           = 48,
+    TK_KW_RET           = 49,
+    TK_KW_BRK           = 50,
+    TK_KW_CONT          = 51,
+    TK_KW_STMAC         = 52,
+    TK_KW_PL            = 53,
+    TK_KW_PPL           = 54,
+    TK_KW_PIECEWISE     = 55,
+    TK_KW_TENSOR        = 56,
+    TK_KW_POLY          = 57,
+    TK_KW_VMEM          = 58,
+    TK_KW_UNSAFE        = 59,
+    TK_KW_TRY           = 60,
+    TK_KW_CATCH         = 61,
+    TK_KW_FINALLY       = 62,
+    TK_KW_CSLF          = 63,
+    TK_KW_SLF           = 64,
+    TK_KW_CONST         = 65,
+    TK_KW_VAR           = 66,
+    TK_KW_LET           = 67,
+    TK_KW_MUT           = 68,
+    TK_KW_TYPE          = 69,
+    TK_KW_AS            = 70,
+    TK_KW_IN            = 71,
+    TK_KW_WHERE         = 72,
+    TK_KW_PUB           = 73,
+    TK_KW_PRIV          = 74,
+    TK_KW_ASYNC         = 75,
+    TK_KW_AWAIT         = 76,
+    TK_KW_SPAWN         = 77,
+    TK_KW_YIELD         = 78,
+    TK_KW_LIST          = 79,
+    TK_KW_DICT          = 80,
+    TK_KW_SET           = 81,
+    TK_KW_TUPLE         = 82,
+    TK_KW_ARR           = 83,
+    TK_KW_VEC           = 84,
+    TK_KW_MAT           = 85,
+    TK_KW_SIG           = 86,
+    TK_KW_THROW         = 87,
+    TK_KW_DEFER         = 88,
+    TK_KW_DOLLAR_IDENT  = 89,
+
+    // Operators & Punctuation
+    TK_LPAREN           = 100,
+    TK_RPAREN           = 101,
+    TK_LBRACE           = 102,
+    TK_RBRACE           = 103,
+    TK_LBRACKET         = 104,
+    TK_RBRACKET         = 105,
+    TK_SEMI             = 106,
+    TK_COLON            = 107,
+    TK_DOUBLE_COLON     = 108,
+    TK_COMMA            = 109,
+    TK_DOT              = 110,
+    TK_DOT_DOT          = 111,
+    TK_DOT_DOT_EQ       = 112,
+    TK_ELLIPSIS         = 113,
+    TK_AT               = 114,
+    TK_AT_STAR          = 115,
+    TK_HASH             = 116,
+    TK_QUESTION         = 117,
+    TK_TILDE            = 118,
+
+    // Assignment & Arrows
+    TK_ASSIGN_ARROW     = 120, // <-
+    TK_RET_ARROW        = 121, // ->
+    TK_FAT_ARROW        = 122, // =>
+    TK_EQ               = 123, // =
+    TK_EQ_EQ            = 124, // ==
+    TK_NEQ              = 125, // !=
+    TK_LT               = 126, // <
+    TK_LE               = 127, // <=
+    TK_GT               = 128, // >
+    TK_GE               = 129, // >=
+
+    // Arithmetic & Scans
+    TK_PLUS             = 130, // +
+    TK_MINUS            = 131, // -
+    TK_STAR             = 132, // *
+    TK_STAR_STAR        = 133, // **
+    TK_SLASH            = 134, // /
+    TK_PERCENT          = 135, // %
+    TK_PLUS_PLUS_PLUS    = 136, // +++
+    TK_MINUS_MINUS_MINUS= 137, // ---
+    TK_PLUS_EQ          = 138, // +=
+    TK_MINUS_EQ         = 139, // -=
+    TK_STAR_EQ          = 140, // *=
+    TK_SLASH_EQ         = 141, // /=
+    TK_PERCENT_EQ       = 142, // %=
+
+    // Bitwise & Logical
+    TK_AMP              = 150, // &
+    TK_AMP_AMP          = 151, // &&
+    TK_AMP_EQ           = 152, // &=
+    TK_PIPE             = 153, // |
+    TK_PIPE_PIPE        = 154, // ||
+    TK_PIPE_EQ          = 155, // |=
+    TK_CARET            = 156, // ^
+    TK_CARET_EQ         = 157, // ^=
+    TK_SHL              = 158, // <<
+    TK_SHR              = 159, // >>
+    TK_SHL_EQ           = 160, // <<=
+    TK_SHR_EQ           = 161, // >>=
+    TK_BANG             = 162, // !
+
+    // 0x81 DCVBF Trivia Tokens
+    TK_TRIVIA_LINE_CMT  = 180,
+    TK_TRIVIA_BLK_CMT   = 181,
+    TK_TRIVIA_DOC_CMT   = 182,
+    TK_TRIVIA_WS        = 183,
+    TK_TRIVIA_NEWLINE   = 184
+}
+
+$enum: VbfTriviaKind : uint8 {
+    TRIVIA_LINE_COMMENT  = 1,
+    TRIVIA_BLOCK_COMMENT = 2,
+    TRIVIA_DOCSTRING     = 3,
+    TRIVIA_WHITESPACE    = 4,
+    TRIVIA_NEWLINE       = 5
+}
+
+$enum: VbfNumSuffix : uint8 {
+    SFX_NONE   = 0,
+    SFX_U8     = 1,
+    SFX_U16    = 2,
+    SFX_U32    = 3,
+    SFX_U64    = 4,
+    SFX_U128   = 5,
+    SFX_I8     = 6,
+    SFX_I16    = 7,
+    SFX_I32    = 8,
+    SFX_I64    = 9,
+    SFX_I128   = 10,
+    SFX_F16    = 11,
+    SFX_F32    = 12,
+    SFX_F64    = 13,
+    SFX_F128   = 14,
+    SFX_USIZE  = 15,
+    SFX_ISIZE  = 16
+}
+
+$struct: VbfSpan {
+    uint32 byte_offset;
+    uint32 byte_len;
+    uint32 line;
+    uint32 col;
+    uint16 file_id;
+}
+
+$impl: VbfSpan {
+    $fn: new(byte_offset: uint32, byte_len: uint32, line: uint32, col: uint32, file_id: uint16) -> VbfSpan {
+        $ret VbfSpan {
+            byte_offset: byte_offset,
+            byte_len: byte_len,
+            line: line,
+            col: col,
+            file_id: file_id
+        };
+    }
+
+    $mtd: end_offset() -> uint32 {
+        $ret $cslf.byte_offset + $cslf.byte_len;
+    }
+
+    $mtd: pack_loc_u64() -> uint64 {
+        $ret (($cslf.line as uint64) << 32) | (($cslf.col as uint64) << 16) | ($cslf.file_id as uint64);
+    }
+}
+
+$struct: VbfToken {
+    VbfTokenKind kind;
+    VbfSpan      span;
+    uint64       int_val;
+    float64      float_val;
+    uint64       text_hash;
+    uint32       flags;
+    uint8        msb_hint;
+    VbfNumSuffix num_suffix;
+    VbfLexError  error_code;
+}
+
+$impl: VbfToken {
+    $fn: empty() -> VbfToken {
+        $ret VbfToken {
+            kind: VbfTokenKind::TK_EOF,
+            span: VbfSpan::new(0, 0, 1, 1, 0),
+            int_val: 0,
+            float_val: 0.0,
+            text_hash: 0,
+            flags: 0,
+            msb_hint: 0x20,
+            num_suffix: VbfNumSuffix::SFX_NONE,
+            error_code: VbfLexError::OK
+        };
+    }
+
+    $mtd: is_eof() -> bool {
+        $ret $cslf.kind == VbfTokenKind::TK_EOF;
+    }
+
+    $mtd: is_trivia() -> bool {
+        $var: uint16 k <- $cslf.kind as uint16;
+        $ret k >= 180 && k <= 184;
+    }
+
+    $mtd: is_keyword() -> bool {
+        $var: uint16 k <- $cslf.kind as uint16;
+        $ret k >= 30 && k <= 89;
+    }
+
+    $mtd: is_literal() -> bool {
+        $var: uint16 k <- $cslf.kind as uint16;
+        $ret k >= 10 && k <= 20;
+    }
+}
+
+// ----------------------------------------------------------------------------
+// 0x81 DCVBF Trivia Record (64-bit word + UTF-8 payload slice)
+// Word layout: [0x81:8 | trivia_kind:4 | flags:4 | anchor_node:16 | payload_id:32]
+// ----------------------------------------------------------------------------
+$struct: VbfTriviaRecord {
+    uint64        word64;
+    VbfTriviaKind kind;
+    uint8         flags;
+    uint16        anchor_node;
+    uint32        payload_id;
+    VbfSpan       span;
+    $list[uint8]  utf8_bytes;
+}
+
+$impl: VbfTriviaRecord {
+    $fn: pack_word64(kind: VbfTriviaKind, flags: uint8, anchor_node: uint16, payload_id: uint32) -> uint64 {
+        $var: uint64 msb <- 0x8100000000000000;
+        $var: uint64 k_bits <- (((kind as uint64) & 0x0F) << 52);
+        $var: uint64 f_bits <- (((flags as uint64) & 0x0F) << 48);
+        $var: uint64 a_bits <- (((anchor_node as uint64) & 0xFFFF) << 32);
+        $var: uint64 p_bits <- (payload_id as uint64) & 0xFFFFFFFF;
+        $ret msb | k_bits | f_bits | a_bits | p_bits;
+    }
+
+    $fn: new(kind: VbfTriviaKind, flags: uint8, anchor_node: uint16, payload_id: uint32, span: VbfSpan, bytes: $list[uint8]) -> VbfTriviaRecord {
+        $ret VbfTriviaRecord {
+            word64: VbfTriviaRecord::pack_word64(kind, flags, anchor_node, payload_id),
+            kind: kind,
+            flags: flags,
+            anchor_node: anchor_node,
+            payload_id: payload_id,
+            span: span,
+            utf8_bytes: bytes
+        };
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Fixed 16-slot Circular Lookahead Ring Buffer (Zero-AST Streaming)
+// ----------------------------------------------------------------------------
+$struct: VbfTokenRing {
+    $list[VbfToken] slots;
+    uint64          head;
+    uint64          count;
+    uint64          capacity;
+}
+
+$impl: VbfTokenRing {
+    $fn: new() -> VbfTokenRing {
+        $var: $list[VbfToken] arr <- [];
+        $var: uint64 i <- 0;
+        $while (i < 16) {
+            arr.push(VbfToken::empty());
+            i <- i + 1;
+        }
+        $ret VbfTokenRing {
+            slots: arr,
+            head: 0,
+            count: 0,
+            capacity: 16
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.count;
+    }
+
+    $mtd: is_full() -> bool {
+        $ret $cslf.count >= $cslf.capacity;
+    }
+
+    $mtd: push(tok: VbfToken) -> Result[bool, VbfLexError] {
+        $if ($cslf.count >= $cslf.capacity) {
+            $ret Result[bool, VbfLexError]::Err(VbfLexError::ERR_LEX_RING_OVERFLOW);
+        }
+        $var: uint64 idx <- ($cslf.head + $cslf.count) % $cslf.capacity;
+        $cslf.slots[idx] <- tok;
+        $cslf.count <- $cslf.count + 1;
+        $ret Result[bool, VbfLexError]::Ok(true);
+    }
+
+    $mtd: peek(offset: uint64) -> Result[VbfToken, VbfLexError] {
+        $if (offset >= $cslf.count) {
+            $ret Result[VbfToken, VbfLexError]::Err(VbfLexError::ERR_LEX_RING_UNDERFLOW);
+        }
+        $var: uint64 idx <- ($cslf.head + offset) % $cslf.capacity;
+        $ret Result[VbfToken, VbfLexError]::Ok($cslf.slots[idx]);
+    }
+
+    $mtd: pop() -> Result[VbfToken, VbfLexError] {
+        $if ($cslf.count == 0) {
+            $ret Result[VbfToken, VbfLexError]::Err(VbfLexError::ERR_LEX_RING_UNDERFLOW);
+        }
+        $var: VbfToken tok <- $cslf.slots[$cslf.head];
+        $cslf.head <- ($cslf.head + 1) % $cslf.capacity;
+        $cslf.count <- $cslf.count - 1;
+        $ret Result[VbfToken, VbfLexError]::Ok(tok);
+    }
+
+    $mtd: clear() -> void {
+        $cslf.head <- 0;
+        $cslf.count <- 0;
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Character & Hash Helpers (FNV-1a 64-bit, UTF-8 Validation)
+// ----------------------------------------------------------------------------
+$fn: _lex_fnv1a64(src: &$list[uint8], start: uint64, len: uint64) -> uint64 {
+    $var: uint64 h <- 0xCBF29CE484222325;
+    $var: uint64 i <- 0;
+    $while (i < len) {
+        h <- h ^ (src[start + i] as uint64);
+        h <- h * 0x100000001B3;
+        i <- i + 1;
+    }
+    $ret h;
+}
+
+$fn: _lex_is_ascii_alpha(b: uint8) -> bool {
+    $ret (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+}
+
+$fn: _lex_is_digit(b: uint8) -> bool {
+    $ret b >= 48 && b <= 57;
+}
+
+$fn: _lex_is_hex_digit(b: uint8) -> bool {
+    $ret (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102);
+}
+
+$fn: _lex_hex_val(b: uint8) -> uint8 {
+    $if (b >= 48 && b <= 57) { $ret b - 48; }
+    $if (b >= 65 && b <= 70) { $ret b - 55; }
+    $ret b - 87;
+}
+
+$fn: _lex_is_ident_start(b: uint8) -> bool {
+    $ret _lex_is_ascii_alpha(b) || b == 95 || b >= 0x80;
+}
+
+$fn: _lex_is_ident_cont(b: uint8) -> bool {
+    $ret _lex_is_ascii_alpha(b) || _lex_is_digit(b) || b == 95 || b >= 0x80;
+}
+
+$fn: _lex_slice_eq_ascii(src: &$list[uint8], start: uint64, len: uint64, lit: &$list[uint8]) -> bool {
+    $if (len != lit.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < len) {
+        $if (src[start + i] != lit[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _lex_validate_utf8_char(src: &$list[uint8], pos: uint64) -> Result[(uint32, uint64), VbfLexError] {
+    $if (pos >= src.len()) {
+        $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
+    }
+    $var: uint8 b0 <- src[pos];
+    $if (b0 < 0x80) {
+        $ret Result[(uint32, uint64), VbfLexError]::Ok((b0 as uint32, 1));
+    }
+    $if ((b0 & 0xE0) == 0xC0) {
+        $if (pos + 1 >= src.len()) {
+            $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
+        }
+        $var: uint8 b1 <- src[pos + 1];
+        $if ((b1 & 0xC0) != 0x80) {
+            $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
+        }
+        $var: uint32 cp <- (((b0 & 0x1F) as uint32) << 6) | ((b1 & 0x3F) as uint32);
+        $if (cp < 0x80) {
+            $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
+        }
+        $ret Result[(uint32, uint64), VbfLexError]::Ok((cp, 2));
+    }
+    $if ((b0 & 0xF0) == 0xE0) {
+        $if (pos + 2 >= src.len()) {
+            $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
+        }
+        $var: uint8 b1 <- src[pos + 1];
+        $var: uint8 b2 <- src[pos + 2];
+        $if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80) {
+            $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
+        }
+        $var: uint32 cp <- (((b0 & 0x0F) as uint32) << 12) | (((b1 & 0x3F) as uint32) << 6) | ((b2 & 0x3F) as uint32);
+        $if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)) {
+            $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
+        }
+        $ret Result[(uint32, uint64), VbfLexError]::Ok((cp, 3));
+    }
+    $if ((b0 & 0xF8) == 0xF0) {
+        $if (pos + 3 >= src.len()) {
+            $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
+        }
+        $var: uint8 b1 <- src[pos + 1];
+        $var: uint8 b2 <- src[pos + 2];
+        $var: uint8 b3 <- src[pos + 3];
+        $if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80) {
+            $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
+        }
+        $var: uint32 cp <- (((b0 & 0x07) as uint32) << 18) | (((b1 & 0x3F) as uint32) << 12) | (((b2 & 0x3F) as uint32) << 6) | ((b3 & 0x3F) as uint32);
+        $if (cp < 0x10000 || cp > 0x10FFFF) {
+            $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
+        }
+        $ret Result[(uint32, uint64), VbfLexError]::Ok((cp, 4));
+    }
+    $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
+}
+
+// ----------------------------------------------------------------------------
+// Length-Bucketed Keyword Matcher ($-prefixed Vetra keywords + bool/void)
+// ----------------------------------------------------------------------------
+$fn: _lex_match_dollar_keyword(src: &$list[uint8], start: uint64, len: uint64) -> (VbfTokenKind, uint8) {
+    // Returns (TokenKind, MSB classifier hint)
+    $if (len == 3) {
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 102, 110])) { $ret (VbfTokenKind::TK_KW_FN, 0x20); }   // $fn
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 105, 102])) { $ret (VbfTokenKind::TK_KW_IF, 0x20); }   // $if
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 112, 108])) { $ret (VbfTokenKind::TK_KW_PL, 0x23); }   // $pl
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 97, 115]))  { $ret (VbfTokenKind::TK_KW_AS, 0x20); }   // $as
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 105, 110])) { $ret (VbfTokenKind::TK_KW_IN, 0x20); }   // $in
+    }
+    $elif (len == 4) {
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 109, 116, 100])) { $ret (VbfTokenKind::TK_KW_MTD, 0x20); }  // $mtd
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 99, 108, 115]))  { $ret (VbfTokenKind::TK_KW_CLS, 0x20); }  // $cls
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 109, 111, 100])) { $ret (VbfTokenKind::TK_KW_MOD, 0x84); }  // $mod
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 112, 107, 103])) { $ret (VbfTokenKind::TK_KW_PKG, 0x82); }  // $pkg
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 114, 101, 116])) { $ret (VbfTokenKind::TK_KW_RET, 0x20); }  // $ret
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 98, 114, 107]))  { $ret (VbfTokenKind::TK_KW_BRK, 0x20); }  // $brk
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 102, 111, 114])) { $ret (VbfTokenKind::TK_KW_FOR, 0x20); }  // $for
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 118, 97, 114]))  { $ret (VbfTokenKind::TK_KW_VAR, 0x20); }  // $var
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 108, 101, 116])) { $ret (VbfTokenKind::TK_KW_LET, 0x20); }  // $let
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 109, 117, 116])) { $ret (VbfTokenKind::TK_KW_MUT, 0x20); }  // $mut
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 112, 117, 98]))  { $ret (VbfTokenKind::TK_KW_PUB, 0x20); }  // $pub
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 115, 108, 102])) { $ret (VbfTokenKind::TK_KW_SLF, 0x20); }  // $slf
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 116, 114, 121])) { $ret (VbfTokenKind::TK_KW_TRY, 0x20); }  // $try
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 112, 112, 108])) { $ret (VbfTokenKind::TK_KW_PPL, 0x23); }  // $ppl
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 115, 101, 116])) { $ret (VbfTokenKind::TK_KW_SET, 0x20); }  // $set
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 97, 114, 114]))  { $ret (VbfTokenKind::TK_KW_ARR, 0x20); }  // $arr
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 118, 101, 99]))  { $ret (VbfTokenKind::TK_KW_VEC, 0x20); }  // $vec
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 109, 97, 116]))  { $ret (VbfTokenKind::TK_KW_MAT, 0x23); }  // $mat
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 115, 105, 103])) { $ret (VbfTokenKind::TK_KW_SIG, 0x23); }  // $sig
+    }
+    $elif (len == 5) {
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 108, 97, 110, 103]))  { $ret (VbfTokenKind::TK_KW_LANG, 0x20); }  // $lang
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 101, 110, 117, 109])) { $ret (VbfTokenKind::TK_KW_ENUM, 0x20); }  // $enum
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 105, 109, 112, 108])) { $ret (VbfTokenKind::TK_KW_IMPL, 0x20); }  // $impl
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 101, 108, 105, 102])) { $ret (VbfTokenKind::TK_KW_ELIF, 0x20); }  // $elif
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 101, 108, 115, 101])) { $ret (VbfTokenKind::TK_KW_ELSE, 0x20); }  // $else
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 108, 111, 111, 112])) { $ret (VbfTokenKind::TK_KW_LOOP, 0x20); }  // $loop
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 99, 111, 110, 116]))  { $ret (VbfTokenKind::TK_KW_CONT, 0x20); }  // $cont
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 99, 115, 108, 102]))  { $ret (VbfTokenKind::TK_KW_CSLF, 0x20); }  // $cslf
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 116, 121, 112, 101])) { $ret (VbfTokenKind::TK_KW_TYPE, 0x21); }  // $type
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 112, 114, 105, 118])) { $ret (VbfTokenKind::TK_KW_PRIV, 0x20); }  // $priv
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 118, 109, 101, 109])) { $ret (VbfTokenKind::TK_KW_VMEM, 0x02); }  // $vmem
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 112, 111, 108, 121])) { $ret (VbfTokenKind::TK_KW_POLY, 0x23); }  // $poly
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 108, 105, 115, 116])) { $ret (VbfTokenKind::TK_KW_LIST, 0x20); }  // $list
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 100, 105, 99, 116]))  { $ret (VbfTokenKind::TK_KW_DICT, 0x20); }  // $dict
+    }
+    $elif (len == 6) {
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 109, 97, 116, 99, 104]))  { $ret (VbfTokenKind::TK_KW_MATCH, 0x20); }  // $match
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 119, 104, 105, 108, 101])) { $ret (VbfTokenKind::TK_KW_WHILE, 0x20); }  // $while
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 116, 114, 97, 105, 116]))  { $ret (VbfTokenKind::TK_KW_TRAIT, 0x20); }  // $trait
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 99, 111, 110, 115, 116]))  { $ret (VbfTokenKind::TK_KW_CONST, 0x20); }  // $const
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 119, 104, 101, 114, 101])) { $ret (VbfTokenKind::TK_KW_WHERE, 0x20); }  // $where
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 97, 115, 121, 110, 99]))  { $ret (VbfTokenKind::TK_KW_ASYNC, 0x01); }  // $async
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 97, 119, 97, 105, 116]))  { $ret (VbfTokenKind::TK_KW_AWAIT, 0x01); }  // $await
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 115, 112, 97, 119, 110])) { $ret (VbfTokenKind::TK_KW_SPAWN, 0x01); }  // $spawn
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 121, 105, 101, 108, 100])) { $ret (VbfTokenKind::TK_KW_YIELD, 0x20); }  // $yield
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 99, 97, 116, 99, 104]))  { $ret (VbfTokenKind::TK_KW_CATCH, 0x20); }  // $catch
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 115, 116, 109, 97, 99]))  { $ret (VbfTokenKind::TK_KW_STMAC, 0x20); }  // $stmac
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 116, 117, 112, 108, 101])) { $ret (VbfTokenKind::TK_KW_TUPLE, 0x20); }  // $tuple
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 116, 104, 114, 111, 119])) { $ret (VbfTokenKind::TK_KW_THROW, 0x00); }  // $throw
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 100, 101, 102, 101, 114])) { $ret (VbfTokenKind::TK_KW_DEFER, 0x20); }  // $defer
+    }
+    $elif (len == 7) {
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 105, 109, 112, 111, 114, 116])) { $ret (VbfTokenKind::TK_KW_IMPORT, 0x83); } // $import
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 101, 120, 112, 111, 114, 116])) { $ret (VbfTokenKind::TK_KW_EXPORT, 0x84); } // $export
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 115, 116, 114, 117, 99, 116])) { $ret (VbfTokenKind::TK_KW_STRUCT, 0x20); } // $struct
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 117, 110, 115, 97, 102, 101])) { $ret (VbfTokenKind::TK_KW_UNSAFE, 0x02); } // $unsafe
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 116, 101, 110, 115, 111, 114])) { $ret (VbfTokenKind::TK_KW_TENSOR, 0x23); } // $tensor
+    }
+    $elif (len == 8) {
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 102, 105, 110, 97, 108, 108, 121])) { $ret (VbfTokenKind::TK_KW_FINALLY, 0x20); } // $finally
+    }
+    $elif (len == 10) {
+        $if (_lex_slice_eq_ascii(src, start, len, &[36, 112, 105, 101, 99, 101, 119, 105, 115, 101])) { $ret (VbfTokenKind::TK_KW_PIECEWISE, 0x20); } // $piecewise
+    }
+    $ret (VbfTokenKind::TK_KW_DOLLAR_IDENT, 0x20);
+}
+
+$fn: _lex_match_plain_keyword(src: &$list[uint8], start: uint64, len: uint64) -> VbfTokenKind {
+    $if (len == 4) {
+        $if (_lex_slice_eq_ascii(src, start, len, &[116, 114, 117, 101])) { $ret VbfTokenKind::TK_BOOL_TRUE; } // true
+        $if (_lex_slice_eq_ascii(src, start, len, &[118, 111, 105, 100])) { $ret VbfTokenKind::TK_VOID_LIT; }  // void
+    }
+    $elif (len == 5) {
+        $if (_lex_slice_eq_ascii(src, start, len, &[102, 97, 108, 115, 101])) { $ret VbfTokenKind::TK_BOOL_FALSE; } // false
+    }
+    $if (len >= 4 && src[start] == 95 && src[start + 1] == 95 && src[start + len - 2] == 95 && src[start + len - 1] == 95) {
+        $ret VbfTokenKind::TK_DUNDER_IDENT;
+    }
+    $ret VbfTokenKind::TK_IDENT;
+}
+
+$fn: _lex_match_num_suffix(src: &$list[uint8], start: uint64, len: uint64) -> VbfNumSuffix {
+    $if (len == 2) {
+        $if (_lex_slice_eq_ascii(src, start, len, &[117, 56]))  { $ret VbfNumSuffix::SFX_U8; }
+        $if (_lex_slice_eq_ascii(src, start, len, &[105, 56]))  { $ret VbfNumSuffix::SFX_I8; }
+    }
+    $elif (len == 3) {
+        $if (_lex_slice_eq_ascii(src, start, len, &[117, 49, 54])) { $ret VbfNumSuffix::SFX_U16; }
+        $if (_lex_slice_eq_ascii(src, start, len, &[117, 51, 50])) { $ret VbfNumSuffix::SFX_U32; }
+        $if (_lex_slice_eq_ascii(src, start, len, &[117, 54, 52])) { $ret VbfNumSuffix::SFX_U64; }
+        $if (_lex_slice_eq_ascii(src, start, len, &[105, 49, 54])) { $ret VbfNumSuffix::SFX_I16; }
+        $if (_lex_slice_eq_ascii(src, start, len, &[105, 51, 50])) { $ret VbfNumSuffix::SFX_I32; }
+        $if (_lex_slice_eq_ascii(src, start, len, &[105, 54, 52])) { $ret VbfNumSuffix::SFX_I64; }
+        $if (_lex_slice_eq_ascii(src, start, len, &[102, 49, 54])) { $ret VbfNumSuffix::SFX_F16; }
+        $if (_lex_slice_eq_ascii(src, start, len, &[102, 51, 50])) { $ret VbfNumSuffix::SFX_F32; }
+        $if (_lex_slice_eq_ascii(src, start, len, &[102, 54, 52])) { $ret VbfNumSuffix::SFX_F64; }
+    }
+    $elif (len == 4) {
+        $if (_lex_slice_eq_ascii(src, start, len, &[117, 49, 50, 56])) { $ret VbfNumSuffix::SFX_U128; }
+        $if (_lex_slice_eq_ascii(src, start, len, &[105, 49, 50, 56])) { $ret VbfNumSuffix::SFX_I128; }
+        $if (_lex_slice_eq_ascii(src, start, len, &[102, 49, 50, 56])) { $ret VbfNumSuffix::SFX_F128; }
+    }
+    $elif (len == 5) {
+        $if (_lex_slice_eq_ascii(src, start, len, &[117, 115, 105, 122, 101])) { $ret VbfNumSuffix::SFX_USIZE; }
+        $if (_lex_slice_eq_ascii(src, start, len, &[105, 115, 105, 122, 101])) { $ret VbfNumSuffix::SFX_ISIZE; }
+    }
+    $ret VbfNumSuffix::SFX_NONE;
+}
+
+// ----------------------------------------------------------------------------
+// Runtime .vcf Lexer Config Table (AOT + JIT Forward-Compatible Sync)
+// ----------------------------------------------------------------------------
+$struct: VbfLexOpBinding {
+    uint64 op_hash;
+    uint64 sym_hash;
+    uint64 word64;
+    uint8  msb_hint;
+    uint8  kind_flags; // bit0=opcode, bit1=dtype, bit2=constant
+}
+
+$struct: VbfLexConfigTable {
+    $list[VbfLexOpBinding] bindings;
+    uint32                 schema_version;
+    $list[uint8]           config_hash32;
+}
+
+$impl: VbfLexConfigTable {
+    $fn: new() -> VbfLexConfigTable {
+        $ret VbfLexConfigTable {
+            bindings: [],
+            schema_version: 14,
+            config_hash32: []
+        };
+    }
+
+    $mtd: register_binding(op_hash: uint64, sym_hash: uint64, word64: uint64, msb_hint: uint8, kind_flags: uint8) -> void {
+        $cslf.bindings.push(VbfLexOpBinding {
+            op_hash: op_hash,
+            sym_hash: sym_hash,
+            word64: word64,
+            msb_hint: msb_hint,
+            kind_flags: kind_flags
+        });
+    }
+
+    $mtd: lookup_op_hash(h: uint64) -> Result[VbfLexOpBinding, VbfLexError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.bindings.len()) {
+            $if ($cslf.bindings[i].op_hash == h) {
+                $ret Result[VbfLexOpBinding, VbfLexError]::Ok($cslf.bindings[i]);
+            }
+            i <- i + 1;
+        }
+        $ret Result[VbfLexOpBinding, VbfLexError]::Err(VbfLexError::ERR_LEX_UNEXPECTED_CHAR);
+    }
+
+    $mtd: lookup_sym_hash(h: uint64) -> Result[VbfLexOpBinding, VbfLexError] {
+        $if (h == 0) {
+            $ret Result[VbfLexOpBinding, VbfLexError]::Err(VbfLexError::ERR_LEX_UNEXPECTED_CHAR);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.bindings.len()) {
+            $if ($cslf.bindings[i].sym_hash == h) {
+                $ret Result[VbfLexOpBinding, VbfLexError]::Ok($cslf.bindings[i]);
+            }
+            i <- i + 1;
+        }
+        $ret Result[VbfLexOpBinding, VbfLexError]::Err(VbfLexError::ERR_LEX_UNEXPECTED_CHAR);
+    }
+}
+
+// ----------------------------------------------------------------------------
+// VbfLexer: Zero-AST Streaming Scanner with 0x81 Trivia Capture
+// ----------------------------------------------------------------------------
+$struct: VbfLexer {
+    $list[uint8]            src;
+    uint64                  pos;
+    uint32                  line;
+    uint32                  col;
+    uint16                  file_id;
+    bool                    capture_trivia;
+    VbfTokenRing            ring;
+    $list[VbfTriviaRecord]  trivia_out;
+    uint32                  next_trivia_id;
+    uint16                  current_anchor_node;
+    VbfLexError             last_error;
+    VbfLexConfigTable       config_table;
+    bool                    has_config;
+}
+
+$impl: VbfLexer {
+    $fn: new(src: $list[uint8], file_id: uint16, capture_trivia: bool) -> VbfLexer {
+        $ret VbfLexer {
+            src: src,
+            pos: 0,
+            line: 1,
+            col: 1,
+            file_id: file_id,
+            capture_trivia: capture_trivia,
+            ring: VbfTokenRing::new(),
+            trivia_out: [],
+            next_trivia_id: 1,
+            current_anchor_node: 0,
+            last_error: VbfLexError::OK,
+            config_table: VbfLexConfigTable::new(),
+            has_config: false
+        };
+    }
+
+    $fn: new_with_config(src: $list[uint8], file_id: uint16, capture_trivia: bool, cfg: VbfLexConfigTable) -> VbfLexer {
+        $ret VbfLexer {
+            src: src,
+            pos: 0,
+            line: 1,
+            col: 1,
+            file_id: file_id,
+            capture_trivia: capture_trivia,
+            ring: VbfTokenRing::new(),
+            trivia_out: [],
+            next_trivia_id: 1,
+            current_anchor_node: 0,
+            last_error: VbfLexError::OK,
+            config_table: cfg,
+            has_config: true
+        };
+    }
+
+    $mtd: set_anchor_node(node_id: uint16) -> void {
+        $cslf.current_anchor_node <- node_id;
+    }
+
+    $mtd: _peek_byte(ahead: uint64) -> uint8 {
+        $var: uint64 idx <- $cslf.pos + ahead;
+        $if (idx >= $cslf.src.len()) { $ret 0; }
+        $ret $cslf.src[idx];
+    }
+
+    $mtd: _advance_byte() -> uint8 {
+        $if ($cslf.pos >= $cslf.src.len()) { $ret 0; }
+        $var: uint8 b <- $cslf.src[$cslf.pos];
+        $cslf.pos <- $cslf.pos + 1;
+        $if (b == 10) {
+            $cslf.line <- $cslf.line + 1;
+            $cslf.col <- 1;
+        } $else {
+            $cslf.col <- $cslf.col + 1;
+        }
+        $ret b;
+    }
+
+    $mtd: _emit_trivia(kind: VbfTriviaKind, start_pos: uint64, start_line: uint32, start_col: uint32, flags: uint8) -> void {
+        $if (!$cslf.capture_trivia) { $ret; }
+        $var: uint32 blen <- ($cslf.pos - start_pos) as uint32;
+        $var: $list[uint8] payload <- [];
+        $var: uint64 i <- start_pos;
+        $while (i < $cslf.pos) {
+            payload.push($cslf.src[i]);
+            i <- i + 1;
+        }
+        $var: VbfSpan sp <- VbfSpan::new(start_pos as uint32, blen, start_line, start_col, $cslf.file_id);
+        $var: VbfTriviaRecord rec <- VbfTriviaRecord::new(kind, flags, $cslf.current_anchor_node, $cslf.next_trivia_id, sp, payload);
+        $cslf.trivia_out.push(rec);
+        $cslf.next_trivia_id <- $cslf.next_trivia_id + 1;
+    }
+
+    $mtd: _skip_whitespace_and_comments() -> Result[bool, VbfLexError] {
+        $while ($cslf.pos < $cslf.src.len()) {
+            $var: uint8 b <- $cslf._peek_byte(0);
+            // Space, Tab, CR
+            $if (b == 32 || b == 9 || b == 13) {
+                $var: uint64 sp <- $cslf.pos;
+                $var: uint32 sl <- $cslf.line;
+                $var: uint32 sc <- $cslf.col;
+                $while ($cslf.pos < $cslf.src.len()) {
+                    $var: uint8 w <- $cslf._peek_byte(0);
+                    $if (w == 32 || w == 9 || w == 13) {
+                        $cslf._advance_byte();
+                    } $else {
+                        $brk;
+                    }
+                }
+                $cslf._emit_trivia(VbfTriviaKind::TRIVIA_WHITESPACE, sp, sl, sc, 0);
+            }
+            // Newline LF
+            $elif (b == 10) {
+                $var: uint64 sp <- $cslf.pos;
+                $var: uint32 sl <- $cslf.line;
+                $var: uint32 sc <- $cslf.col;
+                $cslf._advance_byte();
+                $cslf._emit_trivia(VbfTriviaKind::TRIVIA_NEWLINE, sp, sl, sc, 0);
+            }
+            // Line Comment // or Docstring ///
+            $elif (b == 47 && $cslf._peek_byte(1) == 47) {
+                $var: uint64 sp <- $cslf.pos;
+                $var: uint32 sl <- $cslf.line;
+                $var: uint32 sc <- $cslf.col;
+                $var: bool is_doc <- ($cslf._peek_byte(2) == 47);
+                $while ($cslf.pos < $cslf.src.len() && $cslf._peek_byte(0) != 10) {
+                    $cslf._advance_byte();
+                }
+                $if (is_doc) {
+                    $cslf._emit_trivia(VbfTriviaKind::TRIVIA_DOCSTRING, sp, sl, sc, 1);
+                } $else {
+                    $cslf._emit_trivia(VbfTriviaKind::TRIVIA_LINE_COMMENT, sp, sl, sc, 0);
+                }
+            }
+            // Nested Block Comment /* ... */ or /** ... */
+            $elif (b == 47 && $cslf._peek_byte(1) == 42) {
+                $var: uint64 sp <- $cslf.pos;
+                $var: uint32 sl <- $cslf.line;
+                $var: uint32 sc <- $cslf.col;
+                $var: bool is_doc <- ($cslf._peek_byte(2) == 42 && $cslf._peek_byte(3) != 47);
+                $cslf._advance_byte();
+                $cslf._advance_byte();
+                $var: uint32 depth <- 1;
+                $while ($cslf.pos < $cslf.src.len() && depth > 0) {
+                    $var: uint8 c0 <- $cslf._peek_byte(0);
+                    $var: uint8 c1 <- $cslf._peek_byte(1);
+                    $if (c0 == 47 && c1 == 42) {
+                        depth <- depth + 1;
+                        $cslf._advance_byte();
+                        $cslf._advance_byte();
+                    } $elif (c0 == 42 && c1 == 47) {
+                        depth <- depth - 1;
+                        $cslf._advance_byte();
+                        $cslf._advance_byte();
+                    } $else {
+                        $cslf._advance_byte();
+                    }
+                }
+                $if (depth > 0) {
+                    $cslf.last_error <- VbfLexError::ERR_LEX_UNTERMINATED_BLKCMT;
+                    $ret Result[bool, VbfLexError]::Err(VbfLexError::ERR_LEX_UNTERMINATED_BLKCMT);
+                }
+                $if (is_doc) {
+                    $cslf._emit_trivia(VbfTriviaKind::TRIVIA_DOCSTRING, sp, sl, sc, 2);
+                } $else {
+                    $cslf._emit_trivia(VbfTriviaKind::TRIVIA_BLOCK_COMMENT, sp, sl, sc, 0);
+                }
+            }
+            $else {
+                $brk;
+            }
+        }
+        $ret Result[bool, VbfLexError]::Ok(true);
+    }
+
+    $mtd: _scan_escape_sequence() -> Result[uint32, VbfLexError] {
+        $if ($cslf.pos >= $cslf.src.len()) {
+            $ret Result[uint32, VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_ESCAPE);
+        }
+        $var: uint8 esc <- $cslf._advance_byte();
+        $if (esc == 110) { $ret Result[uint32, VbfLexError]::Ok(10); }   // \n
+        $if (esc == 114) { $ret Result[uint32, VbfLexError]::Ok(13); }   // \r
+        $if (esc == 116) { $ret Result[uint32, VbfLexError]::Ok(9); }    // \t
+        $if (esc == 48)  { $ret Result[uint32, VbfLexError]::Ok(0); }    // \0
+        $if (esc == 92)  { $ret Result[uint32, VbfLexError]::Ok(92); }   // \\
+        $if (esc == 34)  { $ret Result[uint32, VbfLexError]::Ok(34); }   // \"
+        $if (esc == 39)  { $ret Result[uint32, VbfLexError]::Ok(39); }   // \'
+        $if (esc == 120) {
+            // \xHH
+            $if ($cslf.pos + 1 >= $cslf.src.len()) {
+                $ret Result[uint32, VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_ESCAPE);
+            }
+            $var: uint8 h0 <- $cslf._advance_byte();
+            $var: uint8 h1 <- $cslf._advance_byte();
+            $if (!_lex_is_hex_digit(h0) || !_lex_is_hex_digit(h1)) {
+                $ret Result[uint32, VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_ESCAPE);
+            }
+            $var: uint32 v <- ((_lex_hex_val(h0) as uint32) << 4) | (_lex_hex_val(h1) as uint32);
+            $ret Result[uint32, VbfLexError]::Ok(v);
+        }
+        $if (esc == 117 && $cslf._peek_byte(0) == 123) {
+            // \u{HHHHHH}
+            $cslf._advance_byte();
+            $var: uint32 cp <- 0;
+            $var: uint32 digits <- 0;
+            $while ($cslf.pos < $cslf.src.len() && $cslf._peek_byte(0) != 125) {
+                $var: uint8 hd <- $cslf._advance_byte();
+                $if (!_lex_is_hex_digit(hd) || digits >= 6) {
+                    $ret Result[uint32, VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_ESCAPE);
+                }
+                cp <- (cp << 4) | (_lex_hex_val(hd) as uint32);
+                digits <- digits + 1;
+            }
+            $if ($cslf.pos >= $cslf.src.len() || $cslf._peek_byte(0) != 125 || digits == 0) {
+                $ret Result[uint32, VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_ESCAPE);
+            }
+            $cslf._advance_byte();
+            $if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+                $ret Result[uint32, VbfLexError]::Err(VbfLexError::ERR_LEX_UNICODE_OUT_OF_RANGE);
+            }
+            $ret Result[uint32, VbfLexError]::Ok(cp);
+        }
+        $ret Result[uint32, VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_ESCAPE);
+    }
+
+    $mtd: _scan_string(start_pos: uint64, start_line: uint32, start_col: uint32, kind: VbfTokenKind) -> VbfToken {
+        $cslf._advance_byte(); // opening quote "
+        $var: uint64 hash <- 0xCBF29CE484222325;
+        $while ($cslf.pos < $cslf.src.len()) {
+            $var: uint8 b <- $cslf._peek_byte(0);
+            $if (b == 34) {
+                $cslf._advance_byte();
+                $var: VbfToken tok <- VbfToken::empty();
+                tok.kind <- kind;
+                tok.span <- VbfSpan::new(start_pos as uint32, ($cslf.pos - start_pos) as uint32, start_line, start_col, $cslf.file_id);
+                tok.text_hash <- hash;
+                tok.msb_hint <- 0x20;
+                $ret tok;
+            }
+            $if (b == 92) {
+                $cslf._advance_byte();
+                $match: $cslf._scan_escape_sequence() {
+                    Result[uint32, VbfLexError]::Ok(cp) => {
+                        hash <- (hash ^ (cp as uint64)) * 0x100000001B3;
+                    },
+                    Result[uint32, VbfLexError]::Err(e) => {
+                        $cslf.last_error <- e;
+                        $var: VbfToken err_tok <- VbfToken::empty();
+                        err_tok.kind <- VbfTokenKind::TK_ERROR;
+                        err_tok.error_code <- e;
+                        err_tok.span <- VbfSpan::new(start_pos as uint32, ($cslf.pos - start_pos) as uint32, start_line, start_col, $cslf.file_id);
+                        $ret err_tok;
+                    }
+                }
+            } $elif (b >= 0x80) {
+                $match: _lex_validate_utf8_char(&$cslf.src, $cslf.pos) {
+                    Result[(uint32, uint64), VbfLexError]::Ok((cp, step)) => {
+                        $var: uint64 k <- 0;
+                        $while (k < step) {
+                            $var: uint8 ub <- $cslf._advance_byte();
+                            hash <- (hash ^ (ub as uint64)) * 0x100000001B3;
+                            k <- k + 1;
+                        }
+                    },
+                    Result[(uint32, uint64), VbfLexError]::Err(e) => {
+                        $cslf.last_error <- e;
+                        $var: VbfToken err_tok <- VbfToken::empty();
+                        err_tok.kind <- VbfTokenKind::TK_ERROR;
+                        err_tok.error_code <- e;
+                        err_tok.span <- VbfSpan::new(start_pos as uint32, ($cslf.pos - start_pos) as uint32, start_line, start_col, $cslf.file_id);
+                        $ret err_tok;
+                    }
+                }
+            } $else {
+                $cslf._advance_byte();
+                hash <- (hash ^ (b as uint64)) * 0x100000001B3;
+            }
+        }
+        $cslf.last_error <- VbfLexError::ERR_LEX_UNTERMINATED_STR;
+        $var: VbfToken utok <- VbfToken::empty();
+        utok.kind <- VbfTokenKind::TK_ERROR;
+        utok.error_code <- VbfLexError::ERR_LEX_UNTERMINATED_STR;
+        utok.span <- VbfSpan::new(start_pos as uint32, ($cslf.pos - start_pos) as uint32, start_line, start_col, $cslf.file_id);
+        $ret utok;
+    }
+
+    $mtd: _scan_number(start_pos: uint64, start_line: uint32, start_col: uint32) -> VbfToken {
+        $var: uint64 val <- 0;
+        $var: bool is_float <- false;
+        $var: uint8 b0 <- $cslf._peek_byte(0);
+        $var: uint8 b1 <- $cslf._peek_byte(1);
+
+        // Radix literals: 0x, 0b, 0o
+        $if (b0 == 48 && (b1 == 120 || b1 == 88)) {
+            $cslf._advance_byte();
+            $cslf._advance_byte();
+            $var: uint32 digits <- 0;
+            $while ($cslf.pos < $cslf.src.len()) {
+                $var: uint8 c <- $cslf._peek_byte(0);
+                $if (c == 95) {
+                    $cslf._advance_byte();
+                } $elif (_lex_is_hex_digit(c)) {
+                    val <- (val << 4) | (_lex_hex_val(c) as uint64);
+                    $cslf._advance_byte();
+                    digits <- digits + 1;
+                } $else {
+                    $brk;
+                }
+            }
+            $if (digits == 0) {
+                $cslf.last_error <- VbfLexError::ERR_LEX_INVALID_NUMBER;
+                $var: VbfToken et <- VbfToken::empty();
+                et.kind <- VbfTokenKind::TK_ERROR;
+                et.error_code <- VbfLexError::ERR_LEX_INVALID_NUMBER;
+                et.span <- VbfSpan::new(start_pos as uint32, ($cslf.pos - start_pos) as uint32, start_line, start_col, $cslf.file_id);
+                $ret et;
+            }
+        } $elif (b0 == 48 && (b1 == 98 || b1 == 66)) {
+            $cslf._advance_byte();
+            $cslf._advance_byte();
+            $var: uint32 digits <- 0;
+            $while ($cslf.pos < $cslf.src.len()) {
+                $var: uint8 c <- $cslf._peek_byte(0);
+                $if (c == 95) {
+                    $cslf._advance_byte();
+                } $elif (c == 48 || c == 49) {
+                    val <- (val << 1) | ((c - 48) as uint64);
+                    $cslf._advance_byte();
+                    digits <- digits + 1;
+                } $else {
+                    $brk;
+                }
+            }
+            $if (digits == 0) {
+                $cslf.last_error <- VbfLexError::ERR_LEX_INVALID_NUMBER;
+                $var: VbfToken et <- VbfToken::empty();
+                et.kind <- VbfTokenKind::TK_ERROR;
+                et.error_code <- VbfLexError::ERR_LEX_INVALID_NUMBER;
+                et.span <- VbfSpan::new(start_pos as uint32, ($cslf.pos - start_pos) as uint32, start_line, start_col, $cslf.file_id);
+                $ret et;
+            }
+        } $elif (b0 == 48 && (b1 == 111 || b1 == 79)) {
+            $cslf._advance_byte();
+            $cslf._advance_byte();
+            $var: uint32 digits <- 0;
+            $while ($cslf.pos < $cslf.src.len()) {
+                $var: uint8 c <- $cslf._peek_byte(0);
+                $if (c == 95) {
+                    $cslf._advance_byte();
+                } $elif (c >= 48 && c <= 55) {
+                    val <- (val << 3) | ((c - 48) as uint64);
+                    $cslf._advance_byte();
+                    digits <- digits + 1;
+                } $else {
+                    $brk;
+                }
+            }
+            $if (digits == 0) {
+                $cslf.last_error <- VbfLexError::ERR_LEX_INVALID_NUMBER;
+                $var: VbfToken et <- VbfToken::empty();
+                et.kind <- VbfTokenKind::TK_ERROR;
+                et.error_code <- VbfLexError::ERR_LEX_INVALID_NUMBER;
+                et.span <- VbfSpan::new(start_pos as uint32, ($cslf.pos - start_pos) as uint32, start_line, start_col, $cslf.file_id);
+                $ret et;
+            }
+        } $else {
+            // Decimal integer or float
+            $var: float64 fval <- 0.0;
+            $while ($cslf.pos < $cslf.src.len()) {
+                $var: uint8 c <- $cslf._peek_byte(0);
+                $if (c == 95) {
+                    $cslf._advance_byte();
+                } $elif (_lex_is_digit(c)) {
+                    $var: uint64 d <- (c - 48) as uint64;
+                    val <- val * 10 + d;
+                    fval <- fval * 10.0 + (d as float64);
+                    $cslf._advance_byte();
+                } $else {
+                    $brk;
+                }
+            }
+            // Fractional part (do not consume '..' range operator)
+            $if ($cslf._peek_byte(0) == 46 && _lex_is_digit($cslf._peek_byte(1))) {
+                is_float <- true;
+                $cslf._advance_byte();
+                $var: float64 scale <- 0.1;
+                $while ($cslf.pos < $cslf.src.len()) {
+                    $var: uint8 c <- $cslf._peek_byte(0);
+                    $if (c == 95) {
+                        $cslf._advance_byte();
+                    } $elif (_lex_is_digit(c)) {
+                        fval <- fval + ((c - 48) as float64) * scale;
+                        scale <- scale * 0.1;
+                        $cslf._advance_byte();
+                    } $else {
+                        $brk;
+                    }
+                }
+            }
+            // Exponent part
+            $var: uint8 exp_ch <- $cslf._peek_byte(0);
+            $if (exp_ch == 101 || exp_ch == 69) {
+                is_float <- true;
+                $cslf._advance_byte();
+                $var: bool neg_exp <- false;
+                $if ($cslf._peek_byte(0) == 45) {
+                    neg_exp <- true;
+                    $cslf._advance_byte();
+                } $elif ($cslf._peek_byte(0) == 43) {
+                    $cslf._advance_byte();
+                }
+                $var: int32 exp_val <- 0;
+                $var: uint32 edig <- 0;
+                $while ($cslf.pos < $cslf.src.len()) {
+                    $var: uint8 c <- $cslf._peek_byte(0);
+                    $if (c == 95) {
+                        $cslf._advance_byte();
+                    } $elif (_lex_is_digit(c)) {
+                        exp_val <- exp_val * 10 + ((c - 48) as int32);
+                        edig <- edig + 1;
+                        $cslf._advance_byte();
+                    } $else {
+                        $brk;
+                    }
+                }
+                $if (edig == 0) {
+                    $cslf.last_error <- VbfLexError::ERR_LEX_INVALID_NUMBER;
+                    $var: VbfToken et <- VbfToken::empty();
+                    et.kind <- VbfTokenKind::TK_ERROR;
+                    et.error_code <- VbfLexError::ERR_LEX_INVALID_NUMBER;
+                    et.span <- VbfSpan::new(start_pos as uint32, ($cslf.pos - start_pos) as uint32, start_line, start_col, $cslf.file_id);
+                    $ret et;
+                }
+                $var: float64 mult <- 1.0;
+                $var: int32 ei <- 0;
+                $while (ei < exp_val && ei < 308) {
+                    mult <- mult * 10.0;
+                    ei <- ei + 1;
+                }
+                $if (neg_exp) { fval <- fval / mult; } $else { fval <- fval * mult; }
+            }
+
+            // Optional type suffix
+            $var: VbfNumSuffix sfx <- VbfNumSuffix::SFX_NONE;
+            $if (_lex_is_ascii_alpha($cslf._peek_byte(0))) {
+                $var: uint64 sp <- $cslf.pos;
+                $while ($cslf.pos < $cslf.src.len() && _lex_is_ident_cont($cslf._peek_byte(0))) {
+                    $cslf._advance_byte();
+                }
+                sfx <- _lex_match_num_suffix(&$cslf.src, sp, $cslf.pos - sp);
+                $if (sfx == VbfNumSuffix::SFX_NONE) {
+                    $cslf.last_error <- VbfLexError::ERR_LEX_INVALID_SUFFIX;
+                    $var: VbfToken et <- VbfToken::empty();
+                    et.kind <- VbfTokenKind::TK_ERROR;
+                    et.error_code <- VbfLexError::ERR_LEX_INVALID_SUFFIX;
+                    et.span <- VbfSpan::new(start_pos as uint32, ($cslf.pos - start_pos) as uint32, start_line, start_col, $cslf.file_id);
+                    $ret et;
+                }
+            }
+
+            $var: VbfToken tok <- VbfToken::empty();
+            tok.span <- VbfSpan::new(start_pos as uint32, ($cslf.pos - start_pos) as uint32, start_line, start_col, $cslf.file_id);
+            tok.text_hash <- _lex_fnv1a64(&$cslf.src, start_pos, $cslf.pos - start_pos);
+            tok.num_suffix <- sfx;
+            $if (is_float) {
+                tok.kind <- VbfTokenKind::TK_FLOAT_LIT;
+                tok.float_val <- fval;
+                tok.msb_hint <- 0x21;
+            } $else {
+                tok.kind <- VbfTokenKind::TK_INT_LIT;
+                tok.int_val <- val;
+                tok.msb_hint <- 0x20;
+            }
+            $ret tok;
+        }
+
+        // Optional suffix for radix int literals
+        $var: VbfNumSuffix rsfx <- VbfNumSuffix::SFX_NONE;
+        $if (_lex_is_ascii_alpha($cslf._peek_byte(0))) {
+            $var: uint64 sp <- $cslf.pos;
+            $while ($cslf.pos < $cslf.src.len() && _lex_is_ident_cont($cslf._peek_byte(0))) {
+                $cslf._advance_byte();
+            }
+            rsfx <- _lex_match_num_suffix(&$cslf.src, sp, $cslf.pos - sp);
+            $if (rsfx == VbfNumSuffix::SFX_NONE) {
+                $cslf.last_error <- VbfLexError::ERR_LEX_INVALID_SUFFIX;
+                $var: VbfToken et <- VbfToken::empty();
+                et.kind <- VbfTokenKind::TK_ERROR;
+                et.error_code <- VbfLexError::ERR_LEX_INVALID_SUFFIX;
+                et.span <- VbfSpan::new(start_pos as uint32, ($cslf.pos - start_pos) as uint32, start_line, start_col, $cslf.file_id);
+                $ret et;
+            }
+        }
+        $var: VbfToken rtok <- VbfToken::empty();
+        rtok.kind <- VbfTokenKind::TK_INT_LIT;
+        rtok.int_val <- val;
+        rtok.num_suffix <- rsfx;
+        rtok.text_hash <- _lex_fnv1a64(&$cslf.src, start_pos, $cslf.pos - start_pos);
+        rtok.span <- VbfSpan::new(start_pos as uint32, ($cslf.pos - start_pos) as uint32, start_line, start_col, $cslf.file_id);
+        $ret rtok;
+    }
+
+    $mtd: next_token_direct() -> VbfToken {
+        $match: $cslf._skip_whitespace_and_comments() {
+            Result[bool, VbfLexError]::Err(e) => {
+                $var: VbfToken et <- VbfToken::empty();
+                et.kind <- VbfTokenKind::TK_ERROR;
+                et.error_code <- e;
+                et.span <- VbfSpan::new($cslf.pos as uint32, 0, $cslf.line, $cslf.col, $cslf.file_id);
+                $ret et;
+            },
+            Result[bool, VbfLexError]::Ok(_) => {}
+        }
+
+        $if ($cslf.pos >= $cslf.src.len()) {
+            $var: VbfToken eof <- VbfToken::empty();
+            eof.span <- VbfSpan::new($cslf.pos as uint32, 0, $cslf.line, $cslf.col, $cslf.file_id);
+            $ret eof;
+        }
+
+        $var: uint64 sp <- $cslf.pos;
+        $var: uint32 sl <- $cslf.line;
+        $var: uint32 sc <- $cslf.col;
+        $var: uint8 b0 <- $cslf._peek_byte(0);
+        $var: uint8 b1 <- $cslf._peek_byte(1);
+        $var: uint8 b2 <- $cslf._peek_byte(2);
+
+        // Complex literal c'a+bj'
+        $if (b0 == 99 && b1 == 39) {
+            $cslf._advance_byte();
+            $cslf._advance_byte();
+            $var: bool closed <- false;
+            $while ($cslf.pos < $cslf.src.len()) {
+                $if ($cslf._peek_byte(0) == 39) {
+                    $cslf._advance_byte();
+                    closed <- true;
+                    $brk;
+                }
+                $cslf._advance_byte();
+            }
+            $if (!closed) {
+                $cslf.last_error <- VbfLexError::ERR_LEX_COMPLEX_MALFORMED;
+                $var: VbfToken et <- VbfToken::empty();
+                et.kind <- VbfTokenKind::TK_ERROR;
+                et.error_code <- VbfLexError::ERR_LEX_COMPLEX_MALFORMED;
+                et.span <- VbfSpan::new(sp as uint32, ($cslf.pos - sp) as uint32, sl, sc, $cslf.file_id);
+                $ret et;
+            }
+            $var: VbfToken ctok <- VbfToken::empty();
+            ctok.kind <- VbfTokenKind::TK_COMPLEX_LIT;
+            ctok.msb_hint <- 0x23;
+            ctok.text_hash <- _lex_fnv1a64(&$cslf.src, sp, $cslf.pos - sp);
+            ctok.span <- VbfSpan::new(sp as uint32, ($cslf.pos - sp) as uint32, sl, sc, $cslf.file_id);
+            $ret ctok;
+        }
+
+        // Raw string r"..." or Byte string b"..."
+        $if (b0 == 114 && b1 == 34) {
+            $cslf._advance_byte();
+            $ret $cslf._scan_string(sp, sl, sc, VbfTokenKind::TK_RAW_STRING_LIT);
+        }
+        $if (b0 == 98 && b1 == 34) {
+            $cslf._advance_byte();
+            $ret $cslf._scan_string(sp, sl, sc, VbfTokenKind::TK_BYTE_STRING_LIT);
+        }
+        $if (b0 == 34) {
+            $ret $cslf._scan_string(sp, sl, sc, VbfTokenKind::TK_STRING_LIT);
+        }
+
+        // Character literal '...'
+        $if (b0 == 39) {
+            $cslf._advance_byte();
+            $if ($cslf.pos >= $cslf.src.len() || $cslf._peek_byte(0) == 39) {
+                $cslf.last_error <- VbfLexError::ERR_LEX_EMPTY_CHAR_LITERAL;
+                $var: VbfToken et <- VbfToken::empty();
+                et.kind <- VbfTokenKind::TK_ERROR;
+                et.error_code <- VbfLexError::ERR_LEX_EMPTY_CHAR_LITERAL;
+                et.span <- VbfSpan::new(sp as uint32, ($cslf.pos - sp) as uint32, sl, sc, $cslf.file_id);
+                $ret et;
+            }
+            $var: uint32 cp <- 0;
+            $if ($cslf._peek_byte(0) == 92) {
+                $cslf._advance_byte();
+                $match: $cslf._scan_escape_sequence() {
+                    Result[uint32, VbfLexError]::Ok(v)  => { cp <- v; },
+                    Result[uint32, VbfLexError]::Err(e) => {
+                        $cslf.last_error <- e;
+                        $var: VbfToken et <- VbfToken::empty();
+                        et.kind <- VbfTokenKind::TK_ERROR;
+                        et.error_code <- e;
+                        $ret et;
+                    }
+                }
+            } $else {
+                cp <- $cslf._advance_byte() as uint32;
+            }
+            $if ($cslf._peek_byte(0) != 39) {
+                $cslf.last_error <- VbfLexError::ERR_LEX_UNTERMINATED_CHAR;
+                $var: VbfToken et <- VbfToken::empty();
+                et.kind <- VbfTokenKind::TK_ERROR;
+                et.error_code <- VbfLexError::ERR_LEX_UNTERMINATED_CHAR;
+                $ret et;
+            }
+            $cslf._advance_byte();
+            $var: VbfToken chtok <- VbfToken::empty();
+            chtok.kind <- VbfTokenKind::TK_CHAR_LIT;
+            chtok.int_val <- cp as uint64;
+            chtok.span <- VbfSpan::new(sp as uint32, ($cslf.pos - sp) as uint32, sl, sc, $cslf.file_id);
+            $ret chtok;
+        }
+
+        // $ keyword or $identifier
+        $if (b0 == 36 && _lex_is_ident_start(b1)) {
+            $cslf._advance_byte();
+            $while ($cslf.pos < $cslf.src.len() && _lex_is_ident_cont($cslf._peek_byte(0))) {
+                $cslf._advance_byte();
+            }
+            $var: uint64 klen <- $cslf.pos - sp;
+            $var: (VbfTokenKind, uint8) kw <- _lex_match_dollar_keyword(&$cslf.src, sp, klen);
+            $var: VbfToken ktok <- VbfToken::empty();
+            ktok.kind <- kw.0;
+            ktok.msb_hint <- kw.1;
+            ktok.text_hash <- _lex_fnv1a64(&$cslf.src, sp, klen);
+            ktok.span <- VbfSpan::new(sp as uint32, klen as uint32, sl, sc, $cslf.file_id);
+            $if ($cslf.has_config) {
+                $match: $cslf.config_table.lookup_op_hash(ktok.text_hash) {
+                    Result[VbfLexOpBinding, VbfLexError]::Ok(b) => {
+                        ktok.msb_hint <- b.msb_hint;
+                        ktok.int_val <- b.word64;
+                        ktok.flags <- ktok.flags | 0x00000001;
+                    },
+                    Result[VbfLexOpBinding, VbfLexError]::Err(_) => {}
+                }
+            }
+            $ret ktok;
+        }
+
+        // @attribute or @error_band or @* / @
+        $if (b0 == 64) {
+            $if (b1 == 42) {
+                $cslf._advance_byte();
+                $cslf._advance_byte();
+                $var: VbfToken atok <- VbfToken::empty();
+                atok.kind <- VbfTokenKind::TK_AT_STAR;
+                atok.msb_hint <- 0x23;
+                atok.span <- VbfSpan::new(sp as uint32, 2, sl, sc, $cslf.file_id);
+                $ret atok;
+            }
+            $if (_lex_is_ident_start(b1)) {
+                $cslf._advance_byte();
+                $while ($cslf.pos < $cslf.src.len() && _lex_is_ident_cont($cslf._peek_byte(0))) {
+                    $cslf._advance_byte();
+                }
+                $var: VbfToken atok <- VbfToken::empty();
+                atok.kind <- VbfTokenKind::TK_ATTR_IDENT;
+                atok.msb_hint <- 0x00;
+                atok.text_hash <- _lex_fnv1a64(&$cslf.src, sp, $cslf.pos - sp);
+                atok.span <- VbfSpan::new(sp as uint32, ($cslf.pos - sp) as uint32, sl, sc, $cslf.file_id);
+                $ret atok;
+            }
+            $cslf._advance_byte();
+            $var: VbfToken atok <- VbfToken::empty();
+            atok.kind <- VbfTokenKind::TK_AT;
+            atok.msb_hint <- 0x23;
+            atok.span <- VbfSpan::new(sp as uint32, 1, sl, sc, $cslf.file_id);
+            $ret atok;
+        }
+
+        // Numeric literal
+        $if (_lex_is_digit(b0)) {
+            $ret $cslf._scan_number(sp, sl, sc);
+        }
+
+        // Identifiers / Dunders / Plain keywords
+        $if (_lex_is_ident_start(b0)) {
+            $while ($cslf.pos < $cslf.src.len() && _lex_is_ident_cont($cslf._peek_byte(0))) {
+                $if ($cslf._peek_byte(0) >= 0x80) {
+                    $match: _lex_validate_utf8_char(&$cslf.src, $cslf.pos) {
+                        Result[(uint32, uint64), VbfLexError]::Ok((_, step)) => {
+                            $var: uint64 s <- 0;
+                            $while (s < step) { $cslf._advance_byte(); s <- s + 1; }
+                        },
+                        Result[(uint32, uint64), VbfLexError]::Err(e) => {
+                            $cslf.last_error <- e;
+                            $var: VbfToken et <- VbfToken::empty();
+                            et.kind <- VbfTokenKind::TK_ERROR;
+                            et.error_code <- e;
+                            $ret et;
+                        }
+                    }
+                } $else {
+                    $cslf._advance_byte();
+                }
+            }
+            $var: uint64 ilen <- $cslf.pos - sp;
+            $var: VbfToken itok <- VbfToken::empty();
+            itok.kind <- _lex_match_plain_keyword(&$cslf.src, sp, ilen);
+            $if (itok.kind == VbfTokenKind::TK_DUNDER_IDENT) {
+                itok.msb_hint <- 0x03;
+            }
+            itok.text_hash <- _lex_fnv1a64(&$cslf.src, sp, ilen);
+            itok.span <- VbfSpan::new(sp as uint32, ilen as uint32, sl, sc, $cslf.file_id);
+            $if ($cslf.has_config && itok.kind == VbfTokenKind::TK_IDENT) {
+                $match: $cslf.config_table.lookup_op_hash(itok.text_hash) {
+                    Result[VbfLexOpBinding, VbfLexError]::Ok(b) => {
+                        itok.msb_hint <- b.msb_hint;
+                        itok.int_val <- b.word64;
+                        itok.flags <- itok.flags | 0x00000002;
+                    },
+                    Result[VbfLexOpBinding, VbfLexError]::Err(_) => {}
+                }
+            }
+            $ret itok;
+        }
+
+        // Maximal-munch operators & punctuation
+        $var: VbfToken op <- VbfToken::empty();
+        $var: uint32 consumed <- 1;
+        $if (b0 == 40) { op.kind <- VbfTokenKind::TK_LPAREN; }
+        $elif (b0 == 41) { op.kind <- VbfTokenKind::TK_RPAREN; }
+        $elif (b0 == 123) { op.kind <- VbfTokenKind::TK_LBRACE; }
+        $elif (b0 == 125) { op.kind <- VbfTokenKind::TK_RBRACE; }
+        $elif (b0 == 91) { op.kind <- VbfTokenKind::TK_LBRACKET; }
+        $elif (b0 == 93) { op.kind <- VbfTokenKind::TK_RBRACKET; }
+        $elif (b0 == 59) { op.kind <- VbfTokenKind::TK_SEMI; }
+        $elif (b0 == 44) { op.kind <- VbfTokenKind::TK_COMMA; }
+        $elif (b0 == 35) { op.kind <- VbfTokenKind::TK_HASH; }
+        $elif (b0 == 63) { op.kind <- VbfTokenKind::TK_QUESTION; }
+        $elif (b0 == 126) { op.kind <- VbfTokenKind::TK_TILDE; }
+        $elif (b0 == 58) {
+            $if (b1 == 58) { op.kind <- VbfTokenKind::TK_DOUBLE_COLON; consumed <- 2; }
+            $else { op.kind <- VbfTokenKind::TK_COLON; }
+        }
+        $elif (b0 == 46) {
+            $if (b1 == 46 && b2 == 46) { op.kind <- VbfTokenKind::TK_ELLIPSIS; consumed <- 3; }
+            $elif (b1 == 46 && b2 == 61) { op.kind <- VbfTokenKind::TK_DOT_DOT_EQ; consumed <- 3; }
+            $elif (b1 == 46) { op.kind <- VbfTokenKind::TK_DOT_DOT; consumed <- 2; }
+            $else { op.kind <- VbfTokenKind::TK_DOT; }
+        }
+        $elif (b0 == 60) {
+            $if (b1 == 45) { op.kind <- VbfTokenKind::TK_ASSIGN_ARROW; consumed <- 2; }
+            $elif (b1 == 60 && b2 == 61) { op.kind <- VbfTokenKind::TK_SHL_EQ; consumed <- 3; }
+            $elif (b1 == 60) { op.kind <- VbfTokenKind::TK_SHL; consumed <- 2; }
+            $elif (b1 == 61) { op.kind <- VbfTokenKind::TK_LE; consumed <- 2; }
+            $else { op.kind <- VbfTokenKind::TK_LT; }
+        }
+        $elif (b0 == 62) {
+            $if (b1 == 62 && b2 == 61) { op.kind <- VbfTokenKind::TK_SHR_EQ; consumed <- 3; }
+            $elif (b1 == 62) { op.kind <- VbfTokenKind::TK_SHR; consumed <- 2; }
+            $elif (b1 == 61) { op.kind <- VbfTokenKind::TK_GE; consumed <- 2; }
+            $else { op.kind <- VbfTokenKind::TK_GT; }
+        }
+        $elif (b0 == 61) {
+            $if (b1 == 61) { op.kind <- VbfTokenKind::TK_EQ_EQ; consumed <- 2; }
+            $elif (b1 == 62) { op.kind <- VbfTokenKind::TK_FAT_ARROW; consumed <- 2; }
+            $else { op.kind <- VbfTokenKind::TK_EQ; }
+        }
+        $elif (b0 == 33) {
+            $if (b1 == 61) { op.kind <- VbfTokenKind::TK_NEQ; consumed <- 2; }
+            $else { op.kind <- VbfTokenKind::TK_BANG; }
+        }
+        $elif (b0 == 43) {
+            $if (b1 == 43 && b2 == 43) { op.kind <- VbfTokenKind::TK_PLUS_PLUS_PLUS; consumed <- 3; }
+            $elif (b1 == 61) { op.kind <- VbfTokenKind::TK_PLUS_EQ; consumed <- 2; }
+            $else { op.kind <- VbfTokenKind::TK_PLUS; }
+        }
+        $elif (b0 == 45) {
+            $if (b1 == 62) { op.kind <- VbfTokenKind::TK_RET_ARROW; consumed <- 2; }
+            $elif (b1 == 45 && b2 == 45) { op.kind <- VbfTokenKind::TK_MINUS_MINUS_MINUS; consumed <- 3; }
+            $elif (b1 == 61) { op.kind <- VbfTokenKind::TK_MINUS_EQ; consumed <- 2; }
+            $else { op.kind <- VbfTokenKind::TK_MINUS; }
+        }
+        $elif (b0 == 42) {
+            $if (b1 == 42) { op.kind <- VbfTokenKind::TK_STAR_STAR; consumed <- 2; }
+            $elif (b1 == 61) { op.kind <- VbfTokenKind::TK_STAR_EQ; consumed <- 2; }
+            $else { op.kind <- VbfTokenKind::TK_STAR; }
+        }
+        $elif (b0 == 47) {
+            $if (b1 == 61) { op.kind <- VbfTokenKind::TK_SLASH_EQ; consumed <- 2; }
+            $else { op.kind <- VbfTokenKind::TK_SLASH; }
+        }
+        $elif (b0 == 37) {
+            $if (b1 == 61) { op.kind <- VbfTokenKind::TK_PERCENT_EQ; consumed <- 2; }
+            $else { op.kind <- VbfTokenKind::TK_PERCENT; }
+        }
+        $elif (b0 == 38) {
+            $if (b1 == 38) { op.kind <- VbfTokenKind::TK_AMP_AMP; consumed <- 2; }
+            $elif (b1 == 61) { op.kind <- VbfTokenKind::TK_AMP_EQ; consumed <- 2; }
+            $else { op.kind <- VbfTokenKind::TK_AMP; }
+        }
+        $elif (b0 == 124) {
+            $if (b1 == 124) { op.kind <- VbfTokenKind::TK_PIPE_PIPE; consumed <- 2; }
+            $elif (b1 == 61) { op.kind <- VbfTokenKind::TK_PIPE_EQ; consumed <- 2; }
+            $else { op.kind <- VbfTokenKind::TK_PIPE; }
+        }
+        $elif (b0 == 94) {
+            $if (b1 == 61) { op.kind <- VbfTokenKind::TK_CARET_EQ; consumed <- 2; }
+            $else { op.kind <- VbfTokenKind::TK_CARET; }
+        }
+        $else {
+            $cslf._advance_byte();
+            $cslf.last_error <- VbfLexError::ERR_LEX_UNEXPECTED_CHAR;
+            op.kind <- VbfTokenKind::TK_ERROR;
+            op.error_code <- VbfLexError::ERR_LEX_UNEXPECTED_CHAR;
+            op.span <- VbfSpan::new(sp as uint32, 1, sl, sc, $cslf.file_id);
+            $ret op;
+        }
+
+        $var: uint32 c <- 0;
+        $while (c < consumed) {
+            $cslf._advance_byte();
+            c <- c + 1;
+        }
+        op.span <- VbfSpan::new(sp as uint32, consumed, sl, sc, $cslf.file_id);
+        op.text_hash <- _lex_fnv1a64(&$cslf.src, sp, consumed as uint64);
+        $if ($cslf.has_config) {
+            $match: $cslf.config_table.lookup_sym_hash(op.text_hash) {
+                Result[VbfLexOpBinding, VbfLexError]::Ok(b) => {
+                    op.msb_hint <- b.msb_hint;
+                    op.int_val <- b.word64;
+                    op.flags <- op.flags | 0x00000004;
+                },
+                Result[VbfLexOpBinding, VbfLexError]::Err(_) => {}
+            }
+        }
+        $ret op;
+    }
+
+    // Streaming Lookahead API backed by 16-slot VbfTokenRing
+    $mtd: peek(ahead: uint64) -> VbfToken {
+        $while ($cslf.ring.len() <= ahead) {
+            $var: VbfToken nxt <- $cslf.next_token_direct();
+            $cslf.ring.push(nxt);
+        }
+        $match: $cslf.ring.peek(ahead) {
+            Result[VbfToken, VbfLexError]::Ok(t)  => { $ret t; },
+            Result[VbfToken, VbfLexError]::Err(_) => { $ret VbfToken::empty(); }
+        }
+    }
+
+    $mtd: next() -> VbfToken {
+        $if ($cslf.ring.len() > 0) {
+            $match: $cslf.ring.pop() {
+                Result[VbfToken, VbfLexError]::Ok(t)  => { $ret t; },
+                Result[VbfToken, VbfLexError]::Err(_) => { $ret $cslf.next_token_direct(); }
+            }
+        }
+        $ret $cslf.next_token_direct();
+    }
+
+    $mtd: token_slice(tok: &VbfToken) -> $list[uint8] {
+        $var: $list[uint8] out <- [];
+        $var: uint64 s <- tok.span.byte_offset as uint64;
+        $var: uint64 e <- s + (tok.span.byte_len as uint64);
+        $var: uint64 i <- s;
+        $while (i < e && i < $cslf.src.len()) {
+            out.push($cslf.src[i]);
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$fn: vbf_lexer_self_test() -> bool {
+    // "$lang: 6; // cmt\n$fn: add(a: int32) -> int32 { $ret a + 1; }"
+    $var: $list[uint8] sample <- [
+        36, 108, 97, 110, 103, 58, 32, 54, 59, 32, 47, 47, 32, 99, 109, 116, 10,
+        36, 102, 110, 58, 32, 97, 100, 100, 40, 97, 58, 32, 105, 110, 116, 51, 50,
+        41, 32, 45, 62, 32, 105, 110, 116, 51, 50, 32, 123, 32, 36, 114, 101, 116,
+        32, 97, 32, 43, 32, 49, 59, 32, 125
+    ];
+    $var: VbfLexer lx <- VbfLexer::new(sample, 1, true);
+    $var: VbfToken t0 <- lx.next();
+    $if (t0.kind != VbfTokenKind::TK_KW_LANG) { $ret false; }
+    $var: VbfToken t1 <- lx.next();
+    $if (t1.kind != VbfTokenKind::TK_COLON) { $ret false; }
+    $var: VbfToken t2 <- lx.next();
+    $if (t2.kind != VbfTokenKind::TK_INT_LIT || t2.int_val != 6) { $ret false; }
+    $var: VbfToken t3 <- lx.next();
+    $if (t3.kind != VbfTokenKind::TK_SEMI) { $ret false; }
+    $var: VbfToken t4 <- lx.next();
+    $if (t4.kind != VbfTokenKind::TK_KW_FN) { $ret false; }
+    $if (lx.trivia_out.len() == 0) { $ret false; }
+
+    // Verify dynamic VbfLexConfigTable lookup
+    $var: VbfLexConfigTable cfg <- VbfLexConfigTable::new();
+    $var: $list[uint8] add_name <- [36, 97, 100, 100]; // "$add"
+    $var: $list[uint8] plus_sym <- [43]; // "+"
+    $var: uint64 ah <- _lex_fnv1a64(&add_name, 0, 4);
+    $var: uint64 sh <- _lex_fnv1a64(&plus_sym, 0, 1);
+    cfg.register_binding(ah, sh, 0x2000000000000000, 0x20, 1);
+    $var: VbfLexer lx2 <- VbfLexer::new_with_config(sample, 1, false, cfg);
+    $var: VbfToken k <- lx2.next();
+    $loop {
+        $if (k.is_eof()) { $brk; }
+        $if (k.kind == VbfTokenKind::TK_PLUS) {
+            $if (k.int_val != 0x2000000000000000 || (k.flags & 4) == 0) { $ret false; }
+        }
+        k <- lx2.next();
+    }
+    $ret true;
+}
+

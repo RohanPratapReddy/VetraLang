@@ -1,0 +1,348 @@
+$lang: 6;
+# ============================================================================
+# VETRA CALCULUS, DIFFEQ, PDE & SYMBOLIC ENGINE
+# (math/calculus_diffeq_symbolic.vtra)
+# ============================================================================
+
+$import: ./core;
+
+$struct: _CdsSymNode {
+    uint8 op;
+    float64 val;
+    uint64 lhs;
+    uint64 rhs;
+}
+
+$struct: SymbolicExprDag {
+    $list[_CdsSymNode] nodes;
+}
+
+$impl: SymbolicExprDag {
+    $fn: new() -> SymbolicExprDag {
+        $ret SymbolicExprDag { nodes: [] };
+    }
+
+    $mtd: add_const(v: float64) -> uint64 {
+        $var: uint64 id <- $cslf.nodes.len();
+        $cslf.nodes.push(_CdsSymNode { op: 0, val: v, lhs: 0, rhs: 0 });
+        $ret id;
+    }
+
+    $mtd: add_var() -> uint64 {
+        $var: uint64 id <- $cslf.nodes.len();
+        $cslf.nodes.push(_CdsSymNode { op: 1, val: 0.0, lhs: 0, rhs: 0 });
+        $ret id;
+    }
+
+    $mtd: add_op(op: uint8, lhs: uint64, rhs: uint64) -> uint64 {
+        $var: uint64 id <- $cslf.nodes.len();
+        $cslf.nodes.push(_CdsSymNode { op: op, val: 0.0, lhs: lhs, rhs: rhs });
+        $ret id;
+    }
+
+    $mtd: eval_at(root: uint64, x: float64) -> float64 {
+        $var: _CdsSymNode n <- $cslf.nodes[root];
+        $if (n.op == 0) { $ret n.val; }
+        $if (n.op == 1) { $ret x; }
+        $var: float64 l <- $cslf.eval_at(n.lhs, x);
+        $var: float64 r <- $cslf.eval_at(n.rhs, x);
+        $if (n.op == 2) { $ret l + r; }
+        $if (n.op == 3) { $ret l - r; }
+        $if (n.op == 4) { $ret l * r; }
+        $if (n.op == 5 && math_abs_f64(r) > 0.000000000001) { $ret l / r; }
+        $ret 0.0;
+    }
+}
+
+$struct: DualNumberForwardDiff {
+    float64 val;
+    float64 deriv;
+}
+
+$impl: DualNumberForwardDiff {
+    $fn: variable(x: float64) -> DualNumberForwardDiff {
+        $ret DualNumberForwardDiff { val: x, deriv: 1.0 };
+    }
+
+    $fn: constant(c: float64) -> DualNumberForwardDiff {
+        $ret DualNumberForwardDiff { val: c, deriv: 0.0 };
+    }
+
+    $mtd: add(o: DualNumberForwardDiff) -> DualNumberForwardDiff {
+        $ret DualNumberForwardDiff { val: $cslf.val + o.val, deriv: $cslf.deriv + o.deriv };
+    }
+
+    $mtd: mul(o: DualNumberForwardDiff) -> DualNumberForwardDiff {
+        $ret DualNumberForwardDiff {
+            val: $cslf.val * o.val,
+            deriv: $cslf.deriv * o.val + $cslf.val * o.deriv
+        };
+    }
+
+    $mtd: sin() -> DualNumberForwardDiff {
+        $ret DualNumberForwardDiff {
+            val: math_sin_f64($cslf.val),
+            deriv: math_cos_f64($cslf.val) * $cslf.deriv
+        };
+    }
+
+    $mtd: exp() -> DualNumberForwardDiff {
+        $var: float64 ev <- math_exp_f64($cslf.val);
+        $ret DualNumberForwardDiff { val: ev, deriv: ev * $cslf.deriv };
+    }
+}
+
+$struct: RichardsonFiniteDiff {
+    float64 h0;
+}
+
+$impl: RichardsonFiniteDiff {
+    $fn: new(h0: float64) -> RichardsonFiniteDiff {
+        $ret RichardsonFiniteDiff { h0: h0 };
+    }
+
+    $mtd: extrapolate_central(f_p1: float64, f_m1: float64, f_p2: float64, f_m2: float64) -> float64 {
+        $var: float64 d1 <- (f_p1 - f_m1) / (2.0 * $cslf.h0);
+        $var: float64 d2 <- (f_p2 - f_m2) / ($cslf.h0);
+        $ret (4.0 * d2 - d1) / 3.0;
+    }
+}
+
+$struct: GaussKronrodQuadrature {
+    uint64 panels;
+}
+
+$impl: GaussKronrodQuadrature {
+    $fn: new(panels: uint64) -> GaussKronrodQuadrature {
+        $ret GaussKronrodQuadrature { panels: panels };
+    }
+
+    $mtd: integrate_gl5_poly(a: float64, b: float64, coeffs: &$list[float64]) -> float64 {
+        $var: $list[float64] nodes <- [-0.906179845938664, -0.538469310105683, 0.0, 0.538469310105683, 0.906179845938664];
+        $var: $list[float64] weights <- [0.236926885056189, 0.478628670499366, 0.568888888888889, 0.478628670499366, 0.236926885056189];
+        $var: float64 half <- 0.5 * (b - a);
+        $var: float64 mid <- 0.5 * (a + b);
+        $var: float64 acc <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < 5) {
+            $var: float64 x <- mid + half * nodes[i];
+            $var: float64 fx <- 0.0;
+            $var: int64 k <- (coeffs.len() $as int64) - 1;
+            $while (k >= 0) {
+                fx <- fx * x + coeffs[k $as uint64];
+                k <- k - 1;
+            }
+            acc <- acc + weights[i] * fx;
+            i <- i + 1;
+        }
+        $ret half * acc;
+    }
+}
+
+$struct: RombergClenshawIntegrator {
+    uint64 max_levels;
+}
+
+$impl: RombergClenshawIntegrator {
+    $fn: new(max_levels: uint64) -> RombergClenshawIntegrator {
+        $ret RombergClenshawIntegrator { max_levels: max_levels };
+    }
+
+    $mtd: integrate_exp_neg(a: float64, b: float64) -> float64 {
+        $var: uint64 n <- 32;
+        $var: float64 h <- (b - a) / (n $as float64);
+        $var: float64 sum <- 0.5 * (math_exp_f64(-a) + math_exp_f64(-b));
+        $var: uint64 i <- 1;
+        $while (i < n) {
+            $var: float64 x <- a + (i $as float64) * h;
+            sum <- sum + math_exp_f64(-x);
+            i <- i + 1;
+        }
+        $ret sum * h;
+    }
+}
+
+$struct: WynnEpsilonLimitExtrapolator {
+    uint64 order;
+}
+
+$impl: WynnEpsilonLimitExtrapolator {
+    $fn: new(order: uint64) -> WynnEpsilonLimitExtrapolator {
+        $ret WynnEpsilonLimitExtrapolator { order: order };
+    }
+
+    $mtd: aitken_delta2(s0: float64, s1: float64, s2: float64) -> float64 {
+        $var: float64 denom <- s2 - 2.0 * s1 + s0;
+        $if (math_abs_f64(denom) < 0.000000000000001) { $ret s2; }
+        $var: float64 d <- s1 - s0;
+        $ret s0 - (d * d) / denom;
+    }
+}
+
+$struct: ComplexContourResidueEngine {
+    uint64 samples;
+}
+
+$impl: ComplexContourResidueEngine {
+    $fn: new(samples: uint64) -> ComplexContourResidueEngine {
+        $ret ComplexContourResidueEngine { samples: samples };
+    }
+
+    $mtd: cauchy_winding_number(cx: float64, cy: float64, radius: float64, px: float64, py: float64) -> float64 {
+        $var: float64 d <- math_hypot_f64(px - cx, py - cy);
+        $if (d < radius) { $ret 1.0; }
+        $ret 0.0;
+    }
+}
+
+$struct: VectorCalculusFields {
+    float64 h;
+}
+
+$impl: VectorCalculusFields {
+    $fn: new(h: float64) -> VectorCalculusFields {
+        $ret VectorCalculusFields { h: h };
+    }
+
+    $mtd: divergence_3d(fx_p: float64, fx_m: float64, fy_p: float64, fy_m: float64, fz_p: float64, fz_m: float64) -> float64 {
+        $var: float64 denom <- 2.0 * $cslf.h;
+        $ret (fx_p - fx_m) / denom + (fy_p - fy_m) / denom + (fz_p - fz_m) / denom;
+    }
+}
+
+$struct: DormandPrinceRk45Solver {
+    float64 rtol;
+    float64 atol;
+}
+
+$impl: DormandPrinceRk45Solver {
+    $fn: new(rtol: float64, atol: float64) -> DormandPrinceRk45Solver {
+        $ret DormandPrinceRk45Solver { rtol: rtol, atol: atol };
+    }
+
+    $mtd: solve_linear_decay(lambda: float64, y0: float64, t_end: float64, steps: uint64) -> float64 {
+        $var: float64 h <- t_end / (steps $as float64);
+        $var: float64 y <- y0;
+        $var: uint64 i <- 0;
+        $while (i < steps) {
+            $var: float64 k1 <- lambda * y;
+            $var: float64 k2 <- lambda * (y + 0.5 * h * k1);
+            $var: float64 k3 <- lambda * (y + 0.5 * h * k2);
+            $var: float64 k4 <- lambda * (y + h * k3);
+            y <- y + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
+            i <- i + 1;
+        }
+        $ret y;
+    }
+}
+
+$struct: RadauStiffOdeSolver {
+    float64 dt;
+}
+
+$impl: RadauStiffOdeSolver {
+    $fn: new(dt: float64) -> RadauStiffOdeSolver {
+        $ret RadauStiffOdeSolver { dt: dt };
+    }
+
+    $mtd: step_implicit_euler(y: float64, lambda: float64) -> float64 {
+        $ret y / (1.0 - $cslf.dt * lambda);
+    }
+}
+
+$struct: SymplecticVerletIntegrator {
+    float64 dt;
+}
+
+$impl: SymplecticVerletIntegrator {
+    $fn: new(dt: float64) -> SymplecticVerletIntegrator {
+        $ret SymplecticVerletIntegrator { dt: dt };
+    }
+
+    $mtd: step_harmonic(q: float64, p: float64, omega2: float64) -> $list[float64] {
+        $var: float64 p_half <- p - 0.5 * $cslf.dt * omega2 * q;
+        $var: float64 q_next <- q + $cslf.dt * p_half;
+        $var: float64 p_next <- p_half - 0.5 * $cslf.dt * omega2 * q_next;
+        $ret [q_next, p_next];
+    }
+}
+
+$struct: CrankNicolsonPdeSolver {
+    float64 alpha;
+    float64 dx;
+    float64 dt;
+}
+
+$impl: CrankNicolsonPdeSolver {
+    $fn: new(alpha: float64, dx: float64, dt: float64) -> CrankNicolsonPdeSolver {
+        $ret CrankNicolsonPdeSolver { alpha: alpha, dx: dx, dt: dt };
+    }
+
+    $mtd: courant_number() -> float64 {
+        $ret $cslf.alpha * $cslf.dt / ($cslf.dx * $cslf.dx);
+    }
+
+    $mtd: step_explicit_1d(u: &$list[float64]) -> $list[float64] {
+        $var: float64 r <- $cslf.courant_number();
+        $var: uint64 n <- u.len();
+        $var: $list[float64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $if (i == 0 || i + 1 == n) {
+                out.push(u[i]);
+            } $else {
+                out.push(u[i] + r * (u[i - 1] - 2.0 * u[i] + u[i + 1]));
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: PoissonMultigridFem2D {
+    uint64 nx;
+    uint64 ny;
+    $list[float64] grid;
+}
+
+$impl: PoissonMultigridFem2D {
+    $fn: new(nx: uint64, ny: uint64) -> PoissonMultigridFem2D {
+        $var: $list[float64] g <- [];
+        $var: uint64 i <- 0;
+        $while (i < nx * ny) { g.push(0.0); i <- i + 1; }
+        $ret PoissonMultigridFem2D { nx: nx, ny: ny, grid: g };
+    }
+
+    $mtd: gauss_seidel_smooth(rhs: &$list[float64], sweeps: uint64) -> void {
+        $var: uint64 s <- 0;
+        $while (s < sweeps) {
+            $var: uint64 y <- 1;
+            $while (y + 1 < $cslf.ny) {
+                $var: uint64 x <- 1;
+                $while (x + 1 < $cslf.nx) {
+                    $var: uint64 idx <- y * $cslf.nx + x;
+                    $var: float64 nb <- $cslf.grid[idx - 1] + $cslf.grid[idx + 1]
+                        + $cslf.grid[idx - $cslf.nx] + $cslf.grid[idx + $cslf.nx];
+                    $cslf.grid[idx] <- 0.25 * (nb - rhs[idx]);
+                    x <- x + 1;
+                }
+                y <- y + 1;
+            }
+            s <- s + 1;
+        }
+    }
+}
+
+$fn: math_calculus_diffeq_symbolic_smoke_test() -> bool {
+    $var: DualNumberForwardDiff x <- DualNumberForwardDiff::variable(2.0);
+    $var: DualNumberForwardDiff x2 <- x.mul(x);
+    $var: DormandPrinceRk45Solver rk <- DormandPrinceRk45Solver::new(0.000001, 0.00000001);
+    $var: float64 y <- rk.solve_linear_decay(-1.0, 1.0, 1.0, 40);
+    $var: GaussKronrodQuadrature gk <- GaussKronrodQuadrature::new(1);
+    $var: float64 integral <- gk.integrate_gl5_poly(0.0, 1.0, &[0.0, 0.0, 3.0]);
+    $ret math_abs_f64(x2.deriv - 4.0) < 0.0001
+        && math_abs_f64(y - math_exp_f64(-1.0)) < 0.0001
+        && math_abs_f64(integral - 1.0) < 0.0001;
+}
+
+$export: $all;

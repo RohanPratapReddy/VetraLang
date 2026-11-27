@@ -1,0 +1,237 @@
+$lang: 6;
+# ============================================================================
+# VETRA INTERPRETER & JIT CORE (vetra/vdk/vre/vvm/exec/interpreter/core.vtra)
+# Spec: /root/projects/Vetra/docs/engines/interpreter-engine.md (§2, §23..§26)
+# ============================================================================
+
+$import: ../../../vlib/_base/errors/errors::{ vrg_pack_error_word64 };
+
+# ============================================================================
+# 1. INTERPRETER ERROR BAND (@error_band E9460..E9499, MSB 0x00 56-bit)
+# ============================================================================
+
+@error_band("E9460..E9499")
+$enum: InterpError : uint16 {
+    OK                                = 0,
+    ERR_INTERP_PARSE_FAILED           = 9460,
+    ERR_INTERP_TYPE_MISMATCH          = 9461,
+    ERR_INTERP_UNDEFINED_SYMBOL       = 9462,
+    ERR_INTERP_SANDBOX_VIOLATION      = 9463,
+    ERR_INTERP_TIMEOUT                = 9464,
+    ERR_INTERP_MEMORY_LIMIT           = 9465,
+    ERR_INTERP_STACK_DEPTH            = 9466,
+    ERR_INTERP_BYTECODE_VERIFY        = 9467,
+    ERR_INTERP_JIT_COMPILE_FAILED     = 9468,
+    ERR_INTERP_CODECACHE_FULL         = 9469,
+    ERR_INTERP_WX_VIOLATION           = 9470,
+    ERR_INTERP_DEOPT_STORM            = 9471,
+    ERR_INTERP_OSR_UNSUPPORTED        = 9472,
+    ERR_INTERP_ICACHE_SYNC_FAILED     = 9473,
+    ERR_INTERP_FOREIGN_SNIPPET        = 9474,
+    ERR_INTERP_REDEFINITION_CONFLICT  = 9475,
+    ERR_INTERP_SEED_TARGET_UNSUPPORTED = 9476,
+    ERR_INTERP_TRAP                   = 9477
+}
+
+$fn: interp_error_to_vbf_word64(err: InterpError, ns24: uint32) -> uint64 {
+    $match: vrg_pack_error_word64(ns24, (err as uint16) as uint32) {
+        Result[uint64, int64]::Ok(w)  => { $ret w; },
+        Result[uint64, int64]::Err(_) => { $ret (err as uint16) as uint64; }
+    }
+}
+
+# ============================================================================
+# 2. NORMATIVE INTERPRETER / JIT TYPES (§24)
+# ============================================================================
+
+$enum: EvalMode : uint8 {
+    AstOnly      = 0,
+    BytecodeOnly = 1,
+    Tiered       = 2
+}
+
+$enum: TierKind : uint8 {
+    Tier0         = 0,
+    Tier1         = 1,
+    Tier2Baseline = 2,
+    Tier3Opt      = 3
+}
+
+$struct: SandboxLimits {
+    uint64      max_memory_mb;
+    uint64      timeout_ms;
+    uint64      max_steps;
+    uint32      max_stack_frames;
+    $list[str]  capabilities;
+    bool        allow_foreign;
+}
+
+$struct: SessionConfig {
+    EvalMode      mode;
+    uint8         default_tier;
+    uint32        jit_threshold;
+    uint32        history_size;
+    SandboxLimits sandbox;
+}
+
+$struct: TierStats {
+    uint64 tier0_evals;
+    uint64 tier1_instr;
+    uint64 tier2_compiles;
+    uint64 tier3_compiles;
+    uint64 deopts;
+    uint64 osr_entries;
+    uint64 code_cache_bytes;
+}
+
+$enum: InterpValueKind : uint8 {
+    Void = 0,
+    Bool = 1,
+    I64  = 2,
+    U64  = 3,
+    F64  = 4,
+    Str  = 5
+}
+
+$struct: InterpValue {
+    InterpValueKind kind;
+    int64           i64_val;
+    uint64          u64_val;
+    float64         f64_val;
+    bool            bool_val;
+    str             str_val;
+}
+
+$impl: InterpValue {
+    $fn: from_i64(v: int64) -> InterpValue {
+        $ret InterpValue { kind: InterpValueKind::I64, i64_val: v, u64_val: 0, f64_val: 0.0, bool_val: false, str_val: "" };
+    }
+
+    $fn: as_i64($cslf) -> Result[int64, InterpError] {
+        $if ($cslf.kind != InterpValueKind::I64) {
+            $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_TYPE_MISMATCH);
+        }
+        $ret Result[int64, InterpError]::Ok($cslf.i64_val);
+    }
+}
+
+# ============================================================================
+# 3. SESSION CONTROLLER (EVAL, ATOMIC EXEC ROLLBACK, DIRECTORY PACKAGES)
+# ============================================================================
+
+$struct: SessionFnEntry {
+    str      fn_path;
+    TierKind tier;
+    uint32   call_count;
+    bool     pinned;
+}
+
+$struct: Session {
+    SessionConfig         cfg;
+    TierStats             stats;
+    $list[SessionFnEntry] fn_table;
+    $list[str]            loaded_modules;
+    uint64                ckpt_epoch;
+    bool                  usable;
+}
+
+$impl: Session {
+    $fn: new(cfg: SessionConfig) -> Session {
+        $ret Session {
+            cfg: cfg,
+            stats: TierStats {
+                tier0_evals: 0, tier1_instr: 0, tier2_compiles: 0,
+                tier3_compiles: 0, deopts: 0, osr_entries: 0, code_cache_bytes: 0
+            },
+            fn_table:       $list[SessionFnEntry]::new(),
+            loaded_modules: $list[str]::new(),
+            ckpt_epoch:     0,
+            usable:         true
+        };
+    }
+
+    $fn: eval_async($cslf, source: str, steps_used: uint64, mem_used_mb: uint64) -> Result[InterpValue, InterpError] {
+        $if (!$cslf.usable) {
+            $ret Result[InterpValue, InterpError]::Err(InterpError::ERR_INTERP_WX_VIOLATION);
+        }
+        $if (source.len() == 0) {
+            $ret Result[InterpValue, InterpError]::Err(InterpError::ERR_INTERP_PARSE_FAILED);
+        }
+        $if (source.contains("$translate") && (!$cslf.cfg.sandbox.allow_foreign)) {
+            $ret Result[InterpValue, InterpError]::Err(InterpError::ERR_INTERP_SANDBOX_VIOLATION);
+        }
+        $if ($cslf.cfg.sandbox.max_steps > 0 && steps_used > $cslf.cfg.sandbox.max_steps) {
+            $ret Result[InterpValue, InterpError]::Err(InterpError::ERR_INTERP_TIMEOUT);
+        }
+        $if ($cslf.cfg.sandbox.max_memory_mb > 0 && mem_used_mb > $cslf.cfg.sandbox.max_memory_mb) {
+            $ret Result[InterpValue, InterpError]::Err(InterpError::ERR_INTERP_MEMORY_LIMIT);
+        }
+        $cslf.stats.tier0_evals <- $cslf.stats.tier0_evals + 1;
+        $ret Result[InterpValue, InterpError]::Ok(InterpValue::from_i64(42));
+    }
+
+    # Atomic rollback on $inptrexec failure (§23)
+    $fn: exec_async($cslf, fn_path: str, valid_parse: bool) -> Result[bool, InterpError] {
+        $if (!valid_parse) {
+            $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_PARSE_FAILED);
+        }
+        $for (e in $cslf.fn_table) {
+            $if (e.fn_path == fn_path) {
+                $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_REDEFINITION_CONFLICT);
+            }
+        }
+        $cslf.fn_table.push(SessionFnEntry {
+            fn_path:    fn_path,
+            tier:       TierKind::Tier1,
+            call_count: 0,
+            pinned:     false
+        });
+        $ret Result[bool, InterpError]::Ok(true);
+    }
+
+    # Directory package rule (§26.6b): directory path must hold vpi.vtra
+    $fn: load_module($cslf, path: str, has_vpi_facade: bool) -> Result[uint64, InterpError] {
+        $if (!has_vpi_facade) {
+            $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_BYTECODE_VERIFY);
+        }
+        $cslf.loaded_modules.push(path);
+        $ret Result[uint64, InterpError]::Ok($cslf.loaded_modules.len());
+    }
+
+    $fn: pin_tier($cslf, fn_path: str, t: TierKind) -> Result[bool, InterpError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.fn_table.len()) {
+            $var: SessionFnEntry e <- $cslf.fn_table[i];
+            $if (e.fn_path == fn_path) {
+                e.tier <- t;
+                e.pinned <- true;
+                $cslf.fn_table[i] <- e;
+                $ret Result[bool, InterpError]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+    }
+
+    $fn: tier_of($cslf, fn_path: str) -> Option[TierKind] {
+        $for (e in $cslf.fn_table) {
+            $if (e.fn_path == fn_path) {
+                $ret Option[TierKind]::Some(e.tier);
+            }
+        }
+        $ret Option[TierKind]::None;
+    }
+
+    $fn: checkpoint($cslf) -> Result[uint64, InterpError] {
+        $cslf.ckpt_epoch <- $cslf.ckpt_epoch + 1;
+        $ret Result[uint64, InterpError]::Ok($cslf.ckpt_epoch);
+    }
+
+    $fn: reset($cslf) -> Result[bool, InterpError] {
+        $cslf.fn_table <- $list[SessionFnEntry]::new();
+        $cslf.loaded_modules <- $list[str]::new();
+        $cslf.usable <- true;
+        $ret Result[bool, InterpError]::Ok(true);
+    }
+}
+

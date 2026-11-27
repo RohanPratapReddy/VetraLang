@@ -20,11 +20,11 @@
 | :--- | :--- |
 | header | the 96-byte header with `flags` bit 2 `STREAM` and required feature `STRM` (bit 16); `file_size`, `section_count` and hashes are zero until the trailer; no section table follows |
 | body | a sequence of **chunks**: `kind` ULEB, `flags` u8, `len` ULEB, payload, `check` (first 4 bytes of SHA-256 of the payload); every chunk is independently decodable given the earlier chunks |
-| pool chunks | `TYPS`, `CNST`, `DATA` chunks are **append segments**: indexes continue from the previous segment, so a function record may use only entries already present (the producer emits a pool segment before the first record that needs it) |
-| record chunks | `DIDX` log chunks and `FREC` chunks (Section 2) |
+| pool chunks | `TYPS`, `CNST`, `DATA` chunks are **append segments**: indexes continue from the previous segment, so a function record may use only entries already present (the producer emits a pool segment before the first record that needs it); bulk `CNST`, `DATA`, tensor, `INOD`/`ELNK`, and 64-bit `FREC` (`Domain 26` subtype `3`, `N=64`) chunks use **UVCF** 8-byte header factoring (`[Count:32 | Value:32]` + `K*N`) |
+| record chunks | `DIDX` log chunks and `FREC` chunks (Section 2); `FREC` instructions may use Unified 64-Bit Word Framing (`[Classifier:8 | Header:24 | Payload:32]`) |
 | optional chunks | non-core sections (`DIAG`, `DBGL`, `DBGS`, `DBGI`, `MACX`, `PERR`) are chunks keyed by function uid, emitted right after their `FREC` |
 | trailer | `TRLR` (kind 31): chunk count, record counts, `core_hash`, `full_hash`, a flag `complete`; absence of the trailer means the stream is open or was cut |
-| compression | per chunk (`comp` in `flags`, VLZ or none); a chunk under 64 bytes is never compressed |
+| compression | per chunk (`comp` in `flags`, VLZ or none, or UVCF `compressed=1` `[codec:16][raw_length:64][frame]` with `1024×` cap); a chunk under 64 bytes is never compressed |
 
 A reader never needs to see the end of the stream to use a completed function.
 
@@ -36,7 +36,7 @@ A reader never needs to see the end of the stream to use a completed function.
 | :-: | :--- | :--- | :--- |
 | 0 | declare | kind (4-bit entity kind), signature type index, flags | assigns the next provisional uid |
 | 1 | define | uid, chunk sequence number, `lhash` (16 B) | the body of uid is in that `FREC` |
-| 2 | poison | uid, error code, anchor | the definition failed; see `PERR` |
+| 2 | poison | uid, error code (`0x00` 56-bit `err.vrg`: `[0x00:8 \| ns:24 \| local:32]`), anchor | the definition failed; see `PERR` |
 | 3 | instance | uid, generic uid, `INST` row index | monomorphized instance declared |
 | 4 | supersede | uid, chunk sequence number, `lhash` | a redefinition (JIT re-emit, hot patch); the old record stays in the stream, consumers use the newest |
 
@@ -76,6 +76,7 @@ Backend caches key compiled machine code by (`chash`, target, optimization level
 | cancellation | `cancel(handle)` marks queued jobs cancelled; running jobs finish or check a cooperative flag between blocks; a cancelled `define` is not a failure of the module; `cancel_all` closes the stream with `complete = 0` |
 | error propagation | an error in function `f` poisons only `f` (and any instance of `f`); a consumer waiting on `f` receives `poisoned`; callers compiled with a stub for `f` still run until the stub is reached; a stream error (bad check, truncated chunk) fails the whole stream: all pending awaits return the stream error, completed functions already run remain valid |
 | backpressure | the producer may emit at most `window` uncollected chunks (default 64) before it awaits a consumer slot |
+| fast-ctrl & IRQs | async dispatch (`await`, `poll`, `subscribe`, `cancel`) for `n >> 10,000` serial/parallel tasks is backed by classifier `0x01` (3-byte ~1–10 cycle Ring-0<->3 Fast-Ctrl for `__pipeline__`/`__vetragot__`/`__vctrl__` + 4-byte bands/wave descriptors) and `0x80` User Custom IRQs (`R3<->R3`, with capability-gated `0x80->0x01` chaining) |
 | determinism | the canonical result does not depend on consumer timing; only the stream order of `define` records does, and the canonical finish sorts it away |
 
 # 6. Canonical Form and Seal

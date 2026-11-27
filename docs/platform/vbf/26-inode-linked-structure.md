@@ -18,7 +18,8 @@
 12. [Dtype and Container Layout in Type-Graph Inodes](#12-dtype-and-container-layout-in-type-graph-inodes)
 13. [Worked Examples](#13-worked-examples)
 14. [Consistency Table](#14-consistency-table)
-15. [Cross-Links](#15-cross-links)
+15. [UVCF Homogeneous Segments & adv-math-calc Analytical DAG Pipeline](#15-uvcf-homogeneous-segments--adv-math-calc-analytical-dag-pipeline)
+16. [Cross-Links](#16-cross-links)
 
 ---
 
@@ -659,6 +660,16 @@ Counts: **164** syntax elements; **74** map to an inode kind (`13 + 11 + 15 + 10
 
 Intrinsic positions: the call-position or statement-position choice for categories `0x42` to `0x46` and `0x60` to `0x61` follows the parent: a child of `scope` is a `stmt` wrapping an `expr_call`, a child of an `EXPR` is an `expr_call`.
 
-# 15. Cross-Links
+# 15. UVCF Homogeneous Segments & adv-math-calc Analytical DAG Pipeline
+
+1. **UVCF Homogeneous Segments for `INOD(16)` and `ELNK(41)`**: Both the preorder inode array (`INOD`) and the CSR adjacency arrays (`ELNK`: `offsets`, `targets`, `labels`, `range`, `ccode`) serialize as UVCF homogeneous segments with 8-byte header factoring (`[Count Header:32 (run_meta:16 | B:16) | Value Header:32 (mode, domain, subtype, flags, N)] + K + K * N` bits), eliminating per-element headers and supporting `run_meta` bit 5 `compressed=1` (`[codec:16][raw_length:64][frame]`, VVM codec catalog: Zstd, VLZ `dict_id=0/1/2`, LZ4, neural codecs, `1024×` cap), bit 6 `encrypted=1`, and bit 7 `sealed=1`.
+2. **64-Bit Word Classifier Integration**:
+   - `0x84` Dynamic Modules & Containers (`$mod`/`$struct`/`$cls`/`$fn`/`$trait`/`$enum`/`$stmac`/`$pl`/`$ppl`/Foreign `PGLM`/`GPUM`) bind each container inode to its `SEMH(43)` entry.
+   - `0x81` DCVBF Comments, Docstrings, Trivia & Source-Recovery Annotations (`RTRV`/`RLIT`/`RSRC`/`RTX2`) remain `O(1)` strippable via non-core sections without altering `INOD` or `core_hash`.
+3. **`adv-math-calc` Analytical Signature & AST-Free DAG Construction**:
+   - Functions (`$fn`/`$mtd`/`$lambda`), classes/structs (`$cls`/`$struct`), `$piecewise` (domain-partition predicates + per-piece sub-expressions), `$pl`/`$ppl` (differentiable pipelines + parametric vs static tags `E6001..E6005`), `$stmac`, and `$tensor`/`$poly`/`$vec`/`$mat` emit `0x84` container words keyed to `SEMH(43)` (`VBFsem1` `canonical_dataflow` `h7`/`h3`/`h1` + analytical signature: `D_32` domain/codomain, arity, purity, differentiability, piecewise breakpoints, algebraic properties).
+   - `GRPH(8)` + `INOD(16)` + `ELNK(41)` + `GRAD(42)` store flat pointer-free preorder DAGs and CSR adjacency as UVCF homogeneous segments so all 4 `adv-math-calc` domains (gradients/integrals/limits/residues/ODE/PDE, transforms, discrete/logic/proofs/sets/graphs, math/series/polys/linalg) build computation and rule DAGs directly from VBF/DCVBF without an AST.
+
+# 16. Cross-Links
 
 [`24-replacing-the-syntax-tree.md`](24-replacing-the-syntax-tree.md) · [`25-streaming-merge-and-async-pipeline.md`](25-streaming-merge-and-async-pipeline.md) · [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) · [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) · [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) · [`../dcvbf/21-recovery-inode-links.md`](../dcvbf/21-recovery-inode-links.md)

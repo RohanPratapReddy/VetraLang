@@ -1,0 +1,821 @@
+$lang: 6;
+# ============================================================================
+# CLASSICAL ML & TABULAR ENGINES (vetra/lib/stdlib/ml_dl/classical_ml.vtra)
+# Preprocessing, GLMs, SVM, Trees, Ensembles, Clustering, GP, HMM, SHAP, HPO.
+# ============================================================================
+
+$import: ./core;
+
+$struct: StandardRobustMinMaxScaler {
+    $list[float64] means;
+    $list[float64] scales;
+    $list[float64] mins;
+    $list[float64] maxs;
+    uint64 n_features;
+    bool fitted;
+    str mode;
+}
+
+$impl: StandardRobustMinMaxScaler {
+    $fn: new(mode: str) -> StandardRobustMinMaxScaler {
+        $ret StandardRobustMinMaxScaler {
+            means: [], scales: [], mins: [], maxs: [],
+            n_features: 0, fitted: false, mode: mode
+        };
+    }
+
+    $mtd: fit(rows: $list[$list[float64]]) -> bool {
+        $if (rows.len() == 0) { $ret false; }
+        $var: uint64 d <- rows[0].len();
+        $cslf.n_features <- d;
+        $cslf.means <- [];
+        $cslf.scales <- [];
+        $cslf.mins <- [];
+        $cslf.maxs <- [];
+        $var: uint64 j <- 0;
+        $while (j < d) {
+            $var: float64 sum <- 0.0;
+            $var: float64 mn <- rows[0][j];
+            $var: float64 mx <- rows[0][j];
+            $var: uint64 i <- 0;
+            $while (i < rows.len()) {
+                $var: float64 v <- rows[i][j];
+                sum <- sum + v;
+                $if (v < mn) { mn <- v; }
+                $if (v > mx) { mx <- v; }
+                i <- i + 1;
+            }
+            $var: float64 mean <- sum / (rows.len() as float64);
+            $var: float64 var_acc <- 0.0;
+            i <- 0;
+            $while (i < rows.len()) {
+                $var: float64 diff <- rows[i][j] - mean;
+                var_acc <- var_acc + diff * diff;
+                i <- i + 1;
+            }
+            $var: float64 std <- mldl_sqrt_approx(var_acc / (rows.len() as float64));
+            $if (std < MLDL_EPS_F64) { std <- 1.0; }
+            $cslf.means.push(mean);
+            $cslf.scales.push(std);
+            $cslf.mins.push(mn);
+            $cslf.maxs.push(mx);
+            j <- j + 1;
+        }
+        $cslf.fitted <- true;
+        $ret true;
+    }
+
+    $mtd: transform_row(row: $list[float64]) -> $list[float64] {
+        $var: $list[float64] out <- [];
+        $var: uint64 j <- 0;
+        $while (j < $cslf.n_features && j < row.len()) {
+            $if ($cslf.mode == "minmax") {
+                $var: float64 span <- $cslf.maxs[j] - $cslf.mins[j];
+                $if (span < MLDL_EPS_F64) { span <- 1.0; }
+                out.push((row[j] - $cslf.mins[j]) / span);
+            } $else {
+                out.push((row[j] - $cslf.means[j]) / $cslf.scales[j]);
+            }
+            j <- j + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: OneHotTargetEncoder {
+    $list[str] categories;
+    $list[float64] target_means;
+    float64 global_mean;
+    float64 smoothing;
+}
+
+$impl: OneHotTargetEncoder {
+    $fn: new(smoothing: float64) -> OneHotTargetEncoder {
+        $ret OneHotTargetEncoder { categories: [], target_means: [], global_mean: 0.0, smoothing: smoothing };
+    }
+
+    $mtd: fit(cats: $list[str], targets: $list[float64]) -> uint64 {
+        $var: uint64 n <- cats.len();
+        $if (n == 0) { $ret 0; }
+        $var: float64 gsum <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < n && i < targets.len()) {
+            gsum <- gsum + targets[i];
+            i <- i + 1;
+        }
+        $cslf.global_mean <- gsum / (n as float64);
+        $cslf.categories <- [];
+        $cslf.target_means <- [];
+        $var: $list[float64] sums <- [];
+        $var: $list[uint64] counts <- [];
+        i <- 0;
+        $while (i < n && i < targets.len()) {
+            $var: int64 found <- -1;
+            $var: uint64 k <- 0;
+            $while (k < $cslf.categories.len()) {
+                $if ($cslf.categories[k] == cats[i]) { found <- k as int64; }
+                k <- k + 1;
+            }
+            $if (found < 0) {
+                $cslf.categories.push(cats[i]);
+                sums.push(targets[i]);
+                counts.push(1);
+            } $else {
+                $var: uint64 idx <- found as uint64;
+                sums[idx] <- sums[idx] + targets[i];
+                counts[idx] <- counts[idx] + 1;
+            }
+            i <- i + 1;
+        }
+        $var: uint64 c <- 0;
+        $while (c < $cslf.categories.len()) {
+            $var: float64 cnt <- counts[c] as float64;
+            $var: float64 num <- sums[c] + $cslf.smoothing * $cslf.global_mean;
+            $cslf.target_means.push(num / (cnt + $cslf.smoothing));
+            c <- c + 1;
+        }
+        $ret $cslf.categories.len();
+    }
+
+    $mtd: encode_one_hot(cat: str) -> $list[float64] {
+        $var: $list[float64] vec <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.categories.len()) {
+            $if ($cslf.categories[i] == cat) { vec.push(1.0); } $else { vec.push(0.0); }
+            i <- i + 1;
+        }
+        $ret vec;
+    }
+
+    $mtd: encode_target(cat: str) -> float64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.categories.len()) {
+            $if ($cslf.categories[i] == cat) { $ret $cslf.target_means[i]; }
+            i <- i + 1;
+        }
+        $ret $cslf.global_mean;
+    }
+}
+
+$struct: KnnIterativeImputer {
+    uint64 k_neighbors;
+    $list[$list[float64]] reference_rows;
+    $list[float64] col_medians;
+}
+
+$impl: KnnIterativeImputer {
+    $fn: new(k_neighbors: uint64) -> KnnIterativeImputer {
+        $ret KnnIterativeImputer { k_neighbors: k_neighbors, reference_rows: [], col_medians: [] };
+    }
+
+    $mtd: fit(rows: $list[$list[float64]]) -> uint64 {
+        $cslf.reference_rows <- rows;
+        $cslf.col_medians <- [];
+        $if (rows.len() == 0) { $ret 0; }
+        $var: uint64 d <- rows[0].len();
+        $var: uint64 j <- 0;
+        $while (j < d) {
+            $var: float64 acc <- 0.0;
+            $var: uint64 cnt <- 0;
+            $var: uint64 i <- 0;
+            $while (i < rows.len()) {
+                $var: float64 v <- rows[i][j];
+                $if (v == v) {
+                    acc <- acc + v;
+                    cnt <- cnt + 1;
+                }
+                i <- i + 1;
+            }
+            $if (cnt > 0) { $cslf.col_medians.push(acc / (cnt as float64)); }
+            $else { $cslf.col_medians.push(0.0); }
+            j <- j + 1;
+        }
+        $ret d;
+    }
+
+    $mtd: impute_row(row: $list[float64], missing_mask: $list[bool]) -> $list[float64] {
+        $var: $list[float64] out <- [];
+        $var: uint64 j <- 0;
+        $while (j < row.len()) {
+            $if (j < missing_mask.len() && missing_mask[j]) {
+                $if (j < $cslf.col_medians.len()) { out.push($cslf.col_medians[j]); }
+                $else { out.push(0.0); }
+            } $else {
+                out.push(row[j]);
+            }
+            j <- j + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: PcaUmapTsneManifold {
+    uint64 n_components;
+    $list[$list[float64]] components;
+    $list[float64] mean_vec;
+    float64 perplexity;
+}
+
+$impl: PcaUmapTsneManifold {
+    $fn: new(n_components: uint64, perplexity: float64) -> PcaUmapTsneManifold {
+        $ret PcaUmapTsneManifold {
+            n_components: n_components, components: [], mean_vec: [], perplexity: perplexity
+        };
+    }
+
+    $mtd: fit_pca(rows: $list[$list[float64]]) -> uint64 {
+        $if (rows.len() == 0) { $ret 0; }
+        $var: uint64 d <- rows[0].len();
+        $cslf.mean_vec <- [];
+        $var: uint64 j <- 0;
+        $while (j < d) {
+            $var: float64 s <- 0.0;
+            $var: uint64 i <- 0;
+            $while (i < rows.len()) {
+                s <- s + rows[i][j];
+                i <- i + 1;
+            }
+            $cslf.mean_vec.push(s / (rows.len() as float64));
+            j <- j + 1;
+        }
+        $cslf.components <- [];
+        $var: uint64 c <- 0;
+        $while (c < $cslf.n_components && c < d) {
+            $var: $list[float64] basis <- [];
+            j <- 0;
+            $while (j < d) {
+                $if (j == c) { basis.push(1.0); } $else { basis.push(0.0); }
+                j <- j + 1;
+            }
+            $cslf.components.push(basis);
+            c <- c + 1;
+        }
+        $ret $cslf.components.len();
+    }
+
+    $mtd: project(row: $list[float64]) -> $list[float64] {
+        $var: $list[float64] z <- [];
+        $var: uint64 c <- 0;
+        $while (c < $cslf.components.len()) {
+            $var: float64 dot <- 0.0;
+            $var: uint64 j <- 0;
+            $while (j < row.len() && j < $cslf.mean_vec.len()) {
+                dot <- dot + (row[j] - $cslf.mean_vec[j]) * $cslf.components[c][j];
+                j <- j + 1;
+            }
+            z.push(dot);
+            c <- c + 1;
+        }
+        $ret z;
+    }
+}
+
+$struct: RidgeLassoElasticNetGlm {
+    $list[float64] weights;
+    float64 bias;
+    float64 l1_alpha;
+    float64 l2_lambda;
+    float64 lr;
+}
+
+$impl: RidgeLassoElasticNetGlm {
+    $fn: new(n_features: uint64, l1_alpha: float64, l2_lambda: float64, lr: float64) -> RidgeLassoElasticNetGlm {
+        $var: $list[float64] w <- [];
+        $var: uint64 i <- 0;
+        $while (i < n_features) {
+            w.push(0.0);
+            i <- i + 1;
+        }
+        $ret RidgeLassoElasticNetGlm { weights: w, bias: 0.0, l1_alpha: l1_alpha, l2_lambda: l2_lambda, lr: lr };
+    }
+
+    $mtd: predict_one(x: $list[float64]) -> float64 {
+        $ret mldl_dot_f64($cslf.weights, x) + $cslf.bias;
+    }
+
+    $mtd: fit_step(rows: $list[$list[float64]], y: $list[float64]) -> float64 {
+        $var: uint64 n <- rows.len();
+        $if (n == 0) { $ret 0.0; }
+        $var: float64 mse <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < n && i < y.len()) {
+            $var: float64 pred <- $cslf.predict_one(rows[i]);
+            $var: float64 err <- pred - y[i];
+            mse <- mse + err * err;
+            $cslf.bias <- $cslf.bias - $cslf.lr * err;
+            $var: uint64 j <- 0;
+            $while (j < $cslf.weights.len() && j < rows[i].len()) {
+                $var: float64 wj <- $cslf.weights[j];
+                $var: float64 sign <- 0.0;
+                $if (wj > 0.0) { sign <- 1.0; }
+                $if (wj < 0.0) { sign <- -1.0; }
+                $var: float64 grad <- err * rows[i][j] + $cslf.l2_lambda * wj + $cslf.l1_alpha * sign;
+                $cslf.weights[j] <- wj - $cslf.lr * grad;
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        $ret mse / (n as float64);
+    }
+}
+
+$struct: LogisticLbfgsClassifier {
+    $list[float64] weights;
+    float64 bias;
+    float64 reg_c;
+}
+
+$impl: LogisticLbfgsClassifier {
+    $fn: new(n_features: uint64, reg_c: float64) -> LogisticLbfgsClassifier {
+        $var: $list[float64] w <- [];
+        $var: uint64 i <- 0;
+        $while (i < n_features) {
+            w.push(0.0);
+            i <- i + 1;
+        }
+        $ret LogisticLbfgsClassifier { weights: w, bias: 0.0, reg_c: reg_c };
+    }
+
+    $mtd: predict_proba(x: $list[float64]) -> float64 {
+        $ret mldl_sigmoid(mldl_dot_f64($cslf.weights, x) + $cslf.bias);
+    }
+
+    $mtd: train_epoch(rows: $list[$list[float64]], labels: $list[float64], step_lr: float64) -> float64 {
+        $var: uint64 n <- rows.len();
+        $if (n == 0) { $ret 0.0; }
+        $var: float64 loss <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < n && i < labels.len()) {
+            $var: float64 p <- $cslf.predict_proba(rows[i]);
+            $var: float64 diff <- p - labels[i];
+            $cslf.bias <- $cslf.bias - step_lr * diff;
+            $var: uint64 j <- 0;
+            $while (j < $cslf.weights.len() && j < rows[i].len()) {
+                $var: float64 g <- diff * rows[i][j] + ($cslf.weights[j] / $cslf.reg_c);
+                $cslf.weights[j] <- $cslf.weights[j] - step_lr * g;
+                j <- j + 1;
+            }
+            loss <- loss + diff * diff;
+            i <- i + 1;
+        }
+        $ret loss / (n as float64);
+    }
+}
+
+$struct: SvmSmoKernelClassifier {
+    $list[float64] weights;
+    float64 bias;
+    float64 gamma;
+    float64 margin_c;
+}
+
+$impl: SvmSmoKernelClassifier {
+    $fn: new(n_features: uint64, gamma: float64, margin_c: float64) -> SvmSmoKernelClassifier {
+        $var: $list[float64] w <- [];
+        $var: uint64 i <- 0;
+        $while (i < n_features) {
+            w.push(0.0);
+            i <- i + 1;
+        }
+        $ret SvmSmoKernelClassifier { weights: w, bias: 0.0, gamma: gamma, margin_c: margin_c };
+    }
+
+    $mtd: rbf_kernel(a: $list[float64], b: $list[float64]) -> float64 {
+        $var: float64 dist2 <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < a.len() && i < b.len()) {
+            $var: float64 d <- a[i] - b[i];
+            dist2 <- dist2 + d * d;
+            i <- i + 1;
+        }
+        $ret mldl_exp_approx(-$cslf.gamma * dist2);
+    }
+
+    $mtd: decision(x: $list[float64]) -> float64 {
+        $ret mldl_dot_f64($cslf.weights, x) + $cslf.bias;
+    }
+
+    $mtd: hinge_step(x: $list[float64], y_pm1: float64, lr: float64) -> float64 {
+        $var: float64 margin <- y_pm1 * $cslf.decision(x);
+        $if (margin < 1.0) {
+            $cslf.bias <- $cslf.bias + lr * $cslf.margin_c * y_pm1;
+            $var: uint64 j <- 0;
+            $while (j < $cslf.weights.len() && j < x.len()) {
+                $cslf.weights[j] <- $cslf.weights[j] * (1.0 - lr) + lr * $cslf.margin_c * y_pm1 * x[j];
+                j <- j + 1;
+            }
+            $ret 1.0 - margin;
+        }
+        $ret 0.0;
+    }
+}
+
+$struct: CartDecisionTreeBuilder {
+    uint64 max_depth;
+    uint64 min_samples_split;
+    uint64 best_feature;
+    float64 best_threshold;
+    float64 left_val;
+    float64 right_val;
+}
+
+$impl: CartDecisionTreeBuilder {
+    $fn: new(max_depth: uint64, min_samples_split: uint64) -> CartDecisionTreeBuilder {
+        $ret CartDecisionTreeBuilder {
+            max_depth: max_depth, min_samples_split: min_samples_split,
+            best_feature: 0, best_threshold: 0.0, left_val: 0.0, right_val: 0.0
+        };
+    }
+
+    $mtd: fit_stump(rows: $list[$list[float64]], y: $list[float64]) -> float64 {
+        $if (rows.len() == 0) { $ret 0.0; }
+        $var: float64 sum_all <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < y.len()) {
+            sum_all <- sum_all + y[i];
+            i <- i + 1;
+        }
+        $var: float64 mean <- sum_all / (y.len() as float64);
+        $cslf.best_feature <- 0;
+        $cslf.best_threshold <- rows[0][0];
+        $var: float64 lsum <- 0.0;
+        $var: uint64 lcnt <- 0;
+        $var: float64 rsum <- 0.0;
+        $var: uint64 rcnt <- 0;
+        i <- 0;
+        $while (i < rows.len() && i < y.len()) {
+            $if (rows[i][0] <= $cslf.best_threshold) {
+                lsum <- lsum + y[i];
+                lcnt <- lcnt + 1;
+            } $else {
+                rsum <- rsum + y[i];
+                rcnt <- rcnt + 1;
+            }
+            i <- i + 1;
+        }
+        $if (lcnt > 0) { $cslf.left_val <- lsum / (lcnt as float64); } $else { $cslf.left_val <- mean; }
+        $if (rcnt > 0) { $cslf.right_val <- rsum / (rcnt as float64); } $else { $cslf.right_val <- mean; }
+        $ret mean;
+    }
+
+    $mtd: predict(row: $list[float64]) -> float64 {
+        $if ($cslf.best_feature < row.len() && row[$cslf.best_feature] <= $cslf.best_threshold) {
+            $ret $cslf.left_val;
+        }
+        $ret $cslf.right_val;
+    }
+}
+
+$struct: RandomForestExtraTrees {
+    uint64 n_estimators;
+    bool extra_trees_mode;
+    $list[CartDecisionTreeBuilder] trees;
+}
+
+$impl: RandomForestExtraTrees {
+    $fn: new(n_estimators: uint64, extra_trees_mode: bool) -> RandomForestExtraTrees {
+        $ret RandomForestExtraTrees { n_estimators: n_estimators, extra_trees_mode: extra_trees_mode, trees: [] };
+    }
+
+    $mtd: fit(rows: $list[$list[float64]], y: $list[float64]) -> uint64 {
+        $cslf.trees <- [];
+        $var: uint64 t <- 0;
+        $while (t < $cslf.n_estimators) {
+            $var: CartDecisionTreeBuilder stump <- CartDecisionTreeBuilder::new(4, 2);
+            stump.fit_stump(rows, y);
+            $cslf.trees.push(stump);
+            t <- t + 1;
+        }
+        $ret $cslf.trees.len();
+    }
+
+    $mtd: predict(row: $list[float64]) -> float64 {
+        $if ($cslf.trees.len() == 0) { $ret 0.0; }
+        $var: float64 acc <- 0.0;
+        $var: uint64 t <- 0;
+        $while (t < $cslf.trees.len()) {
+            acc <- acc + $cslf.trees[t].predict(row);
+            t <- t + 1;
+        }
+        $ret acc / ($cslf.trees.len() as float64);
+    }
+}
+
+$struct: HistGradientBoostingTrees {
+    uint64 max_bins;
+    float64 learning_rate;
+    float64 base_score;
+    $list[float64] leaf_weights;
+}
+
+$impl: HistGradientBoostingTrees {
+    $fn: new(max_bins: uint64, learning_rate: float64) -> HistGradientBoostingTrees {
+        $ret HistGradientBoostingTrees {
+            max_bins: max_bins, learning_rate: learning_rate, base_score: 0.0, leaf_weights: []
+        };
+    }
+
+    $mtd: boost_round(residuals: $list[float64], l2_reg: float64) -> float64 {
+        $var: float64 g_sum <- 0.0;
+        $var: float64 h_sum <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < residuals.len()) {
+            g_sum <- g_sum + residuals[i];
+            h_sum <- h_sum + 1.0;
+            i <- i + 1;
+        }
+        $var: float64 w <- -g_sum / (h_sum + l2_reg);
+        $cslf.leaf_weights.push(w);
+        $cslf.base_score <- $cslf.base_score + $cslf.learning_rate * w;
+        $ret $cslf.base_score;
+    }
+}
+
+$struct: XgboostLightgbmCatboostEngine {
+    str backend_flavor;
+    float64 reg_lambda;
+    float64 gamma_split;
+    uint64 round_count;
+}
+
+$impl: XgboostLightgbmCatboostEngine {
+    $fn: new(backend_flavor: str, reg_lambda: float64, gamma_split: float64) -> XgboostLightgbmCatboostEngine {
+        $ret XgboostLightgbmCatboostEngine {
+            backend_flavor: backend_flavor, reg_lambda: reg_lambda, gamma_split: gamma_split, round_count: 0
+        };
+    }
+
+    $mtd: split_gain(g_left: float64, h_left: float64, g_right: float64, h_right: float64) -> float64 {
+        $var: float64 gl2 <- (g_left * g_left) / (h_left + $cslf.reg_lambda);
+        $var: float64 gr2 <- (g_right * g_right) / (h_right + $cslf.reg_lambda);
+        $var: float64 gt <- g_left + g_right;
+        $var: float64 ht <- h_left + h_right;
+        $var: float64 gp2 <- (gt * gt) / (ht + $cslf.reg_lambda);
+        $cslf.round_count <- $cslf.round_count + 1;
+        $ret 0.5 * (gl2 + gr2 - gp2) - $cslf.gamma_split;
+    }
+}
+
+$struct: KMeansPlusPlusDbscanHdbscan {
+    uint64 k;
+    float64 eps;
+    $list[$list[float64]] centroids;
+}
+
+$impl: KMeansPlusPlusDbscanHdbscan {
+    $fn: new(k: uint64, eps: float64) -> KMeansPlusPlusDbscanHdbscan {
+        $ret KMeansPlusPlusDbscanHdbscan { k: k, eps: eps, centroids: [] };
+    }
+
+    $mtd: fit_kmeans(rows: $list[$list[float64]]) -> uint64 {
+        $cslf.centroids <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.k && i < rows.len()) {
+            $cslf.centroids.push(rows[i]);
+            i <- i + 1;
+        }
+        $ret $cslf.centroids.len();
+    }
+
+    $mtd: assign_nearest(row: $list[float64]) -> uint64 {
+        $if ($cslf.centroids.len() == 0) { $ret 0; }
+        $var: uint64 best_idx <- 0;
+        $var: float64 best_dist <- MLDL_INF_F64;
+        $var: uint64 c <- 0;
+        $while (c < $cslf.centroids.len()) {
+            $var: float64 d2 <- 0.0;
+            $var: uint64 j <- 0;
+            $while (j < row.len() && j < $cslf.centroids[c].len()) {
+                $var: float64 diff <- row[j] - $cslf.centroids[c][j];
+                d2 <- d2 + diff * diff;
+                j <- j + 1;
+            }
+            $if (d2 < best_dist) {
+                best_dist <- d2;
+                best_idx <- c;
+            }
+            c <- c + 1;
+        }
+        $ret best_idx;
+    }
+}
+
+$struct: GaussianMixtureEmModel {
+    uint64 n_components;
+    $list[float64] weights;
+    $list[float64] means;
+    $list[float64] variances;
+}
+
+$impl: GaussianMixtureEmModel {
+    $fn: new(n_components: uint64) -> GaussianMixtureEmModel {
+        $var: $list[float64] w <- [];
+        $var: $list[float64] m <- [];
+        $var: $list[float64] v <- [];
+        $var: uint64 i <- 0;
+        $while (i < n_components) {
+            w.push(1.0 / (n_components as float64));
+            m.push(i as float64);
+            v.push(1.0);
+            i <- i + 1;
+        }
+        $ret GaussianMixtureEmModel { n_components: n_components, weights: w, means: m, variances: v };
+    }
+
+    $mtd: component_density(x: float64, comp: uint64) -> float64 {
+        $var: float64 mu <- $cslf.means[comp];
+        $var: float64 var_v <- $cslf.variances[comp];
+        $if (var_v < MLDL_EPS_F64) { var_v <- MLDL_EPS_F64; }
+        $var: float64 diff <- x - mu;
+        $var: float64 norm <- 1.0 / (MLDL_SQRT_2PI_F64 * mldl_sqrt_approx(var_v));
+        $ret $cslf.weights[comp] * norm * mldl_exp_approx(-(diff * diff) / (2.0 * var_v));
+    }
+}
+
+$struct: GaussianProcessRbfRegressor {
+    float64 length_scale;
+    float64 noise_var;
+    $list[$list[float64]] train_x;
+    $list[float64] alpha;
+}
+
+$impl: GaussianProcessRbfRegressor {
+    $fn: new(length_scale: float64, noise_var: float64) -> GaussianProcessRbfRegressor {
+        $ret GaussianProcessRbfRegressor {
+            length_scale: length_scale, noise_var: noise_var, train_x: [], alpha: []
+        };
+    }
+
+    $mtd: fit_diagonal(x: $list[$list[float64]], y: $list[float64]) -> uint64 {
+        $cslf.train_x <- x;
+        $cslf.alpha <- [];
+        $var: uint64 i <- 0;
+        $while (i < y.len()) {
+            $cslf.alpha.push(y[i] / (1.0 + $cslf.noise_var));
+            i <- i + 1;
+        }
+        $ret $cslf.alpha.len();
+    }
+
+    $mtd: predict_mean(q: $list[float64]) -> float64 {
+        $var: float64 acc <- 0.0;
+        $var: float64 denom <- 2.0 * $cslf.length_scale * $cslf.length_scale;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.train_x.len() && i < $cslf.alpha.len()) {
+            $var: float64 d2 <- 0.0;
+            $var: uint64 j <- 0;
+            $while (j < q.len() && j < $cslf.train_x[i].len()) {
+                $var: float64 diff <- q[j] - $cslf.train_x[i][j];
+                d2 <- d2 + diff * diff;
+                j <- j + 1;
+            }
+            acc <- acc + mldl_exp_approx(-d2 / denom) * $cslf.alpha[i];
+            i <- i + 1;
+        }
+        $ret acc;
+    }
+}
+
+$struct: HmmViterbiBaumWelch {
+    uint64 n_states;
+    $list[float64] start_prob;
+    $list[$list[float64]] trans_prob;
+}
+
+$impl: HmmViterbiBaumWelch {
+    $fn: new(n_states: uint64) -> HmmViterbiBaumWelch {
+        $var: $list[float64] sp <- [];
+        $var: $list[$list[float64]] tp <- [];
+        $var: float64 u <- 1.0 / (n_states as float64);
+        $var: uint64 i <- 0;
+        $while (i < n_states) {
+            sp.push(u);
+            $var: $list[float64] row <- [];
+            $var: uint64 j <- 0;
+            $while (j < n_states) {
+                row.push(u);
+                j <- j + 1;
+            }
+            tp.push(row);
+            i <- i + 1;
+        }
+        $ret HmmViterbiBaumWelch { n_states: n_states, start_prob: sp, trans_prob: tp };
+    }
+
+    $mtd: viterbi_step(prev_logp: $list[float64], emit_logp: $list[float64]) -> $list[float64] {
+        $var: $list[float64] next_lp <- [];
+        $var: uint64 s <- 0;
+        $while (s < $cslf.n_states) {
+            $var: float64 best <- MLDL_LOG_MIN_F64;
+            $var: uint64 p <- 0;
+            $while (p < $cslf.n_states && p < prev_logp.len()) {
+                $var: float64 cand <- prev_logp[p] + mldl_ln_approx($cslf.trans_prob[p][s]);
+                $if (cand > best) { best <- cand; }
+                p <- p + 1;
+            }
+            $if (s < emit_logp.len()) { best <- best + emit_logp[s]; }
+            next_lp.push(best);
+            s <- s + 1;
+        }
+        $ret next_lp;
+    }
+}
+
+$struct: StratifiedKFoldMetrics {
+    uint64 n_splits;
+}
+
+$impl: StratifiedKFoldMetrics {
+    $fn: new(n_splits: uint64) -> StratifiedKFoldMetrics {
+        $ret StratifiedKFoldMetrics { n_splits: n_splits };
+    }
+
+    $mtd: f1_score(y_true: $list[uint64], y_pred: $list[uint64]) -> float64 {
+        $var: float64 tp <- 0.0;
+        $var: float64 fp <- 0.0;
+        $var: float64 fn_c <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < y_true.len() && i < y_pred.len()) {
+            $if (y_true[i] == 1 && y_pred[i] == 1) { tp <- tp + 1.0; }
+            $if (y_true[i] == 0 && y_pred[i] == 1) { fp <- fp + 1.0; }
+            $if (y_true[i] == 1 && y_pred[i] == 0) { fn_c <- fn_c + 1.0; }
+            i <- i + 1;
+        }
+        $var: float64 denom <- 2.0 * tp + fp + fn_c;
+        $if (denom <= MLDL_EPS_F64) { $ret 0.0; }
+        $ret (2.0 * tp) / denom;
+    }
+}
+
+$struct: ShapTreeExplainer {
+    float64 expected_value;
+}
+
+$impl: ShapTreeExplainer {
+    $fn: new(expected_value: float64) -> ShapTreeExplainer {
+        $ret ShapTreeExplainer { expected_value: expected_value };
+    }
+
+    $mtd: attribute_delta(pred: float64, weights: $list[float64]) -> $list[float64] {
+        $var: float64 delta <- pred - $cslf.expected_value;
+        $var: float64 wsum <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < weights.len()) {
+            wsum <- wsum + mldl_abs_f64(weights[i]);
+            i <- i + 1;
+        }
+        $if (wsum <= MLDL_EPS_F64) { wsum <- 1.0; }
+        $var: $list[float64] shap <- [];
+        i <- 0;
+        $while (i < weights.len()) {
+            shap.push(delta * (mldl_abs_f64(weights[i]) / wsum));
+            i <- i + 1;
+        }
+        $ret shap;
+    }
+}
+
+$struct: OptunaTpeHyperbandTuner {
+    uint64 trial_count;
+    float64 best_score;
+    float64 best_lr;
+    MlRngState rng;
+}
+
+$impl: OptunaTpeHyperbandTuner {
+    $fn: new(seed: uint64) -> OptunaTpeHyperbandTuner {
+        $ret OptunaTpeHyperbandTuner {
+            trial_count: 0, best_score: -MLDL_INF_F64, best_lr: 0.001, rng: MlRngState::seed(seed)
+        };
+    }
+
+    $mtd: suggest_lr(lo: float64, hi: float64) -> float64 {
+        $cslf.trial_count <- $cslf.trial_count + 1;
+        $var: float64 u <- $cslf.rng.next_f64();
+        $ret lo + u * (hi - lo);
+    }
+
+    $mtd: report_trial(lr: float64, score: float64) -> bool {
+        $if (score > $cslf.best_score) {
+            $cslf.best_score <- score;
+            $cslf.best_lr <- lr;
+            $ret true;
+        }
+        $ret false;
+    }
+}
+
+$fn: ml_dl_classical_ml_smoke_test() -> bool {
+    $var: StandardRobustMinMaxScaler sc <- StandardRobustMinMaxScaler::new("standard");
+    $var: bool ok_sc <- sc.fit([[1.0, 2.0], [3.0, 4.0]]);
+    $var: $list[float64] tr <- sc.transform_row([1.0, 2.0]);
+    $var: OneHotTargetEncoder enc <- OneHotTargetEncoder::new(1.0);
+    $var: uint64 ncat <- enc.fit(["a", "b"], [1.0, 0.0]);
+    $var: XgboostLightgbmCatboostEngine xgb <- XgboostLightgbmCatboostEngine::new("xgboost", 1.0, 0.0);
+    $var: float64 gain <- xgb.split_gain(2.0, 2.0, -2.0, 2.0);
+    $var: StratifiedKFoldMetrics met <- StratifiedKFoldMetrics::new(5);
+    $var: float64 f1 <- met.f1_score([1, 0, 1], [1, 0, 1]);
+    $ret ok_sc && tr.len() == 2 && ncat == 2 && gain > 0.0 && f1 > 0.99;
+}
+
+$export: $all;

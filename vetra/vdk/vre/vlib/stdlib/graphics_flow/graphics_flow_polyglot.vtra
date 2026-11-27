@@ -1,0 +1,352 @@
+$lang: 6;
+$import: ./core;
+# ============================================================================
+# GRAPHICS_FLOW POLYGLOT MIGRATIONS IN PURE VETRA
+# (C++ Skia/Cairo/Vulkan, Rust wgpu/tiny-skia/plotters, Python Matplotlib/Pillow,
+#  JS/TS D3/Three/WebGL, Go image/gg, R ggplot2/scales/grid)
+# (vetra/lib/stdlib/graphics_flow/graphics_flow_polyglot.vtra)
+# ============================================================================
+
+$struct: CppSkiaPathBuilder {
+    $list[GfxVec2] vertices;
+    $list[uint8] verbs;
+}
+
+$impl: CppSkiaPathBuilder {
+    $fn: new() -> CppSkiaPathBuilder {
+        $ret CppSkiaPathBuilder { vertices: [], verbs: [] };
+    }
+
+    $mtd: move_to(x: float64, y: float64) -> void {
+        $cslf.vertices.push(GfxVec2.new(x, y));
+        $cslf.verbs.push(0);
+    }
+
+    $mtd: line_to(x: float64, y: float64) -> void {
+        $cslf.vertices.push(GfxVec2.new(x, y));
+        $cslf.verbs.push(1);
+    }
+
+    $mtd: close() -> void {
+        $cslf.verbs.push(4);
+    }
+}
+
+$struct: RustWgpuRenderPass {
+    str label;
+    uint32 draw_calls;
+    bool pass_ended;
+}
+
+$impl: RustWgpuRenderPass {
+    $fn: begin(label: str) -> RustWgpuRenderPass {
+        $ret RustWgpuRenderPass { label: label, draw_calls: 0, pass_ended: false };
+    }
+
+    $mtd: draw_indexed(index_count: uint32) -> bool {
+        $if ($cslf.pass_ended || index_count == 0) { $ret false; }
+        $cslf.draw_calls <- $cslf.draw_calls + 1;
+        $ret true;
+    }
+
+    $mtd: end_pass() -> void {
+        $cslf.pass_ended <- true;
+    }
+}
+
+$struct: RustPlottersCartesian2D {
+    float64 x_min;
+    float64 x_max;
+    float64 y_min;
+    float64 y_max;
+    uint32 px_width;
+    uint32 px_height;
+}
+
+$impl: RustPlottersCartesian2D {
+    $fn: new(xmin: float64, xmax: float64, ymin: float64, ymax: float64, w: uint32, h: uint32) -> RustPlottersCartesian2D {
+        $ret RustPlottersCartesian2D {
+            x_min: xmin,
+            x_max: xmax,
+            y_min: ymin,
+            y_max: ymax,
+            px_width: w,
+            px_height: h
+        };
+    }
+
+    $mtd: map_point(x: float64, y: float64) -> GfxVec2 {
+        $var: float64 nx <- (x - $cslf.x_min) / ($cslf.x_max - $cslf.x_min);
+        $var: float64 ny <- (y - $cslf.y_min) / ($cslf.y_max - $cslf.y_min);
+        $ret GfxVec2.new(nx * ($cslf.px_width as float64), (1.0 - ny) * ($cslf.px_height as float64));
+    }
+}
+
+$struct: PyMatplotlibAxesArtist {
+    str xlabel;
+    str ylabel;
+    uint64 line_series_count;
+}
+
+$impl: PyMatplotlibAxesArtist {
+    $fn: new(xl: str, yl: str) -> PyMatplotlibAxesArtist {
+        $ret PyMatplotlibAxesArtist { xlabel: xl, ylabel: yl, line_series_count: 0 };
+    }
+
+    $mtd: plot_series(xs: $list[float64], ys: $list[float64]) -> bool {
+        $if (xs.len() != ys.len() || xs.len() == 0) { $ret false; }
+        $cslf.line_series_count <- $cslf.line_series_count + 1;
+        $ret true;
+    }
+}
+
+$struct: JsD3ScaleLinear {
+    float64 d0;
+    float64 d1;
+    float64 r0;
+    float64 r1;
+}
+
+$impl: JsD3ScaleLinear {
+    $fn: new(d0: float64, d1: float64, r0: float64, r1: float64) -> JsD3ScaleLinear {
+        $ret JsD3ScaleLinear { d0: d0, d1: d1, r0: r0, r1: r1 };
+    }
+
+    $mtd: apply(val: float64) -> float64 {
+        $var: float64 span <- $cslf.d1 - $cslf.d0;
+        $if (gfx_abs_f64(span) <= GFX_EPSILON) { $ret $cslf.r0; }
+        $var: float64 t <- (val - $cslf.d0) / span;
+        $ret gfx_lerp_f64($cslf.r0, $cslf.r1, t);
+    }
+}
+
+$struct: JsThreeMeshMaterial {
+    str name;
+    GfxRgba base_color;
+    float64 metalness;
+    float64 roughness;
+}
+
+$impl: JsThreeMeshMaterial {
+    $fn: new_standard(name: str, color: GfxRgba, metalness: float64, roughness: float64) -> JsThreeMeshMaterial {
+        $ret JsThreeMeshMaterial {
+            name: name,
+            base_color: color,
+            metalness: gfx_clamp_f64(metalness, 0.0, 1.0),
+            roughness: gfx_clamp_f64(roughness, 0.0, 1.0)
+        };
+    }
+
+    $mtd: effective_reflectance() -> float64 {
+        $ret gfx_lerp_f64(0.04, 1.0, $cslf.metalness) * (1.0 - 0.5 * $cslf.roughness);
+    }
+}
+
+$struct: GoImageDrawMask {
+    uint32 width;
+    uint32 height;
+    uint64 masked_pixels;
+}
+
+$impl: GoImageDrawMask {
+    $fn: new(w: uint32, h: uint32) -> GoImageDrawMask {
+        $ret GoImageDrawMask { width: w, height: h, masked_pixels: 0 };
+    }
+
+    $mtd: composite_masked(src: GfxRgba, dst: GfxRgba, mask_alpha: float64) -> GfxRgba {
+        $cslf.masked_pixels <- $cslf.masked_pixels + 1;
+        $var: float64 eff_a <- gfx_clamp_f64(src.a * mask_alpha, 0.0, 1.0);
+        $var: GfxRgba mod_src <- GfxRgba.new(src.r, src.g, src.b, eff_a);
+        $ret mod_src.blend_with(dst, GFX_BLEND_SRC_OVER);
+    }
+}
+
+$struct: RGgplot2FacetGrid {
+    uint32 rows;
+    uint32 cols;
+    $list[str] panel_labels;
+}
+
+$impl: RGgplot2FacetGrid {
+    $fn: new(rows: uint32, cols: uint32) -> RGgplot2FacetGrid {
+        $var: uint32 r <- rows;
+        $var: uint32 c <- cols;
+        $if (r == 0) { r <- 1; }
+        $if (c == 0) { c <- 1; }
+        $ret RGgplot2FacetGrid { rows: r, cols: c, panel_labels: [] };
+    }
+
+    $mtd: add_panel(label: str) -> uint32 {
+        $cslf.panel_labels.push(label);
+        $ret $cslf.rows * $cslf.cols;
+    }
+}
+
+$struct: CppCairoMatrixContext {
+    float64 xx;
+    float64 yx;
+    float64 xy;
+    float64 yy;
+    float64 x0;
+    float64 y0;
+}
+
+$impl: CppCairoMatrixContext {
+    $fn: identity() -> CppCairoMatrixContext {
+        $ret CppCairoMatrixContext { xx: 1.0, yx: 0.0, xy: 0.0, yy: 1.0, x0: 0.0, y0: 0.0 };
+    }
+
+    $mtd: translate(dx: float64, dy: float64) -> void {
+        $cslf.x0 <- $cslf.x0 + dx;
+        $cslf.y0 <- $cslf.y0 + dy;
+    }
+
+    $mtd: transform_point(p: GfxVec2) -> GfxVec2 {
+        $ret GfxVec2.new(
+            $cslf.xx * p.x + $cslf.xy * p.y + $cslf.x0,
+            $cslf.yx * p.x + $cslf.yy * p.y + $cslf.y0
+        );
+    }
+}
+
+$struct: RustTinySkiaPixmap {
+    uint32 width;
+    uint32 height;
+    $list[uint32] rgba_pixels;
+}
+
+$impl: RustTinySkiaPixmap {
+    $fn: new(w: uint32, h: uint32) -> RustTinySkiaPixmap {
+        $var: $list[uint32] buf <- [];
+        $var: uint64 total <- (w as uint64) * (h as uint64);
+        $var: uint64 i <- 0;
+        $while (i < total) {
+            buf.push(0);
+            i <- i + 1;
+        }
+        $ret RustTinySkiaPixmap { width: w, height: h, rgba_pixels: buf };
+    }
+
+    $mtd: fill(rgba_packed: uint32) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.rgba_pixels.len()) {
+            $cslf.rgba_pixels[i] <- rgba_packed;
+            i <- i + 1;
+        }
+        $ret $cslf.rgba_pixels.len();
+    }
+}
+
+$struct: PySeabornKdePlotter {
+    float64 bandwidth;
+    $list[float64] samples;
+}
+
+$impl: PySeabornKdePlotter {
+    $fn: new(bandwidth: float64) -> PySeabornKdePlotter {
+        $var: float64 bw <- bandwidth;
+        $if (bw <= 0.001) { bw <- 1.0; }
+        $ret PySeabornKdePlotter { bandwidth: bw, samples: [] };
+    }
+
+    $mtd: fit(data: $list[float64]) -> void {
+        $cslf.samples <- data;
+    }
+
+    $mtd: evaluate_at(x: float64) -> float64 {
+        $if ($cslf.samples.len() == 0) { $ret 0.0; }
+        $var: float64 sum <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.samples.len()) {
+            $var: float64 u <- (x - $cslf.samples[i]) / $cslf.bandwidth;
+            $if (gfx_abs_f64(u) <= 1.0) {
+                sum <- sum + 0.75 * (1.0 - u * u);
+            }
+            i <- i + 1;
+        }
+        $ret sum / (($cslf.samples.len() as float64) * $cslf.bandwidth);
+    }
+}
+
+$struct: JsWebglUniformBuffer {
+    str block_name;
+    $list[float64] slots;
+    bool dirty;
+}
+
+$impl: JsWebglUniformBuffer {
+    $fn: new(name: str, slot_count: uint32) -> JsWebglUniformBuffer {
+        $var: $list[float64] s <- [];
+        $var: uint32 i <- 0;
+        $while (i < slot_count) {
+            s.push(0.0);
+            i <- i + 1;
+        }
+        $ret JsWebglUniformBuffer { block_name: name, slots: s, dirty: true };
+    }
+
+    $mtd: set_slot(idx: uint64, val: float64) -> bool {
+        $if (idx >= $cslf.slots.len()) { $ret false; }
+        $cslf.slots[idx] <- val;
+        $cslf.dirty <- true;
+        $ret true;
+    }
+
+    $mtd: upload() -> uint64 {
+        $cslf.dirty <- false;
+        $ret $cslf.slots.len();
+    }
+}
+
+$struct: RScalesPaletteMapper {
+    $list[str] palette_hex;
+}
+
+$impl: RScalesPaletteMapper {
+    $fn: viridis_like() -> RScalesPaletteMapper {
+        $ret RScalesPaletteMapper {
+            palette_hex: ["#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"]
+        };
+    }
+
+    $mtd: map_unit(t: float64) -> str {
+        $var: float64 clamped <- gfx_clamp_f64(t, 0.0, 0.999999);
+        $var: uint64 idx <- (clamped * ($cslf.palette_hex.len() as float64)) as uint64;
+        $ret $cslf.palette_hex[idx];
+    }
+}
+
+$fn: graphics_flow_graphics_flow_polyglot_smoke_test() -> bool {
+    $var: CppSkiaPathBuilder sk <- CppSkiaPathBuilder.new();
+    sk.move_to(0.0, 0.0);
+    sk.line_to(10.0, 10.0);
+    sk.close();
+    $var: RustWgpuRenderPass rp <- RustWgpuRenderPass.begin("main");
+    $var: bool drew <- rp.draw_indexed(36);
+    rp.end_pass();
+    $var: RustPlottersCartesian2D cart <- RustPlottersCartesian2D.new(0.0, 10.0, 0.0, 10.0, 100, 100);
+    $var: GfxVec2 pt <- cart.map_point(5.0, 5.0);
+    $var: PyMatplotlibAxesArtist mpl <- PyMatplotlibAxesArtist.new("x", "y");
+    $var: bool plotted <- mpl.plot_series([1.0, 2.0], [3.0, 4.0]);
+    $var: JsD3ScaleLinear d3 <- JsD3ScaleLinear.new(0.0, 100.0, 0.0, 500.0);
+    $var: JsThreeMeshMaterial mat <- JsThreeMeshMaterial.new_standard("gold", GfxRgba.new(1.0, 0.8, 0.2, 1.0), 1.0, 0.2);
+    $var: GoImageDrawMask gm <- GoImageDrawMask.new(64, 64);
+    $var: GfxRgba comp <- gm.composite_masked(GfxRgba.new(1.0, 0.0, 0.0, 1.0), GfxRgba.new(0.0, 0.0, 1.0, 1.0), 0.5);
+    $var: RGgplot2FacetGrid fg <- RGgplot2FacetGrid.new(2, 2);
+    $var: CppCairoMatrixContext cairo <- CppCairoMatrixContext.identity();
+    cairo.translate(4.0, 5.0);
+    $var: GfxVec2 cp <- cairo.transform_point(GfxVec2.new(1.0, 2.0));
+    $var: RustTinySkiaPixmap pix <- RustTinySkiaPixmap.new(4, 4);
+    $var: PySeabornKdePlotter kde <- PySeabornKdePlotter.new(1.0);
+    kde.fit([0.0, 0.5]);
+    $var: JsWebglUniformBuffer ubo <- JsWebglUniformBuffer.new("Camera", 16);
+    ubo.set_slot(0, 1.0);
+    $var: RScalesPaletteMapper pal <- RScalesPaletteMapper.viridis_like();
+    $ret sk.verbs.len() == 3 && drew && rp.pass_ended && gfx_abs_f64(pt.x - 50.0) < 0.01 &&
+         plotted && gfx_abs_f64(d3.apply(50.0) - 250.0) < 0.01 && mat.effective_reflectance() > 0.5 &&
+         comp.r > 0.4 && fg.add_panel("A") == 4 && gfx_abs_f64(cp.x - 5.0) < 0.01 &&
+         pix.fill(255) == 16 && kde.evaluate_at(0.25) > 0.0 && ubo.upload() == 16 &&
+         pal.map_unit(0.9) == "#fde725";
+}
+
+$export: $all;

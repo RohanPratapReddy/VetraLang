@@ -29,6 +29,8 @@
 
 The JIT of the VVM lowers verified VBF through the same back-end emitters the translational engine uses (`platform/vdk/backends`: x86-64 machine code, simulated back-end for other targets); its output is installed into the interpreter's dispatch table, not written to a file. Accelerator targets are chosen by the vctrl placement. See `platform/vvm/5-execution-engine-interpreter-and-tiered-jit.md` section 0.
 
+- **Translational Engine Wire Word (`CLS = 0x04`)**: Polyglot forward/reverse operations use MSB classifier `0x04` (`bits[63:56]`) + 3B header (`bits[55:32]`: `DIRECTION[55:54]` [`00=Fwd->VBF/DCVBF`, `01=Fwd->Machine Code & Exec`, `10=Rev->Target Source`, `11=Rev->Target Compile & Exec`], `INTERMEDIATE_FMT[53:52]`, `TRANSLATE_MODE[51:50]`, `FIDELITY_TRUST[49:48]`, `LANG_ID[47:42]` [`0=Vetra`, `1..18=CPU`, `19..32=GPU`], `PIPELINE_STAGE[41:40]`, `TARGET_ARCH[39:36]`, `OPT_CACHE_FLAGS[35:32]`) + 4B `[provider_or_block_id:16 | unit_or_fn_uid:16]` payload (`bits[31:0]`). Dynamically referenced packages, imports, and modules/containers across Pure Vetra, Mixed, and Pure Foreign units lower via `0x82` (Packages), `0x83` (Imports), and `0x84` (Modules & Containers).
+
 ## Table of Contents
 
 0. [VBF AS THE TRANSLATION PIVOT (STREAMING, NO AST)](#0-vbf-as-the-translation-pivot-streaming-no-ast)

@@ -1,0 +1,200 @@
+$lang: 6;
+# ============================================================================
+# VETRA EXECUTION ENGINE CORE (vetra/vdk/vre/vvm/exec/exec/core.vtra)
+# Spec: /root/projects/Vetra/docs/engines/execution-engine.md (§1..§2, §11, §18, §24)
+# ============================================================================
+
+$import: ../../../vlib/_base/errors/errors::{ vrg_pack_error_word64 };
+
+# ============================================================================
+# 1. EXECUTION ENGINE ERROR BAND (@error_band E9440..E9459, MSB 0x00 56-bit)
+# ============================================================================
+
+@error_band("E9440..E9459")
+$enum: ExecEngineError : uint16 {
+    OK                                = 0,
+    ERR_EXEC_BOOT_ARENA_EXHAUSTED     = 9440,
+    ERR_EXEC_NUMA_NODE_ABSENT         = 9441,
+    ERR_EXEC_AFFINITY_DENIED          = 9442,
+    ERR_EXEC_POOL_SATURATED           = 9443,
+    ERR_EXEC_STACK_OVERFLOW           = 9444,
+    ERR_EXEC_SPAWN_BLOCKED_IN_GATE    = 9445,
+    ERR_EXEC_TC_CONFIG_INVALID        = 9446,
+    ERR_EXEC_MISE_DIVERGENCE          = 9447,
+    ERR_EXEC_TRAP_UNHANDLED           = 9448,
+    ERR_EXEC_CKPT_INTERVAL_BELOW_FLOOR = 9449,
+    ERR_EXEC_SHUTDOWN_IN_PROGRESS     = 9450,
+    ERR_EXEC_FOREIGN_LIB_LOAD         = 9451,
+    ERR_EXEC_GIL_VIOLATION            = 9452,
+    ERR_EXEC_DLPACK_MISMATCH          = 9453,
+    ERR_EXEC_PAGE_MIGRATE_REFUSED     = 9454,
+    ERR_EXEC_CACHE_QOS_UNSUPPORTED    = 9455,
+    ERR_EXEC_DEADLINE_EXCEEDED        = 9456,
+    ERR_EXEC_CANCELLED                = 9457
+}
+
+$fn: exec_error_to_vbf_word64(err: ExecEngineError, ns24: uint32) -> uint64 {
+    $match: vrg_pack_error_word64(ns24, (err as uint16) as uint32) {
+        Result[uint64, int64]::Ok(w)  => { $ret w; },
+        Result[uint64, int64]::Err(_) => { $ret (err as uint16) as uint64; }
+    }
+}
+
+# ============================================================================
+# 2. NORMATIVE EXECUTION ENGINE TYPES (§17, §24)
+# ============================================================================
+
+$enum: RoutineScale : uint8 {
+    Pico  = 0,   # register-only switch
+    Nano  = 1,   # stackless continuation
+    Micro = 2,   # small segmented stack
+    Full  = 3    # full OS/green routine
+}
+
+$enum: ExecModel : uint8 {
+    SISE = 0,    # Single Instruction Single Execution
+    SIME = 1,    # Single Instruction Multiple Execution (SIMD/SIMT)
+    MISE = 2,    # Multiple Instruction Single Execution (N-modular vote)
+    MIME = 3     # Multiple Instruction Multiple Execution (CPU+GPU+MPU mesh)
+}
+
+$enum: ArchMemoryOrder : uint8 {
+    X86_64_TSO  = 0,
+    AArch64Weak = 1,
+    RiscV_RVWMO = 2
+}
+
+$struct: SpawnOpts {
+    RoutineScale scale;
+    uint8        priority_ring;   # 0=$p0, 1=$p1, 2=$p2
+    uint32       numa_node;
+    bool         allow_soft_pin;
+    uint64       deadline_us;
+}
+
+$struct: PoolStats {
+    uint32 active_workers;
+    uint32 queued_p0;
+    uint32 queued_p1;
+    uint32 queued_p2;
+    uint64 steal_count;
+    uint64 completed_count;
+}
+
+$struct: CheckpointPolicy {
+    uint32 interval_ms;          # >= 250 ms floor (E9449)
+    uint8  bw_cap_pct;           # default 15%
+    uint32 retain_fault_minutes; # 30 min .. 7 days
+    bool   aead_sealed;
+}
+
+$impl: CheckpointPolicy {
+    $fn: new(interval_ms: uint32, retain_fault_minutes: uint32) -> Result[CheckpointPolicy, ExecEngineError] {
+        $if (interval_ms < 250) {
+            $ret Result[CheckpointPolicy, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_CKPT_INTERVAL_BELOW_FLOOR);
+        }
+        $ret Result[CheckpointPolicy, ExecEngineError]::Ok(CheckpointPolicy {
+            interval_ms:          interval_ms,
+            bw_cap_pct:           15,
+            retain_fault_minutes: retain_fault_minutes,
+            aead_sealed:          true
+        });
+    }
+}
+
+# ============================================================================
+# 3. EARLY BOOTSTRAP BUMP ALLOCATOR (16 MiB) & HARDWARE HANDOVER (§11)
+# ============================================================================
+
+$const: uint64 EARLY_BOOT_ARENA_BYTES <- 16777216;
+
+$struct: EarlyBootstrapAllocator {
+    uint64 capacity;
+    uint64 used;
+    bool   sealed_after_vmem_handover;
+}
+
+$impl: EarlyBootstrapAllocator {
+    $fn: new() -> EarlyBootstrapAllocator {
+        $ret EarlyBootstrapAllocator {
+            capacity:                   EARLY_BOOT_ARENA_BYTES,
+            used:                       0,
+            sealed_after_vmem_handover: false
+        };
+    }
+
+    $fn: bump_alloc($cslf, bytes: uint64) -> Result[uint64, ExecEngineError] {
+        $if ($cslf.sealed_after_vmem_handover) {
+            $ret Result[uint64, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_BOOT_ARENA_EXHAUSTED);
+        }
+        $if (bytes > ($cslf.capacity - $cslf.used)) {
+            $ret Result[uint64, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_BOOT_ARENA_EXHAUSTED);
+        }
+        $var: uint64 off <- $cslf.used;
+        $cslf.used <- $cslf.used + bytes;
+        $ret Result[uint64, ExecEngineError]::Ok(off);
+    }
+
+    $fn: handover_to_vmem($cslf) -> void {
+        $cslf.sealed_after_vmem_handover <- true;
+    }
+}
+
+$struct: HardwareHandoverContext {
+    ArchMemoryOrder mem_order;
+    uint32          cpu_cores;
+    uint32          numa_nodes;
+    bool            has_avx512_or_sve2;
+    bool            has_mpk_pkru;
+    bool            has_gpu_mesh;
+    bool            has_mpu_mesh;
+}
+
+$struct: RuntimeBootstrapper {
+    EarlyBootstrapAllocator early_alloc;
+    HardwareHandoverContext hw;
+    bool                    vmem_mapped;
+    bool                    subsystems_ignited;
+    bool                    main_dispatched;
+}
+
+$impl: RuntimeBootstrapper {
+    $fn: probe_and_boot(hw: HardwareHandoverContext) -> Result[RuntimeBootstrapper, ExecEngineError] {
+        $var: EarlyBootstrapAllocator alloc <- EarlyBootstrapAllocator::new();
+        $match: alloc.bump_alloc(4096) {
+            Result[uint64, ExecEngineError]::Err(e) => {
+                $ret Result[RuntimeBootstrapper, ExecEngineError]::Err(e);
+            },
+            Result[uint64, ExecEngineError]::Ok(_) => {}
+        }
+        alloc.handover_to_vmem();
+        $ret Result[RuntimeBootstrapper, ExecEngineError]::Ok(RuntimeBootstrapper {
+            early_alloc:        alloc,
+            hw:                 hw,
+            vmem_mapped:        true,
+            subsystems_ignited: true,
+            main_dispatched:    true
+        });
+    }
+}
+
+# ============================================================================
+# 4. FORMAL $stmac: runtime_bootstrap_ignition_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_runtime_entry_trapped       { uint64 entry_pc; }
+$struct: $state_runtime_early_alloc_active  { uint64 bump_used; }
+$struct: $state_runtime_hardware_probed     { ArchMemoryOrder mem_order; }
+$struct: $state_runtime_vmem_mapped         { uint64 vmem_epoch; }
+$struct: $state_runtime_subsystems_ignited  { uint32 active_workers; }
+$struct: $state_runtime_main_dispatched     { uint64 main_handle_id; }
+
+$stmac: runtime_bootstrap_ignition_fsm {
+    $init: $state_runtime_entry_trapped;
+    $state_runtime_entry_trapped      -> $state_runtime_early_alloc_active : init_early_bump_arena();
+    $state_runtime_early_alloc_active -> $state_runtime_hardware_probed    : probe_cpu_gpu_numa();
+    $state_runtime_hardware_probed    -> $state_runtime_vmem_mapped        : handover_vmem_got();
+    $state_runtime_vmem_mapped        -> $state_runtime_subsystems_ignited : ignite_tc_and_pool();
+    $state_runtime_subsystems_ignited -> $state_runtime_main_dispatched    : dispatch_main_routine();
+}
+

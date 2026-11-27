@@ -1,0 +1,632 @@
+$lang: 6;
+# ============================================================================
+# VETRA POLYGLOT CONCURRENCY: JAVA, JS/TS, PYTHON, R (concurrency/concurrency_polyglot.vtra)
+# ============================================================================
+
+$import: ./core;
+
+# --- Java ForkJoinPool, CompletableFuture, Flow API & Akka Actors ---
+
+$struct: ForkJoinWorkQueue {
+    uint64 worker_id;
+    $list[uint64] deque;
+    uint64 steals_served;
+    uint64 pushes;
+}
+
+$impl: ForkJoinWorkQueue {
+    $fn: new(worker_id: uint64) -> ForkJoinWorkQueue {
+        $ret ForkJoinWorkQueue { worker_id: worker_id, deque: [], steals_served: 0, pushes: 0 };
+    }
+
+    $mtd: push(task_id: uint64) -> uint64 {
+        $cslf.deque.push(task_id);
+        $cslf.pushes <- $cslf.pushes + 1;
+        $ret $cslf.deque.len();
+    }
+
+    $mtd: pop_lifo() -> int64 {
+        $if ($cslf.deque.len() == 0) { $ret -1; }
+        $ret $cslf.deque.pop() $as int64;
+    }
+
+    $mtd: poll_steal_fifo() -> int64 {
+        $if ($cslf.deque.len() == 0) { $ret -1; }
+        $var: uint64 head <- $cslf.deque[0];
+        $var: $list[uint64] rest <- [];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.deque.len()) {
+            rest.push($cslf.deque[i]);
+            i <- i + 1;
+        }
+        $cslf.deque <- rest;
+        $cslf.steals_served <- $cslf.steals_served + 1;
+        $ret head $as int64;
+    }
+}
+
+$struct: _CpgCfNode {
+    uint64 id;
+    uint64 deps_remaining;
+    bool   completed;
+    int64  value;
+    $list[uint64] dependents;
+}
+
+$struct: CompletableFutureDag {
+    $list[_CpgCfNode] nodes;
+}
+
+$impl: CompletableFutureDag {
+    $fn: new() -> CompletableFutureDag {
+        $ret CompletableFutureDag { nodes: [] };
+    }
+
+    $mtd: add_stage(deps: uint64) -> uint64 {
+        $cslf.nodes.push(_CpgCfNode {
+            id: $cslf.nodes.len(),
+            deps_remaining: deps,
+            completed: false,
+            value: 0,
+            dependents: [],
+        });
+        $ret $cslf.nodes.len() - 1;
+    }
+
+    $mtd: link(upstream: uint64, downstream: uint64) -> bool {
+        $if (upstream >= $cslf.nodes.len() || downstream >= $cslf.nodes.len()) { $ret false; }
+        $cslf.nodes[upstream].dependents.push(downstream);
+        $ret true;
+    }
+
+    $mtd: complete_stage(id: uint64, val: int64) -> uint64 {
+        $if (id >= $cslf.nodes.len() || $cslf.nodes[id].completed) { $ret 0; }
+        $cslf.nodes[id].completed <- true;
+        $cslf.nodes[id].value <- val;
+        $var: uint64 unblocked <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes[id].dependents.len()) {
+            $var: uint64 dep_id <- $cslf.nodes[id].dependents[i];
+            $if ($cslf.nodes[dep_id].deps_remaining > 0) {
+                $cslf.nodes[dep_id].deps_remaining <- $cslf.nodes[dep_id].deps_remaining - 1;
+                $if ($cslf.nodes[dep_id].deps_remaining == 0) {
+                    unblocked <- unblocked + 1;
+                }
+            }
+            i <- i + 1;
+        }
+        $ret unblocked;
+    }
+}
+
+$struct: _CpgSubscriber {
+    uint64 sub_id;
+    uint64 demand;
+    uint64 delivered;
+    bool   cancelled;
+}
+
+$struct: FlowSubmissionPublisher {
+    uint64 max_buffer;
+    $list[int64] buffer;
+    $list[_CpgSubscriber] subs;
+    bool   closed;
+}
+
+$impl: FlowSubmissionPublisher {
+    $fn: new(max_buffer: uint64) -> FlowSubmissionPublisher {
+        $var: uint64 mb <- max_buffer;
+        $if (mb == 0) { mb <- 256; }
+        $ret FlowSubmissionPublisher {
+            max_buffer: mb,
+            buffer: [],
+            subs: [],
+            closed: false,
+        };
+    }
+
+    $mtd: subscribe(sub_id: uint64) -> uint64 {
+        $cslf.subs.push(_CpgSubscriber {
+            sub_id: sub_id,
+            demand: 0,
+            delivered: 0,
+            cancelled: false,
+        });
+        $ret $cslf.subs.len() - 1;
+    }
+
+    $mtd: request_n(sub_id: uint64, n: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.subs.len()) {
+            $if ($cslf.subs[i].sub_id == sub_id && !$cslf.subs[i].cancelled) {
+                $cslf.subs[i].demand <- $cslf.subs[i].demand + n;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: submit(item: int64) -> uint64 {
+        $if ($cslf.closed || $cslf.buffer.len() >= $cslf.max_buffer) { $ret 0; }
+        $cslf.buffer.push(item);
+        $var: uint64 sent <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.subs.len()) {
+            $if (!$cslf.subs[i].cancelled && $cslf.subs[i].demand > 0) {
+                $cslf.subs[i].demand <- $cslf.subs[i].demand - 1;
+                $cslf.subs[i].delivered <- $cslf.subs[i].delivered + 1;
+                sent <- sent + 1;
+            }
+            i <- i + 1;
+        }
+        $ret sent;
+    }
+}
+
+$struct: AkkaActorSupervision {
+    uint64 directive;
+    uint64 max_restarts;
+    uint64 window_ms;
+    $list[uint64] restart_timestamps;
+    bool   stopped;
+    uint64 escalate_count;
+}
+
+$impl: AkkaActorSupervision {
+    $fn: new(directive: uint64, max_restarts: uint64, window_ms: uint64) -> AkkaActorSupervision {
+        $ret AkkaActorSupervision {
+            directive: directive,
+            max_restarts: max_restarts,
+            window_ms: window_ms,
+            restart_timestamps: [],
+            stopped: false,
+            escalate_count: 0,
+        };
+    }
+
+    $mtd: handle_failure(now_ms: uint64) -> uint64 {
+        $if ($cslf.directive == 0) { $ret 0; }
+        $if ($cslf.directive == 2) {
+            $cslf.stopped <- true;
+            $ret 2;
+        }
+        $if ($cslf.directive == 3) {
+            $cslf.escalate_count <- $cslf.escalate_count + 1;
+            $ret 3;
+        }
+        $var: $list[uint64] recent <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.restart_timestamps.len()) {
+            $if (now_ms <= $cslf.restart_timestamps[i] + $cslf.window_ms) {
+                recent.push($cslf.restart_timestamps[i]);
+            }
+            i <- i + 1;
+        }
+        recent.push(now_ms);
+        $cslf.restart_timestamps <- recent;
+        $if ($cslf.restart_timestamps.len() > $cslf.max_restarts) {
+            $cslf.stopped <- true;
+            $ret 2;
+        }
+        $ret 1;
+    }
+}
+
+# --- JS/TS Web Workers, BroadcastChannel & Web Locks ---
+
+$struct: JsWebWorkerPort {
+    uint64 port_id;
+    $list[int64] inbox;
+    $list[uint64] transferred_buffers;
+    bool   closed;
+}
+
+$impl: JsWebWorkerPort {
+    $fn: new(port_id: uint64) -> JsWebWorkerPort {
+        $ret JsWebWorkerPort {
+            port_id: port_id,
+            inbox: [],
+            transferred_buffers: [],
+            closed: false,
+        };
+    }
+
+    $mtd: post_message(payload: int64, transfer_buf_id: uint64) -> bool {
+        $if ($cslf.closed) { $ret false; }
+        $cslf.inbox.push(payload);
+        $if (transfer_buf_id != 0) {
+            $cslf.transferred_buffers.push(transfer_buf_id);
+        }
+        $ret true;
+    }
+
+    $mtd: recv_message() -> int64 {
+        $if ($cslf.inbox.len() == 0) { $ret -1; }
+        $var: int64 msg <- $cslf.inbox[0];
+        $var: $list[int64] rest <- [];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.inbox.len()) {
+            rest.push($cslf.inbox[i]);
+            i <- i + 1;
+        }
+        $cslf.inbox <- rest;
+        $ret msg;
+    }
+}
+
+$struct: JsBroadcastChannelBus {
+    str    channel_name;
+    $list[uint64] subscriber_ports;
+    uint64 messages_broadcast;
+}
+
+$impl: JsBroadcastChannelBus {
+    $fn: new(channel_name: str) -> JsBroadcastChannelBus {
+        $ret JsBroadcastChannelBus {
+            channel_name: channel_name,
+            subscriber_ports: [],
+            messages_broadcast: 0,
+        };
+    }
+
+    $mtd: join(port_id: uint64) -> uint64 {
+        $cslf.subscriber_ports.push(port_id);
+        $ret $cslf.subscriber_ports.len();
+    }
+
+    $mtd: post_except(sender_port: uint64) -> uint64 {
+        $var: uint64 recipients <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.subscriber_ports.len()) {
+            $if ($cslf.subscriber_ports[i] != sender_port) {
+                recipients <- recipients + 1;
+            }
+            i <- i + 1;
+        }
+        $cslf.messages_broadcast <- $cslf.messages_broadcast + 1;
+        $ret recipients;
+    }
+}
+
+$struct: _CpgWebLock {
+    str    name;
+    bool   exclusive;
+    uint64 holders;
+}
+
+$struct: JsWebLockManager {
+    $list[_CpgWebLock] locks;
+}
+
+$impl: JsWebLockManager {
+    $fn: new() -> JsWebLockManager {
+        $ret JsWebLockManager { locks: [] };
+    }
+
+    $mtd: request(name: str, exclusive: bool, if_available: bool) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.locks.len()) {
+            $if ($cslf.locks[i].name == name) {
+                $if ($cslf.locks[i].holders == 0) {
+                    $cslf.locks[i].exclusive <- exclusive;
+                    $cslf.locks[i].holders <- 1;
+                    $ret true;
+                }
+                $if (!exclusive && !$cslf.locks[i].exclusive) {
+                    $cslf.locks[i].holders <- $cslf.locks[i].holders + 1;
+                    $ret true;
+                }
+                $if (if_available) { $ret false; }
+                $ret false;
+            }
+            i <- i + 1;
+        }
+        $cslf.locks.push(_CpgWebLock { name: name, exclusive: exclusive, holders: 1 });
+        $ret true;
+    }
+
+    $mtd: release(name: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.locks.len()) {
+            $if ($cslf.locks[i].name == name && $cslf.locks[i].holders > 0) {
+                $cslf.locks[i].holders <- $cslf.locks[i].holders - 1;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+# --- Python ThreadPool, ProcessPool & PEP 703 Biased Refcount ---
+
+$struct: PyThreadPoolExecutor {
+    uint64 max_workers;
+    uint64 active_workers;
+    $list[uint64] work_queue;
+    uint64 completed_futures;
+    bool   shutdown;
+}
+
+$impl: PyThreadPoolExecutor {
+    $fn: new(max_workers: uint64) -> PyThreadPoolExecutor {
+        $var: uint64 mw <- max_workers;
+        $if (mw == 0) { mw <- 4; }
+        $ret PyThreadPoolExecutor {
+            max_workers: mw,
+            active_workers: 0,
+            work_queue: [],
+            completed_futures: 0,
+            shutdown: false,
+        };
+    }
+
+    $mtd: submit(task_id: uint64) -> bool {
+        $if ($cslf.shutdown) { $ret false; }
+        $cslf.work_queue.push(task_id);
+        $if ($cslf.active_workers < $cslf.max_workers) {
+            $cslf.active_workers <- $cslf.active_workers + 1;
+        }
+        $ret true;
+    }
+
+    $mtd: step_worker() -> int64 {
+        $if ($cslf.work_queue.len() == 0) { $ret -1; }
+        $var: uint64 tid <- $cslf.work_queue.pop();
+        $cslf.completed_futures <- $cslf.completed_futures + 1;
+        $ret tid $as int64;
+    }
+}
+
+$struct: PyProcessPoolTracker {
+    uint64 max_processes;
+    uint64 max_tasks_per_child;
+    $list[uint64] child_task_counts;
+    uint64 respawns;
+}
+
+$impl: PyProcessPoolTracker {
+    $fn: new(max_processes: uint64, max_tasks_per_child: uint64) -> PyProcessPoolTracker {
+        $var: $list[uint64] counts <- [];
+        $var: uint64 i <- 0;
+        $while (i < max_processes) {
+            counts.push(0);
+            i <- i + 1;
+        }
+        $ret PyProcessPoolTracker {
+            max_processes: max_processes,
+            max_tasks_per_child: max_tasks_per_child,
+            child_task_counts: counts,
+            respawns: 0,
+        };
+    }
+
+    $mtd: record_child_task(worker_idx: uint64) -> bool {
+        $if (worker_idx >= $cslf.child_task_counts.len()) { $ret false; }
+        $cslf.child_task_counts[worker_idx] <- $cslf.child_task_counts[worker_idx] + 1;
+        $if ($cslf.max_tasks_per_child > 0 && $cslf.child_task_counts[worker_idx] >= $cslf.max_tasks_per_child) {
+            $cslf.child_task_counts[worker_idx] <- 0;
+            $cslf.respawns <- $cslf.respawns + 1;
+            $ret true;
+        }
+        $ret false;
+    }
+}
+
+$struct: PyBiasedRefcountSlot {
+    uint64 owner_tid;
+    uint64 ob_ref_local;
+    uint64 ob_ref_shared;
+    bool   merged;
+}
+
+$impl: PyBiasedRefcountSlot {
+    $fn: new(owner_tid: uint64) -> PyBiasedRefcountSlot {
+        $ret PyBiasedRefcountSlot {
+            owner_tid: owner_tid,
+            ob_ref_local: 1,
+            ob_ref_shared: 0,
+            merged: false,
+        };
+    }
+
+    $mtd: incref(caller_tid: uint64) -> uint64 {
+        $if (caller_tid == $cslf.owner_tid && !$cslf.merged) {
+            $cslf.ob_ref_local <- $cslf.ob_ref_local + 1;
+        } $else {
+            $cslf.ob_ref_shared <- $cslf.ob_ref_shared + 1;
+        }
+        $ret $cslf.ob_ref_local + $cslf.ob_ref_shared;
+    }
+
+    $mtd: decref(caller_tid: uint64) -> uint64 {
+        $if (caller_tid == $cslf.owner_tid && $cslf.ob_ref_local > 0) {
+            $cslf.ob_ref_local <- $cslf.ob_ref_local - 1;
+        } $else {
+            $if ($cslf.ob_ref_shared > 0) {
+                $cslf.ob_ref_shared <- $cslf.ob_ref_shared - 1;
+            }
+        }
+        $if ($cslf.ob_ref_local == 0 && $cslf.ob_ref_shared > 0) {
+            $cslf.merged <- true;
+        }
+        $ret $cslf.ob_ref_local + $cslf.ob_ref_shared;
+    }
+}
+
+# --- R Future, parallel::mclapply, RcppParallel & mirai ---
+
+$struct: _CpgRFuture {
+    uint64 fid;
+    uint64 worker_id;
+    bool   resolved;
+    int64  value;
+}
+
+$struct: RFutureClusterRegistry {
+    uint64 plan_kind;
+    uint64 workers;
+    $list[_CpgRFuture] futures;
+}
+
+$impl: RFutureClusterRegistry {
+    $fn: new(plan_kind: uint64, workers: uint64) -> RFutureClusterRegistry {
+        $var: uint64 w <- workers;
+        $if (w == 0) { w <- 1; }
+        $ret RFutureClusterRegistry { plan_kind: plan_kind, workers: w, futures: [] };
+    }
+
+    $mtd: launch(fid: uint64) -> uint64 {
+        $var: uint64 wid <- $cslf.futures.len() % $cslf.workers;
+        $cslf.futures.push(_CpgRFuture { fid: fid, worker_id: wid, resolved: false, value: 0 });
+        $ret wid;
+    }
+
+    $mtd: resolve_future(fid: uint64, val: int64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.futures.len()) {
+            $if ($cslf.futures[i].fid == fid) {
+                $cslf.futures[i].resolved <- true;
+                $cslf.futures[i].value <- val;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: RParallelForkScheduler {
+    uint64 mc_cores;
+    bool   preschedule;
+    $list[uint64] assigned_counts;
+}
+
+$impl: RParallelForkScheduler {
+    $fn: new(mc_cores: uint64, preschedule: bool) -> RParallelForkScheduler {
+        $var: uint64 c <- mc_cores;
+        $if (c == 0) { c <- 1; }
+        $var: $list[uint64] counts <- [];
+        $var: uint64 i <- 0;
+        $while (i < c) {
+            counts.push(0);
+            i <- i + 1;
+        }
+        $ret RParallelForkScheduler { mc_cores: c, preschedule: preschedule, assigned_counts: counts };
+    }
+
+    $mtd: distribute(num_items: uint64) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < num_items) {
+            $var: uint64 bucket <- i % $cslf.mc_cores;
+            $cslf.assigned_counts[bucket] <- $cslf.assigned_counts[bucket] + 1;
+            i <- i + 1;
+        }
+        $ret num_items;
+    }
+}
+
+$struct: RcppParallelGrainSplitter {
+    uint64 grain_size;
+    $list[uint64] range_starts;
+    $list[uint64] range_ends;
+}
+
+$impl: RcppParallelGrainSplitter {
+    $fn: new(grain_size: uint64) -> RcppParallelGrainSplitter {
+        $var: uint64 gs <- grain_size;
+        $if (gs == 0) { gs <- 1; }
+        $ret RcppParallelGrainSplitter { grain_size: gs, range_starts: [], range_ends: [] };
+    }
+
+    $mtd: split_range(begin: uint64, end_idx: uint64) -> uint64 {
+        $cslf.range_starts <- [];
+        $cslf.range_ends <- [];
+        $var: uint64 cur <- begin;
+        $while (cur < end_idx) {
+            $var: uint64 nxt <- cur + $cslf.grain_size;
+            $if (nxt > end_idx) { nxt <- end_idx; }
+            $cslf.range_starts.push(cur);
+            $cslf.range_ends.push(nxt);
+            cur <- nxt;
+        }
+        $ret $cslf.range_starts.len();
+    }
+}
+
+$struct: RMiraiDaemonRouter {
+    uint64 daemon_count;
+    uint64 next_daemon;
+    $list[uint64] inflight;
+    uint64 dispatched;
+}
+
+$impl: RMiraiDaemonRouter {
+    $fn: new(daemon_count: uint64) -> RMiraiDaemonRouter {
+        $var: uint64 dc <- daemon_count;
+        $if (dc == 0) { dc <- 1; }
+        $var: $list[uint64] inf <- [];
+        $var: uint64 i <- 0;
+        $while (i < dc) {
+            inf.push(0);
+            i <- i + 1;
+        }
+        $ret RMiraiDaemonRouter {
+            daemon_count: dc,
+            next_daemon: 0,
+            inflight: inf,
+            dispatched: 0,
+        };
+    }
+
+    $mtd: dispatch_mirai() -> uint64 {
+        $var: uint64 best <- 0;
+        $var: uint64 best_load <- $cslf.inflight[0];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.daemon_count) {
+            $if ($cslf.inflight[i] < best_load) {
+                best <- i;
+                best_load <- $cslf.inflight[i];
+            }
+            i <- i + 1;
+        }
+        $cslf.inflight[best] <- $cslf.inflight[best] + 1;
+        $cslf.dispatched <- $cslf.dispatched + 1;
+        $ret best;
+    }
+
+    $mtd: complete_on(daemon_idx: uint64) -> bool {
+        $if (daemon_idx >= $cslf.daemon_count || $cslf.inflight[daemon_idx] == 0) { $ret false; }
+        $cslf.inflight[daemon_idx] <- $cslf.inflight[daemon_idx] - 1;
+        $ret true;
+    }
+}
+
+$fn: concurrency_concurrency_polyglot_smoke_test() -> bool {
+    $var: ForkJoinWorkQueue fjq <- ForkJoinWorkQueue::new(0);
+    fjq.push(10);
+    fjq.push(20);
+    $if (fjq.poll_steal_fifo() != 10 || fjq.pop_lifo() != 20) { $ret false; }
+
+    $var: CompletableFutureDag dag <- CompletableFutureDag::new();
+    $var: uint64 s0 <- dag.add_stage(0);
+    $var: uint64 s1 <- dag.add_stage(1);
+    dag.link(s0, s1);
+    $if (dag.complete_stage(s0, 42) != 1) { $ret false; }
+
+    $var: JsWebLockManager wlm <- JsWebLockManager::new();
+    $if (!wlm.request("db", false, true) || !wlm.request("db", false, true)) { $ret false; }
+    $if (wlm.request("db", true, true)) { $ret false; }
+
+    $var: PyBiasedRefcountSlot brc <- PyBiasedRefcountSlot::new(1);
+    brc.incref(1);
+    brc.incref(2);
+    $if (brc.decref(1) != 2) { $ret false; }
+
+    $var: RcppParallelGrainSplitter gs <- RcppParallelGrainSplitter::new(10);
+    $if (gs.split_range(0, 25) != 3) { $ret false; }
+    $ret true;
+}
+
+$export: $all;

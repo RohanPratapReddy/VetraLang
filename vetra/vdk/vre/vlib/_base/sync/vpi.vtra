@@ -1,0 +1,72 @@
+$lang: 6;
+# ============================================================================
+# PACKAGE FACADE (vetra/lib/_base/sync/vpi.vtra)
+# Spec: docs/std/{core,crypto,cache,systems}/std-*-library.md; docs/engines/memory-safety.md; docs/conventions/imports-and-exports.md §11
+# ============================================================================
+
+$pub $module: core;
+$pub $module: atomics;
+$pub $module: locks_condvar;
+$pub $module: coordination_ring0;
+$pub $module: sync_ext;
+$pub $module: sync_polyglot;
+$pub $module: sync_systems_polyglot;
+
+$const: str BASE_SYNC_PKG_NAME <- "std_base_sync";
+$const: uint32 BASE_SYNC_REEXPORT_COUNT <- 101;
+
+# --- Exhaustive Selective Import from ./core (22 public symbols) ---
+$import: ./core::{
+    SYNC_CACHE_LINE_PAD, SYNC_GATE_RETRY_MAX, SYNC_RING_RETRY_MAX, SYNC_SEQ_RETRY_MAX,
+    SYNC_CRITICAL_INSN_MAX, SyncError, Ring0SyncError, MemoryOrder, SyncMemScope,
+    sync_order_valid_for_load, sync_order_valid_for_store, sync_order_valid_for_cas_failure,
+    sync_error_code, ring0_error_code, $state_sync_unlocked, $state_sync_locked_uncontended,
+    $state_sync_contended_spinning, $state_sync_parked_waiter, $state_sync_handoff_waking,
+    $state_sync_timed_out, sync_lock_contention_fsm, sync_core_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./atomics (12 public symbols) ---
+$import: ./atomics::{
+    atomic_thread_fence, atomic_signal_fence, AtomicBool, AtomicI64, AtomicU64, AtomicPtr,
+    AtomicFlag, AtomicStampedRef, AtomicMarkableRef, SeqLock, StripedCounter64,
+    sync_atomics_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./locks_condvar (12 public symbols) ---
+$import: ./locks_condvar::{
+    Mutex, TimedMutex, RecursiveMutex, RwLock, SpinLock, TicketSpinLock, McsQueueLock, CondVar,
+    UniqueLockGuard, SharedLockGuard, ScopedLock, sync_locks_condvar_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./coordination_ring0 (12 public symbols) ---
+$import: ./coordination_ring0::{
+    CountingSemaphore, BinarySemaphore, Latch, Barrier, OnceFlag, OnceLock, LazyLock,
+    HazardPointerDomain, EpochReclaimer, Ring0CommitGate, IpiTlbAckRing,
+    sync_coordination_ring0_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./sync_ext (12 public symbols) ---
+$import: ./sync_ext::{
+    TreiberLockFreeStack, MichaelScottLockFreeQueue, VyukovBoundedMpmcRing, LamportSpscRing,
+    ClhQueueLock, FairRwSpinLock, EventCountWaiter, PhaserSynchronizer, ExchangerSlot,
+    FlatCombiningQueue, WaitFreeSnapshotRegister, sync_sync_ext_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./sync_polyglot (17 public symbols) ---
+$import: ./sync_polyglot::{
+    JavaAqsSynchronizer, JavaStampedLock, JavaTieredPhaser, JavaExchangerArena,
+    JavaCyclicBarrier, JavaVarHandleFence, GoStarvingMutex, GoRwMutexBatch, GoWaitGroup64,
+    GoOnceValueCell, GoSyncMapDual, JsAtomicsFutexQueue, PyThreadingRLock, PyCriticalSection,
+    RFlockDescriptor, RSynchronicityMutex, sync_sync_polyglot_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./sync_systems_polyglot (14 public symbols) ---
+$import: ./sync_systems_polyglot::{
+    CppAtomicRefSlot, CppLatch, CppPhaseBarrier, CppCountingSemaphore, LinuxFutex2Waitv,
+    UserspaceRcuGrace, CppClhQueueLock, CppMcsQueueLock, TicketBackoffSpinLock,
+    ParkingLotRawMutex, ParkingLotBucketTable, RustSeqLockCell, RustLazyOnceCell,
+    sync_sync_systems_polyglot_smoke_test
+};
+
+$export: $all;
+# exports: end

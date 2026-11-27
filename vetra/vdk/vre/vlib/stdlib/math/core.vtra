@@ -1,0 +1,390 @@
+$lang: 6;
+# ============================================================================
+# VETRA STDLIB MATH CORE KERNEL (math/core.vtra)
+# Error bands, fundamental constants, and pure-Vetra elementary kernels.
+# ============================================================================
+
+$const: float64 MATH_PI          <- 3.14159265358979323846;
+$const: float64 MATH_TAU         <- 6.28318530717958647692;
+$const: float64 MATH_HALF_PI     <- 1.57079632679489661923;
+$const: float64 MATH_E           <- 2.71828182845904523536;
+$const: float64 MATH_LN2         <- 0.69314718055994530942;
+$const: float64 MATH_LN10        <- 2.30258509299404568402;
+$const: float64 MATH_SQRT2       <- 1.41421356237309504880;
+$const: float64 MATH_SQRT_PI     <- 1.77245385090551602730;
+$const: float64 MATH_PHI         <- 1.61803398874989484820;
+$const: float64 MATH_EULER_GAMMA <- 0.57721566490153286061;
+$const: float64 MATH_EPS_F64     <- 0.0000000000000002220446049250313;
+$const: float64 MATH_TINY_F64    <- 0.000000000000000000000000000001;
+$const: float64 MATH_HUGE_F64    <- 1000000000000000000000000000000.0;
+
+@error_band("E12000..E12019")
+$enum: MathError : uint16 {
+    ERR_MATH_DOMAIN_ERROR        = 12000,
+    ERR_MATH_RANGE_OVERFLOW      = 12001,
+    ERR_MATH_RANGE_UNDERFLOW     = 12002,
+    ERR_MATH_DIVIDE_BY_ZERO      = 12003,
+    ERR_MATH_NAN_INPUT           = 12004,
+    ERR_MATH_INF_INPUT           = 12005,
+    ERR_MATH_CONVERGENCE_FAILED  = 12006,
+    ERR_MATH_INVALID_PRECISION   = 12007
+}
+
+@error_band("E12020..E12039")
+$enum: AdvMathError : uint16 {
+    ERR_ADVMATH_POLE_SINGULARITY = 12020,
+    ERR_ADVMATH_BRANCH_CUT       = 12021,
+    ERR_ADVMATH_SERIES_DIVERGED  = 12022,
+    ERR_ADVMATH_INVALID_ORDER    = 12023,
+    ERR_ADVMATH_INTERVAL_EMPTY   = 12024,
+    ERR_ADVMATH_RNG_SEED_INVALID = 12025,
+    ERR_ADVMATH_DIST_PARAM_BAD   = 12026,
+    ERR_ADVMATH_MCMC_BURN_INVALID = 12027
+}
+
+@error_band("E12040..E12059")
+$enum: NumericsError : uint16 {
+    ERR_NUM_BRACKET_INVALID      = 12040,
+    ERR_NUM_MAX_ITERS_REACHED    = 12041,
+    ERR_NUM_TOLERANCE_UNREACHED  = 12042,
+    ERR_NUM_STEP_TOO_SMALL       = 12043,
+    ERR_NUM_JACOBIAN_SINGULAR    = 12044,
+    ERR_NUM_SAMPLE_SIZE_ZERO     = 12045,
+    ERR_NUM_VARIANCE_NONPOS      = 12046,
+    ERR_NUM_EXTRAPOLATION_STALL  = 12047
+}
+
+@error_band("E12060..E12219")
+$enum: CalculusOdePdeError : uint16 {
+    ERR_CALC_ZERO_STEP           = 12060,
+    ERR_CALC_ADAPTIVE_REJECTED   = 12061,
+    ERR_CALC_STIFF_STEP_COLLAPSE = 12062,
+    ERR_CALC_BOUNDARY_MISMATCH   = 12063,
+    ERR_CALC_MESH_DEGENERATE     = 12064,
+    ERR_CALC_CONTOUR_UNCLOSED    = 12065,
+    ERR_CALC_DAG_CYCLE_DETECTED  = 12066,
+    ERR_CALC_CFL_VIOLATION       = 12067,
+    ERR_CALC_MULTIGRID_DIVERGED  = 12068,
+    ERR_CALC_QUADRATURE_SINGULAR = 12069
+}
+
+@error_band("E12220..E12239")
+$enum: ControlError : uint16 {
+    ERR_CTRL_UNSTABLE_PLANT      = 12220,
+    ERR_CTRL_UNCONTROLLABLE      = 12221,
+    ERR_CTRL_UNOBSERVABLE        = 12222,
+    ERR_CTRL_RICCATI_NO_SOLUTION = 12223,
+    ERR_CTRL_HORIZON_INVALID     = 12224,
+    ERR_CTRL_ACTUATOR_SATURATED  = 12225,
+    ERR_CTRL_KALMAN_NON_SPD      = 12226,
+    ERR_CTRL_MPC_INFEASIBLE      = 12227
+}
+
+@error_band("E12240..E12279")
+$enum: LinalgSolverError : uint16 {
+    ERR_LINALG_SINGULAR_MATRIX   = 12240,
+    ERR_LINALG_NOT_POS_DEFINITE  = 12241,
+    ERR_LINALG_DIM_MISMATCH      = 12242,
+    ERR_LINALG_RANK_DEFICIENT    = 12243,
+    ERR_LINALG_PIVOT_ZERO        = 12244,
+    ERR_LINALG_KRYLOV_BREAKDOWN  = 12245,
+    ERR_LINALG_QR_CONVERGENCE    = 12246,
+    ERR_LINALG_SVD_CONVERGENCE   = 12247
+}
+
+@error_band("E12280..E12319")
+$enum: PolynomialError : uint16 {
+    ERR_POLY_DEGREE_MISMATCH     = 12280,
+    ERR_POLY_ZERO_LEADING        = 12281,
+    ERR_POLY_ROOT_DIVERGED       = 12282,
+    ERR_POLY_EMPTY_COEFFS        = 12283,
+    ERR_POLY_GROEBNER_OVERFLOW   = 12284,
+    ERR_POLY_SPLINE_KNOTS_UNSORTED = 12285,
+    ERR_POLY_EVAL_OVERFLOW       = 12286
+}
+
+@error_band("E12320..E12339")
+$enum: TensorLinalgError : uint16 {
+    ERR_TENSLIN_RANK_MISMATCH    = 12320,
+    ERR_TENSLIN_STRIDE_INVALID   = 12321,
+    ERR_TENSLIN_EINSUM_SYNTAX    = 12322,
+    ERR_TENSLIN_CONTRACT_DIM     = 12323,
+    ERR_TENSLIN_CP_ALS_FAILED    = 12324,
+    ERR_TENSLIN_TT_SVD_TRUNC     = 12325
+}
+
+@error_band("E12340..E12359")
+$enum: VecMatError : uint16 {
+    ERR_VECMAT_INDEX_OOB         = 12340,
+    ERR_VECMAT_ZERO_NORM         = 12341,
+    ERR_VECMAT_NOT_SQUARE        = 12342,
+    ERR_VECMAT_SPARSE_UNSORTED   = 12343,
+    ERR_VECMAT_CSR_CORRUPT       = 12344,
+    ERR_VECMAT_ORTHOGONAL_FAIL   = 12345
+}
+
+@error_band("E12360..E12379")
+$enum: MatTensorError : uint16 {
+    ERR_MATTENS_SHAPE_MISMATCH   = 12360,
+    ERR_MATTENS_AXIS_OOB         = 12361,
+    ERR_MATTENS_BROADCAST_FAIL   = 12362,
+    ERR_MATTENS_NON_CONTIGUOUS   = 12363,
+    ERR_MATTENS_EMPTY_SLICE      = 12364
+}
+
+@error_band("E12380..E12399")
+$enum: SignalError : uint16 {
+    ERR_SIG_WINDOW_INVALID       = 12380,
+    ERR_SIG_NYQUIST_VIOLATION    = 12381,
+    ERR_SIG_FILTER_UNSTABLE      = 12382,
+    ERR_SIG_ORDER_TOO_HIGH       = 12383,
+    ERR_SIG_OVERLAP_INVALID      = 12384,
+    ERR_SIG_BIQUAD_DENOM_ZERO    = 12385
+}
+
+@error_band("E12400..E12419")
+$enum: TransformError : uint16 {
+    ERR_XFORM_LEN_NOT_POW2       = 12400,
+    ERR_XFORM_EMPTY_SIGNAL       = 12401,
+    ERR_XFORM_LAPLACE_CONTOUR    = 12402,
+    ERR_XFORM_WAVELET_LEVEL      = 12403,
+    ERR_XFORM_Z_POLE_OUTSIDE     = 12404
+}
+
+$fn: math_abs_f64(x: float64) -> float64 {
+    $if (x < 0.0) { $ret -x; }
+    $ret x;
+}
+
+$fn: math_min_f64(a: float64, b: float64) -> float64 {
+    $if (a < b) { $ret a; }
+    $ret b;
+}
+
+$fn: math_max_f64(a: float64, b: float64) -> float64 {
+    $if (a > b) { $ret a; }
+    $ret b;
+}
+
+$fn: math_clamp_f64(x: float64, lo: float64, hi: float64) -> float64 {
+    $if (x < lo) { $ret lo; }
+    $if (x > hi) { $ret hi; }
+    $ret x;
+}
+
+$fn: math_floor_f64(x: float64) -> float64 {
+    $var: int64 iv <- x $as int64;
+    $var: float64 fv <- iv $as float64;
+    $if (x < 0.0 && fv != x) {
+        $ret fv - 1.0;
+    }
+    $ret fv;
+}
+
+$fn: math_ceil_f64(x: float64) -> float64 {
+    $var: int64 iv <- x $as int64;
+    $var: float64 fv <- iv $as float64;
+    $if (x > 0.0 && fv != x) {
+        $ret fv + 1.0;
+    }
+    $ret fv;
+}
+
+$fn: math_sqrt_f64(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret 0.0; }
+    $var: float64 g <- x;
+    $if (x < 1.0) { g <- 1.0; }
+    $var: uint64 i <- 0;
+    $while (i < 48) {
+        $var: float64 nxt <- 0.5 * (g + x / g);
+        $if (math_abs_f64(nxt - g) <= MATH_EPS_F64 * math_abs_f64(nxt)) {
+            $ret nxt;
+        }
+        g <- nxt;
+        i <- i + 1;
+    }
+    $ret g;
+}
+
+$fn: math_hypot_f64(x: float64, y: float64) -> float64 {
+    $var: float64 ax <- math_abs_f64(x);
+    $var: float64 ay <- math_abs_f64(y);
+    $if (ax == 0.0) { $ret ay; }
+    $if (ay == 0.0) { $ret ax; }
+    $if (ax < ay) {
+        $var: float64 r <- ax / ay;
+        $ret ay * math_sqrt_f64(1.0 + r * r);
+    }
+    $var: float64 r <- ay / ax;
+    $ret ax * math_sqrt_f64(1.0 + r * r);
+}
+
+$fn: math_exp_f64(x: float64) -> float64 {
+    $if (x > 709.0) { $ret MATH_HUGE_F64; }
+    $if (x < -709.0) { $ret 0.0; }
+    $var: float64 kf <- math_floor_f64(x / MATH_LN2 + 0.5);
+    $var: int64 k <- kf $as int64;
+    $var: float64 r <- x - kf * MATH_LN2;
+    $var: float64 term <- 1.0;
+    $var: float64 sum <- 1.0;
+    $var: uint64 n <- 1;
+    $while (n < 28) {
+        term <- term * r / (n $as float64);
+        sum <- sum + term;
+        $if (math_abs_f64(term) < MATH_EPS_F64) {
+            n <- 28;
+        } $else {
+            n <- n + 1;
+        }
+    }
+    $var: float64 scale <- 1.0;
+    $if (k > 0) {
+        $var: int64 j <- 0;
+        $while (j < k) { scale <- scale * 2.0; j <- j + 1; }
+    } $else {
+        $var: int64 j <- 0;
+        $while (j > k) { scale <- scale * 0.5; j <- j - 1; }
+    }
+    $ret sum * scale;
+}
+
+$fn: math_ln_f64(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret -MATH_HUGE_F64; }
+    $var: float64 v <- x;
+    $var: int64 k <- 0;
+    $while (v >= 2.0) { v <- v * 0.5; k <- k + 1; }
+    $while (v < 0.5) { v <- v * 2.0; k <- k - 1; }
+    $var: float64 y <- (v - 1.0) / (v + 1.0);
+    $var: float64 y2 <- y * y;
+    $var: float64 term <- y;
+    $var: float64 sum <- 0.0;
+    $var: uint64 n <- 0;
+    $while (n < 28) {
+        $var: float64 denom <- (2 * n + 1) $as float64;
+        sum <- sum + term / denom;
+        term <- term * y2;
+        $if (math_abs_f64(term) < MATH_EPS_F64) {
+            n <- 28;
+        } $else {
+            n <- n + 1;
+        }
+    }
+    $ret 2.0 * sum + (k $as float64) * MATH_LN2;
+}
+
+$fn: math_pow_f64(base: float64, exponent: float64) -> float64 {
+    $if (exponent == 0.0) { $ret 1.0; }
+    $if (base == 0.0) { $ret 0.0; }
+    $if (base == 1.0) { $ret 1.0; }
+    $ret math_exp_f64(exponent * math_ln_f64(math_abs_f64(base)));
+}
+
+$fn: _mc_wrap_angle(x: float64) -> float64 {
+    $var: float64 k <- math_floor_f64((x + MATH_PI) / MATH_TAU);
+    $ret x - k * MATH_TAU;
+}
+
+$fn: math_sin_f64(x: float64) -> float64 {
+    $var: float64 z <- _mc_wrap_angle(x);
+    $var: float64 z2 <- z * z;
+    $var: float64 term <- z;
+    $var: float64 sum <- z;
+    $var: uint64 n <- 1;
+    $while (n < 16) {
+        $var: float64 d <- ((2 * n) * (2 * n + 1)) $as float64;
+        term <- -term * z2 / d;
+        sum <- sum + term;
+        n <- n + 1;
+    }
+    $ret sum;
+}
+
+$fn: math_cos_f64(x: float64) -> float64 {
+    $var: float64 z <- _mc_wrap_angle(x);
+    $var: float64 z2 <- z * z;
+    $var: float64 term <- 1.0;
+    $var: float64 sum <- 1.0;
+    $var: uint64 n <- 1;
+    $while (n < 16) {
+        $var: float64 d <- ((2 * n - 1) * (2 * n)) $as float64;
+        term <- -term * z2 / d;
+        sum <- sum + term;
+        n <- n + 1;
+    }
+    $ret sum;
+}
+
+$fn: math_atan_f64(x: float64) -> float64 {
+    $if (x > 1.0) { $ret MATH_HALF_PI - math_atan_f64(1.0 / x); }
+    $if (x < -1.0) { $ret -MATH_HALF_PI - math_atan_f64(1.0 / x); }
+    $var: float64 x2 <- x * x;
+    $var: float64 res <- 0.0;
+    $var: uint64 n <- 32;
+    $while (n >= 1) {
+        $var: float64 nf <- n $as float64;
+        res <- (nf * nf * x2) / ((2.0 * nf + 1.0) + res);
+        n <- n - 1;
+    }
+    $ret x / (1.0 + res);
+}
+
+$fn: math_atan2_f64(y: float64, x: float64) -> float64 {
+    $if (x > 0.0) { $ret math_atan_f64(y / x); }
+    $if (x < 0.0 && y >= 0.0) { $ret math_atan_f64(y / x) + MATH_PI; }
+    $if (x < 0.0 && y < 0.0) { $ret math_atan_f64(y / x) - MATH_PI; }
+    $if (y > 0.0) { $ret MATH_HALF_PI; }
+    $if (y < 0.0) { $ret -MATH_HALF_PI; }
+    $ret 0.0;
+}
+
+$fn: math_tan_f64(x: float64) -> float64 {
+    $var: float64 c <- math_cos_f64(x);
+    $if (math_abs_f64(c) < 0.000000000000001) { $ret 0.0; }
+    $ret math_sin_f64(x) / c;
+}
+
+$fn: math_asin_f64(x: float64) -> float64 {
+    $var: float64 cx <- math_clamp_f64(x, -1.0, 1.0);
+    $ret math_atan2_f64(cx, math_sqrt_f64(1.0 - cx * cx));
+}
+
+$fn: math_acos_f64(x: float64) -> float64 {
+    $var: float64 cx <- math_clamp_f64(x, -1.0, 1.0);
+    $ret math_atan2_f64(math_sqrt_f64(1.0 - cx * cx), cx);
+}
+
+$fn: math_sinh_f64(x: float64) -> float64 {
+    $ret 0.5 * (math_exp_f64(x) - math_exp_f64(-x));
+}
+
+$fn: math_cosh_f64(x: float64) -> float64 {
+    $ret 0.5 * (math_exp_f64(x) + math_exp_f64(-x));
+}
+
+$fn: math_tanh_f64(x: float64) -> float64 {
+    $var: float64 e2 <- math_exp_f64(2.0 * x);
+    $ret (e2 - 1.0) / (e2 + 1.0);
+}
+
+$fn: math_log10_f64(x: float64) -> float64 {
+    $ret math_ln_f64(x) / MATH_LN10;
+}
+
+$fn: math_log2_f64(x: float64) -> float64 {
+    $ret math_ln_f64(x) / MATH_LN2;
+}
+
+$fn: math_core_smoke_test() -> bool {
+    $var: float64 s <- math_sqrt_f64(9.0);
+    $var: float64 e <- math_exp_f64(0.0);
+    $var: float64 l <- math_ln_f64(1.0);
+    $var: float64 sn <- math_sin_f64(MATH_HALF_PI);
+    $var: float64 cs <- math_cos_f64(0.0);
+    $ret math_abs_f64(s - 3.0) < 0.000001
+        && math_abs_f64(e - 1.0) < 0.000001
+        && math_abs_f64(l) < 0.000001
+        && math_abs_f64(sn - 1.0) < 0.000001
+        && math_abs_f64(cs - 1.0) < 0.000001;
+}
+
+$export: $all;

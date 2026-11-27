@@ -1,0 +1,377 @@
+$lang: 6;
+# ============================================================================
+# VETRA LOOM POLYGLOT ECOSYSTEM MIGRATIONS
+# (vetra/lib/stdlib/loom/loom_polyglot.vtra)
+# Go, Rust, Java, C++, Python, Erlang/OTP distributed migrations in Vetra $lang: 6.
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+$import: ./core;
+
+# ----------------------------------------------------------------------------
+# 1. GO ECOSYSTEM: KUBERNETES RECONCILE & ETCD RAFT WAL
+# ----------------------------------------------------------------------------
+
+$struct: GoKubeReconcileLoop {
+    uint64 desired_gen;
+    uint64 observed_gen;
+    uint32 backoff_ms;
+}
+
+$impl: GoKubeReconcileLoop {
+    $fn: create() -> GoKubeReconcileLoop {
+        $ret GoKubeReconcileLoop { desired_gen: 1, observed_gen: 0, backoff_ms: 100 };
+    }
+
+    $mtd: reconcile_step(success: bool) -> bool {
+        $if (success) {
+            $cslf.observed_gen <- $cslf.desired_gen;
+            $cslf.backoff_ms <- 100;
+            $ret true;
+        }
+        $cslf.backoff_ms <- $cslf.backoff_ms * 2;
+        $if ($cslf.backoff_ms > 30000) {
+            $cslf.backoff_ms <- 30000;
+        }
+        $ret false;
+    }
+}
+
+$struct: GoEtcdRaftWal {
+    uint64 last_index;
+    uint64 compacted_index;
+    uint64 bytes_written;
+}
+
+$impl: GoEtcdRaftWal {
+    $fn: create() -> GoEtcdRaftWal {
+        $ret GoEtcdRaftWal { last_index: 0, compacted_index: 0, bytes_written: 0 };
+    }
+
+    $mtd: append_entry(payload_bytes: uint64) -> uint64 {
+        $cslf.last_index <- $cslf.last_index + 1;
+        $cslf.bytes_written <- $cslf.bytes_written + payload_bytes + 16;
+        $ret $cslf.last_index;
+    }
+
+    $mtd: compact_up_to(idx: uint64) -> bool {
+        $if (idx > $cslf.last_index) {
+            $ret false;
+        }
+        $cslf.compacted_index <- idx;
+        $ret true;
+    }
+}
+
+# ----------------------------------------------------------------------------
+# 2. RUST & JAVA ECOSYSTEMS: OPENRAFT, FLINK, ZOOKEEPER
+# ----------------------------------------------------------------------------
+
+$struct: RustOpenRaftLogState {
+    uint64 last_log_index;
+    uint64 committed_index;
+    uint64 snapshot_index;
+}
+
+$impl: RustOpenRaftLogState {
+    $fn: create() -> RustOpenRaftLogState {
+        $ret RustOpenRaftLogState { last_log_index: 0, committed_index: 0, snapshot_index: 0 };
+    }
+
+    $mtd: advance_commit(idx: uint64) -> bool {
+        $if (idx > $cslf.last_log_index || idx < $cslf.committed_index) {
+            $ret false;
+        }
+        $cslf.committed_index <- idx;
+        $ret true;
+    }
+}
+
+$struct: JavaFlinkWatermarkBarrier {
+    $list[uint64] channel_watermarks;
+    uint64        current_watermark;
+}
+
+$impl: JavaFlinkWatermarkBarrier {
+    $fn: create(inputs: uint32) -> JavaFlinkWatermarkBarrier {
+        $var: $list[uint64] wms <- [];
+        $var: uint32 i <- 0;
+        $while (i < inputs) {
+            wms.push(0);
+            i <- i + 1;
+        }
+        $ret JavaFlinkWatermarkBarrier { channel_watermarks: wms, current_watermark: 0 };
+    }
+
+    $mtd: update_channel(ch: uint32, wm: uint64) -> uint64 {
+        $if ((ch as uint64) < $cslf.channel_watermarks.len()) {
+            $if (wm > $cslf.channel_watermarks[ch as uint64]) {
+                $cslf.channel_watermarks[ch as uint64] <- wm;
+            }
+        }
+        $var: uint64 min_wm <- 18446744073709551615;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.channel_watermarks.len()) {
+            $if ($cslf.channel_watermarks[i] < min_wm) {
+                min_wm <- $cslf.channel_watermarks[i];
+            }
+            i <- i + 1;
+        }
+        $if ($cslf.channel_watermarks.len() > 0 && min_wm > $cslf.current_watermark) {
+            $cslf.current_watermark <- min_wm;
+        }
+        $ret $cslf.current_watermark;
+    }
+}
+
+$struct: JavaZookeeperWatchTree {
+    uint64 zxid;
+    uint32 active_watches;
+}
+
+$impl: JavaZookeeperWatchTree {
+    $fn: create() -> JavaZookeeperWatchTree {
+        $ret JavaZookeeperWatchTree { zxid: 0, active_watches: 0 };
+    }
+
+    $mtd: create_ephemeral() -> uint64 {
+        $cslf.zxid <- $cslf.zxid + 1;
+        $cslf.active_watches <- $cslf.active_watches + 1;
+        $ret $cslf.zxid;
+    }
+}
+
+# ----------------------------------------------------------------------------
+# 3. C++, PYTHON & ERLANG/OTP ECOSYSTEMS
+# ----------------------------------------------------------------------------
+
+$struct: CppSeastarReactorShard {
+    uint32 shard_id;
+    uint32 queued_tasks;
+    uint64 smp_messages_sent;
+}
+
+$impl: CppSeastarReactorShard {
+    $fn: create(shard_id: uint32) -> CppSeastarReactorShard {
+        $ret CppSeastarReactorShard { shard_id: shard_id, queued_tasks: 0, smp_messages_sent: 0 };
+    }
+
+    $mtd: submit_smp(target_shard: uint32) -> uint64 {
+        $if (target_shard != $cslf.shard_id) {
+            $cslf.smp_messages_sent <- $cslf.smp_messages_sent + 1;
+        }
+        $cslf.queued_tasks <- $cslf.queued_tasks + 1;
+        $ret $cslf.smp_messages_sent;
+    }
+}
+
+$struct: PyRayObjectStoreRef {
+    uint64 object_id;
+    uint32 pin_count;
+    bool   spilled;
+}
+
+$impl: PyRayObjectStoreRef {
+    $fn: create(object_id: uint64) -> PyRayObjectStoreRef {
+        $ret PyRayObjectStoreRef { object_id: object_id, pin_count: 1, spilled: false };
+    }
+
+    $mtd: release_pin() -> bool {
+        $if ($cslf.pin_count > 0) {
+            $cslf.pin_count <- $cslf.pin_count - 1;
+        }
+        $if ($cslf.pin_count == 0) {
+            $cslf.spilled <- true;
+        }
+        $ret $cslf.spilled;
+    }
+}
+
+$struct: ErlangOtpSupervisorTree {
+    uint32 max_restarts;
+    uint32 window_secs;
+    uint32 recent_restarts;
+}
+
+$impl: ErlangOtpSupervisorTree {
+    $fn: create(max_restarts: uint32, window_secs: uint32) -> ErlangOtpSupervisorTree {
+        $ret ErlangOtpSupervisorTree {
+            max_restarts: max_restarts,
+            window_secs: window_secs,
+            recent_restarts: 0
+        };
+    }
+
+    $mtd: record_restart() -> bool {
+        $cslf.recent_restarts <- $cslf.recent_restarts + 1;
+        $ret $cslf.recent_restarts <= $cslf.max_restarts;
+    }
+}
+
+$struct: GoConsulServiceCatalog {
+    $list[str] service_names;
+    $list[bool] passing_checks;
+    uint32     catalog_index;
+}
+
+$impl: GoConsulServiceCatalog {
+    $fn: create() -> GoConsulServiceCatalog {
+        $ret GoConsulServiceCatalog {
+            service_names: [],
+            passing_checks: [],
+            catalog_index: 0
+        };
+    }
+
+    $mtd: register_service(name: str, healthy: bool) -> uint32 {
+        $cslf.service_names.push(name);
+        $cslf.passing_checks.push(healthy);
+        $cslf.catalog_index <- $cslf.catalog_index + 1;
+        $ret $cslf.catalog_index;
+    }
+
+    $mtd: healthy_service_count() -> uint32 {
+        $var: uint32 cnt <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.passing_checks.len()) {
+            $if ($cslf.passing_checks[i]) {
+                cnt <- cnt + 1;
+            }
+            i <- i + 1;
+        }
+        $ret cnt;
+    }
+}
+
+$struct: RustTonicInterceptor {
+    uint32 accepted_rpcs;
+    uint32 rejected_rpcs;
+    bool   require_mtls;
+}
+
+$impl: RustTonicInterceptor {
+    $fn: create(require_mtls: bool) -> RustTonicInterceptor {
+        $ret RustTonicInterceptor {
+            accepted_rpcs: 0,
+            rejected_rpcs: 0,
+            require_mtls: require_mtls
+        };
+    }
+
+    $mtd: intercept_call(has_valid_cert: bool) -> bool {
+        $if ($cslf.require_mtls && !has_valid_cert) {
+            $cslf.rejected_rpcs <- $cslf.rejected_rpcs + 1;
+            $ret false;
+        }
+        $cslf.accepted_rpcs <- $cslf.accepted_rpcs + 1;
+        $ret true;
+    }
+}
+
+$struct: JavaKafkaPartitionReplica {
+    uint32 partition_id;
+    uint64 log_end_offset;
+    uint64 high_watermark;
+    bool   in_isr;
+}
+
+$impl: JavaKafkaPartitionReplica {
+    $fn: create(partition_id: uint32) -> JavaKafkaPartitionReplica {
+        $ret JavaKafkaPartitionReplica {
+            partition_id: partition_id,
+            log_end_offset: 0,
+            high_watermark: 0,
+            in_isr: true
+        };
+    }
+
+    $mtd: append_record(count: uint64) -> uint64 {
+        $cslf.log_end_offset <- $cslf.log_end_offset + count;
+        $ret $cslf.log_end_offset;
+    }
+
+    $mtd: advance_hwm(new_hwm: uint64) -> bool {
+        $if (new_hwm > $cslf.log_end_offset || new_hwm < $cslf.high_watermark) {
+            $ret false;
+        }
+        $cslf.high_watermark <- new_hwm;
+        $ret true;
+    }
+}
+
+$struct: JavaAkkaClusterCoordinator {
+    uint32        member_count;
+    uint32        unreachable_count;
+    $list[uint32] leader_candidates;
+}
+
+$impl: JavaAkkaClusterCoordinator {
+    $fn: create(member_count: uint32) -> JavaAkkaClusterCoordinator {
+        $ret JavaAkkaClusterCoordinator {
+            member_count: member_count,
+            unreachable_count: 0,
+            leader_candidates: []
+        };
+    }
+
+    $mtd: mark_unreachable(delta: uint32) -> bool {
+        $cslf.unreachable_count <- $cslf.unreachable_count + delta;
+        $ret ($cslf.unreachable_count * 2) < $cslf.member_count;
+    }
+
+    $mtd: add_leader_candidate(node_id: uint32) -> uint32 {
+        $cslf.leader_candidates.push(node_id);
+        $ret $cslf.leader_candidates.len() as uint32;
+    }
+}
+
+$struct: LoomMultiClusterFederation {
+    $list[uint32] cluster_ids;
+    uint32        active_links;
+}
+
+$impl: LoomMultiClusterFederation {
+    $fn: create() -> LoomMultiClusterFederation {
+        $ret LoomMultiClusterFederation { cluster_ids: [], active_links: 0 };
+    }
+
+    $mtd: join_cluster(cluster_id: uint32) -> uint32 {
+        $cslf.cluster_ids.push(cluster_id);
+        $if ($cslf.cluster_ids.len() > 1) {
+            $cslf.active_links <- $cslf.active_links + 1;
+        }
+        $ret $cslf.cluster_ids.len() as uint32;
+    }
+}
+
+$fn: loom_loom_polyglot_smoke_test() -> bool {
+    $var: GoKubeReconcileLoop kube <- GoKubeReconcileLoop::create();
+    $var: bool rec_ok <- kube.reconcile_step(true);
+
+    $var: GoEtcdRaftWal wal <- GoEtcdRaftWal::create();
+    $var: uint64 widx <- wal.append_entry(128);
+
+    $var: RustOpenRaftLogState oraft <- RustOpenRaftLogState::create();
+    oraft.last_log_index <- 10;
+    $var: bool c_ok <- oraft.advance_commit(8);
+
+    $var: JavaFlinkWatermarkBarrier flink <- JavaFlinkWatermarkBarrier::create(2);
+    flink.update_channel(0, 500);
+    $var: uint64 wm <- flink.update_channel(1, 300);
+
+    $var: JavaZookeeperWatchTree zk <- JavaZookeeperWatchTree::create();
+    $var: uint64 zx <- zk.create_ephemeral();
+
+    $var: CppSeastarReactorShard seastar <- CppSeastarReactorShard::create(0);
+    $var: uint64 smp <- seastar.submit_smp(1);
+
+    $var: PyRayObjectStoreRef ray <- PyRayObjectStoreRef::create(42);
+    $var: bool spilled <- ray.release_pin();
+
+    $var: ErlangOtpSupervisorTree otp <- ErlangOtpSupervisorTree::create(3, 5);
+    $var: bool otp_ok <- otp.record_restart();
+
+    $ret rec_ok && widx == 1 && c_ok && wm == 300 && zx == 1
+        && smp == 1 && spilled && otp_ok;
+}
+
+$export: $all;

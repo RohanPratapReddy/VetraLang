@@ -548,6 +548,8 @@ Only engine dunders that need ordered commits are listed (registry: [`../../conv
 | `__vetragot__` | sealed global offset table: `{origin, delta}` entries, rotating re-key, copy-on-write re-anchor, `$zero_stw_ebr` | entry = `seq_cell` or one `gate_cas_once_u128`; re-key = build the shadow table privately, publish by `gate_cas_once_u64`, `generation_counter::bump`; old table by `retire` (no stop-the-world); `$lock_mpk_ring0` opens the key window with one `wrpkru` (a bounded instruction, not a lock) | wait-free publish | thread |
 | `__hw_pu_map__` | read-mostly descriptor array of processing units | `latch_cell` or epoch-published snapshot | obstruction-free read | all |
 
+**Fast-Control Wire Word (`CLS = 0x01`, ~1–10 CPU/GPU cycles for `n >> 10,000`):** `__pipeline__`, `__vetragot__`, and `__vctrl__` accept a single 64-bit control word (`bits[63:56] = 0x01`, `bits[55:32]` = 3B Ring-0<->Ring-3 header `[CTRL_MASK(3) | RING_DIR(2) | LANE_PRIO(2) | SYNC_GATE(1) | EVENT_CLASS(3) | EXEC_MODE(2) | CTRL_ACTION(3) | BATCH_SCALE_LOG2(5) | EPOCH_TAG(3)]`, `bits[31:0]` = 8 x 64K signal/syscall/IRQ bands or 31-bit `$tier0_cache` wave-batch descriptor index). One SPSC release-store or single-attempt `gate_cas_once_u64` / `lock xadd` / GPU scalar doorbell commits `EXEC_MODE` (`SINGLE`, `SERIAL_CHAIN`, `PARALLEL_FANOUT`, `SIMD_WAVE_BROADCAST`) across `n = 2^BATCH_SCALE_LOG2` (`14=16K`, `16=64K`, `20=1M+`) async executions in O(1) without syscall traps when `SYNC_GATE == 0`.
+
 ---
 
 # 14. THE LIBRARY SURFACE FOR SYNCHRONOUS TASKS (THE `SYNC-GATE` CLASS)

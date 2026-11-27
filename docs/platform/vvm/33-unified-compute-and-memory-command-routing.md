@@ -66,6 +66,12 @@ Fixed 48-byte header, little-endian, cache-line aligned packets (64 B multiples)
 | 40 | `deadline_ms` | u32 | 0 = none |
 | 44 | `crc32c` | u32 | over header+payload |
 
+## 3.1 Fast-Path 64-Bit Control Word (Classifier `0x01`)
+
+For ~1–10 CPU/GPU cycle O(1) Ring-0 <-> Ring-3 control across `n >> 10,000` serial or parallel async executions (without constructing a full 48-byte packet or taking a syscall trap when `SYNC_GATE == 0`), `__pipeline__`, `__vetragot__`, and `__vctrl__` exchange a single 64-bit word with MSB classifier `0x01` (`bits[63:56]`):
+- **Bytes 6..4 (`bits[55:32]`, 3B Fast-Ctrl Header)**: `CTRL_MASK[55:53]` (`bit55=__pipeline__`, `bit54=__vetragot__`, `bit53=__vctrl__`), `RING_DIR[52:51]`, `LANE_PRIO[50:49]`, `SYNC_GATE[48]`, `EVENT_CLASS[47:45]`, `EXEC_MODE[44:43]` (`SINGLE`/`SERIAL_CHAIN`/`PARALLEL_FANOUT`/`SIMD_WAVE_BROADCAST`), `CTRL_ACTION[42:40]`, `BATCH_SCALE_LOG2[39:35]` (`n = 2^exp` for `0..30`, `31` = descriptor/all-in-flight), `EPOCH_TAG[34:32]`.
+- **Bytes 3..0 (`bits[31:0]`, 4B Band/Descriptor)**: 8 x 64K signal/syscall/`SIGTERM`/IRQ bands (`0x0000_0000..0x0007_FFFF`) or a 31-bit `$tier0_cache` wave-batch descriptor index (`bit31 == 1`).
+
 # 4. Command Set
 
 | Op | Name | Payload | Effect |

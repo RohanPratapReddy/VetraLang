@@ -1,0 +1,330 @@
+$lang: 6;
+# ============================================================================
+# VETRA LOOM SYSTEM DESIGN, MESH & DISTRIBUTED COMPUTE
+# (vetra/lib/stdlib/loom/sysdgn_mesh_dcompute.vtra)
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+$import: ./core;
+
+# ----------------------------------------------------------------------------
+# 1. L4/L7 LOAD BALANCER, RATE LIMITER & CDN EDGE HIERARCHY
+# ----------------------------------------------------------------------------
+
+$struct: SysdgnL4L7LoadBalancer {
+    $list[uint32] active_conns;
+    $list[bool]   healthy;
+}
+
+$impl: SysdgnL4L7LoadBalancer {
+    $fn: create(backends: uint32) -> SysdgnL4L7LoadBalancer {
+        $var: $list[uint32] conns <- [];
+        $var: $list[bool] ok <- [];
+        $var: uint32 i <- 0;
+        $while (i < backends) {
+            conns.push(0);
+            ok.push(true);
+            i <- i + 1;
+        }
+        $ret SysdgnL4L7LoadBalancer { active_conns: conns, healthy: ok };
+    }
+
+    $mtd: pick_least_conn() -> int32 {
+        $var: int32 best_idx <- -1;
+        $var: uint32 best_conns <- 4294967295;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.active_conns.len()) {
+            $if ($cslf.healthy[i] && $cslf.active_conns[i] < best_conns) {
+                best_conns <- $cslf.active_conns[i];
+                best_idx <- i as int32;
+            }
+            i <- i + 1;
+        }
+        $if (best_idx >= 0) {
+            $cslf.active_conns[best_idx as uint64] <- $cslf.active_conns[best_idx as uint64] + 1;
+        }
+        $ret best_idx;
+    }
+}
+
+$struct: SysdgnRateLimitApiGateway {
+    uint32 capacity;
+    uint32 tokens;
+    uint32 refill_per_sec;
+    uint64 last_refill_ms;
+}
+
+$impl: SysdgnRateLimitApiGateway {
+    $fn: create(capacity: uint32, refill_per_sec: uint32, now_ms: uint64) -> SysdgnRateLimitApiGateway {
+        $ret SysdgnRateLimitApiGateway {
+            capacity: capacity,
+            tokens: capacity,
+            refill_per_sec: refill_per_sec,
+            last_refill_ms: now_ms
+        };
+    }
+
+    $mtd: allow(cost: uint32, now_ms: uint64) -> bool {
+        $if (now_ms > $cslf.last_refill_ms) {
+            $var: uint64 elapsed_ms <- now_ms - $cslf.last_refill_ms;
+            $var: uint32 added <- ((elapsed_ms * ($cslf.refill_per_sec as uint64)) / 1000) as uint32;
+            $if (added > 0) {
+                $cslf.tokens <- $cslf.tokens + added;
+                $if ($cslf.tokens > $cslf.capacity) {
+                    $cslf.tokens <- $cslf.capacity;
+                }
+                $cslf.last_refill_ms <- now_ms;
+            }
+        }
+        $if ($cslf.tokens < cost) {
+            $ret false;
+        }
+        $cslf.tokens <- $cslf.tokens - cost;
+        $ret true;
+    }
+}
+
+$struct: SysdgnCdnEdgeHierarchy {
+    uint64 l1_hits;
+    uint64 l2_hits;
+    uint64 origin_fetches;
+}
+
+$impl: SysdgnCdnEdgeHierarchy {
+    $fn: create() -> SysdgnCdnEdgeHierarchy {
+        $ret SysdgnCdnEdgeHierarchy { l1_hits: 0, l2_hits: 0, origin_fetches: 0 };
+    }
+
+    $mtd: record_lookup(tier: uint8) -> uint64 {
+        $if (tier == 1) {
+            $cslf.l1_hits <- $cslf.l1_hits + 1;
+        } $else {
+            $if (tier == 2) {
+                $cslf.l2_hits <- $cslf.l2_hits + 1;
+            } $else {
+                $cslf.origin_fetches <- $cslf.origin_fetches + 1;
+            }
+        }
+        $ret $cslf.l1_hits + $cslf.l2_hits + $cslf.origin_fetches;
+    }
+}
+
+# ----------------------------------------------------------------------------
+# 2. CONSISTENT HASH DB ROUTER, CQRS & WORKER AUCTION
+# ----------------------------------------------------------------------------
+
+$struct: SysdgnConsistentHashDbRouter {
+    uint32 shard_count;
+    uint32 vnodes_per_shard;
+}
+
+$impl: SysdgnConsistentHashDbRouter {
+    $fn: create(shard_count: uint32, vnodes_per_shard: uint32) -> SysdgnConsistentHashDbRouter {
+        $var: uint32 sc <- shard_count;
+        $if (sc == 0) {
+            sc <- 1;
+        }
+        $ret SysdgnConsistentHashDbRouter { shard_count: sc, vnodes_per_shard: vnodes_per_shard };
+    }
+
+    $mtd: route_key_hash(key_hash: uint64) -> uint32 {
+        $var: uint64 mixed <- (key_hash * 2654435761) ^ (key_hash >> 16);
+        $ret (mixed % ($cslf.shard_count as uint64)) as uint32;
+    }
+}
+
+$struct: SysdgnEventSourcingCqrs {
+    uint64 stream_version;
+    uint64 projected_version;
+}
+
+$impl: SysdgnEventSourcingCqrs {
+    $fn: create() -> SysdgnEventSourcingCqrs {
+        $ret SysdgnEventSourcingCqrs { stream_version: 0, projected_version: 0 };
+    }
+
+    $mtd: append_event(expected_version: uint64) -> bool {
+        $if (expected_version != $cslf.stream_version) {
+            $ret false;
+        }
+        $cslf.stream_version <- $cslf.stream_version + 1;
+        $ret true;
+    }
+
+    $mtd: catch_up_projection() -> uint64 {
+        $cslf.projected_version <- $cslf.stream_version;
+        $ret $cslf.projected_version;
+    }
+}
+
+$struct: SysdgnWorkerAuctionDaemon {
+    uint32 awarded_jobs;
+    uint32 best_score;
+}
+
+$impl: SysdgnWorkerAuctionDaemon {
+    $fn: create() -> SysdgnWorkerAuctionDaemon {
+        $ret SysdgnWorkerAuctionDaemon { awarded_jobs: 0, best_score: 0 };
+    }
+
+    $mtd: score_bid(free_cpu: uint32, free_mem_gb: uint32, locality_bonus: uint32) -> uint32 {
+        $var: uint32 score <- (free_cpu * 10) + (free_mem_gb * 5) + locality_bonus;
+        $if (score > $cslf.best_score) {
+            $cslf.best_score <- score;
+        }
+        $cslf.awarded_jobs <- $cslf.awarded_jobs + 1;
+        $ret score;
+    }
+}
+
+# ----------------------------------------------------------------------------
+# 3. SPARK STAGE DAG SCHEDULER & RING ALL-REDUCE
+# ----------------------------------------------------------------------------
+
+$struct: SysdgnSparkStageDagScheduler {
+    $list[uint32] in_degrees;
+    uint32        completed_stages;
+}
+
+$impl: SysdgnSparkStageDagScheduler {
+    $fn: create(stage_count: uint32) -> SysdgnSparkStageDagScheduler {
+        $var: $list[uint32] degs <- [];
+        $var: uint32 i <- 0;
+        $while (i < stage_count) {
+            degs.push(0);
+            i <- i + 1;
+        }
+        $ret SysdgnSparkStageDagScheduler { in_degrees: degs, completed_stages: 0 };
+    }
+
+    $mtd: add_dependency(stage_idx: uint32) -> bool {
+        $if ((stage_idx as uint64) >= $cslf.in_degrees.len()) {
+            $ret false;
+        }
+        $cslf.in_degrees[stage_idx as uint64] <- $cslf.in_degrees[stage_idx as uint64] + 1;
+        $ret true;
+    }
+
+    $mtd: complete_stage(downstream_idx: uint32) -> bool {
+        $cslf.completed_stages <- $cslf.completed_stages + 1;
+        $if ((downstream_idx as uint64) < $cslf.in_degrees.len() && $cslf.in_degrees[downstream_idx as uint64] > 0) {
+            $cslf.in_degrees[downstream_idx as uint64] <- $cslf.in_degrees[downstream_idx as uint64] - 1;
+        }
+        $ret true;
+    }
+}
+
+$struct: SysdgnRingAllReduceCoordinator {
+    uint32 world_size;
+    uint32 step_index;
+    bool   finished;
+}
+
+$impl: SysdgnRingAllReduceCoordinator {
+    $fn: create(world_size: uint32) -> SysdgnRingAllReduceCoordinator {
+        $var: uint32 ws <- world_size;
+        $if (ws < 2) {
+            ws <- 2;
+        }
+        $ret SysdgnRingAllReduceCoordinator { world_size: ws, step_index: 0, finished: false };
+    }
+
+    $mtd: advance_step() -> bool {
+        $var: uint32 total_steps <- 2 * ($cslf.world_size - 1);
+        $if ($cslf.step_index < total_steps) {
+            $cslf.step_index <- $cslf.step_index + 1;
+        }
+        $if ($cslf.step_index >= total_steps) {
+            $cslf.finished <- true;
+        }
+        $ret $cslf.finished;
+    }
+}
+
+$struct: SysdgnMeshCircuitBreaker {
+    uint32 failure_threshold;
+    uint32 consecutive_failures;
+    bool   open_state;
+}
+
+$impl: SysdgnMeshCircuitBreaker {
+    $fn: create(failure_threshold: uint32) -> SysdgnMeshCircuitBreaker {
+        $ret SysdgnMeshCircuitBreaker {
+            failure_threshold: failure_threshold,
+            consecutive_failures: 0,
+            open_state: false
+        };
+    }
+
+    $mtd: record_outcome(ok: bool) -> bool {
+        $if (ok) {
+            $cslf.consecutive_failures <- 0;
+            $cslf.open_state <- false;
+            $ret true;
+        }
+        $cslf.consecutive_failures <- $cslf.consecutive_failures + 1;
+        $if ($cslf.consecutive_failures >= $cslf.failure_threshold) {
+            $cslf.open_state <- true;
+        }
+        $ret !$cslf.open_state;
+    }
+}
+
+$struct: SysdgnServiceMeshRetryPolicy {
+    uint8  max_retries;
+    uint32 base_backoff_ms;
+    uint32 max_backoff_ms;
+}
+
+$impl: SysdgnServiceMeshRetryPolicy {
+    $fn: create(max_retries: uint8, base_ms: uint32, max_ms: uint32) -> SysdgnServiceMeshRetryPolicy {
+        $ret SysdgnServiceMeshRetryPolicy {
+            max_retries: max_retries,
+            base_backoff_ms: base_ms,
+            max_backoff_ms: max_ms
+        };
+    }
+
+    $mtd: compute_delay_ms(attempt: uint8) -> uint32 {
+        $if (attempt >= $cslf.max_retries) {
+            $ret 0;
+        }
+        $var: uint32 delay <- $cslf.base_backoff_ms << (attempt as uint32);
+        $if (delay > $cslf.max_backoff_ms) {
+            delay <- $cslf.max_backoff_ms;
+        }
+        $ret delay;
+    }
+}
+
+$fn: loom_sysdgn_mesh_dcompute_smoke_test() -> bool {
+    $var: SysdgnL4L7LoadBalancer lb <- SysdgnL4L7LoadBalancer::create(3);
+    $var: int32 b0 <- lb.pick_least_conn();
+
+    $var: SysdgnRateLimitApiGateway gw <- SysdgnRateLimitApiGateway::create(10, 5, 1000);
+    $var: bool allowed <- gw.allow(4, 1000);
+
+    $var: SysdgnCdnEdgeHierarchy cdn <- SysdgnCdnEdgeHierarchy::create();
+    $var: uint64 tot <- cdn.record_lookup(1);
+
+    $var: SysdgnConsistentHashDbRouter db <- SysdgnConsistentHashDbRouter::create(8, 64);
+    $var: uint32 shard <- db.route_key_hash(987654);
+
+    $var: SysdgnEventSourcingCqrs cqrs <- SysdgnEventSourcingCqrs::create();
+    $var: bool ev_ok <- cqrs.append_event(0);
+
+    $var: SysdgnWorkerAuctionDaemon auc <- SysdgnWorkerAuctionDaemon::create();
+    $var: uint32 sc <- auc.score_bid(4, 16, 20);
+
+    $var: SysdgnSparkStageDagScheduler dag <- SysdgnSparkStageDagScheduler::create(2);
+    dag.add_dependency(1);
+    dag.complete_stage(1);
+
+    $var: SysdgnRingAllReduceCoordinator ar <- SysdgnRingAllReduceCoordinator::create(2);
+    ar.advance_step();
+    $var: bool ar_done <- ar.advance_step();
+
+    $ret b0 == 0 && allowed && tot == 1 && shard < 8 && ev_ok
+        && sc == 140 && dag.in_degrees[1] == 0 && ar_done;
+}
+
+$export: $all;

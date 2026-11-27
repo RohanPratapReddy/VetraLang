@@ -91,6 +91,7 @@ Not promised: sizes, the stored form of an encrypted section (random keys and no
 | VC version | independent; a VC of a newer minor with ignorable tags validates |
 | language and compiler | `META.pof` (profile and optimization level) and the toolchain id of the seal manifest tell whether a recompilation check is meaningful |
 | dictionary content | the std snapshot behind dictionary 1 is frozen by its SHA-256, so a later growth of the standard library does not change the version; a regeneration on a newer tree produces another dictionary and is a new `dict_id` (**PENDING CONVENTION (R14-DCV2-02)**) |
+| unified 64-bit word framing & UVCF | additive to DCVBF 2.x: 8-byte words `[Classifier:8 \| Header:24 \| Payload/IDs:32]` (`0x81` DCVBF `RTRV`/`RLIT`/`RSRC`/`RTX2`, `0x82`–`0x84` dynamic packages/imports/modules & containers) and UVCF bulk storage (`domain 26 subtype 3`, `N = 64`, `compressed=1`/`encrypted=1`/`sealed=1` wrappers) require no `dcv_major` bump and preserve legacy v2.0 sections |
 
 # 7. Migration
 

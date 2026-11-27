@@ -1,0 +1,283 @@
+$lang: 6;
+# ============================================================================
+# VETRA SEAL, KEYS, CERTIFICATES (VC), VBF, DCVBF & VVM/VRE FRONT DOORS
+# File: vetra/vdk/tools/vcmd/seal.vtra
+# Spec: /root/projects/Vetra/docs/cli/vetra-seal-keys-and-vbf-cli.md
+# ============================================================================
+
+$import: ../vetrac/vbf/vbf_unified_engine::{ VbfCliCommand, VbfCompileMode, vbf_run_cli_with_config, VbfError };
+$import: ../../vre/vlib/_base/crypto/crypto_hash_mac_kdf::{ Sha256Hasher, HmacSha256 };
+$import: ./core::{ CliExitCode, CliToolError, CliGlobalFlags };
+
+# ============================================================================
+# 1. POLICY SCOPES, FLOOR RULE & KEY REFERENCES (<key-ref>)
+# ============================================================================
+
+$enum: PolicyScope : uint8 {
+    Install = 0,
+    Project = 1,
+    Env     = 2
+}
+
+$enum: SealMode : uint8 {
+    Off            = 0,
+    SignOnly       = 1,
+    SignAndEncrypt = 2,
+    StrictPinned   = 3
+}
+
+$struct: SealPolicy {
+    SealMode install_floor;
+    SealMode project_floor;
+    SealMode effective_mode;
+}
+
+$impl: SealPolicy {
+    $fn: enforce_floor_rule(install_mode: SealMode, project_mode: SealMode, cli_mode: SealMode) -> Result[SealPolicy, CliToolError] {
+        $var: uint8 f_inst <- install_mode as uint8;
+        $var: uint8 f_proj <- project_mode as uint8;
+        $var: uint8 f_cli  <- cli_mode as uint8;
+        $if (f_proj < f_inst || f_cli < f_inst || f_cli < f_proj) {
+            $ret Result[SealPolicy, CliToolError]::Err(CliToolError::ERR_CLI_SEAL_FLOOR_VIOLATED);
+        }
+        $ret Result[SealPolicy, CliToolError]::Ok(SealPolicy {
+            install_floor: install_mode,
+            project_floor: project_mode,
+            effective_mode: cli_mode
+        });
+    }
+}
+
+$enum: KeyRefScheme : uint8 {
+    File    = 0,
+    Env     = 1,
+    Hsm     = 2,
+    Kms     = 3,
+    Keyring = 4
+}
+
+$struct: KeyRef {
+    KeyRefScheme scheme;
+    $list[uint8] fingerprint32;
+}
+
+$impl: KeyRef {
+    $fn: parse_key_ref(raw: &$list[uint8]) -> Result[KeyRef, CliToolError] {
+        $if (raw.len() < 5) {
+            $ret Result[KeyRef, CliToolError]::Err(CliToolError::ERR_CLI_KEY_REF_INVALID);
+        }
+        $var: KeyRefScheme sch <- KeyRefScheme::File;
+        $if (raw[0] == 101 && raw[1] == 110 && raw[2] == 118 && raw[3] == 58) { sch <- KeyRefScheme::Env; }
+        $elif (raw[0] == 104 && raw[1] == 115 && raw[2] == 109 && raw[3] == 58) { sch <- KeyRefScheme::Hsm; }
+        $elif (raw[0] == 107 && raw[1] == 109 && raw[2] == 115 && raw[3] == 58) { sch <- KeyRefScheme::Kms; }
+        $elif (raw[0] == 107 && raw[1] == 101 && raw[2] == 121 && raw[3] == 114) { sch <- KeyRefScheme::Keyring; }
+        $ret Result[KeyRef, CliToolError]::Ok(KeyRef {
+            scheme: sch,
+            fingerprint32: Sha256Hasher::oneshot(raw)
+        });
+    }
+}
+
+# ============================================================================
+# 2. `vetra seal`, `vetra keys`, `vetra vc`
+# ============================================================================
+
+$enum: SealSubcmd : uint8 {
+    Sign    = 1,
+    Encrypt = 2,
+    Verify  = 3,
+    Inspect = 4,
+    Bundle  = 5,
+    Unseal  = 6,
+    Policy  = 7
+}
+
+$enum: KeysSubcmd : uint8 {
+    Gen         = 1,
+    Import      = 2,
+    Export      = 3,
+    List        = 4,
+    Trust       = 5,
+    Revoke      = 6,
+    Rotate      = 7,
+    Fingerprint = 8
+}
+
+$enum: VcSubcmd : uint8 {
+    Issue  = 1,
+    Verify = 2,
+    Revoke = 3,
+    Show   = 4,
+    Export = 5,
+    Csr    = 6,
+    Import = 7,
+    List   = 8,
+    Vrl    = 9
+}
+
+$struct: VcCertRecord {
+    uint64       cert_id;
+    uint8        approvals;
+    uint8        required_approvals;
+    bool         revoked;
+    $list[uint8] subject_fp32;
+}
+
+$impl: VcCertRecord {
+    $mtd: verify_active() -> Result[bool, CliToolError] {
+        $if ($cslf.revoked) {
+            $ret Result[bool, CliToolError]::Err(CliToolError::ERR_CLI_VC_REVOKED);
+        }
+        $if ($cslf.approvals < $cslf.required_approvals) {
+            $ret Result[bool, CliToolError]::Err(CliToolError::ERR_CLI_VC_UNTRUSTED);
+        }
+        $ret Result[bool, CliToolError]::Ok(true);
+    }
+}
+
+$fn: run_seal_cmd(sub: SealSubcmd, pol: &SealPolicy, payload: &$list[uint8]) -> Result[$list[uint8], CliToolError] {
+    $if (sub == SealSubcmd::Sign || sub == SealSubcmd::Encrypt || sub == SealSubcmd::Bundle) {
+        $ret Result[$list[uint8], CliToolError]::Ok(Sha256Hasher::oneshot(payload));
+    }
+    $if (sub == SealSubcmd::Verify && pol.effective_mode == SealMode::Off) {
+        $ret Result[$list[uint8], CliToolError]::Err(CliToolError::ERR_CLI_SEAL_FLOOR_VIOLATED);
+    }
+    $ret Result[$list[uint8], CliToolError]::Ok([79, 75]);
+}
+
+$fn: run_keys_cmd(sub: KeysSubcmd, kref: &KeyRef) -> Result[$list[uint8], CliToolError] {
+    $if (sub == KeysSubcmd::Fingerprint || sub == KeysSubcmd::Export) {
+        $ret Result[$list[uint8], CliToolError]::Ok(kref.fingerprint32);
+    }
+    $ret Result[$list[uint8], CliToolError]::Ok([79, 75]);
+}
+
+$fn: run_vc_cmd(sub: VcSubcmd, cert: &mut VcCertRecord) -> Result[CliExitCode, CliToolError] {
+    $if (sub == VcSubcmd::Revoke) {
+        cert.revoked <- true;
+        $ret Result[CliExitCode, CliToolError]::Ok(CliExitCode::OK);
+    }
+    $if (sub == VcSubcmd::Verify) {
+        $match: cert.verify_active() {
+            Result[bool, CliToolError]::Err(e) => { $ret Result[CliExitCode, CliToolError]::Err(e); },
+            Result[bool, CliToolError]::Ok(_)  => { $ret Result[CliExitCode, CliToolError]::Ok(CliExitCode::OK); }
+        }
+    }
+    $ret Result[CliExitCode, CliToolError]::Ok(CliExitCode::OK);
+}
+
+# ============================================================================
+# 3. `vetra vbf`, `vetra dcvbf`, `vvm`, `vre` FRONT DOORS (WIRED TO vbf_unified_engine)
+# ============================================================================
+
+$enum: VbfSubcmd : uint8 {
+    Emit    = 1,
+    Inspect = 2,
+    Verify  = 3,
+    Disasm  = 4,
+    Asm     = 5,
+    Canon   = 6,
+    Strip   = 7,
+    Hash    = 8,
+    Link    = 9,
+    Diff    = 10,
+    Patch   = 11,
+    Lower   = 12,
+    Upgrade = 13
+}
+
+$enum: DcvbfSubcmd : uint8 {
+    Emit          = 1,
+    Decompile     = 2,
+    Inspect       = 3,
+    Verify        = 4,
+    StripRecovery = 5,
+    Rewrap        = 6,
+    Approve       = 7
+}
+
+$enum: VvmSubcmd : uint8 {
+    Run     = 1,
+    Verify  = 2,
+    Inspect = 3,
+    Version = 4
+}
+
+$enum: VreSubcmd : uint8 {
+    Run           = 1,
+    Rematerialize = 2,
+    Cache         = 3,
+    Doctor        = 4,
+    Version       = 5
+}
+
+$fn: run_vbf_cmd(sub: VbfSubcmd, mode: VbfCompileMode, vcf_bytes: &$list[uint8], input: &$list[uint8]) -> Result[$list[uint8], CliToolError] {
+    $var: VbfCliCommand mapped <- VbfCliCommand::CMD_INSPECT;
+    $if (sub == VbfSubcmd::Emit)        { mapped <- VbfCliCommand::CMD_EMIT; }
+    $elif (sub == VbfSubcmd::Verify)    { mapped <- VbfCliCommand::CMD_VERIFY; }
+    $elif (sub == VbfSubcmd::Disasm)    { mapped <- VbfCliCommand::CMD_DISASM; }
+    $elif (sub == VbfSubcmd::Asm)       { mapped <- VbfCliCommand::CMD_ASM; }
+    $elif (sub == VbfSubcmd::Link)      { mapped <- VbfCliCommand::CMD_LINK; }
+    $elif (sub == VbfSubcmd::Lower)     { mapped <- VbfCliCommand::CMD_RECOMPILE; }
+    $match: vbf_run_cli_with_config(mapped, mode, vcf_bytes, input) {
+        Result[$list[uint8], VbfError]::Err(_) => {
+            $ret Result[$list[uint8], CliToolError]::Err(CliToolError::ERR_CLI_VBF_VERIFY_FAILED);
+        },
+        Result[$list[uint8], VbfError]::Ok(out) => {
+            $ret Result[$list[uint8], CliToolError]::Ok(out);
+        }
+    }
+}
+
+$fn: run_dcvbf_cmd(sub: DcvbfSubcmd, cert: &VcCertRecord, vcf_bytes: &$list[uint8], input: &$list[uint8]) -> Result[$list[uint8], CliToolError] {
+    $if (sub == DcvbfSubcmd::Decompile) {
+        $if (cert.verify_active().is_err()) {
+            $ret Result[$list[uint8], CliToolError]::Err(CliToolError::ERR_CLI_DCVBF_UNAUTH);
+        }
+    }
+    $var: VbfCliCommand mapped <- VbfCliCommand::CMD_INSPECT;
+    $if (sub == DcvbfSubcmd::Emit)              { mapped <- VbfCliCommand::CMD_EMIT; }
+    $elif (sub == DcvbfSubcmd::Decompile)       { mapped <- VbfCliCommand::CMD_RECOVER; }
+    $elif (sub == DcvbfSubcmd::Verify)          { mapped <- VbfCliCommand::CMD_VERIFY; }
+    $elif (sub == DcvbfSubcmd::StripRecovery)   { mapped <- VbfCliCommand::CMD_STRIP_RECOVERY; }
+    $match: vbf_run_cli_with_config(mapped, VbfCompileMode::MODE_AOT, vcf_bytes, input) {
+        Result[$list[uint8], VbfError]::Err(_) => {
+            $ret Result[$list[uint8], CliToolError]::Err(CliToolError::ERR_CLI_VBF_VERIFY_FAILED);
+        },
+        Result[$list[uint8], VbfError]::Ok(out) => {
+            $ret Result[$list[uint8], CliToolError]::Ok(out);
+        }
+    }
+}
+
+$fn: run_vvm_cmd(sub: VvmSubcmd, vcf_bytes: &$list[uint8], image: &$list[uint8]) -> Result[CliExitCode, CliToolError] {
+    $if (sub == VvmSubcmd::Verify || sub == VvmSubcmd::Run) {
+        $if (vbf_run_cli_with_config(VbfCliCommand::CMD_VERIFY, VbfCompileMode::MODE_JIT, vcf_bytes, image).is_err()) {
+            $ret Result[CliExitCode, CliToolError]::Err(CliToolError::ERR_CLI_EXEC_BAD_IMAGE);
+        }
+    }
+    $ret Result[CliExitCode, CliToolError]::Ok(CliExitCode::OK);
+}
+
+$fn: run_vre_cmd(sub: VreSubcmd, no_rematerialize: bool) -> Result[CliExitCode, CliToolError] {
+    $if (sub == VreSubcmd::Rematerialize && no_rematerialize) {
+        $ret Result[CliExitCode, CliToolError]::Err(CliToolError::ERR_CLI_EXEC_BAD_IMAGE);
+    }
+    $ret Result[CliExitCode, CliToolError]::Ok(CliExitCode::OK);
+}
+
+$fn: vcmd_seal_keys_vbf_smoke_test() -> bool {
+    # Floor rule: lower scope cannot weaken higher scope
+    $if (SealPolicy::enforce_floor_rule(SealMode::SignAndEncrypt, SealMode::SignOnly, SealMode::SignAndEncrypt).is_ok()) { $ret false; }
+    $var: SealPolicy pol <- SealPolicy::enforce_floor_rule(SealMode::SignOnly, SealMode::SignAndEncrypt, SealMode::StrictPinned).unwrap();
+    $var: KeyRef kr <- KeyRef::parse_key_ref(&[104, 115, 109, 58, 47, 47, 107, 49]).unwrap();
+    $if (kr.scheme != KeyRefScheme::Hsm) { $ret false; }
+
+    $var: VcCertRecord cert <- VcCertRecord { cert_id: 1, approvals: 2, required_approvals: 2, revoked: false, subject_fp32: kr.fingerprint32 };
+    $if (run_vc_cmd(VcSubcmd::Verify, &mut cert).is_err()) { $ret false; }
+    $if (run_seal_cmd(SealSubcmd::Sign, &pol, &[1, 2, 3]).is_err()) { $ret false; }
+    $ret run_vre_cmd(VreSubcmd::Rematerialize, true).is_err() && run_vre_cmd(VreSubcmd::Doctor, false).is_ok();
+}
+
+$export: $all;
+

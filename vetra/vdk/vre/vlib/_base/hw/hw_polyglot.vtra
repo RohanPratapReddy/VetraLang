@@ -1,0 +1,369 @@
+$lang: 6;
+# ============================================================================
+# VETRA POLYGLOT HARDWARE, SIMD & KERNEL BUS (hw/hw_polyglot.vtra)
+# Migrating C/C++ (AVX-512 kmask, AVX2 256-bit lanes, ARM SVE predicate,
+# RISC-V RVV vsetvl, Linux perf PMU, PCIe cap walker, NVMe doorbell, I2C/SPI).
+# ============================================================================
+
+$import: ./core;
+
+$const: uint32 _HWP_RVV_SEW_8 <- 8;
+$const: uint32 _HWP_RVV_SEW_16 <- 16;
+$const: uint32 _HWP_RVV_SEW_32 <- 32;
+$const: uint32 _HWP_RVV_SEW_64 <- 64;
+$const: uint32 _HWP_PCIE_CFG_CAP_PTR <- 52;
+
+$struct: Avx512MaskRegister {
+    uint64 kmask;
+    uint32 active_lanes;
+}
+
+$impl: Avx512MaskRegister {
+    $fn: from_u64(mask: uint64, lanes: uint32) -> Avx512MaskRegister {
+        $var: uint32 l <- lanes;
+        $if (l > 64) { l <- 64; }
+        $ret Avx512MaskRegister { kmask: mask, active_lanes: l };
+    }
+
+    $mtd: popcnt() -> uint32 {
+        $var: uint32 c <- 0;
+        $var: uint32 i <- 0;
+        $while (i < $cslf.active_lanes) {
+            $if ((($cslf.kmask >> i) & 1) == 1) { c <- c + 1; }
+            i <- i + 1;
+        }
+        $ret c;
+    }
+
+    $mtd: tzcnt() -> uint32 {
+        $var: uint32 i <- 0;
+        $while (i < $cslf.active_lanes) {
+            $if ((($cslf.kmask >> i) & 1) == 1) { $ret i; }
+            i <- i + 1;
+        }
+        $ret $cslf.active_lanes;
+    }
+
+    $mtd: kand(other: Avx512MaskRegister) -> Avx512MaskRegister {
+        $ret Avx512MaskRegister {
+            kmask: $cslf.kmask & other.kmask,
+            active_lanes: $cslf.active_lanes
+        };
+    }
+
+    $mtd: blend_i32(a: $list[int32], b: $list[int32]) -> $list[int32] {
+        $var: $list[int32] out <- [];
+        $var: uint32 i <- 0;
+        $while (i < a.len() && i < b.len() && i < $cslf.active_lanes) {
+            $if ((($cslf.kmask >> i) & 1) == 1) { out.push(b[i]); } $else { out.push(a[i]); }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: SimdLane256I32 {
+    $list[int32] lanes;
+}
+
+$impl: SimdLane256I32 {
+    $fn: splat(v: int32) -> SimdLane256I32 {
+        $ret SimdLane256I32 { lanes: [v, v, v, v, v, v, v, v] };
+    }
+
+    $fn: from_array(arr: $list[int32]) -> SimdLane256I32 {
+        $var: $list[int32] out <- [0, 0, 0, 0, 0, 0, 0, 0];
+        $var: uint64 i <- 0;
+        $while (i < 8 && i < arr.len()) {
+            out[i] <- arr[i];
+            i <- i + 1;
+        }
+        $ret SimdLane256I32 { lanes: out };
+    }
+
+    $mtd: add(other: SimdLane256I32) -> SimdLane256I32 {
+        $var: $list[int32] out <- [0, 0, 0, 0, 0, 0, 0, 0];
+        $var: uint64 i <- 0;
+        $while (i < 8) {
+            out[i] <- $cslf.lanes[i] + other.lanes[i];
+            i <- i + 1;
+        }
+        $ret SimdLane256I32 { lanes: out };
+    }
+
+    $mtd: horizontal_sum() -> int64 {
+        $var: int64 acc <- 0;
+        $var: uint64 i <- 0;
+        $while (i < 8) {
+            acc <- acc + $cslf.lanes[i];
+            i <- i + 1;
+        }
+        $ret acc;
+    }
+
+    $mtd: cmp_gt_mask(other: SimdLane256I32) -> uint32 {
+        $var: uint32 mask <- 0;
+        $var: uint32 i <- 0;
+        $while (i < 8) {
+            $if ($cslf.lanes[i] > other.lanes[i]) {
+                mask <- mask | (1 << i);
+            }
+            i <- i + 1;
+        }
+        $ret mask;
+    }
+}
+
+$struct: ArmSvePredicateReg {
+    uint32 vl_bytes;
+    $list[bool] pred_bits;
+}
+
+$impl: ArmSvePredicateReg {
+    $fn: whilelt(vl_bytes: uint32, elem_bytes: uint32, idx: uint64, limit: uint64) -> ArmSvePredicateReg {
+        $var: uint32 total_lanes <- vl_bytes / elem_bytes;
+        $var: $list[bool] bits <- [];
+        $var: uint32 i <- 0;
+        $while (i < total_lanes) {
+            bits.push((idx + i) < limit);
+            i <- i + 1;
+        }
+        $ret ArmSvePredicateReg { vl_bytes: vl_bytes, pred_bits: bits };
+    }
+
+    $mtd: cntp() -> uint32 {
+        $var: uint32 c <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.pred_bits.len()) {
+            $if ($cslf.pred_bits[i]) { c <- c + 1; }
+            i <- i + 1;
+        }
+        $ret c;
+    }
+
+    $mtd: ptest_any() -> bool {
+        $ret $cslf.cntp() > 0;
+    }
+}
+
+$struct: RiscvRvvConfigState {
+    uint32 vlen_bits;
+    uint32 sew_bits;
+    uint32 lmul_x8;
+    uint32 vl;
+    bool vill;
+}
+
+$impl: RiscvRvvConfigState {
+    $fn: new(vlen: uint32) -> RiscvRvvConfigState {
+        $ret RiscvRvvConfigState {
+            vlen_bits: vlen,
+            sew_bits: 32,
+            lmul_x8: 8,
+            vl: 0,
+            vill: false
+        };
+    }
+
+    $mtd: vsetvl(avl: uint32, sew: uint32, lmul_x8: uint32) -> uint32 {
+        $if (sew != _HWP_RVV_SEW_8 && sew != _HWP_RVV_SEW_16 && sew != _HWP_RVV_SEW_32 && sew != _HWP_RVV_SEW_64) {
+            $cslf.vill <- true;
+            $cslf.vl <- 0;
+            $ret 0;
+        }
+        $cslf.vill <- false;
+        $cslf.sew_bits <- sew;
+        $cslf.lmul_x8 <- lmul_x8;
+        $var: uint32 vlmax <- (($cslf.vlen_bits * lmul_x8) / 8) / sew;
+        $if (avl <= vlmax) {
+            $cslf.vl <- avl;
+        } $else {
+            $cslf.vl <- vlmax;
+        }
+        $ret $cslf.vl;
+    }
+}
+
+$struct: LinuxPmuCounterGroup {
+    uint64 raw_count;
+    uint64 time_enabled_ns;
+    uint64 time_running_ns;
+    uint32 leader_fd;
+    uint32 member_count;
+}
+
+$impl: LinuxPmuCounterGroup {
+    $fn: new(leader: uint32, members: uint32) -> LinuxPmuCounterGroup {
+        $ret LinuxPmuCounterGroup {
+            raw_count: 0,
+            time_enabled_ns: 0,
+            time_running_ns: 0,
+            leader_fd: leader,
+            member_count: members
+        };
+    }
+
+    $mtd: update_reading(raw: uint64, enabled_ns: uint64, running_ns: uint64) -> uint64 {
+        $cslf.raw_count <- raw;
+        $cslf.time_enabled_ns <- enabled_ns;
+        $cslf.time_running_ns <- running_ns;
+        $ret $cslf.scaled_count();
+    }
+
+    $mtd: scaled_count() -> uint64 {
+        $if ($cslf.time_running_ns == 0) { $ret 0; }
+        $if ($cslf.time_enabled_ns == $cslf.time_running_ns) { $ret $cslf.raw_count; }
+        $ret ($cslf.raw_count * $cslf.time_enabled_ns) / $cslf.time_running_ns;
+    }
+}
+
+$struct: PcieCapWalker {
+    $list[uint8] cfg_space;
+    $list[uint8] found_cap_ids;
+    $list[uint16] found_offsets;
+}
+
+$impl: PcieCapWalker {
+    $fn: new(cfg: $list[uint8]) -> PcieCapWalker {
+        $ret PcieCapWalker { cfg_space: cfg, found_cap_ids: [], found_offsets: [] };
+    }
+
+    $mtd: walk_legacy_caps() -> uint64 {
+        $cslf.found_cap_ids <- [];
+        $cslf.found_offsets <- [];
+        $if ($cslf.cfg_space.len() < 64) { $ret 0; }
+        $var: uint16 ptr <- $cslf.cfg_space[_HWP_PCIE_CFG_CAP_PTR] & 252;
+        $var: uint32 guard <- 0;
+        $while (ptr != 0 && ptr + 2 <= $cslf.cfg_space.len() && guard < 48) {
+            $var: uint8 cap_id <- $cslf.cfg_space[ptr];
+            $var: uint16 next_ptr <- $cslf.cfg_space[ptr + 1] & 252;
+            $cslf.found_cap_ids.push(cap_id);
+            $cslf.found_offsets.push(ptr);
+            ptr <- next_ptr;
+            guard <- guard + 1;
+        }
+        $ret $cslf.found_cap_ids.len();
+    }
+
+    $mtd: find_cap_offset(target_id: uint8) -> uint16 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.found_cap_ids.len()) {
+            $if ($cslf.found_cap_ids[i] == target_id) { $ret $cslf.found_offsets[i]; }
+            i <- i + 1;
+        }
+        $ret 0;
+    }
+}
+
+$struct: NvmeQueuePairDoorbell {
+    uint16 qid;
+    uint16 depth;
+    uint16 sq_tail;
+    uint16 cq_head;
+    bool cq_phase;
+    uint64 doorbells_rung;
+}
+
+$impl: NvmeQueuePairDoorbell {
+    $fn: new(qid: uint16, depth: uint16) -> NvmeQueuePairDoorbell {
+        $var: uint16 d <- depth;
+        $if (d < 2) { d <- 16; }
+        $ret NvmeQueuePairDoorbell {
+            qid: qid,
+            depth: d,
+            sq_tail: 0,
+            cq_head: 0,
+            cq_phase: true,
+            doorbells_rung: 0
+        };
+    }
+
+    $mtd: advance_sq_tail(cmds: uint16) -> uint16 {
+        $cslf.sq_tail <- ($cslf.sq_tail + cmds) % $cslf.depth;
+        $cslf.doorbells_rung <- $cslf.doorbells_rung + 1;
+        $ret $cslf.sq_tail;
+    }
+
+    $mtd: consume_cq_entry(entry_phase: bool) -> bool {
+        $if (entry_phase != $cslf.cq_phase) { $ret false; }
+        $cslf.cq_head <- $cslf.cq_head + 1;
+        $if ($cslf.cq_head >= $cslf.depth) {
+            $cslf.cq_head <- 0;
+            $cslf.cq_phase <- !$cslf.cq_phase;
+        }
+        $cslf.doorbells_rung <- $cslf.doorbells_rung + 1;
+        $ret true;
+    }
+}
+
+$struct: I2cSpiBusFrame {
+    bool is_spi;
+    uint16 addr;
+    bool read_dir;
+    uint32 clock_khz;
+    $list[uint8] payload;
+}
+
+$impl: I2cSpiBusFrame {
+    $fn: i2c_write(addr7: uint16, clk_khz: uint32, data: $list[uint8]) -> I2cSpiBusFrame {
+        $ret I2cSpiBusFrame {
+            is_spi: false,
+            addr: addr7 & 127,
+            read_dir: false,
+            clock_khz: clk_khz,
+            payload: data
+        };
+    }
+
+    $fn: spi_xfer(cs_id: uint16, clk_khz: uint32, tx: $list[uint8]) -> I2cSpiBusFrame {
+        $ret I2cSpiBusFrame {
+            is_spi: true,
+            addr: cs_id,
+            read_dir: false,
+            clock_khz: clk_khz,
+            payload: tx
+        };
+    }
+
+    $mtd: smbus_pec_crc8() -> uint8 {
+        $var: uint8 crc <- 0;
+        $var: uint8 addr_byte <- ($cslf.addr << 1);
+        $if ($cslf.read_dir) { addr_byte <- addr_byte | 1; }
+        $var: $list[uint8] stream <- [addr_byte];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.payload.len()) { stream.push($cslf.payload[i]); i <- i + 1; }
+        i <- 0;
+        $while (i < stream.len()) {
+            crc <- crc ^ stream[i];
+            $var: uint32 b <- 0;
+            $while (b < 8) {
+                $if ((crc & 128) != 0) {
+                    crc <- ((crc << 1) ^ 7) & 255;
+                } $else {
+                    crc <- (crc << 1) & 255;
+                }
+                b <- b + 1;
+            }
+            i <- i + 1;
+        }
+        $ret crc;
+    }
+}
+
+$fn: hw_hw_polyglot_smoke_test() -> bool {
+    $var: Avx512MaskRegister m1 <- Avx512MaskRegister::from_u64(170, 8);
+    $var: SimdLane256I32 v1 <- SimdLane256I32::splat(3);
+    $var: SimdLane256I32 v2 <- SimdLane256I32::splat(4);
+    $var: SimdLane256I32 vsum <- v1.add(v2);
+    $var: ArmSvePredicateReg sve <- ArmSvePredicateReg::whilelt(32, 4, 5, 8);
+    $var: RiscvRvvConfigState rvv <- RiscvRvvConfigState::new(256);
+    $var: uint32 vl <- rvv.vsetvl(20, 32, 8);
+    $var: LinuxPmuCounterGroup pmu <- LinuxPmuCounterGroup::new(3, 2);
+    $var: uint64 scaled <- pmu.update_reading(1000, 200, 100);
+    $var: NvmeQueuePairDoorbell nvme <- NvmeQueuePairDoorbell::new(1, 4);
+    nvme.advance_sq_tail(2);
+    $var: bool cq_ok <- nvme.consume_cq_entry(true);
+    $ret m1.popcnt() == 4 && vsum.horizontal_sum() == 56 && sve.cntp() == 3 && vl == 8 && scaled == 2000 && cq_ok;
+}
+
+$export: $all;

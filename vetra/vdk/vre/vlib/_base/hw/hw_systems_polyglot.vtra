@@ -1,0 +1,366 @@
+$lang: 6;
+# ============================================================================
+# VETRA POLYGLOT SYSTEMS HARDWARE & ACCELERATORS (hw/hw_systems_polyglot.vtra)
+# Migrating Java (VectorSpecies), Go (x/sys/cpu, netip.Prefix), Rust
+# (embedded-hal GPIO, smoltcp Cubic/BBR), JS/TS (WASM SIMD128, WebGPU),
+# Python (socket CMSG), and R (BLAS threads) + FPU status register.
+# ============================================================================
+
+$import: ./core;
+
+$const: uint32 _HWS_CPU_AVX2 <- 1;
+$const: uint32 _HWS_CPU_AVX512F <- 2;
+$const: uint32 _HWS_CPU_NEON <- 4;
+$const: uint32 _HWS_CPU_SVE <- 8;
+$const: uint32 _HWS_CPU_AES <- 16;
+
+$struct: JavaVectorSpeciesMask {
+    uint32 element_bits;
+    uint32 vector_bits;
+    uint32 lane_count;
+    uint64 mask_bits;
+}
+
+$impl: JavaVectorSpeciesMask {
+    $fn: new(elem_bits: uint32, vec_bits: uint32) -> JavaVectorSpeciesMask {
+        $var: uint32 lanes <- vec_bits / elem_bits;
+        $ret JavaVectorSpeciesMask {
+            element_bits: elem_bits,
+            vector_bits: vec_bits,
+            lane_count: lanes,
+            mask_bits: 0
+        };
+    }
+
+    $mtd: index_in_range(offset: uint64, limit: uint64) -> uint32 {
+        $var: uint64 m <- 0;
+        $var: uint32 active <- 0;
+        $var: uint32 i <- 0;
+        $while (i < $cslf.lane_count && i < 64) {
+            $if (offset + i < limit) {
+                m <- m | (1 << i);
+                active <- active + 1;
+            }
+            i <- i + 1;
+        }
+        $cslf.mask_bits <- m;
+        $ret active;
+    }
+
+    $mtd: first_true() -> uint32 {
+        $var: uint32 i <- 0;
+        $while (i < $cslf.lane_count && i < 64) {
+            $if ((($cslf.mask_bits >> i) & 1) == 1) { $ret i; }
+            i <- i + 1;
+        }
+        $ret $cslf.lane_count;
+    }
+}
+
+$struct: GoCpuFeatureMatrix {
+    uint32 arch_id;
+    uint64 feature_flags;
+    uint32 cache_line_bytes;
+}
+
+$impl: GoCpuFeatureMatrix {
+    $fn: new(arch: uint32, cl_bytes: uint32) -> GoCpuFeatureMatrix {
+        $ret GoCpuFeatureMatrix { arch_id: arch, feature_flags: 0, cache_line_bytes: cl_bytes };
+    }
+
+    $mtd: enable_feature(flag: uint64) -> uint64 {
+        $cslf.feature_flags <- $cslf.feature_flags | flag;
+        $ret $cslf.feature_flags;
+    }
+
+    $mtd: has_all(required_mask: uint64) -> bool {
+        $ret ($cslf.feature_flags & required_mask) == required_mask;
+    }
+}
+
+$struct: GoNetipAddrPrefix {
+    uint32 ipv4_addr;
+    uint8 prefix_len;
+    bool valid;
+}
+
+$impl: GoNetipAddrPrefix {
+    $fn: from_v4(a: uint8, b: uint8, c: uint8, d: uint8, bits: uint8) -> GoNetipAddrPrefix {
+        $var: uint32 ip <- (a << 24) | (b << 16) | (c << 8) | d;
+        $var: bool ok <- bits <= 32;
+        $ret GoNetipAddrPrefix { ipv4_addr: ip, prefix_len: bits, valid: ok };
+    }
+
+    $mtd: mask_u32() -> uint32 {
+        $if ($cslf.prefix_len == 0) { $ret 0; }
+        $if ($cslf.prefix_len >= 32) { $ret 4294967295; }
+        $var: uint32 shift <- 32 - $cslf.prefix_len;
+        $ret (4294967295 << shift) & 4294967295;
+    }
+
+    $mtd: masked_network() -> uint32 {
+        $ret $cslf.ipv4_addr & $cslf.mask_u32();
+    }
+
+    $mtd: contains_ip(ip: uint32) -> bool {
+        $if (!$cslf.valid) { $ret false; }
+        $var: uint32 m <- $cslf.mask_u32();
+        $ret (ip & m) == ($cslf.ipv4_addr & m);
+    }
+}
+
+$struct: RustEmbeddedHalGpio {
+    uint16 pin_num;
+    bool is_output;
+    bool level_high;
+    uint32 pull_mode;
+    uint64 toggle_count;
+}
+
+$impl: RustEmbeddedHalGpio {
+    $fn: new_output(pin: uint16, initial_high: bool) -> RustEmbeddedHalGpio {
+        $ret RustEmbeddedHalGpio {
+            pin_num: pin,
+            is_output: true,
+            level_high: initial_high,
+            pull_mode: 0,
+            toggle_count: 0
+        };
+    }
+
+    $mtd: set_high() -> bool {
+        $if (!$cslf.is_output) { $ret false; }
+        $if (!$cslf.level_high) {
+            $cslf.level_high <- true;
+            $cslf.toggle_count <- $cslf.toggle_count + 1;
+        }
+        $ret true;
+    }
+
+    $mtd: set_low() -> bool {
+        $if (!$cslf.is_output) { $ret false; }
+        $if ($cslf.level_high) {
+            $cslf.level_high <- false;
+            $cslf.toggle_count <- $cslf.toggle_count + 1;
+        }
+        $ret true;
+    }
+
+    $mtd: toggle() -> bool {
+        $if (!$cslf.is_output) { $ret false; }
+        $cslf.level_high <- !$cslf.level_high;
+        $cslf.toggle_count <- $cslf.toggle_count + 1;
+        $ret $cslf.level_high;
+    }
+}
+
+$struct: RustSmoltcpCubicBbr {
+    uint64 cwnd_bytes;
+    uint64 ssthresh_bytes;
+    uint64 mss_bytes;
+    uint64 min_rtt_us;
+    uint64 pacing_bps;
+    uint32 state_mode;
+}
+
+$impl: RustSmoltcpCubicBbr {
+    $fn: new(mss: uint64, init_cwnd_pkts: uint64) -> RustSmoltcpCubicBbr {
+        $ret RustSmoltcpCubicBbr {
+            cwnd_bytes: mss * init_cwnd_pkts,
+            ssthresh_bytes: 65536,
+            mss_bytes: mss,
+            min_rtt_us: 10000,
+            pacing_bps: 1000000,
+            state_mode: 0
+        };
+    }
+
+    $mtd: on_ack(acked_bytes: uint64, rtt_us: uint64) -> uint64 {
+        $if (rtt_us > 0 && rtt_us < $cslf.min_rtt_us) {
+            $cslf.min_rtt_us <- rtt_us;
+        }
+        $if ($cslf.cwnd_bytes < $cslf.ssthresh_bytes) {
+            $cslf.cwnd_bytes <- $cslf.cwnd_bytes + acked_bytes;
+        } $else {
+            $var: uint64 inc <- ($cslf.mss_bytes * acked_bytes) / $cslf.cwnd_bytes;
+            $if (inc == 0) { inc <- 1; }
+            $cslf.cwnd_bytes <- $cslf.cwnd_bytes + inc;
+        }
+        $if ($cslf.min_rtt_us > 0) {
+            $cslf.pacing_bps <- ($cslf.cwnd_bytes * 1000000) / $cslf.min_rtt_us;
+        }
+        $ret $cslf.cwnd_bytes;
+    }
+
+    $mtd: on_congestion_event() -> uint64 {
+        # Cubic beta = 0.7 -> 7/10
+        $cslf.ssthresh_bytes <- ($cslf.cwnd_bytes * 7) / 10;
+        $if ($cslf.ssthresh_bytes < $cslf.mss_bytes * 2) {
+            $cslf.ssthresh_bytes <- $cslf.mss_bytes * 2;
+        }
+        $cslf.cwnd_bytes <- $cslf.ssthresh_bytes;
+        $cslf.state_mode <- 1;
+        $ret $cslf.cwnd_bytes;
+    }
+}
+
+$struct: WasmSimd128Lane {
+    $list[int32] i32x4;
+}
+
+$impl: WasmSimd128Lane {
+    $fn: i32x4_splat(v: int32) -> WasmSimd128Lane {
+        $ret WasmSimd128Lane { i32x4: [v, v, v, v] };
+    }
+
+    $mtd: i32x4_add(other: WasmSimd128Lane) -> WasmSimd128Lane {
+        $ret WasmSimd128Lane {
+            i32x4: [
+                $cslf.i32x4[0] + other.i32x4[0],
+                $cslf.i32x4[1] + other.i32x4[1],
+                $cslf.i32x4[2] + other.i32x4[2],
+                $cslf.i32x4[3] + other.i32x4[3]
+            ]
+        };
+    }
+
+    $mtd: v128_bitmask() -> uint32 {
+        $var: uint32 m <- 0;
+        $var: uint32 i <- 0;
+        $while (i < 4) {
+            $if ($cslf.i32x4[i] < 0) { m <- m | (1 << i); }
+            i <- i + 1;
+        }
+        $ret m;
+    }
+}
+
+$struct: WebGpuDispatchGrid {
+    uint32 workgroup_x;
+    uint32 workgroup_y;
+    uint32 workgroup_z;
+    uint32 size_x;
+    uint32 size_y;
+    uint32 size_z;
+}
+
+$impl: WebGpuDispatchGrid {
+    $fn: new(wx: uint32, wy: uint32, wz: uint32, sx: uint32, sy: uint32, sz: uint32) -> WebGpuDispatchGrid {
+        $ret WebGpuDispatchGrid {
+            workgroup_x: wx,
+            workgroup_y: wy,
+            workgroup_z: wz,
+            size_x: sx,
+            size_y: sy,
+            size_z: sz
+        };
+    }
+
+    $mtd: total_invocations() -> uint64 {
+        $var: uint64 wg <- $cslf.workgroup_x * $cslf.workgroup_y * $cslf.workgroup_z;
+        $var: uint64 ls <- $cslf.size_x * $cslf.size_y * $cslf.size_z;
+        $ret wg * ls;
+    }
+
+    $mtd: within_limits(max_wg_dim: uint32, max_invoc_per_wg: uint32) -> bool {
+        $if ($cslf.workgroup_x > max_wg_dim || $cslf.workgroup_y > max_wg_dim || $cslf.workgroup_z > max_wg_dim) {
+            $ret false;
+        }
+        $var: uint64 ls <- $cslf.size_x * $cslf.size_y * $cslf.size_z;
+        $ret ls <= max_invoc_per_wg;
+    }
+}
+
+$struct: PySocketCmsgAncillary {
+    uint32 cmsg_level;
+    uint32 cmsg_type;
+    $list[uint32] fds;
+}
+
+$impl: PySocketCmsgAncillary {
+    $fn: scm_rights(fd_list: $list[uint32]) -> PySocketCmsgAncillary {
+        $ret PySocketCmsgAncillary { cmsg_level: 1, cmsg_type: 1, fds: fd_list };
+    }
+
+    $mtd: cmsg_space_bytes(align_bytes: uint32) -> uint64 {
+        $var: uint64 hdr_sz <- 16;
+        $var: uint64 payload_sz <- $cslf.fds.len() * 4;
+        $var: uint64 total <- hdr_sz + payload_sz;
+        $var: uint64 a <- align_bytes;
+        $if (a == 0) { a <- 8; }
+        $ret ((total + a - 1) / a) * a;
+    }
+}
+
+$struct: RBlasThreadConfig {
+    uint32 num_threads;
+    uint32 numa_nodes;
+    bool pin_threads;
+}
+
+$impl: RBlasThreadConfig {
+    $fn: new(threads: uint32, numa: uint32, pin: bool) -> RBlasThreadConfig {
+        $var: uint32 t <- threads;
+        $if (t == 0) { t <- 1; }
+        $var: uint32 n <- numa;
+        $if (n == 0) { n <- 1; }
+        $ret RBlasThreadConfig { num_threads: t, numa_nodes: n, pin_threads: pin };
+    }
+
+    $mtd: threads_per_node() -> uint32 {
+        $var: uint32 q <- $cslf.num_threads / $cslf.numa_nodes;
+        $if (q == 0) { $ret 1; }
+        $ret q;
+    }
+}
+
+$struct: FpuEnvStatusRegister {
+    uint32 mxcsr;
+    uint32 exception_flags;
+    uint32 exception_masks;
+    uint32 rounding_mode;
+}
+
+$impl: FpuEnvStatusRegister {
+    $fn: default_ieee754() -> FpuEnvStatusRegister {
+        # Default MXCSR 0x1F80 = 8064 (all 6 exceptions masked, round-to-nearest)
+        $ret FpuEnvStatusRegister {
+            mxcsr: 8064,
+            exception_flags: 0,
+            exception_masks: 63,
+            rounding_mode: 0
+        };
+    }
+
+    $mtd: raise_exception(flag_bit: uint32) -> bool {
+        $cslf.exception_flags <- $cslf.exception_flags | (flag_bit & 63);
+        $cslf.mxcsr <- ($cslf.mxcsr & 4294967232) | $cslf.exception_flags;
+        $var: bool is_masked <- ($cslf.exception_masks & flag_bit) != 0;
+        $ret !is_masked;
+    }
+
+    $mtd: set_rounding_mode(mode: uint32) -> uint32 {
+        $cslf.rounding_mode <- mode & 3;
+        $cslf.mxcsr <- ($cslf.mxcsr & 4294942719) | ($cslf.rounding_mode << 13);
+        $ret $cslf.mxcsr;
+    }
+}
+
+$fn: hw_hw_systems_polyglot_smoke_test() -> bool {
+    $var: JavaVectorSpeciesMask jvm <- JavaVectorSpeciesMask::new(32, 256);
+    $var: uint32 act <- jvm.index_in_range(10, 15);
+    $var: GoCpuFeatureMatrix cpu <- GoCpuFeatureMatrix::new(1, 64);
+    cpu.enable_feature(_HWS_CPU_AVX2 | _HWS_CPU_AES);
+    $var: GoNetipAddrPrefix pfx <- GoNetipAddrPrefix::from_v4(10, 20, 0, 0, 16);
+    $var: uint32 test_ip <- (10 << 24) | (20 << 16) | (5 << 8) | 9;
+    $var: RustEmbeddedHalGpio gpio <- RustEmbeddedHalGpio::new_output(13, false);
+    gpio.toggle();
+    $var: RustSmoltcpCubicBbr bbr <- RustSmoltcpCubicBbr::new(1460, 10);
+    $var: uint64 cwnd <- bbr.on_ack(1460, 5000);
+    $var: WebGpuDispatchGrid grid <- WebGpuDispatchGrid::new(4, 2, 1, 8, 8, 1);
+    $var: FpuEnvStatusRegister fpu <- FpuEnvStatusRegister::default_ieee754();
+    $var: bool trap <- fpu.raise_exception(1);
+    $ret act == 5 && cpu.has_all(_HWS_CPU_AVX2) && pfx.contains_ip(test_ip) && gpio.level_high && cwnd > 14600 && grid.total_invocations() == 512 && !trap;
+}
+
+$export: $all;

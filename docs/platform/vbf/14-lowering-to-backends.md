@@ -14,7 +14,8 @@
 6. [Unsupported Features and Refusal](#6-unsupported-features-and-refusal)
 7. [Linking and Containers](#7-linking-and-containers)
 8. [Determinism of Lowering](#8-determinism-of-lowering)
-9. [Cross-Links](#9-cross-links)
+9. [Unified 64-Bit Domains, UVCF, and `adv-math-calc` Lowering (Additive)](#9-unified-64-bit-domains-uvcf-and-adv-math-calc-lowering-additive)
+10. [Cross-Links](#10-cross-links)
 
 ---
 
@@ -132,7 +133,17 @@ Silent degradation (dropping an operation, weakening an order, replacing a const
 
 Given identical VBF bytes, identical target triple and CPU baseline, identical lowering build id, identical pass bit vector and identical library set, the lowered object and executable bytes are identical (compilation engine Section 1.5, Section 9.4 item 8). The lowering must therefore: (1) use sorted or insertion-ordered maps keyed by stable keys (module path, symbol, generic-argument hash); (2) break register allocation ties by virtual-register number, which for VBF is the value number; (3) iterate functions in uid order (the order of the local `FUNC` rows of `ENTY`, which is the order of the bodies in `FLOW`) and blocks in layout order; (4) commit parallel results in sorted order; (5) never use the module's section sizes, compression choice (VLZ or raw, stored bytes) or debug presence as input (the full hash differs, the core hash does not; lowering depends only on core content and on debug content only when debug emission is requested). The VRE records `core_hash`, target triple, baseline, lowering build id and pass vector with every installed result ([`15-cross-platform-recompilation-procedure.md`](15-cross-platform-recompilation-procedure.md) Section 6).
 
-# 9. Cross-Links
+# 9. Unified 64-Bit Domains, UVCF, and `adv-math-calc` Lowering (Additive)
+
+| Domain / Artifact | Lowering Behaviour |
+| :--- | :--- |
+| **`0x01` Fast-Ctrl & `0x80` User IRQs** | `0x01` (3B ~1–10 cycle Ring-0<->3 Fast-Ctrl for `__pipeline__`/`__vetragot__`/`__vctrl__` governing `n >> 10,000` serial/parallel async tasks + 4B bands/wave desc) and `0x80` (`R3<->R3` + `0x80->0x01` chaining) lower to target runtime task-wave and IRQ dispatch primitives. |
+| **`0x02` `$vmem`, `0x03` Dunders & Kernels, `0x04` Translational Engine** | `0x02` maps to target `$vmem` tiers (`targets.md` Section 2); `0x03` lowers to kernel/dunder ABI stubs; `0x04` drives **Forward** (`Foreign -> VBF/DCVBF -> Machine Code`) lowering into target LIR/MC. |
+| **`0x20–0x24` Consolidated System Domains** | `0x20` Core/ALU/Control/Containers, `0x21` `D_32` Dtypes, `0x22` IO/Formatting, `0x23` Math/Science/Automata/Engines, and `0x24` Fixed Constants (`0x0000–0x00CF`) lower uniformly per target legalization rules. |
+| **`0x84` Containers & `adv-math-calc` DAGs** | `$fn`, `$cls`/`$struct`, `$piecewise`, `$pl`/`$ppl`, `$stmac`, `$tensor`/`$poly` (`0x84`) use `SEMH(43)` (`canonical_dataflow` `h7`/`h3`/`h1`, `D_32` domain/codomain, differentiability, piecewise breakpoints) and `GRAD(42)`/`GRPH(8)`/`INOD(16)`/`ELNK(41)` UVCF DAGs to select fused calculus, transform, discrete/logic, and tensor/poly kernels. |
+| **UVCF Bulk Unpacking** | Large homogeneous `CNST`/`DATA`, tensors, `INOD`/`ELNK` DAG arrays, and `Domain 26` subtype `3` (`N=64`) word streams unpack from `[Count:32 \| Value:32]` + `K*N` payload (`compressed=1` `[codec:16][raw_length:64][frame]`, `1024×` cap) prior to LIR instruction selection. |
+
+# 10. Cross-Links
 
 [`2-relation-to-vir-vmar-and-conversions.md`](2-relation-to-vir-vmar-and-conversions.md) · [`6-operation-set.md`](6-operation-set.md) · [`7-target-independence-and-layout.md`](7-target-independence-and-layout.md) · [`15-cross-platform-recompilation-procedure.md`](15-cross-platform-recompilation-procedure.md) · [`../vdk/10-cross-compilation-and-target-matrices.md`](../vdk/10-cross-compilation-and-target-matrices.md) · [`../../vetra/targets.md`](../../vetra/targets.md) · [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md)
 

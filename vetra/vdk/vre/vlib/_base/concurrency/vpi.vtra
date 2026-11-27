@@ -1,0 +1,70 @@
+$lang: 6;
+# ============================================================================
+# PACKAGE FACADE (vetra/lib/_base/concurrency/vpi.vtra)
+# Spec: docs/std/{core,crypto,cache,systems}/std-*-library.md; docs/engines/memory-safety.md; docs/conventions/imports-and-exports.md §11
+# ============================================================================
+
+$pub $module: core;
+$pub $module: threads;
+$pub $module: futures_executors;
+$pub $module: channels_actors;
+$pub $module: concurrency_ext;
+$pub $module: concurrency_polyglot;
+$pub $module: concurrency_systems_polyglot;
+
+$const: str BASE_CONCURRENCY_PKG_NAME <- "std_base_concurrency";
+$const: uint32 BASE_CONCURRENCY_REEXPORT_COUNT <- 84;
+
+# --- Exhaustive Selective Import from ./core (18 public symbols) ---
+$import: ./core::{
+    CONC_DEFAULT_STACK_BYTES, CONC_MIN_STACK_BYTES, CONC_MAX_RECURSION_DEPTH,
+    CONC_DEFAULT_GRAIN_SIZE, ConcError, ThreadPriority, FutureStatus, CpuAffinityMask,
+    conc_error_code, $state_cnc_created, $state_cnc_runnable, $state_cnc_running,
+    $state_cnc_parked, $state_cnc_detached, $state_cnc_panicked, $state_cnc_joined,
+    conc_thread_lifecycle_fsm, concurrency_core_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./threads (7 public symbols) ---
+$import: ./threads::{
+    conc_hardware_concurrency, ThreadBuilder, Thread, JThread, ThreadLocalStorage,
+    NumaAffinityPolicy, concurrency_threads_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./futures_executors (10 public symbols) ---
+$import: ./futures_executors::{
+    SharedFuture, Future, Promise, PackagedTask, ThreadPoolExecutor, WorkStealingPool,
+    par_for_range, par_reduce_range, async_spawn, concurrency_futures_executors_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./channels_actors (7 public symbols) ---
+$import: ./channels_actors::{
+    BoundedMpmcChannel, UnboundedMpscChannel, OneshotChannel, BroadcastChannel, WatchChannel,
+    SelectMultiplexer, concurrency_channels_actors_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./concurrency_ext (12 public symbols) ---
+$import: ./concurrency_ext::{
+    ActorMailbox, ActorSupervisorTree, ForkJoinTaskPool, ParallelChunkSplitter,
+    BarrierPhaseCoordinator, ReadCopyUpdateDomain, QuiescentStateReclaimer, ScopedThreadGroup,
+    AsyncMutexQueue, AsyncSemaphoreQueue, TimeoutRaceCombinator,
+    concurrency_concurrency_ext_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./concurrency_polyglot (15 public symbols) ---
+$import: ./concurrency_polyglot::{
+    ForkJoinWorkQueue, CompletableFutureDag, FlowSubmissionPublisher, AkkaActorSupervision,
+    JsWebWorkerPort, JsBroadcastChannelBus, JsWebLockManager, PyThreadPoolExecutor,
+    PyProcessPoolTracker, PyBiasedRefcountSlot, RFutureClusterRegistry, RParallelForkScheduler,
+    RcppParallelGrainSplitter, RMiraiDaemonRouter, concurrency_concurrency_polyglot_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./concurrency_systems_polyglot (15 public symbols) ---
+$import: ./concurrency_systems_polyglot::{
+    CppStopTokenSource, CppJthreadController, TbbFlowGraphNode, TbbLimiterNode,
+    OmpScheduleChunker, GoErrGroup, GoSingleflightGroup, GoSelectCasePermuter, GoFanOutPipeline,
+    RayonSplitThief, CrossbeamArrayChannel, CrossbeamSelectOp, ActixMailboxRouter,
+    FlumeMpmcQueue, concurrency_concurrency_systems_polyglot_smoke_test
+};
+
+$export: $all;
+# exports: end

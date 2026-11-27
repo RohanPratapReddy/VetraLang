@@ -21,6 +21,7 @@
 13. [Errors](#13-errors)
 14. [Cross-Links](#14-cross-links)
 15. [GPU Device Addenda (add-only)](#15-gpu-device-addenda-add-only-pending-convention-r15-poly-09-r15-poly-10)
+16. [Unified 64-Bit Framing, `0x04` Translational Engine, and `0x82`–`0x84` Polyglot Containers (Additive)](#16-unified-64-bit-framing-0x04-translational-engine-and-0x82-0x84-polyglot-containers-additive)
 
 ---
 
@@ -286,3 +287,16 @@ No new numeric code is introduced by this file: structural failures are `ERR_INT
 | limits | kernels per module `2^16`; parameters per kernel 255; payloads per kernel 16; `GPUM` size `2^26`; `FPAY` limits of Section 12 apply unchanged to device payloads | - | |
 
 Canonical form and hashing (Section 10) extend as follows: `GPUM` rows are in `uid` order, payload rows ascending by `(target_id, isa_level)`, a module with device payloads hashes them like any `FPAY` row; the **seal** (vvm 33 Section 8) binds payload bytes and the pins of the producing providers.
+
+---
+
+# 16. Unified 64-Bit Framing, `0x04` Translational Engine, and `0x82`–`0x84` Polyglot Containers (Additive)
+
+The polyglot sections above integrate with the **Unified 64-Bit (8-Byte) Word Framing** (`[Byte 7 MSB Classifier:8 (bits[63:56]) | Bytes 6..4 Header:24 (bits[55:32]) | Bytes 3..0 Payload/IDs:32 (bits[31:0])]`, UVCF `Domain 26` subtype `3`, `N=64`):
+
+| Aspect | Specification |
+| :--- | :--- |
+| **`0x04` Translational Engine Modes** | Governs **Pure Vetra**, **Mixed (Vetra + Foreign)**, and **Pure Foreign** units across two symmetric pipelines: **Forward** (`Foreign -> VBF/DCVBF -> Machine Code`, lowering `PGLM`/`FTYP`/`FRIT`/`FPAY`/`GPUM` into native/device code) and **Reverse** (`Vetra/VBF/DCVBF -> Target Source -> Compile & Exec`, emitting target-language source via `EMHT` and `.vemt` tables). |
+| **`0x82`–`0x84` & `0x85`–`0xFF` Mapping** | `0x82` Dynamic Packages; `0x83` Dynamic Imports (`IMPI`/`FRIT`/`RIMP`); `0x84` Dynamic Modules & Containers (`$mod`/`$struct`/`$cls`/`$fn`/`$trait`/`$enum`/`$stmac`/`$pl`/`$ppl` and Foreign `PGLM`/`GPUM`); `0x85–0xFF` Dynamic Workspace/3rd-Party/FFI/JIT; `0x81` DCVBF Comments/Docstrings/Trivia. |
+| **UVCF Bulk Storage & `FPAY`/`FTYP`** | Large `FPAY` payloads, `FTYP` tables, and `INOD`/`ELNK` DAG arrays use UVCF ([`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)) 8-byte header factoring (`[Count:32 \| Value:32]` + `K*N` payload) with `compressed=1` (`[codec:16][raw_length:64][frame]`, `1024×` cap), `encrypted=1`, and `sealed=1`. |
+| **`0x00` 56-Bit Error Band & `adv-math-calc`** | `PolyglotError` (`E1-1000..E1-1079`) and `GpuTranslateError` (`E1-1100..E1-1139`) encode in the `0x00` 56-bit Error Band (`[0x00:8 \| ns:24 \| local:32]`, `err.vrg`, `ns` `0..16777215`). Foreign math/tensor blocks linked to `0x84` containers carry `SEMH(43)` (`canonical_dataflow` `h7`/`h3`/`h1`, `D_32` (`0x21`) domain/codomain, differentiability, piecewise breakpoints) and `GRAD(42)`/`GRPH(8)`/`INOD(16)`/`ELNK(41)` DAGs. |

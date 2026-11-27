@@ -68,8 +68,10 @@ Entry:
 | text streams | `RTX1` (58) and `RTX2` (59) are entries like any other with `inner_comp 2`; `RTX2` requires `RTX1` in the same module (its VLZ `dict_id 2` primes the decoder with dictionary 1 followed by the `RTX1` plaintext); the `pt_sha256` of each is over the raw text (the decompressed bytes) |
 | `recovery_policy` 0 | `DCVW` may be empty and a conforming agent never releases the sections; the module is still a valid DCVBF module (an explicit "never recoverable by anyone" archive) |
 | `plain_core_hash` | verifier check 18 recomputes it from the core ([`2-relation-to-vbf-and-extension-mechanism.md`](2-relation-to-vbf-and-extension-mechanism.md) Section 6); it is the v2 core hash and therefore includes the import closure |
-| `section_count` | at most 13, a limit kept from version 1; version 2.0 defines ten encrypted kinds (50 to 59), so an entry list is at most 10 long in practice (kinds 60 to 63 are reserved) |
+| `section_count` | at most 13, a limit kept from version 1; version 2.0 defines ten encrypted kinds (50 to 59), so an entry list is at most 10 long in practice (kinds 60 to 63 are reserved in 2.0; revisions 2.1–2.5 assign `60..71` including `RLNK(64)`, `RALT(65)`, `RDER(66)` for `adv-math-calc` DAGs) |
 | `tiers_present` | agrees with the entries; a tier 2 holder holds the master key and can derive tier 1 |
+| UVCF bulk wrapping | large homogeneous recovery arrays (`RAST`/`RTRV`/`RLIT`/`RTX1`/`RTX2`) may be framed as UVCF (`../../conventions/unified-value-container-format.md`) `Domain 26` subtype `3` (`N=64`) with 8-byte header factoring (`[Count:32 \| Value:32]` + `K*N` payload), `compressed=1` (`[codec:16][raw_length:64][frame]`, VLZ `dict_id=1/2`), `encrypted=1` (Tier 1/2 segment AEAD), and `sealed=1` (VSEAL manifest tag `0017`) |
+| 64-bit `0x81` invariance | `0x81` DCVBF trivia/recovery words (`RTRV`/`RLIT`/`RSRC`/`RTX2`) are O(1) strippable without altering `core_hash` or `plain_core_hash` |
 | uniqueness | one entry per kind; `nonce_prefix` values pairwise different |
 | no host data | none of the fields holds a path, name or time |
 

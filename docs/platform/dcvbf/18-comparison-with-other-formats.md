@@ -31,6 +31,7 @@
 | exactness guarantee | none | none | none | none | **three stated levels**, each checked |
 | size of the side data | the map is about the size of the generated code positions (not measured here) | a text file proportional to the number of renamed items (not measured here) | proportional to documents, points and locals (not measured here) | names are small, DWARF is often larger than the code (not measured here) | **MEASURED** for `convert.vtra`: 4299 bytes stored with inner VLZ for a 9468-byte source (about 45 percent; 12,566 bytes raw), before the 16-byte AEAD tag of each section; the tree (`RAST`) is 1600 of them |
 | text compression | none by format | none | optional embedded-source compression | none | one codec, VLZ, with a frozen public dictionary; the recovery text of `convert.vtra` is 3397 bytes raw and 1473 bytes stored |
+| unified framing & bulk storage | none | none | custom stream | LEB128 sections | aligned with Unified 64-Bit (8-Byte) Word Framing (`0x81`–`0x84`) and UVCF bulk storage (`domain 26 subtype 3`, `N = 64`, `compressed=1`/`encrypted=1`/`sealed=1` wrappers for `CNST`/`DATA`, `INOD`/`ELNK`, `RTX1`/`RTX2`) |
 | mixes with obfuscation | yes (used with minifiers) | is the mapping of an obfuscator | n/a | n/a | n/a (names already erased by VBF; this is recovery, not obfuscation) |
 
 # 2. Reading the Table

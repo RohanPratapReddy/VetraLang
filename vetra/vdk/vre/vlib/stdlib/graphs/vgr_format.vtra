@@ -1,0 +1,238 @@
+$lang: 6;
+# ============================================================================
+# VGR BINARY GRAPH FORMAT (vetra/lib/stdlib/graphs/vgr_format.vtra)
+# 64B header, CSR topology, LOUDS succinct tree, columnar props, zero-copy I/O, slicing.
+# ============================================================================
+
+$import: ./core;
+
+$struct: VgrFileHeader64 {
+    uint32 magic;
+    uint16 version;
+    uint16 flags;
+    uint64 node_count;
+    uint64 edge_count;
+    uint64 section_count;
+    uint64 payload_bytes;
+    uint32 header_crc32;
+}
+
+$impl: VgrFileHeader64 {
+    $fn: new(node_count: uint64, edge_count: uint64, section_count: uint64, payload_bytes: uint64) -> VgrFileHeader64 {
+        $var: uint32 crc <- ((node_count ^ edge_count ^ payload_bytes) & 0xFFFFFFFF) as uint32;
+        $ret VgrFileHeader64 {
+            magic: VGR_MAGIC_U32,
+            version: VGR_VERSION_U16,
+            flags: 0,
+            node_count: node_count,
+            edge_count: edge_count,
+            section_count: section_count,
+            payload_bytes: payload_bytes,
+            header_crc32: crc
+        };
+    }
+
+    $mtd: validate() -> bool {
+        $ret $cslf.magic == VGR_MAGIC_U32 && $cslf.version == VGR_VERSION_U16;
+    }
+
+    $mtd: total_file_bytes() -> uint64 {
+        $ret VGR_HEADER_SIZE + vgr_align_up($cslf.payload_bytes, VGR_SECTION_ALIGN);
+    }
+}
+
+$struct: VgrCsrTopologyStore {
+    uint64 num_nodes;
+    $list[uint64] row_offsets;
+    $list[uint64] col_indices;
+    $list[float64] edge_weights;
+}
+
+$impl: VgrCsrTopologyStore {
+    $fn: new(num_nodes: uint64) -> VgrCsrTopologyStore {
+        $var: $list[uint64] offs <- [];
+        $var: uint64 i <- 0;
+        $while (i <= num_nodes) {
+            offs.push(0);
+            i <- i + 1;
+        }
+        $ret VgrCsrTopologyStore { num_nodes: num_nodes, row_offsets: offs, col_indices: [], edge_weights: [] };
+    }
+
+    $mtd: add_sorted_edges_for_node(u: uint64, neighbors: $list[uint64], weights: $list[float64]) -> uint64 {
+        $if (u >= $cslf.num_nodes) { $ret 0; }
+        $var: uint64 start <- $cslf.col_indices.len();
+        $cslf.row_offsets[u] <- start;
+        $var: uint64 i <- 0;
+        $while (i < neighbors.len()) {
+            $cslf.col_indices.push(neighbors[i]);
+            $if (i < weights.len()) { $cslf.edge_weights.push(weights[i]); }
+            $else { $cslf.edge_weights.push(1.0); }
+            i <- i + 1;
+        }
+        $cslf.row_offsets[u + 1] <- $cslf.col_indices.len();
+        $ret $cslf.col_indices.len() - start;
+    }
+
+    $mtd: out_degree(u: uint64) -> uint64 {
+        $if (u >= $cslf.num_nodes) { $ret 0; }
+        $ret $cslf.row_offsets[u + 1] - $cslf.row_offsets[u];
+    }
+
+    $mtd: has_edge(u: uint64, v: uint64) -> bool {
+        $if (u >= $cslf.num_nodes) { $ret false; }
+        $var: uint64 start <- $cslf.row_offsets[u];
+        $var: uint64 end <- $cslf.row_offsets[u + 1];
+        $var: uint64 i <- start;
+        $while (i < end) {
+            $if ($cslf.col_indices[i] == v) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: edge_weight(u: uint64, v: uint64) -> float64 {
+        $if (u >= $cslf.num_nodes) { $ret 0.0; }
+        $var: uint64 start <- $cslf.row_offsets[u];
+        $var: uint64 end <- $cslf.row_offsets[u + 1];
+        $var: uint64 i <- start;
+        $while (i < end) {
+            $if ($cslf.col_indices[i] == v && i < $cslf.edge_weights.len()) {
+                $ret $cslf.edge_weights[i];
+            }
+            i <- i + 1;
+        }
+        $ret 0.0;
+    }
+}
+
+$struct: VgrLoudsSuccinctTree {
+    $list[uint8] bits;
+    uint64 node_count;
+}
+
+$impl: VgrLoudsSuccinctTree {
+    $fn: new(bits: $list[uint8], node_count: uint64) -> VgrLoudsSuccinctTree {
+        $ret VgrLoudsSuccinctTree { bits: bits, node_count: node_count };
+    }
+
+    $mtd: rank1(pos: uint64) -> uint64 {
+        $var: uint64 cnt <- 0;
+        $var: uint64 i <- 0;
+        $while (i <= pos && i < $cslf.bits.len()) {
+            $if ($cslf.bits[i] == 1) { cnt <- cnt + 1; }
+            i <- i + 1;
+        }
+        $ret cnt;
+    }
+
+    $mtd: select0(k: uint64) -> uint64 {
+        $var: uint64 zeros <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.bits.len()) {
+            $if ($cslf.bits[i] == 0) {
+                zeros <- zeros + 1;
+                $if (zeros == k) { $ret i; }
+            }
+            i <- i + 1;
+        }
+        $ret $cslf.bits.len();
+    }
+}
+
+$struct: VgrPropertyColumnTable {
+    $list[str] col_names;
+    $list[$list[float64]] f64_cols;
+    $list[str] i64_col_names;
+    $list[$list[int64]] i64_cols;
+    uint64 row_count;
+}
+
+$impl: VgrPropertyColumnTable {
+    $fn: new(row_count: uint64) -> VgrPropertyColumnTable {
+        $ret VgrPropertyColumnTable {
+            col_names: [], f64_cols: [], i64_col_names: [], i64_cols: [], row_count: row_count
+        };
+    }
+
+    $mtd: add_f64_column(name: str, values: $list[float64]) -> bool {
+        $if (values.len() != $cslf.row_count) { $ret false; }
+        $cslf.col_names.push(name);
+        $cslf.f64_cols.push(values);
+        $ret true;
+    }
+
+    $mtd: add_i64_column(name: str, values: $list[int64]) -> bool {
+        $if (values.len() != $cslf.row_count) { $ret false; }
+        $cslf.i64_col_names.push(name);
+        $cslf.i64_cols.push(values);
+        $ret true;
+    }
+
+    $mtd: get_f64(col_idx: uint64, row_idx: uint64) -> float64 {
+        $if (col_idx >= $cslf.f64_cols.len() || row_idx >= $cslf.row_count) { $ret 0.0; }
+        $ret $cslf.f64_cols[col_idx][row_idx];
+    }
+
+    $mtd: get_i64(col_idx: uint64, row_idx: uint64) -> int64 {
+        $if (col_idx >= $cslf.i64_cols.len() || row_idx >= $cslf.row_count) { $ret 0; }
+        $ret $cslf.i64_cols[col_idx][row_idx];
+    }
+}
+
+$struct: VgrZeroCopyReaderWriter {
+    VgrFileHeader64 header;
+    $list[VgrSectionEntry] sections;
+}
+
+$impl: VgrZeroCopyReaderWriter {
+    $fn: open_header(header: VgrFileHeader64) -> VgrZeroCopyReaderWriter {
+        $ret VgrZeroCopyReaderWriter { header: header, sections: [] };
+    }
+
+    $mtd: append_section(kind: VgrSectionKind, byte_len: uint64, crc32: uint32) -> uint64 {
+        $var: uint64 next_off <- VGR_HEADER_SIZE;
+        $if ($cslf.sections.len() > 0) {
+            $var: uint64 last <- $cslf.sections.len() - 1;
+            next_off <- vgr_align_up($cslf.sections[last].end_offset(), VGR_SECTION_ALIGN);
+        }
+        $cslf.sections.push(VgrSectionEntry::new(kind, next_off, byte_len, crc32));
+        $ret next_off;
+    }
+}
+
+$struct: VgrSubgraphSlicer {
+    uint64 max_hops;
+    uint64 max_nodes;
+}
+
+$impl: VgrSubgraphSlicer {
+    $fn: new(max_hops: uint64, max_nodes: uint64) -> VgrSubgraphSlicer {
+        $ret VgrSubgraphSlicer { max_hops: max_hops, max_nodes: max_nodes };
+    }
+
+    $mtd: slice_k_hop_nodes(csr: VgrCsrTopologyStore, seed_node: uint64) -> $list[uint64] {
+        $var: $list[uint64] visited <- [seed_node];
+        $if (seed_node >= csr.num_nodes) { $ret visited; }
+        $var: uint64 start <- csr.row_offsets[seed_node];
+        $var: uint64 end <- csr.row_offsets[seed_node + 1];
+        $var: uint64 i <- start;
+        $while (i < end && visited.len() < $cslf.max_nodes) {
+            visited.push(csr.col_indices[i]);
+            i <- i + 1;
+        }
+        $ret visited;
+    }
+}
+
+$fn: graphs_vgr_format_smoke_test() -> bool {
+    $var: VgrFileHeader64 hdr <- VgrFileHeader64::new(3, 2, 1, 128);
+    $var: VgrCsrTopologyStore csr <- VgrCsrTopologyStore::new(3);
+    $var: uint64 deg0 <- csr.add_sorted_edges_for_node(0, [1, 2], [1.0, 2.0]);
+    $var: VgrLoudsSuccinctTree louds <- VgrLoudsSuccinctTree::new([1, 0, 1, 1, 0], 3);
+    $var: VgrSubgraphSlicer slicer <- VgrSubgraphSlicer::new(1, 10);
+    $var: $list[uint64] sub <- slicer.slice_k_hop_nodes(csr, 0);
+    $ret hdr.validate() && deg0 == 2 && csr.out_degree(0) == 2 && louds.rank1(2) == 2 && sub.len() == 3;
+}
+
+$export: $all;

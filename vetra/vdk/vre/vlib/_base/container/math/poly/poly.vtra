@@ -1,0 +1,178 @@
+$lang: 6;
+# ============================================================================
+# VETRA $poly CONTAINER (Monomial, Chebyshev, Legendre, Laguerre, Hermite)
+# File: vetra/vdk/vre/vlib/_base/container/math/poly/poly.vtra
+# VBF Registration: 0x23000000_00020000 (Geometry & Polynomials 0x0002)
+# ============================================================================
+
+$const: uint64 POLY_VBF_WORD64 <- 0x2300000000020000;
+
+@error_band("E14840..E14859")
+$enum: PolyError : uint16 {
+    OK                   = 0,
+    ERR_POLY_EMPTY       = 14840,
+    ERR_POLY_DIV_ZERO    = 14841,
+    ERR_POLY_NO_CONVERGE = 14842
+}
+
+$enum: PolyBasis : uint8 {
+    Monomial  = 0,
+    Chebyshev = 1,
+    Legendre  = 2,
+    Laguerre  = 3,
+    Hermite   = 4
+}
+
+$struct: PolyF64 {
+    PolyBasis      basis;
+    $list[float64] coeffs; // c_0 + c_1 x + ... + c_n x^n
+}
+
+$impl: PolyF64 {
+    $fn: from_coeffs(basis: PolyBasis, coeffs: $list[float64]) -> Result[PolyF64, PolyError] {
+        $if (coeffs.len() == 0) {
+            $ret Result[PolyF64, PolyError]::Err(PolyError::ERR_POLY_EMPTY);
+        }
+        $ret Result[PolyF64, PolyError]::Ok(PolyF64 { basis: basis, coeffs: coeffs });
+    }
+
+    $fn: from_roots(roots: &$list[float64]) -> PolyF64 {
+        $var: $list[float64] c <- [1.0];
+        $var: uint64 i <- 0;
+        $while (i < roots.len()) {
+            $var: float64 r <- roots[i];
+            $var: $list[float64] nxt <- [];
+            $var: uint64 k <- 0;
+            $while (k <= c.len()) { nxt.push(0.0); k <- k + 1; }
+            k <- 0;
+            $while (k < c.len()) {
+                nxt[k] <- nxt[k] - r * c[k];
+                nxt[k + 1] <- nxt[k + 1] + c[k];
+                k <- k + 1;
+            }
+            c <- nxt;
+            i <- i + 1;
+        }
+        $ret PolyF64 { basis: PolyBasis::Monomial, coeffs: c };
+    }
+
+    $mtd: degree() -> uint64 {
+        $if ($cslf.coeffs.len() == 0) { $ret 0; }
+        $ret $cslf.coeffs.len() - 1;
+    }
+
+    $mtd: eval(x: float64) -> float64 {
+        $if ($cslf.coeffs.len() == 0) { $ret 0.0; }
+        $if ($cslf.basis == PolyBasis::Chebyshev) {
+            # Clenshaw recurrence
+            $var: float64 b_k1 <- 0.0;
+            $var: float64 b_k2 <- 0.0;
+            $var: uint64 k <- $cslf.coeffs.len();
+            $while (k > 1) {
+                k <- k - 1;
+                $var: float64 b_k <- $cslf.coeffs[k] + 2.0 * x * b_k1 - b_k2;
+                b_k2 <- b_k1;
+                b_k1 <- b_k;
+            }
+            $ret $cslf.coeffs[0] + x * b_k1 - b_k2;
+        }
+        # Horner's method for Monomial
+        $var: float64 acc <- $cslf.coeffs[$cslf.coeffs.len() - 1];
+        $var: uint64 i <- $cslf.coeffs.len() - 1;
+        $while (i > 0) {
+            i <- i - 1;
+            acc <- acc * x + $cslf.coeffs[i];
+        }
+        $ret acc;
+    }
+
+    $mtd: add(other: &PolyF64) -> PolyF64 {
+        $var: uint64 n <- $cslf.coeffs.len();
+        $if (other.coeffs.len() > n) { n <- other.coeffs.len(); }
+        $var: $list[float64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $var: float64 a <- 0.0;
+            $var: float64 b <- 0.0;
+            $if (i < $cslf.coeffs.len()) { a <- $cslf.coeffs[i]; }
+            $if (i < other.coeffs.len()) { b <- other.coeffs[i]; }
+            out.push(a + b);
+            i <- i + 1;
+        }
+        $ret PolyF64 { basis: $cslf.basis, coeffs: out };
+    }
+
+    $mtd: mul(other: &PolyF64) -> PolyF64 {
+        $var: uint64 n <- $cslf.coeffs.len() + other.coeffs.len() - 1;
+        $var: $list[float64] out <- [];
+        $var: uint64 k <- 0;
+        $while (k < n) { out.push(0.0); k <- k + 1; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.coeffs.len()) {
+            $var: uint64 j <- 0;
+            $while (j < other.coeffs.len()) {
+                out[i + j] <- out[i + j] + $cslf.coeffs[i] * other.coeffs[j];
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        $ret PolyF64 { basis: $cslf.basis, coeffs: out };
+    }
+
+    $mtd: diff() -> PolyF64 {
+        $if ($cslf.coeffs.len() <= 1) {
+            $ret PolyF64 { basis: $cslf.basis, coeffs: [0.0] };
+        }
+        $var: $list[float64] out <- [];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.coeffs.len()) {
+            out.push($cslf.coeffs[i] * (i as float64));
+            i <- i + 1;
+        }
+        $ret PolyF64 { basis: $cslf.basis, coeffs: out };
+    }
+
+    $mtd: integrate(c_const: float64) -> PolyF64 {
+        $var: $list[float64] out <- [c_const];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.coeffs.len()) {
+            out.push($cslf.coeffs[i] / ((i + 1) as float64));
+            i <- i + 1;
+        }
+        $ret PolyF64 { basis: $cslf.basis, coeffs: out };
+    }
+
+    $mtd: newton_root(x0: float64, tol: float64, max_iter: uint32) -> Result[float64, PolyError] {
+        $var: PolyF64 dp <- $cslf.diff();
+        $var: float64 x <- x0;
+        $var: uint32 it <- 0;
+        $while (it < max_iter) {
+            $var: float64 fx <- $cslf.eval(x);
+            $var: float64 abs_fx <- fx;
+            $if (abs_fx < 0.0) { abs_fx <- -abs_fx; }
+            $if (abs_fx <= tol) { $ret Result[float64, PolyError]::Ok(x); }
+            $var: float64 dfx <- dp.eval(x);
+            $if (dfx == 0.0) { $ret Result[float64, PolyError]::Err(PolyError::ERR_POLY_DIV_ZERO); }
+            x <- x - fx / dfx;
+            it <- it + 1;
+        }
+        $ret Result[float64, PolyError]::Err(PolyError::ERR_POLY_NO_CONVERGE);
+    }
+
+    $mtd: encode_vbf_word64() -> uint64 {
+        $ret POLY_VBF_WORD64;
+    }
+}
+
+$fn: poly_lib_smoke_test() -> bool {
+    # (x - 1)(x - 3) = x^2 - 4x + 3
+    $var: PolyF64 p <- PolyF64::from_roots(&[1.0, 3.0]);
+    $if (p.degree() != 2 || p.eval(1.0) != 0.0 || p.eval(3.0) != 0.0) { $ret false; }
+    $var: PolyF64 dp <- p.diff();
+    $if (dp.eval(2.0) != 0.0) { $ret false; }
+    $var: float64 r <- p.newton_root(4.0, 1e-9, 32).unwrap();
+    $ret r > 2.9999 && r < 3.0001 && p.encode_vbf_word64() == POLY_VBF_WORD64;
+}
+
+$export: $all;
+

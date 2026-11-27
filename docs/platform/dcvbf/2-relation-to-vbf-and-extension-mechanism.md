@@ -29,6 +29,27 @@
 | canonical-form rules (minimal integers, sorted or dense tables, no empty sections, no hash tables stored) | [`../vbf/9-canonical-form-and-determinism.md`](../vbf/9-canonical-form-and-determinism.md) | apply to every recovery section; sparse key columns are delta coded as `key - previous - 1` |
 | verifier, check list and error `ERR_INTERP_BYTECODE_VERIFY` | [`../vbf/13-verifier-rules-and-errors.md`](../vbf/13-verifier-rules-and-errors.md) | extended by one check (Section 6) |
 | global limits | [`../vbf/3-container-header-and-section-table.md`](../vbf/3-container-header-and-section-table.md) | recovery sections obey them (2^31 - 1 per section, ratio cap 1024) |
+| UVCF bulk container | [`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md) | 8-byte header factoring (`[Count:32 \| Value:32]` + `K*N` payload) for large homogeneous recovery arrays (`RAST`/`RTRV`/`RLIT`/`RTX1`/`RTX2`), `Domain 26` subtype `3` (`N=64`), `compressed=1` (`[codec:16][raw_length:64][frame]`, VLZ `dict_id=1/2`), `encrypted=1`, `sealed=1` (tag `0017`) |
+
+## 1.1 Unified 64-Bit (8-Byte) Operational Word Framing
+
+DCVBF aligns with the Unified 64-Bit (8-Byte) VBF/DCVBF operational word (`operational-bytecodes-v14.xlsx`, `Header Classifier` & `VBF & DCVBF Spec` Tables 1 & 4–12):
+
+```text
+[ Byte 7 MSB Classifier:8 (bits[63:56]) | Bytes 6..4 Header:24 (bits[55:32]) | Bytes 3..0 Payload/IDs:32 (bits[31:0]) ]
+```
+
+| Classifier | Band / Role | DCVBF Relation |
+| :-: | :--- | :--- |
+| `0x00` | 56-bit Error Band (`[0x00:8 \| ns:24 \| local:32]`, `err.vrg`) | maps `DcvbfError` (`E7680..E7699`) |
+| `0x01`–`0x04` | `0x01` Signals/Syscalls/`SIGTERM`/IRQs · `0x02` `$vmem` Control · `0x03` Dunders & Kernels · `0x04` Translational Engine | core execution/lowering; untouched by recovery stripping |
+| `0x05`–`0x7F` | `0x05–0x1F` Reserved (`27`) · `0x20–0x24` 5 System Domains · `0x25–0x7F` Free Sys (`91`) | system-reserved / free system bands |
+| `0x80` | User Custom IRQs (`R3<->R3` + `0x01` chaining) | user IRQ dispatch |
+| `0x81` | DCVBF Comments, Docstrings, Trivia & Source-Recovery Annotations | `RTRV`/`RLIT`/`RSRC`/`RTX2`; **O(1) strippable without altering `core_hash`** |
+| `0x82` | Dynamic Packages (Pure Vetra, Mixed, Pure Foreign) | package provenance & recovery metadata |
+| `0x83` | Dynamic Imports (`IMPI`/`FRIT`/`RIMP`) | binds `RIMP` to core `IMPI`/`FRIT` import closure |
+| `0x84` | Dynamic Modules & Containers (`$mod`/`$struct`/`$cls`/`$fn`/`$trait`/`$enum`/`$stmac`/`$pl`/`$ppl`/Foreign `PGLM`/`GPUM`) | structural recovery & `adv-math-calc` DAGs (`RALT`/`RDER`/`RLNK`/`RAST`) |
+| `0x85–0xFF` | Dynamic Workspace/3rd-Party/FFI/JIT | workspace, FFI, and JIT recovery extensions |
 
 # 2. The Extension Points Used
 
@@ -67,6 +88,8 @@ Kinds 48 to 63 (all assigned since 2.1) are assigned by this set (VBF reserves t
 | 63 | `RPAR` | partial-module recovery | yes | 2 | no | same |
 
 | 64 | `RLNK` | recovery links keyed by VBF inode id (kind number PENDING CONVENTION, band exhausted) | yes | 1 | no | [`21-recovery-inode-links.md`](21-recovery-inode-links.md) |
+| 65 | `RALT` | alternative source segments of function entities (`adv-math-calc` / `SEMH` `canonical_dataflow`) | yes | 1 | no | [`22-alternative-source-forms.md`](22-alternative-source-forms.md) |
+| 66 | `RDER` | derivative segment source links (`adv-math-calc` / `GRAD`) | yes | 1 | no | [`22-alternative-source-forms.md`](22-alternative-source-forms.md) |
 | 68 | `RFBL` | foreign blocks: text, header, pins (add-only, revision 2.5) | yes | 2 | no | [`24-foreign-recovery-records.md`](24-foreign-recovery-records.md) |
 | 69 | `RFMP` | foreign span map | yes | 1 | no | same |
 | 70 | `RFNM` | foreign names and spelling | yes | 1 | no | same |

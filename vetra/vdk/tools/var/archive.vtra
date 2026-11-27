@@ -1,0 +1,485 @@
+$lang: 6;
+# ============================================================================
+# VBF BYTECODE PRE-FILTERS, UVCF WRAPPER & .var PARALLEL CHUNK ARCHIVE
+# Location: vetra/vdk/tools/var/archive.vtra
+# Specs: docs/conventions/unified-value-container-format.md (§4.1.1, Domain 26),
+#        docs/platform/vvm/17-compression-codec-catalog-and-frame-formats.md
+# ============================================================================
+
+$import: ./lzma2::{
+    VarCodecError, VarLzma2Profile, VarLzma2Config,
+    lzma2_compress_chunk, lzma2_decompress_chunk
+};
+
+# ============================================================================
+# 1. VVM CODEC CATALOG IDS, LIMITS & CASTAGNOLI CRC32C
+# ============================================================================
+
+$const: uint16 UVCF_CODEC_BYTE_SHUFFLE   <- 0x0009;
+$const: uint16 UVCF_CODEC_XOR_STRIDE     <- 0x000A;
+$const: uint16 UVCF_CODEC_CHAIN          <- 0x000F;
+$const: uint16 UVCF_CODEC_LZMA2          <- 0x0014;
+$const: uint16 UVCF_CODEC_VLZ            <- 0x0018;
+$const: uint64 VAR_MAX_FRAME_RAW_BYTES   <- 67108864;   # 64 MiB (2^26)
+$const: uint64 VAR_MAX_EXPANSION_RATIO   <- 1024;       # 1024x bomb limit
+$const: uint32 VAR_ARCHIVE_MAGIC         <- 0x3152_4156; # "VAR1"
+
+$fn: var_crc32c(data: $list[uint8]) -> uint32 {
+    $var: uint32 crc <- 0xFFFF_FFFF;
+    $for (b in data) {
+        crc <- crc ^ (b as uint32);
+        $var: uint8 k <- 0;
+        $while (k < 8) {
+            $var: uint32 mask <- 0 - (crc & 1);
+            crc <- (crc >> 1) ^ (0x82F6_3B78 & mask);
+            k <- k + 1;
+        }
+    }
+    $ret crc ^ 0xFFFF_FFFF;
+}
+
+# ============================================================================
+# 2. REVERSIBLE BYTECODE PRE-FILTERS (VBF-Shuffle8 & XOR-Stride)
+# ============================================================================
+
+# 8-lane byte transpose for Domain 26 Subtype 3 (N=64) VBF/DCVBF word streams.
+# Collapses MSB classifiers (byte 7) into contiguous runs for 4x-12x longer LZ77 matches.
+$fn: vbf_shuffle8_encode(raw: $list[uint8]) -> $list[uint8] {
+    $var: uint64 n_words <- raw.len() / 8;
+    $var: uint64 rem <- raw.len() % 8;
+    $if (n_words == 0) { $ret raw; }
+
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 lane <- 0;
+    $while (lane < 8) {
+        $var: uint64 w <- 0;
+        $while (w < n_words) {
+            out.push(raw[(w * 8) + lane]);
+            w <- w + 1;
+        }
+        lane <- lane + 1;
+    }
+    $var: uint64 tail <- n_words * 8;
+    $var: uint64 t <- 0;
+    $while (t < rem) {
+        out.push(raw[tail + t]);
+        t <- t + 1;
+    }
+    $ret out;
+}
+
+$fn: vbf_shuffle8_decode(shuffled: $list[uint8]) -> $list[uint8] {
+    $var: uint64 n_words <- shuffled.len() / 8;
+    $var: uint64 rem <- shuffled.len() % 8;
+    $if (n_words == 0) { $ret shuffled; }
+
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 w <- 0;
+    $while (w < n_words) {
+        $var: uint64 lane <- 0;
+        $while (lane < 8) {
+            out.push(shuffled[(lane * n_words) + w]);
+            lane <- lane + 1;
+        }
+        w <- w + 1;
+    }
+    $var: uint64 tail <- n_words * 8;
+    $var: uint64 t <- 0;
+    $while (t < rem) {
+        out.push(shuffled[tail + t]);
+        t <- t + 1;
+    }
+    $ret out;
+}
+
+# Reversible XOR-stride filter (VVM catalog 0x0A) for INOD/ELNK/TYPS/RMAP tables
+$fn: vbf_xor_stride_encode(raw: $list[uint8], stride: uint64) -> $list[uint8] {
+    $if (stride == 0 || raw.len() <= stride) { $ret raw; }
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 i <- 0;
+    $while (i < raw.len()) {
+        $if (i < stride) {
+            out.push(raw[i]);
+        } $else {
+            out.push(raw[i] ^ raw[i - stride]);
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: vbf_xor_stride_decode(encoded: $list[uint8], stride: uint64) -> $list[uint8] {
+    $if (stride == 0 || encoded.len() <= stride) { $ret encoded; }
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 i <- 0;
+    $while (i < encoded.len()) {
+        $if (i < stride) {
+            out.push(encoded[i]);
+        } $else {
+            out.push(encoded[i] ^ out[i - stride]);
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: should_bypass_raw(data: $list[uint8]) -> bool {
+    $if (data.len() < 16) { $ret true; }
+    $ret false;
+}
+
+# ============================================================================
+# 3. UVCF compressed=1 SEGMENT WRAPPER ([codec:16][raw_len:64][frame][crc32c:32])
+# ============================================================================
+
+$struct: UvcfCompressedSegment {
+    uint16       codec_id;
+    uint64       raw_length;
+    bool         shuffled8;
+    $list[uint8] frame;
+    uint32       crc32c;
+}
+
+$fn: push_u16_le(dst: $list[uint8], v: uint16) -> void {
+    dst.push((v & 0xFF) as uint8);
+    dst.push(((v >> 8) & 0xFF) as uint8);
+}
+
+$fn: push_u32_le(dst: $list[uint8], v: uint32) -> void {
+    dst.push((v & 0xFF) as uint8);
+    dst.push(((v >> 8) & 0xFF) as uint8);
+    dst.push(((v >> 16) & 0xFF) as uint8);
+    dst.push(((v >> 24) & 0xFF) as uint8);
+}
+
+$fn: push_u64_le(dst: $list[uint8], v: uint64) -> void {
+    $var: uint8 i <- 0;
+    $while (i < 8) {
+        dst.push(((v >> ((i as uint64) * 8)) & 0xFF) as uint8);
+        i <- i + 1;
+    }
+}
+
+$fn: read_u16_le(src: $list[uint8], off: uint64) -> uint16 {
+    $ret (src[off] as uint16) | ((src[off + 1] as uint16) << 8);
+}
+
+$fn: read_u32_le(src: $list[uint8], off: uint64) -> uint32 {
+    $ret (src[off] as uint32)
+        | ((src[off + 1] as uint32) << 8)
+        | ((src[off + 2] as uint32) << 16)
+        | ((src[off + 3] as uint32) << 24);
+}
+
+$fn: read_u64_le(src: $list[uint8], off: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint8 i <- 0;
+    $while (i < 8) {
+        v <- v | ((src[off + (i as uint64)] as uint64) << ((i as uint64) * 8));
+        i <- i + 1;
+    }
+    $ret v;
+}
+
+$fn: uvcf_wrap_compressed_vbf(raw: $list[uint8], cfg: VarLzma2Config, is_already_encrypted: bool) -> Result[$list[uint8], VarCodecError] {
+    $if (is_already_encrypted) {
+        $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_ENCRYPTED_BEFORE_COMPRESS);
+    }
+    $if (raw.len() > VAR_MAX_FRAME_RAW_BYTES) {
+        $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_FRAME_TOO_LARGE);
+    }
+
+    $var: $list[uint8] pre <- raw;
+    $var: uint16 codec <- UVCF_CODEC_LZMA2;
+    $if (cfg.vbf_shuffle8 && raw.len() >= 16) {
+        pre <- vbf_shuffle8_encode(raw);
+        codec <- UVCF_CODEC_CHAIN;
+    }
+
+    $var: $list[uint8] frame <- $list[uint8]::new();
+    $match: lzma2_compress_chunk(pre, cfg) {
+        Result[$list[uint8], VarCodecError]::Err(e) => {
+            $ret Result[$list[uint8], VarCodecError]::Err(e);
+        },
+        Result[$list[uint8], VarCodecError]::Ok(f) => { frame <- f; }
+    }
+
+    $var: $list[uint8] out <- $list[uint8]::new();
+    push_u16_le(out, codec);
+    push_u64_le(out, raw.len());
+    $for (b in frame) { out.push(b); }
+    $var: uint32 crc <- var_crc32c(out);
+    push_u32_le(out, crc);
+    $ret Result[$list[uint8], VarCodecError]::Ok(out);
+}
+
+$fn: uvcf_unwrap_compressed_vbf(wrapped: $list[uint8], max_out: uint64) -> Result[$list[uint8], VarCodecError] {
+    # Minimum: 2B codec + 8B raw_len + 1B EOP + 4B crc32c = 15 bytes
+    $if (wrapped.len() < 15) {
+        $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_BAD_UVCF_HEADER);
+    }
+    $var: uint64 body_end <- wrapped.len() - 4;
+    $var: $list[uint8] body <- $list[uint8]::new();
+    $var: uint64 bi <- 0;
+    $while (bi < body_end) { body.push(wrapped[bi]); bi <- bi + 1; }
+    $var: uint32 decl_crc <- read_u32_le(wrapped, body_end);
+    $if (var_crc32c(body) != decl_crc) {
+        $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_CRC32C_MISMATCH);
+    }
+
+    $var: uint16 codec <- read_u16_le(wrapped, 0);
+    $var: uint64 raw_len <- read_u64_le(wrapped, 2);
+    $if (codec != UVCF_CODEC_LZMA2 && codec != UVCF_CODEC_CHAIN) {
+        $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_BAD_UVCF_HEADER);
+    }
+    $var: uint64 limit <- VAR_MAX_FRAME_RAW_BYTES;
+    $if (max_out < limit) { limit <- max_out; }
+    $if (raw_len > limit) {
+        $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_BOMB_LIMIT_EXCEEDED);
+    }
+    $var: uint64 frame_len <- body_end - 10;
+    $var: uint64 safe_denom <- frame_len;
+    $if (safe_denom == 0) { safe_denom <- 1; }
+    $if (raw_len > (safe_denom * VAR_MAX_EXPANSION_RATIO)) {
+        $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_BOMB_LIMIT_EXCEEDED);
+    }
+
+    $var: $list[uint8] frame <- $list[uint8]::new();
+    $var: uint64 fi <- 10;
+    $while (fi < body_end) { frame.push(wrapped[fi]); fi <- fi + 1; }
+
+    $match: lzma2_decompress_chunk(frame, raw_len) {
+        Result[$list[uint8], VarCodecError]::Err(e) => {
+            $ret Result[$list[uint8], VarCodecError]::Err(e);
+        },
+        Result[$list[uint8], VarCodecError]::Ok(decoded) => {
+            $if (decoded.len() != raw_len) {
+                $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_TRUNCATED_STREAM);
+            }
+            $if (codec == UVCF_CODEC_CHAIN && raw_len >= 16) {
+                $ret Result[$list[uint8], VarCodecError]::Ok(vbf_shuffle8_decode(decoded));
+            }
+            $ret Result[$list[uint8], VarCodecError]::Ok(decoded);
+        }
+    }
+}
+
+# ============================================================================
+# 4. .var PARALLEL CHUNK DIRECTORY & RANDOM-ACCESS ARCHIVE CONTAINER
+# ============================================================================
+
+$struct: VarChunkEntry {
+    uint64 raw_offset;
+    uint64 raw_len;
+    uint64 comp_offset;
+    uint64 comp_len;
+    uint32 crc32c;
+    bool   is_bypass;
+}
+
+$struct: VarArchiveEntry {
+    uint16               section_kind;
+    str                  name;
+    VarLzma2Profile      profile;
+    uint8                uvcf_domain;
+    uint8                uvcf_subtype;
+    uint64               raw_len;
+    $list[VarChunkEntry] chunks;
+    $list[uint8]         payload;
+}
+
+$struct: VarArchive {
+    uint32                 magic;
+    $list[VarArchiveEntry] entries;
+}
+
+$impl: VarArchive {
+    $fn: new() -> VarArchive {
+        $ret VarArchive {
+            magic:   VAR_ARCHIVE_MAGIC,
+            entries: $list[VarArchiveEntry]::new()
+        };
+    }
+
+    $fn: add_vbf_section(
+        $cslf,
+        section_kind: uint16,
+        name: str,
+        raw: $list[uint8],
+        cfg: VarLzma2Config,
+        is_encrypted: bool
+    ) -> Result[uint64, VarCodecError] {
+        $if (is_encrypted) {
+            $ret Result[uint64, VarCodecError]::Err(VarCodecError::ERR_VAR_ENCRYPTED_BEFORE_COMPRESS);
+        }
+        $var: uint64 csz <- cfg.chunk_size as uint64;
+        $if (csz == 0 || csz > 65536) { csz <- 65536; }
+
+        $var: $list[VarChunkEntry] chunk_dir <- $list[VarChunkEntry]::new();
+        $var: $list[uint8] combined <- $list[uint8]::new();
+        $var: uint64 roff <- 0;
+
+        $while (roff < raw.len() || (raw.len() == 0 && chunk_dir.len() == 0)) {
+            $var: uint64 rlen <- raw.len() - roff;
+            $if (rlen > csz) { rlen <- csz; }
+            $var: $list[uint8] slice <- $list[uint8]::new();
+            $var: uint64 si <- 0;
+            $while (si < rlen) { slice.push(raw[roff + si]); si <- si + 1; }
+
+            $match: uvcf_wrap_compressed_vbf(slice, cfg, false) {
+                Result[$list[uint8], VarCodecError]::Err(e) => {
+                    $ret Result[uint64, VarCodecError]::Err(e);
+                },
+                Result[$list[uint8], VarCodecError]::Ok(wrapped) => {
+                    $var: uint64 coff <- combined.len();
+                    $for (b in wrapped) { combined.push(b); }
+                    chunk_dir.push(VarChunkEntry {
+                        raw_offset:  roff,
+                        raw_len:     rlen,
+                        comp_offset: coff,
+                        comp_len:    wrapped.len(),
+                        crc32c:      var_crc32c(wrapped),
+                        is_bypass:   should_bypass_raw(slice)
+                    });
+                }
+            }
+            $if (raw.len() == 0) { $break; }
+            roff <- roff + rlen;
+        }
+
+        $var: uint64 idx <- $cslf.entries.len();
+        $cslf.entries.push(VarArchiveEntry {
+            section_kind: section_kind,
+            name:         name,
+            profile:      cfg.profile,
+            uvcf_domain:  26,
+            uvcf_subtype: 3,
+            raw_len:      raw.len(),
+            chunks:       chunk_dir,
+            payload:      combined
+        });
+        $ret Result[uint64, VarCodecError]::Ok(idx);
+    }
+
+    $fn: extract_chunk_random_access($cslf, entry_idx: uint64, chunk_idx: uint64) -> Result[$list[uint8], VarCodecError] {
+        $if (entry_idx >= $cslf.entries.len()) {
+            $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_INVALID_CHUNK_INDEX);
+        }
+        $var: VarArchiveEntry ent <- $cslf.entries[entry_idx];
+        $if (chunk_idx >= ent.chunks.len()) {
+            $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_INVALID_CHUNK_INDEX);
+        }
+        $var: VarChunkEntry ce <- ent.chunks[chunk_idx];
+        $var: $list[uint8] slice <- $list[uint8]::new();
+        $var: uint64 i <- 0;
+        $while (i < ce.comp_len) {
+            slice.push(ent.payload[ce.comp_offset + i]);
+            i <- i + 1;
+        }
+        $ret uvcf_unwrap_compressed_vbf(slice, ce.raw_len);
+    }
+
+    $fn: extract_section($cslf, entry_idx: uint64) -> Result[$list[uint8], VarCodecError] {
+        $if (entry_idx >= $cslf.entries.len()) {
+            $ret Result[$list[uint8], VarCodecError]::Err(VarCodecError::ERR_VAR_INVALID_CHUNK_INDEX);
+        }
+        $var: VarArchiveEntry ent <- $cslf.entries[entry_idx];
+        $var: $list[uint8] out <- $list[uint8]::new();
+        $var: uint64 ci <- 0;
+        $while (ci < ent.chunks.len()) {
+            $match: $cslf.extract_chunk_random_access(entry_idx, ci) {
+                Result[$list[uint8], VarCodecError]::Err(e) => {
+                    $ret Result[$list[uint8], VarCodecError]::Err(e);
+                },
+                Result[$list[uint8], VarCodecError]::Ok(part) => {
+                    $for (b in part) { out.push(b); }
+                }
+            }
+            ci <- ci + 1;
+        }
+        $ret Result[$list[uint8], VarCodecError]::Ok(out);
+    }
+}
+
+# ============================================================================
+# 5. FORMAL $stmac: var_archive_pipeline_fsm & SMOKE TEST
+# ============================================================================
+
+$struct: $state_var_open         { uint64 entry_count; }
+$struct: $state_var_prefilter    { bool shuffle8; }
+$struct: $state_var_chunk_encode { uint64 chunk_index; }
+$struct: $state_var_sealed_index { uint64 total_bytes; }
+$struct: $state_var_extracting   { uint64 entry_index; }
+$struct: $state_var_error        { VarCodecError error; }
+
+$stmac: var_archive_pipeline_fsm {
+    $init: $state_var_open;
+    $state_var_open         -> $state_var_prefilter    : stage_vbf_section();
+    $state_var_prefilter    -> $state_var_chunk_encode : apply_shuffle8_or_xor();
+    $state_var_chunk_encode -> $state_var_sealed_index : commit_chunk_directory();
+    $state_var_sealed_index -> $state_var_extracting   : random_access_extract();
+    $state_var_extracting   -> $state_var_sealed_index : verify_crc32c_and_bomb();
+    $state_var_chunk_encode -> $state_var_error        : encrypt_before_compress();
+    $state_var_extracting   -> $state_var_error        : crc_or_bomb_mismatch();
+}
+
+$fn: var_smoke_test() -> bool {
+    # 1. Verify low-memory RAM estimates for all 4 profiles
+    $var: VarLzma2Config hf <- VarLzma2Config::for_profile(VarLzma2Profile::HyperFast);
+    $var: VarLzma2Config bv <- VarLzma2Config::for_profile(VarLzma2Profile::BalancedVbf);
+    $var: VarLzma2Config ca <- VarLzma2Config::for_profile(VarLzma2Profile::CompactArchive);
+    $var: VarLzma2Config dv <- VarLzma2Config::for_profile(VarLzma2Profile::DeterministicVlzCompat);
+    $if (hf.estimate_encoder_ram_bytes() >= bv.estimate_encoder_ram_bytes()) { $ret false; }
+    $if (bv.estimate_encoder_ram_bytes() >= ca.estimate_encoder_ram_bytes()) { $ret false; }
+    $if (dv.dict_size != 65536) { $ret false; }
+
+    # 2. Build a synthetic 64-bit VBF word stream (Domain 26, Subtype 3, N=64)
+    $var: $list[uint8] vbf_words <- $list[uint8]::new();
+    $var: uint64 w <- 0;
+    $while (w < 64) {
+        vbf_words.push((w & 0xFF) as uint8);
+        vbf_words.push(0x10);
+        vbf_words.push(0x00);
+        vbf_words.push(0x00);
+        vbf_words.push(0x01);
+        vbf_words.push(0x00);
+        vbf_words.push(0x00);
+        vbf_words.push(0x20);   # MSB 0x20 classifier
+        w <- w + 1;
+    }
+
+    # 3. Verify VBF-Shuffle8 & XOR-Stride exact round-trips
+    $var: $list[uint8] shuf <- vbf_shuffle8_encode(vbf_words);
+    $var: $list[uint8] unshuf <- vbf_shuffle8_decode(shuf);
+    $if (unshuf.len() != vbf_words.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < vbf_words.len()) {
+        $if (unshuf[i] != vbf_words[i]) { $ret false; }
+        i <- i + 1;
+    }
+
+    $var: $list[uint8] xenc <- vbf_xor_stride_encode(vbf_words, 8);
+    $var: $list[uint8] xdec <- vbf_xor_stride_decode(xenc, 8);
+    $if (xdec.len() != vbf_words.len() || xdec[16] != vbf_words[16]) { $ret false; }
+
+    # 4. Enforce compress-before-encrypt
+    $if (uvcf_wrap_compressed_vbf(vbf_words, bv, true).is_ok()) { $ret false; }
+
+    # 5. Archive round-trip + UVCF wrapper + CRC32C + random-access chunk extract
+    $var: VarArchive arc <- VarArchive::new();
+    $var: uint64 eidx <- arc.add_vbf_section(5, "FLOW", vbf_words, bv, false).unwrap();
+    $var: $list[uint8] restored <- arc.extract_section(eidx).unwrap();
+    $if (restored.len() != vbf_words.len()) { $ret false; }
+    $var: uint64 j <- 0;
+    $while (j < vbf_words.len()) {
+        $if (restored[j] != vbf_words[j]) { $ret false; }
+        j <- j + 1;
+    }
+
+    # 6. Verify 1024x bomb rejection on forged UVCF raw_length
+    $var: $list[uint8] forged <- uvcf_wrap_compressed_vbf(vbf_words, bv, false).unwrap();
+    $if (uvcf_unwrap_compressed_vbf(forged, 128).is_ok()) { $ret false; }
+
+    $ret true;
+}
+

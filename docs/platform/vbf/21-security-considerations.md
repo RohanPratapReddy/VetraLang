@@ -38,7 +38,8 @@
 | :--- | :--- | :--- | :--- |
 | parser memory corruption | crafted lengths, counts, offsets | all offsets and counts range-checked before use; counts checked against remaining bytes before allocation; the verifier is written in the memory-safe Vetra subset; fuzzing ([`20-conformance-and-test-plan.md`](20-conformance-and-test-plan.md)) | implementation bugs |
 | denial of service by size | huge counts, deep types, enormous functions | global and per-function limits ([`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) Section 8, [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) Section 5), policy overrides downwards, wall-clock budget | lowering time is not bounded by verification (Section 10) |
-| decompression bomb | tiny compressed section, huge raw | ratio cap 1024, per-section and total caps, streaming decode with output bound, VLZ virtual-byte and history rules (Section 4) | none beyond the caps |
+| decompression bomb | tiny compressed section, huge raw | ratio cap 1024, per-section and total caps, streaming decode with output bound, VLZ virtual-byte and history rules; UVCF `compressed=1` `raw_length` guard checked before allocation (Section 4) | none beyond the caps |
+| `0x80 -> 0x01` privilege boundary | untrusted `0x80` User Custom IRQ (`R3<->R3`) chaining into `0x01` Ring-0<->3 Fast-Ctrl (`__pipeline__`/`__vetragot__`/`__vctrl__`) | strict Ring-3/Ring-0 capability and verifier mediation on `0x80->0x01` transitions; reserved classifiers `0x05–0x1F` rejected fail-closed (Section 11) | policy |
 | VLZ decoder attack | a stream that makes the decoder read, copy or allocate beyond bounds, or that decodes differently on two decoders | the decoder checks listed in Section 4.2 (rule `V1.13`); the stream format and the normative reference encoder are byte-exact, so two decoders must agree; test vectors | implementation bugs |
 | verifier algorithmic attack | irreducible CFG forcing quadratic dominance, deep type nesting | dominator pass limit 8, type depth 64, linear checks | policy must still bound function size |
 | type confusion in lowering | module passes a weak verifier but violates an invariant of the back end | the verifier proves the full typing and dominance rules; the lowering re-runs the VIR verifier (`ERR_COMP_IR_VERIFY_FAILED`) after reading | gaps between the two verifiers are bugs |
@@ -81,6 +82,7 @@
 | per-section raw size | at most `2^31 - 1`, subject to policy |
 | total raw size | at most 2 GiB, subject to policy; the default VRE policy is much lower (a design default of tens to hundreds of MiB for rematerialization, set in the policy file) |
 | output bound | the decoder stops at `raw_size` and fails if the stream would produce more or less; a stream whose `raw_len` field disagrees with `raw_size` is rejected |
+| UVCF `raw_length` guard | for **UVCF** bulk segments (`compressed = 1`, `[codec:16][raw_length:64][frame]`, [`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md) Section 4.1.1), the decoder bounds `raw_length` against the `1024×` ratio cap and profile/policy limits **before** allocating or decompressing, and never trusts the inner codec frame's own size field |
 | nesting | no compressed section may contain a container, archive or nested VBF; sections are flat byte streams |
 | time | the verifier, parser and decoders are linear; a wall-clock budget aborts with `ERR_INTERP_TIMEOUT` |
 | memory | peak memory bounded by a small multiple of the module's raw size plus per-function tables; `ERR_INTERP_MEMORY_LIMIT` beyond the policy |
@@ -182,6 +184,8 @@ The lowering pipeline (instruction selection, register allocation, emission, lin
 # 11. Capabilities and Natives
 
 A native import declares its capability class; the verifier's `native` check rejects classes the session does not grant, and the call is checked again at call time ([`../vvm/8-native-interface-and-system-call-bridge.md`](../vvm/8-native-interface-and-system-call-bridge.md) Section 4). VBF has no raw system call, no inline machine code and no instruction that bypasses the import table, so the set of host services a module can request is **exactly** its import table (the `NATIVE` entries of `IMPI`), which a policy can inspect before lowering.
+
+In the **Unified 64-Bit (8-Byte) Word Framing**, classifier `0x80` (User Custom IRQs) is strictly confined to `R3<->R3` user-space dispatch. Any `0x80 -> 0x01` chaining into Ring-0<->3 Fast-Ctrl (`__pipeline__`/`__vetragot__`/`__vctrl__`) crosses the Ring-3/Ring-0 privilege boundary and is gated by verifier capability checks and `__vctrl__` mediation: untrusted `0x80` words cannot forge `0x01` kernel signals, syscalls, `SIGTERM`, or wave descriptors. Reserved classifiers (`0x05–0x1F`) are rejected fail-closed at verification.
 
 # 12. Recommendations
 

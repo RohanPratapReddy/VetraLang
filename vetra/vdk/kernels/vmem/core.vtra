@@ -1,0 +1,429 @@
+$lang: 6;
+# ============================================================================
+# VETRA UNIFIED MEMORY ($vmem) CORE, SAFETY, RESILIENCE & BACKENDS
+# Location: vetra/vdk/kernels/vmem/core.vtra
+# Specs: memory-safety.md, memory-safety-build-plan.md (Waves A..F)
+# NOTE: Zero dunder-based kernels live here (all dunders live in ../priority/)
+# ============================================================================
+
+$import: ../../../vre/vlib/_base/errors/errors::{ vrg_pack_error_word64 };
+$import: ../../../vre/vlib/_base/mem/core::{
+    VmemCtrlWord0x02, pack_vmem_ctrl_word0x02, unpack_vmem_ctrl_word0x02
+};
+
+# ============================================================================
+# 1. COMPLETE $vmem ERROR BANDS (MSB 0x00 56-bit)
+# ============================================================================
+
+@error_band("E8300..E8379")
+$enum: VmemSafetyError : uint16 {
+    OK                                  = 0,
+    # Core $vmem / Ownership / Borrow / GOT / ECC / Ckpt (E8300..E8317)
+    ERR_VMEM_OUT_OF_MEMORY              = 8300,
+    ERR_VMEM_DOUBLE_FREE                = 8301,
+    ERR_VMEM_USE_AFTER_FREE             = 8302,
+    ERR_VMEM_OUT_OF_BOUNDS              = 8303,
+    ERR_VMEM_BORROW_CONFLICT            = 8304,
+    ERR_VMEM_NULL_OR_UNINIT             = 8305,
+    ERR_VMEM_FORBIDDEN_GOT_ACCESS       = 8306,
+    ERR_VMEM_ALIAS_MUTATION_BLOCKED     = 8307,
+    ERR_VMEM_GOT_EPOCH_EXPIRED          = 8308,
+    ERR_VMEM_ALIGNMENT_VIOLATION        = 8309,
+    ERR_VMEM_TIER_EXHAUSTED             = 8310,
+    ERR_VMEM_COMPACTION_BUSY            = 8311,
+    ERR_VMEM_ECC_DUE_FATAL              = 8312,
+    ERR_VMEM_CKPT_PRETRIM_FAILED        = 8313,
+    ERR_VMEM_CKPT_SEAL_FAILED           = 8314,
+    ERR_VMEM_CROSS_DEVICE_RACE          = 8315,
+    ERR_VMEM_LEAK_DETECTED              = 8316,
+    ERR_VMEM_ATOMIC_GATE_TIMEOUT        = 8317,
+    # Policy, Pin, Lease, Migration & Portable Backends (E8340..E8379)
+    ERR_VMEM_INVALID_ADDR_MODE          = 8340,
+    ERR_VMEM_HANDLE_STALE               = 8341,
+    ERR_VMEM_PIN_ACTIVE_CANNOT_MIGRATE  = 8342,
+    ERR_VMEM_PIN_OVERFLOW               = 8343,
+    ERR_VMEM_LEASE_EXPIRED              = 8344,
+    ERR_VMEM_POLICY_VIOLATION           = 8345,   # $secret spill / dedup / compress forbidden
+    ERR_VMEM_FALLBACK_CHAIN_EXHAUSTED   = 8346,
+    ERR_VMEM_BACKEND_UNSUPPORTED        = 8347,
+    ERR_VMEM_PERM_READ_DENIED           = 8348,
+    ERR_VMEM_PERM_WRITE_DENIED          = 8349,
+    ERR_VMEM_PERM_EXEC_DENIED           = 8350,
+    ERR_VMEM_FREE_ONLY_INVARIANT        = 8351,
+    ERR_VMEM_CAPABILITY_PROBE_FAILED    = 8352,
+    # Borrow-Checker / Lifetime Cross-Band Hooks
+    ERR_BC_USE_AFTER_MOVE               = 382,
+    ERR_BC_LIFETIME_EXCEEDED            = 401,
+    ERR_BC_MUTABLE_ALIAS_CONFLICT       = 502,
+    ERR_BC_IMMUTABLE_MUTATE             = 2104
+}
+
+$fn: vmem_error_to_vbf_word64(err: VmemSafetyError, ns24: uint32) -> uint64 {
+    $match: vrg_pack_error_word64(ns24, (err as uint16) as uint32) {
+        Result[uint64, int64]::Ok(w)  => { $ret w; },
+        Result[uint64, int64]::Err(_) => { $ret (err as uint16) as uint64; }
+    }
+}
+
+# ============================================================================
+# 2. 256-BIT UNIVERSAL ADDRESSING & 6 CANONICAL TIERS (Wave A)
+# ============================================================================
+
+$enum: VmemAddrMode : uint8 {
+    Compact64   = 0,
+    Medium128   = 1,
+    Extended256 = 2
+}
+
+$enum: VmemTier : uint8 {
+    Tier0Cache   = 0,   # CPU/GPU L1-L3 Cache
+    Tier1Vram    = 1,   # GPU HBM3 VRAM (incl. $tier1_secure_sram)
+    Tier2Dram    = 2,   # Host DDR5 RAM
+    Tier3Cxl     = 3,   # CXL 3.0 Far Memory
+    Tier4Zram    = 4,   # Compressed ZRAM
+    Tier5Storage = 5    # NVMe Direct Storage
+}
+
+$struct: VmemAddr256 {
+    VmemAddrMode mode;
+    uint64       w0_offset;      # bits [63:0]
+    uint64       w1_arena_id;    # bits [127:64]
+    uint64       w2_node_id;     # bits [191:128]
+    uint64       w3_fabric_tag;  # bits [255:192]
+}
+
+$impl: VmemAddr256 {
+    $fn: compact(offset: uint64) -> VmemAddr256 {
+        $ret VmemAddr256 {
+            mode:          VmemAddrMode::Compact64,
+            w0_offset:     offset,
+            w1_arena_id:   0,
+            w2_node_id:    0,
+            w3_fabric_tag: 0
+        };
+    }
+
+    $fn: extended(offset: uint64, arena_id: uint64, node_id: uint64, fabric_tag: uint64) -> VmemAddr256 {
+        $ret VmemAddr256 {
+            mode:          VmemAddrMode::Extended256,
+            w0_offset:     offset,
+            w1_arena_id:   arena_id,
+            w2_node_id:    node_id,
+            w3_fabric_tag: fabric_tag
+        };
+    }
+}
+
+# ============================================================================
+# 3. PERMISSION MATRIX, $secret ISOLATION & ALLOCATION HANDLE (Wave B)
+# ============================================================================
+
+$struct: VmemPerms {
+    bool read;
+    bool write;
+    bool exec;
+    bool is_secret;
+    bool allow_spill;
+    bool allow_dedup;
+    bool allow_compress;
+}
+
+$impl: VmemPerms {
+    $fn: standard_rw() -> VmemPerms {
+        $ret VmemPerms {
+            read:           true,
+            write:          true,
+            exec:           false,
+            is_secret:      false,
+            allow_spill:    true,
+            allow_dedup:    true,
+            allow_compress: true
+        };
+    }
+
+    # $secret objects NEVER spill, NEVER deduplicate, NEVER compress
+    $fn: secret_sealed() -> VmemPerms {
+        $ret VmemPerms {
+            read:           true,
+            write:          true,
+            exec:           false,
+            is_secret:      true,
+            allow_spill:    false,
+            allow_dedup:    false,
+            allow_compress: false
+        };
+    }
+}
+
+$struct: VmemHandle {
+    uint64      handle_id;
+    VmemAddr256 addr;
+    uint64      size_bytes;
+    VmemTier    tier;
+    VmemPerms   perms;
+    uint32      pin_count;
+    uint64      epoch;
+    bool        freed;
+    uint32      crc32c;
+}
+
+# ============================================================================
+# 4. PIN GUARD, MIGRATION LEASE & DETERMINISTIC FALLBACK CHAINS (Wave C)
+# ============================================================================
+
+$struct: PinGuard {
+    uint64 handle_id;
+    uint64 lease_epoch;
+    bool   active;
+}
+
+$struct: MigrationLease {
+    uint64   lease_id;
+    uint64   handle_id;
+    VmemTier src_tier;
+    VmemTier dst_tier;
+    uint64   expires_tick;
+    bool     committed;
+}
+
+$fn: next_fallback_tier(cur: VmemTier) -> Option[VmemTier] {
+    $match: cur {
+        VmemTier::Tier0Cache   => { $ret Option[VmemTier]::Some(VmemTier::Tier1Vram); },
+        VmemTier::Tier1Vram    => { $ret Option[VmemTier]::Some(VmemTier::Tier2Dram); },
+        VmemTier::Tier2Dram    => { $ret Option[VmemTier]::Some(VmemTier::Tier3Cxl); },
+        VmemTier::Tier3Cxl     => { $ret Option[VmemTier]::Some(VmemTier::Tier4Zram); },
+        VmemTier::Tier4Zram    => { $ret Option[VmemTier]::Some(VmemTier::Tier5Storage); },
+        VmemTier::Tier5Storage => { $ret Option[VmemTier]::None; }
+    }
+}
+
+# ============================================================================
+# 5. PORTABLE BACKENDS & CAPABILITY PROBE (Wave F)
+# ============================================================================
+
+$struct: BackendCapabilities {
+    bool has_cpu_cache;
+    bool has_gpu_vram;
+    bool has_cxl3;
+    bool has_zram;
+    bool has_nvme_direct;
+    bool has_hw_ecc;
+    bool has_mpk_pkru;
+}
+
+$fn: probe_backend_capabilities() -> BackendCapabilities {
+    $ret BackendCapabilities {
+        has_cpu_cache:   true,
+        has_gpu_vram:    true,
+        has_cxl3:        true,
+        has_zram:        true,
+        has_nvme_direct: true,
+        has_hw_ecc:      true,
+        has_mpk_pkru:    true
+    };
+}
+
+# ============================================================================
+# 6. $boot_hot_ckpt_zone ATOMIC CHECKPOINT & $vmem CONTROLLER
+# ============================================================================
+
+$struct: HotCheckpointSlot {
+    uint64 slot_epoch;
+    uint64 live_bytes;
+    uint64 crc32c_tag;
+    bool   valid;
+}
+
+$struct: VmemController {
+    BackendCapabilities caps;
+    uint64              next_handle_id;
+    uint64              current_epoch;
+    uint64              current_tick;
+    uint64              allocated_bytes;
+    uint64              dram_budget_bytes;
+    $list[VmemHandle]   handles;
+    HotCheckpointSlot   hot_ckpt;
+}
+
+$impl: VmemController {
+    $fn: new(dram_budget_bytes: uint64) -> VmemController {
+        $ret VmemController {
+            caps:              probe_backend_capabilities(),
+            next_handle_id:    1,
+            current_epoch:     1,
+            current_tick:      1,
+            allocated_bytes:   0,
+            dram_budget_bytes: dram_budget_bytes,
+            handles:           $list[VmemHandle]::new(),
+            hot_ckpt:          HotCheckpointSlot { slot_epoch: 0, live_bytes: 0, crc32c_tag: 0, valid: false }
+        };
+    }
+
+    $fn: alloc($cslf, size_bytes: uint64, tier: VmemTier, perms: VmemPerms) -> Result[VmemHandle, VmemSafetyError] {
+        $if (size_bytes == 0) {
+            $ret Result[VmemHandle, VmemSafetyError]::Err(VmemSafetyError::ERR_VMEM_NULL_OR_UNINIT);
+        }
+        $if (perms.is_secret && (tier == VmemTier::Tier4Zram || tier == VmemTier::Tier5Storage)) {
+            $ret Result[VmemHandle, VmemSafetyError]::Err(VmemSafetyError::ERR_VMEM_POLICY_VIOLATION);
+        }
+        $var: uint64 hid <- $cslf.next_handle_id;
+        $cslf.next_handle_id <- $cslf.next_handle_id + 1;
+        $var: VmemHandle h <- VmemHandle {
+            handle_id:  hid,
+            addr:       VmemAddr256::compact(hid * 4096),
+            size_bytes: size_bytes,
+            tier:       tier,
+            perms:      perms,
+            pin_count:  0,
+            epoch:      $cslf.current_epoch,
+            freed:      false,
+            crc32c:     ((hid ^ size_bytes) & 0xFFFF_FFFF) as uint32
+        };
+        $cslf.allocated_bytes <- $cslf.allocated_bytes + size_bytes;
+        $cslf.handles.push(h);
+        $ret Result[VmemHandle, VmemSafetyError]::Ok(h);
+    }
+
+    $fn: free_handle($cslf, handle_id: uint64) -> Result[bool, VmemSafetyError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.handles.len()) {
+            $var: VmemHandle h <- $cslf.handles[i];
+            $if (h.handle_id == handle_id) {
+                $if (h.freed) {
+                    $ret Result[bool, VmemSafetyError]::Err(VmemSafetyError::ERR_VMEM_DOUBLE_FREE);
+                }
+                $if (h.pin_count > 0) {
+                    $ret Result[bool, VmemSafetyError]::Err(VmemSafetyError::ERR_VMEM_PIN_ACTIVE_CANNOT_MIGRATE);
+                }
+                h.freed <- true;
+                $cslf.allocated_bytes <- $cslf.allocated_bytes - h.size_bytes;
+                $cslf.handles[i] <- h;
+                $ret Result[bool, VmemSafetyError]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, VmemSafetyError]::Err(VmemSafetyError::ERR_VMEM_HANDLE_STALE);
+    }
+
+    $fn: pin($cslf, handle_id: uint64) -> Result[PinGuard, VmemSafetyError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.handles.len()) {
+            $var: VmemHandle h <- $cslf.handles[i];
+            $if (h.handle_id == handle_id) {
+                $if (h.freed) {
+                    $ret Result[PinGuard, VmemSafetyError]::Err(VmemSafetyError::ERR_VMEM_USE_AFTER_FREE);
+                }
+                $if (h.pin_count >= 1024) {
+                    $ret Result[PinGuard, VmemSafetyError]::Err(VmemSafetyError::ERR_VMEM_PIN_OVERFLOW);
+                }
+                h.pin_count <- h.pin_count + 1;
+                $cslf.handles[i] <- h;
+                $ret Result[PinGuard, VmemSafetyError]::Ok(PinGuard {
+                    handle_id:   handle_id,
+                    lease_epoch: $cslf.current_epoch,
+                    active:      true
+                });
+            }
+            i <- i + 1;
+        }
+        $ret Result[PinGuard, VmemSafetyError]::Err(VmemSafetyError::ERR_VMEM_HANDLE_STALE);
+    }
+
+    $fn: unpin($cslf, guard: PinGuard) -> Result[bool, VmemSafetyError] {
+        $if (!guard.active) {
+            $ret Result[bool, VmemSafetyError]::Err(VmemSafetyError::ERR_VMEM_HANDLE_STALE);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.handles.len()) {
+            $var: VmemHandle h <- $cslf.handles[i];
+            $if (h.handle_id == guard.handle_id && h.pin_count > 0) {
+                h.pin_count <- h.pin_count - 1;
+                $cslf.handles[i] <- h;
+                $ret Result[bool, VmemSafetyError]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, VmemSafetyError]::Err(VmemSafetyError::ERR_VMEM_HANDLE_STALE);
+    }
+
+    $fn: page_migrate($cslf, handle_id: uint64, dst_tier: VmemTier) -> Result[MigrationLease, VmemSafetyError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.handles.len()) {
+            $var: VmemHandle h <- $cslf.handles[i];
+            $if (h.handle_id == handle_id) {
+                $if (h.freed) {
+                    $ret Result[MigrationLease, VmemSafetyError]::Err(VmemSafetyError::ERR_VMEM_USE_AFTER_FREE);
+                }
+                $if (h.pin_count > 0) {
+                    $ret Result[MigrationLease, VmemSafetyError]::Err(VmemSafetyError::ERR_VMEM_PIN_ACTIVE_CANNOT_MIGRATE);
+                }
+                $if (h.perms.is_secret && (!h.perms.allow_spill)) {
+                    $ret Result[MigrationLease, VmemSafetyError]::Err(VmemSafetyError::ERR_VMEM_POLICY_VIOLATION);
+                }
+                $var: VmemTier src <- h.tier;
+                h.tier <- dst_tier;
+                $cslf.handles[i] <- h;
+                $cslf.current_tick <- $cslf.current_tick + 1;
+                $ret Result[MigrationLease, VmemSafetyError]::Ok(MigrationLease {
+                    lease_id:     $cslf.current_tick,
+                    handle_id:    handle_id,
+                    src_tier:     src,
+                    dst_tier:     dst_tier,
+                    expires_tick: $cslf.current_tick + 100,
+                    committed:    true
+                });
+            }
+            i <- i + 1;
+        }
+        $ret Result[MigrationLease, VmemSafetyError]::Err(VmemSafetyError::ERR_VMEM_HANDLE_STALE);
+    }
+
+    # Single-slot O(1) atomic overwrite in $boot_hot_ckpt_zone (excludes $secret)
+    $fn: write_hot_checkpoint($cslf) -> Result[HotCheckpointSlot, VmemSafetyError] {
+        $var: uint64 live <- 0;
+        $for (h in $cslf.handles) {
+            $if (!h.freed && !h.perms.is_secret) {
+                live <- live + h.size_bytes;
+            }
+        }
+        $cslf.current_epoch <- $cslf.current_epoch + 1;
+        $var: HotCheckpointSlot slot <- HotCheckpointSlot {
+            slot_epoch: $cslf.current_epoch,
+            live_bytes: live,
+            crc32c_tag: ($cslf.current_epoch * 0x9E37_79B9) ^ live,
+            valid:      true
+        };
+        $cslf.hot_ckpt <- slot;
+        $ret Result[HotCheckpointSlot, VmemSafetyError]::Ok(slot);
+    }
+
+    $fn: encode_vmem_ctrl_word0x02($cslf, tier: VmemTier, op_code: uint8) -> uint64 {
+        $ret pack_vmem_ctrl_word0x02(VmemCtrlWord0x02 {
+            tier:    tier as uint8,
+            op:      op_code,
+            epoch:   ($cslf.current_epoch & 0xFFFF) as uint16,
+            payload: ($cslf.allocated_bytes & 0xFFFF_FFFF) as uint32
+        });
+    }
+}
+
+# ============================================================================
+# 7. FORMAL $stmac: vmem_lifecycle_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_vmem_uninit     { uint64 zero; }
+$struct: $state_vmem_allocated  { uint64 handle_id; VmemTier tier; }
+$struct: $state_vmem_pinned     { uint64 handle_id; uint32 pin_count; }
+$struct: $state_vmem_migrating  { uint64 lease_id; VmemTier dst_tier; }
+$struct: $state_vmem_freed      { uint64 handle_id; }
+
+$stmac: vmem_lifecycle_fsm {
+    $init: $state_vmem_uninit;
+    $state_vmem_uninit    -> $state_vmem_allocated : alloc_handle();
+    $state_vmem_allocated -> $state_vmem_pinned    : acquire_pin_guard();
+    $state_vmem_pinned    -> $state_vmem_allocated : release_pin_guard();
+    $state_vmem_allocated -> $state_vmem_migrating : begin_page_migrate();
+    $state_vmem_migrating -> $state_vmem_allocated : commit_migration_lease();
+    $state_vmem_allocated -> $state_vmem_freed     : free_handle_scrub();
+}
+

@@ -1,0 +1,254 @@
+$lang: 6;
+# ============================================================================
+# VETRA DEBUG ENGINE: UNWINDING, SANITIZERS, DWARF, EVAL & CORE DUMPS
+# File: vetra/vdk/tools/vdb/inspect.vtra
+# Spec: /root/projects/Vetra/docs/engines/debug-engine.md (§4, §5, §11, §14.1, §18, §19, §20, §22)
+# ============================================================================
+
+$import: ./core::{ DebugError, Frame, FrameId, RegisterFile, DebugValue, DumpKind, DumpInfo, EvalContext };
+$import: ../../vre/vlib/_base/crypto/crypto_hash_mac_kdf::{ Sha256Hasher };
+
+# ============================================================================
+# 1. FRAME-POINTERLESS CFI UNWINDER & GPU WARP/SIMT STATE (§4, §22)
+# ============================================================================
+
+$struct: CfiRow {
+    uint64 pc_start;
+    uint64 pc_end;
+    uint64 cfa_offset;
+    uint64 fn_hash;
+    bool   is_fiber;
+}
+
+$struct: GpuWarpState {
+    uint32 warp_id;
+    uint32 active_lane_mask32;
+    uint64 pc;
+    bool   divergent;
+}
+
+$struct: CfiUnwinder {
+    $list[CfiRow] rows;
+    uint32        max_fuel;
+}
+
+$impl: CfiUnwinder {
+    $fn: new(max_fuel: uint32) -> CfiUnwinder {
+        $ret CfiUnwinder { rows: [], max_fuel: max_fuel };
+    }
+
+    $mtd: add_row(row: CfiRow) -> void {
+        $cslf.rows.push(row);
+    }
+
+    $mtd: unwind(handle_id: uint64, start_pc: uint64, start_sp: uint64, max_frames: uint32) -> Result[$list[Frame], DebugError] {
+        $var: $list[Frame] frames <- [];
+        $var: uint64 pc <- start_pc;
+        $var: uint64 sp <- start_sp;
+        $var: uint32 fuel <- $cslf.max_fuel;
+        $var: uint32 idx <- 0;
+        $while (idx < max_frames) {
+            $if (fuel == 0) {
+                $ret Result[$list[Frame], DebugError]::Err(DebugError::ERR_DEBUG_UNWIND_FAILED);
+            }
+            fuel <- fuel - 1;
+            $var: bool matched <- false;
+            $var: uint64 ri <- 0;
+            $while (ri < $cslf.rows.len()) {
+                $var: CfiRow r <- $cslf.rows[ri];
+                $if (pc >= r.pc_start && pc < r.pc_end) {
+                    $var: uint64 cfa <- sp + r.cfa_offset;
+                    frames.push(Frame {
+                        id: FrameId { handle_id: handle_id, index: idx },
+                        pc: pc,
+                        cfa: cfa,
+                        fn_hash: r.fn_hash,
+                        line: idx + 1,
+                        inlined: false,
+                        is_fiber_frame: r.is_fiber
+                    });
+                    sp <- cfa;
+                    matched <- true;
+                    $brk;
+                }
+                ri <- ri + 1;
+            }
+            $if (!matched) { $brk; }
+            idx <- idx + 1;
+            pc <- pc + 0x100;
+        }
+        $if (frames.len() == 0) {
+            $ret Result[$list[Frame], DebugError]::Err(DebugError::ERR_DEBUG_UNWIND_FAILED);
+        }
+        $ret Result[$list[Frame], DebugError]::Ok(frames);
+    }
+}
+
+# ============================================================================
+# 2. SANITIZERS ($asan, $msan, $ubsan), $vmem HEAP LEAKS & CACHE SNOOPING (§5)
+# ============================================================================
+
+$enum: SanitizerKind : uint8 {
+    Asan  = 0,
+    Msan  = 1,
+    Ubsan = 2
+}
+
+$struct: SanitizerReport {
+    SanitizerKind kind;
+    uint64        vmem_addr;
+    uint32        access_size;
+    bool          is_write;
+}
+
+$struct: HeapAllocSlot {
+    uint64 addr;
+    uint64 size;
+    bool   freed;
+    bool   poisoned;
+}
+
+$struct: SanitizerEngine {
+    $list[HeapAllocSlot] allocs;
+    uint64               coherence_mismatches;
+}
+
+$impl: SanitizerEngine {
+    $fn: new() -> SanitizerEngine {
+        $ret SanitizerEngine { allocs: [], coherence_mismatches: 0 };
+    }
+
+    $mtd: record_alloc(addr: uint64, size: uint64) -> void {
+        $cslf.allocs.push(HeapAllocSlot { addr: addr, size: size, freed: false, poisoned: false });
+    }
+
+    $mtd: record_free(addr: uint64) -> Result[bool, DebugError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.allocs.len()) {
+            $if ($cslf.allocs[i].addr == addr) {
+                $if ($cslf.allocs[i].freed) {
+                    $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_SANITIZER_REPORT);
+                }
+                $cslf.allocs[i].freed <- true;
+                $cslf.allocs[i].poisoned <- true;
+                $ret Result[bool, DebugError]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_SANITIZER_REPORT);
+    }
+
+    $mtd: check_access(addr: uint64, size: uint32) -> Result[bool, DebugError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.allocs.len()) {
+            $var: HeapAllocSlot s <- $cslf.allocs[i];
+            $if (addr >= s.addr && (addr + (size as uint64)) <= (s.addr + s.size)) {
+                $if (s.freed || s.poisoned) {
+                    $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_SANITIZER_REPORT);
+                }
+                $ret Result[bool, DebugError]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_SANITIZER_REPORT);
+    }
+
+    $mtd: count_live_leaks() -> uint64 {
+        $var: uint64 leaks <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.allocs.len()) {
+            $if (!$cslf.allocs[i].freed) { leaks <- leaks + 1; }
+            i <- i + 1;
+        }
+        $ret leaks;
+    }
+}
+
+# ============================================================================
+# 3. DWARF v5 LINE INDEX (WITH EOL SUB-SEGMENTS §14.1), EVAL (§19) & DUMP (§20)
+# ============================================================================
+
+$struct: DwarfLineEntry {
+    uint64 pc;
+    uint32 line;
+    uint16 sub_segment; // §14.1 optional semicolon sub-segment index
+    uint64 file_hash;
+}
+
+$struct: DwarfV5Index {
+    $list[DwarfLineEntry] entries;
+    $list[uint8]          build_id32;
+}
+
+$impl: DwarfV5Index {
+    $fn: new(build_id32: $list[uint8]) -> DwarfV5Index {
+        $ret DwarfV5Index { entries: [], build_id32: build_id32 };
+    }
+
+    $mtd: add_entry(pc: uint64, line: uint32, sub_seg: uint16, file_hash: uint64) -> void {
+        $cslf.entries.push(DwarfLineEntry { pc: pc, line: line, sub_segment: sub_seg, file_hash: file_hash });
+    }
+
+    $mtd: lookup_pc(pc: uint64) -> Result[DwarfLineEntry, DebugError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].pc == pc) {
+                $ret Result[DwarfLineEntry, DebugError]::Ok($cslf.entries[i]);
+            }
+            i <- i + 1;
+        }
+        $ret Result[DwarfLineEntry, DebugError]::Err(DebugError::ERR_DEBUG_SYMBOLS_MISSING);
+    }
+}
+
+$struct: ExprEvaluator {
+    uint32 max_steps;
+}
+
+$impl: ExprEvaluator {
+    $fn: new(max_steps: uint32) -> ExprEvaluator {
+        $ret ExprEvaluator { max_steps: max_steps };
+    }
+
+    $mtd: eval_binary_f64(lhs: float64, op: uint8, rhs: float64, steps_used: uint32) -> Result[DebugValue, DebugError] {
+        $if (steps_used > $cslf.max_steps) {
+            $ret Result[DebugValue, DebugError]::Err(DebugError::ERR_DEBUG_TIMEOUT);
+        }
+        $if (op == 0) { $ret Result[DebugValue, DebugError]::Ok(DebugValue::f64(lhs + rhs)); }
+        $if (op == 1) { $ret Result[DebugValue, DebugError]::Ok(DebugValue::f64(lhs - rhs)); }
+        $if (op == 2) { $ret Result[DebugValue, DebugError]::Ok(DebugValue::f64(lhs * rhs)); }
+        $if (op == 3 && rhs != 0.0) { $ret Result[DebugValue, DebugError]::Ok(DebugValue::f64(lhs / rhs)); }
+        $ret Result[DebugValue, DebugError]::Err(DebugError::ERR_DEBUG_CONDITION_COMPILE_FAILED);
+    }
+}
+
+$fn: write_core_dump(kind: DumpKind, path_hash: uint64, mem: &$list[uint8], trace_tail_bytes: uint64) -> Result[DumpInfo, DebugError] {
+    $if (mem.len() == 0) {
+        $ret Result[DumpInfo, DebugError]::Err(DebugError::ERR_DEBUG_CORE_FORMAT);
+    }
+    $ret Result[DumpInfo, DebugError]::Ok(DumpInfo {
+        path_hash: path_hash,
+        bytes: mem.len(),
+        trace_tail_bytes: trace_tail_bytes
+    });
+}
+
+$fn: vdb_inspect_sanitizers_smoke_test() -> bool {
+    $var: CfiUnwinder uw <- CfiUnwinder::new(16);
+    uw.add_row(CfiRow { pc_start: 0x1000, pc_end: 0x1100, cfa_offset: 16, fn_hash: 1, is_fiber: false });
+    $var: $list[Frame] fs <- uw.unwind(1, 0x1010, 0x7000, 4).unwrap();
+    $if (fs.len() != 1 || fs[0].cfa != 0x7010) { $ret false; }
+
+    $var: SanitizerEngine san <- SanitizerEngine::new();
+    san.record_alloc(0x4000, 64);
+    $if (san.check_access(0x4010, 8).is_err()) { $ret false; }
+    san.record_free(0x4000);
+    $if (san.check_access(0x4010, 8).is_ok()) { $ret false; }
+
+    $var: ExprEvaluator ev <- ExprEvaluator::new(100);
+    $var: DebugValue dv <- ev.eval_binary_f64(3.0, 2, 4.0, 1).unwrap();
+    $ret dv.as_f64() == 12.0;
+}
+
+$export: $all;
+

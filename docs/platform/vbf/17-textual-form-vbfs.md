@@ -1,6 +1,6 @@
 # VBF TEXTUAL FORM: `.vbfs`
 
-- **NOTE**: `.vbfs` is the stable textual form of VBF, for tooling, diffing, review and tests. It is a **tool format**, not part of a module (like `.vasm` for `.vmar`, [`../vvm/2-bytecode-and-vmar-image-format.md`](../vvm/2-bytecode-and-vmar-image-format.md) Section 11). This file decides its relation to the compiler's `.vir`, defines its grammar, its operand syntax for every template letter, the canonical printing rules and the round-trip guarantees. Status: **DESIGN** (version 2.0). A complete example is in [`18-worked-example.md`](18-worked-example.md).
+- **NOTE**: `.vbfs` is the stable textual form of VBF, for tooling, diffing, review and tests. It is a **tool format**, not part of a module (like `.vasm` for `.vmar`, [`../vvm/2-bytecode-and-vmar-image-format.md`](../vvm/2-bytecode-and-vmar-image-format.md) Section 11). This file decides its relation to the compiler's `.vir`, defines its grammar, its operand syntax for every template letter, the canonical printing rules and the round-trip guarantees. Status: **DESIGN** (version 2.0, extended for Unified 64-Bit Word Framing and UVCF bulk literals). A complete example is in [`18-worked-example.md`](18-worked-example.md).
 - **NOTE (decision)**: **yes, a text form is defined**, and it is a **new dialect, not `.vir`**. Reasons: `.vir` is a printing of in-memory VIR and may contain names, LIR constructs and non-canonical numbering; `.vbfs` must be **one-to-one with the bytes of a canonical module**. Operation mnemonics are the VIR names so a reader of `.vir` recognizes them ([`../../engines/compilation-engine.md`](../../engines/compilation-engine.md) Section 3.1); a converter `vbf dis --vir` that prints the `.vir` dialect is proposed in [`19-tooling-and-cli-commands.md`](19-tooling-and-cli-commands.md).
 - **NOTE (SDO canonical form)**: version 2 prints every instruction in the **SDO form** `(sources) -> dest : op` (sources, destination, operation; decision Q5). Each opcode table of [`6-operation-set.md`](6-operation-set.md) has a `dest_class` column (`value`, `effect`, `control`) that fixes the destination: `%vN`, `-` or `ctl`. The binary format is not changed by the text form: the destination of a value is implicit in the binary (it is the next value number), the text only makes it visible. **There are no names in the text**: entities print as `@eN`, imports by identity hash, and there is no module name.
 
@@ -15,7 +15,8 @@
 7. [Round-Trip Guarantees](#7-round-trip-guarantees)
 8. [Assembler Modes and Diagnostics](#8-assembler-modes-and-diagnostics)
 9. [Debug Sections in Text](#9-debug-sections-in-text)
-10. [Cross-Links](#10-cross-links)
+10. [Unified 64-Bit Word Notation and UVCF Bulk Literals](#10-unified-64-bit-word-notation-and-uvcf-bulk-literals)
+11. [Cross-Links](#11-cross-links)
 
 ---
 
@@ -47,6 +48,8 @@
 | entity | `@e` followed by decimal (the assigned uid; replaces `@f`, `@g`, `@i`) |
 | destination | a value (`%vN`), `-` (no value) or `ctl` (a terminator) |
 | module identity | `0x` followed by 64 hex digits (a module `core_hash`) or 8 hex digits (a native namespace id) |
+| 64-bit VBF word | `0xCC_HHHHHH_PPPPPPPP` (16 hex digits grouped as 8-bit MSB classifier `CC`, 24-bit header `HHHHHH`, 32-bit payload/IDs `PPPPPPPP`) |
+| UVCF bulk literal | `uvcf(...)` container header followed by `[ ... ]` or `compressed(...)` frame for `CNST`/`DATA`, tensors, and `INOD`/`ELNK` arrays |
 | data text | `"..."` with `\"`, `\\`, `\n`, `\xNN` escapes; used only for the content of a `data` blob |
 | mnemonic | `[a-z][a-z0-9_.]*` |
 | flag word | `[a-z_]+` (such as `seqcst`, `volatile`, `contract`, `natural`) |
@@ -80,8 +83,9 @@ structattr  = "layout" ( "auto" | "c" | "packed" | "transparent" ) [ "nominal" ]
 constdecl   = "const" constid "=" constbody NL ;
 constbody   = "int" typeid int | "float" typeid hexbytes | "dataaddr" dataid int
             | "zero" typeid | "aggregate" typeid "(" [ constid { "," constid } ] ")"
-            | "wideint" typeid hexbytes ;
-datadecl    = "data" dataid "=" ( "text" string | "bytes" hexbytes ) "align" int NL ;
+            | "wideint" typeid hexbytes | uvcfliteral ;
+datadecl    = "data" dataid "=" ( "text" string | "bytes" hexbytes | uvcfliteral ) "align" int NL ;
+uvcfliteral = "uvcf" "(" "domain" int "subtype" int "width" int "count" int [ "compressed" int "raw_length" int ] ")" ( "[" [ ( int | hexbytes | word64 ) { "," ( int | hexbytes | word64 ) } ] "]" | hexbytes ) ;
 importdecl  = "import" "module" hex64 "{" ( "dep-only" | "used" int { int } ) "}" NL
             | "import" "native" hex8 "{" "used" int { int } "}" NL ;
 entitydecl  = "entity" entity ":" kind typeid { entityflag } NL ;
@@ -93,8 +97,8 @@ exportdecl  = "export" entity [ ".." entity ] { "," entity [ ".." entity ] } NL 
 funcbody    = "fn" entity "{" NL { block } "}" NL ;
 block       = blockid "(" [ param { "," param } ] ")" ":" NL { instruction } ;
 param       = valueid ":" ( typeid | typebody ) ;
-instruction = "(" [ source { "," source } ] ")" "->" dest ":" mnemonic { flagword } NL ;
-source      = valueid | immediate | typeid | entity | constid | word | edge
+instruction = ( "(" [ source { "," source } ] ")" "->" dest ":" mnemonic { flagword } | word64 [ "#" comment ] ) NL ;
+source      = valueid | immediate | typeid | entity | constid | word | edge | word64
             | "[" [ valueid { "," valueid } ] "]" ;
 dest        = valueid | "-" | "ctl" ;
 edge        = blockid "(" [ valueid { "," valueid } ] ")" ;
@@ -234,6 +238,32 @@ debug sources
 
 Debug sections carry **no names** (the `DBGN` section is retired: names are a DCVBF recovery fact). `debug lines` rows are keyed by the function uid `@eN`, then `(block, instruction)`; `debug scopes` rows are keyed by function uid and carry scopes and variables by uid and index only (the byte layout of `DBGS` is **PENDING CONVENTION (R14-VBF2-11)**, so the scope syntax is provisional); `debug sources` lists source file identities by hash. Text in `debug sources` is limited to hashes and numbers. Debug blocks print only when the module has debug sections and the disassembler is run without `--no-debug`.
 
-# 10. Cross-Links
+# 10. Unified 64-Bit Word Notation and UVCF Bulk Literals
+
+When disassembling or assembling in the Unified 64-Bit (8-Byte) Word Framing (`operational-bytecodes-v14.xlsx` `Header Classifier` & `VBF & DCVBF Spec` Tables 1 & 4–12), each 8-byte word `[Byte 7 MSB Classifier:8 (bits[63:56]) | Bytes 6..4 Header:24 (bits[55:32]) | Bytes 3..0 Payload/IDs:32 (bits[31:0])]` prints and parses as `0xCC_HHHHHH_PPPPPPPP` alongside its SDO mnemonic comment:
+
+| Classifier `CC` | Band / Meaning | `.vbfs` Example |
+| :-: | :--- | :--- |
+| `0x00` | 56-bit Error Band (`[0x00:8 \| ns:24 \| local:32]`, `err.vrg`, `ns` `0..16777215`) | `0x00_000001_00002481 # err.vrg ns=1 local=0x2481` |
+| `0x01` | Signals / Syscalls / `SIGTERM` / IRQs (3B Ring-0<->3 Fast-Ctrl for `__pipeline__`/`__vetragot__`/`__vctrl__` + 4B bands/wave desc) | `0x01_000003_00010000 # fast-ctrl __pipeline__ wave` |
+| `0x02` | `$vmem` Control | `0x02_000010_00000004 # vmem.alloc tier=0` |
+| `0x03` | Dunders & Kernels | `0x03_000001_00000000 # dunder kernel` |
+| `0x04` | Translational Engine | `0x04_000002_00000001 # trans.marshal` |
+| `0x05–0x1F` | Reserved (`27` classifiers; rejected by verifier) | — |
+| `0x20–0x24` | 5 Consolidated System Domains (`0x20` Core/ALU/Control/Containers, `0x21` `D_32` Dtypes, `0x22` IO/Formatting, `0x23` Math/Science/Automata/Engines, `0x24` Fixed Constants `0x0000–0x00CF`) | `0x20_000020_00020001 # add.wrap d2, d1` |
+| `0x25–0x7F` | Free Sys (`91` classifiers) | — |
+| `0x80` | User Custom IRQs (`R3<->R3` + `0x80->0x01` chaining) | `0x80_000000_00000001 # user.irq` |
+| `0x81` | DCVBF Trivia | `0x81_000000_0000000A # dcvbf.trivia` |
+| `0x82–0x84` | Dynamic Packages (`0x82`), Dynamic Imports (`0x83`), Dynamic Modules & Containers (`0x84`) | `0x83_000001_00000005 # dyn.import` |
+| `0x85–0xFF` | Dynamic Workspace / 3rd-Party / FFI / JIT | `0x85_000000_00000001 # ffi.jit` |
+
+For large homogeneous values (`CNST`/`DATA`, tensors, `INOD`/`ELNK` DAG arrays), `.vbfs` supports **UVCF** ([`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)) bulk literal syntax with 8-byte header factoring (`[Count:32 | Value:32]` + `K*N` payload), `Domain 26` subtype `3` (`N=64`) for 64-bit bytecode word arrays, and `compressed=1` (`[codec:16][raw_length:64][frame]`, `1024×` cap):
+
+```text
+data %d0 = uvcf(domain 26 subtype 3 width 64 count 2) [ 0x20_00001A_00000000, 0x20_000000_00000004 ] align 8
+data %d1 = uvcf(domain 0 subtype 1 width 8 count 128 compressed 2 raw_length 4096) 0x00020000000000001000... align 8
+```
+
+# 11. Cross-Links
 
 [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) · [`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md) · [`6-operation-set.md`](6-operation-set.md) · [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) · [`18-worked-example.md`](18-worked-example.md) · [`19-tooling-and-cli-commands.md`](19-tooling-and-cli-commands.md) · [`../vvm/2-bytecode-and-vmar-image-format.md`](../vvm/2-bytecode-and-vmar-image-format.md) · [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md)

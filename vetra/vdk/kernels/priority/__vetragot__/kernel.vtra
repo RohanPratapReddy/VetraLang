@@ -1,0 +1,313 @@
+$lang: 6;
+# ============================================================================
+# SEALED VETRA GLOBAL OFFSET TABLE KERNEL (__vetragot__)
+# Location: vetra/vdk/kernels/priority/__vetragot__/kernel.vtra
+# Spec: memory-safety.md §9, dunder-variables-and-special-identifiers.md
+# ============================================================================
+
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, TRIGGER_TARGET_VETRAGOT
+};
+
+# ============================================================================
+# 1. ERROR CODES & HARDWARE SEAL POLICY (PROT_NONE / PKRU=0)
+# ============================================================================
+
+$const: uint16 ERR_FORBIDDEN_VETRAGOT_ACCESS <- 8306;
+$const: uint16 ERR_GOT_EPOCH_EXPIRED         <- 8308;
+$const: uint16 ERR_GOT_TMR_CORRUPTION        <- 8312;
+
+$enum: GotDeltaMode : uint8 {
+    OriginZeroDelta = 0,
+    CompactPosDelta = 1,
+    CompactNegDelta = 2,
+    CowMaterialized = 3
+}
+
+$struct: GotTmrWord {
+    uint64 copy_a;
+    uint64 copy_b;
+    uint64 copy_c;
+    uint32 crc32c;
+}
+
+$fn: tmr_compute_crc32c(v: uint64) -> uint32 {
+    $var: uint64 x <- v ^ 0xA5A5_5A5A_1357_2468;
+    x <- (x ^ (x >> 30)) * 0xBF58_476D_1CE4_E5B9;
+    $ret (x & 0xFFFF_FFFF) as uint32;
+}
+
+$fn: tmr_encode(v: uint64) -> GotTmrWord {
+    $ret GotTmrWord {
+        copy_a: v,
+        copy_b: v,
+        copy_c: v,
+        crc32c: tmr_compute_crc32c(v)
+    };
+}
+
+$fn: tmr_vote_recover(w: GotTmrWord) -> Result[uint64, uint16] {
+    $var: uint64 voted <- (w.copy_a & w.copy_b) | (w.copy_b & w.copy_c) | (w.copy_a & w.copy_c);
+    $if (tmr_compute_crc32c(voted) != w.crc32c) {
+        $ret Result[uint64, uint16]::Err(ERR_GOT_TMR_CORRUPTION);
+    }
+    $ret Result[uint64, uint16]::Ok(voted);
+}
+
+# ============================================================================
+# 2. GOT SLOT, ORIGIN +/- DELTA & SHARD CLONE TYPES
+# ============================================================================
+
+$struct: VetraGotSlot {
+    uint64       logical_vaddr;
+    uint64       origin_slot_id;
+    GotDeltaMode delta_mode;
+    int64        delta_offset;
+    uint32       refcount;
+    uint64       got_epoch;
+    GotTmrWord   phys_ptr_tmr;
+    bool         sealed_secret_excluded;
+}
+
+$struct: GotShardClone {
+    uint16 shard_id;
+    uint64 epoch;
+    uint64 active_slots;
+    bool   ring0_locked;
+}
+
+$struct: GotAeadRecoveryManifest {
+    uint64 got_epoch;
+    uint64 slot_count;
+    uint64 seal_tag;
+    bool   cross_hw_resumable;
+}
+
+# ============================================================================
+# 3. __vetragot__ KERNEL (DOUBLE-BUFFERED CSPRNG EPOCH + COW DEDUP)
+# ============================================================================
+
+$struct: VetraGotKernel {
+    bool                  bound;
+    bool                  hardware_prot_none_pkru0;
+    uint64                got_epoch;
+    uint64                shadow_epoch;
+    uint64                csprng_salt;
+    uint32                rekey_interval_ms;
+    uint32                csprng_jitter_us;
+    uint64                next_origin_id;
+    $list[VetraGotSlot]   active_slots;
+    $list[VetraGotSlot]   shadow_slots;
+    $list[GotShardClone]  shard_clones;
+}
+
+$impl: VetraGotKernel {
+    $fn: bootstrap_singleton(reg: Phase0DunderRegistry, csprng_salt: uint64) -> Result[VetraGotKernel, DunderError] {
+        $match: reg.bind_singleton("__vetragot__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[VetraGotKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {
+                $var: $list[GotShardClone] shards <- $list[GotShardClone]::new();
+                shards.push(GotShardClone { shard_id: 0, epoch: 1, active_slots: 0, ring0_locked: true });
+                $ret Result[VetraGotKernel, DunderError]::Ok(VetraGotKernel {
+                    bound:                    true,
+                    hardware_prot_none_pkru0: true,
+                    got_epoch:                1,
+                    shadow_epoch:             2,
+                    csprng_salt:              csprng_salt,
+                    rekey_interval_ms:        250,
+                    csprng_jitter_us:         17,
+                    next_origin_id:           1,
+                    active_slots:             $list[VetraGotSlot]::new(),
+                    shadow_slots:             $list[VetraGotSlot]::new(),
+                    shard_clones:             shards
+                });
+            }
+        }
+    }
+
+    # Ring-0 guard: user/runtime reads or writes trap immediately with E8306
+    $fn: enforce_ring0_gate($cslf, caller_is_ring0: bool) -> Result[bool, uint16] {
+        $if (!caller_is_ring0 || !$cslf.hardware_prot_none_pkru0) {
+            $ret Result[bool, uint16]::Err(ERR_FORBIDDEN_VETRAGOT_ACCESS);
+        }
+        $ret Result[bool, uint16]::Ok(true);
+    }
+
+    $fn: insert_origin($cslf, logical_vaddr: uint64, phys_ptr: uint64, caller_is_ring0: bool) -> Result[uint64, uint16] {
+        $if (!caller_is_ring0) {
+            $ret Result[uint64, uint16]::Err(ERR_FORBIDDEN_VETRAGOT_ACCESS);
+        }
+        $var: uint64 oid <- $cslf.next_origin_id;
+        $cslf.next_origin_id <- $cslf.next_origin_id + 1;
+        $var: uint64 masked <- phys_ptr ^ ($cslf.csprng_salt + $cslf.got_epoch);
+        $cslf.active_slots.push(VetraGotSlot {
+            logical_vaddr:          logical_vaddr,
+            origin_slot_id:         oid,
+            delta_mode:             GotDeltaMode::OriginZeroDelta,
+            delta_offset:           0,
+            refcount:               1,
+            got_epoch:              $cslf.got_epoch,
+            phys_ptr_tmr:           tmr_encode(masked),
+            sealed_secret_excluded: false
+        });
+        $ret Result[uint64, uint16]::Ok(oid);
+    }
+
+    # Link a similar value as Origin +/- Delta without aliasing mutation
+    $fn: link_delta_clone($cslf, logical_vaddr: uint64, origin_slot_id: uint64, delta: int64, caller_is_ring0: bool) -> Result[bool, uint16] {
+        $if (!caller_is_ring0) {
+            $ret Result[bool, uint16]::Err(ERR_FORBIDDEN_VETRAGOT_ACCESS);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.active_slots.len()) {
+            $var: VetraGotSlot s <- $cslf.active_slots[i];
+            $if (s.origin_slot_id == origin_slot_id && s.delta_mode == GotDeltaMode::OriginZeroDelta) {
+                s.refcount <- s.refcount + 1;
+                $cslf.active_slots[i] <- s;
+                $var: GotDeltaMode mode <- GotDeltaMode::CompactPosDelta;
+                $if (delta < 0) { mode <- GotDeltaMode::CompactNegDelta; }
+                $if (delta == 0) { mode <- GotDeltaMode::OriginZeroDelta; }
+                $cslf.active_slots.push(VetraGotSlot {
+                    logical_vaddr:          logical_vaddr,
+                    origin_slot_id:         origin_slot_id,
+                    delta_mode:             mode,
+                    delta_offset:           delta,
+                    refcount:               1,
+                    got_epoch:              $cslf.got_epoch,
+                    phys_ptr_tmr:           s.phys_ptr_tmr,
+                    sealed_secret_excluded: false
+                });
+                $ret Result[bool, uint16]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, uint16]::Err(ERR_FORBIDDEN_VETRAGOT_ACCESS);
+    }
+
+    # Pre-staged Copy-on-Write mutation ($state_cmp_got_dedup_delta_cow)
+    $fn: cow_detach_and_mutate($cslf, logical_vaddr: uint64, new_phys_ptr: uint64, caller_is_ring0: bool) -> Result[uint64, uint16] {
+        $if (!caller_is_ring0) {
+            $ret Result[uint64, uint16]::Err(ERR_FORBIDDEN_VETRAGOT_ACCESS);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.active_slots.len()) {
+            $var: VetraGotSlot s <- $cslf.active_slots[i];
+            $if (s.logical_vaddr == logical_vaddr) {
+                $var: uint64 new_oid <- $cslf.next_origin_id;
+                $cslf.next_origin_id <- $cslf.next_origin_id + 1;
+                $var: uint64 masked <- new_phys_ptr ^ ($cslf.csprng_salt + $cslf.got_epoch);
+                s.origin_slot_id <- new_oid;
+                s.delta_mode <- GotDeltaMode::CowMaterialized;
+                s.delta_offset <- 0;
+                s.phys_ptr_tmr <- tmr_encode(masked);
+                $cslf.active_slots[i] <- s;
+                $ret Result[uint64, uint16]::Ok(new_oid);
+            }
+            i <- i + 1;
+        }
+        $ret Result[uint64, uint16]::Err(ERR_FORBIDDEN_VETRAGOT_ACCESS);
+    }
+
+    # Double-buffered CSPRNG shadow rotation (got_epoch++ EBR flip)
+    $fn: rotate_csprng_epoch($cslf, new_csprng_salt: uint64) -> uint64 {
+        $var: uint64 old_salt <- $cslf.csprng_salt;
+        $var: uint64 old_epoch <- $cslf.got_epoch;
+        $var: uint64 next_epoch <- old_epoch + 1;
+        $cslf.shadow_slots <- $list[VetraGotSlot]::new();
+
+        $for (s in $cslf.active_slots) {
+            $match: tmr_vote_recover(s.phys_ptr_tmr) {
+                Result[uint64, uint16]::Ok(old_masked) => {
+                    $var: uint64 raw_ptr <- old_masked ^ (old_salt + old_epoch);
+                    $var: uint64 new_masked <- raw_ptr ^ (new_csprng_salt + next_epoch);
+                    $var: VetraGotSlot ns <- s;
+                    ns.got_epoch <- next_epoch;
+                    ns.phys_ptr_tmr <- tmr_encode(new_masked);
+                    $cslf.shadow_slots.push(ns);
+                },
+                Result[uint64, uint16]::Err(_) => {
+                    $cslf.shadow_slots.push(s);
+                }
+            }
+        }
+        $cslf.active_slots <- $cslf.shadow_slots;
+        $cslf.shadow_slots <- $list[VetraGotSlot]::new();
+        $cslf.csprng_salt <- new_csprng_salt;
+        $cslf.got_epoch <- next_epoch;
+        $cslf.shadow_epoch <- next_epoch + 1;
+        $ret next_epoch;
+    }
+
+    $fn: resolve_phys_ptr($cslf, logical_vaddr: uint64, handle_epoch: uint64, caller_is_ring0: bool) -> Result[uint64, uint16] {
+        $if (!caller_is_ring0) {
+            $ret Result[uint64, uint16]::Err(ERR_FORBIDDEN_VETRAGOT_ACCESS);
+        }
+        $if (handle_epoch != $cslf.got_epoch) {
+            $ret Result[uint64, uint16]::Err(ERR_GOT_EPOCH_EXPIRED);
+        }
+        $for (s in $cslf.active_slots) {
+            $if (s.logical_vaddr == logical_vaddr) {
+                $match: tmr_vote_recover(s.phys_ptr_tmr) {
+                    Result[uint64, uint16]::Ok(masked) => {
+                        $var: uint64 raw <- masked ^ ($cslf.csprng_salt + $cslf.got_epoch);
+                        $var: uint64 addr <- ((raw as int64) + s.delta_offset) as uint64;
+                        $ret Result[uint64, uint16]::Ok(addr);
+                    },
+                    Result[uint64, uint16]::Err(e) => {
+                        $ret Result[uint64, uint16]::Err(e);
+                    }
+                }
+            }
+        }
+        $ret Result[uint64, uint16]::Err(ERR_FORBIDDEN_VETRAGOT_ACCESS);
+    }
+
+    $fn: spawn_shard_clone($cslf, shard_id: uint16) -> GotShardClone {
+        $var: GotShardClone clone <- GotShardClone {
+            shard_id:     shard_id,
+            epoch:        $cslf.got_epoch,
+            active_slots: $cslf.active_slots.len(),
+            ring0_locked: true
+        };
+        $cslf.shard_clones.push(clone);
+        $ret clone;
+    }
+
+    $fn: seal_recovery_manifest($cslf, cross_hw: bool) -> GotAeadRecoveryManifest {
+        $var: uint64 tag <- ($cslf.got_epoch * 0x9E37_79B9_7F4A_7C15) ^ $cslf.csprng_salt ^ $cslf.active_slots.len();
+        $ret GotAeadRecoveryManifest {
+            got_epoch:          $cslf.got_epoch,
+            slot_count:         $cslf.active_slots.len(),
+            seal_tag:           tag,
+            cross_hw_resumable: cross_hw
+        };
+    }
+
+    $fn: trigger_target_mask($cslf) -> uint8 {
+        $ret TRIGGER_TARGET_VETRAGOT;
+    }
+}
+
+# ============================================================================
+# 4. FORMAL $stmac: vetragot_epoch_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_got_locked_active          { uint64 got_epoch; }
+$struct: $state_cmp_got_dedup_delta_cow    { uint64 origin_slot_id; }
+$struct: $state_got_shadow_rekey_staging   { uint64 shadow_epoch; }
+$struct: $state_got_ebr_epoch_flip         { uint64 new_epoch; }
+$struct: $state_got_tmr_fault_recovery     { uint16 fault_code; }
+
+$stmac: vetragot_epoch_fsm {
+    $init: $state_got_locked_active;
+    $state_got_locked_active        -> $state_cmp_got_dedup_delta_cow  : stage_cow_delta();
+    $state_cmp_got_dedup_delta_cow  -> $state_got_locked_active        : commit_cow_origin();
+    $state_got_locked_active        -> $state_got_shadow_rekey_staging : begin_csprng_rekey();
+    $state_got_shadow_rekey_staging -> $state_got_ebr_epoch_flip       : flip_ebr_epoch();
+    $state_got_ebr_epoch_flip       -> $state_got_locked_active        : scrub_old_epoch();
+    $state_got_locked_active        -> $state_got_tmr_fault_recovery   : tmr_bitflip_detected();
+    $state_got_tmr_fault_recovery   -> $state_got_locked_active        : tmr_vote_repaired();
+}
+

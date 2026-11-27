@@ -1,0 +1,331 @@
+$lang: 6;
+$import: ./core;
+# ============================================================================
+# GRAPHICS_FLOW 2D/3D SCENE, COLOR, RAYTRACING & RASTER PIPELINE
+# (vetra/lib/stdlib/graphics_flow/graphics_scene_pipeline.vtra)
+# ============================================================================
+
+$struct: OklabAcesColorConverter {
+    float64 exposure;
+    uint32 target_space;
+}
+
+$impl: OklabAcesColorConverter {
+    $fn: new(exposure: float64) -> OklabAcesColorConverter {
+        $ret OklabAcesColorConverter {
+            exposure: exposure,
+            target_space: GFX_COLOR_SPACE_SRGB
+        };
+    }
+
+    $mtd: srgb_to_linear(c: float64) -> float64 {
+        $var: float64 v <- gfx_clamp_f64(c, 0.0, 1.0);
+        $if (v <= 0.04045) {
+            $ret v / 12.92;
+        }
+        $var: float64 x <- (v + 0.055) / 1.055;
+        $ret x * x * gfx_sqrt_f64(x);
+    }
+
+    $mtd: aces_filmic(x: float64) -> float64 {
+        $var: float64 v <- x * $cslf.exposure;
+        $var: float64 num <- v * (2.51 * v + 0.03);
+        $var: float64 den <- v * (2.43 * v + 0.59) + 0.14;
+        $if (den <= GFX_EPSILON) { $ret 0.0; }
+        $ret gfx_clamp_f64(num / den, 0.0, 1.0);
+    }
+
+    $mtd: linear_to_oklab_l(r: float64, g: float64, b: float64) -> float64 {
+        $var: float64 l <- 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b;
+        $if (l <= 0.0) { $ret 0.0; }
+        $ret gfx_sqrt_f64(gfx_sqrt_f64(l));
+    }
+}
+
+$struct: BezierPathTessellator {
+    float64 tolerance;
+    $list[GfxVec2] points;
+}
+
+$impl: BezierPathTessellator {
+    $fn: new(tolerance: float64) -> BezierPathTessellator {
+        $var: float64 tol <- tolerance;
+        $if (tol <= 0.0001) { tol <- 0.01; }
+        $ret BezierPathTessellator { tolerance: tol, points: [] };
+    }
+
+    $mtd: flatten_quadratic(p0: GfxVec2, p1: GfxVec2, p2: GfxVec2, steps: uint32) -> uint64 {
+        $var: uint32 n <- steps;
+        $if (n == 0) { n <- 8; }
+        $var: uint32 i <- 0;
+        $while (i <= n) {
+            $var: float64 t <- (i as float64) / (n as float64);
+            $var: float64 u <- 1.0 - t;
+            $var: float64 x <- u * u * p0.x + 2.0 * u * t * p1.x + t * t * p2.x;
+            $var: float64 y <- u * u * p0.y + 2.0 * u * t * p1.y + t * t * p2.y;
+            $cslf.points.push(GfxVec2.new(x, y));
+            i <- i + 1;
+        }
+        $ret $cslf.points.len();
+    }
+
+    $mtd: flatten_cubic(p0: GfxVec2, p1: GfxVec2, p2: GfxVec2, p3: GfxVec2, steps: uint32) -> uint64 {
+        $var: uint32 n <- steps;
+        $if (n == 0) { n <- 12; }
+        $var: uint32 i <- 0;
+        $while (i <= n) {
+            $var: float64 t <- (i as float64) / (n as float64);
+            $var: float64 u <- 1.0 - t;
+            $var: float64 b0 <- u * u * u;
+            $var: float64 b1 <- 3.0 * u * u * t;
+            $var: float64 b2 <- 3.0 * u * t * t;
+            $var: float64 b3 <- t * t * t;
+            $var: float64 x <- b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x;
+            $var: float64 y <- b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y;
+            $cslf.points.push(GfxVec2.new(x, y));
+            i <- i + 1;
+        }
+        $ret $cslf.points.len();
+    }
+}
+
+$struct: SdfVectorCanvas2D {
+    uint32 width;
+    uint32 height;
+    float64 aa_radius;
+    uint64 draw_calls;
+}
+
+$impl: SdfVectorCanvas2D {
+    $fn: new(w: uint32, h: uint32) -> SdfVectorCanvas2D {
+        $ret SdfVectorCanvas2D { width: w, height: h, aa_radius: 1.0, draw_calls: 0 };
+    }
+
+    $mtd: sd_circle(px: float64, py: float64, cx: float64, cy: float64, radius: float64) -> float64 {
+        $cslf.draw_calls <- $cslf.draw_calls + 1;
+        $var: float64 dx <- px - cx;
+        $var: float64 dy <- py - cy;
+        $ret gfx_sqrt_f64(dx * dx + dy * dy) - radius;
+    }
+
+    $mtd: sd_rounded_box(px: float64, py: float64, bx: float64, by: float64, r: float64) -> float64 {
+        $cslf.draw_calls <- $cslf.draw_calls + 1;
+        $var: float64 qx <- gfx_abs_f64(px) - bx + r;
+        $var: float64 qy <- gfx_abs_f64(py) - by + r;
+        $var: float64 mx <- qx;
+        $if (mx < 0.0) { mx <- 0.0; }
+        $var: float64 my <- qy;
+        $if (my < 0.0) { my <- 0.0; }
+        $var: float64 inner <- qx;
+        $if (qy > inner) { inner <- qy; }
+        $if (inner > 0.0) { inner <- 0.0; }
+        $ret gfx_sqrt_f64(mx * mx + my * my) + inner - r;
+    }
+
+    $mtd: coverage_alpha(signed_dist: float64) -> float64 {
+        $ret gfx_clamp_f64(0.5 - signed_dist / $cslf.aa_radius, 0.0, 1.0);
+    }
+}
+
+$struct: _ScnNode {
+    uint64 node_id;
+    int64 parent_idx;
+    GfxVec3 local_pos;
+    GfxVec3 world_pos;
+}
+
+$struct: SceneGraphTransform3D {
+    $list[_ScnNode] nodes;
+}
+
+$impl: SceneGraphTransform3D {
+    $fn: new() -> SceneGraphTransform3D {
+        $ret SceneGraphTransform3D { nodes: [] };
+    }
+
+    $mtd: add_node(node_id: uint64, parent_idx: int64, pos: GfxVec3) -> uint64 {
+        $var: uint64 idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_ScnNode {
+            node_id: node_id,
+            parent_idx: parent_idx,
+            local_pos: pos,
+            world_pos: pos
+        });
+        $ret idx;
+    }
+
+    $mtd: update_world_transforms() -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $var: int64 p <- $cslf.nodes[i].parent_idx;
+            $if (p >= 0 && (p as uint64) < i) {
+                $var: GfxVec3 pw <- $cslf.nodes[p as uint64].world_pos;
+                $cslf.nodes[i].world_pos <- pw.add($cslf.nodes[i].local_pos);
+            } $else {
+                $cslf.nodes[i].world_pos <- $cslf.nodes[i].local_pos;
+            }
+            i <- i + 1;
+        }
+        $ret $cslf.nodes.len();
+    }
+}
+
+$struct: _ScnTriangle {
+    GfxVec3 v0;
+    GfxVec3 v1;
+    GfxVec3 v2;
+}
+
+$struct: BvhRayTriangleTracer {
+    $list[_ScnTriangle] triangles;
+    uint64 rays_traced;
+}
+
+$impl: BvhRayTriangleTracer {
+    $fn: new() -> BvhRayTriangleTracer {
+        $ret BvhRayTriangleTracer { triangles: [], rays_traced: 0 };
+    }
+
+    $mtd: add_triangle(v0: GfxVec3, v1: GfxVec3, v2: GfxVec3) -> void {
+        $cslf.triangles.push(_ScnTriangle { v0: v0, v1: v1, v2: v2 });
+    }
+
+    $mtd: intersect_closest(origin: GfxVec3, dir: GfxVec3) -> $option[float64] {
+        $cslf.rays_traced <- $cslf.rays_traced + 1;
+        $var: float64 best_t <- 1000000000.0;
+        $var: bool hit <- false;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.triangles.len()) {
+            $var: _ScnTriangle tri <- $cslf.triangles[i];
+            $var: GfxVec3 e1 <- tri.v1.sub(tri.v0);
+            $var: GfxVec3 e2 <- tri.v2.sub(tri.v0);
+            $var: GfxVec3 h <- dir.cross(e2);
+            $var: float64 a <- e1.dot(h);
+            $if (gfx_abs_f64(a) > GFX_EPSILON) {
+                $var: float64 f <- 1.0 / a;
+                $var: GfxVec3 s <- origin.sub(tri.v0);
+                $var: float64 u <- f * s.dot(h);
+                $if (u >= 0.0 && u <= 1.0) {
+                    $var: GfxVec3 q <- s.cross(e1);
+                    $var: float64 v <- f * dir.dot(q);
+                    $if (v >= 0.0 && u + v <= 1.0) {
+                        $var: float64 t <- f * e2.dot(q);
+                        $if (t > GFX_EPSILON && t < best_t) {
+                            best_t <- t;
+                            hit <- true;
+                        }
+                    }
+                }
+            }
+            i <- i + 1;
+        }
+        $if (hit) { $ret $some(best_t); }
+        $ret $none;
+    }
+}
+
+$struct: CookTorrancePbrShader {
+    float64 roughness;
+    float64 metallic;
+    float64 f0;
+}
+
+$impl: CookTorrancePbrShader {
+    $fn: new(roughness: float64, metallic: float64) -> CookTorrancePbrShader {
+        $ret CookTorrancePbrShader {
+            roughness: gfx_clamp_f64(roughness, 0.04, 1.0),
+            metallic: gfx_clamp_f64(metallic, 0.0, 1.0),
+            f0: 0.04
+        };
+    }
+
+    $mtd: distribution_ggx(ndoth: float64) -> float64 {
+        $var: float64 a <- $cslf.roughness * $cslf.roughness;
+        $var: float64 a2 <- a * a;
+        $var: float64 d <- (ndoth * ndoth) * (a2 - 1.0) + 1.0;
+        $var: float64 denom <- GFX_PI * d * d;
+        $if (denom <= GFX_EPSILON) { $ret 0.0; }
+        $ret a2 / denom;
+    }
+
+    $mtd: fresnel_schlick(cos_theta: float64) -> float64 {
+        $var: float64 x <- gfx_clamp_f64(1.0 - cos_theta, 0.0, 1.0);
+        $var: float64 x5 <- x * x * x * x * x;
+        $ret $cslf.f0 + (1.0 - $cslf.f0) * x5;
+    }
+
+    $mtd: geometry_schlick_ggx(ndotv: float64) -> float64 {
+        $var: float64 r <- $cslf.roughness + 1.0;
+        $var: float64 k <- (r * r) / 8.0;
+        $var: float64 denom <- ndotv * (1.0 - k) + k;
+        $if (denom <= GFX_EPSILON) { $ret 0.0; }
+        $ret ndotv / denom;
+    }
+
+    $mtd: geometry_smith(ndotv: float64, ndotl: float64) -> float64 {
+        $ret $cslf.geometry_schlick_ggx(ndotv) * $cslf.geometry_schlick_ggx(ndotl);
+    }
+}
+
+$struct: SoftwareTileZBufferRasterizer {
+    uint32 width;
+    uint32 height;
+    uint32 tile_size;
+    $list[float64] z_buffer;
+    uint64 shaded_pixels;
+}
+
+$impl: SoftwareTileZBufferRasterizer {
+    $fn: new(w: uint32, h: uint32, tile_size: uint32) -> SoftwareTileZBufferRasterizer {
+        $var: uint32 ts <- tile_size;
+        $if (ts == 0) { ts <- 8; }
+        $var: $list[float64] zb <- [];
+        $var: uint64 total <- (w as uint64) * (h as uint64);
+        $var: uint64 i <- 0;
+        $while (i < total) {
+            zb.push(1.0);
+            i <- i + 1;
+        }
+        $ret SoftwareTileZBufferRasterizer {
+            width: w,
+            height: h,
+            tile_size: ts,
+            z_buffer: zb,
+            shaded_pixels: 0
+        };
+    }
+
+    $mtd: test_and_write_depth(x: uint32, y: uint32, z: float64) -> bool {
+        $if (x >= $cslf.width || y >= $cslf.height) { $ret false; }
+        $var: uint64 idx <- (y as uint64) * ($cslf.width as uint64) + (x as uint64);
+        $if (z < $cslf.z_buffer[idx]) {
+            $cslf.z_buffer[idx] <- z;
+            $cslf.shaded_pixels <- $cslf.shaded_pixels + 1;
+            $ret true;
+        }
+        $ret false;
+    }
+}
+
+$fn: graphics_flow_graphics_scene_pipeline_smoke_test() -> bool {
+    $var: OklabAcesColorConverter col <- OklabAcesColorConverter.new(1.0);
+    $var: float64 tm <- col.aces_filmic(1.5);
+    $var: BezierPathTessellator bez <- BezierPathTessellator.new(0.01);
+    $var: uint64 pts <- bez.flatten_quadratic(GfxVec2.new(0.0, 0.0), GfxVec2.new(0.5, 1.0), GfxVec2.new(1.0, 0.0), 8);
+    $var: SdfVectorCanvas2D sdf <- SdfVectorCanvas2D.new(1920, 1080);
+    $var: float64 d <- sdf.sd_circle(10.0, 10.0, 10.0, 10.0, 5.0);
+    $var: SceneGraphTransform3D sg <- SceneGraphTransform3D.new();
+    $var: uint64 r <- sg.add_node(1, -1, GfxVec3.new(1.0, 2.0, 3.0));
+    sg.add_node(2, r as int64, GfxVec3.new(4.0, 0.0, 0.0));
+    sg.update_world_transforms();
+    $var: BvhRayTriangleTracer bvh <- BvhRayTriangleTracer.new();
+    bvh.add_triangle(GfxVec3.new(-1.0, -1.0, 2.0), GfxVec3.new(1.0, -1.0, 2.0), GfxVec3.new(0.0, 1.0, 2.0));
+    $var: $option[float64] hit <- bvh.intersect_closest(GfxVec3.new(0.0, 0.0, 0.0), GfxVec3.new(0.0, 0.0, 1.0));
+    $var: CookTorrancePbrShader pbr <- CookTorrancePbrShader.new(0.5, 0.0);
+    $var: float64 ggx <- pbr.distribution_ggx(0.8);
+    $var: SoftwareTileZBufferRasterizer rast <- SoftwareTileZBufferRasterizer.new(8, 8, 4);
+    $var: bool z_ok <- rast.test_and_write_depth(2, 3, 0.5) && !rast.test_and_write_depth(2, 3, 0.7);
+    $ret tm > 0.0 && pts == 9 && d < 0.0 && sg.nodes[1].world_pos.x > 4.9 && hit.is_some() && ggx > 0.0 && z_ok;
+}
+
+$export: $all;

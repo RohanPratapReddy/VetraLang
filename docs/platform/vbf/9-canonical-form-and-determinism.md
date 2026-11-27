@@ -15,7 +15,8 @@
 6. [Forbidden Content](#6-forbidden-content)
 7. [Canonical Check](#7-canonical-check)
 8. [Determinism Chain](#8-determinism-chain)
-9. [Cross-Links](#9-cross-links)
+9. [Unified 64-Bit Framing, UVCF Storage, and `adv-math-calc` Canonical Rules (Additive)](#9-unified-64-bit-framing-uvcf-storage-and-adv-math-calc-canonical-rules-additive)
+10. [Cross-Links](#10-cross-links)
 
 ---
 
@@ -193,6 +194,14 @@ A VRE does **not** need the canonical check for safety: a non-canonical but well
 
 The lowered binary is **not** expected to equal the vendor's machine slice; it is reproducible across machines with the same lowering build, target and baseline, which is what lets the manifest check of [`15-cross-platform-recompilation-procedure.md`](15-cross-platform-recompilation-procedure.md) Section 6 be meaningful.
 
-# 9. Cross-Links
+# 9. Unified 64-Bit Framing, UVCF Storage, and `adv-math-calc` Canonical Rules (Additive)
+
+| Area | Canonical & Determinism Rule |
+| :--- | :--- |
+| **Unified 64-Bit Word Framing** | Words follow `[Byte 7 MSB Classifier:8 (bits[63:56]) \| Bytes 6..4 Header:24 (bits[55:32]) \| Bytes 3..0 Payload/IDs:32 (bits[31:0])]` (UVCF `Domain 26` subtype `3`, `N=64`). Reserved MSB classifiers (`0x05–0x1F`, `0x25–0x7F`) must not be emitted; `0x24` Fixed Constants (`0x0000–0x00CF`) and `0x20–0x23` system domains use minimal canonical IDs. |
+| **UVCF Bulk Storage** | Large homogeneous `CNST`/`DATA`, tensors, and `INOD`/`ELNK` DAG arrays use 8-byte header factoring (`[Count:32 \| Value:32]` + `K*N` payload) per [`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md). `compressed=1` uses `[codec:16][raw_length:64][frame]` with `1024×` cap; leaf hashes are computed over the raw decompressed payload so compression/encryption (`encrypted=1`, `sealed=1`) never alters identity. |
+| **`adv-math-calc` Analytical DAGs** | `$fn`, `$cls`/`$struct`, `$piecewise`, `$pl`/`$ppl`, `$stmac`, `$tensor`/`$poly` emit `0x84` container words linked deterministically in ascending uid order to `SEMH(43)` (`canonical_dataflow` `h7`/`h3`/`h1`, `D_32` domain/codomain, differentiability, strictly ascending piecewise breakpoints) and `GRPH(8)`/`INOD(16)`/`ELNK(41)`/`GRAD(42)` UVCF DAGs. |
+
+# 10. Cross-Links
 
 [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) · [`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md) · [`6-operation-set.md`](6-operation-set.md) · [`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) · [`11-compression-and-size-analysis.md`](11-compression-and-size-analysis.md) · [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) · [`20-conformance-and-test-plan.md`](20-conformance-and-test-plan.md) · [`../vvm/2-bytecode-and-vmar-image-format.md`](../vvm/2-bytecode-and-vmar-image-format.md) · [`../../engines/compilation-engine.md`](../../engines/compilation-engine.md)

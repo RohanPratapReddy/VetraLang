@@ -13,7 +13,8 @@
 5. [PROF: Profile Hints](#5-prof-profile-hints)
 6. [Vendor and Reserved Sections](#6-vendor-and-reserved-sections)
 7. [Stripping](#7-stripping)
-8. [Cross-Links](#8-cross-links)
+8. [GRAD(42) and SEMH(43): Analytical Signatures and DAG Hooks](#8-grad42-and-semh43-analytical-signatures-and-dag-hooks)
+9. [Cross-Links](#9-cross-links)
 
 ---
 
@@ -109,6 +110,20 @@ Every section, known or not, contributes its leaf hash to the core hash (kinds b
 
 `strip` removes all kinds 32 and above (and optionally `PROF` and vendor sections): header flag `HAS_DEBUG` cleared, the variable-length section table rewritten (offsets are implicit, so only the sizes of the remaining entries and `file_size` change), `full_hash` recomputed; **`core_hash` unchanged** when only non-core sections are removed. Removing `PROF` changes `core_hash` and is therefore a different module for seal purposes. Stripping never removes a name, because a plain module holds none; removing the DCVBF sections (kinds 48 to 63) is the separate strip-recovery operation ([`../dcvbf/9-strip-recovery-and-downgrade-resistance.md`](../dcvbf/9-strip-recovery-and-downgrade-resistance.md)).
 
-# 8. Cross-Links
+# 8. GRAD(42) and SEMH(43): Analytical Signatures and DAG Hooks
+
+In addition to `DBGL`, `DBGS`, `SRCH`, and `PROF`, the `adv-math-calc` analytical pipeline attaches non-core, `OPTIONAL` sections `GRAD` (kind `42`) and `SEMH` (kind `43`) ([`29-float-math-number-theory-and-complex-operations.md`](29-float-math-number-theory-and-complex-operations.md) Section 11) and links them to core `GRPH` (kind `8`) / `INOD` (kind `16`) and non-core `ELNK` (kind `41`) DAG structures:
+
+| Construct / Source | 64-Bit Word & Section Hook | Analytical & DAG Payload |
+| :--- | :--- | :--- |
+| `$fn`, `$cls`/`$struct`, `$trait`/`$enum` | `0x84` Dynamic Modules & Containers word -> `SEMH(43)` | `canonical_dataflow` (`h7`/`h3`/`h1`) semantic hash, domain/codomain `D_32` (`0x21`) type signatures, differentiability class |
+| `$piecewise` | `0x84` container word -> `SEMH(43)` + `GRAD(42)` | Piecewise breakpoints (ordered, non-overlapping), per-region `D_32` domain/codomain, and boundary differentiability |
+| `$pl` / `$ppl`, `$stmac` | `0x84` container word -> `GRPH(8)` / `INOD(16)` / `ELNK(41)` + `SEMH(43)` | Pipeline and state-machine UVCF DAGs (`INOD`/`ELNK` arrays) with `0x01` Fast-Ctrl (`__pipeline__`/`__vetragot__`/`__vctrl__`) wave/task hooks |
+| `$tensor` / `$poly` | `0x84` container word -> `GRAD(42)` + `SEMH(43)` | Calculus (gradients, integrals, limits, residues, ODE/PDE), transforms, discrete/logic/proofs, and math/series DAGs |
+| Comments / Docstrings / Trivia | `0x81` MSB Classifier (DCVBF) | Plain VBF remains nameless (`DBGN` retired); DCVBF trivia/docstrings use `0x81` words and `RTRV`/`RTX1`/`RTX2` |
+
+Large homogeneous `INOD`/`ELNK`/`GRAD`/`SEMH` DAG arrays and `0x81` streams use **UVCF** ([`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)) 8-byte header factoring (`[Count:32 | Value:32]` + `K*N` payload, `Domain 26` subtype `3` `N=64` for 64-bit word streams), supporting `compressed=1` (`[codec:16][raw_length:64][frame]`, `1024×` cap), `encrypted=1`, and `sealed=1`. Stripping `GRAD(42)`, `SEMH(43)`, `ELNK(41)`, and `DBGL`/`DBGS`/`SRCH` leaves `core_hash` unchanged.
+
+# 9. Cross-Links
 
 [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) · [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) · [`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) · [`../vvm/11-debugging-profiling-and-checkpoint-interfaces.md`](../vvm/11-debugging-profiling-and-checkpoint-interfaces.md) · [`../../engines/debug-engine.md`](../../engines/debug-engine.md)

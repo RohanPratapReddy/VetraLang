@@ -1,0 +1,415 @@
+$lang: 6;
+$import: ./core;
+# ============================================================================
+# BACKEND POLYGLOT MIGRATIONS IN PURE VETRA
+# (Python FastAPI/Django/Celery, Go Gin/Chi/Temporal, Rust Axum/Tower/Tauri,
+#  Java Spring/Netty/Quarkus, JS/TS Express/Next/tRPC/BullMQ, R Plumber/Shiny)
+# (vetra/lib/stdlib/backend/backend_polyglot.vtra)
+# ============================================================================
+
+$struct: _BpgDepNode {
+    str name;
+    $list[str] deps;
+    bool resolved;
+}
+
+$struct: PyFastApiDependsGraph {
+    $list[_BpgDepNode] nodes;
+    uint64 evaluations;
+}
+
+$impl: PyFastApiDependsGraph {
+    $fn: new() -> PyFastApiDependsGraph {
+        $ret PyFastApiDependsGraph { nodes: [], evaluations: 0 };
+    }
+
+    $mtd: add_dep(name: str, deps: $list[str]) -> void {
+        $cslf.nodes.push(_BpgDepNode { name: name, deps: deps, resolved: false });
+    }
+
+    $mtd: resolve_count(target: str) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $if ($cslf.nodes[i].name == target) {
+                $cslf.evaluations <- $cslf.evaluations + 1;
+                $cslf.nodes[i].resolved <- true;
+                $ret 1 + $cslf.nodes[i].deps.len();
+            }
+            i <- i + 1;
+        }
+        $ret 0;
+    }
+}
+
+$struct: PyCeleryCanvasChain {
+    $list[str] task_names;
+    uint64 cursor;
+    bool chord_dispatched;
+}
+
+$impl: PyCeleryCanvasChain {
+    $fn: new() -> PyCeleryCanvasChain {
+        $ret PyCeleryCanvasChain { task_names: [], cursor: 0, chord_dispatched: false };
+    }
+
+    $mtd: then_task(name: str) -> void {
+        $cslf.task_names.push(name);
+    }
+
+    $mtd: step_next() -> $option[str] {
+        $if ($cslf.cursor >= $cslf.task_names.len()) {
+            $cslf.chord_dispatched <- true;
+            $ret $none;
+        }
+        $var: str t <- $cslf.task_names[$cslf.cursor];
+        $cslf.cursor <- $cslf.cursor + 1;
+        $ret $some(t);
+    }
+}
+
+$struct: GoGinContextPool {
+    uint32 pool_capacity;
+    uint32 in_use;
+    uint64 total_reuses;
+}
+
+$impl: GoGinContextPool {
+    $fn: new(cap: uint32) -> GoGinContextPool {
+        $ret GoGinContextPool { pool_capacity: cap, in_use: 0, total_reuses: 0 };
+    }
+
+    $mtd: acquire() -> bool {
+        $if ($cslf.in_use >= $cslf.pool_capacity) { $ret false; }
+        $cslf.in_use <- $cslf.in_use + 1;
+        $cslf.total_reuses <- $cslf.total_reuses + 1;
+        $ret true;
+    }
+
+    $mtd: recycle() -> void {
+        $if ($cslf.in_use > 0) {
+            $cslf.in_use <- $cslf.in_use - 1;
+        }
+    }
+}
+
+$struct: RustTowerServiceLayer {
+    uint32 concurrency_limit;
+    uint32 inflight;
+    uint64 timeout_ms;
+    uint64 rejected_count;
+}
+
+$impl: RustTowerServiceLayer {
+    $fn: new(limit: uint32, timeout_ms: uint64) -> RustTowerServiceLayer {
+        $ret RustTowerServiceLayer {
+            concurrency_limit: limit,
+            inflight: 0,
+            timeout_ms: timeout_ms,
+            rejected_count: 0
+        };
+    }
+
+    $mtd: poll_ready() -> bool {
+        $if ($cslf.inflight >= $cslf.concurrency_limit) {
+            $cslf.rejected_count <- $cslf.rejected_count + 1;
+            $ret false;
+        }
+        $cslf.inflight <- $cslf.inflight + 1;
+        $ret true;
+    }
+
+    $mtd: finish_call() -> void {
+        $if ($cslf.inflight > 0) {
+            $cslf.inflight <- $cslf.inflight - 1;
+        }
+    }
+}
+
+$struct: RustTauriCommandInvoke {
+    $list[str] registered_cmds;
+    uint64 invoked_total;
+}
+
+$impl: RustTauriCommandInvoke {
+    $fn: new() -> RustTauriCommandInvoke {
+        $ret RustTauriCommandInvoke { registered_cmds: [], invoked_total: 0 };
+    }
+
+    $mtd: register_cmd(cmd: str) -> void {
+        $cslf.registered_cmds.push(cmd);
+    }
+
+    $mtd: invoke_cmd(cmd: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.registered_cmds.len()) {
+            $if ($cslf.registered_cmds[i] == cmd) {
+                $cslf.invoked_total <- $cslf.invoked_total + 1;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: JavaSpringBeanRegistry {
+    $list[str] bean_names;
+    $list[str] profiles;
+    bool context_refreshed;
+}
+
+$impl: JavaSpringBeanRegistry {
+    $fn: new() -> JavaSpringBeanRegistry {
+        $ret JavaSpringBeanRegistry { bean_names: [], profiles: [], context_refreshed: false };
+    }
+
+    $mtd: register_bean(name: str, profile: str) -> void {
+        $cslf.bean_names.push(name);
+        $cslf.profiles.push(profile);
+    }
+
+    $mtd: refresh(active_profile: str) -> uint64 {
+        $var: uint64 active <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.profiles.len()) {
+            $if ($cslf.profiles[i] == active_profile || $cslf.profiles[i] == "default") {
+                active <- active + 1;
+            }
+            i <- i + 1;
+        }
+        $cslf.context_refreshed <- true;
+        $ret active;
+    }
+}
+
+$struct: JsTrpcProcedureRouter {
+    $list[str] queries;
+    $list[str] mutations;
+    uint64 calls;
+}
+
+$impl: JsTrpcProcedureRouter {
+    $fn: new() -> JsTrpcProcedureRouter {
+        $ret JsTrpcProcedureRouter { queries: [], mutations: [], calls: 0 };
+    }
+
+    $mtd: query(name: str) -> void {
+        $cslf.queries.push(name);
+    }
+
+    $mtd: mutation(name: str) -> void {
+        $cslf.mutations.push(name);
+    }
+
+    $mtd: call_procedure(name: str, is_mutation: bool) -> bool {
+        $var: $list[str] target <- $cslf.queries;
+        $if (is_mutation) { target <- $cslf.mutations; }
+        $var: uint64 i <- 0;
+        $while (i < target.len()) {
+            $if (target[i] == name) {
+                $cslf.calls <- $cslf.calls + 1;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: RShinyReactiveGraph {
+    $list[str] node_ids;
+    $list[bool] dirty_flags;
+    uint64 flush_cycles;
+}
+
+$impl: RShinyReactiveGraph {
+    $fn: new() -> RShinyReactiveGraph {
+        $ret RShinyReactiveGraph { node_ids: [], dirty_flags: [], flush_cycles: 0 };
+    }
+
+    $mtd: add_reactive(id: str) -> void {
+        $cslf.node_ids.push(id);
+        $cslf.dirty_flags.push(true);
+    }
+
+    $mtd: invalidate(id: str) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.node_ids.len()) {
+            $if ($cslf.node_ids[i] == id) {
+                $cslf.dirty_flags[i] <- true;
+            }
+            i <- i + 1;
+        }
+    }
+
+    $mtd: flush() -> uint64 {
+        $var: uint64 recomputed <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.dirty_flags.len()) {
+            $if ($cslf.dirty_flags[i]) {
+                $cslf.dirty_flags[i] <- false;
+                recomputed <- recomputed + 1;
+            }
+            i <- i + 1;
+        }
+        $cslf.flush_cycles <- $cslf.flush_cycles + 1;
+        $ret recomputed;
+    }
+}
+
+$struct: PyDjangoQuerySetChain {
+    str table_name;
+    $list[str] filters;
+    uint64 limit_val;
+    uint64 offset_val;
+}
+
+$impl: PyDjangoQuerySetChain {
+    $fn: objects(table: str) -> PyDjangoQuerySetChain {
+        $ret PyDjangoQuerySetChain { table_name: table, filters: [], limit_val: 100, offset_val: 0 };
+    }
+
+    $mtd: filter_by(predicate: str) -> void {
+        $cslf.filters.push(predicate);
+    }
+
+    $mtd: paginate(limit: uint64, offset: uint64) -> void {
+        $cslf.limit_val <- limit;
+        $cslf.offset_val <- offset;
+    }
+
+    $mtd: to_sql() -> str {
+        $var: str sql <- "SELECT * FROM " + $cslf.table_name;
+        $if ($cslf.filters.len() > 0) {
+            sql <- sql + " WHERE " + $cslf.filters[0];
+            $var: uint64 i <- 1;
+            $while (i < $cslf.filters.len()) {
+                sql <- sql + " AND " + $cslf.filters[i];
+                i <- i + 1;
+            }
+        }
+        $ret sql + " LIMIT " + ($cslf.limit_val as str) + " OFFSET " + ($cslf.offset_val as str);
+    }
+}
+
+$struct: GoChiMiddlewareStack {
+    str group_prefix;
+    $list[str] middlewares;
+    uint64 requests_handled;
+}
+
+$impl: GoChiMiddlewareStack {
+    $fn: new(prefix: str) -> GoChiMiddlewareStack {
+        $ret GoChiMiddlewareStack { group_prefix: prefix, middlewares: [], requests_handled: 0 };
+    }
+
+    $mtd: use_mw(name: str) -> void {
+        $cslf.middlewares.push(name);
+    }
+
+    $mtd: serve_path(rel_path: str) -> str {
+        $cslf.requests_handled <- $cslf.requests_handled + 1;
+        $ret $cslf.group_prefix + rel_path;
+    }
+}
+
+$struct: RustAxumStateExtractor {
+    uint64 app_state_hash;
+    uint64 extractions;
+}
+
+$impl: RustAxumStateExtractor {
+    $fn: new(state_label: str) -> RustAxumStateExtractor {
+        $ret RustAxumStateExtractor { app_state_hash: backend_hash_key(state_label), extractions: 0 };
+    }
+
+    $mtd: extract_state_id() -> uint64 {
+        $cslf.extractions <- $cslf.extractions + 1;
+        $ret $cslf.app_state_hash;
+    }
+}
+
+$struct: JsBullMqRateLimiter {
+    uint32 max_jobs_per_window;
+    uint64 window_ms;
+    uint64 window_start_ms;
+    uint32 current_count;
+}
+
+$impl: JsBullMqRateLimiter {
+    $fn: new(max_jobs: uint32, window_ms: uint64) -> JsBullMqRateLimiter {
+        $ret JsBullMqRateLimiter {
+            max_jobs_per_window: max_jobs,
+            window_ms: window_ms,
+            window_start_ms: 0,
+            current_count: 0
+        };
+    }
+
+    $mtd: try_take(now_ms: uint64) -> bool {
+        $if (now_ms - $cslf.window_start_ms >= $cslf.window_ms) {
+            $cslf.window_start_ms <- now_ms;
+            $cslf.current_count <- 0;
+        }
+        $if ($cslf.current_count >= $cslf.max_jobs_per_window) {
+            $ret false;
+        }
+        $cslf.current_count <- $cslf.current_count + 1;
+        $ret true;
+    }
+}
+
+$struct: RPlumberEndpointSpec {
+    str verb;
+    str path;
+    str serializer;
+    uint64 hits;
+}
+
+$impl: RPlumberEndpointSpec {
+    $fn: new(verb: str, path: str, serializer: str) -> RPlumberEndpointSpec {
+        $ret RPlumberEndpointSpec { verb: verb, path: path, serializer: serializer, hits: 0 };
+    }
+
+    $mtd: handle_call() -> str {
+        $cslf.hits <- $cslf.hits + 1;
+        $ret $cslf.verb + " " + $cslf.path + " [" + $cslf.serializer + "]";
+    }
+}
+
+$fn: backend_backend_polyglot_smoke_test() -> bool {
+    $var: PyFastApiDependsGraph dep <- PyFastApiDependsGraph.new();
+    dep.add_dep("get_user", ["get_db", "get_cfg"]);
+    $var: PyCeleryCanvasChain cel <- PyCeleryCanvasChain.new();
+    cel.then_task("fetch");
+    cel.then_task("parse");
+    $var: $option[str] t1 <- cel.step_next();
+    $var: GoGinContextPool gin <- GoGinContextPool.new(4);
+    $var: bool gin_ok <- gin.acquire();
+    gin.recycle();
+    $var: RustTowerServiceLayer tower <- RustTowerServiceLayer.new(2, 500);
+    $var: bool tw_ok <- tower.poll_ready();
+    tower.finish_call();
+    $var: RustTauriCommandInvoke tauri <- RustTauriCommandInvoke.new();
+    tauri.register_cmd("greet");
+    $var: JavaSpringBeanRegistry spring <- JavaSpringBeanRegistry.new();
+    spring.register_bean("userRepo", "prod");
+    $var: JsTrpcProcedureRouter trpc <- JsTrpcProcedureRouter.new();
+    trpc.query("user.byId");
+    $var: RShinyReactiveGraph shiny <- RShinyReactiveGraph.new();
+    shiny.add_reactive("filtered_df");
+    $var: PyDjangoQuerySetChain qs <- PyDjangoQuerySetChain.objects("users");
+    qs.filter_by("active = 1");
+    $var: GoChiMiddlewareStack chi <- GoChiMiddlewareStack.new("/api");
+    chi.use_mw("Recoverer");
+    $var: RustAxumStateExtractor ax <- RustAxumStateExtractor.new("pool");
+    $var: JsBullMqRateLimiter bull <- JsBullMqRateLimiter.new(2, 1000);
+    $var: RPlumberEndpointSpec pl <- RPlumberEndpointSpec.new("GET", "/predict", "json");
+    $ret dep.resolve_count("get_user") == 3 && t1.is_some() && gin_ok && tw_ok &&
+         tauri.invoke_cmd("greet") && spring.refresh("prod") == 1 &&
+         trpc.call_procedure("user.byId", false) && shiny.flush() == 1 &&
+         qs.to_sql().len() > 20 && chi.serve_path("/v1") == "/api/v1" &&
+         ax.extract_state_id() != 0 && bull.try_take(100) && pl.handle_call().len() > 10;
+}
+
+$export: $all;

@@ -1,0 +1,259 @@
+$lang: 6;
+# ============================================================================
+# VETRA PACKAGE MANAGER, MODULES, IMPORTS & EXPORTS ENGINE
+# File: vetra/vdk/tools/vpackage/vpackage.vtra
+# Specs:
+#   - docs/conventions/modules-and-package-manager.md
+#   - docs/conventions/imports-and-exports.md
+# ============================================================================
+
+$const: uint32 PKG_REGISTRAR_NS_MIN <- 4;
+$const: uint32 PKG_REGISTRAR_NS_MAX <- 16777214;
+$const: uint32 PKG_EXAMPLE_NS       <- 16777215;
+
+@error_band("E14800..E14819")
+$enum: PackageError : uint16 {
+    OK                        = 0,
+    ERR_PKG_INVALID_SEMVER    = 14800,
+    ERR_PKG_NS_OUT_OF_RANGE   = 14801,
+    ERR_PKG_DEP_CYCLE         = 14802,
+    ERR_PKG_UNRESOLVED_DEP    = 14803,
+    ERR_PKG_VISIBILITY_DENIED = 14804,
+    ERR_PKG_DUPLICATE_EXPORT  = 14805,
+    ERR_PKG_MANIFEST_INVALID  = 14806
+}
+
+$struct: SemVer {
+    uint32 major;
+    uint32 minor;
+    uint32 patch;
+}
+
+$impl: SemVer {
+    $fn: new(major: uint32, minor: uint32, patch: uint32) -> SemVer {
+        $ret SemVer { major: major, minor: minor, patch: patch };
+    }
+
+    $mtd: compare(other: &SemVer) -> int8 {
+        $if ($cslf.major < other.major) { $ret -1; }
+        $if ($cslf.major > other.major) { $ret 1; }
+        $if ($cslf.minor < other.minor) { $ret -1; }
+        $if ($cslf.minor > other.minor) { $ret 1; }
+        $if ($cslf.patch < other.patch) { $ret -1; }
+        $if ($cslf.patch > other.patch) { $ret 1; }
+        $ret 0;
+    }
+
+    $mtd: satisfies_caret(req: &SemVer) -> bool {
+        $if ($cslf.compare(req) < 0) { $ret false; }
+        $if (req.major > 0) { $ret $cslf.major == req.major; }
+        $if (req.minor > 0) { $ret $cslf.major == 0 && $cslf.minor == req.minor; }
+        $ret $cslf.major == 0 && $cslf.minor == 0 && $cslf.patch == req.patch;
+    }
+
+    $mtd: satisfies_tilde(req: &SemVer) -> bool {
+        $if ($cslf.compare(req) < 0) { $ret false; }
+        $ret $cslf.major == req.major && $cslf.minor == req.minor;
+    }
+}
+
+$struct: RegistrarManifest {
+    uint64 name_hash;
+    SemVer version;
+    uint32 lang_version;
+    uint32 error_ns24;
+    bool   deterministic_sha256;
+    bool   no_os;
+    uint8  vmem_tier;
+    bool   is_example;
+}
+
+$impl: RegistrarManifest {
+    $fn: new(name_hash: uint64, ver: SemVer, error_ns24: uint32, is_example: bool) -> Result[RegistrarManifest, PackageError] {
+        $if (is_example) {
+            $if (error_ns24 != PKG_EXAMPLE_NS) {
+                $ret Result[RegistrarManifest, PackageError]::Err(PackageError::ERR_PKG_NS_OUT_OF_RANGE);
+            }
+        } $else {
+            $if (error_ns24 < PKG_REGISTRAR_NS_MIN || error_ns24 > PKG_REGISTRAR_NS_MAX) {
+                $ret Result[RegistrarManifest, PackageError]::Err(PackageError::ERR_PKG_NS_OUT_OF_RANGE);
+            }
+        }
+        $ret Result[RegistrarManifest, PackageError]::Ok(RegistrarManifest {
+            name_hash: name_hash,
+            version: ver,
+            lang_version: 6,
+            error_ns24: error_ns24,
+            deterministic_sha256: true,
+            no_os: false,
+            vmem_tier: 2,
+            is_example: is_example
+        });
+    }
+
+    # Dynamic MSB 0x82 package word
+    $mtd: pack_0x82_word64(pkg_idx: uint32) -> uint64 {
+        $var: uint32 hdr <- ((($cslf.vmem_tier as uint32) & 0x0F) << 12) | 0x001;
+        $ret 0x8200000000000000 | (((hdr & 0x00FFFFFF) as uint64) << 32) | (pkg_idx as uint64);
+    }
+}
+
+$struct: DepEdge {
+    uint32 from_pkg;
+    uint32 to_pkg;
+}
+
+$struct: DepGraph {
+    uint32        node_count;
+    $list[DepEdge] edges;
+}
+
+$impl: DepGraph {
+    $fn: new(node_count: uint32) -> DepGraph {
+        $ret DepGraph { node_count: node_count, edges: [] };
+    }
+
+    $mtd: add_dep(from_pkg: uint32, to_pkg: uint32) -> Result[bool, PackageError] {
+        $if (from_pkg == to_pkg) {
+            $ret Result[bool, PackageError]::Err(PackageError::ERR_PKG_DEP_CYCLE);
+        }
+        $cslf.edges.push(DepEdge { from_pkg: from_pkg, to_pkg: to_pkg });
+        $ret Result[bool, PackageError]::Ok(true);
+    }
+
+    $mtd: topo_sort() -> Result[$list[uint32], PackageError] {
+        $var: $list[uint32] indeg <- [];
+        $var: uint32 i <- 0;
+        $while (i < $cslf.node_count) { indeg.push(0); i <- i + 1; }
+        $var: uint64 ei <- 0;
+        $while (ei < $cslf.edges.len()) {
+            $var: uint32 dst <- $cslf.edges[ei].to_pkg;
+            $if (dst < $cslf.node_count) { indeg[dst as uint64] <- indeg[dst as uint64] + 1; }
+            ei <- ei + 1;
+        }
+        $var: $list[uint32] order <- [];
+        $var: $list[bool] done <- [];
+        i <- 0;
+        $while (i < $cslf.node_count) { done.push(false); i <- i + 1; }
+        $var: uint32 step <- 0;
+        $while (step < $cslf.node_count) {
+            $var: bool picked <- false;
+            $var: uint32 u <- 0;
+            $while (u < $cslf.node_count) {
+                $if (!done[u as uint64] && indeg[u as uint64] == 0) {
+                    done[u as uint64] <- true;
+                    order.push(u);
+                    $var: uint64 k <- 0;
+                    $while (k < $cslf.edges.len()) {
+                        $if ($cslf.edges[k].from_pkg == u) {
+                            $var: uint32 v <- $cslf.edges[k].to_pkg;
+                            $if (indeg[v as uint64] > 0) { indeg[v as uint64] <- indeg[v as uint64] - 1; }
+                        }
+                        k <- k + 1;
+                    }
+                    picked <- true;
+                    $brk;
+                }
+                u <- u + 1;
+            }
+            $if (!picked) {
+                $ret Result[$list[uint32], PackageError]::Err(PackageError::ERR_PKG_DEP_CYCLE);
+            }
+            step <- step + 1;
+        }
+        $ret Result[$list[uint32], PackageError]::Ok(order);
+    }
+}
+
+$enum: ImportExecClass : uint8 {
+    Compute  = 0,
+    Async    = 1,
+    SyncGate = 2
+}
+
+$enum: VisibilityKind : uint8 {
+    Private = 0,
+    Package = 1,
+    Public  = 2
+}
+
+$struct: ImportBinding {
+    uint64          symbol_hash;
+    uint32          import_ord;
+    ImportExecClass exec_class;
+    VisibilityKind  visibility;
+    bool            translated;
+}
+
+$impl: ImportBinding {
+    $mtd: pack_0x83_word64() -> uint64 {
+        $var: uint32 hdr <- ((($cslf.exec_class as uint32) & 0x03) << 16)
+            | ((($cslf.visibility as uint32) & 0x03) << 12)
+            | ((($cslf.translated as uint32) & 0x01) << 8);
+        $ret 0x8300000000000000 | (((hdr & 0x00FFFFFF) as uint64) << 32) | ($cslf.import_ord as uint64);
+    }
+}
+
+$struct: ImportExportResolver {
+    $list[ImportBinding] imports;
+    $list[uint64]        export_hashes;
+}
+
+$impl: ImportExportResolver {
+    $fn: new() -> ImportExportResolver {
+        $ret ImportExportResolver { imports: [], export_hashes: [] };
+    }
+
+    $mtd: add_import(sym_hash: uint64, exec_class: ImportExecClass, vis: VisibilityKind, translated: bool) -> Result[uint64, PackageError] {
+        $if (vis == VisibilityKind::Private) {
+            $ret Result[uint64, PackageError]::Err(PackageError::ERR_PKG_VISIBILITY_DENIED);
+        }
+        $var: uint32 ord <- ($cslf.imports.len() + 1) as uint32;
+        $var: ImportBinding ib <- ImportBinding {
+            symbol_hash: sym_hash,
+            import_ord: ord,
+            exec_class: exec_class,
+            visibility: vis,
+            translated: translated
+        };
+        $cslf.imports.push(ib);
+        $ret Result[uint64, PackageError]::Ok(ib.pack_0x83_word64());
+    }
+
+    $mtd: add_export(sym_hash: uint64) -> Result[uint64, PackageError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.export_hashes.len()) {
+            $if ($cslf.export_hashes[i] == sym_hash) {
+                $ret Result[uint64, PackageError]::Err(PackageError::ERR_PKG_DUPLICATE_EXPORT);
+            }
+            i <- i + 1;
+        }
+        $cslf.export_hashes.push(sym_hash);
+        $var: uint32 uid <- $cslf.export_hashes.len() as uint32;
+        $ret Result[uint64, PackageError]::Ok(0x8400000000000000 | (uid as uint64));
+    }
+}
+
+$fn: vpackage_smoke_test() -> bool {
+    $var: SemVer v1 <- SemVer::new(1, 2, 0);
+    $var: SemVer v2 <- SemVer::new(1, 4, 3);
+    $if (!v2.satisfies_caret(&v1) || v2.satisfies_tilde(&v1)) { $ret false; }
+    $if (RegistrarManifest::new(101, v1, 2, false).is_ok()) { $ret false; }
+    $var: RegistrarManifest rm <- RegistrarManifest::new(101, v1, 42, false).unwrap();
+    $if ((rm.pack_0x82_word64(1) >> 56) != 0x82) { $ret false; }
+
+    $var: DepGraph dg <- DepGraph::new(3);
+    dg.add_dep(0, 1);
+    dg.add_dep(1, 2);
+    $var: $list[uint32] ord <- dg.topo_sort().unwrap();
+    $if (ord.len() != 3 || ord[0] != 0 || ord[2] != 2) { $ret false; }
+
+    $var: ImportExportResolver res <- ImportExportResolver::new();
+    $if (res.add_import(999, ImportExecClass::Async, VisibilityKind::Private, false).is_ok()) { $ret false; }
+    $var: uint64 w83 <- res.add_import(999, ImportExecClass::Async, VisibilityKind::Public, true).unwrap();
+    $var: uint64 w84 <- res.add_export(888).unwrap();
+    $ret ((w83 >> 56) == 0x83) && ((w84 >> 56) == 0x84);
+}
+
+$export: $all;
+

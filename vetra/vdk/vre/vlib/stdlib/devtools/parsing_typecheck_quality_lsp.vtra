@@ -1,0 +1,418 @@
+$lang: 6;
+# ============================================================================
+# VETRA DEVTOOLS PARSING, TYPECHECK, QUALITY & LSP 3.17
+# (vetra/lib/stdlib/devtools/parsing_typecheck_quality_lsp.vtra)
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+$import: ./core;
+
+# ----------------------------------------------------------------------------
+# 1. INCREMENTAL GLR CST PARSER & ROWAN GREEN/RED SYNTAX TREE
+# ----------------------------------------------------------------------------
+
+$struct: IncrementalGlrCstParser {
+    uint32 branch_count;
+    uint32 dirty_start;
+    uint32 dirty_end;
+    uint32 reparse_count;
+}
+
+$impl: IncrementalGlrCstParser {
+    $fn: create() -> IncrementalGlrCstParser {
+        $ret IncrementalGlrCstParser {
+            branch_count: 1,
+            dirty_start: 0,
+            dirty_end: 0,
+            reparse_count: 0
+        };
+    }
+
+    $mtd: mark_edit(start_byte: uint32, end_byte: uint32) -> uint32 {
+        $cslf.dirty_start <- start_byte;
+        $cslf.dirty_end <- end_byte;
+        $cslf.reparse_count <- $cslf.reparse_count + 1;
+        $ret $cslf.reparse_count;
+    }
+
+    $mtd: fork_glr_branch() -> uint32 {
+        $cslf.branch_count <- $cslf.branch_count + 1;
+        $ret $cslf.branch_count;
+    }
+}
+
+$struct: _GreenNode {
+    uint16 kind;
+    uint32 text_len;
+    uint32 child_count;
+}
+
+$struct: RowanGreenRedSyntaxTree {
+    $list[_GreenNode] green_pool;
+    uint32            root_offset;
+}
+
+$impl: RowanGreenRedSyntaxTree {
+    $fn: create() -> RowanGreenRedSyntaxTree {
+        $ret RowanGreenRedSyntaxTree { green_pool: [], root_offset: 0 };
+    }
+
+    $mtd: intern_green(kind: uint16, text_len: uint32, child_count: uint32) -> uint32 {
+        $var: uint32 gid <- $cslf.green_pool.len() as uint32;
+        $cslf.green_pool.push(_GreenNode {
+            kind: kind,
+            text_len: text_len,
+            child_count: child_count
+        });
+        $ret gid;
+    }
+
+    $mtd: red_span_end(gid: uint32, start_off: uint32) -> uint32 {
+        $if ((gid as uint64) >= $cslf.green_pool.len()) {
+            $ret start_off;
+        }
+        $ret start_off + $cslf.green_pool[gid as uint64].text_len;
+    }
+}
+
+# ----------------------------------------------------------------------------
+# 2. HINDLEY-MILNER CHECKER & FLOW NARROWING EFFECT SOLVER
+# ----------------------------------------------------------------------------
+
+$struct: HindleyMilnerBidirectionalChecker {
+    $list[int32] parent_vars;
+    uint32       unify_steps;
+}
+
+$impl: HindleyMilnerBidirectionalChecker {
+    $fn: create() -> HindleyMilnerBidirectionalChecker {
+        $ret HindleyMilnerBidirectionalChecker { parent_vars: [], unify_steps: 0 };
+    }
+
+    $mtd: fresh_var() -> uint32 {
+        $var: uint32 vid <- $cslf.parent_vars.len() as uint32;
+        $cslf.parent_vars.push(-1);
+        $ret vid;
+    }
+
+    $mtd: find_root(v: uint32) -> uint32 {
+        $var: uint32 cur <- v;
+        $while ((cur as uint64) < $cslf.parent_vars.len() && $cslf.parent_vars[cur as uint64] >= 0) {
+            cur <- $cslf.parent_vars[cur as uint64] as uint32;
+        }
+        $ret cur;
+    }
+
+    $mtd: unify(a: uint32, b: uint32) -> bool {
+        $var: uint32 ra <- $cslf.find_root(a);
+        $var: uint32 rb <- $cslf.find_root(b);
+        $cslf.unify_steps <- $cslf.unify_steps + 1;
+        $if (ra == rb) {
+            $ret true;
+        }
+        $if ((ra as uint64) >= $cslf.parent_vars.len() || (rb as uint64) >= $cslf.parent_vars.len()) {
+            $ret false;
+        }
+        $cslf.parent_vars[rb as uint64] <- ra as int32;
+        $ret true;
+    }
+}
+
+$struct: FlowNarrowingEffectSolver {
+    uint64 active_type_mask;
+    uint64 required_effects;
+    uint64 handled_effects;
+}
+
+$impl: FlowNarrowingEffectSolver {
+    $fn: create(initial_mask: uint64) -> FlowNarrowingEffectSolver {
+        $ret FlowNarrowingEffectSolver {
+            active_type_mask: initial_mask,
+            required_effects: 0,
+            handled_effects: 0
+        };
+    }
+
+    $mtd: narrow_intersect(guard_mask: uint64) -> uint64 {
+        $cslf.active_type_mask <- $cslf.active_type_mask & guard_mask;
+        $ret $cslf.active_type_mask;
+    }
+
+    $mtd: emit_effect(eff_bit: uint64) -> uint64 {
+        $cslf.required_effects <- $cslf.required_effects | eff_bit;
+        $ret $cslf.required_effects & (~$cslf.handled_effects);
+    }
+
+    $mtd: handle_effect(eff_bit: uint64) -> bool {
+        $cslf.handled_effects <- $cslf.handled_effects | eff_bit;
+        $ret ($cslf.required_effects & (~$cslf.handled_effects)) == 0;
+    }
+}
+
+# ----------------------------------------------------------------------------
+# 3. CODE QUALITY: COMPLEXITY, DEPTRY, TAINT & FORMATTER
+# ----------------------------------------------------------------------------
+
+$struct: CyclomaticCognitiveAnalyzer {
+    uint32 cyclomatic;
+    uint32 cognitive;
+    uint32 nesting_depth;
+}
+
+$impl: CyclomaticCognitiveAnalyzer {
+    $fn: create() -> CyclomaticCognitiveAnalyzer {
+        $ret CyclomaticCognitiveAnalyzer { cyclomatic: 1, cognitive: 0, nesting_depth: 0 };
+    }
+
+    $mtd: enter_branch(is_nested: bool) -> uint32 {
+        $cslf.cyclomatic <- $cslf.cyclomatic + 1;
+        $if (is_nested) {
+            $cslf.cognitive <- $cslf.cognitive + 1 + $cslf.nesting_depth;
+            $cslf.nesting_depth <- $cslf.nesting_depth + 1;
+        } $else {
+            $cslf.cognitive <- $cslf.cognitive + 1;
+        }
+        $ret $cslf.cognitive;
+    }
+
+    $mtd: exit_branch() -> uint32 {
+        $if ($cslf.nesting_depth > 0) {
+            $cslf.nesting_depth <- $cslf.nesting_depth - 1;
+        }
+        $ret $cslf.nesting_depth;
+    }
+}
+
+$struct: DeptryUnusedDependencyScanner {
+    $list[str] declared;
+    $list[str] imported;
+}
+
+$impl: DeptryUnusedDependencyScanner {
+    $fn: create() -> DeptryUnusedDependencyScanner {
+        $ret DeptryUnusedDependencyScanner { declared: [], imported: [] };
+    }
+
+    $mtd: add_declared(pkg: str) -> uint32 {
+        $cslf.declared.push(pkg);
+        $ret $cslf.declared.len() as uint32;
+    }
+
+    $mtd: add_imported(pkg: str) -> uint32 {
+        $cslf.imported.push(pkg);
+        $ret $cslf.imported.len() as uint32;
+    }
+
+    $mtd: count_unused() -> uint32 {
+        $var: uint32 unused <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.declared.len()) {
+            $var: str dep <- $cslf.declared[i];
+            $var: bool used <- false;
+            $var: uint64 j <- 0;
+            $while (j < $cslf.imported.len()) {
+                $if ($cslf.imported[j] == dep) {
+                    used <- true;
+                    j <- $cslf.imported.len();
+                } $else {
+                    j <- j + 1;
+                }
+            }
+            $if (!used) {
+                unused <- unused + 1;
+            }
+            i <- i + 1;
+        }
+        $ret unused;
+    }
+}
+
+$struct: TaintFlowSecurityLinter {
+    $list[bool] tainted_slots;
+    uint32      sink_violations;
+}
+
+$impl: TaintFlowSecurityLinter {
+    $fn: create(slots: uint32) -> TaintFlowSecurityLinter {
+        $var: $list[bool] arr <- [];
+        $var: uint32 i <- 0;
+        $while (i < slots) {
+            arr.push(false);
+            i <- i + 1;
+        }
+        $ret TaintFlowSecurityLinter { tainted_slots: arr, sink_violations: 0 };
+    }
+
+    $mtd: mark_source(slot: uint32) -> bool {
+        $if ((slot as uint64) >= $cslf.tainted_slots.len()) {
+            $ret false;
+        }
+        $cslf.tainted_slots[slot as uint64] <- true;
+        $ret true;
+    }
+
+    $mtd: propagate(src: uint32, dst: uint32, sanitized: bool) -> bool {
+        $if ((src as uint64) >= $cslf.tainted_slots.len() || (dst as uint64) >= $cslf.tainted_slots.len()) {
+            $ret false;
+        }
+        $if (sanitized) {
+            $cslf.tainted_slots[dst as uint64] <- false;
+        } $else {
+            $cslf.tainted_slots[dst as uint64] <- $cslf.tainted_slots[src as uint64];
+        }
+        $ret $cslf.tainted_slots[dst as uint64];
+    }
+
+    $mtd: check_sink(slot: uint32) -> bool {
+        $if ((slot as uint64) < $cslf.tainted_slots.len() && $cslf.tainted_slots[slot as uint64]) {
+            $cslf.sink_violations <- $cslf.sink_violations + 1;
+            $ret false;
+        }
+        $ret true;
+    }
+}
+
+$struct: WadlerLindigCodeFormatter {
+    uint32 max_width;
+    uint32 indent_width;
+    uint32 line_breaks;
+}
+
+$impl: WadlerLindigCodeFormatter {
+    $fn: create(max_width: uint32, indent_width: uint32) -> WadlerLindigCodeFormatter {
+        $ret WadlerLindigCodeFormatter {
+            max_width: max_width,
+            indent_width: indent_width,
+            line_breaks: 0
+        };
+    }
+
+    $mtd: fits_group(current_col: uint32, group_flat_len: uint32) -> bool {
+        $if (current_col + group_flat_len <= $cslf.max_width) {
+            $ret true;
+        }
+        $cslf.line_breaks <- $cslf.line_breaks + 1;
+        $ret false;
+    }
+}
+
+# ----------------------------------------------------------------------------
+# 4. MUTATION TESTING & LSP 3.17 SEMANTIC SERVER
+# ----------------------------------------------------------------------------
+
+$struct: MutationTestingCoverageEngine {
+    uint32 killed;
+    uint32 survived;
+    uint32 covered_lines;
+    uint32 total_lines;
+}
+
+$impl: MutationTestingCoverageEngine {
+    $fn: create(total_lines: uint32) -> MutationTestingCoverageEngine {
+        $var: uint32 tl <- total_lines;
+        $if (tl == 0) {
+            tl <- 1;
+        }
+        $ret MutationTestingCoverageEngine {
+            killed: 0,
+            survived: 0,
+            covered_lines: 0,
+            total_lines: tl
+        };
+    }
+
+    $mtd: record_mutant(was_killed: bool) -> uint32 {
+        $if (was_killed) {
+            $cslf.killed <- $cslf.killed + 1;
+        } $else {
+            $cslf.survived <- $cslf.survived + 1;
+        }
+        $var: uint32 total <- $cslf.killed + $cslf.survived;
+        $ret ($cslf.killed * 100) / total;
+    }
+
+    $mtd: record_covered_lines(lines: uint32) -> uint32 {
+        $cslf.covered_lines <- $cslf.covered_lines + lines;
+        $if ($cslf.covered_lines > $cslf.total_lines) {
+            $cslf.covered_lines <- $cslf.total_lines;
+        }
+        $ret ($cslf.covered_lines * 100) / $cslf.total_lines;
+    }
+}
+
+$struct: Lsp317SemanticServer {
+    uint32        doc_version;
+    $list[uint32] semantic_tokens;
+    bool          initialized;
+}
+
+$impl: Lsp317SemanticServer {
+    $fn: create() -> Lsp317SemanticServer {
+        $ret Lsp317SemanticServer { doc_version: 0, semantic_tokens: [], initialized: false };
+    }
+
+    $mtd: did_open(version: uint32) -> bool {
+        $cslf.initialized <- true;
+        $cslf.doc_version <- version;
+        $ret true;
+    }
+
+    $mtd: push_semantic_token(delta_line: uint32, delta_start: uint32, length: uint32, tok_type: uint32, mods: uint32) -> uint32 {
+        $cslf.semantic_tokens.push(delta_line);
+        $cslf.semantic_tokens.push(delta_start);
+        $cslf.semantic_tokens.push(length);
+        $cslf.semantic_tokens.push(tok_type);
+        $cslf.semantic_tokens.push(mods);
+        $ret ($cslf.semantic_tokens.len() / 5) as uint32;
+    }
+}
+
+$fn: devtools_parsing_typecheck_quality_lsp_smoke_test() -> bool {
+    $var: IncrementalGlrCstParser parser <- IncrementalGlrCstParser::create();
+    parser.mark_edit(10, 20);
+    $var: uint32 branches <- parser.fork_glr_branch();
+
+    $var: RowanGreenRedSyntaxTree tree <- RowanGreenRedSyntaxTree::create();
+    $var: uint32 gid <- tree.intern_green(42, 15, 2);
+    $var: uint32 rend <- tree.red_span_end(gid, 100);
+
+    $var: HindleyMilnerBidirectionalChecker hm <- HindleyMilnerBidirectionalChecker::create();
+    $var: uint32 t0 <- hm.fresh_var();
+    $var: uint32 t1 <- hm.fresh_var();
+    $var: bool unified <- hm.unify(t0, t1);
+
+    $var: FlowNarrowingEffectSolver eff <- FlowNarrowingEffectSolver::create(7);
+    $var: uint64 narrowed <- eff.narrow_intersect(3);
+    eff.emit_effect(1);
+    $var: bool handled <- eff.handle_effect(1);
+
+    $var: CyclomaticCognitiveAnalyzer cx <- CyclomaticCognitiveAnalyzer::create();
+    cx.enter_branch(true);
+    cx.enter_branch(true);
+    cx.exit_branch();
+
+    $var: DeptryUnusedDependencyScanner dep <- DeptryUnusedDependencyScanner::create();
+    dep.add_declared("serde");
+    dep.add_declared("unused_pkg");
+    dep.add_imported("serde");
+
+    $var: TaintFlowSecurityLinter taint <- TaintFlowSecurityLinter::create(4);
+    taint.mark_source(0);
+    taint.propagate(0, 1, false);
+    $var: bool sink_safe <- taint.check_sink(1);
+
+    $var: WadlerLindigCodeFormatter fmt <- WadlerLindigCodeFormatter::create(80, 4);
+    $var: bool fits <- fmt.fits_group(10, 50);
+
+    $var: MutationTestingCoverageEngine mut <- MutationTestingCoverageEngine::create(100);
+    $var: uint32 mscore <- mut.record_mutant(true);
+
+    $var: Lsp317SemanticServer lsp <- Lsp317SemanticServer::create();
+    lsp.did_open(1);
+    $var: uint32 ntok <- lsp.push_semantic_token(0, 4, 5, 1, 0);
+
+    $ret branches == 2 && rend == 115 && unified && narrowed == 3 && handled
+        && cx.cyclomatic == 3 && dep.count_unused() == 1 && !sink_safe
+        && fits && mscore == 100 && ntok == 1;
+}
+
+$export: $all;

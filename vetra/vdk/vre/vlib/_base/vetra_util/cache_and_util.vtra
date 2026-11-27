@@ -1,0 +1,225 @@
+$lang: 6;
+# ============================================================================
+# VETRA CACHING, MODEL-STATE CACHE & COLLECTIONS UTIL
+# File: vetra/vdk/vre/vlib/_base/vetra_util/cache_and_util.vtra
+# Specs:
+#   - docs/conventions/caching-and-model-state-cache-conventions.md
+#   - docs/conventions/collections-and-data-structures.md
+#   - docs/conventions/dsa-containers-and-algorithms-conventions.md
+# ============================================================================
+
+$import: ../crypto/crypto_hash_mac_kdf::{ Sha256Hasher };
+
+$enum: CacheEvictionPolicy : uint8 {
+    LRU    = 0,
+    LFU    = 1,
+    ARC    = 2,
+    S3FIFO = 3
+}
+
+$enum: CachePreset : uint8 {
+    InferenceKv  = 0,
+    PromptRadix  = 1,
+    ArtifactCas  = 2,
+    SessionSmall = 3
+}
+
+$struct: CacheStats {
+    uint64 hits;
+    uint64 misses;
+    uint64 evictions;
+    uint64 ttl_expirations;
+}
+
+$struct: CacheEntry {
+    $list[uint8] key_hash32;
+    $list[uint8] payload;
+    uint64       epoch;
+    uint64       last_access_tick;
+    uint64       freq;
+    uint64       ttl_ticks;
+    uint8        vmem_tier;
+}
+
+$struct: ModelStateCache {
+    uint64              capacity;
+    uint64              current_tick;
+    uint64              current_epoch;
+    CacheEvictionPolicy policy;
+    $list[CacheEntry]   entries;
+    CacheStats          stats;
+}
+
+$fn: _util_eq_bytes(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $if (a[i] != b[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$impl: ModelStateCache {
+    $fn: new(capacity: uint64, policy: CacheEvictionPolicy) -> ModelStateCache {
+        $ret ModelStateCache {
+            capacity: capacity,
+            current_tick: 0,
+            current_epoch: 1,
+            policy: policy,
+            entries: [],
+            stats: CacheStats { hits: 0, misses: 0, evictions: 0, ttl_expirations: 0 }
+        };
+    }
+
+    $fn: from_preset(preset: CachePreset) -> ModelStateCache {
+        $match: preset {
+            CachePreset::InferenceKv  => { $ret ModelStateCache::new(4096, CacheEvictionPolicy::S3FIFO); },
+            CachePreset::PromptRadix  => { $ret ModelStateCache::new(2048, CacheEvictionPolicy::ARC); },
+            CachePreset::ArtifactCas  => { $ret ModelStateCache::new(8192, CacheEvictionPolicy::LFU); },
+            CachePreset::SessionSmall => { $ret ModelStateCache::new(256, CacheEvictionPolicy::LRU); }
+        }
+    }
+
+    $fn: content_key_hash(raw_key: &$list[uint8]) -> $list[uint8] {
+        $ret Sha256Hasher::oneshot(raw_key);
+    }
+
+    $mtd: _evict_one() -> void {
+        $if ($cslf.entries.len() == 0) { $ret; }
+        $var: uint64 victim <- 0;
+        $var: uint64 i <- 1;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.policy == CacheEvictionPolicy::LFU) {
+                $if ($cslf.entries[i].freq < $cslf.entries[victim].freq) { victim <- i; }
+            } $else {
+                $if ($cslf.entries[i].last_access_tick < $cslf.entries[victim].last_access_tick) { victim <- i; }
+            }
+            i <- i + 1;
+        }
+        $var: $list[CacheEntry] next <- [];
+        i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if (i != victim) { next.push($cslf.entries[i]); }
+            i <- i + 1;
+        }
+        $cslf.entries <- next;
+        $cslf.stats.evictions <- $cslf.stats.evictions + 1;
+    }
+
+    $mtd: put(raw_key: &$list[uint8], payload: $list[uint8], ttl_ticks: uint64, vmem_tier: uint8) -> void {
+        $cslf.current_tick <- $cslf.current_tick + 1;
+        $var: $list[uint8] kh <- ModelStateCache::content_key_hash(raw_key);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if (_util_eq_bytes(&$cslf.entries[i].key_hash32, &kh)) {
+                $cslf.entries[i].payload <- payload;
+                $cslf.entries[i].last_access_tick <- $cslf.current_tick;
+                $cslf.entries[i].freq <- $cslf.entries[i].freq + 1;
+                $cslf.entries[i].epoch <- $cslf.current_epoch;
+                $cslf.entries[i].ttl_ticks <- ttl_ticks;
+                $cslf.entries[i].vmem_tier <- vmem_tier;
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $if ($cslf.capacity > 0 && $cslf.entries.len() >= $cslf.capacity) {
+            $cslf._evict_one();
+        }
+        $cslf.entries.push(CacheEntry {
+            key_hash32: kh,
+            payload: payload,
+            epoch: $cslf.current_epoch,
+            last_access_tick: $cslf.current_tick,
+            freq: 1,
+            ttl_ticks: ttl_ticks,
+            vmem_tier: vmem_tier
+        });
+    }
+
+    $mtd: get(raw_key: &$list[uint8]) -> Option[$list[uint8]] {
+        $cslf.current_tick <- $cslf.current_tick + 1;
+        $var: $list[uint8] kh <- ModelStateCache::content_key_hash(raw_key);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if (_util_eq_bytes(&$cslf.entries[i].key_hash32, &kh)) {
+                $if ($cslf.entries[i].ttl_ticks > 0 && $cslf.current_tick > $cslf.entries[i].ttl_ticks) {
+                    $cslf.stats.ttl_expirations <- $cslf.stats.ttl_expirations + 1;
+                    $cslf.stats.misses <- $cslf.stats.misses + 1;
+                    $ret Option[$list[uint8]]::None;
+                }
+                $cslf.entries[i].last_access_tick <- $cslf.current_tick;
+                $cslf.entries[i].freq <- $cslf.entries[i].freq + 1;
+                $cslf.stats.hits <- $cslf.stats.hits + 1;
+                $ret Option[$list[uint8]]::Some($cslf.entries[i].payload);
+            }
+            i <- i + 1;
+        }
+        $cslf.stats.misses <- $cslf.stats.misses + 1;
+        $ret Option[$list[uint8]]::None;
+    }
+
+    $mtd: invalidate_epoch() -> uint64 {
+        $cslf.current_epoch <- $cslf.current_epoch + 1;
+        $cslf.entries <- [];
+        $ret $cslf.current_epoch;
+    }
+}
+
+$struct: PromptPrefixNode {
+    uint64 token_id;
+    uint32 kv_block_id;
+    uint32 parent_idx;
+}
+
+$struct: PromptPrefixCache {
+    $list[PromptPrefixNode] nodes;
+}
+
+$impl: PromptPrefixCache {
+    $fn: new() -> PromptPrefixCache {
+        $ret PromptPrefixCache { nodes: [] };
+    }
+
+    $mtd: insert_prefix(tokens: &$list[uint64], kv_block_id: uint32) -> uint64 {
+        $var: uint32 parent <- 0;
+        $var: uint64 i <- 0;
+        $while (i < tokens.len()) {
+            $cslf.nodes.push(PromptPrefixNode {
+                token_id: tokens[i],
+                kv_block_id: kv_block_id,
+                parent_idx: parent
+            });
+            parent <- $cslf.nodes.len() as uint32;
+            i <- i + 1;
+        }
+        $ret $cslf.nodes.len();
+    }
+
+    $mtd: longest_prefix_match(tokens: &$list[uint64]) -> uint64 {
+        $var: uint64 matched <- 0;
+        $var: uint64 i <- 0;
+        $while (i < tokens.len() && i < $cslf.nodes.len()) {
+            $if ($cslf.nodes[i].token_id == tokens[i]) { matched <- matched + 1; }
+            $else { $brk; }
+            i <- i + 1;
+        }
+        $ret matched;
+    }
+}
+
+$fn: vetra_util_smoke_test() -> bool {
+    $var: ModelStateCache c <- ModelStateCache::new(2, CacheEvictionPolicy::LRU);
+    c.put(&[1, 2], [10, 20], 0, 1);
+    c.put(&[3, 4], [30, 40], 0, 1);
+    $if (c.get(&[1, 2]).is_none()) { $ret false; }
+    c.put(&[5, 6], [50, 60], 0, 1); // evicts [3, 4]
+    $if (c.get(&[3, 4]).is_some() || c.stats.evictions != 1) { $ret false; }
+
+    $var: PromptPrefixCache ppc <- PromptPrefixCache::new();
+    ppc.insert_prefix(&[100, 200, 300], 7);
+    $ret ppc.longest_prefix_match(&[100, 200, 999]) == 2;
+}
+
+$export: $all;
+

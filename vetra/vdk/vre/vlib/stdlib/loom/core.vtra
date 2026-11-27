@@ -1,0 +1,286 @@
+$lang: 6;
+# ============================================================================
+# VETRA LOOM DISTRIBUTED SYSTEMS CORE (vetra/lib/stdlib/loom/core.vtra)
+# Shared constants, error band, HLC, cluster topology & QoS descriptors.
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+
+$const: uint32 LOOM_ABI_VERSION          <- 601;
+$const: uint32 LOOM_DEFAULT_HEARTBEAT_MS <- 150;
+$const: uint32 LOOM_DEFAULT_ELECTION_MS  <- 1500;
+$const: uint32 LOOM_MAX_CLUSTER_NODES    <- 4096;
+$const: uint32 LOOM_RING_SLOTS_DEFAULT   <- 256;
+$const: uint32 LOOM_MAGLEV_TABLE_PRIME   <- 65537;
+
+# ----------------------------------------------------------------------------
+# 1. REGISTERED ERROR BAND (loom/core.vtra exclusive: E10700..E10899)
+# ----------------------------------------------------------------------------
+
+# band E10700..E10899
+@error_band("E10700..E10899")
+$enum: LoomError : uint16 {
+    ERR_LOOM_UNINIT                    <- 10700,
+    ERR_LOOM_NODE_UNREACHABLE          <- 10701,
+    ERR_LOOM_QUORUM_LOST               <- 10702,
+    ERR_LOOM_TERM_STALE                <- 10703,
+    ERR_LOOM_NOT_LEADER                <- 10704,
+    ERR_LOOM_LOG_DIVERGED              <- 10705,
+    ERR_LOOM_SNAPSHOT_CORRUPT          <- 10706,
+    ERR_LOOM_LEASE_EXPIRED             <- 10707,
+    ERR_LOOM_FENCING_TOKEN_STALE       <- 10708,
+    ERR_LOOM_SPLIT_BRAIN               <- 10709,
+    ERR_LOOM_CHANNEL_FULL              <- 10710,
+    ERR_LOOM_CHANNEL_CLOSED            <- 10711,
+    ERR_LOOM_CREDIT_EXHAUSTED          <- 10712,
+    ERR_LOOM_RDMA_CQ_OVERFLOW          <- 10713,
+    ERR_LOOM_PGAS_REMOTE_FAULT         <- 10714,
+    ERR_LOOM_ERASURE_UNRECOVERABLE     <- 10715,
+    ERR_LOOM_ACTOR_RESTART_EXCEEDED    <- 10716,
+    ERR_LOOM_SUPERVISOR_STOPPED        <- 10717,
+    ERR_LOOM_SWIM_NODE_DEAD            <- 10718,
+    ERR_LOOM_CRDT_CAUSAL_GAP           <- 10719,
+    ERR_LOOM_SPIFFE_SVID_EXPIRED       <- 10720,
+    ERR_LOOM_MAGLEV_NO_BACKENDS        <- 10721,
+    ERR_LOOM_RBE_CAS_MISS              <- 10722,
+    ERR_LOOM_CANARY_BUDGET_BLOWN       <- 10723,
+    ERR_LOOM_NEMESIS_PARTITION         <- 10724,
+    ERR_LOOM_LB_CIRCUIT_OPEN           <- 10725,
+    ERR_LOOM_RATE_LIMIT_EXCEEDED       <- 10726,
+    ERR_LOOM_CDN_ORIGIN_TIMEOUT        <- 10727,
+    ERR_LOOM_SHARD_MIGRATING           <- 10728,
+    ERR_LOOM_CQRS_VERSION_CONFLICT     <- 10729,
+    ERR_LOOM_DAG_CYCLE_DETECTED        <- 10730,
+    ERR_LOOM_ALLREDUCE_RANK_MISMATCH   <- 10731,
+    ERR_LOOM_HLC_DRIFT_EXCESSIVE       <- 10732,
+    ERR_LOOM_PBFT_VIEW_CHANGE          <- 10733,
+    ERR_LOOM_PAXOS_BALLOT_PREEMPTED    <- 10734
+}
+
+# ----------------------------------------------------------------------------
+# 2. HYBRID LOGICAL CLOCK (HLC)
+# ----------------------------------------------------------------------------
+
+$struct: HlcHybridLogicalClock {
+    uint64 physical_ms;
+    uint32 logical_cnt;
+    uint32 node_id;
+    uint64 max_drift_ms;
+}
+
+$impl: HlcHybridLogicalClock {
+    $fn: create(node_id: uint32, initial_ms: uint64, max_drift_ms: uint64) -> HlcHybridLogicalClock {
+        $ret HlcHybridLogicalClock {
+            physical_ms: initial_ms,
+            logical_cnt: 0,
+            node_id: node_id,
+            max_drift_ms: max_drift_ms
+        };
+    }
+
+    $mtd: tick(wall_ms: uint64) -> uint64 {
+        $if (wall_ms > $cslf.physical_ms) {
+            $cslf.physical_ms <- wall_ms;
+            $cslf.logical_cnt <- 0;
+        } $else {
+            $cslf.logical_cnt <- $cslf.logical_cnt + 1;
+        }
+        $ret ($cslf.physical_ms << 16) | (($cslf.logical_cnt as uint64) & 65535);
+    }
+
+    $mtd: update_on_recv(wall_ms: uint64, msg_phys_ms: uint64, msg_log: uint32) -> bool {
+        $if (msg_phys_ms > wall_ms + $cslf.max_drift_ms) {
+            $ret false;
+        }
+        $var: uint64 prev_p <- $cslf.physical_ms;
+        $if (wall_ms > $cslf.physical_ms && wall_ms > msg_phys_ms) {
+            $cslf.physical_ms <- wall_ms;
+            $cslf.logical_cnt <- 0;
+        } $else {
+            $if (msg_phys_ms > prev_p) {
+                $cslf.physical_ms <- msg_phys_ms;
+                $cslf.logical_cnt <- msg_log + 1;
+            } $else {
+                $if (prev_p > msg_phys_ms) {
+                    $cslf.logical_cnt <- $cslf.logical_cnt + 1;
+                } $else {
+                    $if (msg_log > $cslf.logical_cnt) {
+                        $cslf.logical_cnt <- msg_log + 1;
+                    } $else {
+                        $cslf.logical_cnt <- $cslf.logical_cnt + 1;
+                    }
+                }
+            }
+        }
+        $ret true;
+    }
+
+    $mtd: happens_before(other_phys: uint64, other_log: uint32) -> bool {
+        $if ($cslf.physical_ms < other_phys) {
+            $ret true;
+        }
+        $if ($cslf.physical_ms == other_phys && $cslf.logical_cnt < other_log) {
+            $ret true;
+        }
+        $ret false;
+    }
+}
+
+# ----------------------------------------------------------------------------
+# 3. CLUSTER TOPOLOGY & QOS DESCRIPTORS
+# ----------------------------------------------------------------------------
+
+$enum: LoomQosClass : uint8 {
+    BestEffort <- 0,
+    Burstable  <- 1,
+    Guaranteed <- 2,
+    Control    <- 3
+}
+
+$struct: LoomNodeDescriptor {
+    uint32 node_id;
+    uint32 rack_id;
+    uint32 zone_id;
+    uint32 region_id;
+    uint32 capacity_units;
+    bool   healthy;
+}
+
+$impl: LoomNodeDescriptor {
+    $fn: create(node_id: uint32, rack_id: uint32, zone_id: uint32, region_id: uint32, cap: uint32) -> LoomNodeDescriptor {
+        $ret LoomNodeDescriptor {
+            node_id: node_id,
+            rack_id: rack_id,
+            zone_id: zone_id,
+            region_id: region_id,
+            capacity_units: cap,
+            healthy: true
+        };
+    }
+
+    $mtd: same_fault_domain(other: LoomNodeDescriptor) -> bool {
+        $ret $cslf.region_id == other.region_id && $cslf.zone_id == other.zone_id && $cslf.rack_id == other.rack_id;
+    }
+}
+
+$struct: LoomQosPolicy {
+    LoomQosClass qos_class;
+    uint32       max_inflight;
+    uint32       timeout_ms;
+    uint8        retry_limit;
+}
+
+$impl: LoomQosPolicy {
+    $fn: create(qos: LoomQosClass, max_inflight: uint32, timeout_ms: uint32, retries: uint8) -> LoomQosPolicy {
+        $ret LoomQosPolicy {
+            qos_class: qos,
+            max_inflight: max_inflight,
+            timeout_ms: timeout_ms,
+            retry_limit: retries
+        };
+    }
+
+    $mtd: is_critical() -> bool {
+        $ret $cslf.qos_class == LoomQosClass::Guaranteed || $cslf.qos_class == LoomQosClass::Control;
+    }
+}
+
+$struct: LoomClusterLink {
+    uint32 src_node;
+    uint32 dst_node;
+    uint32 rtt_us;
+    uint32 bandwidth_mbps;
+    bool   partitioned;
+}
+
+$impl: LoomClusterLink {
+    $fn: create(src: uint32, dst: uint32, rtt_us: uint32, bw_mbps: uint32) -> LoomClusterLink {
+        $ret LoomClusterLink {
+            src_node: src,
+            dst_node: dst,
+            rtt_us: rtt_us,
+            bandwidth_mbps: bw_mbps,
+            partitioned: false
+        };
+    }
+
+    $mtd: set_partitioned(flag: bool) -> bool {
+        $cslf.partitioned <- flag;
+        $ret $cslf.partitioned;
+    }
+
+    $mtd: effective_bandwidth_mbps() -> uint32 {
+        $if ($cslf.partitioned) {
+            $ret 0;
+        }
+        $ret $cslf.bandwidth_mbps;
+    }
+}
+
+$struct: LoomLeaseToken {
+    uint64 epoch;
+    uint32 owner_node;
+    uint64 issued_ms;
+    uint64 ttl_ms;
+}
+
+$impl: LoomLeaseToken {
+    $fn: create(epoch: uint64, owner_node: uint32, issued_ms: uint64, ttl_ms: uint64) -> LoomLeaseToken {
+        $ret LoomLeaseToken {
+            epoch: epoch,
+            owner_node: owner_node,
+            issued_ms: issued_ms,
+            ttl_ms: ttl_ms
+        };
+    }
+
+    $mtd: is_valid_at(now_ms: uint64) -> bool {
+        $ret now_ms >= $cslf.issued_ms && now_ms <= ($cslf.issued_ms + $cslf.ttl_ms);
+    }
+
+    $mtd: remaining_ms(now_ms: uint64) -> uint64 {
+        $var: uint64 exp <- $cslf.issued_ms + $cslf.ttl_ms;
+        $if (now_ms >= exp) {
+            $ret 0;
+        }
+        $ret exp - now_ms;
+    }
+}
+
+$fn: loom_hlc_compare(p1: uint64, l1: uint32, p2: uint64, l2: uint32) -> int8 {
+    $if (p1 < p2) {
+        $ret -1;
+    }
+    $if (p1 > p2) {
+        $ret 1;
+    }
+    $if (l1 < l2) {
+        $ret -1;
+    }
+    $if (l1 > l2) {
+        $ret 1;
+    }
+    $ret 0;
+}
+
+$fn: loom_error_in_band(code: uint16) -> bool {
+    $ret code >= 10700 && code <= 10899;
+}
+
+$fn: loom_quorum_majority(total_nodes: uint32) -> uint32 {
+    $ret (total_nodes / 2) + 1;
+}
+
+$fn: loom_core_smoke_test() -> bool {
+    $var: HlcHybridLogicalClock hlc <- HlcHybridLogicalClock::create(1, 1000, 500);
+    $var: uint64 ts1 <- hlc.tick(1005);
+    $var: bool recv_ok <- hlc.update_on_recv(1010, 1020, 3);
+    $var: LoomNodeDescriptor n1 <- LoomNodeDescriptor::create(1, 10, 1, 1, 100);
+    $var: LoomNodeDescriptor n2 <- LoomNodeDescriptor::create(2, 11, 1, 1, 100);
+    $var: LoomQosPolicy pol <- LoomQosPolicy::create(LoomQosClass::Control, 64, 500, 3);
+    $ret ts1 > 0 && recv_ok && hlc.physical_ms == 1020 && hlc.logical_cnt == 4
+        && !n1.same_fault_domain(n2) && pol.is_critical()
+        && loom_error_in_band(LoomError::ERR_LOOM_QUORUM_LOST as uint16)
+        && loom_quorum_majority(5) == 3;
+}
+
+$export: $all;

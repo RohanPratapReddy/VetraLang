@@ -1,0 +1,337 @@
+$lang: 6;
+# ============================================================================
+# VETRA POLYNOMIALS, GROEBNER BASES & TENSORS (math/polynomials_tensors.vtra)
+# ============================================================================
+
+$import: ./core;
+
+$struct: UnivariatePolynomialF64 {
+    $list[float64] coeffs;
+}
+
+$impl: UnivariatePolynomialF64 {
+    $fn: new(coeffs: $list[float64]) -> UnivariatePolynomialF64 {
+        $ret UnivariatePolynomialF64 { coeffs: coeffs };
+    }
+
+    $mtd: degree() -> uint64 {
+        $if ($cslf.coeffs.len() == 0) { $ret 0; }
+        $ret $cslf.coeffs.len() - 1;
+    }
+
+    $mtd: eval(x: float64) -> float64 {
+        $var: int64 i <- ($cslf.coeffs.len() $as int64) - 1;
+        $var: float64 acc <- 0.0;
+        $while (i >= 0) {
+            acc <- acc * x + $cslf.coeffs[i $as uint64];
+            i <- i - 1;
+        }
+        $ret acc;
+    }
+
+    $mtd: derivative() -> UnivariatePolynomialF64 {
+        $if ($cslf.coeffs.len() <= 1) {
+            $ret UnivariatePolynomialF64::new([0.0]);
+        }
+        $var: $list[float64] dc <- [];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.coeffs.len()) {
+            dc.push($cslf.coeffs[i] * (i $as float64));
+            i <- i + 1;
+        }
+        $ret UnivariatePolynomialF64::new(dc);
+    }
+
+    $mtd: mul(other: &UnivariatePolynomialF64) -> UnivariatePolynomialF64 {
+        $var: uint64 n1 <- $cslf.coeffs.len();
+        $var: uint64 n2 <- other.coeffs.len();
+        $var: $list[float64] out <- [];
+        $var: uint64 k <- 0;
+        $while (k < n1 + n2 - 1) { out.push(0.0); k <- k + 1; }
+        $var: uint64 i <- 0;
+        $while (i < n1) {
+            $var: uint64 j <- 0;
+            $while (j < n2) {
+                out[i + j] <- out[i + j] + $cslf.coeffs[i] * other.coeffs[j];
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        $ret UnivariatePolynomialF64::new(out);
+    }
+}
+
+$struct: OrthogonalPolyBasis {
+    uint64 max_order;
+}
+
+$impl: OrthogonalPolyBasis {
+    $fn: new(max_order: uint64) -> OrthogonalPolyBasis {
+        $ret OrthogonalPolyBasis { max_order: max_order };
+    }
+
+    $mtd: legendre_p(n: uint64, x: float64) -> float64 {
+        $if (n == 0) { $ret 1.0; }
+        $if (n == 1) { $ret x; }
+        $var: float64 p0 <- 1.0;
+        $var: float64 p1 <- x;
+        $var: uint64 k <- 2;
+        $while (k <= n) {
+            $var: float64 kf <- k $as float64;
+            $var: float64 pk <- ((2.0 * kf - 1.0) * x * p1 - (kf - 1.0) * p0) / kf;
+            p0 <- p1;
+            p1 <- pk;
+            k <- k + 1;
+        }
+        $ret p1;
+    }
+
+    $mtd: chebyshev_t(n: uint64, x: float64) -> float64 {
+        $if (n == 0) { $ret 1.0; }
+        $if (n == 1) { $ret x; }
+        $var: float64 t0 <- 1.0;
+        $var: float64 t1 <- x;
+        $var: uint64 k <- 2;
+        $while (k <= n) {
+            $var: float64 tk <- 2.0 * x * t1 - t0;
+            t0 <- t1;
+            t1 <- tk;
+            k <- k + 1;
+        }
+        $ret t1;
+    }
+
+    $mtd: hermite_h(n: uint64, x: float64) -> float64 {
+        $if (n == 0) { $ret 1.0; }
+        $if (n == 1) { $ret 2.0 * x; }
+        $var: float64 h0 <- 1.0;
+        $var: float64 h1 <- 2.0 * x;
+        $var: uint64 k <- 2;
+        $while (k <= n) {
+            $var: float64 hk <- 2.0 * x * h1 - 2.0 * ((k - 1) $as float64) * h0;
+            h0 <- h1;
+            h1 <- hk;
+            k <- k + 1;
+        }
+        $ret h1;
+    }
+}
+
+$struct: AberthEhrlichRootFinder {
+    uint64 max_iters;
+    float64 tol;
+}
+
+$impl: AberthEhrlichRootFinder {
+    $fn: new(max_iters: uint64, tol: float64) -> AberthEhrlichRootFinder {
+        $ret AberthEhrlichRootFinder { max_iters: max_iters, tol: tol };
+    }
+
+    $mtd: find_real_roots_newton_deflate(poly: &UnivariatePolynomialF64, guesses: &$list[float64]) -> $list[float64] {
+        $var: $list[float64] roots <- [];
+        $var: UnivariatePolynomialF64 dp <- poly.derivative();
+        $var: uint64 g <- 0;
+        $while (g < guesses.len()) {
+            $var: float64 z <- guesses[g];
+            $var: uint64 it <- 0;
+            $while (it < $cslf.max_iters) {
+                $var: float64 pv <- poly.eval(z);
+                $var: float64 dpv <- dp.eval(z);
+                $if (math_abs_f64(pv) < $cslf.tol) {
+                    it <- $cslf.max_iters;
+                } $else {
+                    $if (math_abs_f64(dpv) < 0.00000000000001) {
+                        z <- z + 0.01;
+                    } $else {
+                        $var: float64 sum_inv <- 0.0;
+                        $var: uint64 rj <- 0;
+                        $while (rj < roots.len()) {
+                            $var: float64 diff <- z - roots[rj];
+                            $if (math_abs_f64(diff) > 0.000000000001) {
+                                sum_inv <- sum_inv + 1.0 / diff;
+                            }
+                            rj <- rj + 1;
+                        }
+                        $var: float64 w <- pv / dpv;
+                        $var: float64 denom <- 1.0 - w * sum_inv;
+                        $if (math_abs_f64(denom) > 0.000000000001) {
+                            z <- z - w / denom;
+                        } $else {
+                            z <- z - w;
+                        }
+                    }
+                    it <- it + 1;
+                }
+            }
+            roots.push(z);
+            g <- g + 1;
+        }
+        $ret roots;
+    }
+}
+
+$struct: _PtMonomialTerm {
+    float64 coeff;
+    $list[uint64] exps;
+}
+
+$struct: GroebnerBuchbergerEngine {
+    uint64 num_vars;
+    $list[$list[_PtMonomialTerm]] basis;
+}
+
+$impl: GroebnerBuchbergerEngine {
+    $fn: new(num_vars: uint64) -> GroebnerBuchbergerEngine {
+        $ret GroebnerBuchbergerEngine { num_vars: num_vars, basis: [] };
+    }
+
+    $mtd: lcm_exps(a: &$list[uint64], b: &$list[uint64]) -> $list[uint64] {
+        $var: $list[uint64] res <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.num_vars) {
+            $var: uint64 mx <- a[i];
+            $if (b[i] > mx) { mx <- b[i]; }
+            res.push(mx);
+            i <- i + 1;
+        }
+        $ret res;
+    }
+
+    $mtd: add_generator_pair(c0: float64, e0: $list[uint64], c1: float64, e1: $list[uint64]) -> void {
+        $var: $list[_PtMonomialTerm] poly <- [];
+        poly.push(_PtMonomialTerm { coeff: c0, exps: e0 });
+        poly.push(_PtMonomialTerm { coeff: c1, exps: e1 });
+        $cslf.basis.push(poly);
+    }
+
+    $mtd: basis_size() -> uint64 {
+        $ret $cslf.basis.len();
+    }
+}
+
+$struct: NdStridedTensorF64 {
+    $list[uint64] shape;
+    $list[uint64] strides;
+    $list[float64] data;
+}
+
+$impl: NdStridedTensorF64 {
+    $fn: zeros(shape: $list[uint64]) -> NdStridedTensorF64 {
+        $var: uint64 rank <- shape.len();
+        $var: $list[uint64] strides <- [];
+        $var: uint64 i <- 0;
+        $while (i < rank) { strides.push(1); i <- i + 1; }
+        $var: uint64 total <- 1;
+        $var: int64 k <- (rank $as int64) - 1;
+        $while (k >= 0) {
+            $var: uint64 u <- k $as uint64;
+            strides[u] <- total;
+            total <- total * shape[u];
+            k <- k - 1;
+        }
+        $var: $list[float64] buf <- [];
+        $var: uint64 m <- 0;
+        $while (m < total) { buf.push(0.0); m <- m + 1; }
+        $ret NdStridedTensorF64 { shape: shape, strides: strides, data: buf };
+    }
+
+    $mtd: offset(indices: &$list[uint64]) -> uint64 {
+        $var: uint64 off <- 0;
+        $var: uint64 i <- 0;
+        $while (i < indices.len() && i < $cslf.strides.len()) {
+            off <- off + indices[i] * $cslf.strides[i];
+            i <- i + 1;
+        }
+        $ret off;
+    }
+
+    $mtd: get(indices: &$list[uint64]) -> float64 {
+        $ret $cslf.data[$cslf.offset(indices)];
+    }
+
+    $mtd: set(indices: &$list[uint64], val: float64) -> void {
+        $cslf.data[$cslf.offset(indices)] <- val;
+    }
+
+    $mtd: sum_all() -> float64 {
+        $var: float64 s <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.data.len()) { s <- s + $cslf.data[i]; i <- i + 1; }
+        $ret s;
+    }
+}
+
+$struct: EinsumContractionPlanner {
+    uint64 flops_estimate;
+}
+
+$impl: EinsumContractionPlanner {
+    $fn: new() -> EinsumContractionPlanner {
+        $ret EinsumContractionPlanner { flops_estimate: 0 };
+    }
+
+    $mtd: contract_matrix_pair(a: &NdStridedTensorF64, b: &NdStridedTensorF64) -> NdStridedTensorF64 {
+        $var: uint64 m <- a.shape[0];
+        $var: uint64 k <- a.shape[1];
+        $var: uint64 n <- b.shape[1];
+        $cslf.flops_estimate <- $cslf.flops_estimate + 2 * m * k * n;
+        $var: NdStridedTensorF64 out <- NdStridedTensorF64::zeros([m, n]);
+        $var: uint64 i <- 0;
+        $while (i < m) {
+            $var: uint64 j <- 0;
+            $while (j < n) {
+                $var: float64 acc <- 0.0;
+                $var: uint64 p <- 0;
+                $while (p < k) {
+                    acc <- acc + a.get([i, p]) * b.get([p, j]);
+                    p <- p + 1;
+                }
+                out.set([i, j], acc);
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: CpTuckerTtTensorDecomp {
+    uint64 rank;
+    $list[float64] weights;
+}
+
+$impl: CpTuckerTtTensorDecomp {
+    $fn: new(rank: uint64) -> CpTuckerTtTensorDecomp {
+        $var: $list[float64] w <- [];
+        $var: uint64 r <- 0;
+        $while (r < rank) { w.push(1.0); r <- r + 1; }
+        $ret CpTuckerTtTensorDecomp { rank: rank, weights: w };
+    }
+
+    $mtd: reconstruct_entry_3d(i: uint64, j: uint64, k: uint64, u: &$list[float64], v: &$list[float64], w_fac: &$list[float64]) -> float64 {
+        $var: float64 acc <- 0.0;
+        $var: uint64 r <- 0;
+        $while (r < $cslf.rank) {
+            acc <- acc + $cslf.weights[r] * u[i * $cslf.rank + r] * v[j * $cslf.rank + r] * w_fac[k * $cslf.rank + r];
+            r <- r + 1;
+        }
+        $ret acc;
+    }
+}
+
+$fn: math_polynomials_tensors_smoke_test() -> bool {
+    $var: UnivariatePolynomialF64 p <- UnivariatePolynomialF64::new([-6.0, 1.0, 1.0]);
+    $var: AberthEhrlichRootFinder rf <- AberthEhrlichRootFinder::new(32, 0.00000001);
+    $var: $list[float64] roots <- rf.find_real_roots_newton_deflate(&p, [1.5, -2.5]);
+    $var: OrthogonalPolyBasis basis <- OrthogonalPolyBasis::new(8);
+    $var: float64 t3 <- basis.chebyshev_t(3, 0.5);
+    $var: NdStridedTensorF64 t <- NdStridedTensorF64::zeros([2, 2]);
+    t.set([0, 0], 2.0);
+    t.set([1, 1], 3.0);
+    $ret math_abs_f64(roots[0] - 2.0) < 0.001
+        && math_abs_f64(roots[1] + 3.0) < 0.001
+        && math_abs_f64(t3 + 1.0) < 0.0001
+        && math_abs_f64(t.sum_all() - 5.0) < 0.0001;
+}
+
+$export: $all;

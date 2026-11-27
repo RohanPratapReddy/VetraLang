@@ -1,0 +1,194 @@
+$lang: 6;
+# ============================================================================
+# TIER-2/3 JIT PIPELINE, W^X CODE CACHE, OSR/DEOPT & METACIRCULAR SEEDER
+# Location: vetra/vdk/vre/vvm/exec/interpreter/jit.vtra
+# Spec: /root/projects/Vetra/docs/engines/interpreter-engine.md (§4..§6, §13, §22)
+# ============================================================================
+
+$import: ./core::{
+    InterpError, EvalMode, TierKind, SandboxLimits, SessionConfig, Session
+};
+$import: ./vm::{
+    VmOp, VmInsn, VmCode, VmFrame, verify_bytecode, vm_run
+};
+
+# ============================================================================
+# 1. W^X EXECUTABLE CODE CACHE & I-CACHE SYNC BARRIER (§6)
+# ============================================================================
+
+$enum: CodePageState : uint8 {
+    WritableRW   = 0,
+    ExecutableRX = 1
+}
+
+$struct: CodePage {
+    uint64        page_id;
+    CodePageState state;
+    uint64        used_bytes;
+    uint64        capacity_bytes;
+    bool          icache_synced;
+}
+
+$struct: CodeCache {
+    uint64          max_bytes;
+    uint64          allocated_bytes;
+    $list[CodePage] pages;
+}
+
+$impl: CodeCache {
+    $fn: new(max_bytes: uint64) -> CodeCache {
+        $ret CodeCache {
+            max_bytes:       max_bytes,
+            allocated_bytes: 0,
+            pages:           $list[CodePage]::new()
+        };
+    }
+
+    $fn: alloc_rw_and_seal_rx($cslf, code_bytes: uint64, icache_sync_ok: bool) -> Result[CodePage, InterpError] {
+        $if (($cslf.allocated_bytes + code_bytes) > $cslf.max_bytes) {
+            $ret Result[CodePage, InterpError]::Err(InterpError::ERR_INTERP_CODECACHE_FULL);
+        }
+        $if (!icache_sync_ok) {
+            $ret Result[CodePage, InterpError]::Err(InterpError::ERR_INTERP_ICACHE_SYNC_FAILED);
+        }
+        $var: uint64 pid <- $cslf.pages.len() + 1;
+        $var: CodePage cp <- CodePage {
+            page_id:        pid,
+            state:          CodePageState::ExecutableRX,
+            used_bytes:     code_bytes,
+            capacity_bytes: code_bytes,
+            icache_synced:  true
+        };
+        $cslf.allocated_bytes <- $cslf.allocated_bytes + code_bytes;
+        $cslf.pages.push(cp);
+        $ret Result[CodePage, InterpError]::Ok(cp);
+    }
+
+    # Strict W^X invariant: simultaneous W and X is fatal ERR_INTERP_WX_VIOLATION (E9470)
+    $fn: enforce_wx_write($cslf, page_id: uint64) -> Result[bool, InterpError] {
+        $for (p in $cslf.pages) {
+            $if (p.page_id == page_id && p.state == CodePageState::ExecutableRX) {
+                $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_WX_VIOLATION);
+            }
+        }
+        $ret Result[bool, InterpError]::Ok(true);
+    }
+}
+
+# ============================================================================
+# 2. TIER-2/3 JIT COMPILER & OSR / SPECULATIVE DEOPTIMIZATION (§4..§5)
+# ============================================================================
+
+$struct: OsrMapEntry {
+    uint64 bytecode_pc;
+    uint64 native_offset;
+    uint16 live_regs;
+    uint32 pending_defers;
+}
+
+$struct: JitCompiler {
+    CodeCache cache;
+    uint32    tier2_threshold;
+    uint32    tier3_threshold;
+    uint32    deopt_storm_limit;
+    uint32    deopt_count;
+}
+
+$impl: JitCompiler {
+    $fn: new(cache_max_bytes: uint64, tier2_thresh: uint32, tier3_thresh: uint32) -> JitCompiler {
+        $ret JitCompiler {
+            cache:             CodeCache::new(cache_max_bytes),
+            tier2_threshold:   tier2_thresh,
+            tier3_threshold:   tier3_thresh,
+            deopt_storm_limit: 16,
+            deopt_count:       0
+        };
+    }
+
+    $fn: select_tier($cslf, hotness: uint32) -> TierKind {
+        $if (hotness >= $cslf.tier3_threshold) { $ret TierKind::Tier3Opt; }
+        $if (hotness >= $cslf.tier2_threshold) { $ret TierKind::Tier2Baseline; }
+        $ret TierKind::Tier1;
+    }
+
+    $fn: compile_tier($cslf, tier: TierKind, code_bytes: uint64) -> Result[CodePage, InterpError] {
+        $if (tier != TierKind::Tier2Baseline && tier != TierKind::Tier3Opt) {
+            $ret Result[CodePage, InterpError]::Err(InterpError::ERR_INTERP_JIT_COMPILE_FAILED);
+        }
+        $ret $cslf.cache.alloc_rw_and_seal_rx(code_bytes, true);
+    }
+
+    $fn: enter_osr($cslf, entry: OsrMapEntry, target_tier: TierKind) -> Result[uint64, InterpError] {
+        $if (target_tier == TierKind::Tier0) {
+            $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_OSR_UNSUPPORTED);
+        }
+        $ret Result[uint64, InterpError]::Ok(entry.native_offset);
+    }
+
+    $fn: deopt_to_tier1($cslf, entry: OsrMapEntry) -> Result[uint64, InterpError] {
+        $cslf.deopt_count <- $cslf.deopt_count + 1;
+        $if ($cslf.deopt_count > $cslf.deopt_storm_limit) {
+            $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_DEOPT_STORM);
+        }
+        $ret Result[uint64, InterpError]::Ok(entry.bytecode_pc);
+    }
+}
+
+# ============================================================================
+# 3. METACIRCULAR STAGE-0 SEEDER $stmac (Individual $state_* Structs, E4001)
+# ============================================================================
+
+$struct: $state_seed_unloaded       { uint64 zero; }
+$struct: $state_seed_tier1_loaded   { uint64 insn_count; }
+$struct: $state_seed_tier2_warmed   { uint64 code_bytes; }
+$struct: $state_seed_stage1_emitted { uint64 stage1_bytes; }
+$struct: $state_seed_fault          { InterpError err; }
+
+$stmac: interpreter_bootstrap_seeding_fsm {
+    $init: $state_seed_unloaded;
+    $state_seed_unloaded       -> $state_seed_tier1_loaded   : load_stage0_vmar();
+    $state_seed_tier1_loaded   -> $state_seed_tier2_warmed   : escalate_to_jit();
+    $state_seed_tier2_warmed   -> $state_seed_stage1_emitted : emit_stage1_binary();
+    $state_seed_tier1_loaded   -> $state_seed_fault          : seed_target_unsupported();
+}
+
+# ============================================================================
+# 4. INTERPRETER / JIT SMOKE TEST
+# ============================================================================
+
+$fn: interp_smoke_test() -> bool {
+    # 1. Session sandbox survival on timeout & $translate rejection
+    $var: Session s <- Session::new(SessionConfig {
+        mode: EvalMode::Tiered, default_tier: 0, jit_threshold: 1000, history_size: 100,
+        sandbox: SandboxLimits {
+            max_memory_mb: 64, timeout_ms: 50, max_steps: 100,
+            max_stack_frames: 64, capabilities: $list[str]::new(), allow_foreign: false
+        }
+    });
+    $if (s.eval_async("$translate", 1, 1).is_ok()) { $ret false; }
+    $if (s.eval_async("loop {}", 500, 1).is_ok()) { $ret false; }
+    $if (s.eval_async("40 + 2", 10, 1).unwrap().as_i64().unwrap() != 42) { $ret false; }
+    $if (s.load_module("pkg", false).is_ok()) { $ret false; }
+    $if (s.load_module("pkg", true).is_err()) { $ret false; }
+
+    # 2. Tier-1 Register Bytecode VM verify & run (40 + 2 = 42)
+    $var: $list[VmInsn] insns <- $list[VmInsn]::new();
+    insns.push(VmInsn { op: VmOp::ConstI64, dst: 0, src_a: 0, src_b: 0, imm: 40 });
+    insns.push(VmInsn { op: VmOp::ConstI64, dst: 1, src_a: 0, src_b: 0, imm: 2 });
+    insns.push(VmInsn { op: VmOp::AddI64,   dst: 2, src_a: 0, src_b: 1, imm: 0 });
+    insns.push(VmInsn { op: VmOp::RetReg,   dst: 0, src_a: 2, src_b: 0, imm: 0 });
+
+    $var: VmCode vc <- verify_bytecode(VmCode { num_regs: 3, insns: insns, verified: false }).unwrap();
+    $var: VmFrame fr <- VmFrame::new(3, 64, 100);
+    $if (vm_run(fr, vc).unwrap() != 42) { $ret false; }
+
+    # 3. W^X code cache + OSR/deopt
+    $var: JitCompiler jit <- JitCompiler::new(65536, 100, 1000);
+    $var: CodePage cp <- jit.compile_tier(TierKind::Tier2Baseline, 512).unwrap();
+    $if (jit.cache.enforce_wx_write(cp.page_id).is_ok()) { $ret false; }
+    $var: OsrMapEntry om <- OsrMapEntry { bytecode_pc: 2, native_offset: 64, live_regs: 3, pending_defers: 1 };
+    $if (jit.deopt_to_tier1(om).unwrap() != 2) { $ret false; }
+
+    $ret true;
+}
+

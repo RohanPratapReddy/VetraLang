@@ -20,7 +20,7 @@
 | Step | Action |
 | :-: | :--- |
 | 1 | read and verify the DCVBF module (checks 1 to 18); refuse a module that fails |
-| 2 | remove every section of kinds 48 to 63 (in 2.0: `DCVM`, `DCVW`, `RSRC` to `RRES` and the text streams `RTX1` and `RTX2`) |
+| 2 | remove every section of kinds 48 to 63 (in 2.0: `DCVM`, `DCVW`, `RSRC` to `RRES` and the text streams `RTX1` and `RTX2`; and `64..71` including `RLNK(64)`, `RALT(65)`, `RDER(66)` in extended revisions) |
 | 3 | clear `required_features` bit 12 `DCV` (the bits `GRAPH`, `VLZ`, `UID64` belong to the core and stay as they are) |
 | 4 | clear header flag `HAS_DEBUG` if no other non-core section remains (VBF rule: it must equal "some non-core section present") |
 | 5 | rewrite the variable section table (there are no offsets to patch: they are implicit); recompute `file_size`, `section_count`, `core_hash` and `full_hash` with the VBF v2 formulas |
@@ -79,6 +79,7 @@ What cannot be defended: **an unsealed, unsigned DCVBF module can be altered by 
 | drop tier 2 but keep tier 1 | would change `DCVM`, the extra hash and the signature | not defined; emit a new module |
 | re-emit with other recipients | needs the source | yes |
 | convert DCVBF to plain VBF for a registry upload | `strip-recovery` | yes |
+| strip `0x81` unified 64-bit trivia/recovery words (`RTRV`/`RLIT`/`RSRC`/`RTX2`) | O(1) removal of `0x81` words in `[CLS:8 \| Header:24 \| Payload/IDs:32]` framing without altering `core_hash` | yes (preserves `core_hash`; unlike `strip-recovery`, which clears bit 12 `DCV`) |
 
 # 6. Interaction With Sealing
 

@@ -1,0 +1,233 @@
+$lang: 6;
+# ============================================================================
+# VETRA STDLIB SCIENCE CORE KERNEL (science/core.vtra)
+# Error bands, reference frames, relativistic & Planck regime constants,
+# and pure-Vetra scientific math primitives.
+# ============================================================================
+
+$const: float64 SCI_PI              <- 3.14159265358979323846;
+$const: float64 SCI_TAU             <- 6.28318530717958647692;
+$const: float64 SCI_LN2             <- 0.69314718055994530942;
+$const: float64 SCI_EPS_F64         <- 0.0000000000000002220446049250313;
+$const: float64 SCI_HUGE_F64        <- 1000000000000000000000000000000.0;
+
+$const: float64 SCI_SPEED_OF_LIGHT  <- 299792458.0;
+$const: float64 SCI_PLANCK_H        <- 0.000000000000000000000000000000000662607015;
+$const: float64 SCI_HBAR_REDUCED    <- 0.0000000000000000000000000000000001054571817;
+$const: float64 SCI_GRAV_G          <- 0.0000000000667430;
+$const: float64 SCI_BOLTZMANN_KB    <- 0.00000000000000000000001380649;
+$const: float64 SCI_ELEM_CHARGE     <- 0.0000000000000000001602176634;
+$const: float64 SCI_VAC_PERMITTIVITY <- 0.0000000000088541878128;
+$const: float64 SCI_VAC_PERMEABILITY <- 0.00000125663706212;
+$const: float64 SCI_PLANCK_LEN      <- 0.00000000000000000000000000000000001616255;
+$const: float64 SCI_PLANCK_TIME     <- 0.00000000000000000000000000000000000000000005391247;
+$const: float64 SCI_PLANCK_MASS     <- 0.00000002176434;
+$const: float64 SCI_STEFAN_BOLTZ    <- 0.00000005670374419;
+
+@error_band("E12420..E12439")
+$enum: PhysicsError : uint16 {
+    ERR_PHYS_SUPERLUMINAL_BETA     = 12420,
+    ERR_PHYS_NEGATIVE_MASS_OR_TEMP = 12421,
+    ERR_PHYS_NON_UNITARY_STATE     = 12422,
+    ERR_PHYS_CFL_INSTABILITY       = 12423,
+    ERR_PHYS_SINGULAR_JACOBIAN     = 12424,
+    ERR_PHYS_POWERFLOW_DIVERGED    = 12425,
+    ERR_PHYS_ORBIT_ESCAPE_HYPERB   = 12426,
+    ERR_PHYS_EOS_UNPHYSICAL_PHASE  = 12427,
+    ERR_PHYS_FRAME_MISMATCH        = 12428,
+    ERR_PHYS_QUANTUM_DIM_INVALID   = 12429
+}
+
+$enum: SciReferenceFrame : uint8 {
+    FrameInertialEci   = 0,
+    FrameRotatingEcef  = 1,
+    FrameBodyFixed     = 2,
+    FrameHeliocentric  = 3,
+    FrameComoving      = 4
+}
+
+$fn: sci_abs_f64(x: float64) -> float64 {
+    $if (x < 0.0) { $ret -x; }
+    $ret x;
+}
+
+$fn: sci_min_f64(a: float64, b: float64) -> float64 {
+    $if (a < b) { $ret a; }
+    $ret b;
+}
+
+$fn: sci_max_f64(a: float64, b: float64) -> float64 {
+    $if (a > b) { $ret a; }
+    $ret b;
+}
+
+$fn: sci_floor_f64(x: float64) -> float64 {
+    $var: int64 iv <- x $as int64;
+    $var: float64 fv <- iv $as float64;
+    $if (x < 0.0 && fv != x) { $ret fv - 1.0; }
+    $ret fv;
+}
+
+$fn: sci_sqrt_f64(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret 0.0; }
+    $var: float64 g <- x;
+    $if (x < 1.0) { g <- 1.0; }
+    $var: uint64 i <- 0;
+    $while (i < 48) {
+        $var: float64 nxt <- 0.5 * (g + x / g);
+        $if (sci_abs_f64(nxt - g) <= SCI_EPS_F64 * sci_abs_f64(nxt)) { $ret nxt; }
+        g <- nxt;
+        i <- i + 1;
+    }
+    $ret g;
+}
+
+$fn: sci_hypot_f64(x: float64, y: float64) -> float64 {
+    $var: float64 ax <- sci_abs_f64(x);
+    $var: float64 ay <- sci_abs_f64(y);
+    $if (ax == 0.0) { $ret ay; }
+    $if (ay == 0.0) { $ret ax; }
+    $if (ax < ay) {
+        $var: float64 r <- ax / ay;
+        $ret ay * sci_sqrt_f64(1.0 + r * r);
+    }
+    $var: float64 r <- ay / ax;
+    $ret ax * sci_sqrt_f64(1.0 + r * r);
+}
+
+$fn: sci_exp_f64(x: float64) -> float64 {
+    $if (x > 709.0) { $ret SCI_HUGE_F64; }
+    $if (x < -709.0) { $ret 0.0; }
+    $var: float64 kf <- sci_floor_f64(x / SCI_LN2 + 0.5);
+    $var: int64 k <- kf $as int64;
+    $var: float64 r <- x - kf * SCI_LN2;
+    $var: float64 term <- 1.0;
+    $var: float64 sum <- 1.0;
+    $var: uint64 n <- 1;
+    $while (n < 28) {
+        term <- term * r / (n $as float64);
+        sum <- sum + term;
+        n <- n + 1;
+    }
+    $var: float64 scale <- 1.0;
+    $if (k > 0) {
+        $var: int64 j <- 0;
+        $while (j < k) { scale <- scale * 2.0; j <- j + 1; }
+    } $else {
+        $var: int64 j <- 0;
+        $while (j > k) { scale <- scale * 0.5; j <- j - 1; }
+    }
+    $ret sum * scale;
+}
+
+$fn: sci_ln_f64(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret -SCI_HUGE_F64; }
+    $var: float64 v <- x;
+    $var: int64 k <- 0;
+    $while (v >= 2.0) { v <- v * 0.5; k <- k + 1; }
+    $while (v < 0.5) { v <- v * 2.0; k <- k - 1; }
+    $var: float64 y <- (v - 1.0) / (v + 1.0);
+    $var: float64 y2 <- y * y;
+    $var: float64 term <- y;
+    $var: float64 sum <- 0.0;
+    $var: uint64 n <- 0;
+    $while (n < 28) {
+        sum <- sum + term / ((2 * n + 1) $as float64);
+        term <- term * y2;
+        n <- n + 1;
+    }
+    $ret 2.0 * sum + (k $as float64) * SCI_LN2;
+}
+
+$fn: sci_pow_f64(base: float64, exponent: float64) -> float64 {
+    $if (exponent == 0.0) { $ret 1.0; }
+    $if (base == 0.0) { $ret 0.0; }
+    $ret sci_exp_f64(exponent * sci_ln_f64(sci_abs_f64(base)));
+}
+
+$fn: _sc_wrap_angle(x: float64) -> float64 {
+    $var: float64 k <- sci_floor_f64((x + SCI_PI) / SCI_TAU);
+    $ret x - k * SCI_TAU;
+}
+
+$fn: sci_sin_f64(x: float64) -> float64 {
+    $var: float64 z <- _sc_wrap_angle(x);
+    $var: float64 z2 <- z * z;
+    $var: float64 term <- z;
+    $var: float64 sum <- z;
+    $var: uint64 n <- 1;
+    $while (n < 16) {
+        term <- -term * z2 / (((2 * n) * (2 * n + 1)) $as float64);
+        sum <- sum + term;
+        n <- n + 1;
+    }
+    $ret sum;
+}
+
+$fn: sci_cos_f64(x: float64) -> float64 {
+    $var: float64 z <- _sc_wrap_angle(x);
+    $var: float64 z2 <- z * z;
+    $var: float64 term <- 1.0;
+    $var: float64 sum <- 1.0;
+    $var: uint64 n <- 1;
+    $while (n < 16) {
+        term <- -term * z2 / (((2 * n - 1) * (2 * n)) $as float64);
+        sum <- sum + term;
+        n <- n + 1;
+    }
+    $ret sum;
+}
+
+$fn: sci_lorentz_gamma(beta: float64) -> float64 {
+    $var: float64 b2 <- beta * beta;
+    $if (b2 >= 1.0) { $ret SCI_HUGE_F64; }
+    $ret 1.0 / sci_sqrt_f64(1.0 - b2);
+}
+
+$fn: sci_clamp_f64(x: float64, lo: float64, hi: float64) -> float64 {
+    $if (x < lo) { $ret lo; }
+    $if (x > hi) { $ret hi; }
+    $ret x;
+}
+
+$fn: sci_sinh_f64(x: float64) -> float64 {
+    $var: float64 ep <- sci_exp_f64(x);
+    $var: float64 em <- sci_exp_f64(-x);
+    $ret 0.5 * (ep - em);
+}
+
+$fn: sci_cosh_f64(x: float64) -> float64 {
+    $var: float64 ep <- sci_exp_f64(x);
+    $var: float64 em <- sci_exp_f64(-x);
+    $ret 0.5 * (ep + em);
+}
+
+$fn: sci_tanh_f64(x: float64) -> float64 {
+    $var: float64 ep <- sci_exp_f64(2.0 * x);
+    $ret (ep - 1.0) / (ep + 1.0);
+}
+
+$fn: sci_schwarzschild_radius(mass_kg: float64) -> float64 {
+    $ret (2.0 * SCI_GRAV_G * mass_kg) / (SCI_SPEED_OF_LIGHT * SCI_SPEED_OF_LIGHT);
+}
+
+$fn: sci_compton_wavelength(mass_kg: float64) -> float64 {
+    $if (mass_kg <= 0.0) { $ret 0.0; }
+    $ret SCI_PLANCK_H / (mass_kg * SCI_SPEED_OF_LIGHT);
+}
+
+$fn: sci_debye_length(temp_k: float64, n_density: float64) -> float64 {
+    $if (n_density <= 0.0 || temp_k <= 0.0) { $ret 0.0; }
+    $var: float64 num <- SCI_VAC_PERMITTIVITY * SCI_BOLTZMANN_KB * temp_k;
+    $var: float64 den <- n_density * SCI_ELEM_CHARGE * SCI_ELEM_CHARGE;
+    $ret sci_sqrt_f64(num / den);
+}
+
+$fn: science_core_smoke_test() -> bool {
+    $var: float64 g <- sci_lorentz_gamma(0.6);
+    $var: float64 s <- sci_sqrt_f64(16.0);
+    $ret sci_abs_f64(g - 1.25) < 0.0001
+        && sci_abs_f64(s - 4.0) < 0.0001;
+}
+
+$export: $all;

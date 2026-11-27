@@ -1,0 +1,445 @@
+$lang: 6;
+# ============================================================================
+# VETRA DEVTOOLS SYSDEV, FIRMWARE, DEBUGGER & PROFILER
+# (vetra/lib/stdlib/devtools/sysdev_firmware_debug_prof.vtra)
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+$import: ./core;
+
+# ----------------------------------------------------------------------------
+# 1. SYSROOT LINKER SCRIPT BUILDER & BINARY SECTION INSPECTOR
+# ----------------------------------------------------------------------------
+
+$struct: _MemoryRegion {
+    str    name;
+    uint64 origin;
+    uint64 length;
+    uint8  perms;
+}
+
+$struct: SysrootLinkerScriptBuilder {
+    str                  sysroot_path;
+    $list[_MemoryRegion] regions;
+    uint64               entry_addr;
+}
+
+$impl: SysrootLinkerScriptBuilder {
+    $fn: create(sysroot: str, entry_addr: uint64) -> SysrootLinkerScriptBuilder {
+        $ret SysrootLinkerScriptBuilder {
+            sysroot_path: sysroot,
+            regions: [],
+            entry_addr: entry_addr
+        };
+    }
+
+    $mtd: add_region(name: str, origin: uint64, length: uint64, perms: uint8) -> bool {
+        $var: uint64 end_a <- origin + length;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.regions.len()) {
+            $var: _MemoryRegion r <- $cslf.regions[i];
+            $var: uint64 end_b <- r.origin + r.length;
+            $if (origin < end_b && r.origin < end_a) {
+                $ret false;
+            }
+            i <- i + 1;
+        }
+        $cslf.regions.push(_MemoryRegion {
+            name: name,
+            origin: origin,
+            length: length,
+            perms: perms
+        });
+        $ret true;
+    }
+
+    $mtd: total_flash_bytes() -> uint64 {
+        $var: uint64 sum <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.regions.len()) {
+            sum <- sum + $cslf.regions[i].length;
+            i <- i + 1;
+        }
+        $ret sum;
+    }
+}
+
+$struct: _BinSection {
+    str    name;
+    uint64 vaddr;
+    uint64 size;
+    uint32 flags;
+}
+
+$struct: ElfPeMachoSectionInspector {
+    uint8              format_kind;
+    $list[_BinSection] sections;
+}
+
+$impl: ElfPeMachoSectionInspector {
+    $fn: detect_magic(b0: uint8, b1: uint8, b2: uint8, b3: uint8) -> uint8 {
+        # 1=ELF, 2=PE(MZ), 3=Mach-O
+        $if (b0 == 127 && b1 == 69 && b2 == 76 && b3 == 70) {
+            $ret 1;
+        }
+        $if (b0 == 77 && b1 == 90) {
+            $ret 2;
+        }
+        $if (b0 == 207 && b1 == 250 && b2 == 237 && b3 == 254) {
+            $ret 3;
+        }
+        $ret 0;
+    }
+
+    $fn: create(format_kind: uint8) -> ElfPeMachoSectionInspector {
+        $ret ElfPeMachoSectionInspector { format_kind: format_kind, sections: [] };
+    }
+
+    $mtd: add_section(name: str, vaddr: uint64, size: uint64, flags: uint32) -> uint32 {
+        $cslf.sections.push(_BinSection { name: name, vaddr: vaddr, size: size, flags: flags });
+        $ret $cslf.sections.len() as uint32;
+    }
+
+    $mtd: executable_bytes() -> uint64 {
+        $var: uint64 total <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.sections.len()) {
+            $if (($cslf.sections[i].flags & 4) != 0) {
+                total <- total + $cslf.sections[i].size;
+            }
+            i <- i + 1;
+        }
+        $ret total;
+    }
+}
+
+# ----------------------------------------------------------------------------
+# 2. GDB RSP CODEC & FIRMWARE PACKERS
+# ----------------------------------------------------------------------------
+
+$struct: GdbRspStubCodec {
+    uint32 max_packet_size;
+    uint32 packets_encoded;
+    uint32 checksum_errors;
+}
+
+$impl: GdbRspStubCodec {
+    $fn: create() -> GdbRspStubCodec {
+        $ret GdbRspStubCodec {
+            max_packet_size: DEVTOOLS_GDB_MAX_PKT,
+            packets_encoded: 0,
+            checksum_errors: 0
+        };
+    }
+
+    $mtd: compute_checksum(payload_bytes: $list[uint8]) -> uint8 {
+        $var: uint32 acc <- 0;
+        $var: uint64 i <- 0;
+        $while (i < payload_bytes.len()) {
+            acc <- (acc + (payload_bytes[i] as uint32)) & 255;
+            i <- i + 1;
+        }
+        $cslf.packets_encoded <- $cslf.packets_encoded + 1;
+        $ret acc as uint8;
+    }
+
+    $mtd: verify_checksum(payload_bytes: $list[uint8], expected: uint8) -> bool {
+        $var: uint8 actual <- $cslf.compute_checksum(payload_bytes);
+        $if (actual != expected) {
+            $cslf.checksum_errors <- $cslf.checksum_errors + 1;
+            $ret false;
+        }
+        $ret true;
+    }
+}
+
+$struct: IntelHexSrecUf2Packer {
+    uint32 family_id;
+    uint32 block_count;
+}
+
+$impl: IntelHexSrecUf2Packer {
+    $fn: create(family_id: uint32) -> IntelHexSrecUf2Packer {
+        $ret IntelHexSrecUf2Packer { family_id: family_id, block_count: 0 };
+    }
+
+    $mtd: ihex_checksum(record_bytes: $list[uint8]) -> uint8 {
+        $var: uint32 sum <- 0;
+        $var: uint64 i <- 0;
+        $while (i < record_bytes.len()) {
+            sum <- (sum + (record_bytes[i] as uint32)) & 255;
+            i <- i + 1;
+        }
+        $ret ((256 - sum) & 255) as uint8;
+    }
+
+    $mtd: srec_checksum(record_bytes: $list[uint8]) -> uint8 {
+        $var: uint32 sum <- 0;
+        $var: uint64 i <- 0;
+        $while (i < record_bytes.len()) {
+            sum <- (sum + (record_bytes[i] as uint32)) & 255;
+            i <- i + 1;
+        }
+        $ret (255 - sum) as uint8;
+    }
+
+    $mtd: pack_uf2_blocks(payload_len: uint32) -> uint32 {
+        $var: uint32 blocks <- (payload_len + 255) / 256;
+        $if (blocks == 0) {
+            blocks <- 1;
+        }
+        $cslf.block_count <- $cslf.block_count + blocks;
+        $ret blocks;
+    }
+}
+
+$struct: McubootImageTlvSigner {
+    uint32 image_magic;
+    uint32 hdr_size;
+    uint32 image_size;
+    uint32 tlv_bytes;
+    bool   signed_ok;
+}
+
+$impl: McubootImageTlvSigner {
+    $fn: create(image_size: uint32) -> McubootImageTlvSigner {
+        $ret McubootImageTlvSigner {
+            image_magic: 2529310435,
+            hdr_size: 32,
+            image_size: image_size,
+            tlv_bytes: 4,
+            signed_ok: false
+        };
+    }
+
+    $mtd: append_tlv(tlv_type: uint16, len: uint16) -> uint32 {
+        $cslf.tlv_bytes <- $cslf.tlv_bytes + 4 + (len as uint32);
+        $if (tlv_type == 32) {
+            $cslf.signed_ok <- true;
+        }
+        $ret $cslf.tlv_bytes;
+    }
+}
+
+$struct: CmsisSvdBitfieldGen {
+    uint32 base_addr;
+    $list[uint32] field_masks;
+}
+
+$impl: CmsisSvdBitfieldGen {
+    $fn: create(base_addr: uint32) -> CmsisSvdBitfieldGen {
+        $ret CmsisSvdBitfieldGen { base_addr: base_addr, field_masks: [] };
+    }
+
+    $mtd: make_mask(lsb: uint8, width: uint8) -> uint32 {
+        $if (width == 0 || (lsb + width) > 32) {
+            $ret 0;
+        }
+        $var: uint32 mask <- ((1 << width) - 1) << lsb;
+        $cslf.field_masks.push(mask);
+        $ret mask;
+    }
+}
+
+# ----------------------------------------------------------------------------
+# 3. JTAG/SWD, DAP SERVER, TIME-TRAVEL, ICECREAM & FLAMEGRAPH
+# ----------------------------------------------------------------------------
+
+$struct: JtagSwdTapController {
+    uint8  tap_state;
+    uint32 idcode;
+    uint32 shift_count;
+}
+
+$impl: JtagSwdTapController {
+    $fn: create(idcode: uint32) -> JtagSwdTapController {
+        $ret JtagSwdTapController { tap_state: 0, idcode: idcode, shift_count: 0 };
+    }
+
+    $mtd: step_tms(tms: bool) -> uint8 {
+        $if (tms) {
+            $if ($cslf.tap_state < 15) {
+                $cslf.tap_state <- $cslf.tap_state + 1;
+            }
+        } $else {
+            $cslf.tap_state <- 1;
+        }
+        $cslf.shift_count <- $cslf.shift_count + 1;
+        $ret $cslf.tap_state;
+    }
+
+    $mtd: swd_even_parity(word: uint32) -> bool {
+        $var: uint32 x <- word;
+        $var: uint32 ones <- 0;
+        $var: uint32 i <- 0;
+        $while (i < 32) {
+            ones <- ones + (x & 1);
+            x <- x >> 1;
+            i <- i + 1;
+        }
+        $ret (ones & 1) == 0;
+    }
+}
+
+$struct: DapDebugServerEngine {
+    uint32        next_seq;
+    $list[uint64] breakpoints;
+    bool          initialized;
+}
+
+$impl: DapDebugServerEngine {
+    $fn: create() -> DapDebugServerEngine {
+        $ret DapDebugServerEngine { next_seq: 1, breakpoints: [], initialized: false };
+    }
+
+    $mtd: initialize() -> uint32 {
+        $cslf.initialized <- true;
+        $var: uint32 seq <- $cslf.next_seq;
+        $cslf.next_seq <- $cslf.next_seq + 1;
+        $ret seq;
+    }
+
+    $mtd: set_breakpoint(addr: uint64) -> uint32 {
+        $cslf.breakpoints.push(addr);
+        $ret $cslf.breakpoints.len() as uint32;
+    }
+}
+
+$struct: TimeTravelReverseLog {
+    $list[uint64] checkpoints;
+    uint64        cursor;
+}
+
+$impl: TimeTravelReverseLog {
+    $fn: create() -> TimeTravelReverseLog {
+        $ret TimeTravelReverseLog { checkpoints: [], cursor: 0 };
+    }
+
+    $mtd: record_step(pc_addr: uint64) -> uint64 {
+        $cslf.checkpoints.push(pc_addr);
+        $cslf.cursor <- $cslf.checkpoints.len() - 1;
+        $ret $cslf.cursor;
+    }
+
+    $mtd: reverse_step(steps: uint64) -> uint64 {
+        $if ($cslf.checkpoints.len() == 0) {
+            $ret 0;
+        }
+        $if (steps >= $cslf.cursor) {
+            $cslf.cursor <- 0;
+        } $else {
+            $cslf.cursor <- $cslf.cursor - steps;
+        }
+        $ret $cslf.checkpoints[$cslf.cursor];
+    }
+}
+
+$struct: IcecreamSnooperFrameTracer {
+    uint32     depth;
+    $list[str] trace_lines;
+}
+
+$impl: IcecreamSnooperFrameTracer {
+    $fn: create() -> IcecreamSnooperFrameTracer {
+        $ret IcecreamSnooperFrameTracer { depth: 0, trace_lines: [] };
+    }
+
+    $mtd: enter_frame(fn_name: str) -> uint32 {
+        $cslf.depth <- $cslf.depth + 1;
+        $cslf.trace_lines.push(fn_name);
+        $ret $cslf.depth;
+    }
+
+    $mtd: leave_frame() -> uint32 {
+        $if ($cslf.depth > 0) {
+            $cslf.depth <- $cslf.depth - 1;
+        }
+        $ret $cslf.depth;
+    }
+}
+
+$struct: _FlameSample {
+    str    stack_key;
+    uint64 self_us;
+    uint64 total_us;
+}
+
+$struct: FlamegraphPstatsAggregator {
+    $list[_FlameSample] samples;
+    uint64              grand_total_us;
+}
+
+$impl: FlamegraphPstatsAggregator {
+    $fn: create() -> FlamegraphPstatsAggregator {
+        $ret FlamegraphPstatsAggregator { samples: [], grand_total_us: 0 };
+    }
+
+    $mtd: add_sample(stack_key: str, self_us: uint64, total_us: uint64) -> uint64 {
+        $cslf.grand_total_us <- $cslf.grand_total_us + self_us;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.samples.len()) {
+            $var: _FlameSample cur <- $cslf.samples[i];
+            $if (cur.stack_key == stack_key) {
+                $cslf.samples[i] <- _FlameSample {
+                    stack_key: stack_key,
+                    self_us: cur.self_us + self_us,
+                    total_us: cur.total_us + total_us
+                };
+                $ret $cslf.grand_total_us;
+            }
+            i <- i + 1;
+        }
+        $cslf.samples.push(_FlameSample {
+            stack_key: stack_key,
+            self_us: self_us,
+            total_us: total_us
+        });
+        $ret $cslf.grand_total_us;
+    }
+}
+
+$fn: devtools_sysdev_firmware_debug_prof_smoke_test() -> bool {
+    $var: SysrootLinkerScriptBuilder ld <- SysrootLinkerScriptBuilder::create("/opt/sysroot", 134217728);
+    $var: bool ok1 <- ld.add_region("FLASH", 134217728, 524288, 5);
+    $var: bool ok2 <- ld.add_region("RAM", 536870912, 131072, 3);
+
+    $var: uint8 fmt <- ElfPeMachoSectionInspector::detect_magic(127, 69, 76, 70);
+    $var: ElfPeMachoSectionInspector bin <- ElfPeMachoSectionInspector::create(fmt);
+    bin.add_section(".text", 4096, 8192, 5);
+
+    $var: GdbRspStubCodec rsp <- GdbRspStubCodec::create();
+    $var: uint8 cksum <- rsp.compute_checksum([79, 75]);
+    $var: bool rsp_ok <- rsp.verify_checksum([79, 75], cksum);
+
+    $var: IntelHexSrecUf2Packer fw <- IntelHexSrecUf2Packer::create(3814820416);
+    $var: uint32 blks <- fw.pack_uf2_blocks(700);
+
+    $var: McubootImageTlvSigner mcu <- McubootImageTlvSigner::create(65536);
+    mcu.append_tlv(32, 64);
+
+    $var: CmsisSvdBitfieldGen svd <- CmsisSvdBitfieldGen::create(1073872896);
+    $var: uint32 mask <- svd.make_mask(4, 3);
+
+    $var: JtagSwdTapController tap <- JtagSwdTapController::create(1269923505);
+    $var: bool par <- tap.swd_even_parity(3);
+
+    $var: DapDebugServerEngine dap <- DapDebugServerEngine::create();
+    dap.initialize();
+    dap.set_breakpoint(4096);
+
+    $var: TimeTravelReverseLog ttl <- TimeTravelReverseLog::create();
+    ttl.record_step(100);
+    ttl.record_step(104);
+    $var: uint64 prev_pc <- ttl.reverse_step(1);
+
+    $var: IcecreamSnooperFrameTracer ic <- IcecreamSnooperFrameTracer::create();
+    ic.enter_frame("main");
+
+    $var: FlamegraphPstatsAggregator fg <- FlamegraphPstatsAggregator::create();
+    fg.add_sample("main;parse", 120, 300);
+
+    $ret ok1 && ok2 && fmt == 1 && bin.executable_bytes() == 8192 && rsp_ok
+        && blks == 3 && mcu.signed_ok && mask == 112 && par
+        && prev_pc == 100 && fg.grand_total_us == 120;
+}
+
+$export: $all;

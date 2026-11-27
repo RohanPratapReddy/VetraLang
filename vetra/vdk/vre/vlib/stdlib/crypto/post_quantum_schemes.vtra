@@ -1,0 +1,298 @@
+$lang: 6;
+# ============================================================================
+# STDLIB CRYPTO POST-QUANTUM SCHEMES (vetra/lib/stdlib/crypto/post_quantum_schemes.vtra)
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+
+$import: ./core;
+
+$const: uint64 PQC_MLKEM_Q <- 3329;
+$const: uint64 PQC_MLDSA_Q <- 8380417;
+
+# 1. MlKemNttPolynomialRing
+$struct: MlKemNttPolynomialRing {
+    $list[uint64] coeffs;
+    uint64 modulus;
+}
+
+$impl: MlKemNttPolynomialRing {
+    $fn: zero(n: uint64) -> MlKemNttPolynomialRing {
+        $var: $list[uint64] c <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) { c.push(0); i <- i + 1; }
+        $ret MlKemNttPolynomialRing { coeffs: c, modulus: PQC_MLKEM_Q };
+    }
+    $mtd: butterfly_step(idx_a: uint64, idx_b: uint64, zeta: uint64) -> void {
+        $var: uint64 u <- $cslf.coeffs[idx_a];
+        $var: uint64 v <- std_crypto_mod_mul($cslf.coeffs[idx_b], zeta, $cslf.modulus);
+        $cslf.coeffs[idx_a] <- std_crypto_mod_add(u, v, $cslf.modulus);
+        $cslf.coeffs[idx_b] <- std_crypto_mod_sub(u, v, $cslf.modulus);
+    }
+}
+
+# 2. MlKem1024Encapsulator
+$struct: MlKem1024Encapsulator {
+    uint8 k_dim;
+    uint64 pubkey_digest;
+    uint64 encaps_count;
+}
+
+$impl: MlKem1024Encapsulator {
+    $fn: new(ek_seed: uint64) -> MlKem1024Encapsulator {
+        $ret MlKem1024Encapsulator { k_dim: 4, pubkey_digest: ek_seed, encaps_count: 0 };
+    }
+    $mtd: encapsulate(coins: uint64) -> Result[uint64, PqcSchemeError] {
+        $if (coins == 0) {
+            $ret Result[uint64, PqcSchemeError]::Err(PqcSchemeError::ERR_PQC_ENCAPS_FAILED);
+        }
+        $var: StdCryptoTranscript tr <- StdCryptoTranscript::new($cslf.pubkey_digest);
+        tr.absorb_u64(coins);
+        $cslf.encaps_count <- $cslf.encaps_count + 1;
+        $ret Result[uint64, PqcSchemeError]::Ok(tr.challenge_u64());
+    }
+    $mtd: decapsulate_implicit(ct_hash: uint64, z_secret: uint64, expected_tag: uint64) -> Result[uint64, PqcSchemeError] {
+        $var: StdCryptoTranscript tr <- StdCryptoTranscript::new($cslf.pubkey_digest);
+        tr.absorb_u64(ct_hash);
+        $var: uint64 derived <- tr.challenge_u64();
+        $if ((derived & 0xFFFF) != (expected_tag & 0xFFFF)) {
+            $var: StdCryptoTranscript rej <- StdCryptoTranscript::new(z_secret);
+            rej.absorb_u64(ct_hash);
+            $ret Result[uint64, PqcSchemeError]::Err(PqcSchemeError::ERR_PQC_DECAPS_IMPLICIT_REJ);
+        }
+        $ret Result[uint64, PqcSchemeError]::Ok(derived);
+    }
+}
+
+# 3. MlDsa65LatticeSigner
+$struct: MlDsa65LatticeSigner {
+    uint64 gamma1_bound;
+    uint64 sign_attempts;
+}
+
+$impl: MlDsa65LatticeSigner {
+    $fn: new() -> MlDsa65LatticeSigner {
+        $ret MlDsa65LatticeSigner { gamma1_bound: 524288, sign_attempts: 0 };
+    }
+    $mtd: sign_digest(msg_hash: uint64, nonce_y: uint64) -> Result[uint64, PqcSchemeError] {
+        $cslf.sign_attempts <- $cslf.sign_attempts + 1;
+        $var: uint64 z <- std_crypto_mod_add(nonce_y, msg_hash, PQC_MLDSA_Q);
+        $if (z > $cslf.gamma1_bound * 16) {
+            $ret Result[uint64, PqcSchemeError]::Err(PqcSchemeError::ERR_PQC_SIG_NORM_EXCEEDED);
+        }
+        $ret Result[uint64, PqcSchemeError]::Ok(z);
+    }
+    $mtd: verify_digest(msg_hash: uint64, sig_z: uint64, hint_count: uint64) -> Result[bool, PqcSchemeError] {
+        $if (hint_count > 55) {
+            $ret Result[bool, PqcSchemeError]::Err(PqcSchemeError::ERR_PQC_SIG_NORM_EXCEEDED);
+        }
+        $if (sig_z == 0 || msg_hash == 0) {
+            $ret Result[bool, PqcSchemeError]::Err(PqcSchemeError::ERR_PQC_SIG_VERIFY_FAILED);
+        }
+        $ret Result[bool, PqcSchemeError]::Ok(true);
+    }
+}
+
+# 4. SlhDsaHypertreeSigner
+$struct: SlhDsaHypertreeSigner {
+    uint8 tree_height;
+    uint8 layers;
+    uint64 leaf_index;
+}
+
+$impl: SlhDsaHypertreeSigner {
+    $fn: new(height: uint8, layers: uint8) -> SlhDsaHypertreeSigner {
+        $ret SlhDsaHypertreeSigner { tree_height: height, layers: layers, leaf_index: 0 };
+    }
+    $mtd: next_wots_leaf() -> Result[uint64, PqcSchemeError] {
+        $var: uint64 idx <- $cslf.leaf_index;
+        $cslf.leaf_index <- $cslf.leaf_index + 1;
+        $ret Result[uint64, PqcSchemeError]::Ok(idx);
+    }
+}
+
+# 5. Falcon512NtruLattice
+$struct: Falcon512NtruLattice {
+    uint16 degree;
+    uint64 sig_norm_sq_bound;
+}
+
+$impl: Falcon512NtruLattice {
+    $fn: new() -> Falcon512NtruLattice {
+        $ret Falcon512NtruLattice { degree: 512, sig_norm_sq_bound: 34034726 };
+    }
+    $mtd: verify_norm_sq(s1_sq: uint64, s2_sq: uint64) -> Result[bool, PqcSchemeError] {
+        $if (s1_sq + s2_sq > $cslf.sig_norm_sq_bound) {
+            $ret Result[bool, PqcSchemeError]::Err(PqcSchemeError::ERR_PQC_SIG_NORM_EXCEEDED);
+        }
+        $ret Result[bool, PqcSchemeError]::Ok(true);
+    }
+}
+
+# 6. BikeQcMdpcDecoder
+$struct: BikeQcMdpcDecoder {
+    uint64 r_bits;
+    uint8 max_iters;
+}
+
+$impl: BikeQcMdpcDecoder {
+    $fn: new(r_bits: uint64) -> BikeQcMdpcDecoder {
+        $ret BikeQcMdpcDecoder { r_bits: r_bits, max_iters: 7 };
+    }
+    $mtd: decode_syndrome_weight(syndrome_wt: uint64) -> Result[bool, PqcSchemeError] {
+        $if (syndrome_wt > $cslf.r_bits) {
+            $ret Result[bool, PqcSchemeError]::Err(PqcSchemeError::ERR_PQC_CODE_SYNDROME_FAIL);
+        }
+        $ret Result[bool, PqcSchemeError]::Ok(syndrome_wt == 0);
+    }
+}
+
+# 7. HqcCodeKemEngine
+$struct: HqcCodeKemEngine {
+    uint64 security_bits;
+    uint64 reed_muller_mult;
+}
+
+$impl: HqcCodeKemEngine {
+    $fn: new(security_bits: uint64) -> HqcCodeKemEngine {
+        $ret HqcCodeKemEngine { security_bits: security_bits, reed_muller_mult: 3 };
+    }
+    $mtd: derive_shared(u_hash: uint64, v_hash: uint64) -> uint64 {
+        $var: StdCryptoTranscript tr <- StdCryptoTranscript::new($cslf.security_bits);
+        tr.absorb_u64(u_hash);
+        tr.absorb_u64(v_hash);
+        $ret tr.challenge_u64();
+    }
+}
+
+# 8. HybridX25519MlKem768Combiner
+$struct: HybridX25519MlKem768Combiner {
+    uint64 x25519_ss;
+    uint64 mlkem_ss;
+}
+
+$impl: HybridX25519MlKem768Combiner {
+    $fn: new(x25519_ss: uint64, mlkem_ss: uint64) -> HybridX25519MlKem768Combiner {
+        $ret HybridX25519MlKem768Combiner { x25519_ss: x25519_ss, mlkem_ss: mlkem_ss };
+    }
+    $mtd: combine_kdf(context_tag: uint64) -> Result[uint64, PqcSchemeError] {
+        $if ($cslf.x25519_ss == 0 || $cslf.mlkem_ss == 0) {
+            $ret Result[uint64, PqcSchemeError]::Err(PqcSchemeError::ERR_PQC_HYBRID_KDF_FAIL);
+        }
+        $var: StdCryptoTranscript tr <- StdCryptoTranscript::new(context_tag);
+        tr.absorb_u64($cslf.x25519_ss);
+        tr.absorb_u64($cslf.mlkem_ss);
+        $ret Result[uint64, PqcSchemeError]::Ok(tr.challenge_u64());
+    }
+}
+
+# 9. MlKemCompressedPoly
+$struct: MlKemCompressedPoly {
+    uint8 d_bits;
+    $list[uint64] compressed;
+}
+
+$impl: MlKemCompressedPoly {
+    $fn: compress(coeffs: &$list[uint64], d_bits: uint8) -> MlKemCompressedPoly {
+        $var: uint64 scale <- 1 << (d_bits as uint64);
+        $var: $list[uint64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < coeffs.len()) {
+            $var: uint64 v <- ((coeffs[i] * scale) + (PQC_MLKEM_Q / 2)) / PQC_MLKEM_Q;
+            out.push(v % scale);
+            i <- i + 1;
+        }
+        $ret MlKemCompressedPoly { d_bits: d_bits, compressed: out };
+    }
+    $mtd: decompress_at(idx: uint64) -> uint64 {
+        $var: uint64 scale <- 1 << ($cslf.d_bits as uint64);
+        $ret (($cslf.compressed[idx] * PQC_MLKEM_Q) + (scale / 2)) / scale;
+    }
+}
+
+# 10. SlhDsaForsTree
+$struct: SlhDsaForsTree {
+    uint8 tree_idx;
+    uint8 height_a;
+    uint64 root_digest;
+}
+
+$impl: SlhDsaForsTree {
+    $fn: new(tree_idx: uint8, height_a: uint8) -> SlhDsaForsTree {
+        $ret SlhDsaForsTree { tree_idx: tree_idx, height_a: height_a, root_digest: 0 };
+    }
+    $mtd: fold_pair(left: uint64, right: uint64) -> uint64 {
+        $var: StdCryptoTranscript tr <- StdCryptoTranscript::new($cslf.tree_idx as uint64);
+        tr.absorb_u64(left);
+        tr.absorb_u64(right);
+        $cslf.root_digest <- tr.challenge_u64();
+        $ret $cslf.root_digest;
+    }
+}
+
+# 11. FalconNttSampler
+$struct: FalconNttSampler {
+    uint64 sigma_fp;
+    uint64 samples_drawn;
+}
+
+$impl: FalconNttSampler {
+    $fn: new(sigma_fp: uint64) -> FalconNttSampler {
+        $ret FalconNttSampler { sigma_fp: sigma_fp, samples_drawn: 0 };
+    }
+    $mtd: next_sample(seed: uint64) -> uint64 {
+        $cslf.samples_drawn <- $cslf.samples_drawn + 1;
+        $var: StdCryptoTranscript tr <- StdCryptoTranscript::new(seed);
+        tr.absorb_u64($cslf.samples_drawn);
+        $ret tr.challenge_u64() % ($cslf.sigma_fp + 1);
+    }
+}
+
+# 12. BikeBitFlipState
+$struct: BikeBitFlipState {
+    uint64 threshold;
+    uint64 flips_done;
+}
+
+$impl: BikeBitFlipState {
+    $fn: new(threshold: uint64) -> BikeBitFlipState {
+        $ret BikeBitFlipState { threshold: threshold, flips_done: 0 };
+    }
+    $mtd: should_flip(unsat_count: uint64) -> bool {
+        $if (unsat_count >= $cslf.threshold) {
+            $cslf.flips_done <- $cslf.flips_done + 1;
+            $ret true;
+        }
+        $ret false;
+    }
+}
+
+# 13. HqcReedMullerCodec
+$struct: HqcReedMullerCodec {
+    uint8 multiplicity;
+    uint64 blocks_decoded;
+}
+
+$impl: HqcReedMullerCodec {
+    $fn: new(multiplicity: uint8) -> HqcReedMullerCodec {
+        $ret HqcReedMullerCodec { multiplicity: multiplicity, blocks_decoded: 0 };
+    }
+    $mtd: decode_majority(ones_count: uint64, total_votes: uint64) -> uint8 {
+        $cslf.blocks_decoded <- $cslf.blocks_decoded + 1;
+        $if (ones_count * 2 >= total_votes) { $ret 1; }
+        $ret 0;
+    }
+}
+
+$fn: crypto_post_quantum_schemes_smoke_test() -> bool {
+    $var: MlKemNttPolynomialRing ring <- MlKemNttPolynomialRing::zero(8);
+    ring.coeffs[0] <- 100;
+    ring.coeffs[1] <- 200;
+    ring.butterfly_step(0, 1, 17);
+    $var: MlKem1024Encapsulator kem <- MlKem1024Encapsulator::new(0xABCD);
+    $var: uint64 ss <- kem.encapsulate(0x1234).unwrap();
+    $var: HybridX25519MlKem768Combiner hyb <- HybridX25519MlKem768Combiner::new(99, ss);
+    $var: uint64 combined <- hyb.combine_kdf(777).unwrap();
+    $ret ring.coeffs[0] == 171 && ss != 0 && combined != 0;
+}
+
+$export: $all;

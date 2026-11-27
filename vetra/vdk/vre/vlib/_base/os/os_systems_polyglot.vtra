@@ -1,0 +1,630 @@
+$lang: 6;
+# ============================================================================
+# VETRA OS SYSTEMS POLYGLOT: JAVA, GO, RUST, JS/TS, PYTHON, R (os/os_systems_polyglot.vtra)
+# ============================================================================
+
+$import: ./core;
+
+$const: uint8 _OS_S_CMD_IDLE    <- 0;
+$const: uint8 _OS_S_CMD_RUNNING <- 1;
+$const: uint8 _OS_S_CMD_WAITED  <- 2;
+$const: uint8 _OS_S_CMD_KILLED  <- 3;
+
+$const: uint8 _OS_S_STDIO_PIPE    <- 0;
+$const: uint8 _OS_S_STDIO_INHERIT <- 1;
+$const: uint8 _OS_S_STDIO_IGNORE  <- 2;
+$const: uint8 _OS_S_STDIO_IPC     <- 3;
+
+$struct: _OsSProcNode {
+    uint64 pid;
+    uint64 ppid;
+    bool   alive;
+    str    cmd;
+}
+
+$struct: JavaProcessHandleTree {
+    $list[_OsSProcNode] nodes;
+}
+
+$impl: JavaProcessHandleTree {
+    $fn: new(root_pid: uint64, cmd: str) -> JavaProcessHandleTree {
+        $var: _OsSProcNode root <- _OsSProcNode { pid: root_pid, ppid: 0, alive: true, cmd: cmd };
+        $ret JavaProcessHandleTree { nodes: [root] };
+    }
+
+    $mtd: spawn_child(ppid: uint64, pid: uint64, cmd: str) -> bool {
+        $cslf.nodes.push(_OsSProcNode { pid: pid, ppid: ppid, alive: true, cmd: cmd });
+        $ret true;
+    }
+
+    $mtd: descendants_count(parent_pid: uint64) -> uint64 {
+        $var: uint64 cnt <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $if ($cslf.nodes[i].ppid == parent_pid && $cslf.nodes[i].alive) {
+                cnt <- cnt + 1;
+            }
+            i <- i + 1;
+        }
+        $ret cnt;
+    }
+
+    $mtd: destroy_forcibly(pid: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $if ($cslf.nodes[i].pid == pid && $cslf.nodes[i].alive) {
+                $cslf.nodes[i].alive <- false;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: _OsSServiceProvider {
+    str    iface;
+    str    impl_name;
+    uint32 priority;
+    bool   loaded;
+}
+
+$struct: JavaServiceLoaderRegistry {
+    $list[_OsSServiceProvider] providers;
+}
+
+$impl: JavaServiceLoaderRegistry {
+    $fn: new() -> JavaServiceLoaderRegistry {
+        $ret JavaServiceLoaderRegistry { providers: [] };
+    }
+
+    $mtd: register_provider(iface: str, impl_name: str, priority: uint32) -> void {
+        $cslf.providers.push(_OsSServiceProvider {
+            iface: iface,
+            impl_name: impl_name,
+            priority: priority,
+            loaded: false
+        });
+    }
+
+    $mtd: load_best(iface: str) -> str {
+        $var: int64 best_idx <- -1;
+        $var: uint32 best_prio <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.providers.len()) {
+            $if ($cslf.providers[i].iface == iface) {
+                $if (best_idx < 0 || $cslf.providers[i].priority > best_prio) {
+                    best_idx <- i $as int64;
+                    best_prio <- $cslf.providers[i].priority;
+                }
+            }
+            i <- i + 1;
+        }
+        $if (best_idx >= 0) {
+            $var: uint64 idx <- best_idx $as uint64;
+            $cslf.providers[idx].loaded <- true;
+            $ret $cslf.providers[idx].impl_name;
+        }
+        $ret "";
+    }
+}
+
+$struct: JavaForeignLinkerDescriptor {
+    str          symbol_name;
+    uint32       ret_bytes;
+    $list[uint32] arg_bytes;
+    bool         is_variadic;
+}
+
+$impl: JavaForeignLinkerDescriptor {
+    $fn: of(symbol_name: str, ret_bytes: uint32, is_variadic: bool) -> JavaForeignLinkerDescriptor {
+        $ret JavaForeignLinkerDescriptor {
+            symbol_name: symbol_name,
+            ret_bytes: ret_bytes,
+            arg_bytes: [],
+            is_variadic: is_variadic
+        };
+    }
+
+    $mtd: add_arg_layout(byte_size: uint32) -> void {
+        $cslf.arg_bytes.push(byte_size);
+    }
+
+    $mtd: total_stack_frame_bytes() -> uint32 {
+        $var: uint32 total <- $cslf.ret_bytes;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.arg_bytes.len()) {
+            total <- total + $cslf.arg_bytes[i];
+            i <- i + 1;
+        }
+        $ret total;
+    }
+}
+
+$struct: GoExecCmdSupervisor {
+    str        path;
+    $list[str] args;
+    str        dir;
+    uint8      state;
+    int32      exit_code;
+}
+
+$impl: GoExecCmdSupervisor {
+    $fn: command(path: str, args: $list[str], dir: str) -> GoExecCmdSupervisor {
+        $ret GoExecCmdSupervisor {
+            path: path,
+            args: args,
+            dir: dir,
+            state: _OS_S_CMD_IDLE,
+            exit_code: -1
+        };
+    }
+
+    $mtd: start() -> bool {
+        $if ($cslf.state != _OS_S_CMD_IDLE || $cslf.path.len() == 0) { $ret false; }
+        $cslf.state <- _OS_S_CMD_RUNNING;
+        $ret true;
+    }
+
+    $mtd: finish_wait(exit_code: int32) -> bool {
+        $if ($cslf.state != _OS_S_CMD_RUNNING) { $ret false; }
+        $cslf.exit_code <- exit_code;
+        $cslf.state <- _OS_S_CMD_WAITED;
+        $ret true;
+    }
+
+    $mtd: cancel() -> bool {
+        $if ($cslf.state != _OS_S_CMD_RUNNING) { $ret false; }
+        $cslf.exit_code <- -9;
+        $cslf.state <- _OS_S_CMD_KILLED;
+        $ret true;
+    }
+}
+
+$struct: GoSignalNotifyContext {
+    uint64 watched_mask;
+    bool   canceled;
+    uint32 cause_signal;
+}
+
+$impl: GoSignalNotifyContext {
+    $fn: new(mask: uint64) -> GoSignalNotifyContext {
+        $ret GoSignalNotifyContext { watched_mask: mask, canceled: false, cause_signal: 0 };
+    }
+
+    $mtd: deliver_signal(signo: uint32) -> bool {
+        $if ($cslf.canceled || signo == 0 || signo > 64) { $ret false; }
+        $var: uint64 bit <- 1 << (signo - 1);
+        $if (($cslf.watched_mask & bit) != 0) {
+            $cslf.canceled <- true;
+            $cslf.cause_signal <- signo;
+            $ret true;
+        }
+        $ret false;
+    }
+
+    $mtd: stop() -> void {
+        $cslf.watched_mask <- 0;
+        $cslf.canceled <- true;
+    }
+}
+
+$struct: GoSysProcAttrCreds {
+    uint32        uid;
+    uint32        gid;
+    $list[uint32] groups;
+    str           chroot;
+    bool          setsid;
+    bool          setpgid;
+    uint32        pdeathsig;
+}
+
+$impl: GoSysProcAttrCreds {
+    $fn: new(uid: uint32, gid: uint32, setsid: bool) -> GoSysProcAttrCreds {
+        $ret GoSysProcAttrCreds {
+            uid: uid,
+            gid: gid,
+            groups: [],
+            chroot: "",
+            setsid: setsid,
+            setpgid: false,
+            pdeathsig: 0
+        };
+    }
+
+    $mtd: add_group(gid: uint32) -> void {
+        $cslf.groups.push(gid);
+    }
+
+    $mtd: is_unprivileged() -> bool {
+        $ret $cslf.uid != 0 && $cslf.gid != 0;
+    }
+}
+
+$struct: GoOsRootTraversalGuard {
+    str    root_path;
+    uint32 max_depth;
+    bool   closed;
+}
+
+$impl: GoOsRootTraversalGuard {
+    $fn: open_root(root_path: str, max_depth: uint32) -> GoOsRootTraversalGuard {
+        $ret GoOsRootTraversalGuard { root_path: root_path, max_depth: max_depth, closed: false };
+    }
+
+    $mtd: allows_relative(rel_path: str, depth: uint32) -> bool {
+        $if ($cslf.closed || rel_path.len() == 0 || depth > $cslf.max_depth) { $ret false; }
+        $if (rel_path.starts_with("/") || rel_path.contains("..")) { $ret false; }
+        $ret true;
+    }
+
+    $mtd: close() -> void {
+        $cslf.closed <- true;
+    }
+}
+
+$struct: RustNixCapBitset {
+    uint64 effective;
+    uint64 permitted;
+    uint64 inheritable;
+}
+
+$impl: RustNixCapBitset {
+    $fn: new(permitted: uint64) -> RustNixCapBitset {
+        $ret RustNixCapBitset { effective: 0, permitted: permitted, inheritable: 0 };
+    }
+
+    $mtd: raise_effective(cap_bit: uint32) -> bool {
+        $if (cap_bit >= 64) { $ret false; }
+        $var: uint64 mask <- 1 << cap_bit;
+        $if (($cslf.permitted & mask) == 0) { $ret false; }
+        $cslf.effective <- $cslf.effective | mask;
+        $ret true;
+    }
+
+    $mtd: drop_effective(cap_bit: uint32) -> void {
+        $if (cap_bit < 64) {
+            $cslf.effective <- $cslf.effective & ~(1 << cap_bit);
+        }
+    }
+
+    $mtd: has_effective(cap_bit: uint32) -> bool {
+        $if (cap_bit >= 64) { $ret false; }
+        $ret ($cslf.effective & (1 << cap_bit)) != 0;
+    }
+}
+
+$struct: _OsSLibEntry {
+    str    lib_path;
+    uint32 pin_count;
+    uint64 sym_count;
+}
+
+$struct: RustLibloadingCache {
+    $list[_OsSLibEntry] libs;
+}
+
+$impl: RustLibloadingCache {
+    $fn: new() -> RustLibloadingCache {
+        $ret RustLibloadingCache { libs: [] };
+    }
+
+    $mtd: load(lib_path: str, sym_count: uint64) -> uint32 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.libs.len()) {
+            $if ($cslf.libs[i].lib_path == lib_path) {
+                $cslf.libs[i].pin_count <- $cslf.libs[i].pin_count + 1;
+                $ret $cslf.libs[i].pin_count;
+            }
+            i <- i + 1;
+        }
+        $cslf.libs.push(_OsSLibEntry { lib_path: lib_path, pin_count: 1, sym_count: sym_count });
+        $ret 1;
+    }
+
+    $mtd: loaded_count() -> uint64 {
+        $ret $cslf.libs.len();
+    }
+}
+
+$struct: RustSignalHookSelfPipe {
+    $list[uint32] pending;
+    uint64       capacity;
+    bool         closed;
+}
+
+$impl: RustSignalHookSelfPipe {
+    $fn: new(capacity: uint64) -> RustSignalHookSelfPipe {
+        $ret RustSignalHookSelfPipe { pending: [], capacity: capacity, closed: false };
+    }
+
+    $mtd: write_signal(signo: uint32) -> bool {
+        $if ($cslf.closed || $cslf.pending.len() >= $cslf.capacity) { $ret false; }
+        $cslf.pending.push(signo);
+        $ret true;
+    }
+
+    $mtd: drain_count() -> uint64 {
+        $var: uint64 n <- $cslf.pending.len();
+        $cslf.pending <- [];
+        $ret n;
+    }
+}
+
+$struct: NodeOsCpuLoadMetrics {
+    uint32 loadavg1_milli;
+    uint32 loadavg5_milli;
+    uint32 loadavg15_milli;
+    uint32 cpu_count;
+    uint64 freemem_bytes;
+    uint64 totalmem_bytes;
+}
+
+$impl: NodeOsCpuLoadMetrics {
+    $fn: snapshot(cpus: uint32, freemem: uint64, totalmem: uint64) -> NodeOsCpuLoadMetrics {
+        $ret NodeOsCpuLoadMetrics {
+            loadavg1_milli: 0,
+            loadavg5_milli: 0,
+            loadavg15_milli: 0,
+            cpu_count: cpus,
+            freemem_bytes: freemem,
+            totalmem_bytes: totalmem
+        };
+    }
+
+    $mtd: update_loads(l1: uint32, l5: uint32, l15: uint32) -> void {
+        $cslf.loadavg1_milli <- l1;
+        $cslf.loadavg5_milli <- l5;
+        $cslf.loadavg15_milli <- l15;
+    }
+
+    $mtd: is_saturated() -> bool {
+        $ret $cslf.cpu_count > 0 && $cslf.loadavg1_milli > ($cslf.cpu_count * 1000);
+    }
+}
+
+$struct: NodeChildProcessStdio {
+    uint8  stdin_mode;
+    uint8  stdout_mode;
+    uint8  stderr_mode;
+    bool   ipc_open;
+    uint64 buffered_bytes;
+}
+
+$impl: NodeChildProcessStdio {
+    $fn: piped(with_ipc: bool) -> NodeChildProcessStdio {
+        $ret NodeChildProcessStdio {
+            stdin_mode: _OS_S_STDIO_PIPE,
+            stdout_mode: _OS_S_STDIO_PIPE,
+            stderr_mode: _OS_S_STDIO_PIPE,
+            ipc_open: with_ipc,
+            buffered_bytes: 0
+        };
+    }
+
+    $mtd: send_ipc_bytes(n: uint64) -> bool {
+        $if (!$cslf.ipc_open) { $ret false; }
+        $cslf.buffered_bytes <- $cslf.buffered_bytes + n;
+        $ret true;
+    }
+
+    $mtd: close_ipc() -> void {
+        $cslf.ipc_open <- false;
+    }
+}
+
+$struct: PyOsSchedAffinityMask {
+    uint64 cpu_mask;
+    uint32 max_cpus;
+}
+
+$impl: PyOsSchedAffinityMask {
+    $fn: all(max_cpus: uint32) -> PyOsSchedAffinityMask {
+        $var: uint64 mask <- 0;
+        $var: uint32 i <- 0;
+        $while (i < max_cpus && i < 64) {
+            mask <- mask | (1 << i);
+            i <- i + 1;
+        }
+        $ret PyOsSchedAffinityMask { cpu_mask: mask, max_cpus: max_cpus };
+    }
+
+    $mtd: pin_cpu(cpu_id: uint32) -> bool {
+        $if (cpu_id >= $cslf.max_cpus || cpu_id >= 64) { $ret false; }
+        $cslf.cpu_mask <- 1 << cpu_id;
+        $ret true;
+    }
+
+    $mtd: allowed_count() -> uint32 {
+        $var: uint32 cnt <- 0;
+        $var: uint32 i <- 0;
+        $while (i < $cslf.max_cpus && i < 64) {
+            $if (($cslf.cpu_mask & (1 << i)) != 0) { cnt <- cnt + 1; }
+            i <- i + 1;
+        }
+        $ret cnt;
+    }
+}
+
+$struct: PySubprocessTimeoutFsm {
+    uint64 deadline_ns;
+    uint64 elapsed_ns;
+    uint8  state;
+}
+
+$impl: PySubprocessTimeoutFsm {
+    $fn: start(timeout_ns: uint64) -> PySubprocessTimeoutFsm {
+        $ret PySubprocessTimeoutFsm { deadline_ns: timeout_ns, elapsed_ns: 0, state: _OS_S_CMD_RUNNING };
+    }
+
+    $mtd: advance_ns(delta_ns: uint64) -> uint8 {
+        $if ($cslf.state != _OS_S_CMD_RUNNING) { $ret $cslf.state; }
+        $cslf.elapsed_ns <- $cslf.elapsed_ns + delta_ns;
+        $if ($cslf.deadline_ns > 0 && $cslf.elapsed_ns >= $cslf.deadline_ns) {
+            $cslf.state <- _OS_S_CMD_KILLED;
+        }
+        $ret $cslf.state;
+    }
+
+    $mtd: timed_out() -> bool {
+        $ret $cslf.state == _OS_S_CMD_KILLED;
+    }
+}
+
+$struct: PyPtyMasterSlavePair {
+    int32  master_fd;
+    int32  slave_fd;
+    uint16 rows;
+    uint16 cols;
+    bool   raw_mode;
+}
+
+$impl: PyPtyMasterSlavePair {
+    $fn: openpty(master_fd: int32, slave_fd: int32, rows: uint16, cols: uint16) -> PyPtyMasterSlavePair {
+        $ret PyPtyMasterSlavePair {
+            master_fd: master_fd,
+            slave_fd: slave_fd,
+            rows: rows,
+            cols: cols,
+            raw_mode: false
+        };
+    }
+
+    $mtd: set_winsize(rows: uint16, cols: uint16) -> bool {
+        $if (rows == 0 || cols == 0) { $ret false; }
+        $cslf.rows <- rows;
+        $cslf.cols <- cols;
+        $ret true;
+    }
+
+    $mtd: set_raw(enabled: bool) -> void {
+        $cslf.raw_mode <- enabled;
+    }
+}
+
+$struct: RProcessxSupervisor {
+    str    cmd;
+    uint32 timeout_ms;
+    uint32 poll_ticks;
+    bool   alive;
+}
+
+$impl: RProcessxSupervisor {
+    $fn: spawn(cmd: str, timeout_ms: uint32) -> RProcessxSupervisor {
+        $ret RProcessxSupervisor { cmd: cmd, timeout_ms: timeout_ms, poll_ticks: 0, alive: true };
+    }
+
+    $mtd: poll_step(step_ms: uint32) -> bool {
+        $if (!$cslf.alive) { $ret false; }
+        $cslf.poll_ticks <- $cslf.poll_ticks + step_ms;
+        $if ($cslf.timeout_ms > 0 && $cslf.poll_ticks >= $cslf.timeout_ms) {
+            $cslf.alive <- false;
+        }
+        $ret $cslf.alive;
+    }
+
+    $mtd: kill_tree() -> void {
+        $cslf.alive <- false;
+    }
+}
+
+$struct: RUtilsLockfileTimeout {
+    str    lock_path;
+    uint64 owner_pid;
+    uint64 acquired_ms;
+    uint64 ttl_ms;
+    bool   locked;
+}
+
+$impl: RUtilsLockfileTimeout {
+    $fn: new(lock_path: str, ttl_ms: uint64) -> RUtilsLockfileTimeout {
+        $ret RUtilsLockfileTimeout {
+            lock_path: lock_path,
+            owner_pid: 0,
+            acquired_ms: 0,
+            ttl_ms: ttl_ms,
+            locked: false
+        };
+    }
+
+    $mtd: try_acquire(pid: uint64, now_ms: uint64) -> bool {
+        $if ($cslf.locked && now_ms < $cslf.acquired_ms + $cslf.ttl_ms) {
+            $ret false;
+        }
+        $cslf.owner_pid <- pid;
+        $cslf.acquired_ms <- now_ms;
+        $cslf.locked <- true;
+        $ret true;
+    }
+
+    $mtd: release(pid: uint64) -> bool {
+        $if (!$cslf.locked || $cslf.owner_pid != pid) { $ret false; }
+        $cslf.locked <- false;
+        $cslf.owner_pid <- 0;
+        $ret true;
+    }
+}
+
+$fn: os_os_systems_polyglot_smoke_test() -> bool {
+    $var: JavaProcessHandleTree jpt <- JavaProcessHandleTree::new(100, "java");
+    jpt.spawn_child(100, 101, "worker");
+    $var: bool jp_ok <- jpt.descendants_count(100) == 1 && jpt.destroy_forcibly(101) && jpt.descendants_count(100) == 0;
+
+    $var: JavaServiceLoaderRegistry sl <- JavaServiceLoaderRegistry::new();
+    sl.register_provider("CipherSpi", "AesGcmSpi", 20);
+    sl.register_provider("CipherSpi", "LegacySpi", 5);
+    $var: bool sl_ok <- sl.load_best("CipherSpi") == "AesGcmSpi";
+
+    $var: JavaForeignLinkerDescriptor ffm <- JavaForeignLinkerDescriptor::of("strlen", 8, false);
+    ffm.add_arg_layout(8);
+    $var: bool ffm_ok <- ffm.total_stack_frame_bytes() == 16;
+
+    $var: GoExecCmdSupervisor gcmd <- GoExecCmdSupervisor::command("/bin/echo", ["hi"], "/tmp");
+    $var: bool gc_ok <- gcmd.start() && gcmd.finish_wait(0);
+
+    $var: GoSignalNotifyContext gsig <- GoSignalNotifyContext::new(2);
+    $var: bool gs_ok <- gsig.deliver_signal(2) && gsig.canceled;
+
+    $var: GoSysProcAttrCreds creds <- GoSysProcAttrCreds::new(1000, 1000, true);
+    creds.add_group(100);
+    $var: bool cr_ok <- creds.is_unprivileged();
+
+    $var: GoOsRootTraversalGuard rguard <- GoOsRootTraversalGuard::open_root("/srv/data", 4);
+    $var: bool rg_ok <- rguard.allows_relative("sub/file.txt", 2) && !rguard.allows_relative("../etc/passwd", 1);
+
+    $var: RustNixCapBitset caps <- RustNixCapBitset::new(0x0400);
+    $var: bool cap_ok <- caps.raise_effective(10) && caps.has_effective(10);
+
+    $var: RustLibloadingCache rlib <- RustLibloadingCache::new();
+    $var: bool rl_ok <- rlib.load("libcrypto.so", 64) == 1 && rlib.loaded_count() == 1;
+
+    $var: RustSignalHookSelfPipe rpipe <- RustSignalHookSelfPipe::new(4);
+    $var: bool rp_ok <- rpipe.write_signal(15) && rpipe.drain_count() == 1;
+
+    $var: NodeOsCpuLoadMetrics ncpu <- NodeOsCpuLoadMetrics::snapshot(4, 1024, 4096);
+    ncpu.update_loads(5200, 3000, 2000);
+    $var: bool nc_ok <- ncpu.is_saturated();
+
+    $var: NodeChildProcessStdio nio <- NodeChildProcessStdio::piped(true);
+    $var: bool nio_ok <- nio.send_ipc_bytes(128);
+
+    $var: PyOsSchedAffinityMask aff <- PyOsSchedAffinityMask::all(8);
+    $var: bool aff_ok <- aff.pin_cpu(3) && aff.allowed_count() == 1;
+
+    $var: PySubprocessTimeoutFsm pfsm <- PySubprocessTimeoutFsm::start(1000);
+    pfsm.advance_ns(1500);
+    $var: bool pf_ok <- pfsm.timed_out();
+
+    $var: PyPtyMasterSlavePair pty <- PyPtyMasterSlavePair::openpty(3, 4, 24, 80);
+    $var: bool pty_ok <- pty.set_winsize(40, 120);
+
+    $var: RProcessxSupervisor rpx <- RProcessxSupervisor::spawn("Rscript", 100);
+    $var: bool rpx_ok <- rpx.poll_step(50) && !rpx.poll_step(60);
+
+    $var: RUtilsLockfileTimeout rlk <- RUtilsLockfileTimeout::new("/tmp/r.lock", 500);
+    $var: bool rlk_ok <- rlk.try_acquire(99, 1000) && !rlk.try_acquire(100, 1200) && rlk.try_acquire(100, 1600);
+
+    $ret jp_ok && sl_ok && ffm_ok && gc_ok && gs_ok && cr_ok && rg_ok && cap_ok && rl_ok && rp_ok && nc_ok && nio_ok && aff_ok && pf_ok && pty_ok && rpx_ok && rlk_ok;
+}
+
+$export: $all;

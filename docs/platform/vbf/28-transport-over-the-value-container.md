@@ -14,6 +14,8 @@
 8. [Limits and Performance](#8-limits-and-performance)
 9. [Pipeline Entry Points and the Loader](#9-pipeline-entry-points-and-the-loader)
 10. [Status](#10-status)
+11. [UVCF 8-Byte Header Factoring, Wrappers & 64-Bit Word Streams](#11-uvcf-8-byte-header-factoring-wrappers--64-bit-word-streams)
+12. [Cross-Links](#12-cross-links)
 
 ---
 
@@ -123,6 +125,14 @@ For the VM loader ([`../vvm/4-loading-linking-verification-and-initialization.md
 
 Built and tested: the message, the four modes, chunk chains, split of modules, streams and blobs, manifest, frames, want, deduplication store, replay, order, bounded receiver, the incremental stream view, the verifier gate, the work unit messages, the pipeline entry points and the driver. Not built: a public key signature trailer (the seal is HMAC with a shared key), key stores and key rotation (a key is passed in with its reference), an out of order window (a transport that reorders needs the ordered per stream delivery of a TCP like channel), flow control and retransmission, a socket plumbing test (optional; the driver is pipe ready), compression of frames, receiving several streams at once. Details in `docs/.vetra/platform/vbf/transport/GAPS.md`.
 
-# 11. Cross-Links
+# 11. UVCF 8-Byte Header Factoring, Wrappers & 64-Bit Word Streams
+
+1. **8-Byte Header Factoring (`../../conventions/unified-value-container-format.md`)**: Homogeneous container payloads—including `CNST`/`DATA` bulk pools, tensors, weights, images, audio, `INOD`/`ELNK` flat DAG arrays, `RTX1`/`RTX2` text runs, and `FPAY` blobs—use the 8-byte factored header `[Count Header:32 (run_meta:16 | B:16) | Value Header:32 (mode, domain, subtype, flags, N)] + K` in `B` bits `+ K * N` payload bits, yielding zero per-element header overhead.
+2. **`run_meta` Wrapper Bits**:
+   - Bit 5 `compressed=1`: wraps payload as `[codec:16][raw_length:64][frame]` over the VVM codec catalog (Zstd, VLZ `dict_id=0/1/2`, LZ4, neural codecs), enforcing the pre-allocation `raw_length` bound and `1024×` decompression ratio cap before allocating scratch buffers.
+   - Bit 6 `encrypted=1` and bit 7 `sealed=1`: align with the container-level protection modes (Section 4).
+3. **64-Bit Bytecode Runs (`Domain 26` Subtype `3`)**: In addition to opaque byte runs (`(0, 1, 8)`), unified 64-bit VBF/DCVBF word streams (`[Byte 7 Classifier:8 | Bytes 6..4 Header:24 | Bytes 3..0 Payload/IDs:32]`, `.dmp/.vbf/operational-bytecodes-v14.xlsx`) travel natively as UVCF `Domain 26` subtype `3` (`N = 64`), preserving `0x84` container words, `SEMH` analytical signatures, and `GRPH`/`INOD`/`ELNK`/`GRAD` DAG segments without re-encoding.
+
+# 12. Cross-Links
 
 [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) · [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) · [`21-security-considerations.md`](21-security-considerations.md) · [`25-streaming-merge-and-async-pipeline.md`](25-streaming-merge-and-async-pipeline.md) · [`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)

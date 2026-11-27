@@ -21,7 +21,8 @@
 11. [GRPH: State-Machine and Pipeline Rows](#11-grph-state-machine-and-pipeline-rows)
 12. [Closed World, Linking and Plugins](#12-closed-world-linking-and-plugins)
 13. [Name Erasure Summary](#13-name-erasure-summary)
-14. [Cross-Links](#14-cross-links)
+14. [UVCF Bulk Pools, 0x84 Containers & Analytical Signatures](#14-uvcf-bulk-pools-0x84-containers--analytical-signatures)
+15. [Cross-Links](#15-cross-links)
 
 ---
 
@@ -389,7 +390,19 @@ Rules (`V7.10`): `prev` and `next` agree (`next` of node `a` is `b` implies `pre
 | string literal contents | yes, as data | data blobs are program data |
 | source file path | never | `SRCH` carries a logical name after `--remap-path-prefix` and a content hash; DCVBF `RSRC` |
 
-# 14. Cross-Links
+# 14. UVCF Bulk Pools, 0x84 Containers & Analytical Signatures
+
+1. **UVCF Bulk Storage for `CNST(4)` and `DATA(5)`**: Large homogeneous pool entries (tensors, weights, images, audio, and bulk arrays) use UVCF 8-byte header factoring (`[Count Header:32 (run_meta:16 | B:16) | Value Header:32 (mode, domain, subtype, flags, N)] + K + K * N` payload bits, [`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)) with zero per-element header. `run_meta` bit 5 `compressed=1` wraps `[codec:16][raw_length:64][frame]` (Zstd, VLZ `dict_id=0/1/2`, LZ4, neural codecs; `raw_length` pre-allocation bound and `1024×` cap), bit 6 `encrypted=1`, and bit 7 `sealed=1`.
+2. **Dynamic Packages, Imports & `0x84` Containers in 64-Bit Word Framing**:
+   - `0x82`: Dynamic Packages, Package Imports & Management (per-code/task; Pure Vetra, Mixed, Pure Foreign).
+   - `0x83`: Dynamic Imports & Symbol Bindings (`IMPI`/`FRIT`/`RIMP`, dead-import eliminated per Section 8).
+   - `0x84`: Dynamic Modules & Containers (`$mod`/`$struct`/`$cls`/`$fn`/`$trait`/`$enum`/`$stmac`/`$pl`/`$ppl`/Foreign `PGLM`/`GPUM`).
+   - `0x21`: Consolidated `D_32` Dtypes domain; `0x24`: Fixed Constants `0x0000–0x00CF`.
+3. **`adv-math-calc` Analytical Signature Capture & Direct DAG Storage**:
+   - Functions (`$fn`/`$mtd`/`$lambda`), classes/structs (`$cls`/`$struct`), `$piecewise` (domain-partition predicates + per-piece sub-expressions), `$pl`/`$ppl` (differentiable pipelines + parametric vs static tags `E6001..E6005`), `$stmac`, and `$tensor`/`$poly`/`$vec`/`$mat` emit `0x84` container words keyed to `SEMH(43)` (`VBFsem1` `canonical_dataflow` `h7`/`h3`/`h1` + analytical signature: `D_32` domain/codomain, arity, purity, differentiability, piecewise breakpoints, algebraic properties).
+   - `GRPH(8)` + `INOD(16)` + `ELNK(41)` + `GRAD(42)` store flat pointer-free preorder DAGs and CSR adjacency as UVCF homogeneous segments so all 4 `adv-math-calc` domains (gradients/integrals/limits/residues/ODE/PDE, transforms, discrete/logic/proofs/sets/graphs, math/series/polys/linalg) construct computation and rule DAGs directly from VBF/DCVBF without an AST.
+
+# 15. Cross-Links
 
 [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md) · [`7-target-independence-and-layout.md`](7-target-independence-and-layout.md) · [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) · [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) · [`16-libraries-modules-and-linking.md`](16-libraries-modules-and-linking.md) · [`../dcvbf/6-recovery-payload-sections.md`](../dcvbf/6-recovery-payload-sections.md) · [`../../conventions/datatypes,buffers,registers-and-containers.md`](../../conventions/datatypes,buffers,registers-and-containers.md) · [`../../conventions/struct,classes-and-functions.md`](../../conventions/struct,classes-and-functions.md)
 

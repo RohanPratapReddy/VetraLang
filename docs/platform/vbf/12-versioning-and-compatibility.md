@@ -13,7 +13,8 @@
 6. [Compatibility Promises](#6-compatibility-promises)
 7. [Migration and the Version 2 Break](#7-migration-and-the-version-2-break)
 8. [Interaction With Other Versions](#8-interaction-with-other-versions)
-9. [Cross-Links](#9-cross-links)
+9. [Unified 64-Bit Framing, UVCF, and `adv-math-calc` Compatibility (Additive)](#9-unified-64-bit-framing-uvcf-and-adv-math-calc-compatibility-additive)
+10. [Cross-Links](#10-cross-links)
 
 ---
 
@@ -186,6 +187,14 @@ Additive: core kind 16 `INOD`, non-core kind 41 `ELNK`; a 2.1 reader skips `ELNK
 | lowering build | the VRE records the lowering build id with every installed result ([`15-cross-platform-recompilation-procedure.md`](15-cross-platform-recompilation-procedure.md) Section 6) |
 | compilation engine `virb_version` | unrelated unless R8-VBF-01 is accepted |
 
-# 9. Cross-Links
+# 9. Unified 64-Bit Framing, UVCF, and `adv-math-calc` Compatibility (Additive)
+
+| Extension | Compatibility & Versioning Rule |
+| :--- | :--- |
+| **Unified 64-Bit Word Framing** (`Domain 26` subtype `3`, `N=64`) | `[Byte 7 MSB Classifier:8 (bits[63:56]) \| Bytes 6..4 Header:24 (bits[55:32]) \| Bytes 3..0 Payload/IDs:32 (bits[31:0])]`. Assigned bands: `0x00` (56-bit Error Band), `0x01` (Signals/Syscalls/IRQs Fast-Ctrl), `0x02` (`$vmem`), `0x03` (Dunders & Kernels), `0x04` (Translational Engine), `0x20–0x24` (5 Consolidated System Domains: `0x20` Core/ALU/Control/Containers, `0x21` `D_32` Dtypes, `0x22` IO/Formatting, `0x23` Math/Science/Automata/Engines, `0x24` Fixed Constants `0x0000–0x00CF`), `0x80` (User IRQs), `0x81` (DCVBF Trivia), `0x82–0x84` (Dynamic Packages/Imports/Modules & Containers), `0x85–0xFF` (Dynamic Workspace/3rd-Party/FFI/JIT). Reserved bands `0x05–0x1F` (`27`) and unassigned `0x25–0x7F` (`91`) are refused unless gated by a known minor feature bit. |
+| **UVCF Bulk Storage & Compression** | [`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md) 8-byte header factoring (`[Count:32 \| Value:32]` + `K*N` payload), `compressed=1` (`[codec:16][raw_length:64][frame]`, `1024×` cap), `encrypted=1`, `sealed=1`. Unknown codecs or `raw_length` exceeding profile caps are refused cleanly before decompression. |
+| **`adv-math-calc` Analytical Sections** | `GRAD(42)` and `SEMH(43)` are non-core `OPTIONAL` (revision 2.3); older 2.x readers skip them safely. `GRPH(8)`/`INOD(16)`/`ELNK(41)` DAGs and `0x84` container words (`$fn`, `$cls`/`$struct`, `$piecewise`, `$pl`/`$ppl`, `$stmac`, `$tensor`/`$poly`) remain backward-compatible within major 2. |
+
+# 10. Cross-Links
 
 [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`6-operation-set.md`](6-operation-set.md) · [`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) · [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) · [`18-worked-example.md`](18-worked-example.md) · [`23-implementation-status-and-pending-conventions.md`](23-implementation-status-and-pending-conventions.md) · [`../vvm/14-versioning-and-compatibility.md`](../vvm/14-versioning-and-compatibility.md) · [`../dcvbf/17-versioning-and-compatibility.md`](../dcvbf/17-versioning-and-compatibility.md)

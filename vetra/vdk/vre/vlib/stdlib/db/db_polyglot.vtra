@@ -1,0 +1,468 @@
+$lang: 6;
+$import: ./core;
+# ============================================================================
+# VETRA DATABASE POLYGLOT MIGRATIONS (db/db_polyglot.vtra)
+# C++ DuckDB/RocksDB/FAISS, Java JDBC/Hibernate/HikariCP/Lucene,
+# Rust sqlx/diesel/sea-orm/polars/qdrant, Go database/sql/gorm/pgx/ent,
+# Python SQLAlchemy/pymongo/redis/pandas/polars/chromadb,
+# R data.table/dplyr/tidyr/DBI/dbplyr
+# ============================================================================
+
+$struct: CppDuckDbVectorChunk {
+    uint64 capacity;
+    uint64 size;
+}
+
+$impl: CppDuckDbVectorChunk {
+    $fn: new(capacity: uint64) -> CppDuckDbVectorChunk {
+        $ret CppDuckDbVectorChunk { capacity: capacity, size: 0 };
+    }
+    $mtd: append_batch(n: uint64) -> uint64 {
+        $cslf.size <- $cslf.size + n;
+        $if ($cslf.size > $cslf.capacity) { $cslf.size <- $cslf.capacity; }
+        $ret $cslf.size;
+    }
+}
+
+$struct: CppRocksDbMemTable {
+    uint64 write_buffer_size;
+    uint64 bytes_used;
+    uint64 seq_num;
+}
+
+$impl: CppRocksDbMemTable {
+    $fn: new(write_buffer_size: uint64) -> CppRocksDbMemTable {
+        $ret CppRocksDbMemTable { write_buffer_size: write_buffer_size, bytes_used: 0, seq_num: 0 };
+    }
+    $mtd: put_kv(bytes: uint64) -> uint64 {
+        $cslf.bytes_used <- $cslf.bytes_used + bytes;
+        $cslf.seq_num <- $cslf.seq_num + 1;
+        $ret $cslf.seq_num;
+    }
+}
+
+$struct: CppFaissIndexFlat {
+    uint32 d;
+    uint64 ntotal;
+}
+
+$impl: CppFaissIndexFlat {
+    $fn: new(d: uint32) -> CppFaissIndexFlat {
+        $ret CppFaissIndexFlat { d: d, ntotal: 0 };
+    }
+    $mtd: add(n: uint64) -> uint64 {
+        $cslf.ntotal <- $cslf.ntotal + n;
+        $ret $cslf.ntotal;
+    }
+}
+
+$struct: JavaJdbcResultSet {
+    int64  cursor_row;
+    uint64 total_rows;
+}
+
+$impl: JavaJdbcResultSet {
+    $fn: new(total_rows: uint64) -> JavaJdbcResultSet {
+        $ret JavaJdbcResultSet { cursor_row: -1, total_rows: total_rows };
+    }
+    $mtd: next() -> bool {
+        $if ((($cslf.cursor_row + 1) as uint64) >= $cslf.total_rows) { $ret false; }
+        $cslf.cursor_row <- $cslf.cursor_row + 1;
+        $ret true;
+    }
+}
+
+$struct: JavaHibernateSession {
+    uint64 dirty_entities;
+    bool   tx_active;
+}
+
+$impl: JavaHibernateSession {
+    $fn: open() -> JavaHibernateSession {
+        $ret JavaHibernateSession { dirty_entities: 0, tx_active: false };
+    }
+    $mtd: persist() -> uint64 {
+        $cslf.dirty_entities <- $cslf.dirty_entities + 1;
+        $ret $cslf.dirty_entities;
+    }
+}
+
+$struct: JavaHikariConfigPool {
+    uint32 maximum_pool_size;
+    uint32 connection_timeout_ms;
+}
+
+$impl: JavaHikariConfigPool {
+    $fn: new(maximum_pool_size: uint32, connection_timeout_ms: uint32) -> JavaHikariConfigPool {
+        $ret JavaHikariConfigPool { maximum_pool_size: maximum_pool_size, connection_timeout_ms: connection_timeout_ms };
+    }
+    $mtd: max_size() -> uint32 {
+        $ret $cslf.maximum_pool_size;
+    }
+}
+
+$struct: JavaLuceneInvertedIndex {
+    $list[str] terms;
+    $list[uint64] doc_freqs;
+}
+
+$impl: JavaLuceneInvertedIndex {
+    $fn: new() -> JavaLuceneInvertedIndex {
+        $ret JavaLuceneInvertedIndex { terms: [], doc_freqs: [] };
+    }
+    $mtd: index_term(term: str) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.terms.len()) {
+            $if ($cslf.terms[i] == term) {
+                $cslf.doc_freqs[i] <- $cslf.doc_freqs[i] + 1;
+                $ret $cslf.doc_freqs[i];
+            }
+            i <- i + 1;
+        }
+        $cslf.terms.push(term);
+        $cslf.doc_freqs.push(1);
+        $ret 1;
+    }
+}
+
+$struct: RustSqlxPoolOptions {
+    uint32 max_connections;
+    uint32 min_connections;
+}
+
+$impl: RustSqlxPoolOptions {
+    $fn: new(min_connections: uint32, max_connections: uint32) -> RustSqlxPoolOptions {
+        $ret RustSqlxPoolOptions { max_connections: max_connections, min_connections: min_connections };
+    }
+    $mtd: capacity() -> uint32 {
+        $ret $cslf.max_connections;
+    }
+}
+
+$struct: RustDieselQueryDsl {
+    str        table;
+    $list[str] filters;
+}
+
+$impl: RustDieselQueryDsl {
+    $fn: table(table: str) -> RustDieselQueryDsl {
+        $ret RustDieselQueryDsl { table: table, filters: [] };
+    }
+    $mtd: filter(pred: str) -> uint64 {
+        $cslf.filters.push(pred);
+        $ret $cslf.filters.len();
+    }
+}
+
+$struct: RustSeaOrmEntityModel {
+    str  entity_name;
+    bool active_model_changed;
+}
+
+$impl: RustSeaOrmEntityModel {
+    $fn: new(entity_name: str) -> RustSeaOrmEntityModel {
+        $ret RustSeaOrmEntityModel { entity_name: entity_name, active_model_changed: false };
+    }
+    $mtd: set_attr() -> bool {
+        $cslf.active_model_changed <- true;
+        $ret true;
+    }
+}
+
+$struct: RustPolarsLazyExpr {
+    str        col_name;
+    $list[str] ops;
+}
+
+$impl: RustPolarsLazyExpr {
+    $fn: col(col_name: str) -> RustPolarsLazyExpr {
+        $ret RustPolarsLazyExpr { col_name: col_name, ops: [] };
+    }
+    $mtd: chain_op(op: str) -> uint64 {
+        $cslf.ops.push(op);
+        $ret $cslf.ops.len();
+    }
+}
+
+$struct: RustQdrantSegment {
+    str    collection;
+    uint64 points_count;
+}
+
+$impl: RustQdrantSegment {
+    $fn: new(collection: str) -> RustQdrantSegment {
+        $ret RustQdrantSegment { collection: collection, points_count: 0 };
+    }
+    $mtd: upsert_points(n: uint64) -> uint64 {
+        $cslf.points_count <- $cslf.points_count + n;
+        $ret $cslf.points_count;
+    }
+}
+
+$struct: GoDatabaseSqlTx {
+    bool committed;
+    bool rolled_back;
+}
+
+$impl: GoDatabaseSqlTx {
+    $fn: begin() -> GoDatabaseSqlTx {
+        $ret GoDatabaseSqlTx { committed: false, rolled_back: false };
+    }
+    $mtd: commit() -> bool {
+        $if ($cslf.rolled_back) { $ret false; }
+        $cslf.committed <- true;
+        $ret true;
+    }
+}
+
+$struct: GoGormModelChain {
+    str        model_name;
+    $list[str] scopes;
+}
+
+$impl: GoGormModelChain {
+    $fn: model(model_name: str) -> GoGormModelChain {
+        $ret GoGormModelChain { model_name: model_name, scopes: [] };
+    }
+    $mtd: where_scope(expr: str) -> uint64 {
+        $cslf.scopes.push(expr);
+        $ret $cslf.scopes.len();
+    }
+}
+
+$struct: GoPgxCopyProtocol {
+    str    table_name;
+    uint64 rows_copied;
+}
+
+$impl: GoPgxCopyProtocol {
+    $fn: new(table_name: str) -> GoPgxCopyProtocol {
+        $ret GoPgxCopyProtocol { table_name: table_name, rows_copied: 0 };
+    }
+    $mtd: copy_from_batch(rows: uint64) -> uint64 {
+        $cslf.rows_copied <- $cslf.rows_copied + rows;
+        $ret $cslf.rows_copied;
+    }
+}
+
+$struct: GoEntGraphClient {
+    str    schema_name;
+    uint64 created_nodes;
+}
+
+$impl: GoEntGraphClient {
+    $fn: new(schema_name: str) -> GoEntGraphClient {
+        $ret GoEntGraphClient { schema_name: schema_name, created_nodes: 0 };
+    }
+    $mtd: create_save() -> uint64 {
+        $cslf.created_nodes <- $cslf.created_nodes + 1;
+        $ret $cslf.created_nodes;
+    }
+}
+
+$struct: PySqlAlchemySession {
+    uint64 pending_adds;
+    uint64 flushed_batches;
+}
+
+$impl: PySqlAlchemySession {
+    $fn: new() -> PySqlAlchemySession {
+        $ret PySqlAlchemySession { pending_adds: 0, flushed_batches: 0 };
+    }
+    $mtd: add() -> uint64 {
+        $cslf.pending_adds <- $cslf.pending_adds + 1;
+        $ret $cslf.pending_adds;
+    }
+    $mtd: flush() -> uint64 {
+        $cslf.pending_adds <- 0;
+        $cslf.flushed_batches <- $cslf.flushed_batches + 1;
+        $ret $cslf.flushed_batches;
+    }
+}
+
+$struct: PyMongoCollection {
+    str    db_name;
+    str    coll_name;
+    uint64 inserted_docs;
+}
+
+$impl: PyMongoCollection {
+    $fn: new(db_name: str, coll_name: str) -> PyMongoCollection {
+        $ret PyMongoCollection { db_name: db_name, coll_name: coll_name, inserted_docs: 0 };
+    }
+    $mtd: insert_many(n: uint64) -> uint64 {
+        $cslf.inserted_docs <- $cslf.inserted_docs + n;
+        $ret $cslf.inserted_docs;
+    }
+}
+
+$struct: PyRedisPipeline {
+    $list[str] queued_cmds;
+    uint64     executed_batches;
+}
+
+$impl: PyRedisPipeline {
+    $fn: new() -> PyRedisPipeline {
+        $ret PyRedisPipeline { queued_cmds: [], executed_batches: 0 };
+    }
+    $mtd: queue_cmd(cmd: str) -> uint64 {
+        $cslf.queued_cmds.push(cmd);
+        $ret $cslf.queued_cmds.len();
+    }
+    $mtd: execute() -> uint64 {
+        $var: uint64 n <- $cslf.queued_cmds.len();
+        $cslf.queued_cmds <- [];
+        $cslf.executed_batches <- $cslf.executed_batches + 1;
+        $ret n;
+    }
+}
+
+$struct: PyPandasDataFrame {
+    uint64 nrows;
+    uint64 ncols;
+}
+
+$impl: PyPandasDataFrame {
+    $fn: new(nrows: uint64, ncols: uint64) -> PyPandasDataFrame {
+        $ret PyPandasDataFrame { nrows: nrows, ncols: ncols };
+    }
+    $mtd: cell_count() -> uint64 {
+        $ret $cslf.nrows * $cslf.ncols;
+    }
+}
+
+$struct: PyPolarsDataFrame {
+    uint64 height;
+    uint64 width;
+}
+
+$impl: PyPolarsDataFrame {
+    $fn: new(height: uint64, width: uint64) -> PyPolarsDataFrame {
+        $ret PyPolarsDataFrame { height: height, width: width };
+    }
+    $mtd: estimated_size_bytes() -> uint64 {
+        $ret $cslf.height * $cslf.width * 8;
+    }
+}
+
+$struct: PyChromaCollection {
+    str    name;
+    uint64 embedding_count;
+}
+
+$impl: PyChromaCollection {
+    $fn: get_or_create(name: str) -> PyChromaCollection {
+        $ret PyChromaCollection { name: name, embedding_count: 0 };
+    }
+    $mtd: add_embeddings(n: uint64) -> uint64 {
+        $cslf.embedding_count <- $cslf.embedding_count + n;
+        $ret $cslf.embedding_count;
+    }
+}
+
+$struct: RDataTableKeyIndex {
+    $list[str] key_cols;
+    uint64     row_count;
+}
+
+$impl: RDataTableKeyIndex {
+    $fn: setkey(key_cols: $list[str], row_count: uint64) -> RDataTableKeyIndex {
+        $ret RDataTableKeyIndex { key_cols: key_cols, row_count: row_count };
+    }
+    $mtd: key_count() -> uint64 {
+        $ret $cslf.key_cols.len();
+    }
+}
+
+$struct: RDplyrVerbPipeline {
+    $list[str] verbs;
+}
+
+$impl: RDplyrVerbPipeline {
+    $fn: new() -> RDplyrVerbPipeline {
+        $ret RDplyrVerbPipeline { verbs: [] };
+    }
+    $mtd: pipe_verb(verb: str) -> uint64 {
+        $cslf.verbs.push(verb);
+        $ret $cslf.verbs.len();
+    }
+}
+
+$struct: RTidyrPivotSpec {
+    str id_col;
+    str names_from;
+    str values_from;
+}
+
+$impl: RTidyrPivotSpec {
+    $fn: pivot_wider(id_col: str, names_from: str, values_from: str) -> RTidyrPivotSpec {
+        $ret RTidyrPivotSpec { id_col: id_col, names_from: names_from, values_from: values_from };
+    }
+    $mtd: is_valid() -> bool {
+        $ret $cslf.id_col != "" && $cslf.names_from != "" && $cslf.values_from != "";
+    }
+}
+
+$struct: RDbiConnection {
+    str  driver_name;
+    bool connected;
+}
+
+$impl: RDbiConnection {
+    $fn: db_connect(driver_name: str) -> RDbiConnection {
+        $ret RDbiConnection { driver_name: driver_name, connected: true };
+    }
+    $mtd: db_disconnect() -> bool {
+        $cslf.connected <- false;
+        $ret true;
+    }
+}
+
+$struct: RDbplyrSqlBackend {
+    str        table_name;
+    $list[str] sql_clauses;
+}
+
+$impl: RDbplyrSqlBackend {
+    $fn: tbl(table_name: str) -> RDbplyrSqlBackend {
+        $ret RDbplyrSqlBackend { table_name: table_name, sql_clauses: [] };
+    }
+    $mtd: show_query_steps(clause: str) -> uint64 {
+        $cslf.sql_clauses.push(clause);
+        $ret $cslf.sql_clauses.len();
+    }
+}
+
+$fn: db_db_polyglot_smoke_test() -> bool {
+    $var: CppDuckDbVectorChunk dvc <- CppDuckDbVectorChunk::new(2048);
+    $var: uint64 dsz <- dvc.append_batch(512);
+
+    $var: CppRocksDbMemTable rdb <- CppRocksDbMemTable::new(65536);
+    $var: uint64 rseq <- rdb.put_kv(128);
+
+    $var: JavaLuceneInvertedIndex luc <- JavaLuceneInvertedIndex::new();
+    $var: uint64 dfreq <- luc.index_term("vetra");
+
+    $var: RustPolarsLazyExpr pl_expr <- RustPolarsLazyExpr::col("price");
+    pl_expr.chain_op("sum");
+
+    $var: RustQdrantSegment qd <- RustQdrantSegment::new("docs");
+    qd.upsert_points(100);
+
+    $var: GoPgxCopyProtocol pgx <- GoPgxCopyProtocol::new("events");
+    pgx.copy_from_batch(1000);
+
+    $var: PySqlAlchemySession sa <- PySqlAlchemySession::new();
+    sa.add();
+    $var: uint64 fl <- sa.flush();
+
+    $var: RDataTableKeyIndex dt <- RDataTableKeyIndex::setkey(["id", "ts"], 500);
+    $var: RDplyrVerbPipeline dp <- RDplyrVerbPipeline::new();
+    dp.pipe_verb("mutate");
+
+    $ret dsz == 512 && rseq == 1 && dfreq == 1 && pl_expr.ops.len() == 1
+        && qd.points_count == 100 && pgx.rows_copied == 1000 && fl == 1
+        && dt.key_count() == 2 && dp.verbs.len() == 1;
+}
+
+$export: $all;

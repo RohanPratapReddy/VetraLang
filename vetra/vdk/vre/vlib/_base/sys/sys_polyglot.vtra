@@ -1,0 +1,547 @@
+$lang: 6;
+# ============================================================================
+# VETRA SYS POLYGLOT: C/C++, JAVA & GO RUNTIME/CLI/DIAGNOSTICS (sys/sys_polyglot.vtra)
+# ============================================================================
+
+$import: ./core;
+
+$const: uint8 _SYS_P_OPT_NO_ARG       <- 0;
+$const: uint8 _SYS_P_OPT_REQUIRED_ARG <- 1;
+$const: uint8 _SYS_P_OPT_OPTIONAL_ARG <- 2;
+
+$const: uint8 _SYS_P_FLAG_BOOL <- 1;
+$const: uint8 _SYS_P_FLAG_INT  <- 2;
+$const: uint8 _SYS_P_FLAG_STR  <- 3;
+
+$struct: CppAtExitLifoStack {
+    $list[uint64] handler_ids;
+    bool          exiting;
+    uint64        invoked_count;
+}
+
+$impl: CppAtExitLifoStack {
+    $fn: new() -> CppAtExitLifoStack {
+        $ret CppAtExitLifoStack { handler_ids: [], exiting: false, invoked_count: 0 };
+    }
+
+    $mtd: register(handler_id: uint64) -> bool {
+        $if ($cslf.exiting || $cslf.handler_ids.len() >= 1024) { $ret false; }
+        $cslf.handler_ids.push(handler_id);
+        $ret true;
+    }
+
+    $mtd: run_next_lifo() -> int64 {
+        $cslf.exiting <- true;
+        $var: uint64 n <- $cslf.handler_ids.len();
+        $if (n == 0) { $ret -1; }
+        $var: uint64 id <- $cslf.handler_ids[n - 1];
+        $cslf.handler_ids.pop();
+        $cslf.invoked_count <- $cslf.invoked_count + 1;
+        $ret id $as int64;
+    }
+
+    $mtd: pending_count() -> uint64 {
+        $ret $cslf.handler_ids.len();
+    }
+}
+
+$struct: _SysPLongOpt {
+    str   name;
+    uint8 has_arg;
+    int32 val;
+}
+
+$struct: GnuGetoptLongParser {
+    $list[_SysPLongOpt] long_opts;
+    $list[str]          argv;
+    uint64              optind;
+    str                 optarg;
+    int32               last_val;
+}
+
+$impl: GnuGetoptLongParser {
+    $fn: new(argv: $list[str]) -> GnuGetoptLongParser {
+        $ret GnuGetoptLongParser {
+            long_opts: [],
+            argv: argv,
+            optind: 1,
+            optarg: "",
+            last_val: -1
+        };
+    }
+
+    $mtd: add_long_option(name: str, has_arg: uint8, val: int32) -> void {
+        $cslf.long_opts.push(_SysPLongOpt { name: name, has_arg: has_arg, val: val });
+    }
+
+    $mtd: next_option() -> int32 {
+        $if ($cslf.optind >= $cslf.argv.len()) { $ret -1; }
+        $var: str tok <- $cslf.argv[$cslf.optind];
+        $if (!tok.starts_with("--")) { $ret -1; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.long_opts.len()) {
+            $var: str flag <- "--" + $cslf.long_opts[i].name;
+            $if (tok == flag) {
+                $cslf.optind <- $cslf.optind + 1;
+                $if ($cslf.long_opts[i].has_arg == _SYS_P_OPT_REQUIRED_ARG && $cslf.optind < $cslf.argv.len()) {
+                    $cslf.optarg <- $cslf.argv[$cslf.optind];
+                    $cslf.optind <- $cslf.optind + 1;
+                } $else {
+                    $cslf.optarg <- "";
+                }
+                $cslf.last_val <- $cslf.long_opts[i].val;
+                $ret $cslf.last_val;
+            }
+            i <- i + 1;
+        }
+        $cslf.optind <- $cslf.optind + 1;
+        $ret 63;
+    }
+}
+
+$struct: _SysPEhFde {
+    uint64 ip_start;
+    uint64 ip_end;
+    int64  cfa_offset;
+    uint16 ra_reg;
+}
+
+$struct: DwarfEhFrameCursor {
+    $list[_SysPEhFde] fdes;
+    uint64            pc;
+    uint64            sp;
+    uint32            depth;
+}
+
+$impl: DwarfEhFrameCursor {
+    $fn: init(pc: uint64, sp: uint64) -> DwarfEhFrameCursor {
+        $ret DwarfEhFrameCursor { fdes: [], pc: pc, sp: sp, depth: 0 };
+    }
+
+    $mtd: register_fde(ip_start: uint64, ip_end: uint64, cfa_offset: int64, ra_reg: uint16) -> void {
+        $cslf.fdes.push(_SysPEhFde {
+            ip_start: ip_start,
+            ip_end: ip_end,
+            cfa_offset: cfa_offset,
+            ra_reg: ra_reg
+        });
+    }
+
+    $mtd: step(caller_pc: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.fdes.len()) {
+            $var: _SysPEhFde f <- $cslf.fdes[i];
+            $if ($cslf.pc >= f.ip_start && $cslf.pc < f.ip_end) {
+                $cslf.sp <- (($cslf.sp $as int64) + f.cfa_offset) $as uint64;
+                $cslf.pc <- caller_pc;
+                $cslf.depth <- $cslf.depth + 1;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: _SysPAsanGranule {
+    uint64 addr_aligned;
+    uint8  shadow_val;
+}
+
+$struct: SanitizerAsanShadowMap {
+    $list[_SysPAsanGranule] granules;
+    uint64                  violations;
+}
+
+$impl: SanitizerAsanShadowMap {
+    $fn: new() -> SanitizerAsanShadowMap {
+        $ret SanitizerAsanShadowMap { granules: [], violations: 0 };
+    }
+
+    $mtd: set_shadow_byte(addr: uint64, shadow_val: uint8) -> void {
+        $var: uint64 aligned <- addr & ~7;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.granules.len()) {
+            $if ($cslf.granules[i].addr_aligned == aligned) {
+                $cslf.granules[i].shadow_val <- shadow_val;
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.granules.push(_SysPAsanGranule { addr_aligned: aligned, shadow_val: shadow_val });
+    }
+
+    $mtd: check_access(addr: uint64, size: uint8) -> bool {
+        $var: uint64 aligned <- addr & ~7;
+        $var: uint8 offset <- (addr & 7) $as uint8;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.granules.len()) {
+            $if ($cslf.granules[i].addr_aligned == aligned) {
+                $var: uint8 sv <- $cslf.granules[i].shadow_val;
+                $if (sv == 0) { $ret true; }
+                $if (sv >= 1 && sv <= 7 && (offset + size) <= sv) { $ret true; }
+                $cslf.violations <- $cslf.violations + 1;
+                $ret false;
+            }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+}
+
+$struct: _SysPTsanClockSlot {
+    uint32 tid;
+    uint64 epoch;
+}
+
+$struct: SanitizerTsanVectorClock {
+    $list[_SysPTsanClockSlot] slots;
+}
+
+$impl: SanitizerTsanVectorClock {
+    $fn: new() -> SanitizerTsanVectorClock {
+        $ret SanitizerTsanVectorClock { slots: [] };
+    }
+
+    $mtd: tick(tid: uint32) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.slots.len()) {
+            $if ($cslf.slots[i].tid == tid) {
+                $cslf.slots[i].epoch <- $cslf.slots[i].epoch + 1;
+                $ret $cslf.slots[i].epoch;
+            }
+            i <- i + 1;
+        }
+        $cslf.slots.push(_SysPTsanClockSlot { tid: tid, epoch: 1 });
+        $ret 1;
+    }
+
+    $mtd: get_epoch(tid: uint32) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.slots.len()) {
+            $if ($cslf.slots[i].tid == tid) { $ret $cslf.slots[i].epoch; }
+            i <- i + 1;
+        }
+        $ret 0;
+    }
+
+    $mtd: join_epoch(tid: uint32, remote_epoch: uint64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.slots.len()) {
+            $if ($cslf.slots[i].tid == tid) {
+                $if (remote_epoch > $cslf.slots[i].epoch) {
+                    $cslf.slots[i].epoch <- remote_epoch;
+                }
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.slots.push(_SysPTsanClockSlot { tid: tid, epoch: remote_epoch });
+    }
+}
+
+$struct: _SysPShutdownHook {
+    uint64 hook_id;
+    str    name;
+    bool   ran;
+}
+
+$struct: JavaRuntimeShutdownHooks {
+    $list[_SysPShutdownHook] hooks;
+    bool                     shutting_down;
+}
+
+$impl: JavaRuntimeShutdownHooks {
+    $fn: new() -> JavaRuntimeShutdownHooks {
+        $ret JavaRuntimeShutdownHooks { hooks: [], shutting_down: false };
+    }
+
+    $mtd: add_shutdown_hook(hook_id: uint64, name: str) -> bool {
+        $if ($cslf.shutting_down) { $ret false; }
+        $cslf.hooks.push(_SysPShutdownHook { hook_id: hook_id, name: name, ran: false });
+        $ret true;
+    }
+
+    $mtd: run_shutdown() -> uint64 {
+        $cslf.shutting_down <- true;
+        $var: uint64 cnt <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.hooks.len()) {
+            $if (!$cslf.hooks[i].ran) {
+                $cslf.hooks[i].ran <- true;
+                cnt <- cnt + 1;
+            }
+            i <- i + 1;
+        }
+        $ret cnt;
+    }
+}
+
+$struct: _SysPStackFrame {
+    str    class_name;
+    str    method_name;
+    uint32 line_no;
+}
+
+$struct: JavaStackWalkerStream {
+    $list[_SysPStackFrame] frames;
+}
+
+$impl: JavaStackWalkerStream {
+    $fn: new() -> JavaStackWalkerStream {
+        $ret JavaStackWalkerStream { frames: [] };
+    }
+
+    $mtd: push_frame(class_name: str, method_name: str, line_no: uint32) -> void {
+        $cslf.frames.push(_SysPStackFrame { class_name: class_name, method_name: method_name, line_no: line_no });
+    }
+
+    $mtd: count_matching_prefix(pkg_prefix: str, skip_n: uint64, limit_n: uint64) -> uint64 {
+        $var: uint64 matched <- 0;
+        $var: uint64 skipped <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.frames.len()) {
+            $if ($cslf.frames[i].class_name.starts_with(pkg_prefix)) {
+                $if (skipped < skip_n) {
+                    skipped <- skipped + 1;
+                } $else {
+                    $if (matched < limit_n) {
+                        matched <- matched + 1;
+                    }
+                }
+            }
+            i <- i + 1;
+        }
+        $ret matched;
+    }
+}
+
+$struct: _SysPLockWaitEdge {
+    uint64 waiter_tid;
+    uint64 owner_tid;
+}
+
+$struct: JavaThreadMxDeadlockDetector {
+    $list[_SysPLockWaitEdge] edges;
+}
+
+$impl: JavaThreadMxDeadlockDetector {
+    $fn: new() -> JavaThreadMxDeadlockDetector {
+        $ret JavaThreadMxDeadlockDetector { edges: [] };
+    }
+
+    $mtd: add_wait_edge(waiter_tid: uint64, owner_tid: uint64) -> void {
+        $cslf.edges.push(_SysPLockWaitEdge { waiter_tid: waiter_tid, owner_tid: owner_tid });
+    }
+
+    $mtd: has_two_thread_cycle() -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.edges.len()) {
+            $var: _SysPLockWaitEdge a <- $cslf.edges[i];
+            $var: uint64 j <- i + 1;
+            $while (j < $cslf.edges.len()) {
+                $var: _SysPLockWaitEdge b <- $cslf.edges[j];
+                $if (a.waiter_tid == b.owner_tid && a.owner_tid == b.waiter_tid) {
+                    $ret true;
+                }
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: JavaClassLoaderLayer {
+    str        layer_name;
+    $list[str] loaded_classes;
+    bool       parent_first;
+}
+
+$impl: JavaClassLoaderLayer {
+    $fn: new(layer_name: str, parent_first: bool) -> JavaClassLoaderLayer {
+        $ret JavaClassLoaderLayer { layer_name: layer_name, loaded_classes: [], parent_first: parent_first };
+    }
+
+    $mtd: define_class(fqcn: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.loaded_classes.len()) {
+            $if ($cslf.loaded_classes[i] == fqcn) { $ret false; }
+            i <- i + 1;
+        }
+        $cslf.loaded_classes.push(fqcn);
+        $ret true;
+    }
+
+    $mtd: has_class(fqcn: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.loaded_classes.len()) {
+            $if ($cslf.loaded_classes[i] == fqcn) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: GoSoftMemoryLimiter {
+    uint64 gomemlimit_bytes;
+    uint64 live_heap_bytes;
+    uint32 gogc_percent;
+}
+
+$impl: GoSoftMemoryLimiter {
+    $fn: new(limit_bytes: uint64, gogc_percent: uint32) -> GoSoftMemoryLimiter {
+        $ret GoSoftMemoryLimiter {
+            gomemlimit_bytes: limit_bytes,
+            live_heap_bytes: 0,
+            gogc_percent: gogc_percent
+        };
+    }
+
+    $mtd: update_live_heap(live_bytes: uint64) -> void {
+        $cslf.live_heap_bytes <- live_bytes;
+    }
+
+    $mtd: target_heap_bytes() -> uint64 {
+        $var: uint64 gogc_target <- $cslf.live_heap_bytes + (($cslf.live_heap_bytes * ($cslf.gogc_percent $as uint64)) / 100);
+        $if ($cslf.gomemlimit_bytes > 0 && gogc_target > $cslf.gomemlimit_bytes) {
+            $ret $cslf.gomemlimit_bytes;
+        }
+        $ret gogc_target;
+    }
+
+    $mtd: should_gc(current_alloc_bytes: uint64) -> bool {
+        $ret current_alloc_bytes >= $cslf.target_heap_bytes();
+    }
+}
+
+$struct: _SysPGoFlag {
+    str   name;
+    uint8 kind;
+    str   str_val;
+    int64 int_val;
+    bool  bool_val;
+}
+
+$struct: GoFlagSetRegistry {
+    str                set_name;
+    $list[_SysPGoFlag] flags;
+}
+
+$impl: GoFlagSetRegistry {
+    $fn: new_flag_set(set_name: str) -> GoFlagSetRegistry {
+        $ret GoFlagSetRegistry { set_name: set_name, flags: [] };
+    }
+
+    $mtd: define_int(name: str, default_val: int64) -> void {
+        $cslf.flags.push(_SysPGoFlag {
+            name: name,
+            kind: _SYS_P_FLAG_INT,
+            str_val: "",
+            int_val: default_val,
+            bool_val: false
+        });
+    }
+
+    $mtd: set_int(name: str, val: int64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.flags.len()) {
+            $if ($cslf.flags[i].name == name && $cslf.flags[i].kind == _SYS_P_FLAG_INT) {
+                $cslf.flags[i].int_val <- val;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: get_int(name: str) -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.flags.len()) {
+            $if ($cslf.flags[i].name == name) { $ret $cslf.flags[i].int_val; }
+            i <- i + 1;
+        }
+        $ret 0;
+    }
+}
+
+$struct: GoContextCancelCause {
+    bool   done;
+    int32  cause_code;
+    str    cause_msg;
+    uint64 deadline_ns;
+}
+
+$impl: GoContextCancelCause {
+    $fn: with_cancel_cause(deadline_ns: uint64) -> GoContextCancelCause {
+        $ret GoContextCancelCause { done: false, cause_code: 0, cause_msg: "", deadline_ns: deadline_ns };
+    }
+
+    $mtd: cancel(code: int32, msg: str) -> bool {
+        $if ($cslf.done) { $ret false; }
+        $cslf.done <- true;
+        $cslf.cause_code <- code;
+        $cslf.cause_msg <- msg;
+        $ret true;
+    }
+
+    $mtd: check_deadline(now_ns: uint64) -> bool {
+        $if (!$cslf.done && $cslf.deadline_ns > 0 && now_ns >= $cslf.deadline_ns) {
+            $cslf.done <- true;
+            $cslf.cause_code <- 124;
+            $cslf.cause_msg <- "context deadline exceeded";
+        }
+        $ret $cslf.done;
+    }
+}
+
+$fn: sys_sys_polyglot_smoke_test() -> bool {
+    $var: CppAtExitLifoStack atex <- CppAtExitLifoStack::new();
+    $var: bool ax_ok <- atex.register(10) && atex.register(20) && atex.run_next_lifo() == 20 && atex.run_next_lifo() == 10;
+
+    $var: GnuGetoptLongParser gopt <- GnuGetoptLongParser::new(["prog", "--port", "8080"]);
+    gopt.add_long_option("port", _SYS_P_OPT_REQUIRED_ARG, 112);
+    $var: bool go_ok <- gopt.next_option() == 112 && gopt.optarg == "8080";
+
+    $var: DwarfEhFrameCursor eh <- DwarfEhFrameCursor::init(0x401020, 0x7FFF1000);
+    eh.register_fde(0x401000, 0x401100, 32, 16);
+    $var: bool eh_ok <- eh.step(0x400900) && eh.sp == 0x7FFF1020 && eh.depth == 1;
+
+    $var: SanitizerAsanShadowMap asan <- SanitizerAsanShadowMap::new();
+    asan.set_shadow_byte(0x1000, 4);
+    $var: bool as_ok <- asan.check_access(0x1000, 4) && !asan.check_access(0x1000, 8);
+
+    $var: SanitizerTsanVectorClock tsan <- SanitizerTsanVectorClock::new();
+    $var: bool ts_ok <- tsan.tick(1) == 1 && tsan.tick(1) == 2 && tsan.get_epoch(1) == 2;
+
+    $var: JavaRuntimeShutdownHooks jsh <- JavaRuntimeShutdownHooks::new();
+    $var: bool jsh_ok <- jsh.add_shutdown_hook(1, "flush") && jsh.run_shutdown() == 1;
+
+    $var: JavaStackWalkerStream jsw <- JavaStackWalkerStream::new();
+    jsw.push_frame("com.vetra.App", "main", 12);
+    jsw.push_frame("com.vetra.Net", "send", 44);
+    $var: bool jsw_ok <- jsw.count_matching_prefix("com.vetra.", 1, 5) == 1;
+
+    $var: JavaThreadMxDeadlockDetector jdl <- JavaThreadMxDeadlockDetector::new();
+    jdl.add_wait_edge(1, 2);
+    jdl.add_wait_edge(2, 1);
+    $var: bool jdl_ok <- jdl.has_two_thread_cycle();
+
+    $var: JavaClassLoaderLayer jcl <- JavaClassLoaderLayer::new("app", true);
+    $var: bool jcl_ok <- jcl.define_class("com.vetra.Main") && jcl.has_class("com.vetra.Main");
+
+    $var: GoSoftMemoryLimiter gmem <- GoSoftMemoryLimiter::new(1000, 100);
+    gmem.update_live_heap(600);
+    $var: bool gm_ok <- gmem.target_heap_bytes() == 1000 && gmem.should_gc(1000);
+
+    $var: GoFlagSetRegistry gflg <- GoFlagSetRegistry::new_flag_set("server");
+    gflg.define_int("workers", 4);
+    $var: bool gf_ok <- gflg.set_int("workers", 8) && gflg.get_int("workers") == 8;
+
+    $var: GoContextCancelCause gctx <- GoContextCancelCause::with_cancel_cause(500);
+    $var: bool gc_ok <- gctx.check_deadline(600) && gctx.cause_code == 124;
+
+    $ret ax_ok && go_ok && eh_ok && as_ok && ts_ok && jsh_ok && jsw_ok && jdl_ok && jcl_ok && gm_ok && gf_ok && gc_ok;
+}
+
+$export: $all;

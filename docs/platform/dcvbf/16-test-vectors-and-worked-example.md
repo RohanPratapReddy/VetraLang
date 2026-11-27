@@ -451,6 +451,10 @@ These are the **defaults applied** until the owner states the final rules (errat
 
 No second independent implementation of the recovery writer exists; the values are design-level until a compiler under `vetra/` reproduces them.
 
+## 11.1 Unified 64-Bit Word Framing and UVCF Mapping (Additive)
+
+When the v2.0 `demo_sum` recovery sections above are transported or stored under the **Unified 64-Bit (8-Byte) Word Framing** (`[Byte 7 MSB Classifier:8 (bits[63:56]) | Bytes 6..4 Header:24 (bits[55:32]) | Bytes 3..0 Payload/IDs:32 (bits[31:0])]`), each recovery record carries its MSB classifier (`0x81` for `RTRV`/`RLIT`/`RSRC`/`RTX2`, `0x83` for `RIMP` dynamic imports, `0x84` for dynamic module/container signatures, with `0x00` reserved for the 56-bit error band `[0x00:8 | ns:24 | local:32]`). Bulk pools (`CNST`/`DATA`, `INOD`/`ELNK` DAG arrays, and the `RTX1`/`RTX2` text runs) map to UVCF `domain 26 subtype 3` (`N = 64`) segments and `compressed=1`/`encrypted=1`/`sealed=1` wrappers ([`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)), preserving all v2.0 plaintext byte vectors and hashes above unchanged.
+
 # 12. Cross-Links
 
 [`5-recovery-manifest-and-wrap-sections.md`](5-recovery-manifest-and-wrap-sections.md) · [`6-recovery-payload-sections.md`](6-recovery-payload-sections.md) · [`7-recovery-encryption-and-key-wrapping.md`](7-recovery-encryption-and-key-wrapping.md) · [`9-strip-recovery-and-downgrade-resistance.md`](9-strip-recovery-and-downgrade-resistance.md) · [`15-conformance-tests.md`](15-conformance-tests.md) · [`19-status-licensing-and-pending-conventions.md`](19-status-licensing-and-pending-conventions.md) · [`../vbf/18-worked-example.md`](../vbf/18-worked-example.md) · [`../vbf/11-compression-and-size-analysis.md`](../vbf/11-compression-and-size-analysis.md) · [`../seal/9-test-vectors-and-worked-example.md`](../seal/9-test-vectors-and-worked-example.md) · [`../seal/20-vc-test-vectors-and-worked-example.md`](../seal/20-vc-test-vectors-and-worked-example.md)

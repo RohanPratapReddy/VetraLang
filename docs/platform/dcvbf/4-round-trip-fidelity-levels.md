@@ -29,7 +29,7 @@ Levels are ordered: a module claiming level 2 also satisfies 1 and 0 (the recove
 
 | Aspect | Rule |
 | :--- | :--- |
-| check | recompile the recovered source tree (not the printed text) with the profile and options recorded in `META` (`pof`: profile and optimization level) and compare `core_hash` of the plain projection with `plain_core_hash` |
+| check | recompile the recovered source tree (not the printed text) with the profile and options recorded in `META` (`pof`: profile and optimization level) and compare `core_hash` of the plain projection with `plain_core_hash`; for `adv-math-calc` entities (`$cls`, `$struct`, `$piecewise`, `$pl`/`$ppl` pipelines, and symbolic derivative/integral/transform/discrete/logic rule DAGs), verify `RALT(65)`, `RDER(66)`, `RLNK(64)`, `RAST(55)`, `RTRV(53)` and `0x81`–`0x84` recover source forms without losing `SEMH` `canonical_dataflow` equivalence |
 | what a pass proves | the tree is a valid source for **this code** under this compiler behaviour; because uids are ASSIGNED canonically from the code and its imports, a recompile that reproduces the code also reproduces every uid, so the name table keyed by uid is consistent with the recompiled core |
 | what a pass does not prove | that names, comments or layout match anything |
 | dependence | exact only if the compiler is deterministic and the same lowering-relevant behaviour is available; across compiler versions the hash can differ for equivalent code, and the check then reports `ERR_DCV_CORE_MISMATCH` with a cause saying "toolchain differs" rather than "module differs" (the seal manifest `toolchain_id` helps decide, [`../seal/3-container-format.md`](../seal/3-container-format.md) Section 4) |
@@ -83,8 +83,11 @@ Levels are ordered: a module claiming level 2 also satisfies 1 and 0 (the recove
 | `RRES` | yes (completeness) | yes | yes |
 | `RTX2` (tier 2 text: literal spellings, comment texts, layout inserts, attribute and import texts) | when `RLIT`, `RAST` attribute texts or `RIMP` exist | yes | yes |
 | `RMAP` | no (verification aid) | no | no |
+| `RLNK(64)`, `RALT(65)`, `RDER(66)` | when inode links or `adv-math-calc` DAGs exist | yes | yes |
 
 `RTX2` is needed exactly when some tier 2 section refers to a string of it, and a tier 2 holder always holds the tier 1 key, so the decode order `RTX1` then `RTX2` is always possible. `RMAP` is never needed to print source; it supports debuggers and the verification of which instruction came from which node.
+
+In the unified 64-bit framing (`operational-bytecodes-v14.xlsx`), `0x81` words (`RTRV`/`RLIT`/`RSRC`/`RTX2`) are O(1) strippable without altering `core_hash`, preserving Level 0 equivalence; Level 1 and Level 2 require `0x81`–`0x84` recovery payloads (and UVCF `Domain 26` subtype `3`, `N=64` bulk containers where used).
 
 # 7. Cross-Links
 

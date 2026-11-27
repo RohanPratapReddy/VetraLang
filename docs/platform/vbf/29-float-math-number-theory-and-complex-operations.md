@@ -41,7 +41,7 @@
 
 # 2. Opcode Allocation
 
-All new operations are extension opcodes (byte `FE`, then the ULEB opcode) and need no feature bit; `V9.02` still refuses an extension opcode outside `100` to `1FF`, and the verifier reports `V9.05` only for assigned opcodes this library does not implement (none remain unimplemented in `160` to `1E8`).
+All new operations are extension opcodes (byte `FE`, then the ULEB opcode) in the compact v2.3 byte encoding and need no feature bit; `V9.02` still refuses an extension opcode outside `100` to `1FF`, and the verifier reports `V9.05` only for assigned opcodes this library does not implement (none remain unimplemented in `160` to `1E8`). In the **Unified 64-Bit (8-Byte) Word Framing** (`[Classifier:8 | Header:24 | Payload:32]`), these operations sit in Consolidated System Domain `0x23` (Math/Science/Automata/Engines), paired with `0x21` (`D_32` Dtypes) and `0x24` (Fixed Constants `0x0000–0x00CF`); bulk constant/tensor/complex arrays in `CNST`/`DATA` use **UVCF** ([`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)) 8-byte header factoring (`[Count:32 | Value:32]` + `K*N`, `compressed=1` `1024×` cap).
 
 | Range | Content |
 | :--- | :--- |
@@ -285,6 +285,13 @@ Rewrites by flag (`vbf_cd_default_flags` is 7):
 | 4 | C | `a + 0 = a` (differs from IEEE only when `a` is `-0`: the result sign of a zero) | equal except the sign of a zero result |
 
 The pass reports status 2 for a function with several blocks or without a returned value and status 3 for an operation outside the pure subset (memory, atomic, call that did not inline, branch, global address, aggregate constants, more than three value operands). It does not rewrite the module body: the output is the normal form and the hash (Section 9). A producer that wants canonical bodies emits the form of the normal form itself.
+
+**Analytical Signature Capture & Direct DAG Construction (`adv-math-calc` generalization):** To cover all 4 `adv-math-calc` domains (`calculus/` gradients/integrals/limits/residues/ODE/PDE, `transforms/` Fourier/Laplace/Z/Mellin/Wavelet/NTT, `discrete/` difference eqs/sums/boolean/logic/proofs/sets/graphs, `math/` series/polys/linalg/optimization), `canonical_dataflow`, `SEMH` (43), and `GRAD` (42) generalize beyond pure single-block functions to capture analytical signatures and construct canonical DAGs directly for:
+- **Classes (`$cls`) & `$struct`**: method/field projections lowered to pure structural DAG nodes keyed by canonical field/method index.
+- **`$piecewise`**: predicated branch/select trees normalized into canonical `select` / `pred.<name>` DAG nodes with ordered condition keys.
+- **`$pl` / `$ppl` pipelines**: staged pipeline compositions (`0x01` Fast-Ctrl / `loop.scan` / `linear_operator` stages) fused into a single dataflow DAG when stages are pure.
+- **`$stmac`**: deterministic state machines (`GRAPH` / `stmac.step`) represented by transition-table DAGs and `loop.recurrence` signatures.
+- **`$tensor` / `$poly`**: dense/strided tensor kernels and polynomial Horner/Clenshaw expressions backed by UVCF (`Domain 6` / `Domain 0`) bulk coefficient arrays.
 
 # 9. The Semantic Hash
 

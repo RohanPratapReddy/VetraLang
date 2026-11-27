@@ -1,0 +1,338 @@
+$lang: 6;
+# ============================================================================
+# VETRA DEVTOOLS CORE (vetra/lib/stdlib/devtools/core.vtra)
+# Shared constants, error bands, spans, and diagnostics for devtools package.
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+
+$const: uint32 DEVTOOLS_ABI_VERSION          <- 601;
+$const: uint32 DEVTOOLS_MAX_TUI_COLS         <- 512;
+$const: uint32 DEVTOOLS_MAX_TUI_ROWS         <- 256;
+$const: uint32 DEVTOOLS_DEFAULT_TAB_WIDTH    <- 4;
+$const: uint32 DEVTOOLS_GDB_MAX_PKT          <- 4096;
+$const: uint32 DEVTOOLS_UF2_MAGIC_START0     <- 178529150;
+$const: uint32 DEVTOOLS_UF2_MAGIC_END        <- 179055438;
+$const: uint32 DEVTOOLS_LSP_VERSION_MAJOR    <- 3;
+$const: uint32 DEVTOOLS_LSP_VERSION_MINOR    <- 17;
+
+# ----------------------------------------------------------------------------
+# 1. REGISTERED ERROR BANDS (devtools/core.vtra exclusive)
+# ----------------------------------------------------------------------------
+
+# band E10520..E10539
+@error_band("E10520..E10539")
+$enum: DevtoolsError : uint16 {
+    ERR_DEVTOOLS_UNINIT                <- 10520,
+    ERR_DEVTOOLS_INVALID_CONFIG        <- 10521,
+    ERR_DEVTOOLS_WORKSPACE_MISSING     <- 10522,
+    ERR_DEVTOOLS_IO_FAILED             <- 10523,
+    ERR_DEVTOOLS_TIMEOUT               <- 10524,
+    ERR_DEVTOOLS_CAPACITY_EXCEEDED     <- 10525,
+    ERR_DEVTOOLS_PROTOCOL_MISMATCH     <- 10526,
+    ERR_DEVTOOLS_ENCODING_INVALID      <- 10527,
+    ERR_DEVTOOLS_NOT_FOUND             <- 10528,
+    ERR_DEVTOOLS_PERMISSION_DENIED     <- 10529
+}
+
+# band E10540..E10559
+@error_band("E10540..E10559")
+$enum: CliError : uint16 {
+    ERR_DT_CLI_UNKNOWN_SUBCOMMAND         <- 10540,
+    ERR_CLI_UNKNOWN_FLAG               <- 10541,
+    ERR_CLI_MISSING_ARG                <- 10542,
+    ERR_CLI_CONFLICTING_FLAGS          <- 10543,
+    ERR_DT_CLI_INVALID_VALUE              <- 10544,
+    ERR_CLI_HELP_REQUESTED             <- 10545,
+    ERR_CLI_VERSION_REQUESTED          <- 10546,
+    ERR_CLI_COMPLETION_FAILED          <- 10547
+}
+
+# band E10560..E10579
+@error_band("E10560..E10579")
+$enum: SysdevError : uint16 {
+    ERR_SYSDEV_SYSROOT_MISSING         <- 10560,
+    ERR_SYSDEV_LINKER_OVERLAP          <- 10561,
+    ERR_SYSDEV_SECTION_ALIGN           <- 10562,
+    ERR_SYSDEV_BAD_ELF_MAGIC           <- 10563,
+    ERR_SYSDEV_BAD_PE_HEADER           <- 10564,
+    ERR_SYSDEV_BAD_MACHO_HEADER        <- 10565,
+    ERR_SYSDEV_RELOC_OUT_OF_RANGE      <- 10566,
+    ERR_SYSDEV_SYMTAB_CORRUPT          <- 10567
+}
+
+# band E10580..E10599
+@error_band("E10580..E10599")
+$enum: DevtoolsFirmwareError : uint16 {
+    ERR_DTFW_HEX_CHECKSUM              <- 10580,
+    ERR_DTFW_SREC_FORMAT               <- 10581,
+    ERR_DTFW_UF2_BLOCK_SIZE            <- 10582,
+    ERR_DTFW_MCUBOOT_MAGIC             <- 10583,
+    ERR_DTFW_TLV_OVERFLOW              <- 10584,
+    ERR_DTFW_SIG_INVALID               <- 10585,
+    ERR_DTFW_SVD_REGISTER_OVERLAP      <- 10586,
+    ERR_DTFW_JTAG_IDCODE_MISMATCH      <- 10587
+}
+
+# band E10600..E10619
+@error_band("E10600..E10619")
+$enum: DevtoolsGuiError : uint16 {
+    ERR_DTGUI_TREE_CYCLE               <- 10600,
+    ERR_DTGUI_NODE_NOT_FOUND           <- 10601,
+    ERR_DTGUI_LAYOUT_DIVERGED          <- 10602,
+    ERR_DTGUI_PAINT_CLIP_EMPTY         <- 10603,
+    ERR_DTGUI_ATLAS_FULL               <- 10604,
+    ERR_DTGUI_SURFACE_LOST             <- 10605
+}
+
+# band E10620..E10639
+@error_band("E10620..E10639")
+$enum: TuiError : uint16 {
+    ERR_TUI_SIZE_ZERO                  <- 10620,
+    ERR_TUI_OUT_OF_BOUNDS              <- 10621,
+    ERR_TUI_FLEX_NEGATIVE              <- 10622,
+    ERR_TUI_BUFFER_MISMATCH            <- 10623,
+    ERR_TUI_STYLE_STACK_EMPTY          <- 10624,
+    ERR_TUI_RAW_MODE_FAILED            <- 10625
+}
+
+# band E10640..E10659
+@error_band("E10640..E10659")
+$enum: WebuiError : uint16 {
+    ERR_WEBUI_SIGNAL_CYCLE             <- 10640,
+    ERR_WEBUI_DISPOSED_EFFECT          <- 10641,
+    ERR_WEBUI_DUPLICATE_KEY            <- 10642,
+    ERR_WEBUI_PATCH_OUT_OF_SYNC        <- 10643,
+    ERR_WEBUI_HYDRATION_MISMATCH       <- 10644
+}
+
+# band E11400..E11447
+@error_band("E11400..E11447")
+$enum: DebuggerToolError : uint16 {
+    ERR_DBGTOOL_RSP_CHECKSUM           <- 11400,
+    ERR_DBGTOOL_RSP_TIMEOUT            <- 11401,
+    ERR_DBGTOOL_DAP_NOT_INIT           <- 11402,
+    ERR_DBGTOOL_BREAKPOINT_FULL        <- 11403,
+    ERR_DBGTOOL_FRAME_NOT_FOUND        <- 11404,
+    ERR_DBGTOOL_REVERSE_LOG_EMPTY      <- 11405,
+    ERR_DBGTOOL_TARGET_HALTED          <- 11406,
+    ERR_DBGTOOL_SWD_PARITY             <- 11407
+}
+
+# band E11448..E11455
+@error_band("E11448..E11455")
+$enum: TerminalUiError : uint16 {
+    ERR_TERMUI_MARKUP_UNCLOSED         <- 11448,
+    ERR_TERMUI_UNKNOWN_COLOR           <- 11449,
+    ERR_TERMUI_PROGRESS_OVERFLOW       <- 11450,
+    ERR_TERMUI_WIDTH_TOO_NARROW        <- 11451
+}
+
+# band E11456..E11503
+@error_band("E11456..E11503")
+$enum: ProfilerToolError : uint16 {
+    ERR_PROFTOOL_SAMPLE_EMPTY          <- 11456,
+    ERR_PROFTOOL_STACK_TRUNCATED       <- 11457,
+    ERR_PROFTOOL_PSTATS_CORRUPT        <- 11458,
+    ERR_PROFTOOL_FLAME_DEPTH_MAX       <- 11459,
+    ERR_PROFTOOL_CLOCK_SKEW            <- 11460
+}
+
+# band E11504..E11643
+@error_band("E11504..E11643")
+$enum: TestingToolError : uint16 {
+    ERR_TESTTOOL_MUTANT_BUILD_FAIL     <- 11504,
+    ERR_TESTTOOL_MUTANT_TIMEOUT        <- 11505,
+    ERR_TESTTOOL_COV_LINE_INVALID      <- 11506,
+    ERR_TESTTOOL_SUITE_EMPTY           <- 11507,
+    ERR_TESTTOOL_ASSERT_FAILED         <- 11508
+}
+
+# band E11644..E11667
+@error_band("E11644..E11667")
+$enum: SourceParseError : uint16 {
+    ERR_SRCPARSE_UNEXPECTED_TOKEN      <- 11644,
+    ERR_SRCPARSE_GLR_AMBIGUITY         <- 11645,
+    ERR_SRCPARSE_GREEN_NODE_CORRUPT    <- 11646,
+    ERR_SRCPARSE_INCREMENTAL_GAP       <- 11647,
+    ERR_SRCPARSE_QUERY_SYNTAX          <- 11648
+}
+
+# band E11668..E11799
+@error_band("E11668..E11799")
+$enum: CodeQualityError : uint16 {
+    ERR_QUALITY_COMPLEXITY_HIGH        <- 11668,
+    ERR_QUALITY_UNUSED_DEP             <- 11669,
+    ERR_QUALITY_MISSING_DEP            <- 11670,
+    ERR_QUALITY_TAINT_SINK_REACHED     <- 11671,
+    ERR_QUALITY_FORMAT_WIDTH           <- 11672,
+    ERR_QUALITY_FIX_CONFLICT           <- 11673
+}
+
+# band E11800..E11869
+@error_band("E11800..E11869")
+$enum: TypeCheckerError : uint16 {
+    ERR_TYPECHK_UNIFY_MISMATCH         <- 11800,
+    ERR_TYPECHK_OCCURS_CHECK           <- 11801,
+    ERR_TYPECHK_UNBOUND_VAR            <- 11802,
+    ERR_TYPECHK_EFFECT_MISSING         <- 11803,
+    ERR_TYPECHK_NARROWING_EMPTY        <- 11804
+}
+
+# band E11870..E11957
+@error_band("E11870..E11957")
+$enum: EditorLspError : uint16 {
+    ERR_LSP_DOC_NOT_OPEN               <- 11870,
+    ERR_LSP_VERSION_STALE              <- 11871,
+    ERR_LSP_SEMANTIC_TOKEN_OOB         <- 11872,
+    ERR_LSP_CAPABILITY_UNSUPPORTED     <- 11873,
+    ERR_LSP_REQUEST_CANCELLED          <- 11874
+}
+
+# ----------------------------------------------------------------------------
+# 2. CORE DATA STRUCTURES & HELPERS
+# ----------------------------------------------------------------------------
+
+$enum: DevtoolsSeverity : uint8 {
+    Hint    <- 1,
+    Info    <- 2,
+    Warning <- 3,
+    Error   <- 4
+}
+
+$struct: DevtoolsSpan {
+    uint32 file_id;
+    uint32 start_byte;
+    uint32 end_byte;
+    uint32 start_line;
+    uint32 start_col;
+}
+
+$impl: DevtoolsSpan {
+    $fn: create(file_id: uint32, start_byte: uint32, end_byte: uint32, line: uint32, col: uint32) -> DevtoolsSpan {
+        $var: uint32 eb <- end_byte;
+        $if (eb < start_byte) {
+            eb <- start_byte;
+        }
+        $ret DevtoolsSpan {
+            file_id: file_id,
+            start_byte: start_byte,
+            end_byte: eb,
+            start_line: line,
+            start_col: col
+        };
+    }
+
+    $mtd: byte_len() -> uint32 {
+        $ret $cslf.end_byte - $cslf.start_byte;
+    }
+
+    $mtd: contains_offset(off: uint32) -> bool {
+        $ret off >= $cslf.start_byte && off < $cslf.end_byte;
+    }
+
+    $mtd: overlaps(other: DevtoolsSpan) -> bool {
+        $if ($cslf.file_id != other.file_id) {
+            $ret false;
+        }
+        $ret $cslf.start_byte < other.end_byte && other.start_byte < $cslf.end_byte;
+    }
+}
+
+$struct: DevtoolsDiagnostic {
+    uint16           code;
+    DevtoolsSeverity severity;
+    DevtoolsSpan     span;
+    str              source;
+    str              message;
+}
+
+$impl: DevtoolsDiagnostic {
+    $fn: create(code: uint16, sev: DevtoolsSeverity, span: DevtoolsSpan, source: str, msg: str) -> DevtoolsDiagnostic {
+        $ret DevtoolsDiagnostic {
+            code: code,
+            severity: sev,
+            span: span,
+            source: source,
+            message: msg
+        };
+    }
+
+    $mtd: is_fatal() -> bool {
+        $ret $cslf.severity == DevtoolsSeverity::Error;
+    }
+}
+
+$struct: DevtoolsVersionTag {
+    uint32 major;
+    uint32 minor;
+    uint32 patch;
+}
+
+$impl: DevtoolsVersionTag {
+    $fn: create(major: uint32, minor: uint32, patch: uint32) -> DevtoolsVersionTag {
+        $ret DevtoolsVersionTag { major: major, minor: minor, patch: patch };
+    }
+
+    $mtd: encoded_u64() -> uint64 {
+        $ret (($cslf.major as uint64) * 1000000) + (($cslf.minor as uint64) * 1000) + ($cslf.patch as uint64);
+    }
+
+    $mtd: satisfies_min(min_ver: DevtoolsVersionTag) -> bool {
+        $ret $cslf.encoded_u64() >= min_ver.encoded_u64();
+    }
+}
+
+$fn: devtools_error_in_band(code: uint16, lo: uint16, hi: uint16) -> bool {
+    $ret code >= lo && code <= hi;
+}
+
+$fn: devtools_span_merge(a: DevtoolsSpan, b: DevtoolsSpan) -> DevtoolsSpan {
+    $if (a.file_id != b.file_id) {
+        $ret a;
+    }
+    $var: uint32 sb <- a.start_byte;
+    $var: uint32 sl <- a.start_line;
+    $var: uint32 sc <- a.start_col;
+    $if (b.start_byte < sb) {
+        sb <- b.start_byte;
+        sl <- b.start_line;
+        sc <- b.start_col;
+    }
+    $var: uint32 eb <- a.end_byte;
+    $if (b.end_byte > eb) {
+        eb <- b.end_byte;
+    }
+    $ret DevtoolsSpan::create(a.file_id, sb, eb, sl, sc);
+}
+
+$fn: devtools_clamp_u32(val: uint32, lo: uint32, hi: uint32) -> uint32 {
+    $if (val < lo) {
+        $ret lo;
+    }
+    $if (val > hi) {
+        $ret hi;
+    }
+    $ret val;
+}
+
+$fn: devtools_core_smoke_test() -> bool {
+    $var: DevtoolsSpan s1 <- DevtoolsSpan::create(1, 10, 25, 2, 4);
+    $var: DevtoolsSpan s2 <- DevtoolsSpan::create(1, 20, 40, 2, 14);
+    $var: DevtoolsSpan merged <- devtools_span_merge(s1, s2);
+    $var: DevtoolsDiagnostic diag <- DevtoolsDiagnostic::create(
+        DevtoolsError::ERR_DEVTOOLS_INVALID_CONFIG as uint16,
+        DevtoolsSeverity::Error,
+        merged,
+        "devtools",
+        "invalid workspace config"
+    );
+    $var: DevtoolsVersionTag v1 <- DevtoolsVersionTag::create(3, 17, 2);
+    $var: DevtoolsVersionTag v0 <- DevtoolsVersionTag::create(3, 16, 0);
+    $ret s1.overlaps(s2)
+        && merged.byte_len() == 30
+        && diag.is_fatal()
+        && devtools_error_in_band(diag.code, 10520, 10539)
+        && v1.satisfies_min(v0);
+}
+
+$export: $all;

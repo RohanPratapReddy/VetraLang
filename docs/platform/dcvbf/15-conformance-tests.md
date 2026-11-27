@@ -48,6 +48,8 @@
 | P13 | canonical re-encoding of a DCVBF module | `canon(canon(x)) == canon(x)` over all sections | L |
 | P14 | emit twice from the same source | equal `core_hash`, equal `pt_sha256`, different ciphertext | L |
 | P15 | unknown `recovery_features` bit | lowering works, decompile fails `ERR_DCV_UNSUPPORTED_FEATURE` | L |
+| P21 | unified 64-bit word framing round-trip (`[Classifier:8 \| Header:24 \| Payload/IDs:32]` for `0x81` `RTRV`/`RLIT`/`RSRC`/`RTX2`, `0x82`–`0x84`, and `0x00` 56-bit error band) | canonical encoding and classifier dispatch match | L |
+| P22 | UVCF bulk storage (`domain 26 subtype 3`, `N = 64` for `INOD`/`ELNK` DAG arrays, `CNST`/`DATA`, `RTX1`/`RTX2`) inside `compressed=1`/`encrypted=1`/`sealed=1` wrappers | decrypt, decompress, and `pt_sha256` match | L |
 
 # 3. Negative Tests
 
@@ -95,6 +97,8 @@
 | N40 | VLZ `dict_id 2` in `RTX2` without `RTX1` | `ERR_DCV_UNSUPPORTED_FEATURE` | consistency rule 7 | L |
 | N41 | a VLZ text stream with ratio above 1024 or a match beyond `raw_len` | `ERR_DCV_RESOURCE_LIMIT` or `ERR_DCV_SOURCE_INVALID` | step 8 | L |
 | N42 | two `RNAM` rows with equal or descending uid | `ERR_DCV_SOURCE_INVALID` | consistency rule 1 | L |
+| N43 | UVCF `compressed=1` wrapper with `raw_length` exceeding profile limit or ratio > 1024 | `ERR_VALUE_CONTAINER_LIMIT_EXCEEDED` / `ERR_DCV_RESOURCE_LIMIT` | step 8 / UVCF pre-check | L |
+| N44 | `0x81` (`RTRV`/`RLIT`/`RSRC`/`RTX2`) or `0x84` unified 64-bit word with invalid header/payload binding | `ERR_DCV_SOURCE_INVALID` | consistency rule / check 18 | L |
 
 # 4. Property Tests
 

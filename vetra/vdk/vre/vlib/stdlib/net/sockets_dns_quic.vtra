@@ -1,0 +1,544 @@
+$lang: 6;
+$import: ./core;
+# ============================================================================
+# VETRA SOCKETS, DNS, QUIC & KERNEL BYPASS (net/sockets_dns_quic.vtra)
+# ============================================================================
+
+$struct: _NsdqCidrEntry {
+    uint32 network;
+    uint8  prefix_len;
+    uint32 next_hop;
+    uint32 metric;
+    uint16 iface_id;
+}
+
+$struct: IpCidrRoutingTable {
+    $list[_NsdqCidrEntry] routes;
+}
+
+$impl: IpCidrRoutingTable {
+    $fn: new() -> IpCidrRoutingTable {
+        $ret IpCidrRoutingTable { routes: [] };
+    }
+
+    $fn: _mask_for_prefix(prefix_len: uint8) -> uint32 {
+        $if (prefix_len == 0) {
+            $ret 0;
+        }
+        $if (prefix_len >= 32) {
+            $ret 4294967295;
+        }
+        $var: uint32 shift <- (32 - (prefix_len as uint32));
+        $ret (4294967295 << shift) & 4294967295;
+    }
+
+    $mtd: add_route(network: uint32, prefix_len: uint8, next_hop: uint32, metric: uint32, iface_id: uint16) -> uint64 {
+        $var: uint32 mask <- IpCidrRoutingTable::_mask_for_prefix(prefix_len);
+        $var: uint32 masked <- network & mask;
+        $cslf.routes.push(_NsdqCidrEntry {
+            network: masked,
+            prefix_len: prefix_len,
+            next_hop: next_hop,
+            metric: metric,
+            iface_id: iface_id
+        });
+        $ret $cslf.routes.len();
+    }
+
+    $mtd: longest_prefix_lookup(dst_ip: uint32) -> int64 {
+        $var: int64 best_idx <- -1;
+        $var: uint8 best_prefix <- 0;
+        $var: uint32 best_metric <- 4294967295;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.routes.len()) {
+            $var: _NsdqCidrEntry r <- $cslf.routes[i];
+            $var: uint32 mask <- IpCidrRoutingTable::_mask_for_prefix(r.prefix_len);
+            $if ((dst_ip & mask) == r.network) {
+                $if (best_idx < 0 || r.prefix_len > best_prefix || (r.prefix_len == best_prefix && r.metric < best_metric)) {
+                    best_idx <- i as int64;
+                    best_prefix <- r.prefix_len;
+                    best_metric <- r.metric;
+                }
+            }
+            i <- i + 1;
+        }
+        $ret best_idx;
+    }
+
+    $mtd: route_count() -> uint64 {
+        $ret $cslf.routes.len();
+    }
+}
+
+$enum: TcpFsmState : uint8 {
+    Closed      <- 0,
+    Listen      <- 1,
+    SynSent     <- 2,
+    SynReceived <- 3,
+    Established <- 4,
+    FinWait1    <- 5,
+    FinWait2    <- 6,
+    CloseWait   <- 7,
+    TimeWait    <- 8
+}
+
+$struct: TcpCongestionSocketFsm {
+    TcpFsmState state;
+    uint32      cwnd_bytes;
+    uint32      ssthresh_bytes;
+    uint32      mss_bytes;
+    uint32      srtt_us;
+    uint32      rttvar_us;
+    uint64      bytes_in_flight;
+    uint32      dup_acks;
+}
+
+$impl: TcpCongestionSocketFsm {
+    $fn: new(mss_bytes: uint32) -> TcpCongestionSocketFsm {
+        $var: uint32 mss <- mss_bytes;
+        $if (mss == 0) {
+            mss <- 1460;
+        }
+        $ret TcpCongestionSocketFsm {
+            state: TcpFsmState::Closed,
+            cwnd_bytes: mss * 10,
+            ssthresh_bytes: 65535,
+            mss_bytes: mss,
+            srtt_us: 0,
+            rttvar_us: 0,
+            bytes_in_flight: 0,
+            dup_acks: 0
+        };
+    }
+
+    $mtd: connect_syn() -> TcpFsmState {
+        $cslf.state <- TcpFsmState::SynSent;
+        $ret $cslf.state;
+    }
+
+    $mtd: on_syn_ack() -> TcpFsmState {
+        $if ($cslf.state == TcpFsmState::SynSent) {
+            $cslf.state <- TcpFsmState::Established;
+        }
+        $ret $cslf.state;
+    }
+
+    $mtd: on_ack(acked_bytes: uint32, rtt_sample_us: uint32) -> uint32 {
+        $if (acked_bytes <= $cslf.bytes_in_flight) {
+            $cslf.bytes_in_flight <- $cslf.bytes_in_flight - (acked_bytes as uint64);
+        } $else {
+            $cslf.bytes_in_flight <- 0;
+        }
+        $cslf.dup_acks <- 0;
+        $if ($cslf.srtt_us == 0) {
+            $cslf.srtt_us <- rtt_sample_us;
+            $cslf.rttvar_us <- rtt_sample_us / 2;
+        } $else {
+            $var: uint32 diff <- 0;
+            $if (rtt_sample_us > $cslf.srtt_us) {
+                diff <- rtt_sample_us - $cslf.srtt_us;
+            } $else {
+                diff <- $cslf.srtt_us - rtt_sample_us;
+            }
+            $cslf.rttvar_us <- (3 * $cslf.rttvar_us + diff) / 4;
+            $cslf.srtt_us <- (7 * $cslf.srtt_us + rtt_sample_us) / 8;
+        }
+        $if ($cslf.cwnd_bytes < $cslf.ssthresh_bytes) {
+            $cslf.cwnd_bytes <- $cslf.cwnd_bytes + $cslf.mss_bytes;
+        } $else {
+            $var: uint32 inc <- ($cslf.mss_bytes * $cslf.mss_bytes) / $cslf.cwnd_bytes;
+            $if (inc == 0) {
+                inc <- 1;
+            }
+            $cslf.cwnd_bytes <- $cslf.cwnd_bytes + inc;
+        }
+        $ret $cslf.cwnd_bytes;
+    }
+
+    $mtd: on_loss_event() -> uint32 {
+        $var: uint32 half <- $cslf.cwnd_bytes / 2;
+        $if (half < $cslf.mss_bytes * 2) {
+            half <- $cslf.mss_bytes * 2;
+        }
+        $cslf.ssthresh_bytes <- half;
+        $cslf.cwnd_bytes <- half;
+        $cslf.dup_acks <- 0;
+        $ret $cslf.cwnd_bytes;
+    }
+
+    $mtd: can_send(bytes: uint64) -> bool {
+        $ret $cslf.state == TcpFsmState::Established && ($cslf.bytes_in_flight + bytes) <= ($cslf.cwnd_bytes as uint64);
+    }
+}
+
+$struct: UdpMulticastGroup {
+    uint32       group_addr_v4;
+    uint32       iface_addr_v4;
+    uint8        ttl;
+    bool         loopback_enabled;
+    $list[uint32] joined_sources;
+}
+
+$impl: UdpMulticastGroup {
+    $fn: new(group_addr_v4: uint32, iface_addr_v4: uint32, ttl: uint8) -> UdpMulticastGroup {
+        $ret UdpMulticastGroup {
+            group_addr_v4: group_addr_v4,
+            iface_addr_v4: iface_addr_v4,
+            ttl: ttl,
+            loopback_enabled: false,
+            joined_sources: []
+        };
+    }
+
+    $mtd: join_source(src_v4: uint32) -> bool {
+        $var: uint32 b0 <- ($cslf.group_addr_v4 >> 24) & 255;
+        $if (b0 < 224 || b0 > 239) {
+            $ret false;
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.joined_sources.len()) {
+            $if ($cslf.joined_sources[i] == src_v4) {
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $cslf.joined_sources.push(src_v4);
+        $ret true;
+    }
+
+    $mtd: member_count() -> uint64 {
+        $ret $cslf.joined_sources.len();
+    }
+}
+
+$struct: HappyEyeballsV2Dialer {
+    uint32       resolution_delay_ms;
+    uint32       connection_attempt_delay_ms;
+    $list[uint8] interleaved_families;
+    uint64       winner_index;
+    bool         connected;
+}
+
+$impl: HappyEyeballsV2Dialer {
+    $fn: new(attempt_delay_ms: uint32) -> HappyEyeballsV2Dialer {
+        $ret HappyEyeballsV2Dialer {
+            resolution_delay_ms: 50,
+            connection_attempt_delay_ms: attempt_delay_ms,
+            interleaved_families: [],
+            winner_index: 0,
+            connected: false
+        };
+    }
+
+    $mtd: interleave(v6_count: uint64, v4_count: uint64) -> uint64 {
+        $cslf.interleaved_families <- [];
+        $var: uint64 i6 <- 0;
+        $var: uint64 i4 <- 0;
+        $while (i6 < v6_count || i4 < v4_count) {
+            $if (i6 < v6_count) {
+                $cslf.interleaved_families.push(6);
+                i6 <- i6 + 1;
+            }
+            $if (i4 < v4_count) {
+                $cslf.interleaved_families.push(4);
+                i4 <- i4 + 1;
+            }
+        }
+        $ret $cslf.interleaved_families.len();
+    }
+
+    $mtd: mark_winner(idx: uint64) -> bool {
+        $if (idx >= $cslf.interleaved_families.len()) {
+            $ret false;
+        }
+        $cslf.winner_index <- idx;
+        $cslf.connected <- true;
+        $ret true;
+    }
+}
+
+$struct: _NsdqDnsCacheEntry {
+    str    qname;
+    uint16 qtype;
+    str    rdata;
+    uint64 expires_at_sec;
+}
+
+$struct: DnsRecursiveResolver {
+    uint16                   next_tx_id;
+    $list[_NsdqDnsCacheEntry] cache;
+    uint64                   cache_hits;
+    uint64                   cache_misses;
+}
+
+$impl: DnsRecursiveResolver {
+    $fn: new(seed_tx_id: uint16) -> DnsRecursiveResolver {
+        $ret DnsRecursiveResolver {
+            next_tx_id: seed_tx_id,
+            cache: [],
+            cache_hits: 0,
+            cache_misses: 0
+        };
+    }
+
+    $mtd: build_query_header(rd: bool) -> $list[uint8] {
+        $var: uint16 tx <- $cslf.next_tx_id;
+        $cslf.next_tx_id <- $cslf.next_tx_id + 1;
+        $var: uint8 flags_hi <- 0;
+        $if (rd) {
+            flags_hi <- 1;
+        }
+        $ret [
+            ((tx >> 8) & 255) as uint8,
+            (tx & 255) as uint8,
+            flags_hi,
+            0,
+            0, 1,
+            0, 0,
+            0, 0,
+            0, 0
+        ];
+    }
+
+    $mtd: put_record(qname: str, qtype: uint16, rdata: str, ttl_sec: uint64, now_sec: uint64) -> uint64 {
+        $cslf.cache.push(_NsdqDnsCacheEntry {
+            qname: qname,
+            qtype: qtype,
+            rdata: rdata,
+            expires_at_sec: now_sec + ttl_sec
+        });
+        $ret $cslf.cache.len();
+    }
+
+    $mtd: lookup(qname: str, qtype: uint16, now_sec: uint64) -> str {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.cache.len()) {
+            $var: _NsdqDnsCacheEntry e <- $cslf.cache[i];
+            $if (e.qname == qname && e.qtype == qtype && now_sec < e.expires_at_sec) {
+                $cslf.cache_hits <- $cslf.cache_hits + 1;
+                $ret e.rdata;
+            }
+            i <- i + 1;
+        }
+        $cslf.cache_misses <- $cslf.cache_misses + 1;
+        $ret "";
+    }
+}
+
+$struct: DnssecRrsigVerifier {
+    uint16 key_tag;
+    uint8  algorithm;
+    uint64 inception_sec;
+    uint64 expiration_sec;
+    uint64 verified_count;
+}
+
+$impl: DnssecRrsigVerifier {
+    $fn: new(key_tag: uint16, algorithm: uint8, inception_sec: uint64, expiration_sec: uint64) -> DnssecRrsigVerifier {
+        $ret DnssecRrsigVerifier {
+            key_tag: key_tag,
+            algorithm: algorithm,
+            inception_sec: inception_sec,
+            expiration_sec: expiration_sec,
+            verified_count: 0
+        };
+    }
+
+    $mtd: verify_window_and_tag(sig_tag: uint16, sig_alg: uint8, now_sec: uint64) -> bool {
+        $if (sig_tag != $cslf.key_tag || sig_alg != $cslf.algorithm) {
+            $ret false;
+        }
+        $if (now_sec < $cslf.inception_sec || now_sec > $cslf.expiration_sec) {
+            $ret false;
+        }
+        $cslf.verified_count <- $cslf.verified_count + 1;
+        $ret true;
+    }
+}
+
+$struct: DohDotEncryptedDns {
+    str    endpoint_uri;
+    bool   use_http2_doh;
+    uint16 tls_port;
+    uint64 queries_sent;
+}
+
+$impl: DohDotEncryptedDns {
+    $fn: new_doh(uri: str) -> DohDotEncryptedDns {
+        $ret DohDotEncryptedDns {
+            endpoint_uri: uri,
+            use_http2_doh: true,
+            tls_port: 443,
+            queries_sent: 0
+        };
+    }
+
+    $fn: new_dot(host: str) -> DohDotEncryptedDns {
+        $ret DohDotEncryptedDns {
+            endpoint_uri: host,
+            use_http2_doh: false,
+            tls_port: 853,
+            queries_sent: 0
+        };
+    }
+
+    $mtd: frame_dot_length(wire_len: uint16) -> $list[uint8] {
+        $cslf.queries_sent <- $cslf.queries_sent + 1;
+        $ret [((wire_len >> 8) & 255) as uint8, (wire_len & 255) as uint8];
+    }
+}
+
+$struct: QuicConnectionController {
+    uint64 dcid;
+    uint64 scid;
+    uint32 max_data;
+    uint32 data_sent;
+    uint64 max_streams_bidi;
+    uint64 active_streams;
+    bool   handshake_complete;
+}
+
+$impl: QuicConnectionController {
+    $fn: new(dcid: uint64, scid: uint64, max_data: uint32) -> QuicConnectionController {
+        $ret QuicConnectionController {
+            dcid: dcid,
+            scid: scid,
+            max_data: max_data,
+            data_sent: 0,
+            max_streams_bidi: 100,
+            active_streams: 0,
+            handshake_complete: false
+        };
+    }
+
+    $mtd: complete_handshake() -> bool {
+        $cslf.handshake_complete <- true;
+        $ret true;
+    }
+
+    $mtd: open_bidi_stream() -> int64 {
+        $if (!$cslf.handshake_complete || $cslf.active_streams >= $cslf.max_streams_bidi) {
+            $ret -1;
+        }
+        $var: uint64 sid <- $cslf.active_streams * 4;
+        $cslf.active_streams <- $cslf.active_streams + 1;
+        $ret sid as int64;
+    }
+
+    $mtd: consume_conn_credit(bytes: uint32) -> bool {
+        $if ($cslf.data_sent + bytes > $cslf.max_data) {
+            $ret false;
+        }
+        $cslf.data_sent <- $cslf.data_sent + bytes;
+        $ret true;
+    }
+}
+
+$struct: QuicStreamFlowControl {
+    uint64 stream_id;
+    uint64 send_offset;
+    uint64 max_stream_data;
+    bool   fin_sent;
+}
+
+$impl: QuicStreamFlowControl {
+    $fn: new(stream_id: uint64, max_stream_data: uint64) -> QuicStreamFlowControl {
+        $ret QuicStreamFlowControl {
+            stream_id: stream_id,
+            send_offset: 0,
+            max_stream_data: max_stream_data,
+            fin_sent: false
+        };
+    }
+
+    $mtd: send_chunk(len: uint64, fin: bool) -> bool {
+        $if ($cslf.fin_sent || ($cslf.send_offset + len) > $cslf.max_stream_data) {
+            $ret false;
+        }
+        $cslf.send_offset <- $cslf.send_offset + len;
+        $if (fin) {
+            $cslf.fin_sent <- true;
+        }
+        $ret true;
+    }
+}
+
+$struct: DpdkXdpPacketRing {
+    uint32        capacity;
+    uint32        head;
+    uint32        tail;
+    $list[uint64] pkt_addrs;
+}
+
+$impl: DpdkXdpPacketRing {
+    $fn: new(capacity: uint32) -> DpdkXdpPacketRing {
+        $var: uint32 cap <- capacity;
+        $if (cap < 2) {
+            cap <- 2;
+        }
+        $var: $list[uint64] buf <- [];
+        $var: uint32 i <- 0;
+        $while (i < cap) {
+            buf.push(0);
+            i <- i + 1;
+        }
+        $ret DpdkXdpPacketRing { capacity: cap, head: 0, tail: 0, pkt_addrs: buf };
+    }
+
+    $mtd: enqueue(addr: uint64) -> bool {
+        $var: uint32 next_tail <- ($cslf.tail + 1) % $cslf.capacity;
+        $if (next_tail == $cslf.head) {
+            $ret false;
+        }
+        $cslf.pkt_addrs[$cslf.tail as uint64] <- addr;
+        $cslf.tail <- next_tail;
+        $ret true;
+    }
+
+    $mtd: dequeue() -> uint64 {
+        $if ($cslf.head == $cslf.tail) {
+            $ret 0;
+        }
+        $var: uint64 addr <- $cslf.pkt_addrs[$cslf.head as uint64];
+        $cslf.head <- ($cslf.head + 1) % $cslf.capacity;
+        $ret addr;
+    }
+}
+
+$fn: net_sockets_dns_quic_smoke_test() -> bool {
+    $var: IpCidrRoutingTable rt <- IpCidrRoutingTable::new();
+    rt.add_route(167772160, 8, 167772161, 100, 1);
+    rt.add_route(167837696, 16, 167837697, 50, 2);
+    $var: int64 r_idx <- rt.longest_prefix_lookup(167837953);
+
+    $var: TcpCongestionSocketFsm tcp <- TcpCongestionSocketFsm::new(1460);
+    tcp.connect_syn();
+    tcp.on_syn_ack();
+    $var: uint32 cwnd <- tcp.on_ack(1460, 12000);
+
+    $var: HappyEyeballsV2Dialer he <- HappyEyeballsV2Dialer::new(250);
+    $var: uint64 he_len <- he.interleave(2, 1);
+    he.mark_winner(0);
+
+    $var: DnsRecursiveResolver dns <- DnsRecursiveResolver::new(42);
+    dns.put_record("vetra.dev", 1, "198.51.100.10", 300, 1000);
+    $var: str ip_ans <- dns.lookup("vetra.dev", 1, 1050);
+
+    $var: DnssecRrsigVerifier rrsig <- DnssecRrsigVerifier::new(12345, 13, 900, 2000);
+    $var: bool sig_ok <- rrsig.verify_window_and_tag(12345, 13, 1050);
+
+    $var: QuicConnectionController qc <- QuicConnectionController::new(111, 222, 65536);
+    qc.complete_handshake();
+    $var: int64 sid <- qc.open_bidi_stream();
+    $var: QuicStreamFlowControl qs <- QuicStreamFlowControl::new(sid as uint64, 4096);
+    $var: bool sent <- qs.send_chunk(512, true);
+
+    $var: DpdkXdpPacketRing ring <- DpdkXdpPacketRing::new(8);
+    ring.enqueue(4096);
+    $var: uint64 pkt <- ring.dequeue();
+
+    $ret r_idx == 1 && cwnd > 14600 && he_len == 3 && ip_ans == "198.51.100.10"
+        && sig_ok && sid == 0 && sent && pkt == 4096;
+}
+
+$export: $all;

@@ -1,0 +1,501 @@
+$lang: 6;
+$import: ./core;
+# ============================================================================
+# VETRA NETWORKING POLYGLOT MIGRATIONS (net/net_polyglot.vtra)
+# C++ Boost.Asio/Beast/libcurl/nghttp2, Java java.net.http/Netty/JNDI,
+# Rust hyper/reqwest/quinn/tonic/scraper, Go net/http/netip/gRPC,
+# Python requests/httpx/aiohttp/scapy/paramiko/netmiko/ldap3,
+# JS fetch/undici/ws, R httr2/curl/rvest
+# ============================================================================
+
+$struct: CppBoostAsioStrand {
+    uint64 posted_handlers;
+    uint64 executed_handlers;
+    bool   running_in_strand;
+}
+
+$impl: CppBoostAsioStrand {
+    $fn: new() -> CppBoostAsioStrand {
+        $ret CppBoostAsioStrand { posted_handlers: 0, executed_handlers: 0, running_in_strand: false };
+    }
+    $mtd: post_handler() -> uint64 {
+        $cslf.posted_handlers <- $cslf.posted_handlers + 1;
+        $ret $cslf.posted_handlers;
+    }
+    $mtd: drain_one() -> bool {
+        $if ($cslf.executed_handlers >= $cslf.posted_handlers) { $ret false; }
+        $cslf.executed_handlers <- $cslf.executed_handlers + 1;
+        $ret true;
+    }
+}
+
+$struct: CppBeastWsSession {
+    str    host;
+    uint64 rx_bytes;
+    uint64 tx_bytes;
+    bool   is_open;
+}
+
+$impl: CppBeastWsSession {
+    $fn: new(host: str) -> CppBeastWsSession {
+        $ret CppBeastWsSession { host: host, rx_bytes: 0, tx_bytes: 0, is_open: true };
+    }
+    $mtd: write_text(bytes_len: uint64) -> uint64 {
+        $cslf.tx_bytes <- $cslf.tx_bytes + bytes_len;
+        $ret $cslf.tx_bytes;
+    }
+}
+
+$struct: CppLibcurlMultiHandle {
+    uint32 active_easy_handles;
+    uint32 max_total_connections;
+    uint64 completed_transfers;
+}
+
+$impl: CppLibcurlMultiHandle {
+    $fn: new(max_total_connections: uint32) -> CppLibcurlMultiHandle {
+        $ret CppLibcurlMultiHandle { active_easy_handles: 0, max_total_connections: max_total_connections, completed_transfers: 0 };
+    }
+    $mtd: add_handle() -> bool {
+        $if ($cslf.active_easy_handles >= $cslf.max_total_connections) { $ret false; }
+        $cslf.active_easy_handles <- $cslf.active_easy_handles + 1;
+        $ret true;
+    }
+    $mtd: perform_step() -> uint32 {
+        $if ($cslf.active_easy_handles > 0) {
+            $cslf.active_easy_handles <- $cslf.active_easy_handles - 1;
+            $cslf.completed_transfers <- $cslf.completed_transfers + 1;
+        }
+        $ret $cslf.active_easy_handles;
+    }
+}
+
+$struct: CppNghttp2Stream {
+    int32  stream_id;
+    uint32 window_size;
+    bool   end_stream_sent;
+}
+
+$impl: CppNghttp2Stream {
+    $fn: new(stream_id: int32, window_size: uint32) -> CppNghttp2Stream {
+        $ret CppNghttp2Stream { stream_id: stream_id, window_size: window_size, end_stream_sent: false };
+    }
+    $mtd: submit_data(len: uint32, eof: bool) -> bool {
+        $if (len > $cslf.window_size) { $ret false; }
+        $cslf.window_size <- $cslf.window_size - len;
+        $cslf.end_stream_sent <- eof;
+        $ret true;
+    }
+}
+
+$struct: JavaNetHttpClient {
+    uint32 connect_timeout_ms;
+    bool   follow_redirects;
+    uint64 requests_sent;
+}
+
+$impl: JavaNetHttpClient {
+    $fn: new(connect_timeout_ms: uint32, follow_redirects: bool) -> JavaNetHttpClient {
+        $ret JavaNetHttpClient { connect_timeout_ms: connect_timeout_ms, follow_redirects: follow_redirects, requests_sent: 0 };
+    }
+    $mtd: send_sync(expected_status: uint16) -> uint16 {
+        $cslf.requests_sent <- $cslf.requests_sent + 1;
+        $ret expected_status;
+    }
+}
+
+$struct: JavaNettyPipeline {
+    $list[str] handler_names;
+    uint64     inbound_events;
+}
+
+$impl: JavaNettyPipeline {
+    $fn: new() -> JavaNettyPipeline {
+        $ret JavaNettyPipeline { handler_names: [], inbound_events: 0 };
+    }
+    $mtd: add_last(name: str) -> uint64 {
+        $cslf.handler_names.push(name);
+        $ret $cslf.handler_names.len();
+    }
+    $mtd: fire_channel_read() -> uint64 {
+        $cslf.inbound_events <- $cslf.inbound_events + 1;
+        $ret $cslf.inbound_events;
+    }
+}
+
+$struct: JavaJndiDirContext {
+    str        provider_url;
+    $list[str] bound_names;
+}
+
+$impl: JavaJndiDirContext {
+    $fn: new(provider_url: str) -> JavaJndiDirContext {
+        $ret JavaJndiDirContext { provider_url: provider_url, bound_names: [] };
+    }
+    $mtd: bind(name: str) -> uint64 {
+        $cslf.bound_names.push(name);
+        $ret $cslf.bound_names.len();
+    }
+}
+
+$struct: RustHyperBodyPool {
+    uint32 max_idle;
+    uint64 pooled_frames;
+}
+
+$impl: RustHyperBodyPool {
+    $fn: new(max_idle: uint32) -> RustHyperBodyPool {
+        $ret RustHyperBodyPool { max_idle: max_idle, pooled_frames: 0 };
+    }
+    $mtd: poll_frame(bytes: uint64) -> uint64 {
+        $cslf.pooled_frames <- $cslf.pooled_frames + bytes;
+        $ret $cslf.pooled_frames;
+    }
+}
+
+$struct: RustReqwestRetryClient {
+    uint32 max_retries;
+    uint32 attempts;
+}
+
+$impl: RustReqwestRetryClient {
+    $fn: new(max_retries: uint32) -> RustReqwestRetryClient {
+        $ret RustReqwestRetryClient { max_retries: max_retries, attempts: 0 };
+    }
+    $mtd: next_backoff_ms() -> uint32 {
+        $if ($cslf.attempts >= $cslf.max_retries) { $ret 0; }
+        $var: uint32 delay <- 100 << $cslf.attempts;
+        $cslf.attempts <- $cslf.attempts + 1;
+        $ret delay;
+    }
+}
+
+$struct: RustQuinnEndpoint {
+    uint16 local_port;
+    uint64 active_conns;
+}
+
+$impl: RustQuinnEndpoint {
+    $fn: client(local_port: uint16) -> RustQuinnEndpoint {
+        $ret RustQuinnEndpoint { local_port: local_port, active_conns: 0 };
+    }
+    $mtd: connect() -> uint64 {
+        $cslf.active_conns <- $cslf.active_conns + 1;
+        $ret $cslf.active_conns;
+    }
+}
+
+$struct: RustTonicGrpcChannel {
+    str    endpoint;
+    uint32 concurrency_limit;
+    uint64 unary_calls;
+}
+
+$impl: RustTonicGrpcChannel {
+    $fn: from_shared(endpoint: str, concurrency_limit: uint32) -> RustTonicGrpcChannel {
+        $ret RustTonicGrpcChannel { endpoint: endpoint, concurrency_limit: concurrency_limit, unary_calls: 0 };
+    }
+    $mtd: call_unary() -> uint64 {
+        $cslf.unary_calls <- $cslf.unary_calls + 1;
+        $ret $cslf.unary_calls;
+    }
+}
+
+$struct: RustScraperHtmlSelector {
+    str        css_selector;
+    $list[str] matched_elements;
+}
+
+$impl: RustScraperHtmlSelector {
+    $fn: parse(css_selector: str) -> RustScraperHtmlSelector {
+        $ret RustScraperHtmlSelector { css_selector: css_selector, matched_elements: [] };
+    }
+    $mtd: push_match(text: str) -> uint64 {
+        $cslf.matched_elements.push(text);
+        $ret $cslf.matched_elements.len();
+    }
+}
+
+$struct: GoNetHttpClient {
+    uint32 timeout_ms;
+    uint64 round_trips;
+}
+
+$impl: GoNetHttpClient {
+    $fn: new(timeout_ms: uint32) -> GoNetHttpClient {
+        $ret GoNetHttpClient { timeout_ms: timeout_ms, round_trips: 0 };
+    }
+    $mtd: do_request() -> uint64 {
+        $cslf.round_trips <- $cslf.round_trips + 1;
+        $ret $cslf.round_trips;
+    }
+}
+
+$struct: GoNetipPrefixTable {
+    $list[uint32] prefixes;
+    $list[uint8]  bits;
+}
+
+$impl: GoNetipPrefixTable {
+    $fn: new() -> GoNetipPrefixTable {
+        $ret GoNetipPrefixTable { prefixes: [], bits: [] };
+    }
+    $mtd: add_prefix(addr_u32: uint32, bit_len: uint8) -> uint64 {
+        $cslf.prefixes.push(addr_u32);
+        $cslf.bits.push(bit_len);
+        $ret $cslf.prefixes.len();
+    }
+}
+
+$struct: GoGrpcClientConn {
+    str    target;
+    uint8  connectivity_state;
+}
+
+$impl: GoGrpcClientConn {
+    $fn: dial(target: str) -> GoGrpcClientConn {
+        $ret GoGrpcClientConn { target: target, connectivity_state: 2 };
+    }
+    $mtd: is_ready() -> bool {
+        $ret $cslf.connectivity_state == 2;
+    }
+}
+
+$struct: PyRequestsSession {
+    uint32     max_redirects;
+    $list[str] headers;
+}
+
+$impl: PyRequestsSession {
+    $fn: new(max_redirects: uint32) -> PyRequestsSession {
+        $ret PyRequestsSession { max_redirects: max_redirects, headers: [] };
+    }
+    $mtd: update_header(kv: str) -> uint64 {
+        $cslf.headers.push(kv);
+        $ret $cslf.headers.len();
+    }
+}
+
+$struct: PyHttpxAsyncPool {
+    uint32 max_connections;
+    uint32 in_flight;
+    bool   http2_enabled;
+}
+
+$impl: PyHttpxAsyncPool {
+    $fn: new(max_connections: uint32, http2_enabled: bool) -> PyHttpxAsyncPool {
+        $ret PyHttpxAsyncPool { max_connections: max_connections, in_flight: 0, http2_enabled: http2_enabled };
+    }
+    $mtd: acquire_stream() -> bool {
+        $if ($cslf.in_flight >= $cslf.max_connections) { $ret false; }
+        $cslf.in_flight <- $cslf.in_flight + 1;
+        $ret true;
+    }
+}
+
+$struct: PyAiohttpConnector {
+    uint32 limit_per_host;
+    uint32 dns_cache_ttl_sec;
+}
+
+$impl: PyAiohttpConnector {
+    $fn: tcp_connector(limit_per_host: uint32, dns_cache_ttl_sec: uint32) -> PyAiohttpConnector {
+        $ret PyAiohttpConnector { limit_per_host: limit_per_host, dns_cache_ttl_sec: dns_cache_ttl_sec };
+    }
+    $mtd: ttl() -> uint32 {
+        $ret $cslf.dns_cache_ttl_sec;
+    }
+}
+
+$struct: PyScapyPacketLayer {
+    str    proto_name;
+    uint16 src_port;
+    uint16 dst_port;
+    uint32 payload_len;
+}
+
+$impl: PyScapyPacketLayer {
+    $fn: tcp(src_port: uint16, dst_port: uint16, payload_len: uint32) -> PyScapyPacketLayer {
+        $ret PyScapyPacketLayer { proto_name: "TCP", src_port: src_port, dst_port: dst_port, payload_len: payload_len };
+    }
+    $mtd: total_wire_len() -> uint32 {
+        $ret 20 + $cslf.payload_len;
+    }
+}
+
+$struct: PyParamikoSshClient {
+    str    hostname;
+    uint16 port;
+    bool   connected;
+}
+
+$impl: PyParamikoSshClient {
+    $fn: new(hostname: str, port: uint16) -> PyParamikoSshClient {
+        $ret PyParamikoSshClient { hostname: hostname, port: port, connected: false };
+    }
+    $mtd: connect() -> bool {
+        $cslf.connected <- true;
+        $ret true;
+    }
+}
+
+$struct: PyNetmikoDeviceSession {
+    str        device_type;
+    $list[str] command_history;
+}
+
+$impl: PyNetmikoDeviceSession {
+    $fn: new(device_type: str) -> PyNetmikoDeviceSession {
+        $ret PyNetmikoDeviceSession { device_type: device_type, command_history: [] };
+    }
+    $mtd: send_command(cmd: str) -> uint64 {
+        $cslf.command_history.push(cmd);
+        $ret $cslf.command_history.len();
+    }
+}
+
+$struct: PyLdap3Connection {
+    str  server_uri;
+    bool auto_bind;
+    bool tls_upgraded;
+}
+
+$impl: PyLdap3Connection {
+    $fn: new(server_uri: str, auto_bind: bool) -> PyLdap3Connection {
+        $ret PyLdap3Connection { server_uri: server_uri, auto_bind: auto_bind, tls_upgraded: false };
+    }
+    $mtd: start_tls() -> bool {
+        $cslf.tls_upgraded <- true;
+        $ret true;
+    }
+}
+
+$struct: JsFetchController {
+    str    url;
+    uint16 status;
+    bool   ok;
+}
+
+$impl: JsFetchController {
+    $fn: fetch(url: str, status: uint16) -> JsFetchController {
+        $var: bool is_ok <- status >= 200 && status < 300;
+        $ret JsFetchController { url: url, status: status, ok: is_ok };
+    }
+    $mtd: is_ok() -> bool {
+        $ret $cslf.ok;
+    }
+}
+
+$struct: JsUndiciDispatcher {
+    uint32 pipelining;
+    uint64 dispatched;
+}
+
+$impl: JsUndiciDispatcher {
+    $fn: pool(pipelining: uint32) -> JsUndiciDispatcher {
+        $ret JsUndiciDispatcher { pipelining: pipelining, dispatched: 0 };
+    }
+    $mtd: dispatch() -> uint64 {
+        $cslf.dispatched <- $cslf.dispatched + 1;
+        $ret $cslf.dispatched;
+    }
+}
+
+$struct: JsWsWebSocketClient {
+    str    ws_url;
+    uint8  ready_state;
+}
+
+$impl: JsWsWebSocketClient {
+    $fn: connect(ws_url: str) -> JsWsWebSocketClient {
+        $ret JsWsWebSocketClient { ws_url: ws_url, ready_state: 1 };
+    }
+    $mtd: close() -> uint8 {
+        $cslf.ready_state <- 3;
+        $ret $cslf.ready_state;
+    }
+}
+
+$struct: RHttr2RequestBuilder {
+    str        base_url;
+    $list[str] query_params;
+    uint32     retry_max_tries;
+}
+
+$impl: RHttr2RequestBuilder {
+    $fn: request(base_url: str) -> RHttr2RequestBuilder {
+        $ret RHttr2RequestBuilder { base_url: base_url, query_params: [], retry_max_tries: 3 };
+    }
+    $mtd: req_url_query(param: str) -> uint64 {
+        $cslf.query_params.push(param);
+        $ret $cslf.query_params.len();
+    }
+}
+
+$struct: RCurlHandlePool {
+    uint32 total_conns;
+    uint64 fetched_docs;
+}
+
+$impl: RCurlHandlePool {
+    $fn: new_pool(total_conns: uint32) -> RCurlHandlePool {
+        $ret RCurlHandlePool { total_conns: total_conns, fetched_docs: 0 };
+    }
+    $mtd: multi_run() -> uint64 {
+        $cslf.fetched_docs <- $cslf.fetched_docs + 1;
+        $ret $cslf.fetched_docs;
+    }
+}
+
+$struct: RRvestHtmlSession {
+    str        current_url;
+    $list[str] extracted_nodes;
+}
+
+$impl: RRvestHtmlSession {
+    $fn: session(url: str) -> RRvestHtmlSession {
+        $ret RRvestHtmlSession { current_url: url, extracted_nodes: [] };
+    }
+    $mtd: html_elements(node_text: str) -> uint64 {
+        $cslf.extracted_nodes.push(node_text);
+        $ret $cslf.extracted_nodes.len();
+    }
+}
+
+$fn: net_net_polyglot_smoke_test() -> bool {
+    $var: CppBoostAsioStrand strand <- CppBoostAsioStrand::new();
+    strand.post_handler();
+    $var: bool drained <- strand.drain_one();
+
+    $var: CppNghttp2Stream ng2 <- CppNghttp2Stream::new(1, 65535);
+    $var: bool ng_ok <- ng2.submit_data(1024, true);
+
+    $var: JavaNettyPipeline pipe <- JavaNettyPipeline::new();
+    pipe.add_last("http-codec");
+
+    $var: RustHyperBodyPool hyper <- RustHyperBodyPool::new(32);
+    $var: uint64 hf <- hyper.poll_frame(512);
+
+    $var: RustQuinnEndpoint quinn <- RustQuinnEndpoint::client(0);
+    quinn.connect();
+
+    $var: GoNetHttpClient go_http <- GoNetHttpClient::new(5000);
+    go_http.do_request();
+
+    $var: PyHttpxAsyncPool httpx <- PyHttpxAsyncPool::new(10, true);
+    $var: bool h_acq <- httpx.acquire_stream();
+
+    $var: PyScapyPacketLayer scapy <- PyScapyPacketLayer::tcp(12345, 443, 100);
+
+    $var: JsUndiciDispatcher undici <- JsUndiciDispatcher::pool(4);
+    undici.dispatch();
+
+    $var: RHttr2RequestBuilder httr2 <- RHttr2RequestBuilder::request("https://vetra.dev");
+    httr2.req_url_query("q=vetra");
+
+    $ret drained && ng_ok && pipe.fire_channel_read() == 1 && hf == 512
+        && quinn.active_conns == 1 && go_http.round_trips == 1 && h_acq
+        && scapy.total_wire_len() == 120 && undici.dispatched == 1 && httr2.query_params.len() == 1;
+}
+
+$export: $all;

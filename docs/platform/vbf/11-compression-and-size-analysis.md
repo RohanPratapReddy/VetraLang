@@ -16,7 +16,8 @@
 7. [Design Targets](#7-design-targets)
 8. [Computed Example](#8-computed-example)
 9. [The VLZ Codec (Normative)](#9-the-vlz-codec-normative)
-10. [Cross-Links](#10-cross-links)
+10. [UVCF Bulk Compression & 64-Bit Word Stream Sizing](#10-uvcf-bulk-compression--64-bit-word-stream-sizing)
+11. [Cross-Links](#11-cross-links)
 
 ---
 
@@ -333,6 +334,14 @@ Hand check of the first symbol of the stream for `a`: state 0, `pos 0`, `posStat
 
 The recovery text is one canonical layout of NUL-terminated strings, **split at the tier boundary into two VLZ streams** (`RTX1`, tier 1, `dict_id 1`; `RTX2`, tier 2, `dict_id 2`, primed with the `RTX1` plaintext); names are stored in uid order, plain, not sorted, not front coded (MEASURED over 127 std modules: 50,050 bytes in uid order against 64,641 sorted plus index and 60,468 sorted and front coded plus index). The segments and the decode order are in [`../dcvbf/6-recovery-payload-sections.md`](../dcvbf/6-recovery-payload-sections.md) and [`../dcvbf/7-recovery-encryption-and-key-wrapping.md`](../dcvbf/7-recovery-encryption-and-key-wrapping.md). Price of the tier boundary for `convert.vtra`: 1473 bytes for two primed streams (308 + 1165) against 1448 for one single stream with dictionary 1 (+1.7 percent; MEASURED by the prototype toolchain; one stream without any dictionary: 1510 bytes).
 
-# 10. Cross-Links
+# 10. UVCF Bulk Compression & 64-Bit Word Stream Sizing
+
+1. **8-Byte Header Factoring (`../../conventions/unified-value-container-format.md`)**: Large homogeneous payloads—`CNST(4)`/`DATA(5)` bulk pools, tensors, weights, images, audio, `INOD(16)`/`ELNK(41)` flat DAG arrays, `RTX1(58)`/`RTX2(59)` text runs, and `FPAY(20)` blobs—are stored as UVCF homogeneous runs `[Count Header:32 (run_meta:16 | B:16) | Value Header:32 (mode, domain, subtype, flags, N)] + K` in `B` bits `+ K * N` payload bits. This eliminates per-element headers completely (0 bytes per element beyond the 8-byte run header + `K` count).
+2. **`run_meta` Compression, Encryption & Seal Wrappers**:
+   - Bit 5 `compressed=1`: payload is wrapped as `[codec:16][raw_length:64][frame]` using the VVM codec catalog: Zstd, VLZ (`dict_id=0/1/2`, Section 9), LZ4, and neural codecs. Decoders enforce the `raw_length` pre-allocation bound and the `1024×` decompression ratio cap (`V1.13` / `ERR_DCV_RESOURCE_LIMIT`).
+   - Bit 6 `encrypted=1` and bit 7 `sealed=1`: compose with compression in the canonical order (compress before encrypt, Section 4).
+3. **64-Bit Bytecode Runs**: Unified 64-bit VBF/DCVBF word streams (`[Byte 7 Classifier:8 | Bytes 6..4 Header:24 | Bytes 3..0 Payload/IDs:32]`) are framed as UVCF `Domain 26` subtype `3` (`N = 64`), factoring the container header once per run instead of per 8-byte word.
+
+# 11. Cross-Links
 
 [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) · [`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md) · [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) · [`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) · [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) · [`18-worked-example.md`](18-worked-example.md) · [`20-conformance-and-test-plan.md`](20-conformance-and-test-plan.md) · [`21-security-considerations.md`](21-security-considerations.md) · [`../dcvbf/7-recovery-encryption-and-key-wrapping.md`](../dcvbf/7-recovery-encryption-and-key-wrapping.md) · [`../seal/2-cryptographic-design.md`](../seal/2-cryptographic-design.md)

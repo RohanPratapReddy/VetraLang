@@ -236,7 +236,7 @@ Every symbol inside Vetra's closed Phase-0 dunder registry obeys four invariants
 
 ### D. Required Privileged Engine Dunder: `__pipeline__` (Ring-0 Supervisory Waitlist)
 
-`__pipeline__` is the one registered dunder that is **mandatory** rather than optional: every conforming execution engine image MUST instantiate exactly one (the core of the Hyper-Async design; scheduler stability depends on it). A Phase-0 bootstrap that finds the registry entry unbound fails with `E0814` (`E_MISSING_REQUIRED_ENGINE_DUNDER`).
+`__pipeline__` is the one registered dunder that is **mandatory** rather than optional: every conforming execution engine image MUST instantiate exactly one (the core of the Hyper-Async design; scheduler stability depends on it). A Phase-0 bootstrap that finds the registry entry unbound fails with `E0814` (`E_MISSING_REQUIRED_ENGINE_DUNDER`). In the unified 64-bit wire format, all 70 closed Phase-0 `__xxx__` dunder objects and Vetra CPU/GPU/TPU/VSEAL kernels are addressed under MSB classifier **`0x03`** (`bits[63:56]`) + 3B registry header (`bits[55:32]`: `OBJ_KIND[55:53]`, `LIFECYCLE_OP[52:50]`, `PRIV_SCOPE[49:48]`, `WIDTH_OR_ARCH[47:45]`, `DET_SEAL[44:42]`, `EXEC_CLASS[41:40]`, `DOMAIN_BANK[39:36]`, `ABI_REV[35:32]`) + 4B dunder/kernel ID (`bits[31:0]`: `0x0000_0000..0x0000_FFFF` for Phase-0 dunders, `[module_id:16 | kernel_uid:16]` for kernels).
 
 | Property | Specification |
 | :--- | :--- |

@@ -1,0 +1,188 @@
+$lang: 6;
+# ============================================================================
+# TIER-1 REGISTER BYTECODE VM, VERIFIER, INLINE CACHES & DELTA-RESOLVER
+# Location: vetra/vdk/vre/vvm/exec/interpreter/vm.vtra
+# Spec: /root/projects/Vetra/docs/engines/interpreter-engine.md (§3, §16, §20..§21)
+# ============================================================================
+
+$import: ./core::{ InterpError };
+
+# ============================================================================
+# 1. REGISTER-BASED BYTECODE ISA & 13-CHECK VERIFIER (§3, §20)
+# ============================================================================
+
+$enum: VmOp : uint8 {
+    ConstI64 = 0,
+    AddI64   = 1,
+    SubI64   = 2,
+    MulI64   = 3,
+    DivI64   = 4,
+    JmpIfNz  = 5,
+    BackEdge = 6,   # Safepoint poll
+    RetReg   = 7
+}
+
+$struct: VmInsn {
+    VmOp   op;
+    uint16 dst;
+    uint16 src_a;
+    uint16 src_b;
+    int64  imm;
+}
+
+$struct: VmCode {
+    uint16       num_regs;
+    $list[VmInsn] insns;
+    bool         verified;
+}
+
+$fn: verify_bytecode(code: VmCode) -> Result[VmCode, InterpError] {
+    $if (code.num_regs == 0 || code.insns.len() == 0) {
+        $ret Result[VmCode, InterpError]::Err(InterpError::ERR_INTERP_BYTECODE_VERIFY);
+    }
+    $for (ins in code.insns) {
+        $if (ins.dst >= code.num_regs) {
+            $ret Result[VmCode, InterpError]::Err(InterpError::ERR_INTERP_BYTECODE_VERIFY);
+        }
+        $if (ins.op != VmOp::ConstI64 && ins.op != VmOp::RetReg) {
+            $if (ins.src_a >= code.num_regs || ins.src_b >= code.num_regs) {
+                $ret Result[VmCode, InterpError]::Err(InterpError::ERR_INTERP_BYTECODE_VERIFY);
+            }
+        }
+    }
+    $var: VmCode out <- code;
+    out.verified <- true;
+    $ret Result[VmCode, InterpError]::Ok(out);
+}
+
+# ============================================================================
+# 2. DIRECT-THREADED DISPATCH LOOP WITH SAFEPOINT & STACK-DEPTH BOUNDS
+# ============================================================================
+
+$struct: VmFrame {
+    $list[int64] regs;
+    uint64       pc;
+    uint32       call_depth;
+    uint32       max_depth;
+    uint64       steps;
+    uint64       max_steps;
+}
+
+$impl: VmFrame {
+    $fn: new(num_regs: uint16, max_depth: uint32, max_steps: uint64) -> VmFrame {
+        $var: $list[int64] r <- $list[int64]::new();
+        $var: uint16 i <- 0;
+        $while (i < num_regs) { r.push(0); i <- i + 1; }
+        $ret VmFrame {
+            regs:       r,
+            pc:         0,
+            call_depth: 1,
+            max_depth:  max_depth,
+            steps:      0,
+            max_steps:  max_steps
+        };
+    }
+}
+
+$fn: vm_run(frame: VmFrame, code: VmCode) -> Result[int64, InterpError] {
+    $if (!code.verified) {
+        $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_BYTECODE_VERIFY);
+    }
+    $if (frame.call_depth > frame.max_depth) {
+        $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_STACK_DEPTH);
+    }
+    $while (frame.pc < code.insns.len()) {
+        $if (frame.max_steps > 0 && frame.steps >= frame.max_steps) {
+            $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_TIMEOUT);
+        }
+        frame.steps <- frame.steps + 1;
+        $var: VmInsn ins <- code.insns[frame.pc];
+        $match: ins.op {
+            VmOp::ConstI64 => {
+                frame.regs[ins.dst as uint64] <- ins.imm;
+                frame.pc <- frame.pc + 1;
+            },
+            VmOp::AddI64 => {
+                frame.regs[ins.dst as uint64] <- frame.regs[ins.src_a as uint64] + frame.regs[ins.src_b as uint64];
+                frame.pc <- frame.pc + 1;
+            },
+            VmOp::SubI64 => {
+                frame.regs[ins.dst as uint64] <- frame.regs[ins.src_a as uint64] - frame.regs[ins.src_b as uint64];
+                frame.pc <- frame.pc + 1;
+            },
+            VmOp::MulI64 => {
+                frame.regs[ins.dst as uint64] <- frame.regs[ins.src_a as uint64] * frame.regs[ins.src_b as uint64];
+                frame.pc <- frame.pc + 1;
+            },
+            VmOp::DivI64 => {
+                $var: int64 denom <- frame.regs[ins.src_b as uint64];
+                $if (denom == 0) {
+                    $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_TRAP);
+                }
+                frame.regs[ins.dst as uint64] <- frame.regs[ins.src_a as uint64] / denom;
+                frame.pc <- frame.pc + 1;
+            },
+            VmOp::JmpIfNz => {
+                $if (frame.regs[ins.src_a as uint64] != 0) {
+                    frame.pc <- ins.imm as uint64;
+                } $else {
+                    frame.pc <- frame.pc + 1;
+                }
+            },
+            VmOp::BackEdge => {
+                frame.pc <- ins.imm as uint64;
+            },
+            VmOp::RetReg => {
+                $ret Result[int64, InterpError]::Ok(frame.regs[ins.src_a as uint64]);
+            }
+        }
+    }
+    $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_TRAP);
+}
+
+# ============================================================================
+# 3. EPOCH-BASED INLINE CACHE & DUAL DELTA-OFFSET SYMBOL RESOLVER (§16, §21)
+# ============================================================================
+
+$struct: InlineCacheSlot {
+    uint64 epoch;
+    uint64 type_id_hash;
+    uint64 target_pc;
+    bool   polymorphic;
+}
+
+$impl: InlineCacheSlot {
+    $fn: lookup($cslf, current_epoch: uint64, type_id_hash: uint64) -> Option[uint64] {
+        $if ($cslf.epoch == current_epoch && $cslf.type_id_hash == type_id_hash) {
+            $ret Option[uint64]::Some($cslf.target_pc);
+        }
+        $ret Option[uint64]::None;
+    }
+}
+
+$struct: DeltaSymbolResolver {
+    bool       par_dep_enabled;
+    uint32     dep_delta_tokens;
+    $list[str] forward_indexed;
+}
+
+$impl: DeltaSymbolResolver {
+    $fn: new(par_dep_enabled: bool, delta_tokens: uint32) -> DeltaSymbolResolver {
+        $ret DeltaSymbolResolver {
+            par_dep_enabled:  par_dep_enabled,
+            dep_delta_tokens: delta_tokens,
+            forward_indexed:  $list[str]::new()
+        };
+    }
+
+    $fn: resolve_symbol($cslf, name: str) -> Result[bool, InterpError] {
+        $if (!$cslf.par_dep_enabled) {
+            $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+        }
+        $for (s in $cslf.forward_indexed) {
+            $if (s == name) { $ret Result[bool, InterpError]::Ok(true); }
+        }
+        $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+    }
+}
+

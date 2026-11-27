@@ -1,0 +1,152 @@
+$lang: 6;
+# ============================================================================
+# HYPER-ASYNC COORDINATOR, CACHE/MEMORY OPS & CHECKPOINTING
+# Location: vetra/vdk/vre/vvm/exec/exec/async.vtra
+# Spec: /root/projects/Vetra/docs/engines/execution-engine.md (§5, §16, §24)
+# ============================================================================
+
+$import: ./core::{
+    ExecEngineError, RoutineScale, SpawnOpts, CheckpointPolicy,
+    HardwareHandoverContext, RuntimeBootstrapper, ArchMemoryOrder
+};
+$import: ./sched::{
+    WorkStealingPool, mise_vote_arbiter, GilScope
+};
+
+# ============================================================================
+# 1. MINIMAL SYNC-GATE & HARDWARE CACHE / MEMORY OPS (§17)
+# ============================================================================
+
+$fn: pipeline_commit_slot_sync(slot_id: uint64, in_top_half_spawn_attempt: bool) -> Result[uint64, ExecEngineError] {
+    $if (in_top_half_spawn_attempt) {
+        $ret Result[uint64, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
+    }
+    $ret Result[uint64, ExecEngineError]::Ok(slot_id);
+}
+
+$fn: page_migrate_async(vaddr: uint64, dst_tier: uint8, is_secret: bool) -> Result[bool, ExecEngineError] {
+    $if (is_secret && dst_tier >= 4) {
+        $ret Result[bool, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_PAGE_MIGRATE_REFUSED);
+    }
+    $ret Result[bool, ExecEngineError]::Ok(true);
+}
+
+$fn: cache_flush_line(vaddr: uint64) -> uint64 {
+    $ret vaddr & (~63);
+}
+
+$fn: cache_writeback_line(vaddr: uint64) -> uint64 {
+    $ret vaddr & (~63);
+}
+
+$fn: cache_set_cat_mask(way_mask: uint32, hw_supported: bool) -> Result[uint32, ExecEngineError] {
+    $if (!hw_supported || way_mask == 0) {
+        $ret Result[uint32, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_CACHE_QOS_UNSUPPORTED);
+    }
+    $ret Result[uint32, ExecEngineError]::Ok(way_mask);
+}
+
+$fn: gc_collect(generation: uint8) -> uint64 {
+    $ret (generation as uint64) + 1;
+}
+
+$fn: dfrag_compact(epoch: uint64) -> uint64 {
+    $ret epoch + 1;
+}
+
+$struct: PingPongCheckpoint {
+    uint64 active_slot;   # 0 = Slot A, 1 = Slot B
+    uint64 epoch;
+    uint64 payload_bytes;
+}
+
+$fn: checkpoint_now(ckpt: PingPongCheckpoint, pol: CheckpointPolicy, live_bytes: uint64) -> Result[PingPongCheckpoint, ExecEngineError] {
+    $if (pol.interval_ms < 250) {
+        $ret Result[PingPongCheckpoint, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_CKPT_INTERVAL_BELOW_FLOOR);
+    }
+    $ret Result[PingPongCheckpoint, ExecEngineError]::Ok(PingPongCheckpoint {
+        active_slot:   ckpt.active_slot ^ 1,
+        epoch:         ckpt.epoch + 1,
+        payload_bytes: live_bytes
+    });
+}
+
+$fn: checkpoint_restore(ckpt: PingPongCheckpoint) -> uint64 {
+    $ret ckpt.epoch;
+}
+
+# ============================================================================
+# 2. FORMAL $stmac: UniversalAsyncInterruptCoordinatorFSM (§24, 14 States)
+# ============================================================================
+
+$struct: $state_async_idle                 { uint64 tick; }
+$struct: $state_async_pipeline_waitlist    { uint64 depth; }
+$struct: $state_async_lookahead_predicting { uint64 spec_id; }
+$struct: $state_async_pipeline_prearmed    { uint64 slot_id; }
+$struct: $state_async_rate_limited         { uint8 load_pct; }
+$struct: $state_async_worker_scaling       { uint32 workers; }
+$struct: $state_async_os_giveaway_yielding { uint32 yielded_ms; }
+$struct: $state_async_dispatched           { uint64 task_id; }
+$struct: $state_async_in_flight            { uint64 handle_id; }
+$struct: $state_async_intr_top_half        { uint8 irq_vec; }
+$struct: $state_async_intr_bottom_half     { uint64 dequeued; }
+$struct: $state_async_near_miss_repurposed { uint64 reused_slot; }
+$struct: $state_async_completed            { uint64 done_id; }
+$struct: $state_async_catastrophic_fault   { ExecEngineError err; }
+$struct: $state_async_sync_fallback        { uint64 fallback_epoch; }
+
+$stmac: UniversalAsyncInterruptCoordinatorFSM {
+    $init: $state_async_idle;
+    $state_async_idle                 -> $state_async_pipeline_waitlist    : submit_to_pipeline();
+    $state_async_pipeline_waitlist    -> $state_async_lookahead_predicting : stage_spec_lookahead();
+    $state_async_lookahead_predicting -> $state_async_pipeline_prearmed    : prearm_slot();
+    $state_async_pipeline_waitlist    -> $state_async_rate_limited         : tc_watermark_exceeded();
+    $state_async_rate_limited         -> $state_async_worker_scaling       : scale_elastic_pool();
+    $state_async_worker_scaling       -> $state_async_os_giveaway_yielding : yield_host_quantum();
+    $state_async_os_giveaway_yielding -> $state_async_pipeline_waitlist    : resume_waitlist();
+    $state_async_pipeline_prearmed    -> $state_async_dispatched           : dispatch_to_pu();
+    $state_async_dispatched           -> $state_async_in_flight            : enter_execution();
+    $state_async_in_flight            -> $state_async_intr_top_half        : top_half_irq_commit();
+    $state_async_intr_top_half        -> $state_async_intr_bottom_half     : bottom_half_dequeue();
+    $state_async_intr_bottom_half     -> $state_async_near_miss_repurposed : repurpose_spec_slot();
+    $state_async_near_miss_repurposed -> $state_async_completed            : finalize_handle();
+    $state_async_intr_bottom_half     -> $state_async_completed            : complete_handle();
+    $state_async_completed            -> $state_async_idle                 : return_to_idle();
+    $state_async_in_flight            -> $state_async_catastrophic_fault   : hardware_fault_trapped();
+    $state_async_catastrophic_fault   -> $state_async_sync_fallback        : engage_sync_fallback();
+    $state_async_sync_fallback        -> $state_async_idle                 : wal_recovered();
+}
+
+# ============================================================================
+# 3. EXECUTION ENGINE SMOKE TEST
+# ============================================================================
+
+$fn: exec_smoke_test() -> bool {
+    $var: HardwareHandoverContext hw <- HardwareHandoverContext {
+        mem_order: ArchMemoryOrder::X86_64_TSO, cpu_cores: 16, numa_nodes: 2,
+        has_avx512_or_sve2: true, has_mpk_pkru: true, has_gpu_mesh: true, has_mpu_mesh: false
+    };
+    $var: RuntimeBootstrapper boot <- RuntimeBootstrapper::probe_and_boot(hw).unwrap();
+    $if (!boot.main_dispatched) { $ret false; }
+
+    $var: WorkStealingPool pool <- WorkStealingPool::new(4, 16);
+    $var: RoutineHandle h1 <- pool.spawn_routine(SpawnOpts {
+        scale: RoutineScale::Micro, priority_ring: 2, numa_node: 0, allow_soft_pin: true, deadline_us: 1000
+    }).unwrap();
+    pool.yield_now();
+    $if (!pool.handle_cancel(h1.handle_id)) { $ret false; }
+
+    $var: $list[int64] votes <- $list[int64]::new();
+    votes.push(100); votes.push(101); votes.push(100);
+    $if (mise_vote_arbiter(votes, 2).unwrap() != 100) { $ret false; }
+    votes.push(250);
+    $if (mise_vote_arbiter(votes, 2).is_ok()) { $ret false; }
+
+    $if (CheckpointPolicy::new(100, 60).is_ok()) { $ret false; }
+    $var: CheckpointPolicy pol <- CheckpointPolicy::new(250, 60).unwrap();
+    $var: PingPongCheckpoint ck <- checkpoint_now(PingPongCheckpoint { active_slot: 0, epoch: 1, payload_bytes: 0 }, pol, 4096).unwrap();
+    $if (ck.active_slot != 1 || ck.epoch != 2) { $ret false; }
+
+    $ret true;
+}
+

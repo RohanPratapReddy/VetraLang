@@ -17,7 +17,8 @@
 7. [Header Flags and Feature Bits](#7-header-flags-and-feature-bits)
 8. [Global Limits](#8-global-limits)
 9. [Reading Algorithm](#9-reading-algorithm)
-10. [Cross-Links](#10-cross-links)
+10. [Unified 64-Bit Word Framing & UVCF Section Payloads](#10-unified-64-bit-word-framing--uvcf-section-payloads)
+11. [Cross-Links](#11-cross-links)
 
 ---
 
@@ -318,6 +319,12 @@ The `.vmar` limits (for example 1,048,576 words per function and 255 registers w
 
 Nothing in steps 1 to 4 allocates memory proportional to an unchecked field.
 
-# 10. Cross-Links
+# 10. Unified 64-Bit Word Framing & UVCF Section Payloads
+
+1. **Unified 64-Bit (8-Byte) Word Framing**: Streamed or container-wrapped VBF/DCVBF word runs encode each word as `[Byte 7 MSB Classifier:8 (bits[63:56]) | Bytes 6..4 Header:24 (bits[55:32]) | Bytes 3..0 Payload/IDs:32 (bits[31:0])]` (canonical table in `.dmp/.vbf/operational-bytecodes-v14.xlsx` `Header Classifier` & `VBF & DCVBF Spec` Tables 1 & 4–12). The classifier partitions the space into System/Control (`0x00` Error Band `err.vrg`, `0x01` Signals/Syscalls/Fast-Ctrl, `0x02` `$vmem` Control, `0x03` Dunder Objects & Kernels, `0x04` Translational Engine), System Reserved (`0x05–0x1F`), 5 Consolidated System Domains (`0x20–0x24`), Free System Expansion (`0x25–0x7F`), and Dynamic/Recovery (`0x80` Custom Interrupts with `0x80 -> 0x01` chaining, `0x81` DCVBF Comments/Trivia `RTRV`/`RLIT`/`RSRC`/`RTX2` `O(1)` strippable, `0x82` Dynamic Packages, `0x83` Dynamic Imports `IMPI`/`FRIT`/`RIMP`, `0x84` Dynamic Modules & Containers, `0x85–0xFF` Workspace/3rd-Party/FFI/JIT).
+2. **UVCF Bulk Section Framing (`../../conventions/unified-value-container-format.md`)**: Homogeneous bulk payloads (`CNST(4)`, `DATA(5)`, `GRPH(8)`, `INOD(16)`, `FPAY(20)`, `ELNK(41)`, `GRAD(42)`, `SEMH(43)`, `RTX1(58)`, `RTX2(59)`) may use UVCF 8-byte header factoring (`[Count Header:32 (run_meta:16 | B:16) | Value Header:32 (mode, domain, subtype, flags, N)] + K + K * N` payload bits) for zero per-element header overhead. `Domain 26` subtype `3` (`N = 64`) carries unified 64-bit VBF/DCVBF word runs directly.
+3. **UVCF Wrappers (`run_meta`)**: Independent of section-level `comp` (Section 3.1), UVCF `run_meta` supports bit 5 `compressed=1` (`[codec:16][raw_length:64][frame]` over the VVM codec catalog: Zstd, VLZ `dict_id=0/1/2`, LZ4, neural codecs, enforcing the pre-allocation `raw_length` bound and `1024×` ratio cap of Section 8), bit 6 `encrypted=1`, and bit 7 `sealed=1`.
+
+# 11. Cross-Links
 
 [`1-overview-and-goals.md`](1-overview-and-goals.md) · [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) · [`9-canonical-form-and-determinism.md`](9-canonical-form-and-determinism.md) · [`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) · [`11-compression-and-size-analysis.md`](11-compression-and-size-analysis.md) · [`12-versioning-and-compatibility.md`](12-versioning-and-compatibility.md) · [`13-verifier-rules-and-errors.md`](13-verifier-rules-and-errors.md) · [`18-worked-example.md`](18-worked-example.md) · [`../vvm/2-bytecode-and-vmar-image-format.md`](../vvm/2-bytecode-and-vmar-image-format.md)

@@ -1,0 +1,549 @@
+$lang: 6;
+# ============================================================================
+# VETRA POLYGLOT SYSTEMS CONCURRENCY: C++, GO, RUST (concurrency/concurrency_systems_polyglot.vtra)
+# ============================================================================
+
+$import: ./core;
+
+# --- C++20 jthread/stop_token, Intel TBB & OpenMP ---
+
+$struct: CppStopTokenSource {
+    bool   stop_possible;
+    bool   stop_requested;
+    $list[uint64] registered_callbacks;
+    uint64 callbacks_fired;
+}
+
+$impl: CppStopTokenSource {
+    $fn: new() -> CppStopTokenSource {
+        $ret CppStopTokenSource {
+            stop_possible: true,
+            stop_requested: false,
+            registered_callbacks: [],
+            callbacks_fired: 0,
+        };
+    }
+
+    $mtd: register_callback(cb_id: uint64) -> bool {
+        $if ($cslf.stop_requested) {
+            $cslf.callbacks_fired <- $cslf.callbacks_fired + 1;
+            $ret false;
+        }
+        $cslf.registered_callbacks.push(cb_id);
+        $ret true;
+    }
+
+    $mtd: request_stop() -> uint64 {
+        $if ($cslf.stop_requested) { $ret 0; }
+        $cslf.stop_requested <- true;
+        $var: uint64 fired <- $cslf.registered_callbacks.len();
+        $cslf.callbacks_fired <- $cslf.callbacks_fired + fired;
+        $cslf.registered_callbacks <- [];
+        $ret fired;
+    }
+}
+
+$struct: CppJthreadController {
+    uint64 thread_id;
+    bool   joinable;
+    bool   joined;
+    bool   stop_sent;
+}
+
+$impl: CppJthreadController {
+    $fn: new(thread_id: uint64) -> CppJthreadController {
+        $ret CppJthreadController {
+            thread_id: thread_id,
+            joinable: true,
+            joined: false,
+            stop_sent: false,
+        };
+    }
+
+    $mtd: request_stop() -> bool {
+        $if (!$cslf.joinable || $cslf.stop_sent) { $ret false; }
+        $cslf.stop_sent <- true;
+        $ret true;
+    }
+
+    $mtd: destroy_raii() -> bool {
+        $if (!$cslf.joinable) { $ret false; }
+        $cslf.stop_sent <- true;
+        $cslf.joined <- true;
+        $cslf.joinable <- false;
+        $ret true;
+    }
+}
+
+$struct: TbbFlowGraphNode {
+    uint64 node_id;
+    uint64 max_concurrency;
+    uint64 active_tasks;
+    $list[int64] pending_msgs;
+    uint64 processed;
+}
+
+$impl: TbbFlowGraphNode {
+    $fn: new(node_id: uint64, max_concurrency: uint64) -> TbbFlowGraphNode {
+        $var: uint64 mc <- max_concurrency;
+        $if (mc == 0) { mc <- 1; }
+        $ret TbbFlowGraphNode {
+            node_id: node_id,
+            max_concurrency: mc,
+            active_tasks: 0,
+            pending_msgs: [],
+            processed: 0,
+        };
+    }
+
+    $mtd: try_put(msg: int64) -> bool {
+        $if ($cslf.active_tasks < $cslf.max_concurrency) {
+            $cslf.active_tasks <- $cslf.active_tasks + 1;
+            $cslf.processed <- $cslf.processed + 1;
+            $ret true;
+        }
+        $cslf.pending_msgs.push(msg);
+        $ret false;
+    }
+
+    $mtd: complete_one() -> bool {
+        $if ($cslf.active_tasks == 0) { $ret false; }
+        $cslf.active_tasks <- $cslf.active_tasks - 1;
+        $if ($cslf.pending_msgs.len() > 0 && $cslf.active_tasks < $cslf.max_concurrency) {
+            $cslf.pending_msgs.pop();
+            $cslf.active_tasks <- $cslf.active_tasks + 1;
+            $cslf.processed <- $cslf.processed + 1;
+        }
+        $ret true;
+    }
+}
+
+$struct: TbbLimiterNode {
+    uint64 threshold;
+    uint64 count;
+    uint64 decrements;
+}
+
+$impl: TbbLimiterNode {
+    $fn: new(threshold: uint64) -> TbbLimiterNode {
+        $ret TbbLimiterNode { threshold: threshold, count: 0, decrements: 0 };
+    }
+
+    $mtd: try_forward() -> bool {
+        $if ($cslf.count >= $cslf.threshold) { $ret false; }
+        $cslf.count <- $cslf.count + 1;
+        $ret true;
+    }
+
+    $mtd: decrement_release(delta: uint64) -> uint64 {
+        $if (delta >= $cslf.count) {
+            $cslf.count <- 0;
+        } $else {
+            $cslf.count <- $cslf.count - delta;
+        }
+        $cslf.decrements <- $cslf.decrements + 1;
+        $ret $cslf.count;
+    }
+}
+
+$struct: OmpScheduleChunker {
+    uint64 kind;
+    uint64 total_iters;
+    uint64 chunk_size;
+    uint64 cursor;
+    uint64 num_threads;
+}
+
+$impl: OmpScheduleChunker {
+    $fn: new(kind: uint64, total_iters: uint64, chunk_size: uint64, num_threads: uint64) -> OmpScheduleChunker {
+        $var: uint64 cs <- chunk_size;
+        $if (cs == 0) { cs <- 1; }
+        $var: uint64 nt <- num_threads;
+        $if (nt == 0) { nt <- 1; }
+        $ret OmpScheduleChunker {
+            kind: kind,
+            total_iters: total_iters,
+            chunk_size: cs,
+            cursor: 0,
+            num_threads: nt,
+        };
+    }
+
+    $mtd: next_dynamic_chunk() -> uint64 {
+        $if ($cslf.cursor >= $cslf.total_iters) { $ret 0; }
+        $var: uint64 rem <- $cslf.total_iters - $cslf.cursor;
+        $var: uint64 take <- $cslf.chunk_size;
+        $if ($cslf.kind == 2) {
+            $var: uint64 guided <- rem / ($cslf.num_threads * 2);
+            $if (guided > take) { take <- guided; }
+        }
+        $if (take > rem) { take <- rem; }
+        $cslf.cursor <- $cslf.cursor + take;
+        $ret take;
+    }
+}
+
+# --- Go Concurrency Patterns (errgroup, singleflight, select, fan-out) ---
+
+$struct: GoErrGroup {
+    uint64 active;
+    int64  first_err;
+    bool   cancelled;
+    uint64 limit;
+}
+
+$impl: GoErrGroup {
+    $fn: new(limit: uint64) -> GoErrGroup {
+        $ret GoErrGroup { active: 0, first_err: 0, cancelled: false, limit: limit };
+    }
+
+    $mtd: try_go() -> bool {
+        $if ($cslf.limit > 0 && $cslf.active >= $cslf.limit) { $ret false; }
+        $cslf.active <- $cslf.active + 1;
+        $ret true;
+    }
+
+    $mtd: done(err_code: int64) -> bool {
+        $if ($cslf.active > 0) { $cslf.active <- $cslf.active - 1; }
+        $if (err_code != 0 && $cslf.first_err == 0) {
+            $cslf.first_err <- err_code;
+            $cslf.cancelled <- true;
+        }
+        $ret $cslf.active == 0;
+    }
+}
+
+$struct: _CspgSfCall {
+    str    key;
+    uint64 waiters;
+    bool   in_flight;
+    int64  result;
+}
+
+$struct: GoSingleflightGroup {
+    $list[_CspgSfCall] calls;
+    uint64 deduplicated;
+}
+
+$impl: GoSingleflightGroup {
+    $fn: new() -> GoSingleflightGroup {
+        $ret GoSingleflightGroup { calls: [], deduplicated: 0 };
+    }
+
+    $mtd: do_enter(key: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.calls.len()) {
+            $if ($cslf.calls[i].key == key && $cslf.calls[i].in_flight) {
+                $cslf.calls[i].waiters <- $cslf.calls[i].waiters + 1;
+                $cslf.deduplicated <- $cslf.deduplicated + 1;
+                $ret false;
+            }
+            i <- i + 1;
+        }
+        $cslf.calls.push(_CspgSfCall { key: key, waiters: 1, in_flight: true, result: 0 });
+        $ret true;
+    }
+
+    $mtd: complete(key: str, val: int64) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.calls.len()) {
+            $if ($cslf.calls[i].key == key && $cslf.calls[i].in_flight) {
+                $cslf.calls[i].in_flight <- false;
+                $cslf.calls[i].result <- val;
+                $ret $cslf.calls[i].waiters;
+            }
+            i <- i + 1;
+        }
+        $ret 0;
+    }
+}
+
+$struct: GoSelectCasePermuter {
+    uint64 prng_state;
+    uint64 polls;
+}
+
+$impl: GoSelectCasePermuter {
+    $fn: new(seed: uint64) -> GoSelectCasePermuter {
+        $var: uint64 s <- seed;
+        $if (s == 0) { s <- 0x9E3779B97F4A7C15; }
+        $ret GoSelectCasePermuter { prng_state: s, polls: 0 };
+    }
+
+    $mtd: pick_ready_case(ready_flags: $list[bool]) -> int64 {
+        $var: uint64 n <- ready_flags.len();
+        $if (n == 0) { $ret -1; }
+        $cslf.prng_state <- ($cslf.prng_state * 6364136223846793005) + 1442695040888963407;
+        $cslf.polls <- $cslf.polls + 1;
+        $var: uint64 start <- ($cslf.prng_state >> 32) % n;
+        $var: uint64 offset <- 0;
+        $while (offset < n) {
+            $var: uint64 idx <- (start + offset) % n;
+            $if (ready_flags[idx]) {
+                $ret idx $as int64;
+            }
+            offset <- offset + 1;
+        }
+        $ret -1;
+    }
+}
+
+$struct: GoFanOutPipeline {
+    uint64 num_workers;
+    $list[int64] input_chan;
+    $list[int64] output_chan;
+    bool   closed;
+}
+
+$impl: GoFanOutPipeline {
+    $fn: new(num_workers: uint64) -> GoFanOutPipeline {
+        $ret GoFanOutPipeline {
+            num_workers: num_workers,
+            input_chan: [],
+            output_chan: [],
+            closed: false,
+        };
+    }
+
+    $mtd: send_input(val: int64) -> bool {
+        $if ($cslf.closed) { $ret false; }
+        $cslf.input_chan.push(val);
+        $ret true;
+    }
+
+    $mtd: run_stage(multiplier: int64) -> uint64 {
+        $var: uint64 processed <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.input_chan.len()) {
+            $cslf.output_chan.push($cslf.input_chan[i] * multiplier);
+            processed <- processed + 1;
+            i <- i + 1;
+        }
+        $cslf.input_chan <- [];
+        $ret processed;
+    }
+}
+
+# --- Rust Rayon, Crossbeam, Actix & Flume ---
+
+$struct: RayonSplitThief {
+    uint64 range_start;
+    uint64 range_end;
+    uint64 min_len;
+    uint64 splits;
+}
+
+$impl: RayonSplitThief {
+    $fn: new(start: uint64, end_idx: uint64, min_len: uint64) -> RayonSplitThief {
+        $ret RayonSplitThief {
+            range_start: start,
+            range_end: end_idx,
+            min_len: min_len,
+            splits: 0,
+        };
+    }
+
+    $mtd: can_split() -> bool {
+        $ret ($cslf.range_end - $cslf.range_start) > $cslf.min_len;
+    }
+
+    $mtd: split_right_half() -> RayonSplitThief {
+        $var: uint64 len <- $cslf.range_end - $cslf.range_start;
+        $var: uint64 mid <- $cslf.range_start + (len / 2);
+        $var: uint64 old_end <- $cslf.range_end;
+        $cslf.range_end <- mid;
+        $cslf.splits <- $cslf.splits + 1;
+        $ret RayonSplitThief::new(mid, old_end, $cslf.min_len);
+    }
+}
+
+$struct: CrossbeamArrayChannel {
+    uint64 capacity;
+    uint64 head;
+    uint64 tail;
+    uint64 count;
+    bool   disconnected;
+    $list[int64] slots;
+}
+
+$impl: CrossbeamArrayChannel {
+    $fn: new(capacity: uint64) -> CrossbeamArrayChannel {
+        $var: uint64 cap <- capacity;
+        $if (cap == 0) { cap <- 1; }
+        $var: $list[int64] s <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) {
+            s.push(0);
+            i <- i + 1;
+        }
+        $ret CrossbeamArrayChannel {
+            capacity: cap,
+            head: 0,
+            tail: 0,
+            count: 0,
+            disconnected: false,
+            slots: s,
+        };
+    }
+
+    $mtd: try_send(val: int64) -> bool {
+        $if ($cslf.disconnected || $cslf.count >= $cslf.capacity) { $ret false; }
+        $cslf.slots[$cslf.tail] <- val;
+        $cslf.tail <- ($cslf.tail + 1) % $cslf.capacity;
+        $cslf.count <- $cslf.count + 1;
+        $ret true;
+    }
+
+    $mtd: try_recv() -> int64 {
+        $if ($cslf.count == 0) { $ret -1; }
+        $var: int64 v <- $cslf.slots[$cslf.head];
+        $cslf.head <- ($cslf.head + 1) % $cslf.capacity;
+        $cslf.count <- $cslf.count - 1;
+        $ret v;
+    }
+}
+
+$struct: CrossbeamSelectOp {
+    $list[uint64] channel_ids;
+    $list[bool] ready;
+    uint64 selected_index;
+}
+
+$impl: CrossbeamSelectOp {
+    $fn: new() -> CrossbeamSelectOp {
+        $ret CrossbeamSelectOp { channel_ids: [], ready: [], selected_index: 0 };
+    }
+
+    $mtd: recv_arm(chan_id: uint64, is_ready: bool) -> uint64 {
+        $cslf.channel_ids.push(chan_id);
+        $cslf.ready.push(is_ready);
+        $ret $cslf.channel_ids.len() - 1;
+    }
+
+    $mtd: try_select() -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.ready.len()) {
+            $if ($cslf.ready[i]) {
+                $cslf.selected_index <- i;
+                $ret $cslf.channel_ids[i] $as int64;
+            }
+            i <- i + 1;
+        }
+        $ret -1;
+    }
+}
+
+$struct: ActixMailboxRouter {
+    uint64 capacity;
+    $list[int64] high_prio;
+    $list[int64] normal_prio;
+    bool   actor_stopped;
+}
+
+$impl: ActixMailboxRouter {
+    $fn: new(capacity: uint64) -> ActixMailboxRouter {
+        $ret ActixMailboxRouter {
+            capacity: capacity,
+            high_prio: [],
+            normal_prio: [],
+            actor_stopped: false,
+        };
+    }
+
+    $mtd: try_send(msg: int64, high: bool) -> bool {
+        $if ($cslf.actor_stopped) { $ret false; }
+        $if ($cslf.high_prio.len() + $cslf.normal_prio.len() >= $cslf.capacity) { $ret false; }
+        $if (high) {
+            $cslf.high_prio.push(msg);
+        } $else {
+            $cslf.normal_prio.push(msg);
+        }
+        $ret true;
+    }
+
+    $mtd: poll_next() -> int64 {
+        $if ($cslf.high_prio.len() > 0) {
+            $var: int64 m <- $cslf.high_prio[0];
+            $var: $list[int64] rest <- [];
+            $var: uint64 i <- 1;
+            $while (i < $cslf.high_prio.len()) {
+                rest.push($cslf.high_prio[i]);
+                i <- i + 1;
+            }
+            $cslf.high_prio <- rest;
+            $ret m;
+        }
+        $if ($cslf.normal_prio.len() > 0) {
+            $var: int64 m2 <- $cslf.normal_prio[0];
+            $var: $list[int64] rest2 <- [];
+            $var: uint64 j <- 1;
+            $while (j < $cslf.normal_prio.len()) {
+                rest2.push($cslf.normal_prio[j]);
+                j <- j + 1;
+            }
+            $cslf.normal_prio <- rest2;
+            $ret m2;
+        }
+        $ret -1;
+    }
+}
+
+$struct: FlumeMpmcQueue {
+    uint64 bound;
+    $list[int64] queue;
+    uint64 sender_count;
+    uint64 receiver_count;
+}
+
+$impl: FlumeMpmcQueue {
+    $fn: new(bound: uint64) -> FlumeMpmcQueue {
+        $ret FlumeMpmcQueue { bound: bound, queue: [], sender_count: 1, receiver_count: 1 };
+    }
+
+    $mtd: send(val: int64) -> bool {
+        $if ($cslf.receiver_count == 0) { $ret false; }
+        $if ($cslf.bound > 0 && $cslf.queue.len() >= $cslf.bound) { $ret false; }
+        $cslf.queue.push(val);
+        $ret true;
+    }
+
+    $mtd: recv() -> int64 {
+        $if ($cslf.queue.len() == 0) { $ret -1; }
+        $var: int64 v <- $cslf.queue[0];
+        $var: $list[int64] rest <- [];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.queue.len()) {
+            rest.push($cslf.queue[i]);
+            i <- i + 1;
+        }
+        $cslf.queue <- rest;
+        $ret v;
+    }
+}
+
+$fn: concurrency_concurrency_systems_polyglot_smoke_test() -> bool {
+    $var: CppStopTokenSource sts <- CppStopTokenSource::new();
+    sts.register_callback(1);
+    sts.register_callback(2);
+    $if (sts.request_stop() != 2 || sts.callbacks_fired != 2) { $ret false; }
+
+    $var: GoSingleflightGroup sf <- GoSingleflightGroup::new();
+    $if (!sf.do_enter("user:1") || sf.do_enter("user:1")) { $ret false; }
+    $if (sf.complete("user:1", 77) != 2) { $ret false; }
+
+    $var: RayonSplitThief left <- RayonSplitThief::new(0, 100, 10);
+    $var: RayonSplitThief right <- left.split_right_half();
+    $if (left.range_end != 50 || right.range_start != 50) { $ret false; }
+
+    $var: CrossbeamArrayChannel ch <- CrossbeamArrayChannel::new(2);
+    $if (!ch.try_send(5) || !ch.try_send(6) || ch.try_send(7)) { $ret false; }
+    $if (ch.try_recv() != 5 || ch.try_recv() != 6) { $ret false; }
+
+    $var: ActixMailboxRouter actix <- ActixMailboxRouter::new(4);
+    actix.try_send(1, false);
+    actix.try_send(99, true);
+    $if (actix.poll_next() != 99) { $ret false; }
+    $ret true;
+}
+
+$export: $all;

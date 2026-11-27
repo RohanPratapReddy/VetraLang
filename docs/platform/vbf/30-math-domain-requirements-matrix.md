@@ -25,8 +25,8 @@
 | modular residues and finite-field elements (`Z_m`, `GF(p)`, `GF(2^n)`) | number theory, NTT, coding and cryptography | added: operations with the modulus as operand (`addmod submod mulmod modexp modinv`), `clmul` and `clmulh` for `GF(2^n)`; the value is the unsigned residue |
 | exact rationals, decimals | exact sums, continued fractions, symbolic results | deferred: library level pair of integers over `gcd` (template in Section 4 of document 29); a primitive would need a canonical form rule per type, which is a separate design |
 | integers wider than 64 bits | RSA sized number theory, big combinatorial counts | deferred: the typing of `iN` above 64 exists for storage only; multi-limb arithmetic is library level over `umulhi` and `addc` |
-| vectors, tensors | linear algebra, transforms, convolution | built (document 27 vector types and 40 operations; tensors are library containers over vectors) |
-| polynomials | partial fractions, functional approximation, coding | template: coefficient arrays, Horner with `fma` |
+| vectors, tensors | linear algebra, transforms, convolution | built (document 27 vector types and 40 operations; tensors are library containers over vectors, stored in **UVCF** `Domain 6` / `Domain 0` with 8-byte header factoring `[Count:32 \| Value:32]` + `K*N`, optional `compressed=1` `1024×` cap) |
+| polynomials | partial fractions, functional approximation, coding | template: coefficient arrays (UVCF bulk runs), Horner with `fma` |
 | graphs, sets, relations, automata | discrete structures | out of scope of the byte format (data structures of the standard library) |
 
 # 2. Domain Matrix
@@ -81,7 +81,7 @@
 
 # 4. Structured Iteration
 
-Loops are block cycles (document 5); the loop carried values are header block parameters. The rule rows `loop.sum`, `loop.product`, `loop.scan`, `loop.recurrence`, `loop.limit` (document 29 Section 7.2) give the reverse rule and the checkpoint policy hooks (`store_all`, `recompute_all`, `binomial(k)`) as data. `canonical_dataflow` treats loops as outside its subset (functions with several blocks have no semantic hash); the unified form of a loop is deferred until a loop normal form is designed (induction variable canonicalization and loop-carried DAG hashing).
+Loops are block cycles (document 5); the loop carried values are header block parameters. The rule rows `loop.sum`, `loop.product`, `loop.scan`, `loop.recurrence`, `loop.limit` (document 29 Section 7.2) give the reverse rule and the checkpoint policy hooks (`store_all`, `recompute_all`, `binomial(k)`) as data. `canonical_dataflow` treats general loops as outside its legacy single-block subset (functions with several blocks have no legacy semantic hash); under the **Unified 64-Bit (8-Byte) Word Framing** (`0x23` Math/Science/Automata/Engines, `0x21` `D_32` Dtypes, `0x24` Fixed Constants `0x0000–0x00CF`, `Domain 26` subtype `3` `N=64` in UVCF), **Analytical Signature Capture & Direct DAG Construction** generalizes `SEMH`/`GRAD`/`VFIDX` beyond pure functions to `$cls`, `$struct`, `$piecewise`, `$pl`/`$ppl` pipelines, `$stmac`, and `$tensor`/`$poly` across all 4 `adv-math-calc` domains (`calculus/` gradients/integrals/limits/residues/ODE/PDE, `transforms/` Fourier/Laplace/Z/Mellin/Wavelet/NTT, `discrete/` difference eqs/sums/boolean/logic/proofs/sets/graphs, `math/` series/polys/linalg/optimization).
 
 # 5. Transform Kernels
 

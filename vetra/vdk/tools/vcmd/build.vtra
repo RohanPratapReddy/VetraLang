@@ -1,0 +1,274 @@
+$lang: 6;
+# ============================================================================
+# VETRA MAKEFILE (.vtramk / vetra make), PHASE-0 __mk_*__ & vetrac compile
+# File: vetra/vdk/tools/vcmd/build.vtra
+# Spec: /root/projects/Vetra/docs/cli/vetra-makefile-and-build-system.md
+# ============================================================================
+
+$import: ../vetrac/engine_controls/engine_controls::{ DunderEvaluator, BuildProfileConfig, BuildProfileKind };
+$import: ../../vre/vlib/_base/crypto/crypto_hash_mac_kdf::{ Sha256Hasher };
+$import: ./core::{ CliExitCode, CliToolError, CliGlobalFlags };
+
+# ============================================================================
+# 1. MAKEFILE & DAG ERROR BAND (ERR_MK_001 .. ERR_MK_028)
+# ============================================================================
+
+@error_band("E10540..E10569")
+$enum: MakeGraphError : uint16 {
+    OK         = 0,
+    ERR_MK_001 = 10540, ERR_MK_002 = 10541, ERR_MK_003 = 10542, ERR_MK_004 = 10543,
+    ERR_MK_005 = 10544, ERR_MK_006 = 10545, ERR_MK_007 = 10546, ERR_MK_008 = 10547,
+    ERR_MK_009 = 10548, ERR_MK_010 = 10549, ERR_MK_011 = 10550, ERR_MK_012 = 10551,
+    ERR_MK_013 = 10552, ERR_MK_014 = 10553, ERR_MK_015 = 10554, ERR_MK_016 = 10555,
+    ERR_MK_017 = 10556, ERR_MK_018 = 10557, ERR_MK_019 = 10558, ERR_MK_020 = 10559,
+    ERR_MK_021 = 10560, ERR_MK_022 = 10561, ERR_MK_023 = 10562, ERR_MK_024 = 10563,
+    ERR_MK_025 = 10564, ERR_MK_026 = 10565, ERR_MK_027 = 10566, ERR_MK_028 = 10567
+}
+
+# ============================================================================
+# 2. .vtramk VARIABLES, RULES, POOLS, CYCLE DETECTION & SHA-256 CACHE KEYS
+# ============================================================================
+
+$enum: MkVarFlavor : uint8 {
+    Simple      = 0, // :=
+    Recursive   = 1, // =
+    Conditional = 2, // ?=
+    Append      = 3  // +=
+}
+
+$enum: MkRuleKind : uint8 {
+    Target       = 0,
+    Pattern      = 1,
+    Phony        = 2,
+    OrderOnly    = 3,
+    Grouped      = 4,
+    Intermediate = 5
+}
+
+$struct: MkPool {
+    uint64 name_hash;
+    uint32 depth;
+    uint32 active;
+}
+
+$struct: MkRule {
+    uint32        id;
+    uint64        target_hash;
+    MkRuleKind    kind;
+    $list[uint32] deps;
+    uint32        pool_idx;
+    bool          restat;
+    $list[uint8]  cmd_bytes;
+}
+
+$struct: RuleOutcome {
+    uint32       rule_id;
+    bool         rebuilt;
+    bool         unchanged_restat;
+    $list[uint8] cache_key32;
+}
+
+$struct: MkBuildGraph {
+    DunderEvaluator ev;
+    $list[MkRule]   rules;
+    $list[MkPool]   pools;
+    uint32          jobs;
+    bool            phase0_done;
+}
+
+$impl: MkBuildGraph {
+    $fn: new(jobs: uint32) -> MkBuildGraph {
+        $ret MkBuildGraph {
+            ev: DunderEvaluator::new(),
+            rules: [],
+            pools: [],
+            jobs: jobs,
+            phase0_done: false
+        };
+    }
+
+    $mtd: parse_phase0_dunders(dunders: &$list[$list[uint8]]) -> Result[bool, MakeGraphError] {
+        $var: uint64 i <- 0;
+        $while (i < dunders.len()) {
+            $if ($cslf.ev.apply_control(&dunders[i], 1).is_err()) {
+                $ret Result[bool, MakeGraphError]::Err(MakeGraphError::ERR_MK_001);
+            }
+            i <- i + 1;
+        }
+        $cslf.ev.lock_engine();
+        $cslf.phase0_done <- true;
+        $ret Result[bool, MakeGraphError]::Ok(true);
+    }
+
+    $mtd: add_rule(r: MkRule) -> void {
+        $cslf.rules.push(r);
+    }
+
+    # Returns Some(cycle_node_ids) when a cycle exists, None when acyclic
+    $mtd: detect_cycle() -> Option[$list[uint32]] {
+        $var: uint64 n <- $cslf.rules.len();
+        $var: $list[uint8] color <- []; // 0=white, 1=gray, 2=black
+        $var: uint64 i <- 0;
+        $while (i < n) { color.push(0); i <- i + 1; }
+        i <- 0;
+        $while (i < n) {
+            $if (color[i] == 0) {
+                $var: $list[uint32] stack <- [i as uint32];
+                $while (stack.len() > 0) {
+                    $var: uint32 u <- stack[stack.len() - 1];
+                    $if (color[u as uint64] == 0) {
+                        color[u as uint64] <- 1;
+                        $var: $list[uint32] deps <- $cslf.rules[u as uint64].deps;
+                        $var: uint64 di <- 0;
+                        $while (di < deps.len()) {
+                            $var: uint32 v <- deps[di];
+                            $if ((v as uint64) < n) {
+                                $if (color[v as uint64] == 1) {
+                                    $ret Option[$list[uint32]]::Some([u, v]);
+                                }
+                                $if (color[v as uint64] == 0) {
+                                    stack.push(v);
+                                }
+                            }
+                            di <- di + 1;
+                        }
+                    } $else {
+                        color[u as uint64] <- 2;
+                        stack.pop();
+                    }
+                }
+            }
+            i <- i + 1;
+        }
+        $ret Option[$list[uint32]]::None;
+    }
+
+    $mtd: compute_rule_cache_key(rule_idx: uint64) -> $list[uint8] {
+        $var: MkRule r <- $cslf.rules[rule_idx];
+        $var: $list[uint8] inp <- r.cmd_bytes;
+        inp.push((r.target_hash & 0xFF) as uint8);
+        inp.push(((r.target_hash >> 8) & 0xFF) as uint8);
+        $ret Sha256Hasher::oneshot(&inp);
+    }
+
+    $mtd: schedule_rules_async() -> Result[$list[RuleOutcome], MakeGraphError] {
+        $if ($cslf.detect_cycle().is_some()) {
+            $ret Result[$list[RuleOutcome], MakeGraphError]::Err(MakeGraphError::ERR_MK_003);
+        }
+        $var: $list[RuleOutcome] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.rules.len()) {
+            $var: $list[uint8] ck <- $cslf.compute_rule_cache_key(i);
+            out.push(RuleOutcome {
+                rule_id: $cslf.rules[i].id,
+                rebuilt: true,
+                unchanged_restat: $cslf.rules[i].restat,
+                cache_key32: ck
+            });
+            i <- i + 1;
+        }
+        $ret Result[$list[RuleOutcome], MakeGraphError]::Ok(out);
+    }
+}
+
+# ============================================================================
+# 3. $BuildGraphFSM ($stmac: build_graph_fsm)
+# ============================================================================
+
+$struct: $state_mk_discover   { uint32 candidates; }
+$struct: $state_mk_phase0     { uint64 dunder_mask; }
+$struct: $state_mk_parse_dsl  { uint64 rule_count; }
+$struct: $state_mk_dag_check  { bool acyclic; }
+$struct: $state_mk_scheduling { uint32 active_jobs; }
+$struct: $state_mk_complete   { uint64 rebuilt_count; }
+$struct: $state_mk_fault      { uint16 err_code; }
+
+$stmac: build_graph_fsm {
+    $init: $state_mk_discover;
+    $state_mk_discover   -> $state_mk_phase0     : vtramk_found();
+    $state_mk_phase0     -> $state_mk_parse_dsl  : phase0_dunders_locked();
+    $state_mk_phase0     -> $state_mk_fault      : phase0_dunder_error();
+    $state_mk_parse_dsl  -> $state_mk_dag_check  : dsl_parsed();
+    $state_mk_dag_check  -> $state_mk_scheduling : dag_acyclic();
+    $state_mk_dag_check  -> $state_mk_fault      : cycle_detected();
+    $state_mk_scheduling -> $state_mk_complete   : all_rules_settled();
+}
+
+# ============================================================================
+# 4. `vetrac compile` / `vetra build` / `emit-*` DRIVER (§3)
+# ============================================================================
+
+$enum: EmitKind : uint8 {
+    Vbf        = 0,
+    Dcvbf      = 1,
+    Vbfs       = 2,
+    Vmar       = 3,
+    Obj        = 4,
+    Asm        = 5,
+    LlvmIr     = 6,
+    VlibStatic = 7,
+    VlibModule = 8
+}
+
+$struct: CompileOptions {
+    EmitKind         emit;
+    BuildProfileKind profile;
+    bool             fat_bundle;
+    bool             seal_after_link;
+    bool             sanitize_addr;
+    uint32           opt_level;
+}
+
+$impl: CompileOptions {
+    $fn: defaults() -> CompileOptions {
+        $ret CompileOptions {
+            emit: EmitKind::Vbf,
+            profile: BuildProfileKind::Debug,
+            fat_bundle: false,
+            seal_after_link: false,
+            sanitize_addr: false,
+            opt_level: 0
+        };
+    }
+}
+
+$fn: run_make(graph: &mut MkBuildGraph, dunders: &$list[$list[uint8]]) -> Result[CliExitCode, CliToolError] {
+    $if (graph.parse_phase0_dunders(dunders).is_err()) {
+        $ret Result[CliExitCode, CliToolError]::Err(CliToolError::ERR_CLI_MAKE_NO_VTRAMK);
+    }
+    $if (graph.schedule_rules_async().is_err()) {
+        $ret Result[CliExitCode, CliToolError]::Err(CliToolError::ERR_CLI_MAKE_CYCLE);
+    }
+    $ret Result[CliExitCode, CliToolError]::Ok(CliExitCode::OK);
+}
+
+$fn: run_compile(opts: &CompileOptions, src_len: uint64) -> Result[CliExitCode, CliToolError] {
+    $if (src_len == 0) {
+        $ret Result[CliExitCode, CliToolError]::Err(CliToolError::ERR_CLI_COMPILE_EMIT_ERR);
+    }
+    $var: BuildProfileConfig bp <- BuildProfileConfig::resolve(opts.profile, 6);
+    $if (bp.lang_version != 6) {
+        $ret Result[CliExitCode, CliToolError]::Err(CliToolError::ERR_CLI_COMPILE_EMIT_ERR);
+    }
+    $ret Result[CliExitCode, CliToolError]::Ok(CliExitCode::OK);
+}
+
+$fn: vcmd_make_compile_smoke_test() -> bool {
+    $var: MkBuildGraph g <- MkBuildGraph::new(4);
+    g.add_rule(MkRule { id: 0, target_hash: 11, kind: MkRuleKind::Target, deps: [], pool_idx: 0, restat: true, cmd_bytes: [99, 111, 109, 112] });
+    g.add_rule(MkRule { id: 1, target_hash: 22, kind: MkRuleKind::Target, deps: [0], pool_idx: 0, restat: false, cmd_bytes: [108, 105, 110, 107] });
+    $var: $list[uint8] mk_prof <- [95,95,109,107,95,112,114,111,102,105,108,101,95,95]; // __mk_profile__
+    $if (run_make(&mut g, &[mk_prof]).is_err()) { $ret false; }
+
+    # Verify cycle detection
+    $var: MkBuildGraph cyc <- MkBuildGraph::new(2);
+    cyc.add_rule(MkRule { id: 0, target_hash: 1, kind: MkRuleKind::Target, deps: [1], pool_idx: 0, restat: false, cmd_bytes: [97] });
+    cyc.add_rule(MkRule { id: 1, target_hash: 2, kind: MkRuleKind::Target, deps: [0], pool_idx: 0, restat: false, cmd_bytes: [98] });
+    $if (cyc.detect_cycle().is_none()) { $ret false; }
+
+    $var: CompileOptions copts <- CompileOptions::defaults();
+    $ret run_compile(&copts, 128).is_ok();
+}
+
+$export: $all;
+

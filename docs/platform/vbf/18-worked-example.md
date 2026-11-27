@@ -17,7 +17,8 @@
 8. [The Real Module `convert.vtra`](#8-the-real-module-convertvtra)
 9. [Verification Status](#9-verification-status)
 10. [Lowering Sketch](#10-lowering-sketch)
-11. [Cross-Links](#11-cross-links)
+11. [Unified 64-Bit Word Framing and UVCF Mapping](#11-unified-64-bit-word-framing-and-uvcf-mapping)
+12. [Cross-Links](#12-cross-links)
 
 ---
 
@@ -469,6 +470,13 @@ No second independent implementation of the encoder exists (the decoder is indep
 
 For `x86_64-unknown-linux-gnu`: variant selection finds none; LIR for one function with four blocks; the two derived parameters of `bb1` become two virtual registers with parallel copies on the edges from `bb0` and `bb2`; `brcmp.slt` selects a compare-and-branch directly (no flag-producing `icmp` to match); `add.wrap` and `add.i` select 32-bit adds (the immediate form maps to an add with an immediate); the return places the value in the ABI return register. For `aarch64-apple-darwin` the same VBF yields the AArch64 equivalent under AAPCS64. Assembly listings belong to the architecture documents.
 
-# 11. Cross-Links
+# 11. Unified 64-Bit Word Framing and UVCF Mapping
+
+While the 156-byte `demo_sum` and 1725-byte `convert.vtra` modules above remain the exact legacy v2.0 compact byte-stream baselines, the **Unified 64-Bit (8-Byte) Word Framing** (`operational-bytecodes-v14.xlsx` `Header Classifier` & `VBF & DCVBF Spec` Tables 1 & 4–12) frames each instruction as `[Byte 7 Classifier:8 | Bytes 6..4 Header:24 | Bytes 3..0 Payload/IDs:32]` (`0xCC_HHHHHH_PPPPPPPP` in [`17-textual-form-vbfs.md`](17-textual-form-vbfs.md)):
+
+- **`demo_sum` in 64-bit words**: All 7 instructions of `@e0` (`iconst.32`, `br`, `brcmp.slt`, `add.wrap`, `add.i`, `br`, `ret`) map into Consolidated System Domain `0x20` (Core/ALU/Control/Containers), with `%t0` (`i32`) typed in `0x21` (`D_32` Dtypes) and constant `#0`/`#1` references in `0x24` (Fixed Constants `0x0000–0x00CF`).
+- **UVCF bulk storage**: When `demo_sum`'s 7-word `FLOW` body (or `convert.vtra`'s 399-instruction `FLOW`, `CNST`/`DATA`, or `INOD`/`ELNK` DAG arrays) is stored in a **UVCF** segment ([`../../conventions/unified-value-container-format.md`](../../conventions/unified-value-container-format.md)), it uses **Domain 26 subtype 3 (`N=64`)** with 8-byte header factoring (`[Count:32 | Value:32]` + `K*N` payload, e.g. `K=7` words = `56` payload bytes + `8`-byte header + `B`-bit count). Compressed bulk segments set `compressed=1` (`[codec:16][raw_length:64][frame]`, subject to the `1024×` ratio cap).
+
+# 12. Cross-Links
 
 [`3-container-header-and-section-table.md`](3-container-header-and-section-table.md) · [`4-pools-types-and-symbol-tables.md`](4-pools-types-and-symbol-tables.md) · [`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md) · [`6-operation-set.md`](6-operation-set.md) · [`10-integrity-hashes-and-seal-binding.md`](10-integrity-hashes-and-seal-binding.md) · [`11-compression-and-size-analysis.md`](11-compression-and-size-analysis.md) · [`17-textual-form-vbfs.md`](17-textual-form-vbfs.md) · [`20-conformance-and-test-plan.md`](20-conformance-and-test-plan.md) · [`../dcvbf/16-test-vectors-and-worked-example.md`](../dcvbf/16-test-vectors-and-worked-example.md) · [`../seal/9-test-vectors-and-worked-example.md`](../seal/9-test-vectors-and-worked-example.md)

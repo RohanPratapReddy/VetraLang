@@ -1,0 +1,260 @@
+$lang: 6;
+$import: ./core;
+# ============================================================================
+# VETRA ORM, SQL AST BUILDER & MIGRATION DAG (db/orm_migrations.vtra)
+# ============================================================================
+
+$struct: _DomColumnDef {
+    str          name;
+    DbColumnType dtype;
+    bool         primary_key;
+    bool         nullable;
+}
+
+$struct: _DomTableDef {
+    str                   table_name;
+    $list[_DomColumnDef]  columns;
+}
+
+$struct: OrmTableSchemaRegistry {
+    $list[_DomTableDef] tables;
+}
+
+$impl: OrmTableSchemaRegistry {
+    $fn: new() -> OrmTableSchemaRegistry {
+        $ret OrmTableSchemaRegistry { tables: [] };
+    }
+
+    $mtd: register_table(table_name: str) -> uint64 {
+        $cslf.tables.push(_DomTableDef { table_name: table_name, columns: [] });
+        $ret $cslf.tables.len();
+    }
+
+    $mtd: add_column(table_name: str, col_name: str, dtype: DbColumnType, pk: bool, nullable: bool) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.tables.len()) {
+            $if ($cslf.tables[i].table_name == table_name) {
+                $cslf.tables[i].columns.push(_DomColumnDef {
+                    name: col_name,
+                    dtype: dtype,
+                    primary_key: pk,
+                    nullable: nullable
+                });
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: column_count(table_name: str) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.tables.len()) {
+            $if ($cslf.tables[i].table_name == table_name) {
+                $ret $cslf.tables[i].columns.len();
+            }
+            i <- i + 1;
+        }
+        $ret 0;
+    }
+}
+
+$struct: SqlAstQueryBuilder {
+    str        table_name;
+    $list[str] select_cols;
+    $list[str] where_clauses;
+    $list[str] order_cols;
+    int64      limit_rows;
+}
+
+$impl: SqlAstQueryBuilder {
+    $fn: from_table(table_name: str) -> SqlAstQueryBuilder {
+        $ret SqlAstQueryBuilder {
+            table_name: table_name,
+            select_cols: [],
+            where_clauses: [],
+            order_cols: [],
+            limit_rows: -1
+        };
+    }
+
+    $mtd: select_col(col: str) -> uint64 {
+        $cslf.select_cols.push(col);
+        $ret $cslf.select_cols.len();
+    }
+
+    $mtd: where_eq(predicate: str) -> uint64 {
+        $cslf.where_clauses.push(predicate);
+        $ret $cslf.where_clauses.len();
+    }
+
+    $mtd: order_by(col: str) -> uint64 {
+        $cslf.order_cols.push(col);
+        $ret $cslf.order_cols.len();
+    }
+
+    $mtd: limit(n: int64) -> int64 {
+        $cslf.limit_rows <- n;
+        $ret $cslf.limit_rows;
+    }
+}
+
+$struct: _DomEntityEntry {
+    str    entity_type;
+    uint64 pk_id;
+    uint32 version;
+    bool   dirty;
+}
+
+$struct: UnitOfWorkIdentityMap {
+    $list[_DomEntityEntry] entries;
+}
+
+$impl: UnitOfWorkIdentityMap {
+    $fn: new() -> UnitOfWorkIdentityMap {
+        $ret UnitOfWorkIdentityMap { entries: [] };
+    }
+
+    $mtd: attach(entity_type: str, pk_id: uint64, version: uint32) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].entity_type == entity_type && $cslf.entries[i].pk_id == pk_id) {
+                $ret i;
+            }
+            i <- i + 1;
+        }
+        $cslf.entries.push(_DomEntityEntry {
+            entity_type: entity_type,
+            pk_id: pk_id,
+            version: version,
+            dirty: false
+        });
+        $ret $cslf.entries.len() - 1;
+    }
+
+    $mtd: mark_dirty(entity_type: str, pk_id: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].entity_type == entity_type && $cslf.entries[i].pk_id == pk_id) {
+                $cslf.entries[i].dirty <- true;
+                $cslf.entries[i].version <- $cslf.entries[i].version + 1;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: dirty_count() -> uint64 {
+        $var: uint64 cnt <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].dirty) {
+                cnt <- cnt + 1;
+            }
+            i <- i + 1;
+        }
+        $ret cnt;
+    }
+}
+
+$struct: RelationshipEagerLoader {
+    $list[uint64] parent_ids;
+    $list[str]    rel_names;
+    uint64        batch_queries_issued;
+}
+
+$impl: RelationshipEagerLoader {
+    $fn: new() -> RelationshipEagerLoader {
+        $ret RelationshipEagerLoader { parent_ids: [], rel_names: [], batch_queries_issued: 0 };
+    }
+
+    $mtd: enqueue_parent(parent_id: uint64, rel_name: str) -> uint64 {
+        $cslf.parent_ids.push(parent_id);
+        $cslf.rel_names.push(rel_name);
+        $ret $cslf.parent_ids.len();
+    }
+
+    $mtd: flush_selectin_batch() -> uint64 {
+        $if ($cslf.parent_ids.len() == 0) {
+            $ret 0;
+        }
+        $var: uint64 loaded <- $cslf.parent_ids.len();
+        $cslf.parent_ids <- [];
+        $cslf.rel_names <- [];
+        $cslf.batch_queries_issued <- $cslf.batch_queries_issued + 1;
+        $ret loaded;
+    }
+}
+
+$struct: _DomMigRev {
+    str  rev_id;
+    str  down_rev;
+    bool applied;
+}
+
+$struct: AlembicMigrationDag {
+    $list[_DomMigRev] revisions;
+}
+
+$impl: AlembicMigrationDag {
+    $fn: new() -> AlembicMigrationDag {
+        $ret AlembicMigrationDag { revisions: [] };
+    }
+
+    $mtd: add_revision(rev_id: str, down_rev: str) -> uint64 {
+        $cslf.revisions.push(_DomMigRev { rev_id: rev_id, down_rev: down_rev, applied: false });
+        $ret $cslf.revisions.len();
+    }
+
+    $mtd: upgrade_all() -> uint64 {
+        $var: uint64 applied_now <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.revisions.len()) {
+            $if (!$cslf.revisions[i].applied) {
+                $cslf.revisions[i].applied <- true;
+                applied_now <- applied_now + 1;
+            }
+            i <- i + 1;
+        }
+        $ret applied_now;
+    }
+
+    $mtd: head_revision() -> str {
+        $if ($cslf.revisions.len() == 0) {
+            $ret "";
+        }
+        $ret $cslf.revisions[$cslf.revisions.len() - 1].rev_id;
+    }
+}
+
+$fn: db_orm_migrations_smoke_test() -> bool {
+    $var: OrmTableSchemaRegistry reg <- OrmTableSchemaRegistry::new();
+    reg.register_table("orders");
+    reg.add_column("orders", "id", DbColumnType::Int64Type, true, false);
+    reg.add_column("orders", "total", DbColumnType::Float64Type, false, false);
+
+    $var: SqlAstQueryBuilder qb <- SqlAstQueryBuilder::from_table("orders");
+    qb.select_col("id");
+    qb.where_eq("total > 100");
+    qb.limit(25);
+
+    $var: UnitOfWorkIdentityMap uow <- UnitOfWorkIdentityMap::new();
+    uow.attach("Order", 10, 1);
+    uow.mark_dirty("Order", 10);
+
+    $var: RelationshipEagerLoader loader <- RelationshipEagerLoader::new();
+    loader.enqueue_parent(10, "items");
+    $var: uint64 loaded <- loader.flush_selectin_batch();
+
+    $var: AlembicMigrationDag dag <- AlembicMigrationDag::new();
+    dag.add_revision("0001_init", "");
+    dag.add_revision("0002_orders", "0001_init");
+    $var: uint64 up <- dag.upgrade_all();
+
+    $ret reg.column_count("orders") == 2 && qb.limit_rows == 25
+        && uow.dirty_count() == 1 && loaded == 1
+        && up == 2 && dag.head_revision() == "0002_orders";
+}
+
+$export: $all;

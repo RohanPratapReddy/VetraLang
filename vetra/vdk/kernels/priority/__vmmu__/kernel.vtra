@@ -1,0 +1,231 @@
+$lang: 6;
+# ============================================================================
+# VIRTUAL MMU DUNDER KERNEL (__stackpointer__, __addr_trans_table__, __addr_ref_table__)
+# Location: vetra/vdk/kernels/priority/__vmmu__/kernel.vtra
+# Spec: memory-safety.md §8, dunder-variables-and-special-identifiers.md
+# ============================================================================
+
+$import: ../registry::{ DunderError, Phase0DunderRegistry };
+
+# ============================================================================
+# 1. ERROR CONSTANTS & TIER / COHERENCE TYPES
+# ============================================================================
+
+$const: uint16 ERR_VMMU_ECC_DUE_PAGE_RETIRED <- 8312;
+$const: uint16 ERR_VMMU_HOT_CKPT_PRETRIM    <- 8313;
+$const: uint16 ERR_VMMU_HOT_CKPT_SEAL_FAIL  <- 8314;
+
+$enum: VmmuTier : uint8 {
+    Tier0Cache   = 0,
+    Tier1Vram    = 1,
+    Tier2Dram    = 2,
+    Tier3Cxl     = 3,
+    Tier4Zram    = 4,
+    Tier5Storage = 5
+}
+
+$enum: ComputeNodeKind : uint8 {
+    CpuMesh = 0,
+    GpuMesh = 1,
+    MpuMesh = 2
+}
+
+$enum: PressureSignal : uint8 {
+    Normal  = 0,
+    Oom     = 1,
+    CpuFull = 2,
+    GpuFull = 3
+}
+
+# ============================================================================
+# 2. __addr_trans_table__ & __addr_ref_table__ ENTRIES
+# ============================================================================
+
+$struct: AddrTransEntry {
+    uint64          invariant_logical_vaddr;
+    VmmuTier        phys_tier;
+    ComputeNodeKind compute_node;
+    uint32          coherence_domain;
+    uint64          phys_ptr;
+    uint64          size_bytes;
+    uint64          epoch_gen;
+    bool            ecc_retired;
+}
+
+$struct: AddrRefEntry {
+    uint64          ref_slot;
+    uint64          logical_vaddr;
+    uint32          owner_scope;
+    ComputeNodeKind compute_affinity;
+    uint32          coherence_domain;
+    uint64          epoch_gen;
+    bool            valid_bit;
+}
+
+# ============================================================================
+# 3. __stackpointer__ + __addr_trans_table__ + __addr_ref_table__ KERNEL
+# ============================================================================
+
+$struct: VmmuKernel {
+    bool                 stackpointer_bound;
+    bool                 trans_table_bound;
+    bool                 ref_table_bound;
+    uint64               epoch_gen;
+    uint32               active_mover_clones;
+    uint64               compacted_bytes;
+    uint64               retired_ecc_pages;
+    uint64               boot_hot_ckpt_zone_bytes;
+    $list[AddrTransEntry] trans_table;
+    $list[AddrRefEntry]   ref_table;
+}
+
+$impl: VmmuKernel {
+    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[VmmuKernel, DunderError] {
+        $match: reg.bind_singleton("__stackpointer__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => { $ret Result[VmmuKernel, DunderError]::Err(e); },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $match: reg.bind_singleton("__addr_trans_table__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => { $ret Result[VmmuKernel, DunderError]::Err(e); },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $match: reg.bind_singleton("__addr_ref_table__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => { $ret Result[VmmuKernel, DunderError]::Err(e); },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $ret Result[VmmuKernel, DunderError]::Ok(VmmuKernel {
+            stackpointer_bound:       true,
+            trans_table_bound:        true,
+            ref_table_bound:          true,
+            epoch_gen:                1,
+            active_mover_clones:      1,
+            compacted_bytes:          0,
+            retired_ecc_pages:        0,
+            boot_hot_ckpt_zone_bytes: 0,
+            trans_table:              $list[AddrTransEntry]::new(),
+            ref_table:                $list[AddrRefEntry]::new()
+        });
+    }
+
+    $fn: map_logical_block(
+        $cslf,
+        logical_vaddr: uint64,
+        tier: VmmuTier,
+        node: ComputeNodeKind,
+        phys_ptr: uint64,
+        size_bytes: uint64,
+        owner_scope: uint32
+    ) -> uint64 {
+        $cslf.trans_table.push(AddrTransEntry {
+            invariant_logical_vaddr: logical_vaddr,
+            phys_tier:               tier,
+            compute_node:            node,
+            coherence_domain:        1,
+            phys_ptr:                phys_ptr,
+            size_bytes:              size_bytes,
+            epoch_gen:               $cslf.epoch_gen,
+            ecc_retired:             false
+        });
+        $var: uint64 rslot <- $cslf.ref_table.len() + 1;
+        $cslf.ref_table.push(AddrRefEntry {
+            ref_slot:         rslot,
+            logical_vaddr:    logical_vaddr,
+            owner_scope:      owner_scope,
+            compute_affinity: node,
+            coherence_domain: 1,
+            epoch_gen:        $cslf.epoch_gen,
+            valid_bit:        true
+        });
+        $ret rslot;
+    }
+
+    # Wait-free compaction + elastic spill/recall keeping logical_vaddr 100% invariant
+    $fn: elastic_compact_and_spill($cslf, logical_vaddr: uint64, new_tier: VmmuTier, new_phys_ptr: uint64, sig: PressureSignal) -> bool {
+        $if (sig != PressureSignal::Normal && $cslf.active_mover_clones < 16) {
+            $cslf.active_mover_clones <- $cslf.active_mover_clones * 2;
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.trans_table.len()) {
+            $var: AddrTransEntry t <- $cslf.trans_table[i];
+            $if (t.invariant_logical_vaddr == logical_vaddr && (!t.ecc_retired)) {
+                t.phys_tier <- new_tier;
+                t.phys_ptr <- new_phys_ptr;
+                $cslf.trans_table[i] <- t;
+                $cslf.compacted_bytes <- $cslf.compacted_bytes + t.size_bytes;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    # ECC CE/DUE page retirement + parity failover (E8312)
+    $fn: retire_ecc_page($cslf, logical_vaddr: uint64, failover_ptr: uint64) -> Result[bool, uint16] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.trans_table.len()) {
+            $var: AddrTransEntry t <- $cslf.trans_table[i];
+            $if (t.invariant_logical_vaddr == logical_vaddr) {
+                t.ecc_retired <- true;
+                t.phys_ptr <- failover_ptr;
+                $cslf.trans_table[i] <- t;
+                $cslf.retired_ecc_pages <- $cslf.retired_ecc_pages + 1;
+                $ret Result[bool, uint16]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, uint16]::Err(ERR_VMMU_ECC_DUE_PAGE_RETIRED);
+    }
+
+    # Pre-trim dead gaps for O(1) atomic overwrite in $boot_hot_ckpt_zone
+    $fn: pretrim_hot_checkpoint_zone($cslf) -> uint64 {
+        $var: uint64 live_bytes <- 0;
+        $for (t in $cslf.trans_table) {
+            $if (!t.ecc_retired) {
+                live_bytes <- live_bytes + t.size_bytes;
+            }
+        }
+        $cslf.boot_hot_ckpt_zone_bytes <- live_bytes;
+        $ret live_bytes;
+    }
+
+    $fn: sync_ebr_epoch($cslf, new_epoch: uint64) -> uint64 {
+        $cslf.epoch_gen <- new_epoch;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.trans_table.len()) {
+            $var: AddrTransEntry t <- $cslf.trans_table[i];
+            t.epoch_gen <- new_epoch;
+            $cslf.trans_table[i] <- t;
+            i <- i + 1;
+        }
+        $var: uint64 j <- 0;
+        $while (j < $cslf.ref_table.len()) {
+            $var: AddrRefEntry r <- $cslf.ref_table[j];
+            r.epoch_gen <- new_epoch;
+            $cslf.ref_table[j] <- r;
+            j <- j + 1;
+        }
+        $ret new_epoch;
+    }
+}
+
+# ============================================================================
+# 4. FORMAL $stmac: vmmu_compaction_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_vmmu_steady       { uint64 epoch_gen; }
+$struct: $state_vmmu_compacting   { uint32 mover_clones; }
+$struct: $state_vmmu_spilling     { VmmuTier target_tier; }
+$struct: $state_vmmu_ecc_failover { uint64 retired_pages; }
+$struct: $state_vmmu_hot_ckpt     { uint64 zone_bytes; }
+
+$stmac: vmmu_compaction_fsm {
+    $init: $state_vmmu_steady;
+    $state_vmmu_steady       -> $state_vmmu_compacting   : begin_waitfree_compaction();
+    $state_vmmu_compacting   -> $state_vmmu_spilling     : elastic_tier_spill();
+    $state_vmmu_spilling     -> $state_vmmu_steady       : commit_invariant_mapping();
+    $state_vmmu_steady       -> $state_vmmu_ecc_failover : ecc_due_detected();
+    $state_vmmu_ecc_failover -> $state_vmmu_steady       : parity_failover_complete();
+    $state_vmmu_steady       -> $state_vmmu_hot_ckpt     : pretrim_boot_hot_ckpt();
+    $state_vmmu_hot_ckpt     -> $state_vmmu_steady       : atomic_ckpt_overwrite();
+}
+

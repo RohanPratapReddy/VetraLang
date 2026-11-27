@@ -1,0 +1,153 @@
+$lang: 6;
+# ============================================================================
+# RING-0 PLACEMENT DECISION CONTROLLER (__vctrl__)
+# Location: vetra/vdk/kernels/priority/__vctrl__/kernel.vtra
+# Spec: /root/projects/Vetra/docs/conventions/dunder-variables-and-special-identifiers.md
+# ============================================================================
+
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, TRIGGER_TARGET_VCTRL
+};
+
+# ============================================================================
+# 1. PLACEMENT TARGETS & SIGNED ORDER TYPES
+# ============================================================================
+
+$enum: ComputePool : uint8 {
+    CpuPool = 0,
+    GpuQueue = 1,
+    NpuMpuQueue = 2
+}
+
+$enum: MemoryTierHint : uint8 {
+    Tier0Cache   = 0,
+    Tier1Vram    = 1,
+    Tier2Dram    = 2,
+    Tier3Cxl     = 3,
+    Tier4Zram    = 4,
+    Tier5Storage = 5
+}
+
+$struct: DeviceTelemetry {
+    uint8 cpu_load_pct;
+    uint8 gpu_load_pct;
+    uint8 vram_used_pct;
+    uint8 dram_used_pct;
+    bool  gpu_available;
+    bool  npu_available;
+}
+
+$struct: PlacementOrder {
+    uint64         order_id;
+    uint64         work_node_id;
+    ComputePool    target_pool;
+    MemoryTierHint target_tier;
+    uint64         epoch_salt;
+    uint64         signature;
+    bool           rejected;
+}
+
+$fn: sign_placement_order(order_id: uint64, work_node_id: uint64, pool: ComputePool, tier: MemoryTierHint, epoch_salt: uint64) -> uint64 {
+    $var: uint64 h <- (order_id * 0x9E37_79B9_7F4A_7C15) ^ (work_node_id * 0xBF58_476D_1CE4_E5B9);
+    h <- h ^ (((pool as uint64) << 8) | (tier as uint64));
+    h <- h ^ (epoch_salt * 0x94D0_49BB_1331_11EB);
+    $if (h == 0) { h <- 1; }
+    $ret h;
+}
+
+# ============================================================================
+# 2. __vctrl__ RING-0 DECISION ENGINE
+# ============================================================================
+
+$struct: VctrlKernel {
+    bool   bound;
+    uint64 epoch_salt;
+    uint64 next_order_id;
+    uint64 issued_count;
+    uint64 rejected_count;
+}
+
+$impl: VctrlKernel {
+    $fn: bootstrap_singleton(reg: Phase0DunderRegistry, epoch_salt: uint64) -> Result[VctrlKernel, DunderError] {
+        $match: reg.bind_singleton("__vctrl__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[VctrlKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {
+                $ret Result[VctrlKernel, DunderError]::Ok(VctrlKernel {
+                    bound:          true,
+                    epoch_salt:     epoch_salt,
+                    next_order_id:  1,
+                    issued_count:   0,
+                    rejected_count: 0
+                });
+            }
+        }
+    }
+
+    $fn: decide_and_sign($cslf, work_node_id: uint64, prefer_gpu: bool, tel: DeviceTelemetry) -> Result[PlacementOrder, DunderError] {
+        $if (!$cslf.bound) {
+            $ret Result[PlacementOrder, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+        }
+        $var: ComputePool pool <- ComputePool::CpuPool;
+        $var: MemoryTierHint tier <- MemoryTierHint::Tier2Dram;
+
+        $if (prefer_gpu && tel.gpu_available && (tel.gpu_load_pct < 90) && (tel.vram_used_pct < 92)) {
+            pool <- ComputePool::GpuQueue;
+            tier <- MemoryTierHint::Tier1Vram;
+        } $else {
+            $if (tel.dram_used_pct >= 90) {
+                tier <- MemoryTierHint::Tier3Cxl;
+            }
+        }
+
+        $var: uint64 oid <- $cslf.next_order_id;
+        $cslf.next_order_id <- $cslf.next_order_id + 1;
+        $cslf.issued_count <- $cslf.issued_count + 1;
+        $var: uint64 sig <- sign_placement_order(oid, work_node_id, pool, tier, $cslf.epoch_salt);
+
+        $ret Result[PlacementOrder, DunderError]::Ok(PlacementOrder {
+            order_id:     oid,
+            work_node_id: work_node_id,
+            target_pool:  pool,
+            target_tier:  tier,
+            epoch_salt:   $cslf.epoch_salt,
+            signature:    sig,
+            rejected:     false
+        });
+    }
+
+    $fn: verify_order($cslf, order: PlacementOrder) -> Result[bool, DunderError] {
+        $var: uint64 expected <- sign_placement_order(
+            order.order_id, order.work_node_id, order.target_pool, order.target_tier, $cslf.epoch_salt
+        );
+        $if (order.signature != expected || order.rejected) {
+            $cslf.rejected_count <- $cslf.rejected_count + 1;
+            $ret Result[bool, DunderError]::Err(DunderError::E_VCTRL_ORDER_REJECTED);
+        }
+        $ret Result[bool, DunderError]::Ok(true);
+    }
+
+    $fn: trigger_target_mask($cslf) -> uint8 {
+        $ret TRIGGER_TARGET_VCTRL;
+    }
+}
+
+# ============================================================================
+# 3. FORMAL $stmac: vctrl_placement_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_vctrl_idle       { uint64 epoch_salt; }
+$struct: $state_vctrl_evaluating { uint64 work_node_id; }
+$struct: $state_vctrl_signed     { uint64 order_id; uint64 signature; }
+$struct: $state_vctrl_rejected   { uint64 order_id; DunderError reason; }
+
+$stmac: vctrl_placement_fsm {
+    $init: $state_vctrl_idle;
+    $state_vctrl_idle       -> $state_vctrl_evaluating : sample_telemetry();
+    $state_vctrl_evaluating -> $state_vctrl_signed     : emit_signed_order();
+    $state_vctrl_signed     -> $state_vctrl_idle       : order_accepted();
+    $state_vctrl_signed     -> $state_vctrl_rejected   : order_rejected_e9924();
+    $state_vctrl_rejected   -> $state_vctrl_evaluating : recompute_placement();
+}
+
