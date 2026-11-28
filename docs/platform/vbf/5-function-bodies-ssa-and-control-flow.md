@@ -243,6 +243,10 @@ Byte-level example (COMPUTED; the `FLOW` of `demo_sum`, 25 bytes, `body_size` 24
 3. **Analytical Signature Capture & AST-Free DAG Construction (`adv-math-calc`)**:
    - `$fn`/`$mtd`/`$lambda`, `$cls`/`$struct`, `$piecewise` (domain-partition predicates + per-piece sub-expressions), `$pl`/`$ppl` (differentiable pipelines + parametric vs static tags `E6001..E6005`), `$stmac`, and `$tensor`/`$poly`/`$vec`/`$mat` emit `0x84` container words keyed to `SEMH(43)` (`VBFsem1` `canonical_dataflow` `h7`/`h3`/`h1` + analytical signature: `D_32` domain/codomain, arity, purity, differentiability, piecewise breakpoints, algebraic properties).
    - Combined with `GRPH(8)` + `INOD(16)` + `ELNK(41)` + `GRAD(42)` stored as UVCF homogeneous segments, all 4 `adv-math-calc` domains build computation/rule DAGs directly from VBF/DCVBF without an AST.
+4. **Reserved 4-Byte Scope Delimiters (`$start` / `$end`) & O(1) / O(log N) `VbfFastIndex`**:
+   - Unified 64-bit VBF/DCVBF streams reserve the 4-byte payloads `0xFF 0xFF 0xFF 0xFE` (`0xFFFFFFFE`, `$start`) and `0xFF 0xFF 0xFF 0xFF` (`0xFFFFFFFF`, `$end`) under `MSB 0x20` exclusively for **bytecode-level framing of loops, conditionals, and `0x84` containers** (`<owner_word> $start ... [op/fn, dst_vars, src_vars] ... $end`). `$start` and `$end` are **forbidden in `.vtra` source code** (`E0814_RESERVED_BYTECODE_MARKER`).
+   - All allocatable `payload_idx` values (entities, variables, fields, constants, control scopes) reside in `0x0000_0001..0xFFFF_FFFD`.
+   - The 24-bit header of `$start`/`$end` encodes `[kind:2 | scope_idx:22]`, indexing a fixed-stride `VbfScopeEntry` directory (`VbfFastIndex`) for **O(1)** conditional skip (`end_word_pos + 1`), **O(1)** loop back-edge (`start_word_pos`), **O(1)** per-entity slice fetch (`entity_to_scope[uid - 1]`), and **O(log N)** binary-search PC-to-scope resolution.
 
 # 12. Cross-Links
 

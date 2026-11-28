@@ -1,0 +1,145 @@
+$lang: 6;
+/? Vetra Unified Native CLI (`./vetra`)
+   Location: vetra/vdk/tools/vcmd/cli/vetra.vtra
+   Links Compiler (comp_lib) + VBF1/DCV1 Verifier + Interpreter & Executor (vm_lib)
+   Subcommands: compile, run, exec, debug, vbf verify, version, help
+?/
+
+$import: ./comp_lib;
+$import: ./vm_lib;
+
+$fn: print_banner() -> void {
+    $sys_write(1, "vetra 0.0.2 (VBF/DCVBF Streaming Compiler + Executor + Interpreter)\n", 68);
+}
+
+$fn: run_inline_code(ptr st, ptr code, int64 max_steps, int64 trace) -> int64 {
+    $var: ptr buf <- st + 0x200000;
+    $var: int64 n <- 0;
+    $if (starts_with(code, "$fn") == 1 || starts_with(code, "$lang") == 1 || starts_with(code, "$struct") == 1 || starts_with(code, "$cls") == 1 || starts_with(code, "$enum") == 1 || starts_with(code, "$const") == 1 || starts_with(code, "print") == 1 || starts_with(code, "$print") == 1 || starts_with(code, "eprint") == 1 || starts_with(code, "$eprint") == 1 || starts_with(code, "puts") == 1 || starts_with(code, "$var") == 1 || starts_with(code, "$let") == 1 || starts_with(code, "$if") == 1 || starts_with(code, "$while") == 1 || starts_with(code, "$for") == 1) {
+        str_copy(buf, code);
+        n <- str_len(buf);
+    } $else {
+        str_copy(buf, "$fn: main() -> int64 { $ret ");
+        $var: int64 p <- str_len(buf);
+        str_copy(buf + p, code);
+        p <- p + str_len(code);
+        str_copy(buf + p, "; }");
+        n <- p + 3;
+    }
+    parse_mem_vbf(st, buf, n);
+    verify_vbf_stream(st);
+    vm_index_stream(st);
+    $ret vm_run_stream(st, max_steps, trace);
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (argc < 2) {
+        print_banner();
+        $sys_write(1, "usage: vetra <compile|run|eval|exec|debug|vbf|version|help> ...\n", 64);
+        $ret 0;
+    }
+    $var: ptr cmd <- load_i64(argv + 8) as ptr;
+    $if (str_eq(cmd, "version") == 1 || str_eq(cmd, "--version") == 1) {
+        print_banner(); $ret 0;
+    }
+    $if (str_eq(cmd, "help") == 1 || str_eq(cmd, "--help") == 1) {
+        print_banner();
+        $sys_write(1, "commands: compile, run, eval, exec, debug, vbf verify, version\n", 63);
+        $ret 0;
+    }
+
+    $var: ptr st <- $sys_mmap(ARENA_SIZE);
+    $var: int64 max_steps <- 0;
+    $var: int64 trace <- 0;
+    $var: int64 is_inline <- 0;
+    $var: int64 is_eval <- 0;
+    $if (str_eq(cmd, "eval") == 1) { is_inline <- 1; is_eval <- 1; }
+    $var: int64 start_i <- 2;
+    $if (str_eq(cmd, "vbf") == 1) { start_i <- 3; }
+
+    $var: int64 i <- start_i;
+    $while (i < argc) {
+        $var: ptr arg <- load_i64(argv + i * 8) as ptr;
+        $if (str_eq(arg, "-o") == 1) {
+            i <- i + 1; ss(st, 24, load_i64(argv + i * 8));
+        } $else $if (str_eq(arg, "-e") == 1 || str_eq(arg, "--eval") == 1) {
+            is_inline <- 1;
+            i <- i + 1; ss(st, 16, load_i64(argv + i * 8));
+        } $else $if (str_eq(arg, "--emit-vbf") == 1) {
+            ss(st, 224, OutMode::EmitVbf as int64);
+            i <- i + 1; ss(st, 24, load_i64(argv + i * 8));
+        } $else $if (str_eq(arg, "--emit-dcvbf") == 1) {
+            ss(st, 224, OutMode::EmitDcv as int64);
+            i <- i + 1; ss(st, 24, load_i64(argv + i * 8));
+        } $else $if (str_eq(arg, "--from-vbf") == 1) {
+            ss(st, 224, OutMode::FromVbf as int64);
+            i <- i + 1; ss(st, 16, load_i64(argv + i * 8));
+        } $else $if (str_eq(arg, "--trace") == 1) {
+            trace <- 1;
+        } $else $if (starts_with(arg, "--max-steps=") == 1) {
+            max_steps <- parse_dec_i64(arg + 12);
+        } $else $if (starts_with(arg, "--break-pc=") == 1) {
+            ss(st, 344, parse_dec_i64(arg + 11) + 1);
+        } $else $if (starts_with(arg, "--mode=") == 1) {
+            ss(st, 336, 1);
+        } $else {
+            ss(st, 16, arg as int64);
+        }
+        i <- i + 1;
+    }
+
+    $if (str_eq(cmd, "compile") == 1) {
+        $if (sg(st, 16) == 0 || sg(st, 24) == 0) {
+            die_msg("[ERR_BOOT_006] usage: vetra compile <in> -o <out>\n", 49);
+        }
+        $var: int64 m <- sg(st, 224);
+        $if (m == (OutMode::FromVbf as int64)) {
+            load_vbf_file(st, sg(st, 16) as ptr);
+            verify_vbf_stream(st);
+            lower_vbf_to_x86(st);
+            write_elf64(st);
+            $ret 0;
+        }
+        parse_file_vbf(st, sg(st, 16) as ptr);
+        verify_vbf_stream(st);
+        $if (m == (OutMode::EmitVbf as int64)) { write_vbf_file(st, 0); }
+        $else $if (m == (OutMode::EmitDcv as int64)) { write_vbf_file(st, 1); }
+        $else { lower_vbf_to_x86(st); write_elf64(st); }
+        $ret 0;
+    }
+
+    $if (str_eq(cmd, "vbf") == 1) {
+        $if (sg(st, 16) == 0) { die_msg("[ERR_BOOT_006] usage: vetra vbf verify <file>\n", 46); }
+        load_vbf_file(st, sg(st, 16) as ptr);
+        verify_vbf_stream(st);
+        $sys_write(1, "[VBF_VERIFY] V10.12 OK\n", 23);
+        $ret 0;
+    }
+
+    $if (str_eq(cmd, "run") == 1 || str_eq(cmd, "eval") == 1 || str_eq(cmd, "exec") == 1 || str_eq(cmd, "debug") == 1) {
+        $var: ptr inp <- sg(st, 16) as ptr;
+        $if (inp == 0 as ptr) { die_msg("[ERR_BOOT_006] missing input\n", 29); }
+        $if (str_eq(cmd, "debug") == 1) { trace <- 1; }
+        $if (is_inline == 1) {
+            $var: int64 res <- run_inline_code(st, inp, max_steps, trace);
+            $if (is_eval == 1) {
+                print_i64(1, res);
+                $sys_write(1, "\n", 1);
+                $ret 0;
+            }
+            $ret res;
+        }
+        $if (ends_with(inp, ".vtra") == 1) {
+            parse_file_vbf(st, inp);
+        } $else {
+            load_vbf_file(st, inp);
+        }
+        verify_vbf_stream(st);
+        vm_index_stream(st);
+        $ret vm_run_stream(st, max_steps, trace);
+    }
+
+    die_msg("[ERR_CLI_001] unknown command\n", 30);
+    $ret 1;
+}
+

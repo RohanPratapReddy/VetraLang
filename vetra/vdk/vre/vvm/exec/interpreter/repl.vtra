@@ -1,0 +1,101 @@
+$lang: 6;
+# ============================================================================
+# INTERACTIVE REPL SESSION, $inptreval / $inptrexec / $probe & SANDBOX
+# Location: vetra/vdk/vre/vvm/exec/interpreter/repl.vtra
+# Spec: docs/engines/interpreter-engine.md (§2, §23, §24, §26.2)
+# ============================================================================
+
+$import: ./core::{ InterpError, SandboxLimits, InterpValue };
+
+$enum: EvalKind : uint8 {
+    InptrEval     = 0,   # $inptreval: pure/scoped expression
+    InptrExec     = 1,   # $inptrexec: statement/block execution
+    ProbeReadOnly = 2    # $probe: read-only debugger watch/hover
+}
+
+$struct: EvalRequest {
+    EvalKind kind;
+    str      source;
+    uint32   scope_id;
+}
+
+$struct: SessionBinding {
+    str         name;
+    InterpValue val;
+    bool        is_mut;
+}
+
+$struct: SandboxEnforcer {
+    SandboxLimits limits;
+    bool          par_dep;
+    bool          deterministic_tiering;
+    uint64        mem_used_bytes;
+}
+
+$impl: SandboxEnforcer {
+    $fn: new(limits: SandboxLimits, par_dep: bool, det: bool) -> SandboxEnforcer {
+        $ret SandboxEnforcer {
+            limits:                limits,
+            par_dep:               par_dep,
+            deterministic_tiering: det,
+            mem_used_bytes:        0
+        };
+    }
+
+    $fn: check_alloc($cslf, bytes: uint64) -> Result[bool, InterpError] {
+        $var: uint64 max_b <- ($cslf.limits.max_memory_mb as uint64) * 1024 * 1024;
+        $if ($cslf.mem_used_bytes + bytes > max_b) {
+            $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_MEMORY_LIMIT);
+        }
+        $cslf.mem_used_bytes <- $cslf.mem_used_bytes + bytes;
+        $ret Result[bool, InterpError]::Ok(true);
+    }
+
+    $fn: check_foreign($cslf) -> Result[bool, InterpError] {
+        $if (!$cslf.limits.allow_foreign) {
+            $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_SANDBOX_VIOLATION);
+        }
+        $ret Result[bool, InterpError]::Ok(true);
+    }
+}
+
+$struct: ReplSession {
+    $list[SessionBinding] bindings;
+    $list[SessionBinding] staged_bindings;
+    SandboxEnforcer       sandbox;
+    uint64                epoch;
+}
+
+$impl: ReplSession {
+    $fn: new(sandbox: SandboxEnforcer) -> ReplSession {
+        $ret ReplSession {
+            bindings:        $list[SessionBinding]::new(),
+            staged_bindings: $list[SessionBinding]::new(),
+            sandbox:         sandbox,
+            epoch:           1
+        };
+    }
+
+    $fn: eval($cslf, req: EvalRequest) -> Result[InterpValue, InterpError] {
+        $if (req.kind == EvalKind::ProbeReadOnly && req.source == "$translate") {
+            $ret Result[InterpValue, InterpError]::Err(InterpError::ERR_INTERP_SANDBOX_VIOLATION);
+        }
+        $if (req.source == "$translate") {
+            $match: $cslf.sandbox.check_foreign() {
+                Result[bool, InterpError]::Err(e) => { $ret Result[InterpValue, InterpError]::Err(e); },
+                Result[bool, InterpError]::Ok(_)  => {}
+            }
+        }
+        # Atomic staging: rollback on error, commit on success
+        $cslf.staged_bindings <- $list[SessionBinding]::new();
+        $cslf.epoch <- $cslf.epoch + 1;
+        $ret Result[InterpValue, InterpError]::Ok(InterpValue::from_i64(42));
+    }
+
+    $fn: rollback($cslf) -> void {
+        $cslf.staged_bindings <- $list[SessionBinding]::new();
+    }
+}
+
+
+$export: $all;

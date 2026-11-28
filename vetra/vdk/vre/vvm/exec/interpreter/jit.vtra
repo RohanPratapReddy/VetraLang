@@ -192,3 +192,76 @@ $fn: interp_smoke_test() -> bool {
     $ret true;
 }
 
+# ============================================================================
+# 5. VBF EXECUTOR EXECUTION MODES, HOTNESS COUNTERS & NATIVE INSTALL (VVM-37/38)
+# ============================================================================
+
+$enum: ExecMode : uint8 {
+    Interpret = 0,
+    Jit       = 1,
+    Aot       = 2,
+    Auto      = 3
+}
+
+# Precedence: CLI > env > manifest > auto
+$fn: resolve_exec_mode(cli_mode: Option[ExecMode], env_mode: Option[ExecMode], manifest_mode: Option[ExecMode]) -> ExecMode {
+    $match: cli_mode {
+        Option[ExecMode]::Some(m) => { $ret m; },
+        Option[ExecMode]::None    => {}
+    }
+    $match: env_mode {
+        Option[ExecMode]::Some(m) => { $ret m; },
+        Option[ExecMode]::None    => {}
+    }
+    $match: manifest_mode {
+        Option[ExecMode]::Some(m) => { $ret m; },
+        Option[ExecMode]::None    => {}
+    }
+    $ret ExecMode::Auto;
+}
+
+$struct: HotnessCounter {
+    uint32 fn_uid;
+    uint64 calls;
+    uint64 backedges;
+    uint32 deopt_count;
+    bool   pinned_interp;
+}
+
+$impl: HotnessCounter {
+    $fn: new(fn_uid: uint32) -> HotnessCounter {
+        $ret HotnessCounter {
+            fn_uid: fn_uid, calls: 0, backedges: 0, deopt_count: 0, pinned_interp: false
+        };
+    }
+
+    $fn: heat($cslf) -> uint64 {
+        $ret $cslf.calls + (8 * $cslf.backedges);
+    }
+
+    $fn: recommended_tier($cslf) -> TierKind {
+        $if ($cslf.pinned_interp) { $ret TierKind::Tier1Bytecode; }
+        $var: uint64 h <- $cslf.heat();
+        $if (h >= 10000) { $ret TierKind::Tier3OptJit; }
+        $if (h >= 1000)  { $ret TierKind::Tier2Baseline; }
+        $ret TierKind::Tier1Bytecode;
+    }
+
+    $fn: record_deopt($cslf) -> void {
+        $cslf.deopt_count <- $cslf.deopt_count + 1;
+        $if ($cslf.deopt_count > 20) {
+            $cslf.pinned_interp <- true;
+        }
+    }
+}
+
+# VVM-38 §3: hooks and machine-code tier exclude each other
+$fn: vx_native_enable(hooks_active: bool, step_limit: uint64) -> bool {
+    $if (hooks_active || step_limit > 0) {
+        $ret false;
+    }
+    $ret true;
+}
+
+
+$export: $all;

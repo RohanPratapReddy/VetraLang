@@ -1,0 +1,711 @@
+$lang: 6;
+# ============================================================================
+# VETRA DEBUG ENGINE: VBF/DCVBF SYMBOL READER, DWARF v5 & .eh_frame CFI
+# File: vetra/vdk/tools/vdb/sym.vtra
+# Spec: /root/projects/Vetra/docs/engines/debug-engine.md (§4, §14, §18)
+#       /root/projects/Vetra/vetra/vdk/tools/vetrac/vbf/operational-bytecodes.vcf
+# ============================================================================
+
+$import: ./core::{ DebugError };
+
+# ============================================================================
+# 1. VBF NON-CORE (32..40) & DCVBF RECOVERY (50..59) SECTION IDS
+# ============================================================================
+
+$const: uint16 VBF_SEC_DBGL <- 32;
+$const: uint16 VBF_SEC_DBGN <- 33; // Strictly refused per VBF spec
+$const: uint16 VBF_SEC_DBGS <- 34;
+$const: uint16 VBF_SEC_SRCH <- 35;
+$const: uint16 VBF_SEC_DIAG <- 36;
+$const: uint16 VBF_SEC_PERR <- 37;
+$const: uint16 VBF_SEC_DBGI <- 39;
+$const: uint16 VBF_SEC_MACX <- 40;
+
+$const: uint16 DCV_SEC_RSRC <- 50;
+$const: uint16 DCV_SEC_RMAP <- 51;
+$const: uint16 DCV_SEC_RNAM <- 52;
+$const: uint16 DCV_SEC_RIMP <- 56;
+$const: uint16 DCV_SEC_RTX1 <- 58;
+$const: uint16 DCV_SEC_RTX2 <- 59;
+
+$const: uint8  RNAM_ROLE_ALIAS        <- 14;     // Role 'E' (0x830E) alias
+$const: uint16 RMAP_TAG_EXPANDED_FROM  <- 0x8903; // Macro / decorator expansion link
+$const: uint16 RMAP_TAG_GENERATED_CODE <- 0x8909; // Compiler-generated decorator hook
+$const: uint16 RMAP_TAG_HYGIENE_SCOPE  <- 0x890A; // Hygiene scope marker
+
+$struct: VbfSymSectionHeader {
+    uint16 kind;
+    uint16 flags;
+    uint32 record_count;
+    uint64 byte_offset;
+    uint64 byte_len;
+}
+
+# ============================================================================
+# 2. VBF NON-CORE RECORDS (DBGL, DBGS, SRCH, DIAG, PERR, DBGI, MACX)
+# ============================================================================
+
+$struct: DbglLineRec {
+    uint64 pc;
+    uint32 file_id;
+    uint32 line;
+    uint16 col;
+    uint16 sub_seg;
+}
+
+$struct: DbgsSymRec {
+    uint32 uid;
+    uint64 addr;
+    uint64 size;
+    uint32 name_idx;
+    uint8  sym_kind; // 0=fn, 1=local, 2=global, 3=type
+}
+
+$struct: SrchEntry {
+    uint32 file_id;
+    uint64 path_hash;
+    uint64 sha256_lo;
+    uint32 line_count;
+}
+
+$struct: DiagRec {
+    uint32 code;
+    uint32 file_id;
+    uint32 line;
+    uint8  severity; // 0=note, 1=warn, 2=err
+}
+
+$struct: PerrRec {
+    uint32 node_id;
+    uint32 file_id;
+    uint32 line;
+    uint32 expected_tok;
+}
+
+$struct: DbgiInlineRec {
+    uint64 call_pc_start;
+    uint64 call_pc_end;
+    uint32 caller_uid;
+    uint32 callee_uid;
+    uint32 call_line;
+}
+
+$struct: MacxMacroRec {
+    uint32 macro_uid;
+    uint64 expansion_pc;
+    uint32 origin_file_id;
+    uint32 origin_line;
+}
+
+# ============================================================================
+# 3. DCVBF TIER-1/2 RECOVERY RECORDS (RSRC, RMAP, RNAM, RTX1, RTX2)
+# ============================================================================
+
+$struct: DcvbfRsrcEntry {
+    uint32 file_id;
+    uint64 file_size;
+    uint64 sha256_lo;
+    uint8  eol_bom_flags; // bit0=CRLF, bit1=UTF8_BOM
+}
+
+$struct: DcvbfRmapEntry {
+    uint32 fn_uid;
+    uint32 block_id;
+    uint32 insn_idx;
+    uint32 span_start;
+    uint32 span_len;
+}
+
+$struct: DcvbfRnamEntry {
+    uint32 uid;
+    uint8  role; // 0..14 per DCV-TIER1 (14 = role 'E' 0x830E alias)
+    uint32 rtx1_str_idx;
+}
+
+$struct: DcvbfRimpEntry {
+    uint32 import_uid;
+    uint32 target_uid;
+    uint32 alias_str_idx;
+    uint8  bind_mode; // 0=direct, 1=alias, 2=reexport
+}
+
+$struct: DecoratorHookSite {
+    uint32 fn_uid;
+    uint32 macro_uid;
+    uint64 pc_start;
+    uint64 pc_end;
+    uint16 rmap_tag; // 0x8903, 0x8909, or 0x890A
+    uint32 origin_line;
+    str    decorator_name;
+    str    virtual_label;
+}
+
+$struct: DcvbfStringTable {
+    uint8       tier; // 1=RTX1, 2=RTX2
+    $list[str]  strings;
+}
+
+$impl: DcvbfStringTable {
+    $fn: new(tier: uint8) -> DcvbfStringTable {
+        $ret DcvbfStringTable { tier: tier, strings: [] };
+    }
+
+    $mtd: add(s: str) -> uint32 {
+        $var: uint32 idx <- $cslf.strings.len() as uint32;
+        $cslf.strings.push(s);
+        $ret idx;
+    }
+
+    $mtd: get(idx: uint32) -> Option[str] {
+        $if ((idx as uint64) < $cslf.strings.len()) {
+            $ret Option[str]::Some($cslf.strings[idx as uint64]);
+        }
+        $ret Option[str]::None;
+    }
+}
+
+# ============================================================================
+# 4. DWARF v5 LINE PROGRAM & .eh_frame CFI DECODER
+# ============================================================================
+
+$struct: Dwarf5LineProgram {
+    uint8              version; // 5
+    uint8              addr_size; // 8
+    uint8              min_insn_len;
+    uint64             cur_addr;
+    uint32             cur_file;
+    uint32             cur_line;
+    uint16             cur_col;
+    bool               is_stmt;
+    $list[DbglLineRec] matrix;
+}
+
+$impl: Dwarf5LineProgram {
+    $fn: new() -> Dwarf5LineProgram {
+        $ret Dwarf5LineProgram {
+            version: 5, addr_size: 8, min_insn_len: 1,
+            cur_addr: 0, cur_file: 1, cur_line: 1, cur_col: 0,
+            is_stmt: true, matrix: []
+        };
+    }
+
+    $mtd: exec_opcode(op: uint8, arg: uint64) -> void {
+        $if (op == 1) {
+            # DW_LNS_copy
+            $cslf.matrix.push(DbglLineRec {
+                pc: $cslf.cur_addr, file_id: $cslf.cur_file,
+                line: $cslf.cur_line, col: $cslf.cur_col, sub_seg: 0
+            });
+        } $else $if (op == 2) {
+            # DW_LNS_advance_pc
+            $cslf.cur_addr <- $cslf.cur_addr + (arg * ($cslf.min_insn_len as uint64));
+        } $else $if (op == 3) {
+            # DW_LNS_advance_line
+            $cslf.cur_line <- $cslf.cur_line + (arg as uint32);
+        } $else $if (op == 4) {
+            # DW_LNS_set_file
+            $cslf.cur_file <- arg as uint32;
+        } $else $if (op == 5) {
+            # DW_LNS_set_column
+            $cslf.cur_col <- arg as uint16;
+        }
+    }
+}
+
+$struct: EhFrameCfiEntry {
+    uint64 pc_begin;
+    uint64 pc_range;
+    uint8  cfa_reg; // 7=RSP, 6=RBP on x86-64
+    int64  cfa_offset;
+    int64  ra_offset;
+    uint64 fn_hash;
+    bool   is_signal_frame;
+}
+
+$struct: EhFrameTable {
+    $list[EhFrameCfiEntry] fdes;
+}
+
+$impl: EhFrameTable {
+    $fn: new() -> EhFrameTable {
+        $ret EhFrameTable { fdes: [] };
+    }
+
+    $mtd: add_fde(entry: EhFrameCfiEntry) -> void {
+        $cslf.fdes.push(entry);
+    }
+
+    $mtd: find_fde(pc: uint64) -> Result[EhFrameCfiEntry, DebugError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.fdes.len()) {
+            $var: EhFrameCfiEntry e <- $cslf.fdes[i];
+            $if (pc >= e.pc_begin && pc < (e.pc_begin + e.pc_range)) {
+                $ret Result[EhFrameCfiEntry, DebugError]::Ok(e);
+            }
+            i <- i + 1;
+        }
+        $ret Result[EhFrameCfiEntry, DebugError]::Err(DebugError::ERR_DEBUG_UNWIND_FAILED);
+    }
+}
+
+# ============================================================================
+# 5. 0x25 KEYWORD WORD DISASSEMBLER & OVERLOAD DEMANGLER
+# ============================================================================
+
+$const: uint8 MSB_KEYWORDS_0X25 <- 0x25;
+
+$enum: KwBank : uint8 {
+    ControlFlow   = 0x0,
+    Concurrency   = 0x1,
+    AliasOverload = 0x2,
+    Decorators    = 0x3,
+    OwnershipMem  = 0x4,
+    OopTraits     = 0x5,
+    ErrorsTesting = 0x6,
+    PipelineFsmHw = 0x7,
+    MetaDebug     = 0x8,
+    ConsoleIo     = 0x9,
+    ContainerMut  = 0xA
+}
+
+$enum: KwSpelling : uint8 {
+    CanonicalDollar = 0,
+    BareAlias       = 1,
+    Shorthand       = 2,
+    AtMutation      = 3
+}
+
+$enum: KwPhase : uint8 {
+    RuntimeIr   = 0,
+    CompileSema = 1,
+    Phase0Cond  = 2,
+    DcvbfOnly   = 3
+}
+
+$struct: KwDisasm0x25 {
+    KwBank     bank;
+    KwSpelling spelling;
+    KwPhase    phase;
+    uint8      flags;
+    uint8      sub;
+    uint16     kw_id;
+    uint16     aux;
+    str        bank_name;
+    str        lexeme;
+    str        disasm_text;
+}
+
+$fn: _kw_bank_name(bank: KwBank) -> str {
+    $match: bank {
+        KwBank::ControlFlow   => { $ret "ControlFlow"; },
+        KwBank::Concurrency   => { $ret "Concurrency"; },
+        KwBank::AliasOverload => { $ret "AliasOverload"; },
+        KwBank::Decorators    => { $ret "Decorators"; },
+        KwBank::OwnershipMem  => { $ret "OwnershipMem"; },
+        KwBank::OopTraits     => { $ret "OopTraits"; },
+        KwBank::ErrorsTesting => { $ret "ErrorsTesting"; },
+        KwBank::PipelineFsmHw => { $ret "PipelineFsmHw"; },
+        KwBank::MetaDebug     => { $ret "MetaDebug"; },
+        KwBank::ConsoleIo     => { $ret "ConsoleIo"; },
+        KwBank::ContainerMut  => { $ret "ContainerMut"; }
+    }
+}
+
+$fn: _kw_spelling_name(sp: KwSpelling) -> str {
+    $match: sp {
+        KwSpelling::CanonicalDollar => { $ret "CanonicalDollar"; },
+        KwSpelling::BareAlias       => { $ret "BareAlias"; },
+        KwSpelling::Shorthand       => { $ret "Shorthand"; },
+        KwSpelling::AtMutation      => { $ret "AtMutation"; }
+    }
+}
+
+$fn: _kw_phase_name(ph: KwPhase) -> str {
+    $match: ph {
+        KwPhase::RuntimeIr   => { $ret "RuntimeIr"; },
+        KwPhase::CompileSema => { $ret "CompileSema"; },
+        KwPhase::Phase0Cond  => { $ret "Phase0Cond"; },
+        KwPhase::DcvbfOnly   => { $ret "DcvbfOnly"; }
+    }
+}
+
+$fn: _kw_id_lexeme(kw_id: uint16) -> str {
+    $if (kw_id == 0x0000) { $ret "$if"; }
+    $if (kw_id == 0x0001) { $ret "$elif"; }
+    $if (kw_id == 0x0002) { $ret "$else"; }
+    $if (kw_id == 0x0003) { $ret "$match"; }
+    $if (kw_id == 0x0007) { $ret "$while"; }
+    $if (kw_id == 0x0008) { $ret "$for"; }
+    $if (kw_id == 0x000A) { $ret "$loop"; }
+    $if (kw_id == 0x000D) { $ret "$break"; }
+    $if (kw_id == 0x000E) { $ret "$continue"; }
+    $if (kw_id == 0x000F) { $ret "$ret"; }
+    $if (kw_id == 0x0100) { $ret "$async"; }
+    $if (kw_id == 0x0101) { $ret "$sync"; }
+    $if (kw_id == 0x0102) { $ret "$await"; }
+    $if (kw_id == 0x0103) { $ret "$spawn"; }
+    $if (kw_id == 0x0104) { $ret "$yield"; }
+    $if (kw_id == 0x0200) { $ret "$alias"; }
+    $if (kw_id == 0x0201) { $ret "$type"; }
+    $if (kw_id == 0x0202) { $ret "$newtype"; }
+    $if (kw_id == 0x0203) { $ret "$overload"; }
+    $if (kw_id == 0x0204) { $ret "$override"; }
+    $if (kw_id == 0x0205) { $ret "$operator"; }
+    $if (kw_id == 0x0206) { $ret "$as"; }
+    $if (kw_id == 0x0300) { $ret "$dec"; }
+    $if (kw_id == 0x0301) { $ret "$@"; }
+    $if (kw_id == 0x0302) { $ret "$before"; }
+    $if (kw_id == 0x0303) { $ret "$after"; }
+    $if (kw_id == 0x0304) { $ret "$around"; }
+    $if (kw_id == 0x0305) { $ret "$on_error"; }
+    $if (kw_id == 0x0306) { $ret "$finally"; }
+    $if (kw_id == 0x0307) { $ret "$proceed"; }
+    $if (kw_id == 0x0308) { $ret "$proceed_result"; }
+    $if (kw_id == 0x0408) { $ret "$frozen"; }
+    $if (kw_id == 0x0500) { $ret "$cslf"; }
+    $if (kw_id == 0x0501) { $ret "$fslf"; }
+    $if (kw_id == 0x0502) { $ret "$ins"; }
+    $if (kw_id == 0x0503) { $ret "$obj"; }
+    $if (kw_id == 0x0504) { $ret "$callable"; }
+    $if (kw_id == 0x0900) { $ret "$print"; }
+    $if (kw_id == 0x0901) { $ret "$println"; }
+    $if (kw_id == 0x0902) { $ret "$printf"; }
+    $if (kw_id == 0x0A00) { $ret "@add"; }
+    $if (kw_id == 0x0A01) { $ret "@chg"; }
+    $if (kw_id == 0x0A02) { $ret "@rm"; }
+    $if (kw_id == 0x0A03) { $ret "$freeze"; }
+    $ret "$kw";
+}
+
+$fn: disasm_kw_0x25(word: uint64) -> Result[KwDisasm0x25, DebugError] {
+    $var: uint64 msb <- (word >> 56) & 0xFF;
+    $if (msb != (MSB_KEYWORDS_0X25 as uint64)) {
+        $ret Result[KwDisasm0x25, DebugError]::Err(DebugError::ERR_DEBUG_CORE_FORMAT);
+    }
+    $var: uint32 pay <- (word & 0xFFFFFFFF) as uint32;
+    $if (pay == 0xFFFFFFFE || pay == 0xFFFFFFFF) {
+        $ret Result[KwDisasm0x25, DebugError]::Err(DebugError::ERR_DEBUG_CORE_FORMAT);
+    }
+    $var: uint8 b <- ((word >> 52) & 0xF) as uint8;
+    $if (b > 0xA) {
+        $ret Result[KwDisasm0x25, DebugError]::Err(DebugError::ERR_DEBUG_CORE_FORMAT);
+    }
+    $var: KwBank bank <- b as KwBank;
+    $var: KwSpelling sp <- (((word >> 50) & 0x3) as uint8) as KwSpelling;
+    $var: KwPhase ph <- (((word >> 48) & 0x3) as uint8) as KwPhase;
+    $var: uint8 flg <- ((word >> 40) & 0xFF) as uint8;
+    $var: uint8 sub <- ((word >> 32) & 0xFF) as uint8;
+    $var: uint16 kw_id <- ((word >> 16) & 0xFFFF) as uint16;
+    $var: uint16 aux <- (word & 0xFFFF) as uint16;
+    $var: str bname <- _kw_bank_name(bank);
+    $var: str lex <- _kw_id_lexeme(kw_id);
+    $var: str txt <- "0x25[" + bname + "|" + _kw_spelling_name(sp) + "|" + _kw_phase_name(ph) + "] " + lex;
+    $ret Result[KwDisasm0x25, DebugError]::Ok(KwDisasm0x25 {
+        bank: bank,
+        spelling: sp,
+        phase: ph,
+        flags: flg,
+        sub: sub,
+        kw_id: kw_id,
+        aux: aux,
+        bank_name: bname,
+        lexeme: lex,
+        disasm_text: txt
+    });
+}
+
+$fn: demangle_overload(mangled: str) -> str {
+    $var: uint64 n <- mangled.len();
+    $var: uint64 i <- 0;
+    $var: int64 first_sep <- -1;
+    $while (i + 1 < n) {
+        $if (mangled.slice(i, i + 2) == "__") {
+            first_sep <- i as int64;
+            $brk;
+        }
+        i <- i + 1;
+    }
+    $if (first_sep < 0) {
+        $ret mangled;
+    }
+    $var: str base <- mangled.slice(0, first_sep as uint64);
+    $var: str args <- "";
+    $var: uint64 cur <- (first_sep as uint64) + 2;
+    $var: uint64 argc <- 0;
+    $while (cur <= n) {
+        $var: uint64 next_sep <- n;
+        $var: uint64 j <- cur;
+        $while (j + 1 < n) {
+            $if (mangled.slice(j, j + 2) == "__") {
+                next_sep <- j;
+                $brk;
+            }
+            j <- j + 1;
+        }
+        $var: str seg <- mangled.slice(cur, next_sep);
+        $if (seg.len() > 0) {
+            $if (argc > 0) { args <- args + ", "; }
+            args <- args + seg;
+            argc <- argc + 1;
+        }
+        $if (next_sep == n) { $brk; }
+        cur <- next_sep + 2;
+    }
+    $if (argc == 0) { $ret base; }
+    $ret base + "(" + args + ")";
+}
+
+# ============================================================================
+# 6. UNIFIED VbfSymbolReader
+# ============================================================================
+
+$struct: VbfSymbolReader {
+    $list[DbglLineRec]       dbgl;
+    $list[DbgsSymRec]        dbgs;
+    $list[SrchEntry]         srch;
+    $list[DiagRec]           diag;
+    $list[PerrRec]           perr;
+    $list[DbgiInlineRec]     dbgi;
+    $list[MacxMacroRec]      macx;
+    $list[DcvbfRsrcEntry]    rsrc;
+    $list[DcvbfRmapEntry]    rmap;
+    $list[DcvbfRnamEntry]    rnam;
+    $list[DcvbfRimpEntry]    rimp;
+    $list[DecoratorHookSite] decorators;
+    DcvbfStringTable         rtx1;
+    DcvbfStringTable         rtx2;
+    Dwarf5LineProgram        dwarf5;
+    EhFrameTable             eh_frame;
+}
+
+$impl: VbfSymbolReader {
+    $fn: new() -> VbfSymbolReader {
+        $ret VbfSymbolReader {
+            dbgl: [], dbgs: [], srch: [], diag: [], perr: [],
+            dbgi: [], macx: [], rsrc: [], rmap: [], rnam: [],
+            rimp: [], decorators: [],
+            rtx1: DcvbfStringTable::new(1),
+            rtx2: DcvbfStringTable::new(2),
+            dwarf5: Dwarf5LineProgram::new(),
+            eh_frame: EhFrameTable::new()
+        };
+    }
+
+    # Parse packed 64-bit VBF section directory words: [kind:16 | count:16 | arg:32]
+    $mtd: load_section_words(words: &$list[uint64]) -> Result[uint32, DebugError] {
+        $var: uint32 loaded <- 0;
+        $var: uint64 i <- 0;
+        $while (i < words.len()) {
+            $var: uint64 w <- words[i];
+            $var: uint16 kind <- ((w >> 48) & 0xFFFF) as uint16;
+            $var: uint16 aux  <- ((w >> 32) & 0xFFFF) as uint16;
+            $var: uint32 pay  <- (w & 0xFFFFFFFF) as uint32;
+            $if (kind == VBF_SEC_DBGN) {
+                $ret Result[uint32, DebugError]::Err(DebugError::ERR_DEBUG_SYMBOLS_MISSING);
+            }
+            $if (kind == VBF_SEC_DBGL) {
+                $cslf.dbgl.push(DbglLineRec { pc: pay as uint64, file_id: 1, line: aux as uint32, col: 0, sub_seg: 0 });
+                loaded <- loaded + 1;
+            } $else $if (kind == VBF_SEC_DBGS) {
+                $cslf.dbgs.push(DbgsSymRec { uid: aux as uint32, addr: pay as uint64, size: 16, name_idx: 0, sym_kind: 0 });
+                loaded <- loaded + 1;
+            } $else $if (kind == VBF_SEC_SRCH) {
+                $cslf.srch.push(SrchEntry { file_id: aux as uint32, path_hash: pay as uint64, sha256_lo: 0, line_count: 1 });
+                loaded <- loaded + 1;
+            } $else $if (kind == VBF_SEC_DIAG) {
+                $cslf.diag.push(DiagRec { code: pay, file_id: 1, line: aux as uint32, severity: 1 });
+                loaded <- loaded + 1;
+            } $else $if (kind == VBF_SEC_PERR) {
+                $cslf.perr.push(PerrRec { node_id: pay, file_id: 1, line: aux as uint32, expected_tok: 0 });
+                loaded <- loaded + 1;
+            } $else $if (kind == VBF_SEC_DBGI) {
+                $cslf.dbgi.push(DbgiInlineRec { call_pc_start: pay as uint64, call_pc_end: (pay as uint64) + 16, caller_uid: 1, callee_uid: aux as uint32, call_line: 1 });
+                loaded <- loaded + 1;
+            } $else $if (kind == VBF_SEC_MACX) {
+                $cslf.macx.push(MacxMacroRec { macro_uid: aux as uint32, expansion_pc: pay as uint64, origin_file_id: 1, origin_line: 1 });
+                loaded <- loaded + 1;
+            } $else $if (kind == DCV_SEC_RSRC) {
+                $cslf.rsrc.push(DcvbfRsrcEntry { file_id: aux as uint32, file_size: pay as uint64, sha256_lo: 0, eol_bom_flags: 0 });
+                loaded <- loaded + 1;
+            } $else $if (kind == DCV_SEC_RMAP) {
+                $cslf.rmap.push(DcvbfRmapEntry { fn_uid: aux as uint32, block_id: 0, insn_idx: pay, span_start: 0, span_len: 4 });
+                loaded <- loaded + 1;
+            } $else $if (kind == DCV_SEC_RNAM) {
+                $cslf.rnam.push(DcvbfRnamEntry { uid: aux as uint32, role: 0, rtx1_str_idx: pay });
+                loaded <- loaded + 1;
+            } $else $if (kind == DCV_SEC_RIMP) {
+                $cslf.rimp.push(DcvbfRimpEntry { import_uid: aux as uint32, target_uid: aux as uint32, alias_str_idx: pay, bind_mode: 1 });
+                loaded <- loaded + 1;
+            }
+            i <- i + 1;
+        }
+        $ret Result[uint32, DebugError]::Ok(loaded);
+    }
+
+    $mtd: lookup_pc_line(pc: uint64) -> Result[DbglLineRec, DebugError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.dbgl.len()) {
+            $if ($cslf.dbgl[i].pc == pc) {
+                $ret Result[DbglLineRec, DebugError]::Ok($cslf.dbgl[i]);
+            }
+            i <- i + 1;
+        }
+        $var: uint64 di <- 0;
+        $while (di < $cslf.dwarf5.matrix.len()) {
+            $if ($cslf.dwarf5.matrix[di].pc == pc) {
+                $ret Result[DbglLineRec, DebugError]::Ok($cslf.dwarf5.matrix[di]);
+            }
+            di <- di + 1;
+        }
+        $ret Result[DbglLineRec, DebugError]::Err(DebugError::ERR_DEBUG_SYMBOLS_MISSING);
+    }
+
+    $mtd: recover_fn_name(uid: uint32) -> Option[str] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.rnam.len()) {
+            $if ($cslf.rnam[i].uid == uid) {
+                $ret $cslf.rtx1.get($cslf.rnam[i].rtx1_str_idx);
+            }
+            i <- i + 1;
+        }
+        $ret Option[str]::None;
+    }
+
+    $mtd: recover_rmap(fn_uid: uint32) -> Option[DcvbfRmapEntry] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.rmap.len()) {
+            $if ($cslf.rmap[i].fn_uid == fn_uid) {
+                $ret Option[DcvbfRmapEntry]::Some($cslf.rmap[i]);
+            }
+            i <- i + 1;
+        }
+        $ret Option[DcvbfRmapEntry]::None;
+    }
+
+    $mtd: add_rnam(uid: uint32, role: uint8, name: str) -> uint32 {
+        $var: uint32 idx <- $cslf.rtx1.add(name);
+        $cslf.rnam.push(DcvbfRnamEntry { uid: uid, role: role, rtx1_str_idx: idx });
+        $ret idx;
+    }
+
+    $mtd: add_rimp(import_uid: uint32, target_uid: uint32, alias_name: str, bind_mode: uint8) -> uint32 {
+        $var: uint32 idx <- $cslf.rtx2.add(alias_name);
+        $cslf.rimp.push(DcvbfRimpEntry {
+            import_uid: import_uid, target_uid: target_uid,
+            alias_str_idx: idx, bind_mode: bind_mode
+        });
+        $ret idx;
+    }
+
+    $mtd: resolve_alias(uid: uint32) -> Option[str] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.rnam.len()) {
+            $if ($cslf.rnam[i].uid == uid && $cslf.rnam[i].role == RNAM_ROLE_ALIAS) {
+                $ret $cslf.rtx1.get($cslf.rnam[i].rtx1_str_idx);
+            }
+            i <- i + 1;
+        }
+        $var: uint64 ri <- 0;
+        $while (ri < $cslf.rimp.len()) {
+            $if ($cslf.rimp[ri].import_uid == uid || $cslf.rimp[ri].target_uid == uid) {
+                $ret $cslf.rtx2.get($cslf.rimp[ri].alias_str_idx);
+            }
+            ri <- ri + 1;
+        }
+        $ret Option[str]::None;
+    }
+
+    $mtd: resolve_symbol_display(uid: uint32, raw_name: str) -> str {
+        $var: str base <- demangle_overload(raw_name);
+        $if (base == "") {
+            $match: $cslf.recover_fn_name(uid) {
+                Option[str]::Some(n) => { base <- demangle_overload(n); },
+                Option[str]::None    => {}
+            }
+        }
+        $match: $cslf.resolve_alias(uid) {
+            Option[str]::Some(al) => {
+                $if (base == "") { $ret al; }
+                $if (al != base) { $ret al + " -> " + base; }
+                $ret base;
+            },
+            Option[str]::None => { $ret base; }
+        }
+    }
+
+    $mtd: register_decorator_site(
+        fn_uid: uint32, macro_uid: uint32, pc_start: uint64, pc_end: uint64,
+        rmap_tag: uint16, origin_line: uint32, decorator_name: str
+    ) -> Result[DecoratorHookSite, DebugError] {
+        $if (rmap_tag != RMAP_TAG_EXPANDED_FROM
+            && rmap_tag != RMAP_TAG_GENERATED_CODE
+            && rmap_tag != RMAP_TAG_HYGIENE_SCOPE) {
+            $ret Result[DecoratorHookSite, DebugError]::Err(DebugError::ERR_DEBUG_SYMBOLS_MISSING);
+        }
+        $cslf.macx.push(MacxMacroRec {
+            macro_uid: macro_uid, expansion_pc: pc_start,
+            origin_file_id: 1, origin_line: origin_line
+        });
+        $cslf.rmap.push(DcvbfRmapEntry {
+            fn_uid: fn_uid, block_id: 0, insn_idx: 0,
+            span_start: origin_line, span_len: 1
+        });
+        $var: DecoratorHookSite site <- DecoratorHookSite {
+            fn_uid: fn_uid,
+            macro_uid: macro_uid,
+            pc_start: pc_start,
+            pc_end: pc_end,
+            rmap_tag: rmap_tag,
+            origin_line: origin_line,
+            decorator_name: decorator_name,
+            virtual_label: "[decorator " + decorator_name + "]"
+        };
+        $cslf.decorators.push(site);
+        $ret Result[DecoratorHookSite, DebugError]::Ok(site);
+    }
+
+    $mtd: lookup_decorator_at_pc(pc: uint64) -> Option[DecoratorHookSite] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.decorators.len()) {
+            $var: DecoratorHookSite s <- $cslf.decorators[i];
+            $if (pc >= s.pc_start && pc < s.pc_end) {
+                $ret Option[DecoratorHookSite]::Some(s);
+            }
+            i <- i + 1;
+        }
+        $ret Option[DecoratorHookSite]::None;
+    }
+}
+
+$fn: vdb_sym_smoke_test() -> bool {
+    $var: VbfSymbolReader sr <- VbfSymbolReader::new();
+    $var: uint32 s0 <- sr.rtx1.add("main");
+    $var: $list[uint64] words <- [
+        ((VBF_SEC_DBGL as uint64) << 48) | (10 << 32) | 0x1000,
+        ((VBF_SEC_DBGS as uint64) << 48) | (1 << 32)  | 0x1000,
+        ((DCV_SEC_RMAP as uint64) << 48) | (1 << 32)  | 4,
+        ((DCV_SEC_RNAM as uint64) << 48) | (1 << 32)  | (s0 as uint64)
+    ];
+    $if (sr.load_section_words(&words).unwrap() != 4) { $ret false; }
+    $if (sr.lookup_pc_line(0x1000).unwrap().line != 10) { $ret false; }
+    $if (sr.recover_rmap(1).is_none()) { $ret false; }
+    sr.eh_frame.add_fde(EhFrameCfiEntry {
+        pc_begin: 0x1000, pc_range: 0x100, cfa_reg: 7, cfa_offset: 32,
+        ra_offset: -8, fn_hash: 1, is_signal_frame: false
+    });
+    $if (sr.eh_frame.find_fde(0x1020).is_err()) { $ret false; }
+    $if (sr.recover_fn_name(1).unwrap() != "main") { $ret false; }
+
+    # Step 3B: 0x25 disasm, RNAM role E + RIMP alias, overload demangle, decorator site
+    $var: uint64 kw_word <- ((0x25 as uint64) << 56) | ((0x3 as uint64) << 52) | ((0x1 as uint64) << 48) | ((0x0302 as uint64) << 16) | 7;
+    $var: KwDisasm0x25 kd <- disasm_kw_0x25(kw_word).unwrap();
+    $if (kd.lexeme != "$before" || kd.aux != 7) { $ret false; }
+    sr.add_rnam(2, RNAM_ROLE_ALIAS, "fast_add");
+    sr.add_rimp(3, 3, "my_imp_alias", 1);
+    $if (sr.resolve_symbol_display(2, "add__int__float") != "fast_add -> add(int, float)") { $ret false; }
+    $if (sr.resolve_alias(3).unwrap() != "my_imp_alias") { $ret false; }
+    $var: DecoratorHookSite ds <- sr.register_decorator_site(1, 90, 0x1020, 0x1040, RMAP_TAG_EXPANDED_FROM, 12, "trace_log").unwrap();
+    $ret ds.virtual_label == "[decorator trace_log]" && sr.lookup_decorator_at_pc(0x1024).is_some();
+}
+
+$export: $all;

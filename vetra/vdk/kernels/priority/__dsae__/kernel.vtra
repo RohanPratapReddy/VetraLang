@@ -1,0 +1,193 @@
+$lang: 6;
+# ============================================================================
+# DSAE EXTENDED-ENGINE PRIORITY KERNEL (__dsae__/*, Bank 0xD: 0x0D01..0x0D08)
+# Location: vetra/vdk/kernels/priority/__dsae__/kernel.vtra
+# Spec: /root/projects/Vetra/docs/conventions/dunder-variables-and-special-identifiers.md
+# ============================================================================
+
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
+
+# ============================================================================
+# 1. BANK 0xD DUNDER IDS & DSA ENGINE TYPES
+# ============================================================================
+
+$enum: DsaeDunderId : uint16 {
+    SlabPool       = 0x0D01,
+    SimdIsa        = 0x0D02,
+    HashSeed       = 0x0D03,
+    SortNet        = 0x0D04,
+    GraphCsr       = 0x0D05,
+    DpArena        = 0x0D06,
+    VmemTierLayout = 0x0D07,
+    WorkStealPool  = 0x0D08
+}
+
+$enum: DsaeSimdIsa : uint8 {
+    Scalar = 0,
+    Avx2   = 1,
+    Avx512 = 2,
+    Neon   = 3,
+    Sve2   = 4
+}
+
+$struct: DsaeKernelConfig {
+    uint64      slab_pool_bytes;
+    DsaeSimdIsa simd_isa;
+    uint64      hash_seed_epoch;
+    uint64      sort_net_radix;
+    uint64      graph_csr_align;
+    uint64      dp_arena_bytes;
+    uint64      vmem_tier_mask;
+    uint64      work_steal_threads;
+}
+
+# ============================================================================
+# 2. DsaeDunderKernel (8 PHASE-0 SINGLETONS: 0x0D01..0x0D08)
+# ============================================================================
+
+$struct: DsaeDunderKernel {
+    bool             bound_all;
+    DsaeKernelConfig config;
+    uint64           dispatch_count;
+    uint64           last_word64;
+}
+
+$impl: DsaeDunderKernel {
+    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[DsaeDunderKernel, DunderError] {
+        $var: $list[str] names <- $list[str]::new();
+        names.push("__dsae_slab_pool__");
+        names.push("__dsae_simd_isa__");
+        names.push("__dsae_hash_seed__");
+        names.push("__dsae_sort_net__");
+        names.push("__dsae_graph_csr__");
+        names.push("__dsae_dp_arena__");
+        names.push("__dsae_vmem_tier_layout__");
+        names.push("__dsae_work_steal_pool__");
+
+        $for (n in names) {
+            $match: reg.bind_singleton(n, true) {
+                Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                    $ret Result[DsaeDunderKernel, DunderError]::Err(e);
+                },
+                Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+            }
+        }
+
+        $ret Result[DsaeDunderKernel, DunderError]::Ok(DsaeDunderKernel {
+            bound_all: true,
+            config: DsaeKernelConfig {
+                slab_pool_bytes:    33554432,
+                simd_isa:           DsaeSimdIsa::Avx2,
+                hash_seed_epoch:    0x9E37_79B9_7F4A_7C15,
+                sort_net_radix:     8,
+                graph_csr_align:    64,
+                dp_arena_bytes:     16777216,
+                vmem_tier_mask:     0x07,
+                work_steal_threads: 8
+            },
+            dispatch_count: 0,
+            last_word64:    0
+        });
+    }
+
+    $fn: apply_config($cslf, id: uint16, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if (!$cslf.bound_all) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER);
+        }
+        $match: id {
+            0x0D01 => {
+                $if (arg0 == 0) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+                }
+                $cslf.config.slab_pool_bytes <- arg0;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.slab_pool_bytes);
+            },
+            0x0D02 => {
+                $var: uint8 isa <- (arg0 & 0x07) as uint8;
+                $if (isa == 0) { $cslf.config.simd_isa <- DsaeSimdIsa::Scalar; }
+                $if (isa == 1) { $cslf.config.simd_isa <- DsaeSimdIsa::Avx2; }
+                $if (isa == 2) { $cslf.config.simd_isa <- DsaeSimdIsa::Avx512; }
+                $if (isa == 3) { $cslf.config.simd_isa <- DsaeSimdIsa::Neon; }
+                $if (isa >= 4) { $cslf.config.simd_isa <- DsaeSimdIsa::Sve2; }
+                $ret Result[uint64, DunderError]::Ok(isa as uint64);
+            },
+            0x0D03 => {
+                $cslf.config.hash_seed_epoch <- arg0 ^ arg1;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.hash_seed_epoch);
+            },
+            0x0D04 => {
+                $if (arg0 == 0) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+                }
+                $cslf.config.sort_net_radix <- arg0;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.sort_net_radix);
+            },
+            0x0D05 => {
+                $cslf.config.graph_csr_align <- arg0;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.graph_csr_align);
+            },
+            0x0D06 => {
+                $cslf.config.dp_arena_bytes <- arg0;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.dp_arena_bytes);
+            },
+            0x0D07 => {
+                $cslf.config.vmem_tier_mask <- arg0;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.vmem_tier_mask);
+            },
+            0x0D08 => {
+                $if (arg0 == 0) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+                }
+                $cslf.config.work_steal_threads <- arg0;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.work_steal_threads);
+            },
+            _ => {
+                $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+            }
+        }
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (hdr.domain_bank != 0x0D) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+                }
+                $cslf.last_word64 <- word64;
+                $cslf.dispatch_count <- $cslf.dispatch_count + 1;
+                $var: uint16 id <- (hdr.dunder_or_kernel_id & 0xFFFF) as uint16;
+                $ret $cslf.apply_config(id, arg0, arg1);
+            }
+        }
+    }
+}
+
+# ============================================================================
+# 3. FORMAL $stmac: dsae_kernel_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_dsae_uninit           { uint8 bank_id; }
+$struct: $state_dsae_bound            { uint8 bound_count; }
+$struct: $state_dsae_slab_ready       { uint64 slab_bytes; }
+$struct: $state_dsae_simd_active      { uint8 simd_isa; }
+$struct: $state_dsae_graph_csr_loaded { uint64 align_bytes; }
+$struct: $state_dsae_steal_running    { uint64 worker_count; }
+
+$stmac: dsae_kernel_fsm {
+    $init: $state_dsae_uninit;
+    $state_dsae_uninit           -> $state_dsae_bound            : bootstrap_singletons();
+    $state_dsae_bound            -> $state_dsae_slab_ready       : reserve_slab_pool();
+    $state_dsae_slab_ready       -> $state_dsae_simd_active      : select_simd_isa();
+    $state_dsae_simd_active      -> $state_dsae_graph_csr_loaded : load_csr_topology();
+    $state_dsae_graph_csr_loaded -> $state_dsae_steal_running    : launch_work_steal_pool();
+    $state_dsae_steal_running    -> $state_dsae_slab_ready       : reclaim_dp_arena();
+}
+
+$export: $all;
+# exports: end

@@ -1,0 +1,195 @@
+$lang: 6;
+# ============================================================================
+# AGCE EXTENDED-ENGINE PRIORITY KERNEL (__agce__/*, Bank 0xB: 0x0B01..0x0B08)
+# Location: vetra/vdk/kernels/priority/__agce__/kernel.vtra
+# Spec: /root/projects/Vetra/docs/conventions/dunder-variables-and-special-identifiers.md
+# ============================================================================
+
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
+
+# ============================================================================
+# 1. BANK 0xB DUNDER IDS & AGCE EXECUTION POLICY TYPES
+# ============================================================================
+
+$enum: AgceDunderId : uint16 {
+    LcelJit       = 0x0B01,
+    PregelBsp     = 0x0B02,
+    CkptCowVmem   = 0x0B03,
+    ToolSandbox   = 0x0B04,
+    RagHnswRrf    = 0x0B05,
+    StreamMux     = 0x0B06,
+    InterruptGate = 0x0B07,
+    SwarmRouter   = 0x0B08
+}
+
+$enum: AgceExecPolicy : uint8 {
+    DeterministicBsp = 0,
+    SpeculativeDag   = 1,
+    HumanInLoopGate  = 2,
+    SwarmDelegated   = 3
+}
+
+$struct: AgceKernelConfig {
+    uint64 lcel_jit_flags;
+    uint64 pregel_max_supersteps;
+    uint64 ckpt_cow_page_budget;
+    uint64 tool_sandbox_cap_mask;
+    uint64 rag_hnsw_ef_search;
+    uint64 rag_rrf_k;
+    uint64 stream_mux_channels;
+    uint64 interrupt_gate_mask;
+    uint64 swarm_router_policy;
+}
+
+# ============================================================================
+# 2. AgceDunderKernel (8 PHASE-0 SINGLETONS: 0x0B01..0x0B08)
+# ============================================================================
+
+$struct: AgceDunderKernel {
+    bool             bound_all;
+    AgceExecPolicy   exec_policy;
+    AgceKernelConfig config;
+    uint64           dispatch_count;
+    uint64           last_word64;
+}
+
+$impl: AgceDunderKernel {
+    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[AgceDunderKernel, DunderError] {
+        $var: $list[str] names <- $list[str]::new();
+        names.push("__agce_lcel_jit__");
+        names.push("__agce_pregel_bsp__");
+        names.push("__agce_ckpt_cow_vmem__");
+        names.push("__agce_tool_sandbox__");
+        names.push("__agce_rag_hnsw_rrf__");
+        names.push("__agce_stream_mux__");
+        names.push("__agce_interrupt_gate__");
+        names.push("__agce_swarm_router__");
+
+        $for (n in names) {
+            $match: reg.bind_singleton(n, true) {
+                Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                    $ret Result[AgceDunderKernel, DunderError]::Err(e);
+                },
+                Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+            }
+        }
+
+        $ret Result[AgceDunderKernel, DunderError]::Ok(AgceDunderKernel {
+            bound_all:   true,
+            exec_policy: AgceExecPolicy::DeterministicBsp,
+            config: AgceKernelConfig {
+                lcel_jit_flags:        1,
+                pregel_max_supersteps: 64,
+                ckpt_cow_page_budget:  4096,
+                tool_sandbox_cap_mask: 0x0F,
+                rag_hnsw_ef_search:    64,
+                rag_rrf_k:             60,
+                stream_mux_channels:   8,
+                interrupt_gate_mask:   0,
+                swarm_router_policy:   1
+            },
+            dispatch_count: 0,
+            last_word64:    0
+        });
+    }
+
+    $fn: apply_config($cslf, id: uint16, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if (!$cslf.bound_all) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER);
+        }
+        $match: id {
+            0x0B01 => {
+                $cslf.config.lcel_jit_flags <- arg0 ^ (arg1 << 1);
+                $ret Result[uint64, DunderError]::Ok($cslf.config.lcel_jit_flags);
+            },
+            0x0B02 => {
+                $if (arg0 == 0) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+                }
+                $cslf.config.pregel_max_supersteps <- arg0;
+                $cslf.exec_policy <- AgceExecPolicy::DeterministicBsp;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.pregel_max_supersteps);
+            },
+            0x0B03 => {
+                $cslf.config.ckpt_cow_page_budget <- arg0 + arg1;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.ckpt_cow_page_budget);
+            },
+            0x0B04 => {
+                $cslf.config.tool_sandbox_cap_mask <- arg0 & 0xFFFF_FFFF;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.tool_sandbox_cap_mask);
+            },
+            0x0B05 => {
+                $cslf.config.rag_hnsw_ef_search <- arg0;
+                $cslf.config.rag_rrf_k <- arg1;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.rag_hnsw_ef_search + $cslf.config.rag_rrf_k);
+            },
+            0x0B06 => {
+                $if (arg0 == 0) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+                }
+                $cslf.config.stream_mux_channels <- arg0;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.stream_mux_channels);
+            },
+            0x0B07 => {
+                $cslf.config.interrupt_gate_mask <- arg0;
+                $if (arg0 != 0) {
+                    $cslf.exec_policy <- AgceExecPolicy::HumanInLoopGate;
+                }
+                $ret Result[uint64, DunderError]::Ok($cslf.config.interrupt_gate_mask);
+            },
+            0x0B08 => {
+                $cslf.config.swarm_router_policy <- arg0;
+                $cslf.exec_policy <- AgceExecPolicy::SwarmDelegated;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.swarm_router_policy);
+            },
+            _ => {
+                $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+            }
+        }
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (hdr.domain_bank != 0x0B) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+                }
+                $cslf.last_word64 <- word64;
+                $cslf.dispatch_count <- $cslf.dispatch_count + 1;
+                $var: uint16 id <- (hdr.dunder_or_kernel_id & 0xFFFF) as uint16;
+                $ret $cslf.apply_config(id, arg0, arg1);
+            }
+        }
+    }
+}
+
+# ============================================================================
+# 3. FORMAL $stmac: agce_kernel_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_agce_uninit           { uint8 bank_id; }
+$struct: $state_agce_bound            { uint8 bound_count; }
+$struct: $state_agce_lcel_compiled    { uint64 jit_flags; }
+$struct: $state_agce_bsp_superstep    { uint64 step_index; }
+$struct: $state_agce_interrupt_paused { uint64 gate_mask; }
+$struct: $state_agce_swarm_routed     { uint64 router_policy; }
+
+$stmac: agce_kernel_fsm {
+    $init: $state_agce_uninit;
+    $state_agce_uninit           -> $state_agce_bound            : bootstrap_singletons();
+    $state_agce_bound            -> $state_agce_lcel_compiled    : jit_compile_chain();
+    $state_agce_lcel_compiled    -> $state_agce_bsp_superstep    : step_pregel_bsp();
+    $state_agce_bsp_superstep    -> $state_agce_interrupt_paused : hit_interrupt_gate();
+    $state_agce_interrupt_paused -> $state_agce_bsp_superstep    : resume_from_cow_ckpt();
+    $state_agce_bsp_superstep    -> $state_agce_swarm_routed     : route_swarm_handoff();
+    $state_agce_swarm_routed     -> $state_agce_bound            : complete_graph_epoch();
+}
+
+$export: $all;
+# exports: end

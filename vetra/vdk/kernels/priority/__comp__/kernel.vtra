@@ -1,0 +1,228 @@
+$lang: 6;
+# ============================================================================
+# COMPILER DUNDER KERNEL (__comp_opt__ .. __comp_target_isa_vector_extension_override__)
+# Location: vetra/vdk/kernels/priority/__comp__/kernel.vtra
+# Spec: docs/conventions/dunder-variables-and-special-identifiers.md (Bank 0x0)
+# ============================================================================
+
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
+
+# ============================================================================
+# 1. COMPILER DUNDER IDS & CONFIGURATION TYPES (BANK 0x0: 0x0001..0x0009)
+# ============================================================================
+
+$const: uint8 COMP_DOMAIN_BANK <- 0x0;
+
+$const: uint16 DUNDER_COMP_OPT         <- 0x0001;
+$const: uint16 DUNDER_COMP_ISA         <- 0x0002;
+$const: uint16 DUNDER_COMP_PASSES      <- 0x0003;
+$const: uint16 DUNDER_COMP_GATES       <- 0x0004;
+$const: uint16 DUNDER_PAR_DEP          <- 0x0005;
+$const: uint16 DUNDER_DEP_DELTA        <- 0x0006;
+$const: uint16 DUNDER_COMP_PASS_SCHED  <- 0x0007;
+$const: uint16 DUNDER_COMP_IR_LOWERING <- 0x0008;
+$const: uint16 DUNDER_COMP_VEC_EXT_OVR <- 0x0009;
+
+$enum: CompOptLevel : uint8 {
+    O0_Debug   = 0,
+    O1_Fast    = 1,
+    O2_Default = 2,
+    O3_Aggr    = 3,
+    Os_Size    = 4,
+    Oz_MinSize = 5
+}
+
+$enum: CompTargetIsa : uint8 {
+    X86_64   = 0,
+    AArch64  = 1,
+    RiscV64  = 2,
+    PtxGpu   = 3,
+    CdnaGpu  = 4,
+    TpuSoc   = 5
+}
+
+$struct: CompPassRecord {
+    uint16 pass_id;
+    uint32 schedule_order;
+    uint64 gate_mask;
+    bool   enabled;
+}
+
+# ============================================================================
+# 2. CompDunderKernel (BINDS ALL 9 BANK-0x0 COMPILER DUNDERS)
+# ============================================================================
+
+$struct: CompDunderKernel {
+    uint8                bound_count;
+    CompOptLevel         opt_level;
+    CompTargetIsa        target_isa;
+    uint64               pass_mask;
+    uint64               gate_mask;
+    uint64               par_dep_epoch;
+    uint64               dep_delta_window;
+    uint64               pass_schedule_hash;
+    uint64               ir_lowering_flags;
+    uint64               vector_ext_override;
+    uint64               applied_count;
+    $list[CompPassRecord] passes;
+}
+
+$impl: CompDunderKernel {
+    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[CompDunderKernel, DunderError] {
+        $var: $list[str] names <- $list[str]::new();
+        names.push("__comp_opt__");
+        names.push("__comp_isa__");
+        names.push("__comp_passes__");
+        names.push("__comp_gates__");
+        names.push("__par_dep__");
+        names.push("__dep_delta__");
+        names.push("__comp_pass_schedule__");
+        names.push("__comp_ir_lowering_flags__");
+        names.push("__comp_target_isa_vector_extension_override__");
+
+        $var: uint8 bound <- 0;
+        $for (n in names) {
+            $match: reg.bind_singleton(n, true) {
+                Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                    $ret Result[CompDunderKernel, DunderError]::Err(e);
+                },
+                Result[Phase0DunderEntry, DunderError]::Ok(_) => {
+                    bound <- bound + 1;
+                }
+            }
+        }
+
+        $ret Result[CompDunderKernel, DunderError]::Ok(CompDunderKernel {
+            bound_count:         bound,
+            opt_level:           CompOptLevel::O2_Default,
+            target_isa:          CompTargetIsa::X86_64,
+            pass_mask:           0x00FF,
+            gate_mask:           0x000F,
+            par_dep_epoch:       1,
+            dep_delta_window:    64,
+            pass_schedule_hash:  0,
+            ir_lowering_flags:   0,
+            vector_ext_override: 0,
+            applied_count:       0,
+            passes:              $list[CompPassRecord]::new()
+        });
+    }
+
+    $fn: decode_opt_level(val: uint64) -> CompOptLevel {
+        $var: uint8 v <- (val & 0xFF) as uint8;
+        $if (v == 0) { $ret CompOptLevel::O0_Debug; }
+        $if (v == 1) { $ret CompOptLevel::O1_Fast; }
+        $if (v == 3) { $ret CompOptLevel::O3_Aggr; }
+        $if (v == 4) { $ret CompOptLevel::Os_Size; }
+        $if (v == 5) { $ret CompOptLevel::Oz_MinSize; }
+        $ret CompOptLevel::O2_Default;
+    }
+
+    $fn: decode_target_isa(val: uint64) -> CompTargetIsa {
+        $var: uint8 v <- (val & 0xFF) as uint8;
+        $if (v == 1) { $ret CompTargetIsa::AArch64; }
+        $if (v == 2) { $ret CompTargetIsa::RiscV64; }
+        $if (v == 3) { $ret CompTargetIsa::PtxGpu; }
+        $if (v == 4) { $ret CompTargetIsa::CdnaGpu; }
+        $if (v == 5) { $ret CompTargetIsa::TpuSoc; }
+        $ret CompTargetIsa::X86_64;
+    }
+
+    $fn: apply_config($cslf, id: uint16, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if ($cslf.bound_count != 9) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+        }
+        $if (id == DUNDER_COMP_OPT) {
+            $cslf.opt_level <- CompDunderKernel::decode_opt_level(arg0);
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok(arg0 & 0xFF);
+        }
+        $if (id == DUNDER_COMP_ISA) {
+            $cslf.target_isa <- CompDunderKernel::decode_target_isa(arg0);
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok(arg0 & 0xFF);
+        }
+        $if (id == DUNDER_COMP_PASSES) {
+            $cslf.pass_mask <- arg0;
+            $cslf.passes.push(CompPassRecord {
+                pass_id:        (arg1 & 0xFFFF) as uint16,
+                schedule_order: $cslf.passes.len() as uint32,
+                gate_mask:      $cslf.gate_mask,
+                enabled:        arg0 != 0
+            });
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.pass_mask);
+        }
+        $if (id == DUNDER_COMP_GATES) {
+            $cslf.gate_mask <- arg0;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.gate_mask);
+        }
+        $if (id == DUNDER_PAR_DEP) {
+            $cslf.par_dep_epoch <- arg0;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.par_dep_epoch);
+        }
+        $if (id == DUNDER_DEP_DELTA) {
+            $cslf.dep_delta_window <- arg0;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.dep_delta_window);
+        }
+        $if (id == DUNDER_COMP_PASS_SCHED) {
+            $cslf.pass_schedule_hash <- arg0 ^ (arg1 * 0x9E37_79B9_7F4A_7C15);
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.pass_schedule_hash);
+        }
+        $if (id == DUNDER_COMP_IR_LOWERING) {
+            $cslf.ir_lowering_flags <- arg0;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.ir_lowering_flags);
+        }
+        $if (id == DUNDER_COMP_VEC_EXT_OVR) {
+            $cslf.vector_ext_override <- arg0;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.vector_ext_override);
+        }
+        $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (hdr.domain_bank != COMP_DOMAIN_BANK) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+                }
+                $var: uint16 id <- (hdr.dunder_or_kernel_id & 0xFFFF) as uint16;
+                $if (hdr.lifecycle_op == 0) {
+                    $ret Result[uint64, DunderError]::Ok($cslf.applied_count);
+                }
+                $ret $cslf.apply_config(id, arg0, arg1);
+            }
+        }
+    }
+}
+
+# ============================================================================
+# 3. FORMAL $stmac: comp_pipeline_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_comp_unconfigured { uint8 bound_count; }
+$struct: $state_comp_configured   { CompOptLevel opt_level; CompTargetIsa target_isa; }
+$struct: $state_comp_lowering     { uint64 ir_lowering_flags; uint64 pass_mask; }
+$struct: $state_comp_sealed       { uint64 pass_schedule_hash; uint64 applied_count; }
+
+$stmac: comp_pipeline_fsm {
+    $init: $state_comp_unconfigured;
+    $state_comp_unconfigured -> $state_comp_configured   : bind_compiler_dunders();
+    $state_comp_configured   -> $state_comp_lowering     : apply_ir_lowering_flags();
+    $state_comp_lowering     -> $state_comp_sealed       : seal_pass_schedule();
+    $state_comp_sealed       -> $state_comp_configured   : reconfigure_target_isa();
+}
+
+$export: $all;

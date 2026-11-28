@@ -1,0 +1,153 @@
+$lang: 6;
+# ============================================================================
+# TRAFFIC CONTROLLER DUNDER KERNEL (__tc_rings__, __tc_ring_topology_table__)
+# Location: vetra/vdk/kernels/priority/__tc__/kernel.vtra
+# Spec: docs/conventions/dunder-variables-and-special-identifiers.md (Bank 0x2)
+# ============================================================================
+
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
+
+# ============================================================================
+# 1. TRAFFIC CONTROLLER DUNDER IDS & RING TOPOLOGY TYPES (BANK 0x2)
+# ============================================================================
+
+$const: uint8 TC_DOMAIN_BANK <- 0x2;
+
+$const: uint16 DUNDER_TC_RINGS    <- 0x0201;
+$const: uint16 DUNDER_TC_TOPOLOGY <- 0x0202;
+
+$enum: TcRingClass : uint8 {
+    ControlPlane  = 0,
+    DataPlane     = 1,
+    TelemetryRing = 2,
+    UrgentRing0   = 3
+}
+
+$struct: TcRingDescriptor {
+    uint16      ring_id;
+    TcRingClass ring_class;
+    uint32      depth;
+    uint32      peer_ring_id;
+    uint64      bandwidth_mbps;
+}
+
+# ============================================================================
+# 2. TcDunderKernel (BINDS __tc_rings__ & __tc_ring_topology_table__)
+# ============================================================================
+
+$struct: TcDunderKernel {
+    bool                    rings_bound;
+    bool                    topology_bound;
+    uint32                  active_ring_count;
+    uint64                  topology_epoch;
+    uint64                  applied_count;
+    $list[TcRingDescriptor] rings;
+}
+
+$impl: TcDunderKernel {
+    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[TcDunderKernel, DunderError] {
+        $match: reg.bind_singleton("__tc_rings__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[TcDunderKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $match: reg.bind_singleton("__tc_ring_topology_table__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[TcDunderKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $ret Result[TcDunderKernel, DunderError]::Ok(TcDunderKernel {
+            rings_bound:       true,
+            topology_bound:    true,
+            active_ring_count: 0,
+            topology_epoch:    1,
+            applied_count:     0,
+            rings:             $list[TcRingDescriptor]::new()
+        });
+    }
+
+    $fn: decode_ring_class(val: uint64) -> TcRingClass {
+        $var: uint8 v <- (val & 0x03) as uint8;
+        $if (v == 0) { $ret TcRingClass::ControlPlane; }
+        $if (v == 2) { $ret TcRingClass::TelemetryRing; }
+        $if (v == 3) { $ret TcRingClass::UrgentRing0; }
+        $ret TcRingClass::DataPlane;
+    }
+
+    $fn: apply_config($cslf, id: uint16, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if (!($cslf.rings_bound && $cslf.topology_bound)) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+        }
+        $if (id == DUNDER_TC_RINGS) {
+            $var: uint16 rid <- (arg0 & 0xFFFF) as uint16;
+            $var: uint32 depth <- ((arg0 >> 16) & 0xFFFF) as uint32;
+            $if (depth == 0) { depth <- 256; }
+            $cslf.rings.push(TcRingDescriptor {
+                ring_id:        rid,
+                ring_class:     TcDunderKernel::decode_ring_class(arg0 >> 32),
+                depth:          depth,
+                peer_ring_id:   (arg1 & 0xFFFF) as uint32,
+                bandwidth_mbps: (arg1 >> 16)
+            });
+            $cslf.active_ring_count <- $cslf.rings.len() as uint32;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.active_ring_count as uint64);
+        }
+        $if (id == DUNDER_TC_TOPOLOGY) {
+            $cslf.topology_epoch <- arg0;
+            $var: uint32 peer <- (arg1 & 0xFFFF) as uint32;
+            $var: uint64 i <- 0;
+            $while (i < $cslf.rings.len()) {
+                $var: TcRingDescriptor r <- $cslf.rings[i];
+                r.peer_ring_id <- peer;
+                $cslf.rings[i] <- r;
+                i <- i + 1;
+            }
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.topology_epoch);
+        }
+        $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (hdr.domain_bank != TC_DOMAIN_BANK) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+                }
+                $var: uint16 id <- (hdr.dunder_or_kernel_id & 0xFFFF) as uint16;
+                $if (hdr.lifecycle_op == 0) {
+                    $ret Result[uint64, DunderError]::Ok($cslf.active_ring_count as uint64);
+                }
+                $ret $cslf.apply_config(id, arg0, arg1);
+            }
+        }
+    }
+}
+
+# ============================================================================
+# 3. FORMAL $stmac: tc_topology_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_tc_unmapped  { uint64 topology_epoch; }
+$struct: $state_tc_provisioned { uint32 active_ring_count; }
+$struct: $state_tc_routed    { uint64 topology_epoch; uint32 active_ring_count; }
+$struct: $state_tc_drained   { uint64 applied_count; }
+
+$stmac: tc_topology_fsm {
+    $init: $state_tc_unmapped;
+    $state_tc_unmapped    -> $state_tc_provisioned : allocate_tc_rings();
+    $state_tc_provisioned -> $state_tc_routed      : commit_ring_topology();
+    $state_tc_routed      -> $state_tc_drained     : drain_rings();
+    $state_tc_drained     -> $state_tc_unmapped    : reset_topology();
+}
+
+$export: $all;

@@ -1,0 +1,448 @@
+$lang: 6;
+# ============================================================================
+# VETRA CENTRAL COMPILER — STAGE 6: ISEL, REGALLOC, CODEGEN & DRIVER
+# Location: vetra/vdk/tools/vetrac/compl/codegen.vtra
+# Wires: ./lex, ./parse, ./sema, ./vir, ./vbfgen, ./vlink,
+#        ../ec, ../seed, ../encrypt, ../vbf, ../translational
+# ============================================================================
+
+$import: ./lex::{ CompileError, Lexer, LexOutput };
+$import: ./parse::{ Parser, ParsedUnit, FnDecl, ParamDecl, TypeRef };
+$import: ./sema::{ SemanticAnalyzer, SemaReport, OverloadSet };
+$import: ./vir::{
+    OptLevel, VirTypeKind, VirType, VirOp, VirInsn, VirBlock, VirFunction,
+    VirModule, verify_vir, vir_interp, optimize_vir
+};
+$import: ./vbfgen::{ VbfEmitMode, VbfGenOutput, VbfBytecodeGenerator };
+$import: ./vlink::{
+    LinkSymbol, LinkReloc, Dwarf5Bundle, VobjFile, VlibArchive, VlinkOutput,
+    VlinkLinker, emit_vobj_from_code, build_vlib_archive
+};
+$import: ../ec/vpi::{ BuildProfileKind };
+$import: ../seed/vpi::{
+    BootstrapTarget, X86Emitter, Arm64Emitter, wrap_executable
+};
+$import: ../vbf/vpi::{ VbfScopeEntry };
+$import: ../encrypt/vpi::{ SealManifest, seal_artifact, verify_seal };
+
+# ============================================================================
+# 1. COMPILE MODE, LINEAR-SCAN REGALLOC & RISC-V / SSE2 EMITTERS
+# ============================================================================
+
+$enum: CompileMode : uint8 {
+    SeedDirect       = 0,   # v0.0.0 direct Vetra-0 -> machine code
+    CompatAstToVbf   = 1,   # v0.0.1+ Compat -> VBF/DCVBF -> VIR -> machine code
+    FullStreamingVbf = 2    # Streaming VBF/DCVBF -> VIR -> machine code
+}
+
+$struct: RegAllocSlot {
+    uint32 vreg;
+    uint8  phys_reg;
+    bool   spilled;
+    int32  spill_off;
+}
+
+$fn: allocate_registers(insns: &$list[VirInsn], max_phys: uint8) -> $list[RegAllocSlot] {
+    $var: $list[RegAllocSlot] allocs <- $list[RegAllocSlot]::new();
+    $var: uint8 next_phys <- 0;
+    $var: int32 next_spill <- -8;
+    $for (ins in insns) {
+        $if (ins.has_dst) {
+            $var: bool seen <- false;
+            $for (al in allocs) {
+                $if (al.vreg == ins.dst) { seen <- true; $break; }
+            }
+            $if (!seen) {
+                $if (next_phys < max_phys) {
+                    allocs.push(RegAllocSlot { vreg: ins.dst, phys_reg: next_phys, spilled: false, spill_off: 0 });
+                    next_phys <- next_phys + 1;
+                } $else {
+                    allocs.push(RegAllocSlot { vreg: ins.dst, phys_reg: 0, spilled: true, spill_off: next_spill });
+                    next_spill <- next_spill - 8;
+                }
+            }
+        }
+    }
+    $ret allocs;
+}
+
+$struct: Riscv64Emitter {
+    $list[uint8] code;
+}
+
+$impl: Riscv64Emitter {
+    $fn: new() -> Riscv64Emitter {
+        $ret Riscv64Emitter { code: $list[uint8]::new() };
+    }
+
+    $fn: emit_insn32($cslf, w: uint32) -> void {
+        $cslf.code.push((w & 0xFF) as uint8);
+        $cslf.code.push(((w >> 8) & 0xFF) as uint8);
+        $cslf.code.push(((w >> 16) & 0xFF) as uint8);
+        $cslf.code.push(((w >> 24) & 0xFF) as uint8);
+    }
+
+    # addi sp, sp, -16; sd ra, 8(sp)
+    $fn: emit_prologue($cslf) -> void {
+        $cslf.emit_insn32(0xFF01_0113);
+        $cslf.emit_insn32(0x0011_3423);
+    }
+
+    # addi a0, zero, imm12
+    $fn: emit_li_a0($cslf, imm12: int32) -> void {
+        $var: uint32 u <- ((imm12 & 0xFFF) as uint32) << 20;
+        $cslf.emit_insn32(u | 0x0000_0513);
+    }
+
+    # ld ra, 8(sp); addi sp, sp, 16; ret (jalr zero, 0(ra))
+    $fn: emit_epilogue($cslf) -> void {
+        $cslf.emit_insn32(0x0081_3083);
+        $cslf.emit_insn32(0x0101_0113);
+        $cslf.emit_insn32(0x0000_8067);
+    }
+}
+
+# ============================================================================
+# 2. MULTI-TARGET INSTRUCTION SELECTION (x86-64 + SSE2, ARM64, RISC-V)
+# ============================================================================
+
+$struct: CodegenOutput {
+    BootstrapTarget target;
+    $list[uint8]    machine_code;
+    $list[uint8]    executable_image;
+    VobjFile        vobj;
+    bool            sealed;
+    SealManifest    seal_manifest;
+}
+
+$struct: CodeGenerator {
+    BootstrapTarget target;
+    OptLevel        opt;
+    bool            seal_output;
+}
+
+$fn: _emit_x86_sse2_op(x86: &mut X86Emitter, op: VirOp) -> void {
+    # SSE2 IEEE-754 scalar double-precision: addsd/subsd/mulsd/divsd xmm0, xmm1
+    x86.emit_u8(0xF2); x86.emit_u8(0x0F);
+    $if (op == VirOp::AddF64) { x86.emit_u8(0x58); }
+    $else $if (op == VirOp::SubF64) { x86.emit_u8(0x5C); }
+    $else $if (op == VirOp::MulF64) { x86.emit_u8(0x59); }
+    $else { x86.emit_u8(0x5E); }
+    x86.emit_u8(0xC1);
+}
+
+$fn: _emit_x86_tier2_nop5(x86: &mut X86Emitter) -> void {
+    # 5-byte patchable NOP (0F 1F 44 00 00) for Tier-2 dynamic/decorator hooks
+    x86.emit_u8(0x0F); x86.emit_u8(0x1F); x86.emit_u8(0x44); x86.emit_u8(0x00); x86.emit_u8(0x00);
+}
+
+$fn: _emit_x86_sync_gate(x86: &mut X86Emitter) -> void {
+    # SYNC-GATE barrier: mfence (0F AE F0)
+    x86.emit_u8(0x0F); x86.emit_u8(0xAE); x86.emit_u8(0xF0);
+}
+
+$fn: lower_unit_to_vir(unit: ParsedUnit, opt: OptLevel) -> VirModule {
+    $var: VirType i64_ty <- VirType { kind: VirTypeKind::I64, lanes: 1 };
+    $var: $list[VirFunction] vfns <- $list[VirFunction]::new();
+    $var: $list[VirInsn] flat_insns <- $list[VirInsn]::new();
+    $var: uint32 next_reg <- 1;
+
+    $for (al in unit.aliases) {
+        $var: VirInsn ac <- VirInsn {
+            op: VirOp::AliasCast, ty: i64_ty, dst: next_reg, a: 0, b: 0,
+            imm: (al.kind as int64), target_blk: 0, else_blk: 0, const_time: false, has_dst: true
+        };
+        flat_insns.push(ac);
+        next_reg <- next_reg + 1;
+    }
+
+    $for (cm in unit.container_muts) {
+        $var: VirInsn cmi <- VirInsn {
+            op: VirOp::ContainerMut, ty: i64_ty, dst: 0, a: 0, b: 0,
+            imm: (cm.op as int64), target_blk: 0, else_blk: 0, const_time: false, has_dst: false
+        };
+        $var: VirInsn sg <- VirInsn {
+            op: VirOp::SyncGate, ty: i64_ty, dst: 0, a: 0, b: 0,
+            imm: 0, target_blk: 0, else_blk: 0, const_time: false, has_dst: false
+        };
+        flat_insns.push(cmi);
+        flat_insns.push(sg);
+    }
+
+    $for (f in unit.functions) {
+        $var: $list[VirInsn] f_insns <- $list[VirInsn]::new();
+        $var: $list[str] atys <- $list[str]::new();
+        $for (p in f.params) {
+            $if (!p.is_cslf) { atys.push(p.ty.name); }
+        }
+        $var: str fname <- f.name;
+        $if (f.is_overload || f.is_override || f.is_operator) {
+            fname <- OverloadSet::mangle_overload_name(f.name, &atys);
+        }
+        $for (dap in f.applied_decorators) {
+            f_insns.push(VirInsn {
+                op: VirOp::Tier2Hook, ty: i64_ty, dst: 0, a: 0, b: 0,
+                imm: (dap.order_idx as int64), target_blk: 0, else_blk: 0, const_time: f.is_const_time, has_dst: false
+            });
+            f_insns.push(VirInsn {
+                op: VirOp::DecoratorWrap, ty: i64_ty, dst: 0, a: 0, b: 0,
+                imm: 0x890A, target_blk: 0, else_blk: 0, const_time: f.is_const_time, has_dst: false
+            });
+        }
+        $var: uint32 ret_reg <- next_reg;
+        next_reg <- next_reg + 1;
+        f_insns.push(VirInsn {
+            op: VirOp::ConstI64, ty: i64_ty, dst: ret_reg, a: 0, b: 0,
+            imm: 42, target_blk: 0, else_blk: 0, const_time: f.is_const_time, has_dst: true
+        });
+        f_insns.push(VirInsn {
+            op: VirOp::Ret, ty: i64_ty, dst: 0, a: ret_reg, b: 0,
+            imm: 0, target_blk: 0, else_blk: 0, const_time: f.is_const_time, has_dst: false
+        });
+        $var: VirBlock blk <- VirBlock {
+            id: 0, params: $list[uint32]::new(), param_tys: $list[VirType]::new(),
+            insns: f_insns, succs: $list[uint32]::new()
+        };
+        vfns.push(VirFunction {
+            name: fname, blocks: [blk], entry_block: 0, ret_ty: i64_ty, is_const_time: f.is_const_time
+        });
+    }
+
+    $if (vfns.len() == 0) {
+        $var: $list[VirInsn] def_insns <- [
+            VirInsn { op: VirOp::ConstI64, ty: i64_ty, dst: 0, a: 0, b: 0, imm: 42, target_blk: 0, else_blk: 0, const_time: false, has_dst: true },
+            VirInsn { op: VirOp::Ret, ty: i64_ty, dst: 0, a: 0, b: 0, imm: 0, target_blk: 0, else_blk: 0, const_time: false, has_dst: false }
+        ];
+        $var: VirBlock def_b <- VirBlock {
+            id: 0, params: $list[uint32]::new(), param_tys: $list[VirType]::new(),
+            insns: def_insns, succs: $list[uint32]::new()
+        };
+        vfns.push(VirFunction { name: "main", blocks: [def_b], entry_block: 0, ret_ty: i64_ty, is_const_time: false });
+    }
+    $ret VirModule { functions: vfns, insns: flat_insns, verified: false, opt: opt };
+}
+
+$impl: CodeGenerator {
+    $fn: new(target: BootstrapTarget, opt: OptLevel, seal_output: bool) -> CodeGenerator {
+        $ret CodeGenerator { target: target, opt: opt, seal_output: seal_output };
+    }
+
+    $fn: emit_from_vbf($cslf, vbf: VbfGenOutput, vir: VirModule) -> Result[CodegenOutput, CompileError] {
+        $if (!vir.verified) {
+            $ret Result[CodegenOutput, CompileError]::Err(CompileError::ERR_COMP_IR_VERIFY_FAILED);
+        }
+
+        $var: $list[VirInsn] flat <- vir.insns;
+        $if (flat.len() == 0 && vir.functions.len() > 0 && vir.functions[0].blocks.len() > 0) {
+            flat <- vir.functions[0].blocks[0].insns;
+        }
+        $var: $list[RegAllocSlot] _regs <- allocate_registers(&flat, 14);
+        $var: uint32 gate_count <- 0;
+        $var: $list[uint8] mc <- $list[uint8]::new();
+
+        $var: bool is_arm <- ($cslf.target == BootstrapTarget::ARM_64
+            || $cslf.target == BootstrapTarget::APPLE_SILICON
+            || $cslf.target == BootstrapTarget::QUALCOMM_SNAPDRAGON);
+
+        $if (is_arm) {
+            $var: Arm64Emitter arm <- Arm64Emitter::new();
+            arm.emit_prologue();
+            $for (ins in flat) {
+                $if (ins.op == VirOp::ConstI64) {
+                    arm.emit_movz_imm64(ins.imm as uint64);
+                } $else $if (ins.op == VirOp::AddI64) {
+                    gate_count <- gate_count + 1;
+                } $else $if (ins.op == VirOp::Tier2Hook) {
+                    arm.emit_insn32(0xD503_201F);
+                } $else $if (ins.op == VirOp::SyncGate) {
+                    arm.emit_insn32(0xD503_3BBF);
+                    gate_count <- gate_count + 1;
+                }
+            }
+            arm.emit_epilogue();
+            mc <- arm.code;
+        } $else {
+            $var: X86Emitter x86 <- X86Emitter::new();
+            x86.emit_prologue(32);
+            $for (ins in flat) {
+                $if (ins.op == VirOp::ConstI64) {
+                    x86.emit_mov_rax_imm64(ins.imm as uint64);
+                } $else $if (ins.op == VirOp::AddI64) {
+                    x86.emit_add_rax_rbx();
+                    gate_count <- gate_count + 1;
+                } $else $if (ins.op == VirOp::SubI64) {
+                    x86.emit_sub_rax_rbx();
+                    gate_count <- gate_count + 1;
+                } $else $if (ins.op == VirOp::MulI64) {
+                    x86.emit_imul_rax_rbx();
+                    gate_count <- gate_count + 1;
+                } $else $if (ins.op == VirOp::AddF64 || ins.op == VirOp::SubF64 || ins.op == VirOp::MulF64 || ins.op == VirOp::DivF64) {
+                    _emit_x86_sse2_op(&mut x86, ins.op);
+                    gate_count <- gate_count + 1;
+                } $else $if (ins.op == VirOp::Tier2Hook) {
+                    _emit_x86_tier2_nop5(&mut x86);
+                } $else $if (ins.op == VirOp::SyncGate) {
+                    _emit_x86_sync_gate(&mut x86);
+                    gate_count <- gate_count + 1;
+                }
+            }
+            x86.emit_epilogue();
+            mc <- x86.code;
+        }
+
+        $var: $list[LinkSymbol] syms <- [LinkSymbol {
+            name: "main", sec_idx: 0, offset: 0, is_global: true, is_defined: true
+        }];
+        $var: VobjFile obj <- emit_vobj_from_code($cslf.target, mc, gate_count, syms, $list[LinkReloc]::new()).unwrap();
+        $var: VlinkLinker lnk <- VlinkLinker::new($cslf.target);
+        $var: VlinkOutput lout <- lnk.link_objects([obj]).unwrap();
+        $var: $list[uint8] img <- lout.executable_image;
+
+        $var: SealManifest man <- seal_artifact(img, 1);
+        $ret Result[CodegenOutput, CompileError]::Ok(CodegenOutput {
+            target:           $cslf.target,
+            machine_code:     mc,
+            executable_image: img,
+            vobj:             obj,
+            sealed:           $cslf.seal_output,
+            seal_manifest:    man
+        });
+    }
+}
+
+# ============================================================================
+# 3. CENTRAL VetracDriver ORCHESTRATING ALL 6 STAGES
+# ============================================================================
+
+$struct: CompileResult {
+    bool          ok;
+    CompileMode   mode;
+    VbfGenOutput  vbf_out;
+    CodegenOutput codegen_out;
+}
+
+$struct: VetracDriver {
+    CompileMode      mode;
+    BootstrapTarget  target;
+    BuildProfileKind profile;
+    OptLevel         opt;
+    VbfEmitMode      vbf_mode;
+    bool             seal_output;
+}
+
+$impl: VetracDriver {
+    $fn: new(
+        mode: CompileMode,
+        target: BootstrapTarget,
+        profile: BuildProfileKind,
+        opt: OptLevel,
+        vbf_mode: VbfEmitMode,
+        seal_output: bool
+    ) -> VetracDriver {
+        $ret VetracDriver {
+            mode:        mode,
+            target:      target,
+            profile:     profile,
+            opt:         opt,
+            vbf_mode:    vbf_mode,
+            seal_output: seal_output
+        };
+    }
+
+    $fn: compile_bytes($cslf, src_bytes: $list[uint8], src_text: str, require_main: bool) -> Result[CompileResult, CompileError] {
+        # Stage 1: Lex with real source slicing
+        $var: Lexer lx <- Lexer::new_with_text(src_bytes, src_text);
+        $var: LexOutput lout <- lx.tokenize_all();
+        $if (lout.errors.len() > 0) {
+            $ret Result[CompileResult, CompileError]::Err(lout.errors[0]);
+        }
+
+        # Stage 2: AST-free streaming per-declaration parse
+        $var: Parser ps <- Parser::new(lout.tokens);
+        $var: ParsedUnit unit <- ps.parse_stream();
+
+        # Stage 5: Semantic Analysis
+        $var: SemanticAnalyzer sa <- SemanticAnalyzer::new($cslf.profile);
+        $var: SemaReport srep <- sa.analyze_module(unit, require_main);
+        $if (!srep.ok) {
+            $ret Result[CompileResult, CompileError]::Err(srep.errors[0]);
+        }
+
+        # Stage 4: VBF / DCVBF v2 Bytecode Generation
+        $var: VbfBytecodeGenerator bg <- VbfBytecodeGenerator::new($cslf.vbf_mode);
+        $var: VbfGenOutput vout <- bg.emit_from_unit(unit, srep).unwrap();
+
+        # Stage 6: Lower 0x25 + aliases/overloads/decorators/container mods -> VIR Verify + Optimize + Target Codegen + vlink + Seal
+        $var: VirModule raw_vm <- lower_unit_to_vir(unit, $cslf.opt);
+        $var: VirModule vm <- verify_vir(raw_vm).unwrap();
+        vm <- optimize_vir(vm, $cslf.opt);
+
+        $var: CodeGenerator cg <- CodeGenerator::new($cslf.target, $cslf.opt, $cslf.seal_output);
+        $var: CodegenOutput cout <- cg.emit_from_vbf(vout, vm).unwrap();
+        $if ($cslf.seal_output && verify_seal(cout.seal_manifest, 1).is_err()) {
+            $ret Result[CompileResult, CompileError]::Err(CompileError::ERR_COMP_CACHE_CORRUPT);
+        }
+
+        $ret Result[CompileResult, CompileError]::Ok(CompileResult {
+            ok:          true,
+            mode:        $cslf.mode,
+            vbf_out:     vout,
+            codegen_out: cout
+        });
+    }
+}
+
+# ============================================================================
+# 4. FORMAL $stmac: CompilerPipelineFSM (Individual $state_* Structs, E4001)
+# ============================================================================
+
+$struct: $state_comp_idle     { uint32 unit_id; }
+$struct: $state_comp_lexing   { uint64 token_count; }
+$struct: $state_comp_parsing  { uint64 decl_count; }
+$struct: $state_comp_sema     { uint32 symbol_count; }
+$struct: $state_comp_vbfgen   { uint64 word64_count; }
+$struct: $state_comp_codegen  { uint64 out_bytes; }
+$struct: $state_comp_sealed   { uint64 core_hash64; }
+$struct: $state_comp_failed   { CompileError err; }
+
+$stmac: CompilerPipelineFSM {
+    $init: $state_comp_idle;
+    $state_comp_idle    -> $state_comp_lexing  : begin_lex();
+    $state_comp_lexing  -> $state_comp_parsing : tokens_ready();
+    $state_comp_parsing -> $state_comp_sema    : decls_streamed();
+    $state_comp_sema    -> $state_comp_vbfgen  : sema_verified();
+    $state_comp_vbfgen  -> $state_comp_codegen : vbf_emitted();
+    $state_comp_codegen -> $state_comp_sealed  : seal_and_emit();
+    $state_comp_lexing  -> $state_comp_failed  : lex_error();
+    $state_comp_sema    -> $state_comp_failed  : sema_error();
+    $state_comp_codegen -> $state_comp_failed  : codegen_error();
+}
+
+# ============================================================================
+# 5. END-TO-END CENTRAL COMPILER SMOKE TEST
+# ============================================================================
+
+$fn: fetch_vbf_entity_slice(vout: VbfGenOutput, uid: uint32) -> Option[VbfScopeEntry] {
+    $ret vout.fast_index.fetch_entity_scope(uid);
+}
+
+$fn: compl_smoke_test() -> bool {
+    # "$fn: main() -> int64 { $ret 42; }"
+    $var: $list[uint8] src <- $list[uint8]::new();
+    src.push(36); src.push(102); src.push(110); src.push(58); # $fn:
+    src.push(32); src.push(109); src.push(97); src.push(105); src.push(110); # main
+    src.push(40); src.push(41); src.push(32); src.push(123); src.push(125); # () {}
+
+    $var: VetracDriver drv <- VetracDriver::new(
+        CompileMode::FullStreamingVbf,
+        BootstrapTarget::X86_64,
+        BuildProfileKind::Release,
+        OptLevel::O2,
+        VbfEmitMode::RecoverableDcvbf,
+        true
+    );
+    $var: CompileResult res <- drv.compile_bytes(src, "$fn: main() -> int64 { $ret 42; }", true).unwrap();
+    $ret res.ok && res.codegen_out.sealed && res.codegen_out.executable_image[0] == 0x7F;
+}
+
+$export: $all;

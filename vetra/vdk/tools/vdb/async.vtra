@@ -1,6 +1,6 @@
 $lang: 6;
 # ============================================================================
-# VETRA DEBUG ENGINE: CONCURRENCY, $tc, $stmac, $pl, POLYGLOT, BOOTSTRAP & HOOKS
+# VETRA DEBUG ENGINE: CONCURRENCY, $tc, $stmac 64B SEQLOCK, $pl, POLYGLOT & HOOKS
 # File: vetra/vdk/tools/vdb/async.vtra
 # Spec: /root/projects/Vetra/docs/engines/debug-engine.md (§6..§10, §12..§16)
 # ============================================================================
@@ -8,7 +8,7 @@ $lang: 6;
 $import: ./core::{ DebugError, StopEvent, StopReason };
 
 # ============================================================================
-# 1. 4 CONCURRENCY MODELS (§6), $tc QUEUES (§7) & DEADLOCK DETECTOR (§13.3)
+# 1. 4 CONCURRENCY MODELS (§6), $tc & __pipeline__ QUEUES (§7), N-NODE DFS DEADLOCK (§13.3)
 # ============================================================================
 
 $enum: ConcurrencyModel : uint8 {
@@ -24,11 +24,50 @@ $struct: TcQueueSnapshot {
     uint32 p2_depth;
     uint32 high_watermark;
     uint64 dma_stalls;
+    uint64 p0_max_wait_ns;
 }
 
 $impl: TcQueueSnapshot {
     $mtd: is_backpressured() -> bool {
         $ret ($cslf.p0_depth + $cslf.p1_depth + $cslf.p2_depth) >= $cslf.high_watermark;
+    }
+
+    $mtd: total_depth() -> uint32 {
+        $ret $cslf.p0_depth + $cslf.p1_depth + $cslf.p2_depth;
+    }
+}
+
+$struct: PipelineQueueEntry {
+    uint64 pipeline_id;
+    uint32 stage_idx;
+    uint32 in_flight;
+    uint32 capacity;
+    uint64 stalled_ns;
+}
+
+$struct: PipelineQueueInspector {
+    $list[PipelineQueueEntry] queues;
+}
+
+$impl: PipelineQueueInspector {
+    $fn: new() -> PipelineQueueInspector {
+        $ret PipelineQueueInspector { queues: [] };
+    }
+
+    $mtd: add_queue(q: PipelineQueueEntry) -> void {
+        $cslf.queues.push(q);
+    }
+
+    $mtd: count_saturated() -> uint32 {
+        $var: uint32 sat <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.queues.len()) {
+            $if ($cslf.queues[i].in_flight >= $cslf.queues[i].capacity) {
+                sat <- sat + 1;
+            }
+            i <- i + 1;
+        }
+        $ret sat;
     }
 }
 
@@ -51,18 +90,70 @@ $impl: DeadlockDetector {
         $cslf.edges.push(WaitForEdge { waiter_task: waiter, holder_task: holder, chan_id: chan_id });
     }
 
-    $mtd: has_deadlock_cycle() -> bool {
+    $mtd: _collect_nodes() -> $list[uint32] {
+        $var: $list[uint32] nodes <- [];
         $var: uint64 i <- 0;
         $while (i < $cslf.edges.len()) {
-            $var: WaitForEdge e1 <- $cslf.edges[i];
-            $if (e1.waiter_task == e1.holder_task) { $ret true; }
-            $var: uint64 j <- 0;
-            $while (j < $cslf.edges.len()) {
-                $var: WaitForEdge e2 <- $cslf.edges[j];
-                $if (e1.holder_task == e2.waiter_task && e2.holder_task == e1.waiter_task) {
+            $var: uint32 w <- $cslf.edges[i].waiter_task;
+            $var: uint32 h <- $cslf.edges[i].holder_task;
+            $var: bool has_w <- false;
+            $var: bool has_h <- false;
+            $var: uint64 k <- 0;
+            $while (k < nodes.len()) {
+                $if (nodes[k] == w) { has_w <- true; }
+                $if (nodes[k] == h) { has_h <- true; }
+                k <- k + 1;
+            }
+            $if (!has_w) { nodes.push(w); }
+            $if (!has_h) { nodes.push(h); }
+            i <- i + 1;
+        }
+        $ret nodes;
+    }
+
+    $mtd: _node_index(nodes: &$list[uint32], id: uint32) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < nodes.len()) {
+            $if (nodes[i] == id) { $ret i; }
+            i <- i + 1;
+        }
+        $ret 0;
+    }
+
+    $mtd: _dfs_cycle(nodes: &$list[uint32], color: &mut $list[uint8], u_idx: uint64) -> bool {
+        color[u_idx] <- 1; // Gray (visiting)
+        $var: uint32 u <- nodes[u_idx];
+        $var: uint64 ei <- 0;
+        $while (ei < $cslf.edges.len()) {
+            $if ($cslf.edges[ei].waiter_task == u) {
+                $var: uint64 v_idx <- $cslf._node_index(nodes, $cslf.edges[ei].holder_task);
+                $if (color[v_idx] == 1) {
                     $ret true;
                 }
-                j <- j + 1;
+                $if (color[v_idx] == 0) {
+                    $if ($cslf._dfs_cycle(nodes, color, v_idx)) {
+                        $ret true;
+                    }
+                }
+            }
+            ei <- ei + 1;
+        }
+        color[u_idx] <- 2; // Black (visited)
+        $ret false;
+    }
+
+    # General N-node 3-color DFS cycle detection
+    $mtd: has_deadlock_cycle() -> bool {
+        $var: $list[uint32] nodes <- $cslf._collect_nodes();
+        $var: $list[uint8] color <- [];
+        $var: uint64 i <- 0;
+        $while (i < nodes.len()) { color.push(0); i <- i + 1; }
+        i <- 0;
+        $while (i < nodes.len()) {
+            $if (color[i] == 0) {
+                $if ($cslf._dfs_cycle(&nodes, &mut color, i)) {
+                    $ret true;
+                }
             }
             i <- i + 1;
         }
@@ -71,36 +162,97 @@ $impl: DeadlockDetector {
 }
 
 # ============================================================================
-# 2. $stmac TRACER (§8), $pl PROBE (§9), POLYGLOT (§10), BOOTSTRAP (§12), HOOKS (§15)
+# 2. $stmac 64-BYTE SEQLOCK TRACE (§8), $pl PROBE (§9), POLYGLOT (§10), BOOTSTRAP (§12)
 # ============================================================================
 
 $struct: StmacTraceEntry {
+    uint64  epoch;
+    uint32  from_state;
+    uint32  to_state;
+    bool    guard_result;
+    float64 integrator_err;
+}
+
+# 64-byte seqlock trace slot: seq (even=consistent, odd=writing) + 56B payload
+$struct: StmacSeqlockSlot64 {
+    uint64 seq;
     uint64 epoch;
     uint32 from_state;
     uint32 to_state;
-    bool   guard_result;
-    float64 integrator_err;
+    uint64 guard_and_flags;
+    uint64 payload_hash;
+    uint64 tsc;
+    uint64 err_bits;
+    uint64 reserved;
+}
+
+$struct: StmacSeqlockRing {
+    $list[StmacSeqlockSlot64] slots;
+    uint64                    capacity;
+    uint64                    write_idx;
+}
+
+$impl: StmacSeqlockRing {
+    $fn: new(capacity: uint64) -> StmacSeqlockRing {
+        $var: $list[StmacSeqlockSlot64] s <- [];
+        $var: uint64 i <- 0;
+        $while (i < capacity) {
+            s.push(StmacSeqlockSlot64 {
+                seq: 0, epoch: 0, from_state: 0, to_state: 0,
+                guard_and_flags: 0, payload_hash: 0, tsc: 0, err_bits: 0, reserved: 0
+            });
+            i <- i + 1;
+        }
+        $ret StmacSeqlockRing { slots: s, capacity: capacity, write_idx: 0 };
+    }
+
+    $mtd: write_record(epoch: uint64, from_s: uint32, to_s: uint32, guard_ok: bool, payload_hash: uint64, tsc: uint64) -> void {
+        $if ($cslf.capacity == 0) { $ret; }
+        $var: uint64 idx <- $cslf.write_idx % $cslf.capacity;
+        $cslf.slots[idx].seq <- $cslf.slots[idx].seq + 1; // odd = writer active
+        $cslf.slots[idx].epoch <- epoch;
+        $cslf.slots[idx].from_state <- from_s;
+        $cslf.slots[idx].to_state <- to_s;
+        $if (guard_ok) { $cslf.slots[idx].guard_and_flags <- 1; } $else { $cslf.slots[idx].guard_and_flags <- 0; }
+        $cslf.slots[idx].payload_hash <- payload_hash;
+        $cslf.slots[idx].tsc <- tsc;
+        $cslf.slots[idx].seq <- $cslf.slots[idx].seq + 1; // even = consistent
+        $cslf.write_idx <- $cslf.write_idx + 1;
+    }
+
+    $mtd: try_read_consistent(idx: uint64) -> Option[StmacSeqlockSlot64] {
+        $if (idx >= $cslf.capacity) { $ret Option[StmacSeqlockSlot64]::None; }
+        $var: uint64 s1 <- $cslf.slots[idx].seq;
+        $if ((s1 & 1) != 0) { $ret Option[StmacSeqlockSlot64]::None; }
+        $var: StmacSeqlockSlot64 copy <- $cslf.slots[idx];
+        $var: uint64 s2 <- $cslf.slots[idx].seq;
+        $if (s1 != s2) { $ret Option[StmacSeqlockSlot64]::None; }
+        $ret Option[StmacSeqlockSlot64]::Some(copy);
+    }
 }
 
 $struct: StmacDebugger {
     $list[StmacTraceEntry] trace;
+    StmacSeqlockRing       seqlock_ring;
     float64                max_integrator_tol;
 }
 
 $impl: StmacDebugger {
     $fn: new(tol: float64) -> StmacDebugger {
-        $ret StmacDebugger { trace: [], max_integrator_tol: tol };
+        $ret StmacDebugger {
+            trace: [],
+            seqlock_ring: StmacSeqlockRing::new(64),
+            max_integrator_tol: tol
+        };
     }
 
     $mtd: record_transition(from_s: uint32, to_s: uint32, guard_ok: bool, err: float64) -> Result[bool, DebugError] {
         $var: uint64 ep <- $cslf.trace.len() + 1;
         $cslf.trace.push(StmacTraceEntry {
-            epoch: ep,
-            from_state: from_s,
-            to_state: to_s,
-            guard_result: guard_ok,
-            integrator_err: err
+            epoch: ep, from_state: from_s, to_state: to_s,
+            guard_result: guard_ok, integrator_err: err
         });
+        $cslf.seqlock_ring.write_record(ep, from_s, to_s, guard_ok, (from_s as uint64) ^ (to_s as uint64), ep * 100);
         $if (err > $cslf.max_integrator_tol) {
             $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_TTD_DIVERGED);
         }
@@ -202,18 +354,24 @@ $stmac: vdb_bootstrap_debug_fsm {
 }
 
 $fn: vdb_concurrency_fsm_pl_smoke_test() -> bool {
+    # 3-node cycle: 1 -> 2 -> 3 -> 1
     $var: DeadlockDetector dd <- DeadlockDetector::new();
     dd.add_wait(1, 2, 10);
-    dd.add_wait(2, 1, 11);
+    dd.add_wait(2, 3, 11);
+    dd.add_wait(3, 1, 12);
     $if (!dd.has_deadlock_cycle()) { $ret false; }
 
     $var: StmacDebugger sd <- StmacDebugger::new(0.01);
     $if (sd.record_transition(0, 1, true, 0.001).is_err()) { $ret false; }
+    $if (sd.seqlock_ring.try_read_consistent(0).is_none()) { $ret false; }
     $if (sd.record_transition(1, 2, true, 0.5).is_ok()) { $ret false; }
+
+    $var: PipelineQueueInspector pqi <- PipelineQueueInspector::new();
+    pqi.add_queue(PipelineQueueEntry { pipeline_id: 1, stage_idx: 0, in_flight: 16, capacity: 16, stalled_ns: 500 });
+    $if (pqi.count_saturated() != 1) { $ret false; }
 
     $var: BootstrapBisector bb <- BootstrapBisector { lo_pass: 0, hi_pass: 10, expected_hash: 0xAA };
     $ret bb.step_bisect(0xAA) == 8;
 }
 
 $export: $all;
-

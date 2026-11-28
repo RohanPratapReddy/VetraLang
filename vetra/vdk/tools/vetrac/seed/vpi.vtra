@@ -1,0 +1,37 @@
+$lang: 6;
+# ============================================================================
+# PACKAGE FACADE (vetra/vdk/tools/vetrac/seed/vpi.vtra)
+# ============================================================================
+
+$pub $module: core;
+$pub $module: isa;
+$pub $module: v000;
+$pub $module: v001;
+
+$const: str BOOT_PKG_NAME <- "vdk_tools_vetrac_seed";
+$const: uint32 BOOT_PKG_REEXPORT_COUNT <- 30;
+
+$import: ./core::{
+    BootError, boot_error_to_vbf_word64, BootstrapTarget, TargetClass,
+    BinFormat, TargetDescriptor, describe_target, BootArena,
+    $state_lang0_spec, $state_stage0_asm, $state_bootstrap_compiler,
+    $state_stage2_full, $state_stage3_verified, $state_bootstrap_failed,
+    BootstrapStageFSM
+};
+$import: ./isa::{
+    PatchEntry, X86Emitter, Arm64Emitter, emit_elf64_image, wrap_executable
+};
+$import: ./v000::{
+    v000_validate_vetra0_source, V000Artifact, V000Compiler
+};
+$import: ./v001::{
+    compute_fnv1a_64, verify_repro_fixed_point, verify_cross_arch_parity,
+    V001Artifact, V001Compiler, boot_smoke_test
+};
+
+$fn: boot_all_smoke_tests() -> bool {
+    $ret boot_smoke_test();
+}
+
+$export: $all;
+# exports: end

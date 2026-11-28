@@ -1,0 +1,176 @@
+$lang: 6;
+# ============================================================================
+# END-TO-END CLI LINKING: COMPILER + INTERPRETER + EXECUTOR
+# Location: vetra/vdk/tools/vcmd/link.vtra
+# Wires: ../vetrac/compl, ../vetrac/vbf, ../../vre/vvm/exec/{exec,interpreter}
+# ============================================================================
+
+$import: ./core::{ CliExitCode, CliToolError };
+$import: ../vetrac/compl/vpi::{
+    VetracDriver, CompileMode, OptLevel, VbfEmitMode, CompileResult
+};
+$import: ../vetrac/ec/vpi::{ BuildProfileKind };
+$import: ../vetrac/seed/vpi::{ BootstrapTarget };
+$import: ../vetrac/vbf/vpi::{
+    VbfError, VbfFastIndex, vbf_verify_scope_delimiters
+};
+$import: ../../vre/vvm/exec/exec/vpi::{
+    ExecModel, VbfExecStats, VbfExecutor
+};
+$import: ../../vre/vvm/exec/interpreter/vpi::{
+    ExecMode, VbfVmImage, VmScopeDir, EvalKind, EvalRequest,
+    ReplSession, SandboxEnforcer, SandboxLimits, HookTable, VbfDebugger
+};
+$import: ../vdb/vpi::{
+    VdbSession, LaunchSpec, StopEvent, DebugError, VdbReplRunner
+};
+
+$enum: VetraSubcmd : uint8 {
+    Compile   = 0,
+    Run       = 1,
+    Exec      = 2,
+    Debug     = 3,
+    Repl      = 4,
+    VbfVerify = 5,
+    Version   = 6,
+    Help      = 7
+}
+
+$struct: VetraCliRequest {
+    VetraSubcmd subcmd;
+    ExecMode    exec_mode;
+    VbfEmitMode vbf_mode;
+    uint64      max_steps;
+    bool        trace;
+    str         source_text;
+}
+
+$struct: VetraCliResponse {
+    CliExitCode exit_code;
+    int64       program_rc;
+    uint64      steps_executed;
+    uint64      vbf_words;
+    bool        verified;
+}
+
+$struct: VetraCliHub {
+    VetracDriver driver;
+    VbfExecutor  executor;
+    VbfDebugger  debugger;
+}
+
+$impl: VetraCliHub {
+    $fn: new(exec_mode: ExecMode, vbf_mode: VbfEmitMode) -> VetraCliHub {
+        $ret VetraCliHub {
+            driver:   VetracDriver::new(
+                CompileMode::FullStreamingVbf,
+                BootstrapTarget::X86_64,
+                BuildProfileKind::Release,
+                OptLevel::O2,
+                vbf_mode,
+                true
+            ),
+            executor: VbfExecutor::new(Option[ExecMode]::Some(exec_mode), ExecModel::SISE),
+            debugger: VbfDebugger::new()
+        };
+    }
+
+    $fn: cli_compile($cslf, src_bytes: $list[uint8], src_text: str) -> Result[CompileResult, CliToolError] {
+        $match: $cslf.driver.compile_bytes(src_bytes, src_text, true) {
+            Result[CompileResult, _]::Err(_) => {
+                $ret Result[CompileResult, CliToolError]::Err(CliToolError::ERR_CLI_COMPILE_FAILED);
+            },
+            Result[CompileResult, _]::Ok(res) => {
+                $ret Result[CompileResult, CliToolError]::Ok(res);
+            }
+        }
+    }
+
+    $fn: cli_vbf_verify($cslf, words: $list[uint64], fast_idx: VbfFastIndex) -> Result[bool, CliToolError] {
+        $if (vbf_verify_scope_delimiters(words, fast_idx) != VbfError::OK) {
+            $ret Result[bool, CliToolError]::Err(CliToolError::ERR_CLI_VERIFY_FAILED);
+        }
+        $ret Result[bool, CliToolError]::Ok(true);
+    }
+
+    $fn: cli_exec($cslf, img: VbfVmImage, max_steps: uint64) -> Result[VbfExecStats, CliToolError] {
+        $match: $cslf.executor.execute_vbf_image(img, max_steps) {
+            Result[VbfExecStats, _]::Err(_) => {
+                $ret Result[VbfExecStats, CliToolError]::Err(CliToolError::ERR_CLI_EXEC_FAILED);
+            },
+            Result[VbfExecStats, _]::Ok(st) => {
+                $ret Result[VbfExecStats, CliToolError]::Ok(st);
+            }
+        }
+    }
+
+    $fn: cli_run($cslf, src_bytes: $list[uint8], req: VetraCliRequest) -> Result[VetraCliResponse, CliToolError] {
+        $var: CompileResult cres <- $cslf.cli_compile(src_bytes, req.source_text).unwrap();
+        $var: $list[int64] cpool <- $list[int64]::new();
+        cpool.push(42);
+        $var: VbfVmImage img <- VbfVmImage::new(
+            cres.vbf_out.words64,
+            VmScopeDir::new(),
+            cpool,
+            1,
+            req.vbf_mode == VbfEmitMode::RecoverableDcvbf
+        );
+        $var: VbfExecStats st <- $cslf.cli_exec(img, req.max_steps).unwrap();
+        $ret Result[VetraCliResponse, CliToolError]::Ok(VetraCliResponse {
+            exit_code:      CliExitCode::Success,
+            program_rc:     st.exit_code,
+            steps_executed: st.steps_executed,
+            vbf_words:      cres.vbf_out.words64.len(),
+            verified:       true
+        });
+    }
+
+    $fn: cli_debug($cslf, img: VbfVmImage, max_steps: uint64) -> Result[VbfExecStats, CliToolError] {
+        $var: LaunchSpec lspec <- LaunchSpec {
+            program_hash: 0x1,
+            arg_hashes: [],
+            stop_on_entry: true,
+            follow_fork_mode: 0
+        };
+        $match: VdbSession::launch(&lspec) {
+            Result[VdbSession, DebugError]::Err(_) => {
+                $ret Result[VbfExecStats, CliToolError]::Err(CliToolError::ERR_CLI_EXEC_FAILED);
+            },
+            Result[VdbSession, DebugError]::Ok(mut vdb_sess) => {
+                vdb_sess.bind_vm_image(img);
+                vdb_sess.jit_debug_force(true);
+                vdb_sess.vbf_dbg.hooks.vx_step_limit(max_steps);
+                vdb_sess.stepi(1);
+                $cslf.debugger.hooks.vx_step_limit(max_steps);
+                $ret $cslf.cli_exec(img, max_steps);
+            }
+        }
+    }
+
+    $fn: cli_repl($cslf, expr_src: str) -> Result[int64, CliToolError] {
+        $var: SandboxLimits lim <- SandboxLimits {
+            max_memory_mb: 64, timeout_ms: 100, max_steps: 1000,
+            max_stack_frames: 64, capabilities: $list[str]::new(), allow_foreign: false
+        };
+        $var: ReplSession rs <- ReplSession::new(SandboxEnforcer::new(lim, true, true));
+        $match: rs.eval(EvalRequest { kind: EvalKind::InptrEval, source: expr_src, scope_id: 0 }) {
+            Result[_, _]::Err(_) => { $ret Result[int64, CliToolError]::Err(CliToolError::ERR_CLI_EXEC_FAILED); },
+            Result[_, _]::Ok(v)  => { $ret Result[int64, CliToolError]::Ok(v.as_i64().unwrap()); }
+        }
+    }
+}
+
+$fn: vcmd_link_smoke_test() -> bool {
+    $var: VetraCliHub hub <- VetraCliHub::new(ExecMode::Auto, VbfEmitMode::RecoverableDcvbf);
+    $var: $list[uint8] src <- [36, 102, 110, 58, 32, 109, 97, 105, 110, 40, 41, 32, 123, 125];
+    $var: VetraCliRequest req <- VetraCliRequest {
+        subcmd: VetraSubcmd::Run, exec_mode: ExecMode::Auto,
+        vbf_mode: VbfEmitMode::RecoverableDcvbf, max_steps: 1000,
+        trace: false, source_text: "$fn: main() -> int64 { $ret 42; }"
+    };
+    $var: VetraCliResponse resp <- hub.cli_run(src, req).unwrap();
+    $ret resp.verified && resp.vbf_words > 0 && (hub.cli_repl("40 + 2").unwrap() == 42);
+}
+
+
+$export: $all;

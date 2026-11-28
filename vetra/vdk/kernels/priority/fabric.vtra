@@ -1,0 +1,239 @@
+$lang: 6;
+# ============================================================================
+# PRIORITY KERNEL FABRIC (all 108 Phase-0 dunders, 19 kernels)
+# Location: vetra/vdk/kernels/priority/fabric.vtra
+# Boot order: B2 comp, B4 vctrl, B5 vmem/vetragot/vmmu/nete/dbe/autograd, B7 pipeline/exec/hw, B8 tc, B9 seal
+# ============================================================================
+
+$import: ./registry::{
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry, DunderPrivScope,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
+$import: ./__comp__/vpi::{ CompDunderKernel };
+$import: ./__exec__/vpi::{ ExecDunderKernel };
+$import: ./__tc__/vpi::{ TcDunderKernel };
+$import: ./__hw__/vpi::{ HwDunderKernel };
+$import: ./__vm__/vpi::{ VmDunderKernel };
+$import: ./__dbg__/vpi::{ DbgDunderKernel };
+$import: ./__vmem__/vpi::{ VmemDunderKernel };
+$import: ./__autograd__/vpi::{ AutogradDunderKernel };
+$import: ./__nete__/vpi::{ NeteDunderKernel };
+$import: ./__dbe__/vpi::{ DbeDunderKernel };
+$import: ./__mk__/vpi::{ MkDunderKernel };
+$import: ./__agce__/vpi::{ AgceDunderKernel };
+$import: ./__cachee__/vpi::{ CacheeDunderKernel };
+$import: ./__dsae__/vpi::{ DsaeDunderKernel };
+$import: ./__maoe__/vpi::{ MaoeDunderKernel };
+$import: ./__mesh__/vpi::{ MeshDunderKernel };
+$import: ./__pipeline__/vpi::{ PipelineKernel };
+$import: ./__vctrl__/vpi::{ VctrlKernel };
+$import: ./__vetragot__/vpi::{ VetraGotKernel };
+$import: ./__vmmu__/vpi::{ VmmuKernel };
+
+$struct: PriorityKernelFabric {
+    Phase0DunderRegistry reg;
+    PipelineKernel       pipeline;
+    VctrlKernel          vctrl;
+    VetraGotKernel       got;
+    VmmuKernel           vmmu;
+    CompDunderKernel         comp;
+    ExecDunderKernel         exec;
+    TcDunderKernel           tc;
+    HwDunderKernel           hw;
+    VmDunderKernel           vm;
+    DbgDunderKernel          dbg;
+    VmemDunderKernel         vmem;
+    AutogradDunderKernel     autograd;
+    NeteDunderKernel         nete;
+    DbeDunderKernel          dbe;
+    MkDunderKernel           mk;
+    AgceDunderKernel         agce;
+    CacheeDunderKernel       cachee;
+    DsaeDunderKernel         dsae;
+    MaoeDunderKernel         maoe;
+    MeshDunderKernel         mesh;
+    uint64               dispatch_count;
+    uint64               trap_count;
+}
+
+$impl: PriorityKernelFabric {
+    $fn: bootstrap_all(csprng_salt: uint64) -> Result[PriorityKernelFabric, DunderError] {
+        $var: Phase0DunderRegistry reg <- Phase0DunderRegistry::new_closed();
+        $var: CompDunderKernel comp;
+        $match: CompDunderKernel::bootstrap_singletons(reg) {
+            Result[CompDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[CompDunderKernel, DunderError]::Ok(k) => { comp <- k; }
+        }
+        $var: VctrlKernel vctrl;
+        $match: VctrlKernel::bootstrap_singleton(reg, csprng_salt ^ 0xCAFE_BABE) {
+            Result[VctrlKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[VctrlKernel, DunderError]::Ok(k) => { vctrl <- k; }
+        }
+        $var: VmemDunderKernel vmem;
+        $match: VmemDunderKernel::bootstrap_singletons(reg) {
+            Result[VmemDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[VmemDunderKernel, DunderError]::Ok(k) => { vmem <- k; }
+        }
+        $var: VetraGotKernel got;
+        $match: VetraGotKernel::bootstrap_singleton(reg, csprng_salt) {
+            Result[VetraGotKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[VetraGotKernel, DunderError]::Ok(k) => { got <- k; }
+        }
+        $var: VmmuKernel vmmu;
+        $match: VmmuKernel::bootstrap_singletons(reg) {
+            Result[VmmuKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[VmmuKernel, DunderError]::Ok(k) => { vmmu <- k; }
+        }
+        $var: NeteDunderKernel nete;
+        $match: NeteDunderKernel::bootstrap_singletons(reg) {
+            Result[NeteDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[NeteDunderKernel, DunderError]::Ok(k) => { nete <- k; }
+        }
+        $var: DbeDunderKernel dbe;
+        $match: DbeDunderKernel::bootstrap_singletons(reg) {
+            Result[DbeDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[DbeDunderKernel, DunderError]::Ok(k) => { dbe <- k; }
+        }
+        $var: AutogradDunderKernel autograd;
+        $match: AutogradDunderKernel::bootstrap_singletons(reg) {
+            Result[AutogradDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[AutogradDunderKernel, DunderError]::Ok(k) => { autograd <- k; }
+        }
+        $var: PipelineKernel pipeline;
+        $match: PipelineKernel::bootstrap_singleton(reg) {
+            Result[PipelineKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[PipelineKernel, DunderError]::Ok(k) => { pipeline <- k; }
+        }
+        $var: ExecDunderKernel exec;
+        $match: ExecDunderKernel::bootstrap_singletons(reg) {
+            Result[ExecDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[ExecDunderKernel, DunderError]::Ok(k) => { exec <- k; }
+        }
+        $var: HwDunderKernel hw;
+        $match: HwDunderKernel::bootstrap_singletons(reg) {
+            Result[HwDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[HwDunderKernel, DunderError]::Ok(k) => { hw <- k; }
+        }
+        $var: TcDunderKernel tc;
+        $match: TcDunderKernel::bootstrap_singletons(reg) {
+            Result[TcDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[TcDunderKernel, DunderError]::Ok(k) => { tc <- k; }
+        }
+        $var: VmDunderKernel vm;
+        $match: VmDunderKernel::bootstrap_singletons(reg) {
+            Result[VmDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[VmDunderKernel, DunderError]::Ok(k) => { vm <- k; }
+        }
+        $var: DbgDunderKernel dbg;
+        $match: DbgDunderKernel::bootstrap_singletons(reg) {
+            Result[DbgDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[DbgDunderKernel, DunderError]::Ok(k) => { dbg <- k; }
+        }
+        $var: MkDunderKernel mk;
+        $match: MkDunderKernel::bootstrap_singletons(reg) {
+            Result[MkDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[MkDunderKernel, DunderError]::Ok(k) => { mk <- k; }
+        }
+        $var: AgceDunderKernel agce;
+        $match: AgceDunderKernel::bootstrap_singletons(reg) {
+            Result[AgceDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[AgceDunderKernel, DunderError]::Ok(k) => { agce <- k; }
+        }
+        $var: CacheeDunderKernel cachee;
+        $match: CacheeDunderKernel::bootstrap_singletons(reg) {
+            Result[CacheeDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[CacheeDunderKernel, DunderError]::Ok(k) => { cachee <- k; }
+        }
+        $var: DsaeDunderKernel dsae;
+        $match: DsaeDunderKernel::bootstrap_singletons(reg) {
+            Result[DsaeDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[DsaeDunderKernel, DunderError]::Ok(k) => { dsae <- k; }
+        }
+        $var: MaoeDunderKernel maoe;
+        $match: MaoeDunderKernel::bootstrap_singletons(reg) {
+            Result[MaoeDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[MaoeDunderKernel, DunderError]::Ok(k) => { maoe <- k; }
+        }
+        $var: MeshDunderKernel mesh;
+        $match: MeshDunderKernel::bootstrap_singletons(reg) {
+            Result[MeshDunderKernel, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[MeshDunderKernel, DunderError]::Ok(k) => { mesh <- k; }
+        }
+        $match: reg.verify_and_seal() {
+            Result[bool, DunderError]::Err(e) => { $ret Result[PriorityKernelFabric, DunderError]::Err(e); },
+            Result[bool, DunderError]::Ok(_) => {}
+        }
+        $ret Result[PriorityKernelFabric, DunderError]::Ok(PriorityKernelFabric {
+            reg: reg, pipeline: pipeline, vctrl: vctrl, got: got, vmmu: vmmu,
+            comp: comp,
+            exec: exec,
+            tc: tc,
+            hw: hw,
+            vm: vm,
+            dbg: dbg,
+            vmem: vmem,
+            autograd: autograd,
+            nete: nete,
+            dbe: dbe,
+            mk: mk,
+            agce: agce,
+            cachee: cachee,
+            dsae: dsae,
+            maoe: maoe,
+            mesh: mesh,
+            dispatch_count: 0, trap_count: 0
+        });
+    }
+
+    $fn: dispatch_dunder_word64($cslf, word64: uint64, arg0: uint64, arg1: uint64, caller_is_ring0: bool) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => { $ret Result[uint64, DunderError]::Err(e); },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $var: uint16 id <- (hdr.dunder_or_kernel_id & 0xFFFF) as uint16;
+                $match: $cslf.reg.find_by_id(id) {
+                    Result[Phase0DunderEntry, DunderError]::Err(e) => { $ret Result[uint64, DunderError]::Err(e); },
+                    Result[Phase0DunderEntry, DunderError]::Ok(ent) => {
+                        $if (ent.priv_scope == DunderPrivScope::Ring0Sealed && !caller_is_ring0) {
+                            $cslf.trap_count <- $cslf.trap_count + 1;
+                            $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+                        }
+                    }
+                }
+                $cslf.dispatch_count <- $cslf.dispatch_count + 1;
+                $if (id == 0x0103) { $ret $cslf.pipeline.dispatch_0x03(word64, arg0, arg1); }
+                $if (id == 0x0104) { $ret $cslf.vctrl.dispatch_0x03(word64, arg0, arg1); }
+                $if (id == 0x0608 || id == 0x0609 || id == 0x060A) { $ret $cslf.vmmu.dispatch_0x03(word64, arg0, arg1); }
+                $if (id == 0x060B) { $ret $cslf.got.dispatch_0x03(word64, arg0, arg1); }
+                $if (hdr.domain_bank == 0) { $ret $cslf.comp.dispatch_0x03(word64, arg0, arg1); }
+                $if (hdr.domain_bank == 1) { $ret $cslf.exec.dispatch_0x03(word64, arg0, arg1); }
+                $if (hdr.domain_bank == 2) { $ret $cslf.tc.dispatch_0x03(word64, arg0, arg1); }
+                $if (hdr.domain_bank == 3) { $ret $cslf.hw.dispatch_0x03(word64, arg0, arg1); }
+                $if (hdr.domain_bank == 4) { $ret $cslf.vm.dispatch_0x03(word64, arg0, arg1); }
+                $if (hdr.domain_bank == 5) { $ret $cslf.dbg.dispatch_0x03(word64, arg0, arg1); }
+                $if (hdr.domain_bank == 6) { $ret $cslf.vmem.dispatch_0x03(word64, arg0, arg1); }
+                $if (hdr.domain_bank == 7) { $ret $cslf.autograd.dispatch_0x03(word64, arg0, arg1); }
+                $if (hdr.domain_bank == 8) { $ret $cslf.nete.dispatch_0x03(word64, arg0, arg1); }
+                $if (hdr.domain_bank == 9) { $ret $cslf.dbe.dispatch_0x03(word64, arg0, arg1); }
+                $if (hdr.domain_bank == 10) { $ret $cslf.mk.dispatch_0x03(word64, arg0, arg1); }
+                $if (hdr.domain_bank == 11) { $ret $cslf.agce.dispatch_0x03(word64, arg0, arg1); }
+                $if (hdr.domain_bank == 12) { $ret $cslf.cachee.dispatch_0x03(word64, arg0, arg1); }
+                $if (hdr.domain_bank == 13) { $ret $cslf.dsae.dispatch_0x03(word64, arg0, arg1); }
+                $if (hdr.domain_bank == 14) { $ret $cslf.maoe.dispatch_0x03(word64, arg0, arg1); }
+                $if (hdr.domain_bank == 15) { $ret $cslf.mesh.dispatch_0x03(word64, arg0, arg1); }
+                $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+            }
+        }
+    }
+}
+
+$fn: fabric_smoke_test() -> bool {
+    $match: PriorityKernelFabric::bootstrap_all(0x1234_5678) {
+        Result[PriorityKernelFabric, DunderError]::Err(_) => { $ret false; },
+        Result[PriorityKernelFabric, DunderError]::Ok(f) => {
+            $if (f.reg.count() < 108) { $ret false; }
+            $ret true;
+        }
+    }
+}
+
+$export: $all;

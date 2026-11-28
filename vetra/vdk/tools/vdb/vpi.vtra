@@ -5,42 +5,77 @@ $lang: 6;
 # ============================================================================
 
 $pub $module: core;
+$pub $module: ptrace;
+$pub $module: sym;
 $pub $module: inspect;
 $pub $module: async;
+$pub $module: ttd;
 $pub $module: proto;
 
 $const: str VDB_PKG_NAME <- "vdk_tools_vdb";
-$const: uint32 VDB_PKG_REEXPORT_COUNT <- 61;
+$const: uint32 VDB_PKG_REEXPORT_COUNT <- 166;
 
 $import: ./core::{
-    DebugError, debug_error_to_vbf_word64, StepGranularity, StepScope, StopReason,
-    EvalContext, DumpKind, AccessKind, StopEvent, BreakpointSpec, WatchSpec,
-    WatchSlot, TraceStream, DumpInfo, LaunchSpec, AttachSpec, ClientCaps,
-    ServerCaps, FrameId, Frame, RegisterFile, DebugValue, SwBreakpointPatch,
-    SoftwareBreakpointTable, HwDebugRegAllocator, TtdRecord, TtdTraceRing,
-    VdbSession, vdb_core_smoke_test
+    DebugError, DbgxError, dbgx_error_name, debug_error_to_vbf_word64,
+    StepGranularity, StepScope, StopReason, EvalContext, DumpKind, AccessKind,
+    StopEvent, BreakpointSpec, WatchSpec, WatchSlot, TraceStream, DumpInfo,
+    LaunchSpec, AttachSpec, ClientCaps, ServerCaps, FrameId, Frame,
+    SymbolAliasEntry, DecoratorHookFrame, ResolvedStackFrame, demangle_mangled_symbol,
+    RegisterFile, DebugValue, SwBreakpointPatch, SoftwareBreakpointTable,
+    HwDebugRegAllocator, TtdRecord, TtdTraceRing, VdbSession, vdb_core_smoke_test
+};
+$import: ./ptrace::{
+    SYS_MPROTECT, SYS_FORK, SYS_EXECVE, SYS_PTRACE, SYS_PROCESS_VM_READV,
+    PTRACE_SEIZE, PTRACE_GETREGS, X86_INT3_OPCODE,
+    X86_64Regs, PtraceIovec, JanitorEntry, CrashJanitorJournal,
+    HwDr7State, MprotectWatchPage, PtraceBackend, ptrace_backend_smoke_test
+};
+$import: ./sym::{
+    VBF_SEC_DBGL, VBF_SEC_DBGS, VBF_SEC_SRCH, VBF_SEC_DIAG, VBF_SEC_PERR,
+    VBF_SEC_DBGI, VBF_SEC_MACX, DCV_SEC_RSRC, DCV_SEC_RMAP, DCV_SEC_RNAM,
+    DCV_SEC_RIMP, DCV_SEC_RTX1, DCV_SEC_RTX2,
+    RNAM_ROLE_ALIAS, RMAP_TAG_EXPANDED_FROM, RMAP_TAG_GENERATED_CODE, RMAP_TAG_HYGIENE_SCOPE,
+    VbfSymSectionHeader, DbglLineRec, DbgsSymRec,
+    SrchEntry, DiagRec, PerrRec, DbgiInlineRec, MacxMacroRec,
+    DcvbfRsrcEntry, DcvbfRmapEntry, DcvbfRnamEntry, DcvbfRimpEntry,
+    DecoratorHookSite, DcvbfStringTable,
+    MSB_KEYWORDS_0X25, KwBank, KwSpelling, KwPhase, KwDisasm0x25,
+    disasm_kw_0x25, demangle_overload,
+    Dwarf5LineProgram, EhFrameCfiEntry, EhFrameTable, VbfSymbolReader, vdb_sym_smoke_test
 };
 $import: ./inspect::{
     CfiRow, GpuWarpState, CfiUnwinder, SanitizerKind, SanitizerReport,
-    HeapAllocSlot, SanitizerEngine, DwarfLineEntry, DwarfV5Index,
-    ExprEvaluator, write_core_dump, vdb_inspect_sanitizers_smoke_test
+    HeapAllocSlot, SanitizerEngine, ContainerKind, RenderedContainer,
+    ContainerMutOp, ContainerSchemaDiff, ContainerInspectMeta, ExtendedRenderedContainer,
+    DataSlabHookKind, DataSlabHookPoint, DataSlabWatchRegistry, ContainerRenderer,
+    VmemTier, VmemTierRegion, VmemTierInspector, RedactionKind, RedactionRegion,
+    RedactionPolicy, DwarfLineEntry, DwarfV5Index, ExprEvaluator,
+    write_zeroized_core_dump, write_core_dump, vdb_inspect_sanitizers_smoke_test
 };
 $import: ./async::{
-    ConcurrencyModel, TcQueueSnapshot, WaitForEdge, DeadlockDetector,
-    StmacTraceEntry, StmacDebugger, PipelineTapProbe, PolyglotBridgeInspector,
-    BootstrapBisector, DeltaOffsetWorkerPair, WatchpointHook,
-    vdb_concurrency_fsm_pl_smoke_test
+    ConcurrencyModel, TcQueueSnapshot, PipelineQueueEntry, PipelineQueueInspector,
+    WaitForEdge, DeadlockDetector, StmacTraceEntry, StmacSeqlockSlot64,
+    StmacSeqlockRing, StmacDebugger, PipelineTapProbe, PolyglotBridgeInspector,
+    BootstrapBisector, DeltaOffsetWorkerPair, WatchpointHook, vdb_concurrency_fsm_pl_smoke_test
+};
+$import: ./ttd::{
+    VTTD_MAGIC_LE, VttdHeader128, CowPageSnapshot, NondetKind, NondetEntry,
+    VttdRecorder, VttdReplayer, TtdSymbolAlias, TtdExprEvaluator, vdb_ttd_smoke_test
 };
 $import: ./proto::{
-    DapRequestKind, DapFrame, DapProtocolCodec, rsp_encode_packet,
-    rsp_decode_packet, AttachMode, RemoteAttachGuard,
-    vdb_protocol_dap_rsp_smoke_test
+    DapRequestKind, DapFrame, DapProtocolCodec, DapDispatcher,
+    rsp_encode_packet, rsp_decode_packet, RspDispatcher, Mi3Response,
+    Mi3Translator, ReplLineResult, VdbReplRunner, AttachMode,
+    RemoteAttachGuard, vdb_protocol_dap_rsp_smoke_test
 };
 
 $fn: vdb_all_smoke_tests() -> bool {
     $ret vdb_core_smoke_test()
+        && ptrace_backend_smoke_test()
+        && vdb_sym_smoke_test()
         && vdb_inspect_sanitizers_smoke_test()
         && vdb_concurrency_fsm_pl_smoke_test()
+        && vdb_ttd_smoke_test()
         && vdb_protocol_dap_rsp_smoke_test();
 }
 

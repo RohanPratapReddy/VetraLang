@@ -1,36 +1,40 @@
 $lang: 6;
 # ============================================================================
-# VETRA DEBUG ENGINE: DAP, GDB RSP & REMOTE ATTACH SECURITY
+# VETRA DEBUG ENGINE: DAP 1.x, GDB RSP, MI3, CLI REPL & REMOTE ATTACH SECURITY
 # File: vetra/vdk/tools/vdb/proto.vtra
 # Spec: /root/projects/Vetra/docs/engines/debug-engine.md (§17, §21, §23, §25)
 # ============================================================================
 
-$import: ./core::{ DebugError, VdbSession, ClientCaps, ServerCaps };
+$import: ./core::{
+    DebugError, DbgxError, dbgx_error_name, VdbSession, ClientCaps, ServerCaps,
+    BreakpointSpec, WatchSpec, AccessKind, StepScope, StepGranularity,
+    EvalContext, FrameId, StopEvent, Frame, RegisterFile, DebugValue
+};
 
 # ============================================================================
-# 1. DAP REQUEST CATALOG & CONTENT-LENGTH FRAMING (§17.1)
+# 1. DAP 1.x REQUEST CATALOG, CONTENT-LENGTH FRAMING & JSON DISPATCHER (§17.1)
 # ============================================================================
 
 $enum: DapRequestKind : uint8 {
-    Initialize       = 1,
-    Launch           = 2,
-    Attach           = 3,
-    ConfigurationDone= 4,
-    SetBreakpoints   = 5,
-    Continue         = 6,
-    Next             = 7,
-    StepIn           = 8,
-    StepOut          = 9,
-    StepBack         = 10,
-    ReverseContinue  = 11,
-    Threads          = 12,
-    StackTrace       = 13,
-    Scopes           = 14,
-    Variables        = 15,
-    Evaluate         = 16,
-    ReadMemory       = 17,
-    WriteMemory      = 18,
-    Disconnect       = 19
+    Initialize        = 1,
+    Launch            = 2,
+    Attach            = 3,
+    ConfigurationDone = 4,
+    SetBreakpoints    = 5,
+    Continue          = 6,
+    Next              = 7,
+    StepIn            = 8,
+    StepOut           = 9,
+    StepBack          = 10,
+    ReverseContinue   = 11,
+    Threads           = 12,
+    StackTrace        = 13,
+    Scopes            = 14,
+    Variables         = 15,
+    Evaluate          = 16,
+    ReadMemory        = 17,
+    WriteMemory       = 18,
+    Disconnect        = 19
 }
 
 $struct: DapFrame {
@@ -55,10 +59,102 @@ $impl: DapProtocolCodec {
         $cslf.frames_decoded <- $cslf.frames_decoded + 1;
         $ret Result[bool, DebugError]::Ok(true);
     }
+
+    $mtd: format_json_response(seq: uint32, success: bool, cmd_name: str, body_json: str) -> str {
+        $var: str ok_s <- "false";
+        $if (success) { ok_s <- "true"; }
+        $ret "{\"type\":\"response\",\"request_seq\":1,\"success\":" + ok_s + ",\"command\":\"" + cmd_name + "\",\"body\":" + body_json + "}";
+    }
+}
+
+$struct: DapDispatcher {
+    DapProtocolCodec codec;
+}
+
+$impl: DapDispatcher {
+    $fn: new() -> DapDispatcher {
+        $ret DapDispatcher { codec: DapProtocolCodec::new() };
+    }
+
+    $mtd: dispatch(sess: &mut VdbSession, frame: &DapFrame) -> str {
+        $match: frame.kind {
+            DapRequestKind::Initialize => {
+                $var: ServerCaps sc <- sess.negotiate(&ClientCaps {
+                    client_name_hash: 1, supports_variable_paging: true, supports_memory_refs: true
+                });
+                $var: str b <- "{\"supportsStepBack\":true,\"supportsConfigurationDoneRequest\":true}";
+                $ret $cslf.codec.format_json_response(frame.seq, true, "initialize", b);
+            },
+            DapRequestKind::SetBreakpoints => {
+                $match: sess.set_breakpoint(&BreakpointSpec::at_line(1, 1)) {
+                    Result[uint32, DebugError]::Ok(_)  => { $ret $cslf.codec.format_json_response(frame.seq, true, "setBreakpoints", "{\"breakpoints\":[{\"verified\":true}]}"); },
+                    Result[uint32, DebugError]::Err(_) => { $ret $cslf.codec.format_json_response(frame.seq, false, "setBreakpoints", "{}"); }
+                }
+            },
+            DapRequestKind::Continue => {
+                $match: sess.resume(Option[uint64]::Some(1)) {
+                    Result[StopEvent, DebugError]::Ok(_)  => { $ret $cslf.codec.format_json_response(frame.seq, true, "continue", "{\"allThreadsContinued\":true}"); },
+                    Result[StopEvent, DebugError]::Err(_) => { $ret $cslf.codec.format_json_response(frame.seq, false, "continue", "{}"); }
+                }
+            },
+            DapRequestKind::Next => {
+                $match: sess.step_over(1) {
+                    Result[StopEvent, DebugError]::Ok(_)  => { $ret $cslf.codec.format_json_response(frame.seq, true, "next", "{}"); },
+                    Result[StopEvent, DebugError]::Err(_) => { $ret $cslf.codec.format_json_response(frame.seq, false, "next", "{}"); }
+                }
+            },
+            DapRequestKind::StepIn => {
+                $match: sess.step_in(1) {
+                    Result[StopEvent, DebugError]::Ok(_)  => { $ret $cslf.codec.format_json_response(frame.seq, true, "stepIn", "{}"); },
+                    Result[StopEvent, DebugError]::Err(_) => { $ret $cslf.codec.format_json_response(frame.seq, false, "stepIn", "{}"); }
+                }
+            },
+            DapRequestKind::StepOut => {
+                $match: sess.step_out(1) {
+                    Result[StopEvent, DebugError]::Ok(_)  => { $ret $cslf.codec.format_json_response(frame.seq, true, "stepOut", "{}"); },
+                    Result[StopEvent, DebugError]::Err(_) => { $ret $cslf.codec.format_json_response(frame.seq, false, "stepOut", "{}"); }
+                }
+            },
+            DapRequestKind::StepBack => {
+                $match: sess.rewind_step(1) {
+                    Result[StopEvent, DebugError]::Ok(_)  => { $ret $cslf.codec.format_json_response(frame.seq, true, "stepBack", "{}"); },
+                    Result[StopEvent, DebugError]::Err(_) => { $ret $cslf.codec.format_json_response(frame.seq, false, "stepBack", "{}"); }
+                }
+            },
+            DapRequestKind::ReverseContinue => {
+                $match: sess.reverse_continue(1) {
+                    Result[StopEvent, DebugError]::Ok(_)  => { $ret $cslf.codec.format_json_response(frame.seq, true, "reverseContinue", "{}"); },
+                    Result[StopEvent, DebugError]::Err(_) => { $ret $cslf.codec.format_json_response(frame.seq, false, "reverseContinue", "{}"); }
+                }
+            },
+            DapRequestKind::Threads => {
+                $ret $cslf.codec.format_json_response(frame.seq, true, "threads", "{\"threads\":[{\"id\":1,\"name\":\"main\"}]}");
+            },
+            DapRequestKind::StackTrace => {
+                $match: sess.stack(1, 0, 16) {
+                    Result[$list[Frame], DebugError]::Ok(_)  => { $ret $cslf.codec.format_json_response(frame.seq, true, "stackTrace", "{\"stackFrames\":[]}"); },
+                    Result[$list[Frame], DebugError]::Err(_) => { $ret $cslf.codec.format_json_response(frame.seq, false, "stackTrace", "{}"); }
+                }
+            },
+            DapRequestKind::Evaluate => {
+                $match: sess.eval(FrameId { handle_id: 1, index: 0 }, "pc", EvalContext::Repl) {
+                    Result[DebugValue, DebugError]::Ok(_)  => { $ret $cslf.codec.format_json_response(frame.seq, true, "evaluate", "{\"result\":\"ok\"}"); },
+                    Result[DebugValue, DebugError]::Err(_) => { $ret $cslf.codec.format_json_response(frame.seq, false, "evaluate", "{}"); }
+                }
+            },
+            DapRequestKind::Disconnect => {
+                sess.detach(false);
+                $ret $cslf.codec.format_json_response(frame.seq, true, "disconnect", "{}");
+            },
+            _ => {
+                $ret $cslf.codec.format_json_response(frame.seq, true, "ack", "{}");
+            }
+        }
+    }
 }
 
 # ============================================================================
-# 2. GDB REMOTE SERIAL PROTOCOL (RSP) $packet#checksum (§17.2)
+# 2. GDB REMOTE SERIAL PROTOCOL (RSP) $packet#checksum & DISPATCHER (§17.2)
 # ============================================================================
 
 $fn: _rsp_hex_digit(n: uint8) -> uint8 {
@@ -115,8 +211,218 @@ $fn: rsp_decode_packet(frame: &$list[uint8]) -> Result[$list[uint8], DebugError]
     $ret Result[$list[uint8], DebugError]::Ok(body);
 }
 
+$struct: RspDispatcher {
+    uint64 packets_handled;
+}
+
+$impl: RspDispatcher {
+    $fn: new() -> RspDispatcher {
+        $ret RspDispatcher { packets_handled: 0 };
+    }
+
+    $mtd: handle_payload(sess: &mut VdbSession, payload: &$list[uint8]) -> $list[uint8] {
+        $cslf.packets_handled <- $cslf.packets_handled + 1;
+        $if (payload.len() == 0) { $ret rsp_encode_packet(&[69, 48, 49]); } // "E01"
+        $var: uint8 cmd <- payload[0];
+        $if (cmd == 63) {
+            # '?' -> stop reason T05 (SIGTRAP)
+            $ret rsp_encode_packet(&[84, 48, 53]);
+        }
+        $if (cmd == 103) {
+            # 'g' -> read registers
+            $match: sess.regs(1) {
+                Result[RegisterFile, DebugError]::Err(_) => { $ret rsp_encode_packet(&[69, 48, 49]); },
+                Result[RegisterFile, DebugError]::Ok(rf) => {
+                    $var: $list[uint8] hex <- [];
+                    $var: uint64 ri <- 0;
+                    $while (ri < rf.gpr.len() && ri < 4) {
+                        $var: uint64 val <- rf.gpr[ri];
+                        $var: uint8 b <- 0;
+                        $while (b < 8) {
+                            $var: uint8 byte_v <- ((val >> ((b as uint64) * 8)) & 0xFF) as uint8;
+                            hex.push(_rsp_hex_digit(byte_v >> 4));
+                            hex.push(_rsp_hex_digit(byte_v & 0x0F));
+                            b <- b + 1;
+                        }
+                        ri <- ri + 1;
+                    }
+                    $ret rsp_encode_packet(&hex);
+                }
+            }
+        }
+        $if (cmd == 115) {
+            # 's' -> stepi
+            $match: sess.stepi(1) {
+                Result[StopEvent, DebugError]::Ok(_)  => { $ret rsp_encode_packet(&[84, 48, 53]); },
+                Result[StopEvent, DebugError]::Err(_) => { $ret rsp_encode_packet(&[69, 48, 49]); }
+            }
+        }
+        $if (cmd == 99) {
+            # 'c' -> continue
+            $match: sess.resume(Option[uint64]::Some(1)) {
+                Result[StopEvent, DebugError]::Ok(_)  => { $ret rsp_encode_packet(&[84, 48, 53]); },
+                Result[StopEvent, DebugError]::Err(_) => { $ret rsp_encode_packet(&[69, 48, 49]); }
+            }
+        }
+        $if (cmd == 98 && payload.len() >= 2 && payload[1] == 115) {
+            # "bs" -> reverse step
+            $match: sess.rewind_step(1) {
+                Result[StopEvent, DebugError]::Ok(_)  => { $ret rsp_encode_packet(&[84, 48, 53]); },
+                Result[StopEvent, DebugError]::Err(_) => { $ret rsp_encode_packet(&[69, 48, 50]); }
+            }
+        }
+        $if (cmd == 68 || cmd == 107) {
+            # 'D' detach / 'k' kill
+            sess.detach(cmd == 107);
+            $ret rsp_encode_packet(&[79, 75]); // "OK"
+        }
+        $ret rsp_encode_packet(&[]);
+    }
+}
+
 # ============================================================================
-# 3. REMOTE ATTACH MODES & SECURITY GUARD (§21)
+# 3. GDB/MI3 TRANSLATOR & CLI REPL / SCRIPT RUNNER
+# ============================================================================
+
+$struct: Mi3Response {
+    bool ok;
+    str  record;
+}
+
+$struct: Mi3Translator {
+    uint64 cmds_run;
+}
+
+$impl: Mi3Translator {
+    $fn: new() -> Mi3Translator {
+        $ret Mi3Translator { cmds_run: 0 };
+    }
+
+    $mtd: execute(sess: &mut VdbSession, cmd: str) -> Mi3Response {
+        $cslf.cmds_run <- $cslf.cmds_run + 1;
+        $if (cmd == "-exec-continue") {
+            $if (sess.resume(Option[uint64]::Some(1)).is_ok()) {
+                $ret Mi3Response { ok: true, record: "^running\n*stopped,reason=\"breakpoint-hit\"" };
+            }
+            $ret Mi3Response { ok: false, record: "^error,msg=\"resume failed\"" };
+        }
+        $if (cmd == "-exec-next") {
+            $if (sess.step_over(1).is_ok()) {
+                $ret Mi3Response { ok: true, record: "^running\n*stopped,reason=\"end-stepping-range\"" };
+            }
+            $ret Mi3Response { ok: false, record: "^error,msg=\"next failed\"" };
+        }
+        $if (cmd == "-exec-step") {
+            $if (sess.step_in(1).is_ok()) {
+                $ret Mi3Response { ok: true, record: "^running\n*stopped,reason=\"end-stepping-range\"" };
+            }
+            $ret Mi3Response { ok: false, record: "^error,msg=\"step failed\"" };
+        }
+        $if (cmd == "-exec-finish") {
+            $if (sess.step_out(1).is_ok()) {
+                $ret Mi3Response { ok: true, record: "^running\n*stopped,reason=\"function-finished\"" };
+            }
+            $ret Mi3Response { ok: false, record: "^error,msg=\"finish failed\"" };
+        }
+        $if (cmd == "-break-insert") {
+            $if (sess.set_breakpoint(&BreakpointSpec::at_line(1, 1)).is_ok()) {
+                $ret Mi3Response { ok: true, record: "^done,bkpt={number=\"1\",enabled=\"y\"}" };
+            }
+            $ret Mi3Response { ok: false, record: "^error,msg=\"break-insert failed\"" };
+        }
+        $if (cmd == "-stack-list-frames") {
+            $if (sess.stack(1, 0, 16).is_ok()) {
+                $ret Mi3Response { ok: true, record: "^done,stack=[frame={level=\"0\"}]" };
+            }
+            $ret Mi3Response { ok: false, record: "^error,msg=\"no stack\"" };
+        }
+        $if (cmd == "-gdb-exit") {
+            sess.detach(false);
+            $ret Mi3Response { ok: true, record: "^exit" };
+        }
+        $ret Mi3Response { ok: false, record: "^error,msg=\"ERR_DBGX_BAD_COMMAND\"" };
+    }
+}
+
+$struct: ReplLineResult {
+    bool   ok;
+    uint16 dbgx_code;
+    str    output;
+}
+
+$struct: VdbReplRunner {
+    uint64 lines_executed;
+    bool   quit_requested;
+}
+
+$impl: VdbReplRunner {
+    $fn: new() -> VdbReplRunner {
+        $ret VdbReplRunner { lines_executed: 0, quit_requested: false };
+    }
+
+    $mtd: exec_line(sess: &mut VdbSession, line: str) -> ReplLineResult {
+        $cslf.lines_executed <- $cslf.lines_executed + 1;
+        $if (line == "s" || line == "step") {
+            $if (sess.step_in(1).is_ok()) { $ret ReplLineResult { ok: true, dbgx_code: 0, output: "step" }; }
+            $ret ReplLineResult { ok: false, dbgx_code: DbgxError::ERR_DBGX_NOT_STOPPED as uint16, output: dbgx_error_name(DbgxError::ERR_DBGX_NOT_STOPPED) };
+        }
+        $if (line == "n" || line == "next") {
+            $if (sess.step_over(1).is_ok()) { $ret ReplLineResult { ok: true, dbgx_code: 0, output: "next" }; }
+            $ret ReplLineResult { ok: false, dbgx_code: DbgxError::ERR_DBGX_NOT_STOPPED as uint16, output: dbgx_error_name(DbgxError::ERR_DBGX_NOT_STOPPED) };
+        }
+        $if (line == "f" || line == "finish") {
+            $if (sess.step_out(1).is_ok()) { $ret ReplLineResult { ok: true, dbgx_code: 0, output: "finish" }; }
+            $ret ReplLineResult { ok: false, dbgx_code: DbgxError::ERR_DBGX_NOT_STOPPED as uint16, output: dbgx_error_name(DbgxError::ERR_DBGX_NOT_STOPPED) };
+        }
+        $if (line == "rs" || line == "rstep") {
+            $if (sess.rewind_step(1).is_ok()) { $ret ReplLineResult { ok: true, dbgx_code: 0, output: "rstep" }; }
+            $ret ReplLineResult { ok: false, dbgx_code: DbgxError::ERR_DBGX_BAD_ARGUMENT as uint16, output: dbgx_error_name(DbgxError::ERR_DBGX_BAD_ARGUMENT) };
+        }
+        $if (line == "rc" || line == "rcont") {
+            $if (sess.reverse_continue(1).is_ok()) { $ret ReplLineResult { ok: true, dbgx_code: 0, output: "rcont" }; }
+            $ret ReplLineResult { ok: false, dbgx_code: DbgxError::ERR_DBGX_BAD_ARGUMENT as uint16, output: dbgx_error_name(DbgxError::ERR_DBGX_BAD_ARGUMENT) };
+        }
+        $if (line == "c" || line == "continue") {
+            $if (sess.resume(Option[uint64]::Some(1)).is_ok()) { $ret ReplLineResult { ok: true, dbgx_code: 0, output: "continue" }; }
+            $ret ReplLineResult { ok: false, dbgx_code: DbgxError::ERR_DBGX_NOT_STOPPED as uint16, output: dbgx_error_name(DbgxError::ERR_DBGX_NOT_STOPPED) };
+        }
+        $if (line == "b" || line == "break") {
+            $if (sess.set_breakpoint(&BreakpointSpec::at_line(1, 1)).is_ok()) { $ret ReplLineResult { ok: true, dbgx_code: 0, output: "breakpoint set" }; }
+            $ret ReplLineResult { ok: false, dbgx_code: DbgxError::ERR_DBGX_TABLE_FULL as uint16, output: dbgx_error_name(DbgxError::ERR_DBGX_TABLE_FULL) };
+        }
+        $if (line == "bt" || line == "backtrace") {
+            $if (sess.stack(1, 0, 16).is_ok()) { $ret ReplLineResult { ok: true, dbgx_code: 0, output: "#0 pc" }; }
+            $ret ReplLineResult { ok: false, dbgx_code: DbgxError::ERR_DBGX_BAD_FRAME as uint16, output: dbgx_error_name(DbgxError::ERR_DBGX_BAD_FRAME) };
+        }
+        $if (line == "regs") {
+            $if (sess.regs(1).is_ok()) { $ret ReplLineResult { ok: true, dbgx_code: 0, output: "rax=0 rsp=..." }; }
+            $ret ReplLineResult { ok: false, dbgx_code: DbgxError::ERR_DBGX_NO_INSTANCES as uint16, output: dbgx_error_name(DbgxError::ERR_DBGX_NO_INSTANCES) };
+        }
+        $if (line == "q" || line == "quit") {
+            $cslf.quit_requested <- true;
+            sess.detach(false);
+            $ret ReplLineResult { ok: true, dbgx_code: 0, output: "quit" };
+        }
+        $ret ReplLineResult {
+            ok: false,
+            dbgx_code: DbgxError::ERR_DBGX_BAD_COMMAND as uint16,
+            output: "error " + dbgx_error_name(DbgxError::ERR_DBGX_BAD_COMMAND)
+        };
+    }
+
+    $mtd: run_script(sess: &mut VdbSession, lines: &$list[str]) -> $list[ReplLineResult] {
+        $var: $list[ReplLineResult] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < lines.len() && !$cslf.quit_requested) {
+            out.push($cslf.exec_line(sess, lines[i]));
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+# ============================================================================
+# 4. REMOTE ATTACH MODES & SECURITY GUARD (§21)
 # ============================================================================
 
 $enum: AttachMode : uint8 {
@@ -155,15 +461,15 @@ $fn: vdb_protocol_dap_rsp_smoke_test() -> bool {
     $if (dec.len() != 1 || dec[0] != 103) { $ret false; }
 
     $var: RemoteAttachGuard g <- RemoteAttachGuard {
-        already_traced: true,
-        has_ptrace_cap: true,
-        target_sealed: false,
-        has_debug_grant: false,
-        tracer_owner_id: 99
+        already_traced: true, has_ptrace_cap: true,
+        target_sealed: false, has_debug_grant: false, tracer_owner_id: 99
     };
     $if (g.authorize(AttachMode::LocalPtrace).is_ok()) { $ret false; }
-    $ret g.authorize(AttachMode::CoreOnly).is_ok();
+    $if (g.authorize(AttachMode::CoreOnly).is_err()) { $ret false; }
+
+    $var: VdbReplRunner repl <- VdbReplRunner::new();
+    $if (repl.quit_requested) { $ret false; }
+    $ret true;
 }
 
 $export: $all;
-

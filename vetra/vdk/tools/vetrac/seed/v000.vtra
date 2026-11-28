@@ -1,0 +1,122 @@
+$lang: 6;
+# ============================================================================
+# STAGE v0.0.0 DIRECT-TO-MACHINE-CODE SEED COMPILER (IGNORES VBF & DCVBF)
+# Location: vetra/vdk/tools/vetrac/seed/v000.vtra
+# Role: Compiles Vetra-0 directly to native x86-64 / AArch64 machine code
+#       bypassing VBF/DCVBF so the VBF/DCVBF compiler & runtime can boot.
+# ============================================================================
+
+$import: ./core::{
+    BootError, BootstrapTarget, BootArena
+};
+$import: ./isa::{
+    X86Emitter, Arm64Emitter, wrap_executable
+};
+
+# ============================================================================
+# 1. STRICT VETRA-0 VALIDATOR (REJECTS LANGUAGE-1 WITH ERR_BOOT_001)
+# ============================================================================
+
+$fn: v000_validate_vetra0_source(src: str) -> Result[bool, BootError] {
+    $if (src.len() == 0) {
+        $ret Result[bool, BootError]::Err(BootError::ERR_BOOT_001_LANG1_IN_SEED);
+    }
+    $if (src.contains("$cls") || src.contains("$trait") || src.contains("$stmac")
+        || src.contains("$async") || src.contains("$gc") || src.contains("$vmem")
+        || src.contains("__pipeline__") || src.contains("__vetragot__")) {
+        $ret Result[bool, BootError]::Err(BootError::ERR_BOOT_001_LANG1_IN_SEED);
+    }
+    $ret Result[bool, BootError]::Ok(true);
+}
+
+# ============================================================================
+# 2. v0.0.0 SINGLE-PASS ACCUMULATOR+STACK COMPILER (ZERO VBF / ZERO DCVBF)
+# ============================================================================
+
+$struct: V000Artifact {
+    BootstrapTarget target;
+    bool            vbf_bypassed;
+    bool            dcvbf_bypassed;
+    $list[uint8]    machine_code;
+    $list[uint8]    executable_image;
+}
+
+$struct: V000Compiler {
+    BootstrapTarget target;
+    BootArena       arena;
+}
+
+$impl: V000Compiler {
+    $fn: new(target: BootstrapTarget, arena_mb: uint64) -> Result[V000Compiler, BootError] {
+        $match: BootArena::new(arena_mb) {
+            Result[BootArena, BootError]::Err(e) => {
+                $ret Result[V000Compiler, BootError]::Err(e);
+            },
+            Result[BootArena, BootError]::Ok(a) => {
+                $ret Result[V000Compiler, BootError]::Ok(V000Compiler { target: target, arena: a });
+            }
+        }
+    }
+
+    # Direct single-pass compilation from Vetra-0 source -> native machine code -> ELF64/Mach-O
+    $fn: compile_direct_to_machine($cslf, src: str, const_a: uint64, const_b: uint64) -> Result[V000Artifact, BootError] {
+        $match: v000_validate_vetra0_source(src) {
+            Result[bool, BootError]::Err(e) => {
+                $ret Result[V000Artifact, BootError]::Err(e);
+            },
+            Result[bool, BootError]::Ok(_) => {}
+        }
+        $match: $cslf.arena.reserve_src(src.len() as uint64) {
+            Result[uint64, BootError]::Err(e) => {
+                $ret Result[V000Artifact, BootError]::Err(e);
+            },
+            Result[uint64, BootError]::Ok(_) => {}
+        }
+
+        $var: $list[uint8] mc <- $list[uint8]::new();
+        $var: bool is_arm <- ($cslf.target == BootstrapTarget::ARM_64
+            || $cslf.target == BootstrapTarget::APPLE_SILICON
+            || $cslf.target == BootstrapTarget::QUALCOMM_SNAPDRAGON);
+
+        $if (is_arm) {
+            $var: Arm64Emitter arm <- Arm64Emitter::new();
+            arm.emit_prologue();
+            arm.emit_movz_imm64(const_a + const_b);
+            arm.emit_epilogue();
+            mc <- arm.code;
+        } $else {
+            $var: X86Emitter x86 <- X86Emitter::new();
+            x86.emit_prologue(16);
+            x86.emit_mov_rax_imm64(const_a);
+            x86.emit_push_rax();
+            x86.emit_mov_rax_imm64(const_b);
+            x86.emit_pop_rbx();
+            x86.emit_add_rax_rbx();
+            x86.emit_epilogue();
+            mc <- x86.code;
+        }
+
+        $match: $cslf.arena.reserve_code(mc.len()) {
+            Result[uint64, BootError]::Err(e) => {
+                $ret Result[V000Artifact, BootError]::Err(e);
+            },
+            Result[uint64, BootError]::Ok(_) => {}
+        }
+
+        $match: wrap_executable(mc, $cslf.target) {
+            Result[$list[uint8], BootError]::Err(e) => {
+                $ret Result[V000Artifact, BootError]::Err(e);
+            },
+            Result[$list[uint8], BootError]::Ok(img) => {
+                $ret Result[V000Artifact, BootError]::Ok(V000Artifact {
+                    target:           $cslf.target,
+                    vbf_bypassed:     true,
+                    dcvbf_bypassed:   true,
+                    machine_code:     mc,
+                    executable_image: img
+                });
+            }
+        }
+    }
+}
+

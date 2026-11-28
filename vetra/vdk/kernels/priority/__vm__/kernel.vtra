@@ -1,0 +1,121 @@
+$lang: 6;
+# ============================================================================
+# INTERPRETER VM DUNDER KERNEL (0401..0403)
+# Location: vetra/vdk/kernels/priority/__vm__/kernel.vtra
+# Spec: docs/conventions/dunder-variables-and-special-identifiers.md (Bank 0x4)
+# ============================================================================
+
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
+
+$const: uint8 VM_DOMAIN_BANK <- 0x4;
+
+$const: uint16 DUNDER_VM_TIERUP <- 0x0401;
+$const: uint16 DUNDER_VM_ICACHE <- 0x0402;
+$const: uint16 DUNDER_VM_OSR_MAP <- 0x0403;
+
+$struct: VmDunderKernel {
+    bool   vm_tierup_bound;
+    uint64 vm_tierup_a;
+    uint64 vm_tierup_b;
+    bool   vm_icache_bound;
+    uint64 vm_icache_a;
+    uint64 vm_icache_b;
+    bool   vm_osr_map_bound;
+    uint64 vm_osr_map_a;
+    uint64 vm_osr_map_b;
+    uint64 applied_count;
+}
+
+$impl: VmDunderKernel {
+    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[VmDunderKernel, DunderError] {
+        $match: reg.bind_singleton("__vm_tierup__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[VmDunderKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $match: reg.bind_singleton("__vm_icache__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[VmDunderKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $match: reg.bind_singleton("__vm_osr_map__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[VmDunderKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $ret Result[VmDunderKernel, DunderError]::Ok(VmDunderKernel {
+            vm_tierup_bound: true, vm_tierup_a: 0, vm_tierup_b: 0,
+            vm_icache_bound: true, vm_icache_a: 0, vm_icache_b: 0,
+            vm_osr_map_bound: true, vm_osr_map_a: 0, vm_osr_map_b: 0,
+            applied_count: 0
+        });
+    }
+
+    $fn: apply_config($cslf, id: uint16, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if (!($cslf.vm_tierup_bound && $cslf.vm_icache_bound && $cslf.vm_osr_map_bound)) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+        }
+        $if (id == DUNDER_VM_TIERUP) {
+            $cslf.vm_tierup_a <- arg0;
+            $cslf.vm_tierup_b <- arg1;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.vm_tierup_a ^ $cslf.vm_tierup_b);
+        }
+        $if (id == DUNDER_VM_ICACHE) {
+            $cslf.vm_icache_a <- arg0;
+            $cslf.vm_icache_b <- arg1;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.vm_icache_a ^ $cslf.vm_icache_b);
+        }
+        $if (id == DUNDER_VM_OSR_MAP) {
+            $cslf.vm_osr_map_a <- arg0;
+            $cslf.vm_osr_map_b <- arg1;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.vm_osr_map_a ^ $cslf.vm_osr_map_b);
+        }
+        $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (hdr.domain_bank != VM_DOMAIN_BANK) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+                }
+                $var: uint16 id <- (hdr.dunder_or_kernel_id & 0xFFFF) as uint16;
+                $if (hdr.lifecycle_op == 0) {
+                    $ret Result[uint64, DunderError]::Ok($cslf.applied_count);
+                }
+                $ret $cslf.apply_config(id, arg0, arg1);
+            }
+        }
+    }
+}
+
+# ============================================================================
+# FORMAL $stmac: vm_tier_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_vm_interp { uint64 applied_count; }
+$struct: $state_vm_baseline { uint64 applied_count; }
+$struct: $state_vm_optimized { uint64 applied_count; }
+$struct: $state_vm_deopt { uint64 applied_count; }
+
+$stmac: vm_tier_fsm {
+    $init: $state_vm_interp;
+    $state_vm_interp -> $state_vm_baseline : advance_phase();
+    $state_vm_baseline -> $state_vm_optimized : commit_phase();
+    $state_vm_optimized -> $state_vm_deopt : finalize_phase();
+    $state_vm_deopt -> $state_vm_interp : reset_vm();
+}
+
+$export: $all;

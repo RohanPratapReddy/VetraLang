@@ -1,0 +1,381 @@
+$lang: 6;
+/? Vetra Native VBF1 / DCV1 Executor & Interpreter Binary (Linux x86_64)
+   Location: vetra/vdk/vre/vvm/exec/runner/vbf_run.vtra
+   Compiled natively by verified Stage-2 (v0.0.2) vetrac2.vtra.
+   Implements: V10.12 $start/$end verification, O(1) VbfFastIndex pre-indexing,
+               all 28 Vop opcodes, 0x81 DCVBF skip, --max-steps=N (exit 124),
+               --trace, and --mode=interpret|auto.
+?/
+
+$const: int64 ARENA_SZ      <- 33554432;
+$const: int64 VBF_START     <- 0xFFFFFFFE;
+$const: int64 VBF_END       <- 0xFFFFFFFF;
+$const: int64 OFF_VBF       <- 0x200000;
+$const: int64 OFF_SCOP      <- 0xA00000;
+$const: int64 OFF_CPOOL     <- 0xC00000;
+$const: int64 OFF_RODATA    <- 0xD00000;
+$const: int64 OFF_FN_PC     <- 0xE00000;
+$const: int64 OFF_LBL_PC    <- 0xE20000;
+$const: int64 OFF_VSTACK    <- 0xE60000;
+$const: int64 OFF_CSTACK    <- 0xEA0000;
+$const: int64 OFF_LOCALS    <- 0xF00000;
+$const: int64 OFF_HEAT      <- 0x1300000;
+
+$fn: sg(ptr st, int64 off) -> int64 { $ret load_i64(st + off); }
+$fn: ss(ptr st, int64 off, int64 v) -> void { store_i64(st + off, v); }
+
+$fn: str_eq(ptr a, ptr b) -> int64 {
+    $var: int64 i <- 0;
+    $loop {
+        $var: uint8 ca <- load_u8(a + i);
+        $var: uint8 cb <- load_u8(b + i);
+        $if (ca != cb) { $ret 0; }
+        $if (ca == 0) { $ret 1; }
+        i <- i + 1;
+    }
+}
+
+$fn: starts_with(ptr s, ptr pfx) -> int64 {
+    $var: int64 i <- 0;
+    $loop {
+        $var: uint8 cp <- load_u8(pfx + i);
+        $if (cp == 0) { $ret 1; }
+        $if (load_u8(s + i) != cp) { $ret 0; }
+        i <- i + 1;
+    }
+}
+
+$fn: parse_dec_i64(ptr s) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 i <- 0;
+    $loop {
+        $var: uint8 c <- load_u8(s + i);
+        $if (c < 48 || c > 57) { $break; }
+        v <- v * 10 + ((c - 48) as int64);
+        i <- i + 1;
+    }
+    $ret v;
+}
+
+$fn: print_i64(int64 fd, int64 v) -> void {
+    $var: ptr buf <- $sys_mmap(4096);
+    $if (v == 0) {
+        store_u8(buf, 48);
+        $sys_write(fd, buf, 1);
+        $ret;
+    }
+    $if (v < 0) {
+        store_u8(buf, 45);
+        $sys_write(fd, buf, 1);
+        v <- 0 - v;
+    }
+    $var: int64 pos <- 30;
+    $while (v > 0) {
+        $var: int64 d <- v % 10;
+        store_u8(buf + pos, (48 + d) as uint8);
+        pos <- pos - 1;
+        v <- v / 10;
+    }
+    $sys_write(fd, buf + pos + 1, 30 - pos);
+}
+
+$fn: vpush(ptr st, int64 v) -> void {
+    $var: int64 sp <- sg(st, 64);
+    store_i64(st + OFF_VSTACK + sp * 8, v);
+    ss(st, 64, sp + 1);
+}
+
+$fn: vpop(ptr st) -> int64 {
+    $var: int64 sp <- sg(st, 64) - 1;
+    ss(st, 64, sp);
+    $ret load_i64(st + OFF_VSTACK + sp * 8);
+}
+
+$fn: verify_v10_12(ptr st, int64 wcnt) -> void {
+    $var: int64 sd <- 0;
+    $var: int64 i <- 0;
+    $while (i < wcnt) {
+        $var: int64 w <- load_i64(st + OFF_VBF + i * 8);
+        $var: int64 msb <- (w >&s 56) & 0xFF;
+        $var: int64 pay <- w & 0xFFFFFFFF;
+        $if (pay == VBF_START) {
+            $if (msb != 0x20 || i == 0) {
+                $sys_write(2, "[ERR_V10_12] bad $start\n", 24); $sys_exit(1);
+            }
+            $var: int64 sidx <- (w >&s 32) & 0x3FFFFF;
+            $var: ptr ep <- st + OFF_SCOP + (sidx - 1) * 24;
+            $if ((load_u32(ep + 0) as int64) != i) {
+                $sys_write(2, "[ERR_V10_12] start off\n", 23); $sys_exit(1);
+            }
+            store_i64(st + 0x10000 + sd * 8, sidx);
+            sd <- sd + 1;
+        } $else $if (pay == VBF_END) {
+            $if (msb != 0x20 || sd <= 0) {
+                $sys_write(2, "[ERR_V10_12] bad $end\n", 22); $sys_exit(1);
+            }
+            sd <- sd - 1;
+            $var: int64 top <- load_i64(st + 0x10000 + sd * 8);
+            $var: int64 sidx <- (w >&s 32) & 0x3FFFFF;
+            $if (sidx != top) {
+                $sys_write(2, "[ERR_V10_12] mismatch\n", 22); $sys_exit(1);
+            }
+            $var: ptr ep <- st + OFF_SCOP + (sidx - 1) * 24;
+            $if ((load_u32(ep + 4) as int64) != i) {
+                $sys_write(2, "[ERR_V10_12] end off\n", 21); $sys_exit(1);
+            }
+        } $else $if (msb == 0x84) {
+            $var: int64 ckind <- (w >&s 52) & 0xF;
+            $if (ckind == 3 || ckind == 4) {
+                // O(1) entry index: point fn_pc[pay] to first word after $start (+2, or +3 if 0x81 DCVBF)
+                $var: int64 entry <- i + 2;
+                $if (((load_i64(st + OFF_VBF + entry * 8) >&s 56) & 0xFF) == 0x81) {
+                    entry <- entry + 1;
+                }
+                store_i64(st + OFF_FN_PC + pay * 8, entry);
+            }
+        } $else $if (msb == 0x20 && ((w >&s 40) & 0xFFFF) == 2 && ((w >&s 32) & 0xFF) == 20) {
+            // Vop::DefLabel
+            store_i64(st + OFF_LBL_PC + pay * 8, i + 1);
+        }
+        i <- i + 1;
+    }
+    $if (sd != 0) {
+        $sys_write(2, "[ERR_V10_12] unclosed\n", 22); $sys_exit(1);
+    }
+}
+
+$fn: eval_rot(int64 lhs, int64 rhs, int64 is_r, int64 w) -> int64 {
+    $if (w == 8) {
+        $var: uint8 b <- lhs as uint8;
+        $if (is_r == 1) { $ret (b >&r (rhs as uint8)) as int64; }
+        $ret (b <&r (rhs as uint8)) as int64;
+    }
+    $if (w == 16) {
+        $var: uint16 u16 <- lhs as uint16;
+        $if (is_r == 1) { $ret (u16 >&r (rhs as uint16)) as int64; }
+        $ret (u16 <&r (rhs as uint16)) as int64;
+    }
+    $if (w == 32) {
+        $var: uint32 u32 <- lhs as uint32;
+        $if (is_r == 1) { $ret (u32 >&r (rhs as uint32)) as int64; }
+        $ret (u32 <&r (rhs as uint32)) as int64;
+    }
+    $if (is_r == 1) { $ret lhs >&r rhs; }
+    $ret lhs <&r rhs;
+}
+
+$fn: eval_binop(int64 op, int64 lhs, int64 rhs, int64 w, int64 s) -> int64 {
+    $if (op == 43) { $ret lhs + rhs; }
+    $if (op == 45) { $ret lhs - rhs; }
+    $if (op == 42) { $ret lhs * rhs; }
+    $if (op == 47 || op == 140) { $ret lhs / rhs; }
+    $if (op == 37) { $ret lhs % rhs; }
+    $if (op == 38) { $ret lhs & rhs; }
+    $if (op == 124) { $ret lhs | rhs; }
+    $if (op == 94) { $ret lhs ^ rhs; }
+    $if (op == 136) { $ret lhs <&s rhs; }
+    $if (op == 137) { $ret lhs >&s rhs; }
+    $if (op == 138) { $ret eval_rot(lhs, rhs, 0, w); }
+    $if (op == 139) { $ret eval_rot(lhs, rhs, 1, w); }
+    $if (op == 130) { $if (lhs == rhs) { $ret 1; } $ret 0; }
+    $if (op == 131) { $if (lhs != rhs) { $ret 1; } $ret 0; }
+    $if (op == 60)  { $if (lhs < rhs)  { $ret 1; } $ret 0; }
+    $if (op == 132) { $if (lhs <= rhs) { $ret 1; } $ret 0; }
+    $if (op == 62)  { $if (lhs > rhs)  { $ret 1; } $ret 0; }
+    $if (lhs >= rhs) { $ret 1; }
+    $ret 0;
+}
+
+$fn: run_vbf_vm(ptr st, int64 wcnt, int64 main_uid) -> int64 {
+    $var: int64 pc <- load_i64(st + OFF_FN_PC + main_uid * 8);
+    $var: int64 rax <- 0;
+    $var: int64 fbase <- 0;
+    $var: int64 cdepth <- 0;
+    $var: int64 steps <- 0;
+    $var: int64 max_steps <- sg(st, 40);
+    $var: int64 ev_call <- 0;
+    $var: int64 ev_ret <- 0;
+
+    $while (pc < wcnt) {
+        steps <- steps + 1;
+        $if (max_steps > 0 && steps > max_steps) {
+            $sys_write(2, "vetra: step budget exceeded (ERR_VBFX_STEP_LIMIT)\n", 50);
+            $sys_exit(124);
+        }
+        $var: int64 w <- load_i64(st + OFF_VBF + pc * 8);
+        $var: int64 msb <- (w >&s 56) & 0xFF;
+        $var: int64 sub <- (w >&s 32) & 0xFFFFFF;
+        $var: int64 pay <- w & 0xFFFFFFFF;
+
+        $if (msb == 0x81 || pay == VBF_START || pay == VBF_END) {
+            pc <- pc + 1;
+            $continue;
+        }
+        $if (msb != 0x20 || ((sub >&s 8) & 0xFFFF) != 2) {
+            pc <- pc + 1;
+            $continue;
+        }
+
+        $var: int64 vop <- sub & 0xFF;
+        $if (vop == 1) {
+            // FnArgs: already placed in locals by CallUid
+        } $else $if (vop == 2) {
+            rax <- load_i64(st + OFF_CPOOL + pay * 8);
+        } $else $if (vop == 3) {
+            rax <- (st + OFF_RODATA + pay) as int64;
+        } $else $if (vop == 4) {
+            rax <- load_i64(st + OFF_LOCALS + (fbase + pay) * 8);
+        } $else $if (vop == 5) {
+            store_i64(st + OFF_LOCALS + (fbase + pay) * 8, rax);
+        } $else $if (vop == 6) {
+            rax <- (st + OFF_LOCALS + (fbase + pay) * 8) as int64;
+        } $else $if (vop == 7) {
+            vpush(st, rax);
+        } $else $if (vop == 9) {
+            vpop(st);
+        } $else $if (vop == 10) {
+            $var: int64 rhs <- rax;
+            $var: int64 lhs <- vpop(st);
+            vpush(st, rhs);
+            rax <- lhs;
+        } $else $if (vop == 11) {
+            $if (pay == 45) { rax <- 0 - rax; }
+            $else $if (pay == 126) { rax <- ~rax; }
+            $else { $if (rax == 0) { rax <- 1; } $else { rax <- 0; } }
+        } $else $if (vop == 12) {
+            $var: int64 rhs <- vpop(st);
+            rax <- eval_binop(pay & 0xFF, rax, rhs, (pay >&s 8) & 0xFF, (pay >&s 16) & 1);
+        } $else $if (vop == 13) {
+            $var: int64 cw <- pay & 0xFF;
+            $if (cw == 8) { rax <- (rax as uint8) as int64; }
+            $else $if (cw == 16) { rax <- (rax as uint16) as int64; }
+            $else $if (cw == 32) { rax <- (rax as uint32) as int64; }
+        } $else $if (vop == 14) {
+            $if (pay == 8) { rax <- load_u8(rax as ptr) as int64; }
+            $else $if (pay == 32) { rax <- load_u32(rax as ptr) as int64; }
+            $else { rax <- load_i64(rax as ptr); }
+        } $else $if (vop == 15) {
+            $var: ptr p <- vpop(st) as ptr;
+            $if (pay == 8) { store_u8(p, rax as uint8); }
+            $else $if (pay == 32) { store_u32(p, rax as uint32); }
+            $else { store_i64(p, rax); }
+        } $else $if (vop == 16) {
+            rax <- rax + pay;
+        } $else $if (vop == 17) {
+            $var: int64 argc <- (pay >&s 16) & 0xFF;
+            $var: int64 uid <- pay & 0xFFFF;
+            $var: int64 nfbase <- fbase + 256;
+            $var: int64 ai <- argc;
+            $while (ai > 0) {
+                ai <- ai - 1;
+                store_i64(st + OFF_LOCALS + (nfbase + ai) * 8, vpop(st));
+            }
+            store_i64(st + OFF_CSTACK + cdepth * 16, pc + 1);
+            store_i64(st + OFF_CSTACK + cdepth * 16 + 8, fbase);
+            cdepth <- cdepth + 1;
+            fbase <- nfbase;
+            ev_call <- ev_call + 1;
+            $var: int64 h <- load_i64(st + OFF_HEAT + uid * 8) + 1;
+            store_i64(st + OFF_HEAT + uid * 8, h);
+            pc <- load_i64(st + OFF_FN_PC + uid * 8);
+            $continue;
+        } $else $if (vop == 18) {
+            $if (pay == 5) { rax <- $sys_mmap(rax) as int64; }
+            $else $if (pay == 7) { $sys_exit(rax); }
+        } $else $if (vop == 19) {
+            ev_ret <- ev_ret + 1;
+            $if (cdepth == 0) { $break; }
+            cdepth <- cdepth - 1;
+            pc <- load_i64(st + OFF_CSTACK + cdepth * 16);
+            fbase <- load_i64(st + OFF_CSTACK + cdepth * 16 + 8);
+            $continue;
+        } $else $if (vop == 21) {
+            pc <- load_i64(st + OFF_LBL_PC + pay * 8);
+            $continue;
+        } $else $if (vop == 22) {
+            $if (rax == 0) { pc <- load_i64(st + OFF_LBL_PC + pay * 8); $continue; }
+        } $else $if (vop == 23) {
+            $if (rax != 0) { pc <- load_i64(st + OFF_LBL_PC + pay * 8); $continue; }
+        } $else $if (vop == 24) {
+            $var: ptr desc <- $sys_mmap(4096);
+            store_i64(desc + 0, (desc + 32) as int64);
+            store_i64(desc + 8, 0);
+            store_i64(desc + 16, 500);
+            rax <- desc as int64;
+        } $else $if (vop == 25) {
+            $var: ptr desc <- vpop(st) as ptr;
+            $var: int64 len <- load_i64(desc + 8);
+            $var: ptr data <- load_i64(desc + 0) as ptr;
+            store_i64(data + len * 8, rax);
+            store_i64(desc + 8, len + 1);
+        } $else $if (vop == 26) {
+            $var: ptr desc <- rax as ptr;
+            $var: int64 len <- load_i64(desc + 8) - 1;
+            store_i64(desc + 8, len);
+            $var: ptr data <- load_i64(desc + 0) as ptr;
+            rax <- load_i64(data + len * 8);
+        } $else $if (vop == 27) {
+            rax <- load_i64((rax as ptr) + 8);
+        } $else $if (vop == 28) {
+            $var: ptr desc <- vpop(st) as ptr;
+            $var: ptr data <- load_i64(desc + 0) as ptr;
+            rax <- load_i64(data + rax * 8);
+        } $else $if (vop == 29) {
+            $var: int64 idx <- vpop(st);
+            $var: ptr desc <- vpop(st) as ptr;
+            $var: ptr data <- load_i64(desc + 0) as ptr;
+            store_i64(data + idx * 8, rax);
+        }
+        pc <- pc + 1;
+    }
+
+    $if (sg(st, 48) == 1) {
+        $sys_write(1, "[VBF_RUN] steps=", 16); print_i64(1, steps);
+        $sys_write(1, " calls=", 7); print_i64(1, ev_call);
+        $sys_write(1, " rets=", 6); print_i64(1, ev_ret);
+        $sys_write(1, " rc=", 4); print_i64(1, rax);
+        $sys_write(1, "\n", 1);
+    }
+    $ret rax;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr st <- $sys_mmap(ARENA_SZ);
+    $var: int64 i <- 1;
+    $while (i < argc) {
+        $var: ptr arg <- load_i64(argv + i * 8);
+        $if (str_eq(arg, "--trace") == 1) {
+            ss(st, 48, 1);
+        } $else $if (starts_with(arg, "--max-steps=") == 1) {
+            ss(st, 40, parse_dec_i64(arg + 12));
+        } $else $if (starts_with(arg, "--mode=") == 1) {
+            ss(st, 56, 1);
+        } $else {
+            ss(st, 16, arg as int64);
+        }
+        i <- i + 1;
+    }
+    $if (sg(st, 16) == 0) {
+        $sys_write(2, "usage: vbf_run [--trace] [--max-steps=N] <file.vbf|file.dcvbf>\n", 63);
+        $sys_exit(1);
+    }
+
+    $var: int64 fd <- $sys_open(sg(st, 16) as ptr, 0, 0);
+    $if (fd < 0) { $sys_write(2, "[ERR_VBF] open failed\n", 22); $sys_exit(1); }
+    $var: ptr hdr <- st + 0x2000;
+    $sys_read(fd, hdr, 48);
+    $var: int64 wcnt <- load_i64(hdr + 8);
+    $var: int64 scnt <- load_i64(hdr + 16);
+    $var: int64 ccnt <- load_i64(hdr + 24);
+    $var: int64 rosz <- load_i64(hdr + 32);
+    $var: int64 muid <- load_i64(hdr + 40);
+    $if (wcnt > 0) { $sys_read(fd, st + OFF_VBF, wcnt * 8); }
+    $if (scnt > 0) { $sys_read(fd, st + OFF_SCOP, scnt * 24); }
+    $if (ccnt > 0) { $sys_read(fd, st + OFF_CPOOL, ccnt * 8); }
+    $if (rosz > 0) { $sys_read(fd, st + OFF_RODATA, rosz); }
+    $sys_close(fd);
+
+    verify_v10_12(st, wcnt);
+    $ret run_vbf_vm(st, wcnt, muid);
+}
+

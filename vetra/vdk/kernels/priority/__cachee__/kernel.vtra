@@ -1,0 +1,202 @@
+$lang: 6;
+# ============================================================================
+# CACHEE EXTENDED-ENGINE PRIORITY KERNEL (__cachee__/*, Bank 0xC: 0x0C01..0x0C08)
+# Location: vetra/vdk/kernels/priority/__cachee__/kernel.vtra
+# Spec: /root/projects/Vetra/docs/conventions/dunder-variables-and-special-identifiers.md
+# ============================================================================
+
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
+
+# ============================================================================
+# 1. BANK 0xC DUNDER IDS & CACHE ENGINE POLICY TYPES
+# ============================================================================
+
+$enum: CacheeDunderId : uint16 {
+    L1MemoArena     = 0x0C01,
+    EvictPolicy     = 0x0C02,
+    DiskShards      = 0x0C03,
+    DistWire        = 0x0C04,
+    StatePagedVram  = 0x0C05,
+    StateQuantMode  = 0x0C06,
+    StateOffloadDma = 0x0C07,
+    RopeGuard       = 0x0C08
+}
+
+$enum: CacheeEvictPolicy : uint8 {
+    Wtinylfu = 0,
+    S3Fifo   = 1,
+    ClockPro = 2,
+    Arc      = 3
+}
+
+$enum: CacheeQuantMode : uint8 {
+    Fp16 = 0,
+    Fp8  = 1,
+    Int8 = 2,
+    Int4 = 3
+}
+
+$struct: CacheeKernelConfig {
+    uint64            l1_memo_arena_bytes;
+    CacheeEvictPolicy evict_policy;
+    uint64            disk_shard_count;
+    uint64            dist_wire_mtu;
+    uint64            paged_vram_block_tokens;
+    CacheeQuantMode   quant_mode;
+    uint64            offload_dma_channels;
+    uint64            rope_guard_max_pos;
+}
+
+# ============================================================================
+# 2. CacheeDunderKernel (8 PHASE-0 SINGLETONS: 0x0C01..0x0C08)
+# ============================================================================
+
+$struct: CacheeDunderKernel {
+    bool               bound_all;
+    CacheeKernelConfig config;
+    uint64             dispatch_count;
+    uint64             last_word64;
+}
+
+$impl: CacheeDunderKernel {
+    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[CacheeDunderKernel, DunderError] {
+        $var: $list[str] names <- $list[str]::new();
+        names.push("__cachee_l1_memo_arena__");
+        names.push("__cachee_evict_policy__");
+        names.push("__cachee_disk_shards__");
+        names.push("__cachee_dist_wire__");
+        names.push("__cachee_state_paged_vram__");
+        names.push("__cachee_state_quant_mode__");
+        names.push("__cachee_state_offload_dma__");
+        names.push("__cachee_rope_guard__");
+
+        $for (n in names) {
+            $match: reg.bind_singleton(n, true) {
+                Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                    $ret Result[CacheeDunderKernel, DunderError]::Err(e);
+                },
+                Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+            }
+        }
+
+        $ret Result[CacheeDunderKernel, DunderError]::Ok(CacheeDunderKernel {
+            bound_all: true,
+            config: CacheeKernelConfig {
+                l1_memo_arena_bytes:     67108864,
+                evict_policy:            CacheeEvictPolicy::S3Fifo,
+                disk_shard_count:        16,
+                dist_wire_mtu:           4096,
+                paged_vram_block_tokens: 16,
+                quant_mode:              CacheeQuantMode::Fp8,
+                offload_dma_channels:    4,
+                rope_guard_max_pos:      131072
+            },
+            dispatch_count: 0,
+            last_word64:    0
+        });
+    }
+
+    $fn: apply_config($cslf, id: uint16, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if (!$cslf.bound_all) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER);
+        }
+        $match: id {
+            0x0C01 => {
+                $if (arg0 == 0) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+                }
+                $cslf.config.l1_memo_arena_bytes <- arg0;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.l1_memo_arena_bytes);
+            },
+            0x0C02 => {
+                $var: uint8 pol <- (arg0 & 0x03) as uint8;
+                $if (pol == 0) { $cslf.config.evict_policy <- CacheeEvictPolicy::Wtinylfu; }
+                $if (pol == 1) { $cslf.config.evict_policy <- CacheeEvictPolicy::S3Fifo; }
+                $if (pol == 2) { $cslf.config.evict_policy <- CacheeEvictPolicy::ClockPro; }
+                $if (pol == 3) { $cslf.config.evict_policy <- CacheeEvictPolicy::Arc; }
+                $ret Result[uint64, DunderError]::Ok(pol as uint64);
+            },
+            0x0C03 => {
+                $if (arg0 == 0) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+                }
+                $cslf.config.disk_shard_count <- arg0;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.disk_shard_count);
+            },
+            0x0C04 => {
+                $cslf.config.dist_wire_mtu <- arg0 + arg1;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.dist_wire_mtu);
+            },
+            0x0C05 => {
+                $if (arg0 == 0) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+                }
+                $cslf.config.paged_vram_block_tokens <- arg0;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.paged_vram_block_tokens);
+            },
+            0x0C06 => {
+                $var: uint8 qm <- (arg0 & 0x03) as uint8;
+                $if (qm == 0) { $cslf.config.quant_mode <- CacheeQuantMode::Fp16; }
+                $if (qm == 1) { $cslf.config.quant_mode <- CacheeQuantMode::Fp8; }
+                $if (qm == 2) { $cslf.config.quant_mode <- CacheeQuantMode::Int8; }
+                $if (qm == 3) { $cslf.config.quant_mode <- CacheeQuantMode::Int4; }
+                $ret Result[uint64, DunderError]::Ok(qm as uint64);
+            },
+            0x0C07 => {
+                $cslf.config.offload_dma_channels <- arg0;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.offload_dma_channels);
+            },
+            0x0C08 => {
+                $cslf.config.rope_guard_max_pos <- arg0;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.rope_guard_max_pos);
+            },
+            _ => {
+                $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+            }
+        }
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (hdr.domain_bank != 0x0C) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+                }
+                $cslf.last_word64 <- word64;
+                $cslf.dispatch_count <- $cslf.dispatch_count + 1;
+                $var: uint16 id <- (hdr.dunder_or_kernel_id & 0xFFFF) as uint16;
+                $ret $cslf.apply_config(id, arg0, arg1);
+            }
+        }
+    }
+}
+
+# ============================================================================
+# 3. FORMAL $stmac: cachee_kernel_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_cachee_uninit         { uint8 bank_id; }
+$struct: $state_cachee_bound          { uint8 bound_count; }
+$struct: $state_cachee_l1_warm        { uint64 arena_bytes; }
+$struct: $state_cachee_kv_paged       { uint64 block_tokens; }
+$struct: $state_cachee_dma_offloading { uint64 dma_channels; }
+$struct: $state_cachee_rope_guarded   { uint64 max_pos; }
+
+$stmac: cachee_kernel_fsm {
+    $init: $state_cachee_uninit;
+    $state_cachee_uninit         -> $state_cachee_bound          : bootstrap_singletons();
+    $state_cachee_bound          -> $state_cachee_l1_warm        : warm_l1_memo_arena();
+    $state_cachee_l1_warm        -> $state_cachee_kv_paged       : allocate_paged_kv_blocks();
+    $state_cachee_kv_paged       -> $state_cachee_dma_offloading : trigger_async_dma_offload();
+    $state_cachee_dma_offloading -> $state_cachee_rope_guarded   : seal_rope_position_guard();
+    $state_cachee_rope_guarded   -> $state_cachee_l1_warm        : evict_or_rehydrate_shard();
+}
+
+$export: $all;
+# exports: end

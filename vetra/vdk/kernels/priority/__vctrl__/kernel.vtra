@@ -6,7 +6,8 @@ $lang: 6;
 # ============================================================================
 
 $import: ../registry::{
-    DunderError, Phase0DunderRegistry, TRIGGER_TARGET_VCTRL
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry, TRIGGER_TARGET_VCTRL,
+    DunderKernelWord64, unpack_dunder_kernel_word64
 };
 
 # ============================================================================
@@ -65,6 +66,10 @@ $struct: VctrlKernel {
     uint64 next_order_id;
     uint64 issued_count;
     uint64 rejected_count;
+    uint64 command_count;
+    uint64 event_count;
+    uint64 error_trigger_mask;
+    uint64 residency_probes;
 }
 
 $impl: VctrlKernel {
@@ -79,7 +84,11 @@ $impl: VctrlKernel {
                     epoch_salt:     epoch_salt,
                     next_order_id:  1,
                     issued_count:   0,
-                    rejected_count: 0
+                    rejected_count: 0,
+                    command_count:  0,
+                    event_count:    0,
+                    error_trigger_mask: 0,
+                    residency_probes:   0
                 });
             }
         }
@@ -128,6 +137,106 @@ $impl: VctrlKernel {
         $ret Result[bool, DunderError]::Ok(true);
     }
 
+    $fn: route($cslf, work_node_id: uint64, target_pool: ComputePool) -> Result[PlacementOrder, DunderError] {
+        $if (!$cslf.bound) {
+            $ret Result[PlacementOrder, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+        }
+        $var: MemoryTierHint tier <- MemoryTierHint::Tier2Dram;
+        $if (target_pool == ComputePool::GpuQueue) { tier <- MemoryTierHint::Tier1Vram; }
+        $var: uint64 oid <- $cslf.next_order_id;
+        $cslf.next_order_id <- $cslf.next_order_id + 1;
+        $cslf.issued_count <- $cslf.issued_count + 1;
+        $ret Result[PlacementOrder, DunderError]::Ok(PlacementOrder {
+            order_id:     oid,
+            work_node_id: work_node_id,
+            target_pool:  target_pool,
+            target_tier:  tier,
+            epoch_salt:   $cslf.epoch_salt,
+            signature:    sign_placement_order(oid, work_node_id, target_pool, tier, $cslf.epoch_salt),
+            rejected:     false
+        });
+    }
+
+    $fn: command($cslf, cmd_id: uint16, arg0: uint64) -> Result[uint64, DunderError] {
+        $if (!$cslf.bound) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+        }
+        $cslf.command_count <- $cslf.command_count + 1;
+        $ret Result[uint64, DunderError]::Ok(arg0 ^ (cmd_id as uint64));
+    }
+
+    $fn: residency_query($cslf, logical_vaddr: uint64) -> Result[uint64, DunderError] {
+        $if (!$cslf.bound) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+        }
+        $cslf.residency_probes <- $cslf.residency_probes + 1;
+        $ret Result[uint64, DunderError]::Ok((logical_vaddr >> 60) & 0x7);
+    }
+
+    $fn: report($cslf) -> uint64 {
+        $ret ($cslf.issued_count << 48) | (($cslf.rejected_count & 0xFFFF) << 32) | (($cslf.command_count & 0xFFFF) << 16) | ($cslf.event_count & 0xFFFF);
+    }
+
+    $fn: device_event($cslf, dev_id: uint32, evt_code: uint16) -> Result[bool, DunderError] {
+        $if (!$cslf.bound) {
+            $ret Result[bool, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+        }
+        $cslf.event_count <- $cslf.event_count + 1;
+        $ret Result[bool, DunderError]::Ok(((dev_id as uint64) ^ (evt_code as uint64)) != 0);
+    }
+
+    $fn: handle_error_trigger($cslf, err_code: uint16, trigger_mask: uint8) -> Result[bool, DunderError] {
+        $if ((trigger_mask & TRIGGER_TARGET_VCTRL) == 0) {
+            $ret Result[bool, DunderError]::Ok(false);
+        }
+        $cslf.error_trigger_mask <- $cslf.error_trigger_mask | (1 << ((err_code & 0x3F) as uint64));
+        $cslf.rejected_count <- $cslf.rejected_count + 1;
+        $ret Result[bool, DunderError]::Ok(true);
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (!$cslf.bound) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+                }
+                $if (hdr.lifecycle_op == 0) {
+                    $ret Result[uint64, DunderError]::Ok($cslf.report());
+                }
+                $if (hdr.lifecycle_op == 1) {
+                    $var: ComputePool pool <- ComputePool::CpuPool;
+                    $if (arg1 == 1) { pool <- ComputePool::GpuQueue; }
+                    $match: $cslf.route(arg0, pool) {
+                        Result[PlacementOrder, DunderError]::Err(e) => { $ret Result[uint64, DunderError]::Err(e); },
+                        Result[PlacementOrder, DunderError]::Ok(o) => { $ret Result[uint64, DunderError]::Ok(o.signature); }
+                    }
+                }
+                $if (hdr.lifecycle_op == 2) {
+                    $ret $cslf.command((arg1 & 0xFFFF) as uint16, arg0);
+                }
+                $if (hdr.lifecycle_op == 3) {
+                    $ret $cslf.residency_query(arg0);
+                }
+                $if (hdr.lifecycle_op == 4) {
+                    $match: $cslf.device_event(arg0 as uint32, (arg1 & 0xFFFF) as uint16) {
+                        Result[bool, DunderError]::Err(e) => { $ret Result[uint64, DunderError]::Err(e); },
+                        Result[bool, DunderError]::Ok(b) => { $ret Result[uint64, DunderError]::Ok($cslf.event_count); }
+                    }
+                }
+                $if (hdr.lifecycle_op == 5) {
+                    $match: $cslf.handle_error_trigger((arg0 & 0xFFFF) as uint16, (arg1 & 0xFF) as uint8) {
+                        Result[bool, DunderError]::Err(e) => { $ret Result[uint64, DunderError]::Err(e); },
+                        Result[bool, DunderError]::Ok(b) => { $ret Result[uint64, DunderError]::Ok($cslf.error_trigger_mask); }
+                    }
+                }
+                $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+            }
+        }
+    }
+
     $fn: trigger_target_mask($cslf) -> uint8 {
         $ret TRIGGER_TARGET_VCTRL;
     }
@@ -151,3 +260,4 @@ $stmac: vctrl_placement_fsm {
     $state_vctrl_rejected   -> $state_vctrl_evaluating : recompute_placement();
 }
 
+$export: $all;

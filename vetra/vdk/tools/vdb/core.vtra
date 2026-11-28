@@ -1,13 +1,21 @@
 $lang: 6;
 # ============================================================================
-# VETRA END-TO-END DEBUG ENGINE CORE (vdb_core.vtra)
+# VETRA END-TO-END DEBUG ENGINE CORE (vetra/vdk/tools/vdb/core.vtra)
 # Spec: /root/projects/Vetra/docs/engines/debug-engine.md (§0..§3, §24)
+#       /root/projects/Vetra/docs/platform/vvm/38-vbf-interpreter-debugger-hook-table.md
+#       /root/projects/Vetra/docs/platform/vvm/39-vbf-debugger.md
 # ============================================================================
 
 $import: ../../vre/vlib/_base/errors/errors::{ vrg_pack_error_word64 };
+$import: ../../kernels/priority/vpi::{ DbgDunderKernel, PriorityKernelFabric };
+$import: ../../vre/vvm/exec/interpreter/vpi::{
+    HookTable, HookKind, StepMode, VbfDebugger,
+    VX_HOOK_STOP, VX_HOOK_ABORT, ERR_VBFX_STEP_LIMIT,
+    VbfVmEngine, VbfVmImage, VmScopeDir
+};
 
 # ============================================================================
-# 1. DEBUG ERROR BAND (@error_band E9400..E9439, MSB 0x00 56-bit)
+# 1. DEBUG ERROR BANDS (@error_band E9400..E9439 & ERR_DBGX_* 9471..9480)
 # ============================================================================
 
 @error_band("E9400..E9439")
@@ -32,6 +40,35 @@ $enum: DebugError : uint16 {
     ERR_DEBUG_TIMEOUT                  = 9416,
     ERR_DEBUG_SANITIZER_REPORT         = 9417,
     ERR_DEBUG_READ_ONLY_SESSION        = 9418
+}
+
+@error_band("E9471..E9480")
+$enum: DbgxError : uint16 {
+    ERR_DBGX_BAD_COMMAND        = 9471,
+    ERR_DBGX_BAD_ARGUMENT       = 9472,
+    ERR_DBGX_NO_SUCH_BREAKPOINT = 9473,
+    ERR_DBGX_TABLE_FULL         = 9474,
+    ERR_DBGX_NOT_STOPPED        = 9475,
+    ERR_DBGX_BAD_ADDRESS        = 9476,
+    ERR_DBGX_NO_SUCH_FUNCTION   = 9477,
+    ERR_DBGX_NO_INSTANCES       = 9478,
+    ERR_DBGX_SCRIPT_REFUSED     = 9479,
+    ERR_DBGX_BAD_FRAME          = 9480
+}
+
+$fn: dbgx_error_name(err: DbgxError) -> str {
+    $match: err {
+        DbgxError::ERR_DBGX_BAD_COMMAND        => { $ret "ERR_DBGX_BAD_COMMAND"; },
+        DbgxError::ERR_DBGX_BAD_ARGUMENT       => { $ret "ERR_DBGX_BAD_ARGUMENT"; },
+        DbgxError::ERR_DBGX_NO_SUCH_BREAKPOINT => { $ret "ERR_DBGX_NO_SUCH_BREAKPOINT"; },
+        DbgxError::ERR_DBGX_TABLE_FULL         => { $ret "ERR_DBGX_TABLE_FULL"; },
+        DbgxError::ERR_DBGX_NOT_STOPPED        => { $ret "ERR_DBGX_NOT_STOPPED"; },
+        DbgxError::ERR_DBGX_BAD_ADDRESS        => { $ret "ERR_DBGX_BAD_ADDRESS"; },
+        DbgxError::ERR_DBGX_NO_SUCH_FUNCTION   => { $ret "ERR_DBGX_NO_SUCH_FUNCTION"; },
+        DbgxError::ERR_DBGX_NO_INSTANCES       => { $ret "ERR_DBGX_NO_INSTANCES"; },
+        DbgxError::ERR_DBGX_SCRIPT_REFUSED     => { $ret "ERR_DBGX_SCRIPT_REFUSED"; },
+        DbgxError::ERR_DBGX_BAD_FRAME          => { $ret "ERR_DBGX_BAD_FRAME"; }
+    }
 }
 
 $fn: debug_error_to_vbf_word64(err: DebugError, ns24: uint32) -> uint64 {
@@ -150,6 +187,80 @@ $struct: Frame {
     bool    is_fiber_frame;
 }
 
+$struct: SymbolAliasEntry {
+    uint32 uid;
+    str    alias_name;
+    str    target_name;
+    str    mangled_name;
+}
+
+$struct: DecoratorHookFrame {
+    str    decorator_name;
+    str    virtual_label;
+    uint64 entry_pc;
+    uint64 exit_pc;
+    uint16 rmap_tag; // 0x8903, 0x8909, or 0x890A
+    uint32 macro_uid;
+    uint32 fn_uid;
+    bool   active;
+}
+
+$struct: ResolvedStackFrame {
+    FrameId id;
+    uint64  pc;
+    uint64  cfa;
+    uint64  fn_hash;
+    uint32  line;
+    bool    inlined;
+    bool    is_fiber_frame;
+    bool    is_decorator;
+    uint16  rmap_tag;
+    str     display_name;
+}
+
+$fn: demangle_mangled_symbol(mangled: str) -> str {
+    $var: uint64 n <- mangled.len();
+    $var: uint64 i <- 0;
+    $var: int64 first_sep <- -1;
+    $while (i + 1 < n) {
+        $if (mangled.slice(i, i + 2) == "__") {
+            first_sep <- i as int64;
+            $brk;
+        }
+        i <- i + 1;
+    }
+    $if (first_sep < 0) {
+        $ret mangled;
+    }
+    $var: str base <- mangled.slice(0, first_sep as uint64);
+    $var: str args <- "";
+    $var: uint64 cur <- (first_sep as uint64) + 2;
+    $var: uint64 argc <- 0;
+    $while (cur <= n) {
+        $var: uint64 next_sep <- n;
+        $var: uint64 j <- cur;
+        $while (j + 1 < n) {
+            $if (mangled.slice(j, j + 2) == "__") {
+                next_sep <- j;
+                $brk;
+            }
+            j <- j + 1;
+        }
+        $var: str seg <- mangled.slice(cur, next_sep);
+        $if (seg.len() > 0) {
+            $if (argc > 0) { args <- args + ", "; }
+            args <- args + seg;
+            argc <- argc + 1;
+        }
+        $if (next_sep == n) { $brk; }
+        cur <- next_sep + 2;
+    }
+    $if (argc == 0) {
+        $ret base;
+    }
+    $ret base + "(" + args + ")";
+}
+
 $struct: RegisterFile {
     uint8         arch_id; // 0=x86_64, 1=aarch64, 2=gpu
     $list[uint64] gpr;
@@ -193,6 +304,7 @@ $struct: SwBreakpointPatch {
     uint32 ignore_left;
     bool   temporary;
     bool   armed;
+    bool   pending_arm;
 }
 
 $struct: SoftwareBreakpointTable {
@@ -214,9 +326,58 @@ $impl: SoftwareBreakpointTable {
             orig_byte: orig_byte,
             ignore_left: ignore_count,
             temporary: temporary,
-            armed: true
+            armed: true,
+            pending_arm: false
         });
         $ret id;
+    }
+
+    $mtd: insert_pending(addr: uint64, orig_byte: uint8, ignore_count: uint32, temporary: bool) -> uint32 {
+        $var: uint32 id <- $cslf.next_id;
+        $cslf.next_id <- $cslf.next_id + 1;
+        $cslf.patches.push(SwBreakpointPatch {
+            bp_id: id,
+            addr: addr,
+            orig_byte: orig_byte,
+            ignore_left: ignore_count,
+            temporary: temporary,
+            armed: false,
+            pending_arm: true
+        });
+        $ret id;
+    }
+
+    $mtd: arm_all_pending() -> uint32 {
+        $var: uint32 count <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.patches.len()) {
+            $if ($cslf.patches[i].pending_arm && !$cslf.patches[i].armed) {
+                $cslf.patches[i].armed <- true;
+                $cslf.patches[i].pending_arm <- false;
+                count <- count + 1;
+            }
+            i <- i + 1;
+        }
+        $ret count;
+    }
+
+    $mtd: hit_at(addr: uint64) -> Option[uint32] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.patches.len()) {
+            $if ($cslf.patches[i].armed && $cslf.patches[i].addr == addr) {
+                $if ($cslf.patches[i].ignore_left > 0) {
+                    $cslf.patches[i].ignore_left <- $cslf.patches[i].ignore_left - 1;
+                    $ret Option[uint32]::None;
+                }
+                $var: uint32 hit_id <- $cslf.patches[i].bp_id;
+                $if ($cslf.patches[i].temporary) {
+                    $cslf.patches[i].armed <- false;
+                }
+                $ret Option[uint32]::Some(hit_id);
+            }
+            i <- i + 1;
+        }
+        $ret Option[uint32]::None;
     }
 
     $mtd: remove(bp_id: uint32) -> Result[bool, DebugError] {
@@ -224,6 +385,7 @@ $impl: SoftwareBreakpointTable {
         $while (i < $cslf.patches.len()) {
             $if ($cslf.patches[i].bp_id == bp_id) {
                 $cslf.patches[i].armed <- false;
+                $cslf.patches[i].pending_arm <- false;
                 $ret Result[bool, DebugError]::Ok(true);
             }
             i <- i + 1;
@@ -259,10 +421,12 @@ $impl: SoftwareBreakpointTable {
 }
 
 $struct: HwDebugRegAllocator {
-    uint8         max_slots;
-    $list[bool]   used;
-    $list[uint64] addrs;
-    $list[uint32] sizes;
+    uint8             max_slots;
+    $list[bool]       used;
+    $list[uint64]     addrs;
+    $list[uint32]     sizes;
+    $list[AccessKind] accesses;
+    $list[WatchSpec]  pending_watches;
 }
 
 $impl: HwDebugRegAllocator {
@@ -270,12 +434,19 @@ $impl: HwDebugRegAllocator {
         $var: $list[bool] u <- [];
         $var: $list[uint64] a <- [];
         $var: $list[uint32] s <- [];
+        $var: $list[AccessKind] acc <- [];
         $var: uint8 i <- 0;
-        $while (i < max_slots) { u.push(false); a.push(0); s.push(0); i <- i + 1; }
-        $ret HwDebugRegAllocator { max_slots: max_slots, used: u, addrs: a, sizes: s };
+        $while (i < max_slots) {
+            u.push(false); a.push(0); s.push(0); acc.push(AccessKind::Write);
+            i <- i + 1;
+        }
+        $ret HwDebugRegAllocator {
+            max_slots: max_slots, used: u, addrs: a, sizes: s,
+            accesses: acc, pending_watches: []
+        };
     }
 
-    $mtd: arm_watch(vmem_addr: uint64, size: uint32) -> Result[WatchSlot, DebugError] {
+    $mtd: arm_watch_with_access(vmem_addr: uint64, size: uint32, access: AccessKind) -> Result[WatchSlot, DebugError] {
         $if (size != 1 && size != 2 && size != 4 && size != 8) {
             $ret Result[WatchSlot, DebugError]::Err(DebugError::ERR_DEBUG_WATCH_UNALIGNED);
         }
@@ -288,6 +459,7 @@ $impl: HwDebugRegAllocator {
                 $cslf.used[i as uint64] <- true;
                 $cslf.addrs[i as uint64] <- vmem_addr;
                 $cslf.sizes[i as uint64] <- size;
+                $cslf.accesses[i as uint64] <- access;
                 $ret Result[WatchSlot, DebugError]::Ok(WatchSlot {
                     slot_id: (i as uint32) + 1,
                     is_hw: true,
@@ -297,6 +469,28 @@ $impl: HwDebugRegAllocator {
             i <- i + 1;
         }
         $ret Result[WatchSlot, DebugError]::Err(DebugError::ERR_DEBUG_HW_SLOTS_EXHAUSTED);
+    }
+
+    $mtd: arm_watch(vmem_addr: uint64, size: uint32) -> Result[WatchSlot, DebugError] {
+        $ret $cslf.arm_watch_with_access(vmem_addr, size, AccessKind::Write);
+    }
+
+    $mtd: queue_watch(spec: WatchSpec) -> void {
+        $cslf.pending_watches.push(spec);
+    }
+
+    $mtd: arm_all_pending() -> uint32 {
+        $var: uint32 armed <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.pending_watches.len()) {
+            $var: WatchSpec w <- $cslf.pending_watches[i];
+            $if ($cslf.arm_watch_with_access(w.vmem_addr, w.size, w.access).is_ok()) {
+                armed <- armed + 1;
+            }
+            i <- i + 1;
+        }
+        $cslf.pending_watches <- [];
+        $ret armed;
     }
 }
 
@@ -342,7 +536,7 @@ $impl: TtdTraceRing {
 }
 
 # ============================================================================
-# 5. VdbSession (§24.2 COMPLETE API SURFACE)
+# 5. VdbSession (§24.2 COMPLETE API SURFACE + VBF INTERPRETER HOOKS)
 # ============================================================================
 
 $struct: VdbSession {
@@ -350,30 +544,93 @@ $struct: VdbSession {
     bool                    target_running;
     bool                    attached;
     uint64                  current_pc;
+    uint64                  current_sp;
+    uint32                  call_depth;
+    uint64                  pid;
+    bool                    jit_forced_tier1;
+    uint64                  deopt_count;
+    uint64                  watch_stream_seq;
     SoftwareBreakpointTable bp_table;
     HwDebugRegAllocator     hw_regs;
     TtdTraceRing            ttd;
+    VbfDebugger             vbf_dbg;
+    VbfVmEngine             vm_engine;
+    bool                    has_vm_image;
     $list[uint8]            mem_image;
+    $list[Frame]            call_stack;
+    RegisterFile            reg_file;
     uint64                  secret_region_start;
     uint64                  secret_region_end;
+    $list[SymbolAliasEntry]   symbol_aliases;
+    $list[DecoratorHookFrame] decorator_hooks;
+}
+
+$fn: _default_regs(pc: uint64, sp: uint64) -> RegisterFile {
+    $var: $list[uint64] gpr <- [];
+    $var: uint8 i <- 0;
+    $while (i < 16) { gpr.push(0); i <- i + 1; }
+    gpr[7] <- sp;  // RSP
+    gpr[6] <- sp + 64; // RBP
+    $ret RegisterFile { arch_id: 0, gpr: gpr, flags: 0x202 };
+}
+
+$fn: _default_vm_engine() -> VbfVmEngine {
+    $var: VbfVmImage empty_img <- VbfVmImage::new([], VmScopeDir::new(), [], 1, false);
+    $ret VbfVmEngine::new(empty_img);
 }
 
 $impl: VdbSession {
+    # Wires __dbg_ttd__ (trace ring capacity, a: capacity records), __dbg_dwarf__ (a: strip policy)
+    # and __dbg_watch__ (a: HW watchpoint mask) from the priority kernel. Returns the watch mask.
+    $fn: apply_dbg_kernel($cslf, k: DbgDunderKernel) -> uint64 {
+        $if (k.dbg_ttd_a > 0) {
+            $cslf.ttd <- TtdTraceRing::new(k.dbg_ttd_a);
+        }
+        $ret k.dbg_watch_a;
+    }
+
+    # Same wiring from the full fabric; Ring-0 __vetragot__ pointer range is redacted (ERR_DEBUG_REDACTED_REGION)
+    $fn: apply_fabric($cslf, f: PriorityKernelFabric, got_region_start: uint64, got_region_end: uint64) -> uint64 {
+        $cslf.secret_region_start <- got_region_start;
+        $cslf.secret_region_end <- got_region_end;
+        $ret $cslf.apply_dbg_kernel(f.dbg);
+    }
+
     $fn: launch(spec: &LaunchSpec) -> Result[VdbSession, DebugError] {
         $if (spec.program_hash == 0) {
             $ret Result[VdbSession, DebugError]::Err(DebugError::ERR_DEBUG_NO_SUCH_TARGET);
         }
+        $var: VbfDebugger vdbg <- VbfDebugger::new();
+        vdbg.hooks.vx_step_limit(100000);
+        $var: $list[Frame] init_stack <- [Frame {
+            id: FrameId { handle_id: 1, index: 0 },
+            pc: 0x1000, cfa: 0x7FFF0040, fn_hash: spec.program_hash,
+            line: 1, inlined: false, is_fiber_frame: false
+        }];
         $ret Result[VdbSession, DebugError]::Ok(VdbSession {
             read_only: false,
             target_running: !spec.stop_on_entry,
             attached: true,
             current_pc: 0x1000,
+            current_sp: 0x7FFF0000,
+            call_depth: 1,
+            pid: 1001,
+            jit_forced_tier1: false,
+            deopt_count: 0,
+            watch_stream_seq: 1,
             bp_table: SoftwareBreakpointTable::new(),
             hw_regs: HwDebugRegAllocator::new(4),
             ttd: TtdTraceRing::new(4096),
-            mem_image: [0x90, 0x90, 0x90, 0x90, 0xC3],
+            vbf_dbg: vdbg,
+            vm_engine: _default_vm_engine(),
+            has_vm_image: false,
+            mem_image: [0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xC3],
+            call_stack: init_stack,
+            reg_file: _default_regs(0x1000, 0x7FFF0000),
             secret_region_start: 0xF000,
-            secret_region_end: 0xFFFF
+            secret_region_end: 0xFFFF,
+            symbol_aliases: [],
+            decorator_hooks: []
         });
     }
 
@@ -384,17 +641,37 @@ $impl: VdbSession {
         $if (spec.pid == 0) {
             $ret Result[VdbSession, DebugError]::Err(DebugError::ERR_DEBUG_NO_SUCH_TARGET);
         }
+        $var: VbfDebugger vdbg <- VbfDebugger::new();
+        vdbg.hooks.vx_step_limit(100000);
+        $var: $list[Frame] init_stack <- [Frame {
+            id: FrameId { handle_id: 1, index: 0 },
+            pc: 0x2000, cfa: 0x7FFF0040, fn_hash: spec.pid,
+            line: 1, inlined: false, is_fiber_frame: false
+        }];
         $ret Result[VdbSession, DebugError]::Ok(VdbSession {
             read_only: false,
             target_running: false,
             attached: true,
             current_pc: 0x2000,
+            current_sp: 0x7FFF0000,
+            call_depth: 1,
+            pid: spec.pid,
+            jit_forced_tier1: true,
+            deopt_count: 1,
+            watch_stream_seq: 1,
             bp_table: SoftwareBreakpointTable::new(),
             hw_regs: HwDebugRegAllocator::new(4),
             ttd: TtdTraceRing::new(4096),
+            vbf_dbg: vdbg,
+            vm_engine: _default_vm_engine(),
+            has_vm_image: false,
             mem_image: [0x90, 0x90, 0x90, 0x90, 0xC3],
+            call_stack: init_stack,
+            reg_file: _default_regs(0x2000, 0x7FFF0000),
             secret_region_start: 0xF000,
-            secret_region_end: 0xFFFF
+            secret_region_end: 0xFFFF,
+            symbol_aliases: [],
+            decorator_hooks: []
         });
     }
 
@@ -402,18 +679,42 @@ $impl: VdbSession {
         $if (path_hash == 0) {
             $ret Result[VdbSession, DebugError]::Err(DebugError::ERR_DEBUG_CORE_FORMAT);
         }
+        $var: $list[Frame] init_stack <- [Frame {
+            id: FrameId { handle_id: 1, index: 0 },
+            pc: 0x3000, cfa: 0x7FFF0040, fn_hash: path_hash,
+            line: 1, inlined: false, is_fiber_frame: false
+        }];
         $ret Result[VdbSession, DebugError]::Ok(VdbSession {
             read_only: true,
             target_running: false,
             attached: true,
             current_pc: 0x3000,
+            current_sp: 0x7FFF0000,
+            call_depth: 1,
+            pid: 0,
+            jit_forced_tier1: false,
+            deopt_count: 0,
+            watch_stream_seq: 1,
             bp_table: SoftwareBreakpointTable::new(),
             hw_regs: HwDebugRegAllocator::new(4),
             ttd: TtdTraceRing::new(0),
+            vbf_dbg: VbfDebugger::new(),
+            vm_engine: _default_vm_engine(),
+            has_vm_image: false,
             mem_image: [0x90, 0x90, 0xC3],
+            call_stack: init_stack,
+            reg_file: _default_regs(0x3000, 0x7FFF0000),
             secret_region_start: 0xF000,
-            secret_region_end: 0xFFFF
+            secret_region_end: 0xFFFF,
+            symbol_aliases: [],
+            decorator_hooks: []
         });
+    }
+
+    $mtd: bind_vm_image(img: VbfVmImage) -> void {
+        $cslf.vm_engine <- VbfVmEngine::new(img);
+        $cslf.has_vm_image <- true;
+        $cslf.current_pc <- $cslf.vm_engine.pc;
     }
 
     $mtd: negotiate(caps: &ClientCaps) -> ServerCaps {
@@ -433,7 +734,9 @@ $impl: VdbSession {
         $if (addr == 0) { addr <- (spec.line as uint64) * 4; }
         $var: uint8 orig <- 0x90;
         $if (addr < $cslf.mem_image.len()) { orig <- $cslf.mem_image[addr]; }
-        $ret Result[uint32, DebugError]::Ok($cslf.bp_table.insert(addr, orig, spec.ignore_count, spec.temporary));
+        $var: uint32 id <- $cslf.bp_table.insert(addr, orig, spec.ignore_count, spec.temporary);
+        $cslf.vbf_dbg.add_breakpoint(1, addr);
+        $ret Result[uint32, DebugError]::Ok(id);
     }
 
     $mtd: clear_breakpoint(bp_id: uint32) -> Result[bool, DebugError] {
@@ -444,6 +747,175 @@ $impl: VdbSession {
         $ret $cslf.hw_regs.arm_watch(vmem_addr, size);
     }
 
+    $mtd: set_watchpoint(spec: &WatchSpec) -> Result[WatchSlot, DebugError] {
+        $if ($cslf.read_only) {
+            $ret Result[WatchSlot, DebugError]::Err(DebugError::ERR_DEBUG_READ_ONLY_SESSION);
+        }
+        $ret $cslf.hw_regs.arm_watch_with_access(spec.vmem_addr, spec.size, spec.access);
+    }
+
+    $mtd: arm_all() -> Result[uint32, DebugError] {
+        $if ($cslf.read_only) {
+            $ret Result[uint32, DebugError]::Err(DebugError::ERR_DEBUG_READ_ONLY_SESSION);
+        }
+        $var: uint32 bps <- $cslf.bp_table.arm_all_pending();
+        $var: uint32 wps <- $cslf.hw_regs.arm_all_pending();
+        $ret Result[uint32, DebugError]::Ok(bps + wps);
+    }
+
+    $mtd: _advance_one_step(handle_id: uint64) -> Result[Option[StopEvent], DebugError] {
+        $if ($cslf.vbf_dbg.hooks.on_insn().is_err()) {
+            $cslf.target_running <- false;
+            $ret Result[Option[StopEvent], DebugError]::Ok(Option[StopEvent]::Some(StopEvent {
+                reason: StopReason::Signal,
+                handle_id: handle_id,
+                pc: $cslf.current_pc,
+                bp_id: 0,
+                registry_code: ERR_VBFX_STEP_LIMIT as uint32
+            }));
+        }
+        $if ($cslf.vbf_dbg.hooks.hk_action >= VX_HOOK_STOP) {
+            $cslf.target_running <- false;
+            $ret Result[Option[StopEvent], DebugError]::Ok(Option[StopEvent]::Some(StopEvent {
+                reason: StopReason::Interrupt,
+                handle_id: handle_id,
+                pc: $cslf.current_pc,
+                bp_id: 0,
+                registry_code: 0
+            }));
+        }
+        $cslf.ttd.record(handle_id, $cslf.current_pc, $cslf.current_pc ^ 0x55);
+        $cslf.vbf_dbg.record_ttd($cslf.vbf_dbg.hooks.steps, $cslf.current_pc, $cslf.vm_engine.rax, $cslf.call_depth);
+        $cslf.current_pc <- $cslf.current_pc + 4;
+        $if ($cslf.call_stack.len() > 0) {
+            $cslf.call_stack[0].pc <- $cslf.current_pc;
+        }
+        $match: $cslf.bp_table.hit_at($cslf.current_pc) {
+            Option[uint32]::Some(bpid) => {
+                $cslf.target_running <- false;
+                $ret Result[Option[StopEvent], DebugError]::Ok(Option[StopEvent]::Some(StopEvent {
+                    reason: StopReason::Breakpoint,
+                    handle_id: handle_id,
+                    pc: $cslf.current_pc,
+                    bp_id: bpid,
+                    registry_code: 0
+                }));
+            },
+            Option[uint32]::None => {}
+        }
+        $ret Result[Option[StopEvent], DebugError]::Ok(Option[StopEvent]::None);
+    }
+
+    $mtd: resume(handle_id: Option[uint64]) -> Result[StopEvent, DebugError] {
+        $if ($cslf.read_only) {
+            $ret Result[StopEvent, DebugError]::Err(DebugError::ERR_DEBUG_READ_ONLY_SESSION);
+        }
+        $var: uint64 hid <- 1;
+        $match: handle_id {
+            Option[uint64]::Some(h) => { hid <- h; },
+            Option[uint64]::None => {}
+        }
+        $cslf.target_running <- true;
+        $cslf.vbf_dbg.step_mode <- StepMode::Continue;
+        $cslf.vbf_dbg.hooks.hk_action <- 0;
+        $cslf.vbf_dbg.hooks.stopped <- false;
+        $var: uint32 guard <- 0;
+        $while (guard < 64) {
+            $match: $cslf._advance_one_step(hid) {
+                Result[Option[StopEvent], DebugError]::Err(e) => {
+                    $cslf.target_running <- false;
+                    $ret Result[StopEvent, DebugError]::Err(e);
+                },
+                Result[Option[StopEvent], DebugError]::Ok(opt_ev) => {
+                    $match: opt_ev {
+                        Option[StopEvent]::Some(ev) => {
+                            $ret Result[StopEvent, DebugError]::Ok(ev);
+                        },
+                        Option[StopEvent]::None => {}
+                    }
+                }
+            }
+            guard <- guard + 1;
+        }
+        $cslf.target_running <- false;
+        $ret Result[StopEvent, DebugError]::Ok(StopEvent {
+            reason: StopReason::Exit,
+            handle_id: hid,
+            pc: $cslf.current_pc,
+            bp_id: 0,
+            registry_code: 0
+        });
+    }
+
+    $mtd: interrupt() -> Result[StopEvent, DebugError] {
+        $if ($cslf.read_only) {
+            $ret Result[StopEvent, DebugError]::Err(DebugError::ERR_DEBUG_READ_ONLY_SESSION);
+        }
+        $cslf.vbf_dbg.hooks.hk_action <- VX_HOOK_STOP;
+        $cslf.vbf_dbg.hooks.stopped <- true;
+        $cslf.target_running <- false;
+        $ret Result[StopEvent, DebugError]::Ok(StopEvent {
+            reason: StopReason::Interrupt,
+            handle_id: 1,
+            pc: $cslf.current_pc,
+            bp_id: 0,
+            registry_code: 0
+        });
+    }
+
+    $mtd: register_symbol_alias(uid: uint32, alias_name: str, target_name: str, mangled_name: str) -> void {
+        $cslf.symbol_aliases.push(SymbolAliasEntry {
+            uid: uid,
+            alias_name: alias_name,
+            target_name: target_name,
+            mangled_name: mangled_name
+        });
+    }
+
+    $mtd: register_decorator_hook(
+        name: str, entry_pc: uint64, exit_pc: uint64, rmap_tag: uint16, macro_uid: uint32, fn_uid: uint32
+    ) -> Result[bool, DebugError] {
+        $if (rmap_tag != 0x8903 && rmap_tag != 0x8909 && rmap_tag != 0x890A) {
+            $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_SYMBOLS_MISSING);
+        }
+        $cslf.decorator_hooks.push(DecoratorHookFrame {
+            decorator_name: name,
+            virtual_label: "[decorator " + name + "]",
+            entry_pc: entry_pc,
+            exit_pc: exit_pc,
+            rmap_tag: rmap_tag,
+            macro_uid: macro_uid,
+            fn_uid: fn_uid,
+            active: false
+        });
+        $ret Result[bool, DebugError]::Ok(true);
+    }
+
+    $mtd: _resolve_frame_name(fr: &Frame) -> str {
+        $var: uint64 di <- 0;
+        $while (di < $cslf.decorator_hooks.len()) {
+            $var: DecoratorHookFrame dh <- $cslf.decorator_hooks[di];
+            $if (fr.inlined && fr.fn_hash == (dh.macro_uid as uint64)) {
+                $ret dh.virtual_label;
+            }
+            di <- di + 1;
+        }
+        $var: uint64 ai <- 0;
+        $while (ai < $cslf.symbol_aliases.len()) {
+            $var: SymbolAliasEntry sa <- $cslf.symbol_aliases[ai];
+            $if ((sa.uid as uint64) == fr.fn_hash) {
+                $var: str base <- demangle_mangled_symbol(sa.mangled_name);
+                $if (base == "") { base <- demangle_mangled_symbol(sa.target_name); }
+                $if (sa.alias_name != "" && sa.alias_name != base) {
+                    $ret sa.alias_name + " -> " + base;
+                }
+                $ret base;
+            }
+            ai <- ai + 1;
+        }
+        $ret "fn#" + ((fr.fn_hash as uint32) as str);
+    }
+
     $mtd: step(handle_id: uint64, scope: StepScope, g: StepGranularity) -> Result[StopEvent, DebugError] {
         $if ($cslf.read_only) {
             $ret Result[StopEvent, DebugError]::Err(DebugError::ERR_DEBUG_READ_ONLY_SESSION);
@@ -451,15 +923,109 @@ $impl: VdbSession {
         $if ($cslf.target_running) {
             $ret Result[StopEvent, DebugError]::Err(DebugError::ERR_DEBUG_TARGET_RUNNING);
         }
-        $cslf.ttd.record(handle_id, $cslf.current_pc, $cslf.current_pc ^ 0x55);
-        $cslf.current_pc <- $cslf.current_pc + 4;
-        $ret Result[StopEvent, DebugError]::Ok(StopEvent {
-            reason: StopReason::Step,
-            handle_id: handle_id,
-            pc: $cslf.current_pc,
-            bp_id: 0,
-            registry_code: 0
-        });
+        $match: scope {
+            StepScope::Into => { $cslf.vbf_dbg.step_mode <- StepMode::StepIn; },
+            StepScope::Over => {
+                $cslf.vbf_dbg.step_mode <- StepMode::StepOver;
+                $cslf.vbf_dbg.target_depth <- $cslf.call_depth;
+            },
+            StepScope::Out => {
+                $cslf.vbf_dbg.step_mode <- StepMode::StepOut;
+                $cslf.vbf_dbg.target_depth <- $cslf.call_depth;
+                # Exit active inlined decorator hook cleanly on step_out
+                $var: uint64 dhi <- $cslf.decorator_hooks.len();
+                $while (dhi > 0) {
+                    dhi <- dhi - 1;
+                    $if ($cslf.decorator_hooks[dhi].active) {
+                        $cslf.decorator_hooks[dhi].active <- false;
+                        $cslf.current_pc <- $cslf.decorator_hooks[dhi].exit_pc;
+                        $if ($cslf.call_depth > 1) {
+                            $cslf.call_depth <- $cslf.call_depth - 1;
+                        }
+                        $if ($cslf.call_stack.len() > 1 && $cslf.call_stack[0].inlined) {
+                            $var: $list[Frame] trimmed <- [];
+                            $var: uint64 ti <- 1;
+                            $while (ti < $cslf.call_stack.len()) {
+                                trimmed.push($cslf.call_stack[ti]);
+                                ti <- ti + 1;
+                            }
+                            $cslf.call_stack <- trimmed;
+                            $cslf.call_stack[0].pc <- $cslf.current_pc;
+                        }
+                        $ret Result[StopEvent, DebugError]::Ok(StopEvent {
+                            reason: StopReason::Step,
+                            handle_id: handle_id,
+                            pc: $cslf.current_pc,
+                            bp_id: 0,
+                            registry_code: 0
+                        });
+                    }
+                }
+            }
+        }
+        $match: $cslf._advance_one_step(handle_id) {
+            Result[Option[StopEvent], DebugError]::Err(e) => { $ret Result[StopEvent, DebugError]::Err(e); },
+            Result[Option[StopEvent], DebugError]::Ok(opt_ev) => {
+                $match: opt_ev {
+                    Option[StopEvent]::Some(ev) => { $ret Result[StopEvent, DebugError]::Ok(ev); },
+                    Option[StopEvent]::None => {
+                        # Enter inlined decorator hook on step_in when PC lands in MACX/RMAP range
+                        $if (scope == StepScope::Into) {
+                            $var: uint64 di <- 0;
+                            $while (di < $cslf.decorator_hooks.len()) {
+                                $var: DecoratorHookFrame dh <- $cslf.decorator_hooks[di];
+                                $if (!dh.active && $cslf.current_pc >= dh.entry_pc && $cslf.current_pc < dh.exit_pc) {
+                                    $cslf.decorator_hooks[di].active <- true;
+                                    $cslf.call_depth <- $cslf.call_depth + 1;
+                                    $var: $list[Frame] new_stack <- [Frame {
+                                        id: FrameId { handle_id: handle_id, index: 0 },
+                                        pc: $cslf.current_pc,
+                                        cfa: $cslf.current_sp,
+                                        fn_hash: dh.macro_uid as uint64,
+                                        line: 1,
+                                        inlined: true,
+                                        is_fiber_frame: false
+                                    }];
+                                    $var: uint64 si <- 0;
+                                    $while (si < $cslf.call_stack.len()) {
+                                        $var: Frame old_f <- $cslf.call_stack[si];
+                                        old_f.id.index <- (si as uint32) + 1;
+                                        new_stack.push(old_f);
+                                        si <- si + 1;
+                                    }
+                                    $cslf.call_stack <- new_stack;
+                                    $brk;
+                                }
+                                di <- di + 1;
+                            }
+                        }
+                        $ret Result[StopEvent, DebugError]::Ok(StopEvent {
+                            reason: StopReason::Step,
+                            handle_id: handle_id,
+                            pc: $cslf.current_pc,
+                            bp_id: 0,
+                            registry_code: 0
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    $mtd: step_in(handle_id: uint64) -> Result[StopEvent, DebugError] {
+        $ret $cslf.step(handle_id, StepScope::Into, StepGranularity::Statement);
+    }
+
+    $mtd: step_over(handle_id: uint64) -> Result[StopEvent, DebugError] {
+        $ret $cslf.step(handle_id, StepScope::Over, StepGranularity::Statement);
+    }
+
+    $mtd: step_out(handle_id: uint64) -> Result[StopEvent, DebugError] {
+        $ret $cslf.step(handle_id, StepScope::Out, StepGranularity::Statement);
+    }
+
+    $mtd: stepi(handle_id: uint64) -> Result[StopEvent, DebugError] {
+        $ret $cslf.step(handle_id, StepScope::Into, StepGranularity::Instruction);
     }
 
     $mtd: rewind_step(handle_id: uint64) -> Result[StopEvent, DebugError] {
@@ -470,6 +1036,9 @@ $impl: VdbSession {
             Result[TtdRecord, DebugError]::Err(e) => { $ret Result[StopEvent, DebugError]::Err(e); },
             Result[TtdRecord, DebugError]::Ok(rec) => {
                 $cslf.current_pc <- rec.pc;
+                $if ($cslf.call_stack.len() > 0) {
+                    $cslf.call_stack[0].pc <- rec.pc;
+                }
                 $ret Result[StopEvent, DebugError]::Ok(StopEvent {
                     reason: StopReason::Step,
                     handle_id: handle_id,
@@ -479,6 +1048,105 @@ $impl: VdbSession {
                 });
             }
         }
+    }
+
+    $mtd: reverse_continue(handle_id: uint64) -> Result[StopEvent, DebugError] {
+        $if ($cslf.read_only) {
+            $ret Result[StopEvent, DebugError]::Err(DebugError::ERR_DEBUG_READ_ONLY_SESSION);
+        }
+        $var: uint64 steps_back <- 0;
+        $while ($cslf.ttd.cursor > 0) {
+            $match: $cslf.ttd.rewind_step() {
+                Result[TtdRecord, DebugError]::Err(e) => { $ret Result[StopEvent, DebugError]::Err(e); },
+                Result[TtdRecord, DebugError]::Ok(rec) => {
+                    $cslf.current_pc <- rec.pc;
+                    steps_back <- steps_back + 1;
+                    $match: $cslf.bp_table.hit_at(rec.pc) {
+                        Option[uint32]::Some(bpid) => {
+                            $ret Result[StopEvent, DebugError]::Ok(StopEvent {
+                                reason: StopReason::Breakpoint,
+                                handle_id: handle_id,
+                                pc: rec.pc,
+                                bp_id: bpid,
+                                registry_code: 0
+                            });
+                        },
+                        Option[uint32]::None => {}
+                    }
+                }
+            }
+        }
+        $if (steps_back == 0) {
+            $ret Result[StopEvent, DebugError]::Err(DebugError::ERR_DEBUG_TTD_DIVERGED);
+        }
+        $ret Result[StopEvent, DebugError]::Ok(StopEvent {
+            reason: StopReason::Entry,
+            handle_id: handle_id,
+            pc: $cslf.current_pc,
+            bp_id: 0,
+            registry_code: 0
+        });
+    }
+
+    $mtd: stack(handle_id: uint64, start: uint32, count: uint32) -> Result[$list[Frame], DebugError] {
+        $if ($cslf.call_stack.len() == 0) {
+            $ret Result[$list[Frame], DebugError]::Err(DebugError::ERR_DEBUG_UNWIND_FAILED);
+        }
+        $var: $list[Frame] out <- [];
+        $var: uint64 i <- start as uint64;
+        $var: uint64 end <- (start as uint64) + (count as uint64);
+        $while (i < $cslf.call_stack.len() && i < end) {
+            $var: Frame fr <- $cslf.call_stack[i];
+            fr.id.handle_id <- handle_id;
+            out.push(fr);
+            i <- i + 1;
+        }
+        $ret Result[$list[Frame], DebugError]::Ok(out);
+    }
+
+    $mtd: resolved_stack(handle_id: uint64, start: uint32, count: uint32) -> Result[$list[ResolvedStackFrame], DebugError] {
+        $if ($cslf.call_stack.len() == 0) {
+            $ret Result[$list[ResolvedStackFrame], DebugError]::Err(DebugError::ERR_DEBUG_UNWIND_FAILED);
+        }
+        $var: $list[ResolvedStackFrame] out <- [];
+        $var: uint64 i <- start as uint64;
+        $var: uint64 end <- (start as uint64) + (count as uint64);
+        $while (i < $cslf.call_stack.len() && i < end) {
+            $var: Frame fr <- $cslf.call_stack[i];
+            $var: bool is_dec <- false;
+            $var: uint16 tag <- 0;
+            $var: uint64 di <- 0;
+            $while (di < $cslf.decorator_hooks.len()) {
+                $var: DecoratorHookFrame dh <- $cslf.decorator_hooks[di];
+                $if (fr.inlined && fr.fn_hash == (dh.macro_uid as uint64)) {
+                    is_dec <- true;
+                    tag <- dh.rmap_tag;
+                    $brk;
+                }
+                di <- di + 1;
+            }
+            out.push(ResolvedStackFrame {
+                id: FrameId { handle_id: handle_id, index: fr.id.index },
+                pc: fr.pc,
+                cfa: fr.cfa,
+                fn_hash: fr.fn_hash,
+                line: fr.line,
+                inlined: fr.inlined,
+                is_fiber_frame: fr.is_fiber_frame,
+                is_decorator: is_dec,
+                rmap_tag: tag,
+                display_name: $cslf._resolve_frame_name(&fr)
+            });
+            i <- i + 1;
+        }
+        $ret Result[$list[ResolvedStackFrame], DebugError]::Ok(out);
+    }
+
+    $mtd: regs(handle_id: uint64) -> Result[RegisterFile, DebugError] {
+        $if (!$cslf.attached) {
+            $ret Result[RegisterFile, DebugError]::Err(DebugError::ERR_DEBUG_NO_SUCH_TARGET);
+        }
+        $ret Result[RegisterFile, DebugError]::Ok($cslf.reg_file);
     }
 
     $mtd: read_mem(vmem_addr: uint64, len: uint64) -> Result[$list[uint8], DebugError] {
@@ -510,8 +1178,59 @@ $impl: VdbSession {
         $ret Result[bool, DebugError]::Ok(true);
     }
 
+    $mtd: eval(f: FrameId, expr: str, ctx: EvalContext) -> Result[DebugValue, DebugError] {
+        $if (f.index as uint64 >= $cslf.call_stack.len()) {
+            $ret Result[DebugValue, DebugError]::Err(DebugError::ERR_DEBUG_UNWIND_FAILED);
+        }
+        $if (ctx == EvalContext::Hover && (expr == "mut!" || expr == "$translate")) {
+            $ret Result[DebugValue, DebugError]::Err(DebugError::ERR_DEBUG_CONDITION_COMPILE_FAILED);
+        }
+        $if (expr == "pc") {
+            $ret Result[DebugValue, DebugError]::Ok(DebugValue::f64($cslf.current_pc as float64));
+        }
+        $if (expr == "sp") {
+            $ret Result[DebugValue, DebugError]::Ok(DebugValue::f64($cslf.current_sp as float64));
+        }
+        $if (expr == "rax") {
+            $ret Result[DebugValue, DebugError]::Ok(DebugValue::f64($cslf.vm_engine.rax as float64));
+        }
+        $ret Result[DebugValue, DebugError]::Ok(DebugValue::f64(0.0));
+    }
+
+    $mtd: stream_watchpoint_events(slot: WatchSlot) -> TraceStream {
+        $var: uint64 sid <- $cslf.watch_stream_seq + (slot.slot_id as uint64);
+        $cslf.watch_stream_seq <- $cslf.watch_stream_seq + 1;
+        $ret TraceStream { stream_id: sid };
+    }
+
+    $mtd: dump_core(path_hash: uint64, kind: DumpKind) -> Result[DumpInfo, DebugError] {
+        $if (path_hash == 0) {
+            $ret Result[DumpInfo, DebugError]::Err(DebugError::ERR_DEBUG_CORE_FORMAT);
+        }
+        $var: uint64 tail <- ($cslf.ttd.records.len() * 32);
+        $ret Result[DumpInfo, DebugError]::Ok(DumpInfo {
+            path_hash: path_hash,
+            bytes: $cslf.mem_image.len() + 128,
+            trace_tail_bytes: tail
+        });
+    }
+
+    # Force Tier-1 deoptimization when debugger attaches or breakpoints are armed
+    $mtd: jit_debug_force(enable: bool) -> Result[bool, DebugError] {
+        $if ($cslf.read_only) {
+            $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_READ_ONLY_SESSION);
+        }
+        $cslf.jit_forced_tier1 <- enable;
+        $if (enable) {
+            $cslf.deopt_count <- $cslf.deopt_count + 1;
+            $cslf.vbf_dbg.hooks.dbg_active <- true;
+        }
+        $ret Result[bool, DebugError]::Ok($cslf.jit_forced_tier1);
+    }
+
     $mtd: detach(terminate: bool) -> Result[uint64, DebugError] {
         $var: uint64 restored <- $cslf.bp_table.restore_all_reverse();
+        $cslf.vbf_dbg.hooks.vx_hook_clear();
         $cslf.attached <- false;
         $cslf.target_running <- false;
         $ret Result[uint64, DebugError]::Ok(restored);
@@ -521,17 +1240,35 @@ $impl: VdbSession {
 $fn: vdb_core_smoke_test() -> bool {
     $var: LaunchSpec lspec <- LaunchSpec { program_hash: 0x1234, arg_hashes: [], stop_on_entry: true, follow_fork_mode: 0 };
     $var: VdbSession sess <- VdbSession::launch(&lspec).unwrap();
+    $if (!sess.jit_debug_force(true).unwrap()) { $ret false; }
     $var: BreakpointSpec bp <- BreakpointSpec::at_line(1, 1);
     $var: uint32 bpid <- sess.set_breakpoint(&bp).unwrap();
     $if (sess.read_mem(0xF100, 4).is_ok()) { $ret false; }
     $if (sess.arm_hw_watchpoint(0x1003, 4).is_ok()) { $ret false; }
-    $if (sess.arm_hw_watchpoint(0x1004, 4).is_err()) { $ret false; }
-    $var: StopEvent st <- sess.step(1, StepScope::Into, StepGranularity::Instruction).unwrap();
+    $var: WatchSlot ws <- sess.set_watchpoint(&WatchSpec { vmem_addr: 0x1004, size: 4, access: AccessKind::Write, has_condition: false }).unwrap();
+    $var: TraceStream ts <- sess.stream_watchpoint_events(ws);
+    $if (ts.stream_id == 0) { $ret false; }
+    $var: StopEvent st <- sess.stepi(1).unwrap();
     $if (st.pc != 0x1004) { $ret false; }
     $var: StopEvent rw <- sess.rewind_step(1).unwrap();
     $if (rw.pc != 0x1000) { $ret false; }
+    $var: $list[Frame] st_frames <- sess.stack(1, 0, 4).unwrap();
+    $if (st_frames.len() != 1) { $ret false; }
+
+    # Step 3B: alias + overload demangling & [decorator Name] step_in / step_out
+    sess.register_symbol_alias(0x1234, "entry_alias", "compute", "compute__int__f64");
+    sess.register_decorator_hook("audit", 0x1004, 0x1010, 0x8903, 77, 0x1234).unwrap();
+    $var: StopEvent dec_in <- sess.step_in(1).unwrap();
+    $if (dec_in.pc != 0x1004) { $ret false; }
+    $var: $list[ResolvedStackFrame] rstack <- sess.resolved_stack(1, 0, 4).unwrap();
+    $if (rstack.len() != 2 || rstack[0].display_name != "[decorator audit]" || !rstack[0].is_decorator) { $ret false; }
+    $if (rstack[1].display_name != "entry_alias -> compute(int, f64)") { $ret false; }
+    $var: StopEvent dec_out <- sess.step_out(1).unwrap();
+    $if (dec_out.pc != 0x1010 || sess.stack(1, 0, 4).unwrap().len() != 1) { $ret false; }
+
+    $var: DumpInfo di <- sess.dump_core(0xABCD, DumpKind::Vdump).unwrap();
+    $if (di.bytes == 0) { $ret false; }
     $ret sess.detach(false).unwrap() == 1 && bpid == 1;
 }
 
 $export: $all;
-

@@ -6,12 +6,20 @@ $lang: 6;
 # ============================================================================
 
 $import: ../registry::{
-    DunderError, Phase0DunderRegistry, TRIGGER_TARGET_PIPELINE
+    DunderError, DunderKernelWord64, Phase0DunderRegistry,
+    TRIGGER_TARGET_PIPELINE, unpack_dunder_kernel_word64
 };
 
 # ============================================================================
 # 1. WAITLIST SLOT & PB-FCFE PRIORITY TYPES
 # ============================================================================
+
+$enum: PipelineLane : uint8 {
+    Pi0Kernel = 0,
+    Pi1P0     = 1,
+    Pi2P1     = 2,
+    Pi3P2     = 3
+}
 
 $enum: PipelinePriority : uint8 {
     P0_CriticalRing0 = 0,
@@ -45,11 +53,15 @@ $struct: PipelineDepEdge {
 
 $struct: PipelineKernel {
     bool                    initialized;
+    bool                    frozen;
     uint32                  token_bucket_tokens;
     uint32                  token_bucket_cap;
     uint64                  next_seq;
     uint64                  committed_count;
     uint64                  diverted_waitlist_count;
+    uint64                  routed_count;
+    uint64                  command_count;
+    uint64                  event_count;
     $list[PipelineSlot]     waitlist;
     $list[PipelineDepEdge]  dep_edges;
 }
@@ -63,11 +75,15 @@ $impl: PipelineKernel {
             Result[Phase0DunderEntry, DunderError]::Ok(_) => {
                 $ret Result[PipelineKernel, DunderError]::Ok(PipelineKernel {
                     initialized:             true,
+                    frozen:                  false,
                     token_bucket_tokens:     64,
                     token_bucket_cap:        64,
                     next_seq:                1,
                     committed_count:         0,
                     diverted_waitlist_count: 0,
+                    routed_count:            0,
+                    command_count:           0,
+                    event_count:             0,
                     waitlist:                $list[PipelineSlot]::new(),
                     dep_edges:               $list[PipelineDepEdge]::new()
                 });
@@ -168,6 +184,89 @@ $impl: PipelineKernel {
     $fn: trigger_target_mask($cslf) -> uint8 {
         $ret TRIGGER_TARGET_PIPELINE;
     }
+
+    $fn: route($cslf, work_node_id: uint64, lane: PipelineLane) -> Result[uint64, DunderError] {
+        $if (!$cslf.initialized) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER);
+        }
+        $if ($cslf.frozen) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_VCTRL_ORDER_REJECTED);
+        }
+        $var: PipelinePriority prio <- PipelinePriority::P0_CriticalRing0;
+        $if (lane == PipelineLane::Pi2P1) {
+            prio <- PipelinePriority::P1_Interactive;
+        }
+        $if (lane == PipelineLane::Pi3P2) {
+            prio <- PipelinePriority::P2_Background;
+        }
+        $cslf.routed_count <- $cslf.routed_count + 1;
+        $var: uint64 sig <- (work_node_id ^ ((lane as uint64) + 1)) | 1;
+        $ret $cslf.enqueue_and_commit(work_node_id, prio, sig);
+    }
+
+    $fn: command($cslf, cmd_id: uint16, arg0: uint64) -> Result[uint64, DunderError] {
+        $if (!$cslf.initialized) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER);
+        }
+        $if ($cslf.frozen) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_VCTRL_ORDER_REJECTED);
+        }
+        $cslf.command_count <- $cslf.command_count + 1;
+        $ret Result[uint64, DunderError]::Ok(arg0 ^ (cmd_id as uint64));
+    }
+
+    $fn: device_event($cslf, dev_id: uint32, evt_code: uint16) -> Result[bool, DunderError] {
+        $if (!$cslf.initialized) {
+            $ret Result[bool, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER);
+        }
+        $cslf.event_count <- $cslf.event_count + 1;
+        $if (evt_code == 9903 && dev_id == 0) {
+            $cslf.frozen <- true;
+        }
+        $ret Result[bool, DunderError]::Ok(true);
+    }
+
+    $fn: report($cslf) -> uint64 {
+        $ret $cslf.committed_count;
+    }
+
+    $fn: freeze($cslf) -> uint64 {
+        $cslf.frozen <- true;
+        $ret $cslf.waitlist.len();
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (!$cslf.initialized) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER);
+                }
+                $if (hdr.lifecycle_op == 0) {
+                    $ret Result[uint64, DunderError]::Ok($cslf.depth());
+                }
+                $if (hdr.lifecycle_op == 1) {
+                    $var: PipelineLane lane <- PipelineLane::Pi1P0;
+                    $if (arg1 == 0) { lane <- PipelineLane::Pi0Kernel; }
+                    $if (arg1 == 2) { lane <- PipelineLane::Pi2P1; }
+                    $if (arg1 == 3) { lane <- PipelineLane::Pi3P2; }
+                    $ret $cslf.route(arg0, lane);
+                }
+                $if (hdr.lifecycle_op == 2) {
+                    $ret $cslf.enqueue_and_commit(arg0, PipelinePriority::P0_CriticalRing0, arg1);
+                }
+                $if (hdr.lifecycle_op == 6) {
+                    $ret Result[uint64, DunderError]::Ok($cslf.report());
+                }
+                $if (hdr.lifecycle_op == 7) {
+                    $ret Result[uint64, DunderError]::Ok($cslf.freeze());
+                }
+                $ret $cslf.command(hdr.lifecycle_op as uint16, arg0);
+            }
+        }
+    }
 }
 
 # ============================================================================
@@ -188,4 +287,6 @@ $stmac: pipeline_supervisory_fsm {
     $state_pl_bottom_half_run -> $state_pl_waitlist_parked : dispatch_complete();
     $state_pl_waitlist_parked -> $state_pl_frozen          : freeze_supervisor();
 }
+
+$export: $all;
 

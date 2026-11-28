@@ -1,0 +1,657 @@
+$lang: 6;
+# ============================================================================
+# FORMAL RUNTIME CONTAINERS, 1-BYTE TAGS (0x00..0x78, 0xA0) & VM DISPATCH
+# Location: vetra/vdk/vre/vvm/exec/interpreter/containers.vtra
+# Spec: vetra/vdk/tools/vetrac/vbf/operational-bytecodes.vcf (0x20:0x0002),
+#       docs/conventions/struct,classes-and-functions.md (§30.3..§30.6)
+# ============================================================================
+
+$import: ./core::{ InterpError };
+
+# 8 formal container categories + 0xA0 $piecewise
+$enum: ContainerCategory : uint8 {
+    HardwareBase     = 0x00,  # 0x0_: $arr, $list, $tuple, $reg, $buf, $counter, $str, $byte, $frac, $decimal, $unit
+    OwnershipHandles = 0x10,  # 0x1_: $unique, $shared, $pinned, $atomic, $option, $result, $variant, $anybox, $promise, $handle, $obj, $ins, $callable
+    Arrays           = 0x20,  # 0x2_: $smallvec, $inplace_vec, $padded_array, $bitset, $ring_buf, $dma_buf, $tiny_ptr
+    MapsSetsHeaps    = 0x30,  # 0x3_: $dict, $set, $ht, $conc_hm, $swiss_tbl, $robin_hood, $cuckoo_ht, $flat_map, $flat_set, $heap, $dary_heap, $idx_heap, $fib_heap, $bloom, $cms, $hll
+    SequencesQueues  = 0x40,  # 0x4_: $ll, $fwd_list, $circ_list, $unrolled_ll, $skip_list, $stack, $queue, $deque, $io_deque, $mono_stack, $mono_queue, $chan, $chan_ring, $ws_deque, $rope, $gap_buf
+    TreesGraphsFlow  = 0x50,  # 0x5_: $tree, $graph, $bst, $avl_tree, $rb_tree, $btree, $bplus_tree, $seg_tree, $fenwick, $interval_tree, $trie, $radix_tree, $art, $dsu, $adj_list, $csr_graph, $kd_tree, $bvh, $stmac, $pl, $flowchart
+    AlgebraicSimd    = 0x60,  # 0x6_: $vec, $mat, $tensor, $poly, $simd_vec, $csr_mat, $coo_mat, $frozen, $vmem
+    ParamFamily      = 0x70,  # 0x7_: $param, $pbuf, $preg, $plist, $pdict, $pshard, $pslice, $parray, $ppl
+    Piecewise        = 0xA0   # 0xA0: $piecewise[K, V, D]
+}
+
+# 1-byte container tags (0x00..0x78 + 0xA0)
+$const: uint8 CTAG_ARR          <- 0x00;
+$const: uint8 CTAG_LIST         <- 0x01;
+$const: uint8 CTAG_TUPLE        <- 0x02;
+$const: uint8 CTAG_REG          <- 0x03;
+$const: uint8 CTAG_BUF          <- 0x04;
+$const: uint8 CTAG_COUNTER      <- 0x05;
+$const: uint8 CTAG_STR          <- 0x06;
+$const: uint8 CTAG_BYTE         <- 0x07;
+$const: uint8 CTAG_FRAC         <- 0x08;
+$const: uint8 CTAG_DECIMAL      <- 0x09;
+$const: uint8 CTAG_UNIT         <- 0x0A;
+
+$const: uint8 CTAG_UNIQUE       <- 0x10;
+$const: uint8 CTAG_SHARED       <- 0x11;
+$const: uint8 CTAG_WEAK         <- 0x12;
+$const: uint8 CTAG_PINNED       <- 0x13;
+$const: uint8 CTAG_ATOMIC       <- 0x14;
+$const: uint8 CTAG_OPTION       <- 0x15;
+$const: uint8 CTAG_RESULT       <- 0x16;
+$const: uint8 CTAG_VARIANT      <- 0x17;
+$const: uint8 CTAG_ANYBOX       <- 0x18;
+$const: uint8 CTAG_PROMISE      <- 0x19;
+$const: uint8 CTAG_HANDLE       <- 0x1A;
+$const: uint8 CTAG_SPAN         <- 0x1B;
+$const: uint8 CTAG_OBJ          <- 0x1C;
+$const: uint8 CTAG_INS          <- 0x1D;
+$const: uint8 CTAG_CALLABLE     <- 0x1E;
+$const: uint8 CTAG_STRUCT       <- 0x1F;
+
+$const: uint8 CTAG_SMALLVEC     <- 0x20;
+$const: uint8 CTAG_INPLACE_VEC  <- 0x21;
+$const: uint8 CTAG_PADDED_ARRAY <- 0x22;
+$const: uint8 CTAG_BITSET       <- 0x23;
+$const: uint8 CTAG_RING_BUF     <- 0x24;
+$const: uint8 CTAG_DMA_BUF      <- 0x25;
+$const: uint8 CTAG_TINY_PTR     <- 0x26;
+
+$const: uint8 CTAG_DICT         <- 0x30;
+$const: uint8 CTAG_SET          <- 0x31;
+$const: uint8 CTAG_HT           <- 0x32;
+$const: uint8 CTAG_CONC_HM      <- 0x33;
+$const: uint8 CTAG_SWISS_TBL    <- 0x34;
+$const: uint8 CTAG_ROBIN_HOOD   <- 0x35;
+$const: uint8 CTAG_CUCKOO_HT    <- 0x36;
+$const: uint8 CTAG_FLAT_MAP     <- 0x37;
+$const: uint8 CTAG_FLAT_SET     <- 0x38;
+$const: uint8 CTAG_HEAP         <- 0x39;
+$const: uint8 CTAG_DARY_HEAP    <- 0x3A;
+$const: uint8 CTAG_IDX_HEAP     <- 0x3B;
+$const: uint8 CTAG_FIB_HEAP     <- 0x3C;
+$const: uint8 CTAG_BLOOM        <- 0x3D;
+$const: uint8 CTAG_CMS          <- 0x3E;
+$const: uint8 CTAG_HLL          <- 0x3F;
+
+$const: uint8 CTAG_LL           <- 0x40;
+$const: uint8 CTAG_FWD_LIST     <- 0x41;
+$const: uint8 CTAG_CIRC_LIST    <- 0x42;
+$const: uint8 CTAG_UNROLLED_LL  <- 0x43;
+$const: uint8 CTAG_SKIP_LIST    <- 0x44;
+$const: uint8 CTAG_STACK        <- 0x45;
+$const: uint8 CTAG_QUEUE        <- 0x46;
+$const: uint8 CTAG_DEQUE        <- 0x47;
+$const: uint8 CTAG_IO_DEQUE     <- 0x48;
+$const: uint8 CTAG_MONO_STACK   <- 0x49;
+$const: uint8 CTAG_MONO_QUEUE   <- 0x4A;
+$const: uint8 CTAG_CHAN         <- 0x4B;
+$const: uint8 CTAG_CHAN_RING    <- 0x4C;
+$const: uint8 CTAG_WS_DEQUE     <- 0x4D;
+$const: uint8 CTAG_ROPE         <- 0x4E;
+$const: uint8 CTAG_GAP_BUF      <- 0x4F;
+
+$const: uint8 CTAG_TREE         <- 0x50;
+$const: uint8 CTAG_GRAPH        <- 0x51;
+$const: uint8 CTAG_BST          <- 0x52;
+$const: uint8 CTAG_AVL_TREE     <- 0x53;
+$const: uint8 CTAG_RB_TREE      <- 0x54;
+$const: uint8 CTAG_BTREE        <- 0x55;
+$const: uint8 CTAG_BPLUS_TREE   <- 0x56;
+$const: uint8 CTAG_SEG_TREE     <- 0x57;
+$const: uint8 CTAG_FENWICK      <- 0x58;
+$const: uint8 CTAG_TRIE         <- 0x59;
+$const: uint8 CTAG_RADIX_TREE   <- 0x5A;
+$const: uint8 CTAG_DSU          <- 0x5B;
+$const: uint8 CTAG_ADJ_LIST     <- 0x5C;
+$const: uint8 CTAG_CSR_GRAPH    <- 0x5D;
+$const: uint8 CTAG_STMAC        <- 0x5E;
+$const: uint8 CTAG_PL           <- 0x5F;
+
+$const: uint8 CTAG_VEC          <- 0x60;
+$const: uint8 CTAG_MAT          <- 0x61;
+$const: uint8 CTAG_TENSOR       <- 0x62;
+$const: uint8 CTAG_POLY         <- 0x63;
+$const: uint8 CTAG_SIMD_VEC     <- 0x64;
+$const: uint8 CTAG_CSR_MAT      <- 0x65;
+$const: uint8 CTAG_COO_MAT      <- 0x66;
+$const: uint8 CTAG_FROZEN       <- 0x67;
+$const: uint8 CTAG_VMEM         <- 0x68;
+
+$const: uint8 CTAG_PARAM        <- 0x70;
+$const: uint8 CTAG_PBUF         <- 0x71;
+$const: uint8 CTAG_PREG         <- 0x72;
+$const: uint8 CTAG_PLIST        <- 0x73;
+$const: uint8 CTAG_PDICT        <- 0x74;
+$const: uint8 CTAG_PSHARD       <- 0x75;
+$const: uint8 CTAG_PSLICE       <- 0x76;
+$const: uint8 CTAG_PARRAY       <- 0x77;
+$const: uint8 CTAG_PPL          <- 0x78;
+
+$const: uint8 CTAG_PIECEWISE    <- 0xA0;
+
+$const: uint32 CFLAG_READONLY   <- 1;
+$const: uint32 CFLAG_PINNED     <- 2;
+$const: uint32 CFLAG_DIFF       <- 4;
+$const: uint32 CFLAG_SIMD       <- 8;
+$const: uint32 CFLAG_SYNC_GATE  <- 16;
+
+$enum: DataSlabHookPoint : uint8 {
+    OnRead        = 0,
+    OnWrite       = 1,
+    OnMutate      = 2,
+    OnMove        = 3,
+    OnDrop        = 4,
+    OnPageMigrate = 5
+}
+
+$struct: DataSlabHookEntry {
+    uint64            handle_id;
+    DataSlabHookPoint point;
+    uint32            hook_fn_uid;
+    bool              enabled;
+}
+
+# Runtime descriptor for any container instance
+$struct: ContainerDesc {
+    uint64            handle_id;
+    uint8             tag;
+    ContainerCategory category;
+    uint32            elem_size;
+    uint64            len;
+    uint64            cap;
+    uint32            flags;
+    bool              frozen;
+    uint8             tier_hint;
+    uint32            owner_uid;
+    uint64            epoch;
+    $list[int64]      slots;
+}
+
+# $obj / $ins / $callable runtime descriptors (§30.3..§30.6 closed-table rules)
+$struct: ObjRefDesc {
+    uint64 obj_id;
+    uint32 struct_uid;
+    bool   is_mut;
+    bool   borrowed;
+    uint64 vmem_coord;
+}
+
+$struct: InsClassDesc {
+    uint32 cls_uid;
+    uint32 vtable_uid;
+    uint16 field_count;
+    bool   sealed_ro;
+}
+
+$struct: CallableDesc {
+    uint32 fn_uid;
+    uint64 sig_hash;
+    bool   is_closure;
+    uint64 env_handle;
+    bool   closed_table_verified;
+}
+
+# $piecewise (0xA0): ordered disjoint interval -> target fn_uid
+$struct: PiecewiseBranch {
+    int64  lo;
+    int64  hi;
+    uint32 target_fn_uid;
+}
+
+$struct: PiecewiseDesc {
+    uint64                 pw_id;
+    $list[PiecewiseBranch] branches;
+    uint32                 default_fn_uid;
+    uint64                 epoch;
+    bool                   frozen;
+}
+
+$struct: ContainerRegistry {
+    $list[ContainerDesc]     items;
+    $list[ObjRefDesc]        objs;
+    $list[InsClassDesc]      classes;
+    $list[CallableDesc]      callables;
+    $list[PiecewiseDesc]     piecewises;
+    $list[DataSlabHookEntry] slab_hooks;
+    uint64                   next_id;
+    uint64                   epoch;
+}
+
+$fn: container_tag_category(tag: uint8) -> Result[ContainerCategory, InterpError] {
+    $if (tag == CTAG_PIECEWISE) { $ret Result[ContainerCategory, InterpError]::Ok(ContainerCategory::Piecewise); }
+    $var: uint8 hi <- tag & 0xF0;
+    $if (hi == 0x00 && tag <= CTAG_UNIT)        { $ret Result[ContainerCategory, InterpError]::Ok(ContainerCategory::HardwareBase); }
+    $if (hi == 0x10 && tag <= CTAG_STRUCT)      { $ret Result[ContainerCategory, InterpError]::Ok(ContainerCategory::OwnershipHandles); }
+    $if (hi == 0x20 && tag <= CTAG_TINY_PTR)    { $ret Result[ContainerCategory, InterpError]::Ok(ContainerCategory::Arrays); }
+    $if (hi == 0x30 && tag <= CTAG_HLL)         { $ret Result[ContainerCategory, InterpError]::Ok(ContainerCategory::MapsSetsHeaps); }
+    $if (hi == 0x40 && tag <= CTAG_GAP_BUF)     { $ret Result[ContainerCategory, InterpError]::Ok(ContainerCategory::SequencesQueues); }
+    $if (hi == 0x50 && tag <= CTAG_PL)          { $ret Result[ContainerCategory, InterpError]::Ok(ContainerCategory::TreesGraphsFlow); }
+    $if (hi == 0x60 && tag <= CTAG_VMEM)        { $ret Result[ContainerCategory, InterpError]::Ok(ContainerCategory::AlgebraicSimd); }
+    $if (hi == 0x70 && tag <= CTAG_PPL)         { $ret Result[ContainerCategory, InterpError]::Ok(ContainerCategory::ParamFamily); }
+    $ret Result[ContainerCategory, InterpError]::Err(InterpError::ERR_INTERP_TYPE_MISMATCH);
+}
+
+$fn: container_is_valid_tag(tag: uint8) -> bool {
+    $ret container_tag_category(tag).is_ok();
+}
+
+$fn: container_default_flags(tag: uint8) -> uint32 {
+    $var: uint8 hi <- tag & 0xF0;
+    $if (hi == 0x70) { $ret CFLAG_DIFF; }
+    $if (tag == CTAG_VEC || tag == CTAG_MAT || tag == CTAG_TENSOR || tag == CTAG_SIMD_VEC) { $ret CFLAG_SIMD; }
+    $if (tag == CTAG_FROZEN || tag == CTAG_INS) { $ret CFLAG_READONLY; }
+    $if (tag == CTAG_PINNED || tag == CTAG_ATOMIC || tag == CTAG_DMA_BUF) { $ret CFLAG_PINNED | CFLAG_SYNC_GATE; }
+    $ret 0;
+}
+
+$impl: PiecewiseDesc {
+    $fn: new(pw_id: uint64, default_fn_uid: uint32) -> PiecewiseDesc {
+        $ret PiecewiseDesc {
+            pw_id:          pw_id,
+            branches:       $list[PiecewiseBranch]::new(),
+            default_fn_uid: default_fn_uid,
+            epoch:          1,
+            frozen:         false
+        };
+    }
+
+    $fn: add_branch($cslf, lo: int64, hi: int64, target_fn_uid: uint32) -> Result[bool, InterpError] {
+        $if ($cslf.frozen) {
+            $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_MEMORY_ACCESS);
+        }
+        $if (lo > hi) {
+            $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_TYPE_MISMATCH);
+        }
+        $cslf.branches.push(PiecewiseBranch { lo: lo, hi: hi, target_fn_uid: target_fn_uid });
+        $cslf.epoch <- $cslf.epoch + 1;
+        $ret Result[bool, InterpError]::Ok(true);
+    }
+
+    $fn: update_coord($cslf, idx: uint64, lo: int64, hi: int64, target_fn_uid: uint32) -> Result[uint64, InterpError] {
+        $if ($cslf.frozen) {
+            $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_MEMORY_ACCESS);
+        }
+        $if (lo > hi) {
+            $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_TYPE_MISMATCH);
+        }
+        $if (idx >= $cslf.branches.len()) {
+            $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_TRAP);
+        }
+        $cslf.branches[idx] <- PiecewiseBranch { lo: lo, hi: hi, target_fn_uid: target_fn_uid };
+        $cslf.epoch <- $cslf.epoch + 1;
+        $ret Result[uint64, InterpError]::Ok($cslf.epoch);
+    }
+
+    $fn: add($cslf, lo: int64, hi: int64, target_fn_uid: uint32) -> Result[uint64, InterpError] {
+        $if ($cslf.frozen) {
+            $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_MEMORY_ACCESS);
+        }
+        $if (lo > hi) {
+            $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_TYPE_MISMATCH);
+        }
+        $cslf.branches.push(PiecewiseBranch { lo: lo, hi: hi, target_fn_uid: target_fn_uid });
+        $cslf.epoch <- $cslf.epoch + 1;
+        $ret Result[uint64, InterpError]::Ok($cslf.epoch);
+    }
+
+    $fn: chg($cslf, idx: uint64, target_fn_uid: uint32) -> Result[uint64, InterpError] {
+        $if ($cslf.frozen) {
+            $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_MEMORY_ACCESS);
+        }
+        $if (idx >= $cslf.branches.len()) {
+            $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_TRAP);
+        }
+        $var: PiecewiseBranch b <- $cslf.branches[idx];
+        b.target_fn_uid <- target_fn_uid;
+        $cslf.branches[idx] <- b;
+        $cslf.epoch <- $cslf.epoch + 1;
+        $ret Result[uint64, InterpError]::Ok($cslf.epoch);
+    }
+
+    $fn: rm($cslf, idx: uint64) -> Result[uint64, InterpError] {
+        $if ($cslf.frozen) {
+            $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_MEMORY_ACCESS);
+        }
+        $if (idx >= $cslf.branches.len()) {
+            $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_TRAP);
+        }
+        $var: uint64 i <- idx;
+        $while (i + 1 < $cslf.branches.len()) {
+            $cslf.branches[i] <- $cslf.branches[i + 1];
+            i <- i + 1;
+        }
+        $cslf.branches.pop();
+        $cslf.epoch <- $cslf.epoch + 1;
+        $ret Result[uint64, InterpError]::Ok($cslf.epoch);
+    }
+
+    $fn: freeze($cslf) -> uint64 {
+        $cslf.frozen <- true;
+        $cslf.epoch <- $cslf.epoch + 1;
+        $ret $cslf.epoch;
+    }
+
+    # O(log k) binary search over ordered disjoint intervals
+    $fn: lookup($cslf, key: int64) -> uint32 {
+        $var: uint64 lo_idx <- 0;
+        $var: uint64 hi_idx <- $cslf.branches.len();
+        $while (lo_idx < hi_idx) {
+            $var: uint64 mid <- lo_idx + ((hi_idx - lo_idx) / 2);
+            $var: PiecewiseBranch b <- $cslf.branches[mid];
+            $if (key < b.lo) {
+                hi_idx <- mid;
+            } $else $if (key > b.hi) {
+                lo_idx <- mid + 1;
+            } $else {
+                $ret b.target_fn_uid;
+            }
+        }
+        $ret $cslf.default_fn_uid;
+    }
+}
+
+$impl: ContainerRegistry {
+    $fn: new() -> ContainerRegistry {
+        $ret ContainerRegistry {
+            items:      $list[ContainerDesc]::new(),
+            objs:       $list[ObjRefDesc]::new(),
+            classes:    $list[InsClassDesc]::new(),
+            callables:  $list[CallableDesc]::new(),
+            piecewises: $list[PiecewiseDesc]::new(),
+            slab_hooks: $list[DataSlabHookEntry]::new(),
+            next_id:    1,
+            epoch:      1
+        };
+    }
+
+    $fn: register_slab_hook($cslf, handle_id: uint64, point: DataSlabHookPoint, hook_fn_uid: uint32) -> Result[bool, InterpError] {
+        $if (hook_fn_uid == 0) {
+            $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+        }
+        $cslf.slab_hooks.push(DataSlabHookEntry {
+            handle_id:   handle_id,
+            point:       point,
+            hook_fn_uid: hook_fn_uid,
+            enabled:     true
+        });
+        $ret Result[bool, InterpError]::Ok(true);
+    }
+
+    $fn: fire_slab_hook($cslf, handle_id: uint64, point: DataSlabHookPoint) -> uint32 {
+        $var: uint32 fired <- 0;
+        $for (h in $cslf.slab_hooks) {
+            $if (h.enabled && h.handle_id == handle_id && h.point == point) {
+                fired <- fired + 1;
+            }
+        }
+        $ret fired;
+    }
+
+    $fn: alloc($cslf, tag: uint8, elem_size: uint32, cap: uint64, owner_uid: uint32) -> Result[uint64, InterpError] {
+        $var: ContainerCategory cat <- ContainerCategory::HardwareBase;
+        $match: container_tag_category(tag) {
+            Result[ContainerCategory, InterpError]::Err(e) => { $ret Result[uint64, InterpError]::Err(e); },
+            Result[ContainerCategory, InterpError]::Ok(c)  => { cat <- c; }
+        }
+        $var: uint64 hid <- $cslf.next_id;
+        $cslf.next_id <- $cslf.next_id + 1;
+        $var: uint32 dflags <- container_default_flags(tag);
+        $cslf.items.push(ContainerDesc {
+            handle_id: hid,
+            tag:       tag,
+            category:  cat,
+            elem_size: elem_size,
+            len:       0,
+            cap:       cap,
+            flags:     dflags,
+            frozen:    (dflags & CFLAG_READONLY) != 0,
+            tier_hint: 2,
+            owner_uid: owner_uid,
+            epoch:     $cslf.epoch,
+            slots:     $list[int64]::new()
+        });
+        $ret Result[uint64, InterpError]::Ok(hid);
+    }
+
+    # One-way RO seal: once frozen, any mutation traps with ERR_INTERP_MEMORY_ACCESS
+    $fn: freeze($cslf, handle_id: uint64) -> Result[bool, InterpError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $var: ContainerDesc d <- $cslf.items[i];
+            $if (d.handle_id == handle_id) {
+                d.frozen <- true;
+                d.flags <- d.flags | CFLAG_READONLY;
+                d.epoch <- d.epoch + 1;
+                $cslf.items[i] <- d;
+                $cslf.epoch <- $cslf.epoch + 1;
+                $ret Result[bool, InterpError]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+    }
+
+    $fn: is_frozen($cslf, handle_id: uint64) -> Result[bool, InterpError] {
+        $for (d in $cslf.items) {
+            $if (d.handle_id == handle_id) {
+                $ret Result[bool, InterpError]::Ok(d.frozen || ((d.flags & CFLAG_READONLY) != 0));
+            }
+        }
+        $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+    }
+
+    $fn: push($cslf, handle_id: uint64, val: int64) -> Result[uint64, InterpError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $var: ContainerDesc d <- $cslf.items[i];
+            $if (d.handle_id == handle_id) {
+                $if (d.frozen || (d.flags & CFLAG_READONLY) != 0) {
+                    $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_MEMORY_ACCESS);
+                }
+                d.slots.push(val);
+                d.len <- d.slots.len();
+                $if (d.len > d.cap) { d.cap <- d.len; }
+                $cslf.items[i] <- d;
+                $cslf.fire_slab_hook(handle_id, DataSlabHookPoint::OnMutate);
+                $ret Result[uint64, InterpError]::Ok(d.len);
+            }
+            i <- i + 1;
+        }
+        $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+    }
+
+    $fn: pop($cslf, handle_id: uint64) -> Result[int64, InterpError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $var: ContainerDesc d <- $cslf.items[i];
+            $if (d.handle_id == handle_id) {
+                $if (d.frozen || (d.flags & CFLAG_READONLY) != 0) {
+                    $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_MEMORY_ACCESS);
+                }
+                $if (d.slots.len() == 0) {
+                    $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_TRAP);
+                }
+                $var: int64 v <- d.slots[d.slots.len() - 1];
+                d.slots.pop();
+                d.len <- d.slots.len();
+                $cslf.items[i] <- d;
+                $cslf.fire_slab_hook(handle_id, DataSlabHookPoint::OnMutate);
+                $ret Result[int64, InterpError]::Ok(v);
+            }
+            i <- i + 1;
+        }
+        $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+    }
+
+    $fn: get($cslf, handle_id: uint64, idx: uint64) -> Result[int64, InterpError] {
+        $for (d in $cslf.items) {
+            $if (d.handle_id == handle_id) {
+                $if (idx >= d.slots.len()) {
+                    $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_TRAP);
+                }
+                $cslf.fire_slab_hook(handle_id, DataSlabHookPoint::OnRead);
+                $ret Result[int64, InterpError]::Ok(d.slots[idx]);
+            }
+        }
+        $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+    }
+
+    $fn: set($cslf, handle_id: uint64, idx: uint64, val: int64) -> Result[bool, InterpError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $var: ContainerDesc d <- $cslf.items[i];
+            $if (d.handle_id == handle_id) {
+                $if (d.frozen || (d.flags & CFLAG_READONLY) != 0) {
+                    $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_MEMORY_ACCESS);
+                }
+                $if (idx >= d.slots.len()) {
+                    $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_TRAP);
+                }
+                d.slots[idx] <- val;
+                $cslf.items[i] <- d;
+                $cslf.fire_slab_hook(handle_id, DataSlabHookPoint::OnWrite);
+                $ret Result[bool, InterpError]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+    }
+
+    # @add / @chg / @rm container mutation methods (0x25 bank 0xA)
+    $fn: mod_add($cslf, handle_id: uint64, val: int64) -> Result[uint64, InterpError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $var: ContainerDesc d <- $cslf.items[i];
+            $if (d.handle_id == handle_id) {
+                $if (d.frozen || (d.flags & CFLAG_READONLY) != 0) {
+                    $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_MEMORY_ACCESS);
+                }
+                d.slots.push(val);
+                d.len <- d.slots.len();
+                $if (d.len > d.cap) { d.cap <- d.len; }
+                d.epoch <- d.epoch + 1;
+                $cslf.items[i] <- d;
+                $cslf.epoch <- $cslf.epoch + 1;
+                $cslf.fire_slab_hook(handle_id, DataSlabHookPoint::OnMutate);
+                $ret Result[uint64, InterpError]::Ok(d.len);
+            }
+            i <- i + 1;
+        }
+        $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+    }
+
+    $fn: mod_chg($cslf, handle_id: uint64, idx: uint64, val: int64) -> Result[bool, InterpError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $var: ContainerDesc d <- $cslf.items[i];
+            $if (d.handle_id == handle_id) {
+                $if (d.frozen || (d.flags & CFLAG_READONLY) != 0) {
+                    $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_MEMORY_ACCESS);
+                }
+                $if (idx >= d.slots.len()) {
+                    $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_TRAP);
+                }
+                d.slots[idx] <- val;
+                d.epoch <- d.epoch + 1;
+                $cslf.items[i] <- d;
+                $cslf.epoch <- $cslf.epoch + 1;
+                $cslf.fire_slab_hook(handle_id, DataSlabHookPoint::OnMutate);
+                $ret Result[bool, InterpError]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+    }
+
+    $fn: mod_rm($cslf, handle_id: uint64, idx: uint64) -> Result[int64, InterpError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $var: ContainerDesc d <- $cslf.items[i];
+            $if (d.handle_id == handle_id) {
+                $if (d.frozen || (d.flags & CFLAG_READONLY) != 0) {
+                    $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_MEMORY_ACCESS);
+                }
+                $if (idx >= d.slots.len()) {
+                    $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_TRAP);
+                }
+                $var: int64 removed <- d.slots[idx];
+                $var: uint64 j <- idx;
+                $while (j + 1 < d.slots.len()) {
+                    d.slots[j] <- d.slots[j + 1];
+                    j <- j + 1;
+                }
+                d.slots.pop();
+                d.len <- d.slots.len();
+                d.epoch <- d.epoch + 1;
+                $cslf.items[i] <- d;
+                $cslf.epoch <- $cslf.epoch + 1;
+                $cslf.fire_slab_hook(handle_id, DataSlabHookPoint::OnMutate);
+                $ret Result[int64, InterpError]::Ok(removed);
+            }
+            i <- i + 1;
+        }
+        $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+    }
+
+    $fn: len_of($cslf, handle_id: uint64) -> Result[uint64, InterpError] {
+        $for (d in $cslf.items) {
+            $if (d.handle_id == handle_id) {
+                $ret Result[uint64, InterpError]::Ok(d.len);
+            }
+        }
+        $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+    }
+
+    $fn: register_obj($cslf, struct_uid: uint32, is_mut: bool, vmem_coord: uint64) -> Result[uint64, InterpError] {
+        $if (vmem_coord == 0) {
+            $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_TRAP);
+        }
+        $var: uint64 oid <- $cslf.next_id;
+        $cslf.next_id <- $cslf.next_id + 1;
+        $cslf.objs.push(ObjRefDesc {
+            obj_id: oid, struct_uid: struct_uid, is_mut: is_mut, borrowed: false, vmem_coord: vmem_coord
+        });
+        $ret Result[uint64, InterpError]::Ok(oid);
+    }
+
+    $fn: register_ins($cslf, cls_uid: uint32, vtable_uid: uint32, field_count: uint16) -> uint32 {
+        $for (c in $cslf.classes) {
+            $if (c.cls_uid == cls_uid) { $ret c.vtable_uid; }
+        }
+        $cslf.classes.push(InsClassDesc {
+            cls_uid: cls_uid, vtable_uid: vtable_uid, field_count: field_count, sealed_ro: true
+        });
+        $ret vtable_uid;
+    }
+
+    # Closed-table callable rule: must be verified against compiled fn_uid + sig_hash
+    $fn: register_callable($cslf, fn_uid: uint32, sig_hash: uint64, is_closure: bool, env_handle: uint64) -> Result[uint64, InterpError] {
+        $if (fn_uid == 0 || sig_hash == 0) {
+            $ret Result[uint64, InterpError]::Err(InterpError::ERR_INTERP_BYTECODE_VERIFY);
+        }
+        $var: uint64 cid <- $cslf.next_id;
+        $cslf.next_id <- $cslf.next_id + 1;
+        $cslf.callables.push(CallableDesc {
+            fn_uid: fn_uid, sig_hash: sig_hash, is_closure: is_closure,
+            env_handle: env_handle, closed_table_verified: true
+        });
+        $ret Result[uint64, InterpError]::Ok(cid);
+    }
+
+    $fn: resolve_callable($cslf, cid: uint64, expected_sig_hash: uint64) -> Result[uint32, InterpError] {
+        $for (c in $cslf.callables) {
+            $if (c.fn_uid as uint64 == cid || c.env_handle == cid) {
+                $if (!c.closed_table_verified || c.sig_hash != expected_sig_hash) {
+                    $ret Result[uint32, InterpError]::Err(InterpError::ERR_INTERP_TYPE_MISMATCH);
+                }
+                $ret Result[uint32, InterpError]::Ok(c.fn_uid);
+            }
+        }
+        $ret Result[uint32, InterpError]::Err(InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+    }
+}
+
+$export: $all;

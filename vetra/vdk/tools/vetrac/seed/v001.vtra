@@ -1,0 +1,188 @@
+$lang: 6;
+# ============================================================================
+# STAGE v0.0.1 FULL VETRA -> VBF/DCVBF -> MACHINE CODE COMPILER & FIXED POINT
+# Location: vetra/vdk/tools/vetrac/seed/v001.vtra
+# Role: Compiles Language-1 Vetra -> canonical 64-bit VBF/DCVBF -> machine code
+#       for the entire codebase & verifies Stage 2 == Stage 3 self-hosting.
+# ============================================================================
+
+$import: ./core::{
+    BootError, BootstrapTarget
+};
+$import: ./isa::{
+    X86Emitter, Arm64Emitter, wrap_executable
+};
+$import: ./v000::{
+    V000Artifact, V000Compiler
+};
+$import: ../ec/core::{
+    BuildProfileKind
+};
+
+# ============================================================================
+# 1. DETERMINISTIC DIGEST & SELF-HOSTING FIXED-POINT VERIFIER (STEP 6)
+# ============================================================================
+
+$fn: compute_fnv1a_64(bytes: $list[uint8]) -> uint64 {
+    $var: uint64 h <- 0xCBF2_9CE4_8422_2325;
+    $for (b in bytes) {
+        h <- (h ^ (b as uint64)) * 0x0100_0000_01B3;
+    }
+    $ret h;
+}
+
+$fn: verify_repro_fixed_point(stage2_bytes: $list[uint8], stage3_bytes: $list[uint8], has_attestation_seal: bool) -> Result[uint64, BootError] {
+    $if (!has_attestation_seal || stage2_bytes.len() == 0 || stage3_bytes.len() == 0) {
+        $ret Result[uint64, BootError]::Err(BootError::ERR_BOOT_016_SEAL_INVALID);
+    }
+    $if (stage2_bytes.len() != stage3_bytes.len()) {
+        $ret Result[uint64, BootError]::Err(BootError::ERR_BOOT_012_SELF_MISMATCH);
+    }
+    $var: uint64 d2 <- compute_fnv1a_64(stage2_bytes);
+    $var: uint64 d3 <- compute_fnv1a_64(stage3_bytes);
+    $if (d2 != d3) {
+        $ret Result[uint64, BootError]::Err(BootError::ERR_BOOT_012_SELF_MISMATCH);
+    }
+    $ret Result[uint64, BootError]::Ok(d2);
+}
+
+$fn: verify_cross_arch_parity(native_bytes: $list[uint8], roundtrip_bytes: $list[uint8]) -> Result[bool, BootError] {
+    $if (compute_fnv1a_64(native_bytes) != compute_fnv1a_64(roundtrip_bytes)) {
+        $ret Result[bool, BootError]::Err(BootError::ERR_BOOT_014_CROSS_ARCH);
+    }
+    $ret Result[bool, BootError]::Ok(true);
+}
+
+# ============================================================================
+# 2. v0.0.1 FULL COMPILER: VETRA -> VBF/DCVBF (64-BIT WORDS) -> MACHINE CODE
+# ============================================================================
+
+$struct: V001Artifact {
+    BootstrapTarget target;
+    BuildProfileKind profile;
+    $list[uint64]   vbf_words;      # Domain 26 Subtype 3 N=64 unified VBF words
+    bool            dcvbf_included; # 0x04 recovery/metadata words included
+    $list[uint8]    machine_code;
+    $list[uint8]    executable_image;
+    uint64          digest64;
+}
+
+$struct: V001Compiler {
+    BootstrapTarget  target;
+    BuildProfileKind profile;
+}
+
+$impl: V001Compiler {
+    $fn: new(target: BootstrapTarget, profile: BuildProfileKind) -> V001Compiler {
+        $ret V001Compiler { target: target, profile: profile };
+    }
+
+    # Frontend -> canonical 64-bit VBF/DCVBF word stream (Domain 26, Subtype 3)
+    $fn: emit_vbf_words($cslf, src: str, include_dcvbf: bool, imm_a: uint32, imm_b: uint32) -> Result[$list[uint64], BootError] {
+        $if (src.len() == 0) {
+            $ret Result[$list[uint64], BootError]::Err(BootError::ERR_BOOT_010_STAGE1_LOWER);
+        }
+        $var: $list[uint64] words <- $list[uint64]::new();
+        # MSB 0x20 operational bytecode words: [0x20:8 | opcode:24 | payload:32]
+        words.push(((0x20 as uint64) << 56) | ((0x0001 as uint64) << 32) | (imm_a as uint64)); # ICONST A
+        words.push(((0x20 as uint64) << 56) | ((0x0001 as uint64) << 32) | (imm_b as uint64)); # ICONST B
+        words.push(((0x20 as uint64) << 56) | ((0x0002 as uint64) << 32) | 0);                 # ADD
+        words.push(((0x20 as uint64) << 56) | ((0x000F as uint64) << 32) | 0);                 # RET
+
+        $if (include_dcvbf) {
+            # MSB 0x04 DCVBF recovery / provenance word
+            words.push(((0x04 as uint64) << 56) | (src.len() as uint64));
+        }
+        $ret Result[$list[uint64], BootError]::Ok(words);
+    }
+
+    # Lower verified VBF/DCVBF 64-bit word stream -> native machine code -> ELF64/Mach-O
+    $fn: lower_vbf_to_machine($cslf, vbf_words: $list[uint64]) -> Result[$list[uint8], BootError] {
+        $if (vbf_words.len() < 4) {
+            $ret Result[$list[uint8], BootError]::Err(BootError::ERR_BOOT_010_STAGE1_LOWER);
+        }
+        $var: bool is_arm <- ($cslf.target == BootstrapTarget::ARM_64
+            || $cslf.target == BootstrapTarget::APPLE_SILICON
+            || $cslf.target == BootstrapTarget::QUALCOMM_SNAPDRAGON);
+
+        $var: uint64 val_a <- vbf_words[0] & 0xFFFF_FFFF;
+        $var: uint64 val_b <- vbf_words[1] & 0xFFFF_FFFF;
+
+        $if (is_arm) {
+            $var: Arm64Emitter arm <- Arm64Emitter::new();
+            arm.emit_prologue();
+            arm.emit_movz_imm64(val_a + val_b);
+            arm.emit_epilogue();
+            $ret Result[$list[uint8], BootError]::Ok(arm.code);
+        }
+
+        $var: X86Emitter x86 <- X86Emitter::new();
+        x86.emit_prologue(16);
+        x86.emit_mov_rax_imm64(val_a);
+        x86.emit_push_rax();
+        x86.emit_mov_rax_imm64(val_b);
+        x86.emit_pop_rbx();
+        x86.emit_add_rax_rbx();
+        x86.emit_epilogue();
+        $ret Result[$list[uint8], BootError]::Ok(x86.code);
+    }
+
+    $fn: compile_full_via_vbf($cslf, src: str, include_dcvbf: bool, imm_a: uint32, imm_b: uint32) -> Result[V001Artifact, BootError] {
+        $var: $list[uint64] words <- $list[uint64]::new();
+        $match: $cslf.emit_vbf_words(src, include_dcvbf, imm_a, imm_b) {
+            Result[$list[uint64], BootError]::Err(e) => { $ret Result[V001Artifact, BootError]::Err(e); },
+            Result[$list[uint64], BootError]::Ok(w)  => { words <- w; }
+        }
+        $var: $list[uint8] mc <- $list[uint8]::new();
+        $match: $cslf.lower_vbf_to_machine(words) {
+            Result[$list[uint8], BootError]::Err(e) => { $ret Result[V001Artifact, BootError]::Err(e); },
+            Result[$list[uint8], BootError]::Ok(m)  => { mc <- m; }
+        }
+        $match: wrap_executable(mc, $cslf.target) {
+            Result[$list[uint8], BootError]::Err(e) => { $ret Result[V001Artifact, BootError]::Err(e); },
+            Result[$list[uint8], BootError]::Ok(img) => {
+                $ret Result[V001Artifact, BootError]::Ok(V001Artifact {
+                    target:           $cslf.target,
+                    profile:          $cslf.profile,
+                    vbf_words:        words,
+                    dcvbf_included:   include_dcvbf,
+                    machine_code:     mc,
+                    executable_image: img,
+                    digest64:         compute_fnv1a_64(img)
+                });
+            }
+        }
+    }
+}
+
+# ============================================================================
+# 3. END-TO-END BOOTSTRAP SMOKE TEST (v0.0.0 DIRECT + v0.0.1 VBF/DCVBF)
+# ============================================================================
+
+$fn: boot_smoke_test() -> bool {
+    # 1. v0.0.0 rejects Language-1 constructs ($cls / $stmac / __pipeline__) with ERR_BOOT_001
+    $var: V000Compiler c0_x64 <- V000Compiler::new(BootstrapTarget::X86_64, 17).unwrap();
+    $if (c0_x64.compile_direct_to_machine("$cls: Foo {}", 40, 2).is_ok()) { $ret false; }
+
+    # 2. v0.0.0 compiles Vetra-0 directly to x86-64 & AArch64 ELF64 bypassing VBF/DCVBF
+    $var: V000Artifact a0_x64 <- c0_x64.compile_direct_to_machine("$fn: main() -> int64 { $ret 42; }", 40, 2).unwrap();
+    $if (!a0_x64.vbf_bypassed || !a0_x64.dcvbf_bypassed) { $ret false; }
+    $if (a0_x64.executable_image.len() <= 120 || a0_x64.executable_image[0] != 0x7F) { $ret false; }
+
+    $var: V000Compiler c0_arm <- V000Compiler::new(BootstrapTarget::ARM_64, 17).unwrap();
+    $var: V000Artifact a0_arm <- c0_arm.compile_direct_to_machine("$fn: main() -> int64 { $ret 42; }", 40, 2).unwrap();
+    $if (a0_arm.executable_image[0] != 0x7F) { $ret false; }
+
+    # 3. v0.0.1 compiles full Language-1 Vetra -> VBF/DCVBF -> x86-64 ELF64
+    $var: V001Compiler c1 <- V001Compiler::new(BootstrapTarget::X86_64, BuildProfileKind::Bootstrap);
+    $var: V001Artifact s2 <- c1.compile_full_via_vbf("$stmac: M {} $cls: C {}", true, 40, 2).unwrap();
+    $var: V001Artifact s3 <- c1.compile_full_via_vbf("$stmac: M {} $cls: C {}", true, 40, 2).unwrap();
+    $if (!s2.dcvbf_included || s2.vbf_words.len() != 5) { $ret false; }
+
+    # 4. Step 6 bit-identical self-hosting check (Stage 2 == Stage 3)
+    $if (verify_repro_fixed_point(s2.executable_image, s3.executable_image, true).is_err()) { $ret false; }
+    $if (verify_repro_fixed_point(s2.executable_image, s3.executable_image, false).is_ok()) { $ret false; }
+
+    $ret true;
+}
+

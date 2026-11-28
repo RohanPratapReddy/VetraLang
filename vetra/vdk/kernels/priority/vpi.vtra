@@ -7,11 +7,28 @@ $lang: 6;
 $pub $module: registry;
 $pub $module: __pipeline__;
 $pub $module: __vctrl__;
+$pub $module: fabric;
 $pub $module: __vetragot__;
 $pub $module: __vmmu__;
+$pub $module: __comp__;
+$pub $module: __exec__;
+$pub $module: __tc__;
+$pub $module: __hw__;
+$pub $module: __vm__;
+$pub $module: __dbg__;
+$pub $module: __vmem__;
+$pub $module: __autograd__;
+$pub $module: __nete__;
+$pub $module: __dbe__;
+$pub $module: __mk__;
+$pub $module: __agce__;
+$pub $module: __cachee__;
+$pub $module: __dsae__;
+$pub $module: __maoe__;
+$pub $module: __mesh__;
 
 $const: str PRIORITY_PKG_NAME <- "vdk_kernels_priority";
-$const: uint32 PRIORITY_PKG_REEXPORT_COUNT <- 49;
+$const: uint32 PRIORITY_PKG_REEXPORT_COUNT <- 82;
 
 $import: ./registry::{
     DunderError, dunder_error_to_vbf_word64, VBF_MSB_DUNDER_KERNEL,
@@ -31,13 +48,31 @@ $import: ./__vctrl__/vpi::{
 };
 $import: ./__vetragot__/vpi::{
     ERR_FORBIDDEN_VETRAGOT_ACCESS, ERR_GOT_EPOCH_EXPIRED, ERR_GOT_TMR_CORRUPTION,
-    GotDeltaMode, GotTmrWord, VetraGotSlot, GotShardClone,
+    GotDeltaMode, GotTmrWord, VetraGotSlot, GotShardClone, GotDeviceReplica,
     GotAeadRecoveryManifest, VetraGotKernel, vetragot_epoch_fsm
 };
 $import: ./__vmmu__/vpi::{
     VmmuTier, ComputeNodeKind, PressureSignal, AddrTransEntry, AddrRefEntry,
     VmmuKernel, vmmu_compaction_fsm
 };
+$import: ./__comp__/vpi::{ CompDunderKernel, comp_pipeline_fsm };
+$import: ./__exec__/vpi::{ ExecDunderKernel, exec_sched_fsm };
+$import: ./__tc__/vpi::{ TcDunderKernel, tc_topology_fsm };
+$import: ./__hw__/vpi::{ HwDunderKernel, hw_pu_fsm };
+$import: ./__vm__/vpi::{ VmDunderKernel, vm_tier_fsm };
+$import: ./__dbg__/vpi::{ DbgDunderKernel, dbg_session_fsm };
+$import: ./__vmem__/vpi::{ VmemDunderKernel, vmem_dunder_fsm };
+$import: ./__autograd__/vpi::{ AutogradDunderKernel, autograd_dunder_fsm };
+$import: ./__nete__/vpi::{ NeteDunderKernel, nete_dunder_fsm };
+$import: ./__dbe__/vpi::{ DbeDunderKernel, dbe_engine_fsm };
+$import: ./__mk__/vpi::{ MkDunderKernel, mk_build_fsm };
+$import: ./__agce__/vpi::{ AgceDunderKernel, agce_kernel_fsm };
+$import: ./__cachee__/vpi::{ CacheeDunderKernel, cachee_kernel_fsm };
+$import: ./__dsae__/vpi::{ DsaeDunderKernel, dsae_kernel_fsm };
+$import: ./__maoe__/vpi::{ MaoeDunderKernel, maoe_kernel_fsm };
+$import: ./__mesh__/vpi::{ MeshDunderKernel, mesh_kernel_fsm };
+
+$import: ./fabric::{ PriorityKernelFabric, fabric_smoke_test };
 
 $fn: priority_kernels_smoke_test() -> bool {
     $var: Phase0DunderRegistry reg <- Phase0DunderRegistry::new_closed();
@@ -76,7 +111,7 @@ $fn: priority_kernels_smoke_test() -> bool {
     $if (!vmmu.elastic_compact_and_spill(0x1000_0000, VmmuTier::Tier2Dram, 0xA000_0000, PressureSignal::GpuFull)) { $ret false; }
     $if (vmmu.sync_ebr_epoch(ep2) != ep2) { $ret false; }
 
-    $ret true;
+    $ret fabric_smoke_test();
 }
 
 $export: $all;

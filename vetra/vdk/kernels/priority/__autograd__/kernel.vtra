@@ -1,0 +1,203 @@
+$lang: 6;
+# ============================================================================
+# AUTOGRAD DUNDER KERNEL (0x0701..0x0708)
+# Location: vetra/vdk/kernels/priority/__autograd__/kernel.vtra
+# Spec: dunder-variables-and-special-identifiers.md
+# ============================================================================
+
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
+
+# ============================================================================
+# 1. AUTOGRAD MODE & SLOT/JIT TYPES
+# ============================================================================
+
+$enum: AutogradMode : uint8 {
+    Reverse = 0,
+    Forward = 1,
+    Hybrid  = 2
+}
+
+$struct: AutogradPregSlot {
+    uint64 slot_id;
+    uint64 tensor_ptr;
+}
+
+$struct: AutogradJitKernelEntry {
+    uint64 kernel_uid;
+    uint64 code_ptr;
+}
+
+# ============================================================================
+# 2. AutogradDunderKernel (0x0701..0x0708)
+# ============================================================================
+
+$struct: AutogradDunderKernel {
+    uint8                        bound_count;
+    AutogradMode                 mode;
+    bool                         retain_tape;
+    uint64                       clip_norm_fp;
+    uint64                       clip_val_fp;
+    uint64                       ckpt_policy;
+    uint64                       ckpt_interval;
+    uint64                       dni_depth;
+    uint64                       dni_interval;
+    uint64                       ff_goodness_fp;
+    uint64                       ff_layer_mask;
+    uint64                       jit_level;
+    uint64                       jit_max_nodes;
+    uint64                       dispatch_count;
+    $list[AutogradPregSlot]       preg_slots;
+    $list[AutogradJitKernelEntry] jit_kernels;
+}
+
+$impl: AutogradDunderKernel {
+    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[AutogradDunderKernel, DunderError] {
+        $var: $list[str] names <- $list[str]::new();
+        names.push("__ag_mode__");
+        names.push("__ag_clip__");
+        names.push("__ag_ckpt__");
+        names.push("__autograd_dni__");
+        names.push("__autograd_ff__");
+        names.push("__autograd_jit__");
+        names.push("__autograd_preg_slot_map__");
+        names.push("__autograd_jit_kernel_table__");
+
+        $var: uint8 bound <- 0;
+        $for (n in names) {
+            $match: reg.bind_singleton(n, true) {
+                Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                    $ret Result[AutogradDunderKernel, DunderError]::Err(e);
+                },
+                Result[Phase0DunderEntry, DunderError]::Ok(_) => {
+                    bound <- bound + 1;
+                }
+            }
+        }
+
+        $ret Result[AutogradDunderKernel, DunderError]::Ok(AutogradDunderKernel {
+            bound_count:    bound,
+            mode:           AutogradMode::Reverse,
+            retain_tape:    false,
+            clip_norm_fp:   1000,
+            clip_val_fp:    0,
+            ckpt_policy:    1,
+            ckpt_interval:  4,
+            dni_depth:      0,
+            dni_interval:   0,
+            ff_goodness_fp: 2000,
+            ff_layer_mask:  0,
+            jit_level:      2,
+            jit_max_nodes:  4096,
+            dispatch_count: 0,
+            preg_slots:     $list[AutogradPregSlot]::new(),
+            jit_kernels:    $list[AutogradJitKernelEntry]::new()
+        });
+    }
+
+    $fn: apply_config($cslf, id: uint16, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if ($cslf.bound_count != 8) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+        }
+        $if (id == 0x0701) {
+            $if (arg0 == 1) {
+                $cslf.mode <- AutogradMode::Forward;
+            } $else {
+                $if (arg0 == 2) {
+                    $cslf.mode <- AutogradMode::Hybrid;
+                } $else {
+                    $cslf.mode <- AutogradMode::Reverse;
+                }
+            }
+            $cslf.retain_tape <- (arg1 != 0);
+            $ret Result[uint64, DunderError]::Ok($cslf.mode as uint64);
+        }
+        $if (id == 0x0702) {
+            $cslf.clip_norm_fp <- arg0;
+            $cslf.clip_val_fp <- arg1;
+            $ret Result[uint64, DunderError]::Ok($cslf.clip_norm_fp);
+        }
+        $if (id == 0x0703) {
+            $cslf.ckpt_policy <- arg0;
+            $cslf.ckpt_interval <- arg1;
+            $ret Result[uint64, DunderError]::Ok($cslf.ckpt_interval);
+        }
+        $if (id == 0x0704) {
+            $cslf.dni_depth <- arg0;
+            $cslf.dni_interval <- arg1;
+            $ret Result[uint64, DunderError]::Ok($cslf.dni_depth);
+        }
+        $if (id == 0x0705) {
+            $cslf.ff_goodness_fp <- arg0;
+            $cslf.ff_layer_mask <- arg1;
+            $ret Result[uint64, DunderError]::Ok($cslf.ff_goodness_fp);
+        }
+        $if (id == 0x0706) {
+            $cslf.jit_level <- arg0;
+            $cslf.jit_max_nodes <- arg1;
+            $ret Result[uint64, DunderError]::Ok($cslf.jit_level);
+        }
+        $if (id == 0x0707) {
+            $cslf.preg_slots.push(AutogradPregSlot {
+                slot_id:    arg0,
+                tensor_ptr: arg1
+            });
+            $ret Result[uint64, DunderError]::Ok($cslf.preg_slots.len());
+        }
+        $if (id == 0x0708) {
+            $cslf.jit_kernels.push(AutogradJitKernelEntry {
+                kernel_uid: arg0,
+                code_ptr:   arg1
+            });
+            $ret Result[uint64, DunderError]::Ok($cslf.jit_kernels.len());
+        }
+        $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (hdr.domain_bank != 0x7) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+                }
+                $var: uint16 id <- (hdr.dunder_or_kernel_id & 0xFFFF) as uint16;
+                $cslf.dispatch_count <- $cslf.dispatch_count + 1;
+                $ret $cslf.apply_config(id, arg0, arg1);
+            }
+        }
+    }
+
+    $fn: slot_count($cslf) -> uint64 {
+        $ret $cslf.preg_slots.len();
+    }
+
+    $fn: jit_kernel_count($cslf) -> uint64 {
+        $ret $cslf.jit_kernels.len();
+    }
+}
+
+# ============================================================================
+# 3. FORMAL $stmac: autograd_dunder_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_ag_idle      { AutogradMode mode; }
+$struct: $state_ag_recording { uint64 ckpt_interval; }
+$struct: $state_ag_backward  { uint64 clip_norm_fp; }
+$struct: $state_ag_jit_fused { uint64 kernel_count; }
+
+$stmac: autograd_dunder_fsm {
+    $init: $state_ag_idle;
+    $state_ag_idle      -> $state_ag_recording : start_tape();
+    $state_ag_recording -> $state_ag_backward  : launch_backward();
+    $state_ag_backward  -> $state_ag_jit_fused : fuse_jit_kernels();
+    $state_ag_jit_fused -> $state_ag_idle      : commit_gradients();
+    $state_ag_backward  -> $state_ag_idle      : step_complete();
+}
+
+$export: $all;
+# exports: end

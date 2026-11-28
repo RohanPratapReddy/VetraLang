@@ -1,0 +1,248 @@
+$lang: 6;
+# ============================================================================
+# VETRA PHASE-0 ENGINE CONTROLS, DUNDER REGISTRY & BUILD PROFILES
+# File: vetra/vdk/tools/vetrac/ec/core.vtra
+# Specs:
+#   - docs/conventions/dunder-variables-and-special-identifiers.md
+#   - docs/conventions/directives-and-build-profiles.md
+# ============================================================================
+
+$import: ../../../kernels/priority/registry::{
+    DunderError, DunderWidthClass, DunderPrivScope, DunderSubsystem,
+    Phase0DunderEntry, Phase0DunderRegistry, AstScopeKind,
+    pack_dunder_kernel_word64, unpack_dunder_kernel_word64,
+    is_legacy_banned_dunder, audit_dunder_scope, audit_dunder_full,
+    audit_class_anti_dunder
+};
+
+@error_band("E0800..E0819")
+$enum: EngineControlError : uint16 {
+    OK                          = 0,
+    ERR_DUNDER_IN_FUNCTION      = 801,
+    ERR_DUNDER_IN_CLASS         = 802,
+    ERR_DUNDER_IN_STRUCT        = 803,
+    ERR_DUNDER_DUPLICATE        = 804,
+    ERR_DUNDER_UNKNOWN          = 805,
+    ERR_DUNDER_WIDTH_VIOLATION  = 806,
+    ERR_DUNDER_LEGACY_BANNED    = 807,
+    ERR_DUNDER_MUTATION_LOCKED  = 808,
+    ERR_PROFILE_INVALID         = 810,
+    ERR_MISSING_PIPELINE        = 814,
+    ERR_MOD_501_DUNDER_EXPORT   = 501
+}
+
+$fn: dunder_err_to_ec_err(e: DunderError) -> EngineControlError {
+    $match: e {
+        DunderError::E_DUNDER_IN_FUNCTION                 => { $ret EngineControlError::ERR_DUNDER_IN_FUNCTION; },
+        DunderError::E_DUNDER_IN_CLASS                    => { $ret EngineControlError::ERR_DUNDER_IN_CLASS; },
+        DunderError::E_DUNDER_IN_STRUCT_OR_TRAIT          => { $ret EngineControlError::ERR_DUNDER_IN_STRUCT; },
+        DunderError::E_DUNDER_DUPLICATE_OR_ALIAS          => { $ret EngineControlError::ERR_DUNDER_DUPLICATE; },
+        DunderError::E_DUNDER_LENGTH_EXCEEDED             => { $ret EngineControlError::ERR_DUNDER_WIDTH_VIOLATION; },
+        DunderError::E_LEGACY_DUNDER_FORBIDDEN            => { $ret EngineControlError::ERR_DUNDER_LEGACY_BANNED; },
+        DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION      => { $ret EngineControlError::ERR_DUNDER_MUTATION_LOCKED; },
+        DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER     => { $ret EngineControlError::ERR_MISSING_PIPELINE; },
+        DunderError::ERR_MOD_501_FORBIDDEN_DUNDER_EXPORT  => { $ret EngineControlError::ERR_MOD_501_DUNDER_EXPORT; },
+        _                                                 => { $ret EngineControlError::ERR_DUNDER_UNKNOWN; }
+    }
+}
+
+$enum: BuildProfileKind : uint8 {
+    Debug         = 0,
+    Release       = 1,
+    Size          = 2,
+    Fast          = 3,
+    Deterministic = 4
+}
+
+# ============================================================================
+# 1. DUNDER WIDTH & LEGACY VALIDATOR (128b / 256b / 512b + 36+ BANNED)
+# ============================================================================
+
+$struct: DunderWidthValidator {
+    DunderWidthClass max_mode;
+}
+
+$impl: DunderWidthValidator {
+    $fn: new() -> DunderWidthValidator {
+        $ret DunderWidthValidator { max_mode: DunderWidthClass::Bits512 };
+    }
+
+    $fn: with_mode(mode: DunderWidthClass) -> DunderWidthValidator {
+        $ret DunderWidthValidator { max_mode: mode };
+    }
+
+    $mtd: validate(name: str) -> Result[DunderWidthClass, EngineControlError] {
+        $var: uint64 n <- name.len();
+        $if (n < 5 || !name.starts_with("__") || !name.ends_with("__")) {
+            $ret Result[DunderWidthClass, EngineControlError]::Err(EngineControlError::ERR_DUNDER_UNKNOWN);
+        }
+        $if (is_legacy_banned_dunder(name)) {
+            $ret Result[DunderWidthClass, EngineControlError]::Err(EngineControlError::ERR_DUNDER_LEGACY_BANNED);
+        }
+        $var: uint64 inner <- n - 4;
+        $var: uint64 cap <- 12;
+        $if ($cslf.max_mode == DunderWidthClass::Bits256) { cap <- 28; }
+        $if ($cslf.max_mode == DunderWidthClass::Bits512) { cap <- 60; }
+        $if (inner > cap || inner > 60) {
+            $ret Result[DunderWidthClass, EngineControlError]::Err(EngineControlError::ERR_DUNDER_WIDTH_VIOLATION);
+        }
+        $if (inner <= 12) { $ret Result[DunderWidthClass, EngineControlError]::Ok(DunderWidthClass::Bits128); }
+        $if (inner <= 28) { $ret Result[DunderWidthClass, EngineControlError]::Ok(DunderWidthClass::Bits256); }
+        $ret Result[DunderWidthClass, EngineControlError]::Ok(DunderWidthClass::Bits512);
+    }
+}
+
+# ============================================================================
+# 2. PRE-AST DUNDER EVALUATOR (128-BIT APPLIED MASK, NO WRAPAROUND)
+# ============================================================================
+
+$struct: DunderEvaluator {
+    DunderWidthValidator validator;
+    Phase0DunderRegistry registry;
+    bool                 engine_locked;
+    uint64               applied_mask_lo;
+    uint64               applied_mask_hi;
+    $list[uint64]        emitted_words;
+}
+
+$impl: DunderEvaluator {
+    $fn: new() -> DunderEvaluator {
+        $ret DunderEvaluator {
+            validator:       DunderWidthValidator::new(),
+            registry:        Phase0DunderRegistry::new_closed(),
+            engine_locked:   false,
+            applied_mask_lo: 0,
+            applied_mask_hi: 0,
+            emitted_words:   $list[uint64]::new()
+        };
+    }
+
+    $mtd: lock_engine() -> void {
+        $cslf.engine_locked <- true;
+    }
+
+    $mtd: mark_applied(idx: uint64) -> void {
+        $if (idx < 64) {
+            $cslf.applied_mask_lo <- $cslf.applied_mask_lo | (1 << idx);
+        } $else {
+            $var: uint64 hi_bit <- (idx - 64) & 63;
+            $cslf.applied_mask_hi <- $cslf.applied_mask_hi | (1 << hi_bit);
+        }
+    }
+
+    $mtd: apply_control(name: str, is_package_root: bool, caller_is_ring0: bool) -> Result[uint64, EngineControlError] {
+        $if ($cslf.engine_locked) {
+            $ret Result[uint64, EngineControlError]::Err(EngineControlError::ERR_DUNDER_MUTATION_LOCKED);
+        }
+        $match: audit_dunder_full(
+            $cslf.registry,
+            AstScopeKind::TopLevelPhase0,
+            name,
+            $cslf.validator.max_mode,
+            is_package_root,
+            caller_is_ring0
+        ) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[uint64, EngineControlError]::Err(dunder_err_to_ec_err(e));
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(ent) => {
+                $match: $cslf.registry.bind_singleton(name, caller_is_ring0) {
+                    Result[Phase0DunderEntry, DunderError]::Err(be) => {
+                        $ret Result[uint64, EngineControlError]::Err(dunder_err_to_ec_err(be));
+                    },
+                    Result[Phase0DunderEntry, DunderError]::Ok(bound_ent) => {
+                        $var: uint64 slot_idx <- ((bound_ent.subsystem as uint64) * 8) + ((bound_ent.id as uint64) & 0x0F);
+                        $cslf.mark_applied(slot_idx);
+                        $cslf.emitted_words.push(bound_ent.wire_word64);
+                        $ret Result[uint64, EngineControlError]::Ok(bound_ent.wire_word64);
+                    }
+                }
+            }
+        }
+    }
+}
+
+# ============================================================================
+# 3. COMPILER PHASE-0 ENGINE CONTROL HOOKS & BUILD PROFILES
+# ============================================================================
+
+$fn: controls_run(ev: DunderEvaluator, tokens: &$list[str], is_package_root: bool) -> Result[$list[uint64], EngineControlError] {
+    $var: uint64 i <- 0;
+    $while (i < tokens.len()) {
+        $match: ev.apply_control(tokens[i], is_package_root, false) {
+            Result[uint64, EngineControlError]::Err(e) => {
+                $ret Result[$list[uint64], EngineControlError]::Err(e);
+            },
+            Result[uint64, EngineControlError]::Ok(_) => {}
+        }
+        i <- i + 1;
+    }
+    $ret Result[$list[uint64], EngineControlError]::Ok(ev.emitted_words);
+}
+
+$fn: controls_emit(ev: DunderEvaluator) -> $list[uint64] {
+    $ret ev.emitted_words;
+}
+
+$fn: controls_validate_env(ident: str, scope: AstScopeKind) -> Result[bool, EngineControlError] {
+    $match: audit_dunder_scope(scope, ident, (ident.len() - 4) as uint8, DunderWidthClass::Bits512) {
+        Result[bool, DunderError]::Err(e) => {
+            $ret Result[bool, EngineControlError]::Err(dunder_err_to_ec_err(e));
+        },
+        Result[bool, DunderError]::Ok(ok) => {
+            $ret Result[bool, EngineControlError]::Ok(ok);
+        }
+    }
+}
+
+$fn: controls_after_sema(exported_names: &$list[str]) -> Result[bool, EngineControlError] {
+    $var: uint64 i <- 0;
+    $while (i < exported_names.len()) {
+        $var: str nm <- exported_names[i];
+        $if (nm.starts_with("__")) {
+            $ret Result[bool, EngineControlError]::Err(EngineControlError::ERR_MOD_501_DUNDER_EXPORT);
+        }
+        i <- i + 1;
+    }
+    $ret Result[bool, EngineControlError]::Ok(true);
+}
+
+$struct: BuildProfileConfig {
+    BuildProfileKind kind;
+    uint8            opt_level;
+    bool             debug_info;
+    bool             deterministic;
+    bool             lto_enabled;
+    uint32           lang_version;
+}
+
+$impl: BuildProfileConfig {
+    $fn: resolve(kind: BuildProfileKind, lang_ver: uint32) -> BuildProfileConfig {
+        $match: kind {
+            BuildProfileKind::Debug         => { $ret BuildProfileConfig { kind: kind, opt_level: 0, debug_info: true,  deterministic: false, lto_enabled: false, lang_version: lang_ver }; },
+            BuildProfileKind::Release       => { $ret BuildProfileConfig { kind: kind, opt_level: 3, debug_info: false, deterministic: false, lto_enabled: true,  lang_version: lang_ver }; },
+            BuildProfileKind::Size          => { $ret BuildProfileConfig { kind: kind, opt_level: 2, debug_info: false, deterministic: false, lto_enabled: true,  lang_version: lang_ver }; },
+            BuildProfileKind::Fast          => { $ret BuildProfileConfig { kind: kind, opt_level: 3, debug_info: false, deterministic: false, lto_enabled: true,  lang_version: lang_ver }; },
+            BuildProfileKind::Deterministic => { $ret BuildProfileConfig { kind: kind, opt_level: 2, debug_info: false, deterministic: true,  lto_enabled: true,  lang_version: lang_ver }; }
+        }
+    }
+}
+
+$fn: engine_controls_smoke_test() -> bool {
+    $var: DunderEvaluator ev <- DunderEvaluator::new();
+    $if (ev.registry.count() != 108) { $ret false; }
+    $if (ev.apply_control("__comp_opt__", true, false).is_err()) { $ret false; }
+    $if (ev.apply_control("__pipeline__", true, true).is_err()) { $ret false; }
+    $match: ev.apply_control("__init__", true, false) {
+        Result[uint64, EngineControlError]::Err(e) => {
+            $if (e != EngineControlError::ERR_DUNDER_LEGACY_BANNED) { $ret false; }
+        },
+        Result[uint64, EngineControlError]::Ok(_) => { $ret false; }
+    }
+    ev.lock_engine();
+    $if (ev.apply_control("__vm_tierup__", true, false).is_ok()) { $ret false; }
+    $var: BuildProfileConfig prof <- BuildProfileConfig::resolve(BuildProfileKind::Deterministic, 6);
+    $ret prof.deterministic && prof.lang_version == 6;
+}
+
+$export: $all;

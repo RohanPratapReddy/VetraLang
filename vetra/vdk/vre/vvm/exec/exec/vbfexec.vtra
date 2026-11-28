@@ -1,0 +1,645 @@
+$lang: 6;
+# ============================================================================
+# UNIFIED VBF EXECUTOR, MODE CONTROLLER, $tc WATERMARKS & $vmem GUARD
+# Location: vetra/vdk/vre/vvm/exec/exec/vbfexec.vtra
+# Spec: docs/engines/execution-engine.md (§0-5, §16-17),
+#       docs/platform/vvm/37-vbf-executor-execution-modes-and-tiering.md
+# ============================================================================
+
+$import: ./core::{ ExecEngineError, ExecModel };
+$import: ./sched::{ WorkStealingPool };
+$import: ./pipeline::{
+    PipelineSlot, PipelineWaitlist, SyncGateLedger, SyncGateId,
+    SyncGateResult, SyncGateCommitKind
+};
+$import: ../interpreter/vbfvm::{ VbfVmImage, VbfVmEngine };
+$import: ../interpreter/hooks::{ HookTable, HookChain, HookPhase };
+$import: ../interpreter/containers::{ ContainerRegistry, PiecewiseDesc };
+$import: ../../../../kernels/priority/vpi::{
+    PriorityKernelFabric, DunderError, ComputePool, PlacementOrder
+};
+$import: ./pipeline::{ boot_priority_fabric };
+$import: ../interpreter/jit::{ ExecMode, HotnessCounter, resolve_exec_mode, vx_native_enable };
+
+$const: uint32 ERR_VBFX_NATIVE_NO_DEBUG    <- 9475;
+$const: uint32 ERR_LOWERING_OP_NOT_LOWERED <- 9345;
+
+# Six canonical $vmem tiers (aliases resolve here; absent tiers never error)
+$enum: VmemTierKind : uint8 {
+    Tier0Cache   = 0,
+    Tier1Vram    = 1,
+    Tier2Dram    = 2,
+    Tier3Cxl     = 3,
+    Tier4Zram    = 4,
+    Tier5Storage = 5
+}
+
+$enum: VmemFaultCode : uint16 {
+    Ok                  = 0,
+    E8306VetragotSealed = 8306,
+    E8307PhysAddrLeak   = 8307,
+    E8308StaleOffset    = 8308,
+    E8310SecondCtrl     = 8310,
+    E8313CkptTimeout    = 8313,
+    E8314CkptCorrupt    = 8314,
+    E8316FreeOnly       = 8316
+}
+
+$enum: RoutineTier5 : uint8 {
+    Pico    = 0,
+    Nano    = 1,
+    Micro   = 2,
+    Routine = 3,
+    Cluster = 4
+}
+
+$enum: XmodHintKind : uint8 {
+    PreferInterpret = 0,
+    PreferTiered    = 1,
+    PreferNative    = 2,
+    HasHotLoop      = 3
+}
+
+$struct: XmodHintRow {
+    uint32       fn_uid;
+    XmodHintKind kind;
+    uint32       weight;
+}
+
+$struct: XmodSection {
+    ExecMode          declared_mode;
+    $list[XmodHintRow] hints;
+}
+
+$impl: XmodSection {
+    $fn: new(declared_mode: ExecMode) -> XmodSection {
+        $ret XmodSection {
+            declared_mode: declared_mode,
+            hints:         $list[XmodHintRow]::new()
+        };
+    }
+
+    $fn: add_hint($cslf, fn_uid: uint32, kind: XmodHintKind, weight: uint32) -> void {
+        $cslf.hints.push(XmodHintRow { fn_uid: fn_uid, kind: kind, weight: weight });
+    }
+}
+
+$struct: ExecPolicyTable {
+    uint64 small_code_bytes;
+    uint64 large_code_bytes;
+    uint32 large_fn_count;
+}
+
+$impl: ExecPolicyTable {
+    $fn: default_policy() -> ExecPolicyTable {
+        $ret ExecPolicyTable {
+            small_code_bytes: 16384,
+            large_code_bytes: 1048576,
+            large_fn_count:   2000
+        };
+    }
+
+    $fn: select_auto($cslf, code_bytes: uint64, fn_count: uint32, dbg_active: bool, cache_hit: bool) -> ExecMode {
+        $if (dbg_active) { $ret ExecMode::Interpret; }
+        $if (cache_hit && code_bytes >= $cslf.small_code_bytes) { $ret ExecMode::Aot; }
+        $if (code_bytes >= $cslf.large_code_bytes || fn_count >= $cslf.large_fn_count) { $ret ExecMode::Jit; }
+        $ret ExecMode::Interpret;
+    }
+}
+
+$struct: MarshallingThunk {
+    uint32 fn_uid;
+    uint64 host_entry_addr;
+    uint32 arg_count;
+    bool   wx_sealed;
+}
+
+$struct: TieredJitRuntime {
+    uint32                  call_threshold;
+    uint32                  loop_threshold;
+    uint32                  deopt_count;
+    bool                    storm_tripped;
+    $list[MarshallingThunk] code_cache;
+    $list[uint32]           pinned_interp_fns;
+}
+
+$impl: TieredJitRuntime {
+    $fn: new() -> TieredJitRuntime {
+        $ret TieredJitRuntime {
+            call_threshold:    200,
+            loop_threshold:    2000,
+            deopt_count:       0,
+            storm_tripped:     false,
+            code_cache:        $list[MarshallingThunk]::new(),
+            pinned_interp_fns: $list[uint32]::new()
+        };
+    }
+
+    $fn: is_pinned($cslf, fn_uid: uint32) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.pinned_interp_fns.len()) {
+            $if ($cslf.pinned_interp_fns[i] == fn_uid) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $fn: try_promote($cslf, fn_uid: uint32, heat: HotnessCounter, lowering_ok: bool) -> Result[bool, uint32] {
+        $if ($cslf.storm_tripped || $cslf.is_pinned(fn_uid)) { $ret Result[bool, uint32]::Ok(false); }
+        $if (!lowering_ok) {
+            $cslf.pinned_interp_fns.push(fn_uid);
+            $ret Result[bool, uint32]::Err(ERR_LOWERING_OP_NOT_LOWERED);
+        }
+        $if (heat.calls >= $cslf.call_threshold || heat.backedges >= $cslf.loop_threshold) {
+            $cslf.code_cache.push(MarshallingThunk {
+                fn_uid:          fn_uid,
+                host_entry_addr: 0x400000 + (fn_uid as uint64) * 64,
+                arg_count:       4,
+                wx_sealed:       true
+            });
+            $ret Result[bool, uint32]::Ok(true);
+        }
+        $ret Result[bool, uint32]::Ok(false);
+    }
+
+    $fn: record_deopt($cslf) -> void {
+        $cslf.deopt_count <- $cslf.deopt_count + 1;
+        $if ($cslf.deopt_count > 20) { $cslf.storm_tripped <- true; }
+    }
+}
+
+$struct: AotNativeEntry {
+    uint64 image_hash;
+    uint64 entry_addr;
+    bool   verified;
+}
+
+$struct: AotNativeCache {
+    $list[AotNativeEntry] entries;
+}
+
+$impl: AotNativeCache {
+    $fn: new() -> AotNativeCache {
+        $ret AotNativeCache { entries: $list[AotNativeEntry]::new() };
+    }
+
+    $fn: lookup($cslf, image_hash: uint64) -> Option[AotNativeEntry] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].image_hash == image_hash) {
+                $ret Option[AotNativeEntry]::Some($cslf.entries[i]);
+            }
+            i <- i + 1;
+        }
+        $ret Option[AotNativeEntry]::None;
+    }
+
+    $fn: insert($cslf, image_hash: uint64, entry_addr: uint64) -> void {
+        $cslf.entries.push(AotNativeEntry { image_hash: image_hash, entry_addr: entry_addr, verified: true });
+    }
+}
+
+$struct: VmemEngine {
+    VmemTierKind active_tier;
+    bool         vetragot_sealed;
+    uint64       free_extents_bytes;
+}
+
+$impl: VmemEngine {
+    $fn: new() -> VmemEngine {
+        $ret VmemEngine {
+            active_tier:        VmemTierKind::Tier2Dram,
+            vetragot_sealed:    true,
+            free_extents_bytes: 67108864
+        };
+    }
+
+    $fn: validate_alloc($cslf, bytes: uint64, extent_free: bool) -> Result[bool, VmemFaultCode] {
+        $if (!extent_free) { $ret Result[bool, VmemFaultCode]::Err(VmemFaultCode::E8316FreeOnly); }
+        $if (bytes > $cslf.free_extents_bytes) { $ret Result[bool, VmemFaultCode]::Err(VmemFaultCode::E8308StaleOffset); }
+        $ret Result[bool, VmemFaultCode]::Ok(true);
+    }
+}
+
+$struct: SecurityGateA1b {
+    bool zero_on_free;
+}
+
+$impl: SecurityGateA1b {
+    $fn: new() -> SecurityGateA1b {
+        $ret SecurityGateA1b { zero_on_free: true };
+    }
+
+    $fn: ct_select_u64(cond: bool, a: uint64, b: uint64) -> uint64 {
+        $var: uint64 mask <- 0;
+        $if (cond) { mask <- 0xFFFFFFFFFFFFFFFF; }
+        $ret (a & mask) | (b & (mask ^ 0xFFFFFFFFFFFFFFFF));
+    }
+
+    $fn: ct_mask_eq_u64(a: uint64, b: uint64) -> uint64 {
+        $var: uint64 diff <- a ^ b;
+        $if (diff == 0) { $ret 0xFFFFFFFFFFFFFFFF; }
+        $ret 0;
+    }
+
+    $fn: secure_zero(buf: $list[uint8]) -> $list[uint8] {
+        $var: uint64 i <- 0;
+        $while (i < buf.len()) {
+            buf[i] <- 0;
+            i <- i + 1;
+        }
+        $ret buf;
+    }
+
+    $fn: verify_const_time(has_secret_branch: bool, has_secret_index: bool) -> bool {
+        $ret (!has_secret_branch) && (!has_secret_index);
+    }
+}
+
+$struct: TcWatermarkPolicy {
+    uint32 high_pct;       # 80% default
+    uint32 low_pct;        # 40% default ($tc / ring / clone)
+    uint32 p2_back_pct;    # 30% default ($p2 channel backpressure)
+    uint32 ckpt_floor_ms;  # 250 ms floor
+    uint32 ckpt_bw_pct;    # 15% background cap
+}
+
+$impl: TcWatermarkPolicy {
+    $fn: default_policy() -> TcWatermarkPolicy {
+        $ret TcWatermarkPolicy {
+            high_pct:      80,
+            low_pct:       40,
+            p2_back_pct:   30,
+            ckpt_floor_ms: 250,
+            ckpt_bw_pct:   15
+        };
+    }
+}
+
+$struct: VbfExecStats {
+    ExecMode active_mode;
+    bool     native_enabled;
+    uint64   steps_executed;
+    uint64   gates_committed;
+    int64    exit_code;
+}
+
+# Tier-2 5-byte patchable nop site with W^X flip (0x0F 0x1F 0x44 0x00 0x00 <-> 0xE8 rel32)
+$struct: PatchableNopSite {
+    uint32 fn_uid;
+    uint64 site_addr;
+    uint8  b0;
+    uint8  b1;
+    uint8  b2;
+    uint8  b3;
+    uint8  b4;
+    bool   wx_writable;
+    bool   patched;
+    uint64 target_hook_addr;
+}
+
+$struct: EbrRetiredHookChain {
+    uint64 retired_epoch;
+    uint32 hook_count;
+    bool   reclaimed;
+}
+
+# Tier-0/1 HookChain, Tier-2 5-byte patchable nop W^X flip, Tier-3 EBR-retired HookChain
+$struct: TieredHookManager {
+    HookChain                  tier01_chain;
+    $list[PatchableNopSite]    tier2_nop_sites;
+    uint64                     tier3_ebr_epoch;
+    $list[EbrRetiredHookChain] tier3_ebr_retired;
+}
+
+$impl: TieredHookManager {
+    $fn: new() -> TieredHookManager {
+        $ret TieredHookManager {
+            tier01_chain:      HookChain::new(),
+            tier2_nop_sites:   $list[PatchableNopSite]::new(),
+            tier3_ebr_epoch:   1,
+            tier3_ebr_retired: $list[EbrRetiredHookChain]::new()
+        };
+    }
+
+    $fn: register_nop_site($cslf, fn_uid: uint32, site_addr: uint64) -> void {
+        $cslf.tier2_nop_sites.push(PatchableNopSite {
+            fn_uid:           fn_uid,
+            site_addr:        site_addr,
+            b0:               0x0F,
+            b1:               0x1F,
+            b2:               0x44,
+            b3:               0x00,
+            b4:               0x00,
+            wx_writable:      false,
+            patched:          false,
+            target_hook_addr: 0
+        });
+    }
+
+    $fn: patch_nop_hook($cslf, fn_uid: uint32, site_addr: uint64, hook_entry_addr: uint64) -> Result[bool, ExecEngineError] {
+        $if (site_addr == 0 || hook_entry_addr == 0) {
+            $ret Result[bool, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TC_CONFIG_INVALID);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.tier2_nop_sites.len()) {
+            $var: PatchableNopSite site <- $cslf.tier2_nop_sites[i];
+            $if (site.fn_uid == fn_uid && site.site_addr == site_addr) {
+                # W^X flip: RX -> RW -> patch 5-byte call rel32 -> RX
+                site.wx_writable <- true;
+                $var: int64 rel <- (hook_entry_addr as int64) - ((site_addr + 5) as int64);
+                $var: uint32 rel32 <- (rel as uint32);
+                site.b0 <- 0xE8;
+                site.b1 <- (rel32 & 0xFF) as uint8;
+                site.b2 <- ((rel32 >> 8) & 0xFF) as uint8;
+                site.b3 <- ((rel32 >> 16) & 0xFF) as uint8;
+                site.b4 <- ((rel32 >> 24) & 0xFF) as uint8;
+                site.patched <- true;
+                site.target_hook_addr <- hook_entry_addr;
+                site.wx_writable <- false;
+                $cslf.tier2_nop_sites[i] <- site;
+                $ret Result[bool, ExecEngineError]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $cslf.register_nop_site(fn_uid, site_addr);
+        $ret $cslf.patch_nop_hook(fn_uid, site_addr, hook_entry_addr);
+    }
+
+    $fn: unpatch_nop_hook($cslf, fn_uid: uint32, site_addr: uint64) -> Result[bool, ExecEngineError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.tier2_nop_sites.len()) {
+            $var: PatchableNopSite site <- $cslf.tier2_nop_sites[i];
+            $if (site.fn_uid == fn_uid && site.site_addr == site_addr) {
+                site.wx_writable <- true;
+                site.b0 <- 0x0F;
+                site.b1 <- 0x1F;
+                site.b2 <- 0x44;
+                site.b3 <- 0x00;
+                site.b4 <- 0x00;
+                site.patched <- false;
+                site.target_hook_addr <- 0;
+                site.wx_writable <- false;
+                $cslf.tier2_nop_sites[i] <- site;
+                $ret Result[bool, ExecEngineError]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TC_CONFIG_INVALID);
+    }
+
+    $fn: retire_tier3_hook_chain($cslf, hook_count: uint32) -> uint64 {
+        $cslf.tier3_ebr_epoch <- $cslf.tier3_ebr_epoch + 1;
+        $cslf.tier3_ebr_retired.push(EbrRetiredHookChain {
+            retired_epoch: $cslf.tier3_ebr_epoch,
+            hook_count:    hook_count,
+            reclaimed:     false
+        });
+        $var: uint64 i <- 0;
+        $while (i < $cslf.tier3_ebr_retired.len()) {
+            $var: EbrRetiredHookChain rec <- $cslf.tier3_ebr_retired[i];
+            $if (!rec.reclaimed && (rec.retired_epoch + 2) <= $cslf.tier3_ebr_epoch) {
+                rec.reclaimed <- true;
+                $cslf.tier3_ebr_retired[i] <- rec;
+            }
+            i <- i + 1;
+        }
+        $ret $cslf.tier3_ebr_epoch;
+    }
+}
+
+# vtable[-1] RTTI TypeInfo descriptor
+$struct: TypeInfo {
+    uint32 type_uid;
+    uint64 type_hash;
+    uint32 size_bytes;
+    uint16 align_bytes;
+    uint16 field_count;
+    bool   is_frozen;
+    str    type_name;
+}
+
+$struct: VtableWithRtti {
+    uint32        vtable_uid;
+    TypeInfo      rtti_slot_neg1;
+    $list[uint64] fn_slots;
+    bool          sealed_ro;
+}
+
+$impl: VtableWithRtti {
+    $fn: new(vtable_uid: uint32, rtti: TypeInfo) -> VtableWithRtti {
+        $ret VtableWithRtti {
+            vtable_uid:     vtable_uid,
+            rtti_slot_neg1: rtti,
+            fn_slots:       $list[uint64]::new(),
+            sealed_ro:      false
+        };
+    }
+
+    $fn: get_rtti($cslf) -> TypeInfo {
+        $ret $cslf.rtti_slot_neg1;
+    }
+
+    $fn: add_slot($cslf, fn_addr: uint64) -> Result[uint64, ExecEngineError] {
+        $if ($cslf.sealed_ro) {
+            $ret Result[uint64, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
+        }
+        $cslf.fn_slots.push(fn_addr);
+        $ret Result[uint64, ExecEngineError]::Ok($cslf.fn_slots.len());
+    }
+
+    $fn: seal($cslf) -> void {
+        $cslf.sealed_ro <- true;
+    }
+}
+
+$struct: VbfExecutor {
+    ExecMode             mode;
+    ExecModel            exec_model;
+    TcWatermarkPolicy    policy;
+    PipelineWaitlist     pipeline;
+    SyncGateLedger       gates;
+    HookTable            hooks;
+    TieredHookManager    tiered_hooks;
+    $list[VtableWithRtti] vtables;
+    WorkStealingPool     pool;
+    Option[PriorityKernelFabric] fabric;
+    uint64               sched_quantum_ns;
+    uint64               steal_threshold;
+    uint64               placements_routed;
+}
+
+$impl: VbfExecutor {
+    $fn: new(cli_mode: Option[ExecMode], exec_model: ExecModel) -> VbfExecutor {
+        $var: ExecMode m <- resolve_exec_mode(cli_mode, Option[ExecMode]::None, Option[ExecMode]::None);
+        $ret VbfExecutor {
+            mode:         m,
+            exec_model:   exec_model,
+            policy:       TcWatermarkPolicy::default_policy(),
+            pipeline:     PipelineWaitlist::new(),
+            gates:        SyncGateLedger::new(),
+            hooks:        HookTable::new(),
+            tiered_hooks: TieredHookManager::new(),
+            vtables:      $list[VtableWithRtti]::new(),
+            pool:         WorkStealingPool::new(4),
+            fabric:       Option[PriorityKernelFabric]::None,
+            sched_quantum_ns:  50000,
+            steal_threshold:   4,
+            placements_routed: 0
+        };
+    }
+
+    # Boots the priority fabric and syncs __exec_sched__/__exec_steal__ into the executor pool settings
+    $fn: attach_fabric($cslf, csprng_salt: uint64) -> Result[bool, DunderError] {
+        $match: boot_priority_fabric(csprng_salt) {
+            Result[PriorityKernelFabric, DunderError]::Err(e) => { $ret Result[bool, DunderError]::Err(e); },
+            Result[PriorityKernelFabric, DunderError]::Ok(f) => {
+                $cslf.sched_quantum_ns <- f.exec.quantum_ns;
+                $cslf.steal_threshold <- f.exec.steal_threshold;
+                $cslf.fabric <- Option[PriorityKernelFabric]::Some(f);
+                $ret Result[bool, DunderError]::Ok(true);
+            }
+        }
+    }
+
+    # MSB 0x03 dunder word -> priority fabric (O(1) by domain bank); Ring-0 sealed dunders trap for non-Ring-0 callers
+    $fn: dispatch_0x03_dunder($cslf, word64: uint64, arg0: uint64, arg1: uint64, caller_is_ring0: bool) -> Result[uint64, DunderError] {
+        $match: $cslf.fabric {
+            Option[PriorityKernelFabric]::None => { $ret Result[uint64, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER); },
+            Option[PriorityKernelFabric]::Some(f) => {
+                $var: Result[uint64, DunderError] r <- f.dispatch_dunder_word64(word64, arg0, arg1, caller_is_ring0);
+                $cslf.fabric <- Option[PriorityKernelFabric]::Some(f);
+                $ret r;
+            }
+        }
+    }
+
+    # Work-graph placement: __vctrl__ signs, __pipeline__ commits
+    $fn: place_work($cslf, work_node_id: uint64, prefer_gpu: bool) -> Result[uint64, DunderError] {
+        $match: $cslf.fabric {
+            Option[PriorityKernelFabric]::None => { $ret Result[uint64, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER); },
+            Option[PriorityKernelFabric]::Some(f) => {
+                $var: ComputePool pool <- ComputePool::CpuPool;
+                $if (prefer_gpu) { pool <- ComputePool::GpuQueue; }
+                $match: f.vctrl.route(work_node_id, pool) {
+                    Result[PlacementOrder, DunderError]::Err(e) => { $ret Result[uint64, DunderError]::Err(e); },
+                    Result[PlacementOrder, DunderError]::Ok(o) => {
+                        $cslf.placements_routed <- $cslf.placements_routed + 1;
+                        $cslf.fabric <- Option[PriorityKernelFabric]::Some(f);
+                        $ret Result[uint64, DunderError]::Ok(o.signature);
+                    }
+                }
+            }
+        }
+    }
+
+    $fn: route_and_enqueue_0x25($cslf, word64: uint64, qos_ring: uint8, slot: PipelineSlot) -> Result[uint64, ExecEngineError] {
+        $ret $cslf.pipeline.enqueue_kw_0x25(word64, qos_ring, slot);
+    }
+
+    # SYNC-GATE commit for .freeze()
+    $fn: commit_freeze($cslf, reg: ContainerRegistry, handle_id: uint64) -> Result[ContainerRegistry, ExecEngineError] {
+        $var: SyncGateResult gr <- $cslf.gates.commit_sync_op(SyncGateCommitKind::FreezeContainer, 1, 1);
+        $if (gr == SyncGateResult::Violation) {
+            $ret Result[ContainerRegistry, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
+        }
+        $if (gr == SyncGateResult::Busy) {
+            $ret Result[ContainerRegistry, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
+        }
+        $var: ContainerRegistry next_reg <- reg;
+        $match: next_reg.freeze(handle_id) {
+            Result[bool, _]::Err(_) => { $ret Result[ContainerRegistry, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP); },
+            Result[bool, _]::Ok(_)  => { $ret Result[ContainerRegistry, ExecEngineError]::Ok(next_reg); }
+        }
+    }
+
+    # SYNC-GATE commit for @piecewise.add / .chg / .rm
+    $fn: commit_piecewise_add($cslf, pw: PiecewiseDesc, lo: int64, hi: int64, target_fn_uid: uint32) -> Result[PiecewiseDesc, ExecEngineError] {
+        $var: SyncGateResult gr <- $cslf.gates.commit_sync_op(SyncGateCommitKind::PiecewiseMutate, 1, 1);
+        $if (gr != SyncGateResult::Committed) {
+            $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
+        }
+        $var: PiecewiseDesc next_pw <- pw;
+        $match: next_pw.add(lo, hi, target_fn_uid) {
+            Result[uint64, _]::Err(_) => { $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP); },
+            Result[uint64, _]::Ok(_)  => { $ret Result[PiecewiseDesc, ExecEngineError]::Ok(next_pw); }
+        }
+    }
+
+    $fn: commit_piecewise_chg($cslf, pw: PiecewiseDesc, idx: uint64, target_fn_uid: uint32) -> Result[PiecewiseDesc, ExecEngineError] {
+        $var: SyncGateResult gr <- $cslf.gates.commit_sync_op(SyncGateCommitKind::PiecewiseMutate, 1, 1);
+        $if (gr != SyncGateResult::Committed) {
+            $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
+        }
+        $var: PiecewiseDesc next_pw <- pw;
+        $match: next_pw.chg(idx, target_fn_uid) {
+            Result[uint64, _]::Err(_) => { $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP); },
+            Result[uint64, _]::Ok(_)  => { $ret Result[PiecewiseDesc, ExecEngineError]::Ok(next_pw); }
+        }
+    }
+
+    $fn: commit_piecewise_rm($cslf, pw: PiecewiseDesc, idx: uint64) -> Result[PiecewiseDesc, ExecEngineError] {
+        $var: SyncGateResult gr <- $cslf.gates.commit_sync_op(SyncGateCommitKind::PiecewiseMutate, 1, 1);
+        $if (gr != SyncGateResult::Committed) {
+            $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
+        }
+        $var: PiecewiseDesc next_pw <- pw;
+        $match: next_pw.rm(idx) {
+            Result[uint64, _]::Err(_) => { $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP); },
+            Result[uint64, _]::Ok(_)  => { $ret Result[PiecewiseDesc, ExecEngineError]::Ok(next_pw); }
+        }
+    }
+
+    # SYNC-GATE commit for $dfrag
+    $fn: commit_dfrag($cslf, epoch: uint64, moved_pages: uint32) -> Result[uint64, ExecEngineError] {
+        $var: SyncGateResult gr <- $cslf.gates.commit_sync_op(SyncGateCommitKind::DfragCompact, moved_pages, 1);
+        $if (gr == SyncGateResult::Violation) {
+            $ret Result[uint64, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
+        }
+        $if (gr == SyncGateResult::Busy) {
+            $ret Result[uint64, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
+        }
+        $ret Result[uint64, ExecEngineError]::Ok(epoch + 1);
+    }
+
+    # Free-only $vmem invariant guard (E8316 before syscall)
+    $fn: check_vmem_free_only($cslf, extent_reserved_by_vmem: bool) -> Result[bool, ExecEngineError] {
+        $if (!extent_reserved_by_vmem) {
+            $ret Result[bool, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_VMEM_NOT_FREE);
+        }
+        $ret Result[bool, ExecEngineError]::Ok(true);
+    }
+
+    $fn: execute_vbf_image($cslf, img: VbfVmImage, max_steps: uint64) -> Result[VbfExecStats, ExecEngineError] {
+        $var: VbfVmImage checked <- img;
+        $if (!checked.verified) {
+            $match: checked.verify_v10_12() {
+                Result[bool, _]::Err(_) => { $ret Result[VbfExecStats, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_VERIFY_FAILED); },
+                Result[bool, _]::Ok(_)  => {}
+            }
+        }
+        $var: bool nat_ok <- ($cslf.mode != ExecMode::Interpret) && vx_native_enable($cslf.hooks.dbg_active, max_steps);
+        $var: SyncGateResult gr <- $cslf.gates.execute_gate(SyncGateId::G01PipelineClaim, 16, 1);
+        $if (gr == SyncGateResult::Violation) {
+            $ret Result[VbfExecStats, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
+        }
+        $var: VbfVmEngine vm <- VbfVmEngine::new(checked);
+        $match: vm.run_until_ret(max_steps) {
+            Result[int64, _]::Err(_) => {
+                $ret Result[VbfExecStats, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP);
+            },
+            Result[int64, _]::Ok(rc) => {
+                $ret Result[VbfExecStats, ExecEngineError]::Ok(VbfExecStats {
+                    active_mode:     $cslf.mode,
+                    native_enabled:  nat_ok,
+                    steps_executed:  vm.steps,
+                    gates_committed: $cslf.gates.committed_count,
+                    exit_code:       rc
+                });
+            }
+        }
+    }
+}
+
+
+$export: $all;

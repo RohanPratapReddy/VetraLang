@@ -1,0 +1,1025 @@
+$lang: 6;
+# ============================================================================
+# VETRA CENTRAL COMPILER — STAGE 5: SEMANTIC ANALYZER
+# Location: vetra/vdk/tools/vetrac/compl/sema.vtra
+# Enforces: DFS DAG cycles (E9220), .vdep hash, visibility (ERR_MOD_501),
+#   bidirectional HM inference (int4..8k/uint4..16k/float4..16k/cmplx/$frac/
+#   $decimal/str/INST/GENI), $trait/$impl coherence, NLL borrow (E0382/E0502),
+#   $secret/@const_time (E9229), Phase-0 dunders (../ec/vpi, E0801..E0814),
+#   $stmac v2 (E4001), packs (E2113..E2118), and err.vrg 56-bit diagnostics.
+# ============================================================================
+
+$import: ./lex::{ CompileError, comp_error_to_vbf_word64 };
+$import: ./parse::{
+    ParsedUnit, StructDecl, ClsDecl, TraitDecl, ImplDecl, EnumDecl,
+    StmacDecl, FnDecl, ImportDecl, ExportDecl, FieldDecl, PackCheckEntry,
+    AliasKind, AliasDecl, DecoratorHookKind, DecoratorApp, DecoratorDecl,
+    ContainerMutOp, ContainerMutDecl
+};
+$import: ../../../kernels/priority/registry::{
+    Phase0DunderRegistry, Phase0DunderEntry, DunderError, DunderPrivScope,
+    is_legacy_banned_dunder
+};
+$import: ../ec/vpi::{
+    EngineControlError, DunderEvaluator, DunderControlRegistry,
+    BuildProfileConfig, BuildProfileKind
+};
+
+# ============================================================================
+# 1. DTYPE TIERS, HM TYPES, BORROW STATES & DIAGNOSTIC RECORDS (err.vrg 56-bit)
+# ============================================================================
+
+$enum: DtypeTier : uint8 {
+    D8_Byte    = 0,
+    D16_Tensor = 1,
+    D32_Full   = 2,
+    D64_Meta   = 3
+}
+
+$enum: HmTypeKind : uint8 {
+    TyVar      = 0,
+    TyInt      = 1,   # int4..int8k
+    TyUint     = 2,   # uint4..uint16k
+    TyFloat    = 3,   # float4..float16k
+    TyCmplx    = 4,   # cmplx
+    TyFrac     = 5,   # $frac
+    TyDecimal  = 6,   # $decimal
+    TyStr      = 7,   # str
+    TyBool     = 8,
+    TyVoid     = 9,
+    TyGeneric  = 10,  # INST / GENI
+    TyArr      = 11
+}
+
+$struct: HmType {
+    HmTypeKind kind;
+    uint16     bit_width;   # 4..16384
+    uint32     type_id;
+    str        name;
+    bool       is_secret;
+}
+
+$enum: BorrowState : uint8 {
+    Owned      = 0,
+    Moved      = 1,
+    SharedRef  = 2,
+    MutRef     = 3
+}
+
+$struct: BorrowSlot {
+    str         var_name;
+    BorrowState state;
+    uint32      active_shared;
+    uint32      scope_depth;
+}
+
+$enum: SymbolKind : uint8 {
+    Func   = 0,
+    Struct = 1,
+    Class  = 2,
+    Enum   = 3,
+    Stmac  = 4,
+    Trait  = 5
+}
+
+$struct: SymbolEntry {
+    str        name;
+    SymbolKind kind;
+    bool       is_strong;
+    bool       is_pub;
+    str        owner_mod;
+}
+
+$struct: ImportEdge {
+    str from_mod;
+    str to_mod;
+}
+
+$struct: DepNode {
+    str    mod_name;
+    uint64 vdep_hash64;
+}
+
+$struct: DiagnosticRecord {
+    CompileError err;
+    uint64       vrg_word64;
+    uint32       ns24;
+    uint32       line;
+    uint32       col;
+}
+
+$struct: SemaReport {
+    bool                     ok;
+    $list[CompileError]      errors;
+    $list[DiagnosticRecord]  diagnostics;
+    uint32                   checked_symbols;
+    uint64                   vdep_dag_hash64;
+    uint32                   resolved_aliases;
+    uint32                   overloads_count;
+    uint32                   woven_decorators;
+}
+
+# ============================================================================
+# 1B. STEP 2 TABLES: AliasTable, OverloadSet, DecoratorWeaver, ContainerModChecker
+# ============================================================================
+
+$const: uint32 SYF_OVERLOADED <- 0x0001;
+$const: uint16 DEC_HYGIENE_TAG <- 0x890A;
+
+$struct: AliasRecord {
+    AliasKind kind;
+    str       name;
+    str       canonical_target;
+    str       vmem_tier;
+    bool      is_pub;
+    str       owner_mod;
+}
+
+$struct: AliasTable {
+    $list[AliasRecord] entries;
+}
+
+$impl: AliasTable {
+    $fn: new() -> AliasTable {
+        $ret AliasTable { entries: $list[AliasRecord]::new() };
+    }
+
+    $fn: canonicalize_vmem_tier(target: str) -> str {
+        $if (target == "$vmem::l1" || target == "$vmem::D8") { $ret "D8_Byte"; }
+        $if (target == "$vmem::l2" || target == "$vmem::D16") { $ret "D16_Tensor"; }
+        $if (target == "$vmem::l3" || target == "$vmem::D32") { $ret "D32_Full"; }
+        $if (target == "$vmem::l4" || target == "$vmem::D64") { $ret "D64_Meta"; }
+        $ret target;
+    }
+
+    $fn: is_reserved_alias_word(name: str) -> bool {
+        $ret name == "$fn" || name == "$ret" || name == "return" || name == "$start"
+            || name == "$end" || name == "$var" || name == "$let" || name == "$if"
+            || name == "$while" || name == "$for" || name == "$loop" || name == "$match"
+            || name == "$struct" || name == "$cls" || name == "$enum" || name == "$trait"
+            || name == "$impl" || name == "$stmac";
+    }
+
+    $fn: is_dunder_anti_alias(name: str) -> bool {
+        $if (name.len() >= 5 && name.slice(0, 2) == "__" && name.slice(name.len() - 2, name.len()) == "__") {
+            $ret true;
+        }
+        $if (name.len() >= 2 && (name.slice(0, 2) == "$_" || name.slice(name.len() - 2, name.len()) == "_$")) {
+            $ret true;
+        }
+        $ret false;
+    }
+
+    $fn: has_cycle($cslf, start_name: str) -> bool {
+        $var: str cur <- start_name;
+        $var: uint32 steps <- 0;
+        $while (steps < 64) {
+            $var: bool found <- false;
+            $for (e in $cslf.entries) {
+                $if (e.name == cur) {
+                    $if (e.canonical_target == start_name) { $ret true; }
+                    cur <- e.canonical_target;
+                    found <- true;
+                    $break;
+                }
+            }
+            $if (!found) { $ret false; }
+            steps <- steps + 1;
+        }
+        $ret true;
+    }
+
+    $fn: register_alias($cslf, decl: AliasDecl, owner_mod: str) -> Result[bool, CompileError] {
+        $if (AliasTable::is_dunder_anti_alias(decl.name) || AliasTable::is_dunder_anti_alias(decl.target)) {
+            $ret Result[bool, CompileError]::Err(CompileError::E0804_DUNDER_ANTI_ALIAS);
+        }
+        $if (AliasTable::is_reserved_alias_word(decl.name)) {
+            $ret Result[bool, CompileError]::Err(CompileError::E0816_RESERVED_WORD_ALIAS);
+        }
+        $var: str canon <- AliasTable::canonicalize_vmem_tier(decl.target);
+        $for (e in $cslf.entries) {
+            $if (e.name == decl.name && e.owner_mod == owner_mod) {
+                $if (e.canonical_target != canon) {
+                    $ret Result[bool, CompileError]::Err(CompileError::ERR_MOD_003_AMBIGUOUS_ALIAS);
+                }
+                $ret Result[bool, CompileError]::Ok(true);
+            }
+        }
+        $cslf.entries.push(AliasRecord {
+            kind:             decl.kind,
+            name:             decl.name,
+            canonical_target: canon,
+            vmem_tier:        canon,
+            is_pub:           decl.is_pub,
+            owner_mod:        owner_mod
+        });
+        $if ($cslf.has_cycle(decl.name)) {
+            $cslf.entries.pop();
+            $ret Result[bool, CompileError]::Err(CompileError::E_ALIAS_CYCLE);
+        }
+        $ret Result[bool, CompileError]::Ok(true);
+    }
+
+    $fn: resolve_transparent($cslf, name: str) -> Result[str, CompileError] {
+        $var: str cur <- name;
+        $var: uint32 depth <- 0;
+        $while (depth < 64) {
+            $var: bool stepped <- false;
+            $for (e in $cslf.entries) {
+                $if (e.name == cur) {
+                    $if (e.kind == AliasKind::NominalNewtype) {
+                        $ret Result[str, CompileError]::Ok(cur);
+                    }
+                    cur <- e.canonical_target;
+                    stepped <- true;
+                    $break;
+                }
+            }
+            $if (!stepped) { $ret Result[str, CompileError]::Ok(cur); }
+            $if (cur == name) { $ret Result[str, CompileError]::Err(CompileError::E_ALIAS_CYCLE); }
+            depth <- depth + 1;
+        }
+        $ret Result[str, CompileError]::Err(CompileError::E_ALIAS_CYCLE);
+    }
+
+    $fn: check_nominal_assign($cslf, lhs_ty: str, rhs_ty: str) -> Result[bool, CompileError] {
+        $var: bool lhs_nom <- false;
+        $var: bool rhs_nom <- false;
+        $for (e in $cslf.entries) {
+            $if (e.kind == AliasKind::NominalNewtype) {
+                $if (e.name == lhs_ty) { lhs_nom <- true; }
+                $if (e.name == rhs_ty) { rhs_nom <- true; }
+            }
+        }
+        $if ((lhs_nom || rhs_nom) && lhs_ty != rhs_ty) {
+            $ret Result[bool, CompileError]::Err(CompileError::E0401_TYPE_MISMATCH);
+        }
+        $ret Result[bool, CompileError]::Ok(true);
+    }
+}
+
+$struct: OverloadEntry {
+    str        name;
+    str        mangled_name;
+    str        receiver_ty;
+    $list[str] arg_tys;
+    str        ret_ty;
+    uint64     type_head64;
+    str        version_tag;
+    bool       is_operator;
+    str        operator_tok;
+    uint32     flags;
+}
+
+$struct: OverloadSet {
+    $list[OverloadEntry] entries;
+}
+
+$impl: OverloadSet {
+    $fn: new() -> OverloadSet {
+        $ret OverloadSet { entries: $list[OverloadEntry]::new() };
+    }
+
+    $fn: compute_type_head64(arg_tys: &$list[str]) -> uint64 {
+        $var: uint64 h <- 0xCBF2_9CE4_8422_2325;
+        $for (a in arg_tys) {
+            $var: uint64 i <- 0;
+            $while (i < a.len()) {
+                h <- (h ^ ((i + 1) * 37)) * 0x0100_0000_01B3;
+                i <- i + 1;
+            }
+            h <- (h ^ 0xFF) * 0x0100_0000_01B3;
+        }
+        $ret h;
+    }
+
+    $fn: mangle_overload_name(name: str, arg_tys: &$list[str]) -> str {
+        $if (arg_tys.len() == 0) { $ret name; }
+        $var: str out <- name;
+        $for (a in arg_tys) {
+            out <- out + "__" + a;
+        }
+        $ret out;
+    }
+
+    $fn: is_valid_operator_tok(tok: str) -> bool {
+        $ret tok == "\"+\"" || tok == "\"-\"" || tok == "\"*\"" || tok == "\"/\""
+            || tok == "\"//\"" || tok == "\"%\"" || tok == "\"/*\"" || tok == "\"*/\""
+            || tok == "\"**\"" || tok == "\"<=>\"" || tok == "\"==\"" || tok == "\"!=\""
+            || tok == "\"<\"" || tok == "\"<=\"" || tok == "\">\"" || tok == "\">=\""
+            || tok == "\"<&->\"" || tok == "\"<-&>\"" || tok == "\"@*\"" || tok == "\"@@\""
+            || tok == "\"*@\"" || tok == "\"%*\"" || tok == "\"|>\"" || tok == "\"||>\""
+            || tok == "\"<|>\"";
+    }
+
+    $fn: register_fn($cslf, fn_d: FnDecl, receiver_ty: str) -> Result[OverloadEntry, CompileError] {
+        $if (fn_d.is_operator && fn_d.operator_tok != "" && (!OverloadSet::is_valid_operator_tok(fn_d.operator_tok))) {
+            $ret Result[OverloadEntry, CompileError]::Err(CompileError::E0815_INVALID_OPERATOR_OVERLOAD);
+        }
+        $var: $list[str] atys <- $list[str]::new();
+        $for (p in fn_d.params) {
+            $if (!p.is_cslf) { atys.push(p.ty.name); }
+        }
+        $var: uint64 thead <- OverloadSet::compute_type_head64(&atys);
+        $var: str mangled <- OverloadSet::mangle_overload_name(fn_d.name, &atys);
+        $var: uint32 fl <- 0;
+        $if (fn_d.is_overload) { fl <- fl | SYF_OVERLOADED; }
+
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].name == fn_d.name && $cslf.entries[i].receiver_ty == receiver_ty) {
+                fl <- fl | SYF_OVERLOADED;
+                $cslf.entries[i].flags <- $cslf.entries[i].flags | SYF_OVERLOADED;
+                $if ($cslf.entries[i].type_head64 == thead && $cslf.entries[i].version_tag == fn_d.version_tag && (!fn_d.is_override)) {
+                    $ret Result[OverloadEntry, CompileError]::Err(CompileError::ERR_OOP_018_OVERLOAD_CONFLICT);
+                }
+            }
+            i <- i + 1;
+        }
+
+        $var: OverloadEntry ent <- OverloadEntry {
+            name:         fn_d.name,
+            mangled_name: mangled,
+            receiver_ty:  receiver_ty,
+            arg_tys:      atys,
+            ret_ty:       fn_d.ret_ty.name,
+            type_head64:  thead,
+            version_tag:  fn_d.version_tag,
+            is_operator:  fn_d.is_operator,
+            operator_tok: fn_d.operator_tok,
+            flags:        fl
+        };
+        $cslf.entries.push(ent);
+        $ret Result[OverloadEntry, CompileError]::Ok(ent);
+    }
+
+    $fn: resolve_ufcs($cslf, receiver_ty: str, name: str, arg_tys: &$list[str], struct_fields: &$list[str]) -> Result[OverloadEntry, CompileError] {
+        # Field-first rule
+        $for (sf in struct_fields) {
+            $if (sf == name) {
+                $ret Result[OverloadEntry, CompileError]::Err(CompileError::E0401_TYPE_MISMATCH);
+            }
+        }
+        $var: uint64 thead <- OverloadSet::compute_type_head64(arg_tys);
+        $var: $list[OverloadEntry] exact <- $list[OverloadEntry]::new();
+        $var: $list[OverloadEntry] auto_ref <- $list[OverloadEntry]::new();
+        $for (e in $cslf.entries) {
+            $if (e.name == name) {
+                $if (e.receiver_ty == receiver_ty && e.type_head64 == thead) {
+                    exact.push(e);
+                } $else $if ((e.receiver_ty == ("&" + receiver_ty) || ("&" + e.receiver_ty) == receiver_ty) && e.type_head64 == thead) {
+                    auto_ref.push(e);
+                }
+            }
+        }
+        $if (exact.len() == 1) { $ret Result[OverloadEntry, CompileError]::Ok(exact[0]); }
+        $if (exact.len() > 1) { $ret Result[OverloadEntry, CompileError]::Err(CompileError::ERR_OOP_019_AMBIGUOUS_CALL); }
+        $if (auto_ref.len() == 1) { $ret Result[OverloadEntry, CompileError]::Ok(auto_ref[0]); }
+        $if (auto_ref.len() > 1) { $ret Result[OverloadEntry, CompileError]::Err(CompileError::ERR_OOP_019_AMBIGUOUS_CALL); }
+        $ret Result[OverloadEntry, CompileError]::Err(CompileError::ERR_COMP_LINK_UNDEFINED_SYMBOL);
+    }
+}
+
+$enum: DecoratorStage : uint8 {
+    Resolve   = 0,
+    Typecheck = 1,
+    Flatten   = 2,
+    Monomorph = 3
+}
+
+$struct: WeaveRecord {
+    str            target_name;
+    str            decorator_name;
+    DecoratorStage stage;
+    uint16         hygiene_tag;
+    uint32         stack_pos;
+    str            mangled_wrapper;
+}
+
+$struct: DecoratorWeaver {
+    $list[DecoratorDecl] decls;
+    $list[WeaveRecord]   woven;
+}
+
+$impl: DecoratorWeaver {
+    $fn: new() -> DecoratorWeaver {
+        $ret DecoratorWeaver {
+            decls: $list[DecoratorDecl]::new(),
+            woven: $list[WeaveRecord]::new()
+        };
+    }
+
+    $fn: register_dec($cslf, d: DecoratorDecl) -> Result[bool, CompileError] {
+        $if (d.proceed_count > 1) {
+            $ret Result[bool, CompileError]::Err(CompileError::E14063_PROCEED_MULTI_SHOT);
+        }
+        $for (ex in $cslf.decls) {
+            $if (ex.name == d.name) {
+                $ret Result[bool, CompileError]::Err(CompileError::E_DEC_CYCLE_DETECTED);
+            }
+        }
+        $cslf.decls.push(d);
+        $ret Result[bool, CompileError]::Ok(true);
+    }
+
+    $fn: weave_target($cslf, target_name: str, target_kind: str, apps: &$list[DecoratorApp]) -> Result[$list[WeaveRecord], CompileError] {
+        $if (apps.len() > 64) {
+            $ret Result[$list[WeaveRecord], CompileError]::Err(CompileError::ERR_OOP_020_DEC_TARGET_INVALID);
+        }
+        $var: $list[WeaveRecord] out <- $list[WeaveRecord]::new();
+        $if (apps.len() == 0) { $ret Result[$list[WeaveRecord], CompileError]::Ok(out); }
+
+        # Stage 1 & 2: RESOLVE & TYPECHECK
+        $var: uint32 mixin_count <- 0;
+        $for (ap in apps) {
+            $if (ap.name == target_name) {
+                $ret Result[$list[WeaveRecord], CompileError]::Err(CompileError::E_DEC_CYCLE_DETECTED);
+            }
+            $for (dd in $cslf.decls) {
+                $if (dd.name == ap.name) {
+                    $for (hk in dd.hooks) {
+                        $if (hk == DecoratorHookKind::MixFields || hk == DecoratorHookKind::MixMethods) {
+                            mixin_count <- mixin_count + 1;
+                        }
+                    }
+                    $if (dd.targets.len() > 0) {
+                        $var: bool ok_t <- false;
+                        $for (tg in dd.targets) {
+                            $if (tg == target_kind || tg == "*") { ok_t <- true; }
+                        }
+                        $if (!ok_t) {
+                            $ret Result[$list[WeaveRecord], CompileError]::Err(CompileError::ERR_OOP_020_DEC_TARGET_INVALID);
+                        }
+                    }
+                }
+            }
+        }
+        $if (mixin_count > 1) {
+            $ret Result[$list[WeaveRecord], CompileError]::Err(CompileError::E_DEC_MIXIN_COLLISION);
+        }
+
+        # Stage 3 & 4: FLATTEN (bottom-up stacking) -> MONOMORPH (hygiene 0x890A)
+        $var: uint64 idx <- apps.len();
+        $while (idx > 0) {
+            idx <- idx - 1;
+            $var: DecoratorApp ap <- apps[idx];
+            $var: WeaveRecord wr <- WeaveRecord {
+                target_name:     target_name,
+                decorator_name:  ap.name,
+                stage:           DecoratorStage::Monomorph,
+                hygiene_tag:     DEC_HYGIENE_TAG,
+                stack_pos:       idx as uint32,
+                mangled_wrapper: target_name + "__dec_" + ap.name
+            };
+            $cslf.woven.push(wr);
+            out.push(wr);
+        }
+        $ret Result[$list[WeaveRecord], CompileError]::Ok(out);
+    }
+}
+
+$struct: PiecewiseDomain {
+    str   name;
+    int64 lo;
+    int64 hi;
+}
+
+$struct: ContainerModChecker {
+    $list[str]             frozen_targets;
+    $list[PiecewiseDomain] pw_domains;
+}
+
+$impl: ContainerModChecker {
+    $fn: new() -> ContainerModChecker {
+        $ret ContainerModChecker {
+            frozen_targets: $list[str]::new(),
+            pw_domains:     $list[PiecewiseDomain]::new()
+        };
+    }
+
+    $fn: mark_frozen($cslf, name: str) -> void {
+        $cslf.frozen_targets.push(name);
+    }
+
+    $fn: check_mut($cslf, m: ContainerMutDecl) -> Result[bool, CompileError] {
+        $if (m.is_frozen) {
+            $ret Result[bool, CompileError]::Err(CompileError::E2111_FROZEN_MUTATION);
+        }
+        $for (ft in $cslf.frozen_targets) {
+            $if (ft == m.target_name) {
+                $ret Result[bool, CompileError]::Err(CompileError::E2111_FROZEN_MUTATION);
+            }
+        }
+        $if (m.container_kind == "@param") {
+            $if (m.target_name == "") {
+                $ret Result[bool, CompileError]::Err(CompileError::E6001_PARAM_UNKNOWN);
+            }
+            $if (m.field_or_key == "" && m.op != ContainerMutOp::Rm) {
+                $ret Result[bool, CompileError]::Err(CompileError::E6002_PARAM_TYPE_MISMATCH);
+            }
+        }
+        $if (m.container_kind == "@piecewise") {
+            $if (m.target_name == "") {
+                $ret Result[bool, CompileError]::Err(CompileError::E_PW_EMPTY_DOMAIN);
+            }
+            $for (pd in $cslf.pw_domains) {
+                $if (pd.name == m.target_name && m.op == ContainerMutOp::Add) {
+                    $ret Result[bool, CompileError]::Err(CompileError::E_PW_NON_DISJOINT);
+                }
+            }
+            $if (m.op == ContainerMutOp::Add) {
+                $cslf.pw_domains.push(PiecewiseDomain { name: m.target_name, lo: 0, hi: 1 });
+            }
+        }
+        $ret Result[bool, CompileError]::Ok(true);
+    }
+
+    $fn: check_oop_markers($cslf, f: FnDecl) -> Result[bool, CompileError] {
+        $if (f.name == "$obj" && (!f.is_method)) {
+            $ret Result[bool, CompileError]::Err(CompileError::E2108_OBJ_INVALID);
+        }
+        $if (f.name == "$ins" && (!f.is_method)) {
+            $ret Result[bool, CompileError]::Err(CompileError::E2109_INS_INVALID);
+        }
+        $if (f.is_callable && f.ret_ty.name == "") {
+            $ret Result[bool, CompileError]::Err(CompileError::E2110_CALLABLE_SIGNATURE);
+        }
+        $ret Result[bool, CompileError]::Ok(true);
+    }
+}
+
+# ============================================================================
+# 2. SEMANTIC ANALYZER ENGINE
+# ============================================================================
+
+$fn: _fnv64_str(s: str) -> uint64 {
+    $var: uint64 h <- 0xCBF2_9CE4_8422_2325;
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        h <- (h ^ ((i + 1) * 31)) * 0x0100_0000_01B3;
+        i <- i + 1;
+    }
+    $ret h;
+}
+
+$fn: classify_hm_type(name: str) -> HmType {
+    $if (name == "int4" || name == "int8" || name == "int16" || name == "int32" || name == "int64" || name == "int128" || name == "int8k") {
+        $var: uint16 w <- 64;
+        $if (name == "int4") { w <- 4; }
+        $else $if (name == "int8") { w <- 8; }
+        $else $if (name == "int16") { w <- 16; }
+        $else $if (name == "int32") { w <- 32; }
+        $else $if (name == "int128") { w <- 128; }
+        $else $if (name == "int8k") { w <- 8192; }
+        $ret HmType { kind: HmTypeKind::TyInt, bit_width: w, type_id: 1, name: name, is_secret: false };
+    }
+    $if (name == "uint4" || name == "uint8" || name == "uint16" || name == "uint32" || name == "uint64" || name == "uint128" || name == "uint16k") {
+        $var: uint16 uw <- 64;
+        $if (name == "uint4") { uw <- 4; }
+        $else $if (name == "uint8") { uw <- 8; }
+        $else $if (name == "uint16") { uw <- 16; }
+        $else $if (name == "uint32") { uw <- 32; }
+        $else $if (name == "uint128") { uw <- 128; }
+        $else $if (name == "uint16k") { uw <- 16384; }
+        $ret HmType { kind: HmTypeKind::TyUint, bit_width: uw, type_id: 2, name: name, is_secret: false };
+    }
+    $if (name == "float4" || name == "float8" || name == "float16" || name == "float32" || name == "float64" || name == "float16k") {
+        $var: uint16 fw <- 64;
+        $if (name == "float4") { fw <- 4; }
+        $else $if (name == "float8") { fw <- 8; }
+        $else $if (name == "float16") { fw <- 16; }
+        $else $if (name == "float32") { fw <- 32; }
+        $else $if (name == "float16k") { fw <- 16384; }
+        $ret HmType { kind: HmTypeKind::TyFloat, bit_width: fw, type_id: 3, name: name, is_secret: false };
+    }
+    $if (name == "cmplx") { $ret HmType { kind: HmTypeKind::TyCmplx, bit_width: 128, type_id: 4, name: name, is_secret: false }; }
+    $if (name == "$frac") { $ret HmType { kind: HmTypeKind::TyFrac, bit_width: 128, type_id: 5, name: name, is_secret: false }; }
+    $if (name == "$decimal") { $ret HmType { kind: HmTypeKind::TyDecimal, bit_width: 128, type_id: 6, name: name, is_secret: false }; }
+    $if (name == "str") { $ret HmType { kind: HmTypeKind::TyStr, bit_width: 128, type_id: 7, name: name, is_secret: false }; }
+    $if (name == "bool") { $ret HmType { kind: HmTypeKind::TyBool, bit_width: 1, type_id: 8, name: name, is_secret: false }; }
+    $if (name == "void") { $ret HmType { kind: HmTypeKind::TyVoid, bit_width: 0, type_id: 9, name: name, is_secret: false }; }
+    $ret HmType { kind: HmTypeKind::TyGeneric, bit_width: 64, type_id: 10, name: name, is_secret: false };
+}
+
+$fn: unify_hm_types(a: HmType, b: HmType) -> Result[HmType, CompileError] {
+    $if (a.kind == HmTypeKind::TyVar) { $ret Result[HmType, CompileError]::Ok(b); }
+    $if (b.kind == HmTypeKind::TyVar) { $ret Result[HmType, CompileError]::Ok(a); }
+    $if (a.kind == b.kind && a.bit_width == b.bit_width) {
+        $ret Result[HmType, CompileError]::Ok(a);
+    }
+    $ret Result[HmType, CompileError]::Err(CompileError::ERR_COMP_IR_VERIFY_FAILED);
+}
+
+$struct: SemanticAnalyzer {
+    BuildProfileConfig  profile;
+    DunderEvaluator     phase0;
+    $list[SymbolEntry]  symbols;
+    $list[ImportEdge]   import_edges;
+    $list[DepNode]      dep_nodes;
+    $list[BorrowSlot]   borrows;
+    AliasTable          alias_table;
+    OverloadSet         overload_set;
+    DecoratorWeaver     dec_weaver;
+    ContainerModChecker container_chk;
+    uint32              diag_ns24;
+}
+
+$impl: SemanticAnalyzer {
+    $fn: new(prof: BuildProfileKind) -> SemanticAnalyzer {
+        $ret SemanticAnalyzer {
+            profile:       BuildProfileConfig::resolve(prof, 6),
+            phase0:        DunderEvaluator::new(),
+            symbols:       $list[SymbolEntry]::new(),
+            import_edges:  $list[ImportEdge]::new(),
+            dep_nodes:     $list[DepNode]::new(),
+            borrows:       $list[BorrowSlot]::new(),
+            alias_table:   AliasTable::new(),
+            overload_set:  OverloadSet::new(),
+            dec_weaver:    DecoratorWeaver::new(),
+            container_chk: ContainerModChecker::new(),
+            diag_ns24:     1
+        };
+    }
+
+    $fn: emit_diag($cslf, errs: &mut $list[CompileError], diags: &mut $list[DiagnosticRecord], err: CompileError, line: uint32, col: uint32) -> void {
+        errs.push(err);
+        diags.push(DiagnosticRecord {
+            err:        err,
+            vrg_word64: comp_error_to_vbf_word64(err, $cslf.diag_ns24),
+            ns24:       $cslf.diag_ns24,
+            line:       line,
+            col:        col
+        });
+    }
+
+    $fn: add_symbol($cslf, name: str, kind: SymbolKind, is_strong: bool, is_pub: bool, owner_mod: str) -> Result[bool, CompileError] {
+        $if (name == "$start" || name == "$end") {
+            $ret Result[bool, CompileError]::Err(CompileError::E0814_RESERVED_BYTECODE_MARKER);
+        }
+        $for (s in $cslf.symbols) {
+            $if (s.name == name && s.is_strong && is_strong) {
+                $ret Result[bool, CompileError]::Err(CompileError::ERR_COMP_LINK_DUPLICATE_SYMBOL);
+            }
+        }
+        $cslf.symbols.push(SymbolEntry { name: name, kind: kind, is_strong: is_strong, is_pub: is_pub, owner_mod: owner_mod });
+        $ret Result[bool, CompileError]::Ok(true);
+    }
+
+    $fn: check_visibility($cslf, name: str, caller_mod: str) -> Result[bool, CompileError] {
+        $for (s in $cslf.symbols) {
+            $if (s.name == name) {
+                $if ((!s.is_pub) && s.owner_mod != caller_mod) {
+                    $ret Result[bool, CompileError]::Err(CompileError::ERR_MOD_501_VISIBILITY);
+                }
+                $ret Result[bool, CompileError]::Ok(true);
+            }
+        }
+        $ret Result[bool, CompileError]::Ok(true);
+    }
+
+    $fn: add_import_edge($cslf, from_mod: str, to_mod: str) -> Result[bool, CompileError] {
+        $if (from_mod == to_mod) {
+            $ret Result[bool, CompileError]::Err(CompileError::ERR_COMP_DAG_CYCLE);
+        }
+        $cslf.import_edges.push(ImportEdge { from_mod: from_mod, to_mod: to_mod });
+        $if ($cslf.has_import_cycle()) {
+            $cslf.import_edges.pop();
+            $ret Result[bool, CompileError]::Err(CompileError::ERR_COMP_DAG_CYCLE);
+        }
+        $ret Result[bool, CompileError]::Ok(true);
+    }
+
+    # Full 3-color DFS cycle detection (0=unvisited, 1=visiting, 2=visited)
+    $fn: has_import_cycle($cslf) -> bool {
+        $var: $list[str] nodes <- $list[str]::new();
+        $for (e in $cslf.import_edges) {
+            $var: bool f_seen <- false;
+            $var: bool t_seen <- false;
+            $for (n in nodes) {
+                $if (n == e.from_mod) { f_seen <- true; }
+                $if (n == e.to_mod) { t_seen <- true; }
+            }
+            $if (!f_seen) { nodes.push(e.from_mod); }
+            $if (!t_seen) { nodes.push(e.to_mod); }
+        }
+        $var: $list[uint8] color <- $list[uint8]::new();
+        $var: uint64 i <- 0;
+        $while (i < nodes.len()) { color.push(0); i <- i + 1; }
+
+        $var: uint64 start <- 0;
+        $while (start < nodes.len()) {
+            $if (color[start] == 0) {
+                $var: $list[uint64] stack <- $list[uint64]::new();
+                $var: $list[uint64] edge_idx <- $list[uint64]::new();
+                stack.push(start);
+                edge_idx.push(0);
+                color[start] <- 1;
+                $while (stack.len() > 0) {
+                    $var: uint64 top_pos <- stack.len() - 1;
+                    $var: uint64 u <- stack[top_pos];
+                    $var: uint64 ei <- edge_idx[top_pos];
+                    $var: bool pushed <- false;
+                    $while (ei < $cslf.import_edges.len()) {
+                        $var: ImportEdge ed <- $cslf.import_edges[ei];
+                        ei <- ei + 1;
+                        $if (ed.from_mod == nodes[u]) {
+                            $var: uint64 v <- 0;
+                            $while (v < nodes.len() && nodes[v] != ed.to_mod) { v <- v + 1; }
+                            $if (v < nodes.len()) {
+                                $if (color[v] == 1) { $ret true; }
+                                $if (color[v] == 0) {
+                                    edge_idx[top_pos] <- ei;
+                                    color[v] <- 1;
+                                    stack.push(v);
+                                    edge_idx.push(0);
+                                    pushed <- true;
+                                    $break;
+                                }
+                            }
+                        }
+                    }
+                    $if (!pushed) {
+                        color[u] <- 2;
+                        stack.pop();
+                        edge_idx.pop();
+                    }
+                }
+            }
+            start <- start + 1;
+        }
+        $ret false;
+    }
+
+    $fn: compute_vdep_hash64($cslf) -> uint64 {
+        $var: uint64 h <- 0xCBF2_9CE4_8422_2325;
+        $for (e in $cslf.import_edges) {
+            h <- (h ^ _fnv64_str(e.from_mod) ^ _fnv64_str(e.to_mod)) * 0x0100_0000_01B3;
+        }
+        $for (dn in $cslf.dep_nodes) {
+            h <- (h ^ dn.vdep_hash64) * 0x0100_0000_01B3;
+        }
+        $ret h;
+    }
+
+    # NLL borrow state transitions (E0382 use-after-move, E0502 conflicting borrow)
+    $fn: nll_borrow($cslf, var_name: str, is_mut: bool, is_move: bool) -> Result[bool, CompileError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.borrows.len()) {
+            $if ($cslf.borrows[i].var_name == var_name) {
+                $var: BorrowSlot bs <- $cslf.borrows[i];
+                $if (bs.state == BorrowState::Moved) {
+                    $ret Result[bool, CompileError]::Err(CompileError::E0382_USE_AFTER_MOVE);
+                }
+                $if (is_move) {
+                    $if (bs.state == BorrowState::SharedRef || bs.state == BorrowState::MutRef) {
+                        $ret Result[bool, CompileError]::Err(CompileError::E0502_BORROW_CONFLICT);
+                    }
+                    bs.state <- BorrowState::Moved;
+                    $cslf.borrows[i] <- bs;
+                    $ret Result[bool, CompileError]::Ok(true);
+                }
+                $if (is_mut) {
+                    $if (bs.state == BorrowState::SharedRef || bs.state == BorrowState::MutRef) {
+                        $ret Result[bool, CompileError]::Err(CompileError::E0502_BORROW_CONFLICT);
+                    }
+                    bs.state <- BorrowState::MutRef;
+                    $cslf.borrows[i] <- bs;
+                    $ret Result[bool, CompileError]::Ok(true);
+                }
+                $if (bs.state == BorrowState::MutRef) {
+                    $ret Result[bool, CompileError]::Err(CompileError::E0502_BORROW_CONFLICT);
+                }
+                bs.state <- BorrowState::SharedRef;
+                bs.active_shared <- bs.active_shared + 1;
+                $cslf.borrows[i] <- bs;
+                $ret Result[bool, CompileError]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $var: BorrowState init_st <- BorrowState::SharedRef;
+        $if (is_move) { init_st <- BorrowState::Moved; }
+        $else $if (is_mut) { init_st <- BorrowState::MutRef; }
+        $cslf.borrows.push(BorrowSlot { var_name: var_name, state: init_st, active_shared: 1, scope_depth: 0 });
+        $ret Result[bool, CompileError]::Ok(true);
+    }
+
+    # E4001: every $stmac state must correspond to an individual $struct: $state_*
+    $fn: verify_stmac_e4001($cslf, unit: ParsedUnit) -> bool {
+        $for (sm in unit.stmacs) {
+            $for (st_name in sm.state_refs) {
+                $var: bool found <- false;
+                $for (s in unit.structs) {
+                    $if (s.name == st_name && s.is_stmac_state) {
+                        found <- true;
+                        $break;
+                    }
+                }
+                $if (!found) { $ret false; }
+            }
+        }
+        $ret true;
+    }
+
+    # $trait / $impl coherence check: duplicate impls for same (trait, target)
+    $fn: check_trait_coherence($cslf, unit: ParsedUnit) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < unit.impls.len()) {
+            $var: uint64 j <- i + 1;
+            $while (j < unit.impls.len()) {
+                $if (unit.impls[i].trait_name != ""
+                    && unit.impls[i].trait_name == unit.impls[j].trait_name
+                    && unit.impls[i].target_name == unit.impls[j].target_name) {
+                    $ret false;
+                }
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+
+    # E0807 legacy ban, E0805 unregistered, E0806 inner length > 60, E0808 user mutation of Ring-0 sealed dunders
+    $fn: validate_phase0_dunder($cslf, dunder_name: str) -> Result[bool, CompileError] {
+        $if (is_legacy_banned_dunder(dunder_name)) {
+            $ret Result[bool, CompileError]::Err(CompileError::E0807_DUNDER_LEGACY_BANNED);
+        }
+        $if (dunder_name.len() > 64) {
+            $ret Result[bool, CompileError]::Err(CompileError::E0806_DUNDER_TOO_LONG);
+        }
+        $var: Phase0DunderRegistry reg <- Phase0DunderRegistry::new_closed();
+        $match: reg.find_by_name(dunder_name) {
+            Result[Phase0DunderEntry, DunderError]::Err(_) => {
+                $ret Result[bool, CompileError]::Err(CompileError::E0805_DUNDER_UNREGISTERED);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(ent) => {
+                $if (ent.priv_scope == DunderPrivScope::Ring0Sealed) {
+                    $ret Result[bool, CompileError]::Err(CompileError::E0808_DUNDER_RING0_MUTATION);
+                }
+                $ret Result[bool, CompileError]::Ok(true);
+            }
+        }
+    }
+
+    $fn: analyze_module($cslf, unit: ParsedUnit, require_main: bool) -> SemaReport {
+        $var: $list[CompileError] errs <- $list[CompileError]::new();
+        $var: $list[DiagnosticRecord] diags <- $list[DiagnosticRecord]::new();
+        $var: bool has_main <- false;
+        $var: str cur_mod <- "root";
+        $if (unit.modules.len() > 0) { cur_mod <- unit.modules[0].name; }
+
+        $for (pe in unit.parse_errors) {
+            $cslf.emit_diag(&mut errs, &mut diags, pe, 1, 1);
+        }
+
+        $for (dn in unit.phase0_dunders) {
+            $match: $cslf.validate_phase0_dunder(dn) {
+                Result[bool, CompileError]::Err(e) => { $cslf.emit_diag(&mut errs, &mut diags, e, 1, 1); },
+                Result[bool, CompileError]::Ok(_)  => {}
+            }
+        }
+
+        $for (imp in unit.imports) {
+            $if ($cslf.add_import_edge(cur_mod, imp.path).is_err()) {
+                $cslf.emit_diag(&mut errs, &mut diags, CompileError::ERR_COMP_DAG_CYCLE, imp.span.line, imp.span.col);
+            }
+            $for (al in imp.aliases) {
+                $var: AliasDecl imp_al <- AliasDecl {
+                    kind:           AliasKind::SymbolAlias,
+                    name:           al.alias_name,
+                    generic_params: $list[str]::new(),
+                    target:         al.orig_name,
+                    is_pub:         false,
+                    span:           imp.span
+                };
+                $match: $cslf.alias_table.register_alias(imp_al, cur_mod) {
+                    Result[bool, CompileError]::Err(e) => { $cslf.emit_diag(&mut errs, &mut diags, e, imp.span.line, imp.span.col); },
+                    Result[bool, CompileError]::Ok(_)  => {}
+                }
+            }
+        }
+
+        $for (al in unit.aliases) {
+            $for (ex in $cslf.symbols) {
+                $if (ex.name == al.name) {
+                    $cslf.emit_diag(&mut errs, &mut diags, CompileError::WARN_MOD_403_SHADOW_ALIAS, al.span.line, al.span.col);
+                    $break;
+                }
+            }
+            $match: $cslf.alias_table.register_alias(al, cur_mod) {
+                Result[bool, CompileError]::Err(e) => { $cslf.emit_diag(&mut errs, &mut diags, e, al.span.line, al.span.col); },
+                Result[bool, CompileError]::Ok(_)  => {}
+            }
+        }
+
+        $for (dec in unit.decorators) {
+            $match: $cslf.dec_weaver.register_dec(dec) {
+                Result[bool, CompileError]::Err(e) => { $cslf.emit_diag(&mut errs, &mut diags, e, dec.span.line, dec.span.col); },
+                Result[bool, CompileError]::Ok(_)  => {}
+            }
+        }
+
+        $for (f in unit.functions) {
+            $if (f.name == "main" || f.name == "$main") { has_main <- true; }
+            $if (f.uses_secret && (!f.is_const_time)) {
+                $cslf.emit_diag(&mut errs, &mut diags, CompileError::ERR_COMP_CT_VIOLATION, f.span.line, f.span.col);
+            }
+            $match: $cslf.container_chk.check_oop_markers(f) {
+                Result[bool, CompileError]::Err(e) => { $cslf.emit_diag(&mut errs, &mut diags, e, f.span.line, f.span.col); },
+                Result[bool, CompileError]::Ok(_)  => {}
+            }
+            $var: HmType _rt <- classify_hm_type(f.ret_ty.name);
+            $match: $cslf.overload_set.register_fn(f, "") {
+                Result[OverloadEntry, CompileError]::Err(e) => {
+                    $cslf.emit_diag(&mut errs, &mut diags, e, f.span.line, f.span.col);
+                },
+                Result[OverloadEntry, CompileError]::Ok(oe) => {
+                    $if ((oe.flags & SYF_OVERLOADED) == 0) {
+                        $if ($cslf.add_symbol(f.name, SymbolKind::Func, true, f.is_pub, cur_mod).is_err()) {
+                            $cslf.emit_diag(&mut errs, &mut diags, CompileError::ERR_COMP_LINK_DUPLICATE_SYMBOL, f.span.line, f.span.col);
+                        }
+                    } $else {
+                        $cslf.add_symbol(oe.mangled_name, SymbolKind::Func, true, f.is_pub, cur_mod);
+                    }
+                }
+            }
+            $if (f.applied_decorators.len() > 0) {
+                $match: $cslf.dec_weaver.weave_target(f.name, "$fn", &f.applied_decorators) {
+                    Result[$list[WeaveRecord], CompileError]::Err(e) => { $cslf.emit_diag(&mut errs, &mut diags, e, f.span.line, f.span.col); },
+                    Result[$list[WeaveRecord], CompileError]::Ok(_)  => {}
+                }
+            }
+        }
+        $for (s in unit.structs) {
+            $if (s.is_frozen) { $cslf.container_chk.mark_frozen(s.name); }
+            $if ($cslf.add_symbol(s.name, SymbolKind::Struct, true, s.is_pub, cur_mod).is_err()) {
+                $cslf.emit_diag(&mut errs, &mut diags, CompileError::ERR_COMP_LINK_DUPLICATE_SYMBOL, s.span.line, s.span.col);
+            }
+            $if (s.applied_decorators.len() > 0) {
+                $match: $cslf.dec_weaver.weave_target(s.name, "$struct", &s.applied_decorators) {
+                    Result[$list[WeaveRecord], CompileError]::Err(e) => { $cslf.emit_diag(&mut errs, &mut diags, e, s.span.line, s.span.col); },
+                    Result[$list[WeaveRecord], CompileError]::Ok(_)  => {}
+                }
+            }
+        }
+        $for (c in unit.classes) {
+            $if (c.is_frozen) { $cslf.container_chk.mark_frozen(c.name); }
+            $if ($cslf.add_symbol(c.name, SymbolKind::Class, true, c.is_pub, cur_mod).is_err()) {
+                $cslf.emit_diag(&mut errs, &mut diags, CompileError::ERR_COMP_LINK_DUPLICATE_SYMBOL, c.span.line, c.span.col);
+            }
+            $for (cm in c.methods) {
+                $match: $cslf.overload_set.register_fn(cm, c.name) {
+                    Result[OverloadEntry, CompileError]::Err(e) => { $cslf.emit_diag(&mut errs, &mut diags, e, cm.span.line, cm.span.col); },
+                    Result[OverloadEntry, CompileError]::Ok(_)  => {}
+                }
+            }
+        }
+        $for (cmut in unit.container_muts) {
+            $match: $cslf.container_chk.check_mut(cmut) {
+                Result[bool, CompileError]::Err(e) => { $cslf.emit_diag(&mut errs, &mut diags, e, cmut.span.line, cmut.span.col); },
+                Result[bool, CompileError]::Ok(_)  => {}
+            }
+        }
+        $for (t in unit.traits) {
+            $if ($cslf.add_symbol(t.name, SymbolKind::Trait, true, t.is_pub, cur_mod).is_err()) {
+                $cslf.emit_diag(&mut errs, &mut diags, CompileError::ERR_COMP_LINK_DUPLICATE_SYMBOL, t.span.line, t.span.col);
+            }
+        }
+        $for (pk in unit.packs) {
+            $if (!pk.is_comptime) {
+                $cslf.emit_diag(&mut errs, &mut diags, CompileError::E2118_PACK_NON_COMPTIME, pk.span.line, pk.span.col);
+            }
+            $else $if (pk.is_nested) {
+                $cslf.emit_diag(&mut errs, &mut diags, CompileError::E2117_PACK_NESTED_FORBIDDEN, pk.span.line, pk.span.col);
+            }
+            $else $if (!pk.is_homogeneous) {
+                $cslf.emit_diag(&mut errs, &mut diags, CompileError::E2114_PACK_NON_HOMOGENEOUS, pk.span.line, pk.span.col);
+            }
+        }
+
+        $if (require_main && (!has_main)) {
+            $cslf.emit_diag(&mut errs, &mut diags, CompileError::ERR_COMP_ENTRY_MISSING, 1, 1);
+        }
+        $if (!$cslf.verify_stmac_e4001(unit)) {
+            $cslf.emit_diag(&mut errs, &mut diags, CompileError::E4001_STMAC_STATE_INVALID, 1, 1);
+        }
+        $if (!$cslf.check_trait_coherence(unit)) {
+            $cslf.emit_diag(&mut errs, &mut diags, CompileError::ERR_COMP_IR_VERIFY_FAILED, 1, 1);
+        }
+
+        $cslf.dep_nodes.push(DepNode { mod_name: cur_mod, vdep_hash64: _fnv64_str(cur_mod) });
+        $var: uint64 dag_h <- $cslf.compute_vdep_hash64();
+
+        $ret SemaReport {
+            ok:               errs.len() == 0,
+            errors:           errs,
+            diagnostics:      diags,
+            checked_symbols:  $cslf.symbols.len() as uint32,
+            vdep_dag_hash64:  dag_h,
+            resolved_aliases: $cslf.alias_table.entries.len() as uint32,
+            overloads_count:  $cslf.overload_set.entries.len() as uint32,
+            woven_decorators: $cslf.dec_weaver.woven.len() as uint32
+        };
+    }
+}
+
+$export: $all;

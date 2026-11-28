@@ -1,0 +1,189 @@
+$lang: 6;
+# ============================================================================
+# VMEM DUNDER KERNEL (0x0601..0x0607)
+# Location: vetra/vdk/kernels/priority/__vmem__/kernel.vtra
+# Spec: dunder-variables-and-special-identifiers.md
+# ============================================================================
+
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
+
+# ============================================================================
+# 1. VMEM POLICY & PARTITION TYPES
+# ============================================================================
+
+$enum: VmemTierPolicy : uint8 {
+    Tier0Cache = 0,
+    Tier1Vram  = 1,
+    Tier2Dram  = 2,
+    Tier3Cxl   = 3,
+    Tier4Zram  = 4,
+    Tier5Nvme  = 5
+}
+
+$struct: VmemPartitionEntry {
+    uint64 partition_vaddr;
+    uint64 partition_size;
+    uint64 tier_mask;
+    bool   nvme_direct;
+}
+
+# ============================================================================
+# 2. VmemDunderKernel (0x0601..0x0607)
+# ============================================================================
+
+$struct: VmemDunderKernel {
+    uint8                    bound_count;
+    uint64                   tier_mask;
+    uint64                   watermark_pct;
+    uint64                   vaddr_base;
+    uint64                   vaddr_span;
+    uint64                   slab_class_bytes;
+    uint64                   slab_arenas;
+    uint64                   numa_mask;
+    uint64                   numa_stride;
+    uint64                   dfrag_threshold_pct;
+    uint64                   dfrag_batch_pages;
+    uint64                   nvme_direct_qid;
+    uint64                   nvme_lba_blocks;
+    uint64                   dispatch_count;
+    $list[VmemPartitionEntry] partitions;
+}
+
+$impl: VmemDunderKernel {
+    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[VmemDunderKernel, DunderError] {
+        $var: $list[str] names <- $list[str]::new();
+        names.push("__vmem_tiers__");
+        names.push("__vmem_addrs__");
+        names.push("__vmem_slabs__");
+        names.push("__vmem_numa__");
+        names.push("__vmem_dfrag__");
+        names.push("__vmem_addr_partition_map__");
+        names.push("__vmem_tier5_nvme_direct_io_partition_table__");
+
+        $var: uint8 bound <- 0;
+        $for (n in names) {
+            $match: reg.bind_singleton(n, true) {
+                Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                    $ret Result[VmemDunderKernel, DunderError]::Err(e);
+                },
+                Result[Phase0DunderEntry, DunderError]::Ok(_) => {
+                    bound <- bound + 1;
+                }
+            }
+        }
+
+        $ret Result[VmemDunderKernel, DunderError]::Ok(VmemDunderKernel {
+            bound_count:         bound,
+            tier_mask:           0x3F,
+            watermark_pct:       80,
+            vaddr_base:          0x1000_0000,
+            vaddr_span:          0x1_0000_0000,
+            slab_class_bytes:    4096,
+            slab_arenas:         8,
+            numa_mask:           1,
+            numa_stride:         4096,
+            dfrag_threshold_pct: 25,
+            dfrag_batch_pages:   64,
+            nvme_direct_qid:     0,
+            nvme_lba_blocks:     0,
+            dispatch_count:      0,
+            partitions:          $list[VmemPartitionEntry]::new()
+        });
+    }
+
+    $fn: apply_config($cslf, id: uint16, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if ($cslf.bound_count != 7) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+        }
+        $if (id == 0x0601) {
+            $cslf.tier_mask <- arg0;
+            $cslf.watermark_pct <- arg1;
+            $ret Result[uint64, DunderError]::Ok($cslf.tier_mask);
+        }
+        $if (id == 0x0602) {
+            $cslf.vaddr_base <- arg0;
+            $cslf.vaddr_span <- arg1;
+            $ret Result[uint64, DunderError]::Ok($cslf.vaddr_base);
+        }
+        $if (id == 0x0603) {
+            $cslf.slab_class_bytes <- arg0;
+            $cslf.slab_arenas <- arg1;
+            $ret Result[uint64, DunderError]::Ok($cslf.slab_class_bytes);
+        }
+        $if (id == 0x0604) {
+            $cslf.numa_mask <- arg0;
+            $cslf.numa_stride <- arg1;
+            $ret Result[uint64, DunderError]::Ok($cslf.numa_mask);
+        }
+        $if (id == 0x0605) {
+            $cslf.dfrag_threshold_pct <- arg0;
+            $cslf.dfrag_batch_pages <- arg1;
+            $ret Result[uint64, DunderError]::Ok($cslf.dfrag_batch_pages);
+        }
+        $if (id == 0x0606) {
+            $cslf.partitions.push(VmemPartitionEntry {
+                partition_vaddr: arg0,
+                partition_size:  arg1,
+                tier_mask:       $cslf.tier_mask,
+                nvme_direct:     false
+            });
+            $ret Result[uint64, DunderError]::Ok($cslf.partitions.len());
+        }
+        $if (id == 0x0607) {
+            $cslf.nvme_direct_qid <- arg0;
+            $cslf.nvme_lba_blocks <- arg1;
+            $cslf.partitions.push(VmemPartitionEntry {
+                partition_vaddr: arg0,
+                partition_size:  arg1 * 4096,
+                tier_mask:       0x20,
+                nvme_direct:     true
+            });
+            $ret Result[uint64, DunderError]::Ok($cslf.nvme_lba_blocks);
+        }
+        $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (hdr.domain_bank != 0x6) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+                }
+                $var: uint16 id <- (hdr.dunder_or_kernel_id & 0xFFFF) as uint16;
+                $cslf.dispatch_count <- $cslf.dispatch_count + 1;
+                $ret $cslf.apply_config(id, arg0, arg1);
+            }
+        }
+    }
+
+    $fn: partition_count($cslf) -> uint64 {
+        $ret $cslf.partitions.len();
+    }
+}
+
+# ============================================================================
+# 3. FORMAL $stmac: vmem_dunder_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_vmem_uninit      { uint8 bound_count; }
+$struct: $state_vmem_configured  { uint64 tier_mask; uint64 numa_mask; }
+$struct: $state_vmem_defragging  { uint64 batch_pages; }
+$struct: $state_vmem_nvme_direct { uint64 nvme_qid; uint64 lba_blocks; }
+
+$stmac: vmem_dunder_fsm {
+    $init: $state_vmem_uninit;
+    $state_vmem_uninit      -> $state_vmem_configured  : bind_vmem_dunders();
+    $state_vmem_configured  -> $state_vmem_defragging  : trigger_dfrag();
+    $state_vmem_defragging  -> $state_vmem_configured  : finish_dfrag();
+    $state_vmem_configured  -> $state_vmem_nvme_direct : mount_tier5_nvme();
+    $state_vmem_nvme_direct -> $state_vmem_configured  : unmount_tier5_nvme();
+}
+
+$export: $all;
+# exports: end

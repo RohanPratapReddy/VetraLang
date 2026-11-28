@@ -5,7 +5,10 @@ $lang: 6;
 # Spec: memory-safety.md §8, dunder-variables-and-special-identifiers.md
 # ============================================================================
 
-$import: ../registry::{ DunderError, Phase0DunderRegistry };
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
 
 # ============================================================================
 # 1. ERROR CONSTANTS & TIER / COHERENCE TYPES
@@ -159,6 +162,80 @@ $impl: VmmuKernel {
         $ret false;
     }
 
+    # Cross-device fetch: resolves a logical address for a requester node, trapping when the entry is retired
+    $fn: cross_fetch_resolve($cslf, logical_vaddr: uint64, requester_node: ComputeNodeKind) -> Result[uint64, uint16] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.trans_table.len()) {
+            $var: AddrTransEntry t <- $cslf.trans_table[i];
+            $if (t.invariant_logical_vaddr == logical_vaddr) {
+                $if (t.ecc_retired) {
+                    $ret Result[uint64, uint16]::Err(ERR_VMMU_ECC_DUE_PAGE_RETIRED);
+                }
+                $if (t.compute_node != requester_node) {
+                    t.coherence_domain <- t.coherence_domain + 1;
+                    $cslf.trans_table[i] <- t;
+                }
+                $ret Result[uint64, uint16]::Ok(t.phys_ptr);
+            }
+            i <- i + 1;
+        }
+        $ret Result[uint64, uint16]::Err(ERR_VMMU_HOT_CKPT_PRETRIM);
+    }
+
+    # Returns true when the ref slot's epoch is behind the table epoch (stale) and invalidates it
+    $fn: trap_stale_ref($cslf, ref_slot: uint64) -> Result[bool, uint16] {
+        $var: uint64 j <- 0;
+        $while (j < $cslf.ref_table.len()) {
+            $var: AddrRefEntry r <- $cslf.ref_table[j];
+            $if (r.ref_slot == ref_slot) {
+                $if (r.epoch_gen < $cslf.epoch_gen || !r.valid_bit) {
+                    r.valid_bit <- false;
+                    $cslf.ref_table[j] <- r;
+                    $ret Result[bool, uint16]::Ok(true);
+                }
+                $ret Result[bool, uint16]::Ok(false);
+            }
+            j <- j + 1;
+        }
+        $ret Result[bool, uint16]::Err(ERR_VMMU_HOT_CKPT_PRETRIM);
+    }
+
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (!($cslf.stackpointer_bound && $cslf.trans_table_bound && $cslf.ref_table_bound)) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+                }
+                $if (hdr.lifecycle_op == 0) {
+                    $ret Result[uint64, DunderError]::Ok($cslf.epoch_gen);
+                }
+                $if (hdr.lifecycle_op == 1) {
+                    $var: ComputeNodeKind node <- ComputeNodeKind::CpuMesh;
+                    $if (arg1 == 1) { node <- ComputeNodeKind::GpuMesh; }
+                    $if (arg1 == 2) { node <- ComputeNodeKind::MpuMesh; }
+                    $match: $cslf.cross_fetch_resolve(arg0, node) {
+                        Result[uint64, uint16]::Err(c) => { $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER); },
+                        Result[uint64, uint16]::Ok(p) => { $ret Result[uint64, DunderError]::Ok(p); }
+                    }
+                }
+                $if (hdr.lifecycle_op == 2) {
+                    $match: $cslf.trap_stale_ref(arg0) {
+                        Result[bool, uint16]::Err(c) => { $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER); },
+                        Result[bool, uint16]::Ok(b) => {
+                            $if (b) { $ret Result[uint64, DunderError]::Ok(1); }
+                            $ret Result[uint64, DunderError]::Ok(0);
+                        }
+                    }
+                }
+                $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+            }
+        }
+    }
+
     # ECC CE/DUE page retirement + parity failover (E8312)
     $fn: retire_ecc_page($cslf, logical_vaddr: uint64, failover_ptr: uint64) -> Result[bool, uint16] {
         $var: uint64 i <- 0;
@@ -229,3 +306,4 @@ $stmac: vmmu_compaction_fsm {
     $state_vmmu_hot_ckpt     -> $state_vmmu_steady       : atomic_ckpt_overwrite();
 }
 
+$export: $all;

@@ -186,3 +186,61 @@ $impl: DeltaSymbolResolver {
     }
 }
 
+# ============================================================================
+# 4. O(1) & O(log N) DIRECT SCOPE DIRECTORY FOR $start (0xFFFFFFFE) / $end (0xFFFFFFFF)
+# ============================================================================
+
+$struct: VmScopeDirEntry {
+    uint64 start_pc;
+    uint64 end_pc;
+    uint32 owner_uid;
+}
+
+$struct: VmScopeDir {
+    $list[VmScopeDirEntry] entries;
+}
+
+$impl: VmScopeDir {
+    $fn: new() -> VmScopeDir {
+        $ret VmScopeDir { entries: $list[VmScopeDirEntry]::new() };
+    }
+
+    # O(1) conditional skip / $break target (word index right after $end)
+    $fn: skip_to_end($cslf, scope_idx: uint32) -> uint64 {
+        $if (scope_idx == 0 || (scope_idx as uint64) > $cslf.entries.len()) { $ret 0; }
+        $ret $cslf.entries[(scope_idx - 1) as uint64].end_pc + 1;
+    }
+
+    # O(1) loop back-edge / $continue target (word index of $start)
+    $fn: jump_to_start($cslf, scope_idx: uint32) -> uint64 {
+        $if (scope_idx == 0 || (scope_idx as uint64) > $cslf.entries.len()) { $ret 0; }
+        $ret $cslf.entries[(scope_idx - 1) as uint64].start_pc;
+    }
+
+    # O(log N) sub-linear binary search for enclosing scope at arbitrary PC
+    $fn: find_scope_by_pc($cslf, pc: uint64) -> Option[VmScopeDirEntry] {
+        $if ($cslf.entries.len() == 0) { $ret Option[VmScopeDirEntry]::None; }
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.entries.len();
+        $var: uint64 best <- 0;
+        $var: bool found <- false;
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: VmScopeDirEntry e <- $cslf.entries[mid];
+            $if (e.start_pc <= pc) {
+                $if (pc <= e.end_pc) {
+                    best <- mid;
+                    found <- true;
+                }
+                lo <- mid + 1;
+            } $else {
+                hi <- mid;
+            }
+        }
+        $if (!found) { $ret Option[VmScopeDirEntry]::None; }
+        $ret Option[VmScopeDirEntry]::Some($cslf.entries[best]);
+    }
+}
+
+
+$export: $all;

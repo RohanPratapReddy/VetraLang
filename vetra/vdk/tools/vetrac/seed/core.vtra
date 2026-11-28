@@ -1,0 +1,189 @@
+$lang: 6;
+# ============================================================================
+# VETRA BOOTSTRAPPING CORE (vetra/vdk/tools/vetrac/seed/core.vtra)
+# Specs: docs/vetra/vetra-asm-self-hosting-bootstrap.md, docs/vetra/targets.md
+# ============================================================================
+
+$import: ../../../vre/vlib/_base/errors/errors::{ vrg_pack_error_word64 };
+
+# ============================================================================
+# 1. BOOTSTRAP ERROR CODES (ERR_BOOT_001..ERR_BOOT_016, MSB 0x00 56-bit)
+# ============================================================================
+
+@error_band("E9230..E9269")
+$enum: BootError : uint16 {
+    OK                          = 0,
+    ERR_BOOT_001_LANG1_IN_SEED  = 9231,
+    ERR_BOOT_002_ARENA_EXHAUST  = 9232,
+    ERR_BOOT_004_UNRESOLVED_SYM = 9234,
+    ERR_BOOT_006_UNSUP_OS_ABI   = 9236,
+    ERR_BOOT_008_STAGE1_BUILD   = 9238,
+    ERR_BOOT_010_STAGE1_LOWER   = 9240,
+    ERR_BOOT_012_SELF_MISMATCH  = 9242,
+    ERR_BOOT_014_CROSS_ARCH     = 9244,
+    ERR_BOOT_016_SEAL_INVALID   = 9246
+}
+
+$fn: boot_error_to_vbf_word64(err: BootError, ns24: uint32) -> uint64 {
+    $match: vrg_pack_error_word64(ns24, (err as uint16) as uint32) {
+        Result[uint64, int64]::Ok(w)  => { $ret w; },
+        Result[uint64, int64]::Err(_) => { $ret (err as uint16) as uint64; }
+    }
+}
+
+# ============================================================================
+# 2. CANONICAL 10-TARGET MATRIX (docs/vetra/targets.md)
+# ============================================================================
+
+$enum: BootstrapTarget : uint8 {
+    X86_64                  = 0,
+    ARM_64                  = 1,
+    NVIDIA_GPU              = 2,
+    AMD_GPU                 = 3,
+    INTEL_GPU               = 4,
+    GOOGLE_TPU              = 5,
+    AWS_TRAINIUM_INFERENTIA = 6,
+    QUALCOMM_SNAPDRAGON     = 7,
+    INTEL_APPLE_CHIP        = 8,
+    APPLE_SILICON           = 9
+}
+
+$enum: TargetClass : uint8 {
+    HostSeedCpu   = 0,
+    OffloadMpuGpu = 1
+}
+
+$enum: BinFormat : uint8 {
+    ELF64    = 0,
+    PE32Plus = 1,
+    MachO    = 2,
+    PTX      = 3,
+    HSACO    = 4,
+    SPIRV    = 5,
+    TPUBin   = 6,
+    NEFF     = 7
+}
+
+$struct: TargetDescriptor {
+    BootstrapTarget target;
+    TargetClass     cls;
+    str             triple;
+    uint32          page_bytes;
+    BinFormat       bin_format;
+    bool            supports_stage0_seed;
+    uint32          sync_gate_ns_budget;
+}
+
+$fn: describe_target(t: BootstrapTarget) -> TargetDescriptor {
+    $match: t {
+        BootstrapTarget::X86_64 => {
+            $ret TargetDescriptor { target: t, cls: TargetClass::HostSeedCpu, triple: "x86_64-unknown-linux-gnu", page_bytes: 4096, bin_format: BinFormat::ELF64, supports_stage0_seed: true, sync_gate_ns_budget: 50 };
+        },
+        BootstrapTarget::ARM_64 => {
+            $ret TargetDescriptor { target: t, cls: TargetClass::HostSeedCpu, triple: "aarch64-unknown-linux-gnu", page_bytes: 4096, bin_format: BinFormat::ELF64, supports_stage0_seed: true, sync_gate_ns_budget: 50 };
+        },
+        BootstrapTarget::NVIDIA_GPU => {
+            $ret TargetDescriptor { target: t, cls: TargetClass::OffloadMpuGpu, triple: "nvptx64-nvidia-cuda", page_bytes: 4096, bin_format: BinFormat::PTX, supports_stage0_seed: false, sync_gate_ns_budget: 150 };
+        },
+        BootstrapTarget::AMD_GPU => {
+            $ret TargetDescriptor { target: t, cls: TargetClass::OffloadMpuGpu, triple: "amdgcn-amd-amdhsa", page_bytes: 4096, bin_format: BinFormat::HSACO, supports_stage0_seed: false, sync_gate_ns_budget: 150 };
+        },
+        BootstrapTarget::INTEL_GPU => {
+            $ret TargetDescriptor { target: t, cls: TargetClass::OffloadMpuGpu, triple: "spirv64-unknown-levelzero", page_bytes: 4096, bin_format: BinFormat::SPIRV, supports_stage0_seed: false, sync_gate_ns_budget: 150 };
+        },
+        BootstrapTarget::GOOGLE_TPU => {
+            $ret TargetDescriptor { target: t, cls: TargetClass::OffloadMpuGpu, triple: "tpu64-google-tpu_v6", page_bytes: 4096, bin_format: BinFormat::TPUBin, supports_stage0_seed: false, sync_gate_ns_budget: 200 };
+        },
+        BootstrapTarget::AWS_TRAINIUM_INFERENTIA => {
+            $ret TargetDescriptor { target: t, cls: TargetClass::OffloadMpuGpu, triple: "neuron64-aws-trn2", page_bytes: 4096, bin_format: BinFormat::NEFF, supports_stage0_seed: false, sync_gate_ns_budget: 200 };
+        },
+        BootstrapTarget::QUALCOMM_SNAPDRAGON => {
+            $ret TargetDescriptor { target: t, cls: TargetClass::HostSeedCpu, triple: "aarch64-qualcomm-linux-android", page_bytes: 4096, bin_format: BinFormat::ELF64, supports_stage0_seed: true, sync_gate_ns_budget: 80 };
+        },
+        BootstrapTarget::INTEL_APPLE_CHIP => {
+            $ret TargetDescriptor { target: t, cls: TargetClass::HostSeedCpu, triple: "x86_64-apple-darwin", page_bytes: 4096, bin_format: BinFormat::MachO, supports_stage0_seed: true, sync_gate_ns_budget: 50 };
+        },
+        BootstrapTarget::APPLE_SILICON => {
+            $ret TargetDescriptor { target: t, cls: TargetClass::HostSeedCpu, triple: "aarch64-apple-darwin", page_bytes: 16384, bin_format: BinFormat::MachO, supports_stage0_seed: true, sync_gate_ns_budget: 50 };
+        }
+    }
+}
+
+# ============================================================================
+# 3. DETERMINISTIC 17..64 MiB BOOTSTRAP BUMP ARENA (§3.1)
+# ============================================================================
+
+$struct: BootArena {
+    uint64 src_cap;
+    uint64 sym_cap;
+    uint64 code_cap;
+    uint64 patch_cap;
+    uint64 rodata_cap;
+    uint64 src_used;
+    uint64 sym_used;
+    uint64 code_used;
+    uint64 patch_used;
+    uint64 rodata_used;
+}
+
+$impl: BootArena {
+    $fn: new(arena_mb: uint64) -> Result[BootArena, BootError] {
+        $if (arena_mb < 17 || arena_mb > 64) {
+            $ret Result[BootArena, BootError]::Err(BootError::ERR_BOOT_002_ARENA_EXHAUST);
+        }
+        $var: uint64 mib <- 1048576;
+        $ret Result[BootArena, BootError]::Ok(BootArena {
+            src_cap:     (4 * arena_mb * mib) / 17,
+            sym_cap:     (2 * arena_mb * mib) / 17,
+            code_cap:    (8 * arena_mb * mib) / 17,
+            patch_cap:   (1 * arena_mb * mib) / 17,
+            rodata_cap:  (2 * arena_mb * mib) / 17,
+            src_used:    0,
+            sym_used:    0,
+            code_used:   0,
+            patch_used:  0,
+            rodata_used: 0
+        });
+    }
+
+    $fn: reserve_src($cslf, bytes: uint64) -> Result[uint64, BootError] {
+        $if (bytes > ($cslf.src_cap - $cslf.src_used)) {
+            $ret Result[uint64, BootError]::Err(BootError::ERR_BOOT_002_ARENA_EXHAUST);
+        }
+        $var: uint64 off <- $cslf.src_used;
+        $cslf.src_used <- $cslf.src_used + bytes;
+        $ret Result[uint64, BootError]::Ok(off);
+    }
+
+    $fn: reserve_code($cslf, bytes: uint64) -> Result[uint64, BootError] {
+        $if (bytes > ($cslf.code_cap - $cslf.code_used)) {
+            $ret Result[uint64, BootError]::Err(BootError::ERR_BOOT_002_ARENA_EXHAUST);
+        }
+        $var: uint64 off <- $cslf.code_used;
+        $cslf.code_used <- $cslf.code_used + bytes;
+        $ret Result[uint64, BootError]::Ok(off);
+    }
+}
+
+# ============================================================================
+# 4. FORMAL $stmac: BootstrapStageFSM (Individual $state_* Structs, E4001)
+# ============================================================================
+
+$struct: $state_lang0_spec         { bool grammar_frozen; uint32 syscall_count; }
+$struct: $state_stage0_asm         { str arch; str host_sha256; }
+$struct: $state_bootstrap_compiler { uint32 vetra0_loc; str stage1_bin_sha256; }
+$struct: $state_stage2_full        { str stage2_bin_sha256; }
+$struct: $state_stage3_verified    { str stage3_bin_sha256; bool bit_identical; }
+$struct: $state_bootstrap_failed   { BootError err_code; uint8 stage_id; }
+
+$stmac: BootstrapStageFSM {
+    $init: $state_lang0_spec;
+    $state_lang0_spec         -> $state_stage0_asm         : freeze_vetra0_subset();
+    $state_stage0_asm         -> $state_bootstrap_compiler : compile_v000_direct();
+    $state_bootstrap_compiler -> $state_stage2_full        : compile_v001_via_vbf();
+    $state_stage2_full        -> $state_stage3_verified    : verify_stage2_eq_stage3();
+    $state_stage0_asm         -> $state_bootstrap_failed   : seed_fault();
+    $state_bootstrap_compiler -> $state_bootstrap_failed   : stage1_fault();
+    $state_stage2_full        -> $state_bootstrap_failed   : self_host_mismatch();
+}
+

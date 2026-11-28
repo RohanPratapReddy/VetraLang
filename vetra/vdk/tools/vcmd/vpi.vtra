@@ -8,6 +8,7 @@ $pub $module: core;
 $pub $module: exec;
 $pub $module: build;
 $pub $module: seal;
+$pub $module: link;
 
 $const: str VCMD_PKG_NAME <- "vdk_tools_vcmd";
 $const: uint32 VCMD_PKG_REEXPORT_COUNT <- 70;
@@ -21,8 +22,7 @@ $import: ./core::{
     cli_dispatch_command, vcmd_core_smoke_test
 };
 $import: ./exec::{
-    ExecConfig, run_exec, DebugMode, DebugReplCmd, DebugBreakpoint,
-    DebugWatchpoint, DebugSession, run_debug, ProfileKind, ProfileReport,
+    ExecConfig, run_exec, run_debug_vdb, ProfileKind, ProfileReport,
     run_profile, CheckpointMgmtCmd, CheckpointSlotHeader, run_load_from,
     run_checkpoint_mgmt, vcmd_exec_debug_ckpt_smoke_test
 };
@@ -39,12 +39,17 @@ $import: ./seal::{
     run_vbf_cmd, run_dcvbf_cmd, run_vvm_cmd, run_vre_cmd,
     vcmd_seal_keys_vbf_smoke_test
 };
+$import: ./link::{
+    VetraSubcmd, VetraCliRequest, VetraCliResponse, VetraCliHub,
+    vcmd_link_smoke_test
+};
 
 $fn: vcmd_all_smoke_tests() -> bool {
     $ret vcmd_core_smoke_test()
         && vcmd_exec_debug_ckpt_smoke_test()
         && vcmd_make_compile_smoke_test()
-        && vcmd_seal_keys_vbf_smoke_test();
+        && vcmd_seal_keys_vbf_smoke_test()
+        && vcmd_link_smoke_test();
 }
 
 $export: $all;

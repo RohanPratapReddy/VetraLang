@@ -1,0 +1,166 @@
+$lang: 6;
+# ============================================================================
+# EXECUTOR DUNDER KERNEL (__exec_sched__, __exec_steal__)
+# Location: vetra/vdk/kernels/priority/__exec__/kernel.vtra
+# Spec: docs/conventions/dunder-variables-and-special-identifiers.md (Bank 0x1)
+# ============================================================================
+
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
+
+# ============================================================================
+# 1. EXECUTOR DUNDER IDS & SCHEDULER / WORK-STEAL TYPES (BANK 0x1)
+# ============================================================================
+
+$const: uint8 EXEC_DOMAIN_BANK <- 0x1;
+
+$const: uint16 DUNDER_EXEC_SCHED <- 0x0101;
+$const: uint16 DUNDER_EXEC_STEAL <- 0x0102;
+
+$enum: ExecSchedPolicy : uint8 {
+    FifoPinned     = 0,
+    WorkStealing   = 1,
+    PriorityRing0  = 2,
+    DeadlineEdf    = 3
+}
+
+$enum: ExecStealMode : uint8 {
+    Disabled     = 0,
+    LocalNuma    = 1,
+    CrossNuma    = 2,
+    AdaptiveBack = 3
+}
+
+$struct: ExecWorkerSlot {
+    uint32 worker_id;
+    uint32 numa_node;
+    uint64 queued_tasks;
+    uint64 stolen_tasks;
+}
+
+# ============================================================================
+# 2. ExecDunderKernel (BINDS __exec_sched__ & __exec_steal__)
+# ============================================================================
+
+$struct: ExecDunderKernel {
+    bool                  sched_bound;
+    bool                  steal_bound;
+    ExecSchedPolicy       sched_policy;
+    ExecStealMode         steal_mode;
+    uint64                quantum_ns;
+    uint64                steal_threshold;
+    uint64                applied_count;
+    $list[ExecWorkerSlot] workers;
+}
+
+$impl: ExecDunderKernel {
+    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[ExecDunderKernel, DunderError] {
+        $match: reg.bind_singleton("__exec_sched__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[ExecDunderKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $match: reg.bind_singleton("__exec_steal__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[ExecDunderKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $ret Result[ExecDunderKernel, DunderError]::Ok(ExecDunderKernel {
+            sched_bound:     true,
+            steal_bound:     true,
+            sched_policy:    ExecSchedPolicy::WorkStealing,
+            steal_mode:      ExecStealMode::LocalNuma,
+            quantum_ns:      50000,
+            steal_threshold: 4,
+            applied_count:   0,
+            workers:         $list[ExecWorkerSlot]::new()
+        });
+    }
+
+    $fn: decode_policy(val: uint64) -> ExecSchedPolicy {
+        $var: uint8 v <- (val & 0xFF) as uint8;
+        $if (v == 0) { $ret ExecSchedPolicy::FifoPinned; }
+        $if (v == 2) { $ret ExecSchedPolicy::PriorityRing0; }
+        $if (v == 3) { $ret ExecSchedPolicy::DeadlineEdf; }
+        $ret ExecSchedPolicy::WorkStealing;
+    }
+
+    $fn: decode_steal_mode(val: uint64) -> ExecStealMode {
+        $var: uint8 v <- (val & 0xFF) as uint8;
+        $if (v == 0) { $ret ExecStealMode::Disabled; }
+        $if (v == 2) { $ret ExecStealMode::CrossNuma; }
+        $if (v == 3) { $ret ExecStealMode::AdaptiveBack; }
+        $ret ExecStealMode::LocalNuma;
+    }
+
+    $fn: apply_config($cslf, id: uint16, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if (!($cslf.sched_bound && $cslf.steal_bound)) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+        }
+        $if (id == DUNDER_EXEC_SCHED) {
+            $cslf.sched_policy <- ExecDunderKernel::decode_policy(arg0);
+            $if (arg1 > 0) {
+                $cslf.quantum_ns <- arg1;
+            }
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.quantum_ns);
+        }
+        $if (id == DUNDER_EXEC_STEAL) {
+            $cslf.steal_mode <- ExecDunderKernel::decode_steal_mode(arg0);
+            $if (arg1 > 0) {
+                $cslf.steal_threshold <- arg1;
+            }
+            $cslf.workers.push(ExecWorkerSlot {
+                worker_id:    $cslf.workers.len() as uint32,
+                numa_node:    ((arg0 >> 8) & 0xFF) as uint32,
+                queued_tasks: 0,
+                stolen_tasks: 0
+            });
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.steal_threshold);
+        }
+        $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (hdr.domain_bank != EXEC_DOMAIN_BANK) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+                }
+                $var: uint16 id <- (hdr.dunder_or_kernel_id & 0xFFFF) as uint16;
+                $if (hdr.lifecycle_op == 0) {
+                    $ret Result[uint64, DunderError]::Ok($cslf.applied_count);
+                }
+                $ret $cslf.apply_config(id, arg0, arg1);
+            }
+        }
+    }
+}
+
+# ============================================================================
+# 3. FORMAL $stmac: exec_sched_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_exec_idle       { uint64 quantum_ns; }
+$struct: $state_exec_scheduling { ExecSchedPolicy policy; uint64 active_workers; }
+$struct: $state_exec_stealing   { ExecStealMode mode; uint64 steal_threshold; }
+$struct: $state_exec_quiesced   { uint64 applied_count; }
+
+$stmac: exec_sched_fsm {
+    $init: $state_exec_idle;
+    $state_exec_idle       -> $state_exec_scheduling : configure_scheduler();
+    $state_exec_scheduling -> $state_exec_stealing   : trigger_work_steal();
+    $state_exec_stealing   -> $state_exec_scheduling : balance_complete();
+    $state_exec_scheduling -> $state_exec_quiesced   : quiesce_workers();
+    $state_exec_quiesced   -> $state_exec_idle       : reset_epoch();
+}
+
+$export: $all;

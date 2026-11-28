@@ -1,0 +1,67 @@
+$lang: 6;
+# ============================================================================
+# PACKAGE FACADE (vetra/vdk/tools/vetrac/compl/vpi.vtra)
+# Central Heart of the Vetra Compiler
+# (Lex -> Stream Parse -> Sema -> VIR -> VBF/DCVBF v2 -> Codegen -> Vlink)
+# ============================================================================
+
+$pub $module: lex;
+$pub $module: parse;
+$pub $module: sema;
+$pub $module: vir;
+$pub $module: vbfgen;
+$pub $module: vlink;
+$pub $module: codegen;
+
+$const: str COMPL_PKG_NAME <- "vdk_tools_vetrac_compl";
+$const: uint32 COMPL_PKG_REEXPORT_COUNT <- 115;
+
+$import: ./lex::{
+    CompileError, comp_error_to_vbf_word64, Span, TriviaKind, Trivia,
+    TokenKind, Token, make_token, is_vetra_dollar_keyword, LexOutput, Lexer
+};
+$import: ./parse::{
+    TypeRef, ParamDecl, FieldDecl, EnumVariantDecl, FnDecl, StructDecl,
+    ClsDecl, TraitDecl, ImplDecl, EnumDecl, StmacDecl, ImportAlias,
+    ImportDecl, ExportDecl, ModuleDecl, DecOrPipeDecl, PackCheckEntry,
+    AliasKind, AliasDecl, DlpackBridgeDecl, DecoratorHookKind, DecoratorApp,
+    DecoratorDecl, ContainerMutOp, ContainerMutDecl, ParsedUnit, Parser
+};
+$import: ./sema::{
+    DtypeTier, HmTypeKind, HmType, BorrowState, BorrowSlot, SymbolKind,
+    SymbolEntry, ImportEdge, DepNode, DiagnosticRecord, SemaReport,
+    SYF_OVERLOADED, DEC_HYGIENE_TAG, AliasRecord, AliasTable,
+    OverloadEntry, OverloadSet, DecoratorStage, WeaveRecord, DecoratorWeaver,
+    PiecewiseDomain, ContainerModChecker, SemanticAnalyzer
+};
+$import: ./vir::{
+    OptLevel, VirTypeKind, VirType, VirOp, VirInsn, VirBlock, VirFunction,
+    VirModule, verify_vir, vir_interp, optimize_vir
+};
+$import: ./vbfgen::{
+    VbfEmitMode, VbfV2SectionTag, VbfContainerKind, VbfV2SectionRecord,
+    VbfGenOutput, VbfBytecodeGenerator, INOD_KIND_ALIAS, RNAM_ROLE_ALIAS_E,
+    vbf_pack_0x84_container, vbf_pack_0x83_import_alias, vbf_pack_inod_alias,
+    vbf_pack_core_op, vbf_is_forbidden_section
+};
+$import: ./vlink::{
+    VETRA_MAX_GATE_COUNT, LinkSymbol, LinkReloc, Dwarf5Bundle, VobjFile,
+    VlibArchive, VlinkOutput, VlinkLinker, emit_vobj_from_code,
+    build_vlib_archive
+};
+$import: ./codegen::{
+    CompileMode, RegAllocSlot, allocate_registers, Riscv64Emitter,
+    CodegenOutput, CodeGenerator, CompileResult, VetracDriver,
+    lower_unit_to_vir,
+    $state_comp_idle, $state_comp_lexing, $state_comp_parsing,
+    $state_comp_sema, $state_comp_vbfgen, $state_comp_codegen,
+    $state_comp_sealed, $state_comp_failed, CompilerPipelineFSM,
+    fetch_vbf_entity_slice, compl_smoke_test
+};
+
+$fn: compl_all_smoke_tests() -> bool {
+    $ret compl_smoke_test();
+}
+
+$export: $all;
+# exports: end

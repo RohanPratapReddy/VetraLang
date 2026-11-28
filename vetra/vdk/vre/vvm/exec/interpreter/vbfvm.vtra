@@ -1,0 +1,1204 @@
+$lang: 6;
+# ============================================================================
+# VBF-DIRECT 64-BIT INTERPRETER VM (ZERO AST, O(1) VbfFastIndex DISPATCH)
+# Location: vetra/vdk/vre/vvm/exec/interpreter/vbfvm.vtra
+# Spec: docs/platform/vvm/37-vbf-executor-execution-modes-and-tiering.md,
+#       docs/platform/vvm/3-instruction-set-reference.md,
+#       docs/platform/vvm/9-exceptions-traps-and-error-enums.md,
+#       docs/engines/interpreter-engine.md (§0, §3, §19, §26.2)
+# ============================================================================
+
+$import: ./core::{ InterpError };
+$import: ../../../../kernels/priority/vpi::{
+    PriorityKernelFabric, DunderError, VBF_MSB_DUNDER_KERNEL,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
+$import: ./vm::{ VmScopeDir, VmScopeDirEntry };
+$import: ./hooks::{
+    HookTable, HookKind, HookPhase, HookChain,
+    VX_HOOK_CONTINUE, VX_HOOK_STOP, VX_HOOK_ABORT, ERR_VBFX_STEP_LIMIT
+};
+$import: ./containers::{ ContainerRegistry, CTAG_LIST, CTAG_STMAC, CTAG_STR };
+
+$const: uint64 VBF_GUEST_ARENA_BASE <- 0x1000;
+$const: uint64 VBF_MAX_CALL_DEPTH   <- 1024;
+$const: uint64 VBF_MAX_VSTACK_DEPTH <- 65536;
+$const: int64  VBF_INT64_MIN        <- -9223372036854775807 - 1;
+$const: uint64 VBF_F64_CANON_NAN    <- 0x7FF8000000000000;
+
+# All 11 exact machine traps (ISA rev 1, doc 9 §2.1)
+$enum: VbfTrapKind : uint8 {
+    None         = 0,
+    Div0         = 1,
+    Overflow     = 2,
+    Illegal      = 3,
+    StackCorrupt = 4,
+    ShiftRange   = 5,
+    Oob          = 6,
+    Unreach      = 7,
+    Type         = 8,
+    StackDepth   = 9,
+    Native       = 10,
+    Fuel         = 11
+}
+
+$fn: trap_to_interp_error(t: VbfTrapKind) -> InterpError {
+    $match: t {
+        VbfTrapKind::StackDepth => { $ret InterpError::ERR_INTERP_STACK_DEPTH; },
+        VbfTrapKind::Fuel       => { $ret InterpError::ERR_INTERP_TIMEOUT; },
+        _                       => { $ret InterpError::ERR_INTERP_TRAP; }
+    }
+}
+
+# EXC exception table entry (doc 9 §5.1)
+$struct: VbfExcEntry {
+    uint32 fn_uid;
+    uint64 pc_lo;
+    uint64 pc_hi;
+    uint64 handler_pc;
+    uint8  kind;       # 0..2
+    uint32 depth;
+}
+
+# $defer cleanup entry per frame
+$struct: VbfDeferEntry {
+    uint64 frame_idx;
+    uint64 cleanup_pc;
+}
+
+# $stmac.step (0xE3) runtime transition edge
+$struct: VbfStmacEdge {
+    uint32 graph_id;
+    uint32 from_state;
+    uint32 event_id;
+    uint32 to_state;
+}
+
+# Guest linear arena [0x1000, 0x1000 + len) with read-only prefix guard
+$struct: VbfGuestArena {
+    uint64       base;
+    $list[uint8] mem;
+    uint64       rodata_len;
+}
+
+$impl: VbfGuestArena {
+    $fn: new(size_bytes: uint64, rodata_len: uint64) -> VbfGuestArena {
+        $var: $list[uint8] buf <- $list[uint8]::new();
+        $var: uint64 i <- 0;
+        $while (i < size_bytes) {
+            buf.push(0);
+            i <- i + 1;
+        }
+        $ret VbfGuestArena {
+            base:       VBF_GUEST_ARENA_BASE,
+            mem:        buf,
+            rodata_len: rodata_len
+        };
+    }
+
+    $fn: check_range($cslf, addr: uint64, width: uint64, is_write: bool) -> Result[uint64, VbfTrapKind] {
+        $if (addr < $cslf.base) {
+            $ret Result[uint64, VbfTrapKind]::Err(VbfTrapKind::Oob);
+        }
+        $var: uint64 off <- addr - $cslf.base;
+        $if (off > $cslf.mem.len() || width > ($cslf.mem.len() - off)) {
+            $ret Result[uint64, VbfTrapKind]::Err(VbfTrapKind::Oob);
+        }
+        $if (is_write && off < $cslf.rodata_len) {
+            $ret Result[uint64, VbfTrapKind]::Err(VbfTrapKind::Oob);
+        }
+        $ret Result[uint64, VbfTrapKind]::Ok(off);
+    }
+
+    $fn: read_u64($cslf, addr: uint64, width: uint64) -> Result[int64, VbfTrapKind] {
+        $var: uint64 off <- 0;
+        $match: $cslf.check_range(addr, width, false) {
+            Result[uint64, VbfTrapKind]::Err(t) => { $ret Result[int64, VbfTrapKind]::Err(t); },
+            Result[uint64, VbfTrapKind]::Ok(o)  => { off <- o; }
+        }
+        $var: uint64 acc <- 0;
+        $var: uint64 i <- 0;
+        $while (i < width) {
+            acc <- acc | (($cslf.mem[off + i] as uint64) << (i * 8));
+            i <- i + 1;
+        }
+        $ret Result[int64, VbfTrapKind]::Ok(acc as int64);
+    }
+
+    $fn: write_u64($cslf, addr: uint64, width: uint64, val: int64) -> Result[bool, VbfTrapKind] {
+        $var: uint64 off <- 0;
+        $match: $cslf.check_range(addr, width, true) {
+            Result[uint64, VbfTrapKind]::Err(t) => { $ret Result[bool, VbfTrapKind]::Err(t); },
+            Result[uint64, VbfTrapKind]::Ok(o)  => { off <- o; }
+        }
+        $var: uint64 u <- val as uint64;
+        $var: uint64 i <- 0;
+        $while (i < width) {
+            $cslf.mem[off + i] <- ((u >> (i * 8)) & 0xFF) as uint8;
+            i <- i + 1;
+        }
+        $ret Result[bool, VbfTrapKind]::Ok(true);
+    }
+}
+
+$struct: VbfVmImage {
+    $list[uint64]       words64;
+    VmScopeDir          scopes;
+    $list[int64]        consts;
+    $list[uint64]       fn_entry_pcs;
+    $list[uint64]       label_pcs;
+    $list[VbfExcEntry]  exc_table;
+    $list[VbfStmacEdge] stmac_edges;
+    uint32              main_uid;
+    bool                is_dcvbf;
+    bool                checked_arith;
+    bool                verified;
+}
+
+$struct: VbfVmFrame {
+    uint32       fn_uid;
+    uint64       ret_pc;
+    $list[int64] locals;
+}
+
+$struct: VbfVmEngine {
+    VbfVmImage           img;
+    $list[int64]         vstack;
+    $list[VbfVmFrame]    frames;
+    $list[VbfDeferEntry] defers;
+    $list[int64]         simd_lanes;
+    VbfGuestArena        arena;
+    ContainerRegistry    containers;
+    HookTable            hooks;
+    HookChain            hook_chain;
+    bool                 async_mode;
+    bool                 sync_barrier;
+    uint64               yield_count;
+    uint64               await_handle;
+    $list[uint32]        alias_tags;
+    uint32               last_overload_uid;
+    uint32               last_operator_uid;
+    uint64               pc;
+    int64                rax;
+    uint64               steps;
+    VbfTrapKind          last_trap;
+    bool                 paused_by_hook;
+    Option[PriorityKernelFabric] dunder_fabric;
+    uint64               dunder_words;
+    uint64               hot_tierup_threshold;
+    uint64               icache_width;
+    uint64               osr_safepoint_mask;
+    uint64               ttd_ring_config;
+    uint64               watch_mask;
+}
+
+$impl: VbfVmImage {
+    $fn: new(words64: $list[uint64], scopes: VmScopeDir, consts: $list[int64], main_uid: uint32, is_dcvbf: bool) -> VbfVmImage {
+        $ret VbfVmImage {
+            words64:       words64,
+            scopes:        scopes,
+            consts:        consts,
+            fn_entry_pcs:  $list[uint64]::new(),
+            label_pcs:     $list[uint64]::new(),
+            exc_table:     $list[VbfExcEntry]::new(),
+            stmac_edges:   $list[VbfStmacEdge]::new(),
+            main_uid:      main_uid,
+            is_dcvbf:      is_dcvbf,
+            checked_arith: true,
+            verified:      false
+        };
+    }
+
+    # Single-pass V10.12 check: balanced $start (0xFFFFFFFE) / $end (0xFFFFFFFF) + O(1) index build
+    $fn: verify_v10_12($cslf) -> Result[bool, InterpError] {
+        $var: $list[uint32] stk <- $list[uint32]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.words64.len()) {
+            $var: uint64 w <- $cslf.words64[i];
+            $var: uint8 msb <- ((w >> 56) & 0xFF) as uint8;
+            $var: uint32 pay <- (w & 0xFFFFFFFF) as uint32;
+            $if (pay == 0xFFFFFFFE) {
+                $if (msb != 0x20 || i == 0) {
+                    $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_BYTECODE_VERIFY);
+                }
+                stk.push(((w >> 32) & 0x3FFFFF) as uint32);
+            } $else $if (pay == 0xFFFFFFFF) {
+                $if (msb != 0x20 || stk.len() == 0) {
+                    $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_BYTECODE_VERIFY);
+                }
+                $var: uint32 top <- stk[stk.len() - 1];
+                stk.pop();
+                $if (top != (((w >> 32) & 0x3FFFFF) as uint32)) {
+                    $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_BYTECODE_VERIFY);
+                }
+            } $else $if (msb == 0x84) {
+                $var: uint8 ckind <- ((w >> 52) & 0xF) as uint8;
+                $if (ckind == 3 || ckind == 4) {
+                    $var: uint64 entry <- i + 2;
+                    $if (entry < $cslf.words64.len() && ((($cslf.words64[entry] >> 56) & 0xFF) == 0x81)) {
+                        entry <- entry + 1;
+                    }
+                    $while ($cslf.fn_entry_pcs.len() <= (pay as uint64)) {
+                        $cslf.fn_entry_pcs.push(0);
+                    }
+                    $cslf.fn_entry_pcs[pay as uint64] <- entry;
+                }
+            } $else $if (msb == 0x20 && (((w >> 40) & 0xFFFF) == 2) && (((w >> 32) & 0xFF) == 20)) {
+                $while ($cslf.label_pcs.len() <= (pay as uint64)) {
+                    $cslf.label_pcs.push(0);
+                }
+                $cslf.label_pcs[pay as uint64] <- i + 1;
+            }
+            i <- i + 1;
+        }
+        $if (stk.len() != 0) {
+            $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_BYTECODE_VERIFY);
+        }
+        $for (ex in $cslf.exc_table) {
+            $if (ex.kind > 2 || ex.pc_lo >= ex.pc_hi || (ex.handler_pc >= ex.pc_lo && ex.handler_pc < ex.pc_hi)) {
+                $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_BYTECODE_VERIFY);
+            }
+        }
+        $cslf.verified <- true;
+        $ret Result[bool, InterpError]::Ok(true);
+    }
+
+    $fn: skip_scope($cslf, scope_idx: uint32) -> uint64 {
+        $ret $cslf.scopes.skip_to_end(scope_idx);
+    }
+
+    $fn: loop_scope_start($cslf, scope_idx: uint32) -> uint64 {
+        $ret $cslf.scopes.jump_to_start(scope_idx);
+    }
+
+    $fn: enclosing_scope($cslf, pc: uint64) -> Option[VmScopeDirEntry] {
+        $ret $cslf.scopes.find_scope_by_pc(pc);
+    }
+}
+
+$impl: VbfVmEngine {
+    $fn: new(img: VbfVmImage) -> VbfVmEngine {
+        $var: $list[VbfVmFrame] fs <- $list[VbfVmFrame]::new();
+        $var: $list[int64] locs <- $list[int64]::new();
+        $var: uint64 li <- 0;
+        $while (li < 64) { locs.push(0); li <- li + 1; }
+        fs.push(VbfVmFrame { fn_uid: img.main_uid, ret_pc: img.words64.len(), locals: locs });
+        $var: $list[int64] simd <- $list[int64]::new();
+        $var: uint64 si <- 0;
+        $while (si < 8) { simd.push(0); si <- si + 1; }
+        $var: uint64 entry_pc <- 0;
+        $if ((img.main_uid as uint64) < img.fn_entry_pcs.len() && img.fn_entry_pcs[img.main_uid as uint64] > 0) {
+            entry_pc <- img.fn_entry_pcs[img.main_uid as uint64];
+        }
+        $ret VbfVmEngine {
+            img:               img,
+            vstack:            $list[int64]::new(),
+            frames:            fs,
+            defers:            $list[VbfDeferEntry]::new(),
+            simd_lanes:        simd,
+            arena:             VbfGuestArena::new(65536, 0),
+            containers:        ContainerRegistry::new(),
+            hooks:             HookTable::new(),
+            hook_chain:        HookChain::new(),
+            async_mode:        false,
+            sync_barrier:      false,
+            yield_count:       0,
+            await_handle:      0,
+            alias_tags:        $list[uint32]::new(),
+            last_overload_uid: 0,
+            last_operator_uid: 0,
+            pc:                entry_pc,
+            rax:               0,
+            steps:             0,
+            last_trap:         VbfTrapKind::None,
+            paused_by_hook:    false,
+            dunder_fabric:     Option[PriorityKernelFabric]::None,
+            dunder_words:      0,
+            hot_tierup_threshold: 0,
+            icache_width:      0,
+            osr_safepoint_mask: 0,
+            ttd_ring_config:   0,
+            watch_mask:        0
+        };
+    }
+
+    $fn: with_hooks(img: VbfVmImage, hooks: HookTable) -> VbfVmEngine {
+        $var: VbfVmEngine vm <- VbfVmEngine::new(img);
+        vm.hooks <- hooks;
+        $ret vm;
+    }
+
+    $fn: raise_trap($cslf, t: VbfTrapKind) -> InterpError {
+        $cslf.last_trap <- t;
+        $cslf.hooks.on_trap();
+        $ret trap_to_interp_error(t);
+    }
+
+    $fn: push_val($cslf, v: int64) -> Result[bool, InterpError] {
+        $if ($cslf.vstack.len() >= VBF_MAX_VSTACK_DEPTH) {
+            $ret Result[bool, InterpError]::Err($cslf.raise_trap(VbfTrapKind::StackDepth));
+        }
+        $cslf.vstack.push(v);
+        $ret Result[bool, InterpError]::Ok(true);
+    }
+
+    $fn: pop_val($cslf) -> Result[int64, InterpError] {
+        $if ($cslf.vstack.len() == 0) {
+            $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::StackCorrupt));
+        }
+        $var: int64 v <- $cslf.vstack[$cslf.vstack.len() - 1];
+        $cslf.vstack.pop();
+        $ret Result[int64, InterpError]::Ok(v);
+    }
+
+    $fn: rotl_width(val: int64, cnt: int64, width: uint8) -> int64 {
+        $var: uint64 u <- val as uint64;
+        $if (width == 8) {
+            $var: uint64 c <- (cnt as uint64) & 7;
+            $var: uint64 b <- u & 0xFF;
+            $ret (((b << c) | (b >> ((8 - c) & 7))) & 0xFF) as int64;
+        }
+        $if (width == 16) {
+            $var: uint64 c <- (cnt as uint64) & 15;
+            $var: uint64 b <- u & 0xFFFF;
+            $ret (((b << c) | (b >> ((16 - c) & 15))) & 0xFFFF) as int64;
+        }
+        $if (width == 32) {
+            $var: uint64 c <- (cnt as uint64) & 31;
+            $var: uint64 b <- u & 0xFFFFFFFF;
+            $ret (((b << c) | (b >> ((32 - c) & 31))) & 0xFFFFFFFF) as int64;
+        }
+        $var: uint64 c <- (cnt as uint64) & 63;
+        $ret ((u << c) | (u >> ((64 - c) & 63))) as int64;
+    }
+
+    $fn: rotr_width(val: int64, cnt: int64, width: uint8) -> int64 {
+        $var: uint64 u <- val as uint64;
+        $if (width == 8) {
+            $var: uint64 c <- (cnt as uint64) & 7;
+            $var: uint64 b <- u & 0xFF;
+            $ret (((b >> c) | (b << ((8 - c) & 7))) & 0xFF) as int64;
+        }
+        $if (width == 16) {
+            $var: uint64 c <- (cnt as uint64) & 15;
+            $var: uint64 b <- u & 0xFFFF;
+            $ret (((b >> c) | (b << ((16 - c) & 15))) & 0xFFFF) as int64;
+        }
+        $if (width == 32) {
+            $var: uint64 c <- (cnt as uint64) & 31;
+            $var: uint64 b <- u & 0xFFFFFFFF;
+            $ret (((b >> c) | (b << ((32 - c) & 31))) & 0xFFFFFFFF) as int64;
+        }
+        $var: uint64 c <- (cnt as uint64) & 63;
+        $ret ((u >> c) | (u << ((64 - c) & 63))) as int64;
+    }
+
+    $fn: popcount64(x: uint64) -> int64 {
+        $var: uint64 v <- x;
+        $var: int64 c <- 0;
+        $while (v != 0) {
+            v <- v & (v - 1);
+            c <- c + 1;
+        }
+        $ret c;
+    }
+
+    $fn: gcd_u64(a: uint64, b: uint64) -> uint64 {
+        $var: uint64 x <- a;
+        $var: uint64 y <- b;
+        $while (y != 0) {
+            $var: uint64 t <- x % y;
+            x <- y;
+            y <- t;
+        }
+        $ret x;
+    }
+
+    # Two-phase EXC unwinding: phase 1 searches without mutating state, phase 2 runs defers & transfers
+    $fn: unwind_exc_two_phase($cslf, fault_pc: uint64, payload: int64) -> Option[uint64] {
+        $var: uint64 fidx <- $cslf.frames.len();
+        $var: uint64 probe_pc <- fault_pc;
+        $var: bool found <- false;
+        $var: uint64 target_fidx <- 0;
+        $var: uint64 target_handler <- 0;
+
+        # Phase 1: locate innermost matching handler
+        $while (fidx > 0 && (!found)) {
+            fidx <- fidx - 1;
+            $var: VbfVmFrame fr <- $cslf.frames[fidx];
+            $var: uint32 best_depth <- 0;
+            $for (ex in $cslf.img.exc_table) {
+                $if (ex.fn_uid == fr.fn_uid && probe_pc >= ex.pc_lo && probe_pc < ex.pc_hi) {
+                    $if (!found || ex.depth >= best_depth) {
+                        found <- true;
+                        best_depth <- ex.depth;
+                        target_fidx <- fidx;
+                        target_handler <- ex.handler_pc;
+                    }
+                }
+            }
+            probe_pc <- fr.ret_pc;
+        }
+        $if (!found) {
+            $ret Option[uint64]::None;
+        }
+
+        # Phase 2: unwind frames and drain $defer entries in LIFO order
+        $while ($cslf.frames.len() - 1 > target_fidx) {
+            $var: uint64 cur_depth <- $cslf.frames.len() - 1;
+            $while ($cslf.defers.len() > 0 && $cslf.defers[$cslf.defers.len() - 1].frame_idx == cur_depth) {
+                $cslf.defers.pop();
+            }
+            $cslf.frames.pop();
+        }
+        $cslf.rax <- payload;
+        $cslf.pc <- target_handler;
+        $ret Option[uint64]::Some(target_handler);
+    }
+
+    $fn: eval_binop_checked($cslf, op: uint8, lhs: int64, rhs: int64, width: uint8, is_signed: bool) -> Result[int64, InterpError] {
+        $if (op == 43) { $ret Result[int64, InterpError]::Ok(lhs + rhs); }
+        $if (op == 45) { $ret Result[int64, InterpError]::Ok(lhs - rhs); }
+        $if (op == 42) { $ret Result[int64, InterpError]::Ok(lhs * rhs); }
+        $if (op == 47 || op == 140) {
+            $if (rhs == 0) { $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Div0)); }
+            $if (is_signed && lhs == VBF_INT64_MIN && rhs == -1) {
+                $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Overflow));
+            }
+            $if (is_signed) { $ret Result[int64, InterpError]::Ok(lhs / rhs); }
+            $ret Result[int64, InterpError]::Ok(((lhs as uint64) / (rhs as uint64)) as int64);
+        }
+        $if (op == 37) {
+            $if (rhs == 0) { $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Div0)); }
+            $if (is_signed && lhs == VBF_INT64_MIN && rhs == -1) {
+                $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Overflow));
+            }
+            $if (is_signed) { $ret Result[int64, InterpError]::Ok(lhs % rhs); }
+            $ret Result[int64, InterpError]::Ok(((lhs as uint64) % (rhs as uint64)) as int64);
+        }
+        $if (op == 38)  { $ret Result[int64, InterpError]::Ok(lhs & rhs); }
+        $if (op == 124) { $ret Result[int64, InterpError]::Ok(lhs | rhs); }
+        $if (op == 94)  { $ret Result[int64, InterpError]::Ok(lhs ^ rhs); }
+        $if (op == 136) {
+            $if ($cslf.img.checked_arith && (rhs < 0 || rhs >= 64)) {
+                $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::ShiftRange));
+            }
+            $ret Result[int64, InterpError]::Ok(lhs << (rhs & 63));
+        }
+        $if (op == 137) {
+            $if ($cslf.img.checked_arith && (rhs < 0 || rhs >= 64)) {
+                $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::ShiftRange));
+            }
+            $if (is_signed) { $ret Result[int64, InterpError]::Ok(lhs >> (rhs & 63)); }
+            $ret Result[int64, InterpError]::Ok(((lhs as uint64) >> ((rhs as uint64) & 63)) as int64);
+        }
+        $if (op == 138) { $ret Result[int64, InterpError]::Ok(VbfVmEngine::rotl_width(lhs, rhs, width)); }
+        $if (op == 139) { $ret Result[int64, InterpError]::Ok(VbfVmEngine::rotr_width(lhs, rhs, width)); }
+        $if (op == 130) { $if (lhs == rhs) { $ret Result[int64, InterpError]::Ok(1); } $ret Result[int64, InterpError]::Ok(0); }
+        $if (op == 131) { $if (lhs != rhs) { $ret Result[int64, InterpError]::Ok(1); } $ret Result[int64, InterpError]::Ok(0); }
+        $if (op == 60)  { $if (lhs < rhs)  { $ret Result[int64, InterpError]::Ok(1); } $ret Result[int64, InterpError]::Ok(0); }
+        $if (op == 132) { $if (lhs <= rhs) { $ret Result[int64, InterpError]::Ok(1); } $ret Result[int64, InterpError]::Ok(0); }
+        $if (op == 62)  { $if (lhs > rhs)  { $ret Result[int64, InterpError]::Ok(1); } $ret Result[int64, InterpError]::Ok(0); }
+        $if (lhs >= rhs) { $ret Result[int64, InterpError]::Ok(1); }
+        $ret Result[int64, InterpError]::Ok(0);
+    }
+
+    $fn: step_budget_ok($cslf, max_steps: uint64) -> bool {
+        $if (max_steps == 0) { $ret true; }
+        $ret $cslf.steps < max_steps;
+    }
+
+    $fn: exec_domain_op($cslf, op: uint8, pay: uint32) -> Result[bool, InterpError] {
+        # D0..DF: unit/math/fused domain ops
+        $if (op >= 0xD0 && op <= 0xDF) {
+            $if (op == 0xD0) {
+                # unit_offset: rax <- rax + pay
+                $cslf.rax <- $cslf.rax + (pay as int64);
+            } $else $if (op == 0xD3) {
+                # dim_check: verify top of stack == rax (dimension tag match)
+                $var: int64 expected <- 0;
+                $match: $cslf.pop_val() {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[bool, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { expected <- v; }
+                }
+                $if ($cslf.rax != expected) {
+                    $ret Result[bool, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Type));
+                }
+                $cslf.rax <- 1;
+            } $else $if (op == 0xD4) {
+                # popcnt64
+                $cslf.rax <- VbfVmEngine::popcount64($cslf.rax as uint64);
+            } $else $if (op == 0xD5) {
+                # gcd_u64
+                $var: int64 rhs <- 0;
+                $match: $cslf.pop_val() {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[bool, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { rhs <- v; }
+                }
+                $cslf.rax <- VbfVmEngine::gcd_u64($cslf.rax as uint64, rhs as uint64) as int64;
+            } $else $if (op == 0xD6) {
+                # SIMD lane add across 8 lanes
+                $var: uint64 li <- 0;
+                $while (li < 8) {
+                    $cslf.simd_lanes[li] <- $cslf.simd_lanes[li] + $cslf.rax;
+                    li <- li + 1;
+                }
+            } $else $if (op == 0xD7) {
+            # SIMD lane horizontal sum -> rax
+            $var: int64 sum <- 0;
+            $for (lv in $cslf.simd_lanes) { sum <- sum + lv; }
+            $cslf.rax <- sum;
+        } $else $if (op == 0xD8) {
+            # SSE2 bit-identical float64 canonical NaN / add / mul / cmp via IEEE-754 bit patterns
+            $var: int64 rhs <- 0;
+            $match: $cslf.pop_val() {
+                Result[int64, InterpError]::Err(e) => { $ret Result[bool, InterpError]::Err(e); },
+                Result[int64, InterpError]::Ok(v)  => { rhs <- v; }
+            }
+            $var: uint64 ua <- $cslf.rax as uint64;
+            $var: uint64 ub <- rhs as uint64;
+            $var: bool a_nan <- ((ua & 0x7FF0000000000000) == 0x7FF0000000000000) && ((ua & 0x000FFFFFFFFFFFFF) != 0);
+            $var: bool b_nan <- ((ub & 0x7FF0000000000000) == 0x7FF0000000000000) && ((ub & 0x000FFFFFFFFFFFFF) != 0);
+            $if (a_nan || b_nan) {
+                $cslf.rax <- VBF_F64_CANON_NAN as int64;
+            } $else {
+                $var: float64 fa <- $cslf.rax as float64;
+                $var: float64 fb <- rhs as float64;
+                $if (pay == 0)      { $cslf.rax <- (fa + fb) as int64; }
+                $else $if (pay == 1) { $cslf.rax <- (fa - fb) as int64; }
+                $else $if (pay == 2) { $cslf.rax <- (fa * fb) as int64; }
+                $else $if (pay == 3) { $cslf.rax <- (fa / fb) as int64; }
+                $else {
+                    $if (fa < fb) { $cslf.rax <- 1; } $else { $cslf.rax <- 0; }
+                }
+            }
+        } $else $if (op == 0xD9) {
+            # Atomic CAS / fetch_add on guest arena [0x1000, 0x1000 + len)
+            $var: int64 expected <- 0;
+            $var: int64 addr <- 0;
+            $match: $cslf.pop_val() {
+                Result[int64, InterpError]::Err(e) => { $ret Result[bool, InterpError]::Err(e); },
+                Result[int64, InterpError]::Ok(v)  => { expected <- v; }
+            }
+            $match: $cslf.pop_val() {
+                Result[int64, InterpError]::Err(e) => { $ret Result[bool, InterpError]::Err(e); },
+                Result[int64, InterpError]::Ok(v)  => { addr <- v; }
+            }
+            $var: int64 cur <- 0;
+            $match: $cslf.arena.read_u64(addr as uint64, 8) {
+                Result[int64, VbfTrapKind]::Err(t) => { $ret Result[bool, InterpError]::Err($cslf.raise_trap(t)); },
+                Result[int64, VbfTrapKind]::Ok(v)  => { cur <- v; }
+            }
+            $if (pay == 0 && cur == expected) {
+                $match: $cslf.arena.write_u64(addr as uint64, 8, $cslf.rax) {
+                    Result[bool, VbfTrapKind]::Err(t) => { $ret Result[bool, InterpError]::Err($cslf.raise_trap(t)); },
+                    Result[bool, VbfTrapKind]::Ok(_)  => {}
+                }
+            } $else $if (pay == 1) {
+                $match: $cslf.arena.write_u64(addr as uint64, 8, cur + $cslf.rax) {
+                    Result[bool, VbfTrapKind]::Err(t) => { $ret Result[bool, InterpError]::Err($cslf.raise_trap(t)); },
+                    Result[bool, VbfTrapKind]::Ok(_)  => {}
+                }
+            }
+            $cslf.rax <- cur;
+        }
+        $ret Result[bool, InterpError]::Ok(true);
+        }
+
+        # E0..E7: string / vmem / stmac.step domain ops
+        $if (op == 0xE0) {
+            # str_new
+            $match: $cslf.containers.alloc(CTAG_STR, 1, pay as uint64, $cslf.frames[$cslf.frames.len() - 1].fn_uid) {
+                Result[uint64, InterpError]::Err(e) => { $ret Result[bool, InterpError]::Err(e); },
+                Result[uint64, InterpError]::Ok(h)  => { $cslf.rax <- h as int64; }
+            }
+        } $else $if (op == 0xE2) {
+            # vmem_alloc
+            $match: $cslf.containers.alloc(CTAG_LIST, 8, pay as uint64, $cslf.frames[$cslf.frames.len() - 1].fn_uid) {
+                Result[uint64, InterpError]::Err(e) => { $ret Result[bool, InterpError]::Err(e); },
+                Result[uint64, InterpError]::Ok(h)  => { $cslf.rax <- h as int64; }
+            }
+        } $else $if (op == 0xE3) {
+            # stmac.step (single CAS commit): graph_id = pay & 0xFFFF, event = (pay >> 16) & 0xFFFF, cur_state = rax
+            $var: uint32 gid <- pay & 0xFFFF;
+            $var: uint32 ev  <- (pay >> 16) & 0xFFFF;
+            $var: uint32 cur <- $cslf.rax as uint32;
+            $for (edge in $cslf.img.stmac_edges) {
+                $if (edge.graph_id == gid && edge.from_state == cur && edge.event_id == ev) {
+                    $cslf.rax <- edge.to_state as int64;
+                    $ret Result[bool, InterpError]::Ok(true);
+                }
+            }
+            $ret Result[bool, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Illegal));
+        } $else $if (op == 0xE7) {
+            # str_len_bytes
+            $match: $cslf.containers.len_of($cslf.rax as uint64) {
+                Result[uint64, InterpError]::Err(e) => { $ret Result[bool, InterpError]::Err(e); },
+                Result[uint64, InterpError]::Ok(n)  => { $cslf.rax <- n as int64; }
+            }
+        }
+        $ret Result[bool, InterpError]::Ok(true);
+    }
+
+    # Direct dispatch for MSB == 0x03 Phase-0 dunder words: routed to the priority kernel fabric.
+    # User-mode code is never Ring-0, so Ring-0 sealed dunders trap (E0808 / E8306).
+    # Returns: 0 = advance pc + 1
+    $fn: exec_dunder_0x03($cslf, w: uint64, caller_is_ring0: bool) -> Result[uint8, InterpError] {
+        $match: unpack_dunder_kernel_word64(w) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => { $ret Result[uint8, InterpError]::Err(InterpError::ERR_INTERP_BYTECODE_VERIFY); },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $match: $cslf.dunder_fabric {
+                    Option[PriorityKernelFabric]::Some(_) => {},
+                    Option[PriorityKernelFabric]::None => {
+                        $match: PriorityKernelFabric::bootstrap_all(0xD0D0_5EED) {
+                            Result[PriorityKernelFabric, DunderError]::Err(e) => { $ret Result[uint8, InterpError]::Err(InterpError::ERR_INTERP_SANDBOX_VIOLATION); },
+                            Result[PriorityKernelFabric, DunderError]::Ok(f) => { $cslf.dunder_fabric <- Option[PriorityKernelFabric]::Some(f); }
+                        }
+                    }
+                }
+                $var: uint64 a0 <- $cslf.rax as uint64;
+                $var: uint64 id <- hdr.dunder_or_kernel_id & 0xFFFF;
+                $match: $cslf.dunder_fabric {
+                    Option[PriorityKernelFabric]::None => { $ret Result[uint8, InterpError]::Err(InterpError::ERR_INTERP_SANDBOX_VIOLATION); },
+                    Option[PriorityKernelFabric]::Some(f) => {
+                        $match: f.dispatch_dunder_word64(w, a0, 0, caller_is_ring0) {
+                            Result[uint64, DunderError]::Err(e) => { $ret Result[uint8, InterpError]::Err(InterpError::ERR_INTERP_SANDBOX_VIOLATION); },
+                            Result[uint64, DunderError]::Ok(r) => {
+                                $cslf.dunder_fabric <- Option[PriorityKernelFabric]::Some(f);
+                                $if (id == 0x0401) { $cslf.hot_tierup_threshold <- a0; }
+                                $if (id == 0x0402) { $cslf.icache_width <- a0; }
+                                $if (id == 0x0403) { $cslf.osr_safepoint_mask <- a0; }
+                                $if (id == 0x0501) { $cslf.ttd_ring_config <- a0; }
+                                $if (id == 0x0503) { $cslf.watch_mask <- a0; }
+                            }
+                        }
+                    }
+                }
+                $cslf.dunder_words <- $cslf.dunder_words + 1;
+                $ret Result[uint8, InterpError]::Ok(0);
+            }
+        }
+    }
+
+    # Direct dispatch for MSB == 0x25 64-bit keyword words (banks 0x0, 0x1, 0x2, 0x3, 0xA)
+    # Returns: 0 = advance pc + 1, 1 = pc already updated, 2 = return from main
+    $fn: exec_kw_0x25($cslf, w: uint64) -> Result[uint8, InterpError] {
+        $var: uint8 bank <- ((w >> 52) & 0xF) as uint8;
+        $var: uint16 kw_id <- ((w >> 16) & 0xFFFF) as uint16;
+        $var: uint16 aux <- (w & 0xFFFF) as uint16;
+        $var: uint32 cur_fn <- $cslf.frames[$cslf.frames.len() - 1].fn_uid;
+
+        # Bank 0x0: $break (0x000D), $continue (0x000E), $ret (0x000F)
+        $if (bank == 0x0) {
+            $if (kw_id == 0x000D) {
+                $if (aux > 0) {
+                    $cslf.pc <- $cslf.img.skip_scope(aux as uint32);
+                    $ret Result[uint8, InterpError]::Ok(1);
+                }
+                $match: $cslf.img.enclosing_scope($cslf.pc) {
+                    Option[VmScopeDirEntry]::Some(sc) => {
+                        $cslf.pc <- sc.end_pc + 1;
+                        $ret Result[uint8, InterpError]::Ok(1);
+                    },
+                    Option[VmScopeDirEntry]::None => {
+                        $ret Result[uint8, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Illegal));
+                    }
+                }
+            } $else $if (kw_id == 0x000E) {
+                $if (aux > 0) {
+                    $cslf.pc <- $cslf.img.loop_scope_start(aux as uint32);
+                    $ret Result[uint8, InterpError]::Ok(1);
+                }
+                $match: $cslf.img.enclosing_scope($cslf.pc) {
+                    Option[VmScopeDirEntry]::Some(sc) => {
+                        $cslf.pc <- sc.start_pc;
+                        $ret Result[uint8, InterpError]::Ok(1);
+                    },
+                    Option[VmScopeDirEntry]::None => {
+                        $ret Result[uint8, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Illegal));
+                    }
+                }
+            } $else $if (kw_id == 0x000F) {
+                $cslf.hooks.on_ret();
+                $if ($cslf.frames.len() == 0) {
+                    $ret Result[uint8, InterpError]::Err($cslf.raise_trap(VbfTrapKind::StackCorrupt));
+                }
+                $var: uint64 cdepth <- $cslf.frames.len() - 1;
+                $while ($cslf.defers.len() > 0 && $cslf.defers[$cslf.defers.len() - 1].frame_idx == cdepth) {
+                    $cslf.defers.pop();
+                }
+                $if (cdepth == 0) {
+                    $ret Result[uint8, InterpError]::Ok(2);
+                }
+                $var: VbfVmFrame top <- $cslf.frames[cdepth];
+                $cslf.frames.pop();
+                $cslf.pc <- top.ret_pc;
+                $ret Result[uint8, InterpError]::Ok(1);
+            }
+            $ret Result[uint8, InterpError]::Ok(0);
+        }
+
+        # Bank 0x1: $async (0x0100), $sync (0x0101), $await (0x0102), $yield (0x0104)
+        $if (bank == 0x1) {
+            $if (kw_id == 0x0100) {
+                $cslf.async_mode <- true;
+                $cslf.sync_barrier <- false;
+            } $else $if (kw_id == 0x0101) {
+                $cslf.sync_barrier <- true;
+                $cslf.async_mode <- false;
+            } $else $if (kw_id == 0x0102) {
+                $cslf.await_handle <- $cslf.rax as uint64;
+            } $else $if (kw_id == 0x0104) {
+                $cslf.yield_count <- $cslf.yield_count + 1;
+            }
+            $ret Result[uint8, InterpError]::Ok(0);
+        }
+
+        # Bank 0x2: $alias (0x0200), $overload (0x0203), $operator (0x0205)
+        $if (bank == 0x2) {
+            $if (kw_id == 0x0200) {
+                $cslf.alias_tags.push(aux as uint32);
+            } $else $if (kw_id == 0x0203) {
+                $cslf.last_overload_uid <- aux as uint32;
+            } $else $if (kw_id == 0x0205) {
+                $cslf.last_operator_uid <- aux as uint32;
+            }
+            $ret Result[uint8, InterpError]::Ok(0);
+        }
+
+        # Bank 0x3: $dec (0x0300), $@ (0x0301), $before (0x0302), $after (0x0303),
+        #           $around (0x0304), $on_error (0x0305), $finally (0x0306),
+        #           $proceed (0x0307), $proceed_result (0x0308)
+        $if (bank == 0x3) {
+            $var: uint32 target_fn <- cur_fn;
+            $if (aux != 0) { target_fn <- aux as uint32; }
+            $if (kw_id == 0x0300) {
+                $var: uint8 sub_phase <- ((w >> 32) & 0xFF) as uint8;
+                $var: HookPhase hp <- HookPhase::Before;
+                $if (sub_phase == 2)      { hp <- HookPhase::After; }
+                $else $if (sub_phase == 3) { hp <- HookPhase::Around; }
+                $else $if (sub_phase == 4) { hp <- HookPhase::OnError; }
+                $else $if (sub_phase == 5) { hp <- HookPhase::Finally; }
+                $match: $cslf.hook_chain.register(cur_fn, aux as uint32, hp, 0) {
+                    Result[uint32, InterpError]::Err(e) => { $ret Result[uint8, InterpError]::Err(e); },
+                    Result[uint32, InterpError]::Ok(_)  => {}
+                }
+            } $else $if (kw_id == 0x0301 || kw_id == 0x0302) {
+                $match: $cslf.hook_chain.dispatch_phase(target_fn, HookPhase::Before, $cslf.rax) {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[uint8, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { $cslf.rax <- v; }
+                }
+            } $else $if (kw_id == 0x0303) {
+                $match: $cslf.hook_chain.dispatch_phase(target_fn, HookPhase::After, $cslf.rax) {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[uint8, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { $cslf.rax <- v; }
+                }
+            } $else $if (kw_id == 0x0304) {
+                $cslf.hook_chain.reset_around_state();
+                $match: $cslf.hook_chain.dispatch_phase(target_fn, HookPhase::Around, $cslf.rax) {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[uint8, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { $cslf.rax <- v; }
+                }
+            } $else $if (kw_id == 0x0305) {
+                $match: $cslf.hook_chain.dispatch_phase(target_fn, HookPhase::OnError, $cslf.rax) {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[uint8, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { $cslf.rax <- v; }
+                }
+            } $else $if (kw_id == 0x0306) {
+                $match: $cslf.hook_chain.dispatch_phase(target_fn, HookPhase::Finally, $cslf.rax) {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[uint8, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { $cslf.rax <- v; }
+                }
+            } $else $if (kw_id == 0x0307) {
+                $match: $cslf.hook_chain.proceed($cslf.rax) {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[uint8, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { $cslf.rax <- v; }
+                }
+            } $else $if (kw_id == 0x0308) {
+                $cslf.rax <- $cslf.hook_chain.proceed_result();
+            }
+            $ret Result[uint8, InterpError]::Ok(0);
+        }
+
+        # Bank 0xA: @add (0x0A00), @chg (0x0A01), @rm (0x0A02), $freeze (0x0A03)
+        $if (bank == 0xA) {
+            $if (kw_id == 0x0A00) {
+                $var: int64 hid <- 0;
+                $match: $cslf.pop_val() {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[uint8, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { hid <- v; }
+                }
+                $match: $cslf.containers.mod_add(hid as uint64, $cslf.rax) {
+                    Result[uint64, InterpError]::Err(e) => {
+                        $cslf.raise_trap(VbfTrapKind::Illegal);
+                        $ret Result[uint8, InterpError]::Err(e);
+                    },
+                    Result[uint64, InterpError]::Ok(n)  => { $cslf.rax <- n as int64; }
+                }
+            } $else $if (kw_id == 0x0A01) {
+                $var: int64 idx <- 0;
+                $var: int64 hid <- 0;
+                $match: $cslf.pop_val() {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[uint8, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { idx <- v; }
+                }
+                $match: $cslf.pop_val() {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[uint8, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { hid <- v; }
+                }
+                $match: $cslf.containers.mod_chg(hid as uint64, idx as uint64, $cslf.rax) {
+                    Result[bool, InterpError]::Err(e) => {
+                        $cslf.raise_trap(VbfTrapKind::Illegal);
+                        $ret Result[uint8, InterpError]::Err(e);
+                    },
+                    Result[bool, InterpError]::Ok(_)  => { $cslf.rax <- 1; }
+                }
+            } $else $if (kw_id == 0x0A02) {
+                $var: int64 hid <- 0;
+                $match: $cslf.pop_val() {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[uint8, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { hid <- v; }
+                }
+                $match: $cslf.containers.mod_rm(hid as uint64, $cslf.rax as uint64) {
+                    Result[int64, InterpError]::Err(e) => {
+                        $cslf.raise_trap(VbfTrapKind::Illegal);
+                        $ret Result[uint8, InterpError]::Err(e);
+                    },
+                    Result[int64, InterpError]::Ok(v)  => { $cslf.rax <- v; }
+                }
+            } $else $if (kw_id == 0x0A03) {
+                $match: $cslf.containers.freeze($cslf.rax as uint64) {
+                    Result[bool, InterpError]::Err(e) => {
+                        $cslf.raise_trap(VbfTrapKind::Illegal);
+                        $ret Result[uint8, InterpError]::Err(e);
+                    },
+                    Result[bool, InterpError]::Ok(_)  => { $cslf.rax <- 1; }
+                }
+            }
+            $ret Result[uint8, InterpError]::Ok(0);
+        }
+
+        $ret Result[uint8, InterpError]::Ok(0);
+    }
+
+    $fn: run_until_ret($cslf, max_steps: uint64) -> Result[int64, InterpError] {
+        $if (!$cslf.img.verified) {
+            $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_BYTECODE_VERIFY);
+        }
+        $while ($cslf.pc < $cslf.img.words64.len()) {
+            $if (!$cslf.step_budget_ok(max_steps)) {
+                $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Fuel));
+            }
+            $cslf.steps <- $cslf.steps + 1;
+
+            # Live HookTable (VX_ST_HK_INSN, step_limit, VX_HOOK_STOP=256, VX_HOOK_ABORT=512)
+            $if ($cslf.hooks.dbg_active) {
+                $match: $cslf.hooks.on_insn() {
+                    Result[bool, InterpError]::Err(e) => {
+                        $if (e == InterpError::ERR_INTERP_TIMEOUT) {
+                            $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Fuel));
+                        }
+                        $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Illegal));
+                    },
+                    Result[bool, InterpError]::Ok(cont) => {
+                        $if (!cont) {
+                            $cslf.paused_by_hook <- true;
+                            $ret Result[int64, InterpError]::Ok($cslf.rax);
+                        }
+                    }
+                }
+            }
+
+            $var: uint64 w <- $cslf.img.words64[$cslf.pc];
+            $var: uint8 msb <- ((w >> 56) & 0xFF) as uint8;
+            $var: uint32 sub <- ((w >> 32) & 0xFFFFFF) as uint32;
+            $var: uint32 pay <- (w & 0xFFFFFFFF) as uint32;
+
+            # Skip 0x81 DCVBF recovery words & scope delimiters cleanly in O(1)
+            $if (msb == 0x81 || pay == 0xFFFFFFFE || pay == 0xFFFFFFFF) {
+                $cslf.pc <- $cslf.pc + 1;
+                $continue;
+            }
+            $if (msb == VBF_MSB_DUNDER_KERNEL) {
+                $match: $cslf.exec_dunder_0x03(w, false) {
+                    Result[uint8, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[uint8, InterpError]::Ok(_) => {}
+                }
+                $cslf.pc <- $cslf.pc + 1;
+                $continue;
+            }
+            $if (msb == 0x25) {
+                $match: $cslf.exec_kw_0x25(w) {
+                    Result[uint8, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[uint8, InterpError]::Ok(act) => {
+                        $if (act == 2) { $ret Result[int64, InterpError]::Ok($cslf.rax); }
+                        $if (act == 1) { $continue; }
+                    }
+                }
+                $cslf.pc <- $cslf.pc + 1;
+                $continue;
+            }
+            $if (msb != 0x20) {
+                $cslf.pc <- $cslf.pc + 1;
+                $continue;
+            }
+
+            $var: uint16 sub_dom <- ((sub >> 8) & 0xFFFF) as uint16;
+            $var: uint8 vop <- (sub & 0xFF) as uint8;
+
+            # Domain ops D0..E7 & stmac.step
+            $if ((vop >= 0xD0 && vop <= 0xE7) && sub_dom != 2) {
+                $match: $cslf.exec_domain_op(vop, pay) {
+                    Result[bool, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[bool, InterpError]::Ok(_)  => {}
+                }
+                $cslf.pc <- $cslf.pc + 1;
+                $continue;
+            }
+
+            # Explicit TRAP / ILLEGAL / DEOPT
+            $if (vop == 0xFE) {
+                $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Illegal));
+            }
+            $if (vop == 0xB6) {
+                $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Unreach));
+            }
+            $if (vop == 0xFF && sub_dom == 0) {
+                $var: VbfTrapKind tk <- VbfTrapKind::Illegal;
+                $if (pay == 1)  { tk <- VbfTrapKind::Div0; }
+                $else $if (pay == 2)  { tk <- VbfTrapKind::Overflow; }
+                $else $if (pay == 4)  { tk <- VbfTrapKind::StackCorrupt; }
+                $else $if (pay == 5)  { tk <- VbfTrapKind::ShiftRange; }
+                $else $if (pay == 6)  { tk <- VbfTrapKind::Oob; }
+                $else $if (pay == 7)  { tk <- VbfTrapKind::Unreach; }
+                $else $if (pay == 8)  { tk <- VbfTrapKind::Type; }
+                $else $if (pay == 9)  { tk <- VbfTrapKind::StackDepth; }
+                $else $if (pay == 10) { tk <- VbfTrapKind::Native; }
+                $else $if (pay == 11) { tk <- VbfTrapKind::Fuel; }
+                $ret Result[int64, InterpError]::Err($cslf.raise_trap(tk));
+            }
+
+            $var: uint64 cur_f <- $cslf.frames.len() - 1;
+            $if (vop == 1) {
+                # FnArgs: placed in frame locals by CallUid
+            } $else $if (vop == 2) {
+                $if ((pay as uint64) >= $cslf.img.consts.len()) {
+                    $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Oob));
+                }
+                $cslf.rax <- $cslf.img.consts[pay as uint64];
+            } $else $if (vop == 3) {
+                $cslf.rax <- (VBF_GUEST_ARENA_BASE + (pay as uint64)) as int64;
+            } $else $if (vop == 4) {
+                $var: VbfVmFrame fr <- $cslf.frames[cur_f];
+                $if ((pay as uint64) >= fr.locals.len()) {
+                    $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Oob));
+                }
+                $cslf.rax <- fr.locals[pay as uint64];
+            } $else $if (vop == 5) {
+                $var: VbfVmFrame fr <- $cslf.frames[cur_f];
+                $while (fr.locals.len() <= (pay as uint64)) { fr.locals.push(0); }
+                fr.locals[pay as uint64] <- $cslf.rax;
+                $cslf.frames[cur_f] <- fr;
+            } $else $if (vop == 6) {
+                $cslf.rax <- (VBF_GUEST_ARENA_BASE + ((pay as uint64) * 8)) as int64;
+            } $else $if (vop == 7) {
+                $match: $cslf.push_val($cslf.rax) {
+                    Result[bool, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[bool, InterpError]::Ok(_)  => {}
+                }
+            } $else $if (vop == 9) {
+                $match: $cslf.pop_val() {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(_)  => {}
+                }
+            } $else $if (vop == 10) {
+                $var: int64 rhs <- $cslf.rax;
+                $var: int64 lhs <- 0;
+                $match: $cslf.pop_val() {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { lhs <- v; }
+                }
+                $match: $cslf.push_val(rhs) {
+                    Result[bool, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[bool, InterpError]::Ok(_)  => {}
+                }
+                $cslf.rax <- lhs;
+            } $else $if (vop == 11) {
+                $if (pay == 45) { $cslf.rax <- 0 - $cslf.rax; }
+                $else $if (pay == 126) { $cslf.rax <- ~$cslf.rax; }
+                $else { $if ($cslf.rax == 0) { $cslf.rax <- 1; } $else { $cslf.rax <- 0; } }
+            } $else $if (vop == 12) {
+                $var: int64 rhs <- 0;
+                $match: $cslf.pop_val() {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { rhs <- v; }
+                }
+                $match: $cslf.eval_binop_checked((pay & 0xFF) as uint8, $cslf.rax, rhs, ((pay >> 8) & 0xFF) as uint8, ((pay >> 16) & 1) == 1) {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { $cslf.rax <- v; }
+                }
+            } $else $if (vop == 13) {
+                $var: uint32 cw <- pay & 0xFF;
+                $if (cw == 8)       { $cslf.rax <- ($cslf.rax as uint8) as int64; }
+                $else $if (cw == 16) { $cslf.rax <- ($cslf.rax as uint16) as int64; }
+                $else $if (cw == 32) { $cslf.rax <- ($cslf.rax as uint32) as int64; }
+            } $else $if (vop == 14) {
+                $var: uint64 wbytes <- 8;
+                $if (pay == 8) { wbytes <- 1; }
+                $else $if (pay == 16) { wbytes <- 2; }
+                $else $if (pay == 32) { wbytes <- 4; }
+                $match: $cslf.arena.read_u64($cslf.rax as uint64, wbytes) {
+                    Result[int64, VbfTrapKind]::Err(t) => { $ret Result[int64, InterpError]::Err($cslf.raise_trap(t)); },
+                    Result[int64, VbfTrapKind]::Ok(v)  => { $cslf.rax <- v; }
+                }
+            } $else $if (vop == 15) {
+                $var: int64 addr <- 0;
+                $match: $cslf.pop_val() {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { addr <- v; }
+                }
+                $var: uint64 wbytes <- 8;
+                $if (pay == 8) { wbytes <- 1; }
+                $else $if (pay == 16) { wbytes <- 2; }
+                $else $if (pay == 32) { wbytes <- 4; }
+                $match: $cslf.arena.write_u64(addr as uint64, wbytes, $cslf.rax) {
+                    Result[bool, VbfTrapKind]::Err(t) => { $ret Result[int64, InterpError]::Err($cslf.raise_trap(t)); },
+                    Result[bool, VbfTrapKind]::Ok(_)  => {}
+                }
+            } $else $if (vop == 16) {
+                $cslf.rax <- $cslf.rax + (pay as int64);
+            } $else $if (vop == 17) {
+                # CallUid
+                $if ($cslf.frames.len() >= VBF_MAX_CALL_DEPTH) {
+                    $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::StackDepth));
+                }
+                $var: uint32 argc <- (pay >> 16) & 0xFF;
+                $var: uint32 uid  <- pay & 0xFFFF;
+                $var: $list[int64] nlocs <- $list[int64]::new();
+                $var: uint32 li <- 0;
+                $while (li < 64) { nlocs.push(0); li <- li + 1; }
+                $var: uint32 ai <- argc;
+                $while (ai > 0) {
+                    ai <- ai - 1;
+                    $match: $cslf.pop_val() {
+                        Result[int64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                        Result[int64, InterpError]::Ok(v)  => { nlocs[ai as uint64] <- v; }
+                    }
+                }
+                $cslf.frames.push(VbfVmFrame { fn_uid: uid, ret_pc: $cslf.pc + 1, locals: nlocs });
+                $cslf.hooks.on_call();
+                $if ($cslf.hooks.hk_action >= VX_HOOK_ABORT) {
+                    $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Illegal));
+                }
+                $if ((uid as uint64) >= $cslf.img.fn_entry_pcs.len()) {
+                    $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Illegal));
+                }
+                $cslf.pc <- $cslf.img.fn_entry_pcs[uid as uint64];
+                $continue;
+            } $else $if (vop == 18) {
+                # Native / Syscall bridge
+                $if (pay == 5) {
+                    $cslf.rax <- (VBF_GUEST_ARENA_BASE + $cslf.arena.mem.len()) as int64;
+                } $else $if (pay == 7) {
+                    $ret Result[int64, InterpError]::Ok($cslf.rax);
+                } $else {
+                    $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Native));
+                }
+            } $else $if (vop == 19) {
+                # Ret
+                $cslf.hooks.on_ret();
+                $if ($cslf.frames.len() == 0) {
+                    $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::StackCorrupt));
+                }
+                $var: uint64 cdepth <- $cslf.frames.len() - 1;
+                $while ($cslf.defers.len() > 0 && $cslf.defers[$cslf.defers.len() - 1].frame_idx == cdepth) {
+                    $cslf.defers.pop();
+                }
+                $if (cdepth == 0) {
+                    $ret Result[int64, InterpError]::Ok($cslf.rax);
+                }
+                $var: VbfVmFrame top <- $cslf.frames[cdepth];
+                $cslf.frames.pop();
+                $cslf.pc <- top.ret_pc;
+                $continue;
+            } $else $if (vop == 21) {
+                $if ((pay as uint64) >= $cslf.img.label_pcs.len()) {
+                    $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Oob));
+                }
+                $cslf.pc <- $cslf.img.label_pcs[pay as uint64];
+                $continue;
+            } $else $if (vop == 22) {
+                $if ($cslf.rax == 0) {
+                    $if ((pay as uint64) >= $cslf.img.label_pcs.len()) {
+                        $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Oob));
+                    }
+                    $cslf.pc <- $cslf.img.label_pcs[pay as uint64];
+                    $continue;
+                }
+            } $else $if (vop == 23) {
+                $if ($cslf.rax != 0) {
+                    $if ((pay as uint64) >= $cslf.img.label_pcs.len()) {
+                        $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::Oob));
+                    }
+                    $cslf.pc <- $cslf.img.label_pcs[pay as uint64];
+                    $continue;
+                }
+            } $else $if (vop == 24) {
+                # Container new ($list default)
+                $match: $cslf.containers.alloc(CTAG_LIST, 8, 16, $cslf.frames[cur_f].fn_uid) {
+                    Result[uint64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[uint64, InterpError]::Ok(h)  => { $cslf.rax <- h as int64; }
+                }
+            } $else $if (vop == 25) {
+                $var: int64 hid <- 0;
+                $match: $cslf.pop_val() {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { hid <- v; }
+                }
+                $match: $cslf.containers.push(hid as uint64, $cslf.rax) {
+                    Result[uint64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[uint64, InterpError]::Ok(_)  => {}
+                }
+            } $else $if (vop == 26) {
+                $match: $cslf.containers.pop($cslf.rax as uint64) {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { $cslf.rax <- v; }
+                }
+            } $else $if (vop == 27) {
+                $match: $cslf.containers.len_of($cslf.rax as uint64) {
+                    Result[uint64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[uint64, InterpError]::Ok(n)  => { $cslf.rax <- n as int64; }
+                }
+            } $else $if (vop == 28) {
+                $var: int64 hid <- 0;
+                $match: $cslf.pop_val() {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { hid <- v; }
+                }
+                $match: $cslf.containers.get(hid as uint64, $cslf.rax as uint64) {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { $cslf.rax <- v; }
+                }
+            } $else $if (vop == 29) {
+                $var: int64 idx <- 0;
+                $var: int64 hid <- 0;
+                $match: $cslf.pop_val() {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { idx <- v; }
+                }
+                $match: $cslf.pop_val() {
+                    Result[int64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[int64, InterpError]::Ok(v)  => { hid <- v; }
+                }
+                $match: $cslf.containers.set(hid as uint64, idx as uint64, $cslf.rax) {
+                    Result[bool, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
+                    Result[bool, InterpError]::Ok(_)  => {}
+                }
+            }
+            $cslf.pc <- $cslf.pc + 1;
+        }
+        $ret Result[int64, InterpError]::Ok($cslf.rax);
+    }
+}
+
+$export: $all;

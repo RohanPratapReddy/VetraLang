@@ -1,0 +1,809 @@
+$lang: 6;
+# ============================================================================
+# VETRA CENTRAL COMPILER — STAGE 1: CODE LEXER / TOKENIZER
+# Location: vetra/vdk/tools/vetrac/compl/lex.vtra
+# Covers all $lang: 6 constructs, real source slicing, E0811..E0814.
+# ============================================================================
+
+$import: ../../../vre/vlib/_base/errors/errors::{ vrg_pack_error_word64 };
+$import: ../vbf/vpi::{ KwBank, KwSpelling, KwPhase, vbf_lookup_kw_id, vbf_pack_kw_word64 };
+
+# ============================================================================
+# 1. COMPILER ERROR BAND (@error_band E9220..E9229, E0811..E0814, E2113..E2118)
+# ============================================================================
+
+@error_band("E9220..E9229")
+$enum: CompileError : uint16 {
+    OK                             = 0,
+    ERR_COMP_DAG_CYCLE             = 9220,
+    ERR_COMP_IR_VERIFY_FAILED      = 9221,
+    ERR_COMP_ICE                   = 9222,
+    ERR_COMP_UNSUPPORTED_TARGET    = 9223,
+    ERR_COMP_LINK_UNDEFINED_SYMBOL = 9224,
+    ERR_COMP_LINK_DUPLICATE_SYMBOL = 9225,
+    ERR_COMP_RELOC_OVERFLOW        = 9226,
+    ERR_COMP_CACHE_CORRUPT         = 9227,
+    ERR_COMP_ENTRY_MISSING         = 9228,
+    ERR_COMP_CT_VIOLATION          = 9229,
+    # Lexical & Syntax Front-End Codes
+    E0811_BARE_RETURN_FORBIDDEN    = 811,
+    E0812_UNTERMINATED_BLOCK_CMT   = 812,
+    E0813_UNTERMINATED_STRING      = 813,
+    E0814_RESERVED_BYTECODE_MARKER = 814,
+    # Compile-Time Pack & Visibility / Borrow / Phase-0 Codes
+    E0382_USE_AFTER_MOVE           = 382,
+    E0502_BORROW_CONFLICT          = 502,
+    ERR_MOD_501_VISIBILITY         = 501,
+    E0801_DUNDER_INVALID           = 801,
+    E0805_DUNDER_UNREGISTERED      = 805,
+    E0806_DUNDER_TOO_LONG          = 806,
+    E0807_DUNDER_LEGACY_BANNED     = 807,
+    E0808_DUNDER_RING0_MUTATION    = 808,
+    E2113_PACK_ARITY_MISMATCH      = 2113,
+    E2114_PACK_NON_HOMOGENEOUS     = 2114,
+    E2115_PACK_INDEX_OOB           = 2115,
+    E2116_PACK_UNEXPANDED          = 2116,
+    E2117_PACK_NESTED_FORBIDDEN    = 2117,
+    E2118_PACK_NON_COMPTIME        = 2118,
+    E4001_STMAC_STATE_INVALID      = 4001,
+    # Step 2: Aliases, Overloads, Decorators, Containers & Piecewise
+    E0401_TYPE_MISMATCH            = 401,
+    E0804_DUNDER_ANTI_ALIAS        = 804,
+    E0815_INVALID_OPERATOR_OVERLOAD = 815,
+    E0816_RESERVED_WORD_ALIAS      = 816,
+    ERR_MOD_003_AMBIGUOUS_ALIAS    = 3003,
+    WARN_MOD_403_SHADOW_ALIAS      = 403,
+    ERR_OOP_018_OVERLOAD_CONFLICT  = 18018,
+    ERR_OOP_019_AMBIGUOUS_CALL     = 18019,
+    ERR_OOP_020_DEC_TARGET_INVALID = 18020,
+    E14063_PROCEED_MULTI_SHOT      = 14063,
+    E_ALIAS_CYCLE                  = 14064,
+    E_DEC_CYCLE_DETECTED           = 14065,
+    E_DEC_MIXIN_COLLISION          = 14066,
+    E_PW_NON_DISJOINT              = 14067,
+    E_PW_EMPTY_DOMAIN              = 14068,
+    E6001_PARAM_UNKNOWN            = 6001,
+    E6002_PARAM_TYPE_MISMATCH      = 6002,
+    E6003_PARAM_OUT_OF_RANGE       = 6003,
+    E6004_PPL_STAGE_INVALID        = 6004,
+    E6005_PPL_CYCLE                = 6005,
+    E2108_OBJ_INVALID              = 2108,
+    E2109_INS_INVALID              = 2109,
+    E2110_CALLABLE_SIGNATURE       = 2110,
+    E2111_FROZEN_MUTATION          = 2111
+}
+
+$fn: comp_error_to_vbf_word64(err: CompileError, ns24: uint32) -> uint64 {
+    $match: vrg_pack_error_word64(ns24, (err as uint16) as uint32) {
+        Result[uint64, int64]::Ok(w)  => { $ret w; },
+        Result[uint64, int64]::Err(_) => { $ret (err as uint16) as uint64; }
+    }
+}
+
+# ============================================================================
+# 2. SPANS, TRIVIA (FOR DCVBF 0x81) & COMPLETE TOKEN KINDS
+# ============================================================================
+
+$struct: Span {
+    uint32 start_byte;
+    uint32 end_byte;
+    uint32 line;
+    uint32 col;
+}
+
+$enum: TriviaKind : uint8 {
+    LineHash   = 0,
+    LineSlash  = 1,
+    BlockQuest = 2,
+    BlockSlash = 3,
+    DocString  = 4,
+    Shebang    = 5
+}
+
+$struct: Trivia {
+    TriviaKind kind;
+    str        text;
+    Span       span;
+}
+
+$enum: TokenKind : uint16 {
+    TkEof           = 0,
+    TkError         = 1,
+    TkIdent         = 2,
+    TkDollarKw      = 3,   # $fn, $var, $struct, $cls, $stmac, $ret, ...
+    TkDollarIdent   = 4,   # $state_*, $cslf, $all, $main, $tier0_cache, ...
+    TkAntiDunder    = 5,   # $_x, x_$, $_x_$
+    TkPhase0Dunder  = 6,   # __xxx__
+    TkAttr          = 7,   # @error_band, @inline, @const_time, ...
+    TkRawIdent      = 8,   # r#loop
+
+    # Literals
+    TkIntLit        = 10,
+    TkFloatLit      = 11,
+    TkComplexLit    = 12,
+    TkStrLit        = 13,
+    TkRawStrLit     = 14,
+    TkBytesLit      = 15,
+    TkCstrLit       = 16,
+    TkFstrLit       = 17,
+    TkDocStrLit     = 18,
+    TkCharLit       = 19,
+    TkBoolLit       = 20,
+
+    # Delimiters
+    TkLParen        = 30,  # (
+    TkRParen        = 31,  # )
+    TkLBrace        = 32,  # {
+    TkRBrace        = 33,  # }
+    TkLBracket      = 34,  # [
+    TkRBracket      = 35,  # ]
+    TkSemi          = 36,  # ;
+    TkColon         = 37,  # :
+    TkDoubleColon   = 38,  # ::
+    TkComma         = 39,  # ,
+    TkDot           = 40,  # .
+    TkRange         = 41,  # ..
+    TkRangeInc      = 42,  # ..=
+    TkEllipsis      = 43,  # ...
+    TkQuestion      = 44,  # ?
+
+    # Assignment & Arrows
+    TkAssign        = 50,  # <-
+    TkEqAssign      = 51,  # =
+    TkArrow         = 52,  # ->
+    TkFatArrow      = 53,  # =>
+    TkPlusEq        = 54,  # +=
+    TkMinusEq       = 55,  # -=
+    TkStarEq        = 56,  # *=
+    TkSlashEq       = 57,  # /=
+    TkModEq         = 58,  # %=
+    TkAndEq         = 59,  # &=
+    TkOrEq          = 60,  # |=
+    TkXorEq         = 61,  # ^=
+
+    # Arithmetic, Bitwise, Shifts, Rotates, Pipelines & DLPack
+    TkPlus          = 70,  # +
+    TkMinus         = 71,  # -
+    TkStar          = 72,  # *
+    TkSlash         = 73,  # /
+    TkFDiv          = 74,  # //
+    TkMod           = 75,  # %
+    TkGcf           = 76,  # /*
+    TkLcm           = 77,  # */
+    TkAmp           = 78,  # &
+    TkBar           = 79,  # |
+    TkCaret         = 80,  # ^
+    TkTilde         = 81,  # ~
+    TkBang          = 82,  # !
+    TkAnd           = 83,  # &&
+    TkOr            = 84,  # ||
+    TkEq            = 85,  # ==
+    TkNe            = 86,  # !=
+    TkStrictEq      = 87,  # ===
+    TkStrictNe      = 88,  # !==
+    TkLt            = 89,  # <
+    TkLe            = 90,  # <=
+    TkGt            = 91,  # >
+    TkGe            = 92,  # >=
+    TkMagLt         = 93,  # <<
+    TkMagGt         = 94,  # >>
+    TkMagLt3        = 95,  # <<<
+    TkMagGt3        = 96,  # >>>
+    TkShl           = 97,  # <&s
+    TkShr           = 98,  # >&s
+    TkRol           = 99,  # <&r
+    TkRor           = 100, # >&r
+    TkBufShl        = 101, # <<&s
+    TkBufShr        = 102, # >>&s
+    TkBufRol        = 103, # <<&r
+    TkBufRor        = 104, # >>&r
+    TkPipe          = 105, # |>
+    TkParPipe       = 106, # ||>
+    TkBiPipe        = 107, # <|>
+    TkAsyncArrow    = 108, # ~>
+    TkDlpackBridge  = 109, # <&->
+    TkDlpackRevBridge = 110, # <-&>
+    TkAtStar        = 111, # @*
+    TkDoubleAt      = 112, # @@
+    TkStarAt        = 113, # *@
+    TkModStar       = 114, # %*
+    TkPow           = 115, # **
+    TkSpaceship     = 116  # <=>
+}
+
+$struct: Token {
+    TokenKind  kind;
+    str        lexeme;
+    Span       span;
+    uint16     kw_id;
+    KwBank     kw_bank;
+    KwSpelling kw_spelling;
+    bool       has_kw;
+}
+
+$fn: _kw_bank_from_id(id: uint16) -> KwBank {
+    $var: uint8 b <- ((id >> 8) & 0xF) as uint8;
+    $if (b > 0xA) { $ret KwBank::ControlFlow; }
+    $ret b as KwBank;
+}
+
+$fn: _is_container_mut_attr(s: str) -> uint16 {
+    $if (s == "@add") { $ret 0x0A00; }
+    $if (s == "@chg") { $ret 0x0A01; }
+    $if (s == "@rm") { $ret 0x0A02; }
+    $if (s.len() >= 5) {
+        $var: str tail4 <- s.slice(s.len() - 4, s.len());
+        $if (tail4 == ".add") { $ret 0x0A00; }
+        $if (tail4 == ".chg") { $ret 0x0A01; }
+    }
+    $if (s.len() >= 4) {
+        $var: str tail3 <- s.slice(s.len() - 3, s.len());
+        $if (tail3 == ".rm") { $ret 0x0A02; }
+    }
+    $ret 0xFFFF;
+}
+
+$fn: _lookup_extra_0x25_kw(s: str) -> uint16 {
+    $if (s == "$mix_fields") { $ret 0x0309; }
+    $if (s == "$mix_methods") { $ret 0x030A; }
+    $if (s == "$on_init") { $ret 0x030B; }
+    $if (s == "$wrap_container") { $ret 0x030C; }
+    $if (s == "$on_push") { $ret 0x030D; }
+    $if (s == "$on_pop") { $ret 0x030E; }
+    $if (s == "$on_transition") { $ret 0x030F; }
+    $if (s == "$frozen_set") { $ret 0x0409; }
+    $if (s == "$piecewise") { $ret 0x0A04; }
+    $if (s == "$param") { $ret 0x0A05; }
+    $if (s == "$vmem") { $ret 0x040A; }
+    $ret 0xFFFF;
+}
+
+$fn: make_token(kind: TokenKind, lexeme: str, span: Span) -> Token {
+    $var: uint16 kid <- 0;
+    $var: KwBank kbank <- KwBank::ControlFlow;
+    $var: KwSpelling kspell <- KwSpelling::CanonicalDollar;
+    $var: bool has_k <- false;
+
+    $var: uint16 mut_id <- _is_container_mut_attr(lexeme);
+    $if (mut_id != 0xFFFF) {
+        kid <- mut_id;
+        kbank <- KwBank::ContainerMut;
+        kspell <- KwSpelling::AtMutation;
+        has_k <- true;
+    } $else {
+        $match: vbf_lookup_kw_id(lexeme) {
+            Option[uint16]::Some(id) => {
+                kid <- id;
+                kbank <- _kw_bank_from_id(id);
+                has_k <- true;
+            },
+            Option[uint16]::None => {
+                $var: uint16 eid <- _lookup_extra_0x25_kw(lexeme);
+                $if (eid != 0xFFFF) {
+                    kid <- eid;
+                    kbank <- _kw_bank_from_id(eid);
+                    has_k <- true;
+                }
+            }
+        }
+        $if (has_k) {
+            $if (lexeme == "~>" || lexeme == "$@") {
+                kspell <- KwSpelling::Shorthand;
+            } $else $if (lexeme.len() > 0 && lexeme.slice(0, 1) != "$") {
+                kspell <- KwSpelling::BareAlias;
+            }
+        }
+    }
+
+    $ret Token {
+        kind:        kind,
+        lexeme:      lexeme,
+        span:        span,
+        kw_id:       kid,
+        kw_bank:     kbank,
+        kw_spelling: kspell,
+        has_kw:      has_k
+    };
+}
+
+$fn: is_vetra_dollar_keyword(s: str) -> bool {
+    $if (s == "$lang" || s == "$pub" || s == "$priv" || s == "$module" || s == "$pkg"
+        || s == "$import" || s == "$export" || s == "$reexport" || s == "$all"
+        || s == "$fn" || s == "$mtd" || s == "$method" || s == "$cls"
+        || s == "$struct" || s == "$enum" || s == "$trait" || s == "$impl"
+        || s == "$stmac" || s == "$dec" || s == "$pl" || s == "$ppl"
+        || s == "$var" || s == "$let" || s == "$const" || s == "$mut"
+        || s == "$static" || s == "$cslf" || s == "$fslf" || s == "$ins" || s == "$obj"
+        || s == "$secret" || s == "$own" || s == "$vmem"
+        || s == "$alias" || s == "$type" || s == "$newtype"
+        || s == "$overload" || s == "$override"
+        || s == "$@" || s == "$before" || s == "$after" || s == "$around"
+        || s == "$on_error" || s == "$proceed" || s == "$proceed_result"
+        || s == "$mix_fields" || s == "$mix_methods" || s == "$on_init"
+        || s == "$wrap_container" || s == "$on_push" || s == "$on_pop" || s == "$on_transition"
+        || s == "$frozen" || s == "$frozen_set" || s == "$freeze"
+        || s == "$piecewise" || s == "$param"
+        || s == "$if" || s == "$elif" || s == "$else" || s == "$match"
+        || s == "$while" || s == "$for" || s == "$loop" || s == "$break"
+        || s == "$brk" || s == "$continue" || s == "$cont" || s == "$ret"
+        || s == "$yld" || s == "$yield" || s == "$label" || s == "$jmp"
+        || s == "$goto" || s == "$try" || s == "$catch" || s == "$except"
+        || s == "$finally" || s == "$defer" || s == "$panic" || s == "$recover"
+        || s == "$throw" || s == "$as" || s == "$in" || s == "$where"
+        || s == "$async" || s == "$sync" || s == "$await" || s == "$spawn" || s == "$comptime"
+        || s == "$init" || s == "$transition" || s == "$guard" || s == "$from"
+        || s == "$to" || s == "$model" || s == "$name" || s == "$parent"
+        || s == "$operator" || s == "$callable" || s == "$translate"
+        || s == "$print" || s == "$println" || s == "$printf"
+        || s == "$list" || s == "$dict" || s == "$set" || s == "$stdlib") {
+        $ret true;
+    }
+    $ret false;
+}
+
+# ============================================================================
+# 3. SINGLE-PASS CONTEXT-SENSITIVE LEXER WITH REAL SOURCE SLICING
+# ============================================================================
+
+$struct: LexOutput {
+    $list[Token]        tokens;
+    $list[Trivia]       trivia;
+    $list[CompileError] errors;
+}
+
+$fn: is_alpha_or_us(ch: uint8) -> bool {
+    $ret (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (ch == 95);
+}
+
+$fn: is_digit(ch: uint8) -> bool {
+    $ret ch >= 48 && ch <= 57;
+}
+
+$fn: is_hex_digit(ch: uint8) -> bool {
+    $ret is_digit(ch) || (ch >= 65 && ch <= 70) || (ch >= 97 && ch <= 102);
+}
+
+$fn: is_alnum_or_us(ch: uint8) -> bool {
+    $ret is_alpha_or_us(ch) || is_digit(ch);
+}
+
+$fn: _ascii_byte_str(b: uint8) -> str {
+    $if (b == 36) { $ret "$"; }
+    $if (b == 95) { $ret "_"; }
+    $if (b == 64) { $ret "@"; }
+    $if (b >= 48 && b <= 57) {
+        $var: $list[str] digs <- ["0","1","2","3","4","5","6","7","8","9"];
+        $ret digs[(b - 48) as uint64];
+    }
+    $if (b >= 65 && b <= 90) {
+        $var: $list[str] ups <- ["A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z"];
+        $ret ups[(b - 65) as uint64];
+    }
+    $if (b >= 97 && b <= 122) {
+        $var: $list[str] los <- ["a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p","q","r","s","t","u","v","w","x","y","z"];
+        $ret los[(b - 97) as uint64];
+    }
+    $if (b == 40) { $ret "("; } $if (b == 41) { $ret ")"; }
+    $if (b == 123) { $ret "{"; } $if (b == 125) { $ret "}"; }
+    $if (b == 91) { $ret "["; } $if (b == 93) { $ret "]"; }
+    $if (b == 59) { $ret ";"; } $if (b == 58) { $ret ":"; }
+    $if (b == 44) { $ret ","; } $if (b == 46) { $ret "."; }
+    $if (b == 63) { $ret "?"; } $if (b == 43) { $ret "+"; }
+    $if (b == 45) { $ret "-"; } $if (b == 42) { $ret "*"; }
+    $if (b == 47) { $ret "/"; } $if (b == 37) { $ret "%"; }
+    $if (b == 38) { $ret "&"; } $if (b == 124) { $ret "|"; }
+    $if (b == 94) { $ret "^"; } $if (b == 126) { $ret "~"; }
+    $if (b == 33) { $ret "!"; } $if (b == 61) { $ret "="; }
+    $if (b == 60) { $ret "<"; } $if (b == 62) { $ret ">"; }
+    $if (b == 35) { $ret "#"; } $if (b == 34) { $ret "\""; }
+    $if (b == 39) { $ret "'"; } $if (b == 32) { $ret " "; }
+    $ret "?";
+}
+
+$struct: Lexer {
+    $list[uint8] src;
+    str          src_text;
+    uint64       pos;
+    uint32       line;
+    uint32       col;
+    bool         after_operand;   # Context-sensitive // and /* disambiguation
+}
+
+$impl: Lexer {
+    $fn: new(bytes: $list[uint8]) -> Lexer {
+        $ret Lexer { src: bytes, src_text: "", pos: 0, line: 1, col: 1, after_operand: false };
+    }
+
+    $fn: new_with_text(bytes: $list[uint8], text: str) -> Lexer {
+        $ret Lexer { src: bytes, src_text: text, pos: 0, line: 1, col: 1, after_operand: false };
+    }
+
+    $fn: peek($cslf, offset: uint64) -> uint8 {
+        $var: uint64 idx <- $cslf.pos + offset;
+        $if (idx >= $cslf.src.len()) { $ret 0; }
+        $ret $cslf.src[idx];
+    }
+
+    $fn: advance($cslf) -> uint8 {
+        $if ($cslf.pos >= $cslf.src.len()) { $ret 0; }
+        $var: uint8 ch <- $cslf.src[$cslf.pos];
+        $cslf.pos <- $cslf.pos + 1;
+        $if (ch == 10) {
+            $cslf.line <- $cslf.line + 1;
+            $cslf.col <- 1;
+        } $else {
+            $cslf.col <- $cslf.col + 1;
+        }
+        $ret ch;
+    }
+
+    $fn: slice_text($cslf, start: uint64, end_pos: uint64) -> str {
+        $if (end_pos <= start || start >= $cslf.src.len()) { $ret ""; }
+        $var: uint64 clamped_end <- end_pos;
+        $if (clamped_end > $cslf.src.len()) { clamped_end <- $cslf.src.len(); }
+        $if ($cslf.src_text.len() >= clamped_end) {
+            $ret $cslf.src_text.slice(start, clamped_end);
+        }
+        $var: str out <- "";
+        $var: uint64 i <- start;
+        $while (i < clamped_end) {
+            out <- out + _ascii_byte_str($cslf.src[i]);
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $fn: scan_quoted($cslf, quote: uint8) -> bool {
+        $cslf.advance();
+        $while ($cslf.pos < $cslf.src.len()) {
+            $var: uint8 ch <- $cslf.advance();
+            $if (ch == 92) {
+                $if ($cslf.pos < $cslf.src.len()) { $cslf.advance(); }
+                $continue;
+            }
+            $if (ch == quote) { $ret true; }
+        }
+        $ret false;
+    }
+
+    $fn: tokenize_all($cslf) -> LexOutput {
+        $var: $list[Token] toks <- $list[Token]::new();
+        $var: $list[Trivia] triv <- $list[Trivia]::new();
+        $var: $list[CompileError] errs <- $list[CompileError]::new();
+
+        $while ($cslf.pos < $cslf.src.len()) {
+            $var: uint8 c <- $cslf.peek(0);
+            # Whitespace
+            $if (c == 32 || c == 9 || c == 10 || c == 13) {
+                $cslf.advance();
+                $if (c == 10) { $cslf.after_operand <- false; }
+                $continue;
+            }
+            $var: uint32 sl <- $cslf.line;
+            $var: uint32 sc <- $cslf.col;
+            $var: uint64 sp <- $cslf.pos;
+
+            # Shebang '#!' at line 1 or '#' line comment
+            $if (c == 35) {
+                $var: TriviaKind tk <- TriviaKind::LineHash;
+                $if ($cslf.line == 1 && $cslf.peek(1) == 33) { tk <- TriviaKind::Shebang; }
+                $while ($cslf.pos < $cslf.src.len() && $cslf.peek(0) != 10) { $cslf.advance(); }
+                triv.push(Trivia { kind: tk, text: $cslf.slice_text(sp, $cslf.pos), span: Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc } });
+                $cslf.after_operand <- false;
+                $continue;
+            }
+
+            # '/?' non-nesting block comment (E0812 if unterminated)
+            $if (c == 47 && $cslf.peek(1) == 63) {
+                $cslf.advance(); $cslf.advance();
+                $var: bool closed <- false;
+                $while ($cslf.pos < $cslf.src.len()) {
+                    $if ($cslf.peek(0) == 63 && $cslf.peek(1) == 47) {
+                        $cslf.advance(); $cslf.advance();
+                        closed <- true;
+                        $break;
+                    }
+                    $cslf.advance();
+                }
+                $if (!closed) { errs.push(CompileError::E0812_UNTERMINATED_BLOCK_CMT); }
+                triv.push(Trivia { kind: TriviaKind::BlockQuest, text: $cslf.slice_text(sp, $cslf.pos), span: Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc } });
+                $continue;
+            }
+
+            # Context-sensitive '//' and '/*' (comment at stmt start, operator after operand)
+            $if (c == 47 && $cslf.peek(1) == 47 && (!$cslf.after_operand)) {
+                $while ($cslf.pos < $cslf.src.len() && $cslf.peek(0) != 10) { $cslf.advance(); }
+                triv.push(Trivia { kind: TriviaKind::LineSlash, text: $cslf.slice_text(sp, $cslf.pos), span: Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc } });
+                $continue;
+            }
+            $if (c == 47 && $cslf.peek(1) == 42 && (!$cslf.after_operand)) {
+                $cslf.advance(); $cslf.advance();
+                $var: bool closed2 <- false;
+                $while ($cslf.pos < $cslf.src.len()) {
+                    $if ($cslf.peek(0) == 42 && $cslf.peek(1) == 47) {
+                        $cslf.advance(); $cslf.advance();
+                        closed2 <- true;
+                        $break;
+                    }
+                    $cslf.advance();
+                }
+                $if (!closed2) { errs.push(CompileError::E0812_UNTERMINATED_BLOCK_CMT); }
+                triv.push(Trivia { kind: TriviaKind::BlockSlash, text: $cslf.slice_text(sp, $cslf.pos), span: Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc } });
+                $continue;
+            }
+
+            # Docstring literal """..."""
+            $if (c == 34 && $cslf.peek(1) == 34 && $cslf.peek(2) == 34) {
+                $cslf.advance(); $cslf.advance(); $cslf.advance();
+                $var: bool doc_ok <- false;
+                $while ($cslf.pos < $cslf.src.len()) {
+                    $if ($cslf.peek(0) == 34 && $cslf.peek(1) == 34 && $cslf.peek(2) == 34) {
+                        $cslf.advance(); $cslf.advance(); $cslf.advance();
+                        doc_ok <- true;
+                        $break;
+                    }
+                    $cslf.advance();
+                }
+                $if (!doc_ok) { errs.push(CompileError::E0813_UNTERMINATED_STRING); }
+                $var: str dtxt <- $cslf.slice_text(sp, $cslf.pos);
+                triv.push(Trivia { kind: TriviaKind::DocString, text: dtxt, span: Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc } });
+                toks.push(make_token(TokenKind::TkDocStrLit, dtxt, Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
+                $cslf.after_operand <- true;
+                $continue;
+            }
+
+            # String literal "..." (E0813 if unterminated)
+            $if (c == 34) {
+                $if (!$cslf.scan_quoted(34)) { errs.push(CompileError::E0813_UNTERMINATED_STRING); }
+                toks.push(make_token(TokenKind::TkStrLit, $cslf.slice_text(sp, $cslf.pos), Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
+                $cslf.after_operand <- true;
+                $continue;
+            }
+
+            # Char literal '...' (E0813 if unterminated)
+            $if (c == 39) {
+                $if (!$cslf.scan_quoted(39)) { errs.push(CompileError::E0813_UNTERMINATED_STRING); }
+                toks.push(make_token(TokenKind::TkCharLit, $cslf.slice_text(sp, $cslf.pos), Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
+                $cslf.after_operand <- true;
+                $continue;
+            }
+
+            # Prefixed literals: b"...", r"...", c"...", f"...", r#ident
+            $if ((c == 98 || c == 114 || c == 99 || c == 102) && $cslf.peek(1) == 34) {
+                $cslf.advance();
+                $if (!$cslf.scan_quoted(34)) { errs.push(CompileError::E0813_UNTERMINATED_STRING); }
+                $var: TokenKind pk <- TokenKind::TkStrLit;
+                $if (c == 98) { pk <- TokenKind::TkBytesLit; }
+                $else $if (c == 114) { pk <- TokenKind::TkRawStrLit; }
+                $else $if (c == 99) { pk <- TokenKind::TkCstrLit; }
+                $else $if (c == 102) { pk <- TokenKind::TkFstrLit; }
+                toks.push(make_token(pk, $cslf.slice_text(sp, $cslf.pos), Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
+                $cslf.after_operand <- true;
+                $continue;
+            }
+            $if (c == 114 && $cslf.peek(1) == 35 && is_alpha_or_us($cslf.peek(2))) {
+                $cslf.advance(); $cslf.advance();
+                $while ($cslf.pos < $cslf.src.len() && is_alnum_or_us($cslf.peek(0))) { $cslf.advance(); }
+                toks.push(make_token(TokenKind::TkRawIdent, $cslf.slice_text(sp, $cslf.pos), Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
+                $cslf.after_operand <- true;
+                $continue;
+            }
+
+            # Numbers (hex/bin/oct/int/float/complex)
+            $if (is_digit(c)) {
+                $var: TokenKind nk <- TokenKind::TkIntLit;
+                $if (c == 48 && ($cslf.peek(1) == 120 || $cslf.peek(1) == 88 || $cslf.peek(1) == 98 || $cslf.peek(1) == 66 || $cslf.peek(1) == 111 || $cslf.peek(1) == 79)) {
+                    $cslf.advance(); $cslf.advance();
+                    $while ($cslf.pos < $cslf.src.len() && (is_hex_digit($cslf.peek(0)) || $cslf.peek(0) == 95)) { $cslf.advance(); }
+                } $else {
+                    $while ($cslf.pos < $cslf.src.len() && (is_alnum_or_us($cslf.peek(0)) || ($cslf.peek(0) == 46 && is_digit($cslf.peek(1))))) {
+                        $var: uint8 nc <- $cslf.peek(0);
+                        $if (nc == 46) { nk <- TokenKind::TkFloatLit; }
+                        $if (nc == 105 || nc == 106) { nk <- TokenKind::TkComplexLit; }
+                        $cslf.advance();
+                        $if ((nc == 101 || nc == 69) && ($cslf.peek(0) == 43 || $cslf.peek(0) == 45)) {
+                            nk <- TokenKind::TkFloatLit;
+                            $cslf.advance();
+                        }
+                    }
+                }
+                toks.push(make_token(nk, $cslf.slice_text(sp, $cslf.pos), Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
+                $cslf.after_operand <- true;
+                $continue;
+            }
+
+            # Special 2-char sigils: $@, @*, @@
+            $if (c == 36 && $cslf.peek(1) == 64) {
+                $cslf.advance(); $cslf.advance();
+                toks.push(make_token(TokenKind::TkDollarKw, "$@", Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
+                $cslf.after_operand <- false;
+                $continue;
+            }
+            $if (c == 64 && $cslf.peek(1) == 42) {
+                $cslf.advance(); $cslf.advance();
+                toks.push(make_token(TokenKind::TkAtStar, "@*", Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
+                $cslf.after_operand <- false;
+                $continue;
+            }
+            $if (c == 64 && $cslf.peek(1) == 64) {
+                $cslf.advance(); $cslf.advance();
+                toks.push(make_token(TokenKind::TkDoubleAt, "@@", Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
+                $cslf.after_operand <- false;
+                $continue;
+            }
+
+            # '$', '@', or identifier (with anti-dunder $_ / _$ and Phase-0 __xxx__)
+            $if (c == 36 || c == 64 || is_alpha_or_us(c)) {
+                $var: uint8 first <- $cslf.advance();
+                $while ($cslf.pos < $cslf.src.len() && (is_alnum_or_us($cslf.peek(0)) || (first == 64 && $cslf.peek(0) == 46) || $cslf.peek(0) == 36)) {
+                    $cslf.advance();
+                }
+                $var: str lex <- $cslf.slice_text(sp, $cslf.pos);
+                $var: TokenKind ik <- TokenKind::TkIdent;
+                $if (first == 36) {
+                    $if (lex == "$start" || lex == "$end") {
+                        errs.push(CompileError::E0814_RESERVED_BYTECODE_MARKER);
+                        ik <- TokenKind::TkError;
+                    } $else $if (lex.len() >= 2 && $cslf.src[sp + 1] == 95) {
+                        ik <- TokenKind::TkAntiDunder;
+                    } $else $if (is_vetra_dollar_keyword(lex)) {
+                        ik <- TokenKind::TkDollarKw;
+                    } $else {
+                        ik <- TokenKind::TkDollarIdent;
+                    }
+                } $else $if (first == 64) {
+                    ik <- TokenKind::TkAttr;
+                } $else {
+                    $var: uint64 tlen <- $cslf.pos - sp;
+                    $if (lex == "true" || lex == "false") {
+                        ik <- TokenKind::TkBoolLit;
+                    } $else $if (lex == "return") {
+                        errs.push(CompileError::E0811_BARE_RETURN_FORBIDDEN);
+                        ik <- TokenKind::TkError;
+                    } $else $if (tlen >= 3 && $cslf.src[sp] == 95 && $cslf.src[sp + 1] == 95 && $cslf.src[sp + 2] == 95) {
+                        errs.push(CompileError::E0801_DUNDER_INVALID);
+                        ik <- TokenKind::TkError;
+                    } $else $if (tlen >= 5 && $cslf.src[sp] == 95 && $cslf.src[sp + 1] == 95 && $cslf.src[$cslf.pos - 2] == 95 && $cslf.src[$cslf.pos - 1] == 95) {
+                        ik <- TokenKind::TkPhase0Dunder;
+                    } $else $if (tlen >= 2 && $cslf.src[$cslf.pos - 2] == 95 && $cslf.src[$cslf.pos - 1] == 36) {
+                        ik <- TokenKind::TkAntiDunder;
+                    }
+                }
+                toks.push(make_token(ik, lex, Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
+                $cslf.after_operand <- true;
+                $continue;
+            }
+
+            # Multi-char operators & single-char punctuation
+            $cslf.advance();
+            $var: TokenKind ok <- TokenKind::TkError;
+            $var: bool op_operand <- false;
+            $if (c == 40) { ok <- TokenKind::TkLParen; }
+            $else $if (c == 41) { ok <- TokenKind::TkRParen; op_operand <- true; }
+            $else $if (c == 123) { ok <- TokenKind::TkLBrace; }
+            $else $if (c == 125) { ok <- TokenKind::TkRBrace; }
+            $else $if (c == 91) { ok <- TokenKind::TkLBracket; }
+            $else $if (c == 93) { ok <- TokenKind::TkRBracket; op_operand <- true; }
+            $else $if (c == 59) { ok <- TokenKind::TkSemi; }
+            $else $if (c == 44) { ok <- TokenKind::TkComma; }
+            $else $if (c == 63) { ok <- TokenKind::TkQuestion; op_operand <- true; }
+            $else $if (c == 126) {
+                $if ($cslf.peek(0) == 62) { $cslf.advance(); ok <- TokenKind::TkAsyncArrow; }
+                $else { ok <- TokenKind::TkTilde; }
+            }
+            $else $if (c == 33) {
+                $if ($cslf.peek(0) == 61) {
+                    $cslf.advance();
+                    $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkStrictNe; }
+                    $else { ok <- TokenKind::TkNe; }
+                } $else { ok <- TokenKind::TkBang; }
+            }
+            $else $if (c == 94) {
+                $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkXorEq; }
+                $else { ok <- TokenKind::TkCaret; }
+            }
+            $else $if (c == 42) {
+                $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkStarEq; }
+                $else $if ($cslf.peek(0) == 47) { $cslf.advance(); ok <- TokenKind::TkLcm; }
+                $else $if ($cslf.peek(0) == 42) { $cslf.advance(); ok <- TokenKind::TkPow; }
+                $else $if ($cslf.peek(0) == 64) { $cslf.advance(); ok <- TokenKind::TkStarAt; }
+                $else { ok <- TokenKind::TkStar; }
+            }
+            $else $if (c == 47) {
+                $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkSlashEq; }
+                $else $if ($cslf.peek(0) == 47) { $cslf.advance(); ok <- TokenKind::TkFDiv; }
+                $else $if ($cslf.peek(0) == 42) { $cslf.advance(); ok <- TokenKind::TkGcf; }
+                $else { ok <- TokenKind::TkSlash; }
+            }
+            $else $if (c == 37) {
+                $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkModEq; }
+                $else $if ($cslf.peek(0) == 42) { $cslf.advance(); ok <- TokenKind::TkModStar; }
+                $else { ok <- TokenKind::TkMod; }
+            }
+            $else $if (c == 58) {
+                $if ($cslf.peek(0) == 58) { $cslf.advance(); ok <- TokenKind::TkDoubleColon; }
+                $else { ok <- TokenKind::TkColon; }
+            }
+            $else $if (c == 46) {
+                $if ($cslf.peek(0) == 46) {
+                    $cslf.advance();
+                    $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkRangeInc; }
+                    $else $if ($cslf.peek(0) == 46) { $cslf.advance(); ok <- TokenKind::TkEllipsis; }
+                    $else { ok <- TokenKind::TkRange; }
+                } $else { ok <- TokenKind::TkDot; }
+            }
+            $else $if (c == 60) {
+                $if ($cslf.peek(0) == 45 && $cslf.peek(1) == 38 && $cslf.peek(2) == 62) { $cslf.advance(); $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkDlpackRevBridge; }
+                $else $if ($cslf.peek(0) == 45) { $cslf.advance(); ok <- TokenKind::TkAssign; }
+                $else $if ($cslf.peek(0) == 61 && $cslf.peek(1) == 62) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkSpaceship; }
+                $else $if ($cslf.peek(0) == 124 && $cslf.peek(1) == 62) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkBiPipe; }
+                $else $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 45 && $cslf.peek(2) == 62) { $cslf.advance(); $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkDlpackBridge; }
+                $else $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 114) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkRol; }
+                $else $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 115) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkShl; }
+                $else $if ($cslf.peek(0) == 60) {
+                    $cslf.advance();
+                    $if ($cslf.peek(0) == 60) { $cslf.advance(); ok <- TokenKind::TkMagLt3; }
+                    $else $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 115) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkBufShl; }
+                    $else $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 114) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkBufRol; }
+                    $else { ok <- TokenKind::TkMagLt; }
+                }
+                $else $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkLe; }
+                $else { ok <- TokenKind::TkLt; }
+            }
+            $else $if (c == 62) {
+                $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 114) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkRor; }
+                $else $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 115) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkShr; }
+                $else $if ($cslf.peek(0) == 62) {
+                    $cslf.advance();
+                    $if ($cslf.peek(0) == 62) { $cslf.advance(); ok <- TokenKind::TkMagGt3; }
+                    $else $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 115) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkBufShr; }
+                    $else $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 114) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkBufRor; }
+                    $else { ok <- TokenKind::TkMagGt; }
+                }
+                $else $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkGe; }
+                $else { ok <- TokenKind::TkGt; }
+            }
+            $else $if (c == 45) {
+                $if ($cslf.peek(0) == 62) { $cslf.advance(); ok <- TokenKind::TkArrow; }
+                $else $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkMinusEq; }
+                $else { ok <- TokenKind::TkMinus; }
+            }
+            $else $if (c == 43) {
+                $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkPlusEq; }
+                $else { ok <- TokenKind::TkPlus; }
+            }
+            $else $if (c == 61) {
+                $if ($cslf.peek(0) == 61) {
+                    $cslf.advance();
+                    $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkStrictEq; }
+                    $else { ok <- TokenKind::TkEq; }
+                }
+                $else $if ($cslf.peek(0) == 62) { $cslf.advance(); ok <- TokenKind::TkFatArrow; }
+                $else { ok <- TokenKind::TkEqAssign; }
+            }
+            $else $if (c == 124) {
+                $if ($cslf.peek(0) == 62) { $cslf.advance(); ok <- TokenKind::TkPipe; }
+                $else $if ($cslf.peek(0) == 124) {
+                    $cslf.advance();
+                    $if ($cslf.peek(0) == 62) { $cslf.advance(); ok <- TokenKind::TkParPipe; }
+                    $else { ok <- TokenKind::TkOr; }
+                }
+                $else $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkOrEq; }
+                $else { ok <- TokenKind::TkBar; }
+            }
+            $else $if (c == 38) {
+                $if ($cslf.peek(0) == 38) { $cslf.advance(); ok <- TokenKind::TkAnd; }
+                $else $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkAndEq; }
+                $else { ok <- TokenKind::TkAmp; }
+            }
+
+            toks.push(make_token(ok, $cslf.slice_text(sp, $cslf.pos), Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
+            $cslf.after_operand <- op_operand;
+        }
+
+        toks.push(make_token(TokenKind::TkEof, "", Span { start_byte: $cslf.pos as uint32, end_byte: $cslf.pos as uint32, line: $cslf.line, col: $cslf.col }));
+        $ret LexOutput { tokens: toks, trivia: triv, errors: errs };
+    }
+}
+
+$export: $all;

@@ -1,15 +1,16 @@
 $lang: 6;
 # ============================================================================
-# VETRA DEBUG ENGINE: UNWINDING, SANITIZERS, DWARF, EVAL & CORE DUMPS
+# VETRA DEBUG ENGINE: UNWINDING, SANITIZERS, CONTAINERS, $vmem, REDACTION & COREDUMP
 # File: vetra/vdk/tools/vdb/inspect.vtra
 # Spec: /root/projects/Vetra/docs/engines/debug-engine.md (§4, §5, §11, §14.1, §18, §19, §20, §22)
 # ============================================================================
 
 $import: ./core::{ DebugError, Frame, FrameId, RegisterFile, DebugValue, DumpKind, DumpInfo, EvalContext };
+$import: ./sym::{ EhFrameCfiEntry, EhFrameTable };
 $import: ../../vre/vlib/_base/crypto/crypto_hash_mac_kdf::{ Sha256Hasher };
 
 # ============================================================================
-# 1. FRAME-POINTERLESS CFI UNWINDER & GPU WARP/SIMT STATE (§4, §22)
+# 1. FRAME-POINTERLESS CFI & .eh_frame UNWINDER + GPU WARP/SIMT STATE (§4, §22)
 # ============================================================================
 
 $struct: CfiRow {
@@ -29,16 +30,21 @@ $struct: GpuWarpState {
 
 $struct: CfiUnwinder {
     $list[CfiRow] rows;
+    EhFrameTable  eh_table;
     uint32        max_fuel;
 }
 
 $impl: CfiUnwinder {
     $fn: new(max_fuel: uint32) -> CfiUnwinder {
-        $ret CfiUnwinder { rows: [], max_fuel: max_fuel };
+        $ret CfiUnwinder { rows: [], eh_table: EhFrameTable::new(), max_fuel: max_fuel };
     }
 
     $mtd: add_row(row: CfiRow) -> void {
         $cslf.rows.push(row);
+    }
+
+    $mtd: add_eh_fde(fde: EhFrameCfiEntry) -> void {
+        $cslf.eh_table.add_fde(fde);
     }
 
     $mtd: unwind(handle_id: uint64, start_pc: uint64, start_sp: uint64, max_frames: uint32) -> Result[$list[Frame], DebugError] {
@@ -60,18 +66,29 @@ $impl: CfiUnwinder {
                     $var: uint64 cfa <- sp + r.cfa_offset;
                     frames.push(Frame {
                         id: FrameId { handle_id: handle_id, index: idx },
-                        pc: pc,
-                        cfa: cfa,
-                        fn_hash: r.fn_hash,
-                        line: idx + 1,
-                        inlined: false,
-                        is_fiber_frame: r.is_fiber
+                        pc: pc, cfa: cfa, fn_hash: r.fn_hash,
+                        line: idx + 1, inlined: false, is_fiber_frame: r.is_fiber
                     });
                     sp <- cfa;
                     matched <- true;
                     $brk;
                 }
                 ri <- ri + 1;
+            }
+            $if (!matched) {
+                $match: $cslf.eh_table.find_fde(pc) {
+                    Result[EhFrameCfiEntry, DebugError]::Ok(fde) => {
+                        $var: uint64 cfa <- ((sp as int64) + fde.cfa_offset) as uint64;
+                        frames.push(Frame {
+                            id: FrameId { handle_id: handle_id, index: idx },
+                            pc: pc, cfa: cfa, fn_hash: fde.fn_hash,
+                            line: idx + 1, inlined: false, is_fiber_frame: false
+                        });
+                        sp <- cfa;
+                        matched <- true;
+                    },
+                    Result[EhFrameCfiEntry, DebugError]::Err(_) => {}
+                }
             }
             $if (!matched) { $brk; }
             idx <- idx + 1;
@@ -165,7 +182,298 @@ $impl: SanitizerEngine {
 }
 
 # ============================================================================
-# 3. DWARF v5 LINE INDEX (WITH EOL SUB-SEGMENTS §14.1), EVAL (§19) & DUMP (§20)
+# 3. LIVE CONTAINER RENDERER (ALL 62 VETRA CONTAINERS) & $vmem LOGICAL TIERS
+# ============================================================================
+
+$enum: ContainerKind : uint8 {
+    List      = 0,  Map       = 1,  Set       = 2,  Dict      = 3,  Vec       = 4,
+    Buf       = 5,  Ring      = 6,  Deque     = 7,  Heap      = 8,  Trie      = 9,
+    Graph     = 10, Tree      = 11, Tensor    = 12, Mat       = 13, Slice     = 14,
+    Span      = 15, Str       = 16, Rope      = 17, Arena     = 18, Slab      = 19,
+    Pool      = 20, Chan      = 21, Mpsc      = 22, Spsc      = 23, Broadcast = 24,
+    Watch     = 25, Mutex     = 26, RwLock    = 27, Atomic    = 28, Future    = 29,
+    Stream    = 30, Table     = 31, Index     = 32, BTree     = 33, Lru       = 34,
+    Bloom     = 35, BitVec    = 36, BitSet    = 37, Sparse    = 38, Csr       = 39,
+    Coo       = 40, KdTree    = 41, RTree     = 42, Octree    = 43, Quadtree  = 44,
+    Dag       = 45, Fsm       = 46, Pipeline  = 47, Queue     = 48, Stack     = 49,
+    PriorityQ = 50, Circular  = 51, Interner  = 52, Symtab    = 53, Chunk     = 54,
+    Frame     = 55, Packet    = 56, Record    = 57, Column    = 58, Parquet   = 59,
+    Arrow     = 60, VmemBuf   = 61
+}
+
+$struct: RenderedContainer {
+    ContainerKind  kind;
+    uint64         elem_count;
+    uint64         byte_len;
+    bool           truncated;
+    $list[uint64]  preview_ids;
+}
+
+$enum: ContainerMutOp : uint8 {
+    Add = 0, // @*.add
+    Chg = 1, // @*.chg
+    Rm  = 2  // @*.rm
+}
+
+$struct: ContainerSchemaDiff {
+    ContainerMutOp op;
+    str            field_or_key;
+    str            old_type_or_val;
+    str            new_type_or_val;
+    uint64         epoch;
+}
+
+$struct: ContainerInspectMeta {
+    bool                       is_frozen;
+    str                        ro_badge;
+    bool                       is_piecewise;
+    uint64                     piecewise_epoch;
+    uint64                     interval_count;
+    $list[ContainerSchemaDiff] schema_diffs;
+}
+
+$struct: ExtendedRenderedContainer {
+    RenderedContainer    base;
+    ContainerInspectMeta meta;
+}
+
+$enum: DataSlabHookKind : uint8 {
+    OnRead         = 0,
+    OnWrite        = 1,
+    OnMutate       = 2,
+    OnMove         = 3,
+    OnDrop         = 4,
+    OnPageMigrate  = 5,
+    OnQuantDequant = 6
+}
+
+$struct: DataSlabHookPoint {
+    DataSlabHookKind kind;
+    uint64           slab_or_var_id;
+    uint64           vmem_addr;
+    uint32           size_bytes;
+    bool             active;
+    uint64           hit_count;
+}
+
+$struct: DataSlabWatchRegistry {
+    $list[DataSlabHookPoint] hooks;
+}
+
+$impl: DataSlabWatchRegistry {
+    $fn: new() -> DataSlabWatchRegistry {
+        $ret DataSlabWatchRegistry { hooks: [] };
+    }
+
+    $mtd: register_watch(slab_id: uint64, vmem_addr: uint64, size_bytes: uint32, kind: DataSlabHookKind) -> Result[uint32, DebugError] {
+        $if (size_bytes == 0) {
+            $ret Result[uint32, DebugError]::Err(DebugError::ERR_DEBUG_WATCH_UNALIGNED);
+        }
+        $var: uint32 idx <- $cslf.hooks.len() as uint32;
+        $cslf.hooks.push(DataSlabHookPoint {
+            kind: kind,
+            slab_or_var_id: slab_id,
+            vmem_addr: vmem_addr,
+            size_bytes: size_bytes,
+            active: true,
+            hit_count: 0
+        });
+        $ret Result[uint32, DebugError]::Ok(idx);
+    }
+
+    $mtd: trigger_hook(slab_id: uint64, kind: DataSlabHookKind) -> uint64 {
+        $var: uint64 hits <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.hooks.len()) {
+            $if ($cslf.hooks[i].active && $cslf.hooks[i].slab_or_var_id == slab_id && $cslf.hooks[i].kind == kind) {
+                $cslf.hooks[i].hit_count <- $cslf.hooks[i].hit_count + 1;
+                hits <- hits + 1;
+            }
+            i <- i + 1;
+        }
+        $ret hits;
+    }
+
+    $mtd: remove_watch(idx: uint32) -> Result[bool, DebugError] {
+        $if ((idx as uint64) >= $cslf.hooks.len()) {
+            $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_NO_SUCH_TARGET);
+        }
+        $cslf.hooks[idx as uint64].active <- false;
+        $ret Result[bool, DebugError]::Ok(true);
+    }
+}
+
+$struct: ContainerRenderer {
+    uint32 max_preview;
+}
+
+$impl: ContainerRenderer {
+    $fn: new(max_preview: uint32) -> ContainerRenderer {
+        $ret ContainerRenderer { max_preview: max_preview };
+    }
+
+    $fn: frozen_ro_badge(is_frozen: bool) -> str {
+        $if (is_frozen) { $ret "[RO:$frozen]"; }
+        $ret "";
+    }
+
+    $mtd: render(kind: ContainerKind, elem_count: uint64, byte_len: uint64, items: &$list[uint64]) -> RenderedContainer {
+        $var: $list[uint64] prev <- [];
+        $var: uint64 i <- 0;
+        $while (i < items.len() && i < ($cslf.max_preview as uint64)) {
+            prev.push(items[i]);
+            i <- i + 1;
+        }
+        $ret RenderedContainer {
+            kind: kind,
+            elem_count: elem_count,
+            byte_len: byte_len,
+            truncated: items.len() > ($cslf.max_preview as uint64),
+            preview_ids: prev
+        };
+    }
+
+    $mtd: render_extended(
+        kind: ContainerKind,
+        elem_count: uint64,
+        byte_len: uint64,
+        items: &$list[uint64],
+        is_frozen: bool,
+        is_piecewise: bool,
+        piecewise_epoch: uint64,
+        interval_count: uint64,
+        diffs: &$list[ContainerSchemaDiff]
+    ) -> ExtendedRenderedContainer {
+        $var: RenderedContainer base <- $cslf.render(kind, elem_count, byte_len, items);
+        $var: $list[ContainerSchemaDiff] diff_copy <- [];
+        $var: uint64 i <- 0;
+        $while (i < diffs.len()) {
+            diff_copy.push(diffs[i]);
+            i <- i + 1;
+        }
+        $ret ExtendedRenderedContainer {
+            base: base,
+            meta: ContainerInspectMeta {
+                is_frozen: is_frozen,
+                ro_badge: ContainerRenderer::frozen_ro_badge(is_frozen),
+                is_piecewise: is_piecewise,
+                piecewise_epoch: piecewise_epoch,
+                interval_count: interval_count,
+                schema_diffs: diff_copy
+            }
+        };
+    }
+}
+
+$enum: VmemTier : uint8 {
+    Tier0Sram       = 0,
+    Tier1SecureSram = 1,
+    Tier2Dram       = 2,
+    Tier3Nvme       = 3,
+    Tier4Archive    = 4
+}
+
+$struct: VmemTierRegion {
+    VmemTier tier;
+    uint64   base_addr;
+    uint64   size_bytes;
+    bool     sealed;
+    bool     pinned;
+}
+
+$struct: VmemTierInspector {
+    $list[VmemTierRegion] regions;
+}
+
+$impl: VmemTierInspector {
+    $fn: new() -> VmemTierInspector {
+        $ret VmemTierInspector { regions: [] };
+    }
+
+    $mtd: add_region(r: VmemTierRegion) -> void {
+        $cslf.regions.push(r);
+    }
+
+    $mtd: classify_addr(vmem_addr: uint64) -> Result[VmemTier, DebugError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.regions.len()) {
+            $var: VmemTierRegion r <- $cslf.regions[i];
+            $if (vmem_addr >= r.base_addr && vmem_addr < (r.base_addr + r.size_bytes)) {
+                $ret Result[VmemTier, DebugError]::Ok(r.tier);
+            }
+            i <- i + 1;
+        }
+        $ret Result[VmemTier, DebugError]::Err(DebugError::ERR_DEBUG_NO_SUCH_TARGET);
+    }
+}
+
+# ============================================================================
+# 4. DYNAMIC REDACTION ($secret / $tier1_secure_sram / __vetragot__) & ELF/VDUMP
+# ============================================================================
+
+$enum: RedactionKind : uint8 {
+    SecretVar       = 0,
+    Tier1SecureSram = 1,
+    Vetragot        = 2
+}
+
+$struct: RedactionRegion {
+    RedactionKind kind;
+    uint64        start_addr;
+    uint64        end_addr;
+}
+
+$struct: RedactionPolicy {
+    $list[RedactionRegion] regions;
+}
+
+$impl: RedactionPolicy {
+    $fn: new() -> RedactionPolicy {
+        $ret RedactionPolicy { regions: [] };
+    }
+
+    $mtd: add_region(kind: RedactionKind, start_addr: uint64, end_addr: uint64) -> void {
+        $cslf.regions.push(RedactionRegion { kind: kind, start_addr: start_addr, end_addr: end_addr });
+    }
+
+    $mtd: check_live_read(addr: uint64, len: uint64) -> Result[bool, DebugError] {
+        $var: uint64 end <- addr + len;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.regions.len()) {
+            $var: RedactionRegion r <- $cslf.regions[i];
+            $if (addr < r.end_addr && end > r.start_addr) {
+                $ret Result[bool, DebugError]::Err(DebugError::ERR_DEBUG_REDACTED_REGION);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, DebugError]::Ok(true);
+    }
+
+    # Constant-time zeroization of redacted ranges inside a core dump buffer
+    $mtd: zeroize_dump_buffer(base_addr: uint64, buf: &mut $list[uint8]) -> uint64 {
+        $var: uint64 zeroed <- 0;
+        $var: uint64 i <- 0;
+        $while (i < buf.len()) {
+            $var: uint64 a <- base_addr + i;
+            $var: uint8 mask <- 0xFF;
+            $var: uint64 ri <- 0;
+            $while (ri < $cslf.regions.len()) {
+                $var: RedactionRegion r <- $cslf.regions[ri];
+                $if (a >= r.start_addr && a < r.end_addr) {
+                    mask <- 0;
+                }
+                ri <- ri + 1;
+            }
+            $if (mask == 0) { zeroed <- zeroed + 1; }
+            buf[i] <- buf[i] & mask;
+            i <- i + 1;
+        }
+        $ret zeroed;
+    }
+}
+
+# ============================================================================
+# 5. DWARF v5 LINE INDEX, EVAL & ZEROIZED ELF ET_CORE / .vdump WRITER
 # ============================================================================
 
 $struct: DwarfLineEntry {
@@ -222,6 +530,60 @@ $impl: ExprEvaluator {
     }
 }
 
+$fn: _push_u32_le(out: &mut $list[uint8], v: uint32) -> void {
+    out.push((v & 0xFF) as uint8);
+    out.push(((v >> 8) & 0xFF) as uint8);
+    out.push(((v >> 16) & 0xFF) as uint8);
+    out.push(((v >> 24) & 0xFF) as uint8);
+}
+
+$fn: _push_u64_le(out: &mut $list[uint8], v: uint64) -> void {
+    _push_u32_le(out, (v & 0xFFFFFFFF) as uint32);
+    _push_u32_le(out, ((v >> 32) & 0xFFFFFFFF) as uint32);
+}
+
+$fn: write_zeroized_core_dump(kind: DumpKind, path_hash: uint64, base_addr: uint64, mem: &$list[uint8], policy: &RedactionPolicy, trace_tail: &$list[uint8]) -> Result[$list[uint8], DebugError] {
+    $if (mem.len() == 0) {
+        $ret Result[$list[uint8], DebugError]::Err(DebugError::ERR_DEBUG_CORE_FORMAT);
+    }
+    $var: $list[uint8] mem_copy <- [];
+    $var: uint64 i <- 0;
+    $while (i < mem.len()) { mem_copy.push(mem[i]); i <- i + 1; }
+    policy.zeroize_dump_buffer(base_addr, &mut mem_copy);
+
+    $var: $list[uint8] out <- [];
+    $if (kind == DumpKind::Vdump) {
+        # "VDMP" magic + version 1 + mem_len + tail_len
+        out.push(86); out.push(68); out.push(77); out.push(80);
+        _push_u32_le(&mut out, 1);
+        _push_u64_le(&mut out, mem_copy.len());
+        _push_u64_le(&mut out, trace_tail.len());
+    }
+    # ELF64 ET_CORE header (64 bytes): 0x7F 'E' 'L' 'F', class=2(64-bit), data=1(LE), ver=1
+    out.push(0x7F); out.push(69); out.push(76); out.push(70);
+    out.push(2); out.push(1); out.push(1); out.push(0);
+    $var: uint8 p <- 0;
+    $while (p < 8) { out.push(0); p <- p + 1; }
+    # e_type = 4 (ET_CORE), e_machine = 0x3E (x86_64)
+    out.push(4); out.push(0); out.push(0x3E); out.push(0);
+    _push_u32_le(&mut out, 1); // e_version
+    _push_u64_le(&mut out, 0); // e_entry
+    _push_u64_le(&mut out, 64); // e_phoff
+    _push_u64_le(&mut out, 0); // e_shoff
+    _push_u32_le(&mut out, 0); // e_flags
+    out.push(64); out.push(0); out.push(56); out.push(0); // e_ehsize, e_phentsize
+    out.push(1); out.push(0); out.push(0); out.push(0); // e_phnum=1
+    out.push(0); out.push(0); out.push(0); out.push(0);
+    # Append zeroized memory payload & optional TTD tail
+    $var: uint64 mi <- 0;
+    $while (mi < mem_copy.len()) { out.push(mem_copy[mi]); mi <- mi + 1; }
+    $if (kind == DumpKind::Vdump) {
+        $var: uint64 ti <- 0;
+        $while (ti < trace_tail.len()) { out.push(trace_tail[ti]); ti <- ti + 1; }
+    }
+    $ret Result[$list[uint8], DebugError]::Ok(out);
+}
+
 $fn: write_core_dump(kind: DumpKind, path_hash: uint64, mem: &$list[uint8], trace_tail_bytes: uint64) -> Result[DumpInfo, DebugError] {
     $if (mem.len() == 0) {
         $ret Result[DumpInfo, DebugError]::Err(DebugError::ERR_DEBUG_CORE_FORMAT);
@@ -245,10 +607,35 @@ $fn: vdb_inspect_sanitizers_smoke_test() -> bool {
     san.record_free(0x4000);
     $if (san.check_access(0x4010, 8).is_ok()) { $ret false; }
 
+    $var: ContainerRenderer cr <- ContainerRenderer::new(4);
+    $var: RenderedContainer rc <- cr.render(ContainerKind::VmemBuf, 10, 80, &[1, 2, 3, 4, 5]);
+    $if (!rc.truncated || rc.preview_ids.len() != 4) { $ret false; }
+
+    # Step 3B: @*.add/.chg/.rm schema diffs, $frozen RO badge, $piecewise epoch, DataSlabHookPoint
+    $var: $list[ContainerSchemaDiff] diffs <- [
+        ContainerSchemaDiff { op: ContainerMutOp::Add, field_or_key: "k1", old_type_or_val: "", new_type_or_val: "f64", epoch: 3 },
+        ContainerSchemaDiff { op: ContainerMutOp::Chg, field_or_key: "k0", old_type_or_val: "i32", new_type_or_val: "i64", epoch: 3 },
+        ContainerSchemaDiff { op: ContainerMutOp::Rm,  field_or_key: "old", old_type_or_val: "bool", new_type_or_val: "", epoch: 3 }
+    ];
+    $var: ExtendedRenderedContainer ext <- cr.render_extended(ContainerKind::Table, 3, 48, &[1, 2, 3], true, true, 7, 5, &diffs);
+    $if (ext.meta.ro_badge != "[RO:$frozen]" || !ext.meta.is_piecewise || ext.meta.piecewise_epoch != 7 || ext.meta.schema_diffs.len() != 3) {
+        $ret false;
+    }
+    $var: DataSlabWatchRegistry dsw <- DataSlabWatchRegistry::new();
+    $var: uint32 wid <- dsw.register_watch(101, 0x8000, 64, DataSlabHookKind::OnMutate).unwrap();
+    $if (dsw.trigger_hook(101, DataSlabHookKind::OnMutate) != 1 || dsw.hooks[wid as uint64].hit_count != 1) {
+        $ret false;
+    }
+
+    $var: RedactionPolicy pol <- RedactionPolicy::new();
+    pol.add_region(RedactionKind::Tier1SecureSram, 0x2002, 0x2004);
+    $if (pol.check_live_read(0x2002, 2).is_ok()) { $ret false; }
+    $var: $list[uint8] dump <- write_zeroized_core_dump(DumpKind::Vdump, 0x99, 0x2000, &[0xAA, 0xBB, 0xCC, 0xDD], &pol, &[1, 2]).unwrap();
+    $if (dump[0] != 86 || dump[24] != 0x7F) { $ret false; }
+
     $var: ExprEvaluator ev <- ExprEvaluator::new(100);
     $var: DebugValue dv <- ev.eval_binary_f64(3.0, 2, 4.0, 1).unwrap();
     $ret dv.as_f64() == 12.0;
 }
 
 $export: $all;
-

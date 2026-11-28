@@ -6,9 +6,13 @@ $lang: 6;
 $pub $module: core;
 $pub $module: vm;
 $pub $module: jit;
+$pub $module: vbfvm;
+$pub $module: hooks;
+$pub $module: repl;
+$pub $module: containers;
 
 $const: str INTERP_PKG_NAME <- "vdk_vre_vvm_interpreter";
-$const: uint32 INTERP_PKG_REEXPORT_COUNT <- 32;
+$const: uint32 INTERP_PKG_REEXPORT_COUNT <- 188;
 
 $import: ./core::{
     InterpError, interp_error_to_vbf_word64, EvalMode, TierKind,
@@ -17,13 +21,60 @@ $import: ./core::{
 };
 $import: ./vm::{
     VmOp, VmInsn, VmCode, verify_bytecode, VmFrame, vm_run,
-    InlineCacheSlot, DeltaSymbolResolver
+    InlineCacheSlot, DeltaSymbolResolver, VmScopeDirEntry, VmScopeDir
 };
 $import: ./jit::{
     CodePageState, CodePage, CodeCache, OsrMapEntry, JitCompiler,
     $state_seed_unloaded, $state_seed_tier1_loaded, $state_seed_tier2_warmed,
     $state_seed_stage1_emitted, $state_seed_fault,
-    interpreter_bootstrap_seeding_fsm, interp_smoke_test
+    interpreter_bootstrap_seeding_fsm, interp_smoke_test,
+    ExecMode, resolve_exec_mode, HotnessCounter, vx_native_enable
+};
+$import: ./vbfvm::{
+    VBF_GUEST_ARENA_BASE, VBF_MAX_CALL_DEPTH, VBF_MAX_VSTACK_DEPTH,
+    VBF_INT64_MIN, VBF_F64_CANON_NAN, VbfTrapKind, trap_to_interp_error,
+    VbfExcEntry, VbfDeferEntry, VbfStmacEdge, VbfGuestArena,
+    VbfVmImage, VbfVmFrame, VbfVmEngine
+};
+$import: ./hooks::{
+    HookKind, VX_HOOK_CONTINUE, VX_HOOK_STOP, VX_HOOK_ABORT,
+    ERR_VBFX_STEP_LIMIT, HookTable, Breakpoint, StepMode,
+    TtdSnapshot, VbfDebugger, HookPhase, HookChainEntry, HookChain
+};
+$import: ./repl::{
+    EvalKind, EvalRequest, SessionBinding, ReplSession, SandboxEnforcer
+};
+$import: ./containers::{
+    ContainerCategory,
+    CTAG_ARR, CTAG_LIST, CTAG_TUPLE, CTAG_REG, CTAG_BUF, CTAG_COUNTER,
+    CTAG_STR, CTAG_BYTE, CTAG_FRAC, CTAG_DECIMAL, CTAG_UNIT,
+    CTAG_UNIQUE, CTAG_SHARED, CTAG_WEAK, CTAG_PINNED, CTAG_ATOMIC,
+    CTAG_OPTION, CTAG_RESULT, CTAG_VARIANT, CTAG_ANYBOX, CTAG_PROMISE,
+    CTAG_HANDLE, CTAG_SPAN, CTAG_OBJ, CTAG_INS, CTAG_CALLABLE, CTAG_STRUCT,
+    CTAG_SMALLVEC, CTAG_INPLACE_VEC, CTAG_PADDED_ARRAY, CTAG_BITSET,
+    CTAG_RING_BUF, CTAG_DMA_BUF, CTAG_TINY_PTR,
+    CTAG_DICT, CTAG_SET, CTAG_HT, CTAG_CONC_HM, CTAG_SWISS_TBL,
+    CTAG_ROBIN_HOOD, CTAG_CUCKOO_HT, CTAG_FLAT_MAP, CTAG_FLAT_SET,
+    CTAG_HEAP, CTAG_DARY_HEAP, CTAG_IDX_HEAP, CTAG_FIB_HEAP,
+    CTAG_BLOOM, CTAG_CMS, CTAG_HLL,
+    CTAG_LL, CTAG_FWD_LIST, CTAG_CIRC_LIST, CTAG_UNROLLED_LL,
+    CTAG_SKIP_LIST, CTAG_STACK, CTAG_QUEUE, CTAG_DEQUE, CTAG_IO_DEQUE,
+    CTAG_MONO_STACK, CTAG_MONO_QUEUE, CTAG_CHAN, CTAG_CHAN_RING,
+    CTAG_WS_DEQUE, CTAG_ROPE, CTAG_GAP_BUF,
+    CTAG_TREE, CTAG_GRAPH, CTAG_BST, CTAG_AVL_TREE, CTAG_RB_TREE,
+    CTAG_BTREE, CTAG_BPLUS_TREE, CTAG_SEG_TREE, CTAG_FENWICK,
+    CTAG_TRIE, CTAG_RADIX_TREE, CTAG_DSU, CTAG_ADJ_LIST, CTAG_CSR_GRAPH,
+    CTAG_STMAC, CTAG_PL,
+    CTAG_VEC, CTAG_MAT, CTAG_TENSOR, CTAG_POLY, CTAG_SIMD_VEC,
+    CTAG_CSR_MAT, CTAG_COO_MAT, CTAG_FROZEN, CTAG_VMEM,
+    CTAG_PARAM, CTAG_PBUF, CTAG_PREG, CTAG_PLIST, CTAG_PDICT,
+    CTAG_PSHARD, CTAG_PSLICE, CTAG_PARRAY, CTAG_PPL,
+    CTAG_PIECEWISE,
+    CFLAG_READONLY, CFLAG_PINNED, CFLAG_DIFF, CFLAG_SIMD, CFLAG_SYNC_GATE,
+    ContainerDesc, ObjRefDesc, InsClassDesc, CallableDesc,
+    PiecewiseBranch, PiecewiseDesc, ContainerRegistry,
+    DataSlabHookPoint, DataSlabHookEntry,
+    container_tag_category, container_is_valid_tag, container_default_flags
 };
 
 $fn: interp_all_smoke_tests() -> bool {

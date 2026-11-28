@@ -1,0 +1,280 @@
+$lang: 6;
+# ============================================================================
+# LOGICAL RING-0 __pipeline__ 4-LANE PB-FCFE WAITLIST, __vctrl__ & SYNC-GATES
+# Location: vetra/vdk/vre/vvm/exec/exec/pipeline.vtra
+# Spec: docs/engines/execution-engine.md (§16-17),
+#       docs/platform/vvm/32-unified-compute-and-memory-scheduler.md,
+#       docs/platform/vvm/33-unified-compute-and-memory-command-routing.md
+# ============================================================================
+
+$import: ./core::{ ExecEngineError, ExecModel };
+$import: ../../../../kernels/priority/vpi::{
+    PriorityKernelFabric, PipelineKernel, VctrlKernel, DunderError
+};
+
+# Boots all 108 Phase-0 dunders in canonical order (B2 comp, B4 vctrl, B5 vmem/vetragot/vmmu/nete/dbe/autograd,
+# B7 pipeline/exec/hw, B8 tc, B9 seal); fails E0814 if __pipeline__ is not bound.
+$fn: boot_priority_fabric(csprng_salt: uint64) -> Result[PriorityKernelFabric, DunderError] {
+    $ret PriorityKernelFabric::bootstrap_all(csprng_salt);
+}
+
+$const: uint32 GATE_OPS_MAX  <- 256;
+$const: uint32 CAS_RETRY_MAX <- 8;
+$const: uint8  KW_MSB_0X25   <- 0x25;
+$const: uint16 KW_ID_ASYNC   <- 0x0100;
+$const: uint16 KW_ID_SYNC    <- 0x0101;
+$const: uint16 KW_ID_P0      <- 0x0107;
+$const: uint16 KW_ID_P1      <- 0x0108;
+$const: uint16 KW_ID_P2      <- 0x0109;
+
+# 4 priority lanes: pi0 = kernel/ISR, pi1 = $p0, pi2 = $p1, pi3 = $p2
+$enum: PipelineLane : uint8 {
+    Pi0Kernel = 0,
+    Pi1P0     = 1,
+    Pi2P1     = 2,
+    Pi3P2     = 3
+}
+
+# 7-stage boot sequence (B0..B10)
+$enum: BootStage : uint8 {
+    B0EntryTrapped    = 0,
+    B1EarlyBumpArena  = 1,
+    B2HwProbe         = 2,
+    B3VmemHandover    = 3,
+    B4VctrlIgnite     = 4,
+    B6SubsystemsReady = 6,
+    B10MainDispatched = 10
+}
+
+# Closed SYNC-GATE ledger (G01..G14, NB-01..NB-10: no nesting, <= 256 mem ops)
+$enum: SyncGateId : uint8 {
+    G01PipelineClaim   = 1,
+    G02VmemMapCommit   = 2,
+    G03VmemUnmapCommit = 3,
+    G04VmemRelocPublish= 4,
+    G05JitSealPublish  = 5,
+    G06TlbShootdown    = 6,
+    G07CkptSlotSwap    = 7,
+    G08PinCommit       = 8,
+    G09HandlePublish   = 9,
+    G10StmacCas        = 10,
+    G11TestSeedCommit  = 11,
+    G12PmuArm          = 12,
+    G13IcacheSync      = 13,
+    G14EmergencyFlush  = 14
+}
+
+$enum: SyncGateResult : uint8 {
+    Committed = 0,
+    Busy      = 1,   # Exceeded CAS_RETRY_MAX=8 -> caller continues ASYNC
+    Violation = 2    # Nested gate or ops > GATE_OPS_MAX=256
+}
+
+# __vctrl__ signed placement decision (doc 32)
+$struct: PlacementDecision {
+    uint64       work_id;
+    uint32       device_id;
+    PipelineLane lane;
+    uint8        target_tier;
+    ExecModel    exec_model;
+    bool         signed_by_vctrl;
+}
+
+# 64-byte __pipeline__ slot: seq(8) + trace(8) + 48-byte record
+$struct: PipelineSlot {
+    uint64 seq;
+    uint64 trace;
+    uint32 op_tag;
+    uint32 payload_uid;
+    uint64 arg0;
+    uint64 arg1;
+    uint64 arg2;
+    uint64 arg3;
+    uint64 arg4;
+}
+
+$struct: PipelineWaitlist {
+    $list[PipelineSlot] pi0_ring;
+    $list[PipelineSlot] pi1_ring;
+    $list[PipelineSlot] pi2_ring;
+    $list[PipelineSlot] pi3_ring;
+    uint64              epoch;
+    bool                frozen;
+    BootStage           boot_stage;
+}
+
+$struct: VctrlPlacementEngine {
+    BootStage boot_stage;
+    uint64    next_work_id;
+    uint64    decisions_signed;
+}
+
+$impl: VctrlPlacementEngine {
+    $fn: new() -> VctrlPlacementEngine {
+        $ret VctrlPlacementEngine {
+            boot_stage:       BootStage::B0EntryTrapped,
+            next_work_id:     1,
+            decisions_signed: 0
+        };
+    }
+
+    $fn: advance_boot($cslf, stage: BootStage) -> Result[BootStage, ExecEngineError] {
+        $if ((stage as uint8) < ($cslf.boot_stage as uint8)) {
+            $ret Result[BootStage, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TC_CONFIG_INVALID);
+        }
+        $cslf.boot_stage <- stage;
+        $ret Result[BootStage, ExecEngineError]::Ok(stage);
+    }
+
+    $fn: route_tc_lane(qos_ring: uint8) -> PipelineLane {
+        $if (qos_ring == 0) { $ret PipelineLane::Pi1P0; }
+        $if (qos_ring == 1) { $ret PipelineLane::Pi2P1; }
+        $ret PipelineLane::Pi3P2;
+    }
+
+    $fn: decide($cslf, device_id: uint32, qos_ring: uint8, target_tier: uint8, model: ExecModel) -> PlacementDecision {
+        $var: uint64 wid <- $cslf.next_work_id;
+        $cslf.next_work_id <- $cslf.next_work_id + 1;
+        $cslf.decisions_signed <- $cslf.decisions_signed + 1;
+        $ret PlacementDecision {
+            work_id:         wid,
+            device_id:       device_id,
+            lane:            VctrlPlacementEngine::route_tc_lane(qos_ring),
+            target_tier:     target_tier,
+            exec_model:      model,
+            signed_by_vctrl: true
+        };
+    }
+}
+
+$impl: PipelineWaitlist {
+    $fn: new() -> PipelineWaitlist {
+        $ret PipelineWaitlist {
+            pi0_ring:   $list[PipelineSlot]::new(),
+            pi1_ring:   $list[PipelineSlot]::new(),
+            pi2_ring:   $list[PipelineSlot]::new(),
+            pi3_ring:   $list[PipelineSlot]::new(),
+            epoch:      1,
+            frozen:     false,
+            boot_stage: BootStage::B0EntryTrapped
+        };
+    }
+
+    # PB-FCFE: enqueue on lane with per-slot sequence publish
+    $fn: enqueue($cslf, lane: PipelineLane, slot: PipelineSlot) -> Result[uint64, ExecEngineError] {
+        $if ($cslf.frozen) {
+            $ret Result[uint64, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SHUTDOWN_IN_PROGRESS);
+        }
+        $match: lane {
+            PipelineLane::Pi0Kernel => { $cslf.pi0_ring.push(slot); $ret Result[uint64, ExecEngineError]::Ok($cslf.pi0_ring.len()); },
+            PipelineLane::Pi1P0     => { $cslf.pi1_ring.push(slot); $ret Result[uint64, ExecEngineError]::Ok($cslf.pi1_ring.len()); },
+            PipelineLane::Pi2P1     => { $cslf.pi2_ring.push(slot); $ret Result[uint64, ExecEngineError]::Ok($cslf.pi2_ring.len()); },
+            PipelineLane::Pi3P2     => { $cslf.pi3_ring.push(slot); $ret Result[uint64, ExecEngineError]::Ok($cslf.pi3_ring.len()); }
+        }
+    }
+
+    # __vctrl__ signed placement enqueue (unsigned decisions rejected)
+    $fn: enqueue_signed($cslf, dec: PlacementDecision, slot: PipelineSlot) -> Result[uint64, ExecEngineError] {
+        $if (!dec.signed_by_vctrl) {
+            $ret Result[uint64, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
+        }
+        $ret $cslf.enqueue(dec.lane, slot);
+    }
+
+    # Route 0x25 $sync / $async / $p0..$p2 keyword words into pi0..pi3 lanes
+    $fn: route_kw_0x25_lane(word64: uint64, qos_ring: uint8) -> Result[PipelineLane, ExecEngineError] {
+        $var: uint8 msb <- ((word64 >> 56) & 0xFF) as uint8;
+        $if (msb != KW_MSB_0X25) {
+            $ret Result[PipelineLane, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TC_CONFIG_INVALID);
+        }
+        $var: uint16 kw_id <- ((word64 >> 16) & 0xFFFF) as uint16;
+        $if (kw_id == KW_ID_SYNC) {
+            $ret Result[PipelineLane, ExecEngineError]::Ok(PipelineLane::Pi0Kernel);
+        }
+        $if (kw_id == KW_ID_P0) {
+            $ret Result[PipelineLane, ExecEngineError]::Ok(PipelineLane::Pi1P0);
+        }
+        $if (kw_id == KW_ID_P1) {
+            $ret Result[PipelineLane, ExecEngineError]::Ok(PipelineLane::Pi2P1);
+        }
+        $if (kw_id == KW_ID_P2) {
+            $ret Result[PipelineLane, ExecEngineError]::Ok(PipelineLane::Pi3P2);
+        }
+        $if (kw_id == KW_ID_ASYNC) {
+            $ret Result[PipelineLane, ExecEngineError]::Ok(VctrlPlacementEngine::route_tc_lane(qos_ring));
+        }
+        $ret Result[PipelineLane, ExecEngineError]::Ok(VctrlPlacementEngine::route_tc_lane(qos_ring));
+    }
+
+    $fn: enqueue_kw_0x25($cslf, word64: uint64, qos_ring: uint8, slot: PipelineSlot) -> Result[uint64, ExecEngineError] {
+        $var: PipelineLane lane <- PipelineLane::Pi1P0;
+        $match: PipelineWaitlist::route_kw_0x25_lane(word64, qos_ring) {
+            Result[PipelineLane, ExecEngineError]::Err(e) => { $ret Result[uint64, ExecEngineError]::Err(e); },
+            Result[PipelineLane, ExecEngineError]::Ok(l)  => { lane <- l; }
+        }
+        $ret $cslf.enqueue(lane, slot);
+    }
+
+    $fn: total_queued($cslf) -> uint64 {
+        $ret $cslf.pi0_ring.len() + $cslf.pi1_ring.len() + $cslf.pi2_ring.len() + $cslf.pi3_ring.len();
+    }
+}
+
+$enum: SyncGateCommitKind : uint8 {
+    FreezeContainer = 1,
+    PiecewiseMutate = 2,
+    DfragCompact    = 3
+}
+
+$struct: SyncGateLedger {
+    bool   in_gate;
+    uint32 max_observed_ops;
+    uint64 committed_count;
+    uint64 busy_retries;
+}
+
+$impl: SyncGateLedger {
+    $fn: new() -> SyncGateLedger {
+        $ret SyncGateLedger {
+            in_gate:          false,
+            max_observed_ops: 0,
+            committed_count:  0,
+            busy_retries:     0
+        };
+    }
+
+    $fn: execute_gate($cslf, gate: SyncGateId, ops_count: uint32, cas_attempts: uint32) -> SyncGateResult {
+        $if ($cslf.in_gate || ops_count > GATE_OPS_MAX) {
+            $ret SyncGateResult::Violation;
+        }
+        $cslf.in_gate <- true;
+        $if (ops_count > $cslf.max_observed_ops) {
+            $cslf.max_observed_ops <- ops_count;
+        }
+        $var: SyncGateResult res <- SyncGateResult::Committed;
+        $if (cas_attempts > CAS_RETRY_MAX) {
+            $cslf.busy_retries <- $cslf.busy_retries + 1;
+            res <- SyncGateResult::Busy;
+        } $else {
+            $cslf.committed_count <- $cslf.committed_count + 1;
+        }
+        $cslf.in_gate <- false;
+        $ret res;
+    }
+
+    $fn: commit_sync_op($cslf, kind: SyncGateCommitKind, ops_count: uint32, cas_attempts: uint32) -> SyncGateResult {
+        $match: kind {
+            SyncGateCommitKind::FreezeContainer => {
+                $ret $cslf.execute_gate(SyncGateId::G09HandlePublish, ops_count, cas_attempts);
+            },
+            SyncGateCommitKind::PiecewiseMutate => {
+                $ret $cslf.execute_gate(SyncGateId::G09HandlePublish, ops_count, cas_attempts);
+            },
+            SyncGateCommitKind::DfragCompact => {
+                $ret $cslf.execute_gate(SyncGateId::G04VmemRelocPublish, ops_count, cas_attempts);
+            }
+        }
+    }
+}
+
+$export: $all;

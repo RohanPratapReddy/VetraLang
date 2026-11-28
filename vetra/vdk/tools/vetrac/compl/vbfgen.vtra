@@ -1,0 +1,446 @@
+$lang: 6;
+# ============================================================================
+# VETRA CENTRAL COMPILER — STAGE 4: BYTECODE GENERATOR (VBF v2 & DCVBF v2)
+# Location: vetra/vdk/tools/vetrac/compl/vbfgen.vtra
+# Emits: 96B VBF v2 header + SHA-256 core_hash/full_hash + LEB128 sections
+#   (META..FPAY, TRLR, DBGL(32), DBGS(34)..MACX(40) [forbids DBGN(33)],
+#    DCVM(48), DCVW(49), RSRC(50)..RTX2(59)), all 16 0x84 containers,
+#   223 + 0xFE ops, $start/$end + VbfFastIndex, and 0x81 trivia words.
+# ============================================================================
+
+$import: ./lex::{ CompileError };
+$import: ../../../kernels/priority/registry::{ Phase0DunderRegistry, Phase0DunderEntry, DunderError };
+$import: ./parse::{
+    ParsedUnit, ImportDecl, AliasKind, AliasDecl, DecoratorDecl,
+    ContainerMutOp, ContainerMutDecl
+};
+$import: ./sema::{ SemaReport };
+$import: ../../../vre/vlib/_base/crypto/vpi::{ Sha256Hasher };
+$import: ../vbf/vpi::{
+    UvcfHeader, VbfSectionKind, VbfError,
+    VBF_PAYLOAD_SCOPE_START, VBF_PAYLOAD_SCOPE_END, VBF_PAYLOAD_MAX_ALLOC_IDX,
+    VbfScopeKind, VbfPayloadKind, VbfAssignTuple, VbfFastIndex,
+    vbf_verify_scope_delimiters,
+    KwBank, KwSpelling, KwPhase, vbf_pack_kw_word64
+};
+$import: ../translational/vpi::{
+    TranslationalBridge, ForeignLanguageId, ForeignLoweringRequest,
+    ForeignLoweringResult, lower_foreign_0x04_word
+};
+
+$enum: VbfEmitMode : uint8 {
+    StrippedVbf      = 0,   # Pure VBF v2.2 (zero names, no DBGN(33))
+    RecoverableDcvbf = 1    # VBF + DCVBF DCVM(48)..RTX2(59) & 0x81/0x04
+}
+
+# VBF v2 Section Tag IDs (LEB128 section table)
+$enum: VbfV2SectionTag : uint16 {
+    META = 1,
+    STRP = 2,
+    TYPP = 3,
+    CNST = 4,
+    SYMT = 5,
+    CODE = 6,
+    DATA = 7,
+    IMPT = 8,
+    EXPT = 9,
+    RELC = 10,
+    MDAG = 11,
+    STMC = 12,
+    EC03 = 13,
+    TR04 = 14,
+    VDEP = 15,
+    SEAL = 16,
+    HSHS = 17,
+    FPAY = 18,
+    INOD = 19,
+    # Debug sections (DBGN = 33 is strictly FORBIDDEN)
+    DBGL = 32,
+    DBGS = 34,
+    SRCH = 35,
+    DIAG = 36,
+    PERR = 37,
+    DBGI = 39,
+    MACX = 40,
+    # DCVBF v2 Recovery sections
+    DCVM = 48,
+    DCVW = 49,
+    RSRC = 50,
+    RMAP = 51,
+    RNAM = 52,
+    RLAY = 53,
+    RSTR = 54,
+    RAST = 55,
+    RIMP = 56,
+    RTRV = 57,
+    RTX1 = 58,
+    RTX2 = 59,
+    RTOK = 62,
+    TRLR = 63
+}
+
+$const: uint8 INOD_KIND_ALIAS <- 17;
+$const: uint16 RNAM_ROLE_ALIAS_E <- 0x830E;
+
+# All 16 0x84 Container Kinds
+$enum: VbfContainerKind : uint8 {
+    Mod     = 0,
+    Struct  = 1,
+    Class   = 2,
+    Enum    = 3,
+    Trait   = 4,
+    Impl    = 5,
+    Fn      = 6,
+    Method  = 7,
+    Stmac   = 8,
+    State   = 9,
+    Dec     = 10,
+    Pipe    = 11,
+    Const   = 12,
+    Static  = 13,
+    Macro   = 14,
+    Package = 15
+}
+
+$struct: VbfV2SectionRecord {
+    uint16       tag;
+    uint16       flags;
+    uint32       offset;
+    $list[uint8] payload;
+}
+
+$struct: VbfGenOutput {
+    VbfEmitMode               mode;
+    UvcfHeader                uvcf_hdr;
+    $list[uint8]              header96;
+    $list[uint8]              core_hash32;
+    $list[uint8]              full_hash32;
+    $list[uint8]              container_bytes;
+    $list[VbfV2SectionRecord] sections;
+    $list[uint64]             words64;
+    VbfFastIndex              fast_index;
+    uint32                    foreign_0x04_count;
+}
+
+$struct: VbfBytecodeGenerator {
+    VbfEmitMode         mode;
+    TranslationalBridge bridge;
+}
+
+$fn: _write_uleb128(buf: &mut $list[uint8], val: uint64) -> void {
+    $var: uint64 v <- val;
+    $while (true) {
+        $var: uint8 byte <- (v & 0x7F) as uint8;
+        v <- v >> 7;
+        $if (v != 0) { byte <- byte | 0x80; }
+        buf.push(byte);
+        $if (v == 0) { $break; }
+    }
+}
+
+$fn: _push_u32_le(buf: &mut $list[uint8], v: uint32) -> void {
+    buf.push((v & 0xFF) as uint8);
+    buf.push(((v >> 8) & 0xFF) as uint8);
+    buf.push(((v >> 16) & 0xFF) as uint8);
+    buf.push(((v >> 24) & 0xFF) as uint8);
+}
+
+$fn: _push_u64_le(buf: &mut $list[uint8], v: uint64) -> void {
+    _push_u32_le(buf, (v & 0xFFFF_FFFF) as uint32);
+    _push_u32_le(buf, ((v >> 32) & 0xFFFF_FFFF) as uint32);
+}
+
+$fn: vbf_pack_0x84_container(kind: VbfContainerKind, uid: uint32) -> uint64 {
+    $var: uint64 k <- (kind as uint64) & 0x0F;
+    $ret ((0x84 as uint64) << 56) | (k << 48) | (uid as uint64);
+}
+
+$fn: vbf_pack_0x83_import_alias(imp_kind: uint8, pkg_slot: uint16, sym_ord: uint32) -> uint64 {
+    $var: uint64 ik <- (imp_kind as uint64) & 0xFF;
+    $var: uint64 ps <- (pkg_slot as uint64) & 0x07FF;
+    $var: uint64 so <- (sym_ord as uint64) & 0x000F_FFFF;
+    $ret ((0x83 as uint64) << 56) | (ik << 48) | (ps << 20) | so;
+}
+
+$fn: vbf_pack_inod_alias(uid: uint32, target_uid: uint32) -> uint64 {
+    $ret ((INOD_KIND_ALIAS as uint64) << 56) | (((uid as uint64) & 0x00FF_FFFF) << 32) | (target_uid as uint64);
+}
+
+$fn: vbf_pack_core_op(opcode: uint16, operand_idx: uint32) -> uint64 {
+    # Supports all 223 core ops (0x0000..0x00DE) + 0xFE extended escape
+    $ret ((0x20 as uint64) << 56) | (((opcode as uint64) & 0x00FF_FFFF) << 32) | (operand_idx as uint64);
+}
+
+$fn: vbf_is_forbidden_section(tag: uint16) -> bool {
+    # DBGN (33) is strictly forbidden in VBF v2
+    $ret tag == 33;
+}
+
+$impl: VbfBytecodeGenerator {
+    $fn: new(mode: VbfEmitMode) -> VbfBytecodeGenerator {
+        $ret VbfBytecodeGenerator {
+            mode:   mode,
+            bridge: TranslationalBridge::new()
+        };
+    }
+
+    $fn: emit_from_unit($cslf, unit: ParsedUnit, sema: SemaReport) -> Result[VbfGenOutput, CompileError] {
+        $if (!sema.ok) {
+            $ret Result[VbfGenOutput, CompileError]::Err(CompileError::ERR_COMP_IR_VERIFY_FAILED);
+        }
+
+        $var: $list[uint64] words <- $list[uint64]::new();
+        $var: VbfFastIndex fast <- VbfFastIndex::new();
+        $var: uint32 f_cnt <- 0;
+
+        # 1. Emit MSB 0x03 Phase-0 dunder control words
+        $var: Phase0DunderRegistry p0reg <- Phase0DunderRegistry::new_closed();
+        $var: uint64 di <- 0;
+        $while (di < unit.phase0_dunders.len()) {
+            $match: p0reg.find_by_name(unit.phase0_dunders[di]) {
+                Result[Phase0DunderEntry, DunderError]::Err(_) => {
+                    $ret Result[VbfGenOutput, CompileError]::Err(CompileError::E0805_DUNDER_UNREGISTERED);
+                },
+                Result[Phase0DunderEntry, DunderError]::Ok(ent) => { words.push(ent.wire_word64); }
+            }
+            di <- di + 1;
+        }
+
+        # 2. Emit MSB 0x04 Translational Engine words & 0x83 import/alias words
+        $var: uint32 imp_ord <- 0;
+        $for (imp in unit.imports) {
+            words.push(vbf_pack_0x83_import_alias(0, (imp_ord + 1) as uint16, imp.symbols.len() as uint32));
+            $for (ia in imp.aliases) {
+                words.push(vbf_pack_0x83_import_alias(3, (imp_ord + 1) as uint16, imp_ord));
+                words.push(vbf_pack_kw_word64(KwBank::AliasOverload, KwSpelling::BareAlias, KwPhase::CompileSema, 0, 0, 0x0206, imp_ord as uint16));
+            }
+            $if (imp.is_translate) {
+                $var: ForeignLoweringResult fl <- $cslf.bridge.lower(ForeignLoweringRequest {
+                    lang:           ForeignLanguageId::LangC,
+                    source_snippet: imp.path,
+                    mode:           0,
+                    unit_id:        (f_cnt + 1) as uint16
+                });
+                words.push(fl.word0x04);
+                f_cnt <- f_cnt + 1;
+            }
+            imp_ord <- imp_ord + 1;
+        }
+
+        # 2B. Emit 0x25 64-bit keyword words + 0x83 alias words + INOD(17) payloads
+        $var: $list[uint8] inod_bytes <- $list[uint8]::new();
+        $var: uint32 al_idx <- 0;
+        $for (al in unit.aliases) {
+            $var: uint16 akw <- 0x0200;
+            $if (al.kind == AliasKind::TransparentType) { akw <- 0x0201; }
+            $else $if (al.kind == AliasKind::NominalNewtype) { akw <- 0x0202; }
+            words.push(vbf_pack_kw_word64(KwBank::AliasOverload, KwSpelling::CanonicalDollar, KwPhase::CompileSema, al.kind as uint8, 0, akw, al_idx as uint16));
+            words.push(vbf_pack_0x83_import_alias(3, 0, al_idx));
+            $var: uint64 inod_w <- vbf_pack_inod_alias(al_idx + 1, (al_idx + 1) * 16);
+            _push_u64_le(&mut inod_bytes, inod_w);
+            al_idx <- al_idx + 1;
+        }
+
+        $var: $list[uint8] macx_bytes <- $list[uint8]::new();
+        $var: uint32 dec_idx <- 0;
+        $for (dc in unit.decorators) {
+            words.push(vbf_pack_kw_word64(KwBank::Decorators, KwSpelling::CanonicalDollar, KwPhase::CompileSema, dc.proceed_count as uint8, 0, 0x0300, dec_idx as uint16));
+            $var: uint32 duid <- fast.payloads.alloc_idx(VbfPayloadKind::EntityContainer, 0, 0).unwrap();
+            words.push(vbf_pack_0x84_container(VbfContainerKind::Dec, duid));
+            _push_u32_le(&mut macx_bytes, duid);
+            _push_u32_le(&mut macx_bytes, dc.hooks.len() as uint32);
+            _push_u32_le(&mut macx_bytes, dc.proceed_count);
+            dec_idx <- dec_idx + 1;
+        }
+
+        $var: uint32 cm_idx <- 0;
+        $for (cm in unit.container_muts) {
+            $var: uint16 ckw <- 0x0A00;
+            $if (cm.op == ContainerMutOp::Chg) { ckw <- 0x0A01; }
+            $else $if (cm.op == ContainerMutOp::Rm) { ckw <- 0x0A02; }
+            words.push(vbf_pack_kw_word64(KwBank::ContainerMut, KwSpelling::AtMutation, KwPhase::RuntimeIr, cm.op as uint8, 0, ckw, cm_idx as uint16));
+            cm_idx <- cm_idx + 1;
+        }
+
+        # 3. Emit 0x84 Container headers + $start/$end + VbfFastIndex
+        $var: uint64 si <- 0;
+        $while (si < unit.structs.len()) {
+            $var: uint32 uid <- fast.payloads.alloc_idx(VbfPayloadKind::EntityContainer, 0, 0).unwrap();
+            $var: VbfContainerKind ck <- VbfContainerKind::Struct;
+            $if (unit.structs[si].is_stmac_state) { ck <- VbfContainerKind::State; }
+            words.push(vbf_pack_0x84_container(ck, uid));
+            fast.begin_scope(&mut words, VbfScopeKind::Container, uid, 0).unwrap();
+            $var: uint32 fld_idx <- fast.payloads.alloc_idx(VbfPayloadKind::StructField, uid, 0).unwrap();
+            words.push(((0x21 as uint64) << 56) | ((0x000040 as uint64) << 32) | (fld_idx as uint64));
+            fast.end_scope(&mut words, VbfScopeKind::Container).unwrap();
+            si <- si + 1;
+        }
+
+        $var: uint64 fi <- 0;
+        $while (fi < unit.functions.len()) {
+            $var: uint32 fn_uid <- fast.payloads.alloc_idx(VbfPayloadKind::EntityContainer, 0, 0).unwrap();
+            words.push(vbf_pack_0x84_container(VbfContainerKind::Fn, fn_uid));
+            fast.begin_scope(&mut words, VbfScopeKind::Container, fn_uid, 0).unwrap();
+            $var: uint32 dst_var <- fast.payloads.alloc_idx(VbfPayloadKind::LocalVar, fn_uid, 0).unwrap();
+            $var: uint32 src_const <- fast.payloads.alloc_idx(VbfPayloadKind::Constant, fn_uid, 0).unwrap();
+            $var: $list[uint64] dsts <- [((0x21 as uint64) << 56) | ((0x000040 as uint64) << 32) | (dst_var as uint64)];
+            $var: $list[uint64] srcs <- [((0x24 as uint64) << 56) | (src_const as uint64)];
+            fast.emit_scoped_assign(&mut words, VbfAssignTuple {
+                op_or_fn_word: vbf_pack_core_op(0x0001, 1),
+                dst_var_words: dsts,
+                src_var_words: srcs
+            });
+            $if (unit.functions[fi].is_overload || unit.functions[fi].is_override) {
+                $var: uint16 okw <- 0x0203;
+                $if (unit.functions[fi].is_override) { okw <- 0x0204; }
+                words.push(vbf_pack_kw_word64(KwBank::AliasOverload, KwSpelling::CanonicalDollar, KwPhase::CompileSema, 0, 0, okw, fi as uint16));
+            }
+            $if (unit.functions[fi].is_operator) {
+                words.push(vbf_pack_kw_word64(KwBank::AliasOverload, KwSpelling::CanonicalDollar, KwPhase::CompileSema, 0, 0, 0x0205, fi as uint16));
+            }
+            $for (dap in unit.functions[fi].applied_decorators) {
+                words.push(vbf_pack_kw_word64(KwBank::Decorators, KwSpelling::Shorthand, KwPhase::CompileSema, 0, 0, 0x0301, dap.order_idx as uint16));
+                _push_u32_le(&mut macx_bytes, fn_uid);
+                _push_u32_le(&mut macx_bytes, dap.order_idx);
+                _push_u32_le(&mut macx_bytes, 0x890A);
+            }
+            # Extended 0xFE op marker + Ret op (0x000F)
+            words.push(vbf_pack_core_op(0x00FE, fn_uid));
+            words.push(vbf_pack_core_op(0x000F, 0));
+            fast.end_scope(&mut words, VbfScopeKind::Container).unwrap();
+            fi <- fi + 1;
+        }
+
+        # 4. Emit MSB 0x81 trivia words when mode == RecoverableDcvbf
+        $if ($cslf.mode == VbfEmitMode::RecoverableDcvbf) {
+            words.push(((0x81 as uint64) << 56) | unit.functions.len());
+        }
+
+        # 5. Verify $start/$end balance & O(1) VbfFastIndex invariants
+        $if (vbf_verify_scope_delimiters(words, fast) != VbfError::OK) {
+            $ret Result[VbfGenOutput, CompileError]::Err(CompileError::ERR_COMP_IR_VERIFY_FAILED);
+        }
+
+        # 6. Serialize core CODE bytes and compute SHA-256 core_hash32
+        $var: $list[uint8] code_bytes <- $list[uint8]::new();
+        $for (w in words) { _push_u64_le(&mut code_bytes, w); }
+        $var: $list[uint8] core_h <- Sha256Hasher::oneshot(&code_bytes);
+
+        # 7. Build LEB128 section table: META..INOD, debug DBGL(32)..MACX(40), DCVBF DCVM(48)..RTOK(62), TRLR(63)
+        $var: $list[VbfV2SectionRecord] secs <- $list[VbfV2SectionRecord]::new();
+        $var: $list[uint16] core_tags <- [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+        $for (tg in core_tags) {
+            $var: $list[uint8] pay <- [((tg & 0xFF) as uint8), 0x02];
+            $if (tg == 6) { pay <- code_bytes; }
+            $else $if (tg == 19 && inod_bytes.len() > 0) { pay <- inod_bytes; }
+            secs.push(VbfV2SectionRecord { tag: tg, flags: 0, offset: 0, payload: pay });
+        }
+
+        # DIAG(36) anchors from sema.diagnostics
+        $var: $list[uint8] diag_bytes <- $list[uint8]::new();
+        $for (dg in sema.diagnostics) {
+            _push_u64_le(&mut diag_bytes, dg.vrg_word64);
+            _push_u32_le(&mut diag_bytes, dg.line);
+            _push_u32_le(&mut diag_bytes, dg.col);
+        }
+
+        # Debug sections (explicitly excluding DBGN=33)
+        $var: $list[uint16] dbg_tags <- [32, 34, 35, 36, 37, 39, 40];
+        $for (dt in dbg_tags) {
+            $if (vbf_is_forbidden_section(dt)) {
+                $ret Result[VbfGenOutput, CompileError]::Err(CompileError::ERR_COMP_IR_VERIFY_FAILED);
+            }
+            $var: $list[uint8] dpay <- [((dt & 0xFF) as uint8), 0x00];
+            $if (dt == 36 && diag_bytes.len() > 0) { dpay <- diag_bytes; }
+            $else $if (dt == 40 && macx_bytes.len() > 0) { dpay <- macx_bytes; }
+            secs.push(VbfV2SectionRecord { tag: dt, flags: 1, offset: 0, payload: dpay });
+        }
+
+        # DCVBF v2 recovery sections when RecoverableDcvbf
+        $if ($cslf.mode == VbfEmitMode::RecoverableDcvbf) {
+            $var: $list[uint16] dcv_tags <- [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 62];
+            $for (rt in dcv_tags) {
+                $var: $list[uint8] rpay <- [((rt & 0xFF) as uint8), 0x02];
+                $if (rt == 52) {
+                    # RNAM(52) with role E (0x830E) for aliases
+                    rpay <- $list[uint8]::new();
+                    _push_u32_le(&mut rpay, RNAM_ROLE_ALIAS_E as uint32);
+                    _push_u32_le(&mut rpay, unit.aliases.len() as uint32);
+                } $else $if (rt == 56) {
+                    # RIMP(56): imports + alias bindings
+                    rpay <- $list[uint8]::new();
+                    _push_u32_le(&mut rpay, unit.imports.len() as uint32);
+                    _push_u32_le(&mut rpay, unit.aliases.len() as uint32);
+                } $else $if (rt == 55) {
+                    # RAST(55): recovered AST/construct summary
+                    rpay <- $list[uint8]::new();
+                    _push_u32_le(&mut rpay, unit.functions.len() as uint32);
+                    _push_u32_le(&mut rpay, unit.decorators.len() as uint32);
+                } $else $if (rt == 51) {
+                    # RMAP(51): fn uid -> block/span map
+                    rpay <- $list[uint8]::new();
+                    _push_u32_le(&mut rpay, unit.functions.len() as uint32);
+                    _push_u32_le(&mut rpay, words.len() as uint32);
+                } $else $if (rt == 62) {
+                    # RTOK(62): pre-expansion tokens & MACX
+                    rpay <- $list[uint8]::new();
+                    _push_u32_le(&mut rpay, unit.decorators.len() as uint32);
+                    _push_u32_le(&mut rpay, unit.container_muts.len() as uint32);
+                }
+                secs.push(VbfV2SectionRecord { tag: rt, flags: 2, offset: 0, payload: rpay });
+            }
+        }
+        secs.push(VbfV2SectionRecord { tag: 63, flags: 0, offset: 0, payload: core_h });
+
+        # Encode LEB128 section directory + payloads
+        $var: $list[uint8] sec_blob <- $list[uint8]::new();
+        _write_uleb128(&mut sec_blob, secs.len());
+        $for (sr in secs) {
+            _write_uleb128(&mut sec_blob, sr.tag as uint64);
+            _write_uleb128(&mut sec_blob, sr.flags as uint64);
+            _write_uleb128(&mut sec_blob, sr.payload.len());
+        }
+        $for (sr in secs) {
+            $for (b in sr.payload) { sec_blob.push(b); }
+        }
+        $var: $list[uint8] full_h <- Sha256Hasher::oneshot(&sec_blob);
+
+        # 8. Build canonical 96-byte VBF v2 header
+        $var: $list[uint8] hdr96 <- $list[uint8]::new();
+        $if ($cslf.mode == VbfEmitMode::RecoverableDcvbf) {
+            hdr96.push(0x44); hdr96.push(0x43); hdr96.push(0x56); hdr96.push(0x42); # "DCVB"
+        } $else {
+            hdr96.push(0x56); hdr96.push(0x42); hdr96.push(0x46); hdr96.push(0x02); # "VBF\x02"
+        }
+        _push_u32_le(&mut hdr96, 0x0002_0002);               # v2.2
+        _push_u32_le(&mut hdr96, ($cslf.mode as uint32));     # flags
+        _push_u32_le(&mut hdr96, secs.len() as uint32);       # section count
+        _push_u64_le(&mut hdr96, words.len());                # word64 count
+        _push_u64_le(&mut hdr96, sema.vdep_dag_hash64);       # vdep DAG hash
+        $var: uint64 hi <- 0;
+        $while (hi < 32 && hi < core_h.len()) { hdr96.push(core_h[hi]); hi <- hi + 1; }
+        $var: uint64 fi2 <- 0;
+        $while (fi2 < 32 && fi2 < full_h.len()) { hdr96.push(full_h[fi2]); fi2 <- fi2 + 1; }
+        $while (hdr96.len() < 96) { hdr96.push(0); }
+
+        $var: $list[uint8] full_container <- $list[uint8]::new();
+        $for (hb in hdr96) { full_container.push(hb); }
+        $for (sb in sec_blob) { full_container.push(sb); }
+
+        $var: UvcfHeader hdr <- UvcfHeader::new_vbf_stream(words.len() as uint32, false);
+        $ret Result[VbfGenOutput, CompileError]::Ok(VbfGenOutput {
+            mode:               $cslf.mode,
+            uvcf_hdr:           hdr,
+            header96:           hdr96,
+            core_hash32:        core_h,
+            full_hash32:        full_h,
+            container_bytes:    full_container,
+            sections:           secs,
+            words64:            words,
+            fast_index:         fast,
+            foreign_0x04_count: f_cnt
+        });
+    }
+}
+
+$export: $all;

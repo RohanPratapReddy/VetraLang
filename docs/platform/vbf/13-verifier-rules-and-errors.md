@@ -131,6 +131,7 @@ The rules are the tables of [`4-pools-types-and-symbol-tables.md`](4-pools-types
 | V10.09 | canonical parameter set and order: a parameter whose incoming values are all equal or equal to itself, a dead parameter, parameters not ordered by the ascending key vector of the first edge, or two parameters with equal key vectors (congruent; residual risk **PENDING CONVENTION (R14-VBF2-03)**) |
 | V10.10 | the `A` bit set on an edge that is not a first edge, set with `nargs` 0 written, or clear on a first edge with `nargs >= 1` |
 | V10.11 | canonical: layout order differs from the reverse postorder of [`5-function-bodies-ssa-and-control-flow.md`](5-function-bodies-ssa-and-control-flow.md) Section 7 |
+| V10.12 | unbalanced or misplaced `$start` (`0xFFFFFFFE`) / `$end` (`0xFFFFFFFF`) delimiter: payload used outside `MSB 0x20`, missing owning loop/conditional/`0x84` container header, `VbfFastIndex` `start_word_pos`/`end_word_pos` mismatch, or `0xFFFFFFFE`/`0xFFFFFFFF` allocated as a `payload_idx` (`ERR_VBF_CONTROL_FLOW_UNBALANCED`); `.vtra` source occurrence rejected as `E0814_RESERVED_BYTECODE_MARKER` |
 | V11.01 | operand distance zero or larger than the number of defined values |
 | V11.02 | operand definition does not dominate the use |
 | V12.01 | operand types differ where the operation requires equality (including the two operands of `brcmp`) |

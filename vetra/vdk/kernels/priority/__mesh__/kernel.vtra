@@ -1,0 +1,180 @@
+$lang: 6;
+# ============================================================================
+# MESH EXTENDED-ENGINE PRIORITY KERNEL (__mesh__/*, Bank 0xF: 0x0F01..0x0F07)
+# Location: vetra/vdk/kernels/priority/__mesh__/kernel.vtra
+# Spec: /root/projects/Vetra/docs/conventions/dunder-variables-and-special-identifiers.md
+# ============================================================================
+
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
+
+# ============================================================================
+# 1. BANK 0xF DUNDER IDS & MESH / DCOMPUTE TYPES
+# ============================================================================
+
+$enum: MeshDunderId : uint16 {
+    EngineId        = 0x0F01,
+    EngineVersion   = 0x0F02,
+    HardwareTargets = 0x0F03,
+    MemoryTiers     = 0x0F04,
+    InitEngine      = 0x0F05,
+    ShutdownEngine  = 0x0F06,
+    DispatchKernel  = 0x0F07
+}
+
+$enum: MeshHardwareTarget : uint8 {
+    CpuMesh = 0,
+    GpuMesh = 1,
+    TpuMesh = 2,
+    NpuMesh = 3
+}
+
+$struct: MeshKernelConfig {
+    uint64             engine_id_hash;
+    uint64             engine_version_packed;
+    uint64             hardware_targets_mask;
+    uint64             memory_tiers_mask;
+    bool               engine_initialized;
+    bool               engine_shutdown;
+    uint64             dispatched_kernel_uid;
+    MeshHardwareTarget active_target;
+}
+
+# ============================================================================
+# 2. MeshDunderKernel (7 PHASE-0 SINGLETONS: 0x0F01..0x0F07)
+# ============================================================================
+
+$struct: MeshDunderKernel {
+    bool             bound_all;
+    MeshKernelConfig config;
+    uint64           dispatch_count;
+    uint64           last_word64;
+}
+
+$impl: MeshDunderKernel {
+    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[MeshDunderKernel, DunderError] {
+        $var: $list[str] names <- $list[str]::new();
+        names.push("__engine_id__");
+        names.push("__engine_version__");
+        names.push("__hardware_targets__");
+        names.push("__memory_tiers__");
+        names.push("__init_engine__");
+        names.push("__shutdown_engine__");
+        names.push("__dispatch_kernel__");
+
+        $for (n in names) {
+            $match: reg.bind_singleton(n, true) {
+                Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                    $ret Result[MeshDunderKernel, DunderError]::Err(e);
+                },
+                Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+            }
+        }
+
+        $ret Result[MeshDunderKernel, DunderError]::Ok(MeshDunderKernel {
+            bound_all: true,
+            config: MeshKernelConfig {
+                engine_id_hash:        0x5645_5452_415F_4D45,
+                engine_version_packed: 0x0006_0000_0001,
+                hardware_targets_mask: 0x0F,
+                memory_tiers_mask:     0x3F,
+                engine_initialized:    false,
+                engine_shutdown:       false,
+                dispatched_kernel_uid: 0,
+                active_target:         MeshHardwareTarget::CpuMesh
+            },
+            dispatch_count: 0,
+            last_word64:    0
+        });
+    }
+
+    $fn: apply_config($cslf, id: uint16, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if (!$cslf.bound_all) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER);
+        }
+        $match: id {
+            0x0F01 => {
+                $cslf.config.engine_id_hash <- arg0;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.engine_id_hash);
+            },
+            0x0F02 => {
+                $cslf.config.engine_version_packed <- (arg0 << 32) | (arg1 & 0xFFFF_FFFF);
+                $ret Result[uint64, DunderError]::Ok($cslf.config.engine_version_packed);
+            },
+            0x0F03 => {
+                $cslf.config.hardware_targets_mask <- arg0;
+                $var: uint8 tgt <- (arg0 & 0x03) as uint8;
+                $if (tgt == 0) { $cslf.config.active_target <- MeshHardwareTarget::CpuMesh; }
+                $if (tgt == 1) { $cslf.config.active_target <- MeshHardwareTarget::GpuMesh; }
+                $if (tgt == 2) { $cslf.config.active_target <- MeshHardwareTarget::TpuMesh; }
+                $if (tgt == 3) { $cslf.config.active_target <- MeshHardwareTarget::NpuMesh; }
+                $ret Result[uint64, DunderError]::Ok($cslf.config.hardware_targets_mask);
+            },
+            0x0F04 => {
+                $cslf.config.memory_tiers_mask <- arg0;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.memory_tiers_mask);
+            },
+            0x0F05 => {
+                $cslf.config.engine_initialized <- true;
+                $cslf.config.engine_shutdown <- false;
+                $ret Result[uint64, DunderError]::Ok(1);
+            },
+            0x0F06 => {
+                $cslf.config.engine_shutdown <- true;
+                $cslf.config.engine_initialized <- false;
+                $ret Result[uint64, DunderError]::Ok(1);
+            },
+            0x0F07 => {
+                $if (!$cslf.config.engine_initialized || $cslf.config.engine_shutdown) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+                }
+                $cslf.config.dispatched_kernel_uid <- arg0 ^ arg1;
+                $ret Result[uint64, DunderError]::Ok($cslf.config.dispatched_kernel_uid);
+            },
+            _ => {
+                $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+            }
+        }
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (hdr.domain_bank != 0x0F) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+                }
+                $cslf.last_word64 <- word64;
+                $cslf.dispatch_count <- $cslf.dispatch_count + 1;
+                $var: uint16 id <- (hdr.dunder_or_kernel_id & 0xFFFF) as uint16;
+                $ret $cslf.apply_config(id, arg0, arg1);
+            }
+        }
+    }
+}
+
+# ============================================================================
+# 3. FORMAL $stmac: mesh_kernel_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_mesh_uninit      { uint8 bank_id; }
+$struct: $state_mesh_bound       { uint8 bound_count; }
+$struct: $state_mesh_initialized { uint64 engine_id_hash; }
+$struct: $state_mesh_dispatching { uint64 kernel_uid; }
+$struct: $state_mesh_shutdown    { uint64 exit_epoch; }
+
+$stmac: mesh_kernel_fsm {
+    $init: $state_mesh_uninit;
+    $state_mesh_uninit      -> $state_mesh_bound       : bootstrap_singletons();
+    $state_mesh_bound       -> $state_mesh_initialized : init_mesh_engine();
+    $state_mesh_initialized -> $state_mesh_dispatching : dispatch_mesh_kernel();
+    $state_mesh_dispatching -> $state_mesh_initialized : complete_kernel_wave();
+    $state_mesh_initialized -> $state_mesh_shutdown    : shutdown_mesh_engine();
+}
+
+$export: $all;
+# exports: end

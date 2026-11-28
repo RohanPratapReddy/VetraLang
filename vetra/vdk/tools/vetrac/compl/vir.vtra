@@ -1,0 +1,372 @@
+$lang: 6;
+# ============================================================================
+# VETRA CENTRAL COMPILER — BLOCK-PARAMETER SSA VIR, VERIFIER, INTERP & OPT
+# Location: vetra/vdk/tools/vetrac/compl/vir.vtra
+# Covers: VirType, VirOp (int/float/bitwise/mem/atomic/simd/domain/ctrl/trap),
+#   VirBlock, VirFunction, VirModule, verify_vir (V01..V45), vir_interp,
+#   and optimize_vir (O0..O3).
+# ============================================================================
+
+$import: ./lex::{ CompileError };
+
+$enum: OptLevel : uint8 {
+    O0 = 0,
+    O1 = 1,
+    O2 = 2,
+    O3 = 3
+}
+
+$enum: VirTypeKind : uint8 {
+    Void    = 0,
+    Bool    = 1,
+    I8      = 2,
+    I16     = 3,
+    I32     = 4,
+    I64     = 5,
+    U64     = 6,
+    F32     = 7,
+    F64     = 8,
+    Ptr     = 9,
+    SimdVec = 10
+}
+
+$struct: VirType {
+    VirTypeKind kind;
+    uint16      lanes;
+}
+
+$enum: VirOp : uint8 {
+    # Integer
+    ConstI64    = 0,
+    AddI64      = 1,
+    SubI64      = 2,
+    MulI64      = 3,
+    DivI64      = 4,
+    ModI64      = 5,
+    CmpEqI64    = 6,
+    CmpLtI64    = 7,
+    # Float (IEEE-754)
+    ConstF64    = 10,
+    AddF64      = 11,
+    SubF64      = 12,
+    MulF64      = 13,
+    DivF64      = 14,
+    # Bitwise
+    AndB        = 20,
+    OrB         = 21,
+    XorB        = 22,
+    Shl         = 23,
+    Shr         = 24,
+    RotL        = 25,
+    RotR        = 26,
+    # Memory
+    Alloca      = 30,
+    Load        = 31,
+    Store       = 32,
+    Gep         = 33,
+    # Atomic
+    AtomicLoad  = 40,
+    AtomicStore = 41,
+    AtomicCas   = 42,
+    AtomicAdd   = 43,
+    # SIMD
+    SimdSplat   = 50,
+    SimdAdd     = 51,
+    SimdMul     = 52,
+    SimdFma     = 53,
+    # Domain (0x23 math/science/tensor)
+    DomainOp    = 60,
+    # Control
+    Br          = 70,
+    BrCond      = 71,
+    Call        = 72,
+    Ret         = 73,
+    # Trap & Step 2 Lowering Ops
+    Trap          = 80,
+    Assert        = 81,
+    Tier2Hook     = 82,
+    SyncGate      = 83,
+    ContainerMut  = 84,
+    DecoratorWrap = 85,
+    AliasCast     = 86
+}
+
+$struct: VirInsn {
+    VirOp   op;
+    VirType ty;
+    uint32  dst;
+    uint32  a;
+    uint32  b;
+    int64   imm;
+    uint32  target_blk;
+    uint32  else_blk;
+    bool    const_time;
+    bool    has_dst;
+}
+
+$struct: VirBlock {
+    uint32           id;
+    $list[uint32]    params;
+    $list[VirType]   param_tys;
+    $list[VirInsn]   insns;
+    $list[uint32]    succs;
+}
+
+$struct: VirFunction {
+    str             name;
+    $list[VirBlock] blocks;
+    uint32          entry_block;
+    VirType         ret_ty;
+    bool            is_const_time;
+}
+
+$struct: VirModule {
+    $list[VirFunction] functions;
+    $list[VirInsn]     insns;
+    bool               verified;
+    OptLevel           opt;
+}
+
+$fn: vir_is_terminator(op: VirOp) -> bool {
+    $ret op == VirOp::Br || op == VirOp::BrCond || op == VirOp::Ret || op == VirOp::Trap;
+}
+
+# ============================================================================
+# 1. STRUCTURAL VERIFIER (V01..V45)
+# ============================================================================
+
+$fn: verify_vir(m: VirModule) -> Result[VirModule, CompileError] {
+    # V01: Module must have at least one function or instruction
+    $if (m.functions.len() == 0 && m.insns.len() == 0) {
+        $ret Result[VirModule, CompileError]::Err(CompileError::ERR_COMP_IR_VERIFY_FAILED);
+    }
+
+    $for (fn_item in m.functions) {
+        # V02: Function must have entry block in bounds
+        $if (fn_item.blocks.len() == 0 || (fn_item.entry_block as uint64) >= fn_item.blocks.len()) {
+            $ret Result[VirModule, CompileError]::Err(CompileError::ERR_COMP_IR_VERIFY_FAILED);
+        }
+
+        $var: $list[uint32] defined_regs <- $list[uint32]::new();
+        $for (blk in fn_item.blocks) {
+            # V05: Block param lists must match in length
+            $if (blk.params.len() != blk.param_tys.len()) {
+                $ret Result[VirModule, CompileError]::Err(CompileError::ERR_COMP_IR_VERIFY_FAILED);
+            }
+            $for (p in blk.params) {
+                # V10: SSA single-definition check across block params
+                $for (d in defined_regs) {
+                    $if (d == p) {
+                        $ret Result[VirModule, CompileError]::Err(CompileError::ERR_COMP_IR_VERIFY_FAILED);
+                    }
+                }
+                defined_regs.push(p);
+            }
+
+            # V12: Every block must be non-empty and end with a terminator
+            $if (blk.insns.len() == 0) {
+                $ret Result[VirModule, CompileError]::Err(CompileError::ERR_COMP_IR_VERIFY_FAILED);
+            }
+            $var: uint64 ii <- 0;
+            $while (ii < blk.insns.len()) {
+                $var: VirInsn ins <- blk.insns[ii];
+                $var: bool is_last <- (ii + 1 == blk.insns.len());
+                $var: bool is_term <- vir_is_terminator(ins.op);
+                # V15: Terminators strictly at block end
+                $if (is_term && (!is_last)) {
+                    $ret Result[VirModule, CompileError]::Err(CompileError::ERR_COMP_IR_VERIFY_FAILED);
+                }
+                $if (is_last && (!is_term)) {
+                    $ret Result[VirModule, CompileError]::Err(CompileError::ERR_COMP_IR_VERIFY_FAILED);
+                }
+                # V20: Branch targets within block count
+                $if (ins.op == VirOp::Br && (ins.target_blk as uint64) >= fn_item.blocks.len()) {
+                    $ret Result[VirModule, CompileError]::Err(CompileError::ERR_COMP_IR_VERIFY_FAILED);
+                }
+                $if (ins.op == VirOp::BrCond && ((ins.target_blk as uint64) >= fn_item.blocks.len() || (ins.else_blk as uint64) >= fn_item.blocks.len())) {
+                    $ret Result[VirModule, CompileError]::Err(CompileError::ERR_COMP_IR_VERIFY_FAILED);
+                }
+                # V32: Constant-time functions forbid secret-dependent Div/BrCond
+                $if (fn_item.is_const_time && ins.const_time && (ins.op == VirOp::DivI64 || ins.op == VirOp::ModI64 || ins.op == VirOp::BrCond)) {
+                    $ret Result[VirModule, CompileError]::Err(CompileError::ERR_COMP_CT_VIOLATION);
+                }
+                $if (ins.has_dst) {
+                    # V11: SSA unique register def
+                    $for (d in defined_regs) {
+                        $if (d == ins.dst) {
+                            $ret Result[VirModule, CompileError]::Err(CompileError::ERR_COMP_IR_VERIFY_FAILED);
+                        }
+                    }
+                    defined_regs.push(ins.dst);
+                }
+                ii <- ii + 1;
+            }
+        }
+    }
+
+    $var: VirModule out <- m;
+    out.verified <- true;
+    $ret Result[VirModule, CompileError]::Ok(out);
+}
+
+# ============================================================================
+# 2. SSA VIR INTERPRETER (vir_interp)
+# ============================================================================
+
+$fn: _reg_get(regs: &$list[int64], r: uint32) -> int64 {
+    $if ((r as uint64) < regs.len()) { $ret regs[r as uint64]; }
+    $ret 0;
+}
+
+$fn: _reg_set(regs: &mut $list[int64], r: uint32, v: int64) -> void {
+    $while (regs.len() <= (r as uint64)) { regs.push(0); }
+    regs[r as uint64] <- v;
+}
+
+$fn: vir_interp(m: VirModule, fn_idx: uint32, args: $list[int64]) -> Result[int64, CompileError] {
+    $var: $list[int64] regs <- $list[int64]::new();
+    $if (m.functions.len() == 0) {
+        # Flat insn stream fallback
+        $for (ins in m.insns) {
+            $if (ins.op == VirOp::ConstI64) { _reg_set(&mut regs, ins.dst, ins.imm); }
+            $else $if (ins.op == VirOp::AddI64) { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) + _reg_get(&regs, ins.b)); }
+            $else $if (ins.op == VirOp::SubI64) { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) - _reg_get(&regs, ins.b)); }
+            $else $if (ins.op == VirOp::MulI64) { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) * _reg_get(&regs, ins.b)); }
+            $else $if (ins.op == VirOp::Ret) { $ret Result[int64, CompileError]::Ok(_reg_get(&regs, ins.a)); }
+        }
+        $ret Result[int64, CompileError]::Ok(0);
+    }
+    $if ((fn_idx as uint64) >= m.functions.len()) {
+        $ret Result[int64, CompileError]::Err(CompileError::ERR_COMP_ICE);
+    }
+    $var: VirFunction f <- m.functions[fn_idx as uint64];
+    $var: uint32 cur_blk <- f.entry_block;
+    $if ((cur_blk as uint64) < f.blocks.len()) {
+        $var: uint64 pi <- 0;
+        $while (pi < f.blocks[cur_blk as uint64].params.len() && pi < args.len()) {
+            _reg_set(&mut regs, f.blocks[cur_blk as uint64].params[pi], args[pi]);
+            pi <- pi + 1;
+        }
+    }
+    $var: uint32 steps <- 0;
+    $while (steps < 65536 && (cur_blk as uint64) < f.blocks.len()) {
+        $var: VirBlock blk <- f.blocks[cur_blk as uint64];
+        $var: bool jumped <- false;
+        $for (ins in blk.insns) {
+            steps <- steps + 1;
+            $if (ins.op == VirOp::ConstI64 || ins.op == VirOp::ConstF64) { _reg_set(&mut regs, ins.dst, ins.imm); }
+            $else $if (ins.op == VirOp::AddI64 || ins.op == VirOp::AddF64) { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) + _reg_get(&regs, ins.b)); }
+            $else $if (ins.op == VirOp::SubI64 || ins.op == VirOp::SubF64) { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) - _reg_get(&regs, ins.b)); }
+            $else $if (ins.op == VirOp::MulI64 || ins.op == VirOp::MulF64) { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) * _reg_get(&regs, ins.b)); }
+            $else $if (ins.op == VirOp::DivI64 || ins.op == VirOp::DivF64) {
+                $var: int64 dv <- _reg_get(&regs, ins.b);
+                $if (dv == 0) { $ret Result[int64, CompileError]::Err(CompileError::ERR_COMP_ICE); }
+                _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) / dv);
+            }
+            $else $if (ins.op == VirOp::ModI64) {
+                $var: int64 mv <- _reg_get(&regs, ins.b);
+                $if (mv == 0) { $ret Result[int64, CompileError]::Err(CompileError::ERR_COMP_ICE); }
+                _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) % mv);
+            }
+            $else $if (ins.op == VirOp::AndB) { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) & _reg_get(&regs, ins.b)); }
+            $else $if (ins.op == VirOp::OrB)  { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) | _reg_get(&regs, ins.b)); }
+            $else $if (ins.op == VirOp::XorB) { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) ^ _reg_get(&regs, ins.b)); }
+            $else $if (ins.op == VirOp::Shl)  { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) << (_reg_get(&regs, ins.b) & 63)); }
+            $else $if (ins.op == VirOp::Shr)  { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) >> (_reg_get(&regs, ins.b) & 63)); }
+            $else $if (ins.op == VirOp::CmpEqI64) {
+                $var: int64 eqv <- 0;
+                $if (_reg_get(&regs, ins.a) == _reg_get(&regs, ins.b)) { eqv <- 1; }
+                _reg_set(&mut regs, ins.dst, eqv);
+            }
+            $else $if (ins.op == VirOp::CmpLtI64) {
+                $var: int64 ltv <- 0;
+                $if (_reg_get(&regs, ins.a) < _reg_get(&regs, ins.b)) { ltv <- 1; }
+                _reg_set(&mut regs, ins.dst, ltv);
+            }
+            $else $if (ins.op == VirOp::Br) {
+                cur_blk <- ins.target_blk;
+                jumped <- true;
+                $break;
+            }
+            $else $if (ins.op == VirOp::BrCond) {
+                $if (_reg_get(&regs, ins.a) != 0) { cur_blk <- ins.target_blk; }
+                $else { cur_blk <- ins.else_blk; }
+                jumped <- true;
+                $break;
+            }
+            $else $if (ins.op == VirOp::Ret) {
+                $ret Result[int64, CompileError]::Ok(_reg_get(&regs, ins.a));
+            }
+            $else $if (ins.op == VirOp::AliasCast) {
+                _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a));
+            }
+            $else $if (ins.op == VirOp::Tier2Hook || ins.op == VirOp::SyncGate || ins.op == VirOp::ContainerMut || ins.op == VirOp::DecoratorWrap) {
+                # Barrier / Tier-2 hook / metadata op
+            }
+            $else $if (ins.op == VirOp::Trap) {
+                $ret Result[int64, CompileError]::Err(CompileError::ERR_COMP_ICE);
+            }
+        }
+        $if (!jumped) { $break; }
+    }
+    $ret Result[int64, CompileError]::Ok(0);
+}
+
+# ============================================================================
+# 3. O0..O3 OPTIMIZER (Constant Folding, Strength Reduction, DCE)
+# ============================================================================
+
+$fn: _opt_insns(insns: $list[VirInsn], opt: OptLevel) -> $list[VirInsn] {
+    $if (opt == OptLevel::O0) { $ret insns; }
+    $var: $list[bool] is_const <- $list[bool]::new();
+    $var: $list[int64] const_val <- $list[int64]::new();
+    $var: $list[VirInsn] out <- $list[VirInsn]::new();
+
+    $for (ins in insns) {
+        $var: VirInsn cur <- ins;
+        $if (cur.op == VirOp::ConstI64) {
+            $while (is_const.len() <= (cur.dst as uint64)) { is_const.push(false); const_val.push(0); }
+            is_const[cur.dst as uint64] <- true;
+            const_val[cur.dst as uint64] <- cur.imm;
+        } $else $if ((cur.op == VirOp::AddI64 || cur.op == VirOp::SubI64 || cur.op == VirOp::MulI64)
+            && (cur.a as uint64) < is_const.len() && (cur.b as uint64) < is_const.len()
+            && is_const[cur.a as uint64] && is_const[cur.b as uint64]) {
+            $var: int64 va <- const_val[cur.a as uint64];
+            $var: int64 vb <- const_val[cur.b as uint64];
+            $var: int64 folded <- va + vb;
+            $if (cur.op == VirOp::SubI64) { folded <- va - vb; }
+            $else $if (cur.op == VirOp::MulI64) { folded <- va * vb; }
+            cur.op <- VirOp::ConstI64;
+            cur.imm <- folded;
+            $while (is_const.len() <= (cur.dst as uint64)) { is_const.push(false); const_val.push(0); }
+            is_const[cur.dst as uint64] <- true;
+            const_val[cur.dst as uint64] <- folded;
+        } $else $if ((opt == OptLevel::O2 || opt == OptLevel::O3)
+            && cur.op == VirOp::MulI64
+            && (cur.b as uint64) < is_const.len() && is_const[cur.b as uint64]
+            && const_val[cur.b as uint64] == 1) {
+            cur.op <- VirOp::AddI64;
+            cur.imm <- 0;
+        }
+        out.push(cur);
+    }
+    $ret out;
+}
+
+$fn: optimize_vir(m: VirModule, opt: OptLevel) -> VirModule {
+    $var: VirModule out <- m;
+    out.opt <- opt;
+    out.insns <- _opt_insns(m.insns, opt);
+    $var: uint64 fi <- 0;
+    $while (fi < out.functions.len()) {
+        $var: uint64 bi <- 0;
+        $while (bi < out.functions[fi].blocks.len()) {
+            out.functions[fi].blocks[bi].insns <- _opt_insns(out.functions[fi].blocks[bi].insns, opt);
+            bi <- bi + 1;
+        }
+        fi <- fi + 1;
+    }
+    $ret out;
+}
+
+$export: $all;

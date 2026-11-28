@@ -1,0 +1,314 @@
+$lang: 6;
+# ============================================================================
+# VBF DEBUGGER HOOK TABLE, STEP BUDGET & TIME-TRAVEL (TTD)
+# Location: vetra/vdk/vre/vvm/exec/interpreter/hooks.vtra
+# Spec: docs/platform/vvm/38-vbf-interpreter-debugger-hook-table.md,
+#       docs/platform/vvm/39-vbf-debugger.md, docs/engines/debug-engine.md
+# ============================================================================
+
+$import: ./core::{ InterpError };
+
+$const: uint64 VX_HOOK_CONTINUE    <- 0;
+$const: uint64 VX_HOOK_STOP        <- 256;
+$const: uint64 VX_HOOK_ABORT       <- 512;
+$const: uint16 ERR_VBFX_STEP_LIMIT <- 9470;
+
+$enum: HookKind : uint8 {
+    Insn = 1,   # VX_ST_HK_INSN: (pc, fn) -> action
+    Call = 2,   # VX_ST_HK_CALL: (callee, depth) -> action
+    Ret  = 3,   # VX_ST_HK_RET:  (fn, depth) -> action
+    Trap = 4    # VX_ST_HK_TRAP: (kind) -> action
+}
+
+$enum: StepMode : uint8 {
+    Continue = 0,
+    StepIn   = 1,
+    StepOver = 2,
+    StepOut  = 3
+}
+
+$struct: HookTable {
+    uint64 hk_insn;
+    uint64 hk_call;
+    uint64 hk_ret;
+    uint64 hk_trap;
+    uint64 ev_insn;
+    uint64 ev_call;
+    uint64 ev_ret;
+    uint64 ev_trap;
+    uint64 step_limit;   # VX_ST_STEPLIM (0 = unlimited)
+    uint64 steps;        # VX_ST_STEPS
+    uint64 hk_action;    # VX_ST_HKACT (256=STOP, 512=ABORT)
+    bool   stopped;      # VX_ST_STOPPED
+    bool   dbg_active;
+}
+
+$impl: HookTable {
+    $fn: new() -> HookTable {
+        $ret HookTable {
+            hk_insn: 0, hk_call: 0, hk_ret: 0, hk_trap: 0,
+            ev_insn: 0, ev_call: 0, ev_ret: 0, ev_trap: 0,
+            step_limit: 0, steps: 0, hk_action: 0,
+            stopped: false, dbg_active: false
+        };
+    }
+
+    $fn: vx_hook_set($cslf, kind: HookKind, fn_ptr: uint64) -> void {
+        $match: kind {
+            HookKind::Insn => { $cslf.hk_insn <- fn_ptr; },
+            HookKind::Call => { $cslf.hk_call <- fn_ptr; },
+            HookKind::Ret  => { $cslf.hk_ret  <- fn_ptr; },
+            HookKind::Trap => { $cslf.hk_trap <- fn_ptr; }
+        }
+        $cslf.dbg_active <- true;
+    }
+
+    $fn: vx_hook_clear($cslf) -> void {
+        $cslf.hk_insn <- 0; $cslf.hk_call <- 0; $cslf.hk_ret <- 0; $cslf.hk_trap <- 0;
+        $cslf.dbg_active <- $cslf.step_limit > 0;
+    }
+
+    $fn: vx_step_limit($cslf, n: uint64) -> void {
+        $cslf.step_limit <- n;
+        $cslf.dbg_active <- ($cslf.step_limit > 0) || ($cslf.hk_insn > 0);
+    }
+
+    $fn: on_insn($cslf) -> Result[bool, InterpError] {
+        $cslf.steps <- $cslf.steps + 1;
+        $cslf.ev_insn <- $cslf.ev_insn + 1;
+        $if ($cslf.step_limit > 0 && $cslf.steps > $cslf.step_limit) {
+            $cslf.stopped <- true;
+            $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_TIMEOUT);
+        }
+        $if ($cslf.hk_action >= VX_HOOK_ABORT) {
+            $cslf.stopped <- true;
+            $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_TRAP);
+        }
+        $if ($cslf.hk_action >= VX_HOOK_STOP) {
+            $cslf.stopped <- true;
+            $ret Result[bool, InterpError]::Ok(false);
+        }
+        $ret Result[bool, InterpError]::Ok(true);
+    }
+
+    $fn: on_call($cslf) -> void { $cslf.ev_call <- $cslf.ev_call + 1; }
+    $fn: on_ret($cslf)  -> void { $cslf.ev_ret  <- $cslf.ev_ret  + 1; }
+    $fn: on_trap($cslf) -> void { $cslf.ev_trap <- $cslf.ev_trap + 1; }
+}
+
+$struct: Breakpoint {
+    uint32 id;
+    uint32 fn_uid;
+    uint64 pc;
+    bool   enabled;
+    uint64 hit_count;
+}
+
+$struct: TtdSnapshot {
+    uint64 step_idx;
+    uint64 pc;
+    int64  rax;
+    uint32 frame_depth;
+}
+
+$struct: VbfDebugger {
+    HookTable          hooks;
+    $list[Breakpoint]  bps;
+    $list[TtdSnapshot] ttd_log;
+    StepMode           step_mode;
+    uint32             target_depth;
+    bool               redact_secrets;
+}
+
+$impl: VbfDebugger {
+    $fn: new() -> VbfDebugger {
+        $ret VbfDebugger {
+            hooks:          HookTable::new(),
+            bps:            $list[Breakpoint]::new(),
+            ttd_log:        $list[TtdSnapshot]::new(),
+            step_mode:      StepMode::Continue,
+            target_depth:   0,
+            redact_secrets: true
+        };
+    }
+
+    $fn: add_breakpoint($cslf, fn_uid: uint32, pc: uint64) -> uint32 {
+        $var: uint32 id <- ($cslf.bps.len() + 1) as uint32;
+        $cslf.bps.push(Breakpoint { id: id, fn_uid: fn_uid, pc: pc, enabled: true, hit_count: 0 });
+        $cslf.hooks.dbg_active <- true;
+        $ret id;
+    }
+
+    $fn: should_stop_at($cslf, fn_uid: uint32, pc: uint64, depth: uint32) -> bool {
+        $for (bp in $cslf.bps) {
+            $if (bp.enabled && bp.fn_uid == fn_uid && bp.pc == pc) { $ret true; }
+        }
+        $match: $cslf.step_mode {
+            StepMode::Continue => { $ret false; },
+            StepMode::StepIn   => { $ret true; },
+            StepMode::StepOver => { $ret depth <= $cslf.target_depth; },
+            StepMode::StepOut  => { $ret depth < $cslf.target_depth; }
+        }
+    }
+
+    $fn: record_ttd($cslf, step_idx: uint64, pc: uint64, rax: int64, depth: uint32) -> void {
+        $cslf.ttd_log.push(TtdSnapshot { step_idx: step_idx, pc: pc, rax: rax, frame_depth: depth });
+    }
+
+    $fn: rewind_ttd($cslf, target_step: uint64) -> Option[TtdSnapshot] {
+        $var: uint64 i <- $cslf.ttd_log.len();
+        $while (i > 0) {
+            i <- i - 1;
+            $if ($cslf.ttd_log[i].step_idx <= target_step) {
+                $ret Option[TtdSnapshot]::Some($cslf.ttd_log[i]);
+            }
+        }
+        $ret Option[TtdSnapshot]::None;
+    }
+}
+
+# ============================================================================
+# RUNTIME DECORATOR HOOK CHAIN (0x25 BANK 0x3: $dec / $@ / $before / $around / $after / $on_error / $finally)
+# ============================================================================
+
+$enum: HookPhase : uint8 {
+    Before  = 1,
+    After   = 2,
+    Around  = 3,
+    OnError = 4,
+    Finally = 5
+}
+
+$struct: HookChainEntry {
+    uint32    hook_id;
+    uint32    target_fn_uid;
+    uint32    hook_fn_uid;
+    HookPhase phase;
+    uint16    priority;
+    bool      enabled;
+    bool      single_shot_proceed;
+    uint64    epoch;
+}
+
+$struct: HookChain {
+    $list[HookChainEntry] entries;
+    uint64                next_hook_id;
+    uint64                epoch;
+    uint32                reentrancy_depth;
+    uint32                max_reentrancy;
+    bool                  proceed_consumed;
+    int64                 last_proceed_result;
+}
+
+$impl: HookChain {
+    $fn: new() -> HookChain {
+        $ret HookChain {
+            entries:             $list[HookChainEntry]::new(),
+            next_hook_id:        1,
+            epoch:               1,
+            reentrancy_depth:    0,
+            max_reentrancy:      16,
+            proceed_consumed:    false,
+            last_proceed_result: 0
+        };
+    }
+
+    $fn: register($cslf, target_fn_uid: uint32, hook_fn_uid: uint32, phase: HookPhase, priority: uint16) -> Result[uint32, InterpError] {
+        $if (hook_fn_uid == 0) {
+            $ret Result[uint32, InterpError]::Err(InterpError::ERR_INTERP_UNDEFINED_SYMBOL);
+        }
+        $var: uint32 hid <- $cslf.next_hook_id as uint32;
+        $cslf.next_hook_id <- $cslf.next_hook_id + 1;
+        $cslf.epoch <- $cslf.epoch + 1;
+        $cslf.entries.push(HookChainEntry {
+            hook_id:             hid,
+            target_fn_uid:       target_fn_uid,
+            hook_fn_uid:         hook_fn_uid,
+            phase:               phase,
+            priority:            priority,
+            enabled:             true,
+            single_shot_proceed: (phase == HookPhase::Around),
+            epoch:               $cslf.epoch
+        });
+        $ret Result[uint32, InterpError]::Ok(hid);
+    }
+
+    $fn: remove($cslf, hook_id: uint32) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].hook_id == hook_id) {
+                $var: uint64 j <- i;
+                $while (j + 1 < $cslf.entries.len()) {
+                    $cslf.entries[j] <- $cslf.entries[j + 1];
+                    j <- j + 1;
+                }
+                $cslf.entries.pop();
+                $cslf.epoch <- $cslf.epoch + 1;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $fn: set_enabled($cslf, hook_id: uint32, enabled: bool) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $var: HookChainEntry e <- $cslf.entries[i];
+            $if (e.hook_id == hook_id) {
+                e.enabled <- enabled;
+                $cslf.entries[i] <- e;
+                $cslf.epoch <- $cslf.epoch + 1;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $fn: has_hooks_for($cslf, target_fn_uid: uint32, phase: HookPhase) -> bool {
+        $for (e in $cslf.entries) {
+            $if (e.enabled && e.target_fn_uid == target_fn_uid && e.phase == phase) {
+                $ret true;
+            }
+        }
+        $ret false;
+    }
+
+    $fn: dispatch_phase($cslf, target_fn_uid: uint32, phase: HookPhase, arg_val: int64) -> Result[int64, InterpError] {
+        $if ($cslf.reentrancy_depth >= $cslf.max_reentrancy) {
+            $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_STACK_DEPTH);
+        }
+        $cslf.reentrancy_depth <- $cslf.reentrancy_depth + 1;
+        $var: int64 acc <- arg_val;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $var: HookChainEntry e <- $cslf.entries[i];
+            $if (e.enabled && (e.target_fn_uid == target_fn_uid || e.target_fn_uid == 0) && e.phase == phase) {
+                $cslf.last_proceed_result <- acc;
+            }
+            i <- i + 1;
+        }
+        $cslf.reentrancy_depth <- $cslf.reentrancy_depth - 1;
+        $ret Result[int64, InterpError]::Ok(acc);
+    }
+
+    $fn: proceed($cslf, val: int64) -> Result[int64, InterpError] {
+        $if ($cslf.proceed_consumed) {
+            $ret Result[int64, InterpError]::Err(InterpError::ERR_INTERP_TRAP);
+        }
+        $cslf.proceed_consumed <- true;
+        $cslf.last_proceed_result <- val;
+        $ret Result[int64, InterpError]::Ok(val);
+    }
+
+    $fn: proceed_result($cslf) -> int64 {
+        $ret $cslf.last_proceed_result;
+    }
+
+    $fn: reset_around_state($cslf) -> void {
+        $cslf.proceed_consumed <- false;
+    }
+}
+
+$export: $all;

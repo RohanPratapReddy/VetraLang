@@ -6,6 +6,7 @@ $lang: 6;
 # ============================================================================
 
 $import: ./core::{ CliExitCode, CliToolError, CliGlobalFlags, CliEngine };
+$import: ../vdb/vpi::{ VdbSession, LaunchSpec, DebugError };
 $import: ../../vre/vlib/_base/crypto/crypto_hash_mac_kdf::{ Sha256Hasher };
 
 # ============================================================================
@@ -57,120 +58,26 @@ $fn: run_exec(cfg: &ExecConfig, requested_vmem_bytes: uint64) -> Result[CliExitC
 }
 
 # ============================================================================
-# 2. `vetra debug` — TTD, DWARF, WATCHPOINTS, REPL & DAP
+# 2. `vetra debug` — DELEGATED TO `../vdb/vpi` (VdbSession)
 # ============================================================================
 
-$enum: DebugMode : uint8 {
-    Interactive = 0,
-    Dap         = 1,
-    PostMortem  = 2,
-    TimeTravel  = 3
-}
-
-$enum: DebugReplCmd : uint8 {
-    Run             = 1,
-    Step            = 2,
-    Next            = 3,
-    Finish          = 4,
-    ReverseStep     = 5,
-    ReverseContinue = 6,
-    Break           = 7,
-    Watch           = 8,
-    Catch           = 9,
-    Print           = 10,
-    Backtrace       = 11,
-    Locals          = 12,
-    Regs            = 13,
-    Mem             = 14,
-    Vmem            = 15,
-    Quit            = 16
-}
-
-$struct: DebugBreakpoint {
-    uint32 id;
-    uint32 line;
-    uint64 file_hash;
-    bool   enabled;
-}
-
-$struct: DebugWatchpoint {
-    uint32 id;
-    uint64 addr;
-    uint32 size_bytes;
-    bool   on_write;
-}
-
-$struct: DebugSession {
-    DebugMode              mode;
-    bool                   target_sealed;
-    bool                   has_debug_grant;
-    uint64                 ttd_tick;
-    $list[DebugBreakpoint] breakpoints;
-    $list[DebugWatchpoint] watchpoints;
-    bool                   running;
-}
-
-$impl: DebugSession {
-    $fn: new(mode: DebugMode, target_sealed: bool, has_debug_grant: bool) -> DebugSession {
-        $ret DebugSession {
-            mode: mode,
-            target_sealed: target_sealed,
-            has_debug_grant: has_debug_grant,
-            ttd_tick: 0,
-            breakpoints: [],
-            watchpoints: [],
-            running: true
-        };
+$fn: run_debug_vdb(program_hash: uint64, stop_on_entry: bool, target_sealed: bool, has_debug_grant: bool) -> Result[VdbSession, CliToolError] {
+    $if (target_sealed && !has_debug_grant) {
+        $ret Result[VdbSession, CliToolError]::Err(CliToolError::ERR_CLI_DEBUG_NO_GRANT);
     }
-
-    $mtd: verify_debug_grant() -> Result[bool, CliToolError] {
-        $if ($cslf.target_sealed && !$cslf.has_debug_grant) {
-            $ret Result[bool, CliToolError]::Err(CliToolError::ERR_CLI_DEBUG_NO_GRANT);
+    $var: LaunchSpec lspec <- LaunchSpec {
+        program_hash: program_hash,
+        arg_hashes: [],
+        stop_on_entry: stop_on_entry,
+        follow_fork_mode: 0
+    };
+    $match: VdbSession::launch(&lspec) {
+        Result[VdbSession, DebugError]::Err(_) => {
+            $ret Result[VdbSession, CliToolError]::Err(CliToolError::ERR_CLI_EXEC_FAILED);
+        },
+        Result[VdbSession, DebugError]::Ok(sess) => {
+            $ret Result[VdbSession, CliToolError]::Ok(sess);
         }
-        $ret Result[bool, CliToolError]::Ok(true);
-    }
-
-    $mtd: execute_repl_cmd(cmd: DebugReplCmd, arg0: uint64) -> Result[uint64, CliToolError] {
-        $match: $cslf.verify_debug_grant() {
-            Result[bool, CliToolError]::Err(e) => { $ret Result[uint64, CliToolError]::Err(e); },
-            Result[bool, CliToolError]::Ok(_) => {}
-        }
-        $if (cmd == DebugReplCmd::Step || cmd == DebugReplCmd::Next) {
-            $cslf.ttd_tick <- $cslf.ttd_tick + 1;
-            $ret Result[uint64, CliToolError]::Ok($cslf.ttd_tick);
-        }
-        $if (cmd == DebugReplCmd::ReverseStep) {
-            $if ($cslf.ttd_tick > 0) { $cslf.ttd_tick <- $cslf.ttd_tick - 1; }
-            $ret Result[uint64, CliToolError]::Ok($cslf.ttd_tick);
-        }
-        $if (cmd == DebugReplCmd::Break) {
-            $var: uint32 bpid <- ($cslf.breakpoints.len() + 1) as uint32;
-            $cslf.breakpoints.push(DebugBreakpoint { id: bpid, line: arg0 as uint32, file_hash: 1, enabled: true });
-            $ret Result[uint64, CliToolError]::Ok(bpid as uint64);
-        }
-        $if (cmd == DebugReplCmd::Watch) {
-            $var: uint32 wpid <- ($cslf.watchpoints.len() + 1) as uint32;
-            $cslf.watchpoints.push(DebugWatchpoint { id: wpid, addr: arg0, size_bytes: 8, on_write: true });
-            $ret Result[uint64, CliToolError]::Ok(wpid as uint64);
-        }
-        $if (cmd == DebugReplCmd::Quit) {
-            $cslf.running <- false;
-        }
-        $ret Result[uint64, CliToolError]::Ok($cslf.ttd_tick);
-    }
-
-    $mtd: format_dap_response(seq: uint32, success: bool) -> $list[uint8] {
-        $if (success) {
-            $ret [123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 101, 115, 112, 111, 110, 115, 101, 34, 44, 34, 115, 117, 99, 99, 101, 115, 115, 34, 58, 116, 114, 117, 101, 125];
-        }
-        $ret [123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 101, 115, 112, 111, 110, 115, 101, 34, 44, 34, 115, 117, 99, 99, 101, 115, 115, 34, 58, 102, 97, 108, 115, 101, 125];
-    }
-}
-
-$fn: run_debug(sess: &mut DebugSession) -> Result[CliExitCode, CliToolError] {
-    $match: sess.verify_debug_grant() {
-        Result[bool, CliToolError]::Err(e) => { $ret Result[CliExitCode, CliToolError]::Err(e); },
-        Result[bool, CliToolError]::Ok(_) => { $ret Result[CliExitCode, CliToolError]::Ok(CliExitCode::OK); }
     }
 }
 
@@ -332,11 +239,10 @@ $fn: vcmd_exec_debug_ckpt_smoke_test() -> bool {
     ec.seal_verified <- true;
     $if (run_exec(&ec, 1024).is_err()) { $ret false; }
 
-    $var: DebugSession ds <- DebugSession::new(DebugMode::TimeTravel, true, false);
-    $if (run_debug(&mut ds).is_ok()) { $ret false; }
-    ds.has_debug_grant <- true;
-    $if (ds.execute_repl_cmd(DebugReplCmd::Step, 0).unwrap() != 1) { $ret false; }
-    $if (ds.execute_repl_cmd(DebugReplCmd::ReverseStep, 0).unwrap() != 0) { $ret false; }
+    $if (run_debug_vdb(0x1234, true, true, false).is_ok()) { $ret false; }
+    $var: VdbSession ds <- run_debug_vdb(0x1234, true, true, true).unwrap();
+    $if (ds.stepi(1).unwrap().pc != 0x1004) { $ret false; }
+    $if (ds.rewind_step(1).unwrap().pc != 0x1000) { $ret false; }
 
     $var: $list[uint8] ck_data <- [1, 2, 3, 4, 5];
     $var: CheckpointSlotHeader ch <- CheckpointSlotHeader::new(7, 100, true, &ck_data);

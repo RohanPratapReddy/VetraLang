@@ -99,6 +99,7 @@ A holder of a tier 1 wrap (`K1`) runs steps 1 to 9 for tiers present that it can
 | no oracle | decryption failures are uniform; the message never says which of wrap, commitment or tag failed to the requester; the audit entry records the precise step number |
 | no partial plaintext | a failing section aborts the run; plaintext buffers are zeroized |
 | no silent downgrade | a module claiming level N that cannot reach N fails; it is never output at a lower level without the explicit flag `--accept-lower-level` and a header in the output ([`13-cli-commands.md`](13-cli-commands.md)) |
+| bytecode-only scope markers | DCVBF consumes `$start` (`0xFFFFFFFE`) and `$end` (`0xFFFFFFFF`) + `VbfFastIndex` (`O(1)` container/loop/conditional fetch, `O(log N)` PC lookup) to reconstruct exact scope boundaries and assignment tuples; `$start`/`$end` are never emitted into recovered `.vtra` source |
 
 # 8. Cross-Links
 

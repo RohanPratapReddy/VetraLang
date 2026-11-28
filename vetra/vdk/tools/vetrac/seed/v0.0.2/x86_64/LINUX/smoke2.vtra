@@ -1,0 +1,51 @@
+$lang: 6;
+/? Stage-2 (v0.0.2) Multi-File L2 Smoke Test:
+   Exercises $import, $impl, $list[int64] (.new/.push/.len/v[i]/$for in),
+   E4001 $stmac ($state_*), $enum/$match, $const, <&r, and VBF/DCVBF round-trip.
+   Expected exit code: 42
+?/
+
+$import: ./math_mod::{ MOD_BONUS, Vec2, rot_check };
+
+$enum: Mode : uint8 {
+    Fast = 1,
+    Safe = 2
+}
+
+$struct: $state_idle  { int64 code; }
+$struct: $state_ready { int64 code; }
+
+$stmac: BootFsm {
+    $init: $state_idle;
+    $state_idle -> $state_ready : arm();
+}
+
+$fn: main() -> int64 {
+    // 1. $list[int64] + .push + .len + $for (x in v)
+    $var: $list[int64] xs <- $list[int64]::new();
+    xs.push(10);
+    xs.push(12);
+    xs.push(5);
+    $var: int64 total <- 0;
+    $for (x in xs) {
+        total <- total + x;        // 27
+    }
+
+    // 2. Imported $struct + $impl method + $const + rot_check()
+    $var: Vec2 v;
+    v.x <- 2;
+    v.y <- 3;
+    total <- total + v.sum_xy();   // 27 + 5 = 32
+    total <- total + MOD_BONUS;    // 32 + 7 = 39
+    total <- total + rot_check();  // 39 + 3 = 42
+
+    // 3. $enum + $match
+    $var: Mode m <- Mode::Fast;
+    $match: m {
+        Mode::Fast => { total <- total + 0; },
+        _ => { total <- 0; }
+    }
+
+    $ret total;                    // 42
+}
+

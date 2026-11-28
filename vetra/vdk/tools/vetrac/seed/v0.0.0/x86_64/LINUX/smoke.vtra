@@ -1,0 +1,89 @@
+$lang: 6;
+# ============================================================================
+# Linux x86_64 v0.0.0 Seed Smoke Test (Direct to Native ELF64)
+# Exercises: basic dtypes, $var/$const, $fn + recursion, $struct, $cls/$mtd/$cslf,
+#            $if/$else, $while, $for, $break/$continue, $label/$jmp/$goto, <&r/>&r.
+# Expected exit code: 42
+# ============================================================================
+
+$struct: Pair {
+    int64 a;
+    int64 b;
+}
+
+$cls: Accum {
+    $var: int64 total;
+
+    $mtd: add_val(int64 x) -> void {
+        $cslf.total <- $cslf.total + x;
+    }
+
+    $mtd: get_total() -> int64 {
+        $ret $cslf.total;
+    }
+}
+
+$fn: fact(int64 n) -> int64 {
+    $if (n <= 1) {
+        $ret 1;
+    }
+    $ret n * fact(n - 1);
+}
+
+$fn: main() -> int64 {
+    # 1. Bit rotations (<&r, >&r) on 8-bit and 32-bit unsigned dtypes
+    $var: uint8 b <- 0x81;
+    $var: uint8 rot_l <- b <&r 1;       # 0x81 rol 1 (8b) = 0x03 = 3
+    $var: uint32 w <- 0x00000003;
+    $var: uint32 rot_r <- w >&r 1;      # 0x00000003 ror 1 (32b) = 0x80000001
+    $var: int64 rot_ok <- 0;
+    $if (rot_l == 3 && (rot_r & 1) == 1) {
+        rot_ok <- 1;                    # +1
+    }
+
+    # 2. Structs + Functions + Recursion
+    $var: Pair p;
+    p.a <- fact(4);                     # 24
+    p.b <- 5;
+    $var: int64 f_sum <- p.a - p.b;     # 19
+
+    # 3. Classes + $mtd + $cslf
+    $var: Accum acc;
+    acc.total <- 0;
+    acc.add_val(f_sum);                 # 19
+    acc.add_val(rot_ok);                # 20
+
+    # 4. $for loop with $continue and $break
+    $var: int64 k <- 0;
+    $for ($var: int64 i <- 0; i < 10; i <- i + 1) {
+        $if (i == 2) {
+            $continue;
+        }
+        $if (i == 5) {
+            $break;
+        }
+        k <- k + i;                     # 0 + 1 + 3 + 4 = 8
+    }
+    acc.add_val(k);                     # 28
+
+    # 5. $while loop
+    $var: int64 j <- 0;
+    $while (j < 4) {
+        acc.add_val(1);
+        j <- j + 1;
+    }                                   # 28 + 4 = 32
+
+    # 6. $label + $jmp / $goto (forward & backward)
+    $var: int64 g <- 0;
+    $jmp skip_bad;
+    acc.add_val(999);
+$label: skip_bad;
+    $goto add_ten;
+$label: done_jump;
+    $ret acc.get_total() + g;           # 32 + 10 = 42
+
+$label: add_ten;
+    g <- 10;
+    $jmp done_jump;
+}
+

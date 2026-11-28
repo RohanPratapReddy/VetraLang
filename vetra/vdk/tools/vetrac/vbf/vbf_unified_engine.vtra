@@ -236,7 +236,31 @@ $impl: VbfVmemControl {
     }
 }
 
-// 0x03 Dunder Objects & Kernels Registry Descriptor
+// 0x03 Dunder Objects & Kernels Registry Descriptor (Canonical MSB 0x03 Layout)
+// bits[63:56]=0x03 | [55:53]=OBJ_KIND | [52:50]=LIFECYCLE_OP | [49:48]=PRIV_SCOPE
+// [47:45]=WIDTH_OR_ARCH | [44:42]=DET_SEAL | [41:40]=EXEC_CLASS | [39:36]=DOMAIN_BANK | [35:32]=ABI_REV
+$enum: DunderObjKind : uint8 {
+    Phase0Dunder   = 0,
+    CpuKernel      = 1,
+    GpuKernel      = 2,
+    TpuNpuKernel   = 3,
+    VsealKernel    = 4,
+    VreIntrinsic   = 5,
+    AutogradKernel = 6,
+    PolyglotKernel = 7
+}
+
+$enum: DunderLifecycleOp : uint8 {
+    Lookup     = 0,
+    Bind       = 1,
+    Launch     = 2,
+    VerifySeal = 3,
+    TierUp     = 4,
+    Rekey      = 5,
+    Snapshot   = 6,
+    Quarantine = 7
+}
+
 $struct: VbfDunderKernelWord {
     uint8  obj_kind;
     uint8  lifecycle_op;
@@ -253,16 +277,70 @@ $struct: VbfDunderKernelWord {
 $impl: VbfDunderKernelWord {
     $mtd: pack() -> uint64 {
         $var: uint32 h <- ((($cslf.obj_kind & 0x07) as uint32) << 21)
-            | ((($cslf.lifecycle_op & 0x0F) as uint32) << 17)
-            | ((($cslf.priv_scope & 0x03) as uint32) << 15)
-            | ((($cslf.width_or_arch & 0x07) as uint32) << 12)
-            | ((($cslf.det_seal & 0x01) as uint32) << 11)
-            | ((($cslf.exec_class & 0x07) as uint32) << 8)
+            | ((($cslf.lifecycle_op & 0x07) as uint32) << 18)
+            | ((($cslf.priv_scope & 0x03) as uint32) << 16)
+            | ((($cslf.width_or_arch & 0x07) as uint32) << 13)
+            | ((($cslf.det_seal & 0x07) as uint32) << 10)
+            | ((($cslf.exec_class & 0x03) as uint32) << 8)
             | ((($cslf.domain_bank & 0x0F) as uint32) << 4)
             | (($cslf.abi_rev & 0x0F) as uint32);
         $var: uint32 p <- (($cslf.module16 as uint32) << 16) | ($cslf.kernel_uid16 as uint32);
         $ret VbfWord64::pack(0x03, h, p).raw;
     }
+
+    $fn: unpack(word64: uint64) -> VbfDunderKernelWord {
+        $var: VbfWord64 w <- VbfWord64 { raw: word64 };
+        $var: uint32 h <- w.hdr24();
+        $var: uint32 p <- w.payload32();
+        $ret VbfDunderKernelWord {
+            obj_kind:      ((h >> 21) & 0x07) as uint8,
+            lifecycle_op:  ((h >> 18) & 0x07) as uint8,
+            priv_scope:    ((h >> 16) & 0x03) as uint8,
+            width_or_arch: ((h >> 13) & 0x07) as uint8,
+            det_seal:      ((h >> 10) & 0x07) as uint8,
+            exec_class:    ((h >> 8) & 0x03) as uint8,
+            domain_bank:   ((h >> 4) & 0x0F) as uint8,
+            abi_rev:       (h & 0x0F) as uint8,
+            module16:      ((p >> 16) & 0xFFFF) as uint16,
+            kernel_uid16:  (p & 0xFFFF) as uint16
+        };
+    }
+}
+
+$fn: vbf_pack_dunder_word64(
+    obj_kind: uint8,
+    lifecycle_op: uint8,
+    priv_scope: uint8,
+    width_or_arch: uint8,
+    det_seal: uint8,
+    exec_class: uint8,
+    domain_bank: uint8,
+    dunder_id: uint16
+) -> uint64 {
+    $var: VbfDunderKernelWord dw <- VbfDunderKernelWord {
+        obj_kind:      obj_kind,
+        lifecycle_op:  lifecycle_op,
+        priv_scope:    priv_scope,
+        width_or_arch: width_or_arch,
+        det_seal:      det_seal,
+        exec_class:    exec_class,
+        domain_bank:   domain_bank,
+        abi_rev:       1,
+        module16:      0,
+        kernel_uid16:  dunder_id
+    };
+    $ret dw.pack();
+}
+
+$fn: vbf_unpack_dunder_word64(word64: uint64) -> Option[VbfDunderKernelWord] {
+    $if (((word64 >> 56) & 0xFF) != 0x03) {
+        $ret Option[VbfDunderKernelWord]::None;
+    }
+    $ret Option[VbfDunderKernelWord]::Some(VbfDunderKernelWord::unpack(word64));
+}
+
+$fn: vbf_is_dunder_word64(word64: uint64) -> bool {
+    $ret ((word64 >> 56) & 0xFF) == 0x03;
 }
 
 // 0x04 Translational Engine Descriptor (Forward/Reverse, wired to ../translational)
@@ -1471,6 +1549,7 @@ $impl: VbfStreamingEmitter {
                 dyn_id <- $cslf.mod_0x84_hashes.len() as uint32;
             }
         }
+        $if (dyn_id >= 0xFFFFFFFE) { dyn_id <- 0xFFFFFFFD; }
         $var: VbfDynamicEntityWord dw <- VbfDynamicEntityWord {
             msb_cls: msb,
             lang_origin: lang_origin,
@@ -2470,3 +2549,425 @@ $fn: vbf_unified_self_test() -> bool {
 
     $ret true;
 }
+
+// ============================================================================
+// PART 12: RESERVED 4-BYTE SCOPE DELIMITERS ($start / $end) & O(1) / O(log N)
+//          VbfFastIndex FOR LOOPS, CONDITIONALS & CONTAINERS (VBF & DCVBF)
+// ============================================================================
+
+$const: uint32 VBF_PAYLOAD_SCOPE_START   <- 0xFFFFFFFE;   // 0xFF 0xFF 0xFF 0xFE ($start, bytecode-only)
+$const: uint32 VBF_PAYLOAD_SCOPE_END     <- 0xFFFFFFFF;   // 0xFF 0xFF 0xFF 0xFF ($end, bytecode-only)
+$const: uint32 VBF_PAYLOAD_MAX_ALLOC_IDX <- 0xFFFFFFFD;   // Maximum allocatable payload_idx
+
+$enum: VbfScopeKind : uint8 {
+    Conditional = 1,
+    Loop        = 2,
+    Container   = 3
+}
+
+$enum: VbfPayloadKind : uint8 {
+    EntityContainer = 1,
+    LocalVar        = 2,
+    StructField     = 3,
+    Constant        = 4,
+    ControlScope    = 5
+}
+
+$struct: VbfPayloadIndexEntry {
+    uint32         idx;
+    VbfPayloadKind kind;
+    uint32         owner_idx;
+    uint64         dtype_word;
+}
+
+$struct: VbfPayloadIndexTable {
+    $list[VbfPayloadIndexEntry] entries;
+}
+
+$impl: VbfPayloadIndexTable {
+    $fn: new() -> VbfPayloadIndexTable {
+        $ret VbfPayloadIndexTable { entries: $list[VbfPayloadIndexEntry]::new() };
+    }
+
+    $fn: alloc_idx($cslf, kind: VbfPayloadKind, owner_idx: uint32, dtype_word: uint64) -> Result[uint32, VbfError] {
+        $var: uint64 next_raw <- $cslf.entries.len() + 1;
+        $if (next_raw > (VBF_PAYLOAD_MAX_ALLOC_IDX as uint64)) {
+            $ret Result[uint32, VbfError]::Err(VbfError::ERR_VBF_POOL_INDEX_OOB);
+        }
+        $var: uint32 idx <- next_raw as uint32;
+        $if (idx == VBF_PAYLOAD_SCOPE_START || idx == VBF_PAYLOAD_SCOPE_END) {
+            $ret Result[uint32, VbfError]::Err(VbfError::ERR_VBF_POOL_INDEX_OOB);
+        }
+        $cslf.entries.push(VbfPayloadIndexEntry {
+            idx:        idx,
+            kind:       kind,
+            owner_idx:  owner_idx,
+            dtype_word: dtype_word
+        });
+        $ret Result[uint32, VbfError]::Ok(idx);
+    }
+
+    // O(1) direct array lookup by 1-based payload_idx
+    $fn: resolve_idx($cslf, idx: uint32) -> Option[VbfPayloadIndexEntry] {
+        $if (idx == 0 || idx > VBF_PAYLOAD_MAX_ALLOC_IDX) {
+            $ret Option[VbfPayloadIndexEntry]::None;
+        }
+        $var: uint64 slot <- (idx - 1) as uint64;
+        $if (slot >= $cslf.entries.len()) {
+            $ret Option[VbfPayloadIndexEntry]::None;
+        }
+        $ret Option[VbfPayloadIndexEntry]::Some($cslf.entries[slot]);
+    }
+}
+
+// Fixed-stride 24-byte scope directory entry for O(1) skip/loop/entity fetch
+$struct: VbfScopeEntry {
+    uint32       start_word_pos;
+    uint32       end_word_pos;
+    uint32       parent_scope;
+    uint32       owner_uid;
+    VbfScopeKind kind;
+    uint16       depth;
+    uint32       var_base_idx;
+}
+
+$struct: VbfAssignTuple {
+    uint64        op_or_fn_word;
+    $list[uint64] dst_var_words;
+    $list[uint64] src_var_words;
+}
+
+$fn: vbf_pack_scope_start(kind: VbfScopeKind, scope_idx: uint32) -> uint64 {
+    $var: uint64 k_bits <- ((kind as uint64) & 0x3) << 54;
+    $var: uint64 s_bits <- ((scope_idx as uint64) & 0x3FFFFF) << 32;
+    $ret ((0x20 as uint64) << 56) | k_bits | s_bits | (VBF_PAYLOAD_SCOPE_START as uint64);
+}
+
+$fn: vbf_pack_scope_end(kind: VbfScopeKind, scope_idx: uint32) -> uint64 {
+    $var: uint64 k_bits <- ((kind as uint64) & 0x3) << 54;
+    $var: uint64 s_bits <- ((scope_idx as uint64) & 0x3FFFFF) << 32;
+    $ret ((0x20 as uint64) << 56) | k_bits | s_bits | (VBF_PAYLOAD_SCOPE_END as uint64);
+}
+
+$struct: VbfFastIndex {
+    $list[VbfScopeEntry] scopes;
+    $list[uint32]        entity_to_scope;
+    $list[uint32]        open_stack;
+    VbfPayloadIndexTable payloads;
+}
+
+$impl: VbfFastIndex {
+    $fn: new() -> VbfFastIndex {
+        $ret VbfFastIndex {
+            scopes:          $list[VbfScopeEntry]::new(),
+            entity_to_scope: $list[uint32]::new(),
+            open_stack:      $list[uint32]::new(),
+            payloads:        VbfPayloadIndexTable::new()
+        };
+    }
+
+    // O(1) writer: push scope entry + emit $start (0xFFFFFFFE)
+    $fn: begin_scope($cslf, words: &mut $list[uint64], kind: VbfScopeKind, owner_uid: uint32, var_base_idx: uint32) -> Result[uint32, VbfError] {
+        $if (owner_uid == 0 || owner_uid > VBF_PAYLOAD_MAX_ALLOC_IDX) {
+            $ret Result[uint32, VbfError]::Err(VbfError::ERR_VBF_POOL_INDEX_OOB);
+        }
+        $var: uint32 scope_idx <- ($cslf.scopes.len() + 1) as uint32;
+        $var: uint32 parent <- 0;
+        $if ($cslf.open_stack.len() > 0) {
+            parent <- $cslf.open_stack[$cslf.open_stack.len() - 1];
+        }
+        $var: uint32 start_pos <- words.len() as uint32;
+        words.push(vbf_pack_scope_start(kind, scope_idx));
+        $cslf.scopes.push(VbfScopeEntry {
+            start_word_pos: start_pos,
+            end_word_pos:   start_pos,
+            parent_scope:   parent,
+            owner_uid:      owner_uid,
+            kind:           kind,
+            depth:          $cslf.open_stack.len() as uint16,
+            var_base_idx:   var_base_idx
+        });
+        $cslf.open_stack.push(scope_idx);
+        $if (kind == VbfScopeKind::Container) {
+            $while ($cslf.entity_to_scope.len() < (owner_uid as uint64)) {
+                $cslf.entity_to_scope.push(0);
+            }
+            $cslf.entity_to_scope[(owner_uid - 1) as uint64] <- scope_idx;
+        }
+        $ret Result[uint32, VbfError]::Ok(scope_idx);
+    }
+
+    // O(1) writer: emit [op/operand/fn_bc, dst_var_id_bc..., src_var_id_bc...]
+    $fn: emit_scoped_assign($cslf, words: &mut $list[uint64], tup: VbfAssignTuple) -> void {
+        words.push(tup.op_or_fn_word);
+        $for (dw in tup.dst_var_words) { words.push(dw); }
+        $for (sw in tup.src_var_words) { words.push(sw); }
+    }
+
+    // O(1) writer: emit $end (0xFFFFFFFF) + back-patch end_word_pos
+    $fn: end_scope($cslf, words: &mut $list[uint64], kind: VbfScopeKind) -> Result[uint32, VbfError] {
+        $if ($cslf.open_stack.len() == 0) {
+            $ret Result[uint32, VbfError]::Err(VbfError::ERR_VBF_CONTROL_FLOW_UNBALANCED);
+        }
+        $var: uint32 scope_idx <- $cslf.open_stack[$cslf.open_stack.len() - 1];
+        $cslf.open_stack.pop();
+        $var: uint64 slot <- (scope_idx - 1) as uint64;
+        $if ($cslf.scopes[slot].kind != kind) {
+            $ret Result[uint32, VbfError]::Err(VbfError::ERR_VBF_CONTROL_FLOW_UNBALANCED);
+        }
+        $var: uint32 end_pos <- words.len() as uint32;
+        words.push(vbf_pack_scope_end(kind, scope_idx));
+        $cslf.scopes[slot].end_word_pos <- end_pos;
+        $ret Result[uint32, VbfError]::Ok(scope_idx);
+    }
+
+    // O(1) direct scope fetch
+    $fn: get_scope($cslf, scope_idx: uint32) -> Option[VbfScopeEntry] {
+        $if (scope_idx == 0 || (scope_idx as uint64) > $cslf.scopes.len()) {
+            $ret Option[VbfScopeEntry]::None;
+        }
+        $ret Option[VbfScopeEntry]::Some($cslf.scopes[(scope_idx - 1) as uint64]);
+    }
+
+    // O(1) conditional skip / $break target (word index right after $end)
+    $fn: skip_to_end($cslf, scope_idx: uint32) -> uint32 {
+        $if (scope_idx == 0 || (scope_idx as uint64) > $cslf.scopes.len()) { $ret 0; }
+        $ret $cslf.scopes[(scope_idx - 1) as uint64].end_word_pos + 1;
+    }
+
+    // O(1) loop back-edge / $continue target (word index of $start)
+    $fn: jump_to_start($cslf, scope_idx: uint32) -> uint32 {
+        $if (scope_idx == 0 || (scope_idx as uint64) > $cslf.scopes.len()) { $ret 0; }
+        $ret $cslf.scopes[(scope_idx - 1) as uint64].start_word_pos;
+    }
+
+    // O(1) direct entity/container slice fetch by container uid
+    $fn: fetch_entity_scope($cslf, uid: uint32) -> Option[VbfScopeEntry] {
+        $if (uid == 0 || (uid as uint64) > $cslf.entity_to_scope.len()) {
+            $ret Option[VbfScopeEntry]::None;
+        }
+        $var: uint32 sidx <- $cslf.entity_to_scope[(uid - 1) as uint64];
+        $ret $cslf.get_scope(sidx);
+    }
+
+    // O(log N) sub-linear binary search for enclosing scope at arbitrary PC
+    $fn: find_scope_by_pc($cslf, word_pos: uint32) -> Option[VbfScopeEntry] {
+        $if ($cslf.scopes.len() == 0) { $ret Option[VbfScopeEntry]::None; }
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.scopes.len();
+        $var: uint64 best <- 0;
+        $var: bool found <- false;
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: VbfScopeEntry sc <- $cslf.scopes[mid];
+            $if (sc.start_word_pos <= word_pos) {
+                $if (word_pos <= sc.end_word_pos) {
+                    best <- mid;
+                    found <- true;
+                }
+                lo <- mid + 1;
+            } $else {
+                hi <- mid;
+            }
+        }
+        $if (!found) { $ret Option[VbfScopeEntry]::None; }
+        $ret Option[VbfScopeEntry]::Some($cslf.scopes[best]);
+    }
+}
+
+$fn: vbf_verify_scope_delimiters(words: $list[uint64], idx: VbfFastIndex) -> VbfError {
+    $if (idx.open_stack.len() != 0) {
+        $ret VbfError::ERR_VBF_CONTROL_FLOW_UNBALANCED;
+    }
+    $var: $list[uint32] stk <- $list[uint32]::new();
+    $var: uint64 pos <- 0;
+    $while (pos < words.len()) {
+        $var: uint64 w <- words[pos];
+        $var: uint8 msb <- ((w >> 56) & 0xFF) as uint8;
+        $var: uint32 pay <- (w & 0xFFFFFFFF) as uint32;
+        $if (pay == VBF_PAYLOAD_SCOPE_START) {
+            $if (msb != 0x20 || pos == 0) {
+                $ret VbfError::ERR_VBF_CONTROL_FLOW_UNBALANCED;
+            }
+            $var: uint32 sidx <- ((w >> 32) & 0x3FFFFF) as uint32;
+            $match: idx.get_scope(sidx) {
+                Option[VbfScopeEntry]::None => { $ret VbfError::ERR_VBF_CONTROL_FLOW_UNBALANCED; },
+                Option[VbfScopeEntry]::Some(sc) => {
+                    $if ((sc.start_word_pos as uint64) != pos) {
+                        $ret VbfError::ERR_VBF_CONTROL_FLOW_UNBALANCED;
+                    }
+                    stk.push(sidx);
+                }
+            }
+        } $else $if (pay == VBF_PAYLOAD_SCOPE_END) {
+            $if (msb != 0x20 || stk.len() == 0) {
+                $ret VbfError::ERR_VBF_CONTROL_FLOW_UNBALANCED;
+            }
+            $var: uint32 top <- stk[stk.len() - 1];
+            stk.pop();
+            $var: uint32 sidx <- ((w >> 32) & 0x3FFFFF) as uint32;
+            $if (sidx != top) {
+                $ret VbfError::ERR_VBF_CONTROL_FLOW_UNBALANCED;
+            }
+            $match: idx.get_scope(sidx) {
+                Option[VbfScopeEntry]::None => { $ret VbfError::ERR_VBF_CONTROL_FLOW_UNBALANCED; },
+                Option[VbfScopeEntry]::Some(sc) => {
+                    $if ((sc.end_word_pos as uint64) != pos) {
+                        $ret VbfError::ERR_VBF_CONTROL_FLOW_UNBALANCED;
+                    }
+                }
+            }
+        }
+        pos <- pos + 1;
+    }
+    $if (stk.len() != 0) {
+        $ret VbfError::ERR_VBF_CONTROL_FLOW_UNBALANCED;
+    }
+    $ret VbfError::OK;
+}
+
+
+// ============================================================================
+// PART 13: Classifier 0x25 — Keywords & Dollar-Words Registry
+// Strict Exclusion: Non-container / non-constant $-words & keywords only.
+// Excludes containers (0x84/0x20:0x0002), fixed constants (0x24), dtypes (0x21),
+// dunders (0x03), errors (0x00), and $start/$end (0x20 0xFFFFFFFE/0xFFFFFFFF).
+// ============================================================================
+
+$const: uint8 MSB_KEYWORDS_0X25 <- 0x25;
+
+$enum: KwBank : uint8 {
+    ControlFlow    = 0x0,
+    Concurrency    = 0x1,
+    AliasOverload  = 0x2,
+    Decorators     = 0x3,
+    OwnershipMem   = 0x4,
+    OopTraits      = 0x5,
+    ErrorsTesting  = 0x6,
+    PipelineFsmHw  = 0x7,
+    MetaDebug      = 0x8,
+    ConsoleIo      = 0x9,
+    ContainerMut   = 0xA
+}
+
+$enum: KwSpelling : uint8 {
+    CanonicalDollar = 0,
+    BareAlias       = 1,
+    Shorthand       = 2,
+    AtMutation      = 3
+}
+
+$enum: KwPhase : uint8 {
+    RuntimeIr   = 0,
+    CompileSema = 1,
+    Phase0Cond  = 2,
+    DcvbfOnly   = 3
+}
+
+$struct: KwWord64 {
+    KwBank     bank;
+    KwSpelling spelling;
+    KwPhase    phase;
+    uint8      flags;
+    uint8      sub;
+    uint16     kw_id;
+    uint16     aux;
+}
+
+$fn: vbf_pack_kw_word64(
+    bank: KwBank,
+    spelling: KwSpelling,
+    phase: KwPhase,
+    flags: uint8,
+    sub: uint8,
+    kw_id: uint16,
+    aux: uint16
+) -> uint64 {
+    $var: uint64 w <- (MSB_KEYWORDS_0X25 as uint64) << 56;
+    w <- w | (((bank as uint64) & 0xF) << 52);
+    w <- w | (((spelling as uint64) & 0x3) << 50);
+    w <- w | (((phase as uint64) & 0x3) << 48);
+    w <- w | (((flags as uint64) & 0xFF) << 40);
+    w <- w | (((sub as uint64) & 0xFF) << 32);
+    w <- w | (((kw_id as uint64) & 0xFFFF) << 16);
+    w <- w | ((aux as uint64) & 0xFFFF);
+    $ret w;
+}
+
+$fn: vbf_unpack_kw_word64(w: uint64) -> Option[KwWord64] {
+    $if (((w >> 56) & 0xFF) != (MSB_KEYWORDS_0X25 as uint64)) {
+        $ret Option[KwWord64]::None;
+    }
+    $var: uint8 b <- ((w >> 52) & 0xF) as uint8;
+    $if (b > 0xA) {
+        $ret Option[KwWord64]::None;
+    }
+    $ret Option[KwWord64]::Some(KwWord64 {
+        bank:     b as KwBank,
+        spelling: (((w >> 50) & 0x3) as uint8) as KwSpelling,
+        phase:    (((w >> 48) & 0x3) as uint8) as KwPhase,
+        flags:    ((w >> 40) & 0xFF) as uint8,
+        sub:      ((w >> 32) & 0xFF) as uint8,
+        kw_id:    ((w >> 16) & 0xFFFF) as uint16,
+        aux:      (w & 0xFFFF) as uint16
+    });
+}
+
+$fn: vbf_is_kw_word64(w: uint64) -> bool {
+    $var: uint64 msb <- (w >> 56) & 0xFF;
+    $var: uint32 pay <- (w & 0xFFFFFFFF) as uint32;
+    $if (pay == VBF_PAYLOAD_SCOPE_START || pay == VBF_PAYLOAD_SCOPE_END) {
+        $ret false;
+    }
+    $ret msb == (MSB_KEYWORDS_0X25 as uint64);
+}
+
+$fn: vbf_lookup_kw_id(lexeme: str) -> Option[uint16] {
+    $if (lexeme == "$if" || lexeme == "if") { $ret Option[uint16]::Some(0x0000); }
+    $if (lexeme == "$elif" || lexeme == "elif") { $ret Option[uint16]::Some(0x0001); }
+    $if (lexeme == "$else" || lexeme == "else") { $ret Option[uint16]::Some(0x0002); }
+    $if (lexeme == "$match" || lexeme == "match") { $ret Option[uint16]::Some(0x0003); }
+    $if (lexeme == "$while" || lexeme == "while") { $ret Option[uint16]::Some(0x0007); }
+    $if (lexeme == "$for" || lexeme == "for") { $ret Option[uint16]::Some(0x0008); }
+    $if (lexeme == "$loop" || lexeme == "loop") { $ret Option[uint16]::Some(0x000A); }
+    $if (lexeme == "$break" || lexeme == "break") { $ret Option[uint16]::Some(0x000D); }
+    $if (lexeme == "$continue" || lexeme == "continue") { $ret Option[uint16]::Some(0x000E); }
+    $if (lexeme == "$ret") { $ret Option[uint16]::Some(0x000F); }
+    $if (lexeme == "$async") { $ret Option[uint16]::Some(0x0100); }
+    $if (lexeme == "$sync") { $ret Option[uint16]::Some(0x0101); }
+    $if (lexeme == "$await") { $ret Option[uint16]::Some(0x0102); }
+    $if (lexeme == "$spawn" || lexeme == "~>") { $ret Option[uint16]::Some(0x0103); }
+    $if (lexeme == "$yield" || lexeme == "$yld") { $ret Option[uint16]::Some(0x0104); }
+    $if (lexeme == "$alias" || lexeme == "alias") { $ret Option[uint16]::Some(0x0200); }
+    $if (lexeme == "$type") { $ret Option[uint16]::Some(0x0201); }
+    $if (lexeme == "$newtype") { $ret Option[uint16]::Some(0x0202); }
+    $if (lexeme == "$overload") { $ret Option[uint16]::Some(0x0203); }
+    $if (lexeme == "$override") { $ret Option[uint16]::Some(0x0204); }
+    $if (lexeme == "$operator") { $ret Option[uint16]::Some(0x0205); }
+    $if (lexeme == "as" || lexeme == "$as") { $ret Option[uint16]::Some(0x0206); }
+    $if (lexeme == "$dec") { $ret Option[uint16]::Some(0x0300); }
+    $if (lexeme == "$@") { $ret Option[uint16]::Some(0x0301); }
+    $if (lexeme == "$before") { $ret Option[uint16]::Some(0x0302); }
+    $if (lexeme == "$after") { $ret Option[uint16]::Some(0x0303); }
+    $if (lexeme == "$around") { $ret Option[uint16]::Some(0x0304); }
+    $if (lexeme == "$on_error") { $ret Option[uint16]::Some(0x0305); }
+    $if (lexeme == "$finally") { $ret Option[uint16]::Some(0x0306); }
+    $if (lexeme == "$proceed") { $ret Option[uint16]::Some(0x0307); }
+    $if (lexeme == "$proceed_result") { $ret Option[uint16]::Some(0x0308); }
+    $if (lexeme == "$frozen") { $ret Option[uint16]::Some(0x0408); }
+    $if (lexeme == "$cslf") { $ret Option[uint16]::Some(0x0500); }
+    $if (lexeme == "$fslf") { $ret Option[uint16]::Some(0x0501); }
+    $if (lexeme == "$ins") { $ret Option[uint16]::Some(0x0502); }
+    $if (lexeme == "$obj") { $ret Option[uint16]::Some(0x0503); }
+    $if (lexeme == "$callable") { $ret Option[uint16]::Some(0x0504); }
+    $if (lexeme == "$print" || lexeme == "print") { $ret Option[uint16]::Some(0x0900); }
+    $if (lexeme == "$println" || lexeme == "println") { $ret Option[uint16]::Some(0x0901); }
+    $if (lexeme == "$printf" || lexeme == "printf") { $ret Option[uint16]::Some(0x0902); }
+    $if (lexeme == "@add") { $ret Option[uint16]::Some(0x0A00); }
+    $if (lexeme == "@chg") { $ret Option[uint16]::Some(0x0A01); }
+    $if (lexeme == "@rm") { $ret Option[uint16]::Some(0x0A02); }
+    $if (lexeme == "$freeze") { $ret Option[uint16]::Some(0x0A03); }
+    $ret Option[uint16]::None;
+}
+
+$export: $all;

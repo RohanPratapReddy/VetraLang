@@ -1,0 +1,254 @@
+$lang: 6;
+# ============================================================================
+# DIRECT x86-64 & AArch64 MACHINE-CODE EMITTERS & DETERMINISTIC EXECUTABLES
+# Location: vetra/vdk/tools/vetrac/seed/isa.vtra
+# Specs: docs/vetra/vetra-asm-self-hosting-bootstrap.md (§3.2..§3.4)
+# ============================================================================
+
+$import: ./core::{
+    BootError, BootstrapTarget, BinFormat, TargetDescriptor, describe_target
+};
+
+$struct: PatchEntry {
+    uint64 patch_offset;
+    uint64 target_sym_hash;
+    bool   is_arm64;
+    bool   resolved;
+}
+
+# ============================================================================
+# 1. x86-64 CISC MACHINE-CODE EMITTER
+# ============================================================================
+
+$struct: X86Emitter {
+    $list[uint8]      code;
+    $list[PatchEntry] patches;
+}
+
+$impl: X86Emitter {
+    $fn: new() -> X86Emitter {
+        $ret X86Emitter { code: $list[uint8]::new(), patches: $list[PatchEntry]::new() };
+    }
+
+    $fn: emit_u8($cslf, b: uint8) -> void {
+        $cslf.code.push(b);
+    }
+
+    $fn: emit_u32_le($cslf, v: uint32) -> void {
+        $cslf.code.push((v & 0xFF) as uint8);
+        $cslf.code.push(((v >> 8) & 0xFF) as uint8);
+        $cslf.code.push(((v >> 16) & 0xFF) as uint8);
+        $cslf.code.push(((v >> 24) & 0xFF) as uint8);
+    }
+
+    # push rbp; mov rbp, rsp; sub rsp, frame_bytes
+    $fn: emit_prologue($cslf, frame_bytes: uint32) -> void {
+        $cslf.emit_u8(0x55);
+        $cslf.emit_u8(0x48); $cslf.emit_u8(0x89); $cslf.emit_u8(0xE5);
+        $if (frame_bytes > 0) {
+            $cslf.emit_u8(0x48); $cslf.emit_u8(0x81); $cslf.emit_u8(0xEC);
+            $cslf.emit_u32_le(frame_bytes);
+        }
+    }
+
+    # mov rsp, rbp; pop rbp; ret
+    $fn: emit_epilogue($cslf) -> void {
+        $cslf.emit_u8(0x48); $cslf.emit_u8(0x89); $cslf.emit_u8(0xEC);
+        $cslf.emit_u8(0x5D);
+        $cslf.emit_u8(0xC3);
+    }
+
+    # movabs rax, imm64 (48 B8 <imm64>)
+    $fn: emit_mov_rax_imm64($cslf, val: uint64) -> void {
+        $cslf.emit_u8(0x48); $cslf.emit_u8(0xB8);
+        $cslf.emit_u32_le((val & 0xFFFF_FFFF) as uint32);
+        $cslf.emit_u32_le(((val >> 32) & 0xFFFF_FFFF) as uint32);
+    }
+
+    $fn: emit_push_rax($cslf) -> void { $cslf.emit_u8(0x50); }
+    $fn: emit_pop_rbx($cslf) -> void  { $cslf.emit_u8(0x5B); }
+
+    # add rax, rbx (48 01 D8) / sub rax, rbx (48 29 D8) / imul rax, rbx (48 0F AF C3)
+    $fn: emit_add_rax_rbx($cslf) -> void { $cslf.emit_u8(0x48); $cslf.emit_u8(0x01); $cslf.emit_u8(0xD8); }
+    $fn: emit_sub_rax_rbx($cslf) -> void { $cslf.emit_u8(0x48); $cslf.emit_u8(0x29); $cslf.emit_u8(0xD8); }
+    $fn: emit_imul_rax_rbx($cslf) -> void { $cslf.emit_u8(0x48); $cslf.emit_u8(0x0F); $cslf.emit_u8(0xAF); $cslf.emit_u8(0xC3); }
+
+    $fn: emit_idiv_rbx($cslf) -> void {
+        $cslf.emit_u8(0x48); $cslf.emit_u8(0x99);                               # cqo
+        $cslf.emit_u8(0x48); $cslf.emit_u8(0xF7); $cslf.emit_u8(0xFB);          # idiv rbx
+    }
+
+    $fn: emit_cmp_rax_rbx($cslf) -> void { $cslf.emit_u8(0x48); $cslf.emit_u8(0x39); $cslf.emit_u8(0xD8); }
+
+    $fn: emit_call_rel32_patch($cslf, sym_hash: uint64) -> void {
+        $cslf.emit_u8(0xE8);
+        $var: uint64 off <- $cslf.code.len();
+        $cslf.emit_u32_le(0);
+        $cslf.patches.push(PatchEntry { patch_offset: off, target_sym_hash: sym_hash, is_arm64: false, resolved: false });
+    }
+
+    $fn: resolve_patches($cslf, sym_hash: uint64, target_off: uint64) -> Result[uint32, BootError] {
+        $var: uint32 count <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.patches.len()) {
+            $var: PatchEntry p <- $cslf.patches[i];
+            $if (p.target_sym_hash == sym_hash) {
+                $var: int64 rel <- (target_off as int64) - ((p.patch_offset + 4) as int64);
+                $var: uint32 rel32 <- (rel & 0xFFFF_FFFF) as uint32;
+                $cslf.code[p.patch_offset]     <- (rel32 & 0xFF) as uint8;
+                $cslf.code[p.patch_offset + 1] <- ((rel32 >> 8) & 0xFF) as uint8;
+                $cslf.code[p.patch_offset + 2] <- ((rel32 >> 16) & 0xFF) as uint8;
+                $cslf.code[p.patch_offset + 3] <- ((rel32 >> 24) & 0xFF) as uint8;
+                p.resolved <- true;
+                $cslf.patches[i] <- p;
+                count <- count + 1;
+            }
+            i <- i + 1;
+        }
+        $ret Result[uint32, BootError]::Ok(count);
+    }
+
+    $fn: verify_all_resolved($cslf) -> Result[bool, BootError] {
+        $for (p in $cslf.patches) {
+            $if (!p.resolved) {
+                $ret Result[bool, BootError]::Err(BootError::ERR_BOOT_004_UNRESOLVED_SYM);
+            }
+        }
+        $ret Result[bool, BootError]::Ok(true);
+    }
+}
+
+# ============================================================================
+# 2. AArch64 RISC FIXED-32BIT MACHINE-CODE EMITTER
+# ============================================================================
+
+$struct: Arm64Emitter {
+    $list[uint8]      code;
+    $list[PatchEntry] patches;
+}
+
+$impl: Arm64Emitter {
+    $fn: new() -> Arm64Emitter {
+        $ret Arm64Emitter { code: $list[uint8]::new(), patches: $list[PatchEntry]::new() };
+    }
+
+    $fn: emit_insn32($cslf, w: uint32) -> void {
+        $cslf.code.push((w & 0xFF) as uint8);
+        $cslf.code.push(((w >> 8) & 0xFF) as uint8);
+        $cslf.code.push(((w >> 16) & 0xFF) as uint8);
+        $cslf.code.push(((w >> 24) & 0xFF) as uint8);
+    }
+
+    # stp x29, x30, [sp, #-16]!; mov x29, sp
+    $fn: emit_prologue($cslf) -> void {
+        $cslf.emit_insn32(0xA9BF_7BFD);
+        $cslf.emit_insn32(0x9100_03FD);
+    }
+
+    # ldp x29, x30, [sp], #16; ret
+    $fn: emit_epilogue($cslf) -> void {
+        $cslf.emit_insn32(0xA8C1_7BFD);
+        $cslf.emit_insn32(0xD65F_03C0);
+    }
+
+    $fn: emit_movz_imm64($cslf, val: uint64) -> void {
+        $var: uint32 w0 <- 0xD280_0000 | (((val & 0xFFFF) as uint32) << 5);
+        $cslf.emit_insn32(w0);
+        $var: uint64 hi1 <- (val >> 16) & 0xFFFF;
+        $if (hi1 != 0) {
+            $cslf.emit_insn32(0xF2A0_0000 | ((hi1 as uint32) << 5));
+        }
+    }
+
+    $fn: emit_add_x0_x1_x0($cslf) -> void  { $cslf.emit_insn32(0x8B00_0020); }
+    $fn: emit_sub_x0_x1_x0($cslf) -> void  { $cslf.emit_insn32(0xCB00_0020); }
+    $fn: emit_mul_x0_x1_x0($cslf) -> void  { $cslf.emit_insn32(0x9B00_7C20); }
+    $fn: emit_sdiv_x0_x1_x0($cslf) -> void { $cslf.emit_insn32(0x9AC0_0C20); }
+    $fn: emit_cmp_x1_x0($cslf) -> void     { $cslf.emit_insn32(0xEB00_003F); }
+}
+
+# ============================================================================
+# 3. DETERMINISTIC ZERO-TIMESTAMP EXECUTABLE WRITERS (ELF64 / PE32+ / MACH-O)
+# ============================================================================
+
+$fn: push_le16(dst: $list[uint8], v: uint16) -> void {
+    dst.push((v & 0xFF) as uint8);
+    dst.push(((v >> 8) & 0xFF) as uint8);
+}
+
+$fn: push_le32(dst: $list[uint8], v: uint32) -> void {
+    dst.push((v & 0xFF) as uint8);
+    dst.push(((v >> 8) & 0xFF) as uint8);
+    dst.push(((v >> 16) & 0xFF) as uint8);
+    dst.push(((v >> 24) & 0xFF) as uint8);
+}
+
+$fn: push_le64(dst: $list[uint8], v: uint64) -> void {
+    $var: uint8 i <- 0;
+    $while (i < 8) {
+        dst.push(((v >> ((i as uint64) * 8)) & 0xFF) as uint8);
+        i <- i + 1;
+    }
+}
+
+$fn: emit_elf64_image(machine_code: $list[uint8], is_arm64: bool) -> $list[uint8] {
+    $var: $list[uint8] out <- $list[uint8]::new();
+    # 64B Elf64_Ehdr + 56B Elf64_Phdr = 120B deterministic header
+    out.push(0x7F); out.push(69); out.push(76); out.push(70);   # \x7FELF
+    out.push(2); out.push(1); out.push(1); out.push(0);         # 64-bit, LE, v1, SysV
+    $var: uint8 zi <- 0;
+    $while (zi < 8) { out.push(0); zi <- zi + 1; }
+    push_le16(out, 2);                                          # ET_EXEC
+    $var: uint16 e_machine <- 0x003E;                           # EM_X86_64
+    $if (is_arm64) { e_machine <- 0x00B7; }                     # EM_AARCH64
+    push_le16(out, e_machine);
+    push_le32(out, 1);                                          # EV_CURRENT
+    push_le64(out, 0x0040_0078);                                # e_entry (0x400000 + 120)
+    push_le64(out, 64);                                         # e_phoff
+    push_le64(out, 0);                                          # e_shoff
+    push_le32(out, 0);                                          # e_flags
+    push_le16(out, 64);                                         # e_ehsize
+    push_le16(out, 56);                                         # e_phentsize
+    push_le16(out, 1);                                          # e_phnum
+    push_le16(out, 64); push_le16(out, 0); push_le16(out, 0);
+
+    # Elf64_Phdr (PT_LOAD, PF_R | PF_X)
+    $var: uint64 total_sz <- 120 + machine_code.len();
+    push_le32(out, 1);                                          # PT_LOAD
+    push_le32(out, 5);                                          # PF_R | PF_X
+    push_le64(out, 0);
+    push_le64(out, 0x0040_0000);
+    push_le64(out, 0x0040_0000);
+    push_le64(out, total_sz);
+    push_le64(out, total_sz);
+    push_le64(out, 4096);
+
+    $for (b in machine_code) { out.push(b); }
+    $ret out;
+}
+
+$fn: wrap_executable(machine_code: $list[uint8], target: BootstrapTarget) -> Result[$list[uint8], BootError] {
+    $var: TargetDescriptor desc <- describe_target(target);
+    $if (!desc.supports_stage0_seed) {
+        $ret Result[$list[uint8], BootError]::Err(BootError::ERR_BOOT_006_UNSUP_OS_ABI);
+    }
+    $match: desc.bin_format {
+        BinFormat::ELF64 => {
+            $var: bool is_arm <- (target == BootstrapTarget::ARM_64 || target == BootstrapTarget::QUALCOMM_SNAPDRAGON);
+            $ret Result[$list[uint8], BootError]::Ok(emit_elf64_image(machine_code, is_arm));
+        },
+        BinFormat::MachO => {
+            $var: $list[uint8] mh <- $list[uint8]::new();
+            push_le32(mh, 0xFEED_FACF);                         # MH_MAGIC_64
+            $var: uint32 cputype <- 0x0100_0007;                # CPU_TYPE_X86_64
+            $if (target == BootstrapTarget::APPLE_SILICON) { cputype <- 0x0100_000C; }
+            push_le32(mh, cputype);
+            $for (b in machine_code) { mh.push(b); }
+            $ret Result[$list[uint8], BootError]::Ok(mh);
+        },
+        _ => {
+            $ret Result[$list[uint8], BootError]::Err(BootError::ERR_BOOT_006_UNSUP_OS_ABI);
+        }
+    }
+}
+

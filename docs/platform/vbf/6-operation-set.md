@@ -563,7 +563,7 @@ When operations, control signals, or container directives are emitted as unified
 | `0x00` | Error Band & Diagnostics | `[0x00:8 | ns:24 | local:32]`, `err.vrg`, `ns` `0..16777215` |
 | `0x01` | Signals, Syscalls, `SIGTERM` & Interrupts | 3B ~1–10 cycle Ring-0<->3 Fast-Ctrl for `__pipeline__`/`__vetragot__`/`__vctrl__` governing `n >> 10,000` serial/parallel async tasks + 4B bands/wave desc |
 | `0x02` | `$vmem` Control | `TIER_ID`, `VMEM_OP`, `SYNC_GATE`, `RESIDENCY_STATE`, `POLICY_FLAGS`, `ADDR_MODE`, `PKEY_DOMAIN`, `GOT_EPOCH_LOW4` + `[tenant:12 | extent:20]` |
-| `0x03` | Dunder Objects & Kernels Registry | 70 Phase-0 `__xxx__` + CPU/GPU/TPU/VSEAL kernels |
+| `0x03` | Dunder Objects & Kernels Registry | **108** Phase-0 `__xxx__` dunders (71 core `0x0..0xA` + 37 extended `0xB..0xF`, IDs `0x0001..0x0F07`) + CPU/GPU/TPU/VSEAL/VRE/Autograd/Polyglot kernels |
 | `0x04` | Translational Engine | Forward Foreign->VBF/DCVBF->Machine Code; Reverse Vetra/VBF/DCVBF->Target Source->Compile & Exec |
 | `0x05–0x1F` | System Reserved | `27` reserved system slots |
 | `0x20` | Consolidated Domain: Core / ALU / Control / Containers | Maps the v2.0 core integer, bitwise, compare, memory, call, and terminator operations (Sections 3–6, 8–10, 12–13) |
@@ -571,13 +571,25 @@ When operations, control signals, or container directives are emitted as unified
 | `0x22` | Consolidated Domain: IO / Formatting | Native IO and formatting operations |
 | `0x23` | Consolidated Domain: Math / Science / Automata / Engines | Float, vector, `$tensor`/`$poly`/`$vec`/`$mat`, and `adv-math-calc` analytical operations |
 | `0x24` | Consolidated Domain: Fixed Constants | Fixed constants `0x0000–0x00CF` |
-| `0x25–0x7F` | Free System Expansion | `91` expansion slots |
+| `0x25` | Consolidated Domain: Keywords & Dollar-Words Registry | Non-container/non-constant `$`-words & keywords across 11 banks (`0x0..0xA`: `$alias`, `$break`, `$continue`, `$async`, `$sync`, `$overload`, `$dec`, `$@`, `$before`/`$after`/`$around`/`$proceed`, `@add`/`@chg`/`@rm`, etc.; excludes containers, constants, dtypes, dunders, errors, `$start`/`$end`) |
+| `0x26–0x7F` | Free System Expansion | `90` expansion slots |
 | `0x80` | Custom User-Defined Interrupts | `Ring-3 <-> Ring-3` + mandatory `0x80 -> 0x01` dependency chaining for `Ring-0 <-> Ring-3` |
 | `0x81` | DCVBF Comments, Docstrings, Trivia & Recovery | `RTRV`/`RLIT`/`RSRC`/`RTX2`, `O(1)` strippable |
 | `0x82` | Dynamic Packages, Imports & Management | Per-code/task; Pure Vetra, Mixed, Pure Foreign |
 | `0x83` | Dynamic Imports & Symbol Bindings | `IMPI`/`FRIT`/`RIMP`, dead-import eliminated |
 | `0x84` | Dynamic Modules & Containers | `$mod`/`$struct`/`$cls`/`$fn`/`$trait`/`$enum`/`$stmac`/`$pl`/`$ppl`/Foreign `PGLM`/`GPUM` + `SEMH` analytical signature binding |
 | `0x85–0xFF` | Dynamic Workspace, 3rd-Party, FFI & JIT | Workspace (`27`), 3rd-Party Packages, FFI/Plugins & JIT/Ephemeral Extensions |
+
+**Reserved 4-Byte Scope Delimiter Payloads (Bytes 3..0, Bytecode-Only):**
+- `0xFF 0xFF 0xFF 0xFE` (`0xFFFFFFFE`, `$start`): Opens a loop, conditional, or `0x84` container body in VBF/DCVBF (`MSB 0x20`, header `[kind:2 | scope_idx:22]`).
+- `0xFF 0xFF 0xFF 0xFF` (`0xFFFFFFFF`, `$end`): Closes the matching loop, conditional, or `0x84` container body (`MSB 0x20`, header `[kind:2 | scope_idx:22]`).
+- **Global exclusion**: `0xFFFFFFFE` and `0xFFFFFFFF` are never allocated as `payload_idx` (`0x0000_0001..0xFFFF_FFFD` allocatable) and are rejected if written in `.vtra` source (`E0814_RESERVED_BYTECODE_MARKER`).
+
+### MSB `0x03` Canonical 108-Entry Dunder Registry (`0x0001..0x0F07`)
+
+Every Phase-0 `__xxx__` dunder singleton is encoded under MSB `0x03` (`OBJ_KIND=0`, `LIFECYCLE_OP[52:50]`, `PRIV_SCOPE[49:48]`, `WIDTH_OR_ARCH[47:45]`, `DET_SEAL[44:42]`, `EXEC_CLASS[41:40]`, `DOMAIN_BANK[39:36]`, `ABI_REV[35:32]`, `dunder_id[31:0] = (bank << 8) | local_id`):
+- **Core Banks (`0x0..0xA` — 71 entries)**: `0x0` Compiler (`0x0001..0x0009`), `0x1` Executor/Ring-0 (`0x0101..0x0104`, incl. mandatory `__pipeline__` & `__vctrl__`), `0x2` Traffic Controller (`0x0201..0x0202`), `0x3` Hardware/PU (`0x0301`), `0x4` Interpreter/VM (`0x0401..0x0403`), `0x5` Debugger (`0x0501..0x0503`), `0x6` `$vmem`/VMMU/`__vetragot__` (`0x0601..0x060B`), `0x7` Autograd (`0x0701..0x0708`), `0x8` Network (`0x0801..0x0808`), `0x9` Database (`0x0901..0x0908`), `0xA` `.vtramk` Build (`0x0A01..0x0A0E`).
+- **Extended Engine Banks (`0xB..0xF` — 37 entries)**: `0xB` Agentic Chain & Graph (`0x0B01..0x0B08`), `0xC` Cache Engine (`0x0C01..0x0C08`), `0xD` DSA Engine (`0x0D01..0x0D08`), `0xE` Modern Agent Orchestration (`0x0E01..0x0E06`), `0xF` Swarm/DCompute/Mesh (`0x0F01..0x0F07`).
 
 # 18. Cross-Links
 

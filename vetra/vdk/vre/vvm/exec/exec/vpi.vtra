@@ -6,9 +6,11 @@ $lang: 6;
 $pub $module: core;
 $pub $module: sched;
 $pub $module: async;
+$pub $module: pipeline;
+$pub $module: vbfexec;
 
 $const: str EXEC_PKG_NAME <- "vdk_vre_vvm_exec";
-$const: uint32 EXEC_PKG_REEXPORT_COUNT <- 54;
+$const: uint32 EXEC_PKG_REEXPORT_COUNT <- 89;
 
 $import: ./core::{
     ExecEngineError, exec_error_to_vbf_word64, RoutineScale, ExecModel,
@@ -37,6 +39,19 @@ $import: ./async::{
     $state_async_sync_fallback, UniversalAsyncInterruptCoordinatorFSM,
     exec_smoke_test
 };
+$import: ./pipeline::{
+    boot_priority_fabric, GATE_OPS_MAX, CAS_RETRY_MAX, PipelineLane, BootStage, SyncGateId,
+    SyncGateResult, SyncGateCommitKind, PlacementDecision, PipelineSlot,
+    PipelineWaitlist, VctrlPlacementEngine, SyncGateLedger
+};
+$import: ./vbfexec::{
+    ERR_VBFX_NATIVE_NO_DEBUG, ERR_LOWERING_OP_NOT_LOWERED,
+    VmemTierKind, VmemFaultCode, RoutineTier5, XmodHintKind, XmodHintRow,
+    XmodSection, ExecPolicyTable, MarshallingThunk, TieredJitRuntime,
+    AotNativeEntry, AotNativeCache, VmemEngine, SecurityGateA1b,
+    TcWatermarkPolicy, VbfExecStats, PatchableNopSite, EbrRetiredHookChain,
+    TieredHookManager, TypeInfo, VtableWithRtti, VbfExecutor
+};
 
 $fn: exec_all_smoke_tests() -> bool {
     $ret exec_smoke_test();
@@ -44,4 +59,3 @@ $fn: exec_all_smoke_tests() -> bool {
 
 $export: $all;
 # exports: end
-

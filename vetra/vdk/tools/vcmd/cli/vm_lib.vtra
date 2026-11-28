@@ -1,0 +1,376 @@
+$lang: 6;
+/? Vetra Unified CLI — VBF1 / DCV1 Interpreter & Executor Library
+   Location: vetra/vdk/tools/vcmd/cli/vm_lib.vtra
+   Shares the 64 MiB arena with comp_lib.vtra for zero-temp-file `vetra run`.
+?/
+
+$const: int64 OFF_VM_FN_PC  <- 0x2600000;
+$const: int64 OFF_VM_LBL_PC <- 0x2620000;
+$const: int64 OFF_VM_VSTACK <- 0x2660000;
+$const: int64 OFF_VM_CSTACK <- 0x26A0000;
+$const: int64 OFF_VM_LOCALS <- 0x2700000;
+$const: int64 OFF_VM_HEAT   <- 0x2B00000;
+
+$fn: vm_push(ptr st, int64 v) -> void {
+    $var: int64 sp <- sg(st, 328);
+    store_i64(st + OFF_VM_VSTACK + sp * 8, v);
+    ss(st, 328, sp + 1);
+}
+
+$fn: vm_pop(ptr st) -> int64 {
+    $var: int64 sp <- sg(st, 328) - 1;
+    ss(st, 328, sp);
+    $ret load_i64(st + OFF_VM_VSTACK + sp * 8);
+}
+
+$fn: vm_index_stream(ptr st) -> void {
+    $var: int64 wcnt <- sg(st, 56);
+    $var: int64 i <- 0;
+    $while (i < wcnt) {
+        $var: int64 w <- load_i64(st + OFF_VBF_BUF + i * 8);
+        $var: int64 msb <- (w >&s 56) & 0xFF;
+        $var: int64 pay <- w & 0xFFFFFFFF;
+        $if (msb == 0x84) {
+            $var: int64 ckind <- (w >&s 52) & 0xF;
+            $if (ckind == 3 || ckind == 4) {
+                $var: int64 entry <- i + 2;
+                $if (((load_i64(st + OFF_VBF_BUF + entry * 8) >&s 56) & 0xFF) == 0x81) {
+                    entry <- entry + 1;
+                }
+                store_i64(st + OFF_VM_FN_PC + pay * 8, entry);
+            }
+        } $else $if (msb == 0x20 && ((w >&s 40) & 0xFFFF) == 2 && ((w >&s 32) & 0xFF) == 20) {
+            store_i64(st + OFF_VM_LBL_PC + pay * 8, i + 1);
+        }
+        i <- i + 1;
+    }
+}
+
+$fn: vm_rot(int64 lhs, int64 rhs, int64 is_r, int64 w) -> int64 {
+    $if (w == 8) {
+        $var: uint8 b <- lhs as uint8;
+        $if (is_r == 1) { $ret (b >&r (rhs as uint8)) as int64; }
+        $ret (b <&r (rhs as uint8)) as int64;
+    }
+    $if (w == 16) {
+        $var: uint16 u16 <- lhs as uint16;
+        $if (is_r == 1) { $ret (u16 >&r (rhs as uint16)) as int64; }
+        $ret (u16 <&r (rhs as uint16)) as int64;
+    }
+    $if (w == 32) {
+        $var: uint32 u32 <- lhs as uint32;
+        $if (is_r == 1) { $ret (u32 >&r (rhs as uint32)) as int64; }
+        $ret (u32 <&r (rhs as uint32)) as int64;
+    }
+    $if (is_r == 1) { $ret lhs >&r rhs; }
+    $ret lhs <&r rhs;
+}
+
+$fn: vm_binop(int64 op, int64 lhs, int64 rhs, int64 w, int64 s) -> int64 {
+    $if (op == 43) { $ret lhs + rhs; }
+    $if (op == 45) { $ret lhs - rhs; }
+    $if (op == 42) { $ret lhs * rhs; }
+    $if (op == 47 || op == 140) {
+        $if (rhs == 0) {
+            $sys_write(2, "[ERR_VM_TRAP_DIV0] division by zero\n", 36);
+            $sys_exit(136);
+        }
+        $if (s == 0) { $ret ((lhs as uint64) / (rhs as uint64)) as int64; }
+        $ret lhs / rhs;
+    }
+    $if (op == 37) {
+        $if (rhs == 0) {
+            $sys_write(2, "[ERR_VM_TRAP_DIV0] modulo by zero\n", 34);
+            $sys_exit(136);
+        }
+        $if (s == 0) { $ret ((lhs as uint64) % (rhs as uint64)) as int64; }
+        $ret lhs % rhs;
+    }
+    $if (op == 38) { $ret lhs & rhs; }
+    $if (op == 124) { $ret lhs | rhs; }
+    $if (op == 94) { $ret lhs ^ rhs; }
+    $if (op == 136) { $ret lhs <&s rhs; }
+    $if (op == 137) { $ret lhs >&s rhs; }
+    $if (op == 138) { $ret vm_rot(lhs, rhs, 0, w); }
+    $if (op == 139) { $ret vm_rot(lhs, rhs, 1, w); }
+    $if (op == 130) { $if (lhs == rhs) { $ret 1; } $ret 0; }
+    $if (op == 131) { $if (lhs != rhs) { $ret 1; } $ret 0; }
+    $if (op == 60) {
+        $if (s == 0) { $if ((lhs as uint64) < (rhs as uint64)) { $ret 1; } $ret 0; }
+        $if (lhs < rhs) { $ret 1; } $ret 0;
+    }
+    $if (op == 132) {
+        $if (s == 0) { $if ((lhs as uint64) <= (rhs as uint64)) { $ret 1; } $ret 0; }
+        $if (lhs <= rhs) { $ret 1; } $ret 0;
+    }
+    $if (op == 62) {
+        $if (s == 0) { $if ((lhs as uint64) > (rhs as uint64)) { $ret 1; } $ret 0; }
+        $if (lhs > rhs) { $ret 1; } $ret 0;
+    }
+    $if (s == 0) { $if ((lhs as uint64) >= (rhs as uint64)) { $ret 1; } $ret 0; }
+    $if (lhs >= rhs) { $ret 1; }
+    $ret 0;
+}
+
+$fn: vm_f64_to_i64(int64 bits) -> int64 {
+    $if (bits == 0) { $ret 0; }
+    $var: int64 sign <- (bits >&s 63) & 1;
+    $var: int64 exp <- ((bits >&s 52) & 0x7FF) - 1023;
+    $if (exp < 0) { $ret 0; }
+    $var: int64 mant <- (bits & 0xFFFFFFFFFFFFF) | 0x10000000000000;
+    $var: int64 res <- 0;
+    $if (exp <= 52) { res <- mant >&s (52 - exp); }
+    $else { res <- mant <&s (exp - 52); }
+    $if (sign == 1) { $ret 0 - res; }
+    $ret res;
+}
+
+$fn: vm_i64_to_f64(int64 v) -> int64 {
+    $if (v == 0) { $ret 0; }
+    $var: int64 sign <- 0;
+    $if (v < 0) { sign <- 1; v <- 0 - v; }
+    $var: int64 msb <- 0;
+    $var: int64 t <- v;
+    $while (t > 1) { t <- t >&s 1; msb <- msb + 1; }
+    $var: int64 mant <- 0;
+    $if (msb <= 52) { mant <- v <&s (52 - msb); }
+    $else { mant <- v >&s (msb - 52); }
+    $ret (sign <&s 63) | (((1023 + msb) & 0x7FF) <&s 52) | (mant & 0xFFFFFFFFFFFFF);
+}
+
+$fn: vm_f64_add(int64 a, int64 b) -> int64 {
+    $if (a == 0) { $ret b; }
+    $if (b == 0) { $ret a; }
+    $var: int64 ea <- (a >&s 52) & 0x7FF;
+    $var: int64 eb <- (b >&s 52) & 0x7FF;
+    $var: int64 ma <- (a & 0xFFFFFFFFFFFFF) | 0x10000000000000;
+    $var: int64 mb <- (b & 0xFFFFFFFFFFFFF) | 0x10000000000000;
+    $var: int64 exp <- ea;
+    $if (ea > eb) { mb <- mb >&s (ea - eb); }
+    $else $if (eb > ea) { ma <- ma >&s (eb - ea); exp <- eb; }
+    $var: int64 sum <- ma + mb;
+    $while (sum >= 0x20000000000000) { sum <- sum >&s 1; exp <- exp + 1; }
+    $ret ((exp & 0x7FF) <&s 52) | (sum & 0xFFFFFFFFFFFFF);
+}
+
+$fn: vm_run_stream(ptr st, int64 max_steps, int64 trace) -> int64 {
+    $var: int64 wcnt <- sg(st, 56);
+    $var: int64 muid <- sg(st, 280);
+    $var: int64 pc <- load_i64(st + OFF_VM_FN_PC + muid * 8);
+    $var: int64 rax <- 0;
+    $var: int64 fbase <- 0;
+    $var: int64 cdepth <- 0;
+    $var: int64 steps <- 0;
+    $var: int64 ev_call <- 0;
+    $var: int64 ev_ret <- 0;
+
+    $while (pc < wcnt) {
+        steps <- steps + 1;
+        $if (max_steps > 0 && steps > max_steps) {
+            $sys_write(2, "vetra: step budget exceeded (ERR_VBFX_STEP_LIMIT)\n", 50);
+            $sys_exit(124);
+        }
+        $var: int64 w <- load_i64(st + OFF_VBF_BUF + pc * 8);
+        $var: int64 msb <- (w >&s 56) & 0xFF;
+        $var: int64 sub <- (w >&s 32) & 0xFFFFFF;
+        $var: int64 pay <- w & 0xFFFFFFFF;
+
+        $if (msb == 0x03) {
+            $if (((w >&s 48) & 3) == 1) {
+                $sys_write(2, "vetra: ring-0 dunder trap (E0808)\n", 34);
+                $sys_exit(125);
+            }
+            pc <- pc + 1; $continue;
+        }
+        $if (msb == 0x81 || msb == 0x25 || pay == VBF_START || pay == VBF_END) {
+            pc <- pc + 1; $continue;
+        }
+        $if (msb != 0x20 || ((sub >&s 8) & 0xFFFF) != 2) {
+            pc <- pc + 1; $continue;
+        }
+
+        $var: int64 vop <- sub & 0xFF;
+        $if (vop == 1) {
+        } $else $if (vop == 2) { rax <- load_i64(st + OFF_CONST_POOL + pay * 8);
+        } $else $if (vop == 3) { rax <- (st + OFF_RODATA_BUF + pay) as int64;
+        } $else $if (vop == 4) { rax <- load_i64(st + OFF_VM_LOCALS + (fbase + pay) * 8);
+        } $else $if (vop == 5) { store_i64(st + OFF_VM_LOCALS + (fbase + pay) * 8, rax);
+        } $else $if (vop == 6) { rax <- (st + OFF_VM_LOCALS + (fbase + pay) * 8) as int64;
+        } $else $if (vop == 7) { vm_push(st, rax);
+        } $else $if (vop == 9) { vm_pop(st);
+        } $else $if (vop == 10) {
+            $var: int64 rhs <- rax; $var: int64 lhs <- vm_pop(st);
+            vm_push(st, rhs); rax <- lhs;
+        } $else $if (vop == 11) {
+            $if (pay == 45) { rax <- 0 - rax; }
+            $else $if (pay == 126) { rax <- ~rax; }
+            $else { $if (rax == 0) { rax <- 1; } $else { rax <- 0; } }
+        } $else $if (vop == 12) {
+            $var: int64 rhs <- vm_pop(st);
+            rax <- vm_binop(pay & 0xFF, rax, rhs, (pay >&s 8) & 0xFF, (pay >&s 16) & 1);
+        } $else $if (vop == 13) {
+            $var: int64 cw <- pay & 0xFF;
+            $if (cw == 8) { rax <- (rax as uint8) as int64; }
+            $else $if (cw == 16) { rax <- (rax as uint16) as int64; }
+            $else $if (cw == 32) { rax <- (rax as uint32) as int64; }
+        } $else $if (vop == 14) {
+            $if (pay == 8) { rax <- load_u8(rax as ptr) as int64; }
+            $else $if (pay == 32) { rax <- load_u32(rax as ptr) as int64; }
+            $else { rax <- load_i64(rax as ptr); }
+        } $else $if (vop == 15) {
+            $var: ptr p <- vm_pop(st) as ptr;
+            $if (pay == 8) { store_u8(p, rax as uint8); }
+            $else $if (pay == 32) { store_u32(p, rax as uint32); }
+            $else { store_i64(p, rax); }
+        } $else $if (vop == 16) { rax <- rax + pay;
+        } $else $if (vop == 17) {
+            $var: int64 argc <- (pay >&s 16) & 0xFF;
+            $var: int64 uid <- pay & 0xFFFF;
+            $var: int64 nfbase <- fbase + 256;
+            $var: int64 ai <- argc;
+            $while (ai > 0) { ai <- ai - 1; store_i64(st + OFF_VM_LOCALS + (nfbase + ai) * 8, vm_pop(st)); }
+            store_i64(st + OFF_VM_CSTACK + cdepth * 16, pc + 1);
+            store_i64(st + OFF_VM_CSTACK + cdepth * 16 + 8, fbase);
+            cdepth <- cdepth + 1; fbase <- nfbase; ev_call <- ev_call + 1;
+            store_i64(st + OFF_VM_HEAT + uid * 8, load_i64(st + OFF_VM_HEAT + uid * 8) + 1);
+            pc <- load_i64(st + OFF_VM_FN_PC + uid * 8); $continue;
+        } $else $if (vop == 18) {
+            $if (pay == 1) {
+                $var: int64 a2 <- rax; $var: int64 a1 <- vm_pop(st); $var: int64 a0 <- vm_pop(st);
+                rax <- $sys_open(a0 as ptr, a1, a2);
+            } $else $if (pay == 2) {
+                $var: int64 a2 <- rax; $var: int64 a1 <- vm_pop(st); $var: int64 a0 <- vm_pop(st);
+                rax <- $sys_read(a0, a1 as ptr, a2);
+            } $else $if (pay == 3) {
+                $var: int64 a2 <- rax; $var: int64 a1 <- vm_pop(st); $var: int64 a0 <- vm_pop(st);
+                rax <- $sys_write(a0, a1 as ptr, a2);
+            } $else $if (pay == 4) {
+                rax <- $sys_close(rax);
+            } $else $if (pay == 5) {
+                rax <- $sys_mmap(rax) as int64;
+            } $else $if (pay == 6) {
+                $var: int64 a1 <- rax; $var: int64 a0 <- vm_pop(st);
+                rax <- $sys_fchmod(a0, a1);
+            } $else $if (pay == 7) {
+                $sys_exit(rax);
+            }
+        } $else $if (vop == 19) {
+            ev_ret <- ev_ret + 1;
+            $if (cdepth == 0) { $break; }
+            cdepth <- cdepth - 1;
+            pc <- load_i64(st + OFF_VM_CSTACK + cdepth * 16);
+            fbase <- load_i64(st + OFF_VM_CSTACK + cdepth * 16 + 8);
+            $continue;
+        } $else $if (vop == 21) { pc <- load_i64(st + OFF_VM_LBL_PC + pay * 8); $continue;
+        } $else $if (vop == 22) { $if (rax == 0) { pc <- load_i64(st + OFF_VM_LBL_PC + pay * 8); $continue; }
+        } $else $if (vop == 23) { $if (rax != 0) { pc <- load_i64(st + OFF_VM_LBL_PC + pay * 8); $continue; }
+        } $else $if (vop == 24) {
+            $var: ptr desc <- $sys_mmap(4096);
+            store_i64(desc + 0, (desc + 32) as int64); store_i64(desc + 8, 0); store_i64(desc + 16, 500); store_i64(desc + 24, 0);
+            rax <- desc as int64;
+        } $else $if (vop == 25) {
+            $var: ptr desc <- vm_pop(st) as ptr;
+            $if (load_i64(desc + 24) != 0) {
+                $sys_write(2, "[ERR_VM_TRAP_FROZEN] cannot mutate frozen container\n", 52);
+                $sys_exit(138);
+            }
+            $var: int64 len <- load_i64(desc + 8);
+            $var: int64 cap <- load_i64(desc + 16);
+            $var: ptr data <- load_i64(desc + 0) as ptr;
+            $if (len >= cap) {
+                $var: int64 ncap <- cap * 2;
+                $var: ptr ndata <- $sys_mmap(ncap * 8 + 64);
+                $var: int64 ci <- 0;
+                $while (ci < len) {
+                    store_i64(ndata + ci * 8, load_i64(data + ci * 8));
+                    ci <- ci + 1;
+                }
+                data <- ndata;
+                store_i64(desc + 0, data as int64);
+                store_i64(desc + 16, ncap);
+            }
+            store_i64(data + len * 8, rax); store_i64(desc + 8, len + 1);
+        } $else $if (vop == 26) {
+            $var: ptr desc <- rax as ptr;
+            $if (load_i64(desc + 24) != 0) {
+                $sys_write(2, "[ERR_VM_TRAP_FROZEN] cannot mutate frozen container\n", 52);
+                $sys_exit(138);
+            }
+            $var: int64 len <- load_i64(desc + 8);
+            $if (len <= 0) {
+                $sys_write(2, "[ERR_VM_TRAP_OOB] list pop on empty list\n", 41);
+                $sys_exit(139);
+            }
+            len <- len - 1;
+            store_i64(desc + 8, len);
+            rax <- load_i64((load_i64(desc + 0) as ptr) + len * 8);
+        } $else $if (vop == 27) { rax <- load_i64((rax as ptr) + 8);
+        } $else $if (vop == 28) {
+            $var: ptr desc <- vm_pop(st) as ptr;
+            $var: int64 len <- load_i64(desc + 8);
+            $if (rax < 0 || rax >= len) {
+                $sys_write(2, "[ERR_VM_TRAP_OOB] list get out of bounds\n", 41);
+                $sys_exit(139);
+            }
+            rax <- load_i64((load_i64(desc + 0) as ptr) + rax * 8);
+        } $else $if (vop == 29) {
+            $var: int64 idx <- vm_pop(st); $var: ptr desc <- vm_pop(st) as ptr;
+            $if (load_i64(desc + 24) != 0) {
+                $sys_write(2, "[ERR_VM_TRAP_FROZEN] cannot mutate frozen container\n", 52);
+                $sys_exit(138);
+            }
+            $var: int64 len <- load_i64(desc + 8);
+            $if (idx < 0 || idx >= len) {
+                $sys_write(2, "[ERR_VM_TRAP_OOB] list set out of bounds\n", 41);
+                $sys_exit(139);
+            }
+            store_i64((load_i64(desc + 0) as ptr) + idx * 8, rax);
+        } $else $if (vop == 37) {
+            $var: ptr desc <- rax as ptr;
+            store_i64(desc + 24, 1);
+            rax <- 0;
+        } $else $if (vop == 30) {
+            $var: ptr sp <- rax as ptr;
+            $var: int64 sl <- 0;
+            $while (load_u8(sp + sl) != 0) { sl <- sl + 1; }
+            $sys_write(pay, sp, sl);
+        } $else $if (vop == 31) {
+            print_i64(pay, rax);
+        } $else $if (vop == 32) {
+            $sys_write(pay, "\n", 1);
+        } $else $if (vop == 33) {
+            $var: ptr sp <- rax as ptr;
+            $var: int64 sl <- 0;
+            $while (load_u8(sp + sl) != 0) { sl <- sl + 1; }
+            rax <- sl;
+        } $else $if (vop == 34) {
+            $var: int64 rhs <- rax; $var: int64 lhs <- vm_pop(st);
+            $if (pay == 43) { rax <- vm_f64_add(lhs, rhs); }
+            $else { rax <- vm_i64_to_f64(vm_binop(pay, vm_f64_to_i64(lhs), vm_f64_to_i64(rhs), 64, 1)); }
+        } $else $if (vop == 35) {
+            rax <- vm_f64_to_i64(rax);
+        } $else $if (vop == 36) {
+            rax <- vm_i64_to_f64(rax);
+        }
+        $var: int64 bp_pc <- sg(st, 344);
+        $if (bp_pc > 0 && (pc + 1) == bp_pc) {
+            $sys_write(1, "[VDB_HOOK_BP] pc=", 17); print_i64(1, pc);
+            $sys_write(1, " rax=", 5); print_i64(1, rax);
+            $sys_write(1, " steps=", 7); print_i64(1, steps);
+            $sys_write(1, "\n", 1);
+        }
+        pc <- pc + 1;
+    }
+
+    $if (trace >= 1) {
+        $sys_write(1, "[VETRA_TRACE] steps=", 20); print_i64(1, steps);
+        $sys_write(1, " calls=", 7); print_i64(1, ev_call);
+        $sys_write(1, " rets=", 6); print_i64(1, ev_ret);
+        $sys_write(1, " rc=", 4); print_i64(1, rax);
+        $sys_write(1, "\n", 1);
+    }
+    $ret rax;
+}
+
+$export: $all;
+

@@ -6,7 +6,8 @@ $lang: 6;
 # ============================================================================
 
 $import: ../registry::{
-    DunderError, Phase0DunderRegistry, TRIGGER_TARGET_VETRAGOT
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry, TRIGGER_TARGET_VETRAGOT,
+    DunderKernelWord64, unpack_dunder_kernel_word64
 };
 
 # ============================================================================
@@ -76,6 +77,14 @@ $struct: GotShardClone {
     bool   ring0_locked;
 }
 
+$struct: GotDeviceReplica {
+    uint16 device_id;
+    uint8  tier;
+    uint64 replica_ptr;
+    uint64 epoch;
+    bool   valid;
+}
+
 $struct: GotAeadRecoveryManifest {
     uint64 got_epoch;
     uint64 slot_count;
@@ -99,6 +108,7 @@ $struct: VetraGotKernel {
     $list[VetraGotSlot]   active_slots;
     $list[VetraGotSlot]   shadow_slots;
     $list[GotShardClone]  shard_clones;
+    $list[GotDeviceReplica] replicas;
 }
 
 $impl: VetraGotKernel {
@@ -121,7 +131,8 @@ $impl: VetraGotKernel {
                     next_origin_id:           1,
                     active_slots:             $list[VetraGotSlot]::new(),
                     shadow_slots:             $list[VetraGotSlot]::new(),
-                    shard_clones:             shards
+                    shard_clones:             shards,
+                    replicas:                 $list[GotDeviceReplica]::new()
                 });
             }
         }
@@ -285,6 +296,73 @@ $impl: VetraGotKernel {
         };
     }
 
+    $fn: register_replica($cslf, device_id: uint16, tier: uint8, replica_ptr: uint64, caller_is_ring0: bool) -> Result[bool, uint16] {
+        $if (!caller_is_ring0) {
+            $ret Result[bool, uint16]::Err(ERR_FORBIDDEN_VETRAGOT_ACCESS);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.replicas.len()) {
+            $var: GotDeviceReplica r <- $cslf.replicas[i];
+            $if (r.device_id == device_id && r.tier == tier) {
+                r.replica_ptr <- replica_ptr;
+                r.epoch <- $cslf.got_epoch;
+                r.valid <- true;
+                $cslf.replicas[i] <- r;
+                $ret Result[bool, uint16]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $cslf.replicas.push(GotDeviceReplica {
+            device_id: device_id, tier: tier, replica_ptr: replica_ptr,
+            epoch: $cslf.got_epoch, valid: true
+        });
+        $ret Result[bool, uint16]::Ok(true);
+    }
+
+    # Returns bitmask of tiers holding a valid, current-epoch replica for the device-id encoded in logical_vaddr[63:48]
+    $fn: residency_query($cslf, logical_vaddr: uint64) -> Result[uint64, uint16] {
+        $var: uint16 dev <- ((logical_vaddr >> 48) & 0xFFFF) as uint16;
+        $var: uint64 mask <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.replicas.len()) {
+            $var: GotDeviceReplica r <- $cslf.replicas[i];
+            $if (r.device_id == dev && r.valid && r.epoch == $cslf.got_epoch) {
+                mask <- mask | (1 << ((r.tier & 0x3F) as uint64));
+            }
+            i <- i + 1;
+        }
+        $ret Result[uint64, uint16]::Ok(mask);
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (!$cslf.bound) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+                }
+                $if (hdr.lifecycle_op == 0) {
+                    $ret Result[uint64, DunderError]::Ok($cslf.got_epoch);
+                }
+                $if (hdr.lifecycle_op == 1) {
+                    $match: $cslf.register_replica(((arg0 >> 48) & 0xFFFF) as uint16, (arg1 & 0xFF) as uint8, arg0 & 0xFFFF_FFFF_FFFF, true) {
+                        Result[bool, uint16]::Err(c) => { $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); },
+                        Result[bool, uint16]::Ok(_) => { $ret Result[uint64, DunderError]::Ok($cslf.replicas.len()); }
+                    }
+                }
+                $if (hdr.lifecycle_op == 2) {
+                    $match: $cslf.residency_query(arg0) {
+                        Result[uint64, uint16]::Err(c) => { $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER); },
+                        Result[uint64, uint16]::Ok(m) => { $ret Result[uint64, DunderError]::Ok(m); }
+                    }
+                }
+                $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+            }
+        }
+    }
+
     $fn: trigger_target_mask($cslf) -> uint8 {
         $ret TRIGGER_TARGET_VETRAGOT;
     }
@@ -311,3 +389,4 @@ $stmac: vetragot_epoch_fsm {
     $state_got_tmr_fault_recovery   -> $state_got_locked_active        : tmr_vote_repaired();
 }
 
+$export: $all;

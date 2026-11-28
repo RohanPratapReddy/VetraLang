@@ -1,0 +1,65 @@
+$lang: 6;
+/? Stage-1 (v0.0.1) L1 Smoke Test:
+   Exercises $enum, $match, top-level $const, as casts, // comments,
+   block comments, load_u32/store_u32, $struct, $cls/$mtd, <&r/>&r.
+   Expected exit code: 42
+?/
+
+$const: int64 BASE_OFFSET <- 10;
+
+$enum: OpKind : uint8 {
+    Add = 1,
+    Mul = 2
+}
+
+$struct: Pair {
+    int64 a;
+    int64 b;
+}
+
+$cls: Accum {
+    $var: int64 total;
+
+    $mtd: add_val(int64 x) -> void {
+        $cslf.total <- $cslf.total + x;
+    }
+
+    $mtd: get_total() -> int64 {
+        $ret $cslf.total;
+    }
+}
+
+$fn: apply_op(OpKind k, int64 x, int64 y) -> int64 {
+    $var: int64 res <- 0;
+    $match: k {
+        OpKind::Add => { res <- x + y; },
+        OpKind::Mul => { res <- x * y; },
+        _ => { res <- 0; }
+    }
+    $ret res;
+}
+
+$fn: main() -> int64 {
+    // 1. $enum + $match + top-level $const
+    $var: int64 m1 <- apply_op(OpKind::Add, 4, 6);    # 10
+    $var: int64 m2 <- apply_op(OpKind::Mul, 2, 5);    # 10
+
+    // 2. Postfix `as` cast + bit rotation (<&r)
+    $var: uint8 b <- (0x181 as uint8);                # 0x81
+    $var: uint8 rl <- b <&r 1;                        # 0x03 = 3
+
+    // 3. $sys_mmap + load_u32/store_u32
+    $var: ptr buf <- $sys_mmap(4096);
+    store_u32(buf, 9);
+    $var: int64 u32_v <- load_u32(buf) as int64;      # 9
+
+    // 4. $cls / $mtd + $struct
+    $var: Accum acc;
+    acc.total <- BASE_OFFSET;                         # 10
+    acc.add_val(m1 + m2 - u32_v - rl + 2);            # 10 + (20 - 9 - 3 + 2) = 20
+
+    $var: Pair p;
+    p.a <- 22;
+    p.b <- acc.get_total();                           # 20
+    $ret p.a + p.b;                                   # 42
+}
