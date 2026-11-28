@@ -20,7 +20,7 @@ total_opcodes = 5005
 @row: 0x00 | 0 | System / Internal | Error Band & Diagnostics Registry | 7B / 56b (fixed) | 56-bit space (24b ns + 32b code) | MSB classifier 0x00 routes bits[55:0] as 56-bit Error Band [namespace:24 \| local_code:32] (err.vrg): ns=0 classic E0001–E65535, ns=1 std overflow, ns=2 non-std, ns=3 user local, ns=4..16777214 registrar packages, ns=16777215 (0xFFFFFF) examples. Ex: 0x00_000000_0000206D (E8301), 0x00_000001_370394C0 (E1-923000000).
 @row: 0x01 | 1 | System / Internal | Signals, Syscalls, SIGTERM & Interrupts | 4B (fixed) + 3B Fast-Ctrl | 8 bands + O(1) wave/batch (n >> 10,000) | MSB 0x01: 3B Ring-0<->3 fast-control header (bits[55:32]: CTRL_MASK[__pipeline__\|__vetragot__\|__vctrl__], RING_DIR, LANE_PRIO, SYNC_GATE, EVENT_CLASS, EXEC_MODE[single\|serial\|parallel\|wave], CTRL_ACTION, BATCH_SCALE_LOG2 2^0..2^30/desc, EPOCH_TAG) + 4B band/descriptor payload (bits[31:0]). ~1–10 CPU/GPU cycles O(1) control over n >> 10,000 async tasks. Ex: 0x01_E224A0_0001000F (SIGTERM parallel 16K drain).
 @row: 0x02 | 2 | System / Internal | $vmem Control | 4B (fixed) + 3B $vmem Hdr | 6 tiers + 16 ops + PKEY/GOT epoch | MSB 0x02: 3B $vmem header (TIER_ID, VMEM_OP, SYNC_GATE, RESIDENCY_STATE, POLICY_FLAGS, ADDR_MODE, PKEY_DOMAIN, GOT_EPOCH_LOW4) + 4B [tenant:12 \| extent_or_slab:20] ID.
-@row: 0x03 | 3 | System / Internal | Dunder Objects & Kernels Registry | 4B (fixed) + 3B Registry Hdr | 70 Phase-0 __xxx__ dunders + CPU/GPU/TPU/VSEAL kernels | MSB 0x03: 3B registry header (OBJ_KIND, LIFECYCLE_OP, PRIV_SCOPE, WIDTH_OR_ARCH, DET_SEAL, EXEC_CLASS, DOMAIN_BANK, ABI_REV) + 4B dunder ID (0x0000..0xFFFF) or [module:16 \| kernel_uid:16].
+@row: 0x03 | 3 | System / Internal | Dunder Objects & Kernels Registry | 4B (fixed) + 3B Registry Hdr | 108 Phase-0 __xxx__ dunders (71 core + 37 extended across 16 banks 0x0..0xF) + CPU/GPU/TPU/VSEAL kernels | MSB 0x03: 3B registry header (OBJ_KIND, LIFECYCLE_OP, PRIV_SCOPE, WIDTH_OR_ARCH, DET_SEAL, EXEC_CLASS, DOMAIN_BANK, ABI_REV) + 4B dunder ID (0x0000..0xFFFF) or [module:16 \| kernel_uid:16].
 @row: 0x04 | 4 | System / Internal | Translational Engine (Polyglot) | 4B (fixed) + 3B Polyglot Hdr | 18 CPU + 14 GPU langs (Forward <-> VBF/DCVBF/Native & Reverse Compile/Exec) | MSB 0x04: 3B translational header (DIRECTION[fwd_vbf\|fwd_native\|rev_src\|rev_compile_exec], INTERMEDIATE_FMT, TRANSLATE_MODE A..D, FIDELITY_TRUST, LANG_ID 0..63, PIPELINE_STAGE, TARGET_ARCH, OPT_CACHE_FLAGS) + 4B [provider/block:16 \| unit/fn:16].
 @row: 0x05–0x1F | 5–31 | System Reserved (Internal) | System & Language Internal Commands | 4B (fixed) | 27 reserved slots | Strictly reserved for VM boot, stack/frame, GC/tier interrupts, P0 engine gates & loader intrinsics. Workbook opcode numbering starts at 0x20.
 @row: 0x20 | 32 | System / Internal | Core Language, ALU, Control & Containers | 4B (fixed) | 4 sub-domains (1,074 entries) | 0x0000 Operational Bytecodes (316), 0x0001 Bitwise & Conditionals (246), 0x0002 Containers (192), 0x0003 Lang, OOP, Modules & FSM (320). Ex: 0x20000000_00000000 ($add), 0x20000000_000200A0 ($piecewise).
@@ -5521,3 +5521,115 @@ kind = constant
 @row: 0x24000000000000CD | 0x24 | 0x0000 | 0x00CD | 0 | 1 | 0x0001 | Exp Base-Change & Extended SI/Info Multipliers | $conv_mmhg_pa | 1 mmHg = 133.322387415 Pa |  |  |  | Conventional millimeter of mercury to SI Pascals.
 @row: 0x24000000000000CE | 0x24 | 0x0000 | 0x00CE | 0 | 1 | 0x0001 | Exp Base-Change & Extended SI/Info Multipliers | $conv_kcal_mol_j | 1 kcal/mol = 4184 J/mol |  |  |  | Thermochemical kilocalorie per mole to SI J/mol.
 @row: 0x24000000000000CF | 0x24 | 0x0000 | 0x00CF | 0 | 1 | 0x0001 | Exp Base-Change & Extended SI/Info Multipliers | $conv_ev_k | 1 eV/k_B = 11604.51812 K |  |  |  | Electronvolt-to-Kelvin thermal energy conversion factor.
+
+[dunder_registry]
+# 108 Phase-0 __xxx__ dunders (71 core + 37 extended engine) across 16 domain banks 0x0..0xF; MSB 0x03 canonical words
+# @row: dunder_id_hex | bank_hex | name | inner_len | width_bits | priv_scope | mandatory | trigger_mask | canonical_word64
+@row: 0x0001 | 0x0 | __comp_opt__ | 8 | 128 | Phase0Config | false | 0x00 | 0x0300050100000001
+@row: 0x0002 | 0x0 | __comp_isa__ | 8 | 128 | Phase0Config | false | 0x00 | 0x0300050100000002
+@row: 0x0003 | 0x0 | __comp_passes__ | 11 | 128 | Phase0Config | false | 0x00 | 0x0300050100000003
+@row: 0x0004 | 0x0 | __comp_gates__ | 10 | 128 | Phase0Config | false | 0x00 | 0x0300050100000004
+@row: 0x0005 | 0x0 | __par_dep__ | 7 | 128 | Phase0Config | false | 0x00 | 0x0300050100000005
+@row: 0x0006 | 0x0 | __dep_delta__ | 9 | 128 | Phase0Config | false | 0x00 | 0x0300050100000006
+@row: 0x0007 | 0x0 | __comp_pass_schedule__ | 18 | 256 | Phase0Config | false | 0x00 | 0x0300250100000007
+@row: 0x0008 | 0x0 | __comp_ir_lowering_flags__ | 22 | 256 | Phase0Config | false | 0x00 | 0x0300250100000008
+@row: 0x0009 | 0x0 | __comp_target_isa_vector_extension_override__ | 41 | 512 | Phase0Config | false | 0x00 | 0x0300450100000009
+@row: 0x0101 | 0x1 | __exec_sched__ | 10 | 128 | EngineOnly | false | 0x00 | 0x0302051100000101
+@row: 0x0102 | 0x1 | __exec_steal__ | 10 | 128 | EngineOnly | false | 0x00 | 0x0302051100000102
+@row: 0x0103 | 0x1 | __pipeline__ | 8 | 128 | Ring0Sealed | true | 0x08 | 0x0301051100000103
+@row: 0x0104 | 0x1 | __vctrl__ | 5 | 128 | Ring0Sealed | false | 0x02 | 0x0301051100000104
+@row: 0x0201 | 0x2 | __tc_rings__ | 8 | 128 | EngineOnly | false | 0x00 | 0x0302052100000201
+@row: 0x0202 | 0x2 | __tc_ring_topology_table__ | 22 | 256 | EngineOnly | false | 0x00 | 0x0302252100000202
+@row: 0x0301 | 0x3 | __hw_pu_map__ | 9 | 128 | HardwareRoot | false | 0x00 | 0x0303053100000301
+@row: 0x0401 | 0x4 | __vm_tierup__ | 9 | 128 | EngineOnly | false | 0x00 | 0x0302054100000401
+@row: 0x0402 | 0x4 | __vm_icache__ | 9 | 128 | EngineOnly | false | 0x00 | 0x0302054100000402
+@row: 0x0403 | 0x4 | __vm_osr_map__ | 10 | 128 | EngineOnly | false | 0x00 | 0x0302054100000403
+@row: 0x0501 | 0x5 | __dbg_ttd__ | 7 | 128 | EngineOnly | false | 0x00 | 0x0302055100000501
+@row: 0x0502 | 0x5 | __dbg_dwarf__ | 9 | 128 | Phase0Config | false | 0x00 | 0x0300055100000502
+@row: 0x0503 | 0x5 | __dbg_watch__ | 9 | 128 | EngineOnly | false | 0x00 | 0x0302055100000503
+@row: 0x0601 | 0x6 | __vmem_tiers__ | 10 | 128 | EngineOnly | false | 0x00 | 0x0302056100000601
+@row: 0x0602 | 0x6 | __vmem_addrs__ | 10 | 128 | EngineOnly | false | 0x00 | 0x0302056100000602
+@row: 0x0603 | 0x6 | __vmem_slabs__ | 10 | 128 | EngineOnly | false | 0x00 | 0x0302056100000603
+@row: 0x0604 | 0x6 | __vmem_numa__ | 9 | 128 | EngineOnly | false | 0x00 | 0x0302056100000604
+@row: 0x0605 | 0x6 | __vmem_dfrag__ | 10 | 128 | EngineOnly | false | 0x00 | 0x0302056100000605
+@row: 0x0606 | 0x6 | __vmem_addr_partition_map__ | 23 | 256 | EngineOnly | false | 0x00 | 0x0302256100000606
+@row: 0x0607 | 0x6 | __vmem_tier5_nvme_direct_io_partition_table__ | 41 | 512 | HardwareRoot | false | 0x00 | 0x0303456100000607
+@row: 0x0608 | 0x6 | __stackpointer__ | 12 | 128 | Ring0Sealed | false | 0x00 | 0x0301056100000608
+@row: 0x0609 | 0x6 | __addr_trans_table__ | 16 | 256 | Ring0Sealed | false | 0x00 | 0x0301256100000609
+@row: 0x060A | 0x6 | __addr_ref_table__ | 14 | 256 | Ring0Sealed | false | 0x00 | 0x030125610000060A
+@row: 0x060B | 0x6 | __vetragot__ | 8 | 128 | Ring0Sealed | false | 0x04 | 0x030105610000060B
+@row: 0x0701 | 0x7 | __ag_mode__ | 7 | 128 | Phase0Config | false | 0x00 | 0x0300057100000701
+@row: 0x0702 | 0x7 | __ag_clip__ | 7 | 128 | Phase0Config | false | 0x00 | 0x0300057100000702
+@row: 0x0703 | 0x7 | __ag_ckpt__ | 7 | 128 | Phase0Config | false | 0x00 | 0x0300057100000703
+@row: 0x0704 | 0x7 | __autograd_dni__ | 12 | 128 | Phase0Config | false | 0x00 | 0x0300057100000704
+@row: 0x0705 | 0x7 | __autograd_ff__ | 11 | 128 | Phase0Config | false | 0x00 | 0x0300057100000705
+@row: 0x0706 | 0x7 | __autograd_jit__ | 12 | 128 | EngineOnly | false | 0x00 | 0x0302057100000706
+@row: 0x0707 | 0x7 | __autograd_preg_slot_map__ | 22 | 256 | EngineOnly | false | 0x00 | 0x0302257100000707
+@row: 0x0708 | 0x7 | __autograd_jit_kernel_table__ | 25 | 256 | EngineOnly | false | 0x00 | 0x0302257100000708
+@row: 0x0801 | 0x8 | __nete_io__ | 7 | 128 | EngineOnly | false | 0x00 | 0x0302058100000801
+@row: 0x0802 | 0x8 | __nete_slab__ | 9 | 128 | EngineOnly | false | 0x00 | 0x0302058100000802
+@row: 0x0803 | 0x8 | __nete_h2__ | 7 | 128 | Phase0Config | false | 0x00 | 0x0300058100000803
+@row: 0x0804 | 0x8 | __nete_tls__ | 8 | 128 | Ring0Sealed | false | 0x00 | 0x0301058100000804
+@row: 0x0805 | 0x8 | __nete_jit__ | 8 | 128 | EngineOnly | false | 0x00 | 0x0302058100000805
+@row: 0x0806 | 0x8 | __nete_dom__ | 8 | 128 | EngineOnly | false | 0x00 | 0x0302058100000806
+@row: 0x0807 | 0x8 | __nete_vmem_ring_map__ | 18 | 256 | EngineOnly | false | 0x00 | 0x0302258100000807
+@row: 0x0808 | 0x8 | __nete_jit_parser_table__ | 21 | 256 | EngineOnly | false | 0x00 | 0x0302258100000808
+@row: 0x0901 | 0x9 | __dbe_bpool__ | 9 | 128 | EngineOnly | false | 0x00 | 0x0302059100000901
+@row: 0x0902 | 0x9 | __dbe_wal__ | 7 | 128 | EngineOnly | false | 0x00 | 0x0302059100000902
+@row: 0x0903 | 0x9 | __dbe_idx__ | 7 | 128 | Phase0Config | false | 0x00 | 0x0300059100000903
+@row: 0x0904 | 0x9 | __dbe_mvcc__ | 8 | 128 | EngineOnly | false | 0x00 | 0x0302059100000904
+@row: 0x0905 | 0x9 | __dbe_jit__ | 7 | 128 | EngineOnly | false | 0x00 | 0x0302059100000905
+@row: 0x0906 | 0x9 | __dbe_uow__ | 7 | 128 | Phase0Config | false | 0x00 | 0x0300059100000906
+@row: 0x0907 | 0x9 | __dbe_vmem_tier_layout__ | 20 | 256 | EngineOnly | false | 0x00 | 0x0302259100000907
+@row: 0x0908 | 0x9 | __dbe_jit_plan_cache__ | 18 | 256 | EngineOnly | false | 0x00 | 0x0302259100000908
+@row: 0x0A01 | 0xA | __mk_jobs__ | 7 | 128 | Phase0Config | false | 0x00 | 0x030005A100000A01
+@row: 0x0A02 | 0xA | __mk_arch__ | 7 | 128 | Phase0Config | false | 0x00 | 0x030005A100000A02
+@row: 0x0A03 | 0xA | __mk_prof__ | 7 | 128 | Phase0Config | false | 0x00 | 0x030005A100000A03
+@row: 0x0A04 | 0xA | __mk_hash__ | 7 | 128 | Phase0Config | false | 0x00 | 0x030005A100000A04
+@row: 0x0A05 | 0xA | __mk_cache__ | 8 | 128 | Phase0Config | false | 0x00 | 0x030005A100000A05
+@row: 0x0A06 | 0xA | __mk_vmem__ | 7 | 128 | Phase0Config | false | 0x00 | 0x030005A100000A06
+@row: 0x0A07 | 0xA | __mk_ecc__ | 6 | 128 | Phase0Config | false | 0x00 | 0x030005A100000A07
+@row: 0x0A08 | 0xA | __mk_strict__ | 9 | 128 | Phase0Config | false | 0x00 | 0x030005A100000A08
+@row: 0x0A09 | 0xA | __mk_default_target__ | 17 | 256 | Phase0Config | false | 0x00 | 0x030025A100000A09
+@row: 0x0A0A | 0xA | __mk_shell_sandbox__ | 16 | 256 | Phase0Config | false | 0x00 | 0x030025A100000A0A
+@row: 0x0A0B | 0xA | __mk_artifact_dir__ | 15 | 256 | Phase0Config | false | 0x00 | 0x030025A100000A0B
+@row: 0x0A0C | 0xA | __mk_phase0_pass_env__ | 18 | 256 | Phase0Config | false | 0x00 | 0x030025A100000A0C
+@row: 0x0A0D | 0xA | __mk_vmem_build_tier_policy_descriptor__ | 36 | 512 | Phase0Config | false | 0x00 | 0x030045A100000A0D
+@row: 0x0A0E | 0xA | __mk_cross_target_toolchain_matrix_map__ | 36 | 512 | Phase0Config | false | 0x00 | 0x030045A100000A0E
+@row: 0x0B01 | 0xB | __agce_lcel_jit__ | 13 | 256 | EngineOnly | false | 0x00 | 0x030225B100000B01
+@row: 0x0B02 | 0xB | __agce_pregel_bsp__ | 15 | 256 | EngineOnly | false | 0x00 | 0x030225B100000B02
+@row: 0x0B03 | 0xB | __agce_ckpt_cow_vmem__ | 18 | 256 | EngineOnly | false | 0x00 | 0x030225B100000B03
+@row: 0x0B04 | 0xB | __agce_tool_sandbox__ | 17 | 256 | EngineOnly | false | 0x00 | 0x030225B100000B04
+@row: 0x0B05 | 0xB | __agce_rag_hnsw_rrf__ | 17 | 256 | EngineOnly | false | 0x00 | 0x030225B100000B05
+@row: 0x0B06 | 0xB | __agce_stream_mux__ | 15 | 256 | EngineOnly | false | 0x00 | 0x030225B100000B06
+@row: 0x0B07 | 0xB | __agce_interrupt_gate__ | 19 | 256 | EngineOnly | false | 0x00 | 0x030225B100000B07
+@row: 0x0B08 | 0xB | __agce_swarm_router__ | 17 | 256 | EngineOnly | false | 0x00 | 0x030225B100000B08
+@row: 0x0C01 | 0xC | __cachee_l1_memo_arena__ | 20 | 256 | EngineOnly | false | 0x00 | 0x030225C100000C01
+@row: 0x0C02 | 0xC | __cachee_evict_policy__ | 19 | 256 | EngineOnly | false | 0x00 | 0x030225C100000C02
+@row: 0x0C03 | 0xC | __cachee_disk_shards__ | 18 | 256 | EngineOnly | false | 0x00 | 0x030225C100000C03
+@row: 0x0C04 | 0xC | __cachee_dist_wire__ | 16 | 256 | EngineOnly | false | 0x00 | 0x030225C100000C04
+@row: 0x0C05 | 0xC | __cachee_state_paged_vram__ | 23 | 256 | EngineOnly | false | 0x00 | 0x030225C100000C05
+@row: 0x0C06 | 0xC | __cachee_state_quant_mode__ | 23 | 256 | EngineOnly | false | 0x00 | 0x030225C100000C06
+@row: 0x0C07 | 0xC | __cachee_state_offload_dma__ | 24 | 256 | EngineOnly | false | 0x00 | 0x030225C100000C07
+@row: 0x0C08 | 0xC | __cachee_rope_guard__ | 17 | 256 | EngineOnly | false | 0x00 | 0x030225C100000C08
+@row: 0x0D01 | 0xD | __dsae_slab_pool__ | 14 | 256 | EngineOnly | false | 0x00 | 0x030225D100000D01
+@row: 0x0D02 | 0xD | __dsae_simd_isa__ | 13 | 256 | EngineOnly | false | 0x00 | 0x030225D100000D02
+@row: 0x0D03 | 0xD | __dsae_hash_seed__ | 14 | 256 | EngineOnly | false | 0x00 | 0x030225D100000D03
+@row: 0x0D04 | 0xD | __dsae_sort_net__ | 13 | 256 | EngineOnly | false | 0x00 | 0x030225D100000D04
+@row: 0x0D05 | 0xD | __dsae_graph_csr__ | 14 | 256 | EngineOnly | false | 0x00 | 0x030225D100000D05
+@row: 0x0D06 | 0xD | __dsae_dp_arena__ | 13 | 256 | EngineOnly | false | 0x00 | 0x030225D100000D06
+@row: 0x0D07 | 0xD | __dsae_vmem_tier_layout__ | 21 | 256 | EngineOnly | false | 0x00 | 0x030225D100000D07
+@row: 0x0D08 | 0xD | __dsae_work_steal_pool__ | 20 | 256 | EngineOnly | false | 0x00 | 0x030225D100000D08
+@row: 0x0E01 | 0xE | __maoe_graph_pregel__ | 17 | 256 | EngineOnly | false | 0x00 | 0x030225E100000E01
+@row: 0x0E02 | 0xE | __maoe_interleaved_think__ | 22 | 256 | EngineOnly | false | 0x00 | 0x030225E100000E02
+@row: 0x0E03 | 0xE | __maoe_rewoo_dag_wave__ | 19 | 256 | EngineOnly | false | 0x00 | 0x030225E100000E03
+@row: 0x0E04 | 0xE | __maoe_codeact_sandbox__ | 20 | 256 | EngineOnly | false | 0x00 | 0x030225E100000E04
+@row: 0x0E05 | 0xE | __maoe_actor_handoff__ | 18 | 256 | EngineOnly | false | 0x00 | 0x030225E100000E05
+@row: 0x0E06 | 0xE | __maoe_hybrid_skeleton__ | 20 | 256 | EngineOnly | false | 0x00 | 0x030225E100000E06
+@row: 0x0F01 | 0xF | __engine_id__ | 9 | 128 | EngineOnly | false | 0x00 | 0x030205F100000F01
+@row: 0x0F02 | 0xF | __engine_version__ | 14 | 256 | EngineOnly | false | 0x00 | 0x030225F100000F02
+@row: 0x0F03 | 0xF | __hardware_targets__ | 16 | 256 | EngineOnly | false | 0x00 | 0x030225F100000F03
+@row: 0x0F04 | 0xF | __memory_tiers__ | 12 | 128 | EngineOnly | false | 0x00 | 0x030205F100000F04
+@row: 0x0F05 | 0xF | __init_engine__ | 11 | 128 | EngineOnly | false | 0x00 | 0x030205F100000F05
+@row: 0x0F06 | 0xF | __shutdown_engine__ | 15 | 256 | EngineOnly | false | 0x00 | 0x030225F100000F06
+@row: 0x0F07 | 0xF | __dispatch_kernel__ | 15 | 256 | EngineOnly | false | 0x00 | 0x030225F100000F07
