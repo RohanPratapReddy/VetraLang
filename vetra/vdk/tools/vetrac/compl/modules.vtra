@@ -202,6 +202,14 @@ $fn: import_fallback(ptr cx, ptr importer, ptr rel, int64 rel_len) -> int64 {
         store_u8(cand + plen + rl + 5, 0);
         $var: int64 r <- mod_load(cx, cand);
         $if (r >= 0) { $ret r; }
+        # a directory names its facade file vpi.vtra
+        $var: ptr cand2 <- arena_alloc(cx, plen + rl + 16);
+        $if (plen > 0) { mem_copy(cand2, importer, plen); }
+        mem_copy(cand2 + plen, rel + s, rl);
+        mem_copy(cand2 + plen + rl, "/vpi.vtra", 9);
+        store_u8(cand2 + plen + rl + 9, 0);
+        r <- mod_load(cx, cand2);
+        $if (r >= 0) { $ret r; }
         $if (pos < 0) { $break; }
         pos <- pos - 1;
         $while (pos >= 0 && load_u8(importer + pos) != 47) { pos <- pos - 1; }

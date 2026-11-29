@@ -592,7 +592,30 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
 $fn: load_type(int64 kind) -> int64 { $ret kind - 100; }
 
 # value-type shorthand names for load_/store_: the audit's names are u8 u16 u32 u64 i8 i16 i32 i64 (ty_lookup knows them)
+# the declared default of parameter j (0 when none): evaluated where the function was declared, the register goes to out[j]
+$fn: default_arg(ptr cx, ptr fr, int64 pj, int64 want, ptr out, int64 j) -> bool {
+    $var: int64 blob <- fn_pdef(fr, pj);
+    $if (blob == 0) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: int64 home <- rd(cx, P_MOD);
+    mod_select(cx, rd(fr, 128));
+    lex_restore(cx, blob as ptr);
+    parse_expr_want(cx, want);
+    $var: bool ok <- false;
+    $if (rd(cx, P_T) != T_ERR && coerce(cx, want)) {
+        $if (ty_is_aggr(cx, want)) { wr(out, j * 8, agg_copy(cx)); } $else { wr(out, j * 8, mat(cx)); }
+        ok <- true;
+    }
+    lex_restore(cx, sv);
+    mod_select(cx, home);
+    $ret ok;
+}
+
 $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
+    $var: ptr afr <- rd(cx, P_ARGFN) as ptr;
+    $var: int64 askip <- rd(cx, P_ARGSKIP);
+    wr(cx, P_ARGFN, 0);
     # parses "( e, e, ... )" with n parameters whose types are in types[0..n); the register of each argument goes to out[i]
     $var: int64 i <- 0;
     $var: int64 bad <- 0;
@@ -610,6 +633,12 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
         }
     }
     $if (!expect_op(cx, op1(41), ")")) { $ret 0 - 1; }
+    $if (i < n && afr as int64 != 0) {
+        $while (i < n && fn_pdef(afr, askip + i) != 0) {
+            $if (!default_arg(cx, afr, askip + i, rd(types, i * 8), out, i)) { bad <- 1; }
+            i <- i + 1;
+        }
+    }
     $if (i != n) { diag_emit(cx, E_ARG_COUNT, rd(cx, L_START), 0); $ret 0 - 1; }
     $if (bad == 1) { $ret 0 - 1; }
     $ret n;
@@ -697,6 +726,7 @@ $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
         wr(regs, 0, vir_def(cx, VO_CONST | (T_PTR <&s 8), T_PTR, 0, 0, 0));
     }
     $if (recv != 0 && rd(fr, 120) == 0) { diag_emit(cx, E_ARG_COUNT, at, "this function has no receiver"); skip_group(cx); p_err(cx); $ret; }
+    wr(cx, P_ARGFN, fr as int64); wr(cx, P_ARGSKIP, skip);
     $if (parse_args(cx, np - skip, types + skip * 8, regs + skip * 8) < 0) { p_err(cx); $ret; }
     wr(cx, V_SRCOFF, at);
     $var: int64 rty <- rd(fr, 16);

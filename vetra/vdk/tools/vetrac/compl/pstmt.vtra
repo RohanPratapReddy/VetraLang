@@ -530,6 +530,8 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
         wr(types, 0, ty_ref(cx, impl_t, 1)); wr(names, 0, "$cslf" as int64); wr(names, 8, 5);
         n <- 1; has_recv <- 1;
     }
+    $var: ptr pdefs <- rd(cx, P_PDEFS) as ptr;
+    mem_zero(pdefs, MAX_PARAMS * 8);
     expect_op(cx, op1(40), "(");
     $if (!tok_is_op(cx, op1(41))) {
         $loop {
@@ -546,9 +548,25 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
             }
             $if (!parse_field_type_name(cx, tmp)) { $break; }
             $var: int64 ty <- rd(tmp, 0);
+            $var: int64 pblob <- 0;
+            $if (tok_is_op(cx, op1(61))) {
+                lex_next(cx);
+                $var: ptr bb <- perm_alloc(cx, LEX_SAVE_BYTES);
+                lex_save(cx, bb);
+                pblob <- bb as int64;
+                $var: int64 dd <- 0;
+                $loop {
+                    $if (rd(cx, L_KIND) == K_EOF) { $break; }
+                    $if (dd == 0 && (tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41)))) { $break; }
+                    $if (tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(123))) { dd <- dd + 1; }
+                    $if (tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(125))) { dd <- dd - 1; }
+                    lex_next(cx);
+                }
+            }
             $if (n >= MAX_PARAMS) { diag_emit(cx, E_TOO_MANY_PARAMS, rd(cx, L_START), 0); }
             $else {
                 wr(types, n * 8, ty); wr(names, n * 16, rd(tmp, 8)); wr(names, n * 16 + 8, rd(tmp, 16));
+                wr(pdefs, n * 8, pblob);
                 n <- n + 1;
             }
             $if (!accept_op(cx, op1(44))) { $break; }
@@ -567,7 +585,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
         $var: ptr ir <- fn_rec(cx, forced);
         wr(ir, 16, rty); wr(ir, 24, n); wr(ir, 112, sret); wr(ir, 120, has_recv);
         $var: int64 q <- 0;
-        $while (q < n) { fn_set_ptype(cx, ir, q, rd(types, q * 8)); q <- q + 1; }
+        $while (q < n) { fn_set_ptype(cx, ir, q, rd(types, q * 8)); fn_set_pdef(cx, ir, q, rd(pdefs, q * 8)); q <- q + 1; }
         $ret forced;
     }
     $if (forced >= 0) { $ret forced; }
@@ -577,7 +595,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
         $var: ptr fr <- fn_rec(cx, fi);
         wr(fr, 16, rty); wr(fr, 24, n); wr(fr, 112, sret); wr(fr, 120, has_recv);
         $var: int64 k <- 0;
-        $while (k < n) { fn_set_ptype(cx, fr, k, rd(types, k * 8)); k <- k + 1; }
+        $while (k < n) { fn_set_ptype(cx, fr, k, rd(types, k * 8)); fn_set_pdef(cx, fr, k, rd(pdefs, k * 8)); k <- k + 1; }
         $ret fi;
     }
     $if (fi < 0) { fi <- fn_add(cx, np, nl, at); }

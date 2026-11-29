@@ -12,7 +12,7 @@ $const: int64 MAX_FNS <- 8192;
 $const: int64 MAX_CONSTS <- 65536;
 $const: int64 MAX_LOCALS <- 4096;
 $const: int64 MAX_SLOTS <- 8192;
-$const: int64 FN_REC <- 208;
+$const: int64 FN_REC <- 216;
 $const: int64 MAX_PARAMS <- 24;
 $const: int64 CONST_REC <- 64;
 $const: int64 Y_GSIZE <- 1704;
@@ -186,4 +186,15 @@ $fn: reloc_add(ptr cx, int64 at, int64 target) -> void {
     $if (n >= RELOC_CAP) { fatal(cx, "too many data relocations", 25); }
     wr(rd(cx, Y_RELOC) as ptr, n * 16, at); wr(rd(cx, Y_RELOC) as ptr, n * 16 + 8, target);
     wr(cx, Y_NRELOC, n + 1);
+}
+
+# default values of parameters: a lexer position per parameter (0 when there is none), kept in a persistent array at record offset 208
+$fn: fn_pdef(ptr fr, int64 k) -> int64 {
+    $if (rd(fr, 208) == 0) { $ret 0; }
+    $ret rd(rd(fr, 208) as ptr, k * 8);
+}
+$fn: fn_set_pdef(ptr cx, ptr fr, int64 k, int64 blob) -> void {
+    $if (blob == 0 && rd(fr, 208) == 0) { $ret; }
+    $if (rd(fr, 208) == 0) { wr(fr, 208, perm_alloc(cx, MAX_PARAMS * 8) as int64); }
+    wr(rd(fr, 208) as ptr, k * 8, blob);
 }
