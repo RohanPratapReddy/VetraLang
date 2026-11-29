@@ -200,10 +200,13 @@ $fn: ty_complete(ptr cx, int64 t) -> void {
     wr(rec, 72, 1);
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
+    $var: int64 home <- rd(cx, P_MOD);
+    mod_select(cx, rd(rec, 80));
     wr(cx, L_POS, rd(rec, 64)); wr(cx, L_DEPTH, 0); wr(cx, L_LASTK, K_SEMI); wr(cx, L_LASTCONT, 0);
     lex_next(cx);
     $if (rd(rec, 0) == TK_STRUCT) { complete_struct(cx, t); } $else { complete_enum(cx, t); }
     lex_restore(cx, sv);
+    mod_select(cx, home);
     wr(rec, 72, 2);
 }
 
@@ -214,7 +217,7 @@ $fn: declare_type(ptr cx, int64 kind) -> void {
     $var: int64 nl <- tok_len(cx);
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
-    $var: int64 prev <- ty_find_named(cx, np, nl);
+    $var: int64 prev <- ty_find_mod(cx, np, nl, rd(cx, P_MOD));
     $if (prev >= 0) { diag_emit(cx, E_DUPLICATE, at, "type"); $ret; }
     $var: int64 id <- ty_new(cx, kind, np, nl);
     wr(ty_rec(cx, id), 64, rd(cx, L_START));

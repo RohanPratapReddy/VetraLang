@@ -313,6 +313,12 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$break")) { stmt_jump(cx, 1); $ret; }
         $if (name_is(p, n, "$continue")) { stmt_jump(cx, 0); $ret; }
         $if (intrinsic_kind(p, n) != 0) { parse_expr(cx); end_stmt(cx); $ret; }
+        $if (name_is(p, n, "$cslf")) {
+            parse_expr(cx);
+            $if (tok_is_op(cx, op2(60, 45))) { stmt_store(cx); $ret; }
+            $if (rd(cx, P_T) == T_ERR) { sync_stmt(cx); }
+            end_stmt(cx); $ret;
+        }
         diag_emit(cx, E_BAD_STATEMENT, at, "unknown $word");
         sync_stmt(cx); end_stmt(cx); $ret;
     }
@@ -366,14 +372,27 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     $var: int64 nl <- tok_len(cx);
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
+    $var: int64 impl_t <- rd(cx, P_IMPL);
+    $if (impl_t >= 0) { np <- mangle_member(cx, impl_t, np, nl); nl <- rd(cx, P_MANGLED_LEN); }
     $var: ptr types <- rd(cx, P_PTYPES) as ptr;
     $var: ptr names <- rd(cx, P_PNAMES) as ptr;
     $var: ptr tmp <- arena_alloc(cx, 32);
     $var: int64 n <- 0;
+    $var: int64 has_recv <- 0;
     expect_op(cx, op1(40), "(");
     $if (!tok_is_op(cx, op1(41))) {
         $loop {
             skip_attrs(cx);
+            $if (at_word(cx, "$cslf")) {
+                $if (impl_t < 0 || n != 0) { diag_emit(cx, E_BAD_STATEMENT, rd(cx, L_START), "$cslf outside an impl or not first"); }
+                $else {
+                    wr(types, 0, ty_ref(cx, impl_t, 1)); wr(names, 0, tok_ptr(cx) as int64); wr(names, 8, tok_len(cx));
+                    n <- 1; has_recv <- 1;
+                }
+                lex_next(cx);
+                $if (!accept_op(cx, op1(44))) { $break; }
+                $continue;
+            }
             $if (!parse_field_type_name(cx, tmp)) { $break; }
             $var: int64 ty <- rd(tmp, 0);
             $if (n >= 6) { diag_emit(cx, E_TOO_MANY_PARAMS, rd(cx, L_START), 0); }
@@ -392,12 +411,12 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     $if (rty != T_ERR && ty_is_aggr(cx, rty)) { sret <- 1; ty_need(cx, rty, at); }
     wr(cx, P_SRET, sret);
     $if (n + sret > 6) { diag_emit(cx, E_TOO_MANY_PARAMS, at, "a returned struct takes one of the six"); }
-    $var: int64 fi <- fn_find(cx, np, nl);
+    $var: int64 fi <- fn_find_mod(cx, np, nl, rd(cx, P_MOD));
     $if (register == 1) {
         $if (fi >= 0) { $ret fi; }
         fi <- fn_add(cx, np, nl, at);
         $var: ptr fr <- fn_rec(cx, fi);
-        wr(fr, 16, rty); wr(fr, 24, n); wr(fr, 112, sret);
+        wr(fr, 16, rty); wr(fr, 24, n); wr(fr, 112, sret); wr(fr, 120, has_recv);
         $var: int64 k <- 0;
         $while (k < n) { wr(fr, 56 + k * 8, rd(types, k * 8)); k <- k + 1; }
         $ret fi;
@@ -486,7 +505,7 @@ $fn: parse_top_const(ptr cx) -> void {
     wr(cx, P_CTX, 1);
     parse_expr(cx);
     $if (ty != T_ERR && rd(cx, P_T) != T_ERR && coerce(cx, ty) && rd(cx, P_K) == 0) {
-        $if (const_find(cx, np, nl) < 0) { const_add(cx, np, nl, ty, rd(cx, P_V), 0); }
+        $if (const_find_mod(cx, np, nl, rd(cx, P_MOD)) < 0) { const_add(cx, np, nl, ty, rd(cx, P_V), rd(cx, P_BIG)); }
     }
     wr(cx, P_CTX, 0);
     end_stmt(cx);
@@ -494,8 +513,9 @@ $fn: parse_top_const(ptr cx) -> void {
 
 # first pass over the file, quiet: type names, then (in file order) constants and type layouts, then function signatures, so that
 # bodies may use anything declared later
-$fn: prescan(ptr cx) -> void {
+$fn: prescan_types(ptr cx) -> void {
     wr(cx, C_QUIET, 1);
+    wr(cx, P_IMPL, 0 - 1);
     lex_init(cx); lex_next(cx);
     $var: int64 depth <- 0;
     $loop {
@@ -516,9 +536,13 @@ $fn: prescan(ptr cx) -> void {
         $if (tok_is_op(cx, op1(125)) && depth > 0) { depth <- depth - 1; }
         lex_next(cx);
     }
-    # layouts and constants in file order
+    wr(cx, C_QUIET, 0);
+}
+
+$fn: prescan_decls(ptr cx) -> void {
+    wr(cx, C_QUIET, 1);
     lex_init(cx); lex_next(cx);
-    depth <- 0;
+    $var: int64 depth <- 0;
     $loop {
         $if (rd(cx, L_KIND) == K_EOF) { $break; }
         $if (depth == 0 && at_word(cx, "$const")) {
@@ -543,9 +567,14 @@ $fn: prescan(ptr cx) -> void {
         $if (tok_is_op(cx, op1(125)) && depth > 0) { depth <- depth - 1; }
         lex_next(cx);
     }
-    # function signatures
+    wr(cx, C_QUIET, 0);
+}
+
+$fn: prescan_sigs(ptr cx) -> void {
+    wr(cx, C_QUIET, 1);
+    wr(cx, P_IMPL, 0 - 1);
     lex_init(cx); lex_next(cx);
-    depth <- 0;
+    $var: int64 depth <- 0;
     $loop {
         $if (rd(cx, L_KIND) == K_EOF) { $break; }
         $if (depth == 0 && at_word(cx, "$fn")) {
@@ -555,6 +584,7 @@ $fn: prescan(ptr cx) -> void {
             $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
             $continue;
         }
+        $if (depth == 0 && at_word(cx, "$impl")) { parse_impl(cx, 1); $continue; }
         $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
         $if (tok_is_op(cx, op1(125)) && depth > 0) { depth <- depth - 1; }
         lex_next(cx);
@@ -563,6 +593,7 @@ $fn: prescan(ptr cx) -> void {
 }
 
 $fn: parse_top_level(ptr cx) -> void {
+    wr(cx, P_IMPL, 0 - 1);
     lex_init(cx); lex_next(cx);
     $loop {
         skip_semis(cx);
@@ -572,9 +603,10 @@ $fn: parse_top_level(ptr cx) -> void {
         $if (at_word(cx, "$const")) { lex_next(cx); accept_op(cx, op1(58)); parse_top_const(cx); $continue; }
         $if (at_word(cx, "$lang")) { lex_next(cx); accept_op(cx, op1(58)); lex_next(cx); end_stmt(cx); $continue; }
         $if (at_word(cx, "$struct") || at_word(cx, "$enum")) { top_type_decl(cx); $continue; }
+        $if (at_word(cx, "$impl")) { parse_impl(cx, 0); $continue; }
         $if (at_word(cx, "$pub") || at_word(cx, "$export")) { lex_next(cx); accept_op(cx, op1(58)); $continue; }
         $if (rd(cx, L_KIND) == K_ATTR) { skip_attrs(cx); $continue; }
-        $if (at_word(cx, "$import")) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "$import in this stage"); sync_stmt(cx); end_stmt(cx); $continue; }
+        $if (at_word(cx, "$import")) { skip_import(cx); $continue; }
         diag_emit(cx, E_UNEXPECTED, rd(cx, L_START), "at the top level");
         lex_next(cx);
     }
@@ -601,4 +633,65 @@ $fn: top_type_decl(ptr cx) -> void {
         lex_next(cx);
     }
     $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
+}
+
+$fn: mangle_member(ptr cx, int64 tid, ptr name, int64 len) -> ptr {
+    $var: ptr tn <- rd(ty_rec(cx, tid), 24) as ptr;
+    $var: int64 tl <- rd(ty_rec(cx, tid), 32);
+    $var: ptr b <- arena_alloc(cx, tl + len + 3);
+    mem_copy(b, tn, tl);
+    store_u8(b + tl, 58); store_u8(b + tl + 1, 58);
+    mem_copy(b + tl + 2, name, len);
+    wr(cx, P_MANGLED_LEN, tl + len + 2);
+    $ret b;
+}
+
+# "$impl : Type { $fn ... }" ; in the pre-scan the signatures are registered, in the real pass the bodies are compiled
+$fn: parse_impl(ptr cx, int64 prescan_mode) -> void {
+    lex_next(cx); accept_op(cx, op1(58));
+    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type name"); sync_stmt(cx); $ret; }
+    $var: int64 tid <- ty_find_named(cx, tok_ptr(cx), tok_len(cx));
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $if (tid < 0) { diag_emit(cx, E_UNKNOWN_TYPE, at, 0); skip_to_brace(cx); skip_body(cx); $ret; }
+    $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "for")) {
+        diag_emit(cx, E_UNSUPPORTED, at, "trait impls in this stage"); skip_to_brace(cx); skip_body(cx); $ret;
+    }
+    skip_semis(cx);
+    $if (!expect_op(cx, op1(123), "{")) { sync_stmt(cx); $ret; }
+    wr(cx, P_IMPL, tid);
+    $loop {
+        skip_semis(cx);
+        skip_attrs(cx);
+        $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+        $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
+        $if (at_word(cx, "$fn")) {
+            lex_next(cx); accept_op(cx, op1(58));
+            $if (prescan_mode == 1) {
+                parse_signature(cx, 1);
+                skip_semis(cx);
+                $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
+            } $else { parse_function(cx); }
+            $continue;
+        }
+        diag_emit(cx, E_UNEXPECTED, rd(cx, L_START), "in an impl block");
+        lex_next(cx);
+    }
+    wr(cx, P_IMPL, 0 - 1);
+}
+$fn: skip_to_brace(ptr cx) -> void {
+    $loop { $if (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); }
+}
+
+# the real pass skips an import statement: it was processed by the module discovery
+$fn: skip_import(ptr cx) -> void {
+    $var: int64 depth <- 0;
+    lex_next(cx);
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(125))) { depth <- depth - 1; }
+        $if (rd(cx, L_KIND) == K_SEMI && depth <= 0) { lex_next(cx); $break; }
+        lex_next(cx);
+    }
 }

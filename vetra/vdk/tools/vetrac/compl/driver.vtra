@@ -44,6 +44,7 @@ $fn: dump_tokens(ptr cx) -> void {
 
 $fn: init_compiler(ptr cx) -> void {
     arena_init(cx);
+    mod_init(cx);
     sym_init(cx);
     tyt_init(cx);
     wr(cx, P_OPS, arena_alloc(cx, 4096 * 32) as int64);
@@ -69,13 +70,22 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         i <- i + 1;
     }
     $if (rd(cx, C_IN_PATH) == 0) { out_str(2, "usage: compl [--profile=dev|release] [--dump-tokens] input.vtra -o output\n"); $ret 2; }
-    $var: ptr src <- read_file(cx, rd(cx, C_IN_PATH) as ptr);
-    $if (src as int64 == 0) { out_str(2, "compl: cannot read the input file\n"); $ret 2; }
-    wr(cx, C_SRC, src as int64); wr(cx, C_SRC_END, src as int64 + rd(cx, C_TMP_LEN)); wr(cx, C_FILE, rd(cx, C_IN_PATH));
+    $var: int64 root <- mod_load(cx, rd(cx, C_IN_PATH) as ptr);
+    $if (root < 0) { out_str(2, "compl: cannot read the input file\n"); $ret 2; }
+    mod_select(cx, root);
     $if ((rd(cx, C_FLAGS) & F_DUMP_TOKENS) != 0) { dump_tokens(cx); $ret 0; }
+    discover(cx, root);
+    $var: int64 nm <- rd(cx, M_COUNT);
+    $var: int64 k <- 0;
+    $while (k < nm) { mod_select(cx, k); prescan_types(cx); k <- k + 1; }
+    k <- 0;
+    $while (k < rd(cx, M_NORDER)) { mod_select(cx, rd(rd(cx, M_ORDER) as ptr, k * 8)); prescan_decls(cx); k <- k + 1; }
+    k <- 0;
+    $while (k < nm) { mod_select(cx, k); prescan_sigs(cx); k <- k + 1; }
     x86_begin(cx);
-    prescan(cx);
-    parse_top_level(cx);
+    k <- 0;
+    $while (k < rd(cx, M_NORDER)) { mod_select(cx, rd(rd(cx, M_ORDER) as ptr, k * 8)); parse_top_level(cx); k <- k + 1; }
+    mod_select(cx, root);
     $if (rd(cx, C_ERRORS) == 0) { x86_finish(cx); }
     $if (rd(cx, C_ERRORS) == 0) {
         $if (rd(cx, C_OUT_PATH) == 0) { out_str(2, "compl: no output file given (-o)\n"); $ret 2; }

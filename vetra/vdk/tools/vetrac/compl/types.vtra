@@ -140,18 +140,34 @@ $fn: ty_new(ptr cx, int64 kind, ptr name, int64 len) -> int64 {
     $var: int64 id <- rd(cx, Y_NTYPES);
     $if (id >= MAX_TYPES) { fatal(cx, "too many types", 14); }
     $var: ptr r <- ty_rec(cx, id);
-    wr(r, 0, kind); wr(r, 24, name as int64); wr(r, 32, len); wr(r, 16, 1);
+    wr(r, 0, kind); wr(r, 24, name as int64); wr(r, 32, len); wr(r, 16, 1); wr(r, 80, rd(cx, P_MOD));
     wr(cx, Y_NTYPES, id + 1);
     $ret id;
 }
 # a struct or enum by name; -1 when there is none
-$fn: ty_find_named(ptr cx, ptr name, int64 len) -> int64 {
+$fn: ty_find_mod(ptr cx, ptr name, int64 len, int64 mod) -> int64 {
     $var: int64 i <- T_USER;
     $var: int64 n <- rd(cx, Y_NTYPES);
     $while (i < n) {
         $var: ptr r <- ty_rec(cx, i);
         $var: int64 k <- rd(r, 0);
-        $if ((k == TK_STRUCT || k == TK_ENUM) && rd(r, 32) == len && mem_eq(rd(r, 24) as ptr, name, len)) { $ret i; }
+        $if ((k == TK_STRUCT || k == TK_ENUM) && rd(r, 80) == mod && rd(r, 32) == len && mem_eq(rd(r, 24) as ptr, name, len)) { $ret i; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+$fn: ty_find_named(ptr cx, ptr name, int64 len) -> int64 {
+    $var: int64 m <- rd(cx, P_MOD);
+    $var: int64 f <- ty_find_mod(cx, name, len, m);
+    $if (f >= 0) { $ret f; }
+    $var: int64 n <- rd(cx, M_NIMPORTS);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr e <- imp_rec(cx, i);
+        $if (rd(e, 0) == m && (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len)))) {
+            f <- ty_find_mod(cx, name, len, rd(e, 24));
+            $if (f >= 0) { $ret f; }
+        }
         i <- i + 1;
     }
     $ret -1;
