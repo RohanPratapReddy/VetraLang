@@ -175,16 +175,17 @@ $fn: ty_find_named(ptr cx, ptr name, int64 len) -> int64 {
 $fn: ty_is_ref(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_REF; }
 $fn: ty_is_ptrlike(ptr cx, int64 t) -> bool { $ret t == T_PTR || ty_kind(cx, t) == TK_REF; }
 $fn: ty_is_struct(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_STRUCT; }
-$fn: ty_is_enum(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_ENUM; }
+$fn: ty_is_enum(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_ENUM && rd(ty_rec(cx, t), 88) == 0; }
 $fn: ty_is_array(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_ARRAY; }
 # aggregates are held in memory and travel as an address
-$fn: ty_is_aggr(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_STRUCT || ty_kind(cx, t) == TK_ARRAY; }
+$fn: ty_is_tagged(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_ENUM && rd(ty_rec(cx, t), 88) == 1; }
+$fn: ty_is_aggr(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_STRUCT || ty_kind(cx, t) == TK_ARRAY || ty_is_tagged(cx, t); }
 $fn: ty_pointee(ptr cx, int64 t) -> int64 { $ret rd(ty_rec(cx, t), 40); }
 # the machine type of a source type: what a VIR temporary of that type holds
 $fn: ty_mach(ptr cx, int64 t) -> int64 {
     $if (t < T_USER) { $ret t; }
     $var: int64 k <- rd(ty_rec(cx, t), 0);
-    $if (k == TK_ENUM) { $ret ty_mach(cx, rd(ty_rec(cx, t), 40)); }
+    $if (k == TK_ENUM && rd(ty_rec(cx, t), 88) == 0) { $ret ty_mach(cx, rd(ty_rec(cx, t), 40)); }
     $ret T_PTR;
 }
 $fn: ty_size_of(ptr cx, int64 t) -> int64 {
@@ -252,7 +253,7 @@ $fn: ty_enum_find(ptr cx, int64 t, ptr name, int64 len) -> int64 {
     $var: int64 n <- rd(r, 56);
     $var: int64 i <- 0;
     $while (i < n) {
-        $if (rd(v, i * 32 + 8) == len && mem_eq(rd(v, i * 32) as ptr, name, len)) { $ret i; }
+        $if (rd(v, i * 64 + 8) == len && mem_eq(rd(v, i * 64) as ptr, name, len)) { $ret i; }
         i <- i + 1;
     }
     $ret -1;

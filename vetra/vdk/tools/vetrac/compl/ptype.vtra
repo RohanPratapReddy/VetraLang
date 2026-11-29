@@ -136,31 +136,70 @@ $fn: ty_field_find_in(ptr fields, int64 n, ptr name, int64 len) -> int64 {
 }
 
 $fn: complete_enum(ptr cx, int64 t) -> void {
-    # the current token follows the name: an optional ": type" and the brace
+    # the current token follows the name: an optional ": type" and the brace. Variants: Name, Name = v, Name(T, ...), Name { f: T, ... }
     $var: ptr rec <- ty_rec(cx, t);
     $var: int64 under <- 0 - 1;
     $if (accept_op(cx, op1(58))) { under <- parse_type(cx); $if (under != T_ERR && !ty_is_int(under)) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "an enum is based on an integer type"); under <- T_ERR; } }
-    $var: ptr vars <- arena_alloc(cx, 4096 * 32);
+    $var: ptr vars <- arena_alloc(cx, 1024 * 64);
     $var: int64 n <- 0;
     $var: int64 next <- 0;
     $var: int64 maxv <- 0;
     $var: int64 neg <- 0;
+    $var: int64 tagged <- 0;
+    $var: ptr tmp <- arena_alloc(cx, 32);
     expect_op(cx, op1(123), "{");
     $loop {
         skip_semis(cx);
         skip_attrs(cx);
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
-        $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variant name"); sync_stmt(cx); accept_op(cx, op1(44)); $continue; }
+        $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variant name"); sync_stmt(cx); accept_op(cx, op1(44)); lex_next(cx); $continue; }
         $var: ptr np <- tok_ptr(cx);
         $var: int64 nl <- tok_len(cx);
         $var: int64 at <- rd(cx, L_START);
         lex_next(cx);
-        $if (accept_op(cx, op1(61))) { $var: int64 v <- const_int(cx); $if (v >= 0 - 1) { next <- v; } }
-        $if (n >= 4096) { diag_emit(cx, E_UNSUPPORTED, at, "more than 4096 variants"); }
+        $var: ptr pf <- 0 as ptr;
+        $var: int64 npf <- 0;
+        $if (accept_op(cx, op1(61)) || accept_op(cx, op2(60, 45))) { $var: int64 v <- const_int(cx); $if (v >= 0 - 1) { next <- v; } }
+        $else $if (tok_is_op(cx, op1(40))) {
+            # positional payload
+            lex_next(cx);
+            pf <- arena_alloc(cx, 16 * 48);
+            $if (!tok_is_op(cx, op1(41))) {
+                $loop {
+                    $var: int64 ft <- parse_type(cx);
+                    $if (npf >= 16) { diag_emit(cx, E_UNSUPPORTED, at, "more than 16 payload fields"); }
+                    $else {
+                        wr(pf, npf * 48, 0); wr(pf, npf * 48 + 8, 0); wr(pf, npf * 48 + 16, ft);
+                        npf <- npf + 1;
+                    }
+                    $if (!accept_op(cx, op1(44))) { $break; }
+                }
+            }
+            expect_op(cx, op1(41), ")");
+            tagged <- 1;
+        } $else $if (tok_is_op(cx, op1(123))) {
+            lex_next(cx);
+            pf <- arena_alloc(cx, 16 * 48);
+            $loop {
+                skip_semis(cx);
+                $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+                $if (rd(cx, L_KIND) == K_EOF) { $break; }
+                $if (!parse_field_type_name(cx, tmp)) { sync_stmt(cx); accept_op(cx, op1(44)); $continue; }
+                $if (npf >= 16) { diag_emit(cx, E_UNSUPPORTED, at, "more than 16 payload fields"); }
+                $else {
+                    wr(pf, npf * 48, rd(tmp, 8)); wr(pf, npf * 48 + 8, rd(tmp, 16)); wr(pf, npf * 48 + 16, rd(tmp, 0));
+                    npf <- npf + 1;
+                }
+                $if (!accept_op(cx, op1(44))) { $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); } }
+            }
+            tagged <- 1;
+        }
+        $if (n >= 1024) { diag_emit(cx, E_UNSUPPORTED, at, "more than 1024 variants"); }
         $else {
             $if (ty_enum_find_in(vars, n, np, nl) >= 0) { diag_emit(cx, E_DUPLICATE, at, "variant"); }
-            wr(vars, n * 32, np as int64); wr(vars, n * 32 + 8, nl); wr(vars, n * 32 + 16, next);
+            wr(vars, n * 64, np as int64); wr(vars, n * 64 + 8, nl); wr(vars, n * 64 + 16, next);
+            wr(vars, n * 64 + 24, pf as int64); wr(vars, n * 64 + 32, npf);
             n <- n + 1;
         }
         $if (next < 0) { neg <- 1; }
@@ -178,16 +217,46 @@ $fn: complete_enum(ptr cx, int64 t) -> void {
     $if (under == T_ERR) { under <- T_I32; }
     $var: int64 i <- 0;
     $while (i < n) {
-        $if (!ty_fits(under, rd(vars, i * 32 + 16), 0)) { diag_emit(cx, E_CONST_RANGE, rd(rec, 64), "enum value out of range for its type"); $break; }
+        $if (!ty_fits(under, rd(vars, i * 64 + 16), 0)) { diag_emit(cx, E_CONST_RANGE, rd(rec, 64), "enum value out of range for its type"); $break; }
         i <- i + 1;
     }
     wr(rec, 40, under); wr(rec, 48, vars as int64); wr(rec, 56, n);
-    wr(rec, 8, ty_size(under)); wr(rec, 16, ty_size(under));
+    wr(rec, 8, ty_size(under)); wr(rec, 16, ty_size(under)); wr(rec, 88, 0);
+    $if (tagged == 1) {
+        # tag followed by the payload area shared by all variants
+        $var: int64 ts <- ty_size(under);
+        $var: int64 al <- ts;
+        $var: int64 maxsz <- 0;
+        i <- 0;
+        $while (i < n) {
+            $var: ptr pfv <- rd(vars, i * 64 + 24) as ptr;
+            $var: int64 cnt <- rd(vars, i * 64 + 32);
+            $var: int64 off <- 0;
+            $var: int64 k <- 0;
+            $while (k < cnt) {
+                $var: int64 ft <- rd(pfv, k * 48 + 16);
+                $if (ft != T_ERR && ty_need(cx, ft, rd(rec, 64))) {
+                    $var: int64 fa <- ty_align_of(cx, ft);
+                    off <- align_up(off, fa);
+                    wr(pfv, k * 48 + 24, off);
+                    off <- off + ty_size_of(cx, ft);
+                    $if (fa > al) { al <- fa; }
+                }
+                k <- k + 1;
+            }
+            $if (off > maxsz) { maxsz <- off; }
+            i <- i + 1;
+        }
+        $var: int64 poff <- align_up(ts, al);
+        i <- 0;
+        $while (i < n) { wr(vars, i * 64 + 40, poff); i <- i + 1; }
+        wr(rec, 88, 1); wr(rec, 16, al); wr(rec, 8, align_up(poff + maxsz, al));
+    }
 }
 $fn: ty_enum_find_in(ptr vars, int64 n, ptr name, int64 len) -> int64 {
     $var: int64 i <- 0;
     $while (i < n) {
-        $if (rd(vars, i * 32 + 8) == len && mem_eq(rd(vars, i * 32) as ptr, name, len)) { $ret i; }
+        $if (rd(vars, i * 64 + 8) == len && mem_eq(rd(vars, i * 64) as ptr, name, len)) { $ret i; }
         i <- i + 1;
     }
     $ret -1;

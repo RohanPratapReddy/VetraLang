@@ -659,10 +659,11 @@ $fn: parse_path(ptr cx, ptr np, int64 nl, int64 at) -> void {
     $var: int64 mat_ <- rd(cx, L_START);
     lex_next(cx);
     $if (!ty_need(cx, tid, at)) { p_err(cx); $ret; }
+    $if (ty_is_tagged(cx, tid)) { construct_variant(cx, tid, mp, ml, mat_); $ret; }
     $if (ty_is_enum(cx, tid)) {
         $var: int64 vi <- ty_enum_find(cx, tid, mp, ml);
         $if (vi < 0) { diag_emit(cx, E_UNKNOWN_NAME, mat_, "enum variant"); p_err(cx); $ret; }
-        p_set(cx, 0, tid, rd(rd(ty_rec(cx, tid), 48) as ptr, vi * 32 + 16));
+        p_set(cx, 0, tid, rd(rd(ty_rec(cx, tid), 48) as ptr, vi * 64 + 16));
         $ret;
     }
     $var: ptr mn <- mangle_member(cx, tid, mp, ml);
@@ -704,4 +705,67 @@ $fn: parse_struct_lit(ptr cx, int64 tid, int64 at) -> void {
         $if (!accept_op(cx, op1(44))) { skip_semis(cx); }
     }
     p_set(cx, 2, tid, addr);
+}
+
+# Type::Variant, Type::Variant(args) or Type::Variant { f: v } of a tagged enum
+$fn: construct_variant(ptr cx, int64 tid, ptr mp, int64 ml, int64 at) -> void {
+    $var: ptr rec <- ty_rec(cx, tid);
+    $var: int64 vi <- ty_enum_find(cx, tid, mp, ml);
+    $if (vi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "enum variant"); skip_group_if(cx); p_err(cx); $ret; }
+    $var: ptr vr <- (rd(rec, 48) + vi * 64) as ptr;
+    $var: ptr pf <- rd(vr, 24) as ptr;
+    $var: int64 npf <- rd(vr, 32);
+    $var: int64 poff <- rd(vr, 40);
+    $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "an enum value with data is not a constant"); $ret; }
+    wr(cx, V_SRCOFF, at);
+    $var: int64 addr <- new_region_addr(cx, tid);
+    vir_emit(cx, VO_MEMZERO, 0, addr, 0, ty_size_of(cx, tid));
+    $var: int64 tagty <- rd(rec, 40);
+    $var: int64 tc <- vir_def(cx, VO_CONST | ((tagty) <&s 8), tagty, 0, 0, rd(vr, 16));
+    vir_emit(cx, VO_STORE | ((tagty) <&s 8), 0, addr, tc, 0);
+    $if (tok_is_op(cx, op1(40))) {
+        lex_next(cx);
+        $var: int64 k <- 0;
+        $if (!tok_is_op(cx, op1(41))) {
+            $loop {
+                parse_expr(cx);
+                $if (k >= npf) { diag_emit(cx, E_ARG_COUNT, at, "too many values for this variant"); }
+                $else $if (rd(cx, P_T) != T_ERR) {
+                    $var: int64 ft <- rd(pf, k * 48 + 16);
+                    $if (coerce(cx, ft)) { store_field_value(cx, addr, poff + rd(pf, k * 48 + 24), ft); }
+                }
+                k <- k + 1;
+                $if (!accept_op(cx, op1(44))) { $break; }
+            }
+        }
+        expect_op(cx, op1(41), ")");
+        $if (k < npf) { diag_emit(cx, E_ARG_COUNT, at, "too few values for this variant"); }
+    } $else $if (tok_is_op(cx, op1(123)) && npf > 0 && rd(pf, 8) != 0) {
+        lex_next(cx);
+        $loop {
+            skip_semis(cx);
+            $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+            $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a field name"); sync_stmt(cx); lex_next(cx); $continue; }
+            $var: ptr fnp <- tok_ptr(cx);
+            $var: int64 fnl <- tok_len(cx);
+            lex_next(cx);
+            expect_op(cx, op1(58), ":");
+            parse_expr(cx);
+            $var: int64 fi <- ty_field_find_in(pf, npf, fnp, fnl);
+            $if (fi < 0) { diag_emit(cx, E_UNKNOWN_FIELD, at, 0); }
+            $else $if (rd(cx, P_T) != T_ERR) {
+                $var: int64 ft2 <- rd(pf, fi * 48 + 16);
+                $if (coerce(cx, ft2)) { store_field_value(cx, addr, poff + rd(pf, fi * 48 + 24), ft2); }
+            }
+            $if (!accept_op(cx, op1(44))) { skip_semis(cx); }
+        }
+    } $else $if (npf > 0) { diag_emit(cx, E_ARG_COUNT, at, "this variant needs values"); }
+    p_set(cx, 2, tid, addr);
+}
+$fn: skip_group_if(ptr cx) -> void { $if (tok_is_op(cx, op1(40))) { skip_group(cx); } }
+# store the (already coerced) result slots into a field at addr + offset
+$fn: store_field_value(ptr cx, int64 addr, int64 off, int64 ft) -> void {
+    $var: int64 dst <- ptr_plus(cx, addr, off);
+    $if (ty_is_aggr(cx, ft)) { vir_emit(cx, VO_MEMCPY, 0, dst, mat(cx), ty_size_of(cx, ft)); }
+    $else { $var: int64 vv <- mat(cx); vir_emit(cx, VO_STORE | ((ty_mach(cx, ft)) <&s 8), 0, dst, vv, 0); }
 }

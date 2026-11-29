@@ -1,0 +1,136 @@
+# compl: $match over tagged enums (variants with data). A pattern is Type::Variant, Type::Variant(p, ...) with p a name or _, or _.
+# Names in a pattern become locals of the arm's block, copied out of the matched value.
+
+# declares the pending pattern variables as locals of the block that was just opened
+$fn: bind_pending(ptr cx) -> void {
+    $var: int64 n <- rd(cx, P_NBINDS);
+    $if (n == 0) { $ret; }
+    $var: ptr bl <- rd(cx, P_BINDS) as ptr;
+    $var: int64 slot0 <- rd(cx, P_SCRSLOT);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr np <- rd(bl, i * 40) as ptr;
+        $var: int64 nl <- rd(bl, i * 40 + 8);
+        $var: int64 ty <- rd(bl, i * 40 + 16);
+        $var: int64 off <- rd(bl, i * 40 + 24);
+        $var: int64 base <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, slot0);
+        $var: int64 addr <- ptr_plus(cx, base, off);
+        $var: int64 slot <- 0 - 1;
+        $if (ty_is_aggr(cx, ty)) {
+            $var: int64 nsl <- (ty_size_of(cx, ty) + 7) / 8;
+            $if (nsl < 1) { nsl <- 1; }
+            slot <- vir_new_region(cx, nsl);
+            $var: int64 dst <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, slot);
+            vir_emit(cx, VO_MEMCPY, 0, dst, addr, ty_size_of(cx, ty));
+        } $else {
+            slot <- vir_new_slot(cx, ty);
+            $var: int64 v <- vir_def(cx, VO_LOAD | ((ty_mach(cx, ty)) <&s 8), ty_mach(cx, ty), addr, 0, 0);
+            vir_emit(cx, VO_STLOC | ((ty) <&s 8), 0, v, 0, slot);
+        }
+        $var: int64 li <- loc_add(cx, np, nl, ty, 0, rd(cx, P_DEPTH));
+        $if (li >= 0) { wr(loc_rec(cx, li), 24, slot); }
+        i <- i + 1;
+    }
+    wr(cx, P_NBINDS, 0);
+}
+
+# one alternative Type::Variant[(names)]: emits the tag test (branch to lbody on a match when more alternatives follow, otherwise
+# to lnext on a mismatch) and collects the pattern variables. Returns false after a diagnostic.
+$fn: parse_tag_alt(ptr cx, int64 st, int64 slot, int64 lbody, int64 lnext) -> bool {
+    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a pattern Type::Variant"); $ret false; }
+    $var: ptr tp <- tok_ptr(cx);
+    $var: int64 tl <- tok_len(cx);
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $if (!tok_is_op(cx, op2(58, 58))) { diag_emit(cx, E_EXPECTED, at, "Type::Variant"); $ret false; }
+    lex_next(cx);
+    $var: int64 tid <- ty_find_named(cx, tp, tl);
+    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variant name"); $ret false; }
+    $var: ptr vp <- tok_ptr(cx);
+    $var: int64 vl <- tok_len(cx);
+    $var: int64 vat <- rd(cx, L_START);
+    lex_next(cx);
+    $if (tid != st) { diag_emit(cx, E_TYPE_MISMATCH, at, "pattern type differs from the matched value"); $ret false; }
+    $var: ptr rec <- ty_rec(cx, st);
+    $var: int64 vi <- ty_enum_find(cx, st, vp, vl);
+    $if (vi < 0) { diag_emit(cx, E_UNKNOWN_NAME, vat, "enum variant"); $ret false; }
+    $var: ptr vr <- (rd(rec, 48) + vi * 64) as ptr;
+    $var: ptr pf <- rd(vr, 24) as ptr;
+    $var: int64 npf <- rd(vr, 32);
+    $var: int64 poff <- rd(vr, 40);
+    $var: int64 tagty <- rd(rec, 40);
+    $var: int64 binds <- 0;
+    $if (tok_is_op(cx, op1(40))) {
+        lex_next(cx);
+        $var: int64 k <- 0;
+        $if (!tok_is_op(cx, op1(41))) {
+            $loop {
+                $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a name or _"); $break; }
+                $var: ptr bn <- tok_ptr(cx);
+                $var: int64 bl <- tok_len(cx);
+                lex_next(cx);
+                $if (k >= npf) { diag_emit(cx, E_ARG_COUNT, vat, "more names than the variant has values"); }
+                $else $if (!name_is(bn, bl, "_")) {
+                    $var: int64 nb <- rd(cx, P_NBINDS);
+                    $if (nb < 16) {
+                        $var: ptr bt <- rd(cx, P_BINDS) as ptr;
+                        wr(bt, nb * 40, bn as int64); wr(bt, nb * 40 + 8, bl); wr(bt, nb * 40 + 16, rd(pf, k * 48 + 16)); wr(bt, nb * 40 + 24, poff + rd(pf, k * 48 + 24));
+                        wr(cx, P_NBINDS, nb + 1);
+                    }
+                }
+                k <- k + 1;
+                $if (!accept_op(cx, op1(44))) { $break; }
+            }
+        }
+        expect_op(cx, op1(41), ")");
+        $if (k < npf) { diag_emit(cx, E_ARG_COUNT, vat, "fewer names than the variant has values"); }
+    }
+    wr(cx, V_SRCOFF, at);
+    $var: int64 addr <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, slot);
+    $var: int64 tg <- vir_def(cx, VO_LOAD | ((tagty) <&s 8), tagty, addr, 0, 0);
+    $var: int64 tc <- vir_def(cx, VO_CONST | ((tagty) <&s 8), tagty, 0, 0, rd(vr, 16));
+    $var: int64 eq <- vir_def(cx, VO_EQ | ((tagty) <&s 8), T_BOOL, tg, tc, 0);
+    $if (tok_is_op(cx, op1(124))) { vir_emit(cx, VO_BRNZ | (T_BOOL <&s 8), 0, eq, 0, lbody); } $else { vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, eq, 0, lnext); }
+    $ret true;
+}
+
+# the arms of a match over a tagged enum; the scrutinee address is in the hidden slot
+$fn: match_tagged(ptr cx, int64 st, int64 slot) -> void {
+    $var: int64 lend <- vir_new_label(cx);
+    $var: int64 any <- 0;
+    $var: int64 has_default <- 0;
+    wr(cx, P_SCRSLOT, slot);
+    $loop {
+        skip_semis(cx);
+        $if (tok_is_op(cx, op1(125)) || rd(cx, L_KIND) == K_EOF) { $break; }
+        wr(cx, P_REACH, 1);
+        wr(cx, P_NBINDS, 0);
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "_")) {
+            lex_next(cx);
+            expect_op(cx, op2(61, 62), "=>");
+            parse_block(cx);
+            $if (rd(cx, P_REACH) == 1) { any <- 1; }
+            has_default <- 1;
+            accept_op(cx, op1(44));
+            skip_semis(cx);
+            $break;
+        }
+        $var: int64 lbody <- vir_new_label(cx);
+        $var: int64 lnext <- vir_new_label(cx);
+        $loop {
+            $if (!parse_tag_alt(cx, st, slot, lbody, lnext)) { sync_stmt(cx); $break; }
+            $if (!accept_op(cx, op1(124))) { $break; }
+        }
+        vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lbody);
+        expect_op(cx, op2(61, 62), "=>");
+        wr(cx, P_REACH, 1);
+        parse_block(cx);
+        $if (rd(cx, P_REACH) == 1) { any <- 1; vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lend); }
+        vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lnext);
+        accept_op(cx, op1(44));
+    }
+    expect_op(cx, op1(125), "}");
+    $if (has_default == 0) { any <- 1; }
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lend);
+    wr(cx, P_REACH, any);
+}

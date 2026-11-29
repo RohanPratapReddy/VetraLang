@@ -24,6 +24,7 @@ $fn: parse_block(ptr cx) -> void {
     $var: int64 d <- rd(cx, P_DEPTH) + 1;
     $if (d > 200) { diag_emit(cx, E_NESTING, rd(cx, L_START), 0); $sys_exit(1); }
     wr(cx, P_DEPTH, d);
+    bind_pending(cx);
     $loop {
         skip_semis(cx);
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
@@ -232,10 +233,17 @@ $fn: stmt_assign(ptr cx, ptr np, int64 nl, int64 at) -> void {
 }
 
 $fn: stmt_match(ptr cx) -> void {
-    expect_op(cx, op1(40), "(");
     parse_expr(cx);
-    expect_op(cx, op1(41), ")");
     $var: int64 st <- rd(cx, P_T);
+    $if (st != T_ERR && ty_is_tagged(cx, st)) {
+        $var: int64 sa <- mat(cx);
+        $var: int64 sslot <- vir_new_slot(cx, T_PTR);
+        vir_emit(cx, VO_STLOC | (T_PTR <&s 8), 0, sa, 0, sslot);
+        skip_semis(cx);
+        $if (!expect_op(cx, op1(123), "{")) { $ret; }
+        match_tagged(cx, st, sslot);
+        $ret;
+    }
     $var: int64 ok <- 1;
     $if (st == T_ERR) { ok <- 0; }
     $if (ok == 1 && st == T_ILIT) { coerce(cx, T_I64); st <- T_I64; }
@@ -379,6 +387,10 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     $var: ptr tmp <- arena_alloc(cx, 32);
     $var: int64 n <- 0;
     $var: int64 has_recv <- 0;
+    $if (rd(cx, P_MTD) == 1 && impl_t >= 0) {
+        wr(types, 0, ty_ref(cx, impl_t, 1)); wr(names, 0, "$cslf" as int64); wr(names, 8, 5);
+        n <- 1; has_recv <- 1;
+    }
     expect_op(cx, op1(40), "(");
     $if (!tok_is_op(cx, op1(41))) {
         $loop {
@@ -607,7 +619,7 @@ $fn: parse_top_level(ptr cx) -> void {
         $if (at_word(cx, "$pub") || at_word(cx, "$export")) { lex_next(cx); accept_op(cx, op1(58)); $continue; }
         $if (rd(cx, L_KIND) == K_ATTR) { skip_attrs(cx); $continue; }
         $if (at_word(cx, "$import")) { skip_import(cx); $continue; }
-        diag_emit(cx, E_UNEXPECTED, rd(cx, L_START), "at the top level");
+        diag_emit(cx, E_UNEXPECTED, rd(cx, L_START), tok_cstr(cx));
         lex_next(cx);
     }
 }
@@ -665,13 +677,17 @@ $fn: parse_impl(ptr cx, int64 prescan_mode) -> void {
         skip_attrs(cx);
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
-        $if (at_word(cx, "$fn")) {
+        $if (at_word(cx, "$fn") || at_word(cx, "$mtd")) {
+            $var: int64 is_mtd <- 0;
+            $if (at_word(cx, "$mtd")) { is_mtd <- 1; }
             lex_next(cx); accept_op(cx, op1(58));
+            wr(cx, P_MTD, is_mtd);
             $if (prescan_mode == 1) {
                 parse_signature(cx, 1);
                 skip_semis(cx);
                 $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
             } $else { parse_function(cx); }
+            wr(cx, P_MTD, 0);
             $continue;
         }
         diag_emit(cx, E_UNEXPECTED, rd(cx, L_START), "in an impl block");
@@ -694,4 +710,13 @@ $fn: skip_import(ptr cx) -> void {
         $if (rd(cx, L_KIND) == K_SEMI && depth <= 0) { lex_next(cx); $break; }
         lex_next(cx);
     }
+}
+
+# the text of the current token as a zero-terminated string (at most 40 bytes)
+$fn: tok_cstr(ptr cx) -> ptr {
+    $var: int64 n <- tok_len(cx);
+    $if (n > 40) { n <- 40; }
+    $var: ptr b <- arena_alloc(cx, n + 1);
+    mem_copy(b, tok_ptr(cx), n);
+    $ret b;
 }

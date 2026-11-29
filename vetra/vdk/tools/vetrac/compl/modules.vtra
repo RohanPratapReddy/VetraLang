@@ -139,6 +139,7 @@ $fn: process_import(ptr cx, int64 m) -> void {
     }
     $var: int64 saved_quiet <- rd(cx, C_QUIET);
     dest <- mod_load(cx, path);
+    $if (dest < 0) { dest <- import_fallback(cx, rd(mod_rec(cx, m), 0) as ptr, rel, plen); }
     $if (dest < 0) { wr(cx, C_QUIET, 0); diag_emit(cx, E_IMPORT_FAIL, start, path); wr(cx, C_QUIET, saved_quiet); $ret; }
     $if (rd(mod_rec(cx, dest), 24) == 1) { wr(cx, C_QUIET, 0); diag_emit(cx, E_IMPORT_CYCLE, start, path); wr(cx, C_QUIET, saved_quiet); $ret; }
     $if (glob == 1) { imp_add(cx, m, 0 as ptr, 0, dest, 1); }
@@ -176,4 +177,34 @@ $fn: discover(ptr cx, int64 m) -> void {
     $var: int64 k <- rd(cx, M_NORDER);
     wr(rd(cx, M_ORDER) as ptr, k * 8, m);
     wr(cx, M_NORDER, k + 1);
+}
+
+# workspace-style resolution: the path without its leading ../ segments, tried against every ancestor directory of the importer
+$fn: import_fallback(ptr cx, ptr importer, ptr rel, int64 rel_len) -> int64 {
+    $var: int64 s <- 0;
+    $loop {
+        $if (s + 2 < rel_len && load_u8(rel + s) == 46 && load_u8(rel + s + 1) == 46 && load_u8(rel + s + 2) == 47) { s <- s + 3; $continue; }
+        $if (s + 1 < rel_len && load_u8(rel + s) == 46 && load_u8(rel + s + 1) == 47) { s <- s + 2; $continue; }
+        $break;
+    }
+    $var: int64 rl <- rel_len - s;
+    $if (rl <= 0) { $ret 0 - 1; }
+    $var: int64 il <- str_len(importer);
+    $var: int64 pos <- il - 1;
+    $while (pos >= 0 && load_u8(importer + pos) != 47) { pos <- pos - 1; }
+    $loop {
+        # prefix = importer[0 .. pos]  (the directory with its trailing slash), then the stripped path
+        $var: int64 plen <- pos + 1;
+        $var: ptr cand <- arena_alloc(cx, plen + rl + 8);
+        $if (plen > 0) { mem_copy(cand, importer, plen); }
+        mem_copy(cand + plen, rel + s, rl);
+        mem_copy(cand + plen + rl, ".vtra", 5);
+        store_u8(cand + plen + rl + 5, 0);
+        $var: int64 r <- mod_load(cx, cand);
+        $if (r >= 0) { $ret r; }
+        $if (pos < 0) { $break; }
+        pos <- pos - 1;
+        $while (pos >= 0 && load_u8(importer + pos) != 47) { pos <- pos - 1; }
+    }
+    $ret 0 - 1;
 }
