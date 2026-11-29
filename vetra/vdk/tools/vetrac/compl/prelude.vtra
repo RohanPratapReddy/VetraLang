@@ -156,3 +156,19 @@ $fn: str_from_i64(v: int64) -> str {
     r.length <- d.length + 1;
     $ret r;
 }
+
+# byte order of two texts: negative, zero or positive
+$fn: str_cmp(a: str, b: str) -> int64 {
+    $var: uint64 n <- a.length;
+    $if (b.length < n) { n <- b.length; }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 x <- load_u8(a.data + i);
+        $var: uint8 y <- load_u8(b.data + i);
+        $if (x != y) { $if (x < y) { $ret 0 - 1; } $ret 1; }
+        i <- i + 1;
+    }
+    $if (a.length == b.length) { $ret 0; }
+    $if (a.length < b.length) { $ret 0 - 1; }
+    $ret 1;
+}

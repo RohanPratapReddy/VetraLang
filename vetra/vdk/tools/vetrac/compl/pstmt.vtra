@@ -69,13 +69,16 @@ $fn: stmt_if(ptr cx) -> void {
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
     skip_semis(cx);
-    $if (at_word(cx, "$else")) {
+    $if (at_word(cx, "$else") || at_word(cx, "$elif")) {
+        $var: int64 iselif <- 0;
+        $if (at_word(cx, "$elif")) { iselif <- 1; }
         lex_next(cx);
         $var: int64 lend <- vir_new_label(cx);
         $if (rt == 1) { vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lend); }
         vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lelse);
         wr(cx, P_REACH, 1);
-        $if (at_word(cx, "$if")) { lex_next(cx); stmt_if(cx); } $else { parse_block(cx); }
+        $if (iselif == 1) { stmt_if(cx); }
+        $else $if (at_word(cx, "$if")) { lex_next(cx); stmt_if(cx); } $else { parse_block(cx); }
         $var: int64 re <- rd(cx, P_REACH);
         vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lend);
         $if (rt == 1 || re == 1) { wr(cx, P_REACH, 1); } $else { wr(cx, P_REACH, 0); }

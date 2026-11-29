@@ -285,7 +285,7 @@ $fn: call_helper(ptr cx, ptr name, int64 nlen, ptr regs, int64 at) -> bool {
 $fn: str_operator(ptr cx, int64 op) -> void {
     $var: int64 st <- str_type(cx);
     $if (!is_strish(cx, rd(cx, P_L_T)) || !is_strish(cx, rd(cx, P_T))) { p_fail(cx, E_TYPE_MISMATCH, "text combines only with text"); $ret; }
-    $if (op != VO_ADD && op != VO_EQ && op != VO_NE) { p_fail(cx, E_BAD_OPERAND, "text supports only +, == and !="); $ret; }
+    $if (op != VO_ADD && !is_cmp_op(op)) { p_fail(cx, E_BAD_OPERAND, "text supports only +, == and the comparisons"); $ret; }
     $var: int64 at <- rd(cx, V_SRCOFF);
     $if (!coerce(cx, st)) { $ret; }
     $var: ptr regs <- arena_alloc(cx, 32);
@@ -294,6 +294,14 @@ $fn: str_operator(ptr cx, int64 op) -> void {
     $if (!coerce(cx, st)) { $ret; }
     wr(regs, 0, mat(cx));
     $if (op == VO_ADD) { call_helper(cx, "str_concat", 10, regs, at); $ret; }
+    $if (op != VO_EQ && op != VO_NE) {
+        # ordering: str_cmp gives a negative, zero or positive number (byte order), compared with zero
+        $if (!call_helper(cx, "str_cmp", 7, regs, at)) { $ret; }
+        $var: int64 cv <- rd(cx, P_V);
+        $var: int64 z <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0);
+        p_set(cx, 1, T_BOOL, vir_def(cx, op | (T_I64 <&s 8), T_BOOL, cv, z, 0));
+        $ret;
+    }
     $if (!call_helper(cx, "str_eq", 6, regs, at)) { $ret; }
     $if (op == VO_NE) { p_set(cx, 1, T_BOOL, vir_def(cx, VO_LNOT | (T_BOOL <&s 8), T_BOOL, rd(cx, P_V), 0, 0)); }
 }
@@ -460,7 +468,7 @@ $fn: parse_call_indirect(ptr cx) -> void {
 $fn: parse_postfix(ptr cx) -> void {
     parse_primary(cx);
     $loop {
-        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "as")) {
+        $if ((rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "as")) || at_word(cx, "$as")) {
             lex_next(cx);
             $var: int64 to <- parse_type(cx);
             $if (rd(cx, P_T) != T_ERR) { cast_to(cx, to); }
