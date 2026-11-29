@@ -47,6 +47,27 @@ $fn: ptr_arith(ptr cx, int64 op) -> void {
     p_set(cx, 1, T_PTR, d3);
 }
 
+# floating point: + - * / and the comparisons; operands of the narrower float type are widened, integer literals convert exactly
+$fn: float_combine(ptr cx, int64 op) -> void {
+    $var: int64 lt <- rd(cx, P_L_T);
+    $var: int64 rt <- rd(cx, P_T);
+    $var: int64 ft <- T_F64;
+    $if (lt == T_F32 && (rt == T_F32 || rt == T_FLIT || rt == T_ILIT)) { ft <- T_F32; }
+    $if (rt == T_F32 && (lt == T_FLIT || lt == T_ILIT)) { ft <- T_F32; }
+    $if (!(ty_is_float(lt) || lt == T_FLIT || lt == T_ILIT) || !(ty_is_float(rt) || rt == T_FLIT || rt == T_ILIT)) { p_fail(cx, E_TYPE_MISMATCH, "a float does not combine with this operand"); $ret; }
+    $if (!(op == VO_ADD || op == VO_SUB || op == VO_MUL || op == VO_DIV || is_cmp_op(op))) { p_fail(cx, E_BAD_OPERAND, "this operator does not apply to floating point"); $ret; }
+    $if (!coerce(cx, ft)) { $ret; }
+    swap_lp(cx);
+    $if (!coerce(cx, ft)) { swap_lp(cx); $ret; }
+    swap_lp(cx);
+    $var: int64 rv <- mat(cx);
+    swap_lp(cx);
+    $var: int64 lv <- mat(cx);
+    $var: int64 rty <- ft;
+    $if (is_cmp_op(op)) { rty <- T_BOOL; }
+    p_set(cx, 1, rty, vir_def(cx, op | (ft <&s 8), rty, lv, rv, 0));
+}
+
 # left operand in the L slots, right operand in the result slots; the result goes to the result slots
 $fn: combine(ptr cx, int64 op) -> void {
     $var: int64 lt <- rd(cx, P_L_T);
@@ -54,6 +75,7 @@ $fn: combine(ptr cx, int64 op) -> void {
     $if (lt == T_ERR || rt == T_ERR) { p_err(cx); $ret; }
     $if (lt == T_VOID || rt == T_VOID) { p_fail(cx, E_BAD_OPERAND, "a void value"); $ret; }
     $if ((op == VO_ADD || op == VO_SUB) && (lt == T_PTR || rt == T_PTR)) { ptr_arith(cx, op); $ret; }
+    $if (ty_is_float(lt) || ty_is_float(rt) || lt == T_FLIT || rt == T_FLIT) { float_combine(cx, op); $ret; }
     $if (is_shift_op(op)) {
         $if (!(ty_is_int(lt) || lt == T_ILIT) || !(ty_is_int(rt) || rt == T_ILIT)) { p_fail(cx, E_BAD_OPERAND, "shift needs integers"); $ret; }
         $if (rd(cx, P_L_K) == 0 && rd(cx, P_K) == 0) {
@@ -237,6 +259,18 @@ $fn: parse_unary(ptr cx) -> void {
         lex_next(cx); parse_unary(cx);
         $var: int64 t <- rd(cx, P_T);
         $if (t == T_ERR) { $ret; }
+        $if (t == T_FLIT) { $var: int64 nb <- rd(cx, P_BIG); p_set(cx, 0, T_FLIT, rd(cx, P_V) ^ (1 <&s 63)); wr(cx, P_BIG, nb ^ (1 <&s 31)); $ret; }
+        $if (ty_is_float(t)) {
+            $if (rd(cx, P_K) == 0) {
+                $var: int64 sb <- 1 <&s 63;
+                $if (t == T_F32) { sb <- 1 <&s 31; }
+                p_const(cx, t, rd(cx, P_V) ^ sb); $ret;
+            }
+            $var: int64 fv <- mat(cx);
+            wr(cx, V_SRCOFF, at);
+            p_set(cx, 1, t, vir_def(cx, VO_NEG | (t <&s 8), t, fv, 0, 0));
+            $ret;
+        }
         $if (rd(cx, P_K) == 0) {
             $if (t == T_ILIT) {
                 $if (rd(cx, P_BIG) == 1) {
@@ -536,7 +570,12 @@ $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
     $if (recv != 0) { skip <- 1; wr(regs, 0, recv); }
     $while (k < np) { wr(types, k * 8, rd(fr, 56 + k * 8)); k <- k + 1; }
     $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a call is not a constant expression"); $ret; }
-    $if (recv == 0 && rd(fr, 120) == 1) { diag_emit(cx, E_ARG_COUNT, at, "this method needs an instance"); skip_group(cx); p_err(cx); $ret; }
+    $if (recv == 0 && rd(fr, 120) == 1) {
+        # a method whose body never mentions $cslf may be called as Type::name(args): the receiver is a null pointer
+        $if (rd(fr, 192) != 1) { diag_emit(cx, E_ARG_COUNT, at, "this method needs an instance"); skip_group(cx); p_err(cx); $ret; }
+        skip <- 1;
+        wr(regs, 0, vir_def(cx, VO_CONST | (T_PTR <&s 8), T_PTR, 0, 0, 0));
+    }
     $if (recv != 0 && rd(fr, 120) == 0) { diag_emit(cx, E_ARG_COUNT, at, "this function has no receiver"); skip_group(cx); p_err(cx); $ret; }
     $if (parse_args(cx, np - skip, types + skip * 8, regs + skip * 8) < 0) { p_err(cx); $ret; }
     wr(cx, V_SRCOFF, at);
@@ -610,10 +649,26 @@ $fn: parse_array_lit(ptr cx, int64 w, int64 at) -> void {
         $ret;
     }
     $if (rd(rec, 96) == 2 && rd(rec, 104) >= T_USER && name_is(rd(ty_rec(cx, rd(rec, 104)), 24) as ptr, rd(ty_rec(cx, rd(rec, 104)), 32), "$list")) {
-        $if (!tok_is_op(cx, op1(93))) { skip_group_sq(cx); p_fail(cx, E_UNSUPPORTED, "a list literal with elements"); $ret; }
-        lex_next(cx);
         $var: int64 la <- new_region_addr(cx, w);
         vir_emit(cx, VO_MEMZERO, 0, la, 0, ty_size_of(cx, w));
+        $var: int64 el <- rd(rd(rec, 112) as ptr, 0);
+        $var: int64 push <- find_method(cx, w, "push", 4);
+        $if (push < 0) { skip_group_sq(cx); p_fail(cx, E_UNSUPPORTED, "this list type has no push method"); $ret; }
+        wr(fn_rec(cx, push), 184, 1);
+        $if (!tok_is_op(cx, op1(93))) {
+            $loop {
+                parse_expr_want(cx, el);
+                $if (rd(cx, P_T) != T_ERR && coerce(cx, el)) {
+                    $var: ptr pr <- arena_alloc(cx, 32);
+                    wr(pr, 0, la);
+                    $if (ty_is_aggr(cx, el)) { wr(pr, 8, agg_copy(cx)); } $else { wr(pr, 8, mat(cx)); }
+                    emit_call(cx, push, pr, at);
+                }
+                $if (!accept_op(cx, op1(44))) { $break; }
+                $if (tok_is_op(cx, op1(93))) { $break; }
+            }
+        }
+        expect_op(cx, op1(93), "]");
         p_set(cx, 2, w, la);
         $ret;
     }
@@ -636,6 +691,7 @@ $fn: parse_primary(ptr cx) -> void {
     $var: int64 k <- rd(cx, L_KIND);
     $var: int64 want <- rd(cx, P_WANT);
     wr(cx, P_WANT, 0);
+    $if (k == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "void") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0) { lex_next(cx); p_set(cx, 0, T_VOID, 0); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(91)) { parse_array_lit(cx, want, rd(cx, L_START)); $ret; }
     $var: int64 at <- rd(cx, L_START);
     wr(cx, V_SRCOFF, at);
@@ -656,7 +712,16 @@ $fn: parse_primary(ptr cx) -> void {
         $ret;
     }
     $if (k == K_CHAR) { $var: int64 cv <- rd(cx, L_VAL); lex_next(cx); p_set(cx, 0, T_ILIT, cv); $ret; }
-    $if (k == K_FLOAT) { lex_next(cx); p_fail(cx, E_UNSUPPORTED, "floating point literals"); $ret; }
+    $if (k == K_FLOAT) {
+        $var: int64 fb64 <- rd(cx, L_VAL);
+        $var: int64 fb32 <- rd(cx, L_VAL2);
+        $var: int64 fsx <- rd(cx, L_SFX);
+        lex_next(cx);
+        $if (fsx == 0) { p_set(cx, 0, T_FLIT, fb64); wr(cx, P_BIG, fb32); $ret; }
+        $if ((fsx >&s 16) == X_FLOAT && (fsx & 0xFFFF) == 64) { p_const(cx, T_F64, fb64); $ret; }
+        $if ((fsx >&s 16) == X_FLOAT && (fsx & 0xFFFF) == 32) { p_const(cx, T_F32, fb32); $ret; }
+        p_fail(cx, E_UNSUPPORTED, "this float suffix"); $ret;
+    }
     $if (k == K_STR) {
         $var: int64 fl <- rd(cx, L_FLAVOR);
         $if (fl == S_FMT) { lex_next(cx); p_fail(cx, E_UNSUPPORTED, "formatted strings"); $ret; }
@@ -953,6 +1018,7 @@ $fn: construct_variant(ptr cx, int64 tid, ptr mp, int64 ml, int64 at) -> void {
 $fn: skip_group_if(ptr cx) -> void { $if (tok_is_op(cx, op1(40))) { skip_group(cx); } }
 # store the (already coerced) result slots into a field at addr + offset
 $fn: store_field_value(ptr cx, int64 addr, int64 off, int64 ft) -> void {
+    $if (ft == T_VOID) { $ret; }
     $var: int64 dst <- ptr_plus(cx, addr, off);
     $if (ty_is_aggr(cx, ft)) { vir_emit(cx, VO_MEMCPY, 0, dst, mat(cx), ty_size_of(cx, ft)); }
     $else { $var: int64 vv <- mat(cx); vir_emit(cx, VO_STORE | ((ty_mach(cx, ft)) <&s 8), 0, dst, vv, 0); }

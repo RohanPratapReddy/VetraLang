@@ -12,6 +12,7 @@ $const: int64 L_NL <- 328;
 $const: int64 L_PREVEND <- 336;
 $const: int64 L_FLAVOR <- 344;
 $const: int64 L_FIRST <- 352;
+$const: int64 L_VAL2 <- 360;
 $const: int64 LEX_SAVE_BYTES <- 120;
 
 $const: int64 K_EOF <- 0;
@@ -232,7 +233,10 @@ $fn: lex_number(ptr cx) -> void {
     wr(cx, L_POS, start + p);
     $if (bad == 1) { diag_emit(cx, E_BAD_NUMBER, start, 0); }
     $if (over == 1 && is_float == 0) { diag_emit(cx, E_INT_RANGE, start, 0); }
-    $if (is_float == 1) { lex_set(cx, K_FLOAT, start, p, 0); }
+    $if (is_float == 1) {
+        lex_set(cx, K_FLOAT, start, p, dec_to_float_bits(cx, lex_src(cx) + start, sfx_start, 64));
+        wr(cx, L_VAL2, dec_to_float_bits(cx, lex_src(cx) + start, sfx_start, 32));
+    }
     $else { lex_set(cx, K_INT, start, p, val as int64); }
     wr(cx, L_SFX, sfx);
     # range check against a typed suffix

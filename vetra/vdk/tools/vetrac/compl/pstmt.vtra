@@ -572,6 +572,20 @@ $fn: skip_body(ptr cx) -> void {
     }
 }
 
+# skips a braced block and reports whether it mentions $cslf
+$fn: skip_body_scan(ptr cx) -> int64 {
+    $var: int64 depth <- 0;
+    $var: int64 uses <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (at_word(cx, "$cslf")) { uses <- 1; }
+        $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(125))) { depth <- depth - 1; $if (depth <= 0) { lex_next(cx); $break; } }
+        lex_next(cx);
+    }
+    $ret uses;
+}
+
 $fn: parse_function(ptr cx) -> void {
     # the current token is the name (after "$fn :")
     $var: int64 err0 <- rd(cx, C_ERRORS);
@@ -915,9 +929,12 @@ $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
             lex_next(cx); accept_op(cx, op1(58));
             wr(cx, P_MTD, is_mtd);
             $if (prescan_mode == 1) {
-                parse_signature(cx, 1);
+                $var: int64 pfi <- parse_signature(cx, 1);
                 skip_semis(cx);
-                $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
+                $if (tok_is_op(cx, op1(123))) {
+                    $var: int64 uses <- skip_body_scan(cx);
+                    $if (pfi >= 0) { $if (is_mtd == 1) { wr(fn_rec(cx, pfi), 192, 1 + uses); } $else { wr(fn_rec(cx, pfi), 192, 2); } }
+                }
             } $else { parse_function(cx); }
             wr(cx, P_MTD, 0);
             $continue;

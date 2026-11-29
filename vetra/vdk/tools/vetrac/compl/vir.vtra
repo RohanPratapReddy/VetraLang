@@ -204,7 +204,9 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
         }
         # types
         $if (op >= VO_ADD && op <= VO_XOR) {
-            $if (!ty_is_int(ty) && ty != T_PTR) { vfail(cx, r, "arithmetic needs an integer type"); bad <- bad + 1; }
+            $if (ty_is_float(ty)) {
+                $if (!(op == VO_ADD || op == VO_SUB || op == VO_MUL || op == VO_DIV)) { vfail(cx, r, "this operation does not apply to floating point"); bad <- bad + 1; }
+            } $else $if (!ty_is_int(ty) && ty != T_PTR) { vfail(cx, r, "arithmetic needs an integer type"); bad <- bad + 1; }
             $if (vir_temp_type(cx, a) != ty || vir_temp_type(cx, b) != ty) { vfail(cx, r, "operand types differ from the operation type"); bad <- bad + 1; }
             $if (vir_temp_type(cx, dst) != ty) { vfail(cx, r, "result type differs from the operation type"); bad <- bad + 1; }
         }
@@ -217,7 +219,7 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
             $if (vir_temp_type(cx, dst) != T_BOOL) { vfail(cx, r, "comparison result must be bool"); bad <- bad + 1; }
         }
         $if (op == VO_NEG || op == VO_NOT) {
-            $if (!ty_is_int(ty) || vir_temp_type(cx, a) != ty) { vfail(cx, r, "unary operand type"); bad <- bad + 1; }
+            $if ((!ty_is_int(ty) && !(op == VO_NEG && ty_is_float(ty))) || vir_temp_type(cx, a) != ty) { vfail(cx, r, "unary operand type"); bad <- bad + 1; }
         }
         $if (op == VO_LNOT) { $if (vir_temp_type(cx, a) != T_BOOL) { vfail(cx, r, "logical not needs bool"); bad <- bad + 1; } }
         $if (op == VO_CONST) { $if (vir_temp_type(cx, dst) != ty) { vfail(cx, r, "constant type"); bad <- bad + 1; } }

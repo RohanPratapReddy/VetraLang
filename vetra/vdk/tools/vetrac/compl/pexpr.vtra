@@ -55,6 +55,7 @@ $fn: mat(ptr cx) -> int64 {
         $ret sd;
     }
     $if (t == T_ILIT) { t <- T_I64; $if (rd(cx, P_BIG) == 1) { t <- T_U64; } }
+    $if (t == T_FLIT) { t <- T_F64; }
     $if (t == T_ERR) { $ret 0; }
     $var: int64 d <- vir_def(cx, VO_CONST | ((t) <&s 8), t, 0, 0, rd(cx, P_V));
     p_set(cx, 1, t, d);
@@ -91,8 +92,24 @@ $fn: coerce(ptr cx, int64 want) -> bool {
         }
         p_fail(cx, E_TYPE_MISMATCH, "a string literal does not convert to this type"); $ret false;
     }
+    $if (t == T_FLIT) {
+        $if (want == T_F64) { p_const(cx, T_F64, rd(cx, P_V)); wr(cx, P_BIG, 0); $ret true; }
+        $if (want == T_F32) { p_const(cx, T_F32, rd(cx, P_BIG)); wr(cx, P_BIG, 0); $ret true; }
+        p_fail(cx, E_TYPE_MISMATCH, "a float literal does not convert to this type"); $ret false;
+    }
+    $if (t == T_F32 && want == T_F64) {
+        $var: int64 fv <- mat(cx);
+        p_set(cx, 1, T_F64, vir_def(cx, VO_CAST | (T_F64 <&s 8), T_F64, fv, 0, T_F32));
+        $ret true;
+    }
     $if (t == T_ILIT) {
-        $if (ty_is_float(want)) { p_fail(cx, E_UNSUPPORTED, "floating point"); $ret false; }
+        $if (ty_is_float(want)) {
+            $if (rd(cx, P_BIG) == 1) { p_fail(cx, E_CONST_RANGE, "integer literal too large for a float"); $ret false; }
+            $var: int64 ff <- 64;
+            $if (want == T_F32) { ff <- 32; }
+            p_const(cx, want, int_to_float_bits(cx, rd(cx, P_V), ff));
+            $ret true;
+        }
         $if (want == T_PTR) {
             $if (rd(cx, P_V) != 0) { p_fail(cx, E_TYPE_MISMATCH, "only 0 converts to a pointer"); $ret false; }
             wr(cx, P_T, T_PTR); $ret true;
@@ -138,6 +155,15 @@ $fn: cast_to(ptr cx, int64 to) -> bool {
     $var: int64 t <- rd(cx, P_T);
     $if (t == T_ERR || to == T_ERR) { p_err(cx); $ret true; }
     $if (to >= T_USER && to == str_type(cx)) { $ret cast_to_str(cx, t); }
+    $if (t == T_FLIT) { $if (!coerce(cx, T_F64)) { $ret false; } t <- T_F64; }
+    $if ((ty_is_float(to) || ty_is_float(t)) && t != T_ILIT) {
+        $if (!((ty_is_int(t) || ty_is_float(t)) && (ty_is_int(to) || ty_is_float(to)))) { p_fail(cx, E_TYPE_MISMATCH, "no such conversion"); $ret false; }
+        $if (t == to) { $ret true; }
+        $var: int64 cv <- mat(cx);
+        p_set(cx, 1, to, vir_def(cx, VO_CAST | (to <&s 8), to, cv, 0, t));
+        $ret true;
+    }
+    $if (t == T_ILIT && ty_is_float(to)) { $ret coerce(cx, to); }
     $if (t == T_SLIT) { mat(cx); t <- T_PTR; }
     $if (ty_is_enum(cx, to)) { p_fail(cx, E_TYPE_MISMATCH, "an integer is not converted to an enum"); $ret false; }
     $if (ty_is_enum(cx, t)) { t <- ty_mach(cx, t); wr(cx, P_T, t); }

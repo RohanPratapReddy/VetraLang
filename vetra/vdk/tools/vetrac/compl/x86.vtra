@@ -235,6 +235,81 @@ $fn: add_jfix(ptr cx, int64 at, int64 label) -> void {
     wr(cx, X_NJFIX, n + 1);
 }
 
+# ---- floating point: values stay in frame slots as bit patterns and pass through xmm0/xmm1 for each operation -------------------------------
+$fn: to_xmm0(ptr cx, int64 ty) -> void { $if (ty == T_F32) { ebytes4(cx, 0x66, 0x0F, 0x6E, 0xC0); } $else { eb(cx, 0x66); ebytes4(cx, 0x48, 0x0F, 0x6E, 0xC0); } }
+$fn: to_xmm1(ptr cx, int64 ty) -> void { $if (ty == T_F32) { ebytes4(cx, 0x66, 0x0F, 0x6E, 0xC9); } $else { eb(cx, 0x66); ebytes4(cx, 0x48, 0x0F, 0x6E, 0xC9); } }
+$fn: from_xmm0(ptr cx, int64 ty) -> void { $if (ty == T_F32) { ebytes4(cx, 0x66, 0x0F, 0x7E, 0xC0); } $else { eb(cx, 0x66); ebytes4(cx, 0x48, 0x0F, 0x7E, 0xC0); } }
+$fn: ucomis(ptr cx, int64 ty, int64 modrm) -> void { $if (ty == T_F32) { ebytes3(cx, 0x0F, 0x2E, modrm); } $else { ebytes4(cx, 0x66, 0x0F, 0x2E, modrm); } }
+
+$fn: gen_float(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 pre <- 0xF2;
+    $if (ty == T_F32) { pre <- 0xF3; }
+    ld_a(cx, rd(r, 24));
+    $if (op == VO_NEG) {
+        $if (ty == T_F32) { eb(cx, 0x35); e32(cx, 0x80000000); }
+        $else { ebytes2(cx, 0x48, 0xB9); e64(cx, -9223372036854775807 - 1); ebytes3(cx, 0x48, 0x31, 0xC8); }
+        st_d(cx, rd(r, 16)); $ret;
+    }
+    ld_c(cx, rd(r, 32));
+    to_xmm0(cx, ty); to_xmm1(cx, ty);
+    $if (op >= VO_ADD && op <= VO_DIV) {
+        $var: int64 opb <- 0x58;
+        $if (op == VO_SUB) { opb <- 0x5C; }
+        $else $if (op == VO_MUL) { opb <- 0x59; }
+        $else $if (op == VO_DIV) { opb <- 0x5E; }
+        ebytes4(cx, pre, 0x0F, opb, 0xC1);
+        from_xmm0(cx, ty);
+        st_d(cx, rd(r, 16)); $ret;
+    }
+    $if (op == VO_LT || op == VO_LE) { ucomis(cx, ty, 0xC8); } $else { ucomis(cx, ty, 0xC1); }
+    $if (op == VO_EQ) { ebytes3(cx, 0x0F, 0x94, 0xC0); ebytes3(cx, 0x0F, 0x9B, 0xC1); ebytes2(cx, 0x20, 0xC8); }
+    $else $if (op == VO_NE) { ebytes3(cx, 0x0F, 0x95, 0xC0); ebytes3(cx, 0x0F, 0x9A, 0xC1); ebytes2(cx, 0x08, 0xC8); }
+    $else $if (op == VO_LT || op == VO_GT) { ebytes3(cx, 0x0F, 0x97, 0xC0); }
+    $else { ebytes3(cx, 0x0F, 0x93, 0xC0); }
+    ebytes3(cx, 0x0F, 0xB6, 0xC0);
+    st_d(cx, rd(r, 16));
+}
+
+# conversions between integers and floats and between the two float widths
+$fn: gen_fcast(ptr cx, ptr r) -> void {
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 sty <- ty_mach(cx, rd(r, 40));
+    ld_a(cx, rd(r, 24));
+    $if (ty_is_float(ty) && ty_is_float(sty)) {
+        to_xmm0(cx, sty);
+        $if (sty == T_F32) { ebytes4(cx, 0xF3, 0x0F, 0x5A, 0xC0); } $else { ebytes4(cx, 0xF2, 0x0F, 0x5A, 0xC0); }
+        from_xmm0(cx, ty);
+    } $else $if (ty_is_float(ty)) {
+        $var: int64 pre <- 0xF2;
+        $if (ty == T_F32) { pre <- 0xF3; }
+        $if (sty == T_U64) {
+            ebytes3(cx, 0x48, 0x85, 0xC0);
+            $var: int64 jbig <- jmp8(cx, 0x78);
+            eb(cx, pre); ebytes4(cx, 0x48, 0x0F, 0x2A, 0xC0);
+            $var: int64 jend <- jmp8(cx, 0xEB);
+            here8(cx, jbig);
+            ebytes3(cx, 0x48, 0x89, 0xC1); ebytes3(cx, 0x48, 0xD1, 0xE8); ebytes3(cx, 0x83, 0xE1, 0x01); ebytes3(cx, 0x48, 0x09, 0xC8);
+            eb(cx, pre); ebytes4(cx, 0x48, 0x0F, 0x2A, 0xC0);
+            ebytes4(cx, pre, 0x0F, 0x58, 0xC0);
+            here8(cx, jend);
+        } $else { eb(cx, pre); ebytes4(cx, 0x48, 0x0F, 0x2A, 0xC0); }
+        from_xmm0(cx, ty);
+    } $else {
+        to_xmm0(cx, sty);
+        $if (sty == T_F32) { eb(cx, 0xF3); } $else { eb(cx, 0xF2); }
+        ebytes4(cx, 0x48, 0x0F, 0x2C, 0xC0);
+        # out of range, NaN and infinity give the indefinite value: always a trap
+        $if (ty_bits(ty) == 64) {
+            ebytes2(cx, 0x48, 0xB9); e64(cx, -9223372036854775807 - 1);
+            ebytes3(cx, 0x48, 0x39, 0xC8);
+            jcc_trap(cx, 0x84, TRAP_OVERFLOW);
+        } $else { ebytes3(cx, 0x48, 0x89, 0xC1); norm_rcx(cx, ty); ebytes3(cx, 0x48, 0x39, 0xC1); jcc_trap(cx, 0x85, TRAP_OVERFLOW); }
+    }
+    st_d(cx, rd(r, 16));
+}
+
 $fn: gen_instr(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
@@ -250,6 +325,8 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
     $if (op == VO_COPY) { ld_a(cx, a); st_d(cx, dst); $ret; }
     $if (op == VO_LDLOC) { mov_load(cx, 0, slot_off(cx, imm)); st_d(cx, dst); $ret; }
     $if (op == VO_STLOC) { ld_a(cx, a); mov_store(cx, 0, slot_off(cx, imm)); $ret; }
+    $if (ty_is_float(ty) && ((op >= VO_ADD && op <= VO_DIV) || op == VO_NEG || (op >= VO_EQ && op <= VO_GE))) { gen_float(cx, r); $ret; }
+    $if (op == VO_CAST && (ty_is_float(ty) || ty_is_float(ty_mach(cx, imm)))) { gen_fcast(cx, r); $ret; }
     $if (op >= VO_ADD && op <= VO_MUL) { gen_arith(cx, r); $ret; }
     $if (op >= VO_DIV && op <= VO_FDIV) { gen_div(cx, r); $ret; }
     $if (op >= VO_AND && op <= VO_XOR) { gen_arith(cx, r); $ret; }
@@ -269,6 +346,7 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
             1 => { ebytes3(cx, 0x0F, 0xB6, 0x00); }
             7 => { ebytes3(cx, 0x0F, 0xB7, 0x00); }
             8 => { ebytes2(cx, 0x8B, 0x00); }
+            10 => { ebytes2(cx, 0x8B, 0x00); }
             _ => { ebytes3(cx, 0x48, 0x8B, 0x00); }
         }
         st_d(cx, dst); $ret;
