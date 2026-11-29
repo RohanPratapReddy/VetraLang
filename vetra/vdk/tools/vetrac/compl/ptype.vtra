@@ -34,6 +34,12 @@ $fn: parse_type(ptr cx) -> int64 {
     }
     $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_DOLLAR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type"); $ret T_ERR; }
     $if (at_word(cx, "$fn")) { $ret parse_fn_type(cx); }
+    $if (rd(cx, L_KIND) == K_IDENT && (name_is(tok_ptr(cx), tok_len(cx), "Fn") || name_is(tok_ptr(cx), tok_len(cx), "FnMut") || name_is(tok_ptr(cx), tok_len(cx), "FnOnce")) && bind_lookup(cx, tok_ptr(cx), tok_len(cx)) < 0) {
+        wr(cx, P_CLOSURE_T, 1);
+        $var: int64 ct <- parse_fn_type(cx);
+        wr(cx, P_CLOSURE_T, 0);
+        $ret ct;
+    }
     $if (at_word(cx, "$arr")) {
         # $arr [ Type , count ]
         lex_next(cx);
@@ -446,6 +452,8 @@ $fn: declare_cls(ptr cx, ptr hd) -> void {
 
 # $fn ( Type, ... ) -> Type : a pointer to a function with that signature
 $fn: parse_fn_type(ptr cx) -> int64 {
+    $var: int64 isc <- rd(cx, P_CLOSURE_T);
+    wr(cx, P_CLOSURE_T, 0);
     lex_next(cx);
     $if (!expect_op(cx, op1(40), "(")) { $ret T_ERR; }
     $var: ptr ps <- arena_alloc(cx, 256);
@@ -462,5 +470,8 @@ $fn: parse_fn_type(ptr cx) -> int64 {
     $if (!expect_op(cx, op1(41), ")")) { $ret T_ERR; }
     $var: int64 rt <- T_VOID;
     $if (accept_op(cx, op2(45, 62))) { rt <- parse_type(cx); $if (rt == T_ERR) { $ret T_ERR; } }
-    $ret ty_fnptr(cx, rt, np, ps);
+    wr(cx, P_CLOSURE_T, isc);
+    $var: int64 fty <- ty_fnptr(cx, rt, np, ps);
+    wr(cx, P_CLOSURE_T, 0);
+    $ret fty;
 }

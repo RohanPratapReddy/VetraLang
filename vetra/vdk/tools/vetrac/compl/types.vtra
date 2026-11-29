@@ -221,12 +221,16 @@ $fn: ty_ref(ptr cx, int64 pointee, int64 is_mut) -> int64 {
 }
 # a function pointer type: [40] return type, [48] parameter count, [56] parameter types
 $fn: ty_is_fnptr(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_FNPTR; }
+# a closure type (written Fn(Args) -> R) is a function pointer type with the flag at record offset 64: its value points to an object whose
+# first word is the code address and whose other words are the captured values; the code takes that object as a hidden first argument
+$fn: ty_is_closure(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_FNPTR && rd(ty_rec(cx, t), 64) == 1; }
 $fn: ty_fnptr(ptr cx, int64 ret, int64 np, ptr params) -> int64 {
     $var: int64 i <- T_USER;
     $var: int64 n <- rd(cx, Y_NTYPES);
+    $var: int64 cl <- rd(cx, P_CLOSURE_T);
     $while (i < n) {
         $var: ptr r <- ty_rec(cx, i);
-        $if (rd(r, 0) == TK_FNPTR && rd(r, 40) == ret && rd(r, 48) == np) {
+        $if (rd(r, 0) == TK_FNPTR && rd(r, 40) == ret && rd(r, 48) == np && rd(r, 64) == cl) {
             $var: int64 same <- 1;
             $var: int64 k <- 0;
             $while (k < np) { $if (rd(rd(r, 56) as ptr, k * 8) != rd(params, k * 8)) { same <- 0; } k <- k + 1; }
@@ -236,9 +240,9 @@ $fn: ty_fnptr(ptr cx, int64 ret, int64 np, ptr params) -> int64 {
     }
     $var: int64 id <- ty_new(cx, TK_FNPTR, "fn", 2);
     $var: ptr rr <- ty_rec(cx, id);
-    $var: ptr keep <- perm_alloc(cx, 8 * 8);
+    $var: ptr keep <- perm_alloc(cx, 24 * 8);
     mem_copy(keep, params, np * 8);
-    wr(rr, 8, 8); wr(rr, 16, 8); wr(rr, 40, ret); wr(rr, 48, np); wr(rr, 56, keep as int64); wr(rr, 72, 2);
+    wr(rr, 8, 8); wr(rr, 16, 8); wr(rr, 40, ret); wr(rr, 48, np); wr(rr, 56, keep as int64); wr(rr, 72, 2); wr(rr, 64, cl);
     $ret id;
 }
 $fn: ty_array(ptr cx, int64 elem, int64 count) -> int64 {

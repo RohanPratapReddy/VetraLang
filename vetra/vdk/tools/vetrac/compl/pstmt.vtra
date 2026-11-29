@@ -498,7 +498,7 @@ $fn: stmt_store(ptr cx) -> void {
 $fn: parse_signature(ptr cx, int64 register) -> int64 {
     $var: ptr np <- 0 as ptr;
     $var: int64 nl <- 0;
-    $if (rd(cx, P_LAMBDA) == 1) { np <- "$lambda" as ptr; nl <- 7; }
+    $if (rd(cx, P_LAMBDA) >= 1) { np <- "$lambda" as ptr; nl <- 7; }
     $else $if (rd(cx, L_KIND) == K_STR) { np <- perm_copy(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX)); nl <- rd(cx, L_SFX); }
     $else $if (rd(cx, L_KIND) == K_IDENT) { np <- tok_ptr(cx); nl <- tok_len(cx); }
     $else { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a function name"); $ret 0 - 1; }
@@ -546,6 +546,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     $var: ptr tmp <- arena_alloc(cx, 32);
     $var: int64 n <- 0;
     $var: int64 has_recv <- 0;
+    $if (rd(cx, P_LAMBDA) == 2) { wr(types, 0, T_PTR); wr(names, 0, "$env" as int64); wr(names, 8, 4); n <- 1; }
     $if (rd(cx, P_MTD) == 1 && impl_t >= 0) {
         wr(types, 0, ty_ref(cx, impl_t, 1)); wr(names, 0, "$cslf" as int64); wr(names, 8, 5);
         n <- 1; has_recv <- 1;
@@ -742,7 +743,9 @@ $fn: lambda_body(ptr cx, int64 fi) -> void {
     }
 }
 
-# $lambda [{name}] [(params)] [-> Type] : body  -- a function without captures, compiled right here; the value is its address.
+# $lambda [{name}] [(params)] [-> Type] : body  -- compiled right here as a function of its own. When a closure type (Fn(...) -> R) is wanted the
+# function takes the closure object as a hidden first argument and may read outer variables: their values are copied into the object when it is
+# created (read-only capture by value, the object lives in the creating frame). Otherwise it is a plain function pointer without captures.
 $fn: parse_lambda(ptr cx, int64 want) -> void {
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
@@ -752,6 +755,8 @@ $fn: parse_lambda(ptr cx, int64 want) -> void {
         $if (!expect_op(cx, op1(125), "}")) { p_err(cx); $ret; }
     }
     $if (!tok_is_op(cx, op1(40))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "("); p_err(cx); $ret; }
+    $var: int64 is_cl <- 0;
+    $if (want >= T_USER && ty_is_closure(cx, want)) { is_cl <- 1; }
     $var: int64 fi <- fn_add(cx, "$lambda", 7, at);
     wr(fn_rec(cx, fi), 128, rd(cx, P_MOD));
     # everything that describes the function being compiled is saved and restored around the lambda
@@ -766,19 +771,41 @@ $fn: parse_lambda(ptr cx, int64 want) -> void {
     $var: int64 s_mtd <- rd(cx, P_MTD);
     $var: int64 s_impl <- rd(cx, P_IMPL);
     $var: int64 err0 <- rd(cx, C_ERRORS);
+    $var: ptr caps <- arena_alloc(cx, 32 * 16);
     wr(cx, Y_LOC_BASE, s_cnt);
-    wr(cx, P_MTD, 0); wr(cx, P_IMPL, 0 - 1); wr(cx, P_FORCEFN, fi); wr(cx, P_FILL, 1); wr(cx, P_LAMBDA, 1);
+    wr(cx, P_CAPS, caps as int64); wr(cx, P_NCAPS, 0); wr(cx, P_LAMDEPTH, rd(cx, P_LAMDEPTH) + 1);
+    wr(cx, P_MTD, 0); wr(cx, P_IMPL, 0 - 1); wr(cx, P_FORCEFN, fi); wr(cx, P_FILL, 1); wr(cx, P_LAMBDA, 1 + is_cl);
     $var: int64 sig <- parse_signature(cx, 0);
     wr(cx, P_LAMBDA, 0); wr(cx, P_FILL, 0);
     $var: int64 ok <- 1;
     $if (sig < 0) { ok <- 0; }
     $if (ok == 1 && !expect_op(cx, op1(58), ":")) { ok <- 0; }
     $if (ok == 1) { function_rest(cx, fi, err0, 1); }
+    $var: int64 ncaps <- rd(cx, P_NCAPS);
     mem_copy(cx + 768, save1, 1300 - 768);
     mem_copy(cx + 1792, save2, 1920 - 1792);
     wr(cx, Y_LOC_BASE, s_base); wr(cx, Y_LOC_COUNT, s_cnt); wr(cx, P_FILL, s_fill); wr(cx, P_FORCEFN, s_force); wr(cx, P_MTD, s_mtd); wr(cx, P_IMPL, s_impl);
     $if (ok == 0) { p_err(cx); $ret; }
-    fn_address(cx, fi);
+    $if (is_cl == 0) {
+        $if (ncaps > 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "the lambda uses an outer variable: it needs a closure type (Fn(...) -> R)"); p_err(cx); $ret; }
+        fn_address(cx, fi);
+        $ret;
+    }
+    # the closure object: the code address, then the captured values
+    wr(fn_rec(cx, fi), 184, 1);
+    $var: int64 nsl <- 1 + ncaps;
+    $var: int64 reg <- vir_new_region(cx, nsl);
+    $var: int64 obj <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, reg);
+    $var: int64 fa <- vir_def(cx, VO_FNADDR | (T_PTR <&s 8), T_PTR, 0, 0, fi);
+    vir_emit(cx, VO_STORE | (T_PTR <&s 8), 0, obj, fa, 0);
+    $var: int64 ci <- 0;
+    $while (ci < ncaps) {
+        $var: int64 cty <- rd(caps, ci * 16 + 8);
+        $var: int64 cv <- vir_def(cx, VO_LDLOC | (ty_mach(cx, cty) <&s 8), ty_mach(cx, cty), 0, 0, rd(caps, ci * 16));
+        vir_emit(cx, VO_STORE | (ty_mach(cx, cty) <&s 8), 0, ptr_plus(cx, obj, 8 + 8 * ci), cv, 0);
+        ci <- ci + 1;
+    }
+    p_set(cx, 1, want, obj);
 }
 
 $fn: parse_top_const(ptr cx) -> void {

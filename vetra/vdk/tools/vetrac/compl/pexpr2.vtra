@@ -448,8 +448,12 @@ $fn: parse_call_indirect(ptr cx) -> void {
     $var: ptr params <- rd(rec, 56) as ptr;
     $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a call is not a constant expression"); $ret; }
     $var: int64 fp <- mat(cx);
+    $var: int64 cl <- 0;
+    $var: int64 envobj <- 0;
+    $if (ty_is_closure(cx, ft)) { cl <- 1; envobj <- fp; fp <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, envobj, 0, 0); }
     $var: ptr regs <- arena_alloc(cx, 256);
-    $if (parse_args(cx, np, params, regs) < 0) { p_err(cx); $ret; }
+    $if (parse_args(cx, np, params, regs + cl * 8) < 0) { p_err(cx); $ret; }
+    $if (cl == 1) { wr(regs, 0, envobj); }
     wr(cx, V_SRCOFF, at);
     $var: int64 sret <- 0;
     $var: int64 raddr <- 0;
@@ -460,12 +464,18 @@ $fn: parse_call_indirect(ptr cx) -> void {
         vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, raddr, 0, 0);
         idx <- 1;
     }
-    $if (np + sret > MAX_PARAMS) { p_fail(cx, E_ARG_COUNT, "more than six arguments"); $ret; }
+    $var: int64 total <- np + cl;
+    $if (total + sret > MAX_PARAMS) { p_fail(cx, E_ARG_COUNT, "too many arguments"); $ret; }
     $var: int64 k <- 0;
-    $while (k < np) { vir_emit(cx, VO_ARG | (ty_mach(cx, rd(params, k * 8)) <&s 8), 0, rd(regs, k * 8), 0, idx + k); k <- k + 1; }
+    $while (k < total) {
+        $var: int64 at_ty <- T_PTR;
+        $if (k >= cl) { at_ty <- ty_mach(cx, rd(params, (k - cl) * 8)); }
+        vir_emit(cx, VO_ARG | (at_ty <&s 8), 0, rd(regs, k * 8), 0, idx + k);
+        k <- k + 1;
+    }
     $var: int64 dt <- ty_mach(cx, rty);
     $if (sret == 1) { dt <- T_PTR; }
-    $var: int64 d <- vir_def(cx, VO_CALLI | (dt <&s 8), dt, fp, np + sret, 0);
+    $var: int64 d <- vir_def(cx, VO_CALLI | (dt <&s 8), dt, fp, total + sret, 0);
     $if (sret == 1) { p_set(cx, 2, rty, raddr); } $else { p_set(cx, 1, rty, d); }
 }
 
@@ -605,6 +615,15 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
         }
     }
     $if (name_is(p, n, "__atomic_fence__")) { $ret 412; }
+    # $phys_read8/16/32/64 (address, "justification") and $phys_write8/16/32/64 (address, value, "justification"): kind 500 + width, 600 + width
+    $if (n >= 11 && n <= 13 && mem_eq(p, "$phys_read", 10)) {
+        $var: int64 wr0 <- phys_width(p + 10, n - 10);
+        $if (wr0 > 0) { $ret 500 + wr0; }
+    }
+    $if (n >= 12 && n <= 14 && mem_eq(p, "$phys_write", 11)) {
+        $var: int64 ww0 <- phys_width(p + 11, n - 11);
+        $if (ww0 > 0) { $ret 600 + ww0; }
+    }
     $if (name_is(p, n, "$sys_read")) { $ret 300; }
     $if (name_is(p, n, "$sys_write")) { $ret 301; }
     $if (name_is(p, n, "$sys_open")) { $ret 302; }
@@ -613,6 +632,13 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "$sys_exit")) { $ret 360; }
     $if (name_is(p, n, "$sys_munmap")) { $ret 311; }
     $if (name_is(p, n, "$sys_fchmod")) { $ret 391; }
+    $ret 0;
+}
+$fn: phys_width(ptr p, int64 n) -> int64 {
+    $if (n == 1 && load_u8(p) == 56) { $ret 8; }
+    $if (n == 2 && load_u8(p) == 49 && load_u8(p + 1) == 54) { $ret 16; }
+    $if (n == 2 && load_u8(p) == 51 && load_u8(p + 1) == 50) { $ret 32; }
+    $if (n == 2 && load_u8(p) == 54 && load_u8(p + 1) == 52) { $ret 64; }
     $ret 0;
 }
 $fn: load_type(int64 kind) -> int64 { $ret kind - 100; }
@@ -675,6 +701,7 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     $var: ptr regs <- arena_alloc(cx, 256);
     lex_next(cx);
     wr(cx, V_SRCOFF, at);
+    $if (kind >= 100 && kind < 300 && cur_level(cx) >= 1) { diag_emit(cx, E_PRIV_RAW, at, 0); skip_group(cx); p_err(cx); $ret; }
     $if (kind >= 100 && kind < 200) {
         wr(types, 0, T_PTR);
         $if (parse_args(cx, 1, types, regs) < 0) { p_err(cx); $ret; }
@@ -688,6 +715,42 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
         $if (parse_args(cx, 2, types, regs) < 0) { p_err(cx); $ret; }
         vir_emit(cx, VO_STORE | ((st) <&s 8), 0, rd(regs, 0), rd(regs, 8), 0);
         p_set(cx, 1, T_VOID, 0);
+        $ret;
+    }
+    $if (kind >= 500 && kind < 700) {
+        $var: int64 pwid <- kind % 100;
+        $var: int64 is_w <- 0;
+        $if (kind >= 600) { is_w <- 1; }
+        $var: int64 pt <- T_U64;
+        $if (pwid == 8) { pt <- T_U8; } $else $if (pwid == 16) { pt <- T_U16; } $else $if (pwid == 32) { pt <- T_U32; }
+        $if (cur_level(cx) == 0) { diag_emit(cx, E_PRIV_PHYS, at, 0); skip_group(cx); p_err(cx); $ret; }
+        wr(types, 0, T_PTR); wr(types, 8, pt);
+        $var: int64 pn <- 1;
+        $if (is_w == 1) { pn <- 2; }
+        # the last argument is the justification: a non-empty string literal
+        $if (!expect_op(cx, op1(40), "(")) { p_err(cx); $ret; }
+        $var: int64 q <- 0;
+        $while (q < pn) {
+            parse_expr_want(cx, rd(types, q * 8));
+            $if (rd(cx, P_T) == T_ERR || !coerce(cx, rd(types, q * 8))) { skip_group(cx); p_err(cx); $ret; }
+            wr(regs, q * 8, mat(cx));
+            $if (!expect_op(cx, op1(44), ",")) { p_err(cx); $ret; }
+            q <- q + 1;
+        }
+        parse_expr(cx);
+        $if (rd(cx, P_T) != T_SLIT || rd(cx, P_BIG) == 0) { diag_emit(cx, E_PRIV_PHYS, at, "a non-empty justification string is required"); skip_group(cx); p_err(cx); $ret; }
+        $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+        # every access is bracketed by full barriers
+        vir_emit(cx, VO_ATOMIC | (T_U64 <&s 8), 0, 0, 0, 6);
+        $if (is_w == 1) {
+            vir_emit(cx, VO_STORE | (pt <&s 8), 0, rd(regs, 0), rd(regs, 8), 0);
+            vir_emit(cx, VO_ATOMIC | (T_U64 <&s 8), 0, 0, 0, 6);
+            p_set(cx, 1, T_VOID, 0);
+        } $else {
+            $var: int64 rv <- vir_def(cx, VO_LOAD | (pt <&s 8), pt, rd(regs, 0), 0, 0);
+            vir_emit(cx, VO_ATOMIC | (T_U64 <&s 8), 0, 0, 0, 6);
+            p_set(cx, 1, pt, rv);
+        }
         $ret;
     }
     $if (kind >= 400) {
@@ -1088,6 +1151,30 @@ $fn: parse_primary(ptr cx) -> void {
             p_set(cx, 1, lty, vir_def(cx, VO_LDLOC | (lty <&s 8), lty, 0, 0, rd(lr, 24)));
             wr(cx, P_LKIND, 2); wr(cx, P_LADDR, rd(lr, 24)); wr(cx, P_LOCSLOT, rd(lr, 24) + 1);
             $ret;
+        }
+        $if (li < 0 && rd(cx, P_LAMDEPTH) == 1 && rd(cx, P_CAPS) != 0) {
+            # an outer variable read inside a closure: its value comes from the closure object
+            $var: int64 envi <- loc_find(cx, "$env", 4);
+            $var: int64 oi <- rd(cx, Y_LOC_BASE) - 1;
+            $while (oi >= 0 && !(rd(loc_rec(cx, oi), 8) == nl && mem_eq(rd(loc_rec(cx, oi), 0) as ptr, np, nl))) { oi <- oi - 1; }
+            $if (envi >= 0 && oi >= 0) {
+                $var: ptr orr <- loc_rec(cx, oi);
+                $var: int64 oty <- rd(orr, 16);
+                $if (ty_is_aggr(cx, oty)) { p_fail(cx, E_UNSUPPORTED, "a closure captures only scalar variables"); $ret; }
+                $var: ptr caps <- rd(cx, P_CAPS) as ptr;
+                $var: int64 nc <- rd(cx, P_NCAPS);
+                $var: int64 k <- 0;
+                $while (k < nc && rd(caps, k * 16) != rd(orr, 24)) { k <- k + 1; }
+                $if (k == nc) {
+                    $if (nc >= 32) { p_fail(cx, E_UNSUPPORTED, "more than 32 captured variables"); $ret; }
+                    wr(caps, nc * 16, rd(orr, 24)); wr(caps, nc * 16 + 8, oty);
+                    wr(cx, P_NCAPS, nc + 1);
+                }
+                $var: int64 envp <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, rd(loc_rec(cx, envi), 24));
+                $var: int64 ea <- ptr_plus(cx, envp, 8 + 8 * k);
+                p_set(cx, 1, oty, vir_def(cx, VO_LOAD | (ty_mach(cx, oty) <&s 8), ty_mach(cx, oty), ea, 0, 0));
+                $ret;
+            }
         }
         $var: int64 ci <- const_find(cx, np, nl);
         $if (ci >= 0) {
