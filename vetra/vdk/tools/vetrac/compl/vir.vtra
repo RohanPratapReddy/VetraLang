@@ -45,7 +45,8 @@ $const: int64 VO_MEMZERO <- 42;
 $const: int64 VO_FNADDR <- 43;
 $const: int64 VO_CALLI <- 44;
 $const: int64 VO_GADDR <- 45;
-$const: int64 VO_MAX <- 46;
+$const: int64 VO_ATOMIC <- 46;
+$const: int64 VO_MAX <- 47;
 # VO_LEASLOT: dst = address of a frame region (imm = first slot, b = number of slots); VO_MEMCPY: copy imm bytes from b to a;
 # VO_MEMZERO: clear imm bytes at a
 # VO_ADD/SUB/MUL carry imm = 1 when the operation traps on overflow
@@ -146,6 +147,8 @@ $fn: vir_def(ptr cx, int64 opty, int64 rty, int64 a, int64 b, int64 imm) -> int6
 # ---- verifier ---------------------------------------------------------------------------------------
 $fn: vfail(ptr cx, ptr r, ptr what) -> void { diag_emit(cx, E_VERIFY, rd(r, 48), what); }
 
+# atomic operations that produce a value: load, add, exchange, compare-exchange
+$fn: vir_atomic_result(int64 sub) -> bool { $ret sub == 1 || sub == 3 || sub == 4 || sub == 5; }
 $fn: vop_uses_a(int64 op) -> bool {
     $ret op == VO_COPY || op == VO_STLOC || (op >= VO_ADD && op <= VO_LNOT) || (op >= VO_EQ && op <= VO_STORE) || op == VO_ARG || op == VO_BRZ || op == VO_BRNZ || op == VO_MEMCPY || op == VO_MEMZERO || op == VO_CALLI;
 }
@@ -200,7 +203,7 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
             $if (b < 1 || b >= rd(cx, V_NTEMP)) { vfail(cx, r, "operand b is not a temporary"); bad <- bad + 1; }
             $else $if (rd(defd, b * 8) == 0) { vfail(cx, r, "operand b used before its definition"); bad <- bad + 1; }
         }
-        $if (vop_defines(op)) {
+        $if (vop_defines(op) || (op == VO_ATOMIC && vir_atomic_result(imm))) {
             $if (dst < 1 || dst >= rd(cx, V_NTEMP)) { vfail(cx, r, "bad destination"); bad <- bad + 1; }
             $else $if (rd(defd, dst * 8) != 0) { vfail(cx, r, "temporary defined twice"); bad <- bad + 1; }
             $else { wr(defd, dst * 8, 1); }
@@ -276,7 +279,24 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
         $if (op == VO_CALLI) {
             $if (vir_temp_type(cx, a) != T_PTR) { vfail(cx, r, "indirect call target must be a pointer"); bad <- bad + 1; }
         }
-        $if (op == VO_CALL || op == VO_SYSCALL || op == VO_CALLI) {
+        $if (op == VO_ATOMIC) {
+            $if (imm < 1 || imm > 6) { vfail(cx, r, "unknown atomic operation"); bad <- bad + 1; }
+            $if (ty != T_U32 && ty != T_U64) { vfail(cx, r, "atomic width must be 32 or 64 bits"); bad <- bad + 1; }
+            $var: int64 want <- 2;
+            $if (imm == 1) { want <- 1; } $else $if (imm == 5) { want <- 3; } $else $if (imm == 6) { want <- 0; }
+            $if (b != want) { vfail(cx, r, "atomic operand count"); bad <- bad + 1; }
+            $if (want > 0 && nargs == want) {
+                $var: int64 q <- 0;
+                $while (q < nargs) {
+                    $var: ptr aq <- vir_rec(cx, i - nargs + q);
+                    $var: int64 wt <- ty;
+                    $if (q == 0) { wt <- T_PTR; }
+                    $if (vir_temp_type(cx, rd(aq, 24)) != wt) { vfail(cx, aq, "atomic operand type"); bad <- bad + 1; }
+                    q <- q + 1;
+                }
+            }
+        }
+        $if (op == VO_CALL || op == VO_SYSCALL || op == VO_CALLI || op == VO_ATOMIC) {
             $if (b != nargs) { vfail(cx, r, "argument count differs from the ARG sequence"); bad <- bad + 1; }
             $if (op == VO_CALL) {
                 $var: ptr callee <- fn_rec(cx, imm);
@@ -458,7 +478,7 @@ $fn: vir_dominance(ptr cx) -> int64 {
     $while (i < n) {
         $var: ptr r2 <- vir_rec(cx, i);
         $var: int64 op2 <- rd(r2, 0);
-        $if (vop_defines(op2)) { wr(defblk, rd(r2, 16) * 8, rd(iblk, i * 8)); wr(defidx, rd(r2, 16) * 8, i); }
+        $if (vop_defines(op2) || (op2 == VO_ATOMIC && vir_atomic_result(rd(r2, 40)))) { wr(defblk, rd(r2, 16) * 8, rd(iblk, i * 8)); wr(defidx, rd(r2, 16) * 8, i); }
         i <- i + 1;
     }
     $var: int64 bad <- 0;

@@ -402,6 +402,30 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         pop_extra_args(cx, b);
         st_d(cx, dst); $ret;
     }
+    $if (op == VO_ATOMIC) {
+        # operands in rdi (address), rsi (value), rdx (second value); the result in rax; every operation is sequentially consistent
+        $var: int64 ak <- 0;
+        $while (ak < b) { mov_load(cx, arg_reg(ak), temp_off(cx, rd(rd(cx, X_ARGS) as ptr, ak * 8))); ak <- ak + 1; }
+        $var: int64 w64 <- 0;
+        $if (ty == T_U64) { w64 <- 1; }
+        $if (imm == 1) { $if (w64 == 1) { ebytes3(cx, 0x48, 0x8B, 0x07); } $else { ebytes2(cx, 0x8B, 0x07); } }
+        $else $if (imm == 2) { $if (w64 == 1) { ebytes3(cx, 0x48, 0x87, 0x37); } $else { ebytes2(cx, 0x87, 0x37); } }
+        $else $if (imm == 3) {
+            $if (w64 == 1) { ebytes3(cx, 0x48, 0x89, 0xF0); eb(cx, 0xF0); ebytes4(cx, 0x48, 0x0F, 0xC1, 0x07); }
+            $else { ebytes2(cx, 0x89, 0xF0); eb(cx, 0xF0); ebytes3(cx, 0x0F, 0xC1, 0x07); }
+        }
+        $else $if (imm == 4) {
+            $if (w64 == 1) { ebytes3(cx, 0x48, 0x89, 0xF0); ebytes3(cx, 0x48, 0x87, 0x07); }
+            $else { ebytes2(cx, 0x89, 0xF0); ebytes2(cx, 0x87, 0x07); }
+        }
+        $else $if (imm == 5) {
+            $if (w64 == 1) { ebytes3(cx, 0x48, 0x89, 0xF0); eb(cx, 0xF0); ebytes4(cx, 0x48, 0x0F, 0xB1, 0x17); }
+            $else { ebytes2(cx, 0x89, 0xF0); eb(cx, 0xF0); ebytes3(cx, 0x0F, 0xB1, 0x17); }
+        }
+        $else { ebytes3(cx, 0x0F, 0xAE, 0xF0); }
+        $if (vir_atomic_result(imm)) { st_d(cx, dst); }
+        $ret;
+    }
     $if (op == VO_SYSCALL) {
         $var: ptr args <- rd(cx, X_ARGS) as ptr;
         $if (imm == 9) {

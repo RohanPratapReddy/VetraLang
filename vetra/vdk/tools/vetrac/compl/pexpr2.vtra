@@ -587,6 +587,20 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
         $var: int64 t2 <- ty_lookup(p + 6, n - 6);
         $if (t2 >= T_I8 && t2 <= T_U64) { $ret 200 + t2; }
     }
+    $if (n > 12 && mem_eq(p, "__atomic_", 9)) {
+        # __atomic_<op><width>__ with op load, store, add, xchg, cas or fence and width 32 or 64: kind 400 + operation * 2 + (width is 64)
+        $var: int64 wd <- 0;
+        $if (mem_eq(p + n - 4, "64__", 4)) { wd <- 1; } $else $if (!mem_eq(p + n - 4, "32__", 4)) { wd <- 2; }
+        $if (wd < 2) {
+            $var: int64 ol <- n - 13;
+            $if (ol == 4 && mem_eq(p + 9, "load", 4)) { $ret 400 + 1 * 2 + wd; }
+            $if (ol == 5 && mem_eq(p + 9, "store", 5)) { $ret 400 + 2 * 2 + wd; }
+            $if (ol == 3 && mem_eq(p + 9, "add", 3)) { $ret 400 + 3 * 2 + wd; }
+            $if (ol == 4 && mem_eq(p + 9, "xchg", 4)) { $ret 400 + 4 * 2 + wd; }
+            $if (ol == 3 && mem_eq(p + 9, "cas", 3)) { $ret 400 + 5 * 2 + wd; }
+        }
+    }
+    $if (name_is(p, n, "__atomic_fence__")) { $ret 412; }
     $if (name_is(p, n, "$sys_read")) { $ret 300; }
     $if (name_is(p, n, "$sys_write")) { $ret 301; }
     $if (name_is(p, n, "$sys_open")) { $ret 302; }
@@ -670,6 +684,26 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
         $if (parse_args(cx, 2, types, regs) < 0) { p_err(cx); $ret; }
         vir_emit(cx, VO_STORE | ((st) <&s 8), 0, rd(regs, 0), rd(regs, 8), 0);
         p_set(cx, 1, T_VOID, 0);
+        $ret;
+    }
+    $if (kind >= 400) {
+        $var: int64 sub <- (kind - 400) / 2;
+        $var: int64 wt <- T_U32;
+        $if (kind == 412) { sub <- 6; }
+        $else $if ((kind - 400) % 2 == 1) { wt <- T_U64; }
+        $var: int64 an <- 2;
+        $if (sub == 1) { an <- 1; } $else $if (sub == 5) { an <- 3; } $else $if (sub == 6) { an <- 0; }
+        wr(types, 0, T_PTR); wr(types, 8, wt); wr(types, 16, wt);
+        $if (parse_args(cx, an, types, regs) < 0) { p_err(cx); $ret; }
+        $var: int64 q <- 0;
+        $while (q < an) { vir_emit(cx, VO_ARG | (rd(types, q * 8) <&s 8), 0, rd(regs, q * 8), 0, q); q <- q + 1; }
+        $if (sub == 6) { wt <- T_U64; }
+        $if (vir_atomic_result(sub)) {
+            p_set(cx, 1, wt, vir_def(cx, VO_ATOMIC | (wt <&s 8), wt, 0, an, sub));
+        } $else {
+            vir_emit(cx, VO_ATOMIC | (wt <&s 8), 0, 0, an, sub);
+            p_set(cx, 1, T_VOID, 0);
+        }
         $ret;
     }
     # system calls
