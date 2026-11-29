@@ -831,12 +831,43 @@ $fn: parse_path_tid(ptr cx, int64 tid, int64 at) -> void {
 }
 
 # Name { field: value, ... } ; missing fields are zero
+# writes the declared default of every attribute that has one (and of nested aggregates) into the object at addr
+$fn: apply_defaults(ptr cx, int64 tid, int64 addr) -> void {
+    $var: ptr rec <- ty_rec(cx, tid);
+    $if (rd(rec, 160) != 1) { $ret; }
+    $var: ptr fields <- rd(rec, 40) as ptr;
+    $var: int64 n <- rd(rec, 48);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr f <- fields + i * 48;
+        $var: int64 ft <- rd(f, 16);
+        $var: int64 dst <- ptr_plus(cx, addr, rd(f, 24));
+        $if (rd(f, 32) != 0) {
+            $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+            lex_save(cx, sv);
+            $var: int64 home <- rd(cx, P_MOD);
+            $var: int64 psave <- rd(cx, P_T);
+            mod_select(cx, rd(f, 40));
+            lex_restore(cx, rd(f, 32) as ptr);
+            parse_expr_want(cx, ft);
+            $if (rd(cx, P_T) != T_ERR && coerce(cx, ft)) {
+                $if (ty_is_aggr(cx, ft)) { vir_emit(cx, VO_MEMCPY, 0, dst, mat(cx), ty_size_of(cx, ft)); }
+                $else { $var: int64 vv <- mat(cx); vir_emit(cx, VO_STORE | (ty_mach(cx, ft) <&s 8), 0, dst, vv, 0); }
+            }
+            lex_restore(cx, sv);
+            mod_select(cx, home);
+        } $else $if (ty_is_struct(cx, ft)) { apply_defaults(cx, ft, dst); }
+        i <- i + 1;
+    }
+}
+
 $fn: parse_struct_lit(ptr cx, int64 tid, int64 at) -> void {
     $if (!ty_need(cx, tid, at)) { skip_body(cx); p_err(cx); $ret; }
     $if (rd(cx, P_CTX) == 1) { skip_body(cx); p_fail(cx, E_BAD_OPERAND, "a struct is not a constant integer"); $ret; }
     lex_next(cx);
     $var: int64 addr <- new_region_addr(cx, tid);
     vir_emit(cx, VO_MEMZERO, 0, addr, 0, ty_size_of(cx, tid));
+    apply_defaults(cx, tid, addr);
     $loop {
         skip_semis(cx);
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }

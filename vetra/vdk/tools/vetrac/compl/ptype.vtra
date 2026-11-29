@@ -102,34 +102,65 @@ $fn: parse_field_type_name(ptr cx, ptr out) -> bool {
 $fn: complete_struct(ptr cx, int64 t) -> void {
     # the current token is the opening brace
     $var: ptr rec <- ty_rec(cx, t);
-    $var: ptr fields <- perm_alloc(cx, 64 * 48);
+    $var: ptr fields <- perm_alloc(cx, 96 * 48);
     $var: int64 n <- 0;
     $var: int64 off <- 0;
     $var: int64 al <- 1;
+    $var: int64 has_def <- 0;
     $var: ptr tmp <- arena_alloc(cx, 32);
+    $if (rd(rec, 136) == 1 && rd(rec, 144) > 0) {
+        $var: int64 pid <- ty_find_named(cx, rd(rec, 152) as ptr, rd(rec, 144));
+        $if (pid < T_USER || pid == t || !ty_is_struct(cx, pid)) { diag_emit(cx, E_UNKNOWN_TYPE, rd(cx, L_START), "parent class"); }
+        $else {
+            ty_complete(cx, pid);
+            $var: ptr prc <- ty_rec(cx, pid);
+            $if (rd(prc, 72) != 2) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "a class cannot inherit from itself"); }
+            $else {
+                n <- rd(prc, 48);
+                mem_copy(fields, rd(prc, 40) as ptr, n * 48);
+                off <- rd(prc, 8); al <- rd(prc, 16);
+                wr(rec, 128, pid + 1);
+                $if (rd(prc, 160) == 1) { has_def <- 1; }
+            }
+        }
+    }
     expect_op(cx, op1(123), "{");
     $loop {
         skip_semis(cx);
         skip_attrs(cx);
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
-        $if (at_word(cx, "$mtd") || at_word(cx, "$fn")) {
+        $if (at_word(cx, "$mtd") || at_word(cx, "$fn") || at_word(cx, "$method") || at_word(cx, "$operator") || at_word(cx, "$build")) {
             $loop { $if (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); }
             $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
             $continue;
         }
-        $if (at_word(cx, "$field")) { lex_next(cx); accept_op(cx, op1(58)); }
+        $if (at_word(cx, "$static")) {
+            diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "static class members");
+            skip_member(cx); $continue;
+        }
+        $if (at_word(cx, "$field") || at_word(cx, "$attr")) { lex_next(cx); accept_op(cx, op1(58)); }
         $var: int64 at <- rd(cx, L_START);
         $if (!parse_field_type_name(cx, tmp)) { sync_stmt(cx); accept_op(cx, op1(44)); $continue; }
         $var: int64 ft <- rd(tmp, 0);
+        $var: ptr dblob <- 0 as ptr;
+        $if (tok_is_op(cx, op1(61))) {
+            lex_next(cx);
+            dblob <- perm_alloc(cx, LEX_SAVE_BYTES);
+            lex_save(cx, dblob);
+            skip_member(cx);
+        }
         $if (ft != T_ERR && ft != T_VOID) {
             $if (ty_need(cx, ft, at)) {
                 $var: int64 fa <- ty_align_of(cx, ft);
                 off <- align_up(off, fa);
-                $if (n >= 64) { diag_emit(cx, E_UNSUPPORTED, at, "more than 64 fields in this stage"); }
+                $if (n >= 96) { diag_emit(cx, E_UNSUPPORTED, at, "more than 96 fields in one type"); }
                 $else {
                     $if (ty_field_find_in(fields, n, rd(tmp, 8) as ptr, rd(tmp, 16)) >= 0) { diag_emit(cx, E_DUPLICATE, at, "field"); }
                     wr(fields, n * 48, rd(tmp, 8)); wr(fields, n * 48 + 8, rd(tmp, 16)); wr(fields, n * 48 + 16, ft); wr(fields, n * 48 + 24, off);
+                    wr(fields, n * 48 + 32, dblob as int64); wr(fields, n * 48 + 40, rd(cx, P_MOD));
+                    $if (dblob as int64 != 0) { has_def <- 1; }
+                    $if (ty_is_struct(cx, ft) && rd(ty_rec(cx, ft), 160) == 1) { has_def <- 1; }
                     n <- n + 1;
                     off <- off + ty_size_of(cx, ft);
                     $if (fa > al) { al <- fa; }
@@ -138,7 +169,7 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
         } $else $if (ft == T_VOID) { diag_emit(cx, E_TYPE_MISMATCH, at, "a field cannot be void"); }
         $if (!accept_op(cx, op1(44))) { $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); } }
     }
-    wr(rec, 40, fields as int64); wr(rec, 48, n);
+    wr(rec, 40, fields as int64); wr(rec, 48, n); wr(rec, 160, has_def);
     wr(rec, 16, al); wr(rec, 8, align_up(off, al));
 }
 $fn: ty_field_find_in(ptr fields, int64 n, ptr name, int64 len) -> int64 {
@@ -314,4 +345,51 @@ $fn: declare_type(ptr cx, int64 kind) -> void {
         wr(ty_rec(cx, id), 96, 1); wr(ty_rec(cx, id), 104, names as int64); wr(ty_rec(cx, id), 112, np2);
         wr(ty_rec(cx, id), 64, rd(cx, L_START));
     }
+}
+
+# ---- classes: "$cls : ($name <- "X"; $parent <- "Y") { ... }" or "$cls : X { ... }" ---------------------------------
+# out: [0] name, [8] name length, [16] parent name, [24] parent length; leaves the current token on the opening brace
+$fn: cls_header(ptr cx, ptr out) -> bool {
+    wr(out, 0, 0); wr(out, 8, 0); wr(out, 16, 0); wr(out, 24, 0);
+    $if (rd(cx, L_KIND) == K_IDENT) {
+        wr(out, 0, tok_ptr(cx) as int64); wr(out, 8, tok_len(cx));
+        lex_next(cx);
+    } $else $if (tok_is_op(cx, op1(40))) {
+        lex_next(cx);
+        $loop {
+            skip_semis(cx);
+            $if (tok_is_op(cx, op1(41))) { lex_next(cx); $break; }
+            $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), ")"); $ret false; }
+            $if (rd(cx, L_KIND) != K_DOLLAR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a class header key"); $ret false; }
+            $var: ptr kp <- tok_ptr(cx);
+            $var: int64 kl <- tok_len(cx);
+            $var: int64 kat <- rd(cx, L_START);
+            lex_next(cx);
+            $if (!expect_op(cx, op2(60, 45), "<-")) { $ret false; }
+            $if (rd(cx, L_KIND) != K_STR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a quoted name"); $ret false; }
+            $var: ptr vp <- perm_copy(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX));
+            $var: int64 vl <- rd(cx, L_SFX);
+            lex_next(cx);
+            $if (name_is(kp, kl, "$name")) { wr(out, 0, vp as int64); wr(out, 8, vl); }
+            $else $if (name_is(kp, kl, "$parent")) { wr(out, 16, vp as int64); wr(out, 24, vl); }
+            $else { diag_emit(cx, E_UNSUPPORTED, kat, "this class header key"); }
+            accept_op(cx, op1(44));
+        }
+    }
+    skip_semis(cx);
+    $if (rd(out, 8) == 0) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a class name"); $ret false; }
+    $if (!tok_is_op(cx, op1(123))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "{"); $ret false; }
+    $ret true;
+}
+
+# registers a class as a struct type with a recorded parent name
+$fn: declare_cls(ptr cx, ptr hd) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    $var: int64 prev <- ty_find_mod(cx, rd(hd, 0) as ptr, rd(hd, 8), rd(cx, P_MOD));
+    $if (prev >= 0) { diag_emit(cx, E_DUPLICATE, at, "type"); $ret; }
+    $var: int64 id <- ty_new(cx, TK_STRUCT, rd(hd, 0) as ptr, rd(hd, 8));
+    $var: ptr r <- ty_rec(cx, id);
+    wr(r, 64, at); wr(r, 72, 0); wr(r, 136, 1);
+    wr(r, 160 - 8, rd(hd, 16));
+    $if (rd(hd, 24) > 0) { wr(r, 144, rd(hd, 24)); }
 }
