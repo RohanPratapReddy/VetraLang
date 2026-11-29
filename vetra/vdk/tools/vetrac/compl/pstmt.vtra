@@ -677,6 +677,7 @@ $fn: parse_top_const(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
     $if (!expect_op(cx, op2(60, 45), "<-")) { sync_stmt(cx); end_stmt(cx); $ret; }
+    $if (ty != T_ERR && ty_is_array(cx, ty)) { parse_const_array(cx, ty, np, nl, at); end_stmt(cx); $ret; }
     wr(cx, P_CTX, 1);
     parse_expr(cx);
     $if (ty != T_ERR && ty == str_type(cx) && rd(cx, P_T) == T_SLIT) {
@@ -687,6 +688,59 @@ $fn: parse_top_const(ptr cx) -> void {
     }
     wr(cx, P_CTX, 0);
     end_stmt(cx);
+}
+
+# $const : $arr[T, N] NAME <- [ constants ] ; the elements go to the read-only data; the name is the address of the array
+$fn: parse_const_array(ptr cx, int64 ty, ptr np, int64 nl, int64 at) -> void {
+    $var: int64 et <- ty_pointee(cx, ty);
+    
+    $var: int64 want <- rd(ty_rec(cx, ty), 48);
+    $var: int64 esz <- ty_size_of(cx, et);
+    $var: int64 is_str <- 0;
+    $if (et >= T_USER && et == str_type(cx)) { is_str <- 1; }
+    $if ((ty_is_aggr(cx, et) && is_str == 0) || et == T_VOID) { diag_emit(cx, E_UNSUPPORTED, at, "a constant array of aggregates"); $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $ret; }
+    $if (!expect_op(cx, op1(91), "[")) { sync_stmt(cx); $ret; }
+    $var: ptr buf <- perm_alloc(cx, want * esz + 16);
+    $var: ptr strs <- perm_alloc(cx, want * 8 + 16);
+    $var: int64 n <- 0;
+    $var: int64 bad <- 0;
+    wr(cx, P_CTX, 1);
+    $loop {
+        skip_semis(cx);
+        $if (tok_is_op(cx, op1(93))) { $break; }
+        $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "]"); wr(cx, P_CTX, 0); $ret; }
+        parse_expr_want(cx, et);
+        $if (is_str == 1 && rd(cx, P_T) == T_SLIT) {
+            $if (n < want) {
+                wr(buf, n * esz + 8, rd(cx, P_BIG));
+                wr(strs, n * 8, rd(cx, P_V) + 1);
+            }
+        } $else $if (rd(cx, P_T) != T_ERR && is_str == 0 && coerce(cx, et) && rd(cx, P_K) == 0) {
+            $if (n < want) {
+                $var: int64 bits <- rd(cx, P_V);
+                $var: int64 bi <- 0;
+                $while (bi < esz && bi < 8) { store_u8(buf + n * esz + bi, ((bits >&s (bi * 8)) & 255) as uint8); bi <- bi + 1; }
+            }
+        } $else { bad <- 1; }
+        n <- n + 1;
+        skip_semis(cx);
+        $if (!accept_op(cx, op1(44))) { skip_semis(cx); $break; }
+    }
+    wr(cx, P_CTX, 0);
+    expect_op(cx, op1(93), "]");
+    $if (n != want) { diag_emit(cx, E_ARG_COUNT, at, "the literal has a different number of elements than the array"); bad <- 1; }
+    $if (bad == 0 && rd(cx, P_GREAL) == 0 && const_find_mod(cx, np, nl, rd(cx, P_MOD)) < 0) {
+        $var: int64 off <- (rd(cx, Y_STR_LEN) + 15) & -16;
+        $if (off + want * esz + 1 > rd(cx, Y_STR_CAP)) { fatal(cx, "string pool exhausted", 20); }
+        mem_copy(rd(cx, Y_STR_BASE) as ptr + off, buf, want * esz);
+        $if (is_str == 1) {
+            $var: int64 ri <- 0;
+            $while (ri < want) { $if (rd(strs, ri * 8) != 0) { reloc_add(cx, off + ri * esz, rd(strs, ri * 8) - 1); } ri <- ri + 1; }
+        }
+        wr(cx, Y_STR_LEN, off + want * esz);
+        $var: int64 ci <- const_add(cx, np, nl, ty, off, 0);
+        wr(const_rec(cx, ci), 56, 2);
+    }
 }
 
 # after "$var :" at file level: "Type name [<- constant] ;" or "name : Type [<- constant] ;" (static storage, zero unless initialised)

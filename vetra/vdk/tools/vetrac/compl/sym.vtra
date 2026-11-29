@@ -19,6 +19,9 @@ $const: int64 Y_GSIZE <- 1704;
 $const: int64 Y_GINIT <- 1712;
 $const: int64 Y_GDATA <- 1720;
 $const: int64 G_CAP <- 268435456;
+$const: int64 Y_RELOC <- 1736;
+$const: int64 Y_NRELOC <- 1744;
+$const: int64 RELOC_CAP <- 4194304;
 $const: int64 LOC_REC <- 56;
 
 # function record: 0 name ptr, 8 name len, 16 return type, 24 parameter count, 32 state (1 declared, 2 defined), 40 code offset,
@@ -27,7 +30,7 @@ $fn: sym_init(ptr cx) -> void {
     wr(cx, Y_FN_TABLE, arena_alloc(cx, MAX_FNS * FN_REC) as int64);
     wr(cx, Y_CONST_TABLE, arena_alloc(cx, MAX_CONSTS * CONST_REC) as int64);
     wr(cx, Y_LOC_TABLE, arena_alloc(cx, MAX_LOCALS * LOC_REC) as int64);
-    wr(cx, Y_STR_CAP, 1048576);
+    wr(cx, Y_STR_CAP, 268435456);
     wr(cx, Y_STR_BASE, arena_alloc(cx, rd(cx, Y_STR_CAP)) as int64);
 }
 $fn: fn_rec(ptr cx, int64 i) -> ptr { $ret (rd(cx, Y_FN_TABLE) + i * FN_REC) as ptr; }
@@ -174,4 +177,13 @@ $fn: fn_ptype(ptr fr, int64 k) -> int64 { $ret rd(rd(fr, 200) as ptr, k * 8); }
 $fn: fn_set_ptype(ptr cx, ptr fr, int64 k, int64 t) -> void {
     $if (rd(fr, 200) == 0) { wr(fr, 200, perm_alloc(cx, MAX_PARAMS * 8) as int64); }
     wr(rd(fr, 200) as ptr, k * 8, t);
+}
+
+# a pointer stored in the read-only data that must hold the address of another pool offset (applied when the image is laid out)
+$fn: reloc_add(ptr cx, int64 at, int64 target) -> void {
+    $if (rd(cx, Y_RELOC) == 0) { wr(cx, Y_RELOC, perm_alloc(cx, RELOC_CAP * 16) as int64); }
+    $var: int64 n <- rd(cx, Y_NRELOC);
+    $if (n >= RELOC_CAP) { fatal(cx, "too many data relocations", 25); }
+    wr(rd(cx, Y_RELOC) as ptr, n * 16, at); wr(rd(cx, Y_RELOC) as ptr, n * 16 + 8, target);
+    wr(cx, Y_NRELOC, n + 1);
 }

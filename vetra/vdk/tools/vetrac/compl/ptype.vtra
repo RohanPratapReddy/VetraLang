@@ -34,6 +34,18 @@ $fn: parse_type(ptr cx) -> int64 {
     }
     $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_DOLLAR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type"); $ret T_ERR; }
     $if (at_word(cx, "$fn")) { $ret parse_fn_type(cx); }
+    $if (at_word(cx, "$arr")) {
+        # $arr [ Type , count ]
+        lex_next(cx);
+        $if (!expect_op(cx, op1(91), "[")) { $ret T_ERR; }
+        $var: int64 aelem <- parse_type(cx);
+        $if (!expect_op(cx, op1(44), ",")) { $ret T_ERR; }
+        $var: int64 acount <- const_int(cx);
+        $if (!expect_op(cx, op1(93), "]")) { $ret T_ERR; }
+        $if (aelem == T_ERR || acount < 0) { $ret T_ERR; }
+        $if (!ty_need(cx, aelem, rd(cx, L_START))) { $ret T_ERR; }
+        $ret ty_array(cx, aelem, acount);
+    }
     $var: ptr np <- tok_ptr(cx);
     $var: int64 nl <- tok_len(cx);
     $var: int64 at <- rd(cx, L_START);

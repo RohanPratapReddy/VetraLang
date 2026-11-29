@@ -160,7 +160,7 @@ $fn: vbf_finish(ptr cx, int64 entry_uid_plus_one) -> void {
         store_u8(meta + 6, ((entry_uid_plus_one & 127) | 128) as uint8); store_u8(meta + 7, (entry_uid_plus_one >&s 7) as uint8); ml <- 8;
     }
     # the function section: format tag, string pool, function count, records
-    $var: ptr virb <- perm_alloc(cx, rd(cx, B_PLEN) + rd(cx, Y_STR_LEN) + rd(cx, Y_GINIT) + 64);
+    $var: ptr virb <- perm_alloc(cx, rd(cx, B_PLEN) + rd(cx, Y_STR_LEN) + rd(cx, Y_GINIT) + rd(cx, Y_NRELOC) * 20 + 80);
     $var: int64 vl <- 0;
     store_u8(virb, 0x43); store_u8(virb + 1, 0x4D); store_u8(virb + 2, 0x50); store_u8(virb + 3, 0x4C);
     vl <- 4;
@@ -174,6 +174,16 @@ $fn: vbf_finish(ptr cx, int64 entry_uid_plus_one) -> void {
     $var: int64 gi <- rd(cx, Y_GINIT);
     $loop { $var: int64 g2 <- gi & 127; gi <- gi >&s 7; $if (gi == 0) { store_u8(virb + vl, g2 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (g2 | 128) as uint8); vl <- vl + 1; }
     $if (rd(cx, Y_GINIT) > 0) { mem_copy(virb + vl, rd(cx, Y_GDATA) as ptr, rd(cx, Y_GINIT)); vl <- vl + rd(cx, Y_GINIT); }
+    $var: int64 nr <- rd(cx, Y_NRELOC);
+    $loop { $var: int64 r1 <- nr & 127; nr <- nr >&s 7; $if (nr == 0) { store_u8(virb + vl, r1 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (r1 | 128) as uint8); vl <- vl + 1; }
+    $var: int64 ri <- 0;
+    $while (ri < rd(cx, Y_NRELOC)) {
+        $var: int64 ra <- rd(rd(cx, Y_RELOC) as ptr, ri * 16);
+        $loop { $var: int64 r2 <- ra & 127; ra <- ra >&s 7; $if (ra == 0) { store_u8(virb + vl, r2 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (r2 | 128) as uint8); vl <- vl + 1; }
+        $var: int64 rt <- rd(rd(cx, Y_RELOC) as ptr, ri * 16 + 8);
+        $loop { $var: int64 r3 <- rt & 127; rt <- rt >&s 7; $if (rt == 0) { store_u8(virb + vl, r3 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (r3 | 128) as uint8); vl <- vl + 1; }
+        ri <- ri + 1;
+    }
     $var: int64 tf <- rd(cx, Y_FN_COUNT);
     $loop { $var: int64 b5 <- tf & 127; tf <- tf >&s 7; $if (tf == 0) { store_u8(virb + vl, b5 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (b5 | 128) as uint8); vl <- vl + 1; }
     $var: int64 nf <- rd(cx, B_NFN);
@@ -375,6 +385,19 @@ $fn: virb_open(ptr cx, ptr p, int64 n) -> int64 {
     $if (gsz < 0 || gsz > G_CAP || gin < 0 || gin > gsz || gin > br_left(cx)) { br_fail(cx, "bad global data size"); $ret 0 - 1; }
     wr(cx, Y_GSIZE, gsz); wr(cx, Y_GINIT, gin); wr(cx, Y_GDATA, rd(cx, B_RPOS));
     wr(cx, B_RPOS, rd(cx, B_RPOS) + gin);
+    $var: int64 nrel <- br_count(cx, 2, RELOC_CAP);
+    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+    wr(cx, Y_RELOC, perm_alloc(cx, nrel * 16 + 16) as int64);
+    wr(cx, Y_NRELOC, 0);
+    $var: int64 rk <- 0;
+    $while (rk < nrel) {
+        $var: int64 rat <- br_uleb(cx, 5) as int64;
+        $var: int64 rtg <- br_uleb(cx, 5) as int64;
+        $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+        $if (rat < 0 || rat + 8 > pl || rtg < 0 || rtg >= pl) { br_fail(cx, "bad data relocation"); $ret 0 - 1; }
+        reloc_add(cx, rat, rtg);
+        rk <- rk + 1;
+    }
     $var: int64 total <- br_uleb(cx, 5) as int64;
     $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
     $if (total < 1 || total > MAX_FNS) { br_fail(cx, "bad function count"); $ret 0 - 1; }

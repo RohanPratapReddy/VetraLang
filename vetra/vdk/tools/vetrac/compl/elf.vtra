@@ -18,6 +18,13 @@ $fn: elf_write(ptr cx) -> void {
     $if (total > CODE_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, 0); $ret; }
     mem_zero(c + code_len, ro_off - code_len);
     mem_copy(c + ro_off, rd(cx, Y_STR_BASE) as ptr, ro_len);
+    $var: int64 rl <- 0;
+    $while (rl < rd(cx, Y_NRELOC)) {
+        $var: int64 rat <- rd(rd(cx, Y_RELOC) as ptr, rl * 16);
+        $var: int64 rtg <- rd(rd(cx, Y_RELOC) as ptr, rl * 16 + 8);
+        put64(c, ro_off + rat, ELF_BASE + ro_off + rtg);
+        rl <- rl + 1;
+    }
     $if (rd(cx, Y_GSIZE) > 0) {
         mem_zero(c + ro_end, data_off - ro_end);
         mem_copy(c + data_off, rd(cx, Y_GDATA) as ptr, rd(cx, Y_GINIT));

@@ -1011,6 +1011,11 @@ $fn: parse_primary(ptr cx) -> void {
         $var: int64 ci <- const_find(cx, np, nl);
         $if (ci >= 0) {
             $var: ptr cr <- const_rec(cx, ci);
+            $if (rd(cr, 56) == 2) {
+                $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "an array is not a constant integer"); $ret; }
+                p_set(cx, 2, rd(cr, 16), vir_def(cx, VO_STRADDR | (T_PTR <&s 8), T_PTR, 0, 0, rd(cr, 24)));
+                $ret;
+            }
             $if (rd(cr, 56) == 1) {
                 $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a global variable is not a constant"); $ret; }
                 $var: int64 ga <- vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, rd(cr, 24));

@@ -58,7 +58,7 @@ $fn: perm_alloc(ptr cx, int64 n) -> ptr {
 $fn: arena_alloc(ptr cx, int64 n) -> ptr {
     $var: int64 a <- (rd(cx, C_ARENA_NEXT) + 15) & -16;
     $var: int64 e <- a + n;
-    $if (n < 0 || e > rd(cx, C_ARENA_END)) { fatal(cx, "arena exhausted", 15); }
+    $if (n < 0 || e > rd(cx, C_ARENA_END)) { out_str(2, "compl: arena request of "); out_dec(cx, 2, n); out_str(2, " bytes with "); out_dec(cx, 2, rd(cx, C_ARENA_NEXT) - rd(cx, C_ARENA_BASE)); out_str(2, " in use\n"); fatal(cx, "arena exhausted", 15); }
     wr(cx, C_ARENA_NEXT, e);
     $ret a as ptr;
 }
