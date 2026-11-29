@@ -24,4 +24,6 @@ while read -r p; do
   case "$p" in ''|'#'*) continue;; esac
   cat "$HERE/$p" >> "$W/compl.vtra"; printf '\n' >> "$W/compl.vtra"
 done < "$HERE/$LIST"
+# the prelude is read from its source file at run time; the compiler knows where it was built from
+printf '$fn: prelude_path() -> ptr { $ret "%s/prelude.vtra"; }\n' "$HERE" >> "$W/compl.vtra"
 "$TC/dec" "$W/compl.vtra" -o "$OUT"

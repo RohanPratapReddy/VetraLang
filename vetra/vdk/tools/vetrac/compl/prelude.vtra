@@ -1,0 +1,98 @@
+$lang: 6;
+# compl prelude: the library types every program may use without an import. Everything generic here costs nothing until it is used.
+
+$fn: panic(msg: ptr, len: int64) -> void {
+    $sys_write(2, msg, len);
+    $sys_write(2, "\n", 1);
+    $sys_exit(101);
+}
+
+$enum: Option[T] { None, Some(T) }
+
+$impl: Option[T] {
+    $mtd: is_some() -> bool {
+        $match: $cslf { Option::Some(v) => { $ret true; } _ => { $ret false; } }
+    }
+    $mtd: is_none() -> bool {
+        $match: $cslf { Option::Some(v) => { $ret false; } _ => { $ret true; } }
+    }
+    $mtd: unwrap() -> T {
+        $match: $cslf {
+            Option::Some(v) => { $ret v; }
+            _ => { panic("called unwrap on None", 21); $unreachable; }
+        }
+    }
+    $mtd: unwrap_or(d: T) -> T {
+        $match: $cslf { Option::Some(v) => { $ret v; } _ => { $ret d; } }
+    }
+}
+
+$enum: Result[T, E] { Ok(T), Err(E) }
+
+$impl: Result[T, E] {
+    $mtd: is_ok() -> bool {
+        $match: $cslf { Result::Ok(v) => { $ret true; } _ => { $ret false; } }
+    }
+    $mtd: is_err() -> bool {
+        $match: $cslf { Result::Ok(v) => { $ret false; } _ => { $ret true; } }
+    }
+    $mtd: unwrap() -> T {
+        $match: $cslf {
+            Result::Ok(v) => { $ret v; }
+            _ => { panic("called unwrap on Err", 20); $unreachable; }
+        }
+    }
+    $mtd: unwrap_err() -> E {
+        $match: $cslf {
+            Result::Err(e) => { $ret e; }
+            _ => { panic("called unwrap_err on Ok", 23); $unreachable; }
+        }
+    }
+    $mtd: ok() -> Option[T] {
+        $match: $cslf { Result::Ok(v) => { $ret Option[T]::Some(v); } _ => { $ret Option[T]::None; } }
+    }
+}
+
+$fn: raw_copy(dst: ptr, src: ptr, n: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { store_u8(dst + i, load_u8(src + i)); i <- i + 1; }
+}
+
+# the growable array: a pointer, a length and a capacity; storage comes from the system and doubles when full
+$struct: $list[T] { ptr data; uint64 count; uint64 cap; }
+
+$impl: $list[T] {
+    $fn: new() -> $list[T] { $var: $list[T] l; $ret l; }
+    $mtd: len() -> uint64 { $ret $cslf.count; }
+    $mtd: capacity() -> uint64 { $ret $cslf.cap; }
+    $mtd: grow() -> void {
+        $var: uint64 es <- $sizeof[T];
+        $var: uint64 ncap <- 8;
+        $if ($cslf.cap > 0) { ncap <- $cslf.cap * 2; }
+        $var: int64 r <- $sys_mmap((ncap * es) as int64);
+        $if (r < 0) { panic("out of memory", 13); $unreachable; }
+        $var: ptr np <- r as ptr;
+        $if ($cslf.cap > 0) {
+            raw_copy(np, $cslf.data, $cslf.count * es);
+            $sys_munmap($cslf.data, ($cslf.cap * es) as int64);
+        }
+        $cslf.data <- np;
+        $cslf.cap <- ncap;
+    }
+    $mtd: push(x: T) -> void {
+        $if ($cslf.count == $cslf.cap) { $cslf.grow(); }
+        $var: &mut T slot <- (($cslf.data as uint64) + $cslf.count * $sizeof[T]) as ptr as &mut T;
+        *slot <- x;
+        $cslf.count <- $cslf.count + 1;
+    }
+    $mtd: index(i: uint64) -> &mut T {
+        $if (i >= $cslf.count) { panic("index out of bounds", 19); $unreachable; }
+        $ret (($cslf.data as uint64) + i * $sizeof[T]) as ptr as &mut T;
+    }
+    $mtd: pop() -> Option[T] {
+        $if ($cslf.count == 0) { $ret Option[T]::None; }
+        $cslf.count <- $cslf.count - 1;
+        $var: &mut T slot <- (($cslf.data as uint64) + $cslf.count * $sizeof[T]) as ptr as &mut T;
+        $ret Option[T]::Some(*slot);
+    }
+}

@@ -1,5 +1,6 @@
 # compl: command line driver
 $const: int64 F_DUMP_TOKENS <- 1;
+$const: int64 F_NO_PRELUDE <- 2;
 
 # reads a whole file into the arena (zero-terminated); the length goes to C_TMP_LEN; returns 0 when the file cannot be read
 $fn: read_file(ptr cx, ptr path) -> ptr {
@@ -66,16 +67,27 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $var: ptr arg <- load_i64(argv + i * 8) as ptr;
         $if (name_is(arg, str_len(arg), "-o")) { i <- i + 1; wr(cx, C_OUT_PATH, load_i64(argv + i * 8)); }
         $else $if (name_is(arg, str_len(arg), "--dump-tokens")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_DUMP_TOKENS); }
+        $else $if (name_is(arg, str_len(arg), "--no-prelude")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_NO_PRELUDE); }
+        $else $if (str_len(arg) > 10 && mem_eq(arg, "--prelude=", 10)) { wr(cx, C_PRELUDE_PATH, (arg + 10) as int64); }
         $else $if (name_is(arg, str_len(arg), "--profile=release")) { wr(cx, P_DEV, 0); }
         $else $if (name_is(arg, str_len(arg), "--profile=dev")) { wr(cx, P_DEV, 1); }
         $else { wr(cx, C_IN_PATH, arg as int64); }
         i <- i + 1;
     }
     $if (rd(cx, C_IN_PATH) == 0) { out_str(2, "usage: compl [--profile=dev|release] [--dump-tokens] input.vtra -o output\n"); $ret 2; }
+    $var: int64 pre <- 0 - 1;
+    $if ((rd(cx, C_FLAGS) & F_NO_PRELUDE) == 0) {
+        $var: ptr pp <- prelude_path();
+        $if (rd(cx, C_PRELUDE_PATH) != 0) { pp <- rd(cx, C_PRELUDE_PATH) as ptr; }
+        pre <- mod_load(cx, pp);
+        $if (pre < 0) { out_str(2, "compl: cannot read the prelude (use --prelude=path or --no-prelude)\n"); $ret 2; }
+        wr(cx, P_PRELUDE, pre);
+    }
     $var: int64 root <- mod_load(cx, rd(cx, C_IN_PATH) as ptr);
     $if (root < 0) { out_str(2, "compl: cannot read the input file\n"); $ret 2; }
     mod_select(cx, root);
     $if ((rd(cx, C_FLAGS) & F_DUMP_TOKENS) != 0) { dump_tokens(cx); $ret 0; }
+    $if (pre >= 0) { discover(cx, pre); }
     discover(cx, root);
     $var: int64 nm <- rd(cx, M_COUNT);
     $var: int64 k <- 0;

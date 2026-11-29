@@ -1,0 +1,278 @@
+# compl: more statements and expressions: the ? operator, $for loops, calls with prepared arguments, indexing through an index method.
+
+# emits the ARG sequence and the call for function fidx; regs holds one register per declared parameter (the receiver included)
+$fn: emit_call(ptr cx, int64 fidx, ptr regs, int64 at) -> void {
+    $var: ptr fr <- fn_rec(cx, fidx);
+    $var: int64 np <- rd(fr, 24);
+    $var: int64 sret <- rd(fr, 112);
+    $var: int64 rty <- rd(fr, 16);
+    $var: int64 raddr <- 0;
+    $var: int64 idx <- 0;
+    wr(cx, V_SRCOFF, at);
+    $if (sret == 1) {
+        raddr <- new_region_addr(cx, rty);
+        vir_emit(cx, VO_ARG | ((T_PTR) <&s 8), 0, raddr, 0, 0);
+        idx <- 1;
+    }
+    $var: int64 k <- 0;
+    $while (k < np) { vir_emit(cx, VO_ARG | ((ty_mach(cx, rd(fr, 56 + k * 8))) <&s 8), 0, rd(regs, k * 8), 0, idx + k); k <- k + 1; }
+    $var: int64 dt <- rty;
+    $if (sret == 1) { dt <- T_PTR; }
+    $var: int64 d <- vir_def(cx, VO_CALL | ((dt) <&s 8), dt, 0, np + sret, fidx);
+    $if (sret == 1) { p_set(cx, 2, rty, raddr); } $else { p_set(cx, 1, rty, d); }
+}
+
+# x[i] on a struct that has an index method: the method returns a reference to the element
+$fn: index_by_method(ptr cx, int64 t, int64 addr, int64 mfi, int64 at) -> void {
+    $var: ptr fr <- fn_rec(cx, mfi);
+    $var: ptr regs <- arena_alloc(cx, 64);
+    wr(regs, 0, addr);
+    parse_expr(cx);
+    expect_op(cx, op1(93), "]");
+    $if (rd(cx, P_T) == T_ERR) { $ret; }
+    $if (rd(fr, 24) != 2) { diag_emit(cx, E_ARG_COUNT, at, "an index method takes one index"); p_err(cx); $ret; }
+    $if (!coerce(cx, rd(fr, 64))) { $ret; }
+    wr(regs, 8, mat(cx));
+    emit_call(cx, mfi, regs, at);
+    $var: int64 rt <- rd(cx, P_T);
+    $if (!ty_is_ref(cx, rt)) { diag_emit(cx, E_TYPE_MISMATCH, at, "an index method returns a reference"); p_err(cx); $ret; }
+    $var: int64 pv <- rd(cx, P_V);
+    set_at_address(cx, pv, ty_pointee(cx, rt));
+}
+
+# the postfix ? on Result and Option: an error or None returns from the function, otherwise the value is the payload
+$fn: parse_try(ptr cx) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR) { $ret; }
+    $if (ty_is_ref(cx, t) && ty_is_tagged(cx, ty_pointee(cx, t))) { $var: int64 v0 <- mat(cx); p_set(cx, 2, ty_pointee(cx, t), v0); t <- rd(cx, P_T); }
+    $var: int64 rt <- rd(cx, P_RETTY);
+    $if (!ty_is_tagged(cx, t) || rd(cx, P_K) != 2) { p_fail(cx, E_BAD_OPERAND, "? needs a Result or an Option"); $ret; }
+    $var: ptr rec <- ty_rec(cx, t);
+    $var: int64 g <- rd(rec, 104);
+    $if (rd(rec, 96) != 2 || g < T_USER) { p_fail(cx, E_BAD_OPERAND, "? needs a Result or an Option"); $ret; }
+    $var: ptr gr <- ty_rec(cx, g);
+    $var: int64 is_result <- 0;
+    $var: int64 is_option <- 0;
+    $if (name_is(rd(gr, 24) as ptr, rd(gr, 32), "Result")) { is_result <- 1; }
+    $if (name_is(rd(gr, 24) as ptr, rd(gr, 32), "Option")) { is_option <- 1; }
+    $if (is_result == 0 && is_option == 0) { p_fail(cx, E_BAD_OPERAND, "? needs a Result or an Option"); $ret; }
+    $if (!ty_is_tagged(cx, rt) || rd(ty_rec(cx, rt), 96) != 2 || rd(ty_rec(cx, rt), 104) != g) {
+        p_fail(cx, E_TYPE_MISMATCH, "the function must return the same kind of value as the one tested with ?"); $ret;
+    }
+    $var: ptr rrec <- ty_rec(cx, rt);
+    $if (is_result == 1 && rd(rd(rec, 112) as ptr, 8) != rd(rd(rrec, 112) as ptr, 8)) {
+        p_fail(cx, E_TYPE_MISMATCH, "the error types differ"); $ret;
+    }
+    $var: ptr errname <- "None";
+    $var: ptr okname <- "Some";
+    $var: int64 enl <- 4;
+    $var: int64 onl <- 4;
+    $if (is_result == 1) { errname <- "Err"; okname <- "Ok"; enl <- 3; onl <- 2; }
+    $var: int64 vi_err <- ty_enum_find(cx, t, errname, enl);
+    $var: int64 vi_ok <- ty_enum_find(cx, t, okname, onl);
+    $var: int64 ri_err <- ty_enum_find(cx, rt, errname, enl);
+    $if (vi_err < 0 || vi_ok < 0 || ri_err < 0) { p_fail(cx, E_UNKNOWN_NAME, "Result/Option variants"); $ret; }
+    $var: ptr vr_err <- (rd(rec, 48) + vi_err * 64) as ptr;
+    $var: ptr vr_ok <- (rd(rec, 48) + vi_ok * 64) as ptr;
+    $var: ptr rv_err <- (rd(rrec, 48) + ri_err * 64) as ptr;
+    $var: int64 addr <- mat(cx);
+    wr(cx, V_SRCOFF, at);
+    $var: int64 tagty <- rd(rec, 40);
+    $var: int64 tg <- vir_def(cx, VO_LOAD | ((tagty) <&s 8), tagty, addr, 0, 0);
+    $var: int64 tc <- vir_def(cx, VO_CONST | ((tagty) <&s 8), tagty, 0, 0, rd(vr_err, 16));
+    $var: int64 ne <- vir_def(cx, VO_NE | ((tagty) <&s 8), T_BOOL, tg, tc, 0);
+    $var: int64 lok <- vir_new_label(cx);
+    vir_emit(cx, VO_BRNZ | ((T_BOOL) <&s 8), 0, ne, 0, lok);
+    # the error path: build the function's own error value in its return slot and return it
+    $var: int64 sretp <- vir_def(cx, VO_LDLOC | ((T_PTR) <&s 8), T_PTR, 0, 0, 0);
+    vir_emit(cx, VO_MEMZERO, 0, sretp, 0, ty_size_of(cx, rt));
+    $var: int64 rtag <- rd(rrec, 40);
+    $var: int64 rtc <- vir_def(cx, VO_CONST | ((rtag) <&s 8), rtag, 0, 0, rd(rv_err, 16));
+    vir_emit(cx, VO_STORE | ((rtag) <&s 8), 0, sretp, rtc, 0);
+    $if (rd(vr_err, 32) > 0) {
+        $var: ptr spf <- rd(vr_err, 24) as ptr;
+        $var: ptr dpf <- rd(rv_err, 24) as ptr;
+        $var: int64 src <- ptr_plus(cx, addr, rd(vr_err, 40) + rd(spf, 24));
+        $var: int64 dst <- ptr_plus(cx, sretp, rd(rv_err, 40) + rd(dpf, 24));
+        vir_emit(cx, VO_MEMCPY, 0, dst, src, ty_size_of(cx, rd(spf, 16)));
+    }
+    vir_emit(cx, VO_RET | ((T_PTR) <&s 8), 0, sretp, 0, 0);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lok);
+    $if (rd(vr_ok, 32) == 0) { p_set(cx, 1, T_VOID, 0); $ret; }
+    $var: ptr opf <- rd(vr_ok, 24) as ptr;
+    $var: int64 vaddr <- ptr_plus(cx, addr, rd(vr_ok, 40) + rd(opf, 24));
+    set_at_address(cx, vaddr, rd(opf, 16));
+    wr(cx, P_LKIND, 0);
+}
+
+# $for (x in a..b) / $for (x in a..=b) / $for (x in collection)
+$fn: stmt_for(ptr cx) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    expect_op(cx, op1(40), "(");
+    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a loop variable"); sync_stmt(cx); $ret; }
+    $var: ptr vn <- tok_ptr(cx);
+    $var: int64 vl <- tok_len(cx);
+    lex_next(cx);
+    $if (!(rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "in"))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "in"); sync_stmt(cx); $ret; }
+    lex_next(cx);
+    parse_expr(cx);
+    $var: int64 lhead <- vir_new_label(cx);
+    $var: int64 lcont <- vir_new_label(cx);
+    $var: int64 lexit <- vir_new_label(cx);
+    $var: int64 depth <- rd(cx, P_DEPTH);
+    $var: int64 var_slot <- 0 - 1;
+    $var: int64 var_ty <- T_ERR;
+    $var: int64 islot <- 0 - 1;
+    $var: int64 eslot <- 0 - 1;
+    $var: int64 cslot <- 0 - 1;
+    $var: int64 mode <- 0;
+    $var: int64 t_c <- 0;
+    $var: int64 len_fn <- 0 - 1;
+    $var: int64 idx_fn <- 0 - 1;
+    $var: int64 count <- 0;
+    $var: int64 inclusive <- 0;
+    $var: int64 ok <- 1;
+    $if (rd(cx, P_T) == T_ERR) { ok <- 0; }
+    $if (ok == 1 && (tok_is_op(cx, op2(46, 46)) || tok_is_op(cx, op3(46, 46, 61)))) {
+        # a range
+        $if (tok_is_op(cx, op3(46, 46, 61))) { inclusive <- 1; }
+        lex_next(cx);
+        ps_push(cx);
+        parse_expr(cx);
+        ps_pop_left(cx);
+        $var: int64 lt <- rd(cx, P_L_T);
+        $var: int64 rt <- rd(cx, P_T);
+        $if (lt == T_ERR || rt == T_ERR) { ok <- 0; }
+        $var: int64 t <- T_ERR;
+        $if (ok == 1) {
+            $if (lt == T_ILIT && rt == T_ILIT) { t <- T_I64; }
+            $else $if (lt == T_ILIT) { t <- rt; }
+            $else $if (rt == T_ILIT) { t <- lt; }
+            $else $if (lt == rt) { t <- lt; }
+            $else $if (lossless(lt, rt)) { t <- rt; }
+            $else $if (lossless(rt, lt)) { t <- lt; }
+            $if (!ty_is_int(t)) { diag_emit(cx, E_TYPE_MISMATCH, at, "a range needs integers of one type"); ok <- 0; }
+        }
+        $if (ok == 1) {
+            $if (!coerce(cx, t)) { ok <- 0; }
+            $if (ok == 1) { swap_lp(cx); $if (!coerce(cx, t)) { ok <- 0; } swap_lp(cx); }
+        }
+        $if (ok == 1) {
+            $var: int64 endv <- mat(cx);
+            swap_lp(cx);
+            $var: int64 startv <- mat(cx);
+            islot <- vir_new_slot(cx, t); eslot <- vir_new_slot(cx, t);
+            vir_emit(cx, VO_STLOC | ((t) <&s 8), 0, startv, 0, islot);
+            vir_emit(cx, VO_STLOC | ((t) <&s 8), 0, endv, 0, eslot);
+            mode <- 1; var_ty <- t;
+        }
+    } $else $if (ok == 1) {
+        # a collection: an array, or a struct with len and index methods
+        $var: int64 ct <- rd(cx, P_T);
+        $if (ty_is_ref(cx, ct)) { $var: int64 pv <- mat(cx); p_set(cx, 2, ty_pointee(cx, ct), pv); ct <- rd(cx, P_T); }
+        $if (rd(cx, P_K) != 2) { diag_emit(cx, E_TYPE_MISMATCH, at, "this value cannot be iterated"); ok <- 0; }
+        $if (ok == 1 && ty_is_array(cx, ct)) {
+            mode <- 2; t_c <- ct; var_ty <- ty_pointee(cx, ct); count <- rd(ty_rec(cx, ct), 48);
+        } $else $if (ok == 1) {
+            len_fn <- find_method(cx, ct, "len", 3);
+            idx_fn <- find_method(cx, ct, "index", 5);
+            $if (len_fn < 0 || idx_fn < 0) { diag_emit(cx, E_TYPE_MISMATCH, at, "this type has no len and index methods"); ok <- 0; }
+            $else { mode <- 3; t_c <- ct; var_ty <- ty_pointee(cx, rd(fn_rec(cx, idx_fn), 16)); }
+        }
+        $if (ok == 1) {
+            $var: int64 addr <- mat(cx);
+            cslot <- vir_new_slot(cx, T_PTR);
+            vir_emit(cx, VO_STLOC | ((T_PTR) <&s 8), 0, addr, 0, cslot);
+            islot <- vir_new_slot(cx, T_U64);
+            $var: int64 z <- vir_def(cx, VO_CONST | ((T_U64) <&s 8), T_U64, 0, 0, 0);
+            vir_emit(cx, VO_STLOC | ((T_U64) <&s 8), 0, z, 0, islot);
+        }
+    }
+    expect_op(cx, op1(41), ")");
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lhead);
+    $if (ok == 1) {
+        $var: int64 cond <- 0;
+        $if (mode == 1) {
+            $var: int64 ci <- vir_def(cx, VO_LDLOC | ((var_ty) <&s 8), var_ty, 0, 0, islot);
+            $var: int64 ce <- vir_def(cx, VO_LDLOC | ((var_ty) <&s 8), var_ty, 0, 0, eslot);
+            $var: int64 cop <- VO_LT;
+            $if (inclusive == 1) { cop <- VO_LE; }
+            cond <- vir_def(cx, cop | ((var_ty) <&s 8), T_BOOL, ci, ce, 0);
+        } $else $if (mode == 2) {
+            $var: int64 ci2 <- vir_def(cx, VO_LDLOC | ((T_U64) <&s 8), T_U64, 0, 0, islot);
+            $var: int64 cn <- vir_def(cx, VO_CONST | ((T_U64) <&s 8), T_U64, 0, 0, count);
+            cond <- vir_def(cx, VO_LT | ((T_U64) <&s 8), T_BOOL, ci2, cn, 0);
+        } $else {
+            $var: ptr lregs <- arena_alloc(cx, 64);
+            wr(lregs, 0, vir_def(cx, VO_LDLOC | ((T_PTR) <&s 8), T_PTR, 0, 0, cslot));
+            emit_call(cx, len_fn, lregs, at);
+            $var: int64 lenv <- mat(cx);
+            $var: int64 ci3 <- vir_def(cx, VO_LDLOC | ((T_U64) <&s 8), T_U64, 0, 0, islot);
+            cond <- vir_def(cx, VO_LT | ((T_U64) <&s 8), T_BOOL, ci3, lenv, 0);
+        }
+        vir_emit(cx, VO_BRZ | ((T_BOOL) <&s 8), 0, cond, 0, lexit);
+    }
+    loop_push(cx, lexit, lcont);
+    # the loop variable lives in the scope of the body
+    $var: int64 vdepth <- depth + 1;
+    $if (ok == 1) {
+        $var: int64 slot <- 0 - 1;
+        $if (ty_is_aggr(cx, var_ty)) {
+            $var: int64 nsl <- (ty_size_of(cx, var_ty) + 7) / 8;
+            $if (nsl < 1) { nsl <- 1; }
+            slot <- vir_new_region(cx, nsl);
+        } $else { slot <- vir_new_slot(cx, var_ty); }
+        var_slot <- slot;
+        $if (mode == 1) {
+            $var: int64 cv <- vir_def(cx, VO_LDLOC | ((var_ty) <&s 8), var_ty, 0, 0, islot);
+            vir_emit(cx, VO_STLOC | ((var_ty) <&s 8), 0, cv, 0, slot);
+        } $else {
+            # the element address
+            $var: int64 eaddr <- 0;
+            $if (mode == 2) {
+                $var: int64 base <- vir_def(cx, VO_LDLOC | ((T_PTR) <&s 8), T_PTR, 0, 0, cslot);
+                $var: int64 idx <- vir_def(cx, VO_LDLOC | ((T_U64) <&s 8), T_U64, 0, 0, islot);
+                $var: int64 es <- vir_def(cx, VO_CONST | ((T_U64) <&s 8), T_U64, 0, 0, ty_size_of(cx, var_ty));
+                $var: int64 off <- vir_def(cx, VO_MUL | ((T_U64) <&s 8), T_U64, idx, es, 0);
+                $var: int64 offp <- vir_def(cx, VO_CAST | ((T_PTR) <&s 8), T_PTR, off, 0, T_U64);
+                eaddr <- vir_def(cx, VO_ADD | ((T_PTR) <&s 8), T_PTR, base, offp, 0);
+            } $else {
+                $var: ptr iregs <- arena_alloc(cx, 64);
+                wr(iregs, 0, vir_def(cx, VO_LDLOC | ((T_PTR) <&s 8), T_PTR, 0, 0, cslot));
+                wr(iregs, 8, vir_def(cx, VO_LDLOC | ((T_U64) <&s 8), T_U64, 0, 0, islot));
+                emit_call(cx, idx_fn, iregs, at);
+                eaddr <- mat(cx);
+            }
+            $if (ty_is_aggr(cx, var_ty)) {
+                $var: int64 nsl2 <- (ty_size_of(cx, var_ty) + 7) / 8;
+                $if (nsl2 < 1) { nsl2 <- 1; }
+                $var: int64 dst <- vir_def(cx, VO_LEASLOT | ((T_PTR) <&s 8), T_PTR, 0, nsl2, slot);
+                vir_emit(cx, VO_MEMCPY, 0, dst, eaddr, ty_size_of(cx, var_ty));
+            } $else {
+                $var: int64 ev <- vir_def(cx, VO_LOAD | ((ty_mach(cx, var_ty)) <&s 8), ty_mach(cx, var_ty), eaddr, 0, 0);
+                vir_emit(cx, VO_STLOC | ((var_ty) <&s 8), 0, ev, 0, slot);
+            }
+        }
+        $var: int64 li <- loc_add(cx, vn, vl, var_ty, 0, vdepth);
+        $if (li >= 0) { wr(loc_rec(cx, li), 24, slot); }
+    }
+    wr(cx, P_REACH, 1);
+    parse_block(cx);
+    $if (rd(cx, P_REACH) == 1) { vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lcont); }
+    $var: int64 used <- loop_pop(cx);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lcont);
+    $if (ok == 1) {
+        $var: int64 it <- var_ty;
+        $if (mode != 1) { it <- T_U64; }
+        $var: int64 cur <- vir_def(cx, VO_LDLOC | ((it) <&s 8), it, 0, 0, islot);
+        $var: int64 one <- vir_def(cx, VO_CONST | ((it) <&s 8), it, 0, 0, 1);
+        $var: int64 nx <- vir_def(cx, VO_ADD | ((it) <&s 8), it, cur, one, 0);
+        vir_emit(cx, VO_STLOC | ((it) <&s 8), 0, nx, 0, islot);
+    }
+    vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lhead);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lexit);
+    wr(cx, P_REACH, 1);
+    loc_pop_to(cx, depth);
+}

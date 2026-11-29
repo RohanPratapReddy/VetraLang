@@ -285,6 +285,7 @@ $fn: parse_postfix(ptr cx) -> void {
             $continue;
         }
         $if (tok_is_op(cx, op1(46))) { parse_member(cx); $continue; }
+        $if (tok_is_op(cx, op1(63))) { parse_try(cx); $continue; }
         $if (tok_is_op(cx, op1(91))) { parse_index(cx); $continue; }
         $break;
     }
@@ -348,7 +349,11 @@ $fn: parse_index(ptr cx) -> void {
     $if (!base_address(cx)) { parse_expr(cx); expect_op(cx, op1(93), "]"); p_err(cx); $ret; }
     $var: int64 t <- rd(cx, P_T);
     $var: int64 addr <- rd(cx, P_V);
-    $if (!ty_is_array(cx, t)) { diag_emit(cx, E_BAD_OPERAND, at, "only arrays are indexed in this stage"); parse_expr(cx); expect_op(cx, op1(93), "]"); p_err(cx); $ret; }
+    $if (ty_is_struct(cx, t)) {
+        $var: int64 mfi <- find_method(cx, t, "index", 5);
+        $if (mfi >= 0) { index_by_method(cx, t, addr, mfi, at); $ret; }
+    }
+    $if (!ty_is_array(cx, t)) { diag_emit(cx, E_BAD_OPERAND, at, "this type cannot be indexed"); parse_expr(cx); expect_op(cx, op1(93), "]"); p_err(cx); $ret; }
     $var: int64 elem <- ty_pointee(cx, t);
     $var: int64 count <- rd(ty_rec(cx, t), 48);
     parse_expr(cx);
@@ -397,6 +402,7 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "$sys_close")) { $ret 303; }
     $if (name_is(p, n, "$sys_mmap")) { $ret 309; }
     $if (name_is(p, n, "$sys_exit")) { $ret 360; }
+    $if (name_is(p, n, "$sys_munmap")) { $ret 311; }
     $if (name_is(p, n, "$sys_fchmod")) { $ret 391; }
     $ret 0;
 }
@@ -454,6 +460,7 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     $if (kind == 300 || kind == 301) { wr(types, 8, T_PTR); }
     $if (kind == 302) { wr(types, 0, T_PTR); }
     $if (kind == 303 || kind == 309 || kind == 360) { n <- 1; }
+    $if (kind == 311) { n <- 2; wr(types, 0, T_PTR); }
     $if (kind == 391) { n <- 2; }
     $if (parse_args(cx, n, types, regs) < 0) { p_err(cx); $ret; }
     $var: int64 k <- 0;
@@ -578,6 +585,33 @@ $fn: parse_primary(ptr cx) -> void {
         $var: int64 rty0 <- rd(cr0, 16);
         p_set(cx, 1, rty0, vir_def(cx, VO_LDLOC | (rty0 <&s 8), rty0, 0, 0, rd(cr0, 24)));
         $ret;
+    }
+    $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$sizeof")) {
+        lex_next(cx);
+        $if (!expect_op(cx, op1(91), "[")) { p_err(cx); $ret; }
+        $var: int64 sty <- parse_type(cx);
+        $if (!expect_op(cx, op1(93), "]")) { p_err(cx); $ret; }
+        $if (sty == T_ERR) { p_err(cx); $ret; }
+        $if (!ty_need(cx, sty, at)) { p_err(cx); $ret; }
+        p_const(cx, T_U64, ty_size_of(cx, sty));
+        $ret;
+    }
+    $if (k == K_DOLLAR && ty_find_named(cx, tok_ptr(cx), tok_len(cx)) >= 0 && intrinsic_kind(tok_ptr(cx), tok_len(cx)) == 0) {
+        # a $word type used in an expression: $list[T]::new() and the like
+        $var: ptr tnp <- tok_ptr(cx);
+        $var: int64 tnl <- tok_len(cx);
+        $var: int64 tt <- ty_find_named(cx, tnp, tnl);
+        lex_next(cx);
+        $if (tok_is_op(cx, op1(91)) && rd(ty_rec(cx, tt), 96) == 1) {
+            $var: ptr targs3 <- arena_alloc(cx, 64);
+            $var: int64 na3 <- parse_type_args(cx, targs3);
+            $if (na3 < 0) { p_err(cx); $ret; }
+            tt <- ty_instantiate(cx, tt, targs3, na3, at);
+            $if (tt == T_ERR) { p_err(cx); $ret; }
+        }
+        $if (tok_is_op(cx, op2(58, 58))) { parse_path_tid(cx, tt, at); $ret; }
+        $if (tok_is_op(cx, op1(123)) && ty_is_struct(cx, tt)) { parse_struct_lit(cx, tt, at); $ret; }
+        p_fail(cx, E_EXPECTED, "::"); $ret;
     }
     $if (k == K_DOLLAR) {
         $var: int64 ik <- intrinsic_kind(tok_ptr(cx), tok_len(cx));

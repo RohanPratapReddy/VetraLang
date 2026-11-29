@@ -235,6 +235,11 @@ $fn: stmt_assign(ptr cx, ptr np, int64 nl, int64 at) -> void {
 $fn: stmt_match(ptr cx) -> void {
     parse_expr(cx);
     $var: int64 st <- rd(cx, P_T);
+    $if (st != T_ERR && ty_is_ref(cx, st) && ty_is_tagged(cx, ty_pointee(cx, st))) {
+        $var: int64 rv <- mat(cx);
+        p_set(cx, 2, ty_pointee(cx, st), rv);
+        st <- rd(cx, P_T);
+    }
     $if (st != T_ERR && ty_is_tagged(cx, st)) {
         $var: int64 sa <- mat(cx);
         $var: int64 sslot <- vir_new_slot(cx, T_PTR);
@@ -318,6 +323,13 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$while")) { lex_next(cx); stmt_while(cx); $ret; }
         $if (name_is(p, n, "$loop")) { lex_next(cx); stmt_loop(cx); $ret; }
         $if (name_is(p, n, "$match")) { lex_next(cx); accept_op(cx, op1(58)); stmt_match(cx); $ret; }
+        $if (name_is(p, n, "$for")) { lex_next(cx); stmt_for(cx); $ret; }
+        $if (name_is(p, n, "$unreachable")) {
+            lex_next(cx);
+            vir_emit(cx, VO_TRAP, 0, 0, 0, TRAP_UNREACHABLE);
+            wr(cx, P_REACH, 0);
+            end_stmt(cx); $ret;
+        }
         $if (name_is(p, n, "$break")) { stmt_jump(cx, 1); $ret; }
         $if (name_is(p, n, "$continue")) { stmt_jump(cx, 0); $ret; }
         $if (intrinsic_kind(p, n) != 0) { parse_expr(cx); end_stmt(cx); $ret; }
@@ -536,6 +548,7 @@ $fn: parse_function(ptr cx) -> void {
     parse_block(cx);
     $var: int64 end_at <- rd(cx, V_SRCOFF);
     wr(cx, V_SRCOFF, body_at);
+    $if (rd(cx, P_REACH) == 0) { vir_emit(cx, VO_TRAP, 0, 0, 0, TRAP_UNREACHABLE); }
     $if (rd(cx, P_REACH) == 1) {
         $if (rd(fr, 16) == T_VOID) { vir_emit(cx, VO_RET | ((0) <&s 8), 0, 0, 0, 0); }
         $else {
@@ -673,10 +686,17 @@ $fn: top_type_decl(ptr cx) -> void {
     $var: int64 kind <- TK_STRUCT;
     $if (at_word(cx, "$enum")) { kind <- TK_ENUM; }
     lex_next(cx); accept_op(cx, op1(58));
-    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type name"); sync_stmt(cx); $ret; }
+    $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_DOLLAR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type name"); sync_stmt(cx); $ret; }
     $var: int64 tid <- ty_find_named(cx, tok_ptr(cx), tok_len(cx));
     $if (tid < 0) { sync_stmt(cx); $ret; }
     $var: ptr rec <- ty_rec(cx, tid);
+    $if (rd(rec, 96) == 1) {
+        # a generic template: its body is read when it is instantiated
+        lex_next(cx);
+        $loop { $if (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); }
+        $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
+        $ret;
+    }
     wr(rec, 72, 0);
     lex_next(cx);
     # the header position saved by the pre-scan is where completion starts; re-run it with diagnostics on
@@ -705,7 +725,7 @@ $fn: mangle_member(ptr cx, int64 tid, ptr name, int64 len) -> ptr {
 # "$impl : Type { $fn ... }" ; in the pre-scan the signatures are registered, in the real pass the bodies are compiled
 $fn: parse_impl(ptr cx, int64 prescan_mode) -> void {
     lex_next(cx); accept_op(cx, op1(58));
-    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type name"); sync_stmt(cx); $ret; }
+    $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_DOLLAR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type name"); sync_stmt(cx); $ret; }
     $var: int64 tid <- ty_find_named(cx, tok_ptr(cx), tok_len(cx));
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
