@@ -100,7 +100,7 @@ $fn: fits_check(ptr cx, int64 ty) -> void {
 
 $fn: gen_arith(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
-    $var: int64 ty <- rd(r, 8);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
     $var: int64 chk <- rd(r, 40);
     $var: int64 bits <- ty_bits(ty);
     $var: int64 sgn <- 0;
@@ -129,7 +129,7 @@ $fn: gen_arith(ptr cx, ptr r) -> void {
 
 $fn: gen_div(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
-    $var: int64 ty <- rd(r, 8);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
     $var: int64 sgn <- 0;
     $if (ty_is_signed(ty)) { sgn <- 1; }
     ld_a(cx, rd(r, 24)); ld_c(cx, rd(r, 32));
@@ -176,7 +176,7 @@ $fn: gen_div(ptr cx, ptr r) -> void {
 
 $fn: gen_shift(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
-    $var: int64 ty <- rd(r, 8);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
     $var: int64 bits <- ty_bits(ty);
     ld_a(cx, rd(r, 24)); ld_c(cx, rd(r, 32));
     $if (op == VO_SHL || op == VO_SHR) {
@@ -207,7 +207,7 @@ $fn: gen_shift(ptr cx, ptr r) -> void {
 
 $fn: gen_cmp(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
-    $var: int64 ty <- rd(r, 8);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
     $var: int64 uns <- 1;
     $if (ty_is_signed(ty)) { uns <- 0; }
     ld_a(cx, rd(r, 24)); ld_c(cx, rd(r, 32));
@@ -237,7 +237,7 @@ $fn: add_jfix(ptr cx, int64 at, int64 label) -> void {
 
 $fn: gen_instr(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
-    $var: int64 ty <- rd(r, 8);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
     $var: int64 dst <- rd(r, 16);
     $var: int64 a <- rd(r, 24);
     $var: int64 b <- rd(r, 32);
@@ -334,6 +334,18 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         st_d(cx, dst); $ret;
     }
     $if (op == VO_TRAP) { jmp_trap(cx, imm); $ret; }
+    $if (op == VO_LEASLOT) {
+        ebytes3(cx, 0x48, 0x8D, 0x85); e32(cx, 0 - 8 * (imm + b));
+        st_d(cx, dst); $ret;
+    }
+    $if (op == VO_MEMCPY) {
+        mov_load(cx, 7, temp_off(cx, a)); mov_load(cx, 6, temp_off(cx, b));
+        eb(cx, 0xB9); e32(cx, imm); ebytes2(cx, 0xF3, 0xA4); $ret;
+    }
+    $if (op == VO_MEMZERO) {
+        mov_load(cx, 7, temp_off(cx, a)); ebytes2(cx, 0x31, 0xC0);
+        eb(cx, 0xB9); e32(cx, imm); ebytes2(cx, 0xF3, 0xAA); $ret;
+    }
     diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this VIR operation");
 }
 
@@ -352,7 +364,7 @@ $fn: x86_gen_function(ptr cx, int64 fi) -> void {
     wr(cx, X_JFIX, arena_alloc(cx, rd(cx, V_COUNT) * 16 + 16) as int64);
     eb(cx, 0x55); ebytes3(cx, 0x48, 0x89, 0xE5);
     ebytes3(cx, 0x48, 0x81, 0xEC); e32(cx, frame);
-    $var: int64 np <- rd(fr, 24);
+    $var: int64 np <- rd(fr, 24) + rd(fr, 112);
     $var: int64 k <- 0;
     $while (k < np) { mov_store(cx, arg_reg(k), slot_off(cx, k)); k <- k + 1; }
     $var: int64 n <- rd(cx, V_COUNT);
@@ -389,7 +401,7 @@ $fn: x86_begin(ptr cx) -> void {
     ebytes2(cx, 0x0F, 0x05);
     # trap stubs: exit code 133 after writing nothing (the message would need rodata); kinds 1..4
     $var: int64 k <- 1;
-    $while (k <= 4) {
+    $while (k <= 5) {
         wr(rd(cx, X_TRAP) as ptr, k * 8, x_pos(cx));
         ebytes3(cx, 0x48, 0xC7, 0xC7); e32(cx, 132 + k);
         ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 60);

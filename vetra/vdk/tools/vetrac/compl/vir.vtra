@@ -39,7 +39,12 @@ $const: int64 VO_BRNZ <- 36;
 $const: int64 VO_STRADDR <- 37;
 $const: int64 VO_SYSCALL <- 38;
 $const: int64 VO_TRAP <- 39;
-$const: int64 VO_MAX <- 40;
+$const: int64 VO_LEASLOT <- 40;
+$const: int64 VO_MEMCPY <- 41;
+$const: int64 VO_MEMZERO <- 42;
+$const: int64 VO_MAX <- 43;
+# VO_LEASLOT: dst = address of a frame region (imm = first slot, b = number of slots); VO_MEMCPY: copy imm bytes from b to a;
+# VO_MEMZERO: clear imm bytes at a
 # VO_ADD/SUB/MUL carry imm = 1 when the operation traps on overflow
 
 $const: int64 V_BUF <- 1792;
@@ -87,14 +92,23 @@ $fn: vir_new_temp(ptr cx, int64 ty) -> int64 {
     wr(cx, V_NTEMP, t + 1);
     $ret t;
 }
-$fn: vir_temp_type(ptr cx, int64 t) -> int64 { $ret rd(rd(cx, V_TEMPTY) as ptr, t * 8); }
+$fn: vir_temp_type(ptr cx, int64 t) -> int64 { $ret ty_mach(cx, rd(rd(cx, V_TEMPTY) as ptr, t * 8)); }
 $fn: vir_new_label(ptr cx) -> int64 {
     $var: int64 l <- rd(cx, V_NLABEL);
     $if (l >= V_MAX_LABEL) { fatal(cx, "function too large (labels)", 27); }
     wr(cx, V_NLABEL, l + 1);
     $ret l;
 }
-$fn: vir_slot_type(ptr cx, int64 s) -> int64 { $ret rd(rd(cx, V_SLOTTY) as ptr, s * 8); }
+$fn: vir_slot_type(ptr cx, int64 s) -> int64 { $ret ty_mach(cx, rd(rd(cx, V_SLOTTY) as ptr, s * 8)); }
+# a frame region of n slots (aggregates live in memory); returns its first slot
+$fn: vir_new_region(ptr cx, int64 n) -> int64 {
+    $var: int64 s <- rd(cx, V_NSLOT);
+    $if (s + n > MAX_SLOTS) { $ret 0 - 1; }
+    $var: int64 i <- 0;
+    $while (i < n) { wr(rd(cx, V_SLOTTY) as ptr, (s + i) * 8, T_I64); i <- i + 1; }
+    wr(cx, V_NSLOT, s + n);
+    $ret s;
+}
 # a fresh frame slot of the given type (locals, parameters and hidden temporaries all get one)
 $fn: vir_new_slot(ptr cx, int64 ty) -> int64 {
     $var: int64 s <- rd(cx, V_NSLOT);
@@ -130,13 +144,13 @@ $fn: vir_def(ptr cx, int64 opty, int64 rty, int64 a, int64 b, int64 imm) -> int6
 $fn: vfail(ptr cx, ptr r, ptr what) -> void { diag_emit(cx, E_VERIFY, rd(r, 48), what); }
 
 $fn: vop_uses_a(int64 op) -> bool {
-    $ret op == VO_COPY || op == VO_STLOC || (op >= VO_ADD && op <= VO_LNOT) || (op >= VO_EQ && op <= VO_STORE) || op == VO_ARG || op == VO_BRZ || op == VO_BRNZ;
+    $ret op == VO_COPY || op == VO_STLOC || (op >= VO_ADD && op <= VO_LNOT) || (op >= VO_EQ && op <= VO_STORE) || op == VO_ARG || op == VO_BRZ || op == VO_BRNZ || op == VO_MEMCPY || op == VO_MEMZERO;
 }
 $fn: vop_uses_b(int64 op) -> bool {
-    $ret (op >= VO_ADD && op <= VO_ROR) || (op >= VO_EQ && op <= VO_GE) || op == VO_STORE;
+    $ret (op >= VO_ADD && op <= VO_ROR) || (op >= VO_EQ && op <= VO_GE) || op == VO_STORE || op == VO_MEMCPY;
 }
 $fn: vop_defines(int64 op) -> bool {
-    $ret op == VO_CONST || op == VO_COPY || op == VO_LDLOC || (op >= VO_ADD && op <= VO_NOT) || op == VO_LNOT || (op >= VO_EQ && op <= VO_LOAD) || op == VO_STRADDR || op == VO_SYSCALL || (op == VO_CALL);
+    $ret op == VO_CONST || op == VO_COPY || op == VO_LDLOC || (op >= VO_ADD && op <= VO_NOT) || op == VO_LNOT || (op >= VO_EQ && op <= VO_LOAD) || op == VO_STRADDR || op == VO_SYSCALL || (op == VO_CALL) || op == VO_LEASLOT;
 }
 
 # checks one function; returns the number of failures. nparams/ptypes come from the function record.
@@ -144,7 +158,8 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
     $var: int64 bad <- 0;
     $var: int64 n <- rd(cx, V_COUNT);
     $var: ptr fr <- fn_rec(cx, fn_idx);
-    $var: int64 ret_ty <- rd(fr, 16);
+    $var: int64 ret_ty <- ty_mach(cx, rd(fr, 16));
+    $if (rd(fr, 112) == 1) { ret_ty <- T_PTR; }
     $var: int64 nlabels <- rd(cx, V_NLABEL);
     $var: ptr lab <- rd(cx, V_LABDEF) as ptr;
     $var: ptr defd <- arena_alloc(cx, rd(cx, V_NTEMP) * 8 + 8);
@@ -168,7 +183,7 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
     $while (i < n) {
         $var: ptr r <- vir_rec(cx, i);
         $var: int64 op <- rd(r, 0);
-        $var: int64 ty <- rd(r, 8);
+        $var: int64 ty <- ty_mach(cx, rd(r, 8));
         $var: int64 dst <- rd(r, 16);
         $var: int64 a <- rd(r, 24);
         $var: int64 b <- rd(r, 32);
@@ -207,7 +222,7 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
         $if (op == VO_LNOT) { $if (vir_temp_type(cx, a) != T_BOOL) { vfail(cx, r, "logical not needs bool"); bad <- bad + 1; } }
         $if (op == VO_CONST) { $if (vir_temp_type(cx, dst) != ty) { vfail(cx, r, "constant type"); bad <- bad + 1; } }
         $if (op == VO_COPY) { $if (vir_temp_type(cx, a) != ty || vir_temp_type(cx, dst) != ty) { vfail(cx, r, "copy types"); bad <- bad + 1; } }
-        $if (op == VO_CAST) { $if (vir_temp_type(cx, a) != imm || vir_temp_type(cx, dst) != ty) { vfail(cx, r, "cast types"); bad <- bad + 1; } }
+        $if (op == VO_CAST) { $if (vir_temp_type(cx, a) != ty_mach(cx, imm) || vir_temp_type(cx, dst) != ty) { vfail(cx, r, "cast types"); bad <- bad + 1; } }
         $if (op == VO_LDLOC || op == VO_STLOC) {
             $if (imm < 0 || imm >= rd(cx, V_NSLOT)) { vfail(cx, r, "slot out of range"); bad <- bad + 1; }
             $else $if (vir_slot_type(cx, imm) != ty) { vfail(cx, r, "slot type differs"); bad <- bad + 1; }
@@ -221,6 +236,16 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
         $if (op == VO_STORE) {
             $if (vir_temp_type(cx, a) != T_PTR) { vfail(cx, r, "store address must be a pointer"); bad <- bad + 1; }
             $if (vir_temp_type(cx, b) != ty) { vfail(cx, r, "store value type"); bad <- bad + 1; }
+        }
+        $if (op == VO_LEASLOT) {
+            $if (vir_temp_type(cx, dst) != T_PTR) { vfail(cx, r, "slot address must be a pointer"); bad <- bad + 1; }
+            $if (imm < 0 || b < 1 || imm + b > rd(cx, V_NSLOT)) { vfail(cx, r, "region out of range"); bad <- bad + 1; }
+        }
+        $if (op == VO_MEMCPY) {
+            $if (vir_temp_type(cx, a) != T_PTR || vir_temp_type(cx, b) != T_PTR || imm < 0) { vfail(cx, r, "copy operands"); bad <- bad + 1; }
+        }
+        $if (op == VO_MEMZERO) {
+            $if (vir_temp_type(cx, a) != T_PTR || imm < 0) { vfail(cx, r, "clear operand"); bad <- bad + 1; }
         }
         $if (op == VO_BRZ || op == VO_BRNZ) {
             $if (vir_temp_type(cx, a) != T_BOOL) { vfail(cx, r, "branch needs bool"); bad <- bad + 1; }
@@ -241,14 +266,19 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
                 $var: ptr callee <- fn_rec(cx, imm);
                 $if (imm < 0 || imm >= rd(cx, Y_FN_COUNT)) { vfail(cx, r, "call of an unknown function"); bad <- bad + 1; }
                 $else {
-                    $if (rd(callee, 24) != nargs) { vfail(cx, r, "argument count differs from the callee"); bad <- bad + 1; }
+                    $var: int64 sret <- rd(callee, 112);
+                    $if (rd(callee, 24) + sret != nargs) { vfail(cx, r, "argument count differs from the callee"); bad <- bad + 1; }
                     $var: int64 k <- 0;
                     $while (k < nargs && k < 6) {
                         $var: ptr ar <- vir_rec(cx, argstart + k);
-                        $if (vir_temp_type(cx, rd(ar, 24)) != rd(callee, 56 + k * 8)) { vfail(cx, ar, "argument type differs from the parameter"); bad <- bad + 1; }
+                        $var: int64 want <- T_PTR;
+                        $if (k >= sret) { want <- ty_mach(cx, rd(callee, 56 + (k - sret) * 8)); }
+                        $if (vir_temp_type(cx, rd(ar, 24)) != want) { vfail(cx, ar, "argument type differs from the parameter"); bad <- bad + 1; }
                         k <- k + 1;
                     }
-                    $if (vir_temp_type(cx, dst) != rd(callee, 16)) { vfail(cx, r, "call result type"); bad <- bad + 1; }
+                    $var: int64 rwant <- ty_mach(cx, rd(callee, 16));
+                    $if (sret == 1) { rwant <- T_PTR; }
+                    $if (vir_temp_type(cx, dst) != rwant) { vfail(cx, r, "call result type"); bad <- bad + 1; }
                 }
             }
             $if (nargs > 6) { vfail(cx, r, "more than six arguments"); bad <- bad + 1; }

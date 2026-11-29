@@ -1,28 +1,8 @@
 # compl: expressions. Parsing, type checking, constant folding and lowering happen in one pass; no tree is built. The result of an
 # expression is left in the result slots: kind (0 constant, 1 register), type, value (the constant or the temporary), and a flag for
 # an integer literal above the int64 range.
-$const: int64 P_K <- 768;
-$const: int64 P_T <- 776;
-$const: int64 P_V <- 784;
-$const: int64 P_BIG <- 792;
-$const: int64 P_L_K <- 800;
-$const: int64 P_L_T <- 808;
-$const: int64 P_L_V <- 816;
-$const: int64 P_L_BIG <- 824;
-$const: int64 P_OPS <- 832;
-$const: int64 P_OPSP <- 840;
-$const: int64 P_CTX <- 848;
-$const: int64 P_DEV <- 856;
-$const: int64 P_FN <- 864;
-$const: int64 P_DEPTH <- 872;
-$const: int64 P_REACH <- 880;
-$const: int64 P_LOOPD <- 888;
-$const: int64 P_BRK <- 896;
-$const: int64 P_CNT <- 904;
-$const: int64 P_RETTY <- 912;
-$const: int64 P_NERR0 <- 920;
 
-$fn: p_set(ptr cx, int64 k, int64 t, int64 v) -> void { wr(cx, P_K, k); wr(cx, P_T, t); wr(cx, P_V, v); wr(cx, P_BIG, 0); }
+$fn: p_set(ptr cx, int64 k, int64 t, int64 v) -> void { wr(cx, P_K, k); wr(cx, P_T, t); wr(cx, P_V, v); wr(cx, P_BIG, 0); wr(cx, P_LKIND, 0); }
 $fn: p_const(ptr cx, int64 t, int64 v) -> void { p_set(cx, 0, t, v); }
 $fn: p_err(ptr cx) -> void { p_set(cx, 0, T_ERR, 0); }
 $fn: p_off(ptr cx) -> int64 { $ret rd(cx, L_START); }
@@ -45,15 +25,6 @@ $fn: accept_word(ptr cx, ptr lit) -> bool {
 $fn: at_word(ptr cx, ptr lit) -> bool { $ret rd(cx, L_KIND) == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), lit); }
 $fn: skip_semis(ptr cx) -> void { $while (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); } }
 
-# parses a type name into a type id (T_ERR after a diagnostic)
-$fn: parse_type(ptr cx) -> int64 {
-    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type"); $ret T_ERR; }
-    $var: int64 t <- ty_lookup(tok_ptr(cx), tok_len(cx));
-    $if (t < 0) { diag_emit(cx, E_UNKNOWN_TYPE, rd(cx, L_START), 0); lex_next(cx); $ret T_ERR; }
-    lex_next(cx);
-    $ret t;
-}
-
 # ---- operand stack for left operands ---------------------------------------------------------------
 $fn: ps_push(ptr cx) -> void {
     $var: int64 sp <- rd(cx, P_OPSP);
@@ -75,7 +46,7 @@ $fn: swap_lp(ptr cx) -> void {
 # ---- materialising and converting -------------------------------------------------------------------
 # makes the current result a register; an untyped integer literal becomes int64 (uint64 when above the int64 range)
 $fn: mat(ptr cx) -> int64 {
-    $if (rd(cx, P_K) == 1) { $ret rd(cx, P_V); }
+    $if (rd(cx, P_K) != 0) { $ret rd(cx, P_V); }
     $if (rd(cx, P_CTX) == 1) { diag_emit(cx, E_BAD_OPERAND, rd(cx, L_START), "not a constant expression"); p_err(cx); $ret 0; }
     $var: int64 t <- rd(cx, P_T);
     $if (t == T_ILIT) { t <- T_I64; $if (rd(cx, P_BIG) == 1) { t <- T_U64; } }
@@ -110,13 +81,18 @@ $fn: coerce(ptr cx, int64 want) -> bool {
         }
         p_fail(cx, E_TYPE_MISMATCH, ty_name(want)); $ret false;
     }
+    $if (ty_is_ref(cx, t) && ty_is_ref(cx, want)) {
+        $if (ty_pointee(cx, t) == ty_pointee(cx, want) && (rd(ty_rec(cx, t), 48) == 1 || rd(ty_rec(cx, want), 48) == 0)) { wr(cx, P_T, want); $ret true; }
+        p_fail(cx, E_TYPE_MISMATCH, "reference types differ"); $ret false;
+    }
+    $if (ty_is_ref(cx, t) && want == T_PTR) { wr(cx, P_T, want); $ret true; }
     $if (lossless(t, want)) {
         $if (rd(cx, P_K) == 0) { wr(cx, P_V, ty_normalize(want, rd(cx, P_V))); wr(cx, P_T, want); $ret true; }
         $var: int64 d <- vir_def(cx, VO_CAST | ((want) <&s 8), want, rd(cx, P_V), 0, t);
         p_set(cx, 1, want, d); $ret true;
     }
     $if (ty_is_int(t) && ty_is_int(want)) { p_fail(cx, E_NARROWING, ty_name(want)); $ret false; }
-    p_fail(cx, E_TYPE_MISMATCH, ty_name(want));
+    p_fail(cx, E_TYPE_MISMATCH, ty_display(cx, want));
     $ret false;
 }
 
@@ -124,6 +100,14 @@ $fn: coerce(ptr cx, int64 want) -> bool {
 $fn: cast_to(ptr cx, int64 to) -> bool {
     $var: int64 t <- rd(cx, P_T);
     $if (t == T_ERR || to == T_ERR) { p_err(cx); $ret true; }
+    $if (ty_is_enum(cx, to)) { p_fail(cx, E_TYPE_MISMATCH, "an integer is not converted to an enum"); $ret false; }
+    $if (ty_is_enum(cx, t)) { t <- ty_mach(cx, t); wr(cx, P_T, t); }
+    $if (ty_is_ref(cx, t)) { t <- T_PTR; wr(cx, P_T, t); }
+    $if (ty_is_ref(cx, to)) {
+        $if (t != T_PTR) { p_fail(cx, E_TYPE_MISMATCH, "only a pointer converts to a reference"); $ret false; }
+        wr(cx, P_T, to); $ret true;
+    }
+    $if (ty_is_aggr(cx, t) || ty_is_aggr(cx, to)) { p_fail(cx, E_TYPE_MISMATCH, "no such conversion"); $ret false; }
     $var: int64 ok <- 0;
     $if ((ty_is_int(t) || t == T_BOOL || t == T_ILIT) && (ty_is_int(to) || to == T_PTR)) { ok <- 1; }
     $if (t == T_PTR && (ty_is_int(to) || to == T_PTR)) { ok <- 1; }

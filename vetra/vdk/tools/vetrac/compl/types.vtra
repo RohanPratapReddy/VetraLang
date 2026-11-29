@@ -111,3 +111,133 @@ $fn: ty_normalize(int64 t, int64 v) -> int64 {
     }
     $ret v;
 }
+
+# ---- the user type table ---------------------------------------------------------------------------
+# record (96 bytes) at id * 96 (64 body offset, 72 state 0 pending 1 in progress 2 complete): 0 kind, 8 size, 16 align, 24 name ptr, 32 name len, 40 a, 48 b, 56 c
+# struct: a = fields (48-byte entries: name ptr, len, type, offset, attr flags), b = count
+# enum: a = underlying type, b = variants (32-byte entries: name ptr, len, value), c = count
+# array: a = element type, b = count; reference: a = pointee, b = 1 when mutable
+$const: int64 TK_PRIM <- 0;
+$const: int64 TK_STRUCT <- 1;
+$const: int64 TK_ENUM <- 2;
+$const: int64 TK_ARRAY <- 3;
+$const: int64 TK_REF <- 4;
+$const: int64 Y_TYPES <- 1400;
+$const: int64 Y_NTYPES <- 1408;
+$const: int64 MAX_TYPES <- 16384;
+$const: int64 TY_REC <- 96;
+
+$fn: tyt_init(ptr cx) -> void {
+    wr(cx, Y_TYPES, arena_alloc(cx, MAX_TYPES * TY_REC) as int64);
+    wr(cx, Y_NTYPES, T_USER);
+}
+$fn: ty_rec(ptr cx, int64 t) -> ptr { $ret (rd(cx, Y_TYPES) + t * TY_REC) as ptr; }
+$fn: ty_kind(ptr cx, int64 t) -> int64 {
+    $if (t < T_USER) { $ret TK_PRIM; }
+    $ret rd(ty_rec(cx, t), 0);
+}
+$fn: ty_new(ptr cx, int64 kind, ptr name, int64 len) -> int64 {
+    $var: int64 id <- rd(cx, Y_NTYPES);
+    $if (id >= MAX_TYPES) { fatal(cx, "too many types", 14); }
+    $var: ptr r <- ty_rec(cx, id);
+    wr(r, 0, kind); wr(r, 24, name as int64); wr(r, 32, len); wr(r, 16, 1);
+    wr(cx, Y_NTYPES, id + 1);
+    $ret id;
+}
+# a struct or enum by name; -1 when there is none
+$fn: ty_find_named(ptr cx, ptr name, int64 len) -> int64 {
+    $var: int64 i <- T_USER;
+    $var: int64 n <- rd(cx, Y_NTYPES);
+    $while (i < n) {
+        $var: ptr r <- ty_rec(cx, i);
+        $var: int64 k <- rd(r, 0);
+        $if ((k == TK_STRUCT || k == TK_ENUM) && rd(r, 32) == len && mem_eq(rd(r, 24) as ptr, name, len)) { $ret i; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+$fn: ty_is_ref(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_REF; }
+$fn: ty_is_ptrlike(ptr cx, int64 t) -> bool { $ret t == T_PTR || ty_kind(cx, t) == TK_REF; }
+$fn: ty_is_struct(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_STRUCT; }
+$fn: ty_is_enum(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_ENUM; }
+$fn: ty_is_array(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_ARRAY; }
+# aggregates are held in memory and travel as an address
+$fn: ty_is_aggr(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_STRUCT || ty_kind(cx, t) == TK_ARRAY; }
+$fn: ty_pointee(ptr cx, int64 t) -> int64 { $ret rd(ty_rec(cx, t), 40); }
+# the machine type of a source type: what a VIR temporary of that type holds
+$fn: ty_mach(ptr cx, int64 t) -> int64 {
+    $if (t < T_USER) { $ret t; }
+    $var: int64 k <- rd(ty_rec(cx, t), 0);
+    $if (k == TK_ENUM) { $ret ty_mach(cx, rd(ty_rec(cx, t), 40)); }
+    $ret T_PTR;
+}
+$fn: ty_size_of(ptr cx, int64 t) -> int64 {
+    $if (t < T_USER) { $if (t == T_VOID || t == T_NEVER || t == T_ERR) { $ret 0; } $ret ty_size(t); }
+    $ret rd(ty_rec(cx, t), 8);
+}
+$fn: ty_align_of(ptr cx, int64 t) -> int64 {
+    $if (t < T_USER) { $var: int64 s <- ty_size_of(cx, t); $if (s == 0) { $ret 1; } $ret s; }
+    $ret rd(ty_rec(cx, t), 16);
+}
+$fn: ty_ref(ptr cx, int64 pointee, int64 is_mut) -> int64 {
+    $var: int64 i <- T_USER;
+    $var: int64 n <- rd(cx, Y_NTYPES);
+    $while (i < n) {
+        $var: ptr r <- ty_rec(cx, i);
+        $if (rd(r, 0) == TK_REF && rd(r, 40) == pointee && rd(r, 48) == is_mut) { $ret i; }
+        i <- i + 1;
+    }
+    $var: int64 id <- ty_new(cx, TK_REF, 0 as ptr, 0);
+    $var: ptr rr <- ty_rec(cx, id);
+    wr(rr, 8, 8); wr(rr, 16, 8); wr(rr, 40, pointee); wr(rr, 48, is_mut);
+    $ret id;
+}
+$fn: ty_array(ptr cx, int64 elem, int64 count) -> int64 {
+    $var: int64 i <- T_USER;
+    $var: int64 n <- rd(cx, Y_NTYPES);
+    $while (i < n) {
+        $var: ptr r <- ty_rec(cx, i);
+        $if (rd(r, 0) == TK_ARRAY && rd(r, 40) == elem && rd(r, 48) == count) { $ret i; }
+        i <- i + 1;
+    }
+    $var: int64 id <- ty_new(cx, TK_ARRAY, 0 as ptr, 0);
+    $var: ptr rr <- ty_rec(cx, id);
+    wr(rr, 8, ty_size_of(cx, elem) * count); wr(rr, 16, ty_align_of(cx, elem)); wr(rr, 40, elem); wr(rr, 48, count);
+    $ret id;
+}
+$fn: ty_display(ptr cx, int64 t) -> ptr {
+    $if (t < T_USER) { $ret ty_name(t); }
+    $var: ptr r <- ty_rec(cx, t);
+    $if (rd(r, 24) != 0) {
+        # a name stored with its length: copy to a zero-terminated string
+        $var: ptr b <- arena_alloc(cx, rd(r, 32) + 1);
+        mem_copy(b, rd(r, 24) as ptr, rd(r, 32));
+        $ret b;
+    }
+    $if (rd(r, 0) == TK_REF) { $ret "reference"; }
+    $if (rd(r, 0) == TK_ARRAY) { $ret "array"; }
+    $ret "?";
+}
+$fn: ty_field_find(ptr cx, int64 t, ptr name, int64 len) -> int64 {
+    # index of the field, -1 when absent
+    $var: ptr r <- ty_rec(cx, t);
+    $var: ptr f <- rd(r, 40) as ptr;
+    $var: int64 n <- rd(r, 48);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (rd(f, i * 48 + 8) == len && mem_eq(rd(f, i * 48) as ptr, name, len)) { $ret i; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+$fn: ty_enum_find(ptr cx, int64 t, ptr name, int64 len) -> int64 {
+    $var: ptr r <- ty_rec(cx, t);
+    $var: ptr v <- rd(r, 48) as ptr;
+    $var: int64 n <- rd(r, 56);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (rd(v, i * 32 + 8) == len && mem_eq(rd(v, i * 32) as ptr, name, len)) { $ret i; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
