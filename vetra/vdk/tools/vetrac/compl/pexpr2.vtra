@@ -426,6 +426,7 @@ $fn: fn_address(ptr cx, int64 fi) -> void {
     $var: ptr fr <- fn_rec(cx, fi);
     $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a function address is not a constant integer"); $ret; }
     wr(fr, 184, 1);
+    priv_check_call(cx, fi);
     $var: int64 np <- rd(fr, 24);
     $var: ptr ps <- arena_alloc(cx, 256);
     $var: int64 k <- 0;
@@ -706,6 +707,7 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
         }
         $ret;
     }
+    $if (cur_level(cx) == 2) { diag_emit(cx, E_PRIV_SYSCALL, at, 0); p_err(cx); $ret; }
     # system calls
     $var: int64 num <- kind - 300;
     $var: int64 n <- 3;
@@ -752,6 +754,7 @@ $fn: parse_call(ptr cx, int64 fidx, int64 at) -> void { parse_call_recv(cx, fidx
 $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
     $var: ptr fr <- fn_rec(cx, fidx);
     wr(fr, 184, 1);
+    priv_check_call(cx, fidx);
     $var: int64 np <- rd(fr, 24);
     $var: int64 sret <- rd(fr, 112);
     $var: ptr types <- arena_alloc(cx, 256);

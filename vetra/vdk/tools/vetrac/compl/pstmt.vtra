@@ -357,6 +357,7 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$yield")) {
             # a cooperative yield point: the thread offers its time slice to the system (sched_yield)
             lex_next(cx);
+            $if (cur_level(cx) == 2) { diag_emit(cx, E_PRIV_SYSCALL, at, 0); end_stmt(cx); $ret; }
             vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0), 0, 0);
             vir_def(cx, VO_SYSCALL | (T_I64 <&s 8), T_I64, 0, 1, 24);
             end_stmt(cx); $ret;
@@ -909,6 +910,16 @@ $fn: prescan_types(ptr cx) -> void {
     $var: int64 depth <- 0;
     $loop {
         $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (depth == 0 && at_word(cx, "$privilege")) {
+            lex_next(cx); accept_op(cx, op1(58));
+            $if (rd(cx, L_KIND) == K_IDENT) {
+                $var: int64 lv <- level_of_name(tok_ptr(cx), tok_len(cx));
+                $var: ptr mrec <- mod_rec(cx, rd(cx, P_MOD));
+                wr(mrec, 40, rd(mrec, 40) + 1);
+                $if (lv >= 0) { wr(mrec, 32, lv); }
+            }
+            $continue;
+        }
         $if (depth == 0 && at_word(cx, "$cls")) {
             lex_next(cx); accept_op(cx, op1(58));
             $var: ptr chd <- arena_alloc(cx, 32);
@@ -1039,11 +1050,13 @@ $fn: prescan_sigs(ptr cx) -> void {
 
 $fn: parse_top_level(ptr cx) -> void {
     wr(cx, P_IMPL, 0 - 1);
+    wr(cx, P_SEEN_DECL, 0);
     lex_init(cx); lex_next(cx);
     $loop {
         skip_semis(cx);
         $var: int64 k <- rd(cx, L_KIND);
         $if (k == K_EOF) { $break; }
+        $if (!at_word(cx, "$privilege") && !at_word(cx, "$lang")) { wr(cx, P_SEEN_DECL, 1); }
         $if (at_word(cx, "$fn")) { lex_next(cx); accept_op(cx, op1(58)); parse_function(cx); $continue; }
         $if (at_word(cx, "$const")) { lex_next(cx); accept_op(cx, op1(58)); parse_top_const(cx); $continue; }
         $if (at_word(cx, "$lang")) { lex_next(cx); accept_op(cx, op1(58)); lex_next(cx); end_stmt(cx); $continue; }
@@ -1057,6 +1070,16 @@ $fn: parse_top_level(ptr cx) -> void {
         }
         $if (at_word(cx, "$enum")) { top_type_decl(cx); $continue; }
         $if (at_word(cx, "$cls")) { cls_top(cx); $continue; }
+        $if (at_word(cx, "$privilege")) {
+            $var: int64 pat <- rd(cx, L_START);
+            lex_next(cx); accept_op(cx, op1(58));
+            $if (rd(cx, L_KIND) != K_IDENT || level_of_name(tok_ptr(cx), tok_len(cx)) < 0) { diag_emit(cx, E_PRIV_DECL, pat, "the level is user, supervisor or ring0"); }
+            $else $if (rd(mod_rec(cx, rd(cx, P_MOD)), 40) > 1) { diag_emit(cx, E_PRIV_DECL, pat, "declared more than once"); }
+            $else $if (rd(cx, P_SEEN_DECL) != 0) { diag_emit(cx, E_PRIV_DECL, pat, "it must come before every other declaration"); }
+            lex_next(cx);
+            end_stmt(cx);
+            $continue;
+        }
         $if (at_word(cx, "$dec")) { decl_decorator(cx); $continue; }
         $if (at_word(cx, "$module")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
         $if (at_word(cx, "$stmac")) { decl_stmac(cx); $continue; }

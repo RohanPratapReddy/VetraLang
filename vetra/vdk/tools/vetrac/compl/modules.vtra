@@ -216,3 +216,49 @@ $fn: import_fallback(ptr cx, ptr importer, ptr rel, int64 rel_len) -> int64 {
     }
     $ret 0 - 1;
 }
+
+# ---- privilege: user (0), supervisor (1) or ring0 (2), declared once per module by "$privilege : level ;" ------------------------------------
+$fn: mod_level(ptr cx, int64 m) -> int64 { $ret rd(mod_rec(cx, m), 32); }
+$fn: cur_level(ptr cx) -> int64 { $ret mod_level(cx, rd(cx, P_MOD)); }
+$fn: level_of_name(ptr p, int64 n) -> int64 {
+    $if (name_is(p, n, "user")) { $ret 0; }
+    $if (name_is(p, n, "supervisor")) { $ret 1; }
+    $if (name_is(p, n, "ring0")) { $ret 2; }
+    $ret 0 - 1;
+}
+# a call from the current function to function fi: ring0 code calls only ring0 code, and nothing else calls ring0 code directly
+$fn: priv_check_call(ptr cx, int64 fi) -> void {
+    $var: int64 a <- cur_level(cx);
+    $var: int64 b <- mod_level(cx, rd(fn_rec(cx, fi), 128));
+    $if ((a == 2 && b != 2) || (a != 2 && b == 2)) { diag_emit(cx, E_PRIV_CALL, rd(cx, L_START), 0); $ret; }
+    $if (a == 2 && rd(cx, P_FN) >= 0) {
+        $if (rd(cx, Y_EDGES) == 0) { wr(cx, Y_EDGES, perm_alloc(cx, EDGE_CAP * 16) as int64); }
+        $var: int64 n <- rd(cx, Y_NEDGE);
+        $if (n < EDGE_CAP) { wr(rd(cx, Y_EDGES) as ptr, n * 16, rd(cx, P_FN)); wr(rd(cx, Y_EDGES) as ptr, n * 16 + 8, fi); wr(cx, Y_NEDGE, n + 1); }
+    }
+}
+$fn: ring0_dfs(ptr cx, int64 f, ptr color) -> void {
+    wr(color, f * 8, 1);
+    $var: int64 i <- 0;
+    $while (i < rd(cx, Y_NEDGE)) {
+        $if (rd(rd(cx, Y_EDGES) as ptr, i * 16) == f) {
+            $var: int64 g <- rd(rd(cx, Y_EDGES) as ptr, i * 16 + 8);
+            $if (rd(color, g * 8) == 1) { diag_emit(cx, E_PRIV_RECURSION, rd(fn_rec(cx, g), 104), 0); }
+            $else $if (rd(color, g * 8) == 0) { ring0_dfs(cx, g, color); }
+        }
+        i <- i + 1;
+    }
+    wr(color, f * 8, 2);
+}
+$fn: ring0_recursion_check(ptr cx) -> void {
+    $if (rd(cx, Y_NEDGE) == 0) { $ret; }
+    $var: ptr color <- arena_alloc(cx, (rd(cx, Y_FN_COUNT) + 1) * 8);
+    $var: int64 i <- 0;
+    $while (i < rd(cx, Y_FN_COUNT)) {
+        $if (rd(color, i * 8) == 0 && mod_level(cx, rd(fn_rec(cx, i), 128)) == 2) {
+            mod_select(cx, rd(fn_rec(cx, i), 128));
+            ring0_dfs(cx, i, color);
+        }
+        i <- i + 1;
+    }
+}
