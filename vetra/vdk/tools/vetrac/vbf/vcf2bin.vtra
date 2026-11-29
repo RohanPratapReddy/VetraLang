@@ -1,0 +1,305 @@
+# vcf2bin: converts the operational bytecode table (.vcf, the data source) into the binary bytecode table (.vbt).
+# Every row whose first cell is a 64-bit word becomes a 32-byte record. A word is found with at most two probes: two tables, two hash
+# functions (cuckoo placement, rebuilt with a new seed until every key has a place). Names are found the same way, so a lookup never scans.
+# usage: vcf2bin input.vcf output.vbt
+# file layout (little endian): header 64 bytes: magic "VBT1", version u32, row count u32, slots per table u32, name count u32,
+#   seed u64, offsets of rows, word tables, name tables, text (u32 each); then rows (32 bytes), word tables (2 x slots x u32, row+1),
+#   name tables (2 x slots x u32, row+1), text pool.
+# row: word u64 | name offset u32 | name length u16 | arity u8 | ret u8 | flags u16 | sub u16 | code u16 | msb u8 | pad u8 x 5
+
+$const: uint64 MAX_ROWS <- 16384;
+$const: uint64 LINE_MAX <- 8192;
+
+$fn: put32(p: ptr, at: uint64, v: uint64) -> void {
+    store_u8(p + at, (v & 255) as uint8); store_u8(p + at + 1, ((v >&s 8) & 255) as uint8);
+    store_u8(p + at + 2, ((v >&s 16) & 255) as uint8); store_u8(p + at + 3, ((v >&s 24) & 255) as uint8);
+}
+$fn: put64(p: ptr, at: uint64, v: uint64) -> void { put32(p, at, v & 0xFFFFFFFF); put32(p, at + 4, v >&s 32); }
+$fn: put16(p: ptr, at: uint64, v: uint64) -> void { store_u8(p + at, (v & 255) as uint8); store_u8(p + at + 1, ((v >&s 8) & 255) as uint8); }
+$fn: get32(p: ptr, at: uint64) -> uint64 {
+    $ret (load_u8(p + at) as uint64) | ((load_u8(p + at + 1) as uint64) <&s 8) | ((load_u8(p + at + 2) as uint64) <&s 16) | ((load_u8(p + at + 3) as uint64) <&s 24);
+}
+
+$fn: hex_digit(c: uint8) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret (c as int64) - 48; }
+    $if (c >= 97 && c <= 102) { $ret (c as int64) - 87; }
+    $if (c >= 65 && c <= 70) { $ret (c as int64) - 55; }
+    $ret 0 - 1;
+}
+
+# a 64-bit hash of n bytes with a seed (FNV-1a mixed with the seed)
+$fn: hash_bytes(p: ptr, n: uint64, seed: uint64) -> uint64 {
+    $var: uint64 h <- 14695981039346656037 ^ seed;
+    $var: uint64 i <- 0;
+    $while (i < n) { h <- (h ^ (load_u8(p + i) as uint64)) * 1099511628211; i <- i + 1; }
+    h <- h ^ (h >&s 29);
+    h <- h * 0xBF58476D1CE4E5B9;
+    h <- h ^ (h >&s 32);
+    $ret h;
+}
+$fn: hash_word(w: uint64, seed: uint64) -> uint64 {
+    $var: uint64 h <- (w ^ seed) * 0x9E3779B97F4A7C15;
+    h <- h ^ (h >&s 31);
+    h <- h * 0xBF58476D1CE4E5B9;
+    h <- h ^ (h >&s 29);
+    $ret h;
+}
+
+# splits a row into cells separated by " | "; cell i is text[cs[i] .. cs[i] + cl[i]); returns the number of cells
+$fn: split_cells(line: ptr, n: uint64, cs: ptr, cl: ptr) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $while (i <= n) {
+        $var: int64 sep <- 0;
+        $if (i == n) { sep <- 1; }
+        $else $if (i + 2 < n + 1 && load_u8(line + i) == 32 && i + 2 < n && load_u8(line + i + 1) == 124 && load_u8(line + i + 2) == 32) { sep <- 2; }
+        $if (sep != 0) {
+            $if (k < 32) { store_i64(cs + k * 8, start as int64); store_i64(cl + k * 8, (i - start) as int64); k <- k + 1; }
+            $if (sep == 2) { i <- i + 3; start <- i; $continue; }
+        }
+        i <- i + 1;
+    }
+    $ret k;
+}
+
+# the cell escapes: a backslash is written twice and a pipe is written as backslash-pipe; the text is decoded in place, the new length returned
+$fn: unescape_in_place(p: ptr, n: uint64) -> uint64 {
+    $var: uint64 r <- 0;
+    $var: uint64 w <- 0;
+    $while (r < n) {
+        $var: uint8 c <- load_u8(p + r);
+        $if (c == 92 && r + 1 < n && (load_u8(p + r + 1) == 92 || load_u8(p + r + 1) == 124)) { r <- r + 1; c <- load_u8(p + r); }
+        store_u8(p + w, c);
+        w <- w + 1;
+        r <- r + 1;
+    }
+    $ret w;
+}
+
+# parses an integer cell (decimal or 0x hexadecimal); -1 when the cell is empty or malformed
+$fn: parse_num(p: ptr, n: uint64) -> int64 {
+    $if (n == 0) { $ret 0 - 1; }
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $if (n > 2 && load_u8(p) == 48 && (load_u8(p + 1) == 120 || load_u8(p + 1) == 88)) {
+        i <- 2;
+        $while (i < n) { $var: int64 d <- hex_digit(load_u8(p + i)); $if (d < 0) { $ret 0 - 1; } v <- v * 16 + (d as uint64); i <- i + 1; }
+        $ret v as int64;
+    }
+    $while (i < n) { $var: uint8 c <- load_u8(p + i); $if (c < 48 || c > 57) { $ret 0 - 1; } v <- v * 10 + ((c - 48) as uint64); i <- i + 1; }
+    $ret v as int64;
+}
+
+# cuckoo placement of keys[0..n) into two tables of `slots` entries; hv(i, which) is the slot of key i in table which. Returns 1 on success.
+$fn: place(keys_h1: ptr, keys_h2: ptr, n: uint64, slots: uint64, t1: ptr, t2: ptr) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < slots) { put32(t1, i * 4, 0); put32(t2, i * 4, 0); i <- i + 1; }
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 cur <- i + 1;
+        $var: uint64 which <- 0;
+        $var: uint64 tries <- 0;
+        $while (tries < 500) {
+            $var: uint64 idx <- cur - 1;
+            $var: uint64 slot <- 0;
+            $if (which == 0) { slot <- (load_i64(keys_h1 + idx * 8) as uint64) % slots; }
+            $else { slot <- (load_i64(keys_h2 + idx * 8) as uint64) % slots; }
+            $var: ptr t <- t1;
+            $if (which == 1) { t <- t2; }
+            $var: uint64 old <- get32(t, slot * 4);
+            put32(t, slot * 4, cur);
+            $if (old == 0) { cur <- 0; $break; }
+            cur <- old;
+            which <- 1 - which;
+            tries <- tries + 1;
+        }
+        $if (cur != 0) { $ret 0; }
+        i <- i + 1;
+    }
+    $ret 1;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $if (argc < 3) { $sys_write(2, "usage: vcf2bin input.vcf output.vbt\n", 36); $ret 2; }
+    $var: ptr inp <- load_i64(argv + 8) as ptr;
+    $var: ptr outp <- load_i64(argv + 16) as ptr;
+    $var: int64 fd <- $sys_open(inp, 0, 0);
+    $if (fd < 0) { $sys_write(2, "cannot open the input\n", 22); $ret 1; }
+    $var: uint64 cap <- 8388608;
+    $var: int64 m <- $sys_mmap(cap as int64);
+    $var: ptr text <- m as ptr;
+    $var: uint64 len <- 0;
+    $loop {
+        $var: int64 r <- $sys_read(fd, text + len, (cap - len) as int64);
+        $if (r <= 0) { $break; }
+        len <- len + (r as uint64);
+        $if (len >= cap) { $sys_write(2, "input too large\n", 16); $ret 1; }
+    }
+    $sys_close(fd);
+    # pass 1: the rows
+    $var: int64 rm <- $sys_mmap((MAX_ROWS * 32) as int64);
+    $var: ptr rows <- rm as ptr;
+    $var: int64 sm <- $sys_mmap((MAX_ROWS * 8 * 3) as int64);
+    $var: ptr wkeys <- sm as ptr;
+    $var: int64 nm <- $sys_mmap(1048576);
+    $var: ptr cs <- nm as ptr;
+    $var: ptr cl <- (nm + 512) as ptr;
+    $var: ptr nameoff <- (nm + 1024) as ptr;
+    $var: uint64 nrows <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 dupnames <- 0;
+    $while (pos < len) {
+        $var: uint64 ls <- pos;
+        $while (pos < len && load_u8(text + pos) != 10) { pos <- pos + 1; }
+        $var: uint64 le <- pos;
+        pos <- pos + 1;
+        $if (le - ls < 12 || load_u8(text + ls) != 64 || load_u8(text + ls + 1) != 114 || load_u8(text + ls + 2) != 111 || load_u8(text + ls + 3) != 119 || load_u8(text + ls + 4) != 58) { $continue; }
+        $var: uint64 b <- ls + 5;
+        $while (b < le && load_u8(text + b) == 32) { b <- b + 1; }
+        $var: ptr line <- text + b;
+        $var: uint64 cells <- split_cells(line, le - b, cs, cl);
+        $if (cells < 10) { $continue; }
+        $var: int64 wl <- load_i64(cl);
+        $if (wl != 18 || load_u8(line) != 48 || load_u8(line + 1) != 120) { $continue; }
+        $var: int64 word <- parse_num(line, 18);
+        $if (nrows >= MAX_ROWS) { $sys_write(2, "too many rows\n", 14); $ret 1; }
+        $var: ptr r <- rows + nrows * 32;
+        put64(r, 0, word as uint64);
+        $var: int64 sub <- parse_num(line + load_i64(cs + 16), load_i64(cl + 16) as uint64);
+        $var: int64 code <- parse_num(line + load_i64(cs + 24), load_i64(cl + 24) as uint64);
+        $var: int64 arity <- parse_num(line + load_i64(cs + 32), load_i64(cl + 32) as uint64);
+        $var: int64 ret <- parse_num(line + load_i64(cs + 40), load_i64(cl + 40) as uint64);
+        $var: int64 flags <- parse_num(line + load_i64(cs + 48), load_i64(cl + 48) as uint64);
+        $var: int64 msb <- parse_num(line + load_i64(cs + 8), load_i64(cl + 8) as uint64);
+        put16(r, 20, (arity & 255) as uint64); store_u8(r + 14, (arity & 255) as uint8); store_u8(r + 15, (ret & 255) as uint8);
+        put16(r, 16, (flags & 65535) as uint64); put16(r, 18, (sub & 65535) as uint64); put16(r, 20, (code & 65535) as uint64); store_u8(r + 22, (msb & 255) as uint8);
+        # the symbol (cell 9): a name, possibly empty
+        $var: uint64 nstart <- (load_i64(cs + 72) as uint64) + ((line - text) as uint64);
+        $var: uint64 nlen <- unescape_in_place(text + nstart, load_i64(cl + 72) as uint64);
+        store_i64(nameoff + nrows * 16, nstart as int64);
+        store_i64(nameoff + nrows * 16 + 8, nlen as int64);
+        store_i64(wkeys + nrows * 8, word);
+        nrows <- nrows + 1;
+    }
+    $if (nrows == 0) { $sys_write(2, "no rows found\n", 14); $ret 1; }
+    # the word tables and the name tables, retried with new seeds
+    $var: uint64 slots <- 16;
+    $while (slots < nrows * 3) { slots <- slots * 2; }
+    $var: int64 tm <- $sys_mmap((slots * 4 * 4 + nrows * 16 + 4096) as int64);
+    $var: ptr wt1 <- tm as ptr;
+    $var: ptr wt2 <- (tm + (slots * 4) as int64) as ptr;
+    $var: ptr nt1 <- (tm + (slots * 8) as int64) as ptr;
+    $var: ptr nt2 <- (tm + (slots * 12) as int64) as ptr;
+    $var: ptr h1 <- (tm + (slots * 16) as int64) as ptr;
+    $var: ptr h2 <- (tm + (slots * 16) as int64 + (nrows * 8) as int64 + 64) as ptr;
+    $var: uint64 seed <- 1;
+    $var: int64 okw <- 0;
+    $while (okw == 0 && seed < 200) {
+        $var: uint64 i <- 0;
+        $while (i < nrows) {
+            $var: uint64 w <- load_i64(wkeys + i * 8) as uint64;
+            store_i64(h1 + i * 8, hash_word(w, seed * 0x1234567) as int64);
+            store_i64(h2 + i * 8, hash_word(w, seed * 0x7654321 + 99) as int64);
+            i <- i + 1;
+        }
+        okw <- place(h1, h2, nrows, slots, wt1, wt2);
+        $if (okw == 0) { seed <- seed + 1; }
+    }
+    $if (okw == 0) { $sys_write(2, "cannot place the words\n", 23); $ret 1; }
+    $var: uint64 wseed <- seed;
+    # names: only rows with a symbol take part; a repeated symbol keeps its first row
+    $var: ptr nrow <- (rm + (MAX_ROWS * 32 - MAX_ROWS * 4) as int64) as ptr;
+    $var: uint64 nn <- 0;
+    $var: uint64 q <- 0;
+    $while (q < nrows) {
+        $var: uint64 L <- load_i64(nameoff + q * 16 + 8) as uint64;
+        $if (L > 0) {
+            $var: ptr np <- text + load_i64(nameoff + q * 16) as uint64;
+            $var: uint64 j <- 0;
+            $var: int64 dup <- 0;
+            $while (j < nn && dup == 0) {
+                $var: uint64 rj <- get32(nrow, j * 4);
+                $if ((load_i64(nameoff + rj * 16 + 8) as uint64) == L && mem_eq_n(text + load_i64(nameoff + rj * 16) as uint64, np, L)) { dup <- 1; }
+                j <- j + 1;
+            }
+            $if (dup == 0) { put32(nrow, nn * 4, q); nn <- nn + 1; } $else { dupnames <- dupnames + 1; }
+        }
+        q <- q + 1;
+    }
+    seed <- 1;
+    $var: int64 okn <- 0;
+    $while (okn == 0 && seed < 200) {
+        $var: uint64 i2 <- 0;
+        $while (i2 < nn) {
+            $var: uint64 rr <- get32(nrow, i2 * 4);
+            $var: ptr np2 <- text + load_i64(nameoff + rr * 16) as uint64;
+            $var: uint64 L2 <- load_i64(nameoff + rr * 16 + 8) as uint64;
+            store_i64(h1 + i2 * 8, hash_bytes(np2, L2, seed * 0x1234567) as int64);
+            store_i64(h2 + i2 * 8, hash_bytes(np2, L2, seed * 0x7654321 + 99) as int64);
+            i2 <- i2 + 1;
+        }
+        okn <- place(h1, h2, nn, slots, nt1, nt2);
+        $if (okn == 0) { seed <- seed + 1; }
+    }
+    $if (okn == 0) { $sys_write(2, "cannot place the names\n", 23); $ret 1; }
+    $var: uint64 nseed <- seed;
+    # the name tables hold row numbers: translate the placement index (position in nrow) back to the row
+    $var: uint64 t <- 0;
+    $while (t < slots) {
+        $var: uint64 a <- get32(nt1, t * 4);
+        $if (a != 0) { put32(nt1, t * 4, get32(nrow, (a - 1) * 4) + 1); }
+        $var: uint64 b2 <- get32(nt2, t * 4);
+        $if (b2 != 0) { put32(nt2, t * 4, get32(nrow, (b2 - 1) * 4) + 1); }
+        t <- t + 1;
+    }
+    # the text pool: the symbols in row order; each row gets its offset
+    $var: int64 om <- $sys_mmap((len + 4096) as int64);
+    $var: ptr pool <- om as ptr;
+    $var: uint64 pl <- 0;
+    $var: uint64 z <- 0;
+    $while (z < nrows) {
+        $var: uint64 Lz <- load_i64(nameoff + z * 16 + 8) as uint64;
+        put32(rows + z * 32, 8, pl);
+        put16(rows + z * 32, 12, Lz);
+        mem_copy_n(pool + pl, text + load_i64(nameoff + z * 16) as uint64, Lz);
+        pl <- pl + Lz;
+        z <- z + 1;
+    }
+    # assemble
+    $var: uint64 off_rows <- 64;
+    $var: uint64 off_w <- off_rows + nrows * 32;
+    $var: uint64 off_n <- off_w + slots * 8;
+    $var: uint64 off_t <- off_n + slots * 8;
+    $var: uint64 total <- off_t + pl;
+    $var: int64 fm <- $sys_mmap((total + 4096) as int64);
+    $var: ptr f <- fm as ptr;
+    store_u8(f, 86); store_u8(f + 1, 66); store_u8(f + 2, 84); store_u8(f + 3, 49);
+    put32(f, 4, 1); put32(f, 8, nrows); put32(f, 12, slots); put32(f, 16, nn);
+    put32(f, 20, wseed); put32(f, 24, nseed);
+    put32(f, 28, off_rows); put32(f, 32, off_w); put32(f, 36, off_n); put32(f, 40, off_t); put32(f, 44, dupnames);
+    mem_copy_n(f + off_rows, rows, nrows * 32);
+    mem_copy_n(f + off_w, wt1, slots * 4); mem_copy_n(f + off_w + slots * 4, wt2, slots * 4);
+    mem_copy_n(f + off_n, nt1, slots * 4); mem_copy_n(f + off_n + slots * 4, nt2, slots * 4);
+    mem_copy_n(f + off_t, pool, pl);
+    $var: int64 ofd <- $sys_open(outp, 0x241, 420);
+    $if (ofd < 0) { $sys_write(2, "cannot create the output\n", 25); $ret 1; }
+    $var: uint64 done <- 0;
+    $while (done < total) {
+        $var: int64 w2 <- $sys_write(ofd, f + done, (total - done) as int64);
+        $if (w2 <= 0) { $sys_write(2, "write failed\n", 13); $ret 1; }
+        done <- done + (w2 as uint64);
+    }
+    $sys_close(ofd);
+    $ret 0;
+}
+
+$fn: mem_eq_n(a: ptr, b: ptr, n: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (load_u8(a + i) != load_u8(b + i)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: mem_copy_n(dst: ptr, src: ptr, n: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { store_u8(dst + i, load_u8(src + i)); i <- i + 1; }
+}
