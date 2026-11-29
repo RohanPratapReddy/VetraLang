@@ -16,6 +16,15 @@ $fn: x_storefld(ptr st, int64 foff) -> void {
     emit_u8(st, 0x5B);
     emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x98); emit_u32(st, foff);
 }
+$fn: x_fnaddr(ptr st, ptr nm) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x05);
+    add_call_patch(st, sg(st, 72), nm);
+    emit_u32(st, 0);
+}
+$fn: x_callptr(ptr st) -> void {
+    emit_u8(st, 0x41); emit_u8(st, 0x5B);
+    emit_u8(st, 0x41); emit_u8(st, 0xFF); emit_u8(st, 0xD3);
+}
 $fn: x_neg(ptr st) -> void { emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xD8); }
 $fn: x_notb(ptr st) -> void { emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xD0); }
 $fn: x_lnot(ptr st) -> void {

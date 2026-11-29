@@ -1,0 +1,256 @@
+# --- Decimal floating literal to IEEE binary64 bits, integer arithmetic only (correct rounding) ---
+# Big numbers: sixty-four limbs of thirty-two bits, one limb per eight-byte cell, little endian, at st + 0x1F00000.
+$fn: bn_zero(ptr a) -> void {
+    $var: int64 i <- 0;
+    $while (i < 64) { store_i64(a + i * 8, 0); i <- i + 1; }
+}
+
+$fn: bn_copy(ptr d, ptr s) -> void {
+    $var: int64 i <- 0;
+    $while (i < 64) { store_i64(d + i * 8, load_i64(s + i * 8)); i <- i + 1; }
+}
+
+$fn: bn_mul_small(ptr a, int64 m, int64 add) -> int64 {
+    $var: int64 carry <- add;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $var: int64 v <- load_i64(a + i * 8) * m + carry;
+        store_i64(a + i * 8, v & 4294967295);
+        carry <- v >&s 32;
+        i <- i + 1;
+    }
+    $ret carry;
+}
+
+$fn: bn_is_zero(ptr a) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $if (load_i64(a + i * 8) != 0) { $ret 0; }
+        i <- i + 1;
+    }
+    $ret 1;
+}
+
+$fn: bn_bitlen(ptr a) -> int64 {
+    $var: int64 i <- 63;
+    $while (i >= 0) {
+        $var: int64 v <- load_i64(a + i * 8);
+        $if (v != 0) {
+            $var: int64 n <- 0;
+            $while (v != 0) { v <- v >&s 1; n <- n + 1; }
+            $ret i * 32 + n;
+        }
+        i <- i - 1;
+    }
+    $ret 0;
+}
+
+$fn: bn_shl(ptr a, int64 n) -> void {
+    $var: int64 ls <- n // 32;
+    $var: int64 bs <- n % 32;
+    $var: int64 i <- 63;
+    $while (i >= 0) {
+        $var: int64 src <- i - ls;
+        $var: int64 v <- 0;
+        $if (src >= 0) {
+            v <- load_i64(a + src * 8) <&s bs;
+            $if (bs > 0 && src >= 1) { v <- v | (load_i64(a + (src - 1) * 8) >&s (32 - bs)); }
+        }
+        store_i64(a + i * 8, v & 4294967295);
+        i <- i - 1;
+    }
+}
+
+$fn: bn_shr(ptr a, int64 n) -> void {
+    $var: int64 ls <- n // 32;
+    $var: int64 bs <- n % 32;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $var: int64 src <- i + ls;
+        $var: int64 v <- 0;
+        $if (src < 64) {
+            v <- load_i64(a + src * 8) >&s bs;
+            $if (bs > 0 && src + 1 < 64) { v <- v | (load_i64(a + (src + 1) * 8) <&s (32 - bs)); }
+        }
+        store_i64(a + i * 8, v & 4294967295);
+        i <- i + 1;
+    }
+}
+
+$fn: bn_shr_one(ptr a) -> void {
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $var: int64 v <- load_i64(a + i * 8) >&s 1;
+        $if (i < 63) { v <- v | ((load_i64(a + (i + 1) * 8) & 1) <&s 31); }
+        store_i64(a + i * 8, v);
+        i <- i + 1;
+    }
+}
+
+$fn: bn_cmp(ptr a, ptr b) -> int64 {
+    $var: int64 i <- 63;
+    $while (i >= 0) {
+        $var: int64 x <- load_i64(a + i * 8);
+        $var: int64 y <- load_i64(b + i * 8);
+        $if (x > y) { $ret 1; }
+        $if (x < y) { $ret -1; }
+        i <- i - 1;
+    }
+    $ret 0;
+}
+
+$fn: bn_sub(ptr a, ptr b) -> void {
+    $var: int64 borrow <- 0;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $var: int64 v <- load_i64(a + i * 8) - load_i64(b + i * 8) - borrow;
+        $if (v < 0) { v <- v + 4294967296; borrow <- 1; } $else { borrow <- 0; }
+        store_i64(a + i * 8, v);
+        i <- i + 1;
+    }
+}
+
+# True when any bit below position n is set.
+$fn: bn_low_nonzero(ptr a, int64 n) -> int64 {
+    $var: int64 ls <- n // 32;
+    $var: int64 bs <- n % 32;
+    $var: int64 i <- 0;
+    $while (i < ls && i < 64) {
+        $if (load_i64(a + i * 8) != 0) { $ret 1; }
+        i <- i + 1;
+    }
+    $if (ls < 64 && bs > 0) {
+        $if ((load_i64(a + ls * 8) & ((1 <&s bs) - 1)) != 0) { $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn: fp_bitlen_wide(ptr q) -> int64 {
+    $var: ptr v <- q;
+    $var: int64 n <- 0;
+    $while (v != 0) { v <- v >&s 1; n <- n + 1; }
+    $ret n;
+}
+
+# Value = q shifted left by t (plus a sticky fraction below q's lowest bit when sticky is set), rounded to nearest even.
+$fn: fp_assemble(ptr q, int64 sticky, int64 t) -> int64 {
+    $var: int64 n <- fp_bitlen_wide(q);
+    $if (n == 0) { $ret 0; }
+    $var: int64 e2 <- n - 1 + t;
+    $if (e2 > 1023) { $ret 9218868437227405312; }
+    $var: int64 p <- e2 - 52;
+    $if (p < -1074) { p <- -1074; }
+    $var: int64 s <- p - t;
+    $var: ptr m <- 0;
+    $if (s <= 0) {
+        m <- q <&s (0 - s);
+    } $else $if (s > 64) {
+        $ret 0;
+    } $else {
+        $if (s < 64) { m <- q >&s s; }
+        $var: ptr half <- (q >&s (s - 1)) & 1;
+        $var: ptr low <- q & ((1 <&s (s - 1)) - 1);
+        $var: int64 any <- sticky;
+        $if (low != 0) { any <- 1; }
+        $if (half == 1) {
+            $if (any == 1 || (m & 1) == 1) { m <- m + 1; }
+        }
+    }
+    $if (m == 0) { $ret 0; }
+    $if (m >= 9007199254740992) { m <- m >&s 1; p <- p + 1; }
+    $if (m < 4503599627370496) { $ret m; }
+    $var: int64 be <- p + 1075;
+    $if (be >= 2047) { $ret 9218868437227405312; }
+    $ret (be <&s 52) | (m & 4503599627370495);
+}
+
+$fn: fp_parse(ptr st, ptr s, ptr e) -> int64 {
+    $var: ptr x <- st + 0x1F00000;
+    $var: ptr y <- x + 1024;
+    $var: ptr z <- x + 2048;
+    bn_zero(x);
+    $var: int64 exp10 <- 0;
+    $var: int64 seen_dot <- 0;
+    $var: int64 nd <- 0;
+    $var: int64 dropped <- 0;
+    $var: ptr p <- s;
+    $while (p < e) {
+        $var: uint8 c <- load_u8(p);
+        $if (c == 95) { p <- p + 1; $continue; }
+        $if (c == 46) { seen_dot <- 1; p <- p + 1; $continue; }
+        $if (c < 48 || c > 57) { $break; }
+        $var: int64 d <- c - 48;
+        $if (nd > 0 || d != 0) {
+            $if (nd < 300) {
+                bn_mul_small(x, 10, d);
+                nd <- nd + 1;
+                $if (seen_dot == 1) { exp10 <- exp10 - 1; }
+            } $else {
+                $if (d != 0) { dropped <- 1; }
+                $if (seen_dot == 0) { exp10 <- exp10 + 1; }
+            }
+        } $else {
+            $if (seen_dot == 1) { exp10 <- exp10 - 1; }
+        }
+        p <- p + 1;
+    }
+    $if (p < e && (load_u8(p) == 101 || load_u8(p) == 69)) {
+        p <- p + 1;
+        $var: int64 neg <- 0;
+        $if (load_u8(p) == 45) { neg <- 1; p <- p + 1; }
+        $else $if (load_u8(p) == 43) { p <- p + 1; }
+        $var: int64 ev <- 0;
+        $while (p < e && load_u8(p) >= 48 && load_u8(p) <= 57) {
+            $if (ev < 100000) { ev <- ev * 10 + (load_u8(p) - 48); }
+            p <- p + 1;
+        }
+        $if (neg == 1) { exp10 <- exp10 - ev; } $else { exp10 <- exp10 + ev; }
+    }
+    $if (nd == 0) { $ret 0; }
+    $if (dropped == 1) {
+        bn_mul_small(x, 10, 1);
+        exp10 <- exp10 - 1;
+    }
+
+    $var: ptr q <- 0;
+    $var: int64 sticky <- 0;
+    $var: int64 t <- 0;
+    $if (exp10 >= 0) {
+        $var: int64 i <- 0;
+        $while (i < exp10) {
+            $if (bn_bitlen(x) > 1100) { $ret 9218868437227405312; }
+            bn_mul_small(x, 10, 0);
+            i <- i + 1;
+        }
+        $var: int64 n <- bn_bitlen(x);
+        $if (n > 1100) { $ret 9218868437227405312; }
+        $if (n > 64) {
+            sticky <- bn_low_nonzero(x, n - 64);
+            bn_shr(x, n - 64);
+            t <- n - 64;
+        }
+        q <- load_i64(x) | (load_i64(x + 8) <&s 32);
+        $ret fp_assemble(q, sticky, t);
+    }
+    $var: int64 k <- 0 - exp10;
+    $if (k > 700) { $ret 0; }
+    bn_zero(y);
+    store_i64(y, 1);
+    $var: int64 j <- 0;
+    $while (j < k) { bn_mul_small(y, 5, 0); j <- j + 1; }
+    $var: int64 sh <- 63 + bn_bitlen(y) - bn_bitlen(x);
+    $if (sh >= 0) { bn_shl(x, sh); } $else { bn_shl(y, 0 - sh); }
+    bn_copy(z, y);
+    bn_shl(z, 63);
+    $var: int64 b <- 63;
+    $while (b >= 0) {
+        $if (bn_cmp(x, z) >= 0) {
+            bn_sub(x, z);
+            q <- q | (1 <&s b);
+        }
+        bn_shr_one(z);
+        b <- b - 1;
+    }
+    $if (bn_is_zero(x) == 0) { sticky <- 1; }
+    $ret fp_assemble(q, sticky, 0 - sh - k);
+}

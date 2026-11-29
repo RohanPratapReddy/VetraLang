@@ -107,12 +107,34 @@ $fn: next_tok(ptr st) -> void {
                 p <- p + 1;
             }
         } $else {
+            $var: ptr num_start <- p;
             $loop {
                 $var: uint8 dc <- load_u8(p);
                 $if (dc == 95) { p <- p + 1; $continue; }
                 $if (dc >= 48 && dc <= 57) { val <- val * 10 + (dc - 48); }
                 $else { $break; }
                 p <- p + 1;
+            }
+            $var: ptr fq <- p;
+            $var: int64 is_fl <- 0;
+            $if (load_u8(fq) == 46 && is_digit(load_u8(fq + 1)) == 1) {
+                is_fl <- 1;
+                fq <- fq + 1;
+                $while (is_digit(load_u8(fq)) == 1 || load_u8(fq) == 95) { fq <- fq + 1; }
+            }
+            $if (load_u8(fq) == 101 || load_u8(fq) == 69) {
+                $var: ptr eq <- fq + 1;
+                $if (load_u8(eq) == 43 || load_u8(eq) == 45) { eq <- eq + 1; }
+                $if (is_digit(load_u8(eq)) == 1) {
+                    is_fl <- 1;
+                    $while (is_digit(load_u8(eq)) == 1) { eq <- eq + 1; }
+                    fq <- eq;
+                }
+            }
+            $if (is_fl == 1) {
+                ss(st, 40, fp_parse(st, num_start, fq));
+                ss(st, 0, fq); ss(st, 32, 4); ss(st, 216, 1);
+                $ret;
             }
         }
         ss(st, 40, val); ss(st, 0, p); ss(st, 32, 2); ss(st, 216, 1);

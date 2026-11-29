@@ -9,12 +9,16 @@ $lang: 6;
 #   $stmac v2 (E4001), packs (E2113..E2118), and err.vrg 56-bit diagnostics.
 # ============================================================================
 
-$import: ./lex::{ CompileError, comp_error_to_vbf_word64 };
+$import: ./lex::{ CompileError, comp_error_to_vbf_word64, Span, TokenKind };
 $import: ./parse::{
     ParsedUnit, StructDecl, ClsDecl, TraitDecl, ImplDecl, EnumDecl,
     StmacDecl, FnDecl, ImportDecl, ExportDecl, FieldDecl, PackCheckEntry,
     AliasKind, AliasDecl, DecoratorHookKind, DecoratorApp, DecoratorDecl,
-    ContainerMutOp, ContainerMutDecl
+    ContainerMutOp, ContainerMutDecl, FnBody, ExprKind, ExprNode, StmtKind, BodyStmt
+};
+$import: ./isel_words::{
+    dword_id, dword_argc, dword_fsig, dword_min_level, dword_usable,
+    dword_arg_kind, dword_result_is_double, DWORD_ARG_INT, DWORD_ARG_DOUBLE, DWORD_ARG_RAW
 };
 $import: ../../../kernels/priority/registry::{
     Phase0DunderRegistry, Phase0DunderEntry, DunderError, DunderPrivScope,
@@ -117,6 +121,8 @@ $struct: SemaReport {
     uint32                   resolved_aliases;
     uint32                   overloads_count;
     uint32                   woven_decorators;
+    $list[BodyTypes]         bodies;     # parallel to the functions of the unit
+    $list[FnSigEntry]        fn_sigs;    # callee signatures, in declaration order
 }
 
 # ============================================================================
@@ -562,6 +568,11 @@ $fn: _fnv64_str(s: str) -> uint64 {
     $ret h;
 }
 
+# Stable thirty-two bit operand for a name in the bytecode words.
+$fn: name_hash(name: str) -> uint32 {
+    $ret (_fnv64_str(name) & 0xFFFF_FFFF) as uint32;
+}
+
 $fn: classify_hm_type(name: str) -> HmType {
     $if (name == "int4" || name == "int8" || name == "int16" || name == "int32" || name == "int64" || name == "int128" || name == "int8k") {
         $var: uint16 w <- 64;
@@ -583,7 +594,7 @@ $fn: classify_hm_type(name: str) -> HmType {
         $else $if (name == "uint16k") { uw <- 16384; }
         $ret HmType { kind: HmTypeKind::TyUint, bit_width: uw, type_id: 2, name: name, is_secret: false };
     }
-    $if (name == "float4" || name == "float8" || name == "float16" || name == "float32" || name == "float64" || name == "float16k") {
+    $if (name == "float4" || name == "float8" || name == "float16" || name == "float32" || name == "float64" || name == "float16k" || name == "double" || name == "f64") {
         $var: uint16 fw <- 64;
         $if (name == "float4") { fw <- 4; }
         $else $if (name == "float8") { fw <- 8; }
@@ -610,6 +621,378 @@ $fn: unify_hm_types(a: HmType, b: HmType) -> Result[HmType, CompileError] {
     $ret Result[HmType, CompileError]::Err(CompileError::ERR_COMP_IR_VERIFY_FAILED);
 }
 
+# ============================================================================
+# NUMERIC FRONT-END: expression types, function signatures, body checking
+# ============================================================================
+# A double is the binary64 bit pattern in a normal 64-bit slot, but its type tag is distinct
+# from an integer. Conversions are implicit: an integer given where a double is wanted is
+# rounded to nearest, a double given where an integer is wanted is truncated toward zero. They
+# apply at assignment, initialisation, return, field store, call arguments (the callee
+# signature is found by name before any body is checked, so forward calls convert) and word
+# arguments. Calls through a function pointer pass arguments as they are.
+
+$const: uint32 MAX_REGISTER_ARGS <- 6;
+
+$enum: ExprTy : uint8 {
+    Int  = 0,    # every integer width: values live in 64-bit slots
+    Dbl  = 1,
+    Ptr  = 2,
+    Void = 3,
+    Rec  = 4,    # struct value; only usable through its fields
+    Bad  = 5
+}
+
+# Signature code of a function: bit zero is set when the result is a double, bit n+1 when
+# parameter n is a double.
+$struct: FnSigEntry {
+    str    name;
+    uint32 sig;
+    uint32 argc;
+}
+
+$struct: BodyTypes {
+    $list[ExprTy] nodes;   # type of every expression node of one body
+}
+
+$fn: is_double_name(name: str) -> bool {
+    $ret name == "double" || name == "f64" || name == "float64";
+}
+
+$fn: is_integer_name(name: str) -> bool {
+    $ret name == "int8" || name == "int16" || name == "int32" || name == "int64" || name == "int128"
+        || name == "uint8" || name == "uint16" || name == "uint32" || name == "uint64" || name == "uint128"
+        || name == "bool";
+}
+
+$fn: struct_index(structs: &$list[StructDecl], name: str) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < structs.len()) {
+        $if (structs[i].name == name) { $ret i as int64; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+
+$fn: ty_of_type_name(name: str, structs: &$list[StructDecl]) -> ExprTy {
+    $if (is_double_name(name)) { $ret ExprTy::Dbl; }
+    $if (is_integer_name(name)) { $ret ExprTy::Int; }
+    $if (name == "ptr") { $ret ExprTy::Ptr; }
+    $if (name == "void") { $ret ExprTy::Void; }
+    $if (struct_index(structs, name) >= 0) { $ret ExprTy::Rec; }
+    $ret ExprTy::Bad;
+}
+
+$fn: fn_sig_code(f: FnDecl) -> uint32 {
+    $var: uint32 code <- 0;
+    $if (is_double_name(f.ret_ty.name)) { code <- 1; }
+    $var: uint32 n <- 0;
+    $for (p in f.params) {
+        $if (!p.is_cslf) {
+            $if (is_double_name(p.ty.name)) { code <- code | (1 << (n + 1)); }
+            n <- n + 1;
+        }
+    }
+    $ret code;
+}
+
+$fn: fn_param_count(f: FnDecl) -> uint32 {
+    $var: uint32 n <- 0;
+    $for (p in f.params) { $if (!p.is_cslf) { n <- n + 1; } }
+    $ret n;
+}
+
+# 0: no conversion, 1: integer to double (round to nearest), 2: double to integer (truncate).
+$fn: conv_kind(have: ExprTy, want: ExprTy) -> uint8 {
+    $if (want == ExprTy::Dbl && (have == ExprTy::Int || have == ExprTy::Ptr)) { $ret 1; }
+    $if (have == ExprTy::Dbl && (want == ExprTy::Int || want == ExprTy::Ptr)) { $ret 2; }
+    $ret 0;
+}
+
+# 0: ordinary call, 1: fn_addr, 2: call_ptr, 3: call_ptr_double.
+$fn: call_form(name: str) -> uint8 {
+    $if (name == "fn_addr") { $ret 1; }
+    $if (name == "call_ptr") { $ret 2; }
+    $if (name == "call_ptr_double") { $ret 3; }
+    $ret 0;
+}
+
+$fn: is_compare_op(k: TokenKind) -> bool {
+    $ret k == TokenKind::TkEq || k == TokenKind::TkNe || k == TokenKind::TkLt || k == TokenKind::TkLe
+        || k == TokenKind::TkGt || k == TokenKind::TkGe;
+}
+
+$fn: is_arith_op(k: TokenKind) -> bool {
+    $ret k == TokenKind::TkPlus || k == TokenKind::TkMinus || k == TokenKind::TkStar || k == TokenKind::TkSlash;
+}
+
+$struct: BodyChecker {
+    $list[FnSigEntry]   sigs;
+    $list[StructDecl]   structs;
+    $list[str]          lnames;
+    $list[str]          ltypes;
+    $list[uint32]       ldepth;
+    uint32              depth;
+    $list[uint8]        blocks;       # open blocks: 1 if, 2 while
+    ExprTy              ret_ty;
+    $list[ExprTy]       tys;
+    $list[CompileError] errs;
+    $list[Span]         spans;
+    uint8               cpu_level;
+}
+
+$impl: BodyChecker {
+    $fn: new(sigs: $list[FnSigEntry], structs: $list[StructDecl], cpu_level: uint8) -> BodyChecker {
+        $ret BodyChecker {
+            sigs: sigs, structs: structs, lnames: $list[str]::new(), ltypes: $list[str]::new(),
+            ldepth: $list[uint32]::new(), depth: 0, blocks: $list[uint8]::new(), ret_ty: ExprTy::Int,
+            tys: $list[ExprTy]::new(), errs: $list[CompileError]::new(), spans: $list[Span]::new(),
+            cpu_level: cpu_level
+        };
+    }
+
+    $fn: fail($cslf, e: CompileError, sp: Span) -> ExprTy {
+        $cslf.errs.push(e);
+        $cslf.spans.push(sp);
+        $ret ExprTy::Bad;
+    }
+
+    $fn: sig_index($cslf, name: str) -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.sigs.len()) {
+            $if ($cslf.sigs[i].name == name) { $ret i as int64; }
+            i <- i + 1;
+        }
+        $ret -1;
+    }
+
+    $fn: local_index($cslf, name: str) -> int64 {
+        $var: uint64 i <- $cslf.lnames.len();
+        $while (i > 0) {
+            i <- i - 1;
+            $if ($cslf.lnames[i] == name) { $ret i as int64; }
+        }
+        $ret -1;
+    }
+
+    $fn: declare($cslf, name: str, ty_name: str) -> void {
+        $cslf.lnames.push(name);
+        $cslf.ltypes.push(ty_name);
+        $cslf.ldepth.push($cslf.depth);
+    }
+
+    # Drops the locals declared at the current block depth.
+    $fn: pop_scope($cslf) -> void {
+        $while ($cslf.ldepth.len() > 0 && $cslf.ldepth[$cslf.ldepth.len() - 1] >= $cslf.depth) {
+            $cslf.lnames.pop();
+            $cslf.ltypes.pop();
+            $cslf.ldepth.pop();
+        }
+    }
+
+    $fn: field_type($cslf, struct_name: str, field: str) -> ExprTy {
+        $var: int64 si <- struct_index(&$cslf.structs, struct_name);
+        $if (si < 0) { $ret ExprTy::Bad; }
+        $for (fd in $cslf.structs[si as uint64].fields) {
+            $if (fd.name == field) {
+                $var: ExprTy ft <- ty_of_type_name(fd.ty.name, &$cslf.structs);
+                $if (ft == ExprTy::Rec || ft == ExprTy::Void) { $ret ExprTy::Bad; }
+                $ret ft;
+            }
+        }
+        $ret ExprTy::Bad;
+    }
+
+    $fn: set_ty($cslf, idx: uint32, t: ExprTy) -> ExprTy {
+        $cslf.tys[idx as uint64] <- t;
+        $ret t;
+    }
+
+    $fn: check_args($cslf, body: &FnBody, n: ExprNode) -> bool {
+        $var: bool ok <- true;
+        $for (ai in n.args) {
+            $if ($cslf.check_expr(body, ai) == ExprTy::Bad) { ok <- false; }
+        }
+        $ret ok;
+    }
+
+    $fn: check_call($cslf, body: &FnBody, idx: uint32, n: ExprNode) -> ExprTy {
+        $var: uint8 form <- call_form(n.text);
+        $var: uint64 nargs <- n.args.len();
+        $if (form == 1) {
+            $if (nargs != 1) { $ret $cslf.fail(CompileError::E0419_FN_ADDR_TARGET, n.span); }
+            $var: ExprNode target <- body.nodes[n.args[0] as uint64];
+            $if (target.kind != ExprKind::Ident) { $ret $cslf.fail(CompileError::E0419_FN_ADDR_TARGET, n.span); }
+            $if ($cslf.sig_index(target.text) < 0) { $ret $cslf.fail(CompileError::E0415_UNKNOWN_FUNCTION, target.span); }
+            $cslf.set_ty(n.args[0], ExprTy::Ptr);
+            $ret $cslf.set_ty(idx, ExprTy::Ptr);
+        }
+        $if (form == 2 || form == 3) {
+            $if (nargs < 1) { $ret $cslf.fail(CompileError::E0411_WORD_ARGUMENT_COUNT, n.span); }
+            # the pointer plus at most six arguments
+            $if (nargs > ((1 + MAX_REGISTER_ARGS) as uint64)) { $ret $cslf.fail(CompileError::E0413_CALL_ARGUMENT_LIMIT, n.span); }
+            $if (!$cslf.check_args(body, n)) { $ret ExprTy::Bad; }
+            $if (form == 3) { $ret $cslf.set_ty(idx, ExprTy::Dbl); }
+            $ret $cslf.set_ty(idx, ExprTy::Int);
+        }
+        $var: uint32 wid <- dword_id(n.text);
+        $if (wid != 0) {
+            $if (nargs != (dword_argc(wid) as uint64)) { $ret $cslf.fail(CompileError::E0411_WORD_ARGUMENT_COUNT, n.span); }
+            $if (!dword_usable(wid, $cslf.cpu_level)) { $ret $cslf.fail(CompileError::E0412_WORD_LEVEL_TOO_LOW, n.span); }
+            $if (!$cslf.check_args(body, n)) { $ret ExprTy::Bad; }
+            $if (dword_result_is_double(wid)) { $ret $cslf.set_ty(idx, ExprTy::Dbl); }
+            $ret $cslf.set_ty(idx, ExprTy::Int);
+        }
+        $var: int64 si <- $cslf.sig_index(n.text);
+        $if (si < 0) { $ret $cslf.fail(CompileError::E0415_UNKNOWN_FUNCTION, n.span); }
+        $var: FnSigEntry sg <- $cslf.sigs[si as uint64];
+        $if (nargs != (sg.argc as uint64)) { $ret $cslf.fail(CompileError::E0411_WORD_ARGUMENT_COUNT, n.span); }
+        $if (nargs > (MAX_REGISTER_ARGS as uint64)) { $ret $cslf.fail(CompileError::E0413_CALL_ARGUMENT_LIMIT, n.span); }
+        $if (!$cslf.check_args(body, n)) { $ret ExprTy::Bad; }
+        $if ((sg.sig & 1) == 1) { $ret $cslf.set_ty(idx, ExprTy::Dbl); }
+        $ret $cslf.set_ty(idx, ExprTy::Int);
+    }
+
+    $fn: check_expr($cslf, body: &FnBody, idx: uint32) -> ExprTy {
+        $var: ExprNode n <- body.nodes[idx as uint64];
+        $if (n.kind == ExprKind::IntLit) { $ret $cslf.set_ty(idx, ExprTy::Int); }
+        $if (n.kind == ExprKind::FloatLit) { $ret $cslf.set_ty(idx, ExprTy::Dbl); }
+        $if (n.kind == ExprKind::Ident) {
+            $var: int64 li <- $cslf.local_index(n.text);
+            $if (li < 0) { $ret $cslf.fail(CompileError::E0416_UNKNOWN_NAME, n.span); }
+            $var: ExprTy lt <- ty_of_type_name($cslf.ltypes[li as uint64], &$cslf.structs);
+            $if (lt == ExprTy::Rec || lt == ExprTy::Bad || lt == ExprTy::Void) { $ret $cslf.fail(CompileError::E0418_TYPE_UNSUPPORTED, n.span); }
+            $ret $cslf.set_ty(idx, lt);
+        }
+        $if (n.kind == ExprKind::Field) {
+            $var: ExprNode base <- body.nodes[n.lhs as uint64];
+            $if (base.kind != ExprKind::Ident) { $ret $cslf.fail(CompileError::E0418_TYPE_UNSUPPORTED, n.span); }
+            $var: int64 bi <- $cslf.local_index(base.text);
+            $if (bi < 0) { $ret $cslf.fail(CompileError::E0416_UNKNOWN_NAME, base.span); }
+            $var: ExprTy ft <- $cslf.field_type($cslf.ltypes[bi as uint64], n.text);
+            $if (ft == ExprTy::Bad) { $ret $cslf.fail(CompileError::E0416_UNKNOWN_NAME, n.span); }
+            $cslf.set_ty(n.lhs, ExprTy::Rec);
+            $ret $cslf.set_ty(idx, ft);
+        }
+        $if (n.kind == ExprKind::Unary) {
+            $var: ExprTy ot <- $cslf.check_expr(body, n.lhs);
+            $if (ot == ExprTy::Bad) { $ret ExprTy::Bad; }
+            $if (n.op == TokenKind::TkMinus) {
+                $if (ot == ExprTy::Dbl) { $ret $cslf.set_ty(idx, ExprTy::Dbl); }
+                $ret $cslf.set_ty(idx, ExprTy::Int);
+            }
+            # complement and logical negation do not exist on doubles
+            $if (ot == ExprTy::Dbl) { $ret $cslf.fail(CompileError::E0410_DOUBLE_OPERATOR_INVALID, n.span); }
+            $ret $cslf.set_ty(idx, ExprTy::Int);
+        }
+        $if (n.kind == ExprKind::Binary) {
+            $var: ExprTy lt2 <- $cslf.check_expr(body, n.lhs);
+            $var: ExprTy rt2 <- $cslf.check_expr(body, n.rhs);
+            $if (lt2 == ExprTy::Bad || rt2 == ExprTy::Bad) { $ret ExprTy::Bad; }
+            $var: bool any_d <- (lt2 == ExprTy::Dbl || rt2 == ExprTy::Dbl);
+            $if (is_arith_op(n.op)) {
+                $if (any_d) { $ret $cslf.set_ty(idx, ExprTy::Dbl); }
+                $if ((n.op == TokenKind::TkPlus || n.op == TokenKind::TkMinus) && (lt2 == ExprTy::Ptr || rt2 == ExprTy::Ptr)) {
+                    $ret $cslf.set_ty(idx, ExprTy::Ptr);
+                }
+                $ret $cslf.set_ty(idx, ExprTy::Int);
+            }
+            $if (is_compare_op(n.op)) { $ret $cslf.set_ty(idx, ExprTy::Int); }
+            # remainder, integer division, bit operators, shifts, rotates and logical operators are integer only
+            $if (any_d) { $ret $cslf.fail(CompileError::E0410_DOUBLE_OPERATOR_INVALID, n.span); }
+            $ret $cslf.set_ty(idx, ExprTy::Int);
+        }
+        $ret $cslf.check_call(body, idx, n);
+    }
+
+    $fn: has_open_loop($cslf) -> bool {
+        $for (b in $cslf.blocks) { $if (b == 2) { $ret true; } }
+        $ret false;
+    }
+
+    $fn: check_stmts($cslf, body: &FnBody) -> void {
+        $var: uint64 si <- 0;
+        $while (si < body.stmts.len()) {
+            $var: BodyStmt st <- body.stmts[si];
+            $if (st.kind == StmtKind::VarDecl) {
+                $var: ExprTy dt <- ty_of_type_name(st.type_name, &$cslf.structs);
+                $var: str decl_name <- st.type_name;
+                $if (dt == ExprTy::Bad || dt == ExprTy::Void) {
+                    $cslf.fail(CompileError::E0418_TYPE_UNSUPPORTED, st.span);
+                    decl_name <- "int64";
+                    dt <- ExprTy::Int;
+                }
+                $if (st.has_expr) {
+                    $if (dt == ExprTy::Rec) { $cslf.fail(CompileError::E0418_TYPE_UNSUPPORTED, st.span); }
+                    $else { $cslf.check_expr(body, st.expr); }
+                }
+                $cslf.declare(st.name, decl_name);
+            } $else $if (st.kind == StmtKind::Assign) {
+                $var: ExprNode tn <- body.nodes[st.target as uint64];
+                $if (tn.kind != ExprKind::Ident && tn.kind != ExprKind::Field) {
+                    $cslf.fail(CompileError::E0417_BODY_SYNTAX, st.span);
+                } $else {
+                    $cslf.check_expr(body, st.target);
+                }
+                $cslf.check_expr(body, st.expr);
+            } $else $if (st.kind == StmtKind::Ret) {
+                $if (st.has_expr) { $cslf.check_expr(body, st.expr); }
+            } $else $if (st.kind == StmtKind::ExprStmt) {
+                $cslf.check_expr(body, st.expr);
+            } $else $if (st.kind == StmtKind::IfBegin || st.kind == StmtKind::WhileBegin) {
+                $if ($cslf.check_expr(body, st.expr) == ExprTy::Dbl) {
+                    $cslf.fail(CompileError::E0401_TYPE_MISMATCH, st.span);
+                }
+                $cslf.depth <- $cslf.depth + 1;
+                $if (st.kind == StmtKind::IfBegin) { $cslf.blocks.push(1); } $else { $cslf.blocks.push(2); }
+            } $else $if (st.kind == StmtKind::ElseMark) {
+                $cslf.pop_scope();
+            } $else $if (st.kind == StmtKind::BlockEnd) {
+                $cslf.pop_scope();
+                $if ($cslf.depth > 0) { $cslf.depth <- $cslf.depth - 1; }
+                $cslf.blocks.pop();
+            } $else $if (st.kind == StmtKind::Break || st.kind == StmtKind::Continue) {
+                $if (!$cslf.has_open_loop()) { $cslf.fail(CompileError::E0417_BODY_SYNTAX, st.span); }
+            }
+            si <- si + 1;
+        }
+    }
+
+    # Checks one function body; the result types parallel the node pool of the body.
+    $fn: check_fn($cslf, f: FnDecl, body: &FnBody) -> BodyTypes {
+        $cslf.lnames <- $list[str]::new();
+        $cslf.ltypes <- $list[str]::new();
+        $cslf.ldepth <- $list[uint32]::new();
+        $cslf.blocks <- $list[uint8]::new();
+        $cslf.depth <- 0;
+        $cslf.tys <- $list[ExprTy]::new();
+        $var: uint64 ni <- 0;
+        $while (ni < body.nodes.len()) { $cslf.tys.push(ExprTy::Bad); ni <- ni + 1; }
+        $cslf.ret_ty <- ty_of_type_name(f.ret_ty.name, &$cslf.structs);
+        $if (fn_param_count(f) > MAX_REGISTER_ARGS) {
+            $cslf.fail(CompileError::E0414_PARAMETER_LIMIT, f.span);
+        }
+        $for (p in f.params) {
+            $if (!p.is_cslf) {
+                $var: ExprTy pt <- ty_of_type_name(p.ty.name, &$cslf.structs);
+                $var: str pname <- p.ty.name;
+                $if (pt == ExprTy::Rec || pt == ExprTy::Bad || pt == ExprTy::Void) {
+                    $cslf.fail(CompileError::E0418_TYPE_UNSUPPORTED, f.span);
+                    pname <- "int64";
+                }
+                $cslf.declare(p.name, pname);
+            }
+        }
+        $var: uint64 ei <- 0;
+        $while (ei < body.errors.len()) {
+            $cslf.errs.push(body.errors[ei]);
+            $cslf.spans.push(body.error_spans[ei]);
+            ei <- ei + 1;
+        }
+        $cslf.check_stmts(body);
+        $ret BodyTypes { nodes: $cslf.tys };
+    }
+}
+
 $struct: SemanticAnalyzer {
     BuildProfileConfig  profile;
     DunderEvaluator     phase0;
@@ -622,6 +1005,7 @@ $struct: SemanticAnalyzer {
     DecoratorWeaver     dec_weaver;
     ContainerModChecker container_chk;
     uint32              diag_ns24;
+    uint8               cpu_level;     # word level gate for the double family
 }
 
 $impl: SemanticAnalyzer {
@@ -637,7 +1021,8 @@ $impl: SemanticAnalyzer {
             overload_set:  OverloadSet::new(),
             dec_weaver:    DecoratorWeaver::new(),
             container_chk: ContainerModChecker::new(),
-            diag_ns24:     1
+            diag_ns24:     1,
+            cpu_level:     1
         };
     }
 
@@ -996,6 +1381,24 @@ $impl: SemanticAnalyzer {
             }
         }
 
+        # Function bodies: signatures first (so forward calls convert), then every body is typed.
+        $var: $list[FnSigEntry] fsigs <- $list[FnSigEntry]::new();
+        $for (sf in unit.functions) {
+            fsigs.push(FnSigEntry { name: sf.name, sig: fn_sig_code(sf), argc: fn_param_count(sf) });
+        }
+        $var: BodyChecker bchk <- BodyChecker::new(fsigs, unit.structs, $cslf.cpu_level);
+        $var: $list[BodyTypes] body_tys <- $list[BodyTypes]::new();
+        $var: uint64 bfi <- 0;
+        $while (bfi < unit.functions.len() && bfi < unit.bodies.len()) {
+            body_tys.push(bchk.check_fn(unit.functions[bfi], &unit.bodies[bfi]));
+            bfi <- bfi + 1;
+        }
+        $var: uint64 bei <- 0;
+        $while (bei < bchk.errs.len()) {
+            $cslf.emit_diag(&mut errs, &mut diags, bchk.errs[bei], bchk.spans[bei].line, bchk.spans[bei].col);
+            bei <- bei + 1;
+        }
+
         $if (require_main && (!has_main)) {
             $cslf.emit_diag(&mut errs, &mut diags, CompileError::ERR_COMP_ENTRY_MISSING, 1, 1);
         }
@@ -1017,7 +1420,9 @@ $impl: SemanticAnalyzer {
             vdep_dag_hash64:  dag_h,
             resolved_aliases: $cslf.alias_table.entries.len() as uint32,
             overloads_count:  $cslf.overload_set.entries.len() as uint32,
-            woven_decorators: $cslf.dec_weaver.woven.len() as uint32
+            woven_decorators: $cslf.dec_weaver.woven.len() as uint32,
+            bodies:           body_tys,
+            fn_sigs:          fsigs
         };
     }
 }

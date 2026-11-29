@@ -1,0 +1,146 @@
+# --- Double type support ---
+# A double is the IEEE bit pattern in a normal eight-byte slot; expression signedness code two marks it.
+# Function signature table (double flags): bit zero = result is double, bit n+1 = parameter n is double.
+# Table at st + 0x1F10000 (4096 entries of 72 bytes), entry count in state slot 344,
+# current function result flag in slot 336. Signatures are collected by a token pre-scan so that
+# calls placed before the callee's body still convert their arguments.
+$fn: dfn_add(ptr st, ptr name, int64 sig) -> void {
+    $var: int64 cnt <- sg(st, 344);
+    $if (cnt >= 4096) { die_msg("[ERR_BOOT_005] too many functions\n", 34); }
+    $var: ptr p <- st + 0x1F10000 + cnt * 72;
+    str_copy(p, name);
+    store_i64(p + 64, sig);
+    ss(st, 344, cnt + 1);
+}
+
+$fn: dfn_find(ptr st, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 344);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $var: ptr p <- st + 0x1F10000 + i * 72;
+        $if (str_eq(p, name) == 1) { $ret load_i64(p + 64); }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$fn: find_field_d(ptr st, int64 st_idx, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 104);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $var: ptr fp <- st + 0x24000 + i * 80;
+        $if (load_i64(fp + 0) == st_idx) {
+            $if (str_eq(fp + 16, name) == 1) { $ret load_i64(fp + 72); }
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$fn: tok_is_double_type(ptr st) -> int64 {
+    $if (tok_is(st, "double") == 1 || tok_is(st, "f64") == 1) { $ret 1; }
+    $ret 0;
+}
+
+# Scan one top-level function header and record its signature.
+$fn: prescan_fn(ptr st) -> void {
+    next_tok(st);
+    $if (sg(st, 32) == 58) { next_tok(st); }
+    $var: ptr nm <- st + 0x1B00;
+    str_copy(nm, tok_buf(st));
+    next_tok(st);
+    $if (sg(st, 32) != 40) { $ret; }
+    next_tok(st);
+    $var: int64 sig <- 0;
+    $var: int64 pcount <- 0;
+    $while (sg(st, 32) != 41 && sg(st, 32) != 0) {
+        $if (tok_is_double_type(st) == 1 && pcount < 6) { sig <- sig | (1 <&s (pcount + 1)); }
+        pcount <- pcount + 1;
+        next_tok(st);
+        next_tok(st);
+        $if (sg(st, 32) != 44) { $break; }
+        next_tok(st);
+    }
+    $if (sg(st, 32) == 41) { next_tok(st); }
+    $if (sg(st, 32) == 129) {
+        next_tok(st);
+        $if (tok_is_double_type(st) == 1) { sig <- sig | 1; }
+    }
+    $if (sig != 0) { dfn_add(st, nm, sig); }
+}
+
+# Walk the whole token stream once before compiling; the lexer is rewound afterwards.
+$fn: prescan_signatures(ptr st) -> void {
+    $var: ptr start <- sg(st, 0);
+    $var: int64 depth <- 0;
+    next_tok(st);
+    $while (sg(st, 32) != 0) {
+        $if (sg(st, 32) == 123) { depth <- depth + 1; next_tok(st); }
+        $else $if (sg(st, 32) == 125) { depth <- depth - 1; next_tok(st); }
+        $else $if (depth == 0 && tok_is(st, "$fn") == 1) { prescan_fn(st); }
+        $else { next_tok(st); }
+    }
+    ss(st, 0, start);
+    ss(st, 216, 0);
+}
+
+# Emit a word by name through both the machine code and the stream.
+$fn: fw(ptr st, ptr name) -> void {
+    d_sys(st, wt_id(name));
+}
+
+# Convert the value in the accumulator from its current type to the wanted one.
+$fn: f_coerce(ptr st, int64 want_d) -> void {
+    $var: int64 have_d <- 0;
+    $if (sg(st, 176) == 2) { have_d <- 1; }
+    $if (want_d == 1 && have_d == 0) { fw(st, "to_double"); }
+    $if (want_d == 0 && have_d == 1) { fw(st, "to_int"); }
+    $if (want_d == 1) { ss(st, 168, 64); ss(st, 176, 2); $ret; }
+    $if (have_d == 1) { ss(st, 168, 64); ss(st, 176, 1); }
+}
+
+# Left operand on the stack, right operand in the accumulator, at least one of them double.
+$fn: f_binary(ptr st, int64 op, int64 ls, int64 rs) -> void {
+    $if (op != 43 && op != 45 && op != 42 && op != 47 && op != 130 && op != 131 && op != 60 && op != 132 && op != 62 && op != 133) {
+        die_msg("[ERR_BOOT_002] operator not defined on double\n", 46);
+    }
+    $if (rs != 2) { fw(st, "to_double"); }
+    $if (ls != 2) { fw(st, "f_conv_top"); }
+    ss(st, 168, 64); ss(st, 176, 2);
+    $if (op == 43) { fw(st, "f_add"); $ret; }
+    $if (op == 45) { fw(st, "f_sub"); $ret; }
+    $if (op == 42) { fw(st, "f_mul"); $ret; }
+    $if (op == 47) { fw(st, "f_div"); $ret; }
+    ss(st, 168, 8); ss(st, 176, 0);
+    $if (op == 130) { fw(st, "f_eq"); $ret; }
+    $if (op == 131) { fw(st, "f_ne"); $ret; }
+    $if (op == 60) { fw(st, "f_lt"); $ret; }
+    $if (op == 132) { fw(st, "f_le"); $ret; }
+    $if (op == 62) { fw(st, "f_gt"); $ret; }
+    fw(st, "f_ge");
+}
+
+# Unary operator on a double in the accumulator.
+$fn: f_unary(ptr st, int64 op) -> void {
+    $if (op == 45) { fw(st, "f_neg"); ss(st, 168, 64); ss(st, 176, 2); $ret; }
+    die_msg("[ERR_BOOT_002] operator not defined on double\n", 46);
+}
+
+# Coercion of one call argument: sig is the callee signature, idx the argument position.
+$fn: f_coerce_arg(ptr st, int64 sig, int64 idx) -> void {
+    $var: int64 want <- 0;
+    $if (((sig >&s (idx + 1)) & 1) == 1) { want <- 1; }
+    f_coerce(st, want);
+}
+
+# Argument mode from the word signature: zero integer, one double, two raw bits.
+$fn: intrin_coerce_arg(ptr st, int64 fsig, int64 idx) -> void {
+    $var: int64 mode <- (fsig >&s (idx * 2)) & 3;
+    $if (mode == 2) { $ret; }
+    f_coerce(st, mode);
+}
+
+$fn: intrin_result_type(ptr st, int64 fsig) -> void {
+    ss(st, 168, 64); ss(st, 176, 1);
+    $if ((fsig & 256) != 0) { ss(st, 176, 2); }
+}

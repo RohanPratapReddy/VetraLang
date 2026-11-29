@@ -151,6 +151,7 @@ $fn: parse_for_stmt(ptr st) -> void {
     parse_expr(st);
     $var: int64 li <- find_local(st, snm);
     $if (li < 0) { die_msg("[ERR_BOOT_004] for step\n", 24); }
+    f_coerce(st, load_i64(st + 0x30000 + li * 96 + 80) == 2);
     d_storel(st, load_i64(st + 0x30000 + li * 96 + 64));
     expect_ch(st, 41);
     emit_u8(st, 0xE9);
@@ -176,6 +177,8 @@ $fn: parse_stmt(ptr st) -> void {
         next_tok(st);
         $if (sg(st, 32) == 58) { next_tok(st); }
         parse_type(st);
+        $var: int64 want_d <- 0;
+        $if (sg(st, 192) == 2) { want_d <- 1; }
         $var: ptr nm_s <- st + 0x1700 + sg(st, 256) * 64;
         str_copy(nm_s, tok_buf(st));
         next_tok(st);
@@ -189,13 +192,13 @@ $fn: parse_stmt(ptr st) -> void {
         $var: int64 vid <- alloc_payload_idx(st);
         vbf_emit_op_assign(st, 0x84, vid, 0, 0);
         $if (sg(st, 32) == 128) {
-            next_tok(st); parse_expr(st); d_storel(st, roff);
+            next_tok(st); parse_expr(st); f_coerce(st, want_d); d_storel(st, roff);
         }
         expect_ch(st, 59); $ret;
     }
     $if (tok_is(st, "$ret") == 1) {
         next_tok(st);
-        $if (sg(st, 32) != 59) { parse_expr(st); }
+        $if (sg(st, 32) != 59) { parse_expr(st); f_coerce(st, sg(st, 336)); }
         d_ret(st);
         expect_ch(st, 59); $ret;
     }
@@ -306,6 +309,9 @@ $fn: parse_stmt(ptr st) -> void {
     }
 
     $if (intrin_name_id(tok_buf(st)) != 0) { parse_primary(st); expect_ch(st, 59); $ret; }
+    $if (tok_is(st, "call_ptr") == 1 || tok_is(st, "call_ptr_double") == 1 || tok_is(st, "fn_addr") == 1) {
+        parse_primary(st); expect_ch(st, 59); $ret;
+    }
 
     $var: ptr nm_s <- st + 0x1800 + sg(st, 256) * 64;
     str_copy(nm_s, tok_buf(st));
@@ -321,6 +327,7 @@ $fn: parse_stmt(ptr st) -> void {
         next_tok(st); parse_expr(st);
         $var: int64 li <- find_local(st, nm_s);
         $if (li < 0) { die_msg("[ERR_BOOT_004] assign\n", 22); }
+        f_coerce(st, load_i64(st + 0x30000 + li * 96 + 80) == 2);
         d_storel(st, load_i64(st + 0x30000 + li * 96 + 64));
         vbf_emit_op_assign(st, 0x84, li + 1, 0, 0);
         expect_ch(st, 59); $ret;
@@ -346,6 +353,7 @@ $fn: parse_stmt(ptr st) -> void {
             $var: int64 argc <- 1;
             $while (sg(st, 32) != 41) {
                 parse_expr(st); d_push(st); argc <- argc + 1;
+                $if (argc > 6) { die_msg("[ERR_BOOT_005] too many arguments\n", 34); }
                 $if (sg(st, 32) != 44) { $break; }
                 next_tok(st);
             }
@@ -358,12 +366,13 @@ $fn: parse_stmt(ptr st) -> void {
         $var: ptr mem_s <- st + 0x1900 + sg(st, 256) * 64;
         str_copy(mem_s, cls_buf(st));
         expect_ch(st, 128);
-        parse_expr(st); d_push(st);
         $var: int64 li <- find_local(st, nm_s);
         $if (li < 0) { die_msg("[ERR_BOOT_004] fassign\n", 23); }
         $var: ptr lp <- st + 0x30000 + li * 96;
         $var: int64 rbp_off <- load_i64(lp + 64);
         $var: int64 st_idx <- load_i64(lp + 88);
+        $var: int64 fld_d <- find_field_d(st, st_idx, mem_s);
+        parse_expr(st); f_coerce(st, fld_d); d_push(st);
         $if (str_eq(nm_s, "$cslf") == 1) { d_loadl(st, rbp_off); }
         $else { d_leal(st, rbp_off); }
         $var: int64 foff <- find_field(st, st_idx, mem_s);

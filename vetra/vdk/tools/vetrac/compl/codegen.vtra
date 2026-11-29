@@ -6,12 +6,20 @@ $lang: 6;
 #        ../ec, ../seed, ../encrypt, ../vbf, ../translational
 # ============================================================================
 
-$import: ./lex::{ CompileError, Lexer, LexOutput };
-$import: ./parse::{ Parser, ParsedUnit, FnDecl, ParamDecl, TypeRef };
-$import: ./sema::{ SemanticAnalyzer, SemaReport, OverloadSet };
+$import: ./lex::{ CompileError, Lexer, LexOutput, TokenKind };
+$import: ./parse::{
+    Parser, ParsedUnit, FnDecl, ParamDecl, TypeRef, StructDecl, FnBody, ExprNode, ExprKind, BodyStmt, StmtKind
+};
+$import: ./sema::{
+    SemanticAnalyzer, SemaReport, OverloadSet, ExprTy, FnSigEntry, conv_kind, call_form,
+    ty_of_type_name, struct_index, is_double_name
+};
+$import: ./isel_words::{
+    dword_id, dword_argc, dword_code, dword_arg_kind, DWORD_ARG_INT, DWORD_ARG_DOUBLE
+};
 $import: ./vir::{
     OptLevel, VirTypeKind, VirType, VirOp, VirInsn, VirBlock, VirFunction,
-    VirModule, verify_vir, vir_interp, optimize_vir
+    VirModule, verify_vir, vir_interp, optimize_vir, vir_is_terminator
 };
 $import: ./vbfgen::{ VbfEmitMode, VbfGenOutput, VbfBytecodeGenerator };
 $import: ./vlink::{
@@ -119,16 +127,7 @@ $struct: CodeGenerator {
     BootstrapTarget target;
     OptLevel        opt;
     bool            seal_output;
-}
-
-$fn: _emit_x86_sse2_op(x86: &mut X86Emitter, op: VirOp) -> void {
-    # SSE2 IEEE-754 scalar double-precision: addsd/subsd/mulsd/divsd xmm0, xmm1
-    x86.emit_u8(0xF2); x86.emit_u8(0x0F);
-    $if (op == VirOp::AddF64) { x86.emit_u8(0x58); }
-    $else $if (op == VirOp::SubF64) { x86.emit_u8(0x5C); }
-    $else $if (op == VirOp::MulF64) { x86.emit_u8(0x59); }
-    $else { x86.emit_u8(0x5E); }
-    x86.emit_u8(0xC1);
+    uint8           cpu_level;     # word level gate for the double family
 }
 
 $fn: _emit_x86_tier2_nop5(x86: &mut X86Emitter) -> void {
@@ -141,7 +140,489 @@ $fn: _emit_x86_sync_gate(x86: &mut X86Emitter) -> void {
     x86.emit_u8(0x0F); x86.emit_u8(0xAE); x86.emit_u8(0xF0);
 }
 
-$fn: lower_unit_to_vir(unit: ParsedUnit, opt: OptLevel) -> VirModule {
+# ============================================================================
+# LOWERING OF FUNCTION BODIES TO VIR (doubles, word calls, function pointers)
+# ============================================================================
+# Every variable lives in a frame slot (a register of the intermediate form used as
+# Alloca / Load / Store storage), so the form stays single-assignment while loops and
+# branches work. A struct local occupies one slot per field, in declaration order.
+# Doubles travel as their bit pattern in the same 64-bit slots; arithmetic, comparisons and
+# conversions on them are separate operations, and the implicit conversions of the language
+# are inserted here from the types that the semantic pass recorded.
+
+$fn: vir_ty(kind: VirTypeKind) -> VirType {
+    $ret VirType { kind: kind, lanes: 1 };
+}
+
+$fn: vir_insn(op: VirOp, kind: VirTypeKind, dst: uint32, a: uint32, b: uint32, imm: int64, has_dst: bool) -> VirInsn {
+    $ret VirInsn {
+        op: op, ty: vir_ty(kind), dst: dst, a: a, b: b, imm: imm,
+        target_blk: 0, else_blk: 0, const_time: false, has_dst: has_dst
+    };
+}
+
+$struct: CtlFrame {
+    uint8  kind;       # 1 if, 2 while
+    uint32 then_blk;
+    uint32 else_blk;
+    uint32 join_blk;   # join of an if
+    uint32 head_blk;   # loop head
+    uint32 exit_blk;   # loop exit
+    bool   has_else;
+}
+
+$struct: FnLower {
+    $list[VirBlock]   blocks;
+    uint32            cur;
+    uint32            next_reg;
+    $list[str]        lnames;
+    $list[uint32]     lslots;
+    $list[str]        ltypes;
+    $list[uint32]     ldepth;
+    uint32            depth;
+    $list[CtlFrame]   frames;
+    $list[ExprTy]     tys;
+    ExprTy            ret_ty;
+    $list[FnSigEntry] sigs;
+    $list[StructDecl] structs;
+}
+
+$impl: FnLower {
+    $fn: new_block($cslf) -> uint32 {
+        $var: uint32 id <- $cslf.blocks.len() as uint32;
+        $cslf.blocks.push(VirBlock {
+            id: id, params: $list[uint32]::new(), param_tys: $list[VirType]::new(),
+            insns: $list[VirInsn]::new(), succs: $list[uint32]::new()
+        });
+        $ret id;
+    }
+
+    $fn: alloc_reg($cslf) -> uint32 {
+        $var: uint32 r <- $cslf.next_reg;
+        $cslf.next_reg <- r + 1;
+        $ret r;
+    }
+
+    $fn: emit($cslf, ins: VirInsn) -> void {
+        $cslf.blocks[$cslf.cur as uint64].insns.push(ins);
+    }
+
+    $fn: terminated($cslf) -> bool {
+        $var: uint64 n <- $cslf.blocks[$cslf.cur as uint64].insns.len();
+        $if (n == 0) { $ret false; }
+        $ret vir_is_terminator($cslf.blocks[$cslf.cur as uint64].insns[n - 1].op);
+    }
+
+    # Emits an instruction with a fresh destination and returns it.
+    $fn: def($cslf, op: VirOp, kind: VirTypeKind, a: uint32, b: uint32, imm: int64) -> uint32 {
+        $var: uint32 d <- $cslf.alloc_reg();
+        $cslf.emit(vir_insn(op, kind, d, a, b, imm, true));
+        $ret d;
+    }
+
+    $fn: jump($cslf, target: uint32) -> void {
+        $if ($cslf.terminated()) { $ret; }
+        $var: VirInsn j <- vir_insn(VirOp::Br, VirTypeKind::Void, 0, 0, 0, 0, false);
+        j.target_blk <- target;
+        $cslf.emit(j);
+    }
+
+    $fn: branch($cslf, cond: uint32, then_blk: uint32, else_blk: uint32) -> void {
+        $var: VirInsn j <- vir_insn(VirOp::BrCond, VirTypeKind::Void, 0, cond, 0, 0, false);
+        j.target_blk <- then_blk;
+        j.else_blk <- else_blk;
+        $cslf.emit(j);
+    }
+
+    $fn: local_index($cslf, name: str) -> int64 {
+        $var: uint64 i <- $cslf.lnames.len();
+        $while (i > 0) {
+            i <- i - 1;
+            $if ($cslf.lnames[i] == name) { $ret i as int64; }
+        }
+        $ret -1;
+    }
+
+    $fn: declare($cslf, name: str, ty_name: str, slot: uint32) -> void {
+        $cslf.lnames.push(name);
+        $cslf.ltypes.push(ty_name);
+        $cslf.lslots.push(slot);
+        $cslf.ldepth.push($cslf.depth);
+    }
+
+    $fn: pop_scope($cslf) -> void {
+        $while ($cslf.ldepth.len() > 0 && $cslf.ldepth[$cslf.ldepth.len() - 1] >= $cslf.depth) {
+            $cslf.lnames.pop();
+            $cslf.ltypes.pop();
+            $cslf.lslots.pop();
+            $cslf.ldepth.pop();
+        }
+    }
+
+    $fn: sig_index($cslf, name: str) -> uint32 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.sigs.len()) {
+            $if ($cslf.sigs[i].name == name) { $ret i as uint32; }
+            i <- i + 1;
+        }
+        $ret 0;
+    }
+
+    $fn: kind_of($cslf, t: ExprTy) -> VirTypeKind {
+        $if (t == ExprTy::Dbl) { $ret VirTypeKind::F64; }
+        $if (t == ExprTy::Ptr) { $ret VirTypeKind::Ptr; }
+        $ret VirTypeKind::I64;
+    }
+
+    # Implicit conversion of a value held in reg from type have to type want.
+    $fn: convert($cslf, reg: uint32, have: ExprTy, want: ExprTy) -> uint32 {
+        $var: uint8 k <- conv_kind(have, want);
+        $if (k == 1) { $ret $cslf.def(VirOp::IToF, VirTypeKind::F64, reg, 0, 0); }
+        $if (k == 2) { $ret $cslf.def(VirOp::FToInt, VirTypeKind::I64, reg, 0, 0); }
+        $ret reg;
+    }
+
+    # Slot of a variable or of one field of a struct variable.
+    $fn: slot_of($cslf, n: ExprNode, body: &FnBody) -> uint32 {
+        $if (n.kind == ExprKind::Ident) {
+            $ret $cslf.lslots[$cslf.local_index(n.text) as uint64];
+        }
+        $var: ExprNode base <- body.nodes[n.lhs as uint64];
+        $var: uint64 li <- $cslf.local_index(base.text) as uint64;
+        $var: int64 si <- struct_index(&$cslf.structs, $cslf.ltypes[li]);
+        $var: uint32 k <- 0;
+        $var: uint32 pos <- 0;
+        $for (fd in $cslf.structs[si as uint64].fields) {
+            $if (fd.name == n.text) { pos <- k; }
+            k <- k + 1;
+        }
+        $ret $cslf.lslots[li] + pos;
+    }
+
+    $fn: type_of_slot_node($cslf, n: ExprNode, idx: uint32) -> ExprTy {
+        $ret $cslf.tys[idx as uint64];
+    }
+
+    # Normalises a value to zero or one.
+    $fn: truth($cslf, v: uint32) -> uint32 {
+        $var: uint32 z <- $cslf.def(VirOp::ConstI64, VirTypeKind::I64, 0, 0, 0);
+        $var: uint32 eq <- $cslf.def(VirOp::CmpEqI64, VirTypeKind::Bool, v, z, 0);
+        $var: uint32 one <- $cslf.def(VirOp::ConstI64, VirTypeKind::I64, 0, 0, 1);
+        $ret $cslf.def(VirOp::XorB, VirTypeKind::Bool, eq, one, 0);
+    }
+
+    $fn: flip($cslf, v: uint32) -> uint32 {
+        $var: uint32 one <- $cslf.def(VirOp::ConstI64, VirTypeKind::I64, 0, 0, 1);
+        $ret $cslf.def(VirOp::XorB, VirTypeKind::Bool, v, one, 0);
+    }
+
+    $fn: lower_logic($cslf, body: &FnBody, n: ExprNode) -> uint32 {
+        $var: uint32 tmp <- $cslf.alloc_reg();
+        $cslf.emit(vir_insn(VirOp::Alloca, VirTypeKind::I64, tmp, 0, 0, 8, true));
+        $var: uint32 lv <- $cslf.truth($cslf.lower_expr(body, n.lhs));
+        $cslf.emit(vir_insn(VirOp::Store, VirTypeKind::I64, 0, tmp, lv, 0, false));
+        $var: uint32 rhs_blk <- $cslf.new_block();
+        $var: uint32 end_blk <- $cslf.new_block();
+        $if (n.op == TokenKind::TkAnd) { $cslf.branch(lv, rhs_blk, end_blk); }
+        $else { $cslf.branch(lv, end_blk, rhs_blk); }
+        $cslf.cur <- rhs_blk;
+        $var: uint32 rv <- $cslf.truth($cslf.lower_expr(body, n.rhs));
+        $cslf.emit(vir_insn(VirOp::Store, VirTypeKind::I64, 0, tmp, rv, 0, false));
+        $cslf.jump(end_blk);
+        $cslf.cur <- end_blk;
+        $ret $cslf.def(VirOp::Load, VirTypeKind::I64, tmp, 0, 0);
+    }
+
+    $fn: lower_binary($cslf, body: &FnBody, idx: uint32, n: ExprNode) -> uint32 {
+        $if (n.op == TokenKind::TkAnd || n.op == TokenKind::TkOr) { $ret $cslf.lower_logic(body, n); }
+        $var: ExprTy lt <- $cslf.tys[n.lhs as uint64];
+        $var: ExprTy rt <- $cslf.tys[n.rhs as uint64];
+        $var: uint32 a <- $cslf.lower_expr(body, n.lhs);
+        $var: uint32 b <- $cslf.lower_expr(body, n.rhs);
+        $if (lt == ExprTy::Dbl || rt == ExprTy::Dbl) {
+            a <- $cslf.convert(a, lt, ExprTy::Dbl);
+            b <- $cslf.convert(b, rt, ExprTy::Dbl);
+            $if (n.op == TokenKind::TkPlus) { $ret $cslf.def(VirOp::AddF64, VirTypeKind::F64, a, b, 0); }
+            $if (n.op == TokenKind::TkMinus) { $ret $cslf.def(VirOp::SubF64, VirTypeKind::F64, a, b, 0); }
+            $if (n.op == TokenKind::TkStar) { $ret $cslf.def(VirOp::MulF64, VirTypeKind::F64, a, b, 0); }
+            $if (n.op == TokenKind::TkSlash) { $ret $cslf.def(VirOp::DivF64, VirTypeKind::F64, a, b, 0); }
+            $if (n.op == TokenKind::TkEq) { $ret $cslf.def(VirOp::FCmpEq, VirTypeKind::Bool, a, b, 0); }
+            $if (n.op == TokenKind::TkNe) { $ret $cslf.def(VirOp::FCmpNe, VirTypeKind::Bool, a, b, 0); }
+            $if (n.op == TokenKind::TkLt) { $ret $cslf.def(VirOp::FCmpLt, VirTypeKind::Bool, a, b, 0); }
+            $if (n.op == TokenKind::TkLe) { $ret $cslf.def(VirOp::FCmpLe, VirTypeKind::Bool, a, b, 0); }
+            $if (n.op == TokenKind::TkGt) { $ret $cslf.def(VirOp::FCmpGt, VirTypeKind::Bool, a, b, 0); }
+            $ret $cslf.def(VirOp::FCmpGe, VirTypeKind::Bool, a, b, 0);
+        }
+        $var: VirTypeKind rk <- $cslf.kind_of($cslf.tys[idx as uint64]);
+        $if (n.op == TokenKind::TkPlus) { $ret $cslf.def(VirOp::AddI64, rk, a, b, 0); }
+        $if (n.op == TokenKind::TkMinus) { $ret $cslf.def(VirOp::SubI64, rk, a, b, 0); }
+        $if (n.op == TokenKind::TkStar) { $ret $cslf.def(VirOp::MulI64, rk, a, b, 0); }
+        $if (n.op == TokenKind::TkSlash || n.op == TokenKind::TkFDiv) { $ret $cslf.def(VirOp::DivI64, rk, a, b, 0); }
+        $if (n.op == TokenKind::TkMod) { $ret $cslf.def(VirOp::ModI64, rk, a, b, 0); }
+        $if (n.op == TokenKind::TkAmp) { $ret $cslf.def(VirOp::AndB, rk, a, b, 0); }
+        $if (n.op == TokenKind::TkBar) { $ret $cslf.def(VirOp::OrB, rk, a, b, 0); }
+        $if (n.op == TokenKind::TkCaret) { $ret $cslf.def(VirOp::XorB, rk, a, b, 0); }
+        $if (n.op == TokenKind::TkShl) { $ret $cslf.def(VirOp::Shl, rk, a, b, 0); }
+        $if (n.op == TokenKind::TkShr) { $ret $cslf.def(VirOp::Shr, rk, a, b, 0); }
+        $if (n.op == TokenKind::TkRol) { $ret $cslf.def(VirOp::RotL, rk, a, b, 0); }
+        $if (n.op == TokenKind::TkRor) { $ret $cslf.def(VirOp::RotR, rk, a, b, 0); }
+        $if (n.op == TokenKind::TkEq) { $ret $cslf.def(VirOp::CmpEqI64, VirTypeKind::Bool, a, b, 0); }
+        $if (n.op == TokenKind::TkNe) { $ret $cslf.flip($cslf.def(VirOp::CmpEqI64, VirTypeKind::Bool, a, b, 0)); }
+        $if (n.op == TokenKind::TkLt) { $ret $cslf.def(VirOp::CmpLtI64, VirTypeKind::Bool, a, b, 0); }
+        $if (n.op == TokenKind::TkGt) { $ret $cslf.def(VirOp::CmpLtI64, VirTypeKind::Bool, b, a, 0); }
+        $if (n.op == TokenKind::TkLe) { $ret $cslf.flip($cslf.def(VirOp::CmpLtI64, VirTypeKind::Bool, b, a, 0)); }
+        $ret $cslf.flip($cslf.def(VirOp::CmpLtI64, VirTypeKind::Bool, a, b, 0));
+    }
+
+    # Emits the argument operations for the lowered values, in order, just before the call.
+    $fn: emit_args($cslf, regs: &$list[uint32]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < regs.len()) {
+            $cslf.emit(vir_insn(VirOp::CallArg, VirTypeKind::Void, 0, regs[i], 0, i as int64, false));
+            i <- i + 1;
+        }
+    }
+
+    $fn: lower_call($cslf, body: &FnBody, idx: uint32, n: ExprNode) -> uint32 {
+        $var: uint8 form <- call_form(n.text);
+        $var: ExprTy rty <- $cslf.tys[idx as uint64];
+        $var: VirTypeKind rk <- $cslf.kind_of(rty);
+        $if (form == 1) {
+            $var: ExprNode target <- body.nodes[n.args[0] as uint64];
+            $ret $cslf.def(VirOp::FnAddr, VirTypeKind::Ptr, 0, 0, $cslf.sig_index(target.text) as int64);
+        }
+        $var: $list[uint32] regs <- $list[uint32]::new();
+        $if (form == 2 || form == 3) {
+            # the pointer first, then the arguments exactly as they are: no conversion
+            $var: uint32 fptr <- $cslf.lower_expr(body, n.args[0]);
+            $var: uint64 pi <- 1;
+            $while (pi < n.args.len()) {
+                regs.push($cslf.lower_expr(body, n.args[pi]));
+                pi <- pi + 1;
+            }
+            $cslf.emit_args(&regs);
+            $var: VirOp cop <- VirOp::CallPtr;
+            $if (form == 3) { cop <- VirOp::CallPtrF; }
+            $ret $cslf.def(cop, rk, fptr, 0, 0);
+        }
+        $var: uint32 wid <- dword_id(n.text);
+        $if (wid != 0) {
+            $var: uint64 wi <- 0;
+            $while (wi < n.args.len()) {
+                $var: uint32 wr <- $cslf.lower_expr(body, n.args[wi]);
+                $var: uint32 kind <- dword_arg_kind(wid, wi as uint32);
+                $if (kind == DWORD_ARG_INT) { wr <- $cslf.convert(wr, $cslf.tys[n.args[wi] as uint64], ExprTy::Int); }
+                $else $if (kind == DWORD_ARG_DOUBLE) { wr <- $cslf.convert(wr, $cslf.tys[n.args[wi] as uint64], ExprTy::Dbl); }
+                regs.push(wr);
+                wi <- wi + 1;
+            }
+            $cslf.emit_args(&regs);
+            $ret $cslf.def(VirOp::WordCall, rk, 0, 0, wid as int64);
+        }
+        $var: uint32 fi <- $cslf.sig_index(n.text);
+        $var: uint32 sig <- $cslf.sigs[fi as uint64].sig;
+        $var: uint64 ai <- 0;
+        $while (ai < n.args.len()) {
+            $var: uint32 ar <- $cslf.lower_expr(body, n.args[ai]);
+            $var: ExprTy want <- ExprTy::Int;
+            $if (((sig >> ((ai as uint32) + 1)) & 1) == 1) { want <- ExprTy::Dbl; }
+            regs.push($cslf.convert(ar, $cslf.tys[n.args[ai] as uint64], want));
+            ai <- ai + 1;
+        }
+        $cslf.emit_args(&regs);
+        $ret $cslf.def(VirOp::Call, rk, 0, 0, fi as int64);
+    }
+
+    $fn: lower_expr($cslf, body: &FnBody, idx: uint32) -> uint32 {
+        $var: ExprNode n <- body.nodes[idx as uint64];
+        $var: ExprTy ty <- $cslf.tys[idx as uint64];
+        $if (n.kind == ExprKind::IntLit) { $ret $cslf.def(VirOp::ConstI64, VirTypeKind::I64, 0, 0, n.ival); }
+        $if (n.kind == ExprKind::FloatLit) { $ret $cslf.def(VirOp::ConstF64, VirTypeKind::F64, 0, 0, n.bits as int64); }
+        $if (n.kind == ExprKind::Ident || n.kind == ExprKind::Field) {
+            $ret $cslf.def(VirOp::Load, $cslf.kind_of(ty), $cslf.slot_of(n, body), 0, 0);
+        }
+        $if (n.kind == ExprKind::Unary) {
+            $var: ExprTy ot <- $cslf.tys[n.lhs as uint64];
+            $var: uint32 v <- $cslf.lower_expr(body, n.lhs);
+            $if (n.op == TokenKind::TkMinus) {
+                $if (ot == ExprTy::Dbl) { $ret $cslf.def(VirOp::FNeg, VirTypeKind::F64, v, 0, 0); }
+                $var: uint32 zero <- $cslf.def(VirOp::ConstI64, VirTypeKind::I64, 0, 0, 0);
+                $ret $cslf.def(VirOp::SubI64, VirTypeKind::I64, zero, v, 0);
+            }
+            $if (n.op == TokenKind::TkTilde) {
+                $var: uint32 ones <- $cslf.def(VirOp::ConstI64, VirTypeKind::I64, 0, 0, -1);
+                $ret $cslf.def(VirOp::XorB, VirTypeKind::I64, v, ones, 0);
+            }
+            $var: uint32 z2 <- $cslf.def(VirOp::ConstI64, VirTypeKind::I64, 0, 0, 0);
+            $ret $cslf.def(VirOp::CmpEqI64, VirTypeKind::Bool, v, z2, 0);
+        }
+        $if (n.kind == ExprKind::Binary) { $ret $cslf.lower_binary(body, idx, n); }
+        $ret $cslf.lower_call(body, idx, n);
+    }
+
+    # Value stored into a variable or field: converted to the type of the destination.
+    $fn: lower_store($cslf, body: &FnBody, target: uint32, value: uint32, vty: ExprTy) -> void {
+        $var: ExprNode tn <- body.nodes[target as uint64];
+        $var: ExprTy want <- $cslf.tys[target as uint64];
+        $var: uint32 v <- $cslf.convert(value, vty, want);
+        $cslf.emit(vir_insn(VirOp::Store, VirTypeKind::Void, 0, $cslf.slot_of(tn, body), v, 0, false));
+    }
+
+    $fn: lower_stmts($cslf, body: &FnBody) -> void {
+        $var: uint64 si <- 0;
+        $while (si < body.stmts.len()) {
+            $var: BodyStmt st <- body.stmts[si];
+            $if (st.kind == StmtKind::VarDecl) {
+                $var: ExprTy dt <- ty_of_type_name(st.type_name, &$cslf.structs);
+                $var: uint32 iv <- 0;
+                $if (st.has_expr) { iv <- $cslf.lower_expr(body, st.expr); }
+                $if (dt == ExprTy::Rec) {
+                    $var: int64 sx <- struct_index(&$cslf.structs, st.type_name);
+                    $var: uint32 base <- $cslf.next_reg;
+                    $for (fd in $cslf.structs[sx as uint64].fields) {
+                        $var: uint32 fr <- $cslf.alloc_reg();
+                        $cslf.emit(vir_insn(VirOp::Alloca, VirTypeKind::I64, fr, 0, 0, 8, true));
+                    }
+                    $cslf.declare(st.name, st.type_name, base);
+                } $else {
+                    $var: uint32 slot <- $cslf.alloc_reg();
+                    $cslf.emit(vir_insn(VirOp::Alloca, $cslf.kind_of(dt), slot, 0, 0, 8, true));
+                    $if (st.has_expr) {
+                        $var: uint32 cv <- $cslf.convert(iv, $cslf.tys[st.expr as uint64], dt);
+                        $cslf.emit(vir_insn(VirOp::Store, VirTypeKind::Void, 0, slot, cv, 0, false));
+                    }
+                    $cslf.declare(st.name, st.type_name, slot);
+                }
+            } $else $if (st.kind == StmtKind::Assign) {
+                $var: uint32 rv <- $cslf.lower_expr(body, st.expr);
+                $cslf.lower_store(body, st.target, rv, $cslf.tys[st.expr as uint64]);
+            } $else $if (st.kind == StmtKind::Ret) {
+                $var: uint32 retv <- 0;
+                $if (st.has_expr) {
+                    retv <- $cslf.lower_expr(body, st.expr);
+                    retv <- $cslf.convert(retv, $cslf.tys[st.expr as uint64], $cslf.ret_ty);
+                } $else {
+                    retv <- $cslf.def(VirOp::ConstI64, VirTypeKind::I64, 0, 0, 0);
+                }
+                $cslf.emit(vir_insn(VirOp::Ret, VirTypeKind::Void, 0, retv, 0, 0, false));
+                $cslf.cur <- $cslf.new_block();
+            } $else $if (st.kind == StmtKind::ExprStmt) {
+                $cslf.lower_expr(body, st.expr);
+            } $else $if (st.kind == StmtKind::IfBegin) {
+                $var: uint32 cv2 <- $cslf.lower_expr(body, st.expr);
+                $var: uint32 tb <- $cslf.new_block();
+                $var: uint32 eb <- $cslf.new_block();
+                $var: uint32 jb <- $cslf.new_block();
+                $cslf.branch(cv2, tb, eb);
+                $cslf.cur <- tb;
+                $cslf.depth <- $cslf.depth + 1;
+                $cslf.frames.push(CtlFrame { kind: 1, then_blk: tb, else_blk: eb, join_blk: jb, head_blk: 0, exit_blk: 0, has_else: false });
+            } $else $if (st.kind == StmtKind::ElseMark) {
+                $var: uint64 fl <- $cslf.frames.len() - 1;
+                $cslf.pop_scope();
+                $cslf.jump($cslf.frames[fl].join_blk);
+                $cslf.frames[fl].has_else <- true;
+                $cslf.cur <- $cslf.frames[fl].else_blk;
+            } $else $if (st.kind == StmtKind::WhileBegin) {
+                $var: uint32 hb <- $cslf.new_block();
+                $var: uint32 bb <- $cslf.new_block();
+                $var: uint32 xb <- $cslf.new_block();
+                $cslf.jump(hb);
+                $cslf.cur <- hb;
+                $var: uint32 wc <- $cslf.lower_expr(body, st.expr);
+                $cslf.branch(wc, bb, xb);
+                $cslf.cur <- bb;
+                $cslf.depth <- $cslf.depth + 1;
+                $cslf.frames.push(CtlFrame { kind: 2, then_blk: bb, else_blk: 0, join_blk: 0, head_blk: hb, exit_blk: xb, has_else: false });
+            } $else $if (st.kind == StmtKind::BlockEnd) {
+                $var: uint64 top <- $cslf.frames.len() - 1;
+                $var: CtlFrame fr2 <- $cslf.frames[top];
+                $cslf.pop_scope();
+                $if (fr2.kind == 1) {
+                    $cslf.jump(fr2.join_blk);
+                    $if (!fr2.has_else) {
+                        $cslf.cur <- fr2.else_blk;
+                        $cslf.jump(fr2.join_blk);
+                    }
+                    $cslf.cur <- fr2.join_blk;
+                } $else {
+                    $cslf.jump(fr2.head_blk);
+                    $cslf.cur <- fr2.exit_blk;
+                }
+                $cslf.frames.pop();
+                $cslf.depth <- $cslf.depth - 1;
+            } $else $if (st.kind == StmtKind::Break || st.kind == StmtKind::Continue) {
+                $var: uint64 fk <- $cslf.frames.len();
+                $while (fk > 0) {
+                    fk <- fk - 1;
+                    $if ($cslf.frames[fk].kind == 2) {
+                        $if (st.kind == StmtKind::Break) { $cslf.jump($cslf.frames[fk].exit_blk); }
+                        $else { $cslf.jump($cslf.frames[fk].head_blk); }
+                        $break;
+                    }
+                }
+                $cslf.cur <- $cslf.new_block();
+            }
+            si <- si + 1;
+        }
+    }
+
+    # Every block must end in a terminator: a block that falls off the end returns zero.
+    $fn: seal($cslf) -> void {
+        $var: uint64 bi <- 0;
+        $while (bi < $cslf.blocks.len()) {
+            $cslf.cur <- bi as uint32;
+            $if (!$cslf.terminated()) {
+                $var: uint32 z <- $cslf.def(VirOp::ConstI64, VirTypeKind::I64, 0, 0, 0);
+                $cslf.emit(vir_insn(VirOp::Ret, VirTypeKind::Void, 0, z, 0, 0, false));
+            }
+            bi <- bi + 1;
+        }
+    }
+}
+
+$fn: lower_function(f: FnDecl, fname: str, body: &FnBody, tys: $list[ExprTy], sigs: $list[FnSigEntry], structs: $list[StructDecl]) -> VirFunction {
+    $var: FnLower lw <- FnLower {
+        blocks: $list[VirBlock]::new(), cur: 0, next_reg: 0, lnames: $list[str]::new(), lslots: $list[uint32]::new(),
+        ltypes: $list[str]::new(), ldepth: $list[uint32]::new(), depth: 0, frames: $list[CtlFrame]::new(),
+        tys: tys, ret_ty: ty_of_type_name(f.ret_ty.name, &structs), sigs: sigs, structs: structs
+    };
+    lw.new_block();
+    $var: $list[uint32] param_regs <- $list[uint32]::new();
+    $var: $list[str] param_tys <- $list[str]::new();
+    $for (p in f.params) {
+        $if (!p.is_cslf) {
+            $var: uint32 pr <- lw.alloc_reg();
+            param_regs.push(pr);
+            param_tys.push(p.ty.name);
+            lw.blocks[0].params.push(pr);
+            $if (is_double_name(p.ty.name)) { lw.blocks[0].param_tys.push(vir_ty(VirTypeKind::F64)); }
+            $else { lw.blocks[0].param_tys.push(vir_ty(VirTypeKind::I64)); }
+        }
+    }
+    $for (dap in f.applied_decorators) {
+        lw.emit(vir_insn(VirOp::Tier2Hook, VirTypeKind::I64, 0, 0, 0, dap.order_idx as int64, false));
+        lw.emit(vir_insn(VirOp::DecoratorWrap, VirTypeKind::I64, 0, 0, 0, 0x890A, false));
+    }
+    $var: uint64 pi <- 0;
+    $while (pi < param_regs.len()) {
+        $var: ExprTy pty <- ty_of_type_name(param_tys[pi], &lw.structs);
+        $var: uint32 slot <- lw.alloc_reg();
+        lw.emit(vir_insn(VirOp::Alloca, lw.kind_of(pty), slot, 0, 0, 8, true));
+        lw.emit(vir_insn(VirOp::Store, VirTypeKind::Void, 0, slot, param_regs[pi], 0, false));
+        lw.declare(f.params[pi].name, param_tys[pi], slot);
+        pi <- pi + 1;
+    }
+    lw.lower_stmts(body);
+    lw.seal();
+    $var: VirTypeKind rk <- VirTypeKind::I64;
+    $if (is_double_name(f.ret_ty.name)) { rk <- VirTypeKind::F64; }
+    $ret VirFunction {
+        name: fname, blocks: lw.blocks, entry_block: 0, ret_ty: vir_ty(rk), is_const_time: f.is_const_time
+    };
+}
+
+$fn: lower_unit_to_vir(unit: ParsedUnit, sema: SemaReport, opt: OptLevel) -> VirModule {
     $var: VirType i64_ty <- VirType { kind: VirTypeKind::I64, lanes: 1 };
     $var: $list[VirFunction] vfns <- $list[VirFunction]::new();
     $var: $list[VirInsn] flat_insns <- $list[VirInsn]::new();
@@ -169,8 +650,9 @@ $fn: lower_unit_to_vir(unit: ParsedUnit, opt: OptLevel) -> VirModule {
         flat_insns.push(sg);
     }
 
-    $for (f in unit.functions) {
-        $var: $list[VirInsn] f_insns <- $list[VirInsn]::new();
+    $var: uint64 fidx <- 0;
+    $while (fidx < unit.functions.len()) {
+        $var: FnDecl f <- unit.functions[fidx];
         $var: $list[str] atys <- $list[str]::new();
         $for (p in f.params) {
             $if (!p.is_cslf) { atys.push(p.ty.name); }
@@ -179,33 +661,10 @@ $fn: lower_unit_to_vir(unit: ParsedUnit, opt: OptLevel) -> VirModule {
         $if (f.is_overload || f.is_override || f.is_operator) {
             fname <- OverloadSet::mangle_overload_name(f.name, &atys);
         }
-        $for (dap in f.applied_decorators) {
-            f_insns.push(VirInsn {
-                op: VirOp::Tier2Hook, ty: i64_ty, dst: 0, a: 0, b: 0,
-                imm: (dap.order_idx as int64), target_blk: 0, else_blk: 0, const_time: f.is_const_time, has_dst: false
-            });
-            f_insns.push(VirInsn {
-                op: VirOp::DecoratorWrap, ty: i64_ty, dst: 0, a: 0, b: 0,
-                imm: 0x890A, target_blk: 0, else_blk: 0, const_time: f.is_const_time, has_dst: false
-            });
-        }
-        $var: uint32 ret_reg <- next_reg;
-        next_reg <- next_reg + 1;
-        f_insns.push(VirInsn {
-            op: VirOp::ConstI64, ty: i64_ty, dst: ret_reg, a: 0, b: 0,
-            imm: 42, target_blk: 0, else_blk: 0, const_time: f.is_const_time, has_dst: true
-        });
-        f_insns.push(VirInsn {
-            op: VirOp::Ret, ty: i64_ty, dst: 0, a: ret_reg, b: 0,
-            imm: 0, target_blk: 0, else_blk: 0, const_time: f.is_const_time, has_dst: false
-        });
-        $var: VirBlock blk <- VirBlock {
-            id: 0, params: $list[uint32]::new(), param_tys: $list[VirType]::new(),
-            insns: f_insns, succs: $list[uint32]::new()
-        };
-        vfns.push(VirFunction {
-            name: fname, blocks: [blk], entry_block: 0, ret_ty: i64_ty, is_const_time: f.is_const_time
-        });
+        $var: $list[ExprTy] tys <- $list[ExprTy]::new();
+        $if (fidx < sema.bodies.len()) { tys <- sema.bodies[fidx].nodes; }
+        vfns.push(lower_function(f, fname, &unit.bodies[fidx], tys, sema.fn_sigs, unit.structs));
+        fidx <- fidx + 1;
     }
 
     $if (vfns.len() == 0) {
@@ -222,9 +681,286 @@ $fn: lower_unit_to_vir(unit: ParsedUnit, opt: OptLevel) -> VirModule {
     $ret VirModule { functions: vfns, insns: flat_insns, verified: false, opt: opt };
 }
 
+# ============================================================================
+# x86-64 FRAME-SLOT CODE GENERATION
+# ============================================================================
+# Register r of a function lives at rbp - 8 * (r + 1). Values are loaded into the argument
+# registers, the instruction (or the word bytes of the isel table, which expect their
+# arguments in rdi, rsi, rdx and leave the result in rax) runs, and rax is stored back.
+# Calls and function addresses use pc-relative displacements resolved by the linker.
+
+$struct: JumpPatch {
+    uint64 pos;      # offset of the four byte displacement
+    uint32 block;    # block it jumps to
+}
+
+$struct: X86Ctx {
+    $list[uint32]    pending;   # argument values waiting for the next call
+    $list[JumpPatch] patches;
+    $list[LinkReloc] relocs;
+    uint32           gates;
+    uint8            level;
+}
+
+$struct: X86Module {
+    $list[uint8]      code;
+    $list[LinkSymbol] syms;
+    $list[LinkReloc]  relocs;
+    uint32            gates;
+}
+
+$fn: x86_slot_disp(slot: uint32) -> uint32 {
+    $var: int64 d <- 0 - ((slot as int64) + 1) * 8;
+    $ret (d & 0xFFFF_FFFF) as uint32;
+}
+
+# Argument registers in order: rdi, rsi, rdx, rcx, r8, r9 (low three bits, and whether REX.R is needed).
+$fn: x86_arg_low(idx: uint32) -> uint8 {
+    $if (idx == 0) { $ret 7; }
+    $if (idx == 1) { $ret 6; }
+    $if (idx == 2) { $ret 2; }
+    $if (idx == 3) { $ret 1; }
+    $if (idx == 4) { $ret 0; }
+    $ret 1;
+}
+
+$fn: x86_bytes(x86: &mut X86Emitter, bs: $list[uint8]) -> void {
+    $for (b in bs) { x86.emit_u8(b); }
+}
+
+# mov reg, [rbp + disp] (opcode 8B) or mov [rbp + disp], reg (opcode 89)
+$fn: x86_slot_move(x86: &mut X86Emitter, opcode: uint8, low: uint8, rex_r: bool, slot: uint32) -> void {
+    $var: uint8 rex <- 0x48;
+    $if (rex_r) { rex <- 0x4C; }
+    x86.emit_u8(rex);
+    x86.emit_u8(opcode);
+    x86.emit_u8(0x85 | (low << 3));
+    x86.emit_u32_le(x86_slot_disp(slot));
+}
+
+$fn: x86_load_rax(x86: &mut X86Emitter, slot: uint32) -> void { x86_slot_move(x86, 0x8B, 0, false, slot); }
+$fn: x86_load_rcx(x86: &mut X86Emitter, slot: uint32) -> void { x86_slot_move(x86, 0x8B, 1, false, slot); }
+$fn: x86_store_rax(x86: &mut X86Emitter, slot: uint32) -> void { x86_slot_move(x86, 0x89, 0, false, slot); }
+
+$fn: x86_load_arg(x86: &mut X86Emitter, idx: uint32, slot: uint32) -> void {
+    x86_slot_move(x86, 0x8B, x86_arg_low(idx), idx >= 4, slot);
+}
+
+$fn: x86_store_arg(x86: &mut X86Emitter, idx: uint32, slot: uint32) -> void {
+    x86_slot_move(x86, 0x89, x86_arg_low(idx), idx >= 4, slot);
+}
+
+$fn: x86_load_pending(x86: &mut X86Emitter, ctx: &mut X86Ctx) -> void {
+    $var: uint64 i <- 0;
+    $while (i < ctx.pending.len() && i < 6) {
+        x86_load_arg(x86, i as uint32, ctx.pending[i]);
+        i <- i + 1;
+    }
+    ctx.pending <- $list[uint32]::new();
+}
+
+$fn: x86_jump(x86: &mut X86Emitter, ctx: &mut X86Ctx, near_ops: $list[uint8], block: uint32) -> void {
+    x86_bytes(x86, near_ops);
+    ctx.patches.push(JumpPatch { pos: x86.code.len(), block: block });
+    x86.emit_u32_le(0);
+}
+
+$fn: x86_reloc_here(ctx: &mut X86Ctx, x86: &mut X86Emitter, sym: str) -> void {
+    ctx.relocs.push(LinkReloc { offset: x86.code.len(), target_sym: sym, addend: 0, kind: 1 });
+    x86.emit_u32_le(0);
+}
+
+# Name of the word that implements a double operation of the intermediate form.
+$fn: vir_word_name(op: VirOp) -> str {
+    $if (op == VirOp::AddF64) { $ret "f_add"; }
+    $if (op == VirOp::SubF64) { $ret "f_sub"; }
+    $if (op == VirOp::MulF64) { $ret "f_mul"; }
+    $if (op == VirOp::DivF64) { $ret "f_div"; }
+    $if (op == VirOp::FNeg) { $ret "f_neg"; }
+    $if (op == VirOp::IToF) { $ret "to_double"; }
+    $if (op == VirOp::FToInt) { $ret "to_int"; }
+    $if (op == VirOp::FCmpEq) { $ret "f_eq"; }
+    $if (op == VirOp::FCmpNe) { $ret "f_ne"; }
+    $if (op == VirOp::FCmpLt) { $ret "f_lt"; }
+    $if (op == VirOp::FCmpLe) { $ret "f_le"; }
+    $if (op == VirOp::FCmpGt) { $ret "f_gt"; }
+    $ret "f_ge";
+}
+
+$fn: vir_is_double_op(op: VirOp) -> bool {
+    $ret op == VirOp::AddF64 || op == VirOp::SubF64 || op == VirOp::MulF64 || op == VirOp::DivF64
+        || op == VirOp::FNeg || op == VirOp::IToF || op == VirOp::FToInt
+        || op == VirOp::FCmpEq || op == VirOp::FCmpNe || op == VirOp::FCmpLt
+        || op == VirOp::FCmpLe || op == VirOp::FCmpGt || op == VirOp::FCmpGe;
+}
+
+$fn: vir_reg_count(f: VirFunction) -> uint32 {
+    $var: uint32 top <- 0;
+    $for (blk in f.blocks) {
+        $for (p in blk.params) { $if (p + 1 > top) { top <- p + 1; } }
+        $for (ins in blk.insns) {
+            $if (ins.has_dst && ins.dst + 1 > top) { top <- ins.dst + 1; }
+            $if (ins.a + 1 > top) { top <- ins.a + 1; }
+            $if (ins.b + 1 > top) { top <- ins.b + 1; }
+        }
+    }
+    $ret top;
+}
+
+$fn: x86_emit_insn(x86: &mut X86Emitter, ctx: &mut X86Ctx, m: &VirModule, ins: VirInsn) -> void {
+    $var: VirOp op <- ins.op;
+    $if (op == VirOp::ConstI64 || op == VirOp::ConstF64) {
+        x86.emit_mov_rax_imm64(ins.imm as uint64);
+        x86_store_rax(x86, ins.dst);
+    } $else $if (op == VirOp::AddI64 || op == VirOp::SubI64 || op == VirOp::MulI64 || op == VirOp::AndB
+        || op == VirOp::OrB || op == VirOp::XorB) {
+        x86_load_rax(x86, ins.a);
+        x86_load_rcx(x86, ins.b);
+        $if (op == VirOp::AddI64) { x86_bytes(x86, [0x48, 0x01, 0xC8]); }
+        $else $if (op == VirOp::SubI64) { x86_bytes(x86, [0x48, 0x29, 0xC8]); }
+        $else $if (op == VirOp::MulI64) { x86_bytes(x86, [0x48, 0x0F, 0xAF, 0xC1]); }
+        $else $if (op == VirOp::AndB) { x86_bytes(x86, [0x48, 0x21, 0xC8]); }
+        $else $if (op == VirOp::OrB) { x86_bytes(x86, [0x48, 0x09, 0xC8]); }
+        $else { x86_bytes(x86, [0x48, 0x31, 0xC8]); }
+        x86_store_rax(x86, ins.dst);
+    } $else $if (op == VirOp::DivI64 || op == VirOp::ModI64) {
+        x86_load_rax(x86, ins.a);
+        x86_load_rcx(x86, ins.b);
+        x86_bytes(x86, [0x48, 0x99, 0x48, 0xF7, 0xF9]);          # cqo; idiv rcx
+        $if (op == VirOp::ModI64) { x86_bytes(x86, [0x48, 0x89, 0xD0]); }   # mov rax, rdx
+        x86_store_rax(x86, ins.dst);
+    } $else $if (op == VirOp::Shl || op == VirOp::Shr || op == VirOp::RotL || op == VirOp::RotR) {
+        x86_load_rax(x86, ins.a);
+        x86_load_rcx(x86, ins.b);
+        $if (op == VirOp::Shl) { x86_bytes(x86, [0x48, 0xD3, 0xE0]); }
+        $else $if (op == VirOp::Shr) { x86_bytes(x86, [0x48, 0xD3, 0xE8]); }
+        $else $if (op == VirOp::RotL) { x86_bytes(x86, [0x48, 0xD3, 0xC0]); }
+        $else { x86_bytes(x86, [0x48, 0xD3, 0xC8]); }
+        x86_store_rax(x86, ins.dst);
+    } $else $if (op == VirOp::CmpEqI64 || op == VirOp::CmpLtI64) {
+        x86_load_rax(x86, ins.a);
+        x86_load_rcx(x86, ins.b);
+        x86_bytes(x86, [0x48, 0x39, 0xC8]);                      # cmp rax, rcx
+        $if (op == VirOp::CmpEqI64) { x86_bytes(x86, [0x0F, 0x94, 0xC0]); }
+        $else { x86_bytes(x86, [0x0F, 0x9C, 0xC0]); }
+        x86_bytes(x86, [0x0F, 0xB6, 0xC0]);                      # movzx eax, al
+        x86_store_rax(x86, ins.dst);
+    } $else $if (vir_is_double_op(op)) {
+        $var: uint32 wid <- dword_id(vir_word_name(op));
+        x86_load_arg(x86, 0, ins.a);
+        $if (dword_argc(wid) == 2) { x86_load_arg(x86, 1, ins.b); }
+        x86_bytes(x86, dword_code(wid, ctx.level));
+        x86_store_rax(x86, ins.dst);
+    } $else $if (op == VirOp::Alloca) {
+        # mov qword [slot], 0
+        x86_bytes(x86, [0x48, 0xC7, 0x85]);
+        x86.emit_u32_le(x86_slot_disp(ins.dst));
+        x86.emit_u32_le(0);
+    } $else $if (op == VirOp::Load || op == VirOp::AliasCast) {
+        x86_load_rax(x86, ins.a);
+        x86_store_rax(x86, ins.dst);
+    } $else $if (op == VirOp::Store) {
+        x86_load_rax(x86, ins.b);
+        x86_store_rax(x86, ins.a);
+    } $else $if (op == VirOp::CallArg) {
+        ctx.pending.push(ins.a);
+    } $else $if (op == VirOp::WordCall) {
+        x86_load_pending(x86, ctx);
+        x86_bytes(x86, dword_code(ins.imm as uint32, ctx.level));
+        x86_store_rax(x86, ins.dst);
+    } $else $if (op == VirOp::Call) {
+        x86_load_pending(x86, ctx);
+        x86.emit_u8(0xE8);
+        x86_reloc_here(ctx, x86, m.functions[ins.imm as uint64].name);
+        x86_store_rax(x86, ins.dst);
+    } $else $if (op == VirOp::FnAddr) {
+        x86_bytes(x86, [0x48, 0x8D, 0x05]);                      # lea rax, [rip + disp]
+        x86_reloc_here(ctx, x86, m.functions[ins.imm as uint64].name);
+        x86_store_rax(x86, ins.dst);
+    } $else $if (op == VirOp::CallPtr || op == VirOp::CallPtrF) {
+        x86_load_pending(x86, ctx);
+        x86_load_rax(x86, ins.a);
+        x86_bytes(x86, [0xFF, 0xD0]);                            # call rax
+        x86_store_rax(x86, ins.dst);
+    } $else $if (op == VirOp::Br) {
+        x86_jump(x86, ctx, [0xE9], ins.target_blk);
+    } $else $if (op == VirOp::BrCond) {
+        x86_load_rax(x86, ins.a);
+        x86_bytes(x86, [0x48, 0x85, 0xC0]);                      # test rax, rax
+        x86_jump(x86, ctx, [0x0F, 0x85], ins.target_blk);        # jne then
+        x86_jump(x86, ctx, [0xE9], ins.else_blk);                # jmp else
+    } $else $if (op == VirOp::Ret) {
+        x86_load_rax(x86, ins.a);
+        x86.emit_epilogue();
+    } $else $if (op == VirOp::Trap) {
+        x86_bytes(x86, [0x0F, 0x0B]);                            # ud2
+    } $else $if (op == VirOp::Tier2Hook) {
+        _emit_x86_tier2_nop5(x86);
+    } $else $if (op == VirOp::SyncGate) {
+        _emit_x86_sync_gate(x86);
+        ctx.gates <- ctx.gates + 1;
+    }
+}
+
+$fn: x86_emit_function(x86: &mut X86Emitter, ctx: &mut X86Ctx, m: &VirModule, fi: uint64) -> void {
+    $var: VirFunction f <- m.functions[fi];
+    $var: uint32 frame <- ((vir_reg_count(f) * 8) + 15) & 0xFFFF_FFF0;
+    x86.emit_prologue(frame);
+    $var: VirBlock entry <- f.blocks[f.entry_block as uint64];
+    $var: uint64 pi <- 0;
+    $while (pi < entry.params.len() && pi < 6) {
+        x86_store_arg(x86, pi as uint32, entry.params[pi]);
+        pi <- pi + 1;
+    }
+    ctx.patches <- $list[JumpPatch]::new();
+    ctx.pending <- $list[uint32]::new();
+    $var: $list[uint64] block_off <- $list[uint64]::new();
+    $for (blk in f.blocks) {
+        block_off.push(x86.code.len());
+        $for (ins in blk.insns) { x86_emit_insn(x86, ctx, m, ins); }
+    }
+    $for (jp in ctx.patches) {
+        $var: int64 rel <- (block_off[jp.block as uint64] as int64) - ((jp.pos + 4) as int64);
+        $var: uint32 r32 <- (rel & 0xFFFF_FFFF) as uint32;
+        x86.code[jp.pos]     <- (r32 & 0xFF) as uint8;
+        x86.code[jp.pos + 1] <- ((r32 >> 8) & 0xFF) as uint8;
+        x86.code[jp.pos + 2] <- ((r32 >> 16) & 0xFF) as uint8;
+        x86.code[jp.pos + 3] <- ((r32 >> 24) & 0xFF) as uint8;
+    }
+}
+
+# Entry stub, then every function in order. The stub passes argc and argv to main and exits with its result.
+$fn: x86_emit_module(m: &VirModule, level: uint8) -> X86Module {
+    $var: X86Emitter x86 <- X86Emitter::new();
+    $var: X86Ctx ctx <- X86Ctx {
+        pending: $list[uint32]::new(), patches: $list[JumpPatch]::new(), relocs: $list[LinkReloc]::new(),
+        gates: 0, level: level
+    };
+    $var: $list[LinkSymbol] syms <- $list[LinkSymbol]::new();
+    $var: bool has_main <- false;
+    $for (mf in m.functions) { $if (mf.name == "main") { has_main <- true; } }
+    $if (has_main) {
+        syms.push(LinkSymbol { name: "_start", sec_idx: 0, offset: 0, is_global: true, is_defined: true });
+        x86_bytes(&mut x86, [0x48, 0x8B, 0x3C, 0x24]);               # mov rdi, [rsp]
+        x86_bytes(&mut x86, [0x48, 0x8D, 0x74, 0x24, 0x08]);         # lea rsi, [rsp + 8]
+        x86.emit_u8(0xE8);
+        x86_reloc_here(&mut ctx, &mut x86, "main");
+        x86_bytes(&mut x86, [0x48, 0x89, 0xC7]);                     # mov rdi, rax
+        x86_bytes(&mut x86, [0xB8, 0x3C, 0x00, 0x00, 0x00]);         # mov eax, 60
+        x86_bytes(&mut x86, [0x0F, 0x05]);                           # syscall
+    }
+    $var: uint64 fi <- 0;
+    $while (fi < m.functions.len()) {
+        syms.push(LinkSymbol { name: m.functions[fi].name, sec_idx: 0, offset: x86.code.len(), is_global: true, is_defined: true });
+        x86_emit_function(&mut x86, &mut ctx, m, fi);
+        fi <- fi + 1;
+    }
+    $ret X86Module { code: x86.code, syms: syms, relocs: ctx.relocs, gates: ctx.gates };
+}
+
 $impl: CodeGenerator {
     $fn: new(target: BootstrapTarget, opt: OptLevel, seal_output: bool) -> CodeGenerator {
-        $ret CodeGenerator { target: target, opt: opt, seal_output: seal_output };
+        $ret CodeGenerator { target: target, opt: opt, seal_output: seal_output, cpu_level: 1 };
     }
 
     $fn: emit_from_vbf($cslf, vbf: VbfGenOutput, vir: VirModule) -> Result[CodegenOutput, CompileError] {
@@ -239,6 +975,8 @@ $impl: CodeGenerator {
         $var: $list[RegAllocSlot] _regs <- allocate_registers(&flat, 14);
         $var: uint32 gate_count <- 0;
         $var: $list[uint8] mc <- $list[uint8]::new();
+        $var: $list[LinkSymbol] link_syms <- $list[LinkSymbol]::new();
+        $var: $list[LinkReloc] link_relocs <- $list[LinkReloc]::new();
 
         $var: bool is_arm <- ($cslf.target == BootstrapTarget::ARM_64
             || $cslf.target == BootstrapTarget::APPLE_SILICON
@@ -261,39 +999,16 @@ $impl: CodeGenerator {
             }
             arm.emit_epilogue();
             mc <- arm.code;
+            link_syms <- [LinkSymbol { name: "main", sec_idx: 0, offset: 0, is_global: true, is_defined: true }];
         } $else {
-            $var: X86Emitter x86 <- X86Emitter::new();
-            x86.emit_prologue(32);
-            $for (ins in flat) {
-                $if (ins.op == VirOp::ConstI64) {
-                    x86.emit_mov_rax_imm64(ins.imm as uint64);
-                } $else $if (ins.op == VirOp::AddI64) {
-                    x86.emit_add_rax_rbx();
-                    gate_count <- gate_count + 1;
-                } $else $if (ins.op == VirOp::SubI64) {
-                    x86.emit_sub_rax_rbx();
-                    gate_count <- gate_count + 1;
-                } $else $if (ins.op == VirOp::MulI64) {
-                    x86.emit_imul_rax_rbx();
-                    gate_count <- gate_count + 1;
-                } $else $if (ins.op == VirOp::AddF64 || ins.op == VirOp::SubF64 || ins.op == VirOp::MulF64 || ins.op == VirOp::DivF64) {
-                    _emit_x86_sse2_op(&mut x86, ins.op);
-                    gate_count <- gate_count + 1;
-                } $else $if (ins.op == VirOp::Tier2Hook) {
-                    _emit_x86_tier2_nop5(&mut x86);
-                } $else $if (ins.op == VirOp::SyncGate) {
-                    _emit_x86_sync_gate(&mut x86);
-                    gate_count <- gate_count + 1;
-                }
-            }
-            x86.emit_epilogue();
-            mc <- x86.code;
+            $var: X86Module xm <- x86_emit_module(&vir, $cslf.cpu_level);
+            mc <- xm.code;
+            gate_count <- xm.gates;
+            link_syms <- xm.syms;
+            link_relocs <- xm.relocs;
         }
 
-        $var: $list[LinkSymbol] syms <- [LinkSymbol {
-            name: "main", sec_idx: 0, offset: 0, is_global: true, is_defined: true
-        }];
-        $var: VobjFile obj <- emit_vobj_from_code($cslf.target, mc, gate_count, syms, $list[LinkReloc]::new()).unwrap();
+        $var: VobjFile obj <- emit_vobj_from_code($cslf.target, mc, gate_count, link_syms, link_relocs).unwrap();
         $var: VlinkLinker lnk <- VlinkLinker::new($cslf.target);
         $var: VlinkOutput lout <- lnk.link_objects([obj]).unwrap();
         $var: $list[uint8] img <- lout.executable_image;
@@ -328,6 +1043,7 @@ $struct: VetracDriver {
     OptLevel         opt;
     VbfEmitMode      vbf_mode;
     bool             seal_output;
+    uint8            cpu_level;     # word level, one by default (the reproducible baseline)
 }
 
 $impl: VetracDriver {
@@ -345,7 +1061,8 @@ $impl: VetracDriver {
             profile:     profile,
             opt:         opt,
             vbf_mode:    vbf_mode,
-            seal_output: seal_output
+            seal_output: seal_output,
+            cpu_level:   1
         };
     }
 
@@ -363,6 +1080,7 @@ $impl: VetracDriver {
 
         # Stage 5: Semantic Analysis
         $var: SemanticAnalyzer sa <- SemanticAnalyzer::new($cslf.profile);
+        sa.cpu_level <- $cslf.cpu_level;
         $var: SemaReport srep <- sa.analyze_module(unit, require_main);
         $if (!srep.ok) {
             $ret Result[CompileResult, CompileError]::Err(srep.errors[0]);
@@ -373,11 +1091,12 @@ $impl: VetracDriver {
         $var: VbfGenOutput vout <- bg.emit_from_unit(unit, srep).unwrap();
 
         # Stage 6: Lower 0x25 + aliases/overloads/decorators/container mods -> VIR Verify + Optimize + Target Codegen + vlink + Seal
-        $var: VirModule raw_vm <- lower_unit_to_vir(unit, $cslf.opt);
+        $var: VirModule raw_vm <- lower_unit_to_vir(unit, srep, $cslf.opt);
         $var: VirModule vm <- verify_vir(raw_vm).unwrap();
         vm <- optimize_vir(vm, $cslf.opt);
 
         $var: CodeGenerator cg <- CodeGenerator::new($cslf.target, $cslf.opt, $cslf.seal_output);
+        cg.cpu_level <- $cslf.cpu_level;
         $var: CodegenOutput cout <- cg.emit_from_vbf(vout, vm).unwrap();
         $if ($cslf.seal_output && verify_seal(cout.seal_manifest, 1).is_err()) {
             $ret Result[CompileResult, CompileError]::Err(CompileError::ERR_COMP_CACHE_CORRUPT);

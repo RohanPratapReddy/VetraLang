@@ -5,7 +5,7 @@ $lang: 6;
 # Streams per-declaration summaries for all $lang: 6 constructs (zero AST).
 # ============================================================================
 
-$import: ./lex::{ Span, TokenKind, Token, CompileError, make_token };
+$import: ./lex::{ Span, TokenKind, Token, CompileError, make_token, fp_literal_bits, int_literal_value };
 $import: ../vbf/vpi::{ KwBank };
 
 # ============================================================================
@@ -243,6 +243,94 @@ $struct: PackCheckEntry {
     Span   span;
 }
 
+# ----------------------------------------------------------------------------
+# Function bodies: expressions as a flat node pool, statements as a flat list with
+# explicit block markers (an if is IfBegin .. [ElseMark ..] BlockEnd, a loop is
+# WhileBegin .. BlockEnd). Both lists are indexed by position, so later passes
+# attach their results to a node or statement by its index.
+# ----------------------------------------------------------------------------
+
+$enum: ExprKind : uint8 {
+    IntLit   = 0,
+    FloatLit = 1,
+    Ident    = 2,
+    Field    = 3,
+    Unary    = 4,
+    Binary   = 5,
+    Call     = 6
+}
+
+$struct: ExprNode {
+    ExprKind      kind;
+    str           text;   # identifier, field name or callee name; the literal text for literals
+    int64         ival;   # value of an integer literal
+    uint64        bits;   # binary64 bit pattern of a float literal
+    TokenKind     op;     # operator token of Unary and Binary nodes
+    uint32        lhs;    # operand, left operand or base node
+    uint32        rhs;    # right operand
+    $list[uint32] args;   # call arguments, as node indexes
+    Span          span;
+}
+
+$enum: StmtKind : uint8 {
+    VarDecl    = 0,
+    Assign     = 1,
+    Ret        = 2,
+    ExprStmt   = 3,
+    IfBegin    = 4,
+    ElseMark   = 5,
+    WhileBegin = 6,
+    BlockEnd   = 7,
+    Break      = 8,
+    Continue   = 9
+}
+
+$struct: BodyStmt {
+    StmtKind kind;
+    str      name;        # declared variable
+    str      type_name;   # declared type
+    uint32   target;      # assignment target node
+    uint32   expr;        # value, condition or returned node
+    bool     has_expr;
+    Span     span;
+}
+
+$struct: FnBody {
+    $list[ExprNode]     nodes;
+    $list[BodyStmt]     stmts;
+    $list[CompileError] errors;
+    $list[Span]         error_spans;
+}
+
+$fn: new_fn_body() -> FnBody {
+    $ret FnBody {
+        nodes: $list[ExprNode]::new(), stmts: $list[BodyStmt]::new(),
+        errors: $list[CompileError]::new(), error_spans: $list[Span]::new()
+    };
+}
+
+$fn: mk_node(kind: ExprKind, text: str, sp: Span) -> ExprNode {
+    $ret ExprNode {
+        kind: kind, text: text, ival: 0, bits: 0, op: TokenKind::TkEof,
+        lhs: 0, rhs: 0, args: $list[uint32]::new(), span: sp
+    };
+}
+
+# Binding strength of a binary operator token; zero when the token is not one.
+$fn: binary_level(k: TokenKind) -> uint8 {
+    $if (k == TokenKind::TkOr) { $ret 1; }
+    $if (k == TokenKind::TkAnd) { $ret 2; }
+    $if (k == TokenKind::TkBar) { $ret 3; }
+    $if (k == TokenKind::TkCaret) { $ret 4; }
+    $if (k == TokenKind::TkAmp) { $ret 5; }
+    $if (k == TokenKind::TkEq || k == TokenKind::TkNe) { $ret 6; }
+    $if (k == TokenKind::TkLt || k == TokenKind::TkLe || k == TokenKind::TkGt || k == TokenKind::TkGe) { $ret 7; }
+    $if (k == TokenKind::TkShl || k == TokenKind::TkShr || k == TokenKind::TkRol || k == TokenKind::TkRor) { $ret 8; }
+    $if (k == TokenKind::TkPlus || k == TokenKind::TkMinus) { $ret 9; }
+    $if (k == TokenKind::TkStar || k == TokenKind::TkSlash || k == TokenKind::TkFDiv || k == TokenKind::TkMod) { $ret 10; }
+    $ret 0;
+}
+
 $struct: ParsedUnit {
     uint32                  lang_version;
     $list[ModuleDecl]       modules;
@@ -255,6 +343,7 @@ $struct: ParsedUnit {
     $list[EnumDecl]         enums;
     $list[StmacDecl]        stmacs;
     $list[FnDecl]           functions;
+    $list[FnBody]           bodies;      # parallel to functions
     $list[DecOrPipeDecl]    decls;
     $list[PackCheckEntry]   packs;
     $list[AliasDecl]        aliases;
@@ -668,6 +757,226 @@ $impl: Parser {
         };
     }
 
+    # ------------------------------------------------------------------
+    # Body parsing: precedence climbing over the token range of one function.
+    # ------------------------------------------------------------------
+
+    $fn: body_error($cslf, body: &mut FnBody, e: CompileError, sp: Span) -> void {
+        body.errors.push(e);
+        body.error_spans.push(sp);
+    }
+
+    $fn: push_node($cslf, body: &mut FnBody, n: ExprNode) -> uint32 {
+        body.nodes.push(n);
+        $ret (body.nodes.len() - 1) as uint32;
+    }
+
+    $fn: expect_kind($cslf, body: &mut FnBody, k: TokenKind) -> void {
+        $if ($cslf.cur().kind == k) { $cslf.bump(); $ret; }
+        $cslf.body_error(body, CompileError::E0417_BODY_SYNTAX, $cslf.cur().span);
+    }
+
+    $fn: parse_primary($cslf, body: &mut FnBody) -> uint32 {
+        $var: Token t <- $cslf.cur();
+        $if (t.kind == TokenKind::TkIntLit) {
+            $cslf.bump();
+            $var: ExprNode n <- mk_node(ExprKind::IntLit, t.lexeme, t.span);
+            n.ival <- int_literal_value(t.lexeme);
+            $ret $cslf.push_node(body, n);
+        }
+        $if (t.kind == TokenKind::TkFloatLit) {
+            $cslf.bump();
+            $var: ExprNode fnode <- mk_node(ExprKind::FloatLit, t.lexeme, t.span);
+            fnode.bits <- fp_literal_bits(t.lexeme);
+            $ret $cslf.push_node(body, fnode);
+        }
+        $if (t.kind == TokenKind::TkLParen) {
+            $cslf.bump();
+            $var: uint32 inner <- $cslf.parse_expr(body, 1);
+            $cslf.expect_kind(body, TokenKind::TkRParen);
+            $ret inner;
+        }
+        $if (t.kind == TokenKind::TkIdent || t.kind == TokenKind::TkDollarIdent || t.kind == TokenKind::TkDollarKw) {
+            $cslf.bump();
+            $if ($cslf.cur().kind == TokenKind::TkLParen) {
+                $cslf.bump();
+                $var: ExprNode cn <- mk_node(ExprKind::Call, t.lexeme, t.span);
+                $while ($cslf.cur().kind != TokenKind::TkRParen && $cslf.cur().kind != TokenKind::TkEof) {
+                    $var: uint64 before <- $cslf.pos;
+                    cn.args.push($cslf.parse_expr(body, 1));
+                    $if ($cslf.cur().kind == TokenKind::TkComma) { $cslf.bump(); }
+                    $else $if ($cslf.cur().kind != TokenKind::TkRParen) {
+                        $cslf.body_error(body, CompileError::E0417_BODY_SYNTAX, $cslf.cur().span);
+                        $if ($cslf.pos == before) { $cslf.bump(); }
+                    }
+                }
+                $cslf.expect_kind(body, TokenKind::TkRParen);
+                $ret $cslf.push_node(body, cn);
+            }
+            $ret $cslf.push_node(body, mk_node(ExprKind::Ident, t.lexeme, t.span));
+        }
+        $cslf.body_error(body, CompileError::E0417_BODY_SYNTAX, t.span);
+        $if (t.kind != TokenKind::TkEof && t.kind != TokenKind::TkRBrace && t.kind != TokenKind::TkSemi) { $cslf.bump(); }
+        $ret $cslf.push_node(body, mk_node(ExprKind::IntLit, "0", t.span));
+    }
+
+    $fn: parse_postfix($cslf, body: &mut FnBody) -> uint32 {
+        $var: uint32 base <- $cslf.parse_primary(body);
+        $while ($cslf.cur().kind == TokenKind::TkDot) {
+            $var: Token dt <- $cslf.bump();
+            $var: Token ft <- $cslf.bump();
+            $var: ExprNode fld <- mk_node(ExprKind::Field, ft.lexeme, dt.span);
+            fld.lhs <- base;
+            base <- $cslf.push_node(body, fld);
+        }
+        $ret base;
+    }
+
+    $fn: parse_unary($cslf, body: &mut FnBody) -> uint32 {
+        $var: Token t <- $cslf.cur();
+        $if (t.kind == TokenKind::TkMinus || t.kind == TokenKind::TkTilde || t.kind == TokenKind::TkBang) {
+            $cslf.bump();
+            $var: uint32 operand <- $cslf.parse_unary(body);
+            $var: ExprNode un <- mk_node(ExprKind::Unary, t.lexeme, t.span);
+            un.op <- t.kind;
+            un.lhs <- operand;
+            $ret $cslf.push_node(body, un);
+        }
+        $ret $cslf.parse_postfix(body);
+    }
+
+    $fn: parse_expr($cslf, body: &mut FnBody, min_level: uint8) -> uint32 {
+        $var: uint32 left <- $cslf.parse_unary(body);
+        $while (true) {
+            $var: Token ot <- $cslf.cur();
+            $var: uint8 lv <- binary_level(ot.kind);
+            $if (lv == 0 || lv < min_level) { $break; }
+            $cslf.bump();
+            $var: uint32 right <- $cslf.parse_expr(body, lv + 1);
+            $var: ExprNode bn <- mk_node(ExprKind::Binary, ot.lexeme, ot.span);
+            bn.op <- ot.kind;
+            bn.lhs <- left;
+            bn.rhs <- right;
+            left <- $cslf.push_node(body, bn);
+        }
+        $ret left;
+    }
+
+    $fn: push_stmt($cslf, body: &mut FnBody, kind: StmtKind, sp: Span) -> void {
+        body.stmts.push(BodyStmt { kind: kind, name: "", type_name: "", target: 0, expr: 0, has_expr: false, span: sp });
+    }
+
+    $fn: push_stmt_expr($cslf, body: &mut FnBody, kind: StmtKind, e: uint32, sp: Span) -> void {
+        body.stmts.push(BodyStmt { kind: kind, name: "", type_name: "", target: 0, expr: e, has_expr: true, span: sp });
+    }
+
+    $fn: parse_stmts_until_rbrace($cslf, body: &mut FnBody) -> void {
+        $while ($cslf.cur().kind != TokenKind::TkRBrace && $cslf.cur().kind != TokenKind::TkEof) {
+            $var: uint64 before <- $cslf.pos;
+            $cslf.parse_stmt(body);
+            $if ($cslf.pos == before) { $cslf.bump(); }
+        }
+        $if ($cslf.cur().kind == TokenKind::TkRBrace) { $cslf.bump(); }
+    }
+
+    $fn: parse_paren_cond($cslf, body: &mut FnBody) -> uint32 {
+        $cslf.expect_kind(body, TokenKind::TkLParen);
+        $var: uint32 c <- $cslf.parse_expr(body, 1);
+        $cslf.expect_kind(body, TokenKind::TkRParen);
+        $ret c;
+    }
+
+    $fn: parse_stmt($cslf, body: &mut FnBody) -> void {
+        $var: Token t <- $cslf.cur();
+        $var: str lx <- t.lexeme;
+        $if (lx == "$var") {
+            $cslf.bump();
+            $if ($cslf.cur().kind == TokenKind::TkColon) { $cslf.bump(); }
+            $var: TypeRef ty <- $cslf.parse_type_ref();
+            $var: Token nm <- $cslf.bump();
+            $var: BodyStmt vs <- BodyStmt { kind: StmtKind::VarDecl, name: nm.lexeme, type_name: ty.name, target: 0, expr: 0, has_expr: false, span: t.span };
+            $if ($cslf.cur().kind == TokenKind::TkAssign) {
+                $cslf.bump();
+                vs.expr <- $cslf.parse_expr(body, 1);
+                vs.has_expr <- true;
+            }
+            body.stmts.push(vs);
+            $cslf.expect_kind(body, TokenKind::TkSemi);
+            $ret;
+        }
+        $if (lx == "$ret") {
+            $cslf.bump();
+            $if ($cslf.cur().kind == TokenKind::TkSemi) {
+                $cslf.push_stmt(body, StmtKind::Ret, t.span);
+            } $else {
+                $var: uint32 rv <- $cslf.parse_expr(body, 1);
+                $cslf.push_stmt_expr(body, StmtKind::Ret, rv, t.span);
+            }
+            $cslf.expect_kind(body, TokenKind::TkSemi);
+            $ret;
+        }
+        $if (lx == "$if" || lx == "$elif") {
+            $cslf.bump();
+            $var: uint32 cond <- $cslf.parse_paren_cond(body);
+            $cslf.push_stmt_expr(body, StmtKind::IfBegin, cond, t.span);
+            $cslf.expect_kind(body, TokenKind::TkLBrace);
+            $cslf.parse_stmts_until_rbrace(body);
+            $if ($cslf.cur().lexeme == "$else" || $cslf.cur().lexeme == "$elif") {
+                $var: bool is_elif <- ($cslf.cur().lexeme == "$elif");
+                $var: Span es <- $cslf.cur().span;
+                $if (!is_elif) { $cslf.bump(); }
+                $cslf.push_stmt(body, StmtKind::ElseMark, es);
+                $if (is_elif || $cslf.cur().lexeme == "$if") {
+                    $cslf.parse_stmt(body);
+                } $else {
+                    $cslf.expect_kind(body, TokenKind::TkLBrace);
+                    $cslf.parse_stmts_until_rbrace(body);
+                }
+            }
+            $cslf.push_stmt(body, StmtKind::BlockEnd, t.span);
+            $ret;
+        }
+        $if (lx == "$while") {
+            $cslf.bump();
+            $var: uint32 wc <- $cslf.parse_paren_cond(body);
+            $cslf.push_stmt_expr(body, StmtKind::WhileBegin, wc, t.span);
+            $cslf.expect_kind(body, TokenKind::TkLBrace);
+            $cslf.parse_stmts_until_rbrace(body);
+            $cslf.push_stmt(body, StmtKind::BlockEnd, t.span);
+            $ret;
+        }
+        $if (lx == "$break" || lx == "$brk" || lx == "$continue" || lx == "$cont") {
+            $cslf.bump();
+            $if (lx == "$break" || lx == "$brk") { $cslf.push_stmt(body, StmtKind::Break, t.span); }
+            $else { $cslf.push_stmt(body, StmtKind::Continue, t.span); }
+            $cslf.expect_kind(body, TokenKind::TkSemi);
+            $ret;
+        }
+        $var: uint32 lhs_node <- $cslf.parse_expr(body, 1);
+        $if ($cslf.cur().kind == TokenKind::TkAssign) {
+            $cslf.bump();
+            $var: uint32 rhs_node <- $cslf.parse_expr(body, 1);
+            $var: BodyStmt asg <- BodyStmt { kind: StmtKind::Assign, name: "", type_name: "", target: lhs_node, expr: rhs_node, has_expr: true, span: t.span };
+            body.stmts.push(asg);
+        } $else {
+            $cslf.push_stmt_expr(body, StmtKind::ExprStmt, lhs_node, t.span);
+        }
+        $cslf.expect_kind(body, TokenKind::TkSemi);
+    }
+
+    # Parses the body held in tokens [start, end) of a function declaration; the cursor is restored.
+    $fn: parse_fn_body($cslf, start: uint32, end: uint32) -> FnBody {
+        $var: FnBody body <- new_fn_body();
+        $var: uint64 saved <- $cslf.pos;
+        $cslf.pos <- start as uint64;
+        $if ($cslf.cur().kind == TokenKind::TkLBrace) {
+            $cslf.bump();
+            $cslf.parse_stmts_until_rbrace(&mut body);
+        }
+        $cslf.pos <- saved;
+        $ret body;
+    }
+
     $fn: parse_stream($cslf) -> ParsedUnit {
         $var: ParsedUnit unit <- ParsedUnit {
             lang_version:   6,
@@ -681,6 +990,7 @@ $impl: Parser {
             enums:          $list[EnumDecl]::new(),
             stmacs:         $list[StmacDecl]::new(),
             functions:      $list[FnDecl]::new(),
+            bodies:         $list[FnBody]::new(),
             decls:          $list[DecOrPipeDecl]::new(),
             packs:          $list[PackCheckEntry]::new(),
             aliases:        $list[AliasDecl]::new(),
@@ -1089,6 +1399,9 @@ $impl: Parser {
             }
 
             $cslf.bump();
+        }
+        $for (bf in unit.functions) {
+            unit.bodies.push($cslf.parse_fn_body(bf.body_start_tok, bf.body_end_tok));
         }
         $ret unit;
     }

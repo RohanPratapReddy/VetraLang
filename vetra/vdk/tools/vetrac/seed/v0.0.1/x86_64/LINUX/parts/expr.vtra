@@ -5,11 +5,14 @@ $fn: emit_call_args_and_call(ptr st, ptr fn_name) -> void {
     str_copy(nm_save, fn_name);
     ss(st, 288, cd + 1);
     expect_ch(st, 40);
+    $var: int64 csig <- dfn_find(st, nm_save);
     $var: int64 argc <- 0;
     $while (sg(st, 32) != 41) {
         parse_expr(st);
+        f_coerce_arg(st, csig, argc);
         d_push(st);
         argc <- argc + 1;
+        $if (argc > 6) { die_msg("[ERR_BOOT_005] too many arguments\n", 34); }
         $if (sg(st, 32) != 44) { $break; }
         next_tok(st);
     }
@@ -20,6 +23,7 @@ $fn: emit_call_args_and_call(ptr st, ptr fn_name) -> void {
     ss(st, 288, cd);
     vbf_emit_op_assign(st, 0xC0, 0, argc, 0);
     ss(st, 168, 64); ss(st, 176, 1);
+    $if ((csig & 1) == 1) { ss(st, 176, 2); }
 }
 
 $fn: parse_primary(ptr st) -> void {
@@ -27,6 +31,11 @@ $fn: parse_primary(ptr st) -> void {
     $if (tk == 2) {
         d_const(st, sg(st, 40));
         ss(st, 168, 64); ss(st, 176, 1);
+        next_tok(st); $ret;
+    }
+    $if (tk == 4) {
+        d_const(st, sg(st, 40));
+        ss(st, 168, 64); ss(st, 176, 2);
         next_tok(st); $ret;
     }
     $if (tk == 3) {
@@ -70,6 +79,34 @@ $fn: parse_primary(ptr st) -> void {
         next_tok(st); expect_ch(st, 40); parse_expr(st);
         d_load(st, 64);
         expect_ch(st, 41); ss(st, 168, 64); ss(st, 176, 1); $ret;
+    }
+    $if (tok_is(st, "fn_addr") == 1) {
+        next_tok(st); expect_ch(st, 40);
+        $if (sg(st, 32) != 1) { die_msg("[ERR_BOOT_002] fn_addr name\n", 28); }
+        d_fnaddr(st, tok_buf(st));
+        next_tok(st); expect_ch(st, 41);
+        ss(st, 168, 64); ss(st, 176, 1); $ret;
+    }
+    $if (tok_is(st, "call_ptr") == 1 || tok_is(st, "call_ptr_double") == 1) {
+        $var: int64 is_d <- 0;
+        $if (tok_is(st, "call_ptr_double") == 1) { is_d <- 1; }
+        next_tok(st); expect_ch(st, 40);
+        $if (sg(st, 32) == 41) { die_msg("[ERR_BOOT_002] call_ptr target\n", 31); }
+        parse_expr(st); d_push(st);
+        $var: int64 pargc <- 0;
+        $while (sg(st, 32) == 44) {
+            next_tok(st);
+            parse_expr(st); d_push(st);
+            pargc <- pargc + 1;
+            $if (pargc > 6) { die_msg("[ERR_BOOT_005] too many arguments\n", 34); }
+        }
+        expect_ch(st, 41);
+        $var: int64 pj <- pargc;
+        $while (pj > 0) { pj <- pj - 1; d_poparg(st, pj); }
+        d_callptr(st);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $if (is_d == 1) { ss(st, 176, 2); }
+        $ret;
     }
     $var: int64 wid <- intrin_name_id(tok_buf(st));
     $if (wid != 0) { parse_word(st, wid); $ret; }
@@ -146,6 +183,7 @@ $fn: parse_primary(ptr st) -> void {
             $var: int64 argc <- 1;
             $while (sg(st, 32) != 41) {
                 parse_expr(st); d_push(st); argc <- argc + 1;
+                $if (argc > 6) { die_msg("[ERR_BOOT_005] too many arguments\n", 34); }
                 $if (sg(st, 32) != 44) { $break; }
                 next_tok(st);
             }
@@ -166,7 +204,9 @@ $fn: parse_primary(ptr st) -> void {
         $var: int64 foff <- find_field(st, st_idx, cls_buf(st));
         $if (foff < 0) { die_msg("[ERR_BOOT_004] field\n", 21); }
         d_loadfld(st, foff);
-        ss(st, 168, 64); ss(st, 176, 1); $ret;
+        ss(st, 168, 64); ss(st, 176, 1);
+        $if (find_field_d(st, st_idx, cls_buf(st)) == 1) { ss(st, 176, 2); }
+        $ret;
     }
 
     $var: int64 li <- find_local(st, nm_buf);
@@ -186,6 +226,14 @@ $fn: parse_primary(ptr st) -> void {
     die_msg("[ERR_BOOT_004] ident\n", 21);
 }
 
+# Right operand is in the accumulator, left on the stack; picks the double path when either side is double.
+$fn: bin_typed(ptr st, int64 op, int64 lw, int64 ls) -> void {
+    $var: int64 rs <- sg(st, 176);
+    $if (ls == 2 || rs == 2) { f_binary(st, op, ls, rs); $ret; }
+    d_bin(st, op, lw, ls);
+    ss(st, 168, lw); ss(st, 176, ls);
+}
+
 $fn: parse_postfix(ptr st) -> void {
     parse_primary(st);
     $while (tok_is(st, "as") == 1) {
@@ -199,6 +247,7 @@ $fn: parse_unary(ptr st) -> void {
     $var: int64 tk <- sg(st, 32);
     $if (tk == 45 || tk == 126 || tk == 33) {
         next_tok(st); parse_unary(st);
+        $if (sg(st, 176) == 2) { f_unary(st, tk); $ret; }
         $if (tk == 45) { d_neg(st); $ret; }
         $if (tk == 126) { d_notb(st); $ret; }
         d_lnot(st);
@@ -214,8 +263,7 @@ $fn: parse_mul(ptr st) -> void {
         $if (op != 42 && op != 47 && op != 140 && op != 37) { $ret; }
         $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
         d_push(st); next_tok(st); parse_unary(st);
-        d_bin(st, op, lw, ls);
-        ss(st, 168, lw); ss(st, 176, ls);
+        bin_typed(st, op, lw, ls);
     }
 }
 
@@ -226,8 +274,7 @@ $fn: parse_add(ptr st) -> void {
         $if (op != 43 && op != 45) { $ret; }
         $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
         d_push(st); next_tok(st); parse_mul(st);
-        d_bin(st, op, lw, ls);
-        ss(st, 168, lw); ss(st, 176, ls);
+        bin_typed(st, op, lw, ls);
     }
 }
 
@@ -238,8 +285,7 @@ $fn: parse_shift(ptr st) -> void {
         $if (op != 136 && op != 137 && op != 138 && op != 139) { $ret; }
         $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
         d_push(st); next_tok(st); parse_add(st);
-        d_bin(st, op, lw, ls);
-        ss(st, 168, lw); ss(st, 176, ls);
+        bin_typed(st, op, lw, ls);
     }
 }
 
@@ -248,9 +294,10 @@ $fn: parse_cmp(ptr st) -> void {
     $loop {
         $var: int64 op <- sg(st, 32);
         $if (op != 130 && op != 131 && op != 60 && op != 132 && op != 62 && op != 133) { $ret; }
+        $var: int64 cls <- sg(st, 176);
         d_push(st); next_tok(st); parse_shift(st);
-        d_bin(st, op, 0, 0);
-        ss(st, 168, 8); ss(st, 176, 0);
+        $if (cls == 2 || sg(st, 176) == 2) { f_binary(st, op, cls, sg(st, 176)); }
+        $else { d_bin(st, op, 0, 0); ss(st, 168, 8); ss(st, 176, 0); }
     }
 }
 
@@ -259,8 +306,7 @@ $fn: parse_bitand(ptr st) -> void {
     $while (sg(st, 32) == 38) {
         $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
         d_push(st); next_tok(st); parse_cmp(st);
-        d_bin(st, 38, lw, ls);
-        ss(st, 168, lw); ss(st, 176, ls);
+        bin_typed(st, 38, lw, ls);
     }
 }
 
@@ -269,8 +315,7 @@ $fn: parse_bitxor(ptr st) -> void {
     $while (sg(st, 32) == 94) {
         $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
         d_push(st); next_tok(st); parse_bitand(st);
-        d_bin(st, 94, lw, ls);
-        ss(st, 168, lw); ss(st, 176, ls);
+        bin_typed(st, 94, lw, ls);
     }
 }
 
@@ -279,8 +324,7 @@ $fn: parse_bitor(ptr st) -> void {
     $while (sg(st, 32) == 124) {
         $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
         d_push(st); next_tok(st); parse_bitxor(st);
-        d_bin(st, 124, lw, ls);
-        ss(st, 168, lw); ss(st, 176, ls);
+        bin_typed(st, 124, lw, ls);
     }
 }
 

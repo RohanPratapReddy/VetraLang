@@ -88,7 +88,22 @@ $enum: VirOp : uint8 {
     SyncGate      = 83,
     ContainerMut  = 84,
     DecoratorWrap = 85,
-    AliasCast     = 86
+    AliasCast     = 86,
+    # Numeric front-end: double conversions, negation, ordered comparisons, addresses and calls
+    IToF          = 90,    # integer to double, rounds to nearest
+    FToInt        = 91,    # double to integer, truncates toward zero
+    FNeg          = 92,
+    FCmpEq        = 93,    # comparisons on doubles: false whenever an operand is not a number, except not-equal
+    FCmpNe        = 94,
+    FCmpLt        = 95,
+    FCmpLe        = 96,
+    FCmpGt        = 97,
+    FCmpGe        = 98,
+    FnAddr        = 99,    # imm = function index; the result is the code address
+    CallArg       = 100,   # imm = argument position, a = value; precedes the call that consumes it
+    CallPtr       = 101,   # a = code address; integer result
+    CallPtrF      = 102,   # as CallPtr but the result is a double
+    WordCall      = 103    # imm = word number of the isel word table; arguments through CallArg
 }
 
 $struct: VirInsn {
@@ -212,6 +227,30 @@ $fn: verify_vir(m: VirModule) -> Result[VirModule, CompileError] {
 # ============================================================================
 # 2. SSA VIR INTERPRETER (vir_interp)
 # ============================================================================
+# Registers hold 64-bit values; a double register holds its bit pattern, so the
+# interpreter reads and writes doubles through the bit-pattern words.
+
+$fn: _interp_fbin(op: VirOp, a: int64, b: int64) -> int64 {
+    $var: double x <- f_from_bits(a);
+    $var: double y <- f_from_bits(b);
+    $if (op == VirOp::AddF64) { $ret f_bits(x + y); }
+    $if (op == VirOp::SubF64) { $ret f_bits(x - y); }
+    $if (op == VirOp::MulF64) { $ret f_bits(x * y); }
+    $ret f_bits(x / y);
+}
+
+$fn: _interp_fcmp(op: VirOp, a: int64, b: int64) -> int64 {
+    $var: double x <- f_from_bits(a);
+    $var: double y <- f_from_bits(b);
+    $var: int64 r <- 0;
+    $if (op == VirOp::FCmpEq && x == y) { r <- 1; }
+    $if (op == VirOp::FCmpNe && x != y) { r <- 1; }
+    $if (op == VirOp::FCmpLt && x < y) { r <- 1; }
+    $if (op == VirOp::FCmpLe && x <= y) { r <- 1; }
+    $if (op == VirOp::FCmpGt && x > y) { r <- 1; }
+    $if (op == VirOp::FCmpGe && x >= y) { r <- 1; }
+    $ret r;
+}
 
 $fn: _reg_get(regs: &$list[int64], r: uint32) -> int64 {
     $if ((r as uint64) < regs.len()) { $ret regs[r as uint64]; }
@@ -255,10 +294,30 @@ $fn: vir_interp(m: VirModule, fn_idx: uint32, args: $list[int64]) -> Result[int6
         $for (ins in blk.insns) {
             steps <- steps + 1;
             $if (ins.op == VirOp::ConstI64 || ins.op == VirOp::ConstF64) { _reg_set(&mut regs, ins.dst, ins.imm); }
-            $else $if (ins.op == VirOp::AddI64 || ins.op == VirOp::AddF64) { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) + _reg_get(&regs, ins.b)); }
-            $else $if (ins.op == VirOp::SubI64 || ins.op == VirOp::SubF64) { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) - _reg_get(&regs, ins.b)); }
-            $else $if (ins.op == VirOp::MulI64 || ins.op == VirOp::MulF64) { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) * _reg_get(&regs, ins.b)); }
-            $else $if (ins.op == VirOp::DivI64 || ins.op == VirOp::DivF64) {
+            $else $if (ins.op == VirOp::AddI64) { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) + _reg_get(&regs, ins.b)); }
+            $else $if (ins.op == VirOp::SubI64) { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) - _reg_get(&regs, ins.b)); }
+            $else $if (ins.op == VirOp::MulI64) { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) * _reg_get(&regs, ins.b)); }
+            $else $if (ins.op == VirOp::AddF64 || ins.op == VirOp::SubF64 || ins.op == VirOp::MulF64 || ins.op == VirOp::DivF64) {
+                _reg_set(&mut regs, ins.dst, _interp_fbin(ins.op, _reg_get(&regs, ins.a), _reg_get(&regs, ins.b)));
+            }
+            $else $if (ins.op == VirOp::FCmpEq || ins.op == VirOp::FCmpNe || ins.op == VirOp::FCmpLt
+                || ins.op == VirOp::FCmpLe || ins.op == VirOp::FCmpGt || ins.op == VirOp::FCmpGe) {
+                _reg_set(&mut regs, ins.dst, _interp_fcmp(ins.op, _reg_get(&regs, ins.a), _reg_get(&regs, ins.b)));
+            }
+            $else $if (ins.op == VirOp::FNeg) { _reg_set(&mut regs, ins.dst, f_bits(f_neg(f_from_bits(_reg_get(&regs, ins.a))))); }
+            $else $if (ins.op == VirOp::IToF) { _reg_set(&mut regs, ins.dst, f_bits(to_double(_reg_get(&regs, ins.a)))); }
+            $else $if (ins.op == VirOp::FToInt) { _reg_set(&mut regs, ins.dst, to_int(f_from_bits(_reg_get(&regs, ins.a)))); }
+            $else $if (ins.op == VirOp::Alloca) { _reg_set(&mut regs, ins.dst, 0); }
+            $else $if (ins.op == VirOp::Load) { _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a)); }
+            $else $if (ins.op == VirOp::Store) { _reg_set(&mut regs, ins.a, _reg_get(&regs, ins.b)); }
+            $else $if (ins.op == VirOp::CallArg) {
+                # consumed by the call that follows; the interpreter does not run calls
+            }
+            $else $if (ins.op == VirOp::Call || ins.op == VirOp::CallPtr || ins.op == VirOp::CallPtrF
+                || ins.op == VirOp::FnAddr || ins.op == VirOp::WordCall) {
+                $ret Result[int64, CompileError]::Err(CompileError::ERR_COMP_ICE);
+            }
+            $else $if (ins.op == VirOp::DivI64) {
                 $var: int64 dv <- _reg_get(&regs, ins.b);
                 $if (dv == 0) { $ret Result[int64, CompileError]::Err(CompileError::ERR_COMP_ICE); }
                 _reg_set(&mut regs, ins.dst, _reg_get(&regs, ins.a) / dv);
@@ -345,7 +404,9 @@ $fn: _opt_insns(insns: $list[VirInsn], opt: OptLevel) -> $list[VirInsn] {
             && cur.op == VirOp::MulI64
             && (cur.b as uint64) < is_const.len() && is_const[cur.b as uint64]
             && const_val[cur.b as uint64] == 1) {
-            cur.op <- VirOp::AddI64;
+            # x * 1 is a copy of x
+            cur.op <- VirOp::AliasCast;
+            cur.b <- 0;
             cur.imm <- 0;
         }
         out.push(cur);

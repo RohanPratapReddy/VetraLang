@@ -790,12 +790,34 @@ $fn: next_tok(ptr st) -> void {
                 p <- p + 1;
             }
         } $else {
+            $var: ptr num_start <- p;
             $loop {
                 $var: uint8 dc <- load_u8(p);
                 $if (dc == 95) { p <- p + 1; $continue; }
                 $if (dc >= 48 && dc <= 57) { val <- val * 10 + (dc - 48); }
                 $else { $break; }
                 p <- p + 1;
+            }
+            $var: ptr fq <- p;
+            $var: int64 is_fl <- 0;
+            $if (load_u8(fq) == 46 && is_digit(load_u8(fq + 1)) == 1) {
+                is_fl <- 1;
+                fq <- fq + 1;
+                $while (is_digit(load_u8(fq)) == 1 || load_u8(fq) == 95) { fq <- fq + 1; }
+            }
+            $if (load_u8(fq) == 101 || load_u8(fq) == 69) {
+                $var: ptr eq <- fq + 1;
+                $if (load_u8(eq) == 43 || load_u8(eq) == 45) { eq <- eq + 1; }
+                $if (is_digit(load_u8(eq)) == 1) {
+                    is_fl <- 1;
+                    $while (is_digit(load_u8(eq)) == 1) { eq <- eq + 1; }
+                    fq <- eq;
+                }
+            }
+            $if (is_fl == 1) {
+                ss(st, 40, fp_parse(st, num_start, fq));
+                ss(st, 0, fq); ss(st, 32, 4); ss(st, 216, 1);
+                $ret;
             }
         }
         ss(st, 40, val); ss(st, 0, p); ss(st, 32, 2); ss(st, 216, 1);
@@ -902,6 +924,7 @@ $fn: add_field(ptr st, int64 st_idx, ptr name) -> int64 {
     store_i64(fp + 0, st_idx);
     store_i64(fp + 8, foff);
     str_copy(fp + 16, name);
+    $if (sg(st, 192) == 2) { store_i64(fp + 72, 1); }
     ss(st, 104, cnt + 1);
     $ret foff;
 }
@@ -1076,6 +1099,7 @@ $fn: parse_type(ptr st) -> void {
     $else $if (str_eq(tb, "int16") == 1 || str_eq(tb, "i16") == 1) { ss(st, 184, 16); ss(st, 192, 1); }
     $else $if (str_eq(tb, "int32") == 1 || str_eq(tb, "int") == 1 || str_eq(tb, "i32") == 1) { ss(st, 184, 32); ss(st, 192, 1); }
     $else $if (str_eq(tb, "int64") == 1 || str_eq(tb, "long") == 1 || str_eq(tb, "i64") == 1) { ss(st, 184, 64); ss(st, 192, 1); }
+    $else $if (str_eq(tb, "double") == 1 || str_eq(tb, "f64") == 1) { ss(st, 184, 64); ss(st, 192, 2); }
     $else $if (str_eq(tb, "uint8") == 1 || str_eq(tb, "u8") == 1 || str_eq(tb, "byte") == 1 || str_eq(tb, "char8") == 1 || str_eq(tb, "bool") == 1) { ss(st, 184, 8); ss(st, 192, 0); }
     $else $if (str_eq(tb, "uint16") == 1 || str_eq(tb, "u16") == 1) { ss(st, 184, 16); ss(st, 192, 0); }
     $else $if (str_eq(tb, "uint32") == 1 || str_eq(tb, "uint") == 1 || str_eq(tb, "u32") == 1) { ss(st, 184, 32); ss(st, 192, 0); }
@@ -1086,6 +1110,408 @@ $fn: parse_type(ptr st) -> void {
     next_tok(st);
 }
 
+# --- Decimal floating literal to IEEE binary64 bits, integer arithmetic only (correct rounding) ---
+# Big numbers: sixty-four limbs of thirty-two bits, one limb per eight-byte cell, little endian, at st + 0x1F00000.
+$fn: bn_zero(ptr a) -> void {
+    $var: int64 i <- 0;
+    $while (i < 64) { store_i64(a + i * 8, 0); i <- i + 1; }
+}
+
+$fn: bn_copy(ptr d, ptr s) -> void {
+    $var: int64 i <- 0;
+    $while (i < 64) { store_i64(d + i * 8, load_i64(s + i * 8)); i <- i + 1; }
+}
+
+$fn: bn_mul_small(ptr a, int64 m, int64 add) -> int64 {
+    $var: int64 carry <- add;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $var: int64 v <- load_i64(a + i * 8) * m + carry;
+        store_i64(a + i * 8, v & 4294967295);
+        carry <- v >&s 32;
+        i <- i + 1;
+    }
+    $ret carry;
+}
+
+$fn: bn_is_zero(ptr a) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $if (load_i64(a + i * 8) != 0) { $ret 0; }
+        i <- i + 1;
+    }
+    $ret 1;
+}
+
+$fn: bn_bitlen(ptr a) -> int64 {
+    $var: int64 i <- 63;
+    $while (i >= 0) {
+        $var: int64 v <- load_i64(a + i * 8);
+        $if (v != 0) {
+            $var: int64 n <- 0;
+            $while (v != 0) { v <- v >&s 1; n <- n + 1; }
+            $ret i * 32 + n;
+        }
+        i <- i - 1;
+    }
+    $ret 0;
+}
+
+$fn: bn_shl(ptr a, int64 n) -> void {
+    $var: int64 ls <- n // 32;
+    $var: int64 bs <- n % 32;
+    $var: int64 i <- 63;
+    $while (i >= 0) {
+        $var: int64 src <- i - ls;
+        $var: int64 v <- 0;
+        $if (src >= 0) {
+            v <- load_i64(a + src * 8) <&s bs;
+            $if (bs > 0 && src >= 1) { v <- v | (load_i64(a + (src - 1) * 8) >&s (32 - bs)); }
+        }
+        store_i64(a + i * 8, v & 4294967295);
+        i <- i - 1;
+    }
+}
+
+$fn: bn_shr(ptr a, int64 n) -> void {
+    $var: int64 ls <- n // 32;
+    $var: int64 bs <- n % 32;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $var: int64 src <- i + ls;
+        $var: int64 v <- 0;
+        $if (src < 64) {
+            v <- load_i64(a + src * 8) >&s bs;
+            $if (bs > 0 && src + 1 < 64) { v <- v | (load_i64(a + (src + 1) * 8) <&s (32 - bs)); }
+        }
+        store_i64(a + i * 8, v & 4294967295);
+        i <- i + 1;
+    }
+}
+
+$fn: bn_shr_one(ptr a) -> void {
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $var: int64 v <- load_i64(a + i * 8) >&s 1;
+        $if (i < 63) { v <- v | ((load_i64(a + (i + 1) * 8) & 1) <&s 31); }
+        store_i64(a + i * 8, v);
+        i <- i + 1;
+    }
+}
+
+$fn: bn_cmp(ptr a, ptr b) -> int64 {
+    $var: int64 i <- 63;
+    $while (i >= 0) {
+        $var: int64 x <- load_i64(a + i * 8);
+        $var: int64 y <- load_i64(b + i * 8);
+        $if (x > y) { $ret 1; }
+        $if (x < y) { $ret -1; }
+        i <- i - 1;
+    }
+    $ret 0;
+}
+
+$fn: bn_sub(ptr a, ptr b) -> void {
+    $var: int64 borrow <- 0;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $var: int64 v <- load_i64(a + i * 8) - load_i64(b + i * 8) - borrow;
+        $if (v < 0) { v <- v + 4294967296; borrow <- 1; } $else { borrow <- 0; }
+        store_i64(a + i * 8, v);
+        i <- i + 1;
+    }
+}
+
+# True when any bit below position n is set.
+$fn: bn_low_nonzero(ptr a, int64 n) -> int64 {
+    $var: int64 ls <- n // 32;
+    $var: int64 bs <- n % 32;
+    $var: int64 i <- 0;
+    $while (i < ls && i < 64) {
+        $if (load_i64(a + i * 8) != 0) { $ret 1; }
+        i <- i + 1;
+    }
+    $if (ls < 64 && bs > 0) {
+        $if ((load_i64(a + ls * 8) & ((1 <&s bs) - 1)) != 0) { $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn: fp_bitlen_wide(ptr q) -> int64 {
+    $var: ptr v <- q;
+    $var: int64 n <- 0;
+    $while (v != 0) { v <- v >&s 1; n <- n + 1; }
+    $ret n;
+}
+
+# Value = q shifted left by t (plus a sticky fraction below q's lowest bit when sticky is set), rounded to nearest even.
+$fn: fp_assemble(ptr q, int64 sticky, int64 t) -> int64 {
+    $var: int64 n <- fp_bitlen_wide(q);
+    $if (n == 0) { $ret 0; }
+    $var: int64 e2 <- n - 1 + t;
+    $if (e2 > 1023) { $ret 9218868437227405312; }
+    $var: int64 p <- e2 - 52;
+    $if (p < -1074) { p <- -1074; }
+    $var: int64 s <- p - t;
+    $var: ptr m <- 0;
+    $if (s <= 0) {
+        m <- q <&s (0 - s);
+    } $else $if (s > 64) {
+        $ret 0;
+    } $else {
+        $if (s < 64) { m <- q >&s s; }
+        $var: ptr half <- (q >&s (s - 1)) & 1;
+        $var: ptr low <- q & ((1 <&s (s - 1)) - 1);
+        $var: int64 any <- sticky;
+        $if (low != 0) { any <- 1; }
+        $if (half == 1) {
+            $if (any == 1 || (m & 1) == 1) { m <- m + 1; }
+        }
+    }
+    $if (m == 0) { $ret 0; }
+    $if (m >= 9007199254740992) { m <- m >&s 1; p <- p + 1; }
+    $if (m < 4503599627370496) { $ret m; }
+    $var: int64 be <- p + 1075;
+    $if (be >= 2047) { $ret 9218868437227405312; }
+    $ret (be <&s 52) | (m & 4503599627370495);
+}
+
+$fn: fp_parse(ptr st, ptr s, ptr e) -> int64 {
+    $var: ptr x <- st + 0x1F00000;
+    $var: ptr y <- x + 1024;
+    $var: ptr z <- x + 2048;
+    bn_zero(x);
+    $var: int64 exp10 <- 0;
+    $var: int64 seen_dot <- 0;
+    $var: int64 nd <- 0;
+    $var: int64 dropped <- 0;
+    $var: ptr p <- s;
+    $while (p < e) {
+        $var: uint8 c <- load_u8(p);
+        $if (c == 95) { p <- p + 1; $continue; }
+        $if (c == 46) { seen_dot <- 1; p <- p + 1; $continue; }
+        $if (c < 48 || c > 57) { $break; }
+        $var: int64 d <- c - 48;
+        $if (nd > 0 || d != 0) {
+            $if (nd < 300) {
+                bn_mul_small(x, 10, d);
+                nd <- nd + 1;
+                $if (seen_dot == 1) { exp10 <- exp10 - 1; }
+            } $else {
+                $if (d != 0) { dropped <- 1; }
+                $if (seen_dot == 0) { exp10 <- exp10 + 1; }
+            }
+        } $else {
+            $if (seen_dot == 1) { exp10 <- exp10 - 1; }
+        }
+        p <- p + 1;
+    }
+    $if (p < e && (load_u8(p) == 101 || load_u8(p) == 69)) {
+        p <- p + 1;
+        $var: int64 neg <- 0;
+        $if (load_u8(p) == 45) { neg <- 1; p <- p + 1; }
+        $else $if (load_u8(p) == 43) { p <- p + 1; }
+        $var: int64 ev <- 0;
+        $while (p < e && load_u8(p) >= 48 && load_u8(p) <= 57) {
+            $if (ev < 100000) { ev <- ev * 10 + (load_u8(p) - 48); }
+            p <- p + 1;
+        }
+        $if (neg == 1) { exp10 <- exp10 - ev; } $else { exp10 <- exp10 + ev; }
+    }
+    $if (nd == 0) { $ret 0; }
+    $if (dropped == 1) {
+        bn_mul_small(x, 10, 1);
+        exp10 <- exp10 - 1;
+    }
+
+    $var: ptr q <- 0;
+    $var: int64 sticky <- 0;
+    $var: int64 t <- 0;
+    $if (exp10 >= 0) {
+        $var: int64 i <- 0;
+        $while (i < exp10) {
+            $if (bn_bitlen(x) > 1100) { $ret 9218868437227405312; }
+            bn_mul_small(x, 10, 0);
+            i <- i + 1;
+        }
+        $var: int64 n <- bn_bitlen(x);
+        $if (n > 1100) { $ret 9218868437227405312; }
+        $if (n > 64) {
+            sticky <- bn_low_nonzero(x, n - 64);
+            bn_shr(x, n - 64);
+            t <- n - 64;
+        }
+        q <- load_i64(x) | (load_i64(x + 8) <&s 32);
+        $ret fp_assemble(q, sticky, t);
+    }
+    $var: int64 k <- 0 - exp10;
+    $if (k > 700) { $ret 0; }
+    bn_zero(y);
+    store_i64(y, 1);
+    $var: int64 j <- 0;
+    $while (j < k) { bn_mul_small(y, 5, 0); j <- j + 1; }
+    $var: int64 sh <- 63 + bn_bitlen(y) - bn_bitlen(x);
+    $if (sh >= 0) { bn_shl(x, sh); } $else { bn_shl(y, 0 - sh); }
+    bn_copy(z, y);
+    bn_shl(z, 63);
+    $var: int64 b <- 63;
+    $while (b >= 0) {
+        $if (bn_cmp(x, z) >= 0) {
+            bn_sub(x, z);
+            q <- q | (1 <&s b);
+        }
+        bn_shr_one(z);
+        b <- b - 1;
+    }
+    $if (bn_is_zero(x) == 0) { sticky <- 1; }
+    $ret fp_assemble(q, sticky, 0 - sh - k);
+}
+# --- Double type support ---
+# A double is the IEEE bit pattern in a normal eight-byte slot; expression signedness code two marks it.
+# Function signature table (double flags): bit zero = result is double, bit n+1 = parameter n is double.
+# Table at st + 0x1F10000 (4096 entries of 72 bytes), entry count in state slot 344,
+# current function result flag in slot 336. Signatures are collected by a token pre-scan so that
+# calls placed before the callee's body still convert their arguments.
+$fn: dfn_add(ptr st, ptr name, int64 sig) -> void {
+    $var: int64 cnt <- sg(st, 344);
+    $if (cnt >= 4096) { die_msg("[ERR_BOOT_005] too many functions\n", 34); }
+    $var: ptr p <- st + 0x1F10000 + cnt * 72;
+    str_copy(p, name);
+    store_i64(p + 64, sig);
+    ss(st, 344, cnt + 1);
+}
+
+$fn: dfn_find(ptr st, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 344);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $var: ptr p <- st + 0x1F10000 + i * 72;
+        $if (str_eq(p, name) == 1) { $ret load_i64(p + 64); }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$fn: find_field_d(ptr st, int64 st_idx, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 104);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $var: ptr fp <- st + 0x24000 + i * 80;
+        $if (load_i64(fp + 0) == st_idx) {
+            $if (str_eq(fp + 16, name) == 1) { $ret load_i64(fp + 72); }
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$fn: tok_is_double_type(ptr st) -> int64 {
+    $if (tok_is(st, "double") == 1 || tok_is(st, "f64") == 1) { $ret 1; }
+    $ret 0;
+}
+
+# Scan one top-level function header and record its signature.
+$fn: prescan_fn(ptr st) -> void {
+    next_tok(st);
+    $if (sg(st, 32) == 58) { next_tok(st); }
+    $var: ptr nm <- st + 0x1B00;
+    str_copy(nm, tok_buf(st));
+    next_tok(st);
+    $if (sg(st, 32) != 40) { $ret; }
+    next_tok(st);
+    $var: int64 sig <- 0;
+    $var: int64 pcount <- 0;
+    $while (sg(st, 32) != 41 && sg(st, 32) != 0) {
+        $if (tok_is_double_type(st) == 1 && pcount < 6) { sig <- sig | (1 <&s (pcount + 1)); }
+        pcount <- pcount + 1;
+        next_tok(st);
+        next_tok(st);
+        $if (sg(st, 32) != 44) { $break; }
+        next_tok(st);
+    }
+    $if (sg(st, 32) == 41) { next_tok(st); }
+    $if (sg(st, 32) == 129) {
+        next_tok(st);
+        $if (tok_is_double_type(st) == 1) { sig <- sig | 1; }
+    }
+    $if (sig != 0) { dfn_add(st, nm, sig); }
+}
+
+# Walk the whole token stream once before compiling; the lexer is rewound afterwards.
+$fn: prescan_signatures(ptr st) -> void {
+    $var: ptr start <- sg(st, 0);
+    $var: int64 depth <- 0;
+    next_tok(st);
+    $while (sg(st, 32) != 0) {
+        $if (sg(st, 32) == 123) { depth <- depth + 1; next_tok(st); }
+        $else $if (sg(st, 32) == 125) { depth <- depth - 1; next_tok(st); }
+        $else $if (depth == 0 && tok_is(st, "$fn") == 1) { prescan_fn(st); }
+        $else { next_tok(st); }
+    }
+    ss(st, 0, start);
+    ss(st, 216, 0);
+}
+
+# Emit a word by name through both the machine code and the stream.
+$fn: fw(ptr st, ptr name) -> void {
+    d_sys(st, wt_id(name));
+}
+
+# Convert the value in the accumulator from its current type to the wanted one.
+$fn: f_coerce(ptr st, int64 want_d) -> void {
+    $var: int64 have_d <- 0;
+    $if (sg(st, 176) == 2) { have_d <- 1; }
+    $if (want_d == 1 && have_d == 0) { fw(st, "to_double"); }
+    $if (want_d == 0 && have_d == 1) { fw(st, "to_int"); }
+    $if (want_d == 1) { ss(st, 168, 64); ss(st, 176, 2); $ret; }
+    $if (have_d == 1) { ss(st, 168, 64); ss(st, 176, 1); }
+}
+
+# Left operand on the stack, right operand in the accumulator, at least one of them double.
+$fn: f_binary(ptr st, int64 op, int64 ls, int64 rs) -> void {
+    $if (op != 43 && op != 45 && op != 42 && op != 47 && op != 130 && op != 131 && op != 60 && op != 132 && op != 62 && op != 133) {
+        die_msg("[ERR_BOOT_002] operator not defined on double\n", 46);
+    }
+    $if (rs != 2) { fw(st, "to_double"); }
+    $if (ls != 2) { fw(st, "f_conv_top"); }
+    ss(st, 168, 64); ss(st, 176, 2);
+    $if (op == 43) { fw(st, "f_add"); $ret; }
+    $if (op == 45) { fw(st, "f_sub"); $ret; }
+    $if (op == 42) { fw(st, "f_mul"); $ret; }
+    $if (op == 47) { fw(st, "f_div"); $ret; }
+    ss(st, 168, 8); ss(st, 176, 0);
+    $if (op == 130) { fw(st, "f_eq"); $ret; }
+    $if (op == 131) { fw(st, "f_ne"); $ret; }
+    $if (op == 60) { fw(st, "f_lt"); $ret; }
+    $if (op == 132) { fw(st, "f_le"); $ret; }
+    $if (op == 62) { fw(st, "f_gt"); $ret; }
+    fw(st, "f_ge");
+}
+
+# Unary operator on a double in the accumulator.
+$fn: f_unary(ptr st, int64 op) -> void {
+    $if (op == 45) { fw(st, "f_neg"); ss(st, 168, 64); ss(st, 176, 2); $ret; }
+    die_msg("[ERR_BOOT_002] operator not defined on double\n", 46);
+}
+
+# Coercion of one call argument: sig is the callee signature, idx the argument position.
+$fn: f_coerce_arg(ptr st, int64 sig, int64 idx) -> void {
+    $var: int64 want <- 0;
+    $if (((sig >&s (idx + 1)) & 1) == 1) { want <- 1; }
+    f_coerce(st, want);
+}
+
+# Argument mode from the word signature: zero integer, one double, two raw bits.
+$fn: intrin_coerce_arg(ptr st, int64 fsig, int64 idx) -> void {
+    $var: int64 mode <- (fsig >&s (idx * 2)) & 3;
+    $if (mode == 2) { $ret; }
+    f_coerce(st, mode);
+}
+
+$fn: intrin_result_type(ptr st, int64 fsig) -> void {
+    ss(st, 168, 64); ss(st, 176, 1);
+    $if ((fsig & 256) != 0) { ss(st, 176, 2); }
+}
 # --- x86-64 Machine Code Emitter ---
 $fn: emit_u8(ptr st, int64 b) -> void {
     $var: int64 pos <- sg(st, 72);
@@ -1192,7 +1618,7 @@ $fn: emit_cast_width(ptr st, int64 w, int64 s) -> void {
 #  10 NEG 11 NOTB 12 LNOT 13 BIN 14 JZ 15 JNZ 16 JMP 17 LBL 18 BOOLIZE 19 ZERO
 #  20 ONE 21 STOREL 22 STOREFLD 23 RET 24 STORE8 25 STORE64 26 LD8 27 LD64
 #  28 EXIT 29 SYS 30 FNBEGIN 31 SPILL 32 FNEND 33 ENTRY 34 CMPJNE 35 CAST
-#  36 LD32 37 STORE32 38 PEND
+#  36 LD32 37 STORE32 38 PEND 39 FNADDR (name pool offset) 40 CALLPTR
 # ============================================================================
 $fn: sx32(int64 v) -> int64 {
     $if (v >= 2147483648) { $ret v - 4294967296; }
@@ -1260,6 +1686,15 @@ $fn: x_loadfld(ptr st, int64 foff) -> void {
 $fn: x_storefld(ptr st, int64 foff) -> void {
     emit_u8(st, 0x5B);
     emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x98); emit_u32(st, foff);
+}
+$fn: x_fnaddr(ptr st, ptr nm) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x05);
+    add_call_patch(st, sg(st, 72), nm);
+    emit_u32(st, 0);
+}
+$fn: x_callptr(ptr st) -> void {
+    emit_u8(st, 0x41); emit_u8(st, 0x5B);
+    emit_u8(st, 0x41); emit_u8(st, 0xFF); emit_u8(st, 0xD3);
 }
 $fn: x_neg(ptr st) -> void { emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xD8); }
 $fn: x_notb(ptr st) -> void { emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xD0); }
@@ -1398,16 +1833,23 @@ $fn: emit_op_tail(ptr st, int64 iid) -> void {
 # Parse `word(a, b, ...)`: all arguments but the last are pushed, then the word's instructions are emitted.
 $fn: parse_word(ptr st, int64 iid) -> void {
     $var: int64 n <- intrin_argc(iid);
+    $var: int64 fsig <- wt_fsig(iid);
     next_tok(st); expect_ch(st, 40);
     $var: int64 i <- 0;
     $while (i < n) {
         parse_expr(st);
-        $if (i < n - 1) { d_push(st); expect_ch(st, 44); }
+        intrin_coerce_arg(st, fsig, i);
+        $if (i < n - 1) {
+            d_push(st);
+            $if (sg(st, 32) != 44) { die_msg("[ERR_BOOT_002] word arg count\n", 30); }
+            next_tok(st);
+        }
         i <- i + 1;
     }
-    expect_ch(st, 41);
+    $if (sg(st, 32) != 41) { die_msg("[ERR_BOOT_002] word arg count\n", 30); }
+    next_tok(st);
     d_sys(st, iid);
-    ss(st, 168, 64); ss(st, 176, 1);
+    intrin_result_type(st, fsig);
 }
 # GENERATED by .dmp/.seed/.tools/words_spec.py -- do not edit. Word table: names, argument counts, levels, instruction bytes.
 $fn: wt_id(ptr tb) -> int64 {
@@ -2375,6 +2817,11 @@ $fn: d_call(ptr st, ptr nm) -> void {
     emit_u32(st, 0);
     vo(st, 9, vo_name(st, nm), 0);
 }
+$fn: d_fnaddr(ptr st, ptr nm) -> void {
+    x_fnaddr(st, nm);
+    vo(st, 39, vo_name(st, nm), 0);
+}
+$fn: d_callptr(ptr st) -> void { x_callptr(st); vo(st, 40, 0, 0); }
 $fn: d_neg(ptr st) -> void { x_neg(st); vo(st, 10, 0, 0); }
 $fn: d_notb(ptr st) -> void { x_notb(st); vo(st, 11, 0, 0); }
 $fn: d_lnot(ptr st) -> void { x_lnot(st); vo(st, 12, 0, 0); }
@@ -2528,6 +2975,8 @@ $fn: lower_vbf(ptr st) -> void {
         $else $if (op == 36) { emit_u8(st, 0x8B); emit_u8(st, 0x00); }
         $else $if (op == 37) { emit_u8(st, 0x5B); emit_u8(st, 0x89); emit_u8(st, 0x03); }
         $else $if (op == 38) { lv_resolve(st); }
+        $else $if (op == 39) { x_fnaddr(st, st + 0x1800000 + a); }
+        $else $if (op == 40) { x_callptr(st); }
         $else { die_msg("[ERR_BOOT_007] bad vbf op\n", 26); }
         i <- i + 1;
     }
@@ -2552,11 +3001,14 @@ $fn: emit_call_args_and_call(ptr st, ptr fn_name) -> void {
     str_copy(nm_save, fn_name);
     ss(st, 288, cd + 1);
     expect_ch(st, 40);
+    $var: int64 csig <- dfn_find(st, nm_save);
     $var: int64 argc <- 0;
     $while (sg(st, 32) != 41) {
         parse_expr(st);
+        f_coerce_arg(st, csig, argc);
         d_push(st);
         argc <- argc + 1;
+        $if (argc > 6) { die_msg("[ERR_BOOT_005] too many arguments\n", 34); }
         $if (sg(st, 32) != 44) { $break; }
         next_tok(st);
     }
@@ -2567,6 +3019,7 @@ $fn: emit_call_args_and_call(ptr st, ptr fn_name) -> void {
     ss(st, 288, cd);
     vbf_emit_op_assign(st, 0xC0, 0, argc, 0);
     ss(st, 168, 64); ss(st, 176, 1);
+    $if ((csig & 1) == 1) { ss(st, 176, 2); }
 }
 
 $fn: parse_primary(ptr st) -> void {
@@ -2574,6 +3027,11 @@ $fn: parse_primary(ptr st) -> void {
     $if (tk == 2) {
         d_const(st, sg(st, 40));
         ss(st, 168, 64); ss(st, 176, 1);
+        next_tok(st); $ret;
+    }
+    $if (tk == 4) {
+        d_const(st, sg(st, 40));
+        ss(st, 168, 64); ss(st, 176, 2);
         next_tok(st); $ret;
     }
     $if (tk == 3) {
@@ -2617,6 +3075,34 @@ $fn: parse_primary(ptr st) -> void {
         next_tok(st); expect_ch(st, 40); parse_expr(st);
         d_load(st, 64);
         expect_ch(st, 41); ss(st, 168, 64); ss(st, 176, 1); $ret;
+    }
+    $if (tok_is(st, "fn_addr") == 1) {
+        next_tok(st); expect_ch(st, 40);
+        $if (sg(st, 32) != 1) { die_msg("[ERR_BOOT_002] fn_addr name\n", 28); }
+        d_fnaddr(st, tok_buf(st));
+        next_tok(st); expect_ch(st, 41);
+        ss(st, 168, 64); ss(st, 176, 1); $ret;
+    }
+    $if (tok_is(st, "call_ptr") == 1 || tok_is(st, "call_ptr_double") == 1) {
+        $var: int64 is_d <- 0;
+        $if (tok_is(st, "call_ptr_double") == 1) { is_d <- 1; }
+        next_tok(st); expect_ch(st, 40);
+        $if (sg(st, 32) == 41) { die_msg("[ERR_BOOT_002] call_ptr target\n", 31); }
+        parse_expr(st); d_push(st);
+        $var: int64 pargc <- 0;
+        $while (sg(st, 32) == 44) {
+            next_tok(st);
+            parse_expr(st); d_push(st);
+            pargc <- pargc + 1;
+            $if (pargc > 6) { die_msg("[ERR_BOOT_005] too many arguments\n", 34); }
+        }
+        expect_ch(st, 41);
+        $var: int64 pj <- pargc;
+        $while (pj > 0) { pj <- pj - 1; d_poparg(st, pj); }
+        d_callptr(st);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $if (is_d == 1) { ss(st, 176, 2); }
+        $ret;
     }
     $var: int64 wid <- intrin_name_id(tok_buf(st));
     $if (wid != 0) { parse_word(st, wid); $ret; }
@@ -2693,6 +3179,7 @@ $fn: parse_primary(ptr st) -> void {
             $var: int64 argc <- 1;
             $while (sg(st, 32) != 41) {
                 parse_expr(st); d_push(st); argc <- argc + 1;
+                $if (argc > 6) { die_msg("[ERR_BOOT_005] too many arguments\n", 34); }
                 $if (sg(st, 32) != 44) { $break; }
                 next_tok(st);
             }
@@ -2713,7 +3200,9 @@ $fn: parse_primary(ptr st) -> void {
         $var: int64 foff <- find_field(st, st_idx, cls_buf(st));
         $if (foff < 0) { die_msg("[ERR_BOOT_004] field\n", 21); }
         d_loadfld(st, foff);
-        ss(st, 168, 64); ss(st, 176, 1); $ret;
+        ss(st, 168, 64); ss(st, 176, 1);
+        $if (find_field_d(st, st_idx, cls_buf(st)) == 1) { ss(st, 176, 2); }
+        $ret;
     }
 
     $var: int64 li <- find_local(st, nm_buf);
@@ -2733,6 +3222,14 @@ $fn: parse_primary(ptr st) -> void {
     die_msg("[ERR_BOOT_004] ident\n", 21);
 }
 
+# Right operand is in the accumulator, left on the stack; picks the double path when either side is double.
+$fn: bin_typed(ptr st, int64 op, int64 lw, int64 ls) -> void {
+    $var: int64 rs <- sg(st, 176);
+    $if (ls == 2 || rs == 2) { f_binary(st, op, ls, rs); $ret; }
+    d_bin(st, op, lw, ls);
+    ss(st, 168, lw); ss(st, 176, ls);
+}
+
 $fn: parse_postfix(ptr st) -> void {
     parse_primary(st);
     $while (tok_is(st, "as") == 1) {
@@ -2746,6 +3243,7 @@ $fn: parse_unary(ptr st) -> void {
     $var: int64 tk <- sg(st, 32);
     $if (tk == 45 || tk == 126 || tk == 33) {
         next_tok(st); parse_unary(st);
+        $if (sg(st, 176) == 2) { f_unary(st, tk); $ret; }
         $if (tk == 45) { d_neg(st); $ret; }
         $if (tk == 126) { d_notb(st); $ret; }
         d_lnot(st);
@@ -2761,8 +3259,7 @@ $fn: parse_mul(ptr st) -> void {
         $if (op != 42 && op != 47 && op != 140 && op != 37) { $ret; }
         $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
         d_push(st); next_tok(st); parse_unary(st);
-        d_bin(st, op, lw, ls);
-        ss(st, 168, lw); ss(st, 176, ls);
+        bin_typed(st, op, lw, ls);
     }
 }
 
@@ -2773,8 +3270,7 @@ $fn: parse_add(ptr st) -> void {
         $if (op != 43 && op != 45) { $ret; }
         $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
         d_push(st); next_tok(st); parse_mul(st);
-        d_bin(st, op, lw, ls);
-        ss(st, 168, lw); ss(st, 176, ls);
+        bin_typed(st, op, lw, ls);
     }
 }
 
@@ -2785,8 +3281,7 @@ $fn: parse_shift(ptr st) -> void {
         $if (op != 136 && op != 137 && op != 138 && op != 139) { $ret; }
         $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
         d_push(st); next_tok(st); parse_add(st);
-        d_bin(st, op, lw, ls);
-        ss(st, 168, lw); ss(st, 176, ls);
+        bin_typed(st, op, lw, ls);
     }
 }
 
@@ -2795,9 +3290,10 @@ $fn: parse_cmp(ptr st) -> void {
     $loop {
         $var: int64 op <- sg(st, 32);
         $if (op != 130 && op != 131 && op != 60 && op != 132 && op != 62 && op != 133) { $ret; }
+        $var: int64 cls <- sg(st, 176);
         d_push(st); next_tok(st); parse_shift(st);
-        d_bin(st, op, 0, 0);
-        ss(st, 168, 8); ss(st, 176, 0);
+        $if (cls == 2 || sg(st, 176) == 2) { f_binary(st, op, cls, sg(st, 176)); }
+        $else { d_bin(st, op, 0, 0); ss(st, 168, 8); ss(st, 176, 0); }
     }
 }
 
@@ -2806,8 +3302,7 @@ $fn: parse_bitand(ptr st) -> void {
     $while (sg(st, 32) == 38) {
         $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
         d_push(st); next_tok(st); parse_cmp(st);
-        d_bin(st, 38, lw, ls);
-        ss(st, 168, lw); ss(st, 176, ls);
+        bin_typed(st, 38, lw, ls);
     }
 }
 
@@ -2816,8 +3311,7 @@ $fn: parse_bitxor(ptr st) -> void {
     $while (sg(st, 32) == 94) {
         $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
         d_push(st); next_tok(st); parse_bitand(st);
-        d_bin(st, 94, lw, ls);
-        ss(st, 168, lw); ss(st, 176, ls);
+        bin_typed(st, 94, lw, ls);
     }
 }
 
@@ -2826,8 +3320,7 @@ $fn: parse_bitor(ptr st) -> void {
     $while (sg(st, 32) == 124) {
         $var: int64 lw <- sg(st, 168); $var: int64 ls <- sg(st, 176);
         d_push(st); next_tok(st); parse_bitxor(st);
-        d_bin(st, 124, lw, ls);
-        ss(st, 168, lw); ss(st, 176, ls);
+        bin_typed(st, 124, lw, ls);
     }
 }
 
@@ -3032,6 +3525,7 @@ $fn: parse_for_stmt(ptr st) -> void {
     parse_expr(st);
     $var: int64 li <- find_local(st, snm);
     $if (li < 0) { die_msg("[ERR_BOOT_004] for step\n", 24); }
+    f_coerce(st, load_i64(st + 0x30000 + li * 96 + 80) == 2);
     d_storel(st, load_i64(st + 0x30000 + li * 96 + 64));
     expect_ch(st, 41);
     emit_u8(st, 0xE9);
@@ -3057,6 +3551,8 @@ $fn: parse_stmt(ptr st) -> void {
         next_tok(st);
         $if (sg(st, 32) == 58) { next_tok(st); }
         parse_type(st);
+        $var: int64 want_d <- 0;
+        $if (sg(st, 192) == 2) { want_d <- 1; }
         $var: ptr nm_s <- st + 0x1700 + sg(st, 256) * 64;
         str_copy(nm_s, tok_buf(st));
         next_tok(st);
@@ -3070,13 +3566,13 @@ $fn: parse_stmt(ptr st) -> void {
         $var: int64 vid <- alloc_payload_idx(st);
         vbf_emit_op_assign(st, 0x84, vid, 0, 0);
         $if (sg(st, 32) == 128) {
-            next_tok(st); parse_expr(st); d_storel(st, roff);
+            next_tok(st); parse_expr(st); f_coerce(st, want_d); d_storel(st, roff);
         }
         expect_ch(st, 59); $ret;
     }
     $if (tok_is(st, "$ret") == 1) {
         next_tok(st);
-        $if (sg(st, 32) != 59) { parse_expr(st); }
+        $if (sg(st, 32) != 59) { parse_expr(st); f_coerce(st, sg(st, 336)); }
         d_ret(st);
         expect_ch(st, 59); $ret;
     }
@@ -3187,6 +3683,9 @@ $fn: parse_stmt(ptr st) -> void {
     }
 
     $if (intrin_name_id(tok_buf(st)) != 0) { parse_primary(st); expect_ch(st, 59); $ret; }
+    $if (tok_is(st, "call_ptr") == 1 || tok_is(st, "call_ptr_double") == 1 || tok_is(st, "fn_addr") == 1) {
+        parse_primary(st); expect_ch(st, 59); $ret;
+    }
 
     $var: ptr nm_s <- st + 0x1800 + sg(st, 256) * 64;
     str_copy(nm_s, tok_buf(st));
@@ -3202,6 +3701,7 @@ $fn: parse_stmt(ptr st) -> void {
         next_tok(st); parse_expr(st);
         $var: int64 li <- find_local(st, nm_s);
         $if (li < 0) { die_msg("[ERR_BOOT_004] assign\n", 22); }
+        f_coerce(st, load_i64(st + 0x30000 + li * 96 + 80) == 2);
         d_storel(st, load_i64(st + 0x30000 + li * 96 + 64));
         vbf_emit_op_assign(st, 0x84, li + 1, 0, 0);
         expect_ch(st, 59); $ret;
@@ -3227,6 +3727,7 @@ $fn: parse_stmt(ptr st) -> void {
             $var: int64 argc <- 1;
             $while (sg(st, 32) != 41) {
                 parse_expr(st); d_push(st); argc <- argc + 1;
+                $if (argc > 6) { die_msg("[ERR_BOOT_005] too many arguments\n", 34); }
                 $if (sg(st, 32) != 44) { $break; }
                 next_tok(st);
             }
@@ -3239,12 +3740,13 @@ $fn: parse_stmt(ptr st) -> void {
         $var: ptr mem_s <- st + 0x1900 + sg(st, 256) * 64;
         str_copy(mem_s, cls_buf(st));
         expect_ch(st, 128);
-        parse_expr(st); d_push(st);
         $var: int64 li <- find_local(st, nm_s);
         $if (li < 0) { die_msg("[ERR_BOOT_004] fassign\n", 23); }
         $var: ptr lp <- st + 0x30000 + li * 96;
         $var: int64 rbp_off <- load_i64(lp + 64);
         $var: int64 st_idx <- load_i64(lp + 88);
+        $var: int64 fld_d <- find_field_d(st, st_idx, mem_s);
+        parse_expr(st); f_coerce(st, fld_d); d_push(st);
         $if (str_eq(nm_s, "$cslf") == 1) { d_loadl(st, rbp_off); }
         $else { d_leal(st, rbp_off); }
         $var: int64 foff <- find_field(st, st_idx, mem_s);
@@ -3276,6 +3778,8 @@ $fn: parse_fn_decl(ptr st, int64 is_mtd, ptr cls_name) -> void {
     }
     vbf_begin_scope(st, 3, uid);
 
+    ss(st, 336, 0);
+    $if (is_mtd == 0) { ss(st, 336, dfn_find(st, tmp_buf(st)) & 1); }
     ss(st, 112, 0); ss(st, 120, 0); ss(st, 128, 0); ss(st, 144, 0); ss(st, 208, 0); ss(st, 512, 0);
     $var: int64 zi <- 0;
     $while (zi < 128) { store_i64(st + 0xE3800 + zi * 8, 0); zi <- zi + 1; }
@@ -3296,6 +3800,7 @@ $fn: parse_fn_decl(ptr st, int64 is_mtd, ptr cls_name) -> void {
     }
     expect_ch(st, 40);
     $while (sg(st, 32) != 41) {
+        $if (aidx >= 6) { die_msg("[ERR_BOOT_005] too many parameters\n", 35); }
         parse_type(st);
         $var: ptr pnm <- st + 0x1A00;
         str_copy(pnm, tok_buf(st));
@@ -3450,6 +3955,7 @@ $fn: write_vbf_out(ptr st) -> void {
     store_i64(hdr + 32, sg(st, 80));
     store_i64(hdr + 40, sg(st, 528));
     store_i64(hdr + 48, sg(st, 264));
+    store_u8(hdr + 56, sg(st, 320));
 
     $var: int64 fd <- $sys_open(sg(st, 560), 0x241, 0x1A4);
     $if (fd < 0) { die_msg("[ERR_BOOT_006] vbf open\n", 24); }
@@ -3477,6 +3983,7 @@ $fn: read_vbf_in(ptr st) -> void {
     $if (load_u8(buf + 0) != 86 || load_u8(buf + 1) != 66 || load_u8(buf + 2) != 70 || load_u8(buf + 3) != 49 || load_u32_le(buf + 4) != 2) {
         die_msg("[ERR_BOOT_007] bad vbf header\n", 30);
     }
+    $if (sg(st, 320) == 0) { ss(st, 320, load_u8(buf + 56)); }
     $var: int64 wc <- load_i64(buf + 8);
     $var: int64 sc <- load_i64(buf + 16);
     $var: int64 cc <- load_i64(buf + 24);
@@ -3573,6 +4080,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     store_u8(src + n, 0);
     ss(st, 0, src); ss(st, 8, src + n);
 
+    prescan_signatures(st);
     next_tok(st);
     compile_stream(st);
     $if (sg(st, 560) != 0) { write_vbf_out(st); }

@@ -19,6 +19,8 @@ $fn: parse_fn_decl(ptr st, int64 is_mtd, ptr cls_name) -> void {
     }
     vbf_begin_scope(st, 3, uid);
 
+    ss(st, 336, 0);
+    $if (is_mtd == 0) { ss(st, 336, dfn_find(st, tmp_buf(st)) & 1); }
     ss(st, 112, 0); ss(st, 120, 0); ss(st, 128, 0); ss(st, 144, 0); ss(st, 208, 0); ss(st, 512, 0);
     $var: int64 zi <- 0;
     $while (zi < 128) { store_i64(st + 0xE3800 + zi * 8, 0); zi <- zi + 1; }
@@ -39,6 +41,7 @@ $fn: parse_fn_decl(ptr st, int64 is_mtd, ptr cls_name) -> void {
     }
     expect_ch(st, 40);
     $while (sg(st, 32) != 41) {
+        $if (aidx >= 6) { die_msg("[ERR_BOOT_005] too many parameters\n", 35); }
         parse_type(st);
         $var: ptr pnm <- st + 0x1A00;
         str_copy(pnm, tok_buf(st));
@@ -193,6 +196,7 @@ $fn: write_vbf_out(ptr st) -> void {
     store_i64(hdr + 32, sg(st, 80));
     store_i64(hdr + 40, sg(st, 528));
     store_i64(hdr + 48, sg(st, 264));
+    store_u8(hdr + 56, sg(st, 320));
 
     $var: int64 fd <- $sys_open(sg(st, 560), 0x241, 0x1A4);
     $if (fd < 0) { die_msg("[ERR_BOOT_006] vbf open\n", 24); }
@@ -220,6 +224,7 @@ $fn: read_vbf_in(ptr st) -> void {
     $if (load_u8(buf + 0) != 86 || load_u8(buf + 1) != 66 || load_u8(buf + 2) != 70 || load_u8(buf + 3) != 49 || load_u32_le(buf + 4) != 2) {
         die_msg("[ERR_BOOT_007] bad vbf header\n", 30);
     }
+    $if (sg(st, 320) == 0) { ss(st, 320, load_u8(buf + 56)); }
     $var: int64 wc <- load_i64(buf + 8);
     $var: int64 sc <- load_i64(buf + 16);
     $var: int64 cc <- load_i64(buf + 24);
@@ -316,6 +321,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     store_u8(src + n, 0);
     ss(st, 0, src); ss(st, 8, src + n);
 
+    prescan_signatures(st);
     next_tok(st);
     compile_stream(st);
     $if (sg(st, 560) != 0) { write_vbf_out(st); }

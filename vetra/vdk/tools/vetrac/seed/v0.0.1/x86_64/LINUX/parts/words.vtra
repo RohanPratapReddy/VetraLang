@@ -43,14 +43,21 @@ $fn: emit_op_tail(ptr st, int64 iid) -> void {
 # Parse `word(a, b, ...)`: all arguments but the last are pushed, then the word's instructions are emitted.
 $fn: parse_word(ptr st, int64 iid) -> void {
     $var: int64 n <- intrin_argc(iid);
+    $var: int64 fsig <- wt_fsig(iid);
     next_tok(st); expect_ch(st, 40);
     $var: int64 i <- 0;
     $while (i < n) {
         parse_expr(st);
-        $if (i < n - 1) { d_push(st); expect_ch(st, 44); }
+        intrin_coerce_arg(st, fsig, i);
+        $if (i < n - 1) {
+            d_push(st);
+            $if (sg(st, 32) != 44) { die_msg("[ERR_BOOT_002] word arg count\n", 30); }
+            next_tok(st);
+        }
         i <- i + 1;
     }
-    expect_ch(st, 41);
+    $if (sg(st, 32) != 41) { die_msg("[ERR_BOOT_002] word arg count\n", 30); }
+    next_tok(st);
     d_sys(st, iid);
-    ss(st, 168, 64); ss(st, 176, 1);
+    intrin_result_type(st, fsig);
 }

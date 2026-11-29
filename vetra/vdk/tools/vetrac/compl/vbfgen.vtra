@@ -8,13 +8,14 @@ $lang: 6;
 #   223 + 0xFE ops, $start/$end + VbfFastIndex, and 0x81 trivia words.
 # ============================================================================
 
-$import: ./lex::{ CompileError };
+$import: ./lex::{ CompileError, TokenKind };
 $import: ../../../kernels/priority/registry::{ Phase0DunderRegistry, Phase0DunderEntry, DunderError };
 $import: ./parse::{
     ParsedUnit, ImportDecl, AliasKind, AliasDecl, DecoratorDecl,
-    ContainerMutOp, ContainerMutDecl
+    ContainerMutOp, ContainerMutDecl, FnDecl, FnBody, ExprNode, ExprKind, BodyStmt, StmtKind
 };
-$import: ./sema::{ SemaReport };
+$import: ./sema::{ SemaReport, ExprTy, FnSigEntry, conv_kind, call_form, is_double_name, name_hash };
+$import: ./isel_words::{ dword_id, dword_arg_kind, DWORD_ARG_INT, DWORD_ARG_DOUBLE };
 $import: ../../../vre/vlib/_base/crypto/vpi::{ Sha256Hasher };
 $import: ../vbf/vpi::{
     UvcfHeader, VbfSectionKind, VbfError,
@@ -176,6 +177,217 @@ $fn: vbf_is_forbidden_section(tag: uint16) -> bool {
     $ret tag == 33;
 }
 
+
+# ============================================================================
+# NUMERIC BODY WORDS: typed postfix operations for function bodies
+# ============================================================================
+# Extended operation numbers above the core range. Expressions are written in postfix order:
+# operands first, then the operation; implicit conversions are explicit operations placed
+# right after the operand they convert. Constants are followed by one raw word (the integer
+# value, or the IEEE bit pattern of a double). A call is followed by one raw word holding
+# the argument count.
+
+$const: uint16 VBF_OP_CONST_INT      <- 0x0100;
+$const: uint16 VBF_OP_CONST_DOUBLE   <- 0x0101;
+$const: uint16 VBF_OP_LOAD_VAR       <- 0x0102;
+$const: uint16 VBF_OP_STORE_VAR      <- 0x0103;
+$const: uint16 VBF_OP_LOAD_FIELD     <- 0x0104;
+$const: uint16 VBF_OP_STORE_FIELD    <- 0x0105;
+$const: uint16 VBF_OP_DECLARE        <- 0x0106;
+$const: uint16 VBF_OP_INT_BASE       <- 0x0110;   # add sub mul div mod and or xor shl shr rol ror eq ne lt le gt ge
+$const: uint16 VBF_OP_INT_NEG        <- 0x0122;
+$const: uint16 VBF_OP_INT_NOT        <- 0x0123;
+$const: uint16 VBF_OP_INT_LNOT       <- 0x0124;
+$const: uint16 VBF_OP_LOGIC_AND      <- 0x0125;
+$const: uint16 VBF_OP_LOGIC_OR       <- 0x0126;
+$const: uint16 VBF_OP_DOUBLE_BASE    <- 0x0130;   # add sub mul div, neg, eq ne lt le gt ge
+$const: uint16 VBF_OP_DOUBLE_NEG     <- 0x0134;
+$const: uint16 VBF_OP_DOUBLE_CMP     <- 0x0135;   # eq ne lt le gt ge in this order
+$const: uint16 VBF_OP_TO_DOUBLE      <- 0x013B;
+$const: uint16 VBF_OP_TO_INT         <- 0x013C;
+$const: uint16 VBF_OP_CALL           <- 0x0140;   # operand: function index
+$const: uint16 VBF_OP_CALL_WORD      <- 0x0141;   # operand: word number of the isel table
+$const: uint16 VBF_OP_FN_ADDR        <- 0x0142;   # operand: function index
+$const: uint16 VBF_OP_CALL_PTR       <- 0x0143;
+$const: uint16 VBF_OP_CALL_PTR_DOUBLE <- 0x0144;
+$const: uint16 VBF_OP_IF             <- 0x0150;
+$const: uint16 VBF_OP_ELSE           <- 0x0151;
+$const: uint16 VBF_OP_END_BLOCK      <- 0x0152;
+$const: uint16 VBF_OP_WHILE          <- 0x0153;
+$const: uint16 VBF_OP_BREAK          <- 0x0154;
+$const: uint16 VBF_OP_CONTINUE       <- 0x0155;
+
+$fn: _vbf_name_operand(name: str) -> uint32 {
+    $ret name_hash(name);
+}
+
+# Offset of an integer binary operator inside its block of numbers; sixty-four when not one.
+$fn: _vbf_int_offset(k: TokenKind) -> uint16 {
+    $if (k == TokenKind::TkPlus) { $ret 0; }
+    $if (k == TokenKind::TkMinus) { $ret 1; }
+    $if (k == TokenKind::TkStar) { $ret 2; }
+    $if (k == TokenKind::TkSlash || k == TokenKind::TkFDiv) { $ret 3; }
+    $if (k == TokenKind::TkMod) { $ret 4; }
+    $if (k == TokenKind::TkAmp) { $ret 5; }
+    $if (k == TokenKind::TkBar) { $ret 6; }
+    $if (k == TokenKind::TkCaret) { $ret 7; }
+    $if (k == TokenKind::TkShl) { $ret 8; }
+    $if (k == TokenKind::TkShr) { $ret 9; }
+    $if (k == TokenKind::TkRol) { $ret 10; }
+    $if (k == TokenKind::TkRor) { $ret 11; }
+    $if (k == TokenKind::TkEq) { $ret 12; }
+    $if (k == TokenKind::TkNe) { $ret 13; }
+    $if (k == TokenKind::TkLt) { $ret 14; }
+    $if (k == TokenKind::TkLe) { $ret 15; }
+    $if (k == TokenKind::TkGt) { $ret 16; }
+    $if (k == TokenKind::TkGe) { $ret 17; }
+    $ret 64;
+}
+
+$fn: _vbf_cmp_offset(k: TokenKind) -> uint16 {
+    $if (k == TokenKind::TkEq) { $ret 0; }
+    $if (k == TokenKind::TkNe) { $ret 1; }
+    $if (k == TokenKind::TkLt) { $ret 2; }
+    $if (k == TokenKind::TkLe) { $ret 3; }
+    $if (k == TokenKind::TkGt) { $ret 4; }
+    $ret 5;
+}
+
+$fn: _vbf_emit_conv(have: ExprTy, want: ExprTy, words: &mut $list[uint64]) -> void {
+    $var: uint8 k <- conv_kind(have, want);
+    $if (k == 1) { words.push(vbf_pack_core_op(VBF_OP_TO_DOUBLE, 0)); }
+    $if (k == 2) { words.push(vbf_pack_core_op(VBF_OP_TO_INT, 0)); }
+}
+
+$fn: _vbf_fn_index(sigs: &$list[FnSigEntry], name: str) -> uint32 {
+    $var: uint64 i <- 0;
+    $while (i < sigs.len()) {
+        $if (sigs[i].name == name) { $ret i as uint32; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$fn: _vbf_emit_expr(body: &FnBody, tys: &$list[ExprTy], sigs: &$list[FnSigEntry], idx: uint32, words: &mut $list[uint64]) -> void {
+    $var: ExprNode n <- body.nodes[idx as uint64];
+    $if (n.kind == ExprKind::IntLit) {
+        words.push(vbf_pack_core_op(VBF_OP_CONST_INT, 0));
+        words.push(n.ival as uint64);
+    } $else $if (n.kind == ExprKind::FloatLit) {
+        words.push(vbf_pack_core_op(VBF_OP_CONST_DOUBLE, 0));
+        words.push(n.bits);
+    } $else $if (n.kind == ExprKind::Ident) {
+        words.push(vbf_pack_core_op(VBF_OP_LOAD_VAR, _vbf_name_operand(n.text)));
+    } $else $if (n.kind == ExprKind::Field) {
+        words.push(vbf_pack_core_op(VBF_OP_LOAD_FIELD, _vbf_name_operand(n.text)));
+    } $else $if (n.kind == ExprKind::Unary) {
+        _vbf_emit_expr(body, tys, sigs, n.lhs, words);
+        $if (n.op == TokenKind::TkMinus) {
+            $if (tys[n.lhs as uint64] == ExprTy::Dbl) { words.push(vbf_pack_core_op(VBF_OP_DOUBLE_NEG, 0)); }
+            $else { words.push(vbf_pack_core_op(VBF_OP_INT_NEG, 0)); }
+        } $else $if (n.op == TokenKind::TkTilde) { words.push(vbf_pack_core_op(VBF_OP_INT_NOT, 0)); }
+        $else { words.push(vbf_pack_core_op(VBF_OP_INT_LNOT, 0)); }
+    } $else $if (n.kind == ExprKind::Binary) {
+        $var: ExprTy lt <- tys[n.lhs as uint64];
+        $var: ExprTy rt <- tys[n.rhs as uint64];
+        $var: bool dbl <- (lt == ExprTy::Dbl || rt == ExprTy::Dbl) && n.op != TokenKind::TkAnd && n.op != TokenKind::TkOr;
+        _vbf_emit_expr(body, tys, sigs, n.lhs, words);
+        $if (dbl) { _vbf_emit_conv(lt, ExprTy::Dbl, words); }
+        _vbf_emit_expr(body, tys, sigs, n.rhs, words);
+        $if (dbl) { _vbf_emit_conv(rt, ExprTy::Dbl, words); }
+        $if (n.op == TokenKind::TkAnd) { words.push(vbf_pack_core_op(VBF_OP_LOGIC_AND, 0)); }
+        $else $if (n.op == TokenKind::TkOr) { words.push(vbf_pack_core_op(VBF_OP_LOGIC_OR, 0)); }
+        $else $if (dbl && _vbf_int_offset(n.op) < 4) {
+            words.push(vbf_pack_core_op(VBF_OP_DOUBLE_BASE + _vbf_int_offset(n.op), 0));
+        } $else $if (dbl) {
+            words.push(vbf_pack_core_op(VBF_OP_DOUBLE_CMP + _vbf_cmp_offset(n.op), 0));
+        } $else {
+            words.push(vbf_pack_core_op(VBF_OP_INT_BASE + _vbf_int_offset(n.op), 0));
+        }
+    } $else {
+        _vbf_emit_call(body, tys, sigs, n, words);
+    }
+}
+
+$fn: _vbf_emit_call(body: &FnBody, tys: &$list[ExprTy], sigs: &$list[FnSigEntry], n: ExprNode, words: &mut $list[uint64]) -> void {
+    $var: uint8 form <- call_form(n.text);
+    $var: uint32 argc <- n.args.len() as uint32;
+    $if (form == 1) {
+        words.push(vbf_pack_core_op(VBF_OP_FN_ADDR, _vbf_fn_index(sigs, body.nodes[n.args[0] as uint64].text)));
+        $ret;
+    }
+    $var: uint32 wid <- 0;
+    $var: uint32 sig <- 0;
+    $if (form == 0) {
+        wid <- dword_id(n.text);
+        $if (wid == 0) { sig <- sigs[_vbf_fn_index(sigs, n.text) as uint64].sig; }
+    }
+    $var: uint64 ai <- 0;
+    $while (ai < n.args.len()) {
+        $var: uint32 an <- n.args[ai];
+        _vbf_emit_expr(body, tys, sigs, an, words);
+        $if (form == 0 && wid != 0) {
+            $var: uint32 kind <- dword_arg_kind(wid, ai as uint32);
+            $if (kind == DWORD_ARG_INT) { _vbf_emit_conv(tys[an as uint64], ExprTy::Int, words); }
+            $else $if (kind == DWORD_ARG_DOUBLE) { _vbf_emit_conv(tys[an as uint64], ExprTy::Dbl, words); }
+        } $else $if (form == 0) {
+            $var: ExprTy want <- ExprTy::Int;
+            $if (((sig >> ((ai as uint32) + 1)) & 1) == 1) { want <- ExprTy::Dbl; }
+            _vbf_emit_conv(tys[an as uint64], want, words);
+        }
+        ai <- ai + 1;
+    }
+    $if (form == 2) { words.push(vbf_pack_core_op(VBF_OP_CALL_PTR, argc)); }
+    $else $if (form == 3) { words.push(vbf_pack_core_op(VBF_OP_CALL_PTR_DOUBLE, argc)); }
+    $else $if (wid != 0) { words.push(vbf_pack_core_op(VBF_OP_CALL_WORD, wid)); }
+    $else { words.push(vbf_pack_core_op(VBF_OP_CALL, _vbf_fn_index(sigs, n.text))); }
+    words.push(argc as uint64);
+}
+
+# Statements of one function body; the destination type of a store decides the conversion.
+$fn: _vbf_emit_body(f: FnDecl, body: &FnBody, tys: &$list[ExprTy], sigs: &$list[FnSigEntry], words: &mut $list[uint64]) -> void {
+    $var: uint64 si <- 0;
+    $while (si < body.stmts.len()) {
+        $var: BodyStmt st <- body.stmts[si];
+        $if (st.kind == StmtKind::VarDecl) {
+            words.push(vbf_pack_core_op(VBF_OP_DECLARE, _vbf_name_operand(st.name)));
+            $if (st.has_expr) {
+                _vbf_emit_expr(body, tys, sigs, st.expr, words);
+                $var: ExprTy dt <- ExprTy::Int;
+                $if (is_double_name(st.type_name)) { dt <- ExprTy::Dbl; }
+                _vbf_emit_conv(tys[st.expr as uint64], dt, words);
+                words.push(vbf_pack_core_op(VBF_OP_STORE_VAR, _vbf_name_operand(st.name)));
+            }
+        } $else $if (st.kind == StmtKind::Assign) {
+            _vbf_emit_expr(body, tys, sigs, st.expr, words);
+            _vbf_emit_conv(tys[st.expr as uint64], tys[st.target as uint64], words);
+            $var: ExprNode tn <- body.nodes[st.target as uint64];
+            $if (tn.kind == ExprKind::Field) { words.push(vbf_pack_core_op(VBF_OP_STORE_FIELD, _vbf_name_operand(tn.text))); }
+            $else { words.push(vbf_pack_core_op(VBF_OP_STORE_VAR, _vbf_name_operand(tn.text))); }
+        } $else $if (st.kind == StmtKind::Ret) {
+            $if (st.has_expr) {
+                _vbf_emit_expr(body, tys, sigs, st.expr, words);
+                $var: ExprTy rt <- ExprTy::Int;
+                $if (is_double_name(f.ret_ty.name)) { rt <- ExprTy::Dbl; }
+                _vbf_emit_conv(tys[st.expr as uint64], rt, words);
+            }
+            words.push(vbf_pack_core_op(0x000F, 0));
+        } $else $if (st.kind == StmtKind::ExprStmt) {
+            _vbf_emit_expr(body, tys, sigs, st.expr, words);
+        } $else $if (st.kind == StmtKind::IfBegin) {
+            _vbf_emit_expr(body, tys, sigs, st.expr, words);
+            words.push(vbf_pack_core_op(VBF_OP_IF, 0));
+        } $else $if (st.kind == StmtKind::WhileBegin) {
+            words.push(vbf_pack_core_op(VBF_OP_WHILE, 0));
+            _vbf_emit_expr(body, tys, sigs, st.expr, words);
+        } $else $if (st.kind == StmtKind::ElseMark) { words.push(vbf_pack_core_op(VBF_OP_ELSE, 0)); }
+        $else $if (st.kind == StmtKind::BlockEnd) { words.push(vbf_pack_core_op(VBF_OP_END_BLOCK, 0)); }
+        $else $if (st.kind == StmtKind::Break) { words.push(vbf_pack_core_op(VBF_OP_BREAK, 0)); }
+        $else $if (st.kind == StmtKind::Continue) { words.push(vbf_pack_core_op(VBF_OP_CONTINUE, 0)); }
+        si <- si + 1;
+    }
+}
+
 $impl: VbfBytecodeGenerator {
     $fn: new(mode: VbfEmitMode) -> VbfBytecodeGenerator {
         $ret VbfBytecodeGenerator {
@@ -303,6 +515,9 @@ $impl: VbfBytecodeGenerator {
                 _push_u32_le(&mut macx_bytes, fn_uid);
                 _push_u32_le(&mut macx_bytes, dap.order_idx);
                 _push_u32_le(&mut macx_bytes, 0x890A);
+            }
+            $if (fi < sema.bodies.len() && fi < unit.bodies.len()) {
+                _vbf_emit_body(unit.functions[fi], &unit.bodies[fi], &sema.bodies[fi].nodes, &sema.fn_sigs, &mut words);
             }
             # Extended 0xFE op marker + Ret op (0x000F)
             words.push(vbf_pack_core_op(0x00FE, fn_uid));
