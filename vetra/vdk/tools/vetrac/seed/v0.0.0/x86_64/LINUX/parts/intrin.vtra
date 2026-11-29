@@ -1,0 +1,93 @@
+# Stage glue over the generated word table (wtab): level gate, argument registers, emission.
+$fn: hexval(int64 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $ret c - 87;
+}
+
+$fn: emit_hex(ptr st, ptr s) -> void {
+    $var: int64 i <- 0;
+    $while (load_u8(s + i) != 0) {
+        $var: int64 c <- load_u8(s + i);
+        $if (c == 32) { i <- i + 1; } $else {
+            emit_u8(st, hexval(c) * 16 + hexval(load_u8(s + i + 1)));
+            i <- i + 2;
+        }
+    }
+}
+
+$fn: need_cpu(ptr st, int64 lvl) -> void {
+    $if (lvl == 2) { die_at(st, "[ERR_BOOT_008] needs --cpu=v2\n", 30); }
+    $if (lvl == 3) { die_at(st, "[ERR_BOOT_008] needs --cpu=v3\n", 30); }
+    $if (lvl == 4) { die_at(st, "[ERR_BOOT_008] needs --cpu=v4\n", 30); }
+    die_at(st, "[ERR_BOOT_008] needs --cpu=vx\n", 30);
+}
+
+$fn: intrin_name_id(ptr tb) -> int64 { $ret wt_id(tb); }
+$fn: intrin_argc(int64 iid) -> int64 { $ret wt_argc(iid); }
+
+$fn: emit_args_regs(ptr st, int64 n) -> void {
+    $if (n == 0) { $ret; }
+    $if (n == 1) { emit_hex(st, "4889c7"); $ret; }
+    $if (n == 2) { emit_hex(st, "4889c6 5f"); $ret; }
+    emit_hex(st, "4889c2 5e 5f");
+}
+
+$fn: emit_op_tail(ptr st, int64 iid) -> void {
+    $var: int64 lvl <- sg(st, 320);
+    $if (lvl < 1) { lvl <- 1; }
+    $if (wt_min(iid) > lvl) { need_cpu(st, wt_min(iid)); }
+    emit_args_regs(st, wt_argc(iid));
+    wt_emit(st, iid, lvl);
+}
+
+# Result type of a direct word: 64-bit signed, except where noted.
+$fn: intrin_generic_gen(ptr st, int64 iid, int64 args) -> void {
+    $var: int64 n <- intrin_argc(iid);
+    $var: int64 cur <- args;
+    $var: int64 i <- 0;
+    $var: int64 fsig <- wt_fsig(iid);
+    $while (i < n) {
+        gen_expr(st, cur);
+        intrin_coerce_arg(st, fsig, i);
+        $if (i < n - 1) { emit_u8(st, 0x50); }
+        cur <- ast_get(st, cur, 40);
+        i <- i + 1;
+    }
+    emit_op_tail(st, iid);
+    intrin_result_type(st, fsig);
+}
+
+$fn: intrin_generic_lower(ptr st, int64 iid, int64 args) -> void {
+    $var: int64 n <- intrin_argc(iid);
+    $var: int64 cur <- args;
+    $var: int64 i <- 0;
+    $var: int64 fsig <- wt_fsig(iid);
+    $while (i < n) {
+        lower_expr(st, cur);
+        intrin_coerce_arg(st, fsig, i);
+        $if (i < n - 1) { bc_put(st, 7, 0, 0); }
+        cur <- ast_get(st, cur, 40);
+        i <- i + 1;
+    }
+    bc_put(st, 29, iid, 0);
+    intrin_result_type(st, fsig);
+}
+
+$fn: intrin_count_args(ptr st, int64 args) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 cur <- args;
+    $while (cur != -1) { n <- n + 1; cur <- ast_get(st, cur, 40); }
+    $ret n;
+}
+
+# Argument mode from the word signature: 0 integer, 1 double, 2 raw bits.
+$fn: intrin_coerce_arg(ptr st, int64 fsig, int64 idx) -> void {
+    $var: int64 mode <- (fsig >&s (idx * 2)) & 3;
+    $if (mode == 2) { $ret; }
+    f_coerce(st, mode);
+}
+
+$fn: intrin_result_type(ptr st, int64 fsig) -> void {
+    ss(st, 168, 64); ss(st, 176, 1);
+    $if ((fsig & 256) != 0) { ss(st, 176, 2); }
+}

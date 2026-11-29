@@ -1,0 +1,169 @@
+# --- Symbol / Struct / Field / Local / Label Tables ---
+$fn: add_fn(ptr st, ptr name, int64 off) -> int64 {
+    $var: int64 cnt <- sg(st, 88);
+    $if (cnt >= 4096) { die_at(st, "[ERR_BOOT_005] too many functions\n", 34); }
+    $var: ptr p <- st + 0x100000 + cnt * 80;
+    str_copy(p, name);
+    store_i64(p + 64, off);
+    store_i64(p + 72, 0);
+    ss(st, 88, cnt + 1);
+    $ret cnt;
+}
+
+$fn: find_fn(ptr st, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 88);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $if (str_eq(st + 0x100000 + i * 80, name) == 1) {
+            $ret i;
+        }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+
+$fn: add_struct(ptr st, ptr name, int64 is_cls) -> int64 {
+    $var: int64 cnt <- sg(st, 96);
+    $if (cnt >= 64) { die_at(st, "[ERR_BOOT_005] too many structs\n", 32); }
+    $var: ptr p <- st + 0x20000 + cnt * 80;
+    str_copy(p, name);
+    store_i64(p + 64, 0);
+    store_i64(p + 72, is_cls);
+    ss(st, 96, cnt + 1);
+    $ret cnt;
+}
+
+$fn: find_struct(ptr st, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 96);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $if (str_eq(st + 0x20000 + i * 80, name) == 1) {
+            $ret i;
+        }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+
+$fn: add_field(ptr st, int64 st_idx, ptr name) -> int64 {
+    $var: ptr sp <- st + 0x20000 + st_idx * 80;
+    $var: int64 fc <- load_i64(sp + 64);
+    $var: int64 foff <- fc * 8;
+    store_i64(sp + 64, fc + 1);
+    $var: int64 cnt <- sg(st, 104);
+    $if (cnt >= 512) { die_at(st, "[ERR_BOOT_005] too many fields\n", 31); }
+    $var: ptr fp <- st + 0x24000 + cnt * 80;
+    store_i64(fp + 0, st_idx);
+    store_i64(fp + 8, foff);
+    str_copy(fp + 16, name);
+    store_i64(fp + 72, 0);
+    $if (sg(st, 192) == 2) { store_i64(fp + 72, 1); }
+    ss(st, 104, cnt + 1);
+    $ret foff;
+}
+
+$fn: find_field(ptr st, int64 st_idx, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 104);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $var: ptr fp <- st + 0x24000 + i * 80;
+        $if (load_i64(fp + 0) == st_idx) {
+            $if (str_eq(fp + 16, name) == 1) {
+                $ret load_i64(fp + 8);
+            }
+        }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+
+$fn: add_local(ptr st, ptr name, int64 slots, int64 w, int64 s) -> int64 {
+    $var: int64 cur_slots <- sg(st, 120) + slots;
+    ss(st, 120, cur_slots);
+    $var: int64 rbp_off <- 0 - cur_slots * 8;
+    $var: int64 cnt <- sg(st, 112);
+    $if (cnt >= 256) { die_at(st, "[ERR_BOOT_005] too many locals in function\n", 43); }
+    $var: ptr lp <- st + 0x30000 + cnt * 96;
+    str_copy(lp, name);
+    store_i64(lp + 64, rbp_off);
+    store_i64(lp + 72, w);
+    store_i64(lp + 80, s);
+    store_i64(lp + 88, sg(st, 200));
+    ss(st, 112, cnt + 1);
+    $ret rbp_off;
+}
+
+$fn: find_local(ptr st, ptr name) -> int64 {
+    $var: int64 i <- sg(st, 112) - 1;
+    $while (i >= 0) {
+        $if (str_eq(st + 0x30000 + i * 96, name) == 1) {
+            $ret i;
+        }
+        i <- i - 1;
+    }
+    $ret -1;
+}
+
+$fn: get_or_add_label(ptr st, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 128);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $if (str_eq(st + 0x38000 + i * 72, name) == 1) {
+            $ret i;
+        }
+        i <- i + 1;
+    }
+    $if (cnt >= 128) { die_at(st, "[ERR_BOOT_005] too many labels in function\n", 43); }
+    $var: ptr lp <- st + 0x38000 + cnt * 72;
+    str_copy(lp, name);
+    store_i64(lp + 64, -1);
+    ss(st, 128, cnt + 1);
+    $ret cnt;
+}
+
+$fn: add_call_patch(ptr st, int64 off, ptr name) -> void {
+    $var: int64 cnt <- sg(st, 136);
+    $if (cnt >= 8192) { die_at(st, "[ERR_BOOT_005] too many call sites\n", 35); }
+    $var: ptr cp <- st + 0x150000 + cnt * 72;
+    store_i64(cp + 0, off);
+    str_copy(cp + 8, name);
+    ss(st, 136, cnt + 1);
+}
+
+$fn: add_lbl_patch(ptr st, int64 off, int64 lbl_idx) -> void {
+    $var: int64 cnt <- sg(st, 144);
+    $if (cnt >= 1024) { die_at(st, "[ERR_BOOT_005] too many label jumps\n", 36); }
+    $var: ptr lp <- st + 0x90000 + cnt * 16;
+    store_i64(lp + 0, off);
+    store_i64(lp + 8, lbl_idx);
+    ss(st, 144, cnt + 1);
+}
+
+$fn: add_str_patch(ptr st, int64 code_off, int64 ro_off) -> void {
+    $var: int64 cnt <- sg(st, 152);
+    $if (cnt >= 8192) { die_at(st, "[ERR_BOOT_005] too many string references\n", 42); }
+    $var: ptr sp <- st + 0x1E0000 + cnt * 16;
+    store_i64(sp + 0, code_off);
+    store_i64(sp + 8, ro_off);
+    ss(st, 152, cnt + 1);
+}
+
+$fn: mangle_method(ptr st, ptr cls, ptr mtd) -> void {
+    $var: ptr dst <- tmp_buf(st);
+    $var: int64 i <- 0;
+    $while (load_u8(cls + i) != 0) {
+        store_u8(dst + i, load_u8(cls + i));
+        i <- i + 1;
+    }
+    store_u8(dst + i, 95);
+    i <- i + 1;
+    store_u8(dst + i, 95);
+    i <- i + 1;
+    $var: int64 j <- 0;
+    $while (load_u8(mtd + j) != 0) {
+        store_u8(dst + i, load_u8(mtd + j));
+        i <- i + 1;
+        j <- j + 1;
+    }
+    store_u8(dst + i, 0);
+}

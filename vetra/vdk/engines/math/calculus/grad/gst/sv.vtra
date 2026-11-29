@@ -1,0 +1,752 @@
+$lang: 6;
+# ============================================================================
+# GST SERVICE (§9-§11, §13): interprocedural summaries and SCC fixed point, class and $ppl synthesis,
+# gradient-continuity verification (E6001 / E6002 / E6003), query-cached async service, epoch-based
+# reclamation, builder / planner / emitter objects, lifecycle driver.
+# Location: vetra/vdk/engines/math/calculus/grad/gst/sv.vtra
+# ============================================================================
+
+$import: ./ty::{
+    GstDiffKind, GstConfig, GstStats, GstError, GstFault, GstLifecycle, GradMode, GradPlan, FunctionGradSummary,
+    ClassGradSummary, LoopCheckpointPolicy, GST_NONE_U32
+};
+$import: ./dp::{ AstArena, AstFunction, AstNode, ExprDag, GradientTree, EpochClock, GradEmitter, AF_STOP_GRAD, ORIGIN_PARAM, ORIGIN_INPUT };
+$import: ./tr::{ GradShadowTree, gst_classify };
+$import: ./mt::{ MatchEnv, GstRuleAutomaton, UserRuleTable, build_fusion_table, gst_match };
+$import: ./tx::{ EvalEnv, Tok, parse_eval_text, gst_lex, token_hash };
+$import: ./pn::{ Activity, BitSet, PlanOptions, gst_activity, gst_plan };
+$import: ./em::{ GradProgram, KernelCache, JitKernelTable, lower_plan, emit_bytecode, emit_vir, emit_fused_kernels };
+
+# ---------------------------------------------------------------------------
+# dependency matrices: which inputs each node depends on (bit per input, region-dense)
+# ---------------------------------------------------------------------------
+$struct: DepMatrix {
+    uint32        n_in;
+    uint32        words_per_node;
+    $list[uint64] bits;
+}
+
+$impl: DepMatrix {
+    $fn: new(n_nodes: uint32, n_in: uint32) -> DepMatrix {
+        $var: uint32 w <- (n_in + 63) / 64;
+        $if (w == 0) { w <- 1; }
+        $var: $list[uint64] b <- [];
+        $var: uint64 i <- 0;
+        $var: uint64 total <- (n_nodes as uint64) * (w as uint64);
+        $while (i < total) { b.push(0); i <- i + 1; }
+        $ret DepMatrix { n_in: n_in, words_per_node: w, bits: b };
+    }
+
+    $mtd: set(node: uint32, input: uint32) -> void {
+        $var: uint64 k <- (node as uint64) * ($cslf.words_per_node as uint64) + ((input / 64) as uint64);
+        $cslf.bits[k] <- $cslf.bits[k] | (1 << ((input % 64) as uint64));
+    }
+
+    $mtd: get(node: uint32, input: uint32) -> bool {
+        $var: uint64 k <- (node as uint64) * ($cslf.words_per_node as uint64) + ((input / 64) as uint64);
+        $ret (($cslf.bits[k] >> ((input % 64) as uint64)) & 1) == 1;
+    }
+
+    $mtd: or_into(dst: uint32, src: uint32) -> void {
+        $var: uint32 w <- 0;
+        $while (w < $cslf.words_per_node) {
+            $var: uint64 d <- (dst as uint64) * ($cslf.words_per_node as uint64) + (w as uint64);
+            $var: uint64 s <- (src as uint64) * ($cslf.words_per_node as uint64) + (w as uint64);
+            $cslf.bits[d] <- $cslf.bits[d] | $cslf.bits[s];
+            w <- w + 1;
+        }
+    }
+}
+
+# callee summaries visible to a function while it is summarised
+$struct: SummaryTable {
+    $list[FunctionGradSummary] items;
+}
+
+$impl: SummaryTable {
+    $fn: new() -> SummaryTable { $ret SummaryTable { items: [] }; }
+
+    $mtd: find(def_id: uint64) -> Option[FunctionGradSummary] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) { $if ($cslf.items[i].def_id == def_id) { $ret Option[FunctionGradSummary]::Some($cslf.items[i]); } i <- i + 1; }
+        $ret Option[FunctionGradSummary]::None;
+    }
+
+    $mtd: put(s: FunctionGradSummary) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) { $if ($cslf.items[i].def_id == s.def_id) { $cslf.items[i] <- s; $ret; } i <- i + 1; }
+        $cslf.items.push(s);
+    }
+}
+
+# 9: summary of one function from its GST, callee summaries and activity
+$fn: build_function_summary(tree: &GradShadowTree, act: &Activity, f: AstFunction, arena: &AstArena, callees: &SummaryTable, n_in_params: uint32) -> FunctionGradSummary {
+    $var: uint32 n_in <- f.input_nodes.len() as uint32;
+    $var: DepMatrix dm <- DepMatrix::new(tree.region_nodes, n_in + n_in_params);
+    # leaves: input j depends on itself; param leaves are appended after the declared inputs
+    $var: $list[uint32] touched <- [];
+    $var: uint32 r <- 0;
+    $while (r < tree.region_nodes) {
+        $if (tree.n_child[r as uint64] == 0 && tree.hot[r as uint64].diff_kind != 0) {
+            $var: uint64 j <- 0;
+            $while (j < f.input_nodes.len()) {
+                $if (tree.ast_of[r as uint64] == f.input_nodes[j]) { dm.set(r, j as uint32); }
+                j <- j + 1;
+            }
+            $var: uint32 ps <- tree.param_slot[r as uint64];
+            $if (ps != GST_NONE_U32) {
+                $var: bool seen <- false;
+                $var: uint64 t <- 0;
+                $while (t < touched.len()) { $if (touched[t] == ps) { seen <- true; } t <- t + 1; }
+                $if (!seen) { touched.push(ps); }
+            }
+        } $else {
+            # a user call depends on exactly the arguments its callee's outputs depend on; any other node on all children
+            $var: AstNode an <- arena.node(tree.ast_of[r as uint64]);
+            $var: bool refined <- false;
+            $var: FunctionGradSummary cal <- FunctionGradSummary { def_id: 0, n_in: 0, n_out: 0, out_depends_on_in: [], param_slots_touched: [], differentiable: 0, recursive: 0, plan_handle_hash: 0, residual_bytes: 0 };
+            $if (an.callee_def != 0) {
+                $var: Option[FunctionGradSummary] cs <- callees.find(an.callee_def as uint64);
+                $match: cs {
+                    Option[FunctionGradSummary]::Some(sv) => { cal <- sv; refined <- true; },
+                    Option[FunctionGradSummary]::None => {}
+                }
+            }
+            $var: uint32 k <- 0;
+            $while (k < tree.n_child[r as uint64] as uint32) {
+                $var: bool dep <- true;
+                $if (refined) {
+                    dep <- false;
+                    $var: uint32 o <- 0;
+                    $while (o < cal.n_out) {
+                        $if (k < cal.n_in && cal.out_depends_on_in[(o * cal.n_in + k) as uint64] == 1) { dep <- true; }
+                        o <- o + 1;
+                    }
+                }
+                $if (dep) { dm.or_into(r, tree.child(r, k)); }
+                k <- k + 1;
+            }
+        }
+        r <- r + 1;
+    }
+    $var: $list[uint8] mat <- [];
+    $var: uint64 oi <- 0;
+    $var: uint32 n_out <- tree.outputs.len() as uint32;
+    $while (oi < tree.outputs.len()) {
+        $var: uint32 j2 <- 0;
+        $while (j2 < n_in) {
+            $if (dm.get(tree.outputs[oi], j2)) { mat.push(1); } $else { mat.push(0); }
+            j2 <- j2 + 1;
+        }
+        oi <- oi + 1;
+    }
+    $var: uint8 differentiable <- 0;
+    $var: uint32 q <- 0;
+    $while (q < tree.region_nodes) { $if (act.active.get(q)) { differentiable <- 1; } q <- q + 1; }
+    $ret FunctionGradSummary {
+        def_id: f.def_id, n_in: n_in, n_out: n_out, out_depends_on_in: mat, param_slots_touched: touched,
+        differentiable: differentiable, recursive: 0, plan_handle_hash: 0, residual_bytes: 0
+    };
+}
+
+# ---------------------------------------------------------------------------
+# SCC order (Tarjan, iterative): callees before callers; members of one SCC are summarised to a fixed point
+# ---------------------------------------------------------------------------
+$fn: callee_list(arena: &AstArena, f: AstFunction) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: $list[uint32] stack <- [f.body_root];
+    $var: $list[uint8] seen <- [];
+    $var: uint64 i <- 0;
+    $while (i < arena.nodes.len()) { seen.push(0); i <- i + 1; }
+    $while (stack.len() > 0) {
+        $var: uint32 n <- stack.pop();
+        $if (seen[n as uint64] == 1) { $continue; }
+        seen[n as uint64] <- 1;
+        $var: AstNode node <- arena.node(n);
+        $if (node.callee_def != 0) {
+            $var: bool dup <- false;
+            $var: uint64 q <- 0;
+            $while (q < out.len()) { $if (out[q] == node.callee_def as uint64) { dup <- true; } q <- q + 1; }
+            $if (!dup) { out.push(node.callee_def as uint64); }
+        }
+        $var: uint32 c <- 0;
+        $while (c < node.n_children as uint32) { stack.push(arena.child(n, c)); c <- c + 1; }
+    }
+    $ret out;
+}
+
+$fn: func_index(arena: &AstArena, def_id: uint64) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < arena.functions.len()) { $if (arena.functions[i].def_id == def_id) { $ret Option[uint64]::Some(i); } i <- i + 1; }
+    $ret Option[uint64]::None;
+}
+
+$struct: SccResult {
+    $list[$list[uint64]] sccs;      # function indices, callees first
+    $list[uint8]         recursive; # per function index
+}
+
+$fn: scc_order(arena: &AstArena) -> SccResult {
+    $var: uint64 n <- arena.functions.len();
+    $var: $list[$list[uint64]] adj <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: $list[uint64] row <- [];
+        $var: $list[uint64] cs <- callee_list(arena, arena.functions[i]);
+        $var: uint64 q <- 0;
+        $while (q < cs.len()) {
+            $var: Option[uint64] ix <- func_index(arena, cs[q]);
+            $match: ix { Option[uint64]::Some(v) => { row.push(v); }, Option[uint64]::None => {} }
+            q <- q + 1;
+        }
+        adj.push(row);
+        i <- i + 1;
+    }
+    $var: $list[int64] index <- [];
+    $var: $list[int64] low <- [];
+    $var: $list[uint8] onstk <- [];
+    i <- 0;
+    $while (i < n) { index.push(-1); low.push(0); onstk.push(0); i <- i + 1; }
+    $var: $list[uint64] tstack <- [];
+    $var: int64 counter <- 0;
+    $var: SccResult res <- SccResult { sccs: [], recursive: [] };
+    i <- 0;
+    $while (i < n) { res.recursive.push(0); i <- i + 1; }
+    # iterative Tarjan: frames of (node, next edge)
+    $var: uint64 root <- 0;
+    $while (root < n) {
+        $if (index[root] != -1) { root <- root + 1; $continue; }
+        $var: $list[uint64] fnode <- [root];
+        $var: $list[uint64] fedge <- [0];
+        index[root] <- counter; low[root] <- counter; counter <- counter + 1;
+        tstack.push(root); onstk[root] <- 1;
+        $while (fnode.len() > 0) {
+            $var: uint64 v <- fnode[fnode.len() - 1];
+            $var: uint64 e <- fedge[fedge.len() - 1];
+            $if (e < adj[v].len()) {
+                fedge[fedge.len() - 1] <- e + 1;
+                $var: uint64 w <- adj[v][e];
+                $if (index[w] == -1) {
+                    index[w] <- counter; low[w] <- counter; counter <- counter + 1;
+                    tstack.push(w); onstk[w] <- 1;
+                    fnode.push(w); fedge.push(0);
+                } $else $if (onstk[w] == 1) {
+                    $if (index[w] < low[v]) { low[v] <- index[w]; }
+                }
+            } $else {
+                $if (low[v] == index[v]) {
+                    $var: $list[uint64] comp <- [];
+                    $loop {
+                        $var: uint64 w2 <- tstack.pop();
+                        onstk[w2] <- 0;
+                        comp.push(w2);
+                        $if (w2 == v) { $break; }
+                    }
+                    $if (comp.len() > 1) {
+                        $var: uint64 m <- 0;
+                        $while (m < comp.len()) { res.recursive[comp[m]] <- 1; m <- m + 1; }
+                    } $else {
+                        $var: uint64 self_v <- comp[0];
+                        $var: uint64 z <- 0;
+                        $while (z < adj[self_v].len()) { $if (adj[self_v][z] == self_v) { res.recursive[self_v] <- 1; } z <- z + 1; }
+                    }
+                    res.sccs.push(comp);
+                }
+                fnode.pop(); fedge.pop();
+                $if (fnode.len() > 0) {
+                    $var: uint64 parent <- fnode[fnode.len() - 1];
+                    $if (low[v] < low[parent]) { low[parent] <- low[v]; }
+                }
+            }
+        }
+        root <- root + 1;
+    }
+    $ret res;
+}
+
+# monotone fixed point: out_depends_on_in only gains bits, so it terminates; the cap guards against a broken summary
+$fn: summary_changed(a: &FunctionGradSummary, b: &FunctionGradSummary) -> bool {
+    $if (a.out_depends_on_in.len() != b.out_depends_on_in.len()) { $ret true; }
+    $var: uint64 i <- 0;
+    $while (i < a.out_depends_on_in.len()) { $if (a.out_depends_on_in[i] != b.out_depends_on_in[i]) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+# ---------------------------------------------------------------------------
+# E6001 / E6002 / E6003 on the GST (§10, §15)
+# ---------------------------------------------------------------------------
+# a non-parametric container receiving a gradient request
+$fn: check_param_targets(arena: &AstArena, wrt_nodes: &$list[uint32]) -> Result[bool, GstFault] {
+    $var: uint64 i <- 0;
+    $while (i < wrt_nodes.len()) {
+        $var: AstNode n <- arena.node(wrt_nodes[i]);
+        $if (n.origin != ORIGIN_PARAM && n.origin != ORIGIN_INPUT) {
+            $ret Result[bool, GstFault]::Err(GstFault::at(GstError::NonParametricContainer, wrt_nodes[i], "gradient requested for a non-parametric container"));
+        }
+        i <- i + 1;
+    }
+    $ret Result[bool, GstFault]::Ok(true);
+}
+
+# mutation of a captured non-parametric container inside a $ppl stage
+$fn: check_ppl_static(arena: &AstArena, f: AstFunction) -> Result[bool, GstFault] {
+    $var: $list[uint32] stack <- [f.body_root];
+    $var: $list[uint8] seen <- [];
+    $var: uint64 i <- 0;
+    $while (i < arena.nodes.len()) { seen.push(0); i <- i + 1; }
+    $while (stack.len() > 0) {
+        $var: uint32 n <- stack.pop();
+        $if (seen[n as uint64] == 1) { $continue; }
+        seen[n as uint64] <- 1;
+        $var: AstNode node <- arena.node(n);
+        $if ((node.stmt_kind == 1 || node.stmt_kind == 5 || node.stmt_kind == 6) && node.n_children > 0) {
+            $var: AstNode target <- arena.node(arena.child(n, 0));
+            $if (target.expr_kind == 2 && target.origin != ORIGIN_PARAM) {
+                $ret Result[bool, GstFault]::Err(GstFault::at(GstError::PplStaticViolation, n, "mutation of a non-parametric container inside $ppl"));
+            }
+        }
+        $var: uint32 c <- 0;
+        $while (c < node.n_children as uint32) { stack.push(arena.child(n, c)); c <- c + 1; }
+    }
+    $ret Result[bool, GstFault]::Ok(true);
+}
+
+# verify_ppl_gradient_continuity: one reachability query per param slot
+$fn: verify_gradient_continuity(tree: &GradShadowTree) -> Result[bool, GstFault] {
+    $var: uint32 r <- 0;
+    $while (r < tree.region_nodes) {
+        $if (tree.n_child[r as uint64] == 0 && tree.hot[r as uint64].diff_kind == 1 && tree.param_slot[r as uint64] != GST_NONE_U32) {
+            $var: uint64 o <- 0;
+            $while (o < tree.outputs.len()) {
+                $var: Option[uint32] cut <- tree.path_cut(tree.param_slot[r as uint64], tree.ast_of[tree.outputs[o] as uint64]);
+                $match: cut {
+                    Option[uint32]::Some(cn) => { $ret Result[bool, GstFault]::Err(GstFault::at(GstError::GradientPathCut, cn, "param to loss path crosses a Discrete/Opaque node")); },
+                    Option[uint32]::None => {}
+                }
+                o <- o + 1;
+            }
+        }
+        r <- r + 1;
+    }
+    $ret Result[bool, GstFault]::Ok(true);
+}
+
+# virtual / trait dispatch without devirtualisation: conservative union of all overriding methods (§4.6)
+$fn: union_summaries(def_id: uint64, group: &$list[FunctionGradSummary]) -> FunctionGradSummary {
+    $var: FunctionGradSummary u <- FunctionGradSummary {
+        def_id: def_id, n_in: 0, n_out: 0, out_depends_on_in: [], param_slots_touched: [], differentiable: 0, recursive: 0,
+        plan_handle_hash: 0, residual_bytes: 0
+    };
+    $var: uint64 i <- 0;
+    $while (i < group.len()) {
+        $if (group[i].n_in > u.n_in) { u.n_in <- group[i].n_in; }
+        $if (group[i].n_out > u.n_out) { u.n_out <- group[i].n_out; }
+        $if (group[i].differentiable == 1) { u.differentiable <- 1; }
+        $if (group[i].recursive == 1) { u.recursive <- 1; }
+        $if (group[i].residual_bytes > u.residual_bytes) { u.residual_bytes <- group[i].residual_bytes; }
+        i <- i + 1;
+    }
+    $var: uint64 cells <- (u.n_in as uint64) * (u.n_out as uint64);
+    $var: uint64 z <- 0;
+    $while (z < cells) { u.out_depends_on_in.push(0); z <- z + 1; }
+    i <- 0;
+    $while (i < group.len()) {
+        $var: uint32 o <- 0;
+        $while (o < group[i].n_out) {
+            $var: uint32 k <- 0;
+            $while (k < group[i].n_in) {
+                $if (group[i].out_depends_on_in[(o * group[i].n_in + k) as uint64] == 1) { u.out_depends_on_in[(o * u.n_in + k) as uint64] <- 1; }
+                k <- k + 1;
+            }
+            o <- o + 1;
+        }
+        $var: uint64 p <- 0;
+        $while (p < group[i].param_slots_touched.len()) {
+            $var: bool have <- false;
+            $var: uint64 t <- 0;
+            $while (t < u.param_slots_touched.len()) { $if (u.param_slots_touched[t] == group[i].param_slots_touched[p]) { have <- true; } t <- t + 1; }
+            $if (!have) { u.param_slots_touched.push(group[i].param_slots_touched[p]); }
+            p <- p + 1;
+        }
+        i <- i + 1;
+    }
+    $ret u;
+}
+
+# ---------------------------------------------------------------------------
+# the objects of the public API (§13)
+# ---------------------------------------------------------------------------
+$struct: GradPlanGuard {
+    uint64 plan_hash;
+    uint32 pinned_epoch;
+}
+
+$struct: CachedPlan {
+    uint64   plan_hash;
+    uint64   def_id;
+    uint32   epoch;
+    uint8    stale;
+    GradPlan plan;
+}
+
+$struct: CachedSummary {
+    uint64              def_id;
+    uint64              tree_sha;
+    FunctionGradSummary summary;
+}
+
+$struct: GstAsyncService {
+    GradientTree      tree;
+    GstConfig         cfg;
+    GstRuleAutomaton  automaton;
+    UserRuleTable     rules;
+    $list[CachedSummary] summaries;
+    $list[CachedPlan]    plans;
+    $list[CachedPlan]    retired;
+    EpochClock        clock;
+    GstStats          stats;
+    KernelCache       kernels;
+    JitKernelTable    jit;
+    uint32            pending;
+    $list[uint64]     text_keys;      # canonical token hash -> plan hash of $eval texts
+    $list[uint64]     text_plans;
+}
+
+$impl: GstAsyncService {
+    $fn: start(tree: GradientTree, cfg: GstConfig) -> GstAsyncService {
+        $ret GstAsyncService {
+            tree: tree, cfg: cfg, automaton: build_fusion_table(tree.sha), rules: UserRuleTable::new(), summaries: [], plans: [], retired: [],
+            clock: EpochClock::new(), stats: GstStats::zero(), kernels: KernelCache::new(), jit: JitKernelTable::new(), pending: 0,
+            text_keys: [], text_plans: []
+        };
+    }
+
+    $mtd: env() -> MatchEnv {
+        $ret MatchEnv { tree: $cslf.tree, automaton: $cslf.automaton, user_rules: $cslf.rules, cfg: $cslf.cfg, n_active_inputs: 0 };
+    }
+
+    # bounded queue: producers get backpressure, never unbounded growth
+    $mtd: admit() -> Result[bool, GstFault] {
+        $if ($cslf.pending >= $cslf.cfg.queue_capacity) {
+            $ret Result[bool, GstFault]::Err(GstFault::bare(GstError::GstQueueFull));
+        }
+        $cslf.pending <- $cslf.pending + 1;
+        $ret Result[bool, GstFault]::Ok(true);
+    }
+
+    $mtd: done() -> void { $if ($cslf.pending > 0) { $cslf.pending <- $cslf.pending - 1; } }
+
+    # stages A-C for one function
+    $mtd: build(arena: &AstArena, def_id: uint64) -> Result[GradShadowTree, GstFault] {
+        $var: Option[AstFunction] of <- arena.function_of(def_id);
+        $var: AstFunction f <- AstFunction { def_id: 0, body_root: 0, n_inputs: 0, input_nodes: [], output_nodes: [], class_id: 0 };
+        $match: of {
+            Option[AstFunction]::None => { $ret Result[GradShadowTree, GstFault]::Err(GstFault::at(GstError::GstNoRuleForNode, GST_NONE_U32, "unknown function")); },
+            Option[AstFunction]::Some(v) => { f <- v; }
+        }
+        $ret $cslf.build_function(arena, f);
+    }
+
+    $mtd: build_function(arena: &AstArena, f: AstFunction) -> Result[GradShadowTree, GstFault] {
+        $var: Result[GradShadowTree, GstFault] cr <- gst_classify(arena, f, &$cslf.tree, $cslf.cfg);
+        $var: GradShadowTree t <- GradShadowTree { def_id: 0, ast_len: 0, region_nodes: 0, region_idx: [], ast_of: [], hot: [], hc: [], child_off: [], n_child: [], child_list: [], expr_kind: [], op: [], dtype: [], rank: [], param_slot: [], outputs: [], inputs: [], branch_nodes: [], stmts: [], cold: [], cold_of: [], version: [], dag: ExprDag::new(4), max_height: 0, summary: FunctionGradSummary { def_id: 0, n_in: 0, n_out: 0, out_depends_on_in: [], param_slots_touched: [], differentiable: 0, recursive: 0, plan_handle_hash: 0, residual_bytes: 0 } };
+        $match: cr {
+            Result[GradShadowTree, GstFault]::Err(e) => { $ret Result[GradShadowTree, GstFault]::Err(e); },
+            Result[GradShadowTree, GstFault]::Ok(v) => { t <- v; }
+        }
+        $var: MatchEnv env <- $cslf.env();
+        env.n_active_inputs <- t.inputs.len() as uint32;
+        $var: Result[bool, GstFault] mr <- gst_match(&env, arena, &t, &$cslf.stats);
+        $match: mr {
+            Result[bool, GstFault]::Err(e) => { $ret Result[GradShadowTree, GstFault]::Err(e); },
+            Result[bool, GstFault]::Ok(_) => {}
+        }
+        $cslf.stats.functions <- $cslf.stats.functions + 1;
+        $cslf.stats.nodes <- $cslf.stats.nodes + (t.region_nodes as uint64);
+        $ret Result[GradShadowTree, GstFault]::Ok(t);
+    }
+
+    # lazy summary: SCC members are iterated to a fixed point; cached by (def_id, tree sha)
+    $mtd: summary(arena: &AstArena, def_id: uint64) -> Result[FunctionGradSummary, GstFault] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.summaries.len()) {
+            $if ($cslf.summaries[i].def_id == def_id && $cslf.summaries[i].tree_sha == $cslf.tree.sha) { $ret Result[FunctionGradSummary, GstFault]::Ok($cslf.summaries[i].summary); }
+            i <- i + 1;
+        }
+        $var: SccResult scc <- scc_order(arena);
+        $var: SummaryTable table <- SummaryTable::new();
+        $var: uint64 si <- 0;
+        $while (si < scc.sccs.len()) {
+            $var: $list[uint64] comp <- scc.sccs[si];
+            $var: uint64 cap <- (comp.len() as uint64) * 64 + 4;
+            $var: uint64 iter <- 0;
+            $var: bool changed <- true;
+            $while (changed) {
+                changed <- false;
+                iter <- iter + 1;
+                $if (iter > cap) {
+                    $ret Result[FunctionGradSummary, GstFault]::Err(GstFault::at(GstError::GstSummaryCycleDiverged, GST_NONE_U32, "SCC summary iteration did not converge"));
+                }
+                $var: uint64 m <- 0;
+                $while (m < comp.len()) {
+                    $var: AstFunction f <- arena.functions[comp[m]];
+                    $var: Result[GradShadowTree, GstFault] tr <- $cslf.build_function(arena, f);
+                    $var: GradShadowTree t <- GradShadowTree { def_id: 0, ast_len: 0, region_nodes: 0, region_idx: [], ast_of: [], hot: [], hc: [], child_off: [], n_child: [], child_list: [], expr_kind: [], op: [], dtype: [], rank: [], param_slot: [], outputs: [], inputs: [], branch_nodes: [], stmts: [], cold: [], cold_of: [], version: [], dag: ExprDag::new(4), max_height: 0, summary: FunctionGradSummary { def_id: 0, n_in: 0, n_out: 0, out_depends_on_in: [], param_slots_touched: [], differentiable: 0, recursive: 0, plan_handle_hash: 0, residual_bytes: 0 } };
+                    $match: tr {
+                        Result[GradShadowTree, GstFault]::Err(e) => { $ret Result[FunctionGradSummary, GstFault]::Err(e); },
+                        Result[GradShadowTree, GstFault]::Ok(v) => { t <- v; }
+                    }
+                    $var: $list[uint32] none <- [];
+                    $var: Result[Activity, GstFault] ar <- gst_activity(&t, &none, $cslf.cfg);
+                    $var: Activity act <- Activity { varied: BitSet::new(0), diff_varied: BitSet::new(0), useful: BitSet::new(0), active: BitSet::new(0), n_active: 0 };
+                    $match: ar {
+                        Result[Activity, GstFault]::Err(e) => { $ret Result[FunctionGradSummary, GstFault]::Err(e); },
+                        Result[Activity, GstFault]::Ok(v) => { act <- v; }
+                    }
+                    $var: FunctionGradSummary ns <- build_function_summary(&t, &act, f, arena, &table, 0);
+                    ns.recursive <- scc.recursive[comp[m]];
+                    $var: Option[FunctionGradSummary] old <- table.find(f.def_id);
+                    $match: old {
+                        Option[FunctionGradSummary]::Some(o) => { $if (summary_changed(&o, &ns)) { changed <- true; } },
+                        Option[FunctionGradSummary]::None => { changed <- true; }
+                    }
+                    table.put(ns);
+                    m <- m + 1;
+                }
+                $if (comp.len() == 1 && scc.recursive[comp[0]] == 0) { changed <- false; }
+            }
+            si <- si + 1;
+        }
+        $var: Option[FunctionGradSummary] res <- table.find(def_id);
+        $match: res {
+            Option[FunctionGradSummary]::Some(s) => {
+                $cslf.summaries.push(CachedSummary { def_id: def_id, tree_sha: $cslf.tree.sha, summary: s });
+                $ret Result[FunctionGradSummary, GstFault]::Ok(s);
+            },
+            Option[FunctionGradSummary]::None => { $ret Result[FunctionGradSummary, GstFault]::Err(GstFault::at(GstError::GstNoRuleForNode, GST_NONE_U32, "unknown function")); }
+        }
+    }
+
+    # stage D with a warm-plan cache: a repeated request is one hash probe
+    $mtd: plan(arena: &AstArena, def_id: uint64, wrt: &$list[uint32], mode: uint8, opt: PlanOptions) -> Result[GradPlan, GstFault] {
+        $var: Result[bool, GstFault] ad <- $cslf.admit();
+        $match: ad { Result[bool, GstFault]::Err(e) => { $ret Result[GradPlan, GstFault]::Err(e); }, Result[bool, GstFault]::Ok(_) => {} }
+        $var: uint64 key <- (def_id * 0x9E3779B97F4A7C15) ^ (opt.mode as uint64) ^ $cslf.tree.sha;
+        $var: uint64 w <- 0;
+        $while (w < wrt.len()) { key <- (key ^ (wrt[w] as uint64)) * 1099511628211; w <- w + 1; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.plans.len()) {
+            $if ($cslf.plans[i].def_id == def_id && $cslf.plans[i].stale == 0 && $cslf.plans[i].plan_hash == key) {
+                $cslf.stats.plan_cache_hits <- $cslf.stats.plan_cache_hits + 1;
+                $cslf.done();
+                $ret Result[GradPlan, GstFault]::Ok($cslf.plans[i].plan);
+            }
+            i <- i + 1;
+        }
+        $var: Result[GradShadowTree, GstFault] br <- $cslf.build(arena, def_id);
+        $var: GradShadowTree t <- GradShadowTree { def_id: 0, ast_len: 0, region_nodes: 0, region_idx: [], ast_of: [], hot: [], hc: [], child_off: [], n_child: [], child_list: [], expr_kind: [], op: [], dtype: [], rank: [], param_slot: [], outputs: [], inputs: [], branch_nodes: [], stmts: [], cold: [], cold_of: [], version: [], dag: ExprDag::new(4), max_height: 0, summary: FunctionGradSummary { def_id: 0, n_in: 0, n_out: 0, out_depends_on_in: [], param_slots_touched: [], differentiable: 0, recursive: 0, plan_handle_hash: 0, residual_bytes: 0 } };
+        $match: br {
+            Result[GradShadowTree, GstFault]::Err(e) => { $cslf.done(); $ret Result[GradPlan, GstFault]::Err(e); },
+            Result[GradShadowTree, GstFault]::Ok(v) => { t <- v; }
+        }
+        $var: Result[Activity, GstFault] ar <- gst_activity(&t, wrt, $cslf.cfg);
+        $var: Activity act <- Activity { varied: BitSet::new(0), diff_varied: BitSet::new(0), useful: BitSet::new(0), active: BitSet::new(0), n_active: 0 };
+        $match: ar {
+            Result[Activity, GstFault]::Err(e) => { $cslf.done(); $ret Result[GradPlan, GstFault]::Err(e); },
+            Result[Activity, GstFault]::Ok(v) => { act <- v; }
+        }
+        $var: Result[GradPlan, GstFault] pr <- gst_plan(&t, &act, wrt, opt, $cslf.tree.sha, &$cslf.stats);
+        $var: GradPlan plan <- GradPlan { plan_hash: 0, mode: 0, method: 0, quality: 0, n_steps: 0, n_adj_slots: 0, residual_bytes: 0, adjoint_bytes: 0, forward_residual_nodes: [], slot_table: [], steps: [], param_targets: [], loop_policy: LoopCheckpointPolicy { kind: 0, budget: 0 }, branch_bits_nodes: [] };
+        $match: pr {
+            Result[GradPlan, GstFault]::Err(e) => { $cslf.done(); $ret Result[GradPlan, GstFault]::Err(e); },
+            Result[GradPlan, GstFault]::Ok(v) => { plan <- v; }
+        }
+        plan.plan_hash <- key;
+        # emission (stage E) is cached with the plan: fused kernels go to the JIT table
+        $var: GradProgram prog <- lower_plan(&plan, &t);
+        $cslf.jit.install(key, emit_fused_kernels(&prog, &$cslf.kernels), $cslf.clock.current);
+        $cslf.plans.push(CachedPlan { plan_hash: key, def_id: def_id, epoch: $cslf.clock.current, stale: 0, plan: plan });
+        $cslf.done();
+        $ret Result[GradPlan, GstFault]::Ok(plan);
+    }
+
+    # $eval path: text -> lexer -> parser -> stages A-E, cached by the canonical token hash
+    $mtd: eval_plan(text: str, env: EvalEnv, mode: uint8, opt: PlanOptions) -> Result[GradPlan, GstFault] {
+        $var: Result[$list[Tok], GstFault] lr <- gst_lex(text, $cslf.cfg.max_eval_text_bytes);
+        $var: $list[Tok] toks <- [];
+        $match: lr { Result[$list[Tok], GstFault]::Err(e) => { $ret Result[GradPlan, GstFault]::Err(e); }, Result[$list[Tok], GstFault]::Ok(v) => { toks <- v; } }
+        $var: uint64 th <- token_hash(&toks);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.text_keys.len()) {
+            $if ($cslf.text_keys[i] == th) {
+                $var: uint64 ph <- $cslf.text_plans[i];
+                $var: uint64 q <- 0;
+                $while (q < $cslf.plans.len()) {
+                    $if ($cslf.plans[q].plan_hash == ph && $cslf.plans[q].stale == 0) {
+                        $cslf.stats.plan_cache_hits <- $cslf.stats.plan_cache_hits + 1;
+                        $ret Result[GradPlan, GstFault]::Ok($cslf.plans[q].plan);
+                    }
+                    q <- q + 1;
+                }
+            }
+            i <- i + 1;
+        }
+        $var: AstArena arena <- AstArena::new();
+        $var: Result[AstFunction, GstFault] fr <- parse_eval_text(text, env, $cslf.cfg.max_eval_text_bytes, &arena, th);
+        $var: AstFunction f <- AstFunction { def_id: th, body_root: 0, n_inputs: 0, input_nodes: [], output_nodes: [], class_id: 0 };
+        $match: fr { Result[AstFunction, GstFault]::Err(e) => { $ret Result[GradPlan, GstFault]::Err(e); }, Result[AstFunction, GstFault]::Ok(v) => { f <- v; } }
+        arena.functions.push(f);
+        $var: $list[uint32] wrt <- [];
+        $var: Result[GradPlan, GstFault] pr <- $cslf.plan(&arena, th, &wrt, mode, opt);
+        $match: pr {
+            Result[GradPlan, GstFault]::Ok(p) => {
+                $cslf.text_keys.push(th);
+                $cslf.text_plans.push(p.plan_hash);
+                $ret Result[GradPlan, GstFault]::Ok(p);
+            },
+            Result[GradPlan, GstFault]::Err(e) => { $ret Result[GradPlan, GstFault]::Err(e); }
+        }
+    }
+
+    # retire plans of a recompiled function; pinned ones stay readable until their epoch drains (EBR)
+    $mtd: invalidate(def_id: uint64) -> uint32 {
+        $var: uint32 n <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.plans.len()) {
+            $if ($cslf.plans[i].def_id == def_id && $cslf.plans[i].stale == 0) {
+                $cslf.plans[i].stale <- 1;
+                $cslf.retired.push($cslf.plans[i]);
+                n <- n + 1;
+            }
+            i <- i + 1;
+        }
+        $var: uint64 s <- 0;
+        $while (s < $cslf.summaries.len()) {
+            $if ($cslf.summaries[s].def_id == def_id) { $cslf.summaries[s].tree_sha <- 0; }
+            s <- s + 1;
+        }
+        $cslf.clock.advance();
+        $ret n;
+    }
+
+    $mtd: pin(plan_hash: uint64) -> GradPlanGuard {
+        $ret GradPlanGuard { plan_hash: plan_hash, pinned_epoch: $cslf.clock.pin() };
+    }
+
+    $mtd: unpin(g: GradPlanGuard) -> void { $cslf.clock.unpin(g.pinned_epoch); }
+
+    # a retired plan is freed once no step pins its epoch
+    $mtd: reclaim() -> uint32 {
+        $var: uint32 freed <- 0;
+        $var: $list[CachedPlan] keep <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.retired.len()) {
+            $if ($cslf.clock.pins($cslf.retired[i].epoch) > 0) { keep.push($cslf.retired[i]); } $else { freed <- freed + 1; }
+            i <- i + 1;
+        }
+        $cslf.retired <- keep;
+        $var: $list[CachedPlan] live <- [];
+        i <- 0;
+        $while (i < $cslf.plans.len()) { $if ($cslf.plans[i].stale == 0) { live.push($cslf.plans[i]); } i <- i + 1; }
+        $cslf.plans <- live;
+        $ret freed;
+    }
+
+    $mtd: plan_of(g: GradPlanGuard) -> Option[GradPlan] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.plans.len()) { $if ($cslf.plans[i].plan_hash == g.plan_hash) { $ret Option[GradPlan]::Some($cslf.plans[i].plan); } i <- i + 1; }
+        i <- 0;
+        $while (i < $cslf.retired.len()) { $if ($cslf.retired[i].plan_hash == g.plan_hash) { $ret Option[GradPlan]::Some($cslf.retired[i].plan); } i <- i + 1; }
+        $ret Option[GradPlan]::None;
+    }
+
+    $mtd: stats() -> GstStats { $ret $cslf.stats; }
+
+    # changing the catalog invalidates exactly the plans and summaries keyed to the old sha (E6143 on a stale request)
+    $mtd: check_sha(expected: uint64) -> Result[bool, GstFault] {
+        $if (expected != $cslf.tree.sha) { $ret Result[bool, GstFault]::Err(GstFault::bare(GstError::GstTreeShaMismatch)); }
+        $ret Result[bool, GstFault]::Ok(true);
+    }
+
+    # lowered programs on demand
+    $mtd: emit(plan: &GradPlan, tree: &GradShadowTree) -> GradProgram { $ret lower_plan(plan, tree); }
+}
+
+# class-level synthesis (§10): active inputs are the param-kind fields, summaries per method, union of touched slots
+$fn: class_summary(svc: &GstAsyncService, arena: &AstArena, class_id: uint64) -> Result[ClassGradSummary, GstFault] {
+    $var: ClassGradSummary cs <- ClassGradSummary { class_id: class_id, methods: [], param_slots: [], forward_entry: 0, backward_entries: [] };
+    $var: uint64 i <- 0;
+    $while (i < arena.functions.len()) {
+        $if (arena.functions[i].class_id as uint64 == class_id) {
+            $var: Result[FunctionGradSummary, GstFault] sr <- svc.summary(arena, arena.functions[i].def_id);
+            $match: sr {
+                Result[FunctionGradSummary, GstFault]::Err(e) => { $ret Result[ClassGradSummary, GstFault]::Err(e); },
+                Result[FunctionGradSummary, GstFault]::Ok(s) => {
+                    cs.methods.push(s);
+                    cs.backward_entries.push(arena.functions[i].def_id);
+                    $var: uint64 p <- 0;
+                    $while (p < s.param_slots_touched.len()) {
+                        $var: bool have <- false;
+                        $var: uint64 t <- 0;
+                        $while (t < cs.param_slots.len()) { $if (cs.param_slots[t] == s.param_slots_touched[p]) { have <- true; } t <- t + 1; }
+                        $if (!have) { cs.param_slots.push(s.param_slots_touched[p]); }
+                        p <- p + 1;
+                    }
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Result[ClassGradSummary, GstFault]::Ok(cs);
+}
+
+# $ppl: stages composed in reverse order; each edge verified with the GST reachability query
+$fn: ppl_plan(svc: &GstAsyncService, arena: &AstArena, stages: &$list[uint64], opt: PlanOptions) -> Result[$list[GradPlan], GstFault] {
+    $var: $list[GradPlan] out <- [];
+    $var: uint64 i <- stages.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $var: Option[AstFunction] of <- arena.function_of(stages[i]);
+        $match: of {
+            Option[AstFunction]::None => { $ret Result[$list[GradPlan], GstFault]::Err(GstFault::at(GstError::GstNoRuleForNode, GST_NONE_U32, "unknown ppl stage")); },
+            Option[AstFunction]::Some(f) => {
+                $var: Result[bool, GstFault] sc <- check_ppl_static(arena, f);
+                $match: sc { Result[bool, GstFault]::Err(e) => { $ret Result[$list[GradPlan], GstFault]::Err(e); }, Result[bool, GstFault]::Ok(_) => {} }
+                $var: Result[GradShadowTree, GstFault] br <- svc.build_function(arena, f);
+                $var: GradShadowTree t <- GradShadowTree { def_id: 0, ast_len: 0, region_nodes: 0, region_idx: [], ast_of: [], hot: [], hc: [], child_off: [], n_child: [], child_list: [], expr_kind: [], op: [], dtype: [], rank: [], param_slot: [], outputs: [], inputs: [], branch_nodes: [], stmts: [], cold: [], cold_of: [], version: [], dag: ExprDag::new(4), max_height: 0, summary: FunctionGradSummary { def_id: 0, n_in: 0, n_out: 0, out_depends_on_in: [], param_slots_touched: [], differentiable: 0, recursive: 0, plan_handle_hash: 0, residual_bytes: 0 } };
+                $match: br { Result[GradShadowTree, GstFault]::Err(e) => { $ret Result[$list[GradPlan], GstFault]::Err(e); }, Result[GradShadowTree, GstFault]::Ok(v) => { t <- v; } }
+                $var: Result[bool, GstFault] vr <- verify_gradient_continuity(&t);
+                $match: vr { Result[bool, GstFault]::Err(e) => { $ret Result[$list[GradPlan], GstFault]::Err(e); }, Result[bool, GstFault]::Ok(_) => {} }
+                $var: $list[uint32] none <- [];
+                $var: Result[GradPlan, GstFault] pr <- svc.plan(arena, f.def_id, &none, opt.mode, opt);
+                $match: pr { Result[GradPlan, GstFault]::Err(e) => { $ret Result[$list[GradPlan], GstFault]::Err(e); }, Result[GradPlan, GstFault]::Ok(p) => { out.push(p); } }
+            }
+        }
+    }
+    $ret Result[$list[GradPlan], GstFault]::Ok(out);
+}
+
+# lifecycle driver: classifying -> matching -> activity -> summarizing -> planned -> emitted, with fault capture
+$fn: compile_gradient(svc: &GstAsyncService, arena: &AstArena, def_id: uint64, wrt: &$list[uint32], mode: uint8, opt: PlanOptions) -> Result[GradPlan, GstFault] {
+    $var: GstLifecycle lc <- GstLifecycle::new(def_id);
+    lc.advance(1);
+    $var: Result[FunctionGradSummary, GstFault] sr <- svc.summary(arena, def_id);
+    $match: sr {
+        Result[FunctionGradSummary, GstFault]::Err(e) => { lc.fail(e); $ret Result[GradPlan, GstFault]::Err(e); },
+        Result[FunctionGradSummary, GstFault]::Ok(s) => {
+            $if (s.differentiable == 0) {
+                $var: GstFault nf <- GstFault::at(GstError::GstNoRuleForNode, GST_NONE_U32, "function is not differentiable on any path");
+                lc.fail(nf);
+                $ret Result[GradPlan, GstFault]::Err(nf);
+            }
+        }
+    }
+    lc.advance(2); lc.advance(3); lc.advance(4); lc.advance(5);
+    $var: Result[GradPlan, GstFault] pr <- svc.plan(arena, def_id, wrt, mode, opt);
+    $match: pr {
+        Result[GradPlan, GstFault]::Err(e) => { lc.fail(e); $ret Result[GradPlan, GstFault]::Err(e); },
+        Result[GradPlan, GstFault]::Ok(p) => { lc.advance(6); lc.plan_hash <- p.plan_hash; $ret Result[GradPlan, GstFault]::Ok(p); }
+    }
+}
+
+$export: $all;

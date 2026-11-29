@@ -1,0 +1,335 @@
+# --- Bytecode -> 64-bit ARM emitter ---
+# The accumulator is x0, every push takes sixteen bytes of stack, arguments travel in x0..x5, x16 is scratch,
+# x29 is the frame pointer. Locals are addressed from x29 with the same negative offsets the x86-64 emitter uses.
+$fn: arm_mov_reg(ptr st, int64 rd, int64 rm) -> void {
+    emit_u32(st, 0xAA0003E0 | (rm <&s 16) | rd);
+}
+
+$fn: arm_mov_imm(ptr st, int64 rd, int64 v) -> void {
+    $if (v >= 0 && v < 65536) { emit_u32(st, 0xD2800000 | (v <&s 5) | rd); $ret; }
+    $if (v < 0 && v >= -65536) { emit_u32(st, 0x92800000 | (((0 - v) - 1) <&s 5) | rd); $ret; }
+    $var: int64 first <- 1;
+    $var: int64 hw <- 0;
+    $while (hw < 4) {
+        $var: int64 part <- (v >&s (hw * 16)) & 65535;
+        $if (part != 0 || (hw == 3 && first == 1)) {
+            $if (first == 1) { emit_u32(st, 0xD2800000 | (hw <&s 21) | (part <&s 5) | rd); first <- 0; }
+            $else { emit_u32(st, 0xF2800000 | (hw <&s 21) | (part <&s 5) | rd); }
+        }
+        hw <- hw + 1;
+    }
+}
+
+$fn: arm_local_load(ptr st, int64 off) -> void {
+    $if (off >= -256 && off <= 255) { emit_u32(st, 0xF8400000 | ((off & 511) <&s 12) | (29 <&s 5)); $ret; }
+    arm_mov_imm(st, 16, off);
+    emit_u32(st, 0xF8606800 | (16 <&s 16) | (29 <&s 5));
+}
+
+$fn: arm_local_store(ptr st, int64 off) -> void {
+    $if (off >= -256 && off <= 255) { emit_u32(st, 0xF8000000 | ((off & 511) <&s 12) | (29 <&s 5)); $ret; }
+    arm_mov_imm(st, 16, off);
+    emit_u32(st, 0xF8206800 | (16 <&s 16) | (29 <&s 5));
+}
+
+$fn: arm_local_addr(ptr st, int64 off) -> void {
+    $if (off >= 0 && off < 4096) { emit_u32(st, 0x91000000 | (off <&s 10) | (29 <&s 5)); $ret; }
+    $if (off < 0 && off > -4096) { emit_u32(st, 0xD1000000 | ((0 - off) <&s 10) | (29 <&s 5)); $ret; }
+    arm_mov_imm(st, 16, off);
+    emit_u32(st, 0x8B000000 | (16 <&s 16) | (29 <&s 5));
+}
+
+# Load (is_load == 1) or store the register rt at [x0 + off].
+$fn: arm_field(ptr st, int64 is_load, int64 rt, int64 off) -> void {
+    $if (off >= 0 && off < 32768 && (off & 7) == 0) {
+        $if (is_load == 1) { emit_u32(st, 0xF9400000 | ((off >&s 3) <&s 10) | rt); }
+        $else { emit_u32(st, 0xF9000000 | ((off >&s 3) <&s 10) | rt); }
+        $ret;
+    }
+    arm_mov_imm(st, 16, off);
+    $if (is_load == 1) { emit_u32(st, 0xF8606800 | (16 <&s 16) | rt); }
+    $else { emit_u32(st, 0xF8206800 | (16 <&s 16) | rt); }
+}
+
+$fn: arm_push(ptr st) -> void { emit_u32(st, 0xF81F0FE0); }
+
+$fn: arm_pop(ptr st, int64 rt) -> void { emit_u32(st, 0xF84107E0 | rt); }
+
+$fn: arm_syscall(ptr st, int64 num) -> void {
+    arm_mov_imm(st, 8, num);
+    emit_u32(st, 0xD4000001);
+}
+
+$fn: arm_cset(ptr st, int64 cond) -> void {
+    emit_u32(st, 0x9A9F07E0 | ((cond ^ 1) <&s 12));
+}
+
+$fn: arm_jump(ptr st, int64 label_id, int64 kind) -> void {
+    $var: int64 n <- sg(st, 280);
+    $if (n >= 16000) { die_at(st, "[ERR_BOOT_005] too many jumps\n", 30); }
+    $var: ptr pp <- st + 0xD0000 + n * 16;
+    store_i64(pp + 0, sg(st, 72));
+    store_i64(pp + 8, label_id | (kind <&s 40));
+    ss(st, 280, n + 1);
+    $if (kind == 0) { emit_u32(st, 0x14000000); }
+    $else $if (kind == 1) { emit_u32(st, 0xB4000000); }
+    $else { emit_u32(st, 0xB5000000); }
+}
+
+$fn: arm_rotate_small(ptr st, int64 is_right, int64 w) -> void {
+    $if (w == 8) { emit_u32(st, 0x53001C00); } $else { emit_u32(st, 0x53003C00); }
+    arm_mov_imm(st, 3, w - 1);
+    emit_u32(st, 0x8A030021);
+    $if (is_right == 1) { emit_u32(st, 0x9AC12402 | 0); }
+    $else { emit_u32(st, 0x9AC12002); }
+    arm_mov_imm(st, 3, w);
+    emit_u32(st, 0xCB010063);
+    $if (is_right == 1) { emit_u32(st, 0x9AC32003); }
+    $else { emit_u32(st, 0x9AC32403); }
+    emit_u32(st, 0xAA030040);
+    $if (w == 8) { emit_u32(st, 0x53001C00); }
+    $else { emit_u32(st, 0x53003C00); }
+}
+
+$fn: arm_rotate(ptr st, int64 is_right, int64 w) -> void {
+    $if (w == 8 || w == 16) { arm_rotate_small(st, is_right, w); $ret; }
+    $if (w == 32) {
+        $if (is_right == 0) { emit_u32(st, 0x4B0103E1); }
+        emit_u32(st, 0x1AC12C00);
+        $ret;
+    }
+    $if (is_right == 0) { emit_u32(st, 0xCB0103E1); }
+    emit_u32(st, 0x9AC12C00);
+}
+
+$fn: arm_bin(ptr st, int64 op, int64 lw, int64 ls) -> void {
+    arm_mov_reg(st, 1, 0);
+    arm_pop(st, 0);
+    $if (op == 43) { emit_u32(st, 0x8B010000); $ret; }
+    $if (op == 45) { emit_u32(st, 0xCB010000); $ret; }
+    $if (op == 42) { emit_u32(st, 0x9B017C00); $ret; }
+    $if (op == 47 || op == 140) { emit_u32(st, 0x9AC10C00); $ret; }
+    $if (op == 37) {
+        emit_u32(st, 0x9AC10C02);
+        emit_u32(st, 0x9B018040);
+        $ret;
+    }
+    $if (op == 38) { emit_u32(st, 0x8A010000); $ret; }
+    $if (op == 124) { emit_u32(st, 0xAA010000); $ret; }
+    $if (op == 94) { emit_u32(st, 0xCA010000); $ret; }
+    $if (op == 136) { emit_u32(st, 0x9AC12000); $ret; }
+    $if (op == 137) {
+        $if (ls == 1) { emit_u32(st, 0x9AC12800); } $else { emit_u32(st, 0x9AC12400); }
+        $ret;
+    }
+    $if (op == 138) { arm_rotate(st, 0, lw); $ret; }
+    $if (op == 139) { arm_rotate(st, 1, lw); $ret; }
+    emit_u32(st, 0xEB01001F);
+    $if (op == 130) { arm_cset(st, 0); }
+    $else $if (op == 131) { arm_cset(st, 1); }
+    $else $if (op == 60) { arm_cset(st, 11); }
+    $else $if (op == 132) { arm_cset(st, 13); }
+    $else $if (op == 62) { arm_cset(st, 12); }
+    $else { arm_cset(st, 10); }
+}
+
+# Words come from the generated table: arguments are brought into x0..x2 (the last one is in x0, the others are on the stack).
+$fn: arm_word(ptr st, int64 iid) -> void {
+    $var: int64 n <- wt_argc(iid);
+    $if (n == 2) { arm_mov_reg(st, 1, 0); arm_pop(st, 0); }
+    $if (n == 3) { arm_mov_reg(st, 2, 0); arm_pop(st, 1); arm_pop(st, 0); }
+    $if (wt_emit_arm(st, iid) == 0) { die_at(st, "[ERR_BOOT_008] word not available on this target\n", 49); }
+}
+
+$fn: arm_syscall_tail(ptr st, int64 iid) -> void {
+    $if (iid >= 10) { arm_word(st, iid); $ret; }
+    $if (iid == 4) {
+        arm_mov_reg(st, 3, 0);
+        arm_pop(st, 2);
+        arm_pop(st, 1);
+        arm_mov_imm(st, 0, -100);
+        arm_syscall(st, 56);
+        $ret;
+    }
+    $if (iid == 5 || iid == 6) {
+        arm_mov_reg(st, 2, 0);
+        arm_pop(st, 1);
+        arm_pop(st, 0);
+        $if (iid == 5) { arm_syscall(st, 63); } $else { arm_syscall(st, 64); }
+        $ret;
+    }
+    $if (iid == 7) { arm_syscall(st, 57); $ret; }
+    $if (iid == 8) {
+        arm_mov_reg(st, 1, 0);
+        arm_mov_imm(st, 0, 0);
+        arm_mov_imm(st, 2, 3);
+        arm_mov_imm(st, 3, 34);
+        arm_mov_imm(st, 4, -1);
+        arm_mov_imm(st, 5, 0);
+        arm_syscall(st, 222);
+        $ret;
+    }
+    arm_mov_reg(st, 1, 0);
+    arm_pop(st, 0);
+    arm_syscall(st, 52);
+}
+
+$fn: arm_epilogue(ptr st) -> void {
+    emit_u32(st, 0x910003BF);
+    emit_u32(st, 0xA8C17BFD);
+    emit_u32(st, 0xD65F03C0);
+}
+
+$fn: arm_patch_word(ptr st, int64 pos, int64 w) -> void {
+    $var: ptr p <- st + 0xE00000 + pos;
+    store_u8(p + 0, w & 255);
+    store_u8(p + 1, (w >&s 8) & 255);
+    store_u8(p + 2, (w >&s 16) & 255);
+    store_u8(p + 3, (w >&s 24) & 255);
+}
+
+$fn: arm_fn_end(ptr st) -> void {
+    arm_epilogue(st);
+    $var: int64 n <- sg(st, 280);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr pp <- st + 0xD0000 + i * 16;
+        $var: int64 pos <- load_i64(pp + 0);
+        $var: int64 lab <- load_i64(pp + 8);
+        $var: int64 kind <- lab >&s 40;
+        $var: int64 tgt <- load_i64(st + 0xB0000 + (lab & 0xFFFFFFFFFF) * 8);
+        $if (tgt < 0) { die_at(st, "[ERR_BOOT_004] label\n", 21); }
+        $var: int64 rel <- (tgt - pos) >&s 2;
+        $if (kind == 0) { arm_patch_word(st, pos, 0x14000000 | (rel & 0x3FFFFFF)); }
+        $else $if (kind == 1) { arm_patch_word(st, pos, 0xB4000000 | ((rel & 0x7FFFF) <&s 5)); }
+        $else { arm_patch_word(st, pos, 0xB5000000 | ((rel & 0x7FFFF) <&s 5)); }
+        i <- i + 1;
+    }
+    ss(st, 280, 0);
+}
+
+$fn: arm_resolve_all(ptr st) -> void {
+    $var: int64 cpc <- sg(st, 136);
+    $var: int64 i <- 0;
+    $while (i < cpc) {
+        $var: ptr cp <- st + 0x150000 + i * 72;
+        $var: int64 fi <- find_fn(st, cp + 8);
+        $if (fi < 0) { die_at(st, "[ERR_BOOT_004] call\n", 20); }
+        $var: int64 pos <- load_i64(cp + 0);
+        $var: int64 tgt <- load_i64(st + 0x100000 + fi * 80 + 64);
+        $var: int64 delta <- tgt - pos;
+        $if (load_u8(st + 0xE00000 + pos + 3) == 0x94) {
+            arm_patch_word(st, pos, 0x94000000 | ((delta >&s 2) & 0x3FFFFFF));
+        } $else {
+            arm_patch_word(st, pos, 0x10000000 | ((delta & 3) <&s 29) | (((delta >&s 2) & 0x7FFFF) <&s 5));
+        }
+        i <- i + 1;
+    }
+    $var: int64 spc <- sg(st, 152);
+    $var: int64 cpos <- sg(st, 72);
+    i <- 0;
+    $while (i < spc) {
+        $var: ptr sp <- st + 0x1E0000 + i * 16;
+        $var: int64 coff <- load_i64(sp + 0);
+        $var: int64 addr <- 0x400078 + cpos + load_i64(sp + 8);
+        arm_patch_word(st, coff, 0xD2800000 | ((addr & 65535) <&s 5));
+        arm_patch_word(st, coff + 4, 0xF2A00000 | (((addr >&s 16) & 65535) <&s 5));
+        arm_patch_word(st, coff + 8, 0xF2C00000 | (((addr >&s 32) & 65535) <&s 5));
+        arm_patch_word(st, coff + 12, 0xF2E00000 | (((addr >&s 48) & 65535) <&s 5));
+        i <- i + 1;
+    }
+}
+
+$fn: arm_start_stub(ptr st) -> void {
+    emit_u32(st, 0xF94003E0);
+    emit_u32(st, 0x910023E1);
+    add_call_patch(st, sg(st, 72), "main");
+    emit_u32(st, 0x94000000);
+    arm_syscall(st, 93);
+}
+
+$fn: emit_from_bytecode_arm(ptr st) -> void {
+    $var: int64 i <- 0;
+    $while (i < 16384) { store_i64(st + 0xB0000 + i * 8, -1); i <- i + 1; }
+    ss(st, 272, 0); ss(st, 280, 0);
+    $var: int64 n <- sg(st, 232);
+    i <- 0;
+    $while (i < n) {
+        $var: int64 op <- bc_rec(st, i, 0);
+        $var: int64 a <- bc_rec(st, i, 8);
+        $var: int64 b <- bc_rec(st, i, 16);
+        $if (op == 0) { arm_start_stub(st); }
+        $else $if (op == 1) { arm_mov_imm(st, 0, a); }
+        $else $if (op == 2) {
+            add_str_patch(st, sg(st, 72), a);
+            emit_u32(st, 0xD2800000);
+            emit_u32(st, 0xF2A00000);
+            emit_u32(st, 0xF2C00000);
+            emit_u32(st, 0xF2E00000);
+        }
+        $else $if (op == 3) { arm_mov_imm(st, 0, a); }
+        $else $if (op == 4) { arm_local_load(st, a); }
+        $else $if (op == 5) { arm_local_addr(st, a); }
+        $else $if (op == 6) { arm_field(st, 1, 0, a); }
+        $else $if (op == 7) { arm_push(st); }
+        $else $if (op == 8) { arm_pop(st, a); }
+        $else $if (op == 9) {
+            add_call_patch(st, sg(st, 72), intern_ptr(st, a));
+            emit_u32(st, 0x94000000);
+        }
+        $else $if (op == 10) { emit_u32(st, 0xCB0003E0); }
+        $else $if (op == 11) { emit_u32(st, 0xAA2003E0); }
+        $else $if (op == 12) { emit_u32(st, 0xF100001F); arm_cset(st, 0); }
+        $else $if (op == 13) { arm_bin(st, a, b & 255, (b >&s 8) & 255); }
+        $else $if (op == 14) { arm_jump(st, a, 1); }
+        $else $if (op == 15) { arm_jump(st, a, 2); }
+        $else $if (op == 16) { arm_jump(st, a, 0); }
+        $else $if (op == 17) {
+            store_i64(st + 0xB0000 + a * 8, sg(st, 72));
+            $if (a >= sg(st, 272)) { ss(st, 272, a + 1); }
+        }
+        $else $if (op == 18) { emit_u32(st, 0xF100001F); arm_cset(st, 1); }
+        $else $if (op == 19) { arm_mov_imm(st, 0, 0); }
+        $else $if (op == 20) { arm_mov_imm(st, 0, 1); }
+        $else $if (op == 21) { arm_local_store(st, a); }
+        $else $if (op == 22) { arm_pop(st, 1); arm_field(st, 0, 1, a); }
+        $else $if (op == 23) { arm_epilogue(st); }
+        $else $if (op == 24) { arm_pop(st, 1); emit_u32(st, 0x39000020); }
+        $else $if (op == 25) { arm_pop(st, 1); emit_u32(st, 0xF9000020); }
+        $else $if (op == 26) { emit_u32(st, 0x39400000); }
+        $else $if (op == 27) { emit_u32(st, 0xF9400000); }
+        $else $if (op == 28) { arm_syscall(st, 93); }
+        $else $if (op == 29) { arm_syscall_tail(st, a); }
+        $else $if (op == 30) {
+            ss(st, 304, a);
+            add_fn(st, intern_ptr(st, a), sg(st, 72));
+            emit_u32(st, 0xA9BF7BFD);
+            emit_u32(st, 0x910003FD);
+            $if (b < 4096) { emit_u32(st, 0xD10003FF | (b <&s 10)); }
+            $else {
+                arm_mov_imm(st, 16, b);
+                emit_u32(st, 0xCB3063FF);
+            }
+        }
+        $else $if (op == 31) {
+            $if (b < 6) { arm_local_store_reg(st, a, b); }
+            $else { die_at(st, "[ERR_BOOT_005] too many parameters\n", 35); }
+        }
+        $else $if (op == 32) { arm_fn_end(st); }
+        $else $if (op == 33) { arm_resolve_all(st); }
+        $else $if (op == 34) {
+            add_call_patch(st, sg(st, 72), intern_ptr(st, a));
+            emit_u32(st, 0x10000000);
+        }
+        $else $if (op == 35) { arm_pop(st, 16); emit_u32(st, 0xD63F0200); }
+        $else { die_at(st, "[ERR_BOOT_007] bad bytecode op\n", 31); }
+        i <- i + 1;
+    }
+}
+
+# Store argument register idx at the local with offset off.
+$fn: arm_local_store_reg(ptr st, int64 off, int64 idx) -> void {
+    $if (off >= -256 && off <= 255) { emit_u32(st, 0xF8000000 | ((off & 511) <&s 12) | (29 <&s 5) | idx); $ret; }
+    arm_mov_imm(st, 16, off);
+    emit_u32(st, 0xF8206800 | (16 <&s 16) | (29 <&s 5) | idx);
+}

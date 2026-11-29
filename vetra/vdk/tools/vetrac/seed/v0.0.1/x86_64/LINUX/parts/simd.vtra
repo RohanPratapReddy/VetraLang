@@ -1,0 +1,483 @@
+# ============================================================================
+# Table-driven x86-64 instruction encoder (legacy / VEX / XOP / EVEX / APX forms).
+# One form record per (mnemonic, operand shape) is read from a packed table; the encoder
+# interprets the record against an operand array and writes the machine bytes.
+# Operand record (48 bytes): +0 kind (1 gpr 2 xmm 3 ymm 4 zmm 5 mask 6 mmx 7 tile 8 st 9 mem
+#   10 imm 11 rel 12 cl 13 rounding 14 seg) +1 rip +2 vsib kind +3 vsib reg +4 scale +5 mask
+#   reg +6 zeroing +7 broadcast count; +8 number/immediate (i64) +16 width/size +24 base
+#   +32 index +40 displacement. Absent base/index = -1.
+# Form record: byte 0 selects the layout (0 fixed bytes, 1 legacy, 2 vex, 3 evex, 4 apx).
+# Entry: simd_encode(record, operands, count, attribute id, out) -> length or -1.
+# Scratch space for one call lives at out + 256.
+# ============================================================================
+$fn: sx_sgn(int64 v) -> int64 {
+    $if (v == 255) { $ret 0 - 1; }
+    $ret v;
+}
+
+$fn: sx_put(ptr out, int64 pos, int64 b) -> int64 {
+    store_u8(out + pos, b & 255);
+    $ret pos + 1;
+}
+
+$fn: sx_putn(ptr out, int64 pos, int64 v, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        store_u8(out + pos + i, (v >&s (8 * i)) & 255);
+        i <- i + 1;
+    }
+    $ret pos + n;
+}
+
+$fn: sx_op(ptr ops, int64 k) -> ptr {
+    $ret ops + k * 48;
+}
+
+$fn: sx_kind(ptr ops, int64 k) -> int64 {
+    $ret load_u8(ops + k * 48);
+}
+
+$fn: sx_num(ptr ops, int64 k) -> int64 {
+    $ret load_i64(ops + k * 48 + 8);
+}
+
+$fn: sx_zero_reg(ptr ws) -> ptr {
+    $var: int64 i <- 0;
+    $while (i < 48) { store_u8(ws + i, 0); i <- i + 1; }
+    store_u8(ws, 1);
+    store_i64(ws + 16, 64);
+    store_i64(ws + 24, 0 - 1);
+    store_i64(ws + 32, 0 - 1);
+    $ret ws;
+}
+
+# Scratch slots at xb: +0 index bit3, +8 base bit3 (-1 when rm is a register), +16 disp scale, +24 force sib.
+$fn: sx_modrm(ptr out, int64 pos0, int64 reg3, ptr rm, ptr xb) -> int64 {
+    $var: int64 pos <- pos0;
+    $var: int64 n_scale <- load_i64(xb + 16);
+    $var: int64 fsib <- load_i64(xb + 24);
+    $if (load_u8(rm) != 9) {
+        store_i64(xb, 0 - 1);
+        store_i64(xb + 8, 0 - 1);
+        $ret sx_put(out, pos, 192 | (reg3 <&s 3) | (load_i64(rm + 8) & 7));
+    }
+    $var: int64 rip <- load_u8(rm + 1);
+    $var: int64 vk <- load_u8(rm + 2);
+    $var: int64 sc <- load_u8(rm + 4);
+    $var: int64 base <- load_i64(rm + 24);
+    $var: int64 idx <- load_i64(rm + 32);
+    $var: int64 disp <- load_i64(rm + 40);
+    $if (vk != 0) { idx <- load_u8(rm + 3); }
+    $var: int64 sc2 <- 0;
+    $if (sc == 2) { sc2 <- 1; }
+    $if (sc == 4) { sc2 <- 2; }
+    $if (sc == 8) { sc2 <- 3; }
+    $if (rip != 0) {
+        store_i64(xb, 0);
+        store_i64(xb + 8, 0);
+        pos <- sx_put(out, pos, (reg3 <&s 3) | 5);
+        $ret sx_putn(out, pos, disp, 4);
+    }
+    $if (base < 0) {
+        $var: int64 i3 <- 4;
+        $var: int64 xbit <- 0;
+        $if (idx >= 0) { i3 <- idx & 7; xbit <- (idx >&s 3) & 1; }
+        store_i64(xb, xbit);
+        store_i64(xb + 8, 0);
+        pos <- sx_put(out, pos, (reg3 <&s 3) | 4);
+        pos <- sx_put(out, pos, (sc2 <&s 6) | (i3 <&s 3) | 5);
+        $ret sx_putn(out, pos, disp, 4);
+    }
+    $var: int64 b3 <- base & 7;
+    $var: int64 mod <- 2;
+    $var: int64 dsz <- 4;
+    $var: int64 dval <- disp;
+    $if (disp == 0 && b3 != 5) { mod <- 0; dsz <- 0; }
+    $else $if (disp % n_scale == 0 && disp // n_scale >= 0 - 128 && disp // n_scale <= 127) {
+        mod <- 1; dsz <- 1; dval <- disp // n_scale;
+    }
+    $var: int64 bbit <- (base >&s 3) & 1;
+    $if (idx >= 0 || b3 == 4 || fsib != 0) {
+        $var: int64 i3b <- 4;
+        $var: int64 xb2 <- 0;
+        $if (idx >= 0) { i3b <- idx & 7; xb2 <- (idx >&s 3) & 1; }
+        store_i64(xb, xb2);
+        store_i64(xb + 8, bbit);
+        pos <- sx_put(out, pos, (mod <&s 6) | (reg3 <&s 3) | 4);
+        pos <- sx_put(out, pos, (sc2 <&s 6) | (i3b <&s 3) | b3);
+        $ret sx_putn(out, pos, dval, dsz);
+    }
+    store_i64(xb, 0);
+    store_i64(xb + 8, bbit);
+    pos <- sx_put(out, pos, (mod <&s 6) | (reg3 <&s 3) | b3);
+    $ret sx_putn(out, pos, dval, dsz);
+}
+
+# Immediate list: count byte then (operand index, size) pairs at p. Writes the values little-endian.
+$fn: sx_imms(ptr out, int64 pos0, ptr ops, ptr p, int64 pairs) -> int64 {
+    $var: int64 pos <- pos0;
+    $var: int64 i <- 0;
+    $var: int64 cnt <- load_u8(p);
+    $while (i < cnt) {
+        $var: int64 k <- load_u8(p + 1 + i * 2);
+        $var: int64 sz <- load_u8(p + 2 + i * 2);
+        $if (pairs == 0) { sz <- 1; k <- load_u8(p + 1 + i); }
+        pos <- sx_putn(out, pos, sx_num(ops, k), sz);
+        i <- i + 1;
+    }
+    $ret pos;
+}
+
+$fn: sx_force_rex(ptr ops, int64 nops) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < nops) {
+        $var: ptr o <- ops + i * 48;
+        $if (load_u8(o) == 1 && load_i64(o + 16) == 8 && load_i64(o + 8) >= 4 && load_i64(o + 8) < 8) { $ret 1; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# Legacy layout. Record: 1 flags reg rm ext plusidx nlead lead.. nesc esc.. nopc opc.. nimm (idx size).. nsuffix suffix..
+$fn: sx_legacy(ptr rec, ptr ops, int64 nops, ptr out) -> int64 {
+    $var: ptr ws <- out + 256;
+    $var: int64 flags <- load_u8(rec + 1);
+    $var: int64 w <- flags & 1;
+    $var: int64 plus <- flags & 2;
+    $var: int64 regonly <- flags & 4;
+    $var: int64 rexw <- flags & 8;
+    $var: int64 sib <- flags & 16;
+    $var: int64 reg <- sx_sgn(load_u8(rec + 2));
+    $var: int64 rm <- sx_sgn(load_u8(rec + 3));
+    $var: int64 ext <- load_u8(rec + 4);
+    $var: int64 pidx <- sx_sgn(load_u8(rec + 5));
+    $var: int64 p <- 6;
+    $var: int64 nl <- load_u8(rec + p);
+    $var: ptr lead <- rec + p + 1;
+    p <- p + 1 + nl;
+    $var: int64 ne <- load_u8(rec + p);
+    $var: ptr esc <- rec + p + 1;
+    p <- p + 1 + ne;
+    $var: int64 no <- load_u8(rec + p);
+    $var: ptr opc <- rec + p + 1;
+    p <- p + 1 + no;
+    $var: ptr imms <- rec + p;
+    $var: int64 ni <- load_u8(rec + p);
+    p <- p + 1 + ni * 2;
+    $var: int64 ns <- load_u8(rec + p);
+    $var: ptr suffix <- rec + p + 1;
+    $var: int64 pos <- 0;
+    $var: int64 i <- 0;
+    $while (i < nl) { pos <- sx_put(out, pos, load_u8(lead + i)); i <- i + 1; }
+    $if (reg < 0 && rm < 0 && plus == 0 && regonly == 0) {
+        $if (rexw != 0) { pos <- sx_put(out, pos, 0x48); }
+        i <- 0;
+        $while (i < ne) { pos <- sx_put(out, pos, load_u8(esc + i)); i <- i + 1; }
+        i <- 0;
+        $while (i < no) { pos <- sx_put(out, pos, load_u8(opc + i)); i <- i + 1; }
+        $ret sx_imms(out, pos, ops, imms, 1);
+    }
+    $var: int64 force <- sx_force_rex(ops, nops);
+    $if (plus != 0) {
+        $var: int64 rn <- sx_num(ops, pidx);
+        $if (rn > 15) { $ret 0 - 1; }
+        $var: int64 rex <- 0x40 | (w <&s 3) | ((rn >&s 3) & 1);
+        $if (rex != 0x40 || force != 0) { pos <- sx_put(out, pos, rex); }
+        i <- 0;
+        $while (i < ne) { pos <- sx_put(out, pos, load_u8(esc + i)); i <- i + 1; }
+        i <- 0;
+        $while (i < no - 1) { pos <- sx_put(out, pos, load_u8(opc + i)); i <- i + 1; }
+        pos <- sx_put(out, pos, load_u8(opc + no - 1) + (rn & 7));
+        $ret sx_imms(out, pos, ops, imms, 1);
+    }
+    $var: ptr rmo <- sx_zero_reg(ws + 64);
+    $if (rm >= 0) { rmo <- ops + rm * 48; }
+    $var: int64 regn <- ext;
+    $if (reg >= 0) { regn <- sx_num(ops, reg); }
+    $if (regn > 15) { $ret 0 - 1; }
+    $if (load_u8(rmo) != 9 && load_i64(rmo + 8) > 15) { $ret 0 - 1; }
+    $if (load_u8(rmo) == 9 && (load_i64(rmo + 24) > 15 || load_i64(rmo + 32) > 15)) { $ret 0 - 1; }
+    store_i64(ws + 16, 1);
+    store_i64(ws + 24, sib);
+    $var: ptr tmp <- out + 128;
+    $var: int64 mlen <- sx_modrm(tmp, 0, regn & 7, rmo, ws);
+    $var: int64 xbit <- load_i64(ws);
+    $var: int64 bbit <- load_i64(ws + 8);
+    $if (load_u8(rmo) != 9) { xbit <- 0; bbit <- (load_i64(rmo + 8) >&s 3) & 1; }
+    $var: int64 rex2 <- 0x40 | (w <&s 3) | (((regn >&s 3) & 1) <&s 2) | (xbit <&s 1) | bbit;
+    $if (rex2 != 0x40 || force != 0) { pos <- sx_put(out, pos, rex2); }
+    i <- 0;
+    $while (i < ne) { pos <- sx_put(out, pos, load_u8(esc + i)); i <- i + 1; }
+    i <- 0;
+    $while (i < no) { pos <- sx_put(out, pos, load_u8(opc + i)); i <- i + 1; }
+    i <- 0;
+    $while (i < mlen) { pos <- sx_put(out, pos, load_u8(tmp + i)); i <- i + 1; }
+    pos <- sx_imms(out, pos, ops, imms, 1);
+    i <- 0;
+    $while (i < ns) { pos <- sx_put(out, pos, load_u8(suffix + i)); i <- i + 1; }
+    $ret pos;
+}
+
+# VEX / XOP layout. Record: 2 esc pp map w l opc reg rm vvvv ext is4 sib nimm idx..
+$fn: sx_vex(ptr rec, ptr ops, int64 nops, ptr out) -> int64 {
+    $var: ptr ws <- out + 256;
+    $var: int64 esc <- load_u8(rec + 1);
+    $var: int64 pp <- load_u8(rec + 2);
+    $var: int64 mp <- load_u8(rec + 3);
+    $var: int64 w <- load_u8(rec + 4);
+    $var: int64 l <- load_u8(rec + 5);
+    $var: int64 opc <- load_u8(rec + 6);
+    $var: int64 reg <- sx_sgn(load_u8(rec + 7));
+    $var: int64 rm <- sx_sgn(load_u8(rec + 8));
+    $var: int64 vv <- sx_sgn(load_u8(rec + 9));
+    $var: int64 ext <- load_u8(rec + 10);
+    $var: int64 is4 <- sx_sgn(load_u8(rec + 11));
+    $var: int64 sib <- load_u8(rec + 12);
+    $var: ptr rmo <- sx_zero_reg(ws + 64);
+    $if (rm >= 0) { rmo <- ops + rm * 48; }
+    $if (load_u8(rmo) == 9 && (load_i64(rmo + 24) > 15 || load_i64(rmo + 32) > 15)) { $ret 0 - 1; }
+    $if (load_u8(rmo) != 9 && load_i64(rmo + 8) > 15) { $ret 0 - 1; }
+    $var: int64 regn <- ext;
+    $if (reg >= 0) { regn <- sx_num(ops, reg); }
+    $var: int64 v <- 0;
+    $if (vv >= 0) { v <- sx_num(ops, vv); }
+    $if (regn > 15 || v > 15) { $ret 0 - 1; }
+    $if (load_u8(rmo) == 9 && load_u8(rmo + 2) != 0 && load_u8(rmo + 3) > 15) { $ret 0 - 1; }
+    store_i64(ws + 16, 1);
+    store_i64(ws + 24, sib);
+    $var: ptr tmp <- out + 128;
+    $var: int64 mlen <- sx_modrm(tmp, 0, regn & 7, rmo, ws);
+    $var: int64 xbit <- load_i64(ws);
+    $var: int64 bbit <- load_i64(ws + 8);
+    $if (load_u8(rmo) != 9) { xbit <- 0; bbit <- (load_i64(rmo + 8) >&s 3) & 1; }
+    $var: int64 r <- (regn >&s 3) & 1;
+    $var: int64 vinv <- 15 ^ (v & 15);
+    $var: int64 pos <- 0;
+    $if (esc == 0xC4 && xbit == 0 && bbit == 0 && w == 0 && mp == 1) {
+        pos <- sx_put(out, pos, 0xC5);
+        pos <- sx_put(out, pos, ((1 - r) <&s 7) | (vinv <&s 3) | (l <&s 2) | pp);
+    } $else {
+        pos <- sx_put(out, pos, esc);
+        pos <- sx_put(out, pos, ((1 - r) <&s 7) | ((1 - xbit) <&s 6) | ((1 - bbit) <&s 5) | mp);
+        pos <- sx_put(out, pos, (w <&s 7) | (vinv <&s 3) | (l <&s 2) | pp);
+    }
+    pos <- sx_put(out, pos, opc);
+    $var: int64 i <- 0;
+    $while (i < mlen) { pos <- sx_put(out, pos, load_u8(tmp + i)); i <- i + 1; }
+    pos <- sx_imms(out, pos, ops, rec + 13, 0);
+    $if (is4 >= 0) { pos <- sx_put(out, pos, sx_num(ops, is4) <&s 4); }
+    $ret pos;
+}
+
+# EVEX layout. Record: 3 pp map w ll opc reg rm vvvv ext n sib nimm idx..
+$fn: sx_evex(ptr rec, ptr ops, int64 nops, ptr out) -> int64 {
+    $var: ptr ws <- out + 256;
+    $var: int64 pp <- load_u8(rec + 1);
+    $var: int64 mp <- load_u8(rec + 2);
+    $var: int64 w <- load_u8(rec + 3);
+    $var: int64 ll <- load_u8(rec + 4);
+    $var: int64 opc <- load_u8(rec + 5);
+    $var: int64 reg <- sx_sgn(load_u8(rec + 6));
+    $var: int64 rm <- sx_sgn(load_u8(rec + 7));
+    $var: int64 vv <- sx_sgn(load_u8(rec + 8));
+    $var: int64 ext <- load_u8(rec + 9);
+    $var: int64 nsc <- load_u8(rec + 10);
+    $var: int64 sib <- load_u8(rec + 11);
+    $var: ptr rmo <- sx_zero_reg(ws + 64);
+    $if (rm >= 0) { rmo <- ops + rm * 48; }
+    $var: int64 regn <- ext;
+    $if (reg >= 0) { regn <- sx_num(ops, reg); }
+    $var: int64 v <- 0;
+    $if (vv >= 0) { v <- sx_num(ops, vv); }
+    store_i64(ws + 16, nsc);
+    store_i64(ws + 24, sib);
+    $var: ptr tmp <- out + 128;
+    $var: int64 xbit <- 0;
+    $var: int64 bbit <- 0;
+    $var: int64 v4 <- 0;
+    $var: int64 mlen <- 0;
+    $if (load_u8(rmo) == 9) {
+        $if (load_i64(rmo + 24) > 15 || load_i64(rmo + 32) > 15) { $ret 0 - 1; }
+        mlen <- sx_modrm(tmp, 0, regn & 7, rmo, ws);
+        xbit <- load_i64(ws);
+        bbit <- load_i64(ws + 8);
+        $if (load_u8(rmo + 2) != 0) {
+            v <- 0;
+            xbit <- (load_u8(rmo + 3) >&s 3) & 1;
+            v4 <- (load_u8(rmo + 3) >&s 4) & 1;
+        } $else {
+            v4 <- (v >&s 4) & 1;
+        }
+    } $else {
+        mlen <- sx_modrm(tmp, 0, regn & 7, rmo, ws);
+        xbit <- (load_i64(rmo + 8) >&s 4) & 1;
+        bbit <- (load_i64(rmo + 8) >&s 3) & 1;
+        v4 <- (v >&s 4) & 1;
+    }
+    $var: int64 r3 <- (regn >&s 3) & 1;
+    $var: int64 r4 <- (regn >&s 4) & 1;
+    $var: int64 mask <- 0;
+    $var: int64 z <- 0;
+    $var: int64 bc <- 0;
+    $var: int64 rcf <- 0;
+    $var: int64 rcn <- 0;
+    $var: int64 i <- 0;
+    $while (i < nops) {
+        $var: ptr o <- ops + i * 48;
+        $if (load_u8(o + 5) != 0) { mask <- load_u8(o + 5); }
+        $if (load_u8(o + 6) != 0) { z <- 1; }
+        $if (load_u8(o + 7) != 0) { bc <- 1; }
+        $if (load_u8(o) == 13) { rcf <- 1; rcn <- load_i64(o + 8); }
+        i <- i + 1;
+    }
+    $var: int64 b <- 0;
+    $if (bc != 0) { b <- 1; }
+    $if (rcf != 0) {
+        b <- 1;
+        $if (rcn >= 0) { ll <- rcn; }
+    }
+    $var: int64 vinv <- 15 ^ (v & 15);
+    $var: int64 pos <- 0;
+    pos <- sx_put(out, pos, 0x62);
+    pos <- sx_put(out, pos, ((1 - r3) <&s 7) | ((1 - xbit) <&s 6) | ((1 - bbit) <&s 5) | ((1 - r4) <&s 4) | mp);
+    pos <- sx_put(out, pos, (w <&s 7) | (vinv <&s 3) | 4 | pp);
+    pos <- sx_put(out, pos, (z <&s 7) | (ll <&s 5) | (b <&s 4) | ((1 - v4) <&s 3) | mask);
+    pos <- sx_put(out, pos, opc);
+    i <- 0;
+    $while (i < mlen) { pos <- sx_put(out, pos, load_u8(tmp + i)); i <- i + 1; }
+    $ret sx_imms(out, pos, ops, rec + 12, 0);
+}
+
+# APX source bit: kind 0 register bit, 1 width64, 2 width16, 3 base bit, 4 index bit.
+$fn: sx_src(ptr ops, int64 kd, int64 j, int64 k) -> int64 {
+    $var: ptr o <- ops + j * 48;
+    $var: int64 ok <- load_u8(o);
+    $if (kd == 0) {
+        $if (ok >= 1 && ok <= 7) { $ret (load_i64(o + 8) >&s k) & 1; }
+        $ret 0;
+    }
+    $if (kd == 1) {
+        $if ((ok == 1 || ok == 9) && load_i64(o + 16) == 64) { $ret 1; }
+        $ret 0;
+    }
+    $if (kd == 2) {
+        $if ((ok == 1 || ok == 9) && load_i64(o + 16) == 16) { $ret 1; }
+        $ret 0;
+    }
+    $if (ok != 9) { $ret 0; }
+    $var: int64 val <- load_i64(o + 24);
+    $if (kd == 4) { val <- load_i64(o + 32); }
+    $if (val < 0) { val <- 0; }
+    $ret (val >&s k) & 1;
+}
+
+# APX layout. Record: 4 type nlead lead.. npay (per payload bit: 0 const | 1 kind j k inv | 2 count (attr v)..)
+#   reg rm ext plus plusidx opc sib nimm (idx size)..
+$fn: sx_apx(ptr rec, ptr ops, int64 nops, int64 attr, ptr out) -> int64 {
+    $var: ptr ws <- out + 256;
+    $var: int64 typ <- load_u8(rec + 1);
+    $var: int64 nl <- load_u8(rec + 2);
+    $var: int64 pos <- 0;
+    $var: int64 i <- 0;
+    $while (i < nl) { pos <- sx_put(out, pos, load_u8(rec + 3 + i)); i <- i + 1; }
+    $var: int64 p <- 3 + nl;
+    $var: int64 npay <- load_u8(rec + p);
+    p <- p + 1;
+    $var: ptr pay <- ws + 128;
+    i <- 0;
+    $while (i < 8) { store_u8(pay + i, 0); i <- i + 1; }
+    $var: int64 q <- 0;
+    $while (q < npay * 8) {
+        $var: int64 t <- load_u8(rec + p);
+        $var: int64 v <- 0;
+        $if (t == 0) { v <- load_u8(rec + p + 1); p <- p + 2; }
+        $else $if (t == 1) {
+            v <- sx_src(ops, load_u8(rec + p + 1), load_u8(rec + p + 2), load_u8(rec + p + 3)) ^ load_u8(rec + p + 4);
+            p <- p + 5;
+        } $else {
+            $var: int64 c <- load_u8(rec + p + 1);
+            $var: int64 e <- 0;
+            $while (e < c) {
+                $if (load_u8(rec + p + 2 + e * 2) == attr) { v <- load_u8(rec + p + 3 + e * 2); }
+                e <- e + 1;
+            }
+            p <- p + 2 + c * 2;
+        }
+        store_u8(pay + q // 8, load_u8(pay + q // 8) | (v <&s (q % 8)));
+        q <- q + 1;
+    }
+    $var: int64 reg <- sx_sgn(load_u8(rec + p));
+    $var: int64 rm <- sx_sgn(load_u8(rec + p + 1));
+    $var: int64 ext <- load_u8(rec + p + 2);
+    $var: int64 plus <- load_u8(rec + p + 3);
+    $var: int64 pidx <- sx_sgn(load_u8(rec + p + 4));
+    $var: int64 opc <- load_u8(rec + p + 5);
+    $var: int64 sib <- load_u8(rec + p + 6);
+    $var: ptr imms <- rec + p + 7;
+    $if (typ == 0) { pos <- sx_put(out, pos, 0xD5); } $else { pos <- sx_put(out, pos, 0x62); }
+    i <- 0;
+    $while (i < npay) { pos <- sx_put(out, pos, load_u8(pay + i)); i <- i + 1; }
+    $if (plus != 0) {
+        pos <- sx_put(out, pos, opc + (sx_num(ops, pidx) & 7));
+        $ret sx_imms(out, pos, ops, imms, 1);
+    }
+    $var: ptr rmo <- sx_zero_reg(ws + 64);
+    $if (rm >= 0) { rmo <- ops + rm * 48; }
+    $var: int64 regn <- ext;
+    $if (reg >= 0) { regn <- sx_num(ops, reg); }
+    store_i64(ws + 16, 1);
+    store_i64(ws + 24, sib);
+    $var: ptr tmp <- out + 128;
+    $var: int64 mlen <- sx_modrm(tmp, 0, regn & 7, rmo, ws);
+    pos <- sx_put(out, pos, opc);
+    i <- 0;
+    $while (i < mlen) { pos <- sx_put(out, pos, load_u8(tmp + i)); i <- i + 1; }
+    $ret sx_imms(out, pos, ops, imms, 1);
+}
+
+# Relative-branch forms: the encoded displacement is the requested one minus the instruction length.
+$fn: sx_find_rel(ptr rec, ptr ops) -> int64 {
+    $var: int64 p <- 6;
+    $var: int64 nl <- load_u8(rec + p);
+    p <- p + 1 + nl;
+    p <- p + 1 + load_u8(rec + p);
+    p <- p + 1 + load_u8(rec + p);
+    $var: int64 ni <- load_u8(rec + p);
+    $var: int64 i <- 0;
+    $while (i < ni) {
+        $var: int64 k <- load_u8(rec + p + 1 + i * 2);
+        $if (sx_kind(ops, k) == 11) { $ret k; }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn: simd_encode(ptr rec, ptr ops, int64 nops, int64 attr, ptr out) -> int64 {
+    $var: int64 f <- load_u8(rec);
+    $if (f == 0) {
+        $var: int64 n <- load_u8(rec + 1);
+        $var: int64 i <- 0;
+        $while (i < n) { store_u8(out + i, load_u8(rec + 2 + i)); i <- i + 1; }
+        $ret n;
+    }
+    $if (f == 1) {
+        $var: int64 rk <- sx_find_rel(rec, ops);
+        $if (rk >= 0) {
+            $var: ptr o <- ops + rk * 48;
+            $var: int64 saved <- load_i64(o + 8);
+            store_u8(o, 10);
+            store_i64(o + 8, 0);
+            $var: int64 total <- sx_legacy(rec, ops, nops, out);
+            store_i64(o + 8, saved - total);
+            $var: int64 res <- sx_legacy(rec, ops, nops, out);
+            store_i64(o + 8, saved);
+            store_u8(o, 11);
+            $ret res;
+        }
+        $ret sx_legacy(rec, ops, nops, out);
+    }
+    $if (f == 2) { $ret sx_vex(rec, ops, nops, out); }
+    $if (f == 3) { $ret sx_evex(rec, ops, nops, out); }
+    $if (f == 4) { $ret sx_apx(rec, ops, nops, attr, out); }
+    $ret 0 - 1;
+}

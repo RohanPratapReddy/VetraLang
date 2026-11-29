@@ -1,0 +1,916 @@
+# Elementary functions in double precision (registry sheet 0x20 core ops). Uses the double type; no libm.
+# Algorithms follow the classic fdlibm structure: argument reduction, a short polynomial, exact scaling by powers of two.
+$struct: dd_pair { double hi; double lo; }
+
+# Double-double helpers: results are written to o[0] (head) and o[1] (tail).
+$fn: dd_split(double a, ptr o) -> void {
+    $var: double c <- 134217729.0 * a;
+    $var: double h <- c - (c - a);
+    store_f64(o, h);
+    store_f64(o + 8, a - h);
+}
+
+$fn: dd_two_sum(double a, double b, ptr o) -> void {
+    $var: double s <- a + b;
+    $var: double bb <- s - a;
+    store_f64(o, s);
+    store_f64(o + 8, (a - (s - bb)) + (b - bb));
+}
+
+$fn: dd_fast_sum(double a, double b, ptr o) -> void {
+    $var: double s <- a + b;
+    store_f64(o, s);
+    store_f64(o + 8, b - (s - a));
+}
+
+$fn: dd_two_prod(double a, double b, ptr o) -> void {
+    $var: dd_pair sa;
+    $var: dd_pair sb;
+    dd_split(a, addr_of(sa));
+    dd_split(b, addr_of(sb));
+    $var: double p <- a * b;
+    store_f64(o, p);
+    store_f64(o + 8, ((sa.hi * sb.hi - p) + sa.hi * sb.lo + sa.lo * sb.hi) + sa.lo * sb.lo);
+}
+
+$fn: dd_add(double ah, double al, double bh, double bl, ptr o) -> void {
+    $var: dd_pair t;
+    dd_two_sum(ah, bh, addr_of(t));
+    dd_fast_sum(t.hi, t.lo + (al + bl), o);
+}
+
+$fn: dd_mul(double ah, double al, double bh, double bl, ptr o) -> void {
+    $var: dd_pair t;
+    dd_two_prod(ah, bh, addr_of(t));
+    dd_fast_sum(t.hi, t.lo + (ah * bl + al * bh), o);
+}
+
+# 1 / d as a double-double for a small positive integer d.
+$fn: dd_inv_int(double d, ptr o) -> void {
+    $var: double q <- 1.0 / d;
+    $var: dd_pair t;
+    dd_two_prod(q, d, addr_of(t));
+    $var: double r <- ((1.0 - t.hi) - t.lo) / d;
+    dd_fast_sum(q, r, o);
+}
+
+# log2 of a positive finite x as a double-double (about 100 bits).
+$fn: kern_log2_dd(double x, ptr o) -> void {
+    $var: int64 e <- kern_frexp_exp(x);
+    $var: double m <- kern_frexp_mant(x);
+    $if (m < 0.7071067811865476) { m <- m * 2.0; e <- e - 1; }
+    $var: double num <- m - 1.0;
+    $var: dd_pair den;
+    dd_two_sum(m, 1.0, addr_of(den));
+    $var: double q1 <- num / den.hi;
+    $var: dd_pair pr;
+    dd_two_prod(q1, den.hi, addr_of(pr));
+    $var: double rem <- ((num - pr.hi) - pr.lo) - q1 * den.lo;
+    $var: dd_pair s;
+    dd_fast_sum(q1, rem / den.hi, addr_of(s));
+    $var: dd_pair z;
+    dd_mul(s.hi, s.lo, s.hi, s.lo, addr_of(z));
+    $var: dd_pair acc;
+    dd_inv_int(49.0, addr_of(acc));
+    $var: int64 k <- 23;
+    $while (k >= 0) {
+        $var: dd_pair c;
+        dd_inv_int(to_double(2 * k + 1), addr_of(c));
+        $var: dd_pair mulr;
+        dd_mul(acc.hi, acc.lo, z.hi, z.lo, addr_of(mulr));
+        dd_add(mulr.hi, mulr.lo, c.hi, c.lo, addr_of(acc));
+        k <- k - 1;
+    }
+    $var: dd_pair lg;
+    dd_mul(s.hi, s.lo, acc.hi, acc.lo, addr_of(lg));
+    $var: dd_pair l2;
+    dd_mul(2.0 * lg.hi, 2.0 * lg.lo, 1.4426950408889634, 2.0355273740931033e-17, addr_of(l2));
+    dd_add(to_double(e), 0.0, l2.hi, l2.lo, o);
+}
+
+$fn: kern_nan() -> double { $ret f_from_bits(0x7FF8000000000000); }
+$fn: kern_inf() -> double { $ret f_from_bits(0x7FF0000000000000); }
+$fn: kern_ninf() -> double { $ret f_from_bits(0xFFF0000000000000); }
+
+# $ldexp: x * 2^e with a single rounding.
+$fn: kern_ldexp(double x, int64 e) -> double {
+    $var: int64 b <- f_bits(x);
+    $if (((b >&s 52) & 2047) == 2047) { $ret x; }
+    $if (x == 0.0) { $ret x; }
+    $var: int64 n <- e;
+    $if (n > 2300) { n <- 2300; }
+    $if (n < -2300) { n <- -2300; }
+    $var: double r <- x;
+    $while (n > 1000) { r <- r * f_from_bits(0x7E70000000000000); n <- n - 1000; }
+    $while (n < -1000) { r <- r * f_from_bits(0x0170000000000000); n <- n + 1000; }
+    $ret r * f_from_bits((n + 1023) <&s 52);
+}
+
+# $frexp: the exponent e with x = m * 2^e and 0.5 <= |m| < 1 (0 for zero, inf, nan).
+$fn: kern_frexp_exp(double x) -> int64 {
+    $var: int64 b <- f_bits(x);
+    $var: int64 ex <- (b >&s 52) & 2047;
+    $if (ex == 2047 || x == 0.0) { $ret 0; }
+    $if (ex == 0) {
+        $var: double y <- x * 18014398509481984.0;
+        $ret ((f_bits(y) >&s 52) & 2047) - 1022 - 54;
+    }
+    $ret ex - 1022;
+}
+
+$fn: kern_frexp_mant(double x) -> double {
+    $var: int64 b <- f_bits(x);
+    $var: int64 ex <- (b >&s 52) & 2047;
+    $if (ex == 2047 || x == 0.0) { $ret x; }
+    $var: double y <- x;
+    $if (ex == 0) { y <- x * 18014398509481984.0; b <- f_bits(y); }
+    $ret f_from_bits((b & 0x800FFFFFFFFFFFFF) | 0x3FE0000000000000);
+}
+
+$fn: kern_exp(double x) -> double {
+    $var: int64 b <- f_bits(x);
+    $if (((b >&s 52) & 2047) == 2047) {
+        $if (f_isnan(x) == 1) { $ret x; }
+        $if (b < 0) { $ret 0.0; }
+        $ret x;
+    }
+    $if (x > 709.782712893384) { $ret kern_inf(); }
+    $if (x < -745.1332191019412) { $ret 0.0; }
+    $var: double ax <- f_abs(x);
+    $if (ax < 3.725290298461914e-9) { $ret 1.0 + x; }
+    $var: int64 k <- 0;
+    $if (ax > 0.34657359027997264) {
+        $if (x < 0.0) { k <- to_int(x * 1.44269504088896338700e+00 - 0.5); }
+        $else { k <- to_int(x * 1.44269504088896338700e+00 + 0.5); }
+    }
+    $var: double hi <- x - k * 6.93147180369123816490e-01;
+    $var: double lo <- k * 1.90821492927058770002e-10;
+    $var: double r <- hi - lo;
+    $var: double t <- r * r;
+    $var: double c <- r - t * (1.66666666666666019037e-01 + t * (-2.77777777770155933842e-03 + t * (6.61375632143793436117e-05 + t * (-1.65339022054652515390e-06 + t * 4.13813679705723846039e-08))));
+    $if (k == 0) { $ret 1.0 - ((r * c) / (c - 2.0) - r); }
+    $var: double y <- 1.0 - ((lo - (r * c) / (2.0 - c)) - hi);
+    $ret kern_ldexp(y, k);
+}
+
+# $expm1: exp(x) - 1 without cancellation near zero.
+$fn: kern_expm1(double x) -> double {
+    $var: int64 b <- f_bits(x);
+    $if (((b >&s 52) & 2047) == 2047) {
+        $if (f_isnan(x) == 1) { $ret x; }
+        $if (b < 0) { $ret -1.0; }
+        $ret x;
+    }
+    $var: double ax <- f_abs(x);
+    $if (ax < 0.7) {
+        $if (ax < 1.0e-300) { $ret x; }
+        $var: double s <- 0.0;
+        $var: int64 i <- 22;
+        $while (i >= 2) { s <- (s + 1.0) * x / i; i <- i - 1; }
+        $ret x + x * s;
+    }
+    $if (x > 709.782712893384) { $ret kern_inf(); }
+    $if (x < -40.0) { $ret -1.0; }
+    $ret kern_exp(x) - 1.0;
+}
+
+$fn: kern_exp2(double x) -> double {
+    $var: int64 b <- f_bits(x);
+    $if (((b >&s 52) & 2047) == 2047) {
+        $if (f_isnan(x) == 1) { $ret x; }
+        $if (b < 0) { $ret 0.0; }
+        $ret x;
+    }
+    $if (x >= 1024.0) { $ret kern_inf(); }
+    $if (x < -1080.0) { $ret 0.0; }
+    $var: double fk <- f_round(x);
+    $var: double r <- x - fk;
+    $var: int64 k <- to_int(fk);
+    $ret kern_ldexp(kern_exp(r * 6.93147180559945286227e-01 + r * 2.319046813846299558417771e-17), k);
+}
+
+$fn: kern_exp10(double x) -> double {
+    $var: int64 b <- f_bits(x);
+    $if (((b >&s 52) & 2047) == 2047) { $ret kern_exp(x); }
+    $if (x > 308.2547155599167) { $ret kern_inf(); }
+    $if (x < -323.3) { $ret 0.0; }
+    $var: double fk <- f_round(x * 3.321928094887362);
+    $var: int64 k <- to_int(fk);
+    $var: double r <- ((x - fk * 0.3010299801826477) - fk * 1.5481333490135613e-08) - fk * 5.584633169649635e-25;
+    $var: double u <- r * 2.302585092994046;
+    $var: double v <- r * -2.1707562233822494e-16;
+    $ret kern_ldexp(kern_exp(u) * (1.0 + v), k);
+}
+
+$fn: kern_log(double x) -> double {
+    $var: int64 b <- f_bits(x);
+    $if (x == 0.0) { $ret kern_ninf(); }
+    $if (b < 0) { $ret kern_nan(); }
+    $if (((b >&s 52) & 2047) == 2047) { $ret x; }
+    $var: int64 k <- 0;
+    $if (((b >&s 52) & 2047) == 0) {
+        b <- f_bits(x * 18014398509481984.0);
+        k <- -54;
+    }
+    k <- k + ((b >&s 52) & 2047) - 1023;
+    $var: double m <- f_from_bits((b & 0x000FFFFFFFFFFFFF) | 0x3FF0000000000000);
+    $if (m > 1.4142135623730951) { m <- m * 0.5; k <- k + 1; }
+    $var: double f <- m - 1.0;
+    $var: double dk <- to_double(k);
+    $if (f_abs(f) < 9.5367431640625e-07) {
+        $if (f == 0.0) {
+            $if (k == 0) { $ret 0.0; }
+            $ret dk * 6.93147180369123816490e-01 + dk * 1.90821492927058770002e-10;
+        }
+        $var: double rr <- f * f * (0.5 - 0.33333333333333333 * f);
+        $if (k == 0) { $ret f - rr; }
+        $ret dk * 6.93147180369123816490e-01 - ((rr - dk * 1.90821492927058770002e-10) - f);
+    }
+    $var: double s <- f / (2.0 + f);
+    $var: double z <- s * s;
+    $var: double w <- z * z;
+    $var: double t1 <- w * (3.999999999940941908e-01 + w * (2.222219843214978396e-01 + w * 1.531383769920937332e-01));
+    $var: double t2 <- z * (6.666666666666735130e-01 + w * (2.857142874366239149e-01 + w * (1.818357216161805012e-01 + w * 1.479819860511658591e-01)));
+    $var: double rem <- t2 + t1;
+    $var: double hfsq <- 0.5 * f * f;
+    $if (k == 0) { $ret f - (hfsq - s * (hfsq + rem)); }
+    $ret dk * 6.93147180369123816490e-01 - ((hfsq - (s * (hfsq + rem) + dk * 1.90821492927058770002e-10)) - f);
+}
+
+$fn: kern_log1p(double x) -> double {
+    $var: double u <- 1.0 + x;
+    $if (u == 1.0) { $ret x; }
+    $if (f_isinf(u) == 1 || f_isnan(u) == 1) { $ret kern_log(u); }
+    $ret kern_log(u) * x / (u - 1.0);
+}
+
+$fn: kern_log2(double x) -> double {
+    $var: int64 b <- f_bits(x);
+    $if (x == 0.0 || b < 0 || ((b >&s 52) & 2047) == 2047) { $ret kern_log(x); }
+    $var: int64 e <- kern_frexp_exp(x);
+    $var: double m <- kern_frexp_mant(x);
+    $if (m < 0.7071067811865476) { m <- m * 2.0; e <- e - 1; }
+    $ret to_double(e) + kern_log(m) * 1.4426950408889634;
+}
+
+$fn: kern_log10(double x) -> double {
+    $var: int64 b <- f_bits(x);
+    $if (x == 0.0 || b < 0 || ((b >&s 52) & 2047) == 2047) { $ret kern_log(x); }
+    $var: int64 e <- kern_frexp_exp(x);
+    $var: double m <- kern_frexp_mant(x);
+    $if (m < 0.7071067811865476) { m <- m * 2.0; e <- e - 1; }
+    $ret to_double(e) * 0.3010299956639812 + (to_double(e) * -2.8037281277851704e-18 + kern_log(m) * 0.4342944819032518);
+}
+
+$struct: rem_out { double head; double tail; double spare; }
+
+# Reduction modulo pi/2. Writes the remainder as a head and a tail to y[0], y[1]; returns the quadrant.
+# Accurate to a few ulp for |x| below 4e16 (an exact remainder of 2*pi in three parts is taken above 1.6e6);
+# beyond that the argument is reduced with the rounded 2*pi and the result is finite but not accurate.
+$fn: kern_rem_pio2(double x, ptr y) -> int64 {
+    $var: double ax <- f_abs(x);
+    $if (f_isnan(x) == 1 || f_isinf(x) == 1) { store_f64(y, kern_nan()); store_f64(y + 8, 0.0); $ret 0; }
+    $if (ax <= 0.7853981633974483) { store_f64(y, x); store_f64(y + 8, 0.0); $ret 0; }
+    $var: double a <- ax;
+    $var: double alo <- 0.0;
+    $var: int64 flip <- 0;
+    $if (x < 0.0) { flip <- 1; }
+    $if (a >= 4.0e16) {
+        a <- kern_fmod(a, 6.283185307179586);
+    } $else $if (a > 1647099.0) {
+        $var: double r1 <- kern_fmod(a, 6.283185307179586);
+        $var: double qd <- f_round((a - r1) / 6.283185307179586);
+        $var: dd_pair pq;
+        dd_two_prod(qd, 2.4492935982947064e-16, addr_of(pq));
+        $var: dd_pair df;
+        dd_two_sum(r1, 0.0 - pq.hi, addr_of(df));
+        $var: dd_pair rr;
+        dd_fast_sum(df.hi, (df.lo - pq.lo) - qd * -5.989539619436679e-33, addr_of(rr));
+        a <- rr.hi;
+        alo <- rr.lo;
+    }
+    $var: double fnn <- f_round(a * 6.36619772367581382433e-01);
+    $var: int64 n <- to_int(fnn);
+    $var: double r <- a - fnn * 1.57079632673412561417e+00;
+    $var: double w <- fnn * 6.07710050650619224932e-11;
+    $var: double y0 <- r - w;
+    $var: int64 j <- (f_bits(a) >&s 52) & 2047;
+    $var: int64 i <- j - ((f_bits(y0) >&s 52) & 2047);
+    $if (i > 16) {
+        $var: double t <- r;
+        w <- fnn * 6.07710050630396597660e-11;
+        r <- t - w;
+        w <- fnn * 2.02226624879595063154e-21 - ((t - r) - w);
+        y0 <- r - w;
+        i <- j - ((f_bits(y0) >&s 52) & 2047);
+        $if (i > 49) {
+            t <- r;
+            w <- fnn * 2.02226624871116645580e-21;
+            r <- t - w;
+            w <- fnn * 8.47842766036889956997e-32 - ((t - r) - w);
+            y0 <- r - w;
+        }
+    }
+    $var: double y1 <- ((r - y0) - w) + alo;
+    $if (alo != 0.0) {
+        $var: double sn <- y0 + y1;
+        y1 <- y1 - (sn - y0);
+        y0 <- sn;
+    }
+    $if (flip == 1) {
+        store_f64(y, 0.0 - y0); store_f64(y + 8, 0.0 - y1);
+        $ret 0 - n;
+    }
+    store_f64(y, y0); store_f64(y + 8, y1);
+    $ret n;
+}
+
+$fn: kern_ksin(double x, double y, int64 iy) -> double {
+    $var: double z <- x * x;
+    $var: double v <- z * x;
+    $var: double r <- 8.33333333332248946124e-03 + z * (-1.98412698298579493134e-04 + z * (2.75573137070700676789e-06 + z * (-2.50507602534068634195e-08 + z * 1.58969099521155010221e-10)));
+    $if (iy == 0) { $ret x + v * (-1.66666666666666324348e-01 + z * r); }
+    $ret x - ((z * (0.5 * y - v * r) - y) - v * (-1.66666666666666324348e-01));
+}
+
+$fn: kern_kcos(double x, double y) -> double {
+    $var: double z <- x * x;
+    $var: double r <- z * (4.16666666666666019037e-02 + z * (-1.38888888888741095749e-03 + z * (2.48015872894767294178e-05 + z * (-2.75573143513906633035e-07 + z * (2.08757232129817482790e-09 + z * -1.13596475577881948265e-11)))));
+    $var: double ax <- f_abs(x);
+    $if (ax < 0.3) { $ret 1.0 - (0.5 * z - (z * r - x * y)); }
+    $var: double qx <- 0.28125;
+    $if (ax <= 0.78125) { qx <- ax / 4.0; }
+    $var: double hz <- 0.5 * z - qx;
+    $var: double a <- 1.0 - qx;
+    $ret a - (hz - (z * r - x * y));
+}
+
+$fn: kern_sin(double x) -> double {
+    $var: rem_out o;
+    $var: ptr y <- addr_of(o);
+    $var: int64 n <- kern_rem_pio2(x, y);
+    $var: double y0 <- load_f64(y);
+    $var: double y1 <- load_f64(y + 8);
+    $var: int64 q <- n & 3;
+    $if (f_isnan(y0) == 1) { $ret y0; }
+    $var: double r <- 0.0;
+    $if (q == 0) { r <- kern_ksin(y0, y1, 1); }
+    $else $if (q == 1) { r <- kern_kcos(y0, y1); }
+    $else $if (q == 2) { r <- 0.0 - kern_ksin(y0, y1, 1); }
+    $else { r <- 0.0 - kern_kcos(y0, y1); }
+    $if (f_abs(x) <= 0.7853981633974483) { $ret kern_ksin(x, 0.0, 0); }
+    $ret r;
+}
+
+$fn: kern_cos(double x) -> double {
+    $var: rem_out o;
+    $var: ptr y <- addr_of(o);
+    $var: int64 n <- kern_rem_pio2(x, y);
+    $var: double y0 <- load_f64(y);
+    $var: double y1 <- load_f64(y + 8);
+    $var: int64 q <- n & 3;
+    $if (f_isnan(y0) == 1) { $ret y0; }
+    $if (q == 0) { $ret kern_kcos(y0, y1); }
+    $if (q == 1) { $ret 0.0 - kern_ksin(y0, y1, 1); }
+    $if (q == 2) { $ret 0.0 - kern_kcos(y0, y1); }
+    $ret kern_ksin(y0, y1, 1);
+}
+
+$fn: kern_tan(double x) -> double {
+    $var: rem_out o;
+    $var: ptr y <- addr_of(o);
+    $var: int64 n <- kern_rem_pio2(x, y);
+    $var: double y0 <- load_f64(y);
+    $var: double y1 <- load_f64(y + 8);
+    $if (f_isnan(y0) == 1) { $ret y0; }
+    $var: double s <- kern_ksin(y0, y1, 1);
+    $var: double c <- kern_kcos(y0, y1);
+    $if ((n & 1) == 0) { $ret s / c; }
+    $ret 0.0 - c / s;
+}
+
+$fn: kern_atan(double x) -> double {
+    $if (f_isnan(x) == 1) { $ret x; }
+    $var: double ax <- f_abs(x);
+    $var: double r <- 0.0;
+    $var: double hi <- 0.0;
+    $var: double lo <- 0.0;
+    $var: int64 id <- -1;
+    $if (ax >= 73786976294838206464.0) {
+        $if (x > 0.0) { $ret 1.57079632679489655800e+00 + 6.12323399573676603587e-17; }
+        $ret 0.0 - (1.57079632679489655800e+00 + 6.12323399573676603587e-17);
+    }
+    $var: double t <- ax;
+    $if (ax < 0.4375) {
+        $if (ax < 3.725290298461914e-9) { $ret x; }
+    } $else {
+        $if (ax < 1.1875) {
+            $if (ax < 0.6875) { id <- 0; t <- (2.0 * ax - 1.0) / (2.0 + ax); hi <- 4.63647609000806093515e-01; lo <- 2.26987774529616870924e-17; }
+            $else { id <- 1; t <- (ax - 1.0) / (ax + 1.0); hi <- 7.85398163397448278999e-01; lo <- 3.06161699786838301793e-17; }
+        } $else {
+            $if (ax < 2.4375) { id <- 2; t <- (ax - 1.5) / (1.0 + 1.5 * ax); hi <- 9.82793723247329054082e-01; lo <- 1.39033110312309984516e-17; }
+            $else { id <- 3; t <- -1.0 / ax; hi <- 1.57079632679489655800e+00; lo <- 6.12323399573676603587e-17; }
+        }
+    }
+    $var: double z <- t * t;
+    $var: double w <- z * z;
+    $var: double s1 <- z * (3.33333333333329318027e-01 + w * (1.42857142725034663711e-01 + w * (9.09088713343650656196e-02 + w * (6.66107313738753120669e-02 + w * (4.97687799461593236017e-02 + w * 1.62858201153657823623e-02)))));
+    $var: double s2 <- w * (-1.99999999998764832476e-01 + w * (-1.11111104054623557880e-01 + w * (-7.69187620504482999495e-02 + w * (-5.83357013379057348645e-02 + w * -3.65315727442169155270e-02))));
+    $if (id < 0) {
+        r <- t - t * (s1 + s2);
+        $if (x < 0.0) { $ret 0.0 - r; }
+        $ret r;
+    }
+    r <- hi - ((t * (s1 + s2) - lo) - t);
+    $if (x < 0.0) { $ret 0.0 - r; }
+    $ret r;
+}
+
+$fn: kern_atan2(double y, double x) -> double {
+    $if (f_isnan(x) == 1 || f_isnan(y) == 1) { $ret kern_nan(); }
+    $var: double pi <- 3.141592653589793116e+00;
+    $var: double pi_lo <- 1.2246467991473531772e-16;
+    $if (y == 0.0) {
+        $if (f_bits(x) >= 0 && x != 0.0) { $ret y; }
+        $if (x == 0.0 && f_bits(x) >= 0) { $ret y; }
+        $if (f_bits(y) < 0) { $ret 0.0 - (pi + pi_lo); }
+        $ret pi + pi_lo;
+    }
+    $if (x == 0.0) {
+        $if (y > 0.0) { $ret 1.5707963267948966; }
+        $ret -1.5707963267948966;
+    }
+    $if (f_isinf(x) == 1) {
+        $if (f_isinf(y) == 1) {
+            $var: double q <- 0.7853981633974483;
+            $if (x < 0.0) { q <- 3.0 * 0.7853981633974483 + 1.8369701987210297e-16; }
+            $if (y < 0.0) { $ret 0.0 - q; }
+            $ret q;
+        }
+        $if (x > 0.0) { $if (y < 0.0) { $ret -0.0; } $ret 0.0; }
+        $if (y < 0.0) { $ret 0.0 - (pi + pi_lo); }
+        $ret pi + pi_lo;
+    }
+    $if (f_isinf(y) == 1) {
+        $if (y > 0.0) { $ret 1.5707963267948966; }
+        $ret -1.5707963267948966;
+    }
+    $var: double z <- kern_atan(f_abs(y / x));
+    $if (f_abs(y / x) > 1.0e300) { z <- 1.5707963267948966; }
+    $if (x > 0.0) {
+        $if (y < 0.0) { $ret 0.0 - z; }
+        $ret z;
+    }
+    $var: double w <- pi - (z - pi_lo);
+    $if (y < 0.0) { $ret 0.0 - w; }
+    $ret w;
+}
+
+$fn: kern_asin(double x) -> double {
+    $var: double ax <- f_abs(x);
+    $if (f_isnan(x) == 1 || ax > 1.0) { $ret kern_nan(); }
+    $if (ax == 1.0) { $if (x > 0.0) { $ret 1.5707963267948966; } $ret -1.5707963267948966; }
+    $ret kern_atan2(x, f_sqrt((1.0 - x) * (1.0 + x)));
+}
+
+$fn: kern_acos(double x) -> double {
+    $var: double ax <- f_abs(x);
+    $if (f_isnan(x) == 1 || ax > 1.0) { $ret kern_nan(); }
+    $if (x == 1.0) { $ret 0.0; }
+    $if (x == -1.0) { $ret 3.141592653589793; }
+    $ret kern_atan2(f_sqrt((1.0 - x) * (1.0 + x)), x);
+}
+
+$fn: kern_sinh(double x) -> double {
+    $var: double ax <- f_abs(x);
+    $if (f_isnan(x) == 1 || f_isinf(x) == 1) { $ret x; }
+    $var: double r <- 0.0;
+    $if (ax < 22.0) {
+        $var: double t <- kern_expm1(ax);
+        $if (ax < 1.0) { r <- 0.5 * (2.0 * t - t * t / (t + 1.0)); }
+        $else { r <- 0.5 * (t + t / (t + 1.0)); }
+    } $else $if (ax < 709.7) { r <- 0.5 * kern_exp(ax); }
+    $else { r <- kern_exp(ax * 0.5); r <- 0.5 * r * r; }
+    $if (x < 0.0) { $ret 0.0 - r; }
+    $ret r;
+}
+
+$fn: kern_cosh(double x) -> double {
+    $var: double ax <- f_abs(x);
+    $if (f_isnan(x) == 1) { $ret x; }
+    $if (f_isinf(x) == 1) { $ret ax; }
+    $if (ax < 0.34657359027997264) {
+        $var: double t <- kern_expm1(ax);
+        $var: double w <- 1.0 + t;
+        $ret 1.0 + (t * t) / (w + w);
+    }
+    $if (ax < 22.0) {
+        $var: double t <- kern_exp(ax);
+        $ret 0.5 * t + 0.5 / t;
+    }
+    $if (ax < 709.7) { $ret 0.5 * kern_exp(ax); }
+    $var: double h <- kern_exp(ax * 0.5);
+    $ret 0.5 * h * h;
+}
+
+$fn: kern_tanh(double x) -> double {
+    $var: double ax <- f_abs(x);
+    $if (f_isnan(x) == 1) { $ret x; }
+    $if (ax >= 22.0) { $if (x < 0.0) { $ret -1.0; } $ret 1.0; }
+    $if (ax < 3.725290298461914e-9) { $ret x; }
+    $var: double t <- kern_expm1(2.0 * ax);
+    $var: double r <- t / (t + 2.0);
+    $if (x < 0.0) { $ret 0.0 - r; }
+    $ret r;
+}
+
+$fn: kern_asinh(double x) -> double {
+    $var: double ax <- f_abs(x);
+    $if (f_isnan(x) == 1 || f_isinf(x) == 1) { $ret x; }
+    $if (ax < 3.725290298461914e-9) { $ret x; }
+    $var: double r <- 0.0;
+    $if (ax > 268435456.0) { r <- kern_log(ax) + 6.93147180559945286227e-01; }
+    $else $if (ax > 2.0) { r <- kern_log(2.0 * ax + 1.0 / (f_sqrt(ax * ax + 1.0) + ax)); }
+    $else { r <- kern_log1p(ax + ax * ax / (1.0 + f_sqrt(1.0 + ax * ax))); }
+    $if (x < 0.0) { $ret 0.0 - r; }
+    $ret r;
+}
+
+$fn: kern_acosh(double x) -> double {
+    $if (f_isnan(x) == 1 || x < 1.0) { $ret kern_nan(); }
+    $if (x == 1.0) { $ret 0.0; }
+    $if (x >= 268435456.0) { $ret kern_log(x) + 6.93147180559945286227e-01; }
+    $if (x > 2.0) { $ret kern_log(2.0 * x - 1.0 / (x + f_sqrt(x * x - 1.0))); }
+    $var: double t <- x - 1.0;
+    $ret kern_log1p(t + f_sqrt(2.0 * t + t * t));
+}
+
+$fn: kern_atanh(double x) -> double {
+    $var: double ax <- f_abs(x);
+    $if (f_isnan(x) == 1 || ax > 1.0) { $ret kern_nan(); }
+    $if (ax == 1.0) { $if (x > 0.0) { $ret kern_inf(); } $ret kern_ninf(); }
+    $if (ax < 3.725290298461914e-9) { $ret x; }
+    $var: double r <- 0.0;
+    $if (ax < 0.5) { $var: double t <- ax + ax; r <- 0.5 * kern_log1p(t + t * ax / (1.0 - ax)); }
+    $else { r <- 0.5 * kern_log1p((ax + ax) / (1.0 - ax)); }
+    $if (x < 0.0) { $ret 0.0 - r; }
+    $ret r;
+}
+
+$fn: kern_cbrt(double x) -> double {
+    $if (x == 0.0 || f_isnan(x) == 1 || f_isinf(x) == 1) { $ret x; }
+    $var: double ax <- f_abs(x);
+    $var: int64 e <- kern_frexp_exp(ax);
+    $var: double m <- kern_frexp_mant(ax);
+    $var: int64 q <- e // 3;
+    $var: int64 rem3 <- e - q * 3;
+    $if (rem3 < 0) { rem3 <- rem3 + 3; q <- q - 1; }
+    $var: double mm <- kern_ldexp(m, rem3);
+    $var: double g <- 0.6 + mm * 0.4;
+    $var: int64 i <- 0;
+    $while (i < 8) { g <- g - (g * g * g - mm) / (3.0 * g * g); i <- i + 1; }
+    $var: double r <- kern_ldexp(g, q);
+    $var: dd_pair sq;
+    dd_two_prod(r, r, addr_of(sq));
+    $var: dd_pair cu;
+    dd_two_prod(sq.hi, r, addr_of(cu));
+    $var: double resid <- (ax - cu.hi) - (cu.lo + sq.lo * r);
+    r <- r + resid / (3.0 * r * r);
+    $if (x < 0.0) { $ret 0.0 - r; }
+    $ret r;
+}
+
+$fn: kern_hypot(double x, double y) -> double {
+    $var: double ax <- f_abs(x);
+    $var: double ay <- f_abs(y);
+    $if (f_isinf(ax) == 1 || f_isinf(ay) == 1) { $ret kern_inf(); }
+    $if (f_isnan(ax) == 1 || f_isnan(ay) == 1) { $ret kern_nan(); }
+    $var: double hi <- f_max(ax, ay);
+    $var: double lo <- f_min(ax, ay);
+    $if (hi == 0.0) { $ret 0.0; }
+    $var: double r <- lo / hi;
+    $var: double s <- f_sqrt(1.0 + r * r);
+    $var: double h <- hi * s;
+    $ret h;
+}
+
+# $fmod: exact remainder with the sign of x.
+$fn: kern_fmod(double x, double y) -> double {
+    $if (f_isnan(x) == 1 || f_isnan(y) == 1 || f_isinf(x) == 1 || y == 0.0) { $ret kern_nan(); }
+    $if (f_isinf(y) == 1) { $ret x; }
+    $var: double ax <- f_abs(x);
+    $var: double ay <- f_abs(y);
+    $if (ax < ay) { $ret x; }
+    $var: double r <- ax;
+    $var: int64 ey <- kern_frexp_exp(ay);
+    $while (r >= ay) {
+        $var: int64 er <- kern_frexp_exp(r);
+        $var: int64 sh <- er - ey;
+        $var: double t <- kern_ldexp(ay, sh);
+        $if (t > r) { t <- t * 0.5; }
+        r <- r - t;
+    }
+    $if (x < 0.0) { $ret 0.0 - r; }
+    $ret r;
+}
+
+# $pow: small integer exponents by repeated squaring in double-double precision, otherwise 2^(y * log2(x)) with a double-double log.
+$fn: kern_pow(double x, double y) -> double {
+    $if (y == 0.0) { $ret 1.0; }
+    $if (x == 1.0) { $ret 1.0; }
+    $if (f_isnan(x) == 1 || f_isnan(y) == 1) { $ret kern_nan(); }
+    $var: double ay <- f_abs(y);
+    $var: int64 yi <- 0;
+    $var: int64 is_int <- 0;
+    $if (ay < 4503599627370496.0) {
+        $if (f_trunc(y) == y) { is_int <- 1; yi <- to_int(ay); }
+    } $else { is_int <- 1; yi <- 4611686018427387904; }
+    $var: int64 odd <- 0;
+    $if (is_int == 1 && ay < 9007199254740992.0 && (yi & 1) == 1) { odd <- 1; }
+    $if (f_isinf(y) == 1) {
+        $var: double axx <- f_abs(x);
+        $if (axx == 1.0) { $ret 1.0; }
+        $if ((axx > 1.0) == (y > 0.0)) { $ret kern_inf(); }
+        $ret 0.0;
+    }
+    $if (x == 0.0) {
+        $var: int64 neg_zero <- 0;
+        $if (f_bits(x) < 0 && odd == 1) { neg_zero <- 1; }
+        $if (y < 0.0) { $if (neg_zero == 1) { $ret kern_ninf(); } $ret kern_inf(); }
+        $if (neg_zero == 1) { $ret -0.0; }
+        $ret 0.0;
+    }
+    $if (f_isinf(x) == 1) {
+        $var: double r0 <- 0.0;
+        $if (y > 0.0) { r0 <- kern_inf(); }
+        $if (x < 0.0 && odd == 1) { $ret 0.0 - r0; }
+        $ret r0;
+    }
+    $if (x < 0.0 && is_int == 0) { $ret kern_nan(); }
+    $var: double base <- f_abs(x);
+    $var: double res <- 0.0;
+    $var: int64 done <- 0;
+    $if (is_int == 1 && yi <= 1024 && base < 1.0e30 && base > 1.0e-30) {
+        $var: double rh <- 1.0;
+        $var: double rl <- 0.0;
+        $var: double bh <- base;
+        $var: double bl <- 0.0;
+        $var: int64 n <- yi;
+        $var: int64 safe <- 1;
+        $var: dd_pair tmp;
+        $while (n > 0 && safe == 1) {
+            $if ((n & 1) == 1) {
+                dd_mul(rh, rl, bh, bl, addr_of(tmp));
+                rh <- tmp.hi; rl <- tmp.lo;
+            }
+            n <- n >&s 1;
+            $if (n > 0) {
+                dd_mul(bh, bl, bh, bl, addr_of(tmp));
+                bh <- tmp.hi; bl <- tmp.lo;
+            }
+            $if (f_abs(rh) > 1.0e290 || f_abs(bh) > 1.0e140 || f_abs(rh) < 1.0e-290 || f_abs(bh) < 1.0e-140) { safe <- 0; }
+        }
+        $if (safe == 1) {
+            $if (y < 0.0) { res <- (1.0 / rh) * (1.0 - rl / rh); } $else { res <- rh + rl; }
+            done <- 1;
+        }
+    }
+    $if (done == 0) {
+        $var: dd_pair lg;
+        kern_log2_dd(base, addr_of(lg));
+        $var: dd_pair tp;
+        dd_two_prod(y, lg.hi, addr_of(tp));
+        $var: dd_pair tt;
+        dd_fast_sum(tp.hi, tp.lo + y * lg.lo, addr_of(tt));
+        $if (tt.hi >= 1025.0) { res <- kern_inf(); }
+        $else $if (tt.hi < -1080.0) { res <- 0.0; }
+        $else {
+            $var: double nr <- f_round(tt.hi);
+            $var: dd_pair rv;
+            dd_two_sum(tt.hi - nr, tt.lo, addr_of(rv));
+            $var: dd_pair uv;
+            dd_mul(rv.hi, rv.lo, 0.6931471805599453, 2.3190468138462996e-17, addr_of(uv));
+            res <- kern_ldexp(kern_exp(uv.hi) * (1.0 + uv.lo), to_int(nr));
+        }
+    }
+    $if (x < 0.0 && odd == 1) { $ret 0.0 - res; }
+    $ret res;
+}
+
+# ---- special functions ----
+# erf by the all-positive series, erfc by the continued fraction; e^(-x^2) uses a double-double square.
+$fn: kern_exp_neg_sq(double x) -> double {
+    $var: dd_pair sq;
+    dd_two_prod(x, x, addr_of(sq));
+    $ret kern_exp(0.0 - sq.hi) * (1.0 - sq.lo);
+}
+
+$fn: kern_erf_series(double ax) -> double {
+    $var: double x2 <- ax * ax;
+    $var: double term <- ax;
+    $var: double sum <- ax;
+    $var: int64 n <- 0;
+    $while (n < 200) {
+        term <- term * 2.0 * x2 / to_double(2 * n + 3);
+        sum <- sum + term;
+        $if (term < sum * 1.0e-18) { $break; }
+        n <- n + 1;
+    }
+    $ret 1.1283791670955126 * kern_exp_neg_sq(ax) * sum;
+}
+
+$fn: kern_erfc_frac(double ax) -> double {
+    $var: double f <- ax;
+    $var: int64 k <- 120 + to_int(500.0 / (ax * ax));
+    $while (k >= 1) {
+        f <- ax + (to_double(k) * 0.5) / f;
+        k <- k - 1;
+    }
+    $ret kern_exp_neg_sq(ax) * 0.5641895835477563 / f;
+}
+
+$fn: kern_erf(double x) -> double {
+    $if (f_isnan(x) == 1) { $ret x; }
+    $var: double ax <- f_abs(x);
+    $var: double r <- 0.0;
+    $if (ax < 1.0e-8) { $ret x * 1.1283791670955126; }
+    $if (ax >= 6.0) { r <- 1.0; }
+    $else $if (ax < 1.0) { r <- kern_erf_series(ax); }
+    $else { r <- 1.0 - kern_erfc_frac(ax); }
+    $if (x < 0.0) { $ret 0.0 - r; }
+    $ret r;
+}
+
+$fn: kern_erfc(double x) -> double {
+    $if (f_isnan(x) == 1) { $ret x; }
+    $if (x < 0.0) { $ret 2.0 - kern_erfc(0.0 - x); }
+    $if (x >= 27.3) { $ret 0.0; }
+    $if (x < 0.5) { $ret 1.0 - kern_erf(x); }
+    $ret kern_erfc_frac(x);
+}
+
+# lgamma(1 + t) for |t| <= 0.5 from the zeta series.
+$fn: kern_lgamma_one(double t) -> double {
+    $var: double acc <- -0.015873015873015872;
+    acc <- acc * t + 0.016129032258064516;
+    acc <- acc * t + -0.01639344262295082;
+    acc <- acc * t + 0.016666666666666666;
+    acc <- acc * t + -0.01694915254237288;
+    acc <- acc * t + 0.017241379310344827;
+    acc <- acc * t + -0.017543859649122806;
+    acc <- acc * t + 0.017857142857142856;
+    acc <- acc * t + -0.01818181818181818;
+    acc <- acc * t + 0.01851851851851852;
+    acc <- acc * t + -0.01886792452830189;
+    acc <- acc * t + 0.019230769230769235;
+    acc <- acc * t + -0.019607843137254912;
+    acc <- acc * t + 0.020000000000000018;
+    acc <- acc * t + -0.02040816326530616;
+    acc <- acc * t + 0.02083333333333341;
+    acc <- acc * t + -0.021276595744681003;
+    acc <- acc * t + 0.021739130434782917;
+    acc <- acc * t + -0.022222222222222855;
+    acc <- acc * t + 0.02272727272727402;
+    acc <- acc * t + -0.023255813953491015;
+    acc <- acc * t + 0.023809523809529224;
+    acc <- acc * t + -0.024390243902450117;
+    acc <- acc * t + 0.025000000000022737;
+    acc <- acc * t + -0.025641025641072283;
+    acc <- acc * t + 0.02631578947377995;
+    acc <- acc * t + -0.027027027027223673;
+    acc <- acc * t + 0.027777777778181998;
+    acc <- acc * t + -0.02857142857226011;
+    acc <- acc * t + 0.029411764707594344;
+    acc <- acc * t + -0.030303030306558044;
+    acc <- acc * t + 0.03125000000727597;
+    acc <- acc * t + -0.03225806453115042;
+    acc <- acc * t + 0.03333333336437758;
+    acc <- acc * t + -0.034482758684919304;
+    acc <- acc * t + 0.035714285847333355;
+    acc <- acc * t + -0.037037037312989324;
+    acc <- acc * t + 0.03846153903467518;
+    acc <- acc * t + -0.04000000119214014;
+    acc <- acc * t + 0.04166666915034121;
+    acc <- acc * t + -0.04347826605304026;
+    acc <- acc * t + 0.04545455629320467;
+    acc <- acc * t + -0.047619070330142226;
+    acc <- acc * t + 0.05000004769810169;
+    acc <- acc * t + -0.05263167937961666;
+    acc <- acc * t + 0.055555767627403614;
+    acc <- acc * t + -0.058823978658684585;
+    acc <- acc * t + 0.06250095514121304;
+    acc <- acc * t + -0.06666870588242046;
+    acc <- acc * t + 0.07143294629536133;
+    acc <- acc * t + -0.0769325164113522;
+    acc <- acc * t + 0.083353840546109;
+    acc <- acc * t + -0.09095401714582904;
+    acc <- acc * t + 0.1000994575127818;
+    acc <- acc * t + -0.11133426586956469;
+    acc <- acc * t + 0.12550966952474304;
+    acc <- acc * t + -0.1440498967688461;
+    acc <- acc * t + 0.1695571769974082;
+    acc <- acc * t + -0.20738555102867398;
+    acc <- acc * t + 0.27058080842778454;
+    acc <- acc * t + -0.40068563438653143;
+    acc <- acc * t + 0.8224670334241132;
+    acc <- acc * t + -0.5772156649015329;
+    $ret t * acc;
+}
+
+# lgamma(2 + u) for |u| <= 0.5 (no cancellation: the series uses zeta(k) - 1).
+$fn: kern_lgamma_two(double u) -> double {
+    $var: double acc <- -1.2173498078147637e-19;
+    acc <- acc * u + 2.4781763945937917e-19;
+    acc <- acc * u + -5.046468294792953e-19;
+    acc <- acc * u + 1.0279842823787928e-18;
+    acc <- acc * u + -2.0947604247944643e-18;
+    acc <- acc * u + 4.270088559227004e-18;
+    acc <- acc * u + -8.70763157479179e-18;
+    acc <- acc * u + 1.7763568421861633e-17;
+    acc <- acc * u + -3.625218048120654e-17;
+    acc <- acc * u + 7.40148685695232e-17;
+    acc <- acc * u + -1.5117930628108198e-16;
+    acc <- acc * u + 3.089316266963393e-16;
+    acc <- acc * u + -6.315935504198448e-16;
+    acc <- acc * u + 1.2918959062789966e-15;
+    acc <- acc * u + -2.643880017860995e-15;
+    acc <- acc * u + 5.413659156725363e-15;
+    acc <- acc * u + -1.1091399470834522e-14;
+    acc <- acc * u + 2.2737369600659724e-14;
+    acc <- acc * u + -4.6640760264283744e-14;
+    acc <- acc * u + 9.573630387838556e-14;
+    acc <- acc * u + -1.9664756310966165e-13;
+    acc <- acc * u + 4.04220052528944e-13;
+    acc <- acc * u + -8.315385841420285e-13;
+    acc <- acc * u + 1.711991790559618e-12;
+    acc <- acc * u + -3.527742476575915e-12;
+    acc <- acc * u + 7.275974480239079e-12;
+    acc <- acc * u + -1.5021384080754142e-11;
+    acc <- acc * u + 3.1044247747322276e-11;
+    acc <- acc * u + -6.4229645638381e-11;
+    acc <- acc * u + 1.330476437424449e-10;
+    acc <- acc * u + -2.7595228851242334e-10;
+    acc <- acc * u + 5.731367241678862e-10;
+    acc <- acc * u + -1.1921401405860912e-09;
+    acc <- acc * u + 2.4836745438024785e-09;
+    acc <- acc * u + -5.183475041970047e-09;
+    acc <- acc * u + 1.0838659214896955e-08;
+    acc <- acc * u + -2.2711094608943164e-08;
+    acc <- acc * u + 4.7698101693639804e-08;
+    acc <- acc * u + -1.0043224823968099e-07;
+    acc <- acc * u + 2.1207184805554665e-07;
+    acc <- acc * u + -4.492469198764566e-07;
+    acc <- acc * u + 9.55141213040742e-07;
+    acc <- acc * u + -2.039215753801366e-06;
+    acc <- acc * u + 4.374866789907488e-06;
+    acc <- acc * u + -9.439488275268397e-06;
+    acc <- acc * u + 2.050721277567069e-05;
+    acc <- acc * u + -4.492623673813314e-05;
+    acc <- acc * u + 9.945751278180853e-05;
+    acc <- acc * u + -0.00022315475845357939;
+    acc <- acc * u + 0.0005096695247430425;
+    acc <- acc * u + -0.001192753911703261;
+    acc <- acc * u + 0.0028905103307415234;
+    acc <- acc * u + -0.007385551028673986;
+    acc <- acc * u + 0.020580808427784546;
+    acc <- acc * u + -0.0673523010531981;
+    acc <- acc * u + 0.3224670334241132;
+    acc <- acc * u + 0.42278433509846713;
+    $ret u * acc;
+}
+
+$fn: kern_lgamma_pos(double x) -> double {
+    $if (x < 0.5) { $ret kern_lgamma_one(x) - kern_log(x); }
+    $if (x < 1.5) { $ret kern_lgamma_one(x - 1.0); }
+    $if (x < 2.5) { $ret kern_lgamma_two(x - 2.0); }
+    $if (x < 25.0) {
+        $var: double u <- x;
+        $var: double ph <- 1.0;
+        $var: double pl <- 0.0;
+        $var: dd_pair tmp;
+        $while (u >= 2.5) {
+            u <- u - 1.0;
+            dd_mul(ph, pl, u, 0.0, addr_of(tmp));
+            ph <- tmp.hi; pl <- tmp.lo;
+        }
+        $var: double w <- u - 2.0;
+        $ret kern_lgamma_two(w) + (kern_log(ph) + pl / ph);
+    }
+    $var: double iv <- 1.0 / x;
+    $var: double iv2 <- iv * iv;
+    $var: double series <- iv * (0.08333333333333333 + iv2 * (-0.002777777777777778 + iv2 * (0.0007936507936507937 + iv2 * (-0.0005952380952380953 + iv2 * (0.0008417508417508417 + iv2 * (-0.0019175269175269176 + iv2 * 0.00641025641025641))))));
+    $ret (x - 0.5) * kern_log(x) - x + 0.9189385332046727 + series;
+}
+
+$fn: kern_lgamma(double x) -> double {
+    $if (f_isnan(x) == 1) { $ret x; }
+    $if (f_isinf(x) == 1) { $ret kern_inf(); }
+    $if (x > 0.0) { $ret kern_lgamma_pos(x); }
+    $if (x == f_trunc(x)) { $ret kern_inf(); }
+    $var: double ax <- 0.0 - x;
+    $var: double fl <- f_floor(ax);
+    $var: double fr <- ax - fl;
+    $if (fr > 0.5) { fr <- 1.0 - fr; }
+    $var: double s <- kern_sin(3.141592653589793 * fr);
+    $ret kern_log(3.141592653589793 / f_abs(s)) - kern_lgamma_pos(1.0 - x);
+}

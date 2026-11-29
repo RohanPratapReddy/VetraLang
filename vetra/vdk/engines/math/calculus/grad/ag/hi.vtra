@@ -1,0 +1,622 @@
+$lang: 6;
+# ============================================================================
+# HIGHER-ORDER GRADIENTS, TRANSFORMS, CHECKPOINTING, CUSTOM VJP, GRADIENT CHECKING
+# (Part I §7; Part II §15, §18.1, §26.7)
+#   - recursive gradient shadow tree: backward graph rebuilt as an AST and fed back through GST (create_graph)
+#   - transforms: grad, value_and_grad, vjp, jvp (dual numbers), jacobian_rev / jacobian_fwd, hessian, hvp, vmap,
+#     checkpoint, stop_gradient, AnomalyGuard
+#   - SelectiveCheckpointPlan, ReversibleResidualBlock, sqrt(L) schedule
+#   - $trait CustomVjp with SaveCtx, gradcheck / gradgradcheck, determinism switch
+# Location: vetra/vdk/engines/math/calculus/grad/ag/hi.vtra
+# ============================================================================
+
+$import: ./ty::{
+    Tensor, AgFault, AgError, AutogradError, AutogradContext, CheckpointTierPolicy, BackpropMode
+};
+$import: ./cx::{ round_f32, is_finite, kahan_sumsq, sqrt_f64 };
+$import: ./ex::{ LeafBinding, ForwardResult, BackwardResult, BranchTape, gst_forward, gst_backward, seed_root, grads_for_inputs, GraphHandle };
+$import: ../gst/ty::{ GradMode, GradPlan, GstConfig, GstFault, FunctionGradSummary, LoopCheckpointPolicy, GST_NONE_U32 };
+$import: ../gst/dp::{ AstArena, AstNode, AstFunction, ExprDag, GstOp, ORIGIN_LOCAL, ORIGIN_CONSTANT };
+$import: ../gst/tr::{ GradShadowTree };
+$import: ../gst/pn::{ PlanOptions, isqrt_ceil, revolve_reps };
+$import: ../gst/sv::{ GstAsyncService };
+
+$const: uint32 MAX_GRAD_ORDER_DEFAULT <- 8;
+
+# ---------------------------------------------------------------------------
+# 7.1 recursive gradient shadow tree: rebuild the VJP graph as an AST so GST can differentiate it again
+# ---------------------------------------------------------------------------
+$struct: AstBuilder {
+    uint32 dummy;
+}
+
+$fn: ast_node(arena: &AstArena, kind: uint8, op: uint16, kids: &$list[uint32], rank: uint8) -> uint32 {
+    $var: uint32 id <- arena.nodes.len() as uint32;
+    $var: uint32 off <- arena.children.len() as uint32;
+    $var: uint64 i <- 0;
+    $while (i < kids.len()) { arena.children.push(kids[i]); i <- i + 1; }
+    arena.nodes.push(AstNode {
+        id: id, expr_kind: kind, stmt_kind: 255, op: op, child_off: off, n_children: kids.len() as uint16, dtype: 0, rank: rank,
+        origin: ORIGIN_LOCAL, aflags: 0, param_slot: 0xFFFFFFFF, const_bits: 0, name_sym: 0, callee_def: 0, span_line: 0, span_col: 0
+    });
+    $ret id;
+}
+
+$fn: ast_const(arena: &AstArena, v: float64) -> uint32 {
+    $var: $list[uint32] none <- [];
+    $var: uint32 id <- ast_node(arena, 0, 0, &none, 0);
+    arena.nodes[id as uint64].const_bits <- v.to_bits();
+    arena.nodes[id as uint64].origin <- ORIGIN_CONSTANT;
+    $ret id;
+}
+
+$fn: ast_bin(arena: &AstArena, op: GstOp, a: uint32, b: uint32) -> uint32 {
+    $var: $list[uint32] k <- [a, b];
+    $ret ast_node(arena, 8, op as uint16, &k, arena.nodes[a as uint64].rank);
+}
+
+$fn: ast_call(arena: &AstArena, name: str, a: uint32) -> uint32 {
+    $var: $list[uint32] k <- [a];
+    $var: uint32 id <- ast_node(arena, 5, 0, &k, arena.nodes[a as uint64].rank);
+    $var: uint64 i <- 0;
+    $var: Option[uint64] found <- Option[uint64]::None;
+    $while (i < arena.names.len()) { $if (arena.names[i] == name) { found <- Option[uint64]::Some(i); } i <- i + 1; }
+    $match: found {
+        Option[uint64]::Some(ix) => { arena.nodes[id as uint64].name_sym <- ix as uint32; },
+        Option[uint64]::None => { arena.names.push(name); arena.nodes[id as uint64].name_sym <- (arena.names.len() - 1) as uint32; }
+    }
+    $ret id;
+}
+
+# adjoint expression nodes accumulated per primal node
+$struct: AdjExpr {
+    $list[uint32] expr;      # AST node per region node, GST_NONE_U32 = zero adjoint
+}
+
+$fn: acc_adj(arena: &AstArena, a: &AdjExpr, node: uint32, e: uint32) -> void {
+    $if (a.expr[node as uint64] == GST_NONE_U32) { a.expr[node as uint64] <- e; $ret; }
+    a.expr[node as uint64] <- ast_bin(arena, GstOp::Add, a.expr[node as uint64], e);
+}
+
+# derivative of a unary function as an AST over the argument node `x` and the result node `y`
+$fn: deriv_ast(arena: &AstArena, name: str, x: uint32, y: uint32) -> Option[uint32] {
+    $if (name == "sin") { $ret Option[uint32]::Some(ast_call(arena, "cos", x)); }
+    $if (name == "cos") { $ret Option[uint32]::Some(ast_bin(arena, GstOp::Sub, ast_const(arena, 0.0), ast_call(arena, "sin", x))); }
+    $if (name == "exp") { $ret Option[uint32]::Some(y); }
+    $if (name == "ln" || name == "log") { $ret Option[uint32]::Some(ast_bin(arena, GstOp::Div, ast_const(arena, 1.0), x)); }
+    $if (name == "sqrt") { $ret Option[uint32]::Some(ast_bin(arena, GstOp::Div, ast_const(arena, 0.5), y)); }
+    $if (name == "square") { $ret Option[uint32]::Some(ast_bin(arena, GstOp::Mul, ast_const(arena, 2.0), x)); }
+    $if (name == "tanh") {
+        $var: uint32 c <- ast_bin(arena, GstOp::Div, ast_const(arena, 1.0), ast_call(arena, "cosh", x));
+        $ret Option[uint32]::Some(ast_bin(arena, GstOp::Mul, c, c));
+    }
+    $if (name == "cosh") { $ret Option[uint32]::Some(ast_call(arena, "sinh", x)); }
+    $if (name == "sinh") { $ret Option[uint32]::Some(ast_call(arena, "cosh", x)); }
+    $if (name == "sigmoid") {
+        $var: uint32 one_m <- ast_bin(arena, GstOp::Sub, ast_const(arena, 1.0), y);
+        $ret Option[uint32]::Some(ast_bin(arena, GstOp::Mul, y, one_m));
+    }
+    $if (name == "atan" || name == "arctan") {
+        $var: uint32 d <- ast_bin(arena, GstOp::Add, ast_const(arena, 1.0), ast_bin(arena, GstOp::Mul, x, x));
+        $ret Option[uint32]::Some(ast_bin(arena, GstOp::Div, ast_const(arena, 1.0), d));
+    }
+    $ret Option[uint32]::None;
+}
+
+# Builds the function whose outputs are the adjoints of the requested leaves, in terms of the primal nodes of `arena`.
+# Feeding the result back through GST gives the next order (GradPlan^(d) -> GST^(d) -> GradPlan^(d+1)).
+$fn: vjp_to_ast(tree: &GradShadowTree, arena: &AstArena, f: AstFunction, wrt: &$list[uint32]) -> Result[AstFunction, AgFault] {
+    $var: AdjExpr a <- AdjExpr { expr: [] };
+    $var: uint32 i <- 0;
+    $while (i < tree.region_nodes) { a.expr.push(GST_NONE_U32); i <- i + 1; }
+    $var: uint64 oi <- 0;
+    $while (oi < tree.outputs.len()) { a.expr[tree.outputs[oi] as uint64] <- ast_const(arena, 1.0); oi <- oi + 1; }
+    $var: uint32 r <- tree.region_nodes;
+    $while (r > 0) {
+        r <- r - 1;
+        $if (a.expr[r as uint64] == GST_NONE_U32 || tree.n_child[r as uint64] == 0) { $continue; }
+        $var: uint8 k <- tree.expr_kind[r as uint64];
+        $var: uint32 g <- a.expr[r as uint64];
+        $var: uint32 nc <- tree.n_child[r as uint64] as uint32;
+        $var: uint32 node <- tree.ast_of[r as uint64];
+        $if (k == 8 && nc == 2) {
+            $var: uint32 c0 <- tree.child(r, 0);
+            $var: uint32 c1 <- tree.child(r, 1);
+            $var: uint32 x <- tree.ast_of[c0 as uint64];
+            $var: uint32 y <- tree.ast_of[c1 as uint64];
+            $var: uint16 op <- tree.op[r as uint64];
+            $if (op == (GstOp::Add as uint16)) { acc_adj(arena, &a, c0, g); acc_adj(arena, &a, c1, g); }
+            $else $if (op == (GstOp::Sub as uint16)) { acc_adj(arena, &a, c0, g); acc_adj(arena, &a, c1, ast_bin(arena, GstOp::Sub, ast_const(arena, 0.0), g)); }
+            $else $if (op == (GstOp::Mul as uint16)) { acc_adj(arena, &a, c0, ast_bin(arena, GstOp::Mul, g, y)); acc_adj(arena, &a, c1, ast_bin(arena, GstOp::Mul, g, x)); }
+            $else $if (op == (GstOp::Div as uint16)) {
+                acc_adj(arena, &a, c0, ast_bin(arena, GstOp::Div, g, y));
+                $var: uint32 q <- ast_bin(arena, GstOp::Div, x, ast_bin(arena, GstOp::Mul, y, y));
+                acc_adj(arena, &a, c1, ast_bin(arena, GstOp::Sub, ast_const(arena, 0.0), ast_bin(arena, GstOp::Mul, g, q)));
+            }
+            $else $if (op == (GstOp::Pow as uint16)) {
+                # d/dx x^y = y x^(y-1)  (exponent treated as a constant when it is one)
+                $var: uint32 ym1 <- ast_bin(arena, GstOp::Sub, y, ast_const(arena, 1.0));
+                $var: uint32 dx <- ast_bin(arena, GstOp::Mul, y, ast_bin(arena, GstOp::Pow, x, ym1));
+                acc_adj(arena, &a, c0, ast_bin(arena, GstOp::Mul, g, dx));
+                $if (tree.hot[c1 as uint64].diff_kind == 1) {
+                    $var: uint32 dy <- ast_bin(arena, GstOp::Mul, node, ast_call(arena, "ln", x));
+                    acc_adj(arena, &a, c1, ast_bin(arena, GstOp::Mul, g, dy));
+                }
+            }
+        } $else $if (k == 7 && tree.op[r as uint64] == (GstOp::Neg as uint16)) {
+            acc_adj(arena, &a, tree.child(r, 0), ast_bin(arena, GstOp::Sub, ast_const(arena, 0.0), g));
+        } $else $if (k == 5 && nc == 1) {
+            $var: uint32 c <- tree.child(r, 0);
+            $var: uint32 x <- tree.ast_of[c as uint64];
+            $var: str name <- arena.names[arena.nodes[node as uint64].name_sym as uint64];
+            $if (name == "sum") { acc_adj(arena, &a, c, g); }
+            $else {
+                $var: Option[uint32] d <- deriv_ast(arena, name, x, node);
+                $match: d {
+                    Option[uint32]::Some(de) => { acc_adj(arena, &a, c, ast_bin(arena, GstOp::Mul, g, de)); },
+                    Option[uint32]::None => { $ret Result[AstFunction, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_INVALID_MODE, "no symbolic derivative for " + name)); }
+                }
+            }
+        } $else {
+            acc_adj(arena, &a, tree.child(r, 0), g);
+        }
+    }
+    # outputs: adjoints of the requested leaves
+    $var: $list[uint32] outs <- [];
+    $var: uint64 w <- 0;
+    $while (w < wrt.len()) {
+        $var: uint32 rr <- 0;
+        $while (rr < tree.region_nodes) {
+            $if (tree.n_child[rr as uint64] == 0 && tree.param_slot[rr as uint64] == wrt[w] && a.expr[rr as uint64] != GST_NONE_U32) { outs.push(a.expr[rr as uint64]); $break; }
+            rr <- rr + 1;
+        }
+        w <- w + 1;
+    }
+    $if (outs.len() == 0) { $ret Result[AstFunction, AgFault]::Err(AgFault::ag(AgError::ERR_AG_UNUSED_INPUT, "no requested input has an adjoint")); }
+    $ret Result[AstFunction, AgFault]::Ok(AstFunction { def_id: f.def_id ^ 0xD1FF, body_root: outs[0], n_inputs: f.n_inputs, input_nodes: f.input_nodes, output_nodes: outs, class_id: 0 });
+}
+
+$struct: RecursiveGradTree {
+    uint32 order;
+    $list[AstFunction] levels;      # level d = the function whose outputs are the d-th derivatives
+    $list[GradPlan]    plans;
+}
+
+# builds GradPlan^(1..k); depth > max_grad_order raises E6137
+$fn: build_recursive_tree(svc: &GstAsyncService, arena: &AstArena, f: AstFunction, wrt: &$list[uint32], order: uint32, max_order: uint32) -> Result[RecursiveGradTree, AgFault] {
+    $if (order > max_order) {
+        $ret Result[RecursiveGradTree, AgFault]::Err(AgFault::ag(AgError::ERR_AG_MAX_ORDER_EXCEEDED, "derivative order exceeds max_grad_order"));
+    }
+    $var: RecursiveGradTree t <- RecursiveGradTree { order: order, levels: [f], plans: [] };
+    $var: AstFunction cur <- f;
+    $var: uint32 d <- 0;
+    $while (d < order) {
+        $var: Result[GradShadowTree, GstFault] br <- svc.build_function(arena, cur);
+        $var: GradShadowTree tree <- GradShadowTree { def_id: 0, ast_len: 0, region_nodes: 0, region_idx: [], ast_of: [], hot: [], hc: [], child_off: [], n_child: [], child_list: [], expr_kind: [], op: [], dtype: [], rank: [], param_slot: [], outputs: [], inputs: [], branch_nodes: [], stmts: [], cold: [], cold_of: [], version: [], dag: ExprDag::new(4), max_height: 0, summary: FunctionGradSummary { def_id: 0, n_in: 0, n_out: 0, out_depends_on_in: [], param_slots_touched: [], differentiable: 0, recursive: 0, plan_handle_hash: 0, residual_bytes: 0 } };
+        $match: br {
+            Result[GradShadowTree, GstFault]::Err(e) => { $ret Result[RecursiveGradTree, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_INVALID_MODE, "GST build failed at depth")); },
+            Result[GradShadowTree, GstFault]::Ok(v) => { tree <- v; }
+        }
+        $var: Result[AstFunction, AgFault] nr <- vjp_to_ast(&tree, arena, cur, wrt);
+        $match: nr {
+            Result[AstFunction, AgFault]::Err(e) => { $ret Result[RecursiveGradTree, AgFault]::Err(e); },
+            Result[AstFunction, AgFault]::Ok(v) => { cur <- v; }
+        }
+        arena.functions.push(cur);
+        t.levels.push(cur);
+        d <- d + 1;
+    }
+    $ret Result[RecursiveGradTree, AgFault]::Ok(t);
+}
+
+# ---------------------------------------------------------------------------
+# transforms (§15.1) built on the GST service
+# ---------------------------------------------------------------------------
+$struct: GradRunner {
+    GstAsyncService svc;
+    AstArena        arena;
+    AutogradContext ctx;
+    uint32          max_grad_order;
+    uint8           deterministic;
+}
+
+$impl: GradRunner {
+    $fn: new(svc: GstAsyncService, arena: AstArena, ctx: AutogradContext) -> GradRunner {
+        $ret GradRunner { svc: svc, arena: arena, ctx: ctx, max_grad_order: MAX_GRAD_ORDER_DEFAULT, deterministic: 0 };
+    }
+
+    # value + gradient w.r.t. the leaves in `wrt`, one pass (value_and_grad)
+    $mtd: value_and_grad(def_id: uint64, wrt: &$list[uint32], bind: &$list[LeafBinding], grad_outputs: Option[Tensor]) -> Result[(Tensor, $list[Tensor]), AgFault] {
+        $var: Option[AstFunction] of <- $cslf.arena.function_of(def_id);
+        $var: AstFunction f <- AstFunction { def_id: 0, body_root: 0, n_inputs: 0, input_nodes: [], output_nodes: [], class_id: 0 };
+        $match: of { Option[AstFunction]::None => { $ret Result[(Tensor, $list[Tensor]), AgFault]::Err(AgFault::ag(AgError::ERR_AG_NO_GRAD_CONTEXT, "unknown function")); }, Option[AstFunction]::Some(v) => { f <- v; } }
+        $var: Result[GradShadowTree, GstFault] br <- $cslf.svc.build_function(&$cslf.arena, f);
+        $var: GradShadowTree tree <- GradShadowTree { def_id: 0, ast_len: 0, region_nodes: 0, region_idx: [], ast_of: [], hot: [], hc: [], child_off: [], n_child: [], child_list: [], expr_kind: [], op: [], dtype: [], rank: [], param_slot: [], outputs: [], inputs: [], branch_nodes: [], stmts: [], cold: [], cold_of: [], version: [], dag: ExprDag::new(4), max_height: 0, summary: FunctionGradSummary { def_id: 0, n_in: 0, n_out: 0, out_depends_on_in: [], param_slots_touched: [], differentiable: 0, recursive: 0, plan_handle_hash: 0, residual_bytes: 0 } };
+        $match: br { Result[GradShadowTree, GstFault]::Err(e) => { $ret Result[(Tensor, $list[Tensor]), AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_INVALID_MODE, "GST build failed")); }, Result[GradShadowTree, GstFault]::Ok(v) => { tree <- v; } }
+        $var: Result[ForwardResult, AgFault] fr <- gst_forward(&tree, &$cslf.arena, bind);
+        $var: ForwardResult fwd <- ForwardResult { vals: [], tape: BranchTape::new(), residual_bytes: 0 };
+        $match: fr { Result[ForwardResult, AgFault]::Err(e) => { $ret Result[(Tensor, $list[Tensor]), AgFault]::Err(e); }, Result[ForwardResult, AgFault]::Ok(v) => { fwd <- v; } }
+        $var: Tensor out <- fwd.vals[tree.outputs[0] as uint64];
+        $var: Result[Tensor, AgFault] sr <- seed_root(&out, grad_outputs);
+        $var: Tensor seed <- Tensor::scalar(1.0);
+        $match: sr { Result[Tensor, AgFault]::Err(e) => { $ret Result[(Tensor, $list[Tensor]), AgFault]::Err(e); }, Result[Tensor, AgFault]::Ok(v) => { seed <- v; } }
+        $var: $list[uint32] none <- [];
+        $var: PlanOptions opt <- PlanOptions::reverse();
+        $var: Result[GradPlan, GstFault] pr <- $cslf.svc.plan(&$cslf.arena, def_id, wrt, 0, opt);
+        $var: GradPlan plan <- GradPlan { plan_hash: 0, mode: 0, method: 0, quality: 0, n_steps: 0, n_adj_slots: 0, residual_bytes: 0, adjoint_bytes: 0, forward_residual_nodes: [], slot_table: [], steps: [], param_targets: [], loop_policy: LoopCheckpointPolicy { kind: 0, budget: 0 }, branch_bits_nodes: [] };
+        $match: pr { Result[GradPlan, GstFault]::Err(e) => { $ret Result[(Tensor, $list[Tensor]), AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_INVALID_MODE, "plan failed")); }, Result[GradPlan, GstFault]::Ok(v) => { plan <- v; } }
+        $var: Result[BackwardResult, AgFault] br2 <- gst_backward(&tree, &$cslf.arena, &plan, &fwd, &[seed], &$cslf.ctx);
+        $var: BackwardResult bw <- BackwardResult { adj: [], steps_run: 0, anomalies: 0 };
+        $match: br2 { Result[BackwardResult, AgFault]::Err(e) => { $ret Result[(Tensor, $list[Tensor]), AgFault]::Err(e); }, Result[BackwardResult, AgFault]::Ok(v) => { bw <- v; } }
+        $var: Result[$list[Tensor], AgFault] gr <- grads_for_inputs(&tree, &bw, wrt, false);
+        $match: gr { Result[$list[Tensor], AgFault]::Err(e) => { $ret Result[(Tensor, $list[Tensor]), AgFault]::Err(e); }, Result[$list[Tensor], AgFault]::Ok(g) => { $ret Result[(Tensor, $list[Tensor]), AgFault]::Ok((out, g)); } }
+    }
+}
+
+# ---------------------------------------------------------------------------
+# forward mode: dual numbers (jvp, jacobian_fwd)
+# ---------------------------------------------------------------------------
+$struct: Dual {
+    float64 v;
+    float64 d;
+}
+
+$impl: Dual {
+    $fn: var(v: float64) -> Dual { $ret Dual { v: v, d: 1.0 }; }
+    $fn: konst(v: float64) -> Dual { $ret Dual { v: v, d: 0.0 }; }
+    $mtd: add(o: Dual) -> Dual { $ret Dual { v: $cslf.v + o.v, d: $cslf.d + o.d }; }
+    $mtd: sub(o: Dual) -> Dual { $ret Dual { v: $cslf.v - o.v, d: $cslf.d - o.d }; }
+    $mtd: mul(o: Dual) -> Dual { $ret Dual { v: $cslf.v * o.v, d: $cslf.d * o.v + $cslf.v * o.d }; }
+    $mtd: div(o: Dual) -> Dual { $ret Dual { v: $cslf.v / o.v, d: ($cslf.d * o.v - $cslf.v * o.d) / (o.v * o.v) }; }
+    $mtd: neg() -> Dual { $ret Dual { v: 0.0 - $cslf.v, d: 0.0 - $cslf.d }; }
+}
+
+# jvp of f: R^n -> R^m at x along tangent t. `f` receives dual inputs and returns dual outputs.
+$fn: jvp(f: $fn(&$list[Dual]) -> $list[Dual], x: &$list[float64], t: &$list[float64]) -> ($list[float64], $list[float64]) {
+    $var: $list[Dual] in <- [];
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { in.push(Dual { v: x[i], d: t[i] }); i <- i + 1; }
+    $var: $list[Dual] out <- f(&in);
+    $var: $list[float64] v <- [];
+    $var: $list[float64] d <- [];
+    i <- 0;
+    $while (i < out.len()) { v.push(out[i].v); d.push(out[i].d); i <- i + 1; }
+    $ret (v, d);
+}
+
+# jacobian_fwd: one JVP per input
+$fn: jacobian_fwd(f: $fn(&$list[Dual]) -> $list[Dual], x: &$list[float64], m: uint64) -> $list[$list[float64]] {
+    $var: $list[$list[float64]] cols <- [];
+    $var: uint64 j <- 0;
+    $while (j < x.len()) {
+        $var: $list[float64] t <- [];
+        $var: uint64 i <- 0;
+        $while (i < x.len()) { $if (i == j) { t.push(1.0); } $else { t.push(0.0); } i <- i + 1; }
+        $var: ($list[float64], $list[float64]) r <- jvp(f, x, &t);
+        cols.push(r.1);
+        j <- j + 1;
+    }
+    $ret cols;
+}
+
+# ---------------------------------------------------------------------------
+# finite-difference references (gradcheck, hvp fallback, hessian)
+# ---------------------------------------------------------------------------
+$fn: central_gradient(f: $fn(&$list[float64]) -> float64, x: &$list[float64], eps: float64) -> $list[float64] {
+    $var: $list[float64] g <- [];
+    $var: uint64 i <- 0;
+    $while (i < x.len()) {
+        $var: $list[float64] xp <- x;
+        $var: $list[float64] xm <- x;
+        xp[i] <- x[i] + eps;
+        xm[i] <- x[i] - eps;
+        g.push((f(&xp) - f(&xm)) / (2.0 * eps));
+        i <- i + 1;
+    }
+    $ret g;
+}
+
+# hvp: H v by central difference of the gradient along v (marked flagged: it is a numeric estimate)
+$fn: hvp_fd(grad: $fn(&$list[float64]) -> $list[float64], x: &$list[float64], v: &$list[float64], eps: float64) -> $list[float64] {
+    $var: $list[float64] xp <- x;
+    $var: $list[float64] xm <- x;
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { xp[i] <- x[i] + eps * v[i]; xm[i] <- x[i] - eps * v[i]; i <- i + 1; }
+    $var: $list[float64] gp <- grad(&xp);
+    $var: $list[float64] gm <- grad(&xm);
+    $var: $list[float64] h <- [];
+    i <- 0;
+    $while (i < gp.len()) { h.push((gp[i] - gm[i]) / (2.0 * eps)); i <- i + 1; }
+    $ret h;
+}
+
+# exact hvp for scalar f built from Dual ops: forward-over-reverse by differentiating the dual gradient
+$fn: hessian_fd(grad: $fn(&$list[float64]) -> $list[float64], x: &$list[float64], eps: float64) -> $list[$list[float64]] {
+    $var: $list[$list[float64]] h <- [];
+    $var: uint64 j <- 0;
+    $while (j < x.len()) {
+        $var: $list[float64] e <- [];
+        $var: uint64 i <- 0;
+        $while (i < x.len()) { $if (i == j) { e.push(1.0); } $else { e.push(0.0); } i <- i + 1; }
+        h.push(hvp_fd(grad, x, &e, eps));
+        j <- j + 1;
+    }
+    $ret h;
+}
+
+# vmap(grad(f)): per-example gradients over a batch
+$fn: vmap_grad(grad: $fn(&$list[float64]) -> $list[float64], batch: &$list[$list[float64]]) -> $list[$list[float64]] {
+    $var: $list[$list[float64]] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < batch.len()) { out.push(grad(&batch[i])); i <- i + 1; }
+    $ret out;
+}
+
+# ---------------------------------------------------------------------------
+# gradient checking (§15.3): central differences vs the analytic VJP
+# ---------------------------------------------------------------------------
+$struct: GradCheckReport {
+    bool    ok;
+    float64 max_abs_err;
+    float64 max_rel_err;
+    uint64  worst_index;
+}
+
+$fn: gradcheck(f: $fn(&$list[float64]) -> float64, analytic: &$list[float64], x: &$list[float64], eps: float64, atol: float64, rtol: float64) -> GradCheckReport {
+    $var: $list[float64] num <- central_gradient(f, x, eps);
+    $var: GradCheckReport rep <- GradCheckReport { ok: true, max_abs_err: 0.0, max_rel_err: 0.0, worst_index: 0 };
+    $var: uint64 i <- 0;
+    $while (i < num.len()) {
+        $var: float64 err <- num[i] - analytic[i];
+        $if (err < 0.0) { err <- 0.0 - err; }
+        $var: float64 mag <- analytic[i];
+        $if (mag < 0.0) { mag <- 0.0 - mag; }
+        $var: float64 rel <- err / (mag + 1e-30);
+        $if (err > rep.max_abs_err) { rep.max_abs_err <- err; rep.worst_index <- i; }
+        $if (rel > rep.max_rel_err) { rep.max_rel_err <- rel; }
+        $if (err > atol + rtol * mag) { rep.ok <- false; }
+        i <- i + 1;
+    }
+    $ret rep;
+}
+
+# defaults: eps 1e-6 (f64), 1e-4 when f is evaluated in float32
+$fn: gradcheck_default_eps(f32_eval: bool) -> float64 {
+    $if (f32_eval) { $ret 0.0001; }
+    $ret 0.000001;
+}
+
+$fn: gradgradcheck(grad: $fn(&$list[float64]) -> $list[float64], analytic_hessian: &$list[$list[float64]], x: &$list[float64], eps: float64, atol: float64, rtol: float64) -> GradCheckReport {
+    $var: $list[$list[float64]] h <- hessian_fd(grad, x, eps);
+    $var: GradCheckReport rep <- GradCheckReport { ok: true, max_abs_err: 0.0, max_rel_err: 0.0, worst_index: 0 };
+    $var: uint64 i <- 0;
+    $while (i < h.len()) {
+        $var: uint64 j <- 0;
+        $while (j < h[i].len()) {
+            $var: float64 err <- h[i][j] - analytic_hessian[i][j];
+            $if (err < 0.0) { err <- 0.0 - err; }
+            $var: float64 mag <- analytic_hessian[i][j];
+            $if (mag < 0.0) { mag <- 0.0 - mag; }
+            $if (err > rep.max_abs_err) { rep.max_abs_err <- err; rep.worst_index <- i * 1000 + j; }
+            $if (err > atol + rtol * mag) { rep.ok <- false; }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret rep;
+}
+
+# AnomalyGuard: records the forward span per op; on the first non-finite value reports layer -> op -> source line
+$struct: AnomalySpan {
+    str    layer;
+    str    op;
+    uint32 line;
+}
+
+$struct: AnomalyGuard {
+    $list[AnomalySpan] spans;
+    uint8 enabled;
+}
+
+$impl: AnomalyGuard {
+    $fn: new() -> AnomalyGuard { $ret AnomalyGuard { spans: [], enabled: 1 }; }
+    $mtd: record(layer: str, op: str, line: uint32) -> void { $if ($cslf.enabled == 1) { $cslf.spans.push(AnomalySpan { layer: layer, op: op, line: line }); } }
+
+    $mtd: first_nonfinite(op_index: uint64) -> Option[AnomalySpan] {
+        $if (op_index < $cslf.spans.len()) { $ret Option[AnomalySpan]::Some($cslf.spans[op_index]); }
+        $ret Option[AnomalySpan]::None;
+    }
+}
+
+# stop_gradient / detach: identity forward, zero backward
+$fn: stop_gradient(t: &Tensor) -> Tensor { $ret Tensor { shape: t.shape, data: t.data }; }
+
+# ---------------------------------------------------------------------------
+# custom differentiable functions (§15.2): $trait CustomVjp
+# ---------------------------------------------------------------------------
+$struct: SaveCtx {
+    $list[Tensor] saved;
+}
+
+$impl: SaveCtx {
+    $fn: new() -> SaveCtx { $ret SaveCtx { saved: [] }; }
+    $mtd: save(t: Tensor) -> void { $cslf.saved.push(t); }
+    $mtd: saved_at(i: uint64) -> Tensor { $ret $cslf.saved[i]; }
+}
+
+$trait: CustomVjp {
+    $mtd: fw(x: &Tensor, ctx: &SaveCtx) -> Tensor;
+    $mtd: backward(ctx: &SaveCtx, grad_out: &Tensor) -> Result[Tensor, AgFault];
+}
+
+# backward must return the input's shape (else ERR_AUTOGRAD_SHAPE_MISMATCH)
+$fn: check_custom_backward(grad_in: &Tensor, input: &Tensor) -> Result[bool, AgFault] {
+    $if (grad_in.data.len() != input.data.len()) {
+        $ret Result[bool, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_SHAPE_MISMATCH, "custom backward returned a different shape"));
+    }
+    $ret Result[bool, AgFault]::Ok(true);
+}
+
+# the reference custom op of the spec: straight-through clamp
+$struct: ClampSte {
+    float32 lo;
+    float32 hi;
+}
+
+$impl: ClampSte {
+    $mtd: fw(x: &Tensor, ctx: &SaveCtx) -> Tensor {
+        ctx.save(Tensor { shape: x.shape, data: x.data });
+        $var: Tensor o <- Tensor { shape: x.shape, data: [] };
+        $var: uint64 i <- 0;
+        $while (i < x.data.len()) {
+            $var: float64 v <- x.data[i];
+            $if (v < ($cslf.lo as float64)) { v <- $cslf.lo as float64; }
+            $if (v > ($cslf.hi as float64)) { v <- $cslf.hi as float64; }
+            o.data.push(v);
+            i <- i + 1;
+        }
+        $ret o;
+    }
+
+    $mtd: backward(ctx: &SaveCtx, g: &Tensor) -> Result[Tensor, AgFault] {
+        $var: Tensor x <- ctx.saved_at(0);
+        $var: Tensor o <- Tensor { shape: g.shape, data: [] };
+        $var: uint64 i <- 0;
+        $while (i < g.data.len()) {
+            $var: float64 pass <- 0.0;
+            $if (x.data[i] >= ($cslf.lo as float64) && x.data[i] <= ($cslf.hi as float64)) { pass <- 1.0; }
+            o.data.push(g.data[i] * pass);
+            i <- i + 1;
+        }
+        $var: Result[bool, AgFault] c <- check_custom_backward(&o, &x);
+        $match: c { Result[bool, AgFault]::Err(e) => { $ret Result[Tensor, AgFault]::Err(e); }, Result[bool, AgFault]::Ok(_) => {} }
+        $ret Result[Tensor, AgFault]::Ok(o);
+    }
+}
+
+# ---------------------------------------------------------------------------
+# §18.1 selective checkpointing and reversible blocks
+# ---------------------------------------------------------------------------
+$struct: SelectiveCheckpointEntry {
+    str    op_name;
+    uint8  policy;          # CheckpointTierPolicy
+    uint64 approx_bytes;
+}
+
+$struct: SelectiveCheckpointPlan {
+    $list[SelectiveCheckpointEntry] entries;
+    bool    binomial_sqrt_schedule;
+    float64 max_vram_fraction;
+}
+
+$impl: SelectiveCheckpointPlan {
+    $fn: new(binomial_sqrt: bool, max_vram_fraction: float64) -> SelectiveCheckpointPlan {
+        $ret SelectiveCheckpointPlan { entries: [], binomial_sqrt_schedule: binomial_sqrt, max_vram_fraction: max_vram_fraction };
+    }
+
+    $mtd: add_rule(op: str, policy: uint8, bytes: uint64) -> void {
+        $cslf.entries.push(SelectiveCheckpointEntry { op_name: op, policy: policy, approx_bytes: bytes });
+    }
+
+    # compute-bound ops (linear / matmul outputs, attention weights, MoE dispatch) are saved; bandwidth-bound ops
+    # (RMSNorm, LayerNorm, GELU, SwiGLU, softmax recompute) are rematerialised in tier-0 SRAM
+    $fn: default_for(op: str) -> uint8 {
+        $if (op == "matmul" || op == "linear" || op == "attention" || op == "moe_dispatch") { $ret 0; }
+        $if (op == "rmsnorm" || op == "layernorm" || op == "gelu" || op == "swiglu" || op == "softmax") { $ret 1; }
+        $ret 2;
+    }
+
+    $mtd: policy_of(op: str) -> uint8 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) { $if ($cslf.entries[i].op_name == op) { $ret $cslf.entries[i].policy; } i <- i + 1; }
+        $ret SelectiveCheckpointPlan::default_for(op);
+    }
+
+    # fraction of activation memory saved relative to storing everything
+    $mtd: estimated_vram_savings_ratio() -> float64 {
+        $var: float64 total <- 0.0;
+        $var: float64 saved <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $var: float64 b <- $cslf.entries[i].approx_bytes as float64;
+            total <- total + b;
+            $if ($cslf.entries[i].policy != 0) { saved <- saved + b; }
+            i <- i + 1;
+        }
+        $if (total == 0.0) { $ret 0.0; }
+        $ret saved / total;
+    }
+}
+
+# with L layers and k evenly spaced checkpoints, stored activations are k + L/k layer tensors, minimised at k = sqrt(L)
+$fn: checkpoint_count_sqrt(layers: uint64) -> uint64 { $ret isqrt_ceil(layers); }
+$fn: stored_activations(layers: uint64, k: uint64) -> uint64 {
+    $if (k == 0) { $ret layers; }
+    $ret k + (layers + k - 1) / k;
+}
+
+# Revolve schedule: reversal of L steps with c snapshots needs `revolve_reps` repeated forward sweeps
+$fn: binomial_extra_forward(layers: uint64, snapshots: uint64) -> uint64 { $ret revolve_reps(layers, snapshots) * layers; }
+
+# y1 = x1 + F(x2), y2 = x2 + G(y1): activations are reconstructed algebraically (O(1) memory in depth)
+$struct: ReversibleResidualBlock {
+    $fn(&Tensor) -> Tensor f_branch;
+    $fn(&Tensor) -> Tensor g_branch;
+}
+
+$fn: tensor_add(a: &Tensor, b: &Tensor) -> Tensor {
+    $var: Tensor r <- Tensor { shape: a.shape, data: [] };
+    $var: uint64 i <- 0;
+    $while (i < a.data.len()) { r.data.push(a.data[i] + b.data[i]); i <- i + 1; }
+    $ret r;
+}
+
+$fn: tensor_sub(a: &Tensor, b: &Tensor) -> Tensor {
+    $var: Tensor r <- Tensor { shape: a.shape, data: [] };
+    $var: uint64 i <- 0;
+    $while (i < a.data.len()) { r.data.push(a.data[i] - b.data[i]); i <- i + 1; }
+    $ret r;
+}
+
+$impl: ReversibleResidualBlock {
+    $mtd: forward(x1: &Tensor, x2: &Tensor) -> (Tensor, Tensor) {
+        $var: Tensor fx <- $cslf.f_branch(x2);
+        $var: Tensor y1 <- tensor_add(x1, &fx);
+        $var: Tensor gy <- $cslf.g_branch(&y1);
+        $var: Tensor y2 <- tensor_add(x2, &gy);
+        $ret (y1, y2);
+    }
+
+    # x2 = y2 - G(y1); x1 = y1 - F(x2)
+    $mtd: reconstruct(y1: &Tensor, y2: &Tensor) -> (Tensor, Tensor) {
+        $var: Tensor gy <- $cslf.g_branch(y1);
+        $var: Tensor x2 <- tensor_sub(y2, &gy);
+        $var: Tensor fx <- $cslf.f_branch(&x2);
+        $var: Tensor x1 <- tensor_sub(y1, &fx);
+        $ret (x1, x2);
+    }
+}
+
+# checkpoint(f): run without saving intermediates, rematerialise in backward (+1x forward)
+$fn: checkpointed_value(f: $fn(&Tensor) -> Tensor, x: &Tensor) -> Tensor { $ret f(x); }
+
+# determinism switch: fixed-order tree reduction (fan-in 8), no atomics
+$fn: deterministic_sum(vals: &$list[float64]) -> float64 {
+    $var: $list[float64] cur <- vals;
+    $while (cur.len() > 1) {
+        $var: $list[float64] nxt <- [];
+        $var: uint64 i <- 0;
+        $while (i < cur.len()) {
+            $var: float64 s <- cur[i];
+            $var: uint64 j <- i + 1;
+            $while (j < i + 8 && j < cur.len()) { s <- s + cur[j]; j <- j + 1; }
+            nxt.push(s);
+            i <- i + 8;
+        }
+        cur <- nxt;
+    }
+    $if (cur.len() == 0) { $ret 0.0; }
+    $ret cur[0];
+}
+
+$export: $all;

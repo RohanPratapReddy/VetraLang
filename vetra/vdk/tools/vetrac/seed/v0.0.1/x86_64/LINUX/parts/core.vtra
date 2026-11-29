@@ -1,0 +1,93 @@
+$lang: 6;
+# ============================================================================
+# Vetra Stage-1 (v0.0.1) AST-Free Streaming VBF Compiler (Linux x86_64)
+# Location: vetra/vdk/tools/vetrac/seed/v0.0.1/x86_64/LINUX/vetrac1.vtra
+# Written strictly in L0; compiles L0 + L1 via AST-free Streaming 64-bit VBF.
+# ============================================================================
+
+# Arena layout (48 MiB via $sys_mmap):
+#   +0x000000 : scalar state slots (8B each)
+#   +0x001000 : tok_str (256), tmp_name (256), tmp_cls (256), tmp_enum (256)
+#   +0x100000 : fns_tbl (4096 * 80); +0x150000 call_patches (8192 * 72); +0x1E0000 str_patches (8192 * 16)
+#   +0x020000 : structs_tbl (64 * 80)
+#   +0x024000 : fields_tbl (512 * 80)
+#   +0x030000 : locals_tbl (256 * 96)
+#   +0x038000 : labels_tbl (128 * 72)
+#   +0x040000 : call_patches (4096 * 72)
+#   +0x090000 : lbl_patches (1024 * 16)
+#   +0x098000 : str_patches (1024 * 16)
+#   +0x0A0000 : loop stacks & elf_hdr (128)
+#   +0x0B0000 : enums_tbl (64 * 72), enum_vals_tbl (512 * 80), consts_tbl (512 * 72)
+#   +0x0E0000 : scope_stack (256 * 8), verify_stack (256 * 8)
+#   +0x200000 : src_buf (4 MiB)
+#   +0x600000 : vbf_buf (8 MiB, 64-bit VBF words, ZERO AST)
+#   +0xE00000 : scop_buf (VbfFastIndex 24B entries, up to 65536 scopes)
+#   +0xF80000 : entity_to_scope (65536 * 4)
+#   +0x1000000: code_buf (6 MiB)
+#   +0x1600000: rodata_buf (2 MiB)
+
+# Scalar state offsets:
+#   0: src_ptr      8: src_end     16: in_path      24: out_path
+#  32: cur_tok     40: tok_val     48: tok_len      56: vbf_cnt
+#  64: scop_cnt    72: code_pos    80: rodata_pos   88: fn_cnt
+#  96: struct_cnt 104: field_cnt  112: local_cnt   120: stack_slots
+# 128: label_cnt  136: call_pcnt  144: lbl_pcnt    152: str_pcnt
+# 160: cur_cls    168: expr_w     176: expr_s      184: tmp_w
+# 192: tmp_s      200: tmp_st     208: loop_depth  216: after_op
+# 224: emit_vbf   232: enum_cnt   240: enum_vcnt   248: const_cnt
+# 256: scop_stk_d 264: pay_alloc  272: cur_fn_uid  280: cur_fn_fsz
+
+$fn: sg(ptr st, int64 off) -> int64 { $ret load_i64(st + off); }
+$fn: ss(ptr st, int64 off, int64 v) -> void { store_i64(st + off, v); }
+
+$fn: store_u32_le(ptr p, int64 v) -> void {
+    store_u8(p + 0, v & 255);
+    store_u8(p + 1, (v >&s 8) & 255);
+    store_u8(p + 2, (v >&s 16) & 255);
+    store_u8(p + 3, (v >&s 24) & 255);
+}
+
+$fn: load_u32_le(ptr p) -> int64 {
+    $var: int64 b0 <- load_u8(p + 0);
+    $var: int64 b1 <- load_u8(p + 1);
+    $var: int64 b2 <- load_u8(p + 2);
+    $var: int64 b3 <- load_u8(p + 3);
+    $ret b0 | (b1 <&s 8) | (b2 <&s 16) | (b3 <&s 24);
+}
+
+$fn: die_msg(ptr msg, int64 len) -> void {
+    $sys_write(2, msg, len);
+    $sys_exit(1);
+}
+
+$fn: str_eq(ptr a, ptr b) -> int64 {
+    $var: int64 i <- 0;
+    $loop {
+        $var: uint8 ca <- load_u8(a + i);
+        $var: uint8 cb <- load_u8(b + i);
+        $if (ca != cb) { $ret 0; }
+        $if (ca == 0) { $ret 1; }
+        i <- i + 1;
+    }
+}
+
+$fn: str_copy(ptr dst, ptr src) -> void {
+    $var: int64 i <- 0;
+    $loop {
+        $var: uint8 c <- load_u8(src + i);
+        store_u8(dst + i, c);
+        $if (c == 0) { $ret; }
+        i <- i + 1;
+    }
+}
+
+$fn: tok_buf(ptr st) -> ptr { $ret st + 0x1000; }
+$fn: tmp_buf(ptr st) -> ptr { $ret st + 0x1100; }
+$fn: cls_buf(ptr st) -> ptr { $ret st + 0x1200; }
+$fn: enum_buf(ptr st) -> ptr { $ret st + 0x1300; }
+
+$fn: tok_is(ptr st, ptr s) -> int64 {
+    $if (sg(st, 32) != 1) { $ret 0; }
+    $ret str_eq(tok_buf(st), s);
+}
+

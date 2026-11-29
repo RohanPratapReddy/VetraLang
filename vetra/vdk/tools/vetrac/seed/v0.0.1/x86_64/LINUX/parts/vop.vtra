@@ -1,0 +1,66 @@
+# ============================================================================
+# Complete VBF operation stream. Every semantic step the compiler takes is also
+# written to the stream as a Vop word (msb 0x20, bits 55:32 = 0x0002 << 8 | op,
+# payload = operand a); ops with a second operand follow with an 0x21 word
+# (bits 55:32 = 0x000240, payload = b). The backend `lower_vbf` replays only
+# these words, so the stream alone is enough to rebuild the machine code.
+# Regions: name pool +0x1800000, constant pool +0x1900000, backend label table
+# +0x1A00000 (16384 * 8), backend patches +0x1A40000 (16384 * 16),
+# loop label ids +0xE3000 (cont) / +0xE3400 (break), user-label map +0xE3800.
+# State slots: 512 label counter, 520 backend patch count, 528 name pool size,
+# 536 constant count, 544 label high-water, 552 rodata base used by from-vbf.
+# Ops: 1 CONST 2 STR 3 BOOL 4 LOADL 5 LEAL 6 LOADFLD 7 PUSH 8 POPARG 9 CALL
+#  10 NEG 11 NOTB 12 LNOT 13 BIN 14 JZ 15 JNZ 16 JMP 17 LBL 18 BOOLIZE 19 ZERO
+#  20 ONE 21 STOREL 22 STOREFLD 23 RET 24 STORE8 25 STORE64 26 LD8 27 LD64
+#  28 EXIT 29 SYS 30 FNBEGIN 31 SPILL 32 FNEND 33 ENTRY 34 CMPJNE 35 CAST
+#  36 LD32 37 STORE32 38 PEND
+# ============================================================================
+$fn: sx32(int64 v) -> int64 {
+    $if (v >= 2147483648) { $ret v - 4294967296; }
+    $ret v;
+}
+
+$fn: vo(ptr st, int64 op, int64 a, int64 b) -> void {
+    vbf_push(st, (0x20 <&s 56) | ((0x200 | op) <&s 32) | (a & 0xFFFFFFFF));
+    $if (op == 13 || op == 30 || op == 31) {
+        vbf_push(st, (0x21 <&s 56) | (0x240 <&s 32) | (b & 0xFFFFFFFF));
+    }
+}
+
+$fn: vo_label(ptr st) -> int64 {
+    $var: int64 id <- sg(st, 512);
+    $if (id >= 16000) { die_msg("[ERR_BOOT_005] too many labels\n", 31); }
+    ss(st, 512, id + 1);
+    $ret id;
+}
+
+$fn: vo_name(ptr st, ptr nm) -> int64 {
+    $var: int64 pos <- sg(st, 528);
+    $var: ptr dst <- st + 0x1800000 + pos;
+    $var: int64 i <- 0;
+    $loop {
+        $var: uint8 c <- load_u8(nm + i);
+        store_u8(dst + i, c);
+        $if (c == 0) { $break; }
+        i <- i + 1;
+    }
+    ss(st, 528, pos + i + 1);
+    $ret pos;
+}
+
+$fn: vo_push_loop(ptr st, int64 cont_id, int64 brk_id) -> void {
+    $var: int64 d <- sg(st, 208);
+    store_i64(st + 0xE3000 + d * 8, cont_id);
+    store_i64(st + 0xE3400 + d * 8, brk_id);
+}
+
+$fn: vo_user_label(ptr st, int64 li) -> int64 {
+    $var: ptr mp <- st + 0xE3800 + li * 8;
+    $var: int64 v <- load_i64(mp);
+    $if (v == 0) {
+        v <- vo_label(st) + 1;
+        store_i64(mp, v);
+    }
+    $ret v - 1;
+}
+

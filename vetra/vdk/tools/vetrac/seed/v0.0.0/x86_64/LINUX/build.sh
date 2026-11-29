@@ -1,11 +1,15 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/bin/sh
+set -eu
 
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DIR="$(cd "$(dirname "$0")" && pwd)"
+T="${TMPDIR:-/root/.tmp}"
+mkdir -p "$T"
+NEG="$T/vetra_neg_seed_$$"
 cd "$DIR"
+./assemble.sh "$DIR/stage1.vtra"
 
 cleanup() {
-    rm -f seed.o seed stage1 stage2 stage3 smoke0 smoke3 /tmp/vetra_neg_seed.vtra /tmp/vetra_neg_seed.out
+    rm -f seed.o seed stage1 stage2 stage3 smoke0 smoke3 stage4 bc_d bc_b bc_r bc_x.bc "$NEG.vtra" "$NEG.out"
 }
 trap cleanup EXIT
 
@@ -30,12 +34,14 @@ fi
 # 4. Compile Stage-2 with Stage-1, and Stage-3 with Stage-2 (The Triple Test)
 ./stage1 stage1.vtra -o stage2
 ./stage2 stage1.vtra -o stage3
+./stage3 stage1.vtra -o stage4
 
 H2="$(sha256sum stage2 | awk '{print $1}')"
 H3="$(sha256sum stage3 | awk '{print $1}')"
+H4="$(sha256sum stage4 | awk '{print $1}')"
 echo "stage2 sha256: $H2"
 echo "stage3 sha256: $H3"
-if [ "$H2" != "$H3" ]; then
+if [ "$H2" != "$H3" ] || [ "$H3" != "$H4" ]; then
     echo "FAIL: Triple Test fixed-point mismatch!"
     exit 1
 fi
@@ -53,10 +59,17 @@ if [ "$RC3" -ne 42 ]; then
     exit 1
 fi
 
+# 5b. Bytecode path: direct == bytecode == bytecode round trip
+./stage3 stage1.vtra --direct -o bc_d
+./stage3 stage1.vtra -o bc_b --emit-bc bc_x.bc
+./stage3 --from-bc bc_x.bc -o bc_r
+cmp bc_d bc_b && cmp bc_b bc_r && cmp bc_b stage3 || { echo "FAIL: bytecode path differs from direct"; exit 1; }
+echo "bytecode round trip identical"
+
 # 6. Negative ERR_BOOT_001 test on Stage-3
-echo '$fn: bad() -> int64 { $async; $ret 0; }' > /tmp/vetra_neg_seed.vtra
+echo '$fn: bad() -> int64 { $async; $ret 0; }' > "$NEG.vtra"
 set +e
-./stage3 /tmp/vetra_neg_seed.vtra -o /tmp/vetra_neg_seed.out
+./stage3 "$NEG.vtra" -o "$NEG.out"
 NEG_RC=$?
 set -e
 if [ "$NEG_RC" -eq 0 ]; then

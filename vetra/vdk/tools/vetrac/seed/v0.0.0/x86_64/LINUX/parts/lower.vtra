@@ -1,0 +1,471 @@
+# ============================================================================
+# Bytecode layer: AST -> linear stack bytecode -> x86-64 machine code
+# Record = 24 bytes (op, a, b) at st + 0x1600000, count in state slot 232.
+# Ops: 0 PBEGIN 1 CONST 2 STRADDR 3 BOOL 4 LOADL 5 LEAL 6 LOADFLD 7 PUSH
+#   8 POPARG 9 CALL 10 NEG 11 NOTB 12 LNOT 13 BIN 14 JZ 15 JNZ 16 JMP 17 LBL
+#  18 BOOLIZE 19 ZERO 20 ONE 21 STOREL 22 STOREFLD 23 RET 24 STORE8 25 STORE64
+#  26 LD8 27 LD64 28 EXIT 29 INTRIN 30 FNBEGIN 31 SPILL 32 FNEND 33 PEND
+# State slots: 224 label counter, 232 record count, 240 function record,
+#   248 mode (1 = direct), 256 emit-bc path, 264 from-bc path,
+#   272 label high-water, 280 emit patch count.
+# Label table (emit) at +0xB0000 (16384 * 8), patches at +0xD0000 (16384 * 16),
+# user-label map (lowering) at +0xA4000 (128 * 8).
+# ============================================================================
+$fn: bc_put(ptr st, int64 op, int64 a, int64 b) -> int64 {
+    $var: int64 n <- sg(st, 232);
+    $if (n >= 349000) { die_at(st, "[ERR_BOOT_005] bytecode buffer exhausted\n", 41); }
+    $var: ptr r <- st + 0x1600000 + n * 24;
+    store_i64(r + 0, op);
+    store_i64(r + 8, a);
+    store_i64(r + 16, b);
+    ss(st, 232, n + 1);
+    $ret n;
+}
+
+$fn: bc_rec(ptr st, int64 i, int64 field_off) -> int64 {
+    $ret load_i64(st + 0x1600000 + i * 24 + field_off);
+}
+
+$fn: bc_new_label(ptr st) -> int64 {
+    $var: int64 id <- sg(st, 224);
+    $if (id >= 16000) { die_at(st, "[ERR_BOOT_005] too many labels\n", 31); }
+    ss(st, 224, id + 1);
+    $ret id;
+}
+
+$fn: lower_intrin(ptr st, int64 iid, int64 args) -> void {
+    $if (iid == 1) {
+        $var: ptr nm <- intern_ptr(st, ast_get(st, args, 8));
+        $var: int64 li <- find_local(st, nm);
+        $if (li < 0) { die_at(st, "[ERR_BOOT_004] addr_of\n", 23); }
+        bc_put(st, 5, load_i64(st + 0x30000 + li * 96 + 64), 0);
+        ss(st, 168, 64); ss(st, 176, 0);
+        $ret;
+    }
+    $if (iid == 2) {
+        lower_expr(st, args);
+        bc_put(st, 26, 0, 0);
+        ss(st, 168, 8); ss(st, 176, 0);
+        $ret;
+    }
+    $if (iid == 3) {
+        lower_expr(st, args);
+        bc_put(st, 27, 0, 0);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $ret;
+    }
+    $if (iid >= 10) { intrin_generic_lower(st, iid, args); $ret; }
+    $var: int64 a0 <- args;
+    $var: int64 a1 <- ast_get(st, a0, 40);
+    $if (iid == 4 || iid == 5 || iid == 6) {
+        $var: int64 a2 <- ast_get(st, a1, 40);
+        lower_expr(st, a0); bc_put(st, 7, 0, 0);
+        lower_expr(st, a1); bc_put(st, 7, 0, 0);
+        lower_expr(st, a2);
+        bc_put(st, 29, iid, 0);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $ret;
+    }
+    $if (iid == 7 || iid == 8) {
+        lower_expr(st, a0);
+        bc_put(st, 29, iid, 0);
+        ss(st, 168, 64);
+        $if (iid == 7) { ss(st, 176, 1); } $else { ss(st, 176, 0); }
+        $ret;
+    }
+    lower_expr(st, a0); bc_put(st, 7, 0, 0);
+    lower_expr(st, a1);
+    bc_put(st, 29, 9, 0);
+    ss(st, 168, 64); ss(st, 176, 1);
+}
+
+$fn: lower_args(ptr st, int64 first, int64 argc0, int64 csig) -> int64 {
+    $var: int64 argc <- argc0;
+    $var: int64 a <- first;
+    $while (a != -1) {
+        lower_expr(st, a);
+        f_coerce_arg(st, csig, argc);
+        bc_put(st, 7, 0, 0);
+        argc <- argc + 1;
+        a <- ast_get(st, a, 40);
+    }
+    $var: int64 j <- argc;
+    $while (j > 0) {
+        j <- j - 1;
+        bc_put(st, 8, j, 0);
+    }
+    $ret argc;
+}
+
+$fn: lower_obj_base(ptr st, ptr onm, int64 mode) -> int64 {
+    $var: int64 li <- find_local(st, onm);
+    $if (li < 0) { die_at(st, "[ERR_BOOT_004] obj\n", 19); }
+    $var: ptr lp <- st + 0x30000 + li * 96;
+    $var: int64 rbp_off <- load_i64(lp + 64);
+    $if (mode == 1) {
+        $if (str_eq(onm, "$cslf") == 1) { bc_put(st, 4, rbp_off, 0); }
+        $else { bc_put(st, 5, rbp_off, 0); }
+    } $else {
+        bc_put(st, 5, rbp_off, 0);
+    }
+    $ret load_i64(lp + 88);
+}
+
+$fn: lower_expr(ptr st, int64 idx) -> void {
+    $var: int64 k <- ast_get(st, idx, 0);
+    $if (k == 30) {
+        bc_put(st, 1, ast_get(st, idx, 8), 0);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $if (ast_get(st, idx, 16) == 2) { ss(st, 176, 2); }
+        $ret;
+    }
+    $if (k == 31) {
+        bc_put(st, 2, ast_get(st, idx, 8), 0);
+        ss(st, 168, 64); ss(st, 176, 0);
+        $ret;
+    }
+    $if (k == 32) {
+        bc_put(st, 3, ast_get(st, idx, 8), 0);
+        ss(st, 168, 8); ss(st, 176, 0);
+        $ret;
+    }
+    $if (k == 33) {
+        $var: ptr nm <- intern_ptr(st, ast_get(st, idx, 8));
+        $var: int64 li <- find_local(st, nm);
+        $if (li < 0) { die_at(st, "[ERR_BOOT_004] local\n", 21); }
+        $var: ptr lp <- st + 0x30000 + li * 96;
+        bc_put(st, 4, load_i64(lp + 64), 0);
+        ss(st, 168, load_i64(lp + 72));
+        ss(st, 176, load_i64(lp + 80));
+        $ret;
+    }
+    $if (k == 34) {
+        $var: ptr onm <- intern_ptr(st, ast_get(st, idx, 8));
+        $var: ptr fnm <- intern_ptr(st, ast_get(st, idx, 16));
+        $var: int64 st_idx <- lower_obj_base(st, onm, 1);
+        $var: int64 foff <- find_field(st, st_idx, fnm);
+        $if (foff < 0) { die_at(st, "[ERR_BOOT_004] field\n", 21); }
+        bc_put(st, 6, foff, 0);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $if (find_field_d(st, st_idx, fnm) == 1) { ss(st, 176, 2); }
+        $ret;
+    }
+    $if (k == 40) {
+        bc_put(st, 34, ast_get(st, idx, 8), 0);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $ret;
+    }
+    $if (k == 41) {
+        $var: int64 fa <- ast_get(st, idx, 8);
+        lower_expr(st, fa);
+        bc_put(st, 7, 0, 0);
+        lower_args(st, ast_get(st, fa, 40), 0, -1);
+        bc_put(st, 35, 0, 0);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $if (ast_get(st, idx, 16) == 1) { ss(st, 176, 2); }
+        $ret;
+    }
+    $if (k == 35) {
+        $var: int64 csig <- dfn_find(st, intern_ptr(st, ast_get(st, idx, 8)));
+        lower_args(st, ast_get(st, idx, 16), 0, csig);
+        bc_put(st, 9, ast_get(st, idx, 8), 0);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $if ((csig & 1) == 1) { ss(st, 176, 2); }
+        $ret;
+    }
+    $if (k == 36) {
+        $var: ptr onm <- intern_ptr(st, ast_get(st, idx, 8));
+        $var: ptr mnm <- intern_ptr(st, ast_get(st, idx, 16));
+        $var: int64 st_idx <- lower_obj_base(st, onm, 0);
+        bc_put(st, 7, 0, 0);
+        lower_args(st, ast_get(st, idx, 24), 1, -1);
+        mangle_method(st, st + 0x20000 + st_idx * 80, mnm);
+        bc_put(st, 9, intern_str(st, tmp_buf(st)), 0);
+        ss(st, 168, 64); ss(st, 176, 1);
+        $ret;
+    }
+    $if (k == 39) {
+        lower_intrin(st, ast_get(st, idx, 8), ast_get(st, idx, 16));
+        $ret;
+    }
+    $if (k == 37) {
+        $var: int64 uop <- ast_get(st, idx, 8);
+        lower_expr(st, ast_get(st, idx, 16));
+        $if (sg(st, 176) == 2) { f_unary(st, uop); $ret; }
+        $if (uop == 45) { bc_put(st, 10, 0, 0); $ret; }
+        $if (uop == 126) { bc_put(st, 11, 0, 0); $ret; }
+        bc_put(st, 12, 0, 0);
+        $ret;
+    }
+
+    $var: int64 op <- ast_get(st, idx, 8);
+    $var: int64 lhs <- ast_get(st, idx, 16);
+    $var: int64 rhs <- ast_get(st, idx, 24);
+    $if (op == 134) {
+        $var: int64 l_f <- bc_new_label(st);
+        $var: int64 l_e <- bc_new_label(st);
+        lower_expr(st, lhs);
+        bc_put(st, 14, l_f, 0);
+        lower_expr(st, rhs);
+        bc_put(st, 18, 0, 0);
+        bc_put(st, 16, l_e, 0);
+        bc_put(st, 17, l_f, 0);
+        bc_put(st, 19, 0, 0);
+        bc_put(st, 17, l_e, 0);
+        ss(st, 168, 8); ss(st, 176, 0);
+        $ret;
+    }
+    $if (op == 135) {
+        $var: int64 l_t <- bc_new_label(st);
+        $var: int64 l_e <- bc_new_label(st);
+        lower_expr(st, lhs);
+        bc_put(st, 15, l_t, 0);
+        lower_expr(st, rhs);
+        bc_put(st, 18, 0, 0);
+        bc_put(st, 16, l_e, 0);
+        bc_put(st, 17, l_t, 0);
+        bc_put(st, 20, 0, 0);
+        bc_put(st, 17, l_e, 0);
+        ss(st, 168, 8); ss(st, 176, 0);
+        $ret;
+    }
+
+    lower_expr(st, lhs);
+    $var: int64 lw <- sg(st, 168);
+    $var: int64 ls <- sg(st, 176);
+    bc_put(st, 7, 0, 0);
+    lower_expr(st, rhs);
+    $if (ls == 2 || sg(st, 176) == 2) { f_binary(st, op, ls, sg(st, 176)); $ret; }
+    bc_put(st, 13, op, lw | (ls <&s 8));
+    $if (op == 43 || op == 45 || op == 42 || op == 47 || op == 140 || op == 37 || op == 38 || op == 124 || op == 94 || op == 136 || op == 137 || op == 138 || op == 139) {
+        ss(st, 168, lw); ss(st, 176, ls);
+    } $else {
+        ss(st, 168, 8); ss(st, 176, 0);
+    }
+}
+
+$fn: lower_push_loop(ptr st, int64 cont_id, int64 brk_id) -> void {
+    $var: int64 d <- sg(st, 208);
+    store_i64(st + 0xA0000 + d * 8, cont_id);
+    store_i64(st + 0xA0080 + d * 8, brk_id);
+    ss(st, 208, d + 1);
+}
+
+$fn: lower_pop_loop(ptr st) -> void {
+    ss(st, 208, sg(st, 208) - 1);
+}
+
+$fn: lower_block(ptr st, int64 blk) -> void {
+    $var: int64 s <- ast_get(st, blk, 8);
+    $while (s != -1) {
+        lower_stmt(st, s);
+        s <- ast_get(st, s, 40);
+    }
+}
+
+$fn: lower_user_label(ptr st, ptr name) -> int64 {
+    $var: int64 li <- get_or_add_label(st, name);
+    $var: ptr mp <- st + 0xA4000 + li * 8;
+    $var: int64 v <- load_i64(mp);
+    $if (v == 0) {
+        v <- bc_new_label(st) + 1;
+        store_i64(mp, v);
+    }
+    $ret v - 1;
+}
+
+$fn: lower_stmt(ptr st, int64 idx) -> void {
+    $var: int64 k <- ast_get(st, idx, 0);
+    $if (k == 5) { lower_block(st, idx); $ret; }
+    $if (k == 6) {
+        $var: ptr nm <- intern_ptr(st, ast_get(st, idx, 8));
+        $var: int64 meta <- ast_get(st, idx, 16);
+        $var: int64 w <- meta & 255;
+        $var: int64 s <- (meta >&s 8) & 3;
+        $var: int64 st_idx <- (meta >&s 16) - 1;
+        $var: int64 slots <- 1;
+        $if (st_idx >= 0) {
+            slots <- load_i64(st + 0x20000 + st_idx * 80 + 64);
+            $if (slots <= 0) { slots <- 1; }
+        }
+        ss(st, 200, st_idx);
+        $var: int64 rbp_off <- add_local(st, nm, slots, w, s);
+        $var: int64 init <- ast_get(st, idx, 24);
+        $if (init != -1) {
+            lower_expr(st, init);
+            f_coerce(st, s == 2);
+            bc_put(st, 21, rbp_off, 0);
+        }
+        $ret;
+    }
+    $if (k == 7) {
+        lower_expr(st, ast_get(st, idx, 16));
+        $var: ptr nm <- intern_ptr(st, ast_get(st, idx, 8));
+        $var: int64 li <- find_local(st, nm);
+        $if (li < 0) { die_at(st, "[ERR_BOOT_004] assign\n", 22); }
+        f_coerce(st, load_i64(st + 0x30000 + li * 96 + 80) == 2);
+        bc_put(st, 21, load_i64(st + 0x30000 + li * 96 + 64), 0);
+        $ret;
+    }
+    $if (k == 8) {
+        lower_expr(st, ast_get(st, idx, 24));
+        $var: ptr onm <- intern_ptr(st, ast_get(st, idx, 8));
+        $var: ptr fnm <- intern_ptr(st, ast_get(st, idx, 16));
+        $var: int64 fli <- find_local(st, onm);
+        $if (fli >= 0) { f_coerce(st, find_field_d(st, load_i64(st + 0x30000 + fli * 96 + 88), fnm)); }
+        bc_put(st, 7, 0, 0);
+        $var: int64 st_idx <- lower_obj_base(st, onm, 1);
+        $var: int64 foff <- find_field(st, st_idx, fnm);
+        $if (foff < 0) { die_at(st, "[ERR_BOOT_004] foff\n", 20); }
+        bc_put(st, 22, foff, 0);
+        $ret;
+    }
+    $if (k == 9) {
+        $var: int64 e <- ast_get(st, idx, 8);
+        $if (e != -1) { lower_expr(st, e); f_coerce(st, sg(st, 336)); }
+        bc_put(st, 23, 0, 0);
+        $ret;
+    }
+    $if (k == 10) {
+        $var: int64 l_else <- bc_new_label(st);
+        lower_expr(st, ast_get(st, idx, 8));
+        bc_put(st, 14, l_else, 0);
+        lower_stmt(st, ast_get(st, idx, 16));
+        $var: int64 eb <- ast_get(st, idx, 24);
+        $if (eb == -1) {
+            bc_put(st, 17, l_else, 0);
+            $ret;
+        }
+        $var: int64 l_end <- bc_new_label(st);
+        bc_put(st, 16, l_end, 0);
+        bc_put(st, 17, l_else, 0);
+        lower_stmt(st, eb);
+        bc_put(st, 17, l_end, 0);
+        $ret;
+    }
+    $if (k == 11) {
+        $var: int64 l_head <- bc_new_label(st);
+        $var: int64 l_end <- bc_new_label(st);
+        lower_push_loop(st, l_head, l_end);
+        bc_put(st, 17, l_head, 0);
+        lower_expr(st, ast_get(st, idx, 8));
+        bc_put(st, 14, l_end, 0);
+        lower_block(st, ast_get(st, idx, 16));
+        bc_put(st, 16, l_head, 0);
+        bc_put(st, 17, l_end, 0);
+        lower_pop_loop(st);
+        $ret;
+    }
+    $if (k == 12) {
+        $var: int64 l_head <- bc_new_label(st);
+        $var: int64 l_step <- bc_new_label(st);
+        $var: int64 l_end <- bc_new_label(st);
+        lower_stmt(st, ast_get(st, idx, 8));
+        lower_push_loop(st, l_step, l_end);
+        bc_put(st, 17, l_head, 0);
+        lower_expr(st, ast_get(st, idx, 16));
+        bc_put(st, 14, l_end, 0);
+        lower_block(st, ast_get(st, idx, 32));
+        bc_put(st, 17, l_step, 0);
+        lower_stmt(st, ast_get(st, idx, 24));
+        bc_put(st, 16, l_head, 0);
+        bc_put(st, 17, l_end, 0);
+        lower_pop_loop(st);
+        $ret;
+    }
+    $if (k == 13) {
+        $var: int64 l_head <- bc_new_label(st);
+        $var: int64 l_end <- bc_new_label(st);
+        lower_push_loop(st, l_head, l_end);
+        bc_put(st, 17, l_head, 0);
+        lower_block(st, ast_get(st, idx, 8));
+        bc_put(st, 16, l_head, 0);
+        bc_put(st, 17, l_end, 0);
+        lower_pop_loop(st);
+        $ret;
+    }
+    $if (k == 14 || k == 15) {
+        $var: int64 d <- sg(st, 208) - 1;
+        $if (d < 0) { die_at(st, "[ERR_BOOT_004] break or continue outside loop\n", 46); }
+        $if (k == 14) { bc_put(st, 16, load_i64(st + 0xA0080 + d * 8), 0); }
+        $else { bc_put(st, 16, load_i64(st + 0xA0000 + d * 8), 0); }
+        $ret;
+    }
+    $if (k == 16) {
+        bc_put(st, 17, lower_user_label(st, intern_ptr(st, ast_get(st, idx, 8))), 0);
+        $ret;
+    }
+    $if (k == 17) {
+        bc_put(st, 16, lower_user_label(st, intern_ptr(st, ast_get(st, idx, 8))), 0);
+        $ret;
+    }
+    $if (k == 18) { lower_expr(st, ast_get(st, idx, 8)); $ret; }
+    $if (k == 19 || k == 20) {
+        lower_expr(st, ast_get(st, idx, 8));
+        bc_put(st, 7, 0, 0);
+        lower_expr(st, ast_get(st, idx, 16));
+        $if (k == 19) { bc_put(st, 24, 0, 0); } $else { bc_put(st, 25, 0, 0); }
+        $ret;
+    }
+    $if (k == 21) {
+        lower_expr(st, ast_get(st, idx, 8));
+        bc_put(st, 28, 0, 0);
+    }
+}
+
+$fn: lower_fn(ptr st, int64 fn_node, ptr cls_name) -> void {
+    $var: int64 nm_off <- ast_get(st, fn_node, 8);
+    $var: ptr nm <- intern_ptr(st, nm_off);
+    $var: int64 is_mtd <- ast_get(st, fn_node, 32);
+    $if (is_mtd == 1) {
+        mangle_method(st, cls_name, nm);
+        nm_off <- intern_str(st, tmp_buf(st));
+    }
+    ss(st, 304, nm_off);
+    ss(st, 336, 0);
+    $if (is_mtd == 0) { ss(st, 336, dfn_find(st, nm) & 1); }
+    ss(st, 112, 0); ss(st, 120, 0); ss(st, 128, 0); ss(st, 144, 0); ss(st, 208, 0); ss(st, 224, 0);
+    $var: int64 i <- 0;
+    $while (i < 128) { store_i64(st + 0xA4000 + i * 8, 0); i <- i + 1; }
+
+    $var: int64 frec <- bc_put(st, 30, nm_off, 0);
+    $var: int64 aidx <- 0;
+    $if (is_mtd == 1) {
+        ss(st, 200, sg(st, 160));
+        $var: int64 roff <- add_local(st, "$cslf", 1, 64, 0);
+        bc_put(st, 31, roff, 0);
+        aidx <- 1;
+    }
+    $var: int64 p <- ast_get(st, fn_node, 16);
+    $while (p != -1) {
+        ss(st, 200, ast_get(st, p, 32));
+        $var: int64 roff <- add_local(st, intern_ptr(st, ast_get(st, p, 8)), 1, ast_get(st, p, 16), ast_get(st, p, 24));
+        bc_put(st, 31, roff, aidx);
+        aidx <- aidx + 1;
+        p <- ast_get(st, p, 40);
+    }
+    lower_block(st, ast_get(st, fn_node, 24));
+    store_i64(st + 0x1600000 + frec * 24 + 16, (sg(st, 120) * 8 + 15) & (0 - 16));
+    bc_put(st, 32, 0, 0);
+}
+
+$fn: lower_program(ptr st, int64 head) -> void {
+    bc_put(st, 0, 0, 0);
+    $var: int64 d <- head;
+    $while (d != -1) {
+        $var: int64 k <- ast_get(st, d, 0);
+        $if (k == 3) {
+            lower_fn(st, d, "");
+        } $else $if (k == 1) {
+            $var: ptr cnm <- intern_ptr(st, ast_get(st, d, 8));
+            ss(st, 160, find_struct(st, cnm));
+            $var: int64 m <- ast_get(st, d, 32);
+            $while (m != -1) {
+                lower_fn(st, m, cnm);
+                m <- ast_get(st, m, 40);
+            }
+        }
+        d <- ast_get(st, d, 40);
+    }
+    bc_put(st, 33, 0, 0);
+}

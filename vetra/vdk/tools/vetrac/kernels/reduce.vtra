@@ -1,0 +1,159 @@
+# Integer kernels: creation, reductions, order statistics, products, over int64 arrays (ptr + length).
+$fn: kern_zeros(ptr p, int64 n) -> int64 { mem_fill(p, 0, n * 8); $ret 0; }
+$fn: kern_full(ptr p, int64 n, int64 v) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n) { store_i64(p + i * 8, v); i <- i + 1; }
+    $ret 0;
+}
+$fn: kern_ones(ptr p, int64 n) -> int64 { $ret kern_full(p, n, 1); }
+$fn: kern_arange(ptr p, int64 start, int64 stop, int64 step) -> int64 {
+    $var: int64 n <- 0; $var: int64 v <- start;
+    $while ((step > 0 && v < stop) || (step < 0 && v > stop)) { store_i64(p + n * 8, v); n <- n + 1; v <- v + step; }
+    $ret n;
+}
+$fn: kern_eye(ptr p, int64 n) -> int64 {
+    kern_zeros(p, n * n);
+    $var: int64 i <- 0;
+    $while (i < n) { store_i64(p + (i * n + i) * 8, 1); i <- i + 1; }
+    $ret 0;
+}
+$fn: kern_tril(ptr p, int64 n, int64 k) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 j <- 0;
+        $while (j < n) { $if (j - i > k) { store_i64(p + (i * n + j) * 8, 0); } j <- j + 1; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: kern_triu(ptr p, int64 n, int64 k) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 j <- 0;
+        $while (j < n) { $if (j - i < k) { store_i64(p + (i * n + j) * 8, 0); } j <- j + 1; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# vander: out[i*m + j] = x[i]^j
+$fn: kern_vander(ptr x, int64 n, int64 m, ptr out) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 v <- 1; $var: int64 j <- 0;
+        $while (j < m) { store_i64(out + (i * m + j) * 8, v); v <- v * load_i64(x + i * 8); j <- j + 1; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: kern_sum(ptr p, int64 n) -> int64 {
+    $var: int64 s <- 0; $var: int64 i <- 0;
+    $while (i < n) { s <- s + load_i64(p + i * 8); i <- i + 1; }
+    $ret s;
+}
+$fn: kern_prod(ptr p, int64 n) -> int64 {
+    $var: int64 s <- 1; $var: int64 i <- 0;
+    $while (i < n) { s <- s * load_i64(p + i * 8); i <- i + 1; }
+    $ret s;
+}
+$fn: kern_argmin(ptr p, int64 n) -> int64 {
+    $var: int64 b <- 0; $var: int64 i <- 1;
+    $while (i < n) { $if (load_i64(p + i * 8) < load_i64(p + b * 8)) { b <- i; } i <- i + 1; }
+    $ret b;
+}
+$fn: kern_argmax(ptr p, int64 n) -> int64 {
+    $var: int64 b <- 0; $var: int64 i <- 1;
+    $while (i < n) { $if (load_i64(p + i * 8) > load_i64(p + b * 8)) { b <- i; } i <- i + 1; }
+    $ret b;
+}
+$fn: kern_min_r(ptr p, int64 n) -> int64 { $ret load_i64(p + kern_argmin(p, n) * 8); }
+$fn: kern_max_r(ptr p, int64 n) -> int64 { $ret load_i64(p + kern_argmax(p, n) * 8); }
+$fn: kern_cumsum(ptr p, int64 n, ptr out) -> int64 {
+    $var: int64 s <- 0; $var: int64 i <- 0;
+    $while (i < n) { s <- s + load_i64(p + i * 8); store_i64(out + i * 8, s); i <- i + 1; }
+    $ret 0;
+}
+$fn: kern_cumprod(ptr p, int64 n, ptr out) -> int64 {
+    $var: int64 s <- 1; $var: int64 i <- 0;
+    $while (i < n) { s <- s * load_i64(p + i * 8); store_i64(out + i * 8, s); i <- i + 1; }
+    $ret 0;
+}
+# diff: out[i] = p[i+1] - p[i]; returns n - 1.
+$fn: kern_diff(ptr p, int64 n, ptr out) -> int64 {
+    $var: int64 i <- 0;
+    $while (i + 1 < n) { store_i64(out + i * 8, load_i64(p + (i + 1) * 8) - load_i64(p + i * 8)); i <- i + 1; }
+    $ret n - 1;
+}
+# sort: in-place ascending heap sort.
+$fn: kern_sift(ptr p, int64 start, int64 end) -> int64 {
+    $var: int64 root <- start;
+    $while (root * 2 + 1 <= end) {
+        $var: int64 ch <- root * 2 + 1;
+        $var: int64 sw <- root;
+        $if (load_i64(p + sw * 8) < load_i64(p + ch * 8)) { sw <- ch; }
+        $if (ch + 1 <= end) { $if (load_i64(p + sw * 8) < load_i64(p + (ch + 1) * 8)) { sw <- ch + 1; } }
+        $if (sw == root) { $ret 0; }
+        $var: int64 t <- load_i64(p + root * 8);
+        store_i64(p + root * 8, load_i64(p + sw * 8)); store_i64(p + sw * 8, t);
+        root <- sw;
+    }
+    $ret 0;
+}
+$fn: kern_sort(ptr p, int64 n) -> int64 {
+    $var: int64 st <- (n - 2) // 2;
+    $while (st >= 0) { kern_sift(p, st, n - 1); st <- st - 1; }
+    $var: int64 e <- n - 1;
+    $while (e > 0) {
+        $var: int64 t <- load_i64(p);
+        store_i64(p, load_i64(p + e * 8)); store_i64(p + e * 8, t);
+        e <- e - 1;
+        kern_sift(p, 0, e);
+    }
+    $ret 0;
+}
+# argsort: stable ascending (insertion), idx receives the order.
+$fn: kern_argsort(ptr p, int64 n, ptr idx) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 v <- i; $var: int64 j <- i - 1;
+        $while (j >= 0 && load_i64(p + load_i64(idx + j * 8) * 8) > load_i64(p + v * 8) ) {
+            store_i64(idx + (j + 1) * 8, load_i64(idx + j * 8)); j <- j - 1;
+        }
+        store_i64(idx + (j + 1) * 8, v);
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# topk: k largest values, descending, written to out (ws holds a copy of p).
+$fn: kern_topk(ptr p, int64 n, int64 k, ptr out, ptr ws) -> int64 {
+    mem_copy(ws, p, n * 8);
+    kern_sort(ws, n);
+    $var: int64 i <- 0;
+    $while (i < k) { store_i64(out + i * 8, load_i64(ws + (n - 1 - i) * 8)); i <- i + 1; }
+    $ret 0;
+}
+# median (lower) via a sorted copy.
+$fn: kern_median(ptr p, int64 n, ptr ws) -> int64 {
+    mem_copy(ws, p, n * 8);
+    kern_sort(ws, n);
+    $ret load_i64(ws + ((n - 1) // 2) * 8);
+}
+$fn: kern_dot(ptr a, ptr b, int64 n) -> int64 {
+    $var: int64 s <- 0; $var: int64 i <- 0;
+    $while (i < n) { s <- s + load_i64(a + i * 8) * load_i64(b + i * 8); i <- i + 1; }
+    $ret s;
+}
+# matmul: c[m x n] = a[m x k] * b[k x n]
+$fn: kern_matmul(ptr a, ptr b, ptr c, int64 m, int64 k, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < m) {
+        $var: int64 j <- 0;
+        $while (j < n) {
+            $var: int64 s <- 0; $var: int64 t <- 0;
+            $while (t < k) { s <- s + load_i64(a + (i * k + t) * 8) * load_i64(b + (t * n + j) * 8); t <- t + 1; }
+            store_i64(c + (i * n + j) * 8, s);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}

@@ -1,0 +1,96 @@
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr st <- $sys_mmap(33554432);
+    ss(st, 296, 3);
+    $var: int64 i <- 1;
+    $while (i < argc) {
+        $var: ptr arg <- load_i64(argv + i * 8);
+        $if (str_eq(arg, "-o") == 1) {
+            i <- i + 1;
+            $if (i >= argc) { die_at(st, "[ERR_BOOT_006] missing -o\n", 26); }
+            ss(st, 24, load_i64(argv + i * 8));
+        } $else $if (str_eq(arg, "--emit-bc") == 1) {
+            i <- i + 1;
+            $if (i >= argc) { die_at(st, "[ERR_BOOT_006] missing --emit-bc path\n", 38); }
+            ss(st, 256, load_i64(argv + i * 8));
+        } $else $if (str_eq(arg, "--from-bc") == 1) {
+            i <- i + 1;
+            $if (i >= argc) { die_at(st, "[ERR_BOOT_006] missing --from-bc path\n", 38); }
+            ss(st, 264, load_i64(argv + i * 8));
+        } $else $if (str_eq(arg, "--direct") == 1) {
+            ss(st, 248, 1);
+        } $else $if (str_eq(arg, "--dump-ast") == 1) {
+            ss(st, 312, sg(st, 312) | 1);
+        } $else $if (str_eq(arg, "--dump-bc") == 1) {
+            ss(st, 312, sg(st, 312) | 2);
+        } $else $if (str_eq(arg, "--target=aarch64") == 1) {
+            ss(st, 352, 1);
+        } $else $if (str_eq(arg, "--target=riscv64") == 1) {
+            ss(st, 352, 2);
+        } $else $if (str_eq(arg, "--target=x86_64") == 1) {
+            ss(st, 352, 0);
+        } $else $if (str_eq(arg, "--cpu=v1") == 1) {
+            ss(st, 320, 1);
+        } $else $if (str_eq(arg, "--cpu=v2") == 1) {
+            ss(st, 320, 2);
+        } $else $if (str_eq(arg, "--cpu=v3") == 1) {
+            ss(st, 320, 3);
+        } $else $if (str_eq(arg, "--cpu=v4") == 1) {
+            ss(st, 320, 4);
+        } $else $if (str_eq(arg, "--cpu=v4x") == 1) {
+            ss(st, 320, 5);
+        } $else $if (str_eq(arg, "--stats") == 1) {
+            ss(st, 312, sg(st, 312) | 4);
+        } $else {
+            ss(st, 16, arg);
+        }
+        i <- i + 1;
+    }
+    $if (sg(st, 264) != 0) {
+        $if (sg(st, 24) == 0 && sg(st, 312) == 0) { die_at(st, "[ERR_BOOT_006] usage: stage1 --from-bc <in.bc> (-o <out> | --dump-bc)\n", 70); }
+        read_bytecode(st);
+        $if ((sg(st, 312) & 2) != 0) { dump_bc(st); }
+        $if (sg(st, 24) != 0) {
+            ss(st, 296, 2);
+            $if (sg(st, 352) == 1) { emit_from_bytecode_arm(st); } $else $if (sg(st, 352) == 2) { emit_from_bytecode_rv(st); } $else { emit_from_bytecode(st); }
+            write_elf64(st);
+        }
+        $ret 0;
+    }
+    $if (sg(st, 16) == 0 || (sg(st, 24) == 0 && sg(st, 256) == 0 && sg(st, 312) == 0)) {
+        die_at(st, "[ERR_BOOT_006] usage: stage1 <in.vtra> [-o <out>] [--emit-bc <file>] [--dump-ast] [--dump-bc] [--direct]\n", 105);
+    }
+
+    $var: int64 fd <- $sys_open(sg(st, 16), 0, 0);
+    $if (fd < 0) { die_at(st, "[ERR_BOOT_006] input open\n", 26); }
+    $var: ptr src <- st + 0x200000;
+    $var: int64 n <- $sys_read(fd, src, 0x3FFFFF);
+    $sys_close(fd);
+    $if (n < 0) { die_at(st, "[ERR_BOOT_006] input read\n", 26); }
+    store_u8(src + n, 0);
+    ss(st, 0, src);
+    ss(st, 8, src + n);
+    ss(st, 288, src);
+    ss(st, 296, 0);
+
+    next_tok(st);
+    $var: int64 head <- parse_program(st);
+    $if ((sg(st, 312) & 1) != 0) { dump_ast(st); }
+    $if (sg(st, 248) == 1) {
+        $if (sg(st, 352) != 0) { die_at(st, "[ERR_BOOT_008] direct output is x86_64 only\n", 44); }
+        ss(st, 296, 1);
+        gen_program(st, head);
+        write_elf64(st);
+        $ret 0;
+    }
+    ss(st, 296, 1);
+    lower_program(st, head);
+    $if ((sg(st, 312) & 2) != 0) { dump_bc(st); }
+    $if (sg(st, 256) != 0) { write_bytecode(st); }
+    $if (sg(st, 24) != 0) {
+        ss(st, 296, 2);
+        $if (sg(st, 352) == 1) { emit_from_bytecode_arm(st); } $else $if (sg(st, 352) == 2) { emit_from_bytecode_rv(st); } $else { emit_from_bytecode(st); }
+        write_elf64(st);
+    }
+    $if ((sg(st, 312) & 4) != 0) { print_stats(st); }
+    $ret 0;
+}

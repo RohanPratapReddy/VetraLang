@@ -1,0 +1,53 @@
+$lang: 6;
+# ============================================================================
+# hs
+# ============================================================================
+# Hashing and the two-table cuckoo probe used by every lookup (at most 2 probes, no scan).
+$import: ../../../../vre/lookups/math/calculus/grad/ia;
+
+$const: uint64 GH_BASIS <- 14695981039346656037;
+$const: uint64 GH_PRIME <- 1099511628211;
+
+# tag: 1 rule expression, 2 expression-sheet expression, 3 head name, 4 canonical symbol name. Spaces are ignored.
+$fn: grad_hash(tag: uint8, s: str) -> uint64 {
+    $var: uint64 h <- (GH_BASIS ^ (tag as uint64)) * GH_PRIME;
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        $var: uint8 b <- s.byte_at(i);
+        $if (b != 32) { h <- (h ^ (b as uint64)) * GH_PRIME; }
+        i <- i + 1;
+    }
+    $if (h == 0) { $ret 1; }
+    $ret h;
+}
+
+$fn: grad_h2(k: uint64, seed: uint64) -> uint64 { $ret (k >> 32) ^ ((k >> 17) * seed); }
+
+# expression-key table -> row gid (rule id, or 0x80000000 | expression id); 0 = absent
+$fn: grad_ek_find(k: uint64) -> uint32 {
+    $var: uint64 i1 <- k & EK_MASK;
+    $if (a_ekk1(i1) == k) { $ret a_ekr1(i1); }
+    $var: uint64 i2 <- grad_h2(k, EK_SEED) & EK_MASK;
+    $if (a_ekk2(i2) == k) { $ret a_ekr2(i2); }
+    $ret 0;
+}
+
+# head-name table -> head id (1..GRAD_HEAD_COUNT); 0 = absent
+$fn: grad_hk_find(k: uint64) -> uint32 {
+    $var: uint64 i1 <- k & HK_MASK;
+    $if (a_hkk1(i1) == k) { $ret a_hkr1(i1); }
+    $var: uint64 i2 <- grad_h2(k, HK_SEED) & HK_MASK;
+    $if (a_hkk2(i2) == k) { $ret a_hkr2(i2); }
+    $ret 0;
+}
+
+# canonical-name table -> canon group (1..GRAD_CANON_COUNT); 0 = absent
+$fn: grad_ck_find(k: uint64) -> uint32 {
+    $var: uint64 i1 <- k & CK_MASK;
+    $if (a_ckk1(i1) == k) { $ret a_ckr1(i1); }
+    $var: uint64 i2 <- grad_h2(k, CK_SEED) & CK_MASK;
+    $if (a_ckk2(i2) == k) { $ret a_ckr2(i2); }
+    $ret 0;
+}
+
+$export: $all;

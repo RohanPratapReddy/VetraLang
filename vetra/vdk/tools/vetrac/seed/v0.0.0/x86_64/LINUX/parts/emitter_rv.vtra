@@ -1,0 +1,376 @@
+# --- Bytecode -> 64-bit RISC-V emitter ---
+# The accumulator is a0 (x10), every push takes sixteen bytes of stack, arguments travel in a0..a5 (x10..x15),
+# t0..t3 (x5, x6, x7, x28) are scratch, s0 (x8) is the frame pointer. Locals are addressed from s0 with the same
+# negative offsets the other emitters use. Calls and addresses use a pc-relative instruction pair, so the code
+# can be larger than a branch range.
+$fn: rv_r(ptr st, int64 f7, int64 rs2, int64 rs1, int64 f3, int64 rd) -> void {
+    emit_u32(st, (f7 <&s 25) | (rs2 <&s 20) | (rs1 <&s 15) | (f3 <&s 12) | (rd <&s 7) | 0x33);
+}
+
+$fn: rv_i(ptr st, int64 imm, int64 rs1, int64 f3, int64 rd, int64 opc) -> void {
+    emit_u32(st, ((imm & 4095) <&s 20) | (rs1 <&s 15) | (f3 <&s 12) | (rd <&s 7) | opc);
+}
+
+$fn: rv_s(ptr st, int64 imm, int64 rs2, int64 rs1, int64 f3) -> void {
+    emit_u32(st, (((imm >&s 5) & 127) <&s 25) | (rs2 <&s 20) | (rs1 <&s 15) | (f3 <&s 12) | ((imm & 31) <&s 7) | 0x23);
+}
+
+$fn: rv_u(ptr st, int64 imm20, int64 rd, int64 opc) -> void {
+    emit_u32(st, ((imm20 & 0xFFFFF) <&s 12) | (rd <&s 7) | opc);
+}
+
+$fn: rv_addi(ptr st, int64 rd, int64 rs1, int64 imm) -> void { rv_i(st, imm, rs1, 0, rd, 0x13); }
+$fn: rv_mv(ptr st, int64 rd, int64 rs) -> void { rv_i(st, 0, rs, 0, rd, 0x13); }
+$fn: rv_ld(ptr st, int64 rd, int64 rs1, int64 imm) -> void { rv_i(st, imm, rs1, 3, rd, 0x03); }
+$fn: rv_sd(ptr st, int64 rs2, int64 rs1, int64 imm) -> void { rv_s(st, imm, rs2, rs1, 3); }
+
+# Load a 64-bit constant into rd.
+$fn: rv_li(ptr st, int64 rd, int64 v) -> void {
+    $if (v >= -2048 && v < 2048) { rv_addi(st, rd, 0, v); $ret; }
+    $if (v >= -2147483648 && v < 2147483648) {
+        $var: int64 hi <- (v + 2048) >&s 12;
+        $var: int64 lo <- v - (hi <&s 12);
+        rv_u(st, hi, rd, 0x37);
+        $if (lo != 0) { rv_i(st, lo, rd, 0, rd, 0x1B); }
+        $ret;
+    }
+    $var: int64 lo12 <- ((v & 4095) ^ 2048) - 2048;
+    $var: int64 up <- (v - lo12) >&s 12;
+    $var: int64 sh <- 12;
+    $while ((up & 1) == 0 && sh < 63) { up <- up >&s 1; sh <- sh + 1; }
+    rv_li(st, rd, up);
+    rv_i(st, sh, rd, 1, rd, 0x13);
+    $if (lo12 != 0) { rv_addi(st, rd, rd, lo12); }
+}
+
+$fn: rv_push(ptr st) -> void {
+    rv_addi(st, 2, 2, -16);
+    rv_sd(st, 10, 2, 0);
+}
+
+$fn: rv_pop(ptr st, int64 rt) -> void {
+    rv_ld(st, rt, 2, 0);
+    rv_addi(st, 2, 2, 16);
+}
+
+# Address of s0 + off in register rd.
+$fn: rv_frame_addr(ptr st, int64 rd, int64 off) -> void {
+    $if (off >= -2048 && off < 2048) { rv_addi(st, rd, 8, off); $ret; }
+    rv_li(st, rd, off);
+    rv_r(st, 0, 8, rd, 0, rd);
+}
+
+$fn: rv_local_load(ptr st, int64 off) -> void {
+    $if (off >= -2048 && off < 2048) { rv_ld(st, 10, 8, off); $ret; }
+    rv_frame_addr(st, 5, off);
+    rv_ld(st, 10, 5, 0);
+}
+
+$fn: rv_local_store_reg(ptr st, int64 off, int64 reg) -> void {
+    $if (off >= -2048 && off < 2048) { rv_sd(st, reg, 8, off); $ret; }
+    rv_frame_addr(st, 5, off);
+    rv_sd(st, reg, 5, 0);
+}
+
+# Load (is_load == 1) or store register rt at [a0 + off].
+$fn: rv_field(ptr st, int64 is_load, int64 rt, int64 off) -> void {
+    $if (off >= -2048 && off < 2048) {
+        $if (is_load == 1) { rv_ld(st, rt, 10, off); } $else { rv_sd(st, rt, 10, off); }
+        $ret;
+    }
+    rv_li(st, 5, off);
+    rv_r(st, 0, 10, 5, 0, 5);
+    $if (is_load == 1) { rv_ld(st, rt, 5, 0); } $else { rv_sd(st, rt, 5, 0); }
+}
+
+$fn: rv_syscall(ptr st, int64 num) -> void {
+    rv_li(st, 17, num);
+    emit_u32(st, 0x00000073);
+}
+
+# Jump records: position, label | kind << 40. Kind 0 is a jump, kind 1 and 2 branch over a jump when the value is non-zero / zero.
+$fn: rv_jump(ptr st, int64 label_id, int64 kind) -> void {
+    $if (kind == 1) { emit_u32(st, 0x00051463); }
+    $if (kind == 2) { emit_u32(st, 0x00050463); }
+    $var: int64 n <- sg(st, 280);
+    $if (n >= 16000) { die_at(st, "[ERR_BOOT_005] too many jumps\n", 30); }
+    $var: ptr pp <- st + 0xD0000 + n * 16;
+    store_i64(pp + 0, sg(st, 72));
+    store_i64(pp + 8, label_id);
+    ss(st, 280, n + 1);
+    emit_u32(st, 0x0000006F);
+}
+
+$fn: rv_rotate(ptr st, int64 is_right, int64 w) -> void {
+    $if (w < 64) {
+        $if (w == 8) { rv_i(st, 255, 10, 7, 10, 0x13); }
+        $else {
+            rv_i(st, 64 - w, 10, 1, 10, 0x13);
+            rv_i(st, 64 - w, 10, 5, 10, 0x13);
+        }
+        rv_i(st, w - 1, 6, 7, 6, 0x13);
+        $if (is_right == 1) {
+            rv_r(st, 0, 6, 10, 5, 7);
+            rv_li(st, 28, w);
+            rv_r(st, 32, 6, 28, 0, 28);
+            rv_r(st, 0, 28, 10, 1, 28);
+        } $else {
+            rv_r(st, 0, 6, 10, 1, 7);
+            rv_li(st, 28, w);
+            rv_r(st, 32, 6, 28, 0, 28);
+            rv_r(st, 0, 28, 10, 5, 28);
+        }
+        rv_r(st, 0, 28, 7, 6, 10);
+        $if (w == 8) { rv_i(st, 255, 10, 7, 10, 0x13); }
+        $else {
+            rv_i(st, 64 - w, 10, 1, 10, 0x13);
+            rv_i(st, 64 - w, 10, 5, 10, 0x13);
+        }
+        $ret;
+    }
+    rv_r(st, 32, 6, 0, 0, 28);
+    $if (is_right == 1) {
+        rv_r(st, 0, 6, 10, 5, 7);
+        rv_r(st, 0, 28, 10, 1, 28);
+    } $else {
+        rv_r(st, 0, 6, 10, 1, 7);
+        rv_r(st, 0, 28, 10, 5, 28);
+    }
+    rv_r(st, 0, 28, 7, 6, 10);
+}
+
+$fn: rv_bin(ptr st, int64 op, int64 lw, int64 ls) -> void {
+    rv_mv(st, 6, 10);
+    rv_pop(st, 10);
+    $if (op == 43) { rv_r(st, 0, 6, 10, 0, 10); $ret; }
+    $if (op == 45) { rv_r(st, 32, 6, 10, 0, 10); $ret; }
+    $if (op == 42) { rv_r(st, 1, 6, 10, 0, 10); $ret; }
+    $if (op == 47 || op == 140) { rv_r(st, 1, 6, 10, 4, 10); $ret; }
+    $if (op == 37) { rv_r(st, 1, 6, 10, 6, 10); $ret; }
+    $if (op == 38) { rv_r(st, 0, 6, 10, 7, 10); $ret; }
+    $if (op == 124) { rv_r(st, 0, 6, 10, 6, 10); $ret; }
+    $if (op == 94) { rv_r(st, 0, 6, 10, 4, 10); $ret; }
+    $if (op == 136) { rv_r(st, 0, 6, 10, 1, 10); $ret; }
+    $if (op == 137) {
+        $if (ls == 1) { rv_r(st, 32, 6, 10, 5, 10); } $else { rv_r(st, 0, 6, 10, 5, 10); }
+        $ret;
+    }
+    $if (op == 138) { rv_rotate(st, 0, lw); $ret; }
+    $if (op == 139) { rv_rotate(st, 1, lw); $ret; }
+    $if (op == 130 || op == 131) {
+        rv_r(st, 32, 6, 10, 0, 10);
+        $if (op == 130) { rv_i(st, 1, 10, 3, 10, 0x13); } $else { rv_r(st, 0, 10, 0, 3, 10); }
+        $ret;
+    }
+    $if (op == 60) { rv_r(st, 0, 6, 10, 2, 10); $ret; }
+    $if (op == 62) { rv_r(st, 0, 10, 6, 2, 10); $ret; }
+    $if (op == 132) { rv_r(st, 0, 10, 6, 2, 10); rv_i(st, 1, 10, 4, 10, 0x13); $ret; }
+    rv_r(st, 0, 6, 10, 2, 10);
+    rv_i(st, 1, 10, 4, 10, 0x13);
+}
+
+# Words come from the generated table: arguments are brought into a0..a2 (the last one is in a0, the others are on the stack).
+$fn: rv_word(ptr st, int64 iid) -> void {
+    $var: int64 n <- wt_argc(iid);
+    $if (n == 2) { rv_mv(st, 11, 10); rv_pop(st, 10); }
+    $if (n == 3) { rv_mv(st, 12, 10); rv_pop(st, 11); rv_pop(st, 10); }
+    $if (wt_emit_rv(st, iid) == 0) { die_at(st, "[ERR_BOOT_008] word not available on this target\n", 49); }
+}
+
+$fn: rv_syscall_tail(ptr st, int64 iid) -> void {
+    $if (iid >= 10) { rv_word(st, iid); $ret; }
+    $if (iid == 4) {
+        rv_mv(st, 13, 10);
+        rv_pop(st, 12);
+        rv_pop(st, 11);
+        rv_li(st, 10, -100);
+        rv_syscall(st, 56);
+        $ret;
+    }
+    $if (iid == 5 || iid == 6) {
+        rv_mv(st, 12, 10);
+        rv_pop(st, 11);
+        rv_pop(st, 10);
+        $if (iid == 5) { rv_syscall(st, 63); } $else { rv_syscall(st, 64); }
+        $ret;
+    }
+    $if (iid == 7) { rv_syscall(st, 57); $ret; }
+    $if (iid == 8) {
+        rv_mv(st, 11, 10);
+        rv_li(st, 10, 0);
+        rv_li(st, 12, 3);
+        rv_li(st, 13, 34);
+        rv_li(st, 14, -1);
+        rv_li(st, 15, 0);
+        rv_syscall(st, 222);
+        $ret;
+    }
+    rv_mv(st, 11, 10);
+    rv_pop(st, 10);
+    rv_syscall(st, 52);
+}
+
+$fn: rv_epilogue(ptr st) -> void {
+    rv_mv(st, 2, 8);
+    rv_ld(st, 1, 2, 8);
+    rv_ld(st, 8, 2, 0);
+    rv_addi(st, 2, 2, 16);
+    emit_u32(st, 0x00008067);
+}
+
+$fn: rv_patch_word(ptr st, int64 pos, int64 w) -> void {
+    $var: ptr p <- st + 0xE00000 + pos;
+    store_u8(p + 0, w & 255);
+    store_u8(p + 1, (w >&s 8) & 255);
+    store_u8(p + 2, (w >&s 16) & 255);
+    store_u8(p + 3, (w >&s 24) & 255);
+}
+
+# Encoding of a jump with immediate rel (bytes, even) and destination register rd.
+$fn: rv_jal_word(int64 rel, int64 rd) -> int64 {
+    $ret (((rel >&s 20) & 1) <&s 31) | (((rel >&s 1) & 1023) <&s 21) | (((rel >&s 11) & 1) <&s 20) | (((rel >&s 12) & 255) <&s 12) | (rd <&s 7) | 0x6F;
+}
+
+$fn: rv_fn_end(ptr st) -> void {
+    rv_epilogue(st);
+    $var: int64 n <- sg(st, 280);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr pp <- st + 0xD0000 + i * 16;
+        $var: int64 pos <- load_i64(pp + 0);
+        $var: int64 lab <- load_i64(pp + 8);
+        $var: int64 tgt <- load_i64(st + 0xB0000 + lab * 8);
+        $if (tgt < 0) { die_at(st, "[ERR_BOOT_004] label\n", 21); }
+        rv_patch_word(st, pos, rv_jal_word(tgt - pos, 0));
+        i <- i + 1;
+    }
+    ss(st, 280, 0);
+}
+
+# Patch the pair at pos: auipc rd followed by an instruction whose twelve bit immediate is the low part.
+$fn: rv_patch_pair(ptr st, int64 pos, int64 delta) -> void {
+    $var: int64 hi <- (delta + 2048) >&s 12;
+    $var: int64 lo <- delta - (hi <&s 12);
+    $var: int64 first <- load_u8(st + 0xE00000 + pos) | (load_u8(st + 0xE00000 + pos + 1) <&s 8);
+    rv_patch_word(st, pos, ((hi & 0xFFFFF) <&s 12) | (first & 4095));
+    $var: int64 b0 <- load_u8(st + 0xE00000 + pos + 4);
+    $var: int64 b1 <- load_u8(st + 0xE00000 + pos + 5);
+    $var: int64 b2 <- load_u8(st + 0xE00000 + pos + 6);
+    $var: int64 b3 <- load_u8(st + 0xE00000 + pos + 7);
+    $var: int64 second <- b0 | (b1 <&s 8) | (b2 <&s 16) | (b3 <&s 24);
+    rv_patch_word(st, pos + 4, (second & 0xFFFFF) | ((lo & 4095) <&s 20));
+}
+
+$fn: rv_resolve_all(ptr st) -> void {
+    $var: int64 cpc <- sg(st, 136);
+    $var: int64 i <- 0;
+    $while (i < cpc) {
+        $var: ptr cp <- st + 0x150000 + i * 72;
+        $var: int64 fi <- find_fn(st, cp + 8);
+        $if (fi < 0) { die_at(st, "[ERR_BOOT_004] call\n", 20); }
+        $var: int64 pos <- load_i64(cp + 0);
+        rv_patch_pair(st, pos, load_i64(st + 0x100000 + fi * 80 + 64) - pos);
+        i <- i + 1;
+    }
+    $var: int64 spc <- sg(st, 152);
+    $var: int64 cpos <- sg(st, 72);
+    i <- 0;
+    $while (i < spc) {
+        $var: ptr sp <- st + 0x1E0000 + i * 16;
+        $var: int64 coff <- load_i64(sp + 0);
+        rv_patch_pair(st, coff, cpos + load_i64(sp + 8) - coff);
+        i <- i + 1;
+    }
+}
+
+# auipc rd, 0 followed by addi (or jalr) rd, rd, 0; both are completed when the target is known.
+$fn: rv_pair(ptr st, int64 rd, int64 second_f3, int64 second_opc, int64 second_rd) -> void {
+    rv_u(st, 0, rd, 0x17);
+    rv_i(st, 0, rd, second_f3, second_rd, second_opc);
+}
+
+$fn: rv_start_stub(ptr st) -> void {
+    rv_ld(st, 10, 2, 0);
+    rv_addi(st, 11, 2, 8);
+    add_call_patch(st, sg(st, 72), "main");
+    rv_pair(st, 1, 0, 0x67, 1);
+    rv_syscall(st, 93);
+}
+
+$fn: emit_from_bytecode_rv(ptr st) -> void {
+    $var: int64 i <- 0;
+    $while (i < 16384) { store_i64(st + 0xB0000 + i * 8, -1); i <- i + 1; }
+    ss(st, 272, 0); ss(st, 280, 0);
+    $var: int64 n <- sg(st, 232);
+    i <- 0;
+    $while (i < n) {
+        $var: int64 op <- bc_rec(st, i, 0);
+        $var: int64 a <- bc_rec(st, i, 8);
+        $var: int64 b <- bc_rec(st, i, 16);
+        $if (op == 0) { rv_start_stub(st); }
+        $else $if (op == 1) { rv_li(st, 10, a); }
+        $else $if (op == 2) {
+            add_str_patch(st, sg(st, 72), a);
+            rv_pair(st, 10, 0, 0x13, 10);
+        }
+        $else $if (op == 3) { rv_li(st, 10, a); }
+        $else $if (op == 4) { rv_local_load(st, a); }
+        $else $if (op == 5) { rv_frame_addr(st, 10, a); }
+        $else $if (op == 6) { rv_field(st, 1, 10, a); }
+        $else $if (op == 7) { rv_push(st); }
+        $else $if (op == 8) { rv_pop(st, 10 + a); }
+        $else $if (op == 9) {
+            add_call_patch(st, sg(st, 72), intern_ptr(st, a));
+            rv_pair(st, 1, 0, 0x67, 1);
+        }
+        $else $if (op == 10) { rv_r(st, 32, 10, 0, 0, 10); }
+        $else $if (op == 11) { rv_i(st, -1, 10, 4, 10, 0x13); }
+        $else $if (op == 12) { rv_i(st, 1, 10, 3, 10, 0x13); }
+        $else $if (op == 13) { rv_bin(st, a, b & 255, (b >&s 8) & 255); }
+        $else $if (op == 14) { rv_jump(st, a, 1); }
+        $else $if (op == 15) { rv_jump(st, a, 2); }
+        $else $if (op == 16) { rv_jump(st, a, 0); }
+        $else $if (op == 17) {
+            store_i64(st + 0xB0000 + a * 8, sg(st, 72));
+            $if (a >= sg(st, 272)) { ss(st, 272, a + 1); }
+        }
+        $else $if (op == 18) { rv_r(st, 0, 10, 0, 3, 10); }
+        $else $if (op == 19) { rv_li(st, 10, 0); }
+        $else $if (op == 20) { rv_li(st, 10, 1); }
+        $else $if (op == 21) { rv_local_store_reg(st, a, 10); }
+        $else $if (op == 22) { rv_pop(st, 6); rv_field(st, 0, 6, a); }
+        $else $if (op == 23) { rv_epilogue(st); }
+        $else $if (op == 24) { rv_pop(st, 6); rv_s(st, 0, 10, 6, 0); }
+        $else $if (op == 25) { rv_pop(st, 6); rv_sd(st, 10, 6, 0); }
+        $else $if (op == 26) { rv_i(st, 0, 10, 4, 10, 0x03); }
+        $else $if (op == 27) { rv_ld(st, 10, 10, 0); }
+        $else $if (op == 28) { rv_syscall(st, 93); }
+        $else $if (op == 29) { rv_syscall_tail(st, a); }
+        $else $if (op == 30) {
+            ss(st, 304, a);
+            add_fn(st, intern_ptr(st, a), sg(st, 72));
+            rv_addi(st, 2, 2, -16);
+            rv_sd(st, 1, 2, 8);
+            rv_sd(st, 8, 2, 0);
+            rv_mv(st, 8, 2);
+            $if (b < 2048) { rv_addi(st, 2, 2, 0 - b); }
+            $else {
+                rv_li(st, 5, b);
+                rv_r(st, 32, 5, 2, 0, 2);
+            }
+        }
+        $else $if (op == 31) {
+            $if (b < 6) { rv_local_store_reg(st, a, 10 + b); }
+            $else { die_at(st, "[ERR_BOOT_005] too many parameters\n", 35); }
+        }
+        $else $if (op == 32) { rv_fn_end(st); }
+        $else $if (op == 33) { rv_resolve_all(st); }
+        $else $if (op == 34) {
+            add_call_patch(st, sg(st, 72), intern_ptr(st, a));
+            rv_pair(st, 10, 0, 0x13, 10);
+        }
+        $else $if (op == 35) { rv_pop(st, 5); emit_u32(st, 0x000280E7); }
+        $else { die_at(st, "[ERR_BOOT_007] bad bytecode op\n", 31); }
+        i <- i + 1;
+    }
+}

@@ -1,0 +1,20 @@
+# Register-parameterised encoder for fixed 32-bit ISAs (A64, RV64): word = base | (reg_i << pos_i).
+# forms: u64 count, then 40-byte records { u32 base, u32 npos, u32 pos[8] }; vals: u32 per varying register operand.
+$fn: isa_u32(ptr p, int64 idx) -> int64 {
+    $var: int64 x <- load_i64(p + (idx - idx % 2) * 4);
+    $if (idx % 2 == 1) { x <- x >&s 32; }
+    $ret x & 0xFFFFFFFF;
+}
+
+$fn: isa_encode(ptr forms, int64 fi, ptr vals) -> int64 {
+    $var: ptr f <- forms + 8 + fi * 40;
+    $var: int64 w <- isa_u32(f, 0);
+    $var: int64 n <- isa_u32(f, 1);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 v <- isa_u32(vals, i) & 31;
+        w <- w | (v <&s isa_u32(f, 2 + i));
+        i <- i + 1;
+    }
+    $ret w;
+}

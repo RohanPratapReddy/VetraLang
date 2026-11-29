@@ -1,0 +1,147 @@
+$lang: 6;
+# ============================================================================
+# Vetra v0.0.0 Self-Hosting Stage-1 Compiler (Written Strictly in L0)
+# Location: vetra/vdk/tools/vetrac/seed/v0.0.0/x86_64/LINUX/stage1.vtra
+# Pipeline: Lexer -> Flat Arena AST Pool -> x86-64 Codegen -> ELF64 Writer
+# ============================================================================
+
+# Arena layout (32 MiB via $sys_mmap):
+#   +0x000000 : scalar state (8-byte slots, 0..511)
+#   +0x001000 : tok_str (256), tmp_name (256), tmp_cls (256), intern_tmp (256)
+#   +0x100000 : fns_tbl (4096 * 80); +0x150000 : call_patches (8192 * 72) (moved up)
+#   +0x020000 : structs_tbl (64 * 80 = 5120)
+#   +0x024000 : fields_tbl (512 * 80 = 40960)
+#   +0x030000 : locals_tbl (256 * 96 = 24576)
+#   +0x038000 : labels_tbl (128 * 72 = 9216)
+#   +0x040000 : call_patches (4096 * 72 = 294912)
+#   +0x090000 : lbl_patches (1024 * 16 = 16384)
+#   +0x098000 : str_patches (1024 * 16 = 16384)
+#   +0x0A0000 : loop_cont_pos (128), loop_brk_cnt (128), loop_cont_cnt (128)
+#   +0x0A1000 : loop_brk_offs (4096), loop_cont_offs (4096), elf_hdr (128)
+#   +0x200000 : src_buf (4 MiB)
+#   +0x600000 : ast_buf (4 MiB, 48 bytes per AstNode)
+#   +0xA00000 : str_pool (4 MiB, interned identifiers)
+#   +0xE00000 : code_buf (6 MiB)
+#   +0x1400000: rodata_buf (2 MiB)
+
+# State slot offsets (in bytes from st):
+#   0: src_ptr      8: src_end     16: in_path      24: out_path
+#  32: cur_tok     40: tok_val     48: tok_len      56: ast_cnt
+#  64: str_pool_pos 72: code_pos   80: rodata_pos   88: fn_cnt
+#  96: struct_cnt 104: field_cnt  112: local_cnt   120: stack_slots
+# 128: label_cnt  136: call_pcnt  144: lbl_pcnt    152: str_pcnt
+# 160: cur_cls    168: expr_w     176: expr_s      184: tmp_w
+# 192: tmp_s      200: tmp_st     208: loop_depth  216: prog_head
+
+# --- Low-level state & memory helpers ---
+$fn: sg(ptr st, int64 off) -> int64 {
+    $ret load_i64(st + off);
+}
+
+$fn: ss(ptr st, int64 off, int64 v) -> void {
+    store_i64(st + off, v);
+}
+
+$fn: die_msg(ptr msg, int64 len) -> void {
+    $sys_write(2, msg, len);
+    $sys_exit(1);
+}
+
+$fn: str_eq(ptr a, ptr b) -> int64 {
+    $var: int64 i <- 0;
+    $loop {
+        $var: uint8 ca <- load_u8(a + i);
+        $var: uint8 cb <- load_u8(b + i);
+        $if (ca != cb) {
+            $ret 0;
+        }
+        $if (ca == 0) {
+            $ret 1;
+        }
+        i <- i + 1;
+    }
+}
+
+$fn: str_copy(ptr dst, ptr src) -> void {
+    $var: int64 i <- 0;
+    $loop {
+        $var: uint8 c <- load_u8(src + i);
+        store_u8(dst + i, c);
+        $if (c == 0) {
+            $ret;
+        }
+        i <- i + 1;
+    }
+}
+
+$fn: str_len(ptr s) -> int64 {
+    $var: int64 i <- 0;
+    $while (load_u8(s + i) != 0) {
+        i <- i + 1;
+    }
+    $ret i;
+}
+
+$fn: tok_buf(ptr st) -> ptr {
+    $ret st + 0x1000;
+}
+
+$fn: tmp_buf(ptr st) -> ptr {
+    $ret st + 0x1100;
+}
+
+$fn: cls_buf(ptr st) -> ptr {
+    $ret st + 0x1200;
+}
+
+$fn: tok_is(ptr st, ptr s) -> int64 {
+    $if (sg(st, 32) != 1) {
+        $ret 0;
+    }
+    $ret str_eq(tok_buf(st), s);
+}
+
+$fn: intern_str(ptr st, ptr s) -> int64 {
+    $var: int64 pos <- sg(st, 64);
+    $var: ptr dst <- st + 0xA00000 + pos;
+    $var: int64 i <- 0;
+    $loop {
+        $var: uint8 c <- load_u8(s + i);
+        store_u8(dst + i, c);
+        $if (c == 0) {
+            $break;
+        }
+        i <- i + 1;
+    }
+    ss(st, 64, pos + i + 1);
+    $ret pos;
+}
+
+$fn: intern_ptr(ptr st, int64 off) -> ptr {
+    $ret st + 0xA00000 + off;
+}
+
+# --- Flat Arena AST Pool (48 bytes per AstNode at st + 0x600000) ---
+$fn: ast_new(ptr st, int64 kind, int64 a1, int64 a2, int64 a3, int64 a4) -> int64 {
+    $var: int64 idx <- sg(st, 56);
+    $if (idx >= 87380) {
+        die_at(st, "[ERR_BOOT_002] ast arena exhausted\n", 35);
+    }
+    $var: ptr p <- st + 0x600000 + idx * 48;
+    store_i64(p + 0, kind);
+    store_i64(p + 8, a1);
+    store_i64(p + 16, a2);
+    store_i64(p + 24, a3);
+    store_i64(p + 32, a4);
+    store_i64(p + 40, -1);
+    ss(st, 56, idx + 1);
+    $ret idx;
+}
+
+$fn: ast_get(ptr st, int64 idx, int64 field_off) -> int64 {
+    $ret load_i64(st + 0x600000 + idx * 48 + field_off);
+}
+
+$fn: ast_set(ptr st, int64 idx, int64 field_off, int64 val) -> void {
+    store_i64(st + 0x600000 + idx * 48 + field_off, val);
+}

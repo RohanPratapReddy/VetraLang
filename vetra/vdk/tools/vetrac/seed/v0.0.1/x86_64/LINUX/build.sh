@@ -4,9 +4,11 @@ set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 V0_DIR="$DIR/../../../v0.0.0/x86_64/LINUX"
 cd "$DIR"
+sh "$DIR/assemble.sh"
+TMPDIR_V="${TMPDIR:-/root/.tmp}"; mkdir -p "$TMPDIR_V"
 
 cleanup() {
-    rm -f seed0.o seed0 seed_v000 vetrac_v001_s1 vetrac_v001_s2 vetrac_v001_s3 smoke1 smoke1.vbf /tmp/vetra_e0814.vtra /tmp/vetra_e0814.out
+    rm -f seed0.o seed0 seed_v000 vetrac_v001_s1 vetrac_v001_s2 vetrac_v001_s3 smoke1 smoke1.vbf smoke1_direct smoke1_from_vbf self_direct self_from_vbf self.vbf "$TMPDIR_V"/vetra_e0814.vtra "$TMPDIR_V"/vetra_e0814.out
 }
 trap cleanup EXIT
 
@@ -49,10 +51,10 @@ python3 - <<'PY'
 import struct
 
 data = open("smoke1.vbf", "rb").read()
-magic, ver, wcnt, scnt, pcnt = struct.unpack("<4sIQQQ", data[:32])
-assert magic == b"VBF1" and ver == 1, (magic, ver)
-words = list(struct.unpack(f"<{wcnt}Q", data[32:32 + wcnt * 8]))
-scop_off = 32 + wcnt * 8
+magic, ver, wcnt, scnt, ccnt, rosz, npool, pcnt = struct.unpack("<4sIQQQQQQ", data[:56])
+assert magic == b"VBF1" and ver == 2, (magic, ver)
+words = list(struct.unpack(f"<{wcnt}Q", data[64:64 + wcnt * 8]))
+scop_off = 64 + wcnt * 8
 scopes = [
     struct.unpack("<6I", data[scop_off + i * 24:scop_off + (i + 1) * 24])
     for i in range(scnt)
@@ -70,10 +72,19 @@ for idx, (spos, epos, parent, uid, kind, depth) in enumerate(scopes, 1):
 print(f"VBF verified: words={wcnt}, scopes={scnt}, payloads={pcnt}, 0x84_containers={c_0x84}, balanced_$start/$end={n_start}")
 PY
 
+# 5b. Complete stream: direct ELF == ELF rebuilt from the stream alone (--from-vbf)
+./vetrac_v001_s3 smoke1.vtra -o smoke1_direct --emit-vbf smoke1.vbf
+./vetrac_v001_s3 --from-vbf smoke1.vbf -o smoke1_from_vbf
+cmp smoke1_direct smoke1_from_vbf || { echo "FAIL: from-vbf differs from direct"; exit 1; }
+./vetrac_v001_s3 vetrac1.vtra -o self_direct --emit-vbf self.vbf
+./vetrac_v001_s3 --from-vbf self.vbf -o self_from_vbf
+cmp self_direct self_from_vbf && cmp self_from_vbf vetrac_v001_s3 || { echo "FAIL: self from-vbf differs"; exit 1; }
+echo "from-vbf round trip identical (smoke and compiler itself)"
+
 # 6. Negative E0814 test: $start / $end forbidden in .vtra source
-echo '$fn: bad() -> int64 { $start; $ret 0; }' > /tmp/vetra_e0814.vtra
+echo '$fn: bad() -> int64 { $start; $ret 0; }' > "$TMPDIR_V"/vetra_e0814.vtra
 set +e
-./vetrac_v001_s3 /tmp/vetra_e0814.vtra -o /tmp/vetra_e0814.out
+./vetrac_v001_s3 "$TMPDIR_V"/vetra_e0814.vtra -o "$TMPDIR_V"/vetra_e0814.out
 NEG_RC=$?
 set -e
 if [ "$NEG_RC" -eq 0 ]; then

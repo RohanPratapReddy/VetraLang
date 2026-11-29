@@ -1,0 +1,91 @@
+# Integer kernels: bitset algebra, relations, partitions, graph search. Bitsets are arrays of nw 64-bit words.
+$fn: kern_set_union(ptr a, ptr b, ptr o, int64 nw) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < nw) { store_i64(o + i * 8, load_i64(a + i * 8) | load_i64(b + i * 8)); i <- i + 1; }
+    $ret 0;
+}
+$fn: kern_set_inter(ptr a, ptr b, ptr o, int64 nw) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < nw) { store_i64(o + i * 8, load_i64(a + i * 8) & load_i64(b + i * 8)); i <- i + 1; }
+    $ret 0;
+}
+$fn: kern_set_diff(ptr a, ptr b, ptr o, int64 nw) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < nw) { store_i64(o + i * 8, load_i64(a + i * 8) & (load_i64(b + i * 8) ^ (0 - 1))); i <- i + 1; }
+    $ret 0;
+}
+$fn: kern_set_symdiff(ptr a, ptr b, ptr o, int64 nw) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < nw) { store_i64(o + i * 8, load_i64(a + i * 8) ^ load_i64(b + i * 8)); i <- i + 1; }
+    $ret 0;
+}
+$fn: kern_set_card(ptr a, int64 nw) -> int64 {
+    $var: int64 c <- 0; $var: int64 i <- 0;
+    $while (i < nw) { c <- c + popcnt(load_i64(a + i * 8)); i <- i + 1; }
+    $ret c;
+}
+# rel_closure: transitive closure (Warshall) of the n x n byte matrix m, in place.
+$fn: kern_rel_closure(ptr m, int64 n) -> int64 {
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $var: int64 i <- 0;
+        $while (i < n) {
+            $if (load_u8(m + i * n + k) == 1) {
+                $var: int64 j <- 0;
+                $while (j < n) {
+                    $if (load_u8(m + k * n + j) == 1) { store_u8(m + i * n + j, 1); }
+                    j <- j + 1;
+                }
+            }
+            i <- i + 1;
+        }
+        k <- k + 1;
+    }
+    $ret 0;
+}
+# union-find over parent[0..n-1] (int64 per element).
+$fn: kern_uf_init(ptr parent, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n) { store_i64(parent + i * 8, i); i <- i + 1; }
+    $ret 0;
+}
+$fn: kern_uf_find(ptr parent, int64 x0) -> int64 {
+    $var: int64 x <- x0;
+    $while (load_i64(parent + x * 8) != x) {
+        store_i64(parent + x * 8, load_i64(parent + load_i64(parent + x * 8) * 8));
+        x <- load_i64(parent + x * 8);
+    }
+    $ret x;
+}
+$fn: kern_uf_union(ptr parent, int64 a, int64 b) -> int64 {
+    $var: int64 ra <- kern_uf_find(parent, a);
+    $var: int64 rb <- kern_uf_find(parent, b);
+    $if (ra != rb) { store_i64(parent + ra * 8, rb); }
+    $ret 0;
+}
+$fn: kern_equiv_class_count(ptr parent, int64 n) -> int64 {
+    $var: int64 c <- 0; $var: int64 i <- 0;
+    $while (i < n) { $if (kern_uf_find(parent, i) == i) { c <- c + 1; } i <- i + 1; }
+    $ret c;
+}
+# graph_bfs: dist[v] = hops from src over the n x n byte adjacency matrix (-1 unreachable); queue is scratch of n values.
+$fn: kern_graph_bfs(ptr adj, int64 n, int64 src, ptr dist, ptr queue) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n) { store_i64(dist + i * 8, 0 - 1); i <- i + 1; }
+    store_i64(dist + src * 8, 0);
+    store_i64(queue, src);
+    $var: int64 head <- 0; $var: int64 tail <- 1;
+    $while (head < tail) {
+        $var: int64 u <- load_i64(queue + head * 8);
+        head <- head + 1;
+        $var: int64 v <- 0;
+        $while (v < n) {
+            $if (load_u8(adj + u * n + v) == 1 && load_i64(dist + v * 8) < 0) {
+                store_i64(dist + v * 8, load_i64(dist + u * 8) + 1);
+                store_i64(queue + tail * 8, v); tail <- tail + 1;
+            }
+            v <- v + 1;
+        }
+    }
+    $ret tail;
+}

@@ -1,0 +1,32 @@
+$fn: write_elf64(ptr st) -> void {
+    $var: ptr hdr <- st + 0xA3000;
+    $var: int64 i <- 0;
+    $while (i < 120) { store_u8(hdr + i, 0); i <- i + 1; }
+
+    store_u8(hdr + 0, 0x7F); store_u8(hdr + 1, 69); store_u8(hdr + 2, 76); store_u8(hdr + 3, 70);
+    store_u8(hdr + 4, 2); store_u8(hdr + 5, 1); store_u8(hdr + 6, 1);
+    store_u8(hdr + 16, 2); store_u8(hdr + 18, 0x3E);
+    $if (sg(st, 352) == 1) { store_u8(hdr + 18, 0xB7); }
+    $if (sg(st, 352) == 2) { store_u8(hdr + 18, 0xF3); } store_u8(hdr + 20, 1);
+    store_i64(hdr + 24, 0x400078);
+    store_i64(hdr + 32, 64);
+    store_u8(hdr + 52, 64); store_u8(hdr + 54, 56); store_u8(hdr + 56, 1);
+
+    store_u8(hdr + 64, 1); store_u8(hdr + 68, 5);
+    store_i64(hdr + 80, 0x400000);
+    store_i64(hdr + 88, 0x400000);
+    $var: int64 cpos <- sg(st, 72);
+    $var: int64 rpos <- sg(st, 80);
+    $var: int64 fsz <- 120 + cpos + rpos;
+    store_i64(hdr + 96, fsz);
+    store_i64(hdr + 104, fsz);
+    store_i64(hdr + 112, 4096);
+
+    $var: int64 fd <- $sys_open(sg(st, 24), 0x241, 0x1ED);
+    $if (fd < 0) { die_at(st, "[ERR_BOOT_006] output open\n", 27); }
+    $sys_write(fd, hdr, 120);
+    $sys_write(fd, st + 0xE00000, cpos);
+    $if (rpos > 0) { $sys_write(fd, st + 0x1400000, rpos); }
+    $sys_fchmod(fd, 0x1ED);
+    $sys_close(fd);
+}

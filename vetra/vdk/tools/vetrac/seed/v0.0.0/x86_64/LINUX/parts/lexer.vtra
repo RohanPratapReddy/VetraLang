@@ -1,0 +1,211 @@
+# --- Lexer ---
+# Token codes:
+#   0=EOF, 1=IDENT, 2=NUM, 3=STR, 4=FLOAT (value is the bit pattern), 128=<-, 129=->, 130===, 131=!=,
+#   132=<=, 133=>=, 134=&&, 135=||, 136=<&s, 137=>&s, 138=<&r, 139=>&r,
+#   140=//, 141=..
+$fn: is_alpha_or_usd(uint8 c) -> int64 {
+    $if (c == 36 || c == 95) { $ret 1; }
+    $if (c >= 97 && c <= 122) { $ret 1; }
+    $if (c >= 65 && c <= 90) { $ret 1; }
+    $ret 0;
+}
+
+$fn: is_digit(uint8 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret 1; }
+    $ret 0;
+}
+
+$fn: check_forbidden(ptr st) -> void {
+    $var: ptr tb <- tok_buf(st);
+    $var: int64 len <- sg(st, 48);
+    $if (len >= 5) {
+        $if (load_u8(tb) == 95 && load_u8(tb + 1) == 95) {
+            $if (load_u8(tb + len - 1) == 95 && load_u8(tb + len - 2) == 95) {
+                die_at(st, "[ERR_BOOT_001] forbidden dunder in v0.0.0\n", 42);
+            }
+        }
+    }
+    $if (str_eq(tb, "$vmem") == 1 || str_eq(tb, "$async") == 1 || str_eq(tb, "$routine") == 1) {
+        die_at(st, "[ERR_BOOT_001] forbidden Language-1 construct\n", 46);
+    }
+    $if (str_eq(tb, "$stmac") == 1 || str_eq(tb, "$gc") == 1) {
+        die_at(st, "[ERR_BOOT_001] forbidden Language-1 construct\n", 46);
+    }
+}
+
+$fn: next_tok(ptr st) -> void {
+    $var: ptr p <- sg(st, 0);
+    $var: ptr end <- sg(st, 8);
+    $loop {
+        $if (p >= end || load_u8(p) == 0) {
+            ss(st, 0, p);
+            ss(st, 32, 0);
+            $ret;
+        }
+        $var: uint8 c <- load_u8(p);
+        $if (c <= 32) {
+            p <- p + 1;
+            $continue;
+        }
+        $if (c == 35) {
+            p <- p + 1;
+            $while (p < end && load_u8(p) != 0 && load_u8(p) != 10) {
+                p <- p + 1;
+            }
+            $continue;
+        }
+        $if (c == 47 && load_u8(p + 1) == 42) {
+            p <- p + 2;
+            $while (p + 1 < end && (load_u8(p) != 42 || load_u8(p + 1) != 47)) {
+                p <- p + 1;
+            }
+            p <- p + 2;
+            $continue;
+        }
+        $break;
+    }
+
+    $var: uint8 ch <- load_u8(p);
+    # String literal "..."
+    $if (ch == 34) {
+        p <- p + 1;
+        $var: ptr tb <- tok_buf(st);
+        $var: int64 n <- 0;
+        $loop {
+            $var: uint8 sc <- load_u8(p);
+            $if (sc == 0) {
+                die_at(st, "[ERR_BOOT_002] unterminated string\n", 35);
+            }
+            $if (sc == 34) {
+                p <- p + 1;
+                $break;
+            }
+            $if (sc == 92) {
+                p <- p + 1;
+                $var: uint8 esc <- load_u8(p);
+                $if (esc == 110) { sc <- 10; }
+                $else $if (esc == 114) { sc <- 13; }
+                $else $if (esc == 116) { sc <- 9; }
+                $else $if (esc == 48) { sc <- 0; }
+                $else { sc <- esc; }
+            }
+            $if (n < 240) {
+                store_u8(tb + n, sc);
+                n <- n + 1;
+            }
+            p <- p + 1;
+        }
+        store_u8(tb + n, 0);
+        ss(st, 48, n);
+        ss(st, 0, p);
+        ss(st, 32, 3);
+        $ret;
+    }
+
+    # Number literal
+    $if (is_digit(ch) == 1) {
+        $var: int64 val <- 0;
+        $if (ch == 48 && (load_u8(p + 1) == 120 || load_u8(p + 1) == 88)) {
+            p <- p + 2;
+            $loop {
+                $var: uint8 hc <- load_u8(p);
+                $if (hc == 95) { p <- p + 1; $continue; }
+                $if (hc >= 48 && hc <= 57) { val <- val * 16 + (hc - 48); }
+                $else $if (hc >= 97 && hc <= 102) { val <- val * 16 + (hc - 87); }
+                $else $if (hc >= 65 && hc <= 70) { val <- val * 16 + (hc - 55); }
+                $else { $break; }
+                p <- p + 1;
+            }
+        } $else {
+            $var: ptr num_start <- p;
+            $loop {
+                $var: uint8 dc <- load_u8(p);
+                $if (dc == 95) { p <- p + 1; $continue; }
+                $if (dc >= 48 && dc <= 57) { val <- val * 10 + (dc - 48); }
+                $else { $break; }
+                p <- p + 1;
+            }
+            $var: ptr fq <- p;
+            $var: int64 is_fl <- 0;
+            $if (load_u8(fq) == 46 && is_digit(load_u8(fq + 1)) == 1) {
+                is_fl <- 1;
+                fq <- fq + 1;
+                $while (is_digit(load_u8(fq)) == 1 || load_u8(fq) == 95) { fq <- fq + 1; }
+            }
+            $if (load_u8(fq) == 101 || load_u8(fq) == 69) {
+                $var: ptr eq <- fq + 1;
+                $if (load_u8(eq) == 43 || load_u8(eq) == 45) { eq <- eq + 1; }
+                $if (is_digit(load_u8(eq)) == 1) {
+                    is_fl <- 1;
+                    $while (is_digit(load_u8(eq)) == 1) { eq <- eq + 1; }
+                    fq <- eq;
+                }
+            }
+            $if (is_fl == 1) {
+                ss(st, 40, fp_parse(st, num_start, fq));
+                ss(st, 0, fq);
+                ss(st, 32, 4);
+                $ret;
+            }
+        }
+        ss(st, 40, val);
+        ss(st, 0, p);
+        ss(st, 32, 2);
+        $ret;
+    }
+
+    # Identifier / keyword
+    $if (is_alpha_or_usd(ch) == 1) {
+        $var: ptr tb <- tok_buf(st);
+        $var: int64 n <- 0;
+        $loop {
+            $var: uint8 ic <- load_u8(p);
+            $if (is_alpha_or_usd(ic) == 0 && is_digit(ic) == 0) {
+                $break;
+            }
+            $if (n < 120) {
+                store_u8(tb + n, ic);
+                n <- n + 1;
+            }
+            p <- p + 1;
+        }
+        store_u8(tb + n, 0);
+        ss(st, 48, n);
+        ss(st, 0, p);
+        ss(st, 32, 1);
+        check_forbidden(st);
+        $ret;
+    }
+
+    # Multi-character operators
+    $var: uint8 c1 <- load_u8(p + 1);
+    $var: uint8 c2 <- load_u8(p + 2);
+    $if (ch == 60) {
+        $if (c1 == 45) { ss(st, 0, p + 2); ss(st, 32, 128); $ret; }
+        $if (c1 == 38 && c2 == 115) { ss(st, 0, p + 3); ss(st, 32, 136); $ret; }
+        $if (c1 == 38 && c2 == 114) { ss(st, 0, p + 3); ss(st, 32, 138); $ret; }
+        $if (c1 == 61) { ss(st, 0, p + 2); ss(st, 32, 132); $ret; }
+    }
+    $if (ch == 62) {
+        $if (c1 == 38 && c2 == 115) { ss(st, 0, p + 3); ss(st, 32, 137); $ret; }
+        $if (c1 == 38 && c2 == 114) { ss(st, 0, p + 3); ss(st, 32, 139); $ret; }
+        $if (c1 == 61) { ss(st, 0, p + 2); ss(st, 32, 133); $ret; }
+    }
+    $if (ch == 45 && c1 == 62) { ss(st, 0, p + 2); ss(st, 32, 129); $ret; }
+    $if (ch == 61 && c1 == 61) { ss(st, 0, p + 2); ss(st, 32, 130); $ret; }
+    $if (ch == 33 && c1 == 61) { ss(st, 0, p + 2); ss(st, 32, 131); $ret; }
+    $if (ch == 38 && c1 == 38) { ss(st, 0, p + 2); ss(st, 32, 134); $ret; }
+    $if (ch == 124 && c1 == 124) { ss(st, 0, p + 2); ss(st, 32, 135); $ret; }
+    $if (ch == 47 && c1 == 47) { ss(st, 0, p + 2); ss(st, 32, 140); $ret; }
+    $if (ch == 46 && c1 == 46) { ss(st, 0, p + 2); ss(st, 32, 141); $ret; }
+
+    ss(st, 0, p + 1);
+    ss(st, 32, ch);
+}
+
+$fn: expect_ch(ptr st, int64 ch) -> void {
+    $if (sg(st, 32) != ch) {
+        die_at(st, "[ERR_BOOT_002] syntax error\n", 28);
+    }
+    next_tok(st);
+}

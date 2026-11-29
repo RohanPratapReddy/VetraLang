@@ -1,0 +1,56 @@
+# Stage glue over the generated word table (wtab): level gate, argument registers, emission.
+$fn: hexval(int64 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $ret c - 87;
+}
+
+$fn: emit_hex(ptr st, ptr s) -> void {
+    $var: int64 i <- 0;
+    $while (load_u8(s + i) != 0) {
+        $var: int64 c <- load_u8(s + i);
+        $if (c == 32) { i <- i + 1; } $else {
+            emit_u8(st, hexval(c) * 16 + hexval(load_u8(s + i + 1)));
+            i <- i + 2;
+        }
+    }
+}
+
+$fn: need_cpu(ptr st, int64 lvl) -> void {
+    $if (lvl == 2) { die_msg("[ERR_BOOT_008] needs --cpu=v2\n", 30); }
+    $if (lvl == 3) { die_msg("[ERR_BOOT_008] needs --cpu=v3\n", 30); }
+    $if (lvl == 4) { die_msg("[ERR_BOOT_008] needs --cpu=v4\n", 30); }
+    die_msg("[ERR_BOOT_008] needs --cpu=vx\n", 30);
+}
+
+$fn: intrin_name_id(ptr tb) -> int64 { $ret wt_id(tb); }
+$fn: intrin_argc(int64 iid) -> int64 { $ret wt_argc(iid); }
+
+$fn: emit_args_regs(ptr st, int64 n) -> void {
+    $if (n == 0) { $ret; }
+    $if (n == 1) { emit_hex(st, "4889c7"); $ret; }
+    $if (n == 2) { emit_hex(st, "4889c6 5f"); $ret; }
+    emit_hex(st, "4889c2 5e 5f");
+}
+
+$fn: emit_op_tail(ptr st, int64 iid) -> void {
+    $var: int64 lvl <- sg(st, 320);
+    $if (lvl < 1) { lvl <- 1; }
+    $if (wt_min(iid) > lvl) { need_cpu(st, wt_min(iid)); }
+    emit_args_regs(st, wt_argc(iid));
+    wt_emit(st, iid, lvl);
+}
+
+# Parse `word(a, b, ...)`: all arguments but the last are pushed, then the word's instructions are emitted.
+$fn: parse_word(ptr st, int64 iid) -> void {
+    $var: int64 n <- intrin_argc(iid);
+    next_tok(st); expect_ch(st, 40);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        parse_expr(st);
+        $if (i < n - 1) { d_push(st); expect_ch(st, 44); }
+        i <- i + 1;
+    }
+    expect_ch(st, 41);
+    d_sys(st, iid);
+    ss(st, 168, 64); ss(st, 176, 1);
+}

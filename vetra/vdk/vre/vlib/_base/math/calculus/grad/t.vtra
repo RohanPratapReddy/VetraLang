@@ -1,0 +1,41 @@
+$lang: 6;
+# ============================================================================
+# t
+# ============================================================================
+# Shared carrier types for the derivative catalog rows.
+# GradFn   : $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64
+#            x = the differentiation variable, p = free constants (named in the pn table of the lookups),
+#            fs = callable arguments (f, g, h, f_d1 = f', f_d2 = f'' ... named in the pn table of the lookups).
+# row pn (lookups: pn table) = "var;p0,p1;f0,f1". kf/kd: 0 = f/d is a numeric GradFn, 1 = tf/td yields GradText.
+$enum: GradKind : uint8 {
+    Fn <- 0,
+    Callable <- 1,
+    Piecewise <- 2,
+    Pipeline <- 3,
+    Sym <- 7,
+    Desc <- 8
+}
+
+$struct: GradText {
+    uint8 kind;
+    str   text;
+    str   var;
+}
+
+$struct: GradPipe {
+    $list[$fn(float64) -> float64] stages;
+}
+
+$impl: GradPipe {
+    $mtd: run(x: float64) -> float64 {
+        $var: float64 v <- x;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.stages.len()) { v <- $cslf.stages[i](v); i <- i + 1; }
+        $ret v;
+    }
+}
+
+$fn: grad_nf(x: float64, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> float64 { $ret 0.0; }
+$fn: grad_nt() -> GradText { $ret GradText { kind: 8, text: "", var: "x" }; }
+
+$export: $all;

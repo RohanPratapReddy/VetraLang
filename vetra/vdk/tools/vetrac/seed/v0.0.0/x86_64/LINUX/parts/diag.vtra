@@ -1,0 +1,199 @@
+# ============================================================================
+# Diagnostics: located errors, text dumps of the AST and of the bytecode.
+# State slots: 288 source base, 296 phase (0 parse, 1 lower, 2 emit, 3 driver),
+#   304 current function name (pool offset), 312 dump flags (1 ast, 2 bytecode).
+# Text buffer for numbers at +0xA8000.
+# ============================================================================
+$fn: put_str(int64 fd, ptr s) -> void {
+    $sys_write(fd, s, str_len(s));
+}
+
+$fn: put_int(ptr st, int64 fd, int64 v0) -> void {
+    $var: ptr b <- st + 0xA8000;
+    $var: int64 v <- v0;
+    $var: int64 neg <- 0;
+    $if (v < 0) { neg <- 1; v <- 0 - v; }
+    $var: int64 n <- 0;
+    $if (v == 0) { store_u8(b + 31, 48); n <- 1; }
+    $while (v > 0) {
+        store_u8(b + 31 - n, 48 + v % 10);
+        v <- v // 10;
+        n <- n + 1;
+    }
+    $if (neg == 1) { store_u8(b + 31 - n, 45); n <- n + 1; }
+    $sys_write(fd, b + 32 - n, n);
+}
+
+$fn: line_of_cursor(ptr st) -> int64 {
+    $var: ptr p <- sg(st, 288);
+    $var: ptr end <- sg(st, 0);
+    $var: int64 line <- 1;
+    $while (p < end) {
+        $if (load_u8(p) == 10) { line <- line + 1; }
+        p <- p + 1;
+    }
+    $ret line;
+}
+
+$fn: die_at(ptr st, ptr msg, int64 len) -> void {
+    $sys_write(2, msg, len - 1);
+    $var: int64 ph <- sg(st, 296);
+    $if (ph == 0) {
+        put_str(2, " (");
+        put_str(2, sg(st, 16));
+        put_str(2, ":");
+        put_int(st, 2, line_of_cursor(st));
+        put_str(2, ")");
+    } $else $if (ph == 1 || ph == 2) {
+        put_str(2, " (in function ");
+        put_str(2, intern_ptr(st, sg(st, 304)));
+        put_str(2, ")");
+    }
+    put_str(2, "\n");
+    $sys_exit(1);
+}
+
+$fn: kind_name(int64 k) -> ptr {
+    $if (k == 1) { $ret "class"; }
+    $if (k == 2) { $ret "struct"; }
+    $if (k == 3) { $ret "function"; }
+    $if (k == 4) { $ret "param"; }
+    $if (k == 5) { $ret "block"; }
+    $if (k == 6) { $ret "var"; }
+    $if (k == 7) { $ret "assign"; }
+    $if (k == 8) { $ret "field_assign"; }
+    $if (k == 9) { $ret "return"; }
+    $if (k == 10) { $ret "if"; }
+    $if (k == 11) { $ret "while"; }
+    $if (k == 12) { $ret "for"; }
+    $if (k == 13) { $ret "loop"; }
+    $if (k == 14) { $ret "break"; }
+    $if (k == 15) { $ret "continue"; }
+    $if (k == 16) { $ret "label"; }
+    $if (k == 17) { $ret "goto"; }
+    $if (k == 18) { $ret "expr_stmt"; }
+    $if (k == 19) { $ret "store8"; }
+    $if (k == 20) { $ret "store64"; }
+    $if (k == 21) { $ret "exit"; }
+    $if (k == 30) { $ret "int"; }
+    $if (k == 31) { $ret "string"; }
+    $if (k == 32) { $ret "bool"; }
+    $if (k == 33) { $ret "local"; }
+    $if (k == 34) { $ret "field"; }
+    $if (k == 35) { $ret "call"; }
+    $if (k == 36) { $ret "method_call"; }
+    $if (k == 37) { $ret "unary"; }
+    $if (k == 38) { $ret "binary"; }
+    $if (k == 39) { $ret "intrinsic"; }
+    $ret "unknown";
+}
+
+$fn: op_name(int64 op) -> ptr {
+    $if (op == 0) { $ret "program_begin"; }
+    $if (op == 1) { $ret "const"; }
+    $if (op == 2) { $ret "string_address"; }
+    $if (op == 3) { $ret "bool"; }
+    $if (op == 4) { $ret "load_local"; }
+    $if (op == 5) { $ret "local_address"; }
+    $if (op == 6) { $ret "load_field"; }
+    $if (op == 7) { $ret "push"; }
+    $if (op == 8) { $ret "pop_arg"; }
+    $if (op == 9) { $ret "call"; }
+    $if (op == 10) { $ret "negate"; }
+    $if (op == 11) { $ret "bit_not"; }
+    $if (op == 12) { $ret "logic_not"; }
+    $if (op == 13) { $ret "binary"; }
+    $if (op == 14) { $ret "jump_zero"; }
+    $if (op == 15) { $ret "jump_nonzero"; }
+    $if (op == 16) { $ret "jump"; }
+    $if (op == 17) { $ret "label"; }
+    $if (op == 18) { $ret "booleanize"; }
+    $if (op == 19) { $ret "zero"; }
+    $if (op == 20) { $ret "one"; }
+    $if (op == 21) { $ret "store_local"; }
+    $if (op == 22) { $ret "store_field"; }
+    $if (op == 23) { $ret "return"; }
+    $if (op == 24) { $ret "store8"; }
+    $if (op == 25) { $ret "store64"; }
+    $if (op == 26) { $ret "load8"; }
+    $if (op == 27) { $ret "load64"; }
+    $if (op == 28) { $ret "exit"; }
+    $if (op == 29) { $ret "intrinsic"; }
+    $if (op == 30) { $ret "function_begin"; }
+    $if (op == 31) { $ret "spill"; }
+    $if (op == 32) { $ret "function_end"; }
+    $if (op == 33) { $ret "program_end"; }
+    $ret "unknown";
+}
+
+$fn: kind_has_name(int64 k) -> int64 {
+    $if (k == 1 || k == 2 || k == 3 || k == 4 || k == 6 || k == 7 || k == 8 || k == 16 || k == 17) { $ret 1; }
+    $if (k == 33 || k == 34 || k == 35 || k == 36) { $ret 1; }
+    $ret 0;
+}
+
+$fn: dump_ast(ptr st) -> void {
+    $var: int64 n <- sg(st, 56);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 k <- ast_get(st, i, 0);
+        put_int(st, 1, i); put_str(1, " ");
+        put_str(1, kind_name(k));
+        $var: int64 f <- 8;
+        $while (f <= 32) {
+            put_str(1, " ");
+            put_int(st, 1, ast_get(st, i, f));
+            f <- f + 8;
+        }
+        put_str(1, " next=");
+        put_int(st, 1, ast_get(st, i, 40));
+        $if (kind_has_name(k) == 1) {
+            put_str(1, " name=");
+            put_str(1, intern_ptr(st, ast_get(st, i, 8)));
+        }
+        put_str(1, "\n");
+        i <- i + 1;
+    }
+}
+
+$fn: dump_bc(ptr st) -> void {
+    $var: int64 n <- sg(st, 232);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 op <- bc_rec(st, i, 0);
+        put_int(st, 1, i); put_str(1, " ");
+        put_str(1, op_name(op));
+        put_str(1, " ");
+        put_int(st, 1, bc_rec(st, i, 8));
+        put_str(1, " ");
+        put_int(st, 1, bc_rec(st, i, 16));
+        $if (op == 9 || op == 30) {
+            put_str(1, " name=");
+            put_str(1, intern_ptr(st, bc_rec(st, i, 8)));
+        }
+        put_str(1, "\n");
+        i <- i + 1;
+    }
+}
+
+# --stats: arena headroom report on stderr (flag bit 4).
+$fn: stat_line(ptr st, ptr label, int64 used, int64 cap) -> void {
+    put_str(2, label);
+    put_int(st, 2, used);
+    put_str(2, " / ");
+    put_int(st, 2, cap);
+    put_str(2, "\n");
+}
+
+$fn: print_stats(ptr st) -> void {
+    stat_line(st, "ast nodes:    ", sg(st, 56), 87380);
+    stat_line(st, "bytecode ops: ", sg(st, 232), 349000);
+    stat_line(st, "code bytes:   ", sg(st, 72), 6291456);
+    stat_line(st, "rodata bytes: ", sg(st, 80), 2097152);
+    stat_line(st, "functions:    ", sg(st, 88), 4096);
+    stat_line(st, "structs:      ", sg(st, 96), 64);
+    stat_line(st, "fields:       ", sg(st, 104), 512);
+    stat_line(st, "source bytes: ", sg(st, 8) - sg(st, 288), 4194303);
+    stat_line(st, "call sites:   ", sg(st, 136), 8192);
+    stat_line(st, "string pool:  ", sg(st, 64), 4194304);
+}

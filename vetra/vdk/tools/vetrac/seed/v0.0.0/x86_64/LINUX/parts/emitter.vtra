@@ -1,0 +1,234 @@
+# --- Bytecode -> x86-64 emitter ---
+$fn: emit_jump(ptr st, int64 label_id) -> void {
+    $var: int64 n <- sg(st, 280);
+    $if (n >= 16000) { die_at(st, "[ERR_BOOT_005] too many jumps\n", 30); }
+    $var: ptr pp <- st + 0xD0000 + n * 16;
+    store_i64(pp + 0, sg(st, 72));
+    store_i64(pp + 8, label_id);
+    ss(st, 280, n + 1);
+    emit_u32(st, 0);
+}
+
+$fn: emit_bin(ptr st, int64 op, int64 lw, int64 ls) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC1);
+    emit_u8(st, 0x58);
+    $if (op == 43) { emit_u8(st, 0x48); emit_u8(st, 0x01); emit_u8(st, 0xC8); $ret; }
+    $if (op == 45) { emit_u8(st, 0x48); emit_u8(st, 0x29); emit_u8(st, 0xC8); $ret; }
+    $if (op == 42) { emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xAF); emit_u8(st, 0xC1); $ret; }
+    $if (op == 47 || op == 140) {
+        emit_u8(st, 0x48); emit_u8(st, 0x99);
+        emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xF9);
+        $ret;
+    }
+    $if (op == 37) {
+        emit_u8(st, 0x48); emit_u8(st, 0x99);
+        emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xF9);
+        emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xD0);
+        $ret;
+    }
+    $if (op == 38) { emit_u8(st, 0x48); emit_u8(st, 0x21); emit_u8(st, 0xC8); $ret; }
+    $if (op == 124) { emit_u8(st, 0x48); emit_u8(st, 0x09); emit_u8(st, 0xC8); $ret; }
+    $if (op == 94) { emit_u8(st, 0x48); emit_u8(st, 0x31); emit_u8(st, 0xC8); $ret; }
+    $if (op == 136) { emit_u8(st, 0x48); emit_u8(st, 0xD3); emit_u8(st, 0xE0); $ret; }
+    $if (op == 137) {
+        emit_u8(st, 0x48); emit_u8(st, 0xD3);
+        $if (ls == 1) { emit_u8(st, 0xF8); } $else { emit_u8(st, 0xE8); }
+        $ret;
+    }
+    $if (op == 138) { emit_rot(st, 0, lw); $ret; }
+    $if (op == 139) { emit_rot(st, 1, lw); $ret; }
+    $if (op == 130) { emit_cmp_setcc(st, 0x94); }
+    $else $if (op == 131) { emit_cmp_setcc(st, 0x95); }
+    $else $if (op == 60) { emit_cmp_setcc(st, 0x9C); }
+    $else $if (op == 132) { emit_cmp_setcc(st, 0x9E); }
+    $else $if (op == 62) { emit_cmp_setcc(st, 0x9F); }
+    $else { emit_cmp_setcc(st, 0x9D); }
+}
+
+$fn: emit_syscall_tail(ptr st, int64 iid) -> void {
+    $if (iid >= 10) { emit_op_tail(st, iid); $ret; }
+    $if (iid == 4) {
+        emit_u8(st, 0x49); emit_u8(st, 0x89); emit_u8(st, 0xC2);
+        emit_u8(st, 0x5A); emit_u8(st, 0x5E);
+        emit_u8(st, 0x48); emit_u8(st, 0xC7); emit_u8(st, 0xC7); emit_u32(st, -100);
+        emit_u8(st, 0xB8); emit_u32(st, 257);
+        emit_u8(st, 0x0F); emit_u8(st, 0x05);
+        $ret;
+    }
+    $if (iid == 5 || iid == 6) {
+        emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC2);
+        emit_u8(st, 0x5E); emit_u8(st, 0x5F);
+        $if (iid == 5) { emit_u8(st, 0x31); emit_u8(st, 0xC0); }
+        $else { emit_u8(st, 0xB8); emit_u32(st, 1); }
+        emit_u8(st, 0x0F); emit_u8(st, 0x05);
+        $ret;
+    }
+    $if (iid == 7) {
+        emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC7);
+        emit_u8(st, 0xB8); emit_u32(st, 3);
+        emit_u8(st, 0x0F); emit_u8(st, 0x05);
+        $ret;
+    }
+    $if (iid == 8) {
+        emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC6);
+        emit_u8(st, 0x31); emit_u8(st, 0xFF);
+        emit_u8(st, 0xBA); emit_u32(st, 3);
+        emit_u8(st, 0x41); emit_u8(st, 0xBA); emit_u32(st, 0x22);
+        emit_u8(st, 0x49); emit_u8(st, 0xC7); emit_u8(st, 0xC0); emit_u32(st, -1);
+        emit_u8(st, 0x45); emit_u8(st, 0x31); emit_u8(st, 0xC9);
+        emit_u8(st, 0xB8); emit_u32(st, 9);
+        emit_u8(st, 0x0F); emit_u8(st, 0x05);
+        $ret;
+    }
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC6);
+    emit_u8(st, 0x5F);
+    emit_u8(st, 0xB8); emit_u32(st, 91);
+    emit_u8(st, 0x0F); emit_u8(st, 0x05);
+}
+
+$fn: emit_fn_end(ptr st) -> void {
+    emit_u8(st, 0xC9); emit_u8(st, 0xC3);
+    $var: int64 n <- sg(st, 280);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr pp <- st + 0xD0000 + i * 16;
+        $var: int64 tgt <- load_i64(st + 0xB0000 + load_i64(pp + 8) * 8);
+        $if (tgt < 0) { die_at(st, "[ERR_BOOT_004] label\n", 21); }
+        patch_rel32(st, load_i64(pp + 0), tgt);
+        i <- i + 1;
+    }
+    ss(st, 280, 0);
+    $var: int64 hi <- sg(st, 272);
+    i <- 0;
+    $while (i < hi) { store_i64(st + 0xB0000 + i * 8, -1); i <- i + 1; }
+    ss(st, 272, 0);
+}
+
+$fn: emit_start_stub(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x3C); emit_u8(st, 0x24);
+    emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x74); emit_u8(st, 0x24); emit_u8(st, 0x08);
+    emit_u8(st, 0xE8);
+    add_call_patch(st, sg(st, 72), "main");
+    emit_u32(st, 0);
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC7);
+    emit_u8(st, 0xB8); emit_u32(st, 231);
+    emit_u8(st, 0x0F); emit_u8(st, 0x05);
+}
+
+$fn: emit_resolve_all(ptr st) -> void {
+    $var: int64 cpc <- sg(st, 136);
+    $var: int64 i <- 0;
+    $while (i < cpc) {
+        $var: ptr cp <- st + 0x150000 + i * 72;
+        $var: int64 fi <- find_fn(st, cp + 8);
+        $if (fi < 0) { die_at(st, "[ERR_BOOT_004] call\n", 20); }
+        patch_rel32(st, load_i64(cp + 0), load_i64(st + 0x100000 + fi * 80 + 64));
+        i <- i + 1;
+    }
+    $var: int64 spc <- sg(st, 152);
+    $var: int64 cpos <- sg(st, 72);
+    i <- 0;
+    $while (i < spc) {
+        $var: ptr sp <- st + 0x1E0000 + i * 16;
+        store_i64(st + 0xE00000 + load_i64(sp + 0), 0x400078 + cpos + load_i64(sp + 8));
+        i <- i + 1;
+    }
+}
+
+$fn: emit_from_bytecode(ptr st) -> void {
+    $var: int64 i <- 0;
+    $while (i < 16384) { store_i64(st + 0xB0000 + i * 8, -1); i <- i + 1; }
+    ss(st, 272, 0); ss(st, 280, 0);
+    $var: int64 n <- sg(st, 232);
+    i <- 0;
+    $while (i < n) {
+        $var: int64 op <- bc_rec(st, i, 0);
+        $var: int64 a <- bc_rec(st, i, 8);
+        $var: int64 b <- bc_rec(st, i, 16);
+        $if (op == 0) { emit_start_stub(st); }
+        $else $if (op == 1) { emit_u8(st, 0x48); emit_u8(st, 0xB8); emit_u64(st, a); }
+        $else $if (op == 2) {
+            emit_u8(st, 0x48); emit_u8(st, 0xB8);
+            add_str_patch(st, sg(st, 72), a);
+            emit_u64(st, 0);
+        }
+        $else $if (op == 3) {
+            $if (a == 1) { emit_u8(st, 0xB8); emit_u32(st, 1); }
+            $else { emit_u8(st, 0x31); emit_u8(st, 0xC0); }
+        }
+        $else $if (op == 4) { emit_load_rbp(st, a); }
+        $else $if (op == 5) { emit_lea_rbp(st, a); }
+        $else $if (op == 6) { emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x80); emit_u32(st, a); }
+        $else $if (op == 7) { emit_u8(st, 0x50); }
+        $else $if (op == 8) { emit_pop_arg(st, a); }
+        $else $if (op == 9) {
+            emit_u8(st, 0xE8);
+            add_call_patch(st, sg(st, 72), intern_ptr(st, a));
+            emit_u32(st, 0);
+        }
+        $else $if (op == 10) { emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xD8); }
+        $else $if (op == 11) { emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xD0); }
+        $else $if (op == 12) {
+            emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+            emit_u8(st, 0x0F); emit_u8(st, 0x94); emit_u8(st, 0xC0);
+            emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0xC0);
+        }
+        $else $if (op == 13) { emit_bin(st, a, b & 255, (b >&s 8) & 255); }
+        $else $if (op == 14 || op == 15) {
+            emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+            emit_u8(st, 0x0F);
+            $if (op == 14) { emit_u8(st, 0x84); } $else { emit_u8(st, 0x85); }
+            emit_jump(st, a);
+        }
+        $else $if (op == 16) { emit_u8(st, 0xE9); emit_jump(st, a); }
+        $else $if (op == 17) {
+            store_i64(st + 0xB0000 + a * 8, sg(st, 72));
+            $if (a >= sg(st, 272)) { ss(st, 272, a + 1); }
+        }
+        $else $if (op == 18) {
+            emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+            emit_u8(st, 0x0F); emit_u8(st, 0x95); emit_u8(st, 0xC0);
+            emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0xC0);
+        }
+        $else $if (op == 19) { emit_u8(st, 0x31); emit_u8(st, 0xC0); }
+        $else $if (op == 20) { emit_u8(st, 0xB8); emit_u32(st, 1); }
+        $else $if (op == 21) { emit_store_rbp(st, a); }
+        $else $if (op == 22) {
+            emit_u8(st, 0x5B);
+            emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x98); emit_u32(st, a);
+        }
+        $else $if (op == 23) { emit_u8(st, 0xC9); emit_u8(st, 0xC3); }
+        $else $if (op == 24) { emit_u8(st, 0x5B); emit_u8(st, 0x88); emit_u8(st, 0x03); }
+        $else $if (op == 25) { emit_u8(st, 0x5B); emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x03); }
+        $else $if (op == 26) { emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0x00); }
+        $else $if (op == 27) { emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x00); }
+        $else $if (op == 28) {
+            emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC7);
+            emit_u8(st, 0xB8); emit_u32(st, 231);
+            emit_u8(st, 0x0F); emit_u8(st, 0x05);
+        }
+        $else $if (op == 29) { emit_syscall_tail(st, a); }
+        $else $if (op == 30) {
+            ss(st, 304, a);
+            add_fn(st, intern_ptr(st, a), sg(st, 72));
+            emit_u8(st, 0x55);
+            emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xE5);
+            emit_u8(st, 0x48); emit_u8(st, 0x81); emit_u8(st, 0xEC);
+            emit_u32(st, b);
+        }
+        $else $if (op == 31) { emit_spill_arg(st, a, b); }
+        $else $if (op == 32) { emit_fn_end(st); }
+        $else $if (op == 33) { emit_resolve_all(st); }
+        $else $if (op == 34) {
+            emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x05);
+            add_call_patch(st, sg(st, 72), intern_ptr(st, a));
+            emit_u32(st, 0);
+        }
+        $else $if (op == 35) {
+            emit_u8(st, 0x41); emit_u8(st, 0x5B);
+            emit_u8(st, 0x41); emit_u8(st, 0xFF); emit_u8(st, 0xD3);
+        }
+        $else { die_at(st, "[ERR_BOOT_007] bad bytecode op\n", 31); }
+        i <- i + 1;
+    }
+}

@@ -1,0 +1,86 @@
+# --- Double type support shared by both code paths ---
+# A double is the 64-bit IEEE pattern in a normal 64-bit slot; expression signedness code 2 marks it.
+# Function table (double signature): bit 0 = result is double, bit n+1 = parameter n is double.
+# Table at st + 0x1E00000 (4096 entries of 72 bytes), entry count in state slot 344,
+# current function result flag in slot 336.
+$fn: dfn_add(ptr st, ptr name, int64 sig) -> void {
+    $var: int64 cnt <- sg(st, 344);
+    $if (cnt >= 4096) { die_at(st, "[ERR_BOOT_005] too many functions\n", 34); }
+    $var: ptr p <- st + 0x1E00000 + cnt * 72;
+    str_copy(p, name);
+    store_i64(p + 64, sig);
+    ss(st, 344, cnt + 1);
+}
+
+$fn: dfn_find(ptr st, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 344);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $var: ptr p <- st + 0x1E00000 + i * 72;
+        $if (str_eq(p, name) == 1) { $ret load_i64(p + 64); }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$fn: find_field_d(ptr st, int64 st_idx, ptr name) -> int64 {
+    $var: int64 cnt <- sg(st, 104);
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $var: ptr fp <- st + 0x24000 + i * 80;
+        $if (load_i64(fp + 0) == st_idx) {
+            $if (str_eq(fp + 16, name) == 1) { $ret load_i64(fp + 72); }
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# Emit a word by name through whichever code path is active.
+$fn: fw(ptr st, ptr name) -> void {
+    $var: int64 iid <- wt_id(name);
+    $if (sg(st, 248) == 1) { emit_op_tail(st, iid); } $else { bc_put(st, 29, iid, 0); }
+}
+
+# Convert the value in the accumulator from its current type to the wanted one.
+$fn: f_coerce(ptr st, int64 want_d) -> void {
+    $var: int64 have_d <- 0;
+    $if (sg(st, 176) == 2) { have_d <- 1; }
+    $if (want_d == 1 && have_d == 0) { fw(st, "to_double"); }
+    $if (want_d == 0 && have_d == 1) { fw(st, "to_int"); }
+    $if (want_d == 1) { ss(st, 168, 64); ss(st, 176, 2); $ret; }
+    $if (have_d == 1) { ss(st, 168, 64); ss(st, 176, 1); }
+}
+
+# Left operand on the stack, right operand in the accumulator, at least one of them double.
+$fn: f_binary(ptr st, int64 op, int64 ls, int64 rs) -> void {
+    $if (rs != 2) { fw(st, "to_double"); }
+    $if (ls != 2) { fw(st, "f_conv_top"); }
+    ss(st, 168, 64); ss(st, 176, 2);
+    $if (op == 43) { fw(st, "f_add"); $ret; }
+    $if (op == 45) { fw(st, "f_sub"); $ret; }
+    $if (op == 42) { fw(st, "f_mul"); $ret; }
+    $if (op == 47) { fw(st, "f_div"); $ret; }
+    ss(st, 168, 8); ss(st, 176, 0);
+    $if (op == 130) { fw(st, "f_eq"); $ret; }
+    $if (op == 131) { fw(st, "f_ne"); $ret; }
+    $if (op == 60) { fw(st, "f_lt"); $ret; }
+    $if (op == 132) { fw(st, "f_le"); $ret; }
+    $if (op == 62) { fw(st, "f_gt"); $ret; }
+    $if (op == 133) { fw(st, "f_ge"); $ret; }
+    die_at(st, "[ERR_BOOT_002] operator not defined on double\n", 46);
+}
+
+# Unary operator on a double in the accumulator.
+$fn: f_unary(ptr st, int64 op) -> void {
+    $if (op == 45) { fw(st, "f_neg"); ss(st, 168, 64); ss(st, 176, 2); $ret; }
+    die_at(st, "[ERR_BOOT_002] operator not defined on double\n", 46);
+}
+
+# Coercion of one call argument: sig is the callee signature, idx the argument position.
+$fn: f_coerce_arg(ptr st, int64 sig, int64 idx) -> void {
+    $if (sig < 0) { $ret; }
+    $var: int64 want <- 0;
+    $if (((sig >&s (idx + 1)) & 1) == 1) { want <- 1; }
+    f_coerce(st, want);
+}

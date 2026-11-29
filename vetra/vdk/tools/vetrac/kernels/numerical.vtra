@@ -1,0 +1,498 @@
+# Numerical kernels over arrays of doubles (registry sheet 0x23 linear algebra, statistics, transforms).
+# Matrices are row-major. Accumulations use double-double arithmetic (dd_* from the elementary kernels).
+$fn: kern_dot_f64(ptr a, ptr b, int64 n) -> double {
+    $var: double sh <- 0.0;
+    $var: double sl <- 0.0;
+    $var: dd_pair p;
+    $var: dd_pair t;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        dd_two_prod(load_f64(a + i * 8), load_f64(b + i * 8), addr_of(p));
+        dd_add(sh, sl, p.hi, p.lo, addr_of(t));
+        sh <- t.hi; sl <- t.lo;
+        i <- i + 1;
+    }
+    $ret sh + sl;
+}
+
+$fn: kern_sum_f64(ptr a, int64 n) -> double {
+    $var: double sh <- 0.0;
+    $var: double sl <- 0.0;
+    $var: dd_pair t;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        dd_add(sh, sl, load_f64(a + i * 8), 0.0, addr_of(t));
+        sh <- t.hi; sl <- t.lo;
+        i <- i + 1;
+    }
+    $ret sh + sl;
+}
+
+$fn: kern_norm(ptr a, int64 n) -> double {
+    $var: double scale <- 0.0;
+    $var: int64 i <- 0;
+    $while (i < n) { $var: double v <- f_abs(load_f64(a + i * 8)); $if (v > scale) { scale <- v; } i <- i + 1; }
+    $if (scale == 0.0 || f_isinf(scale) == 1) { $ret scale; }
+    $var: double sh <- 0.0;
+    $var: double sl <- 0.0;
+    $var: dd_pair p;
+    $var: dd_pair t;
+    i <- 0;
+    $while (i < n) {
+        $var: double q <- load_f64(a + i * 8) / scale;
+        dd_two_prod(q, q, addr_of(p));
+        dd_add(sh, sl, p.hi, p.lo, addr_of(t));
+        sh <- t.hi; sl <- t.lo;
+        i <- i + 1;
+    }
+    $ret scale * f_sqrt(sh + sl);
+}
+
+$fn: kern_mean(ptr a, int64 n) -> double { $ret kern_sum_f64(a, n) / n; }
+
+# Variance with divisor n - ddof (two passes).
+$fn: kern_var(ptr a, int64 n, double ddof) -> double {
+    $var: double m <- kern_mean(a, n);
+    $var: double sh <- 0.0;
+    $var: double sl <- 0.0;
+    $var: dd_pair p;
+    $var: dd_pair t;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: double d <- load_f64(a + i * 8) - m;
+        dd_two_prod(d, d, addr_of(p));
+        dd_add(sh, sl, p.hi, p.lo, addr_of(t));
+        sh <- t.hi; sl <- t.lo;
+        i <- i + 1;
+    }
+    $ret (sh + sl) / (n - ddof);
+}
+
+$fn: kern_std(ptr a, int64 n, double ddof) -> double { $ret f_sqrt(kern_var(a, n, ddof)); }
+
+$fn: kern_trace(ptr a, int64 n) -> double {
+    $var: double s <- 0.0;
+    $var: int64 i <- 0;
+    $while (i < n) { s <- s + load_f64(a + (i * n + i) * 8); i <- i + 1; }
+    $ret s;
+}
+
+$fn: kern_matmul_f64(ptr a, ptr b, ptr c, int64 m, int64 k, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < m) {
+        $var: int64 j <- 0;
+        $while (j < n) {
+            $var: double sh <- 0.0;
+            $var: double sl <- 0.0;
+            $var: dd_pair p;
+            $var: dd_pair t;
+            $var: int64 l <- 0;
+            $while (l < k) {
+                dd_two_prod(load_f64(a + (i * k + l) * 8), load_f64(b + (l * n + j) * 8), addr_of(p));
+                dd_add(sh, sl, p.hi, p.lo, addr_of(t));
+                sh <- t.hi; sl <- t.lo;
+                l <- l + 1;
+            }
+            store_f64(c + (i * n + j) * 8, sh + sl);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+}
+
+# LU factorisation with partial pivoting, in place. piv[i] = source row of row i. Returns the permutation sign, 0 if singular.
+$fn: kern_lu(ptr a, ptr piv, int64 n) -> int64 {
+    $var: int64 sign <- 1;
+    $var: int64 i <- 0;
+    $while (i < n) { store_i64(piv + i * 8, i); i <- i + 1; }
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $var: int64 p <- k;
+        $var: double best <- f_abs(load_f64(a + (k * n + k) * 8));
+        $var: int64 r <- k + 1;
+        $while (r < n) {
+            $var: double v <- f_abs(load_f64(a + (r * n + k) * 8));
+            $if (v > best) { best <- v; p <- r; }
+            r <- r + 1;
+        }
+        $if (best == 0.0) { $ret 0; }
+        $if (p != k) {
+            $var: int64 c <- 0;
+            $while (c < n) {
+                $var: double tmp <- load_f64(a + (k * n + c) * 8);
+                store_f64(a + (k * n + c) * 8, load_f64(a + (p * n + c) * 8));
+                store_f64(a + (p * n + c) * 8, tmp);
+                c <- c + 1;
+            }
+            $var: int64 tp <- load_i64(piv + k * 8);
+            store_i64(piv + k * 8, load_i64(piv + p * 8));
+            store_i64(piv + p * 8, tp);
+            sign <- 0 - sign;
+        }
+        $var: double pivot <- load_f64(a + (k * n + k) * 8);
+        r <- k + 1;
+        $while (r < n) {
+            $var: double f <- load_f64(a + (r * n + k) * 8) / pivot;
+            store_f64(a + (r * n + k) * 8, f);
+            $var: int64 c2 <- k + 1;
+            $while (c2 < n) {
+                store_f64(a + (r * n + c2) * 8, load_f64(a + (r * n + c2) * 8) - f * load_f64(a + (k * n + c2) * 8));
+                c2 <- c2 + 1;
+            }
+            r <- r + 1;
+        }
+        k <- k + 1;
+    }
+    $ret sign;
+}
+
+# Solve with a factored matrix: x = A^-1 b.
+$fn: kern_lu_solve(ptr lu, ptr piv, ptr b, ptr x, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: double s <- load_f64(b + load_i64(piv + i * 8) * 8);
+        $var: int64 j <- 0;
+        $while (j < i) { s <- s - load_f64(lu + (i * n + j) * 8) * load_f64(x + j * 8); j <- j + 1; }
+        store_f64(x + i * 8, s);
+        i <- i + 1;
+    }
+    i <- n - 1;
+    $while (i >= 0) {
+        $var: double s2 <- load_f64(x + i * 8);
+        $var: int64 j2 <- i + 1;
+        $while (j2 < n) { s2 <- s2 - load_f64(lu + (i * n + j2) * 8) * load_f64(x + j2 * 8); j2 <- j2 + 1; }
+        store_f64(x + i * 8, s2 / load_f64(lu + (i * n + i) * 8));
+        i <- i - 1;
+    }
+}
+
+# work: n * n + n 8-byte cells.
+$fn: kern_det(ptr a, int64 n, ptr work) -> double {
+    mem_copy(work, a, n * n * 8);
+    $var: int64 sign <- kern_lu(work, work + n * n * 8, n);
+    $if (sign == 0) { $ret 0.0; }
+    $var: double d <- to_double(sign);
+    $var: int64 i <- 0;
+    $while (i < n) { d <- d * load_f64(work + (i * n + i) * 8); i <- i + 1; }
+    $ret d;
+}
+
+# work: n * n + n 8-byte cells. Returns 0 on success, 1 if singular.
+$fn: kern_solve(ptr a, ptr b, ptr x, int64 n, ptr work) -> int64 {
+    mem_copy(work, a, n * n * 8);
+    $var: ptr piv <- work + n * n * 8;
+    $if (kern_lu(work, piv, n) == 0) { $ret 1; }
+    kern_lu_solve(work, piv, b, x, n);
+    $ret 0;
+}
+
+# work: n * n + 3 * n 8-byte cells.
+$fn: kern_inv(ptr a, ptr out, int64 n, ptr work) -> int64 {
+    mem_copy(work, a, n * n * 8);
+    $var: ptr piv <- work + n * n * 8;
+    $var: ptr e <- piv + n * 8;
+    $var: ptr col <- e + n * 8;
+    $if (kern_lu(work, piv, n) == 0) { $ret 1; }
+    $var: int64 j <- 0;
+    $while (j < n) {
+        $var: int64 i <- 0;
+        $while (i < n) { store_f64(e + i * 8, 0.0); i <- i + 1; }
+        store_f64(e + j * 8, 1.0);
+        kern_lu_solve(work, piv, e, col, n);
+        i <- 0;
+        $while (i < n) { store_f64(out + (i * n + j) * 8, load_f64(col + i * 8)); i <- i + 1; }
+        j <- j + 1;
+    }
+    $ret 0;
+}
+
+# Lower-triangular factor of a symmetric positive definite matrix. Returns 0 on success, 1 if not positive definite.
+$fn: kern_cholesky(ptr a, ptr l, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n * n) { store_f64(l + i * 8, 0.0); i <- i + 1; }
+    i <- 0;
+    $while (i < n) {
+        $var: int64 j <- 0;
+        $while (j <= i) {
+            $var: double s <- load_f64(a + (i * n + j) * 8);
+            $var: int64 k <- 0;
+            $while (k < j) { s <- s - load_f64(l + (i * n + k) * 8) * load_f64(l + (j * n + k) * 8); k <- k + 1; }
+            $if (i == j) {
+                $if (s <= 0.0) { $ret 1; }
+                store_f64(l + (i * n + i) * 8, f_sqrt(s));
+            } $else {
+                store_f64(l + (i * n + j) * 8, s / load_f64(l + (j * n + j) * 8));
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# Thin QR by modified Gram-Schmidt: a is m x n (m >= n), q is m x n, r is n x n. Returns 0, or 1 if rank deficient.
+$fn: kern_qr(ptr a, ptr q, ptr r, int64 m, int64 n) -> int64 {
+    mem_copy(q, a, m * n * 8);
+    $var: int64 i <- 0;
+    $while (i < n * n) { store_f64(r + i * 8, 0.0); i <- i + 1; }
+    $var: int64 j <- 0;
+    $while (j < n) {
+        $var: double s <- 0.0;
+        $var: int64 k <- 0;
+        $while (k < m) { $var: double v <- load_f64(q + (k * n + j) * 8); s <- s + v * v; k <- k + 1; }
+        $var: double nr <- f_sqrt(s);
+        $if (nr == 0.0) { $ret 1; }
+        store_f64(r + (j * n + j) * 8, nr);
+        k <- 0;
+        $while (k < m) { store_f64(q + (k * n + j) * 8, load_f64(q + (k * n + j) * 8) / nr); k <- k + 1; }
+        $var: int64 c <- j + 1;
+        $while (c < n) {
+            $var: double d <- 0.0;
+            k <- 0;
+            $while (k < m) { d <- d + load_f64(q + (k * n + j) * 8) * load_f64(q + (k * n + c) * 8); k <- k + 1; }
+            store_f64(r + (j * n + c) * 8, d);
+            k <- 0;
+            $while (k < m) { store_f64(q + (k * n + c) * 8, load_f64(q + (k * n + c) * 8) - d * load_f64(q + (k * n + j) * 8)); k <- k + 1; }
+            c <- c + 1;
+        }
+        j <- j + 1;
+    }
+    $ret 0;
+}
+
+# Eigenvalues (w) and eigenvectors (columns of v) of a symmetric matrix by cyclic Jacobi rotations. a is destroyed.
+# Returns the number of sweeps, or -1 if it did not converge.
+$fn: kern_eig_sym(ptr a, ptr w, ptr v, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n * n) { store_f64(v + i * 8, 0.0); i <- i + 1; }
+    i <- 0;
+    $while (i < n) { store_f64(v + (i * n + i) * 8, 1.0); i <- i + 1; }
+    $var: int64 sweep <- 0;
+    $while (sweep < 60) {
+        $var: double off <- 0.0;
+        $var: int64 p <- 0;
+        $while (p < n) {
+            $var: int64 q <- p + 1;
+            $while (q < n) { $var: double e <- load_f64(a + (p * n + q) * 8); off <- off + e * e; q <- q + 1; }
+            p <- p + 1;
+        }
+        $if (off < 1.0e-300) { $break; }
+        $var: double diag <- 0.0;
+        i <- 0;
+        $while (i < n) { $var: double dv <- load_f64(a + (i * n + i) * 8); diag <- diag + dv * dv; i <- i + 1; }
+        $if (off <= 1.0e-34 * diag) { $break; }
+        p <- 0;
+        $while (p < n - 1) {
+            $var: int64 q2 <- p + 1;
+            $while (q2 < n) {
+                $var: double apq <- load_f64(a + (p * n + q2) * 8);
+                $if (apq != 0.0) {
+                    $var: double app <- load_f64(a + (p * n + p) * 8);
+                    $var: double aqq <- load_f64(a + (q2 * n + q2) * 8);
+                    $var: double theta <- (aqq - app) / (2.0 * apq);
+                    $var: double t <- 1.0 / (f_abs(theta) + f_sqrt(theta * theta + 1.0));
+                    $if (theta < 0.0) { t <- 0.0 - t; }
+                    $var: double c <- 1.0 / f_sqrt(t * t + 1.0);
+                    $var: double s <- t * c;
+                    $var: int64 k <- 0;
+                    $while (k < n) {
+                        $var: double akp <- load_f64(a + (k * n + p) * 8);
+                        $var: double akq <- load_f64(a + (k * n + q2) * 8);
+                        store_f64(a + (k * n + p) * 8, c * akp - s * akq);
+                        store_f64(a + (k * n + q2) * 8, s * akp + c * akq);
+                        k <- k + 1;
+                    }
+                    k <- 0;
+                    $while (k < n) {
+                        $var: double apk <- load_f64(a + (p * n + k) * 8);
+                        $var: double aqk <- load_f64(a + (q2 * n + k) * 8);
+                        store_f64(a + (p * n + k) * 8, c * apk - s * aqk);
+                        store_f64(a + (q2 * n + k) * 8, s * apk + c * aqk);
+                        k <- k + 1;
+                    }
+                    k <- 0;
+                    $while (k < n) {
+                        $var: double vkp <- load_f64(v + (k * n + p) * 8);
+                        $var: double vkq <- load_f64(v + (k * n + q2) * 8);
+                        store_f64(v + (k * n + p) * 8, c * vkp - s * vkq);
+                        store_f64(v + (k * n + q2) * 8, s * vkp + c * vkq);
+                        k <- k + 1;
+                    }
+                }
+                q2 <- q2 + 1;
+            }
+            p <- p + 1;
+        }
+        sweep <- sweep + 1;
+    }
+    i <- 0;
+    $while (i < n) { store_f64(w + i * 8, load_f64(a + (i * n + i) * 8)); i <- i + 1; }
+    $if (sweep >= 60) { $ret -1; }
+    $ret sweep;
+}
+
+$fn: kern_trapz(ptr x, ptr y, int64 n) -> double {
+    $var: double s <- 0.0;
+    $var: int64 i <- 0;
+    $while (i < n - 1) {
+        s <- s + (load_f64(x + (i + 1) * 8) - load_f64(x + i * 8)) * (load_f64(y + i * 8) + load_f64(y + (i + 1) * 8)) * 0.5;
+        i <- i + 1;
+    }
+    $ret s;
+}
+
+# Simpson's rule on n uniformly spaced samples (n odd) with step h.
+$fn: kern_simpson(ptr y, int64 n, double h) -> double {
+    $var: double s <- load_f64(y) + load_f64(y + (n - 1) * 8);
+    $var: int64 i <- 1;
+    $while (i < n - 1) {
+        $var: double w <- 4.0;
+        $if ((i & 1) == 0) { w <- 2.0; }
+        s <- s + w * load_f64(y + i * 8);
+        i <- i + 1;
+    }
+    $ret s * h / 3.0;
+}
+
+# Piecewise-linear interpolation at xq over ascending x, clamped to the end values.
+$fn: kern_interp(double xq, ptr x, ptr y, int64 n) -> double {
+    $if (xq <= load_f64(x)) { $ret load_f64(y); }
+    $if (xq >= load_f64(x + (n - 1) * 8)) { $ret load_f64(y + (n - 1) * 8); }
+    $var: int64 lo <- 0;
+    $var: int64 hi <- n - 1;
+    $while (hi - lo > 1) {
+        $var: int64 mid <- (lo + hi) >&s 1;
+        $if (load_f64(x + mid * 8) <= xq) { lo <- mid; } $else { hi <- mid; }
+    }
+    $var: double x0 <- load_f64(x + lo * 8);
+    $var: double x1 <- load_f64(x + hi * 8);
+    $var: double y0 <- load_f64(y + lo * 8);
+    $var: double y1 <- load_f64(y + hi * 8);
+    $ret y0 + (y1 - y0) * ((xq - x0) / (x1 - x0));
+}
+
+# Horner evaluation, c[0] is the highest coefficient.
+$fn: kern_polyval(ptr c, int64 n, double x) -> double {
+    $var: double r <- 0.0;
+    $var: int64 i <- 0;
+    $while (i < n) { r <- r * x + load_f64(c + i * 8); i <- i + 1; }
+    $ret r;
+}
+
+$fn: kern_diff_f64(ptr a, ptr out, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n - 1) { store_f64(out + i * 8, load_f64(a + (i + 1) * 8) - load_f64(a + i * 8)); i <- i + 1; }
+}
+
+$fn: kern_cross(ptr a, ptr b, ptr out) -> void {
+    $var: double a0 <- load_f64(a); $var: double a1 <- load_f64(a + 8); $var: double a2 <- load_f64(a + 16);
+    $var: double b0 <- load_f64(b); $var: double b1 <- load_f64(b + 8); $var: double b2 <- load_f64(b + 16);
+    store_f64(out, a1 * b2 - a2 * b1);
+    store_f64(out + 8, a2 * b0 - a0 * b2);
+    store_f64(out + 16, a0 * b1 - a1 * b0);
+}
+
+# In-place radix-2 transform of n points (n a power of two). inverse = 1 gives the scaled inverse. Returns 0 or 1 for a bad length.
+$fn: kern_fft(ptr re, ptr im, int64 n, int64 inverse) -> int64 {
+    $if (n < 1 || (n & (n - 1)) != 0) { $ret 1; }
+    $var: int64 j <- 0;
+    $var: int64 i <- 1;
+    $while (i < n) {
+        $var: int64 bit <- n >&s 1;
+        $while ((j & bit) != 0) { j <- j ^ bit; bit <- bit >&s 1; }
+        j <- j | bit;
+        $if (i < j) {
+            $var: double tr <- load_f64(re + i * 8); store_f64(re + i * 8, load_f64(re + j * 8)); store_f64(re + j * 8, tr);
+            $var: double ti <- load_f64(im + i * 8); store_f64(im + i * 8, load_f64(im + j * 8)); store_f64(im + j * 8, ti);
+        }
+        i <- i + 1;
+    }
+    $var: double sgn <- -1.0;
+    $if (inverse == 1) { sgn <- 1.0; }
+    $var: int64 len <- 2;
+    $while (len <= n) {
+        $var: int64 half <- len >&s 1;
+        $var: int64 k <- 0;
+        $while (k < half) {
+            $var: double ang <- sgn * 6.283185307179586 * k / len;
+            $var: double wr <- kern_cos(ang);
+            $var: double wi <- kern_sin(ang);
+            $var: int64 s <- k;
+            $while (s < n) {
+                $var: int64 u <- s;
+                $var: int64 v <- s + half;
+                $var: double xr <- load_f64(re + v * 8) * wr - load_f64(im + v * 8) * wi;
+                $var: double xi <- load_f64(re + v * 8) * wi + load_f64(im + v * 8) * wr;
+                store_f64(re + v * 8, load_f64(re + u * 8) - xr);
+                store_f64(im + v * 8, load_f64(im + u * 8) - xi);
+                store_f64(re + u * 8, load_f64(re + u * 8) + xr);
+                store_f64(im + u * 8, load_f64(im + u * 8) + xi);
+                s <- s + len;
+            }
+            k <- k + 1;
+        }
+        len <- len <&s 1;
+    }
+    $if (inverse == 1) {
+        i <- 0;
+        $while (i < n) { store_f64(re + i * 8, load_f64(re + i * 8) / n); store_f64(im + i * 8, load_f64(im + i * 8) / n); i <- i + 1; }
+    }
+    $ret 0;
+}
+
+# All roots of c[0] x^deg + ... + c[deg] by Durand-Kerner iteration. Roots go to re[], im[]. Returns the iteration count, -1 if not converged.
+$fn: kern_poly_roots(ptr c, int64 deg, ptr re, ptr im) -> int64 {
+    $var: double lead <- load_f64(c);
+    $var: int64 i <- 0;
+    $while (i < deg) {
+        $var: double ang <- 0.4 + 6.283185307179586 * i / deg;
+        $var: double rad <- 1.0 + 0.3 * i / deg;
+        store_f64(re + i * 8, rad * kern_cos(ang));
+        store_f64(im + i * 8, rad * kern_sin(ang));
+        i <- i + 1;
+    }
+    $var: int64 it <- 0;
+    $while (it < 2000) {
+        $var: double worst <- 0.0;
+        i <- 0;
+        $while (i < deg) {
+            $var: double zr <- load_f64(re + i * 8);
+            $var: double zi <- load_f64(im + i * 8);
+            $var: double pr <- 1.0;
+            $var: double pi_ <- 0.0;
+            $var: int64 k <- 1;
+            $while (k <= deg) {
+                $var: double nr <- pr * zr - pi_ * zi + load_f64(c + k * 8) / lead;
+                pi_ <- pr * zi + pi_ * zr;
+                pr <- nr;
+                k <- k + 1;
+            }
+            $var: double dr <- 1.0;
+            $var: double di <- 0.0;
+            $var: int64 j <- 0;
+            $while (j < deg) {
+                $if (j != i) {
+                    $var: double er <- zr - load_f64(re + j * 8);
+                    $var: double ei <- zi - load_f64(im + j * 8);
+                    $var: double ndr <- dr * er - di * ei;
+                    di <- dr * ei + di * er;
+                    dr <- ndr;
+                }
+                j <- j + 1;
+            }
+            $var: double den <- dr * dr + di * di;
+            $if (den != 0.0) {
+                $var: double qr <- (pr * dr + pi_ * di) / den;
+                $var: double qi <- (pi_ * dr - pr * di) / den;
+                store_f64(re + i * 8, zr - qr);
+                store_f64(im + i * 8, zi - qi);
+                $var: double step <- f_abs(qr) + f_abs(qi);
+                $if (step > worst) { worst <- step; }
+            }
+            i <- i + 1;
+        }
+        it <- it + 1;
+        $if (worst < 1.0e-15) { $ret it; }
+    }
+    $ret -1;
+}

@@ -1,0 +1,376 @@
+# --- Loop Helpers & Streaming Statements ---
+$fn: push_loop(ptr st, int64 cont_off) -> void {
+    $var: int64 d <- sg(st, 208);
+    store_i64(st + 0xA0000 + d * 8, cont_off);
+    store_i64(st + 0xA0080 + d * 8, 0);
+    store_i64(st + 0xA0100 + d * 8, 0);
+    ss(st, 208, d + 1);
+}
+
+$fn: pop_loop_patch(ptr st, int64 brk_t, int64 cont_t) -> void {
+    $var: int64 d <- sg(st, 208) - 1;
+    ss(st, 208, d);
+    $var: int64 bc <- load_i64(st + 0xA0080 + d * 8);
+    $var: int64 i <- 0;
+    $while (i < bc) {
+        patch_rel32(st, load_i64(st + 0xA1000 + d * 256 + i * 8), brk_t);
+        i <- i + 1;
+    }
+    $if (cont_t >= 0) {
+        $var: int64 cc <- load_i64(st + 0xA0100 + d * 8);
+        i <- 0;
+        $while (i < cc) {
+            patch_rel32(st, load_i64(st + 0xA2000 + d * 256 + i * 8), cont_t);
+            i <- i + 1;
+        }
+    }
+}
+
+$fn: parse_block(ptr st) -> void {
+    expect_ch(st, 123);
+    $while (sg(st, 32) != 125) { parse_stmt(st); }
+    expect_ch(st, 125);
+}
+
+$fn: parse_if_stmt(ptr st) -> void {
+    next_tok(st);
+    $var: int64 cid <- alloc_payload_idx(st);
+    vbf_push(st, (0x20 <&s 56) | (0x000120 <&s 32) | (cid & 0xFFFFFFFF));
+    vbf_begin_scope(st, 1, cid);
+    expect_ch(st, 40);
+    parse_expr(st);
+    expect_ch(st, 41);
+    $var: int64 l_else <- vo_label(st);
+    emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+    emit_u8(st, 0x0F); emit_u8(st, 0x84);
+    $var: int64 p_j <- sg(st, 72); emit_u32(st, 0);
+    vo(st, 14, l_else, 0);
+    parse_block(st);
+    vbf_end_scope(st, 1);
+    $if (tok_is(st, "$else") == 0) {
+        patch_rel32(st, p_j, sg(st, 72));
+        vo(st, 17, l_else, 0);
+        $ret;
+    }
+    $var: int64 l_end <- vo_label(st);
+    emit_u8(st, 0xE9);
+    $var: int64 p_e <- sg(st, 72); emit_u32(st, 0);
+    vo(st, 16, l_end, 0);
+    patch_rel32(st, p_j, sg(st, 72));
+    vo(st, 17, l_else, 0);
+    next_tok(st);
+    $var: int64 eid <- alloc_payload_idx(st);
+    vbf_push(st, (0x20 <&s 56) | (0x000121 <&s 32) | (eid & 0xFFFFFFFF));
+    vbf_begin_scope(st, 1, eid);
+    $if (tok_is(st, "$if") == 1) { parse_if_stmt(st); }
+    $else { parse_block(st); }
+    vbf_end_scope(st, 1);
+    patch_rel32(st, p_e, sg(st, 72));
+    vo(st, 17, l_end, 0);
+}
+
+$fn: parse_match_stmt(ptr st) -> void {
+    next_tok(st);
+    $if (sg(st, 32) == 58) { next_tok(st); }
+    $var: int64 mid <- alloc_payload_idx(st);
+    vbf_push(st, (0x20 <&s 56) | (0x000122 <&s 32) | (mid & 0xFFFFFFFF));
+    vbf_begin_scope(st, 1, mid);
+    parse_expr(st);
+    $var: int64 scr <- add_local(st, "$match_tmp", 1, 64, 1);
+    d_storel(st, scr);
+    $var: int64 l_mend <- vo_label(st);
+    expect_ch(st, 123);
+    $var: int64 end_cnt <- 0;
+    $var: ptr end_arr <- st + 0xE1000;
+    $while (sg(st, 32) != 125) {
+        $if (tok_is(st, "_") == 1) {
+            next_tok(st); expect_ch(st, 142);
+            parse_block(st);
+            $if (sg(st, 32) == 44) { next_tok(st); }
+            $break;
+        }
+        $var: int64 l_next <- vo_label(st);
+        d_loadl(st, scr);
+        d_push(st);
+        parse_expr(st);
+        emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC1); emit_u8(st, 0x58);
+        emit_u8(st, 0x48); emit_u8(st, 0x39); emit_u8(st, 0xC8);
+        emit_u8(st, 0x0F); emit_u8(st, 0x85);
+        $var: int64 p_next <- sg(st, 72); emit_u32(st, 0);
+        vo(st, 34, l_next, 0);
+        expect_ch(st, 142);
+        parse_block(st);
+        emit_u8(st, 0xE9);
+        store_i64(end_arr + end_cnt * 8, sg(st, 72));
+        emit_u32(st, 0);
+        vo(st, 16, l_mend, 0);
+        end_cnt <- end_cnt + 1;
+        patch_rel32(st, p_next, sg(st, 72));
+        vo(st, 17, l_next, 0);
+        $if (sg(st, 32) == 44) { next_tok(st); }
+    }
+    expect_ch(st, 125);
+    $var: int64 k <- 0;
+    $while (k < end_cnt) {
+        patch_rel32(st, load_i64(end_arr + k * 8), sg(st, 72));
+        k <- k + 1;
+    }
+    vo(st, 17, l_mend, 0);
+    vbf_end_scope(st, 1);
+}
+
+$fn: parse_for_stmt(ptr st) -> void {
+    next_tok(st);
+    $var: int64 lid <- alloc_payload_idx(st);
+    vbf_push(st, (0x20 <&s 56) | (0x000132 <&s 32) | (lid & 0xFFFFFFFF));
+    vbf_begin_scope(st, 2, lid);
+    expect_ch(st, 40);
+    parse_stmt(st);
+    $var: int64 head <- sg(st, 72);
+    $var: int64 l_head <- vo_label(st);
+    $var: int64 l_step <- vo_label(st);
+    $var: int64 l_body <- vo_label(st);
+    $var: int64 l_end <- vo_label(st);
+    vo(st, 17, l_head, 0);
+    vo_push_loop(st, l_step, l_end);
+    push_loop(st, -1);
+    parse_expr(st);
+    expect_ch(st, 59);
+    emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+    emit_u8(st, 0x0F); emit_u8(st, 0x84);
+    $var: int64 p_exit <- sg(st, 72); emit_u32(st, 0);
+    vo(st, 14, l_end, 0);
+    emit_u8(st, 0xE9);
+    $var: int64 p_body <- sg(st, 72); emit_u32(st, 0);
+    vo(st, 16, l_body, 0);
+    $var: int64 step_pos <- sg(st, 72);
+    vo(st, 17, l_step, 0);
+    $var: ptr snm <- st + 0x1600 + sg(st, 208) * 64;
+    str_copy(snm, tok_buf(st));
+    next_tok(st); expect_ch(st, 128);
+    parse_expr(st);
+    $var: int64 li <- find_local(st, snm);
+    $if (li < 0) { die_msg("[ERR_BOOT_004] for step\n", 24); }
+    d_storel(st, load_i64(st + 0x30000 + li * 96 + 64));
+    expect_ch(st, 41);
+    emit_u8(st, 0xE9);
+    $var: int64 p_cond <- sg(st, 72); emit_u32(st, 0);
+    vo(st, 16, l_head, 0);
+    patch_rel32(st, p_cond, head);
+    patch_rel32(st, p_body, sg(st, 72));
+    vo(st, 17, l_body, 0);
+    parse_block(st);
+    emit_u8(st, 0xE9);
+    $var: int64 p_back <- sg(st, 72); emit_u32(st, 0);
+    vo(st, 16, l_step, 0);
+    patch_rel32(st, p_back, step_pos);
+    $var: int64 end_pos <- sg(st, 72);
+    vo(st, 17, l_end, 0);
+    patch_rel32(st, p_exit, end_pos);
+    pop_loop_patch(st, end_pos, step_pos);
+    vbf_end_scope(st, 2);
+}
+
+$fn: parse_stmt(ptr st) -> void {
+    $if (tok_is(st, "$var") == 1 || tok_is(st, "$const") == 1) {
+        next_tok(st);
+        $if (sg(st, 32) == 58) { next_tok(st); }
+        parse_type(st);
+        $var: ptr nm_s <- st + 0x1700 + sg(st, 256) * 64;
+        str_copy(nm_s, tok_buf(st));
+        next_tok(st);
+        $var: int64 slots <- 1;
+        $var: int64 st_idx <- sg(st, 200);
+        $if (st_idx >= 0) {
+            slots <- load_i64(st + 0x20000 + st_idx * 80 + 64);
+            $if (slots <= 0) { slots <- 1; }
+        }
+        $var: int64 roff <- add_local(st, nm_s, slots, sg(st, 184), sg(st, 192));
+        $var: int64 vid <- alloc_payload_idx(st);
+        vbf_emit_op_assign(st, 0x84, vid, 0, 0);
+        $if (sg(st, 32) == 128) {
+            next_tok(st); parse_expr(st); d_storel(st, roff);
+        }
+        expect_ch(st, 59); $ret;
+    }
+    $if (tok_is(st, "$ret") == 1) {
+        next_tok(st);
+        $if (sg(st, 32) != 59) { parse_expr(st); }
+        d_ret(st);
+        expect_ch(st, 59); $ret;
+    }
+    $if (tok_is(st, "$if") == 1) { parse_if_stmt(st); $ret; }
+    $if (tok_is(st, "$match") == 1) { parse_match_stmt(st); $ret; }
+    $if (tok_is(st, "$while") == 1) {
+        next_tok(st);
+        $var: int64 lid <- alloc_payload_idx(st);
+        vbf_push(st, (0x20 <&s 56) | (0x000135 <&s 32) | (lid & 0xFFFFFFFF));
+        vbf_begin_scope(st, 2, lid);
+        $var: int64 head <- sg(st, 72);
+        $var: int64 l_head <- vo_label(st);
+        $var: int64 l_end <- vo_label(st);
+        vo(st, 17, l_head, 0);
+        vo_push_loop(st, l_head, l_end);
+        push_loop(st, head);
+        expect_ch(st, 40); parse_expr(st); expect_ch(st, 41);
+        emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+        emit_u8(st, 0x0F); emit_u8(st, 0x84);
+        $var: int64 p_exit <- sg(st, 72); emit_u32(st, 0);
+        vo(st, 14, l_end, 0);
+        parse_block(st);
+        emit_u8(st, 0xE9);
+        $var: int64 p_back <- sg(st, 72); emit_u32(st, 0);
+        vo(st, 16, l_head, 0);
+        patch_rel32(st, p_back, head);
+        $var: int64 end_pos <- sg(st, 72);
+        vo(st, 17, l_end, 0);
+        patch_rel32(st, p_exit, end_pos);
+        pop_loop_patch(st, end_pos, -1);
+        vbf_end_scope(st, 2); $ret;
+    }
+    $if (tok_is(st, "$for") == 1) { parse_for_stmt(st); $ret; }
+    $if (tok_is(st, "$loop") == 1) {
+        next_tok(st);
+        $var: int64 lid <- alloc_payload_idx(st);
+        vbf_push(st, (0x20 <&s 56) | (0x000130 <&s 32) | (lid & 0xFFFFFFFF));
+        vbf_begin_scope(st, 2, lid);
+        $var: int64 head <- sg(st, 72);
+        $var: int64 l_head <- vo_label(st);
+        $var: int64 l_end <- vo_label(st);
+        vo(st, 17, l_head, 0);
+        vo_push_loop(st, l_head, l_end);
+        push_loop(st, head);
+        parse_block(st);
+        emit_u8(st, 0xE9);
+        $var: int64 p_back <- sg(st, 72); emit_u32(st, 0);
+        vo(st, 16, l_head, 0);
+        patch_rel32(st, p_back, head);
+        vo(st, 17, l_end, 0);
+        pop_loop_patch(st, sg(st, 72), -1);
+        vbf_end_scope(st, 2); $ret;
+    }
+    $if (tok_is(st, "$break") == 1) {
+        next_tok(st); expect_ch(st, 59);
+        emit_u8(st, 0xE9);
+        $var: int64 off <- sg(st, 72); emit_u32(st, 0);
+        $var: int64 d <- sg(st, 208) - 1;
+        vo(st, 16, load_i64(st + 0xE3400 + d * 8), 0);
+        $var: int64 c <- load_i64(st + 0xA0080 + d * 8);
+        store_i64(st + 0xA1000 + d * 256 + c * 8, off);
+        store_i64(st + 0xA0080 + d * 8, c + 1);
+        $ret;
+    }
+    $if (tok_is(st, "$continue") == 1) {
+        next_tok(st); expect_ch(st, 59);
+        $var: int64 d <- sg(st, 208) - 1;
+        vo(st, 16, load_i64(st + 0xE3000 + d * 8), 0);
+        $var: int64 tgt <- load_i64(st + 0xA0000 + d * 8);
+        emit_u8(st, 0xE9);
+        $var: int64 off <- sg(st, 72); emit_u32(st, 0);
+        $var: int64 c <- load_i64(st + 0xA0100 + d * 8);
+        store_i64(st + 0xA2000 + d * 256 + c * 8, off);
+        store_i64(st + 0xA0100 + d * 8, c + 1);
+        $if (tgt >= 0) { patch_rel32(st, off, tgt); }
+        $ret;
+    }
+    $if (tok_is(st, "$label") == 1) {
+        next_tok(st); $if (sg(st, 32) == 58) { next_tok(st); }
+        $var: int64 li <- get_or_add_label(st, tok_buf(st));
+        store_i64(st + 0x38000 + li * 72 + 64, sg(st, 72));
+        vo(st, 17, vo_user_label(st, li), 0);
+        next_tok(st); expect_ch(st, 59); $ret;
+    }
+    $if (tok_is(st, "$jmp") == 1 || tok_is(st, "$goto") == 1) {
+        next_tok(st);
+        $var: int64 li <- get_or_add_label(st, tok_buf(st));
+        emit_u8(st, 0xE9); add_lbl_patch(st, sg(st, 72), li); emit_u32(st, 0);
+        vo(st, 16, vo_user_label(st, li), 0);
+        next_tok(st); expect_ch(st, 59); $ret;
+    }
+    $if (tok_is(st, "store_u8") == 1 || tok_is(st, "store_u32") == 1 || tok_is(st, "store_i64") == 1) {
+        $var: int64 w <- 64;
+        $if (tok_is(st, "store_u8") == 1) { w <- 8; }
+        $else $if (tok_is(st, "store_u32") == 1) { w <- 32; }
+        next_tok(st); expect_ch(st, 40);
+        parse_expr(st); d_push(st); expect_ch(st, 44);
+        parse_expr(st); d_store(st, w);
+        expect_ch(st, 41); expect_ch(st, 59); $ret;
+    }
+    $if (tok_is(st, "$sys_exit") == 1) {
+        next_tok(st); expect_ch(st, 40); parse_expr(st);
+        d_exit(st);
+        expect_ch(st, 41); expect_ch(st, 59); $ret;
+    }
+    $if (tok_is(st, "$sys_open") == 1 || tok_is(st, "$sys_read") == 1 || tok_is(st, "$sys_write") == 1 || tok_is(st, "$sys_close") == 1 || tok_is(st, "$sys_mmap") == 1 || tok_is(st, "$sys_fchmod") == 1) {
+        parse_primary(st); expect_ch(st, 59); $ret;
+    }
+
+    $if (intrin_name_id(tok_buf(st)) != 0) { parse_primary(st); expect_ch(st, 59); $ret; }
+
+    $var: ptr nm_s <- st + 0x1800 + sg(st, 256) * 64;
+    str_copy(nm_s, tok_buf(st));
+    next_tok(st);
+    $if (sg(st, 32) == 58) {
+        next_tok(st);
+        $var: int64 li <- get_or_add_label(st, nm_s);
+        store_i64(st + 0x38000 + li * 72 + 64, sg(st, 72));
+        vo(st, 17, vo_user_label(st, li), 0);
+        $ret;
+    }
+    $if (sg(st, 32) == 128) {
+        next_tok(st); parse_expr(st);
+        $var: int64 li <- find_local(st, nm_s);
+        $if (li < 0) { die_msg("[ERR_BOOT_004] assign\n", 22); }
+        d_storel(st, load_i64(st + 0x30000 + li * 96 + 64));
+        vbf_emit_op_assign(st, 0x84, li + 1, 0, 0);
+        expect_ch(st, 59); $ret;
+    }
+    $if (sg(st, 32) == 40) {
+        emit_call_args_and_call(st, nm_s);
+        expect_ch(st, 59); $ret;
+    }
+    $if (sg(st, 32) == 46) {
+        next_tok(st);
+        str_copy(cls_buf(st), tok_buf(st));
+        next_tok(st);
+        $if (sg(st, 32) == 40) {
+            $var: int64 li <- find_local(st, nm_s);
+            $if (li < 0) { die_msg("[ERR_BOOT_004] mobj\n", 20); }
+            $var: ptr lp <- st + 0x30000 + li * 96;
+            $var: int64 st_idx <- load_i64(lp + 88);
+            d_leal(st, load_i64(lp + 64)); d_push(st);
+            mangle_method(st, st + 0x20000 + st_idx * 80, cls_buf(st));
+            $var: ptr m_s <- st + 0x1900 + sg(st, 256) * 64;
+            str_copy(m_s, tmp_buf(st));
+            expect_ch(st, 40);
+            $var: int64 argc <- 1;
+            $while (sg(st, 32) != 41) {
+                parse_expr(st); d_push(st); argc <- argc + 1;
+                $if (sg(st, 32) != 44) { $break; }
+                next_tok(st);
+            }
+            expect_ch(st, 41);
+            $var: int64 j <- argc;
+            $while (j > 0) { j <- j - 1; d_poparg(st, j); }
+            d_call(st, m_s);
+            expect_ch(st, 59); $ret;
+        }
+        $var: ptr mem_s <- st + 0x1900 + sg(st, 256) * 64;
+        str_copy(mem_s, cls_buf(st));
+        expect_ch(st, 128);
+        parse_expr(st); d_push(st);
+        $var: int64 li <- find_local(st, nm_s);
+        $if (li < 0) { die_msg("[ERR_BOOT_004] fassign\n", 23); }
+        $var: ptr lp <- st + 0x30000 + li * 96;
+        $var: int64 rbp_off <- load_i64(lp + 64);
+        $var: int64 st_idx <- load_i64(lp + 88);
+        $if (str_eq(nm_s, "$cslf") == 1) { d_loadl(st, rbp_off); }
+        $else { d_leal(st, rbp_off); }
+        $var: int64 foff <- find_field(st, st_idx, mem_s);
+        $if (foff < 0) { die_msg("[ERR_BOOT_004] foff\n", 20); }
+        d_storefld(st, foff);
+        expect_ch(st, 59); $ret;
+    }
+    die_msg("[ERR_BOOT_001] stmt syntax\n", 27);
+}
+

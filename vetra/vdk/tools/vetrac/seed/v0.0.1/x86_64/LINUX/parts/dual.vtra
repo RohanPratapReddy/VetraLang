@@ -1,0 +1,50 @@
+# --- dual wrappers: emit machine code now and record the same step in the stream ---
+$fn: d_const(ptr st, int64 v) -> void {
+    x_const(st, v);
+    $var: int64 ci <- sg(st, 536);
+    store_i64(st + 0x1900000 + ci * 8, v);
+    ss(st, 536, ci + 1);
+    vo(st, 1, ci, 0);
+}
+$fn: d_str(ptr st, int64 ro) -> void { x_str(st, ro); vo(st, 2, ro, 0); }
+$fn: d_bool(ptr st, int64 v) -> void { x_bool(st, v); vo(st, 3, v, 0); }
+$fn: d_loadl(ptr st, int64 off) -> void { emit_load_rbp(st, off); vo(st, 4, off, 0); }
+$fn: d_leal(ptr st, int64 off) -> void { emit_lea_rbp(st, off); vo(st, 5, off, 0); }
+$fn: d_storel(ptr st, int64 off) -> void { emit_store_rbp(st, off); vo(st, 21, off, 0); }
+$fn: d_loadfld(ptr st, int64 foff) -> void { x_loadfld(st, foff); vo(st, 6, foff, 0); }
+$fn: d_storefld(ptr st, int64 foff) -> void { x_storefld(st, foff); vo(st, 22, foff, 0); }
+$fn: d_push(ptr st) -> void { emit_u8(st, 0x50); vo(st, 7, 0, 0); }
+$fn: d_poparg(ptr st, int64 idx) -> void { emit_pop_arg(st, idx); vo(st, 8, idx, 0); }
+$fn: d_call(ptr st, ptr nm) -> void {
+    emit_u8(st, 0xE8);
+    add_call_patch(st, sg(st, 72), nm);
+    emit_u32(st, 0);
+    vo(st, 9, vo_name(st, nm), 0);
+}
+$fn: d_neg(ptr st) -> void { x_neg(st); vo(st, 10, 0, 0); }
+$fn: d_notb(ptr st) -> void { x_notb(st); vo(st, 11, 0, 0); }
+$fn: d_lnot(ptr st) -> void { x_lnot(st); vo(st, 12, 0, 0); }
+$fn: d_bin(ptr st, int64 op, int64 lw, int64 ls) -> void {
+    x_bin(st, op, lw, ls);
+    vo(st, 13, op, lw | (ls <&s 8));
+}
+$fn: d_booleanize(ptr st) -> void { x_booleanize(st); vo(st, 18, 0, 0); }
+$fn: d_ret(ptr st) -> void { emit_u8(st, 0xC9); emit_u8(st, 0xC3); vo(st, 23, 0, 0); }
+$fn: d_store(ptr st, int64 w) -> void {
+    emit_u8(st, 0x5B);
+    $if (w == 8) { emit_u8(st, 0x88); emit_u8(st, 0x03); vo(st, 24, 0, 0); }
+    $else $if (w == 32) { emit_u8(st, 0x89); emit_u8(st, 0x03); vo(st, 37, 0, 0); }
+    $else { emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x03); vo(st, 25, 0, 0); }
+}
+$fn: d_load(ptr st, int64 w) -> void {
+    $if (w == 8) { emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0x00); vo(st, 26, 0, 0); }
+    $else $if (w == 32) { emit_u8(st, 0x8B); emit_u8(st, 0x00); vo(st, 36, 0, 0); }
+    $else { emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x00); vo(st, 27, 0, 0); }
+}
+$fn: d_exit(ptr st) -> void { x_exit(st); vo(st, 28, 0, 0); }
+$fn: d_sys(ptr st, int64 iid) -> void { x_sys(st, iid); vo(st, 29, iid, 0); }
+$fn: d_cast(ptr st, int64 w, int64 s) -> void {
+    emit_cast_width(st, w, s);
+    vo(st, 35, w | (s <&s 8), 0);
+}
+

@@ -1,0 +1,200 @@
+# Integer kernels: modular arithmetic and primality (registry sheet 0x23 / 0x0006). Unsigned operands below 2^63.
+$fn: kern_gcd(int64 a0, int64 b0) -> int64 {
+    $var: int64 a <- a0;
+    $var: int64 b <- b0;
+    $while (b != 0) { $var: int64 t <- a % b; a <- b; b <- t; }
+    $ret a;
+}
+
+# gcd_ext: returns g, writes Bezout x, y (a*x + b*y = g) to out[0], out[1].
+$fn: kern_gcd_ext(int64 a, int64 b, ptr out) -> int64 {
+    $var: int64 r0 <- a; $var: int64 r1 <- b;
+    $var: int64 s0 <- 1; $var: int64 s1 <- 0;
+    $var: int64 t0 <- 0; $var: int64 t1 <- 1;
+    $while (r1 != 0) {
+        $var: int64 q <- r0 // r1;
+        $var: int64 r2 <- r0 - q * r1; r0 <- r1; r1 <- r2;
+        $var: int64 s2 <- s0 - q * s1; s0 <- s1; s1 <- s2;
+        $var: int64 t2 <- t0 - q * t1; t0 <- t1; t1 <- t2;
+    }
+    store_i64(out, s0); store_i64(out + 8, t0);
+    $ret r0;
+}
+
+$fn: kern_nt_lcm(int64 a, int64 b) -> int64 {
+    $if (a == 0 || b == 0) { $ret 0; }
+    $ret a // kern_gcd(a, b) * b;
+}
+
+# modinv: -1 when a has no inverse modulo m.
+$fn: kern_modinv(ptr ws, int64 a, int64 m) -> int64 {
+    $var: int64 g <- kern_gcd_ext(a % m, m, ws);
+    $if (g != 1) { $ret 0 - 1; }
+    $var: int64 x <- load_i64(ws) % m;
+    $if (x < 0) { x <- x + m; }
+    $ret x;
+}
+
+$fn: kern_modpow(int64 b0, int64 e0, int64 m) -> int64 {
+    $var: int64 r <- 1 % m;
+    $var: int64 b <- umod(b0, m);
+    $var: int64 e <- e0;
+    $while (e > 0) {
+        $if ((e & 1) == 1) { r <- mulmod(r, b, m); }
+        b <- mulmod(b, b, m);
+        e <- e >&s 1;
+    }
+    $ret r;
+}
+
+# crt for two coprime moduli: x in [0, m1*m2); -1 when not coprime.
+$fn: kern_crt(ptr ws, int64 r1, int64 m1, int64 r2, int64 m2) -> int64 {
+    $var: int64 inv <- kern_modinv(ws, m1, m2);
+    $if (inv < 0) { $ret 0 - 1; }
+    $var: int64 d <- (r2 - r1) % m2;
+    $if (d < 0) { d <- d + m2; }
+    $var: int64 k <- mulmod(d, inv, m2);
+    $ret r1 + m1 * k;
+}
+
+$fn: kern_euler_phi(int64 n0) -> int64 {
+    $var: int64 n <- n0;
+    $var: int64 r <- n0;
+    $var: int64 p <- 2;
+    $while (p * p <= n) {
+        $if (n % p == 0) {
+            $while (n % p == 0) { n <- n // p; }
+            r <- r - r // p;
+        }
+        p <- p + 1;
+    }
+    $if (n > 1) { r <- r - r // n; }
+    $ret r;
+}
+
+$fn: kern_mobius(int64 n0) -> int64 {
+    $var: int64 n <- n0;
+    $var: int64 r <- 1;
+    $var: int64 p <- 2;
+    $while (p * p <= n) {
+        $if (n % p == 0) {
+            n <- n // p;
+            $if (n % p == 0) { $ret 0; }
+            r <- 0 - r;
+        }
+        p <- p + 1;
+    }
+    $if (n > 1) { r <- 0 - r; }
+    $ret r;
+}
+
+# mult_order: 0 when gcd(a, n) != 1.
+$fn: kern_mult_order(int64 a, int64 n) -> int64 {
+    $if (kern_gcd(a, n) != 1) { $ret 0; }
+    $var: int64 x <- a % n;
+    $var: int64 k <- 1;
+    $while (x != 1 % n) { x <- mulmod(x, a, n); k <- k + 1; }
+    $ret k;
+}
+
+# prim_root: smallest primitive root of prime p (p >= 3).
+$fn: kern_prim_root(int64 p) -> int64 {
+    $var: int64 phi <- p - 1;
+    $var: int64 g <- 2;
+    $while (g < p) {
+        $var: int64 ok <- 1;
+        $var: int64 n <- phi;
+        $var: int64 q <- 2;
+        $while (q * q <= n) {
+            $if (n % q == 0) {
+                $while (n % q == 0) { n <- n // q; }
+                $if (kern_modpow(g, phi // q, p) == 1) { ok <- 0; }
+            }
+            q <- q + 1;
+        }
+        $if (n > 1) { $if (kern_modpow(g, phi // n, p) == 1) { ok <- 0; } }
+        $if (ok == 1) { $ret g; }
+        g <- g + 1;
+    }
+    $ret 0 - 1;
+}
+
+# sieve_eratos: marks buf[0..n] (1 = prime), returns the prime count.
+$fn: kern_sieve_eratos(ptr buf, int64 n) -> int64 {
+    mem_fill(buf, 1, n + 1);
+    store_u8(buf, 0);
+    $if (n >= 1) { store_u8(buf + 1, 0); }
+    $var: int64 i <- 2;
+    $while (i * i <= n) {
+        $if (load_u8(buf + i) == 1) {
+            $var: int64 j <- i * i;
+            $while (j <= n) { store_u8(buf + j, 0); j <- j + i; }
+        }
+        i <- i + 1;
+    }
+    $var: int64 c <- 0;
+    i <- 0;
+    $while (i <= n) { c <- c + load_u8(buf + i); i <- i + 1; }
+    $ret c;
+}
+
+$fn: kern_mr_witness(int64 a, int64 d, int64 s, int64 n) -> int64 {
+    $var: int64 x <- kern_modpow(a, d, n);
+    $if (x == 1 || x == n - 1) { $ret 1; }
+    $var: int64 r <- 1;
+    $while (r < s) {
+        x <- mulmod(x, x, n);
+        $if (x == n - 1) { $ret 1; }
+        r <- r + 1;
+    }
+    $ret 0;
+}
+
+# miller_rabin: deterministic for every n below 2^63 (bases 2..37).
+$fn: kern_miller_rabin(int64 n) -> int64 {
+    $if (n < 2) { $ret 0; }
+    $var: int64 i <- 0;
+    $while (i < 12) {
+        $var: int64 p <- 0;
+        $if (i == 0) { p <- 2; } $else $if (i == 1) { p <- 3; } $else $if (i == 2) { p <- 5; } $else $if (i == 3) { p <- 7; }
+        $else $if (i == 4) { p <- 11; } $else $if (i == 5) { p <- 13; } $else $if (i == 6) { p <- 17; } $else $if (i == 7) { p <- 19; }
+        $else $if (i == 8) { p <- 23; } $else $if (i == 9) { p <- 29; } $else $if (i == 10) { p <- 31; } $else { p <- 37; }
+        $if (n == p) { $ret 1; }
+        $if (n % p == 0) { $ret 0; }
+        i <- i + 1;
+    }
+    $var: int64 d <- n - 1;
+    $var: int64 s <- 0;
+    $while ((d & 1) == 0) { d <- d >&s 1; s <- s + 1; }
+    i <- 0;
+    $while (i < 12) {
+        $var: int64 a <- 0;
+        $if (i == 0) { a <- 2; } $else $if (i == 1) { a <- 3; } $else $if (i == 2) { a <- 5; } $else $if (i == 3) { a <- 7; }
+        $else $if (i == 4) { a <- 11; } $else $if (i == 5) { a <- 13; } $else $if (i == 6) { a <- 17; } $else $if (i == 7) { a <- 19; }
+        $else $if (i == 8) { a <- 23; } $else $if (i == 9) { a <- 29; } $else $if (i == 10) { a <- 31; } $else { a <- 37; }
+        $if (kern_mr_witness(a, d, s, n) == 0) { $ret 0; }
+        i <- i + 1;
+    }
+    $ret 1;
+}
+
+# factor_rho: a nontrivial factor of composite n (n itself for primes).
+$fn: kern_factor_rho(int64 n) -> int64 {
+    $if (n % 2 == 0) { $ret 2; }
+    $if (kern_miller_rabin(n) == 1) { $ret n; }
+    $var: int64 c <- 1;
+    $while (c < 200) {
+        $var: int64 x <- 2; $var: int64 y <- 2; $var: int64 d <- 1;
+        $while (d == 1) {
+            x <- (mulmod(x, x, n) + c) % n;
+            y <- (mulmod(y, y, n) + c) % n;
+            y <- (mulmod(y, y, n) + c) % n;
+            $var: int64 df <- x - y;
+            $if (df < 0) { df <- 0 - df; }
+            d <- kern_gcd(df, n);
+        }
+        $if (d != n) { $ret d; }
+        c <- c + 1;
+    }
+    $ret n;
+}

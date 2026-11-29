@@ -1,0 +1,93 @@
+$lang: 6;
+# ============================================================================
+# Word selection for bit / atomic / block / vector operations.
+# Chooses the instruction form for each word at a --cpu level, or rejects it
+# (ERR_BOOT_008 level text), and decides loop vectorization width.
+# NOTE: this module is written against the compl language level and is not yet
+# built by any stage (the seed chain compiles only the seed subset); the seed
+# stages implement the same table in their words part and are tested.
+# ============================================================================
+
+$import: ./vir::{ VirOp, VirInsn, VirType };
+
+$enum: CpuLevel : uint8 {
+    V1   = 1,   # SSE2 baseline, reproducible default
+    V2   = 2,   # + SSE4.2, POPCNT
+    V3   = 3,   # + AVX2, FMA, BMI1/2, LZCNT
+    V4   = 4,   # + AVX-512 F/BW/DQ/VL
+    V4X  = 5,   # + VNNI, VBMI, IFMA, BITALG, FP16, BF16
+    Host = 15   # probe the build host; output marked non-reproducible
+}
+
+$enum: WordClass : uint8 {
+    BitCount = 1, ByteSwap = 2, AtomicRmw = 3, AtomicCas = 4, Fence = 5,
+    BlockCopy = 6, BlockFill = 7, PackedInt = 8, PackedFloat = 9, BitDeposit = 10, Crc = 11
+}
+
+$struct: FormChoice {
+    bool   ok;
+    uint8  min_level;      # level the direct form needs
+    bool   has_fallback;   # a baseline sequence exists below min_level
+    uint16 vector_bits;    # 0 for scalar words
+}
+
+$fn: min_level_of(cls: WordClass) -> uint8 {
+    $if (cls == WordClass::BitDeposit) { $ret 3; }
+    $if (cls == WordClass::Crc) { $ret 2; }
+    $ret 1;
+}
+
+$fn: select_word(cls: WordClass, level: uint8) -> FormChoice {
+    $var: FormChoice fc <- FormChoice { ok: true, min_level: 1, has_fallback: false, vector_bits: 0 };
+    $if (cls == WordClass::BitCount) {
+        fc.min_level <- 2; fc.has_fallback <- true;
+    } $else $if (cls == WordClass::BitDeposit) {
+        fc.min_level <- 3;
+    } $else $if (cls == WordClass::Crc) {
+        fc.min_level <- 2;
+    } $else $if (cls == WordClass::PackedInt || cls == WordClass::PackedFloat) {
+        fc.vector_bits <- vector_width_for(level);
+    }
+    $if (level < fc.min_level && fc.has_fallback == false) { fc.ok <- false; }
+    $ret fc;
+}
+
+$fn: vector_width_for(level: uint8) -> uint16 {
+    $if (level >= 4) { $ret 512; }
+    $if (level >= 3) { $ret 256; }
+    $ret 128;
+}
+
+# Counted elementwise loops (c[i] = a[i] op b[i]) become packed operations when the arrays
+# cannot overlap and the trip count is known or guarded; the remainder runs scalar.
+$struct: LoopShape {
+    bool   counted;
+    bool   elementwise;
+    bool   no_alias;
+    uint8  elem_bits;
+    int64  trip_count;     # -1 when unknown
+}
+
+$fn: vector_lanes(shape: LoopShape, level: uint8) -> uint16 {
+    $if (shape.counted == false || shape.elementwise == false || shape.no_alias == false) { $ret 1; }
+    $var: uint16 lanes <- vector_width_for(level) / (shape.elem_bits as uint16);
+    $if (shape.trip_count >= 0 && shape.trip_count < (lanes as int64)) { $ret 1; }
+    $ret lanes;
+}
+
+# Multi-versioned kernels: one body per level, chosen once at startup from cpuid.
+$struct: KernelVersions {
+    str            name;
+    $list[uint8]   levels;
+    $list[uint64]  entry_offsets;
+}
+
+$fn: pick_version(kv: KernelVersions, host_level: uint8) -> int64 {
+    $var: int64 best <- -1;
+    $var: int64 i <- 0;
+    $while (i < (kv.levels.len() as int64)) {
+        $if (kv.levels[i] <= host_level) { best <- i; }
+        i <- i + 1;
+    }
+    $ret best;
+}

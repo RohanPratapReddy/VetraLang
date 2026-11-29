@@ -1,0 +1,91 @@
+# --- x86-64 Machine Code Emitter ---
+$fn: emit_u8(ptr st, int64 b) -> void {
+    $var: int64 pos <- sg(st, 72);
+    store_u8(st + 0x1000000 + pos, b & 255);
+    ss(st, 72, pos + 1);
+}
+
+$fn: emit_u32(ptr st, int64 v) -> void {
+    emit_u8(st, v); emit_u8(st, v >&s 8); emit_u8(st, v >&s 16); emit_u8(st, v >&s 24);
+}
+
+$fn: emit_u64(ptr st, int64 v) -> void {
+    emit_u32(st, v); emit_u32(st, v >&s 32);
+}
+
+$fn: patch_rel32(ptr st, int64 patch_off, int64 target_off) -> void {
+    store_u32_le(st + 0x1000000 + patch_off, target_off - patch_off - 4);
+}
+
+$fn: emit_load_rbp(ptr st, int64 off) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x85); emit_u32(st, off);
+}
+
+$fn: emit_store_rbp(ptr st, int64 off) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x85); emit_u32(st, off);
+}
+
+$fn: emit_lea_rbp(ptr st, int64 off) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x85); emit_u32(st, off);
+}
+
+$fn: emit_spill_arg(ptr st, int64 off, int64 idx) -> void {
+    $if (idx == 0) { emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xBD); emit_u32(st, off); $ret; }
+    $if (idx == 1) { emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xB5); emit_u32(st, off); $ret; }
+    $if (idx == 2) { emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x95); emit_u32(st, off); $ret; }
+    $if (idx == 3) { emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x8D); emit_u32(st, off); $ret; }
+    $if (idx == 4) { emit_u8(st, 0x4C); emit_u8(st, 0x89); emit_u8(st, 0x85); emit_u32(st, off); $ret; }
+    emit_u8(st, 0x4C); emit_u8(st, 0x89); emit_u8(st, 0x8D); emit_u32(st, off);
+}
+
+$fn: emit_pop_arg(ptr st, int64 idx) -> void {
+    $if (idx == 0) { emit_u8(st, 0x5F); $ret; }
+    $if (idx == 1) { emit_u8(st, 0x5E); $ret; }
+    $if (idx == 2) { emit_u8(st, 0x5A); $ret; }
+    $if (idx == 3) { emit_u8(st, 0x59); $ret; }
+    $if (idx == 4) { emit_u8(st, 0x41); emit_u8(st, 0x58); $ret; }
+    emit_u8(st, 0x41); emit_u8(st, 0x59);
+}
+
+$fn: emit_cmp_setcc(ptr st, int64 cc) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x39); emit_u8(st, 0xC8);
+    emit_u8(st, 0x0F); emit_u8(st, cc);   emit_u8(st, 0xC0);
+    emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0xC0);
+}
+
+$fn: emit_rot(ptr st, int64 is_right, int64 w) -> void {
+    $if (w == 8) {
+        emit_u8(st, 0xD2);
+        $if (is_right == 1) { emit_u8(st, 0xC8); } $else { emit_u8(st, 0xC0); }
+        emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0xC0);
+        $ret;
+    }
+    $if (w == 16) {
+        emit_u8(st, 0x66); emit_u8(st, 0xD3);
+        $if (is_right == 1) { emit_u8(st, 0xC8); } $else { emit_u8(st, 0xC0); }
+        emit_u8(st, 0x0F); emit_u8(st, 0xB7); emit_u8(st, 0xC0);
+        $ret;
+    }
+    $if (w == 32) {
+        emit_u8(st, 0xD3);
+        $if (is_right == 1) { emit_u8(st, 0xC8); } $else { emit_u8(st, 0xC0); }
+        $ret;
+    }
+    emit_u8(st, 0x48); emit_u8(st, 0xD3);
+    $if (is_right == 1) { emit_u8(st, 0xC8); } $else { emit_u8(st, 0xC0); }
+}
+
+$fn: emit_cast_width(ptr st, int64 w, int64 s) -> void {
+    $if (w == 8) {
+        $if (s == 1) { emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xBE); emit_u8(st, 0xC0); }
+        $else { emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0xC0); }
+    } $else $if (w == 16) {
+        $if (s == 1) { emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xBF); emit_u8(st, 0xC0); }
+        $else { emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xB7); emit_u8(st, 0xC0); }
+    } $else $if (w == 32) {
+        $if (s == 1) { emit_u8(st, 0x48); emit_u8(st, 0x63); emit_u8(st, 0xC0); }
+        $else { emit_u8(st, 0x89); emit_u8(st, 0xC0); }
+    }
+    ss(st, 168, w); ss(st, 176, s);
+}
+

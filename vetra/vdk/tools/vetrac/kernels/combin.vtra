@@ -1,0 +1,155 @@
+# Integer kernels: enumerative combinatorics. Exact results; -1 when the value exceeds 2^62.
+$fn: kern_comb_nck(int64 n, int64 k0) -> int64 {
+    $var: int64 k <- k0;
+    $if (k < 0 || k > n) { $ret 0; }
+    $if (k > n - k) { k <- n - k; }
+    $var: int64 r <- 1;
+    $var: int64 i <- 1;
+    $while (i <= k) {
+        $var: int64 t <- n - k + i;
+        $var: int64 g <- kern_gcd(t, i);
+        t <- t // g;
+        $var: int64 d <- i // g;
+        r <- r // d;
+        $if (r > 4611686018427387904 // t) { $ret 0 - 1; }
+        r <- r * t;
+        i <- i + 1;
+    }
+    $ret r;
+}
+
+$fn: kern_perm_npk(int64 n, int64 k) -> int64 {
+    $if (k < 0 || k > n) { $ret 0; }
+    $var: int64 r <- 1;
+    $var: int64 i <- 0;
+    $while (i < k) {
+        $var: int64 t <- n - i;
+        $if (r > 4611686018427387904 // t) { $ret 0 - 1; }
+        r <- r * t;
+        i <- i + 1;
+    }
+    $ret r;
+}
+
+$fn: kern_derange(int64 n) -> int64 {
+    $if (n == 0) { $ret 1; }
+    $var: int64 a <- 1; $var: int64 b <- 0;
+    $var: int64 i <- 2;
+    $while (i <= n) {
+        $var: int64 s <- a + b;
+        $if (s > 4611686018427387904 // i) { $ret 0 - 1; }
+        $var: int64 c <- (i - 1) * s;
+        a <- b; b <- c;
+        i <- i + 1;
+    }
+    $ret b;
+}
+
+# stirling2 row: ws[0..n] receives S(n, 0..n); returns S(n, k).
+$fn: kern_stirling2_row(ptr ws, int64 n) -> int64 {
+    mem_fill(ws, 0, (n + 1) * 8);
+    store_i64(ws, 1);
+    $var: int64 i <- 1;
+    $while (i <= n) {
+        $var: int64 j <- i;
+        $while (j >= 1) {
+            $var: int64 a <- load_i64(ws + j * 8);
+            $var: int64 b <- load_i64(ws + (j - 1) * 8);
+            store_i64(ws + j * 8, j * a + b);
+            j <- j - 1;
+        }
+        store_i64(ws, 0);
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$fn: kern_stirling2(ptr ws, int64 n, int64 k) -> int64 {
+    kern_stirling2_row(ws, n);
+    $if (k < 0 || k > n) { $ret 0; }
+    $ret load_i64(ws + k * 8);
+}
+
+# unsigned Stirling numbers of the first kind: c(n, k).
+$fn: kern_stirling1(ptr ws, int64 n, int64 k) -> int64 {
+    mem_fill(ws, 0, (n + 1) * 8);
+    store_i64(ws, 1);
+    $var: int64 i <- 1;
+    $while (i <= n) {
+        $var: int64 j <- i;
+        $while (j >= 1) {
+            $var: int64 a <- load_i64(ws + j * 8);
+            $var: int64 b <- load_i64(ws + (j - 1) * 8);
+            store_i64(ws + j * 8, (i - 1) * a + b);
+            j <- j - 1;
+        }
+        store_i64(ws, 0);
+        i <- i + 1;
+    }
+    $if (k < 0 || k > n) { $ret 0; }
+    $ret load_i64(ws + k * 8);
+}
+
+$fn: kern_bell(ptr ws, int64 n) -> int64 {
+    kern_stirling2_row(ws, n);
+    $var: int64 s <- 0; $var: int64 k <- 0;
+    $while (k <= n) { s <- s + load_i64(ws + k * 8); k <- k + 1; }
+    $ret s;
+}
+
+$fn: kern_catalan(int64 n) -> int64 {
+    $var: int64 c <- kern_comb_nck(2 * n, n);
+    $if (c < 0) { $ret 0 - 1; }
+    $ret c // (n + 1);
+}
+
+# partition_p: number of integer partitions of n by Euler's pentagonal recurrence (ws holds n+1 values).
+$fn: kern_partition_p(ptr ws, int64 n) -> int64 {
+    store_i64(ws, 1);
+    $var: int64 m <- 1;
+    $while (m <= n) {
+        $var: int64 s <- 0;
+        $var: int64 k <- 1;
+        $while (1 == 1) {
+            $var: int64 g1 <- k * (3 * k - 1) // 2;
+            $if (g1 > m) { $break; }
+            $var: int64 sign <- 1;
+            $if (k % 2 == 0) { sign <- 0 - 1; }
+            s <- s + sign * load_i64(ws + (m - g1) * 8);
+            $var: int64 g2 <- k * (3 * k + 1) // 2;
+            $if (g2 <= m) { s <- s + sign * load_i64(ws + (m - g2) * 8); }
+            k <- k + 1;
+        }
+        store_i64(ws + m * 8, s);
+        m <- m + 1;
+    }
+    $ret load_i64(ws + n * 8);
+}
+
+# perm_rank: lexicographic rank of the permutation p[0..n-1] of 0..n-1 (Lehmer code).
+$fn: kern_perm_rank(ptr p, int64 n) -> int64 {
+    $var: int64 rank <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 c <- 0;
+        $var: int64 j <- i + 1;
+        $while (j < n) { $if (load_i64(p + j * 8) < load_i64(p + i * 8)) { c <- c + 1; } j <- j + 1; }
+        $var: int64 f <- 1;
+        $var: int64 t <- 2;
+        $while (t <= n - 1 - i) { f <- f * t; t <- t + 1; }
+        rank <- rank + c * f;
+        i <- i + 1;
+    }
+    $ret rank;
+}
+
+# perm_stat inversion count.
+$fn: kern_perm_inversions(ptr p, int64 n) -> int64 {
+    $var: int64 c <- 0; $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 j <- i + 1;
+        $while (j < n) { $if (load_i64(p + i * 8) > load_i64(p + j * 8)) { c <- c + 1; } j <- j + 1; }
+        i <- i + 1;
+    }
+    $ret c;
+}

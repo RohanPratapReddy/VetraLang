@@ -1,0 +1,307 @@
+$lang: 6;
+# ============================================================================
+# AUTOGRAD ENGINE TYPES (Part I §3, §8; Part II §12.2, §24, §25.6, §26.4)
+# Location: vetra/vdk/engines/math/calculus/grad/ag/ty.vtra
+# Spec: docs/adv-math-calc/calculus/grad/autograd-engine.md
+# ============================================================================
+
+# ---------------------------------------------------------------------------
+# Part I §3: device / accumulation data model
+# ---------------------------------------------------------------------------
+$enum: GradDeviceKind : uint8 {
+    CpuOnly <- 0, GpuOnly <- 1, HybridCpuGpu <- 2, DistributedMixed <- 3
+}
+
+$enum: AccumSyncPolicy : uint8 {
+    StepBarrier <- 0, AsyncRingWindow <- 1, LocalUnlocked <- 2
+}
+
+$struct: DeviceAccumQuota {
+    uint32 cpu_accum_m;
+    uint32 gpu_accum_n;
+    uint64 base_common_speed;
+    uint32 cpu_microbatch_sz;
+    uint32 gpu_microbatch_sz;
+    uint8  auto_calibrate;
+}
+
+$struct: MixedMemoryPlacement {
+    uint8 param_tier;         # 1 vram, 2 dram, 3 cxl
+    uint8 grad_cpu_tier;
+    uint8 grad_gpu_tier;
+    uint8 activation_spill;
+    uint8 compress_mode;      # 0 none, 1 codebook / FoR / sparsity bitmask
+}
+
+$struct: AutogradContext {
+    uint64 ctx_id;
+    uint8  grad_enabled;
+    uint8  create_graph;
+    uint8  retain_graph;
+    uint8  anomaly_detect;
+    uint8  device_mode;
+    uint8  sync_policy;
+    DeviceAccumQuota     quota;
+    MixedMemoryPlacement mem_policy;
+}
+
+# Dense numeric buffer used by the engine (shape + row-major float64 storage; precision tag lives on the owner)
+$struct: Tensor {
+    $list[uint64]  shape;
+    $list[float64] data;
+}
+
+$impl: Tensor {
+    $fn: zeros(shape: $list[uint64]) -> Tensor {
+        $var: uint64 n <- 1;
+        $var: uint64 i <- 0;
+        $while (i < shape.len()) { n <- n * shape[i]; i <- i + 1; }
+        $var: $list[float64] d <- [];
+        i <- 0;
+        $while (i < n) { d.push(0.0); i <- i + 1; }
+        $ret Tensor { shape: shape, data: d };
+    }
+
+    $fn: scalar(v: float64) -> Tensor { $ret Tensor { shape: [], data: [v] }; }
+
+    $fn: from_vec(v: $list[float64]) -> Tensor { $ret Tensor { shape: [v.len() as uint64], data: v }; }
+
+    $mtd: numel() -> uint64 { $ret $cslf.data.len(); }
+}
+
+# parametric slot: a $param / $preg leaf with its gradient accumulators
+$struct: GradAccumulator {
+    uint32 param_slot_id;
+    Tensor cpu_grad;
+    Tensor gpu_grad;
+    uint64 cpu_samples_seen;
+    uint64 gpu_samples_seen;
+    uint32 accum_step_count;
+    uint8  dtype_tag;          # 0 f32 (default) 1 f64 (Phase-0 64-bit env only) 2 bf16 3 f16 4 fp8
+    uint8  needs_reduce;
+    uint8  cpu_dirty;
+    uint8  gpu_dirty;
+    uint8  released;           # set_to_none: slab released
+}
+
+# ---------------------------------------------------------------------------
+# Part II §12.2 taxonomies
+# ---------------------------------------------------------------------------
+$enum: BackpropMode : uint8 {
+    ReverseAutodiffVJP <- 0, ForwardAD_JVP <- 1, CheckpointedVJP <- 2, ReversibleO1 <- 3, SyntheticGradientDNI <- 4,
+    FeedbackAlignmentFA <- 5, DirectFeedbackAlignmentDFA <- 6, ForwardForwardFF <- 7, PredictiveCodingPC <- 8,
+    EquilibriumPropEP <- 9
+}
+
+$enum: LockingSemantics : uint8 {
+    LockedSequential <- 0, ForwardUnlocked <- 1, BackwardUnlocked <- 2, UpdateUnlocked <- 3, BackpropFreeLocal <- 4
+}
+
+$enum: ActivationKind : uint8 {
+    Sigmoid <- 0, Tanh <- 1, ReLU <- 2, LeakyReLU <- 3, ELU <- 4, SELU <- 5, GELU <- 6, SiLU <- 7, Mish <- 8, SwiGLU <- 9, GeGLU <- 10
+}
+
+$enum: NormKind : uint8 { NoneNorm <- 0, BatchNorm <- 1, LayerNorm <- 2, RMSNorm <- 3, GroupNorm <- 4, QKNorm <- 5 }
+
+$enum: CheckpointTierPolicy : uint8 {
+    SaveInVramTier1 <- 0, RecomputeInTier0Sram <- 1, AsyncMigrateToDramTier2 <- 2, AsyncMigrateToCxlTier3 <- 3,
+    CompressToZramTier4 <- 4, EvictReversible <- 5
+}
+
+$enum: FeedbackAlignmentKind : uint8 { FA <- 0, DFA <- 1, DTP <- 2 }
+
+$enum: ClipKind : uint8 { None <- 0, GlobalNorm <- 1, Value <- 2, Agc <- 3 }
+
+$enum: MixedPrecision : uint8 { Fp32 <- 0, Bf16 <- 1, Fp16 <- 2, Fp8 <- 3, Fp4 <- 4 }
+
+# ---------------------------------------------------------------------------
+# Errors. Three bands coexist (§27.3): legacy E6001..E6007, AutogradError E6100..E6129 (§26.4), AgError E6130..E6159 (§11).
+# ---------------------------------------------------------------------------
+@error_band("E6100..E6129")
+$enum: AutogradError : uint16 {
+    ERR_AUTOGRAD_NON_FINITE_GRAD <- 6100,
+    ERR_AUTOGRAD_SCALE_UNDERFLOW <- 6101,
+    ERR_AUTOGRAD_CKPT_MISSING <- 6102,
+    ERR_AUTOGRAD_ROLLBACK_FAILED <- 6103,
+    ERR_AUTOGRAD_PIN_FAILED <- 6104,
+    ERR_AUTOGRAD_OOM_TIER <- 6105,
+    ERR_AUTOGRAD_INVALID_MODE <- 6106,
+    ERR_AUTOGRAD_CRITIC_DIVERGED <- 6107,
+    ERR_AUTOGRAD_QUANT_RANGE <- 6108,
+    ERR_AUTOGRAD_ALLREDUCE_FAILED <- 6109,
+    ERR_AUTOGRAD_STALE_EPOCH <- 6110,
+    ERR_AUTOGRAD_UNSUPPORTED_DTYPE <- 6111,
+    ERR_AUTOGRAD_SHAPE_MISMATCH <- 6112,
+    ERR_AUTOGRAD_INVALID_CONFIG <- 6113,
+    ERR_AUTOGRAD_LOSS_SPIKE <- 6114
+}
+
+@error_band("E6130..E6159")
+$enum: AgError : uint16 {
+    ERR_AG_NO_GRAD_CONTEXT <- 6130,
+    ERR_AG_NON_SCALAR_ROOT_NO_SEED <- 6131,
+    ERR_AG_GRAPH_ALREADY_FREED <- 6132,
+    ERR_AG_PARAM_DTYPE_FORBIDDEN <- 6133,
+    ERR_AG_QUOTA_ZERO_DEVICES <- 6134,
+    ERR_AG_ANOMALY_NAN_INF <- 6135,
+    ERR_AG_UNUSED_INPUT <- 6136,
+    ERR_AG_MAX_ORDER_EXCEEDED <- 6137
+}
+
+# legacy struct errors E6001..E6007 keep their reserved meanings
+$enum: LegacyError : uint16 {
+    E6001_NonParametricContainer <- 6001,
+    E6002_PplNonStaticContainer <- 6002,
+    E6003_GradientPathCut <- 6003,
+    E6004_HybridMlDlCollision <- 6004,
+    E6005_HybridDomainViolation <- 6005,
+    E6006_GradientOverflowNan <- 6006,
+    E6007_SyntheticGradDivergence <- 6007
+}
+
+# one error value carried through Result: which band, the code, a node / layer reference and a message
+$struct: AgFault {
+    uint8  band;          # 0 legacy, 1 AutogradError, 2 AgError
+    uint16 code;
+    uint32 node;          # GST AstNodeId (anomaly mode) or layer id
+    str    detail;
+}
+
+$impl: AgFault {
+    $fn: legacy(c: LegacyError, detail: str) -> AgFault { $ret AgFault { band: 0, code: c as uint16, node: 0xFFFFFFFF, detail: detail }; }
+    $fn: autograd(c: AutogradError, detail: str) -> AgFault { $ret AgFault { band: 1, code: c as uint16, node: 0xFFFFFFFF, detail: detail }; }
+    $fn: ag(c: AgError, detail: str) -> AgFault { $ret AgFault { band: 2, code: c as uint16, node: 0xFFFFFFFF, detail: detail }; }
+    $fn: ag_at(c: AgError, node: uint32, detail: str) -> AgFault { $ret AgFault { band: 2, code: c as uint16, node: node, detail: detail }; }
+}
+
+$struct: GradientOverflowNanError {
+    uint32  code;
+    str     error_id;
+    str     layer_name;
+    float64 grad_scale;
+    str     message;
+}
+
+$struct: SyntheticGradDivergenceError {
+    uint32  code;
+    str     error_id;
+    str     critic_stage_id;
+    float64 critic_mse;
+    str     message;
+}
+
+$impl: GradientOverflowNanError {
+    $fn: make(layer: str, scale: float64, msg: str) -> GradientOverflowNanError {
+        $ret GradientOverflowNanError { code: 6006, error_id: "E6006", layer_name: layer, grad_scale: scale, message: msg };
+    }
+}
+
+$impl: SyntheticGradDivergenceError {
+    $fn: make(stage: str, mse: float64, msg: str) -> SyntheticGradDivergenceError {
+        $ret SyntheticGradDivergenceError { code: 6007, error_id: "E6007", critic_stage_id: stage, critic_mse: mse, message: msg };
+    }
+}
+
+# ---------------------------------------------------------------------------
+# Part I §8: AutogradEngineFSM (every state its own $struct, E4001)
+# ---------------------------------------------------------------------------
+$struct: $state_ag_idle        { uint64 ctx_id; }
+$struct: $state_ag_forward     { uint64 ctx_id; uint32 cpu_done; uint32 gpu_done; }
+$struct: $state_ag_backward    { uint64 ctx_id; uint32 active_step; uint32 active_workers; }
+$struct: $state_ag_accum       { uint64 ctx_id; uint32 cpu_m_done; uint32 gpu_n_done; }
+$struct: $state_ag_reduce      { uint64 ctx_id; uint64 total_samples; }
+$struct: $state_ag_unscale     { uint64 ctx_id; float32 scale_factor; uint8 overflow; }
+$struct: $state_ag_step_commit { uint64 ctx_id; uint64 epoch; }
+$struct: $state_ag_fault       { uint64 ctx_id; uint32 err_code; uint32 ast_node_id; }
+
+$stmac: AutogradEngineFSM {
+    $init: $state_ag_idle;
+    $state_ag_idle        -> $state_ag_forward     : ev_fw_start();
+    $state_ag_forward     -> $state_ag_forward     : ev_fw_wait();
+    $state_ag_forward     -> $state_ag_backward    : ev_loss_ready();
+    $state_ag_backward    -> $state_ag_backward    : ev_bwd_step();
+    $state_ag_backward    -> $state_ag_accum       : ev_micro_bwd_done();
+    $state_ag_accum       -> $state_ag_forward     : ev_next_micro();
+    $state_ag_accum       -> $state_ag_reduce      : ev_quota_met();
+    $state_ag_reduce      -> $state_ag_unscale     : ev_reduce_done();
+    $state_ag_unscale     -> $state_ag_step_commit : ev_grads_valid();
+    $state_ag_unscale     -> $state_ag_idle        : ev_skip_overflow();
+    $state_ag_step_commit -> $state_ag_idle        : ev_param_committed();
+    $state_ag_idle        -> $state_ag_fault       : ev_ag_error();
+}
+
+# ---------------------------------------------------------------------------
+# Part II §24: AutogradEngineStateMachine
+# ---------------------------------------------------------------------------
+$struct: $state_autograd_phase0_bootstrapped { uint64 jit_kernel_count; bool vmem_slots_mapped; }
+$struct: $state_autograd_forward_recording    { BackpropMode mode; uint64 saved_ckpt_bytes; }
+$struct: $state_autograd_quant_dequant        { str quant_format; uint64 active_qslab_id; uint64 tc_coord; }
+$struct: $state_autograd_local_unlocked_step  { uint32 unlocked_stage_id; float64 critic_mse; }
+$struct: $state_autograd_ff_dual_forward      { float64 goodness_pos_mean; float64 goodness_neg_mean; }
+$struct: $state_autograd_rematerialize_vjp    { uint32 recomputed_blocks; uint64 active_preg_count; }
+$struct: $state_autograd_ste_clip             { uint32 bit_width; float64 amax_scale; uint64 clamped_elems; }
+$struct: $state_autograd_grad_health_audit    { float64 total_grad_norm; float64 dead_ratio; bool grad_finite; }
+$struct: $state_autograd_async_page           { uint64 opt8_slab_id; uint64 tc_coord; uint64 got_epoch; }
+$struct: $state_autograd_tc_commit            { uint64 committed_tc; uint32 shadow_ring_slot; bool origin_cow_merged; }
+$struct: $state_autograd_atomic_param_commit  { uint64 updated_params; float64 dfrag_ratio; }
+$struct: $state_autograd_fault_quarantined    { uint32 error_code; str fault_stage; }
+
+$stmac: AutogradEngineStateMachine {
+    $init: $state_autograd_phase0_bootstrapped;
+    $state_autograd_phase0_bootstrapped -> $state_autograd_forward_recording   : mode_requires_tape();
+    $state_autograd_phase0_bootstrapped -> $state_autograd_quant_dequant       : quantized_base_bound();
+    $state_autograd_quant_dequant       -> $state_autograd_forward_recording   : sram_tile_ready();
+    $state_autograd_phase0_bootstrapped -> $state_autograd_ff_dual_forward     : mode_is_ff_dual();
+    $state_autograd_forward_recording   -> $state_autograd_local_unlocked_step : dni_critic_ready();
+    $state_autograd_forward_recording   -> $state_autograd_rematerialize_vjp   : loss_evaluated();
+    $state_autograd_rematerialize_vjp   -> $state_autograd_ste_clip            : qat_ste_enabled();
+    $state_autograd_ste_clip            -> $state_autograd_grad_health_audit   : ste_clamp_done();
+    $state_autograd_rematerialize_vjp   -> $state_autograd_grad_health_audit   : vjp_completed();
+    $state_autograd_local_unlocked_step -> $state_autograd_grad_health_audit   : critic_mse_ok();
+    $state_autograd_local_unlocked_step -> $state_autograd_fault_quarantined   : critic_mse_bad();
+    $state_autograd_grad_health_audit   -> $state_autograd_async_page          : grad_finite_and_paged();
+    $state_autograd_async_page          -> $state_autograd_tc_commit           : shadow_ring_ready();
+    $state_autograd_tc_commit           -> $state_autograd_atomic_param_commit : ebr_epoch_safe();
+    $state_autograd_grad_health_audit   -> $state_autograd_atomic_param_commit : grad_finite_not_paged();
+    $state_autograd_grad_health_audit   -> $state_autograd_fault_quarantined   : grad_not_finite();
+    $state_autograd_ff_dual_forward     -> $state_autograd_atomic_param_commit : ff_local_updates_ready();
+}
+
+# ---------------------------------------------------------------------------
+# Part II §25.6: AsyncBackpropCoordinatorFSM
+# ---------------------------------------------------------------------------
+$struct: $state_abackprop_idle                 { uint64 timestamp; }
+$struct: $state_abackprop_waitlisted           { uint32 layer_id; uint8 priority_tier; uint64 batch_epoch; }
+$struct: $state_abackprop_lookahead_prearmed   { uint32 layer_id; uint64 optimizer_state_bytes_prestaged; }
+$struct: $state_abackprop_rate_throttled       { uint8 vram_pressure_level; uint32 backpressure_tokens; }
+$struct: $state_abackprop_async_computing      { uint32 layer_id; uint32 stream_id; }
+$struct: $state_abackprop_near_miss_reused     { uint32 expert_id; uint64 reused_momentum_bytes; }
+$struct: $state_abackprop_catastrophic_nan_fault { uint32 layer_id; uint32 nan_count; }
+$struct: $state_abackprop_sync_recovery        { uint64 restored_checkpoint_id; bool lock_step_active; }
+
+$stmac: AsyncBackpropCoordinatorFSM {
+    $init: $state_abackprop_idle;
+    $state_abackprop_idle                   -> $state_abackprop_waitlisted             : backward_pass_surge();
+    $state_abackprop_waitlisted             -> $state_abackprop_lookahead_prearmed     : lookahead_prearm();
+    $state_abackprop_lookahead_prearmed     -> $state_abackprop_rate_throttled         : vram_near_exhaustion();
+    $state_abackprop_lookahead_prearmed     -> $state_abackprop_async_computing        : tokens_available();
+    $state_abackprop_rate_throttled         -> $state_abackprop_async_computing        : vram_freed();
+    $state_abackprop_async_computing        -> $state_abackprop_near_miss_reused       : moe_expert_skipped();
+    $state_abackprop_near_miss_reused       -> $state_abackprop_async_computing        : adjacent_expert_bound();
+    $state_abackprop_async_computing        -> $state_abackprop_catastrophic_nan_fault : nan_inf_detected();
+    $state_abackprop_catastrophic_nan_fault -> $state_abackprop_sync_recovery          : engage_checkpoint_recovery();
+    $state_abackprop_sync_recovery          -> $state_abackprop_idle                   : synchronous_recovery_complete();
+}
+
+# §26.5 autograd_step_fsm
+$struct: $state_step_ready           { uint64 step_idx; float32 loss_scale; }
+$struct: $state_step_applied         { uint64 step_idx; float32 grad_norm; }
+$struct: $state_step_nan_rolled_back { uint64 step_idx; uint64 ckpt_id; }
+
+$stmac: autograd_step_fsm {
+    $init: $state_step_ready;
+    $state_step_ready -> $state_step_applied         : finite_grads();
+    $state_step_ready -> $state_step_nan_rolled_back : nonfinite_grads();
+}
+
+$export: $all;

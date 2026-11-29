@@ -1,0 +1,519 @@
+# --- Type Parser (sets tmp_w=184, tmp_s=192, tmp_st=200) ---
+$fn: parse_type(ptr st) -> void {
+    $var: ptr tb <- tok_buf(st);
+    ss(st, 200, -1);
+    $if (str_eq(tb, "int8") == 1 || str_eq(tb, "i8") == 1) { ss(st, 184, 8); ss(st, 192, 1); }
+    $else $if (str_eq(tb, "int16") == 1 || str_eq(tb, "i16") == 1) { ss(st, 184, 16); ss(st, 192, 1); }
+    $else $if (str_eq(tb, "int32") == 1 || str_eq(tb, "int") == 1 || str_eq(tb, "i32") == 1) { ss(st, 184, 32); ss(st, 192, 1); }
+    $else $if (str_eq(tb, "int64") == 1 || str_eq(tb, "long") == 1 || str_eq(tb, "i64") == 1) { ss(st, 184, 64); ss(st, 192, 1); }
+    $else $if (str_eq(tb, "double") == 1 || str_eq(tb, "f64") == 1) { ss(st, 184, 64); ss(st, 192, 2); }
+    $else $if (str_eq(tb, "uint8") == 1 || str_eq(tb, "u8") == 1 || str_eq(tb, "byte") == 1 || str_eq(tb, "char8") == 1 || str_eq(tb, "bool") == 1) { ss(st, 184, 8); ss(st, 192, 0); }
+    $else $if (str_eq(tb, "uint16") == 1 || str_eq(tb, "u16") == 1) { ss(st, 184, 16); ss(st, 192, 0); }
+    $else $if (str_eq(tb, "uint32") == 1 || str_eq(tb, "uint") == 1 || str_eq(tb, "u32") == 1) { ss(st, 184, 32); ss(st, 192, 0); }
+    $else {
+        ss(st, 184, 64);
+        ss(st, 192, 0);
+        $var: int64 si <- find_struct(st, tb);
+        ss(st, 200, si);
+    }
+    next_tok(st);
+}
+
+# --- Parser: Expressions -> AST ---
+$fn: parse_expr_list(ptr st) -> int64 {
+    $var: int64 head <- -1;
+    $var: int64 tail <- -1;
+    $while (sg(st, 32) != 41) {
+        $var: int64 e <- parse_expr(st);
+        $if (head == -1) { head <- e; }
+        $else { ast_set(st, tail, 40, e); }
+        tail <- e;
+        $if (sg(st, 32) != 44) { $break; }
+        next_tok(st);
+    }
+    expect_ch(st, 41);
+    $ret head;
+}
+
+$fn: intrin_id(ptr st) -> int64 {
+    $var: ptr tb <- tok_buf(st);
+    $if (str_eq(tb, "addr_of") == 1) { $ret 1; }
+    $if (str_eq(tb, "load_u8") == 1) { $ret 2; }
+    $if (str_eq(tb, "load_i64") == 1) { $ret 3; }
+    $if (str_eq(tb, "$sys_open") == 1) { $ret 4; }
+    $if (str_eq(tb, "$sys_read") == 1) { $ret 5; }
+    $if (str_eq(tb, "$sys_write") == 1) { $ret 6; }
+    $if (str_eq(tb, "$sys_close") == 1) { $ret 7; }
+    $if (str_eq(tb, "$sys_mmap") == 1) { $ret 8; }
+    $if (str_eq(tb, "$sys_fchmod") == 1) { $ret 9; }
+    $ret intrin_name_id(tb);
+}
+
+$fn: fp_form(ptr st) -> int64 {
+    $var: ptr tb <- tok_buf(st);
+    $if (str_eq(tb, "fn_addr") == 1) { $ret 1; }
+    $if (str_eq(tb, "call_ptr") == 1) { $ret 2; }
+    $if (str_eq(tb, "call_ptr_double") == 1) { $ret 3; }
+    $ret 0;
+}
+
+$fn: intern_rodata(ptr st) -> int64 {
+    $var: int64 ro <- sg(st, 80);
+    $var: int64 len <- sg(st, 48);
+    $var: ptr dst <- st + 0x1400000 + ro;
+    $var: ptr src <- tok_buf(st);
+    $var: int64 i <- 0;
+    $while (i < len) {
+        store_u8(dst + i, load_u8(src + i));
+        i <- i + 1;
+    }
+    store_u8(dst + len, 0);
+    ss(st, 80, ro + len + 1);
+    $ret ro;
+}
+
+$fn: parse_primary(ptr st) -> int64 {
+    $var: int64 tk <- sg(st, 32);
+    $if (tk == 2) {
+        $var: int64 v <- sg(st, 40);
+        next_tok(st);
+        $ret ast_new(st, 30, v, 0, 0, 0);
+    }
+    $if (tk == 4) {
+        $var: int64 fv <- sg(st, 40);
+        next_tok(st);
+        $ret ast_new(st, 30, fv, 2, 0, 0);
+    }
+    $if (tk == 3) {
+        $var: int64 ro <- intern_rodata(st);
+        next_tok(st);
+        $ret ast_new(st, 31, ro, 0, 0, 0);
+    }
+    $if (tk == 40) {
+        next_tok(st);
+        $var: int64 e <- parse_expr(st);
+        expect_ch(st, 41);
+        $ret e;
+    }
+    $if (tk != 1) {
+        die_at(st, "[ERR_BOOT_002] expr syntax\n", 27);
+    }
+    $if (tok_is(st, "true") == 1) { next_tok(st); $ret ast_new(st, 32, 1, 0, 0, 0); }
+    $if (tok_is(st, "false") == 1) { next_tok(st); $ret ast_new(st, 32, 0, 0, 0, 0); }
+
+    $var: int64 fpf <- fp_form(st);
+    $if (fpf == 1) {
+        next_tok(st);
+        expect_ch(st, 40);
+        $if (sg(st, 32) != 1) { die_at(st, "[ERR_BOOT_002] fn_addr name\n", 28); }
+        $var: int64 fnm <- intern_str(st, tok_buf(st));
+        next_tok(st);
+        expect_ch(st, 41);
+        $ret ast_new(st, 40, fnm, 0, 0, 0);
+    }
+    $if (fpf >= 2) {
+        next_tok(st);
+        expect_ch(st, 40);
+        $var: int64 cargs <- parse_expr_list(st);
+        $if (cargs == -1) { die_at(st, "[ERR_BOOT_002] call_ptr target\n", 31); }
+        $if (intrin_count_args(st, cargs) > 7) { die_at(st, "[ERR_BOOT_005] too many arguments\n", 34); }
+        $var: int64 isd <- 0;
+        $if (fpf == 3) { isd <- 1; }
+        $ret ast_new(st, 41, cargs, isd, 0, 0);
+    }
+    $var: int64 iid <- intrin_id(st);
+    $if (iid != 0) {
+        next_tok(st);
+        expect_ch(st, 40);
+        $var: int64 args <- parse_expr_list(st);
+        $if (iid >= 10 && intrin_count_args(st, args) != intrin_argc(iid)) {
+            die_at(st, "[ERR_BOOT_002] word arg count\n", 30);
+        }
+        $ret ast_new(st, 39, iid, args, 0, 0);
+    }
+
+    $var: int64 nm <- intern_str(st, tok_buf(st));
+    next_tok(st);
+    $if (sg(st, 32) == 40) {
+        next_tok(st);
+        $var: int64 args <- parse_expr_list(st);
+        $ret ast_new(st, 35, nm, args, 0, 0);
+    }
+    $if (sg(st, 32) == 46) {
+        next_tok(st);
+        $var: int64 mem <- intern_str(st, tok_buf(st));
+        next_tok(st);
+        $if (sg(st, 32) == 40) {
+            next_tok(st);
+            $var: int64 args <- parse_expr_list(st);
+            $ret ast_new(st, 36, nm, mem, args, 0);
+        }
+        $ret ast_new(st, 34, nm, mem, 0, 0);
+    }
+    $ret ast_new(st, 33, nm, 0, 0, 0);
+}
+
+$fn: parse_unary(ptr st) -> int64 {
+    $var: int64 tk <- sg(st, 32);
+    $if (tk == 45 || tk == 126 || tk == 33) {
+        next_tok(st);
+        $var: int64 rhs <- parse_unary(st);
+        $ret ast_new(st, 37, tk, rhs, 0, 0);
+    }
+    $ret parse_primary(st);
+}
+
+$fn: parse_mul(ptr st) -> int64 {
+    $var: int64 lhs <- parse_unary(st);
+    $loop {
+        $var: int64 op <- sg(st, 32);
+        $if (op != 42 && op != 47 && op != 140 && op != 37) { $ret lhs; }
+        next_tok(st);
+        $var: int64 rhs <- parse_unary(st);
+        lhs <- ast_new(st, 38, op, lhs, rhs, 0);
+    }
+}
+
+$fn: parse_add(ptr st) -> int64 {
+    $var: int64 lhs <- parse_mul(st);
+    $loop {
+        $var: int64 op <- sg(st, 32);
+        $if (op != 43 && op != 45) { $ret lhs; }
+        next_tok(st);
+        $var: int64 rhs <- parse_mul(st);
+        lhs <- ast_new(st, 38, op, lhs, rhs, 0);
+    }
+}
+
+$fn: parse_shift(ptr st) -> int64 {
+    $var: int64 lhs <- parse_add(st);
+    $loop {
+        $var: int64 op <- sg(st, 32);
+        $if (op != 136 && op != 137 && op != 138 && op != 139) { $ret lhs; }
+        next_tok(st);
+        $var: int64 rhs <- parse_add(st);
+        lhs <- ast_new(st, 38, op, lhs, rhs, 0);
+    }
+}
+
+$fn: parse_cmp(ptr st) -> int64 {
+    $var: int64 lhs <- parse_shift(st);
+    $loop {
+        $var: int64 op <- sg(st, 32);
+        $if (op != 130 && op != 131 && op != 60 && op != 132 && op != 62 && op != 133) { $ret lhs; }
+        next_tok(st);
+        $var: int64 rhs <- parse_shift(st);
+        lhs <- ast_new(st, 38, op, lhs, rhs, 0);
+    }
+}
+
+$fn: parse_bitand(ptr st) -> int64 {
+    $var: int64 lhs <- parse_cmp(st);
+    $while (sg(st, 32) == 38) {
+        next_tok(st);
+        $var: int64 rhs <- parse_cmp(st);
+        lhs <- ast_new(st, 38, 38, lhs, rhs, 0);
+    }
+    $ret lhs;
+}
+
+$fn: parse_bitxor(ptr st) -> int64 {
+    $var: int64 lhs <- parse_bitand(st);
+    $while (sg(st, 32) == 94) {
+        next_tok(st);
+        $var: int64 rhs <- parse_bitand(st);
+        lhs <- ast_new(st, 38, 94, lhs, rhs, 0);
+    }
+    $ret lhs;
+}
+
+$fn: parse_bitor(ptr st) -> int64 {
+    $var: int64 lhs <- parse_bitxor(st);
+    $while (sg(st, 32) == 124) {
+        next_tok(st);
+        $var: int64 rhs <- parse_bitxor(st);
+        lhs <- ast_new(st, 38, 124, lhs, rhs, 0);
+    }
+    $ret lhs;
+}
+
+$fn: parse_and(ptr st) -> int64 {
+    $var: int64 lhs <- parse_bitor(st);
+    $while (sg(st, 32) == 134) {
+        next_tok(st);
+        $var: int64 rhs <- parse_bitor(st);
+        lhs <- ast_new(st, 38, 134, lhs, rhs, 0);
+    }
+    $ret lhs;
+}
+
+$fn: parse_expr(ptr st) -> int64 {
+    $var: int64 lhs <- parse_and(st);
+    $while (sg(st, 32) == 135) {
+        next_tok(st);
+        $var: int64 rhs <- parse_and(st);
+        lhs <- ast_new(st, 38, 135, lhs, rhs, 0);
+    }
+    $ret lhs;
+}
+
+# --- Parser: Statements & Top-Level Declarations -> AST ---
+$fn: parse_block(ptr st) -> int64 {
+    expect_ch(st, 123);
+    $var: int64 head <- -1;
+    $var: int64 tail <- -1;
+    $while (sg(st, 32) != 125) {
+        $var: int64 s <- parse_stmt(st);
+        $if (head == -1) { head <- s; }
+        $else { ast_set(st, tail, 40, s); }
+        tail <- s;
+    }
+    expect_ch(st, 125);
+    $ret ast_new(st, 5, head, 0, 0, 0);
+}
+
+$fn: parse_var_stmt(ptr st) -> int64 {
+    next_tok(st);
+    $if (sg(st, 32) == 58) { next_tok(st); }
+    parse_type(st);
+    $var: int64 nm <- intern_str(st, tok_buf(st));
+    next_tok(st);
+    $var: int64 meta <- sg(st, 184) | (sg(st, 192) <&s 8) | ((sg(st, 200) + 1) <&s 16);
+    $var: int64 init <- -1;
+    $if (sg(st, 32) == 128) {
+        next_tok(st);
+        init <- parse_expr(st);
+    }
+    expect_ch(st, 59);
+    $ret ast_new(st, 6, nm, meta, init, 0);
+}
+
+$fn: parse_if_stmt(ptr st) -> int64 {
+    next_tok(st);
+    expect_ch(st, 40);
+    $var: int64 cond <- parse_expr(st);
+    expect_ch(st, 41);
+    $var: int64 tb <- parse_block(st);
+    $var: int64 eb <- -1;
+    $if (tok_is(st, "$else") == 1) {
+        next_tok(st);
+        $if (tok_is(st, "$if") == 1) { eb <- parse_if_stmt(st); }
+        $else { eb <- parse_block(st); }
+    }
+    $ret ast_new(st, 10, cond, tb, eb, 0);
+}
+
+$fn: parse_for_stmt(ptr st) -> int64 {
+    next_tok(st);
+    expect_ch(st, 40);
+    $var: int64 init <- parse_stmt(st);
+    $var: int64 cond <- parse_expr(st);
+    expect_ch(st, 59);
+    $var: int64 snm <- intern_str(st, tok_buf(st));
+    next_tok(st);
+    expect_ch(st, 128);
+    $var: int64 sexpr <- parse_expr(st);
+    $var: int64 step <- ast_new(st, 7, snm, sexpr, 0, 0);
+    expect_ch(st, 41);
+    $var: int64 body <- parse_block(st);
+    $ret ast_new(st, 12, init, cond, step, body);
+}
+
+$fn: parse_stmt(ptr st) -> int64 {
+    $if (tok_is(st, "$var") == 1 || tok_is(st, "$const") == 1) {
+        $ret parse_var_stmt(st);
+    }
+    $if (tok_is(st, "$ret") == 1) {
+        next_tok(st);
+        $var: int64 e <- -1;
+        $if (sg(st, 32) != 59) { e <- parse_expr(st); }
+        expect_ch(st, 59);
+        $ret ast_new(st, 9, e, 0, 0, 0);
+    }
+    $if (tok_is(st, "$if") == 1) { $ret parse_if_stmt(st); }
+    $if (tok_is(st, "$while") == 1) {
+        next_tok(st);
+        expect_ch(st, 40);
+        $var: int64 c <- parse_expr(st);
+        expect_ch(st, 41);
+        $var: int64 b <- parse_block(st);
+        $ret ast_new(st, 11, c, b, 0, 0);
+    }
+    $if (tok_is(st, "$for") == 1) { $ret parse_for_stmt(st); }
+    $if (tok_is(st, "$loop") == 1) {
+        next_tok(st);
+        $ret ast_new(st, 13, parse_block(st), 0, 0, 0);
+    }
+    $if (tok_is(st, "$break") == 1) { next_tok(st); expect_ch(st, 59); $ret ast_new(st, 14, 0, 0, 0, 0); }
+    $if (tok_is(st, "$continue") == 1) { next_tok(st); expect_ch(st, 59); $ret ast_new(st, 15, 0, 0, 0, 0); }
+    $if (tok_is(st, "$label") == 1) {
+        next_tok(st);
+        $if (sg(st, 32) == 58) { next_tok(st); }
+        $var: int64 nm <- intern_str(st, tok_buf(st));
+        next_tok(st);
+        expect_ch(st, 59);
+        $ret ast_new(st, 16, nm, 0, 0, 0);
+    }
+    $if (tok_is(st, "$jmp") == 1 || tok_is(st, "$goto") == 1) {
+        next_tok(st);
+        $var: int64 nm <- intern_str(st, tok_buf(st));
+        next_tok(st);
+        expect_ch(st, 59);
+        $ret ast_new(st, 17, nm, 0, 0, 0);
+    }
+    $if (tok_is(st, "store_u8") == 1) {
+        next_tok(st); expect_ch(st, 40);
+        $var: int64 p <- parse_expr(st); expect_ch(st, 44);
+        $var: int64 v <- parse_expr(st); expect_ch(st, 41); expect_ch(st, 59);
+        $ret ast_new(st, 19, p, v, 0, 0);
+    }
+    $if (tok_is(st, "store_i64") == 1) {
+        next_tok(st); expect_ch(st, 40);
+        $var: int64 p <- parse_expr(st); expect_ch(st, 44);
+        $var: int64 v <- parse_expr(st); expect_ch(st, 41); expect_ch(st, 59);
+        $ret ast_new(st, 20, p, v, 0, 0);
+    }
+    $if (tok_is(st, "$sys_exit") == 1) {
+        next_tok(st); expect_ch(st, 40);
+        $var: int64 e <- parse_expr(st); expect_ch(st, 41); expect_ch(st, 59);
+        $ret ast_new(st, 21, e, 0, 0, 0);
+    }
+    $if (intrin_id(st) != 0 || fp_form(st) != 0) {
+        $var: int64 e <- parse_primary(st);
+        expect_ch(st, 59);
+        $ret ast_new(st, 18, e, 0, 0, 0);
+    }
+
+    $var: int64 nm <- intern_str(st, tok_buf(st));
+    next_tok(st);
+    $if (sg(st, 32) == 58) {
+        next_tok(st);
+        $ret ast_new(st, 16, nm, 0, 0, 0);
+    }
+    $if (sg(st, 32) == 128) {
+        next_tok(st);
+        $var: int64 e <- parse_expr(st);
+        expect_ch(st, 59);
+        $ret ast_new(st, 7, nm, e, 0, 0);
+    }
+    $if (sg(st, 32) == 40) {
+        next_tok(st);
+        $var: int64 args <- parse_expr_list(st);
+        expect_ch(st, 59);
+        $ret ast_new(st, 18, ast_new(st, 35, nm, args, 0, 0), 0, 0, 0);
+    }
+    $if (sg(st, 32) == 46) {
+        next_tok(st);
+        $var: int64 mem <- intern_str(st, tok_buf(st));
+        next_tok(st);
+        $if (sg(st, 32) == 40) {
+            next_tok(st);
+            $var: int64 args <- parse_expr_list(st);
+            expect_ch(st, 59);
+            $ret ast_new(st, 18, ast_new(st, 36, nm, mem, args, 0), 0, 0, 0);
+        }
+        expect_ch(st, 128);
+        $var: int64 e <- parse_expr(st);
+        expect_ch(st, 59);
+        $ret ast_new(st, 8, nm, mem, e, 0);
+    }
+    die_at(st, "[ERR_BOOT_002] stmt syntax\n", 27);
+    $ret -1;
+}
+
+$fn: parse_decl_name(ptr st) -> int64 {
+    next_tok(st);
+    $if (sg(st, 32) == 58) { next_tok(st); }
+    $var: int64 nm <- intern_str(st, tok_buf(st));
+    next_tok(st);
+    $ret nm;
+}
+
+$fn: parse_fn_ast(ptr st, int64 is_mtd) -> int64 {
+    $var: int64 nm <- parse_decl_name(st);
+    expect_ch(st, 40);
+    $var: int64 phead <- -1;
+    $var: int64 ptail <- -1;
+    $var: int64 sig <- 0;
+    $var: int64 pcount <- 0;
+    $while (sg(st, 32) != 41) {
+        parse_type(st);
+        $if (sg(st, 192) == 2) { sig <- sig | (1 <&s (pcount + 1)); }
+        pcount <- pcount + 1;
+        $if (pcount > 6) { die_at(st, "[ERR_BOOT_005] too many parameters\n", 35); }
+        $var: int64 pnm <- intern_str(st, tok_buf(st));
+        next_tok(st);
+        $var: int64 pn <- ast_new(st, 4, pnm, sg(st, 184), sg(st, 192), sg(st, 200));
+        $if (phead == -1) { phead <- pn; }
+        $else { ast_set(st, ptail, 40, pn); }
+        ptail <- pn;
+        $if (sg(st, 32) != 44) { $break; }
+        next_tok(st);
+    }
+    expect_ch(st, 41);
+    $if (sg(st, 32) == 129) {
+        next_tok(st);
+        parse_type(st);
+        $if (sg(st, 192) == 2) { sig <- sig | 1; }
+    }
+    $if (sig != 0 && is_mtd == 0) { dfn_add(st, intern_ptr(st, nm), sig); }
+    $var: int64 body <- parse_block(st);
+    $ret ast_new(st, 3, nm, phead, body, is_mtd);
+}
+
+$fn: parse_struct_ast(ptr st, int64 is_cls) -> int64 {
+    $var: int64 nm <- parse_decl_name(st);
+    $var: int64 st_idx <- add_struct(st, intern_ptr(st, nm), is_cls);
+    expect_ch(st, 123);
+    $var: int64 fhead <- -1;
+    $var: int64 ftail <- -1;
+    $var: int64 mhead <- -1;
+    $var: int64 mtail <- -1;
+    $while (sg(st, 32) != 125) {
+        $if (is_cls == 1 && tok_is(st, "$mtd") == 1) {
+            $var: int64 m <- parse_fn_ast(st, 1);
+            $if (mhead == -1) { mhead <- m; }
+            $else { ast_set(st, mtail, 40, m); }
+            mtail <- m;
+        } $else {
+            $if (tok_is(st, "$var") == 1 || tok_is(st, "$const") == 1) {
+                next_tok(st);
+                $if (sg(st, 32) == 58) { next_tok(st); }
+            }
+            parse_type(st);
+            $var: int64 fnm <- intern_str(st, tok_buf(st));
+            $var: int64 foff <- add_field(st, st_idx, tok_buf(st));
+            next_tok(st);
+            expect_ch(st, 59);
+            $var: int64 fn_node <- ast_new(st, 2, fnm, foff, 0, 0);
+            $if (fhead == -1) { fhead <- fn_node; }
+            $else { ast_set(st, ftail, 40, fn_node); }
+            ftail <- fn_node;
+        }
+    }
+    expect_ch(st, 125);
+    $ret ast_new(st, 1, nm, fhead, is_cls, mhead);
+}
+
+$fn: parse_program(ptr st) -> int64 {
+    $var: int64 head <- -1;
+    $var: int64 tail <- -1;
+    $while (sg(st, 32) != 0) {
+        $if (tok_is(st, "$lang") == 1) {
+            next_tok(st);
+            $if (sg(st, 32) == 58) { next_tok(st); }
+            next_tok(st);
+            expect_ch(st, 59);
+            $continue;
+        }
+        $var: int64 d <- -1;
+        $if (tok_is(st, "$fn") == 1) { d <- parse_fn_ast(st, 0); }
+        $else $if (tok_is(st, "$struct") == 1) { d <- parse_struct_ast(st, 0); }
+        $else $if (tok_is(st, "$cls") == 1) { d <- parse_struct_ast(st, 1); }
+        $else { die_at(st, "[ERR_BOOT_002] top-level syntax\n", 32); }
+        $if (head == -1) { head <- d; }
+        $else { ast_set(st, tail, 40, d); }
+        tail <- d;
+    }
+    $ret head;
+}

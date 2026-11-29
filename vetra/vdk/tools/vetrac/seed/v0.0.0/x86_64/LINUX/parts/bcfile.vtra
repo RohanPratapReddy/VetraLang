@@ -1,0 +1,47 @@
+# --- Bytecode file: header(32) + records + string pool + rodata ---
+$fn: mem_copy(ptr dst, ptr src, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(dst + i, load_u8(src + i)); i <- i + 1; }
+}
+
+$fn: write_bytecode(ptr st) -> void {
+    $var: ptr hdr <- st + 0xA3000;
+    $var: int64 n <- sg(st, 232);
+    $var: int64 plen <- sg(st, 64);
+    $var: int64 rlen <- sg(st, 80);
+    $var: int64 i <- 0;
+    $while (i < 32) { store_u8(hdr + i, 0); i <- i + 1; }
+    store_u8(hdr + 0, 86); store_u8(hdr + 1, 66); store_u8(hdr + 2, 67); store_u8(hdr + 3, 48);
+    store_i64(hdr + 8, n);
+    store_i64(hdr + 16, plen);
+    store_i64(hdr + 24, rlen);
+    $var: int64 fd <- $sys_open(sg(st, 256), 0x241, 0x1A4);
+    $if (fd < 0) { die_at(st, "[ERR_BOOT_006] bytecode output open\n", 36); }
+    $sys_write(fd, hdr, 32);
+    $sys_write(fd, st + 0x1600000, n * 24);
+    $if (plen > 0) { $sys_write(fd, st + 0xA00000, plen); }
+    $if (rlen > 0) { $sys_write(fd, st + 0x1400000, rlen); }
+    $sys_close(fd);
+}
+
+$fn: read_bytecode(ptr st) -> void {
+    $var: int64 fd <- $sys_open(sg(st, 264), 0, 0);
+    $if (fd < 0) { die_at(st, "[ERR_BOOT_006] bytecode open\n", 29); }
+    $var: ptr buf <- st + 0x200000;
+    $var: int64 got <- $sys_read(fd, buf, 0x3FFFFF);
+    $sys_close(fd);
+    $if (got < 32) { die_at(st, "[ERR_BOOT_007] bytecode too short\n", 34); }
+    $if (load_u8(buf + 0) != 86 || load_u8(buf + 1) != 66 || load_u8(buf + 2) != 67 || load_u8(buf + 3) != 48) {
+        die_at(st, "[ERR_BOOT_007] bad bytecode magic\n", 34);
+    }
+    $var: int64 n <- load_i64(buf + 8);
+    $var: int64 plen <- load_i64(buf + 16);
+    $var: int64 rlen <- load_i64(buf + 24);
+    $if (n < 0 || n >= 349000 || 32 + n * 24 + plen + rlen > got) {
+        die_at(st, "[ERR_BOOT_007] bytecode size mismatch\n", 38);
+    }
+    mem_copy(st + 0x1600000, buf + 32, n * 24);
+    mem_copy(st + 0xA00000, buf + 32 + n * 24, plen);
+    mem_copy(st + 0x1400000, buf + 32 + n * 24 + plen, rlen);
+    ss(st, 232, n); ss(st, 64, plen); ss(st, 80, rlen);
+}

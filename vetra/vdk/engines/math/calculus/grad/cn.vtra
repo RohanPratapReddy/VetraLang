@@ -1,0 +1,67 @@
+$lang: 6;
+# ============================================================================
+# cn
+# ============================================================================
+# Canonical name: the same normalisation the catalog was built with (alias, prefix, suffix, arc-forms, Bessel).
+$fn: grad_strip_prefix(n: str) -> str {
+    $var: str r <- n;
+    $for (p in ["math_", "std_", "np_", "gx_", "gs_", "math::", "std::", "numpy.", "np.", "scipy.", "torch.", "f."]) {
+        $if (r.starts_with(p)) { r <- r.slice(p.len(), r.len()); }
+    }
+    $ret r;
+}
+
+$fn: grad_strip_suffix(n: str) -> str {
+    $for (s in ["_f64", "_f32", "_f"]) {
+        $if (n.ends_with(s)) { $ret n.slice(0, n.len() - s.len()); }
+    }
+    $ret n;
+}
+
+$fn: grad_arc_form(n: str) -> str {
+    $if (n.starts_with("arc")) {
+        $var: str rest <- n.slice(3, n.len());
+        $for (t in ["sin", "cos", "tan", "sec", "csc", "cot", "sinh", "cosh", "tanh", "sech", "csch", "coth"]) {
+            $if (rest == t) { $ret "a" + t; }
+        }
+    }
+    $ret n;
+}
+
+$fn: grad_bessel_form(n: str) -> str {
+    $if (n.len() > 2 && n.slice(1, 2) == "_") {
+        $var: str h <- n.slice(0, 1);
+        $if (h == "j" || h == "y" || h == "i" || h == "k") { $ret "bessel" + h; }
+    }
+    $ret n;
+}
+
+$fn: grad_alias(n: str) -> str {
+    $if (n == "log" || n == "loge") { $ret "ln"; }
+    $if (n == "signum" || n == "sgn") { $ret "sign"; }
+    $if (n == "fabs" || n == "absolute") { $ret "abs"; }
+    $if (n == "power" || n == "powf") { $ret "pow"; }
+    $if (n == "sqrtf") { $ret "sqrt"; }
+    $if (n == "tgamma") { $ret "gamma"; }
+    $if (n == "loggamma") { $ret "lgamma"; }
+    $if (n == "digamma") { $ret "psi"; }
+    $if (n == "arcsinh") { $ret "asinh"; }
+    $if (n == "arccosh") { $ret "acosh"; }
+    $if (n == "arctanh") { $ret "atanh"; }
+    $if (n == "binomial") { $ret "binom"; }
+    $if (n == "erfcx") { $ret "erfc"; }
+    $ret n;
+}
+
+$fn: grad_canon(name: str) -> str {
+    $var: str n <- name.lower();
+    $while (n.ends_with("'")) { n <- n.slice(0, n.len() - 1); }
+    $if (n.starts_with("$")) { n <- n.slice(1, n.len()); }
+    n <- grad_strip_prefix(n);
+    n <- grad_strip_suffix(n);
+    n <- grad_arc_form(n);
+    n <- grad_bessel_form(n);
+    $ret grad_alias(n);
+}
+
+$export: $all;
