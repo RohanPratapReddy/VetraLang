@@ -357,7 +357,44 @@ $fn: declare_type(ptr cx, int64 kind) -> void {
         $var: int64 np2 <- parse_generic_params(cx, names);
         wr(ty_rec(cx, id), 96, 1); wr(ty_rec(cx, id), 104, names as int64); wr(ty_rec(cx, id), 112, np2);
         wr(ty_rec(cx, id), 64, rd(cx, L_START));
+        # a program that defines the same generic enum as the prelude (the standard library does) uses the prelude's type
+        $if (kind == TK_ENUM && rd(cx, P_PRELUDE) >= 0 && rd(cx, P_MOD) != rd(cx, P_PRELUDE)) {
+            $var: int64 pid <- ty_find_mod(cx, np, nl, rd(cx, P_PRELUDE));
+            $if (pid >= T_USER && rd(ty_rec(cx, pid), 0) == TK_ENUM && rd(ty_rec(cx, pid), 96) == 1) {
+                $if (body_hash(cx, rd(cx, P_MOD), rd(ty_rec(cx, id), 64)) == body_hash(cx, rd(cx, P_PRELUDE), rd(ty_rec(cx, pid), 64))) {
+                    wr(ty_rec(cx, id), 0, TK_ALIAS); wr(ty_rec(cx, id), 40, pid);
+                }
+            }
+        }
     }
+}
+
+# a hash of the tokens from the opening brace at pos in module m to its closing brace
+$fn: body_hash(ptr cx, int64 m, int64 pos) -> int64 {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: int64 home <- rd(cx, P_MOD);
+    mod_select(cx, m);
+    wr(cx, L_POS, pos); wr(cx, L_DEPTH, 0); wr(cx, L_LASTK, K_SEMI); wr(cx, L_LASTCONT, 0);
+    lex_next(cx);
+    $var: int64 h <- 1469598103934665603;
+    $var: int64 d <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (rd(cx, L_KIND) != K_SEMI) {
+            h <- (h ^ rd(cx, L_KIND)) * 1099511628211;
+            $var: ptr tp <- tok_ptr(cx);
+            $var: int64 tl <- tok_len(cx);
+            $var: int64 i <- 0;
+            $while (i < tl) { h <- (h ^ load_u8(tp + i)) * 1099511628211; i <- i + 1; }
+        }
+        $if (tok_is_op(cx, op1(123))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(125))) { d <- d - 1; $if (d <= 0) { $break; } }
+        lex_next(cx);
+    }
+    lex_restore(cx, sv);
+    mod_select(cx, home);
+    $ret h;
 }
 
 # ---- classes: "$cls : ($name <- "X"; $parent <- "Y") { ... }" or "$cls : X { ... }" ---------------------------------

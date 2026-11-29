@@ -7,7 +7,7 @@ $fn: panic(msg: ptr, len: int64) -> void {
     $sys_exit(101);
 }
 
-$enum: Option[T] { None, Some(T) }
+$enum: Option[T] { Some(T), None }
 
 $impl: Option[T] {
     $mtd: is_some() -> bool {
@@ -104,6 +104,38 @@ $impl: str {
     $mtd: len() -> uint64 { $ret $cslf.length; }
     $mtd: is_empty() -> bool { $ret $cslf.length == 0; }
     $mtd: as_ptr() -> ptr { $ret $cslf.data; }
+    $mtd: starts_with(p: str) -> bool {
+        $if (p.length > $cslf.length) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < p.length) { $if (load_u8($cslf.data + i) != load_u8(p.data + i)) { $ret false; } i <- i + 1; }
+        $ret true;
+    }
+    $mtd: ends_with(p: str) -> bool {
+        $if (p.length > $cslf.length) { $ret false; }
+        $var: uint64 off <- $cslf.length - p.length;
+        $var: uint64 i <- 0;
+        $while (i < p.length) { $if (load_u8($cslf.data + off + i) != load_u8(p.data + i)) { $ret false; } i <- i + 1; }
+        $ret true;
+    }
+    $mtd: find(p: str) -> int64 {
+        $if (p.length > $cslf.length) { $ret 0 - 1; }
+        $var: uint64 last <- $cslf.length - p.length;
+        $var: uint64 i <- 0;
+        $while (i <= last) {
+            $var: uint64 j <- 0;
+            $while (j < p.length && load_u8($cslf.data + i + j) == load_u8(p.data + j)) { j <- j + 1; }
+            $if (j == p.length) { $ret i as int64; }
+            i <- i + 1;
+        }
+        $ret 0 - 1;
+    }
+    $mtd: contains(p: str) -> bool { $ret $cslf.find(p) >= 0; }
+    $mtd: slice(from: uint64, to: uint64) -> str {
+        $if (from > to || to > $cslf.length) { panic("string slice out of bounds", 26); $unreachable; }
+        $var: str r;
+        r.data <- $cslf.data + from; r.length <- to - from; r.capacity <- 0; r.encoding <- $cslf.encoding;
+        $ret r;
+    }
     $mtd: byte_at(i: uint64) -> uint8 {
         $if (i >= $cslf.length) { panic("string index out of bounds", 26); $unreachable; }
         $ret load_u8($cslf.data + i);

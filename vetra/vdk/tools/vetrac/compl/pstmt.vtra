@@ -1399,11 +1399,20 @@ $fn: stmac_state_ref(ptr cx) -> bool {
     lex_next(cx);
     $ret ok == 1;
 }
+# a state written as a bare name ($state_x): it must be a struct
+$fn: stmac_state_name(ptr cx) -> bool {
+    $if (rd(cx, L_KIND) != K_DOLLAR && rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a state struct name"); sync_stmt(cx); $ret false; }
+    $var: int64 t <- ty_find_named(cx, tok_ptr(cx), tok_len(cx));
+    $var: int64 ok <- 1;
+    $if (t < T_USER || !ty_is_struct(cx, t)) { diag_emit(cx, E_UNKNOWN_TYPE, rd(cx, L_START), "a state must be a struct"); ok <- 0; }
+    lex_next(cx);
+    $ret ok == 1;
+}
 $fn: decl_stmac(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx); accept_op(cx, op1(58));
     $var: int64 named <- 0;
-    $if (rd(cx, L_KIND) == K_STR) { named <- 1; lex_next(cx); }
+    $if (rd(cx, L_KIND) == K_STR || rd(cx, L_KIND) == K_IDENT) { named <- 1; lex_next(cx); }
     $else $if (tok_is_op(cx, op1(40))) {
         lex_next(cx);
         $loop {
@@ -1429,6 +1438,29 @@ $fn: decl_stmac(ptr cx) -> void {
             stmac_state_ref(cx);
             have_init <- have_init + 1;
             skip_semis(cx);
+            $continue;
+        }
+        $if (at_word(cx, "$init")) {
+            lex_next(cx); accept_op(cx, op1(58));
+            stmac_state_name(cx);
+            have_init <- have_init + 1;
+            skip_semis(cx);
+            $continue;
+        }
+        $if (rd(cx, L_KIND) == K_DOLLAR && !at_word(cx, "$transition")) {
+            # $state_from -> $state_to : action ( ... ) ;
+            $var: int64 tat <- rd(cx, L_START);
+            $if (stmac_state_name(cx)) {
+                $if (!expect_op(cx, op2(45, 62), "->")) { sync_stmt(cx); $continue; }
+                stmac_state_name(cx);
+                $if (!expect_op(cx, op1(58), ":")) { sync_stmt(cx); $continue; }
+                $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "the action function"); sync_stmt(cx); $continue; }
+                $if (fn_find(cx, tok_ptr(cx), tok_len(cx)) < 0) { diag_emit(cx, E_UNKNOWN_NAME, rd(cx, L_START), "transition action"); }
+                lex_next(cx);
+                $if (tok_is_op(cx, op1(40))) { skip_group(cx); }
+                ntrans <- ntrans + 1;
+                skip_semis(cx);
+            }
             $continue;
         }
         $if (at_word(cx, "$transition")) {
