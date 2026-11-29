@@ -1,0 +1,247 @@
+# compl: expressions. Parsing, type checking, constant folding and lowering happen in one pass; no tree is built. The result of an
+# expression is left in the result slots: kind (0 constant, 1 register), type, value (the constant or the temporary), and a flag for
+# an integer literal above the int64 range.
+$const: int64 P_K <- 768;
+$const: int64 P_T <- 776;
+$const: int64 P_V <- 784;
+$const: int64 P_BIG <- 792;
+$const: int64 P_L_K <- 800;
+$const: int64 P_L_T <- 808;
+$const: int64 P_L_V <- 816;
+$const: int64 P_L_BIG <- 824;
+$const: int64 P_OPS <- 832;
+$const: int64 P_OPSP <- 840;
+$const: int64 P_CTX <- 848;
+$const: int64 P_DEV <- 856;
+$const: int64 P_FN <- 864;
+$const: int64 P_DEPTH <- 872;
+$const: int64 P_REACH <- 880;
+$const: int64 P_LOOPD <- 888;
+$const: int64 P_BRK <- 896;
+$const: int64 P_CNT <- 904;
+$const: int64 P_RETTY <- 912;
+$const: int64 P_NERR0 <- 920;
+
+$fn: p_set(ptr cx, int64 k, int64 t, int64 v) -> void { wr(cx, P_K, k); wr(cx, P_T, t); wr(cx, P_V, v); wr(cx, P_BIG, 0); }
+$fn: p_const(ptr cx, int64 t, int64 v) -> void { p_set(cx, 0, t, v); }
+$fn: p_err(ptr cx) -> void { p_set(cx, 0, T_ERR, 0); }
+$fn: p_off(ptr cx) -> int64 { $ret rd(cx, L_START); }
+$fn: p_fail(ptr cx, int64 code, ptr detail) -> void { diag_emit(cx, code, rd(cx, L_START), detail); p_err(cx); }
+
+# ---- token helpers --------------------------------------------------------------------------------
+$fn: accept_op(ptr cx, int64 v) -> bool {
+    $if (rd(cx, L_KIND) == K_OP && rd(cx, L_VAL) == v) { lex_next(cx); $ret true; }
+    $ret false;
+}
+$fn: expect_op(ptr cx, int64 v, ptr what) -> bool {
+    $if (accept_op(cx, v)) { $ret true; }
+    $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), what); } $else { diag_emit(cx, E_EXPECTED, rd(cx, L_START), what); }
+    $ret false;
+}
+$fn: accept_word(ptr cx, ptr lit) -> bool {
+    $if (rd(cx, L_KIND) == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), lit)) { lex_next(cx); $ret true; }
+    $ret false;
+}
+$fn: at_word(ptr cx, ptr lit) -> bool { $ret rd(cx, L_KIND) == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), lit); }
+$fn: skip_semis(ptr cx) -> void { $while (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); } }
+
+# parses a type name into a type id (T_ERR after a diagnostic)
+$fn: parse_type(ptr cx) -> int64 {
+    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type"); $ret T_ERR; }
+    $var: int64 t <- ty_lookup(tok_ptr(cx), tok_len(cx));
+    $if (t < 0) { diag_emit(cx, E_UNKNOWN_TYPE, rd(cx, L_START), 0); lex_next(cx); $ret T_ERR; }
+    lex_next(cx);
+    $ret t;
+}
+
+# ---- operand stack for left operands ---------------------------------------------------------------
+$fn: ps_push(ptr cx) -> void {
+    $var: int64 sp <- rd(cx, P_OPSP);
+    $var: ptr base <- rd(cx, P_OPS) as ptr;
+    wr(base, sp * 32, rd(cx, P_K)); wr(base, sp * 32 + 8, rd(cx, P_T)); wr(base, sp * 32 + 16, rd(cx, P_V)); wr(base, sp * 32 + 24, rd(cx, P_BIG));
+    wr(cx, P_OPSP, sp + 1);
+}
+$fn: ps_pop_left(ptr cx) -> void {
+    $var: int64 sp <- rd(cx, P_OPSP) - 1;
+    $var: ptr base <- rd(cx, P_OPS) as ptr;
+    wr(cx, P_L_K, rd(base, sp * 32)); wr(cx, P_L_T, rd(base, sp * 32 + 8)); wr(cx, P_L_V, rd(base, sp * 32 + 16)); wr(cx, P_L_BIG, rd(base, sp * 32 + 24));
+    wr(cx, P_OPSP, sp);
+}
+$fn: swap_lp(ptr cx) -> void {
+    $var: int64 i <- 0;
+    $while (i < 32) { $var: int64 a <- rd(cx, P_K + i); wr(cx, P_K + i, rd(cx, P_L_K + i)); wr(cx, P_L_K + i, a); i <- i + 8; }
+}
+
+# ---- materialising and converting -------------------------------------------------------------------
+# makes the current result a register; an untyped integer literal becomes int64 (uint64 when above the int64 range)
+$fn: mat(ptr cx) -> int64 {
+    $if (rd(cx, P_K) == 1) { $ret rd(cx, P_V); }
+    $if (rd(cx, P_CTX) == 1) { diag_emit(cx, E_BAD_OPERAND, rd(cx, L_START), "not a constant expression"); p_err(cx); $ret 0; }
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ILIT) { t <- T_I64; $if (rd(cx, P_BIG) == 1) { t <- T_U64; } }
+    $if (t == T_ERR) { $ret 0; }
+    $var: int64 d <- vir_def(cx, VO_CONST | ((t) <&s 8), t, 0, 0, rd(cx, P_V));
+    p_set(cx, 1, t, d);
+    $ret d;
+}
+
+$fn: lossless(int64 from, int64 to) -> bool {
+    $if (!ty_is_int(from) || !ty_is_int(to)) { $ret false; }
+    $if (ty_is_signed(from) == ty_is_signed(to) && ty_bits(from) <= ty_bits(to)) { $ret true; }
+    $if (ty_is_unsigned(from) && ty_is_signed(to) && ty_bits(to) > ty_bits(from)) { $ret true; }
+    $ret false;
+}
+
+# implicit conversion of the current result to type want; false after a diagnostic
+$fn: coerce(ptr cx, int64 want) -> bool {
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR || want == T_ERR) { p_err(cx); $ret true; }
+    $if (t == want) { $ret true; }
+    $if (t == T_ILIT) {
+        $if (ty_is_float(want)) { p_fail(cx, E_UNSUPPORTED, "floating point"); $ret false; }
+        $if (want == T_PTR) {
+            $if (rd(cx, P_V) != 0) { p_fail(cx, E_TYPE_MISMATCH, "only 0 converts to a pointer"); $ret false; }
+            wr(cx, P_T, T_PTR); $ret true;
+        }
+        $if (want == T_BOOL) { p_fail(cx, E_TYPE_MISMATCH, "an integer is not a bool"); $ret false; }
+        $if (ty_is_int(want)) {
+            $if (!ty_fits(want, rd(cx, P_V), rd(cx, P_BIG))) { p_fail(cx, E_CONST_RANGE, ty_name(want)); $ret false; }
+            wr(cx, P_T, want); wr(cx, P_BIG, 0); $ret true;
+        }
+        p_fail(cx, E_TYPE_MISMATCH, ty_name(want)); $ret false;
+    }
+    $if (lossless(t, want)) {
+        $if (rd(cx, P_K) == 0) { wr(cx, P_V, ty_normalize(want, rd(cx, P_V))); wr(cx, P_T, want); $ret true; }
+        $var: int64 d <- vir_def(cx, VO_CAST | ((want) <&s 8), want, rd(cx, P_V), 0, t);
+        p_set(cx, 1, want, d); $ret true;
+    }
+    $if (ty_is_int(t) && ty_is_int(want)) { p_fail(cx, E_NARROWING, ty_name(want)); $ret false; }
+    p_fail(cx, E_TYPE_MISMATCH, ty_name(want));
+    $ret false;
+}
+
+# explicit conversion (as)
+$fn: cast_to(ptr cx, int64 to) -> bool {
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR || to == T_ERR) { p_err(cx); $ret true; }
+    $var: int64 ok <- 0;
+    $if ((ty_is_int(t) || t == T_BOOL || t == T_ILIT) && (ty_is_int(to) || to == T_PTR)) { ok <- 1; }
+    $if (t == T_PTR && (ty_is_int(to) || to == T_PTR)) { ok <- 1; }
+    $if (ok == 0) { p_fail(cx, E_TYPE_MISMATCH, "no such conversion"); $ret false; }
+    $if ((t == T_PTR && ty_bits(to) != 64) || (to == T_PTR && t != T_PTR && t != T_ILIT && ty_bits(t) != 64 && t != T_BOOL)) {
+        p_fail(cx, E_TYPE_MISMATCH, "pointers convert only to and from 64-bit integers"); $ret false;
+    }
+    $if (t == T_ILIT && to == T_PTR && rd(cx, P_K) == 0) { wr(cx, P_T, T_PTR); wr(cx, P_BIG, 0); $ret true; }
+    $if (rd(cx, P_K) == 0) {
+        wr(cx, P_V, ty_normalize(to, rd(cx, P_V))); wr(cx, P_T, to); wr(cx, P_BIG, 0); $ret true;
+    }
+    $if (t == to) { $ret true; }
+    $var: int64 d <- vir_def(cx, VO_CAST | ((to) <&s 8), to, rd(cx, P_V), 0, t);
+    p_set(cx, 1, to, d);
+    $ret true;
+}
+
+# ---- constant folding -------------------------------------------------------------------------------
+# folds a binary operation on constants of type t (T_ILIT folds as int64; a big literal folds as uint64). Writes the result into the
+# result slots. Overflow is an error when the profile traps and wraps otherwise.
+$fn: fold(ptr cx, int64 op, int64 t) -> void {
+    $var: int64 a <- rd(cx, P_L_V);
+    $var: int64 b <- rd(cx, P_V);
+    $var: int64 big <- rd(cx, P_L_BIG) | rd(cx, P_BIG);
+    $var: int64 uns <- 0;
+    $if (ty_is_unsigned(t) || t == T_PTR || big == 1) { uns <- 1; }
+    $var: int64 r <- 0;
+    $var: int64 ovf <- 0;
+    $var: int64 rt <- t;
+    $if (op >= VO_EQ && op <= VO_GE) {
+        $var: int64 c <- 0;
+        $if (op == VO_EQ) { $if (a == b) { c <- 1; } }
+        $else $if (op == VO_NE) { $if (a != b) { c <- 1; } }
+        $else $if (uns == 1) {
+            $var: uint64 ua <- a as uint64;
+            $var: uint64 ub <- b as uint64;
+            $if (op == VO_LT) { $if (ua < ub) { c <- 1; } }
+            $else $if (op == VO_LE) { $if (ua <= ub) { c <- 1; } }
+            $else $if (op == VO_GT) { $if (ua > ub) { c <- 1; } }
+            $else { $if (ua >= ub) { c <- 1; } }
+        } $else {
+            $if (op == VO_LT) { $if (a < b) { c <- 1; } }
+            $else $if (op == VO_LE) { $if (a <= b) { c <- 1; } }
+            $else $if (op == VO_GT) { $if (a > b) { c <- 1; } }
+            $else { $if (a >= b) { c <- 1; } }
+        }
+        p_const(cx, T_BOOL, c); $ret;
+    }
+    $if (op == VO_ADD || op == VO_SUB || op == VO_MUL) {
+        $if (uns == 1) {
+            $var: uint64 ua <- a as uint64;
+            $var: uint64 ub <- b as uint64;
+            $var: uint64 ur <- 0;
+            $if (op == VO_ADD) { ur <- ua + ub; $if (ur < ua) { ovf <- 1; } }
+            $else $if (op == VO_SUB) { ur <- ua - ub; $if (ua < ub) { ovf <- 1; } }
+            $else { ur <- ua * ub; $if (ua != 0 && ur / ua != ub) { ovf <- 1; } }
+            r <- ur as int64;
+            $if (t == T_ILIT && ur > 0x7FFFFFFFFFFFFFFF) { big <- 1; } $else { big <- 0; }
+        } $else {
+            $if (op == VO_ADD) { r <- a + b; $if ((b > 0 && r < a) || (b < 0 && r > a)) { ovf <- 1; } }
+            $else $if (op == VO_SUB) { r <- a - b; $if ((b > 0 && r > a) || (b < 0 && r < a)) { ovf <- 1; } }
+            $else {
+                r <- a * b;
+                $if (a != 0 && ((r / a != b) || (a == -1 && b == -9223372036854775807 - 1))) { ovf <- 1; }
+            }
+            big <- 0;
+        }
+        $if (t != T_ILIT && ovf == 0 && !ty_fits(t, r, uns)) { ovf <- 1; }
+        $if (t != T_ILIT && ty_is_unsigned(t) && ty_bits(t) < 64 && (r as uint64) > 0xFFFFFFFF) { ovf <- 1; }
+        $if (ovf == 1) {
+            $if (rd(cx, P_DEV) == 1) { p_fail(cx, E_CONST_RANGE, "constant overflow"); $ret; }
+            r <- ty_normalize(t, r);
+        }
+        $if (t == T_ILIT) { p_set(cx, 0, T_ILIT, r); wr(cx, P_BIG, big); } $else { p_const(cx, t, r); }
+        $ret;
+    }
+    $if (op == VO_DIV || op == VO_REM || op == VO_FDIV) {
+        $if (b == 0) { p_fail(cx, E_DIV_ZERO_CONST, 0); $ret; }
+        $if (uns == 1) {
+            $var: uint64 ua <- a as uint64;
+            $var: uint64 ub <- b as uint64;
+            $if (op == VO_REM) { r <- (ua % ub) as int64; } $else { r <- (ua / ub) as int64; }
+        } $else {
+            $if (b == -1 && a == -9223372036854775807 - 1) { p_fail(cx, E_CONST_RANGE, "constant overflow"); $ret; }
+            $var: int64 q <- a / b;
+            $var: int64 m <- a % b;
+            $if (op == VO_DIV) { r <- q; }
+            $else $if (op == VO_FDIV) { r <- q; $if (m != 0 && ((m < 0) != (b < 0))) { r <- q - 1; } }
+            $else { r <- m; $if (m != 0 && ((m < 0) != (b < 0))) { r <- m + b; } }
+        }
+        $if (t == T_ILIT && uns == 1 && (r as uint64) > 0x7FFFFFFFFFFFFFFF) { big <- 1; } $else { big <- 0; }
+        $if (t == T_ILIT) { p_set(cx, 0, T_ILIT, r); wr(cx, P_BIG, big); } $else { p_const(cx, t, ty_normalize(t, r)); }
+        $ret;
+    }
+    $if (op == VO_AND) { r <- a & b; } $else $if (op == VO_OR) { r <- a | b; } $else $if (op == VO_XOR) { r <- a ^ b; }
+    $else {
+        # shifts and rotates: the count is in b, the value in a, the width bits
+        $var: int64 bits <- ty_bits(t);
+        $if (t == T_ILIT) { bits <- 64; }
+        $var: int64 n <- b;
+        $if (n < 0) { p_fail(cx, E_CONST_RANGE, "negative shift count"); $ret; }
+        $if (op == VO_SHL) { $if (n >= bits) { r <- 0; } $else { r <- a <&s n; } }
+        $else $if (op == VO_SHR) {
+            $if (uns == 1 || ty_is_unsigned(t)) {
+                $if (n >= bits) { r <- 0; } $else { r <- ((a & ty_mask(bits)) as uint64 >&s n) as int64; }
+            } $else {
+                $if (n >= bits) { n <- bits - 1; }
+                r <- a >&s n;
+            }
+        } $else {
+            $var: int64 k <- n % bits;
+            $var: int64 m <- ty_mask(bits);
+            $var: int64 x <- a & m;
+            $if (k == 0) { r <- x; }
+            $else $if (op == VO_ROL) { r <- ((x <&s k) | ((x as uint64 >&s (bits - k)) as int64)) & m; }
+            $else { r <- (((x as uint64 >&s k) as int64) | (x <&s (bits - k))) & m; }
+        }
+    }
+    $if (t == T_ILIT) { p_set(cx, 0, T_ILIT, r); } $else { p_const(cx, t, ty_normalize(t, r)); }
+}
+$fn: ty_mask(int64 bits) -> int64 { $if (bits >= 64) { $ret -1; } $ret (1 <&s bits) - 1; }

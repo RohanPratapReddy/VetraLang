@@ -1,0 +1,464 @@
+# compl: statements, functions and the top level. Each function is lowered to VIR as it is parsed, verified, handed to the back end and
+# dropped; no function body outlives its own compilation.
+$const: int64 P_BRKUSED <- 928;
+$const: int64 P_NPARAM <- 944;
+$const: int64 P_PTYPES <- 952;
+$const: int64 P_PNAMES <- 960;
+$const: int64 P_FNERR <- 968;
+$const: int64 MAX_LOOPS <- 64;
+$const: int64 E_MAIN_SIG <- 11307;
+
+$fn: sync_stmt(ptr cx) -> void {
+    $loop {
+        $var: int64 k <- rd(cx, L_KIND);
+        $if (k == K_EOF || k == K_SEMI) { $break; }
+        $if (k == K_OP && rd(cx, L_VAL) == op1(125)) { $break; }
+        lex_next(cx);
+    }
+}
+$fn: end_stmt(ptr cx) -> void {
+    $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); $ret; }
+    $if (tok_is_op(cx, op1(125)) || rd(cx, L_KIND) == K_EOF) { $ret; }
+    diag_emit(cx, E_EXPECTED, rd(cx, L_START), ";");
+    sync_stmt(cx);
+    $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); }
+}
+
+# one more nesting level; the limit protects the compiler's own stack
+$fn: parse_block(ptr cx) -> void {
+    skip_semis(cx);
+    $if (!expect_op(cx, op1(123), "{")) { sync_stmt(cx); $ret; }
+    $var: int64 d <- rd(cx, P_DEPTH) + 1;
+    $if (d > 200) { diag_emit(cx, E_NESTING, rd(cx, L_START), 0); $sys_exit(1); }
+    wr(cx, P_DEPTH, d);
+    $loop {
+        skip_semis(cx);
+        $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+        $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
+        parse_stmt(cx);
+    }
+    loc_pop_to(cx, d - 1);
+    wr(cx, P_DEPTH, d - 1);
+}
+
+$fn: cond_expr(ptr cx) -> int64 {
+    # "( expr )" as a bool register; returns the register or 0 after an error
+    expect_op(cx, op1(40), "(");
+    parse_expr(cx);
+    expect_op(cx, op1(41), ")");
+    $if (rd(cx, P_T) == T_ERR) { $ret 0; }
+    $if (!coerce(cx, T_BOOL)) { $ret 0; }
+    $ret mat(cx);
+}
+
+$fn: loop_push(ptr cx, int64 brk, int64 cnt) -> void {
+    $var: int64 d <- rd(cx, P_LOOPD);
+    $if (d >= MAX_LOOPS) { diag_emit(cx, E_NESTING, rd(cx, L_START), "loops"); $sys_exit(1); }
+    wr(rd(cx, P_BRK) as ptr, d * 8, brk); wr(rd(cx, P_CNT) as ptr, d * 8, cnt); wr(rd(cx, P_BRKUSED) as ptr, d * 8, 0);
+    wr(cx, P_LOOPD, d + 1);
+}
+$fn: loop_pop(ptr cx) -> int64 {
+    # returns 1 if a break targeted this loop
+    $var: int64 d <- rd(cx, P_LOOPD) - 1;
+    wr(cx, P_LOOPD, d);
+    $ret rd(rd(cx, P_BRKUSED) as ptr, d * 8);
+}
+
+$fn: stmt_if(ptr cx) -> void {
+    $var: int64 c <- cond_expr(cx);
+    $var: int64 lelse <- vir_new_label(cx);
+    $if (c != 0) { vir_emit(cx, VO_BRZ | ((T_BOOL) <&s 8), 0, c, 0, lelse); }
+    wr(cx, P_REACH, 1);
+    parse_block(cx);
+    $var: int64 rt <- rd(cx, P_REACH);
+    # look past line breaks for $else
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    skip_semis(cx);
+    $if (at_word(cx, "$else")) {
+        lex_next(cx);
+        $var: int64 lend <- vir_new_label(cx);
+        $if (rt == 1) { vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lend); }
+        vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lelse);
+        wr(cx, P_REACH, 1);
+        $if (at_word(cx, "$if")) { lex_next(cx); stmt_if(cx); } $else { parse_block(cx); }
+        $var: int64 re <- rd(cx, P_REACH);
+        vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lend);
+        $if (rt == 1 || re == 1) { wr(cx, P_REACH, 1); } $else { wr(cx, P_REACH, 0); }
+    } $else {
+        lex_restore(cx, sv);
+        vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lelse);
+        wr(cx, P_REACH, 1);
+    }
+}
+
+$fn: stmt_while(ptr cx) -> void {
+    $var: int64 lhead <- vir_new_label(cx);
+    $var: int64 lexit <- vir_new_label(cx);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lhead);
+    expect_op(cx, op1(40), "(");
+    parse_expr(cx);
+    expect_op(cx, op1(41), ")");
+    $var: int64 forever <- 0;
+    $if (rd(cx, P_T) != T_ERR && coerce(cx, T_BOOL)) {
+        $if (rd(cx, P_K) == 0 && rd(cx, P_V) == 1) { forever <- 1; }
+        $else {
+            $var: int64 c <- mat(cx);
+            vir_emit(cx, VO_BRZ | ((T_BOOL) <&s 8), 0, c, 0, lexit);
+        }
+    }
+    loop_push(cx, lexit, lhead);
+    wr(cx, P_REACH, 1);
+    parse_block(cx);
+    $if (rd(cx, P_REACH) == 1) { vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lhead); }
+    $var: int64 used <- loop_pop(cx);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lexit);
+    $if (forever == 1 && used == 0) { wr(cx, P_REACH, 0); } $else { wr(cx, P_REACH, 1); }
+}
+
+$fn: stmt_loop(ptr cx) -> void {
+    $var: int64 lhead <- vir_new_label(cx);
+    $var: int64 lexit <- vir_new_label(cx);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lhead);
+    loop_push(cx, lexit, lhead);
+    wr(cx, P_REACH, 1);
+    parse_block(cx);
+    $if (rd(cx, P_REACH) == 1) { vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lhead); }
+    $var: int64 used <- loop_pop(cx);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lexit);
+    $if (used == 1) { wr(cx, P_REACH, 1); } $else { wr(cx, P_REACH, 0); }
+}
+
+$fn: stmt_jump(ptr cx, int64 is_break) -> void {
+    $var: int64 d <- rd(cx, P_LOOPD);
+    $if (d == 0) { diag_emit(cx, E_LOOP_OUTSIDE, rd(cx, L_START), 0); lex_next(cx); end_stmt(cx); $ret; }
+    lex_next(cx);
+    $if (is_break == 1) {
+        vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, rd(rd(cx, P_BRK) as ptr, (d - 1) * 8));
+        wr(rd(cx, P_BRKUSED) as ptr, (d - 1) * 8, 1);
+    } $else { vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, rd(rd(cx, P_CNT) as ptr, (d - 1) * 8)); }
+    wr(cx, P_REACH, 0);
+    end_stmt(cx);
+}
+
+$fn: stmt_ret(ptr cx) -> void {
+    $var: int64 rty <- rd(cx, P_RETTY);
+    lex_next(cx);
+    $if (rd(cx, L_KIND) == K_SEMI || tok_is_op(cx, op1(125))) {
+        $if (rty != T_VOID) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "missing return value"); }
+        $else { vir_emit(cx, VO_RET | ((0) <&s 8), 0, 0, 0, 0); }
+    } $else {
+        parse_expr(cx);
+        $if (rty == T_VOID) { $if (rd(cx, P_T) != T_ERR) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "a void function returns a value"); } }
+        $else $if (rd(cx, P_T) != T_ERR && coerce(cx, rty)) {
+            $var: int64 v <- mat(cx);
+            $if (rd(cx, P_T) != T_ERR) { vir_emit(cx, VO_RET | ((rty) <&s 8), 0, v, 0, 0); }
+        }
+    }
+    wr(cx, P_REACH, 0);
+    end_stmt(cx);
+}
+
+$fn: stmt_decl(ptr cx, int64 is_const) -> void {
+    lex_next(cx);
+    accept_op(cx, op1(58));
+    $var: int64 ty <- parse_type(cx);
+    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variable name"); sync_stmt(cx); end_stmt(cx); $ret; }
+    $var: ptr np <- tok_ptr(cx);
+    $var: int64 nl <- tok_len(cx);
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $if (ty == T_VOID || ty == T_NEVER) { diag_emit(cx, E_TYPE_MISMATCH, at, "a variable cannot be void"); ty <- T_ERR; }
+    $var: int64 val <- 0;
+    $if (accept_op(cx, op2(60, 45))) {
+        parse_expr(cx);
+        $if (ty != T_ERR && rd(cx, P_T) != T_ERR && coerce(cx, ty)) { val <- mat(cx); }
+    } $else {
+        $if (is_const == 1) { diag_emit(cx, E_EXPECTED, at, "an initial value for a constant"); }
+        $if (ty != T_ERR) {
+            $var: int64 zt <- ty;
+            val <- vir_def(cx, VO_CONST | ((zt) <&s 8), zt, 0, 0, 0);
+        }
+    }
+    $var: int64 prev <- loc_find(cx, np, nl);
+    $if (prev >= 0 && rd(loc_rec(cx, prev), 40) == rd(cx, P_DEPTH)) { diag_emit(cx, E_DUPLICATE, at, 0); }
+    $var: int64 slot <- vir_new_slot(cx, ty);
+    $var: int64 li <- loc_add(cx, np, nl, ty, is_const, rd(cx, P_DEPTH));
+    $if (li < 0 || slot < 0) { diag_emit(cx, E_TOO_MANY_LOCALS, at, 0); }
+    $else {
+        wr(loc_rec(cx, li), 24, slot);
+        $if (val != 0 && ty != T_ERR) { vir_emit(cx, VO_STLOC | ((ty) <&s 8), 0, val, 0, slot); }
+    }
+    end_stmt(cx);
+}
+
+$fn: stmt_assign(ptr cx, ptr np, int64 nl, int64 at) -> void {
+    # the "<-" is the current token
+    lex_next(cx);
+    $var: int64 li <- loc_find(cx, np, nl);
+    $if (li < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, 0); parse_expr(cx); end_stmt(cx); $ret; }
+    $var: ptr lr <- loc_rec(cx, li);
+    $if (rd(lr, 32) == 1) { diag_emit(cx, E_CONST_ASSIGN, at, 0); }
+    parse_expr(cx);
+    $var: int64 ty <- rd(lr, 16);
+    $if (ty != T_ERR && rd(cx, P_T) != T_ERR && coerce(cx, ty)) {
+        $var: int64 v <- mat(cx);
+        $if (rd(cx, P_T) != T_ERR) { vir_emit(cx, VO_STLOC | ((ty) <&s 8), 0, v, 0, rd(lr, 24)); }
+    }
+    end_stmt(cx);
+}
+
+$fn: stmt_match(ptr cx) -> void {
+    expect_op(cx, op1(40), "(");
+    parse_expr(cx);
+    expect_op(cx, op1(41), ")");
+    $var: int64 st <- rd(cx, P_T);
+    $var: int64 ok <- 1;
+    $if (st == T_ERR) { ok <- 0; }
+    $if (ok == 1 && st == T_ILIT) { coerce(cx, T_I64); st <- T_I64; }
+    $if (ok == 1 && !(ty_is_int(st) || st == T_BOOL)) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "match needs an integer or bool"); ok <- 0; }
+    $var: int64 slot <- 0 - 1;
+    $if (ok == 1) {
+        $var: int64 sv <- mat(cx);
+        slot <- vir_new_slot(cx, st);
+        vir_emit(cx, VO_STLOC | ((st) <&s 8), 0, sv, 0, slot);
+    }
+    skip_semis(cx);
+    expect_op(cx, op1(123), "{");
+    $var: int64 lend <- vir_new_label(cx);
+    $var: int64 any <- 0;
+    $var: int64 has_default <- 0;
+    $loop {
+        skip_semis(cx);
+        $if (tok_is_op(cx, op1(125)) || rd(cx, L_KIND) == K_EOF) { $break; }
+        wr(cx, P_REACH, 1);
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "_")) {
+            lex_next(cx);
+            expect_op(cx, op2(61, 62), "=>");
+            parse_block(cx);
+            $if (rd(cx, P_REACH) == 1) { any <- 1; }
+            has_default <- 1;
+            accept_op(cx, op1(44));
+            skip_semis(cx);
+            $break;
+        }
+        $var: int64 lbody <- vir_new_label(cx);
+        $var: int64 lnext <- vir_new_label(cx);
+        $loop {
+            parse_binary(cx, 7);
+            $var: int64 pat_ok <- 1;
+            $if (rd(cx, P_T) == T_ERR) { pat_ok <- 0; }
+            $if (pat_ok == 1 && rd(cx, P_K) != 0) { diag_emit(cx, E_BAD_OPERAND, rd(cx, L_START), "a match pattern must be constant"); pat_ok <- 0; }
+            $if (pat_ok == 1 && ok == 1 && coerce(cx, st)) {
+                $var: int64 pc <- mat(cx);
+                $var: int64 cur <- vir_def(cx, VO_LDLOC | ((st) <&s 8), st, 0, 0, slot);
+                $var: int64 eq <- vir_def(cx, VO_EQ | ((st) <&s 8), T_BOOL, cur, pc, 0);
+                $if (tok_is_op(cx, op1(124))) { vir_emit(cx, VO_BRNZ | ((T_BOOL) <&s 8), 0, eq, 0, lbody); } $else { vir_emit(cx, VO_BRZ | ((T_BOOL) <&s 8), 0, eq, 0, lnext); }
+            }
+            $if (!accept_op(cx, op1(124))) { $break; }
+        }
+        vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lbody);
+        expect_op(cx, op2(61, 62), "=>");
+        wr(cx, P_REACH, 1);
+        parse_block(cx);
+        $if (rd(cx, P_REACH) == 1) { any <- 1; vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lend); }
+        vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lnext);
+        accept_op(cx, op1(44));
+    }
+    expect_op(cx, op1(125), "}");
+    $if (has_default == 0) { any <- 1; }
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lend);
+    wr(cx, P_REACH, any);
+}
+
+$fn: parse_stmt(ptr cx) -> void {
+    $var: int64 k <- rd(cx, L_KIND);
+    $var: int64 at <- rd(cx, L_START);
+    wr(cx, V_SRCOFF, at);
+    $if (k == K_SEMI) { lex_next(cx); $ret; }
+    $if (k == K_OP && rd(cx, L_VAL) == op1(123)) { parse_block(cx); $ret; }
+    $if (k == K_DOLLAR) {
+        $var: ptr p <- tok_ptr(cx);
+        $var: int64 n <- tok_len(cx);
+        $if (name_is(p, n, "$var")) { stmt_decl(cx, 0); $ret; }
+        $if (name_is(p, n, "$const")) { stmt_decl(cx, 1); $ret; }
+        $if (name_is(p, n, "$ret")) { stmt_ret(cx); $ret; }
+        $if (name_is(p, n, "$if")) { lex_next(cx); stmt_if(cx); $ret; }
+        $if (name_is(p, n, "$while")) { lex_next(cx); stmt_while(cx); $ret; }
+        $if (name_is(p, n, "$loop")) { lex_next(cx); stmt_loop(cx); $ret; }
+        $if (name_is(p, n, "$match")) { lex_next(cx); accept_op(cx, op1(58)); stmt_match(cx); $ret; }
+        $if (name_is(p, n, "$break")) { stmt_jump(cx, 1); $ret; }
+        $if (name_is(p, n, "$continue")) { stmt_jump(cx, 0); $ret; }
+        $if (intrinsic_kind(p, n) != 0) { parse_expr(cx); end_stmt(cx); $ret; }
+        diag_emit(cx, E_BAD_STATEMENT, at, "unknown $word");
+        sync_stmt(cx); end_stmt(cx); $ret;
+    }
+    $if (k == K_IDENT) {
+        $var: ptr np <- tok_ptr(cx);
+        $var: int64 nl <- tok_len(cx);
+        $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, sv);
+        lex_next(cx);
+        $if (tok_is_op(cx, op2(60, 45))) { stmt_assign(cx, np, nl, at); $ret; }
+        $if ((name_is(np, nl, "ret") || name_is(np, nl, "yld") || name_is(np, nl, "yield")) && !tok_is_op(cx, op1(40))) {
+            diag_emit(cx, E_BARE_RETURN, at, 0); sync_stmt(cx); end_stmt(cx); $ret;
+        }
+        lex_restore(cx, sv);
+    }
+    parse_expr(cx);
+    $if (rd(cx, P_T) == T_ERR) { sync_stmt(cx); }
+    end_stmt(cx);
+}
+
+# ---- functions ---------------------------------------------------------------------------------------
+# parses "name ( Type p, ... ) [-> Type]" after $fn : ; fills P_PTYPES/P_PNAMES and returns the function index (-1 on a bad signature)
+$fn: parse_signature(ptr cx, int64 register) -> int64 {
+    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a function name"); $ret 0 - 1; }
+    $var: ptr np <- tok_ptr(cx);
+    $var: int64 nl <- tok_len(cx);
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $var: ptr types <- rd(cx, P_PTYPES) as ptr;
+    $var: ptr names <- rd(cx, P_PNAMES) as ptr;
+    $var: int64 n <- 0;
+    expect_op(cx, op1(40), "(");
+    $if (!tok_is_op(cx, op1(41))) {
+        $loop {
+            $var: int64 ty <- parse_type(cx);
+            $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a parameter name"); $break; }
+            $if (n >= 6) { diag_emit(cx, E_TOO_MANY_PARAMS, rd(cx, L_START), 0); }
+            $else {
+                wr(types, n * 8, ty); wr(names, n * 16, tok_ptr(cx) as int64); wr(names, n * 16 + 8, tok_len(cx));
+                n <- n + 1;
+            }
+            lex_next(cx);
+            $if (!accept_op(cx, op1(44))) { $break; }
+        }
+    }
+    expect_op(cx, op1(41), ")");
+    $var: int64 rty <- T_VOID;
+    $if (accept_op(cx, op2(45, 62))) { rty <- parse_type(cx); }
+    wr(cx, P_NPARAM, n);
+    $var: int64 fi <- fn_find(cx, np, nl);
+    $if (register == 1) {
+        $if (fi >= 0) { $ret fi; }
+        fi <- fn_add(cx, np, nl, at);
+        $var: ptr fr <- fn_rec(cx, fi);
+        wr(fr, 16, rty); wr(fr, 24, n);
+        $var: int64 k <- 0;
+        $while (k < n) { wr(fr, 56 + k * 8, rd(types, k * 8)); k <- k + 1; }
+        $ret fi;
+    }
+    $if (fi < 0) { fi <- fn_add(cx, np, nl, at); }
+    $ret fi;
+}
+
+$fn: skip_body(ptr cx) -> void {
+    # skips a braced block (used by the pre-scan)
+    $var: int64 depth <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(125))) { depth <- depth - 1; $if (depth <= 0) { lex_next(cx); $break; } }
+        lex_next(cx);
+    }
+}
+
+$fn: parse_function(ptr cx) -> void {
+    # the current token is the name (after "$fn :")
+    $var: int64 err0 <- rd(cx, C_ERRORS);
+    $var: int64 fi <- parse_signature(cx, 0);
+    $if (fi < 0) { sync_stmt(cx); $ret; }
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 np <- rd(cx, P_NPARAM);
+    $if (rd(fr, 32) == 2) { diag_emit(cx, E_DUPLICATE, rd(fr, 104), "function"); }
+    wr(fr, 32, 2);
+    $var: int64 mark <- vir_begin(cx, fi);
+    wr(cx, P_FN, fi); wr(cx, P_RETTY, rd(fr, 16)); wr(cx, P_DEPTH, 0); wr(cx, P_LOOPD, 0); wr(cx, P_REACH, 1);
+    wr(cx, Y_LOC_COUNT, 0); wr(cx, P_OPSP, 0);
+    $var: ptr types <- rd(cx, P_PTYPES) as ptr;
+    $var: ptr names <- rd(cx, P_PNAMES) as ptr;
+    $var: int64 k <- 0;
+    $while (k < np) {
+        $var: int64 slot <- vir_new_slot(cx, rd(types, k * 8));
+        $var: int64 li <- loc_add(cx, rd(names, k * 16) as ptr, rd(names, k * 16 + 8), rd(types, k * 8), 0, 0);
+        wr(loc_rec(cx, li), 24, slot);
+        k <- k + 1;
+    }
+    skip_semis(cx);
+    $var: int64 body_at <- rd(cx, L_START);
+    parse_block(cx);
+    $var: int64 end_at <- rd(cx, V_SRCOFF);
+    wr(cx, V_SRCOFF, body_at);
+    $if (rd(cx, P_REACH) == 1) {
+        $if (rd(fr, 16) == T_VOID) { vir_emit(cx, VO_RET | ((0) <&s 8), 0, 0, 0, 0); }
+        $else {
+            $if (rd(fr, 16) != T_ERR) { diag_emit(cx, E_MISSING_RETURN, body_at, 0); }
+            vir_emit(cx, VO_TRAP | ((0) <&s 8), 0, 0, 0, TRAP_UNREACHABLE);
+        }
+    }
+    $if (rd(cx, C_ERRORS) == err0) {
+        $if (vir_verify(cx, fi) == 0) { x86_gen_function(cx, fi); }
+    }
+    vir_end(cx, mark);
+}
+
+$fn: parse_top_const(ptr cx) -> void {
+    # after $const : Type NAME <- constant ;
+    $var: int64 ty <- parse_type(cx);
+    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a constant name"); sync_stmt(cx); end_stmt(cx); $ret; }
+    $var: ptr np <- tok_ptr(cx);
+    $var: int64 nl <- tok_len(cx);
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $if (!expect_op(cx, op2(60, 45), "<-")) { sync_stmt(cx); end_stmt(cx); $ret; }
+    wr(cx, P_CTX, 1);
+    parse_expr(cx);
+    $if (ty != T_ERR && rd(cx, P_T) != T_ERR && coerce(cx, ty) && rd(cx, P_K) == 0) {
+        $if (const_find(cx, np, nl) < 0) { const_add(cx, np, nl, ty, rd(cx, P_V), 0); }
+    }
+    wr(cx, P_CTX, 0);
+    end_stmt(cx);
+}
+
+# first pass over the file: function signatures and constants, so that bodies may call functions and use constants defined later
+$fn: prescan(ptr cx) -> void {
+    wr(cx, C_QUIET, 1);
+    lex_init(cx); lex_next(cx);
+    $var: int64 depth <- 0;
+    $loop {
+        $var: int64 k <- rd(cx, L_KIND);
+        $if (k == K_EOF) { $break; }
+        $if (depth == 0 && at_word(cx, "$fn")) {
+            lex_next(cx); accept_op(cx, op1(58));
+            parse_signature(cx, 1);
+            skip_semis(cx);
+            $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
+            $continue;
+        }
+        $if (depth == 0 && at_word(cx, "$const")) {
+            lex_next(cx); accept_op(cx, op1(58));
+            parse_top_const(cx);
+            $continue;
+        }
+        $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(125)) && depth > 0) { depth <- depth - 1; }
+        lex_next(cx);
+    }
+    wr(cx, C_QUIET, 0);
+}
+
+$fn: parse_top_level(ptr cx) -> void {
+    lex_init(cx); lex_next(cx);
+    $loop {
+        skip_semis(cx);
+        $var: int64 k <- rd(cx, L_KIND);
+        $if (k == K_EOF) { $break; }
+        $if (at_word(cx, "$fn")) { lex_next(cx); accept_op(cx, op1(58)); parse_function(cx); $continue; }
+        $if (at_word(cx, "$const")) { lex_next(cx); accept_op(cx, op1(58)); parse_top_const(cx); $continue; }
+        $if (at_word(cx, "$lang")) { lex_next(cx); accept_op(cx, op1(58)); lex_next(cx); end_stmt(cx); $continue; }
+        $if (at_word(cx, "$import")) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "$import in this stage"); sync_stmt(cx); end_stmt(cx); $continue; }
+        diag_emit(cx, E_UNEXPECTED, rd(cx, L_START), "at the top level");
+        lex_next(cx);
+    }
+}

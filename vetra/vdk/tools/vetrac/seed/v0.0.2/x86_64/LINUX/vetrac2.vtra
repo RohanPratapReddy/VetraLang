@@ -77,13 +77,25 @@ $enum: Vop : uint8 {
 // 256: scop_stk_d 264: pay_alloc  272: cpool_cnt   280: main_uid
 // 288: next_lbl   296: imp_depth  304: imp_done_c  312: stmac_cnt
 // 320: max_slot    328: cpu level   336: result is double   344: double signature count
-// 352: pending function-address checks   360: prescan flag (unknown type names are tolerated while pre-scanning signatures)
+// 352: pending function-address checks   368: current source line (0-based, for diagnostics)   360: prescan flag (unknown type names are tolerated while pre-scanning signatures)
 
 $fn: sg(ptr st, int64 off) -> int64 { $ret load_i64(st + off); }
 $fn: ss(ptr st, int64 off, int64 v) -> void { store_i64(st + off, v); }
 
-$fn: die_msg(ptr msg, int64 len) -> void {
-    $sys_write(2, msg, len);
+$fn: die_msg(ptr st, ptr msg, int64 len) -> void {
+    $var: int64 n <- len;
+    $if (n > 0 && load_u8(msg + n - 1) == 10) { n <- n - 1; }
+    $sys_write(2, msg, n);
+    $sys_write(2, " (line ", 7);
+    $var: ptr nb <- st + 0x1E00;
+    $var: int64 v <- sg(st, 368) + 1;
+    $var: int64 k <- 0;
+    $loop { store_u8(nb + k, 48 + v % 10); v <- v / 10; k <- k + 1; $if (v == 0) { $break; } }
+    $var: int64 a <- 0;
+    $var: int64 b <- k - 1;
+    $while (a < b) { $var: uint8 t <- load_u8(nb + a); store_u8(nb + a, load_u8(nb + b)); store_u8(nb + b, t); a <- a + 1; b <- b - 1; }
+    $sys_write(2, nb, k);
+    $sys_write(2, ")\n", 2);
     $sys_exit(1);
 }
 
@@ -127,14 +139,14 @@ $fn: tok_is(ptr st, ptr s) -> int64 {
 // --- VBF / DCVBF Stream & O(1) VbfFastIndex ---
 $fn: alloc_pay(ptr st) -> int64 {
     $var: int64 idx <- sg(st, 264) + 1;
-    $if (idx >= VBF_START) { die_msg("[ERR_VBF_OOB] payload_idx\n", 26); }
+    $if (idx >= VBF_START) { die_msg(st, "[ERR_VBF_OOB] payload_idx\n", 26); }
     ss(st, 264, idx);
     $ret idx;
 }
 
 $fn: vbf_push(ptr st, int64 w64) -> int64 {
     $var: int64 pos <- sg(st, 56);
-    $if (pos >= 2097152) { die_msg("[ERR_BOOT_002] vbf_buf\n", 23); }
+    $if (pos >= 2097152) { die_msg(st, "[ERR_BOOT_002] vbf_buf\n", 23); }
     store_i64(st + OFF_VBF_BUF + pos * 8, w64);
     ss(st, 56, pos + 1);
     $ret pos;
@@ -182,18 +194,18 @@ $fn: vbf_begin_scope(ptr st, int64 kind, int64 uid) -> int64 {
 
 $fn: vbf_end_scope(ptr st, int64 kind) -> int64 {
     $var: int64 d <- sg(st, 256);
-    $if (d <= 0) { die_msg("[ERR_V10_12] unbalanced\n", 24); }
+    $if (d <= 0) { die_msg(st, "[ERR_V10_12] unbalanced\n", 24); }
     d <- d - 1; ss(st, 256, d);
     $var: int64 sidx <- load_i64(st + 0xE0000 + d * 8);
     $var: ptr ep <- st + OFF_SCOP_BUF + (sidx - 1) * 24;
-    $if ((load_u32(ep + 16) as int64) != kind) { die_msg("[ERR_V10_12] kind\n", 18); }
+    $if ((load_u32(ep + 16) as int64) != kind) { die_msg(st, "[ERR_V10_12] kind\n", 18); }
     $var: int64 wpos <- vbf_push(st, pack_scope_w(kind, sidx, VBF_END));
     store_u32(ep + 4, wpos as uint32);
     $ret sidx;
 }
 
 $fn: verify_vbf_stream(ptr st) -> void {
-    $if (sg(st, 256) != 0) { die_msg("[ERR_V10_12] unclosed\n", 22); }
+    $if (sg(st, 256) != 0) { die_msg(st, "[ERR_V10_12] unclosed\n", 22); }
     $var: int64 n <- sg(st, 56);
     $var: int64 sd <- 0;
     $var: int64 i <- 0;
@@ -202,24 +214,24 @@ $fn: verify_vbf_stream(ptr st) -> void {
         $var: int64 msb <- (w >&s 56) & 0xFF;
         $var: int64 pay <- w & 0xFFFFFFFF;
         $if (pay == VBF_START) {
-            $if (msb != 0x20 || i == 0) { die_msg("[ERR_V10_12] bad $start\n", 24); }
+            $if (msb != 0x20 || i == 0) { die_msg(st, "[ERR_V10_12] bad $start\n", 24); }
             $var: int64 sidx <- (w >&s 32) & 0x3FFFFF;
             $var: ptr ep <- st + OFF_SCOP_BUF + (sidx - 1) * 24;
-            $if ((load_u32(ep + 0) as int64) != i) { die_msg("[ERR_V10_12] start off\n", 23); }
+            $if ((load_u32(ep + 0) as int64) != i) { die_msg(st, "[ERR_V10_12] start off\n", 23); }
             store_i64(st + 0xE0800 + sd * 8, sidx);
             sd <- sd + 1;
         } $else $if (pay == VBF_END) {
-            $if (msb != 0x20 || sd <= 0) { die_msg("[ERR_V10_12] bad $end\n", 22); }
+            $if (msb != 0x20 || sd <= 0) { die_msg(st, "[ERR_V10_12] bad $end\n", 22); }
             sd <- sd - 1;
             $var: int64 top <- load_i64(st + 0xE0800 + sd * 8);
             $var: int64 sidx <- (w >&s 32) & 0x3FFFFF;
-            $if (sidx != top) { die_msg("[ERR_V10_12] mismatch\n", 22); }
+            $if (sidx != top) { die_msg(st, "[ERR_V10_12] mismatch\n", 22); }
             $var: ptr ep <- st + OFF_SCOP_BUF + (sidx - 1) * 24;
-            $if ((load_u32(ep + 4) as int64) != i) { die_msg("[ERR_V10_12] end off\n", 21); }
+            $if ((load_u32(ep + 4) as int64) != i) { die_msg(st, "[ERR_V10_12] end off\n", 21); }
         }
         i <- i + 1;
     }
-    $if (sd != 0) { die_msg("[ERR_V10_12] unclosed\n", 22); }
+    $if (sd != 0) { die_msg(st, "[ERR_V10_12] unclosed\n", 22); }
 }
 
 // --- Decimal floating literal to the bit pattern of an IEEE double, integer arithmetic only (correct rounding) ---
@@ -482,7 +494,7 @@ $fn: fp_parse(ptr st, ptr s, ptr e) -> int64 {
 // current function result flag in state slot 336, pending function-address checks counted in slot 352.
 $fn: dfn_add(ptr st, ptr name, int64 sig) -> void {
     $var: int64 cnt <- sg(st, 344);
-    $if (cnt >= 4096) { die_msg("[ERR_BOOT_005] too many functions\n", 34); }
+    $if (cnt >= 4096) { die_msg(st, "[ERR_BOOT_005] too many functions\n", 34); }
     $var: ptr p <- st + OFF_DFN_TAB + cnt * 72;
     str_copy(p, name);
     store_i64(p + 64, sig);
@@ -544,13 +556,13 @@ $fn: f_binary(ptr st, int64 op, int64 ls, int64 rs) -> void {
     $if (op == 132) { fw(st, "f_le"); $ret; }
     $if (op == 62) { fw(st, "f_gt"); $ret; }
     $if (op == 133) { fw(st, "f_ge"); $ret; }
-    die_msg("[ERR_BOOT_002] operator not defined on double\n", 46);
+    die_msg(st, "[ERR_BOOT_002] operator not defined on double\n", 46);
 }
 
 // Unary operator on a double in the accumulator.
 $fn: f_unary(ptr st, int64 op) -> void {
     $if (op == 45) { fw(st, "f_neg"); ss(st, 168, 64); ss(st, 176, 2); $ret; }
-    die_msg("[ERR_BOOT_002] operator not defined on double\n", 46);
+    die_msg(st, "[ERR_BOOT_002] operator not defined on double\n", 46);
 }
 
 // Coercion of one call argument: sig is the callee signature, idx the argument position; negative sig means unknown.
@@ -631,7 +643,7 @@ $fn: check_fn_addrs(ptr st) -> void {
     $var: int64 i <- 0;
     $while (i < n) {
         $var: int64 uid <- load_i64(st + OFF_DFN_SCRATCH + 0x100 + i * 8);
-        $if (load_i64(st + 0x10000 + (uid - 1) * 80 + 72) == 0) { die_msg("[ERR_BOOT_004] unknown function\n", 32); }
+        $if (load_i64(st + 0x10000 + (uid - 1) * 80 + 72) == 0) { die_msg(st, "[ERR_BOOT_004] unknown function\n", 32); }
         i <- i + 1;
     }
 }
@@ -653,15 +665,15 @@ $fn: check_ident_rules(ptr st) -> void {
     $var: ptr tb <- tok_buf(st);
     $var: int64 len <- sg(st, 48);
     $if (str_eq(tb, "$start") == 1 || str_eq(tb, "$end") == 1) {
-        die_msg("[ERR_E0814] $start/$end are bytecode-only\n", 42);
+        die_msg(st, "[ERR_E0814] $start/$end are bytecode-only\n", 42);
     }
     $if (len >= 5 && load_u8(tb) == 95 && load_u8(tb + 1) == 95) {
         $if (load_u8(tb + len - 1) == 95 && load_u8(tb + len - 2) == 95) {
-            die_msg("[ERR_BOOT_001] dunder\n", 22);
+            die_msg(st, "[ERR_BOOT_001] dunder\n", 22);
         }
     }
     $if (str_eq(tb, "$vmem") == 1 || str_eq(tb, "$async") == 1 || str_eq(tb, "$routine") == 1 || str_eq(tb, "$gc") == 1) {
-        die_msg("[ERR_BOOT_001] forbidden\n", 25);
+        die_msg(st, "[ERR_BOOT_001] forbidden\n", 25);
     }
 }
 
@@ -671,7 +683,7 @@ $fn: next_tok(ptr st) -> void {
     $loop {
         $if (p >= end || load_u8(p) == 0) { ss(st, 0, p); ss(st, 32, 0); $ret; }
         $var: uint8 c <- load_u8(p);
-        $if (c <= 32) { $if (c == 10) { ss(st, 216, 0); } p <- p + 1; $continue; }
+        $if (c <= 32) { $if (c == 10) { ss(st, 216, 0); ss(st, 368, sg(st, 368) + 1); } p <- p + 1; $continue; }
         $if (c == 35) {
             p <- p + 1;
             $while (p < end && load_u8(p) != 0 && load_u8(p) != 10) { p <- p + 1; }
@@ -679,8 +691,8 @@ $fn: next_tok(ptr st) -> void {
         }
         $if (c == 47 && load_u8(p + 1) == 63) {
             p <- p + 2;
-            $while (p + 1 < end && (load_u8(p) != 63 || load_u8(p + 1) != 47)) { p <- p + 1; }
-            $if (p + 1 >= end || load_u8(p) != 63 || load_u8(p + 1) != 47) { die_msg("[ERR_E0812] unterminated block comment\n", 39); }
+            $while (p + 1 < end && (load_u8(p) != 63 || load_u8(p + 1) != 47)) { $if (load_u8(p) == 10) { ss(st, 368, sg(st, 368) + 1); } p <- p + 1; }
+            $if (p + 1 >= end || load_u8(p) != 63 || load_u8(p + 1) != 47) { die_msg(st, "[ERR_E0812] unterminated block comment\n", 39); }
             p <- p + 2; $continue;
         }
         $if (c == 47 && load_u8(p + 1) == 42 && sg(st, 216) == 0) {
@@ -703,7 +715,7 @@ $fn: next_tok(ptr st) -> void {
         $var: int64 n <- 0;
         $loop {
             $var: uint8 sc <- load_u8(p);
-            $if (sc == 0) { die_msg("[ERR_E0813] str\n", 16); }
+            $if (sc == 0) { die_msg(st, "[ERR_E0813] str\n", 16); }
             $if (sc == 34) { p <- p + 1; $break; }
             $if (sc == 92) {
                 p <- p + 1; $var: uint8 esc <- load_u8(p);
@@ -713,7 +725,7 @@ $fn: next_tok(ptr st) -> void {
                 $else $if (esc == 48) { sc <- 0; }
                 $else { sc <- esc; }
             }
-            $if (n >= 240) { die_msg("[ERR_BOOT_011] string too long\n", 31); }
+            $if (n >= 240) { die_msg(st, "[ERR_BOOT_011] string too long\n", 31); }
             store_u8(tb + n, sc); n <- n + 1;
             p <- p + 1;
         }
@@ -771,7 +783,7 @@ $fn: next_tok(ptr st) -> void {
         $loop {
             $var: uint8 ic <- load_u8(p);
             $if (is_alpha_usd(ic) == 0 && is_digit(ic) == 0) { $break; }
-            $if (n >= 120) { die_msg("[ERR_BOOT_011] identifier too long\n", 35); }
+            $if (n >= 120) { die_msg(st, "[ERR_BOOT_011] identifier too long\n", 35); }
             store_u8(tb + n, ic); n <- n + 1;
             p <- p + 1;
         }
@@ -808,7 +820,7 @@ $fn: next_tok(ptr st) -> void {
 }
 
 $fn: expect_ch(ptr st, int64 ch) -> void {
-    $if (sg(st, 32) != ch) { die_msg("[ERR_BOOT_001] syntax\n", 22); }
+    $if (sg(st, 32) != ch) { die_msg(st, "[ERR_BOOT_001] syntax\n", 22); }
     next_tok(st);
 }
 
@@ -899,7 +911,7 @@ $fn: find_enum_val(ptr st, int64 eidx, ptr vname) -> int64 {
         $if (load_i64(vp + 0) == eidx && str_eq(vp + 16, vname) == 1) { $ret load_i64(vp + 8); }
         i <- i + 1;
     }
-    die_msg("[ERR_BOOT_004] enum_val\n", 24); $ret 0;
+    die_msg(st, "[ERR_BOOT_004] enum_val\n", 24); $ret 0;
 }
 
 $fn: add_const(ptr st, ptr name, int64 val) -> void {
@@ -994,7 +1006,7 @@ $fn: parse_type(ptr st) -> void {
     $if (str_eq(tb, "$list") == 1) {
         next_tok(st); expect_ch(st, 91);
         parse_type(st);
-        $if (sg(st, 200) >= 0 && sg(st, 360) == 0) { die_msg("[ERR_BOOT_010] list of struct\n", 31); }
+        $if (sg(st, 200) >= 0 && sg(st, 360) == 0) { die_msg(st, "[ERR_BOOT_010] list of struct\n", 31); }
         expect_ch(st, 93);
         ss(st, 184, 64); ss(st, 192, 0); ss(st, 200, -1);
         $ret;
@@ -1012,7 +1024,7 @@ $fn: parse_type(ptr st) -> void {
     $else {
         // Anything else must be a declared struct or enum; an unknown name is an error, never a silent 64-bit integer.
         $var: int64 sidx <- find_struct(st, tb);
-        $if (sidx < 0 && find_enum(st, tb) < 0 && sg(st, 360) == 0) { die_msg("[ERR_BOOT_009] unknown type\n", 28); }
+        $if (sidx < 0 && find_enum(st, tb) < 0 && sg(st, 360) == 0) { die_msg(st, "[ERR_BOOT_009] unknown type\n", 28); }
         ss(st, 184, 64); ss(st, 192, 0); ss(st, 200, sidx);
     }
     next_tok(st);
@@ -1036,7 +1048,7 @@ $fn: emit_vbf_call_sig(ptr st, ptr fn_name, int64 use_sig) -> void {
         next_tok(st);
     }
     expect_ch(st, 41);
-    $if (argc > 6) { die_msg("[ERR_BOOT_005] too many arguments\n", 34); }
+    $if (argc > 6) { die_msg(st, "[ERR_BOOT_005] too many arguments\n", 34); }
     vop_push(st, Vop::CallUid as int64, (uid & 0xFFFF) | ((argc & 0xFF) <&s 16));
     ss(st, 168, 64); ss(st, 176, 1);
     $if (csig >= 0 && (csig & 1) == 1) { ss(st, 176, 2); }
@@ -1065,14 +1077,14 @@ $fn: parse_primary_vbf(ptr st) -> void {
     $if (tk == 40) {
         next_tok(st); parse_expr_vbf(st); expect_ch(st, 41); $ret;
     }
-    $if (tk != 1) { die_msg("[ERR_BOOT_001] expr\n", 20); }
+    $if (tk != 1) { die_msg(st, "[ERR_BOOT_001] expr\n", 20); }
 
     $if (tok_is(st, "true") == 1) { vbf_push_const(st, 1); ss(st, 168, 8); ss(st, 176, 0); next_tok(st); $ret; }
     $if (tok_is(st, "false") == 1) { vbf_push_const(st, 0); ss(st, 168, 8); ss(st, 176, 0); next_tok(st); $ret; }
     $if (tok_is(st, "$list") == 1) {
         next_tok(st); expect_ch(st, 91); parse_type(st); expect_ch(st, 93);
         expect_ch(st, 143);
-        $if (tok_is(st, "new") == 0) { die_msg("[ERR_BOOT_001] list::new\n", 25); }
+        $if (tok_is(st, "new") == 0) { die_msg(st, "[ERR_BOOT_001] list::new\n", 25); }
         next_tok(st); expect_ch(st, 40); expect_ch(st, 41);
         vop_push(st, Vop::ListNew as int64, 0);
         ss(st, 168, 64); ss(st, 176, 0); $ret;
@@ -1080,7 +1092,7 @@ $fn: parse_primary_vbf(ptr st) -> void {
     $if (tok_is(st, "addr_of") == 1) {
         next_tok(st); expect_ch(st, 40);
         $var: int64 li <- find_local(st, tok_buf(st));
-        $if (li < 0) { die_msg("[ERR_BOOT_004] addr_of\n", 23); }
+        $if (li < 0) { die_msg(st, "[ERR_BOOT_004] addr_of\n", 23); }
         vop_push(st, Vop::LeaLocal as int64, load_i64(st + 0x30000 + li * 96 + 64));
         next_tok(st); expect_ch(st, 41);
         ss(st, 168, 64); ss(st, 176, 0); $ret;
@@ -1100,7 +1112,7 @@ $fn: parse_primary_vbf(ptr st) -> void {
     $var: int64 fpf <- fp_form(st);
     $if (fpf == 1) {
         next_tok(st); expect_ch(st, 40);
-        $if (sg(st, 32) != 1) { die_msg("[ERR_BOOT_002] fn_addr name\n", 28); }
+        $if (sg(st, 32) != 1) { die_msg(st, "[ERR_BOOT_002] fn_addr name\n", 28); }
         $var: int64 tuid <- find_or_add_fn(st, tok_buf(st));
         $var: int64 npend <- sg(st, 352);
         store_i64(st + OFF_DFN_SCRATCH + 0x100 + npend * 8, tuid);
@@ -1111,7 +1123,7 @@ $fn: parse_primary_vbf(ptr st) -> void {
     }
     $if (fpf >= 2) {
         next_tok(st); expect_ch(st, 40);
-        $if (sg(st, 32) == 41) { die_msg("[ERR_BOOT_002] call_ptr target\n", 31); }
+        $if (sg(st, 32) == 41) { die_msg(st, "[ERR_BOOT_002] call_ptr target\n", 31); }
         parse_expr_vbf(st);
         vop_push(st, Vop::PushRax as int64, 0);
         $var: int64 cargc <- 0;
@@ -1122,7 +1134,7 @@ $fn: parse_primary_vbf(ptr st) -> void {
             cargc <- cargc + 1;
         }
         expect_ch(st, 41);
-        $if (cargc > 6) { die_msg("[ERR_BOOT_005] too many arguments\n", 34); }
+        $if (cargc > 6) { die_msg(st, "[ERR_BOOT_005] too many arguments\n", 34); }
         vop_push(st, Vop::CallPtr as int64, cargc);
         ss(st, 168, 64); ss(st, 176, 1);
         $if (fpf == 3) { ss(st, 176, 2); }
@@ -1183,7 +1195,7 @@ $fn: parse_primary_vbf(ptr st) -> void {
     }
     $if (sg(st, 32) == 91) {
         $var: int64 li <- find_local(st, nm);
-        $if (li < 0) { die_msg("[ERR_BOOT_004] list\n", 20); }
+        $if (li < 0) { die_msg(st, "[ERR_BOOT_004] list\n", 20); }
         vop_push(st, Vop::LoadLocal as int64, load_i64(st + 0x30000 + li * 96 + 64));
         vop_push(st, Vop::PushRax as int64, 0);
         next_tok(st); parse_expr_vbf(st); expect_ch(st, 93);
@@ -1197,7 +1209,7 @@ $fn: parse_primary_vbf(ptr st) -> void {
         str_copy(cls_buf(st), tok_buf(st));
         next_tok(st);
         $var: int64 li <- find_local(st, obj_cp);
-        $if (li < 0) { die_msg("[ERR_BOOT_004] obj\n", 19); }
+        $if (li < 0) { die_msg(st, "[ERR_BOOT_004] obj\n", 19); }
         $var: ptr lp <- st + 0x30000 + li * 96;
         $var: int64 slot <- load_i64(lp + 64);
         $var: int64 st_idx <- load_i64(lp + 88);
@@ -1232,7 +1244,7 @@ $fn: parse_primary_vbf(ptr st) -> void {
         $if (str_eq(obj_cp, "$cslf") == 1) { vop_push(st, Vop::LoadLocal as int64, slot); }
         $else { vop_push(st, Vop::LeaLocal as int64, slot); }
         $var: int64 foff <- find_field(st, st_idx, cls_buf(st));
-        $if (foff < 0) { die_msg("[ERR_BOOT_004] field\n", 21); }
+        $if (foff < 0) { die_msg(st, "[ERR_BOOT_004] field\n", 21); }
         $if (foff > 0) { vop_push(st, Vop::AddImm as int64, foff); }
         vop_push(st, Vop::LoadMem as int64, 64);
         ss(st, 168, 64); ss(st, 176, 1);
@@ -1251,7 +1263,7 @@ $fn: parse_primary_vbf(ptr st) -> void {
         vbf_push_const(st, load_i64(st + 0xBC000 + ci * 72 + 64));
         ss(st, 168, 64); ss(st, 176, 1); $ret;
     }
-    die_msg("[ERR_BOOT_004] ident\n", 21);
+    die_msg(st, "[ERR_BOOT_004] ident\n", 21);
 }
 
 $fn: parse_postfix_vbf(ptr st) -> void {
@@ -1530,7 +1542,7 @@ $fn: parse_for_vbf(ptr st) -> void {
         next_tok(st); expect_ch(st, 128);
         parse_expr_vbf(st);
         $var: int64 li <- find_local(st, snm);
-        $if (li < 0) { die_msg("[ERR_BOOT_004] for\n", 19); }
+        $if (li < 0) { die_msg(st, "[ERR_BOOT_004] for\n", 19); }
         f_coerce(st, load_i64(st + 0x30000 + li * 96 + 80) == 2);
         vop_push(st, Vop::StoreLocal as int64, load_i64(st + 0x30000 + li * 96 + 64));
         expect_ch(st, 41);
@@ -1546,7 +1558,7 @@ $fn: parse_for_vbf(ptr st) -> void {
         $var: ptr xnm <- st + 0x1600 + sg(st, 208) * 64;
         str_copy(xnm, tok_buf(st));
         next_tok(st);
-        $if (tok_is(st, "in") == 0) { die_msg("[ERR_BOOT_001] for in\n", 22); }
+        $if (tok_is(st, "in") == 0) { die_msg(st, "[ERR_BOOT_001] for in\n", 22); }
         next_tok(st);
         parse_expr_vbf(st);
         $var: int64 lst_slot <- add_local(st, "$for_lst", 1, 64, 0);
@@ -1601,7 +1613,7 @@ $fn: parse_stmt_vbf(ptr st) -> void {
         $var: int64 want_d <- 0;
         $if (sg(st, 192) == 2) { want_d <- 1; }
         $if (sg(st, 32) == 128) {
-            $if (st_idx >= 0) { die_msg("[ERR_BOOT_010] struct by value\n", 31); }
+            $if (st_idx >= 0) { die_msg(st, "[ERR_BOOT_010] struct by value\n", 31); }
             next_tok(st); parse_expr_vbf(st);
             f_coerce(st, want_d);
             vop_push(st, Vop::StoreLocal as int64, slot);
@@ -1694,9 +1706,9 @@ $fn: parse_stmt_vbf(ptr st) -> void {
     $if (sg(st, 32) == 128) {
         next_tok(st); parse_expr_vbf(st);
         $var: int64 li <- find_local(st, nm);
-        $if (li < 0) { die_msg("[ERR_BOOT_004] assign\n", 22); }
+        $if (li < 0) { die_msg(st, "[ERR_BOOT_004] assign\n", 22); }
         // A struct is stored inline in the frame; copying one by assignment is not supported (fields are assigned one by one).
-        $if (load_i64(st + 0x30000 + li * 96 + 88) >= 0) { die_msg("[ERR_BOOT_010] struct by value\n", 31); }
+        $if (load_i64(st + 0x30000 + li * 96 + 88) >= 0) { die_msg(st, "[ERR_BOOT_010] struct by value\n", 31); }
         f_coerce(st, load_i64(st + 0x30000 + li * 96 + 80) == 2);
         vop_push(st, Vop::StoreLocal as int64, load_i64(st + 0x30000 + li * 96 + 64));
         expect_ch(st, 59); $ret;
@@ -1706,7 +1718,7 @@ $fn: parse_stmt_vbf(ptr st) -> void {
     }
     $if (sg(st, 32) == 91) {
         $var: int64 li <- find_local(st, nm);
-        $if (li < 0) { die_msg("[ERR_BOOT_004] lset\n", 20); }
+        $if (li < 0) { die_msg(st, "[ERR_BOOT_004] lset\n", 20); }
         vop_push(st, Vop::LoadLocal as int64, load_i64(st + 0x30000 + li * 96 + 64));
         vop_push(st, Vop::PushRax as int64, 0);
         next_tok(st); parse_expr_vbf(st); vop_push(st, Vop::PushRax as int64, 0);
@@ -1717,7 +1729,7 @@ $fn: parse_stmt_vbf(ptr st) -> void {
     $if (sg(st, 32) == 46) {
         next_tok(st); str_copy(cls_buf(st), tok_buf(st)); next_tok(st);
         $var: int64 li <- find_local(st, nm);
-        $if (li < 0) { die_msg("[ERR_BOOT_004] obj\n", 19); }
+        $if (li < 0) { die_msg(st, "[ERR_BOOT_004] obj\n", 19); }
         $var: ptr lp <- st + 0x30000 + li * 96;
         $var: int64 slot <- load_i64(lp + 64);
         $var: int64 st_idx <- load_i64(lp + 88);
@@ -1754,7 +1766,7 @@ $fn: parse_stmt_vbf(ptr st) -> void {
         $if (str_eq(nm, "$cslf") == 1) { vop_push(st, Vop::LoadLocal as int64, slot); }
         $else { vop_push(st, Vop::LeaLocal as int64, slot); }
         $var: int64 foff <- find_field(st, st_idx, mem);
-        $if (foff < 0) { die_msg("[ERR_BOOT_004] foff\n", 20); }
+        $if (foff < 0) { die_msg(st, "[ERR_BOOT_004] foff\n", 20); }
         $if (foff > 0) { vop_push(st, Vop::AddImm as int64, foff); }
         vop_push(st, Vop::PushRax as int64, 0);
         parse_expr_vbf(st);
@@ -1762,7 +1774,7 @@ $fn: parse_stmt_vbf(ptr st) -> void {
         vop_push(st, Vop::StoreMem as int64, 64);
         expect_ch(st, 59); $ret;
     }
-    die_msg("[ERR_BOOT_001] stmt\n", 20);
+    die_msg(st, "[ERR_BOOT_001] stmt\n", 20);
 }
 
 // --- Phase 1 Top-Level Declarations -> VBF/DCVBF ---
@@ -1808,18 +1820,18 @@ $fn: parse_fn_vbf(ptr st, int64 is_mtd, ptr cls_name) -> void {
             $continue;
         }
         parse_type(st);
-        $if (sg(st, 200) >= 0) { die_msg("[ERR_BOOT_010] struct by value\n", 31); }
+        $if (sg(st, 200) >= 0) { die_msg(st, "[ERR_BOOT_010] struct by value\n", 31); }
         $var: ptr pnm <- st + 0x1A00; str_copy(pnm, tok_buf(st)); next_tok(st);
         add_local(st, pnm, 1, sg(st, 184), sg(st, 192));
         aidx <- aidx + 1;
-        $if (aidx > 6) { die_msg("[ERR_BOOT_005] too many parameters\n", 35); }
+        $if (aidx > 6) { die_msg(st, "[ERR_BOOT_005] too many parameters\n", 35); }
         $if (sg(st, 32) != 44) { $break; }
         next_tok(st);
     }
     expect_ch(st, 41);
     $if (sg(st, 32) == 129) {
         next_tok(st); parse_type(st);
-        $if (sg(st, 200) >= 0) { die_msg("[ERR_BOOT_010] struct by value\n", 31); }
+        $if (sg(st, 200) >= 0) { die_msg(st, "[ERR_BOOT_010] struct by value\n", 31); }
     }
     vop_push(st, Vop::FnArgs as int64, aidx);
     parse_block_vbf(st);
@@ -1863,7 +1875,7 @@ $fn: parse_impl_vbf(ptr st) -> void {
     $while (sg(st, 32) != 125) {
         $if (tok_is(st, "$fn") == 1 || tok_is(st, "$mtd") == 1) {
             parse_fn_vbf(st, 1, st + 0x20000 + st_idx * 80);
-        } $else { die_msg("[ERR_BOOT_001] impl\n", 20); }
+        } $else { die_msg(st, "[ERR_BOOT_001] impl\n", 20); }
     }
     expect_ch(st, 125);
 }
@@ -1902,12 +1914,12 @@ $fn: parse_stmac_vbf(ptr st) -> void {
     $while (sg(st, 32) != 125) {
         $if (tok_is(st, "$init") == 1) {
             next_tok(st); expect_ch(st, 58);
-            $if (find_struct(st, tok_buf(st)) < 0) { die_msg("[ERR_E4001] missing $state_*\n", 29); }
+            $if (find_struct(st, tok_buf(st)) < 0) { die_msg(st, "[ERR_E4001] missing $state_*\n", 29); }
             next_tok(st); expect_ch(st, 59);
         } $else {
-            $if (find_struct(st, tok_buf(st)) < 0) { die_msg("[ERR_E4001] missing $state_*\n", 29); }
+            $if (find_struct(st, tok_buf(st)) < 0) { die_msg(st, "[ERR_E4001] missing $state_*\n", 29); }
             next_tok(st); expect_ch(st, 129);
-            $if (find_struct(st, tok_buf(st)) < 0) { die_msg("[ERR_E4001] missing $state_*\n", 29); }
+            $if (find_struct(st, tok_buf(st)) < 0) { die_msg(st, "[ERR_E4001] missing $state_*\n", 29); }
             next_tok(st); expect_ch(st, 58);
             next_tok(st); expect_ch(st, 40); expect_ch(st, 41); expect_ch(st, 59);
         }
@@ -1963,7 +1975,7 @@ $fn: parse_import_vbf(ptr st, ptr cur_file) -> void {
     $var: int64 ci <- 0;
     $while (ci < d) {
         $if (str_eq(st + 0xC0000 + ci * 256, imp_path) == 1) {
-            die_msg("[ERR_E9220] import cycle\n", 25);
+            die_msg(st, "[ERR_E9220] import cycle\n", 25);
         }
         ci <- ci + 1;
     }
@@ -1984,7 +1996,9 @@ $fn: parse_import_vbf(ptr st, ptr cur_file) -> void {
     $var: ptr save_tb <- st + 0xC8000 + d * 256;
     str_copy(save_tb, tok_buf(st));
 
+    $var: int64 saved_line <- sg(st, 368);
     parse_file_vbf(st, imp_path);
+    ss(st, 368, saved_line);
 
     ss(st, 0, save_ptr); ss(st, 8, save_end);
     ss(st, 32, save_tok); ss(st, 40, save_val);
@@ -1998,17 +2012,18 @@ $fn: parse_file_vbf(ptr st, ptr path) -> void {
     ss(st, 296, d + 1);
 
     $var: int64 fd <- $sys_open(path, 0, 0);
-    $if (fd < 0) { die_msg("[ERR_BOOT_006] open\n", 20); }
+    $if (fd < 0) { die_msg(st, "[ERR_BOOT_006] open\n", 20); }
     $var: ptr src <- st + 0x200000 + d * 0x80000;
     $var: int64 n <- $sys_read(fd, src, 0x7FFFE);
     $sys_close(fd);
-    $if (n < 0) { die_msg("[ERR_BOOT_006] read\n", 20); }
+    $if (n < 0) { die_msg(st, "[ERR_BOOT_006] read\n", 20); }
     store_u8(src + n, 0);
     ss(st, 0, src); ss(st, 8, src + n); ss(st, 216, 0);
     next_tok(st);
     ss(st, 360, 1);
     prescan_file(st);
     ss(st, 360, 0);
+    ss(st, 368, 0);
     ss(st, 0, src); ss(st, 8, src + n); ss(st, 216, 0);
     next_tok(st);
 
@@ -2026,7 +2041,7 @@ $fn: parse_file_vbf(ptr st, ptr path) -> void {
         $else $if (tok_is(st, "$enum") == 1) { parse_enum_vbf(st); }
         $else $if (tok_is(st, "$stmac") == 1) { parse_stmac_vbf(st); }
         $else $if (tok_is(st, "$const") == 1) { parse_top_const_vbf(st); }
-        $else { die_msg("[ERR_BOOT_001] top\n", 19); }
+        $else { die_msg(st, "[ERR_BOOT_001] top\n", 19); }
     }
     ss(st, 296, d);
 }
@@ -2120,10 +2135,10 @@ $fn: emit_hex(ptr st, ptr s) -> void {
 }
 
 $fn: need_cpu(ptr st, int64 lvl) -> void {
-    $if (lvl == 2) { die_msg("[ERR_BOOT_008] needs --cpu=v2\n", 30); }
-    $if (lvl == 3) { die_msg("[ERR_BOOT_008] needs --cpu=v3\n", 30); }
-    $if (lvl == 4) { die_msg("[ERR_BOOT_008] needs --cpu=v4\n", 30); }
-    die_msg("[ERR_BOOT_008] needs --cpu=vx\n", 30);
+    $if (lvl == 2) { die_msg(st, "[ERR_BOOT_008] needs --cpu=v2\n", 30); }
+    $if (lvl == 3) { die_msg(st, "[ERR_BOOT_008] needs --cpu=v3\n", 30); }
+    $if (lvl == 4) { die_msg(st, "[ERR_BOOT_008] needs --cpu=v4\n", 30); }
+    die_msg(st, "[ERR_BOOT_008] needs --cpu=vx\n", 30);
 }
 
 $fn: intrin_name_id(ptr tb) -> int64 { $ret wt_id(tb); }
@@ -3115,12 +3130,12 @@ $fn: parse_word(ptr st, int64 iid) -> void {
         intrin_coerce_arg(st, fsig, i);
         $if (i < n - 1) {
             vop_push(st, Vop::PushRax as int64, 0);
-            $if (sg(st, 32) != 44) { die_msg("[ERR_BOOT_002] word arg count\n", 30); }
+            $if (sg(st, 32) != 44) { die_msg(st, "[ERR_BOOT_002] word arg count\n", 30); }
             next_tok(st);
         }
         i <- i + 1;
     }
-    $if (sg(st, 32) != 41) { die_msg("[ERR_BOOT_002] word arg count\n", 30); }
+    $if (sg(st, 32) != 41) { die_msg(st, "[ERR_BOOT_002] word arg count\n", 30); }
     next_tok(st);
     vop_push(st, Vop::Syscall as int64, iid + 100);
     intrin_result_type(st, fsig);
@@ -3389,7 +3404,7 @@ $fn: write_vbf_file(ptr st, int64 is_dcv) -> void {
     store_i64(hdr + 40, sg(st, 280));
 
     $var: int64 fd <- $sys_open(sg(st, 24), 0x241, 0x1A4);
-    $if (fd < 0) { die_msg("[ERR_BOOT_006] vbf\n", 19); }
+    $if (fd < 0) { die_msg(st, "[ERR_BOOT_006] vbf\n", 19); }
     $sys_write(fd, hdr, 48);
     $if (sg(st, 56) > 0) { $sys_write(fd, st + OFF_VBF_BUF, sg(st, 56) * 8); }
     $if (sg(st, 64) > 0) { $sys_write(fd, st + OFF_SCOP_BUF, sg(st, 64) * 24); }
@@ -3400,7 +3415,7 @@ $fn: write_vbf_file(ptr st, int64 is_dcv) -> void {
 
 $fn: load_vbf_file(ptr st, ptr path) -> void {
     $var: int64 fd <- $sys_open(path, 0, 0);
-    $if (fd < 0) { die_msg("[ERR_BOOT_006] vbf_in\n", 22); }
+    $if (fd < 0) { die_msg(st, "[ERR_BOOT_006] vbf_in\n", 22); }
     $var: ptr hdr <- st + 0xA3000;
     $sys_read(fd, hdr, 48);
     ss(st, 56, load_i64(hdr + 8));
@@ -3431,7 +3446,7 @@ $fn: write_elf64(ptr st) -> void {
     store_i64(hdr + 96, fsz); store_i64(hdr + 104, fsz); store_i64(hdr + 112, 4096);
 
     $var: int64 fd <- $sys_open(sg(st, 24), 0x241, 0x1ED);
-    $if (fd < 0) { die_msg("[ERR_BOOT_006] elf\n", 19); }
+    $if (fd < 0) { die_msg(st, "[ERR_BOOT_006] elf\n", 19); }
     $sys_write(fd, hdr, 120);
     $sys_write(fd, st + OFF_CODE_BUF, cpos);
     $if (rpos > 0) { $sys_write(fd, st + OFF_RODATA_BUF, rpos); }
@@ -3469,7 +3484,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         }
         i <- i + 1;
     }
-    $if (sg(st, 16) == 0 || sg(st, 24) == 0) { die_msg("[ERR_BOOT_006] usage\n", 21); }
+    $if (sg(st, 16) == 0 || sg(st, 24) == 0) { die_msg(st, "[ERR_BOOT_006] usage\n", 21); }
 
     $var: int64 m <- sg(st, 224);
     $if (m == (OutMode::FromVbf as int64)) {

@@ -1,1158 +1,522 @@
-$lang: 6;
-# ============================================================================
-# VETRA CENTRAL COMPILER — STAGE 1: CODE LEXER / TOKENIZER
-# Location: vetra/vdk/tools/vetrac/compl/lex.vtra
-# Covers all $lang: 6 constructs, real source slicing, E0811..E0814.
-# ============================================================================
+# compl: streaming lexer. One token at a time; no token array. Token state lives in the context block (slots 256..).
+$const: int64 L_POS <- 256;
+$const: int64 L_KIND <- 264;
+$const: int64 L_VAL <- 272;
+$const: int64 L_START <- 280;
+$const: int64 L_LEN <- 288;
+$const: int64 L_SFX <- 296;
+$const: int64 L_DEPTH <- 304;
+$const: int64 L_LASTK <- 312;
+$const: int64 L_LASTCONT <- 320;
+$const: int64 L_NL <- 328;
+$const: int64 L_PREVEND <- 336;
+$const: int64 L_FLAVOR <- 344;
+$const: int64 L_FIRST <- 352;
+$const: int64 LEX_SAVE_BYTES <- 120;
 
-$import: ../../../vre/vlib/_base/errors/errors::{ vrg_pack_error_word64 };
-$import: ../vbf/vpi::{ KwBank, KwSpelling, KwPhase, vbf_lookup_kw_id, vbf_pack_kw_word64 };
+$const: int64 K_EOF <- 0;
+$const: int64 K_IDENT <- 1;
+$const: int64 K_INT <- 2;
+$const: int64 K_FLOAT <- 3;
+$const: int64 K_STR <- 4;
+$const: int64 K_CHAR <- 5;
+$const: int64 K_DOLLAR <- 6;
+$const: int64 K_ATTR <- 7;
+$const: int64 K_OP <- 8;
+$const: int64 K_SEMI <- 9;
+$const: int64 K_ERR <- 10;
 
-# ============================================================================
-# 1. COMPILER ERROR BAND (@error_band E9220..E9229, E0811..E0814, E2113..E2118)
-# ============================================================================
+# string flavours (L_FLAVOR)
+$const: int64 S_PLAIN <- 0;
+$const: int64 S_RAW <- 1;
+$const: int64 S_BYTES <- 2;
+$const: int64 S_CSTR <- 3;
+$const: int64 S_FMT <- 4;
+$const: int64 S_TRIPLE <- 5;
 
-@error_band("E9220..E9229")
-$enum: CompileError : uint16 {
-    OK                             = 0,
-    ERR_COMP_DAG_CYCLE             = 9220,
-    ERR_COMP_IR_VERIFY_FAILED      = 9221,
-    ERR_COMP_ICE                   = 9222,
-    ERR_COMP_UNSUPPORTED_TARGET    = 9223,
-    ERR_COMP_LINK_UNDEFINED_SYMBOL = 9224,
-    ERR_COMP_LINK_DUPLICATE_SYMBOL = 9225,
-    ERR_COMP_RELOC_OVERFLOW        = 9226,
-    ERR_COMP_CACHE_CORRUPT         = 9227,
-    ERR_COMP_ENTRY_MISSING         = 9228,
-    ERR_COMP_CT_VIOLATION          = 9229,
-    # Lexical & Syntax Front-End Codes
-    E0811_BARE_RETURN_FORBIDDEN    = 811,
-    E0812_UNTERMINATED_BLOCK_CMT   = 812,
-    E0813_UNTERMINATED_STRING      = 813,
-    E0814_RESERVED_BYTECODE_MARKER = 814,
-    # Compile-Time Pack & Visibility / Borrow / Phase-0 Codes
-    E0382_USE_AFTER_MOVE           = 382,
-    E0502_BORROW_CONFLICT          = 502,
-    ERR_MOD_501_VISIBILITY         = 501,
-    E0801_DUNDER_INVALID           = 801,
-    E0805_DUNDER_UNREGISTERED      = 805,
-    E0806_DUNDER_TOO_LONG          = 806,
-    E0807_DUNDER_LEGACY_BANNED     = 807,
-    E0808_DUNDER_RING0_MUTATION    = 808,
-    E2113_PACK_ARITY_MISMATCH      = 2113,
-    E2114_PACK_NON_HOMOGENEOUS     = 2114,
-    E2115_PACK_INDEX_OOB           = 2115,
-    E2116_PACK_UNEXPANDED          = 2116,
-    E2117_PACK_NESTED_FORBIDDEN    = 2117,
-    E2118_PACK_NON_COMPTIME        = 2118,
-    E4001_STMAC_STATE_INVALID      = 4001,
-    # Step 2: Aliases, Overloads, Decorators, Containers & Piecewise
-    E0401_TYPE_MISMATCH            = 401,
-    E0804_DUNDER_ANTI_ALIAS        = 804,
-    E0815_INVALID_OPERATOR_OVERLOAD = 815,
-    E0816_RESERVED_WORD_ALIAS      = 816,
-    ERR_MOD_003_AMBIGUOUS_ALIAS    = 3003,
-    WARN_MOD_403_SHADOW_ALIAS      = 403,
-    ERR_OOP_018_OVERLOAD_CONFLICT  = 18018,
-    ERR_OOP_019_AMBIGUOUS_CALL     = 18019,
-    ERR_OOP_020_DEC_TARGET_INVALID = 18020,
-    E14063_PROCEED_MULTI_SHOT      = 14063,
-    E_ALIAS_CYCLE                  = 14064,
-    E_DEC_CYCLE_DETECTED           = 14065,
-    E_DEC_MIXIN_COLLISION          = 14066,
-    E_PW_NON_DISJOINT              = 14067,
-    E_PW_EMPTY_DOMAIN              = 14068,
-    E6001_PARAM_UNKNOWN            = 6001,
-    E6002_PARAM_TYPE_MISMATCH      = 6002,
-    E6003_PARAM_OUT_OF_RANGE       = 6003,
-    E6004_PPL_STAGE_INVALID        = 6004,
-    E6005_PPL_CYCLE                = 6005,
-    E2108_OBJ_INVALID              = 2108,
-    E2109_INS_INVALID              = 2109,
-    E2110_CALLABLE_SIGNATURE       = 2110,
-    E2111_FROZEN_MUTATION          = 2111,
-    # Numeric front-end: doubles, word calls and function pointers
-    E0410_DOUBLE_OPERATOR_INVALID  = 410,
-    E0411_WORD_ARGUMENT_COUNT      = 411,
-    E0412_WORD_LEVEL_TOO_LOW       = 412,
-    E0413_CALL_ARGUMENT_LIMIT      = 413,
-    E0414_PARAMETER_LIMIT          = 414,
-    E0415_UNKNOWN_FUNCTION         = 415,
-    E0416_UNKNOWN_NAME             = 416,
-    E0417_BODY_SYNTAX              = 417,
-    E0418_TYPE_UNSUPPORTED         = 418,
-    E0419_FN_ADDR_TARGET           = 419
+# numeric suffix classes (L_SFX = class << 16 | bits); bits 0 = the class default
+$const: int64 X_NONE <- 0;
+$const: int64 X_UINT <- 1;
+$const: int64 X_INT <- 2;
+$const: int64 X_FLOAT <- 3;
+$const: int64 X_IMAG <- 4;
+$const: int64 X_BOOL <- 5;
+$const: int64 X_CHAR <- 6;
+$const: int64 X_BYTE <- 7;
+$const: int64 X_STR <- 8;
+
+# operators are packed: first byte | second << 8 | third << 16
+$fn: op1(int64 a) -> int64 { $ret a; }
+$fn: op2(int64 a, int64 b) -> int64 { $ret a | (b <&s 8); }
+$fn: op3(int64 a, int64 b, int64 c) -> int64 { $ret a | (b <&s 8) | (c <&s 16); }
+
+$fn: is_digit(int64 c) -> bool { $ret c >= 48 && c <= 57; }
+$fn: is_hex(int64 c) -> bool { $ret (c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70); }
+$fn: is_alpha(int64 c) -> bool { $ret (c >= 97 && c <= 122) || (c >= 65 && c <= 90); }
+$fn: is_idstart(int64 c) -> bool { $ret is_alpha(c) || c == 95; }
+$fn: is_idchar(int64 c) -> bool { $ret is_alpha(c) || c == 95 || (c >= 48 && c <= 57); }
+$fn: hex_val(int64 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $if (c >= 97 && c <= 102) { $ret c - 87; }
+    $ret c - 55;
 }
 
-$fn: comp_error_to_vbf_word64(err: CompileError, ns24: uint32) -> uint64 {
-    $match: vrg_pack_error_word64(ns24, (err as uint16) as uint32) {
-        Result[uint64, int64]::Ok(w)  => { $ret w; },
-        Result[uint64, int64]::Err(_) => { $ret (err as uint16) as uint64; }
-    }
+$fn: lex_at(ptr cx, int64 off) -> int64 {
+    $var: int64 p <- rd(cx, L_POS) + off;
+    $if (p >= rd(cx, C_SRC_END) - rd(cx, C_SRC)) { $ret 0; }
+    $ret load_u8(rd(cx, C_SRC) as ptr + p);
 }
+$fn: lex_src(ptr cx) -> ptr { $ret rd(cx, C_SRC) as ptr; }
+$fn: lex_size(ptr cx) -> int64 { $ret rd(cx, C_SRC_END) - rd(cx, C_SRC); }
 
-# Diagnostic tag shown to the user for the numeric front-end codes: the boot-style names that the
-# first compiler prints, so the same programs fail with the same family of messages.
-$fn: boot_style_tag(err: CompileError) -> str {
-    $if (err == CompileError::E0410_DOUBLE_OPERATOR_INVALID || err == CompileError::E0411_WORD_ARGUMENT_COUNT) { $ret "ERR_BOOT_002"; }
-    $if (err == CompileError::E0413_CALL_ARGUMENT_LIMIT || err == CompileError::E0414_PARAMETER_LIMIT) { $ret "ERR_BOOT_005"; }
-    $if (err == CompileError::E0412_WORD_LEVEL_TOO_LOW) { $ret "ERR_BOOT_008"; }
-    $if (err == CompileError::E0415_UNKNOWN_FUNCTION || err == CompileError::E0419_FN_ADDR_TARGET
-        || err == CompileError::E0416_UNKNOWN_NAME) { $ret "ERR_BOOT_004"; }
-    $ret "ERR_BOOT_001";
+$fn: lex_init(ptr cx) -> void {
+    wr(cx, L_POS, 0); wr(cx, L_DEPTH, 0); wr(cx, L_LASTK, K_SEMI); wr(cx, L_LASTCONT, 0);
+    wr(cx, L_NL, 0); wr(cx, L_PREVEND, 0);
+    # a leading byte-order mark is skipped
+    $if (lex_size(cx) >= 3 && lex_at(cx, 0) == 0xEF && lex_at(cx, 1) == 0xBB && lex_at(cx, 2) == 0xBF) { wr(cx, L_POS, 3); }
 }
+$fn: lex_save(ptr cx, ptr buf) -> void { mem_copy(buf, cx + L_POS, LEX_SAVE_BYTES); }
+$fn: lex_restore(ptr cx, ptr buf) -> void { mem_copy(cx + L_POS, buf, LEX_SAVE_BYTES); }
 
-# ============================================================================
-# 2. SPANS, TRIVIA (FOR DCVBF 0x81) & COMPLETE TOKEN KINDS
-# ============================================================================
-
-$struct: Span {
-    uint32 start_byte;
-    uint32 end_byte;
-    uint32 line;
-    uint32 col;
-}
-
-$enum: TriviaKind : uint8 {
-    LineHash   = 0,
-    LineSlash  = 1,
-    BlockQuest = 2,
-    BlockSlash = 3,
-    DocString  = 4,
-    Shebang    = 5
-}
-
-$struct: Trivia {
-    TriviaKind kind;
-    str        text;
-    Span       span;
-}
-
-$enum: TokenKind : uint16 {
-    TkEof           = 0,
-    TkError         = 1,
-    TkIdent         = 2,
-    TkDollarKw      = 3,   # $fn, $var, $struct, $cls, $stmac, $ret, ...
-    TkDollarIdent   = 4,   # $state_*, $cslf, $all, $main, $tier0_cache, ...
-    TkAntiDunder    = 5,   # $_x, x_$, $_x_$
-    TkPhase0Dunder  = 6,   # __xxx__
-    TkAttr          = 7,   # @error_band, @inline, @const_time, ...
-    TkRawIdent      = 8,   # r#loop
-
-    # Literals
-    TkIntLit        = 10,
-    TkFloatLit      = 11,
-    TkComplexLit    = 12,
-    TkStrLit        = 13,
-    TkRawStrLit     = 14,
-    TkBytesLit      = 15,
-    TkCstrLit       = 16,
-    TkFstrLit       = 17,
-    TkDocStrLit     = 18,
-    TkCharLit       = 19,
-    TkBoolLit       = 20,
-
-    # Delimiters
-    TkLParen        = 30,  # (
-    TkRParen        = 31,  # )
-    TkLBrace        = 32,  # {
-    TkRBrace        = 33,  # }
-    TkLBracket      = 34,  # [
-    TkRBracket      = 35,  # ]
-    TkSemi          = 36,  # ;
-    TkColon         = 37,  # :
-    TkDoubleColon   = 38,  # ::
-    TkComma         = 39,  # ,
-    TkDot           = 40,  # .
-    TkRange         = 41,  # ..
-    TkRangeInc      = 42,  # ..=
-    TkEllipsis      = 43,  # ...
-    TkQuestion      = 44,  # ?
-
-    # Assignment & Arrows
-    TkAssign        = 50,  # <-
-    TkEqAssign      = 51,  # =
-    TkArrow         = 52,  # ->
-    TkFatArrow      = 53,  # =>
-    TkPlusEq        = 54,  # +=
-    TkMinusEq       = 55,  # -=
-    TkStarEq        = 56,  # *=
-    TkSlashEq       = 57,  # /=
-    TkModEq         = 58,  # %=
-    TkAndEq         = 59,  # &=
-    TkOrEq          = 60,  # |=
-    TkXorEq         = 61,  # ^=
-
-    # Arithmetic, Bitwise, Shifts, Rotates, Pipelines & DLPack
-    TkPlus          = 70,  # +
-    TkMinus         = 71,  # -
-    TkStar          = 72,  # *
-    TkSlash         = 73,  # /
-    TkFDiv          = 74,  # //
-    TkMod           = 75,  # %
-    TkGcf           = 76,  # /*
-    TkLcm           = 77,  # */
-    TkAmp           = 78,  # &
-    TkBar           = 79,  # |
-    TkCaret         = 80,  # ^
-    TkTilde         = 81,  # ~
-    TkBang          = 82,  # !
-    TkAnd           = 83,  # &&
-    TkOr            = 84,  # ||
-    TkEq            = 85,  # ==
-    TkNe            = 86,  # !=
-    TkStrictEq      = 87,  # ===
-    TkStrictNe      = 88,  # !==
-    TkLt            = 89,  # <
-    TkLe            = 90,  # <=
-    TkGt            = 91,  # >
-    TkGe            = 92,  # >=
-    TkMagLt         = 93,  # <<
-    TkMagGt         = 94,  # >>
-    TkMagLt3        = 95,  # <<<
-    TkMagGt3        = 96,  # >>>
-    TkShl           = 97,  # <&s
-    TkShr           = 98,  # >&s
-    TkRol           = 99,  # <&r
-    TkRor           = 100, # >&r
-    TkBufShl        = 101, # <<&s
-    TkBufShr        = 102, # >>&s
-    TkBufRol        = 103, # <<&r
-    TkBufRor        = 104, # >>&r
-    TkPipe          = 105, # |>
-    TkParPipe       = 106, # ||>
-    TkBiPipe        = 107, # <|>
-    TkAsyncArrow    = 108, # ~>
-    TkDlpackBridge  = 109, # <&->
-    TkDlpackRevBridge = 110, # <-&>
-    TkAtStar        = 111, # @*
-    TkDoubleAt      = 112, # @@
-    TkStarAt        = 113, # *@
-    TkModStar       = 114, # %*
-    TkPow           = 115, # **
-    TkSpaceship     = 116  # <=>
-}
-
-$struct: Token {
-    TokenKind  kind;
-    str        lexeme;
-    Span       span;
-    uint16     kw_id;
-    KwBank     kw_bank;
-    KwSpelling kw_spelling;
-    bool       has_kw;
-}
-
-$fn: _kw_bank_from_id(id: uint16) -> KwBank {
-    $var: uint8 b <- ((id >> 8) & 0xF) as uint8;
-    $if (b > 0xA) { $ret KwBank::ControlFlow; }
-    $ret b as KwBank;
-}
-
-$fn: _is_container_mut_attr(s: str) -> uint16 {
-    $if (s == "@add") { $ret 0x0A00; }
-    $if (s == "@chg") { $ret 0x0A01; }
-    $if (s == "@rm") { $ret 0x0A02; }
-    $if (s.len() >= 5) {
-        $var: str tail4 <- s.slice(s.len() - 4, s.len());
-        $if (tail4 == ".add") { $ret 0x0A00; }
-        $if (tail4 == ".chg") { $ret 0x0A01; }
-    }
-    $if (s.len() >= 4) {
-        $var: str tail3 <- s.slice(s.len() - 3, s.len());
-        $if (tail3 == ".rm") { $ret 0x0A02; }
-    }
-    $ret 0xFFFF;
-}
-
-$fn: _lookup_extra_0x25_kw(s: str) -> uint16 {
-    $if (s == "$mix_fields") { $ret 0x0309; }
-    $if (s == "$mix_methods") { $ret 0x030A; }
-    $if (s == "$on_init") { $ret 0x030B; }
-    $if (s == "$wrap_container") { $ret 0x030C; }
-    $if (s == "$on_push") { $ret 0x030D; }
-    $if (s == "$on_pop") { $ret 0x030E; }
-    $if (s == "$on_transition") { $ret 0x030F; }
-    $if (s == "$frozen_set") { $ret 0x0409; }
-    $if (s == "$piecewise") { $ret 0x0A04; }
-    $if (s == "$param") { $ret 0x0A05; }
-    $if (s == "$vmem") { $ret 0x040A; }
-    $ret 0xFFFF;
-}
-
-$fn: make_token(kind: TokenKind, lexeme: str, span: Span) -> Token {
-    $var: uint16 kid <- 0;
-    $var: KwBank kbank <- KwBank::ControlFlow;
-    $var: KwSpelling kspell <- KwSpelling::CanonicalDollar;
-    $var: bool has_k <- false;
-
-    $var: uint16 mut_id <- _is_container_mut_attr(lexeme);
-    $if (mut_id != 0xFFFF) {
-        kid <- mut_id;
-        kbank <- KwBank::ContainerMut;
-        kspell <- KwSpelling::AtMutation;
-        has_k <- true;
-    } $else {
-        $match: vbf_lookup_kw_id(lexeme) {
-            Option[uint16]::Some(id) => {
-                kid <- id;
-                kbank <- _kw_bank_from_id(id);
-                has_k <- true;
-            },
-            Option[uint16]::None => {
-                $var: uint16 eid <- _lookup_extra_0x25_kw(lexeme);
-                $if (eid != 0xFFFF) {
-                    kid <- eid;
-                    kbank <- _kw_bank_from_id(eid);
-                    has_k <- true;
-                }
-            }
-        }
-        $if (has_k) {
-            $if (lexeme == "~>" || lexeme == "$@") {
-                kspell <- KwSpelling::Shorthand;
-            } $else $if (lexeme.len() > 0 && lexeme.slice(0, 1) != "$") {
-                kspell <- KwSpelling::BareAlias;
-            }
-        }
-    }
-
-    $ret Token {
-        kind:        kind,
-        lexeme:      lexeme,
-        span:        span,
-        kw_id:       kid,
-        kw_bank:     kbank,
-        kw_spelling: kspell,
-        has_kw:      has_k
-    };
-}
-
-$fn: is_vetra_dollar_keyword(s: str) -> bool {
-    $if (s == "$lang" || s == "$pub" || s == "$priv" || s == "$module" || s == "$pkg"
-        || s == "$import" || s == "$export" || s == "$reexport" || s == "$all"
-        || s == "$fn" || s == "$mtd" || s == "$method" || s == "$cls"
-        || s == "$struct" || s == "$enum" || s == "$trait" || s == "$impl"
-        || s == "$stmac" || s == "$dec" || s == "$pl" || s == "$ppl"
-        || s == "$var" || s == "$let" || s == "$const" || s == "$mut"
-        || s == "$static" || s == "$cslf" || s == "$fslf" || s == "$ins" || s == "$obj"
-        || s == "$secret" || s == "$own" || s == "$vmem"
-        || s == "$alias" || s == "$type" || s == "$newtype"
-        || s == "$overload" || s == "$override"
-        || s == "$@" || s == "$before" || s == "$after" || s == "$around"
-        || s == "$on_error" || s == "$proceed" || s == "$proceed_result"
-        || s == "$mix_fields" || s == "$mix_methods" || s == "$on_init"
-        || s == "$wrap_container" || s == "$on_push" || s == "$on_pop" || s == "$on_transition"
-        || s == "$frozen" || s == "$frozen_set" || s == "$freeze"
-        || s == "$piecewise" || s == "$param"
-        || s == "$if" || s == "$elif" || s == "$else" || s == "$match"
-        || s == "$while" || s == "$for" || s == "$loop" || s == "$break"
-        || s == "$brk" || s == "$continue" || s == "$cont" || s == "$ret"
-        || s == "$yld" || s == "$yield" || s == "$label" || s == "$jmp"
-        || s == "$goto" || s == "$try" || s == "$catch" || s == "$except"
-        || s == "$finally" || s == "$defer" || s == "$panic" || s == "$recover"
-        || s == "$throw" || s == "$as" || s == "$in" || s == "$where"
-        || s == "$async" || s == "$sync" || s == "$await" || s == "$spawn" || s == "$comptime"
-        || s == "$init" || s == "$transition" || s == "$guard" || s == "$from"
-        || s == "$to" || s == "$model" || s == "$name" || s == "$parent"
-        || s == "$operator" || s == "$callable" || s == "$translate"
-        || s == "$print" || s == "$println" || s == "$printf"
-        || s == "$list" || s == "$dict" || s == "$set" || s == "$stdlib") {
-        $ret true;
-    }
+# operators after which a line break does not end the statement
+$fn: is_continuation(int64 v) -> bool {
+    $if (v == op1(43) || v == op1(45) || v == op1(42) || v == op1(47) || v == op1(46) || v == op1(44) || v == op1(92)) { $ret true; }
+    $if (v == op2(60, 45) || v == op2(45, 62) || v == op2(124, 62) || v == op2(38, 38) || v == op2(124, 124) || v == op2(58, 58)) { $ret true; }
+    $if (v == op3(60, 45, 45) || v == op3(45, 45, 62) || v == op3(124, 124, 62)) { $ret true; }
     $ret false;
 }
 
-# ============================================================================
-# 3. SINGLE-PASS CONTEXT-SENSITIVE LEXER WITH REAL SOURCE SLICING
-# ============================================================================
-
-$struct: LexOutput {
-    $list[Token]        tokens;
-    $list[Trivia]       trivia;
-    $list[CompileError] errors;
+$fn: lex_set(ptr cx, int64 kind, int64 start, int64 len, int64 val) -> void {
+    wr(cx, L_KIND, kind); wr(cx, L_START, start); wr(cx, L_LEN, len); wr(cx, L_VAL, val);
+    wr(cx, L_SFX, 0); wr(cx, L_FLAVOR, 0);
+    wr(cx, L_PREVEND, rd(cx, L_POS));
+    wr(cx, L_LASTK, kind); wr(cx, L_LASTCONT, 0);
 }
 
-$fn: is_alpha_or_us(ch: uint8) -> bool {
-    $ret (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (ch == 95);
-}
-
-$fn: is_digit(ch: uint8) -> bool {
-    $ret ch >= 48 && ch <= 57;
-}
-
-$fn: is_hex_digit(ch: uint8) -> bool {
-    $ret is_digit(ch) || (ch >= 65 && ch <= 70) || (ch >= 97 && ch <= 102);
-}
-
-$fn: is_alnum_or_us(ch: uint8) -> bool {
-    $ret is_alpha_or_us(ch) || is_digit(ch);
-}
-
-$fn: _ascii_byte_str(b: uint8) -> str {
-    $if (b == 36) { $ret "$"; }
-    $if (b == 95) { $ret "_"; }
-    $if (b == 64) { $ret "@"; }
-    $if (b >= 48 && b <= 57) {
-        $var: $list[str] digs <- ["0","1","2","3","4","5","6","7","8","9"];
-        $ret digs[(b - 48) as uint64];
-    }
-    $if (b >= 65 && b <= 90) {
-        $var: $list[str] ups <- ["A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z"];
-        $ret ups[(b - 65) as uint64];
-    }
-    $if (b >= 97 && b <= 122) {
-        $var: $list[str] los <- ["a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p","q","r","s","t","u","v","w","x","y","z"];
-        $ret los[(b - 97) as uint64];
-    }
-    $if (b == 40) { $ret "("; } $if (b == 41) { $ret ")"; }
-    $if (b == 123) { $ret "{"; } $if (b == 125) { $ret "}"; }
-    $if (b == 91) { $ret "["; } $if (b == 93) { $ret "]"; }
-    $if (b == 59) { $ret ";"; } $if (b == 58) { $ret ":"; }
-    $if (b == 44) { $ret ","; } $if (b == 46) { $ret "."; }
-    $if (b == 63) { $ret "?"; } $if (b == 43) { $ret "+"; }
-    $if (b == 45) { $ret "-"; } $if (b == 42) { $ret "*"; }
-    $if (b == 47) { $ret "/"; } $if (b == 37) { $ret "%"; }
-    $if (b == 38) { $ret "&"; } $if (b == 124) { $ret "|"; }
-    $if (b == 94) { $ret "^"; } $if (b == 126) { $ret "~"; }
-    $if (b == 33) { $ret "!"; } $if (b == 61) { $ret "="; }
-    $if (b == 60) { $ret "<"; } $if (b == 62) { $ret ">"; }
-    $if (b == 35) { $ret "#"; } $if (b == 34) { $ret "\""; }
-    $if (b == 39) { $ret "'"; } $if (b == 32) { $ret " "; }
-    $ret "?";
-}
-
-$struct: Lexer {
-    $list[uint8] src;
-    str          src_text;
-    uint64       pos;
-    uint32       line;
-    uint32       col;
-    bool         after_operand;   # Context-sensitive // and /* disambiguation
-}
-
-$impl: Lexer {
-    $fn: new(bytes: $list[uint8]) -> Lexer {
-        $ret Lexer { src: bytes, src_text: "", pos: 0, line: 1, col: 1, after_operand: false };
-    }
-
-    $fn: new_with_text(bytes: $list[uint8], text: str) -> Lexer {
-        $ret Lexer { src: bytes, src_text: text, pos: 0, line: 1, col: 1, after_operand: false };
-    }
-
-    $fn: peek($cslf, offset: uint64) -> uint8 {
-        $var: uint64 idx <- $cslf.pos + offset;
-        $if (idx >= $cslf.src.len()) { $ret 0; }
-        $ret $cslf.src[idx];
-    }
-
-    $fn: advance($cslf) -> uint8 {
-        $if ($cslf.pos >= $cslf.src.len()) { $ret 0; }
-        $var: uint8 ch <- $cslf.src[$cslf.pos];
-        $cslf.pos <- $cslf.pos + 1;
-        $if (ch == 10) {
-            $cslf.line <- $cslf.line + 1;
-            $cslf.col <- 1;
-        } $else {
-            $cslf.col <- $cslf.col + 1;
-        }
-        $ret ch;
-    }
-
-    $fn: slice_text($cslf, start: uint64, end_pos: uint64) -> str {
-        $if (end_pos <= start || start >= $cslf.src.len()) { $ret ""; }
-        $var: uint64 clamped_end <- end_pos;
-        $if (clamped_end > $cslf.src.len()) { clamped_end <- $cslf.src.len(); }
-        $if ($cslf.src_text.len() >= clamped_end) {
-            $ret $cslf.src_text.slice(start, clamped_end);
-        }
-        $var: str out <- "";
-        $var: uint64 i <- start;
-        $while (i < clamped_end) {
-            out <- out + _ascii_byte_str($cslf.src[i]);
-            i <- i + 1;
-        }
-        $ret out;
-    }
-
-    $fn: scan_quoted($cslf, quote: uint8) -> bool {
-        $cslf.advance();
-        $while ($cslf.pos < $cslf.src.len()) {
-            $var: uint8 ch <- $cslf.advance();
-            $if (ch == 92) {
-                $if ($cslf.pos < $cslf.src.len()) { $cslf.advance(); }
-                $continue;
-            }
-            $if (ch == quote) { $ret true; }
-        }
-        $ret false;
-    }
-
-    $fn: tokenize_all($cslf) -> LexOutput {
-        $var: $list[Token] toks <- $list[Token]::new();
-        $var: $list[Trivia] triv <- $list[Trivia]::new();
-        $var: $list[CompileError] errs <- $list[CompileError]::new();
-
-        $while ($cslf.pos < $cslf.src.len()) {
-            $var: uint8 c <- $cslf.peek(0);
-            # Whitespace
-            $if (c == 32 || c == 9 || c == 10 || c == 13) {
-                $cslf.advance();
-                $if (c == 10) { $cslf.after_operand <- false; }
-                $continue;
-            }
-            $var: uint32 sl <- $cslf.line;
-            $var: uint32 sc <- $cslf.col;
-            $var: uint64 sp <- $cslf.pos;
-
-            # Shebang '#!' at line 1 or '#' line comment
-            $if (c == 35) {
-                $var: TriviaKind tk <- TriviaKind::LineHash;
-                $if ($cslf.line == 1 && $cslf.peek(1) == 33) { tk <- TriviaKind::Shebang; }
-                $while ($cslf.pos < $cslf.src.len() && $cslf.peek(0) != 10) { $cslf.advance(); }
-                triv.push(Trivia { kind: tk, text: $cslf.slice_text(sp, $cslf.pos), span: Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc } });
-                $cslf.after_operand <- false;
-                $continue;
-            }
-
-            # '/?' non-nesting block comment (E0812 if unterminated)
-            $if (c == 47 && $cslf.peek(1) == 63) {
-                $cslf.advance(); $cslf.advance();
-                $var: bool closed <- false;
-                $while ($cslf.pos < $cslf.src.len()) {
-                    $if ($cslf.peek(0) == 63 && $cslf.peek(1) == 47) {
-                        $cslf.advance(); $cslf.advance();
-                        closed <- true;
-                        $break;
-                    }
-                    $cslf.advance();
-                }
-                $if (!closed) { errs.push(CompileError::E0812_UNTERMINATED_BLOCK_CMT); }
-                triv.push(Trivia { kind: TriviaKind::BlockQuest, text: $cslf.slice_text(sp, $cslf.pos), span: Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc } });
-                $continue;
-            }
-
-            # Context-sensitive '//' and '/*' (comment at stmt start, operator after operand)
-            $if (c == 47 && $cslf.peek(1) == 47 && (!$cslf.after_operand)) {
-                $while ($cslf.pos < $cslf.src.len() && $cslf.peek(0) != 10) { $cslf.advance(); }
-                triv.push(Trivia { kind: TriviaKind::LineSlash, text: $cslf.slice_text(sp, $cslf.pos), span: Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc } });
-                $continue;
-            }
-            $if (c == 47 && $cslf.peek(1) == 42 && (!$cslf.after_operand)) {
-                $cslf.advance(); $cslf.advance();
-                $var: bool closed2 <- false;
-                $while ($cslf.pos < $cslf.src.len()) {
-                    $if ($cslf.peek(0) == 42 && $cslf.peek(1) == 47) {
-                        $cslf.advance(); $cslf.advance();
-                        closed2 <- true;
-                        $break;
-                    }
-                    $cslf.advance();
-                }
-                $if (!closed2) { errs.push(CompileError::E0812_UNTERMINATED_BLOCK_CMT); }
-                triv.push(Trivia { kind: TriviaKind::BlockSlash, text: $cslf.slice_text(sp, $cslf.pos), span: Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc } });
-                $continue;
-            }
-
-            # Docstring literal """..."""
-            $if (c == 34 && $cslf.peek(1) == 34 && $cslf.peek(2) == 34) {
-                $cslf.advance(); $cslf.advance(); $cslf.advance();
-                $var: bool doc_ok <- false;
-                $while ($cslf.pos < $cslf.src.len()) {
-                    $if ($cslf.peek(0) == 34 && $cslf.peek(1) == 34 && $cslf.peek(2) == 34) {
-                        $cslf.advance(); $cslf.advance(); $cslf.advance();
-                        doc_ok <- true;
-                        $break;
-                    }
-                    $cslf.advance();
-                }
-                $if (!doc_ok) { errs.push(CompileError::E0813_UNTERMINATED_STRING); }
-                $var: str dtxt <- $cslf.slice_text(sp, $cslf.pos);
-                triv.push(Trivia { kind: TriviaKind::DocString, text: dtxt, span: Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc } });
-                toks.push(make_token(TokenKind::TkDocStrLit, dtxt, Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
-                $cslf.after_operand <- true;
-                $continue;
-            }
-
-            # String literal "..." (E0813 if unterminated)
-            $if (c == 34) {
-                $if (!$cslf.scan_quoted(34)) { errs.push(CompileError::E0813_UNTERMINATED_STRING); }
-                toks.push(make_token(TokenKind::TkStrLit, $cslf.slice_text(sp, $cslf.pos), Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
-                $cslf.after_operand <- true;
-                $continue;
-            }
-
-            # Char literal '...' (E0813 if unterminated)
-            $if (c == 39) {
-                $if (!$cslf.scan_quoted(39)) { errs.push(CompileError::E0813_UNTERMINATED_STRING); }
-                toks.push(make_token(TokenKind::TkCharLit, $cslf.slice_text(sp, $cslf.pos), Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
-                $cslf.after_operand <- true;
-                $continue;
-            }
-
-            # Prefixed literals: b"...", r"...", c"...", f"...", r#ident
-            $if ((c == 98 || c == 114 || c == 99 || c == 102) && $cslf.peek(1) == 34) {
-                $cslf.advance();
-                $if (!$cslf.scan_quoted(34)) { errs.push(CompileError::E0813_UNTERMINATED_STRING); }
-                $var: TokenKind pk <- TokenKind::TkStrLit;
-                $if (c == 98) { pk <- TokenKind::TkBytesLit; }
-                $else $if (c == 114) { pk <- TokenKind::TkRawStrLit; }
-                $else $if (c == 99) { pk <- TokenKind::TkCstrLit; }
-                $else $if (c == 102) { pk <- TokenKind::TkFstrLit; }
-                toks.push(make_token(pk, $cslf.slice_text(sp, $cslf.pos), Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
-                $cslf.after_operand <- true;
-                $continue;
-            }
-            $if (c == 114 && $cslf.peek(1) == 35 && is_alpha_or_us($cslf.peek(2))) {
-                $cslf.advance(); $cslf.advance();
-                $while ($cslf.pos < $cslf.src.len() && is_alnum_or_us($cslf.peek(0))) { $cslf.advance(); }
-                toks.push(make_token(TokenKind::TkRawIdent, $cslf.slice_text(sp, $cslf.pos), Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
-                $cslf.after_operand <- true;
-                $continue;
-            }
-
-            # Numbers (hex/bin/oct/int/float/complex)
-            $if (is_digit(c)) {
-                $var: TokenKind nk <- TokenKind::TkIntLit;
-                $if (c == 48 && ($cslf.peek(1) == 120 || $cslf.peek(1) == 88 || $cslf.peek(1) == 98 || $cslf.peek(1) == 66 || $cslf.peek(1) == 111 || $cslf.peek(1) == 79)) {
-                    $cslf.advance(); $cslf.advance();
-                    $while ($cslf.pos < $cslf.src.len() && (is_hex_digit($cslf.peek(0)) || $cslf.peek(0) == 95)) { $cslf.advance(); }
-                } $else {
-                    $while ($cslf.pos < $cslf.src.len() && (is_alnum_or_us($cslf.peek(0)) || ($cslf.peek(0) == 46 && is_digit($cslf.peek(1))))) {
-                        $var: uint8 nc <- $cslf.peek(0);
-                        $if (nc == 46) { nk <- TokenKind::TkFloatLit; }
-                        $if (nc == 105 || nc == 106) { nk <- TokenKind::TkComplexLit; }
-                        $cslf.advance();
-                        $if ((nc == 101 || nc == 69) && ($cslf.peek(0) == 43 || $cslf.peek(0) == 45)) {
-                            nk <- TokenKind::TkFloatLit;
-                            $cslf.advance();
-                        } $else $if ((nc == 101 || nc == 69) && is_digit($cslf.peek(0)) && nk != TokenKind::TkComplexLit) {
-                            nk <- TokenKind::TkFloatLit;   # exponent without a sign: 7E3
-                        }
-                    }
-                }
-                toks.push(make_token(nk, $cslf.slice_text(sp, $cslf.pos), Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
-                $cslf.after_operand <- true;
-                $continue;
-            }
-
-            # Special 2-char sigils: $@, @*, @@
-            $if (c == 36 && $cslf.peek(1) == 64) {
-                $cslf.advance(); $cslf.advance();
-                toks.push(make_token(TokenKind::TkDollarKw, "$@", Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
-                $cslf.after_operand <- false;
-                $continue;
-            }
-            $if (c == 64 && $cslf.peek(1) == 42) {
-                $cslf.advance(); $cslf.advance();
-                toks.push(make_token(TokenKind::TkAtStar, "@*", Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
-                $cslf.after_operand <- false;
-                $continue;
-            }
-            $if (c == 64 && $cslf.peek(1) == 64) {
-                $cslf.advance(); $cslf.advance();
-                toks.push(make_token(TokenKind::TkDoubleAt, "@@", Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
-                $cslf.after_operand <- false;
-                $continue;
-            }
-
-            # '$', '@', or identifier (with anti-dunder $_ / _$ and Phase-0 __xxx__)
-            $if (c == 36 || c == 64 || is_alpha_or_us(c)) {
-                $var: uint8 first <- $cslf.advance();
-                $while ($cslf.pos < $cslf.src.len() && (is_alnum_or_us($cslf.peek(0)) || (first == 64 && $cslf.peek(0) == 46) || $cslf.peek(0) == 36)) {
-                    $cslf.advance();
-                }
-                $var: str lex <- $cslf.slice_text(sp, $cslf.pos);
-                $var: TokenKind ik <- TokenKind::TkIdent;
-                $if (first == 36) {
-                    $if (lex == "$start" || lex == "$end") {
-                        errs.push(CompileError::E0814_RESERVED_BYTECODE_MARKER);
-                        ik <- TokenKind::TkError;
-                    } $else $if (lex.len() >= 2 && $cslf.src[sp + 1] == 95) {
-                        ik <- TokenKind::TkAntiDunder;
-                    } $else $if (is_vetra_dollar_keyword(lex)) {
-                        ik <- TokenKind::TkDollarKw;
-                    } $else {
-                        ik <- TokenKind::TkDollarIdent;
-                    }
-                } $else $if (first == 64) {
-                    ik <- TokenKind::TkAttr;
-                } $else {
-                    $var: uint64 tlen <- $cslf.pos - sp;
-                    $if (lex == "true" || lex == "false") {
-                        ik <- TokenKind::TkBoolLit;
-                    } $else $if (lex == "return") {
-                        errs.push(CompileError::E0811_BARE_RETURN_FORBIDDEN);
-                        ik <- TokenKind::TkError;
-                    } $else $if (tlen >= 3 && $cslf.src[sp] == 95 && $cslf.src[sp + 1] == 95 && $cslf.src[sp + 2] == 95) {
-                        errs.push(CompileError::E0801_DUNDER_INVALID);
-                        ik <- TokenKind::TkError;
-                    } $else $if (tlen >= 5 && $cslf.src[sp] == 95 && $cslf.src[sp + 1] == 95 && $cslf.src[$cslf.pos - 2] == 95 && $cslf.src[$cslf.pos - 1] == 95) {
-                        ik <- TokenKind::TkPhase0Dunder;
-                    } $else $if (tlen >= 2 && $cslf.src[$cslf.pos - 2] == 95 && $cslf.src[$cslf.pos - 1] == 36) {
-                        ik <- TokenKind::TkAntiDunder;
-                    }
-                }
-                toks.push(make_token(ik, lex, Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
-                $cslf.after_operand <- true;
-                $continue;
-            }
-
-            # Multi-char operators & single-char punctuation
-            $cslf.advance();
-            $var: TokenKind ok <- TokenKind::TkError;
-            $var: bool op_operand <- false;
-            $if (c == 40) { ok <- TokenKind::TkLParen; }
-            $else $if (c == 41) { ok <- TokenKind::TkRParen; op_operand <- true; }
-            $else $if (c == 123) { ok <- TokenKind::TkLBrace; }
-            $else $if (c == 125) { ok <- TokenKind::TkRBrace; }
-            $else $if (c == 91) { ok <- TokenKind::TkLBracket; }
-            $else $if (c == 93) { ok <- TokenKind::TkRBracket; op_operand <- true; }
-            $else $if (c == 59) { ok <- TokenKind::TkSemi; }
-            $else $if (c == 44) { ok <- TokenKind::TkComma; }
-            $else $if (c == 63) { ok <- TokenKind::TkQuestion; op_operand <- true; }
-            $else $if (c == 126) {
-                $if ($cslf.peek(0) == 62) { $cslf.advance(); ok <- TokenKind::TkAsyncArrow; }
-                $else { ok <- TokenKind::TkTilde; }
-            }
-            $else $if (c == 33) {
-                $if ($cslf.peek(0) == 61) {
-                    $cslf.advance();
-                    $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkStrictNe; }
-                    $else { ok <- TokenKind::TkNe; }
-                } $else { ok <- TokenKind::TkBang; }
-            }
-            $else $if (c == 94) {
-                $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkXorEq; }
-                $else { ok <- TokenKind::TkCaret; }
-            }
-            $else $if (c == 42) {
-                $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkStarEq; }
-                $else $if ($cslf.peek(0) == 47) { $cslf.advance(); ok <- TokenKind::TkLcm; }
-                $else $if ($cslf.peek(0) == 42) { $cslf.advance(); ok <- TokenKind::TkPow; }
-                $else $if ($cslf.peek(0) == 64) { $cslf.advance(); ok <- TokenKind::TkStarAt; }
-                $else { ok <- TokenKind::TkStar; }
-            }
-            $else $if (c == 47) {
-                $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkSlashEq; }
-                $else $if ($cslf.peek(0) == 47) { $cslf.advance(); ok <- TokenKind::TkFDiv; }
-                $else $if ($cslf.peek(0) == 42) { $cslf.advance(); ok <- TokenKind::TkGcf; }
-                $else { ok <- TokenKind::TkSlash; }
-            }
-            $else $if (c == 37) {
-                $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkModEq; }
-                $else $if ($cslf.peek(0) == 42) { $cslf.advance(); ok <- TokenKind::TkModStar; }
-                $else { ok <- TokenKind::TkMod; }
-            }
-            $else $if (c == 58) {
-                $if ($cslf.peek(0) == 58) { $cslf.advance(); ok <- TokenKind::TkDoubleColon; }
-                $else { ok <- TokenKind::TkColon; }
-            }
-            $else $if (c == 46) {
-                $if ($cslf.peek(0) == 46) {
-                    $cslf.advance();
-                    $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkRangeInc; }
-                    $else $if ($cslf.peek(0) == 46) { $cslf.advance(); ok <- TokenKind::TkEllipsis; }
-                    $else { ok <- TokenKind::TkRange; }
-                } $else { ok <- TokenKind::TkDot; }
-            }
-            $else $if (c == 60) {
-                $if ($cslf.peek(0) == 45 && $cslf.peek(1) == 38 && $cslf.peek(2) == 62) { $cslf.advance(); $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkDlpackRevBridge; }
-                $else $if ($cslf.peek(0) == 45) { $cslf.advance(); ok <- TokenKind::TkAssign; }
-                $else $if ($cslf.peek(0) == 61 && $cslf.peek(1) == 62) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkSpaceship; }
-                $else $if ($cslf.peek(0) == 124 && $cslf.peek(1) == 62) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkBiPipe; }
-                $else $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 45 && $cslf.peek(2) == 62) { $cslf.advance(); $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkDlpackBridge; }
-                $else $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 114) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkRol; }
-                $else $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 115) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkShl; }
-                $else $if ($cslf.peek(0) == 60) {
-                    $cslf.advance();
-                    $if ($cslf.peek(0) == 60) { $cslf.advance(); ok <- TokenKind::TkMagLt3; }
-                    $else $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 115) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkBufShl; }
-                    $else $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 114) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkBufRol; }
-                    $else { ok <- TokenKind::TkMagLt; }
-                }
-                $else $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkLe; }
-                $else { ok <- TokenKind::TkLt; }
-            }
-            $else $if (c == 62) {
-                $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 114) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkRor; }
-                $else $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 115) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkShr; }
-                $else $if ($cslf.peek(0) == 62) {
-                    $cslf.advance();
-                    $if ($cslf.peek(0) == 62) { $cslf.advance(); ok <- TokenKind::TkMagGt3; }
-                    $else $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 115) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkBufShr; }
-                    $else $if ($cslf.peek(0) == 38 && $cslf.peek(1) == 114) { $cslf.advance(); $cslf.advance(); ok <- TokenKind::TkBufRor; }
-                    $else { ok <- TokenKind::TkMagGt; }
-                }
-                $else $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkGe; }
-                $else { ok <- TokenKind::TkGt; }
-            }
-            $else $if (c == 45) {
-                $if ($cslf.peek(0) == 62) { $cslf.advance(); ok <- TokenKind::TkArrow; }
-                $else $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkMinusEq; }
-                $else { ok <- TokenKind::TkMinus; }
-            }
-            $else $if (c == 43) {
-                $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkPlusEq; }
-                $else { ok <- TokenKind::TkPlus; }
-            }
-            $else $if (c == 61) {
-                $if ($cslf.peek(0) == 61) {
-                    $cslf.advance();
-                    $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkStrictEq; }
-                    $else { ok <- TokenKind::TkEq; }
-                }
-                $else $if ($cslf.peek(0) == 62) { $cslf.advance(); ok <- TokenKind::TkFatArrow; }
-                $else { ok <- TokenKind::TkEqAssign; }
-            }
-            $else $if (c == 124) {
-                $if ($cslf.peek(0) == 62) { $cslf.advance(); ok <- TokenKind::TkPipe; }
-                $else $if ($cslf.peek(0) == 124) {
-                    $cslf.advance();
-                    $if ($cslf.peek(0) == 62) { $cslf.advance(); ok <- TokenKind::TkParPipe; }
-                    $else { ok <- TokenKind::TkOr; }
-                }
-                $else $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkOrEq; }
-                $else { ok <- TokenKind::TkBar; }
-            }
-            $else $if (c == 38) {
-                $if ($cslf.peek(0) == 38) { $cslf.advance(); ok <- TokenKind::TkAnd; }
-                $else $if ($cslf.peek(0) == 61) { $cslf.advance(); ok <- TokenKind::TkAndEq; }
-                $else { ok <- TokenKind::TkAmp; }
-            }
-
-            toks.push(make_token(ok, $cslf.slice_text(sp, $cslf.pos), Span { start_byte: sp as uint32, end_byte: $cslf.pos as uint32, line: sl, col: sc }));
-            $cslf.after_operand <- op_operand;
-        }
-
-        toks.push(make_token(TokenKind::TkEof, "", Span { start_byte: $cslf.pos as uint32, end_byte: $cslf.pos as uint32, line: $cslf.line, col: $cslf.col }));
-        $ret LexOutput { tokens: toks, trivia: triv, errors: errs };
-    }
-}
-
-# ============================================================================
-# LITERAL CONVERSION: decimal text to IEEE binary64 bits (correct rounding)
-# ============================================================================
-# Integer arithmetic only: the digits become a big number (sixty-four limbs of thirty-two
-# bits, one limb per list cell), the quotient of the scaled division gives sixty-four
-# significant bits plus a sticky remainder flag, and the result is rounded to nearest even
-# once, so subnormals, overflow and exact ties behave as in the host's correctly rounded
-# conversion. No floating point operation is used while compiling.
-
-$const: uint64 FP_INF_BITS <- 0x7FF0_0000_0000_0000;
-
-$fn: fp_big_new() -> $list[int64] {
-    $var: $list[int64] a <- $list[int64]::new();
-    $var: uint64 i <- 0;
-    $while (i < 64) { a.push(0); i <- i + 1; }
-    $ret a;
-}
-
-$fn: fp_big_clear(a: &mut $list[int64]) -> void {
-    $var: uint64 i <- 0;
-    $while (i < 64) { a[i] <- 0; i <- i + 1; }
-}
-
-$fn: fp_big_copy(d: &mut $list[int64], s: &$list[int64]) -> void {
-    $var: uint64 i <- 0;
-    $while (i < 64) { d[i] <- s[i]; i <- i + 1; }
-}
-
-# a <- a * m + add; returns the carry out of the top limb.
-$fn: fp_big_mul_small(a: &mut $list[int64], m: int64, add: int64) -> int64 {
-    $var: int64 carry <- add;
-    $var: uint64 i <- 0;
-    $while (i < 64) {
-        $var: int64 v <- a[i] * m + carry;
-        a[i] <- v & 0xFFFF_FFFF;
-        carry <- v / 4294967296;
-        i <- i + 1;
-    }
-    $ret carry;
-}
-
-$fn: fp_big_is_zero(a: &$list[int64]) -> bool {
-    $var: uint64 i <- 0;
-    $while (i < 64) {
-        $if (a[i] != 0) { $ret false; }
-        i <- i + 1;
-    }
-    $ret true;
-}
-
-$fn: fp_bitlen_limb(v: int64) -> int64 {
-    $var: int64 n <- 0;
-    $var: int64 r <- v;
-    $while (r != 0) { r <- r / 2; n <- n + 1; }
-    $ret n;
-}
-
-$fn: fp_big_bitlen(a: &$list[int64]) -> int64 {
-    $var: int64 i <- 64;
-    $while (i > 0) {
-        i <- i - 1;
-        $if (a[i as uint64] != 0) { $ret i * 32 + fp_bitlen_limb(a[i as uint64]); }
-    }
+# the length of the operator at the current position (maximal munch), 0 if the byte starts no operator
+$fn: lex_op_len(ptr cx) -> int64 {
+    $var: int64 a <- lex_at(cx, 0);
+    $var: int64 b <- lex_at(cx, 1);
+    $var: int64 c <- lex_at(cx, 2);
+    $if ((a == 60 && b == 45 && c == 45) || (a == 45 && b == 45 && c == 62) || (a == 124 && b == 124 && c == 62)) { $ret 3; }
+    $if ((a == 46 && b == 46 && c == 61) || (a == 46 && b == 46 && c == 46) || (a == 43 && b == 43 && c == 43) || (a == 45 && b == 45 && c == 45)) { $ret 3; }
+    $if ((a == 60 || a == 62) && b == 38 && (c == 115 || c == 114)) { $ret 3; }
+    $if ((a == 42 && b == 42 && c == 61) || (a == 60 && b == 60 && c == 61) || (a == 62 && b == 62 && c == 61)) { $ret 3; }
+    $if (b == 61 && (a == 61 || a == 33 || a == 60 || a == 62 || a == 43 || a == 45 || a == 42 || a == 47 || a == 37 || a == 38 || a == 124 || a == 94)) { $ret 2; }
+    $if ((a == 60 && b == 45) || (a == 45 && b == 62) || (a == 61 && b == 62) || (a == 58 && b == 58) || (a == 46 && b == 46)) { $ret 2; }
+    $if ((a == 38 && b == 38) || (a == 124 && b == 124) || (a == 124 && b == 62) || (a == 47 && b == 47) || (a == 47 && b == 42) || (a == 42 && b == 47)) { $ret 2; }
+    $if ((a == 42 && b == 42) || (a == 94 && b == 94) || (a == 60 && b == 60) || (a == 62 && b == 62) || (a == 64 && b == 42) || (a == 64 && b == 64)) { $ret 2; }
+    $if ((a == 42 && b == 64) || (a == 37 && b == 42)) { $ret 2; }
+    $if (a == 43 || a == 45 || a == 42 || a == 47 || a == 37 || a == 38 || a == 124 || a == 94 || a == 126 || a == 33 || a == 60 || a == 62 || a == 61) { $ret 1; }
+    $if (a == 63 || a == 46 || a == 44 || a == 58 || a == 92 || a == 64) { $ret 1; }
+    $if (a == 40 || a == 41 || a == 91 || a == 93 || a == 123 || a == 125) { $ret 1; }
     $ret 0;
 }
 
-$fn: fp_pow2(n: int64) -> int64 {
-    $var: int64 r <- 1;
-    $var: int64 i <- 0;
-    $while (i < n) { r <- r * 2; i <- i + 1; }
-    $ret r;
-}
-
-# n is at most two thousand forty-seven bits of movement.
-$fn: fp_big_shl(a: &mut $list[int64], n: int64) -> void {
-    $var: int64 ls <- n / 32;
-    $var: int64 bs <- n % 32;
-    $var: int64 i <- 63;
-    $while (i >= 0) {
-        $var: int64 src <- i - ls;
-        $var: int64 v <- 0;
-        $if (src >= 0) {
-            v <- a[src as uint64] * fp_pow2(bs);
-            $if (bs > 0 && src >= 1) { v <- v + a[(src - 1) as uint64] / fp_pow2(32 - bs); }
-        }
-        a[i as uint64] <- v & 0xFFFF_FFFF;
-        i <- i - 1;
+# ---- numbers -------------------------------------------------------------------------------------
+# suffix tables: returns class << 16 | bits, or -1 for an unknown suffix. A suffix is the whole identifier run after the body.
+$fn: sfx_bits(ptr p, int64 n, int64 from) -> int64 {
+    # decimal width after a one- or two-letter class prefix: 4 8 16 32 64 128 256 512 (and k forms) -> bits, 0 when n == from, -1 otherwise
+    $if (n == from) { $ret 0; }
+    $var: int64 v <- 0;
+    $var: int64 i <- from;
+    $while (i < n && is_digit(load_u8(p + i))) { v <- v * 10 + (load_u8(p + i) - 48); i <- i + 1; }
+    $if (i == n) {
+        $if (v == 4 || v == 8 || v == 16 || v == 32 || v == 64 || v == 128 || v == 256 || v == 512) { $ret v; }
+        $ret -1;
     }
+    $if (i == n - 1 && load_u8(p + i) == 107 && (v == 1 || v == 2 || v == 4 || v == 8 || v == 16)) { $ret v * 1024; }
+    $ret -1;
 }
-
-$fn: fp_big_shr(a: &mut $list[int64], n: int64) -> void {
-    $var: int64 ls <- n / 32;
-    $var: int64 bs <- n % 32;
-    $var: int64 i <- 0;
-    $while (i < 64) {
-        $var: int64 src <- i + ls;
-        $var: int64 v <- 0;
-        $if (src < 64) {
-            v <- a[src as uint64] / fp_pow2(bs);
-            $if (bs > 0 && src + 1 < 64) { v <- v + (a[(src + 1) as uint64] % fp_pow2(bs)) * fp_pow2(32 - bs); }
-        }
-        a[i as uint64] <- v & 0xFFFF_FFFF;
-        i <- i + 1;
-    }
-}
-
-$fn: fp_big_shr_one(a: &mut $list[int64]) -> void {
-    $var: uint64 i <- 0;
-    $while (i < 64) {
-        $var: int64 v <- a[i] / 2;
-        $if (i < 63) { v <- v + (a[i + 1] % 2) * 2147483648; }
-        a[i] <- v;
-        i <- i + 1;
-    }
-}
-
-$fn: fp_big_cmp(a: &$list[int64], b: &$list[int64]) -> int64 {
-    $var: int64 i <- 64;
-    $while (i > 0) {
-        i <- i - 1;
-        $var: int64 x <- a[i as uint64];
-        $var: int64 y <- b[i as uint64];
-        $if (x > y) { $ret 1; }
-        $if (x < y) { $ret -1; }
-    }
-    $ret 0;
-}
-
-$fn: fp_big_sub(a: &mut $list[int64], b: &$list[int64]) -> void {
-    $var: int64 borrow <- 0;
-    $var: uint64 i <- 0;
-    $while (i < 64) {
-        $var: int64 v <- a[i] - b[i] - borrow;
-        $if (v < 0) { v <- v + 4294967296; borrow <- 1; } $else { borrow <- 0; }
-        a[i] <- v;
-        i <- i + 1;
-    }
-}
-
-# True when any bit below position n is set.
-$fn: fp_big_low_nonzero(a: &$list[int64], n: int64) -> bool {
-    $var: int64 ls <- n / 32;
-    $var: int64 bs <- n % 32;
-    $var: int64 i <- 0;
-    $while (i < ls && i < 64) {
-        $if (a[i as uint64] != 0) { $ret true; }
-        i <- i + 1;
-    }
-    $if (ls < 64 && bs > 0) {
-        $if (a[ls as uint64] % fp_pow2(bs) != 0) { $ret true; }
-    }
-    $ret false;
-}
-
-$fn: fp_bitlen_word(q: uint64) -> int64 {
-    $var: uint64 v <- q;
-    $var: int64 n <- 0;
-    $while (v != 0) { v <- v >> 1; n <- n + 1; }
-    $ret n;
-}
-
-# The value is q * 2^t, plus a sticky fraction below the lowest bit of q when sticky is set;
-# rounds to nearest even and packs sign-free binary64 bits.
-$fn: fp_assemble(q: uint64, sticky: bool, t: int64) -> uint64 {
-    $var: int64 n <- fp_bitlen_word(q);
+$fn: sfx_lookup(ptr p, int64 n, int64 is_float_body, int64 is_dec_body) -> int64 {
     $if (n == 0) { $ret 0; }
-    $var: int64 e2 <- n - 1 + t;
-    $if (e2 > 1023) { $ret FP_INF_BITS; }
-    $var: int64 p <- e2 - 52;
-    $if (p < -1074) { p <- -1074; }
-    $var: int64 s <- p - t;
-    $var: uint64 m <- 0;
-    $if (s <= 0) {
-        m <- q << ((0 - s) as uint64);
-    } $else $if (s > 64) {
-        $ret 0;
-    } $else {
-        $if (s < 64) { m <- q >> (s as uint64); }
-        $var: uint64 half <- (q >> ((s - 1) as uint64)) & 1;
-        $var: uint64 low <- q & (((1 as uint64) << ((s - 1) as uint64)) - 1);
-        $var: bool any <- sticky || low != 0;
-        $if (half == 1) {
-            $if (any || (m & 1) == 1) { m <- m + 1; }
-        }
+    $var: int64 c0 <- load_u8(p);
+    $var: int64 b <- 0;
+    $if (c0 == 117) {
+        $if (n == 1) { $ret (X_UINT <&s 16) | 32; }
+        $if (name_is(p, n, "usize")) { $ret (X_UINT <&s 16) | 64; }
+        b <- sfx_bits(p, n, 1);
+        $if (b > 0) { $ret (X_UINT <&s 16) | b; }
+        $ret -1;
     }
-    $if (m == 0) { $ret 0; }
-    $if (m >= 0x20_0000_0000_0000) { m <- m >> 1; p <- p + 1; }
-    $if (m < 0x10_0000_0000_0000) { $ret m; }
-    $var: int64 be <- p + 1075;
-    $if (be >= 2047) { $ret FP_INF_BITS; }
-    $ret ((be as uint64) << 52) | (m & 0xF_FFFF_FFFF_FFFF);
-}
-
-# Digit value 0..9, 10 for the point, 11 for the separator, 12 for an exponent letter, 13 and 14
-# for the plus and minus signs, minus one for anything else.
-$fn: lit_char_code(s: str, i: uint64) -> int64 {
-    $var: str c <- s.slice(i, i + 1);
-    $if (c == "0") { $ret 0; } $if (c == "1") { $ret 1; } $if (c == "2") { $ret 2; }
-    $if (c == "3") { $ret 3; } $if (c == "4") { $ret 4; } $if (c == "5") { $ret 5; }
-    $if (c == "6") { $ret 6; } $if (c == "7") { $ret 7; } $if (c == "8") { $ret 8; }
-    $if (c == "9") { $ret 9; }
-    $if (c == ".") { $ret 10; } $if (c == "_") { $ret 11; }
-    $if (c == "e" || c == "E") { $ret 12; }
-    $if (c == "+") { $ret 13; } $if (c == "-") { $ret 14; }
+    $if (c0 == 73) {
+        $if (n == 1) { $ret (X_INT <&s 16) | 32; }
+        $if (name_is(p, n, "Isize")) { $ret (X_INT <&s 16) | 64; }
+        b <- sfx_bits(p, n, 1);
+        $if (b > 0) { $ret (X_INT <&s 16) | b; }
+        $ret -1;
+    }
+    $if (c0 == 102) {
+        $if (n == 1) { $ret (X_FLOAT <&s 16) | 64; }
+        b <- sfx_bits(p, n, 1);
+        $if (b == 16 || b == 32 || b == 64 || b == 128 || b == 256 || b == 512 || b == 1024 || b == 2048 || b == 4096 || b == 8192 || b == 16384) { $ret (X_FLOAT <&s 16) | b; }
+        $ret -1;
+    }
+    $if (n == 1 && (c0 == 105 || c0 == 106) && is_dec_body == 1) { $ret (X_IMAG <&s 16) | 64; }
+    $if (n == 1 && c0 == 98 && is_dec_body == 1 && is_float_body == 0) { $ret (X_BOOL <&s 16); }
+    $if (n == 1 && c0 == 99) { $ret (X_CHAR <&s 16) | 7; }
+    $if (c0 == 99) { b <- sfx_bits(p, n, 1); $if (b == 8 || b == 16 || b == 32) { $ret (X_CHAR <&s 16) | b; } }
+    $if (n == 1 && c0 == 66) { $ret (X_BYTE <&s 16) | 8; }
+    $if (n == 1 && c0 == 83) { $ret (X_STR <&s 16); }
     $ret -1;
 }
 
-# Converts the text of a float literal (digits, optional point, optional exponent, separators
-# allowed) to the bits of the nearest binary64 value.
-$fn: fp_literal_bits(text: str) -> uint64 {
-    $var: $list[int64] x <- fp_big_new();
-    $var: int64 exp10 <- 0;
-    $var: bool seen_dot <- false;
-    $var: int64 nd <- 0;
-    $var: bool dropped <- false;
-    $var: uint64 p <- 0;
-    $var: uint64 e <- text.len();
-    $while (p < e) {
-        $var: int64 c <- lit_char_code(text, p);
-        $if (c == 11) { p <- p + 1; $continue; }
-        $if (c == 10) { seen_dot <- true; p <- p + 1; $continue; }
-        $if (c < 0 || c > 9) { $break; }
-        $if (nd > 0 || c != 0) {
-            $if (nd < 300) {
-                fp_big_mul_small(&mut x, 10, c);
-                nd <- nd + 1;
-                $if (seen_dot) { exp10 <- exp10 - 1; }
-            } $else {
-                $if (c != 0) { dropped <- true; }
-                $if (!seen_dot) { exp10 <- exp10 + 1; }
+# scans a numeric literal at the current position
+$fn: lex_number(ptr cx) -> void {
+    $var: int64 start <- rd(cx, L_POS);
+    $var: int64 base <- 10;
+    $var: int64 p <- 0;
+    $var: uint64 val <- 0;
+    $var: int64 over <- 0;
+    $var: int64 digits <- 0;
+    $var: int64 is_float <- 0;
+    $var: int64 bad <- 0;
+    $var: int64 first <- lex_at(cx, 0);
+    $var: int64 second <- lex_at(cx, 1);
+    $var: int64 dec_body <- 1;
+    $if (first == 48 && (second == 120 || second == 88)) { base <- 16; p <- 2; dec_body <- 0; }
+    $else $if (first == 48 && (second == 98 || second == 66)) {
+        # rule: 0b followed by 0, 1 or _ and a binary digit is a binary literal; otherwise 0b is the boolean literal false
+        $var: int64 t <- lex_at(cx, 2);
+        $if (t == 48 || t == 49 || t == 95) { base <- 2; p <- 2; dec_body <- 0; }
+    }
+    $else $if (first == 48 && (second == 111 || second == 79)) { base <- 8; p <- 2; dec_body <- 0; }
+    $var: int64 last_us <- 0;
+    $var: int64 any <- 0;
+    $loop {
+        $var: int64 c <- lex_at(cx, p);
+        $if (c == 95) { $if (any == 0 || last_us == 1) { bad <- 1; } last_us <- 1; p <- p + 1; $continue; }
+        $var: int64 d <- -1;
+        $if (is_digit(c)) { d <- c - 48; }
+        $else $if (base == 16 && is_hex(c)) { d <- hex_val(c); }
+        $if (d < 0) { $break; }
+        $if (d >= base) { bad <- 1; }
+        $else {
+            $var: uint64 lim <- 0xFFFFFFFFFFFFFFFF / (base as uint64);
+            $if (val > lim) { over <- 1; }
+            val <- val * (base as uint64);
+            $if (val > 0xFFFFFFFFFFFFFFFF - (d as uint64)) { over <- 1; }
+            val <- val + (d as uint64);
+        }
+        any <- 1; last_us <- 0; digits <- digits + 1; p <- p + 1;
+    }
+    $if (last_us == 1) { bad <- 1; }
+    $if (base != 10 && digits == 0) { bad <- 1; }
+    # fraction and exponent (decimal bodies only)
+    $if (base == 10 && lex_at(cx, p) == 46 && is_digit(lex_at(cx, p + 1))) {
+        is_float <- 1; p <- p + 1;
+        $while (is_digit(lex_at(cx, p)) || lex_at(cx, p) == 95) { p <- p + 1; }
+    }
+    $if (base == 10 && (lex_at(cx, p) == 101 || lex_at(cx, p) == 69)) {
+        $var: int64 q <- p + 1;
+        $if (lex_at(cx, q) == 43 || lex_at(cx, q) == 45) { q <- q + 1; }
+        $if (is_digit(lex_at(cx, q))) {
+            is_float <- 1; p <- q;
+            $while (is_digit(lex_at(cx, p))) { p <- p + 1; }
+        } $else $if (!is_idstart(lex_at(cx, q))) { bad <- 1; p <- p + 1; }
+    }
+    # the suffix: the maximal identifier-character run
+    $var: int64 sfx_start <- p;
+    $while (is_idchar(lex_at(cx, p))) { p <- p + 1; }
+    $var: int64 sfx_len <- p - sfx_start;
+    $var: int64 sfx <- 0;
+    $if (sfx_len > 0) {
+        sfx <- sfx_lookup(lex_src(cx) + start + sfx_start, sfx_len, is_float, dec_body);
+        $if (sfx < 0) { diag_emit(cx, E_BAD_SUFFIX, start + sfx_start, "suffix"); bad <- 2; sfx <- 0; }
+        $else $if (((sfx >&s 16) == X_IMAG || (sfx >&s 16) == X_FLOAT) && base != 10 && base != 0) {
+            diag_emit(cx, E_BAD_SUFFIX, start, "not allowed on this literal"); bad <- 2;
+        }
+    }
+    $if (is_float == 1 && (sfx >&s 16) != X_FLOAT && (sfx >&s 16) != X_IMAG && sfx != 0) { diag_emit(cx, E_BAD_SUFFIX, start, "on a float literal"); bad <- 2; }
+    # the bool literal 0b / 1b has the value of its body
+    wr(cx, L_POS, start + p);
+    $if (bad == 1) { diag_emit(cx, E_BAD_NUMBER, start, 0); }
+    $if (over == 1 && is_float == 0) { diag_emit(cx, E_INT_RANGE, start, 0); }
+    $if (is_float == 1) { lex_set(cx, K_FLOAT, start, p, 0); }
+    $else { lex_set(cx, K_INT, start, p, val as int64); }
+    wr(cx, L_SFX, sfx);
+    # range check against a typed suffix
+    $if (is_float == 0 && over == 0 && (sfx >&s 16) == X_UINT) {
+        $var: int64 bits <- sfx & 0xFFFF;
+        $if (bits < 64 && val >= (1 <&s bits) as uint64) { diag_emit(cx, E_INT_RANGE, start, "for its suffix"); }
+    }
+    $if (is_float == 0 && over == 0 && (sfx >&s 16) == X_INT) {
+        $var: int64 sbits <- sfx & 0xFFFF;
+        $if (sbits < 64 && val > (1 <&s (sbits - 1)) as uint64) { diag_emit(cx, E_INT_RANGE, start, "for its suffix"); }
+        $if (sbits == 64 && val > 0x8000000000000000) { diag_emit(cx, E_INT_RANGE, start, "for its suffix"); }
+    }
+}
+
+# ---- strings and characters ---------------------------------------------------------------------
+# decodes one escape at offset q (the byte after the backslash); returns the number of source bytes consumed, stores the decoded
+# bytes (1 to 4 bytes UTF-8, or two bytes for an opaque typed escape) at out + *o via wr(cx, L_FIRST) bookkeeping done by the caller
+$fn: utf8_put(ptr out, int64 at, int64 cp) -> int64 {
+    $if (cp < 128) { store_u8(out + at, cp as uint8); $ret 1; }
+    $if (cp < 2048) { store_u8(out + at, (192 | (cp >&s 6)) as uint8); store_u8(out + at + 1, (128 | (cp & 63)) as uint8); $ret 2; }
+    $if (cp < 65536) {
+        store_u8(out + at, (224 | (cp >&s 12)) as uint8); store_u8(out + at + 1, (128 | ((cp >&s 6) & 63)) as uint8);
+        store_u8(out + at + 2, (128 | (cp & 63)) as uint8); $ret 3;
+    }
+    store_u8(out + at, (240 | (cp >&s 18)) as uint8); store_u8(out + at + 1, (128 | ((cp >&s 12) & 63)) as uint8);
+    store_u8(out + at + 2, (128 | ((cp >&s 6) & 63)) as uint8); store_u8(out + at + 3, (128 | (cp & 63)) as uint8);
+    $ret 4;
+}
+
+# escape at source offset q (pointing at the character after the backslash). Writes decoded bytes at out+at.
+# returns (consumed source bytes) | (written bytes << 8); 0 on error (diagnostic already issued)
+$fn: lex_escape(ptr cx, int64 q, ptr out, int64 at, int64 is_bytes) -> int64 {
+    $var: int64 e <- lex_at(cx, q - rd(cx, L_POS));
+    $var: int64 v <- -1;
+    $if (e == 110) { v <- 10; } $else $if (e == 116) { v <- 9; } $else $if (e == 114) { v <- 13; }
+    $else $if (e == 98) { v <- 8; } $else $if (e == 118) { v <- 11; } $else $if (e == 97) { v <- 7; }
+    $else $if (e == 92) { v <- 92; } $else $if (e == 39) { v <- 39; } $else $if (e == 34) { v <- 34; }
+    $else $if (e == 48) { v <- 0; } $else $if (e == 83) { v <- 32; }
+    $if (v >= 0) { store_u8(out + at, v as uint8); $ret 1 | (1 <&s 8); }
+    # opaque typed escapes stay as two bytes
+    $if (e == 100 || e == 102 || e == 99 || e == 115 || e == 117 || e == 106 || e == 68 || e == 119 || e == 87) {
+        store_u8(out + at, 92); store_u8(out + at + 1, e as uint8); $ret 1 | (2 <&s 8);
+    }
+    $if (e == 120) {
+        $var: int64 h1 <- lex_at(cx, q - rd(cx, L_POS) + 1);
+        $var: int64 h2 <- lex_at(cx, q - rd(cx, L_POS) + 2);
+        $if (!is_hex(h1) || !is_hex(h2)) { diag_emit(cx, E_BAD_ESCAPE, q - 1, "\\x needs two hex digits"); $ret 0; }
+        $var: int64 x <- hex_val(h1) * 16 + hex_val(h2);
+        $if (x > 127 && is_bytes == 0) { diag_emit(cx, E_BAD_ESCAPE, q - 1, "\\x above 7F in a text string"); $ret 0; }
+        store_u8(out + at, x as uint8); $ret 3 | (1 <&s 8);
+    }
+    $if (e == 85 && lex_at(cx, q - rd(cx, L_POS) + 1) == 123) {
+        $var: int64 k <- q - rd(cx, L_POS) + 2;
+        $var: int64 cp <- 0;
+        $var: int64 nd <- 0;
+        $while (is_hex(lex_at(cx, k))) { cp <- cp * 16 + hex_val(lex_at(cx, k)); nd <- nd + 1; k <- k + 1; $if (nd > 6) { $break; } }
+        $if (lex_at(cx, k) != 125 || nd == 0 || nd > 6 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+            diag_emit(cx, E_BAD_ESCAPE, q - 1, "bad \\U{} escape"); $ret 0;
+        }
+        $var: int64 w <- utf8_put(out, at, cp);
+        $ret (k + 1 - (q - rd(cx, L_POS))) | (w <&s 8);
+    }
+    diag_emit(cx, E_BAD_ESCAPE, q - 1, 0);
+    $ret 0;
+}
+
+# string literal; the opening delimiter starts at the current position + prefix_len. flavor: S_*; triple: 0/1
+$fn: lex_string(ptr cx, int64 prefix_len, int64 flavor, int64 triple, int64 raw) -> void {
+    $var: int64 start <- rd(cx, L_POS);
+    $var: int64 dl <- 1;
+    $if (triple == 1) { dl <- 3; }
+    $var: int64 quote <- lex_at(cx, prefix_len);
+    $var: int64 i <- prefix_len + dl;
+    $var: ptr out <- arena_alloc(cx, lex_size(cx) - (start + i) + 16);
+    $var: int64 n <- 0;
+    $var: int64 closed <- 0;
+    $var: int64 bad <- 0;
+    $loop {
+        $var: int64 c <- lex_at(cx, i);
+        $if (start + i >= lex_size(cx)) { $break; }
+        $if (c == quote && (triple == 0 || (lex_at(cx, i + 1) == quote && lex_at(cx, i + 2) == quote))) { closed <- 1; i <- i + dl; $break; }
+        $if (c == 10 && triple == 0) { diag_emit(cx, E_STRING_NEWLINE, start + i, 0); bad <- 1; $break; }
+        $if (c == 92 && raw == 0) {
+            $var: int64 isb <- 0;
+            $if (flavor == S_BYTES) { isb <- 1; }
+            $var: int64 r <- lex_escape(cx, start + i + 1, out, n, isb);
+            $if (r == 0) { bad <- 1; i <- i + 2; $continue; }
+            $if (flavor == S_CSTR && load_u8(out + n) == 0 && (r >&s 8) == 1) { diag_emit(cx, E_BAD_ESCAPE, start + i, "NUL inside a C string"); bad <- 1; }
+            n <- n + (r >&s 8); i <- i + 1 + (r & 255);
+            $continue;
+        }
+        $if (c >= 128 && flavor == S_BYTES) { diag_emit(cx, E_NON_ASCII, start + i, "in a byte string"); bad <- 1; }
+        $if (c == 0 && flavor == S_CSTR) { diag_emit(cx, E_BAD_ESCAPE, start + i, "NUL inside a C string"); bad <- 1; }
+        $if (c == 13 && lex_at(cx, i + 1) == 10) { i <- i + 1; $continue; }
+        store_u8(out + n, c as uint8); n <- n + 1; i <- i + 1;
+    }
+    $if (closed == 0 && bad == 0) { diag_emit(cx, E_STRING_UNTERMINATED, start, 0); }
+    $if (closed == 0 && triple == 1) { diag_emit(cx, E_TRIPLE_UNTERMINATED, start, 0); }
+    $if (flavor == S_CSTR) { store_u8(out + n, 0); }
+    wr(cx, L_POS, start + i);
+    $if (bad == 1 && closed == 0) {
+        # resynchronise at the end of the line
+        $while (lex_at(cx, 0) != 10 && lex_at(cx, 0) != 0) { wr(cx, L_POS, rd(cx, L_POS) + 1); }
+    }
+    lex_set(cx, K_STR, start, rd(cx, L_POS) - start, out as int64);
+    wr(cx, L_SFX, n);
+    wr(cx, L_FLAVOR, flavor);
+    wr(cx, L_FIRST, triple);
+}
+
+$fn: lex_char(ptr cx) -> void {
+    $var: int64 start <- rd(cx, L_POS);
+    $var: ptr out <- arena_alloc(cx, 16);
+    $var: int64 i <- 1;
+    $var: int64 cp <- 0;
+    $var: int64 bad <- 0;
+    $var: int64 c <- lex_at(cx, 1);
+    $if (c == 92) {
+        $var: int64 r <- lex_escape(cx, start + 2, out, 0, 0);
+        $if (r == 0) { bad <- 1; i <- 3; }
+        $else {
+            i <- 2 + (r & 255);
+            $var: int64 w <- r >&s 8;
+            $if (w == 1) { cp <- load_u8(out); }
+            $else $if (w == 2 && load_u8(out) == 92) { diag_emit(cx, E_BAD_ESCAPE, start, "class escape in a char literal"); bad <- 1; }
+            $else {
+                $if (w == 2) { cp <- ((load_u8(out) & 31) <&s 6) | (load_u8(out + 1) & 63); }
+                $else $if (w == 3) { cp <- ((load_u8(out) & 15) <&s 12) | ((load_u8(out + 1) & 63) <&s 6) | (load_u8(out + 2) & 63); }
+                $else { cp <- ((load_u8(out) & 7) <&s 18) | ((load_u8(out + 1) & 63) <&s 12) | ((load_u8(out + 2) & 63) <&s 6) | (load_u8(out + 3) & 63); }
             }
-        } $else {
-            $if (seen_dot) { exp10 <- exp10 - 1; }
         }
-        p <- p + 1;
-    }
-    $if (p < e && lit_char_code(text, p) == 12) {
-        p <- p + 1;
-        $var: bool neg <- false;
-        $if (p < e && lit_char_code(text, p) == 14) { neg <- true; p <- p + 1; }
-        $else $if (p < e && lit_char_code(text, p) == 13) { p <- p + 1; }
-        $var: int64 ev <- 0;
-        $while (p < e && lit_char_code(text, p) >= 0 && lit_char_code(text, p) <= 9) {
-            $if (ev < 100000) { ev <- ev * 10 + lit_char_code(text, p); }
-            p <- p + 1;
+    } $else $if (c == 39 || c == 10 || c == 0) { diag_emit(cx, E_CHAR_LENGTH, start, 0); bad <- 1; i <- 1; }
+    $else {
+        $if (c < 128) { cp <- c; i <- 2; }
+        $else {
+            # one UTF-8 sequence
+            $var: int64 len <- 1;
+            $if (c >= 240) { len <- 4; cp <- c & 7; } $else $if (c >= 224) { len <- 3; cp <- c & 15; } $else $if (c >= 192) { len <- 2; cp <- c & 31; }
+            $var: int64 k <- 1;
+            $while (k < len) { cp <- (cp <&s 6) | (lex_at(cx, 1 + k) & 63); k <- k + 1; }
+            i <- 1 + len;
         }
-        $if (neg) { exp10 <- exp10 - ev; } $else { exp10 <- exp10 + ev; }
     }
-    $if (nd == 0) { $ret 0; }
-    $if (dropped) {
-        fp_big_mul_small(&mut x, 10, 1);
-        exp10 <- exp10 - 1;
+    $if (bad == 0) {
+        $if (lex_at(cx, i) == 39) { i <- i + 1; }
+        $else { diag_emit(cx, E_CHAR_UNTERMINATED, start, 0); bad <- 1; }
     }
-
-    $var: uint64 q <- 0;
-    $var: bool sticky <- false;
-    $var: int64 t <- 0;
-    $if (exp10 >= 0) {
-        $var: int64 i <- 0;
-        $while (i < exp10) {
-            $if (fp_big_bitlen(&x) > 1100) { $ret FP_INF_BITS; }
-            fp_big_mul_small(&mut x, 10, 0);
-            i <- i + 1;
-        }
-        $var: int64 n <- fp_big_bitlen(&x);
-        $if (n > 1100) { $ret FP_INF_BITS; }
-        $if (n > 64) {
-            sticky <- fp_big_low_nonzero(&x, n - 64);
-            fp_big_shr(&mut x, n - 64);
-            t <- n - 64;
-        }
-        q <- (x[0] as uint64) | ((x[1] as uint64) << 32);
-        $ret fp_assemble(q, sticky, t);
-    }
-    $var: int64 k <- 0 - exp10;
-    $if (k > 700) { $ret 0; }
-    $var: $list[int64] y <- fp_big_new();
-    $var: $list[int64] z <- fp_big_new();
-    y[0] <- 1;
-    $var: int64 j <- 0;
-    $while (j < k) { fp_big_mul_small(&mut y, 5, 0); j <- j + 1; }
-    $var: int64 sh <- 63 + fp_big_bitlen(&y) - fp_big_bitlen(&x);
-    $if (sh >= 0) { fp_big_shl(&mut x, sh); } $else { fp_big_shl(&mut y, 0 - sh); }
-    fp_big_copy(&mut z, &y);
-    fp_big_shl(&mut z, 63);
-    $var: int64 b <- 63;
-    $while (b >= 0) {
-        $if (fp_big_cmp(&x, &z) >= 0) {
-            fp_big_sub(&mut x, &z);
-            q <- q | ((1 as uint64) << (b as uint64));
-        }
-        fp_big_shr_one(&mut z);
-        b <- b - 1;
-    }
-    $if (!fp_big_is_zero(&x)) { sticky <- true; }
-    $ret fp_assemble(q, sticky, 0 - sh - k);
+    $if (bad == 1) { $while (lex_at(cx, i) != 10 && lex_at(cx, i) != 0 && lex_at(cx, i) != 39 && i < 40) { i <- i + 1; } $if (lex_at(cx, i) == 39) { i <- i + 1; } }
+    wr(cx, L_POS, start + i);
+    lex_set(cx, K_CHAR, start, i, cp);
 }
 
-# Value of an integer literal: decimal, or hexadecimal with the 0x prefix; separators allowed.
-$fn: hex_digit_value(c: str) -> int64 {
-    $var: int64 d <- -1;
-    $if (c == "0") { d <- 0; } $if (c == "1") { d <- 1; } $if (c == "2") { d <- 2; }
-    $if (c == "3") { d <- 3; } $if (c == "4") { d <- 4; } $if (c == "5") { d <- 5; }
-    $if (c == "6") { d <- 6; } $if (c == "7") { d <- 7; } $if (c == "8") { d <- 8; }
-    $if (c == "9") { d <- 9; }
-    $if (c == "a" || c == "A") { d <- 10; } $if (c == "b" || c == "B") { d <- 11; }
-    $if (c == "c" || c == "C") { d <- 12; } $if (c == "d" || c == "D") { d <- 13; }
-    $if (c == "e" || c == "E") { d <- 14; } $if (c == "f" || c == "F") { d <- 15; }
-    $ret d;
-}
-
-$fn: int_literal_value(text: str) -> int64 {
-    $var: uint64 i <- 0;
-    $var: uint64 base <- 10;
-    $if (text.len() > 2 && text.slice(0, 2) == "0x") { base <- 16; i <- 2; }
-    $if (text.len() > 2 && text.slice(0, 2) == "0X") { base <- 16; i <- 2; }
-    $var: uint64 v <- 0;
-    $while (i < text.len()) {
-        $var: int64 d <- hex_digit_value(text.slice(i, i + 1));
-        $if (d >= 0 && (d as uint64) < base) { v <- v * base + (d as uint64); }
-        i <- i + 1;
+# ---- the token stream -----------------------------------------------------------------------------
+# advances to the next token. Sets L_NL when a line break precedes it. Issues the virtual statement terminator at line ends.
+$fn: lex_next(ptr cx) -> void {
+    $var: int64 nl <- 0;
+    $loop {
+        $var: int64 c <- lex_at(cx, 0);
+        $var: int64 pos <- rd(cx, L_POS);
+        $if (pos >= lex_size(cx)) {
+            # end of input terminates the last statement when needed
+            $if (rd(cx, L_LASTK) != K_SEMI && rd(cx, L_LASTK) != K_EOF && rd(cx, L_DEPTH) == 0 && rd(cx, L_LASTCONT) == 0) {
+                lex_set(cx, K_SEMI, pos, 0, 1); wr(cx, L_NL, 1); wr(cx, L_LASTK, K_EOF); $ret;
+            }
+            lex_set(cx, K_EOF, pos, 0, 0); wr(cx, L_NL, nl); $ret;
+        }
+        $if (c == 32 || c == 9 || c == 13 || c == 12 || c == 11) { wr(cx, L_POS, pos + 1); $continue; }
+        $if (c == 10) {
+            wr(cx, L_POS, pos + 1); nl <- 1;
+            $if (rd(cx, L_DEPTH) == 0 && rd(cx, L_LASTK) != K_SEMI && rd(cx, L_LASTCONT) == 0 && !(rd(cx, L_LASTK) == K_OP && rd(cx, L_VAL) == op1(123))) {
+                lex_set(cx, K_SEMI, pos, 1, 1); wr(cx, L_NL, 1); $ret;
+            }
+            $continue;
+        }
+        $if (c == 35) {
+            $while (lex_at(cx, 0) != 10 && lex_at(cx, 0) != 0) { wr(cx, L_POS, rd(cx, L_POS) + 1); }
+            $continue;
+        }
+        $if (c == 47 && lex_at(cx, 1) == 63) {
+            $var: int64 s <- pos;
+            $var: int64 closed <- 0;
+            wr(cx, L_POS, pos + 2);
+            $loop {
+                $if (rd(cx, L_POS) >= lex_size(cx)) { $break; }
+                $if (lex_at(cx, 0) == 63 && lex_at(cx, 1) == 47) { closed <- 1; wr(cx, L_POS, rd(cx, L_POS) + 2); $break; }
+                $if (lex_at(cx, 0) == 10) { nl <- 1; }
+                wr(cx, L_POS, rd(cx, L_POS) + 1);
+            }
+            $if (closed == 0) { diag_emit(cx, E_BLOCK_COMMENT, s, 0); }
+            # a block comment holding a line break counts as one line break
+            $if (nl == 1 && rd(cx, L_DEPTH) == 0 && rd(cx, L_LASTK) != K_SEMI && rd(cx, L_LASTCONT) == 0 && !(rd(cx, L_LASTK) == K_OP && rd(cx, L_VAL) == op1(123))) {
+                lex_set(cx, K_SEMI, s, 1, 1); wr(cx, L_NL, 1); $ret;
+            }
+            $continue;
+        }
+        $break;
     }
-    $ret v as int64;
+    $var: int64 start <- rd(cx, L_POS);
+    $var: int64 c0 <- lex_at(cx, 0);
+    wr(cx, L_NL, nl);
+    # numbers
+    $if (is_digit(c0)) { lex_number(cx); $ret; }
+    # strings with a prefix, raw identifiers
+    $var: int64 c1 <- lex_at(cx, 1);
+    $var: int64 c2 <- lex_at(cx, 2);
+    $if (c0 == 114 && c1 == 35 && is_idstart(c2)) {
+        $var: int64 k <- 2;
+        $while (is_idchar(lex_at(cx, k))) { k <- k + 1; }
+        wr(cx, L_POS, start + k);
+        lex_set(cx, K_IDENT, start + 2, k - 2, 1);
+        $ret;
+    }
+    $if (c0 == 114 && c1 == 35) { diag_emit(cx, E_RAW_IDENT, start, 0); wr(cx, L_POS, start + 2); lex_set(cx, K_ERR, start, 2, 0); $ret; }
+    $if (c0 == 34 && c1 == 34 && c2 == 34) { lex_string(cx, 0, S_TRIPLE, 1, 0); $ret; }
+    $if (c0 == 39 && c1 == 39 && c2 == 39) { lex_string(cx, 0, S_TRIPLE, 1, 0); $ret; }
+    $if (c0 == 34) { lex_string(cx, 0, S_PLAIN, 0, 0); $ret; }
+    $if (c0 == 114 && c1 == 34) { lex_string(cx, 1, S_RAW, 0, 1); $ret; }
+    $if (c0 == 98 && c1 == 34) { lex_string(cx, 1, S_BYTES, 0, 0); $ret; }
+    $if (c0 == 99 && c1 == 34) { lex_string(cx, 1, S_CSTR, 0, 0); $ret; }
+    $if (c0 == 102 && c1 == 34) { lex_string(cx, 1, S_FMT, 0, 0); $ret; }
+    $if (c0 == 98 && c1 == 114 && c2 == 34) { lex_string(cx, 2, S_BYTES, 0, 1); $ret; }
+    $if (c0 == 99 && c1 == 114 && c2 == 34) { lex_string(cx, 2, S_CSTR, 0, 1); $ret; }
+    $if (c0 == 114 && (c1 == 34 || c1 == 39) && c2 == c1 && lex_at(cx, 3) == c1) { lex_string(cx, 1, S_TRIPLE, 1, 1); $ret; }
+    $if (c0 == 39) { lex_char(cx); $ret; }
+    # identifiers
+    $if (is_idstart(c0)) {
+        $var: int64 k <- 1;
+        $while (is_idchar(lex_at(cx, k))) { k <- k + 1; }
+        $if (k > 255) { diag_emit(cx, E_IDENT_LONG, start, 0); }
+        wr(cx, L_POS, start + k);
+        lex_set(cx, K_IDENT, start, k, 0);
+        $ret;
+    }
+    # $words (a hyphen followed by a letter stays inside the word: $tny-ptr, $dis-en) and attributes
+    $if (c0 == 36 || c0 == 64) {
+        $if (is_idstart(c1)) {
+            $var: int64 k <- 2;
+            $loop {
+                $if (is_idchar(lex_at(cx, k))) { k <- k + 1; $continue; }
+                $if (c0 == 36 && lex_at(cx, k) == 45 && is_alpha(lex_at(cx, k + 1))) { k <- k + 1; $continue; }
+                $if (c0 == 64 && lex_at(cx, k) == 46 && is_idstart(lex_at(cx, k + 1))) { k <- k + 1; $continue; }
+                $break;
+            }
+            wr(cx, L_POS, start + k);
+            $if (c0 == 36) { lex_set(cx, K_DOLLAR, start, k, 0); } $else { lex_set(cx, K_ATTR, start, k, 0); }
+            $ret;
+        }
+    }
+    # operators and delimiters
+    $if (c0 == 59) {
+        wr(cx, L_POS, start + 1); lex_set(cx, K_SEMI, start, 1, 0); $ret;
+    }
+    $var: int64 ol <- lex_op_len(cx);
+    $if (ol > 0) {
+        $var: int64 v <- c0;
+        $if (ol >= 2) { v <- v | (c1 <&s 8); }
+        $if (ol >= 3) { v <- v | (c2 <&s 16); }
+        wr(cx, L_POS, start + ol);
+        $if (v == op1(40) || v == op1(91)) { wr(cx, L_DEPTH, rd(cx, L_DEPTH) + 1); }
+        $if ((v == op1(41) || v == op1(93)) && rd(cx, L_DEPTH) > 0) { wr(cx, L_DEPTH, rd(cx, L_DEPTH) - 1); }
+        lex_set(cx, K_OP, start, ol, v);
+        wr(cx, L_LASTCONT, is_continuation(v) as int64);
+        $ret;
+    }
+    # anything else is an error token; non-ASCII outside literals has its own code. The byte is consumed.
+    $if (c0 >= 128) {
+        diag_emit(cx, E_NON_ASCII, start, 0);
+        $var: int64 k <- 1;
+        $while (lex_at(cx, k) >= 128 && lex_at(cx, k) < 192) { k <- k + 1; }
+        wr(cx, L_POS, start + k);
+        lex_set(cx, K_ERR, start, k, 0);
+        $ret;
+    }
+    diag_emit(cx, E_UNKNOWN_CHAR, start, 0);
+    wr(cx, L_POS, start + 1);
+    lex_set(cx, K_ERR, start, 1, c0);
 }
 
-$export: $all;
+# the text of the current token
+$fn: tok_ptr(ptr cx) -> ptr { $ret lex_src(cx) + rd(cx, L_START); }
+$fn: tok_len(ptr cx) -> int64 { $ret rd(cx, L_LEN); }
+$fn: tok_is_op(ptr cx, int64 v) -> bool { $ret rd(cx, L_KIND) == K_OP && rd(cx, L_VAL) == v; }
+$fn: tok_is_word(ptr cx, ptr lit) -> bool {
+    $var: int64 k <- rd(cx, L_KIND);
+    $if (k != K_DOLLAR && k != K_IDENT) { $ret false; }
+    $ret name_is(tok_ptr(cx), tok_len(cx), lit);
+}

@@ -1,0 +1,117 @@
+# compl: memory, strings, output. Every function of the compiler takes the context block cx (a zeroed mapped region) as its first argument.
+$const: int64 ARENA_VIRTUAL <- 8589934592;
+
+# context slots 0..255: arena and driver
+$const: int64 C_ARENA_BASE <- 0;
+$const: int64 C_ARENA_NEXT <- 8;
+$const: int64 C_ARENA_END <- 16;
+$const: int64 C_ERRORS <- 24;
+$const: int64 C_FILE <- 32;
+$const: int64 C_SRC <- 40;
+$const: int64 C_SRC_END <- 48;
+$const: int64 C_FLAGS <- 56;
+$const: int64 C_QUIET <- 96;
+$const: int64 C_TMP_LEN <- 64;
+$const: int64 C_OUT_PATH <- 72;
+$const: int64 C_IN_PATH <- 80;
+
+$fn: rd(ptr p, int64 off) -> int64 { $ret load_i64(p + off); }
+$fn: wr(ptr p, int64 off, int64 v) -> void { store_i64(p + off, v); }
+$fn: rd8(ptr p, int64 off) -> int64 { $ret load_u8(p + off); }
+$fn: wr8(ptr p, int64 off, int64 v) -> void { store_u8(p + off, v as uint8); }
+$fn: rd32(ptr p, int64 off) -> int64 { $ret load_u32(p + off); }
+$fn: wr32(ptr p, int64 off, int64 v) -> void { store_u32(p + off, v as uint32); }
+$fn: rd16(ptr p, int64 off) -> int64 { $ret load_u8(p + off) | (load_u8(p + off + 1) <&s 8); }
+$fn: wr16(ptr p, int64 off, int64 v) -> void { store_u8(p + off, v as uint8); store_u8(p + off + 1, (v >&s 8) as uint8); }
+
+$fn: fatal(ptr cx, ptr msg, int64 len) -> void {
+    $sys_write(2, "compl: internal error: ", 23);
+    $sys_write(2, msg, len);
+    $sys_write(2, "\n", 1);
+    $sys_exit(70);
+}
+
+$fn: arena_init(ptr cx) -> void {
+    $var: int64 b <- $sys_mmap(ARENA_VIRTUAL);
+    $if (b < 0) { fatal(cx, "cannot map the arena", 20); }
+    wr(cx, C_ARENA_BASE, b); wr(cx, C_ARENA_NEXT, b); wr(cx, C_ARENA_END, b + ARENA_VIRTUAL);
+}
+
+# zeroed, 16-byte aligned; the arena only grows (per-function scratch is released by arena_mark / arena_release)
+$fn: arena_alloc(ptr cx, int64 n) -> ptr {
+    $var: int64 a <- (rd(cx, C_ARENA_NEXT) + 15) & -16;
+    $var: int64 e <- a + n;
+    $if (n < 0 || e > rd(cx, C_ARENA_END)) { fatal(cx, "arena exhausted", 15); }
+    wr(cx, C_ARENA_NEXT, e);
+    $ret a as ptr;
+}
+$fn: arena_mark(ptr cx) -> int64 { $ret rd(cx, C_ARENA_NEXT); }
+$fn: arena_release(ptr cx, int64 mark) -> void {
+    $var: int64 cur <- rd(cx, C_ARENA_NEXT);
+    $var: ptr p <- mark as ptr;
+    $var: int64 i <- 0;
+    $var: int64 n <- cur - mark;
+    $while (i + 8 <= n) { store_i64(p + i, 0); i <- i + 8; }
+    $while (i < n) { store_u8(p + i, 0); i <- i + 1; }
+    wr(cx, C_ARENA_NEXT, mark);
+}
+
+$fn: str_len(ptr s) -> int64 {
+    $var: int64 n <- 0;
+    $while (load_u8(s + n) != 0) { n <- n + 1; }
+    $ret n;
+}
+$fn: mem_eq(ptr a, ptr b, int64 n) -> bool {
+    $var: int64 i <- 0;
+    $while (i < n) { $if (load_u8(a + i) != load_u8(b + i)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: mem_copy(ptr dst, ptr src, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(dst + i, load_u8(src + i)); i <- i + 1; }
+}
+$fn: mem_zero(ptr p, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(p + i, 0); i <- i + 1; }
+}
+# a name is (pointer, length); zero-terminated literals are compared with name_is
+$fn: name_is(ptr p, int64 len, ptr lit) -> bool {
+    $var: int64 n <- str_len(lit);
+    $if (n != len) { $ret false; }
+    $ret mem_eq(p, lit, n);
+}
+# FNV-1a, 64 bit (wraps by definition)
+$fn: hash_bytes(ptr p, int64 n) -> int64 {
+    $var: uint64 h <- 0xCBF29CE484222325;
+    $var: int64 i <- 0;
+    $while (i < n) { h <- (h ^ load_u8(p + i)) * 0x100000001B3; i <- i + 1; }
+    $ret h as int64;
+}
+
+# output: unbuffered writes to a descriptor
+$fn: out_str(int64 fd, ptr s) -> void { $sys_write(fd, s, str_len(s)); }
+$fn: out_bytes(int64 fd, ptr s, int64 n) -> void { $sys_write(fd, s, n); }
+$fn: out_dec(ptr cx, int64 fd, int64 v) -> void {
+    $var: ptr b <- arena_alloc(cx, 32);
+    $var: int64 k <- 0;
+    $var: uint64 u <- v as uint64;
+    $if (v < 0) { $sys_write(fd, "-", 1); u <- (0 - v) as uint64; }
+    $loop { store_u8(b + k, 48 + (u % 10) as uint8); u <- u / 10; k <- k + 1; $if (u == 0) { $break; } }
+    $var: int64 i <- k - 1;
+    $while (i >= 0) { $sys_write(fd, b + i, 1); i <- i - 1; }
+}
+$fn: out_hex(ptr cx, int64 fd, int64 v) -> void {
+    $var: int64 i <- 60;
+    $sys_write(fd, "0x", 2);
+    $var: int64 started <- 0;
+    $while (i >= 0) {
+        $var: int64 d <- (v >&s i) & 15;
+        $var: ptr b <- arena_alloc(cx, 16);
+        $if (d != 0 || started == 1 || i == 0) {
+            started <- 1;
+            $if (d < 10) { store_u8(b, 48 + d as uint8); } $else { store_u8(b, 87 + d as uint8); }
+            $sys_write(fd, b, 1);
+        }
+        i <- i - 4;
+    }
+}
