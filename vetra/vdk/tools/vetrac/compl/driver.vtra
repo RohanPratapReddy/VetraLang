@@ -66,6 +66,8 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $while (i < argc) {
         $var: ptr arg <- load_i64(argv + i * 8) as ptr;
         $if (name_is(arg, str_len(arg), "-o")) { i <- i + 1; wr(cx, C_OUT_PATH, load_i64(argv + i * 8)); }
+        $else $if (name_is(arg, str_len(arg), "--lib")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_LIB); }
+        $else $if (name_is(arg, str_len(arg), "--legacy-shift")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_LEGACY_SHIFT); }
         $else $if (name_is(arg, str_len(arg), "--dump-tokens")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_DUMP_TOKENS); }
         $else $if (name_is(arg, str_len(arg), "--emit-vbf")) { i <- i + 1; wr(cx, C_EMIT_VBF, load_i64(argv + i * 8)); }
         $else $if (name_is(arg, str_len(arg), "--from-vbf")) { i <- i + 1; wr(cx, C_FROM_VBF, load_i64(argv + i * 8)); }
@@ -107,7 +109,14 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     check_defined(cx);
     $if (rd(cx, C_ERRORS) == 0) {
         $var: int64 mi <- fn_find_mod(cx, "main", 4, root);
-        $if (mi < 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); }
+        $if ((rd(cx, C_FLAGS) & F_LIB) != 0) {
+            # a library has no entry: only the container is produced
+            vbf_finish(cx, 0);
+            $if (rd(cx, C_EMIT_VBF) != 0) {
+                $if (!write_file(cx, rd(cx, C_EMIT_VBF) as ptr, rd(cx, B_FILE) as ptr, rd(cx, B_FLEN))) { out_str(2, "compl: cannot write the VBF file\n"); $ret 2; }
+            }
+        }
+        $else $if (mi < 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); }
         $else {
             vbf_finish(cx, mi + 1);
             $if (rd(cx, C_EMIT_VBF) != 0) {

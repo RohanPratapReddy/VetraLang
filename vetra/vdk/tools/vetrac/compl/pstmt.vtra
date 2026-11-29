@@ -264,6 +264,8 @@ $fn: stmt_match(ptr cx) -> void {
     expect_op(cx, op1(123), "{");
     $var: int64 lend <- vir_new_label(cx);
     $var: int64 any <- 0;
+    $var: ptr covered <- arena_alloc(cx, 256 * 8);
+    $var: int64 ncov <- 0;
     $var: int64 has_default <- 0;
     $loop {
         skip_semis(cx);
@@ -287,6 +289,7 @@ $fn: stmt_match(ptr cx) -> void {
             $if (rd(cx, P_T) == T_ERR) { pat_ok <- 0; }
             $if (pat_ok == 1 && rd(cx, P_K) != 0) { diag_emit(cx, E_BAD_OPERAND, rd(cx, L_START), "a match pattern must be constant"); pat_ok <- 0; }
             $if (pat_ok == 1 && ok == 1 && coerce(cx, st)) {
+                $if (ncov < 256) { wr(covered, ncov * 8, rd(cx, P_V)); ncov <- ncov + 1; }
                 $var: int64 pc <- mat(cx);
                 $var: int64 cur <- vir_def(cx, VO_LDLOC | ((st) <&s 8), st, 0, 0, slot);
                 $var: int64 eq <- vir_def(cx, VO_EQ | ((st) <&s 8), T_BOOL, cur, pc, 0);
@@ -303,7 +306,24 @@ $fn: stmt_match(ptr cx) -> void {
         accept_op(cx, op1(44));
     }
     expect_op(cx, op1(125), "}");
-    $if (has_default == 0) { any <- 1; }
+    $if (has_default == 0) {
+        $var: int64 all <- 0;
+        $if (ok == 1 && ty_is_enum(cx, st)) {
+            all <- 1;
+            $var: ptr er <- ty_rec(cx, st);
+            $var: int64 nv <- rd(er, 56);
+            $var: int64 vi <- 0;
+            $while (vi < nv) {
+                $var: int64 vv <- rd((rd(er, 48) + vi * 64) as ptr, 16);
+                $var: int64 found <- 0;
+                $var: int64 ci <- 0;
+                $while (ci < ncov) { $if (rd(covered, ci * 8) == vv) { found <- 1; } ci <- ci + 1; }
+                $if (found == 0) { all <- 0; }
+                vi <- vi + 1;
+            }
+        }
+        $if (all == 0) { any <- 1; }
+    }
     vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lend);
     wr(cx, P_REACH, any);
 }
@@ -871,7 +891,7 @@ $fn: parse_top_level(ptr cx) -> void {
             $continue;
         }
         $if (at_word(cx, "$type")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
-        $if (at_word(cx, "$pub") || at_word(cx, "$export")) { lex_next(cx); accept_op(cx, op1(58)); $continue; }
+        $if (at_word(cx, "$pub") || at_word(cx, "$export")) { lex_next(cx); accept_op(cx, op1(58)); $if (at_word(cx, "$all")) { lex_next(cx); } $continue; }
         $if (rd(cx, L_KIND) == K_ATTR) { skip_attrs(cx); $continue; }
         $if (at_word(cx, "$import")) { skip_import(cx); $continue; }
         diag_emit(cx, E_UNEXPECTED, rd(cx, L_START), tok_cstr(cx));

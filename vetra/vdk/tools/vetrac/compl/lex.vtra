@@ -391,6 +391,22 @@ $fn: lex_char(ptr cx) -> void {
 }
 
 # ---- the token stream -----------------------------------------------------------------------------
+# a line that starts with && or || continues the expression of the line before it
+$fn: next_line_continues(ptr cx) -> bool {
+    $var: int64 k <- 0;
+    $loop {
+        $var: int64 c <- lex_at(cx, k);
+        $if (c == 32 || c == 9 || c == 13 || c == 10) { k <- k + 1; $continue; }
+        $break;
+    }
+    $var: int64 a <- lex_at(cx, k);
+    $var: int64 b <- lex_at(cx, k + 1);
+    $var: int64 d <- lex_at(cx, k + 2);
+    $if (a == 38 && b == 38) { $ret true; }
+    $if (a == 124 && b == 124 && d != 62) { $ret true; }
+    $ret false;
+}
+
 # advances to the next token. Sets L_NL when a line break precedes it. Issues the virtual statement terminator at line ends.
 $fn: lex_next(ptr cx) -> void {
     $var: int64 nl <- 0;
@@ -407,7 +423,7 @@ $fn: lex_next(ptr cx) -> void {
         $if (c == 32 || c == 9 || c == 13 || c == 12 || c == 11) { wr(cx, L_POS, pos + 1); $continue; }
         $if (c == 10) {
             wr(cx, L_POS, pos + 1); nl <- 1;
-            $if (rd(cx, L_DEPTH) == 0 && rd(cx, L_LASTK) != K_SEMI && rd(cx, L_LASTCONT) == 0 && !(rd(cx, L_LASTK) == K_OP && rd(cx, L_VAL) == op1(123))) {
+            $if (rd(cx, L_DEPTH) == 0 && rd(cx, L_LASTK) != K_SEMI && rd(cx, L_LASTCONT) == 0 && !(rd(cx, L_LASTK) == K_OP && rd(cx, L_VAL) == op1(123)) && !next_line_continues(cx)) {
                 lex_set(cx, K_SEMI, pos, 1, 1); wr(cx, L_NL, 1); $ret;
             }
             $continue;

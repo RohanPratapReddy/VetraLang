@@ -141,6 +141,13 @@ $fn: combine(ptr cx, int64 op) -> void {
             fold(cx, op, ft); $ret;
         }
         $if (rt == T_ILIT) { $if (rd(cx, P_V) < 0 && rd(cx, P_K) == 0) { p_fail(cx, E_CONST_RANGE, "negative shift count"); $ret; } $if (!coerce(cx, T_U32)) { $ret; } }
+        $if (lt == T_ILIT && ty_is_int(rd(cx, P_T))) {
+            # an untyped literal shifted by a typed count takes the count's type
+            $var: int64 ct <- rd(cx, P_T);
+            swap_lp(cx);
+            $if (!coerce(cx, ct)) { swap_lp(cx); $ret; }
+            swap_lp(cx);
+        }
         $var: int64 sv <- mat(cx);
         swap_lp(cx);
         $var: int64 vt <- rd(cx, P_T);
@@ -230,14 +237,20 @@ $fn: op_at(ptr cx, int64 level) -> int64 {
         $if (v == op2(33, 61)) { $ret VO_NE; }
         $if (v == op3(60, 60, 60)) { $ret MS_LL3; }
         $if (v == op3(62, 62, 62)) { $ret MS_GG3; }
-        $if (v == op2(60, 60)) { $ret MS_LL; }
-        $if (v == op2(62, 62)) { $ret MS_GG; }
+        $if ((rd(cx, C_FLAGS) & F_LEGACY_SHIFT) == 0) {
+            $if (v == op2(60, 60)) { $ret MS_LL; }
+            $if (v == op2(62, 62)) { $ret MS_GG; }
+        }
         $if (v == op1(60)) { $ret VO_LT; }
         $if (v == op2(60, 61)) { $ret VO_LE; }
         $if (v == op1(62)) { $ret VO_GT; }
         $if (v == op2(62, 61)) { $ret VO_GE; }
     }
     $if (level == 6) {
+        $if ((rd(cx, C_FLAGS) & F_LEGACY_SHIFT) != 0) {
+            $if (v == op2(60, 60)) { $ret VO_SHL; }
+            $if (v == op2(62, 62)) { $ret VO_SHR; }
+        }
         $if (v == op3(60, 38, 115)) { $ret VO_SHL; }
         $if (v == op3(62, 38, 115)) { $ret VO_SHR; }
         $if (v == op3(60, 38, 114)) { $ret VO_ROL; }
