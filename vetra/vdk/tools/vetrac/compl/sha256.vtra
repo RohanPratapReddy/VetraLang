@@ -1,0 +1,176 @@
+# compl: SHA-256 (FIPS 180-4), used for the hashes of the VBF container
+$fn: sha_k(uint64 i) -> uint32 {
+    $match (i) {
+        0 => { $ret 0x428A2F98; }
+        1 => { $ret 0x71374491; }
+        2 => { $ret 0xB5C0FBCF; }
+        3 => { $ret 0xE9B5DBA5; }
+        4 => { $ret 0x3956C25B; }
+        5 => { $ret 0x59F111F1; }
+        6 => { $ret 0x923F82A4; }
+        7 => { $ret 0xAB1C5ED5; }
+        8 => { $ret 0xD807AA98; }
+        9 => { $ret 0x12835B01; }
+        10 => { $ret 0x243185BE; }
+        11 => { $ret 0x550C7DC3; }
+        12 => { $ret 0x72BE5D74; }
+        13 => { $ret 0x80DEB1FE; }
+        14 => { $ret 0x9BDC06A7; }
+        15 => { $ret 0xC19BF174; }
+        16 => { $ret 0xE49B69C1; }
+        17 => { $ret 0xEFBE4786; }
+        18 => { $ret 0x0FC19DC6; }
+        19 => { $ret 0x240CA1CC; }
+        20 => { $ret 0x2DE92C6F; }
+        21 => { $ret 0x4A7484AA; }
+        22 => { $ret 0x5CB0A9DC; }
+        23 => { $ret 0x76F988DA; }
+        24 => { $ret 0x983E5152; }
+        25 => { $ret 0xA831C66D; }
+        26 => { $ret 0xB00327C8; }
+        27 => { $ret 0xBF597FC7; }
+        28 => { $ret 0xC6E00BF3; }
+        29 => { $ret 0xD5A79147; }
+        30 => { $ret 0x06CA6351; }
+        31 => { $ret 0x14292967; }
+        32 => { $ret 0x27B70A85; }
+        33 => { $ret 0x2E1B2138; }
+        34 => { $ret 0x4D2C6DFC; }
+        35 => { $ret 0x53380D13; }
+        36 => { $ret 0x650A7354; }
+        37 => { $ret 0x766A0ABB; }
+        38 => { $ret 0x81C2C92E; }
+        39 => { $ret 0x92722C85; }
+        40 => { $ret 0xA2BFE8A1; }
+        41 => { $ret 0xA81A664B; }
+        42 => { $ret 0xC24B8B70; }
+        43 => { $ret 0xC76C51A3; }
+        44 => { $ret 0xD192E819; }
+        45 => { $ret 0xD6990624; }
+        46 => { $ret 0xF40E3585; }
+        47 => { $ret 0x106AA070; }
+        48 => { $ret 0x19A4C116; }
+        49 => { $ret 0x1E376C08; }
+        50 => { $ret 0x2748774C; }
+        51 => { $ret 0x34B0BCB5; }
+        52 => { $ret 0x391C0CB3; }
+        53 => { $ret 0x4ED8AA4A; }
+        54 => { $ret 0x5B9CCA4F; }
+        55 => { $ret 0x682E6FF3; }
+        56 => { $ret 0x748F82EE; }
+        57 => { $ret 0x78A5636F; }
+        58 => { $ret 0x84C87814; }
+        59 => { $ret 0x8CC70208; }
+        60 => { $ret 0x90BEFFFA; }
+        61 => { $ret 0xA4506CEB; }
+        62 => { $ret 0xBEF9A3F7; }
+        63 => { $ret 0xC67178F2; }
+        _ => { $ret 0; }
+    }
+    $ret 0;
+}
+$fn: sha_h0(uint64 i) -> uint32 {
+    $match (i) {
+        0 => { $ret 0x6A09E667; }
+        1 => { $ret 0xBB67AE85; }
+        2 => { $ret 0x3C6EF372; }
+        3 => { $ret 0xA54FF53A; }
+        4 => { $ret 0x510E527F; }
+        5 => { $ret 0x9B05688C; }
+        6 => { $ret 0x1F83D9AB; }
+        7 => { $ret 0x5BE0CD19; }
+        _ => { $ret 0; }
+    }
+    $ret 0;
+}
+
+# one 64-byte block: st = 8 state words (uint32 at 4-byte steps), p = the block, w = a 256-byte scratch area
+$fn: sha_get(ptr base, uint64 i) -> uint32 { $ret load_u32(base + i * 4); }
+$fn: sha_put(ptr base, uint64 i, uint32 v) -> void { store_u32(base + i * 4, v); }
+$fn: sha_rotr(uint32 x, uint32 n) -> uint32 { $ret ((x >&s n) | (x <&s (32 - n))) as uint32; }
+
+$fn: sha_block(ptr st, ptr p, ptr w) -> void {
+    $var: uint64 t <- 0;
+    $while (t < 16) {
+        $var: uint32 b0 <- load_u8(p + t * 4) as uint32;
+        $var: uint32 b1 <- load_u8(p + t * 4 + 1) as uint32;
+        $var: uint32 b2 <- load_u8(p + t * 4 + 2) as uint32;
+        $var: uint32 b3 <- load_u8(p + t * 4 + 3) as uint32;
+        sha_put(w, t, ((b0 <&s 24) | (b1 <&s 16) | (b2 <&s 8) | b3) as uint32);
+        t <- t + 1;
+    }
+    $while (t < 64) {
+        $var: uint32 x <- sha_get(w, t - 15);
+        $var: uint32 y <- sha_get(w, t - 2);
+        $var: uint32 s0 <- (sha_rotr(x, 7) ^ sha_rotr(x, 18) ^ (x >&s 3)) as uint32;
+        $var: uint32 s1 <- (sha_rotr(y, 17) ^ sha_rotr(y, 19) ^ (y >&s 10)) as uint32;
+        sha_put(w, t, (sha_get(w, t - 16) + s0 + sha_get(w, t - 7) + s1) as uint32);
+        t <- t + 1;
+    }
+    $var: uint32 a <- sha_get(st, 0);
+    $var: uint32 b <- sha_get(st, 1);
+    $var: uint32 c <- sha_get(st, 2);
+    $var: uint32 d <- sha_get(st, 3);
+    $var: uint32 e <- sha_get(st, 4);
+    $var: uint32 f <- sha_get(st, 5);
+    $var: uint32 g <- sha_get(st, 6);
+    $var: uint32 hh <- sha_get(st, 7);
+    t <- 0;
+    $while (t < 64) {
+        $var: uint32 S1 <- (sha_rotr(e, 6) ^ sha_rotr(e, 11) ^ sha_rotr(e, 25)) as uint32;
+        $var: uint32 ch <- ((e & f) ^ ((e ^ 0xFFFFFFFF) & g)) as uint32;
+        $var: uint32 t1 <- (hh + S1 + ch + sha_k(t) + sha_get(w, t)) as uint32;
+        $var: uint32 S0 <- (sha_rotr(a, 2) ^ sha_rotr(a, 13) ^ sha_rotr(a, 22)) as uint32;
+        $var: uint32 mj <- ((a & b) ^ (a & c) ^ (b & c)) as uint32;
+        $var: uint32 t2 <- (S0 + mj) as uint32;
+        hh <- g; g <- f; f <- e; e <- (d + t1) as uint32; d <- c; c <- b; b <- a; a <- (t1 + t2) as uint32;
+        t <- t + 1;
+    }
+    sha_put(st, 0, (sha_get(st, 0) + a) as uint32); sha_put(st, 1, (sha_get(st, 1) + b) as uint32);
+    sha_put(st, 2, (sha_get(st, 2) + c) as uint32); sha_put(st, 3, (sha_get(st, 3) + d) as uint32);
+    sha_put(st, 4, (sha_get(st, 4) + e) as uint32); sha_put(st, 5, (sha_get(st, 5) + f) as uint32);
+    sha_put(st, 6, (sha_get(st, 6) + g) as uint32); sha_put(st, 7, (sha_get(st, 7) + hh) as uint32);
+}
+
+# context (persistent area): 0 state (8 words), 32 block (64 bytes), 96 fill, 104 total length, 112 scratch (256 bytes)
+$fn: sha_new(ptr cx) -> ptr {
+    $var: ptr c <- perm_alloc(cx, 400);
+    $var: uint64 i <- 0;
+    $while (i < 8) { sha_put(c, i, sha_h0(i)); i <- i + 1; }
+    $ret c;
+}
+$fn: sha_update(ptr c, ptr data, uint64 n) -> void {
+    $var: uint64 fill <- load_i64(c + 96) as uint64;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        store_u8(c + 32 + fill, load_u8(data + i));
+        fill <- fill + 1; i <- i + 1;
+        $if (fill == 64) { sha_block(c, c + 32, c + 112); fill <- 0; }
+    }
+    store_i64(c + 96, fill as int64);
+    store_i64(c + 104, (load_i64(c + 104) as uint64 + n) as int64);
+}
+$fn: sha_final(ptr c, ptr out) -> void {
+    $var: uint64 fill <- load_i64(c + 96) as uint64;
+    $var: uint64 bits <- (load_i64(c + 104) as uint64) * 8;
+    store_u8(c + 32 + fill, 0x80);
+    fill <- fill + 1;
+    $if (fill > 56) {
+        $while (fill < 64) { store_u8(c + 32 + fill, 0); fill <- fill + 1; }
+        sha_block(c, c + 32, c + 112);
+        fill <- 0;
+    }
+    $while (fill < 56) { store_u8(c + 32 + fill, 0); fill <- fill + 1; }
+    $var: uint64 j <- 0;
+    $while (j < 8) { store_u8(c + 32 + 56 + j, (bits >&s ((7 - j) * 8)) as uint8); j <- j + 1; }
+    sha_block(c, c + 32, c + 112);
+    $var: uint64 k <- 0;
+    $while (k < 8) {
+        $var: uint32 v <- sha_get(c, k);
+        store_u8(out + k * 4, (v >&s 24) as uint8);
+        store_u8(out + k * 4 + 1, (v >&s 16) as uint8);
+        store_u8(out + k * 4 + 2, (v >&s 8) as uint8);
+        store_u8(out + k * 4 + 3, v as uint8);
+        k <- k + 1;
+    }
+}

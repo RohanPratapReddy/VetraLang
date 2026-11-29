@@ -229,6 +229,7 @@ $fn: run_instance(ptr cx, int64 fi, int64 mode) -> void {
     $var: int64 s_quiet <- rd(cx, C_QUIET);
     $var: int64 i <- 0;
     $while (i < nargs) { bind_push(cx, rd(names, i * 16) as ptr, rd(names, i * 16 + 8), rd(args, i * 8)); i <- i + 1; }
+    $if (rd(fr, 168) >= 0) { bind_push(cx, "Self", 4, rd(fr, 168)); }
     mod_select(cx, rd(tr, 128));
     wr(cx, L_POS, rd(tr, 104)); wr(cx, L_DEPTH, 0); wr(cx, L_LASTK, K_SEMI); wr(cx, L_LASTCONT, 0);
     lex_next(cx);
@@ -266,4 +267,15 @@ $fn: find_method(ptr cx, int64 t, ptr name, int64 len) -> int64 {
         }
     }
     $ret 0 - 1;
+}
+
+# the id of the prelude's str type (-1 when there is none)
+$fn: str_type(ptr cx) -> int64 {
+    $var: int64 c <- rd(cx, P_STRTY);
+    $if (c != 0) { $ret c - 1; }
+    $var: int64 pm <- rd(cx, P_PRELUDE);
+    $var: int64 found <- 0 - 1;
+    $if (pm >= 0) { found <- ty_find_mod(cx, "str", 3, pm); }
+    $if (found >= 0) { wr(cx, P_STRTY, found + 1); }
+    $ret found;
 }

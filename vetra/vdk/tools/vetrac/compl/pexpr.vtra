@@ -49,6 +49,11 @@ $fn: mat(ptr cx) -> int64 {
     $if (rd(cx, P_K) != 0) { $ret rd(cx, P_V); }
     $if (rd(cx, P_CTX) == 1) { diag_emit(cx, E_BAD_OPERAND, rd(cx, L_START), "not a constant expression"); p_err(cx); $ret 0; }
     $var: int64 t <- rd(cx, P_T);
+    $if (t == T_SLIT) {
+        $var: int64 sd <- vir_def(cx, VO_STRADDR | ((T_PTR) <&s 8), T_PTR, 0, 0, rd(cx, P_V));
+        p_set(cx, 1, T_PTR, sd);
+        $ret sd;
+    }
     $if (t == T_ILIT) { t <- T_I64; $if (rd(cx, P_BIG) == 1) { t <- T_U64; } }
     $if (t == T_ERR) { $ret 0; }
     $var: int64 d <- vir_def(cx, VO_CONST | ((t) <&s 8), t, 0, 0, rd(cx, P_V));
@@ -68,6 +73,24 @@ $fn: coerce(ptr cx, int64 want) -> bool {
     $var: int64 t <- rd(cx, P_T);
     $if (t == T_ERR || want == T_ERR) { p_err(cx); $ret true; }
     $if (t == want) { $ret true; }
+    $if (t == T_SLIT) {
+        $if (want == T_PTR) { mat(cx); $ret true; }
+        $if (want == str_type(cx) && want >= T_USER) {
+            $var: int64 len <- rd(cx, P_BIG);
+            $var: int64 off <- rd(cx, P_V);
+            $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a str value is not a constant integer"); $ret false; }
+            $var: int64 addr <- new_region_addr(cx, want);
+            vir_emit(cx, VO_MEMZERO, 0, addr, 0, ty_size_of(cx, want));
+            $var: int64 dp <- vir_def(cx, VO_STRADDR | ((T_PTR) <&s 8), T_PTR, 0, 0, off);
+            vir_emit(cx, VO_STORE | ((T_PTR) <&s 8), 0, addr, dp, 0);
+            $var: int64 lp <- ptr_plus(cx, addr, 8);
+            $var: int64 lc <- vir_def(cx, VO_CONST | ((T_U64) <&s 8), T_U64, 0, 0, len);
+            vir_emit(cx, VO_STORE | ((T_U64) <&s 8), 0, lp, lc, 0);
+            p_set(cx, 2, want, addr);
+            $ret true;
+        }
+        p_fail(cx, E_TYPE_MISMATCH, "a string literal does not convert to this type"); $ret false;
+    }
     $if (t == T_ILIT) {
         $if (ty_is_float(want)) { p_fail(cx, E_UNSUPPORTED, "floating point"); $ret false; }
         $if (want == T_PTR) {
@@ -100,6 +123,7 @@ $fn: coerce(ptr cx, int64 want) -> bool {
 $fn: cast_to(ptr cx, int64 to) -> bool {
     $var: int64 t <- rd(cx, P_T);
     $if (t == T_ERR || to == T_ERR) { p_err(cx); $ret true; }
+    $if (t == T_SLIT) { mat(cx); t <- T_PTR; }
     $if (ty_is_enum(cx, to)) { p_fail(cx, E_TYPE_MISMATCH, "an integer is not converted to an enum"); $ret false; }
     $if (ty_is_enum(cx, t)) { t <- ty_mach(cx, t); wr(cx, P_T, t); }
     $if (ty_is_ref(cx, t)) { t <- T_PTR; wr(cx, P_T, t); }

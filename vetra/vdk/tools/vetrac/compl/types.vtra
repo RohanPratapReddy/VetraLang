@@ -15,6 +15,7 @@ $const: int64 T_PTR <- 12;
 $const: int64 T_ILIT <- 13;
 $const: int64 T_NEVER <- 14;
 $const: int64 T_ERR <- 15;
+$const: int64 T_SLIT <- 16;
 $const: int64 T_USER <- 32;
 
 $fn: ty_is_int(int64 t) -> bool { $ret t >= T_I8 && t <= T_U64; }
@@ -73,6 +74,7 @@ $fn: ty_name(int64 t) -> ptr {
         11 => { $ret "float64"; }
         12 => { $ret "ptr"; }
         13 => { $ret "integer literal"; }
+        16 => { $ret "string literal"; }
         14 => { $ret "never"; }
         _ => { $ret "?"; }
     }
@@ -123,6 +125,7 @@ $const: int64 TK_ENUM <- 2;
 $const: int64 TK_ARRAY <- 3;
 $const: int64 TK_REF <- 4;
 $const: int64 TK_VAR <- 5;
+$const: int64 TK_TRAIT <- 6;
 $const: int64 Y_TYPES <- 1400;
 $const: int64 Y_NTYPES <- 1408;
 $const: int64 MAX_TYPES <- 16384;
@@ -259,5 +262,35 @@ $fn: ty_enum_find(ptr cx, int64 t, ptr name, int64 len) -> int64 {
         $if (rd(v, i * 64 + 8) == len && mem_eq(rd(v, i * 64) as ptr, name, len)) { $ret i; }
         i <- i + 1;
     }
+    $ret -1;
+}
+
+# a trait by name (in this module, what it imports, the prelude)
+$fn: ty_find_trait_mod(ptr cx, ptr name, int64 len, int64 mod) -> int64 {
+    $var: int64 i <- T_USER;
+    $var: int64 n <- rd(cx, Y_NTYPES);
+    $while (i < n) {
+        $var: ptr r <- ty_rec(cx, i);
+        $if (rd(r, 0) == TK_TRAIT && rd(r, 80) == mod && rd(r, 32) == len && mem_eq(rd(r, 24) as ptr, name, len)) { $ret i; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+$fn: ty_find_trait(ptr cx, ptr name, int64 len) -> int64 {
+    $var: int64 m <- rd(cx, P_MOD);
+    $var: int64 f <- ty_find_trait_mod(cx, name, len, m);
+    $if (f >= 0) { $ret f; }
+    $var: int64 n <- rd(cx, M_NIMPORTS);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr e <- imp_rec(cx, i);
+        $if (rd(e, 0) == m && (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len)))) {
+            f <- ty_find_trait_mod(cx, name, len, rd(e, 24));
+            $if (f >= 0) { $ret f; }
+        }
+        i <- i + 1;
+    }
+    $var: int64 pm <- rd(cx, P_PRELUDE);
+    $if (pm >= 0 && pm != m) { $ret ty_find_trait_mod(cx, name, len, pm); }
     $ret -1;
 }

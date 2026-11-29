@@ -497,6 +497,7 @@ $fn: parse_call(ptr cx, int64 fidx, int64 at) -> void { parse_call_recv(cx, fidx
 # recv != 0: the address of the receiver, already evaluated, which is the first declared parameter
 $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
     $var: ptr fr <- fn_rec(cx, fidx);
+    wr(fr, 184, 1);
     $var: int64 np <- rd(fr, 24);
     $var: int64 sret <- rd(fr, 112);
     $var: ptr types <- arena_alloc(cx, 64);
@@ -565,10 +566,11 @@ $fn: parse_primary(ptr cx) -> void {
     $if (k == K_STR) {
         $var: int64 fl <- rd(cx, L_FLAVOR);
         $if (fl == S_FMT) { lex_next(cx); p_fail(cx, E_UNSUPPORTED, "formatted strings"); $ret; }
-        $var: int64 off <- str_pool_add(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX));
+        $var: int64 slen <- rd(cx, L_SFX);
+        $var: int64 off <- str_pool_add(cx, rd(cx, L_VAL) as ptr, slen);
         lex_next(cx);
-        $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a string is not a constant integer"); $ret; }
-        p_set(cx, 1, T_PTR, vir_def(cx, VO_STRADDR | ((T_PTR) <&s 8), T_PTR, 0, 0, off));
+        p_set(cx, 0, T_SLIT, off);
+        wr(cx, P_BIG, slen);
         $ret;
     }
     $if (k == K_OP && rd(cx, L_VAL) == op1(40)) {
@@ -679,6 +681,7 @@ $fn: parse_primary(ptr cx) -> void {
             $var: ptr cr <- const_rec(cx, ci);
             p_set(cx, 0, rd(cr, 16), rd(cr, 24));
             wr(cx, P_BIG, rd(cr, 40));
+            $if (rd(cr, 16) == str_type(cx)) { wr(cx, P_T, T_SLIT); }
             $ret;
         }
         $var: int64 tid <- ty_find_named(cx, np, nl);

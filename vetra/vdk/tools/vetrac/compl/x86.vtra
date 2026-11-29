@@ -411,8 +411,8 @@ $fn: x86_begin(ptr cx) -> void {
 }
 
 $fn: x86_finish(ptr cx) -> void {
-    $var: int64 mi <- fn_find(cx, "main", 4);
-    $if (mi < 0 || rd(fn_rec(cx, mi), 40) < 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }
+    $var: int64 mi <- rd(cx, B_ENTRY) - 1;
+    $if (mi < 0 || mi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, mi), 40) < 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }
     $var: ptr mr <- fn_rec(cx, mi);
     $if (rd(mr, 24) != 2 || rd(mr, 56) != T_I64 || rd(mr, 64) != T_PTR || rd(mr, 16) != T_I64) { diag_emit(cx, E_MAIN_SIG, rd(mr, 104), "main(int64 argc, ptr argv) -> int64"); }
     $var: int64 i <- 0;

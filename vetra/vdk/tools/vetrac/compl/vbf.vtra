@@ -1,0 +1,433 @@
+# compl: the VBF container (docs/platform/vbf, format 2.0) and the module payload the back end reads.
+# Outer layer exactly as specified: 96-byte header, section table, canonical LEB128, leaf/core/full SHA-256 hashes, global limits.
+# Sections written: META (1) and the function section VIRB (21, a reserved core kind used provisionally: the VIR of every function,
+# until the SSA FLOW form exists). Every count is checked against the bytes that remain before anything is allocated.
+$const: int64 B_PAY <- 1600;
+$const: int64 B_PLEN <- 1608;
+$const: int64 B_NFN <- 1616;
+$const: int64 B_FILE <- 1624;
+$const: int64 B_FLEN <- 1632;
+$const: int64 B_RPOS <- 1640;
+$const: int64 B_REND <- 1648;
+$const: int64 B_RERR <- 1656;
+$const: int64 B_ENTRY <- 1664;
+$const: int64 B_VIRB <- 1672;
+$const: int64 B_VIRBLEN <- 1680;
+$const: int64 B_PROFILE <- 1688;
+$const: int64 VBF_PAY_CAP <- 268435456;
+$const: int64 VBF_KIND_META <- 1;
+$const: int64 VBF_KIND_VIRB <- 21;
+$const: int64 FEAT_SPEC <- 2048;
+
+# ---- writer ---------------------------------------------------------------------------------------
+$fn: bw_byte(ptr cx, int64 v) -> void {
+    $var: int64 n <- rd(cx, B_PLEN);
+    $if (n >= VBF_PAY_CAP) { diag_emit(cx, E_VBF_LIMIT, 0, "module payload"); $sys_exit(1); }
+    store_u8(rd(cx, B_PAY) as ptr + n, (v & 255) as uint8);
+    wr(cx, B_PLEN, n + 1);
+}
+$fn: bw_uleb(ptr cx, int64 v) -> void {
+    $var: uint64 u <- v as uint64;
+    $loop {
+        $var: int64 b <- (u & 127) as int64;
+        u <- u >&s 7;
+        $if (u == 0) { bw_byte(cx, b); $break; }
+        bw_byte(cx, b | 128);
+    }
+}
+$fn: bw_sleb(ptr cx, int64 v) -> void {
+    $var: int64 x <- v;
+    $loop {
+        $var: int64 b <- x & 127;
+        x <- x >&s 7;
+        $var: int64 done <- 0;
+        $if ((x == 0 && (b & 64) == 0) || (x == -1 && (b & 64) != 0)) { done <- 1; }
+        $if (done == 1) { bw_byte(cx, b); $break; }
+        bw_byte(cx, b | 128);
+    }
+}
+
+$fn: vbf_begin(ptr cx) -> void {
+    wr(cx, B_PAY, perm_alloc(cx, VBF_PAY_CAP) as int64);
+    wr(cx, B_PLEN, 0); wr(cx, B_NFN, 0);
+}
+
+# appends the function being compiled (its VIR is current) to the function section
+$fn: vbf_add_function(ptr cx, int64 fi) -> void {
+    $var: ptr fr <- fn_rec(cx, fi);
+    bw_uleb(cx, fi);
+    $var: int64 sret <- rd(fr, 112);
+    bw_uleb(cx, sret);
+    $var: int64 np <- rd(fr, 24);
+    bw_uleb(cx, np);
+    bw_uleb(cx, ty_mach(cx, rd(fr, 16)));
+    $var: int64 k <- 0;
+    $while (k < np) { bw_uleb(cx, ty_mach(cx, rd(fr, 56 + k * 8))); k <- k + 1; }
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    bw_uleb(cx, ns);
+    k <- 0;
+    $while (k < ns) { bw_uleb(cx, vir_slot_type(cx, k)); k <- k + 1; }
+    $var: int64 nt <- rd(cx, V_NTEMP);
+    bw_uleb(cx, nt);
+    k <- 0;
+    $while (k < nt) { bw_uleb(cx, vir_temp_type(cx, k)); k <- k + 1; }
+    bw_uleb(cx, rd(cx, V_NLABEL));
+    $var: int64 n <- rd(cx, V_COUNT);
+    bw_uleb(cx, n);
+    k <- 0;
+    $while (k < n) {
+        $var: ptr r <- vir_rec(cx, k);
+        $var: int64 op <- rd(r, 0);
+        $var: int64 imm <- rd(r, 40);
+        $if (op == VO_CAST) { imm <- ty_mach(cx, imm); }
+        bw_uleb(cx, op); bw_uleb(cx, ty_mach(cx, rd(r, 8))); bw_uleb(cx, rd(r, 16)); bw_uleb(cx, rd(r, 24)); bw_uleb(cx, rd(r, 32));
+        bw_sleb(cx, imm); bw_uleb(cx, rd(r, 48));
+        k <- k + 1;
+    }
+    wr(cx, B_NFN, rd(cx, B_NFN) + 1);
+}
+
+# little-endian helpers on a raw buffer
+$fn: put_le(ptr p, int64 v, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(p + i, ((v >&s (i * 8)) & 255) as uint8); i <- i + 1; }
+}
+$fn: get_le(ptr p, int64 n) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 i <- n - 1;
+    $while (i >= 0) { v <- (v <&s 8) | load_u8(p + i); i <- i - 1; }
+    $ret v;
+}
+
+# leaf(section) = SHA-256(0 || kind u16 || flags u16 || size u32 || payload)
+$fn: leaf_hash(ptr cx, int64 kind, int64 lf, ptr p, int64 n, ptr out) -> void {
+    $var: ptr c <- sha_new(cx);
+    $var: ptr hd <- arena_alloc(cx, 16);
+    store_u8(hd, 0); put_le(hd + 1, kind, 2); put_le(hd + 3, lf, 2); put_le(hd + 5, n, 4);
+    sha_update(c, hd, 9);
+    sha_update(c, p, n as uint64);
+    sha_final(c, out);
+}
+
+# core_hash over the core sections (kinds below 32); full_hash adds the non-core ones. kinds/ptrs/lens describe the sections in table order.
+$fn: container_hashes(ptr cx, int64 ver, int64 flags, int64 req, int64 opt, ptr secs) -> void {
+    $var: int64 major <- ver & 65535;
+    $var: int64 minor <- (ver >&s 16) & 65535;
+    # secs: count at 0, then per section 32 bytes: kind, flags, payload ptr, size; results go to cx slots B_CORE/B_FULL via the arena block at secs + 2048
+    $var: int64 count <- rd(secs, 0);
+    $var: ptr cc <- sha_new(cx);
+    $var: ptr tmp <- arena_alloc(cx, 64);
+    mem_copy(tmp, "VBFcore", 8);
+    put_le(tmp + 8, major, 2); put_le(tmp + 10, req, 4); put_le(tmp + 14, flags & 2, 4);
+    sha_update(cc, tmp, 18);
+    $var: ptr leaf <- arena_alloc(cx, 64);
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: ptr s <- secs + 8 + i * 32;
+        $if (rd(s, 0) < 32) { leaf_hash(cx, rd(s, 0), rd(s, 8) & 1, rd(s, 16) as ptr, rd(s, 24), leaf); sha_update(cc, leaf, 32); }
+        i <- i + 1;
+    }
+    sha_final(cc, secs + 2048);
+    $var: ptr fc <- sha_new(cx);
+    mem_copy(tmp, "VBFfull", 8);
+    put_le(tmp + 8, major, 2); put_le(tmp + 10, minor, 2); put_le(tmp + 12, flags, 4); put_le(tmp + 16, req, 4); put_le(tmp + 20, opt, 4);
+    sha_update(fc, tmp, 24);
+    sha_update(fc, secs + 2048, 32);
+    i <- 0;
+    $while (i < count) {
+        $var: ptr s2 <- secs + 8 + i * 32;
+        $if (rd(s2, 0) >= 32) { leaf_hash(cx, rd(s2, 0), rd(s2, 8) & 1, rd(s2, 16) as ptr, rd(s2, 24), leaf); sha_update(fc, leaf, 32); }
+        i <- i + 1;
+    }
+    sha_final(fc, secs + 2080);
+}
+
+# assembles the file: header, table, payloads. Returns the file (also in B_FILE/B_FLEN).
+$fn: vbf_finish(ptr cx, int64 entry_uid_plus_one) -> void {
+    $var: ptr meta <- perm_alloc(cx, 64);
+    # META payload: version 0.0.0, pof, ptr_width 64, lang 6, entry
+    $var: int64 save_len <- rd(cx, B_PLEN);
+    $var: ptr save_pay <- rd(cx, B_PAY) as ptr;
+    $var: int64 ml <- 0;
+    store_u8(meta, 0); store_u8(meta + 1, 0); store_u8(meta + 2, 0);
+    $var: int64 prof <- 1;
+    $if (rd(cx, P_DEV) == 1) { prof <- 0; }
+    store_u8(meta + 3, prof as uint8);
+    store_u8(meta + 4, 64); store_u8(meta + 5, 6);
+    ml <- 6;
+    $if (entry_uid_plus_one < 128) { store_u8(meta + 6, entry_uid_plus_one as uint8); ml <- 7; }
+    $else {
+        store_u8(meta + 6, ((entry_uid_plus_one & 127) | 128) as uint8); store_u8(meta + 7, (entry_uid_plus_one >&s 7) as uint8); ml <- 8;
+    }
+    # the function section: format tag, string pool, function count, records
+    $var: ptr virb <- perm_alloc(cx, rd(cx, B_PLEN) + rd(cx, Y_STR_LEN) + 64);
+    $var: int64 vl <- 0;
+    store_u8(virb, 0x43); store_u8(virb + 1, 0x4D); store_u8(virb + 2, 0x50); store_u8(virb + 3, 0x4C);
+    vl <- 4;
+    store_u8(virb + vl, 1); vl <- vl + 1;
+    # string pool length (ULEB, up to 5 bytes) and bytes
+    $var: int64 sl <- rd(cx, Y_STR_LEN);
+    $loop { $var: int64 b <- sl & 127; sl <- sl >&s 7; $if (sl == 0) { store_u8(virb + vl, b as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (b | 128) as uint8); vl <- vl + 1; }
+    mem_copy(virb + vl, rd(cx, Y_STR_BASE) as ptr, rd(cx, Y_STR_LEN)); vl <- vl + rd(cx, Y_STR_LEN);
+    $var: int64 tf <- rd(cx, Y_FN_COUNT);
+    $loop { $var: int64 b5 <- tf & 127; tf <- tf >&s 7; $if (tf == 0) { store_u8(virb + vl, b5 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (b5 | 128) as uint8); vl <- vl + 1; }
+    $var: int64 nf <- rd(cx, B_NFN);
+    $loop { $var: int64 b2 <- nf & 127; nf <- nf >&s 7; $if (nf == 0) { store_u8(virb + vl, b2 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (b2 | 128) as uint8); vl <- vl + 1; }
+    mem_copy(virb + vl, save_pay, save_len); vl <- vl + save_len;
+    # sections in ascending kind order
+    $var: ptr secs <- arena_alloc(cx, 4096);
+    wr(secs, 0, 2);
+    wr(secs, 8, VBF_KIND_META); wr(secs, 16, 0); wr(secs, 24, meta as int64); wr(secs, 32, ml);
+    wr(secs, 40, VBF_KIND_VIRB); wr(secs, 48, 0); wr(secs, 56, virb as int64); wr(secs, 64, vl);
+    $var: int64 flags <- 0;
+    $if (entry_uid_plus_one == 0) { flags <- 2; }
+    container_hashes(cx, 2, flags, FEAT_SPEC, 0, secs);
+    # the table
+    $var: ptr tbl <- arena_alloc(cx, 64);
+    $var: int64 tl <- 0;
+    $var: int64 si <- 0;
+    $while (si < 2) {
+        $var: ptr s <- secs + 8 + si * 32;
+        $var: int64 kind <- rd(s, 0);
+        $var: int64 size <- rd(s, 24);
+        $loop { $var: int64 b3 <- kind & 127; kind <- kind >&s 7; $if (kind == 0) { store_u8(tbl + tl, b3 as uint8); tl <- tl + 1; $break; } store_u8(tbl + tl, (b3 | 128) as uint8); tl <- tl + 1; }
+        store_u8(tbl + tl, 0); tl <- tl + 1;
+        $loop { $var: int64 b4 <- size & 127; size <- size >&s 7; $if (size == 0) { store_u8(tbl + tl, b4 as uint8); tl <- tl + 1; $break; } store_u8(tbl + tl, (b4 | 128) as uint8); tl <- tl + 1; }
+        si <- si + 1;
+    }
+    $var: int64 total <- 96 + tl + ml + vl;
+    $var: ptr f <- perm_alloc(cx, total + 16);
+    store_u8(f, 0x89); store_u8(f + 1, 0x56); store_u8(f + 2, 0x42); store_u8(f + 3, 0x46);
+    store_u8(f + 4, 0x0D); store_u8(f + 5, 0x0A); store_u8(f + 6, 0x1A); store_u8(f + 7, 0x0A);
+    put_le(f + 8, 2, 2); put_le(f + 10, 0, 2); put_le(f + 12, 96, 2); put_le(f + 14, flags, 2);
+    put_le(f + 16, FEAT_SPEC, 4); put_le(f + 20, 0, 4); put_le(f + 24, total, 4); put_le(f + 28, 2, 2); put_le(f + 30, 0, 2);
+    mem_copy(f + 32, secs + 2048, 32); mem_copy(f + 64, secs + 2080, 32);
+    mem_copy(f + 96, tbl, tl);
+    mem_copy(f + 96 + tl, meta, ml);
+    mem_copy(f + 96 + tl + ml, virb, vl);
+    wr(cx, B_FILE, f as int64); wr(cx, B_FLEN, total);
+}
+
+# ---- reader ---------------------------------------------------------------------------------------
+$fn: br_fail(ptr cx, ptr why) -> void {
+    $if (rd(cx, B_RERR) == 0) { diag_emit(cx, E_VBF_FORMAT, 0, why); }
+    wr(cx, B_RERR, 1);
+}
+$fn: br_left(ptr cx) -> int64 { $ret rd(cx, B_REND) - rd(cx, B_RPOS); }
+$fn: br_byte(ptr cx) -> int64 {
+    $if (rd(cx, B_RERR) != 0) { $ret 0; }
+    $if (br_left(cx) <= 0) { br_fail(cx, "truncated"); $ret 0; }
+    $var: int64 p <- rd(cx, B_RPOS);
+    wr(cx, B_RPOS, p + 1);
+    $ret load_u8(p as ptr);
+}
+# canonical unsigned LEB128 of at most maxb bytes (5 for u32 fields, 10 for 64-bit fields)
+$fn: br_uleb(ptr cx, int64 maxb) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: int64 shift <- 0;
+    $var: int64 n <- 0;
+    $loop {
+        $var: int64 b <- br_byte(cx);
+        $if (rd(cx, B_RERR) != 0) { $ret 0; }
+        n <- n + 1;
+        $if (n > maxb) { br_fail(cx, "LEB128 too long"); $ret 0; }
+        $if (shift == 63 && (b & 126) != 0) { br_fail(cx, "LEB128 overflows 64 bits"); $ret 0; }
+        v <- v | (((b & 127) as uint64) <&s shift);
+        $if ((b & 128) == 0) {
+            $if (n > 1 && b == 0) { br_fail(cx, "non-canonical LEB128"); $ret 0; }
+            $ret v;
+        }
+        shift <- shift + 7;
+    }
+    $ret 0;
+}
+$fn: br_sleb(ptr cx, int64 maxb) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 shift <- 0;
+    $var: int64 n <- 0;
+    $loop {
+        $var: int64 b <- br_byte(cx);
+        $if (rd(cx, B_RERR) != 0) { $ret 0; }
+        n <- n + 1;
+        $if (n > maxb) { br_fail(cx, "LEB128 too long"); $ret 0; }
+        $if (shift < 64) { v <- v | ((b & 127) <&s shift); }
+        shift <- shift + 7;
+        $if ((b & 128) == 0) {
+            $if (shift < 64 && (b & 64) != 0) { v <- v | ((-1) <&s shift); }
+            $if (n > 1 && ((b == 0 && (load_u8((rd(cx, B_RPOS) - 2) as ptr) & 64) == 0) || (b == 127 && (load_u8((rd(cx, B_RPOS) - 2) as ptr) & 64) != 0))) {
+                br_fail(cx, "non-canonical LEB128"); $ret 0;
+            }
+            $ret v;
+        }
+    }
+    $ret 0;
+}
+# a count that cannot fit in what remains (each item needs at least minb bytes) is refused before any allocation
+$fn: br_count(ptr cx, int64 minb, int64 limit) -> int64 {
+    $var: uint64 c <- br_uleb(cx, 5);
+    $if (rd(cx, B_RERR) != 0) { $ret 0; }
+    $if (c > (limit as uint64)) { br_fail(cx, "count above the limit"); $ret 0; }
+    $if ((c as int64) * minb > br_left(cx)) { br_fail(cx, "count larger than the remaining bytes"); $ret 0; }
+    $ret c as int64;
+}
+
+# Verifies a container (steps 1 to 5 of the reading algorithm); on success the section payloads are located: secs holds, per section,
+# kind, flags, payload pointer, size. Returns the section count, or -1 after a diagnostic.
+$fn: vbf_check(ptr cx, ptr file, int64 len, ptr secs) -> int64 {
+    wr(cx, B_RERR, 0);
+    $if (len < 96) { br_fail(cx, "shorter than the header"); $ret 0 - 1; }
+    $if (len > 4294967295) { diag_emit(cx, E_VBF_LIMIT, 0, "file size"); $ret 0 - 1; }
+    $if (!vbf_magic_ok(file)) { br_fail(cx, "bad magic"); $ret 0 - 1; }
+    $var: int64 major <- get_le(file + 8, 2);
+    $var: int64 minor <- get_le(file + 10, 2);
+    $if (major != 2) { br_fail(cx, "unsupported major version"); $ret 0 - 1; }
+    $if (get_le(file + 12, 2) != 96) { br_fail(cx, "bad header size"); $ret 0 - 1; }
+    $var: int64 flags <- get_le(file + 14, 2);
+    $if ((flags & 65528) != 0) { br_fail(cx, "undefined header flags"); $ret 0 - 1; }
+    $if ((flags & 4) != 0) { br_fail(cx, "stream form is not accepted here"); $ret 0 - 1; }
+    $var: int64 req <- get_le(file + 16, 4);
+    $if ((req & ~FEAT_SPEC) != 0) { br_fail(cx, "unknown required feature"); $ret 0 - 1; }
+    $var: int64 opt <- get_le(file + 20, 4);
+    $if (get_le(file + 24, 4) != len) { br_fail(cx, "file size field differs from the file"); $ret 0 - 1; }
+    $var: int64 count <- get_le(file + 28, 2);
+    $if (count > 64) { diag_emit(cx, E_VBF_LIMIT, 0, "more than 64 sections"); $ret 0 - 1; }
+    $if (get_le(file + 30, 2) != 0) { br_fail(cx, "reserved field is not zero"); $ret 0 - 1; }
+    wr(cx, B_RPOS, (file + 96) as int64); wr(cx, B_REND, (file + len) as int64);
+    $var: ptr sizes <- arena_alloc(cx, 64 * 8);
+    $var: int64 i <- 0;
+    $var: int64 last_kind <- 0 - 1;
+    $var: uint64 sum <- 0;
+    $while (i < count) {
+        $var: int64 kind <- br_uleb(cx, 3) as int64;
+        $var: int64 fl <- br_byte(cx);
+        $var: int64 size <- br_uleb(cx, 5) as int64;
+        $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+        $if (kind <= last_kind) { br_fail(cx, "section kinds are not strictly ascending"); $ret 0 - 1; }
+        $if (kind > 65535) { br_fail(cx, "section kind out of range"); $ret 0 - 1; }
+        $if ((fl & 254) != 0) { br_fail(cx, "compressed sections are not supported"); $ret 0 - 1; }
+        $if (size > 2147483647 || size == 0) { br_fail(cx, "bad section size"); $ret 0 - 1; }
+        $if (kind >= 32768 && (fl & 1) == 0) { br_fail(cx, "a vendor section must be optional"); $ret 0 - 1; }
+        $if (kind < 32 && kind != VBF_KIND_META && kind != VBF_KIND_VIRB && (fl & 1) == 0) { br_fail(cx, "unknown core section"); $ret 0 - 1; }
+        wr(secs, 8 + i * 32, kind); wr(secs, 16 + i * 32, fl); wr(sizes, i * 8, size);
+        sum <- sum + (size as uint64);
+        last_kind <- kind;
+        i <- i + 1;
+    }
+    $var: int64 table_len <- rd(cx, B_RPOS) - (file as int64 + 96);
+    $if (sum > 4294967295) { br_fail(cx, "section sizes overflow"); $ret 0 - 1; }
+    $if (96 + table_len + (sum as int64) != len) { br_fail(cx, "the section table does not add up to the file size"); $ret 0 - 1; }
+    $var: int64 off <- 96 + table_len;
+    i <- 0;
+    $while (i < count) {
+        wr(secs, 24 + i * 32, (file + off) as int64);
+        wr(secs, 32 + i * 32, rd(sizes, i * 8));
+        off <- off + rd(sizes, i * 8);
+        i <- i + 1;
+    }
+    wr(secs, 0, count);
+    # integrity before any payload is parsed
+    $var: ptr tmp <- arena_alloc(cx, 4096);
+    container_hashes(cx, major | (minor <&s 16), flags, req, opt, tmp_sections(cx, secs, tmp, count));
+    $if (!mem_eq(tmp + 2048, file + 32, 32)) { diag_emit(cx, E_VBF_HASH, 0, "core hash"); $ret 0 - 1; }
+    $if (!mem_eq(tmp + 2080, file + 64, 32)) { diag_emit(cx, E_VBF_HASH, 0, "full hash"); $ret 0 - 1; }
+    $ret count;
+}
+# copies the section descriptions into the layout container_hashes expects (count, then kind/flags/ptr/size per section)
+$fn: tmp_sections(ptr cx, ptr secs, ptr tmp, int64 count) -> ptr {
+    wr(tmp, 0, count);
+    $var: int64 i <- 0;
+    $while (i < count) {
+        wr(tmp, 8 + i * 32, rd(secs, 8 + i * 32)); wr(tmp, 16 + i * 32, rd(secs, 16 + i * 32));
+        wr(tmp, 24 + i * 32, rd(secs, 24 + i * 32)); wr(tmp, 32 + i * 32, rd(secs, 32 + i * 32));
+        i <- i + 1;
+    }
+    $ret tmp;
+}
+
+$fn: vbf_magic_ok(ptr f) -> bool {
+    $ret load_u8(f) == 0x89 && load_u8(f + 1) == 0x56 && load_u8(f + 2) == 0x42 && load_u8(f + 3) == 0x46 && load_u8(f + 4) == 0x0D && load_u8(f + 5) == 0x0A && load_u8(f + 6) == 0x1A && load_u8(f + 7) == 0x0A;
+}
+
+# ---- the function section ---------------------------------------------------------------------------
+# Reads the section header and the function records: registers every function (its signature) and remembers where its body starts.
+# Returns the number of functions, or -1 after a diagnostic. Checks every machine type against the closed set.
+$fn: good_type(int64 t) -> bool { $ret t >= T_VOID && t <= T_F64 || t == T_PTR; }
+
+$fn: virb_open(ptr cx, ptr p, int64 n) -> int64 {
+    wr(cx, B_RERR, 0);
+    wr(cx, B_RPOS, p as int64); wr(cx, B_REND, (p + n) as int64);
+    $if (n < 8 || load_u8(p) != 0x43 || load_u8(p + 1) != 0x4D || load_u8(p + 2) != 0x50 || load_u8(p + 3) != 0x4C) { br_fail(cx, "not a compl function section"); $ret 0 - 1; }
+    wr(cx, B_RPOS, (p + 4) as int64);
+    $if (br_byte(cx) != 1) { br_fail(cx, "unknown function section version"); $ret 0 - 1; }
+    $var: int64 pl <- br_uleb(cx, 5) as int64;
+    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+    $if (pl < 0 || pl > br_left(cx) || pl > 1073741824) { br_fail(cx, "string pool larger than the section"); $ret 0 - 1; }
+    wr(cx, Y_STR_BASE, rd(cx, B_RPOS)); wr(cx, Y_STR_LEN, pl);
+    wr(cx, B_RPOS, rd(cx, B_RPOS) + pl);
+    $var: int64 total <- br_uleb(cx, 5) as int64;
+    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+    $if (total < 1 || total > MAX_FNS) { br_fail(cx, "bad function count"); $ret 0 - 1; }
+    wr(cx, Y_FN_COUNT, total);
+    $var: int64 nf <- br_count(cx, 8, 4194304);
+    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+    $if (nf > total) { br_fail(cx, "more function records than functions"); $ret 0 - 1; }
+    $ret nf;
+}
+
+# reads one function record into the VIR state (vir_begin must have been called); the signature is recorded in the function table
+$fn: virb_function(ptr cx, int64 maxfn) -> int64 {
+    $var: int64 uid <- br_uleb(cx, 5) as int64;
+    $var: int64 sret <- br_uleb(cx, 1) as int64;
+    $var: int64 np <- br_uleb(cx, 1) as int64;
+    $var: int64 rt <- br_uleb(cx, 1) as int64;
+    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+    $if (uid < 0 || uid >= maxfn || sret > 1 || np > 6 || np + sret > 6 || !good_type(rt)) { br_fail(cx, "bad function header"); $ret 0 - 1; }
+    $var: ptr fr <- fn_rec(cx, uid);
+    wr(fr, 16, rt); wr(fr, 24, np); wr(fr, 112, sret); wr(fr, 32, 2);
+    $var: int64 k <- 0;
+    $while (k < np) {
+        $var: int64 pt <- br_uleb(cx, 1) as int64;
+        $if (!good_type(pt)) { br_fail(cx, "bad parameter type"); $ret 0 - 1; }
+        wr(fr, 56 + k * 8, pt);
+        k <- k + 1;
+    }
+    $var: int64 ns <- br_count(cx, 1, MAX_SLOTS);
+    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+    k <- 0;
+    $while (k < ns) {
+        $var: int64 st <- br_uleb(cx, 1) as int64;
+        $if (!good_type(st)) { br_fail(cx, "bad slot type"); $ret 0 - 1; }
+        vir_set_slot(cx, k, st);
+        k <- k + 1;
+    }
+    $var: int64 nt <- br_count(cx, 1, V_MAX_TEMP);
+    $if (rd(cx, B_RERR) != 0 || nt < 1) { br_fail(cx, "bad temporary count"); $ret 0 - 1; }
+    k <- 0;
+    $while (k < nt) {
+        $var: int64 tt <- br_uleb(cx, 1) as int64;
+        $if (!good_type(tt)) { br_fail(cx, "bad temporary type"); $ret 0 - 1; }
+        wr(rd(cx, V_TEMPTY) as ptr, k * 8, tt);
+        k <- k + 1;
+    }
+    wr(cx, V_NTEMP, nt);
+    $var: int64 nl <- br_count(cx, 0, V_MAX_LABEL);
+    wr(cx, V_NLABEL, nl);
+    $var: int64 n <- br_count(cx, 7, V_MAX_INSTR);
+    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+    k <- 0;
+    $while (k < n) {
+        $var: int64 op <- br_uleb(cx, 1) as int64;
+        $var: int64 ty <- br_uleb(cx, 1) as int64;
+        $var: int64 dst <- br_uleb(cx, 5) as int64;
+        $var: int64 a <- br_uleb(cx, 5) as int64;
+        $var: int64 b <- br_uleb(cx, 5) as int64;
+        $var: int64 imm <- br_sleb(cx, 10);
+        $var: int64 so <- br_uleb(cx, 5) as int64;
+        $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+        $if (op < 1 || op >= VO_MAX || !good_type(ty)) { br_fail(cx, "bad instruction"); $ret 0 - 1; }
+        wr(cx, V_SRCOFF, so);
+        vir_emit(cx, op | (ty <&s 8), dst, a, b, imm);
+        k <- k + 1;
+    }
+    $ret uid;
+}

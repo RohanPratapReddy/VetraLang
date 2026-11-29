@@ -96,3 +96,16 @@ $impl: $list[T] {
         $ret Option[T]::Some(*slot);
     }
 }
+
+# text: a pointer, a length, a capacity (0 for a borrowed view) and an encoding tag
+$struct: str { ptr data; uint64 length; uint64 capacity; uint8 encoding; }
+
+$impl: str {
+    $mtd: len() -> uint64 { $ret $cslf.length; }
+    $mtd: is_empty() -> bool { $ret $cslf.length == 0; }
+    $mtd: as_ptr() -> ptr { $ret $cslf.data; }
+    $mtd: byte_at(i: uint64) -> uint8 {
+        $if (i >= $cslf.length) { panic("string index out of bounds", 26); $unreachable; }
+        $ret load_u8($cslf.data + i);
+    }
+}
