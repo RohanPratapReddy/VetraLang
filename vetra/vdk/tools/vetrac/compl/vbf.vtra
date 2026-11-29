@@ -62,7 +62,7 @@ $fn: vbf_add_function(ptr cx, int64 fi) -> void {
     bw_uleb(cx, np);
     bw_uleb(cx, ty_mach(cx, rd(fr, 16)));
     $var: int64 k <- 0;
-    $while (k < np) { bw_uleb(cx, ty_mach(cx, rd(fr, 56 + k * 8))); k <- k + 1; }
+    $while (k < np) { bw_uleb(cx, ty_mach(cx, fn_ptype(fr, k))); k <- k + 1; }
     $var: int64 ns <- rd(cx, V_NSLOT);
     bw_uleb(cx, ns);
     k <- 0;
@@ -392,14 +392,14 @@ $fn: virb_function(ptr cx, int64 maxfn) -> int64 {
     $var: int64 np <- br_uleb(cx, 1) as int64;
     $var: int64 rt <- br_uleb(cx, 1) as int64;
     $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
-    $if (uid < 0 || uid >= maxfn || sret > 1 || np > 6 || np + sret > 6 || !good_type(rt)) { br_fail(cx, "bad function header"); $ret 0 - 1; }
+    $if (uid < 0 || uid >= maxfn || sret > 1 || np > MAX_PARAMS || np + sret > MAX_PARAMS || !good_type(rt)) { br_fail(cx, "bad function header"); $ret 0 - 1; }
     $var: ptr fr <- fn_rec(cx, uid);
     wr(fr, 16, rt); wr(fr, 24, np); wr(fr, 112, sret); wr(fr, 32, 2);
     $var: int64 k <- 0;
     $while (k < np) {
         $var: int64 pt <- br_uleb(cx, 1) as int64;
         $if (!good_type(pt)) { br_fail(cx, "bad parameter type"); $ret 0 - 1; }
-        wr(fr, 56 + k * 8, pt);
+        fn_set_ptype(cx, fr, k, pt);
         k <- k + 1;
     }
     $var: int64 ns <- br_count(cx, 1, MAX_SLOTS);

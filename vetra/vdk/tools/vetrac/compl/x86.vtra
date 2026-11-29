@@ -50,6 +50,14 @@ $fn: mov_store(ptr cx, int64 reg, int64 disp) -> void {
     $if (reg < 8) { ebytes3(cx, 0x48, 0x89, 0x85 | ((reg & 7) <&s 3)); } $else { ebytes3(cx, 0x4C, 0x89, 0x85 | ((reg & 7) <&s 3)); }
     e32(cx, disp);
 }
+# rax = [rbp + disp]
+$fn: mov_rbp_load(ptr cx, int64 disp) -> void { ebytes3(cx, 0x48, 0x8B, 0x85); e32(cx, disp); }
+# the arguments from the seventh on are pushed right to left before a call and popped after it
+$fn: push_extra_args(ptr cx, int64 b) -> void {
+    $var: int64 k <- b - 1;
+    $while (k >= 6) { mov_load(cx, 0, temp_off(cx, rd(rd(cx, X_ARGS) as ptr, k * 8))); eb(cx, 0x50); k <- k - 1; }
+}
+$fn: pop_extra_args(ptr cx, int64 b) -> void { $if (b > 6) { ebytes3(cx, 0x48, 0x81, 0xC4); e32(cx, 8 * (b - 6)); } }
 $fn: ld_a(ptr cx, int64 t) -> void { mov_load(cx, 0, temp_off(cx, t)); }
 $fn: ld_c(ptr cx, int64 t) -> void { mov_load(cx, 1, temp_off(cx, t)); }
 $fn: st_d(ptr cx, int64 t) -> void { mov_store(cx, 0, temp_off(cx, t)); }
@@ -365,13 +373,15 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
     $if (op == VO_ARG) { wr(rd(cx, X_ARGS) as ptr, imm * 8, a); $ret; }
     $if (op == VO_CALL) {
         $var: int64 k <- 0;
-        $while (k < b) { mov_load(cx, arg_reg(k), temp_off(cx, rd(rd(cx, X_ARGS) as ptr, k * 8))); k <- k + 1; }
+        push_extra_args(cx, b);
+        $while (k < b && k < 6) { mov_load(cx, arg_reg(k), temp_off(cx, rd(rd(cx, X_ARGS) as ptr, k * 8))); k <- k + 1; }
         eb(cx, 0xE8);
         $var: int64 n <- rd(cx, X_NCFIX);
         $if (n >= FIX_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "calls"); $sys_exit(1); }
         wr(rd(cx, X_CFIX) as ptr, n * 16, x_pos(cx)); wr(rd(cx, X_CFIX) as ptr, n * 16 + 8, imm);
         wr(cx, X_NCFIX, n + 1);
         e32(cx, 0);
+        pop_extra_args(cx, b);
         st_d(cx, dst); $ret;
     }
     $if (op == VO_FNADDR) {
@@ -385,9 +395,11 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
     }
     $if (op == VO_CALLI) {
         $var: int64 ik <- 0;
-        $while (ik < b) { mov_load(cx, arg_reg(ik), temp_off(cx, rd(rd(cx, X_ARGS) as ptr, ik * 8))); ik <- ik + 1; }
+        push_extra_args(cx, b);
+        $while (ik < b && ik < 6) { mov_load(cx, arg_reg(ik), temp_off(cx, rd(rd(cx, X_ARGS) as ptr, ik * 8))); ik <- ik + 1; }
         mov_load(cx, 11, temp_off(cx, a));
         ebytes3(cx, 0x41, 0xFF, 0xD3);
+        pop_extra_args(cx, b);
         st_d(cx, dst); $ret;
     }
     $if (op == VO_SYSCALL) {
@@ -465,13 +477,15 @@ $fn: x86_gen_function(ptr cx, int64 fi) -> void {
     $var: int64 mark <- arena_mark(cx);
     wr(cx, X_LPOS, arena_alloc(cx, (rd(cx, V_NLABEL) + 1) * 8) as int64);
     wr(cx, X_NJFIX, 0);
-    wr(cx, X_ARGS, arena_alloc(cx, 64) as int64);
+    wr(cx, X_ARGS, arena_alloc(cx, 256) as int64);
     wr(cx, X_JFIX, arena_alloc(cx, rd(cx, V_COUNT) * 16 + 16) as int64);
     eb(cx, 0x55); ebytes3(cx, 0x48, 0x89, 0xE5);
     ebytes3(cx, 0x48, 0x81, 0xEC); e32(cx, frame);
     $var: int64 np <- rd(fr, 24) + rd(fr, 112);
     $var: int64 k <- 0;
-    $while (k < np) { mov_store(cx, arg_reg(k), slot_off(cx, k)); k <- k + 1; }
+    $while (k < np && k < 6) { mov_store(cx, arg_reg(k), slot_off(cx, k)); k <- k + 1; }
+    # parameters beyond the sixth arrive on the stack above the return address
+    $while (k < np) { mov_rbp_load(cx, 16 + 8 * (k - 6)); mov_store(cx, 0, slot_off(cx, k)); k <- k + 1; }
     $var: int64 n <- rd(cx, V_COUNT);
     $var: int64 i <- 0;
     $while (i < n) { gen_instr(cx, vir_rec(cx, i)); i <- i + 1; }
@@ -520,7 +534,7 @@ $fn: x86_finish(ptr cx) -> void {
     $var: int64 mi <- rd(cx, B_ENTRY) - 1;
     $if (mi < 0 || mi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, mi), 40) < 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }
     $var: ptr mr <- fn_rec(cx, mi);
-    $if (rd(mr, 24) != 2 || rd(mr, 56) != T_I64 || rd(mr, 64) != T_PTR || rd(mr, 16) != T_I64) { diag_emit(cx, E_MAIN_SIG, rd(mr, 104), "main(int64 argc, ptr argv) -> int64"); }
+    $if (rd(mr, 24) != 2 || fn_ptype(mr, 0) != T_I64 || fn_ptype(mr, 1) != T_PTR || rd(mr, 16) != T_I64) { diag_emit(cx, E_MAIN_SIG, rd(mr, 104), "main(int64 argc, ptr argv) -> int64"); }
     $var: int64 i <- 0;
     $while (i < rd(cx, X_NCFIX)) {
         $var: int64 at <- rd(rd(cx, X_CFIX) as ptr, i * 16);

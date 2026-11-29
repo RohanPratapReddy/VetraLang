@@ -15,7 +15,7 @@ $fn: emit_call(ptr cx, int64 fidx, ptr regs, int64 at) -> void {
         idx <- 1;
     }
     $var: int64 k <- 0;
-    $while (k < np) { vir_emit(cx, VO_ARG | ((ty_mach(cx, rd(fr, 56 + k * 8))) <&s 8), 0, rd(regs, k * 8), 0, idx + k); k <- k + 1; }
+    $while (k < np) { vir_emit(cx, VO_ARG | ((ty_mach(cx, fn_ptype(fr, k))) <&s 8), 0, rd(regs, k * 8), 0, idx + k); k <- k + 1; }
     $var: int64 dt <- rty;
     $if (sret == 1) { dt <- T_PTR; }
     $var: int64 d <- vir_def(cx, VO_CALL | ((dt) <&s 8), dt, 0, np + sret, fidx);
@@ -25,13 +25,13 @@ $fn: emit_call(ptr cx, int64 fidx, ptr regs, int64 at) -> void {
 # x[i] on a struct that has an index method: the method returns a reference to the element
 $fn: index_by_method(ptr cx, int64 t, int64 addr, int64 mfi, int64 at) -> void {
     $var: ptr fr <- fn_rec(cx, mfi);
-    $var: ptr regs <- arena_alloc(cx, 64);
+    $var: ptr regs <- arena_alloc(cx, 256);
     wr(regs, 0, addr);
     parse_expr(cx);
     expect_op(cx, op1(93), "]");
     $if (rd(cx, P_T) == T_ERR) { $ret; }
     $if (rd(fr, 24) != 2) { diag_emit(cx, E_ARG_COUNT, at, "an index method takes one index"); p_err(cx); $ret; }
-    $if (!coerce(cx, rd(fr, 64))) { $ret; }
+    $if (!coerce(cx, fn_ptype(fr, 1))) { $ret; }
     wr(regs, 8, mat(cx));
     emit_call(cx, mfi, regs, at);
     $var: int64 rt <- rd(cx, P_T);
@@ -205,7 +205,7 @@ $fn: stmt_for(ptr cx) -> void {
             $var: int64 cn <- vir_def(cx, VO_CONST | ((T_U64) <&s 8), T_U64, 0, 0, count);
             cond <- vir_def(cx, VO_LT | ((T_U64) <&s 8), T_BOOL, ci2, cn, 0);
         } $else {
-            $var: ptr lregs <- arena_alloc(cx, 64);
+            $var: ptr lregs <- arena_alloc(cx, 256);
             wr(lregs, 0, vir_def(cx, VO_LDLOC | ((T_PTR) <&s 8), T_PTR, 0, 0, cslot));
             emit_call(cx, len_fn, lregs, at);
             $var: int64 lenv <- mat(cx);
@@ -239,7 +239,7 @@ $fn: stmt_for(ptr cx) -> void {
                 $var: int64 offp <- vir_def(cx, VO_CAST | ((T_PTR) <&s 8), T_PTR, off, 0, T_U64);
                 eaddr <- vir_def(cx, VO_ADD | ((T_PTR) <&s 8), T_PTR, base, offp, 0);
             } $else {
-                $var: ptr iregs <- arena_alloc(cx, 64);
+                $var: ptr iregs <- arena_alloc(cx, 256);
                 wr(iregs, 0, vir_def(cx, VO_LDLOC | ((T_PTR) <&s 8), T_PTR, 0, 0, cslot));
                 wr(iregs, 8, vir_def(cx, VO_LDLOC | ((T_U64) <&s 8), T_U64, 0, 0, islot));
                 emit_call(cx, idx_fn, iregs, at);

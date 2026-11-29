@@ -12,7 +12,8 @@ $const: int64 MAX_FNS <- 8192;
 $const: int64 MAX_CONSTS <- 65536;
 $const: int64 MAX_LOCALS <- 4096;
 $const: int64 MAX_SLOTS <- 8192;
-$const: int64 FN_REC <- 200;
+$const: int64 FN_REC <- 208;
+$const: int64 MAX_PARAMS <- 24;
 $const: int64 CONST_REC <- 64;
 $const: int64 Y_GSIZE <- 1704;
 $const: int64 Y_GINIT <- 1712;
@@ -166,4 +167,11 @@ $fn: global_add(ptr cx, ptr name, int64 len, int64 ty, int64 bits, int64 has_ini
     }
     $var: int64 ci <- const_add(cx, name, len, ty, off, 0);
     wr(const_rec(cx, ci), 56, 1);
+}
+
+# parameter types of a function (the receiver and a hidden struct-return pointer are counted by the caller)
+$fn: fn_ptype(ptr fr, int64 k) -> int64 { $ret rd(rd(fr, 200) as ptr, k * 8); }
+$fn: fn_set_ptype(ptr cx, ptr fr, int64 k, int64 t) -> void {
+    $if (rd(fr, 200) == 0) { wr(fr, 200, perm_alloc(cx, MAX_PARAMS * 8) as int64); }
+    wr(rd(fr, 200) as ptr, k * 8, t);
 }

@@ -285,10 +285,10 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
                     $var: int64 sret <- rd(callee, 112);
                     $if (rd(callee, 24) + sret != nargs) { vfail(cx, r, "argument count differs from the callee"); bad <- bad + 1; }
                     $var: int64 k <- 0;
-                    $while (k < nargs && k < 6) {
+                    $while (k < nargs && k < MAX_PARAMS) {
                         $var: ptr ar <- vir_rec(cx, argstart + k);
                         $var: int64 want <- T_PTR;
-                        $if (k >= sret) { want <- ty_mach(cx, rd(callee, 56 + (k - sret) * 8)); }
+                        $if (k >= sret) { want <- ty_mach(cx, fn_ptype(callee, k - sret)); }
                         $if (vir_temp_type(cx, rd(ar, 24)) != want) { vfail(cx, ar, "argument type differs from the parameter"); bad <- bad + 1; }
                         k <- k + 1;
                     }
@@ -297,7 +297,7 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
                     $if (vir_temp_type(cx, dst) != rwant) { vfail(cx, r, "call result type"); bad <- bad + 1; }
                 }
             }
-            $if (nargs > 6) { vfail(cx, r, "more than six arguments"); bad <- bad + 1; }
+            $if (nargs > MAX_PARAMS) { vfail(cx, r, "too many arguments"); bad <- bad + 1; }
             nargs <- 0;
         } $else $if (op != VO_ARG && nargs != 0) { vfail(cx, r, "ARG sequence not followed by a call"); bad <- bad + 1; nargs <- 0; }
         $if (op == VO_RET) {

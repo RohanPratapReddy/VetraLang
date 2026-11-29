@@ -399,13 +399,13 @@ $fn: declare_cls(ptr cx, ptr hd) -> void {
 $fn: parse_fn_type(ptr cx) -> int64 {
     lex_next(cx);
     $if (!expect_op(cx, op1(40), "(")) { $ret T_ERR; }
-    $var: ptr ps <- arena_alloc(cx, 64);
+    $var: ptr ps <- arena_alloc(cx, 256);
     $var: int64 np <- 0;
     $if (!tok_is_op(cx, op1(41))) {
         $loop {
             $var: int64 pt <- parse_type(cx);
             $if (pt == T_ERR) { $ret T_ERR; }
-            $if (np >= 6) { diag_emit(cx, E_ARG_COUNT, rd(cx, L_START), "more than six parameters"); $ret T_ERR; }
+            $if (np >= MAX_PARAMS) { diag_emit(cx, E_ARG_COUNT, rd(cx, L_START), "too many parameters"); $ret T_ERR; }
             wr(ps, np * 8, pt); np <- np + 1;
             $if (!accept_op(cx, op1(44))) { $break; }
         }

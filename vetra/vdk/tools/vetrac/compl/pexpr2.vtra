@@ -406,9 +406,9 @@ $fn: fn_address(ptr cx, int64 fi) -> void {
     $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a function address is not a constant integer"); $ret; }
     wr(fr, 184, 1);
     $var: int64 np <- rd(fr, 24);
-    $var: ptr ps <- arena_alloc(cx, 64);
+    $var: ptr ps <- arena_alloc(cx, 256);
     $var: int64 k <- 0;
-    $while (k < np) { wr(ps, k * 8, rd(fr, 56 + k * 8)); k <- k + 1; }
+    $while (k < np) { wr(ps, k * 8, fn_ptype(fr, k)); k <- k + 1; }
     $var: int64 ft <- ty_fnptr(cx, rd(fr, 16), np, ps);
     p_set(cx, 1, ft, vir_def(cx, VO_FNADDR | (T_PTR <&s 8), T_PTR, 0, 0, fi));
 }
@@ -423,7 +423,7 @@ $fn: parse_call_indirect(ptr cx) -> void {
     $var: ptr params <- rd(rec, 56) as ptr;
     $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a call is not a constant expression"); $ret; }
     $var: int64 fp <- mat(cx);
-    $var: ptr regs <- arena_alloc(cx, 64);
+    $var: ptr regs <- arena_alloc(cx, 256);
     $if (parse_args(cx, np, params, regs) < 0) { p_err(cx); $ret; }
     wr(cx, V_SRCOFF, at);
     $var: int64 sret <- 0;
@@ -435,7 +435,7 @@ $fn: parse_call_indirect(ptr cx) -> void {
         vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, raddr, 0, 0);
         idx <- 1;
     }
-    $if (np + sret > 6) { p_fail(cx, E_ARG_COUNT, "more than six arguments"); $ret; }
+    $if (np + sret > MAX_PARAMS) { p_fail(cx, E_ARG_COUNT, "more than six arguments"); $ret; }
     $var: int64 k <- 0;
     $while (k < np) { vir_emit(cx, VO_ARG | (ty_mach(cx, rd(params, k * 8)) <&s 8), 0, rd(regs, k * 8), 0, idx + k); k <- k + 1; }
     $var: int64 dt <- ty_mach(cx, rty);
@@ -603,8 +603,8 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
 }
 
 $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
-    $var: ptr types <- arena_alloc(cx, 64);
-    $var: ptr regs <- arena_alloc(cx, 64);
+    $var: ptr types <- arena_alloc(cx, 256);
+    $var: ptr regs <- arena_alloc(cx, 256);
     lex_next(cx);
     wr(cx, V_SRCOFF, at);
     $if (kind >= 100 && kind < 200) {
@@ -670,12 +670,12 @@ $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
     wr(fr, 184, 1);
     $var: int64 np <- rd(fr, 24);
     $var: int64 sret <- rd(fr, 112);
-    $var: ptr types <- arena_alloc(cx, 64);
-    $var: ptr regs <- arena_alloc(cx, 64);
+    $var: ptr types <- arena_alloc(cx, 256);
+    $var: ptr regs <- arena_alloc(cx, 256);
     $var: int64 k <- 0;
     $var: int64 skip <- 0;
     $if (recv != 0) { skip <- 1; wr(regs, 0, recv); }
-    $while (k < np) { wr(types, k * 8, rd(fr, 56 + k * 8)); k <- k + 1; }
+    $while (k < np) { wr(types, k * 8, fn_ptype(fr, k)); k <- k + 1; }
     $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a call is not a constant expression"); $ret; }
     $if (recv == 0 && rd(fr, 120) == 1) {
         # a method whose body never mentions $cslf may be called as Type::name(args): the receiver is a null pointer
@@ -695,7 +695,7 @@ $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
         idx <- 1;
     }
     k <- 0;
-    $while (k < np) { vir_emit(cx, VO_ARG | (ty_mach(cx, rd(fr, 56 + k * 8)) <&s 8), 0, rd(regs, k * 8), 0, idx + k); k <- k + 1; }
+    $while (k < np) { vir_emit(cx, VO_ARG | (ty_mach(cx, fn_ptype(fr, k)) <&s 8), 0, rd(regs, k * 8), 0, idx + k); k <- k + 1; }
     $var: int64 dt <- rty;
     $if (sret == 1) { dt <- T_PTR; }
     $var: int64 d <- vir_def(cx, VO_CALL | (dt <&s 8), dt, 0, np + sret, fidx);
