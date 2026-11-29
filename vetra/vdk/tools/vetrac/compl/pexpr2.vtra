@@ -70,6 +70,7 @@ $fn: combine(ptr cx, int64 op) -> void {
         $var: int64 d <- vir_def(cx, op | ((st) <&s 8), st, rd(cx, P_L_V), sv, 0);
         p_set(cx, 1, st, d); $ret;
     }
+    $if (is_strish(cx, lt) || is_strish(cx, rt)) { str_operator(cx, op); $ret; }
     # the common type
     $var: int64 t <- lt;
     $if (lt == T_ILIT && rt == T_ILIT) { t <- T_ILIT; }
@@ -172,6 +173,34 @@ $fn: op_at(ptr cx, int64 level) -> int64 {
 }
 
 # precedence: 0 ||, 1 &&, 2 |, 3 ^, 4 &, 5 comparison, 6 shifts, 7 + -, 8 * / % //, 9 unary
+$fn: is_strish(ptr cx, int64 t) -> bool { $ret t == T_SLIT || (t >= T_USER && t == str_type(cx)); }
+
+# a call to a prelude helper by name with already-evaluated address arguments
+$fn: call_helper(ptr cx, ptr name, int64 nlen, ptr regs, int64 at) -> bool {
+    $var: int64 fi <- fn_find(cx, name, nlen);
+    $if (fi < 0) { p_fail(cx, E_UNSUPPORTED, "this operation needs the prelude"); $ret false; }
+    wr(fn_rec(cx, fi), 184, 1);
+    emit_call(cx, fi, regs, at);
+    $ret true;
+}
+
+# + on text concatenates; == and != compare content; anything else is refused
+$fn: str_operator(ptr cx, int64 op) -> void {
+    $var: int64 st <- str_type(cx);
+    $if (!is_strish(cx, rd(cx, P_L_T)) || !is_strish(cx, rd(cx, P_T))) { p_fail(cx, E_TYPE_MISMATCH, "text combines only with text"); $ret; }
+    $if (op != VO_ADD && op != VO_EQ && op != VO_NE) { p_fail(cx, E_BAD_OPERAND, "text supports only +, == and !="); $ret; }
+    $var: int64 at <- rd(cx, V_SRCOFF);
+    $if (!coerce(cx, st)) { $ret; }
+    $var: ptr regs <- arena_alloc(cx, 32);
+    wr(regs, 8, mat(cx));
+    swap_lp(cx);
+    $if (!coerce(cx, st)) { $ret; }
+    wr(regs, 0, mat(cx));
+    $if (op == VO_ADD) { call_helper(cx, "str_concat", 10, regs, at); $ret; }
+    $if (!call_helper(cx, "str_eq", 6, regs, at)) { $ret; }
+    $if (op == VO_NE) { p_set(cx, 1, T_BOOL, vir_def(cx, VO_LNOT | (T_BOOL <&s 8), T_BOOL, rd(cx, P_V), 0, 0)); }
+}
+
 $fn: parse_binary(ptr cx, int64 level) -> void {
     $if (level == 9) { parse_unary(cx); $ret; }
     $if (level == 0 || level == 1) {

@@ -120,9 +120,24 @@ $fn: coerce(ptr cx, int64 want) -> bool {
 }
 
 # explicit conversion (as)
+# `as str`: text stays text, an integer becomes its decimal text
+$fn: cast_to_str(ptr cx, int64 t) -> bool {
+    $if (t == T_SLIT || t == str_type(cx)) { $ret coerce(cx, str_type(cx)); }
+    $if (!(ty_is_int(t) || t == T_ILIT)) { p_fail(cx, E_TYPE_MISMATCH, "only text and integers convert to text"); $ret false; }
+    $var: int64 at <- rd(cx, V_SRCOFF);
+    $var: int64 want <- T_I64;
+    $if (t != T_ILIT && !ty_is_signed(t)) { want <- T_U64; }
+    $if (!coerce(cx, want)) { $ret false; }
+    $var: ptr regs <- arena_alloc(cx, 16);
+    wr(regs, 0, mat(cx));
+    $if (want == T_U64) { $ret call_helper(cx, "str_from_u64", 12, regs, at); }
+    $ret call_helper(cx, "str_from_i64", 12, regs, at);
+}
+
 $fn: cast_to(ptr cx, int64 to) -> bool {
     $var: int64 t <- rd(cx, P_T);
     $if (t == T_ERR || to == T_ERR) { p_err(cx); $ret true; }
+    $if (to >= T_USER && to == str_type(cx)) { $ret cast_to_str(cx, t); }
     $if (t == T_SLIT) { mat(cx); t <- T_PTR; }
     $if (ty_is_enum(cx, to)) { p_fail(cx, E_TYPE_MISMATCH, "an integer is not converted to an enum"); $ret false; }
     $if (ty_is_enum(cx, t)) { t <- ty_mach(cx, t); wr(cx, P_T, t); }

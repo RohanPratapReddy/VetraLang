@@ -109,3 +109,50 @@ $impl: str {
         $ret load_u8($cslf.data + i);
     }
 }
+
+# string helpers the compiler calls for `+`, `==`, `!=` and `as str`
+$fn: str_alloc(n: uint64) -> str {
+    $var: str r;
+    r.data <- 0 as ptr; r.length <- 0; r.capacity <- 0; r.encoding <- 0;
+    $if (n == 0) { $ret r; }
+    $var: int64 m <- $sys_mmap(n as int64);
+    $if (m < 0) { panic("out of memory", 13); $unreachable; }
+    r.data <- m as ptr; r.capacity <- n;
+    $ret r;
+}
+$fn: str_concat(a: str, b: str) -> str {
+    $var: str r <- str_alloc(a.length + b.length);
+    raw_copy(r.data, a.data, a.length);
+    raw_copy(r.data + a.length, b.data, b.length);
+    r.length <- a.length + b.length;
+    $ret r;
+}
+$fn: str_eq(a: str, b: str) -> bool {
+    $if (a.length != b.length) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.length) {
+        $if (load_u8(a.data + i) != load_u8(b.data + i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: str_from_u64(v: uint64) -> str {
+    $var: uint64 n <- 1;
+    $var: uint64 t <- v;
+    $while (t >= 10) { t <- t / 10; n <- n + 1; }
+    $var: str r <- str_alloc(n);
+    r.length <- n;
+    $var: uint64 x <- v;
+    $var: uint64 i <- n;
+    $while (i > 0) { i <- i - 1; store_u8(r.data + i, (48 + x % 10) as uint8); x <- x / 10; }
+    $ret r;
+}
+$fn: str_from_i64(v: int64) -> str {
+    $if (v >= 0) { $ret str_from_u64(v as uint64); }
+    $var: str d <- str_from_u64((0 - (v + 1)) as uint64 + 1);
+    $var: str r <- str_alloc(d.length + 1);
+    store_u8(r.data, 45);
+    raw_copy(r.data + 1, d.data, d.length);
+    r.length <- d.length + 1;
+    $ret r;
+}

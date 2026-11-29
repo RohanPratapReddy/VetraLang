@@ -113,6 +113,12 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
         skip_attrs(cx);
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
+        $if (at_word(cx, "$mtd") || at_word(cx, "$fn")) {
+            $loop { $if (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); }
+            $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
+            $continue;
+        }
+        $if (at_word(cx, "$field")) { lex_next(cx); accept_op(cx, op1(58)); }
         $var: int64 at <- rd(cx, L_START);
         $if (!parse_field_type_name(cx, tmp)) { sync_stmt(cx); accept_op(cx, op1(44)); $continue; }
         $var: int64 ft <- rd(tmp, 0);

@@ -64,6 +64,7 @@ $fn: parse_tag_alt(ptr cx, int64 st, int64 slot, int64 lbody, int64 lnext) -> bo
     $var: ptr rec <- ty_rec(cx, st);
     $var: int64 vi <- ty_enum_find(cx, st, vp, vl);
     $if (vi < 0) { diag_emit(cx, E_UNKNOWN_NAME, vat, "enum variant"); $ret false; }
+    $if (vi < 62) { wr(cx, P_COVER, rd(cx, P_COVER) | (1 <&s vi)); }
     $var: ptr vr <- (rd(rec, 48) + vi * 64) as ptr;
     $var: ptr pf <- rd(vr, 24) as ptr;
     $var: int64 npf <- rd(vr, 32);
@@ -109,6 +110,7 @@ $fn: match_tagged(ptr cx, int64 st, int64 slot) -> void {
     $var: int64 lend <- vir_new_label(cx);
     $var: int64 any <- 0;
     $var: int64 has_default <- 0;
+    $var: int64 cover <- 0;
     wr(cx, P_SCRSLOT, slot);
     $loop {
         skip_semis(cx);
@@ -127,10 +129,12 @@ $fn: match_tagged(ptr cx, int64 st, int64 slot) -> void {
         }
         $var: int64 lbody <- vir_new_label(cx);
         $var: int64 lnext <- vir_new_label(cx);
+        wr(cx, P_COVER, 0);
         $loop {
             $if (!parse_tag_alt(cx, st, slot, lbody, lnext)) { sync_stmt(cx); $break; }
             $if (!accept_op(cx, op1(124))) { $break; }
         }
+        cover <- cover | rd(cx, P_COVER);
         vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lbody);
         expect_op(cx, op2(61, 62), "=>");
         wr(cx, P_REACH, 1);
@@ -140,7 +144,8 @@ $fn: match_tagged(ptr cx, int64 st, int64 slot) -> void {
         accept_op(cx, op1(44));
     }
     expect_op(cx, op1(125), "}");
-    $if (has_default == 0) { any <- 1; }
+    $var: int64 nv <- rd(ty_rec(cx, st), 56);
+    $if (has_default == 0 && (nv >= 62 || cover != ((1 <&s nv) - 1))) { any <- 1; }
     vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lend);
     wr(cx, P_REACH, any);
 }
