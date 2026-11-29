@@ -77,16 +77,6 @@ $fn: jit_token(ptr st, int64 token) -> int64 {
     $ret load_i64(sg(st, 480) + f * 8);
 }
 
-# Bridge stub for function f: store the six argument registers in a record on the stack, enter the interpreter, return its result.
-$fn: make_stub(ptr st, int64 f, ptr at) -> void {
-    ss(st, 520, at);
-    emit_hex(st, "55 4889e5 4883ec40 48893c24 4889742408 4889542410 48894c2418 4c89442420 4c894c2428");
-    emit_hex(st, "48bf"); jx_u64(st, st);
-    emit_hex(st, "48be"); jx_u64(st, f);
-    emit_hex(st, "4889e2 48b8"); jx_u64(st, sg(st, 648));
-    emit_hex(st, "ffd0 c9c3");
-}
-
 $fn: tiering_start(ptr st) -> void {
     $var: int64 nfn <- sg(st, 56);
     $var: int64 cache <- sg(st, 672);

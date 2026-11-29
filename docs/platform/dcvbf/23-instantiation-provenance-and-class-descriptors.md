@@ -1,6 +1,6 @@
 # DCVBF: INSTANTIATION PROVENANCE AND CLASS DESCRIPTORS (RINS)
 
-- **NOTE**: Status **IMPLEMENTED** in `vetra/platform/dcvbf/sections/instances.vtra`; revision **2.4** (additive: section kind `67`, recovery feature bit `2048`; modules without it are unchanged). Companion of `docs/conventions/struct,classes-and-functions.md` Sections 30.3 to 30.7.
+- **NOTE**: Status **SPECIFIED, not built in this tree**; planned in `vetra/platform/dcvbf/sections/instances.vtra`; revision **2.4** (additive: section kind `67`, recovery feature bit `2048`; modules without it are unchanged). Companion of `docs/conventions/struct,classes-and-functions.md` Sections 30.3 to 30.7.
 
 ## 1. Decision for VBF (no new type tags)
 

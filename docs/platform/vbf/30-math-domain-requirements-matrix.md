@@ -1,6 +1,6 @@
 # VBF: MATH DOMAIN REQUIREMENTS MATRIX
 
-- **NOTE**: Status **IMPLEMENTED** for the rows marked `built` and `added`; `deferred` rows state the reason. Survey of `docs/adv-math-calc` (139 markdown documents in the folders `calculus`, `discrete`, `math`, `transforms`; data files were read by header and sample only). Companion of [`29-float-math-number-theory-and-complex-operations.md`](29-float-math-number-theory-and-complex-operations.md).
+- **NOTE**: Status **SPECIFIED, not built in this tree** for the rows marked `built` and `added` (the implementation they name is not present); `deferred` rows state the reason. Survey of `docs/adv-math-calc` (139 markdown documents in the folders `calculus`, `discrete`, `math`, `transforms`; data files were read by header and sample only). Companion of [`29-float-math-number-theory-and-complex-operations.md`](29-float-math-number-theory-and-complex-operations.md).
 - **NOTE (method)**: each domain was classified by what its documents need from the byte format: value types, primitive operations, special functions, structured iteration, transform kernels, and derivative or adjoint rules. Status vocabulary: `built` existed before, `added` added by this revision, `template` documented composition of existing operations (no new opcode), `rule` a row of the derivative rule table, `deferred` not done, with the reason.
 
 ## Table of Contents

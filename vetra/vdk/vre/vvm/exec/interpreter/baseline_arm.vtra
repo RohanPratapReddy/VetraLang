@@ -1,0 +1,396 @@
+# --- Compiled tier for 64-bit ARM ---
+# Same design as the x86-64 backend (see baseline.vtra): one function at a time from the pre-optimization records; locals below x29 with the
+# first-stage frame layout; x0 is the accumulator, pushes take sixteen bytes, arguments travel in x0..x5; x16 and x17 are scratch; calls go
+# through dispatch cells (load the cell address, load the code address, blr); bridge stubs enter the interpreter again. Division by zero, the
+# overflow case and the stack limit branch to shared stubs at the end of the function that call the same trap helpers the interpreter uses.
+# Code is made visible to instruction fetch (code_sync) before the pages are made executable.
+# Branch patches: kind 0 b, 1 cbz x0, 2 cbnz x0, 3 b.cond (condition in the high bits of the target field), targets: record index, -1 stack stub,
+# -2 divide stub, -3 overflow stub.
+$fn: ja_mov_reg(ptr st, int64 rd, int64 rm) -> void {
+    jx_u32(st, 0xAA0003E0 | (rm <&s 16) | rd);
+}
+
+$fn: ja_mov_imm(ptr st, int64 rd, int64 v) -> void {
+    $if (v >= 0 && v < 65536) { jx_u32(st, 0xD2800000 | (v <&s 5) | rd); $ret; }
+    $if (v < 0 && v >= -65536) { jx_u32(st, 0x92800000 | (((0 - v) - 1) <&s 5) | rd); $ret; }
+    $var: int64 first <- 1;
+    $var: int64 hw <- 0;
+    $while (hw < 4) {
+        $var: int64 part <- (v >&s (hw * 16)) & 65535;
+        $if (part != 0 || (hw == 3 && first == 1)) {
+            $if (first == 1) { jx_u32(st, 0xD2800000 | (hw <&s 21) | (part <&s 5) | rd); first <- 0; }
+            $else { jx_u32(st, 0xF2800000 | (hw <&s 21) | (part <&s 5) | rd); }
+        }
+        hw <- hw + 1;
+    }
+}
+
+$fn: ja_local_load(ptr st, int64 off) -> void {
+    $if (off >= -256 && off <= 255) { jx_u32(st, 0xF8400000 | ((off & 511) <&s 12) | (29 <&s 5)); $ret; }
+    ja_mov_imm(st, 16, off);
+    jx_u32(st, 0xF8606800 | (16 <&s 16) | (29 <&s 5));
+}
+
+$fn: ja_local_store(ptr st, int64 off) -> void {
+    $if (off >= -256 && off <= 255) { jx_u32(st, 0xF8000000 | ((off & 511) <&s 12) | (29 <&s 5)); $ret; }
+    ja_mov_imm(st, 16, off);
+    jx_u32(st, 0xF8206800 | (16 <&s 16) | (29 <&s 5));
+}
+
+$fn: ja_local_addr(ptr st, int64 off) -> void {
+    $if (off >= 0 && off < 4096) { jx_u32(st, 0x91000000 | (off <&s 10) | (29 <&s 5)); $ret; }
+    $if (off < 0 && off > -4096) { jx_u32(st, 0xD1000000 | ((0 - off) <&s 10) | (29 <&s 5)); $ret; }
+    ja_mov_imm(st, 16, off);
+    jx_u32(st, 0x8B000000 | (16 <&s 16) | (29 <&s 5));
+}
+
+$fn: ja_field(ptr st, int64 is_load, int64 rt, int64 off) -> void {
+    $if (off >= 0 && off < 32768 && (off & 7) == 0) {
+        $if (is_load == 1) { jx_u32(st, 0xF9400000 | ((off >&s 3) <&s 10) | rt); }
+        $else { jx_u32(st, 0xF9000000 | ((off >&s 3) <&s 10) | rt); }
+        $ret;
+    }
+    ja_mov_imm(st, 16, off);
+    $if (is_load == 1) { jx_u32(st, 0xF8606800 | (16 <&s 16) | rt); }
+    $else { jx_u32(st, 0xF8206800 | (16 <&s 16) | rt); }
+}
+
+$fn: ja_push(ptr st) -> void { jx_u32(st, 0xF81F0FE0); }
+
+$fn: ja_pop(ptr st, int64 rt) -> void { jx_u32(st, 0xF84107E0 | rt); }
+
+$fn: ja_syscall(ptr st, int64 num) -> void {
+    ja_mov_imm(st, 8, num);
+    jx_u32(st, 0xD4000001);
+}
+
+$fn: ja_cset(ptr st, int64 cond) -> void {
+    jx_u32(st, 0x9A9F07E0 | ((cond ^ 1) <&s 12));
+}
+
+$fn: ja_rotate_small(ptr st, int64 is_right, int64 w) -> void {
+    $if (w == 8) { jx_u32(st, 0x53001C00); } $else { jx_u32(st, 0x53003C00); }
+    ja_mov_imm(st, 3, w - 1);
+    jx_u32(st, 0x8A030021);
+    $if (is_right == 1) { jx_u32(st, 0x9AC12402 | 0); }
+    $else { jx_u32(st, 0x9AC12002); }
+    ja_mov_imm(st, 3, w);
+    jx_u32(st, 0xCB010063);
+    $if (is_right == 1) { jx_u32(st, 0x9AC32003); }
+    $else { jx_u32(st, 0x9AC32403); }
+    jx_u32(st, 0xAA030040);
+    $if (w == 8) { jx_u32(st, 0x53001C00); }
+    $else { jx_u32(st, 0x53003C00); }
+}
+
+$fn: ja_rotate(ptr st, int64 is_right, int64 w) -> void {
+    $if (w == 8 || w == 16) { ja_rotate_small(st, is_right, w); $ret; }
+    $if (w == 32) {
+        $if (is_right == 0) { jx_u32(st, 0x4B0103E1); }
+        jx_u32(st, 0x1AC12C00);
+        $ret;
+    }
+    $if (is_right == 0) { jx_u32(st, 0xCB0103E1); }
+    jx_u32(st, 0x9AC12C00);
+}
+
+$fn: ja_local_store_reg(ptr st, int64 off, int64 idx) -> void {
+    $if (off >= -256 && off <= 255) { jx_u32(st, 0xF8000000 | ((off & 511) <&s 12) | (29 <&s 5) | idx); $ret; }
+    ja_mov_imm(st, 16, off);
+    jx_u32(st, 0xF8206800 | (16 <&s 16) | (29 <&s 5) | idx);
+}
+
+
+# Words the 64-bit ARM compiler can place: those with a body in the target word table.
+$fn: jx_word_ok(int64 iid) -> int64 { $ret wt_has_arm(iid); }
+
+$fn: ja_patch(ptr st, int64 kind, int64 target, int64 cond) -> void {
+    $var: int64 n <- sg(st, 560);
+    $var: ptr e <- sg(st, 552) + n * 16;
+    store_i64(e, sg(st, 520));
+    store_i64(e + 8, (target + 4) | (kind <&s 40) | (cond <&s 48));
+    ss(st, 560, n + 1);
+    $if (kind == 0) { jx_u32(st, 0x14000000); }
+    $else $if (kind == 1) { jx_u32(st, 0xB4000000 | cond); }
+    $else $if (kind == 2) { jx_u32(st, 0xB5000000 | cond); }
+    $else { jx_u32(st, 0x54000000 | cond); }
+}
+
+# a move of a 64 bit constant into x16 (always four instructions so the length is known)
+$fn: ja_const16(ptr st, int64 v) -> void {
+    jx_u32(st, 0xD2800010 | ((v & 65535) <&s 5));
+    jx_u32(st, 0xF2A00010 | (((v >&s 16) & 65535) <&s 5));
+    jx_u32(st, 0xF2C00010 | (((v >&s 32) & 65535) <&s 5));
+    jx_u32(st, 0xF2E00010 | (((v >&s 48) & 65535) <&s 5));
+}
+
+# call a helper (address in the state slot) with x0 = state and x1 = value already in place
+$fn: ja_call_helper(ptr st, int64 slot) -> void {
+    ja_mov_imm(st, 0, st);
+    ja_const16(st, sg(st, slot));
+    jx_u32(st, 0xD63F0200);
+}
+
+$fn: ja_bin(ptr st, int64 op, int64 lw, int64 ls, int64 prefix) -> void {
+    $if (prefix == 1) { ja_mov_reg(st, 1, 0); ja_pop(st, 0); }
+    $if (op == 43) { jx_u32(st, 0x8B010000); $ret; }
+    $if (op == 45) { jx_u32(st, 0xCB010000); $ret; }
+    $if (op == 42) { jx_u32(st, 0x9B017C00); $ret; }
+    $if (op == 47 || op == 140 || op == 37) {
+        ja_patch(st, 1, 0 - 2, 1);
+        jx_u32(st, 0xB100043F);
+        jx_u32(st, 0x54000081);
+        jx_u32(st, 0xD2F00010);
+        jx_u32(st, 0xEB10001F);
+        ja_patch(st, 3, 0 - 3, 0);
+        $if (op == 37) {
+            jx_u32(st, 0x9AC10C02);
+            jx_u32(st, 0x9B018040);
+        } $else { jx_u32(st, 0x9AC10C00); }
+        $ret;
+    }
+    $if (op == 38) { jx_u32(st, 0x8A010000); $ret; }
+    $if (op == 124) { jx_u32(st, 0xAA010000); $ret; }
+    $if (op == 94) { jx_u32(st, 0xCA010000); $ret; }
+    $if (op == 136) { jx_u32(st, 0x9AC12000); $ret; }
+    $if (op == 137) {
+        $if (ls == 1) { jx_u32(st, 0x9AC12800); } $else { jx_u32(st, 0x9AC12400); }
+        $ret;
+    }
+    $if (op == 138) { ja_rotate(st, 0, lw); $ret; }
+    $if (op == 139) { ja_rotate(st, 1, lw); $ret; }
+    jx_u32(st, 0xEB01001F);
+    $if (op == 130) { ja_cset(st, 0); }
+    $else $if (op == 131) { ja_cset(st, 1); }
+    $else $if (op == 60) { ja_cset(st, 11); }
+    $else $if (op == 132) { ja_cset(st, 13); }
+    $else $if (op == 62) { ja_cset(st, 12); }
+    $else { ja_cset(st, 10); }
+}
+
+# Bridge stub for function f (see tiering.vtra): arguments into a record, enter the interpreter, return its result.
+$fn: make_stub(ptr st, int64 f, ptr at) -> void {
+    ss(st, 520, at);
+    jx_u32(st, 0xA9BF7BFD);
+    jx_u32(st, 0x910003FD);
+    jx_u32(st, 0xD10103FF);
+    jx_u32(st, 0xA90007E0);
+    jx_u32(st, 0xA9010FE2);
+    jx_u32(st, 0xA90217E4);
+    jx_u32(st, 0x910003E2);
+    ja_mov_imm(st, 0, st);
+    ja_mov_imm(st, 1, f);
+    ja_const16(st, sg(st, 648));
+    jx_u32(st, 0xD63F0200);
+    jx_u32(st, 0x910003BF);
+    jx_u32(st, 0xA8C17BFD);
+    jx_u32(st, 0xD65F03C0);
+}
+
+$fn: ja_system(ptr st, int64 iid) -> void {
+    $if (iid == 4) {
+        ja_mov_reg(st, 3, 0); ja_pop(st, 2); ja_pop(st, 1); ja_mov_imm(st, 0, 0 - 100); ja_syscall(st, 56);
+        $ret;
+    }
+    $if (iid == 5 || iid == 6) {
+        ja_mov_reg(st, 2, 0); ja_pop(st, 1); ja_pop(st, 0);
+        $if (iid == 5) { ja_syscall(st, 63); } $else { ja_syscall(st, 64); }
+        $ret;
+    }
+    $if (iid == 7) { ja_syscall(st, 57); $ret; }
+    $if (iid == 8) {
+        ja_mov_reg(st, 1, 0);
+        ja_call_helper(st, 712);
+        $ret;
+    }
+    $if (iid == 9) {
+        ja_mov_reg(st, 1, 0); ja_pop(st, 0); ja_syscall(st, 52);
+        $ret;
+    }
+    $var: int64 n <- wt_argc(iid);
+    $if (n == 2) { ja_mov_reg(st, 1, 0); ja_pop(st, 0); }
+    $if (n == 3) { ja_mov_reg(st, 2, 0); ja_pop(st, 1); ja_pop(st, 0); }
+    $if (wt_emit_arm(st, iid) == 0) {
+        err_str("[ERR_VVM_JIT] word without a body\n");
+        $sys_exit(67);
+    }
+}
+
+# Compile function f into the code cache and install its cell. Returns 1, or 0 with the function pinned to the interpreter.
+$fn: jit_compile(ptr st, int64 f) -> int64 {
+    $var: ptr fstate <- sg(st, 488);
+    $if (jx_supported(st, f) == 0) {
+        store_i64(fstate + f * 8, 2);
+        ss(st, 408, sg(st, 408) + 1);
+        $ret 0;
+    }
+    $var: int64 first <- orig_entry(st, f);
+    $var: int64 last <- orig_last(st, f);
+    $var: int64 cap <- (last - first + 4) * 160 + 1024;
+    $var: int64 next <- (sg(st, 472) + 4095) & (0 - 4096);
+    $if (next + cap > sg(st, 464)) {
+        store_i64(fstate + f * 8, 2);
+        ss(st, 408, sg(st, 408) + 1);
+        ss(st, 680, 3);
+        $ret 0;
+    }
+    $var: ptr start <- sg(st, 456) + next;
+    ss(st, 520, start);
+    ss(st, 528, start);
+    ss(st, 560, 0);
+    $var: ptr roff <- sg(st, 544);
+    $var: int64 i <- first;
+    $while (i <= last) {
+        store_i64(roff + (i - first) * 8, sg(st, 520));
+        $var: int64 op <- orig_op(st, i);
+        $var: int64 a <- orig_a(st, i);
+        $var: int64 b <- orig_b(st, i);
+        $if (op == 1) { ja_mov_imm(st, 0, a);
+        } $else $if (op == 2) { ja_mov_imm(st, 0, sg(st, 32) + a);
+        } $else $if (op == 3) { ja_mov_imm(st, 0, a);
+        } $else $if (op == 4) { ja_local_load(st, a);
+        } $else $if (op == 5) { ja_local_addr(st, a);
+        } $else $if (op == 6) { ja_field(st, 1, 0, a);
+        } $else $if (op == 7) { ja_push(st);
+        } $else $if (op == 8) { ja_pop(st, a);
+        } $else $if (op == 9) {
+            ja_const16(st, sg(st, 480) + (orig_a(st, a) >&s 32) * 8);
+            jx_u32(st, 0xF9400210);
+            jx_u32(st, 0xD63F0200);
+        } $else $if (op == 10) { jx_u32(st, 0xCB0003E0);
+        } $else $if (op == 11) { jx_u32(st, 0xAA2003E0);
+        } $else $if (op == 12) { jx_u32(st, 0xF100001F); ja_cset(st, 0);
+        } $else $if (op == 13) { ja_bin(st, a, b & 255, (b >&s 8) & 255, 1);
+        } $else $if (op == 14) { ja_patch(st, 1, a, 0);
+        } $else $if (op == 15) { ja_patch(st, 2, a, 0);
+        } $else $if (op == 16) { ja_patch(st, 0, a, 0);
+        } $else $if (op == 17) { $var: int64 nothing <- 0;
+        } $else $if (op == 18) { jx_u32(st, 0xF100001F); ja_cset(st, 1);
+        } $else $if (op == 19) { ja_mov_imm(st, 0, 0);
+        } $else $if (op == 20) { ja_mov_imm(st, 0, 1);
+        } $else $if (op == 21) { ja_local_store(st, a);
+        } $else $if (op == 22) { ja_pop(st, 1); ja_field(st, 0, 1, a);
+        } $else $if (op == 23 || op == 32) {
+            jx_u32(st, 0x910003BF); jx_u32(st, 0xA8C17BFD); jx_u32(st, 0xD65F03C0);
+        } $else $if (op == 24) { ja_pop(st, 1); jx_u32(st, 0x39000020);
+        } $else $if (op == 25) { ja_pop(st, 1); jx_u32(st, 0xF9000020);
+        } $else $if (op == 26) { jx_u32(st, 0x39400000);
+        } $else $if (op == 27) { jx_u32(st, 0xF9400000);
+        } $else $if (op == 28) {
+            ja_mov_reg(st, 1, 0);
+            ja_call_helper(st, 576);
+        } $else $if (op == 29) { ja_system(st, a);
+        } $else $if (op == 30) {
+            jx_u32(st, 0xA9BF7BFD);
+            jx_u32(st, 0x910003FD);
+            $if (b < 4096) { jx_u32(st, 0xD10003FF | (b <&s 10)); }
+            $else { ja_mov_imm(st, 16, b); jx_u32(st, 0xCB3063FF); }
+            ja_const16(st, st + 536);
+            jx_u32(st, 0xF9400210);
+            jx_u32(st, 0x910003F1);
+            jx_u32(st, 0xEB10023F);
+            ja_patch(st, 3, 0 - 1, 3);
+            jx_u32(st, 0x910003F0);
+            jx_u32(st, 0x910003B1);
+            jx_u32(st, 0xEB11021F);
+            jx_u32(st, 0x54000062);
+            jx_u32(st, 0xF800861F);
+            jx_u32(st, 0x17FFFFFD);
+        } $else $if (op == 31) { ja_local_store_reg(st, a, b);
+        } $else $if (op == 34) { ja_mov_imm(st, 0, a);
+        } $else $if (op == 35) {
+            jx_u32(st, 0xF84107F0);
+            jx_u32(st, 0xA9BF07E0);
+            jx_u32(st, 0xA9BF0FE2);
+            jx_u32(st, 0xA9BF17E4);
+            ja_mov_reg(st, 1, 16);
+            ja_call_helper(st, 584);
+            ja_mov_reg(st, 16, 0);
+            jx_u32(st, 0xA8C117E4);
+            jx_u32(st, 0xA8C10FE2);
+            jx_u32(st, 0xA8C107E0);
+            jx_u32(st, 0xD63F0200);
+        } $else $if (op == 36) {
+            ja_mov_reg(st, 1, 0); ja_pop(st, 0); jx_u32(st, 0xEB01001F);
+            ja_patch(st, 3, a, 1);
+        } $else $if (op == 37) {
+            $var: int64 cw <- a & 255;
+            $var: int64 sg1 <- (a >&s 8) & 1;
+            $if (cw == 8) { $if (sg1 == 1) { jx_u32(st, 0x93401C00); } $else { jx_u32(st, 0x53001C00); } }
+            $else $if (cw == 16) { $if (sg1 == 1) { jx_u32(st, 0x93403C00); } $else { jx_u32(st, 0x53003C00); } }
+            $else $if (cw == 32) { $if (sg1 == 1) { jx_u32(st, 0x93407C00); } $else { jx_u32(st, 0x2A0003E0); } }
+        } $else $if (op == 38) { jx_u32(st, 0xB9400000);
+        } $else $if (op == 39) { ja_pop(st, 1); jx_u32(st, 0xB9000020);
+        } $else $if (op == 40) { ja_mov_reg(st, 1, 0); ja_pop(st, 0);
+        } $else $if (op == 42) { ja_bin(st, a, b & 255, (b >&s 8) & 255, 0);
+        } $else $if (op == 43) {
+            $if (a >= 0 && a < 4096) { jx_u32(st, 0x91000000 | (a <&s 10)); }
+            $else $if (a < 0 && a > 0 - 4096) { jx_u32(st, 0xD1000000 | ((0 - a) <&s 10)); }
+            $else { ja_mov_imm(st, 16, a); jx_u32(st, 0x8B100000); }
+        } $else $if (op == 50) { jx_u32(st, 0x910043FF);
+        }
+        i <- i + 1;
+    }
+    $var: int64 stack_stub <- sg(st, 520);
+    ja_mov_imm(st, 0, st);
+    ja_const16(st, sg(st, 656));
+    jx_u32(st, 0xD63F0200);
+    $var: int64 div_stub <- sg(st, 520);
+    ja_mov_imm(st, 0, st);
+    ja_mov_imm(st, 1, 1);
+    ja_const16(st, sg(st, 568));
+    jx_u32(st, 0xD63F0200);
+    $var: int64 ovf_stub <- sg(st, 520);
+    ja_mov_imm(st, 0, st);
+    ja_mov_imm(st, 1, 2);
+    ja_const16(st, sg(st, 568));
+    jx_u32(st, 0xD63F0200);
+    $var: int64 k <- 0;
+    $var: int64 np <- sg(st, 560);
+    $while (k < np) {
+        $var: ptr e <- sg(st, 552) + k * 16;
+        $var: int64 v <- load_i64(e + 8);
+        $var: int64 tgt <- (v & 4294967295) - 4;
+        $var: int64 kind <- (v >&s 40) & 255;
+        $var: int64 cnd <- (v >&s 48) & 65535;
+        $var: int64 dest <- 0;
+        $if (tgt >= 0) { dest <- load_i64(roff + (tgt - first) * 8); }
+        $else $if (tgt == 0 - 1) { dest <- stack_stub; }
+        $else $if (tgt == 0 - 2) { dest <- div_stub; }
+        $else { dest <- ovf_stub; }
+        $var: int64 rel <- (dest - load_i64(e)) >&s 2;
+        $var: int64 word <- 0;
+        $if (kind == 0) { word <- 0x14000000 | (rel & 0x3FFFFFF); }
+        $else $if (kind == 1) { word <- 0xB4000000 | ((rel & 0x7FFFF) <&s 5) | cnd; }
+        $else $if (kind == 2) { word <- 0xB5000000 | ((rel & 0x7FFFF) <&s 5) | cnd; }
+        $else { word <- 0x54000000 | ((rel & 0x7FFFF) <&s 5) | cnd; }
+        $var: ptr q <- load_i64(e);
+        store_u8(q, word & 255);
+        store_u8(q + 1, (word >&s 8) & 255);
+        store_u8(q + 2, (word >&s 16) & 255);
+        store_u8(q + 3, (word >&s 24) & 255);
+        k <- k + 1;
+    }
+    $var: int64 size <- sg(st, 520) - start;
+    $var: int64 pages <- (size + 4095) // 4096;
+    $if (size > cap) {
+        store_i64(fstate + f * 8, 2);
+        ss(st, 408, sg(st, 408) + 1);
+        ss(st, 680, 5);
+        $ret 0;
+    }
+    code_sync(start, size);
+    $if (sys_mprotect(start, pages * 4096, 5) != 0) {
+        store_i64(fstate + f * 8, 2);
+        ss(st, 408, sg(st, 408) + 1);
+        ss(st, 680, 4);
+        $ret 0;
+    }
+    $if (sg(st, 720) > 0) { $var: int64 dw <- $sys_write(sg(st, 720), start, size); }
+    ss(st, 472, next + pages * 4096);
+    store_i64(sg(st, 480) + f * 8, start);
+    store_i64(fstate + f * 8, 1);
+    ss(st, 400, sg(st, 400) + 1);
+    ss(st, 416, sg(st, 416) + size);
+    $ret 1;
+}

@@ -323,6 +323,8 @@ $fn: vm_run(ptr st, int64 pc0) -> int64 {
                 fp <- gsp;
                 gsp <- gsp - load_i64(rec + 16);
                 $if (gsp < lo || vsp + (a & 4294967295) * 8 >= 8388608) { ss(st, 144, pc // 24); vm_trap(st, 9); }
+                t <- gsp;
+                $while (t < fp) { store_i64(t, 0); t <- t + 8; }
                 $if (hk2 != 0) {   # [hook]
                     ss(st, 1008, csp);   # [hook]
                     ss(st, 1016, fp);   # [hook]

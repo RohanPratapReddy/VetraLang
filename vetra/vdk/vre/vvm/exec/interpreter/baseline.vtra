@@ -6,65 +6,20 @@
 # interpreter. Division checks and the stack limit raise the same traps as the interpreter. Absolute addresses are embedded.
 # Slots: 520 write cursor, 528 start of the function being compiled, 544 record offset table, 552 patch table, 560 patch count,
 #  568 trap helper, 576 exit helper, 584 token helper, 656 stack trap helper, 680 refusal reason.
-$fn: jx_u8(ptr st, int64 b) -> void {
-    $var: ptr p <- sg(st, 520);
-    store_u8(p, b & 255);
-    ss(st, 520, p + 1);
-}
-
-$fn: jx_u32(ptr st, int64 v) -> void {
-    jx_u8(st, v); jx_u8(st, v >&s 8); jx_u8(st, v >&s 16); jx_u8(st, v >&s 24);
-}
-
-$fn: jx_u64(ptr st, int64 v) -> void {
-    jx_u32(st, v);
-    jx_u32(st, v >&s 32);
-}
-
-$fn: hexval(int64 c) -> int64 {
-    $if (c >= 48 && c <= 57) { $ret c - 48; }
-    $ret c - 87;
-}
-
-# Also the entry the generated word table calls to place instruction bytes.
-$fn: emit_hex(ptr st, ptr s) -> void {
-    $var: int64 i <- 0;
-    $while (load_u8(s + i) != 0) {
-        $var: int64 c <- load_u8(s + i);
-        $if (c == 32) { i <- i + 1; } $else {
-            jx_u8(st, hexval(c) * 16 + hexval(load_u8(s + i + 1)));
-            i <- i + 2;
-        }
-    }
-}
-
-$fn: orig_op(ptr st, int64 i) -> int64 { $ret load_i64(sg(st, 624) + i * 24); }
-$fn: orig_a(ptr st, int64 i) -> int64 { $ret load_i64(sg(st, 624) + i * 24 + 8); }
-$fn: orig_b(ptr st, int64 i) -> int64 { $ret load_i64(sg(st, 624) + i * 24 + 16); }
-$fn: orig_entry(ptr st, int64 f) -> int64 { $ret load_i64(sg(st, 640) + f * 8); }
-
-$fn: orig_last(ptr st, int64 f) -> int64 {
-    $var: int64 i <- orig_entry(st, f);
-    $while (orig_op(st, i) != 32) { i <- i + 1; }
-    $ret i;
-}
-
-# 0 and the reason in slot 680 when the function cannot be compiled: operations the compiler does not cover, or words needing a higher cpu level.
-$fn: jx_supported(ptr st, int64 f) -> int64 {
-    $var: int64 i <- orig_entry(st, f);
-    $var: int64 last <- orig_last(st, f);
-    $while (i <= last) {
-        $var: int64 op <- orig_op(st, i);
-        $if (op >= 44 && op <= 49) { ss(st, 680, 1); $ret 0; }
-        $if (op == 29) {
-            $var: int64 iid <- orig_a(st, i);
-            $if (iid >= 10) {
-                $if (vw_known(iid) == 0 || wt_min(iid) > 1) { ss(st, 680, 2); $ret 0; }
-            }
-        }
-        i <- i + 1;
-    }
+# Words the x86-64 compiler can place: those available at the base cpu level.
+$fn: jx_word_ok(int64 iid) -> int64 {
+    $if (wt_min(iid) > 1) { $ret 0; }
     $ret 1;
+}
+
+# Bridge stub for function f: store the six argument registers in a record on the stack, enter the interpreter, return its result.
+$fn: make_stub(ptr st, int64 f, ptr at) -> void {
+    ss(st, 520, at);
+    emit_hex(st, "55 4889e5 4883ec40 48893c24 4889742408 4889542410 48894c2418 4c89442420 4c894c2428");
+    emit_hex(st, "48bf"); jx_u64(st, st);
+    emit_hex(st, "48be"); jx_u64(st, f);
+    emit_hex(st, "4889e2 48b8"); jx_u64(st, sg(st, 648));
+    emit_hex(st, "ffd0 c9c3");
 }
 
 $fn: jx_trap_call(ptr st, int64 code) -> void {
@@ -260,6 +215,7 @@ $fn: jit_compile(ptr st, int64 f) -> int64 {
             emit_hex(st, "55 4889e5 4881ec"); jx_u32(st, b);
             emit_hex(st, "49bb"); jx_u64(st, st + 536);
             emit_hex(st, "493b23 0f82"); jx_patch(st, -1);
+            emit_hex(st, "4989e2 4989eb 4d39da 7310 49c7020000 0000 4983c208 4d39da 72f0");
         } $else $if (op == 31) { jx_spill(st, a, b);
         } $else $if (op == 34) { emit_hex(st, "48b8"); jx_u64(st, a);
         } $else $if (op == 35) {
@@ -305,7 +261,7 @@ $fn: jit_compile(ptr st, int64 f) -> int64 {
         ss(st, 680, 4);
         $ret 0;
     }
-    $if (sg(st, 700) > 0) { $var: int64 dw <- $sys_write(sg(st, 700), start, size); }
+    $if (sg(st, 720) > 0) { $var: int64 dw <- $sys_write(sg(st, 720), start, size); }
     ss(st, 472, next + pages * 4096);
     store_i64(sg(st, 480) + f * 8, start);
     store_i64(fstate + f * 8, 1);

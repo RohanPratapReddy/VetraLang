@@ -1,6 +1,6 @@
 # DCVBF: ALTERNATIVE SOURCE FORMS AND DERIVATIVE SEGMENTS (RALT, RDER)
 
-- **NOTE**: Status **IMPLEMENTED** in `vetra/platform/dcvbf/sections/alt.vtra` and `vetra/platform/dcvbf/recompile/alt.vtra`; revision **2.3** (additive: section kinds `65` and `66`, recovery feature bits `512` and `1024`; modules without them are unchanged). Companion of [`../vbf/29-float-math-number-theory-and-complex-operations.md`](../vbf/29-float-math-number-theory-and-complex-operations.md) Section 9.
+- **NOTE**: Status **SPECIFIED, not built in this tree**; planned in `vetra/platform/dcvbf/sections/alt.vtra` and `vetra/platform/dcvbf/recompile/alt.vtra`; revision **2.3** (additive: section kinds `65` and `66`, recovery feature bits `512` and `1024`; modules without them are unchanged). Companion of [`../vbf/29-float-math-number-theory-and-complex-operations.md`](../vbf/29-float-math-number-theory-and-complex-operations.md) Section 9.
 - **NOTE (purpose)**: several source forms of one function (library call, inline expression, temporaries, definition plus call, operator variants, lookup or approximation) are unified by VBF into one function entity with one semantic hash. DCVBF keeps the source forms: `RALT` attaches the set of alternative segments to the entity, `RDER` attaches the source of its derivative segment. Recovery rebuilds the source of any chosen form; the recompile check proves that every alternative still unifies to the recorded hash.
 
 ## Table of Contents
