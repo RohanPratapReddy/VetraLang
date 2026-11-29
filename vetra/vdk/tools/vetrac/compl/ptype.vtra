@@ -33,6 +33,7 @@ $fn: parse_type(ptr cx) -> int64 {
         $ret ty_ref(cx, inner, m);
     }
     $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_DOLLAR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type"); $ret T_ERR; }
+    $if (at_word(cx, "$fn")) { $ret parse_fn_type(cx); }
     $var: ptr np <- tok_ptr(cx);
     $var: int64 nl <- tok_len(cx);
     $var: int64 at <- rd(cx, L_START);
@@ -130,7 +131,7 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
         skip_attrs(cx);
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
-        $if (at_word(cx, "$mtd") || at_word(cx, "$fn") || at_word(cx, "$method") || at_word(cx, "$operator") || at_word(cx, "$build")) {
+        $if (at_word(cx, "$mtd") || at_decl(cx, "$fn") || at_word(cx, "$method") || at_word(cx, "$operator") || at_word(cx, "$build")) {
             $loop { $if (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); }
             $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
             $continue;
@@ -392,4 +393,25 @@ $fn: declare_cls(ptr cx, ptr hd) -> void {
     wr(r, 64, at); wr(r, 72, 0); wr(r, 136, 1);
     wr(r, 160 - 8, rd(hd, 16));
     $if (rd(hd, 24) > 0) { wr(r, 144, rd(hd, 24)); }
+}
+
+# $fn ( Type, ... ) -> Type : a pointer to a function with that signature
+$fn: parse_fn_type(ptr cx) -> int64 {
+    lex_next(cx);
+    $if (!expect_op(cx, op1(40), "(")) { $ret T_ERR; }
+    $var: ptr ps <- arena_alloc(cx, 64);
+    $var: int64 np <- 0;
+    $if (!tok_is_op(cx, op1(41))) {
+        $loop {
+            $var: int64 pt <- parse_type(cx);
+            $if (pt == T_ERR) { $ret T_ERR; }
+            $if (np >= 6) { diag_emit(cx, E_ARG_COUNT, rd(cx, L_START), "more than six parameters"); $ret T_ERR; }
+            wr(ps, np * 8, pt); np <- np + 1;
+            $if (!accept_op(cx, op1(44))) { $break; }
+        }
+    }
+    $if (!expect_op(cx, op1(41), ")")) { $ret T_ERR; }
+    $var: int64 rt <- T_VOID;
+    $if (accept_op(cx, op2(45, 62))) { rt <- parse_type(cx); $if (rt == T_ERR) { $ret T_ERR; } }
+    $ret ty_fnptr(cx, rt, np, ps);
 }

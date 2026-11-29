@@ -160,7 +160,7 @@ $fn: vbf_finish(ptr cx, int64 entry_uid_plus_one) -> void {
         store_u8(meta + 6, ((entry_uid_plus_one & 127) | 128) as uint8); store_u8(meta + 7, (entry_uid_plus_one >&s 7) as uint8); ml <- 8;
     }
     # the function section: format tag, string pool, function count, records
-    $var: ptr virb <- perm_alloc(cx, rd(cx, B_PLEN) + rd(cx, Y_STR_LEN) + 64);
+    $var: ptr virb <- perm_alloc(cx, rd(cx, B_PLEN) + rd(cx, Y_STR_LEN) + rd(cx, Y_GINIT) + 64);
     $var: int64 vl <- 0;
     store_u8(virb, 0x43); store_u8(virb + 1, 0x4D); store_u8(virb + 2, 0x50); store_u8(virb + 3, 0x4C);
     vl <- 4;
@@ -169,6 +169,11 @@ $fn: vbf_finish(ptr cx, int64 entry_uid_plus_one) -> void {
     $var: int64 sl <- rd(cx, Y_STR_LEN);
     $loop { $var: int64 b <- sl & 127; sl <- sl >&s 7; $if (sl == 0) { store_u8(virb + vl, b as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (b | 128) as uint8); vl <- vl + 1; }
     mem_copy(virb + vl, rd(cx, Y_STR_BASE) as ptr, rd(cx, Y_STR_LEN)); vl <- vl + rd(cx, Y_STR_LEN);
+    $var: int64 gs <- rd(cx, Y_GSIZE);
+    $loop { $var: int64 g1 <- gs & 127; gs <- gs >&s 7; $if (gs == 0) { store_u8(virb + vl, g1 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (g1 | 128) as uint8); vl <- vl + 1; }
+    $var: int64 gi <- rd(cx, Y_GINIT);
+    $loop { $var: int64 g2 <- gi & 127; gi <- gi >&s 7; $if (gi == 0) { store_u8(virb + vl, g2 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (g2 | 128) as uint8); vl <- vl + 1; }
+    $if (rd(cx, Y_GINIT) > 0) { mem_copy(virb + vl, rd(cx, Y_GDATA) as ptr, rd(cx, Y_GINIT)); vl <- vl + rd(cx, Y_GINIT); }
     $var: int64 tf <- rd(cx, Y_FN_COUNT);
     $loop { $var: int64 b5 <- tf & 127; tf <- tf >&s 7; $if (tf == 0) { store_u8(virb + vl, b5 as uint8); vl <- vl + 1; $break; } store_u8(virb + vl, (b5 | 128) as uint8); vl <- vl + 1; }
     $var: int64 nf <- rd(cx, B_NFN);
@@ -364,6 +369,12 @@ $fn: virb_open(ptr cx, ptr p, int64 n) -> int64 {
     $if (pl < 0 || pl > br_left(cx) || pl > 1073741824) { br_fail(cx, "string pool larger than the section"); $ret 0 - 1; }
     wr(cx, Y_STR_BASE, rd(cx, B_RPOS)); wr(cx, Y_STR_LEN, pl);
     wr(cx, B_RPOS, rd(cx, B_RPOS) + pl);
+    $var: int64 gsz <- br_uleb(cx, 5) as int64;
+    $var: int64 gin <- br_uleb(cx, 5) as int64;
+    $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+    $if (gsz < 0 || gsz > G_CAP || gin < 0 || gin > gsz || gin > br_left(cx)) { br_fail(cx, "bad global data size"); $ret 0 - 1; }
+    wr(cx, Y_GSIZE, gsz); wr(cx, Y_GINIT, gin); wr(cx, Y_GDATA, rd(cx, B_RPOS));
+    wr(cx, B_RPOS, rd(cx, B_RPOS) + gin);
     $var: int64 total <- br_uleb(cx, 5) as int64;
     $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
     $if (total < 1 || total > MAX_FNS) { br_fail(cx, "bad function count"); $ret 0 - 1; }

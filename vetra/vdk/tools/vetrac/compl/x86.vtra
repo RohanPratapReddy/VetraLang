@@ -13,6 +13,8 @@ $const: int64 X_NS <- 2376;
 $const: int64 X_TRAP <- 2384;
 $const: int64 X_ARGS <- 2392;
 $const: int64 X_START <- 2400;
+$const: int64 X_GFIX <- 2408;
+$const: int64 X_NGFIX <- 2416;
 $const: int64 CODE_CAP <- 268435456;
 $const: int64 FIX_CAP <- 262144;
 $const: int64 CODE_BASE <- 256;
@@ -372,6 +374,22 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         e32(cx, 0);
         st_d(cx, dst); $ret;
     }
+    $if (op == VO_FNADDR) {
+        ebytes3(cx, 0x48, 0x8D, 0x05);
+        $var: int64 fn0 <- rd(cx, X_NCFIX);
+        $if (fn0 >= FIX_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "calls"); $sys_exit(1); }
+        wr(rd(cx, X_CFIX) as ptr, fn0 * 16, x_pos(cx)); wr(rd(cx, X_CFIX) as ptr, fn0 * 16 + 8, imm);
+        wr(cx, X_NCFIX, fn0 + 1);
+        e32(cx, 0);
+        st_d(cx, dst); $ret;
+    }
+    $if (op == VO_CALLI) {
+        $var: int64 ik <- 0;
+        $while (ik < b) { mov_load(cx, arg_reg(ik), temp_off(cx, rd(rd(cx, X_ARGS) as ptr, ik * 8))); ik <- ik + 1; }
+        mov_load(cx, 11, temp_off(cx, a));
+        ebytes3(cx, 0x41, 0xFF, 0xD3);
+        st_d(cx, dst); $ret;
+    }
     $if (op == VO_SYSCALL) {
         $var: ptr args <- rd(cx, X_ARGS) as ptr;
         $if (imm == 9) {
@@ -408,6 +426,15 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         $if (n2 >= FIX_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "strings"); $sys_exit(1); }
         wr(rd(cx, X_SFIX) as ptr, n2 * 16, x_pos(cx)); wr(rd(cx, X_SFIX) as ptr, n2 * 16 + 8, imm);
         wr(cx, X_NSFIX, n2 + 1);
+        e32(cx, 0);
+        st_d(cx, dst); $ret;
+    }
+    $if (op == VO_GADDR) {
+        ebytes3(cx, 0x48, 0x8D, 0x05);
+        $var: int64 g0 <- rd(cx, X_NGFIX);
+        $if (g0 >= FIX_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "globals"); $sys_exit(1); }
+        wr(rd(cx, X_GFIX) as ptr, g0 * 16, x_pos(cx)); wr(rd(cx, X_GFIX) as ptr, g0 * 16 + 8, imm);
+        wr(cx, X_NGFIX, g0 + 1);
         e32(cx, 0);
         st_d(cx, dst); $ret;
     }
@@ -465,6 +492,7 @@ $fn: x86_begin(ptr cx) -> void {
     wr(cx, X_LEN, CODE_BASE);
     wr(cx, X_CFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
     wr(cx, X_SFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
+    wr(cx, X_GFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
     wr(cx, X_TRAP, arena_alloc(cx, 64) as int64);
     # _start: argc and argv from the stack, call main, exit with its result
     wr(cx, X_START, x_pos(cx));

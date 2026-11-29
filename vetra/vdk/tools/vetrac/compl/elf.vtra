@@ -11,10 +11,24 @@ $fn: elf_write(ptr cx) -> void {
     $var: int64 code_len <- rd(cx, X_LEN);
     $var: int64 ro_off <- (code_len + 15) & -16;
     $var: int64 ro_len <- rd(cx, Y_STR_LEN);
-    $var: int64 total <- ro_off + ro_len;
+    $var: int64 ro_end <- ro_off + ro_len;
+    $var: int64 data_off <- (ro_end + 4095) & -4096;
+    $var: int64 total <- ro_end;
+    $if (rd(cx, Y_GSIZE) > 0) { total <- data_off + rd(cx, Y_GINIT); }
     $if (total > CODE_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, 0); $ret; }
     mem_zero(c + code_len, ro_off - code_len);
     mem_copy(c + ro_off, rd(cx, Y_STR_BASE) as ptr, ro_len);
+    $if (rd(cx, Y_GSIZE) > 0) {
+        mem_zero(c + ro_end, data_off - ro_end);
+        mem_copy(c + data_off, rd(cx, Y_GDATA) as ptr, rd(cx, Y_GINIT));
+        $var: int64 gi <- 0;
+        $while (gi < rd(cx, X_NGFIX)) {
+            $var: int64 gat <- rd(rd(cx, X_GFIX) as ptr, gi * 16);
+            $var: int64 goff <- rd(rd(cx, X_GFIX) as ptr, gi * 16 + 8);
+            patch32(cx, gat, (data_off + goff) - (gat + 4));
+            gi <- gi + 1;
+        }
+    }
     # string fixups: rip-relative displacement to the pool
     $var: int64 i <- 0;
     $while (i < rd(cx, X_NSFIX)) {
@@ -30,13 +44,16 @@ $fn: elf_write(ptr cx) -> void {
     put16(c, 16, 2); put16(c, 18, 0x3E); put32(c, 20, 1);
     put64(c, 24, ELF_BASE + rd(cx, X_START));
     put64(c, 32, 64); put64(c, 40, 0); put32(c, 48, 0);
-    put16(c, 52, 64); put16(c, 54, 56); put16(c, 56, 2); put16(c, 58, 64); put16(c, 60, 0); put16(c, 62, 0);
+    put16(c, 52, 64); put16(c, 54, 56); put16(c, 56, 3); put16(c, 58, 64); put16(c, 60, 0); put16(c, 62, 0);
     # PT_LOAD, flags R+X
     put32(c, 64, 1); put32(c, 68, 5); put64(c, 72, 0); put64(c, 80, ELF_BASE); put64(c, 88, ELF_BASE);
-    put64(c, 96, total); put64(c, 104, total); put64(c, 112, 4096);
+    put64(c, 96, ro_end); put64(c, 104, ro_end); put64(c, 112, 4096);
+    # PT_LOAD for the global data, flags R+W (never executable); memory size covers the part that is not stored in the file
+    put32(c, 120, 1); put32(c, 124, 6); put64(c, 128, data_off); put64(c, 136, ELF_BASE + data_off); put64(c, 144, ELF_BASE + data_off);
+    put64(c, 152, rd(cx, Y_GINIT)); put64(c, 160, (rd(cx, Y_GSIZE) + 15) & -16); put64(c, 168, 4096);
     # PT_GNU_STACK, flags R+W
-    put32(c, 120, 0x6474E551); put32(c, 124, 6); put64(c, 128, 0); put64(c, 136, 0); put64(c, 144, 0);
-    put64(c, 152, 0); put64(c, 160, 0); put64(c, 168, 16);
+    put32(c, 176, 0x6474E551); put32(c, 180, 6); put64(c, 184, 0); put64(c, 192, 0); put64(c, 200, 0);
+    put64(c, 208, 0); put64(c, 216, 0); put64(c, 224, 16);
     $var: int64 fd <- $sys_open(rd(cx, C_OUT_PATH) as ptr, 0x241, 493);
     $if (fd < 0) { out_str(2, "compl: cannot create the output file\n"); wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1); $ret; }
     $var: int64 done <- 0;

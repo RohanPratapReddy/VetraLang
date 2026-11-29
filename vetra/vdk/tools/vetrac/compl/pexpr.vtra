@@ -23,6 +23,16 @@ $fn: accept_word(ptr cx, ptr lit) -> bool {
     $ret false;
 }
 $fn: at_word(ptr cx, ptr lit) -> bool { $ret rd(cx, L_KIND) == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), lit); }
+# the declaration word followed by ':' (as opposed to $fn used as a type)
+$fn: at_decl(ptr cx, ptr lit) -> bool {
+    $if (!at_word(cx, lit)) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool r <- tok_is_op(cx, op1(58));
+    lex_restore(cx, sv);
+    $ret r;
+}
 $fn: skip_semis(ptr cx) -> void { $while (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); } }
 
 # ---- operand stack for left operands ---------------------------------------------------------------

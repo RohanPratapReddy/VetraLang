@@ -9,11 +9,15 @@ $const: int64 Y_STR_BASE <- 1328;
 $const: int64 Y_STR_LEN <- 1336;
 $const: int64 Y_STR_CAP <- 1344;
 $const: int64 MAX_FNS <- 8192;
-$const: int64 MAX_CONSTS <- 8192;
+$const: int64 MAX_CONSTS <- 65536;
 $const: int64 MAX_LOCALS <- 4096;
 $const: int64 MAX_SLOTS <- 8192;
 $const: int64 FN_REC <- 200;
-$const: int64 CONST_REC <- 56;
+$const: int64 CONST_REC <- 64;
+$const: int64 Y_GSIZE <- 1704;
+$const: int64 Y_GINIT <- 1712;
+$const: int64 Y_GDATA <- 1720;
+$const: int64 G_CAP <- 268435456;
 $const: int64 LOC_REC <- 56;
 
 # function record: 0 name ptr, 8 name len, 16 return type, 24 parameter count, 32 state (1 declared, 2 defined), 40 code offset,
@@ -143,4 +147,23 @@ $fn: str_pool_add(ptr cx, ptr p, int64 n) -> int64 {
     store_u8(rd(cx, Y_STR_BASE) as ptr + at + n, 0);
     wr(cx, Y_STR_LEN, at + n + 1);
     $ret at;
+}
+
+# ---- global variables: a constant-table entry of kind 1 whose value is the offset in the data image -----------------------------------
+$fn: global_add(ptr cx, ptr name, int64 len, int64 ty, int64 bits, int64 has_init) -> void {
+    $var: int64 al <- ty_align_of(cx, ty);
+    $if (al < 1) { al <- 1; }
+    $var: int64 sz <- ty_size_of(cx, ty);
+    $var: int64 off <- (rd(cx, Y_GSIZE) + al - 1) & (0 - al);
+    $if (off + sz > G_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "global data"); $ret; }
+    $if (rd(cx, Y_GDATA) == 0) { wr(cx, Y_GDATA, perm_alloc(cx, G_CAP) as int64); }
+    wr(cx, Y_GSIZE, off + sz);
+    $if (has_init == 1) {
+        $var: ptr img <- rd(cx, Y_GDATA) as ptr;
+        $var: int64 i <- 0;
+        $while (i < sz && i < 8) { store_u8(img + off + i, ((bits >&s (i * 8)) & 255) as uint8); i <- i + 1; }
+        $if (off + sz > rd(cx, Y_GINIT)) { wr(cx, Y_GINIT, off + sz); }
+    }
+    $var: int64 ci <- const_add(cx, name, len, ty, off, 0);
+    wr(const_rec(cx, ci), 56, 1);
 }

@@ -128,6 +128,7 @@ $const: int64 TK_REF <- 4;
 $const: int64 TK_VAR <- 5;
 $const: int64 TK_TRAIT <- 6;
 $const: int64 TK_ALIAS <- 7;
+$const: int64 TK_FNPTR <- 8;
 $const: int64 Y_TYPES <- 1400;
 $const: int64 Y_NTYPES <- 1408;
 $const: int64 MAX_TYPES <- 16384;
@@ -216,6 +217,28 @@ $fn: ty_ref(ptr cx, int64 pointee, int64 is_mut) -> int64 {
     $var: int64 id <- ty_new(cx, TK_REF, 0 as ptr, 0);
     $var: ptr rr <- ty_rec(cx, id);
     wr(rr, 8, 8); wr(rr, 16, 8); wr(rr, 40, pointee); wr(rr, 48, is_mut);
+    $ret id;
+}
+# a function pointer type: [40] return type, [48] parameter count, [56] parameter types
+$fn: ty_is_fnptr(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_FNPTR; }
+$fn: ty_fnptr(ptr cx, int64 ret, int64 np, ptr params) -> int64 {
+    $var: int64 i <- T_USER;
+    $var: int64 n <- rd(cx, Y_NTYPES);
+    $while (i < n) {
+        $var: ptr r <- ty_rec(cx, i);
+        $if (rd(r, 0) == TK_FNPTR && rd(r, 40) == ret && rd(r, 48) == np) {
+            $var: int64 same <- 1;
+            $var: int64 k <- 0;
+            $while (k < np) { $if (rd(rd(r, 56) as ptr, k * 8) != rd(params, k * 8)) { same <- 0; } k <- k + 1; }
+            $if (same == 1) { $ret i; }
+        }
+        i <- i + 1;
+    }
+    $var: int64 id <- ty_new(cx, TK_FNPTR, "fn", 2);
+    $var: ptr rr <- ty_rec(cx, id);
+    $var: ptr keep <- perm_alloc(cx, 8 * 8);
+    mem_copy(keep, params, np * 8);
+    wr(rr, 8, 8); wr(rr, 16, 8); wr(rr, 40, ret); wr(rr, 48, np); wr(rr, 56, keep as int64); wr(rr, 72, 2);
     $ret id;
 }
 $fn: ty_array(ptr cx, int64 elem, int64 count) -> int64 {
