@@ -1,5 +1,9 @@
 # compl: expressions, part two: operators, calls, intrinsics, primaries. Same result-slot protocol as pexpr.vtra.
-$fn: is_cmp_op(int64 op) -> bool { $ret op >= VO_EQ && op <= VO_GE; }
+$const: int64 MS_LL <- 120;
+$const: int64 MS_GG <- 121;
+$const: int64 MS_LL3 <- 122;
+$const: int64 MS_GG3 <- 123;
+$fn: is_cmp_op(int64 op) -> bool { $ret (op >= VO_EQ && op <= VO_GE) || op >= MS_LL; }
 $fn: is_shift_op(int64 op) -> bool { $ret op >= VO_SHL && op <= VO_ROR; }
 
 # the result slots hold an integer (or an untyped literal): turn it into a pointer-sized offset for pointer arithmetic
@@ -47,6 +51,59 @@ $fn: ptr_arith(ptr cx, int64 op) -> void {
     p_set(cx, 1, T_PTR, d3);
 }
 
+# the multi-scale comparisons of the conventions: a << b is a < b / 10, a >> b is a > b * 10 (so b << a); <<< and >>> use 1000.
+# For integers a < ceil(b / K) is exact and cannot overflow. They are comparisons, not shifts (shifts are <&s and >&s).
+$fn: multi_scale(ptr cx, int64 op) -> void {
+    $var: int64 k <- 10;
+    $if (op == MS_LL3 || op == MS_GG3) { k <- 1000; }
+    $if (op == MS_GG || op == MS_GG3) { swap_lp(cx); }
+    $var: int64 lt <- rd(cx, P_L_T);
+    $var: int64 rt <- rd(cx, P_T);
+    $if (lt == T_ERR || rt == T_ERR) { p_err(cx); $ret; }
+    $var: int64 at <- rd(cx, V_SRCOFF);
+    $var: int64 isf <- 0;
+    $if (ty_is_float(lt) || ty_is_float(rt) || lt == T_FLIT || rt == T_FLIT) { isf <- 1; }
+    $var: int64 t <- T_I64;
+    $if (isf == 1) {
+        t <- T_F64;
+        $if ((lt == T_F32 || lt == T_FLIT || lt == T_ILIT) && (rt == T_F32 || rt == T_FLIT || rt == T_ILIT) && (lt == T_F32 || rt == T_F32)) { t <- T_F32; }
+    } $else $if (lt == T_ILIT && rt == T_ILIT) { t <- T_I64; }
+    $else $if (lt == T_ILIT) { t <- rt; }
+    $else $if (rt == T_ILIT) { t <- lt; }
+    $else $if (lt == rt) { t <- lt; }
+    $else $if (lossless(lt, rt)) { t <- rt; }
+    $else $if (lossless(rt, lt)) { t <- lt; }
+    $else { p_fail(cx, E_NARROWING, "operand types differ"); $ret; }
+    $if (!(ty_is_int(t) || ty_is_float(t))) { p_fail(cx, E_BAD_OPERAND, "the multi-scale comparisons need ordered numbers"); $ret; }
+    $if (!coerce(cx, t)) { $ret; }
+    swap_lp(cx);
+    $if (!coerce(cx, t)) { swap_lp(cx); $ret; }
+    swap_lp(cx);
+    $var: int64 bv <- mat(cx);
+    swap_lp(cx);
+    $var: int64 av <- mat(cx);
+    wr(cx, V_SRCOFF, at);
+    $var: int64 res <- 0;
+    $if (isf == 1) {
+        $var: int64 kb <- 0;
+        $if (t == T_F64) { kb <- 0x4024000000000000; $if (k == 1000) { kb <- 0x408F400000000000; } }
+        $else { kb <- 0x41200000; $if (k == 1000) { kb <- 0x447A0000; } }
+        $var: int64 kc <- vir_def(cx, VO_CONST | (t <&s 8), t, 0, 0, kb);
+        $var: int64 q <- vir_def(cx, VO_DIV | (t <&s 8), t, bv, kc, 0);
+        res <- vir_def(cx, VO_LT | (t <&s 8), T_BOOL, av, q, 0);
+    } $else {
+        $var: int64 kc2 <- vir_def(cx, VO_CONST | (t <&s 8), t, 0, 0, k);
+        $var: int64 q2 <- vir_def(cx, VO_DIV | (t <&s 8), t, bv, kc2, 0);
+        $var: int64 r2 <- vir_def(cx, VO_REM | (t <&s 8), t, bv, kc2, 0);
+        $var: int64 z <- vir_def(cx, VO_CONST | (t <&s 8), t, 0, 0, 0);
+        $var: int64 pos <- vir_def(cx, VO_GT | (t <&s 8), T_BOOL, r2, z, 0);
+        $var: int64 pi <- vir_def(cx, VO_CAST | (t <&s 8), t, pos, 0, T_BOOL);
+        $var: int64 ce <- vir_def(cx, VO_ADD | (t <&s 8), t, q2, pi, 0);
+        res <- vir_def(cx, VO_LT | (t <&s 8), T_BOOL, av, ce, 0);
+    }
+    p_set(cx, 1, T_BOOL, res);
+}
+
 # floating point: + - * / and the comparisons; operands of the narrower float type are widened, integer literals convert exactly
 $fn: float_combine(ptr cx, int64 op) -> void {
     $var: int64 lt <- rd(cx, P_L_T);
@@ -73,6 +130,7 @@ $fn: combine(ptr cx, int64 op) -> void {
     $var: int64 lt <- rd(cx, P_L_T);
     $var: int64 rt <- rd(cx, P_T);
     $if (lt == T_ERR || rt == T_ERR) { p_err(cx); $ret; }
+    $if (op >= MS_LL) { multi_scale(cx, op); $ret; }
     $if (lt == T_VOID || rt == T_VOID) { p_fail(cx, E_BAD_OPERAND, "a void value"); $ret; }
     $if ((op == VO_ADD || op == VO_SUB) && (lt == T_PTR || rt == T_PTR)) { ptr_arith(cx, op); $ret; }
     $if (ty_is_float(lt) || ty_is_float(rt) || lt == T_FLIT || rt == T_FLIT) { float_combine(cx, op); $ret; }
@@ -170,6 +228,10 @@ $fn: op_at(ptr cx, int64 level) -> int64 {
     $if (level == 5) {
         $if (v == op2(61, 61)) { $ret VO_EQ; }
         $if (v == op2(33, 61)) { $ret VO_NE; }
+        $if (v == op3(60, 60, 60)) { $ret MS_LL3; }
+        $if (v == op3(62, 62, 62)) { $ret MS_GG3; }
+        $if (v == op2(60, 60)) { $ret MS_LL; }
+        $if (v == op2(62, 62)) { $ret MS_GG; }
         $if (v == op1(60)) { $ret VO_LT; }
         $if (v == op2(60, 61)) { $ret VO_LE; }
         $if (v == op1(62)) { $ret VO_GT; }
@@ -732,10 +794,63 @@ $fn: skip_group_sq(ptr cx) -> void {
     }
 }
 
+# $if ( cond ) { value } $else { value } as an expression: both branches give the same type, the value travels through a hidden slot
+$fn: parse_if_expr(ptr cx, int64 want) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $if (!expect_op(cx, op1(40), "(")) { p_err(cx); $ret; }
+    parse_expr(cx);
+    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+    $if (rd(cx, P_T) == T_ERR || !coerce(cx, T_BOOL)) { skip_if_expr(cx); p_err(cx); $ret; }
+    $var: int64 c <- mat(cx);
+    $var: int64 lelse <- vir_new_label(cx);
+    $var: int64 lend <- vir_new_label(cx);
+    vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, c, 0, lelse);
+    $if (!expect_op(cx, op1(123), "{")) { p_err(cx); $ret; }
+    parse_expr_want(cx, want);
+    skip_semis(cx);
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR) { skip_if_expr(cx); p_err(cx); $ret; }
+    $if (want != 0 && want != T_ERR && !ty_is_aggr(cx, want)) { $if (!coerce(cx, want)) { skip_if_expr(cx); $ret; } t <- want; }
+    $else $if (t == T_ILIT) { $if (!coerce(cx, T_I64)) { skip_if_expr(cx); $ret; } t <- T_I64; }
+    $else $if (t == T_FLIT) { $if (!coerce(cx, T_F64)) { skip_if_expr(cx); $ret; } t <- T_F64; }
+    $else $if (t == T_SLIT) { $if (!coerce(cx, T_PTR)) { skip_if_expr(cx); $ret; } t <- T_PTR; }
+    $if (ty_is_aggr(cx, t) || t == T_VOID) { diag_emit(cx, E_UNSUPPORTED, at, "an if-expression of this type"); skip_if_expr(cx); p_err(cx); $ret; }
+    $var: int64 slot <- vir_new_slot(cx, ty_mach(cx, t));
+    $var: int64 v1 <- mat(cx);
+    vir_emit(cx, VO_STLOC | (ty_mach(cx, t) <&s 8), 0, v1, 0, slot);
+    $if (!expect_op(cx, op1(125), "}")) { p_err(cx); $ret; }
+    vir_emit(cx, VO_JMP | (0 <&s 8), 0, 0, 0, lend);
+    vir_emit(cx, VO_LABEL | (0 <&s 8), 0, 0, 0, lelse);
+    skip_semis(cx);
+    $if (!(rd(cx, L_KIND) == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$else"))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "$else"); p_err(cx); $ret; }
+    lex_next(cx);
+    $if (!expect_op(cx, op1(123), "{")) { p_err(cx); $ret; }
+    parse_expr_want(cx, t);
+    skip_semis(cx);
+    $if (rd(cx, P_T) == T_ERR) { skip_if_expr(cx); p_err(cx); $ret; }
+    $if (!coerce(cx, t)) { skip_if_expr(cx); $ret; }
+    $var: int64 v2 <- mat(cx);
+    vir_emit(cx, VO_STLOC | (ty_mach(cx, t) <&s 8), 0, v2, 0, slot);
+    $if (!expect_op(cx, op1(125), "}")) { p_err(cx); $ret; }
+    vir_emit(cx, VO_LABEL | (0 <&s 8), 0, 0, 0, lend);
+    p_set(cx, 1, t, vir_def(cx, VO_LDLOC | (ty_mach(cx, t) <&s 8), ty_mach(cx, t), 0, 0, slot));
+}
+$fn: skip_if_expr(ptr cx) -> void {
+    $var: int64 d <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(123))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(125))) { d <- d - 1; $if (d <= 0) { lex_next(cx); $break; } }
+        lex_next(cx);
+    }
+}
+
 $fn: parse_primary(ptr cx) -> void {
     $var: int64 k <- rd(cx, L_KIND);
     $var: int64 want <- rd(cx, P_WANT);
     wr(cx, P_WANT, 0);
+    $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$if")) { parse_if_expr(cx, want); $ret; }
     $if (k == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "void") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0) { lex_next(cx); p_set(cx, 0, T_VOID, 0); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(91)) { parse_array_lit(cx, want, rd(cx, L_START)); $ret; }
     $var: int64 at <- rd(cx, L_START);
@@ -1034,7 +1149,7 @@ $fn: construct_variant(ptr cx, int64 tid, ptr mp, int64 ml, int64 at) -> void {
         $var: int64 k <- 0;
         $if (!tok_is_op(cx, op1(41))) {
             $loop {
-                parse_expr(cx);
+                $if (k < npf) { parse_expr_want(cx, rd(pf, k * 48 + 16)); } $else { parse_expr(cx); }
                 $if (k >= npf) { diag_emit(cx, E_ARG_COUNT, at, "too many values for this variant"); }
                 $else $if (rd(cx, P_T) != T_ERR) {
                     $var: int64 ft <- rd(pf, k * 48 + 16);
