@@ -445,7 +445,7 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
     $if (!expect_op(cx, op1(40), "(")) { $ret 0 - 1; }
     $if (!tok_is_op(cx, op1(41))) {
         $loop {
-            parse_expr(cx);
+            $if (i < n) { parse_expr_want(cx, rd(types, i * 8)); } $else { parse_expr(cx); }
             $if (i < n) {
                 $if (coerce(cx, rd(types, i * 8))) {
                     $if (ty_is_aggr(cx, rd(types, i * 8)) && rd(cx, P_T) != T_ERR) { wr(out, i * 8, agg_copy(cx)); } $else { wr(out, i * 8, mat(cx)); }
@@ -570,8 +570,73 @@ $fn: sfx_type(ptr cx, int64 sfx) -> int64 {
     $ret T_ERR;
 }
 
+# an expression whose first primary is told the type it is wanted as (array literals need it)
+$fn: parse_expr_want(ptr cx, int64 want) -> void {
+    wr(cx, P_WANT, want);
+    parse_expr(cx);
+    wr(cx, P_WANT, 0);
+}
+
+# [a, b, ...] for a wanted array type, [] for a wanted $list
+$fn: parse_array_lit(ptr cx, int64 w, int64 at) -> void {
+    lex_next(cx);
+    $if (w < T_USER) { skip_group_sq(cx); p_fail(cx, E_TYPE_MISMATCH, "a list literal needs a known array or list type"); $ret; }
+    $var: ptr rec <- ty_rec(cx, w);
+    $if (rd(rec, 0) == TK_ARRAY) {
+        $var: int64 et <- rd(rec, 40);
+        $var: int64 cnt <- rd(rec, 48);
+        $var: int64 esz <- ty_size_of(cx, et);
+        $var: int64 addr <- new_region_addr(cx, w);
+        vir_emit(cx, VO_MEMZERO, 0, addr, 0, ty_size_of(cx, w));
+        $var: int64 i <- 0;
+        $if (!tok_is_op(cx, op1(93))) {
+            $loop {
+                parse_expr_want(cx, et);
+                $if (rd(cx, P_T) != T_ERR && coerce(cx, et)) {
+                    $if (i < cnt) {
+                        $var: int64 dst <- ptr_plus(cx, addr, i * esz);
+                        $if (ty_is_aggr(cx, et)) { vir_emit(cx, VO_MEMCPY, 0, dst, mat(cx), esz); }
+                        $else { $var: int64 vv <- mat(cx); vir_emit(cx, VO_STORE | (ty_mach(cx, et) <&s 8), 0, dst, vv, 0); }
+                    }
+                }
+                i <- i + 1;
+                $if (!accept_op(cx, op1(44))) { $break; }
+                $if (tok_is_op(cx, op1(93))) { $break; }
+            }
+        }
+        expect_op(cx, op1(93), "]");
+        $if (i != cnt) { diag_emit(cx, E_ARG_COUNT, at, "the literal has a different number of elements than the array"); p_err(cx); $ret; }
+        p_set(cx, 2, w, addr);
+        $ret;
+    }
+    $if (rd(rec, 96) == 2 && rd(rec, 104) >= T_USER && name_is(rd(ty_rec(cx, rd(rec, 104)), 24) as ptr, rd(ty_rec(cx, rd(rec, 104)), 32), "$list")) {
+        $if (!tok_is_op(cx, op1(93))) { skip_group_sq(cx); p_fail(cx, E_UNSUPPORTED, "a list literal with elements"); $ret; }
+        lex_next(cx);
+        $var: int64 la <- new_region_addr(cx, w);
+        vir_emit(cx, VO_MEMZERO, 0, la, 0, ty_size_of(cx, w));
+        p_set(cx, 2, w, la);
+        $ret;
+    }
+    skip_group_sq(cx);
+    p_fail(cx, E_TYPE_MISMATCH, "a list literal needs an array or list type");
+}
+
+# skips to the matching ] (the opening one is already consumed)
+$fn: skip_group_sq(ptr cx) -> void {
+    $var: int64 d <- 1;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(91))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(93))) { d <- d - 1; $if (d == 0) { lex_next(cx); $break; } }
+        lex_next(cx);
+    }
+}
+
 $fn: parse_primary(ptr cx) -> void {
     $var: int64 k <- rd(cx, L_KIND);
+    $var: int64 want <- rd(cx, P_WANT);
+    wr(cx, P_WANT, 0);
+    $if (k == K_OP && rd(cx, L_VAL) == op1(91)) { parse_array_lit(cx, want, rd(cx, L_START)); $ret; }
     $var: int64 at <- rd(cx, L_START);
     wr(cx, V_SRCOFF, at);
     $if (k == K_INT) {
@@ -783,7 +848,7 @@ $fn: parse_struct_lit(ptr cx, int64 tid, int64 at) -> void {
         lex_next(cx);
         $var: int64 fi <- ty_field_find(cx, tid, np, nl);
         expect_op(cx, op1(58), ":");
-        parse_expr(cx);
+        $if (fi >= 0) { parse_expr_want(cx, rd((rd(ty_rec(cx, tid), 40) + fi * 48) as ptr, 16)); } $else { parse_expr(cx); }
         $if (fi < 0) { diag_emit(cx, E_UNKNOWN_FIELD, fat, 0); }
         $else $if (rd(cx, P_T) != T_ERR) {
             $var: ptr fr <- (rd(ty_rec(cx, tid), 40) + fi * 48) as ptr;
