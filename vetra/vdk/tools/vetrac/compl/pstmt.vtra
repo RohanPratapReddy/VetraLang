@@ -176,6 +176,8 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $var: int64 val <- 0;
     $var: int64 region <- 0 - 1;
     $var: int64 raddr <- 0;
+    $var: int64 decl_bslot <- 0 - 1;
+    $var: int64 decl_bmut <- 0;
     $if (ty != T_ERR && ty_is_aggr(cx, ty) && ty_need(cx, ty, at)) {
         $var: int64 nsl <- (ty_size_of(cx, ty) + 7) / 8;
         $if (nsl < 1) { nsl <- 1; }
@@ -191,6 +193,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
         }
     } $else $if (accept_op(cx, op2(60, 45))) {
         parse_expr_want(cx, ty);
+        decl_bslot <- rd(cx, P_BSLOT) - 1; decl_bmut <- rd(cx, P_BMUT);
         $if (ty != T_ERR && rd(cx, P_T) != T_ERR && coerce(cx, ty)) { val <- mat(cx); }
     } $else {
         $if (is_const == 1) { diag_emit(cx, E_EXPECTED, at, "an initial value for a constant"); }
@@ -208,6 +211,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $else {
         wr(loc_rec(cx, li), 24, slot);
         $if (val != 0 && ty != T_ERR && region < 0) { vir_emit(cx, VO_STLOC | ((ty) <&s 8), 0, val, 0, slot); }
+        $if (decl_bslot >= 0 && ty != T_ERR && ty_is_ref(cx, ty)) { bor_add(cx, slot, decl_bslot, decl_bmut); }
     }
     end_stmt(cx);
 }
@@ -219,8 +223,12 @@ $fn: stmt_assign(ptr cx, ptr np, int64 nl, int64 at) -> void {
     $if (li < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, 0); parse_expr(cx); end_stmt(cx); $ret; }
     $var: ptr lr <- loc_rec(cx, li);
     $if (rd(lr, 32) == 1) { diag_emit(cx, E_CONST_ASSIGN, at, 0); }
+    $if (bor_conflict(cx, rd(lr, 24), 1)) { diag_emit(cx, E_BORROW, at, "assignment to a borrowed variable"); }
     parse_expr(cx);
+    $var: int64 asg_bslot <- rd(cx, P_BSLOT) - 1;
+    $var: int64 asg_bmut <- rd(cx, P_BMUT);
     $var: int64 ty <- rd(lr, 16);
+    $if (asg_bslot >= 0 && ty_is_ref(cx, ty)) { bor_add(cx, rd(lr, 24), asg_bslot, asg_bmut); }
     $if (ty != T_ERR && rd(cx, P_T) != T_ERR && coerce(cx, ty)) {
         $if (ty_is_aggr(cx, ty)) {
             $var: int64 srcp <- mat(cx);
@@ -659,6 +667,7 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
     $var: int64 keep_loops <- rd(cx, P_LOOPD);
     wr(cx, P_FN, fi); wr(cx, P_RETTY, rd(fr, 16)); wr(cx, P_DEPTH, 0); wr(cx, P_LOOPD, 0); wr(cx, P_REACH, 1);
     wr(cx, Y_LOC_COUNT, rd(cx, Y_LOC_BASE)); wr(cx, P_OPSP, 0);
+    wr(cx, P_NBORROW, 0); wr(cx, P_BORROWS, arena_alloc(cx, 256 * 24) as int64);
     $if (kind == 1) { wr(cx, P_OPSP, keep_ops); wr(cx, P_LOOPD, keep_loops); }
     $var: ptr types <- rd(cx, P_PTYPES) as ptr;
     $var: ptr names <- rd(cx, P_PNAMES) as ptr;

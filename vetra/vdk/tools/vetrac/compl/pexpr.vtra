@@ -2,7 +2,7 @@
 # expression is left in the result slots: kind (0 constant, 1 register), type, value (the constant or the temporary), and a flag for
 # an integer literal above the int64 range.
 
-$fn: p_set(ptr cx, int64 k, int64 t, int64 v) -> void { wr(cx, P_K, k); wr(cx, P_T, t); wr(cx, P_V, v); wr(cx, P_BIG, 0); wr(cx, P_LKIND, 0); }
+$fn: p_set(ptr cx, int64 k, int64 t, int64 v) -> void { wr(cx, P_K, k); wr(cx, P_T, t); wr(cx, P_V, v); wr(cx, P_BIG, 0); wr(cx, P_LKIND, 0); wr(cx, P_LOCSLOT, 0); wr(cx, P_BSLOT, 0); }
 $fn: p_const(ptr cx, int64 t, int64 v) -> void { p_set(cx, 0, t, v); }
 $fn: p_err(ptr cx) -> void { p_set(cx, 0, T_ERR, 0); }
 $fn: p_off(ptr cx) -> int64 { $ret rd(cx, L_START); }
@@ -304,3 +304,34 @@ $fn: fold(ptr cx, int64 op, int64 t) -> void {
     $if (t == T_ILIT) { p_set(cx, 0, T_ILIT, r); } $else { p_const(cx, t, ty_normalize(t, r)); }
 }
 $fn: ty_mask(int64 bits) -> int64 { $if (bits >= 64) { $ret -1; } $ret (1 <&s bits) - 1; }
+
+# ---- borrows of named local variables (lexical): a reference variable holds its borrow while it is in scope ---------------------------------
+# entry (24 bytes): reference variable slot, borrowed variable slot, 1 when the borrow is mutable
+$fn: bor_live(ptr cx, int64 refslot) -> bool {
+    $var: int64 i <- rd(cx, Y_LOC_COUNT) - 1;
+    $while (i >= rd(cx, Y_LOC_BASE)) { $if (rd(loc_rec(cx, i), 24) == refslot) { $ret true; } i <- i - 1; }
+    $ret false;
+}
+# 0 when nothing conflicts; mut 1 means the new use writes or borrows mutably, 0 means it only reads or borrows shared
+$fn: bor_conflict(ptr cx, int64 slot, int64 mut) -> bool {
+    $var: ptr b <- rd(cx, P_BORROWS) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(cx, P_NBORROW)) {
+        $if (rd(b, i * 24 + 8) == slot && (mut == 1 || rd(b, i * 24 + 16) == 1) && bor_live(cx, rd(b, i * 24))) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: bor_add(ptr cx, int64 refslot, int64 slot, int64 mut) -> void {
+    $if (rd(cx, P_BORROWS) == 0) { $ret; }
+    $var: ptr b <- rd(cx, P_BORROWS) as ptr;
+    $var: int64 n <- rd(cx, P_NBORROW);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (rd(b, i * 24) == refslot) { wr(b, i * 24 + 8, slot); wr(b, i * 24 + 16, mut); $ret; }
+        i <- i + 1;
+    }
+    $if (n >= 256) { $ret; }
+    wr(b, n * 24, refslot); wr(b, n * 24 + 8, slot); wr(b, n * 24 + 16, mut);
+    wr(cx, P_NBORROW, n + 1);
+}

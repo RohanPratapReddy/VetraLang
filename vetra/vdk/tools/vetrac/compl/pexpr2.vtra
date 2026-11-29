@@ -388,7 +388,10 @@ $fn: parse_unary(ptr cx) -> void {
         $else $if (rd(cx, P_LKIND) == 1) { addr <- rd(cx, P_LADDR); }
         $else $if (rd(cx, P_LKIND) == 2) { addr <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, 1, rd(cx, P_LADDR)); }
         $else { p_fail(cx, E_NOT_LVALUE, "cannot take the address of this value"); $ret; }
+        $var: int64 bslot <- rd(cx, P_LOCSLOT) - 1;
+        $if (bslot >= 0 && bor_conflict(cx, bslot, m)) { diag_emit(cx, E_BORROW, at, "the variable is already borrowed"); }
         p_set(cx, 1, ty_ref(cx, t0, m), addr);
+        $if (bslot >= 0) { wr(cx, P_BSLOT, bslot + 1); wr(cx, P_BMUT, m); }
         $ret;
     }
     $if (tok_is_op(cx, op1(42))) {
@@ -1074,14 +1077,16 @@ $fn: parse_primary(ptr cx) -> void {
             $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a variable is not a constant"); $ret; }
             $var: ptr lr <- loc_rec(cx, li);
             $var: int64 lty <- rd(lr, 16);
+            $if (bor_conflict(cx, rd(lr, 24), 0)) { diag_emit(cx, E_BORROW, at, "the variable is borrowed mutably"); }
             $if (ty_is_aggr(cx, lty)) {
                 $var: int64 nsl <- (ty_size_of(cx, lty) + 7) / 8;
                 $if (nsl < 1) { nsl <- 1; }
                 p_set(cx, 2, lty, vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, rd(lr, 24)));
+                wr(cx, P_LOCSLOT, rd(lr, 24) + 1);
                 $ret;
             }
             p_set(cx, 1, lty, vir_def(cx, VO_LDLOC | (lty <&s 8), lty, 0, 0, rd(lr, 24)));
-            wr(cx, P_LKIND, 2); wr(cx, P_LADDR, rd(lr, 24));
+            wr(cx, P_LKIND, 2); wr(cx, P_LADDR, rd(lr, 24)); wr(cx, P_LOCSLOT, rd(lr, 24) + 1);
             $ret;
         }
         $var: int64 ci <- const_find(cx, np, nl);
