@@ -490,11 +490,12 @@ $fn: stmt_store(ptr cx) -> void {
 $fn: parse_signature(ptr cx, int64 register) -> int64 {
     $var: ptr np <- 0 as ptr;
     $var: int64 nl <- 0;
-    $if (rd(cx, L_KIND) == K_STR) { np <- perm_copy(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX)); nl <- rd(cx, L_SFX); }
+    $if (rd(cx, P_LAMBDA) == 1) { np <- "$lambda" as ptr; nl <- 7; }
+    $else $if (rd(cx, L_KIND) == K_STR) { np <- perm_copy(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX)); nl <- rd(cx, L_SFX); }
     $else $if (rd(cx, L_KIND) == K_IDENT) { np <- tok_ptr(cx); nl <- tok_len(cx); }
     $else { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a function name"); $ret 0 - 1; }
     $var: int64 at <- rd(cx, L_START);
-    lex_next(cx);
+    $if (rd(cx, P_LAMBDA) == 0) { lex_next(cx); }
     $var: int64 impl_t <- rd(cx, P_IMPL);
     $var: int64 forced <- rd(cx, P_FORCEFN);
     $var: int64 fill <- rd(cx, P_FILL);
@@ -644,13 +645,21 @@ $fn: parse_function(ptr cx) -> void {
     $var: int64 fi <- parse_signature(cx, 0);
     $if (fi == 0 - 2) { skip_semis(cx); $if (tok_is_op(cx, op1(123))) { skip_body(cx); } $ret; }
     $if (fi < 0) { sync_stmt(cx); $ret; }
+    function_rest(cx, fi, err0, 0);
+}
+
+# the parameters and the body of function fi; kind 1 is a lambda nested in another function (its parameters were just read)
+$fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
     $var: ptr fr <- fn_rec(cx, fi);
     $var: int64 np <- rd(cx, P_NPARAM);
     $if (rd(fr, 32) == 2) { diag_emit(cx, E_DUPLICATE, rd(fr, 104), "function"); }
     wr(fr, 32, 2);
     $var: int64 mark <- vir_begin(cx, fi);
+    $var: int64 keep_ops <- rd(cx, P_OPSP);
+    $var: int64 keep_loops <- rd(cx, P_LOOPD);
     wr(cx, P_FN, fi); wr(cx, P_RETTY, rd(fr, 16)); wr(cx, P_DEPTH, 0); wr(cx, P_LOOPD, 0); wr(cx, P_REACH, 1);
-    wr(cx, Y_LOC_COUNT, 0); wr(cx, P_OPSP, 0);
+    wr(cx, Y_LOC_COUNT, rd(cx, Y_LOC_BASE)); wr(cx, P_OPSP, 0);
+    $if (kind == 1) { wr(cx, P_OPSP, keep_ops); wr(cx, P_LOOPD, keep_loops); }
     $var: ptr types <- rd(cx, P_PTYPES) as ptr;
     $var: ptr names <- rd(cx, P_PNAMES) as ptr;
     $var: int64 k <- 0;
@@ -678,9 +687,9 @@ $fn: parse_function(ptr cx) -> void {
         $if (li >= 0) { wr(loc_rec(cx, li), 24, pslot); }
         k <- k + 1;
     }
-    skip_semis(cx);
+    $if (kind == 0) { skip_semis(cx); }
     $var: int64 body_at <- rd(cx, L_START);
-    parse_block(cx);
+    $if (kind == 1) { lambda_body(cx, fi); } $else { parse_block(cx); }
     $var: int64 end_at <- rd(cx, V_SRCOFF);
     wr(cx, V_SRCOFF, body_at);
     $if (rd(cx, P_REACH) == 0) { vir_emit(cx, VO_TRAP, 0, 0, 0, TRAP_UNREACHABLE); }
@@ -695,6 +704,72 @@ $fn: parse_function(ptr cx) -> void {
         $if (vir_verify(cx, fi) == 0) { vbf_add_function(cx, fi); }
     }
     vir_end(cx, mark);
+}
+
+# the body of a lambda after its ':' : a braced block, a lone expression (its value is returned) or the statements of one line
+$fn: lambda_body(ptr cx, int64 fi) -> void {
+    $var: int64 rty <- rd(fn_rec(cx, fi), 16);
+    $if (tok_is_op(cx, op1(123))) { parse_block(cx); $ret; }
+    $if (rd(cx, L_KIND) == K_DOLLAR) {
+        $loop {
+            parse_stmt(cx);
+            $if (rd(cx, P_REACH) == 0 || rd(cx, L_KIND) == K_EOF || rd(cx, L_NL) == 1 || tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(125))) { $break; }
+        }
+        $ret;
+    }
+    parse_expr_want(cx, rty);
+    $if (rd(cx, P_T) == T_ERR) { $ret; }
+    $if (rty == T_VOID) { rty <- T_VOID; vir_emit(cx, VO_RET | (0 <&s 8), 0, 0, 0, 0); wr(cx, P_REACH, 0); $ret; }
+    $if (coerce(cx, rty)) {
+        $if (ty_is_aggr(cx, rty)) {
+            $var: int64 sret <- rd(fn_rec(cx, fi), 112);
+            $if (sret == 1) {
+                $var: int64 dp <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, 0);
+                vir_emit(cx, VO_MEMCPY, 0, dp, mat(cx), ty_size_of(cx, rty));
+                vir_emit(cx, VO_RET | (T_PTR <&s 8), 0, dp, 0, 0);
+            }
+        } $else { vir_emit(cx, VO_RET | (ty_mach(cx, rty) <&s 8), 0, mat(cx), 0, 0); }
+        wr(cx, P_REACH, 0);
+    }
+}
+
+# $lambda [{name}] [(params)] [-> Type] : body  -- a function without captures, compiled right here; the value is its address.
+$fn: parse_lambda(ptr cx, int64 want) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $if (tok_is_op(cx, op1(123))) {
+        lex_next(cx);
+        $if (rd(cx, L_KIND) == K_IDENT) { lex_next(cx); }
+        $if (!expect_op(cx, op1(125), "}")) { p_err(cx); $ret; }
+    }
+    $if (!tok_is_op(cx, op1(40))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "("); p_err(cx); $ret; }
+    $var: int64 fi <- fn_add(cx, "$lambda", 7, at);
+    wr(fn_rec(cx, fi), 128, rd(cx, P_MOD));
+    # everything that describes the function being compiled is saved and restored around the lambda
+    $var: ptr save1 <- arena_alloc(cx, 1300 - 768);
+    $var: ptr save2 <- arena_alloc(cx, 1920 - 1792);
+    mem_copy(save1, cx + 768, 1300 - 768);
+    mem_copy(save2, cx + 1792, 1920 - 1792);
+    $var: int64 s_base <- rd(cx, Y_LOC_BASE);
+    $var: int64 s_cnt <- rd(cx, Y_LOC_COUNT);
+    $var: int64 s_fill <- rd(cx, P_FILL);
+    $var: int64 s_force <- rd(cx, P_FORCEFN);
+    $var: int64 s_mtd <- rd(cx, P_MTD);
+    $var: int64 s_impl <- rd(cx, P_IMPL);
+    $var: int64 err0 <- rd(cx, C_ERRORS);
+    wr(cx, Y_LOC_BASE, s_cnt);
+    wr(cx, P_MTD, 0); wr(cx, P_IMPL, 0 - 1); wr(cx, P_FORCEFN, fi); wr(cx, P_FILL, 1); wr(cx, P_LAMBDA, 1);
+    $var: int64 sig <- parse_signature(cx, 0);
+    wr(cx, P_LAMBDA, 0); wr(cx, P_FILL, 0);
+    $var: int64 ok <- 1;
+    $if (sig < 0) { ok <- 0; }
+    $if (ok == 1 && !expect_op(cx, op1(58), ":")) { ok <- 0; }
+    $if (ok == 1) { function_rest(cx, fi, err0, 1); }
+    mem_copy(cx + 768, save1, 1300 - 768);
+    mem_copy(cx + 1792, save2, 1920 - 1792);
+    wr(cx, Y_LOC_BASE, s_base); wr(cx, Y_LOC_COUNT, s_cnt); wr(cx, P_FILL, s_fill); wr(cx, P_FORCEFN, s_force); wr(cx, P_MTD, s_mtd); wr(cx, P_IMPL, s_impl);
+    $if (ok == 0) { p_err(cx); $ret; }
+    fn_address(cx, fi);
 }
 
 $fn: parse_top_const(ptr cx) -> void {
