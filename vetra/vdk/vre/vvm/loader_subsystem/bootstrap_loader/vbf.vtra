@@ -1,0 +1,294 @@
+# --- Front decoders: VBF (both generations) and DCVBF into the machine's records ---
+# The machine runs one internal form: records of (operation, a, b). The first-stage bytecode is that form; these decoders translate the
+# word streams of the later stages into it, so the verifier, interpreter and compiler never see a container format.
+# Internal operations beyond the first-stage set (36..50):
+#  36 compare-and-jump-if-different (label a): pops the left value, jumps when it differs from the accumulator
+#  37 cast (a = width | signed << 8)   38 load 32 bits (zero extended)   39 store 32 bits (pops the address)
+#  40 pop-swap: rcx = accumulator, accumulator = popped value      42 binary operation on the accumulator and rcx (a = op, b = width | signed << 8)
+#  43 add immediate (a)               44..49 list new, push, pop, length, get, set      50 drop one value
+# Slots: 216 records written, 224 record buffer, 232 counting pass flag, 240 function id table, 248 pool write position, 256 pool buffer,
+#        264 label map (epoch, local id pairs), 272 label epoch, 280 next local label id, 288 function-id name table size.
+$fn: sx32(int64 v) -> int64 {
+    $var: int64 u <- v & 4294967295;
+    $if (u >= 2147483648) { $ret u - 4294967296; }
+    $ret u;
+}
+
+$fn: put_rec(ptr st, int64 op, int64 a, int64 b) -> int64 {
+    $var: int64 n <- sg(st, 216);
+    $if (sg(st, 232) == 0) {
+        $var: ptr r <- sg(st, 224) + n * 24;
+        store_i64(r, op);
+        store_i64(r + 8, a);
+        store_i64(r + 16, b);
+    }
+    ss(st, 216, n + 1);
+    $ret n;
+}
+
+$fn: set_rec_b(ptr st, int64 idx, int64 b) -> void {
+    $if (sg(st, 232) == 0) { store_i64(sg(st, 224) + idx * 24 + 16, b); }
+}
+
+$fn: bad_stream(ptr st, ptr why) -> void { reject(st, why); }
+
+$fn: finish_decode(ptr st, ptr pool, int64 plen, ptr ro, int64 rlen) -> void {
+    ss(st, 0, sg(st, 224));
+    ss(st, 8, sg(st, 216));
+    ss(st, 16, pool);
+    ss(st, 24, plen);
+    ss(st, 32, ro);
+    ss(st, 40, rlen);
+}
+
+# ---- first generation: the operation words mirror the first-stage records ----
+$fn: decode_first_pass(ptr st, ptr words, int64 wc, ptr consts, int64 cc) -> void {
+    ss(st, 216, 0);
+    $var: int64 i <- 0;
+    $while (i < wc) {
+        $var: int64 w <- load_i64(words + i * 8);
+        $var: int64 sub <- (w >&s 32) & 16777215;
+        $if (((w >&s 56) & 255) != 32 || (sub >&s 8) != 2) { i <- i + 1; $continue; }
+        $var: int64 op <- sub & 255;
+        $var: int64 a <- sx32(w & 4294967295);
+        $var: int64 b <- 0;
+        $if (op == 13 || op == 30 || op == 31) {
+            i <- i + 1;
+            $if (i >= wc) { bad_stream(st, "operation word without its second word"); }
+            b <- sx32(load_i64(words + i * 8) & 4294967295);
+        }
+        $var: int64 mapped <- op;
+        $if (op == 1) {
+            $if (a < 0 || a >= cc) { bad_stream(st, "constant index outside the pool"); }
+            a <- load_i64(consts + a * 8);
+        }
+        $if (op == 33) { mapped <- 0; }
+        $else $if (op == 34) { mapped <- 36; }
+        $else $if (op == 35) { mapped <- 37; }
+        $else $if (op == 36) { mapped <- 38; }
+        $else $if (op == 37) { mapped <- 39; }
+        $else $if (op == 38) { mapped <- 33; }
+        $else $if (op == 39) { mapped <- 34; }
+        $else $if (op == 40) { mapped <- 35; }
+        $else $if (op < 1 || op > 32) { bad_stream(st, "unknown stream operation"); }
+        put_rec(st, mapped, a, b);
+        i <- i + 1;
+    }
+}
+
+$fn: decode_first(ptr st, ptr buf, int64 total) -> void {
+    $var: int64 wc <- load_i64(buf + 8);
+    $var: int64 sc <- load_i64(buf + 16);
+    $var: int64 cc <- load_i64(buf + 24);
+    $var: int64 rs <- load_i64(buf + 32);
+    $var: int64 np <- load_i64(buf + 40);
+    $if (wc < 1 || wc > 100000000 || sc < 0 || cc < 0 || rs < 0 || np < 0) { reject(st, "bad stream counts"); }
+    $if (64 + wc * 8 + sc * 24 + cc * 8 + rs + np > total) { reject(st, "stream size mismatch"); }
+    $var: ptr words <- buf + 64;
+    $var: ptr consts <- words + wc * 8 + sc * 24;
+    $var: ptr ro <- consts + cc * 8;
+    $var: ptr pool <- ro + rs;
+    ss(st, 232, 1);
+    decode_first_pass(st, words, wc, consts, cc);
+    $var: int64 n <- sg(st, 216);
+    ss(st, 224, map_region(n * 24 + 4096));
+    $if (sg(st, 224) == 0) { err_str("[ERR_VVM_LOAD] cannot allocate the record buffer\n"); $sys_exit(67); }
+    ss(st, 232, 0);
+    decode_first_pass(st, words, wc, consts, cc);
+    $if (np > 0 && load_u8(pool + np - 1) != 0) { reject(st, "name pool not terminated"); }
+    finish_decode(st, pool, np, ro, rs);
+}
+
+# ---- second generation: slots, function ids, global labels, list operations ----
+# Function names are made up: the entry function is "main", every other one "fn_<id>"; the pool is built as names are first seen.
+$fn: pool_uid(ptr st, int64 uid) -> int64 {
+    $if (uid < 0 || uid >= 65536) { bad_stream(st, "function id out of range"); }
+    $var: ptr tab <- sg(st, 240);
+    $var: int64 off <- load_i64(tab + uid * 8);
+    $if (off >= 0) { $ret off; }
+    $var: int64 pos <- sg(st, 248);
+    $var: ptr dst <- sg(st, 256) + pos;
+    $var: int64 k <- 0;
+    $if (uid == sg(st, 288)) {
+        store_u8(dst, 109); store_u8(dst + 1, 97); store_u8(dst + 2, 105); store_u8(dst + 3, 110); store_u8(dst + 4, 0);
+        k <- 5;
+    } $else {
+        store_u8(dst, 102); store_u8(dst + 1, 110); store_u8(dst + 2, 95);
+        $var: int64 v <- uid;
+        $var: int64 digits <- 1;
+        $var: int64 t <- uid;
+        $while (t >= 10) { t <- t // 10; digits <- digits + 1; }
+        $var: int64 d <- digits;
+        $while (d > 0) {
+            d <- d - 1;
+            store_u8(dst + 3 + d, 48 + v % 10);
+            v <- v // 10;
+        }
+        store_u8(dst + 3 + digits, 0);
+        k <- 3 + digits + 1;
+    }
+    ss(st, 248, pos + k);
+    store_i64(tab + uid * 8, pos);
+    $ret pos;
+}
+
+# Local label number for a global label id inside the current function.
+$fn: local_label(ptr st, int64 gid) -> int64 {
+    $if (gid < 0 || gid > 16777215) { bad_stream(st, "label id out of range"); }
+    $var: ptr e <- sg(st, 264) + gid * 16;
+    $if (load_i64(e) == sg(st, 272)) { $ret load_i64(e + 8); }
+    $var: int64 id <- sg(st, 280);
+    ss(st, 280, id + 1);
+    store_i64(e, sg(st, 272));
+    store_i64(e + 8, id);
+    $ret id;
+}
+
+$fn: slot_off(ptr st, int64 slot) -> int64 {
+    $if (slot < 0 || slot > 1000000) { bad_stream(st, "local slot out of range"); }
+    $ret 0 - (slot + 1) * 8;
+}
+
+$fn: decode_second_pass(ptr st, ptr words, int64 wc, ptr consts, int64 cc) -> void {
+    ss(st, 216, 0);
+    ss(st, 248, 0);
+    $var: int64 u <- 0;
+    $while (u < 65536) { store_i64(sg(st, 240) + u * 8, -1); u <- u + 1; }
+    put_rec(st, 0, 0, 0);
+    $var: int64 i <- 0;
+    $var: int64 in_fn <- 0;
+    $var: int64 depth <- 0;
+    $var: int64 max_slot <- 0;
+    $var: int64 fn_rec <- 0;
+    $while (i < wc) {
+        $var: int64 w <- load_i64(words + i * 8);
+        $var: int64 msb <- (w >&s 56) & 255;
+        $var: int64 sub <- (w >&s 32) & 16777215;
+        $var: int64 pay <- w & 4294967295;
+        $if (msb == 129) { i <- i + 1; $continue; }
+        $if (msb == 132) {
+            $var: int64 ckind <- (sub >&s 20) & 15;
+            $if (ckind == 3 || ckind == 4) {
+                $if (in_fn == 1) { bad_stream(st, "function inside a function"); }
+                fn_rec <- put_rec(st, 30, pool_uid(st, pay), 0);
+                in_fn <- 1;
+                depth <- 0;
+                max_slot <- 0;
+                ss(st, 272, sg(st, 272) + 1);
+                ss(st, 280, 0);
+            }
+            i <- i + 1;
+            $continue;
+        }
+        $if (pay == 4294967294) {
+            $if (in_fn == 1) { depth <- depth + 1; }
+            i <- i + 1;
+            $continue;
+        }
+        $if (pay == 4294967295) {
+            $if (in_fn == 1) {
+                depth <- depth - 1;
+                $if (depth == 0) {
+                    put_rec(st, 32, 0, 0);
+                    set_rec_b(st, fn_rec, ((max_slot + 2) * 8 + 15) & (0 - 16));
+                    in_fn <- 0;
+                }
+            }
+            i <- i + 1;
+            $continue;
+        }
+        $if (msb != 32 || ((sub >&s 8) & 65535) != 2) { i <- i + 1; $continue; }
+        $var: int64 vop <- sub & 255;
+        $if (in_fn == 0) { bad_stream(st, "operation outside a function"); }
+        $if (vop == 1) {
+            $var: int64 ai <- 0;
+            $while (ai < pay) {
+                put_rec(st, 31, 0 - (ai + 1) * 8, ai);
+                $if (ai + 1 > max_slot) { max_slot <- ai + 1; }
+                ai <- ai + 1;
+            }
+        } $else $if (vop == 2) {
+            $if (pay >= cc) { bad_stream(st, "constant index outside the pool"); }
+            put_rec(st, 1, load_i64(consts + pay * 8), 0);
+        } $else $if (vop == 3) { put_rec(st, 2, pay, 0);
+        } $else $if (vop == 4 || vop == 5 || vop == 6) {
+            $if (pay + 1 > max_slot) { max_slot <- pay + 1; }
+            $var: int64 mo <- 4;
+            $if (vop == 5) { mo <- 21; }
+            $if (vop == 6) { mo <- 5; }
+            put_rec(st, mo, slot_off(st, pay), 0);
+        } $else $if (vop == 7) { put_rec(st, 7, 0, 0);
+        } $else $if (vop == 9) { put_rec(st, 50, 0, 0);
+        } $else $if (vop == 10) { put_rec(st, 40, 0, 0);
+        } $else $if (vop == 11) {
+            $if (pay == 45) { put_rec(st, 10, 0, 0); }
+            $else $if (pay == 126) { put_rec(st, 11, 0, 0); }
+            $else { put_rec(st, 12, 0, 0); }
+        } $else $if (vop == 12) {
+            put_rec(st, 42, pay & 255, ((pay >&s 8) & 255) | (((pay >&s 16) & 1) <&s 8));
+        } $else $if (vop == 13) {
+            put_rec(st, 37, (pay & 255) | (((pay >&s 8) & 1) <&s 8), 0);
+        } $else $if (vop == 14) {
+            $if (pay == 8) { put_rec(st, 26, 0, 0); }
+            $else $if (pay == 32) { put_rec(st, 38, 0, 0); }
+            $else { put_rec(st, 27, 0, 0); }
+        } $else $if (vop == 15) {
+            $if (pay == 8) { put_rec(st, 24, 0, 0); }
+            $else $if (pay == 32) { put_rec(st, 39, 0, 0); }
+            $else { put_rec(st, 25, 0, 0); }
+        } $else $if (vop == 16) {
+            put_rec(st, 43, sx32(pay), 0);
+        } $else $if (vop == 17) {
+            $var: int64 argc <- (pay >&s 16) & 255;
+            $var: int64 j <- argc;
+            $while (j > 0) { j <- j - 1; put_rec(st, 8, j, 0); }
+            put_rec(st, 9, pool_uid(st, pay & 65535), 0);
+        } $else $if (vop == 18) {
+            $if (pay >= 110) { put_rec(st, 29, pay - 100, 0); }
+            $else $if (pay >= 1 && pay <= 6) { put_rec(st, 29, pay + 3, 0); }
+            $else $if (pay == 7) { put_rec(st, 28, 0, 0); }
+            $else { bad_stream(st, "unknown system operation"); }
+        } $else $if (vop == 19) { put_rec(st, 23, 0, 0);
+        } $else $if (vop == 20) { put_rec(st, 17, local_label(st, pay), 0);
+        } $else $if (vop == 21) { put_rec(st, 16, local_label(st, pay), 0);
+        } $else $if (vop == 22) { put_rec(st, 14, local_label(st, pay), 0);
+        } $else $if (vop == 23) { put_rec(st, 15, local_label(st, pay), 0);
+        } $else $if (vop >= 24 && vop <= 29) { put_rec(st, vop + 20, 0, 0);
+        } $else $if (vop == 30) { put_rec(st, 34, pool_uid(st, pay), 0);
+        } $else $if (vop == 31) {
+            $var: int64 pj <- pay;
+            $while (pj > 0) { pj <- pj - 1; put_rec(st, 8, pj, 0); }
+            put_rec(st, 35, 0, 0);
+        } $else { bad_stream(st, "unknown stream operation"); }
+        i <- i + 1;
+    }
+    $if (in_fn == 1) { bad_stream(st, "unterminated function"); }
+    put_rec(st, 33, 0, 0);
+}
+
+$fn: decode_second(ptr st, ptr buf, int64 total) -> void {
+    $var: int64 wc <- load_i64(buf + 8);
+    $var: int64 sc <- load_i64(buf + 16);
+    $var: int64 cc <- load_i64(buf + 24);
+    $var: int64 rs <- load_i64(buf + 32);
+    $var: int64 muid <- load_i64(buf + 40);
+    $if (wc < 1 || wc > 100000000 || sc < 0 || cc < 0 || rs < 0 || muid < 0 || muid > 65535) { reject(st, "bad stream counts"); }
+    $if (48 + wc * 8 + sc * 24 + cc * 8 + rs > total) { reject(st, "stream size mismatch"); }
+    $var: ptr words <- buf + 48;
+    $var: ptr consts <- words + wc * 8 + sc * 24;
+    $var: ptr ro <- consts + cc * 8;
+    ss(st, 288, muid);
+    ss(st, 272, 1);
+    ss(st, 240, map_region(65536 * 8 + 4096));
+    ss(st, 264, map_region(16777216 * 16 + 4096));
+    ss(st, 256, map_region(65536 * 16 + 4096));
+    $if (sg(st, 240) == 0 || sg(st, 264) == 0 || sg(st, 256) == 0) { err_str("[ERR_VVM_LOAD] cannot allocate the decoder tables\n"); $sys_exit(67); }
+    ss(st, 232, 1);
+    decode_second_pass(st, words, wc, consts, cc);
+    $var: int64 n <- sg(st, 216);
+    ss(st, 224, map_region(n * 24 + 4096));
+    $if (sg(st, 224) == 0) { err_str("[ERR_VVM_LOAD] cannot allocate the record buffer\n"); $sys_exit(67); }
+    ss(st, 232, 0);
+    decode_second_pass(st, words, wc, consts, cc);
+    finish_decode(st, sg(st, 256), sg(st, 248), ro, rs);
+}

@@ -1,0 +1,229 @@
+# --- Hook table and the built-in debugger client ---
+# Four hooks (state slots 928 instruction, 936 call, 944 return, 952 trap), each a function pointer called with (state, a, b):
+#   instruction (state, pc, function) before every record; call (state, callee, depth) after a call's frame is pushed;
+#   return (state, function, depth) before a return leaves; trap (state, kind) before the exit of a trap (1) or an arithmetic fault (2).
+# A hook returns a word. 0, 1, 2 are ignored; 256 stops the run (status 0), 512 aborts it ("vetra: run aborted by a hook", status 125).
+# Hooks observe: they never write interpreter state, so a hooked run has the result of an unhooked one. The loop keeps event counters
+# (976 instructions, 984 calls, 992 returns, 1000 traps). The loop leaves csp in slot 1008, fp in 1016 and the step count in 128 for the hooks.
+# The client below is driven by flags: --trace-calls, --trace-insn, --break-fn=NAME, --break-pc=N, --break-ret=NAME, --break-trap,
+# --step-after-break=N, --counters. A breakpoint prints a stop report (reason, function, pc, depth, steps, backtrace, locals) on standard
+# error and stops the run. Breakpoint table at state + 262144: 24 byte rows (kind, value, name); slot 1032 row count, 1040 any hook installed,
+# 1048 steps still to print after a break, 1056 trace flags (1 calls, 2 instructions), 1064 step-after-break request, 1072 stop pending.
+# Slot 1080: a breakpoint aborts the run (512) instead of stopping it (256) when set (--abort-on-break).
+# Kinds: 1 function entry, 2 record pc, 3 function return, 4 trap.
+$fn: bp_row(ptr st, int64 i) -> ptr { $ret st + 262144 + i * 24; }
+
+$fn: bp_add(ptr st, int64 kind, int64 value, int64 name) -> void {
+    $var: int64 n <- sg(st, 1032);
+    $if (n >= 32) {
+        err_str("[ERR_CLI_BAD_FLAG] too many breakpoints\n");
+        $sys_exit(2);
+    }
+    $var: ptr r <- bp_row(st, n);
+    store_i64(r, kind);
+    store_i64(r + 8, value);
+    store_i64(r + 16, name);
+    ss(st, 1032, n + 1);
+}
+
+$fn: fn_label(ptr st, int64 f) -> ptr {
+    $if (f < 0 || f >= sg(st, 56)) { $ret "?"; }
+    $ret fn_name(st, f);
+}
+
+# A word for a transcript: a guest address inside the arena prints as arena+offset (addresses are the same in every run, offsets are shorter).
+$fn: show_word(ptr st, int64 v) -> void {
+    $var: int64 base <- arena_base();
+    $if (v >= base && v < base + 17179869184) {
+        err_str("arena+");
+        err_dec(st, v - base);
+    } $else { err_dec(st, v); }
+}
+
+$fn: op_name(int64 op) -> ptr {
+    $if (op == 1) { $ret "const"; }
+    $if (op == 2) { $ret "str"; }
+    $if (op == 4) { $ret "loadl"; }
+    $if (op == 5) { $ret "leal"; }
+    $if (op == 6) { $ret "loadfld"; }
+    $if (op == 7) { $ret "push"; }
+    $if (op == 8) { $ret "poparg"; }
+    $if (op == 9) { $ret "call"; }
+    $if (op == 13) { $ret "bin"; }
+    $if (op == 14) { $ret "jz"; }
+    $if (op == 15) { $ret "jnz"; }
+    $if (op == 16) { $ret "jmp"; }
+    $if (op == 17) { $ret "label"; }
+    $if (op == 21) { $ret "storel"; }
+    $if (op == 23) { $ret "ret"; }
+    $if (op == 29) { $ret "sys"; }
+    $if (op == 30) { $ret "fnbegin"; }
+    $if (op == 31) { $ret "spill"; }
+    $if (op == 32) { $ret "fnend"; }
+    $ret "op";
+}
+
+# The stop report: where, the call chain, the locals of the current frame.
+$fn: stop_report(ptr st, ptr reason, int64 pc, int64 fn) -> void {
+    $var: int64 depth <- sg(st, 1008) // 40;
+    err_str("stop reason=");
+    err_str(reason);
+    err_str(" fn=");
+    err_str(fn_label(st, fn));
+    err_str(" pc=");
+    err_dec(st, pc);
+    err_str(" depth=");
+    err_dec(st, depth);
+    err_str(" steps=");
+    err_dec(st, sg(st, 128));
+    err_str("\n");
+    err_str("  #0 ");
+    err_str(fn_label(st, fn));
+    err_str("\n");
+    $var: ptr cst <- sg(st, 88);
+    $var: int64 k <- depth - 1;
+    $var: int64 n <- 1;
+    $while (k >= 1) {
+        err_str("  #");
+        err_dec(st, n);
+        err_str(" ");
+        err_str(fn_label(st, load_i64(cst + k * 40 + 32)));
+        err_str("\n");
+        k <- k - 1;
+        n <- n + 1;
+    }
+    $var: int64 fp <- sg(st, 1016);
+    $var: int64 slots <- fn_frame(st, fn) // 8;
+    $if (slots > 8) { slots <- 8; }
+    $var: int64 s <- 0;
+    $if (fn >= 0 && fp != 0) {
+        $while (s < slots) {
+            err_str("  s");
+            err_dec(st, s);
+            err_str("=");
+            show_word(st, load_i64(fp - (s + 1) * 8));
+            err_str("\n");
+            s <- s + 1;
+        }
+    }
+}
+
+# A breakpoint (or the step count after one) decides to stop: with --step-after-break the stop is delayed by that many records.
+$fn: take_stop(ptr st, ptr reason, int64 pc, int64 fn) -> int64 {
+    stop_report(st, reason, pc, fn);
+    $if (sg(st, 1064) > 0) {
+        ss(st, 1048, sg(st, 1064));
+        ss(st, 1064, 0);
+        $ret 0;
+    }
+    $if (sg(st, 1080) != 0) { $ret 512; }
+    $ret 256;
+}
+
+$fn: dbg_insn(ptr st, int64 pc, int64 fn) -> int64 {
+    $var: int64 left <- sg(st, 1048);
+    $if (left > 0) {
+        err_str("step pc=");
+        err_dec(st, pc);
+        err_str(" fn=");
+        err_str(fn_label(st, fn));
+        err_str(" op=");
+        err_str(op_name(load_i64(sg(st, 0) + pc * 24)));
+        err_str("\n");
+        ss(st, 1048, left - 1);
+        $if (left == 1) { stop_report(st, "step", pc, fn); $ret 256; }
+    }
+    $if ((sg(st, 1056) & 2) != 0) {
+        err_str("insn pc=");
+        err_dec(st, pc);
+        err_str(" fn=");
+        err_str(fn_label(st, fn));
+        err_str(" op=");
+        err_str(op_name(load_i64(sg(st, 0) + pc * 24)));
+        err_str("\n");
+    }
+    $var: int64 n <- sg(st, 1032);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- bp_row(st, i);
+        $if (load_i64(r) == 2 && load_i64(r + 8) == pc) { $ret take_stop(st, "pc", pc, fn); }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$fn: dbg_call(ptr st, int64 callee, int64 depth) -> int64 {
+    $if ((sg(st, 1056) & 1) != 0) {
+        err_str("call fn=");
+        err_str(fn_label(st, callee));
+        err_str(" depth=");
+        err_dec(st, depth);
+        err_str("\n");
+    }
+    $var: int64 n <- sg(st, 1032);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- bp_row(st, i);
+        $if (load_i64(r) == 1 && str_eq(load_i64(r + 16), fn_label(st, callee)) == 1) { $ret take_stop(st, "fn", 0, callee); }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$fn: dbg_ret(ptr st, int64 fn, int64 depth) -> int64 {
+    $if ((sg(st, 1056) & 1) != 0) {
+        err_str("ret fn=");
+        err_str(fn_label(st, fn));
+        err_str(" depth=");
+        err_dec(st, depth);
+        err_str("\n");
+    }
+    $var: int64 n <- sg(st, 1032);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- bp_row(st, i);
+        $if (load_i64(r) == 3 && str_eq(load_i64(r + 16), fn_label(st, fn)) == 1) { $ret take_stop(st, "ret", 0, fn); }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$fn: dbg_trap(ptr st, int64 kind) -> int64 {
+    $var: int64 n <- sg(st, 1032);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- bp_row(st, i);
+        $if (load_i64(r) == 4) { stop_report(st, "trap", sg(st, 144), 0 - 1); $ret 0; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$fn: hook_action(ptr st, int64 act) -> void {
+    $if (act >= 512) {
+        err_str("vetra: run aborted by a hook\n");
+        $sys_exit(125);
+    }
+    err_str("vetra: run stopped by a hook\n");
+    $sys_exit(0);
+}
+
+$fn: print_counters(ptr st) -> void {
+    err_str("events insn=");
+    err_dec(st, sg(st, 976));
+    err_str(" call=");
+    err_dec(st, sg(st, 984));
+    err_str(" ret=");
+    err_dec(st, sg(st, 992));
+    err_str(" trap=");
+    err_dec(st, sg(st, 1000));
+    err_str("\n");
+}
+
+$fn: hooks_install(ptr st) -> void {
+    ss(st, 1040, 1);
+    ss(st, 928, fn_addr(dbg_insn));
+    ss(st, 936, fn_addr(dbg_call));
+    ss(st, 944, fn_addr(dbg_ret));
+    ss(st, 952, fn_addr(dbg_trap));
+}

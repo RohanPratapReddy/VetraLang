@@ -1,0 +1,241 @@
+# --- Packed words (128, 256 and 512 bit) ---
+# One lane engine runs every packed word: the code word is kind | lane bits << 8 | byte count << 16.
+# Kinds: 1 add 2 sub 3 and 4 andn 5 or 6 xor 7 cmpeq 8 cmpgt 9 mullo_i16 10 mul_u32 11 min_u8 12 max_u8 13 min_i16 14 max_i16 15 avg_u8
+#   16 addsat_u8 17 subsat_u8 18 addsat_i8 19 subsat_i8 20..25 float add sub mul div min max 26 sad_u8 27 movemask_i8 28 set1_i32
+#   29 fma 30 dot_u8_i8 31 sha256_msg1 32 aes_enc 33 clmul_lo
+# Arguments follow the compiled words: (dst, a, b) for the three operand words, (pointer) for movemask, (dst, value) for set1,
+# (dst, source) for sha256_msg1, aes_enc and clmul_lo; the result is 0 except for movemask.
+$fn: lane_get(int64 p, int64 eb) -> int64 {
+    $if (eb == 8) { $ret load_u8(p); }
+    $if (eb == 16) { $ret load_u8(p) | (load_u8(p + 1) <&s 8); }
+    $if (eb == 32) { $ret load_u8(p) | (load_u8(p + 1) <&s 8) | (load_u8(p + 2) <&s 16) | (load_u8(p + 3) <&s 24); }
+    $ret load_i64(p);
+}
+
+$fn: lane_put(int64 p, int64 eb, int64 v) -> void {
+    $if (eb == 64) { store_i64(p, v); $ret; }
+    $var: int64 k <- 0;
+    $while (k < eb // 8) {
+        store_u8(p + k, (v >&s (k * 8)) & 255);
+        k <- k + 1;
+    }
+}
+
+$fn: lane_mask(int64 eb) -> int64 {
+    $if (eb == 64) { $ret -1; }
+    $ret (1 <&s eb) - 1;
+}
+
+$fn: lane_sgn(int64 v, int64 eb) -> int64 {
+    $if (eb == 64) { $ret v; }
+    $if (v >= (1 <&s (eb - 1))) { $ret v - (1 <&s eb); }
+    $ret v;
+}
+
+$fn: lane_int(int64 kind, int64 eb, int64 x, int64 y) -> int64 {
+    $var: int64 m <- lane_mask(eb);
+    $if (kind == 1) { $ret (x + y) & m; }
+    $if (kind == 2) { $ret (x - y) & m; }
+    $if (kind == 3) { $ret x & y; }
+    $if (kind == 4) { $ret (~x) & y; }
+    $if (kind == 5) { $ret x | y; }
+    $if (kind == 6) { $ret x ^ y; }
+    $if (kind == 7) { $if (x == y) { $ret m; } $ret 0; }
+    $if (kind == 8) { $if (lane_sgn(x, eb) > lane_sgn(y, eb)) { $ret m; } $ret 0; }
+    $if (kind == 9) { $ret (x * y) & 65535; }
+    $if (kind == 10) { $ret (x & 4294967295) * (y & 4294967295); }
+    $if (kind == 11) { $if (x < y) { $ret x; } $ret y; }
+    $if (kind == 12) { $if (x > y) { $ret x; } $ret y; }
+    $if (kind == 13) { $if (lane_sgn(x, 16) < lane_sgn(y, 16)) { $ret x; } $ret y; }
+    $if (kind == 14) { $if (lane_sgn(x, 16) > lane_sgn(y, 16)) { $ret x; } $ret y; }
+    $if (kind == 15) { $ret (x + y + 1) >&s 1; }
+    $if (kind == 16) { $if (x + y > 255) { $ret 255; } $ret x + y; }
+    $if (kind == 17) { $if (x < y) { $ret 0; } $ret x - y; }
+    $var: int64 r <- lane_sgn(x, 8) + lane_sgn(y, 8);
+    $if (kind == 19) { r <- lane_sgn(x, 8) - lane_sgn(y, 8); }
+    $if (r > 127) { r <- 127; }
+    $if (r < 0 - 128) { r <- 0 - 128; }
+    $ret r & 255;
+}
+
+# kind 20 add, 21 sub, 22 mul, 23 div, 24 min, 25 max on one lane of eb (32 or 64) bits.
+$fn: lane_float(int64 kind, int64 eb, int64 x, int64 y) -> int64 {
+    $if (eb == 32) {
+        $if (kind <= 23) { $ret f32_arith(kind - 20, x, y); }
+        $var: int64 lt <- 0;
+        $if (kind == 24) { lt <- f32_less(x, y); } $else { lt <- f32_less(y, x); }
+        $if (lt == 1) { $ret x; }
+        $ret y;
+    }
+    $var: double fx <- f_from_bits(x);
+    $var: double fy <- f_from_bits(y);
+    $if (kind == 20) { $ret f_bits(f_add(fx, fy)); }
+    $if (kind == 21) { $ret f_bits(f_sub(fx, fy)); }
+    $if (kind == 22) { $ret f_bits(f_mul(fx, fy)); }
+    $if (kind == 23) { $ret f_bits(f_div(fx, fy)); }
+    $if (kind == 24) { $if (f_lt(fx, fy) == 1) { $ret x; } $ret y; }
+    $if (f_gt(fx, fy) == 1) { $ret x; }
+    $ret y;
+}
+
+# ---- AES: one round on a 16 byte state (encryption direction, last round not included), the substitution box built on first use ----
+$fn: aes_sbox(ptr st) -> int64 {
+    $var: int64 tab <- st + 3600;
+    $if (load_u8(tab + 256) == 1) { $ret tab; }
+    $var: int64 p <- 1;
+    $var: int64 q <- 1;
+    $loop {
+        $var: int64 hi <- 0;
+        $if ((p & 128) != 0) { hi <- 27; }
+        p <- (p ^ (p <&s 1) ^ hi) & 255;
+        q <- q ^ (q <&s 1);
+        q <- q ^ (q <&s 2);
+        q <- q ^ (q <&s 4);
+        q <- q & 255;
+        $if ((q & 128) != 0) { q <- q ^ 9; }
+        $var: int64 x <- q ^ (((q <&s 1) | (q >&s 7)) & 255) ^ (((q <&s 2) | (q >&s 6)) & 255) ^ (((q <&s 3) | (q >&s 5)) & 255) ^ (((q <&s 4) | (q >&s 4)) & 255);
+        store_u8(tab + p, x ^ 99);
+        $if (p == 1) { $break; }
+    }
+    store_u8(tab + 0, 99);
+    store_u8(tab + 256, 1);
+    $ret tab;
+}
+
+$fn: xtime(int64 v) -> int64 {
+    $var: int64 r <- (v <&s 1) & 255;
+    $if ((v & 128) != 0) { r <- r ^ 27; }
+    $ret r;
+}
+
+$fn: w_aes_round(ptr st, int64 dst, int64 key) -> void {
+    $var: int64 sb <- aes_sbox(st);
+    $var: int64 t <- st + 3900;
+    $var: int64 c <- 0;
+    $while (c < 4) {
+        $var: int64 r <- 0;
+        $while (r < 4) {
+            store_u8(t + r + 4 * c, load_u8(sb + load_u8(dst + r + 4 * ((c + r) % 4))));
+            r <- r + 1;
+        }
+        c <- c + 1;
+    }
+    c <- 0;
+    $while (c < 4) {
+        $var: int64 a0 <- load_u8(t + 4 * c);
+        $var: int64 a1 <- load_u8(t + 4 * c + 1);
+        $var: int64 a2 <- load_u8(t + 4 * c + 2);
+        $var: int64 a3 <- load_u8(t + 4 * c + 3);
+        store_u8(dst + 4 * c, xtime(a0) ^ (xtime(a1) ^ a1) ^ a2 ^ a3 ^ load_u8(key + 4 * c));
+        store_u8(dst + 4 * c + 1, a0 ^ xtime(a1) ^ (xtime(a2) ^ a2) ^ a3 ^ load_u8(key + 4 * c + 1));
+        store_u8(dst + 4 * c + 2, a0 ^ a1 ^ xtime(a2) ^ (xtime(a3) ^ a3) ^ load_u8(key + 4 * c + 2));
+        store_u8(dst + 4 * c + 3, (xtime(a0) ^ a0) ^ a1 ^ a2 ^ xtime(a3) ^ load_u8(key + 4 * c + 3));
+        c <- c + 1;
+    }
+}
+
+# Carry-less multiply of the low quadwords of dst and src; the 128 bit product replaces dst.
+$fn: w_clmul(ptr st, int64 dst, int64 src) -> void {
+    $var: uint64 x <- load_i64(dst);
+    $var: uint64 y <- load_i64(src);
+    $var: int64 hi <- 0;
+    $var: int64 lo <- 0;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $if (((y >&s i) & 1) == 1) {
+            lo <- lo ^ (x <&s i);
+            $if (i > 0) { hi <- hi ^ (x >&s (64 - i)); }
+        }
+        i <- i + 1;
+    }
+    store_i64(dst, lo);
+    store_i64(dst + 8, hi);
+}
+
+$fn: ror32(int64 v, int64 n) -> int64 { $ret ((v >&s n) | (v <&s (32 - n))) & 4294967295; }
+
+$fn: sigma_zero(int64 v) -> int64 { $ret ror32(v, 7) ^ ror32(v, 18) ^ (v >&s 3); }
+
+# sha256 message schedule step one: dst lanes w0..w3 plus sigma0 of w1..w4 (w4 is lane 0 of src).
+$fn: w_sha256_msg1(ptr st, int64 dst, int64 src) -> void {
+    $var: int64 w0 <- lane_get(dst, 32);
+    $var: int64 w1 <- lane_get(dst + 4, 32);
+    $var: int64 w2 <- lane_get(dst + 8, 32);
+    $var: int64 w3 <- lane_get(dst + 12, 32);
+    $var: int64 w4 <- lane_get(src, 32);
+    lane_put(dst, 32, (w0 + sigma_zero(w1)) & 4294967295);
+    lane_put(dst + 4, 32, (w1 + sigma_zero(w2)) & 4294967295);
+    lane_put(dst + 8, 32, (w2 + sigma_zero(w3)) & 4294967295);
+    lane_put(dst + 12, 32, (w3 + sigma_zero(w4)) & 4294967295);
+}
+
+# The engine. code = kind | lane bits << 8 | byte count << 16.
+$fn: packed_exec(ptr st, int64 code, int64 x, int64 y, int64 z) -> int64 {
+    $var: int64 kind <- code & 255;
+    $var: int64 eb <- (code >&s 8) & 255;
+    $var: int64 nbytes <- (code >&s 16) & 255;
+    $if (eb == 0) { eb <- 64; }
+    $var: int64 i <- 0;
+    $if (kind == 27) {
+        $var: int64 mask <- 0;
+        $while (i < nbytes) {
+            $if ((load_u8(x + i) & 128) != 0) { mask <- mask | (1 <&s i); }
+            i <- i + 1;
+        }
+        $ret mask;
+    }
+    $if (kind == 28) {
+        $while (i < nbytes) { lane_put(x + i, 32, y & 4294967295); i <- i + 4; }
+        $ret 0;
+    }
+    $if (kind == 31) { w_sha256_msg1(st, x, y); $ret 0; }
+    $if (kind == 32) { w_aes_round(st, x, y); $ret 0; }
+    $if (kind == 33) { w_clmul(st, x, y); $ret 0; }
+    $if (kind == 26) {
+        $while (i < nbytes) {
+            $var: int64 sum <- 0;
+            $var: int64 j <- 0;
+            $while (j < 8) {
+                $var: int64 d <- load_u8(y + i + j) - load_u8(z + i + j);
+                $if (d < 0) { d <- 0 - d; }
+                sum <- sum + d;
+                j <- j + 1;
+            }
+            store_i64(x + i, sum);
+            i <- i + 8;
+        }
+        $ret 0;
+    }
+    $if (kind == 30) {
+        $while (i < nbytes) {
+            $var: int64 acc <- lane_get(x + i, 32);
+            $var: int64 j <- 0;
+            $while (j < 4) {
+                $var: int64 sa <- load_u8(y + i + j);
+                $var: int64 sb <- lane_sgn(load_u8(z + i + j), 8);
+                acc <- acc + sa * sb;
+                j <- j + 1;
+            }
+            lane_put(x + i, 32, acc & 4294967295);
+            i <- i + 4;
+        }
+        $ret 0;
+    }
+    $var: int64 step <- eb // 8;
+    $while (i < nbytes) {
+        $var: int64 u <- lane_get(y + i, eb);
+        $var: int64 v <- lane_get(z + i, eb);
+        $var: int64 r <- 0;
+        $if (kind == 29) {
+            $var: int64 old <- lane_get(x + i, eb);
+            $if (eb == 32) { r <- sf_fma(st, 24, 8, u, v, old); } $else { r <- sf_fma(st, 53, 11, u, v, old); }
+        } $else $if (kind >= 20) {
+            r <- lane_float(kind, eb, u, v);
+        } $else {
+            r <- lane_int(kind, eb, u, v);
+        }
+        lane_put(x + i, eb, r);
+        i <- i + step;
+    }
+    $ret 0;
+}

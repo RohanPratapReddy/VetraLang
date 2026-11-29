@@ -1,0 +1,26 @@
+# --- Method area: the function table ---
+# Entry (24 bytes): name pointer, entry pc (record index of the function-begin record), frame size in bytes.
+$fn: fn_name(ptr st, int64 i) -> ptr { $ret load_i64(sg(st, 48) + i * 24); }
+$fn: fn_entry(ptr st, int64 i) -> int64 { $ret load_i64(sg(st, 48) + i * 24 + 8); }
+$fn: fn_frame(ptr st, int64 i) -> int64 { $ret load_i64(sg(st, 48) + i * 24 + 16); }
+
+$fn: fn_find(ptr st, ptr name) -> int64 {
+    $var: int64 n <- sg(st, 56);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (str_eq(fn_name(st, i), name) == 1) { $ret i; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+
+# A function address handed to the guest: never a machine address. Index plus one in the high part, a tag in the low part.
+$fn: fn_token(int64 idx) -> int64 { $ret (idx + 1) * 65536 + 61453; }
+
+# The function index behind a guest function address, or -1 when the value is not one.
+$fn: fn_from_token(ptr st, int64 t) -> int64 {
+    $if (t < 65536 || (t & 65535) != 61453) { $ret -1; }
+    $var: int64 idx <- t >&s 16;
+    $if (idx < 1 || idx > sg(st, 56)) { $ret -1; }
+    $ret idx - 1;
+}

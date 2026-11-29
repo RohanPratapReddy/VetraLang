@@ -1,0 +1,214 @@
+# --- Verifier and linker ---
+# Checks the structure of the image before anything runs, and rewrites it for the interpreter:
+#   a call or a function address names its callee by pool offset; it becomes the callee's entry record index (or a function token);
+#   a jump names a label; it becomes the label's record index.
+# Checks: record 0 is the start record, every function is begun and ended once and never nested, nothing else lies between
+# functions, every name offset lies in the pool and every callee exists, every label is defined once in its function and every
+# jump targets one, local offsets lie inside the frame, argument registers are 0..5, the value stack depth never goes negative
+# and agrees at every label, only known operation codes and words appear.
+$fn: pool_name(ptr st, int64 off) -> ptr {
+    $if (off < 0 || off >= sg(st, 24)) { reject(st, "name offset outside the pool"); }
+    $ret sg(st, 16) + off;
+}
+
+$fn: rec_op(ptr st, int64 i) -> int64 { $ret load_i64(sg(st, 0) + i * 24); }
+$fn: rec_a(ptr st, int64 i) -> int64 { $ret load_i64(sg(st, 0) + i * 24 + 8); }
+$fn: rec_b(ptr st, int64 i) -> int64 { $ret load_i64(sg(st, 0) + i * 24 + 16); }
+$fn: set_a(ptr st, int64 i, int64 v) -> void { store_i64(sg(st, 0) + i * 24 + 8, v); }
+
+# Pass one: find the functions and check the outer structure.
+$fn: index_functions(ptr st) -> void {
+    $var: int64 n <- sg(st, 8);
+    $var: int64 nfn <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (rec_op(st, i) == 30) { nfn <- nfn + 1; }
+        i <- i + 1;
+    }
+    $if (nfn == 0) { reject(st, "no functions"); }
+    $var: ptr tab <- map_region(nfn * 24 + 4096);
+    $if (tab == 0) {
+        err_str("[ERR_VVM_LOAD] cannot allocate the function table\n");
+        $sys_exit(67);
+    }
+    ss(st, 48, tab);
+    ss(st, 56, nfn);
+    $if (rec_op(st, 0) != 0) { reject(st, "first record is not the start record"); }
+    $var: int64 infn <- 0;
+    $var: int64 k <- 0;
+    i <- 1;
+    $while (i < n) {
+        $var: int64 op <- rec_op(st, i);
+        $if (op == 30) {
+            $if (infn == 1) { reject(st, "nested function"); }
+            $var: int64 b <- rec_b(st, i);
+            $if (b < 0 || b > 268435456 || (b & 15) != 0) { reject(st, "bad frame size"); }
+            $var: ptr nm <- pool_name(st, rec_a(st, i));
+            $var: int64 j <- 0;
+            $while (j < k) {
+                $if (str_eq(fn_name(st, j), nm) == 1) { reject(st, "duplicate function"); }
+                j <- j + 1;
+            }
+            store_i64(tab + k * 24, nm);
+            store_i64(tab + k * 24 + 8, i);
+            store_i64(tab + k * 24 + 16, b);
+            k <- k + 1;
+            infn <- 1;
+        } $else $if (op == 32) {
+            $if (infn == 0) { reject(st, "function end without begin"); }
+            infn <- 0;
+        } $else $if (op == 0) {
+            reject(st, "start record inside the image");
+        } $else $if (infn == 0 && op != 33) {
+            reject(st, "operation outside any function");
+        }
+        $if (op < 0 || op > 50 || op == 41) { reject(st, "unknown operation"); }
+        i <- i + 1;
+    }
+    $if (infn == 1) { reject(st, "unterminated function"); }
+    $if (rec_op(st, n - 1) != 33) { reject(st, "last record is not the end record"); }
+    $var: int64 mi <- fn_find(st, "main");
+    $if (mi < 0) { reject(st, "no main function"); }
+    ss(st, 160, fn_entry(st, mi));
+}
+
+$fn: valid_binary(int64 c) -> int64 {
+    $if (c == 43 || c == 45 || c == 42 || c == 47 || c == 140 || c == 37 || c == 38 || c == 124 || c == 94) { $ret 1; }
+    $if (c == 136 || c == 137 || c == 138 || c == 139 || c == 130 || c == 131 || c == 60 || c == 132 || c == 62 || c == 133) { $ret 1; }
+    $ret 0;
+}
+
+# Number of values a word or system operation takes from the value stack.
+$fn: word_pops(ptr st, int64 iid) -> int64 {
+    $if (iid == 4 || iid == 5 || iid == 6) { $ret 2; }
+    $if (iid == 7 || iid == 8) { $ret 0; }
+    $if (iid == 9) { $ret 1; }
+    $if (vw_known(iid) == 1) { $ret vw_pops(iid); }
+    reject(st, "unknown word");
+    $ret 0;
+}
+
+$fn: check_local(ptr st, int64 off, int64 frame) -> void {
+    $if (off >= 0 || off < 0 - frame || (off & 7) != 0) { reject(st, "local offset outside the frame"); }
+}
+
+# Pass two for one function: from its begin record to its end record.
+$fn: link_function(ptr st, int64 first, int64 last, int64 frame, int64 fidx) -> void {
+    $var: ptr lt <- sg(st, 192);
+    $var: ptr ld <- sg(st, 200);
+    $var: int64 maxid <- -1;
+    $var: int64 i <- first + 1;
+    $while (i < last) {
+        $if (rec_op(st, i) == 17) {
+            $var: int64 id <- rec_a(st, i);
+            $if (id < 0 || id >= 16384) { reject(st, "label id out of range"); }
+            $if (load_i64(lt + id * 8) != -1) { reject(st, "label defined twice"); }
+            store_i64(lt + id * 8, i);
+            store_i64(ld + id * 8, -1);
+            $if (id > maxid) { maxid <- id; }
+        }
+        i <- i + 1;
+    }
+    $var: int64 d <- 0;
+    $var: int64 dm <- 0;
+    i <- first + 1;
+    $while (i <= last) {
+        $var: int64 op <- rec_op(st, i);
+        $var: int64 a <- rec_a(st, i);
+        $var: int64 b <- rec_b(st, i);
+        $if (d < 0 && op != 17 && op != 32) { d <- 0; }
+        $if (d > dm) { dm <- d; }
+        $if (op == 17) {
+            $var: int64 recd <- load_i64(ld + a * 8);
+            $if (recd >= 0 && d >= 0 && recd != d) { reject(st, "value stack depth differs at a label"); }
+            $if (recd >= 0) { d <- recd; }
+            $else $if (d < 0) { d <- 0; }
+            store_i64(ld + a * 8, d);
+        } $else $if (op == 14 || op == 15 || op == 16 || op == 36) {
+            $if (op == 36) {
+                $if (d < 1) { reject(st, "value stack underflow"); }
+                d <- d - 1;
+            }
+            $if (a < 0 || a >= 16384 || load_i64(lt + a * 8) == -1) { reject(st, "jump to an undefined label"); }
+            $var: int64 recd <- load_i64(ld + a * 8);
+            $if (recd >= 0 && recd != d) { reject(st, "value stack depth differs at a jump"); }
+            store_i64(ld + a * 8, d);
+            set_a(st, i, load_i64(lt + a * 8));
+            $if (op == 16) { d <- -1; }
+        } $else $if (op == 4 || op == 5 || op == 21) {
+            check_local(st, a, frame);
+        } $else $if (op == 7) {
+            d <- d + 1;
+            $if (d > 65536) { reject(st, "value stack too deep"); }
+        } $else $if (op == 8) {
+            $if (a < 0 || a > 5 || d < 1) { reject(st, "bad argument pop"); }
+            d <- d - 1;
+        } $else $if (op == 13) {
+            $if (d < 1 || valid_binary(a) == 0) { reject(st, "bad binary operation"); }
+            d <- d - 1;
+        } $else $if (op == 37) {
+            $var: int64 cw <- a & 255;
+            $if (cw != 8 && cw != 16 && cw != 32 && cw != 64) { reject(st, "bad cast width"); }
+        } $else $if (op == 42) {
+            $if (valid_binary(a) == 0) { reject(st, "bad binary operation"); }
+        } $else $if (op == 49) {
+            $if (d < 2) { reject(st, "value stack underflow"); }
+            d <- d - 2;
+        } $else $if (op == 22 || op == 24 || op == 25 || op == 35 || op == 39 || op == 40 || op == 45 || op == 48 || op == 50) {
+            $if (d < 1) { reject(st, "value stack underflow"); }
+            d <- d - 1;
+        } $else $if (op == 9 || op == 34) {
+            $var: int64 fi <- fn_find(st, pool_name(st, a));
+            $if (fi < 0) { reject(st, "call of an undefined function"); }
+            $if (op == 9) { set_a(st, i, fn_entry(st, fi)); } $else { set_a(st, i, fn_token(fi)); }
+        } $else $if (op == 29) {
+            $var: int64 pops <- word_pops(st, a);
+            $if (a == wt_id("f_conv_top") && d < 1) { reject(st, "conversion of an empty value stack"); }
+            $if (d < pops) { reject(st, "value stack underflow at a system operation"); }
+            d <- d - pops;
+        } $else $if (op == 31) {
+            $if (b < 0 || b > 5) { reject(st, "bad argument register"); }
+            check_local(st, a, frame);
+        } $else $if (op == 2) {
+            $if (a < 0 || a >= sg(st, 40)) { reject(st, "string outside the read-only data"); }
+        } $else $if (op == 23 || op == 28) {
+            d <- -1;
+        } $else $if (op == 32) {
+            d <- -1;
+        }
+        i <- i + 1;
+    }
+    set_a(st, first, (dm + 16) | (fidx <&s 32));
+    i <- 0;
+    $while (i <= maxid) {
+        store_i64(lt + i * 8, -1);
+        store_i64(ld + i * 8, -1);
+        i <- i + 1;
+    }
+}
+
+$fn: verify_image(ptr st) -> void {
+    index_functions(st);
+    $var: ptr lt <- map_region(16384 * 8 * 2);
+    $if (lt == 0) {
+        err_str("[ERR_VVM_LOAD] cannot allocate the label tables\n");
+        $sys_exit(67);
+    }
+    $var: int64 i <- 0;
+    $while (i < 16384) {
+        store_i64(lt + i * 8, -1);
+        store_i64(lt + 131072 + i * 8, -1);
+        i <- i + 1;
+    }
+    ss(st, 192, lt);
+    ss(st, 200, lt + 131072);
+    $var: int64 nfn <- sg(st, 56);
+    $var: int64 f <- 0;
+    $while (f < nfn) {
+        $var: int64 first <- fn_entry(st, f);
+        $var: int64 last <- first + 1;
+        $while (rec_op(st, last) != 32) { last <- last + 1; }
+        link_function(st, first, last, fn_frame(st, f), f);
+        f <- f + 1;
+    }
+}

@@ -1,0 +1,64 @@
+# --- Traps and exit statuses ---
+# trap: status 1 and "vetra: runtime trap (<message>)" on standard error, as a native program's failure does.
+# verifier rejection 65, unreadable image 66, cannot load 67, step budget exhausted 124, option error 2.
+# Trap codes: 1 div0, 2 overflow, 3 illegal, 4 stack_corrupt, 7 unreachable, 8 type, 9 stack_depth, 10 native.
+$fn: trap_name(int64 code) -> ptr {
+    $if (code == 1) { $ret "div0"; }
+    $if (code == 2) { $ret "overflow"; }
+    $if (code == 3) { $ret "illegal"; }
+    $if (code == 4) { $ret "stack_corrupt"; }
+    $if (code == 7) { $ret "unreachable"; }
+    $if (code == 8) { $ret "type"; }
+    $if (code == 9) { $ret "stack_depth"; }
+    $ret "native";
+}
+
+$fn: trap_message(int64 code) -> ptr {
+    $if (code == 1 || code == 2) { $ret "arithmetic"; }
+    $if (code == 3) { $ret "illegal"; }
+    $if (code == 4 || code == 9) { $ret "stack"; }
+    $if (code == 7) { $ret "unreachable"; }
+    $if (code == 8) { $ret "type"; }
+    $ret "native";
+}
+
+$fn: vm_trap(ptr st, int64 code) -> void {
+    $if (sg(st, 952) != 0) {
+        ss(st, 1000, sg(st, 1000) + 1);
+        $var: int64 kind <- 1;
+        $if (code == 1 || code == 2) { kind <- 2; }
+        $var: int64 ignored <- call_ptr(sg(st, 952), st, kind);
+    }
+    err_str("vetra: runtime trap (");
+    err_str(trap_message(code));
+    err_str(")\n");
+    $if ((sg(st, 72) & 2) != 0) {
+        err_str("  trap=");
+        err_str(trap_name(code));
+        err_str(" fn_pc=");
+        err_dec(st, sg(st, 152));
+        err_str(" pc=");
+        err_dec(st, sg(st, 144));
+        err_str(" step=");
+        err_dec(st, sg(st, 128));
+        err_str("\n");
+    }
+    $sys_exit(1);
+}
+
+$fn: vm_step_limit(ptr st) -> void {
+    err_str("vetra: step budget exceeded (ERR_VBFX_STEP_LIMIT)\n");
+    $if ((sg(st, 72) & 2) != 0) {
+        err_str("  steps=");
+        err_dec(st, sg(st, 128) - 1);
+        err_str("\n");
+    }
+    $sys_exit(124);
+}
+
+$fn: reject(ptr st, ptr why) -> void {
+    err_str("[ERR_VVM_VERIFY] ");
+    err_str(why);
+    err_str("\n");
+    $sys_exit(65);
+}

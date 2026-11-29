@@ -1,0 +1,121 @@
+# --- Runtime state, guest arena and output helpers ---
+# Guest memory is host memory: guest pointers are the real addresses of mappings made by this process
+# (the machine state below, the guest frame stack, and whatever the guest maps for itself). There is no
+# translation and no bounds check on guest loads and stores; a wild guest pointer ends the process with a signal.
+#
+# State slots (8 bytes each, offsets from the state block):
+#   0 code records        8 record count      16 name pool        24 name pool length
+#  32 read-only data      40 its length       48 function table   56 function count
+#  64 step budget         72 flags (1 trace, 2 diag)              80 value stack      88 call stack
+#  96 guest frame stack low end              104 guest frame stack top
+# 112 guest argc         120 guest argv      128 steps executed  136 calls executed
+# 144 trap detail: pc    152 trap detail: function entry         160 entry function pc
+# 168 image buffer       176 image size      184 program path    192 label table     200 label depth table
+# 208 maximum value stack depth seen (words)
+$fn: sg(ptr st, int64 off) -> int64 { $ret load_i64(st + off); }
+$fn: ss(ptr st, int64 off, int64 v) -> void { store_i64(st + off, v); }
+
+$fn: str_eq(ptr a, ptr b) -> int64 {
+    $var: int64 i <- 0;
+    $loop {
+        $var: uint8 ca <- load_u8(a + i);
+        $var: uint8 cb <- load_u8(b + i);
+        $if (ca != cb) { $ret 0; }
+        $if (ca == 0) { $ret 1; }
+        i <- i + 1;
+    }
+}
+
+$fn: starts_with(ptr s, ptr pfx) -> int64 {
+    $var: int64 i <- 0;
+    $loop {
+        $var: uint8 cp <- load_u8(pfx + i);
+        $if (cp == 0) { $ret 1; }
+        $if (load_u8(s + i) != cp) { $ret 0; }
+        i <- i + 1;
+    }
+}
+
+$fn: cstr_len(ptr s) -> int64 {
+    $var: int64 n <- 0;
+    $while (load_u8(s + n) != 0) { n <- n + 1; }
+    $ret n;
+}
+
+$fn: err_str(ptr s) -> void {
+    $var: int64 w <- $sys_write(2, s, cstr_len(s));
+}
+
+$fn: err_dec(ptr st, int64 v) -> void {
+    $var: ptr buf <- st + 4000;
+    $var: int64 pos <- 30;
+    $var: int64 neg <- 0;
+    $if (v < 0) { neg <- 1; v <- 0 - v; }
+    $if (v == 0) { store_u8(buf + pos, 48); pos <- pos - 1; }
+    $while (v > 0) {
+        store_u8(buf + pos, 48 + v % 10);
+        v <- v // 10;
+        pos <- pos - 1;
+    }
+    $if (neg == 1) { store_u8(buf + pos, 45); pos <- pos - 1; }
+    $var: int64 w <- $sys_write(2, buf + pos + 1, 30 - pos);
+}
+
+$fn: parse_dec(ptr s) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 i <- 0;
+    $loop {
+        $var: int64 c <- load_u8(s + i);
+        $if (c < 48 || c > 57) { $break; }
+        v <- v * 10 + (c - 48);
+        i <- i + 1;
+    }
+    $ret v;
+}
+
+# The arena: one region at a fixed address, reserved when the machine starts (sixteen gigabytes of address space, not committed).
+# The machine's own state block is its first megabyte; everything the machine and the guest allocate afterwards comes from it in
+# order, page by page, and is never reused, so memory is zero when handed out and every address is the same in every run.
+# That is what makes a checkpoint resumable in another process: the same arena is mapped at the same place.
+# Slot 800 holds the next free address.
+$fn: arena_base() -> int64 { $ret 105553116266496; }
+
+# Reserve the arena; returns its base, or 0 when the address range is not free.
+$fn: arena_init(int64 where) -> int64 {
+    $var: int64 p <- sys_mmap_at(where, 17179869184, 3);
+    $if (p != where) { $ret 0; }
+    $ret p;
+}
+
+$fn: arena_next_init(ptr st) -> void {
+    store_i64(st + 800, st + 1048576);
+    store_i64(st + 816, st + 17179869184);
+}
+
+# Memory for the machine; 0 when the arena is exhausted.
+$fn: map_region(int64 bytes) -> ptr {
+    $var: ptr st <- arena_base();
+    $var: int64 next <- load_i64(st + 800);
+    $var: int64 size <- (bytes + 4095) & (0 - 4096);
+    $if (bytes < 0 || next + size > st + 17179869184) { $ret 0; }
+    store_i64(st + 800, next + size);
+    $ret next;
+}
+
+# Memory for the compiled tier and its tables, taken from the other end of the arena (slot 816 is the lowest address taken so far), so that
+# using the tier never changes the addresses the guest sees. Not part of a checkpoint (a run that checkpoints does not use the tier).
+$fn: map_region_high(int64 bytes) -> ptr {
+    $var: ptr st <- arena_base();
+    $var: int64 top <- load_i64(st + 816);
+    $var: int64 size <- (bytes + 4095) & (0 - 4096);
+    $if (bytes < 0 || top - size < load_i64(st + 800)) { $ret 0; }
+    store_i64(st + 816, top - size);
+    $ret top - size;
+}
+
+# Memory for the guest (its mmap): the arena as well; the negative error code when it is exhausted.
+$fn: guest_mmap(int64 bytes) -> int64 {
+    $var: ptr p <- map_region(bytes);
+    $if (p == 0) { $ret 0 - 12; }
+    $ret p;
+}

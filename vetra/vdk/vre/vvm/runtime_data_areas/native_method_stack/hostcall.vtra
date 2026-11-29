@@ -1,0 +1,11 @@
+# --- Host bridge: block words ---
+# System calls are made by the interpreter loop itself (same system call interface the compiled programs use).
+# mem_copy: dst, src, count: forward, byte by byte; kept as a fast path because the compiler itself uses it heavily.
+$fn: block_words(ptr st, int64 copy, int64 x, int64 y, int64 n) -> void {
+    $var: int64 i <- 0;
+    $if (copy == 1) {
+        $while (i < n) { store_u8(x + i, load_u8(y + i)); i <- i + 1; }
+    } $else {
+        $while (i < n) { store_u8(x + i, y); i <- i + 1; }
+    }
+}

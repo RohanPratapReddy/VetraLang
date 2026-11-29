@@ -1,0 +1,116 @@
+# --- Words, integer family ---
+# Every word has one implementation with the signature (st, x, y, z) -> result; x is the first argument, y the second, z the third.
+# The machine's own code uses the compiled word where one exists at the base level, so the result is the word's own result:
+# atomics are real atomic instructions, the unsigned division words fault on a zero divisor as the compiled program does.
+# Words that need a higher cpu level when compiled (crc32c, pdep, pext) are written out here, so the machine runs on any host.
+$fn: w_popcnt(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret popcnt(x); }
+$fn: w_lzcnt(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret lzcnt(x); }
+$fn: w_tzcnt(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret tzcnt(x); }
+$fn: w_bswap(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret bswap(x); }
+$fn: w_atomic_add(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret atomic_add(x, y); }
+$fn: w_atomic_xchg(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret atomic_xchg(x, y); }
+$fn: w_atomic_cas(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret atomic_cas(x, y, z); }
+$fn: w_atomic_load(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret atomic_load(x); }
+$fn: w_atomic_store(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret atomic_store(x, y); }
+$fn: w_fence(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret fence(); }
+$fn: w_pause(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret pause(); }
+$fn: w_rdtsc(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret rdtsc(); }
+$fn: w_mem_copy_back(ptr st, int64 x, int64 y, int64 z) -> int64 {
+    $var: int64 i <- z;
+    $while (i > 0) {
+        i <- i - 1;
+        store_u8(x + i, load_u8(y + i));
+    }
+    $ret 0;
+}
+
+$fn: w_mem_copy(ptr st, int64 x, int64 y, int64 z) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < z) { store_u8(x + i, load_u8(y + i)); i <- i + 1; }
+    $ret 0;
+}
+
+$fn: w_mem_fill(ptr st, int64 x, int64 y, int64 z) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < z) { store_u8(x + i, y); i <- i + 1; }
+    $ret 0;
+}
+
+# CRC-32C (Castagnoli) of the eight bytes of y, continuing from the low 32 bits of x; the result is the 32 bit value.
+$fn: w_crc32c(ptr st, int64 x, int64 y, int64 z) -> int64 {
+    $var: int64 crc <- x & 4294967295;
+    $var: uint64 data <- y;
+    $var: int64 k <- 0;
+    $while (k < 8) {
+        $var: int64 byte <- (data >&s (k * 8)) & 255;
+        crc <- crc ^ byte;
+        $var: int64 j <- 0;
+        $while (j < 8) {
+            $if ((crc & 1) == 1) { crc <- (crc >&s 1) ^ 2197175160; } $else { crc <- crc >&s 1; }
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+    $ret crc;
+}
+
+# Deposit the low bits of x into the positions of the set bits of the mask y, lowest first.
+$fn: w_pdep(ptr st, int64 x, int64 y, int64 z) -> int64 {
+    $var: int64 res <- 0;
+    $var: uint64 src <- x;
+    $var: int64 mask <- y;
+    $while (mask != 0) {
+        $var: int64 low <- mask & (0 - mask);
+        $if ((src & 1) == 1) { res <- res | low; }
+        src <- src >&s 1;
+        mask <- mask & (mask - 1);
+    }
+    $ret res;
+}
+
+# Gather the bits of x selected by the mask y into the low bits of the result, lowest first.
+$fn: w_pext(ptr st, int64 x, int64 y, int64 z) -> int64 {
+    $var: int64 res <- 0;
+    $var: int64 out <- 1;
+    $var: int64 mask <- y;
+    $while (mask != 0) {
+        $var: int64 low <- mask & (0 - mask);
+        $if ((x & low) != 0) { res <- res | out; }
+        out <- out <&s 1;
+        mask <- mask & (mask - 1);
+    }
+    $ret res;
+}
+
+$fn: w_ffs(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $ffs(x); }
+$fn: w_rol(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $rol(x, y); }
+$fn: w_ror(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $ror(x, y); }
+$fn: w_bit_get(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $bit_get(x, y); }
+$fn: w_bit_set(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $bit_set(x, y); }
+$fn: w_bit_clr(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $bit_clr(x, y); }
+$fn: w_bit_tog(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $bit_tog(x, y); }
+$fn: w_abs(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $abs(x); }
+$fn: w_min_op(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $min_op(x, y); }
+$fn: w_max_op(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $max_op(x, y); }
+$fn: w_abs_diff(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $abs_diff(x, y); }
+$fn: w_signum(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $signum(x); }
+$fn: w_clamp(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $clamp(x, y, z); }
+$fn: w_add_wrap(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $add_wrap(x, y); }
+$fn: w_sub_wrap(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $sub_wrap(x, y); }
+$fn: w_mul_wrap(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $mul_wrap(x, y); }
+$fn: w_add_sat(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $add_sat(x, y); }
+$fn: w_sub_sat(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $sub_sat(x, y); }
+$fn: w_nibble_lo(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $nibble_lo(x); }
+$fn: w_nibble_hi(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $nibble_hi(x); }
+$fn: w_to_le(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret $to_le(x); }
+$fn: w_mulmod(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret mulmod(x, y, z); }
+$fn: w_umod(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret umod(x, y); }
+$fn: w_udiv(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret udiv(x, y); }
+$fn: w_mulhi_u(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret mulhi_u(x, y); }
+$fn: w_ult(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret ult(x, y); }
+
+# Change the protection of a range of pages (addr, length, protection bits). The compiled tier uses it to make code pages executable.
+$fn: w_sys_mprotect(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret sys_mprotect(x, y, z); }
+
+# Map zeroed memory at a fixed address that must be free (address, length, protection); returns the address or a negative error.
+$fn: w_sys_mmap_at(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret sys_mmap_at(x, y, z); }

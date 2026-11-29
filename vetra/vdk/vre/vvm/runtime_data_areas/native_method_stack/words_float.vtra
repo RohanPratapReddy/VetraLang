@@ -1,0 +1,291 @@
+# --- Words, double family, and the exact software floating point used by the packed words ---
+# A double is its bit pattern in a 64 bit value. The double words call the compiled word, so every result is the hardware's own.
+$fn: w_f_add(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_bits(f_add(f_from_bits(x), f_from_bits(y))); }
+$fn: w_f_sub(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_bits(f_sub(f_from_bits(x), f_from_bits(y))); }
+$fn: w_f_mul(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_bits(f_mul(f_from_bits(x), f_from_bits(y))); }
+$fn: w_f_div(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_bits(f_div(f_from_bits(x), f_from_bits(y))); }
+$fn: w_f_min(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_bits(f_min(f_from_bits(x), f_from_bits(y))); }
+$fn: w_f_max(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_bits(f_max(f_from_bits(x), f_from_bits(y))); }
+$fn: w_f_neg(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_bits(f_neg(f_from_bits(x))); }
+$fn: w_f_abs(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_bits(f_abs(f_from_bits(x))); }
+$fn: w_f_sqrt(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_bits(f_sqrt(f_from_bits(x))); }
+$fn: w_f_copysign(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_bits(f_copysign(f_from_bits(x), f_from_bits(y))); }
+$fn: w_f_lt(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_lt(f_from_bits(x), f_from_bits(y)); }
+$fn: w_f_le(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_le(f_from_bits(x), f_from_bits(y)); }
+$fn: w_f_gt(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_gt(f_from_bits(x), f_from_bits(y)); }
+$fn: w_f_ge(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_ge(f_from_bits(x), f_from_bits(y)); }
+$fn: w_f_eq(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_eq(f_from_bits(x), f_from_bits(y)); }
+$fn: w_f_ne(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_ne(f_from_bits(x), f_from_bits(y)); }
+$fn: w_f_isnan(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_isnan(f_from_bits(x)); }
+$fn: w_f_isinf(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_isinf(f_from_bits(x)); }
+$fn: w_to_double(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_bits(to_double(x)); }
+$fn: w_to_int(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret to_int(f_from_bits(x)); }
+$fn: w_f_bits(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret x; }
+$fn: w_f_from_bits(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret x; }
+$fn: w_load_f64(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret load_i64(x); }
+$fn: w_store_f64(ptr st, int64 x, int64 y, int64 z) -> int64 { store_i64(x, y); $ret 0; }
+$fn: w_f_trunc(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_bits(f_trunc(f_from_bits(x))); }
+$fn: w_f_floor(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_bits(f_floor(f_from_bits(x))); }
+$fn: w_f_ceil(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_bits(f_ceil(f_from_bits(x))); }
+$fn: w_f_round(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret f_bits(f_round(f_from_bits(x))); }
+$fn: w_f_fma(ptr st, int64 x, int64 y, int64 z) -> int64 { $ret sf_fma(st, 53, 11, x, y, z); }
+
+# ---- 128 bit helpers on (hi, lo) pairs ----
+$fn: sf_bitlen(int64 x) -> int64 { $ret 64 - lzcnt(x); }
+
+$fn: sf_shr_lo(int64 hi, int64 lo, int64 k) -> int64 {
+    $if (k <= 0) { $ret lo; }
+    $if (k >= 128) { $ret 0; }
+    $var: uint64 uh <- hi;
+    $var: uint64 ul <- lo;
+    $if (k == 64) { $ret hi; }
+    $if (k > 64) { $ret uh >&s (k - 64); }
+    $ret (ul >&s k) | (hi <&s (64 - k));
+}
+
+$fn: sf_shr_hi(int64 hi, int64 lo, int64 k) -> int64 {
+    $if (k <= 0) { $ret hi; }
+    $if (k >= 64) { $ret 0; }
+    $var: uint64 uh <- hi;
+    $ret uh >&s k;
+}
+
+# 1 when any bit shifted out by a right shift of k is set.
+$fn: sf_shr_sticky(int64 hi, int64 lo, int64 k) -> int64 {
+    $if (k <= 0) { $ret 0; }
+    $if (k >= 128) { $if ((hi | lo) != 0) { $ret 1; } $ret 0; }
+    $if (k == 64) { $if (lo != 0) { $ret 1; } $ret 0; }
+    $if (k < 64) { $if ((lo & ((1 <&s k) - 1)) != 0) { $ret 1; } $ret 0; }
+    $if (lo != 0) { $ret 1; }
+    $if ((hi & ((1 <&s (k - 64)) - 1)) != 0) { $ret 1; }
+    $ret 0;
+}
+
+$fn: sf_shl_lo(int64 hi, int64 lo, int64 s) -> int64 {
+    $if (s <= 0) { $ret lo; }
+    $if (s >= 64) { $ret 0; }
+    $ret lo <&s s;
+}
+
+$fn: sf_shl_hi(int64 hi, int64 lo, int64 s) -> int64 {
+    $if (s <= 0) { $ret hi; }
+    $if (s >= 64) { $ret lo <&s (s - 64); }
+    $var: uint64 ul <- lo;
+    $ret (hi <&s s) | (ul >&s (64 - s));
+}
+
+# ---- exact fused multiply-add for a format with p significand bits and e exponent bits (24/8 or 53/11) ----
+# The inputs and the result are bit patterns (zero extended for the narrow format). Round to nearest even, one rounding.
+# Not a number operands: the first one (a, b, c order) is returned quieted; invalid operations give the default not-a-number.
+$fn: sf_fma(ptr st, int64 p, int64 eb, int64 a, int64 b, int64 c) -> int64 {
+    $var: int64 w <- p + eb;
+    $var: int64 bias <- (1 <&s (eb - 1)) - 1;
+    $var: int64 maxe <- (1 <&s eb) - 1;
+    $var: int64 fmask <- (1 <&s (p - 1)) - 1;
+    $var: int64 qbit <- 1 <&s (p - 2);
+    $var: uint64 ua <- a;
+    $var: uint64 ub <- b;
+    $var: uint64 uc <- c;
+    $var: int64 sa <- (ua >&s (w - 1)) & 1;
+    $var: int64 sb <- (ub >&s (w - 1)) & 1;
+    $var: int64 sc <- (uc >&s (w - 1)) & 1;
+    $var: int64 xa <- (ua >&s (p - 1)) & maxe;
+    $var: int64 xb <- (ub >&s (p - 1)) & maxe;
+    $var: int64 xc <- (uc >&s (p - 1)) & maxe;
+    $var: int64 fa <- a & fmask;
+    $var: int64 fb <- b & fmask;
+    $var: int64 fc <- c & fmask;
+    $var: int64 dnan <- (1 <&s (w - 1)) | (maxe <&s (p - 1)) | qbit;
+    $if (xa == maxe && fa != 0) { $ret a | qbit; }
+    $if (xb == maxe && fb != 0) { $ret b | qbit; }
+    $if (xc == maxe && fc != 0) { $ret c | qbit; }
+    $var: int64 za <- 0;
+    $var: int64 zb <- 0;
+    $var: int64 zc <- 0;
+    $if (xa == 0 && fa == 0) { za <- 1; }
+    $if (xb == 0 && fb == 0) { zb <- 1; }
+    $if (xc == 0 && fc == 0) { zc <- 1; }
+    $var: int64 sp <- sa ^ sb;
+    $if ((xa == maxe) || (xb == maxe)) {
+        $if (za == 1 || zb == 1) { $ret dnan; }
+        $if (xc == maxe && sc != sp) { $ret dnan; }
+        $ret (sp <&s (w - 1)) | (maxe <&s (p - 1));
+    }
+    $if (xc == maxe) { $ret c; }
+    $if (za == 1 || zb == 1) {
+        $if (zc == 1) {
+            $if (sp == sc) { $ret sp <&s (w - 1); }
+            $ret 0;
+        }
+        $ret c;
+    }
+    $var: int64 ma <- fa | (1 <&s (p - 1));
+    $var: int64 qa <- xa - bias - (p - 1);
+    $if (xa == 0) { ma <- fa; qa <- 1 - bias - (p - 1); }
+    $var: int64 mb <- fb | (1 <&s (p - 1));
+    $var: int64 qb <- xb - bias - (p - 1);
+    $if (xb == 0) { mb <- fb; qb <- 1 - bias - (p - 1); }
+    $var: int64 mc <- fc | (1 <&s (p - 1));
+    $var: int64 qc <- xc - bias - (p - 1);
+    $if (xc == 0) { mc <- fc; qc <- 1 - bias - (p - 1); }
+    $var: int64 plo <- ma * mb;
+    $var: int64 phi <- mulhi_u(ma, mb);
+    $var: int64 qp <- qa + qb;
+    $var: int64 nb <- sf_bitlen(plo);
+    $if (phi != 0) { nb <- 64 + sf_bitlen(phi); }
+    $var: int64 s1 <- 127 - nb;
+    $var: int64 ph <- sf_shl_hi(phi, plo, s1);
+    $var: int64 pl <- sf_shl_lo(phi, plo, s1);
+    qp <- qp - s1;
+    $var: int64 ch <- 0;
+    $var: int64 cl <- 0;
+    $if (zc == 0) {
+        $var: int64 s2 <- 127 - sf_bitlen(mc);
+        ch <- sf_shl_hi(0, mc, s2);
+        cl <- sf_shl_lo(0, mc, s2);
+        qc <- qc - s2;
+    }
+    $var: int64 xh <- ph;
+    $var: int64 xl <- pl;
+    $var: int64 yh <- 0;
+    $var: int64 yl <- 0;
+    $var: int64 sx <- sp;
+    $var: int64 sy <- sp;
+    $var: int64 qr <- qp;
+    $if (zc == 0) {
+        sy <- sc;
+        $if (qp >= qc) {
+            $var: int64 d <- qp - qc;
+            yh <- sf_shr_hi(ch, cl, d);
+            yl <- sf_shr_lo(ch, cl, d) | sf_shr_sticky(ch, cl, d);
+        } $else {
+            $var: int64 d <- qc - qp;
+            xh <- ch; xl <- cl; sx <- sc;
+            yh <- sf_shr_hi(ph, pl, d);
+            yl <- sf_shr_lo(ph, pl, d) | sf_shr_sticky(ph, pl, d);
+            sy <- sp;
+            qr <- qc;
+        }
+    }
+    $var: int64 rh <- 0;
+    $var: int64 rl <- 0;
+    $var: int64 sign <- sx;
+    $if (sx == sy) {
+        rl <- xl + yl;
+        rh <- xh + yh;
+        $if (ult(rl, xl) == 1) { rh <- rh + 1; }
+    } $else {
+        $var: int64 xbig <- 0;
+        $if (ult(yh, xh) == 1) { xbig <- 1; }
+        $if (yh == xh && ult(yl, xl) == 1) { xbig <- 1; }
+        $if (yh == xh && yl == xl) { $ret 0; }
+        $if (xbig == 1) {
+            rl <- xl - yl;
+            rh <- xh - yh;
+            $if (ult(xl, yl) == 1) { rh <- rh - 1; }
+        } $else {
+            rl <- yl - xl;
+            rh <- yh - xh;
+            $if (ult(yl, xl) == 1) { rh <- rh - 1; }
+            sign <- sy;
+        }
+    }
+    $var: int64 t <- sf_bitlen(rl) - 1;
+    $if (rh != 0) { t <- 64 + sf_bitlen(rh) - 1; }
+    $var: int64 e <- qr + t;
+    $var: int64 q <- e - (p - 1);
+    $var: int64 qmin <- 1 - bias - (p - 1);
+    $if (q < qmin) { q <- qmin; }
+    $var: int64 sh <- q - qr;
+    $var: int64 mant <- 0;
+    $var: int64 guard <- 0;
+    $var: int64 sticky <- 0;
+    $if (sh <= 0) {
+        mant <- rl <&s (0 - sh);
+    } $else {
+        mant <- sf_shr_lo(rh, rl, sh);
+        guard <- sf_shr_lo(rh, rl, sh - 1) & 1;
+        sticky <- sf_shr_sticky(rh, rl, sh - 1);
+    }
+    $if (guard == 1 && (sticky == 1 || (mant & 1) == 1)) { mant <- mant + 1; }
+    $if (mant == (1 <&s p)) { mant <- mant >&s 1; q <- q + 1; }
+    $if (mant < (1 <&s (p - 1))) { $ret (sign <&s (w - 1)) | mant; }
+    $var: int64 ex <- q + (p - 1) + bias;
+    $if (ex >= maxe) { $ret (sign <&s (w - 1)) | (maxe <&s (p - 1)); }
+    $ret (sign <&s (w - 1)) | (ex <&s (p - 1)) | (mant - (1 <&s (p - 1)));
+}
+
+# ---- single precision through the exact double conversion ----
+# The single precision value (zero extended 32 bits) as the bits of the same value as a double.
+$fn: f32_to_f64(int64 x) -> int64 {
+    $var: int64 s <- (x >&s 31) & 1;
+    $var: int64 e <- (x >&s 23) & 255;
+    $var: int64 f <- x & 8388607;
+    $var: int64 sb <- s <&s 63;
+    $if (e == 255) {
+        $if (f == 0) { $ret sb | (2047 <&s 52); }
+        $ret sb | (2047 <&s 52) | (f <&s 29);
+    }
+    $if (e == 0) {
+        $if (f == 0) { $ret sb; }
+        $var: int64 lead <- sf_bitlen(f) - 1;
+        $var: int64 m <- (f <&s (52 - lead)) & 4503599627370495;
+        $ret sb | ((lead - 149 + 1023) <&s 52) | m;
+    }
+    $ret sb | ((e - 127 + 1023) <&s 52) | (f <&s 29);
+}
+
+# The double bits rounded to nearest even single precision (zero extended 32 bits). Not a number inputs are not expected.
+$fn: f64_to_f32(int64 y) -> int64 {
+    $var: uint64 uy <- y;
+    $var: int64 s <- (uy >&s 63) & 1;
+    $var: int64 e <- (uy >&s 52) & 2047;
+    $var: int64 f <- y & 4503599627370495;
+    $var: int64 sb <- s <&s 31;
+    $if (e == 2047) { $ret sb | (255 <&s 23); }
+    $var: int64 m <- f | 4503599627370496;
+    $var: int64 q0 <- e - 1023 - 52;
+    $if (e == 0) { m <- f; q0 <- 1 - 1023 - 52; }
+    $if (m == 0) { $ret sb; }
+    $var: int64 top <- sf_bitlen(m) - 1 + q0;
+    $var: int64 q <- top - 23;
+    $if (q < 0 - 149) { q <- 0 - 149; }
+    $var: int64 sh <- q - q0;
+    $var: int64 mant <- 0;
+    $var: int64 guard <- 0;
+    $var: int64 sticky <- 0;
+    $if (sh <= 0) {
+        mant <- m <&s (0 - sh);
+    } $else {
+        mant <- sf_shr_lo(0, m, sh);
+        guard <- sf_shr_lo(0, m, sh - 1) & 1;
+        sticky <- sf_shr_sticky(0, m, sh - 1);
+    }
+    $if (guard == 1 && (sticky == 1 || (mant & 1) == 1)) { mant <- mant + 1; }
+    $if (mant == 16777216) { mant <- 8388608; q <- q + 1; }
+    $if (mant < 8388608) { $ret sb | mant; }
+    $var: int64 ex <- q + 23 + 127;
+    $if (ex >= 255) { $ret sb | (255 <&s 23); }
+    $ret sb | (ex <&s 23) | (mant - 8388608);
+}
+
+# kind 0 add, 1 sub, 2 mul, 3 div on single precision values (bit patterns). First not a number operand wins, quieted;
+# a new not a number is the default one, as on the hardware.
+$fn: f32_arith(int64 kind, int64 a, int64 b) -> int64 {
+    $if (((a >&s 23) & 255) == 255 && (a & 8388607) != 0) { $ret a | 4194304; }
+    $if (((b >&s 23) & 255) == 255 && (b & 8388607) != 0) { $ret b | 4194304; }
+    $var: int64 da <- f32_to_f64(a);
+    $var: int64 db <- f32_to_f64(b);
+    $var: int64 r <- 0;
+    $if (kind == 0) { r <- f_bits(f_add(f_from_bits(da), f_from_bits(db))); }
+    $else $if (kind == 1) { r <- f_bits(f_sub(f_from_bits(da), f_from_bits(db))); }
+    $else $if (kind == 2) { r <- f_bits(f_mul(f_from_bits(da), f_from_bits(db))); }
+    $else { r <- f_bits(f_div(f_from_bits(da), f_from_bits(db))); }
+    $if (f_isnan(f_from_bits(r)) == 1) { $ret 4290772992; }
+    $ret f64_to_f32(r);
+}
+
+# 1 when a < b as single precision values (false when either is not a number).
+$fn: f32_less(int64 a, int64 b) -> int64 {
+    $ret f_lt(f_from_bits(f32_to_f64(a)), f_from_bits(f32_to_f64(b)));
+}

@@ -1,0 +1,200 @@
+# --- Tiering: counters, tier-up, the code cache and the bridges between interpreted and compiled code ---
+# A function starts interpreted. Every entry counts; when the entry count reaches tier_call_threshold, or the back edges counted since
+# it began reach tier_loop_threshold (decided at the next entry: no replacement of a running activation), it is compiled by the baseline
+# compiler and its cell is switched to the new code. A function the compiler cannot handle is pinned to the interpreter for good.
+# Compiled code calls through cells; a cell of an interpreted function holds a bridge stub that stores the argument registers in a record
+# and enters the interpreter again (vm_enter). Interpreted code calls a compiled function through tier_call. All of it runs on one
+# set of stacks: the interpreter registers are saved in slots (592 guest frame pointer, 600 value stack, 608 call stack) before control
+# leaves the interpreter, so a nested entry continues above them.
+# Slots: 456 code cache base, 464 its size, 472 next free offset, 480 cells, 488 function states (0 interpreted, 1 compiled, 2 pinned),
+#  496 entry counts, 504 back edge counts, 512 stub region, 536 native stack limit, 544 record offsets, 552 patches, 624 original records,
+#  632 their count, 640 original function entries, 648 vm_enter, 672 code cache bytes, 688 longest function in records,
+#  696 hot hint threshold (a function with a loop counts as hinted hot), 704 hint flags.
+$fn: tiering_snapshot(ptr st) -> void {
+    $var: int64 n <- sg(st, 8);
+    $var: ptr copy <- map_region(n * 24 + 4096);
+    $if (copy == 0) {
+        err_str("[ERR_VVM_LOAD] cannot copy the records\n");
+        $sys_exit(67);
+    }
+    $var: ptr src <- sg(st, 0);
+    $var: int64 w <- 0;
+    $while (w < n * 3) {
+        store_i64(copy + w * 8, load_i64(src + w * 8));
+        w <- w + 1;
+    }
+    ss(st, 624, copy);
+    ss(st, 632, n);
+    $var: int64 nfn <- sg(st, 56);
+    $var: ptr tab <- map_region(nfn * 8 + 4096);
+    $var: int64 f <- 0;
+    $while (f < nfn) {
+        store_i64(tab + f * 8, fn_entry(st, f));
+        f <- f + 1;
+    }
+    ss(st, 640, tab);
+}
+
+# The native stack may be used down to six megabytes below the entry frame (the usual limit is eight).
+$fn: tiering_stack(ptr st, int64 here) -> void {
+    ss(st, 536, here - 6291456);
+}
+
+$fn: tiering_prepare(ptr st) -> void {
+    ss(st, 440, 1);
+    $var: int64 nfn <- sg(st, 56);
+    $var: int64 blockers <- 0;
+    $var: int64 maxlen <- 0;
+    $var: int64 f <- 0;
+    $while (f < nfn) {
+        $if (jx_supported(st, f) == 0) { blockers <- blockers + 1; }
+        $var: int64 len <- orig_last(st, f) - orig_entry(st, f) + 1;
+        $if (len > maxlen) { maxlen <- len; }
+        f <- f + 1;
+    }
+    ss(st, 432, blockers);
+    ss(st, 688, maxlen);
+}
+
+$fn: jit_trap(ptr st, int64 code) -> void {
+    ss(st, 144, 0 - 1);
+    vm_trap(st, code);
+}
+
+$fn: jit_exit(ptr st, int64 code) -> void { vm_exit(st, code); }
+
+$fn: jit_mmap(ptr st, int64 bytes) -> int64 { $ret guest_mmap(bytes); }
+
+$fn: jit_stack_trap(ptr st) -> void {
+    ss(st, 144, 0 - 1);
+    vm_trap(st, 9);
+}
+
+# The code of the function a guest function address names (a cell value), or the type trap.
+$fn: jit_token(ptr st, int64 token) -> int64 {
+    $var: int64 f <- fn_from_token(st, token);
+    $if (f < 0) { jit_trap(st, 8); }
+    $ret load_i64(sg(st, 480) + f * 8);
+}
+
+# Bridge stub for function f: store the six argument registers in a record on the stack, enter the interpreter, return its result.
+$fn: make_stub(ptr st, int64 f, ptr at) -> void {
+    ss(st, 520, at);
+    emit_hex(st, "55 4889e5 4883ec40 48893c24 4889742408 4889542410 48894c2418 4c89442420 4c894c2428");
+    emit_hex(st, "48bf"); jx_u64(st, st);
+    emit_hex(st, "48be"); jx_u64(st, f);
+    emit_hex(st, "4889e2 48b8"); jx_u64(st, sg(st, 648));
+    emit_hex(st, "ffd0 c9c3");
+}
+
+$fn: tiering_start(ptr st) -> void {
+    $var: int64 nfn <- sg(st, 56);
+    $var: int64 cache <- sg(st, 672);
+    $var: ptr base <- map_region_high(cache);
+    $var: ptr cells <- map_region_high(nfn * 8 + 4096);
+    $var: ptr fstate <- map_region_high(nfn * 8 + 4096);
+    $var: ptr calls <- map_region_high(nfn * 8 + 4096);
+    $var: ptr loops <- map_region_high(nfn * 8 + 4096);
+    $var: int64 stub_bytes <- ((nfn * 96 + 4095) // 4096 + 1) * 4096;
+    $var: ptr stubs <- map_region_high(stub_bytes);
+    $var: int64 maxlen <- sg(st, 688);
+    $var: ptr roff <- map_region_high((maxlen + 2) * 8 + 4096);
+    $var: ptr patches <- map_region_high((maxlen * 2 + 16) * 16 + 4096);
+    $if (base == 0 || cells == 0 || fstate == 0 || calls == 0 || loops == 0 || stubs == 0 || roff == 0 || patches == 0) {
+        err_str("[ERR_VVM_LOAD] cannot allocate the code cache\n");
+        $sys_exit(67);
+    }
+    ss(st, 456, base);
+    ss(st, 464, cache);
+    ss(st, 472, 0);
+    ss(st, 480, cells);
+    ss(st, 488, fstate);
+    ss(st, 496, calls);
+    ss(st, 504, loops);
+    ss(st, 512, stubs);
+    ss(st, 544, roff);
+    ss(st, 552, patches);
+    ss(st, 568, fn_addr(jit_trap));
+    ss(st, 576, fn_addr(jit_exit));
+    ss(st, 584, fn_addr(jit_token));
+    ss(st, 712, fn_addr(jit_mmap));
+    ss(st, 648, fn_addr(vm_enter));
+    ss(st, 656, fn_addr(jit_stack_trap));
+    $var: ptr hot <- map_region_high(nfn * 8 + 4096);
+    $if (hot == 0) { err_str("[ERR_VVM_LOAD] cannot allocate the hint table\n"); $sys_exit(67); }
+    ss(st, 704, hot);
+    $var: int64 f <- 0;
+    $while (f < nfn) {
+        $var: int64 hi <- orig_entry(st, f);
+        $var: int64 hl <- orig_last(st, f);
+        $while (hi <= hl) {
+            $var: int64 hop <- orig_op(st, hi);
+            $if ((hop == 14 || hop == 15 || hop == 16 || hop == 36) && orig_a(st, hi) < hi) { store_i64(hot + f * 8, 1); }
+            hi <- hi + 1;
+        }
+        make_stub(st, f, stubs + f * 96);
+        store_i64(cells + f * 8, stubs + f * 96);
+        $if (jx_supported(st, f) == 0) {
+            store_i64(fstate + f * 8, 2);
+            ss(st, 408, sg(st, 408) + 1);
+        }
+        f <- f + 1;
+    }
+    $if (sys_mprotect(stubs, stub_bytes, 5) != 0) {
+        err_str("[ERR_VVM_LOAD] cannot make the bridge stubs executable\n");
+        $sys_exit(67);
+    }
+    ss(st, 592, sg(st, 104));
+    ss(st, 600, 0);
+    ss(st, 608, 0);
+}
+
+# Called at every entry of an interpreted function: count, and compile when a threshold is reached. 1 means the function is compiled.
+$fn: tier_check(ptr st, int64 f) -> int64 {
+    $var: int64 fs <- load_i64(sg(st, 488) + f * 8);
+    $if (fs == 1) { $ret 1; }
+    $if (fs == 2) { $ret 0; }
+    $var: ptr cp <- sg(st, 496) + f * 8;
+    $var: int64 c <- load_i64(cp) + 1;
+    store_i64(cp, c);
+    $var: int64 t1 <- sg(st, 336);
+    $var: int64 t2 <- sg(st, 344);
+    $var: int64 hint <- sg(st, 696);
+    $if ((t1 > 0 && c >= t1) || (t2 > 0 && load_i64(sg(st, 504) + f * 8) >= t2)
+        || (hint > 0 && (t1 > 0 || t2 > 0) && c >= hint && load_i64(sg(st, 704) + f * 8) != 0)) {
+        $ret jit_compile(st, f);
+    }
+    $ret 0;
+}
+
+$fn: tier_call(ptr st, int64 f) -> int64 {
+    $var: ptr regs <- st + 3000;
+    $ret call_ptr(load_i64(sg(st, 480) + f * 8), load_i64(regs), load_i64(regs + 8), load_i64(regs + 16), load_i64(regs + 24), load_i64(regs + 32), load_i64(regs + 40));
+}
+
+# Entry of the interpreter from compiled code: rec holds the six argument registers.
+$fn: vm_enter(ptr st, int64 f, ptr rec) -> int64 {
+    $var: int64 probe <- 0;
+    $if (addr_of(probe) < sg(st, 536)) { jit_stack_trap(st); }
+    $var: ptr regs <- st + 3000;
+    $var: int64 k <- 0;
+    $while (k < 6) {
+        store_i64(regs + k * 8, load_i64(rec + k * 8));
+        k <- k + 1;
+    }
+    $ret vm_run_tier(st, fn_entry(st, f));
+}
+
+# Native mode: compile everything that can be compiled, then run main as compiled code.
+$fn: tiering_run_native(ptr st, int64 argc, ptr argv) -> int64 {
+    $var: int64 nfn <- sg(st, 56);
+    $var: int64 f <- 0;
+    $while (f < nfn) {
+        $if (load_i64(sg(st, 488) + f * 8) == 0) { jit_compile(st, f); }
+        f <- f + 1;
+    }
+    $var: int64 mi <- fn_find(st, "main");
+    $var: int64 r <- call_ptr(load_i64(sg(st, 480) + mi * 8), argc, argv);
+    vm_exit(st, r);
+    $ret 0;
+}

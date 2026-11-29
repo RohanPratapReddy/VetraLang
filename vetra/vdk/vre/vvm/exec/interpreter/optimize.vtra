@@ -1,0 +1,168 @@
+# --- Link-time optimization of the verified image ---
+# Second round (fuse_again): 59 two locals into a binary operation, 60 local and constant into a binary operation, 61 store then load-and-push,
+#   62 pop-argument then call, 64 two pop-arguments then call, 65/66/67 the binary operations 59/60/53 followed by a jump when zero
+#   (the target rides in the high half of a).
+# Runs after verification. With fuse == 1 (no step budget): adjacent record pairs that dominate real programs become one record,
+#   51 load-local-and-push (a)          52 push-then-load-local (a)         53 binary operation with a constant (a = constant, b = packed op)
+#   54 binary operation with a local (a = offset, b = packed op)           55 binary operation then jump when zero (a = target, b = packed op)
+# and label records and the emptied slots are removed. Always: jump and call targets, function entries and the start entry become byte offsets
+# into the record array, so the loop needs no multiplication. A packed op is op | width << 8 | signed << 16.
+# Fusion never crosses a label (a label is a record of its own) or a function boundary, so every jump target is a surviving record.
+$fn: opt_op(ptr st, int64 i) -> int64 { $ret load_i64(sg(st, 0) + i * 24); }
+$fn: opt_a(ptr st, int64 i) -> int64 { $ret load_i64(sg(st, 0) + i * 24 + 8); }
+$fn: opt_b(ptr st, int64 i) -> int64 { $ret load_i64(sg(st, 0) + i * 24 + 16); }
+
+$fn: opt_set(ptr st, int64 i, int64 op, int64 a, int64 b) -> void {
+    $var: ptr r <- sg(st, 0) + i * 24;
+    store_i64(r, op);
+    store_i64(r + 8, a);
+    store_i64(r + 16, b);
+}
+
+$fn: next_live(ptr st, int64 i, int64 n) -> int64 {
+    $var: int64 j <- i + 1;
+    $while (j < n && opt_op(st, j) == 63) { j <- j + 1; }
+    $ret j;
+}
+
+# Second round: pairs of records that the first round produced (or left).
+$fn: fuse_again(ptr st) -> void {
+    $var: int64 n <- sg(st, 8);
+    $var: int64 i <- 0;
+    $while (i < n - 1) {
+        $var: int64 op <- opt_op(st, i);
+        $var: int64 j <- next_live(st, i, n);
+        $if (op == 63 || j >= n) { i <- i + 1; $continue; }
+        $var: int64 op2 <- opt_op(st, j);
+        $var: int64 a <- opt_a(st, i);
+        $var: int64 b <- opt_b(st, i);
+        $var: int64 a2 <- opt_a(st, j);
+        $var: int64 b2 <- opt_b(st, j);
+        $if (op == 59 && op2 == 14) {
+            $var: int64 o1 <- a;
+            $var: int64 o2 <- sx32(b & 4294967295);
+            $if (o1 >= 0 - 32768 && o1 < 32768 && o2 >= 0 - 32768 && o2 < 32768) {
+                opt_set(st, i, 65, (o1 & 65535) | ((o2 & 65535) <&s 16) | (a2 <&s 32), b >&s 32); opt_set(st, j, 63, 0, 0); i <- j + 1; $continue;
+            }
+        }
+        $if (op == 60 && op2 == 14) {
+            $var: int64 cv <- ((b & 1099511627775) ^ 549755813888) - 549755813888;
+            $if (a >= 0 - 32768 && a < 32768 && cv >= 0 - 2147483648 && cv < 2147483648) {
+                opt_set(st, i, 66, (a & 65535) | (a2 <&s 32), (cv & 4294967295) | ((b >&s 40) <&s 32)); opt_set(st, j, 63, 0, 0); i <- j + 1; $continue;
+            }
+        }
+        $if (op == 53 && op2 == 14 && a >= 0 - 2147483648 && a < 2147483648) {
+            opt_set(st, i, 67, (a & 4294967295) | (a2 <&s 32), b); opt_set(st, j, 63, 0, 0); i <- j + 1; $continue;
+        }
+        $if (op == 51 && op2 == 54) {
+            opt_set(st, i, 59, a, (a2 & 4294967295) | (b2 <&s 32)); opt_set(st, j, 63, 0, 0); i <- j + 1; $continue;
+        }
+        $if (op == 51 && op2 == 53 && a2 >= 0 - 549755813888 && a2 < 549755813888) {
+            opt_set(st, i, 60, a, (a2 & 1099511627775) | (b2 <&s 40)); opt_set(st, j, 63, 0, 0); i <- j + 1; $continue;
+        }
+        $if (op == 21 && op2 == 51) {
+            opt_set(st, i, 61, a, a2); opt_set(st, j, 63, 0, 0); i <- j + 1; $continue;
+        }
+        $if (op == 8 && op2 == 9) {
+            opt_set(st, i, 62, a2, a); opt_set(st, j, 63, 0, 0); i <- j + 1; $continue;
+        }
+        $if (op == 57 && op2 == 9) {
+            opt_set(st, i, 64, a2, a); opt_set(st, j, 63, 0, 0); i <- j + 1; $continue;
+        }
+        i <- i + 1;
+    }
+}
+
+$fn: fuse_pairs(ptr st) -> void {
+    $var: int64 n <- sg(st, 8);
+    $var: int64 i <- 0;
+    $while (i < n - 1) {
+        $var: int64 op <- opt_op(st, i);
+        $var: int64 op2 <- opt_op(st, i + 1);
+        $var: int64 a <- opt_a(st, i);
+        $var: int64 a2 <- opt_a(st, i + 1);
+        $var: int64 b2 <- opt_b(st, i + 1);
+        $if (op == 4 && op2 == 7) {
+            opt_set(st, i, 51, a, 0); opt_set(st, i + 1, 63, 0, 0); i <- i + 2; $continue;
+        }
+        $if (op == 1 && op2 == 13) {
+            opt_set(st, i, 53, a, a2 | (b2 <&s 8)); opt_set(st, i + 1, 63, 0, 0); i <- i + 2; $continue;
+        }
+        $if (op == 4 && op2 == 13) {
+            opt_set(st, i, 54, a, a2 | (b2 <&s 8)); opt_set(st, i + 1, 63, 0, 0); i <- i + 2; $continue;
+        }
+        $if (op == 13 && op2 == 14) {
+            opt_set(st, i, 55, a2, a | (opt_b(st, i) <&s 8)); opt_set(st, i + 1, 63, 0, 0); i <- i + 2; $continue;
+        }
+        $if (op == 31 && op2 == 31) {
+            opt_set(st, i, 56, a, opt_b(st, i) | (b2 <&s 8) | ((a2 & 4294967295) <&s 16)); opt_set(st, i + 1, 63, 0, 0); i <- i + 2; $continue;
+        }
+        $if (op == 8 && op2 == 8) {
+            opt_set(st, i, 57, a | (a2 <&s 8), 0); opt_set(st, i + 1, 63, 0, 0); i <- i + 2; $continue;
+        }
+        $if (op == 26 && op2 == 21) {
+            opt_set(st, i, 58, a2, 0); opt_set(st, i + 1, 63, 0, 0); i <- i + 2; $continue;
+        }
+        $if (op == 7 && op2 == 4) {
+            opt_set(st, i, 52, a2, 0); opt_set(st, i + 1, 63, 0, 0); i <- i + 2; $continue;
+        }
+        i <- i + 1;
+    }
+}
+
+$fn: opt_is_target_op(int64 op) -> int64 {
+    $if (op == 14 || op == 15 || op == 16 || op == 36 || op == 55 || op == 9 || op == 62 || op == 64) { $ret 1; }
+    $ret 0;
+}
+
+$fn: optimize_image(ptr st, int64 fuse) -> void {
+    $if (fuse == 1) { fuse_pairs(st); fuse_again(st); }
+    $var: int64 n <- sg(st, 8);
+    $var: ptr map <- map_region(n * 8 + 4096);
+    $var: ptr out <- map_region(n * 24 + 4096);
+    $if (map == 0 || out == 0) {
+        err_str("[ERR_VVM_LOAD] cannot allocate the optimizer tables\n");
+        $sys_exit(67);
+    }
+    $var: int64 newn <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 op <- opt_op(st, i);
+        $if (fuse == 1 && (op == 17 || op == 63)) { store_i64(map + i * 8, -1); }
+        $else { store_i64(map + i * 8, newn); newn <- newn + 1; }
+        i <- i + 1;
+    }
+    i <- n - 1;
+    $var: int64 nxt <- newn;
+    $while (i >= 0) {
+        $if (load_i64(map + i * 8) < 0) { store_i64(map + i * 8, nxt); }
+        $else { nxt <- load_i64(map + i * 8); }
+        i <- i - 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        $var: int64 op <- opt_op(st, i);
+        $if (fuse == 0 || (op != 17 && op != 63)) {
+            $var: ptr r <- out + load_i64(map + i * 8) * 24;
+            $var: int64 a <- opt_a(st, i);
+            $if (opt_is_target_op(op) == 1) { a <- load_i64(map + a * 8) * 24; }
+            $if (op == 65 || op == 66 || op == 67) {
+                a <- (a & 4294967295) | ((load_i64(map + (a >&s 32) * 8) * 24) <&s 32);
+            }
+            store_i64(r, op);
+            store_i64(r + 8, a);
+            store_i64(r + 16, opt_b(st, i));
+        }
+        i <- i + 1;
+    }
+    $var: int64 nfn <- sg(st, 56);
+    $var: int64 f <- 0;
+    $while (f < nfn) {
+        $var: ptr e <- sg(st, 48) + f * 24 + 8;
+        store_i64(e, load_i64(map + load_i64(e) * 8) * 24);
+        f <- f + 1;
+    }
+    ss(st, 160, load_i64(map + sg(st, 160) * 8) * 24);
+    ss(st, 0, out);
+    ss(st, 8, newn);
+}

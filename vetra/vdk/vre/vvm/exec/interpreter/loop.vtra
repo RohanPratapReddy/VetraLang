@@ -1,0 +1,622 @@
+# --- The interpreter: executes the verified, linked records ---
+# Registers: acc (the accumulator), pc (record index), fp (frame pointer), gsp (guest frame stack pointer, grows down),
+# vsp (value stack depth), csp (call stack depth). Locals live at fp + offset (offsets are negative), as in compiled code.
+# Call stack entry (32 bytes): return pc, caller fp, caller gsp, caller value stack depth.
+$fn: rotate(int64 x, int64 n, int64 w, int64 right) -> int64 {
+    $if (w == 64) {
+        $var: uint64 u <- x;
+        $if (right == 1) { $ret u >&r n; }
+        $ret u <&r n;
+    }
+    $var: int64 m <- (1 <&s w) - 1;
+    $var: int64 v <- x & m;
+    $var: int64 k <- (n & 31) % w;
+    $if (k == 0) { $ret v; }
+    $var: uint64 uv <- v;
+    $var: int64 hi <- 0;
+    $var: int64 lo <- 0;
+    $if (right == 1) {
+        lo <- uv >&s k;
+        hi <- v <&s (w - k);
+    } $else {
+        hi <- v <&s k;
+        lo <- uv >&s (w - k);
+    }
+    $ret (hi | lo) & m;
+}
+
+$fn: vm_bin(ptr st, int64 op, int64 lhs, int64 rhs, int64 w, int64 s) -> int64 {
+    $if (op == 43) { $ret lhs + rhs; }
+    $if (op == 45) { $ret lhs - rhs; }
+    $if (op == 42) { $ret lhs * rhs; }
+    $if (op == 47 || op == 140 || op == 37) {
+        $if (rhs == 0) { vm_trap(st, 1); }
+        $if (rhs == -1 && lhs == 0 - 9223372036854775807 - 1) { vm_trap(st, 2); }
+        $if (op == 37) { $ret lhs % rhs; }
+        $ret lhs // rhs;
+    }
+    $if (op == 38) { $ret lhs & rhs; }
+    $if (op == 124) { $ret lhs | rhs; }
+    $if (op == 94) { $ret lhs ^ rhs; }
+    $if (op == 136) { $ret lhs <&s rhs; }
+    $if (op == 137) {
+        $if (s == 1) { $ret lhs >&s rhs; }
+        $var: uint64 ul <- lhs;
+        $ret ul >&s rhs;
+    }
+    $if (op == 138) { $ret rotate(lhs, rhs, w, 0); }
+    $if (op == 139) { $ret rotate(lhs, rhs, w, 1); }
+    $if (op == 130) { $if (lhs == rhs) { $ret 1; } $ret 0; }
+    $if (op == 131) { $if (lhs != rhs) { $ret 1; } $ret 0; }
+    $if (op == 60) { $if (lhs < rhs) { $ret 1; } $ret 0; }
+    $if (op == 132) { $if (lhs <= rhs) { $ret 1; } $ret 0; }
+    $if (op == 62) { $if (lhs > rhs) { $ret 1; } $ret 0; }
+    $if (lhs >= rhs) { $ret 1; }
+    $ret 0;
+}
+
+$fn: print_stats(ptr st) -> void {
+    err_str("[vvm] steps=");
+    err_dec(st, sg(st, 128));
+    err_str(" calls=");
+    err_dec(st, sg(st, 136));
+    err_str("\n");
+}
+
+$fn: vm_exit(ptr st, int64 code) -> void {
+    $if ((sg(st, 72) & 1) != 0) { print_stats(st); }
+    $if ((sg(st, 72) & 2) != 0) { print_mode_facts(st); }
+    $if ((sg(st, 72) & 4) != 0) { print_counters(st); }
+    $sys_exit(code);
+}
+
+# Inline fast path for the common binary operations; everything else goes to vm_bin.
+# (written out where it is used: the loop is the only place where a call per operation costs enough to matter)
+# begin loop
+$fn: vm_run(ptr st, int64 pc0) -> int64 {
+    $var: ptr code <- sg(st, 0);
+    $var: ptr vst <- sg(st, 80);
+    $var: ptr cst <- sg(st, 88);
+    $var: ptr regs <- st + 3000;
+    $var: int64 lo <- sg(st, 96);
+    $var: int64 maxs <- sg(st, 64);
+    $var: int64 mcopy <- wt_id("mem_copy");
+    $var: int64 conv <- wt_id("f_conv_top");
+    $var: int64 pc <- pc0;
+    $var: int64 acc <- 0;
+    $var: int64 fp <- 0;
+    $var: int64 gsp <- sg(st, 104);
+    $var: int64 vsp <- 0;
+    $var: int64 csp <- 0;
+    $var: int64 steps <- 0;
+    $var: int64 calls <- 0;
+    $var: ptr rec <- 0;
+    $var: int64 op <- 0;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 t <- 0;
+    $var: int64 u <- 0;
+    $var: ptr ce <- 0;
+    $var: int64 rcx <- 0;
+    $var: int64 ckat <- sg(st, 904);   # [count]
+    $if (pc0 == 0 - 3) {   # [count]
+        acc <- sg(st, 832);   # [count]
+        pc <- sg(st, 840);   # [count]
+        fp <- sg(st, 848);   # [count]
+        gsp <- sg(st, 856);   # [count]
+        vsp <- sg(st, 864);   # [count]
+        csp <- sg(st, 872);   # [count]
+        rcx <- sg(st, 880);   # [count]
+        steps <- sg(st, 888);   # [count]
+        calls <- sg(st, 896);   # [count]
+    }   # [count]
+    $var: int64 curf <- 0;   # [ctx]
+    $var: int64 act <- 0;   # [hook]
+    $var: int64 hk1 <- sg(st, 928);   # [hook]
+    $var: int64 hk2 <- sg(st, 936);   # [hook]
+    $var: int64 hk3 <- sg(st, 944);   # [hook]
+    $var: ptr lp <- sg(st, 504);   # [tier]
+    $if (pc0 != 0) {   # [tier]
+        gsp <- sg(st, 592);   # [tier]
+        vsp <- sg(st, 600);   # [tier]
+        csp <- sg(st, 608);   # [tier]
+        store_i64(cst + csp, -2);   # [tier]
+        store_i64(cst + csp + 8, 0);   # [tier]
+        store_i64(cst + csp + 16, gsp);   # [tier]
+        store_i64(cst + csp + 24, vsp);   # [tier]
+        store_i64(cst + csp + 32, 0);   # [tier]
+        csp <- csp + 40;   # [tier]
+    }   # [tier]
+    $loop {
+        steps <- steps + 1;   # [count]
+        $if (maxs > 0 && steps > maxs) { ss(st, 128, steps); vm_step_limit(st); }   # [count]
+        $if (hk1 != 0) {   # [hook]
+            ss(st, 1008, csp);   # [hook]
+            ss(st, 1016, fp);   # [hook]
+            ss(st, 128, steps);   # [hook]
+            ss(st, 976, sg(st, 976) + 1);   # [hook]
+            t <- call_ptr(hk1, st, pc // 24, curf);   # [hook]
+            $if (t >= 256) { act <- t; }   # [hook]
+        }   # [hook]
+        $if (act >= 256) { hook_action(st, act); }   # [hook]
+        $if (steps == ckat) {   # [count]
+            ss(st, 832, acc);   # [count]
+            ss(st, 840, pc);   # [count]
+            ss(st, 848, fp);   # [count]
+            ss(st, 856, gsp);   # [count]
+            ss(st, 864, vsp);   # [count]
+            ss(st, 872, csp);   # [count]
+            ss(st, 880, rcx);   # [count]
+            ss(st, 888, steps - 1);   # [count]
+            ss(st, 896, calls);   # [count]
+            checkpoint_write(st);   # [count]
+            ckat <- 0;   # [count]
+        }   # [count]
+        rec <- code + pc;
+        op <- load_i64(rec);
+        a <- load_i64(rec + 8);
+        $if (op >= 51) {
+            $if (op >= 65) {
+                b <- load_i64(rec + 16);
+                $var: int64 pk <- 0;
+                $if (op == 65) {
+                    t <- load_i64(fp + (((a & 65535) ^ 32768) - 32768));
+                    u <- load_i64(fp + ((((a >&s 16) & 65535) ^ 32768) - 32768));
+                    pk <- b;
+                } $else $if (op == 66) {
+                    t <- load_i64(fp + (((a & 65535) ^ 32768) - 32768));
+                    u <- ((b & 4294967295) ^ 2147483648) - 2147483648;
+                    pk <- b >&s 32;
+                } $else {
+                    vsp <- vsp - 8;
+                    t <- load_i64(vst + vsp);
+                    u <- ((a & 4294967295) ^ 2147483648) - 2147483648;
+                    pk <- b;
+                }
+                $var: int64 o <- pk & 255;
+                $if (o == 130) { $if (t == u) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (o == 131) { $if (t != u) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (o == 60) { $if (t < u) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (o == 62) { $if (t > u) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (o == 132) { $if (t <= u) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (o == 43) { acc <- t + u; }
+                $else $if (o == 45) { acc <- t - u; }
+                $else $if (o == 38) { acc <- t & u; }
+                $else $if (o == 42) { acc <- t * u; }
+                $else {
+                    ss(st, 144, pc // 24);
+                    acc <- vm_bin(st, o, t, u, (pk >&s 8) & 255, (pk >&s 16) & 255);
+                }
+                $if (acc == 0) {
+                    $if ((a >&s 32) < pc) { store_i64(lp + curf * 8, load_i64(lp + curf * 8) + 1); }   # [tier]
+                    pc <- a >&s 32;
+                } $else { pc <- pc + 24; }
+            } $else $if (op == 59 || op == 60) {
+                b <- load_i64(rec + 16);
+                t <- load_i64(fp + a);
+                $var: int64 pk <- 0;
+                $if (op == 59) {
+                    u <- load_i64(fp + (((b & 4294967295) ^ 2147483648) - 2147483648));
+                    pk <- b >&s 32;
+                } $else {
+                    u <- ((b & 1099511627775) ^ 549755813888) - 549755813888;
+                    pk <- b >&s 40;
+                }
+                $var: int64 o <- pk & 255;
+                $if (o == 43) { acc <- t + u; }
+                $else $if (o == 45) { acc <- t - u; }
+                $else $if (o == 130) { $if (t == u) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (o == 131) { $if (t != u) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (o == 60) { $if (t < u) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (o == 62) { $if (t > u) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (o == 132) { $if (t <= u) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (o == 38) { acc <- t & u; }
+                $else $if (o == 42) { acc <- t * u; }
+                $else {
+                    ss(st, 144, pc // 24);
+                    acc <- vm_bin(st, o, t, u, (pk >&s 8) & 255, (pk >&s 16) & 255);
+                }
+                pc <- pc + 24;
+            } $else $if (op == 51) {
+                acc <- load_i64(fp + a);
+                store_i64(vst + vsp, acc);
+                vsp <- vsp + 8;
+                pc <- pc + 24;
+            } $else $if (op == 53 || op == 54 || op == 55) {
+                b <- load_i64(rec + 16);
+                vsp <- vsp - 8;
+                t <- load_i64(vst + vsp);
+                u <- a;
+                $if (op == 54) { u <- load_i64(fp + a); }
+                $if (op == 55) { u <- acc; }
+                $var: int64 o <- b & 255;
+                $if (o == 43) { acc <- t + u; }
+                $else $if (o == 45) { acc <- t - u; }
+                $else $if (o == 130) { $if (t == u) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (o == 131) { $if (t != u) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (o == 60) { $if (t < u) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (o == 62) { $if (t > u) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (o == 132) { $if (t <= u) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (o == 38) { acc <- t & u; }
+                $else $if (o == 42) { acc <- t * u; }
+                $else {
+                    ss(st, 144, pc // 24);
+                    acc <- vm_bin(st, o, t, u, (b >&s 8) & 255, (b >&s 16) & 255);
+                }
+                $if (op == 55) {
+                    $if (acc == 0) {
+                        $if (a < pc) { store_i64(lp + curf * 8, load_i64(lp + curf * 8) + 1); }   # [tier]
+                        pc <- load_i64(rec + 8);
+                    } $else { pc <- pc + 24; }
+                } $else { pc <- pc + 24; }
+            } $else $if (op == 52) {
+                store_i64(vst + vsp, acc);
+                vsp <- vsp + 8;
+                acc <- load_i64(fp + a);
+                pc <- pc + 24;
+            } $else $if (op == 56) {
+                b <- load_i64(rec + 16);
+                store_i64(fp + a, load_i64(regs + (b & 255) * 8));
+                t <- (b >&s 16) & 4294967295;
+                store_i64(fp + ((t ^ 2147483648) - 2147483648), load_i64(regs + ((b >&s 8) & 255) * 8));
+                pc <- pc + 24;
+            } $else $if (op == 57) {
+                vsp <- vsp - 8;
+                store_i64(regs + (a & 255) * 8, load_i64(vst + vsp));
+                vsp <- vsp - 8;
+                store_i64(regs + ((a >&s 8) & 255) * 8, load_i64(vst + vsp));
+                pc <- pc + 24;
+            } $else $if (op == 58) {
+                acc <- load_u8(acc);
+                store_i64(fp + a, acc);
+                pc <- pc + 24;
+            } $else $if (op == 61) {
+                store_i64(fp + a, acc);
+                acc <- load_i64(fp + load_i64(rec + 16));
+                store_i64(vst + vsp, acc);
+                vsp <- vsp + 8;
+                pc <- pc + 24;
+            } $else $if (op == 62 || op == 64) {
+                b <- load_i64(rec + 16);
+                vsp <- vsp - 8;
+                store_i64(regs + (b & 255) * 8, load_i64(vst + vsp));
+                $if (op == 64) {
+                    vsp <- vsp - 8;
+                    store_i64(regs + ((b >&s 8) & 255) * 8, load_i64(vst + vsp));
+                }
+                calls <- calls + 1;
+                $if (csp >= 41943040) { ss(st, 144, pc // 24); vm_trap(st, 9); }
+                ce <- cst + csp;
+                store_i64(ce, pc + 24);
+                store_i64(ce + 8, fp);
+                store_i64(ce + 16, gsp);
+                store_i64(ce + 24, vsp);
+                store_i64(ce + 32, curf);   # [ctx]
+                csp <- csp + 40;
+                pc <- a;
+            } $else { ss(st, 144, pc // 24); vm_trap(st, 3); }
+        }
+        $else $if (op >= 24) {
+            $if (op == 31) { store_i64(fp + a, load_i64(regs + load_i64(rec + 16) * 8)); pc <- pc + 24; }
+            $else $if (op == 30) {
+                curf <- a >&s 32;   # [ctx]
+                $if (tier_check(st, curf) == 1) {   # [tier]
+                    ss(st, 592, gsp);   # [tier]
+                    ss(st, 600, vsp);   # [tier]
+                    ss(st, 608, csp);   # [tier]
+                    acc <- tier_call(st, curf);   # [tier]
+                    csp <- csp - 40;   # [tier]
+                    ce <- cst + csp;   # [tier]
+                    pc <- load_i64(ce);   # [tier]
+                    fp <- load_i64(ce + 8);   # [tier]
+                    gsp <- load_i64(ce + 16);   # [tier]
+                    vsp <- load_i64(ce + 24);   # [tier]
+                    curf <- load_i64(ce + 32);   # [tier]
+                    $if (pc < 0) {   # [tier]
+                        $if (pc == -2) { $ret acc; }   # [tier]
+                        ss(st, 128, steps);   # [tier]
+                        ss(st, 136, calls);   # [tier]
+                        vm_exit(st, acc);   # [tier]
+                    }   # [tier]
+                    $continue;   # [tier]
+                }   # [tier]
+                fp <- gsp;
+                gsp <- gsp - load_i64(rec + 16);
+                $if (gsp < lo || vsp + (a & 4294967295) * 8 >= 8388608) { ss(st, 144, pc // 24); vm_trap(st, 9); }
+                $if (hk2 != 0) {   # [hook]
+                    ss(st, 1008, csp);   # [hook]
+                    ss(st, 1016, fp);   # [hook]
+                    ss(st, 128, steps);   # [hook]
+                    ss(st, 984, sg(st, 984) + 1);   # [hook]
+                    t <- call_ptr(hk2, st, curf, csp // 40);   # [hook]
+                    $if (t >= 256) { act <- t; }   # [hook]
+                }   # [hook]
+                pc <- pc + 24;
+            }
+            $else $if (op == 26) { acc <- load_u8(acc); pc <- pc + 24; }
+            $else $if (op == 27) { acc <- load_i64(acc); pc <- pc + 24; }
+            $else $if (op == 29) {
+                $if (a == 4) {
+                    vsp <- vsp - 16;
+                    acc <- $sys_open(load_i64(vst + vsp), load_i64(vst + vsp + 8), acc);
+                    $if (acc >= 0) { ss(st, 808, sg(st, 808) + 1); }   # [count]
+                } $else $if (a == 5) {
+                    vsp <- vsp - 16;
+                    acc <- $sys_read(load_i64(vst + vsp), load_i64(vst + vsp + 8), acc);
+                } $else $if (a == 6) {
+                    vsp <- vsp - 16;
+                    acc <- $sys_write(load_i64(vst + vsp), load_i64(vst + vsp + 8), acc);
+                } $else $if (a == 7) {
+                    acc <- $sys_close(acc);
+                    $if (acc == 0) { ss(st, 808, sg(st, 808) - 1); }   # [count]
+                } $else $if (a == 8) {
+                    acc <- guest_mmap(acc);
+                } $else $if (a == 9) {
+                    vsp <- vsp - 8;
+                    acc <- $sys_fchmod(load_i64(vst + vsp), acc);
+                } $else $if (a == mcopy) {
+                    vsp <- vsp - 16;
+                    block_words(st, 1, load_i64(vst + vsp), load_i64(vst + vsp + 8), acc);
+                    acc <- 0;
+                } $else $if (a == conv) {
+                    t <- load_i64(vst + vsp - 8);
+                    store_i64(vst + vsp - 8, w_to_double(st, t, 0, 0));
+                } $else {
+                    u <- wt_argc(a);
+                    $if (u == 1) { acc <- vw_call(st, a, acc, 0, 0); }
+                    $else $if (u == 2) {
+                        vsp <- vsp - 8;
+                        acc <- vw_call(st, a, load_i64(vst + vsp), acc, 0);
+                    } $else $if (u == 3) {
+                        vsp <- vsp - 16;
+                        acc <- vw_call(st, a, load_i64(vst + vsp), load_i64(vst + vsp + 8), acc);
+                    } $else { acc <- vw_call(st, a, 0, 0, 0); }
+                }
+                pc <- pc + 24;
+            }
+            $else $if (op == 24) {
+                vsp <- vsp - 8;
+                store_u8(load_i64(vst + vsp), acc);
+                pc <- pc + 24;
+            }
+            $else $if (op == 25) {
+                vsp <- vsp - 8;
+                store_i64(load_i64(vst + vsp), acc);
+                pc <- pc + 24;
+            }
+            $else $if (op == 32) {
+                $if (hk3 != 0) {   # [hook]
+                    ss(st, 1008, csp);   # [hook]
+                    ss(st, 1016, fp);   # [hook]
+                    ss(st, 128, steps);   # [hook]
+                    ss(st, 992, sg(st, 992) + 1);   # [hook]
+                    t <- call_ptr(hk3, st, curf, csp // 40);   # [hook]
+                    $if (t >= 256) { act <- t; }   # [hook]
+                }   # [hook]
+                $if (csp == 0) { ss(st, 144, pc // 24); vm_trap(st, 4); }
+                csp <- csp - 40;
+                ce <- cst + csp;
+                pc <- load_i64(ce);
+                fp <- load_i64(ce + 8);
+                gsp <- load_i64(ce + 16);
+                vsp <- load_i64(ce + 24);
+                curf <- load_i64(ce + 32);   # [ctx]
+                $if (pc < 0) {
+                    $if (pc == -2) { $ret acc; }   # [tier]
+                    ss(st, 128, steps); ss(st, 136, calls); vm_exit(st, acc);
+                }
+            }
+            $else $if (op == 28) {
+                ss(st, 128, steps);
+                ss(st, 136, calls);
+                vm_exit(st, acc);
+            }
+            $else $if (op == 34) { acc <- a; pc <- pc + 24; }
+            $else $if (op == 35) {
+                vsp <- vsp - 8;
+                t <- fn_from_token(st, load_i64(vst + vsp));
+                $if (t < 0) { ss(st, 144, pc // 24); vm_trap(st, 8); }
+                calls <- calls + 1;
+                $if (csp >= 41943040) { ss(st, 144, pc // 24); vm_trap(st, 9); }
+                ce <- cst + csp;
+                store_i64(ce, pc + 24);
+                store_i64(ce + 8, fp);
+                store_i64(ce + 16, gsp);
+                store_i64(ce + 24, vsp);
+                store_i64(ce + 32, curf);   # [ctx]
+                csp <- csp + 40;
+                pc <- fn_entry(st, t);
+            }
+            $else $if (op == 36) {
+                vsp <- vsp - 8;
+                $if (load_i64(vst + vsp) != acc) { pc <- a; } $else { pc <- pc + 24; }
+            }
+            $else $if (op == 37) {
+                t <- a & 255;
+                $if (t == 8) {
+                    acc <- acc & 255;
+                    $if ((a & 256) != 0) { acc <- (acc ^ 128) - 128; }
+                } $else $if (t == 16) {
+                    acc <- acc & 65535;
+                    $if ((a & 256) != 0) { acc <- (acc ^ 32768) - 32768; }
+                } $else $if (t == 32) {
+                    acc <- acc & 4294967295;
+                    $if ((a & 256) != 0) { acc <- (acc ^ 2147483648) - 2147483648; }
+                }
+                pc <- pc + 24;
+            }
+            $else $if (op == 38) { acc <- lane_get(acc, 32); pc <- pc + 24; }
+            $else $if (op == 39) {
+                vsp <- vsp - 8;
+                lane_put(load_i64(vst + vsp), 32, acc & 4294967295);
+                pc <- pc + 24;
+            }
+            $else $if (op == 40) {
+                rcx <- acc;
+                vsp <- vsp - 8;
+                acc <- load_i64(vst + vsp);
+                pc <- pc + 24;
+            }
+            $else $if (op == 42) {
+                b <- load_i64(rec + 16);
+                ss(st, 144, pc // 24);
+                acc <- vm_bin(st, a, acc, rcx, b & 255, (b >&s 8) & 255);
+                pc <- pc + 24;
+            }
+            $else $if (op == 43) { acc <- acc + a; pc <- pc + 24; }
+            $else $if (op == 44) {
+                t <- guest_mmap(4096);
+                store_i64(t, t + 32);
+                store_i64(t + 8, 0);
+                store_i64(t + 16, 500);
+                acc <- t;
+                pc <- pc + 24;
+            }
+            $else $if (op == 45) {
+                vsp <- vsp - 8;
+                t <- load_i64(vst + vsp);
+                u <- load_i64(t + 8);
+                store_i64(load_i64(t) + u * 8, acc);
+                store_i64(t + 8, u + 1);
+                pc <- pc + 24;
+            }
+            $else $if (op == 46) {
+                u <- load_i64(acc + 8) - 1;
+                store_i64(acc + 8, u);
+                acc <- load_i64(load_i64(acc) + u * 8);
+                pc <- pc + 24;
+            }
+            $else $if (op == 47) { acc <- load_i64(acc + 8); pc <- pc + 24; }
+            $else $if (op == 48) {
+                vsp <- vsp - 8;
+                t <- load_i64(vst + vsp);
+                acc <- load_i64(load_i64(t) + acc * 8);
+                pc <- pc + 24;
+            }
+            $else $if (op == 49) {
+                vsp <- vsp - 16;
+                t <- load_i64(vst + vsp);
+                u <- load_i64(vst + vsp + 8);
+                store_i64(load_i64(t) + u * 8, acc);
+                pc <- pc + 24;
+            }
+            $else $if (op == 50) { vsp <- vsp - 8; pc <- pc + 24; }
+            $else $if (op == 33) { ss(st, 144, pc // 24); vm_trap(st, 3); }
+            $else { ss(st, 144, pc // 24); vm_trap(st, 3); }
+        }
+        $else $if (op >= 12) {
+            $if (op == 13) {
+                b <- load_i64(rec + 16);
+                vsp <- vsp - 8;
+                t <- load_i64(vst + vsp);
+                $if (a == 43) { acc <- t + acc; }
+                $else $if (a == 45) { acc <- t - acc; }
+                $else $if (a == 130) { $if (t == acc) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (a == 131) { $if (t != acc) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (a == 60) { $if (t < acc) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (a == 62) { $if (t > acc) { acc <- 1; } $else { acc <- 0; } }
+                $else $if (a == 42) { acc <- t * acc; }
+                $else {
+                    ss(st, 144, pc // 24);
+                    acc <- vm_bin(st, a, t, acc, b & 255, (b >&s 8) & 255);
+                }
+                pc <- pc + 24;
+            }
+            $else $if (op == 21) { store_i64(fp + a, acc); pc <- pc + 24; }
+            $else $if (op == 14) {
+                $if (acc == 0) {
+                    $if (a < pc) { store_i64(lp + curf * 8, load_i64(lp + curf * 8) + 1); }   # [tier]
+                    pc <- a;
+                } $else { pc <- pc + 24; }
+            }
+            $else $if (op == 23) {
+                $if (hk3 != 0) {   # [hook]
+                    ss(st, 1008, csp);   # [hook]
+                    ss(st, 1016, fp);   # [hook]
+                    ss(st, 128, steps);   # [hook]
+                    ss(st, 992, sg(st, 992) + 1);   # [hook]
+                    t <- call_ptr(hk3, st, curf, csp // 40);   # [hook]
+                    $if (t >= 256) { act <- t; }   # [hook]
+                }   # [hook]
+                $if (csp == 0) { ss(st, 144, pc // 24); vm_trap(st, 4); }
+                csp <- csp - 40;
+                ce <- cst + csp;
+                pc <- load_i64(ce);
+                fp <- load_i64(ce + 8);
+                gsp <- load_i64(ce + 16);
+                vsp <- load_i64(ce + 24);
+                curf <- load_i64(ce + 32);   # [ctx]
+                $if (pc < 0) {
+                    $if (pc == -2) { $ret acc; }   # [tier]
+                    ss(st, 128, steps); ss(st, 136, calls); vm_exit(st, acc);
+                }
+            }
+            $else $if (op == 16) {
+                $if (a < pc) { store_i64(lp + curf * 8, load_i64(lp + curf * 8) + 1); }   # [tier]
+                pc <- a;
+            }
+            $else $if (op == 15) {
+                $if (acc != 0) {
+                    $if (a < pc) { store_i64(lp + curf * 8, load_i64(lp + curf * 8) + 1); }   # [tier]
+                    pc <- a;
+                } $else { pc <- pc + 24; }
+            }
+            $else $if (op == 17) { pc <- pc + 24; }
+            $else $if (op == 22) {
+                vsp <- vsp - 8;
+                store_i64(acc + a, load_i64(vst + vsp));
+                pc <- pc + 24;
+            }
+            $else $if (op == 12) { $if (acc == 0) { acc <- 1; } $else { acc <- 0; } pc <- pc + 24; }
+            $else $if (op == 18) { $if (acc != 0) { acc <- 1; } $else { acc <- 0; } pc <- pc + 24; }
+            $else $if (op == 19) { acc <- 0; pc <- pc + 24; }
+            $else $if (op == 20) { acc <- 1; pc <- pc + 24; }
+            $else { ss(st, 144, pc // 24); vm_trap(st, 3); }
+        }
+        $else {
+            $if (op == 4) { acc <- load_i64(fp + a); pc <- pc + 24; }
+            $else $if (op == 7) {
+                store_i64(vst + vsp, acc);
+                vsp <- vsp + 8;
+                pc <- pc + 24;
+            }
+            $else $if (op == 1) { acc <- a; pc <- pc + 24; }
+            $else $if (op == 8) {
+                vsp <- vsp - 8;
+                store_i64(regs + a * 8, load_i64(vst + vsp));
+                pc <- pc + 24;
+            }
+            $else $if (op == 9) {
+                calls <- calls + 1;
+                $if (csp >= 41943040) { ss(st, 144, pc // 24); vm_trap(st, 9); }
+                ce <- cst + csp;
+                store_i64(ce, pc + 24);
+                store_i64(ce + 8, fp);
+                store_i64(ce + 16, gsp);
+                store_i64(ce + 24, vsp);
+                store_i64(ce + 32, curf);   # [ctx]
+                csp <- csp + 40;
+                pc <- a;
+            }
+            $else $if (op == 5) { acc <- fp + a; pc <- pc + 24; }
+            $else $if (op == 6) { acc <- load_i64(acc + a); pc <- pc + 24; }
+            $else $if (op == 2) { acc <- sg(st, 32) + a; pc <- pc + 24; }
+            $else $if (op == 3) { acc <- a; pc <- pc + 24; }
+            $else $if (op == 10) { acc <- 0 - acc; pc <- pc + 24; }
+            $else $if (op == 11) { acc <- ~acc; pc <- pc + 24; }
+            $else $if (op == 0) {
+                store_i64(regs, sg(st, 112));
+                store_i64(regs + 8, sg(st, 120));
+                store_i64(cst, -1);
+                store_i64(cst + 8, 0);
+                store_i64(cst + 16, gsp);
+                store_i64(cst + 24, 0);
+                csp <- 40;
+                pc <- sg(st, 160);
+            }
+            $else { ss(st, 144, pc // 24); vm_trap(st, 3); }
+        }
+    }
+    $ret 0;
+}
+# end loop

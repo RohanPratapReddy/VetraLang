@@ -1,0 +1,62 @@
+# --- Loader: read an image of the first-stage bytecode into the machine ---
+# File: 32 byte header ("VBC0", record count at 8, name pool length at 16, read-only data length at 24),
+# then count * 24 byte records (operation, a, b), the name pool, the read-only data.
+# The image buffer is kept and the records are rewritten in place by the verifier (calls and jumps become record indices).
+$fn: load_image(ptr st, ptr path) -> void {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) {
+        err_str("[ERR_VVM_IMAGE] cannot open the image\n");
+        $sys_exit(66);
+    }
+    $var: int64 cap <- 67108864;
+    $var: ptr buf <- map_region(cap);
+    $if (buf == 0) {
+        err_str("[ERR_VVM_LOAD] cannot allocate the image buffer\n");
+        $sys_exit(67);
+    }
+    $var: int64 total <- 0;
+    $loop {
+        $var: int64 got <- $sys_read(fd, buf + total, cap - total);
+        $if (got < 0) {
+            err_str("[ERR_VVM_IMAGE] read failed\n");
+            $sys_exit(66);
+        }
+        $if (got == 0) { $break; }
+        total <- total + got;
+        $if (total >= cap) {
+            err_str("[ERR_VVM_LOAD] image too large\n");
+            $sys_exit(67);
+        }
+    }
+    $sys_close(fd);
+    $if (total < 32) { reject(st, "image too short"); }
+    ss(st, 168, buf);
+    ss(st, 176, total);
+    $var: int64 m0 <- load_u8(buf + 0);
+    $var: int64 m1 <- load_u8(buf + 1);
+    $var: int64 m2 <- load_u8(buf + 2);
+    $var: int64 m3 <- load_u8(buf + 3);
+    $if (m0 == 86 && m1 == 66 && m2 == 70 && m3 == 49) {
+        $if (total < 64) { reject(st, "image too short"); }
+        $var: int64 ver <- load_u8(buf + 4);
+        $if (ver == 2) { decode_first(st, buf, total); $ret; }
+        $if (ver == 1) { decode_second(st, buf, total); $ret; }
+        reject(st, "unknown stream version");
+    }
+    $if (m0 == 68 && m1 == 67 && m2 == 86 && m3 == 49) { decode_second(st, buf, total); $ret; }
+    $if (m0 != 86 || m1 != 66 || m2 != 67 || m3 != 48) { reject(st, "bad image magic"); }
+    $var: int64 n <- load_i64(buf + 8);
+    $var: int64 plen <- load_i64(buf + 16);
+    $var: int64 rlen <- load_i64(buf + 24);
+    $if (n < 2 || n > 4000000 || plen < 0 || rlen < 0 || plen > cap || rlen > cap) { reject(st, "bad image counts"); }
+    $if (32 + n * 24 + plen + rlen > total) { reject(st, "image size mismatch"); }
+    $if (plen > 0 && load_u8(buf + 32 + n * 24 + plen - 1) != 0) { reject(st, "name pool not terminated"); }
+    ss(st, 168, buf);
+    ss(st, 176, total);
+    ss(st, 0, buf + 32);
+    ss(st, 8, n);
+    ss(st, 16, buf + 32 + n * 24);
+    ss(st, 24, plen);
+    ss(st, 32, buf + 32 + n * 24 + plen);
+    ss(st, 40, rlen);
+}

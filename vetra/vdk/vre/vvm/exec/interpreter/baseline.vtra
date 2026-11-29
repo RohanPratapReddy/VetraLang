@@ -1,0 +1,315 @@
+# --- Baseline compiler (x86-64): one function of the verified, linked records to machine code ---
+# Reads the records as they were before the optimizer (slot 624, entries at slot 640) so every operation is a plain one.
+# Code runs on the machine stack with the same frame layout the first-stage compiler uses: locals below rbp, pushes on the stack,
+# arguments in rdi, rsi, rdx, rcx, r8, r9, result in rax; every register except rbp and rsp may be clobbered by a call.
+# Calls go through dispatch cells (one per function): a cell holds the code of a compiled function or the bridge stub that enters the
+# interpreter. Division checks and the stack limit raise the same traps as the interpreter. Absolute addresses are embedded.
+# Slots: 520 write cursor, 528 start of the function being compiled, 544 record offset table, 552 patch table, 560 patch count,
+#  568 trap helper, 576 exit helper, 584 token helper, 656 stack trap helper, 680 refusal reason.
+$fn: jx_u8(ptr st, int64 b) -> void {
+    $var: ptr p <- sg(st, 520);
+    store_u8(p, b & 255);
+    ss(st, 520, p + 1);
+}
+
+$fn: jx_u32(ptr st, int64 v) -> void {
+    jx_u8(st, v); jx_u8(st, v >&s 8); jx_u8(st, v >&s 16); jx_u8(st, v >&s 24);
+}
+
+$fn: jx_u64(ptr st, int64 v) -> void {
+    jx_u32(st, v);
+    jx_u32(st, v >&s 32);
+}
+
+$fn: hexval(int64 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $ret c - 87;
+}
+
+# Also the entry the generated word table calls to place instruction bytes.
+$fn: emit_hex(ptr st, ptr s) -> void {
+    $var: int64 i <- 0;
+    $while (load_u8(s + i) != 0) {
+        $var: int64 c <- load_u8(s + i);
+        $if (c == 32) { i <- i + 1; } $else {
+            jx_u8(st, hexval(c) * 16 + hexval(load_u8(s + i + 1)));
+            i <- i + 2;
+        }
+    }
+}
+
+$fn: orig_op(ptr st, int64 i) -> int64 { $ret load_i64(sg(st, 624) + i * 24); }
+$fn: orig_a(ptr st, int64 i) -> int64 { $ret load_i64(sg(st, 624) + i * 24 + 8); }
+$fn: orig_b(ptr st, int64 i) -> int64 { $ret load_i64(sg(st, 624) + i * 24 + 16); }
+$fn: orig_entry(ptr st, int64 f) -> int64 { $ret load_i64(sg(st, 640) + f * 8); }
+
+$fn: orig_last(ptr st, int64 f) -> int64 {
+    $var: int64 i <- orig_entry(st, f);
+    $while (orig_op(st, i) != 32) { i <- i + 1; }
+    $ret i;
+}
+
+# 0 and the reason in slot 680 when the function cannot be compiled: operations the compiler does not cover, or words needing a higher cpu level.
+$fn: jx_supported(ptr st, int64 f) -> int64 {
+    $var: int64 i <- orig_entry(st, f);
+    $var: int64 last <- orig_last(st, f);
+    $while (i <= last) {
+        $var: int64 op <- orig_op(st, i);
+        $if (op >= 44 && op <= 49) { ss(st, 680, 1); $ret 0; }
+        $if (op == 29) {
+            $var: int64 iid <- orig_a(st, i);
+            $if (iid >= 10) {
+                $if (vw_known(iid) == 0 || wt_min(iid) > 1) { ss(st, 680, 2); $ret 0; }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret 1;
+}
+
+$fn: jx_trap_call(ptr st, int64 code) -> void {
+    emit_hex(st, "48bf"); jx_u64(st, st);
+    emit_hex(st, "be"); jx_u32(st, code);
+    emit_hex(st, "48b8"); jx_u64(st, sg(st, 568));
+    emit_hex(st, "ffd0");
+}
+
+$fn: jx_patch(ptr st, int64 target) -> void {
+    $var: int64 n <- sg(st, 560);
+    $var: ptr e <- sg(st, 552) + n * 16;
+    store_i64(e, sg(st, 520));
+    store_i64(e + 8, target);
+    ss(st, 560, n + 1);
+    jx_u32(st, 0);
+}
+
+$fn: jx_rot(ptr st, int64 right, int64 w) -> void {
+    $if (w == 8) {
+        $if (right == 1) { emit_hex(st, "d2c8"); } $else { emit_hex(st, "d2c0"); }
+        emit_hex(st, "0fb6c0");
+        $ret;
+    }
+    $if (w == 16) {
+        $if (right == 1) { emit_hex(st, "66d3c8"); } $else { emit_hex(st, "66d3c0"); }
+        emit_hex(st, "0fb7c0");
+        $ret;
+    }
+    $if (w == 32) {
+        $if (right == 1) { emit_hex(st, "d3c8"); } $else { emit_hex(st, "d3c0"); }
+        $ret;
+    }
+    $if (right == 1) { emit_hex(st, "48d3c8"); } $else { emit_hex(st, "48d3c0"); }
+}
+
+$fn: jx_compare(ptr st, int64 cc) -> void {
+    emit_hex(st, "4839c8");
+    emit_hex(st, "0f"); jx_u8(st, cc); emit_hex(st, "c0");
+    emit_hex(st, "480fb6c0");
+}
+
+# op: operation code; prefix == 1: bring the left value from the stack into rax and the right one into rcx first.
+$fn: jx_bin(ptr st, int64 op, int64 lw, int64 ls, int64 prefix) -> void {
+    $if (prefix == 1) { emit_hex(st, "4889c1 58"); }
+    $if (op == 43) { emit_hex(st, "4801c8"); $ret; }
+    $if (op == 45) { emit_hex(st, "4829c8"); $ret; }
+    $if (op == 42) { emit_hex(st, "480fafc1"); $ret; }
+    $if (op == 47 || op == 140 || op == 37) {
+        emit_hex(st, "4885c9 75 1b");
+        jx_trap_call(st, 1);
+        emit_hex(st, "4883f9ff 75 2a 49bb"); jx_u64(st, 0 - 9223372036854775807 - 1);
+        emit_hex(st, "4c39d8 75 1b");
+        jx_trap_call(st, 2);
+        emit_hex(st, "4899 48f7f9");
+        $if (op == 37) { emit_hex(st, "4889d0"); }
+        $ret;
+    }
+    $if (op == 38) { emit_hex(st, "4821c8"); $ret; }
+    $if (op == 124) { emit_hex(st, "4809c8"); $ret; }
+    $if (op == 94) { emit_hex(st, "4831c8"); $ret; }
+    $if (op == 136) { emit_hex(st, "48d3e0"); $ret; }
+    $if (op == 137) {
+        $if (ls == 1) { emit_hex(st, "48d3f8"); } $else { emit_hex(st, "48d3e8"); }
+        $ret;
+    }
+    $if (op == 138) { jx_rot(st, 0, lw); $ret; }
+    $if (op == 139) { jx_rot(st, 1, lw); $ret; }
+    $if (op == 130) { jx_compare(st, 148); }
+    $else $if (op == 131) { jx_compare(st, 149); }
+    $else $if (op == 60) { jx_compare(st, 156); }
+    $else $if (op == 132) { jx_compare(st, 158); }
+    $else $if (op == 62) { jx_compare(st, 159); }
+    $else { jx_compare(st, 157); }
+}
+
+$fn: jx_pop_arg(ptr st, int64 idx) -> void {
+    $if (idx == 0) { emit_hex(st, "5f"); $ret; }
+    $if (idx == 1) { emit_hex(st, "5e"); $ret; }
+    $if (idx == 2) { emit_hex(st, "5a"); $ret; }
+    $if (idx == 3) { emit_hex(st, "59"); $ret; }
+    $if (idx == 4) { emit_hex(st, "4158"); $ret; }
+    emit_hex(st, "4159");
+}
+
+$fn: jx_spill(ptr st, int64 off, int64 idx) -> void {
+    $if (idx == 0) { emit_hex(st, "4889bd"); }
+    $else $if (idx == 1) { emit_hex(st, "4889b5"); }
+    $else $if (idx == 2) { emit_hex(st, "488995"); }
+    $else $if (idx == 3) { emit_hex(st, "48898d"); }
+    $else $if (idx == 4) { emit_hex(st, "4c8985"); }
+    $else { emit_hex(st, "4c898d"); }
+    jx_u32(st, off);
+}
+
+$fn: jx_cast(ptr st, int64 w, int64 s) -> void {
+    $if (w == 8) {
+        $if (s == 1) { emit_hex(st, "480fbec0"); } $else { emit_hex(st, "480fb6c0"); }
+    } $else $if (w == 16) {
+        $if (s == 1) { emit_hex(st, "480fbfc0"); } $else { emit_hex(st, "480fb7c0"); }
+    } $else $if (w == 32) {
+        $if (s == 1) { emit_hex(st, "4863c0"); } $else { emit_hex(st, "89c0"); }
+    }
+}
+
+$fn: jx_sys(ptr st, int64 iid) -> void {
+    $if (iid == 4) { emit_hex(st, "4989c2 5a 5e 48c7c79cffffff b801010000 0f05"); $ret; }
+    $if (iid == 5) { emit_hex(st, "4889c2 5e 5f 31c0 0f05"); $ret; }
+    $if (iid == 6) { emit_hex(st, "4889c2 5e 5f b801000000 0f05"); $ret; }
+    $if (iid == 7) { emit_hex(st, "4889c7 b803000000 0f05"); $ret; }
+    $if (iid == 8) {
+        emit_hex(st, "4889c6 48bf"); jx_u64(st, st);
+        emit_hex(st, "48b8"); jx_u64(st, sg(st, 712));
+        emit_hex(st, "ffd0");
+        $ret;
+    }
+    $if (iid == 9) { emit_hex(st, "4889c6 5f b85b000000 0f05"); $ret; }
+    $var: int64 n <- wt_argc(iid);
+    $if (n == 1) { emit_hex(st, "4889c7"); }
+    $if (n == 2) { emit_hex(st, "4889c6 5f"); }
+    $if (n == 3) { emit_hex(st, "4889c2 5e 5f"); }
+    wt_emit(st, iid, 1);
+}
+
+# Compile function f into the code cache and install it in its cell. Returns 1, or 0 with the function pinned to the interpreter.
+$fn: jit_compile(ptr st, int64 f) -> int64 {
+    $var: ptr fstate <- sg(st, 488);
+    $if (jx_supported(st, f) == 0) {
+        store_i64(fstate + f * 8, 2);
+        ss(st, 408, sg(st, 408) + 1);
+        $ret 0;
+    }
+    $var: int64 first <- orig_entry(st, f);
+    $var: int64 last <- orig_last(st, f);
+    $var: int64 cap <- (last - first + 4) * 128 + 512;
+    $var: int64 next <- (sg(st, 472) + 4095) & (0 - 4096);
+    $if (next + cap > sg(st, 464)) {
+        store_i64(fstate + f * 8, 2);
+        ss(st, 408, sg(st, 408) + 1);
+        ss(st, 680, 3);
+        $ret 0;
+    }
+    $var: ptr start <- sg(st, 456) + next;
+    ss(st, 520, start);
+    ss(st, 528, start);
+    ss(st, 560, 0);
+    $var: ptr roff <- sg(st, 544);
+    $var: int64 i <- first;
+    $while (i <= last) {
+        store_i64(roff + (i - first) * 8, sg(st, 520));
+        $var: int64 op <- orig_op(st, i);
+        $var: int64 a <- orig_a(st, i);
+        $var: int64 b <- orig_b(st, i);
+        $if (op == 1 || op == 2) {
+            emit_hex(st, "48b8");
+            $if (op == 1) { jx_u64(st, a); } $else { jx_u64(st, sg(st, 32) + a); }
+        } $else $if (op == 3) {
+            $if (a == 1) { emit_hex(st, "b801000000"); } $else { emit_hex(st, "31c0"); }
+        } $else $if (op == 4) { emit_hex(st, "488b85"); jx_u32(st, a);
+        } $else $if (op == 5) { emit_hex(st, "488d85"); jx_u32(st, a);
+        } $else $if (op == 6) { emit_hex(st, "488b80"); jx_u32(st, a);
+        } $else $if (op == 7) { emit_hex(st, "50");
+        } $else $if (op == 8) { jx_pop_arg(st, a);
+        } $else $if (op == 9) {
+            emit_hex(st, "49bb"); jx_u64(st, sg(st, 480) + (orig_a(st, a) >&s 32) * 8);
+            emit_hex(st, "41ff13");
+        } $else $if (op == 10) { emit_hex(st, "48f7d8");
+        } $else $if (op == 11) { emit_hex(st, "48f7d0");
+        } $else $if (op == 12) { emit_hex(st, "4885c0 0f94c0 480fb6c0");
+        } $else $if (op == 13) { jx_bin(st, a, b & 255, (b >&s 8) & 255, 1);
+        } $else $if (op == 14 || op == 15) {
+            emit_hex(st, "4885c0 0f");
+            $if (op == 14) { emit_hex(st, "84"); } $else { emit_hex(st, "85"); }
+            jx_patch(st, a);
+        } $else $if (op == 16) { emit_hex(st, "e9"); jx_patch(st, a);
+        } $else $if (op == 17) { $var: int64 nothing <- 0;
+        } $else $if (op == 18) { emit_hex(st, "4885c0 0f95c0 480fb6c0");
+        } $else $if (op == 19) { emit_hex(st, "31c0");
+        } $else $if (op == 20) { emit_hex(st, "b801000000");
+        } $else $if (op == 21) { emit_hex(st, "488985"); jx_u32(st, a);
+        } $else $if (op == 22) { emit_hex(st, "5b 488998"); jx_u32(st, a);
+        } $else $if (op == 23 || op == 32) { emit_hex(st, "c9c3");
+        } $else $if (op == 24) { emit_hex(st, "5b8803");
+        } $else $if (op == 25) { emit_hex(st, "5b488903");
+        } $else $if (op == 26) { emit_hex(st, "0fb600");
+        } $else $if (op == 27) { emit_hex(st, "488b00");
+        } $else $if (op == 28) {
+            emit_hex(st, "4889c6 48bf"); jx_u64(st, st);
+            emit_hex(st, "48b8"); jx_u64(st, sg(st, 576));
+            emit_hex(st, "ffd0");
+        } $else $if (op == 29) { jx_sys(st, a);
+        } $else $if (op == 30) {
+            emit_hex(st, "55 4889e5 4881ec"); jx_u32(st, b);
+            emit_hex(st, "49bb"); jx_u64(st, st + 536);
+            emit_hex(st, "493b23 0f82"); jx_patch(st, -1);
+        } $else $if (op == 31) { jx_spill(st, a, b);
+        } $else $if (op == 34) { emit_hex(st, "48b8"); jx_u64(st, a);
+        } $else $if (op == 35) {
+            emit_hex(st, "58 57 56 52 51 4150 4151 4889c6 48bf"); jx_u64(st, st);
+            emit_hex(st, "48b8"); jx_u64(st, sg(st, 584));
+            emit_hex(st, "ffd0 4989c3 4159 4158 59 5a 5e 5f 41ffd3");
+        } $else $if (op == 36) {
+            emit_hex(st, "4889c1 58 4839c8 0f85"); jx_patch(st, a);
+        } $else $if (op == 37) { jx_cast(st, a & 255, (a >&s 8) & 1);
+        } $else $if (op == 38) { emit_hex(st, "8b00");
+        } $else $if (op == 39) { emit_hex(st, "5b8903");
+        } $else $if (op == 40) { emit_hex(st, "4889c1 58");
+        } $else $if (op == 42) { jx_bin(st, a, b & 255, (b >&s 8) & 255, 0);
+        } $else $if (op == 43) { emit_hex(st, "4805"); jx_u32(st, a);
+        } $else $if (op == 50) { emit_hex(st, "5b");
+        }
+        i <- i + 1;
+    }
+    $var: ptr overflow <- sg(st, 520);
+    emit_hex(st, "48bf"); jx_u64(st, st);
+    emit_hex(st, "48b8"); jx_u64(st, sg(st, 656));
+    emit_hex(st, "ffd0");
+    $var: int64 k <- 0;
+    $var: int64 np <- sg(st, 560);
+    $while (k < np) {
+        $var: ptr e <- sg(st, 552) + k * 16;
+        $var: int64 tgt <- load_i64(e + 8);
+        $var: int64 dest <- overflow;
+        $if (tgt >= 0) { dest <- load_i64(roff + (tgt - first) * 8); }
+        $var: int64 rel <- dest - (load_i64(e) + 4);
+        $var: ptr q <- load_i64(e);
+        store_u8(q, rel & 255);
+        store_u8(q + 1, (rel >&s 8) & 255);
+        store_u8(q + 2, (rel >&s 16) & 255);
+        store_u8(q + 3, (rel >&s 24) & 255);
+        k <- k + 1;
+    }
+    $var: int64 size <- sg(st, 520) - start;
+    $var: int64 pages <- (size + 4095) // 4096;
+    $if (sys_mprotect(start, pages * 4096, 5) != 0) {
+        store_i64(fstate + f * 8, 2);
+        ss(st, 408, sg(st, 408) + 1);
+        ss(st, 680, 4);
+        $ret 0;
+    }
+    $if (sg(st, 700) > 0) { $var: int64 dw <- $sys_write(sg(st, 700), start, size); }
+    ss(st, 472, next + pages * 4096);
+    store_i64(sg(st, 480) + f * 8, start);
+    store_i64(fstate + f * 8, 1);
+    ss(st, 400, sg(st, 400) + 1);
+    ss(st, 416, sg(st, 416) + size);
+    $ret 1;
+}

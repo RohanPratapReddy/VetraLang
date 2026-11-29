@@ -1,0 +1,180 @@
+# --- Execution modes and the auto policy ---
+# Modes: 1 interpret, 2 tiered, 3 native, 0 auto (a request, never a run mode). All numbers live in the policy table (slots below), read from
+# --exec-policy=PATH (lines "key value"); an unknown or malformed row is ignored and counted.
+# Slots: 304 requested mode, 312 resolved mode, 320 reason tag, 328 source (0 flag, 1 environment, 2 image header, 4 policy),
+#  336 tier_call_threshold, 344 tier_loop_threshold, 352 small_code_bytes, 360 small_function_count, 368 large_code_bytes, 376 large_function_count,
+#  384 tier_fail_limit, 392 exec fallback (1 on), 400 functions compiled, 408 functions refused, 416 installed code bytes, 424 policy rows ignored,
+#  432 native blockers, 440 jit available (set by the tiering part), 448 hot functions hint count.
+# Reason tags: 1 debug, 2 no_native, 3 cached, 4 large, 5 profile, 6 startup, 7 small, 8 default, 9 explicit.
+$fn: policy_defaults(ptr st) -> void {
+    ss(st, 336, 200);
+    ss(st, 344, 2000);
+    ss(st, 352, 16384);
+    ss(st, 360, 64);
+    ss(st, 368, 1048576);
+    ss(st, 376, 2000);
+    ss(st, 384, 1);
+    ss(st, 392, 1);
+    ss(st, 672, 8388608);
+    ss(st, 696, 1);
+}
+
+$fn: mode_from_name(ptr s) -> int64 {
+    $if (str_eq(s, "interpret") == 1) { $ret 1; }
+    $if (str_eq(s, "tiered") == 1) { $ret 2; }
+    $if (str_eq(s, "native") == 1) { $ret 3; }
+    $if (str_eq(s, "auto") == 1) { $ret 4; }
+    $ret -1;
+}
+
+$fn: mode_name(int64 m) -> ptr {
+    $if (m == 1) { $ret "interpret"; }
+    $if (m == 2) { $ret "tiered"; }
+    $if (m == 3) { $ret "native"; }
+    $ret "auto";
+}
+
+$fn: reason_name(int64 r) -> ptr {
+    $if (r == 1) { $ret "debug"; }
+    $if (r == 2) { $ret "no_native"; }
+    $if (r == 3) { $ret "cached"; }
+    $if (r == 4) { $ret "large"; }
+    $if (r == 5) { $ret "profile"; }
+    $if (r == 6) { $ret "startup"; }
+    $if (r == 7) { $ret "small"; }
+    $if (r == 8) { $ret "default"; }
+    $ret "explicit";
+}
+
+$fn: source_name(int64 s) -> ptr {
+    $if (s == 0) { $ret "flag"; }
+    $if (s == 1) { $ret "env"; }
+    $if (s == 2) { $ret "header"; }
+    $ret "policy";
+}
+
+# key (up to 32 bytes, in the policy line) to slot offset, or -1
+$fn: policy_slot(ptr key) -> int64 {
+    $if (str_eq(key, "tier_call_threshold") == 1) { $ret 336; }
+    $if (str_eq(key, "tier_loop_threshold") == 1) { $ret 344; }
+    $if (str_eq(key, "small_code_bytes") == 1) { $ret 352; }
+    $if (str_eq(key, "small_function_count") == 1) { $ret 360; }
+    $if (str_eq(key, "large_code_bytes") == 1) { $ret 368; }
+    $if (str_eq(key, "large_function_count") == 1) { $ret 376; }
+    $if (str_eq(key, "tier_fail_limit") == 1) { $ret 384; }
+    $if (str_eq(key, "tier_code_cache_bytes") == 1) { $ret 672; }
+    $if (str_eq(key, "tier_hot_hint_threshold") == 1) { $ret 696; }
+    $ret -1;
+}
+
+$fn: policy_load(ptr st, ptr path) -> void {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) {
+        err_str("[ERR_VBFX_POLICY] cannot open the policy file\n");
+        $sys_exit(66);
+    }
+    $var: ptr buf <- st + 8192;
+    $var: int64 n <- $sys_read(fd, buf, 65000);
+    $sys_close(fd);
+    $if (n < 0) { n <- 0; }
+    store_u8(buf + n, 0);
+    $var: int64 i <- 0;
+    $var: ptr key <- st + 7936;
+    $while (i < n) {
+        $var: int64 k <- 0;
+        $while (i < n && load_u8(buf + i) != 10 && load_u8(buf + i) != 32 && load_u8(buf + i) != 9 && k < 60) {
+            store_u8(key + k, load_u8(buf + i));
+            k <- k + 1;
+            i <- i + 1;
+        }
+        store_u8(key + k, 0);
+        $while (i < n && (load_u8(buf + i) == 32 || load_u8(buf + i) == 9)) { i <- i + 1; }
+        $var: int64 digits <- 0;
+        $var: int64 v <- 0;
+        $while (i < n && load_u8(buf + i) >= 48 && load_u8(buf + i) <= 57) {
+            v <- v * 10 + load_u8(buf + i) - 48;
+            digits <- digits + 1;
+            i <- i + 1;
+        }
+        $while (i < n && load_u8(buf + i) != 10) { i <- i + 1; }
+        i <- i + 1;
+        $if (k > 0 && load_u8(key) != 35) {
+            $var: int64 slot <- policy_slot(key);
+            $if (slot < 0 || digits == 0) { ss(st, 424, sg(st, 424) + 1); }
+            $else { ss(st, slot, v); }
+        }
+    }
+}
+
+# Facts from the verified image. code bytes is estimated from the record count (nine bytes per record, the first-stage average).
+$fn: resolve_mode(ptr st) -> void {
+    $var: int64 req <- sg(st, 304);
+    $var: int64 debug <- 0;
+    $if ((sg(st, 72) & 1) != 0 || sg(st, 64) > 0 || sg(st, 904) > 0 || sg(st, 1040) != 0) { debug <- 1; }
+    $var: int64 code_bytes <- sg(st, 8) * 9;
+    $var: int64 nfn <- sg(st, 56);
+    $var: int64 res <- 1;
+    $var: int64 why <- 9;
+    $if (req != 4) {
+        $if (req == 3 && debug == 1) {
+            err_str("[ERR_VBFX_NATIVE_NO_DEBUG] native mode cannot be combined with --max-steps or --trace\n");
+            $sys_exit(2);
+        }
+        res <- req;
+        $if (res != 1 && sg(st, 440) == 0) { res <- 1; why <- 2; }
+        $if (res == 2 && debug == 1) { res <- 1; why <- 1; }
+        $if (res == 3 && sg(st, 432) > 0 && sg(st, 392) == 0) {
+            err_str("[ERR_VBFX_NATIVE_REFUSED] operation not lowered: native mode refused (use --exec-fallback=on to run tiered)\n");
+            $sys_exit(2);
+        }
+        $if (res == 3 && sg(st, 432) > 0 && sg(st, 392) == 1) { res <- 2; why <- 2; }
+        ss(st, 312, res);
+        ss(st, 320, why);
+        $ret;
+    }
+    $if (debug == 1) { ss(st, 312, 1); ss(st, 320, 1); $ret; }
+    $if (sg(st, 440) == 0) { ss(st, 312, 1); ss(st, 320, 2); $ret; }
+    $if (sg(st, 432) > 0) { ss(st, 312, 2); ss(st, 320, 2); $ret; }
+    $if (code_bytes >= sg(st, 368) || nfn >= sg(st, 376)) { ss(st, 312, 3); ss(st, 320, 4); $ret; }
+    $if (code_bytes < sg(st, 352) && nfn < sg(st, 360) && sg(st, 448) == 0) { ss(st, 312, 1); ss(st, 320, 7); $ret; }
+    ss(st, 312, 2);
+    ss(st, 320, 8);
+}
+
+$fn: print_mode(ptr st) -> void {
+    err_str("exec_mode=");
+    err_str(mode_name(sg(st, 312)));
+    err_str(" requested=");
+    err_str(mode_name(sg(st, 304)));
+    err_str(" reason=");
+    err_str(reason_name(sg(st, 320)));
+    err_str(" source=");
+    err_str(source_name(sg(st, 328)));
+    $if (sg(st, 424) > 0) { err_str(" policy_rows_ignored="); err_dec(st, sg(st, 424)); }
+    err_str("\n");
+}
+
+$fn: print_mode_facts(ptr st) -> void {
+    err_str("exec_facts functions=");
+    err_dec(st, sg(st, 56));
+    err_str(" compiled=");
+    err_dec(st, sg(st, 400));
+    err_str(" refused=");
+    err_dec(st, sg(st, 408));
+    err_str(" installed_bytes=");
+    err_dec(st, sg(st, 416));
+    err_str("\n");
+}
+
+# Value of an environment variable (name without the equals sign), or 0. The environment follows the argument vector.
+$fn: env_value(int64 argc, ptr argv, ptr name) -> ptr {
+    $var: int64 i <- argc + 1;
+    $loop {
+        $var: ptr e <- load_i64(argv + i * 8);
+        $if (e == 0) { $ret 0; }
+        $var: int64 k <- 0;
+        $while (load_u8(name + k) != 0 && load_u8(e + k) == load_u8(name + k)) { k <- k + 1; }
+        $if (load_u8(name + k) == 0 && load_u8(e + k) == 61) { $ret e + k + 1; }
+        i <- i + 1;
+    }
+}
