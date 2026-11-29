@@ -381,7 +381,42 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
     $var: int64 impl_t <- rd(cx, P_IMPL);
-    $if (impl_t >= 0) { np <- mangle_member(cx, impl_t, np, nl); nl <- rd(cx, P_MANGLED_LEN); }
+    $var: int64 forced <- rd(cx, P_FORCEFN);
+    $var: int64 fill <- rd(cx, P_FILL);
+    $var: int64 gcount <- 0 - 1;
+    $var: ptr gnames <- 0 as ptr;
+    $if (tok_is_op(cx, op1(91))) {
+        gnames <- arena_alloc(cx, 16 * 16);
+        gcount <- parse_generic_params(cx, gnames);
+        $if (gcount < 0) { gcount <- 0; }
+    }
+    $if (impl_t >= 0 && forced < 0 && fill == 0) { np <- mangle_member(cx, impl_t, np, nl); nl <- rd(cx, P_MANGLED_LEN); }
+    $if (forced < 0 && fill == 0 && (gcount > 0 || rd(cx, P_IMPLNP) > 0)) {
+        # a template: remember where it is and skip the rest of the declaration
+        $var: int64 total <- rd(cx, P_IMPLNP);
+        $var: ptr allnames <- arena_alloc(cx, 24 * 16);
+        mem_copy(allnames, rd(cx, P_IMPLNAMES) as ptr, total * 16);
+        $if (gcount > 0) { mem_copy(allnames + total * 16, gnames, gcount * 16); total <- total + gcount; }
+        $var: int64 tf <- fn_find_mod(cx, np, nl, rd(cx, P_MOD));
+        $if (register == 1) {
+            $if (tf >= 0) { diag_emit(cx, E_DUPLICATE, at, "function"); }
+            $else {
+                tf <- fn_add(cx, np, nl, at);
+                $var: ptr tr <- fn_rec(cx, tf);
+                wr(tr, 136, 1); wr(tr, 144, allnames as int64); wr(tr, 152, total); wr(tr, 176, rd(cx, P_MTD));
+                $if (rd(cx, P_IMPLNP) > 0) { wr(tr, 136, 3); }
+            }
+        }
+        $var: int64 pd <- 0;
+        $loop {
+            $if (rd(cx, L_KIND) == K_EOF) { $break; }
+            $if (tok_is_op(cx, op1(40))) { pd <- pd + 1; }
+            $if (tok_is_op(cx, op1(41))) { pd <- pd - 1; }
+            $if (pd == 0 && (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_SEMI)) { $break; }
+            lex_next(cx);
+        }
+        $ret 0 - 2;
+    }
     $var: ptr types <- rd(cx, P_PTYPES) as ptr;
     $var: ptr names <- rd(cx, P_PNAMES) as ptr;
     $var: ptr tmp <- arena_alloc(cx, 32);
@@ -424,6 +459,14 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     wr(cx, P_SRET, sret);
     $if (n + sret > 6) { diag_emit(cx, E_TOO_MANY_PARAMS, at, "a returned struct takes one of the six"); }
     $var: int64 fi <- fn_find_mod(cx, np, nl, rd(cx, P_MOD));
+    $if (fill == 1) {
+        $var: ptr ir <- fn_rec(cx, forced);
+        wr(ir, 16, rty); wr(ir, 24, n); wr(ir, 112, sret); wr(ir, 120, has_recv);
+        $var: int64 q <- 0;
+        $while (q < n) { wr(ir, 56 + q * 8, rd(types, q * 8)); q <- q + 1; }
+        $ret forced;
+    }
+    $if (forced >= 0) { $ret forced; }
     $if (register == 1) {
         $if (fi >= 0) { $ret fi; }
         fi <- fn_add(cx, np, nl, at);
@@ -452,6 +495,7 @@ $fn: parse_function(ptr cx) -> void {
     # the current token is the name (after "$fn :")
     $var: int64 err0 <- rd(cx, C_ERRORS);
     $var: int64 fi <- parse_signature(cx, 0);
+    $if (fi == 0 - 2) { skip_semis(cx); $if (tok_is_op(cx, op1(123))) { skip_body(cx); } $ret; }
     $if (fi < 0) { sync_stmt(cx); $ret; }
     $var: ptr fr <- fn_rec(cx, fi);
     $var: int64 np <- rd(cx, P_NPARAM);
@@ -666,6 +710,14 @@ $fn: parse_impl(ptr cx, int64 prescan_mode) -> void {
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
     $if (tid < 0) { diag_emit(cx, E_UNKNOWN_TYPE, at, 0); skip_to_brace(cx); skip_body(cx); $ret; }
+    wr(cx, P_IMPLNP, 0);
+    $if (tok_is_op(cx, op1(91))) {
+        # impl Name[T, U] { ... } : the parameters are those of the generic type
+        $var: ptr inames <- arena_alloc(cx, 8 * 16);
+        $var: int64 inp <- parse_generic_params(cx, inames);
+        $if (inp < 0) { skip_to_brace(cx); skip_body(cx); $ret; }
+        wr(cx, P_IMPLNAMES, inames as int64); wr(cx, P_IMPLNP, inp);
+    }
     $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "for")) {
         diag_emit(cx, E_UNSUPPORTED, at, "trait impls in this stage"); skip_to_brace(cx); skip_body(cx); $ret;
     }
@@ -694,6 +746,7 @@ $fn: parse_impl(ptr cx, int64 prescan_mode) -> void {
         lex_next(cx);
     }
     wr(cx, P_IMPL, 0 - 1);
+    wr(cx, P_IMPLNP, 0);
 }
 $fn: skip_to_brace(ptr cx) -> void {
     $loop { $if (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); }

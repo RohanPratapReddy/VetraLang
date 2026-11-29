@@ -45,6 +45,7 @@ $fn: dump_tokens(ptr cx) -> void {
 $fn: init_compiler(ptr cx) -> void {
     arena_init(cx);
     mod_init(cx);
+    gen_init(cx);
     sym_init(cx);
     tyt_init(cx);
     wr(cx, P_OPS, arena_alloc(cx, 4096 * 32) as int64);
@@ -86,6 +87,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     x86_begin(cx);
     k <- 0;
     $while (k < rd(cx, M_NORDER)) { mod_select(cx, rd(rd(cx, M_ORDER) as ptr, k * 8)); parse_top_level(cx); k <- k + 1; }
+    compile_instances(cx);
     mod_select(cx, root);
     $if (rd(cx, C_ERRORS) == 0) { x86_finish(cx); }
     $if (rd(cx, C_ERRORS) == 0) {

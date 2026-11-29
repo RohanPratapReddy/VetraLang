@@ -10,6 +10,8 @@ $const: int64 C_FILE <- 32;
 $const: int64 C_SRC <- 40;
 $const: int64 C_SRC_END <- 48;
 $const: int64 C_FLAGS <- 56;
+$const: int64 C_PERM_NEXT <- 104;
+$const: int64 C_PERM_END <- 112;
 $const: int64 C_QUIET <- 96;
 $const: int64 C_TMP_LEN <- 64;
 $const: int64 C_OUT_PATH <- 72;
@@ -35,6 +37,18 @@ $fn: arena_init(ptr cx) -> void {
     $var: int64 b <- $sys_mmap(ARENA_VIRTUAL);
     $if (b < 0) { fatal(cx, "cannot map the arena", 20); }
     wr(cx, C_ARENA_BASE, b); wr(cx, C_ARENA_NEXT, b); wr(cx, C_ARENA_END, b + ARENA_VIRTUAL);
+    $var: int64 p <- $sys_mmap(4294967296);
+    $if (p < 0) { fatal(cx, "cannot map the persistent area", 30); }
+    wr(cx, C_PERM_NEXT, p); wr(cx, C_PERM_END, p + 4294967296);
+}
+
+# persistent allocation: lives for the whole compilation (the arena is released per function)
+$fn: perm_alloc(ptr cx, int64 n) -> ptr {
+    $var: int64 a <- (rd(cx, C_PERM_NEXT) + 15) & -16;
+    $var: int64 e <- a + n;
+    $if (n < 0 || e > rd(cx, C_PERM_END)) { fatal(cx, "persistent area exhausted", 25); }
+    wr(cx, C_PERM_NEXT, e);
+    $ret a as ptr;
 }
 
 # zeroed, 16-byte aligned; the arena only grows (per-function scratch is released by arena_mark / arena_release)

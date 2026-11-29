@@ -42,15 +42,25 @@ $fn: parse_tag_alt(ptr cx, int64 st, int64 slot, int64 lbody, int64 lnext) -> bo
     $var: int64 tl <- tok_len(cx);
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
+    $var: int64 tid <- bind_lookup(cx, tp, tl);
+    $if (tid < 0) { tid <- ty_find_named(cx, tp, tl); }
+    $if (tid >= T_USER && tok_is_op(cx, op1(91)) && rd(ty_rec(cx, tid), 96) == 1) {
+        $var: ptr targs <- arena_alloc(cx, 64);
+        $var: int64 na <- parse_type_args(cx, targs);
+        $if (na < 0) { $ret false; }
+        tid <- ty_instantiate(cx, tid, targs, na, at);
+    }
     $if (!tok_is_op(cx, op2(58, 58))) { diag_emit(cx, E_EXPECTED, at, "Type::Variant"); $ret false; }
     lex_next(cx);
-    $var: int64 tid <- ty_find_named(cx, tp, tl);
     $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variant name"); $ret false; }
     $var: ptr vp <- tok_ptr(cx);
     $var: int64 vl <- tok_len(cx);
     $var: int64 vat <- rd(cx, L_START);
     lex_next(cx);
-    $if (tid != st) { diag_emit(cx, E_TYPE_MISMATCH, at, "pattern type differs from the matched value"); $ret false; }
+    $var: int64 same <- 0;
+    $if (tid == st) { same <- 1; }
+    $if (tid >= T_USER && st >= T_USER && rd(ty_rec(cx, st), 96) == 2 && rd(ty_rec(cx, st), 104) == tid) { same <- 1; }
+    $if (same == 0) { diag_emit(cx, E_TYPE_MISMATCH, at, "pattern type differs from the matched value"); $ret false; }
     $var: ptr rec <- ty_rec(cx, st);
     $var: int64 vi <- ty_enum_find(cx, st, vp, vl);
     $if (vi < 0) { diag_emit(cx, E_UNKNOWN_NAME, vat, "enum variant"); $ret false; }

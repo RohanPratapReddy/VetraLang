@@ -32,10 +32,12 @@ $fn: parse_type(ptr cx) -> int64 {
         $if (inner == T_ERR) { $ret T_ERR; }
         $ret ty_ref(cx, inner, m);
     }
-    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type"); $ret T_ERR; }
+    $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_DOLLAR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type"); $ret T_ERR; }
     $var: ptr np <- tok_ptr(cx);
     $var: int64 nl <- tok_len(cx);
     $var: int64 at <- rd(cx, L_START);
+    $var: int64 bt <- bind_lookup(cx, np, nl);
+    $if (bt >= 0) { lex_next(cx); $ret bt; }
     $if (name_is(np, nl, "Arr")) {
         lex_next(cx);
         $if (!expect_op(cx, op1(91), "[")) { $ret T_ERR; }
@@ -51,6 +53,13 @@ $fn: parse_type(ptr cx) -> int64 {
     $if (t < 0) { t <- ty_find_named(cx, np, nl); }
     $if (t < 0) { diag_emit(cx, E_UNKNOWN_TYPE, at, 0); lex_next(cx); $ret T_ERR; }
     lex_next(cx);
+    $if (t >= T_USER && rd(ty_rec(cx, t), 96) == 1) {
+        # a generic type used with arguments
+        $var: ptr targs <- arena_alloc(cx, 64);
+        $var: int64 na <- parse_type_args(cx, targs);
+        $if (na < 0) { $ret T_ERR; }
+        $ret ty_instantiate(cx, t, targs, na, at);
+    }
     $ret t;
 }
 
@@ -93,7 +102,7 @@ $fn: parse_field_type_name(ptr cx, ptr out) -> bool {
 $fn: complete_struct(ptr cx, int64 t) -> void {
     # the current token is the opening brace
     $var: ptr rec <- ty_rec(cx, t);
-    $var: ptr fields <- arena_alloc(cx, 64 * 48);
+    $var: ptr fields <- perm_alloc(cx, 64 * 48);
     $var: int64 n <- 0;
     $var: int64 off <- 0;
     $var: int64 al <- 1;
@@ -140,7 +149,7 @@ $fn: complete_enum(ptr cx, int64 t) -> void {
     $var: ptr rec <- ty_rec(cx, t);
     $var: int64 under <- 0 - 1;
     $if (accept_op(cx, op1(58))) { under <- parse_type(cx); $if (under != T_ERR && !ty_is_int(under)) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "an enum is based on an integer type"); under <- T_ERR; } }
-    $var: ptr vars <- arena_alloc(cx, 1024 * 64);
+    $var: ptr vars <- perm_alloc(cx, 1024 * 64);
     $var: int64 n <- 0;
     $var: int64 next <- 0;
     $var: int64 maxv <- 0;
@@ -164,7 +173,7 @@ $fn: complete_enum(ptr cx, int64 t) -> void {
         $else $if (tok_is_op(cx, op1(40))) {
             # positional payload
             lex_next(cx);
-            pf <- arena_alloc(cx, 16 * 48);
+            pf <- perm_alloc(cx, 16 * 48);
             $if (!tok_is_op(cx, op1(41))) {
                 $loop {
                     $var: int64 ft <- parse_type(cx);
@@ -180,7 +189,7 @@ $fn: complete_enum(ptr cx, int64 t) -> void {
             tagged <- 1;
         } $else $if (tok_is_op(cx, op1(123))) {
             lex_next(cx);
-            pf <- arena_alloc(cx, 16 * 48);
+            pf <- perm_alloc(cx, 16 * 48);
             $loop {
                 skip_semis(cx);
                 $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
@@ -266,6 +275,7 @@ $fn: ty_enum_find_in(ptr vars, int64 n, ptr name, int64 len) -> int64 {
 $fn: ty_complete(ptr cx, int64 t) -> void {
     $var: ptr rec <- ty_rec(cx, t);
     $if (rd(rec, 72) != 0) { $ret; }
+    $if (rd(rec, 96) == 1) { wr(rec, 72, 2); $ret; }
     wr(rec, 72, 1);
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
@@ -281,7 +291,7 @@ $fn: ty_complete(ptr cx, int64 t) -> void {
 
 # registers a struct or enum name; the current token is the name. The header position is saved for completion.
 $fn: declare_type(ptr cx, int64 kind) -> void {
-    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type name"); $ret; }
+    $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_DOLLAR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type name"); $ret; }
     $var: ptr np <- tok_ptr(cx);
     $var: int64 nl <- tok_len(cx);
     $var: int64 at <- rd(cx, L_START);
@@ -291,4 +301,11 @@ $fn: declare_type(ptr cx, int64 kind) -> void {
     $var: int64 id <- ty_new(cx, kind, np, nl);
     wr(ty_rec(cx, id), 64, rd(cx, L_START));
     wr(ty_rec(cx, id), 72, 0);
+    $if (tok_is_op(cx, op1(91))) {
+        # a generic template: the parameters now, the body when instantiated
+        $var: ptr names <- arena_alloc(cx, 8 * 16);
+        $var: int64 np2 <- parse_generic_params(cx, names);
+        wr(ty_rec(cx, id), 96, 1); wr(ty_rec(cx, id), 104, names as int64); wr(ty_rec(cx, id), 112, np2);
+        wr(ty_rec(cx, id), 64, rd(cx, L_START));
+    }
 }

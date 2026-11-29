@@ -329,8 +329,7 @@ $fn: parse_member(ptr cx) -> void {
     $var: int64 t <- rd(cx, P_T);
     $var: int64 addr <- rd(cx, P_V);
     $if (tok_is_op(cx, op1(40)) && ty_kind(cx, t) >= TK_STRUCT && t >= T_USER) {
-        $var: ptr mn <- mangle_member(cx, t, np, nl);
-        $var: int64 mfi <- fn_find_mod(cx, mn, rd(cx, P_MANGLED_LEN), rd(ty_rec(cx, t), 80));
+        $var: int64 mfi <- find_method(cx, t, np, nl);
         $if (mfi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "method"); skip_group(cx); p_err(cx); $ret; }
         parse_call_recv(cx, mfi, at, addr); $ret;
     }
@@ -598,6 +597,29 @@ $fn: parse_primary(ptr cx) -> void {
         $if (ik2 != 0) { $var: int64 nxt <- ik2; parse_intrinsic(cx, nxt, at); $ret; }
         lex_next(cx);
         $if (tok_is_op(cx, op2(58, 58))) { parse_path(cx, np, nl, at); $ret; }
+        $if (tok_is_op(cx, op1(91)) && loc_find(cx, np, nl) < 0) {
+            $var: int64 gt <- ty_find_named(cx, np, nl);
+            $if (gt >= T_USER && rd(ty_rec(cx, gt), 96) == 1) {
+                $var: ptr targs <- arena_alloc(cx, 64);
+                $var: int64 na <- parse_type_args(cx, targs);
+                $if (na < 0) { p_err(cx); $ret; }
+                $var: int64 it <- ty_instantiate(cx, gt, targs, na, at);
+                $if (it == T_ERR) { p_err(cx); $ret; }
+                $if (tok_is_op(cx, op2(58, 58))) { parse_path_tid(cx, it, at); $ret; }
+                $if (tok_is_op(cx, op1(123)) && ty_is_struct(cx, it)) { parse_struct_lit(cx, it, at); $ret; }
+                p_fail(cx, E_EXPECTED, "::"); $ret;
+            }
+            $var: int64 gf <- fn_find(cx, np, nl);
+            $if (gf >= 0 && rd(fn_rec(cx, gf), 136) == 1) {
+                $var: ptr targs2 <- arena_alloc(cx, 64);
+                $var: int64 na2 <- parse_type_args(cx, targs2);
+                $if (na2 < 0) { p_err(cx); $ret; }
+                $var: int64 inst <- fn_instantiate(cx, gf, targs2, na2, 0 - 1, at);
+                $if (inst < 0) { p_err(cx); $ret; }
+                $if (!tok_is_op(cx, op1(40))) { p_fail(cx, E_EXPECTED, "("); $ret; }
+                parse_call(cx, inst, at); $ret;
+            }
+        }
         $if (tok_is_op(cx, op1(40))) {
             $var: int64 fi <- fn_find(cx, np, nl);
             $if (fi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "function"); skip_group(cx); p_err(cx); $ret; }
@@ -650,9 +672,14 @@ $fn: skip_group(ptr cx) -> void {
 
 # Type::member : an enum variant (constant) for now
 $fn: parse_path(ptr cx, ptr np, int64 nl, int64 at) -> void {
+    $var: int64 tid <- bind_lookup(cx, np, nl);
+    $if (tid < 0) { tid <- ty_find_named(cx, np, nl); }
+    parse_path_tid(cx, tid, at);
+}
+$fn: parse_path_tid(ptr cx, int64 tid, int64 at) -> void {
     lex_next(cx);
-    $var: int64 tid <- ty_find_named(cx, np, nl);
     $if (tid < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "type"); lex_next(cx); p_err(cx); $ret; }
+    $if (tid == T_ERR) { lex_next(cx); p_err(cx); $ret; }
     $if (rd(cx, L_KIND) != K_IDENT) { p_fail(cx, E_EXPECTED, "a member name"); $ret; }
     $var: ptr mp <- tok_ptr(cx);
     $var: int64 ml <- tok_len(cx);
@@ -666,8 +693,7 @@ $fn: parse_path(ptr cx, ptr np, int64 nl, int64 at) -> void {
         p_set(cx, 0, tid, rd(rd(ty_rec(cx, tid), 48) as ptr, vi * 64 + 16));
         $ret;
     }
-    $var: ptr mn <- mangle_member(cx, tid, mp, ml);
-    $var: int64 fi <- fn_find_mod(cx, mn, rd(cx, P_MANGLED_LEN), rd(ty_rec(cx, tid), 80));
+    $var: int64 fi <- find_method(cx, tid, mp, ml);
     $if (fi < 0) { diag_emit(cx, E_UNKNOWN_NAME, mat_, "associated function"); p_err(cx); $ret; }
     $if (!tok_is_op(cx, op1(40))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "("); p_err(cx); $ret; }
     parse_call(cx, fi, mat_);
