@@ -2864,6 +2864,8 @@ $const: int64 C_DCV <- 2064;
 $const: int64 C_RECIP <- 2072;
 $const: int64 Y_NTYPS <- 2080;
 $const: int64 Y_EMIT <- 2088;
+$const: int64 Y_FEAT <- 2096;
+$const: int64 FEAT_ATOMIC <- 512;
 
 # ---- writer ---------------------------------------------------------------------------------------
 $fn: bw_byte(ptr cx, int64 v) -> void {
@@ -3057,7 +3059,13 @@ $fn: vbf_finish(ptr cx, int64 entry_fn_plus_one) -> void {
     # sections in ascending kind order
     $var: ptr secs <- arena_alloc(cx, 4096);
     $var: int64 entry_pass <- entry_uid_plus_one;
-    vbfcore_sections(cx, entry_pass);
+    $var: int64 nimp <- vbfcore_sections(cx, entry_pass, virb, vl);
+    $if (nimp > 0 && entry_uid_plus_one > 0) {
+        # the local entities follow the import rows
+        $var: int64 e2 <- entry_uid_plus_one + nimp;
+        ml <- 6;
+        $loop { $var: int64 eb <- e2 & 127; e2 <- e2 >&s 7; $if (e2 == 0) { store_u8(meta + ml, eb as uint8); ml <- ml + 1; $break; } store_u8(meta + ml, (eb | 128) as uint8); ml <- ml + 1; }
+    }
     # the sections in ascending kind order: META, the declaration sections, the function section
     wr(secs, 0, 2);
     wr(secs, 8, VBF_KIND_META); wr(secs, 16, 0); wr(secs, 24, meta as int64); wr(secs, 32, ml);
@@ -3081,13 +3089,13 @@ $fn: vbf_finish(ptr cx, int64 entry_fn_plus_one) -> void {
     $var: int64 ncore <- rd(secs, 0);
     $var: int64 flags <- 0;
     $if (entry_uid_plus_one == 0) { flags <- 2; }
-    $var: int64 req <- FEAT_SPEC;
+    $var: int64 req <- FEAT_SPEC | rd(cx, Y_FEAT);
     $if (rd(cx, Y_XREQ) != 0) {
         # a DCVBF module: the recovery sections are built from the core hash, then entered into the table
         $var: ptr plain <- arena_alloc(cx, 64);
-        container_hashes(cx, 2, flags, FEAT_SPEC, 0, secs);
+        container_hashes(cx, 2, flags, req, 0, secs);
         mem_copy(plain, secs + 2048, 32);
-        req <- FEAT_SPEC | FEAT_DCV;
+        req <- req | FEAT_DCV;
         container_hashes(cx, 2, flags, req, 0, secs);
         $var: ptr core <- arena_alloc(cx, 64);
         mem_copy(core, secs + 2048, 32);
@@ -3213,7 +3221,7 @@ $fn: vbf_check(ptr cx, ptr file, int64 len, ptr secs) -> int64 {
     $if ((flags & 65528) != 0) { br_fail(cx, "undefined header flags"); $ret 0 - 1; }
     $if ((flags & 4) != 0) { br_fail(cx, "stream form is not accepted here"); $ret 0 - 1; }
     $var: int64 req <- get_le(file + 16, 4);
-    $if ((req & ~(FEAT_SPEC | FEAT_DCV)) != 0) { br_fail(cx, "unknown required feature"); $ret 0 - 1; }
+    $if ((req & ~(FEAT_SPEC | FEAT_DCV | FEAT_ATOMIC)) != 0) { br_fail(cx, "unknown required feature"); $ret 0 - 1; }
     $var: int64 opt <- get_le(file + 20, 4);
     $if (get_le(file + 24, 4) != len) { br_fail(cx, "file size field differs from the file"); $ret 0 - 1; }
     $var: int64 count <- get_le(file + 28, 2);
@@ -3234,7 +3242,7 @@ $fn: vbf_check(ptr cx, ptr file, int64 len, ptr secs) -> int64 {
         $if ((fl & 254) != 0) { br_fail(cx, "compressed sections are not supported"); $ret 0 - 1; }
         $if (size > 2147483647 || size == 0) { br_fail(cx, "bad section size"); $ret 0 - 1; }
         $if (kind >= 32768 && (fl & 1) == 0) { br_fail(cx, "a vendor section must be optional"); $ret 0 - 1; }
-        $if (kind < 32 && kind != VBF_KIND_META && kind != VBF_KIND_VIRB && kind != 3 && kind != 6 && (fl & 1) == 0) { br_fail(cx, "unknown core section"); $ret 0 - 1; }
+        $if (kind < 32 && kind != VBF_KIND_META && kind != VBF_KIND_VIRB && kind != 2 && kind != 3 && kind != 4 && kind != 5 && kind != 6 && kind != 10 && (fl & 1) == 0) { br_fail(cx, "unknown core section"); $ret 0 - 1; }
         wr(secs, 8 + i * 32, kind); wr(secs, 16 + i * 32, fl); wr(sizes, i * 8, size);
         sum <- sum + (size as uint64);
         last_kind <- kind;
@@ -9393,6 +9401,26 @@ $fn: read_meta(ptr cx, ptr p, int64 n) -> bool {
 }
 
 # the whole back end for one container; returns 0 on success
+# the number of import rows (kinds 8 to 11) of an entity table: they precede the local entities
+$fn: enty_imports(ptr p, int64 n) -> int64 {
+    $if (p as int64 == 0) { $ret 0; }
+    $var: int64 pos <- 0;
+    $var: int64 cnt <- 0;
+    $var: int64 sh <- 0;
+    $loop { $var: int64 x <- load_u8(p + pos); pos <- pos + 1; cnt <- cnt | ((x & 127) <&s sh); sh <- sh + 7; $if (x < 128 || pos >= n) { $break; } }
+    $var: int64 imp <- 0;
+    $var: int64 r <- 0;
+    $while (r < cnt && pos < n) {
+        $var: int64 b0 <- load_u8(p + pos); pos <- pos + 1;
+        $while (pos < n && load_u8(p + pos) >= 128) { pos <- pos + 1; }
+        pos <- pos + 1;
+        $if ((b0 & 15) >= 8) { imp <- imp + 1; }
+        $if ((b0 & 15) == 10) { pos <- pos + 1; }
+        $if ((b0 & 32) != 0) { $while (pos < n && load_u8(p + pos) >= 128) { pos <- pos + 1; } pos <- pos + 1; }
+        r <- r + 1;
+    }
+    $ret imp;
+}
 $fn: backend_run(ptr cx, ptr file, int64 len) -> int64 {
     $var: ptr secs <- arena_alloc(cx, 4096);
     $var: int64 n <- vbf_check(cx, file, len, secs);
@@ -9401,11 +9429,14 @@ $fn: backend_run(ptr cx, ptr file, int64 len) -> int64 {
     $var: int64 meta_len <- 0;
     $var: ptr virb <- 0 as ptr;
     $var: int64 virb_len <- 0;
+    $var: ptr enty <- 0 as ptr;
+    $var: int64 enty_len <- 0;
     $var: int64 i <- 0;
     $while (i < n) {
         $var: int64 kind <- rd(secs, 8 + i * 32);
         $if (kind == VBF_KIND_META) { meta <- rd(secs, 24 + i * 32) as ptr; meta_len <- rd(secs, 32 + i * 32); }
         $if (kind == VBF_KIND_VIRB) { virb <- rd(secs, 24 + i * 32) as ptr; virb_len <- rd(secs, 32 + i * 32); }
+        $if (kind == 6) { enty <- rd(secs, 24 + i * 32) as ptr; enty_len <- rd(secs, 32 + i * 32); }
         i <- i + 1;
     }
     $if (meta as int64 == 0 || virb as int64 == 0) { br_fail(cx, "a required section is missing"); $ret 1; }
@@ -9429,6 +9460,8 @@ $fn: backend_run(ptr cx, ptr file, int64 len) -> int64 {
         k <- k + 1;
     }
     $if (rd(cx, B_ENTRY) > 0) {
+        wr(cx, B_ENTRY, rd(cx, B_ENTRY) - enty_imports(enty, enty_len));
+        $if (rd(cx, B_ENTRY) < 1) { br_fail(cx, "the entry is not a local function"); $ret 1; }
         $if (rd(cx, B_ENTRY) > nf) { br_fail(cx, "the entry is not a function of the module"); $ret 1; }
         wr(cx, B_ENTRY, rd(uidmap, (rd(cx, B_ENTRY) - 1) * 8) + 1);
     }
