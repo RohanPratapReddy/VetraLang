@@ -46,7 +46,9 @@ $const: int64 VO_FNADDR <- 43;
 $const: int64 VO_CALLI <- 44;
 $const: int64 VO_GADDR <- 45;
 $const: int64 VO_ATOMIC <- 46;
-$const: int64 VO_MAX <- 47;
+$const: int64 VO_BITCAST <- 47;
+$const: int64 VO_FSQRT <- 48;
+$const: int64 VO_MAX <- 49;
 # VO_LEASLOT: dst = address of a frame region (imm = first slot, b = number of slots); VO_MEMCPY: copy imm bytes from b to a;
 # VO_MEMZERO: clear imm bytes at a
 # VO_ADD/SUB/MUL carry imm = 1 when the operation traps on overflow
@@ -148,15 +150,15 @@ $fn: vir_def(ptr cx, int64 opty, int64 rty, int64 a, int64 b, int64 imm) -> int6
 $fn: vfail(ptr cx, ptr r, ptr what) -> void { diag_emit(cx, E_VERIFY, rd(r, 48), what); }
 
 # atomic operations that produce a value: load, add, exchange, compare-exchange
-$fn: vir_atomic_result(int64 sub) -> bool { $ret sub == 1 || sub == 3 || sub == 4 || sub == 5; }
+$fn: vir_atomic_result(int64 sub) -> bool { $ret sub == 1 || sub == 3 || sub == 4 || sub == 5 || sub == 7; }
 $fn: vop_uses_a(int64 op) -> bool {
-    $ret op == VO_COPY || op == VO_STLOC || (op >= VO_ADD && op <= VO_LNOT) || (op >= VO_EQ && op <= VO_STORE) || op == VO_ARG || op == VO_BRZ || op == VO_BRNZ || op == VO_MEMCPY || op == VO_MEMZERO || op == VO_CALLI;
+    $ret op == VO_COPY || op == VO_STLOC || (op >= VO_ADD && op <= VO_LNOT) || (op >= VO_EQ && op <= VO_STORE) || op == VO_ARG || op == VO_BRZ || op == VO_BRNZ || op == VO_MEMCPY || op == VO_MEMZERO || op == VO_CALLI || op == VO_BITCAST || op == VO_FSQRT;
 }
 $fn: vop_uses_b(int64 op) -> bool {
     $ret (op >= VO_ADD && op <= VO_ROR) || (op >= VO_EQ && op <= VO_GE) || op == VO_STORE || op == VO_MEMCPY;
 }
 $fn: vop_defines(int64 op) -> bool {
-    $ret op == VO_CONST || op == VO_COPY || op == VO_LDLOC || (op >= VO_ADD && op <= VO_NOT) || op == VO_LNOT || (op >= VO_EQ && op <= VO_LOAD) || op == VO_STRADDR || op == VO_SYSCALL || (op == VO_CALL) || op == VO_LEASLOT || op == VO_FNADDR || op == VO_CALLI || op == VO_GADDR;
+    $ret op == VO_CONST || op == VO_COPY || op == VO_LDLOC || (op >= VO_ADD && op <= VO_NOT) || op == VO_LNOT || (op >= VO_EQ && op <= VO_LOAD) || op == VO_STRADDR || op == VO_SYSCALL || (op == VO_CALL) || op == VO_LEASLOT || op == VO_FNADDR || op == VO_CALLI || op == VO_GADDR || op == VO_BITCAST || op == VO_FSQRT;
 }
 
 # checks one function; returns the number of failures. nparams/ptypes come from the function record.
@@ -272,6 +274,12 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
             $if (vir_temp_type(cx, dst) != T_PTR) { vfail(cx, r, "function address must be a pointer"); bad <- bad + 1; }
             $if (imm < 0 || imm >= rd(cx, Y_FN_COUNT)) { vfail(cx, r, "address of an unknown function"); bad <- bad + 1; }
         }
+        $if (op == VO_BITCAST) {
+            $if (ty_bits(vir_temp_type(cx, a)) != ty_bits(ty) || vir_temp_type(cx, dst) != ty || ty == T_BOOL || vir_temp_type(cx, a) == T_BOOL) { vfail(cx, r, "bit cast between types of different widths"); bad <- bad + 1; }
+        }
+        $if (op == VO_FSQRT) {
+            $if (!ty_is_float(ty) || vir_temp_type(cx, a) != ty || vir_temp_type(cx, dst) != ty) { vfail(cx, r, "square root needs a float"); bad <- bad + 1; }
+        }
         $if (op == VO_GADDR) {
             $if (vir_temp_type(cx, dst) != T_PTR) { vfail(cx, r, "global address must be a pointer"); bad <- bad + 1; }
             $if (imm < 0 || imm >= rd(cx, Y_GSIZE)) { vfail(cx, r, "global outside the data image"); bad <- bad + 1; }
@@ -280,10 +288,10 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
             $if (vir_temp_type(cx, a) != T_PTR) { vfail(cx, r, "indirect call target must be a pointer"); bad <- bad + 1; }
         }
         $if (op == VO_ATOMIC) {
-            $if (imm < 1 || imm > 6) { vfail(cx, r, "unknown atomic operation"); bad <- bad + 1; }
+            $if (imm < 1 || imm > 8) { vfail(cx, r, "unknown atomic operation"); bad <- bad + 1; }
             $if (ty != T_U32 && ty != T_U64) { vfail(cx, r, "atomic width must be 32 or 64 bits"); bad <- bad + 1; }
             $var: int64 want <- 2;
-            $if (imm == 1) { want <- 1; } $else $if (imm == 5) { want <- 3; } $else $if (imm == 6) { want <- 0; }
+            $if (imm == 1) { want <- 1; } $else $if (imm == 5) { want <- 3; } $else $if (imm == 6 || imm == 7 || imm == 8) { want <- 0; }
             $if (b != want) { vfail(cx, r, "atomic operand count"); bad <- bad + 1; }
             $if (want > 0 && nargs == want) {
                 $var: int64 q <- 0;

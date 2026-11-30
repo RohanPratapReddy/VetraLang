@@ -131,6 +131,11 @@ $fn: combine(ptr cx, int64 op) -> void {
     $var: int64 rt <- rd(cx, P_T);
     $if (lt == T_ERR || rt == T_ERR) { p_err(cx); $ret; }
     $if (op >= MS_LL) { multi_scale(cx, op); $ret; }
+    $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && op == VO_FDIV) { op <- VO_DIV; }
+    $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && op == VO_SUB && rt == T_PTR && lt != T_PTR) {
+        $if (!coerce(cx, T_I64)) { $ret; }
+        rt <- T_I64;
+    }
     $if (lt == T_VOID || rt == T_VOID) { p_fail(cx, E_BAD_OPERAND, "a void value"); $ret; }
     $if ((op == VO_ADD || op == VO_SUB) && (lt == T_PTR || rt == T_PTR)) { ptr_arith(cx, op); $ret; }
     $if (ty_is_float(lt) || ty_is_float(rt) || lt == T_FLIT || rt == T_FLIT) { float_combine(cx, op); $ret; }
@@ -166,6 +171,7 @@ $fn: combine(ptr cx, int64 op) -> void {
     $else $if (lt == rt) { t <- lt; }
     $else $if (lossless(lt, rt)) { t <- rt; }
     $else $if (lossless(rt, lt)) { t <- lt; }
+    $else $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && (ty_is_int(lt) || lt == T_PTR) && (ty_is_int(rt) || rt == T_PTR)) { t <- T_I64; }
     $else {
         $if (ty_is_int(lt) && ty_is_int(rt)) { p_fail(cx, E_NARROWING, "operand types differ"); } $else { p_fail(cx, E_TYPE_MISMATCH, "operand types differ"); }
         $ret;
@@ -199,6 +205,13 @@ $fn: combine(ptr cx, int64 op) -> void {
     $var: int64 ty <- rd(cx, P_T);
     $var: int64 imm <- 0;
     $if ((op == VO_ADD || op == VO_SUB || op == VO_MUL) && rd(cx, P_DEV) == 1) { imm <- 1; }
+    $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && op == VO_REM && ty_is_signed(ty)) {
+        # the first-stage dialect's remainder takes the sign of the dividend: a - (a / b) * b
+        $var: int64 tq <- vir_def(cx, VO_DIV | ((ty) <&s 8), rty, lv4, rv4, 0);
+        $var: int64 tm <- vir_def(cx, VO_MUL | ((ty) <&s 8), rty, tq, rv4, 0);
+        p_set(cx, 1, rty, vir_def(cx, VO_SUB | ((ty) <&s 8), rty, lv4, tm, 0));
+        $ret;
+    }
     $var: int64 d4 <- vir_def(cx, op | ((ty) <&s 8), rty, lv4, rv4, imm);
     p_set(cx, 1, rty, d4);
 }
@@ -616,6 +629,13 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
         }
     }
     $if (name_is(p, n, "__atomic_fence__")) { $ret 412; }
+    $if (name_is(p, n, "__rdtsc__")) { $ret 413; }
+    $if (name_is(p, n, "__pause__")) { $ret 414; }
+    $if (name_is(p, n, "__bitcast_f64__")) { $ret 415; }
+    $if (name_is(p, n, "__bitcast_i64__")) { $ret 416; }
+    $if (name_is(p, n, "__fsqrt64__")) { $ret 417; }
+    $if (name_is(p, n, "$sys_mmap_at")) { $ret 318; }
+    $if (name_is(p, n, "$sys_mprotect")) { $ret 310; }
     # $phys_read8/16/32/64 (address, "justification") and $phys_write8/16/32/64 (address, value, "justification"): kind 500 + width, 600 + width
     $if (n >= 11 && n <= 13 && mem_eq(p, "$phys_read", 10)) {
         $var: int64 wr0 <- phys_width(p + 10, n - 10);
@@ -754,7 +774,24 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
         }
         $ret;
     }
-    $if (kind >= 400) {
+    $if (kind == 413 || kind == 414) {
+        $if (!expect_op(cx, op1(40), "(") || !expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+        $if (kind == 413) { p_set(cx, 1, T_U64, vir_def(cx, VO_ATOMIC | (T_U64 <&s 8), T_U64, 0, 0, 7)); }
+        $else { vir_emit(cx, VO_ATOMIC | (T_U64 <&s 8), 0, 0, 0, 8); p_set(cx, 1, T_VOID, 0); }
+        $ret;
+    }
+    $if (kind >= 415 && kind <= 417) {
+        $var: int64 from <- T_I64;
+        $var: int64 to <- T_F64;
+        $if (kind == 416) { from <- T_F64; to <- T_I64; }
+        $if (kind == 417) { from <- T_F64; }
+        wr(types, 0, from);
+        $if (parse_args(cx, 1, types, regs) < 0) { p_err(cx); $ret; }
+        $if (kind == 417) { p_set(cx, 1, T_F64, vir_def(cx, VO_FSQRT | (T_F64 <&s 8), T_F64, rd(regs, 0), 0, 0)); }
+        $else { p_set(cx, 1, to, vir_def(cx, VO_BITCAST | (to <&s 8), to, rd(regs, 0), 0, 0)); }
+        $ret;
+    }
+    $if (kind >= 400 && kind < 413) {
         $var: int64 sub <- (kind - 400) / 2;
         $var: int64 wt <- T_U32;
         $if (kind == 412) { sub <- 6; }
@@ -783,6 +820,7 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     $if (kind == 300 || kind == 301) { wr(types, 8, T_PTR); }
     $if (kind == 302) { wr(types, 0, T_PTR); }
     $if (kind == 303 || kind == 309 || kind == 360) { n <- 1; }
+    $if (kind == 318 || kind == 310) { n <- 3; }
     $if (kind == 311) { n <- 2; wr(types, 0, T_PTR); }
     $if (kind == 391) { n <- 2; }
     $if (parse_args(cx, n, types, regs) < 0) { p_err(cx); $ret; }
@@ -792,6 +830,7 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     $if (kind == 309) { sysno <- 9; }
     $if (kind == 360) { sysno <- 60; }
     $if (kind == 391) { sysno <- 91; }
+    $if (kind == 318) { sysno <- 109; }
     $var: int64 d <- vir_def(cx, VO_SYSCALL | ((T_I64) <&s 8), rt, 0, n, sysno);
     $if (kind == 360) { p_set(cx, 1, T_VOID, d); } $else { p_set(cx, 1, T_I64, d); }
 }
@@ -1013,6 +1052,53 @@ $fn: skip_if_expr(ptr cx) -> void {
     }
 }
 
+# fn_addr(name): the address of a function as an integer; addr_of(variable): the address of a variable;
+# call_ptr(address, a, b, ...): calls the code at an address with integer arguments and returns its integer result
+$fn: parse_seed_word(ptr cx, ptr np, int64 nl, int64 at) -> void {
+    lex_next(cx);
+    $if (name_is(np, nl, "fn_addr")) {
+        $if (rd(cx, L_KIND) != K_IDENT) { p_fail(cx, E_EXPECTED, "a function name"); $ret; }
+        $var: int64 fi <- fn_find(cx, tok_ptr(cx), tok_len(cx));
+        lex_next(cx);
+        $if (fi < 0) { p_fail(cx, E_UNKNOWN_NAME, "function"); $ret; }
+        wr(fn_rec(cx, fi), 184, 1);
+        priv_check_call(cx, fi);
+        $var: int64 fa <- vir_def(cx, VO_FNADDR | (T_PTR <&s 8), T_PTR, 0, 0, fi);
+        $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+        p_set(cx, 1, T_I64, vir_def(cx, VO_CAST | (T_I64 <&s 8), T_I64, fa, 0, T_PTR));
+        $ret;
+    }
+    $if (name_is(np, nl, "addr_of")) {
+        parse_expr(cx);
+        $var: int64 pa <- 0;
+        $if (rd(cx, P_K) == 2) { pa <- rd(cx, P_V); }
+        $else $if (rd(cx, P_LKIND) == 1) { pa <- rd(cx, P_LADDR); }
+        $else $if (rd(cx, P_LKIND) == 2) { pa <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, 1, rd(cx, P_LADDR)); }
+        $else { p_fail(cx, E_NOT_LVALUE, "addr_of needs a variable"); $ret; }
+        $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+        p_set(cx, 1, T_I64, vir_def(cx, VO_CAST | (T_I64 <&s 8), T_I64, pa, 0, T_PTR));
+        $ret;
+    }
+    # call_ptr
+    $var: ptr regs <- arena_alloc(cx, 256);
+    $var: int64 n <- 0;
+    $loop {
+        parse_expr(cx);
+        $if (rd(cx, P_T) == T_ERR) { skip_group(cx); p_err(cx); $ret; }
+        $var: int64 want <- T_I64;
+        $if (n == 0) { want <- T_PTR; }
+        $if (!coerce(cx, want)) { skip_group(cx); $ret; }
+        wr(regs, n * 8, mat(cx));
+        n <- n + 1;
+        $if (n > MAX_PARAMS) { p_fail(cx, E_ARG_COUNT, "too many arguments"); $ret; }
+        $if (!accept_op(cx, op1(44))) { $break; }
+    }
+    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+    $var: int64 k <- 1;
+    $while (k < n) { vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, rd(regs, k * 8), 0, k - 1); k <- k + 1; }
+    p_set(cx, 1, T_I64, vir_def(cx, VO_CALLI | (T_I64 <&s 8), T_I64, rd(regs, 0), n - 1, 0));
+}
+
 $fn: parse_primary(ptr cx) -> void {
     $var: int64 k <- rd(cx, L_KIND);
     $var: int64 want <- rd(cx, P_WANT);
@@ -1105,7 +1191,14 @@ $fn: parse_primary(ptr cx) -> void {
     $if (k == K_DOLLAR) {
         $var: int64 ik <- intrinsic_kind(tok_ptr(cx), tok_len(cx));
         $if (ik != 0) { parse_intrinsic(cx, ik, at); $ret; }
+        $var: ptr dnp <- tok_ptr(cx);
+        $var: int64 dnl <- tok_len(cx);
         lex_next(cx);
+        $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && tok_is_op(cx, op1(40)) && dnl > 1) {
+            # a first-stage word written with a leading $ names the function of the word table
+            $var: int64 dfi <- fn_find(cx, dnp + 1, dnl - 1);
+            $if (dfi >= 0) { parse_call(cx, dfi, at); $ret; }
+        }
         p_fail(cx, E_UNKNOWN_NAME, "unknown $word in an expression"); $ret;
     }
     $if (k == K_IDENT) {
@@ -1115,6 +1208,15 @@ $fn: parse_primary(ptr cx) -> void {
             $var: int64 tv <- 0;
             $if (name_is(np, nl, "true")) { tv <- 1; }
             lex_next(cx); p_const(cx, T_BOOL, tv); $ret;
+        }
+        $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && (name_is(np, nl, "fn_addr") || name_is(np, nl, "call_ptr") || name_is(np, nl, "addr_of"))) {
+            $var: ptr snp <- tok_ptr(cx);
+            $var: int64 snl <- tok_len(cx);
+            $var: ptr ssv <- arena_alloc(cx, LEX_SAVE_BYTES);
+            lex_save(cx, ssv);
+            lex_next(cx);
+            $if (tok_is_op(cx, op1(40)) && fn_find(cx, np, nl) < 0) { parse_seed_word(cx, np, nl, at); $ret; }
+            lex_restore(cx, ssv);
         }
         $var: int64 ik2 <- intrinsic_kind(np, nl);
         $if (ik2 != 0) { $var: int64 nxt <- ik2; parse_intrinsic(cx, nxt, at); $ret; }

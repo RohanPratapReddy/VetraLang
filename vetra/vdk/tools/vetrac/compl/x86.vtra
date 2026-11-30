@@ -384,6 +384,12 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         pop_extra_args(cx, b);
         st_d(cx, dst); $ret;
     }
+    $if (op == VO_BITCAST) { ld_a(cx, a); norm_rax(cx, ty); st_d(cx, dst); $ret; }
+    $if (op == VO_FSQRT) {
+        ld_a(cx, a); to_xmm0(cx, ty);
+        $if (ty == T_F32) { ebytes4(cx, 0xF3, 0x0F, 0x51, 0xC0); } $else { ebytes4(cx, 0xF2, 0x0F, 0x51, 0xC0); }
+        from_xmm0(cx, ty); st_d(cx, dst); $ret;
+    }
     $if (op == VO_FNADDR) {
         ebytes3(cx, 0x48, 0x8D, 0x05);
         $var: int64 fn0 <- rd(cx, X_NCFIX);
@@ -422,12 +428,25 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
             $if (w64 == 1) { ebytes3(cx, 0x48, 0x89, 0xF0); eb(cx, 0xF0); ebytes4(cx, 0x48, 0x0F, 0xB1, 0x17); }
             $else { ebytes2(cx, 0x89, 0xF0); eb(cx, 0xF0); ebytes3(cx, 0x0F, 0xB1, 0x17); }
         }
+        $else $if (imm == 7) { ebytes2(cx, 0x0F, 0x31); ebytes4(cx, 0x48, 0xC1, 0xE2, 0x20); ebytes3(cx, 0x48, 0x09, 0xD0); }
+        $else $if (imm == 8) { ebytes2(cx, 0xF3, 0x90); }
         $else { ebytes3(cx, 0x0F, 0xAE, 0xF0); }
         $if (vir_atomic_result(imm)) { st_d(cx, dst); }
         $ret;
     }
     $if (op == VO_SYSCALL) {
         $var: ptr args <- rd(cx, X_ARGS) as ptr;
+        $if (imm == 109) {
+            # mmap at a fixed address: rdi address, rsi length, rdx protection; anonymous private fixed
+            $var: int64 mk <- 0;
+            $while (mk < 3) { mov_load(cx, arg_reg(mk), temp_off(cx, rd(args, mk * 8))); mk <- mk + 1; }
+            ebytes2(cx, 0x41, 0xBA); e32(cx, 0x32);
+            ebytes3(cx, 0x49, 0xC7, 0xC0); e32(cx, -1);
+            ebytes3(cx, 0x45, 0x31, 0xC9);
+            ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 9);
+            ebytes2(cx, 0x0F, 0x05);
+            st_d(cx, dst); $ret;
+        }
         $if (imm == 9) {
             mov_load(cx, 6, temp_off(cx, rd(args, 0)));
             ebytes2(cx, 0x31, 0xFF);

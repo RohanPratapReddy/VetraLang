@@ -121,7 +121,7 @@ $fn: coerce(ptr cx, int64 want) -> bool {
             $ret true;
         }
         $if (want == T_PTR) {
-            $if (rd(cx, P_V) != 0) { p_fail(cx, E_TYPE_MISMATCH, "only 0 converts to a pointer"); $ret false; }
+            $if (rd(cx, P_V) != 0 && (rd(cx, C_FLAGS) & F_SEED) == 0) { p_fail(cx, E_TYPE_MISMATCH, "only 0 converts to a pointer"); $ret false; }
             wr(cx, P_T, T_PTR); $ret true;
         }
         $if (want == T_BOOL) { p_fail(cx, E_TYPE_MISMATCH, "an integer is not a bool"); $ret false; }
@@ -130,6 +130,15 @@ $fn: coerce(ptr cx, int64 want) -> bool {
             wr(cx, P_T, want); wr(cx, P_BIG, 0); $ret true;
         }
         p_fail(cx, E_TYPE_MISMATCH, ty_name(want)); $ret false;
+    }
+    $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && (ty_is_int(want) || want == T_PTR) && t != T_ILIT) {
+        # the first-stage dialect keeps integers and pointers apart only loosely: they convert freely (truncating or extending)
+        $if (ty_is_int(t) || t == T_PTR) {
+            $if (rd(cx, P_K) == 0) { wr(cx, P_V, ty_normalize(want, rd(cx, P_V))); wr(cx, P_T, want); $ret true; }
+            $var: int64 lv <- mat(cx);
+            p_set(cx, 1, want, vir_def(cx, VO_CAST | (want <&s 8), want, lv, 0, t));
+            $ret true;
+        }
     }
     $if (ty_is_ref(cx, t) && ty_is_ref(cx, want)) {
         $if (ty_pointee(cx, t) == ty_pointee(cx, want) && (rd(ty_rec(cx, t), 48) == 1 || rd(ty_rec(cx, want), 48) == 0)) { wr(cx, P_T, want); $ret true; }
@@ -272,7 +281,7 @@ $fn: fold(ptr cx, int64 op, int64 t) -> void {
             $var: int64 m <- a % b;
             $if (op == VO_DIV) { r <- q; }
             $else $if (op == VO_FDIV) { r <- q; $if (m != 0 && ((m < 0) != (b < 0))) { r <- q - 1; } }
-            $else { r <- m; $if (m != 0 && ((m < 0) != (b < 0))) { r <- m + b; } }
+            $else { r <- m; $if (m != 0 && ((m < 0) != (b < 0)) && (rd(cx, C_FLAGS) & F_SEED) == 0) { r <- m + b; } }
         }
         $if (t == T_ILIT && uns == 1 && (r as uint64) > 0x7FFFFFFFFFFFFFFF) { big <- 1; } $else { big <- 0; }
         $if (t == T_ILIT) { p_set(cx, 0, T_ILIT, r); wr(cx, P_BIG, big); } $else { p_const(cx, t, ty_normalize(t, r)); }

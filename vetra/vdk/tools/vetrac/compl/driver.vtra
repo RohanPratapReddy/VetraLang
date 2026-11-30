@@ -67,6 +67,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $while (i < argc) {
         $var: ptr arg <- load_i64(argv + i * 8) as ptr;
         $if (name_is(arg, str_len(arg), "-o")) { i <- i + 1; wr(cx, C_OUT_PATH, load_i64(argv + i * 8)); }
+        $else $if (name_is(arg, str_len(arg), "--seed-dialect")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_SEED); }
         $else $if (name_is(arg, str_len(arg), "--stats")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_STATS); }
         $else $if (name_is(arg, str_len(arg), "--lib")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_LIB); }
         $else $if (name_is(arg, str_len(arg), "--legacy-shift")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_LEGACY_SHIFT); }
@@ -95,7 +96,27 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     mod_select(cx, root);
     $if ((rd(cx, C_FLAGS) & F_DUMP_TOKENS) != 0) { dump_tokens(cx); $ret 0; }
     $if (pre >= 0) { discover(cx, pre); }
+    $var: int64 sw <- 0 - 1;
+    $if ((rd(cx, C_FLAGS) & F_SEED) != 0) {
+        # the first-stage word table: functions written in the language, visible to every module (seedwords.vtra beside the prelude)
+        $var: ptr bp <- prelude_path();
+        $if (rd(cx, C_PRELUDE_PATH) != 0) { bp <- rd(cx, C_PRELUDE_PATH) as ptr; }
+        $var: int64 bl <- str_len(bp);
+        $var: int64 sl <- bl;
+        $while (sl > 0 && load_u8(bp + sl - 1) != 47) { sl <- sl - 1; }
+        $var: ptr swp <- arena_alloc(cx, sl + 24);
+        mem_copy(swp, bp, sl);
+        mem_copy(swp + sl, "seedwords.vtra", 14);
+        store_u8(swp + sl + 14, 0);
+        sw <- mod_load(cx, swp);
+        $if (sw < 0) { out_str(2, "compl: cannot read seedwords.vtra\n"); $ret 2; }
+        discover(cx, sw);
+    }
     discover(cx, root);
+    $if (sw >= 0) {
+        $var: int64 ik <- 0;
+        $while (ik < rd(cx, M_COUNT)) { $if (ik != sw) { imp_add(cx, ik, 0 as ptr, 0, sw, 1); } ik <- ik + 1; }
+    }
     $var: int64 nm <- rd(cx, M_COUNT);
     $var: int64 k <- 0;
     $while (k < nm) { mod_select(cx, k); prescan_types(cx); k <- k + 1; }

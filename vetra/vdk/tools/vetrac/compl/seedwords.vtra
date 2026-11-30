@@ -1,0 +1,172 @@
+$lang: 6;
+# compl: the word table of the first-stage dialect, written in the language. Loaded with --seed-dialect and visible to every module.
+# Words take and give 64-bit integers; a float travels as its bit pattern (f_from_bits and f_bits convert).
+
+$fn: ult(a: int64, b: int64) -> int64 { $var: uint64 x <- a as uint64; $var: uint64 y <- b as uint64; $if (x < y) { $ret 1; } $ret 0; }
+$fn: udiv(a: int64, b: int64) -> int64 { $ret ((a as uint64) / (b as uint64)) as int64; }
+$fn: umod(a: int64, b: int64) -> int64 { $ret ((a as uint64) % (b as uint64)) as int64; }
+$fn: popcnt(a: int64) -> int64 {
+    $var: uint64 x <- a as uint64;
+    $var: int64 n <- 0;
+    $while (x != 0) { x <- x & (x - 1); n <- n + 1; }
+    $ret n;
+}
+$fn: lzcnt(a: int64) -> int64 {
+    $var: uint64 x <- a as uint64;
+    $if (x == 0) { $ret 64; }
+    $var: int64 n <- 0;
+    $while ((x & 0x8000000000000000) == 0) { x <- x <&s 1; n <- n + 1; }
+    $ret n;
+}
+$fn: tzcnt(a: int64) -> int64 {
+    $var: uint64 x <- a as uint64;
+    $if (x == 0) { $ret 64; }
+    $var: int64 n <- 0;
+    $while ((x & 1) == 0) { x <- x >&s 1; n <- n + 1; }
+    $ret n;
+}
+$fn: bswap(a: int64) -> int64 {
+    $var: uint64 x <- a as uint64;
+    $var: uint64 r <- 0;
+    $var: int64 i <- 0;
+    $while (i < 8) { r <- (r <&s 8) | (x & 255); x <- x >&s 8; i <- i + 1; }
+    $ret r as int64;
+}
+# the high 64 bits of the unsigned 128-bit product
+$fn: mulhi_u(a: int64, b: int64) -> int64 {
+    $var: uint64 x <- a as uint64;
+    $var: uint64 y <- b as uint64;
+    $var: uint64 xl <- x & 0xFFFFFFFF;
+    $var: uint64 xh <- x >&s 32;
+    $var: uint64 yl <- y & 0xFFFFFFFF;
+    $var: uint64 yh <- y >&s 32;
+    $var: uint64 ll <- xl * yl;
+    $var: uint64 lh <- xl * yh;
+    $var: uint64 hl <- xh * yl;
+    $var: uint64 hh <- xh * yh;
+    $var: uint64 mid <- (ll >&s 32) + (lh & 0xFFFFFFFF) + (hl & 0xFFFFFFFF);
+    $ret (hh + (lh >&s 32) + (hl >&s 32) + (mid >&s 32)) as int64;
+}
+# (a * b) mod m without overflow: shift-and-add on the reduced operands
+$fn: mulmod(a: int64, b: int64, m: int64) -> int64 {
+    $var: uint64 mm <- m as uint64;
+    $if (mm == 0) { $ret 0; }
+    $var: uint64 x <- (a as uint64) % mm;
+    $var: uint64 y <- (b as uint64) % mm;
+    $var: uint64 r <- 0;
+    $while (y != 0) {
+        $if ((y & 1) == 1) { r <- r + x; $if (r >= mm || r < x) { r <- r - mm; } }
+        x <- x + x; $if (x >= mm || x < (x >&s 1)) { x <- x - mm; }
+        y <- y >&s 1;
+    }
+    $ret r as int64;
+}
+$fn: rdtsc() -> int64 { $ret __rdtsc__() as int64; }
+$fn: pause() -> int64 { __pause__(); $ret 0; }
+$fn: fence() -> int64 { __atomic_fence__(); $ret 0; }
+$fn: code_sync(a: int64, b: int64) -> int64 { $ret 0; }
+$fn: atomic_load(p: int64) -> int64 { $ret __atomic_load64__(p as ptr) as int64; }
+$fn: atomic_store(p: int64, v: int64) -> int64 { __atomic_store64__(p as ptr, v as uint64); $ret 0; }
+$fn: atomic_add(p: int64, v: int64) -> int64 { $ret __atomic_add64__(p as ptr, v as uint64) as int64; }
+$fn: atomic_xchg(p: int64, v: int64) -> int64 { $ret __atomic_xchg64__(p as ptr, v as uint64) as int64; }
+$fn: atomic_cas(p: int64, expected: int64, desired: int64) -> int64 { $ret __atomic_cas64__(p as ptr, expected as uint64, desired as uint64) as int64; }
+$fn: sys_mmap_at(addr: int64, len: int64, prot: int64) -> int64 { $ret $sys_mmap_at(addr, len, prot); }
+$fn: sys_mprotect(addr: int64, len: int64, prot: int64) -> int64 { $ret $sys_mprotect(addr, len, prot); }
+
+$fn: f_from_bits(x: int64) -> float64 { $ret __bitcast_f64__(x); }
+$fn: f_bits(x: float64) -> int64 { $ret __bitcast_i64__(x); }
+$fn: f_add(a: float64, b: float64) -> float64 { $ret a + b; }
+$fn: f_sub(a: float64, b: float64) -> float64 { $ret a - b; }
+$fn: f_mul(a: float64, b: float64) -> float64 { $ret a * b; }
+$fn: f_div(a: float64, b: float64) -> float64 { $ret a / b; }
+$fn: f_neg(a: float64) -> float64 { $ret -a; }
+$fn: f_abs(a: float64) -> float64 { $ret __bitcast_f64__(__bitcast_i64__(a) & 0x7FFFFFFFFFFFFFFF); }
+$fn: f_sqrt(a: float64) -> float64 { $ret __fsqrt64__(a); }
+$fn: f_lt(a: float64, b: float64) -> int64 { $if (a < b) { $ret 1; } $ret 0; }
+$fn: f_le(a: float64, b: float64) -> int64 { $if (a <= b) { $ret 1; } $ret 0; }
+$fn: f_min(a: float64, b: float64) -> float64 { $if (a != a) { $ret b; } $if (b != b) { $ret a; } $if (a < b) { $ret a; } $ret b; }
+$fn: f_max(a: float64, b: float64) -> float64 { $if (a != a) { $ret b; } $if (b != b) { $ret a; } $if (a > b) { $ret a; } $ret b; }
+$fn: f_copysign(a: float64, b: float64) -> float64 {
+    $var: int64 sa <- __bitcast_i64__(a) & 0x7FFFFFFFFFFFFFFF;
+    $var: int64 sb <- __bitcast_i64__(b) & (-9223372036854775807 - 1);
+    $ret __bitcast_f64__(sa | sb);
+}
+
+# the words that the machine's word table names with a leading $
+$fn: abs(a: int64) -> int64 { $if (a < 0) { $ret 0 - a; } $ret a; }
+$fn: abs_diff(a: int64, b: int64) -> int64 { $if (a < b) { $ret b - a; } $ret a - b; }
+$fn: add_wrap(a: int64, b: int64) -> int64 { $ret ((a as uint64) + (b as uint64)) as int64; }
+$fn: sub_wrap(a: int64, b: int64) -> int64 { $ret ((a as uint64) - (b as uint64)) as int64; }
+$fn: mul_wrap(a: int64, b: int64) -> int64 { $ret ((a as uint64) * (b as uint64)) as int64; }
+$fn: add_sat(a: int64, b: int64) -> int64 {
+    $var: int64 r <- add_wrap(a, b);
+    $if (a >= 0 && b >= 0 && r < 0) { $ret 9223372036854775807; }
+    $if (a < 0 && b < 0 && r >= 0) { $ret -9223372036854775807 - 1; }
+    $ret r;
+}
+$fn: sub_sat(a: int64, b: int64) -> int64 {
+    $var: int64 r <- sub_wrap(a, b);
+    $if (a >= 0 && b < 0 && r < 0) { $ret 9223372036854775807; }
+    $if (a < 0 && b >= 0 && r >= 0) { $ret -9223372036854775807 - 1; }
+    $ret r;
+}
+$fn: bit_get(x: int64, i: int64) -> int64 { $ret ((x as uint64) >&s (i & 63)) as int64 & 1; }
+$fn: bit_set(x: int64, i: int64) -> int64 { $ret x | ((1 as uint64) <&s (i & 63)) as int64; }
+$fn: bit_clr(x: int64, i: int64) -> int64 { $ret x & ((((1 as uint64) <&s (i & 63)) as int64) ^ -1); }
+$fn: bit_tog(x: int64, i: int64) -> int64 { $ret x ^ ((1 as uint64) <&s (i & 63)) as int64; }
+$fn: clamp(x: int64, lo: int64, hi: int64) -> int64 { $if (x < lo) { $ret lo; } $if (x > hi) { $ret hi; } $ret x; }
+$fn: ffs(x: int64) -> int64 { $if (x == 0) { $ret 0; } $ret tzcnt(x) + 1; }
+$fn: max_op(a: int64, b: int64) -> int64 { $if (a > b) { $ret a; } $ret b; }
+$fn: min_op(a: int64, b: int64) -> int64 { $if (a < b) { $ret a; } $ret b; }
+$fn: nibble_hi(x: int64) -> int64 { $ret ((x as uint64) >&s 4) as int64 & 15; }
+$fn: nibble_lo(x: int64) -> int64 { $ret x & 15; }
+$fn: rol(x: int64, n: int64) -> int64 {
+    $var: uint64 v <- x as uint64;
+    $var: int64 k <- n & 63;
+    $if (k == 0) { $ret x; }
+    $ret ((v <&s k) | (v >&s (64 - k))) as int64;
+}
+$fn: ror(x: int64, n: int64) -> int64 {
+    $var: uint64 v <- x as uint64;
+    $var: int64 k <- n & 63;
+    $if (k == 0) { $ret x; }
+    $ret ((v >&s k) | (v <&s (64 - k))) as int64;
+}
+$fn: signum(x: int64) -> int64 { $if (x < 0) { $ret -1; } $if (x > 0) { $ret 1; } $ret 0; }
+$fn: to_le(x: int64) -> int64 { $ret x; }
+$fn: from_le(x: int64) -> int64 { $ret x; }
+$fn: to_be(x: int64) -> int64 { $ret bswap(x); }
+$fn: from_be(x: int64) -> int64 { $ret bswap(x); }
+
+$fn: to_double(x: int64) -> float64 { $ret x as float64; }
+$fn: to_int(a: float64) -> int64 { $ret a as int64; }
+$fn: f_gt(a: float64, b: float64) -> int64 { $if (a > b) { $ret 1; } $ret 0; }
+$fn: f_ge(a: float64, b: float64) -> int64 { $if (a >= b) { $ret 1; } $ret 0; }
+$fn: f_eq(a: float64, b: float64) -> int64 { $if (a == b) { $ret 1; } $ret 0; }
+$fn: f_ne(a: float64, b: float64) -> int64 { $if (a != b) { $ret 1; } $ret 0; }
+$fn: f_isnan(a: float64) -> int64 { $if (a != a) { $ret 1; } $ret 0; }
+$fn: f_isinf(a: float64) -> int64 { $var: int64 b <- __bitcast_i64__(a) & 0x7FFFFFFFFFFFFFFF; $if (b == 0x7FF0000000000000) { $ret 1; } $ret 0; }
+$fn: f_trunc(a: float64) -> float64 {
+    $if (a != a) { $ret a; }
+    $var: float64 m <- 4503599627370496.0;
+    $if (a >= m || a <= -m) { $ret a; }
+    $var: int64 t <- a as int64;
+    $var: float64 r <- t as float64;
+    $if (r == 0.0 && (__bitcast_i64__(a) & (-9223372036854775807 - 1)) != 0) { $ret -0.0; }
+    $ret r;
+}
+$fn: f_floor(a: float64) -> float64 {
+    $var: float64 t <- f_trunc(a);
+    $if (t > a) { $ret t - 1.0; }
+    $ret t;
+}
+$fn: f_ceil(a: float64) -> float64 {
+    $var: float64 t <- f_trunc(a);
+    $if (t < a) { $ret t + 1.0; }
+    $ret t;
+}
+$fn: f_round(a: float64) -> float64 {
+    $if (a != a) { $ret a; }
+    $if (a < 0.0) { $ret -f_floor(-a + 0.5); }
+    $ret f_floor(a + 0.5);
+}
