@@ -2856,6 +2856,12 @@ $const: int64 VBF_PAY_CAP <- 268435456;
 $const: int64 VBF_KIND_META <- 1;
 $const: int64 VBF_KIND_VIRB <- 21;
 $const: int64 FEAT_SPEC <- 2048;
+$const: int64 FEAT_DCV <- 4096;
+$const: int64 Y_NXSEC <- 2040;
+$const: int64 Y_XSEC <- 2048;
+$const: int64 Y_XREQ <- 2056;
+$const: int64 C_DCV <- 2064;
+$const: int64 C_RECIP <- 2072;
 
 # ---- writer ---------------------------------------------------------------------------------------
 $fn: bw_byte(ptr cx, int64 v) -> void {
@@ -2883,6 +2889,16 @@ $fn: bw_sleb(ptr cx, int64 v) -> void {
         $if (done == 1) { bw_byte(cx, b); $break; }
         bw_byte(cx, b | 128);
     }
+}
+
+# a section the DCVBF emission adds (kind, payload, length): kept for vbf_finish
+$fn: vbf_extra(ptr cx, int64 kind, ptr data, int64 len) -> void {
+    $if (rd(cx, Y_XSEC) == 0) { wr(cx, Y_XSEC, perm_alloc(cx, 16 * 32) as int64); }
+    $var: int64 n <- rd(cx, Y_NXSEC);
+    $if (n >= 16) { $ret; }
+    $var: ptr e <- (rd(cx, Y_XSEC) + n * 32) as ptr;
+    wr(e, 0, kind); wr(e, 8, data as int64); wr(e, 16, len);
+    wr(cx, Y_NXSEC, n + 1);
 }
 
 $fn: vbf_begin(ptr cx) -> void {
@@ -3034,12 +3050,34 @@ $fn: vbf_finish(ptr cx, int64 entry_uid_plus_one) -> void {
     wr(secs, 40, VBF_KIND_VIRB); wr(secs, 48, 0); wr(secs, 56, virb as int64); wr(secs, 64, vl);
     $var: int64 flags <- 0;
     $if (entry_uid_plus_one == 0) { flags <- 2; }
-    container_hashes(cx, 2, flags, FEAT_SPEC, 0, secs);
+    $var: int64 req <- FEAT_SPEC;
+    $var: int64 extra_len <- 0;
+    $if (rd(cx, Y_XREQ) != 0) {
+        # a DCVBF module: the recovery sections are built from the core hash, then entered into the table
+        $var: ptr plain <- arena_alloc(cx, 64);
+        container_hashes(cx, 2, flags, FEAT_SPEC, 0, secs);
+        mem_copy(plain, secs + 2048, 32);
+        req <- FEAT_SPEC | FEAT_DCV;
+        container_hashes(cx, 2, flags, req, 0, secs);
+        $var: ptr core <- arena_alloc(cx, 64);
+        mem_copy(core, secs + 2048, 32);
+        $if (dcv_build(cx, core, plain) != 0) { diag_emit(cx, E_ICE, 0, "DCVBF emission failed"); $ret; }
+        $var: int64 xi <- 0;
+        $while (xi < rd(cx, Y_NXSEC)) {
+            $var: ptr xe <- (rd(cx, Y_XSEC) + xi * 32) as ptr;
+            wr(secs, 8 + (2 + xi) * 32, rd(xe, 0)); wr(secs, 16 + (2 + xi) * 32, 0); wr(secs, 24 + (2 + xi) * 32, rd(xe, 8)); wr(secs, 32 + (2 + xi) * 32, rd(xe, 16));
+            extra_len <- extra_len + rd(xe, 16);
+            xi <- xi + 1;
+        }
+        wr(secs, 0, 2 + rd(cx, Y_NXSEC));
+    }
+    container_hashes(cx, 2, flags, req, 0, secs);
+    $var: int64 nsec <- rd(secs, 0);
     # the table
-    $var: ptr tbl <- arena_alloc(cx, 64);
+    $var: ptr tbl <- arena_alloc(cx, 512);
     $var: int64 tl <- 0;
     $var: int64 si <- 0;
-    $while (si < 2) {
+    $while (si < nsec) {
         $var: ptr s <- secs + 8 + si * 32;
         $var: int64 kind <- rd(s, 0);
         $var: int64 size <- rd(s, 24);
@@ -3048,16 +3086,19 @@ $fn: vbf_finish(ptr cx, int64 entry_uid_plus_one) -> void {
         $loop { $var: int64 b4 <- size & 127; size <- size >&s 7; $if (size == 0) { store_u8(tbl + tl, b4 as uint8); tl <- tl + 1; $break; } store_u8(tbl + tl, (b4 | 128) as uint8); tl <- tl + 1; }
         si <- si + 1;
     }
-    $var: int64 total <- 96 + tl + ml + vl;
+    $var: int64 total <- 96 + tl + ml + vl + extra_len;
     $var: ptr f <- perm_alloc(cx, total + 16);
     store_u8(f, 0x89); store_u8(f + 1, 0x56); store_u8(f + 2, 0x42); store_u8(f + 3, 0x46);
     store_u8(f + 4, 0x0D); store_u8(f + 5, 0x0A); store_u8(f + 6, 0x1A); store_u8(f + 7, 0x0A);
     put_le(f + 8, 2, 2); put_le(f + 10, 0, 2); put_le(f + 12, 96, 2); put_le(f + 14, flags, 2);
-    put_le(f + 16, FEAT_SPEC, 4); put_le(f + 20, 0, 4); put_le(f + 24, total, 4); put_le(f + 28, 2, 2); put_le(f + 30, 0, 2);
+    put_le(f + 16, req, 4); put_le(f + 20, 0, 4); put_le(f + 24, total, 4); put_le(f + 28, nsec, 2); put_le(f + 30, 0, 2);
     mem_copy(f + 32, secs + 2048, 32); mem_copy(f + 64, secs + 2080, 32);
     mem_copy(f + 96, tbl, tl);
     mem_copy(f + 96 + tl, meta, ml);
     mem_copy(f + 96 + tl + ml, virb, vl);
+    $var: int64 wo <- 96 + tl + ml + vl;
+    $var: int64 wi <- 2;
+    $while (wi < nsec) { mem_copy(f + wo, rd(secs, 24 + wi * 32) as ptr, rd(secs, 32 + wi * 32)); wo <- wo + rd(secs, 32 + wi * 32); wi <- wi + 1; }
     wr(cx, B_FILE, f as int64); wr(cx, B_FLEN, total);
 }
 
@@ -3139,7 +3180,7 @@ $fn: vbf_check(ptr cx, ptr file, int64 len, ptr secs) -> int64 {
     $if ((flags & 65528) != 0) { br_fail(cx, "undefined header flags"); $ret 0 - 1; }
     $if ((flags & 4) != 0) { br_fail(cx, "stream form is not accepted here"); $ret 0 - 1; }
     $var: int64 req <- get_le(file + 16, 4);
-    $if ((req & ~FEAT_SPEC) != 0) { br_fail(cx, "unknown required feature"); $ret 0 - 1; }
+    $if ((req & ~(FEAT_SPEC | FEAT_DCV)) != 0) { br_fail(cx, "unknown required feature"); $ret 0 - 1; }
     $var: int64 opt <- get_le(file + 20, 4);
     $if (get_le(file + 24, 4) != len) { br_fail(cx, "file size field differs from the file"); $ret 0 - 1; }
     $var: int64 count <- get_le(file + 28, 2);
@@ -3178,6 +3219,17 @@ $fn: vbf_check(ptr cx, ptr file, int64 len, ptr secs) -> int64 {
         i <- i + 1;
     }
     wr(secs, 0, count);
+    # a DCVBF module declares the feature exactly when it has a manifest, and only such a module has recovery sections
+    $var: int64 has_man <- 0;
+    $var: int64 has_rec <- 0;
+    $var: int64 ri2 <- 0;
+    $while (ri2 < count) {
+        $var: int64 rk <- rd(secs, 8 + ri2 * 32);
+        $if (rk == 48) { has_man <- 1; }
+        $if (rk >= 48 && rk <= 71) { has_rec <- 1; }
+        ri2 <- ri2 + 1;
+    }
+    $if (((req & FEAT_DCV) != 0) != (has_man == 1) || (has_rec == 1 && (req & FEAT_DCV) == 0)) { br_fail(cx, "recovery sections and the DCV feature disagree"); $ret 0 - 1; }
     # integrity before any payload is parsed
     $var: ptr tmp <- arena_alloc(cx, 4096);
     container_hashes(cx, major | (minor <&s 16), flags, req, opt, tmp_sections(cx, secs, tmp, count));
@@ -4805,6 +4857,7 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "__bitcast_i64__")) { $ret 416; }
     $if (name_is(p, n, "__fsqrt64__")) { $ret 417; }
     $if (name_is(p, n, "$sys_mmap_at")) { $ret 318; }
+    $if (name_is(p, n, "$sys_getrandom")) { $ret 380; }
     $if (name_is(p, n, "$sys_mprotect")) { $ret 310; }
     # $phys_read8/16/32/64 (address, "justification") and $phys_write8/16/32/64 (address, value, "justification"): kind 500 + width, 600 + width
     $if (n >= 11 && n <= 13 && mem_eq(p, "$phys_read", 10)) {
@@ -5023,6 +5076,7 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     $if (kind == 302) { wr(types, 0, T_PTR); }
     $if (kind == 303 || kind == 309 || kind == 360) { n <- 1; }
     $if (kind == 318 || kind == 310) { n <- 3; }
+    $if (kind == 380) { n <- 3; wr(types, 0, T_PTR); }
     $if (kind == 311) { n <- 2; wr(types, 0, T_PTR); }
     $if (kind == 391) { n <- 2; }
     $if (parse_args(cx, n, types, regs) < 0) { p_err(cx); $ret; }
@@ -5033,6 +5087,7 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     $if (kind == 360) { sysno <- 60; }
     $if (kind == 391) { sysno <- 91; }
     $if (kind == 318) { sysno <- 109; }
+    $if (kind == 380) { sysno <- 318; }
     $var: int64 d <- vir_def(cx, VO_SYSCALL | ((T_I64) <&s 8), rt, 0, n, sysno);
     $if (kind == 360) { p_set(cx, 1, T_VOID, d); } $else { p_set(cx, 1, T_I64, d); }
 }
@@ -9531,6 +9586,8 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $else $if (name_is(arg, str_len(arg), "--lib")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_LIB); }
         $else $if (name_is(arg, str_len(arg), "--legacy-shift")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_LEGACY_SHIFT); }
         $else $if (name_is(arg, str_len(arg), "--dump-tokens")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_DUMP_TOKENS); }
+        $else $if (name_is(arg, str_len(arg), "--emit-dcvbf")) { wr(cx, C_DCV, 1); wr(cx, Y_XREQ, FEAT_DCV); }
+        $else $if (name_is(arg, str_len(arg), "--recipient")) { i <- i + 1; wr(cx, C_RECIP, load_i64(argv + i * 8)); }
         $else $if (name_is(arg, str_len(arg), "--emit-vbf")) { i <- i + 1; wr(cx, C_EMIT_VBF, load_i64(argv + i * 8)); }
         $else $if (name_is(arg, str_len(arg), "--from-vbf")) { i <- i + 1; wr(cx, C_FROM_VBF, load_i64(argv + i * 8)); }
         $else $if (name_is(arg, str_len(arg), "--no-prelude")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_NO_PRELUDE); }

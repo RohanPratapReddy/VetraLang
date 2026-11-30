@@ -1614,3 +1614,179 @@ $fn: vlz_encode(ptr cx, ptr d) -> uint64 {
     mem_copy(hdr + hl, obuf + 1, total - 1 - strip);
     $ret hl + total - 1 - strip;
 }
+
+# ---- DCVBF emission: the manifest, the wraps and the encrypted tier 1 sections of a module (docs/platform/dcvbf/5, 6, 7) ---------------------------
+$fn: bw_new(ptr cx, uint64 cap) -> ptr { $var: ptr b <- arena_alloc(cx, 16); store_i64(b, perm_alloc(cx, cap) as int64); store_i64(b + 8, 0); $ret b; }
+$fn: bwu(ptr b, uint64 v) -> void {
+    $var: uint64 x <- v;
+    $loop { $var: uint64 c <- x & 127; x <- x >&s 7; $if (x == 0) { bb_u8(b, c); $break; } bb_u8(b, c | 128); }
+}
+# random bytes from the kernel: no fallback; returns 1 on success
+$fn: dcv_random(ptr cx, ptr p, uint64 n) -> int64 {
+    $var: uint64 got <- 0;
+    $while (got < n) {
+        $var: int64 r <- $sys_getrandom(p + got, (n - got) as int64, 0);
+        $if (r <= 0) { $ret 0; }
+        got <- got + (r as uint64);
+    }
+    $ret 1;
+}
+# is path a file the program was built from (not the prelude, the word table or a generated module)?
+$fn: dcv_user_file(ptr cx, int64 m) -> int64 {
+    $if (m == rd(cx, P_PRELUDE)) { $ret 0; }
+    $var: ptr pth <- rd(mod_rec(cx, m), 0) as ptr;
+    $var: int64 n <- str_len(pth);
+    $if (n >= 6 && mem_eq(pth + n - 6, "#stmac", 6)) { $ret 0; }
+    $if (n >= 14 && mem_eq(pth + n - 14, "seedwords.vtra", 14)) { $ret 0; }
+    $ret 1;
+}
+# the logical name of a file: the path below the directory of the root file, else its last component
+$fn: dcv_logical_name(ptr cx, ptr path, ptr root) -> ptr {
+    $var: int64 rl <- str_len(root);
+    $var: int64 dl <- rl;
+    $while (dl > 0 && load_u8(root + dl - 1) != 47) { dl <- dl - 1; }
+    $var: int64 pl <- str_len(path);
+    $if (dl > 0 && pl > dl && mem_eq(path, root, dl)) { $ret path + dl; }
+    $var: int64 k <- pl;
+    $while (k > 0 && load_u8(path + k - 1) != 47) { k <- k - 1; }
+    $ret path + k;
+}
+$fn: dcv_name_less(ptr a, ptr b) -> bool {
+    $var: int64 i <- 0;
+    $loop {
+        $var: int64 x <- load_u8(a + i);
+        $var: int64 y <- load_u8(b + i);
+        $if (x != y) { $ret x < y; }
+        $if (x == 0) { $ret false; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
+    $var: ptr rhex <- rd(cx, C_RECIP) as ptr;
+    $if (rhex as int64 == 0 || str_len(rhex) != 64) { diag_emit(cx, E_ICE, 0, "--recipient needs the 64 hex digits of an Ed25519 public key"); $ret 1; }
+    $var: ptr lp <- arena_alloc(cx, 16);
+    $var: ptr recip <- hex_decode(cx, rhex, lp);
+    $var: ptr kk <- arena_alloc(cx, 32);
+    $var: ptr rec <- arena_alloc(cx, 16);
+    $var: ptr n50 <- arena_alloc(cx, 16);
+    $var: ptr n58 <- arena_alloc(cx, 16);
+    $var: ptr ephem <- arena_alloc(cx, 32);
+    $if (dcv_random(cx, kk, 32) == 0 || dcv_random(cx, rec, 16) == 0 || dcv_random(cx, n50, 16) == 0 || dcv_random(cx, n58, 16) == 0 || dcv_random(cx, ephem, 32) == 0) {
+        diag_emit(cx, E_ICE, 0, "the system entropy source failed"); $ret 1;
+    }
+    $var: ptr k1 <- arena_alloc(cx, 32);
+    dcv_tier_key(cx, kk, rec, 1, k1);
+    # the user files, in the order of their logical names
+    $var: int64 nm <- rd(cx, M_COUNT);
+    $var: ptr idx <- arena_alloc(cx, nm * 8 + 8);
+    $var: int64 nf <- 0;
+    $var: int64 m <- 0;
+    $while (m < nm) { $if (dcv_user_file(cx, m) == 1) { wr(idx, nf * 8, m); nf <- nf + 1; } m <- m + 1; }
+    $var: ptr root <- rd(cx, C_IN_PATH) as ptr;
+    $var: int64 a <- 1;
+    $while (a < nf) {
+        $var: int64 cur <- rd(idx, a * 8);
+        $var: int64 b <- a - 1;
+        $while (b >= 0 && dcv_name_less(dcv_logical_name(cx, rd(mod_rec(cx, cur), 0) as ptr, root), dcv_logical_name(cx, rd(mod_rec(cx, rd(idx, b * 8)), 0) as ptr, root))) {
+            wr(idx, (b + 1) * 8, rd(idx, b * 8)); b <- b - 1;
+        }
+        wr(idx, (b + 1) * 8, cur);
+        a <- a + 1;
+    }
+    # the plaintexts: RSRC (file facts) and the tier 1 text stream (file names)
+    $var: ptr rs <- bw_new(cx, 1048576);
+    $var: ptr tx <- bw_new(cx, 1048576);
+    bwu(rs, nf as uint64);
+    $var: int64 f <- 0;
+    $while (f < nf) {
+        $var: ptr mr <- mod_rec(cx, rd(idx, f * 8));
+        $var: ptr src <- rd(mr, 8) as ptr;
+        $var: uint64 sz <- rd(mr, 16) as uint64;
+        $var: ptr nmp <- dcv_logical_name(cx, rd(mr, 0) as ptr, root);
+        bb_put(tx, nmp, str_len(nmp) + 1);
+        bwu(rs, sz);
+        $var: ptr h <- arena_alloc(cx, 32);
+        sha256(cx, src, sz, h);
+        bb_put(rs, h, 32);
+        $var: uint64 lf <- 0; $var: uint64 crlf <- 0; $var: uint64 cr <- 0;
+        $var: uint64 i <- 0;
+        $while (i < sz) {
+            $var: uint64 c <- load_u8(src + i) as uint64;
+            $if (c == 13) { $if (i + 1 < sz && load_u8(src + i + 1) == 10) { crlf <- crlf + 1; i <- i + 1; } $else { cr <- cr + 1; } }
+            $else $if (c == 10) { lf <- lf + 1; }
+            i <- i + 1;
+        }
+        $var: uint64 eol <- 0;
+        $if (crlf > 0 && lf == 0 && cr == 0) { eol <- 1; } $else $if (cr > 0 && lf == 0 && crlf == 0) { eol <- 2; } $else $if ((lf > 0 && crlf > 0) || (lf > 0 && cr > 0) || (crlf > 0 && cr > 0)) { eol <- 3; }
+        $var: uint64 flags <- 0;
+        $if (sz >= 3 && load_u8(src) == 0xEF && load_u8(src + 1) == 0xBB && load_u8(src + 2) == 0xBF) { flags <- flags | 1; }
+        $if (sz > 0 && (load_u8(src + sz - 1) == 10 || load_u8(src + sz - 1) == 13)) { flags <- flags | 2; }
+        bb_u8(rs, eol); bb_u8(rs, flags);
+        $var: uint64 z <- 0;
+        $while (z < 32) { bb_u8(rs, 0); z <- z + 1; }
+        bwu(rs, 0); bwu(rs, 0);
+        f <- f + 1;
+    }
+    # the text stream is VLZ compressed before it is encrypted
+    $var: ptr vd <- arena_alloc(cx, 64);
+    $var: ptr vout <- arena_alloc(cx, bb_len(tx) * 2 + 64);
+    store_i64(vd, bb_ptr(tx) as int64); store_i64(vd + 8, bb_len(tx) as int64); store_i64(vd + 16, 0); store_i64(vd + 24, 0);
+    store_i64(vd + 32, vout as int64); store_i64(vd + 40, 3); store_i64(vd + 48, 0);
+    $var: uint64 vl <- vlz_encode(cx, vd);
+    # keys and sealed sections (segments of 2^16 bytes)
+    $var: ptr sk50 <- arena_alloc(cx, 32);
+    $var: ptr sk58 <- arena_alloc(cx, 32);
+    dcv_section_key(cx, k1, rec, 50, sk50);
+    dcv_section_key(cx, k1, rec, 58, sk58);
+    $var: uint64 l50 <- bb_len(rs);
+    $var: uint64 s50 <- l50 + dcv_segments(l50, 16) * 16;
+    $var: uint64 s58 <- vl + dcv_segments(vl, 16) * 16;
+    $var: ptr o50 <- perm_alloc(cx, s50 + 16);
+    $var: ptr o58 <- perm_alloc(cx, s58 + 16);
+    $var: ptr sd <- arena_alloc(cx, 128);
+    store_i64(sd, sk50 as int64); store_i64(sd + 8, n50 as int64); store_i64(sd + 16, rec as int64); store_i64(sd + 24, core as int64);
+    store_i64(sd + 32, 50); store_i64(sd + 40, 16); store_i64(sd + 48, bb_ptr(rs) as int64); store_i64(sd + 56, l50 as int64); store_i64(sd + 64, o50 as int64);
+    dcv_seal_section(cx, sd);
+    store_i64(sd, sk58 as int64); store_i64(sd + 8, n58 as int64); store_i64(sd + 32, 58); store_i64(sd + 48, vout as int64); store_i64(sd + 56, vl as int64); store_i64(sd + 64, o58 as int64);
+    dcv_seal_section(cx, sd);
+    # the manifest
+    $var: ptr hraw <- arena_alloc(cx, 32);
+    sha256(cx, bb_ptr(tx), bb_len(tx), hraw);
+    $var: ptr hrs <- arena_alloc(cx, 32);
+    sha256(cx, bb_ptr(rs), bb_len(rs), hrs);
+    $var: ptr cm <- arena_alloc(cx, 32);
+    dcv_commit(cx, k1, rec, 1, cm);
+    $var: ptr mf <- bw_new(cx, 4096);
+    bb_le(mf, 2, 2); bb_le(mf, 0, 2); bb_le(mf, 1, 2); bb_u8(mf, 1); bb_u8(mf, 0);
+    bb_le(mf, 8, 4); bb_le(mf, 0, 2); bb_u8(mf, 16); bb_u8(mf, 1);
+    bb_put(mf, rec, 16); bb_put(mf, plain, 32);
+    $var: uint64 zi <- 0;
+    $while (zi < 32) { bb_u8(mf, 0); zi <- zi + 1; }
+    bb_put(mf, cm, 32);
+    zi <- 0;
+    $while (zi < 32) { bb_u8(mf, 0); zi <- zi + 1; }
+    bwu(mf, 2);
+    bb_le(mf, 50, 2); bb_u8(mf, 1); bb_u8(mf, 0); bwu(mf, l50); bwu(mf, l50); bb_put(mf, n50, 16); bb_put(mf, hrs, 32);
+    bb_le(mf, 58, 2); bb_u8(mf, 1); bb_u8(mf, 2); bwu(mf, vl); bwu(mf, bb_len(tx)); bb_put(mf, n58, 16); bb_put(mf, hraw, 32);
+    # the wrap of the tier 1 key to the recipient
+    $var: ptr mfh <- arena_alloc(cx, 32);
+    sha256(cx, bb_ptr(mf), bb_len(mf), mfh);
+    $var: ptr rx <- arena_alloc(cx, 32);
+    ed_to_x25519(cx, recip, rx);
+    $var: ptr kid <- arena_alloc(cx, 16);
+    dcv_key_id(cx, recip, kid);
+    $var: ptr wd <- arena_alloc(cx, 128);
+    $var: ptr wrec <- arena_alloc(cx, 128);
+    store_i64(wd, rx as int64); store_i64(wd + 8, ephem as int64); store_i64(wd + 16, 1); store_i64(wd + 24, rec as int64); store_i64(wd + 32, mfh as int64);
+    store_i64(wd + 40, 1); store_i64(wd + 48, k1 as int64); store_i64(wd + 56, kid as int64); store_i64(wd + 64, wrec as int64);
+    $if (dcv_wrap(cx, wd) == 0) { diag_emit(cx, E_ICE, 0, "the recipient key gives an invalid shared secret"); $ret 1; }
+    $var: ptr wv <- bw_new(cx, 256);
+    bwu(wv, 1);
+    bb_put(wv, kid, 16); bb_u8(wv, 1); bb_u8(wv, 0); bb_u8(wv, 0); bb_u8(wv, 0); bb_put(wv, wrec, 80);
+    vbf_extra(cx, 48, bb_ptr(mf), bb_len(mf) as int64);
+    vbf_extra(cx, 49, bb_ptr(wv), bb_len(wv) as int64);
+    vbf_extra(cx, 50, o50, s50 as int64);
+    vbf_extra(cx, 58, o58, s58 as int64);
+    $ret 0;
+}
