@@ -1,0 +1,435 @@
+# vcfpack: the protected container of a .vcf table (docs: .dmp/.docs/header.pdf). The text table is the payload; the container adds
+#   bytes 0..7    core header (little endian 64 bits): file_size 32 | ecc_n 7 | stripe_parity 7 | ecc_mode 2 | magic 8 | version_flags 8
+#   bytes 8..9    header_ecc 12 bits (bits 0..7 Hamming SEC-DED over the 64 core bits, bits 8..11 CRC-4) and 4 zero pad bits
+#   bytes 10..41  header_checksum  SHA-256 of the 8 core bytes
+#   bytes 42..73  payload_checksum SHA-256 of the payload
+#   then the dynamic ECC block: for every 32-byte cluster of the payload 2 * (ecc_n + 1) Reed-Solomon parity bytes over GF(2^8)
+#   (polynomial 0x11D, roots alpha^0 .. alpha^(2t-1)), the last cluster padded with zero bytes for the code only; then the payload.
+# Choices where header.pdf leaves room: magic 0xCF, version_flags 0x10 (version 1, little endian, no compression), CRC-4 polynomial x^4 + x + 1
+# over the core bytes (byte 0 first, most significant bit first), the SEC-DED code numbers the 64 data bits on the non-power-of-two positions
+# 3, 5, 6, 7, 9 .. of a 71-bit Hamming code, bit 7 of the ecc byte is the overall parity. Only ecc_mode 0 (RS) and stripe_parity 0 are built.
+# usage: vcfpack pack input output [ecc_n]   |   vcfpack check file   |   vcfpack unpack file output   (unpack repairs what the code can repair)
+# built from common/base.vtra plus this file by build_vcf.sh.
+
+$const: int64 VP_HDR <- 74;
+$const: int64 VP_MAGIC <- 0xCF;
+$const: int64 VP_FLAGS <- 0x10;
+$const: int64 VP_CAP <- 1073741824;
+
+$fn: vp_streq(ptr a, ptr b) -> bool {
+    $var: int64 i <- 0;
+    $while (load_u8(a + i) == load_u8(b + i)) { $if (load_u8(a + i) == 0) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: vp_err(ptr msg) -> void { $sys_write(2, msg, str_len(msg)); $sys_write(2, "\n", 1); }
+
+# ---- GF(2^8) -------------------------------------------------------------------------------------------------------------------------
+# gf: 0 exp table (512 bytes), 512 log table (256 bytes)
+$fn: gf_init(ptr cx) -> ptr {
+    $var: ptr t <- arena_alloc(cx, 1024);
+    $var: int64 x <- 1;
+    $var: int64 i <- 0;
+    $while (i < 255) {
+        store_u8(t + i, x as uint8); store_u8(t + 255 + i, x as uint8);
+        store_u8(t + 512 + x, i as uint8);
+        x <- x * 2;
+        $if (x >= 256) { x <- x ^ 0x11D; }
+        i <- i + 1;
+    }
+    $ret t;
+}
+$fn: gf_mul(ptr t, int64 a, int64 b) -> int64 {
+    $if (a == 0 || b == 0) { $ret 0; }
+    $ret load_u8(t + load_u8(t + 512 + a) + load_u8(t + 512 + b));
+}
+$fn: gf_div(ptr t, int64 a, int64 b) -> int64 {
+    $if (a == 0) { $ret 0; }
+    $ret load_u8(t + load_u8(t + 512 + a) + 255 - load_u8(t + 512 + b));
+}
+$fn: gf_pow(ptr t, int64 e) -> int64 { $ret load_u8(t + (e % 255)); }
+
+# generator polynomial coefficients g[0..nr-1] (the monic x^nr term is implied)
+$fn: rs_gen(ptr cx, ptr t, int64 nr) -> ptr {
+    $var: ptr g <- arena_alloc(cx, nr + 2);
+    mem_zero(g, nr + 2);
+    store_u8(g, 1);
+    $var: int64 deg <- 0;
+    $var: int64 i <- 0;
+    $while (i < nr) {
+        # multiply the polynomial (degree deg, low coefficients first, monic term implicit) by (x + alpha^i)
+        $var: int64 a <- gf_pow(t, i);
+        $var: int64 j <- deg;
+        # coefficients 0..deg-1 are stored, coefficient deg is 1: build the product in place from the top
+        store_u8(g + deg, 1);
+        j <- deg + 1;
+        $while (j > 0) {
+            $var: int64 lo <- 0;
+            $if (j - 1 >= 0) { lo <- load_u8(g + j - 1); }
+            store_u8(g + j, (lo ^ gf_mul(t, load_u8(g + j), a)) as uint8);
+            j <- j - 1;
+        }
+        store_u8(g, gf_mul(t, load_u8(g), a) as uint8);
+        deg <- deg + 1;
+        i <- i + 1;
+    }
+    $ret g;
+}
+# parity of one 32-byte cluster (zero padded to 32 when n < 32 bytes are given)
+$fn: rs_parity(ptr t, ptr g, int64 nr, ptr data, int64 n, ptr out) -> void {
+    mem_zero(out, nr);
+    $var: int64 i <- 0;
+    $while (i < 32) {
+        $var: int64 d <- 0;
+        $if (i < n) { d <- load_u8(data + i); }
+        $var: int64 fb <- d ^ load_u8(out);
+        $var: int64 j <- 0;
+        $while (j < nr - 1) { store_u8(out + j, (load_u8(out + j + 1) ^ gf_mul(t, fb, load_u8(g + nr - 1 - j))) as uint8); j <- j + 1; }
+        store_u8(out + nr - 1, gf_mul(t, fb, load_u8(g)) as uint8);
+        i <- i + 1;
+    }
+}
+# syndromes of a received word r (32 data bytes, zero padded, then nr parity bytes): s[0..nr-1]; returns 1 when all are zero
+$fn: rs_syndromes(ptr t, ptr data, int64 n, ptr par, int64 nr, ptr s) -> int64 {
+    $var: int64 clean <- 1;
+    $var: int64 j <- 0;
+    $while (j < nr) {
+        $var: int64 a <- gf_pow(t, j);
+        $var: int64 acc <- 0;
+        $var: int64 i <- 0;
+        $while (i < 32 + nr) {
+            $var: int64 r <- 0;
+            $if (i < 32) { $if (i < n) { r <- load_u8(data + i); } } $else { r <- load_u8(par + i - 32); }
+            acc <- gf_mul(t, acc, a) ^ r;
+            i <- i + 1;
+        }
+        store_u8(s + j, acc as uint8);
+        $if (acc != 0) { clean <- 0; }
+        j <- j + 1;
+    }
+    $ret clean;
+}
+# corrects up to nr / 2 byte errors in place; returns the number corrected, or -1 when the word cannot be repaired
+$fn: rs_repair(ptr cx, ptr t, ptr data, int64 n, ptr par, int64 nr) -> int64 {
+    $var: ptr s <- arena_alloc(cx, nr + 2);
+    $if (rs_syndromes(t, data, n, par, nr, s) == 1) { $ret 0; }
+    # Berlekamp-Massey
+    $var: ptr c <- arena_alloc(cx, nr + 2);
+    $var: ptr b <- arena_alloc(cx, nr + 2);
+    $var: ptr tmp <- arena_alloc(cx, nr + 2);
+    mem_zero(c, nr + 2); mem_zero(b, nr + 2);
+    store_u8(c, 1); store_u8(b, 1);
+    $var: int64 l <- 0;
+    $var: int64 m <- 1;
+    $var: int64 bb <- 1;
+    $var: int64 k <- 0;
+    $while (k < nr) {
+        $var: int64 d <- load_u8(s + k);
+        $var: int64 i <- 1;
+        $while (i <= l) { d <- d ^ gf_mul(t, load_u8(c + i), load_u8(s + k - i)); i <- i + 1; }
+        $if (d == 0) { m <- m + 1; }
+        $else {
+            $var: int64 coef <- gf_div(t, d, bb);
+            $if (2 * l <= k) {
+                mem_copy(tmp, c, nr + 2);
+                i <- 0;
+                $while (i + m < nr + 2) { store_u8(c + i + m, (load_u8(c + i + m) ^ gf_mul(t, coef, load_u8(b + i))) as uint8); i <- i + 1; }
+                l <- k + 1 - l;
+                mem_copy(b, tmp, nr + 2);
+                bb <- d; m <- 1;
+            } $else {
+                i <- 0;
+                $while (i + m < nr + 2) { store_u8(c + i + m, (load_u8(c + i + m) ^ gf_mul(t, coef, load_u8(b + i))) as uint8); i <- i + 1; }
+                m <- m + 1;
+            }
+        }
+        k <- k + 1;
+    }
+    $if (l > nr / 2) { $ret 0 - 1; }
+    # error evaluator omega = s * c mod x^nr
+    $var: ptr om <- arena_alloc(cx, nr + 2);
+    mem_zero(om, nr + 2);
+    $var: int64 i2 <- 0;
+    $while (i2 < nr) {
+        $var: int64 j2 <- 0;
+        $while (j2 <= l && j2 <= i2) { store_u8(om + i2, (load_u8(om + i2) ^ gf_mul(t, load_u8(c + j2), load_u8(s + i2 - j2))) as uint8); j2 <- j2 + 1; }
+        i2 <- i2 + 1;
+    }
+    # Chien search over the 32 + nr positions; position index p counts from the first data byte, its degree is 31 + nr - p
+    $var: int64 found <- 0;
+    $var: int64 p <- 0;
+    $while (p < 32 + nr) {
+        $var: int64 deg <- 31 + nr - p;
+        $var: int64 xinv <- gf_pow(t, 255 - (deg % 255));
+        $var: int64 x <- gf_pow(t, deg);
+        $var: int64 lam <- 0;
+        $var: int64 q <- 0;
+        $while (q <= l) { lam <- lam ^ gf_mul(t, load_u8(c + q), gf_pow(t, (q * (255 - (deg % 255))) % 255)); q <- q + 1; }
+        $if (lam == 0) {
+            $var: int64 num <- 0;
+            q <- 0;
+            $while (q < nr) { num <- num ^ gf_mul(t, load_u8(om + q), gf_pow(t, (q * (255 - (deg % 255))) % 255)); q <- q + 1; }
+            $var: int64 den <- 0;
+            q <- 1;
+            $while (q <= l) { $if (q % 2 == 1) { den <- den ^ gf_mul(t, load_u8(c + q), gf_pow(t, ((q - 1) * (255 - (deg % 255))) % 255)); } q <- q + 1; }
+            $if (den == 0) { $ret 0 - 1; }
+            $var: int64 mag <- gf_mul(t, x, gf_div(t, num, den));
+            $if (p < 32) { $if (p >= n) { $ret 0 - 1; } store_u8(data + p, (load_u8(data + p) ^ mag) as uint8); }
+            $else { store_u8(par + p - 32, (load_u8(par + p - 32) ^ mag) as uint8); }
+            found <- found + 1;
+        }
+        p <- p + 1;
+    }
+    $if (found != l) { $ret 0 - 1; }
+    $if (rs_syndromes(t, data, n, par, nr, s) != 1) { $ret 0 - 1; }
+    $ret found;
+}
+
+# ---- the header code ---------------------------------------------------------------------------------------------------------------
+# position (1 based, in the 71 bit Hamming code) of data bit k
+$fn: hp_pos(int64 k) -> int64 {
+    $var: int64 pos <- 2;
+    $var: int64 seen <- 0 - 1;
+    $while (seen < k) {
+        pos <- pos + 1;
+        $if ((pos & (pos - 1)) != 0) { seen <- seen + 1; }
+    }
+    $ret pos;
+}
+$fn: hp_parity(int64 v) -> int64 {
+    $var: int64 x <- v;
+    $var: int64 r <- 0;
+    $while (x != 0) { r <- r ^ (x & 1); x <- x >&s 1; }
+    $ret r;
+}
+# the SEC-DED byte of 64 core bits given as 8 bytes
+$fn: hp_secded(ptr core) -> int64 {
+    $var: int64 ecc <- 0;
+    $var: int64 allp <- 0;
+    $var: int64 k <- 0;
+    $while (k < 64) {
+        $var: int64 bit <- (load_u8(core + k / 8) >&s (k % 8)) & 1;
+        $if (bit == 1) {
+            $var: int64 pos <- hp_pos(k);
+            $var: int64 j <- 0;
+            $while (j < 7) { $if (((pos >&s j) & 1) == 1) { ecc <- ecc ^ (1 <&s j); } j <- j + 1; }
+            allp <- allp ^ 1;
+        }
+        k <- k + 1;
+    }
+    allp <- allp ^ hp_parity(ecc);
+    $ret ecc | (allp <&s 7);
+}
+$fn: hp_crc4(ptr core) -> int64 {
+    $var: int64 crc <- 0;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $var: int64 bit <- (load_u8(core + i / 8) >&s (7 - (i % 8))) & 1;
+        $var: int64 top <- ((crc >&s 3) & 1) ^ bit;
+        crc <- (crc <&s 1) & 15;
+        $if (top == 1) { crc <- crc ^ 3; }
+        i <- i + 1;
+    }
+    $ret crc;
+}
+# checks the 12 header ecc bits of core against stored; repairs one flipped bit of the core in place; returns 0 clean, 1 repaired, -1 damaged
+$fn: hp_repair(ptr core, int64 stored) -> int64 {
+    $var: int64 want <- hp_secded(core);
+    $var: int64 res <- 0;
+    $var: int64 changed <- 0;
+    $if (want != (stored & 255)) {
+        $var: int64 syn <- (want ^ stored) & 127;
+        $var: int64 ovr <- hp_parity(want ^ stored) ^ 0;
+        $var: int64 total <- hp_parity(stored & 255);
+        $var: int64 d <- 0;
+        $var: int64 k <- 0;
+        $while (k < 64) { d <- d ^ ((load_u8(core + k / 8) >&s (k % 8)) & 1); k <- k + 1; }
+        # the overall parity of everything received: data bits, the seven parity bits and the overall bit
+        $var: int64 rx <- d ^ hp_parity(stored & 127) ^ ((stored >&s 7) & 1);
+        $if (rx == 1) {
+            $if (syn == 0) { res <- 1; }
+            $else $if ((syn & (syn - 1)) == 0) { res <- 1; }
+            $else {
+                $var: int64 fixed <- 0;
+                k <- 0;
+                $while (k < 64 && fixed == 0) {
+                    $if (hp_pos(k) == syn) {
+                        store_u8(core + k / 8, (load_u8(core + k / 8) ^ (1 <&s (k % 8))) as uint8);
+                        fixed <- 1; changed <- 1;
+                    }
+                    k <- k + 1;
+                }
+                $if (fixed == 0) { $ret 0 - 1; }
+                res <- 1;
+            }
+        } $else { $ret 0 - 1; }
+    }
+    # a wrong CRC beside a clean core is a flipped bit of the CRC field itself (the header checksum then vouches for the core)
+    $if (hp_crc4(core) != ((stored >&s 8) & 15)) {
+        $if (changed == 1) { $ret 0 - 1; }
+        res <- 1;
+    }
+    $ret res;
+}
+
+# ---- files -------------------------------------------------------------------------------------------------------------------------
+$fn: vp_read(ptr cx, ptr path, ptr lenp) -> ptr {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { vp_err("cannot open the input"); $ret 0 as ptr; }
+    $var: ptr buf <- $sys_mmap(VP_CAP) as ptr;
+    $var: int64 len <- 0;
+    $loop {
+        $var: int64 r <- $sys_read(fd, buf + len, VP_CAP - len);
+        $if (r <= 0) { $break; }
+        len <- len + r;
+    }
+    $sys_close(fd);
+    store_i64(lenp, len);
+    $ret buf;
+}
+$fn: vp_write(ptr path, ptr data, int64 n) -> bool {
+    $var: int64 fd <- $sys_open(path, 0x241, 420);
+    $if (fd < 0) { $ret false; }
+    $var: int64 done <- 0;
+    $while (done < n) {
+        $var: int64 w <- $sys_write(fd, data + done, n - done);
+        $if (w <= 0) { $sys_close(fd); $ret false; }
+        done <- done + w;
+    }
+    $sys_close(fd);
+    $ret true;
+}
+$fn: vp_u32(ptr p, int64 at) -> int64 { $ret (load_u8(p + at) as int64) | ((load_u8(p + at + 1) as int64) <&s 8) | ((load_u8(p + at + 2) as int64) <&s 16) | ((load_u8(p + at + 3) as int64) <&s 24); }
+
+# fields of the core header
+$fn: vp_core_ecc_n(ptr core) -> int64 { $ret (load_u8(core + 4) as int64) & 127; }
+$fn: vp_core_stripe(ptr core) -> int64 { $ret (((load_u8(core + 4) as int64) >&s 7) | ((load_u8(core + 5) as int64) <&s 1)) & 127; }
+$fn: vp_core_mode(ptr core) -> int64 { $ret ((load_u8(core + 5) as int64) >&s 6) & 3; }
+
+$fn: vp_pack(ptr cx, ptr in, ptr out, int64 eccn) -> int64 {
+    $var: ptr lp <- arena_alloc(cx, 16);
+    $var: ptr text <- vp_read(cx, in, lp);
+    $var: int64 len <- load_i64(lp);
+    $if (text as int64 == 0) { $ret 1; }
+    $var: int64 nr <- 2 * (eccn + 1);
+    $if (eccn < 0 || eccn > 110) { vp_err("ecc_n must be 0 to 110 (the code word has at most 255 bytes)"); $ret 1; }
+    $var: ptr t <- gf_init(cx);
+    $var: ptr g <- rs_gen(cx, t, nr);
+    $var: int64 clusters <- (len + 31) / 32;
+    $var: int64 total <- VP_HDR + clusters * nr + len;
+    $var: ptr f <- $sys_mmap(total + 16) as ptr;
+    mem_zero(f, VP_HDR);
+    # core header
+    store_u8(f, (len & 255) as uint8); store_u8(f + 1, ((len >&s 8) & 255) as uint8); store_u8(f + 2, ((len >&s 16) & 255) as uint8); store_u8(f + 3, ((len >&s 24) & 255) as uint8);
+    store_u8(f + 4, (eccn | ((0 & 1) <&s 7)) as uint8);
+    store_u8(f + 5, 0);
+    store_u8(f + 6, VP_MAGIC as uint8); store_u8(f + 7, VP_FLAGS as uint8);
+    $var: int64 ecc <- hp_secded(f) | (hp_crc4(f) <&s 8);
+    store_u8(f + 8, (ecc & 255) as uint8); store_u8(f + 9, ((ecc >&s 8) & 255) as uint8);
+    $var: ptr h <- sha_new(cx);
+    sha_update(h, f, 8);
+    sha_final(h, f + 10);
+    $var: ptr h2 <- sha_new(cx);
+    sha_update(h2, text, len);
+    sha_final(h2, f + 42);
+    $var: int64 c <- 0;
+    $while (c < clusters) {
+        $var: int64 n <- len - c * 32;
+        $if (n > 32) { n <- 32; }
+        rs_parity(t, g, nr, text + c * 32, n, f + VP_HDR + c * nr);
+        c <- c + 1;
+    }
+    mem_copy(f + VP_HDR + clusters * nr, text, len);
+    $if (!vp_write(out, f, total)) { vp_err("cannot write the output"); $ret 1; }
+    $ret 0;
+}
+
+# opens a container: checks and repairs the header and the clusters in memory; mode 0 only reports (check), mode 1 repairs (unpack)
+$fn: vp_open(ptr cx, ptr path, int64 mode, ptr payload_out, ptr plen_out) -> int64 {
+    $var: ptr flp <- arena_alloc(cx, 16);
+    $var: ptr f <- vp_read(cx, path, flp);
+    $var: int64 flen <- load_i64(flp);
+    $if (f as int64 == 0) { $ret 1; }
+    $if (flen < VP_HDR) { vp_err("shorter than the header"); $ret 1; }
+    $var: int64 bad <- 0;
+    $var: ptr core <- arena_alloc(cx, 16);
+    mem_copy(core, f, 8);
+    $var: int64 stored <- (load_u8(f + 8) as int64) | ((load_u8(f + 9) as int64) <&s 8);
+    $if ((stored >&s 12) != 0) { vp_err("the pad bits of the header ecc are not zero"); bad <- 1; }
+    $var: int64 hr <- hp_repair(core, stored & 4095);
+    $if (hr < 0) { vp_err("the core header is damaged beyond repair"); $ret 1; }
+    $if (hr == 1) {
+        $if (mode == 0) { vp_err("the core header has a flipped bit (repairable)"); bad <- 1; }
+        $else { mem_copy(f, core, 8); }
+    }
+    $var: ptr h <- sha_new(cx);
+    sha_update(h, core, 8);
+    $var: ptr dg <- arena_alloc(cx, 64);
+    sha_final(h, dg);
+    $if (!mem_eq(dg, f + 10, 32)) { vp_err("the header checksum differs"); $ret 1; }
+    $var: int64 len <- vp_u32(core, 0);
+    $var: int64 eccn <- vp_core_ecc_n(core);
+    $if (vp_core_stripe(core) != 0 || vp_core_mode(core) != 0) { vp_err("this tool builds ecc_mode 0 and stripe_parity 0 only"); $ret 1; }
+    $if (load_u8(core + 6) != VP_MAGIC) { vp_err("not a vcf container (magic)"); $ret 1; }
+    $var: int64 nr <- 2 * (eccn + 1);
+    $var: int64 clusters <- (len + 31) / 32;
+    $if (VP_HDR + clusters * nr + len != flen) { vp_err("the file size differs from the header"); $ret 1; }
+    $var: ptr t <- gf_init(cx);
+    $var: int64 fixed <- 0;
+    $var: int64 c <- 0;
+    $while (c < clusters) {
+        $var: int64 n <- len - c * 32;
+        $if (n > 32) { n <- 32; }
+        $var: ptr par <- f + VP_HDR + c * nr;
+        $var: ptr data <- f + VP_HDR + clusters * nr + c * 32;
+        $var: ptr s <- arena_alloc(cx, nr + 2);
+        $if (rs_syndromes(t, data, n, par, nr, s) != 1) {
+            $if (mode == 0) { bad <- 1; }
+            $else {
+                $var: int64 r <- rs_repair(cx, t, data, n, par, nr);
+                $if (r < 0) { vp_err("a cluster is damaged beyond repair"); $ret 1; }
+                fixed <- fixed + r;
+            }
+        }
+        c <- c + 1;
+    }
+    $var: ptr payload <- f + VP_HDR + clusters * nr;
+    $var: ptr h2 <- sha_new(cx);
+    sha_update(h2, payload, len);
+    sha_final(h2, dg);
+    $if (!mem_eq(dg, f + 42, 32)) { vp_err("the payload checksum differs"); $ret 1; }
+    $if (fixed > 0) { out_str(2, "repaired bytes: "); out_dec(cx, 2, fixed); out_str(2, "\n"); }
+    $if (bad == 1) { $ret 1; }
+    store_i64(payload_out, payload as int64); store_i64(plen_out, len);
+    $ret 0;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr cx <- $sys_mmap(65536) as ptr;
+    arena_init(cx);
+    $if (argc < 3) { vp_err("usage: vcfpack pack in out [ecc_n] | check file | unpack file out"); $ret 2; }
+    $var: ptr cmd <- load_i64(argv + 8) as ptr;
+    $var: ptr a2 <- load_i64(argv + 16) as ptr;
+    $var: ptr pp <- arena_alloc(cx, 16);
+    $if (vp_streq(cmd, "pack") && argc >= 4) {
+        $var: int64 eccn <- 0;
+        $if (argc >= 5) {
+            $var: ptr e <- load_i64(argv + 32) as ptr;
+            $var: int64 i <- 0;
+            $while (load_u8(e + i) != 0) { eccn <- eccn * 10 + load_u8(e + i) - 48; i <- i + 1; }
+        }
+        $ret vp_pack(cx, a2, load_i64(argv + 24) as ptr, eccn);
+    }
+    $if (vp_streq(cmd, "check")) {
+        $var: int64 r <- vp_open(cx, a2, 0, pp, pp + 8);
+        $if (r == 0) { out_str(1, "ok\n"); }
+        $ret r;
+    }
+    $if (vp_streq(cmd, "unpack") && argc >= 4) {
+        $var: int64 r2 <- vp_open(cx, a2, 1, pp, pp + 8);
+        $if (r2 != 0) { $ret 1; }
+        $if (!vp_write(load_i64(argv + 24) as ptr, load_i64(pp) as ptr, load_i64(pp + 8))) { vp_err("cannot write the output"); $ret 1; }
+        $ret 0;
+    }
+    vp_err("unknown command");
+    $ret 2;
+}
