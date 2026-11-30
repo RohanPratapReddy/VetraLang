@@ -1,11 +1,13 @@
 #!/bin/sh
-# Builds the main compiler with the decoupled seed compiler: compl/build.sh [output] [parts-list]. The toolchain (assembler seed -> first
-# stage -> second -> decoupled compiler) is built once per source state and cached under $TMPDIR (default /root/.tmp).
+# Builds the main compiler: compl/build.sh [output]. The first compiler is built by the decoupled seed compiler from parts_boot.list (the seed
+# reads at most 512 KiB of source, so DCVBF is left out); that compiler then builds the full compiler from parts.list, and the full compiler builds
+# itself once more to prove the fixpoint. The toolchain (assembler seed -> first stage -> second -> decoupled compiler) is built once per source
+# state and cached under $TMPDIR (default /root/.tmp).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 SEEDS=$HERE/../seed
 OUT=${1:-$HERE/compl}
-LIST=${2:-parts.list}
+LIST=parts_boot.list
 TMP=${TMPDIR:-/root/.tmp}
 FIRST=$SEEDS/v0.0.0/x86_64/LINUX
 SRC2=$SEEDS/v0.0.2/x86_64/LINUX/vetrac2.vtra
@@ -26,4 +28,15 @@ while read -r p; do
 done < "$HERE/$LIST"
 # the prelude is read from its source file at run time; the compiler knows where it was built from
 printf '$fn: prelude_path() -> ptr { $ret "%s/prelude.vtra"; }\n' "$HERE" >> "$W/compl.vtra"
-"$TC/dec" "$W/compl.vtra" -o "$OUT"
+"$TC/dec" "$W/compl.vtra" -o "$W/boot"
+# the full compiler: the same parts as parts.list, built with the bootstrap compiler in the first-stage dialect
+: > "$W/full.vtra"
+while read -r p; do
+  case "$p" in ''|'#'*) continue;; esac
+  cat "$HERE/$p" >> "$W/full.vtra"; printf '\n' >> "$W/full.vtra"
+done < "$HERE/parts.list"
+printf '$fn: prelude_path() -> ptr { $ret "%s/prelude.vtra"; }\n' "$HERE" >> "$W/full.vtra"
+"$W/boot" --seed-dialect --profile=release "$W/full.vtra" -o "$W/stage2"
+"$W/stage2" --seed-dialect --profile=release "$W/full.vtra" -o "$W/stage3"
+cmp -s "$W/stage2" "$W/stage3" || { echo "compl: the compiler does not rebuild itself byte for byte" >&2; exit 1; }
+cp "$W/stage2" "$OUT"

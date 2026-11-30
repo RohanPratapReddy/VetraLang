@@ -963,6 +963,21 @@ $fn: crypto_cli(ptr cx, int64 argc, ptr argv) -> int64 {
         $if (dcv_unwrap(cx, d) == 0) { $sys_write(1, "FAIL\n", 5); $ret 1; }
         hex_print(cx, out, 32); $ret 0;
     }
+    $if (name_is(cmd, str_len(cmd), "vlzenc") || name_is(cmd, str_len(cmd), "vlzdec")) {
+        # props_dictid(2 bytes) data [dictionary]
+        $var: ptr a5 <- 0 as ptr; $var: uint64 l5 <- 0;
+        $if (argc > 6) { a5 <- hex_decode(cx, cli_arg(argv, 6), lp); l5 <- load_i64(lp) as uint64; }
+        $if (name_is(cmd, str_len(cmd), "vlzenc")) {
+            store_i64(d, a2 as int64); store_i64(d + 8, l2 as int64); store_i64(d + 16, a5 as int64); store_i64(d + 24, l5 as int64);
+            store_i64(d + 32, out as int64); store_i64(d + 40, load_u8(a1) as int64); store_i64(d + 48, load_u8(a1 + 1) as int64);
+            $var: uint64 sl <- vlz_encode(cx, d); hex_print(cx, out, sl); $ret 0;
+        }
+        store_i64(d, a1 as int64); store_i64(d + 8, l1 as int64); store_i64(d + 16, a5 as int64); store_i64(d + 24, l5 as int64);
+        store_i64(d + 32, out as int64); store_i64(d + 40, 1048576);
+        $var: int64 rr <- vlz_decode(cx, d);
+        $if (rr < 0) { $sys_write(1, "FAIL\n", 5); $ret 1; }
+        hex_print(cx, out, rr as uint64); $ret 0;
+    }
     $sys_write(2, "unknown crypto command\n", 23);
     $ret 2;
 }
@@ -1159,4 +1174,443 @@ $fn: dcv_unwrap(ptr cx, ptr d) -> uint64 {
     store_i64(a, okm as int64); store_i64(a + 8, (okm + 32) as int64); store_i64(a + 16, bb_ptr(aad) as int64); store_i64(a + 24, bb_len(aad) as int64);
     store_i64(a + 32, (rec + 32) as int64); store_i64(a + 40, 48); store_i64(a + 48, load_i64(d + 48));
     $ret aead_open(cx, a);
+}
+
+# ---- VLZ: the LZMA-family codec of docs/platform/vbf/11 section 9 (decoder, and the normative greedy reference encoder) ---------------------------
+# state block (slots of 8 bytes): 0 range, 8 code or low, 16 cache, 24 cache size, 32 input position, 40 input end, 48 input pointer, 56 output pointer,
+# 64 output length, 72 virtual bytes read, 80 state, 88..112 rep0..rep3, 120 lc, 128 lp, 136 pb, 144 probabilities, 152 history, 160 history position, 168 error
+$const: uint64 VP_ISMATCH <- 0;
+$const: uint64 VP_ISREP <- 192;
+$const: uint64 VP_ISREPG0 <- 204;
+$const: uint64 VP_ISREPG1 <- 216;
+$const: uint64 VP_ISREPG2 <- 228;
+$const: uint64 VP_ISREP0LONG <- 240;
+$const: uint64 VP_POSSLOT <- 432;
+$const: uint64 VP_POSSPECIAL <- 688;
+$const: uint64 VP_ALIGN <- 803;
+$const: uint64 VP_LEN <- 819;
+$const: uint64 VP_REPLEN <- 1333;
+$const: uint64 VP_LIT <- 1847;
+$fn: lz_get(ptr z, uint64 i) -> uint64 { $ret load_i64(z + i * 8) as uint64; }
+$fn: lz_set(ptr z, uint64 i, uint64 v) -> void { store_i64(z + i * 8, v as int64); }
+$fn: lz_new(ptr cx, uint64 lc, uint64 lp, uint64 pb) -> ptr {
+    $var: ptr z <- arena_alloc(cx, 256 * 8);
+    lz_set(z, 15, lc); lz_set(z, 16, lp); lz_set(z, 17, pb);
+    $var: uint64 np <- VP_LIT + (0x300 <&s (lc + lp));
+    $var: ptr p <- arena_alloc(cx, np * 8 + 64);
+    $var: uint64 i <- 0;
+    $while (i < np) { store_i64(p + i * 8, 1024); i <- i + 1; }
+    lz_set(z, 18, p as uint64);
+    lz_set(z, 0, 0xFFFFFFFF);
+    $ret z;
+}
+$fn: lz_prob(ptr z, uint64 idx) -> ptr { $ret (lz_get(z, 18) as ptr) + idx * 8; }
+# -- decoder
+$fn: lzd_next(ptr z) -> uint64 {
+    $var: uint64 pos <- lz_get(z, 4);
+    $if (pos < lz_get(z, 5)) { lz_set(z, 4, pos + 1); $ret load_u8((lz_get(z, 6) as ptr) + pos) as uint64; }
+    lz_set(z, 9, lz_get(z, 9) + 1);
+    $if (lz_get(z, 9) > 5) { lz_set(z, 21, 1); }
+    $ret 0;
+}
+$fn: lzd_norm(ptr z) -> void {
+    $if (lz_get(z, 0) < 16777216) {
+        lz_set(z, 0, (lz_get(z, 0) <&s 8) & 0xFFFFFFFF);
+        lz_set(z, 1, ((lz_get(z, 1) <&s 8) | lzd_next(z)) & 0xFFFFFFFF);
+    }
+}
+$fn: lzd_bit(ptr z, uint64 idx) -> uint64 {
+    $var: ptr pp <- lz_prob(z, idx);
+    $var: uint64 p <- load_i64(pp) as uint64;
+    $var: uint64 bound <- (lz_get(z, 0) >&s 11) * p;
+    $var: uint64 bit <- 0;
+    $if (lz_get(z, 1) < bound) { lz_set(z, 0, bound); store_i64(pp, (p + ((2048 - p) >&s 5)) as int64); }
+    $else { lz_set(z, 1, lz_get(z, 1) - bound); lz_set(z, 0, lz_get(z, 0) - bound); store_i64(pp, (p - (p >&s 5)) as int64); bit <- 1; }
+    lzd_norm(z);
+    $ret bit;
+}
+$fn: lzd_direct(ptr z, uint64 n) -> uint64 {
+    $var: uint64 r <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        lz_set(z, 0, lz_get(z, 0) >&s 1);
+        $var: uint64 b <- 0;
+        $if (lz_get(z, 1) >= lz_get(z, 0)) { lz_set(z, 1, lz_get(z, 1) - lz_get(z, 0)); b <- 1; }
+        lzd_norm(z);
+        r <- (r <&s 1) | b;
+        i <- i + 1;
+    }
+    $ret r;
+}
+$fn: lzd_tree(ptr z, uint64 base, uint64 nb) -> uint64 {
+    $var: uint64 m <- 1;
+    $var: uint64 i <- 0;
+    $while (i < nb) { m <- (m <&s 1) | lzd_bit(z, base + m); i <- i + 1; }
+    $ret m - (1 <&s nb);
+}
+$fn: lzd_rtree(ptr z, uint64 base, uint64 nb) -> uint64 {
+    $var: uint64 m <- 1;
+    $var: uint64 sym <- 0;
+    $var: uint64 i <- 0;
+    $while (i < nb) { $var: uint64 b <- lzd_bit(z, base + m); m <- (m <&s 1) | b; sym <- sym | (b <&s i); i <- i + 1; }
+    $ret sym;
+}
+$fn: lzd_len(ptr z, uint64 base, uint64 ps) -> uint64 {
+    $if (lzd_bit(z, base) == 0) { $ret lzd_tree(z, base + 2 + ps * 8, 3) + 2; }
+    $if (lzd_bit(z, base + 1) == 0) { $ret lzd_tree(z, base + 2 + 128 + ps * 8, 3) + 10; }
+    $ret lzd_tree(z, base + 2 + 256, 8) + 18;
+}
+$fn: lzd_hist(ptr z, uint64 back) -> uint64 { $ret load_u8((lz_get(z, 19) as ptr) + lz_get(z, 20) - back) as uint64; }
+# descriptor: 0 stream, 8 stream length, 16 dictionary, 24 dictionary length, 32 output, 40 output limit; returns the raw length, or -1 on any error
+$fn: vlz_decode(ptr cx, ptr d) -> int64 {
+    $var: ptr s <- load_i64(d) as ptr;
+    $var: uint64 n <- load_i64(d + 8) as uint64;
+    $if (n < 3) { $ret 0 - 1; }
+    $var: uint64 props <- load_u8(s) as uint64;
+    $var: uint64 lc <- props % 9;
+    $var: uint64 lp <- (props / 9) % 5;
+    $var: uint64 pb <- props / 45;
+    $if (props >= 225 || lc > 4 || lp > 4 || lc + lp > 4 || pb > 4) { $ret 0 - 1; }
+    $var: uint64 pos <- 1;
+    $var: uint64 dict_id <- 0;
+    $var: uint64 sh <- 0;
+    $loop { $if (pos >= n || sh > 28) { $ret 0 - 1; } $var: uint64 b <- load_u8(s + pos) as uint64; pos <- pos + 1; dict_id <- dict_id | ((b & 127) <&s sh); sh <- sh + 7; $if ((b & 128) == 0) { $break; } }
+    $var: uint64 raw <- 0;
+    sh <- 0;
+    $loop { $if (pos >= n || sh > 35) { $ret 0 - 1; } $var: uint64 b2 <- load_u8(s + pos) as uint64; pos <- pos + 1; raw <- raw | ((b2 & 127) <&s sh); sh <- sh + 7; $if ((b2 & 128) == 0) { $break; } }
+    $if (raw > 2147483647 || raw > (load_i64(d + 40) as uint64)) { $ret 0 - 1; }
+    $var: uint64 dl <- load_i64(d + 24) as uint64;
+    $var: ptr z <- lz_new(cx, lc, lp, pb);
+    $var: ptr hist <- arena_alloc(cx, dl + raw + 16);
+    mem_copy(hist, load_i64(d + 16) as ptr, dl);
+    lz_set(z, 19, hist as uint64); lz_set(z, 20, dl);
+    lz_set(z, 6, s as uint64); lz_set(z, 4, pos); lz_set(z, 5, n);
+    $if (raw == 0) { $ret 0; }
+    $if (n - pos > raw * 1024) { $ret 0 - 1; }
+    # the range coder starts with the four bytes after the omitted zero byte
+    lz_set(z, 1, 0);
+    $var: uint64 i <- 0;
+    $while (i < 4) { lz_set(z, 1, (lz_get(z, 1) <&s 8) | lzd_next(z)); i <- i + 1; }
+    $if (lz_get(z, 1) >= 0xFFFFFFFF) { $ret 0 - 1; }
+    $var: uint64 out <- 0;
+    $var: uint64 state <- 0;
+    $var: uint64 r0 <- 0; $var: uint64 r1 <- 0; $var: uint64 r2 <- 0; $var: uint64 r3 <- 0;
+    $var: uint64 pbmask <- (1 <&s pb) - 1;
+    $while (out < raw) {
+        $if (lz_get(z, 21) != 0) { $ret 0 - 1; }
+        $var: uint64 hp <- dl + out;
+        $var: uint64 ps <- hp & pbmask;
+        $if (lzd_bit(z, VP_ISMATCH + state * 16 + ps) == 0) {
+            $var: uint64 prev <- 0;
+            $if (hp > 0) { prev <- lzd_hist(z, 1); }
+            $var: uint64 ctx <- ((hp & ((1 <&s lp) - 1)) <&s lc) + (prev >&s (8 - lc));
+            $var: uint64 base <- VP_LIT + ctx * 0x300;
+            $var: uint64 m <- 1;
+            $if (state >= 7) {
+                $if (r0 + 1 > hp) { $ret 0 - 1; }
+                $var: uint64 mb <- lzd_hist(z, r0 + 1);
+                $var: uint64 same <- 1;
+                $while (m < 256) {
+                    $var: uint64 mbit <- 0;
+                    $var: uint64 bit <- 0;
+                    $if (same == 1) {
+                        mbit <- (mb >&s 7) & 1; mb <- (mb <&s 1) & 0xFF;
+                        bit <- lzd_bit(z, base + ((1 + mbit) <&s 8) + m);
+                        $if (bit != mbit) { same <- 0; }
+                    } $else { bit <- lzd_bit(z, base + m); }
+                    m <- (m <&s 1) | bit;
+                }
+            } $else { $while (m < 256) { m <- (m <&s 1) | lzd_bit(z, base + m); } }
+            store_u8(hist + hp, (m & 255) as uint8);
+            lz_set(z, 20, hp + 1);
+            out <- out + 1;
+            $if (state < 4) { state <- 0; } $else $if (state < 10) { state <- state - 3; } $else { state <- state - 6; }
+        } $else {
+            $var: uint64 len <- 0;
+            $if (lzd_bit(z, VP_ISREP + state) == 0) {
+                len <- lzd_len(z, VP_LEN, ps);
+                $var: uint64 lstate <- len - 2;
+                $if (lstate > 3) { lstate <- 3; }
+                $var: uint64 slot <- lzd_tree(z, VP_POSSLOT + lstate * 64, 6);
+                $var: uint64 dist <- slot;
+                $if (slot >= 4) {
+                    $var: uint64 ndb <- (slot >&s 1) - 1;
+                    $var: uint64 bs <- (2 | (slot & 1)) <&s ndb;
+                    $if (slot < 14) { dist <- bs + lzd_rtree(z, VP_POSSPECIAL + bs - slot - 1, ndb); }
+                    $else { dist <- bs + (lzd_direct(z, ndb - 4) <&s 4) + lzd_rtree(z, VP_ALIGN, 4); }
+                }
+                $if (dist == 0xFFFFFFFF) { $ret 0 - 1; }
+                r3 <- r2; r2 <- r1; r1 <- r0; r0 <- dist;
+                $if (state < 7) { state <- 7; } $else { state <- 10; }
+            } $else {
+                $if (lzd_bit(z, VP_ISREPG0 + state) == 0) {
+                    $if (lzd_bit(z, VP_ISREP0LONG + state * 16 + ps) == 0) {
+                        $if (r0 + 1 > hp) { $ret 0 - 1; }
+                        store_u8(hist + hp, lzd_hist(z, r0 + 1) as uint8);
+                        lz_set(z, 20, hp + 1); out <- out + 1;
+                        $if (state < 7) { state <- 9; } $else { state <- 11; }
+                        $continue;
+                    }
+                } $else {
+                    $var: uint64 dd <- 0;
+                    $if (lzd_bit(z, VP_ISREPG1 + state) == 0) { dd <- r1; }
+                    $else {
+                        $if (lzd_bit(z, VP_ISREPG2 + state) == 0) { dd <- r2; } $else { dd <- r3; r3 <- r2; }
+                        r2 <- r1;
+                    }
+                    r1 <- r0; r0 <- dd;
+                }
+                len <- lzd_len(z, VP_REPLEN, ps);
+                $if (state < 7) { state <- 8; } $else { state <- 11; }
+            }
+            $if (r0 + 1 > hp || out + len > raw) { $ret 0 - 1; }
+            $var: uint64 k <- 0;
+            $while (k < len) { store_u8(hist + hp + k, lzd_hist(z, r0 + 1 - 0) as uint8); lz_set(z, 20, hp + k + 1); k <- k + 1; }
+            out <- out + len;
+        }
+        lz_set(z, 20, dl + out);
+    }
+    mem_copy(load_i64(d + 32) as ptr, hist + dl, raw);
+    $ret raw as int64;
+}
+# -- encoder (range coder output goes to the buffer at slot 7 / length slot 8)
+$fn: lze_byte(ptr z, uint64 b) -> void {
+    store_u8((lz_get(z, 7) as ptr) + lz_get(z, 8), b as uint8);
+    lz_set(z, 8, lz_get(z, 8) + 1);
+}
+$fn: lze_shift(ptr z) -> void {
+    $var: uint64 low <- lz_get(z, 1);
+    $if ((low & 0xFFFFFFFF) < 0xFF000000 || (low >&s 32) != 0) {
+        $var: uint64 temp <- lz_get(z, 2);
+        $var: uint64 cs <- lz_get(z, 3);
+        $loop {
+            lze_byte(z, (temp + (low >&s 32)) & 255);
+            temp <- 255;
+            cs <- cs - 1;
+            $if (cs == 0) { $break; }
+        }
+        lz_set(z, 3, 0);
+        lz_set(z, 2, (low >&s 24) & 255);
+    }
+    lz_set(z, 3, lz_get(z, 3) + 1);
+    lz_set(z, 1, (low & 0xFFFFFF) <&s 8);
+}
+$fn: lze_norm(ptr z) -> void {
+    $while (lz_get(z, 0) < 16777216) { lz_set(z, 0, (lz_get(z, 0) <&s 8) & 0xFFFFFFFF); lze_shift(z); }
+}
+$fn: lze_bit(ptr z, uint64 idx, uint64 bit) -> void {
+    $var: ptr pp <- lz_prob(z, idx);
+    $var: uint64 p <- load_i64(pp) as uint64;
+    $var: uint64 bound <- (lz_get(z, 0) >&s 11) * p;
+    $if (bit == 0) { lz_set(z, 0, bound); store_i64(pp, (p + ((2048 - p) >&s 5)) as int64); }
+    $else { lz_set(z, 1, lz_get(z, 1) + bound); lz_set(z, 0, lz_get(z, 0) - bound); store_i64(pp, (p - (p >&s 5)) as int64); }
+    lze_norm(z);
+}
+$fn: lze_direct(ptr z, uint64 v, uint64 n) -> void {
+    $var: uint64 i <- n;
+    $while (i > 0) {
+        i <- i - 1;
+        lz_set(z, 0, lz_get(z, 0) >&s 1);
+        $if (((v >&s i) & 1) == 1) { lz_set(z, 1, lz_get(z, 1) + lz_get(z, 0)); }
+        lze_norm(z);
+    }
+}
+$fn: lze_tree(ptr z, uint64 base, uint64 nb, uint64 sym) -> void {
+    $var: uint64 m <- 1;
+    $var: uint64 i <- nb;
+    $while (i > 0) { i <- i - 1; $var: uint64 b <- (sym >&s i) & 1; lze_bit(z, base + m, b); m <- (m <&s 1) | b; }
+}
+$fn: lze_rtree(ptr z, uint64 base, uint64 nb, uint64 sym) -> void {
+    $var: uint64 m <- 1;
+    $var: uint64 s <- sym;
+    $var: uint64 i <- 0;
+    $while (i < nb) { $var: uint64 b <- s & 1; s <- s >&s 1; lze_bit(z, base + m, b); m <- (m <&s 1) | b; i <- i + 1; }
+}
+$fn: lze_len(ptr z, uint64 base, uint64 ps, uint64 len) -> void {
+    $var: uint64 l <- len - 2;
+    $if (l < 8) { lze_bit(z, base, 0); lze_tree(z, base + 2 + ps * 8, 3, l); $ret; }
+    lze_bit(z, base, 1);
+    $if (l < 16) { lze_bit(z, base + 1, 0); lze_tree(z, base + 2 + 128 + ps * 8, 3, l - 8); $ret; }
+    lze_bit(z, base + 1, 1);
+    lze_tree(z, base + 2 + 256, 8, l - 16);
+}
+$fn: lze_dist(ptr z, uint64 len, uint64 dist) -> void {
+    $var: uint64 lstate <- len - 2;
+    $if (lstate > 3) { lstate <- 3; }
+    $var: uint64 slot <- dist;
+    $if (dist >= 4) {
+        $var: uint64 top <- 0;
+        $var: uint64 t <- dist;
+        $while (t > 1) { t <- t >&s 1; top <- top + 1; }
+        slot <- (top * 2) + ((dist >&s (top - 1)) & 1);
+    }
+    lze_tree(z, VP_POSSLOT + lstate * 64, 6, slot);
+    $if (slot >= 4) {
+        $var: uint64 ndb <- (slot >&s 1) - 1;
+        $var: uint64 bs <- (2 | (slot & 1)) <&s ndb;
+        $var: uint64 rest <- dist - bs;
+        $if (slot < 14) { lze_rtree(z, VP_POSSPECIAL + bs - slot - 1, ndb, rest); }
+        $else { lze_direct(z, rest >&s 4, ndb - 4); lze_rtree(z, VP_ALIGN, 4, rest & 15); }
+    }
+}
+$fn: lze_finish(ptr z) -> void {
+    $var: uint64 lw <- lz_get(z, 1);
+    $var: uint64 rcr <- lz_get(z, 0);
+    $var: uint64 hiv <- lw + rcr - 1;
+    $var: uint64 k <- 32;
+    $var: int64 done <- 0;
+    $var: uint64 one <- 1;
+    $while (done == 0) {
+        $var: uint64 mask <- (one <&s k) - 1;
+        $var: uint64 v <- (lw + mask) & (mask ^ 0xFFFFFFFFFFFFFFFF);
+        $if (v <= hiv) { lz_set(z, 1, v); done <- 1; }
+        $if (done == 0) { $if (k == 0) { done <- 1; } $else { k <- k - 1; } }
+    }
+    $var: uint64 i <- 0;
+    $while (i < 5) { lze_shift(z); i <- i + 1; }
+}
+# common prefix length of the history at a and at b, at most max
+$fn: lze_cp(ptr h, uint64 a, uint64 b, uint64 max) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (n < max && load_u8(h + a + n) == load_u8(h + b + n)) { n <- n + 1; }
+    $ret n;
+}
+# descriptor: 0 input, 8 input length, 16 dictionary, 24 dictionary length, 32 output buffer, 40 props byte, 48 dict_id; returns the stream length
+$fn: vlz_encode(ptr cx, ptr d) -> uint64 {
+    $var: ptr inp <- load_i64(d) as ptr;
+    $var: uint64 n <- load_i64(d + 8) as uint64;
+    $var: uint64 dl <- load_i64(d + 24) as uint64;
+    $var: uint64 props <- load_i64(d + 40) as uint64;
+    $var: uint64 lc <- props % 9;
+    $var: uint64 lp <- (props / 9) % 5;
+    $var: uint64 pb <- props / 45;
+    $var: ptr z <- lz_new(cx, lc, lp, pb);
+    $var: ptr obuf <- arena_alloc(cx, n * 2 + 64);
+    lz_set(z, 7, obuf as uint64); lz_set(z, 8, 0);
+    lz_set(z, 1, 0); lz_set(z, 2, 0); lz_set(z, 3, 1);
+    $var: ptr hist <- arena_alloc(cx, dl + n + 16);
+    mem_copy(hist, load_i64(d + 16) as ptr, dl);
+    mem_copy(hist + dl, inp, n);
+    # the head of the stream
+    $var: ptr hdr <- load_i64(d + 32) as ptr;
+    $var: uint64 hl <- 0;
+    store_u8(hdr, props as uint8); hl <- 1;
+    $var: uint64 v <- load_i64(d + 48) as uint64;
+    $loop { $var: uint64 b <- v & 127; v <- v >&s 7; $if (v == 0) { store_u8(hdr + hl, b as uint8); hl <- hl + 1; $break; } store_u8(hdr + hl, (b | 128) as uint8); hl <- hl + 1; }
+    v <- n;
+    $loop { $var: uint64 b2 <- v & 127; v <- v >&s 7; $if (v == 0) { store_u8(hdr + hl, b2 as uint8); hl <- hl + 1; $break; } store_u8(hdr + hl, (b2 | 128) as uint8); hl <- hl + 1; }
+    $if (n == 0) { $ret hl; }
+    $var: uint64 i <- 0;
+    $var: uint64 state <- 0;
+    $var: uint64 r0 <- 0; $var: uint64 r1 <- 0; $var: uint64 r2 <- 0; $var: uint64 r3 <- 0;
+    $var: uint64 pbmask <- (1 <&s pb) - 1;
+    $while (i < n) {
+        $var: uint64 hp <- dl + i;
+        $var: uint64 ps <- hp & pbmask;
+        $var: uint64 avail <- n - i;
+        $if (avail > 273) { avail <- 273; }
+        # repeat candidates
+        $var: uint64 rl <- 0;
+        $var: uint64 rk <- 0;
+        $var: uint64 k <- 0;
+        $while (k < 4) {
+            $var: uint64 rd <- r0;
+            $if (k == 1) { rd <- r1; } $else $if (k == 2) { rd <- r2; } $else $if (k == 3) { rd <- r3; }
+            $if (rd + 1 <= hp) {
+                $var: uint64 l <- lze_cp(hist, hp - rd - 1, hp, avail);
+                $if (l > rl) { rl <- l; rk <- k; }
+            }
+            k <- k + 1;
+        }
+        $if (rl < 2) { rl <- 0; }
+        # the normal match
+        $var: uint64 ml <- 0;
+        $var: uint64 md <- 0;
+        $if (avail >= 2) {
+            $var: uint64 lim <- hp;
+            $if (lim > 65536) { lim <- 65536; }
+            $var: uint64 dist <- 1;
+            $while (dist <= lim) {
+                $var: uint64 q <- hp - dist;
+                $if (load_u8(hist + q) == load_u8(hist + hp) && load_u8(hist + q + 1) == load_u8(hist + hp + 1)) {
+                    $var: uint64 l2 <- lze_cp(hist, q, hp, avail);
+                    $if (l2 > ml) { ml <- l2; md <- dist; }
+                }
+                dist <- dist + 1;
+            }
+            $if (ml == 2 && md > 128) { ml <- 0; }
+            $if (ml < 2) { ml <- 0; }
+        }
+        $var: uint64 emitted <- 0;
+        $if (rl > 0 && (ml == 0 || rl + 1 >= ml)) {
+            # a repeat
+            lze_bit(z, VP_ISMATCH + state * 16 + ps, 1);
+            lze_bit(z, VP_ISREP + state, 1);
+            $if (rk == 0) { lze_bit(z, VP_ISREPG0 + state, 0); lze_bit(z, VP_ISREP0LONG + state * 16 + ps, 1); }
+            $else {
+                lze_bit(z, VP_ISREPG0 + state, 1);
+                $var: uint64 dd <- r1;
+                $if (rk == 1) { lze_bit(z, VP_ISREPG1 + state, 0); }
+                $else {
+                    lze_bit(z, VP_ISREPG1 + state, 1);
+                    $if (rk == 2) { lze_bit(z, VP_ISREPG2 + state, 0); dd <- r2; } $else { lze_bit(z, VP_ISREPG2 + state, 1); dd <- r3; r3 <- r2; }
+                    r2 <- r1;
+                }
+                r1 <- r0; r0 <- dd;
+            }
+            lze_len(z, VP_REPLEN, ps, rl);
+            $if (state < 7) { state <- 8; } $else { state <- 11; }
+            emitted <- rl;
+        } $else $if (ml > 0) {
+            lze_bit(z, VP_ISMATCH + state * 16 + ps, 1);
+            lze_bit(z, VP_ISREP + state, 0);
+            lze_len(z, VP_LEN, ps, ml);
+            lze_dist(z, ml, md - 1);
+            r3 <- r2; r2 <- r1; r1 <- r0; r0 <- md - 1;
+            $if (state < 7) { state <- 7; } $else { state <- 10; }
+            emitted <- ml;
+        } $else $if (r0 + 1 <= hp && load_u8(hist + hp) == load_u8(hist + hp - r0 - 1)) {
+            lze_bit(z, VP_ISMATCH + state * 16 + ps, 1);
+            lze_bit(z, VP_ISREP + state, 1);
+            lze_bit(z, VP_ISREPG0 + state, 0);
+            lze_bit(z, VP_ISREP0LONG + state * 16 + ps, 0);
+            $if (state < 7) { state <- 9; } $else { state <- 11; }
+            emitted <- 1;
+        } $else {
+            lze_bit(z, VP_ISMATCH + state * 16 + ps, 0);
+            $var: uint64 prev <- 0;
+            $if (hp > 0) { prev <- load_u8(hist + hp - 1) as uint64; }
+            $var: uint64 ctx <- ((hp & ((1 <&s lp) - 1)) <&s lc) + (prev >&s (8 - lc));
+            $var: uint64 base <- VP_LIT + ctx * 0x300;
+            $var: uint64 sym <- load_u8(hist + hp) as uint64;
+            $var: uint64 m <- 1;
+            $var: int64 bi <- 7;
+            $if (state >= 7) {
+                $var: uint64 mb <- load_u8(hist + hp - r0 - 1) as uint64;
+                $var: uint64 same <- 1;
+                $while (bi >= 0) {
+                    $var: uint64 bit <- (sym >&s (bi as uint64)) & 1;
+                    $if (same == 1) {
+                        $var: uint64 mbit <- (mb >&s (bi as uint64)) & 1;
+                        lze_bit(z, base + ((1 + mbit) <&s 8) + m, bit);
+                        $if (bit != mbit) { same <- 0; }
+                    } $else { lze_bit(z, base + m, bit); }
+                    m <- (m <&s 1) | bit;
+                    bi <- bi - 1;
+                }
+            } $else {
+                $while (bi >= 0) { $var: uint64 bit2 <- (sym >&s (bi as uint64)) & 1; lze_bit(z, base + m, bit2); m <- (m <&s 1) | bit2; bi <- bi - 1; }
+            }
+            $if (state < 4) { state <- 0; } $else $if (state < 10) { state <- state - 3; } $else { state <- state - 6; }
+            emitted <- 1;
+        }
+        i <- i + emitted;
+    }
+    lze_finish(z);
+    # drop the leading zero byte, strip at most five trailing zero bytes
+    $var: uint64 total <- lz_get(z, 8);
+    $var: uint64 strip <- 0;
+    $while (strip < 5 && total - 1 > strip && load_u8(obuf + total - 1 - strip) == 0) { strip <- strip + 1; }
+    mem_copy(hdr + hl, obuf + 1, total - 1 - strip);
+    $ret hl + total - 1 - strip;
 }
