@@ -22,7 +22,11 @@ $fn: elf_write(ptr cx) -> void {
     $while (rl < rd(cx, Y_NRELOC)) {
         $var: int64 rat <- rd(rd(cx, Y_RELOC) as ptr, rl * 16);
         $var: int64 rtg <- rd(rd(cx, Y_RELOC) as ptr, rl * 16 + 8);
-        put64(c, ro_off + rat, ELF_BASE + ro_off + rtg);
+        $if (rtg >= 8589934592) {
+            $var: int64 rfi <- rtg - 8589934592;
+            $if (rfi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, rfi), 40) < 0) { diag_emit(cx, E_UNDEFINED_SYMBOL, 0, "method table entry has no code"); }
+            $else { put64(c, ro_off + rat, ELF_BASE + rd(fn_rec(cx, rfi), 40)); }
+        } $else { put64(c, ro_off + rat, ELF_BASE + ro_off + rtg); }
         rl <- rl + 1;
     }
     $if (rd(cx, Y_GSIZE) > 0) {

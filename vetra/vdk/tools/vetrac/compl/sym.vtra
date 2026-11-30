@@ -198,3 +198,96 @@ $fn: fn_set_pdef(ptr cx, ptr fr, int64 k, int64 blob) -> void {
     $if (rd(fr, 208) == 0) { wr(fr, 208, perm_alloc(cx, MAX_PARAMS * 8) as int64); }
     wr(rd(fr, 208) as ptr, k * 8, blob);
 }
+
+# ---- class hierarchies: which methods each class declares, and what follows from overriding ------------------------------------------------
+# entry (32 bytes): class type, name, name length
+$fn: cmn_add(ptr cx, int64 tid, ptr name, int64 len) -> void {
+    $if (rd(cx, Y_CMN) == 0) { wr(cx, Y_CMN, perm_alloc(cx, CMN_CAP * 32) as int64); }
+    $var: int64 n <- rd(cx, Y_NCMN);
+    $if (n >= CMN_CAP) { $ret; }
+    $var: ptr e <- (rd(cx, Y_CMN) + n * 32) as ptr;
+    wr(e, 0, tid); wr(e, 8, perm_copy(cx, name, len) as int64); wr(e, 16, len);
+    wr(cx, Y_NCMN, n + 1);
+}
+# the parent class of a class (looked up from the module that declares it), or -1
+$fn: cls_parent(ptr cx, int64 tid) -> int64 {
+    $var: ptr r <- ty_rec(cx, tid);
+    $if (rd(r, 136) == 0 || rd(r, 144) == 0) { $ret 0 - 1; }
+    $var: int64 home <- rd(cx, P_MOD);
+    wr(cx, P_MOD, rd(r, 80));
+    $var: int64 p <- ty_find_named(cx, rd(r, 152) as ptr, rd(r, 144));
+    wr(cx, P_MOD, home);
+    $if (p < T_USER || p == tid) { $ret 0 - 1; }
+    $ret p;
+}
+$fn: cls_root(ptr cx, int64 tid) -> int64 {
+    $var: int64 t <- tid;
+    $var: int64 guard <- 0;
+    $loop {
+        $var: int64 p <- cls_parent(cx, t);
+        $if (p < 0 || guard > 64) { $break; }
+        t <- p; guard <- guard + 1;
+    }
+    $ret t;
+}
+$fn: cls_declares(ptr cx, int64 tid, ptr name, int64 len) -> bool {
+    $var: int64 i <- 0;
+    $while (i < rd(cx, Y_NCMN)) {
+        $var: ptr e <- (rd(cx, Y_CMN) + i * 32) as ptr;
+        $if (rd(e, 0) == tid && rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# does an ancestor of tid declare the method?
+$fn: cls_inherits(ptr cx, int64 tid, ptr name, int64 len) -> int64 {
+    $var: int64 t <- cls_parent(cx, tid);
+    $var: int64 guard <- 0;
+    $while (t >= 0 && guard < 64) {
+        $if (cls_declares(cx, t, name, len)) { $ret t; }
+        t <- cls_parent(cx, t);
+        guard <- guard + 1;
+    }
+    $ret 0 - 1;
+}
+# the methods of the hierarchy that some class overrides, in order of first appearance; fills names (ptr, len pairs), returns the count
+$fn: cls_virtuals(ptr cx, int64 root, ptr out) -> int64 {
+    $var: int64 nv <- 0;
+    $var: int64 i <- 0;
+    $while (i < rd(cx, Y_NCMN)) {
+        $var: ptr e <- (rd(cx, Y_CMN) + i * 32) as ptr;
+        $if (cls_root(cx, rd(e, 0)) == root && cls_inherits(cx, rd(e, 0), rd(e, 8) as ptr, rd(e, 16)) >= 0) {
+            $var: int64 seen <- 0;
+            $var: int64 k <- 0;
+            $while (k < nv) { $if (rd(out, k * 16 + 8) == rd(e, 16) && mem_eq(rd(out, k * 16) as ptr, rd(e, 8) as ptr, rd(e, 16))) { seen <- 1; } k <- k + 1; }
+            $if (seen == 0 && nv < 256) { wr(out, nv * 16, rd(e, 8)); wr(out, nv * 16 + 8, rd(e, 16)); nv <- nv + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret nv;
+}
+$fn: cls_is_poly(ptr cx, int64 tid) -> bool {
+    $var: ptr tmp <- arena_alloc(cx, 256 * 16);
+    $ret cls_virtuals(cx, cls_root(cx, tid), tmp) > 0;
+}
+# the slot of a virtual method in the vtables of the hierarchy of tid, or -1
+$fn: cls_vindex(ptr cx, int64 tid, ptr name, int64 len) -> int64 {
+    $var: ptr tmp <- arena_alloc(cx, 256 * 16);
+    $var: int64 nv <- cls_virtuals(cx, cls_root(cx, tid), tmp);
+    $var: int64 k <- 0;
+    $while (k < nv) { $if (rd(tmp, k * 16 + 8) == len && mem_eq(rd(tmp, k * 16) as ptr, name, len)) { $ret k; } k <- k + 1; }
+    $ret 0 - 1;
+}
+
+# is `to` the class `from` or one of its ancestors? (a reference to a derived object converts to a reference to the base)
+$fn: cls_derives(ptr cx, int64 from, int64 to) -> bool {
+    $if (from < T_USER || to < T_USER) { $ret false; }
+    $var: int64 t <- from;
+    $var: int64 guard <- 0;
+    $while (t >= 0 && guard < 64) {
+        $if (t == to) { $ret true; }
+        t <- cls_parent(cx, t);
+        guard <- guard + 1;
+    }
+    $ret false;
+}

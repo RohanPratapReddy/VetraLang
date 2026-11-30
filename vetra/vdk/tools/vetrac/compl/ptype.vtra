@@ -127,7 +127,7 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
     $var: int64 al <- 1;
     $var: int64 has_def <- 0;
     $var: ptr tmp <- arena_alloc(cx, 32);
-    $if (rd(rec, 136) == 1 && rd(rec, 144) > 0) {
+    $if (rd(rec, 136) >= 1 && rd(rec, 144) > 0) {
         $var: int64 pid <- ty_find_named(cx, rd(rec, 152) as ptr, rd(rec, 144));
         $if (pid < T_USER || pid == t || !ty_is_struct(cx, pid)) { diag_emit(cx, E_UNKNOWN_TYPE, rd(cx, L_START), "parent class"); }
         $else {
@@ -141,6 +141,15 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
                 wr(rec, 128, pid + 1);
                 $if (rd(prc, 160) == 1) { has_def <- 1; }
             }
+        }
+    }
+    # a class of a hierarchy in which some method is overridden carries a pointer to its method table at offset 0 (the root adds it)
+    $if (rd(rec, 136) >= 1 && cls_is_poly(cx, t)) {
+        wr(rec, 136, 2);
+        has_def <- 1;
+        $if (rd(rec, 128) == 0) {
+            wr(fields, 0, "$vptr" as int64); wr(fields, 8, 5); wr(fields, 16, T_PTR); wr(fields, 24, 0); wr(fields, 32, 0); wr(fields, 40, rd(cx, P_MOD));
+            n <- 1; off <- 8; al <- 8;
         }
     }
     expect_op(cx, op1(123), "{");

@@ -189,7 +189,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
         } $else {
             $if (is_const == 1) { diag_emit(cx, E_EXPECTED, at, "an initial value for a constant"); }
             vir_emit(cx, VO_MEMZERO, 0, raddr, 0, ty_size_of(cx, ty));
-            $if (ty_is_struct(cx, ty)) { apply_defaults(cx, ty, raddr); }
+            $if (ty_is_struct(cx, ty)) { init_object(cx, ty, raddr); }
         }
     } $else $if (accept_op(cx, op2(60, 45))) {
         parse_expr_want(cx, ty);
@@ -1034,7 +1034,10 @@ $fn: prescan_types(ptr cx) -> void {
         $if (depth == 0 && at_word(cx, "$cls")) {
             lex_next(cx); accept_op(cx, op1(58));
             $var: ptr chd <- arena_alloc(cx, 32);
-            $if (cls_header(cx, chd)) { declare_cls(cx, chd); skip_body(cx); }
+            $if (cls_header(cx, chd)) {
+                declare_cls(cx, chd);
+                scan_cls_body(cx, ty_find_mod(cx, rd(chd, 0) as ptr, rd(chd, 8), rd(cx, P_MOD)));
+            }
             $else { sync_stmt(cx); }
             $continue;
         }
@@ -1359,6 +1362,28 @@ $fn: struct_methods(ptr cx, int64 prescan_mode) -> void {
     lex_next(cx);
     impl_body(cx, tid, prescan_mode, 1);
 }
+# skips a class body while noting the names of the methods it declares (the override analysis needs them before any layout is made)
+$fn: scan_cls_body(ptr cx, int64 tid) -> void {
+    $var: int64 depth <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (depth == 1 && tid >= 0 && (at_word(cx, "$mtd") || at_word(cx, "$method") || at_decl(cx, "$fn"))) {
+            lex_next(cx);
+            lex_next(cx);
+            $if (rd(cx, L_KIND) == K_IDENT || rd(cx, L_KIND) == K_STR) {
+                $var: ptr np <- tok_ptr(cx);
+                $var: int64 nl <- tok_len(cx);
+                $if (rd(cx, L_KIND) == K_STR) { np <- rd(cx, L_VAL) as ptr; nl <- rd(cx, L_SFX); }
+                cmn_add(cx, tid, np, nl);
+            }
+            $continue;
+        }
+        $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(125))) { depth <- depth - 1; $if (depth <= 0) { lex_next(cx); $break; } }
+        lex_next(cx);
+    }
+}
+
 # a class: the real pass completes the type with diagnostics, then compiles the method bodies
 $fn: cls_top(ptr cx) -> void {
     $var: ptr ssv <- arena_alloc(cx, LEX_SAVE_BYTES);

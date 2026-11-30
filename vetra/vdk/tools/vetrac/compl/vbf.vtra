@@ -394,7 +394,7 @@ $fn: virb_open(ptr cx, ptr p, int64 n) -> int64 {
         $var: int64 rat <- br_uleb(cx, 5) as int64;
         $var: int64 rtg <- br_uleb(cx, 5) as int64;
         $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
-        $if (rat < 0 || rat + 8 > pl || rtg < 0 || rtg >= pl) { br_fail(cx, "bad data relocation"); $ret 0 - 1; }
+        $if (rat < 0 || rat + 8 > pl || rtg < 0 || (rtg < 8589934592 && rtg >= pl) || (rtg >= 8589934592 && rtg - 8589934592 >= MAX_FNS)) { br_fail(cx, "bad data relocation"); $ret 0 - 1; }
         reloc_add(cx, rat, rtg);
         rk <- rk + 1;
     }

@@ -537,6 +537,7 @@ $fn: parse_member(ptr cx) -> void {
     $if (tok_is_op(cx, op1(40)) && ty_kind(cx, t) >= TK_STRUCT && t >= T_USER && !(ty_is_struct(cx, t) && ty_field_find(cx, t, np, nl) >= 0)) {
         $var: int64 mfi <- find_method(cx, t, np, nl);
         $if (mfi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "method"); skip_group(cx); p_err(cx); $ret; }
+        $if (rd(ty_rec(cx, t), 136) == 2) { wr(cx, P_VSLOT, cls_vindex(cx, t, np, nl) + 1); }
         parse_call_recv(cx, mfi, at, addr); $ret;
     }
     $if (!ty_is_struct(cx, t)) { diag_emit(cx, E_UNKNOWN_FIELD, at, "this type has no fields"); p_err(cx); $ret; }
@@ -818,6 +819,8 @@ $fn: parse_call(ptr cx, int64 fidx, int64 at) -> void { parse_call_recv(cx, fidx
 
 # recv != 0: the address of the receiver, already evaluated, which is the first declared parameter
 $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
+    $var: int64 vsl <- rd(cx, P_VSLOT);
+    wr(cx, P_VSLOT, 0);
     $var: ptr fr <- fn_rec(cx, fidx);
     wr(fr, 184, 1);
     priv_check_call(cx, fidx);
@@ -840,6 +843,11 @@ $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
     wr(cx, P_ARGFN, fr as int64); wr(cx, P_ARGSKIP, skip);
     $if (parse_args(cx, np - skip, types + skip * 8, regs + skip * 8) < 0) { p_err(cx); $ret; }
     wr(cx, V_SRCOFF, at);
+    $var: int64 vfp <- 0;
+    $if (vsl > 0) {
+        $var: int64 vt0 <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, rd(regs, 0), 0, 0);
+        vfp <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, ptr_plus(cx, vt0, 8 * (vsl - 1)), 0, 0);
+    }
     $var: int64 rty <- rd(fr, 16);
     $var: int64 raddr <- 0;
     $var: int64 idx <- 0;
@@ -852,7 +860,12 @@ $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
     $while (k < np) { vir_emit(cx, VO_ARG | (ty_mach(cx, fn_ptype(fr, k)) <&s 8), 0, rd(regs, k * 8), 0, idx + k); k <- k + 1; }
     $var: int64 dt <- rty;
     $if (sret == 1) { dt <- T_PTR; }
-    $var: int64 d <- vir_def(cx, VO_CALL | (dt <&s 8), dt, 0, np + sret, fidx);
+    $var: int64 vslot <- vsl - 1;
+    $var: int64 d <- 0;
+    $if (vslot >= 0) {
+        # a call of an overridden method: the code address comes from the receiver's method table
+        d <- vir_def(cx, VO_CALLI | (dt <&s 8), dt, vfp, np + sret, 0);
+    } $else { d <- vir_def(cx, VO_CALL | (dt <&s 8), dt, 0, np + sret, fidx); }
     $if (sret == 1) { p_set(cx, 2, rty, raddr); } $else { p_set(cx, 1, rty, d); }
 }
 
@@ -1250,6 +1263,61 @@ $fn: parse_path_tid(ptr cx, int64 tid, int64 at) -> void {
 }
 
 # Name { field: value, ... } ; missing fields are zero
+# a new object: the method table pointer of a polymorphic class, then the declared defaults
+$fn: init_object(ptr cx, int64 tid, int64 addr) -> void {
+    $var: ptr rec <- ty_rec(cx, tid);
+    $if (rd(rec, 136) == 2) {
+        $var: int64 vt <- cls_vtable(cx, tid);
+        $if (vt >= 0) {
+            $var: int64 vp <- vir_def(cx, VO_STRADDR | (T_PTR <&s 8), T_PTR, 0, 0, vt);
+            vir_emit(cx, VO_STORE | (T_PTR <&s 8), 0, addr, vp, 0);
+        }
+    }
+    apply_defaults(cx, tid, addr);
+}
+
+# the method table of a polymorphic class in the read-only data: one code address per overridden method, in the order of the hierarchy
+$fn: cls_vtable(ptr cx, int64 tid) -> int64 {
+    $var: ptr rec <- ty_rec(cx, tid);
+    $if (rd(rec, 168) != 0) { $ret rd(rec, 168) - 1; }
+    $var: ptr names <- arena_alloc(cx, 256 * 16);
+    $var: int64 root <- cls_root(cx, tid);
+    $var: int64 nv <- cls_virtuals(cx, root, names);
+    $var: int64 off <- (rd(cx, Y_STR_LEN) + 15) & -16;
+    $if (off + nv * 8 + 1 > rd(cx, Y_STR_CAP)) { fatal(cx, "string pool exhausted", 20); }
+    mem_zero(rd(cx, Y_STR_BASE) as ptr + off, nv * 8);
+    wr(cx, Y_STR_LEN, off + nv * 8);
+    wr(rec, 168, off + 1);
+    $var: int64 k <- 0;
+    $while (k < nv) {
+        $var: int64 fi <- find_method(cx, tid, rd(names, k * 16) as ptr, rd(names, k * 16 + 8));
+        $if (fi < 0) { diag_emit(cx, E_UNKNOWN_NAME, rd(cx, L_START), "overridden method has no implementation"); }
+        $else {
+            # an override keeps the signature of the method it replaces
+            $var: int64 top <- 0 - 1;
+            $var: int64 t <- tid;
+            $var: int64 guard <- 0;
+            $while (t >= 0 && guard < 64) { $if (cls_declares(cx, t, rd(names, k * 16) as ptr, rd(names, k * 16 + 8))) { top <- t; } t <- cls_parent(cx, t); guard <- guard + 1; }
+            $if (top >= 0) {
+                $var: int64 bf <- find_method(cx, top, rd(names, k * 16) as ptr, rd(names, k * 16 + 8));
+                $if (bf >= 0) {
+                    $var: ptr a <- fn_rec(cx, fi);
+                    $var: ptr b <- fn_rec(cx, bf);
+                    $var: int64 same <- 1;
+                    $if (rd(a, 24) != rd(b, 24) || rd(a, 16) != rd(b, 16)) { same <- 0; }
+                    $var: int64 pj <- 1;
+                    $while (pj < rd(a, 24) && same == 1) { $if (fn_ptype(a, pj) != fn_ptype(b, pj)) { same <- 0; } pj <- pj + 1; }
+                    $if (same == 0) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "an override must keep the signature of the method it overrides"); }
+                }
+            }
+            wr(fn_rec(cx, fi), 184, 1);
+            reloc_add(cx, off + 8 * k, 8589934592 + fi);
+        }
+        k <- k + 1;
+    }
+    $ret off;
+}
+
 # writes the declared default of every attribute that has one (and of nested aggregates) into the object at addr
 $fn: apply_defaults(ptr cx, int64 tid, int64 addr) -> void {
     $var: ptr rec <- ty_rec(cx, tid);
@@ -1275,7 +1343,7 @@ $fn: apply_defaults(ptr cx, int64 tid, int64 addr) -> void {
             }
             lex_restore(cx, sv);
             mod_select(cx, home);
-        } $else $if (ty_is_struct(cx, ft)) { apply_defaults(cx, ft, dst); }
+        } $else $if (ty_is_struct(cx, ft)) { init_object(cx, ft, dst); }
         i <- i + 1;
     }
 }
@@ -1286,7 +1354,7 @@ $fn: parse_struct_lit(ptr cx, int64 tid, int64 at) -> void {
     lex_next(cx);
     $var: int64 addr <- new_region_addr(cx, tid);
     vir_emit(cx, VO_MEMZERO, 0, addr, 0, ty_size_of(cx, tid));
-    apply_defaults(cx, tid, addr);
+    init_object(cx, tid, addr);
     $loop {
         skip_semis(cx);
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
