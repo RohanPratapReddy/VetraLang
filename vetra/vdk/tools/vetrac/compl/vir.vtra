@@ -48,7 +48,9 @@ $const: int64 VO_GADDR <- 45;
 $const: int64 VO_ATOMIC <- 46;
 $const: int64 VO_BITCAST <- 47;
 $const: int64 VO_FSQRT <- 48;
-$const: int64 VO_MAX <- 49;
+$const: int64 VO_SIMD <- 49;
+$const: int64 VO_SIMDMASK <- 50;
+$const: int64 VO_MAX <- 51;
 # VO_LEASLOT: dst = address of a frame region (imm = first slot, b = number of slots); VO_MEMCPY: copy imm bytes from b to a;
 # VO_MEMZERO: clear imm bytes at a
 # VO_ADD/SUB/MUL carry imm = 1 when the operation traps on overflow
@@ -151,6 +153,10 @@ $fn: vfail(ptr cx, ptr r, ptr what) -> void { diag_emit(cx, E_VERIFY, rd(r, 48),
 
 # atomic operations that produce a value: load, add, exchange, compare-exchange
 $fn: vir_atomic_result(int64 sub) -> bool { $ret sub == 1 || sub == 3 || sub == 4 || sub == 5 || sub == 7; }
+# the closed set of packed operations (the second opcode byte of the 66 0F form): add and subtract by lane width, logic, equality, 16-bit multiply
+$fn: simd_opcode_ok(int64 c) -> bool {
+    $ret c == 0xFC || c == 0xFD || c == 0xFE || c == 0xD4 || c == 0xF8 || c == 0xF9 || c == 0xFA || c == 0xFB || c == 0xDB || c == 0xEB || c == 0xEF || c == 0x74 || c == 0x75 || c == 0x76 || c == 0xD5 || c == 0xD7;
+}
 $fn: vop_uses_a(int64 op) -> bool {
     $ret op == VO_COPY || op == VO_STLOC || (op >= VO_ADD && op <= VO_LNOT) || (op >= VO_EQ && op <= VO_STORE) || op == VO_ARG || op == VO_BRZ || op == VO_BRNZ || op == VO_MEMCPY || op == VO_MEMZERO || op == VO_CALLI || op == VO_BITCAST || op == VO_FSQRT;
 }
@@ -158,7 +164,7 @@ $fn: vop_uses_b(int64 op) -> bool {
     $ret (op >= VO_ADD && op <= VO_ROR) || (op >= VO_EQ && op <= VO_GE) || op == VO_STORE || op == VO_MEMCPY;
 }
 $fn: vop_defines(int64 op) -> bool {
-    $ret op == VO_CONST || op == VO_COPY || op == VO_LDLOC || (op >= VO_ADD && op <= VO_NOT) || op == VO_LNOT || (op >= VO_EQ && op <= VO_LOAD) || op == VO_STRADDR || op == VO_SYSCALL || (op == VO_CALL) || op == VO_LEASLOT || op == VO_FNADDR || op == VO_CALLI || op == VO_GADDR || op == VO_BITCAST || op == VO_FSQRT;
+    $ret op == VO_CONST || op == VO_COPY || op == VO_LDLOC || (op >= VO_ADD && op <= VO_NOT) || op == VO_LNOT || (op >= VO_EQ && op <= VO_LOAD) || op == VO_STRADDR || op == VO_SYSCALL || (op == VO_CALL) || op == VO_LEASLOT || op == VO_FNADDR || op == VO_CALLI || op == VO_GADDR || op == VO_BITCAST || op == VO_FSQRT || op == VO_SIMDMASK;
 }
 
 # checks one function; returns the number of failures. nparams/ptypes come from the function record.
@@ -304,7 +310,19 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
                 }
             }
         }
-        $if (op == VO_CALL || op == VO_SYSCALL || op == VO_CALLI || op == VO_ATOMIC) {
+        $if (op == VO_SIMD || op == VO_SIMDMASK) {
+            $var: int64 swant <- 3;
+            $if (op == VO_SIMDMASK) { swant <- 1; }
+            $if (b != swant || nargs != swant) { vfail(cx, r, "vector operation operand count"); bad <- bad + 1; }
+            $var: int64 sq <- 0;
+            $while (sq < nargs && sq < 3) {
+                $var: ptr sa <- vir_rec(cx, i - nargs + sq);
+                $if (vir_temp_type(cx, rd(sa, 24)) != T_PTR) { vfail(cx, sa, "vector operands are addresses of 16-byte blocks"); bad <- bad + 1; }
+                sq <- sq + 1;
+            }
+            $if (!simd_opcode_ok(imm)) { vfail(cx, r, "unknown vector operation"); bad <- bad + 1; }
+        }
+        $if (op == VO_CALL || op == VO_SYSCALL || op == VO_CALLI || op == VO_ATOMIC || op == VO_SIMD || op == VO_SIMDMASK) {
             $if (b != nargs) { vfail(cx, r, "argument count differs from the ARG sequence"); bad <- bad + 1; }
             $if (op == VO_CALL) {
                 $var: ptr callee <- fn_rec(cx, imm);

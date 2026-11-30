@@ -629,6 +629,10 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
         }
     }
     $if (name_is(p, n, "__atomic_fence__")) { $ret 412; }
+    $if (n > 10 && mem_eq(p, "__simd_", 7) && mem_eq(p + n - 2, "__", 2)) {
+        $var: int64 sc <- simd_code(p + 7, n - 9);
+        $if (sc > 0) { $ret 700 + sc; }
+    }
     $if (name_is(p, n, "__rdtsc__")) { $ret 413; }
     $if (name_is(p, n, "__pause__")) { $ret 414; }
     $if (name_is(p, n, "__bitcast_f64__")) { $ret 415; }
@@ -653,6 +657,26 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "$sys_exit")) { $ret 360; }
     $if (name_is(p, n, "$sys_munmap")) { $ret 311; }
     $if (name_is(p, n, "$sys_fchmod")) { $ret 391; }
+    $ret 0;
+}
+# __simd_<op>__(dst, a, b) on 16-byte blocks: add8 add16 add32 add64 sub8 sub16 sub32 sub64 and or xor cmpeq8 cmpeq16 cmpeq32 mullo16; __simd_movemask__(a) gives the sign bits of the bytes
+$fn: simd_code(ptr p, int64 n) -> int64 {
+    $if (name_is(p, n, "add8")) { $ret 0xFC; }
+    $if (name_is(p, n, "add16")) { $ret 0xFD; }
+    $if (name_is(p, n, "add32")) { $ret 0xFE; }
+    $if (name_is(p, n, "add64")) { $ret 0xD4; }
+    $if (name_is(p, n, "sub8")) { $ret 0xF8; }
+    $if (name_is(p, n, "sub16")) { $ret 0xF9; }
+    $if (name_is(p, n, "sub32")) { $ret 0xFA; }
+    $if (name_is(p, n, "sub64")) { $ret 0xFB; }
+    $if (name_is(p, n, "and")) { $ret 0xDB; }
+    $if (name_is(p, n, "or")) { $ret 0xEB; }
+    $if (name_is(p, n, "xor")) { $ret 0xEF; }
+    $if (name_is(p, n, "cmpeq8")) { $ret 0x74; }
+    $if (name_is(p, n, "cmpeq16")) { $ret 0x75; }
+    $if (name_is(p, n, "cmpeq32")) { $ret 0x76; }
+    $if (name_is(p, n, "mullo16")) { $ret 0xD5; }
+    $if (name_is(p, n, "movemask")) { $ret 0xD7; }
     $ret 0;
 }
 $fn: phys_width(ptr p, int64 n) -> int64 {
@@ -772,6 +796,18 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
             vir_emit(cx, VO_ATOMIC | (T_U64 <&s 8), 0, 0, 0, 6);
             p_set(cx, 1, pt, rv);
         }
+        $ret;
+    }
+    $if (kind >= 700 && kind < 1000) {
+        $var: int64 oc <- kind - 700;
+        $var: int64 sn <- 3;
+        $if (oc == 0xD7) { sn <- 1; }
+        wr(types, 0, T_PTR); wr(types, 8, T_PTR); wr(types, 16, T_PTR);
+        $if (parse_args(cx, sn, types, regs) < 0) { p_err(cx); $ret; }
+        $var: int64 sq <- 0;
+        $while (sq < sn) { vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, rd(regs, sq * 8), 0, sq); sq <- sq + 1; }
+        $if (oc == 0xD7) { p_set(cx, 1, T_U32, vir_def(cx, VO_SIMDMASK | (T_U32 <&s 8), T_U32, 0, sn, oc)); }
+        $else { vir_emit(cx, VO_SIMD | (T_U8 <&s 8), 0, 0, sn, oc); p_set(cx, 1, T_VOID, 0); }
         $ret;
     }
     $if (kind == 413 || kind == 414) {
