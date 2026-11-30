@@ -502,6 +502,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     $else $if (rd(cx, L_KIND) == K_STR) { np <- perm_copy(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX)); nl <- rd(cx, L_SFX); }
     $else $if (rd(cx, L_KIND) == K_IDENT) { np <- tok_ptr(cx); nl <- tok_len(cx); }
     $else { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a function name"); $ret 0 - 1; }
+    $if (rd(cx, P_NAMEOVR) != 0) { np <- rd(cx, P_NAMEOVR) as ptr; nl <- rd(cx, P_NAMEOVRL); }
     $var: int64 at <- rd(cx, L_START);
     $if (rd(cx, P_LAMBDA) == 0) { lex_next(cx); }
     $var: int64 impl_t <- rd(cx, P_IMPL);
@@ -699,7 +700,15 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
     }
     $if (kind == 0) { skip_semis(cx); }
     $var: int64 body_at <- rd(cx, L_START);
-    $if (kind == 1) { lambda_body(cx, fi); } $else { parse_block(cx); }
+    $if (kind == 1) { lambda_body(cx, fi); }
+    $else $if (kind == 2) {
+        bind_dec_params(cx, rd(cx, P_WRAPDEC) as ptr);
+        $var: ptr wde <- (rd(cx, Y_DEC) + rd(rd(cx, P_WRAPDEC) as ptr, 0) * 64) as ptr;
+        mod_select(cx, rd(wde, 16));
+        lex_restore(cx, rd(wde, 32) as ptr);
+        parse_block(cx);
+    }
+    $else { parse_block(cx); }
     $var: int64 end_at <- rd(cx, V_SRCOFF);
     wr(cx, V_SRCOFF, body_at);
     $if (rd(cx, P_REACH) == 0) { vir_emit(cx, VO_TRAP, 0, 0, 0, TRAP_UNREACHABLE); }
@@ -1106,6 +1115,7 @@ $fn: prescan_decls(ptr cx) -> void {
             parse_top_var(cx);
             $continue;
         }
+        $if (depth == 0 && at_word(cx, "$dec")) { dec_scan(cx, 1); $continue; }
         $if (depth == 0 && at_word(cx, "$cls")) {
             lex_next(cx); accept_op(cx, op1(58));
             $var: ptr dhd <- arena_alloc(cx, 32);
@@ -1153,6 +1163,7 @@ $fn: prescan_sigs(ptr cx) -> void {
             $continue;
         }
         $if (depth == 0 && at_word(cx, "$impl")) { parse_impl(cx, 1); $continue; }
+        $if (depth == 0 && at_word(cx, "$@")) { decorated_function(cx, 1); $continue; }
         $if (depth == 0 && at_word(cx, "$struct")) { struct_methods(cx, 1); $continue; }
         $if (depth == 0 && at_word(cx, "$cls")) { cls_methods(cx, 1); $continue; }
         $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
@@ -1171,6 +1182,7 @@ $fn: parse_top_level(ptr cx) -> void {
         $var: int64 k <- rd(cx, L_KIND);
         $if (k == K_EOF) { $break; }
         $if (!at_word(cx, "$privilege") && !at_word(cx, "$lang")) { wr(cx, P_SEEN_DECL, 1); }
+        $if (at_word(cx, "$@")) { decorated_function(cx, 0); $continue; }
         $if (at_word(cx, "$fn")) { lex_next(cx); accept_op(cx, op1(58)); parse_function(cx); $continue; }
         $if (at_word(cx, "$const")) { lex_next(cx); accept_op(cx, op1(58)); parse_top_const(cx); $continue; }
         $if (at_word(cx, "$lang")) { lex_next(cx); accept_op(cx, op1(58)); lex_next(cx); end_stmt(cx); $continue; }
@@ -1310,6 +1322,7 @@ $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
         skip_attrs(cx);
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
+        $if (at_word(cx, "$@")) { decorated_function(cx, prescan_mode); $continue; }
         $if (at_word(cx, "$async")) { lex_next(cx); $continue; }
         $if (at_decl(cx, "$fn") || at_word(cx, "$mtd") || at_word(cx, "$method")) {
             $var: int64 is_mtd <- 0;
@@ -1414,11 +1427,108 @@ $fn: cls_methods(ptr cx, int64 prescan_mode) -> void {
 
 # ---- decorators and state machines: declarations are checked, nothing is generated for them ------------------------------------------
 # "$dec : Name ( $param : Type [= default], ... ) { $around : { ... } }" (also $before, $after, $on_error blocks)
-$fn: decl_decorator(ptr cx) -> void {
+$fn: decl_decorator(ptr cx) -> void { dec_scan(cx, 0); }
+
+# the decorator's parameters become constants of the wrapper: each takes the next argument of the application, or its declared default
+$fn: bind_dec_params(ptr cx, ptr spec) -> void {
+    $var: ptr de <- (rd(cx, Y_DEC) + rd(spec, 0) * 64) as ptr;
+    $var: int64 home <- rd(cx, P_MOD);
+    $var: ptr hdr <- arena_alloc(cx, LEX_SAVE_BYTES);
+    $var: ptr app <- arena_alloc(cx, LEX_SAVE_BYTES);
+    $var: ptr cur <- arena_alloc(cx, LEX_SAVE_BYTES);
+    mem_copy(hdr, rd(de, 24) as ptr, LEX_SAVE_BYTES);
+    mem_copy(app, rd(spec, 16) as ptr, LEX_SAVE_BYTES);
+    $var: ptr tmp <- arena_alloc(cx, 32);
+    lex_save(cx, cur);
+    # the header: "( $p : Type [= default] , ... )"
+    mod_select(cx, rd(de, 16)); lex_restore(cx, hdr);
+    $if (!expect_op(cx, op1(40), "(")) { lex_restore(cx, cur); mod_select(cx, home); $ret; }
+    lex_save(cx, hdr);
+    # does the application have an argument list?
+    mod_select(cx, rd(spec, 8)); lex_restore(cx, app);
+    $var: int64 has_args <- 0;
+    $if (tok_is_op(cx, op1(40))) { has_args <- 1; lex_next(cx); }
+    lex_save(cx, app);
+    $loop {
+        mod_select(cx, rd(de, 16)); lex_restore(cx, hdr);
+        $if (tok_is_op(cx, op1(41)) || rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (!parse_field_type_name(cx, tmp)) { $break; }
+        $var: int64 pty <- rd(tmp, 0);
+        $var: ptr pnp <- rd(tmp, 8) as ptr;
+        $var: int64 pnl <- rd(tmp, 16);
+        $var: ptr dflt <- 0 as ptr;
+        $if (tok_is_op(cx, op1(61))) {
+            lex_next(cx);
+            dflt <- arena_alloc(cx, LEX_SAVE_BYTES);
+            lex_save(cx, dflt);
+            $var: int64 dd <- 0;
+            $loop {
+                $if (rd(cx, L_KIND) == K_EOF) { $break; }
+                $if (dd == 0 && (tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41)))) { $break; }
+                $if (tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(123))) { dd <- dd + 1; }
+                $if (tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(125))) { dd <- dd - 1; }
+                lex_next(cx);
+            }
+        }
+        accept_op(cx, op1(44));
+        lex_save(cx, hdr);
+        # the value: the next argument, else the default
+        $var: int64 got <- 0;
+        $if (has_args == 1) {
+            mod_select(cx, rd(spec, 8)); lex_restore(cx, app);
+            $if (!tok_is_op(cx, op1(41)) && rd(cx, L_KIND) != K_EOF) {
+                parse_expr_want(cx, pty);
+                got <- 1;
+                $var: int64 ok <- 0;
+                $if (rd(cx, P_T) != T_ERR && coerce(cx, pty)) { ok <- 1; }
+                wr(cx, P_BSLOT, ok);
+                $if (ok == 1) { dec_declare(cx, pnp, pnl, pty); }
+                accept_op(cx, op1(44));
+                lex_save(cx, app);
+            }
+        }
+        $if (got == 0) {
+            $if (dflt as int64 == 0) { diag_emit(cx, E_ARG_COUNT, rd(cx, L_START), "the decorator needs this argument"); }
+            $else {
+                mod_select(cx, rd(de, 16)); lex_restore(cx, dflt);
+                parse_expr_want(cx, pty);
+                $if (rd(cx, P_T) != T_ERR && coerce(cx, pty)) { dec_declare(cx, pnp, pnl, pty); }
+            }
+        }
+    }
+    lex_restore(cx, cur);
+    mod_select(cx, home);
+}
+
+# declares a constant local holding the current result
+$fn: dec_declare(ptr cx, ptr np, int64 nl, int64 ty) -> void {
+    $var: int64 slot <- 0;
+    $if (ty_is_aggr(cx, ty)) {
+        $var: int64 nsl <- (ty_size_of(cx, ty) + 7) / 8;
+        $if (nsl < 1) { nsl <- 1; }
+        slot <- vir_new_region(cx, nsl);
+        $var: int64 dst <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, slot);
+        vir_emit(cx, VO_MEMCPY, 0, dst, mat(cx), ty_size_of(cx, ty));
+    } $else {
+        slot <- vir_new_slot(cx, ty_mach(cx, ty));
+        $var: int64 v <- mat(cx);
+        vir_emit(cx, VO_STLOC | (ty_mach(cx, ty) <&s 8), 0, v, 0, slot);
+    }
+    $var: int64 li <- loc_add(cx, np, nl, ty, 1, 0);
+    $if (li >= 0) { wr(loc_rec(cx, li), 24, slot); }
+}
+
+# entry of the decorator table (64 bytes): name, length, module, lexer state at the parameter list, lexer state at the $around block (0 when none),
+# 1 when the decorator also has blocks other than $around
+$fn: dec_scan(ptr cx, int64 register) -> void {
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx); accept_op(cx, op1(58));
     $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a decorator name"); sync_stmt(cx); $ret; }
+    $var: ptr dnp <- perm_copy(cx, tok_ptr(cx), tok_len(cx));
+    $var: int64 dnl <- tok_len(cx);
     lex_next(cx);
+    $var: ptr hdr <- perm_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, hdr);
     $if (!expect_op(cx, op1(40), "(")) { sync_stmt(cx); $ret; }
     $var: int64 d <- 1;
     $loop {
@@ -1430,15 +1540,138 @@ $fn: decl_decorator(ptr cx) -> void {
     skip_semis(cx);
     $if (!tok_is_op(cx, op1(123))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "{"); sync_stmt(cx); $ret; }
     $var: int64 blocks <- 0;
+    $var: int64 others <- 0;
     $var: int64 depth <- 0;
+    $var: ptr around <- 0 as ptr;
     $loop {
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $ret; }
-        $if (depth == 1 && rd(cx, L_KIND) == K_DOLLAR && (name_is(tok_ptr(cx), tok_len(cx), "$around") || name_is(tok_ptr(cx), tok_len(cx), "$before") || name_is(tok_ptr(cx), tok_len(cx), "$after") || name_is(tok_ptr(cx), tok_len(cx), "$on_error"))) { blocks <- blocks + 1; }
+        $if (depth == 1 && rd(cx, L_KIND) == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$around")) {
+            blocks <- blocks + 1;
+            lex_next(cx); accept_op(cx, op1(58));
+            $if (tok_is_op(cx, op1(123))) { around <- perm_alloc(cx, LEX_SAVE_BYTES); lex_save(cx, around); }
+            $continue;
+        }
+        $if (depth == 1 && rd(cx, L_KIND) == K_DOLLAR && (name_is(tok_ptr(cx), tok_len(cx), "$before") || name_is(tok_ptr(cx), tok_len(cx), "$after") || name_is(tok_ptr(cx), tok_len(cx), "$on_error"))) { blocks <- blocks + 1; others <- 1; }
         $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
         $if (tok_is_op(cx, op1(125))) { depth <- depth - 1; $if (depth == 0) { lex_next(cx); $break; } }
         lex_next(cx);
     }
-    $if (blocks == 0) { diag_emit(cx, E_EXPECTED, at, "a decorator needs an $around, $before, $after or $on_error block"); }
+    $if (blocks == 0) { diag_emit(cx, E_EXPECTED, at, "a decorator needs an $around, $before, $after or $on_error block"); $ret; }
+    $if (register == 1) {
+        $if (rd(cx, Y_DEC) == 0) { wr(cx, Y_DEC, perm_alloc(cx, DEC_CAP * 64) as int64); }
+        $var: int64 n <- rd(cx, Y_NDEC);
+        $if (n < DEC_CAP) {
+            $var: ptr e <- (rd(cx, Y_DEC) + n * 64) as ptr;
+            wr(e, 0, dnp as int64); wr(e, 8, dnl); wr(e, 16, rd(cx, P_MOD)); wr(e, 24, hdr as int64); wr(e, 32, around as int64); wr(e, 40, others);
+            wr(cx, Y_NDEC, n + 1);
+        }
+    }
+}
+
+$fn: dec_find(ptr cx, ptr name, int64 len) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < rd(cx, Y_NDEC)) {
+        $var: ptr e <- (rd(cx, Y_DEC) + i * 64) as ptr;
+        $if (rd(e, 8) == len && mem_eq(rd(e, 0) as ptr, name, len)) { $ret i; }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+
+# "$@ Name [ ( args ) ]" lines before a function: fills specs (per decorator 24 bytes: table index, application module, lexer state at the arguments)
+# and returns how many; the lexer ends on the declaration word
+$fn: dec_specs(ptr cx, ptr specs) -> int64 {
+    $var: int64 n <- 0;
+    $while (at_word(cx, "$@") || at_word(cx, "$async")) {
+        $if (at_word(cx, "$async")) { lex_next(cx); $continue; }
+        $var: int64 at <- rd(cx, L_START);
+        lex_next(cx);
+        $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a decorator name"); $ret 0 - 1; }
+        $var: int64 di <- dec_find(cx, tok_ptr(cx), tok_len(cx));
+        $if (di < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "decorator"); }
+        lex_next(cx);
+        $var: ptr app <- perm_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, app);
+        $if (tok_is_op(cx, op1(40))) { skip_group(cx); }
+        skip_semis(cx);
+        $if (n >= 8) { diag_emit(cx, E_UNSUPPORTED, at, "more than eight decorators"); $ret 0 - 1; }
+        wr(specs, n * 24, di); wr(specs, n * 24 + 8, rd(cx, P_MOD)); wr(specs, n * 24 + 16, app as int64);
+        n <- n + 1;
+    }
+    $ret n;
+}
+
+# the name of decorator level j of function `base` (level 0 is the original body, the last level takes the plain name)
+$fn: level_name(ptr cx, ptr base, int64 bl, int64 j, int64 m) -> ptr {
+    $var: ptr b <- perm_alloc(cx, bl + 24);
+    mem_copy(b, base, bl);
+    $var: int64 o <- bl;
+    store_u8(b + o, 36); store_u8(b + o + 1, 100); o <- o + 2;
+    $if (j >= 10) { store_u8(b + o, 48 + j / 10); o <- o + 1; }
+    store_u8(b + o, 48 + j % 10); o <- o + 1;
+    wr(cx, P_MANGLED_LEN, o);
+    $ret b;
+}
+
+# a decorated function: the original body becomes level 0 and every decorator adds a wrapper around the level below
+$fn: decorated_function(ptr cx, int64 prescan_mode) -> void {
+    $var: ptr specs <- arena_alloc(cx, 8 * 24);
+    $var: int64 home0 <- rd(cx, P_MOD);
+    $var: int64 m <- dec_specs(cx, specs);
+    $if (m <= 0) { sync_stmt(cx); $ret; }
+    $var: int64 is_mtd <- 0;
+    $if (at_word(cx, "$mtd") || at_word(cx, "$method")) { is_mtd <- 1; }
+    $if (!(at_decl(cx, "$fn") || at_word(cx, "$mtd") || at_word(cx, "$method"))) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "a decorator applies to a function or method"); sync_stmt(cx); $ret; }
+    lex_next(cx); accept_op(cx, op1(58));
+    $var: ptr sig <- perm_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sig);
+    $var: ptr base <- tok_ptr(cx);
+    $var: int64 bl <- tok_len(cx);
+    $if (rd(cx, L_KIND) == K_STR) { base <- perm_copy(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX)); bl <- rd(cx, L_SFX); }
+    wr(cx, P_MTD, is_mtd);
+    $var: int64 j <- 0;
+    $var: int64 prev <- 0 - 1;
+    $var: ptr after <- perm_alloc(cx, LEX_SAVE_BYTES);
+    $while (j <= m) {
+        lex_restore(cx, sig);
+        $var: ptr nm <- base;
+        $var: int64 nl <- bl;
+        $if (j < m) { nm <- level_name(cx, base, bl, j, m); nl <- rd(cx, P_MANGLED_LEN); }
+        wr(cx, P_NAMEOVR, nm as int64); wr(cx, P_NAMEOVRL, nl);
+        $var: int64 fi <- 0 - 1;
+        $if (prescan_mode == 1) {
+            fi <- parse_signature(cx, 1);
+            skip_semis(cx);
+            $if (j == 0 && tok_is_op(cx, op1(123))) { skip_body(cx); lex_save(cx, after); }
+        } $else $if (j == 0) {
+            $var: int64 cnt0 <- rd(cx, Y_FN_COUNT);
+            parse_function(cx);
+            lex_save(cx, after);
+            fi <- rd(cx, P_FN);
+        } $else {
+            fi <- compile_wrapper(cx, specs + (j - 1) * 24, prev);
+            mod_select(cx, home0);
+        }
+        wr(cx, P_NAMEOVR, 0);
+        prev <- fi;
+        j <- j + 1;
+    }
+    $if (prescan_mode == 1 && j > 0) { lex_restore(cx, after); }
+    $if (prescan_mode == 0) { lex_restore(cx, after); }
+    wr(cx, P_MTD, 0);
+}
+
+# the wrapper function of one decorator: the same signature as the function, the decorator's parameters as locals, its $around block as body
+$fn: compile_wrapper(ptr cx, ptr spec, int64 inner) -> int64 {
+    $var: int64 err0 <- rd(cx, C_ERRORS);
+    $var: int64 fi <- parse_signature(cx, 0);
+    $if (fi < 0 || inner < 0) { $ret fi; }
+    $var: ptr de <- (rd(cx, Y_DEC) + rd(spec, 0) * 64) as ptr;
+    $if (rd(spec, 0) < 0 || rd(de, 32) == 0) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "this decorator has no $around block"); $ret fi; }
+    wr(cx, P_PROCEED, inner + 1); wr(cx, P_WRAPDEC, spec as int64);
+    function_rest(cx, fi, err0, 2);
+    wr(cx, P_PROCEED, 0); wr(cx, P_WRAPDEC, 0);
+    $ret fi;
 }
 
 # "$stmac : ( $name <- "m"; $model <- "k" ) { $current_state : &$state_x ; $transition : ( $from <- &$state_a, $to <- &$state_b, $guard <- (expr) ) { ... } ... }"

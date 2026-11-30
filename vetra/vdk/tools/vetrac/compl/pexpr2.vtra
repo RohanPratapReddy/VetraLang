@@ -974,6 +974,33 @@ $fn: sfx_type(ptr cx, int64 sfx) -> int64 {
     $ret T_ERR;
 }
 
+# $proceed() inside a decorator's $around block: the function below, called with the wrapper's own parameters
+$fn: parse_proceed(ptr cx, int64 at) -> void {
+    lex_next(cx);
+    $if (!expect_op(cx, op1(40), "(") || !expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+    $var: int64 target <- rd(cx, P_PROCEED) - 1;
+    $if (target < 0) { p_fail(cx, E_BAD_OPERAND, "$proceed is only valid inside a decorator"); $ret; }
+    $var: ptr tfr <- fn_rec(cx, target);
+    $var: int64 np <- rd(tfr, 24);
+    $var: ptr regs <- arena_alloc(cx, 256);
+    $var: int64 k <- 0;
+    $while (k < np) {
+        $var: ptr lr <- loc_rec(cx, rd(cx, Y_LOC_BASE) + k);
+        $var: int64 lty <- rd(lr, 16);
+        $if (ty_is_aggr(cx, lty)) {
+            $var: int64 nsl <- (ty_size_of(cx, lty) + 7) / 8;
+            $if (nsl < 1) { nsl <- 1; }
+            p_set(cx, 2, lty, vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, rd(lr, 24)));
+            wr(regs, k * 8, agg_copy(cx));
+        } $else {
+            wr(regs, k * 8, vir_def(cx, VO_LDLOC | (ty_mach(cx, lty) <&s 8), ty_mach(cx, lty), 0, 0, rd(lr, 24)));
+        }
+        k <- k + 1;
+    }
+    wr(tfr, 184, 1);
+    emit_call(cx, target, regs, at);
+}
+
 # an expression whose first primary is told the type it is wanted as (array literals need it)
 $fn: parse_expr_want(ptr cx, int64 want) -> void {
     wr(cx, P_WANT, want);
@@ -1156,6 +1183,8 @@ $fn: parse_primary(ptr cx) -> void {
     $var: int64 want <- rd(cx, P_WANT);
     wr(cx, P_WANT, 0);
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$if")) { parse_if_expr(cx, want); $ret; }
+    $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$proceed")) { parse_proceed(cx, rd(cx, L_START)); $ret; }
+    $if (k == K_DOLLAR && !at_word(cx, "$cslf") && loc_find(cx, tok_ptr(cx), tok_len(cx)) >= 0) { k <- K_IDENT; }
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$lambda")) { parse_lambda(cx, want); $ret; }
     $if (k == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "void") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0) { lex_next(cx); p_set(cx, 0, T_VOID, 0); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(91)) { parse_array_lit(cx, want, rd(cx, L_START)); $ret; }
