@@ -33,6 +33,8 @@
 | `vetra dcvbf rewrap` | add or remove recovery recipients | yes (key material holder) | `ASYNC` |
 | `vetra dcvbf approve` | an approver contributes a share (dual control) | yes (approver) | `ASYNC` |
 
+Reference compiler (`compl`): `--emit-tree` adds the source tree sections (`RMAP`, `RTRV`, `RLIT`, `RAST`, `RIMP`, `RRES`) to `--emit-dcvbf`; `--tree-check FILE...` round trips files through the tree, the canonical printer, the layout script, the sections and the decoder (`--print` shows the canonical text). See [`26-compl-implementation-decisions.md`](26-compl-implementation-decisions.md) Section 5.
+
 Compiler front door equivalent: `vetrac emit-dcvbf` (same options as `emit`), analogous to `vetrac emit-vbf` ([`../vbf/19-tooling-and-cli-commands.md`](../vbf/19-tooling-and-cli-commands.md)). File extension for DCVBF modules: `.vbf` is valid (format identity is bit 12, not the extension); the conventional extension `.dcvbf` is **PENDING CONVENTION (R10-DCV-07)**.
 
 # 2. `vetra dcvbf emit`

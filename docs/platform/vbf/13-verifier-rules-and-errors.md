@@ -170,7 +170,7 @@ The rules are the tables of [`4-pools-types-and-symbol-tables.md`](4-pools-types
 
 | Rule | Defect |
 | :--- | :--- |
-| V6.01 | a `CNST` kind this library does not hold (`wideint`, kind above 5) |
+| V6.01 | a `CNST` kind this library does not hold (`wideint`, kind above 6) |
 | V6.02 | a constant whose type does not fit its kind: `int` not an integer of width at most 64 or value outside the signed range, `float` not a float type, `zero` not sized, `aggregate` not a struct or array |
 | V6.03 | `dataaddr` names a blob that does not exist |
 | V6.04 | `dataaddr` offset beyond the blob size |
@@ -180,6 +180,10 @@ The rules are the tables of [`4-pools-types-and-symbol-tables.md`](4-pools-types
 | V6.08 | `DATA` flags with reserved bits, or `align_log2` above 12 |
 | V6.09 | a `TEXT` blob that is not valid UTF-8 or holds a NUL byte |
 | V6.10 | duplicate blobs or duplicate constants (canonical level) |
+| V6.11 | a `bytes` constant whose type is not an array of `int` 8 elements, whose blob does not exist, or whose blob is longer than the array |
+| V6.12 | a blob relocation list that is empty or longer than `size / 8`, a slot outside the blob or overlapping the previous one, an unknown target, a data target outside its blob, a function target that is not a function row |
+| V6.13 | canonical level: a relocation slot whose eight bytes are not zero; a global initializer that is not constant `0, 1, ...` in global row order; a `cref` of a constant that is not a `dataaddr` |
+| V6.14 | a global with type `void`, `never` or `fn`; `MUTABLE` with `READONLY`; `ZEROINIT` with an initializer; a global with neither initializer, `MUTABLE` nor `ZEROINIT`; an alignment that is not a power of two; `gaddr` of an entity that is not a global |
 
 Rule `V9.03` (check 9 `opcode`): an immediate `s` of `.i`, `brcmp.*.i`, `store.i` or `ret.i` not representable in the operand type as signed. Rule `V9.04`: `ret` in a function whose result is `void`, `ret.void` in a function whose result is not `void`, `ret.i` in a function whose result is not an integer type of width at most 64 (the type of a `ret` operand is `V10.07`).
 

@@ -233,6 +233,8 @@ Attribute value types:
 | 9 | `tag_byte` | `u8`: the 8-bit **dtype tag** of the dtype table on a `0x8707` node, or the 8-bit **container tag** of the container table on a `0x8708` node |
 | 10 | `code16` | `u16` little-endian: a construct code used as a value |
 
+**Reference compiler (compl):** it writes the tree only on request (`--emit-tree`) and under the test schema `0x7F` (a lossless token tree with the node kinds and attribute tags of [`26-compl-implementation-decisions.md`](26-compl-implementation-decisions.md) Section 5), because schema 1 needs the construct registry codes.
+
 The 8-bit dtype tag is an attribute of type nodes only and never appears in plain VBF (whose `TYPS` lowers types). The format stores the **un-expanded, un-instantiated** source: macro invocations, generic definitions and `$comptime` blocks are nodes ([`3-inventory-of-recovered-information.md`](3-inventory-of-recovered-information.md) Section 2).
 
 Worked line (the construct tables' own example): `$var: int32 x <- 5;  # five` is, in preorder, the nodes below (the flat list shows kinds and attributes; child structure is fixed by the schema and is not part of the example):

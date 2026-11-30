@@ -157,6 +157,7 @@ The pool holds constants that are **not** cheap to repeat inline: aggregates and
 | 3 | `zero` | `type` `ULEB` | all-zero value of any type |
 | 4 | `aggregate` | `type` `ULEB`, `n` `ULEB`, `n` constant indices | struct, array, vector or union constant; each index refers to an **earlier** entry |
 | 5 | `wideint` | `type` `ULEB`, `nbytes` `ULEB`, bytes | integer wider than 64 bits, two's complement, little-endian, minimal length (no redundant sign bytes) |
+| 6 | `bytes` | `type` `ULEB`, `blob` `ULEB` | an array of `int` 8 whose leading bytes are the bytes of the data blob and whose remaining bytes are zero; the blob is at most as long as the array (the initial contents of a global that is larger than its initialized prefix) |
 
 | Rule | Check |
 | :--- | :--- |
@@ -164,6 +165,7 @@ The pool holds constants that are **not** cheap to repeat inline: aggregates and
 | the element count and element types match the aggregate type; a union constant has exactly one element | `consts` |
 | `float` byte length matches the type; no NaN canonicalization is applied (the payload bits are the value) | `consts` |
 | `dataaddr` offset is at most the blob size (one past the end is allowed) | `consts` |
+| a `bytes` constant has an array type of `int` 8 elements, an existing blob, and a blob not longer than the array | `consts` |
 | entries are pairwise distinct (canonical) | `consts` (canonical) |
 
 Floating-point NaN payloads are preserved bit for bit; a back end that cannot preserve a payload must refuse, not alter ([`14-lowering-to-backends.md`](14-lowering-to-backends.md) Section 6).
@@ -172,22 +174,25 @@ Floating-point NaN payloads are preserved bit for bit; a back end that cannot pr
 
 # 6. DATA: Data Blobs
 
-Unchanged by version 2. Payload: `count` then entries:
+Payload: `count` then entries (the `RELOC` flag and the relocation list are the only change of version 2 to this section):
 
 | Field | Encoding | Meaning |
 | :--- | :--- | :--- |
-| `flags` | `u8` | bit 0 `TEXT` (UTF-8 text; the lowering appends a NUL byte), bits 1 to 7 zero |
+| `flags` | `u8` | bit 0 `TEXT` (UTF-8 text; the lowering appends a NUL byte), bit 1 `RELOC` (a relocation list follows the bytes), bits 2 to 7 zero |
 | `align_log2` | `u8` | 0 to 12 |
 | `size` | `ULEB` | byte count |
 | `bytes` | `bytes(size)` | content |
+| `nreloc` | `ULEB` | only with `RELOC`: number of relocations, 1 to `size / 8` |
+| relocations | `nreloc` entries | each `gap` `ULEB` (distance from the end of the previous 8 byte slot, the first from byte 0), `target` `u8` (0 data address, 1 function address), then for target 0 `blob` `ULEB` and `offset` `ULEB`, for target 1 the function `uid` `ULEB` |
 
 | Rule | Check |
 | :--- | :--- |
 | a `TEXT` blob is valid UTF-8 and contains no NUL byte | `data` |
+| a relocation slot lies inside its blob and slots do not overlap; the target blob exists and its offset is at most its size; a function target is a function row (local or imported); in canonical form the eight bytes of every slot are zero in the file (the address is written when the module is laid out) | `data` |
 | blobs are pairwise distinct (canonical: duplicates are merged) | `data` (canonical) |
 | a blob is **opaque bytes**: a multi-byte value stored in a blob is read in the byte order of the target, so a writer that reads a blob with a multi-byte load must set the `META` endian (feature `SPEC`); a verifier cannot detect this misuse | **PENDING CONVENTION (R8-VBF-08)**: typed tables should be expressed as aggregate constants (Section 5); a typed-blob form is not defined |
 
-Mutable initialized data is a global (Section 9) whose initializer is a constant; a blob is always read-only. String literal contents are program data and stay in blobs.
+Mutable initialized data is a global (Section 9) whose initializer is a constant; a blob is always read-only. **Addresses inside data** (the tables of a class, tables of strings) are expressed with the `RELOC` flag of the blob: the slots are filled with the address of a function entity or of a place in a blob when the module is laid out, so such a table stays static, read-only data with no start-up code (decision of the owner, 2026-11-30, closing the question of Section 6). String literal contents are program data and stay in blobs.
 
 # 7. The uid, Entity Kinds and uid Assignment
 

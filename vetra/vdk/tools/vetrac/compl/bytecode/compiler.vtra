@@ -2282,6 +2282,7 @@ $const: int64 C_AT <- 2240;
 $const: int64 C_CHAINS <- 2248;
 $const: int64 C_NCHAIN <- 2256;
 $const: int64 C_AUTHH <- 2264;
+$const: int64 C_TREE <- 2272;
 $const: int64 FEAT_ATOMIC <- 512;
 
 # ---- writer ---------------------------------------------------------------------------------------
@@ -2314,9 +2315,9 @@ $fn: bw_sleb(ptr cx, int64 v) -> void {
 
 # a section the DCVBF emission adds (kind, payload, length): kept for vbf_finish
 $fn: vbf_extra(ptr cx, int64 kind, ptr data, int64 len) -> void {
-    $if (rd(cx, Y_XSEC) == 0) { wr(cx, Y_XSEC, perm_alloc(cx, 16 * 32) as int64); }
+    $if (rd(cx, Y_XSEC) == 0) { wr(cx, Y_XSEC, perm_alloc(cx, 32 * 32) as int64); }
     $var: int64 n <- rd(cx, Y_NXSEC);
-    $if (n >= 16) { $ret; }
+    $if (n >= 32) { $ret; }
     $var: ptr e <- (rd(cx, Y_XSEC) + n * 32) as ptr;
     wr(e, 0, kind); wr(e, 8, data as int64); wr(e, 16, len);
     wr(cx, Y_NXSEC, n + 1);
@@ -2852,6 +2853,8 @@ $fn: enty_imports(ptr p, int64 n) -> int64 {
     $var: int64 r <- 0;
     $while (r < cnt && pos < n) {
         $var: int64 b0 <- load_u8(p + pos); pos <- pos + 1;
+        # the import rows come first: the first local row ends the count
+        $if ((b0 & 15) < 8) { $break; }
         $while (pos < n && load_u8(p + pos) >= 128) { pos <- pos + 1; }
         pos <- pos + 1;
         $if ((b0 & 15) >= 8) { imp <- imp + 1; }

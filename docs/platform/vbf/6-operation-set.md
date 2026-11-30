@@ -163,7 +163,7 @@ Only the `wrap` mode of add, sub and mul has an immediate form; the `ovf` and `s
 | `51` | `bext` | `v v` | `T` | value | parallel bit extract (mask second operand) |
 | `52` | `bdep` | `v v` | `T` | value | parallel bit deposit |
 
-The producer chooses `.def` or `.trap` from the build profile (`$release` uses `.def`, `$dev` uses `.trap`, as the compilation engine's catalog states); the choice is thereby part of the module, not of the lowering. The `.trap` shifts have no immediate form.
+**Decision of the owner (2026-11-30): the `.def` forms are the rule in every profile.** The language defines a shift by a count of at least the width (0, or the sign fill for an arithmetic right shift), and the result of a shift never depends on the profile or the target (the processors differ: x86 reduces the count modulo the width, AArch64 uses the low bits of the count in another way), so a producer writes `.def` in `$dev` and in `$release` alike. A back end drops the range test when the count is a constant below the width or proven so. The `.trap` forms stay in the operation set for producers that ask for a trap explicitly (a source construct that wants `shift_range`); no profile selects them. The `.trap` shifts have no immediate form.
 
 # 6. Comparison and Select
 

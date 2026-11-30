@@ -1768,8 +1768,8 @@ $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
     }
     $var: ptr kk <- arena_alloc(cx, 32);
     $var: ptr rec <- arena_alloc(cx, 16);
-    $var: ptr nn <- arena_alloc(cx, 80);
-    $if (dcv_random(cx, kk, 32) == 0 || dcv_random(cx, rec, 16) == 0 || dcv_random(cx, nn, 80) == 0) { diag_emit(cx, E_ICE, 0, "the system entropy source failed"); $ret 1; }
+    $var: ptr nn <- arena_alloc(cx, 160);
+    $if (dcv_random(cx, kk, 32) == 0 || dcv_random(cx, rec, 16) == 0 || dcv_random(cx, nn, 160) == 0) { diag_emit(cx, E_ICE, 0, "the system entropy source failed"); $ret 1; }
     $var: ptr k1 <- arena_alloc(cx, 32);
     dcv_tier_key(cx, kk, rec, 1, k1);
     # the user files, in the order of their logical names
@@ -1789,12 +1789,43 @@ $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
         wr(idx, (b + 1) * 8, cur);
         a <- a + 1;
     }
+    # the optional source tree (--emit-tree): scanned per file; the units of each file are kept for the layout scripts
+    $var: int64 treem <- rd(cx, C_TREE);
+    $var: ptr tr <- 0 as ptr;
+    $var: ptr ufs <- arena_alloc(cx, nf * 8 + 8);
+    $var: ptr ufe <- arena_alloc(cx, nf * 8 + 8);
+    $var: ptr ufn <- arena_alloc(cx, nf * 8 + 8);
+    $if (treem == 1) {
+        $var: int64 tb <- 0;
+        $var: int64 tf0 <- 0;
+        $while (tf0 < nf) { tb <- tb + rd(mod_rec(cx, rd(idx, tf0 * 8)), 16); tf0 <- tf0 + 1; }
+        tr <- tr_new(cx, tb, nf);
+        tf0 <- 0;
+        $while (tf0 < nf) {
+            $var: ptr tm <- mod_rec(cx, rd(idx, tf0 * 8));
+            $var: int64 tsz <- rd(tm, 16);
+            $var: ptr tsrc <- rd(tm, 8) as ptr;
+            $var: int64 tq <- 0;
+            $while (tq < tsz) { $if (load_u8(tsrc + tq) == 0) { diag_emit(cx, E_ICE, 0, "a source file holds a NUL byte and cannot be recovered (ERR_DCV_SOURCE_INVALID)"); $ret 1; } tq <- tq + 1; }
+            tr_scan(cx, tr, tf0, tsrc, tsz);
+            tr_derive(cx, tr, tf0, tsrc);
+            $var: int64 un <- rd(tr, TF_UN);
+            wr(ufn, tf0 * 8, un);
+            $var: ptr cus <- arena_alloc(cx, un * 8 + 8);
+            $var: ptr cue <- arena_alloc(cx, un * 8 + 8);
+            mem_copy(cus, rd(tr, TF_US) as ptr, un * 8); mem_copy(cue, rd(tr, TF_UE) as ptr, un * 8);
+            wr(ufs, tf0 * 8, cus as int64); wr(ufe, tf0 * 8, cue as int64);
+            tf0 <- tf0 + 1;
+        }
+        tr_sort_items(cx, tr);
+        tr_index_items(cx, tr);
+    }
     # RNAM: the names of the local functions, keyed by uid; the uid space of the core is counted here (docs/platform/dcvbf/6 Section 1.1)
     $var: int64 nimp <- rd(cx, Y_NIMP);
     $var: int64 nfr <- rd(cx, Y_NFR);
-    $var: ptr rn <- bw_new(cx, nfr * 8 + 64);
-    $var: ptr s1 <- bw_new(cx, 1048576);
-    $var: ptr rows <- bw_new(cx, nfr * 8 + 64);
+    $var: ptr rn <- bw_new(cx, nfr * 8 + 1048576);
+    $var: ptr s1 <- bw_new(cx, 4194304);
+    $var: ptr rows <- bw_new(cx, nfr * 8 + 1048576);
     $var: int64 nrows <- 0;
     $var: int64 prevu <- 0 - 1;
     $var: int64 q <- 0;
@@ -1815,12 +1846,25 @@ $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
     $var: int64 uidc <- nimp + nfr + ntyp;
     q <- 0;
     $while (q < nfr) { uidc <- uidc + rd(rd(cx, Y_NVALS) as ptr, q * 8) + rd(rd(cx, Y_NBLKS) as ptr, q * 8); q <- q + 1; }
+    $if (treem == 1) {
+        # the residue entries are source-only names of role 7 (an item that is not in the core), after the core uids
+        $var: int64 rk <- 0;
+        $while (rk < rd(tr, TF_NRES)) {
+            $var: int64 ru <- uidc + rk;
+            $if (prevu < 0) { bwu(rows, (((ru as uint64) <&s 1) | 1)); } $else { bwu(rows, ((((ru - prevu - 1) as uint64) <&s 1) | 1)); }
+            bb_u8(rows, 7);
+            prevu <- ru;
+            bb_put(s1, trg(tr, TF_RESNM, rk) as ptr, trg(tr, TF_RESNL, rk) as uint64); bb_u8(s1, 0);
+            nrows <- nrows + 1;
+            rk <- rk + 1;
+        }
+    }
     bwu(rn, nrows as uint64); bwu(rn, uidc as uint64);
     bb_put(rn, bb_ptr(rows), bb_len(rows));
     # RSRC (file facts), the text of tier 1 (names, file names, tool lines) and the layout bytes of tier 2
-    $var: ptr rs <- bw_new(cx, 1048576);
+    $var: ptr rs <- bw_new(cx, 16777216);
     $var: ptr s2 <- bw_new(cx, 65536);
-    $var: ptr s6 <- bw_new(cx, 1048576);
+    $var: ptr s6 <- bw_new(cx, 16777216);
     $var: ptr empty <- arena_alloc(cx, 32);
     sha256(cx, empty, 0, empty);
     bwu(rs, nf as uint64);
@@ -1850,18 +1894,34 @@ $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
         $if (sz >= 3 && load_u8(src) == 0xEF && load_u8(src + 1) == 0xBB && load_u8(src + 2) == 0xBF) { flags <- flags | 1; }
         $if (sz > 0 && (load_u8(src + sz - 1) == 10 || load_u8(src + sz - 1) == 13)) { flags <- flags | 2; }
         bb_u8(rs, eol); bb_u8(rs, flags);
-        # the compiler keeps no syntax tree, so the canonical text is empty (tool line 1) and the layout script inserts the whole file
-        bb_put(rs, empty, 32);
-        bwu(rs, 1);
-        $if (sz > 0) { bwu(rs, 1); bwu(rs, (sz <&s 2) | 1); bb_put(s6, src, sz); bb_u8(s6, 0); } $else { bwu(rs, 0); }
+        $if (treem == 1) {
+            # the canonical text of the tree (tool line 1), and the script from it to the file
+            $var: ptr ct <- bw_tmp(cx, sz * 16 + 1048576);
+            wr(tr, TF_UN, rd(ufn, f * 8)); wr(tr, TF_US, rd(ufs, f * 8)); wr(tr, TF_UE, rd(ufe, f * 8));
+            tr_print(cx, tr, f, ct, 1);
+            $var: ptr hc <- arena_alloc(cx, 32);
+            sha256(cx, bb_ptr(ct), bb_len(ct), hc);
+            bb_put(rs, hc, 32);
+            bwu(rs, 1);
+            $var: ptr ops <- bw_tmp(cx, sz * 8 + 1048576);
+            $var: int64 nops <- tr_layout(cx, tr, src, sz as int64, ct, ops, s6);
+            bwu(rs, nops as uint64);
+            bb_put(rs, bb_ptr(ops), bb_len(ops));
+        } $else {
+            # without the tree the canonical text is empty (tool line 1) and the layout script inserts the whole file
+            bb_put(rs, empty, 32);
+            bwu(rs, 1);
+            $if (sz > 0) { bwu(rs, 1); bwu(rs, (sz <&s 2) | 1); bb_put(s6, src, sz); bb_u8(s6, 0); } $else { bwu(rs, 0); }
+        }
         f <- f + 1;
     }
     $var: ptr tx <- bw_new(cx, bb_len(s1) + bb_len(s2) + 64);
     bb_put(tx, bb_ptr(s1), bb_len(s1)); bb_put(tx, bb_ptr(s2), bb_len(s2));
     $var: ptr tool <- "compl-no-tree/1";
+    $if (treem == 1) { tool <- "compl-tree/1"; }
     bb_put(tx, tool, str_len(tool) + 1);
     $var: ptr t2 <- bw_new(cx, bb_len(s6) + 64);
-    bb_put(t2, bb_ptr(s6), bb_len(s6));
+    $if (treem == 1) { t2 <- tr_build_t2(cx, tr, s6); } $else { bb_put(t2, bb_ptr(s6), bb_len(s6)); }
     # compression: the text of tier 1 alone, the text of tier 2 primed with the plaintext of tier 1
     $var: ptr z1 <- dcv_vlz(cx, bb_ptr(tx), bb_len(tx), 0 as ptr, 0, 0);
     $var: ptr z2 <- dcv_vlz(cx, bb_ptr(t2), bb_len(t2), bb_ptr(tx), bb_len(tx), 2);
@@ -1875,6 +1935,40 @@ $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
     $var: uint64 s52 <- dcv_seal_one(cx, k1, rec, core, 52, nn + 16, bb_ptr(rn), l52, op); o52 <- load_i64(op) as ptr;
     $var: uint64 s58 <- dcv_seal_one(cx, k1, rec, core, 58, nn + 32, z1 + 8, l58, op); o58 <- load_i64(op) as ptr;
     $var: uint64 s59 <- dcv_seal_one(cx, kk, rec, core, 59, nn + 48, z2 + 8, l59, op); o59 <- load_i64(op) as ptr;
+    # the sections of the tree: RMAP (51, tier 1), RTRV (53), RLIT (54), RAST (55), RIMP (56), RRES (57) (tier 2)
+    $var: ptr tpay <- arena_alloc(cx, 64);
+    $var: ptr tsealed <- arena_alloc(cx, 64);
+    $var: ptr tsize <- arena_alloc(cx, 64);
+    $var: ptr thash <- arena_alloc(cx, 6 * 32);
+    $var: ptr tinc <- arena_alloc(cx, 64);
+    mem_zero(tinc, 64);
+    $var: int64 nent <- 4;
+    $if (treem == 1) {
+        wr(tpay, 0, tr_write_rmap(cx, tr, idx, nf) as int64); wr(tpay, 8, tr_write_rtrv(cx, tr) as int64); wr(tpay, 16, tr_write_rlit(cx, tr) as int64);
+        wr(tpay, 24, tr_write_rast(cx, tr) as int64); wr(tpay, 32, tr_write_rimp(cx, tr) as int64); wr(tpay, 40, tr_write_rres(cx, tr) as int64);
+        # a section with no content is omitted (docs/platform/dcvbf/6 Section 1)
+        $if (bb_len(rd(tpay, 0) as ptr) > 2) { wr(tinc, 0, 1); }
+        $if (rd(tr, TF_NCM) > 0) { wr(tinc, 8, 1); }
+        $if (rd(tr, TF_NLIT) > 0) { wr(tinc, 16, 1); }
+        wr(tinc, 24, 1);
+        $if (rd(tr, TF_NIMP) > 0) { wr(tinc, 32, 1); }
+        $if (rd(tr, TF_NRES) > 0) { wr(tinc, 40, 1); }
+        $var: int64 tn <- 0;
+        $while (tn < 6) { nent <- nent + rd(tinc, tn * 8); tn <- tn + 1; }
+        $var: int64 tj <- 0;
+        $while (tj < 6) {
+            $if (rd(tinc, tj * 8) == 0) { tj <- tj + 1; $continue; }
+            $var: ptr pl <- rd(tpay, tj * 8) as ptr;
+            $var: int64 tkind <- 51;
+            $if (tj > 0) { tkind <- 52 + tj; }
+            $var: ptr tkey <- kk;
+            $if (tj == 0) { tkey <- k1; }
+            wr(tsize, tj * 8, dcv_seal_one(cx, tkey, rec, core, tkind, nn + (4 + tj) * 16, bb_ptr(pl), bb_len(pl), op) as int64);
+            wr(tsealed, tj * 8, load_i64(op));
+            sha256(cx, bb_ptr(pl), bb_len(pl), thash + tj * 32);
+            tj <- tj + 1;
+        }
+    }
     # the manifest
     $var: ptr h50 <- arena_alloc(cx, 32); sha256(cx, bb_ptr(rs), bb_len(rs), h50);
     $var: ptr h52 <- arena_alloc(cx, 32); sha256(cx, bb_ptr(rn), bb_len(rn), h52);
@@ -1893,9 +1987,15 @@ $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
     $if (authp as int64 == 0) { authp <- zero32; }
     bb_put(mf, authp, 32);
     bb_put(mf, c1, 32); bb_put(mf, c2, 32);
-    bwu(mf, 4);
+    bwu(mf, nent as uint64);
     dcv_entry(mf, 50, 1, 0, l50, l50, nn, h50);
+    $if (rd(tinc, 0) == 1) { dcv_entry(mf, 51, 1, 0, bb_len(rd(tpay, 0) as ptr), bb_len(rd(tpay, 0) as ptr), nn + 64, thash); }
     dcv_entry(mf, 52, 1, 0, l52, l52, nn + 16, h52);
+    $var: int64 te <- 1;
+    $while (te < 6) {
+        $if (rd(tinc, te * 8) == 1) { dcv_entry(mf, 52 + te, 2, 0, bb_len(rd(tpay, te * 8) as ptr), bb_len(rd(tpay, te * 8) as ptr), nn + (4 + te) * 16, thash + te * 32); }
+        te <- te + 1;
+    }
     dcv_entry(mf, 58, 1, 2, l58, bb_len(tx), nn + 32, h58);
     dcv_entry(mf, 59, 2, 2, l59, bb_len(t2), nn + 48, h59);
     # the wraps: tier 1 and tier 2 keys to the recipient, optionally the tier 1 key to a second recipient; sorted by (key id, tier)
@@ -1925,7 +2025,10 @@ $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
     vbf_extra(cx, 48, bb_ptr(mf), bb_len(mf) as int64);
     vbf_extra(cx, 49, bb_ptr(wv), bb_len(wv) as int64);
     vbf_extra(cx, 50, o50, s50 as int64);
+    $if (rd(tinc, 0) == 1) { vbf_extra(cx, 51, rd(tsealed, 0) as ptr, rd(tsize, 0)); }
     vbf_extra(cx, 52, o52, s52 as int64);
+    $var: int64 tx2 <- 1;
+    $while (tx2 < 6) { $if (rd(tinc, tx2 * 8) == 1) { vbf_extra(cx, 52 + tx2, rd(tsealed, tx2 * 8) as ptr, rd(tsize, tx2 * 8)); } tx2 <- tx2 + 1; }
     vbf_extra(cx, 58, o58, s58 as int64);
     vbf_extra(cx, 59, o59, s59 as int64);
     $ret 0;
@@ -2226,6 +2329,11 @@ $fn: fl_instr(ptr fx, int64 i) -> int64 {
         $ret 1;
     }
     $else $if (op == VO_STRADDR) { h <- fl_e(fx, 0x14, 0, 0, 0, fl_str(fx, imm)); }
+    $else $if (op == VO_GADDR) {
+        # an address in the data image: the address of the global entity, plus the offset
+        h <- fl_e(fx, 0x15, 0, 0, 0, rd(rd(fx, 88) as ptr, 160));
+        $if (imm != 0) { $var: int64 gc <- fl_e(fx, 0x1C, 0, 0, 0, imm); h <- fl_e(fx, 0x8C, 0, h, gc, 0); }
+    }
     $else $if (op == VO_TRAP) {
         $var: int64 reason <- 7;
         $if (imm == TRAP_OVERFLOW) { reason <- 2; } $else $if (imm == TRAP_DIVZERO) { reason <- 1; } $else $if (imm == TRAP_NOMATCH) { reason <- 8; } $else $if (imm == 5) { reason <- 6; }
@@ -2298,7 +2406,7 @@ $fn: fl_tmpl(int64 o) -> ptr {
     $if (o == 0x10) { $ret "ts"; }
     $if (o == 0x13) { $ret "t"; }
     $if (o == 0x14) { $ret "C"; }
-    $if (o == 0x16) { $ret "X"; }
+    $if (o == 0x15 || o == 0x16) { $ret "X"; }
     $if (o >= 0x18 && o <= 0x1C) { $ret "s"; }
     $if ((o >= 0x20 && o <= 0x2E) || (o >= 0x30 && o <= 0x33) || o == 0x3C || o == 0x3D || (o >= 0x40 && o <= 0x42) || (o >= 0x44 && o <= 0x4B) || (o >= 0x58 && o <= 0x61) || o == 0x8C) { $ret "vv"; }
     $if (o == 0x62) { $ret "bvv"; }
@@ -2487,7 +2595,7 @@ $fn: fl_encode(ptr fx) -> ptr {
 # ---- canonical forms (docs/platform/vbf/9 Section 3.4): dead code, immediate forms, fused compare and branch, compact memory forms ------------------
 $fn: fl_isconst(ptr r) -> bool { $var: int64 o <- rd(r, 0); $ret o == 0x10 || (o >= 0x18 && o <= 0x1B); }
 $fn: fl_pure(int64 o) -> bool {
-    $ret o == 0x10 || o == 0x12 || o == 0x13 || o == 0x14 || o == 0x16 || (o >= 0x18 && o <= 0x1C) || o == 0x20 || o == 0x25 || o == 0x2A || o == 0x2F || (o >= 0x40 && o <= 0x46)
+    $ret o == 0x10 || o == 0x12 || o == 0x13 || o == 0x14 || o == 0x15 || o == 0x16 || (o >= 0x18 && o <= 0x1C) || o == 0x20 || o == 0x25 || o == 0x2A || o == 0x2F || (o >= 0x40 && o <= 0x46)
         || o == 0x4A || o == 0x4B || (o >= 0x58 && o <= 0x62) || (o >= 0x68 && o <= 0x6F) || o == 0x70 || o == 0x71 || (o >= 0x78 && o <= 0x7A) || o == 0x7F || o == 0x80 || o == 0x81
         || o == 0x82 || o == 0x83 || o == 0x8C || o == 0x90 || o == 0xBF || (o >= 0xC3 && o <= 0xCB);
 }
@@ -2816,7 +2924,12 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     z <- 0;
     $while (z <= total) { $if (rd(fi2uid, z * 8) >= 0) { wr(fi2uid, z * 8, rd(fi2uid, z * 8) + nimp); } z <- z + 1; }
     # the entity rows: kind, provisional type, capability class
-    $var: int64 nrow <- nfr + nimp;
+    # the data image of the module (global variables) is one GLOBAL entity after the functions; its initial bytes are the first data blob, a constant of kind `bytes`
+    $var: int64 hasg <- 0;
+    $var: int64 ninit <- 0;
+    $if (rd(cx, Y_GSIZE) > 0) { hasg <- 1; }
+    $if (rd(cx, Y_GINIT) > 0) { ninit <- 1; }
+    $var: int64 nrow <- nfr + nimp + hasg;
     $var: ptr rowk <- arena_alloc(cx, nrow * 8 + 8);
     $var: ptr rowt <- arena_alloc(cx, nrow * 8 + 8);
     $var: ptr rowc <- arena_alloc(cx, nrow * 8 + 8);
@@ -2845,16 +2958,31 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
         ri <- ri + 1;
         k <- k + 1;
     }
+    $if (hasg == 1) {
+        $var: int64 u8t <- vc_int(cx, tab, 8);
+        wr(rowt, ri * 8, vc_intern(cx, tab, 6, u8t, rd(cx, Y_GSIZE), 0, tab));
+        wr(rowk, ri * 8, 17);
+        wr(mx, 160, nimp + nfr);
+        ri <- ri + 1;
+    }
     wr(mx, 88, arena_alloc(cx, 8388608 * 8) as int64); wr(mx, 96, 0);
     wr(mx, 104, arena_alloc(cx, VC_MAX * 8) as int64);
-    wr(mx, 112, arena_alloc(cx, 65536 * 8) as int64); wr(mx, 120, arena_alloc(cx, 65536 * 8) as int64); wr(mx, 128, 0);
+    wr(mx, 112, arena_alloc(cx, 65536 * 8) as int64); wr(mx, 120, arena_alloc(cx, 65536 * 8) as int64); wr(mx, 128, ninit);
     $var: int64 q0 <- 0;
     $while (q0 < 65536) { wr(rd(mx, 112) as ptr, q0 * 8, 0 - 1); q0 <- q0 + 1; }
     $var: ptr flow <- bw_new(cx, 268435456);
     wr(cx, Y_NVALS, perm_alloc(cx, nfr * 8 + 8) as int64); wr(cx, Y_NBLKS, perm_alloc(cx, nfr * 8 + 8) as int64);
     $var: int64 ok <- 1;
-    # data that holds addresses (vtables, tables of strings) has no constant kind in the core yet: such a module keeps its function section
-    $if (rd(cx, Y_NRELOC) > 0) { ok <- 0; }
+    # data that holds addresses (vtables, tables of strings): the relocations of blob 0 name data addresses and function uids; a function without a body in the module cannot be named
+    $var: int64 rq <- 0;
+    $while (rq < rd(cx, Y_NRELOC)) {
+        $var: int64 rtg0 <- rd(rd(cx, Y_RELOC) as ptr, rq * 16 + 8);
+        $if (rtg0 >= 8589934592) {
+            $var: int64 rfi0 <- rtg0 - 8589934592;
+            $if (rfi0 >= total || rd(fi2uid, rfi0 * 8) < 0) { ok <- 0; }
+        }
+        rq <- rq + 1;
+    }
     $var: int64 pass <- 0;
     $while (pass < 2) {
         wr(mx, 56, pass);
@@ -2906,9 +3034,17 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     bwu(rows, nrow as uint64);
     ri <- 0;
     $while (ri < nrow) {
-        bb_u8(rows, rd(rowk, ri * 8) as uint64);
-        bwu(rows, rd(rd(mx, 104) as ptr, rd(rowt, ri * 8) * 8) as uint64);
-        $if (rd(rowk, ri * 8) == 10) { bb_u8(rows, rd(rowc, ri * 8) as uint64); }
+        $if (rd(rowk, ri * 8) == 17) {
+            # a mutable global with an alignment of 16 and either an initial constant (constant 0) or zero contents
+            bb_u8(rows, 49);
+            bwu(rows, rd(rd(mx, 104) as ptr, rd(rowt, ri * 8) * 8) as uint64);
+            $if (ninit == 1) { bwu(rows, 97); bwu(rows, 16); bwu(rows, 0); }
+            $else { bwu(rows, 49); bwu(rows, 16); }
+        } $else {
+            bb_u8(rows, rd(rowk, ri * 8) as uint64);
+            bwu(rows, rd(rd(mx, 104) as ptr, rd(rowt, ri * 8) * 8) as uint64);
+            $if (rd(rowk, ri * 8) == 10) { bb_u8(rows, rd(rowc, ri * 8) as uint64); }
+        }
         ri <- ri + 1;
     }
     $var: int64 nt <- rd(mx, 136);
@@ -2973,13 +3109,58 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
         vbf_extra(cx, 10, bb_ptr(flow), bb_len(flow) as int64);
         wr(cx, Y_CORE, 1);
         $if (rd(mx, 128) > 0) {
+            # constants: the initial bytes of the global image first (kind `bytes`), then the data addresses in order of first use; blobs follow the same order
+            $var: int64 npool <- 0;
+            $if (rd(mx, 128) > ninit) { npool <- 1; }
             $var: ptr cn <- bw_new(cx, rd(mx, 128) * 12 + 16);
             bwu(cn, rd(mx, 128) as uint64);
-            i <- 0;
-            $while (i < rd(mx, 128)) { bb_u8(cn, 2); bwu(cn, 0); bwu(cn, rd(rd(mx, 120) as ptr, i * 8) as uint64); i <- i + 1; }
-            $var: ptr dt <- bw_new(cx, rd(cx, Y_STR_LEN) + 16);
-            bwu(dt, 1); bb_u8(dt, 0); bb_u8(dt, 0); bwu(dt, rd(cx, Y_STR_LEN) as uint64);
-            bb_put(dt, rd(cx, Y_STR_BASE) as ptr, rd(cx, Y_STR_LEN) as uint64);
+            $if (ninit == 1) { bb_u8(cn, 6); bwu(cn, rd(rd(mx, 104) as ptr, rd(rowt, (nfr + nimp) * 8) * 8) as uint64); bwu(cn, 0); }
+            i <- ninit;
+            $while (i < rd(mx, 128)) { bb_u8(cn, 2); bwu(cn, ninit as uint64); bwu(cn, rd(rd(mx, 120) as ptr, i * 8) as uint64); i <- i + 1; }
+            $var: ptr dt <- bw_new(cx, rd(cx, Y_STR_LEN) + rd(cx, Y_GINIT) + 64);
+            bwu(dt, (ninit + npool) as uint64);
+            $if (ninit == 1) {
+                bb_u8(dt, 0); bb_u8(dt, 0); bwu(dt, rd(cx, Y_GINIT) as uint64);
+                bb_put(dt, rd(cx, Y_GDATA) as ptr, rd(cx, Y_GINIT) as uint64);
+            }
+            $if (npool == 1) {
+            $var: int64 nrl <- rd(cx, Y_NRELOC);
+            $var: int64 dflag <- 0;
+            $if (nrl > 0) { dflag <- 2; }
+            bb_u8(dt, dflag as uint64); bb_u8(dt, 0); bwu(dt, rd(cx, Y_STR_LEN) as uint64);
+            $var: ptr pool <- arena_alloc(cx, rd(cx, Y_STR_LEN) + 8);
+            mem_copy(pool, rd(cx, Y_STR_BASE) as ptr, rd(cx, Y_STR_LEN));
+            $if (nrl > 0) {
+                # the slots, sorted by position, hold zero in the file
+                $var: ptr srt <- arena_alloc(cx, nrl * 16 + 16);
+                $var: int64 si <- 0;
+                $while (si < nrl) {
+                    $var: int64 ka <- rd(rd(cx, Y_RELOC) as ptr, si * 16);
+                    $var: int64 kb <- rd(rd(cx, Y_RELOC) as ptr, si * 16 + 8);
+                    $var: int64 sj <- si;
+                    $while (sj > 0 && rd(srt, (sj - 1) * 16) > ka) { wr(srt, sj * 16, rd(srt, (sj - 1) * 16)); wr(srt, sj * 16 + 8, rd(srt, (sj - 1) * 16 + 8)); sj <- sj - 1; }
+                    wr(srt, sj * 16, ka); wr(srt, sj * 16 + 8, kb);
+                    si <- si + 1;
+                }
+                $var: ptr rt2 <- bw_new(cx, nrl * 24 + 16);
+                bwu(rt2, nrl as uint64);
+                $var: int64 pend <- 0;
+                si <- 0;
+                $while (si < nrl) {
+                    $var: int64 sat <- rd(srt, si * 16);
+                    $var: int64 stg <- rd(srt, si * 16 + 8);
+                    $if (sat < pend || sat + 8 > rd(cx, Y_STR_LEN)) { fatal(cx, "data relocations overlap or leave the data", 41); }
+                    bwu(rt2, (sat - pend) as uint64);
+                    $if (stg >= 8589934592) { bb_u8(rt2, 1); bwu(rt2, rd(fi2uid, (stg - 8589934592) * 8) as uint64); }
+                    $else { bb_u8(rt2, 0); bwu(rt2, ninit as uint64); bwu(rt2, stg as uint64); }
+                    mem_zero(pool + sat, 8);
+                    pend <- sat + 8;
+                    si <- si + 1;
+                }
+                bb_put(dt, pool, rd(cx, Y_STR_LEN) as uint64);
+                bb_put(dt, bb_ptr(rt2), bb_len(rt2));
+            } $else { bb_put(dt, pool, rd(cx, Y_STR_LEN) as uint64); }
+            }
             vbf_extra(cx, 4, bb_ptr(cn), bb_len(cn) as int64);
             vbf_extra(cx, 5, bb_ptr(dt), bb_len(dt) as int64);
         }
@@ -3093,18 +3274,22 @@ $fn: cv_types(ptr cx, ptr vx, ptr p, int64 n) -> int64 {
     }
     $ret 0;
 }
+# DATA: blobs; flag bit 0 TEXT, bit 1 RELOC (after the bytes: n, then n entries: `gap` ULEB (distance from the end of the previous 8 byte slot), `target` byte
+# 0 = data address (blob ULEB, offset ULEB) or 1 = function address (uid ULEB)); each entry stores an 8 byte address at its slot (the slot bytes are zero)
+# vx: 192 per blob a pointer to its relocation records (32 bytes each: slot, target kind, a, b), 200 per blob their count
 $fn: cv_data(ptr cx, ptr vx, ptr p, int64 n) -> int64 {
     wr(cx, B_RPOS, p as int64); wr(cx, B_REND, (p + n) as int64); wr(cx, B_RERR, 0);
     $var: int64 cnt <- br_count(cx, 3, 65536);
     $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
     wr(vx, 72, cnt); wr(vx, 80, arena_alloc(cx, cnt * 8 + 8) as int64); wr(vx, 184, arena_alloc(cx, cnt * 8 + 8) as int64);
+    wr(vx, 192, arena_alloc(cx, cnt * 8 + 8) as int64); wr(vx, 200, arena_alloc(cx, cnt * 8 + 8) as int64);
     $var: int64 i <- 0;
     $while (i < cnt) {
         $var: int64 fl <- br_byte(cx);
         $var: int64 al <- br_byte(cx);
         $var: int64 sz <- br_uleb(cx, 5) as int64;
         $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
-        $if ((fl & 254) != 0 || al > 12) { $ret cv_bad(cx, "bad data blob header"); }
+        $if ((fl & 252) != 0 || al > 12) { $ret cv_bad(cx, "bad data blob header"); }
         $if (sz > br_left(cx)) { $ret cv_bad(cx, "data blob larger than the section"); }
         $if ((fl & 1) != 0) {
             $var: int64 q <- 0;
@@ -3113,28 +3298,99 @@ $fn: cv_data(ptr cx, ptr vx, ptr p, int64 n) -> int64 {
         wr(rd(vx, 184) as ptr, i * 8, rd(cx, B_RPOS));
         wr(cx, B_RPOS, rd(cx, B_RPOS) + sz);
         wr(rd(vx, 80) as ptr, i * 8, sz);
+        wr(rd(vx, 192) as ptr, i * 8, 0); wr(rd(vx, 200) as ptr, i * 8, 0);
+        $if ((fl & 2) != 0) {
+            $var: int64 nr <- br_uleb(cx, 5) as int64;
+            $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+            $if (nr == 0 || nr > sz / 8) { $ret cv_bad(cx, "a relocation list that is empty or longer than its blob"); }
+            $var: ptr rl <- arena_alloc(cx, nr * 32 + 8);
+            $var: int64 pend <- 0;
+            $var: int64 q2 <- 0;
+            $while (q2 < nr) {
+                $var: int64 gap <- br_uleb(cx, 5) as int64;
+                $var: int64 tk <- br_byte(cx);
+                $var: int64 ta <- br_uleb(cx, 5) as int64;
+                $var: int64 tb <- 0;
+                $if (tk == 0) { tb <- br_uleb(cx, 5) as int64; }
+                $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+                $if (tk > 1) { $ret cv_bad(cx, "unknown relocation target"); }
+                $var: int64 slot <- pend + gap;
+                $if (slot + 8 > sz) { $ret cv_bad(cx, "relocation slot beyond its blob"); }
+                wr(rl, q2 * 32, slot); wr(rl, q2 * 32 + 8, tk); wr(rl, q2 * 32 + 16, ta); wr(rl, q2 * 32 + 24, tb);
+                pend <- slot + 8;
+                q2 <- q2 + 1;
+            }
+            wr(rd(vx, 192) as ptr, i * 8, rl as int64); wr(rd(vx, 200) as ptr, i * 8, nr);
+            $if (rd(vx, 88) == 1) {
+                $var: int64 z <- 0;
+                $var: ptr bp <- rd(rd(vx, 184) as ptr, i * 8) as ptr;
+                $while (z < nr) {
+                    $var: int64 zs <- rd(rl, z * 32);
+                    $var: int64 zi <- 0;
+                    $while (zi < 8) { $if (load_u8(bp + zs + zi) != 0) { $ret cv_bad(cx, "canonical form: a relocation slot is not zero"); } zi <- zi + 1; }
+                    z <- z + 1;
+                }
+            }
+        }
         i <- i + 1;
     }
     $if (br_left(cx) != 0) { $ret cv_bad(cx, "trailing bytes in the data section"); }
     $ret 0;
 }
+# relocation targets are checked once the rows are known: a data address names an existing blob and offset, a function address names a function row
+$fn: cv_reloc_targets(ptr cx, ptr vx) -> int64 {
+    $var: int64 b <- 0;
+    $while (b < rd(vx, 72)) {
+        $var: ptr rl <- rd(rd(vx, 192) as ptr, b * 8) as ptr;
+        $var: int64 q <- 0;
+        $while (q < rd(rd(vx, 200) as ptr, b * 8)) {
+            $var: int64 tk <- rd(rl, q * 32 + 8);
+            $var: int64 ta <- rd(rl, q * 32 + 16);
+            $var: int64 tb <- rd(rl, q * 32 + 24);
+            $if (tk == 0) {
+                $if (ta >= rd(vx, 72)) { $ret cv_bad(cx, "relocation names a blob that does not exist"); }
+                $if (tb > rd(rd(vx, 80) as ptr, ta * 8)) { $ret cv_bad(cx, "relocation offset beyond its blob"); }
+            } $else {
+                $if (ta >= rd(vx, 16)) { $ret cv_bad(cx, "relocation names an entity that does not exist"); }
+                $var: int64 rk <- rd(rd(vx, 24) as ptr, ta * 8);
+                $if (rk != 0 && rk != 8) { $ret cv_bad(cx, "relocation names an entity that is not a function"); }
+            }
+            q <- q + 1;
+        }
+        b <- b + 1;
+    }
+    $ret 0;
+}
+# CNST: kind 2 data address (blob, offset); kind 6 bytes (type, blob): an array of 8 bit integers whose leading bytes are those of the blob, the rest zero
+# vx: 208 per constant its kind, 216 per constant its type (kind 6)
 $fn: cv_cnst(ptr cx, ptr vx, ptr p, int64 n) -> int64 {
     wr(cx, B_RPOS, p as int64); wr(cx, B_REND, (p + n) as int64); wr(cx, B_RERR, 0);
     $var: int64 cnt <- br_count(cx, 2, 1048576);
     $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
     wr(vx, 48, cnt); wr(vx, 56, arena_alloc(cx, cnt * 8 + 8) as int64); wr(vx, 64, arena_alloc(cx, cnt * 8 + 8) as int64);
+    wr(vx, 208, arena_alloc(cx, cnt * 8 + 8) as int64); wr(vx, 216, arena_alloc(cx, cnt * 8 + 8) as int64);
     $var: int64 i <- 0;
     $while (i < cnt) {
         $var: int64 k <- br_byte(cx);
-        $if (k != 2) { $ret cv_bad(cx, "only data address constants are accepted by this reader"); }
+        $if (k != 2 && k != 6) { $ret cv_bad(cx, "only data address and byte constants are accepted by this reader"); }
+        $var: int64 ty <- 0;
+        $if (k == 6) { ty <- br_uleb(cx, 5) as int64; }
         $var: int64 b <- br_uleb(cx, 5) as int64;
-        $var: int64 o <- br_uleb(cx, 5) as int64;
+        $var: int64 o <- 0;
+        $if (k == 2) { o <- br_uleb(cx, 5) as int64; }
         $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
         $if (b >= rd(vx, 72)) { $ret cv_bad(cx, "constant names a blob that does not exist"); }
-        $if (o > rd(rd(vx, 80) as ptr, b * 8)) { $ret cv_bad(cx, "constant offset beyond its blob"); }
+        $if (k == 2 && o > rd(rd(vx, 80) as ptr, b * 8)) { $ret cv_bad(cx, "constant offset beyond its blob"); }
+        $if (k == 6) {
+            $if (ty >= rd(vx, 0)) { $ret cv_bad(cx, "constant type out of range"); }
+            $var: ptr tr <- (rd(vx, 8) + ty * VC_REC) as ptr;
+            $if (rd(tr, 0) != 6 || rd((rd(vx, 8) + rd(tr, 8) * VC_REC) as ptr, 0) != 1 || rd((rd(vx, 8) + rd(tr, 8) * VC_REC) as ptr, 8) != 8) { $ret cv_bad(cx, "a byte constant needs an array of 8 bit integers"); }
+            $if (rd(rd(vx, 80) as ptr, b * 8) > rd(tr, 16)) { $ret cv_bad(cx, "a byte constant is longer than its type"); }
+        }
         $var: int64 j <- 0;
-        $while (j < i) { $if (rd(rd(vx, 56) as ptr, j * 8) == b && rd(rd(vx, 64) as ptr, j * 8) == o) { $ret cv_bad(cx, "two equal constants"); } j <- j + 1; }
+        $while (j < i) { $if (rd(rd(vx, 208) as ptr, j * 8) == k && rd(rd(vx, 56) as ptr, j * 8) == b && rd(rd(vx, 64) as ptr, j * 8) == o && rd(rd(vx, 216) as ptr, j * 8) == ty) { $ret cv_bad(cx, "two equal constants"); } j <- j + 1; }
         wr(rd(vx, 56) as ptr, i * 8, b); wr(rd(vx, 64) as ptr, i * 8, o);
+        wr(rd(vx, 208) as ptr, i * 8, k); wr(rd(vx, 216) as ptr, i * 8, ty);
         i <- i + 1;
     }
     $if (br_left(cx) != 0) { $ret cv_bad(cx, "trailing bytes in the constant pool"); }
@@ -3188,18 +3444,37 @@ $fn: cv_entities(ptr cx, ptr vx, ptr impi, int64 ilen, ptr enty, int64 elen) -> 
         $if ((b0 & 192) != 0 || (kind > 2 && kind < 8) || kind > 10) { $ret cv_bad(cx, "bad entity row"); }
         $if (ty >= rd(vx, 0)) { $ret cv_bad(cx, "entity type out of range"); }
         $if (kind == 10) { $var: int64 cap <- br_byte(cx); $if (cap < 1 || cap > 3) { $ret cv_bad(cx, "undefined capability class"); } }
-        $if ((b0 & 32) != 0) { br_uleb(cx, 5); }
+        $var: int64 ext <- 0;
+        $if ((b0 & 32) != 0) { ext <- br_uleb(cx, 5) as int64; $if (ext == 0) { $ret cv_bad(cx, "EXT set with a zero ext word"); } }
+        $if (kind == 1) {
+            $var: int64 gtag <- rd((rd(vx, 8) + ty * VC_REC) as ptr, 0);
+            $if (gtag == 9 || gtag == 10 || gtag == 11) { $ret cv_bad(cx, "a global of type void, never or function"); }
+            $if ((ext & 128) != 0 || (ext & 9) == 9 || ((ext & 16) != 0 && (ext & 64) != 0)) { $ret cv_bad(cx, "bad global flags"); }
+            $if ((ext & 32) != 0) { $var: int64 al <- br_uleb(cx, 5) as int64; $if (al != 0 && (al & (al - 1)) != 0) { $ret cv_bad(cx, "global alignment is not a power of two"); } }
+            $if ((ext & 64) != 0) {
+                $var: int64 ic <- br_uleb(cx, 5) as int64;
+                $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+                $if (rd(vx, 48) == 0 || ic >= rd(vx, 48)) { $ret cv_bad(cx, "global initializer is not a constant of the pool"); }
+                $if (rd(rd(vx, 208) as ptr, ic * 8) != 6 || rd(rd(vx, 216) as ptr, ic * 8) != ty) { $ret cv_bad(cx, "global initializer has another type"); }
+                $if (rd(vx, 88) == 1 && ic != rd(vx, 224)) { $ret cv_bad(cx, "canonical form: global initializers are the first constants"); }
+                wr(vx, 224, ic + 1);
+                wr(vx, 232, rd(vx, 232) + 1);
+            } $else $if ((ext & 16) == 0 && (ext & 1) == 0) { $ret cv_bad(cx, "a global without initializer must be mutable or zero initialized"); }
+        } $else $if (ext != 0 && kind == 2) { $ret cv_bad(cx, "ext on a variant set"); }
         $if (kind == 0 || kind == 8 || kind == 10) { $if (rd((rd(vx, 8) + ty * VC_REC) as ptr, 0) != 11) { $ret cv_bad(cx, "a function entity needs a function type"); } }
         $if (kind >= 8) {
             imp <- imp + 1;
             $if (i != imp - 1) { $ret cv_bad(cx, "import rows must come first"); }
         }
+        $if (kind == 0 && rd(vx, 240) != 0) { $ret cv_bad(cx, "function rows must precede the global rows in this reader"); }
+        $if (kind == 1) { wr(vx, 240, rd(vx, 240) + 1); }
         wr(rd(vx, 24) as ptr, i * 8, kind); wr(rd(vx, 32) as ptr, i * 8, ty);
         i <- i + 1;
     }
     $if (br_left(cx) != 0) { $ret cv_bad(cx, "trailing bytes in the entity table"); }
     $if (imp != used) { $ret cv_bad(cx, "import rows differ from the used entities of IMPI"); }
     wr(vx, 40, imp);
+    wr(vx, 120, rd(vx, 232));
     $ret 0;
 }
 
@@ -3416,9 +3691,15 @@ $fn: cv_instr(ptr bs) -> int64 {
         $else $if (op == 0x13) { rk <- cv_tkey(vx, t); $if (cv_is(rk, CK_VOID)) { $ret cv_bad(cx, "zero of void"); } }
         $else $if (op == 0x14) {
             rk <- cv_key(CK_PTR, 0);
+            $if (rd(rd(vx, 208) as ptr, cidx * 8) != 2) { $ret cv_bad(cx, "cref names a constant that is not a data address"); }
             $var: int64 nx <- rd(vx, 120);
             $if (cidx > nx) { $if (canon == 1) { $ret cv_bad(cx, "canonical form: constants are numbered in order of first use"); } }
             $if (cidx == nx) { wr(vx, 120, nx + 1); }
+        }
+        $else $if (op == 0x15) {
+            rk <- cv_key(CK_PTR, 0);
+            $var: int64 gk <- rd(rd(vx, 24) as ptr, uidx * 8);
+            $if (gk != 1 && gk != 9) { $ret cv_bad(cx, "gaddr names an entity that is not a global"); }
         }
         $else $if (op == 0x16) { rk <- cv_key(CK_PTR, 0); }
         $else $if (op >= 0x18 && op <= 0x1B) {
@@ -3718,6 +3999,7 @@ $fn: core_verify(ptr cx, ptr file, int64 len, int64 canon) -> int64 {
     $if (data as int64 != 0) { $if (cv_data(cx, vx, data, data_len) < 0) { $ret 1; } }
     $if (cnst as int64 != 0) { $if (cv_cnst(cx, vx, cnst, cnst_len) < 0) { $ret 1; } }
     $if (cv_entities(cx, vx, impi, impi_len, enty, enty_len) < 0) { $ret 1; }
+    $if (cv_reloc_targets(cx, vx) < 0) { $ret 1; }
     # META: the entry names a local function
     wr(cx, B_RPOS, meta as int64); wr(cx, B_REND, (meta + meta_len) as int64); wr(cx, B_RERR, 0);
     br_uleb(cx, 5); br_uleb(cx, 5); br_uleb(cx, 5); br_byte(cx); br_uleb(cx, 5); br_uleb(cx, 5);
@@ -3976,6 +4258,7 @@ $fn: lw_instr(ptr ls, int64 op, ptr pf) -> int64 {
         res <- lw_const(cx, rmt, 0);
     }
     $else $if (op == 0x14) { res <- vir_def(cx, VO_STRADDR | (T_PTR <&s 8), T_PTR, 0, 0, rd(rd(vx, 64) as ptr, rd(pf, 56) * 8)); rmt <- T_PTR; }
+    $else $if (op == 0x15) { res <- vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, 0); rmt <- T_PTR; }
     $else $if (op == 0x16) {
         $var: int64 fi <- rd(rd(ls, 96) as ptr, rd(pf, 64) * 8);
         res <- vir_def(cx, VO_FNADDR | (T_PTR <&s 8), T_PTR, 0, 0, fi); rmt <- T_PTR;
@@ -4408,6 +4691,10 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
     $var: ptr vx <- rd(cx, Y_VX) as ptr;
     $var: int64 nrows <- rd(vx, 16);
     $var: int64 nimp <- rd(vx, 40);
+    # the global rows follow the function rows (checked by the reader): this back end has one data image, so one global
+    $var: int64 nglob <- rd(vx, 240);
+    $if (nglob > 1) { fatal(cx, "this back end holds one global data image", 41); }
+    nrows <- nrows - nglob;
     $var: ptr nat <- arena_alloc(cx, nrows * 8 + 8);
     $var: int64 r <- 0;
     $var: int64 nloc <- 0;
@@ -4453,8 +4740,44 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
         f <- f + 1; r <- r + 1;
     }
     wr(cx, Y_STR_BASE, 0); wr(cx, Y_STR_LEN, 0);
-    $if (rd(vx, 72) > 0) { wr(cx, Y_STR_BASE, rd(rd(vx, 184) as ptr, 0)); wr(cx, Y_STR_LEN, rd(rd(vx, 80) as ptr, 0)); }
     wr(cx, Y_GSIZE, 0); wr(cx, Y_GINIT, 0); wr(cx, Y_NRELOC, 0);
+    # the pool is the blob of the data address constants (one blob only); the data image is the global row, its initial bytes the blob of its initializer
+    $var: int64 pblob <- 0 - 1;
+    $var: int64 kq <- 0;
+    $while (kq < rd(vx, 48)) {
+        $if (rd(rd(vx, 208) as ptr, kq * 8) == 2) {
+            $if (pblob >= 0 && pblob != rd(rd(vx, 56) as ptr, kq * 8)) { fatal(cx, "data addresses into more than one blob", 38); }
+            pblob <- rd(rd(vx, 56) as ptr, kq * 8);
+        }
+        kq <- kq + 1;
+    }
+    $if (pblob >= 0) { wr(cx, Y_STR_BASE, rd(rd(vx, 184) as ptr, pblob * 8)); wr(cx, Y_STR_LEN, rd(rd(vx, 80) as ptr, pblob * 8)); }
+    $if (pblob >= 0) {
+        # the addresses stored in the pool: a data address is a pool offset, a function address the index of the function
+        $var: ptr rel0 <- rd(rd(vx, 192) as ptr, pblob * 8) as ptr;
+        $var: int64 rq <- 0;
+        $while (rq < rd(rd(vx, 200) as ptr, pblob * 8)) {
+            $var: int64 rtk <- rd(rel0, rq * 32 + 8);
+            $var: int64 rta <- rd(rel0, rq * 32 + 16);
+            $var: int64 rtb <- rd(rel0, rq * 32 + 24);
+            $if (rtk == 0) {
+                $if (rta != pblob) { fatal(cx, "relocation to a blob other than the pool", 40); }
+                reloc_add(cx, rd(rel0, rq * 32), rtb);
+            } $else { reloc_add(cx, rd(rel0, rq * 32), 8589934592 + (rta - nimp)); }
+            rq <- rq + 1;
+        }
+    }
+    $if (nglob == 1) {
+        $var: int64 grow <- nrows;
+        $var: ptr gty <- (rd(vx, 8) + rd(rd(vx, 32) as ptr, grow * 8) * VC_REC) as ptr;
+        $if (rd(gty, 0) != 6) { fatal(cx, "the data image must be an array of bytes", 39); }
+        wr(cx, Y_GSIZE, rd(gty, 16));
+        $if (rd(vx, 232) == 1) {
+            $var: int64 gic <- rd(vx, 224) - 1;
+            wr(cx, Y_GINIT, rd(rd(vx, 80) as ptr, rd(rd(vx, 56) as ptr, gic * 8) * 8));
+            wr(cx, Y_GDATA, rd(rd(vx, 184) as ptr, rd(rd(vx, 56) as ptr, gic * 8) * 8));
+        }
+    }
     wr(cx, B_ENTRY, rd(vx, 144) - nimp);
     x86_begin(cx);
     wr(cx, B_RPOS, rd(vx, 128)); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
@@ -5154,28 +5477,82 @@ $fn: dcv_recover_cli(ptr cx, int64 argc, ptr argv) -> int64 {
         $var: ptr t2 <- rd(o59, 0) as ptr;
         $var: int64 t2l <- rd(o59 + 8, 0);
         $var: ptr outd <- vc_opt(argc, argv, "--out");
-        # per file: size, sha256, eol, flags, canon sha256, fmt, ops; the script inserts the whole file (the compiler keeps no tree)
+        # the file table: per file the size, the hash, the hash of the canonical text and the layout script
         wr(cx, B_RPOS, rd(o50, 0)); wr(cx, B_REND, rd(o50, 0) + rd(o50 + 8, 0)); wr(cx, B_RERR, 0);
         br_uleb(cx, 5);
-        $var: int64 tp <- 0;
+        $var: ptr fsz <- arena_alloc(cx, nfiles * 8 + 8);
+        $var: ptr fsha <- arena_alloc(cx, nfiles * 8 + 8);
+        $var: ptr fnops <- arena_alloc(cx, nfiles * 8 + 8);
+        $var: ptr fops <- arena_alloc(cx, nfiles * 8 + 8);
+        $var: int64 n6 <- 0;
         $var: int64 fi <- 0;
         $while (fi < nfiles) {
-            $var: int64 sz <- br_uleb(cx, 5) as int64;
-            $var: ptr shp <- rd(cx, B_RPOS) as ptr;
-            wr(cx, B_RPOS, rd(cx, B_RPOS) + 34 + 32);
+            wr(fsz, fi * 8, br_uleb(cx, 5) as int64);
+            wr(fsha, fi * 8, rd(cx, B_RPOS));
+            wr(cx, B_RPOS, rd(cx, B_RPOS) + 66);
             br_uleb(cx, 5);
             $var: int64 nops <- br_uleb(cx, 5) as int64;
-            $var: int64 op <- 0;
-            $if (nops > 1 || rd(cx, B_RERR) != 0) { $ret dcv_fail(cx, "this tool recovers files whose layout script inserts the whole file"); }
-            $if (nops == 1) { op <- br_uleb(cx, 5) as int64; $if (op != (sz <&s 2) + 1) { $ret dcv_fail(cx, "unsupported layout script"); } }
-            $if (sz > 0 && nops == 0) { $ret dcv_fail(cx, "a file without a layout script"); }
-            $var: ptr content <- t2 + tp;
-            $if (sz > 0) {
-                $if (tp + sz + 1 > t2l) { $ret dcv_fail(cx, "RTX2 is shorter than its layout scripts"); }
-                tp <- tp + sz + 1;
+            $if (rd(cx, B_RERR) != 0 || nops > br_left(cx)) { $ret dcv_fail(cx, "bad file table"); }
+            wr(fnops, fi * 8, nops);
+            $var: ptr oa <- arena_alloc(cx, nops * 8 + 8);
+            $var: int64 oi <- 0;
+            $while (oi < nops) {
+                $var: int64 ov <- br_uleb(cx, 5) as int64;
+                wr(oa, oi * 8, ov);
+                $if ((ov & 3) == 1) { n6 <- n6 + 1; }
+                oi <- oi + 1;
             }
+            wr(fops, fi * 8, oa as int64);
+            fi <- fi + 1;
+        }
+        $if (rd(cx, B_RERR) != 0 || br_left(cx) != 0) { $ret dcv_fail(cx, "bad file table"); }
+        # the tree, when the module carries one
+        $var: ptr tr <- 0 as ptr;
+        $var: ptr cur <- arena_alloc(cx, 16);
+        wr(cur, 0, t2 as int64); wr(cur, 8, (t2 + t2l) as int64);
+        $if (dcv_has(st, 55) == 1) {
+            $var: ptr dp <- arena_alloc(cx, 256);
+            mem_zero(dp, 256);
+            $var: ptr o55 <- arena_alloc(cx, 16);
+            $var: ptr o54 <- arena_alloc(cx, 16);
+            $var: ptr o53 <- arena_alloc(cx, 16);
+            $var: ptr o56 <- arena_alloc(cx, 16);
+            $if (dcv_plain(cx, st, 55, k2, 0 as ptr, 0, o55) != 0) { $ret 1; }
+            wr(dp, 0, rd(o55, 0)); wr(dp, 8, rd(o55 + 8, 0));
+            $if (dcv_has(st, 54) == 1) {
+                $if (dcv_plain(cx, st, 54, k2, 0 as ptr, 0, o54) != 0) { $ret 1; }
+                wr(dp, 16, rd(o54, 0)); wr(dp, 24, rd(o54 + 8, 0));
+            }
+            $if (dcv_has(st, 53) == 1) {
+                $if (dcv_plain(cx, st, 53, k2, 0 as ptr, 0, o53) != 0) { $ret 1; }
+                wr(dp, 32, rd(o53, 0)); wr(dp, 40, rd(o53 + 8, 0));
+            }
+            $if (dcv_has(st, 56) == 1) {
+                $if (dcv_plain(cx, st, 56, k2, 0 as ptr, 0, o56) != 0) { $ret 1; }
+                wr(dp, 48, rd(o56, 0)); wr(dp, 56, rd(o56 + 8, 0));
+            }
+            wr(dp, 64, t2 as int64); wr(dp, 72, t2l); wr(dp, 80, n6);
+            $if (tr_decode(cx, dp) != 0) { $ret 1; }
+            tr <- rd(dp, 88) as ptr;
+            $if (rd(tr, TF_NF) != nfiles) { $ret tr_bad(cx, "RAST and RSRC disagree on the number of files"); }
+            wr(cur, 0, rd(dp, 96));
+            out_str(1, "tree: "); out_dec(cx, 1, rd(tr, TF_NN)); out_str(1, " nodes, "); out_dec(cx, 1, rd(tr, TF_NCM)); out_str(1, " comment items, ");
+            out_dec(cx, 1, rd(tr, TF_NLIT)); out_str(1, " literals\n");
+        }
+        fi <- 0;
+        $while (fi < nfiles) {
+            $var: int64 sz <- rd(fsz, fi * 8);
+            $var: ptr shp <- rd(fsha, fi * 8) as ptr;
+            $var: ptr ct <- bw_tmp(cx, (sz * 16 + 1048576) as uint64);
+            $if (tr as int64 != 0) { tr_print(cx, tr, fi, ct, 0); }
+            $var: ptr hc <- arena_alloc(cx, 32);
+            sha256(cx, bb_ptr(ct), bb_len(ct), hc);
+            $if (!mem_eq(hc, shp + 34, 32)) { $ret dcv_fail(cx, "the canonical text does not match its hash (ERR_DCV_FIDELITY_UNMET)"); }
+            $var: ptr content <- arena_alloc(cx, sz + 64);
+            $var: int64 got2 <- tr_apply(cx, bb_ptr(ct), bb_len(ct) as int64, rd(fops, fi * 8) as ptr, rd(fnops, fi * 8), cur, content);
+            $if (got2 != sz) { $ret dcv_fail(cx, "the layout script does not give the recorded size (ERR_DCV_FIDELITY_UNMET)"); }
             $var: ptr hh <- arena_alloc(cx, 32);
-            sha256(cx, content, sz, hh);
+            sha256(cx, content, sz as uint64, hh);
             $if (!mem_eq(hh, shp, 32)) { $ret dcv_fail(cx, "a recovered file does not match its hash (ERR_DCV_FIDELITY_UNMET)"); }
             $if (outd as int64 != 0) {
                 $var: ptr op2 <- dcv_out_path(cx, outd, rd(fnames, fi * 8) as ptr);
@@ -5184,9 +5561,14 @@ $fn: dcv_recover_cli(ptr cx, int64 argc, ptr argv) -> int64 {
             }
             fi <- fi + 1;
         }
-        $if (tp != t2l) { $ret dcv_fail(cx, "trailing bytes in RTX2"); }
+        $if (tr as int64 == 0 && rd(cur, 0) != rd(cur, 8)) { $ret dcv_fail(cx, "trailing bytes in RTX2"); }
         out_str(1, "recovered: byte identical\n");
     }
+    $ret 0;
+}
+$fn: dcv_has(ptr st, int64 kind) -> int64 {
+    $var: int64 e <- 0;
+    $while (e < rd(st, 136)) { $if (rd((rd(st, 144) + e * EN_SIZE) as ptr, 0) == kind) { $ret 1; } e <- e + 1; }
     $ret 0;
 }
 
@@ -5264,4 +5646,1354 @@ $fn: dcv_inspect_cli(ptr cx, int64 argc, ptr argv) -> int64 {
     out_str(1, "\nwraps: "); out_dec(cx, 1, nw); out_str(1, "\n");
     $if (rd(st, 104) == 1 && nw == 0) { out_str(2, "compl: warning: recovery policy 1 with no wrap record (W_DCV_NO_WRAP)\n"); }
     $ret 0;
+}
+
+# ============================================================================================================================================
+# THE OPTIONAL SOURCE TREE (docs/platform/dcvbf/6 Sections 3 and 5 to 9): the sections RMAP, RTRV, RLIT, RAST, RIMP and RRES, produced only with
+# --emit-tree. The tree is a lossless token tree under the test schema 0x7F (docs/platform/dcvbf/26): a file root, statements, blocks, groups
+# and tokens; the printer `compl-tree/1` turns it into the canonical text and the layout script (RSRC) carries every difference to the original.
+# ============================================================================================================================================
+$const: int64 TR_ROOT <- 34304;
+$const: int64 TR_BLOCK <- 34306;
+$const: int64 TR_STMT <- 34308;
+$const: int64 TR_PAREN <- 32513;
+$const: int64 TR_BRACK <- 32514;
+$const: int64 TR_WORD <- 32528;
+$const: int64 TR_NUM <- 32529;
+$const: int64 TR_STR <- 32530;
+$const: int64 TR_CHR <- 32531;
+$const: int64 TR_OP <- 32532;
+$const: int64 TR_COMMA <- 32533;
+$const: int64 TR_OTHER <- 32534;
+# tree record fields
+$const: int64 TF_NN <- 0;
+$const: int64 TF_KIND <- 8;
+$const: int64 TF_NCH <- 16;
+$const: int64 TF_ATXT <- 24;
+$const: int64 TF_ALIT <- 32;
+$const: int64 TF_FLG <- 40;
+$const: int64 TF_NS <- 48;
+$const: int64 TF_NE <- 56;
+$const: int64 TF_NLIT <- 64;
+$const: int64 TF_LK <- 72;
+$const: int64 TF_LS <- 80;
+$const: int64 TF_LL <- 88;
+$const: int64 TF_NTX <- 96;
+$const: int64 TF_TP <- 104;
+$const: int64 TF_TL <- 112;
+$const: int64 TF_NCM <- 120;
+$const: int64 TF_CN <- 128;
+$const: int64 TF_CP <- 136;
+$const: int64 TF_CC <- 144;
+$const: int64 TF_CS <- 152;
+$const: int64 TF_CL <- 160;
+$const: int64 TF_NF <- 168;
+$const: int64 TF_ROOT <- 176;
+$const: int64 TF_CAP <- 184;
+$const: int64 TF_CCAP <- 192;
+$const: int64 TF_LCAP <- 200;
+$const: int64 TF_LHT <- 208;
+$const: int64 TF_LHN <- 216;
+$const: int64 TF_UN <- 224;
+$const: int64 TF_US <- 232;
+$const: int64 TF_UE <- 240;
+$const: int64 TF_UCAP <- 248;
+$const: int64 TF_TCAP <- 256;
+$const: int64 TF_CFIRST <- 264;
+$const: int64 TF_CNUM <- 272;
+$const: int64 TF_CUN <- 280;
+$const: int64 TF_CUS <- 288;
+$const: int64 TF_CUE <- 296;
+$const: int64 TF_NIMP <- 304;
+$const: int64 TF_IMF <- 312;
+$const: int64 TF_IMN <- 320;
+$const: int64 TF_N8 <- 328;
+$const: int64 TF_S8P <- 336;
+$const: int64 TF_S8L <- 344;
+$const: int64 TF_IMPREF <- 352;
+$const: int64 TF_NRES <- 360;
+$const: int64 TF_RESN <- 368;
+$const: int64 TF_RESK <- 376;
+$const: int64 TF_RESR <- 384;
+$const: int64 TF_RESNM <- 392;
+$const: int64 TF_RESNL <- 400;
+$const: int64 TF_SIZE <- 448;
+# comment item kinds (RTRV pk bits 3 to 5) and positions (bits 0 to 2)
+$const: int64 CM_LINE <- 0;
+$const: int64 CM_BLOCK <- 1;
+$const: int64 CM_BLANK <- 3;
+$const: int64 CM_SHEBANG <- 4;
+
+$fn: tr_fail(ptr cx, ptr msg) -> void { fatal(cx, msg, str_len(msg)); }
+$fn: trg(ptr tr, int64 f, int64 i) -> int64 { $ret rd(rd(tr, f) as ptr, i * 8); }
+$fn: trs(ptr tr, int64 f, int64 i, int64 v) -> void { wr(rd(tr, f) as ptr, i * 8, v); }
+$fn: bw_tmp(ptr cx, uint64 cap) -> ptr { $var: ptr b <- arena_alloc(cx, 16); store_i64(b, arena_alloc(cx, cap as int64) as int64); store_i64(b + 8, 0); $ret b; }
+
+# a tree with room for sources of `total` bytes in `nf` files (the arrays are reserved, not touched, so memory is used as far as the tree grows)
+$fn: tr_new(ptr cx, int64 total, int64 nf) -> ptr {
+    $var: ptr tr <- arena_alloc(cx, TF_SIZE + 64);
+    mem_zero(tr, TF_SIZE + 64);
+    $var: int64 cap <- total * 2 + nf * 2 + 64;
+    wr(tr, TF_CAP, cap); wr(tr, TF_TCAP, cap);
+    wr(tr, TF_KIND, arena_alloc(cx, cap * 8) as int64); wr(tr, TF_NCH, arena_alloc(cx, cap * 8) as int64);
+    wr(tr, TF_ATXT, arena_alloc(cx, cap * 8) as int64); wr(tr, TF_ALIT, arena_alloc(cx, cap * 8) as int64);
+    wr(tr, TF_FLG, arena_alloc(cx, cap * 8) as int64); wr(tr, TF_NS, arena_alloc(cx, cap * 8) as int64); wr(tr, TF_NE, arena_alloc(cx, cap * 8) as int64);
+    wr(tr, TF_TP, arena_alloc(cx, cap * 8) as int64); wr(tr, TF_TL, arena_alloc(cx, cap * 8) as int64);
+    $var: int64 lc <- total + 64;
+    wr(tr, TF_LCAP, lc);
+    wr(tr, TF_LK, arena_alloc(cx, lc * 8) as int64); wr(tr, TF_LS, arena_alloc(cx, lc * 8) as int64); wr(tr, TF_LL, arena_alloc(cx, lc * 8) as int64);
+    $var: int64 hn <- 1024;
+    $while (hn < lc * 2) { hn <- hn * 2; }
+    wr(tr, TF_LHN, hn);
+    wr(tr, TF_LHT, arena_alloc(cx, hn * 8) as int64);
+    $var: int64 z <- 0;
+    $while (z < hn) { trs(tr, TF_LHT, z, 0 - 1); z <- z + 1; }
+    wr(tr, TF_CCAP, lc);
+    wr(tr, TF_CN, arena_alloc(cx, lc * 8) as int64); wr(tr, TF_CP, arena_alloc(cx, lc * 8) as int64); wr(tr, TF_CC, arena_alloc(cx, lc * 8) as int64);
+    wr(tr, TF_CS, arena_alloc(cx, lc * 8) as int64); wr(tr, TF_CL, arena_alloc(cx, lc * 8) as int64);
+    wr(tr, TF_UCAP, lc);
+    wr(tr, TF_US, arena_alloc(cx, lc * 8) as int64); wr(tr, TF_UE, arena_alloc(cx, lc * 8) as int64);
+    wr(tr, TF_ROOT, arena_alloc(cx, nf * 8 + 8) as int64);
+    wr(tr, TF_NF, nf);
+    wr(tr, TF_IMPREF, arena_alloc(cx, cap * 8) as int64);
+    wr(tr, TF_IMF, arena_alloc(cx, 16384 * 8) as int64); wr(tr, TF_IMN, arena_alloc(cx, 16384 * 8) as int64);
+    wr(tr, TF_S8P, arena_alloc(cx, 262144 * 8) as int64); wr(tr, TF_S8L, arena_alloc(cx, 262144 * 8) as int64);
+    wr(tr, TF_RESN, arena_alloc(cx, 65536 * 8) as int64); wr(tr, TF_RESK, arena_alloc(cx, 65536 * 8) as int64); wr(tr, TF_RESR, arena_alloc(cx, 65536 * 8) as int64);
+    wr(tr, TF_RESNM, arena_alloc(cx, 65536 * 8) as int64); wr(tr, TF_RESNL, arena_alloc(cx, 65536 * 8) as int64);
+    $ret tr;
+}
+
+# the id of the literal (kind, spelling): the entries are unique and numbered in order of first use
+$fn: tr_lit_id(ptr cx, ptr tr, int64 kind, ptr p, int64 n) -> int64 {
+    $var: int64 h <- (0 - 3750763034362895579) + kind;
+    $var: int64 i <- 0;
+    $while (i < n) { h <- (h ^ load_u8(p + i)) * 1099511628211; i <- i + 1; }
+    $var: int64 mask <- rd(tr, TF_LHN) - 1;
+    $var: int64 at <- h & mask;
+    $loop {
+        $var: int64 e <- trg(tr, TF_LHT, at);
+        $if (e < 0) { $break; }
+        $if (trg(tr, TF_LK, e) == kind && trg(tr, TF_LL, e) == n && mem_eq(trg(tr, TF_LS, e) as ptr, p, n)) { $ret e; }
+        at <- (at + 1) & mask;
+    }
+    $var: int64 id <- rd(tr, TF_NLIT);
+    $if (id >= rd(tr, TF_LCAP)) { tr_fail(cx, "too many literals for the source tree"); }
+    trs(tr, TF_LK, id, kind); trs(tr, TF_LS, id, p as int64); trs(tr, TF_LL, id, n);
+    trs(tr, TF_LHT, at, id);
+    wr(tr, TF_NLIT, id + 1);
+    $ret id;
+}
+$fn: tr_text_add(ptr cx, ptr tr, ptr p, int64 n) -> int64 {
+    $var: int64 id <- rd(tr, TF_NTX);
+    $if (id >= rd(tr, TF_TCAP)) { tr_fail(cx, "too many texts for the source tree"); }
+    trs(tr, TF_TP, id, p as int64); trs(tr, TF_TL, id, n);
+    wr(tr, TF_NTX, id + 1);
+    $ret id;
+}
+
+# ---- the scanner: scanner state words ----
+# 0 tree, 1 cx, 2 source, 3 size, 4 position, 5 node stack, 6 stack count, 7 parenthesis depth, 8 previous unit node, 9 its trailing position, 10 end of the previous
+# non-comment unit, 11 newline since the previous unit, 12 last unit continues the statement, 13 pending comments, 14 pending start, 15 end, 16 kind, 17 blank lines
+# before, 18 file index, 19 end of the previous item (unit or comment), 20 items seen in the file, 21 root node
+$const: int64 SC_SIZE <- 256;
+$fn: scg(ptr sc, int64 i) -> int64 { $ret rd(sc, i * 8); }
+$fn: scs(ptr sc, int64 i, int64 v) -> void { wr(sc, i * 8, v); }
+$fn: tr_blank(ptr sc, int64 a, int64 b) -> int64 {
+    $var: ptr src <- scg(sc, 2) as ptr;
+    $var: int64 g <- 0;
+    $var: int64 i <- a;
+    $while (i < b) { $if (load_u8(src + i) == 10) { g <- g + 1; } i <- i + 1; }
+    $if (scg(sc, 20) == 0) { $ret g; }
+    $if (g > 0) { $ret g - 1; }
+    $ret 0;
+}
+$fn: tr_item(ptr sc, int64 node, int64 pos, int64 kind, int64 cnt, int64 s, int64 e) -> void {
+    $var: ptr tr <- scg(sc, 0) as ptr;
+    $var: int64 n <- rd(tr, TF_NCM);
+    $if (n >= rd(tr, TF_CCAP)) { tr_fail(scg(sc, 1) as ptr, "too many comments for the source tree"); }
+    trs(tr, TF_CN, n, node); trs(tr, TF_CP, n, pos | (kind <&s 3)); trs(tr, TF_CC, n, cnt);
+    trs(tr, TF_CS, n, scg(sc, 2) + s); trs(tr, TF_CL, n, e - s);
+    wr(tr, TF_NCM, n + 1);
+}
+$fn: tr_unit_rec(ptr sc, int64 s, int64 e) -> void {
+    $var: ptr tr <- scg(sc, 0) as ptr;
+    $var: int64 n <- rd(tr, TF_UN);
+    $if (n >= rd(tr, TF_UCAP)) { tr_fail(scg(sc, 1) as ptr, "too many units for the source tree"); }
+    trs(tr, TF_US, n, s); trs(tr, TF_UE, n, e);
+    wr(tr, TF_UN, n + 1);
+    scs(sc, 19, e); scs(sc, 20, 1);
+}
+$fn: tr_new_node(ptr sc, int64 kind, int64 s, int64 e) -> int64 {
+    $var: ptr tr <- scg(sc, 0) as ptr;
+    $var: int64 n <- rd(tr, TF_NN);
+    $if (n >= rd(tr, TF_CAP)) { tr_fail(scg(sc, 1) as ptr, "too many nodes for the source tree"); }
+    $var: int64 top <- scg(sc, 6);
+    $if (top > 0) { $var: int64 par <- rd(scg(sc, 5) as ptr, (top - 1) * 8); trs(tr, TF_NCH, par, trg(tr, TF_NCH, par) + 1); }
+    trs(tr, TF_KIND, n, kind); trs(tr, TF_NCH, n, 0); trs(tr, TF_IMPREF, n, 0 - 1); trs(tr, TF_ATXT, n, 0 - 1); trs(tr, TF_ALIT, n, 0 - 1); trs(tr, TF_FLG, n, 0);
+    trs(tr, TF_NS, n, s); trs(tr, TF_NE, n, e);
+    wr(tr, TF_NN, n + 1);
+    $ret n;
+}
+$fn: tr_push(ptr sc, int64 node) -> void {
+    $var: int64 top <- scg(sc, 6);
+    $if (top >= 65000) { tr_fail(scg(sc, 1) as ptr, "source nesting too deep for the tree"); }
+    wr(scg(sc, 5) as ptr, top * 8, node); scs(sc, 6, top + 1);
+}
+$fn: tr_top_kind(ptr sc) -> int64 { $ret trg(scg(sc, 0) as ptr, TF_KIND, rd(scg(sc, 5) as ptr, (scg(sc, 6) - 1) * 8)); }
+$fn: tr_end_stmt(ptr sc) -> void {
+    $var: ptr tr <- scg(sc, 0) as ptr;
+    $var: int64 top <- scg(sc, 6) - 1;
+    $var: int64 st <- rd(scg(sc, 5) as ptr, top * 8);
+    trs(tr, TF_NE, st, scg(sc, 10));
+    scs(sc, 6, top);
+}
+# a statement is opened by the first unit at the level of a file or block
+$fn: tr_need_stmt(ptr sc, int64 s) -> int64 {
+    $var: int64 k <- tr_top_kind(sc);
+    $if (k == TR_ROOT || k == TR_BLOCK) {
+        $var: int64 st <- tr_new_node(sc, TR_STMT, s, s);
+        tr_push(sc, st);
+        $ret st;
+    }
+    $ret 0 - 1;
+}
+# comments before a unit: with blank lines on a statement, plain on other nodes
+$fn: tr_attach_leading(ptr sc, int64 target, int64 ustart, int64 is_stmt) -> void {
+    $var: int64 npd <- scg(sc, 13);
+    $var: ptr ps <- scg(sc, 14) as ptr;
+    $var: int64 i <- 0;
+    $while (i < npd) {
+        $if (is_stmt == 1 && rd(scg(sc, 17) as ptr, i * 8) > 0) { tr_item(sc, target, 0, CM_BLANK, rd(scg(sc, 17) as ptr, i * 8), 0, 0); }
+        tr_item(sc, target, 0, rd(scg(sc, 16) as ptr, i * 8), 0, rd(ps, i * 8), rd(scg(sc, 15) as ptr, i * 8));
+        i <- i + 1;
+    }
+    $if (is_stmt == 1) {
+        $var: int64 b <- tr_blank(sc, scg(sc, 19), ustart);
+        $if (b > 0) { tr_item(sc, target, 0, CM_BLANK, b, 0, 0); }
+    }
+    scs(sc, 13, 0);
+}
+$fn: tr_attach_dangling(ptr sc, int64 target, int64 pos) -> void {
+    $var: int64 npd <- scg(sc, 13);
+    $var: int64 i <- 0;
+    $while (i < npd) { tr_item(sc, target, pos, rd(scg(sc, 16) as ptr, i * 8), 0, rd(scg(sc, 14) as ptr, i * 8), rd(scg(sc, 15) as ptr, i * 8)); i <- i + 1; }
+    scs(sc, 13, 0);
+}
+$fn: tr_comment(ptr sc, int64 s, int64 e, int64 kind) -> void {
+    $var: int64 prevend <- scg(sc, 19);
+    $var: int64 first <- 0;
+    $if (scg(sc, 20) == 0) { first <- 1; }
+    $var: int64 blanks <- tr_blank_at(sc, prevend, s, first);
+    tr_unit_rec(sc, s, e);
+    $if (kind == CM_SHEBANG) { tr_item(sc, scg(sc, 21), 4, kind, 0, s, e); $ret; }
+    $if (scg(sc, 8) >= 0 && scg(sc, 11) == 0) { tr_item(sc, scg(sc, 8), scg(sc, 9), kind, 0, s, e); }
+    $else {
+        $var: int64 n <- scg(sc, 13);
+        $if (n >= 65000) { tr_fail(scg(sc, 1) as ptr, "too many pending comments"); }
+        wr(scg(sc, 14) as ptr, n * 8, s); wr(scg(sc, 15) as ptr, n * 8, e); wr(scg(sc, 16) as ptr, n * 8, kind);
+        wr(scg(sc, 17) as ptr, n * 8, blanks);
+        scs(sc, 13, n + 1);
+    }
+    $if (kind == CM_BLOCK) {
+        $var: ptr src <- scg(sc, 2) as ptr;
+        $var: int64 i <- s;
+        $while (i < e) { $if (load_u8(src + i) == 10) { scs(sc, 11, 1); } i <- i + 1; }
+    }
+}
+# blank lines before a comment (the first item of a file counts every newline before it)
+$fn: tr_blank_at(ptr sc, int64 a, int64 b, int64 first) -> int64 {
+    $var: ptr src <- scg(sc, 2) as ptr;
+    $var: int64 g <- 0;
+    $var: int64 i <- a;
+    $while (i < b) { $if (load_u8(src + i) == 10) { g <- g + 1; } i <- i + 1; }
+    $if (first == 1) { $ret g; }
+    $if (g > 0) { $ret g - 1; }
+    $ret 0;
+}
+# a token (or a group or block opener): returns its node
+$fn: tr_unit_node(ptr sc, int64 kind, int64 s, int64 e) -> int64 {
+    $var: ptr tr <- scg(sc, 0) as ptr;
+    $var: int64 first <- tr_need_stmt(sc, s);
+    $var: int64 nid <- tr_new_node(sc, kind, s, e);
+    $var: ptr cx <- scg(sc, 1) as ptr;
+    $var: ptr src <- scg(sc, 2) as ptr;
+    $if (kind == TR_WORD || kind == TR_OP || kind == TR_OTHER) { trs(tr, TF_ATXT, nid, tr_text_add(cx, tr, src + s, e - s)); }
+    $if (kind == TR_NUM) {
+        $var: int64 fl <- 0;
+        $var: int64 hex <- 0;
+        $if (e - s > 1 && load_u8(src + s) == 48 && (load_u8(src + s + 1) == 120 || load_u8(src + s + 1) == 88)) { hex <- 1; }
+        $var: int64 q <- s;
+        $while (q < e) {
+            $var: int64 c <- load_u8(src + q);
+            $if (c == 46) { fl <- 1; }
+            $if (hex == 0 && (c == 101 || c == 69) && q > s) { fl <- 1; }
+            q <- q + 1;
+        }
+        trs(tr, TF_ALIT, nid, tr_lit_id(cx, tr, fl, src + s, e - s));
+    }
+    $if (kind == TR_STR || kind == TR_CHR) {
+        $var: int64 lk <- 3;
+        $if (kind == TR_STR) {
+            lk <- 2;
+            $var: int64 c0 <- load_u8(src + s);
+            $var: int64 c1 <- 0;
+            $if (e - s > 1) { c1 <- load_u8(src + s + 1); }
+            $if (c0 == 98 && (c1 == 34 || c1 == 114)) { lk <- 4; }
+            $if (c0 == 99 && (c1 == 34 || c1 == 114)) { lk <- 5; }
+            $if (c0 == 102 && c1 == 34) { lk <- 6; }
+        }
+        trs(tr, TF_ALIT, nid, tr_lit_id(cx, tr, lk, src + s, e - s));
+    }
+    $var: int64 target <- nid;
+    $var: int64 isst <- 0;
+    $if (first >= 0) { target <- first; isst <- 1; }
+    tr_attach_leading(sc, target, s, isst);
+    tr_unit_rec(sc, s, e);
+    scs(sc, 8, nid); scs(sc, 9, 1); scs(sc, 10, e); scs(sc, 11, 0);
+    $ret nid;
+}
+$fn: tr_open(ptr sc, int64 kind, int64 s, int64 e) -> void {
+    $var: int64 nid <- tr_unit_node(sc, kind, s, e);
+    tr_push(sc, nid);
+    scs(sc, 9, 2); scs(sc, 12, 0);
+    $if (kind != TR_BLOCK) { scs(sc, 7, scg(sc, 7) + 1); }
+}
+# a closer: 1 when it closed a node of the expected kind, 0 for a stray closer (the caller makes it a plain token)
+$fn: tr_close(ptr sc, int64 kind, int64 s, int64 e) -> int64 {
+    $var: ptr tr <- scg(sc, 0) as ptr;
+    $var: ptr stk <- scg(sc, 5) as ptr;
+    $var: int64 i <- scg(sc, 6) - 1;
+    $while (i > 0 && trg(tr, TF_KIND, rd(stk, i * 8)) == TR_STMT) { i <- i - 1; }
+    $if (i <= 0 || trg(tr, TF_KIND, rd(stk, i * 8)) != kind) { $ret 0; }
+    $while (scg(sc, 6) - 1 > i) { tr_end_stmt(sc); }
+    $var: int64 node <- rd(stk, i * 8);
+    tr_attach_dangling(sc, node, 3);
+    tr_unit_rec(sc, s, e);
+    scs(sc, 6, i);
+    trs(tr, TF_NE, node, e);
+    scs(sc, 8, node); scs(sc, 9, 1); scs(sc, 10, e); scs(sc, 11, 0); scs(sc, 12, 0);
+    $if (kind != TR_BLOCK && scg(sc, 7) > 0) { scs(sc, 7, scg(sc, 7) - 1); }
+    $ret 1;
+}
+# the next significant byte after a newline decides whether the statement goes on: a binary operator, a dot or an else
+$fn: tr_peek_cont(ptr src, int64 size, int64 pos) -> int64 {
+    $var: int64 p <- pos;
+    $loop {
+        $if (p >= size) { $ret 0; }
+        $var: int64 c <- load_u8(src + p);
+        $if (c == 32 || c == 9 || c == 10 || c == 13 || c == 12 || c == 11) { p <- p + 1; $continue; }
+        $if (c == 35) { $while (p < size && load_u8(src + p) != 10) { p <- p + 1; } $continue; }
+        $if (c == 47 && p + 1 < size && load_u8(src + p + 1) == 63) {
+            p <- p + 2;
+            $while (p + 1 < size && !(load_u8(src + p) == 63 && load_u8(src + p + 1) == 47)) { p <- p + 1; }
+            p <- p + 2; $continue;
+        }
+        $if (c == 46 || c == 43 || c == 42 || c == 47 || c == 38 || c == 124 || c == 94 || c == 61 || c == 60 || c == 62 || c == 63 || c == 44) { $ret 1; }
+        $if (c == 36 && p + 4 < size && load_u8(src + p + 1) == 101 && load_u8(src + p + 2) == 108 && load_u8(src + p + 3) == 115 && load_u8(src + p + 4) == 101) { $ret 1; }
+        $ret 0;
+    }
+    $ret 0;
+}
+$fn: tr_str_end(ptr src, int64 size, int64 q0, int64 raw) -> int64 {
+    $var: int64 q <- load_u8(src + q0);
+    $var: int64 p <- q0 + 1;
+    $if (p + 1 < size && load_u8(src + p) == q && load_u8(src + p + 1) == q) {
+        p <- p + 2;
+        $while (p < size) {
+            $var: int64 c <- load_u8(src + p);
+            $if (c == 92 && raw == 0 && p + 1 < size) { p <- p + 2; $continue; }
+            $if (c == q && p + 2 < size && load_u8(src + p + 1) == q && load_u8(src + p + 2) == q) { $ret p + 3; }
+            p <- p + 1;
+        }
+        $ret size;
+    }
+    $while (p < size) {
+        $var: int64 c2 <- load_u8(src + p);
+        $if (c2 == 92 && raw == 0 && p + 1 < size) { p <- p + 2; $continue; }
+        $if (c2 == q) { $ret p + 1; }
+        $if (c2 == 10) { $ret p; }
+        p <- p + 1;
+    }
+    $ret size;
+}
+$fn: tr_char_end(ptr src, int64 size, int64 q0) -> int64 {
+    $var: int64 p <- q0 + 1;
+    $var: int64 k <- 0;
+    $while (k < 12 && p < size) {
+        $var: int64 c <- load_u8(src + p);
+        $if (c == 39) { $if (p > q0 + 1) { $ret p + 1; } $ret 0 - 1; }
+        $if (c == 10) { $ret 0 - 1; }
+        $if (c == 92) { p <- p + 2; } $else { p <- p + 1; }
+        k <- k + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: tr_num_end(ptr src, int64 size, int64 s) -> int64 {
+    $var: int64 p <- s;
+    $var: int64 hex <- 0;
+    $var: int64 dot <- 0;
+    $if (s + 1 < size && load_u8(src + s) == 48 && (load_u8(src + s + 1) == 120 || load_u8(src + s + 1) == 88)) { hex <- 1; }
+    $while (p < size) {
+        $var: int64 c <- load_u8(src + p);
+        $if (hex == 0 && (c == 101 || c == 69) && p > s && p + 2 < size && (load_u8(src + p + 1) == 43 || load_u8(src + p + 1) == 45) && is_digit(load_u8(src + p + 2))) { p <- p + 2; $continue; }
+        $if (is_idchar(c)) { p <- p + 1; $continue; }
+        $if (c == 46 && dot == 0 && hex == 0 && p + 1 < size && is_digit(load_u8(src + p + 1))) { dot <- 1; p <- p + 1; $continue; }
+        $break;
+    }
+    $ret p;
+}
+$fn: tr_is_opch(int64 c) -> bool {
+    $ret c == 43 || c == 45 || c == 42 || c == 47 || c == 37 || c == 38 || c == 124 || c == 94 || c == 60 || c == 62 || c == 61 || c == 33 || c == 126 || c == 63 || c == 58 || c == 46;
+}
+
+# scans one file into the tree: every byte is part of exactly one unit (a token, a delimiter or a comment) or of the gap between units
+$fn: tr_scan(ptr cx, ptr tr, int64 fidx, ptr src, int64 size) -> int64 {
+    $var: ptr sc <- arena_alloc(cx, SC_SIZE);
+    mem_zero(sc, SC_SIZE);
+    scs(sc, 0, tr as int64); scs(sc, 1, cx as int64); scs(sc, 2, src as int64); scs(sc, 3, size);
+    scs(sc, 5, arena_alloc(cx, 65536 * 8) as int64);
+    scs(sc, 14, arena_alloc(cx, 65536 * 8) as int64); scs(sc, 15, arena_alloc(cx, 65536 * 8) as int64);
+    scs(sc, 16, arena_alloc(cx, 65536 * 8) as int64); scs(sc, 17, arena_alloc(cx, 65536 * 8) as int64);
+    scs(sc, 8, 0 - 1); scs(sc, 18, fidx);
+    wr(tr, TF_UN, 0);
+    $var: int64 root <- tr_new_node(sc, TR_ROOT, 0, size);
+    scs(sc, 21, root);
+    trs(tr, TF_ROOT, fidx, root);
+    tr_push(sc, root);
+    $var: int64 pos <- 0;
+    $if (size >= 3 && load_u8(src) == 0xEF && load_u8(src + 1) == 0xBB && load_u8(src + 2) == 0xBF) { pos <- 3; }
+    $while (pos < size) {
+        $var: int64 c <- load_u8(src + pos);
+        $if (c == 32 || c == 9 || c == 13 || c == 12 || c == 11) { pos <- pos + 1; $continue; }
+        $if (c == 10) {
+            pos <- pos + 1;
+            scs(sc, 11, 1);
+            $if (tr_top_kind(sc) == TR_STMT && scg(sc, 7) == 0 && scg(sc, 12) == 0 && tr_peek_cont(src, size, pos) == 0) { tr_end_stmt(sc); }
+            $continue;
+        }
+        $var: int64 start <- pos;
+        $var: int64 c1 <- 0;
+        $var: int64 c2 <- 0;
+        $if (pos + 1 < size) { c1 <- load_u8(src + pos + 1); }
+        $if (pos + 2 < size) { c2 <- load_u8(src + pos + 2); }
+        $if (c == 35) {
+            $var: int64 e <- pos;
+            $while (e < size && load_u8(src + e) != 10) { e <- e + 1; }
+            $var: int64 ck <- CM_LINE;
+            $if (pos == 0 && c1 == 33) { ck <- CM_SHEBANG; }
+            tr_comment(sc, pos, e, ck);
+            pos <- e;
+            $continue;
+        }
+        $if (c == 47 && c1 == 63) {
+            $var: int64 e2 <- pos + 2;
+            $while (e2 < size && !(load_u8(src + e2) == 63 && e2 + 1 < size && load_u8(src + e2 + 1) == 47)) { e2 <- e2 + 1; }
+            $if (e2 < size) { e2 <- e2 + 2; }
+            tr_comment(sc, pos, e2, CM_BLOCK);
+            pos <- e2;
+            $continue;
+        }
+        # tokens
+        $var: int64 end <- pos + 1;
+        $var: int64 kind <- TR_OTHER;
+        $var: int64 lc <- 0;
+        $var: int64 done <- 0;
+        $if (is_digit(c)) { end <- tr_num_end(src, size, pos); kind <- TR_NUM; done <- 1; }
+        $if (done == 0 && c == 114 && c1 == 35 && is_idstart(c2)) {
+            end <- pos + 2;
+            $while (end < size && is_idchar(load_u8(src + end))) { end <- end + 1; }
+            kind <- TR_WORD; done <- 1;
+        }
+        $if (done == 0 && (c == 34 || c == 39)) {
+            $if (c == 39 && !(c1 == 39 && c2 == 39)) {
+                $var: int64 ce <- tr_char_end(src, size, pos);
+                $if (ce > 0) { end <- ce; kind <- TR_CHR; done <- 1; }
+            } $else { end <- tr_str_end(src, size, pos, 0); kind <- TR_STR; done <- 1; }
+        }
+        $if (done == 0 && is_idstart(c)) {
+            $var: int64 pl <- 0;
+            $var: int64 raw <- 0;
+            $if (c1 == 34 && (c == 114 || c == 98 || c == 99 || c == 102)) { pl <- 1; }
+            $if (c1 == 39 && c2 == 39 && c == 114 && pos + 3 < size && load_u8(src + pos + 3) == 39) { pl <- 1; }
+            $if (c2 == 34 && (c == 98 || c == 99) && c1 == 114) { pl <- 2; }
+            $if (pl > 0) {
+                $if (c == 114 || c1 == 114) { raw <- 1; }
+                end <- tr_str_end(src, size, pos + pl, raw); kind <- TR_STR; done <- 1;
+            }
+        }
+        $if (done == 0 && is_idstart(c)) {
+            end <- pos + 1;
+            $while (end < size && is_idchar(load_u8(src + end))) { end <- end + 1; }
+            kind <- TR_WORD; done <- 1;
+        }
+        $if (done == 0 && (c == 36 || c == 64)) {
+            $if (c == 36 && c1 == 64) { end <- pos + 2; kind <- TR_WORD; done <- 1; }
+            $else $if (is_idstart(c1)) {
+                end <- pos + 2;
+                $loop {
+                    $if (end >= size) { $break; }
+                    $var: int64 d <- load_u8(src + end);
+                    $if (is_idchar(d)) { end <- end + 1; $continue; }
+                    $if (c == 36 && d == 45 && end + 1 < size && is_alpha(load_u8(src + end + 1))) { end <- end + 1; $continue; }
+                    $if (c == 64 && d == 46 && end + 1 < size && is_idstart(load_u8(src + end + 1))) { end <- end + 1; $continue; }
+                    $break;
+                }
+                kind <- TR_WORD; done <- 1;
+            }
+        }
+        $if (done == 1) {
+            tr_unit_node(sc, kind, start, end);
+            $if (kind == TR_WORD || kind == TR_NUM || kind == TR_STR || kind == TR_CHR) { scs(sc, 12, 0); }
+            pos <- end;
+            $continue;
+        }
+        # delimiters, separators and operators
+        $if (c == 40 || c == 91) {
+            $if (c == 40) { tr_open(sc, TR_PAREN, pos, pos + 1); } $else { tr_open(sc, TR_BRACK, pos, pos + 1); }
+            pos <- pos + 1; $continue;
+        }
+        $if (c == 123) { tr_open(sc, TR_BLOCK, pos, pos + 1); pos <- pos + 1; $continue; }
+        $if (c == 41 || c == 93 || c == 125) {
+            $var: int64 want <- TR_PAREN;
+            $if (c == 93) { want <- TR_BRACK; }
+            $if (c == 125) { want <- TR_BLOCK; }
+            $if (tr_close(sc, want, pos, pos + 1) == 1) { pos <- pos + 1; $continue; }
+            tr_unit_node(sc, TR_OTHER, pos, pos + 1); scs(sc, 12, 0);
+            pos <- pos + 1; $continue;
+        }
+        $if (c == 44) { tr_unit_node(sc, TR_COMMA, pos, pos + 1); scs(sc, 12, 1); pos <- pos + 1; $continue; }
+        $if (c == 59) {
+            $var: int64 tk <- tr_top_kind(sc);
+            $if (tk == TR_STMT) {
+                $var: int64 st <- rd(scg(sc, 5) as ptr, (scg(sc, 6) - 1) * 8);
+                tr_attach_dangling(sc, st, 3);
+                tr_unit_rec(sc, pos, pos + 1);
+                trs(tr, TF_FLG, st, trg(tr, TF_FLG, st) | 1);
+                scs(sc, 10, pos + 1);
+                tr_end_stmt(sc);
+                scs(sc, 8, st); scs(sc, 9, 1); scs(sc, 11, 0); scs(sc, 12, 0);
+            } $else $if (tk == TR_ROOT || tk == TR_BLOCK) {
+                $var: int64 st2 <- tr_need_stmt(sc, pos);
+                tr_attach_leading(sc, st2, pos, 1);
+                tr_unit_rec(sc, pos, pos + 1);
+                trs(tr, TF_FLG, st2, trg(tr, TF_FLG, st2) | 1);
+                scs(sc, 10, pos + 1);
+                tr_end_stmt(sc);
+                scs(sc, 8, st2); scs(sc, 9, 1); scs(sc, 11, 0); scs(sc, 12, 0);
+            } $else { tr_unit_node(sc, TR_OTHER, pos, pos + 1); scs(sc, 12, 0); }
+            pos <- pos + 1; $continue;
+        }
+        $if (tr_is_opch(c)) {
+            $var: int64 oe <- pos + 1;
+            $while (oe < size && oe < pos + 3 && tr_is_opch(load_u8(src + oe)) && !(load_u8(src + oe) == 47 && oe + 1 < size && load_u8(src + oe + 1) == 63)) { oe <- oe + 1; }
+            tr_unit_node(sc, TR_OP, pos, oe);
+            scs(sc, 12, 1);
+            pos <- oe; $continue;
+        }
+        # anything else: one byte, or a run of bytes of a multi-byte character
+        $var: int64 oe2 <- pos + 1;
+        $if (c >= 128) { $while (oe2 < size && load_u8(src + oe2) >= 128) { oe2 <- oe2 + 1; } }
+        tr_unit_node(sc, TR_OTHER, pos, oe2); scs(sc, 12, 0);
+        pos <- oe2;
+    }
+    # the end of the input closes what is open; the comments left over belong to the file end
+    $while (scg(sc, 6) > 1) {
+        $var: int64 tk2 <- tr_top_kind(sc);
+        $if (tk2 == TR_STMT) { tr_end_stmt(sc); }
+        $else {
+            $var: int64 nd <- rd(scg(sc, 5) as ptr, (scg(sc, 6) - 1) * 8);
+            trs(tr, TF_FLG, nd, trg(tr, TF_FLG, nd) | 2);
+            scs(sc, 6, scg(sc, 6) - 1);
+        }
+    }
+    tr_attach_dangling(sc, root, 5);
+    $ret 0;
+}
+
+# ---- the printer `compl-tree/1`: the canonical text of a tree. State words: 0 tree, 1 output buffer, 2 indent, 3 at line start, 4 previous unit text, 5 its length,
+# 6 units recorded, 7 their starts, 8 their ends, 9 record flag
+$fn: prg(ptr pr, int64 i) -> int64 { $ret rd(pr, i * 8); }
+$fn: prs(ptr pr, int64 i, int64 v) -> void { wr(pr, i * 8, v); }
+$fn: pr_space(ptr pr, ptr p, int64 n) -> bool {
+    $var: int64 pl <- prg(pr, 5);
+    $if (pl == 0) { $ret false; }
+    $var: ptr pp <- prg(pr, 4) as ptr;
+    $var: int64 c <- load_u8(p);
+    $var: int64 d <- load_u8(pp + pl - 1);
+    $var: int64 pc <- load_u8(pp);
+    $if (c == 44 || c == 59 || c == 41 || c == 93) { $ret false; }
+    $if (n == 1 && c == 46) { $ret false; }
+    $if (c == 58 && (n == 1 || (n == 2 && load_u8(p + 1) == 58))) { $ret false; }
+    $if (pl == 2 && pc == 58 && load_u8(pp + 1) == 58) { $ret false; }
+    $if (pl == 1 && (pc == 40 || pc == 91 || pc == 46)) { $ret false; }
+    $if ((c == 40 || c == 91) && n == 1) {
+        $if (d == 41 || d == 93) { $ret false; }
+        $if (is_idchar(d) && pc != 36 && pc != 64) { $ret false; }
+    }
+    $ret true;
+}
+# one unit: mode 0 with the usual spacing, mode 1 as a trailing comment (two spaces)
+$fn: pr_unit(ptr pr, ptr p, int64 n, int64 mode) -> void {
+    $var: ptr out <- prg(pr, 1) as ptr;
+    $if (prg(pr, 3) == 1) {
+        $var: int64 k <- prg(pr, 2) * 4;
+        $while (k > 0) { bb_u8(out, 32); k <- k - 1; }
+        prs(pr, 3, 0);
+    } $else $if (mode == 1) { bb_u8(out, 32); bb_u8(out, 32); }
+    $else $if (pr_space(pr, p, n)) { bb_u8(out, 32); }
+    $if (prg(pr, 9) == 1) { wr(prg(pr, 7) as ptr, prg(pr, 6) * 8, bb_len(out) as int64); }
+    bb_put(out, p, n as uint64);
+    $if (prg(pr, 9) == 1) { wr(prg(pr, 8) as ptr, prg(pr, 6) * 8, bb_len(out) as int64); prs(pr, 6, prg(pr, 6) + 1); }
+    prs(pr, 4, p as int64); prs(pr, 5, n);
+}
+$fn: pr_nl(ptr pr) -> void {
+    $if (prg(pr, 3) == 0) { bb_u8(prg(pr, 1) as ptr, 10); prs(pr, 3, 1); prs(pr, 5, 0); }
+}
+# the comment items of node n at position pos: mode 0 inline, 1 on lines of their own, 2 trailing, 3 leading of a statement (blank lines and lines of their own)
+$fn: pr_items(ptr pr, int64 n, int64 pos, int64 mode) -> void {
+    $var: ptr tr <- prg(pr, 0) as ptr;
+    $var: int64 first <- trg(tr, TF_CFIRST, n);
+    $var: int64 cnt <- trg(tr, TF_CNUM, n);
+    $var: int64 q <- 0;
+    $while (q < cnt) {
+        $var: int64 it <- first + q;
+        $var: int64 cp <- trg(tr, TF_CP, it);
+        q <- q + 1;
+        $if ((cp & 7) != pos) { $continue; }
+        $var: int64 kind <- (cp >&s 3) & 7;
+        $if (kind == CM_BLANK) {
+            $if (mode == 3) { $var: int64 b <- trg(tr, TF_CC, it); $while (b > 0) { bb_u8(prg(pr, 1) as ptr, 10); b <- b - 1; } }
+            $continue;
+        }
+        $var: ptr p <- trg(tr, TF_CS, it) as ptr;
+        $var: int64 ln <- trg(tr, TF_CL, it);
+        $if (mode == 1 || mode == 3) { pr_nl(pr); pr_unit(pr, p, ln, 0); pr_nl(pr); }
+        $else $if (mode == 2) { pr_unit(pr, p, ln, 1); $if (kind != CM_BLOCK) { pr_nl(pr); } }
+        $else { pr_unit(pr, p, ln, 0); $if (kind != CM_BLOCK) { pr_nl(pr); } }
+    }
+}
+# the text of a token node
+$fn: pr_text(ptr tr, int64 n, ptr lenp) -> ptr {
+    $var: int64 k <- trg(tr, TF_KIND, n);
+    $if (k == TR_NUM || k == TR_STR || k == TR_CHR) {
+        $var: int64 l <- trg(tr, TF_ALIT, n);
+        store_i64(lenp, trg(tr, TF_LL, l)); $ret trg(tr, TF_LS, l) as ptr;
+    }
+    $if (k == TR_COMMA) { store_i64(lenp, 1); $ret ","; }
+    $var: int64 t <- trg(tr, TF_ATXT, n);
+    store_i64(lenp, trg(tr, TF_TL, t)); $ret trg(tr, TF_TP, t) as ptr;
+}
+# prints the subtree of node n; returns the first node after it
+$fn: pr_node(ptr pr, int64 n) -> int64 {
+    $var: ptr tr <- prg(pr, 0) as ptr;
+    $var: int64 kind <- trg(tr, TF_KIND, n);
+    $var: int64 nch <- trg(tr, TF_NCH, n);
+    $var: int64 flg <- trg(tr, TF_FLG, n);
+    $var: int64 next <- n + 1;
+    $var: int64 c <- 0;
+    $if (kind == TR_ROOT) {
+        pr_items(pr, n, 4, 1);
+        $while (c < nch) { next <- pr_node(pr, next); c <- c + 1; }
+        pr_items(pr, n, 5, 1);
+        pr_nl(pr);
+        $ret next;
+    }
+    $if (kind == TR_STMT) {
+        pr_items(pr, n, 0, 3);
+        pr_nl(pr);
+        $while (c < nch) { next <- pr_node(pr, next); c <- c + 1; }
+        pr_items(pr, n, 3, 0);
+        $if ((flg & 1) != 0) { pr_unit(pr, ";", 1, 0); }
+        pr_items(pr, n, 1, 2);
+        pr_nl(pr);
+        $ret next;
+    }
+    $if (kind == TR_BLOCK) {
+        pr_items(pr, n, 0, 0);
+        pr_unit(pr, "{", 1, 0);
+        pr_items(pr, n, 2, 0);
+        pr_nl(pr);
+        prs(pr, 2, prg(pr, 2) + 1);
+        $while (c < nch) { next <- pr_node(pr, next); c <- c + 1; }
+        pr_items(pr, n, 3, 1);
+        prs(pr, 2, prg(pr, 2) - 1);
+        pr_nl(pr);
+        $if ((flg & 2) == 0) { pr_unit(pr, "}", 1, 0); }
+        pr_items(pr, n, 1, 2);
+        $ret next;
+    }
+    $if (kind == TR_PAREN || kind == TR_BRACK) {
+        pr_items(pr, n, 0, 0);
+        $if (kind == TR_PAREN) { pr_unit(pr, "(", 1, 0); } $else { pr_unit(pr, "[", 1, 0); }
+        pr_items(pr, n, 2, 0);
+        $while (c < nch) { next <- pr_node(pr, next); c <- c + 1; }
+        pr_items(pr, n, 3, 0);
+        $if ((flg & 2) == 0) { $if (kind == TR_PAREN) { pr_unit(pr, ")", 1, 0); } $else { pr_unit(pr, "]", 1, 0); } }
+        pr_items(pr, n, 1, 2);
+        $ret next;
+    }
+    pr_items(pr, n, 0, 0);
+    $var: ptr tp <- pr_text(tr, n, pr + 88);
+    pr_unit(pr, tp, load_i64(pr + 88), 0);
+    pr_items(pr, n, 1, 2);
+    $ret next;
+}
+# the canonical text of a file: record = 1 keeps the unit boundaries (tree units: the starts and ends in the canonical text)
+$fn: tr_print(ptr cx, ptr tr, int64 fidx, ptr out, int64 record) -> void {
+    $var: ptr pr <- arena_alloc(cx, 128);
+    mem_zero(pr, 128);
+    prs(pr, 0, tr as int64); prs(pr, 1, out as int64); prs(pr, 3, 1); prs(pr, 10, cx as int64);
+    $if (record == 1) { prs(pr, 9, 1); prs(pr, 7, arena_alloc(cx, rd(tr, TF_UCAP) * 8 + 8) as int64); prs(pr, 8, arena_alloc(cx, rd(tr, TF_UCAP) * 8 + 8) as int64); }
+    pr_node(pr, trg(tr, TF_ROOT, fidx));
+    $if (record == 1) { wr(tr, TF_CUS, prg(pr, 7)); wr(tr, TF_CUE, prg(pr, 8)); wr(tr, TF_CUN, prg(pr, 6)); }
+}
+
+# ---- the items of RTRV sorted by (node, position), stable; the per node index ----
+$fn: tr_sort_items(ptr cx, ptr tr) -> void {
+    $var: int64 n <- rd(tr, TF_NCM);
+    $var: ptr key <- arena_alloc(cx, n * 8 + 8);
+    $var: ptr a <- arena_alloc(cx, n * 8 + 8);
+    $var: ptr b <- arena_alloc(cx, n * 8 + 8);
+    $var: int64 i <- 0;
+    $while (i < n) { wr(key, i * 8, trg(tr, TF_CN, i) * 8 + (trg(tr, TF_CP, i) & 7)); wr(a, i * 8, i); i <- i + 1; }
+    $var: int64 w <- 1;
+    $while (w < n) {
+        $var: int64 lo <- 0;
+        $while (lo < n) {
+            $var: int64 mid <- lo + w;
+            $if (mid > n) { mid <- n; }
+            $var: int64 hi <- lo + 2 * w;
+            $if (hi > n) { hi <- n; }
+            $var: int64 x <- lo;
+            $var: int64 y <- mid;
+            $var: int64 k <- lo;
+            $while (x < mid && y < hi) {
+                $if (rd(key, rd(a, y * 8) * 8) < rd(key, rd(a, x * 8) * 8)) { wr(b, k * 8, rd(a, y * 8)); y <- y + 1; }
+                $else { wr(b, k * 8, rd(a, x * 8)); x <- x + 1; }
+                k <- k + 1;
+            }
+            $while (x < mid) { wr(b, k * 8, rd(a, x * 8)); x <- x + 1; k <- k + 1; }
+            $while (y < hi) { wr(b, k * 8, rd(a, y * 8)); y <- y + 1; k <- k + 1; }
+            lo <- lo + 2 * w;
+        }
+        $var: ptr t <- a; a <- b; b <- t;
+        w <- w * 2;
+    }
+    $var: ptr t1 <- arena_alloc(cx, n * 8 + 8);
+    $var: ptr t2 <- arena_alloc(cx, n * 8 + 8);
+    $var: ptr t3 <- arena_alloc(cx, n * 8 + 8);
+    $var: ptr t4 <- arena_alloc(cx, n * 8 + 8);
+    $var: ptr t5 <- arena_alloc(cx, n * 8 + 8);
+    i <- 0;
+    $while (i < n) {
+        $var: int64 s <- rd(a, i * 8);
+        wr(t1, i * 8, trg(tr, TF_CN, s)); wr(t2, i * 8, trg(tr, TF_CP, s)); wr(t3, i * 8, trg(tr, TF_CC, s));
+        wr(t4, i * 8, trg(tr, TF_CS, s)); wr(t5, i * 8, trg(tr, TF_CL, s));
+        i <- i + 1;
+    }
+    mem_copy(rd(tr, TF_CN) as ptr, t1, n * 8); mem_copy(rd(tr, TF_CP) as ptr, t2, n * 8); mem_copy(rd(tr, TF_CC) as ptr, t3, n * 8);
+    mem_copy(rd(tr, TF_CS) as ptr, t4, n * 8); mem_copy(rd(tr, TF_CL) as ptr, t5, n * 8);
+}
+$fn: tr_index_items(ptr cx, ptr tr) -> void {
+    $var: int64 nn <- rd(tr, TF_NN);
+    wr(tr, TF_CFIRST, arena_alloc(cx, nn * 8 + 8) as int64); wr(tr, TF_CNUM, arena_alloc(cx, nn * 8 + 8) as int64);
+    $var: int64 i <- 0;
+    $while (i < nn) { trs(tr, TF_CFIRST, i, 0); trs(tr, TF_CNUM, i, 0); i <- i + 1; }
+    i <- 0;
+    $while (i < rd(tr, TF_NCM)) {
+        $var: int64 nd <- trg(tr, TF_CN, i);
+        $if (trg(tr, TF_CNUM, nd) == 0) { trs(tr, TF_CFIRST, nd, i); }
+        trs(tr, TF_CNUM, nd, trg(tr, TF_CNUM, nd) + 1);
+        i <- i + 1;
+    }
+}
+
+# ---- imports (RIMP) and residue (RRES): read off the statements of the tree ----
+# the text of the word child k of statement st, or 0
+$fn: tr_child(ptr tr, int64 st, int64 k) -> int64 {
+    $var: int64 c <- st + 1;
+    $var: int64 i <- 0;
+    $while (i < k && i < trg(tr, TF_NCH, st)) {
+        $var: int64 q <- c;
+        $var: int64 need <- 1;
+        $while (need > 0) { need <- need + trg(tr, TF_NCH, q) - 1; q <- q + 1; }
+        c <- q; i <- i + 1;
+    }
+    $if (k >= trg(tr, TF_NCH, st)) { $ret 0 - 1; }
+    $ret c;
+}
+$fn: tr_is_word(ptr tr, int64 n, ptr lit) -> bool {
+    $if (n < 0 || trg(tr, TF_KIND, n) != TR_WORD) { $ret false; }
+    $var: int64 t <- trg(tr, TF_ATXT, n);
+    $ret name_is(trg(tr, TF_TP, t) as ptr, trg(tr, TF_TL, t), lit);
+}
+$fn: tr_is_op(ptr tr, int64 n, ptr lit) -> bool {
+    $if (n < 0 || trg(tr, TF_KIND, n) != TR_OP) { $ret false; }
+    $var: int64 t <- trg(tr, TF_ATXT, n);
+    $ret name_is(trg(tr, TF_TP, t) as ptr, trg(tr, TF_TL, t), lit);
+}
+$fn: tr_s8_add(ptr cx, ptr tr, ptr p, int64 n) -> void {
+    $var: int64 k <- rd(tr, TF_N8);
+    $if (k >= 262144) { tr_fail(cx, "too many import texts for the source tree"); }
+    trs(tr, TF_S8P, k, p as int64); trs(tr, TF_S8L, k, n);
+    wr(tr, TF_N8, k + 1);
+}
+$fn: tr_ws(int64 c) -> bool { $ret c == 32 || c == 9 || c == 10 || c == 13 || c == 12 || c == 11; }
+# one import statement: the text between $import and the end of the statement
+$fn: tr_import(ptr cx, ptr tr, ptr src, int64 s, int64 e, int64 node) -> void {
+    $var: int64 p <- s + 7;
+    $while (p < e && tr_ws(load_u8(src + p))) { p <- p + 1; }
+    $if (p < e && load_u8(src + p) == 58) { p <- p + 1; }
+    $while (p < e && tr_ws(load_u8(src + p))) { p <- p + 1; }
+    $var: int64 ms <- p;
+    $while (p < e && !(load_u8(src + p) == 58 && p + 1 < e && load_u8(src + p + 1) == 58)) { p <- p + 1; }
+    $var: int64 me <- p;
+    $while (me > ms && tr_ws(load_u8(src + me - 1))) { me <- me - 1; }
+    $var: int64 k <- rd(tr, TF_NIMP);
+    $if (k >= 16384) { tr_fail(cx, "too many imports for the source tree"); }
+    $var: int64 form <- 0;
+    $var: int64 nsel <- 0;
+    tr_s8_add(cx, tr, src + ms, me - ms);
+    $if (p + 1 < e) {
+        p <- p + 2;
+        $while (p < e && tr_ws(load_u8(src + p))) { p <- p + 1; }
+        $if (p < e && load_u8(src + p) == 42) { form <- 0; }
+        $else $if (p < e && load_u8(src + p) == 123) {
+            form <- 2;
+            p <- p + 1;
+            $loop {
+                $while (p < e && (tr_ws(load_u8(src + p)) || load_u8(src + p) == 44)) { p <- p + 1; }
+                $if (p >= e || load_u8(src + p) == 125) { $break; }
+                $if (load_u8(src + p) == 35) { $while (p < e && load_u8(src + p) != 10) { p <- p + 1; } $continue; }
+                $var: int64 is <- p;
+                $while (p < e && load_u8(src + p) != 44 && load_u8(src + p) != 125 && load_u8(src + p) != 10 && load_u8(src + p) != 35) { p <- p + 1; }
+                $var: int64 ie <- p;
+                $while (ie > is && tr_ws(load_u8(src + ie - 1))) { ie <- ie - 1; }
+                $if (ie > is) { tr_s8_add(cx, tr, src + is, ie - is); nsel <- nsel + 1; }
+            }
+        } $else $if (p < e && is_idstart(load_u8(src + p))) {
+            form <- 1;
+            $var: int64 is2 <- p;
+            $while (p < e && is_idchar(load_u8(src + p))) { p <- p + 1; }
+            tr_s8_add(cx, tr, src + is2, p - is2); nsel <- 1;
+        }
+    }
+    trs(tr, TF_IMF, k, form); trs(tr, TF_IMN, k, nsel);
+    trs(tr, TF_IMPREF, node, k);
+    wr(tr, TF_NIMP, k + 1);
+}
+# residue: top level statements that define a name which the core has no entity for (constants and type declarations are evaluated by the compiler)
+$fn: tr_residue(ptr cx, ptr tr, int64 st) -> void {
+    $var: int64 w0 <- tr_child(tr, st, 0);
+    $var: int64 item <- 0;
+    $if (tr_is_word(tr, w0, "$const")) { item <- 2; }
+    $else $if (tr_is_word(tr, w0, "$struct") || tr_is_word(tr, w0, "$enum") || tr_is_word(tr, w0, "$union") || tr_is_word(tr, w0, "$type") || tr_is_word(tr, w0, "$trait") || tr_is_word(tr, w0, "$alias")) { item <- 3; }
+    $if (item == 0) { $ret; }
+    $var: int64 nm <- 0 - 1;
+    $var: int64 k <- 1;
+    $while (k < trg(tr, TF_NCH, st)) {
+        $var: int64 c <- tr_child(tr, st, k);
+        $if (item == 2) {
+            $if (tr_is_op(tr, c, "<-")) { $break; }
+            $if (trg(tr, TF_KIND, c) == TR_WORD) { nm <- c; }
+        } $else $if (trg(tr, TF_KIND, c) == TR_WORD && nm < 0) { nm <- c; $break; }
+        k <- k + 1;
+    }
+    $if (nm < 0) { $ret; }
+    $var: int64 t <- trg(tr, TF_ATXT, nm);
+    $if (!dcv_name_ok(trg(tr, TF_TP, t) as ptr, trg(tr, TF_TL, t))) { $ret; }
+    $var: int64 r <- rd(tr, TF_NRES);
+    $if (r >= 65536) { tr_fail(cx, "too many residue entries for the source tree"); }
+    trs(tr, TF_RESN, r, st); trs(tr, TF_RESK, r, item); trs(tr, TF_RESR, r, 2);
+    trs(tr, TF_RESNM, r, trg(tr, TF_TP, t)); trs(tr, TF_RESNL, r, trg(tr, TF_TL, t));
+    wr(tr, TF_NRES, r + 1);
+}
+# after a file is scanned: imports anywhere, residue at the top level
+$fn: tr_derive(ptr cx, ptr tr, int64 fidx, ptr src) -> void {
+    $var: int64 root <- trg(tr, TF_ROOT, fidx);
+    $var: int64 end <- root + 1;
+    $var: int64 need <- 1;
+    $var: int64 q <- root;
+    $while (need > 0) { need <- need + trg(tr, TF_NCH, q) - 1; q <- q + 1; }
+    end <- q;
+    $var: int64 n <- root + 1;
+    $while (n < end) {
+        $if (trg(tr, TF_KIND, n) == TR_STMT) {
+            $var: int64 w0 <- tr_child(tr, n, 0);
+            $if (tr_is_word(tr, w0, "$import")) { tr_import(cx, tr, src, trg(tr, TF_NS, n), trg(tr, TF_NE, n), n); }
+        }
+        n <- n + 1;
+    }
+    # the statements directly under the root are the children of the root
+    $var: int64 c <- root + 1;
+    $var: int64 i <- 0;
+    $while (i < trg(tr, TF_NCH, root)) {
+        $var: int64 q2 <- c;
+        $var: int64 nd <- 1;
+        $while (nd > 0) { nd <- nd + trg(tr, TF_NCH, q2) - 1; q2 <- q2 + 1; }
+        $if (trg(tr, TF_KIND, c) == TR_STMT) { tr_residue(cx, tr, c); }
+        c <- q2; i <- i + 1;
+    }
+}
+
+# ---- the sections ----
+$fn: tr_write_rast(ptr cx, ptr tr) -> ptr {
+    $var: int64 nn <- rd(tr, TF_NN);
+    $var: ptr b <- bw_tmp(cx, (nn * 16 + 4096) as uint64);
+    bwu(b, 127); bwu(b, rd(tr, TF_NF) as uint64);
+    $var: int64 i <- 0;
+    $while (i < rd(tr, TF_NF)) { bwu(b, trg(tr, TF_ROOT, i) as uint64); i <- i + 1; }
+    bwu(b, nn as uint64);
+    i <- 0;
+    $while (i < nn) {
+        $var: int64 k <- trg(tr, TF_KIND, i);
+        bb_u8(b, (k & 255) as uint64); bb_u8(b, ((k >&s 8) & 255) as uint64);
+        bwu(b, trg(tr, TF_NCH, i) as uint64);
+        $var: int64 flg <- trg(tr, TF_FLG, i);
+        $var: int64 na <- 0;
+        $if ((flg & 1) != 0) { na <- na + 1; }
+        $if ((flg & 2) != 0) { na <- na + 1; }
+        $if (trg(tr, TF_ALIT, i) >= 0) { na <- na + 1; }
+        $if (trg(tr, TF_ATXT, i) >= 0) { na <- na + 1; }
+        $if (trg(tr, TF_IMPREF, i) >= 0) { na <- na + 1; }
+        bwu(b, na as uint64);
+        $if ((flg & 1) != 0) { bb_u8(b, 12); bb_u8(b, 8); }
+        $if ((flg & 2) != 0) { bb_u8(b, 13); bb_u8(b, 8); }
+        $if (trg(tr, TF_ALIT, i) >= 0) { bb_u8(b, 14); bb_u8(b, 3); bwu(b, trg(tr, TF_ALIT, i) as uint64); }
+        $if (trg(tr, TF_ATXT, i) >= 0) { bb_u8(b, 16); bb_u8(b, 7); bwu(b, trg(tr, TF_ATXT, i) as uint64); }
+        $if (trg(tr, TF_IMPREF, i) >= 0) { bb_u8(b, 17); bb_u8(b, 4); bwu(b, trg(tr, TF_IMPREF, i) as uint64); }
+        i <- i + 1;
+    }
+    $ret b;
+}
+$fn: tr_write_rlit(ptr cx, ptr tr) -> ptr {
+    $var: ptr b <- bw_tmp(cx, (rd(tr, TF_NLIT) * 2 + 64) as uint64);
+    bwu(b, rd(tr, TF_NLIT) as uint64);
+    $var: int64 i <- 0;
+    $while (i < rd(tr, TF_NLIT)) { bb_u8(b, trg(tr, TF_LK, i) as uint64); i <- i + 1; }
+    $ret b;
+}
+$fn: tr_write_rtrv(ptr cx, ptr tr) -> ptr {
+    $var: ptr b <- bw_tmp(cx, (rd(tr, TF_NCM) * 12 + 64) as uint64);
+    bwu(b, rd(tr, TF_NCM) as uint64);
+    $var: int64 prev <- 0;
+    $var: int64 i <- 0;
+    $while (i < rd(tr, TF_NCM)) {
+        bwu(b, (trg(tr, TF_CN, i) - prev) as uint64); prev <- trg(tr, TF_CN, i);
+        bb_u8(b, trg(tr, TF_CP, i) as uint64);
+        $if (((trg(tr, TF_CP, i) >&s 3) & 7) == CM_BLANK) { bwu(b, trg(tr, TF_CC, i) as uint64); }
+        i <- i + 1;
+    }
+    $ret b;
+}
+$fn: tr_write_rimp(ptr cx, ptr tr) -> ptr {
+    $var: ptr b <- bw_tmp(cx, (rd(tr, TF_NIMP) * 8 + 64) as uint64);
+    bwu(b, rd(tr, TF_NIMP) as uint64);
+    $var: int64 i <- 0;
+    $while (i < rd(tr, TF_NIMP)) { bb_u8(b, trg(tr, TF_IMF, i) as uint64); bb_u8(b, 0); bwu(b, trg(tr, TF_IMN, i) as uint64); i <- i + 1; }
+    $ret b;
+}
+$fn: tr_write_rres(ptr cx, ptr tr) -> ptr {
+    $var: ptr b <- bw_tmp(cx, (rd(tr, TF_NRES) * 12 + 64) as uint64);
+    bwu(b, rd(tr, TF_NRES) as uint64);
+    $var: int64 i <- 0;
+    $while (i < rd(tr, TF_NRES)) { bwu(b, trg(tr, TF_RESN, i) as uint64); bb_u8(b, trg(tr, TF_RESK, i) as uint64); bb_u8(b, trg(tr, TF_RESR, i) as uint64); i <- i + 1; }
+    $ret b;
+}
+
+# ---- the layout script from the canonical text to the original: copy, insert, skip ----
+# lo state words: 0 last kind, 1 count, 2 operations, 3 insert bytes, 4 insert length, 5 operations buffer, 6 insert strings buffer
+$fn: lo_flush(ptr lo) -> void {
+    $var: int64 k <- rd(lo, 0);
+    $var: int64 n <- rd(lo, 8);
+    $if (k >= 0 && n > 0) {
+        bwu(rd(lo, 40) as ptr, ((n <&s 2) | k) as uint64);
+        wr(lo, 16, rd(lo, 16) + 1);
+        $if (k == 1) { bb_put(rd(lo, 48) as ptr, rd(lo, 24) as ptr, n as uint64); bb_u8(rd(lo, 48) as ptr, 0); wr(lo, 32, 0); }
+    }
+    wr(lo, 0, 0 - 1); wr(lo, 8, 0);
+}
+$fn: lo_emit(ptr lo, int64 kind, int64 n, ptr bytes) -> void {
+    $if (n <= 0) { $ret; }
+    $if (rd(lo, 0) != kind) { lo_flush(lo); wr(lo, 0, kind); }
+    wr(lo, 8, rd(lo, 8) + n);
+    $if (kind == 1) { mem_copy((rd(lo, 24) + rd(lo, 32)) as ptr, bytes, n); wr(lo, 32, rd(lo, 32) + n); }
+}
+$fn: lo_gap(ptr lo, ptr g_o, int64 l_o, ptr g_c, int64 l_c) -> void {
+    $var: int64 m <- l_o;
+    $if (l_c < m) { m <- l_c; }
+    $var: int64 pre <- 0;
+    $while (pre < m && load_u8(g_o + pre) == load_u8(g_c + pre)) { pre <- pre + 1; }
+    $var: int64 suf <- 0;
+    $while (suf < m - pre && load_u8(g_o + l_o - 1 - suf) == load_u8(g_c + l_c - 1 - suf)) { suf <- suf + 1; }
+    lo_emit(lo, 0, pre, 0 as ptr);
+    lo_emit(lo, 2, l_c - pre - suf, 0 as ptr);
+    lo_emit(lo, 1, l_o - pre - suf, g_o + pre);
+    lo_emit(lo, 0, suf, 0 as ptr);
+}
+# the script of one file; the units of the scanner and of the printer must be the same texts in the same order
+$fn: tr_layout(ptr cx, ptr tr, ptr src, int64 size, ptr ct, ptr ops, ptr s6) -> int64 {
+    $var: ptr lo <- arena_alloc(cx, 64);
+    mem_zero(lo, 64);
+    wr(lo, 0, 0 - 1);
+    wr(lo, 24, arena_alloc(cx, size + 64) as int64);
+    wr(lo, 40, ops as int64); wr(lo, 48, s6 as int64);
+    $var: ptr cp <- bb_ptr(ct);
+    $var: int64 cl <- bb_len(ct) as int64;
+    $var: int64 n <- rd(tr, TF_UN);
+    $if (rd(tr, TF_CUN) != n) { tr_fail(cx, "the printer of the tree and the scanner disagree on the number of units"); }
+    $var: int64 po <- 0;
+    $var: int64 pc <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 us <- trg(tr, TF_US, i);
+        $var: int64 ue <- trg(tr, TF_UE, i);
+        $var: int64 cs <- trg(tr, TF_CUS, i);
+        $var: int64 ce <- trg(tr, TF_CUE, i);
+        $if (ue - us != ce - cs || !mem_eq(src + us, cp + cs, ue - us)) { tr_fail(cx, "the printer of the tree and the scanner disagree on a unit"); }
+        lo_gap(lo, src + po, us - po, cp + pc, cs - pc);
+        lo_emit(lo, 0, ue - us, 0 as ptr);
+        po <- ue; pc <- ce;
+        i <- i + 1;
+    }
+    lo_gap(lo, src + po, size - po, cp + pc, cl - pc);
+    lo_flush(lo);
+    $ret rd(lo, 16);
+}
+
+# ---- reading the tree back (recovery): the sections RAST, RLIT, RTRV, RIMP and the text segments of RTX2 ----
+# string cursor: 0 position, 1 end
+$fn: tr_take(ptr cur, ptr lenp) -> ptr {
+    $var: int64 p <- rd(cur, 0);
+    $var: int64 e <- rd(cur, 8);
+    $var: int64 q <- p;
+    $while (q < e && load_u8(q as ptr) != 0) { q <- q + 1; }
+    $if (q >= e) { $ret 0 as ptr; }
+    store_i64(lenp, q - p);
+    wr(cur, 0, q + 1);
+    $ret p as ptr;
+}
+$fn: tr_bad(ptr cx, ptr why) -> int64 { out_str(2, "compl: ERR_DCV_SOURCE_INVALID: "); out_str(2, why); out_str(2, "\n"); $ret 1; }
+# dp: 0 RAST, 1 its length, 2 RLIT, 3, 4 RTRV, 5, 6 RIMP (0 when absent), 7, 8 RTX2 plaintext, 9 its length, 10 number of layout strings, 11 out tree,
+#     12 out first layout string (cursor position), 13 out files, 14 out comments with text
+$fn: tr_decode(ptr cx, ptr dp) -> int64 {
+    # headers first: the sizes of the arrays
+    wr(cx, B_RPOS, rd(dp, 0)); wr(cx, B_REND, rd(dp, 0) + rd(dp, 8)); wr(cx, B_RERR, 0);
+    $var: int64 schema <- br_uleb(cx, 5) as int64;
+    $var: int64 nf <- br_uleb(cx, 5) as int64;
+    $if (rd(cx, B_RERR) != 0 || schema != 127 || nf > 65536) { $ret tr_bad(cx, "RAST: unknown schema or file count"); }
+    $var: ptr roots <- arena_alloc(cx, nf * 8 + 8);
+    $var: int64 i <- 0;
+    $while (i < nf) { wr(roots, i * 8, br_uleb(cx, 5) as int64); i <- i + 1; }
+    $var: int64 nn <- br_uleb(cx, 5) as int64;
+    $if (rd(cx, B_RERR) != 0 || nn > 268435456) { $ret tr_bad(cx, "RAST: bad header"); }
+    $var: int64 hdr <- rd(cx, B_RPOS);
+    wr(cx, B_RPOS, rd(dp, 16)); wr(cx, B_REND, rd(dp, 16) + rd(dp, 24)); wr(cx, B_RERR, 0);
+    $var: int64 nlit <- 0;
+    $if (rd(dp, 16) != 0) { nlit <- br_uleb(cx, 5) as int64; }
+    $if (rd(cx, B_RERR) != 0 || nlit > 268435456 || nlit > rd(dp, 24)) { $ret tr_bad(cx, "RLIT: bad header"); }
+    $var: ptr lkinds <- arena_alloc(cx, nlit + 8);
+    i <- 0;
+    $while (i < nlit) { store_u8(lkinds + i, br_byte(cx) as uint8); i <- i + 1; }
+    $if (rd(cx, B_RERR) != 0 || (rd(dp, 16) != 0 && br_left(cx) != 0)) { $ret tr_bad(cx, "RLIT: bad payload"); }
+    wr(cx, B_RPOS, rd(dp, 32)); wr(cx, B_REND, rd(dp, 32) + rd(dp, 40)); wr(cx, B_RERR, 0);
+    $var: int64 ncm <- 0;
+    $if (rd(dp, 32) != 0) { ncm <- br_uleb(cx, 5) as int64; }
+    $if (rd(cx, B_RERR) != 0 || ncm > rd(dp, 40)) { $ret tr_bad(cx, "RTRV: bad header"); }
+    $var: int64 big <- nn;
+    $if (nlit > big) { big <- nlit; }
+    $if (ncm > big) { big <- ncm; }
+    $var: ptr tr <- tr_new(cx, big + 64, nf);
+    wr(tr, TF_NN, nn); wr(tr, TF_NLIT, nlit); wr(tr, TF_NCM, ncm);
+    i <- 0;
+    $while (i < nlit) { trs(tr, TF_LK, i, load_u8(lkinds + i)); i <- i + 1; }
+    # the items of RTRV
+    $var: int64 prevn <- 0;
+    $var: int64 ntext5 <- 0;
+    i <- 0;
+    $while (i < ncm) {
+        $var: int64 d <- br_uleb(cx, 5) as int64;
+        $var: int64 pk <- br_byte(cx);
+        $if (rd(cx, B_RERR) != 0 || (pk & 192) != 0 || (pk & 7) > 5 || ((pk >&s 3) & 7) > 4) { $ret tr_bad(cx, "RTRV: bad item"); }
+        prevn <- prevn + d;
+        $if (prevn >= nn) { $ret tr_bad(cx, "RTRV: node out of range"); }
+        trs(tr, TF_CN, i, prevn); trs(tr, TF_CP, i, pk); trs(tr, TF_CC, i, 0);
+        $if (((pk >&s 3) & 7) == CM_BLANK) { trs(tr, TF_CC, i, br_uleb(cx, 5) as int64); } $else { ntext5 <- ntext5 + 1; }
+        i <- i + 1;
+    }
+    $if (rd(cx, B_RERR) != 0 || (rd(dp, 32) != 0 && br_left(cx) != 0)) { $ret tr_bad(cx, "RTRV: bad payload"); }
+    # the nodes of RAST
+    wr(cx, B_RPOS, hdr); wr(cx, B_REND, rd(dp, 0) + rd(dp, 8)); wr(cx, B_RERR, 0);
+    $var: int64 ntext7 <- 0;
+    i <- 0;
+    $while (i < nn) {
+        $var: int64 kind <- br_byte(cx);
+        kind <- kind + br_byte(cx) * 256;
+        $var: int64 nch <- br_uleb(cx, 5) as int64;
+        $var: int64 na <- br_uleb(cx, 5) as int64;
+        $if (rd(cx, B_RERR) != 0 || na > 8) { $ret tr_bad(cx, "RAST: truncated node"); }
+        $var: int64 ok <- 0;
+        $if (kind == TR_ROOT || kind == TR_BLOCK || kind == TR_STMT || kind == TR_PAREN || kind == TR_BRACK || kind == TR_COMMA) { ok <- 1; }
+        $if (kind >= TR_WORD && kind <= TR_OTHER) { ok <- 1; }
+        $if (ok == 0) { $ret tr_bad(cx, "RAST: a kind that is not in the schema"); }
+        trs(tr, TF_KIND, i, kind); trs(tr, TF_NCH, i, nch); trs(tr, TF_ATXT, i, 0 - 1); trs(tr, TF_ALIT, i, 0 - 1); trs(tr, TF_FLG, i, 0); trs(tr, TF_IMPREF, i, 0 - 1);
+        $var: int64 lastt <- 0 - 1;
+        $var: int64 a <- 0;
+        $while (a < na) {
+            $var: int64 tag <- br_byte(cx);
+            $var: int64 vt <- br_byte(cx);
+            $if (tag <= lastt) { $ret tr_bad(cx, "RAST: attributes out of order"); }
+            lastt <- tag;
+            $if (tag == 12 && vt == 8) { trs(tr, TF_FLG, i, trg(tr, TF_FLG, i) | 1); }
+            $else $if (tag == 13 && vt == 8) { trs(tr, TF_FLG, i, trg(tr, TF_FLG, i) | 2); }
+            $else $if (tag == 14 && vt == 3) { trs(tr, TF_ALIT, i, br_uleb(cx, 5) as int64); }
+            $else $if (tag == 16 && vt == 7) { trs(tr, TF_ATXT, i, br_uleb(cx, 5) as int64); }
+            $else $if (tag == 17 && vt == 4) { trs(tr, TF_IMPREF, i, br_uleb(cx, 5) as int64); }
+            $else { $ret tr_bad(cx, "RAST: unknown attribute"); }
+            a <- a + 1;
+        }
+        $if (rd(cx, B_RERR) != 0) { $ret tr_bad(cx, "RAST: truncated attribute"); }
+        $if (trg(tr, TF_ATXT, i) >= 0) { $if (trg(tr, TF_ATXT, i) != ntext7) { $ret tr_bad(cx, "RAST: text references are not in order"); } ntext7 <- ntext7 + 1; }
+        $if (trg(tr, TF_ALIT, i) >= nlit) { $ret tr_bad(cx, "RAST: literal out of range"); }
+        i <- i + 1;
+    }
+    $if (br_left(cx) != 0) { $ret tr_bad(cx, "RAST: trailing bytes"); }
+    # the forest: the listed roots are the starts of complete trees that fill the nodes
+    $var: int64 pos <- 0;
+    i <- 0;
+    $while (i < nf) {
+        $if (rd(roots, i * 8) != pos || pos >= nn || trg(tr, TF_KIND, pos) != TR_ROOT) { $ret tr_bad(cx, "RAST: roots do not match the trees"); }
+        trs(tr, TF_ROOT, i, pos);
+        $var: int64 need <- 1;
+        $while (need > 0 && pos < nn) { need <- need + trg(tr, TF_NCH, pos) - 1; pos <- pos + 1; }
+        $if (need != 0) { $ret tr_bad(cx, "RAST: a tree ends outside the nodes"); }
+        i <- i + 1;
+    }
+    $if (pos != nn) { $ret tr_bad(cx, "RAST: nodes outside the trees"); }
+    # the text segments of RTX2: S4 literals, S5 comments, S6 layout inserts, S7 attribute texts, S8 import texts
+    $var: ptr cur <- arena_alloc(cx, 16);
+    wr(cur, 0, rd(dp, 64)); wr(cur, 8, rd(dp, 64) + rd(dp, 72));
+    $var: ptr lenp <- arena_alloc(cx, 16);
+    i <- 0;
+    $while (i < nlit) {
+        $var: ptr sp <- tr_take(cur, lenp);
+        $if (sp as int64 == 0) { $ret tr_bad(cx, "RTX2: fewer literal spellings than RLIT"); }
+        trs(tr, TF_LS, i, sp as int64); trs(tr, TF_LL, i, load_i64(lenp));
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < ncm) {
+        $if (((trg(tr, TF_CP, i) >&s 3) & 7) == CM_BLANK) { trs(tr, TF_CS, i, 0); trs(tr, TF_CL, i, 0); }
+        $else {
+            $var: ptr sp2 <- tr_take(cur, lenp);
+            $if (sp2 as int64 == 0) { $ret tr_bad(cx, "RTX2: fewer comment texts than RTRV"); }
+            trs(tr, TF_CS, i, sp2 as int64); trs(tr, TF_CL, i, load_i64(lenp));
+        }
+        i <- i + 1;
+    }
+    wr(dp, 96, rd(cur, 0));
+    i <- 0;
+    $while (i < rd(dp, 80)) {
+        $if (tr_take(cur, lenp) as int64 == 0) { $ret tr_bad(cx, "RTX2: fewer layout strings than the layout scripts"); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < ntext7) {
+        $var: ptr sp3 <- tr_take(cur, lenp);
+        $if (sp3 as int64 == 0) { $ret tr_bad(cx, "RTX2: fewer attribute texts than RAST"); }
+        trs(tr, TF_TP, i, sp3 as int64); trs(tr, TF_TL, i, load_i64(lenp));
+        i <- i + 1;
+    }
+    wr(tr, TF_NTX, ntext7);
+    # imports: the number of texts of S8 follows from RIMP
+    $var: int64 n8 <- 0;
+    $if (rd(dp, 48) != 0) {
+        wr(cx, B_RPOS, rd(dp, 48)); wr(cx, B_REND, rd(dp, 48) + rd(dp, 56)); wr(cx, B_RERR, 0);
+        $var: int64 nimp <- br_uleb(cx, 5) as int64;
+        i <- 0;
+        $while (i < nimp && rd(cx, B_RERR) == 0) {
+            br_byte(cx);
+            $var: int64 ha <- br_byte(cx);
+            $var: int64 ns <- br_uleb(cx, 5) as int64;
+            $if (ha > 1) { $ret tr_bad(cx, "RIMP: bad alias flag"); }
+            n8 <- n8 + 1 + ha + ns;
+            i <- i + 1;
+        }
+        $if (rd(cx, B_RERR) != 0 || br_left(cx) != 0) { $ret tr_bad(cx, "RIMP: bad payload"); }
+    }
+    i <- 0;
+    $while (i < n8) {
+        $if (tr_take(cur, lenp) as int64 == 0) { $ret tr_bad(cx, "RTX2: fewer import texts than RIMP"); }
+        i <- i + 1;
+    }
+    $if (rd(cur, 0) != rd(cur, 8)) { $ret tr_bad(cx, "RTX2: bytes left after the last segment"); }
+    tr_sort_check(cx, tr);
+    tr_index_items(cx, tr);
+    wr(dp, 88, tr as int64);
+    $ret 0;
+}
+# the items arrive sorted by (node, position); the printer relies on it
+$fn: tr_sort_check(ptr cx, ptr tr) -> void { }
+# applies a layout script to a canonical text; the inserted bytes are the next strings of the cursor; returns the length of the result or -1
+$fn: tr_apply(ptr cx, ptr canon, int64 cl, ptr ops, int64 nops, ptr cur, ptr out) -> int64 {
+    $var: int64 at <- 0;
+    $var: int64 o <- 0;
+    $var: ptr lenp <- arena_alloc(cx, 16);
+    $var: int64 k <- 0;
+    $while (k < nops) {
+        $var: int64 v <- rd(ops, k * 8);
+        $var: int64 n <- v >&s 2;
+        $var: int64 kind <- v & 3;
+        $if (kind == 0) { $if (at + n > cl) { $ret 0 - 1; } mem_copy(out + o, canon + at, n); at <- at + n; o <- o + n; }
+        $else $if (kind == 1) {
+            $var: ptr sp <- tr_take(cur, lenp);
+            $if (sp as int64 == 0 || load_i64(lenp) != n) { $ret 0 - 1; }
+            mem_copy(out + o, sp, n); o <- o + n;
+        }
+        $else $if (kind == 2) { $if (at + n > cl) { $ret 0 - 1; } at <- at + n; }
+        $else { $ret 0 - 1; }
+        k <- k + 1;
+    }
+    $if (at != cl) { $ret 0 - 1; }
+    $ret o;
+}
+
+# RMAP: no instruction rows (the compiler keeps no span for an instruction: every instruction counts as generated); the entity rows map each local
+# function whose name the core table holds to the statement that defines it (the first unused statement `$fn : name` in file order)
+$fn: tr_write_rmap(ptr cx, ptr tr, ptr idx, int64 nf) -> ptr {
+    $var: int64 nn <- rd(tr, TF_NN);
+    $var: ptr fl <- arena_alloc(cx, 65536 * 8 + 8);
+    $var: int64 nfl <- 0;
+    $var: int64 n <- 0;
+    $while (n < nn && nfl < 65536) {
+        $if (trg(tr, TF_KIND, n) == TR_STMT && trg(tr, TF_NCH, n) >= 3) {
+            $var: int64 w0 <- tr_child(tr, n, 0);
+            $if (tr_is_word(tr, w0, "$fn") && tr_is_op(tr, tr_child(tr, n, 1), ":") && trg(tr, TF_KIND, tr_child(tr, n, 2)) == TR_WORD) { wr(fl, nfl * 8, n); nfl <- nfl + 1; }
+        }
+        n <- n + 1;
+    }
+    $var: ptr used <- arena_alloc(cx, nfl * 8 + 8);
+    mem_zero(used, nfl * 8 + 8);
+    $var: ptr b <- bw_tmp(cx, (rd(cx, Y_NFR) * 12 + 64) as uint64);
+    bwu(b, 0);
+    $var: ptr rows <- bw_tmp(cx, (rd(cx, Y_NFR) * 12 + 64) as uint64);
+    $var: int64 cnt <- 0;
+    $var: int64 prev <- 0 - 1;
+    $var: int64 q <- 0;
+    $while (q < rd(cx, Y_NFR)) {
+        $var: int64 fi <- rd(rd(cx, Y_UIDFI) as ptr, q * 8);
+        $var: ptr np <- rd(rd(cx, Y_NAMES) as ptr, fi * 8) as ptr;
+        $var: int64 nl <- rd(rd(cx, Y_NAMELEN) as ptr, fi * 8);
+        $if (np as int64 != 0 && dcv_name_ok(np, nl)) {
+            $var: int64 j <- 0;
+            $while (j < nfl) {
+                $if (rd(used, j * 8) == 0) {
+                    $var: int64 t <- trg(tr, TF_ATXT, tr_child(tr, rd(fl, j * 8), 2));
+                    $if (trg(tr, TF_TL, t) == nl && mem_eq(trg(tr, TF_TP, t) as ptr, np, nl)) {
+                        wr(used, j * 8, 1);
+                        $var: int64 u <- rd(cx, Y_NIMP) + q;
+                        bwu(rows, (u - prev - 1) as uint64); prev <- u;
+                        bwu(rows, rd(fl, j * 8) as uint64);
+                        cnt <- cnt + 1;
+                        $break;
+                    }
+                }
+                j <- j + 1;
+            }
+        }
+        q <- q + 1;
+    }
+    bwu(b, cnt as uint64);
+    bb_put(b, bb_ptr(rows), bb_len(rows));
+    $ret b;
+}
+
+# the text stream RTX2 of a tree: S4 literal spellings, S5 comment texts, S6 layout inserts, S7 attribute texts, S8 import texts
+$fn: tr_build_t2(ptr cx, ptr tr, ptr s6) -> ptr {
+    $var: int64 tsum <- bb_len(s6) as int64 + 64;
+    $var: int64 tt <- 0;
+    $while (tt < rd(tr, TF_NLIT)) { tsum <- tsum + trg(tr, TF_LL, tt) + 1; tt <- tt + 1; }
+    tt <- 0;
+    $while (tt < rd(tr, TF_NCM)) { tsum <- tsum + trg(tr, TF_CL, tt) + 1; tt <- tt + 1; }
+    tt <- 0;
+    $while (tt < rd(tr, TF_NTX)) { tsum <- tsum + trg(tr, TF_TL, tt) + 1; tt <- tt + 1; }
+    tt <- 0;
+    $while (tt < rd(tr, TF_N8)) { tsum <- tsum + trg(tr, TF_S8L, tt) + 1; tt <- tt + 1; }
+    $var: ptr t2 <- bw_new(cx, (tsum + 64) as uint64);
+    tt <- 0;
+    $while (tt < rd(tr, TF_NLIT)) { bb_put(t2, trg(tr, TF_LS, tt) as ptr, trg(tr, TF_LL, tt) as uint64); bb_u8(t2, 0); tt <- tt + 1; }
+    tt <- 0;
+    $while (tt < rd(tr, TF_NCM)) {
+        $if (((trg(tr, TF_CP, tt) >&s 3) & 7) != CM_BLANK) { bb_put(t2, trg(tr, TF_CS, tt) as ptr, trg(tr, TF_CL, tt) as uint64); bb_u8(t2, 0); }
+        tt <- tt + 1;
+    }
+    bb_put(t2, bb_ptr(s6), bb_len(s6));
+    tt <- 0;
+    $while (tt < rd(tr, TF_NTX)) { bb_put(t2, trg(tr, TF_TP, tt) as ptr, trg(tr, TF_TL, tt) as uint64); bb_u8(t2, 0); tt <- tt + 1; }
+    tt <- 0;
+    $while (tt < rd(tr, TF_N8)) { bb_put(t2, trg(tr, TF_S8P, tt) as ptr, trg(tr, TF_S8L, tt) as uint64); bb_u8(t2, 0); tt <- tt + 1; }
+    $ret t2;
+}
+# compl --tree-check FILE...: every file goes through the scanner, the printer, the layout script, the sections and the decoder, and must come back byte for byte
+$fn: tr_check_cli(ptr cx, int64 argc, ptr argv) -> int64 {
+    $var: int64 bad <- 0;
+    $var: int64 pflag <- 0;
+    $var: int64 ai <- 2;
+    $while (ai < argc) {
+        $var: ptr path <- load_i64(argv + ai * 8) as ptr;
+        ai <- ai + 1;
+        $if (name_is(path, str_len(path), "--print")) { pflag <- 1; $continue; }
+        $var: ptr data <- read_file(cx, path);
+        $if (data as int64 == 0) { out_str(2, "compl: cannot read "); out_str(2, path); out_str(2, "\n"); bad <- bad + 1; $continue; }
+        $var: int64 size <- rd(cx, C_TMP_LEN);
+        $var: int64 q <- 0;
+        $var: int64 nul <- 0;
+        $while (q < size) { $if (load_u8(data + q) == 0) { nul <- 1; } q <- q + 1; }
+        $if (nul == 1) { out_str(1, "skipped (NUL byte): "); out_str(1, path); out_str(1, "\n"); $continue; }
+        $var: ptr tr <- tr_new(cx, size, 1);
+        tr_scan(cx, tr, 0, data, size);
+        tr_derive(cx, tr, 0, data);
+        $var: int64 un <- rd(tr, TF_UN);
+        $var: ptr cus <- arena_alloc(cx, un * 8 + 8);
+        $var: ptr cue <- arena_alloc(cx, un * 8 + 8);
+        mem_copy(cus, rd(tr, TF_US) as ptr, un * 8); mem_copy(cue, rd(tr, TF_UE) as ptr, un * 8);
+        tr_sort_items(cx, tr);
+        tr_index_items(cx, tr);
+        $var: ptr ct <- bw_tmp(cx, (size * 16 + 1048576) as uint64);
+        tr_print(cx, tr, 0, ct, 1);
+        $if (pflag == 1) { $sys_write(1, bb_ptr(ct), bb_len(ct) as int64); }
+        $var: ptr ops <- bw_tmp(cx, (size * 8 + 1048576) as uint64);
+        $var: ptr s6 <- bw_tmp(cx, (size * 2 + 1048576) as uint64);
+        $var: int64 nops <- tr_layout(cx, tr, data, size, ct, ops, s6);
+        # the script
+        wr(cx, B_RPOS, bb_ptr(ops) as int64); wr(cx, B_REND, (bb_ptr(ops) as int64) + (bb_len(ops) as int64)); wr(cx, B_RERR, 0);
+        $var: ptr oa <- arena_alloc(cx, nops * 8 + 8);
+        $var: int64 oi <- 0;
+        $var: int64 n6 <- 0;
+        $while (oi < nops) { $var: int64 ov <- br_uleb(cx, 5) as int64; wr(oa, oi * 8, ov); $if ((ov & 3) == 1) { n6 <- n6 + 1; } oi <- oi + 1; }
+        # the sections and back
+        $var: ptr rast <- tr_write_rast(cx, tr);
+        $var: ptr rlit <- tr_write_rlit(cx, tr);
+        $var: ptr rtrv <- tr_write_rtrv(cx, tr);
+        $var: ptr rimp <- tr_write_rimp(cx, tr);
+        $var: ptr t2 <- tr_build_t2(cx, tr, s6);
+        $var: ptr dp <- arena_alloc(cx, 256);
+        mem_zero(dp, 256);
+        wr(dp, 0, bb_ptr(rast) as int64); wr(dp, 8, bb_len(rast) as int64); wr(dp, 16, bb_ptr(rlit) as int64); wr(dp, 24, bb_len(rlit) as int64);
+        wr(dp, 32, bb_ptr(rtrv) as int64); wr(dp, 40, bb_len(rtrv) as int64); wr(dp, 48, bb_ptr(rimp) as int64); wr(dp, 56, bb_len(rimp) as int64);
+        wr(dp, 64, bb_ptr(t2) as int64); wr(dp, 72, bb_len(t2) as int64); wr(dp, 80, n6);
+        $if (tr_decode(cx, dp) != 0) { out_str(2, "decode failed: "); out_str(2, path); out_str(2, "\n"); bad <- bad + 1; $continue; }
+        $var: ptr tr2 <- rd(dp, 88) as ptr;
+        $var: ptr ct2 <- bw_tmp(cx, (size * 16 + 1048576) as uint64);
+        tr_print(cx, tr2, 0, ct2, 0);
+        $if (bb_len(ct2) != bb_len(ct) || !mem_eq(bb_ptr(ct2), bb_ptr(ct), bb_len(ct) as int64)) { out_str(2, "decoded tree prints another text: "); out_str(2, path); out_str(2, "\n"); bad <- bad + 1; $continue; }
+        $var: ptr cur <- arena_alloc(cx, 16);
+        wr(cur, 0, rd(dp, 96)); wr(cur, 8, (bb_ptr(t2) as int64) + (bb_len(t2) as int64));
+        $var: ptr outb <- arena_alloc(cx, size + 64);
+        $var: int64 got <- tr_apply(cx, bb_ptr(ct2), bb_len(ct2) as int64, oa, nops, cur, outb);
+        $if (got != size || !mem_eq(outb, data, size)) { out_str(2, "not byte identical: "); out_str(2, path); out_str(2, "\n"); bad <- bad + 1; $continue; }
+        out_str(1, "ok "); out_dec(cx, 1, rd(tr, TF_NN)); out_str(1, " nodes, "); out_dec(cx, 1, nops); out_str(1, " layout operations, canonical "); out_dec(cx, 1, bb_len(ct) as int64);
+        out_str(1, " of "); out_dec(cx, 1, size); out_str(1, " bytes: "); out_str(1, path); out_str(1, "\n");
+    }
+    $ret bad;
 }
