@@ -2862,6 +2862,8 @@ $const: int64 Y_XSEC <- 2048;
 $const: int64 Y_XREQ <- 2056;
 $const: int64 C_DCV <- 2064;
 $const: int64 C_RECIP <- 2072;
+$const: int64 Y_NTYPS <- 2080;
+$const: int64 Y_EMIT <- 2088;
 
 # ---- writer ---------------------------------------------------------------------------------------
 $fn: bw_byte(ptr cx, int64 v) -> void {
@@ -2904,11 +2906,13 @@ $fn: vbf_extra(ptr cx, int64 kind, ptr data, int64 len) -> void {
 $fn: vbf_begin(ptr cx) -> void {
     wr(cx, B_PAY, perm_alloc(cx, VBF_PAY_CAP) as int64);
     wr(cx, B_PLEN, 0); wr(cx, B_NFN, 0);
+    wr(cx, Y_EMIT, perm_alloc(cx, MAX_FNS * 8) as int64);
 }
 
 # appends the function being compiled (its VIR is current) to the function section
 $fn: vbf_add_function(ptr cx, int64 fi) -> void {
     $var: ptr fr <- fn_rec(cx, fi);
+    wr(rd(cx, Y_EMIT) as ptr, rd(cx, B_NFN) * 8, fi);
     bw_uleb(cx, fi);
     $var: int64 sret <- rd(fr, 112);
     bw_uleb(cx, sret);
@@ -2997,7 +3001,14 @@ $fn: container_hashes(ptr cx, int64 ver, int64 flags, int64 req, int64 opt, ptr 
 }
 
 # assembles the file: header, table, payloads. Returns the file (also in B_FILE/B_FLEN).
-$fn: vbf_finish(ptr cx, int64 entry_uid_plus_one) -> void {
+$fn: vbf_finish(ptr cx, int64 entry_fn_plus_one) -> void {
+    # the entity uid of a function is its position among the emitted function bodies
+    $var: int64 entry_uid_plus_one <- 0;
+    $var: int64 eu <- 0;
+    $while (eu < rd(cx, B_NFN)) {
+        $if (rd(rd(cx, Y_EMIT) as ptr, eu * 8) + 1 == entry_fn_plus_one) { entry_uid_plus_one <- eu + 1; }
+        eu <- eu + 1;
+    }
     $var: ptr meta <- perm_alloc(cx, 64);
     # META payload: version 0.0.0, pof, ptr_width 64, lang 6, entry
     $var: int64 save_len <- rd(cx, B_PLEN);
@@ -3045,13 +3056,32 @@ $fn: vbf_finish(ptr cx, int64 entry_uid_plus_one) -> void {
     mem_copy(virb + vl, save_pay, save_len); vl <- vl + save_len;
     # sections in ascending kind order
     $var: ptr secs <- arena_alloc(cx, 4096);
+    $var: int64 entry_pass <- entry_uid_plus_one;
+    vbfcore_sections(cx, entry_pass);
+    # the sections in ascending kind order: META, the declaration sections, the function section
     wr(secs, 0, 2);
     wr(secs, 8, VBF_KIND_META); wr(secs, 16, 0); wr(secs, 24, meta as int64); wr(secs, 32, ml);
     wr(secs, 40, VBF_KIND_VIRB); wr(secs, 48, 0); wr(secs, 56, virb as int64); wr(secs, 64, vl);
+    $var: int64 cx0 <- 0;
+    $while (cx0 < rd(cx, Y_NXSEC)) {
+        $var: ptr ce <- (rd(cx, Y_XSEC) + cx0 * 32) as ptr;
+        $if (rd(ce, 0) < 32) {
+            $var: int64 at <- rd(secs, 0);
+            $while (at > 0 && rd(secs, 8 + (at - 1) * 32) > rd(ce, 0)) {
+                wr(secs, 8 + at * 32, rd(secs, 8 + (at - 1) * 32)); wr(secs, 16 + at * 32, rd(secs, 16 + (at - 1) * 32));
+                wr(secs, 24 + at * 32, rd(secs, 24 + (at - 1) * 32)); wr(secs, 32 + at * 32, rd(secs, 32 + (at - 1) * 32));
+                at <- at - 1;
+            }
+            wr(secs, 8 + at * 32, rd(ce, 0)); wr(secs, 16 + at * 32, 0); wr(secs, 24 + at * 32, rd(ce, 8)); wr(secs, 32 + at * 32, rd(ce, 16));
+            wr(secs, 0, rd(secs, 0) + 1);
+            wr(ce, 0, 0 - 1);
+        }
+        cx0 <- cx0 + 1;
+    }
+    $var: int64 ncore <- rd(secs, 0);
     $var: int64 flags <- 0;
     $if (entry_uid_plus_one == 0) { flags <- 2; }
     $var: int64 req <- FEAT_SPEC;
-    $var: int64 extra_len <- 0;
     $if (rd(cx, Y_XREQ) != 0) {
         # a DCVBF module: the recovery sections are built from the core hash, then entered into the table
         $var: ptr plain <- arena_alloc(cx, 64);
@@ -3065,11 +3095,13 @@ $fn: vbf_finish(ptr cx, int64 entry_uid_plus_one) -> void {
         $var: int64 xi <- 0;
         $while (xi < rd(cx, Y_NXSEC)) {
             $var: ptr xe <- (rd(cx, Y_XSEC) + xi * 32) as ptr;
-            wr(secs, 8 + (2 + xi) * 32, rd(xe, 0)); wr(secs, 16 + (2 + xi) * 32, 0); wr(secs, 24 + (2 + xi) * 32, rd(xe, 8)); wr(secs, 32 + (2 + xi) * 32, rd(xe, 16));
-            extra_len <- extra_len + rd(xe, 16);
+            $if (rd(xe, 0) >= 32) {
+                $var: int64 at2 <- rd(secs, 0);
+                wr(secs, 8 + at2 * 32, rd(xe, 0)); wr(secs, 16 + at2 * 32, 0); wr(secs, 24 + at2 * 32, rd(xe, 8)); wr(secs, 32 + at2 * 32, rd(xe, 16));
+                wr(secs, 0, at2 + 1);
+            }
             xi <- xi + 1;
         }
-        wr(secs, 0, 2 + rd(cx, Y_NXSEC));
     }
     container_hashes(cx, 2, flags, req, 0, secs);
     $var: int64 nsec <- rd(secs, 0);
@@ -3086,7 +3118,10 @@ $fn: vbf_finish(ptr cx, int64 entry_uid_plus_one) -> void {
         $loop { $var: int64 b4 <- size & 127; size <- size >&s 7; $if (size == 0) { store_u8(tbl + tl, b4 as uint8); tl <- tl + 1; $break; } store_u8(tbl + tl, (b4 | 128) as uint8); tl <- tl + 1; }
         si <- si + 1;
     }
-    $var: int64 total <- 96 + tl + ml + vl + extra_len;
+    $var: int64 sumlen <- 0;
+    $var: int64 sl2 <- 0;
+    $while (sl2 < nsec) { sumlen <- sumlen + rd(secs, 32 + sl2 * 32); sl2 <- sl2 + 1; }
+    $var: int64 total <- 96 + tl + sumlen;
     $var: ptr f <- perm_alloc(cx, total + 16);
     store_u8(f, 0x89); store_u8(f + 1, 0x56); store_u8(f + 2, 0x42); store_u8(f + 3, 0x46);
     store_u8(f + 4, 0x0D); store_u8(f + 5, 0x0A); store_u8(f + 6, 0x1A); store_u8(f + 7, 0x0A);
@@ -3094,10 +3129,8 @@ $fn: vbf_finish(ptr cx, int64 entry_uid_plus_one) -> void {
     put_le(f + 16, req, 4); put_le(f + 20, 0, 4); put_le(f + 24, total, 4); put_le(f + 28, nsec, 2); put_le(f + 30, 0, 2);
     mem_copy(f + 32, secs + 2048, 32); mem_copy(f + 64, secs + 2080, 32);
     mem_copy(f + 96, tbl, tl);
-    mem_copy(f + 96 + tl, meta, ml);
-    mem_copy(f + 96 + tl + ml, virb, vl);
-    $var: int64 wo <- 96 + tl + ml + vl;
-    $var: int64 wi <- 2;
+    $var: int64 wo <- 96 + tl;
+    $var: int64 wi <- 0;
     $while (wi < nsec) { mem_copy(f + wo, rd(secs, 24 + wi * 32) as ptr, rd(secs, 32 + wi * 32)); wo <- wo + rd(secs, 32 + wi * 32); wi <- wi + 1; }
     wr(cx, B_FILE, f as int64); wr(cx, B_FLEN, total);
 }
@@ -3201,7 +3234,7 @@ $fn: vbf_check(ptr cx, ptr file, int64 len, ptr secs) -> int64 {
         $if ((fl & 254) != 0) { br_fail(cx, "compressed sections are not supported"); $ret 0 - 1; }
         $if (size > 2147483647 || size == 0) { br_fail(cx, "bad section size"); $ret 0 - 1; }
         $if (kind >= 32768 && (fl & 1) == 0) { br_fail(cx, "a vendor section must be optional"); $ret 0 - 1; }
-        $if (kind < 32 && kind != VBF_KIND_META && kind != VBF_KIND_VIRB && (fl & 1) == 0) { br_fail(cx, "unknown core section"); $ret 0 - 1; }
+        $if (kind < 32 && kind != VBF_KIND_META && kind != VBF_KIND_VIRB && kind != 3 && kind != 6 && (fl & 1) == 0) { br_fail(cx, "unknown core section"); $ret 0 - 1; }
         wr(secs, 8 + i * 32, kind); wr(secs, 16 + i * 32, fl); wr(sizes, i * 8, size);
         sum <- sum + (size as uint64);
         last_kind <- kind;
@@ -9385,13 +9418,19 @@ $fn: backend_run(ptr cx, ptr file, int64 len) -> int64 {
     $var: int64 total <- rd(cx, Y_FN_COUNT);
     $var: int64 body_pos <- rd(cx, B_RPOS);
     # pass 1: signatures of all functions (a call is verified against its callee)
+    $var: ptr uidmap <- arena_alloc(cx, nf * 8 + 8);
     $var: int64 k <- 0;
     $while (k < nf) {
         $var: int64 mark <- vir_begin(cx, 0);
         $var: int64 uid <- virb_function(cx, total);
         vir_end(cx, mark);
         $if (uid < 0) { $ret 1; }
+        wr(uidmap, k * 8, uid);
         k <- k + 1;
+    }
+    $if (rd(cx, B_ENTRY) > 0) {
+        $if (rd(cx, B_ENTRY) > nf) { br_fail(cx, "the entry is not a function of the module"); $ret 1; }
+        wr(cx, B_ENTRY, rd(uidmap, (rd(cx, B_ENTRY) - 1) * 8) + 1);
     }
     $if (br_left(cx) != 0) { br_fail(cx, "trailing bytes after the last function"); $ret 1; }
     # pass 2: verify, generate
