@@ -1790,3 +1790,1006 @@ $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
     vbf_extra(cx, 58, o58, s58 as int64);
     $ret 0;
 }
+
+# ---- the declaration sections of a VBF 2.0 core: the type table and the entity table (docs/platform/vbf/4, 9) ---------------------------------
+# type interner records (48 bytes): 0 tag, 8 a, 16 b, 24 count, 32 member ids
+$const: int64 VC_REC <- 48;
+$const: int64 VC_MAX <- 4096;
+$fn: vc_find(ptr tab, int64 n, int64 tag, int64 a, int64 b, int64 cnt, ptr mem) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- tab + i * VC_REC;
+        $if (rd(r, 0) == tag && rd(r, 8) == a && rd(r, 16) == b && rd(r, 24) == cnt) {
+            $var: int64 k <- 0;
+            $var: int64 same <- 1;
+            $while (k < cnt) { $if (rd(rd(r, 32) as ptr, k * 8) != rd(mem, k * 8)) { same <- 0; } k <- k + 1; }
+            $if (same == 1) { $ret i; }
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+# the id of a type entry (a new one is appended after its members, which the caller has interned first: post-order)
+$fn: vc_intern(ptr cx, ptr tab, int64 tag, int64 a, int64 b, int64 cnt, ptr mem) -> int64 {
+    $var: int64 n <- rd(cx, Y_NTYPS);
+    $var: int64 f <- vc_find(tab, n, tag, a, b, cnt, mem);
+    $if (f >= 0) { $ret f; }
+    $if (n >= VC_MAX) { fatal(cx, "too many core types", 19); }
+    $var: ptr r <- tab + n * VC_REC;
+    wr(r, 0, tag); wr(r, 8, a); wr(r, 16, b); wr(r, 24, cnt);
+    $var: ptr cp <- perm_alloc(cx, cnt * 8 + 8);
+    mem_copy(cp, mem, cnt * 8);
+    wr(r, 32, cp as int64);
+    wr(cx, Y_NTYPS, n + 1);
+    $ret n;
+}
+$fn: vc_int(ptr cx, ptr tab, int64 w) -> int64 { $ret vc_intern(cx, tab, 1, w, 0, 0, tab); }
+# the core type of a compl machine type
+$fn: vc_mach(ptr cx, ptr tab, int64 t) -> int64 {
+    $if (t == T_VOID) { $ret vc_intern(cx, tab, 9, 0, 0, 0, tab); }
+    $if (t == T_NEVER) { $ret vc_intern(cx, tab, 10, 0, 0, 0, tab); }
+    $if (t == T_BOOL) { $ret vc_int(cx, tab, 1); }
+    $if (t == T_I8 || t == T_U8) { $ret vc_int(cx, tab, 8); }
+    $if (t == T_I16 || t == T_U16) { $ret vc_int(cx, tab, 16); }
+    $if (t == T_I32 || t == T_U32) { $ret vc_int(cx, tab, 32); }
+    $if (t == T_F32) { $ret vc_intern(cx, tab, 2, 2, 0, 0, tab); }
+    $if (t == T_F64) { $ret vc_intern(cx, tab, 2, 3, 0, 0, tab); }
+    $if (t == T_PTR) { $var: int64 pe <- vc_int(cx, tab, 8); $ret vc_intern(cx, tab, 3, pe, 0, 0, tab); }
+    $ret vc_int(cx, tab, 64);
+}
+
+# the type of a function entity row: a hidden result pointer first when the result travels in memory, then the declared parameters
+$fn: vc_fn_type(ptr cx, ptr tab, ptr fr) -> int64 {
+    $var: int64 np <- rd(fr, 24);
+    $var: int64 sr <- rd(fr, 112);
+    $var: ptr ids <- arena_alloc(cx, (np + 1) * 8 + 16);
+    $var: int64 k <- 0;
+    $if (sr == 1) { wr(ids, 0, vc_mach(cx, tab, T_PTR)); }
+    $while (k < np) { wr(ids, (k + sr) * 8, vc_mach(cx, tab, ty_mach(cx, fn_ptype(fr, k)))); k <- k + 1; }
+    $var: int64 rt <- vc_mach(cx, tab, ty_mach(cx, rd(fr, 16)));
+    $if (sr == 1) { rt <- vc_mach(cx, tab, T_PTR); }
+    $ret vc_intern(cx, tab, 11, rt, 0, np + sr, ids);
+}
+
+# ---- the function bodies: SSA with blocks in the canonical order (docs/platform/vbf/5, 6) --------------------------------------------------
+# IR record (88 bytes): 0 opcode, 8 type id, 16 a, 24 b, 32 c, 40 immediate, 48 argument list, 56 defines a value, 64 machine type of the value (-1 unknown),
+# 72 branch target (then), 80 else target. A value is named by the index of its record; opcode 0xFFFE marks a removed record.
+# fx: 0 ir, 8 count, 16 temp map, 24 first record of each block, 32 block count, 40 interner, 48 entity uid of each function, 56 parameters,
+#     64 slot base (-1 none), 72 unsupported count, 80 cx, 88 module state, 96 block of each VIR record, 104 block of each label
+# module state (mx): 0 string offsets used (array), 8 count, 16 unsupported counts per VIR operation, 24 flow bytes, 32 types in use
+$const: int64 FX_SIZE <- 128;
+$const: int64 IR_REC <- 88;
+$fn: fl_rec(ptr fx, int64 h) -> ptr { $ret (rd(fx, 0) + h * IR_REC) as ptr; }
+$fn: fl_e(ptr fx, int64 opc, int64 ty, int64 a, int64 b, int64 imm) -> int64 {
+    $var: int64 n <- rd(fx, 8);
+    $var: ptr r <- fl_rec(fx, n);
+    wr(r, 0, opc); wr(r, 8, ty); wr(r, 16, a); wr(r, 24, b); wr(r, 32, 0 - 1); wr(r, 40, imm); wr(r, 48, 0);
+    wr(r, 64, 0 - 1); wr(r, 72, 0 - 1); wr(r, 80, 0 - 1);
+    $var: int64 res <- 1;
+    $if (opc == 0x89 || opc == 0x8D || opc == 0x8F || opc == 0x99 || opc == 0xA6 || opc == 0x00 || opc == 0x0B || opc == 0x0C || opc == 0x01 || opc == 0x02 || opc == 0x04 || opc == 0x09 || opc == 0xAB || opc == 0xAC || opc == 0xFFFE || (opc >= 0xE8 && opc <= 0xFB)) { res <- 0; }
+    wr(r, 56, res);
+    wr(fx, 8, n + 1);
+    $ret n;
+}
+$fn: fl_br(ptr fx, int64 target) -> void { $var: int64 h <- fl_e(fx, 0x01, 0, 0, 0, 0); wr(fl_rec(fx, h), 72, target); }
+$fn: fl_t(ptr fx, int64 t) -> int64 { $ret vc_mach(rd(fx, 80) as ptr, rd(fx, 40) as ptr, t); }
+$fn: fl_unsup(ptr fx, int64 op) -> void {
+    wr(fx, 72, rd(fx, 72) + 1);
+    $var: ptr mx <- rd(fx, 88) as ptr;
+    wr(rd(mx, 16) as ptr, op * 8, rd(rd(mx, 16) as ptr, op * 8) + 1);
+}
+$fn: fl_bits(int64 t) -> int64 { $ret ty_bits(t); }
+# the address of frame slot k: the base for 0, else base plus 8k
+$fn: fl_slot(ptr fx, int64 k) -> int64 {
+    $if (k == 0) { $ret rd(fx, 64); }
+    $var: int64 c <- fl_e(fx, 0x1C, 0, 0, 0, k * 8);
+    $ret fl_e(fx, 0x8C, 0, rd(fx, 64), c, 0);
+}
+# an integer-like machine value as pointer-sized integer and back
+$fn: fl_to_intptr(ptr fx, int64 h) -> int64 { $ret fl_e(fx, 0x82, 0, h, 0, 0); }
+$fn: fl_from_intptr(ptr fx, int64 h) -> int64 { $ret fl_e(fx, 0x83, fl_t(fx, T_PTR), h, 0, 0); }
+$fn: fl_arith_op(int64 op, int64 ty, int64 trap) -> int64 {
+    $var: int64 sg <- 0;
+    $if (ty_is_signed(ty)) { sg <- 1; }
+    $if (ty_is_float(ty)) {
+        $if (op == VO_ADD) { $ret 0x68; }
+        $if (op == VO_SUB) { $ret 0x69; }
+        $if (op == VO_MUL) { $ret 0x6A; }
+        $if (op == VO_DIV) { $ret 0x6B; }
+        $ret 0 - 1;
+    }
+    $if (op == VO_ADD) { $if (trap == 1) { $if (sg == 1) { $ret 0x21; } $ret 0x22; } $ret 0x20; }
+    $if (op == VO_SUB) { $if (trap == 1) { $if (sg == 1) { $ret 0x26; } $ret 0x27; } $ret 0x25; }
+    $if (op == VO_MUL) { $if (trap == 1) { $if (sg == 1) { $ret 0x2B; } $ret 0x2C; } $ret 0x2A; }
+    $if (op == VO_DIV) { $if (sg == 1) { $ret 0x31; } $ret 0x30; }
+    $if (op == VO_REM) { $if (sg == 1) { $ret 0x33; } $ret 0x32; }
+    $if (op == VO_FDIV) { $if (sg == 1) { $ret 0x3C; } $ret 0x30; }
+    $if (op == VO_AND) { $ret 0x40; }
+    $if (op == VO_OR) { $ret 0x41; }
+    $if (op == VO_XOR) { $ret 0x42; }
+    $ret 0 - 1;
+}
+$fn: fl_shift_op(ptr cx, int64 op, int64 ty) -> int64 {
+    $var: int64 trap <- 0;
+    $if (rd(cx, P_DEV) == 1) { trap <- 3; }
+    $if (op == VO_SHL) { $ret 0x44 + trap; }
+    $if (op == VO_SHR) { $if (ty_is_signed(ty)) { $ret 0x46 + trap; } $ret 0x45 + trap; }
+    $if (op == VO_ROL) { $ret 0x4A; }
+    $ret 0x4B;
+}
+# a cast between machine types; returns the value that holds the result
+$fn: fl_cast(ptr fx, int64 h, int64 from, int64 to) -> int64 {
+    $var: int64 tt <- fl_t(fx, to);
+    $var: int64 fb <- ty_bits(from);
+    $var: int64 tb <- ty_bits(to);
+    $if (ty_is_float(from) && ty_is_float(to)) { $if (from == to) { $ret h; } $ret fl_e(fx, 0x71, tt, h, 0, 0); }
+    $if (ty_is_float(to)) { $if (ty_is_signed(from)) { $ret fl_e(fx, 0x80, tt, h, 0, 0); } $ret fl_e(fx, 0x7F, tt, h, 0, 0); }
+    $if (ty_is_float(from)) { $if (ty_is_signed(to)) { $ret fl_e(fx, 0x7C, tt, h, 0, 0); } $ret fl_e(fx, 0x7B, tt, h, 0, 0); }
+    $if (to == T_BOOL && from != T_BOOL) {
+        $var: int64 z <- fl_e(fx, 0x13, fl_t(fx, from), 0, 0, 0);
+        $ret fl_e(fx, 0x59, 0, h, z, 0);
+    }
+    $if (from == T_PTR && to == T_PTR) { $ret h; }
+    $if (from == T_PTR) {
+        $var: int64 ip <- fl_to_intptr(fx, h);
+        $if (tb < 64) { $ret fl_e(fx, 0x78, tt, ip, 0, 0); }
+        $ret fl_e(fx, 0x79, tt, ip, 0, 0);
+    }
+    $if (to == T_PTR) {
+        $var: int64 wide <- h;
+        $var: int64 ipt <- fl_t(fx, T_I64);
+        $if (fb < 64) { $if (ty_is_signed(from)) { wide <- fl_e(fx, 0x7A, ipt, h, 0, 0); } $else { wide <- fl_e(fx, 0x79, ipt, h, 0, 0); } }
+        $ret fl_from_intptr(fx, wide);
+    }
+    $if (from == to) { $ret h; }
+    $if (from == T_BOOL) { $ret fl_e(fx, 0x79, tt, h, 0, 0); }
+    $if (fb == tb) { $ret h; }
+    $if (fb > tb) { $ret fl_e(fx, 0x78, tt, h, 0, 0); }
+    $if (from != T_BOOL && ty_is_signed(from)) { $ret fl_e(fx, 0x7A, tt, h, 0, 0); }
+    $ret fl_e(fx, 0x79, tt, h, 0, 0);
+}
+$fn: fl_args(ptr fx, ptr args0, int64 b, int64 base) -> ptr {
+    # the argument list of a call: count, then the values of the b ARG records that precede record base
+    $var: ptr cx <- rd(fx, 80) as ptr;
+    $var: ptr lst <- arena_alloc(cx, (b + 1) * 8);
+    wr(lst, 0, b);
+    $var: int64 k <- 0;
+    $while (k < b) {
+        $var: ptr ar <- vir_rec(cx, base - b + k);
+        wr(lst, (k + 1) * 8, rd(rd(fx, 16) as ptr, rd(ar, 24) * 8));
+        k <- k + 1;
+    }
+    $ret lst;
+}
+$fn: fl_str(ptr fx, int64 off) -> int64 {
+    # a string pool address: a constant pool entry per distinct offset
+    $var: ptr mx <- rd(fx, 88) as ptr;
+    $var: int64 n <- rd(mx, 8);
+    $var: int64 i <- 0;
+    $while (i < n) { $if (rd(rd(mx, 0) as ptr, i * 8) == off) { $ret i; } i <- i + 1; }
+    wr(rd(mx, 0) as ptr, n * 8, off);
+    wr(mx, 8, n + 1);
+    $ret n;
+}
+# the translation of one VIR record; returns 0
+$fn: fl_instr(ptr fx, int64 i) -> int64 {
+    $var: ptr cx <- rd(fx, 80) as ptr;
+    $var: ptr r <- vir_rec(cx, i);
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 dst <- rd(r, 16);
+    $var: int64 a <- rd(r, 24);
+    $var: int64 b <- rd(r, 32);
+    $var: int64 imm <- rd(r, 40);
+    $var: ptr tm <- rd(fx, 16) as ptr;
+    $var: int64 ha <- 0 - 1;
+    $var: int64 hb <- 0 - 1;
+    $if (a > 0 && (vop_uses_a(op) || op == VO_RET)) { ha <- rd(tm, a * 8); }
+    $if (b > 0 && vop_uses_b(op)) { hb <- rd(tm, b * 8); }
+    $var: int64 h <- 0 - 1;
+    $if (op == VO_CONST) {
+        $if (ty == T_BOOL) { h <- fl_e(fx, 0x10, fl_t(fx, T_BOOL), 0, 0, 0 - (imm & 1)); }
+        $else $if (ty == T_F32) { h <- fl_e(fx, 0x12, fl_t(fx, T_F32), 0, 0, imm); }
+        $else $if (ty == T_F64) { h <- fl_e(fx, 0x12, fl_t(fx, T_F64), 0, 0, imm); }
+        $else $if (ty == T_PTR) {
+            $if (imm == 0) { h <- fl_e(fx, 0x13, fl_t(fx, T_PTR), 0, 0, 0); }
+            $else { $var: int64 pc <- fl_e(fx, 0x1C, 0, 0, 0, imm); h <- fl_from_intptr(fx, pc); }
+        }
+        $else {
+            $var: int64 bits <- ty_bits(ty);
+            $var: int64 sv <- imm;
+            $if (bits == 8) { sv <- ((imm & 255) ^ 128) - 128; }
+            $if (bits == 16) { sv <- ((imm & 65535) ^ 32768) - 32768; }
+            $if (bits == 32) { sv <- ((imm & 4294967295) ^ 2147483648) - 2147483648; }
+            $var: int64 cop <- 0x18;
+            $if (bits == 16) { cop <- 0x19; } $if (bits == 32) { cop <- 0x1A; } $if (bits == 64) { cop <- 0x1B; }
+            h <- fl_e(fx, cop, 0, 0, 0, sv);
+        }
+    }
+    $else $if (op == VO_COPY) { h <- ha; }
+    $else $if (op == VO_LDLOC) { h <- fl_e(fx, 0x88, fl_t(fx, ty), fl_slot(fx, imm), 0, 15); }
+    $else $if (op == VO_STLOC) { $var: int64 sa <- fl_slot(fx, imm); fl_e(fx, 0x89, 0, ha, sa, 15); $ret 0; }
+    $else $if ((op >= VO_ADD && op <= VO_FDIV) || (op >= VO_AND && op <= VO_XOR)) {
+        $var: int64 oc <- fl_arith_op(op, ty, imm);
+        $if (oc < 0) { fl_unsup(fx, op); $ret 0; }
+        $if (ty == T_PTR) {
+            $var: int64 ia <- fl_to_intptr(fx, ha);
+            $var: int64 ib <- fl_to_intptr(fx, hb);
+            $var: int64 rr <- fl_e(fx, oc, 0, ia, ib, 0);
+            h <- fl_from_intptr(fx, rr);
+        } $else { h <- fl_e(fx, oc, 0, ha, hb, 0); }
+    }
+    $else $if (op >= VO_SHL && op <= VO_ROR) { h <- fl_e(fx, fl_shift_op(cx, op, ty), 0, ha, hb, 0); }
+    $else $if (op == VO_NEG) { $if (ty_is_float(ty)) { h <- fl_e(fx, 0x6E, 0, ha, 0, 0); } $else { h <- fl_e(fx, 0x2F, 0, ha, 0, 0); } }
+    $else $if (op == VO_NOT) { h <- fl_e(fx, 0x43, 0, ha, 0, 0); }
+    $else $if (op == VO_LNOT) { $var: int64 tc <- fl_e(fx, 0x10, fl_t(fx, T_BOOL), 0, 0, 0 - 1); h <- fl_e(fx, 0x42, 0, ha, tc, 0); }
+    $else $if (op >= VO_EQ && op <= VO_GE) {
+        $if (ty_is_float(ty)) {
+            $var: int64 pr <- 1;
+            $if (op == VO_NE) { pr <- 14; } $else $if (op == VO_LT) { pr <- 4; } $else $if (op == VO_LE) { pr <- 5; } $else $if (op == VO_GT) { pr <- 2; } $else $if (op == VO_GE) { pr <- 3; }
+            h <- fl_e(fx, 0x62, 0, ha, hb, pr);
+        } $else {
+            $var: int64 sg <- 0;
+            $if (ty_is_signed(ty)) { sg <- 1; }
+            $var: int64 ic <- 0x58;
+            $if (op == VO_NE) { ic <- 0x59; }
+            $else $if (op == VO_LT) { ic <- 0x5A + sg * 4; }
+            $else $if (op == VO_LE) { ic <- 0x5B + sg * 4; }
+            $else $if (op == VO_GT) { ic <- 0x5C + sg * 4; }
+            $else $if (op == VO_GE) { ic <- 0x5D + sg * 4; }
+            h <- fl_e(fx, ic, 0, ha, hb, 0);
+        }
+    }
+    $else $if (op == VO_CAST) { h <- fl_cast(fx, ha, ty_mach(cx, imm), ty); }
+    $else $if (op == VO_LOAD) { h <- fl_e(fx, 0x88, fl_t(fx, ty), ha, 0, 15); }
+    $else $if (op == VO_STORE) { fl_e(fx, 0x89, 0, hb, ha, 15); $ret 0; }
+    $else $if (op == VO_ARG) { $ret 0; }
+    $else $if (op == VO_CALL) {
+        $var: int64 cu <- rd(rd(fx, 48) as ptr, imm * 8);
+        $if (cu < 0) { fl_unsup(fx, op); $ret 0; }
+        $var: ptr callee <- fn_rec(cx, imm);
+        h <- fl_e(fx, 0xC0, 0, 0, 0, cu);
+        wr(fl_rec(fx, h), 48, fl_args(fx, 0, b, i) as int64);
+        $if (rd(callee, 112) == 0 && ty_mach(cx, rd(callee, 16)) == T_VOID) { wr(fl_rec(fx, h), 56, 0); }
+    }
+    $else $if (op == VO_CALLI) {
+        $var: int64 np2 <- b;
+        $var: ptr ids <- arena_alloc(cx, (np2 + 1) * 8);
+        $var: int64 q <- 0;
+        $while (q < np2) { wr(ids, q * 8, vc_mach(cx, rd(fx, 40) as ptr, vir_temp_type(cx, rd(vir_rec(cx, i - np2 + q), 24)))); q <- q + 1; }
+        $var: int64 ft <- vc_intern(cx, rd(fx, 40) as ptr, 11, vc_mach(cx, rd(fx, 40) as ptr, ty), 0, np2, ids);
+        h <- fl_e(fx, 0xC1, ft, ha, 0, 0);
+        wr(fl_rec(fx, h), 48, fl_args(fx, 0, b, i) as int64);
+        $if (ty == T_VOID) { wr(fl_rec(fx, h), 56, 0); }
+    }
+    $else $if (op == VO_RET) {
+        $if (a != 0) { fl_e(fx, 0x00, 0, ha, 0, 0); } $else { fl_e(fx, 0x0B, 0, 0, 0, 0); }
+        $ret 1;
+    }
+    $else $if (op == VO_STRADDR) { h <- fl_e(fx, 0x14, 0, 0, 0, fl_str(fx, imm)); }
+    $else $if (op == VO_TRAP) {
+        $var: int64 reason <- 7;
+        $if (imm == TRAP_OVERFLOW) { reason <- 2; } $else $if (imm == TRAP_DIVZERO) { reason <- 1; }
+        fl_e(fx, 0x09, 0, 0, 0, reason); $ret 1;
+    }
+    $else $if (op == VO_LEASLOT) { h <- fl_slot(fx, imm); }
+    $else $if (op == VO_MEMCPY) { $var: int64 ln <- fl_e(fx, 0x1C, 0, 0, 0, imm); h <- fl_e(fx, 0x8D, 0, ha, hb, 15); wr(fl_rec(fx, h), 32, ln); $ret 0; }
+    $else $if (op == VO_MEMZERO) { $var: int64 ln2 <- fl_e(fx, 0x1C, 0, 0, 0, imm); $var: int64 zv <- fl_e(fx, 0x18, 0, 0, 0, 0); h <- fl_e(fx, 0x8F, 0, ha, zv, 15); wr(fl_rec(fx, h), 32, ln2); $ret 0; }
+    $else $if (op == VO_SYSCALL) {
+        $var: ptr mx2 <- rd(fx, 88) as ptr;
+        $var: int64 nu <- 0 - 1;
+        $if (imm >= 0 && imm < 1024) { nu <- rd(rd(mx2, 48) as ptr, imm * 8); }
+        $var: int64 ok2 <- 1;
+        $if (nu < 0 || rd(rd(mx2, 24) as ptr, imm * 8) != b + 1) { ok2 <- 0; }
+        $if (ok2 == 1) {
+            $var: int64 q2 <- 0;
+            $while (q2 < b) {
+                $if (rd(rd(mx2, 32) as ptr, (imm * 8 + q2) * 8) != vir_temp_type(cx, rd(vir_rec(cx, i - b + q2), 24))) { ok2 <- 0; }
+                q2 <- q2 + 1;
+            }
+            $if (rd(rd(mx2, 40) as ptr, imm * 8) != ty) { ok2 <- 0; }
+        }
+        $if (ok2 == 0) { fl_unsup(fx, op); $ret 0; }
+        h <- fl_e(fx, 0xC0, 0, 0, 0, nu);
+        wr(fl_rec(fx, h), 48, fl_args(fx, 0, b, i) as int64);
+    }
+    $else $if (op == VO_ATOMIC) {
+        $var: ptr atl <- fl_args(fx, 0, b, i);
+        $var: int64 tyt <- fl_t(fx, ty);
+        wr(cx, Y_FEAT, rd(cx, Y_FEAT) | FEAT_ATOMIC);
+        $if (imm == 1) { h <- fl_e(fx, 0x98, tyt, rd(atl, 8), 0, 4); }
+        $else $if (imm == 2) { fl_e(fx, 0x99, 0, rd(atl, 8), rd(atl, 16), 4); $ret 0; }
+        $else $if (imm == 3) { h <- fl_e(fx, 0x9C, 0, rd(atl, 8), rd(atl, 16), 4); }
+        $else $if (imm == 4) { h <- fl_e(fx, 0x9A, 0, rd(atl, 8), rd(atl, 16), 4); }
+        $else $if (imm == 5) { h <- fl_e(fx, 0x9B, 0, rd(atl, 8), rd(atl, 16), 4); wr(fl_rec(fx, h), 32, rd(atl, 24)); }
+        $else $if (imm == 6) { fl_e(fx, 0xA6, 0, 0, 0, 4); $ret 0; }
+        $else $if (imm == 7 || imm == 8) {
+            $var: ptr mx3 <- rd(fx, 88) as ptr;
+            $var: int64 nk <- 1024 + imm - 6;
+            $var: int64 nu3 <- rd(rd(mx3, 48) as ptr, nk * 8);
+            $if (nu3 < 0 || rd(rd(mx3, 24) as ptr, nk * 8) != 1 || rd(rd(mx3, 40) as ptr, nk * 8) != ty) { fl_unsup(fx, op); $ret 0; }
+            h <- fl_e(fx, 0xC0, 0, 0, 0, nu3);
+            wr(fl_rec(fx, h), 48, fl_args(fx, 0, 0, i) as int64);
+            $if (imm == 8) { wr(fl_rec(fx, h), 56, 0); }
+        }
+        $else { fl_unsup(fx, op); $ret 0; }
+    }
+    $else $if (op == VO_FNADDR) {
+        $var: int64 fu <- rd(rd(fx, 48) as ptr, imm * 8);
+        $if (fu < 0) { fl_unsup(fx, op); $ret 0; }
+        h <- fl_e(fx, 0x16, 0, 0, 0, fu);
+    }
+    $else $if (op == VO_BITCAST) { h <- fl_e(fx, 0x81, fl_t(fx, ty), ha, 0, 0); }
+    $else $if (op == VO_FSQRT) { h <- fl_e(fx, 0x70, 0, ha, 0, 0); }
+    $else { fl_unsup(fx, op); $ret 0; }
+    $if (dst > 0 && h >= 0 && rd(fl_rec(fx, h), 56) == 1) { wr(tm, dst * 8, h); $if (op != VO_COPY) { wr(fl_rec(fx, h), 64, vir_temp_type(cx, dst)); } }
+    $else $if (dst > 0 && op == VO_COPY) { wr(tm, dst * 8, h); }
+    $ret 0;
+}
+
+# operand template of an opcode (docs/platform/vbf/6, Section 2); the control and constant forms with a special layout are encoded separately
+$fn: fl_tmpl(int64 o) -> ptr {
+    $if (o == 0x0C) { $ret "s"; }
+    $if ((o >= 0xC3 && o <= 0xCF) || o == 0xAC) { $ret "vs"; }
+    $if (o == 0xAA) { $ret "v"; }
+    $if (o == 0xAB) { $ret "vv"; }
+    $if (o == 0x00 || o == 0x2F || o == 0x43 || o == 0x6E || o == 0x6F || o == 0x82) { $ret "v"; }
+    $if (o == 0x0B || o == 0x04) { $ret ""; }
+    $if (o == 0x09) { $ret "b"; }
+    $if (o == 0x10) { $ret "ts"; }
+    $if (o == 0x13) { $ret "t"; }
+    $if (o == 0x14) { $ret "C"; }
+    $if (o == 0x16) { $ret "X"; }
+    $if (o >= 0x18 && o <= 0x1C) { $ret "s"; }
+    $if ((o >= 0x20 && o <= 0x2E) || (o >= 0x30 && o <= 0x33) || o == 0x3C || o == 0x3D || (o >= 0x40 && o <= 0x42) || (o >= 0x44 && o <= 0x4B) || (o >= 0x58 && o <= 0x61) || o == 0x8C) { $ret "vv"; }
+    $if (o == 0x62) { $ret "bvv"; }
+    $if (o >= 0x68 && o <= 0x6C) { $ret "fvv"; }
+    $if (o == 0x70) { $ret "fv"; }
+    $if (o == 0x71 || (o >= 0x78 && o <= 0x81) || o == 0x83 || o == 0xBF) { $ret "tv"; }
+    $if (o == 0x88) { $ret "tvm"; }
+    $if (o == 0x89) { $ret "vvm"; }
+    $if (o == 0x8D || o == 0x8F) { $ret "vvvm"; }
+    $if (o == 0x90) { $ret "tb"; }
+    $if (o == 0x98) { $ret "tvo"; }
+    $if (o == 0x99 || o == 0x9A || o == 0x9C) { $ret "vvo"; }
+    $if (o == 0x9B) { $ret "vvvoo"; }
+    $if (o == 0xA6) { $ret "o"; }
+    $if (o == 0xC0) { $ret "XL"; }
+    $if (o == 0xC1) { $ret "vtL"; }
+    $ret 0;
+}
+$fn: fl_succ(ptr fx, int64 b, int64 k) -> int64 {
+    $var: ptr r <- fl_rec(fx, rd(rd(fx, 24) as ptr, (b + 1) * 8) - 1);
+    $var: int64 o <- rd(r, 0);
+    $if (o == 0x01) { $if (k == 0) { $ret rd(r, 72); } $ret 0 - 1; }
+    $if (o == 0x02 || (o >= 0xE8 && o <= 0xFB)) { $if (k == 0) { $ret rd(r, 80); } $if (k == 1) { $ret rd(r, 72); } $ret 0 - 1; }
+    $ret 0 - 1;
+}
+# type and constant references go through the final numbering: the first pass records the order of use, the second writes with the final ids
+$fn: fl_mt(ptr fx, int64 id) -> int64 {
+    $var: ptr mx <- rd(fx, 88) as ptr;
+    $if (rd(mx, 56) == 0) {
+        $var: int64 n <- rd(mx, 96);
+        $if (n < 8388608) { wr(rd(mx, 88) as ptr, n * 8, id); wr(mx, 96, n + 1); }
+        $ret id;
+    }
+    $ret rd(rd(mx, 104) as ptr, id * 8);
+}
+$fn: fl_mc(ptr fx, int64 id) -> int64 {
+    $var: ptr mx <- rd(fx, 88) as ptr;
+    $var: ptr cm <- rd(mx, 112) as ptr;
+    $if (rd(cm, id * 8) < 0) {
+        $var: int64 n <- rd(mx, 128);
+        wr(cm, id * 8, n);
+        wr(rd(mx, 120) as ptr, n * 8, rd(rd(mx, 0) as ptr, id * 8));
+        wr(mx, 128, n + 1);
+    }
+    $ret rd(cm, id * 8);
+}
+$fn: vc_visit(ptr tab, ptr newid, ptr cnt, int64 id) -> void {
+    $if (rd(newid, id * 8) >= 0) { $ret; }
+    $var: ptr r <- tab + id * VC_REC;
+    $var: int64 tag <- rd(r, 0);
+    $if (tag == 3 || tag == 6) { vc_visit(tab, newid, cnt, rd(r, 8)); }
+    $if (tag == 11) {
+        $var: int64 k <- 0;
+        $while (k < rd(r, 24)) { vc_visit(tab, newid, cnt, rd(rd(r, 32) as ptr, k * 8)); k <- k + 1; }
+        vc_visit(tab, newid, cnt, rd(r, 8));
+    }
+    wr(newid, id * 8, rd(cnt, 0));
+    wr(cnt, 0, rd(cnt, 0) + 1);
+}
+$fn: fl_dist(ptr fx, ptr ids, int64 cur, int64 h) -> int64 {
+    $var: ptr mxd <- rd(fx, 88) as ptr;
+    $if (h < 0) { wr(fx, 72, rd(fx, 72) + 1); wr(mxd, 64, rd(mxd, 64) + 1); $ret 1; }
+    $var: int64 d <- cur - rd(ids, h * 8);
+    $if (rd(ids, h * 8) < 0 || d < 1) { wr(fx, 72, rd(fx, 72) + 1); wr(mxd, 72, rd(mxd, 72) + 1); $ret 1; }
+    $ret d;
+}
+$fn: fl_edge(ptr b, int64 from, int64 to, ptr lay) -> void {
+    $var: int64 d <- rd(lay, to * 8) - (rd(lay, from * 8) + 1);
+    $var: uint64 z <- (d * 2) as uint64;
+    $if (d < 0) { z <- (0 - d * 2 - 1) as uint64; }
+    bwu(b, z * 2);
+}
+$fn: bws(ptr b, int64 v) -> void {
+    $var: int64 x <- v;
+    $loop {
+        $var: int64 c <- x & 127;
+        x <- x >&s 7;
+        $if ((x == 0 && (c & 64) == 0) || (x == 0 - 1 && (c & 64) != 0)) { bb_u8(b, c as uint64); $break; }
+        bb_u8(b, (c | 128) as uint64);
+    }
+}
+# the body bytes of the function translated into fx, blocks in reverse postorder of the depth first search (docs/platform/vbf/5 Section 7); 0 when it cannot be encoded
+$fn: fl_encode(ptr fx) -> ptr {
+    $var: ptr cx <- rd(fx, 80) as ptr;
+    $var: int64 nbl <- rd(fx, 32) + 2;
+    $var: ptr bf <- rd(fx, 24) as ptr;
+    $var: ptr color <- arena_alloc(cx, nbl * 8 + 8);
+    $var: ptr stk <- arena_alloc(cx, nbl * 16 + 16);
+    $var: ptr post <- arena_alloc(cx, nbl * 8 + 8);
+    $var: ptr lay <- arena_alloc(cx, nbl * 8 + 8);
+    $var: int64 np <- rd(fx, 56);
+    $var: int64 sp <- 0;
+    $var: int64 npost <- 0;
+    wr(stk, 0, 0); wr(stk, 8, 0); wr(color, 0, 1); sp <- 1;
+    $while (sp > 0) {
+        $var: int64 blk <- rd(stk, (sp - 1) * 16);
+        $var: int64 k <- rd(stk, (sp - 1) * 16 + 8);
+        $var: int64 sc <- fl_succ(fx, blk, k);
+        wr(stk, (sp - 1) * 16 + 8, k + 1);
+        $if (sc < 0) { wr(post, npost * 8, blk); npost <- npost + 1; sp <- sp - 1; }
+        $else $if (rd(color, sc * 8) == 0) {
+            wr(color, sc * 8, 1); wr(stk, sp * 16, sc); wr(stk, sp * 16 + 8, 0); sp <- sp + 1;
+        }
+    }
+    $var: int64 j <- 0;
+    $while (j < npost) { wr(lay, rd(post, j * 8) * 8, npost - 1 - j); j <- j + 1; }
+    # value numbers in layout order
+    $var: ptr ids <- arena_alloc(cx, rd(fx, 8) * 8 + 8);
+    $var: int64 q <- 0;
+    $while (q < rd(fx, 8)) { wr(ids, q * 8, 0 - 1); q <- q + 1; }
+    q <- 0;
+    $while (q < np) { wr(ids, q * 8, q); q <- q + 1; }
+    $var: int64 cur <- np;
+    $var: int64 li <- npost - 1;
+    $while (li >= 0) {
+        $var: int64 bk <- rd(post, li * 8);
+        $var: int64 h <- rd(bf, bk * 8);
+        $while (h < rd(bf, (bk + 1) * 8)) {
+            $if (rd(fl_rec(fx, h), 56) == 1) { wr(ids, h * 8, cur); cur <- cur + 1; }
+            h <- h + 1;
+        }
+        li <- li - 1;
+    }
+    $var: ptr out <- bw_new(cx, rd(fx, 8) * 24 + 64);
+    cur <- np;
+    li <- npost - 1;
+    $while (li >= 0) {
+        $var: int64 bk2 <- rd(post, li * 8);
+        $var: int64 h2 <- rd(bf, bk2 * 8);
+        $while (h2 < rd(bf, (bk2 + 1) * 8)) {
+            $var: ptr r <- fl_rec(fx, h2);
+            $var: int64 o <- rd(r, 0);
+            $if (o != 0xFFFE) { bb_u8(out, o as uint64); }
+            $if (o == 0xFFFE) { }
+            $else $if (o == 0x01) { fl_edge(out, bk2, rd(r, 72), lay); }
+            $else $if (o == 0x02 || (o >= 0xE8 && o <= 0xFB)) {
+                bwu(out, fl_dist(fx, ids, cur, rd(r, 16)) as uint64);
+                $if (o >= 0xE8 && o <= 0xF1) { bwu(out, fl_dist(fx, ids, cur, rd(r, 24)) as uint64); }
+                $if (o >= 0xF2) { bws(out, rd(r, 40)); }
+                fl_edge(out, bk2, rd(r, 72), lay); fl_edge(out, bk2, rd(r, 80), lay);
+            }
+            $else $if (o == 0x12) {
+                $var: int64 fw <- 8;
+                $if (rd(r, 8) == fl_t(fx, T_F32)) { fw <- 4; }
+                bwu(out, fl_mt(fx, rd(r, 8)) as uint64);
+                $var: int64 fb2 <- 0;
+                $while (fb2 < fw) { bb_u8(out, ((rd(r, 40) >&s (fb2 * 8)) & 255) as uint64); fb2 <- fb2 + 1; }
+            }
+            $else {
+                $var: ptr tp <- fl_tmpl(o);
+                $if (tp as int64 == 0) { wr(fx, 72, rd(fx, 72) + 1); wr(rd(fx, 88) as ptr, 80, o); $ret 0; }
+                $var: int64 oi <- 0;
+                $var: int64 ti <- 0;
+                $while (load_u8(tp + ti) != 0) {
+                    $var: int64 lt <- load_u8(tp + ti);
+                    $if (lt == 118) {
+                        $var: int64 oh <- rd(r, 16 + oi * 8);
+                        oi <- oi + 1;
+                        $if ((o == 0x8D || o == 0x8F) && oi == 3) { oh <- rd(r, 32); }
+                        bwu(out, fl_dist(fx, ids, cur, oh) as uint64);
+                    }
+                    $else $if (lt == 116) { bwu(out, fl_mt(fx, rd(r, 8)) as uint64); }
+                    $else $if (lt == 67) { bwu(out, fl_mc(fx, rd(r, 40)) as uint64); }
+                    $else $if (lt == 115) { bws(out, rd(r, 40)); }
+                    $else $if (lt == 117 || lt == 88) { bwu(out, rd(r, 40) as uint64); }
+                    $else $if (lt == 98 || lt == 102 || lt == 109 || lt == 111) { bb_u8(out, rd(r, 40) as uint64); }
+                    $else $if (lt == 76) {
+                        $var: ptr lst <- rd(r, 48) as ptr;
+                        bwu(out, rd(lst, 0) as uint64);
+                        $var: int64 ak <- 0;
+                        $while (ak < rd(lst, 0)) { bwu(out, fl_dist(fx, ids, cur, rd(lst, (ak + 1) * 8)) as uint64); ak <- ak + 1; }
+                    }
+                    ti <- ti + 1;
+                }
+            }
+            $if (rd(r, 56) == 1) { cur <- cur + 1; }
+            h2 <- h2 + 1;
+        }
+        li <- li - 1;
+    }
+    $if (rd(fx, 72) != 0) { $ret 0; }
+    $ret out;
+}
+
+# ---- canonical forms (docs/platform/vbf/9 Section 3.4): dead code, immediate forms, fused compare and branch, compact memory forms ------------------
+$fn: fl_isconst(ptr r) -> bool { $var: int64 o <- rd(r, 0); $ret o == 0x10 || (o >= 0x18 && o <= 0x1B); }
+$fn: fl_pure(int64 o) -> bool {
+    $ret o == 0x10 || o == 0x12 || o == 0x13 || o == 0x14 || o == 0x16 || (o >= 0x18 && o <= 0x1C) || o == 0x20 || o == 0x25 || o == 0x2A || o == 0x2F || (o >= 0x40 && o <= 0x46)
+        || o == 0x4A || o == 0x4B || (o >= 0x58 && o <= 0x62) || (o >= 0x68 && o <= 0x6F) || o == 0x70 || o == 0x71 || (o >= 0x78 && o <= 0x7A) || o == 0x7F || o == 0x80 || o == 0x81
+        || o == 0x82 || o == 0x83 || o == 0x8C || o == 0x90 || o == 0xBF || (o >= 0xC3 && o <= 0xCB);
+}
+# operand fields of a record: the values it reads
+$fn: fl_nv(int64 o) -> int64 {
+    $if (o == 0x02 || o == 0x00) { $ret 1; }
+    $if (o >= 0xE8 && o <= 0xF1) { $ret 2; }
+    $if (o >= 0xF2 && o <= 0xFB) { $ret 1; }
+    $var: ptr tp <- fl_tmpl(o);
+    $if (tp as int64 == 0) { $ret 0; }
+    $var: int64 c <- 0;
+    $var: int64 i <- 0;
+    $while (load_u8(tp + i) != 0) { $if (load_u8(tp + i) == 118) { c <- c + 1; } i <- i + 1; }
+    $ret c;
+}
+# adds delta to the use count of every value the record at h reads
+$fn: fl_touch(ptr fx, ptr uc, int64 h, int64 delta) -> void {
+    $var: ptr r <- fl_rec(fx, h);
+    $var: int64 o <- rd(r, 0);
+    $var: int64 nv <- fl_nv(o);
+    $var: int64 k <- 0;
+    $while (k < nv) { $var: int64 x <- rd(r, 16 + k * 8); $if (x >= 0) { wr(uc, x * 8, rd(uc, x * 8) + delta); } k <- k + 1; }
+    $var: ptr tp <- fl_tmpl(o);
+    $if (tp as int64 != 0) {
+        $var: int64 i <- 0;
+        $while (load_u8(tp + i) != 0) {
+            $if (load_u8(tp + i) == 76) {
+                $var: ptr lst <- rd(r, 48) as ptr;
+                $var: int64 q <- 0;
+                $while (q < rd(lst, 0)) { $var: int64 y <- rd(lst, (q + 1) * 8); $if (y >= 0) { wr(uc, y * 8, rd(uc, y * 8) + delta); } q <- q + 1; }
+            }
+            i <- i + 1;
+        }
+    }
+}
+$fn: fl_kill(ptr fx, ptr uc, int64 h) -> void {
+    fl_touch(fx, uc, h, 0 - 1);
+    $var: ptr r <- fl_rec(fx, h);
+    wr(r, 0, 0xFFFE); wr(r, 56, 0);
+}
+$fn: fl_imm_op(int64 o) -> int64 {
+    $if (o == 0x20) { $ret 0xC3; } $if (o == 0x25) { $ret 0xC4; } $if (o == 0x2A) { $ret 0xC5; }
+    $if (o == 0x40) { $ret 0xC6; } $if (o == 0x41) { $ret 0xC7; } $if (o == 0x42) { $ret 0xC8; }
+    $if (o == 0x44) { $ret 0xC9; } $if (o == 0x45) { $ret 0xCA; } $if (o == 0x46) { $ret 0xCB; }
+    $if (o == 0x30) { $ret 0xCC; } $if (o == 0x31) { $ret 0xCD; } $if (o == 0x32) { $ret 0xCE; } $if (o == 0x33) { $ret 0xCF; }
+    $ret 0 - 1;
+}
+$fn: fl_swap_pred(int64 p) -> int64 {
+    # eq ne ult ule ugt uge slt sle sgt sge: the predicate with the operands exchanged
+    $if (p == 2) { $ret 4; } $if (p == 4) { $ret 2; } $if (p == 3) { $ret 5; } $if (p == 5) { $ret 3; }
+    $if (p == 6) { $ret 8; } $if (p == 8) { $ret 6; } $if (p == 7) { $ret 9; } $if (p == 9) { $ret 7; }
+    $ret p;
+}
+$fn: fl_is_intty(int64 t) -> bool { $ret t >= 0 && (t == T_BOOL || ty_is_int(t)); }
+$fn: fl_canon(ptr fx) -> void {
+    $var: ptr cx <- rd(fx, 80) as ptr;
+    $var: int64 n <- rd(fx, 8);
+    $var: int64 np <- rd(fx, 56);
+    $var: ptr uc <- arena_alloc(cx, n * 8 + 8);
+    mem_zero(uc, n * 8 + 8);
+    $var: int64 i <- np;
+    $while (i < n) { fl_touch(fx, uc, i, 1); i <- i + 1; }
+    # dead pure instructions, last to first so that chains disappear in one sweep
+    i <- n - 1;
+    $while (i >= np) {
+        $var: ptr r <- fl_rec(fx, i);
+        $if (rd(r, 56) == 1 && rd(uc, i * 8) == 0 && fl_pure(rd(r, 0))) { fl_kill(fx, uc, i); }
+        i <- i - 1;
+    }
+    $var: int64 i8t <- vc_int(cx, rd(fx, 40) as ptr, 8);
+    $var: ptr bf <- rd(fx, 24) as ptr;
+    i <- np;
+    $while (i < n) {
+        $var: ptr r2 <- fl_rec(fx, i);
+        $var: int64 o <- rd(r2, 0);
+        $var: int64 io <- fl_imm_op(o);
+        $if (io >= 0 && o != 0xFFFE) {
+            $var: int64 ha <- rd(r2, 16);
+            $var: int64 hb <- rd(r2, 24);
+            $var: int64 ca <- 0;
+            $var: int64 cb <- 0;
+            $if (fl_isconst(fl_rec(fx, ha)) && rd(uc, ha * 8) == 1) { ca <- 1; }
+            $if (fl_isconst(fl_rec(fx, hb)) && rd(uc, hb * 8) == 1) { cb <- 1; }
+            $if (o == 0x25 && ca == 1 && rd(fl_rec(fx, ha), 40) == 0 && cb == 0) {
+                # a subtraction from zero is a negation
+                fl_kill(fx, uc, ha); wr(r2, 0, 0x2F); wr(r2, 16, hb); wr(r2, 24, 0 - 1);
+            } $else {
+                $var: int64 comm <- 0;
+                $if (o == 0x20 || o == 0x2A || o == 0x40 || o == 0x41 || o == 0x42) { comm <- 1; }
+                $if (ca == 1 && cb == 0 && comm == 1) { wr(r2, 16, hb); wr(r2, 24, ha); ha <- rd(r2, 16); hb <- rd(r2, 24); cb <- 1; ca <- 0; }
+                $if (cb == 1) {
+                    wr(r2, 0, io); wr(r2, 40, rd(fl_rec(fx, hb), 40)); wr(r2, 24, 0 - 1);
+                    fl_kill(fx, uc, hb);
+                    wr(uc, hb * 8, 0);
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    # fused compare and branch, return of a constant, compact memory forms
+    $var: int64 b <- 0;
+    $var: int64 nb <- rd(fx, 32) + 1;
+    $while (b <= nb) {
+        $var: int64 t <- rd(bf, (b + 1) * 8) - 1;
+        $if (t >= rd(bf, b * 8) && t >= np) {
+            $var: ptr tr <- fl_rec(fx, t);
+            $var: int64 to <- rd(tr, 0);
+            $if (to == 0x02) {
+                $var: int64 cnd <- rd(tr, 16);
+                $var: ptr cr <- fl_rec(fx, cnd);
+                $var: int64 co <- rd(cr, 0);
+                $if (cnd == t - 1 && rd(uc, cnd * 8) == 1 && co >= 0x58 && co <= 0x61 && fl_is_intty(rd(fl_rec(fx, rd(cr, 16)), 64)) && fl_is_intty(rd(fl_rec(fx, rd(cr, 24)), 64))) {
+                    $var: int64 pr <- co - 0x58;
+                    $var: int64 xa <- rd(cr, 16);
+                    $var: int64 xb <- rd(cr, 24);
+                    $var: int64 kb <- 0;
+                    $if (fl_isconst(fl_rec(fx, xb)) && rd(uc, xb * 8) == 1) { kb <- 1; }
+                    $else $if (fl_isconst(fl_rec(fx, xa)) && rd(uc, xa * 8) == 1) { $var: int64 sw <- xa; xa <- xb; xb <- sw; pr <- fl_swap_pred(pr); kb <- 1; }
+                    wr(cr, 0, 0xFFFE); wr(cr, 56, 0);
+                    $if (kb == 1) {
+                        wr(tr, 0, 0xF2 + pr); wr(tr, 16, xa); wr(tr, 40, rd(fl_rec(fx, xb), 40)); wr(tr, 24, 0 - 1);
+                        fl_kill(fx, uc, xb);
+                    } $else { wr(tr, 0, 0xE8 + pr); wr(tr, 16, xa); wr(tr, 24, xb); }
+                }
+            }
+            $if (to == 0x00) {
+                $var: int64 rv <- rd(tr, 16);
+                $if (fl_isconst(fl_rec(fx, rv)) && rd(uc, rv * 8) == 1) {
+                    wr(tr, 0, 0x0C); wr(tr, 40, rd(fl_rec(fx, rv), 40)); wr(tr, 16, 0 - 1);
+                    fl_kill(fx, uc, rv);
+                }
+            }
+        }
+        b <- b + 1;
+    }
+    i <- np;
+    $while (i < n) {
+        $var: ptr r3 <- fl_rec(fx, i);
+        $var: int64 o3 <- rd(r3, 0);
+        $if (o3 == 0x88 && rd(r3, 8) == i8t && rd(r3, 40) == 15) { wr(r3, 0, 0xAA); }
+        $else $if (o3 == 0x89 && rd(r3, 40) == 15) {
+            $var: int64 vv <- rd(r3, 16);
+            $var: ptr vr <- fl_rec(fx, vv);
+            $var: int64 vt <- rd(vr, 64);
+            $if (rd(vr, 0) == 0x18 && rd(uc, vv * 8) == 1) {
+                wr(r3, 0, 0xAC); wr(r3, 16, rd(r3, 24)); wr(r3, 24, 0 - 1); wr(r3, 40, rd(vr, 40));
+                wr(vr, 0, 0xFFFE); wr(vr, 56, 0);
+            } $else $if (vt == T_I8 || vt == T_U8) { wr(r3, 0, 0xAB); }
+        }
+        i <- i + 1;
+    }
+}
+
+# the IR of the function in the VIR state; returns the encoded body (0 when an operation has no translation yet)
+$fn: fl_function(ptr cx, ptr mx, ptr tab, int64 fi, ptr fi2uid) -> ptr {
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: ptr fx <- arena_alloc(cx, FX_SIZE);
+    mem_zero(fx, FX_SIZE);
+    $var: int64 cap <- n * 4 + 256;
+    wr(fx, 0, arena_alloc(cx, cap * IR_REC) as int64);
+    wr(fx, 16, arena_alloc(cx, rd(cx, V_NTEMP) * 8 + 8) as int64);
+    wr(fx, 40, tab as int64); wr(fx, 48, fi2uid as int64); wr(fx, 80, cx as int64); wr(fx, 88, mx as int64);
+    $var: int64 z0 <- 0;
+    $while (z0 < rd(cx, V_NTEMP)) { wr(rd(fx, 16) as ptr, z0 * 8, 0 - 1); z0 <- z0 + 1; }
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 sr <- rd(fr, 112);
+    $var: int64 np <- rd(fr, 24) + sr;
+    wr(fx, 56, np);
+    $var: int64 k <- 0;
+    $while (k < np) {
+        $var: int64 pt <- T_PTR;
+        $if (k >= sr) { pt <- ty_mach(cx, fn_ptype(fr, k - sr)); }
+        $var: int64 ph <- fl_e(fx, 0xFFFF, fl_t(fx, pt), 0, 0, 0);
+        wr(fl_rec(fx, ph), 64, pt);
+        k <- k + 1;
+    }
+    # blocks: the entry block 0 holds the frame and the parameter stores; the VIR blocks follow in order; a last block traps
+    $var: ptr bid <- arena_alloc(cx, n * 8 + 8);
+    $var: ptr labblk <- arena_alloc(cx, (rd(cx, V_NLABEL) + 1) * 8);
+    $var: int64 nbk <- 0;
+    $var: int64 cb <- 0;
+    $var: int64 lead <- 1;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r0 <- vir_rec(cx, i);
+        $var: int64 op0 <- rd(r0, 0);
+        $if (op0 == VO_LABEL) { lead <- 1; }
+        $if (lead == 1) { nbk <- nbk + 1; cb <- nbk; lead <- 0; }
+        wr(bid, i * 8, cb);
+        $if (op0 == VO_LABEL) { wr(labblk, rd(r0, 40) * 8, cb); }
+        $if (op0 == VO_JMP || op0 == VO_BRZ || op0 == VO_BRNZ || op0 == VO_RET || op0 == VO_TRAP) { lead <- 1; }
+        i <- i + 1;
+    }
+    $var: int64 lastb <- nbk + 1;
+    wr(fx, 32, nbk);
+    wr(fx, 24, arena_alloc(cx, (nbk + 4) * 8) as int64);
+    $var: ptr bf <- rd(fx, 24) as ptr;
+    wr(bf, 0, rd(fx, 8));
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    wr(fx, 64, 0 - 1);
+    $if (ns > 0) {
+        $var: int64 at <- vc_intern(cx, tab, 6, fl_t(fx, T_I64), ns, 0, tab);
+        $var: int64 al <- fl_e(fx, 0x90, at, 0, 0, 0);
+        wr(fx, 64, fl_e(fx, 0xBF, vc_int(cx, tab, 8), al, 0, 0));
+    }
+    k <- 0;
+    $while (k < np) { $var: int64 sa <- fl_slot(fx, k); fl_e(fx, 0x89, 0, k, sa, 15); k <- k + 1; }
+    fl_br(fx, 1);
+    $var: int64 term <- 1;
+    $var: int64 prev <- 0;
+    i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $var: int64 bi <- rd(bid, i * 8);
+        $if (bi != prev) {
+            $if (term == 0) { fl_br(fx, bi); }
+            wr(bf, bi * 8, rd(fx, 8));
+            prev <- bi; term <- 0;
+        }
+        $if (op == VO_LABEL) { }
+        $else $if (op == VO_JMP) { fl_br(fx, rd(labblk, rd(r, 40) * 8)); term <- 1; }
+        $else $if (op == VO_BRZ || op == VO_BRNZ) {
+            $var: int64 cond <- rd(rd(fx, 16) as ptr, rd(r, 24) * 8);
+            $var: int64 fall <- bi + 1;
+            $if (i + 1 < n) { fall <- rd(bid, (i + 1) * 8); } $else { fall <- lastb; }
+            $var: int64 tgt <- rd(labblk, rd(r, 40) * 8);
+            $var: int64 br <- fl_e(fx, 0x02, 0, cond, 0, 0);
+            $if (op == VO_BRZ) { wr(fl_rec(fx, br), 72, fall); wr(fl_rec(fx, br), 80, tgt); }
+            $else { wr(fl_rec(fx, br), 72, tgt); wr(fl_rec(fx, br), 80, fall); }
+            term <- 1;
+        }
+        $else { term <- fl_instr(fx, i); }
+        i <- i + 1;
+    }
+    $if (term == 0) { fl_br(fx, lastb); }
+    wr(bf, lastb * 8, rd(fx, 8));
+    fl_e(fx, 0x04, 0, 0, 0, 0);
+    wr(bf, (lastb + 1) * 8, rd(fx, 8));
+    wr(fx, 32, lastb);
+    $if (rd(fx, 72) != 0) { $ret 0; }
+    fl_canon(fx);
+    $ret fl_encode(fx);
+}
+
+# the declaration sections and the function bodies of the module, read back from the stored function section so that what is written is what a reader sees
+$fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) -> int64 {
+    $var: int64 nf <- rd(cx, B_NFN);
+    $if (nf == 0) { $ret 0 - 1; }
+    mem_zero(rd(cx, Y_FN_TABLE) as ptr, MAX_FNS * FN_REC);
+    wr(cx, Y_FN_COUNT, 0);
+    $var: int64 nfr <- virb_open(cx, virb, vlen);
+    $if (nfr < 0) { $ret 0 - 1; }
+    $var: int64 total <- rd(cx, Y_FN_COUNT);
+    $var: int64 body_pos <- rd(cx, B_RPOS);
+    $var: ptr tab <- arena_alloc(cx, VC_MAX * VC_REC);
+    $var: ptr fi2uid <- arena_alloc(cx, (total + 1) * 8);
+    $var: ptr uidfi <- arena_alloc(cx, (nfr + 1) * 8);
+    $var: ptr mx <- arena_alloc(cx, 256);
+    mem_zero(mx, 256);
+    wr(mx, 24, arena_alloc(cx, 2048 * 8) as int64); wr(mx, 32, arena_alloc(cx, 2048 * 8 * 8) as int64);
+    wr(mx, 40, arena_alloc(cx, 2048 * 8) as int64); wr(mx, 48, arena_alloc(cx, 2048 * 8) as int64);
+    mem_zero(rd(mx, 24) as ptr, 16384); mem_zero(rd(mx, 40) as ptr, 16384);
+    $var: int64 uz <- 0;
+    $while (uz < 2048) { wr(rd(mx, 48) as ptr, uz * 8, 0 - 1); uz <- uz + 1; }
+    wr(mx, 0, arena_alloc(cx, 65536 * 8) as int64); wr(mx, 8, 0);
+    wr(mx, 16, arena_alloc(cx, 64 * 8) as int64);
+    $var: int64 z <- 0;
+    $while (z < 64) { wr(rd(mx, 16) as ptr, z * 8, 0); z <- z + 1; }
+    z <- 0;
+    $while (z <= total) { wr(fi2uid, z * 8, 0 - 1); z <- z + 1; }
+    wr(cx, Y_NTYPS, 0);
+    $var: int64 k <- 0;
+    $while (k < nfr) {
+        $var: int64 mark <- vir_begin(cx, 0);
+        $var: int64 uid <- virb_function(cx, total);
+        $if (uid < 0) { vir_end(cx, mark); $ret 0 - 1; }
+        $var: int64 vi <- 0;
+        $while (vi < rd(cx, V_COUNT)) {
+            $var: ptr vr <- vir_rec(cx, vi);
+            $var: int64 sn <- 0 - 1;
+            $if (rd(vr, 0) == VO_SYSCALL && rd(vr, 40) >= 0 && rd(vr, 40) < 1024) { sn <- rd(vr, 40); }
+            $if (rd(vr, 0) == VO_ATOMIC && (rd(vr, 40) == 7 || rd(vr, 40) == 8)) { sn <- 1024 + rd(vr, 40) - 6; }
+            $if (sn >= 0 && rd(vr, 32) <= 6 && rd(rd(mx, 24) as ptr, sn * 8) == 0) {
+                wr(rd(mx, 24) as ptr, sn * 8, rd(vr, 32) + 1);
+                wr(rd(mx, 40) as ptr, sn * 8, ty_mach(cx, rd(vr, 8)));
+                $var: int64 sq <- 0;
+                $while (sq < rd(vr, 32)) { wr(rd(mx, 32) as ptr, (sn * 8 + sq) * 8, vir_temp_type(cx, rd(vir_rec(cx, vi - rd(vr, 32) + sq), 24))); sq <- sq + 1; }
+            }
+            vi <- vi + 1;
+        }
+        vir_end(cx, mark);
+        wr(fi2uid, uid * 8, k); wr(uidfi, k * 8, uid);
+        k <- k + 1;
+    }
+    # the native services come first (docs/platform/vbf/4 Section 7.3): one import row per used system call number, ascending
+    $var: int64 nimp <- 0;
+    $var: int64 sc <- 0;
+    $while (sc < 2048) { $if (rd(rd(mx, 24) as ptr, sc * 8) != 0) { wr(rd(mx, 48) as ptr, sc * 8, nimp); nimp <- nimp + 1; } sc <- sc + 1; }
+    z <- 0;
+    $while (z <= total) { $if (rd(fi2uid, z * 8) >= 0) { wr(fi2uid, z * 8, rd(fi2uid, z * 8) + nimp); } z <- z + 1; }
+    # the entity rows: kind, provisional type, capability class
+    $var: int64 nrow <- nfr + nimp;
+    $var: ptr rowk <- arena_alloc(cx, nrow * 8 + 8);
+    $var: ptr rowt <- arena_alloc(cx, nrow * 8 + 8);
+    $var: ptr rowc <- arena_alloc(cx, nrow * 8 + 8);
+    $var: int64 ri <- 0;
+    sc <- 0;
+    $while (sc < 2048) {
+        $if (rd(rd(mx, 24) as ptr, sc * 8) != 0) {
+            $var: int64 na <- rd(rd(mx, 24) as ptr, sc * 8) - 1;
+            $var: ptr nids <- arena_alloc(cx, (na + 1) * 8);
+            $var: int64 nq <- 0;
+            $while (nq < na) { wr(nids, nq * 8, vc_mach(cx, tab, rd(rd(mx, 32) as ptr, (sc * 8 + nq) * 8))); nq <- nq + 1; }
+            $var: int64 nrt <- vc_mach(cx, tab, rd(rd(mx, 40) as ptr, sc * 8));
+            wr(rowk, ri * 8, 10); wr(rowt, ri * 8, vc_intern(cx, tab, 11, nrt, 0, na, nids));
+            $var: int64 cap <- 1;
+            $if (sc < 1024 && (sc == 60 || sc == 231)) { cap <- 3; }
+            $if (sc < 1024 && (sc == 9 || sc == 11 || sc == 12 || sc == 109)) { cap <- 2; }
+            wr(rowc, ri * 8, cap);
+            ri <- ri + 1;
+        }
+        sc <- sc + 1;
+    }
+    k <- 0;
+    $while (k < nfr) {
+        wr(rowt, ri * 8, vc_fn_type(cx, tab, fn_rec(cx, rd(uidfi, k * 8))));
+        $if (k + 1 == entry_uid_plus_one) { wr(rowk, ri * 8, 0); } $else { wr(rowk, ri * 8, 16); }
+        ri <- ri + 1;
+        k <- k + 1;
+    }
+    wr(mx, 88, arena_alloc(cx, 8388608 * 8) as int64); wr(mx, 96, 0);
+    wr(mx, 104, arena_alloc(cx, VC_MAX * 8) as int64);
+    wr(mx, 112, arena_alloc(cx, 65536 * 8) as int64); wr(mx, 120, arena_alloc(cx, 65536 * 8) as int64); wr(mx, 128, 0);
+    $var: int64 q0 <- 0;
+    $while (q0 < 65536) { wr(rd(mx, 112) as ptr, q0 * 8, 0 - 1); q0 <- q0 + 1; }
+    $var: ptr flow <- bw_new(cx, 268435456);
+    $var: int64 ok <- 1;
+    $var: int64 pass <- 0;
+    $while (pass < 2) {
+        wr(mx, 56, pass);
+        wr(flow, 8, 0);
+        $if (pass == 1) {
+            # the final type numbering: post-order from the entity rows, then from the type operands of the bodies in layout order
+            $var: int64 nty <- rd(cx, Y_NTYPS);
+            $var: ptr cnt <- arena_alloc(cx, 16);
+            wr(cnt, 0, 0);
+            $var: int64 u0 <- 0;
+            $while (u0 < VC_MAX) { wr(rd(mx, 104) as ptr, u0 * 8, 0 - 1); u0 <- u0 + 1; }
+            $var: int64 rr <- 0;
+            $while (rr < nrow) { vc_visit(tab, rd(mx, 104) as ptr, cnt, rd(rowt, rr * 8)); rr <- rr + 1; }
+            rr <- 0;
+            $while (rr < rd(mx, 96)) { vc_visit(tab, rd(mx, 104) as ptr, cnt, rd(rd(mx, 88) as ptr, rr * 8)); rr <- rr + 1; }
+            wr(mx, 136, rd(cnt, 0));
+            wr(cx, Y_NTYPS, nty);
+        }
+        wr(cx, B_RPOS, body_pos);
+        k <- 0;
+        $while (k < nfr) {
+            $var: int64 mark2 <- vir_begin(cx, 0);
+            $var: int64 uid2 <- virb_function(cx, total);
+            $if (uid2 < 0) { $ret 0 - 1; }
+            $var: ptr body <- fl_function(cx, mx, tab, uid2, fi2uid);
+            $if (body as int64 == 0) { ok <- 0; }
+            $else { bwu(flow, bb_len(body)); bb_put(flow, bb_ptr(body), bb_len(body)); }
+            vir_end(cx, mark2);
+            k <- k + 1;
+        }
+        pass <- pass + 1;
+    }
+    $if ((rd(cx, C_FLAGS) & F_STATS) != 0) {
+        out_str(2, "flow: ");
+        $if (ok == 1) { out_str(2, "all functions translated\n"); }
+        $else {
+            out_str(2, "functions without a translation; unsupported VIR operations:");
+            $var: int64 u <- 0;
+            $while (u < 64) { $if (rd(rd(mx, 16) as ptr, u * 8) != 0) { out_str(2, " "); out_dec(cx, 2, u); out_str(2, "x"); out_dec(cx, 2, rd(rd(mx, 16) as ptr, u * 8)); } u <- u + 1; }
+            out_str(2, "\n");
+        }
+        out_str(2, "flow: types "); out_dec(cx, 2, rd(mx, 136)); out_str(2, " of "); out_dec(cx, 2, rd(cx, Y_NTYPS)); out_str(2, ", constants "); out_dec(cx, 2, rd(mx, 128)); out_str(2, "\n");
+    }
+    # the entity table and the type table with the final numbering
+    $var: ptr rows <- bw_new(cx, nrow * 16 + 64);
+    bwu(rows, nrow as uint64);
+    ri <- 0;
+    $while (ri < nrow) {
+        bb_u8(rows, rd(rowk, ri * 8) as uint64);
+        bwu(rows, rd(rd(mx, 104) as ptr, rd(rowt, ri * 8) * 8) as uint64);
+        $if (rd(rowk, ri * 8) == 10) { bb_u8(rows, rd(rowc, ri * 8) as uint64); }
+        ri <- ri + 1;
+    }
+    $var: int64 nt <- rd(mx, 136);
+    $var: ptr inv <- arena_alloc(cx, nt * 8 + 8);
+    $var: int64 i <- 0;
+    $while (i < rd(cx, Y_NTYPS)) { $if (rd(rd(mx, 104) as ptr, i * 8) >= 0) { wr(inv, rd(rd(mx, 104) as ptr, i * 8) * 8, i); } i <- i + 1; }
+    $var: ptr ts <- bw_new(cx, nt * 24 + 64);
+    bwu(ts, nt as uint64);
+    $var: ptr nw <- rd(mx, 104) as ptr;
+    i <- 0;
+    $while (i < nt) {
+        $var: ptr r <- tab + rd(inv, i * 8) * VC_REC;
+        $var: int64 tag <- rd(r, 0);
+        bb_u8(ts, tag as uint64);
+        $if (tag == 1) { bwu(ts, rd(r, 8) as uint64); }
+        $else $if (tag == 2) { bb_u8(ts, rd(r, 8) as uint64); }
+        $else $if (tag == 3) { bwu(ts, rd(nw, rd(r, 8) * 8) as uint64); bb_u8(ts, 0); }
+        $else $if (tag == 6) { bwu(ts, rd(nw, rd(r, 8) * 8) as uint64); bwu(ts, rd(r, 16) as uint64); }
+        $else $if (tag == 11) {
+            bwu(ts, rd(r, 24) as uint64);
+            $var: int64 kk <- 0;
+            $while (kk < rd(r, 24)) { bwu(ts, rd(nw, rd(rd(r, 32) as ptr, kk * 8) * 8) as uint64); kk <- kk + 1; }
+            bwu(ts, rd(nw, rd(r, 8) * 8) as uint64);
+        }
+        i <- i + 1;
+    }
+    vbf_extra(cx, 3, bb_ptr(ts), bb_len(ts) as int64);
+    vbf_extra(cx, 6, bb_ptr(rows), bb_len(rows) as int64);
+    $if (nimp > 0) {
+        # NATIVE module entries: namespace 1 is the Linux system call table (ordinal = call number), namespace 2 the processor services (ordinal 1 time stamp, 2 pause);
+        # the namespace numbers are PENDING CONVENTION R14-VBF2-09
+        $var: ptr im <- bw_new(cx, nimp * 4 + 64);
+        $var: int64 nsx <- 0;
+        $var: int64 ns1 <- 0;
+        $var: int64 ns2 <- 0;
+        sc <- 0;
+        $while (sc < 1024) { $if (rd(rd(mx, 24) as ptr, sc * 8) != 0) { ns1 <- ns1 + 1; } $if (rd(rd(mx, 24) as ptr, (sc + 1024) * 8) != 0) { ns2 <- ns2 + 1; } sc <- sc + 1; }
+        $if (ns1 > 0) { nsx <- nsx + 1; }
+        $if (ns2 > 0) { nsx <- nsx + 1; }
+        bwu(im, nsx as uint64);
+        $var: int64 nsi <- 0;
+        $while (nsi < 2) {
+            $var: int64 cntn <- ns1;
+            $if (nsi == 1) { cntn <- ns2; }
+            $if (cntn > 0) {
+                bb_u8(im, 1); bb_le(im, (nsi + 1) as uint64, 4); bwu(im, cntn as uint64);
+                $var: int64 prevn <- 0 - 1;
+                sc <- 0;
+                $while (sc < 1024) {
+                    $if (rd(rd(mx, 24) as ptr, (sc + nsi * 1024) * 8) != 0) {
+                        $if (prevn < 0) { bwu(im, sc as uint64); } $else { bwu(im, (sc - prevn - 1) as uint64); }
+                        prevn <- sc;
+                    }
+                    sc <- sc + 1;
+                }
+            }
+            nsi <- nsi + 1;
+        }
+        vbf_extra(cx, 2, bb_ptr(im), bb_len(im) as int64);
+    }
+    $if (ok == 1) {
+        vbf_extra(cx, 10, bb_ptr(flow), bb_len(flow) as int64);
+        $if (rd(mx, 128) > 0) {
+            $var: ptr cn <- bw_new(cx, rd(mx, 128) * 12 + 16);
+            bwu(cn, rd(mx, 128) as uint64);
+            i <- 0;
+            $while (i < rd(mx, 128)) { bb_u8(cn, 2); bwu(cn, 0); bwu(cn, rd(rd(mx, 120) as ptr, i * 8) as uint64); i <- i + 1; }
+            $var: ptr dt <- bw_new(cx, rd(cx, Y_STR_LEN) + 16);
+            bwu(dt, 1); bb_u8(dt, 0); bb_u8(dt, 0); bwu(dt, rd(cx, Y_STR_LEN) as uint64);
+            bb_put(dt, rd(cx, Y_STR_BASE) as ptr, rd(cx, Y_STR_LEN) as uint64);
+            vbf_extra(cx, 4, bb_ptr(cn), bb_len(cn) as int64);
+            vbf_extra(cx, 5, bb_ptr(dt), bb_len(dt) as int64);
+        }
+    }
+    $ret nimp;
+}

@@ -653,7 +653,7 @@ The platform documents specify the products that sit on top of the language: the
 | [`0-index.md`](../platform/0-index.md) | none (index of the set) |
 | [`1-platform-overview-and-layering.md`](../platform/1-platform-overview-and-layering.md) | none (overview and layering; the products map to `platform/{vbf,seal,vc,dcvbf,vvm,vre,vdk}/`) |
 
-### `platform/vbf/` (23 Specs -> `vetra/vdk/tools/vetrac/vbf/`, classic `platform/vbf/`; VLZ parts stay in `vdk/vre/vlib/_base/`)
+### `platform/vbf/` (23 Specs -> `vetra/vdk/tools/vetrac/compl/bytecode/vbf/`, classic `platform/vbf/`; VLZ parts stay in `vdk/vre/vlib/_base/`)
 | Specification | `vetra/` Implementation Target |
 | :--- | :--- |
 | [`1-overview-and-goals.md`](../platform/vbf/1-overview-and-goals.md) | `platform/vbf/container.vtra` |
@@ -711,7 +711,7 @@ The platform documents specify the products that sit on top of the language: the
 | [`21-vc-conformance-and-pending.md`](../platform/seal/21-vc-conformance-and-pending.md) | `platform/vc/chain.vtra` |
 | [`22-vc-cli-commands.md`](../platform/seal/22-vc-cli-commands.md) | `platform/vc/cli.vtra`, `cli/vc.vtra` |
 
-### `platform/dcvbf/` (19 Specs -> unified into `vetra/vdk/tools/vetrac/vbf/`, classic `platform/dcvbf/`)
+### `platform/dcvbf/` (19 Specs -> unified into `vetra/vdk/tools/vetrac/compl/bytecode/vbf/`, classic `platform/dcvbf/`)
 | Specification | `vetra/` Implementation Target |
 | :--- | :--- |
 | [`1-overview-and-goals.md`](../platform/dcvbf/1-overview-and-goals.md) | `platform/dcvbf/manifest.vtra` |
