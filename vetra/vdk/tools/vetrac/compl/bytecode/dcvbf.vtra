@@ -1662,19 +1662,114 @@ $fn: dcv_name_less(ptr a, ptr b) -> bool {
     }
     $ret false;
 }
+# a name the recovery table can hold: [A-Za-z0-9_]+, not starting with a digit, at most 255 bytes
+$fn: dcv_name_ok(ptr p, int64 n) -> bool {
+    $if (n < 1 || n > 255) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 c <- load_u8(p + i);
+        $var: int64 ok <- 0;
+        $if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95) { ok <- 1; }
+        $if (c >= 48 && c <= 57 && i > 0) { ok <- 1; }
+        $if (ok == 0) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# the wrap of one tier key to a recipient public key into the record (100 bytes) at out; returns 1 on success
+$fn: dcv_wrap_one(ptr cx, ptr recip, ptr rec, ptr mfh, int64 tier, ptr key, ptr out) -> int64 {
+    $var: ptr ephem <- arena_alloc(cx, 32);
+    $if (dcv_random(cx, ephem, 32) == 0) { $ret 0; }
+    $var: ptr rx <- arena_alloc(cx, 32);
+    ed_to_x25519(cx, recip, rx);
+    $var: ptr kid <- arena_alloc(cx, 16);
+    dcv_key_id(cx, recip, kid);
+    $var: ptr wd <- arena_alloc(cx, 128);
+    $var: ptr wrec <- arena_alloc(cx, 128);
+    store_i64(wd, rx as int64); store_i64(wd + 8, ephem as int64); store_i64(wd + 16, 1); store_i64(wd + 24, rec as int64); store_i64(wd + 32, mfh as int64);
+    store_i64(wd + 40, tier); store_i64(wd + 48, key as int64); store_i64(wd + 56, kid as int64); store_i64(wd + 64, wrec as int64);
+    $if (dcv_wrap(cx, wd) == 0) { $ret 0; }
+    mem_copy(out, kid, 16); store_u8(out + 16, tier as uint8); store_u8(out + 17, 0); store_u8(out + 18, 0); store_u8(out + 19, 0);
+    mem_copy(out + 20, wrec, 80);
+    $ret 1;
+}
+# seals one plaintext as a section: returns the stored length; the stored bytes are in a new persistent buffer returned through outp
+$fn: dcv_seal_one(ptr cx, ptr key, ptr rec, ptr core, int64 kind, ptr nonce, ptr pt, uint64 ptlen, ptr outp) -> uint64 {
+    $var: ptr sk <- arena_alloc(cx, 32);
+    dcv_section_key(cx, key, rec, kind, sk);
+    $var: uint64 st <- ptlen + dcv_segments(ptlen, 16) * 16;
+    $var: ptr o <- perm_alloc(cx, st + 16);
+    $var: ptr sd <- arena_alloc(cx, 128);
+    store_i64(sd, sk as int64); store_i64(sd + 8, nonce as int64); store_i64(sd + 16, rec as int64); store_i64(sd + 24, core as int64);
+    store_i64(sd + 32, kind); store_i64(sd + 40, 16); store_i64(sd + 48, pt as int64); store_i64(sd + 56, ptlen as int64); store_i64(sd + 64, o as int64);
+    dcv_seal_section(cx, sd);
+    store_i64(outp, o as int64);
+    $ret st;
+}
+# one manifest entry
+$fn: dcv_entry(ptr mf, int64 kind, int64 tier, int64 comp, uint64 enc, uint64 raw, ptr nonce, ptr hash) -> void {
+    bb_le(mf, kind as uint64, 2); bb_u8(mf, tier as uint64); bb_u8(mf, comp as uint64); bwu(mf, enc); bwu(mf, raw); bb_put(mf, nonce, 16); bb_put(mf, hash, 32);
+}
+$fn: dcv_vlz(ptr cx, ptr data, uint64 n, ptr dict, uint64 dn, int64 dict_id) -> ptr {
+    # returns a buffer [length u64][stream]
+    $var: ptr vd <- arena_alloc(cx, 64);
+    $var: ptr vout <- arena_alloc(cx, n * 2 + 64);
+    store_i64(vd, data as int64); store_i64(vd + 8, n as int64); store_i64(vd + 16, dict as int64); store_i64(vd + 24, dn as int64);
+    store_i64(vd + 32, vout as int64); store_i64(vd + 40, 3); store_i64(vd + 48, dict_id);
+    $var: uint64 l <- vlz_encode(cx, vd);
+    $var: ptr r <- arena_alloc(cx, l + 16);
+    store_i64(r, l as int64);
+    mem_copy(r + 8, vout, l);
+    $ret r;
+}
 $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
     $var: ptr rhex <- rd(cx, C_RECIP) as ptr;
-    $if (rhex as int64 == 0 || str_len(rhex) != 64) { diag_emit(cx, E_ICE, 0, "--recipient needs the 64 hex digits of an Ed25519 public key"); $ret 1; }
     $var: ptr lp <- arena_alloc(cx, 16);
-    $var: ptr recip <- hex_decode(cx, rhex, lp);
+    $var: ptr recip <- 0 as ptr;
+    $if (rd(cx, C_AUTHH) != 0) {
+        $var: ptr ahx <- rd(cx, C_AUTHH) as ptr;
+        $if (str_len(ahx) != 64) { diag_emit(cx, E_ICE, 0, "--authority needs the 64 hex digits of an Ed25519 public key"); $ret 1; }
+        wr(cx, C_AUTH, hex_decode(cx, ahx, lp) as int64);
+    }
+    $if (rd(cx, C_RVC) != 0) {
+        # the recipient is the subject of a certificate that validates for source recovery of this module, at tier 2
+        $var: ptr cdat <- read_file(cx, rd(cx, C_RVC) as ptr);
+        $if (cdat as int64 == 0) { diag_emit(cx, E_ICE, 0, "cannot read the recipient certificate"); $ret 1; }
+        $var: int64 clen <- rd(cx, C_TMP_LEN);
+        $var: ptr anc <- rd(cx, C_ANCHOR) as ptr;
+        $if (anc as int64 == 0 || str_len(anc) != 64) { diag_emit(cx, E_ICE, 0, "--recipient-vc needs --anchor with the 64 hex digits of the trust anchor key"); $ret 1; }
+        $var: ptr vv <- arena_alloc(cx, 128);
+        mem_zero(vv, 128);
+        wr(vv, 0, hex_decode(cx, anc, lp) as int64); wr(vv, 16, SC_RECOVERY); wr(vv, 32, plain as int64); wr(vv, 40, 2);
+        $if (rd(cx, C_AT) != 0) { wr(vv, 8, rd(cx, C_AT)); } $else { wr(vv, 8, $sys_time(0)); }
+        $var: ptr chain <- arena_alloc(cx, 16 * 16);
+        $var: int64 ci <- 0;
+        $while (ci < rd(cx, C_NCHAIN)) {
+            $var: ptr cd2 <- read_file(cx, rd(rd(cx, C_CHAINS) as ptr, ci * 8) as ptr);
+            $if (cd2 as int64 == 0) { diag_emit(cx, E_ICE, 0, "cannot read a chain file"); $ret 1; }
+            wr(chain, ci * 16, cd2 as int64); wr(chain, ci * 16 + 8, rd(cx, C_TMP_LEN));
+            ci <- ci + 1;
+        }
+        wr(vv, 48, rd(cx, C_NCHAIN)); wr(vv, 56, chain as int64);
+        $if (vc_validate(cx, vv, cdat, clen) != 0) { diag_emit(cx, E_ICE, 0, "the recipient certificate does not authorize source recovery of this module"); $ret 1; }
+        $var: ptr leafc <- arena_alloc(cx, VC_SIZE);
+        vc_parse(cx, cdat, clen, leafc);
+        recip <- rd(leafc, 40) as ptr;
+        $if (rd(leafc, 144) != 0) { recip <- rd(leafc, 144) as ptr; }
+    } $else {
+        $if (rhex as int64 == 0 || str_len(rhex) != 64) { diag_emit(cx, E_ICE, 0, "--recipient needs the 64 hex digits of an Ed25519 public key (or --recipient-vc)"); $ret 1; }
+        recip <- hex_decode(cx, rhex, lp);
+    }
+    $var: ptr recip1 <- 0 as ptr;
+    $if (rd(cx, C_RECIP1) != 0) {
+        $var: ptr r1h <- rd(cx, C_RECIP1) as ptr;
+        $if (str_len(r1h) != 64) { diag_emit(cx, E_ICE, 0, "--recipient-tier1 needs the 64 hex digits of an Ed25519 public key"); $ret 1; }
+        recip1 <- hex_decode(cx, r1h, lp);
+    }
     $var: ptr kk <- arena_alloc(cx, 32);
     $var: ptr rec <- arena_alloc(cx, 16);
-    $var: ptr n50 <- arena_alloc(cx, 16);
-    $var: ptr n58 <- arena_alloc(cx, 16);
-    $var: ptr ephem <- arena_alloc(cx, 32);
-    $if (dcv_random(cx, kk, 32) == 0 || dcv_random(cx, rec, 16) == 0 || dcv_random(cx, n50, 16) == 0 || dcv_random(cx, n58, 16) == 0 || dcv_random(cx, ephem, 32) == 0) {
-        diag_emit(cx, E_ICE, 0, "the system entropy source failed"); $ret 1;
-    }
+    $var: ptr nn <- arena_alloc(cx, 80);
+    $if (dcv_random(cx, kk, 32) == 0 || dcv_random(cx, rec, 16) == 0 || dcv_random(cx, nn, 80) == 0) { diag_emit(cx, E_ICE, 0, "the system entropy source failed"); $ret 1; }
     $var: ptr k1 <- arena_alloc(cx, 32);
     dcv_tier_key(cx, kk, rec, 1, k1);
     # the user files, in the order of their logical names
@@ -1694,9 +1789,40 @@ $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
         wr(idx, (b + 1) * 8, cur);
         a <- a + 1;
     }
-    # the plaintexts: RSRC (file facts) and the tier 1 text stream (file names)
+    # RNAM: the names of the local functions, keyed by uid; the uid space of the core is counted here (docs/platform/dcvbf/6 Section 1.1)
+    $var: int64 nimp <- rd(cx, Y_NIMP);
+    $var: int64 nfr <- rd(cx, Y_NFR);
+    $var: ptr rn <- bw_new(cx, nfr * 8 + 64);
+    $var: ptr s1 <- bw_new(cx, 1048576);
+    $var: ptr rows <- bw_new(cx, nfr * 8 + 64);
+    $var: int64 nrows <- 0;
+    $var: int64 prevu <- 0 - 1;
+    $var: int64 q <- 0;
+    $while (q < nfr) {
+        $var: int64 fi <- rd(rd(cx, Y_UIDFI) as ptr, q * 8);
+        $var: ptr np <- rd(rd(cx, Y_NAMES) as ptr, fi * 8) as ptr;
+        $var: int64 nl <- rd(rd(cx, Y_NAMELEN) as ptr, fi * 8);
+        $if (np as int64 != 0 && dcv_name_ok(np, nl)) {
+            $var: int64 u <- nimp + q;
+            $if (prevu < 0) { bwu(rows, ((u as uint64) <&s 1)); } $else { bwu(rows, (((u - prevu - 1) as uint64) <&s 1)); }
+            prevu <- u;
+            bb_put(s1, np, nl as uint64); bb_u8(s1, 0);
+            nrows <- nrows + 1;
+        }
+        q <- q + 1;
+    }
+    $var: int64 ntyp <- rd(cx, Y_NTYPE);
+    $var: int64 uidc <- nimp + nfr + ntyp;
+    q <- 0;
+    $while (q < nfr) { uidc <- uidc + rd(rd(cx, Y_NVALS) as ptr, q * 8) + rd(rd(cx, Y_NBLKS) as ptr, q * 8); q <- q + 1; }
+    bwu(rn, nrows as uint64); bwu(rn, uidc as uint64);
+    bb_put(rn, bb_ptr(rows), bb_len(rows));
+    # RSRC (file facts), the text of tier 1 (names, file names, tool lines) and the layout bytes of tier 2
     $var: ptr rs <- bw_new(cx, 1048576);
-    $var: ptr tx <- bw_new(cx, 1048576);
+    $var: ptr s2 <- bw_new(cx, 65536);
+    $var: ptr s6 <- bw_new(cx, 1048576);
+    $var: ptr empty <- arena_alloc(cx, 32);
+    sha256(cx, empty, 0, empty);
     bwu(rs, nf as uint64);
     $var: int64 f <- 0;
     $while (f < nf) {
@@ -1704,7 +1830,7 @@ $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
         $var: ptr src <- rd(mr, 8) as ptr;
         $var: uint64 sz <- rd(mr, 16) as uint64;
         $var: ptr nmp <- dcv_logical_name(cx, rd(mr, 0) as ptr, root);
-        bb_put(tx, nmp, str_len(nmp) + 1);
+        bb_put(s2, nmp, str_len(nmp) + 1);
         bwu(rs, sz);
         $var: ptr h <- arena_alloc(cx, 32);
         sha256(cx, src, sz, h);
@@ -1713,6 +1839,7 @@ $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
         $var: uint64 i <- 0;
         $while (i < sz) {
             $var: uint64 c <- load_u8(src + i) as uint64;
+            $if (c == 0) { diag_emit(cx, E_ICE, 0, "a source file holds a NUL byte and cannot be recovered (ERR_DCV_SOURCE_INVALID)"); $ret 1; }
             $if (c == 13) { $if (i + 1 < sz && load_u8(src + i + 1) == 10) { crlf <- crlf + 1; i <- i + 1; } $else { cr <- cr + 1; } }
             $else $if (c == 10) { lf <- lf + 1; }
             i <- i + 1;
@@ -1723,71 +1850,94 @@ $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
         $if (sz >= 3 && load_u8(src) == 0xEF && load_u8(src + 1) == 0xBB && load_u8(src + 2) == 0xBF) { flags <- flags | 1; }
         $if (sz > 0 && (load_u8(src + sz - 1) == 10 || load_u8(src + sz - 1) == 13)) { flags <- flags | 2; }
         bb_u8(rs, eol); bb_u8(rs, flags);
-        $var: uint64 z <- 0;
-        $while (z < 32) { bb_u8(rs, 0); z <- z + 1; }
-        bwu(rs, 0); bwu(rs, 0);
+        # the compiler keeps no syntax tree, so the canonical text is empty (tool line 1) and the layout script inserts the whole file
+        bb_put(rs, empty, 32);
+        bwu(rs, 1);
+        $if (sz > 0) { bwu(rs, 1); bwu(rs, (sz <&s 2) | 1); bb_put(s6, src, sz); bb_u8(s6, 0); } $else { bwu(rs, 0); }
         f <- f + 1;
     }
-    # the text stream is VLZ compressed before it is encrypted
-    $var: ptr vd <- arena_alloc(cx, 64);
-    $var: ptr vout <- arena_alloc(cx, bb_len(tx) * 2 + 64);
-    store_i64(vd, bb_ptr(tx) as int64); store_i64(vd + 8, bb_len(tx) as int64); store_i64(vd + 16, 0); store_i64(vd + 24, 0);
-    store_i64(vd + 32, vout as int64); store_i64(vd + 40, 3); store_i64(vd + 48, 0);
-    $var: uint64 vl <- vlz_encode(cx, vd);
-    # keys and sealed sections (segments of 2^16 bytes)
-    $var: ptr sk50 <- arena_alloc(cx, 32);
-    $var: ptr sk58 <- arena_alloc(cx, 32);
-    dcv_section_key(cx, k1, rec, 50, sk50);
-    dcv_section_key(cx, k1, rec, 58, sk58);
+    $var: ptr tx <- bw_new(cx, bb_len(s1) + bb_len(s2) + 64);
+    bb_put(tx, bb_ptr(s1), bb_len(s1)); bb_put(tx, bb_ptr(s2), bb_len(s2));
+    $var: ptr tool <- "compl-no-tree/1";
+    bb_put(tx, tool, str_len(tool) + 1);
+    $var: ptr t2 <- bw_new(cx, bb_len(s6) + 64);
+    bb_put(t2, bb_ptr(s6), bb_len(s6));
+    # compression: the text of tier 1 alone, the text of tier 2 primed with the plaintext of tier 1
+    $var: ptr z1 <- dcv_vlz(cx, bb_ptr(tx), bb_len(tx), 0 as ptr, 0, 0);
+    $var: ptr z2 <- dcv_vlz(cx, bb_ptr(t2), bb_len(t2), bb_ptr(tx), bb_len(tx), 2);
+    $var: uint64 l58 <- load_i64(z1) as uint64;
+    $var: uint64 l59 <- load_i64(z2) as uint64;
     $var: uint64 l50 <- bb_len(rs);
-    $var: uint64 s50 <- l50 + dcv_segments(l50, 16) * 16;
-    $var: uint64 s58 <- vl + dcv_segments(vl, 16) * 16;
-    $var: ptr o50 <- perm_alloc(cx, s50 + 16);
-    $var: ptr o58 <- perm_alloc(cx, s58 + 16);
-    $var: ptr sd <- arena_alloc(cx, 128);
-    store_i64(sd, sk50 as int64); store_i64(sd + 8, n50 as int64); store_i64(sd + 16, rec as int64); store_i64(sd + 24, core as int64);
-    store_i64(sd + 32, 50); store_i64(sd + 40, 16); store_i64(sd + 48, bb_ptr(rs) as int64); store_i64(sd + 56, l50 as int64); store_i64(sd + 64, o50 as int64);
-    dcv_seal_section(cx, sd);
-    store_i64(sd, sk58 as int64); store_i64(sd + 8, n58 as int64); store_i64(sd + 32, 58); store_i64(sd + 48, vout as int64); store_i64(sd + 56, vl as int64); store_i64(sd + 64, o58 as int64);
-    dcv_seal_section(cx, sd);
+    $var: uint64 l52 <- bb_len(rn);
+    $var: ptr o50 <- 0 as ptr; $var: ptr o52 <- 0 as ptr; $var: ptr o58 <- 0 as ptr; $var: ptr o59 <- 0 as ptr;
+    $var: ptr op <- arena_alloc(cx, 16);
+    $var: uint64 s50 <- dcv_seal_one(cx, k1, rec, core, 50, nn, bb_ptr(rs), l50, op); o50 <- load_i64(op) as ptr;
+    $var: uint64 s52 <- dcv_seal_one(cx, k1, rec, core, 52, nn + 16, bb_ptr(rn), l52, op); o52 <- load_i64(op) as ptr;
+    $var: uint64 s58 <- dcv_seal_one(cx, k1, rec, core, 58, nn + 32, z1 + 8, l58, op); o58 <- load_i64(op) as ptr;
+    $var: uint64 s59 <- dcv_seal_one(cx, kk, rec, core, 59, nn + 48, z2 + 8, l59, op); o59 <- load_i64(op) as ptr;
     # the manifest
-    $var: ptr hraw <- arena_alloc(cx, 32);
-    sha256(cx, bb_ptr(tx), bb_len(tx), hraw);
-    $var: ptr hrs <- arena_alloc(cx, 32);
-    sha256(cx, bb_ptr(rs), bb_len(rs), hrs);
-    $var: ptr cm <- arena_alloc(cx, 32);
-    dcv_commit(cx, k1, rec, 1, cm);
+    $var: ptr h50 <- arena_alloc(cx, 32); sha256(cx, bb_ptr(rs), bb_len(rs), h50);
+    $var: ptr h52 <- arena_alloc(cx, 32); sha256(cx, bb_ptr(rn), bb_len(rn), h52);
+    $var: ptr h58 <- arena_alloc(cx, 32); sha256(cx, bb_ptr(tx), bb_len(tx), h58);
+    $var: ptr h59 <- arena_alloc(cx, 32); sha256(cx, bb_ptr(t2), bb_len(t2), h59);
+    $var: ptr c1 <- arena_alloc(cx, 32); dcv_commit(cx, k1, rec, 1, c1);
+    $var: ptr c2 <- arena_alloc(cx, 32); dcv_commit(cx, kk, rec, 2, c2);
     $var: ptr mf <- bw_new(cx, 4096);
-    bb_le(mf, 2, 2); bb_le(mf, 0, 2); bb_le(mf, 1, 2); bb_u8(mf, 1); bb_u8(mf, 0);
-    bb_le(mf, 8, 4); bb_le(mf, 0, 2); bb_u8(mf, 16); bb_u8(mf, 1);
+    # version 2.0, suite 1, policy 1 (a VC authorizing source recovery), fidelity 2, features INNER_VLZ, segments of 2^16, both tiers
+    bb_le(mf, 2, 2); bb_le(mf, 0, 2); bb_le(mf, 1, 2); bb_u8(mf, 1); bb_u8(mf, 2);
+    bb_le(mf, 8, 4); bb_le(mf, 0, 2); bb_u8(mf, 16); bb_u8(mf, 3);
     bb_put(mf, rec, 16); bb_put(mf, plain, 32);
-    $var: uint64 zi <- 0;
-    $while (zi < 32) { bb_u8(mf, 0); zi <- zi + 1; }
-    bb_put(mf, cm, 32);
-    zi <- 0;
-    $while (zi < 32) { bb_u8(mf, 0); zi <- zi + 1; }
-    bwu(mf, 2);
-    bb_le(mf, 50, 2); bb_u8(mf, 1); bb_u8(mf, 0); bwu(mf, l50); bwu(mf, l50); bb_put(mf, n50, 16); bb_put(mf, hrs, 32);
-    bb_le(mf, 58, 2); bb_u8(mf, 1); bb_u8(mf, 2); bwu(mf, vl); bwu(mf, bb_len(tx)); bb_put(mf, n58, 16); bb_put(mf, hraw, 32);
-    # the wrap of the tier 1 key to the recipient
+    $var: ptr zero32 <- arena_alloc(cx, 32);
+    mem_zero(zero32, 32);
+    $var: ptr authp <- rd(cx, C_AUTH) as ptr;
+    $if (authp as int64 == 0) { authp <- zero32; }
+    bb_put(mf, authp, 32);
+    bb_put(mf, c1, 32); bb_put(mf, c2, 32);
+    bwu(mf, 4);
+    dcv_entry(mf, 50, 1, 0, l50, l50, nn, h50);
+    dcv_entry(mf, 52, 1, 0, l52, l52, nn + 16, h52);
+    dcv_entry(mf, 58, 1, 2, l58, bb_len(tx), nn + 32, h58);
+    dcv_entry(mf, 59, 2, 2, l59, bb_len(t2), nn + 48, h59);
+    # the wraps: tier 1 and tier 2 keys to the recipient, optionally the tier 1 key to a second recipient; sorted by (key id, tier)
     $var: ptr mfh <- arena_alloc(cx, 32);
     sha256(cx, bb_ptr(mf), bb_len(mf), mfh);
-    $var: ptr rx <- arena_alloc(cx, 32);
-    ed_to_x25519(cx, recip, rx);
-    $var: ptr kid <- arena_alloc(cx, 16);
-    dcv_key_id(cx, recip, kid);
-    $var: ptr wd <- arena_alloc(cx, 128);
-    $var: ptr wrec <- arena_alloc(cx, 128);
-    store_i64(wd, rx as int64); store_i64(wd + 8, ephem as int64); store_i64(wd + 16, 1); store_i64(wd + 24, rec as int64); store_i64(wd + 32, mfh as int64);
-    store_i64(wd + 40, 1); store_i64(wd + 48, k1 as int64); store_i64(wd + 56, kid as int64); store_i64(wd + 64, wrec as int64);
-    $if (dcv_wrap(cx, wd) == 0) { diag_emit(cx, E_ICE, 0, "the recipient key gives an invalid shared secret"); $ret 1; }
-    $var: ptr wv <- bw_new(cx, 256);
-    bwu(wv, 1);
-    bb_put(wv, kid, 16); bb_u8(wv, 1); bb_u8(wv, 0); bb_u8(wv, 0); bb_u8(wv, 0); bb_put(wv, wrec, 80);
+    $var: ptr w <- arena_alloc(cx, 400);
+    $var: int64 nw <- 0;
+    $if (dcv_wrap_one(cx, recip, rec, mfh, 1, k1, w) == 0 || dcv_wrap_one(cx, recip, rec, mfh, 2, kk, w + 100) == 0) { diag_emit(cx, E_ICE, 0, "the recipient key gives an invalid shared secret"); $ret 1; }
+    nw <- 2;
+    $if (recip1 as int64 != 0) {
+        $if (dcv_wrap_one(cx, recip1, rec, mfh, 1, k1, w + 200) == 0) { diag_emit(cx, E_ICE, 0, "the tier 1 recipient key gives an invalid shared secret"); $ret 1; }
+        nw <- 3;
+    }
+    # insertion sort of the records by their first 17 bytes
+    $var: int64 x <- 1;
+    $var: ptr tmpr <- arena_alloc(cx, 100);
+    $while (x < nw) {
+        mem_copy(tmpr, w + x * 100, 100);
+        $var: int64 y <- x - 1;
+        $while (y >= 0 && mem_cmp17(w + y * 100, tmpr) > 0) { mem_copy(w + (y + 1) * 100, w + y * 100, 100); y <- y - 1; }
+        mem_copy(w + (y + 1) * 100, tmpr, 100);
+        x <- x + 1;
+    }
+    $var: ptr wv <- bw_new(cx, 512);
+    bwu(wv, nw as uint64);
+    bb_put(wv, w, (nw * 100) as uint64);
     vbf_extra(cx, 48, bb_ptr(mf), bb_len(mf) as int64);
     vbf_extra(cx, 49, bb_ptr(wv), bb_len(wv) as int64);
     vbf_extra(cx, 50, o50, s50 as int64);
+    vbf_extra(cx, 52, o52, s52 as int64);
     vbf_extra(cx, 58, o58, s58 as int64);
+    vbf_extra(cx, 59, o59, s59 as int64);
+    $ret 0;
+}
+$fn: mem_cmp17(ptr a, ptr b) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < 17) {
+        $var: int64 x <- load_u8(a + i);
+        $var: int64 y <- load_u8(b + i);
+        $if (x != y) { $if (x < y) { $ret 0 - 1; } $ret 1; }
+        i <- i + 1;
+    }
     $ret 0;
 }
 
@@ -2330,6 +2480,7 @@ $fn: fl_encode(ptr fx) -> ptr {
         li <- li - 1;
     }
     $if (rd(fx, 72) != 0) { $ret 0; }
+    wr(rd(fx, 88) as ptr, 144, cur); wr(rd(fx, 88) as ptr, 152, npost);
     $ret out;
 }
 
@@ -2605,6 +2756,13 @@ $fn: fl_function(ptr cx, ptr mx, ptr tab, int64 fi, ptr fi2uid) -> ptr {
 $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) -> int64 {
     $var: int64 nf <- rd(cx, B_NFN);
     $if (nf == 0) { $ret 0 - 1; }
+    # the names of the functions are kept for the recovery table before the table is rebuilt from the stored section
+    $var: int64 nfn0 <- rd(cx, Y_FN_COUNT);
+    $var: ptr nms <- perm_alloc(cx, (nfn0 + 1) * 8);
+    $var: ptr nls <- perm_alloc(cx, (nfn0 + 1) * 8);
+    $var: int64 ni <- 0;
+    $while (ni < nfn0) { wr(nms, ni * 8, rd(fn_rec(cx, ni), 0)); wr(nls, ni * 8, rd(fn_rec(cx, ni), 8)); ni <- ni + 1; }
+    wr(cx, Y_NAMES, nms as int64); wr(cx, Y_NAMELEN, nls as int64);
     mem_zero(rd(cx, Y_FN_TABLE) as ptr, MAX_FNS * FN_REC);
     wr(cx, Y_FN_COUNT, 0);
     $var: int64 nfr <- virb_open(cx, virb, vlen);
@@ -2693,6 +2851,7 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     $var: int64 q0 <- 0;
     $while (q0 < 65536) { wr(rd(mx, 112) as ptr, q0 * 8, 0 - 1); q0 <- q0 + 1; }
     $var: ptr flow <- bw_new(cx, 268435456);
+    wr(cx, Y_NVALS, perm_alloc(cx, nfr * 8 + 8) as int64); wr(cx, Y_NBLKS, perm_alloc(cx, nfr * 8 + 8) as int64);
     $var: int64 ok <- 1;
     # data that holds addresses (vtables, tables of strings) has no constant kind in the core yet: such a module keeps its function section
     $if (rd(cx, Y_NRELOC) > 0) { ok <- 0; }
@@ -2721,6 +2880,7 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
             $var: int64 uid2 <- virb_function(cx, total);
             $if (uid2 < 0) { $ret 0 - 1; }
             $var: ptr body <- fl_function(cx, mx, tab, uid2, fi2uid);
+            $if (pass == 1) { wr(rd(cx, Y_NVALS) as ptr, k * 8, rd(mx, 144)); wr(rd(cx, Y_NBLKS) as ptr, k * 8, rd(mx, 152)); }
             $if (body as int64 == 0) { ok <- 0; }
             $else { bwu(flow, bb_len(body)); bb_put(flow, bb_ptr(body), bb_len(body)); }
             vir_end(cx, mark2);
@@ -2741,6 +2901,8 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     }
     # the entity table and the type table with the final numbering
     $var: ptr rows <- bw_new(cx, nrow * 16 + 64);
+    wr(cx, Y_NIMP, nimp); wr(cx, Y_NFR, nfr); wr(cx, Y_NTYPE, rd(mx, 136));
+    wr(cx, Y_UIDFI, perm_alloc(cx, nfr * 8 + 8) as int64); mem_copy(rd(cx, Y_UIDFI) as ptr, uidfi, nfr * 8);
     bwu(rows, nrow as uint64);
     ri <- 0;
     $while (ri < nrow) {
@@ -4312,5 +4474,794 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
     $if (rd(cx, C_ERRORS) > 0) { $ret 1; }
     x86_finish(cx);
     $if (rd(cx, C_ERRORS) > 0) { $ret 1; }
+    $ret 0;
+}
+
+# ---- verifiable certificates (docs/platform/seal/12 to 14): build, parse, chain validation for the scopes of recovery ------------------------------
+# vc record (176 bytes): 0 file, 8 length, 16 body, 24 body length, 32 serial, 40 subject key, 48 subject name, 56 its length, 64 issuer key, 72 issuer name,
+#     80 its length, 88 not_before, 96 not_after, 104 scopes, 112 path_len (-1 none), 120 constraints, 128 constraints length, 136 signature, 144 enc_key (0 none)
+$const: int64 VC_SIZE <- 176;
+$const: int64 VCE_MALFORMED <- 7660;
+$const: int64 VCE_VERSION <- 7661;
+$const: int64 VCE_SIGNATURE <- 7662;
+$const: int64 VCE_ISSUER_UNKNOWN <- 7663;
+$const: int64 VCE_CHAIN <- 7664;
+$const: int64 VCE_NOT_YET <- 7665;
+$const: int64 VCE_EXPIRED <- 7666;
+$const: int64 VCE_REVOKED <- 7667;
+$const: int64 VCE_USAGE <- 7669;
+$const: int64 VCE_SCOPE <- 7670;
+$const: int64 VCE_SUBJECT <- 7671;
+$const: int64 VCE_KEY <- 7672;
+$const: int64 VCE_ISSUANCE <- 7674;
+$const: int64 VCE_ALGORITHM <- 7675;
+$const: int64 VCE_APPROVAL <- 7677;
+$const: int64 SC_SEAL_SIGN <- 1;
+$const: int64 SC_RECIPIENT <- 2;
+$const: int64 SC_RECOVERY <- 64;
+$const: int64 SC_ORG_CA <- 128;
+$fn: vc_err(ptr cx, int64 code, ptr why) -> int64 {
+    out_str(2, "compl: ERR_VC "); out_dec(cx, 2, code); out_str(2, ": "); out_str(2, why); out_str(2, "\n");
+    $ret code;
+}
+# the scope names of the command line, as a bit set; 0 for an unknown name
+$fn: vc_scope_bit(ptr p, int64 n) -> int64 {
+    $if (name_is(p, n, "seal-sign")) { $ret 1; }
+    $if (name_is(p, n, "seal-recipient")) { $ret 2; }
+    $if (name_is(p, n, "native")) { $ret 4; }
+    $if (name_is(p, n, "image")) { $ret 8; }
+    $if (name_is(p, n, "seal-debug")) { $ret 16; }
+    $if (name_is(p, n, "seal-export")) { $ret 32; }
+    $if (name_is(p, n, "source-recovery")) { $ret 64; }
+    $if (name_is(p, n, "org-ca")) { $ret 128; }
+    $ret 0;
+}
+# a public key that is a canonical point on the curve and not of small order
+$fn: ed_pub_valid(ptr cx, ptr k) -> bool {
+    $var: ptr q <- arena_alloc(cx, 512);
+    $if (ed_unpackneg(cx, q, k) != 0) { $ret false; }
+    # y below p: the top byte (sign bit cleared) and the lower bytes compared with 2^255 - 19
+    $var: int64 hi <- load_u8(k + 31) & 127;
+    $var: int64 allff <- 1;
+    $var: int64 i <- 1;
+    $while (i < 31) { $if (load_u8(k + i) != 255) { allff <- 0; } i <- i + 1; }
+    $if (hi == 127 && allff == 1 && load_u8(k) >= 237) { $ret false; }
+    # the small order points: y = 0, 1, p - 1 and the two of order 8
+    $var: ptr sm <- arena_alloc(cx, 32);
+    $var: ptr l8 <- hex_decode(cx, "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05", sm);
+    $var: ptr l8b <- hex_decode(cx, "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a", sm);
+    $var: ptr yk <- arena_alloc(cx, 32);
+    mem_copy(yk, k, 32);
+    store_u8(yk + 31, (load_u8(k + 31) & 127) as uint8);
+    $var: int64 z <- 1;
+    i <- 0;
+    $while (i < 32) { $if (load_u8(yk + i) != 0) { z <- 0; } i <- i + 1; }
+    $if (z == 1) { $ret false; }
+    $var: int64 one <- 1;
+    $if (load_u8(yk) == 1) { i <- 1; $while (i < 32) { $if (load_u8(yk + i) != 0) { one <- 0; } i <- i + 1; } } $else { one <- 0; }
+    $if (one == 1) { $ret false; }
+    $if (hi == 127 && allff == 1 && load_u8(k) == 236) { $ret false; }
+    $if (mem_eq(yk, l8, 32) || mem_eq(yk, l8b, 32)) { $ret false; }
+    $ret true;
+}
+$fn: vc_u16(ptr p) -> int64 { $ret get_le(p, 2); }
+$fn: vc_u32(ptr p) -> int64 { $ret get_le(p, 4); }
+$fn: vc_u64(ptr p) -> int64 { $ret vc_u32(p) | (vc_u32(p + 4) <&s 32); }
+$fn: vc_put_tlv(ptr b, int64 tag, ptr v, int64 n) -> void { bb_le(b, tag as uint64, 2); bb_le(b, n as uint64, 4); bb_put(b, v, n as uint64); }
+$fn: vc_text_ok(ptr p, int64 n) -> bool {
+    $if (n < 1 || n > 256) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < n) { $if (load_u8(p + i) == 0) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# parses and checks one certificate (steps 1 and 2 of the validation); fills vc; returns 0 or an error code
+$fn: vc_parse(ptr cx, ptr p, int64 n, ptr vc) -> int64 {
+    mem_zero(vc, VC_SIZE);
+    $if (n < 16 + 68 || n > 65536) { $ret vc_err(cx, VCE_MALFORMED, "length"); }
+    $var: ptr mg <- arena_alloc(cx, 16);
+    mem_copy(mg, "VCERT", 5); store_u8(mg + 5, 13); store_u8(mg + 6, 10); store_u8(mg + 7, 26);
+    $if (!mem_eq(p, mg, 8)) { $ret vc_err(cx, VCE_MALFORMED, "magic"); }
+    $if (vc_u16(p + 8) != 1) { $ret vc_err(cx, VCE_VERSION, "vc_major"); }
+    $var: int64 bl <- vc_u32(p + 12);
+    $if (16 + bl + 68 != n) { $ret vc_err(cx, VCE_MALFORMED, "body length"); }
+    $var: ptr body <- p + 16;
+    $var: ptr sg <- p + 16 + bl;
+    $if (vc_u16(sg) != 1) { $ret vc_err(cx, VCE_ALGORITHM, "sig_alg"); }
+    $if (vc_u16(sg + 2) != 64) { $ret vc_err(cx, VCE_MALFORMED, "sig_len"); }
+    wr(vc, 0, p as int64); wr(vc, 8, n); wr(vc, 16, body as int64); wr(vc, 24, bl); wr(vc, 136, (sg + 4) as int64); wr(vc, 112, 0 - 1);
+    $var: int64 pos <- 0;
+    $var: int64 last <- 0 - 1;
+    $var: int64 seen <- 0;
+    $while (pos < bl) {
+        $if (pos + 6 > bl) { $ret vc_err(cx, VCE_MALFORMED, "truncated tag"); }
+        $var: int64 tag <- vc_u16(body + pos);
+        $var: int64 len <- vc_u32(body + pos + 2);
+        $if (pos + 6 + len > bl) { $ret vc_err(cx, VCE_MALFORMED, "tag length"); }
+        $if (tag <= last) { $ret vc_err(cx, VCE_MALFORMED, "tags are not ascending"); }
+        last <- tag;
+        $var: ptr v <- body + pos + 6;
+        $if (tag == 1) { $if (len != 2 || vc_u16(v) != 1) { $ret vc_err(cx, VCE_MALFORMED, "version"); } seen <- seen | 1; }
+        $else $if (tag == 2) { $if (len != 16) { $ret vc_err(cx, VCE_MALFORMED, "serial"); } wr(vc, 32, v as int64); seen <- seen | 2; }
+        $else $if (tag == 3) { $if (len != 32) { $ret vc_err(cx, VCE_MALFORMED, "subject_key"); } wr(vc, 40, v as int64); seen <- seen | 4; }
+        $else $if (tag == 4) { $if (!vc_text_ok(v, len)) { $ret vc_err(cx, VCE_MALFORMED, "subject_name"); } wr(vc, 48, v as int64); wr(vc, 56, len); seen <- seen | 8; }
+        $else $if (tag == 5) { $if (len != 32) { $ret vc_err(cx, VCE_MALFORMED, "issuer_key"); } wr(vc, 64, v as int64); seen <- seen | 16; }
+        $else $if (tag == 6) { $if (!vc_text_ok(v, len)) { $ret vc_err(cx, VCE_MALFORMED, "issuer_name"); } wr(vc, 72, v as int64); wr(vc, 80, len); seen <- seen | 32; }
+        $else $if (tag == 7) { $if (len != 8) { $ret vc_err(cx, VCE_MALFORMED, "not_before"); } wr(vc, 88, vc_u64(v)); seen <- seen | 64; }
+        $else $if (tag == 8) { $if (len != 8) { $ret vc_err(cx, VCE_MALFORMED, "not_after"); } wr(vc, 96, vc_u64(v)); seen <- seen | 128; }
+        $else $if (tag == 9) { $if (len != 4) { $ret vc_err(cx, VCE_MALFORMED, "scopes"); } wr(vc, 104, vc_u32(v)); seen <- seen | 256; }
+        $else $if (tag == 10) { $if (len != 1) { $ret vc_err(cx, VCE_MALFORMED, "path_len"); } wr(vc, 112, load_u8(v)); }
+        $else $if (tag == 11) { wr(vc, 120, v as int64); wr(vc, 128, len); }
+        $else $if (tag < 32768) { $ret vc_err(cx, VCE_MALFORMED, "unknown critical tag"); }
+        pos <- pos + 6 + len;
+    }
+    $if (seen != 511) { $ret vc_err(cx, VCE_MALFORMED, "a required tag is missing"); }
+    $if (rd(vc, 96) == 0 || rd(vc, 96) <= rd(vc, 88)) { $ret vc_err(cx, VCE_MALFORMED, "validity interval"); }
+    $var: int64 sc <- rd(vc, 104);
+    $if (sc == 0 || (sc & 4294967040 & ~255) != 0) { $ret vc_err(cx, VCE_MALFORMED, "scopes"); }
+    $if (((sc & 128) != 0) != (rd(vc, 112) >= 0)) { $ret vc_err(cx, VCE_MALFORMED, "path_len is present exactly with org-ca"); }
+    # the constraint entries: etag u8, elen u16, value; ascending, known
+    $var: int64 cp <- 0;
+    $var: int64 clast <- 0 - 1;
+    $while (cp < rd(vc, 128)) {
+        $var: ptr cb <- (rd(vc, 120) + cp) as ptr;
+        $if (cp + 3 > rd(vc, 128)) { $ret vc_err(cx, VCE_MALFORMED, "constraint entry"); }
+        $var: int64 et <- load_u8(cb);
+        $var: int64 el <- vc_u16(cb + 1);
+        $if (cp + 3 + el > rd(vc, 128) || et <= clast) { $ret vc_err(cx, VCE_MALFORMED, "constraint entry"); }
+        $if (et < 128 && (et < 1 || et > 9)) { $ret vc_err(cx, VCE_MALFORMED, "unknown critical constraint"); }
+        $if (et == 9) { wr(vc, 144, (cb + 3) as int64); }
+        clast <- et;
+        cp <- cp + 3 + el;
+    }
+    $if (!ed_pub_valid(cx, rd(vc, 40) as ptr) || !ed_pub_valid(cx, rd(vc, 64) as ptr)) { $ret vc_err(cx, VCE_KEY, "a public key is not valid"); }
+    $ret 0;
+}
+$fn: vc_verify_sig(ptr cx, ptr vc, ptr issuer_key) -> bool {
+    $var: int64 bl <- rd(vc, 24);
+    $var: ptr m <- arena_alloc(cx, bl + 32);
+    mem_copy(m, "vetra-seal/v1/keycert", 22);
+    mem_copy(m + 22, rd(vc, 16) as ptr, bl);
+    $var: ptr a <- arena_alloc(cx, 64);
+    store_i64(a, issuer_key as int64); store_i64(a + 8, m as int64); store_i64(a + 16, bl + 22); store_i64(a + 24, rd(vc, 136));
+    $ret ed25519_verify(cx, a) == 1;
+}
+# a constraint entry of the certificate, or 0; length in lenp
+$fn: vc_constraint(ptr vc, int64 etag, ptr lenp) -> ptr {
+    $var: int64 cp <- 0;
+    $while (cp < rd(vc, 128)) {
+        $var: ptr cb <- (rd(vc, 120) + cp) as ptr;
+        $var: int64 el <- vc_u16(cb + 1);
+        $if (load_u8(cb) == etag) { store_i64(lenp, el); $ret cb + 3; }
+        cp <- cp + 3 + el;
+    }
+    $ret 0 as ptr;
+}
+# a list of 32-byte items (u16 count first) contains x; absent entries are handled by the caller
+$fn: vc_list32_has(ptr v, int64 n, ptr x) -> bool {
+    $var: int64 cnt <- vc_u16(v);
+    $var: int64 i <- 0;
+    $while (i < cnt && 2 + (i + 1) * 32 <= n) { $if (mem_eq(v + 2 + i * 32, x, 32)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# the match of the constraints of one certificate against the facts of a recovery: plain core hash, tier; the other dimensions need facts only a seal carries
+$fn: vc_match_recovery(ptr cx, ptr vc, ptr hash, int64 tier) -> int64 {
+    $var: ptr lp <- arena_alloc(cx, 16);
+    $var: ptr rh <- vc_constraint(vc, 5, lp);
+    $if (rh as int64 != 0) {
+        $if (hash as int64 == 0) { $ret vc_err(cx, VCE_SCOPE, "recovery_hashes needs the plain core hash of the module (--hash)"); }
+        $if (!vc_list32_has(rh, load_i64(lp), hash)) { $ret vc_err(cx, VCE_SCOPE, "recovery_hashes does not list this module"); }
+    }
+    $var: ptr mt <- vc_constraint(vc, 6, lp);
+    $if (mt as int64 != 0 && tier > 0) { $if (tier > load_u8(mt)) { $ret vc_err(cx, VCE_SCOPE, "recovery_max_tier is below the tier"); } }
+    $var: ptr rm <- vc_constraint(vc, 3, lp);
+    $var: ptr rp <- vc_constraint(vc, 4, lp);
+    $if (rm as int64 != 0 || rp as int64 != 0) { $ret vc_err(cx, VCE_SCOPE, "recovery_modules and recovery_publishers need a seal manifest, which this module does not have"); }
+    $var: ptr ra <- vc_constraint(vc, 7, lp);
+    $if (ra as int64 != 0) { $ret vc_err(cx, VCE_APPROVAL, "dual control: recovery_approvals is not supported by this tool"); }
+    $ret 0;
+}
+# the child constraints do not widen the issuer's: hashes covered, tier not above, scopes a subset, validity nested
+$fn: vc_narrowing(ptr cx, ptr child, ptr issuer) -> int64 {
+    $var: ptr lp <- arena_alloc(cx, 32);
+    $if ((rd(child, 104) & ~128 & ~rd(issuer, 104)) != 0) { $ret vc_err(cx, VCE_CHAIN, "a child holds a scope its issuer does not"); }
+    $if (rd(child, 88) < rd(issuer, 88) || rd(child, 96) > rd(issuer, 96)) { $ret vc_err(cx, VCE_CHAIN, "validity is not nested in the issuer's"); }
+    $var: ptr ih <- vc_constraint(issuer, 5, lp);
+    $var: ptr ch <- vc_constraint(child, 5, lp + 8);
+    $if (ih as int64 != 0) {
+        $if (ch as int64 == 0) { $ret 0; }
+        $var: int64 cc <- vc_u16(ch);
+        $var: int64 i <- 0;
+        $while (i < cc) { $if (!vc_list32_has(ih, load_i64(lp), ch + 2 + i * 32)) { $ret vc_err(cx, VCE_CHAIN, "recovery_hashes widens the issuer's"); } i <- i + 1; }
+    }
+    $var: ptr it <- vc_constraint(issuer, 6, lp);
+    $var: ptr ct <- vc_constraint(child, 6, lp + 8);
+    $if (it as int64 != 0 && ct as int64 != 0) { $if (load_u8(ct) > load_u8(it)) { $ret vc_err(cx, VCE_CHAIN, "recovery_max_tier widens the issuer's"); } }
+    $ret 0;
+}
+# validates a leaf with a chain of candidate certificates against one anchor key at time t for a scope; returns 0 or an error; the leaf is left in leafout
+# vv: 0 anchor key, 8 time, 16 scope bit, 24 requester or unwrap key (0 none), 32 plain core hash (0 none), 40 tier, 48 chain count, 56 chain files array (ptr, len pairs)
+$fn: vc_validate(ptr cx, ptr vv, ptr leaf_bytes, int64 leaf_len) -> int64 {
+    $var: ptr leaf <- arena_alloc(cx, VC_SIZE);
+    $var: int64 e <- vc_parse(cx, leaf_bytes, leaf_len, leaf);
+    $if (e != 0) { $ret e; }
+    $var: int64 ncand <- rd(vv, 48);
+    $var: ptr cand <- arena_alloc(cx, (ncand + 1) * VC_SIZE);
+    $var: int64 i <- 0;
+    $while (i < ncand) {
+        e <- vc_parse(cx, rd(rd(vv, 56) as ptr, i * 16) as ptr, rd(rd(vv, 56) as ptr, i * 16 + 8), cand + i * VC_SIZE);
+        $if (e != 0) { $ret e; }
+        i <- i + 1;
+    }
+    # chain building by keys: the leaf, then certificates whose subject is the issuer, until the anchor key is the issuer
+    $var: ptr path <- arena_alloc(cx, 9 * 8);
+    wr(path, 0, leaf as int64);
+    $var: int64 np <- 1;
+    $var: ptr cur <- leaf;
+    $var: int64 guard <- 0;
+    $while (!mem_eq(rd(cur, 64) as ptr, rd(vv, 0) as ptr, 32)) {
+        $var: int64 found <- 0;
+        i <- 0;
+        $while (i < ncand && found == 0) {
+            $var: ptr c <- cand + i * VC_SIZE;
+            $if (mem_eq(rd(c, 40) as ptr, rd(cur, 64) as ptr, 32) && (rd(c, 104) & 128) != 0) {
+                $var: int64 dup <- 0;
+                $var: int64 q <- 0;
+                $while (q < np) { $if (mem_eq(rd(rd(path, q * 8) as ptr, 40) as ptr, rd(c, 40) as ptr, 32)) { dup <- 1; } q <- q + 1; }
+                $if (dup == 1) { $ret vc_err(cx, VCE_CHAIN, "a certificate repeats in the chain"); }
+                found <- 1; cur <- c;
+            }
+            i <- i + 1;
+        }
+        $if (found == 0) { $ret vc_err(cx, VCE_ISSUER_UNKNOWN, "no chain from the leaf to the anchor"); }
+        $if (np >= 8) { $ret vc_err(cx, VCE_CHAIN, "the chain is longer than 8 certificates"); }
+        wr(path, np * 8, cur as int64); np <- np + 1;
+        guard <- guard + 1;
+    }
+    # signatures: each certificate under the key of its issuer
+    i <- 0;
+    $while (i < np) {
+        $var: ptr c2 <- rd(path, i * 8) as ptr;
+        $if (!vc_verify_sig(cx, c2, rd(c2, 64) as ptr)) { $ret vc_err(cx, VCE_SIGNATURE, "a signature does not verify"); }
+        i <- i + 1;
+    }
+    # validity at t for every certificate
+    i <- 0;
+    $while (i < np) {
+        $var: ptr c3 <- rd(path, i * 8) as ptr;
+        $if (rd(vv, 8) + 300 < rd(c3, 88)) { $ret vc_err(cx, VCE_NOT_YET, "not yet valid"); }
+        $if (rd(vv, 8) >= rd(c3, 96) + 300) { $ret vc_err(cx, VCE_EXPIRED, "expired"); }
+        i <- i + 1;
+    }
+    # CA properties, narrowing, path length: certificate i is issued by certificate i + 1
+    i <- 1;
+    $while (i < np) {
+        $var: ptr ca <- rd(path, i * 8) as ptr;
+        $var: ptr ch <- rd(path, (i - 1) * 8) as ptr;
+        $if ((rd(ca, 104) & 128) == 0) { $ret vc_err(cx, VCE_CHAIN, "an issuer is not a CA"); }
+        $var: int64 below <- i - 1;
+        $if (rd(ca, 112) != 255 && below > rd(ca, 112)) { $ret vc_err(cx, VCE_CHAIN, "path_len is exceeded"); }
+        $if (vc_narrowing(cx, ch, ca) != 0) { $ret VCE_CHAIN; }
+        i <- i + 1;
+    }
+    # effective scopes: the intersection along the chain
+    $var: int64 eff <- rd(leaf, 104);
+    i <- 1;
+    $while (i < np) { eff <- eff & rd(rd(path, i * 8) as ptr, 104); i <- i + 1; }
+    $if ((eff & rd(vv, 16)) == 0) { $ret vc_err(cx, VCE_USAGE, "the requested scope is not in the effective scopes"); }
+    # the subject: the key that opened the wrap (enc_key when the certificate has one)
+    $if (rd(vv, 24) != 0) {
+        $var: ptr want <- rd(vv, 24) as ptr;
+        $var: ptr have <- rd(leaf, 40) as ptr;
+        $if (rd(leaf, 144) != 0) { have <- rd(leaf, 144) as ptr; }
+        $if (!mem_eq(want, have, 32)) { $ret vc_err(cx, VCE_SUBJECT, "the key presented is not the subject key"); }
+    }
+    # constraints of every certificate that states them, against the facts
+    $if (rd(vv, 16) == SC_RECOVERY) {
+        i <- 0;
+        $while (i < np) {
+            $if (vc_match_recovery(cx, rd(path, i * 8) as ptr, rd(vv, 32) as ptr, rd(vv, 40)) != 0) { $ret VCE_SCOPE; }
+            i <- i + 1;
+        }
+    }
+    out_str(2, "compl: warning: revocation data is not checked (no VRL support yet)\n");
+    $ret 0;
+}
+
+# ---- the command line of certificates ----------------------------------------------------------------------------------------------------------
+$fn: vc_opt(int64 argc, ptr argv, ptr name) -> ptr {
+    $var: int64 i <- 2;
+    $while (i + 1 < argc) {
+        $var: ptr a <- load_i64(argv + i * 8) as ptr;
+        $if (name_is(a, str_len(a), name)) { $ret load_i64(argv + (i + 1) * 8) as ptr; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+$fn: vc_num(ptr s) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 i <- 0;
+    $while (load_u8(s + i) != 0) { v <- v * 10 + load_u8(s + i) - 48; i <- i + 1; }
+    $ret v;
+}
+# compl --vc-issue --issuer-seed HEX --subject-key HEX --subject-name S --issuer-name S --not-before N --not-after N --scopes a,b [--path-len N]
+#   [--recovery-hash HEX] [--max-tier N] [--enc-key HEX] --out FILE
+$fn: vc_issue_cli(ptr cx, int64 argc, ptr argv) -> int64 {
+    $var: ptr lp <- arena_alloc(cx, 16);
+    $var: ptr seedh <- vc_opt(argc, argv, "--issuer-seed");
+    $var: ptr subh <- vc_opt(argc, argv, "--subject-key");
+    $var: ptr sname <- vc_opt(argc, argv, "--subject-name");
+    $var: ptr iname <- vc_opt(argc, argv, "--issuer-name");
+    $var: ptr nbs <- vc_opt(argc, argv, "--not-before");
+    $var: ptr nas <- vc_opt(argc, argv, "--not-after");
+    $var: ptr scs <- vc_opt(argc, argv, "--scopes");
+    $var: ptr outp <- vc_opt(argc, argv, "--out");
+    $if (seedh as int64 == 0 || subh as int64 == 0 || sname as int64 == 0 || iname as int64 == 0 || nbs as int64 == 0 || nas as int64 == 0 || scs as int64 == 0 || outp as int64 == 0) {
+        out_str(2, "usage: compl --vc-issue --issuer-seed HEX --subject-key HEX --subject-name S --issuer-name S --not-before N --not-after N --scopes a,b --out FILE\n"); $ret 2;
+    }
+    $if (str_len(seedh) != 64 || str_len(subh) != 64) { out_str(2, "compl: keys are 64 hex digits\n"); $ret 2; }
+    $var: ptr seed <- hex_decode(cx, seedh, lp);
+    $var: ptr subk <- hex_decode(cx, subh, lp);
+    $var: ptr isk <- arena_alloc(cx, 32);
+    ed25519_pub(cx, seed, isk);
+    $var: int64 scopes <- 0;
+    $var: int64 i <- 0;
+    $var: int64 st <- 0;
+    $while (i <= str_len(scs)) {
+        $if (i == str_len(scs) || load_u8(scs + i) == 44) {
+            $var: int64 bit <- vc_scope_bit(scs + st, i - st);
+            $if (bit == 0) { out_str(2, "compl: unknown scope\n"); $ret 2; }
+            scopes <- scopes | bit; st <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $var: ptr body <- bw_new(cx, 4096);
+    $var: ptr tmp <- arena_alloc(cx, 64);
+    bb_le(tmp, 0, 0);
+    $var: ptr v2 <- arena_alloc(cx, 16);
+    store_u8(v2, 1); store_u8(v2 + 1, 0);
+    vc_put_tlv(body, 1, v2, 2);
+    $var: ptr serial <- arena_alloc(cx, 16);
+    $if (dcv_random(cx, serial, 16) == 0) { out_str(2, "compl: no entropy\n"); $ret 1; }
+    vc_put_tlv(body, 2, serial, 16);
+    vc_put_tlv(body, 3, subk, 32);
+    vc_put_tlv(body, 4, sname, str_len(sname));
+    vc_put_tlv(body, 5, isk, 32);
+    vc_put_tlv(body, 6, iname, str_len(iname));
+    $var: ptr num <- arena_alloc(cx, 16);
+    store_i64(num, vc_num(nbs)); vc_put_tlv(body, 7, num, 8);
+    store_i64(num, vc_num(nas)); vc_put_tlv(body, 8, num, 8);
+    store_i64(num, scopes); vc_put_tlv(body, 9, num, 4);
+    $var: ptr pls <- vc_opt(argc, argv, "--path-len");
+    $if ((scopes & 128) != 0) { $var: ptr pl1 <- arena_alloc(cx, 8); store_u8(pl1, vc_num(pls) as uint8); $if (pls as int64 == 0) { store_u8(pl1, 0); } vc_put_tlv(body, 10, pl1, 1); }
+    # constraints in ascending entry order: 3 hashes (5), tier (6), enc key (9)
+    $var: ptr cb <- bw_new(cx, 512);
+    $var: ptr rh <- vc_opt(argc, argv, "--recovery-hash");
+    $if (rh as int64 != 0) {
+        $if (str_len(rh) != 64) { out_str(2, "compl: --recovery-hash is 64 hex digits\n"); $ret 2; }
+        bb_u8(cb, 5); bb_le(cb, 34, 2); bb_le(cb, 1, 2); bb_put(cb, hex_decode(cx, rh, lp), 32);
+    }
+    $var: ptr mts <- vc_opt(argc, argv, "--max-tier");
+    $if (mts as int64 != 0) { bb_u8(cb, 6); bb_le(cb, 1, 2); bb_u8(cb, vc_num(mts) as uint64); }
+    $var: ptr eks <- vc_opt(argc, argv, "--enc-key");
+    $if (eks as int64 != 0) { bb_u8(cb, 9); bb_le(cb, 32, 2); bb_put(cb, hex_decode(cx, eks, lp), 32); }
+    $if (bb_len(cb) > 0) { vc_put_tlv(body, 11, bb_ptr(cb), bb_len(cb) as int64); }
+    # sign: "vetra-seal/v1/keycert\0" || body
+    $var: ptr m <- arena_alloc(cx, bb_len(body) + 32);
+    mem_copy(m, "vetra-seal/v1/keycert", 22);
+    mem_copy(m + 22, bb_ptr(body), bb_len(body));
+    $var: ptr sg <- arena_alloc(cx, 64);
+    $var: ptr a <- arena_alloc(cx, 64);
+    store_i64(a, seed as int64); store_i64(a + 8, m as int64); store_i64(a + 16, (bb_len(body) + 22) as int64); store_i64(a + 24, sg as int64);
+    ed25519_sign(cx, a);
+    $var: ptr f <- bw_new(cx, bb_len(body) + 128);
+    bb_put(f, "VCERT", 5); bb_u8(f, 13); bb_u8(f, 10); bb_u8(f, 26);
+    bb_le(f, 1, 2); bb_le(f, 0, 2); bb_le(f, bb_len(body), 4);
+    bb_put(f, bb_ptr(body), bb_len(body));
+    bb_le(f, 1, 2); bb_le(f, 64, 2); bb_put(f, sg, 64);
+    $if (!write_file(cx, outp, bb_ptr(f), bb_len(f) as int64)) { out_str(2, "compl: cannot write the certificate\n"); $ret 1; }
+    $ret 0;
+}
+# compl --vc-verify LEAF [--chain FILE]... --anchor HEX --scope NAME [--at N] [--hash HEX] [--tier N] [--subject-key HEX]
+$fn: vc_verify_cli(ptr cx, int64 argc, ptr argv) -> int64 {
+    $var: ptr lp <- arena_alloc(cx, 16);
+    $var: ptr vv <- arena_alloc(cx, 128);
+    mem_zero(vv, 128);
+    $var: ptr leafp <- load_i64(argv + 16) as ptr;
+    $var: ptr ah <- vc_opt(argc, argv, "--anchor");
+    $var: ptr sc <- vc_opt(argc, argv, "--scope");
+    $var: ptr at <- vc_opt(argc, argv, "--at");
+    $if (ah as int64 == 0 || sc as int64 == 0 || str_len(ah) != 64) { out_str(2, "usage: compl --vc-verify LEAF [--chain FILE]... --anchor HEX --scope NAME [--at N] [--hash HEX] [--tier N] [--subject-key HEX]\n"); $ret 2; }
+    wr(vv, 0, hex_decode(cx, ah, lp) as int64);
+    wr(vv, 16, vc_scope_bit(sc, str_len(sc)));
+    $if (rd(vv, 16) == 0) { out_str(2, "compl: unknown scope\n"); $ret 2; }
+    $if (at as int64 != 0) { wr(vv, 8, vc_num(at)); } $else { wr(vv, 8, $sys_time(0)); }
+    $var: ptr hh <- vc_opt(argc, argv, "--hash");
+    $if (hh as int64 != 0) { wr(vv, 32, hex_decode(cx, hh, lp) as int64); }
+    $var: ptr tt <- vc_opt(argc, argv, "--tier");
+    $if (tt as int64 != 0) { wr(vv, 40, vc_num(tt)); }
+    $var: ptr sk <- vc_opt(argc, argv, "--subject-key");
+    $if (sk as int64 != 0) { wr(vv, 24, hex_decode(cx, sk, lp) as int64); }
+    $var: ptr chain <- arena_alloc(cx, 16 * 16);
+    $var: int64 nc <- 0;
+    $var: int64 i <- 2;
+    $while (i + 1 < argc) {
+        $var: ptr a <- load_i64(argv + i * 8) as ptr;
+        $if (name_is(a, str_len(a), "--chain") && nc < 16) {
+            $var: ptr d <- read_file(cx, load_i64(argv + (i + 1) * 8) as ptr);
+            $if (d as int64 == 0) { out_str(2, "compl: cannot read a chain file\n"); $ret 2; }
+            wr(chain, nc * 16, d as int64); wr(chain, nc * 16 + 8, rd(cx, C_TMP_LEN)); nc <- nc + 1;
+        }
+        i <- i + 1;
+    }
+    wr(vv, 48, nc); wr(vv, 56, chain as int64);
+    $var: ptr ld <- read_file(cx, leafp);
+    $if (ld as int64 == 0) { out_str(2, "compl: cannot read the certificate\n"); $ret 2; }
+    $var: int64 llen <- rd(cx, C_TMP_LEN);
+    $var: int64 e <- vc_validate(cx, vv, ld, llen);
+    $if (e == 0) { out_str(1, "valid\n"); $ret 0; }
+    $ret 1;
+}
+
+# ---- reading a recovery set: the manifest, the wraps, the keys, the sections --------------------------------------------------------------------
+# st: 0 sections, 8 count, 16 file, 24 length, 32 manifest, 40 its length, 48 wraps, 56 their length, 64 rec_id, 72 plain core hash, 80 recovery authority, 88 commit 1,
+#     96 commit 2, 104 policy, 112 fidelity, 120 tiers, 128 segment log2, 136 entry count, 144 entries (80 bytes: kind, tier, comp, enc, raw, nonce, hash, stored, stored length),
+#     152 core hash of the file, 160 sha256 of the manifest
+$const: int64 ST_SIZE <- 192;
+$const: int64 EN_SIZE <- 80;
+$fn: dcv_fail(ptr cx, ptr why) -> int64 { out_str(2, "compl: ERR_DCV: "); out_str(2, why); out_str(2, "\n"); $ret 1; }
+$fn: dcv_load(ptr cx, ptr file, int64 len, ptr st) -> int64 {
+    mem_zero(st, ST_SIZE);
+    $var: ptr secs <- arena_alloc(cx, 4096);
+    $var: int64 n <- vbf_check(cx, file, len, secs);
+    $if (n < 0) { $ret 1; }
+    wr(st, 0, secs as int64); wr(st, 8, n); wr(st, 16, file as int64); wr(st, 24, len); wr(st, 152, (file + 32) as int64);
+    $if ((get_le(file + 16, 4) & FEAT_DCV) == 0) { $ret dcv_fail(cx, "the module has no recovery data (ERR_DCV_NOT_RECOVERABLE)"); }
+    $var: int64 i <- 0;
+    $var: int64 ncore <- 0;
+    $while (i < n) {
+        $var: int64 kind <- rd(secs, 8 + i * 32);
+        $if (kind < 32) { ncore <- ncore + 1; }
+        $if (kind == 48) { wr(st, 32, rd(secs, 24 + i * 32)); wr(st, 40, rd(secs, 32 + i * 32)); }
+        $if (kind == 49) { wr(st, 48, rd(secs, 24 + i * 32)); wr(st, 56, rd(secs, 32 + i * 32)); }
+        i <- i + 1;
+    }
+    $if (rd(st, 32) == 0) { $ret dcv_fail(cx, "DCVM is missing"); }
+    $var: ptr m <- rd(st, 32) as ptr;
+    $var: int64 ml <- rd(st, 40);
+    $if (ml < 161 || vc_u16(m) != 2) { $ret dcv_fail(cx, "bad manifest or version"); }
+    $if (vc_u16(m + 4) != 1) { $ret dcv_fail(cx, "unknown suite"); }
+    wr(st, 104, load_u8(m + 6)); wr(st, 112, load_u8(m + 7)); wr(st, 128, load_u8(m + 14)); wr(st, 120, load_u8(m + 15));
+    wr(st, 64, (m + 16) as int64); wr(st, 72, (m + 32) as int64); wr(st, 80, (m + 64) as int64); wr(st, 88, (m + 96) as int64); wr(st, 96, (m + 128) as int64);
+    $var: ptr sh <- arena_alloc(cx, 32);
+    sha256(cx, m, ml, sh);
+    wr(st, 160, sh as int64);
+    wr(cx, B_RPOS, (m + 160) as int64); wr(cx, B_REND, (m + ml) as int64); wr(cx, B_RERR, 0);
+    $var: int64 ne <- br_count(cx, 48, 13);
+    $if (rd(cx, B_RERR) != 0) { $ret 1; }
+    wr(st, 136, ne); wr(st, 144, arena_alloc(cx, ne * EN_SIZE + 8) as int64);
+    $var: int64 lastk <- 0;
+    $var: int64 e <- 0;
+    $while (e < ne) {
+        $var: ptr en <- (rd(st, 144) + e * EN_SIZE) as ptr;
+        $var: int64 ek <- br_byte(cx);
+        ek <- ek + br_byte(cx) * 256;
+        $var: int64 tr <- br_byte(cx);
+        $var: int64 cp <- br_byte(cx);
+        $var: int64 enc <- br_uleb(cx, 5) as int64;
+        $var: int64 raw <- br_uleb(cx, 5) as int64;
+        $if (rd(cx, B_RERR) != 0 || br_left(cx) < 48) { $ret dcv_fail(cx, "truncated manifest entry"); }
+        $var: ptr np <- rd(cx, B_RPOS) as ptr;
+        wr(cx, B_RPOS, rd(cx, B_RPOS) + 48);
+        $if (ek < 50 || ek > 63 || ek <= lastk) { $ret dcv_fail(cx, "manifest entries are not ascending kinds 50 to 63"); }
+        lastk <- ek;
+        wr(en, 0, ek); wr(en, 8, tr); wr(en, 16, cp); wr(en, 24, enc); wr(en, 32, raw); wr(en, 40, np as int64); wr(en, 48, (np + 16) as int64);
+        # the section itself
+        $var: int64 q <- 0;
+        $var: int64 hit <- 0;
+        $while (q < n) {
+            $if (rd(secs, 8 + q * 32) == ek) { wr(en, 56, rd(secs, 24 + q * 32)); wr(en, 64, rd(secs, 32 + q * 32)); hit <- 1; }
+            q <- q + 1;
+        }
+        $if (hit == 0) { $ret dcv_fail(cx, "a manifest entry has no section"); }
+        $var: int64 segs <- dcv_segments(enc as uint64, rd(st, 128) as uint64) as int64;
+        $if (rd(en, 64) != enc + 16 * segs) { $ret dcv_fail(cx, "stored size differs from the manifest"); }
+        $if (tr != 1 && tr != 2) { $ret dcv_fail(cx, "bad tier"); }
+        e <- e + 1;
+    }
+    $if (br_left(cx) != 0) { $ret dcv_fail(cx, "trailing bytes in the manifest"); }
+    # the plain core hash is recomputed from the core sections
+    $var: ptr sc <- arena_alloc(cx, 4096);
+    mem_copy(sc, secs, 8 + ncore * 32);
+    wr(sc, 0, ncore);
+    container_hashes(cx, 2, get_le(file + 14, 2), get_le(file + 16, 4) & ~FEAT_DCV, 0, sc);
+    $if (!mem_eq(sc + 2048, rd(st, 72) as ptr, 32)) { $ret dcv_fail(cx, "plain_core_hash differs from the core (ERR_DCV_CORE_MISMATCH)"); }
+    $ret 0;
+}
+# the keys a holder of the seed can open: returns bit 0 for the tier 1 key, bit 1 for the master key; keys written to k1 and k2
+$fn: dcv_keys(ptr cx, ptr st, ptr seed, ptr k1, ptr k2) -> int64 {
+    $var: ptr pub <- arena_alloc(cx, 32);
+    ed25519_pub(cx, seed, pub);
+    $var: ptr rx <- arena_alloc(cx, 32);
+    ed_to_x25519(cx, pub, rx);
+    $var: ptr kid <- arena_alloc(cx, 16);
+    dcv_key_id(cx, pub, kid);
+    $var: int64 got <- 0;
+    $var: ptr w <- rd(st, 48) as ptr;
+    $if (w as int64 == 0) { $ret 0; }
+    wr(cx, B_RPOS, w as int64); wr(cx, B_REND, (w + rd(st, 56)) as int64); wr(cx, B_RERR, 0);
+    $var: int64 nw <- br_count(cx, 100, 255);
+    $var: int64 i <- 0;
+    $var: ptr d <- arena_alloc(cx, 128);
+    $var: ptr key <- arena_alloc(cx, 32);
+    $while (i < nw) {
+        $var: ptr r <- (rd(cx, B_RPOS) + i * 100) as ptr;
+        $if (mem_eq(r, kid, 16) && load_u8(r + 17) == 0) {
+            $var: int64 tier <- load_u8(r + 16);
+            store_i64(d, rx as int64); store_i64(d + 8, seed as int64); store_i64(d + 16, 1); store_i64(d + 24, rd(st, 64)); store_i64(d + 32, rd(st, 160));
+            store_i64(d + 40, tier); store_i64(d + 48, key as int64); store_i64(d + 56, kid as int64); store_i64(d + 64, (r + 20) as int64);
+            $if (dcv_unwrap(cx, d) == 1) {
+                $var: ptr cm <- arena_alloc(cx, 32);
+                $if (tier == 1) {
+                    dcv_commit(cx, key, rd(st, 64) as ptr, 1, cm);
+                    $if (mem_eq(cm, rd(st, 88) as ptr, 32)) { mem_copy(k1, key, 32); got <- got | 1; }
+                }
+                $if (tier == 2) {
+                    dcv_commit(cx, key, rd(st, 64) as ptr, 2, cm);
+                    $if (mem_eq(cm, rd(st, 96) as ptr, 32)) {
+                        mem_copy(k2, key, 32); got <- got | 2;
+                        $if ((got & 1) == 0) { dcv_tier_key(cx, key, rd(st, 64) as ptr, 1, k1); got <- got | 1; }
+                    }
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret got;
+}
+# the plaintext of a section: decrypted, decompressed, checked against the manifest hash; the buffer and its length through outp (two slots)
+$fn: dcv_plain(ptr cx, ptr st, int64 kind, ptr key, ptr dict, int64 dictlen, ptr outp) -> int64 {
+    $var: int64 e <- 0;
+    $var: ptr en <- 0 as ptr;
+    $while (e < rd(st, 136)) { $if (rd((rd(st, 144) + e * EN_SIZE) as ptr, 0) == kind) { en <- (rd(st, 144) + e * EN_SIZE) as ptr; } e <- e + 1; }
+    $if (en as int64 == 0) { $ret 1; }
+    $var: ptr sk <- arena_alloc(cx, 32);
+    dcv_section_key(cx, key, rd(st, 64) as ptr, kind, sk);
+    $var: int64 enc <- rd(en, 24);
+    $var: ptr buf <- arena_alloc(cx, enc + 64);
+    $var: ptr d <- arena_alloc(cx, 128);
+    store_i64(d, sk as int64); store_i64(d + 8, rd(en, 40)); store_i64(d + 16, rd(st, 64)); store_i64(d + 24, rd(st, 152));
+    store_i64(d + 32, kind); store_i64(d + 40, rd(st, 128)); store_i64(d + 48, rd(en, 56)); store_i64(d + 56, enc); store_i64(d + 64, buf as int64);
+    $if (dcv_open_section(cx, d) == 0) { $ret dcv_fail(cx, "a section does not authenticate (ERR_DCV_AUTH_FAILED)"); }
+    $var: ptr res <- buf;
+    $var: int64 rl <- enc;
+    $if (rd(en, 16) == 2) {
+        $var: ptr out <- arena_alloc(cx, rd(en, 32) + 64);
+        $var: ptr vd <- arena_alloc(cx, 64);
+        store_i64(vd, buf as int64); store_i64(vd + 8, enc); store_i64(vd + 16, dict as int64); store_i64(vd + 24, dictlen);
+        store_i64(vd + 32, out as int64); store_i64(vd + 40, rd(en, 32) + 64);
+        $var: int64 got <- vlz_decode(cx, vd);
+        $if (got < 0 || got != rd(en, 32)) { $ret dcv_fail(cx, "a text stream does not decompress"); }
+        res <- out; rl <- got;
+    }
+    $var: ptr hh <- arena_alloc(cx, 32);
+    sha256(cx, res, rl, hh);
+    $if (!mem_eq(hh, rd(en, 48) as ptr, 32) || rl != rd(en, 32)) { $ret dcv_fail(cx, "a section differs from its manifest hash"); }
+    store_i64(outp, res as int64); store_i64(outp + 8, rl);
+    $ret 0;
+}
+
+# a file path below dir, creating the directories on the way; names with .., a leading slash or a NUL are refused
+$fn: dcv_out_path(ptr cx, ptr dir, ptr name) -> ptr {
+    $var: int64 dl <- str_len(dir);
+    $var: int64 nl <- str_len(name);
+    $if (nl == 0 || load_u8(name) == 47) { $ret 0 as ptr; }
+    $var: int64 i <- 0;
+    $while (i + 1 < nl) { $if (load_u8(name + i) == 46 && load_u8(name + i + 1) == 46 && (i == 0 || load_u8(name + i - 1) == 47) && (i + 2 == nl || load_u8(name + i + 2) == 47)) { $ret 0 as ptr; } i <- i + 1; }
+    $var: ptr p <- arena_alloc(cx, dl + nl + 4);
+    mem_copy(p, dir, dl); store_u8(p + dl, 47); mem_copy(p + dl + 1, name, nl + 1);
+    $sys_mkdir(dir, 493);
+    $var: int64 k <- dl + 1;
+    $while (k < dl + 1 + nl) { $if (load_u8(p + k) == 47) { store_u8(p + k, 0); $sys_mkdir(p, 493); store_u8(p + k, 47); } k <- k + 1; }
+    $ret p;
+}
+# compl --dcv-recover FILE --seed HEX [--out DIR] [--vc FILE [--chain FILE]... --anchor HEX [--at N]] [--raw-key]
+$fn: dcv_recover_cli(ptr cx, int64 argc, ptr argv) -> int64 {
+    $var: ptr fp <- load_i64(argv + 16) as ptr;
+    $var: ptr seedh <- vc_opt(argc, argv, "--seed");
+    $if (seedh as int64 == 0 || str_len(seedh) != 64) { out_str(2, "usage: compl --dcv-recover FILE --seed HEX [--out DIR] [--vc FILE [--chain FILE]... --anchor HEX [--at N]] [--raw-key]\n"); $ret 2; }
+    $var: ptr lp <- arena_alloc(cx, 16);
+    $var: ptr seed <- hex_decode(cx, seedh, lp);
+    $var: ptr data <- read_file(cx, fp);
+    $if (data as int64 == 0) { out_str(2, "compl: cannot read the file\n"); $ret 2; }
+    $var: ptr st <- arena_alloc(cx, ST_SIZE);
+    $if (dcv_load(cx, data, rd(cx, C_TMP_LEN), st) != 0) { $ret 1; }
+    $var: ptr k1 <- arena_alloc(cx, 32);
+    $var: ptr k2 <- arena_alloc(cx, 32);
+    $var: int64 got <- dcv_keys(cx, st, seed, k1, k2);
+    $if (got == 0) { $ret dcv_fail(cx, "no wrap opens with this key (ERR_DCV_NO_WRAP)"); }
+    $var: int64 tier <- 1;
+    $if ((got & 2) != 0) { tier <- 2; }
+    # authorization (docs/platform/dcvbf/10): a certificate chain whose leaf is this key, with the scope source-recovery, for this module and tier
+    $var: ptr vcp <- vc_opt(argc, argv, "--vc");
+    $var: int64 raw <- 0;
+    $var: int64 ai <- 2;
+    $while (ai < argc) { $var: ptr aa <- load_i64(argv + ai * 8) as ptr; $if (name_is(aa, str_len(aa), "--raw-key")) { raw <- 1; } ai <- ai + 1; }
+    $if (rd(st, 104) == 1 && raw == 0) {
+        $var: ptr ah <- vc_opt(argc, argv, "--anchor");
+        $if (vcp as int64 == 0 || ah as int64 == 0 || str_len(ah) != 64) { $ret dcv_fail(cx, "this module needs a certificate chain: --vc FILE --anchor HEX (or --raw-key to skip the authorization)"); }
+        $var: ptr vv <- arena_alloc(cx, 128);
+        mem_zero(vv, 128);
+        wr(vv, 0, hex_decode(cx, ah, lp) as int64); wr(vv, 16, SC_RECOVERY);
+        $var: ptr at <- vc_opt(argc, argv, "--at");
+        $if (at as int64 != 0) { wr(vv, 8, vc_num(at)); } $else { wr(vv, 8, $sys_time(0)); }
+        $var: ptr pub <- arena_alloc(cx, 32);
+        ed25519_pub(cx, seed, pub);
+        wr(vv, 24, pub as int64); wr(vv, 32, rd(st, 72)); wr(vv, 40, tier);
+        $var: ptr chain <- arena_alloc(cx, 16 * 16);
+        $var: int64 nc <- 0;
+        ai <- 2;
+        $while (ai + 1 < argc) {
+            $var: ptr a2 <- load_i64(argv + ai * 8) as ptr;
+            $if (name_is(a2, str_len(a2), "--chain") && nc < 16) {
+                $var: ptr cd <- read_file(cx, load_i64(argv + (ai + 1) * 8) as ptr);
+                $if (cd as int64 == 0) { $ret dcv_fail(cx, "cannot read a chain file"); }
+                wr(chain, nc * 16, cd as int64); wr(chain, nc * 16 + 8, rd(cx, C_TMP_LEN)); nc <- nc + 1;
+            }
+            ai <- ai + 1;
+        }
+        wr(vv, 48, nc); wr(vv, 56, chain as int64);
+        $var: ptr ld <- read_file(cx, vcp);
+        $if (ld as int64 == 0) { $ret dcv_fail(cx, "cannot read the certificate"); }
+        $var: int64 llen <- rd(cx, C_TMP_LEN);
+        $if (vc_validate(cx, vv, ld, llen) != 0) { $ret 1; }
+        # the authority of the module: zero accepts the anchor given by the caller, else the anchor must be that key
+        $var: int64 zero <- 1;
+        $var: int64 zi <- 0;
+        $while (zi < 32) { $if (load_u8((rd(st, 80) + zi) as ptr) != 0) { zero <- 0; } zi <- zi + 1; }
+        $if (zero == 0 && !mem_eq(rd(st, 80) as ptr, rd(vv, 0) as ptr, 32)) { $ret vc_err(cx, VCE_ISSUER_UNKNOWN, "the anchor is not the recovery authority of the module"); }
+    }
+    $if (raw == 1) { out_str(2, "compl: warning: no authorization was checked (--raw-key)\n"); }
+    out_str(1, "tier: "); out_dec(cx, 1, tier); out_str(1, "\n");
+    # tier 1: names and the file table
+    $var: ptr o58 <- arena_alloc(cx, 16);
+    $if (dcv_plain(cx, st, 58, k1, 0 as ptr, 0, o58) != 0) { $ret 1; }
+    $var: ptr tx <- rd(o58, 0) as ptr;
+    $var: int64 txl <- rd(o58 + 8, 0);
+    $var: ptr o52 <- arena_alloc(cx, 16);
+    $var: int64 nnames <- 0;
+    $if (dcv_plain(cx, st, 52, k1, 0 as ptr, 0, o52) == 0) {
+        wr(cx, B_RPOS, rd(o52, 0)); wr(cx, B_REND, rd(o52, 0) + rd(o52 + 8, 0)); wr(cx, B_RERR, 0);
+        nnames <- br_uleb(cx, 5) as int64;
+    }
+    $var: ptr o50 <- arena_alloc(cx, 16);
+    $if (dcv_plain(cx, st, 50, k1, 0 as ptr, 0, o50) != 0) { $ret 1; }
+    wr(cx, B_RPOS, rd(o50, 0)); wr(cx, B_REND, rd(o50, 0) + rd(o50 + 8, 0)); wr(cx, B_RERR, 0);
+    $var: int64 nfiles <- br_uleb(cx, 5) as int64;
+    # the strings of RTX1: names, file names, tool lines
+    $var: int64 si <- 0;
+    $var: int64 pos <- 0;
+    out_str(1, "names:\n");
+    $while (si < nnames && pos < txl) { out_str(1, "  "); out_str(1, (tx + pos) as ptr); out_str(1, "\n"); pos <- pos + str_len((tx + pos) as ptr) + 1; si <- si + 1; }
+    $var: ptr fnames <- arena_alloc(cx, nfiles * 8 + 8);
+    si <- 0;
+    $while (si < nfiles && pos < txl) { wr(fnames, si * 8, (tx + pos) as int64); pos <- pos + str_len((tx + pos) as ptr) + 1; si <- si + 1; }
+    out_str(1, "files:\n");
+    si <- 0;
+    $while (si < nfiles) { out_str(1, "  "); out_str(1, rd(fnames, si * 8) as ptr); out_str(1, "\n"); si <- si + 1; }
+    $if (tier == 2) {
+        $var: ptr o59 <- arena_alloc(cx, 16);
+        $if (dcv_plain(cx, st, 59, k2, tx, txl, o59) != 0) { $ret 1; }
+        $var: ptr t2 <- rd(o59, 0) as ptr;
+        $var: int64 t2l <- rd(o59 + 8, 0);
+        $var: ptr outd <- vc_opt(argc, argv, "--out");
+        # per file: size, sha256, eol, flags, canon sha256, fmt, ops; the script inserts the whole file (the compiler keeps no tree)
+        wr(cx, B_RPOS, rd(o50, 0)); wr(cx, B_REND, rd(o50, 0) + rd(o50 + 8, 0)); wr(cx, B_RERR, 0);
+        br_uleb(cx, 5);
+        $var: int64 tp <- 0;
+        $var: int64 fi <- 0;
+        $while (fi < nfiles) {
+            $var: int64 sz <- br_uleb(cx, 5) as int64;
+            $var: ptr shp <- rd(cx, B_RPOS) as ptr;
+            wr(cx, B_RPOS, rd(cx, B_RPOS) + 34 + 32);
+            br_uleb(cx, 5);
+            $var: int64 nops <- br_uleb(cx, 5) as int64;
+            $var: int64 op <- 0;
+            $if (nops > 1 || rd(cx, B_RERR) != 0) { $ret dcv_fail(cx, "this tool recovers files whose layout script inserts the whole file"); }
+            $if (nops == 1) { op <- br_uleb(cx, 5) as int64; $if (op != (sz <&s 2) + 1) { $ret dcv_fail(cx, "unsupported layout script"); } }
+            $if (sz > 0 && nops == 0) { $ret dcv_fail(cx, "a file without a layout script"); }
+            $var: ptr content <- t2 + tp;
+            $if (sz > 0) {
+                $if (tp + sz + 1 > t2l) { $ret dcv_fail(cx, "RTX2 is shorter than its layout scripts"); }
+                tp <- tp + sz + 1;
+            }
+            $var: ptr hh <- arena_alloc(cx, 32);
+            sha256(cx, content, sz, hh);
+            $if (!mem_eq(hh, shp, 32)) { $ret dcv_fail(cx, "a recovered file does not match its hash (ERR_DCV_FIDELITY_UNMET)"); }
+            $if (outd as int64 != 0) {
+                $var: ptr op2 <- dcv_out_path(cx, outd, rd(fnames, fi * 8) as ptr);
+                $if (op2 as int64 == 0) { $ret dcv_fail(cx, "a recorded file name is not a safe relative path"); }
+                $if (!write_file(cx, op2, content, sz)) { $ret dcv_fail(cx, "cannot write a recovered file"); }
+            }
+            fi <- fi + 1;
+        }
+        $if (tp != t2l) { $ret dcv_fail(cx, "trailing bytes in RTX2"); }
+        out_str(1, "recovered: byte identical\n");
+    }
+    $ret 0;
+}
+
+# a container from a section list (count at 0, then kind, flags, payload, size per section at 8 + i * 32, ascending kinds)
+$fn: dcv_assemble(ptr cx, ptr secs, int64 hflags, int64 req, ptr lenp) -> ptr {
+    container_hashes(cx, 2, hflags, req, 0, secs);
+    $var: int64 n <- rd(secs, 0);
+    $var: ptr tbl <- bw_new(cx, 1024);
+    $var: int64 total <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        bwu(tbl, rd(secs, 8 + i * 32) as uint64); bb_u8(tbl, rd(secs, 16 + i * 32) as uint64); bwu(tbl, rd(secs, 32 + i * 32) as uint64);
+        total <- total + rd(secs, 32 + i * 32);
+        i <- i + 1;
+    }
+    $var: int64 all <- 96 + bb_len(tbl) as int64 + total;
+    $var: ptr f <- perm_alloc(cx, all + 16);
+    mem_zero(f, 96);
+    store_u8(f, 0x89); store_u8(f + 1, 0x56); store_u8(f + 2, 0x42); store_u8(f + 3, 0x46); store_u8(f + 4, 13); store_u8(f + 5, 10); store_u8(f + 6, 26); store_u8(f + 7, 10);
+    put_le(f + 8, 2, 2); put_le(f + 10, 0, 2); put_le(f + 12, 96, 2); put_le(f + 14, hflags, 2);
+    put_le(f + 16, req, 4); put_le(f + 20, 0, 4); put_le(f + 24, all, 4); put_le(f + 28, n, 2); put_le(f + 30, 0, 2);
+    mem_copy(f + 32, secs + 2048, 32); mem_copy(f + 64, secs + 2080, 32);
+    mem_copy(f + 96, bb_ptr(tbl), bb_len(tbl));
+    $var: int64 wo <- 96 + bb_len(tbl) as int64;
+    i <- 0;
+    $while (i < n) { mem_copy(f + wo, rd(secs, 24 + i * 32) as ptr, rd(secs, 32 + i * 32)); wo <- wo + rd(secs, 32 + i * 32); i <- i + 1; }
+    store_i64(lenp, all);
+    $ret f;
+}
+# compl --dcv-strip FILE -o OUT: the plain projection of a recovery module (docs/platform/dcvbf/9); needs no key
+$fn: dcv_strip_cli(ptr cx, int64 argc, ptr argv) -> int64 {
+    $var: ptr fp <- load_i64(argv + 16) as ptr;
+    $var: ptr outp <- vc_opt(argc, argv, "-o");
+    $if (outp as int64 == 0) { out_str(2, "usage: compl --dcv-strip FILE -o OUT\n"); $ret 2; }
+    $var: ptr data <- read_file(cx, fp);
+    $if (data as int64 == 0) { out_str(2, "compl: cannot read the file\n"); $ret 2; }
+    $var: ptr st <- arena_alloc(cx, ST_SIZE);
+    $if (dcv_load(cx, data, rd(cx, C_TMP_LEN), st) != 0) { $ret 1; }
+    $var: ptr secs <- rd(st, 0) as ptr;
+    $var: ptr ns <- arena_alloc(cx, 4096);
+    $var: int64 k <- 0;
+    $var: int64 i <- 0;
+    $while (i < rd(st, 8)) {
+        $if (rd(secs, 8 + i * 32) < 48 || rd(secs, 8 + i * 32) > 71) {
+            mem_copy(ns + 8 + k * 32, secs + 8 + i * 32, 32);
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    wr(ns, 0, k);
+    $var: int64 hflags <- get_le(data + 14, 2);
+    $var: int64 req <- get_le(data + 16, 4) & ~FEAT_DCV;
+    # the header flag for debug data follows the non-core sections that remain
+    $var: ptr lp <- arena_alloc(cx, 16);
+    $var: ptr f <- dcv_assemble(cx, ns, hflags, req, lp);
+    # the result must have the plain core hash the manifest promised
+    $if (!mem_eq(f + 32, rd(st, 72) as ptr, 32)) { $ret dcv_fail(cx, "the projection differs from plain_core_hash (ERR_DCV_STRIP_REFUSED)"); }
+    $if (!write_file(cx, outp, f, load_i64(lp))) { out_str(2, "compl: cannot write the output\n"); $ret 1; }
+    out_str(1, "stripped\n");
+    $ret 0;
+}
+# compl --dcv-inspect FILE: what the module offers, from the clear sections only
+$fn: dcv_inspect_cli(ptr cx, int64 argc, ptr argv) -> int64 {
+    $var: ptr fp <- load_i64(argv + 16) as ptr;
+    $var: ptr data <- read_file(cx, fp);
+    $if (data as int64 == 0) { out_str(2, "compl: cannot read the file\n"); $ret 2; }
+    $var: ptr st <- arena_alloc(cx, ST_SIZE);
+    $if (dcv_load(cx, data, rd(cx, C_TMP_LEN), st) != 0) { $ret 1; }
+    out_str(1, "recovery policy: "); out_dec(cx, 1, rd(st, 104)); out_str(1, "\nfidelity: "); out_dec(cx, 1, rd(st, 112));
+    out_str(1, "\ntiers: "); out_dec(cx, 1, rd(st, 120)); out_str(1, "\nsections:");
+    $var: int64 e <- 0;
+    $while (e < rd(st, 136)) { $var: ptr en <- (rd(st, 144) + e * EN_SIZE) as ptr; out_str(1, " "); out_dec(cx, 1, rd(en, 0)); out_str(1, "(t"); out_dec(cx, 1, rd(en, 8)); out_str(1, ")"); e <- e + 1; }
+    $var: int64 nw <- 0;
+    $if (rd(st, 48) != 0) { wr(cx, B_RPOS, rd(st, 48)); wr(cx, B_REND, rd(st, 48) + rd(st, 56)); wr(cx, B_RERR, 0); nw <- br_uleb(cx, 5) as int64; }
+    out_str(1, "\nwraps: "); out_dec(cx, 1, nw); out_str(1, "\n");
+    $if (rd(st, 104) == 1 && nw == 0) { out_str(2, "compl: warning: recovery policy 1 with no wrap record (W_DCV_NO_WRAP)\n"); }
     $ret 0;
 }

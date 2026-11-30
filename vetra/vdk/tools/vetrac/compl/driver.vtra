@@ -74,7 +74,12 @@ $fn: init_compiler(ptr cx) -> void {
 $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr cx <- $sys_mmap(65536) as ptr;
     init_compiler(cx);
-    $if (argc > 2) { $var: ptr cr1 <- load_i64(argv + 8) as ptr; $if (name_is(cr1, str_len(cr1), "--crypto")) { $ret crypto_cli(cx, argc, argv); } $if (name_is(cr1, str_len(cr1), "--verify-core")) { $ret core_verify_cli(cx, argc, argv); } }
+    $if (argc > 2) { $var: ptr cr1 <- load_i64(argv + 8) as ptr; $if (name_is(cr1, str_len(cr1), "--crypto")) { $ret crypto_cli(cx, argc, argv); } $if (name_is(cr1, str_len(cr1), "--verify-core")) { $ret core_verify_cli(cx, argc, argv); }
+        $if (name_is(cr1, str_len(cr1), "--vc-issue")) { $ret vc_issue_cli(cx, argc, argv); }
+        $if (name_is(cr1, str_len(cr1), "--vc-verify")) { $ret vc_verify_cli(cx, argc, argv); }
+        $if (name_is(cr1, str_len(cr1), "--dcv-recover")) { $ret dcv_recover_cli(cx, argc, argv); }
+        $if (name_is(cr1, str_len(cr1), "--dcv-strip")) { $ret dcv_strip_cli(cx, argc, argv); }
+        $if (name_is(cr1, str_len(cr1), "--dcv-inspect")) { $ret dcv_inspect_cli(cx, argc, argv); } }
     $var: int64 i <- 1;
     $while (i < argc) {
         $var: ptr arg <- load_i64(argv + i * 8) as ptr;
@@ -85,6 +90,16 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $else $if (name_is(arg, str_len(arg), "--legacy-shift")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_LEGACY_SHIFT); }
         $else $if (name_is(arg, str_len(arg), "--dump-tokens")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_DUMP_TOKENS); }
         $else $if (name_is(arg, str_len(arg), "--emit-dcvbf")) { wr(cx, C_DCV, 1); wr(cx, Y_XREQ, FEAT_DCV); }
+        $else $if (name_is(arg, str_len(arg), "--recipient-vc")) { i <- i + 1; wr(cx, C_RVC, load_i64(argv + i * 8)); }
+        $else $if (name_is(arg, str_len(arg), "--anchor")) { i <- i + 1; wr(cx, C_ANCHOR, load_i64(argv + i * 8)); }
+        $else $if (name_is(arg, str_len(arg), "--authority")) { i <- i + 1; wr(cx, C_AUTHH, load_i64(argv + i * 8)); }
+        $else $if (name_is(arg, str_len(arg), "--at")) { i <- i + 1; wr(cx, C_AT, vc_num(load_i64(argv + i * 8) as ptr)); }
+        $else $if (name_is(arg, str_len(arg), "--chain")) {
+            i <- i + 1;
+            $if (rd(cx, C_CHAINS) == 0) { wr(cx, C_CHAINS, arena_alloc(cx, 16 * 8) as int64); }
+            $if (rd(cx, C_NCHAIN) < 16) { wr(rd(cx, C_CHAINS) as ptr, rd(cx, C_NCHAIN) * 8, load_i64(argv + i * 8)); wr(cx, C_NCHAIN, rd(cx, C_NCHAIN) + 1); }
+        }
+        $else $if (name_is(arg, str_len(arg), "--recipient-tier1")) { i <- i + 1; wr(cx, C_RECIP1, load_i64(argv + i * 8)); }
         $else $if (name_is(arg, str_len(arg), "--recipient")) { i <- i + 1; wr(cx, C_RECIP, load_i64(argv + i * 8)); }
         $else $if (name_is(arg, str_len(arg), "--emit-vbf")) { i <- i + 1; wr(cx, C_EMIT_VBF, load_i64(argv + i * 8)); }
         $else $if (name_is(arg, str_len(arg), "--from-vbf")) { i <- i + 1; wr(cx, C_FROM_VBF, load_i64(argv + i * 8)); }

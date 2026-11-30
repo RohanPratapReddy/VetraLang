@@ -2266,6 +2266,22 @@ $const: int64 Y_EMIT <- 2088;
 $const: int64 Y_FEAT <- 2096;
 $const: int64 Y_VX <- 2128;
 $const: int64 Y_CORE <- 2136;
+$const: int64 Y_UIDFI <- 2144;
+$const: int64 Y_NFR <- 2152;
+$const: int64 Y_NAMES <- 2160;
+$const: int64 Y_NAMELEN <- 2168;
+$const: int64 Y_NVALS <- 2176;
+$const: int64 Y_NBLKS <- 2184;
+$const: int64 Y_NIMP <- 2192;
+$const: int64 Y_NTYPE <- 2200;
+$const: int64 C_RECIP1 <- 2208;
+$const: int64 C_AUTH <- 2216;
+$const: int64 C_RVC <- 2224;
+$const: int64 C_ANCHOR <- 2232;
+$const: int64 C_AT <- 2240;
+$const: int64 C_CHAINS <- 2248;
+$const: int64 C_NCHAIN <- 2256;
+$const: int64 C_AUTHH <- 2264;
 $const: int64 FEAT_ATOMIC <- 512;
 
 # ---- writer ---------------------------------------------------------------------------------------
@@ -4423,6 +4439,8 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "$sys_exit")) { $ret 360; }
     $if (name_is(p, n, "$sys_munmap")) { $ret 311; }
     $if (name_is(p, n, "$sys_fchmod")) { $ret 391; }
+    $if (name_is(p, n, "$sys_time")) { $ret 392; }
+    $if (name_is(p, n, "$sys_mkdir")) { $ret 393; }
     $ret 0;
 }
 # __simd_<op>__(dst, a, b) on 16-byte blocks: add8 add16 add32 add64 sub8 sub16 sub32 sub64 and or xor cmpeq8 cmpeq16 cmpeq32 mullo16; __simd_movemask__(a) gives the sign bits of the bytes
@@ -4626,6 +4644,8 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     $if (kind == 380) { n <- 3; wr(types, 0, T_PTR); }
     $if (kind == 311) { n <- 2; wr(types, 0, T_PTR); }
     $if (kind == 391) { n <- 2; }
+    $if (kind == 392) { n <- 1; }
+    $if (kind == 393) { n <- 2; wr(types, 0, T_PTR); }
     $if (parse_args(cx, n, types, regs) < 0) { p_err(cx); $ret; }
     $var: int64 k <- 0;
     $while (k < n) { vir_emit(cx, VO_ARG | ((T_I64) <&s 8), 0, rd(regs, k * 8), 0, k); k <- k + 1; }
@@ -4633,6 +4653,8 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     $if (kind == 309) { sysno <- 9; }
     $if (kind == 360) { sysno <- 60; }
     $if (kind == 391) { sysno <- 91; }
+    $if (kind == 392) { sysno <- 201; }
+    $if (kind == 393) { sysno <- 83; }
     $if (kind == 318) { sysno <- 109; }
     $if (kind == 380) { sysno <- 318; }
     $var: int64 d <- vir_def(cx, VO_SYSCALL | ((T_I64) <&s 8), rt, 0, n, sysno);
