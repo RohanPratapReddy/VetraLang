@@ -2264,6 +2264,8 @@ $const: int64 C_RECIP <- 2072;
 $const: int64 Y_NTYPS <- 2080;
 $const: int64 Y_EMIT <- 2088;
 $const: int64 Y_FEAT <- 2096;
+$const: int64 Y_VX <- 2128;
+$const: int64 Y_CORE <- 2136;
 $const: int64 FEAT_ATOMIC <- 512;
 
 # ---- writer ---------------------------------------------------------------------------------------
@@ -2469,6 +2471,7 @@ $fn: vbf_finish(ptr cx, int64 entry_fn_plus_one) -> void {
     wr(secs, 0, 2);
     wr(secs, 8, VBF_KIND_META); wr(secs, 16, 0); wr(secs, 24, meta as int64); wr(secs, 32, ml);
     wr(secs, 40, VBF_KIND_VIRB); wr(secs, 48, 0); wr(secs, 56, virb as int64); wr(secs, 64, vl);
+    $if (rd(cx, Y_CORE) == 1) { wr(secs, 0, 1); }
     $var: int64 cx0 <- 0;
     $while (cx0 < rd(cx, Y_NXSEC)) {
         $var: ptr ce <- (rd(cx, Y_XSEC) + cx0 * 32) as ptr;
@@ -2841,6 +2844,15 @@ $fn: enty_imports(ptr p, int64 n) -> int64 {
         r <- r + 1;
     }
     $ret imp;
+}
+# does the container carry the function bodies of the core (section 10)?
+$fn: vbf_has_flow(ptr cx, ptr file, int64 len) -> bool {
+    $var: ptr secs <- arena_alloc(cx, 4096);
+    $var: int64 n <- vbf_check(cx, file, len, secs);
+    $if (n < 0) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < n) { $if (rd(secs, 8 + i * 32) == 10) { $ret true; } i <- i + 1; }
+    $ret false;
 }
 # checks the container and reads what every back end needs: META, the function table, the entry; returns 0, or 1 after a diagnostic
 $fn: module_open(ptr cx, ptr file, int64 len) -> int64 {

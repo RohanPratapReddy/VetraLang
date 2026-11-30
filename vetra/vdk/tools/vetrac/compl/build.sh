@@ -37,6 +37,9 @@ while read -r p; do
 done < "$HERE/parts.list"
 printf '$fn: prelude_path() -> ptr { $ret "%s/prelude.vtra"; }\n' "$HERE" >> "$W/full.vtra"
 "$W/boot" --seed-dialect --profile=release "$W/full.vtra" -o "$W/stage2"
+# stage2 was built by the bootstrap compiler (function section back end); stage3 and stage4 are built by compilers whose back end reads the core, so
+# the fixpoint is stage3 == stage4
 "$W/stage2" --seed-dialect --profile=release "$W/full.vtra" -o "$W/stage3"
-cmp -s "$W/stage2" "$W/stage3" || { echo "compl: the compiler does not rebuild itself byte for byte" >&2; exit 1; }
-cp "$W/stage2" "$OUT"
+"$W/stage3" --seed-dialect --profile=release "$W/full.vtra" -o "$W/stage4"
+cmp -s "$W/stage3" "$W/stage4" || { echo "compl: the compiler does not rebuild itself byte for byte" >&2; exit 1; }
+cp "$W/stage3" "$OUT"
