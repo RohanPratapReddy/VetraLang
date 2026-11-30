@@ -1,0 +1,917 @@
+# dcvbf: cryptography and the DCVBF recovery container for the main compiler (seed dialect). UNAUDITED: every primitive is checked against its
+# RFC known-answer vectors and cross-checked with an independent implementation (tests/vetrac/compl/crypto_check.py), nothing more.
+# Conventions: byte buffers are `ptr`; words live in memory slots; no secret-dependent branch or index in the field and stream code.
+
+# ---- SHA-512 (state 0..63, buffer 64..191, fill 192, length 200, schedule 208..847) ----------------------------------------------------------
+$fn: sha512_k(uint64 i) -> uint64 {
+    $if (i == 0) { $ret 0x428a2f98d728ae22; }
+    $if (i == 1) { $ret 0x7137449123ef65cd; }
+    $if (i == 2) { $ret 0xb5c0fbcfec4d3b2f; }
+    $if (i == 3) { $ret 0xe9b5dba58189dbbc; }
+    $if (i == 4) { $ret 0x3956c25bf348b538; }
+    $if (i == 5) { $ret 0x59f111f1b605d019; }
+    $if (i == 6) { $ret 0x923f82a4af194f9b; }
+    $if (i == 7) { $ret 0xab1c5ed5da6d8118; }
+    $if (i == 8) { $ret 0xd807aa98a3030242; }
+    $if (i == 9) { $ret 0x12835b0145706fbe; }
+    $if (i == 10) { $ret 0x243185be4ee4b28c; }
+    $if (i == 11) { $ret 0x550c7dc3d5ffb4e2; }
+    $if (i == 12) { $ret 0x72be5d74f27b896f; }
+    $if (i == 13) { $ret 0x80deb1fe3b1696b1; }
+    $if (i == 14) { $ret 0x9bdc06a725c71235; }
+    $if (i == 15) { $ret 0xc19bf174cf692694; }
+    $if (i == 16) { $ret 0xe49b69c19ef14ad2; }
+    $if (i == 17) { $ret 0xefbe4786384f25e3; }
+    $if (i == 18) { $ret 0x0fc19dc68b8cd5b5; }
+    $if (i == 19) { $ret 0x240ca1cc77ac9c65; }
+    $if (i == 20) { $ret 0x2de92c6f592b0275; }
+    $if (i == 21) { $ret 0x4a7484aa6ea6e483; }
+    $if (i == 22) { $ret 0x5cb0a9dcbd41fbd4; }
+    $if (i == 23) { $ret 0x76f988da831153b5; }
+    $if (i == 24) { $ret 0x983e5152ee66dfab; }
+    $if (i == 25) { $ret 0xa831c66d2db43210; }
+    $if (i == 26) { $ret 0xb00327c898fb213f; }
+    $if (i == 27) { $ret 0xbf597fc7beef0ee4; }
+    $if (i == 28) { $ret 0xc6e00bf33da88fc2; }
+    $if (i == 29) { $ret 0xd5a79147930aa725; }
+    $if (i == 30) { $ret 0x06ca6351e003826f; }
+    $if (i == 31) { $ret 0x142929670a0e6e70; }
+    $if (i == 32) { $ret 0x27b70a8546d22ffc; }
+    $if (i == 33) { $ret 0x2e1b21385c26c926; }
+    $if (i == 34) { $ret 0x4d2c6dfc5ac42aed; }
+    $if (i == 35) { $ret 0x53380d139d95b3df; }
+    $if (i == 36) { $ret 0x650a73548baf63de; }
+    $if (i == 37) { $ret 0x766a0abb3c77b2a8; }
+    $if (i == 38) { $ret 0x81c2c92e47edaee6; }
+    $if (i == 39) { $ret 0x92722c851482353b; }
+    $if (i == 40) { $ret 0xa2bfe8a14cf10364; }
+    $if (i == 41) { $ret 0xa81a664bbc423001; }
+    $if (i == 42) { $ret 0xc24b8b70d0f89791; }
+    $if (i == 43) { $ret 0xc76c51a30654be30; }
+    $if (i == 44) { $ret 0xd192e819d6ef5218; }
+    $if (i == 45) { $ret 0xd69906245565a910; }
+    $if (i == 46) { $ret 0xf40e35855771202a; }
+    $if (i == 47) { $ret 0x106aa07032bbd1b8; }
+    $if (i == 48) { $ret 0x19a4c116b8d2d0c8; }
+    $if (i == 49) { $ret 0x1e376c085141ab53; }
+    $if (i == 50) { $ret 0x2748774cdf8eeb99; }
+    $if (i == 51) { $ret 0x34b0bcb5e19b48a8; }
+    $if (i == 52) { $ret 0x391c0cb3c5c95a63; }
+    $if (i == 53) { $ret 0x4ed8aa4ae3418acb; }
+    $if (i == 54) { $ret 0x5b9cca4f7763e373; }
+    $if (i == 55) { $ret 0x682e6ff3d6b2b8a3; }
+    $if (i == 56) { $ret 0x748f82ee5defb2fc; }
+    $if (i == 57) { $ret 0x78a5636f43172f60; }
+    $if (i == 58) { $ret 0x84c87814a1f0ab72; }
+    $if (i == 59) { $ret 0x8cc702081a6439ec; }
+    $if (i == 60) { $ret 0x90befffa23631e28; }
+    $if (i == 61) { $ret 0xa4506cebde82bde9; }
+    $if (i == 62) { $ret 0xbef9a3f7b2c67915; }
+    $if (i == 63) { $ret 0xc67178f2e372532b; }
+    $if (i == 64) { $ret 0xca273eceea26619c; }
+    $if (i == 65) { $ret 0xd186b8c721c0c207; }
+    $if (i == 66) { $ret 0xeada7dd6cde0eb1e; }
+    $if (i == 67) { $ret 0xf57d4f7fee6ed178; }
+    $if (i == 68) { $ret 0x06f067aa72176fba; }
+    $if (i == 69) { $ret 0x0a637dc5a2c898a6; }
+    $if (i == 70) { $ret 0x113f9804bef90dae; }
+    $if (i == 71) { $ret 0x1b710b35131c471b; }
+    $if (i == 72) { $ret 0x28db77f523047d84; }
+    $if (i == 73) { $ret 0x32caab7b40c72493; }
+    $if (i == 74) { $ret 0x3c9ebe0a15c9bebc; }
+    $if (i == 75) { $ret 0x431d67c49c100d4c; }
+    $if (i == 76) { $ret 0x4cc5d4becb3e42b6; }
+    $if (i == 77) { $ret 0x597f299cfc657e2a; }
+    $if (i == 78) { $ret 0x5fcb6fab3ad6faec; }
+    $if (i == 79) { $ret 0x6c44198c4a475817; }
+    $ret 0;
+}
+$fn: sha512_h0(uint64 i) -> uint64 {
+    $if (i == 0) { $ret 0x6a09e667f3bcc908; }
+    $if (i == 1) { $ret 0xbb67ae8584caa73b; }
+    $if (i == 2) { $ret 0x3c6ef372fe94f82b; }
+    $if (i == 3) { $ret 0xa54ff53a5f1d36f1; }
+    $if (i == 4) { $ret 0x510e527fade682d1; }
+    $if (i == 5) { $ret 0x9b05688c2b3e6c1f; }
+    $if (i == 6) { $ret 0x1f83d9abfb41bd6b; }
+    $if (i == 7) { $ret 0x5be0cd19137e2179; }
+    $ret 0;
+}
+$fn: rotr64(uint64 x, uint64 n) -> uint64 { $ret (x >&s n) | (x <&s (64 - n)); }
+$fn: sha512_new(ptr cx) -> ptr {
+    $var: ptr c <- perm_alloc(cx, 864);
+    $var: uint64 i <- 0;
+    $while (i < 8) { store_i64(c + i * 8, sha512_h0(i) as int64); i <- i + 1; }
+    $ret c;
+}
+$fn: sha512_block(ptr c, ptr p) -> void {
+    $var: ptr w <- c + 208;
+    $var: uint64 t <- 0;
+    $while (t < 16) {
+        $var: uint64 v <- 0;
+        $var: uint64 j <- 0;
+        $while (j < 8) { v <- (v <&s 8) | (load_u8(p + t * 8 + j) as uint64); j <- j + 1; }
+        store_i64(w + t * 8, v as int64);
+        t <- t + 1;
+    }
+    $while (t < 80) {
+        $var: uint64 w15 <- load_i64(w + (t - 15) * 8) as uint64;
+        $var: uint64 w2 <- load_i64(w + (t - 2) * 8) as uint64;
+        $var: uint64 s0 <- rotr64(w15, 1) ^ rotr64(w15, 8) ^ (w15 >&s 7);
+        $var: uint64 s1 <- rotr64(w2, 19) ^ rotr64(w2, 61) ^ (w2 >&s 6);
+        store_i64(w + t * 8, ((load_i64(w + (t - 16) * 8) as uint64) + s0 + (load_i64(w + (t - 7) * 8) as uint64) + s1) as int64);
+        t <- t + 1;
+    }
+    $var: uint64 a <- load_i64(c) as uint64;
+    $var: uint64 b <- load_i64(c + 8) as uint64;
+    $var: uint64 cc <- load_i64(c + 16) as uint64;
+    $var: uint64 d <- load_i64(c + 24) as uint64;
+    $var: uint64 e <- load_i64(c + 32) as uint64;
+    $var: uint64 f <- load_i64(c + 40) as uint64;
+    $var: uint64 g <- load_i64(c + 48) as uint64;
+    $var: uint64 h <- load_i64(c + 56) as uint64;
+    t <- 0;
+    $while (t < 80) {
+        $var: uint64 S1 <- rotr64(e, 14) ^ rotr64(e, 18) ^ rotr64(e, 41);
+        $var: uint64 ch <- (e & f) ^ ((e ^ 0xFFFFFFFFFFFFFFFF) & g);
+        $var: uint64 t1 <- h + S1 + ch + sha512_k(t) + (load_i64(w + t * 8) as uint64);
+        $var: uint64 S0 <- rotr64(a, 28) ^ rotr64(a, 34) ^ rotr64(a, 39);
+        $var: uint64 mj <- (a & b) ^ (a & cc) ^ (b & cc);
+        $var: uint64 t2 <- S0 + mj;
+        h <- g; g <- f; f <- e; e <- d + t1; d <- cc; cc <- b; b <- a; a <- t1 + t2;
+        t <- t + 1;
+    }
+    store_i64(c, ((load_i64(c) as uint64) + a) as int64);
+    store_i64(c + 8, ((load_i64(c + 8) as uint64) + b) as int64);
+    store_i64(c + 16, ((load_i64(c + 16) as uint64) + cc) as int64);
+    store_i64(c + 24, ((load_i64(c + 24) as uint64) + d) as int64);
+    store_i64(c + 32, ((load_i64(c + 32) as uint64) + e) as int64);
+    store_i64(c + 40, ((load_i64(c + 40) as uint64) + f) as int64);
+    store_i64(c + 48, ((load_i64(c + 48) as uint64) + g) as int64);
+    store_i64(c + 56, ((load_i64(c + 56) as uint64) + h) as int64);
+}
+$fn: sha512_update(ptr c, ptr data, uint64 n) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 fill <- load_i64(c + 192) as uint64;
+        store_u8(c + 64 + fill, load_u8(data + i));
+        fill <- fill + 1;
+        store_i64(c + 192, fill as int64);
+        $if (fill == 128) { sha512_block(c, c + 64); store_i64(c + 192, 0); }
+        i <- i + 1;
+    }
+    store_i64(c + 200, ((load_i64(c + 200) as uint64) + n) as int64);
+}
+$fn: sha512_final(ptr c, ptr out) -> void {
+    $var: uint64 bits <- (load_i64(c + 200) as uint64) * 8;
+    $var: uint64 fill <- load_i64(c + 192) as uint64;
+    store_u8(c + 64 + fill, 0x80);
+    fill <- fill + 1;
+    $var: uint64 i <- fill;
+    $if (fill > 112) {
+        $while (i < 128) { store_u8(c + 64 + i, 0); i <- i + 1; }
+        sha512_block(c, c + 64);
+        i <- 0;
+    }
+    $while (i < 120) { store_u8(c + 64 + i, 0); i <- i + 1; }
+    i <- 0;
+    $while (i < 8) { store_u8(c + 64 + 120 + i, ((bits >&s ((7 - i) * 8)) & 255) as uint8); i <- i + 1; }
+    sha512_block(c, c + 64);
+    i <- 0;
+    $while (i < 64) { store_u8(out + i, ((load_i64(c + (i / 8) * 8) as uint64 >&s ((7 - i % 8) * 8)) & 255) as uint8); i <- i + 1; }
+}
+# one-shot SHA-512 of n bytes
+$fn: sha512(ptr cx, ptr data, uint64 n, ptr out) -> void {
+    $var: ptr c <- sha512_new(cx);
+    sha512_update(c, data, n);
+    sha512_final(c, out);
+}
+$fn: sha256(ptr cx, ptr data, uint64 n, ptr out) -> void {
+    $var: ptr c <- sha_new(cx);
+    sha_update(c, data, n);
+    sha_final(c, out);
+}
+
+# ---- HMAC-SHA256 and HKDF-SHA256 (RFC 2104, RFC 5869) ----------------------------------------------------------------------------------------
+# hmac(key, klen, msg, mlen, out): the key is hashed first when longer than the 64-byte block
+$fn: hmac_sha256(ptr cx, ptr key, uint64 klen, ptr msg, uint64 mlen, ptr out) -> void {
+    $var: ptr k <- arena_alloc(cx, 128);
+    $var: ptr inner <- arena_alloc(cx, 32);
+    $if (klen > 64) { sha256(cx, key, klen, k); } $else { mem_copy(k, key, klen); }
+    $var: ptr pad <- arena_alloc(cx, 64);
+    $var: uint64 i <- 0;
+    $while (i < 64) { store_u8(pad + i, (load_u8(k + i) ^ 0x36) as uint8); i <- i + 1; }
+    $var: ptr c <- sha_new(cx);
+    sha_update(c, pad, 64);
+    sha_update(c, msg, mlen);
+    sha_final(c, inner);
+    i <- 0;
+    $while (i < 64) { store_u8(pad + i, (load_u8(k + i) ^ 0x5c) as uint8); i <- i + 1; }
+    $var: ptr c2 <- sha_new(cx);
+    sha_update(c2, pad, 64);
+    sha_update(c2, inner, 32);
+    sha_final(c2, out);
+}
+# hkdf(salt, slen, ikm, ilen, info, ilen2) with the output length and buffer in a descriptor: d[0] = info, d[8] = info length, d[16] = length, d[24] = out
+$fn: hkdf_sha256(ptr cx, ptr salt, uint64 slen, ptr ikm, uint64 ilen, ptr d) -> void {
+    $var: ptr prk <- arena_alloc(cx, 32);
+    hmac_sha256(cx, salt, slen, ikm, ilen, prk);
+    $var: ptr info <- load_i64(d) as ptr;
+    $var: uint64 infolen <- load_i64(d + 8) as uint64;
+    $var: uint64 want <- load_i64(d + 16) as uint64;
+    $var: ptr out <- load_i64(d + 24) as ptr;
+    $var: ptr buf <- arena_alloc(cx, 32 + infolen + 8);
+    $var: uint64 tlen <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 ctr <- 1;
+    $var: ptr tmp <- arena_alloc(cx, 32);
+    $while (got < want) {
+        mem_copy(buf, tmp, tlen);
+        mem_copy(buf + tlen, info, infolen);
+        store_u8(buf + tlen + infolen, ctr as uint8);
+        hmac_sha256(cx, prk, 32, buf, tlen + infolen + 1, tmp);
+        tlen <- 32;
+        $var: uint64 j <- 0;
+        $while (j < 32 && got < want) { store_u8(out + got, load_u8(tmp + j)); got <- got + 1; j <- j + 1; }
+        ctr <- ctr + 1;
+    }
+}
+
+# ---- ChaCha20, HChaCha20, XChaCha20 (RFC 8439 and draft-irtf-cfrg-xchacha) -----------------------------------------------------------------------
+$fn: le32(ptr p) -> uint64 { $ret (load_u8(p) as uint64) | ((load_u8(p + 1) as uint64) <&s 8) | ((load_u8(p + 2) as uint64) <&s 16) | ((load_u8(p + 3) as uint64) <&s 24); }
+$fn: put_le32(ptr p, uint64 v) -> void {
+    store_u8(p, (v & 255) as uint8); store_u8(p + 1, ((v >&s 8) & 255) as uint8); store_u8(p + 2, ((v >&s 16) & 255) as uint8); store_u8(p + 3, ((v >&s 24) & 255) as uint8);
+}
+$fn: rotl32(uint64 x, uint64 n) -> uint64 { $ret ((x <&s n) | (x >&s (32 - n))) & 0xFFFFFFFF; }
+$fn: ch_qr(ptr s, uint64 a, uint64 b, uint64 c, uint64 d) -> void {
+    $var: uint64 xa <- load_i64(s + a * 8) as uint64;
+    $var: uint64 xb <- load_i64(s + b * 8) as uint64;
+    $var: uint64 xc <- load_i64(s + c * 8) as uint64;
+    $var: uint64 xd <- load_i64(s + d * 8) as uint64;
+    xa <- (xa + xb) & 0xFFFFFFFF; xd <- rotl32(xd ^ xa, 16);
+    xc <- (xc + xd) & 0xFFFFFFFF; xb <- rotl32(xb ^ xc, 12);
+    xa <- (xa + xb) & 0xFFFFFFFF; xd <- rotl32(xd ^ xa, 8);
+    xc <- (xc + xd) & 0xFFFFFFFF; xb <- rotl32(xb ^ xc, 7);
+    store_i64(s + a * 8, xa as int64); store_i64(s + b * 8, xb as int64); store_i64(s + c * 8, xc as int64); store_i64(s + d * 8, xd as int64);
+}
+# twenty rounds on the 16 words at s
+$fn: ch_rounds(ptr s) -> void {
+    $var: uint64 i <- 0;
+    $while (i < 10) {
+        ch_qr(s, 0, 4, 8, 12); ch_qr(s, 1, 5, 9, 13); ch_qr(s, 2, 6, 10, 14); ch_qr(s, 3, 7, 11, 15);
+        ch_qr(s, 0, 5, 10, 15); ch_qr(s, 1, 6, 11, 12); ch_qr(s, 2, 7, 8, 13); ch_qr(s, 3, 4, 9, 14);
+        i <- i + 1;
+    }
+}
+# state at st (16 slots) from a key, a 32-bit counter and a 12-byte nonce
+$fn: ch_setup(ptr st, ptr key, uint64 ctr, ptr nonce) -> void {
+    store_i64(st, 0x61707865); store_i64(st + 8, 0x3320646e); store_i64(st + 16, 0x79622d32); store_i64(st + 24, 0x6b206574);
+    $var: uint64 i <- 0;
+    $while (i < 8) { store_i64(st + 32 + i * 8, le32(key + i * 4) as int64); i <- i + 1; }
+    store_i64(st + 96, ctr as int64);
+    store_i64(st + 104, le32(nonce) as int64); store_i64(st + 112, le32(nonce + 4) as int64); store_i64(st + 120, le32(nonce + 8) as int64);
+}
+# the 64-byte block for the state at st; work is a 16-slot scratch area
+$fn: ch_block(ptr st, ptr work, ptr out) -> void {
+    mem_copy(work, st, 128);
+    ch_rounds(work);
+    $var: uint64 i <- 0;
+    $while (i < 16) { put_le32(out + i * 4, ((load_i64(work + i * 8) as uint64) + (load_i64(st + i * 8) as uint64)) & 0xFFFFFFFF); i <- i + 1; }
+}
+# subkey = HChaCha20(key, nonce16)
+$fn: hchacha20(ptr cx, ptr key, ptr nonce16, ptr out) -> void {
+    $var: ptr st <- arena_alloc(cx, 128);
+    store_i64(st, 0x61707865); store_i64(st + 8, 0x3320646e); store_i64(st + 16, 0x79622d32); store_i64(st + 24, 0x6b206574);
+    $var: uint64 i <- 0;
+    $while (i < 8) { store_i64(st + 32 + i * 8, le32(key + i * 4) as int64); i <- i + 1; }
+    $while (i < 12) { store_i64(st + 32 + i * 8, le32(nonce16 + (i - 8) * 4) as int64); i <- i + 1; }
+    ch_rounds(st);
+    i <- 0;
+    $while (i < 4) { put_le32(out + i * 4, load_i64(st + i * 8) as uint64); i <- i + 1; }
+    i <- 0;
+    $while (i < 4) { put_le32(out + 16 + i * 4, load_i64(st + (12 + i) * 8) as uint64); i <- i + 1; }
+}
+# XChaCha20: xor n bytes of src into dst with the stream of (key, nonce24) from block counter ctr
+$fn: xchacha20_xor(ptr cx, ptr kn, uint64 ctr, ptr src, ptr dst, uint64 n) -> void {
+    $var: ptr sub <- arena_alloc(cx, 32);
+    hchacha20(cx, load_i64(kn) as ptr, load_i64(kn + 8) as ptr, sub);
+    $var: ptr n12 <- arena_alloc(cx, 16);
+    mem_copy(n12 + 4, (load_i64(kn + 8) as ptr) + 16, 8);
+    $var: ptr st <- arena_alloc(cx, 128);
+    $var: ptr work <- arena_alloc(cx, 128);
+    $var: ptr blk <- arena_alloc(cx, 64);
+    $var: uint64 off <- 0;
+    $var: uint64 c <- ctr;
+    $while (off < n) {
+        ch_setup(st, sub, c, n12);
+        ch_block(st, work, blk);
+        $var: uint64 j <- 0;
+        $while (j < 64 && off + j < n) { store_u8(dst + off + j, (load_u8(src + off + j) ^ load_u8(blk + j)) as uint8); j <- j + 1; }
+        off <- off + 64;
+        c <- c + 1;
+    }
+}
+
+# ---- Poly1305 (RFC 8439), 26-bit limbs: state h[5] at 0, r[5] at 40, pad at 80 -----------------------------------------------------------------
+$fn: poly_block(ptr st, ptr m, uint64 hibit) -> void {
+    $var: uint64 r0 <- load_i64(st + 40) as uint64;
+    $var: uint64 r1 <- load_i64(st + 48) as uint64;
+    $var: uint64 r2 <- load_i64(st + 56) as uint64;
+    $var: uint64 r3 <- load_i64(st + 64) as uint64;
+    $var: uint64 r4 <- load_i64(st + 72) as uint64;
+    $var: uint64 s1 <- r1 * 5;
+    $var: uint64 s2 <- r2 * 5;
+    $var: uint64 s3 <- r3 * 5;
+    $var: uint64 s4 <- r4 * 5;
+    $var: uint64 t0 <- le32(m);
+    $var: uint64 t1 <- le32(m + 4);
+    $var: uint64 t2 <- le32(m + 8);
+    $var: uint64 t3 <- le32(m + 12);
+    $var: uint64 h0 <- (load_i64(st) as uint64) + (t0 & 0x3ffffff);
+    $var: uint64 h1 <- (load_i64(st + 8) as uint64) + (((t0 >&s 26) | (t1 <&s 6)) & 0x3ffffff);
+    $var: uint64 h2 <- (load_i64(st + 16) as uint64) + (((t1 >&s 20) | (t2 <&s 12)) & 0x3ffffff);
+    $var: uint64 h3 <- (load_i64(st + 24) as uint64) + (((t2 >&s 14) | (t3 <&s 18)) & 0x3ffffff);
+    $var: uint64 h4 <- (load_i64(st + 32) as uint64) + ((t3 >&s 8) | hibit);
+    $var: uint64 d0 <- h0 * r0 + h1 * s4 + h2 * s3 + h3 * s2 + h4 * s1;
+    $var: uint64 d1 <- h0 * r1 + h1 * r0 + h2 * s4 + h3 * s3 + h4 * s2;
+    $var: uint64 d2 <- h0 * r2 + h1 * r1 + h2 * r0 + h3 * s4 + h4 * s3;
+    $var: uint64 d3 <- h0 * r3 + h1 * r2 + h2 * r1 + h3 * r0 + h4 * s4;
+    $var: uint64 d4 <- h0 * r4 + h1 * r3 + h2 * r2 + h3 * r1 + h4 * r0;
+    $var: uint64 c <- d0 >&s 26; h0 <- d0 & 0x3ffffff;
+    d1 <- d1 + c; c <- d1 >&s 26; h1 <- d1 & 0x3ffffff;
+    d2 <- d2 + c; c <- d2 >&s 26; h2 <- d2 & 0x3ffffff;
+    d3 <- d3 + c; c <- d3 >&s 26; h3 <- d3 & 0x3ffffff;
+    d4 <- d4 + c; c <- d4 >&s 26; h4 <- d4 & 0x3ffffff;
+    h0 <- h0 + c * 5; c <- h0 >&s 26; h0 <- h0 & 0x3ffffff;
+    h1 <- h1 + c;
+    store_i64(st, h0 as int64); store_i64(st + 8, h1 as int64); store_i64(st + 16, h2 as int64); store_i64(st + 24, h3 as int64); store_i64(st + 32, h4 as int64);
+}
+# the tag of msg under a one-time key
+$fn: poly1305(ptr cx, ptr key, ptr msg, uint64 n, ptr out) -> void {
+    $var: ptr st <- arena_alloc(cx, 128);
+    $var: uint64 t0 <- le32(key);
+    $var: uint64 t1 <- le32(key + 4);
+    $var: uint64 t2 <- le32(key + 8);
+    $var: uint64 t3 <- le32(key + 12);
+    store_i64(st + 40, (t0 & 0x3ffffff) as int64);
+    store_i64(st + 48, (((t0 >&s 26) | (t1 <&s 6)) & 0x3ffff03) as int64);
+    store_i64(st + 56, (((t1 >&s 20) | (t2 <&s 12)) & 0x3ffc0ff) as int64);
+    store_i64(st + 64, (((t2 >&s 14) | (t3 <&s 18)) & 0x3f03fff) as int64);
+    store_i64(st + 72, ((t3 >&s 8) & 0x00fffff) as int64);
+    $var: uint64 off <- 0;
+    $while (off + 16 <= n) { poly_block(st, msg + off, 16777216); off <- off + 16; }
+    $if (off < n) {
+        $var: ptr last <- arena_alloc(cx, 16);
+        mem_copy(last, msg + off, n - off);
+        store_u8(last + (n - off), 1);
+        poly_block(st, last, 0);
+    }
+    $var: uint64 h0 <- load_i64(st) as uint64;
+    $var: uint64 h1 <- load_i64(st + 8) as uint64;
+    $var: uint64 h2 <- load_i64(st + 16) as uint64;
+    $var: uint64 h3 <- load_i64(st + 24) as uint64;
+    $var: uint64 h4 <- load_i64(st + 32) as uint64;
+    $var: uint64 c <- h1 >&s 26; h1 <- h1 & 0x3ffffff;
+    h2 <- h2 + c; c <- h2 >&s 26; h2 <- h2 & 0x3ffffff;
+    h3 <- h3 + c; c <- h3 >&s 26; h3 <- h3 & 0x3ffffff;
+    h4 <- h4 + c; c <- h4 >&s 26; h4 <- h4 & 0x3ffffff;
+    h0 <- h0 + c * 5; c <- h0 >&s 26; h0 <- h0 & 0x3ffffff;
+    h1 <- h1 + c;
+    $var: uint64 g0 <- h0 + 5; c <- g0 >&s 26; g0 <- g0 & 0x3ffffff;
+    $var: uint64 g1 <- h1 + c; c <- g1 >&s 26; g1 <- g1 & 0x3ffffff;
+    $var: uint64 g2 <- h2 + c; c <- g2 >&s 26; g2 <- g2 & 0x3ffffff;
+    $var: uint64 g3 <- h3 + c; c <- g3 >&s 26; g3 <- g3 & 0x3ffffff;
+    $var: uint64 g4 <- h4 + c - 67108864;
+    $var: uint64 mask <- (g4 >&s 63) - 1;
+    $var: uint64 nmask <- mask ^ 0xFFFFFFFFFFFFFFFF;
+    h0 <- (h0 & nmask) | (g0 & mask); h1 <- (h1 & nmask) | (g1 & mask); h2 <- (h2 & nmask) | (g2 & mask);
+    h3 <- (h3 & nmask) | (g3 & mask); h4 <- (h4 & nmask) | (g4 & mask);
+    h0 <- (h0 | (h1 <&s 26)) & 0xffffffff;
+    h1 <- ((h1 >&s 6) | (h2 <&s 20)) & 0xffffffff;
+    h2 <- ((h2 >&s 12) | (h3 <&s 14)) & 0xffffffff;
+    h3 <- ((h3 >&s 18) | (h4 <&s 8)) & 0xffffffff;
+    $var: uint64 f <- h0 + le32(key + 16); put_le32(out, f & 0xffffffff);
+    f <- h1 + le32(key + 20) + (f >&s 32); put_le32(out + 4, f & 0xffffffff);
+    f <- h2 + le32(key + 24) + (f >&s 32); put_le32(out + 8, f & 0xffffffff);
+    f <- h3 + le32(key + 28) + (f >&s 32); put_le32(out + 12, f & 0xffffffff);
+}
+
+# ---- XChaCha20-Poly1305 AEAD: the arguments are slots of a descriptor a: key, nonce24, aad, aad length, input, input length, output -------------
+# seal: out = ciphertext || 16-byte tag; open: input = ciphertext || tag, out = plaintext, returns 1 when the tag is right (nothing is written otherwise)
+$fn: aead_tag(ptr cx, ptr a, ptr ct, uint64 ctlen, ptr tag) -> void {
+    $var: ptr kn <- arena_alloc(cx, 16);
+    store_i64(kn, load_i64(a)); store_i64(kn + 8, load_i64(a + 8));
+    $var: ptr zero <- arena_alloc(cx, 64);
+    $var: ptr otk <- arena_alloc(cx, 64);
+    xchacha20_xor(cx, kn, 0, zero, otk, 64);
+    $var: ptr aad <- load_i64(a + 16) as ptr;
+    $var: uint64 aadlen <- load_i64(a + 24) as uint64;
+    $var: uint64 pa <- (aadlen + 15) & 0xFFFFFFFFFFFFFFF0;
+    $var: uint64 pc <- (ctlen + 15) & 0xFFFFFFFFFFFFFFF0;
+    $var: ptr mac <- arena_alloc(cx, pa + pc + 16);
+    mem_copy(mac, aad, aadlen);
+    mem_copy(mac + pa, ct, ctlen);
+    $var: uint64 i <- 0;
+    $while (i < 8) { store_u8(mac + pa + pc + i, ((aadlen >&s (i * 8)) & 255) as uint8); store_u8(mac + pa + pc + 8 + i, ((ctlen >&s (i * 8)) & 255) as uint8); i <- i + 1; }
+    poly1305(cx, otk, mac, pa + pc + 16, tag);
+}
+$fn: aead_seal(ptr cx, ptr a) -> void {
+    $var: ptr kn <- arena_alloc(cx, 16);
+    store_i64(kn, load_i64(a)); store_i64(kn + 8, load_i64(a + 8));
+    $var: ptr inp <- load_i64(a + 32) as ptr;
+    $var: uint64 n <- load_i64(a + 40) as uint64;
+    $var: ptr out <- load_i64(a + 48) as ptr;
+    xchacha20_xor(cx, kn, 1, inp, out, n);
+    aead_tag(cx, a, out, n, out + n);
+}
+$fn: aead_open(ptr cx, ptr a) -> uint64 {
+    $var: uint64 total <- load_i64(a + 40) as uint64;
+    $if (total < 16) { $ret 0; }
+    $var: ptr inp <- load_i64(a + 32) as ptr;
+    $var: uint64 n <- total - 16;
+    $var: ptr tag <- arena_alloc(cx, 16);
+    aead_tag(cx, a, inp, n, tag);
+    $var: uint64 diff <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 16) { diff <- diff | ((load_u8(tag + i) ^ load_u8(inp + n + i)) as uint64); i <- i + 1; }
+    $if (diff != 0) { $ret 0; }
+    $var: ptr kn <- arena_alloc(cx, 16);
+    store_i64(kn, load_i64(a)); store_i64(kn + 8, load_i64(a + 8));
+    xchacha20_xor(cx, kn, 1, inp, load_i64(a + 48) as ptr, n);
+    $ret 1;
+}
+
+# ---- Curve25519 and Ed25519 (field arithmetic after TweetNaCl: 16 limbs of 16 bits in int64 slots) -----------------------------------------------
+# a field element is a ptr to 16 slots; cx carries a persistent scratch area for products
+$fn: gfp(ptr a, uint64 i) -> int64 { $ret load_i64(a + i * 8); }
+$fn: gfs(ptr a, uint64 i, int64 v) -> void { store_i64(a + i * 8, v); }
+$fn: gf_new(ptr cx) -> ptr { $ret arena_alloc(cx, 128); }
+$fn: gf_set(ptr o, ptr a) -> void { $var: uint64 i <- 0; $while (i < 16) { gfs(o, i, gfp(a, i)); i <- i + 1; } }
+$fn: gf_car(ptr o) -> void {
+    $var: uint64 i <- 0;
+    $while (i < 16) {
+        gfs(o, i, gfp(o, i) + 65536);
+        $var: int64 c <- gfp(o, i) >&s 16;
+        $if (i < 15) { gfs(o, i + 1, gfp(o, i + 1) + c - 1); } $else { gfs(o, 0, gfp(o, 0) + 38 * (c - 1)); }
+        gfs(o, i, gfp(o, i) - (c <&s 16));
+        i <- i + 1;
+    }
+}
+# conditional swap of two elements when b is 1
+$fn: gf_sel(ptr p, ptr q, int64 b) -> void {
+    $var: int64 c <- 0 - b;
+    $var: uint64 i <- 0;
+    $while (i < 16) {
+        $var: int64 t <- c & (gfp(p, i) ^ gfp(q, i));
+        gfs(p, i, gfp(p, i) ^ t); gfs(q, i, gfp(q, i) ^ t);
+        i <- i + 1;
+    }
+}
+$fn: gf_pack(ptr cx, ptr o, ptr n) -> void {
+    $var: ptr t <- gf_new(cx);
+    $var: ptr m <- gf_new(cx);
+    gf_set(t, n);
+    gf_car(t); gf_car(t); gf_car(t);
+    $var: uint64 j <- 0;
+    $while (j < 2) {
+        gfs(m, 0, gfp(t, 0) - 0xffed);
+        $var: uint64 i <- 1;
+        $while (i < 15) {
+            gfs(m, i, gfp(t, i) - 0xffff - ((gfp(m, i - 1) >&s 16) & 1));
+            gfs(m, i - 1, gfp(m, i - 1) & 0xffff);
+            i <- i + 1;
+        }
+        gfs(m, 15, gfp(t, 15) - 0x7fff - ((gfp(m, 14) >&s 16) & 1));
+        $var: int64 b <- (gfp(m, 15) >&s 16) & 1;
+        gfs(m, 14, gfp(m, 14) & 0xffff);
+        gf_sel(t, m, 1 - b);
+        j <- j + 1;
+    }
+    $var: uint64 k <- 0;
+    $while (k < 16) { store_u8(o + 2 * k, (gfp(t, k) & 255) as uint8); store_u8(o + 2 * k + 1, (gfp(t, k) >&s 8) as uint8); k <- k + 1; }
+}
+$fn: gf_unpack(ptr o, ptr n) -> void {
+    $var: uint64 i <- 0;
+    $while (i < 16) { gfs(o, i, (load_u8(n + 2 * i) as int64) + ((load_u8(n + 2 * i + 1) as int64) <&s 8)); i <- i + 1; }
+    gfs(o, 15, gfp(o, 15) & 0x7fff);
+}
+$fn: gf_add(ptr o, ptr a, ptr b) -> void { $var: uint64 i <- 0; $while (i < 16) { gfs(o, i, gfp(a, i) + gfp(b, i)); i <- i + 1; } }
+$fn: gf_sub(ptr o, ptr a, ptr b) -> void { $var: uint64 i <- 0; $while (i < 16) { gfs(o, i, gfp(a, i) - gfp(b, i)); i <- i + 1; } }
+$fn: gf_mul(ptr cx, ptr o, ptr a, ptr b) -> void {
+    $var: ptr t <- arena_alloc(cx, 31 * 8);
+    $var: uint64 i <- 0;
+    $while (i < 16) {
+        $var: uint64 j <- 0;
+        $var: int64 ai <- gfp(a, i);
+        $while (j < 16) { gfs(t, i + j, gfp(t, i + j) + ai * gfp(b, j)); j <- j + 1; }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < 15) { gfs(t, i, gfp(t, i) + 38 * gfp(t, i + 16)); i <- i + 1; }
+    i <- 0;
+    $while (i < 16) { gfs(o, i, gfp(t, i)); i <- i + 1; }
+    gf_car(o); gf_car(o);
+}
+$fn: gf_sq(ptr cx, ptr o, ptr a) -> void { gf_mul(cx, o, a, a); }
+$fn: gf_inv(ptr cx, ptr o, ptr i) -> void {
+    $var: ptr c <- gf_new(cx);
+    gf_set(c, i);
+    $var: int64 a <- 253;
+    $while (a >= 0) {
+        gf_sq(cx, c, c);
+        $if (a != 2 && a != 4) { gf_mul(cx, c, c, i); }
+        a <- a - 1;
+    }
+    gf_set(o, c);
+}
+$fn: gf_pow2523(ptr cx, ptr o, ptr i) -> void {
+    $var: ptr c <- gf_new(cx);
+    gf_set(c, i);
+    $var: int64 a <- 250;
+    $while (a >= 0) {
+        gf_sq(cx, c, c);
+        $if (a != 1) { gf_mul(cx, c, c, i); }
+        a <- a - 1;
+    }
+    gf_set(o, c);
+}
+# X25519: q = scalar * point, all 32 bytes
+$fn: x25519(ptr cx, ptr q, ptr n, ptr p) -> void {
+    $var: ptr z <- arena_alloc(cx, 32);
+    $var: uint64 i <- 0;
+    $while (i < 32) { store_u8(z + i, load_u8(n + i)); i <- i + 1; }
+    store_u8(z + 31, ((load_u8(n + 31) & 127) | 64) as uint8);
+    store_u8(z, (load_u8(z) & 248) as uint8);
+    $var: ptr x <- gf_new(cx);
+    $var: ptr a <- gf_new(cx);
+    $var: ptr b <- gf_new(cx);
+    $var: ptr c <- gf_new(cx);
+    $var: ptr d <- gf_new(cx);
+    $var: ptr e <- gf_new(cx);
+    $var: ptr f <- gf_new(cx);
+    $var: ptr k <- gf_new(cx);
+    gf_unpack(x, p);
+    gf_set(b, x);
+    gfs(a, 0, 1); gfs(d, 0, 1);
+    gfs(k, 0, 0xDB41); gfs(k, 1, 1);
+    $var: int64 bit <- 254;
+    $while (bit >= 0) {
+        $var: int64 r <- ((load_u8(z + (bit >&s 3)) as int64) >&s (bit & 7)) & 1;
+        gf_sel(a, b, r); gf_sel(c, d, r);
+        gf_add(e, a, c); gf_sub(a, a, c); gf_add(c, b, d); gf_sub(b, b, d);
+        gf_sq(cx, d, e); gf_sq(cx, f, a); gf_mul(cx, a, c, a); gf_mul(cx, c, b, e);
+        gf_add(e, a, c); gf_sub(a, a, c); gf_sq(cx, b, a); gf_sub(c, d, f);
+        gf_mul(cx, a, c, k); gf_add(a, a, d); gf_mul(cx, c, c, a); gf_mul(cx, a, d, f);
+        gf_mul(cx, d, b, x); gf_sq(cx, b, e);
+        gf_sel(a, b, r); gf_sel(c, d, r);
+        bit <- bit - 1;
+    }
+    gf_inv(cx, c, c);
+    gf_mul(cx, a, a, c);
+    gf_pack(cx, q, a);
+}
+$fn: x25519_base(ptr cx, ptr q, ptr n) -> void {
+    $var: ptr nine <- arena_alloc(cx, 32);
+    store_u8(nine, 9);
+    x25519(cx, q, n, nine);
+}
+
+# Ed25519 point arithmetic on four field elements (x, y, z, t): p is a ptr to 4 elements of 128 bytes
+$fn: ed_const(ptr cx, ptr o, uint64 which) -> void {
+    $var: uint64 i <- 0;
+    $if (which == 0) {   # d
+        gfs(o, 0, 0x78a3); gfs(o, 1, 0x1359); gfs(o, 2, 0x4dca); gfs(o, 3, 0x75eb); gfs(o, 4, 0xd8ab); gfs(o, 5, 0x4141); gfs(o, 6, 0x0a4d); gfs(o, 7, 0x0070);
+        gfs(o, 8, 0xe898); gfs(o, 9, 0x7779); gfs(o, 10, 0x4079); gfs(o, 11, 0x8cc7); gfs(o, 12, 0xfe73); gfs(o, 13, 0x2b6f); gfs(o, 14, 0x6cee); gfs(o, 15, 0x5203);
+    }
+    $if (which == 1) {   # 2d
+        gfs(o, 0, 0xf159); gfs(o, 1, 0x26b2); gfs(o, 2, 0x9b94); gfs(o, 3, 0xebd6); gfs(o, 4, 0xb156); gfs(o, 5, 0x8283); gfs(o, 6, 0x149a); gfs(o, 7, 0x00e0);
+        gfs(o, 8, 0xd130); gfs(o, 9, 0xeef3); gfs(o, 10, 0x80f2); gfs(o, 11, 0x198e); gfs(o, 12, 0xfce7); gfs(o, 13, 0x56df); gfs(o, 14, 0xd9dc); gfs(o, 15, 0x2406);
+    }
+    $if (which == 2) {   # base x
+        gfs(o, 0, 0xd51a); gfs(o, 1, 0x8f25); gfs(o, 2, 0x2d60); gfs(o, 3, 0xc956); gfs(o, 4, 0xa7b2); gfs(o, 5, 0x9525); gfs(o, 6, 0xc760); gfs(o, 7, 0x692c);
+        gfs(o, 8, 0xdc5c); gfs(o, 9, 0xfdd6); gfs(o, 10, 0xe231); gfs(o, 11, 0xc0a4); gfs(o, 12, 0x53fe); gfs(o, 13, 0xcd6e); gfs(o, 14, 0x36d3); gfs(o, 15, 0x2169);
+    }
+    $if (which == 3) {   # base y
+        $while (i < 16) { gfs(o, i, 0x6666); i <- i + 1; }
+        gfs(o, 0, 0x6658);
+    }
+    $if (which == 4) {   # sqrt(-1)
+        gfs(o, 0, 0xa0b0); gfs(o, 1, 0x4a0e); gfs(o, 2, 0x1b27); gfs(o, 3, 0xc4ee); gfs(o, 4, 0xe478); gfs(o, 5, 0xad2f); gfs(o, 6, 0x1806); gfs(o, 7, 0x2f43);
+        gfs(o, 8, 0xd7a7); gfs(o, 9, 0x3dfb); gfs(o, 10, 0x0099); gfs(o, 11, 0x2b4d); gfs(o, 12, 0xdf0b); gfs(o, 13, 0x4fc1); gfs(o, 14, 0x2480); gfs(o, 15, 0x2b83);
+    }
+}
+$fn: ed_add(ptr cx, ptr p, ptr q) -> void {
+    $var: ptr a <- gf_new(cx);
+    $var: ptr b <- gf_new(cx);
+    $var: ptr c <- gf_new(cx);
+    $var: ptr d <- gf_new(cx);
+    $var: ptr t <- gf_new(cx);
+    $var: ptr e <- gf_new(cx);
+    $var: ptr f <- gf_new(cx);
+    $var: ptr g <- gf_new(cx);
+    $var: ptr h <- gf_new(cx);
+    $var: ptr d2 <- gf_new(cx);
+    ed_const(cx, d2, 1);
+    gf_sub(a, p + 128, p); gf_sub(t, q + 128, q); gf_mul(cx, a, a, t);
+    gf_add(b, p, p + 128); gf_add(t, q, q + 128); gf_mul(cx, b, b, t);
+    gf_mul(cx, c, p + 384, q + 384); gf_mul(cx, c, c, d2);
+    gf_mul(cx, d, p + 256, q + 256); gf_add(d, d, d);
+    gf_sub(e, b, a); gf_sub(f, d, c); gf_add(g, d, c); gf_add(h, b, a);
+    gf_mul(cx, p, e, f); gf_mul(cx, p + 128, h, g); gf_mul(cx, p + 256, g, f); gf_mul(cx, p + 384, e, h);
+}
+$fn: ed_cswap(ptr p, ptr q, int64 b) -> void {
+    $var: uint64 i <- 0;
+    $while (i < 4) { gf_sel(p + i * 128, q + i * 128, b); i <- i + 1; }
+}
+$fn: gf_par(ptr cx, ptr a) -> int64 {
+    $var: ptr d <- arena_alloc(cx, 32);
+    gf_pack(cx, d, a);
+    $ret (load_u8(d) as int64) & 1;
+}
+$fn: ed_pack(ptr cx, ptr r, ptr p) -> void {
+    $var: ptr tx <- gf_new(cx);
+    $var: ptr ty <- gf_new(cx);
+    $var: ptr zi <- gf_new(cx);
+    gf_inv(cx, zi, p + 256);
+    gf_mul(cx, tx, p, zi);
+    gf_mul(cx, ty, p + 128, zi);
+    gf_pack(cx, r, ty);
+    store_u8(r + 31, (load_u8(r + 31) ^ (gf_par(cx, tx) <&s 7)) as uint8);
+}
+$fn: ed_scalarmult(ptr cx, ptr p, ptr q, ptr s) -> void {
+    $var: ptr zero <- gf_new(cx);
+    $var: ptr one <- gf_new(cx);
+    gfs(one, 0, 1);
+    gf_set(p, zero); gf_set(p + 128, one); gf_set(p + 256, one); gf_set(p + 384, zero);
+    $var: int64 i <- 255;
+    $while (i >= 0) {
+        $var: int64 b <- ((load_u8(s + (i >&s 3)) as int64) >&s (i & 7)) & 1;
+        ed_cswap(p, q, b);
+        ed_add(cx, q, p);
+        ed_add(cx, p, p);
+        ed_cswap(p, q, b);
+        i <- i - 1;
+    }
+}
+$fn: ed_scalarbase(ptr cx, ptr p, ptr s) -> void {
+    $var: ptr q <- arena_alloc(cx, 512);
+    ed_const(cx, q, 2); ed_const(cx, q + 128, 3);
+    gfs(q + 256, 0, 1);
+    gf_mul(cx, q + 384, q, q + 128);
+    ed_scalarmult(cx, p, q, s);
+}
+# reduction modulo the group order L of 64 bytes held as 64 int64 slots into 32 bytes
+$fn: ed_l(uint64 i) -> int64 {
+    $if (i == 0) { $ret 0xed; } $if (i == 1) { $ret 0xd3; } $if (i == 2) { $ret 0xf5; } $if (i == 3) { $ret 0x5c; }
+    $if (i == 4) { $ret 0x1a; } $if (i == 5) { $ret 0x63; } $if (i == 6) { $ret 0x12; } $if (i == 7) { $ret 0x58; }
+    $if (i == 8) { $ret 0xd6; } $if (i == 9) { $ret 0x9c; } $if (i == 10) { $ret 0xf7; } $if (i == 11) { $ret 0xa2; }
+    $if (i == 12) { $ret 0xde; } $if (i == 13) { $ret 0xf9; } $if (i == 14) { $ret 0xde; } $if (i == 15) { $ret 0x14; }
+    $if (i == 31) { $ret 0x10; }
+    $ret 0;
+}
+$fn: ed_modl(ptr r, ptr x) -> void {
+    $var: int64 i <- 63;
+    $while (i >= 32) {
+        $var: int64 carry <- 0;
+        $var: int64 j <- i - 32;
+        $while (j < i - 12) {
+            gfs(x, j, gfp(x, j) + carry - 16 * gfp(x, i) * ed_l(j - (i - 32)));
+            carry <- (gfp(x, j) + 128) >&s 8;
+            gfs(x, j, gfp(x, j) - (carry <&s 8));
+            j <- j + 1;
+        }
+        gfs(x, j, gfp(x, j) + carry);
+        gfs(x, i, 0);
+        i <- i - 1;
+    }
+    $var: int64 carry2 <- 0;
+    $var: int64 k <- 0;
+    $while (k < 32) {
+        gfs(x, k, gfp(x, k) + carry2 - (gfp(x, 31) >&s 4) * ed_l(k));
+        carry2 <- gfp(x, k) >&s 8;
+        gfs(x, k, gfp(x, k) & 255);
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < 32) { gfs(x, k, gfp(x, k) - carry2 * ed_l(k)); k <- k + 1; }
+    k <- 0;
+    $while (k < 32) {
+        gfs(x, k + 1, gfp(x, k + 1) + (gfp(x, k) >&s 8));
+        store_u8(r + k, (gfp(x, k) & 255) as uint8);
+        k <- k + 1;
+    }
+}
+# r (64 bytes) reduced in place to 32 bytes
+$fn: ed_reduce(ptr cx, ptr r) -> void {
+    $var: ptr x <- arena_alloc(cx, 64 * 8 + 8);
+    $var: uint64 i <- 0;
+    $while (i < 64) { gfs(x, i, load_u8(r + i) as int64); store_u8(r + i, 0); i <- i + 1; }
+    ed_modl(r, x);
+}
+# the public key of a 32-byte seed
+$fn: ed25519_pub(ptr cx, ptr seed, ptr pk) -> void {
+    $var: ptr d <- arena_alloc(cx, 64);
+    sha512(cx, seed, 32, d);
+    store_u8(d, (load_u8(d) & 248) as uint8);
+    store_u8(d + 31, ((load_u8(d + 31) & 127) | 64) as uint8);
+    $var: ptr p <- arena_alloc(cx, 512);
+    ed_scalarbase(cx, p, d);
+    ed_pack(cx, pk, p);
+}
+# signature (64 bytes) of m under a seed; a descriptor holds: seed, message, message length, signature output
+$fn: ed25519_sign(ptr cx, ptr a) -> void {
+    $var: ptr seed <- load_i64(a) as ptr;
+    $var: ptr m <- load_i64(a + 8) as ptr;
+    $var: uint64 n <- load_i64(a + 16) as uint64;
+    $var: ptr sig <- load_i64(a + 24) as ptr;
+    $var: ptr d <- arena_alloc(cx, 64);
+    $var: ptr pk <- arena_alloc(cx, 32);
+    sha512(cx, seed, 32, d);
+    store_u8(d, (load_u8(d) & 248) as uint8);
+    store_u8(d + 31, ((load_u8(d + 31) & 127) | 64) as uint8);
+    ed25519_pub(cx, seed, pk);
+    $var: ptr buf <- arena_alloc(cx, n + 64 + 8);
+    mem_copy(buf + 32, d + 32, 32);
+    mem_copy(buf + 64, m, n);
+    $var: ptr r <- arena_alloc(cx, 64);
+    sha512(cx, buf + 32, n + 32, r);
+    ed_reduce(cx, r);
+    $var: ptr p <- arena_alloc(cx, 512);
+    ed_scalarbase(cx, p, r);
+    ed_pack(cx, sig, p);
+    mem_copy(buf, sig, 32);
+    mem_copy(buf + 32, pk, 32);
+    $var: ptr h <- arena_alloc(cx, 64);
+    sha512(cx, buf, n + 64, h);
+    ed_reduce(cx, h);
+    $var: ptr x <- arena_alloc(cx, 64 * 8 + 8);
+    $var: uint64 i <- 0;
+    $while (i < 32) { gfs(x, i, load_u8(r + i) as int64); i <- i + 1; }
+    $while (i < 64) { gfs(x, i, 0); i <- i + 1; }
+    i <- 0;
+    $while (i < 32) {
+        $var: uint64 j <- 0;
+        $while (j < 32) { gfs(x, i + j, gfp(x, i + j) + (load_u8(h + i) as int64) * (load_u8(d + j) as int64)); j <- j + 1; }
+        i <- i + 1;
+    }
+    ed_modl(sig + 32, x);
+}
+$fn: gf_neq(ptr cx, ptr a, ptr b) -> int64 {
+    $var: ptr c <- arena_alloc(cx, 32);
+    $var: ptr d <- arena_alloc(cx, 32);
+    gf_pack(cx, c, a); gf_pack(cx, d, b);
+    $var: int64 diff <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 32) { diff <- diff | ((load_u8(c + i) ^ load_u8(d + i)) as int64); i <- i + 1; }
+    $ret diff;
+}
+# decodes -A from a public key into r; returns 0 when the key is a valid point, -1 otherwise
+$fn: ed_unpackneg(ptr cx, ptr r, ptr p) -> int64 {
+    $var: ptr t <- gf_new(cx);
+    $var: ptr chk <- gf_new(cx);
+    $var: ptr num <- gf_new(cx);
+    $var: ptr den <- gf_new(cx);
+    $var: ptr den2 <- gf_new(cx);
+    $var: ptr den4 <- gf_new(cx);
+    $var: ptr den6 <- gf_new(cx);
+    $var: ptr d <- gf_new(cx);
+    $var: ptr im <- gf_new(cx);
+    $var: ptr zero <- gf_new(cx);
+    ed_const(cx, d, 0); ed_const(cx, im, 4);
+    gfs(r + 256, 0, 1);
+    gf_unpack(r + 128, p);
+    gf_sq(cx, num, r + 128);
+    gf_mul(cx, den, num, d);
+    gf_sub(num, num, r + 256);
+    gf_add(den, r + 256, den);
+    gf_sq(cx, den2, den); gf_sq(cx, den4, den2); gf_mul(cx, den6, den4, den2);
+    gf_mul(cx, t, den6, num); gf_mul(cx, t, t, den);
+    gf_pow2523(cx, t, t);
+    gf_mul(cx, t, t, num); gf_mul(cx, t, t, den); gf_mul(cx, t, t, den);
+    gf_mul(cx, r, t, den);
+    gf_sq(cx, chk, r); gf_mul(cx, chk, chk, den);
+    $if (gf_neq(cx, chk, num) != 0) { gf_mul(cx, r, r, im); }
+    gf_sq(cx, chk, r); gf_mul(cx, chk, chk, den);
+    $if (gf_neq(cx, chk, num) != 0) { $ret 0 - 1; }
+    $if (gf_par(cx, r) == ((load_u8(p + 31) as int64) >&s 7)) { gf_sub(r, zero, r); }
+    gf_mul(cx, r + 384, r, r + 128);
+    $ret 0;
+}
+# 1 when sig is a valid signature of m under pk (also rejects S >= L); a descriptor holds: public key, message, message length, signature
+$fn: ed25519_verify(ptr cx, ptr a) -> uint64 {
+    $var: ptr pk <- load_i64(a) as ptr;
+    $var: ptr m <- load_i64(a + 8) as ptr;
+    $var: uint64 n <- load_i64(a + 16) as uint64;
+    $var: ptr sig <- load_i64(a + 24) as ptr;
+    # S must be below the group order
+    $var: int64 lt <- 0;
+    $var: int64 i <- 31;
+    $var: int64 decided <- 0;
+    $while (i >= 0 && decided == 0) {
+        $var: int64 sb <- load_u8(sig + 32 + i) as int64;
+        $var: int64 lb <- ed_l(i);
+        $if (sb < lb) { lt <- 1; decided <- 1; }
+        $if (sb > lb) { decided <- 1; }
+        i <- i - 1;
+    }
+    $if (lt == 0) { $ret 0; }
+    $var: ptr q <- arena_alloc(cx, 512);
+    $if (ed_unpackneg(cx, q, pk) != 0) { $ret 0; }
+    $var: ptr buf <- arena_alloc(cx, n + 64 + 8);
+    mem_copy(buf, sig, 32);
+    mem_copy(buf + 32, pk, 32);
+    mem_copy(buf + 64, m, n);
+    $var: ptr h <- arena_alloc(cx, 64);
+    sha512(cx, buf, n + 64, h);
+    ed_reduce(cx, h);
+    $var: ptr p <- arena_alloc(cx, 512);
+    ed_scalarmult(cx, p, q, h);
+    $var: ptr q2 <- arena_alloc(cx, 512);
+    ed_scalarbase(cx, q2, sig + 32);
+    ed_add(cx, p, q2);
+    $var: ptr t <- arena_alloc(cx, 32);
+    ed_pack(cx, t, p);
+    $var: int64 diff <- 0;
+    i <- 0;
+    $while (i < 32) { diff <- diff | ((load_u8(t + i) ^ load_u8(sig + i)) as int64); i <- i + 1; }
+    $if (diff == 0) { $ret 1; }
+    $ret 0;
+}
+
+# ---- command line access for the checks: compl --crypto <command> <hex arguments> ------------------------------------------------------------------
+$fn: hexv(uint8 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret (c as int64) - 48; }
+    $if (c >= 97 && c <= 102) { $ret (c as int64) - 87; }
+    $if (c >= 65 && c <= 70) { $ret (c as int64) - 55; }
+    $ret 0 - 1;
+}
+# decodes a hexadecimal argument; the byte count goes to *lenp
+$fn: hex_decode(ptr cx, ptr s, ptr lenp) -> ptr {
+    $var: uint64 n <- str_len(s) / 2;
+    $var: ptr b <- arena_alloc(cx, n + 8);
+    $var: uint64 i <- 0;
+    $while (i < n) { store_u8(b + i, (hexv(load_u8(s + 2 * i)) * 16 + hexv(load_u8(s + 2 * i + 1))) as uint8); i <- i + 1; }
+    store_i64(lenp, n as int64);
+    $ret b;
+}
+$fn: hex_print(ptr cx, ptr p, uint64 n) -> void {
+    $var: ptr o <- arena_alloc(cx, n * 2 + 2);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: int64 hi <- (load_u8(p + i) as int64) >&s 4;
+        $var: int64 lo <- (load_u8(p + i) as int64) & 15;
+        $if (hi < 10) { store_u8(o + 2 * i, (48 + hi) as uint8); } $else { store_u8(o + 2 * i, (87 + hi) as uint8); }
+        $if (lo < 10) { store_u8(o + 2 * i + 1, (48 + lo) as uint8); } $else { store_u8(o + 2 * i + 1, (87 + lo) as uint8); }
+        i <- i + 1;
+    }
+    store_u8(o + n * 2, 10);
+    $sys_write(1, o, (n * 2 + 1) as int64);
+}
+$fn: cli_arg(ptr argv, int64 i) -> ptr { $ret load_i64(argv + i * 8) as ptr; }
+$fn: crypto_cli(ptr cx, int64 argc, ptr argv) -> int64 {
+    $var: ptr cmd <- cli_arg(argv, 2);
+    $var: ptr lp <- arena_alloc(cx, 64);
+    $var: ptr a1 <- 0 as ptr; $var: ptr a2 <- 0 as ptr; $var: ptr a3 <- 0 as ptr; $var: ptr a4 <- 0 as ptr;
+    $var: uint64 l1 <- 0; $var: uint64 l2 <- 0; $var: uint64 l3 <- 0; $var: uint64 l4 <- 0;
+    $if (argc > 3) { a1 <- hex_decode(cx, cli_arg(argv, 3), lp); l1 <- load_i64(lp) as uint64; }
+    $if (argc > 4) { a2 <- hex_decode(cx, cli_arg(argv, 4), lp); l2 <- load_i64(lp) as uint64; }
+    $if (argc > 5) { a3 <- hex_decode(cx, cli_arg(argv, 5), lp); l3 <- load_i64(lp) as uint64; }
+    $if (argc > 6) { a4 <- hex_decode(cx, cli_arg(argv, 6), lp); l4 <- load_i64(lp) as uint64; }
+    $var: ptr out <- arena_alloc(cx, 1048576);
+    $var: ptr d <- arena_alloc(cx, 64);
+    $if (name_is(cmd, str_len(cmd), "sha512")) { sha512(cx, a1, l1, out); hex_print(cx, out, 64); $ret 0; }
+    $if (name_is(cmd, str_len(cmd), "sha256")) { sha256(cx, a1, l1, out); hex_print(cx, out, 32); $ret 0; }
+    $if (name_is(cmd, str_len(cmd), "hmac")) { hmac_sha256(cx, a1, l1, a2, l2, out); hex_print(cx, out, 32); $ret 0; }
+    $if (name_is(cmd, str_len(cmd), "hkdf")) {
+        store_i64(d, a3 as int64); store_i64(d + 8, l3 as int64); store_i64(d + 16, load_i64(a4) & 0xFFFF); store_i64(d + 24, out as int64);
+        hkdf_sha256(cx, a1, l1, a2, l2, d);
+        hex_print(cx, out, load_i64(a4) & 0xFFFF); $ret 0;
+    }
+    $if (name_is(cmd, str_len(cmd), "hchacha")) { hchacha20(cx, a1, a2, out); hex_print(cx, out, 32); $ret 0; }
+    $if (name_is(cmd, str_len(cmd), "poly1305")) { poly1305(cx, a1, a2, l2, out); hex_print(cx, out, 16); $ret 0; }
+    $if (name_is(cmd, str_len(cmd), "xchacha")) {
+        store_i64(d, a1 as int64); store_i64(d + 8, a2 as int64);
+        xchacha20_xor(cx, d, 1, a3, out, l3); hex_print(cx, out, l3); $ret 0;
+    }
+    $if (name_is(cmd, str_len(cmd), "seal") || name_is(cmd, str_len(cmd), "open")) {
+        store_i64(d, a1 as int64); store_i64(d + 8, a2 as int64); store_i64(d + 16, a3 as int64); store_i64(d + 24, l3 as int64);
+        store_i64(d + 32, a4 as int64); store_i64(d + 40, l4 as int64); store_i64(d + 48, out as int64);
+        $if (name_is(cmd, str_len(cmd), "seal")) { aead_seal(cx, d); hex_print(cx, out, l4 + 16); $ret 0; }
+        $if (aead_open(cx, d) == 0) { $sys_write(1, "FAIL\n", 5); $ret 1; }
+        hex_print(cx, out, l4 - 16); $ret 0;
+    }
+    $if (name_is(cmd, str_len(cmd), "x25519")) { x25519(cx, out, a1, a2); hex_print(cx, out, 32); $ret 0; }
+    $if (name_is(cmd, str_len(cmd), "x25519base")) { x25519_base(cx, out, a1); hex_print(cx, out, 32); $ret 0; }
+    $if (name_is(cmd, str_len(cmd), "edpub")) { ed25519_pub(cx, a1, out); hex_print(cx, out, 32); $ret 0; }
+    $if (name_is(cmd, str_len(cmd), "edsign")) {
+        store_i64(d, a1 as int64); store_i64(d + 8, a2 as int64); store_i64(d + 16, l2 as int64); store_i64(d + 24, out as int64);
+        ed25519_sign(cx, d); hex_print(cx, out, 64); $ret 0;
+    }
+    $if (name_is(cmd, str_len(cmd), "edverify")) {
+        store_i64(d, a1 as int64); store_i64(d + 8, a2 as int64); store_i64(d + 16, l2 as int64); store_i64(d + 24, a3 as int64);
+        $if (ed25519_verify(cx, d) == 1) { $sys_write(1, "1\n", 2); } $else { $sys_write(1, "0\n", 2); }
+        $ret 0;
+    }
+    $sys_write(2, "unknown crypto command\n", 23);
+    $ret 2;
+}
