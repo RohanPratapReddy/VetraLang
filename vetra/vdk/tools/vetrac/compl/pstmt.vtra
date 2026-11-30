@@ -1194,6 +1194,7 @@ $fn: parse_top_level(ptr cx) -> void {
             end_stmt(cx);
             $continue;
         }
+        $if (at_word(cx, "$async")) { lex_next(cx); $continue; }
         $if (at_word(cx, "$dec")) { decl_decorator(cx); $continue; }
         $if (at_word(cx, "$module")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
         $if (at_word(cx, "$stmac")) { decl_stmac(cx); $continue; }
@@ -1309,6 +1310,7 @@ $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
         skip_attrs(cx);
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
+        $if (at_word(cx, "$async")) { lex_next(cx); $continue; }
         $if (at_decl(cx, "$fn") || at_word(cx, "$mtd") || at_word(cx, "$method")) {
             $var: int64 is_mtd <- 0;
             $if (at_word(cx, "$mtd") || at_word(cx, "$method")) { is_mtd <- 1; }

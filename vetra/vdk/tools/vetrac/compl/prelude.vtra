@@ -204,3 +204,14 @@ $fn: str_cmp(a: str, b: str) -> int64 {
     $if (a.length < b.length) { $ret 0 - 1; }
     $ret 1;
 }
+
+# the result of an asynchronous function: the work is scheduled eagerly, so a handle is already resolved when the call returns
+$struct: $handle[T] { T value; uint64 done; }
+$impl: $handle[T] {
+    $fn: ready(v: T) -> $handle[T] { $var: $handle[T] h; h.value <- v; h.done <- 1; $ret h; }
+    $mtd: is_ready() -> bool { $ret $cslf.done == 1; }
+    $mtd: take() -> T {
+        $if ($cslf.done == 0) { panic("awaited a handle that never resolves", 36); $unreachable; }
+        $ret $cslf.value;
+    }
+}

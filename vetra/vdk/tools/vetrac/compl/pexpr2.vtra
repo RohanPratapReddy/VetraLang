@@ -351,6 +351,22 @@ $fn: parse_expr(ptr cx) -> void { parse_binary(cx, 0); }
 
 $fn: parse_unary(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
+    $if (at_word(cx, "$await")) {
+        lex_next(cx);
+        parse_unary(cx);
+        $var: int64 ht <- rd(cx, P_T);
+        $if (ht == T_ERR) { $ret; }
+        $if (!ty_is_struct(cx, ht) || rd(ty_rec(cx, ht), 96) != 2) { p_fail(cx, E_BAD_OPERAND, "$await needs a $handle"); $ret; }
+        $var: ptr gnm <- rd(ty_rec(cx, rd(ty_rec(cx, ht), 104)), 24) as ptr;
+        $if (!name_is(gnm, rd(ty_rec(cx, rd(ty_rec(cx, ht), 104)), 32), "$handle")) { p_fail(cx, E_BAD_OPERAND, "$await needs a $handle"); $ret; }
+        $var: int64 tk <- find_method(cx, ht, "take", 4);
+        $if (tk < 0 || rd(cx, P_K) != 2) { p_fail(cx, E_BAD_OPERAND, "$await needs a $handle value"); $ret; }
+        $var: ptr aregs <- arena_alloc(cx, 32);
+        wr(aregs, 0, rd(cx, P_V));
+        wr(fn_rec(cx, tk), 184, 1);
+        emit_call(cx, tk, aregs, at);
+        $ret;
+    }
     $if (tok_is_op(cx, op1(45))) {
         lex_next(cx); parse_unary(cx);
         $var: int64 t <- rd(cx, P_T);
