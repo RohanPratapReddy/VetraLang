@@ -542,6 +542,23 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         mov_load(cx, 7, temp_off(cx, a)); ebytes2(cx, 0x31, 0xC0);
         eb(cx, 0xB9); e32(cx, imm); ebytes2(cx, 0xF3, 0xAA); $ret;
     }
+    $if (op == VO_LAND) {
+        # the frame of a handler: rsp and rbp and the address of the landing label go into the record at a (the chain link is at 0)
+        mov_load(cx, 7, temp_off(cx, a));
+        ebytes4(cx, 0x48, 0x89, 0x67, 0x08);
+        ebytes4(cx, 0x48, 0x89, 0x6F, 0x10);
+        ebytes3(cx, 0x48, 0x8D, 0x05); add_jfix(cx, x_pos(cx), imm); e32(cx, 0);
+        ebytes4(cx, 0x48, 0x89, 0x47, 0x18);
+        $ret;
+    }
+    $if (op == VO_JUMPREC) {
+        # enter the frame of the handler: rsp and rbp from the record at a, then the jump to its landing label
+        mov_load(cx, 7, temp_off(cx, a));
+        ebytes4(cx, 0x48, 0x8B, 0x67, 0x08);
+        ebytes4(cx, 0x48, 0x8B, 0x6F, 0x10);
+        ebytes3(cx, 0xFF, 0x67, 0x18);
+        $ret;
+    }
     diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this VIR operation");
 }
 

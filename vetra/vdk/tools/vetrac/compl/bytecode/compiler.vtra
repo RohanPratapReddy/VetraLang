@@ -1793,7 +1793,13 @@ $const: int64 VO_BITCAST <- 47;
 $const: int64 VO_FSQRT <- 48;
 $const: int64 VO_SIMD <- 49;
 $const: int64 VO_SIMDMASK <- 50;
-$const: int64 VO_MAX <- 51;
+$const: int64 VO_TRY <- 51;
+$const: int64 VO_TRYEND <- 52;
+$const: int64 VO_THROW <- 53;
+$const: int64 VO_CATCH <- 54;
+$const: int64 VO_LAND <- 55;
+$const: int64 VO_JUMPREC <- 56;
+$const: int64 VO_MAX <- 57;
 # VO_LEASLOT: dst = address of a frame region (imm = first slot, b = number of slots); VO_MEMCPY: copy imm bytes from b to a;
 # VO_MEMZERO: clear imm bytes at a
 # VO_ADD/SUB/MUL carry imm = 1 when the operation traps on overflow
@@ -1902,13 +1908,13 @@ $fn: simd_opcode_ok(int64 c) -> bool {
     $ret c == 0xFC || c == 0xFD || c == 0xFE || c == 0xD4 || c == 0xF8 || c == 0xF9 || c == 0xFA || c == 0xFB || c == 0xDB || c == 0xEB || c == 0xEF || c == 0x74 || c == 0x75 || c == 0x76 || c == 0xD5 || c == 0xD7;
 }
 $fn: vop_uses_a(int64 op) -> bool {
-    $ret op == VO_COPY || op == VO_STLOC || (op >= VO_ADD && op <= VO_LNOT) || (op >= VO_EQ && op <= VO_STORE) || op == VO_ARG || op == VO_BRZ || op == VO_BRNZ || op == VO_MEMCPY || op == VO_MEMZERO || op == VO_CALLI || op == VO_BITCAST || op == VO_FSQRT;
+    $ret op == VO_COPY || op == VO_STLOC || (op >= VO_ADD && op <= VO_LNOT) || (op >= VO_EQ && op <= VO_STORE) || op == VO_ARG || op == VO_BRZ || op == VO_BRNZ || op == VO_MEMCPY || op == VO_MEMZERO || op == VO_CALLI || op == VO_BITCAST || op == VO_FSQRT || op == VO_THROW || op == VO_LAND || op == VO_JUMPREC;
 }
 $fn: vop_uses_b(int64 op) -> bool {
     $ret (op >= VO_ADD && op <= VO_ROR) || (op >= VO_EQ && op <= VO_GE) || op == VO_STORE || op == VO_MEMCPY;
 }
 $fn: vop_defines(int64 op) -> bool {
-    $ret op == VO_CONST || op == VO_COPY || op == VO_LDLOC || (op >= VO_ADD && op <= VO_NOT) || op == VO_LNOT || (op >= VO_EQ && op <= VO_LOAD) || op == VO_STRADDR || op == VO_SYSCALL || (op == VO_CALL) || op == VO_LEASLOT || op == VO_FNADDR || op == VO_CALLI || op == VO_GADDR || op == VO_BITCAST || op == VO_FSQRT || op == VO_SIMDMASK;
+    $ret op == VO_CONST || op == VO_COPY || op == VO_LDLOC || (op >= VO_ADD && op <= VO_NOT) || op == VO_LNOT || (op >= VO_EQ && op <= VO_LOAD) || op == VO_STRADDR || op == VO_SYSCALL || (op == VO_CALL) || op == VO_LEASLOT || op == VO_FNADDR || op == VO_CALLI || op == VO_GADDR || op == VO_BITCAST || op == VO_FSQRT || op == VO_SIMDMASK || op == VO_CATCH;
 }
 
 # checks one function; returns the number of failures. nparams/ptypes come from the function record.
@@ -2345,6 +2351,7 @@ $const: int64 C_THR <- 3072;
 $const: int64 C_PUBL <- 3080;
 $const: int64 C_PROD <- 3088;
 $const: int64 C_SSA <- 3096;
+$const: int64 C_EXC <- 3104;
 $const: int64 FEAT_ATOMIC <- 512;
 $const: int64 FEAT_EH <- 4;
 $const: int64 FEAT_VECTOR <- 1024;
@@ -6604,6 +6611,57 @@ $fn: stmt_loop(ptr cx) -> void {
     $if (used == 1) { wr(cx, P_REACH, 1); } $else { wr(cx, P_REACH, 0); }
 }
 
+# $try { ... } $catch (name) { ... } and $throw value; (the value is an int64): a $throw unwinds to the innermost $try that is active in the call chain, the handler binds the
+# value to the name. The writer turns each call inside the body into an `invoke` whose unwind edge goes to the handler, and a $throw into `resume` (or a branch to the handler
+# when it is inside the body); the back end registers the handler only around those calls, so leaving the body by a return or a jump needs no cleanup.
+$fn: stmt_try(ptr cx) -> void {
+    lex_next(cx);
+    wr(cx, C_EXC, 1);
+    $var: int64 lpad <- vir_new_label(cx);
+    $var: int64 lend <- vir_new_label(cx);
+    vir_emit(cx, VO_TRY | ((0) <&s 8), 0, 0, 0, lpad);
+    wr(cx, P_REACH, 1);
+    parse_block(cx);
+    $var: int64 r1 <- rd(cx, P_REACH);
+    vir_emit(cx, VO_TRYEND | ((0) <&s 8), 0, 0, 0, 0);
+    $if (r1 == 1) { vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lend); }
+    skip_semis(cx);
+    $if (!at_word(cx, "$catch")) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "$catch after the $try block"); sync_stmt(cx); $ret; }
+    lex_next(cx);
+    expect_op(cx, op1(40), "(");
+    $var: int64 at <- rd(cx, L_START);
+    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, at, "a name for the thrown value"); sync_stmt(cx); $ret; }
+    $var: ptr np <- tok_ptr(cx);
+    $var: int64 nl <- tok_len(cx);
+    lex_next(cx);
+    expect_op(cx, op1(41), ")");
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lpad);
+    $var: int64 val <- vir_def(cx, VO_CATCH | ((T_I64) <&s 8), T_I64, 0, 0, 0);
+    $var: int64 d <- rd(cx, P_DEPTH) + 1;
+    wr(cx, P_DEPTH, d);
+    $var: int64 slot <- vir_new_slot(cx, T_I64);
+    $var: int64 li <- loc_add(cx, np, nl, T_I64, 0, d);
+    $if (li < 0 || slot < 0) { diag_emit(cx, E_TOO_MANY_LOCALS, at, 0); }
+    $else { wr(loc_rec(cx, li), 24, slot); vir_emit(cx, VO_STLOC | ((T_I64) <&s 8), 0, val, 0, slot); }
+    wr(cx, P_REACH, 1);
+    parse_block(cx);
+    $var: int64 r2 <- rd(cx, P_REACH);
+    loc_pop_to(cx, d - 1);
+    wr(cx, P_DEPTH, d - 1);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lend);
+    $if (r1 == 1 || r2 == 1) { wr(cx, P_REACH, 1); } $else { wr(cx, P_REACH, 0); }
+}
+$fn: stmt_throw(ptr cx) -> void {
+    lex_next(cx);
+    wr(cx, C_EXC, 1);
+    parse_expr_want(cx, T_I64);
+    $if (rd(cx, P_T) != T_ERR && coerce(cx, T_I64)) {
+        $var: int64 v <- mat(cx);
+        $if (rd(cx, P_T) != T_ERR) { vir_emit(cx, VO_THROW | ((0) <&s 8), 0, v, 0, 0); }
+    }
+    wr(cx, P_REACH, 0);
+    end_stmt(cx);
+}
 $fn: stmt_jump(ptr cx, int64 is_break) -> void {
     $var: int64 d <- rd(cx, P_LOOPD);
     $if (d == 0) { diag_emit(cx, E_LOOP_OUTSIDE, rd(cx, L_START), 0); lex_next(cx); end_stmt(cx); $ret; }
@@ -6833,6 +6891,8 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$while")) { lex_next(cx); stmt_while(cx); $ret; }
         $if (name_is(p, n, "$loop")) { lex_next(cx); stmt_loop(cx); $ret; }
         $if (name_is(p, n, "$match")) { lex_next(cx); accept_op(cx, op1(58)); stmt_match(cx); $ret; }
+        $if (name_is(p, n, "$try")) { stmt_try(cx); $ret; }
+        $if (name_is(p, n, "$throw")) { stmt_throw(cx); $ret; }
         $if (name_is(p, n, "$for")) { lex_next(cx); stmt_for(cx); $ret; }
         $if (name_is(p, n, "$unreachable")) {
             lex_next(cx);
