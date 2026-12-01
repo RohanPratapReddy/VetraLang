@@ -2338,7 +2338,13 @@ $const: int64 C_FORGM <- 3024;
 $const: int64 C_STMT <- 3032;
 $const: int64 C_NSTMT <- 3040;
 $const: int64 C_FMTID <- 3048;
+$const: int64 C_SHARES <- 3056;
+$const: int64 C_NSHARES <- 3064;
+$const: int64 C_THR <- 3072;
+$const: int64 C_PUBL <- 3080;
+$const: int64 C_PROD <- 3088;
 $const: int64 FEAT_ATOMIC <- 512;
+$const: int64 FEAT_EH <- 4;
 
 # ---- writer ---------------------------------------------------------------------------------------
 $fn: bw_byte(ptr cx, int64 v) -> void {
@@ -2695,7 +2701,7 @@ $fn: vbf_check(ptr cx, ptr file, int64 len, ptr secs) -> int64 {
     $if ((flags & 65528) != 0) { br_fail(cx, "undefined header flags"); $ret 0 - 1; }
     $if ((flags & 4) != 0) { br_fail(cx, "stream form is not accepted here"); $ret 0 - 1; }
     $var: int64 req <- get_le(file + 16, 4);
-    $if ((req & ~(FEAT_SPEC | FEAT_DCV | FEAT_ATOMIC)) != 0) { br_fail(cx, "unknown required feature"); $ret 0 - 1; }
+    $if ((req & ~(FEAT_SPEC | FEAT_DCV | FEAT_ATOMIC | FEAT_EH)) != 0) { br_fail(cx, "unknown required feature"); $ret 0 - 1; }
     $var: int64 opt <- get_le(file + 20, 4);
     $if (get_le(file + 24, 4) != len) { br_fail(cx, "file size field differs from the file"); $ret 0 - 1; }
     $var: int64 count <- get_le(file + 28, 2);
@@ -4505,6 +4511,13 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "__bitcast_f64__")) { $ret 415; }
     $if (name_is(p, n, "__bitcast_i64__")) { $ret 416; }
     $if (name_is(p, n, "__fsqrt64__")) { $ret 417; }
+    $if (n == 12 && mem_eq(p, "__fcmp_", 7) && mem_eq(p + 10, "__", 2)) {
+        $var: ptr fpt <- "oeq ogt oge olt ole one ord uno ueq ugt uge ult ule une ";
+        $var: int64 fpi <- 0;
+        $while (fpi < 14) { $if (mem_eq(p + 7, fpt + fpi * 4, 3)) { $ret 1100 + fpi + 1; } fpi <- fpi + 1; }
+    }
+    $if (name_is(p, n, "__fabs64__")) { $ret 418; }
+    $if (name_is(p, n, "__fabs32__")) { $ret 419; }
     $if (name_is(p, n, "$sys_mmap_at")) { $ret 318; }
     $if (name_is(p, n, "$sys_getrandom")) { $ret 380; }
     $if (name_is(p, n, "$sys_mprotect")) { $ret 310; }
@@ -4684,6 +4697,20 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
         $if (!expect_op(cx, op1(40), "(") || !expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
         $if (kind == 413) { p_set(cx, 1, T_U64, vir_def(cx, VO_ATOMIC | (T_U64 <&s 8), T_U64, 0, 0, 7)); }
         $else { vir_emit(cx, VO_ATOMIC | (T_U64 <&s 8), 0, 0, 0, 8); p_set(cx, 1, T_VOID, 0); }
+        $ret;
+    }
+    $if (kind == 418 || kind == 419) {
+        $var: int64 fat <- T_F64;
+        $if (kind == 419) { fat <- T_F32; }
+        wr(types, 0, fat);
+        $if (parse_args(cx, 1, types, regs) < 0) { p_err(cx); $ret; }
+        p_set(cx, 1, fat, vir_def(cx, VO_FSQRT | (fat <&s 8), fat, rd(regs, 0), 0, 1));
+        $ret;
+    }
+    $if (kind > 1100 && kind <= 1114) {
+        wr(types, 0, T_F64); wr(types, 8, T_F64);
+        $if (parse_args(cx, 2, types, regs) < 0) { p_err(cx); $ret; }
+        p_set(cx, 1, T_BOOL, vir_def(cx, VO_EQ | (T_F64 <&s 8), T_BOOL, rd(regs, 0), rd(regs, 8), kind - 1100));
         $ret;
     }
     $if (kind >= 415 && kind <= 417) {

@@ -11,6 +11,8 @@
 | canonical forms | dead pure instruction removal, immediate forms, `neg`, fused compare and branch, `ret.i`, `store.i`, `load.n`, `store.n`, compact constants, types and constants numbered in order of first use |
 | verifier | `compl --verify-core FILE [--canonical]` |
 | back end | reads the core only (the provisional function section exists only in the bootstrap compiler) |
+| control flow and checks (2026-12-01) | `bounds` and `trap.if` (an index check or a conditional trap is one instruction of the block, there is no trap block); `switch` for an integer `$match` of three or more distinct values (a chain with a repeated value stays a chain); block parameters (edges with arguments, a first edge and later edges to one block, the implicit result of an invoke); `invoke`, `invoke.ind`, `tailcall`, `tailcall.ind`, `resume` and the feature `EH` in the verifier and the back end; the verifier accepts blocks with any number of successors |
+| arithmetic (2026-12-01) | the signed `%` of the language is `srem.fl` (the truncating `srem` of the core is lowered as `a - (a / b) * b`); `fabs` (intrinsics `__fabs64__` and `__fabs32__`); all 14 float predicates (intrinsics `__fcmp_<oeq ogt oge olt ole one ord uno ueq ugt uge ult ule une>__(a, b)` on `float64`) |
 | DCVBF | manifest, wraps for tier 1 and tier 2 keys, sections `RSRC`, `RNAM`, `RTX1`, `RTX2`; sealing with XChaCha20-Poly1305 in segments; VLZ inner compression |
 | certificates | `VCERT` files per `seal/12`: issue, parse, chain validation (signatures, validity, CA and path length, scope and constraint narrowing, subject binding, constraints `recovery_hashes` and `recovery_max_tier`) |
 | authorization | at emission (`--recipient-vc`) and at recovery (`--dcv-recover --vc ... --anchor`) |
@@ -61,13 +63,11 @@ The sources of the two tools were also brought to the language as it is specifie
 
 | Item | Why |
 | :--- | :--- |
+| vectors (`vec.*`, vector arithmetic) and aggregate values (`extract`, `insert`, struct and array typed SSA values) | the front end has no vector or aggregate value (aggregates live in frame regions and are copied by `memcpy`), so there is no producer; the verifier and the back end do not type or lower them |
+| a producer of `invoke`, `resume`, block parameters | the language has no exception form and the front end keeps variables in slots; the back end and the verifier accept them (tested with hand-written bodies, `tests/vetrac/compl/block_params_check.py`) |
 | the tree sections without `--emit-tree` | by default the compiler keeps no tree: the canonical text is empty and the layout script inserts the whole file; the tree sections are the opt-in capability of Section 5 |
 | spans for the entity rows, trait object types, ranges that are not one expression (a struct literal, a lambda body of statements on one line) | the compiler has no such source form or keeps no offset for it; those ranges stay flat tokens below their statement |
-| block parameters in the back end | the verifier accepts them, the lowering refuses them (the writer produces none) |
-| `switch`, `invoke`, vectors, aggregates, `srem.fl`, `fabs`, float predicates other than `oeq`, `une`, `olt`, `ole`, `ogt`, `oge` | no producer or consumer yet |
-| `trap.if`, `bounds` canonical forms | the three trap terminators of the compiler stay as blocks |
 | `dcvbf_extra_hash` inside the seal manifest tag `0017` | there is no seal manifest in the compiler; the value of [`5-recovery-manifest-and-wrap-sections.md`](5-recovery-manifest-and-wrap-sections.md) Section 6 is **computed** by `--dcv-verify` (2026-12-01) and is unchanged by `--dcv-rewrap`, which changes only `DCVW` (and so `full_hash`) |
-| dual control, `recovery_modules`, `recovery_publishers`, `product_prefixes` | need a seal manifest or approvals; a certificate that states them is refused for recovery |
 
 ## 4. Answers of the owner (2026-11-30) and what they changed
 
@@ -101,6 +101,19 @@ The sources of the two tools were also brought to the language as it is specifie
 | :--- | :--- |
 | `compl --dcv-verify FILE [--seed HEX [--raw-key]]` | checks the container, the manifest (check 18) and `plain_core_hash`; prints `core_hash`, `full_hash` and `dcvbf_extra_hash`; with a seed it also runs the recovery (decrypt and byte comparison) without writing files unless `--out` is given |
 | `compl --dcv-rewrap FILE --seed HEX [--add PUBHEX:TIER]... [--remove KEYIDHEX]... -o OUT` | a holder of a key opens the module, then wraps are added (only for a tier that the holder opens) or removed; only `DCVW` changes, so `core_hash` and `dcvbf_extra_hash` are the same and `full_hash` follows; a policy 1 module may not end with no wrap |
+
+### 4.10 Dual control and the remaining VC constraints (2026-12-01)
+
+| Matter | Decision |
+| :--- | :--- |
+| share wraps | `--share-recipient PUBHEX` (repeatable, at most 16) with `--threshold K` (2 to the number of approvers) splits the master key `K` into one share per approver; the share of approver `i` (point `x = i + 1`) is wrapped to the approver as a tier 2 key in a record with `wrap_kind` 1, `share_index` `i + 1` and `threshold` K; `recovery_features` bit 1 `SHARE_WRAP` is set; a direct `--recipient` may be given as well |
+| sharing | Shamir over GF(2^8) (polynomial `0x11D`), byte by byte: the polynomial of degree `K - 1` has the key byte as its constant term and random coefficients (system entropy); any K shares give the key at `x = 0` by Lagrange interpolation; the commitment of tier 2 in `DCVM` confirms the result (this fixes the share encoding that `7` Section 7 leaves to the std library; the vectors R10-DCV-04 stay pending) |
+| approval | `compl --dcv-approve FILE --seed HEX --to PUBHEX -o OUT [--vc ...] [--raw-key]`: the approver opens its share and wraps it to the requester; the 268 byte file is `DCVAPR01`, `rec_id`, plain core hash, tier 2, share index, threshold, 0, approver key, requester key, the 80 byte wrap, and the approver's Ed25519 signature over `vetra-dcvbf/v1/approval` NUL and the first 204 bytes; a policy 1 module needs a certificate of the approver with scope `source-recovery` and the constraint `recovery_approver` |
+| recovery | `--dcv-recover ... --approval FILE` (repeatable): approvals for another module, for another requester, with a bad signature or that do not open are ignored with a warning; K distinct shares rebuild the master key (checked by the commitment) |
+| `recovery_approvals` | `k` of the listed approver key ids must be among the approvals presented (distinct); a certificate that states it is refused for a direct wrap at emission (`--recipient-vc`), because no approvals exist then |
+| `recovery_modules` | the module paths of the file names of the tier 1 text (`a/b.vtra` is `a::b`); the check runs after the tier 1 unwrap (R14-DCV2-10, the second option of `10` Section 4); any one file of the set matching an item is enough |
+| `recovery_publishers`, `product_prefixes` | an emission may record `--publisher PUBHEX` (the key id of the publisher, as the tier 1 string `vetra-pub:<32 hex digits>`) and `--product NAME` (`vetra-prod:NAME`), add-only strings of `RTX1` after the file names and before the tool line; a module that records none has none and a certificate with the constraint does not match, as for an unsealed module in `10` Section 4; the strings are not authenticated by a seal (the compiler has none), so these two constraints are a gate of the same strength as the module names |
+| matching at emission | `--recipient-vc` matches the constraints against the facts of the emission being written (module paths, publisher, product) |
 
 ### 5.0 The formatter `vfmt::0:0:0` in the recovery sections (owner request 2026-12-01)
 

@@ -276,11 +276,23 @@ $fn: gen_float(ptr cx, ptr r) -> void {
         from_xmm0(cx, ty);
         st_d(cx, rd(r, 16)); $ret;
     }
-    $if (op == VO_LT || op == VO_LE) { ucomis(cx, ty, 0xC8); } $else { ucomis(cx, ty, 0xC1); }
-    $if (op == VO_EQ) { ebytes3(cx, 0x0F, 0x94, 0xC0); ebytes3(cx, 0x0F, 0x9B, 0xC1); ebytes2(cx, 0x20, 0xC8); }
-    $else $if (op == VO_NE) { ebytes3(cx, 0x0F, 0x95, 0xC0); ebytes3(cx, 0x0F, 0x9A, 0xC1); ebytes2(cx, 0x08, 0xC8); }
-    $else $if (op == VO_LT || op == VO_GT) { ebytes3(cx, 0x0F, 0x97, 0xC0); }
-    $else { ebytes3(cx, 0x0F, 0x93, 0xC0); }
+    # the predicate: 0 is the one of the operator (== oeq, != une, < olt, <= ole, > ogt, >= oge), 1 to 14 are the predicates of the core by number
+    $var: int64 pr <- rd(r, 40);
+    $if (pr == 0) {
+        pr <- 1;
+        $if (op == VO_NE) { pr <- 14; } $else $if (op == VO_LT) { pr <- 4; } $else $if (op == VO_LE) { pr <- 5; } $else $if (op == VO_GT) { pr <- 2; } $else $if (op == VO_GE) { pr <- 3; }
+    }
+    $if (pr == 4 || pr == 5 || pr == 10 || pr == 11) { ucomis(cx, ty, 0xC8); } $else { ucomis(cx, ty, 0xC1); }
+    $if (pr == 1) { ebytes3(cx, 0x0F, 0x94, 0xC0); ebytes3(cx, 0x0F, 0x9B, 0xC1); ebytes2(cx, 0x20, 0xC8); }
+    $else $if (pr == 14) { ebytes3(cx, 0x0F, 0x95, 0xC0); ebytes3(cx, 0x0F, 0x9A, 0xC1); ebytes2(cx, 0x08, 0xC8); }
+    $else $if (pr == 6) { ebytes3(cx, 0x0F, 0x95, 0xC0); ebytes3(cx, 0x0F, 0x9B, 0xC1); ebytes2(cx, 0x20, 0xC8); }
+    $else $if (pr == 2 || pr == 4) { ebytes3(cx, 0x0F, 0x97, 0xC0); }
+    $else $if (pr == 3 || pr == 5) { ebytes3(cx, 0x0F, 0x93, 0xC0); }
+    $else $if (pr == 7) { ebytes3(cx, 0x0F, 0x9B, 0xC0); }
+    $else $if (pr == 8) { ebytes3(cx, 0x0F, 0x9A, 0xC0); }
+    $else $if (pr == 9) { ebytes3(cx, 0x0F, 0x94, 0xC0); }
+    $else $if (pr == 10 || pr == 12) { ebytes3(cx, 0x0F, 0x92, 0xC0); }
+    $else { ebytes3(cx, 0x0F, 0x96, 0xC0); }
     ebytes3(cx, 0x0F, 0xB6, 0xC0);
     st_d(cx, rd(r, 16));
 }
@@ -403,6 +415,12 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         $ret;
     }
     $if (op == VO_BITCAST) { ld_a(cx, a); norm_rax(cx, ty); st_d(cx, dst); $ret; }
+    $if (op == VO_FSQRT && rd(r, 40) == 1) {
+        # the absolute value: the sign bit is cleared in the integer register
+        ld_a(cx, a);
+        $if (ty == T_F32) { eb(cx, 0x25); e32(cx, 0x7FFFFFFF); } $else { ebytes4(cx, 0x48, 0x0F, 0xBA, 0xF0); eb(cx, 0x3F); }
+        st_d(cx, dst); $ret;
+    }
     $if (op == VO_FSQRT) {
         ld_a(cx, a); to_xmm0(cx, ty);
         $if (ty == T_F32) { ebytes4(cx, 0xF3, 0x0F, 0x51, 0xC0); } $else { ebytes4(cx, 0xF2, 0x0F, 0x51, 0xC0); }
