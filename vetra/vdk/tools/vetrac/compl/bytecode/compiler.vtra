@@ -1898,6 +1898,7 @@ $fn: vfail(ptr cx, ptr r, ptr what) -> void { diag_emit(cx, E_VERIFY, rd(r, 48),
 $fn: vir_atomic_result(int64 sub) -> bool { $ret sub == 1 || sub == 3 || sub == 4 || sub == 5 || sub == 7; }
 # the closed set of packed operations (the second opcode byte of the 66 0F form): add and subtract by lane width, logic, equality, 16-bit multiply
 $fn: simd_opcode_ok(int64 c) -> bool {
+    $if (c >= 0x100) { $ret c < 0x324 || (c >= 0x330 && c < 0x334) || (c >= 0x340 && c < 0x348) || (c >= 0x350 && c < 0x354) || (c >= 0x360 && c < 0x364) || (c >= 0x370 && c < 0x374); }
     $ret c == 0xFC || c == 0xFD || c == 0xFE || c == 0xD4 || c == 0xF8 || c == 0xF9 || c == 0xFA || c == 0xFB || c == 0xDB || c == 0xEB || c == 0xEF || c == 0x74 || c == 0x75 || c == 0x76 || c == 0xD5 || c == 0xD7;
 }
 $fn: vop_uses_a(int64 op) -> bool {
@@ -2055,15 +2056,15 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
         }
         $if (op == VO_SIMD || op == VO_SIMDMASK) {
             $var: int64 swant <- 3;
-            $if (op == VO_SIMDMASK) { swant <- 1; }
+            swant <- simd_arity(imm);
             $if (b != swant || nargs != swant) { vfail(cx, r, "vector operation operand count"); bad <- bad + 1; }
             $var: int64 sq <- 0;
-            $while (sq < nargs && sq < 3) {
+            $while (sq < nargs && sq < 5) {
                 $var: ptr sa <- vir_rec(cx, i - nargs + sq);
-                $if (vir_temp_type(cx, rd(sa, 24)) != T_PTR) { vfail(cx, sa, "vector operands are addresses of 16-byte blocks"); bad <- bad + 1; }
+                $if (vir_temp_type(cx, rd(sa, 24)) != T_PTR && !(sq == 2 && (imm & 4095) >= 0x200 && (imm & 4095) < 0x300)) { vfail(cx, sa, "vector operands are addresses of 16-byte blocks"); bad <- bad + 1; }
                 sq <- sq + 1;
             }
-            $if (!simd_opcode_ok(imm)) { vfail(cx, r, "unknown vector operation"); bad <- bad + 1; }
+            $if (!simd_opcode_ok(imm & 4095) || (imm >&s 12) > 2) { vfail(cx, r, "unknown vector operation"); bad <- bad + 1; }
         }
         $if (op == VO_CALL || op == VO_SYSCALL || op == VO_CALLI || op == VO_ATOMIC || op == VO_SIMD || op == VO_SIMDMASK) {
             $if (b != nargs) { vfail(cx, r, "argument count differs from the ARG sequence"); bad <- bad + 1; }
@@ -2343,6 +2344,7 @@ $const: int64 C_NSHARES <- 3064;
 $const: int64 C_THR <- 3072;
 $const: int64 C_PUBL <- 3080;
 $const: int64 C_PROD <- 3088;
+$const: int64 C_SSA <- 3096;
 $const: int64 FEAT_ATOMIC <- 512;
 $const: int64 FEAT_EH <- 4;
 $const: int64 FEAT_VECTOR <- 1024;
@@ -4503,9 +4505,18 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
         }
     }
     $if (name_is(p, n, "__atomic_fence__")) { $ret 412; }
-    $if (n > 10 && mem_eq(p, "__simd_", 7) && mem_eq(p + n - 2, "__", 2)) {
-        $var: int64 sc <- simd_code(p + 7, n - 9);
-        $if (sc > 0) { $ret 700 + sc; }
+    $if (n > 10 && mem_eq(p, "__simd", 6) && mem_eq(p + n - 2, "__", 2)) {
+        # __simd_<op>__ works on blocks of 16 bytes, __simd32_<op>__ on 32 and __simd64_<op>__ on 64
+        $var: int64 sz <- 0 - 1;
+        $var: int64 pre <- 7;
+        $if (mem_eq(p + 6, "_", 1)) { sz <- 0; }
+        $else $if (n > 12 && mem_eq(p + 6, "32_", 3)) { sz <- 1; pre <- 9; }
+        $else $if (n > 12 && mem_eq(p + 6, "64_", 3)) { sz <- 2; pre <- 9; }
+        $if (sz >= 0) {
+            $var: int64 sc <- simd_code(p + pre, n - pre - 2, 16 <&s sz);
+            $if (sc > 0 && sz == 0 && sc < 0x100) { $ret 700 + sc; }
+            $if (sc > 0) { $ret 100000 + sc + sz * 4096; }
+        }
     }
     $if (name_is(p, n, "__rdtsc__")) { $ret 413; }
     $if (name_is(p, n, "__pause__")) { $ret 414; }
@@ -4544,7 +4555,7 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $ret 0;
 }
 # __simd_<op>__(dst, a, b) on 16-byte blocks: add8 add16 add32 add64 sub8 sub16 sub32 sub64 and or xor cmpeq8 cmpeq16 cmpeq32 mullo16; __simd_movemask__(a) gives the sign bits of the bytes
-$fn: simd_code(ptr p, int64 n) -> int64 {
+$fn: simd_code(ptr p, int64 n, int64 bb) -> int64 {
     $if (name_is(p, n, "add8")) { $ret 0xFC; }
     $if (name_is(p, n, "add16")) { $ret 0xFD; }
     $if (name_is(p, n, "add32")) { $ret 0xFE; }
@@ -4561,6 +4572,104 @@ $fn: simd_code(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "cmpeq32")) { $ret 0x76; }
     $if (name_is(p, n, "mullo16")) { $ret 0xD5; }
     $if (name_is(p, n, "movemask")) { $ret 0xD7; }
+    $var: int64 ec <- simd_ext_code(p, n, bb);
+    $if (ec > 0) { $ret ec; }
+    $ret 0;
+}
+# the lane operations on 16-byte blocks (codes from 0x100): lane<w>_<k>(a) reads lane k, put<w>_<k>(dst, a, value) replaces lane k, reduce_<op><w>(a) combines the lanes
+# (add mul and or xor smin smax umax umin), select<w>(dst, mask, a, b) picks lanes by a mask block, zip_lo<w> and zip_hi<w>(dst, a, b) interleave the low or the high halves
+$fn: simd_digits(ptr p, int64 from, int64 to) -> int64 {
+    $if (to <= from) { $ret 0 - 1; }
+    $var: int64 v <- 0;
+    $var: int64 i <- from;
+    $while (i < to) { $var: int64 c <- load_u8(p + i); $if (c < 48 || c > 57) { $ret 0 - 1; } v <- v * 10 + (c - 48); i <- i + 1; }
+    $ret v;
+}
+$fn: simd_wcode(int64 w) -> int64 {
+    $if (w == 8) { $ret 0; } $if (w == 16) { $ret 1; } $if (w == 32) { $ret 2; } $if (w == 64) { $ret 3; }
+    $ret 0 - 1;
+}
+$fn: simd_ext_code(ptr p, int64 n, int64 bb) -> int64 {
+    $var: int64 base <- 0 - 1;
+    $var: int64 from <- 0;
+    $if (n > 4 && mem_eq(p, "lane", 4)) { base <- 0x100; from <- 4; }
+    $if (n > 3 && mem_eq(p, "put", 3)) { base <- 0x200; from <- 3; }
+    $if (base >= 0) {
+        $var: int64 u <- from;
+        $while (u < n && load_u8(p + u) != 95) { u <- u + 1; }
+        $var: int64 w <- simd_digits(p, from, u);
+        $var: int64 k <- simd_digits(p, u + 1, n);
+        $var: int64 wc <- simd_wcode(w);
+        $if (wc < 0 || k < 0 || k >= bb / (w / 8)) { $ret 0; }
+        $ret base + wc * 64 + k;
+    }
+    $if (n > 7 && mem_eq(p, "reduce_", 7)) {
+        $var: int64 oi <- 0 - 1;
+        $var: int64 ol <- 3;
+        $if (mem_eq(p + 7, "add", 3)) { oi <- 0; } $else $if (mem_eq(p + 7, "mul", 3)) { oi <- 1; } $else $if (mem_eq(p + 7, "and", 3)) { oi <- 2; }
+        $else $if (mem_eq(p + 7, "xor", 3)) { oi <- 4; } $else $if (mem_eq(p + 7, "or", 2)) { oi <- 3; ol <- 2; }
+        $else $if (mem_eq(p + 7, "smin", 4)) { oi <- 5; ol <- 4; } $else $if (mem_eq(p + 7, "smax", 4)) { oi <- 6; ol <- 4; }
+        $else $if (mem_eq(p + 7, "umax", 4)) { oi <- 7; ol <- 4; } $else $if (mem_eq(p + 7, "umin", 4)) { oi <- 8; ol <- 4; }
+        $if (oi < 0) { $ret 0; }
+        $var: int64 rwc <- simd_wcode(simd_digits(p, 7 + ol, n));
+        $if (rwc < 0) { $ret 0; }
+        $ret 0x300 + oi * 4 + rwc;
+    }
+    $if (n > 6 && mem_eq(p, "select", 6)) {
+        $var: int64 swc <- simd_wcode(simd_digits(p, 6, n));
+        $if (swc < 0) { $ret 0; }
+        $ret 0x330 + swc;
+    }
+    $if (n > 6 && (mem_eq(p, "gather", 6) || mem_eq(p, "scatter", 7))) {
+        $var: int64 gl <- 6;
+        $if (mem_eq(p, "scatter", 7)) { gl <- 7; }
+        $var: int64 gw <- simd_digits(p, gl, n);
+        $if (gw != 32 && gw != 64) { $ret 0; }
+        $var: int64 gbase <- 0x350;
+        $if (gl == 7) { gbase <- 0x352; }
+        $ret gbase + (gw / 64);
+    }
+    $if (n > 8 && mem_eq(p, "maskload", 8)) {
+        $var: int64 lwc <- simd_wcode(simd_digits(p, 8, n));
+        $if (lwc < 0) { $ret 0; }
+        $ret 0x360 + lwc;
+    }
+    $if (n > 9 && mem_eq(p, "maskstore", 9)) {
+        $var: int64 swc2 <- simd_wcode(simd_digits(p, 9, n));
+        $if (swc2 < 0) { $ret 0; }
+        $ret 0x370 + swc2;
+    }
+    $if (n > 6 && (mem_eq(p, "zip_lo", 6) || mem_eq(p, "zip_hi", 6))) {
+        $var: int64 zwc <- simd_wcode(simd_digits(p, 6, n));
+        $if (zwc < 0) { $ret 0; }
+        $var: int64 zk <- 0;
+        $if (mem_eq(p, "zip_hi", 6)) { zk <- 1; }
+        $ret 0x340 + zk * 4 + zwc;
+    }
+    $ret 0;
+}
+# the operand count of a block operation, and the type of the value of one that gives a value (0 for none)
+$fn: simd_arity(int64 imm) -> int64 {
+    $var: int64 c <- imm & 4095;
+    $if (c == 0xD7) { $ret 1; }
+    $if (c < 0x100) { $ret 3; }
+    $if (c < 0x200) { $ret 1; }
+    $if (c < 0x300) { $ret 3; }
+    $if (c < 0x330) { $ret 1; }
+    $if (c < 0x340) { $ret 4; }
+    $if (c >= 0x350 && c < 0x352) { $ret 5; }
+    $if ((c >= 0x352 && c < 0x354) || (c >= 0x360 && c < 0x364)) { $ret 4; }
+    $if (c >= 0x370 && c < 0x374) { $ret 3; }
+    $ret 3;
+}
+# the type of the value of a block operation that gives one (0 for none); imm carries the block size in bits 12 and up (0 for 16 bytes, 1 for 32, 2 for 64)
+$fn: simd_result(int64 imm) -> int64 {
+    $var: int64 c <- imm & 4095;
+    $var: int64 wc <- 0 - 1;
+    $if (c >= 0x100 && c < 0x200) { wc <- (c - 0x100) / 64; }
+    $if (c >= 0x300 && c < 0x330) { wc <- (c - 0x300) % 4; }
+    $if (wc == 0) { $ret T_U8; } $if (wc == 1) { $ret T_U16; } $if (wc == 2) { $ret T_U32; } $if (wc == 3) { $ret T_U64; }
+    $if (c == 0xD7) { $if (imm >= 8192) { $ret T_U64; } $ret T_U32; }
     $ret 0;
 }
 $fn: phys_width(ptr p, int64 n) -> int64 {
@@ -4682,15 +4791,29 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
         }
         $ret;
     }
-    $if (kind >= 700 && kind < 1000) {
+    $if ((kind >= 700 && kind < 1000) || (kind >= 100000 && kind < 200000)) {
         $var: int64 oc <- kind - 700;
-        $var: int64 sn <- 3;
-        $if (oc == 0xD7) { sn <- 1; }
-        wr(types, 0, T_PTR); wr(types, 8, T_PTR); wr(types, 16, T_PTR);
+        $if (kind >= 100000) { oc <- kind - 100000; }
+        $var: int64 sn <- simd_arity(oc);
+        $var: int64 sres <- simd_result(oc);
+        wr(types, 0, T_PTR); wr(types, 8, T_PTR); wr(types, 16, T_PTR); wr(types, 24, T_PTR); wr(types, 32, T_PTR);
+        # the value of put<w>_<k> is a scalar of the lane width
+        $var: int64 vty <- T_PTR;
+        $if ((oc & 4095) >= 0x200 && (oc & 4095) < 0x300) {
+            $var: int64 pw <- (((oc & 4095) - 0x200) / 64);
+            vty <- T_U8;
+            $if (pw == 1) { vty <- T_U16; } $if (pw == 2) { vty <- T_U32; } $if (pw == 3) { vty <- T_U64; }
+            wr(types, 16, vty);
+        }
         $if (parse_args(cx, sn, types, regs) < 0) { p_err(cx); $ret; }
         $var: int64 sq <- 0;
-        $while (sq < sn) { vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, rd(regs, sq * 8), 0, sq); sq <- sq + 1; }
-        $if (oc == 0xD7) { p_set(cx, 1, T_U32, vir_def(cx, VO_SIMDMASK | (T_U32 <&s 8), T_U32, 0, sn, oc)); }
+        $while (sq < sn) {
+            $var: int64 aty <- T_PTR;
+            $if (sq == 2 && (oc & 4095) >= 0x200 && (oc & 4095) < 0x300) { aty <- vty; }
+            vir_emit(cx, VO_ARG | (aty <&s 8), 0, rd(regs, sq * 8), 0, sq);
+            sq <- sq + 1;
+        }
+        $if (sres != 0) { p_set(cx, 1, sres, vir_def(cx, VO_SIMDMASK | (sres <&s 8), sres, 0, sn, oc)); }
         $else { vir_emit(cx, VO_SIMD | (T_U8 <&s 8), 0, 0, sn, oc); p_set(cx, 1, T_VOID, 0); }
         $ret;
     }

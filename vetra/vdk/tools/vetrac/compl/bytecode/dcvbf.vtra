@@ -2179,7 +2179,7 @@ $fn: vc_fn_type(ptr cx, ptr tab, ptr fr) -> int64 {
 #     64 slot base (-1 none), 72 unsupported count, 80 cx, 88 module state, 96 block of each VIR record, 104 block of each label, 112 source offset plus one of the
 #     instruction being translated, 120 function index
 # module state (mx): 0 string offsets used (array), 8 count, 16 unsupported counts per VIR operation, 24 flow bytes, 32 types in use
-$const: int64 FX_SIZE <- 128;
+$const: int64 FX_SIZE <- 160;
 $const: int64 IR_REC <- 96;
 $fn: fl_rec(ptr fx, int64 h) -> ptr { $ret (rd(fx, 0) + h * IR_REC) as ptr; }
 $fn: fl_e(ptr fx, int64 opc, int64 ty, int64 a, int64 b, int64 imm) -> int64 {
@@ -2188,7 +2188,7 @@ $fn: fl_e(ptr fx, int64 opc, int64 ty, int64 a, int64 b, int64 imm) -> int64 {
     wr(r, 0, opc); wr(r, 8, ty); wr(r, 16, a); wr(r, 24, b); wr(r, 32, 0 - 1); wr(r, 40, imm); wr(r, 48, 0);
     wr(r, 64, 0 - 1); wr(r, 72, 0 - 1); wr(r, 80, 0 - 1); wr(r, 88, rd(fx, 112));
     $var: int64 res <- 1;
-    $if (opc == 0x89 || opc == 0x8D || opc == 0x8F || opc == 0x99 || opc == 0xA6 || opc == 0x00 || opc == 0x0B || opc == 0x0C || opc == 0x01 || opc == 0x02 || opc == 0x04 || opc == 0x09 || opc == 0xAB || opc == 0xAC || opc == 0xBD || opc == 0xBE || opc == 0x03 || opc == 0xFFFE || (opc >= 0xE8 && opc <= 0xFB)) { res <- 0; }
+    $if (opc == 0x89 || opc == 0x8D || opc == 0x8F || opc == 0x99 || opc == 0xA6 || opc == 0x00 || opc == 0x0B || opc == 0x0C || opc == 0x01 || opc == 0x02 || opc == 0x04 || opc == 0x09 || opc == 0xAB || opc == 0xAC || opc == 0xBD || opc == 0xBE || opc == 0xB6 || opc == 0xB8 || opc == 0x03 || opc == 0xFFFE || (opc >= 0xE8 && opc <= 0xFB)) { res <- 0; }
     wr(r, 56, res);
     wr(fx, 8, n + 1);
     $ret n;
@@ -2303,6 +2303,108 @@ $fn: fl_vec(ptr fx, int64 w, int64 lanes) -> int64 {
     $var: ptr tab <- rd(fx, 40) as ptr;
     wr(cx, Y_FEAT, rd(cx, Y_FEAT) | FEAT_VECTOR);
     $ret vc_intern(cx, tab, 4, vc_int(cx, tab, w), lanes, 0, tab);
+}
+# gather, scatter, masked load and masked store on blocks (codes 0x350 and up): the blocks hold lanes of w bits, the index block lanes of the same width
+$fn: fl_simd_mem(ptr fx, int64 op, int64 imm, int64 b, int64 i) -> int64 {
+    $var: ptr sl <- fl_args(fx, 0, b, i);
+    $var: int64 oc <- imm & 4095;
+    $var: int64 w <- 32;
+    $var: int64 kind <- 1;
+    $if (oc < 0x352) { kind <- 1; w <- 32; $if (oc == 0x351) { w <- 64; } }
+    $else $if (oc < 0x354) { kind <- 2; w <- 32; $if (oc == 0x353) { w <- 64; } }
+    $else $if (oc < 0x370) { kind <- 3; w <- 8 <&s (oc - 0x360); }
+    $else { kind <- 4; w <- 8 <&s (oc - 0x370); }
+    $var: int64 lanes <- (128 <&s (imm >&s 12)) / w;
+    $var: int64 vt <- fl_vec(fx, w, lanes);
+    $if (kind == 1) {
+        # (dst, base, index, mask, pass-through)
+        $var: int64 gx <- fl_e(fx, 0x88, vt, rd(sl, 24), 0, 15);
+        $var: int64 gm <- fl_e(fx, 0x88, vt, rd(sl, 32), 0, 15);
+        $var: int64 gp <- fl_e(fx, 0x88, vt, rd(sl, 40), 0, 15);
+        $var: int64 gh <- fl_e(fx, 0xB5, vt, rd(sl, 16), gx, 0);
+        wr(fl_rec(fx, gh), 32, gm); wr(fl_rec(fx, gh), 40, gp);
+        fl_e(fx, 0x89, 0, gh, rd(sl, 8), 15);
+        $ret 0 - 1;
+    }
+    $if (kind == 2) {
+        # (src, base, index, mask)
+        $var: int64 sv <- fl_e(fx, 0x88, vt, rd(sl, 8), 0, 15);
+        $var: int64 sx <- fl_e(fx, 0x88, vt, rd(sl, 24), 0, 15);
+        $var: int64 sm <- fl_e(fx, 0x88, vt, rd(sl, 32), 0, 15);
+        $var: int64 sh <- fl_e(fx, 0xB6, 0, sv, rd(sl, 16), 0);
+        wr(fl_rec(fx, sh), 32, sx); wr(fl_rec(fx, sh), 40, sm);
+        $ret 0 - 1;
+    }
+    $if (kind == 3) {
+        # (dst, base, mask, pass-through)
+        $var: int64 lm <- fl_e(fx, 0x88, vt, rd(sl, 24), 0, 15);
+        $var: int64 lp <- fl_e(fx, 0x88, vt, rd(sl, 32), 0, 15);
+        $var: int64 lh <- fl_e(fx, 0xB7, vt, rd(sl, 16), lm, 0);
+        wr(fl_rec(fx, lh), 32, lp);
+        fl_e(fx, 0x89, 0, lh, rd(sl, 8), 15);
+        $ret 0 - 1;
+    }
+    # (src, base, mask)
+    $var: int64 tv <- fl_e(fx, 0x88, vt, rd(sl, 8), 0, 15);
+    $var: int64 tm2 <- fl_e(fx, 0x88, vt, rd(sl, 24), 0, 15);
+    $var: int64 th <- fl_e(fx, 0xB8, 0, tv, rd(sl, 16), 0);
+    wr(fl_rec(fx, th), 32, tm2);
+    $ret 0 - 1;
+}
+# the lane operations on blocks (docs: codes from 0x100 in the front end): lane read, lane write, reduction, select, zip; returns the handle of the value (or 0 - 1)
+$fn: fl_simd_ext(ptr fx, int64 op, int64 imm, int64 b, int64 i) -> int64 {
+    $var: ptr cx <- rd(fx, 80) as ptr;
+    $var: ptr sl <- fl_args(fx, 0, b, i);
+    $var: int64 kind <- 5;
+    $var: int64 wc <- 0;
+    $var: int64 lane <- 0;
+    $var: int64 oc <- imm & 4095;
+    $var: int64 bbits <- 128 <&s (imm >&s 12);
+    $if (oc < 0x200) { kind <- 1; wc <- (oc - 0x100) / 64; lane <- (oc - 0x100) % 64; }
+    $else $if (oc < 0x300) { kind <- 2; wc <- (oc - 0x200) / 64; lane <- (oc - 0x200) % 64; }
+    $else $if (oc < 0x330) { kind <- 3; wc <- (oc - 0x300) % 4; lane <- (oc - 0x300) / 4; }
+    $else $if (oc < 0x340) { kind <- 4; wc <- oc - 0x330; }
+    $else { kind <- 5; wc <- (oc - 0x340) % 4; lane <- (oc - 0x340) / 4; }
+    $var: int64 w <- 8 <&s wc;
+    $var: int64 lanes <- bbits / w;
+    $var: int64 vt <- fl_vec(fx, w, lanes);
+    $if (rd(sl, 0) != 1 && kind == 1) { fl_unsup(fx, op); $ret 0 - 1; }
+    $if (kind == 1) { $ret fl_e(fx, 0xB1, 0, fl_e(fx, 0x88, vt, rd(sl, 8), 0, 15), 0, lane); }
+    $if (kind == 3) {
+        $var: int64 rbyte <- lane;
+        $if (lane == 8) { rbyte <- 13; }
+        $ret fl_e(fx, 0xB4, 0, fl_e(fx, 0x88, vt, rd(sl, 8), 0, 15), 0, rbyte);
+    }
+    $if (kind == 2) {
+        $var: int64 pv <- fl_e(fx, 0xB2, 0, fl_e(fx, 0x88, vt, rd(sl, 16), 0, 15), rd(sl, 24), lane);
+        fl_e(fx, 0x89, 0, pv, rd(sl, 8), 15);
+        $ret 0 - 1;
+    }
+    $if (kind == 4) {
+        $var: int64 vm <- fl_e(fx, 0x88, vt, rd(sl, 16), 0, 15);
+        $var: int64 va <- fl_e(fx, 0x88, vt, rd(sl, 24), 0, 15);
+        $var: int64 vb <- fl_e(fx, 0x88, vt, rd(sl, 32), 0, 15);
+        $var: int64 sh <- fl_e(fx, 0xB9, 0, vm, va, 0);
+        wr(fl_rec(fx, sh), 32, vb);
+        fl_e(fx, 0x89, 0, sh, rd(sl, 8), 15);
+        $ret 0 - 1;
+    }
+    # zip: lane j of the result is lane j / 2 (plus the half offset) of a for even j, of b for odd j
+    $var: int64 za <- fl_e(fx, 0x88, vt, rd(sl, 16), 0, 15);
+    $var: int64 zb <- fl_e(fx, 0x88, vt, rd(sl, 24), 0, 15);
+    $var: int64 zh <- fl_e(fx, 0xB3, vt, za, zb, 0);
+    $var: ptr zl <- arena_alloc(cx, lanes * 8 + 8);
+    wr(zl, 0, lanes);
+    $var: int64 zj <- 0;
+    $while (zj < lanes) {
+        $var: int64 zi <- zj / 2 + lane * (lanes / 2);
+        $if (zj % 2 == 1) { zi <- zi + lanes; }
+        wr(zl, 8 + zj * 8, zi);
+        zj <- zj + 1;
+    }
+    wr(fl_rec(fx, zh), 48, zl as int64);
+    fl_e(fx, 0x89, 0, zh, rd(sl, 8), 15);
+    $ret 0 - 1;
 }
 # the translation of one VIR record; returns 0
 $fn: fl_instr(ptr fx, int64 i) -> int64 {
@@ -2465,19 +2567,23 @@ $fn: fl_instr(ptr fx, int64 i) -> int64 {
     }
     $else $if (op == VO_BITCAST) { h <- fl_e(fx, 0x81, fl_t(fx, ty), ha, 0, 0); }
     $else $if (op == VO_FSQRT) { $if (imm == 1) { h <- fl_e(fx, 0x6F, 0, ha, 0, 0); } $else { h <- fl_e(fx, 0x70, 0, ha, 0, 0); } }
+    $else $if (op == VO_SIMD && (imm & 4095) >= 0x350) { fl_simd_mem(fx, op, imm, b, i); $ret 0; }
+    $else $if (op == VO_SIMD && (imm & 4095) >= 0x100) { fl_simd_ext(fx, op, imm, b, i); $ret 0; }
     $else $if (op == VO_SIMD) {
         # a block operation of 16 bytes (dst, a, b) is two vector loads, the lane-wise operation and a vector store; a comparison goes through the mask vector and a sign extension
         $var: ptr sl <- fl_args(fx, 0, b, i);
+        $var: int64 ioc <- imm & 4095;
+        $var: int64 bytes_b <- 16 <&s (imm >&s 12);
         $var: int64 vopc <- 0 - 1;
         $var: int64 vw <- 8;
         $var: int64 vcmp <- 0;
-        $if (imm == 0xFC) { vopc <- 0x20; } $else $if (imm == 0xFD) { vopc <- 0x20; vw <- 16; } $else $if (imm == 0xFE) { vopc <- 0x20; vw <- 32; } $else $if (imm == 0xD4) { vopc <- 0x20; vw <- 64; }
-        $else $if (imm == 0xF8) { vopc <- 0x25; } $else $if (imm == 0xF9) { vopc <- 0x25; vw <- 16; } $else $if (imm == 0xFA) { vopc <- 0x25; vw <- 32; } $else $if (imm == 0xFB) { vopc <- 0x25; vw <- 64; }
-        $else $if (imm == 0xDB) { vopc <- 0x40; } $else $if (imm == 0xEB) { vopc <- 0x41; } $else $if (imm == 0xEF) { vopc <- 0x42; }
-        $else $if (imm == 0x74) { vopc <- 0x58; vcmp <- 1; } $else $if (imm == 0x75) { vopc <- 0x58; vw <- 16; vcmp <- 1; } $else $if (imm == 0x76) { vopc <- 0x58; vw <- 32; vcmp <- 1; }
-        $else $if (imm == 0xD5) { vopc <- 0x2A; vw <- 16; }
+        $if (ioc == 0xFC) { vopc <- 0x20; } $else $if (ioc == 0xFD) { vopc <- 0x20; vw <- 16; } $else $if (ioc == 0xFE) { vopc <- 0x20; vw <- 32; } $else $if (ioc == 0xD4) { vopc <- 0x20; vw <- 64; }
+        $else $if (ioc == 0xF8) { vopc <- 0x25; } $else $if (ioc == 0xF9) { vopc <- 0x25; vw <- 16; } $else $if (ioc == 0xFA) { vopc <- 0x25; vw <- 32; } $else $if (ioc == 0xFB) { vopc <- 0x25; vw <- 64; }
+        $else $if (ioc == 0xDB) { vopc <- 0x40; } $else $if (ioc == 0xEB) { vopc <- 0x41; } $else $if (ioc == 0xEF) { vopc <- 0x42; }
+        $else $if (ioc == 0x74) { vopc <- 0x58; vcmp <- 1; } $else $if (ioc == 0x75) { vopc <- 0x58; vw <- 16; vcmp <- 1; } $else $if (ioc == 0x76) { vopc <- 0x58; vw <- 32; vcmp <- 1; }
+        $else $if (ioc == 0xD5) { vopc <- 0x2A; vw <- 16; }
         $if (vopc < 0 || rd(sl, 0) != 3) { fl_unsup(fx, op); $ret 0; }
-        $var: int64 vt <- fl_vec(fx, vw, 128 / vw);
+        $var: int64 vt <- fl_vec(fx, vw, bytes_b * 8 / vw);
         $var: int64 va <- fl_e(fx, 0x88, vt, rd(sl, 16), 0, 15);
         $var: int64 vb <- fl_e(fx, 0x88, vt, rd(sl, 24), 0, 15);
         $var: int64 vr <- 0;
@@ -2485,15 +2591,19 @@ $fn: fl_instr(ptr fx, int64 i) -> int64 {
         fl_e(fx, 0x89, 0, vr, rd(sl, 8), 15);
         $ret 0;
     }
+    $else $if (op == VO_SIMDMASK && (imm & 4095) >= 0x100) { h <- fl_simd_ext(fx, op, imm, b, i); }
     $else $if (op == VO_SIMDMASK) {
         # the sign bits of the 16 bytes: the lanes below zero, as a mask vector, in one integer
         $var: ptr sm <- fl_args(fx, 0, b, i);
         $if (rd(sm, 0) != 1) { fl_unsup(fx, op); $ret 0; }
-        $var: int64 vt8 <- fl_vec(fx, 8, 16);
+        $var: int64 mbytes <- 16 <&s (imm >&s 12);
+        $var: int64 vt8 <- fl_vec(fx, 8, mbytes);
         $var: int64 mv <- fl_e(fx, 0x88, vt8, rd(sm, 8), 0, 15);
         $var: int64 mz <- fl_e(fx, 0xB0, vt8, fl_e(fx, 0x18, 0, 0, 0, 0), 0, 0);
         $var: int64 mm <- fl_e(fx, 0x5E, 0, mv, mz, 0);
-        $var: int64 mb <- fl_e(fx, 0x81, fl_t(fx, T_U16), mm, 0, 0);
+        $var: int64 mty <- T_U16;
+        $if (mbytes == 32) { mty <- T_U32; } $if (mbytes == 64) { mty <- T_U64; }
+        $var: int64 mb <- fl_e(fx, 0x81, fl_t(fx, mty), mm, 0, 0);
         h <- fl_e(fx, 0x79, fl_t(fx, ty), mb, 0, 0);
     }
     $else { fl_unsup(fx, op); $ret 0; }
@@ -2514,6 +2624,17 @@ $fn: fl_tmpl(int64 o) -> ptr {
     $if (o == 0xBD) { $ret "vv"; }
     $if (o == 0xBE) { $ret "vb"; }
     $if (o == 0xB0) { $ret "tv"; }
+    $if (o == 0xB1) { $ret "vu"; }
+    $if (o == 0xB2) { $ret "vvu"; }
+    $if (o == 0xB3) { $ret "vvtU"; }
+    $if (o == 0xB4) { $ret "bv"; }
+    $if (o == 0xB9) { $ret "vvv"; }
+    $if (o == 0xBB) { $ret "vu"; }
+    $if (o == 0xBC) { $ret "vvu"; }
+    $if (o == 0xB5) { $ret "tvvvv"; }
+    $if (o == 0xB6) { $ret "vvvv"; }
+    $if (o == 0xB7) { $ret "tvvvm"; }
+    $if (o == 0xB8) { $ret "vvvm"; }
     $if (o == 0x10) { $ret "ts"; }
     $if (o == 0x13) { $ret "t"; }
     $if (o == 0x14) { $ret "C"; }
@@ -2577,6 +2698,10 @@ $fn: vc_visit(ptr tab, ptr newid, ptr cnt, int64 id) -> void {
     $var: ptr r <- tab + id * VC_REC;
     $var: int64 tag <- rd(r, 0);
     $if (tag == 3 || tag == 6 || tag == 4) { vc_visit(tab, newid, cnt, rd(r, 8)); }
+    $if (tag == 7 || tag == 13) {
+        $var: int64 vk <- 0;
+        $while (vk < rd(r, 24)) { vc_visit(tab, newid, cnt, rd(rd(r, 32) as ptr, vk * 8)); vk <- vk + 1; }
+    }
     $if (tag == 11) {
         $var: int64 k <- 0;
         $while (k < rd(r, 24)) { vc_visit(tab, newid, cnt, rd(rd(r, 32) as ptr, k * 8)); k <- k + 1; }
@@ -2608,6 +2733,23 @@ $fn: bws(ptr b, int64 v) -> void {
     }
 }
 # the body bytes of the function translated into fx, blocks in reverse postorder of the depth first search (docs/platform/vbf/5 Section 7); 0 when it cannot be encoded
+# the edge of the terminator record t (edge number ei in the order of writing) from block `from` to block `to`: the distance word, and the arguments when the target has
+# parameters (the first edge written to a block gives their number)
+$fn: fl_edge_a(ptr fx, ptr b, int64 from, int64 to, ptr lay, int64 t, int64 ei, ptr ids, int64 cur, ptr bdef) -> void {
+    $var: int64 d <- rd(lay, to * 8) - (rd(lay, from * 8) + 1);
+    $var: uint64 z <- (d * 2) as uint64;
+    $if (d < 0) { z <- (0 - d * 2 - 1) as uint64; }
+    $var: int64 npar <- 0;
+    $var: int64 bpt <- rd(fx, 136);
+    $if (bpt != 0) { $var: int64 bl <- rd(bpt as ptr, to * 8); $if (bl != 0) { npar <- rd(bl as ptr, 0); } }
+    $if (npar == 0) { bwu(b, z * 2); $ret; }
+    $var: int64 eat <- rd(rd(fx, 128) as ptr, t * 8);
+    $var: int64 lst <- rd(eat as ptr, (ei + 1) * 8);
+    $if (rd(bdef, to * 8) == 0) { bwu(b, z * 2 + 1); bwu(b, npar as uint64); wr(bdef, to * 8, 1); }
+    $else { bwu(b, z * 2); }
+    $var: int64 k <- 0;
+    $while (k < npar) { bwu(b, fl_dist(fx, ids, cur, rd(lst as ptr, (k + 1) * 8)) as uint64); k <- k + 1; }
+}
 $fn: fl_encode(ptr fx) -> ptr {
     $var: ptr cx <- rd(fx, 80) as ptr;
     $var: int64 nbl <- rd(fx, 32) + 2;
@@ -2616,6 +2758,8 @@ $fn: fl_encode(ptr fx) -> ptr {
     $var: ptr stk <- arena_alloc(cx, nbl * 16 + 16);
     $var: ptr post <- arena_alloc(cx, nbl * 8 + 8);
     $var: ptr lay <- arena_alloc(cx, nbl * 8 + 8);
+    $var: ptr bdef <- arena_alloc(cx, nbl * 8 + 8);
+    mem_zero(bdef, nbl * 8 + 8);
     $var: int64 np <- rd(fx, 56);
     $var: int64 sp <- 0;
     $var: int64 npost <- 0;
@@ -2642,6 +2786,11 @@ $fn: fl_encode(ptr fx) -> ptr {
     $var: int64 li <- npost - 1;
     $while (li >= 0) {
         $var: int64 bk <- rd(post, li * 8);
+        $if (rd(fx, 136) != 0 && rd(rd(fx, 136) as ptr, bk * 8) != 0) {
+            $var: ptr bpl <- rd(rd(fx, 136) as ptr, bk * 8) as ptr;
+            $var: int64 bq <- 0;
+            $while (bq < rd(bpl, 0)) { wr(ids, rd(bpl, (bq + 1) * 8) * 8, cur); cur <- cur + 1; bq <- bq + 1; }
+        }
         $var: int64 h <- rd(bf, bk * 8);
         $while (h < rd(bf, (bk + 1) * 8)) {
             $if (rd(fl_rec(fx, h), 56) == 1) { wr(ids, h * 8, cur); cur <- cur + 1; }
@@ -2659,6 +2808,7 @@ $fn: fl_encode(ptr fx) -> ptr {
     li <- npost - 1;
     $while (li >= 0) {
         $var: int64 bk2 <- rd(post, li * 8);
+        $if (rd(fx, 136) != 0 && rd(rd(fx, 136) as ptr, bk2 * 8) != 0) { cur <- cur + rd(rd(rd(fx, 136) as ptr, bk2 * 8) as ptr, 0); }
         $var: int64 h2 <- rd(bf, bk2 * 8);
         $var: int64 insn <- 0;
         $while (h2 < rd(bf, (bk2 + 1) * 8)) {
@@ -2673,20 +2823,20 @@ $fn: fl_encode(ptr fx) -> ptr {
             }
             $if (o != 0xFFFE) { bb_u8(out, o as uint64); }
             $if (o == 0xFFFE) { }
-            $else $if (o == 0x01) { fl_edge(out, bk2, rd(r, 72), lay); }
+            $else $if (o == 0x01) { fl_edge_a(fx, out, bk2, rd(r, 72), lay, h2, 0, ids, cur, bdef); }
             $else $if (o == 0x02 || (o >= 0xE8 && o <= 0xFB)) {
                 bwu(out, fl_dist(fx, ids, cur, rd(r, 16)) as uint64);
                 $if (o >= 0xE8 && o <= 0xF1) { bwu(out, fl_dist(fx, ids, cur, rd(r, 24)) as uint64); }
                 $if (o >= 0xF2) { bws(out, rd(r, 40)); }
-                fl_edge(out, bk2, rd(r, 72), lay); fl_edge(out, bk2, rd(r, 80), lay);
+                fl_edge_a(fx, out, bk2, rd(r, 72), lay, h2, 0, ids, cur, bdef); fl_edge_a(fx, out, bk2, rd(r, 80), lay, h2, 1, ids, cur, bdef);
             }
             $else $if (o == 0x03) {
                 bwu(out, fl_dist(fx, ids, cur, rd(r, 16)) as uint64);
-                fl_edge(out, bk2, rd(r, 72), lay);
+                fl_edge_a(fx, out, bk2, rd(r, 72), lay, h2, 0, ids, cur, bdef);
                 $var: ptr sw <- rd(r, 48) as ptr;
                 bwu(out, rd(sw, 0) as uint64);
                 $var: int64 swk <- 0;
-                $while (swk < rd(sw, 0)) { bws(out, rd(sw, 8 + swk * 16)); fl_edge(out, bk2, rd(sw, 16 + swk * 16), lay); swk <- swk + 1; }
+                $while (swk < rd(sw, 0)) { bws(out, rd(sw, 8 + swk * 16)); fl_edge_a(fx, out, bk2, rd(sw, 16 + swk * 16), lay, h2, swk + 1, ids, cur, bdef); swk <- swk + 1; }
             }
             $else $if (o == 0x12) {
                 $var: int64 fw <- 8;
@@ -2705,13 +2855,19 @@ $fn: fl_encode(ptr fx) -> ptr {
                     $if (lt == 118) {
                         $var: int64 oh <- rd(r, 16 + oi * 8);
                         oi <- oi + 1;
-                        $if ((o == 0x8D || o == 0x8F) && oi == 3) { oh <- rd(r, 32); }
+                        $if ((o == 0x8D || o == 0x8F || o == 0xB9) && oi == 3) { oh <- rd(r, 32); }
                         bwu(out, fl_dist(fx, ids, cur, oh) as uint64);
                     }
                     $else $if (lt == 116) { bwu(out, fl_mt(fx, rd(r, 8)) as uint64); }
                     $else $if (lt == 67) { bwu(out, fl_mc(fx, rd(r, 40)) as uint64); }
                     $else $if (lt == 115) { bws(out, rd(r, 40)); }
                     $else $if (lt == 117 || lt == 88) { bwu(out, rd(r, 40) as uint64); }
+                    $else $if (lt == 85) {
+                        $var: ptr ul <- rd(r, 48) as ptr;
+                        bwu(out, rd(ul, 0) as uint64);
+                        $var: int64 uk <- 0;
+                        $while (uk < rd(ul, 0)) { bwu(out, rd(ul, 8 + uk * 8) as uint64); uk <- uk + 1; }
+                    }
                     $else $if (lt == 98 || lt == 102 || lt == 109 || lt == 111) { bb_u8(out, rd(r, 40) as uint64); }
                     $else $if (lt == 76) {
                         $var: ptr lst <- rd(r, 48) as ptr;
@@ -2738,7 +2894,7 @@ $fn: fl_isconst(ptr r) -> bool { $var: int64 o <- rd(r, 0); $ret o == 0x10 || (o
 $fn: fl_pure(int64 o) -> bool {
     $ret o == 0x10 || o == 0x12 || o == 0x13 || o == 0x14 || o == 0x15 || o == 0x16 || (o >= 0x18 && o <= 0x1C) || o == 0x20 || o == 0x25 || o == 0x2A || o == 0x2F || (o >= 0x40 && o <= 0x46)
         || o == 0x4A || o == 0x4B || (o >= 0x58 && o <= 0x62) || (o >= 0x68 && o <= 0x6F) || o == 0x70 || o == 0x71 || (o >= 0x78 && o <= 0x7A) || o == 0x7F || o == 0x80 || o == 0x81
-        || o == 0x82 || o == 0x83 || o == 0x8C || o == 0x90 || o == 0xBF || o == 0xB0 || (o >= 0xC3 && o <= 0xCB);
+        || o == 0x82 || o == 0x83 || o == 0x8C || o == 0x90 || o == 0xBF || o == 0xB0 || (o >= 0xB1 && o <= 0xB4) || o == 0xB9 || (o >= 0xC3 && o <= 0xCB);
 }
 # operand fields of a record: the values it reads
 $fn: fl_nv(int64 o) -> int64 {
@@ -2769,6 +2925,22 @@ $fn: fl_touch(ptr fx, ptr uc, int64 h, int64 delta) -> void {
                 $while (q < rd(lst, 0)) { $var: int64 y <- rd(lst, (q + 1) * 8); $if (y >= 0) { wr(uc, y * 8, rd(uc, y * 8) + delta); } q <- q + 1; }
             }
             i <- i + 1;
+        }
+    }
+    # the arguments of the edges of a terminator are reads too
+    $var: int64 eaa <- rd(fx, 128);
+    $if (eaa != 0) {
+        $var: int64 eat <- rd(eaa as ptr, h * 8);
+        $if (eat != 0) {
+            $var: int64 ex <- 0;
+            $while (ex < rd(eat as ptr, 0)) {
+                $var: int64 el <- rd(eat as ptr, (ex + 1) * 8);
+                $if (el != 0) {
+                    $var: int64 eq <- 0;
+                    $while (eq < rd(el as ptr, 0)) { $var: int64 ea1 <- rd(el as ptr, (eq + 1) * 8); $if (ea1 >= 0) { wr(uc, ea1 * 8, rd(uc, ea1 * 8) + delta); } eq <- eq + 1; }
+                }
+                ex <- ex + 1;
+            }
         }
     }
 }
@@ -2992,6 +3164,525 @@ $fn: fl_mchain(ptr cx, ptr fz, ptr swt, ptr lref, int64 g1, int64 n) -> int64 {
     $ret 1;
 }
 
+# ---- block parameters from the frame slots (--ssa): a slot that is only read and written directly (never has its address taken) becomes values; the join blocks get block
+# parameters (docs/platform/vbf/5), the edges to them carry the arguments. The slot of the language is an alloca with a ptrcast; each load is replaced by the value that
+# reaches it, each store, the ptrcast and the alloca disappear; a slot that is read before it is written starts as zero (the alloca record becomes a `zero`).
+# fx 128: per terminator record the edge argument lists (edge count, then a pointer to [count, handles...] or 0 for each edge, in encoding order); fx 136: per block
+# [count, parameter handles...] or 0; fx 144: the capacity of the record array
+$fn: fl_edge_to(ptr fx, int64 t, int64 i) -> int64 {
+    $var: ptr r <- fl_rec(fx, t);
+    $var: int64 o <- rd(r, 0);
+    $if (o == 0x01) { $if (i == 0) { $ret rd(r, 72); } $ret 0 - 1; }
+    $if (o == 0x02 || (o >= 0xE8 && o <= 0xFB)) { $if (i == 0) { $ret rd(r, 72); } $if (i == 1) { $ret rd(r, 80); } $ret 0 - 1; }
+    $if (o == 0x03) {
+        $var: ptr sw <- rd(r, 48) as ptr;
+        $if (i == 0) { $ret rd(r, 72); }
+        $if (i <= rd(sw, 0)) { $ret rd(sw, 16 + (i - 1) * 16); }
+        $ret 0 - 1;
+    }
+    $ret 0 - 1;
+}
+$fn: fl_zeros(ptr cx, int64 n) -> ptr {
+    $var: ptr p <- arena_alloc(cx, n * 8 + 8);
+    mem_zero(p, n * 8 + 8);
+    $ret p;
+}
+$fn: fl_ssa_resolve(ptr repl, int64 x) -> int64 {
+    $var: int64 v <- x;
+    $while (v >= 0 && rd(repl, v * 8) >= 0) { v <- rd(repl, v * 8); }
+    $ret v;
+}
+# the nearest common dominator of two blocks (post-order numbers po, immediate dominators idom)
+$fn: fl_ssa_meet(ptr po, ptr idom, int64 a0, int64 b0) -> int64 {
+    $var: int64 a <- a0;
+    $var: int64 b <- b0;
+    $while (a != b) {
+        $while (rd(po, a * 8) < rd(po, b * 8)) { a <- rd(idom, a * 8); }
+        $while (rd(po, b * 8) < rd(po, a * 8)) { b <- rd(idom, b * 8); }
+    }
+    $ret a;
+}
+$fn: fl_ssa(ptr fx) -> void {
+    $var: ptr cx <- rd(fx, 80) as ptr;
+    $var: int64 n0 <- rd(fx, 8);
+    $var: int64 np <- rd(fx, 56);
+    $var: int64 lastb <- rd(fx, 32);
+    $var: int64 nbl <- lastb + 1;
+    $var: ptr bf <- rd(fx, 24) as ptr;
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    # reachability and the post-order
+    $var: ptr color <- fl_zeros(cx, nbl);
+    $var: ptr stk <- fl_zeros(cx, nbl * 2 + 2);
+    $var: ptr po <- fl_zeros(cx, nbl);
+    $var: ptr post <- fl_zeros(cx, nbl);
+    $var: int64 npost <- 0;
+    $var: int64 sp <- 1;
+    wr(color, 0, 1);
+    $while (sp > 0) {
+        $var: int64 blk <- rd(stk, (sp - 1) * 16);
+        $var: int64 ek <- rd(stk, (sp - 1) * 16 + 8);
+        wr(stk, (sp - 1) * 16 + 8, ek + 1);
+        $var: int64 sc <- fl_edge_to(fx, rd(bf, (blk + 1) * 8) - 1, ek);
+        $if (sc < 0) { wr(po, blk * 8, npost); wr(post, npost * 8, blk); npost <- npost + 1; sp <- sp - 1; }
+        $else $if (sc <= lastb && rd(color, sc * 8) == 0) { wr(color, sc * 8, 1); wr(stk, sp * 16, sc); wr(stk, sp * 16 + 8, 0); sp <- sp + 1; }
+    }
+    # the predecessors
+    $var: ptr pcnt <- fl_zeros(cx, nbl);
+    $var: int64 ne <- 0;
+    $var: int64 b <- 0;
+    $while (b <= lastb) {
+        $if (rd(color, b * 8) != 0) {
+            $var: int64 t0 <- rd(bf, (b + 1) * 8) - 1;
+            $var: int64 e0 <- 0;
+            $loop { $var: int64 s0 <- fl_edge_to(fx, t0, e0); $if (s0 < 0) { $break; } wr(pcnt, s0 * 8, rd(pcnt, s0 * 8) + 1); ne <- ne + 1; e0 <- e0 + 1; }
+        }
+        b <- b + 1;
+    }
+    $var: ptr pst <- fl_zeros(cx, nbl + 1);
+    b <- 0;
+    $while (b <= lastb) { wr(pst, (b + 1) * 8, rd(pst, b * 8) + rd(pcnt, b * 8)); b <- b + 1; }
+    $var: ptr plist <- fl_zeros(cx, ne);
+    $var: ptr pfill <- fl_zeros(cx, nbl);
+    b <- 0;
+    $while (b <= lastb) {
+        $if (rd(color, b * 8) != 0) {
+            $var: int64 t1 <- rd(bf, (b + 1) * 8) - 1;
+            $var: int64 e1 <- 0;
+            $loop { $var: int64 s1 <- fl_edge_to(fx, t1, e1); $if (s1 < 0) { $break; } wr(plist, (rd(pst, s1 * 8) + rd(pfill, s1 * 8)) * 8, b); wr(pfill, s1 * 8, rd(pfill, s1 * 8) + 1); e1 <- e1 + 1; }
+        }
+        b <- b + 1;
+    }
+    # the immediate dominators
+    $var: ptr idom <- fl_zeros(cx, nbl);
+    b <- 0;
+    $while (b <= lastb) { wr(idom, b * 8, 0 - 1); b <- b + 1; }
+    wr(idom, 0, 0);
+    $var: int64 changed <- 1;
+    $while (changed == 1) {
+        changed <- 0;
+        $var: int64 ri <- npost - 1;
+        $while (ri >= 0) {
+            $var: int64 bb <- rd(post, ri * 8);
+            $if (bb != 0) {
+                $var: int64 nw <- 0 - 1;
+                $var: int64 q <- 0;
+                $while (q < rd(pcnt, bb * 8)) {
+                    $var: int64 pr <- rd(plist, (rd(pst, bb * 8) + q) * 8);
+                    $if (rd(idom, pr * 8) >= 0) { $if (nw < 0) { nw <- pr; } $else { nw <- fl_ssa_meet(po, idom, pr, nw); } }
+                    q <- q + 1;
+                }
+                $if (nw >= 0 && rd(idom, bb * 8) != nw) { wr(idom, bb * 8, nw); changed <- 1; }
+            }
+            ri <- ri - 1;
+        }
+    }
+    # the dominance frontiers
+    $var: int64 dcap <- ne + nbl + 16;
+    $var: ptr dfv <- fl_zeros(cx, dcap);
+    $var: ptr dfn <- fl_zeros(cx, dcap);
+    $var: ptr dfh <- fl_zeros(cx, nbl);
+    $var: ptr dfl <- fl_zeros(cx, nbl);
+    b <- 0;
+    $while (b <= lastb) { wr(dfh, b * 8, 0 - 1); wr(dfl, b * 8, 0 - 1); b <- b + 1; }
+    $var: int64 ndf <- 0;
+    b <- 0;
+    $while (b <= lastb) {
+        $if (rd(color, b * 8) != 0 && rd(pcnt, b * 8) >= 2) {
+            $var: int64 q2 <- 0;
+            $while (q2 < rd(pcnt, b * 8)) {
+                $var: int64 runner <- rd(plist, (rd(pst, b * 8) + q2) * 8);
+                $while (runner != rd(idom, b * 8) && runner >= 0) {
+                    $if (rd(dfl, runner * 8) != b) {
+                        $if (ndf >= dcap) { $ret; }
+                        wr(dfv, ndf * 8, b); wr(dfn, ndf * 8, rd(dfh, runner * 8)); wr(dfh, runner * 8, ndf); wr(dfl, runner * 8, b);
+                        ndf <- ndf + 1;
+                    }
+                    runner <- rd(idom, runner * 8);
+                }
+                q2 <- q2 + 1;
+            }
+        }
+        b <- b + 1;
+    }
+    # the slots that can become values
+    $var: ptr cand <- fl_zeros(cx, ns);
+    $var: ptr pk <- fl_zeros(cx, ns);
+    $var: ptr hslot <- fl_zeros(cx, n0);
+    $var: ptr aslot <- fl_zeros(cx, n0);
+    $var: ptr stype <- fl_zeros(cx, ns);
+    $var: int64 ncand <- 0;
+    $var: int64 k <- 0;
+    $while (k < ns) {
+        $var: int64 ph0 <- rd(rd(fx, 96) as ptr, k * 8);
+        $if (rd(rd(fx, 104) as ptr, k * 8) < 0 && ph0 >= np && ph0 < n0 && rd(fl_rec(fx, ph0), 0) == 0xBF) {
+            $var: int64 al0 <- rd(fl_rec(fx, ph0), 16);
+            $if (al0 >= np && al0 < n0 && rd(fl_rec(fx, al0), 0) == 0x90) {
+                wr(cand, k * 8, 1); wr(pk, k * 8, ph0); wr(hslot, ph0 * 8, k + 1); wr(aslot, al0 * 8, k + 1);
+                wr(stype, k * 8, vir_slot_type(cx, k)); ncand <- ncand + 1;
+            }
+        }
+        k <- k + 1;
+    }
+    $if (ncand == 0) { $ret; }
+    $var: int64 h <- np;
+    $while (h < n0) {
+        $var: ptr r <- fl_rec(fx, h);
+        $var: int64 o <- rd(r, 0);
+        $if (o != 0xFFFE) {
+            $var: int64 nv <- fl_nv(o);
+            $var: int64 j <- 0;
+            $while (j < nv) {
+                $var: int64 x <- rd(r, 16 + j * 8);
+                $if (x >= 0 && x < n0) {
+                    $if (rd(aslot, x * 8) != 0 && h != rd(pk, (rd(aslot, x * 8) - 1) * 8)) { wr(cand, (rd(aslot, x * 8) - 1) * 8, 0); }
+                    $if (rd(hslot, x * 8) != 0) {
+                        $var: int64 sk <- rd(hslot, x * 8) - 1;
+                        $var: int64 legal <- 0;
+                        $if (o == 0x88 && j == 0 && rd(r, 40) == 15 && rd(r, 64) == rd(stype, sk * 8)) { legal <- 1; }
+                        $if (o == 0x89 && j == 1 && rd(r, 40) == 15 && rd(r, 16) != x && rd(r, 16) >= 0 && rd(fl_rec(fx, rd(r, 16)), 64) == rd(stype, sk * 8)) { legal <- 1; }
+                        $if (legal == 0) { wr(cand, sk * 8, 0); }
+                    }
+                }
+                j <- j + 1;
+            }
+            $var: ptr tp <- fl_tmpl(o);
+            $if (tp as int64 != 0) {
+                $var: int64 ti <- 0;
+                $while (load_u8(tp + ti) != 0) {
+                    $if (load_u8(tp + ti) == 76) {
+                        $var: ptr lst <- rd(r, 48) as ptr;
+                        $var: int64 qq <- 0;
+                        $while (qq < rd(lst, 0)) {
+                            $var: int64 y <- rd(lst, (qq + 1) * 8);
+                            $if (y >= 0 && y < n0) {
+                                $if (rd(aslot, y * 8) != 0) { wr(cand, (rd(aslot, y * 8) - 1) * 8, 0); }
+                                $if (rd(hslot, y * 8) != 0) { wr(cand, (rd(hslot, y * 8) - 1) * 8, 0); }
+                            }
+                            qq <- qq + 1;
+                        }
+                    }
+                    ti <- ti + 1;
+                }
+            }
+        }
+        h <- h + 1;
+    }
+    ncand <- 0;
+    k <- 0;
+    $while (k < ns) { $if (rd(cand, k * 8) == 1) { ncand <- ncand + 1; } k <- k + 1; }
+    $if (ncand == 0) { $ret; }
+    # the blocks that store to each slot, then the blocks that need a parameter for it (the iterated dominance frontier)
+    $var: ptr dhead <- fl_zeros(cx, ns);
+    $var: ptr dnext <- fl_zeros(cx, n0);
+    $var: ptr dblk <- fl_zeros(cx, n0);
+    $var: int64 nd <- 0;
+    k <- 0;
+    $while (k < ns) { wr(dhead, k * 8, 0 - 1); k <- k + 1; }
+    $var: ptr lastdef <- fl_zeros(cx, ns);
+    k <- 0;
+    $while (k < ns) { wr(lastdef, k * 8, 0 - 1); k <- k + 1; }
+    b <- 0;
+    $while (b <= lastb) {
+        $if (rd(color, b * 8) != 0) {
+            $var: int64 hh <- rd(bf, b * 8);
+            $while (hh < rd(bf, (b + 1) * 8)) {
+                $var: ptr rr <- fl_rec(fx, hh);
+                $if (rd(rr, 0) == 0x89 && rd(rr, 24) >= 0 && rd(hslot, rd(rr, 24) * 8) != 0) {
+                    $var: int64 sk2 <- rd(hslot, rd(rr, 24) * 8) - 1;
+                    $if (rd(cand, sk2 * 8) == 1 && rd(lastdef, sk2 * 8) != b) {
+                        wr(lastdef, sk2 * 8, b); wr(dblk, nd * 8, b); wr(dnext, nd * 8, rd(dhead, sk2 * 8)); wr(dhead, sk2 * 8, nd); nd <- nd + 1;
+                    }
+                }
+                hh <- hh + 1;
+            }
+        }
+        b <- b + 1;
+    }
+    # the parameters: per block a list of (slot, handle)
+    $var: int64 pcap <- rd(fx, 144) - n0 - 8;
+    $var: ptr phs <- fl_zeros(cx, pcap + 1);
+    $var: ptr phk <- fl_zeros(cx, pcap + 1);
+    $var: ptr phb <- fl_zeros(cx, pcap + 1);
+    $var: ptr phn <- fl_zeros(cx, pcap + 1);
+    $var: ptr phhead <- fl_zeros(cx, nbl);
+    $var: ptr phtail <- fl_zeros(cx, nbl);
+    $var: ptr hasphi <- fl_zeros(cx, nbl);
+    $var: ptr inwork <- fl_zeros(cx, nbl);
+    $var: ptr wl <- fl_zeros(cx, nbl * 2 + 2);
+    b <- 0;
+    $while (b <= lastb) { wr(phhead, b * 8, 0 - 1); wr(phtail, b * 8, 0 - 1); b <- b + 1; }
+    $var: int64 nph <- 0;
+    k <- 0;
+    $while (k < ns) {
+        $if (rd(cand, k * 8) == 1) {
+            $var: int64 wn <- 0;
+            $var: int64 dq <- rd(dhead, k * 8);
+            $while (dq >= 0) { wr(wl, wn * 8, rd(dblk, dq * 8)); wn <- wn + 1; wr(inwork, rd(dblk, dq * 8) * 8, k + 1); dq <- rd(dnext, dq * 8); }
+            $while (wn > 0) {
+                wn <- wn - 1;
+                $var: int64 wb <- rd(wl, wn * 8);
+                $var: int64 df <- rd(dfh, wb * 8);
+                $while (df >= 0) {
+                    $var: int64 d <- rd(dfv, df * 8);
+                    $if (rd(hasphi, d * 8) != k + 1) {
+                        wr(hasphi, d * 8, k + 1);
+                        $if (nph >= pcap) { $ret; }
+                        wr(phk, nph * 8, k); wr(phb, nph * 8, d); wr(phn, nph * 8, 0 - 1);
+                        $if (rd(phtail, d * 8) < 0) { wr(phhead, d * 8, nph); } $else { wr(phn, rd(phtail, d * 8) * 8, nph); }
+                        wr(phtail, d * 8, nph);
+                        nph <- nph + 1;
+                        $if (rd(inwork, d * 8) != k + 1) { wr(inwork, d * 8, k + 1); wr(wl, wn * 8, d); wn <- wn + 1; }
+                    }
+                    df <- rd(dfn, df * 8);
+                }
+            }
+        }
+        k <- k + 1;
+    }
+    # nothing is changed before this point; the handles of the parameters are records after the blocks
+    $var: int64 pi <- 0;
+    $while (pi < nph) {
+        $var: int64 ph <- fl_e(fx, 0xFFFD, 0, 0, 0, 0);
+        wr(fl_rec(fx, ph), 56, 0);
+        wr(fl_rec(fx, ph), 64, rd(stype, rd(phk, pi * 8) * 8));
+        wr(phs, pi * 8, ph);
+        pi <- pi + 1;
+    }
+    # the tree of the dominators
+    $var: ptr chead <- fl_zeros(cx, nbl);
+    $var: ptr cnext <- fl_zeros(cx, nbl);
+    b <- 0;
+    $while (b <= lastb) { wr(chead, b * 8, 0 - 1); b <- b + 1; }
+    b <- lastb;
+    $while (b >= 1) {
+        $if (rd(color, b * 8) != 0 && rd(idom, b * 8) >= 0) { wr(cnext, b * 8, rd(chead, rd(idom, b * 8) * 8)); wr(chead, rd(idom, b * 8) * 8, b); }
+        b <- b - 1;
+    }
+    # renaming: the current value of each slot down the tree; a value saved on entering a block is restored on leaving it
+    $var: ptr curv <- fl_zeros(cx, ns);
+    k <- 0;
+    $while (k < ns) { wr(curv, k * 8, 0 - 1); k <- k + 1; }
+    $var: ptr repl <- fl_zeros(cx, n0 + nph + 1);
+    h <- 0;
+    $while (h < n0 + nph + 1) { wr(repl, h * 8, 0 - 1); h <- h + 1; }
+    $var: ptr kill <- fl_zeros(cx, n0);
+    $var: ptr needz <- fl_zeros(cx, ns);
+    $var: ptr ea <- fl_zeros(cx, n0 + nph + 1);
+    $var: ptr svk <- fl_zeros(cx, n0 + nph + nbl + 16);
+    $var: ptr svo <- fl_zeros(cx, n0 + nph + nbl + 16);
+    $var: int64 nsv <- 0;
+    $var: ptr tb <- fl_zeros(cx, nbl * 3 + 3);
+    sp <- 1;
+    wr(tb, 0, 0); wr(tb, 8, 0); wr(tb, 16, 0);
+    $while (sp > 0) {
+        $var: int64 tbk <- rd(tb, (sp - 1) * 24);
+        $var: int64 tst <- rd(tb, (sp - 1) * 24 + 8);
+        $if (tst == 1) {
+            $var: int64 mark <- rd(tb, (sp - 1) * 24 + 16);
+            $while (nsv > mark) { nsv <- nsv - 1; wr(curv, rd(svk, nsv * 8) * 8, rd(svo, nsv * 8)); }
+            sp <- sp - 1;
+        } $else {
+            wr(tb, (sp - 1) * 24 + 8, 1);
+            wr(tb, (sp - 1) * 24 + 16, nsv);
+            $var: int64 pq <- rd(phhead, tbk * 8);
+            $while (pq >= 0) { wr(svk, nsv * 8, rd(phk, pq * 8)); wr(svo, nsv * 8, rd(curv, rd(phk, pq * 8) * 8)); nsv <- nsv + 1; wr(curv, rd(phk, pq * 8) * 8, rd(phs, pq * 8)); pq <- rd(phn, pq * 8); }
+            $var: int64 rh <- rd(bf, tbk * 8);
+            $while (rh < rd(bf, (tbk + 1) * 8)) {
+                $var: ptr rrec <- fl_rec(fx, rh);
+                $var: int64 ro <- rd(rrec, 0);
+                $if (ro == 0x88 && rd(rrec, 16) >= 0 && rd(hslot, rd(rrec, 16) * 8) != 0 && rd(cand, (rd(hslot, rd(rrec, 16) * 8) - 1) * 8) == 1) {
+                    $var: int64 lk <- rd(hslot, rd(rrec, 16) * 8) - 1;
+                    $var: int64 lv <- rd(curv, lk * 8);
+                    $if (lv < 0) { lv <- rd(aslot_h(fx, pk, lk), 0); wr(needz, lk * 8, 1); }
+                    wr(repl, rh * 8, lv); wr(kill, rh * 8, 1);
+                }
+                $else $if (ro == 0x89 && rd(rrec, 24) >= 0 && rd(hslot, rd(rrec, 24) * 8) != 0 && rd(cand, (rd(hslot, rd(rrec, 24) * 8) - 1) * 8) == 1) {
+                    $var: int64 sk3 <- rd(hslot, rd(rrec, 24) * 8) - 1;
+                    wr(svk, nsv * 8, sk3); wr(svo, nsv * 8, rd(curv, sk3 * 8)); nsv <- nsv + 1;
+                    wr(curv, sk3 * 8, fl_ssa_resolve(repl, rd(rrec, 16)));
+                    wr(kill, rh * 8, 1);
+                }
+                rh <- rh + 1;
+            }
+            # the arguments of the edges that leave the block
+            $var: int64 tt <- rd(bf, (tbk + 1) * 8) - 1;
+            $var: int64 nedge <- 0;
+            $loop { $if (fl_edge_to(fx, tt, nedge) < 0) { $break; } nedge <- nedge + 1; }
+            $var: ptr etab <- fl_zeros(cx, nedge + 1);
+            wr(etab, 0, nedge);
+            $var: int64 any <- 0;
+            $var: int64 ei <- 0;
+            $while (ei < nedge) {
+                $var: int64 tgt <- fl_edge_to(fx, tt, ei);
+                $var: int64 cnt <- 0;
+                $var: int64 pp <- rd(phhead, tgt * 8);
+                $while (pp >= 0) { cnt <- cnt + 1; pp <- rd(phn, pp * 8); }
+                $if (cnt > 0) {
+                    $var: ptr al <- fl_zeros(cx, cnt + 1);
+                    wr(al, 0, cnt);
+                    $var: int64 ai <- 0;
+                    pp <- rd(phhead, tgt * 8);
+                    $while (pp >= 0) {
+                        $var: int64 pslot <- rd(phk, pp * 8);
+                        $var: int64 av <- rd(curv, pslot * 8);
+                        $if (av < 0) { av <- rd(aslot_h(fx, pk, pslot), 0); wr(needz, pslot * 8, 1); }
+                        wr(al, (ai + 1) * 8, av); ai <- ai + 1;
+                        pp <- rd(phn, pp * 8);
+                    }
+                    wr(etab, (ei + 1) * 8, al as int64);
+                    any <- 1;
+                }
+                ei <- ei + 1;
+            }
+            $if (any == 1) { wr(ea, tt * 8, etab as int64); }
+            $var: int64 ch <- rd(chead, tbk * 8);
+            $while (ch >= 0) { wr(tb, sp * 24, ch); wr(tb, sp * 24 + 8, 0); sp <- sp + 1; ch <- rd(cnext, ch * 8); }
+        }
+    }
+    # the commit: operands follow the replacements, the records of the promoted slots go
+    h <- np;
+    $while (h < n0) {
+        $var: ptr rc <- fl_rec(fx, h);
+        $var: int64 co <- rd(rc, 0);
+        $if (co != 0xFFFE && rd(kill, h * 8) == 0) {
+            $var: int64 cnv <- fl_nv(co);
+            $var: int64 cj <- 0;
+            $while (cj < cnv) { $var: int64 cx0 <- rd(rc, 16 + cj * 8); $if (cx0 >= 0) { wr(rc, 16 + cj * 8, fl_ssa_resolve(repl, cx0)); } cj <- cj + 1; }
+            $var: ptr ctp <- fl_tmpl(co);
+            $if (ctp as int64 != 0) {
+                $var: int64 cti <- 0;
+                $while (load_u8(ctp + cti) != 0) {
+                    $if (load_u8(ctp + cti) == 76) {
+                        $var: ptr cl <- rd(rc, 48) as ptr;
+                        $var: int64 cq <- 0;
+                        $while (cq < rd(cl, 0)) { $var: int64 cy <- rd(cl, (cq + 1) * 8); $if (cy >= 0) { wr(cl, (cq + 1) * 8, fl_ssa_resolve(repl, cy)); } cq <- cq + 1; }
+                    }
+                    cti <- cti + 1;
+                }
+            }
+        }
+        h <- h + 1;
+    }
+    h <- np;
+    $while (h < n0) { $if (rd(kill, h * 8) == 1) { wr(fl_rec(fx, h), 0, 0xFFFE); wr(fl_rec(fx, h), 56, 0); } h <- h + 1; }
+    k <- 0;
+    $while (k < ns) {
+        $if (rd(cand, k * 8) == 1) {
+            $var: int64 kp <- rd(pk, k * 8);
+            $var: int64 ka <- rd(fl_rec(fx, kp), 16);
+            wr(fl_rec(fx, kp), 0, 0xFFFE); wr(fl_rec(fx, kp), 56, 0);
+            $if (rd(needz, k * 8) == 1) { wr(fl_rec(fx, ka), 0, 0x13); wr(fl_rec(fx, ka), 64, rd(stype, k * 8)); }
+            $else { wr(fl_rec(fx, ka), 0, 0xFFFE); wr(fl_rec(fx, ka), 56, 0); }
+        }
+        k <- k + 1;
+    }
+    # the parameters that no instruction reads (directly or through the parameter of another block) are dropped
+    $var: ptr live <- fl_zeros(cx, n0 + nph + 1);
+    h <- np;
+    $while (h < n0) {
+        $var: ptr lr <- fl_rec(fx, h);
+        $var: int64 lo <- rd(lr, 0);
+        $if (lo != 0xFFFE) {
+            $var: int64 lnv <- fl_nv(lo);
+            $var: int64 lj <- 0;
+            $while (lj < lnv) { $var: int64 lx <- rd(lr, 16 + lj * 8); $if (lx >= n0) { wr(live, lx * 8, 1); } lj <- lj + 1; }
+            $var: ptr ltp <- fl_tmpl(lo);
+            $if (ltp as int64 != 0) {
+                $var: int64 lti <- 0;
+                $while (load_u8(ltp + lti) != 0) {
+                    $if (load_u8(ltp + lti) == 76) {
+                        $var: ptr ll <- rd(lr, 48) as ptr;
+                        $var: int64 lq <- 0;
+                        $while (lq < rd(ll, 0)) { $var: int64 ly <- rd(ll, (lq + 1) * 8); $if (ly >= n0) { wr(live, ly * 8, 1); } lq <- lq + 1; }
+                    }
+                    lti <- lti + 1;
+                }
+            }
+        }
+        h <- h + 1;
+    }
+    changed <- 1;
+    $while (changed == 1) {
+        changed <- 0;
+        h <- np;
+        $while (h < n0) {
+            $var: int64 eat0 <- rd(ea, h * 8);
+            $if (eat0 != 0) {
+                $var: ptr et0 <- eat0 as ptr;
+                $var: int64 ex <- 0;
+                $while (ex < rd(et0, 0)) {
+                    $var: ptr el0 <- rd(et0, (ex + 1) * 8) as ptr;
+                    $if (el0 as int64 != 0) {
+                        $var: int64 etg <- fl_edge_to(fx, h, ex);
+                        $var: int64 ep <- rd(phhead, etg * 8);
+                        $var: int64 eq <- 0;
+                        $while (ep >= 0) {
+                            $var: int64 ear <- rd(el0, (eq + 1) * 8);
+                            $if (rd(live, rd(phs, ep * 8) * 8) == 1 && ear >= n0 && rd(live, ear * 8) == 0) { wr(live, ear * 8, 1); changed <- 1; }
+                            eq <- eq + 1; ep <- rd(phn, ep * 8);
+                        }
+                    }
+                    ex <- ex + 1;
+                }
+            }
+            h <- h + 1;
+        }
+    }
+    # the parameter lists of the blocks and the argument lists of the edges, with the live parameters only
+    $var: ptr bpar <- fl_zeros(cx, nbl);
+    b <- 0;
+    $while (b <= lastb) {
+        $var: int64 lc <- 0;
+        $var: int64 lp <- rd(phhead, b * 8);
+        $while (lp >= 0) { $if (rd(live, rd(phs, lp * 8) * 8) == 1) { lc <- lc + 1; } lp <- rd(phn, lp * 8); }
+        $if (lc > 0) {
+            $var: ptr bl <- fl_zeros(cx, lc + 1);
+            wr(bl, 0, lc);
+            $var: int64 li <- 0;
+            lp <- rd(phhead, b * 8);
+            $while (lp >= 0) { $if (rd(live, rd(phs, lp * 8) * 8) == 1) { wr(bl, (li + 1) * 8, rd(phs, lp * 8)); li <- li + 1; } lp <- rd(phn, lp * 8); }
+            wr(bpar, b * 8, bl as int64);
+        }
+        b <- b + 1;
+    }
+    h <- np;
+    $while (h < n0) {
+        $var: int64 eat1 <- rd(ea, h * 8);
+        $if (eat1 != 0) {
+            $var: ptr et1 <- eat1 as ptr;
+            $var: int64 ex1 <- 0;
+            $while (ex1 < rd(et1, 0)) {
+                $var: ptr el1 <- rd(et1, (ex1 + 1) * 8) as ptr;
+                $if (el1 as int64 != 0) {
+                    $var: int64 tg1 <- fl_edge_to(fx, h, ex1);
+                    $var: int64 lc1 <- 0;
+                    $var: int64 lp1 <- rd(phhead, tg1 * 8);
+                    $while (lp1 >= 0) { $if (rd(live, rd(phs, lp1 * 8) * 8) == 1) { lc1 <- lc1 + 1; } lp1 <- rd(phn, lp1 * 8); }
+                    $if (lc1 == 0) { wr(et1, (ex1 + 1) * 8, 0); }
+                    $else {
+                        $var: ptr nl <- fl_zeros(cx, lc1 + 1);
+                        wr(nl, 0, lc1);
+                        $var: int64 q1 <- 0;
+                        $var: int64 w1 <- 0;
+                        lp1 <- rd(phhead, tg1 * 8);
+                        $while (lp1 >= 0) {
+                            $if (rd(live, rd(phs, lp1 * 8) * 8) == 1) { wr(nl, (w1 + 1) * 8, rd(el1, (q1 + 1) * 8)); w1 <- w1 + 1; }
+                            q1 <- q1 + 1; lp1 <- rd(phn, lp1 * 8);
+                        }
+                        wr(et1, (ex1 + 1) * 8, nl as int64);
+                    }
+                }
+                ex1 <- ex1 + 1;
+            }
+        }
+        h <- h + 1;
+    }
+    wr(fx, 128, ea as int64); wr(fx, 136, bpar as int64);
+}
+$fn: aslot_h(ptr fx, ptr pk, int64 k) -> ptr {
+    # the address of the cell that holds the alloca handle of slot k (the operand of its ptrcast)
+    $ret (fl_rec(fx, rd(pk, k * 8)) + 16) as ptr;
+}
 # the IR of the function in the VIR state; returns the encoded body (0 when an operation has no translation yet)
 $fn: fl_function(ptr cx, ptr mx, ptr tab, int64 fi, ptr fi2uid) -> ptr {
     $var: int64 n <- rd(cx, V_COUNT);
@@ -3000,6 +3691,7 @@ $fn: fl_function(ptr cx, ptr mx, ptr tab, int64 fi, ptr fi2uid) -> ptr {
     wr(fx, 120, fi);
     $var: int64 cap <- n * 4 + 256;
     wr(fx, 0, arena_alloc(cx, cap * IR_REC) as int64);
+    wr(fx, 144, cap);
     wr(fx, 16, arena_alloc(cx, rd(cx, V_NTEMP) * 8 + 8) as int64);
     wr(fx, 40, tab as int64); wr(fx, 48, fi2uid as int64); wr(fx, 80, cx as int64); wr(fx, 88, mx as int64);
     $var: int64 z0 <- 0;
@@ -3170,6 +3862,7 @@ $fn: fl_function(ptr cx, ptr mx, ptr tab, int64 fi, ptr fi2uid) -> ptr {
     wr(bf, (lastb + 1) * 8, rd(fx, 8));
     wr(fx, 32, lastb);
     $if (rd(fx, 72) != 0) { $ret 0; }
+    $if (rd(cx, C_SSA) == 1) { fl_ssa(fx); }
     fl_canon(fx);
     $ret fl_encode(fx);
 }
@@ -3506,6 +4199,7 @@ $const: int64 CK_OTHER <- 4;
 $const: int64 CK_VOID <- 5;
 $const: int64 CK_VEC <- 6;
 $const: int64 CK_VMASK <- 7;
+$const: int64 CK_AGG <- 8;
 $fn: cv_key(int64 cls, int64 w) -> int64 { $ret cls * 65536 + w; }
 $fn: cv_bad(ptr cx, ptr why) -> int64 { br_fail(cx, why); $ret 0 - 1; }
 # the class and width of a type id
@@ -3516,6 +4210,7 @@ $fn: cv_tkey(ptr vx, int64 t) -> int64 {
     $if (tag == 2) { $var: int64 fk <- rd(r, 8); $if (fk == 0 || fk == 1) { $ret cv_key(CK_FLT, 16); } $if (fk == 2) { $ret cv_key(CK_FLT, 32); } $if (fk == 3) { $ret cv_key(CK_FLT, 64); } $ret cv_key(CK_FLT, 128); }
     $if (tag == 3) { $ret cv_key(CK_PTR, 0); }
     $if (tag == 4) { $ret cv_key(CK_VEC, t); }
+    $if (tag == 6 || tag == 7 || tag == 13) { $ret cv_key(CK_AGG, t); }
     $if (tag == 9) { $ret cv_key(CK_VOID, 0); }
     $ret cv_key(CK_OTHER, tag);
 }
@@ -3524,6 +4219,22 @@ $fn: cv_vec_elem(ptr vx, int64 k) -> int64 { $ret cv_tkey(vx, rd((rd(vx, 8) + cv
 $fn: cv_vlanes(ptr vx, int64 k) -> int64 { $ret rd((rd(vx, 8) + cv_width(k) * VC_REC) as ptr, 16); }
 $fn: cv_vint(ptr vx, int64 k) -> bool { $ret cv_is(k, CK_VEC) && cv_is(cv_vec_elem(vx, k), CK_INT) && cv_width(cv_vec_elem(vx, k)) > 1; }
 $fn: cv_vflt(ptr vx, int64 k) -> bool { $ret cv_is(k, CK_VEC) && cv_is(cv_vec_elem(vx, k), CK_FLT); }
+$fn: cv_mkey(int64 lanes, int64 bits) -> int64 { $ret cv_key(CK_VMASK, lanes + bits * 256); }
+$fn: cv_mlanes(int64 k) -> int64 { $ret cv_width(k) % 256; }
+$fn: cv_mbits(int64 k) -> int64 { $ret cv_width(k) / 256; }
+# the key of field or element i of an aggregate type (a struct or an array), or 0 - 1
+$fn: cv_afield(ptr vx, int64 k, int64 i) -> int64 {
+    $var: ptr r <- (rd(vx, 8) + cv_width(k) * VC_REC) as ptr;
+    $var: int64 tag <- rd(r, 0);
+    $if (tag == 6) { $if (i >= rd(r, 16)) { $ret 0 - 1; } $ret cv_tkey(vx, rd(r, 8)); }
+    $if (tag == 7) { $if (i >= rd(r, 24)) { $ret 0 - 1; } $ret cv_tkey(vx, rd(rd(r, 32) as ptr, i * 8)); }
+    $ret 0 - 1;
+}
+$fn: cv_vmask_ok(ptr vx, int64 km, int64 kv) -> bool {
+    $if (!cv_is(kv, CK_VEC)) { $ret 0 == 1; }
+    $if (cv_is(km, CK_VMASK)) { $ret cv_mlanes(km) == cv_vlanes(vx, kv) && cv_mbits(km) == cv_width(cv_vec_elem(vx, kv)); }
+    $ret cv_vint(vx, km) && cv_vlanes(vx, km) == cv_vlanes(vx, kv) && cv_width(cv_vec_elem(vx, km)) == cv_width(cv_vec_elem(vx, kv));
+}
 $fn: cv_is(int64 k, int64 cls) -> bool { $ret k / 65536 == cls; }
 $fn: cv_width(int64 k) -> int64 { $ret k % 65536; }
 
@@ -3572,6 +4283,26 @@ $fn: cv_types(ptr cx, ptr vx, ptr p, int64 n) -> int64 {
             $if (ew > 1 && (ew * vln / 8 < 8 || ew * vln / 8 > 64)) { $ret cv_bad(cx, "vector size must be 8 to 64 bytes (V5.10)"); }
             $if (rd(vx, 296) == 0) { $ret cv_bad(cx, "a vector type without the feature VECTOR"); }
             wr(r, 8, vel); wr(r, 16, vln);
+        } $else $if (tag == 7 || tag == 13) {
+            # struct: layout byte, explicit alignment, fields; union: explicit alignment, fields; each field is an earlier type that is not void or never
+            $var: int64 lay <- 0;
+            $if (tag == 7) { lay <- br_byte(cx); }
+            $var: int64 sal <- br_uleb(cx, 5) as int64;
+            $var: int64 nfl <- br_count(cx, 1, 4096);
+            $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
+            $if ((lay & 127) > 3 || (sal != 0 && (sal & (sal - 1)) != 0) || sal > 4096) { $ret cv_bad(cx, "struct layout or alignment"); }
+            $var: ptr fmem <- arena_alloc(cx, (nfl + 1) * 8);
+            $var: int64 fq <- 0;
+            $while (fq < nfl) {
+                $var: int64 ft <- br_uleb(cx, 5) as int64;
+                $if (ft >= i) { $ret cv_bad(cx, "a field is not an earlier type"); }
+                $var: int64 ftag <- rd(tab + ft * VC_REC, 0);
+                $if (ftag == 9 || ftag == 10 || ftag == 11) { $ret cv_bad(cx, "a field of void, never or function type"); }
+                wr(fmem, fq * 8, ft);
+                fq <- fq + 1;
+            }
+            $if ((lay & 127) == 3 && nfl != 1) { $ret cv_bad(cx, "a transparent struct has one field"); }
+            wr(r, 8, lay); wr(r, 16, sal); wr(r, 24, nfl); wr(r, 32, fmem as int64);
         } $else $if (tag == 9 || tag == 10) { }
         $else $if (tag == 11) {
             $var: int64 np <- br_count(cx, 1, 255);
@@ -3952,6 +4683,7 @@ $fn: cv_instr(ptr bs) -> int64 {
     $var: int64 o0 <- 0 - 1;
     $var: int64 o1 <- 0 - 1;
     $var: int64 o2 <- 0 - 1;
+    $var: int64 o3 <- 0 - 1;
     $var: int64 k0 <- 0;
     $var: int64 k1 <- 0;
     $var: int64 t <- 0 - 1;
@@ -4073,16 +4805,25 @@ $fn: cv_instr(ptr bs) -> int64 {
         $var: int64 bytes1 <- 0 - 1;
         $var: int64 cidx <- 0 - 1;
         $var: int64 uidx <- 0 - 1;
+        $var: int64 un <- 0 - 1;
+        $var: int64 umax <- 0;
         $while (load_u8(tp + ti) != 0) {
             $var: int64 lt <- load_u8(tp + ti);
             $if (lt == 118) {
                 $var: int64 ov <- cv_operand(bs);
                 $if (ov < 0) { $ret 0 - 1; }
-                $if (nv == 0) { o0 <- ov; } $else $if (nv == 1) { o1 <- ov; } $else { o2 <- ov; }
+                $if (nv == 0) { o0 <- ov; } $else $if (nv == 1) { o1 <- ov; } $else $if (nv == 2) { o2 <- ov; } $else { o3 <- ov; }
                 nv <- nv + 1;
             }
             $else $if (lt == 116) { t <- cv_t(bs); $if (t < 0) { $ret 0 - 1; } }
             $else $if (lt == 115) { s <- br_sleb(cx, 10); }
+            $else $if (lt == 117) { s <- br_uleb(cx, 5) as int64; }
+            $else $if (lt == 85) {
+                un <- br_uleb(cx, 5) as int64;
+                $if (un > 64) { $ret cv_bad(cx, "shuffle mask longer than 64 lanes"); }
+                $var: int64 uq <- 0;
+                $while (uq < un && rd(cx, B_RERR) == 0) { $var: int64 ui <- br_uleb(cx, 5) as int64; $if (ui > umax) { umax <- ui; } uq <- uq + 1; }
+            }
             $else $if (lt == 98 || lt == 102 || lt == 109 || lt == 111) { $if (nb == 0) { bytes0 <- br_byte(cx); } $else { bytes1 <- br_byte(cx); } nb <- nb + 1; }
             $else $if (lt == 67) { cidx <- br_uleb(cx, 5) as int64; $if (cidx >= rd(vx, 48)) { $ret cv_bad(cx, "constant index out of range"); } }
             $else $if (lt == 88) { uidx <- br_uleb(cx, 5) as int64; $if (uidx >= rd(vx, 16)) { $ret cv_bad(cx, "entity uid out of range"); } }
@@ -4133,7 +4874,7 @@ $fn: cv_instr(ptr bs) -> int64 {
         $else $if (op >= 0x58 && op <= 0x61) {
             $if (k0 != k1 || !(cv_is(k0, CK_INT) || cv_is(k0, CK_PTR) || cv_vint(vx, k0))) { $ret cv_bad(cx, "comparison operands differ"); }
             rk <- cv_key(CK_INT, 1);
-            $if (cv_is(k0, CK_VEC)) { rk <- cv_key(CK_VMASK, cv_vlanes(vx, k0)); }
+            $if (cv_is(k0, CK_VEC)) { rk <- cv_mkey(cv_vlanes(vx, k0), cv_width(cv_vec_elem(vx, k0))); }
         }
         $else $if (op == 0x62) {
             $if (bytes0 > 15 || !cv_is(k0, CK_FLT) || k1 != k0) { $ret cv_bad(cx, "float comparison"); }
@@ -4146,14 +4887,14 @@ $fn: cv_instr(ptr bs) -> int64 {
         $else $if (op == 0x78) { rk <- cv_tkey(vx, t); $if (!cv_is(k0, CK_INT) || !cv_is(rk, CK_INT) || cv_width(rk) > cv_width(k0)) { $ret cv_bad(cx, "integer truncation"); } }
         $else $if (op == 0x79 || op == 0x7A) {
             rk <- cv_tkey(vx, t);
-            $if (op == 0x7A && cv_is(k0, CK_VMASK)) { $if (!cv_is(rk, CK_VEC) || cv_vlanes(vx, rk) != cv_width(k0) || !cv_vint(vx, rk)) { $ret cv_bad(cx, "sext of a vector mask needs an integer vector of the same lane count"); } }
+            $if (op == 0x7A && cv_is(k0, CK_VMASK)) { $if (!cv_is(rk, CK_VEC) || cv_vlanes(vx, rk) != cv_mlanes(k0) || cv_width(cv_vec_elem(vx, rk)) != cv_mbits(k0) || !cv_vint(vx, rk)) { $ret cv_bad(cx, "sext of a vector mask needs an integer vector of the same lane count"); } }
             $else $if (!cv_is(k0, CK_INT) || !cv_is(rk, CK_INT) || cv_width(rk) < cv_width(k0)) { $ret cv_bad(cx, "integer extension"); }
         }
         $else $if (op >= 0x7B && op <= 0x7E) { rk <- cv_tkey(vx, t); $if (!cv_is(k0, CK_FLT) || !cv_is(rk, CK_INT)) { $ret cv_bad(cx, "float to integer"); } }
         $else $if (op == 0x7F || op == 0x80) { rk <- cv_tkey(vx, t); $if (!cv_is(k0, CK_INT) || !cv_is(rk, CK_FLT)) { $ret cv_bad(cx, "integer to float"); } }
         $else $if (op == 0x81) {
             rk <- cv_tkey(vx, t);
-            $if (cv_is(k0, CK_VMASK)) { $if (!cv_is(rk, CK_INT) || cv_width(rk) != cv_width(k0)) { $ret cv_bad(cx, "bitcast of a vector mask needs an integer with one bit per lane"); } }
+            $if (cv_is(k0, CK_VMASK)) { $if (!cv_is(rk, CK_INT) || cv_width(rk) != cv_mlanes(k0)) { $ret cv_bad(cx, "bitcast of a vector mask needs an integer with one bit per lane"); } }
             $else $if (cv_is(k0, CK_PTR) || cv_is(rk, CK_PTR) || cv_is(k0, CK_VOID) || cv_is(k0, CK_VEC) || cv_is(rk, CK_VEC) || cv_width(rk) != cv_width(k0)) { $ret cv_bad(cx, "bitcast between different sizes"); }
         }
         $else $if (op == 0x82) { $if (!cv_is(k0, CK_PTR)) { $ret cv_bad(cx, "ptrtoint needs a pointer"); } rk <- cv_key(CK_INT, 64); }
@@ -4186,6 +4927,71 @@ $fn: cv_instr(ptr bs) -> int64 {
         $else $if (op == 0xB0) {
             rk <- cv_tkey(vx, t);
             $if (!cv_is(rk, CK_VEC) || k0 != cv_vec_elem(vx, rk)) { $ret cv_bad(cx, "vec.splat needs a vector type and a scalar of its element type"); }
+        }
+        $else $if (op == 0xBB) {
+            $if (!cv_is(k0, CK_AGG)) { $ret cv_bad(cx, "extract needs a struct or an array value"); }
+            rk <- cv_afield(vx, k0, s);
+            $if (rk < 0) { $ret cv_bad(cx, "extract: the index is out of range or the value is not a struct or an array"); }
+        }
+        $else $if (op == 0xBC) {
+            $if (!cv_is(k0, CK_AGG)) { $ret cv_bad(cx, "insert needs a struct or an array value"); }
+            $var: int64 fk2 <- cv_afield(vx, k0, s);
+            $if (fk2 < 0 || k1 != fk2) { $ret cv_bad(cx, "insert: the index is out of range or the value is not of the field type"); }
+            rk <- k0;
+        }
+        $else $if (op == 0xB5) {
+            rk <- cv_tkey(vx, t);
+            $var: int64 gk2 <- cv_vkey(bs, o2);
+            $var: int64 gk3 <- cv_vkey(bs, o3);
+            $if (!cv_is(rk, CK_VEC) || !cv_is(k0, CK_PTR) || !cv_vint(vx, k1) || cv_vlanes(vx, k1) != cv_vlanes(vx, rk)) { $ret cv_bad(cx, "vec.gather needs a result vector, a base pointer and an integer index vector with the lane count of the result"); }
+            $if (!cv_vmask_ok(vx, gk2, rk) || gk3 != rk) { $ret cv_bad(cx, "vec.gather: the mask must be the mask type of the result and the pass-through its type"); }
+        }
+        $else $if (op == 0xB6) {
+            $var: int64 sk2 <- cv_vkey(bs, o2);
+            $var: int64 sk3 <- cv_vkey(bs, o3);
+            $if (!cv_is(k0, CK_VEC) || !cv_is(k1, CK_PTR) || !cv_vint(vx, sk2) || cv_vlanes(vx, sk2) != cv_vlanes(vx, k0)) { $ret cv_bad(cx, "vec.scatter needs a vector, a base pointer and an integer index vector with its lane count"); }
+            $if (!cv_vmask_ok(vx, sk3, k0)) { $ret cv_bad(cx, "vec.scatter: the mask must be the mask type of the data vector"); }
+        }
+        $else $if (op == 0xB7) {
+            rk <- cv_tkey(vx, t);
+            $var: int64 mk2 <- cv_vkey(bs, o2);
+            $if (!cv_is(rk, CK_VEC) || !cv_is(k0, CK_PTR) || mk2 != rk) { $ret cv_bad(cx, "vec.maskedload needs a result vector, a base pointer and a pass-through of the result type"); }
+            $if (!cv_vmask_ok(vx, k1, rk)) { $ret cv_bad(cx, "vec.maskedload: the mask must be the mask type of the result"); }
+        }
+        $else $if (op == 0xB8) {
+            $var: int64 mk3 <- cv_vkey(bs, o2);
+            $if (!cv_is(k0, CK_VEC) || !cv_is(k1, CK_PTR) || !cv_vmask_ok(vx, mk3, k0)) { $ret cv_bad(cx, "vec.maskedstore needs a vector, a base pointer and the mask type of the vector"); }
+        }
+        $else $if (op == 0xB1) {
+            $if (!cv_is(k0, CK_VEC)) { $ret cv_bad(cx, "vec.extract needs a vector"); }
+            $if (s >= cv_vlanes(vx, k0)) { $ret cv_bad(cx, "vec.extract lane index out of range"); }
+            rk <- cv_vec_elem(vx, k0);
+        }
+        $else $if (op == 0xB2) {
+            $if (!cv_is(k0, CK_VEC) || k1 != cv_vec_elem(vx, k0)) { $ret cv_bad(cx, "vec.insert needs a vector and an element of its lane type"); }
+            $if (s >= cv_vlanes(vx, k0)) { $ret cv_bad(cx, "vec.insert lane index out of range"); }
+            rk <- k0;
+        }
+        $else $if (op == 0xB3) {
+            rk <- cv_tkey(vx, t);
+            $if (!cv_is(k0, CK_VEC) || k1 != k0 || !cv_is(rk, CK_VEC) || cv_vec_elem(vx, rk) != cv_vec_elem(vx, k0)) { $ret cv_bad(cx, "vec.shuffle needs two vectors of one type and a result vector of the same lane type"); }
+            $if (un != cv_vlanes(vx, rk) || (un > 0 && umax >= 2 * cv_vlanes(vx, k0))) { $ret cv_bad(cx, "vec.shuffle mask length or lane index"); }
+        }
+        $else $if (op == 0xB4) {
+            $if (bytes0 > 13 || !cv_is(k0, CK_VEC)) { $ret cv_bad(cx, "vec.reduce needs a vector and a reduction byte up to 13"); }
+            $if (bytes0 >= 8 && bytes0 <= 12) { $if (!cv_vflt(vx, k0)) { $ret cv_bad(cx, "vec.reduce: the float reductions need float lanes"); } }
+            $else $if (!cv_vint(vx, k0)) { $ret cv_bad(cx, "vec.reduce: the integer reductions need integer lanes"); }
+            rk <- cv_vec_elem(vx, k0);
+        }
+        $else $if (op == 0xB9) {
+            $var: int64 k2s <- cv_vkey(bs, o2);
+            $if (!cv_is(k1, CK_VEC) || k2s != k1) { $ret cv_bad(cx, "vec.select needs two vectors of one type"); }
+            $var: int64 mok <- 0;
+            $if (cv_vmask_ok(vx, k0, k1)) { mok <- 1; }
+            $if (cv_is(k0, CK_VMASK) && cv_mlanes(k0) == cv_vlanes(vx, k1) && cv_mbits(k0) == cv_width(cv_vec_elem(vx, k1))) { mok <- 1; }
+            $if (cv_vint(vx, k0) && cv_vlanes(vx, k0) == cv_vlanes(vx, k1) && cv_width(cv_vec_elem(vx, k0)) == cv_width(cv_vec_elem(vx, k1))) { mok <- 1; }
+            $if (mok == 0) { $ret cv_bad(cx, "vec.select mask must be the mask type of the vectors"); }
+            rk <- k1;
         }
         # calls
         $else $if (op == 0xC0) {
@@ -4588,6 +5394,7 @@ $fn: lw_edge_lead(ptr ls, int64 lead_mt, int64 lead_temp, int64 emit) -> int64 {
     $while (k < nargs) {
         $var: int64 h <- lw_operand(ls);
         lw_esc(ls, h);
+        $if (h >= 0 && lw_vkey(ls, h) != 0) { br_fail(cx, "this back end sends no vector or aggregate value along an edge"); $ret 0; }
         wr(ar, k * 8, h);
         k <- k + 1;
     }
@@ -4608,7 +5415,7 @@ $fn: lw_edge_lead(ptr ls, int64 lead_mt, int64 lead_temp, int64 emit) -> int64 {
     }
     $if (emit == 0) { $ret tg; }
     $var: int64 np <- rd(ls, 160);
-    $if (np >= 64) { br_fail(cx, "more than 64 edges with arguments in one terminator"); $ret 0; }
+    $if (np >= rd(ls, 176)) { br_fail(cx, "more edges with arguments than the body has bytes"); $ret 0; }
     $var: ptr pe <- (rd(ls, 168) + np * 40) as ptr;
     $var: int64 lab <- lw_nl(ls);
     wr(pe, 0, lab); wr(pe, 8, tg); wr(pe, 16, nargs); wr(pe, 24, ar as int64); wr(pe, 32, lead_temp);
@@ -4727,10 +5534,16 @@ $fn: lw_vk(ptr ls, int64 v) -> int64 {
 # lowers one non-terminator; returns 0, or -1 after a diagnostic. pf: 0 o0, 8 o1, 16 o2, 24 type, 32 s, 40 b0, 48 b1, 56 constant index, 64 entity, 72 args count, 80 args
 # ---- vectors: a value of a vector type is a frame region of 16 bytes (the lanes in order, the lane width its element width; a comparison mask has all bits of a lane set or
 # clear), and every lane-wise operation is unrolled over the lanes; ls 208 holds the key of the vector or mask that a value is (0 for the other values) ----------------------
-$fn: lw_vregion(ptr cx) -> int64 {
-    $var: int64 base <- vir_new_region(cx, 2);
-    $ret vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, 2, base);
+$fn: lw_vregion(ptr cx, int64 bytes) -> int64 {
+    $var: int64 base <- vir_new_region(cx, bytes / 8);
+    $ret vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, bytes / 8, base);
 }
+# the size of a vector or mask value in bytes, and whether this back end lowers it (a multiple of 8 bytes, at most 64)
+$fn: lw_vbytes(ptr vx, int64 key) -> int64 {
+    $if (cv_is(key, CK_VMASK)) { $ret cv_mlanes(key) * cv_mbits(key) / 8; }
+    $ret cv_width(cv_vec_elem(vx, key)) / 8 * cv_vlanes(vx, key);
+}
+$fn: lw_vok(int64 bytes) -> bool { $ret bytes >= 8 && bytes <= 64 && bytes % 8 == 0; }
 $fn: lw_vaddr(ptr cx, int64 p, int64 off) -> int64 {
     $if (off == 0) { $ret p; }
     $var: int64 oc <- lw_const(cx, T_I64, off);
@@ -4739,11 +5552,11 @@ $fn: lw_vaddr(ptr cx, int64 p, int64 off) -> int64 {
 $fn: lw_vkey(ptr ls, int64 v) -> int64 { $ret rd(rd(ls, 208) as ptr, v * 8); }
 # the lane width in bytes and the lane count of a vector or mask key
 $fn: lw_vlane_bytes(ptr vx, int64 key) -> int64 {
-    $if (cv_is(key, CK_VMASK)) { $ret 16 / cv_width(key); }
+    $if (cv_is(key, CK_VMASK)) { $ret cv_mbits(key) / 8; }
     $ret cv_width(cv_vec_elem(vx, key)) / 8;
 }
 $fn: lw_vlanes(ptr vx, int64 key) -> int64 {
-    $if (cv_is(key, CK_VMASK)) { $ret cv_width(key); }
+    $if (cv_is(key, CK_VMASK)) { $ret cv_mlanes(key); }
     $ret cv_vlanes(vx, key);
 }
 $fn: lw_vdef(ptr ls, int64 temp, int64 key) -> void {
@@ -4763,22 +5576,22 @@ $fn: lw_vec(ptr ls, int64 op, ptr pf) -> int64 {
     # loads and stores of a vector: 16 bytes are copied between the memory and the region
     $if (op == 0x88) {
         $var: int64 lk <- cv_tkey(vx, t);
-        $if (cv_width(cv_vec_elem(vx, lk)) * cv_vlanes(vx, lk) != 128) { $ret cv_bad(cx, "this back end lowers vectors of 16 bytes"); }
+        $if (!lw_vok(lw_vbytes(vx, lk))) { $ret cv_bad(cx, "this back end lowers vectors of 8 to 64 bytes in whole 8-byte groups"); }
         lw_acc(ls, o0, cv_key(CK_OTHER, 99));
-        $var: int64 reg <- lw_vregion(cx);
-        vir_emit(cx, VO_MEMCPY, 0, reg, lw_v(ls, o0), 16);
+        $var: int64 reg <- lw_vregion(cx, lw_vbytes(vx, lk));
+        vir_emit(cx, VO_MEMCPY, 0, reg, lw_v(ls, o0), lw_vbytes(vx, lk));
         lw_vdef(ls, reg, lk);
         $ret 0;
     }
     $if (op == 0x89) {
         lw_acc(ls, o1, cv_key(CK_OTHER, 99));
-        vir_emit(cx, VO_MEMCPY, 0, lw_v(ls, o1), lw_v(ls, o0), 16);
+        vir_emit(cx, VO_MEMCPY, 0, lw_v(ls, o1), lw_v(ls, o0), lw_vbytes(vx, k0));
         $ret 0;
     }
     $if (op == 0xB0) {
         $var: int64 sk <- cv_tkey(vx, t);
-        $if (cv_width(cv_vec_elem(vx, sk)) * cv_vlanes(vx, sk) != 128) { $ret cv_bad(cx, "this back end lowers vectors of 16 bytes"); }
-        $var: int64 sreg <- lw_vregion(cx);
+        $if (!lw_vok(lw_vbytes(vx, sk))) { $ret cv_bad(cx, "this back end lowers vectors of 8 to 64 bytes in whole 8-byte groups"); }
+        $var: int64 sreg <- lw_vregion(cx, lw_vbytes(vx, sk));
         $var: int64 seb <- lw_vlane_bytes(vx, sk);
         $var: int64 smt <- lw_t(ls, o0);
         $var: int64 sl <- 0;
@@ -4786,33 +5599,188 @@ $fn: lw_vec(ptr ls, int64 op, ptr pf) -> int64 {
         lw_vdef(ls, sreg, sk);
         $ret 0;
     }
+    # gather, scatter, masked load and masked store: one lane at a time, a lane that the mask turns off neither reads nor writes memory
+    $if (op >= 0xB5 && op <= 0xB8) {
+        $var: int64 gv0 <- rd(pf, 0);
+        $var: int64 gv1 <- rd(pf, 8);
+        $var: int64 gv2 <- rd(pf, 16);
+        $var: int64 gv3 <- rd(pf, 88);
+        $var: int64 dk <- 0;
+        $var: int64 gbase <- 0;
+        $var: int64 gidx <- 0 - 1;
+        $var: int64 gmask <- 0;
+        $var: int64 gpass <- 0 - 1;
+        $var: int64 gval <- 0 - 1;
+        $if (op == 0xB5) { dk <- cv_tkey(vx, t); gbase <- gv0; gidx <- gv1; gmask <- gv2; gpass <- gv3; }
+        $else $if (op == 0xB6) { dk <- lw_vkey(ls, gv0); gval <- gv0; gbase <- gv1; gidx <- gv2; gmask <- gv3; }
+        $else $if (op == 0xB7) { dk <- cv_tkey(vx, t); gbase <- gv0; gmask <- gv1; gpass <- gv2; }
+        $else { dk <- lw_vkey(ls, gv0); gval <- gv0; gbase <- gv1; gmask <- gv2; }
+        $var: int64 geb <- lw_vlane_bytes(vx, dk);
+        $var: int64 gln <- lw_vlanes(vx, dk);
+        $if (!lw_vok(geb * gln)) { $ret cv_bad(cx, "this back end lowers vectors of 8 to 64 bytes in whole 8-byte groups"); }
+        $var: int64 gut <- lw_unsigned(geb * 8);
+        $var: int64 gib <- 0;
+        $var: int64 gst <- 0;
+        $if (gidx >= 0) { gib <- lw_vlane_bytes(vx, lw_vkey(ls, gidx)); gst <- lw_signed(gib * 8); }
+        $var: int64 gres <- 0;
+        $if (op == 0xB5 || op == 0xB7) { gres <- lw_vregion(cx, geb * gln); }
+        $var: int64 gq <- 0;
+        $while (gq < gln) {
+            $var: int64 gm <- vir_def(cx, VO_LOAD | (gut <&s 8), gut, lw_vaddr(cx, lw_v(ls, gmask), gq * geb), 0, 0);
+            $var: int64 gc <- vir_def(cx, VO_NE | (gut <&s 8), T_BOOL, gm, lw_const(cx, gut, 0), 0);
+            $var: int64 loff <- lw_nl(ls);
+            $var: int64 lend <- lw_nl(ls);
+            vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, gc, 0, loff);
+            # the address of the lane
+            $var: int64 gad <- 0;
+            $if (gidx >= 0) {
+                $var: int64 iv <- vir_def(cx, VO_LOAD | (gst <&s 8), gst, lw_vaddr(cx, lw_v(ls, gidx), gq * gib), 0, 0);
+                $var: int64 ia <- lw_cast(cx, gst, T_I64, iv);
+                $var: int64 io <- vir_def(cx, VO_MUL | (T_I64 <&s 8), T_I64, ia, lw_const(cx, T_I64, geb), 0);
+                gad <- vir_def(cx, VO_ADD | (T_PTR <&s 8), T_PTR, lw_v(ls, gbase), lw_cast(cx, T_I64, T_PTR, io), 0);
+            }
+            $else { gad <- lw_vaddr(cx, lw_v(ls, gbase), gq * geb); }
+            $if (op == 0xB5 || op == 0xB7) {
+                $var: int64 lx <- vir_def(cx, VO_LOAD | (gut <&s 8), gut, gad, 0, 0);
+                vir_emit(cx, VO_STORE | (gut <&s 8), 0, lw_vaddr(cx, gres, gq * geb), lx, 0);
+                vir_emit(cx, VO_JMP, 0, 0, 0, lend);
+                lw_label_here(cx, loff);
+                $var: int64 ly <- vir_def(cx, VO_LOAD | (gut <&s 8), gut, lw_vaddr(cx, lw_v(ls, gpass), gq * geb), 0, 0);
+                vir_emit(cx, VO_STORE | (gut <&s 8), 0, lw_vaddr(cx, gres, gq * geb), ly, 0);
+                lw_label_here(cx, lend);
+            }
+            $else {
+                $var: int64 lz <- vir_def(cx, VO_LOAD | (gut <&s 8), gut, lw_vaddr(cx, lw_v(ls, gval), gq * geb), 0, 0);
+                vir_emit(cx, VO_STORE | (gut <&s 8), 0, gad, lz, 0);
+                lw_label_here(cx, loff);
+            }
+            gq <- gq + 1;
+        }
+        $if (op == 0xB5 || op == 0xB7) { lw_vdef(ls, gres, dk); }
+        $ret 0;
+    }
     $if (k0 == 0) { $ret cv_bad(cx, "a vector operation on a value that is not a vector"); }
     $var: int64 eb <- lw_vlane_bytes(vx, k0);
     $var: int64 ln <- lw_vlanes(vx, k0);
-    $if (eb * ln != 16) { $ret cv_bad(cx, "this back end lowers vectors of 16 bytes"); }
+    $var: int64 vbt <- eb * ln;
+    $if (!lw_vok(vbt)) { $ret cv_bad(cx, "this back end lowers vectors of 8 to 64 bytes in whole 8-byte groups"); }
     # a mask of a comparison widened to the integer vector of its lanes is the same bytes
     $if (op == 0x7A) { lw_vdef(ls, lw_v(ls, o0), cv_tkey(vx, t)); $ret 0; }
     # the sign bits of a mask as one integer (a bitcast to an integer with a bit per lane)
     $if (op == 0x81) {
         $var: int64 rmt <- lw_mt(cv_tkey(vx, t));
-        $var: int64 acc <- lw_const(cx, T_U32, 0);
+        $var: int64 acc <- lw_const(cx, T_U64, 0);
         $var: int64 q <- 0;
         $while (q < ln) {
             $var: int64 byt <- vir_def(cx, VO_LOAD | (T_U8 <&s 8), T_U8, lw_vaddr(cx, lw_v(ls, o0), q * eb + eb - 1), 0, 0);
-            $var: int64 wide <- lw_cast(cx, T_U8, T_U32, byt);
-            $var: int64 bit <- vir_def(cx, VO_SHR | (T_U32 <&s 8), T_U32, wide, lw_const(cx, T_U32, 7), 0);
-            $var: int64 shl <- vir_def(cx, VO_SHL | (T_U32 <&s 8), T_U32, bit, lw_const(cx, T_U32, q), 0);
-            acc <- vir_def(cx, VO_OR | (T_U32 <&s 8), T_U32, acc, shl, 0);
+            $var: int64 wide <- lw_cast(cx, T_U8, T_U64, byt);
+            $var: int64 bit <- vir_def(cx, VO_SHR | (T_U64 <&s 8), T_U64, wide, lw_const(cx, T_U64, 7), 0);
+            $var: int64 shl <- vir_def(cx, VO_SHL | (T_U64 <&s 8), T_U64, bit, lw_const(cx, T_U64, q), 0);
+            acc <- vir_def(cx, VO_OR | (T_U64 <&s 8), T_U64, acc, shl, 0);
             q <- q + 1;
         }
-        lw_define(ls, lw_cast(cx, T_U32, rmt, acc), rmt);
+        lw_define(ls, lw_cast(cx, T_U64, rmt, acc), rmt);
+        $ret 0;
+    }
+    # lane operations: extract, insert, select, reduce, shuffle
+    $if (op == 0xB1) {
+        $var: int64 xk <- cv_vec_elem(vx, k0);
+        $var: int64 xmt <- lw_mt(xk);
+        $var: int64 xv <- vir_def(cx, VO_LOAD | (xmt <&s 8), xmt, lw_vaddr(cx, lw_v(ls, o0), rd(pf, 32) * eb), 0, 0);
+        lw_define(ls, xv, xmt);
+        $ret 0;
+    }
+    $if (op == 0xB2) {
+        $var: int64 imt <- lw_t(ls, o1);
+        $var: int64 ireg <- lw_vregion(cx, vbt);
+        vir_emit(cx, VO_MEMCPY, 0, ireg, lw_v(ls, o0), vbt);
+        vir_emit(cx, VO_STORE | (imt <&s 8), 0, lw_vaddr(cx, ireg, rd(pf, 32) * eb), lw_v(ls, o1), 0);
+        lw_vdef(ls, ireg, k0);
+        $ret 0;
+    }
+    $if (op == 0xB9) {
+        $var: int64 o2s <- rd(pf, 16);
+        $var: int64 sut <- lw_unsigned(eb * 8);
+        $var: int64 sreg2 <- lw_vregion(cx, vbt);
+        $var: int64 sq <- 0;
+        $while (sq < ln) {
+            $var: int64 sm <- vir_def(cx, VO_LOAD | (sut <&s 8), sut, lw_vaddr(cx, lw_v(ls, o0), sq * eb), 0, 0);
+            $var: int64 sa <- vir_def(cx, VO_LOAD | (sut <&s 8), sut, lw_vaddr(cx, lw_v(ls, o1), sq * eb), 0, 0);
+            $var: int64 sb <- vir_def(cx, VO_LOAD | (sut <&s 8), sut, lw_vaddr(cx, lw_v(ls, o2s), sq * eb), 0, 0);
+            $var: int64 sn <- vir_def(cx, VO_XOR | (sut <&s 8), sut, sm, lw_const(cx, sut, 0 - 1), 0);
+            $var: int64 sx <- vir_def(cx, VO_AND | (sut <&s 8), sut, sa, sm, 0);
+            $var: int64 sy <- vir_def(cx, VO_AND | (sut <&s 8), sut, sb, sn, 0);
+            vir_emit(cx, VO_STORE | (sut <&s 8), 0, lw_vaddr(cx, sreg2, sq * eb), vir_def(cx, VO_OR | (sut <&s 8), sut, sx, sy, 0), 0);
+            sq <- sq + 1;
+        }
+        lw_vdef(ls, sreg2, lw_vkey(ls, o1));
+        $ret 0;
+    }
+    $if (op == 0xB3) {
+        $var: int64 hk <- cv_tkey(vx, t);
+        $var: int64 hn <- rd(pf, 72);
+        $var: ptr hl <- rd(pf, 80) as ptr;
+        $if (!lw_vok(hn * eb)) { $ret cv_bad(cx, "this back end lowers vectors of 8 to 64 bytes in whole 8-byte groups"); }
+        $var: int64 hut <- lw_unsigned(eb * 8);
+        $var: int64 hreg <- lw_vregion(cx, hn * eb);
+        $var: int64 hq <- 0;
+        $while (hq < hn) {
+            $var: int64 hi <- rd(hl, hq * 8);
+            $var: int64 hsrc <- lw_v(ls, o0);
+            $if (hi >= ln) { hsrc <- lw_v(ls, o1); hi <- hi - ln; }
+            $var: int64 hx <- vir_def(cx, VO_LOAD | (hut <&s 8), hut, lw_vaddr(cx, hsrc, hi * eb), 0, 0);
+            vir_emit(cx, VO_STORE | (hut <&s 8), 0, lw_vaddr(cx, hreg, hq * eb), hx, 0);
+            hq <- hq + 1;
+        }
+        lw_vdef(ls, hreg, hk);
+        $ret 0;
+    }
+    $if (op == 0xB4) {
+        $var: int64 rb <- rd(pf, 40);
+        $var: int64 rek <- cv_vec_elem(vx, k0);
+        $var: int64 rmt2 <- lw_mt(rek);
+        $var: int64 rty <- rmt2;
+        $var: int64 cmpty <- rmt2;
+        $if (rb == 5 || rb == 6) { cmpty <- lw_signed(eb * 8); }
+        $if (rb == 7 || rb == 13) { cmpty <- lw_unsigned(eb * 8); }
+        $var: int64 racc <- vir_def(cx, VO_LOAD | (rmt2 <&s 8), rmt2, lw_v(ls, o0), 0, 0);
+        $var: int64 rq <- 1;
+        $while (rq < ln) {
+            $var: int64 rx <- vir_def(cx, VO_LOAD | (rmt2 <&s 8), rmt2, lw_vaddr(cx, lw_v(ls, o0), rq * eb), 0, 0);
+            $if (rb == 0 || rb == 8 || rb == 9) { racc <- vir_def(cx, VO_ADD | (rmt2 <&s 8), rmt2, racc, rx, 0); }
+            $else $if (rb == 1 || rb == 10) { racc <- vir_def(cx, VO_MUL | (rmt2 <&s 8), rmt2, racc, rx, 0); }
+            $else $if (rb == 2) { racc <- vir_def(cx, VO_AND | (rmt2 <&s 8), rmt2, racc, rx, 0); }
+            $else $if (rb == 3) { racc <- vir_def(cx, VO_OR | (rmt2 <&s 8), rmt2, racc, rx, 0); }
+            $else $if (rb == 4) { racc <- vir_def(cx, VO_XOR | (rmt2 <&s 8), rmt2, racc, rx, 0); }
+            $else {
+                # min and max: the accumulator or the lane, by one comparison
+                $var: int64 pa <- racc;
+                $var: int64 pb <- rx;
+                $if (cmpty != rmt2) { pa <- lw_cast(cx, rmt2, cmpty, racc); pb <- lw_cast(cx, rmt2, cmpty, rx); }
+                $var: int64 pvo <- VO_LT;
+                $if (rb == 6 || rb == 7 || rb == 12) { pvo <- VO_GT; }
+                $var: int64 pc <- vir_def(cx, pvo | (cmpty <&s 8), T_BOOL, pa, pb, 0);
+                $var: int64 psl <- vir_new_slot(cx, rmt2);
+                $var: int64 pl1 <- lw_nl(ls);
+                $var: int64 pl2 <- lw_nl(ls);
+                vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, pc, 0, pl1);
+                vir_emit(cx, VO_STLOC | (rmt2 <&s 8), 0, racc, 0, psl);
+                vir_emit(cx, VO_JMP, 0, 0, 0, pl2);
+                lw_label_here(cx, pl1);
+                vir_emit(cx, VO_STLOC | (rmt2 <&s 8), 0, rx, 0, psl);
+                lw_label_here(cx, pl2);
+                racc <- vir_def(cx, VO_LDLOC | (rmt2 <&s 8), rmt2, 0, 0, psl);
+            }
+            rq <- rq + 1;
+        }
+        lw_define(ls, racc, rmt2);
         $ret 0;
     }
     $var: int64 ek <- 0;
     $if (cv_is(k0, CK_VEC)) { ek <- cv_vec_elem(vx, k0); } $else { ek <- cv_key(CK_INT, eb * 8); }
     $var: int64 emt <- lw_mt(ek);
     $var: int64 o1v <- lw_v(ls, o1);
-    $var: int64 res <- lw_vregion(cx);
+    $var: int64 res <- lw_vregion(cx, vbt);
     $var: int64 rkey <- k0;
     $var: int64 ln2 <- 0;
     $while (ln2 < ln) {
@@ -4844,8 +5812,165 @@ $fn: lw_vec(ptr ls, int64 op, ptr pf) -> int64 {
         vir_emit(cx, VO_STORE | (emt <&s 8), 0, lw_vaddr(cx, res, ln2 * eb), r, 0);
         ln2 <- ln2 + 1;
     }
-    $if (op >= 0x58 && op <= 0x61) { rkey <- cv_key(CK_VMASK, ln); }
+    $if (op >= 0x58 && op <= 0x61) { rkey <- cv_mkey(ln, eb * 8); }
     lw_vdef(ls, res, rkey);
+    $ret 0;
+}
+# ---- aggregates: a value of a struct, union or array type is a frame region of its size (rounded to 8 bytes); the layout is the one of the type table (layout 0 orders the fields
+# by descending alignment, ties by declaration; 1 declaration order with natural padding; 2 packed; 3 one field); extract and insert address the fields of the region ------------
+$fn: lw_roundup(int64 x, int64 a) -> int64 { $ret (x + a - 1) / a * a; }
+$fn: lw_talign(ptr vx, int64 t) -> int64 {
+    $var: ptr r <- (rd(vx, 8) + t * VC_REC) as ptr;
+    $var: int64 tag <- rd(r, 0);
+    $if (tag == 1) { $var: int64 w <- rd(r, 8); $if (w <= 8) { $ret 1; } $if (w <= 16) { $ret 2; } $if (w <= 32) { $ret 4; } $ret 8; }
+    $if (tag == 2) { $var: int64 k <- rd(r, 8); $if (k <= 1) { $ret 2; } $if (k == 2) { $ret 4; } $ret 8; }
+    $if (tag == 3) { $ret 8; }
+    $if (tag == 4) { $var: int64 vb <- cv_width(cv_tkey(vx, rd(r, 8))) / 8 * rd(r, 16); $if (vb > 16) { $ret 16; } $if (vb < 1) { $ret 1; } $ret vb; }
+    $if (tag == 6) { $ret lw_talign(vx, rd(r, 8)); }
+    $if (tag == 7 || tag == 13) {
+        $var: int64 al <- 1;
+        $if (tag == 7 && (rd(r, 8) & 127) == 2) { $ret 1; }
+        $var: int64 q <- 0;
+        $while (q < rd(r, 24)) { $var: int64 fa <- lw_talign(vx, rd(rd(r, 32) as ptr, q * 8)); $if (fa > al) { al <- fa; } q <- q + 1; }
+        $if (rd(r, 16) > al) { al <- rd(r, 16); }
+        $ret al;
+    }
+    $ret 1;
+}
+# the size of a type (idx = 0 - 1), or the offset of field idx of a struct
+$fn: lw_tlay(ptr vx, int64 t, int64 idx) -> int64 {
+    $var: ptr r <- (rd(vx, 8) + t * VC_REC) as ptr;
+    $var: int64 tag <- rd(r, 0);
+    $if (tag == 1) { $var: int64 w <- rd(r, 8); $if (w <= 8) { $ret 1; } $if (w <= 16) { $ret 2; } $if (w <= 32) { $ret 4; } $ret 8; }
+    $if (tag == 2) { $var: int64 k <- rd(r, 8); $if (k <= 1) { $ret 2; } $if (k == 2) { $ret 4; } $ret 8; }
+    $if (tag == 3) { $ret 8; }
+    $if (tag == 4) { $ret cv_width(cv_tkey(vx, rd(r, 8))) / 8 * rd(r, 16); }
+    $if (tag == 6) {
+        $var: int64 es <- lw_tlay(vx, rd(r, 8), 0 - 1);
+        $if (idx >= 0) { $ret idx * es; }
+        $ret rd(r, 16) * es;
+    }
+    $if (tag == 13) {
+        $var: int64 mx <- 0;
+        $var: int64 uq <- 0;
+        $while (uq < rd(r, 24)) { $var: int64 us <- lw_tlay(vx, rd(rd(r, 32) as ptr, uq * 8), 0 - 1); $if (us > mx) { mx <- us; } uq <- uq + 1; }
+        $if (idx >= 0) { $ret 0; }
+        $ret lw_roundup(mx, lw_talign(vx, t));
+    }
+    $if (tag == 7) {
+        $var: int64 lay <- rd(r, 8) & 127;
+        $var: int64 nf <- rd(r, 24);
+        $var: ptr fl <- rd(r, 32) as ptr;
+        $var: int64 cur <- 0;
+        $var: int64 found <- 0;
+        $var: int64 pass <- 0;
+        $var: int64 npass <- 1;
+        $if (lay == 0) { npass <- 7; }
+        $while (pass < npass) {
+            $var: int64 want <- 0;
+            $if (lay == 0) { want <- 64 / (1 <&s pass); }
+            $var: int64 f <- 0;
+            $while (f < nf) {
+                $var: int64 ft <- rd(fl, f * 8);
+                $var: int64 fa <- lw_talign(vx, ft);
+                $if (lay == 2) { fa <- 1; }
+                $if (lay != 0 || fa == want || (want == 64 && fa > 64)) {
+                    cur <- lw_roundup(cur, fa);
+                    $if (f == idx) { found <- cur; }
+                    cur <- cur + lw_tlay(vx, ft, 0 - 1);
+                }
+                f <- f + 1;
+            }
+            pass <- pass + 1;
+        }
+        $if (idx >= 0) { $ret found; }
+        $ret lw_roundup(cur, lw_talign(vx, t));
+    }
+    $ret 8;
+}
+$fn: lw_abytes(ptr vx, int64 t) -> int64 {
+    $var: int64 s <- lw_tlay(vx, t, 0 - 1);
+    $if (s < 8) { s <- 8; }
+    $ret lw_roundup(s, 8);
+}
+# a scalar field: loaded or stored with the width of its type (an i1 occupies one byte)
+$fn: lw_fload(ptr ls, int64 addr, int64 fk) -> int64 {
+    $var: ptr cx <- rd(ls, 0) as ptr;
+    $var: int64 w <- cv_width(fk);
+    $if (cv_is(fk, CK_INT) && w == 1) {
+        $var: int64 b <- vir_def(cx, VO_LOAD | (T_U8 <&s 8), T_U8, addr, 0, 0);
+        lw_define(ls, vir_def(cx, VO_NE | (T_U8 <&s 8), T_BOOL, b, lw_const(cx, T_U8, 0), 0), T_BOOL);
+        $ret 0;
+    }
+    $if (cv_is(fk, CK_INT) && w != 8 && w != 16 && w != 32 && w != 64) { $ret cv_bad(cx, "this back end lowers integer fields of 1, 8, 16, 32 and 64 bits"); }
+    $if (cv_is(fk, CK_FLT) && w != 32 && w != 64) { $ret cv_bad(cx, "this back end lowers float fields of 32 and 64 bits"); }
+    $var: int64 mt <- lw_mt(fk);
+    lw_define(ls, vir_def(cx, VO_LOAD | (mt <&s 8), mt, addr, 0, 0), mt);
+    $ret 0;
+}
+$fn: lw_fstore(ptr ls, int64 addr, int64 v, int64 fk) -> int64 {
+    $var: ptr cx <- rd(ls, 0) as ptr;
+    $var: int64 w <- cv_width(fk);
+    $if (cv_is(fk, CK_INT) && w == 1) {
+        vir_emit(cx, VO_STORE | (T_U8 <&s 8), 0, addr, lw_cast(cx, T_BOOL, T_U8, lw_v(ls, v)), 0);
+        $ret 0;
+    }
+    $if (cv_is(fk, CK_INT) && w != 8 && w != 16 && w != 32 && w != 64) { $ret cv_bad(cx, "this back end lowers integer fields of 1, 8, 16, 32 and 64 bits"); }
+    $if (cv_is(fk, CK_FLT) && w != 32 && w != 64) { $ret cv_bad(cx, "this back end lowers float fields of 32 and 64 bits"); }
+    $var: int64 mt <- lw_mt(fk);
+    vir_emit(cx, VO_STORE | (mt <&s 8), 0, addr, lw_v(ls, v), 0);
+    $ret 0;
+}
+$fn: lw_agg(ptr ls, int64 op, ptr pf) -> int64 {
+    $var: ptr cx <- rd(ls, 0) as ptr;
+    $var: ptr vx <- rd(ls, 8) as ptr;
+    $var: int64 o0 <- rd(pf, 0);
+    $var: int64 o1 <- rd(pf, 8);
+    $var: int64 t <- rd(pf, 24);
+    $var: int64 idx <- rd(pf, 32);
+    $if (op == 0x13 || op == 0x88) {
+        $var: int64 ak <- cv_tkey(vx, t);
+        $var: int64 at <- cv_width(ak);
+        $var: int64 ab <- lw_abytes(vx, at);
+        $var: int64 reg <- lw_vregion(cx, ab);
+        $if (op == 0x13) { vir_emit(cx, VO_MEMZERO, 0, reg, 0, ab); }
+        $else { lw_acc(ls, o0, cv_key(CK_OTHER, 99)); vir_emit(cx, VO_MEMCPY, 0, reg, lw_v(ls, o0), lw_tlay(vx, at, 0 - 1)); }
+        lw_vdef(ls, reg, ak);
+        $ret 0;
+    }
+    $if (op == 0x89) {
+        $var: int64 sk <- lw_vkey(ls, o0);
+        lw_acc(ls, o1, cv_key(CK_OTHER, 99));
+        vir_emit(cx, VO_MEMCPY, 0, lw_v(ls, o1), lw_v(ls, o0), lw_tlay(vx, cv_width(sk), 0 - 1));
+        $ret 0;
+    }
+    $var: int64 ak2 <- lw_vkey(ls, o0);
+    $var: int64 at2 <- cv_width(ak2);
+    $var: int64 fk <- cv_afield(vx, ak2, idx);
+    $var: int64 off <- lw_tlay(vx, at2, idx);
+    $if (op == 0xBB) {
+        $var: int64 src <- lw_vaddr(cx, lw_v(ls, o0), off);
+        $if (cv_is(fk, CK_AGG) || cv_is(fk, CK_VEC)) {
+            $var: int64 fb <- 0;
+            $var: int64 fcp <- 0;
+            $if (cv_is(fk, CK_AGG)) { fb <- lw_abytes(vx, cv_width(fk)); fcp <- lw_tlay(vx, cv_width(fk), 0 - 1); }
+            $else { fb <- lw_vbytes(vx, fk); fcp <- fb; }
+            $var: int64 freg <- lw_vregion(cx, fb);
+            vir_emit(cx, VO_MEMCPY, 0, freg, src, fcp);
+            lw_vdef(ls, freg, fk);
+            $ret 0;
+        }
+        $ret lw_fload(ls, src, fk);
+    }
+    # insert: a copy of the aggregate with one field replaced
+    $var: int64 ib <- lw_abytes(vx, at2);
+    $var: int64 ireg <- lw_vregion(cx, ib);
+    vir_emit(cx, VO_MEMCPY, 0, ireg, lw_v(ls, o0), lw_tlay(vx, at2, 0 - 1));
+    $var: int64 dst <- lw_vaddr(cx, ireg, off);
+    $if (cv_is(fk, CK_AGG)) { vir_emit(cx, VO_MEMCPY, 0, dst, lw_v(ls, o1), lw_tlay(vx, cv_width(fk), 0 - 1)); }
+    $else $if (cv_is(fk, CK_VEC)) { vir_emit(cx, VO_MEMCPY, 0, dst, lw_v(ls, o1), lw_vbytes(vx, fk)); }
+    $else { $if (lw_fstore(ls, dst, o1, fk) < 0) { $ret 0 - 1; } }
+    lw_vdef(ls, ireg, ak2);
     $ret 0;
 }
 $fn: lw_instr(ptr ls, int64 op, ptr pf) -> int64 {
@@ -4870,10 +5995,17 @@ $fn: lw_instr(ptr ls, int64 op, ptr pf) -> int64 {
     $if (op == 0x88 || op == 0xAA || op == 0xBF || op == 0xAC) { lw_esc(ls, o1); lw_esc(ls, o2); }
     $else $if (op == 0x89 || op == 0xAB) { lw_esc(ls, o0); lw_esc(ls, o2); }
     $else { lw_esc(ls, o0); lw_esc(ls, o1); lw_esc(ls, o2); }
+    # a vector, mask or aggregate is a region in the frame: it is not passed in a call, returned or sent along an edge by this back end
+    $if (op == 0xC0 || op == 0xC1) {
+        $var: ptr gl <- rd(pf, 80) as ptr;
+        $var: int64 gk <- 0;
+        $while (gk < rd(pf, 72)) { $if (lw_vkey(ls, rd(gl, gk * 8)) != 0) { $ret cv_bad(cx, "this back end passes no vector or aggregate value in a call"); } gk <- gk + 1; }
+    }
     # vectors
     $var: int64 vk0 <- 0;
     $if (o0 >= 0) { vk0 <- lw_vkey(ls, o0); }
-    $if (vk0 != 0 || op == 0xB0 || (op == 0x88 && cv_is(cv_tkey(vx, t), CK_VEC))) { $ret lw_vec(ls, op, pf); }
+    $if (cv_is(vk0, CK_AGG) || op == 0xBB || op == 0xBC || ((op == 0x13 || op == 0x88) && cv_is(cv_tkey(vx, t), CK_AGG))) { $ret lw_agg(ls, op, pf); }
+    $if (vk0 != 0 || op == 0xB0 || (op >= 0xB5 && op <= 0xB8) || (op == 0x88 && cv_is(cv_tkey(vx, t), CK_VEC))) { $ret lw_vec(ls, op, pf); }
     # constants
     $if (op == 0x10 || (op >= 0x18 && op <= 0x1C)) {
         $var: int64 cw <- 64;
@@ -5097,7 +6229,9 @@ $fn: lw_instr(ptr ls, int64 op, ptr pf) -> int64 {
         wr(ls, 128, aidx + 1);
         $var: int64 akey <- 0 - 1;
         $var: int64 ncell <- 1;
-        $if (rd(at, 0) == 6) { ncell <- rd(at, 16); } $else { akey <- cv_tkey(vx, t); }
+        $if (rd(at, 0) == 6) { ncell <- rd(at, 16); $var: int64 nb2 <- lw_abytes(vx, t) / 8; $if (nb2 > ncell) { ncell <- nb2; } }
+        $else $if (rd(at, 0) == 7 || rd(at, 0) == 13) { ncell <- lw_abytes(vx, t) / 8; }
+        $else { akey <- cv_tkey(vx, t); }
         wr(rd(ls, 152) as ptr, aidx * 8, akey);
         $if (rd(ls, 136) == 1 && akey >= 0 && rd(rd(ls, 144) as ptr, aidx * 8) == 0) {
             # promoted: one slot of the value type, no address
@@ -5189,7 +6323,7 @@ $fn: lw_parse(ptr ls, int64 op, ptr pf) -> int64 {
     $var: ptr cx <- rd(ls, 0) as ptr;
     $var: ptr vx <- rd(ls, 8) as ptr;
     mem_zero(pf, 96);
-    wr(pf, 0, 0 - 1); wr(pf, 8, 0 - 1); wr(pf, 16, 0 - 1);
+    wr(pf, 0, 0 - 1); wr(pf, 8, 0 - 1); wr(pf, 16, 0 - 1); wr(pf, 88, 0 - 1);
     $var: ptr tp <- fl_tmpl(op);
     $if (tp as int64 == 0) { out_str(2, "opcode "); out_dec(cx, 2, op); out_str(2, "\n"); $ret cv_bad(cx, "operation not lowered by this back end"); }
     $var: int64 nv <- 0;
@@ -5197,9 +6331,17 @@ $fn: lw_parse(ptr ls, int64 op, ptr pf) -> int64 {
     $var: int64 ti <- 0;
     $while (load_u8(tp + ti) != 0) {
         $var: int64 lt <- load_u8(tp + ti);
-        $if (lt == 118) { wr(pf, nv * 8, lw_operand(ls)); nv <- nv + 1; }
+        $if (lt == 118) { $var: int64 po <- nv * 8; $if (nv == 3) { po <- 88; } wr(pf, po, lw_operand(ls)); nv <- nv + 1; }
         $else $if (lt == 116) { wr(pf, 24, br_uleb(cx, 5) as int64); }
         $else $if (lt == 115) { wr(pf, 32, br_sleb(cx, 10)); }
+        $else $if (lt == 117) { wr(pf, 32, br_uleb(cx, 5) as int64); }
+        $else $if (lt == 85) {
+            $var: int64 un <- br_uleb(cx, 5) as int64;
+            $var: ptr ul <- arena_alloc(cx, un * 8 + 8);
+            $var: int64 uq <- 0;
+            $while (uq < un && rd(cx, B_RERR) == 0) { wr(ul, uq * 8, br_uleb(cx, 5) as int64); uq <- uq + 1; }
+            wr(pf, 72, un); wr(pf, 80, ul as int64);
+        }
         $else $if (lt == 98 || lt == 102 || lt == 109 || lt == 111) { wr(pf, 40 + nb * 8, br_byte(cx)); nb <- nb + 1; }
         $else $if (lt == 67) { wr(pf, 56, br_uleb(cx, 5) as int64); }
         $else $if (lt == 88) { wr(pf, 64, br_uleb(cx, 5) as int64); }
@@ -5243,7 +6385,7 @@ $fn: lw_pass(ptr cx, ptr lp) -> int64 {
     wr(ls, 112, arena_alloc(cx, maxv * 8) as int64); wr(ls, 120, arena_alloc(cx, maxv * 8) as int64);
     mem_zero(rd(ls, 40) as ptr, maxv * 8);
     wr(ls, 56, np);
-    wr(ls, 160, 0); wr(ls, 168, arena_alloc(cx, 64 * 40 + 8) as int64);
+    wr(ls, 160, 0); wr(ls, 168, arena_alloc(cx, (blen + 8) * 40 + 8) as int64); wr(ls, 176, blen + 8);
     wr(ls, 184, arena_alloc(cx, maxv * 8 + 8) as int64); wr(ls, 192, arena_alloc(cx, maxv * 8 + 8) as int64); wr(ls, 200, arena_alloc(cx, maxv * 8 + 8) as int64);
     mem_zero(rd(ls, 184) as ptr, maxv * 8 + 8); mem_zero(rd(ls, 192) as ptr, maxv * 8 + 8); mem_zero(rd(ls, 200) as ptr, maxv * 8 + 8);
     wr(ls, 208, arena_alloc(cx, maxv * 8 + 8) as int64); mem_zero(rd(ls, 208) as ptr, maxv * 8 + 8);
@@ -5262,12 +6404,13 @@ $fn: lw_pass(ptr cx, ptr lp) -> int64 {
     $var: int64 nb <- 0;
     $var: int64 open <- 0;
     $while (br_left(cx) > 0) {
-        $if (open == 0) { lw_flush_edges(ls); wr(ls, 64, nb); $if (nb > 0) { lw_label_here(cx, nb); lw_block_params(ls, nb); } open <- 1; }
+        $if (open == 0) { wr(ls, 64, nb); $if (nb > 0) { lw_label_here(cx, nb); lw_block_params(ls, nb); } open <- 1; }
         $var: int64 op <- br_byte(cx);
         $var: int64 bk <- rd(ls, 64);
         $if (op == 0x00) {
             $var: int64 v <- lw_operand(ls);
             lw_esc(ls, v);
+            $if (lw_vkey(ls, v) != 0) { $ret cv_bad(cx, "this back end returns no vector or aggregate value"); }
             vir_emit(cx, VO_RET | (lw_t(ls, v) <&s 8), 0, lw_v(ls, v), 0, 0);
             nb <- nb + 1; open <- 0;
         }
@@ -5356,11 +6499,11 @@ $fn: lw_pass(ptr cx, ptr lp) -> int64 {
                 $var: int64 wd <- cv_width(lw_vk(ls, ca));
                 $if (wd < 64) { cm <- imm & ((1 <&s wd) - 1); }
                 lw_set(ls, base, lw_const(cx, mtc, cm), mtc);
-                wr(ls, 48, base + 1);
                 cb <- base;
             }
             $var: int64 t3 <- lw_edge(ls);
             $var: int64 t4 <- lw_edge(ls);
+            $if (op >= 0xF2) { wr(ls, 48, base + 1); }
             $var: int64 res0 <- rd(ls, 48);
             wr(pf, 0, ca); wr(pf, 8, cb); wr(pf, 16, 0 - 1); wr(pf, 24, 0 - 1);
             $var: int64 pred <- op - 0xE8;
@@ -8110,6 +9253,28 @@ $fn: tr_write_rmap(ptr cx, ptr tr, ptr idx, int64 nf) -> ptr {
             }
         }
         q <- q + 1;
+    }
+    # the data image (the global variables of the module) is one entity after the functions: it maps to the first top-level `$var` statement in file order
+    $if (rd(cx, Y_GSIZE) > 0) {
+        $var: int64 gnode <- 0 - 1;
+        $var: int64 gf <- 0;
+        $while (gf < rd(tr, TF_NF) && gnode < 0) {
+            $var: int64 grt <- trg(tr, TF_ROOT, gf);
+            $var: int64 gc <- 0;
+            $while (gc < trg(tr, TF_NCH, grt) && gnode < 0) {
+                $var: int64 gst <- tr_child(tr, grt, gc);
+                $if (trg(tr, TF_KIND, gst) == TR_STMT && trg(tr, TF_NCH, gst) >= 1 && tr_is_word(tr, tr_child(tr, gst, 0), "$var")) { gnode <- gst; }
+                gc <- gc + 1;
+            }
+            gf <- gf + 1;
+        }
+        $if (gnode >= 0) {
+            $var: int64 gu <- rd(cx, Y_NIMP) + nfr;
+            $if (prev < 0) { bwu(rows, gu as uint64); } $else { bwu(rows, (gu - prev - 1) as uint64); }
+            prev <- gu;
+            bwu(rows, tr_wid(tr, gnode) as uint64);
+            cnt2 <- cnt2 + 1;
+        }
     }
     bwu(b, cnt2 as uint64);
     bb_put(b, bb_ptr(rows), bb_len(rows));
