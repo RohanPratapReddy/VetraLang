@@ -1,13 +1,13 @@
 $lang: 6;
-// ============================================================================
-// Vetra Unified VBF v2.2 + DCVBF v2.2 Compiler, Container, Verifier & Recovery
-// File: vetra/vdk/tools/vetrac/compl/bytecode/vbf/vbf_unified_engine.vtra
-// Spec Alignment:
-//   - /root/projects/Vetra/.dmp/.vbf/operational-bytecodes-v14.xlsx (5,005 ops)
-//   - All 34 docs/platform/vbf/* + 25 docs/platform/dcvbf/* specifications
-//   - docs/conventions/unified-value-container-format.md (Domain 26, subtype 3)
-//   - docs/adv-math-calc/* (Analytical DAG signatures)
-// ============================================================================
+# ============================================================================
+# Vetra Unified VBF v2.2 + DCVBF v2.2 Compiler, Container, Verifier & Recovery
+# File: vetra/vdk/tools/vetrac/compl/bytecode/vbf/vbf_unified_engine.vtra
+# Spec Alignment:
+#   - /root/projects/Vetra/.dmp/.vbf/operational-bytecodes-v14.xlsx (5,005 ops)
+#   - All 34 docs/platform/vbf/* + 25 docs/platform/dcvbf/* specifications
+#   - docs/conventions/unified-value-container-format.md (Domain 26, subtype 3)
+#   - docs/adv-math-calc/* (Analytical DAG signatures)
+# ============================================================================
 
 $import: ./vbf_lexer::{
     VbfLexer, VbfToken, VbfTokenKind, VbfSpan, VbfTriviaRecord, VbfTokenRing, VbfTriviaKind, VbfNumSuffix, VbfLexOpBinding, VbfLexConfigTable
@@ -33,10 +33,10 @@ $import: vetra.vlib._base.encoding.codecs_marshal::{
     VarintCodec, BaseCodecEngine, EncBaseVariant
 };
 
-// ============================================================================
-// PART 1: Error Bands (@error_band, MSB 0x00) & Unified Diagnostics
-// Layout: [0x00:8 | namespace:24 | local_number:32]
-// ============================================================================
+# ============================================================================
+# PART 1: Error Bands (@error_band, MSB 0x00) & Unified Diagnostics
+# Layout: [0x00:8 | namespace:24 | local_number:32]
+# ============================================================================
 
 @error_band(ns = 0, name = "VBF_DCVBF_CORE")
 $enum: VbfError : uint32 {
@@ -118,10 +118,10 @@ $fn: vbf_error_message(err: VbfError) -> $list[uint8] {
     }
 }
 
-// ============================================================================
-// PART 2: Unified 64-bit / 8-byte Word Codec (All 13 MSB Classifiers)
-// Word Layout: [MSB_Class:8 (bits 63..56) | Header_Meta:24 (55..32) | Payload_ID:32 (31..0)]
-// ============================================================================
+# ============================================================================
+# PART 2: Unified 64-bit / 8-byte Word Codec (All 13 MSB Classifiers)
+# Word Layout: [MSB_Class:8 (bits 63..56) | Header_Meta:24 (55..32) | Payload_ID:32 (31..0)]
+# ============================================================================
 
 $enum: VbfMsbClassifier : uint8 {
     CLS_ERROR_BAND      = 0x00,
@@ -178,18 +178,18 @@ $impl: VbfWord64 {
     }
 }
 
-// 0x01 Fast-Ctrl Ring-0 <-> Ring-3 Signal/Syscall/SIGTERM/Interrupt Descriptor
+# 0x01 Fast-Ctrl Ring-0 <-> Ring-3 Signal/Syscall/SIGTERM/Interrupt Descriptor
 $struct: VbfFastCtrlSignal {
-    uint8  ctrl_mask;        // bits[55:53]: __pipeline__ | __vetragot__ | __vctrl__
-    uint8  ring_dir;         // bit[52]: 0=R0->R3, 1=R3->R0
-    uint8  lane_prio;        // bits[51:50]
-    uint8  sync_gate;        // bit[49]
-    uint8  event_class;      // bits[48:46]
-    uint8  exec_mode;        // bits[45:44]: single|serial|parallel|wave
-    uint8  ctrl_action;      // bits[43:40]
-    uint8  batch_scale_log2; // bits[39:35]: 2^0..2^30
-    uint8  epoch_tag;        // bits[34:32]
-    uint32 descriptor32;     // bits[31:0]
+    uint8  ctrl_mask;        # bits[55:53]: __pipeline__ | __vetragot__ | __vctrl__
+    uint8  ring_dir;         # bit[52]: 0=R0->R3, 1=R3->R0
+    uint8  lane_prio;        # bits[51:50]
+    uint8  sync_gate;        # bit[49]
+    uint8  event_class;      # bits[48:46]
+    uint8  exec_mode;        # bits[45:44]: single|serial|parallel|wave
+    uint8  ctrl_action;      # bits[43:40]
+    uint8  batch_scale_log2; # bits[39:35]: 2^0..2^30
+    uint8  epoch_tag;        # bits[34:32]
+    uint32 descriptor32;     # bits[31:0]
 }
 
 $impl: VbfFastCtrlSignal {
@@ -207,7 +207,7 @@ $impl: VbfFastCtrlSignal {
     }
 }
 
-// 0x02 $vmem Control Descriptor
+# 0x02 $vmem Control Descriptor
 $struct: VbfVmemControl {
     uint8  tier_id;
     uint8  vmem_op;
@@ -236,9 +236,9 @@ $impl: VbfVmemControl {
     }
 }
 
-// 0x03 Dunder Objects & Kernels Registry Descriptor (Canonical MSB 0x03 Layout)
-// bits[63:56]=0x03 | [55:53]=OBJ_KIND | [52:50]=LIFECYCLE_OP | [49:48]=PRIV_SCOPE
-// [47:45]=WIDTH_OR_ARCH | [44:42]=DET_SEAL | [41:40]=EXEC_CLASS | [39:36]=DOMAIN_BANK | [35:32]=ABI_REV
+# 0x03 Dunder Objects & Kernels Registry Descriptor (Canonical MSB 0x03 Layout)
+# bits[63:56]=0x03 | [55:53]=OBJ_KIND | [52:50]=LIFECYCLE_OP | [49:48]=PRIV_SCOPE
+# [47:45]=WIDTH_OR_ARCH | [44:42]=DET_SEAL | [41:40]=EXEC_CLASS | [39:36]=DOMAIN_BANK | [35:32]=ABI_REV
 $enum: DunderObjKind : uint8 {
     Phase0Dunder   = 0,
     CpuKernel      = 1,
@@ -343,13 +343,13 @@ $fn: vbf_is_dunder_word64(word64: uint64) -> bool {
     $ret ((word64 >> 56) & 0xFF) == 0x03;
 }
 
-// 0x04 Translational Engine Descriptor (Forward/Reverse, wired to ../translational)
+# 0x04 Translational Engine Descriptor (Forward/Reverse, wired to ../translational)
 $struct: VbfTranslationalWord {
-    uint8  direction;       // 0=fwd_vbf, 1=fwd_native, 2=rev_src, 3=rev_compile_exec
+    uint8  direction;       # 0=fwd_vbf, 1=fwd_native, 2=rev_src, 3=rev_compile_exec
     uint8  intermediate_fmt;
-    uint8  translate_mode;  // 0=Mode A .. 3=Mode D
+    uint8  translate_mode;  # 0=Mode A .. 3=Mode D
     uint8  fidelity_trust;
-    uint8  lang_id;         // 0..63
+    uint8  lang_id;         # 0..63
     uint8  pipeline_stage;
     uint8  target_arch;
     uint8  opt_cache_flags;
@@ -390,7 +390,7 @@ $impl: VbfTranslationalWord {
     }
 }
 
-// 0x80 Custom User-Defined Interrupts (Mandatory 0x80 -> 0x01 dependency check)
+# 0x80 Custom User-Defined Interrupts (Mandatory 0x80 -> 0x01 dependency check)
 $struct: VbfUserIrqWord {
     uint32 hdr24;
     uint32 irq_payload32;
@@ -411,10 +411,10 @@ $impl: VbfUserIrqWord {
     }
 }
 
-// 0x82 / 0x83 / 0x84 Dynamic Packages, Imports & Modules/Containers
+# 0x82 / 0x83 / 0x84 Dynamic Packages, Imports & Modules/Containers
 $struct: VbfDynamicEntityWord {
-    uint8  msb_cls;     // 0x82, 0x83, or 0x84
-    uint8  lang_origin; // 0=pure_vetra, 1=mixed_polyglot, 2=pure_foreign
+    uint8  msb_cls;     # 0x82, 0x83, or 0x84
+    uint8  lang_origin; # 0=pure_vetra, 1=mixed_polyglot, 2=pure_foreign
     uint8  container_kind;
     uint16 scope_flags12;
     uint32 dynamic_id32;
@@ -436,11 +436,11 @@ $fn: vbf_is_valid_msb_classifier(msb: uint8) -> bool {
     $ret false;
 }
 
-// ============================================================================
-// PART 3: Runtime .vcf Config Loader, Dynamic Registry & AOT/JIT Cache
-// Zero hardcoded opcode tables — loads operational-bytecodes.vcf dynamically.
-// Forward-compatible: unknown [sections], keys, and @ext: fields preserved.
-// ============================================================================
+# ============================================================================
+# PART 3: Runtime .vcf Config Loader, Dynamic Registry & AOT/JIT Cache
+# Zero hardcoded opcode tables — loads operational-bytecodes.vcf dynamically.
+# Forward-compatible: unknown [sections], keys, and @ext: fields preserved.
+# ============================================================================
 
 $enum: VbfCompileMode : uint8 {
     MODE_AOT = 1,
@@ -456,7 +456,7 @@ $struct: VbfOpEntry {
     uint16 flags;
     uint64 op_hash;
     uint64 sym_hash;
-    uint8  kind_flags; // bit0=opcode, bit1=dtype, bit2=constant
+    uint8  kind_flags; # bit0=opcode, bit1=dtype, bit2=constant
 }
 
 $impl: VbfOpEntry {
@@ -625,9 +625,9 @@ $impl: VbfRuntimeConfig {
     }
 }
 
-// ----------------------------------------------------------------------------
-// Streaming .vcf Parser Helpers
-// ----------------------------------------------------------------------------
+# ----------------------------------------------------------------------------
+# Streaming .vcf Parser Helpers
+# ----------------------------------------------------------------------------
 $fn: _vcf_trim(buf: &$list[uint8]) -> $list[uint8] {
     $var: uint64 s <- 0;
     $while (s < buf.len() && (buf[s] == 32 || buf[s] == 9 || buf[s] == 13)) { s <- s + 1; }
@@ -689,7 +689,7 @@ $fn: _vcf_parse_u64(buf: &$list[uint8]) -> Result[uint64, VbfError] {
 }
 
 $fn: _vcf_split_row_fields(line: &$list[uint8]) -> $list[$list[uint8]] {
-    // Splits on unescaped '|', unescaping '\|' and '\\'
+    # Splits on unescaped '|', unescaping '\|' and '\\'
     $var: $list[$list[uint8]] cols <- [];
     $var: $list[uint8] cur <- [];
     $var: uint64 i <- 0;
@@ -743,14 +743,14 @@ $impl: VbfVcfParser {
         $var: VbfRuntimeConfig cfg <- VbfRuntimeConfig::empty();
         cfg.config_hash32 <- Sha256Hasher::oneshot(vcf_bytes);
 
-        $var: $list[uint8] sec_meta <- [109, 101, 116, 97]; // meta
-        $var: $list[uint8] sec_hc   <- [104, 101, 97, 100, 101, 114, 95, 99, 108, 97, 115, 115, 105, 102, 105, 101, 114, 115]; // header_classifiers
-        $var: $list[uint8] sec_spec <- [118, 98, 102, 95, 100, 99, 118, 98, 102, 95, 115, 112, 101, 99]; // vbf_dcvbf_spec
-        $var: $list[uint8] sec_abi  <- [97, 98, 105, 95, 114, 117, 108, 101, 115]; // abi_rules
-        $var: $list[uint8] sec_sum  <- [115, 117, 109, 109, 97, 114, 121]; // summary
-        $var: $list[uint8] sec_sht  <- [115, 104, 101, 101, 116, 46]; // sheet.
-        $var: $list[uint8] row_pfx  <- [64, 114, 111, 119, 58]; // @row:
-        $var: $list[uint8] k_schema <- [115, 99, 104, 101, 109, 97, 95, 118, 101, 114, 115, 105, 111, 110]; // schema_version
+        $var: $list[uint8] sec_meta <- [109, 101, 116, 97]; # meta
+        $var: $list[uint8] sec_hc   <- [104, 101, 97, 100, 101, 114, 95, 99, 108, 97, 115, 115, 105, 102, 105, 101, 114, 115]; # header_classifiers
+        $var: $list[uint8] sec_spec <- [118, 98, 102, 95, 100, 99, 118, 98, 102, 95, 115, 112, 101, 99]; # vbf_dcvbf_spec
+        $var: $list[uint8] sec_abi  <- [97, 98, 105, 95, 114, 117, 108, 101, 115]; # abi_rules
+        $var: $list[uint8] sec_sum  <- [115, 117, 109, 109, 97, 114, 121]; # summary
+        $var: $list[uint8] sec_sht  <- [115, 104, 101, 101, 116, 46]; # sheet.
+        $var: $list[uint8] row_pfx  <- [64, 114, 111, 119, 58]; # @row:
+        $var: $list[uint8] k_schema <- [115, 99, 104, 101, 109, 97, 95, 118, 101, 114, 115, 105, 111, 110]; # schema_version
         $var: $list[uint8] k_minsch <- [109, 105, 110, 95, 99, 111, 109, 112, 97, 116, 105, 98, 108, 101, 95, 115, 99, 104, 101, 109, 97];
         $var: $list[uint8] k_totop  <- [116, 111, 116, 97, 108, 95, 111, 112, 99, 111, 100, 101, 115];
         $var: $list[uint8] k_kind   <- [107, 105, 110, 100];
@@ -769,7 +769,7 @@ $impl: VbfVcfParser {
             $var: $list[uint8] line <- _vcf_trim(&raw_line);
             $if (line.len() == 0 || line[0] == 35) { $cont; }
 
-            // Section header [name]
+            # Section header [name]
             $if (line[0] == 91 && line[line.len() - 1] == 93) {
                 $var: $list[uint8] sname <- [];
                 $var: uint64 si <- 1;
@@ -783,14 +783,14 @@ $impl: VbfVcfParser {
                     $cslf.cur_sec <- VcfSectionKind::VCF_SEC_SHEET;
                     $cslf.cur_sheet_kind_flags <- 1;
                 } $else {
-                    // Forward compatibility: unknown sections do not fail parsing
+                    # Forward compatibility: unknown sections do not fail parsing
                     $cslf.cur_sec <- VcfSectionKind::VCF_SEC_UNKNOWN;
                     cfg.unknown_extensions.push(_vbf_fnv64_str(&sname));
                 }
                 $cont;
             }
 
-            // @row: record
+            # @row: record
             $if (_vcf_starts_with(&line, &row_pfx)) {
                 $var: $list[uint8] body <- [];
                 $var: uint64 bi <- 5;
@@ -858,7 +858,7 @@ $impl: VbfVcfParser {
                 $cont;
             }
 
-            // key = value line
+            # key = value line
             $var: uint64 eq_pos <- 0;
             $var: bool found_eq <- false;
             $while (eq_pos < line.len()) {
@@ -907,7 +907,7 @@ $impl: VbfVcfParser {
     }
 }
 
-// JIT Hot-Reload Config Cache + AOT Binding Support
+# JIT Hot-Reload Config Cache + AOT Binding Support
 $struct: VbfConfigCache {
     bool             loaded;
     VbfCompileMode   mode;
@@ -930,7 +930,7 @@ $impl: VbfConfigCache {
     $mtd: load_or_reload(vcf_bytes: &$list[uint8]) -> Result[bool, VbfError] {
         $var: $list[uint8] h <- Sha256Hasher::oneshot(vcf_bytes);
         $if ($cslf.loaded && _vcf_eq_ascii(&$cslf.cached_hash32, &h)) {
-            $ret Result[bool, VbfError]::Ok(false); // Cache hit
+            $ret Result[bool, VbfError]::Ok(false); # Cache hit
         }
         $var: VbfVcfParser parser <- VbfVcfParser::new();
         $match: parser.parse_bytes(vcf_bytes) {
@@ -940,21 +940,21 @@ $impl: VbfConfigCache {
                 $cslf.cached_hash32 <- h;
                 $cslf.loaded <- true;
                 $cslf.reload_count <- $cslf.reload_count + 1;
-                $ret Result[bool, VbfError]::Ok(true); // Reloaded
+                $ret Result[bool, VbfError]::Ok(true); # Reloaded
             }
         }
     }
 }
-// ============================================================================
-// PART 4: UVCF Bulk Storage (Domain 26, Subtype 3) & Normative VLZ Codec
-// ============================================================================
+# ============================================================================
+# PART 4: UVCF Bulk Storage (Domain 26, Subtype 3) & Normative VLZ Codec
+# ============================================================================
 
 $struct: UvcfHeader {
-    uint8  domain;          // 26 = VBF/DCVBF bulk stream
-    uint8  subtype;         // 3 = unified 64-bit word stream (N=64)
-    uint8  bit_width;       // 64
-    uint8  compressed;      // 0=raw, 1=RLE/factored
-    uint32 elem_count;      // number of 64-bit words
+    uint8  domain;          # 26 = VBF/DCVBF bulk stream
+    uint8  subtype;         # 3 = unified 64-bit word stream (N=64)
+    uint8  bit_width;       # 64
+    uint8  compressed;      # 0=raw, 1=RLE/factored
+    uint32 elem_count;      # number of 64-bit words
 }
 
 $impl: UvcfHeader {
@@ -1024,7 +1024,7 @@ $fn: uvcf_encode_words(words: &$list[uint64], allow_rle: bool) -> $list[uint8] {
         }
         $ret out;
     }
-    // Homogeneous run-length factoring: [run_len_varint][word_8bytes]
+    # Homogeneous run-length factoring: [run_len_varint][word_8bytes]
     $var: VarintCodec vc <- VarintCodec::new();
     $var: uint64 i <- 0;
     $while (i < words.len()) {
@@ -1105,7 +1105,7 @@ $fn: uvcf_decode_words(buf: &$list[uint8]) -> Result[$list[uint64], VbfError] {
     }
 }
 
-// Normative VLZ Codec (64 KiB LZ77 sliding window + token framing + Zstd dispatch)
+# Normative VLZ Codec (64 KiB LZ77 sliding window + token framing + Zstd dispatch)
 $struct: VlzCodec {
     uint64 window_size;
     uint32 max_expansion_ratio;
@@ -1117,7 +1117,7 @@ $impl: VlzCodec {
     }
 
     $mtd: compress(raw: &$list[uint8]) -> $list[uint8] {
-        // Header: "VLZ1" (4B) + raw_len (4B LE) + token stream
+        # Header: "VLZ1" (4B) + raw_len (4B LE) + token stream
         $var: $list[uint8] out <- [86, 76, 90, 49];
         $var: uint32 rlen <- raw.len() as uint32;
         out.push((rlen & 0xFF) as uint8);
@@ -1148,7 +1148,7 @@ $impl: VlzCodec {
                 out.push(((best_dist >> 8) & 0xFF) as uint8);
                 pos <- pos + best_len;
             } $else {
-                // Literal run up to 127 bytes
+                # Literal run up to 127 bytes
                 $var: uint64 lit_start <- pos;
                 $var: uint64 lit_len <- 1;
                 pos <- pos + 1;
@@ -1231,9 +1231,9 @@ $impl: VlzCodec {
     }
 }
 
-// ============================================================================
-// PART 5: Container Header, Section Table, Pools, Inode Links & Canonical Form
-// ============================================================================
+# ============================================================================
+# PART 5: Container Header, Section Table, Pools, Inode Links & Canonical Form
+# ============================================================================
 
 $enum: VbfSectionKind : uint16 {
     SEC_STRING_POOL     = 1,
@@ -1281,11 +1281,11 @@ $impl: VbfSectionEntry {
 }
 
 $struct: VbfContainer {
-    uint32                  magic;          // 0x56424600 ("VBF\0") or 0x44435642 ("DCVB")
-    uint16                  version_major;  // 2
-    uint16                  version_minor;  // 2
-    uint32                  flags;          // bit0=HAS_RECOVERY, bit1=SEALED, bit2=POLYGLOT, bit3=UVCF
-    uint8                   fidelity_level; // 0=L0, 1=L1, 2=L2, 3=L3
+    uint32                  magic;          # 0x56424600 ("VBF\0") or 0x44435642 ("DCVB")
+    uint16                  version_major;  # 2
+    uint16                  version_minor;  # 2
+    uint32                  flags;          # bit0=HAS_RECOVERY, bit1=SEALED, bit2=POLYGLOT, bit3=UVCF
+    uint8                   fidelity_level; # 0=L0, 1=L1, 2=L2, 3=L3
     $list[VbfSectionEntry]  sections;
     $list[uint8]            mod_hash32;
 }
@@ -1293,10 +1293,10 @@ $struct: VbfContainer {
 $impl: VbfContainer {
     $fn: new(is_dcvbf: bool, fidelity_level: uint8) -> VbfContainer {
         $var: uint32 mag <- 0x56424600;
-        $var: uint32 fl <- 0x00000008; // F_UVCF_COMPRESSED
+        $var: uint32 fl <- 0x00000008; # F_UVCF_COMPRESSED
         $if (is_dcvbf) {
             mag <- 0x44435642;
-            fl <- fl | 0x00000001; // F_HAS_RECOVERY
+            fl <- fl | 0x00000001; # F_HAS_RECOVERY
         }
         $ret VbfContainer {
             magic: mag,
@@ -1313,7 +1313,7 @@ $impl: VbfContainer {
         $cslf.sections.push(sec);
     }
 
-    // Canonical sort by section kind ascending (VBF Doc 9)
+    # Canonical sort by section kind ascending (VBF Doc 9)
     $mtd: canonicalize_sections() -> void {
         $var: uint64 n <- $cslf.sections.len();
         $var: uint64 i <- 0;
@@ -1345,7 +1345,7 @@ $impl: VbfContainer {
         }
 
         $var: $list[uint8] out <- [];
-        // 24-byte container header
+        # 24-byte container header
         _vbf_push_u32_le(&mut out, $cslf.magic);
         _vbf_push_u16_le(&mut out, $cslf.version_major);
         _vbf_push_u16_le(&mut out, $cslf.version_minor);
@@ -1356,7 +1356,7 @@ $impl: VbfContainer {
         _vbf_push_u32_le(&mut out, cur_off);
         _vbf_push_u32_le(&mut out, 0);
 
-        // Section directory
+        # Section directory
         i <- 0;
         $while (i < $cslf.sections.len()) {
             $var: VbfSectionEntry s <- $cslf.sections[i];
@@ -1369,7 +1369,7 @@ $impl: VbfContainer {
             i <- i + 1;
         }
 
-        // Section payloads
+        # Section payloads
         i <- 0;
         $while (i < $cslf.sections.len()) {
             $var: uint64 j <- 0;
@@ -1380,7 +1380,7 @@ $impl: VbfContainer {
             i <- i + 1;
         }
 
-        // Compute deterministic MOD_HASH (SHA-256)
+        # Compute deterministic MOD_HASH (SHA-256)
         $cslf.mod_hash32 <- Sha256Hasher::oneshot(&out);
         $ret out;
     }
@@ -1471,9 +1471,9 @@ $fn: _vbf_read_u32_le(buf: &$list[uint8], off: uint64) -> uint32 {
         | ((buf[off + 3] as uint32) << 24);
 }
 
-// ============================================================================
-// PART 6: AST-Free Single-Pass Streaming Emitter & Structured Control Flow
-// ============================================================================
+# ============================================================================
+# PART 6: AST-Free Single-Pass Streaming Emitter & Structured Control Flow
+# ============================================================================
 
 $enum: VbfFrameKind : uint8 {
     FRM_MODULE    = 1,
@@ -1648,9 +1648,9 @@ $impl: VbfStreamingEmitter {
     }
 }
 
-// ============================================================================
-// PART 7: adv-math-calc Analytical Signatures & AST-Free DAG Builder
-// ============================================================================
+# ============================================================================
+# PART 7: adv-math-calc Analytical Signatures & AST-Free DAG Builder
+# ============================================================================
 
 $enum: VbfDagNodeKind : uint8 {
     DAG_VAR         = 1,
@@ -1699,7 +1699,7 @@ $impl: VbfMathDag {
         $ret nid;
     }
 
-    // Symbolic forward-mode differentiation d(node)/d(var_id)
+    # Symbolic forward-mode differentiation d(node)/d(var_id)
     $mtd: differentiate(node_id: uint32, var_id: uint32) -> uint32 {
         $if ((node_id as uint64) >= $cslf.nodes.len()) { $ret 0; }
         $var: VbfDagNode n <- $cslf.nodes[node_id as uint64];
@@ -1751,9 +1751,9 @@ $impl: VbfMathDag {
     }
 }
 
-// ============================================================================
-// PART 8: Integrity Hashes, Seal Binding & DCVBF XChaCha20-Poly1305 AEAD
-// ============================================================================
+# ============================================================================
+# PART 8: Integrity Hashes, Seal Binding & DCVBF XChaCha20-Poly1305 AEAD
+# ============================================================================
 
 $fn: _vbf_chacha20_block(key32: &$list[uint8], counter: uint32, nonce12: &$list[uint8]) -> $list[uint32] {
     $var: ChaCha20BlockState st <- ChaCha20BlockState::new(counter);
@@ -1946,9 +1946,9 @@ $fn: dcvbf_strip_recovery(c: &VbfContainer, authorized: bool) -> Result[VbfConta
     $ret Result[VbfContainer, DcvbfError]::Ok(out);
 }
 
-// ============================================================================
-// PART 9: Complete Structural, Type, SSA, Control-Flow & Security Verifier
-// ============================================================================
+# ============================================================================
+# PART 9: Complete Structural, Type, SSA, Control-Flow & Security Verifier
+# ============================================================================
 
 $struct: VbfVerifier {
     VbfRuntimeConfig config;
@@ -1973,7 +1973,7 @@ $impl: VbfVerifier {
             }
             i <- i + 1;
         }
-        // Verify code words if present
+        # Verify code words if present
         i <- 0;
         $while (i < c.sections.len()) {
             $if (c.sections[i].kind == VbfSectionKind::SEC_CODE_WORDS) {
@@ -2005,9 +2005,9 @@ $impl: VbfVerifier {
     }
 }
 
-// ============================================================================
-// PART 10: DCVBF Round-Trip Recovery (L0-L3), .vbfs Text Codec & 0x04 Dispatch
-// ============================================================================
+# ============================================================================
+# PART 10: DCVBF Round-Trip Recovery (L0-L3), .vbfs Text Codec & 0x04 Dispatch
+# ============================================================================
 
 $fn: dcvbf_recover_source(c: &VbfContainer, target_level: uint8) -> Result[$list[uint8], DcvbfError] {
     $if (c.magic != 0x44435642) {
@@ -2016,7 +2016,7 @@ $fn: dcvbf_recover_source(c: &VbfContainer, target_level: uint8) -> Result[$list
     $if (target_level > c.fidelity_level) {
         $ret Result[$list[uint8], DcvbfError]::Err(DcvbfError::ERR_DCVBF_FIDELITY_UNAVAILABLE);
     }
-    // Emit "$lang: 6;\n" header + recovered trivia/records
+    # Emit "$lang: 6;\n" header + recovered trivia/records
     $var: $list[uint8] src <- [36, 108, 97, 110, 103, 58, 32, 54, 59, 10];
     $var: uint64 i <- 0;
     $while (i < c.sections.len()) {
@@ -2062,7 +2062,7 @@ $fn: vbf_dispatch_0x04_foreign(word64: uint64, payload: &$list[uint8]) -> Result
 }
 
 $fn: vbfs_disassemble_words(words: &$list[uint64]) -> $list[uint8] {
-    // Emits canonical .vbfs textual header "; VBF v2.2\n" + hex-encoded UVCF stream
+    # Emits canonical .vbfs textual header "; VBF v2.2\n" + hex-encoded UVCF stream
     $var: $list[uint8] out <- [59, 32, 86, 66, 70, 32, 118, 50, 46, 50, 10];
     $var: BaseCodecEngine bce <- BaseCodecEngine::new(EncBaseVariant::BASE_16, true);
     $var: $list[uint8] raw <- uvcf_encode_words(words, false);
@@ -2073,9 +2073,9 @@ $fn: vbfs_disassemble_words(words: &$list[uint64]) -> $list[uint8] {
     $ret out;
 }
 
-// ============================================================================
-// PART 11: Unified CLI Driver (AOT + JIT .vcf) & Deterministic Self-Tests
-// ============================================================================
+# ============================================================================
+# PART 11: Unified CLI Driver (AOT + JIT .vcf) & Deterministic Self-Tests
+# ============================================================================
 
 $enum: VbfCliCommand : uint8 {
     CMD_EMIT            = 1,
@@ -2210,9 +2210,9 @@ $fn: vbf_run_cli(cmd: VbfCliCommand, input: &$list[uint8]) -> Result[$list[uint8
     $var: $list[uint8] empty_vcf <- [];
     $ret vbf_run_cli_with_config(cmd, VbfCompileMode::MODE_JIT, &empty_vcf, input);
 }
-// ============================================================================
-// PART 12: Normative 11-bit Adaptive Binary Range Coder (VBF Doc 11)
-// ============================================================================
+# ============================================================================
+# PART 12: Normative 11-bit Adaptive Binary Range Coder (VBF Doc 11)
+# ============================================================================
 
 $struct: VlzRangeEncoder {
     uint32        low;
@@ -2319,9 +2319,9 @@ $impl: VlzRangeDecoder {
     }
 }
 
-// ============================================================================
-// PART 13: Pools, Inode Graph, Provenance, HKDF Key-Wrap & Linker/Assembler
-// ============================================================================
+# ============================================================================
+# PART 13: Pools, Inode Graph, Provenance, HKDF Key-Wrap & Linker/Assembler
+# ============================================================================
 
 $struct: VbfPoolBundle {
     $list[uint8]  string_blob;
@@ -2471,9 +2471,9 @@ $fn: vbfs_assemble_words(text: &$list[uint8]) -> Result[$list[uint64], VbfError]
 }
 
 $fn: vbf_unified_self_test() -> bool {
-    // 1. Test runtime .vcf parsing + forward-compatible unknown section/key tolerance
-    // "[meta]\nschema_version = 15\nfuture_key = 1\n[future_section]\nfoo = bar\n"
-    // "[sheet.ops]\nkind = opcode\n@row: 0x2000000000000000 | 0x20 | 0x0000 | 0x0000 | 2 | 1 | 0x0001 | Core | $add | +\n"
+    # 1. Test runtime .vcf parsing + forward-compatible unknown section/key tolerance
+    # "[meta]\nschema_version = 15\nfuture_key = 1\n[future_section]\nfoo = bar\n"
+    # "[sheet.ops]\nkind = opcode\n@row: 0x2000000000000000 | 0x20 | 0x0000 | 0x0000 | 2 | 1 | 0x0001 | Core | $add | +\n"
     $var: $list[uint8] mini_vcf <- [
         91, 109, 101, 116, 97, 93, 10,
         115, 99, 104, 101, 109, 97, 95, 118, 101, 114, 115, 105, 111, 110, 32, 61, 32, 49, 53, 10,
@@ -2497,7 +2497,7 @@ $fn: vbf_unified_self_test() -> bool {
             }
         }
     }
-    // Second load with identical bytes must hit cache
+    # Second load with identical bytes must hit cache
     $match: jit_cache.load_or_reload(&mini_vcf) {
         Result[bool, VbfError]::Err(_) => { $ret false; },
         Result[bool, VbfError]::Ok(reloaded2) => {
@@ -2505,11 +2505,11 @@ $fn: vbf_unified_self_test() -> bool {
         }
     }
 
-    // 2. Verify AOT SEC_CONFIG_BINDING emission (40 bytes)
+    # 2. Verify AOT SEC_CONFIG_BINDING emission (40 bytes)
     $var: $list[uint8] bind_sec <- jit_cache.config.encode_binding_section();
     $if (bind_sec.len() != 40) { $ret false; }
 
-    // 3. Verify UVCF round-trip
+    # 3. Verify UVCF round-trip
     $var: $list[uint64] sample_words <- [0x2000000000000000, 0x2000000000000000, 0x24000000000000C0];
     $var: $list[uint8] uv <- uvcf_encode_words(&sample_words, true);
     $match: uvcf_decode_words(&uv) {
@@ -2519,7 +2519,7 @@ $fn: vbf_unified_self_test() -> bool {
         }
     }
 
-    // 4. Verify VLZ round-trip
+    # 4. Verify VLZ round-trip
     $var: VlzCodec vlz <- VlzCodec::new();
     $var: $list[uint8] raw <- [65, 65, 65, 65, 65, 65, 66, 67, 65, 65, 65, 65];
     $var: $list[uint8] comp <- vlz.compress(&raw);
@@ -2530,7 +2530,7 @@ $fn: vbf_unified_self_test() -> bool {
         }
     }
 
-    // 5. Verify XChaCha20-Poly1305 AEAD seal & open
+    # 5. Verify XChaCha20-Poly1305 AEAD seal & open
     $var: $list[uint8] key <- [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32];
     $var: $list[uint8] nonce <- [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24];
     $var: $list[uint8] aad <- [86, 66, 70];
@@ -2550,14 +2550,14 @@ $fn: vbf_unified_self_test() -> bool {
     $ret true;
 }
 
-// ============================================================================
-// PART 12: RESERVED 4-BYTE SCOPE DELIMITERS ($start / $end) & O(1) / O(log N)
-//          VbfFastIndex FOR LOOPS, CONDITIONALS & CONTAINERS (VBF & DCVBF)
-// ============================================================================
+# ============================================================================
+# PART 12: RESERVED 4-BYTE SCOPE DELIMITERS ($start / $end) & O(1) / O(log N)
+#          VbfFastIndex FOR LOOPS, CONDITIONALS & CONTAINERS (VBF & DCVBF)
+# ============================================================================
 
-$const: uint32 VBF_PAYLOAD_SCOPE_START   <- 0xFFFFFFFE;   // 0xFF 0xFF 0xFF 0xFE ($start, bytecode-only)
-$const: uint32 VBF_PAYLOAD_SCOPE_END     <- 0xFFFFFFFF;   // 0xFF 0xFF 0xFF 0xFF ($end, bytecode-only)
-$const: uint32 VBF_PAYLOAD_MAX_ALLOC_IDX <- 0xFFFFFFFD;   // Maximum allocatable payload_idx
+$const: uint32 VBF_PAYLOAD_SCOPE_START   <- 0xFFFFFFFE;   # 0xFF 0xFF 0xFF 0xFE ($start, bytecode-only)
+$const: uint32 VBF_PAYLOAD_SCOPE_END     <- 0xFFFFFFFF;   # 0xFF 0xFF 0xFF 0xFF ($end, bytecode-only)
+$const: uint32 VBF_PAYLOAD_MAX_ALLOC_IDX <- 0xFFFFFFFD;   # Maximum allocatable payload_idx
 
 $enum: VbfScopeKind : uint8 {
     Conditional = 1,
@@ -2607,7 +2607,7 @@ $impl: VbfPayloadIndexTable {
         $ret Result[uint32, VbfError]::Ok(idx);
     }
 
-    // O(1) direct array lookup by 1-based payload_idx
+    # O(1) direct array lookup by 1-based payload_idx
     $fn: resolve_idx($cslf, idx: uint32) -> Option[VbfPayloadIndexEntry] {
         $if (idx == 0 || idx > VBF_PAYLOAD_MAX_ALLOC_IDX) {
             $ret Option[VbfPayloadIndexEntry]::None;
@@ -2620,7 +2620,7 @@ $impl: VbfPayloadIndexTable {
     }
 }
 
-// Fixed-stride 24-byte scope directory entry for O(1) skip/loop/entity fetch
+# Fixed-stride 24-byte scope directory entry for O(1) skip/loop/entity fetch
 $struct: VbfScopeEntry {
     uint32       start_word_pos;
     uint32       end_word_pos;
@@ -2666,7 +2666,7 @@ $impl: VbfFastIndex {
         };
     }
 
-    // O(1) writer: push scope entry + emit $start (0xFFFFFFFE)
+    # O(1) writer: push scope entry + emit $start (0xFFFFFFFE)
     $fn: begin_scope($cslf, words: &mut $list[uint64], kind: VbfScopeKind, owner_uid: uint32, var_base_idx: uint32) -> Result[uint32, VbfError] {
         $if (owner_uid == 0 || owner_uid > VBF_PAYLOAD_MAX_ALLOC_IDX) {
             $ret Result[uint32, VbfError]::Err(VbfError::ERR_VBF_POOL_INDEX_OOB);
@@ -2697,14 +2697,14 @@ $impl: VbfFastIndex {
         $ret Result[uint32, VbfError]::Ok(scope_idx);
     }
 
-    // O(1) writer: emit [op/operand/fn_bc, dst_var_id_bc..., src_var_id_bc...]
+    # O(1) writer: emit [op/operand/fn_bc, dst_var_id_bc..., src_var_id_bc...]
     $fn: emit_scoped_assign($cslf, words: &mut $list[uint64], tup: VbfAssignTuple) -> void {
         words.push(tup.op_or_fn_word);
         $for (dw in tup.dst_var_words) { words.push(dw); }
         $for (sw in tup.src_var_words) { words.push(sw); }
     }
 
-    // O(1) writer: emit $end (0xFFFFFFFF) + back-patch end_word_pos
+    # O(1) writer: emit $end (0xFFFFFFFF) + back-patch end_word_pos
     $fn: end_scope($cslf, words: &mut $list[uint64], kind: VbfScopeKind) -> Result[uint32, VbfError] {
         $if ($cslf.open_stack.len() == 0) {
             $ret Result[uint32, VbfError]::Err(VbfError::ERR_VBF_CONTROL_FLOW_UNBALANCED);
@@ -2721,7 +2721,7 @@ $impl: VbfFastIndex {
         $ret Result[uint32, VbfError]::Ok(scope_idx);
     }
 
-    // O(1) direct scope fetch
+    # O(1) direct scope fetch
     $fn: get_scope($cslf, scope_idx: uint32) -> Option[VbfScopeEntry] {
         $if (scope_idx == 0 || (scope_idx as uint64) > $cslf.scopes.len()) {
             $ret Option[VbfScopeEntry]::None;
@@ -2729,19 +2729,19 @@ $impl: VbfFastIndex {
         $ret Option[VbfScopeEntry]::Some($cslf.scopes[(scope_idx - 1) as uint64]);
     }
 
-    // O(1) conditional skip / $break target (word index right after $end)
+    # O(1) conditional skip / $break target (word index right after $end)
     $fn: skip_to_end($cslf, scope_idx: uint32) -> uint32 {
         $if (scope_idx == 0 || (scope_idx as uint64) > $cslf.scopes.len()) { $ret 0; }
         $ret $cslf.scopes[(scope_idx - 1) as uint64].end_word_pos + 1;
     }
 
-    // O(1) loop back-edge / $continue target (word index of $start)
+    # O(1) loop back-edge / $continue target (word index of $start)
     $fn: jump_to_start($cslf, scope_idx: uint32) -> uint32 {
         $if (scope_idx == 0 || (scope_idx as uint64) > $cslf.scopes.len()) { $ret 0; }
         $ret $cslf.scopes[(scope_idx - 1) as uint64].start_word_pos;
     }
 
-    // O(1) direct entity/container slice fetch by container uid
+    # O(1) direct entity/container slice fetch by container uid
     $fn: fetch_entity_scope($cslf, uid: uint32) -> Option[VbfScopeEntry] {
         $if (uid == 0 || (uid as uint64) > $cslf.entity_to_scope.len()) {
             $ret Option[VbfScopeEntry]::None;
@@ -2750,7 +2750,7 @@ $impl: VbfFastIndex {
         $ret $cslf.get_scope(sidx);
     }
 
-    // O(log N) sub-linear binary search for enclosing scope at arbitrary PC
+    # O(log N) sub-linear binary search for enclosing scope at arbitrary PC
     $fn: find_scope_by_pc($cslf, word_pos: uint32) -> Option[VbfScopeEntry] {
         $if ($cslf.scopes.len() == 0) { $ret Option[VbfScopeEntry]::None; }
         $var: uint64 lo <- 0;
@@ -2827,12 +2827,12 @@ $fn: vbf_verify_scope_delimiters(words: $list[uint64], idx: VbfFastIndex) -> Vbf
 }
 
 
-// ============================================================================
-// PART 13: Classifier 0x25 — Keywords & Dollar-Words Registry
-// Strict Exclusion: Non-container / non-constant $-words & keywords only.
-// Excludes containers (0x84/0x20:0x0002), fixed constants (0x24), dtypes (0x21),
-// dunders (0x03), errors (0x00), and $start/$end (0x20 0xFFFFFFFE/0xFFFFFFFF).
-// ============================================================================
+# ============================================================================
+# PART 13: Classifier 0x25 — Keywords & Dollar-Words Registry
+# Strict Exclusion: Non-container / non-constant $-words & keywords only.
+# Excludes containers (0x84/0x20:0x0002), fixed constants (0x24), dtypes (0x21),
+# dunders (0x03), errors (0x00), and $start/$end (0x20 0xFFFFFFFE/0xFFFFFFFF).
+# ============================================================================
 
 $const: uint8 MSB_KEYWORDS_0X25 <- 0x25;
 
