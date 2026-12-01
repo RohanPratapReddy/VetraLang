@@ -1801,22 +1801,363 @@ $fn: cstr_starts(s: ptr, lit: ptr) -> bool {
 $fn: say(fd: int64, s: ptr) -> void {
     $sys_write(fd, s, cstr_len(s));
 }
-
-$fn: new_fmt(src: $list[uint8]) -> Fmt {
-    $ret Fmt { src: src, kind: [], start: [], stop: [], nl: [], mate: [], tern: [], out: [], bol: 1, line_indent: 0, gopen: [], gline: [], gbrace: [] };
+$fn: say_list(fd: int64, l: &$list[uint8]) -> void {
+    write_fd(fd, l);
+}
+$fn: push_cstr(out: &mut $list[uint8], s: ptr) -> void {
+    $var: int64 n <- cstr_len(s);
+    $var: int64 k <- 0;
+    $while (k < n) {
+        out.push(load_u8(s + k));
+        k <- k + 1;
+    }
 }
 
-# the canonical text of a source text; the result has no value when the text is refused
+$fn: new_fmt(src: $list[uint8]) -> Fmt {
+    $ret Fmt {
+        src: src,
+        kind: [],
+        start: [],
+        stop: [],
+        nl: [],
+        mate: [],
+        tern: [],
+        out: [],
+        bol: 1,
+        line_indent: 0,
+        gopen: [],
+        gline: [],
+        gbrace: []
+    };
+}
+
+# the canonical text of a source text; ok is false when the text is refused
 $fn: format_text(src: $list[uint8], ok: &mut bool) -> $list[uint8] {
     $var: Fmt f <- new_fmt(src);
     *ok <- format(&mut f);
     $ret f.out;
 }
 
+# ---- lines and the unified diff ---------------------------------------------------------------------
+$fn: line_starts(data: &$list[uint8], starts: &mut $list[int64], ends: &mut $list[int64]) -> void {
+    $var: int64 n <- data.len() as int64;
+    $var: int64 s <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (data[i as uint64] == 10) {
+            starts.push(s);
+            ends.push(i);
+            s <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $if (s < n) {
+        starts.push(s);
+        ends.push(n);
+    }
+}
+$fn: lines_equal(x: &$list[uint8], xs: int64, xe: int64, y: &$list[uint8], ys: int64, ye: int64) -> bool {
+    $if (xe - xs != ye - ys) {
+        $ret false;
+    }
+    $var: int64 k <- 0;
+    $while (k < xe - xs) {
+        $if (x[(xs + k) as uint64] != y[(ys + k) as uint64]) {
+            $ret false;
+        }
+        k <- k + 1;
+    }
+    $ret true;
+}
+$fn: push_num(out: &mut $list[uint8], v: int64) -> void {
+    $if (v == 0) {
+        out.push(48);
+        $ret;
+    }
+    $var: $list[uint8] rev <- [];
+    $var: int64 x <- v;
+    $while (x > 0) {
+        rev.push((48 + x % 10) as uint8);
+        x <- x / 10;
+    }
+    $var: int64 k <- rev.len() as int64 - 1;
+    $while (k >= 0) {
+        out.push(rev[k as uint64]);
+        k <- k - 1;
+    }
+}
+
+# the edit script of the lines of a to the lines of b: op 0 keep, 1 delete, 2 insert (a resynchronising walk, not always the shortest script, always a correct one)
+$fn: edit_script(a: &$list[uint8], b: &$list[uint8], op: &mut $list[int64], ai: &mut $list[int64], bi: &mut $list[int64]) -> void {
+    $var: $list[int64] as <- [];
+    $var: $list[int64] ae <- [];
+    $var: $list[int64] bs <- [];
+    $var: $list[int64] be <- [];
+    line_starts(a, &mut as, &mut ae);
+    line_starts(b, &mut bs, &mut be);
+    $var: int64 na <- as.len() as int64;
+    $var: int64 nb <- bs.len() as int64;
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $while (i < na || j < nb) {
+        $if (i < na && j < nb && lines_equal(a, as[i as uint64], ae[i as uint64], b, bs[j as uint64], be[j as uint64])) {
+            op.push(0);
+            ai.push(i);
+            bi.push(j);
+            i <- i + 1;
+            j <- j + 1;
+            $continue;
+        }
+        # the nearest pair (x deletions, y insertions) after which two lines agree again
+        $var: int64 bestx <- 0 - 1;
+        $var: int64 besty <- 0 - 1;
+        $var: int64 total <- 0;
+        $var: int64 limit <- 4000;
+        $while (total <= limit && bestx < 0) {
+            $var: int64 x <- 0;
+            $while (x <= total) {
+                $var: int64 y <- total - x;
+                $if (i + x < na && j + y < nb && lines_equal(a, as[(i + x) as uint64], ae[(i + x) as uint64], b, bs[(j + y) as uint64], be[(j + y) as uint64])) {
+                    $var: bool next_ok <- true;
+                    $if (i + x + 1 < na && j + y + 1 < nb) {
+                        next_ok <- lines_equal(a, as[(i + x + 1) as uint64], ae[(i + x + 1) as uint64], b, bs[(j + y + 1) as uint64], be[(j + y + 1) as uint64]);
+                    }
+                    $if (next_ok) {
+                        bestx <- x;
+                        besty <- y;
+                        $break;
+                    }
+                }
+                x <- x + 1;
+            }
+            total <- total + 1;
+        }
+        $if (bestx < 0) {
+            bestx <- na - i;
+            besty <- nb - j;
+        }
+        $var: int64 d <- 0;
+        $while (d < bestx) {
+            op.push(1);
+            ai.push(i + d);
+            bi.push(0 - 1);
+            d <- d + 1;
+        }
+        d <- 0;
+        $while (d < besty) {
+            op.push(2);
+            ai.push(0 - 1);
+            bi.push(j + d);
+            d <- d + 1;
+        }
+        i <- i + bestx;
+        j <- j + besty;
+    }
+}
+
+# the unified diff of a to b (3 lines of context) appended to out; false when they are equal
+$fn: unified_diff(path: ptr, a: &$list[uint8], b: &$list[uint8], out: &mut $list[uint8]) -> bool {
+    $var: $list[int64] op <- [];
+    $var: $list[int64] ai <- [];
+    $var: $list[int64] bi <- [];
+    edit_script(a, b, &mut op, &mut ai, &mut bi);
+    $var: int64 n <- op.len() as int64;
+    $var: $list[int64] as <- [];
+    $var: $list[int64] ae <- [];
+    $var: $list[int64] bs <- [];
+    $var: $list[int64] be <- [];
+    line_starts(a, &mut as, &mut ae);
+    line_starts(b, &mut bs, &mut be);
+    $var: bool any <- false;
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $if (op[k as uint64] == 0) {
+            k <- k + 1;
+            $continue;
+        }
+        # a hunk: from the first change back 3 lines to the end of the changes plus 3 lines, merged while the unchanged stretch between changes is at most 6
+        $var: int64 hs <- k;
+        $var: int64 back <- 0;
+        $while (hs > 0 && back < 3 && op[(hs - 1) as uint64] == 0) {
+            hs <- hs - 1;
+            back <- back + 1;
+        }
+        $var: int64 he <- k;
+        $var: int64 keep <- 0;
+        $var: int64 q <- k;
+        $while (q < n) {
+            $if (op[q as uint64] == 0) {
+                keep <- keep + 1;
+                $if (keep > 6) {
+                    $break;
+                }
+            } $else {
+                keep <- 0;
+                he <- q + 1;
+            }
+            q <- q + 1;
+        }
+        $var: int64 ctx <- 0;
+        $while (he < n && ctx < 3 && op[he as uint64] == 0) {
+            he <- he + 1;
+            ctx <- ctx + 1;
+        }
+        $if (!any) {
+            push_cstr(out, "--- a/");
+            push_cstr(out, path);
+            out.push(10);
+            push_cstr(out, "+++ b/");
+            push_cstr(out, path);
+            out.push(10);
+            any <- true;
+        }
+        $var: int64 acount <- 0;
+        $var: int64 bcount <- 0;
+        $var: int64 x <- hs;
+        $while (x < he) {
+            $var: int64 o <- op[x as uint64];
+            $if (o != 2) {
+                acount <- acount + 1;
+            }
+            $if (o != 1) {
+                bcount <- bcount + 1;
+            }
+            x <- x + 1;
+        }
+        # first line numbers of the hunk, found from the first entry that has them
+        $var: int64 la <- 0 - 1;
+        $var: int64 lb <- 0 - 1;
+        x <- hs;
+        $while (x < he && (la < 0 || lb < 0)) {
+            $if (la < 0 && ai[x as uint64] >= 0) {
+                la <- ai[x as uint64];
+            }
+            $if (lb < 0 && bi[x as uint64] >= 0) {
+                lb <- bi[x as uint64];
+            }
+            x <- x + 1;
+        }
+        $if (la < 0) {
+            la <- 0;
+        }
+        $if (lb < 0) {
+            lb <- 0;
+        }
+        push_cstr(out, "@@ -");
+        push_num(out, la + 1);
+        out.push(44);
+        push_num(out, acount);
+        push_cstr(out, " +");
+        push_num(out, lb + 1);
+        out.push(44);
+        push_num(out, bcount);
+        push_cstr(out, " @@\n");
+        x <- hs;
+        $while (x < he) {
+            $var: int64 o <- op[x as uint64];
+            $if (o == 0) {
+                out.push(32);
+            }
+            $if (o == 1) {
+                out.push(45);
+            }
+            $if (o == 2) {
+                out.push(43);
+            }
+            $if (o != 2) {
+                $var: int64 li <- ai[x as uint64];
+                $var: int64 c <- as[li as uint64];
+                $while (c < ae[li as uint64]) {
+                    out.push(a[c as uint64]);
+                    c <- c + 1;
+                }
+            } $else {
+                $var: int64 lj <- bi[x as uint64];
+                $var: int64 c <- bs[lj as uint64];
+                $while (c < be[lj as uint64]) {
+                    out.push(b[c as uint64]);
+                    c <- c + 1;
+                }
+            }
+            out.push(10);
+            x <- x + 1;
+        }
+        k <- he;
+    }
+    $ret any;
+}
+
+# ---- the configuration file (13.3): the only key of the formatter is fmt.indent and it must be 4 ----------
+$fn: check_config(path: ptr) -> bool {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) {
+        say(2, "vfmt: cannot read the configuration file\n");
+        $ret false;
+    }
+    $var: $list[uint8] data <- read_fd(fd);
+    $sys_close(fd);
+    $var: int64 n <- data.len() as int64;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        # a line
+        $var: int64 s <- i;
+        $while (i < n && data[i as uint64] != 10) {
+            i <- i + 1;
+        }
+        $var: int64 e <- i;
+        i <- i + 1;
+        $while (s < e && (data[s as uint64] == 32 || data[s as uint64] == 9)) {
+            s <- s + 1;
+        }
+        $if (e - s >= 4 && data[s as uint64] == 102 && data[(s + 1) as uint64] == 109 && data[(s + 2) as uint64] == 116 && data[(s + 3) as uint64] == 46) {
+            # fmt.indent: 4  (or fmt.indent = 4)
+            $var: $list[uint8] line <- [];
+            $var: int64 c <- s;
+            $while (c < e) {
+                $if (data[c as uint64] != 32 && data[c as uint64] != 9) {
+                    line.push(data[c as uint64]);
+                }
+                c <- c + 1;
+            }
+            $var: $list[uint8] want1 <- [];
+            push_cstr(&mut want1, "fmt.indent:4");
+            $var: $list[uint8] want2 <- [];
+            push_cstr(&mut want2, "fmt.indent=4");
+            $if (!(lines_equal(&line, 0, line.len() as int64, &want1, 0, want1.len() as int64) || lines_equal(&line, 0, line.len() as int64, &want2, 0, want2.len() as int64))) {
+                say(2, "vfmt: a key of the configuration file would change the canonical text (only fmt.indent: 4 is allowed)\n");
+                $ret false;
+            }
+        }
+    }
+    $ret true;
+}
+
+# the JSON line of one file
+$fn: json_line(path: ptr, status: ptr) -> void {
+    $var: $list[uint8] out <- [];
+    push_cstr(&mut out, "{\"file\":\"");
+    $var: int64 n <- cstr_len(path);
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $var: int64 c <- load_u8(path + k);
+        $if (c == 34 || c == 92) {
+            out.push(92);
+        }
+        out.push(c as uint8);
+        k <- k + 1;
+    }
+    push_cstr(&mut out, "\",\"fmt_ident\":\"vfmt::0:0:0\",\"status\":\"");
+    push_cstr(&mut out, status);
+    push_cstr(&mut out, "\"}\n");
+    write_fd(1, &out);
+}
+
 $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: bool check <- false;
     $var: bool write <- false;
     $var: bool use_stdin <- false;
+    $var: bool json <- false;
+    $var: int64 emit <- 0;
     $var: int64 status <- 0;
     $var: int64 files <- 0;
     $var: int64 i <- 1;
@@ -1832,14 +2173,41 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
                 $ret 1;
             }
         } $else {
-            $if (cstr_is(a, "--check")) {
-                check <- true;
-            } $else {
-                $if (cstr_is(a, "--write")) {
-                    write <- true;
+            $if (cstr_starts(a, "--emit=")) {
+                $if (cstr_is(a + 7, "files")) {
+                    emit <- 1;
                 } $else {
-                    $if (cstr_is(a, "--stdin")) {
-                        use_stdin <- true;
+                    $if (cstr_is(a + 7, "stdout")) {
+                        emit <- 2;
+                    } $else {
+                        $if (cstr_is(a + 7, "diff")) {
+                            emit <- 3;
+                        } $else {
+                            say(2, "vfmt: --emit is files, stdout or diff\n");
+                            $ret 2;
+                        }
+                    }
+                }
+            } $else {
+                $if (cstr_starts(a, "--config=")) {
+                    $if (!check_config(a + 9)) {
+                        $ret 1;
+                    }
+                } $else {
+                    $if (cstr_is(a, "--check")) {
+                        check <- true;
+                    } $else {
+                        $if (cstr_is(a, "--write")) {
+                            write <- true;
+                        } $else {
+                            $if (cstr_is(a, "--stdin")) {
+                                use_stdin <- true;
+                            } $else {
+                                $if (cstr_is(a, "--json")) {
+                                    json <- true;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1848,11 +2216,39 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     }
     $if (use_stdin) {
         $var: $list[uint8] src <- read_fd(0);
+        $var: $list[uint8] orig <- src;
         $var: bool ok <- true;
         $var: $list[uint8] out <- format_text(src, &mut ok);
         $if (!ok) {
-            say(2, "vfmt: the text cannot be scanned (an unbalanced delimiter or an unterminated string or comment)\n");
+            $if (json) {
+                json_line("<stdin>", "refused");
+            } $else {
+                say(2, "vfmt: the text cannot be scanned (an unbalanced delimiter or an unterminated string or comment)\n");
+            }
             $ret 1;
+        }
+        $if (emit == 3 || check) {
+            $var: $list[uint8] diff <- [];
+            $var: bool changed <- unified_diff("<stdin>", &orig, &out, &mut diff);
+            $if (json) {
+                $if (changed) {
+                    json_line("<stdin>", "changed");
+                } $else {
+                    json_line("<stdin>", "unchanged");
+                }
+            }
+            $if (changed) {
+                $if (json) {
+                    $ret 9;
+                }
+                write_fd(1, &diff);
+                $ret 9;
+            }
+            $ret 0;
+        }
+        $if (json) {
+            json_line("<stdin>", "formatted");
+            $ret 0;
         }
         write_fd(1, &out);
         $ret 0;
@@ -1860,13 +2256,23 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     i <- 1;
     $while (i < argc) {
         $var: ptr a <- load_i64(argv + i * 8) as ptr;
-        $if (!cstr_starts(a, "--")) {
+        $var: ptr path <- a;
+        $var: bool is_file <- !cstr_starts(a, "--");
+        $if (cstr_starts(a, "--files=")) {
+            path <- a + 8;
+            is_file <- true;
+        }
+        $if (is_file) {
             files <- files + 1;
-            $var: int64 fd <- $sys_open(a, 0, 0);
+            $var: int64 fd <- $sys_open(path, 0, 0);
             $if (fd < 0) {
-                say(2, "vfmt: cannot read ");
-                say(2, a);
-                say(2, "\n");
+                $if (json) {
+                    json_line(path, "unreadable");
+                } $else {
+                    say(2, "vfmt: cannot read ");
+                    say(2, path);
+                    say(2, "\n");
+                }
                 status <- 1;
                 i <- i + 1;
                 $continue;
@@ -1877,44 +2283,67 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             $var: bool ok <- true;
             $var: $list[uint8] out <- format_text(src, &mut ok);
             $if (!ok) {
-                say(2, "vfmt: cannot scan ");
-                say(2, a);
-                say(2, "\n");
+                $if (json) {
+                    json_line(path, "refused");
+                } $else {
+                    say(2, "vfmt: cannot scan ");
+                    say(2, path);
+                    say(2, "\n");
+                }
                 status <- 1;
                 i <- i + 1;
                 $continue;
             }
-            $if (check) {
-                $var: bool same <- out.len() == orig.len();
-                $var: uint64 k <- 0;
-                $while (same && k < out.len()) {
-                    $if (out[k] != orig[k]) {
-                        same <- false;
-                    }
-                    k <- k + 1;
+            $var: bool same <- out.len() == orig.len();
+            $var: uint64 k <- 0;
+            $while (same && k < out.len()) {
+                $if (out[k] != orig[k]) {
+                    same <- false;
                 }
+                k <- k + 1;
+            }
+            $if (json) {
+                $if (same) {
+                    json_line(path, "unchanged");
+                } $else {
+                    json_line(path, "changed");
+                }
+            }
+            $if (check || emit == 3) {
                 $if (!same) {
-                    say(1, "would change: ");
-                    say(1, a);
-                    say(1, "\n");
+                    $if (emit == 3 && !json) {
+                        $var: $list[uint8] diff <- [];
+                        unified_diff(path, &orig, &out, &mut diff);
+                        write_fd(1, &diff);
+                    } $else {
+                        $if (!json) {
+                            say(1, "would change: ");
+                            say(1, path);
+                            say(1, "\n");
+                        }
+                    }
                     $if (status == 0) {
                         status <- 9;
                     }
                 }
             } $else {
-                $if (write) {
-                    $var: int64 wfd <- $sys_open(a, 0x241, 420);
-                    $if (wfd < 0) {
-                        say(2, "vfmt: cannot write ");
-                        say(2, a);
-                        say(2, "\n");
-                        status <- 1;
-                    } $else {
-                        write_fd(wfd, &out);
-                        $sys_close(wfd);
+                $if (write || emit == 1) {
+                    $if (!same) {
+                        $var: int64 wfd <- $sys_open(path, 0x241, 420);
+                        $if (wfd < 0) {
+                            say(2, "vfmt: cannot write ");
+                            say(2, path);
+                            say(2, "\n");
+                            status <- 1;
+                        } $else {
+                            write_fd(wfd, &out);
+                            $sys_close(wfd);
+                        }
                     }
                 } $else {
-                    write_fd(1, &out);
+                    $if (!json) {
+                        write_fd(1, &out);
+                    }
                 }
             }
         }

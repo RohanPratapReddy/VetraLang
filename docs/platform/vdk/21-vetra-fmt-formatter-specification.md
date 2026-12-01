@@ -1,6 +1,6 @@
 # VDK: `vetra fmt`, THE CANONICAL FORMATTER (SPECIFICATION OF THE OUTPUT RULES)
 
-- **NOTE (status)**: IMPLEMENTED as a reference tool, DESIGN for the rest. This file is the single formatter specification that [`9-documentation-formatting-and-lint-tools.md`](9-documentation-formatting-and-lint-tools.md) Section 3 asked for (**R6-VDK-17**). It defines the function `fmt` (source text to canonical text) completely enough for two independent implementations to agree byte for byte. Its identity string (`fmt_ident`, **R14-DCV2-04**, closed) is **`vfmt::0:0:0`**, chosen by the owner; the rules of this file are the rules of that identity and are frozen under it (Section 12). The reference implementation is `vetra/vdk/tools/vfmt/vfmt.vtra` (the tool `vfmt`: `--stdin`, files, `--check`, `--write`, `--print-ident`, `--ident=`); it passes the vectors of Section 14 and the properties of Section 1 on the language tests (`tests/vetrac/vfmt`). Not built: the `vetra fmt` subcommand of the `vetra` command line, `--emit=diff` and `--json`, and the use of `vfmt::0:0:0` as the tool line of a recovered module (Section 15).
+- **NOTE (status)**: IMPLEMENTED as a reference tool. This file is the single formatter specification that [`9-documentation-formatting-and-lint-tools.md`](9-documentation-formatting-and-lint-tools.md) Section 3 asked for (**R6-VDK-17**). It defines the function `fmt` (source text to canonical text) completely enough for two independent implementations to agree byte for byte. Its identity string (`fmt_ident`, **R14-DCV2-04**, closed) is **`vfmt::0:0:0`**, chosen by the owner; the rules of this file are the rules of that identity and are frozen under it (Section 12). The reference implementation is `vetra/vdk/tools/vfmt/vfmt.vtra` (the tool `vfmt`, which is what the subcommand `vetra fmt` runs: `--stdin`, files, `--check`, `--write`, `--emit=files|stdout|diff`, `--json`, `--config`, `--print-ident`, `--ident=`); it passes the vectors of Section 14, the properties of Section 1 and the command line checks (`tests/vetrac/vfmt`).
 - **NOTE (labels)**: every example pair is a **CONTRACT** vector: first derived by hand from the rules, and now **reproduced** byte for byte by the reference tool (every vector is also checked for idempotence). A difference between an implementation and a vector is a bug in the implementation or in this file, never silently accepted.
 - **NOTE (decisions)**: where the conventions leave a choice open, this file takes the choice marked **Decision (default)** with its reason, and lists all of them in Section 16 so that the owner can overrule one without reading the rest.
 
@@ -419,8 +419,9 @@ Unchanged from [`9-documentation-formatting-and-lint-tools.md`](9-documentation-
 | `--check` | prints a unified diff and exits `9` if any file would change; `0` if none would; `1` if a file is refused (2.4) |
 | `--write` | rewrites the files; refuses a dirty tree without `--allow-dirty` |
 | `--stdin` | reads one file from standard input and writes its canonical text to standard output |
-| `--emit` | `files` (default with `--write`), `stdout`, `diff` |
-| `--config` | read the configuration file for the **non-canonical** keys only (13.3); a key that would change the canonical text is an error |
+| `--emit` | `files` (default with `--write`), `stdout` (the canonical text of each file, the default without `--check` and `--write`), `diff` (a unified diff of each file that would change, 3 lines of context, `--- a/<path>` and `+++ b/<path>`; the exit status is as for `--check`) |
+| `--config` | read the configuration file for the **non-canonical** keys only (13.3); a key that would change the canonical text (every `fmt.` key except `fmt.indent: 4`) is an error, exit `1` |
+| `--files=<path>` | names a file (the same as a plain argument); glob patterns are expanded by the caller (the shell or the launcher), the formatter reads no directories |
 
 ## 13.2 Identity options
 
@@ -428,7 +429,7 @@ Unchanged from [`9-documentation-formatting-and-lint-tools.md`](9-documentation-
 | :--- | :--- |
 | `--print-ident` | prints the identity of the formatter that would run, on one line, and exits `0` |
 | `--ident=<fmt_ident>` | runs that identity (`--ident=vfmt::0:0:0`); if it is not installed, exits with `ERR_DCV_FORMATTER_MISMATCH` |
-| `--json` | the record of every run has the key `fmt_ident` with the identity used |
+| `--json` | one JSON line per file: `{"file":"<path>","fmt_ident":"vfmt::0:0:0","status":"unchanged|changed|refused|unreadable"}`; with `--json` the human messages and the diff are not printed |
 
 ## 13.3 Configuration and the modes outside the identity
 
