@@ -1143,7 +1143,7 @@ $const: int64 MAX_FNS <- 8192;
 $const: int64 MAX_CONSTS <- 65536;
 $const: int64 MAX_LOCALS <- 4096;
 $const: int64 MAX_SLOTS <- 8192;
-$const: int64 FN_REC <- 232;
+$const: int64 FN_REC <- 240;
 $const: int64 MAX_PARAMS <- 24;
 $const: int64 CONST_REC <- 64;
 $const: int64 Y_GSIZE <- 1704;
@@ -1156,7 +1156,7 @@ $const: int64 RELOC_CAP <- 4194304;
 $const: int64 LOC_REC <- 56;
 
 # function record: 0 name ptr, 8 name len, 16 return type, 24 parameter count, 32 state (1 declared, 2 defined), 40 code offset,
-# 48 hash, 56..103 parameter types (6), 104 declaration offset, 216 expansion origin (offset + 1 of the invocation site, 0 for none), 224 module of the site
+# 48 hash, 56..103 parameter types (6), 104 declaration offset, 216 expansion origin (offset + 1 of the invocation site, 0 for none), 224 module of the site, 232 module of the source text of the body + 1 (a decorator wrapper reads its body from the decorator's module), 0 for the module of the function
 $fn: sym_init(ptr cx) -> void {
     wr(cx, Y_FN_TABLE, arena_alloc(cx, MAX_FNS * FN_REC) as int64);
     wr(cx, Y_CONST_TABLE, arena_alloc(cx, MAX_CONSTS * CONST_REC) as int64);
@@ -1203,7 +1203,7 @@ $fn: fn_add(ptr cx, ptr name, int64 len, int64 off) -> int64 {
     $if (n >= MAX_FNS) { fatal(cx, "too many functions", 18); }
     $var: ptr r <- fn_rec(cx, n);
     wr(r, 0, name as int64); wr(r, 8, len); wr(r, 16, T_VOID); wr(r, 24, 0); wr(r, 32, 1); wr(r, 40, -1);
-    wr(r, 48, hash_bytes(name, len)); wr(r, 104, off); wr(r, 216, rd(cx, P_ORG)); wr(r, 224, rd(cx, P_ORGMOD)); wr(r, 128, rd(cx, P_MOD)); wr(r, 112, 0); wr(r, 120, 0); wr(r, 136, 0); wr(r, 144, 0); wr(r, 152, 0); wr(r, 160, 0); wr(r, 168, 0); wr(r, 176, 0);
+    wr(r, 48, hash_bytes(name, len)); wr(r, 104, off); wr(r, 216, rd(cx, P_ORG)); wr(r, 224, rd(cx, P_ORGMOD)); wr(r, 232, 0); wr(r, 128, rd(cx, P_MOD)); wr(r, 112, 0); wr(r, 120, 0); wr(r, 136, 0); wr(r, 144, 0); wr(r, 152, 0); wr(r, 160, 0); wr(r, 168, 0); wr(r, 176, 0);
     wr(cx, Y_FN_COUNT, n + 1);
     $ret n;
 }
@@ -6855,6 +6855,7 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
         bind_dec_params(cx, rd(cx, P_WRAPDEC) as ptr);
         $var: ptr wde <- (rd(cx, Y_DEC) + rd(rd(cx, P_WRAPDEC) as ptr, 0) * 64) as ptr;
         mod_select(cx, rd(wde, 16));
+        wr(fn_rec(cx, fi), 232, rd(wde, 16) + 1);
         lex_restore(cx, rd(wde, 32) as ptr);
         parse_block(cx);
     }
@@ -6918,6 +6919,7 @@ $fn: parse_lambda(ptr cx, int64 want) -> void {
     $if (want >= T_USER && ty_is_closure(cx, want)) { is_cl <- 1; }
     $var: int64 fi <- fn_add(cx, "$lambda", 7, at);
     wr(fn_rec(cx, fi), 128, rd(cx, P_MOD));
+    wr(fn_rec(cx, fi), 216, at + 1); wr(fn_rec(cx, fi), 224, rd(cx, P_MOD));
     # everything that describes the function being compiled is saved and restored around the lambda
     $var: ptr save1 <- arena_alloc(cx, 1300 - 768);
     $var: ptr save2 <- arena_alloc(cx, 1920 - 1792);
@@ -7728,7 +7730,7 @@ $fn: dec_find(ptr cx, ptr name, int64 len) -> int64 {
     $ret 0 - 1;
 }
 
-# "$@ Name [ ( args ) ]" lines before a function: fills specs (per decorator 24 bytes: table index, application module, lexer state at the arguments)
+# "$@ Name [ ( args ) ]" lines before a function: fills specs (per decorator 32 bytes: table index, application module, lexer state at the arguments, offset of the `$@`)
 # and returns how many; the lexer ends on the declaration word
 $fn: dec_specs(ptr cx, ptr specs) -> int64 {
     $var: int64 n <- 0;
@@ -7745,7 +7747,7 @@ $fn: dec_specs(ptr cx, ptr specs) -> int64 {
         $if (tok_is_op(cx, op1(40))) { skip_group(cx); }
         skip_semis(cx);
         $if (n >= 8) { diag_emit(cx, E_UNSUPPORTED, at, "more than eight decorators"); $ret 0 - 1; }
-        wr(specs, n * 24, di); wr(specs, n * 24 + 8, rd(cx, P_MOD)); wr(specs, n * 24 + 16, app as int64);
+        wr(specs, n * 32, di); wr(specs, n * 32 + 8, rd(cx, P_MOD)); wr(specs, n * 32 + 16, app as int64); wr(specs, n * 32 + 24, at);
         n <- n + 1;
     }
     $ret n;
@@ -7765,7 +7767,7 @@ $fn: level_name(ptr cx, ptr base, int64 bl, int64 j, int64 m) -> ptr {
 
 # a decorated function: the original body becomes level 0 and every decorator adds a wrapper around the level below
 $fn: decorated_function(ptr cx, int64 prescan_mode) -> void {
-    $var: ptr specs <- arena_alloc(cx, 8 * 24);
+    $var: ptr specs <- arena_alloc(cx, 8 * 32);
     $var: int64 home0 <- rd(cx, P_MOD);
     $var: int64 m <- dec_specs(cx, specs);
     $if (m <= 0) { sync_stmt(cx); $ret; }
@@ -7799,7 +7801,7 @@ $fn: decorated_function(ptr cx, int64 prescan_mode) -> void {
             lex_save(cx, after);
             fi <- rd(cx, P_FN);
         } $else {
-            fi <- compile_wrapper(cx, specs + (j - 1) * 24, prev);
+            fi <- compile_wrapper(cx, specs + (j - 1) * 32, prev);
             mod_select(cx, home0);
         }
         wr(cx, P_NAMEOVR, 0);
@@ -7816,6 +7818,7 @@ $fn: compile_wrapper(ptr cx, ptr spec, int64 inner) -> int64 {
     $var: int64 err0 <- rd(cx, C_ERRORS);
     $var: int64 fi <- parse_signature(cx, 0);
     $if (fi < 0 || inner < 0) { $ret fi; }
+    wr(fn_rec(cx, fi), 216, rd(spec, 24) + 1); wr(fn_rec(cx, fi), 224, rd(spec, 8));
     $var: ptr de <- (rd(cx, Y_DEC) + rd(spec, 0) * 64) as ptr;
     $if (rd(spec, 0) < 0 || rd(de, 32) == 0) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "this decorator has no $around block"); $ret fi; }
     wr(cx, P_PROCEED, inner + 1); wr(cx, P_WRAPDEC, spec as int64);

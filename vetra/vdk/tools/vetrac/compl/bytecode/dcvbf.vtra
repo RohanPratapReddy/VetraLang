@@ -2887,7 +2887,7 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     # the module of each function and the room for its source map, for the tree sections
     $var: ptr fmods <- perm_alloc(cx, (nfn0 + 1) * 8);
     ni <- 0;
-    $while (ni < nfn0) { wr(fmods, ni * 8, rd(fn_rec(cx, ni), 128)); ni <- ni + 1; }
+    $while (ni < nfn0) { wr(fmods, ni * 8, rd(fn_rec(cx, ni), 128)); $if (rd(fn_rec(cx, ni), 232) > 0) { wr(fmods, ni * 8, rd(fn_rec(cx, ni), 232) - 1); } ni <- ni + 1; }
     wr(cx, C_FMOD, fmods as int64);
     $var: ptr forg <- perm_alloc(cx, (nfn0 + 1) * 8);
     $var: ptr forgm <- perm_alloc(cx, (nfn0 + 1) * 8);
@@ -7079,6 +7079,8 @@ $fn: rmap_exp(ptr cx, ptr tr, ptr mf, ptr anc, int64 fi) -> int64 {
         $if (of < 0) { $ret 0 - 1; }
         $var: int64 gn <- anc_find(anc, of, org - 1);
         $if (gn >= 0) { $ret gn; }
+        $var: int64 sn0 <- tr_stmt_at(tr, of, org - 1);
+        $if (sn0 >= 0) { $ret tr_wid(tr, sn0); }
         $var: int64 on <- tr_node_at(tr, of, org - 1);
         $if (on < 0) { $ret 0 - 1; }
         $ret tr_wid(tr, on);
@@ -8429,6 +8431,7 @@ $fn: gp_lambda(ptr gp, int64 t) -> int64 {
     $if (c >= hi - 1) { $ret 0 - 1; }
     $if (c > j && !gp_isop(gp, gp_at(gp, j), "->")) { $ret 0 - 1; }
     $var: int64 w <- gp_new(gp, 0x9200, 0 - 1);
+    gpw(gp, GP_AN, w, trg(tr, TF_NS, t));
     gp_add(gp, w, gp_operand(gp, t));
     $if (nm >= 0) { gp_add(gp, w, gp_operand(gp, nm)); }
     $var: int64 po <- gp_operand(gp, p);
