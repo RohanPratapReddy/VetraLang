@@ -229,7 +229,7 @@ $impl: VbfSpan {
     }
 
     $mtd: pack_loc_u64() -> uint64 {
-        $ret (($cslf.line as uint64) << 32) | (($cslf.col as uint64) << 16) | ($cslf.file_id as uint64);
+        $ret (($cslf.line as uint64) <&s 32) | (($cslf.col as uint64) <&s 16) | ($cslf.file_id as uint64);
     }
 }
 
@@ -297,9 +297,9 @@ $struct: VbfTriviaRecord {
 $impl: VbfTriviaRecord {
     $fn: pack_word64(kind: VbfTriviaKind, flags: uint8, anchor_node: uint16, payload_id: uint32) -> uint64 {
         $var: uint64 msb <- 0x8100000000000000;
-        $var: uint64 k_bits <- (((kind as uint64) & 0x0F) << 52);
-        $var: uint64 f_bits <- (((flags as uint64) & 0x0F) << 48);
-        $var: uint64 a_bits <- (((anchor_node as uint64) & 0xFFFF) << 32);
+        $var: uint64 k_bits <- (((kind as uint64) & 0x0F) <&s 52);
+        $var: uint64 f_bits <- (((flags as uint64) & 0x0F) <&s 48);
+        $var: uint64 a_bits <- (((anchor_node as uint64) & 0xFFFF) <&s 32);
         $var: uint64 p_bits <- (payload_id as uint64) & 0xFFFFFFFF;
         $ret msb | k_bits | f_bits | a_bits | p_bits;
     }
@@ -393,7 +393,7 @@ $fn: _lex_fnv1a64(src: &$list[uint8], start: uint64, len: uint64) -> uint64 {
     $var: uint64 i <- 0;
     $while (i < len) {
         h <- h ^ (src[start + i] as uint64);
-        h <- h * 0x100000001B3;
+        h <- wrapping_mul(h, 0x100000001B3);
         i <- i + 1;
     }
     $ret h;
@@ -451,7 +451,7 @@ $fn: _lex_validate_utf8_char(src: &$list[uint8], pos: uint64) -> Result[(uint32,
         $if ((b1 & 0xC0) != 0x80) {
             $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
         }
-        $var: uint32 cp <- (((b0 & 0x1F) as uint32) << 6) | ((b1 & 0x3F) as uint32);
+        $var: uint32 cp <- (((b0 & 0x1F) as uint32) <&s 6) | ((b1 & 0x3F) as uint32);
         $if (cp < 0x80) {
             $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
         }
@@ -466,7 +466,7 @@ $fn: _lex_validate_utf8_char(src: &$list[uint8], pos: uint64) -> Result[(uint32,
         $if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80) {
             $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
         }
-        $var: uint32 cp <- (((b0 & 0x0F) as uint32) << 12) | (((b1 & 0x3F) as uint32) << 6) | ((b2 & 0x3F) as uint32);
+        $var: uint32 cp <- (((b0 & 0x0F) as uint32) <&s 12) | (((b1 & 0x3F) as uint32) <&s 6) | ((b2 & 0x3F) as uint32);
         $if (cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF)) {
             $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
         }
@@ -482,7 +482,7 @@ $fn: _lex_validate_utf8_char(src: &$list[uint8], pos: uint64) -> Result[(uint32,
         $if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80 || (b3 & 0xC0) != 0x80) {
             $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
         }
-        $var: uint32 cp <- (((b0 & 0x07) as uint32) << 18) | (((b1 & 0x3F) as uint32) << 12) | (((b2 & 0x3F) as uint32) << 6) | ((b3 & 0x3F) as uint32);
+        $var: uint32 cp <- (((b0 & 0x07) as uint32) <&s 18) | (((b1 & 0x3F) as uint32) <&s 12) | (((b2 & 0x3F) as uint32) <&s 6) | ((b3 & 0x3F) as uint32);
         $if (cp < 0x10000 || cp > 0x10FFFF) {
             $ret Result[(uint32, uint64), VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_UTF8);
         }
@@ -783,7 +783,7 @@ $impl: VbfLexer {
                     $if (w == 32 || w == 9 || w == 13) {
                         $cslf._advance_byte();
                     } $else {
-                        $brk;
+                        $break;
                     }
                 }
                 $cslf._emit_trivia(VbfTriviaKind::TRIVIA_WHITESPACE, sp, sl, sc, 0);
@@ -846,7 +846,7 @@ $impl: VbfLexer {
                 }
             }
             $else {
-                $brk;
+                $break;
             }
         }
         $ret Result[bool, VbfLexError]::Ok(true);
@@ -874,7 +874,7 @@ $impl: VbfLexer {
             $if (!_lex_is_hex_digit(h0) || !_lex_is_hex_digit(h1)) {
                 $ret Result[uint32, VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_ESCAPE);
             }
-            $var: uint32 v <- ((_lex_hex_val(h0) as uint32) << 4) | (_lex_hex_val(h1) as uint32);
+            $var: uint32 v <- ((_lex_hex_val(h0) as uint32) <&s 4) | (_lex_hex_val(h1) as uint32);
             $ret Result[uint32, VbfLexError]::Ok(v);
         }
         $if (esc == 117 && $cslf._peek_byte(0) == 123) {
@@ -887,7 +887,7 @@ $impl: VbfLexer {
                 $if (!_lex_is_hex_digit(hd) || digits >= 6) {
                     $ret Result[uint32, VbfLexError]::Err(VbfLexError::ERR_LEX_INVALID_ESCAPE);
                 }
-                cp <- (cp << 4) | (_lex_hex_val(hd) as uint32);
+                cp <- (cp <&s 4) | (_lex_hex_val(hd) as uint32);
                 digits <- digits + 1;
             }
             $if ($cslf.pos >= $cslf.src.len() || $cslf._peek_byte(0) != 125 || digits == 0) {
@@ -920,7 +920,7 @@ $impl: VbfLexer {
                 $cslf._advance_byte();
                 $match: $cslf._scan_escape_sequence() {
                     Result[uint32, VbfLexError]::Ok(cp) => {
-                        hash <- (hash ^ (cp as uint64)) * 0x100000001B3;
+                        hash <- wrapping_mul((hash ^ (cp as uint64)), 0x100000001B3);
                     },
                     Result[uint32, VbfLexError]::Err(e) => {
                         $cslf.last_error <- e;
@@ -937,7 +937,7 @@ $impl: VbfLexer {
                         $var: uint64 k <- 0;
                         $while (k < step) {
                             $var: uint8 ub <- $cslf._advance_byte();
-                            hash <- (hash ^ (ub as uint64)) * 0x100000001B3;
+                            hash <- wrapping_mul((hash ^ (ub as uint64)), 0x100000001B3);
                             k <- k + 1;
                         }
                     },
@@ -952,7 +952,7 @@ $impl: VbfLexer {
                 }
             } $else {
                 $cslf._advance_byte();
-                hash <- (hash ^ (b as uint64)) * 0x100000001B3;
+                hash <- wrapping_mul((hash ^ (b as uint64)), 0x100000001B3);
             }
         }
         $cslf.last_error <- VbfLexError::ERR_LEX_UNTERMINATED_STR;
@@ -979,11 +979,11 @@ $impl: VbfLexer {
                 $if (c == 95) {
                     $cslf._advance_byte();
                 } $elif (_lex_is_hex_digit(c)) {
-                    val <- (val << 4) | (_lex_hex_val(c) as uint64);
+                    val <- (val <&s 4) | (_lex_hex_val(c) as uint64);
                     $cslf._advance_byte();
                     digits <- digits + 1;
                 } $else {
-                    $brk;
+                    $break;
                 }
             }
             $if (digits == 0) {
@@ -1003,11 +1003,11 @@ $impl: VbfLexer {
                 $if (c == 95) {
                     $cslf._advance_byte();
                 } $elif (c == 48 || c == 49) {
-                    val <- (val << 1) | ((c - 48) as uint64);
+                    val <- (val <&s 1) | ((c - 48) as uint64);
                     $cslf._advance_byte();
                     digits <- digits + 1;
                 } $else {
-                    $brk;
+                    $break;
                 }
             }
             $if (digits == 0) {
@@ -1027,11 +1027,11 @@ $impl: VbfLexer {
                 $if (c == 95) {
                     $cslf._advance_byte();
                 } $elif (c >= 48 && c <= 55) {
-                    val <- (val << 3) | ((c - 48) as uint64);
+                    val <- (val <&s 3) | ((c - 48) as uint64);
                     $cslf._advance_byte();
                     digits <- digits + 1;
                 } $else {
-                    $brk;
+                    $break;
                 }
             }
             $if (digits == 0) {
@@ -1055,7 +1055,7 @@ $impl: VbfLexer {
                     fval <- fval * 10.0 + (d as float64);
                     $cslf._advance_byte();
                 } $else {
-                    $brk;
+                    $break;
                 }
             }
             # Fractional part (do not consume '..' range operator)
@@ -1072,7 +1072,7 @@ $impl: VbfLexer {
                         scale <- scale * 0.1;
                         $cslf._advance_byte();
                     } $else {
-                        $brk;
+                        $break;
                     }
                 }
             }
@@ -1099,7 +1099,7 @@ $impl: VbfLexer {
                         edig <- edig + 1;
                         $cslf._advance_byte();
                     } $else {
-                        $brk;
+                        $break;
                     }
                 }
                 $if (edig == 0) {
@@ -1213,7 +1213,7 @@ $impl: VbfLexer {
                 $if ($cslf._peek_byte(0) == 39) {
                     $cslf._advance_byte();
                     closed <- true;
-                    $brk;
+                    $break;
                 }
                 $cslf._advance_byte();
             }
@@ -1571,7 +1571,7 @@ $fn: vbf_lexer_self_test() -> bool {
     $var: VbfLexer lx2 <- VbfLexer::new_with_config(sample, 1, false, cfg);
     $var: VbfToken k <- lx2.next();
     $loop {
-        $if (k.is_eof()) { $brk; }
+        $if (k.is_eof()) { $break; }
         $if (k.kind == VbfTokenKind::TK_PLUS) {
             $if (k.int_val != 0x2000000000000000 || (k.flags & 4) == 0) { $ret false; }
         }

@@ -39,6 +39,23 @@
 
 `RMAP` now has a row for **every** instruction of a function, so that absence no longer carries a meaning. A row whose `len` is 0 is an instruction that the compiler generated (`0x8909`: no source offset, or a function that no file of the tree contains); its `file_delta` and `start_delta` are 0 (the running span start does not move) and its `node` is the node of the nearest instruction before it that has a source, else the first one after it, else the expansion node of the function. A function without any source and without an expansion node has no rows. After the entity rows follows the **expansion table** (`expansion_count` `ULEB`, then rows sorted by uid: `uid_delta` `ULEB`, `node` `ULEB`): the functions that were made from another place, mapped to the **invocation** node (`0x8903`): an instance of a generic function or method to the outermost grouped node at its instantiation site (`pick[int64](...)` is the site `0x8901`), and a function of a state machine to the `$stmac` statement. A lambda function is linked to its lambda expression (the grouped node `0x9200`, anchored at the `$lambda` keyword), and a decorator wrapper function (a decorator is a separate wrapper function per `$@` application, not inlined code) to the `$@` statement of its application; the instructions of a wrapper keep the spans of the decorator body, resolved in the module of the decorator. The reader of a version 2.0 module that lacks the table stops after the entities.
 
+## 2c. Language additions for the vbf tools (owner request 2026-12-01)
+
+The lexer and the unified engine of `bytecode/vbf` are written in the high-level dialect and now compile with compl. What the compiler gained for them (tests `lang/tuple_basic` and `lang/wrapping_ops`, `vbf_engine_check.sh`):
+
+| Addition | Meaning |
+| :--- | :--- |
+| tuple types `(A, B, ...)` | an anonymous struct with the fields `_0`, `_1`, ...; equal element types are one type, so `Result[(uint32, uint64), E]` instantiates once; at most 16 elements; one element in parentheses is that element |
+| tuple literals `(a, b, ...)` | the element types are the wanted ones (a tuple return type, a declared variable, a generic payload) or, without a want, the types of the values (an integer literal is `int64`, a float literal `float64`) |
+| `t.0`, `t.1` | the field `_0`, `_1` (a number after the dot) |
+| tuple patterns | `Variant((a, b))` binds the elements of a tuple payload; `_` skips one |
+| `mut` in a pattern | accepted before a name (the names of a pattern are always variables that can change) |
+| `&[a, b, c]` | a list literal where a `&$list[T]` is wanted: the list is built in a temporary and its address is passed |
+| `list <- []` | an assignment to a user type gives the target type as the wanted type of the right side (a list literal there needs it) |
+| `wrapping_add`, `wrapping_sub`, `wrapping_mul` | the operation wraps in every profile (the plain operators trap in `dev`); the FNV hashes of the tools use them |
+
+The sources of the two tools were also brought to the language as it is specified: comments are `#` (the scanner read `//` as floor division), shifts are `<&s` and `>&s` (`<<` and `>>` are the multi-scale comparisons), the loop jumps are `$break` and `$continue`, and an integer becomes an enum through a function that matches the number (`_vbf_section_kind_from`, `_kw_bank_from`, ...), because an integer is not converted to an enum. What the engine lost with the five libraries that do not exist is in `.dmp/.not-implemented/vbf-engine-missing-libraries.md`.
+
 ## 3. Not built
 
 | Item | Why |
