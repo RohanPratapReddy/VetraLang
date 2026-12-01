@@ -7667,7 +7667,7 @@ $fn: tr_kind1(ptr cx, ptr tr, int64 code, int64 parent, int64 nch) -> int64 {
     $if (code == 0x850C) { $ret TR_BRACK; }
     $if (code == 0x8500 || code == 0x8501 || code == 0x8502 || code == 0x8504 || code == 0x8505 || code == 0x8506 || code == 0x8507 || code == 0x8508 || code == 0x8509 || code == 0x860D) { $ret TR_GROUP; }
     $if (code == 0x9200 && nch > 0) { $ret TR_GROUP; }
-    $if (nch > 0 && ((code >= 0x8700 && code <= 0x8706) || code == 0x8707 || code == 0x8708 || code == 0x870C || code == 0x8907)) { $ret TR_GROUP; }
+    $if (nch > 0 && ((code >= 0x8700 && code <= 0x8706) || code == 0x8707 || code == 0x8708 || code == 0x870C || code == 0x8907 || code == 0x8900 || code == 0x8901)) { $ret TR_GROUP; }
     $if (code == 0x8406) { $ret TR_COMMA; }
     $if (code == 0x8200 || code == 0x8201) { $ret TR_NUM; }
     $if (code == 0x8202 || code == 0x8204 || code == 0x8205 || code == 0x8206) { $ret TR_STR; }
@@ -8384,9 +8384,20 @@ $fn: gp_postfix(ptr gp) -> int64 {
         $var: int64 k <- trg(tr, TF_KIND, t);
         $if (k == TR_PAREN) {
             gps(gp, 10, gpg(gp, 10) + 1);
-            $var: int64 w <- gp_wrap(gp, 0x8500, p, gp_arglist(gp, t), 0 - 1, 0 - 1);
+            $var: int64 ccode <- 0x8500;
+            $if (gpa(gp, GP_C, p) == 0x8701) { ccode <- 0x8901; }
+            $var: int64 w <- gp_wrap(gp, ccode, p, gp_arglist(gp, t), 0 - 1, 0 - 1);
             gpw(gp, GP_AN, w, gpa(gp, GP_ST, w));
             p <- w; $continue;
+        }
+        $if (gp_isop(gp, t, "!") && gpa(gp, GP_O, p) >= 0 && gpa(gp, GP_NCH, p) == 0 && trg(tr, TF_KIND, gpa(gp, GP_O, p)) == TR_WORD && gp_at(gp, gpg(gp, 10) + 1) >= 0 && trg(tr, TF_KIND, gp_at(gp, gpg(gp, 10) + 1)) == TR_PAREN && trg(tr, TF_NE, gpa(gp, GP_O, p)) == trg(tr, TF_NS, t) && trg(tr, TF_NE, t) == trg(tr, TF_NS, gp_at(gp, gpg(gp, 10) + 1))) {
+            $var: int64 bang <- gp_operand(gp, t);
+            $var: int64 margs <- gp_operand(gp, gp_at(gp, gpg(gp, 10) + 1));
+            gpw(gp, GP_C, margs, 0x860C); gpw(gp, GP_M, margs, 3);
+            gps(gp, 10, gpg(gp, 10) + 2);
+            $var: int64 mw <- gp_wrap(gp, 0x8900, p, bang, margs, 0 - 1);
+            gpw(gp, GP_AN, mw, gpa(gp, GP_ST, mw));
+            p <- mw; $continue;
         }
         $if (k == TR_BRACK && gp_isgen(gp, gpa(gp, GP_O, p)) && gpa(gp, GP_NCH, p) == 0) {
             gps(gp, 10, gpg(gp, 10) + 1);
