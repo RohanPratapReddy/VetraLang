@@ -124,7 +124,7 @@ Row: `ULEB((uid_delta << 1) | X)` with `uid_delta = uid - previous - 1` (the fir
 | 3 | `0x8303` | block label |
 | 4 | `0x8304` | field |
 | 5 | `0x8305` | type |
-| 6 | `0x8306` | compiler temporary with a source-visible name (a hygiene name of an expansion); `temp_origin` registry is **PENDING CONVENTION (R14-DCV2-04)** |
+| 6 | `0x8306` | compiler temporary with a source-visible name (a hygiene name of an expansion); the `temp_origin` code is a value of the registry below |
 | 7 | `0x8307` | absent item (a source item that is not in the core) |
 | 8 | `0x8308` | module path segment |
 | 9 | `0x8309` | enum variant |
@@ -133,6 +133,20 @@ Row: `ULEB((uid_delta << 1) | X)` with `uid_delta = uid - previous - 1` (the fir
 | `C` | `0x830C` | macro or template name |
 | `D` | `0x830D` | lifetime |
 | `E` | `0x830E` | alias |
+
+**The `temp_origin` registry (R14-DCV2-04, decided 2026-12-01).** The registry is owned by the front end that writes the module (R10-DCV-03); the registry of the reference front end (`compl`) is the table below. A code names **what made the temporary**; the name itself is the spelling in the source. The set is closed and add-only; codes `0` to `63` are for the language, `64` to `127` for native front ends of other languages (their entries are in the foreign registry of `PGLM`), `128` to `255` are reserved.
+
+| `temp_origin` | Made by | Example |
+| :-: | :--- | :--- |
+| 0 | the expansion of a macro or template (a hygiene name, `0x890A`) | a loop counter that a macro introduces |
+| 1 | the result of a `$comptime` block that leaves a named value | the constant a `$comptime` block defines |
+| 2 | a decorator parameter that the wrapper of an application binds as a constant | `$n` of `$dec: Add($n: int64 = 10)` in the wrapper of `$@Add(5)` |
+| 3 | a state machine input: a field generated from a free name of a guard | `start` and `progress` of the machine of a `$stmac` |
+| 4 | a member that a derive plug-in generates (`$@derive`) | a generated `eq` or `hash` method name |
+| 5 | the binding of a generic parameter in an instance | `T` bound to `int64` in the instance of `pick[int64]` |
+| 6 | a variable that the lowering of a source form introduces and the source shows (an iterator of a `$for`, the hidden slot of a value-returning `$if`) | the iterator of `$for` when a name is kept for diagnostics |
+
+`compl` writes no row with `X = 1` and role 6 today (it has no macro expansion and its tree names no temporaries); the rows of the table are produced by the front ends that have the forms. A reader that finds a code outside the table keeps the row and reports it as an unknown origin; it never refuses the section for it.
 
 The k-th row owns the k-th string of segment S1 of `RTX1`. Names are therefore stored **once**, keyed by uid, never at the use site. Rows with a uid at or above `core_uid_count` are **source-only**: first the residue entries of `RRES` (uid `core_uid_count + index`, role 7), then other source-only names in first-occurrence order of `RAST`; their `X` is 1. Names of imported entities (uid below the import count `I`) are the local alias spellings, if any; the module and selection spellings are in `RIMP`. A name is `[A-Za-z0-9_]+`, first symbol not a digit, at most 255 bytes (Section 11, check 3).
 
