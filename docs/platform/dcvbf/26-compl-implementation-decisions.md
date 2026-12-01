@@ -34,6 +34,7 @@
 | revocation | not built: validation prints a warning and treats the chain as unrevoked | `vc_validate` |
 | time | the local clock (`$sys_time`) unless `--at N` | commands |
 | `vcfpack` (header.pdf container) | magic `0xCF`, version flags `0x10`, CRC-4 polynomial x^4 + x + 1, SEC-DED over the non power of two positions of a 71 bit Hamming code; Reed-Solomon polynomial `0x11D` with roots alpha^0 up to alpha^(2t-1) | `vcfpack.vtra` |
+| `vcfpack` ecc modes and stripes (2026-12-01) | `ecc_mode` 1 binary BCH: `t = ecc_n + 1` bit errors per 256 bit cluster over GF(2^m), m 9 up to t 28, 10 up to 76, 11 up to 128 (polynomials `0x211`, `0x409`, `0x805`), generator = product of the distinct minimal polynomials of alpha^1, alpha^3 .. alpha^(2t-1), entry of `ceil(m t / 8)` bytes, data bit k (byte k / 8, bit k % 8) is the coefficient of x^(deg + 255 - k), parity bit i is bit i % 8 of byte i / 8; `ecc_mode` 2 erasure-only: entry of `ecc_n + 1` Reed-Solomon bytes (same field and roots as mode 0) that rebuild that many bytes of the cluster or of its entry at **positions given by the caller** (`unpack --erased=START:LEN,...`, file offsets; there is no channel in the container that locates them); `stripe_parity` s: data clusters in groups of 16, per group s parity clusters `P_j = sum alpha^(i j) D_i` over GF(2^8) (rebuilds any s lost clusters of a group), stored after the ecc entries, each followed by an entry of the data clusters' mode and strength; a cluster is lost when its own code fails | `vcfpack.vtra` |
 
 ## 2b. The source map of generated code and the expansion links (owner request 2026-12-01)
 
@@ -67,7 +68,6 @@ The sources of the two tools were also brought to the language as it is specifie
 | `trap.if`, `bounds` canonical forms | the three trap terminators of the compiler stay as blocks |
 | `dcvbf_extra_hash` inside the seal manifest tag `0017` | there is no seal manifest in the compiler; the value of [`5-recovery-manifest-and-wrap-sections.md`](5-recovery-manifest-and-wrap-sections.md) Section 6 is **computed** by `--dcv-verify` (2026-12-01) and is unchanged by `--dcv-rewrap`, which changes only `DCVW` (and so `full_hash`) |
 | dual control, `recovery_modules`, `recovery_publishers`, `product_prefixes` | need a seal manifest or approvals; a certificate that states them is refused for recovery |
-| `ecc_mode` BCH or erasure, `stripe_parity` above 0 (vcfpack) | refused by the tool |
 
 ## 4. Answers of the owner (2026-11-30) and what they changed
 
