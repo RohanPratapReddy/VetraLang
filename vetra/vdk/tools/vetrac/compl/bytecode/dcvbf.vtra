@@ -6874,7 +6874,7 @@ $fn: tr_decode(ptr cx, ptr dp) -> int64 {
             $while (psp > 0 && rd(pstk, (psp - 1) * 16) == 0) { psp <- psp - 1; }
             $var: int64 pk <- 0;
             $if (psp > 0) { pk <- rd(pstk, (psp - 1) * 16 + 8); wr(pstk, (psp - 1) * 16, rd(pstk, (psp - 1) * 16) - 1); }
-            kind <- tr_kind1(cx, tr, code, pk);
+            kind <- tr_kind1(cx, tr, code, pk, nch);
             $if (kind < 0) { $ret tr_bad(cx, "RAST: a kind that is not in the schema"); }
             ok <- 1;
             $if (nch > 0) { wr(pstk, psp * 16, nch); wr(pstk, psp * 16 + 8, kind); psp <- psp + 1; }
@@ -7642,7 +7642,7 @@ $fn: tr_names_tail(ptr cx, ptr tr, int64 uidc, ptr rows, ptr s1, ptr prevp) -> i
 
 # ---- reading schema 1 ----
 # the internal kind of a node from its code and the kind of its parent (0 for none): -1 when the code is not valid at that place
-$fn: tr_kind1(ptr cx, ptr tr, int64 code, int64 parent) -> int64 {
+$fn: tr_kind1(ptr cx, ptr tr, int64 code, int64 parent, int64 nch) -> int64 {
     $if (code == 0x8600) { $if (parent == 0) { $ret TR_ROOT; } $ret 0 - 1; }
     $if (parent == 0) { $ret 0 - 1; }
     $if (parent == TR_ROOT || parent == TR_BLOCK) {
@@ -7653,7 +7653,8 @@ $fn: tr_kind1(ptr cx, ptr tr, int64 code, int64 parent) -> int64 {
     $if (code == 0x8602) { $ret TR_BLOCK; }
     $if (code == 0x850E || code == 0x860C || code == 0x860A) { $ret TR_PAREN; }
     $if (code == 0x850C) { $ret TR_BRACK; }
-    $if (code == 0x8500 || code == 0x8501 || code == 0x8502 || code == 0x8504 || code == 0x8505 || code == 0x8506 || code == 0x8507 || code == 0x8508 || code == 0x860D) { $ret TR_GROUP; }
+    $if (code == 0x8500 || code == 0x8501 || code == 0x8502 || code == 0x8504 || code == 0x8505 || code == 0x8506 || code == 0x8507 || code == 0x8508 || code == 0x8509 || code == 0x860D) { $ret TR_GROUP; }
+    $if (code == 0x9200 && nch > 0) { $ret TR_GROUP; }
     $if (code == 0x8406) { $ret TR_COMMA; }
     $if (code == 0x8200 || code == 0x8201) { $ret TR_NUM; }
     $if (code == 0x8202 || code == 0x8204 || code == 0x8205 || code == 0x8206) { $ret TR_STR; }
@@ -7883,12 +7884,68 @@ $fn: gp_oplevel(ptr gp, int64 t) -> int64 {
     $if (name_is(tp, n, "*") || name_is(tp, n, "/") || name_is(tp, n, "%") || name_is(tp, n, "//")) { $ret 8; }
     $ret 0 - 1;
 }
+# a conditional expression: $if (condition) { value } $else { value }
+$fn: gp_cond(ptr gp, int64 t) -> int64 {
+    $var: ptr tr <- gpg(gp, 0) as ptr;
+    $var: int64 i <- gpg(gp, 10);
+    $var: int64 c <- gp_at(gp, i + 1);
+    $var: int64 b1 <- gp_at(gp, i + 2);
+    $var: int64 e <- gp_at(gp, i + 3);
+    $var: int64 b2 <- gp_at(gp, i + 4);
+    $if (c < 0 || b1 < 0 || e < 0 || b2 < 0) { $ret 0 - 1; }
+    $if (trg(tr, TF_KIND, c) != TR_PAREN || trg(tr, TF_KIND, b1) != TR_BLOCK || trg(tr, TF_KIND, b2) != TR_BLOCK) { $ret 0 - 1; }
+    $if (trg(tr, TF_KIND, e) != TR_WORD || !tr_is_word(tr, e, "$else")) { $ret 0 - 1; }
+    $var: int64 w <- gp_new(gp, 0x8509, 0 - 1);
+    gp_add(gp, w, gp_operand(gp, t)); gp_add(gp, w, gp_operand(gp, c)); gp_add(gp, w, gp_operand(gp, b1));
+    gp_add(gp, w, gp_operand(gp, e)); gp_add(gp, w, gp_operand(gp, b2));
+    gps(gp, 10, i + 5);
+    $ret w;
+}
+# a lambda: $lambda [{name}] (parameters) [-> Type] : body, the body being a block or everything up to the end of the range
+$fn: gp_lambda(ptr gp, int64 t) -> int64 {
+    $var: ptr tr <- gpg(gp, 0) as ptr;
+    $var: int64 i <- gpg(gp, 10);
+    $var: int64 hi <- gpg(gp, 11);
+    $var: int64 j <- i + 1;
+    $var: int64 nm <- 0 - 1;
+    $var: int64 x <- gp_at(gp, j);
+    $if (x >= 0 && trg(tr, TF_KIND, x) == TR_BLOCK) { nm <- x; j <- j + 1; }
+    $var: int64 p <- gp_at(gp, j);
+    $if (p < 0 || trg(tr, TF_KIND, p) != TR_PAREN) { $ret 0 - 1; }
+    j <- j + 1;
+    $var: int64 c <- j;
+    $while (c < hi) {
+        $var: int64 y <- gp_at(gp, c);
+        $if (trg(tr, TF_CODE, y) == 0x8408 && trg(tr, TF_KIND, y) != TR_PAREN && trg(tr, TF_KIND, y) != TR_BRACK && trg(tr, TF_KIND, y) != TR_BLOCK) { $break; }
+        c <- c + 1;
+    }
+    $if (c >= hi - 1) { $ret 0 - 1; }
+    $if (c > j && !gp_isop(gp, gp_at(gp, j), "->")) { $ret 0 - 1; }
+    $var: int64 w <- gp_new(gp, 0x9200, 0 - 1);
+    gp_add(gp, w, gp_operand(gp, t));
+    $if (nm >= 0) { gp_add(gp, w, gp_operand(gp, nm)); }
+    $var: int64 po <- gp_operand(gp, p);
+    gpw(gp, GP_C, po, 0x860A); gpw(gp, GP_M, po, 3);
+    gp_add(gp, w, po);
+    gp_flat(gp, w, j, c);
+    gp_add(gp, w, gp_operand(gp, gp_at(gp, c)));
+    $var: int64 b <- gp_at(gp, c + 1);
+    $if (c + 2 == hi && trg(tr, TF_KIND, b) == TR_BLOCK) { gp_add(gp, w, gp_operand(gp, b)); }
+    $else {
+        $var: int64 e <- gp_range(gp, c + 1, hi);
+        $if (e >= 0) { gp_add(gp, w, e); } $else { gp_flat(gp, w, c + 1, hi); }
+    }
+    gps(gp, 10, hi);
+    $ret w;
+}
 $fn: gp_primary(ptr gp) -> int64 {
     $var: ptr tr <- gpg(gp, 0) as ptr;
     $var: int64 t <- gp_cur(gp);
     $if (t < 0) { $ret 0 - 1; }
     $var: int64 k <- trg(tr, TF_KIND, t);
     $if (k == TR_WORD && tr_is_word(tr, t, "as")) { $ret 0 - 1; }
+    $if (k == TR_WORD && tr_is_word(tr, t, "$if")) { $ret gp_cond(gp, t); }
+    $if (k == TR_WORD && tr_is_word(tr, t, "$lambda")) { $ret gp_lambda(gp, t); }
     $if (k == TR_NUM || k == TR_STR || k == TR_CHR || k == TR_WORD || k == TR_PAREN || k == TR_BRACK || k == TR_BLOCK) { gps(gp, 10, gpg(gp, 10) + 1); $ret gp_operand(gp, t); }
     $ret 0 - 1;
 }
