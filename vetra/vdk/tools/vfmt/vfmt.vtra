@@ -1,0 +1,1928 @@
+$lang: 6;
+# ============================================================================
+# vetra fmt: the canonical formatter of the identity vfmt::0:0:0
+# The rules are docs/platform/vdk/21-vetra-fmt-formatter-specification.md; the section numbers in the comments are the ones of that file.
+# The formatter works on the token stream and the trivia (comments and line breaks); it builds no syntax tree.
+# ============================================================================
+
+$const: int64 K_WORD <- 1;
+$const: int64 K_NUM <- 2;
+$const: int64 K_STR <- 3;
+$const: int64 K_CHR <- 4;
+$const: int64 K_OP <- 5;
+$const: int64 K_OPEN <- 6;
+$const: int64 K_CLOSE <- 7;
+$const: int64 K_COMMA <- 8;
+$const: int64 K_SEMI <- 9;
+$const: int64 K_COLON <- 10;
+$const: int64 K_PATH <- 11;
+$const: int64 K_AT <- 12;
+$const: int64 K_CMT <- 13;
+
+# the classes of Section 6.1
+$const: int64 C_ATOM <- 1;
+$const: int64 C_KW <- 2;
+$const: int64 C_OPEN <- 3;
+$const: int64 C_CLOSE <- 4;
+$const: int64 C_COMMA <- 5;
+$const: int64 C_SEMI <- 6;
+$const: int64 C_COLON <- 7;
+$const: int64 C_TERN <- 8;
+$const: int64 C_HDRC <- 9;
+$const: int64 C_PATH <- 10;
+$const: int64 C_RANGE <- 11;
+$const: int64 C_ARROW <- 12;
+$const: int64 C_ASSIGN <- 13;
+$const: int64 C_BIN <- 14;
+$const: int64 C_PRE <- 15;
+$const: int64 C_POST <- 16;
+$const: int64 C_AT <- 17;
+
+# the word classes of Appendix A
+$const: int64 W_NONE <- 0;
+$const: int64 W_CTL <- 1;
+$const: int64 W_BLOCKKW <- 2;
+$const: int64 W_STMTKW <- 3;
+$const: int64 W_DECL <- 4;
+$const: int64 W_BINDKW <- 5;
+
+# the kinds of the items of a list of statements
+$const: int64 I_STMT <- 0;
+$const: int64 I_COMMENTS <- 1;
+$const: int64 I_EMPTY <- 2;
+
+# the modes of a list: statements, members of a record, arms of a match, members of an enum
+$const: int64 M_STMTS <- 0;
+$const: int64 M_MEMBERS <- 1;
+$const: int64 M_ARMS <- 2;
+$const: int64 M_VARIANTS <- 3;
+
+$struct: Fmt {
+    $list[uint8] src;
+    $list[int64] kind;
+    $list[int64] start;
+    $list[int64] stop;
+    $list[int64] nl;
+    $list[int64] mate;
+    $list[int64] tern;
+    $list[uint8] out;
+    int64 bol;
+    int64 line_indent;
+    $list[int64] gopen;
+    $list[int64] gline;
+    $list[int64] gbrace;
+}
+
+# ---- characters --------------------------------------------------------------------------------------
+$fn: is_digit(c: int64) -> bool {
+    $ret c >= 48 && c <= 57;
+}
+$fn: is_alpha(c: int64) -> bool {
+    $ret (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+$fn: is_idstart(c: int64) -> bool {
+    $ret is_alpha(c) || c == 95 || c >= 128;
+}
+$fn: is_idchar(c: int64) -> bool {
+    $ret is_idstart(c) || is_digit(c);
+}
+
+$fn: byte_at(f: &mut Fmt, i: int64) -> int64 {
+    $if (i < 0 || (i as uint64) >= f.src.len()) {
+        $ret 0;
+    }
+    $ret f.src[i as uint64] as int64;
+}
+
+# the length of the operator that starts with the three bytes a, b, c (the table of the compiler's lexer)
+$fn: op_len_of(a: int64, b: int64, c: int64) -> int64 {
+    $if ((a == 60 && b == 45 && c == 45) || (a == 45 && b == 45 && c == 62) || (a == 124 && b == 124 && c == 62)) {
+        $ret 3;
+    }
+    $if ((a == 46 && b == 46 && c == 61) || (a == 46 && b == 46 && c == 46) || (a == 43 && b == 43 && c == 43) || (a == 45 && b == 45 && c == 45)) {
+        $ret 3;
+    }
+    $if ((a == 60 || a == 62) && b == 38 && (c == 115 || c == 114)) {
+        $ret 3;
+    }
+    $if ((a == 60 && b == 60 && c == 60) || (a == 62 && b == 62 && c == 62)) {
+        $ret 3;
+    }
+    $if ((a == 42 && b == 42 && c == 61) || (a == 60 && b == 60 && c == 61) || (a == 62 && b == 62 && c == 61)) {
+        $ret 3;
+    }
+    $if (b == 61 && (a == 61 || a == 33 || a == 60 || a == 62 || a == 43 || a == 45 || a == 42 || a == 47 || a == 37 || a == 38 || a == 124 || a == 94)) {
+        $ret 2;
+    }
+    $if ((a == 60 && b == 45) || (a == 45 && b == 62) || (a == 61 && b == 62) || (a == 58 && b == 58) || (a == 46 && b == 46)) {
+        $ret 2;
+    }
+    $if ((a == 38 && b == 38) || (a == 124 && b == 124) || (a == 124 && b == 62) || (a == 47 && b == 47) || (a == 47 && b == 42) || (a == 42 && b == 47)) {
+        $ret 2;
+    }
+    $if ((a == 42 && b == 42) || (a == 94 && b == 94) || (a == 60 && b == 60) || (a == 62 && b == 62) || (a == 64 && b == 42) || (a == 64 && b == 64)) {
+        $ret 2;
+    }
+    $if ((a == 42 && b == 64) || (a == 37 && b == 42)) {
+        $ret 2;
+    }
+    $if (a == 43 || a == 45 || a == 42 || a == 47 || a == 37 || a == 38 || a == 124 || a == 94 || a == 126 || a == 33 || a == 60 || a == 62 || a == 61) {
+        $ret 1;
+    }
+    $if (a == 63 || a == 46 || a == 44 || a == 58 || a == 92 || a == 64) {
+        $ret 1;
+    }
+    $if (a == 40 || a == 41 || a == 91 || a == 93 || a == 123 || a == 125) {
+        $ret 1;
+    }
+    $ret 0;
+}
+$fn: op_len_at(f: &mut Fmt, p: int64) -> int64 {
+    $ret op_len_of(byte_at(f, p), byte_at(f, p + 1), byte_at(f, p + 2));
+}
+
+# ---- the scanner -------------------------------------------------------------------------------------
+$fn: add_unit(f: &mut Fmt, kind: int64, s: int64, e: int64, nl: int64) -> void {
+    f.kind.push(kind);
+    f.start.push(s);
+    f.stop.push(e);
+    f.nl.push(nl);
+    f.mate.push(0 - 1);
+    f.tern.push(0);
+}
+
+# scans one string literal that starts at p (the first byte is the prefix or the quote); returns the end or -1 when it is not terminated
+$fn: scan_string(f: &mut Fmt, p: int64, prefix: int64, triple: bool, raw: bool) -> int64 {
+    $var: int64 quote <- byte_at(f, p + prefix);
+    $var: int64 i <- p + prefix;
+    $var: int64 size <- f.src.len() as int64;
+    $if (triple) {
+        i <- i + 3;
+    } $else {
+        i <- i + 1;
+    }
+    $loop {
+        $if (i >= size) {
+            $ret 0 - 1;
+        }
+        $var: int64 c <- byte_at(f, i);
+        $if (c == quote) {
+            $if (!triple) {
+                $ret i + 1;
+            }
+            $if (byte_at(f, i + 1) == quote && byte_at(f, i + 2) == quote) {
+                $ret i + 3;
+            }
+        }
+        $if (c == 10 && !triple) {
+            $ret 0 - 1;
+        }
+        $if (c == 92 && !raw) {
+            i <- i + 2;
+            $continue;
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+
+# false when the text cannot be scanned (an unterminated string or block comment)
+$fn: scan(f: &mut Fmt) -> bool {
+    $var: int64 size <- f.src.len() as int64;
+    $var: int64 p <- 0;
+    $var: int64 nl <- 0;
+    $if (size >= 3 && byte_at(f, 0) == 0xEF && byte_at(f, 1) == 0xBB && byte_at(f, 2) == 0xBF) {
+        p <- 3;
+    }
+    $while (p < size) {
+        $var: int64 c <- byte_at(f, p);
+        $var: int64 next_byte <- byte_at(f, p + 1);
+        $var: int64 third_byte <- byte_at(f, p + 2);
+        $if (c == 10) {
+            nl <- nl + 1;
+            p <- p + 1;
+            $continue;
+        }
+        $if (c == 32 || c == 9 || c == 13 || c == 12 || c == 11) {
+            p <- p + 1;
+            $continue;
+        }
+        $if (c == 35) {
+            $var: int64 e <- p;
+            $while (e < size && byte_at(f, e) != 10) {
+                e <- e + 1;
+            }
+            $var: int64 trimmed_end <- e;
+            $while (trimmed_end > p && (byte_at(f, trimmed_end - 1) == 13 || byte_at(f, trimmed_end - 1) == 32 || byte_at(f, trimmed_end - 1) == 9)) {
+                trimmed_end <- trimmed_end - 1;
+            }
+            add_unit(f, K_CMT, p, trimmed_end, nl);
+            nl <- 0;
+            p <- e;
+            $continue;
+        }
+        $if (c == 47 && next_byte == 63) {
+            $var: int64 e <- p + 2;
+            $var: bool closed <- false;
+            $while (e < size) {
+                $if (byte_at(f, e) == 63 && byte_at(f, e + 1) == 47) {
+                    closed <- true;
+                    e <- e + 2;
+                    $break;
+                }
+                e <- e + 1;
+            }
+            $if (!closed) {
+                $ret false;
+            }
+            add_unit(f, K_CMT, p, e, nl);
+            $var: int64 k <- p;
+            $var: int64 inner <- 0;
+            $while (k < e) {
+                $if (byte_at(f, k) == 10) {
+                    inner <- inner + 1;
+                }
+                k <- k + 1;
+            }
+            nl <- 0;
+            $if (inner > 0) {
+                nl <- 1;
+            }
+            p <- e;
+            $continue;
+        }
+        $var: int64 start <- p;
+        $var: int64 end <- 0 - 1;
+        $var: int64 kind <- K_OP;
+        $if (is_digit(c)) {
+            kind <- K_NUM;
+            $var: int64 i <- p + 1;
+            $var: bool hexa <- c == 48 && (next_byte == 120 || next_byte == 88);
+            $loop {
+                $var: int64 d <- byte_at(f, i);
+                $if (is_idchar(d)) {
+                    i <- i + 1;
+                    $continue;
+                }
+                $if (d == 46 && is_digit(byte_at(f, i + 1)) && !hexa) {
+                    i <- i + 1;
+                    $continue;
+                }
+                $if ((d == 43 || d == 45) && !hexa && (byte_at(f, i - 1) == 101 || byte_at(f, i - 1) == 69) && is_digit(byte_at(f, i + 1))) {
+                    i <- i + 1;
+                    $continue;
+                }
+                $break;
+            }
+            end <- i;
+        } $else {
+            $if ((c == 34 && next_byte == 34 && third_byte == 34) || (c == 39 && next_byte == 39 && third_byte == 39)) {
+                kind <- K_STR;
+                end <- scan_string(f, p, 0, true, false);
+            } $else {
+                $if (c == 34) {
+                    kind <- K_STR;
+                    end <- scan_string(f, p, 0, false, false);
+                } $else {
+                    $if ((c == 114 || c == 98 || c == 99 || c == 102) && next_byte == 34) {
+                        kind <- K_STR;
+                        end <- scan_string(f, p, 1, false, c == 114);
+                    } $else {
+                        $if ((c == 98 || c == 99) && next_byte == 114 && third_byte == 34) {
+                            kind <- K_STR;
+                            end <- scan_string(f, p, 2, false, true);
+                        } $else {
+                            $if (c == 114 && (next_byte == 34 || next_byte == 39) && third_byte == next_byte && byte_at(f, p + 3) == next_byte) {
+                                kind <- K_STR;
+                                end <- scan_string(f, p, 1, true, true);
+                            } $else {
+                                $if (c == 39) {
+                                    kind <- K_CHR;
+                                    $var: int64 i <- p + 1;
+                                    $if (byte_at(f, i) == 92) {
+                                        i <- i + 2;
+                                    } $else {
+                                        $var: int64 w <- byte_at(f, i);
+                                        $var: int64 len <- 1;
+                                        $if (w >= 240) {
+                                            len <- 4;
+                                        } $else {
+                                            $if (w >= 224) {
+                                                len <- 3;
+                                            } $else {
+                                                $if (w >= 192) {
+                                                    len <- 2;
+                                                }
+                                            }
+                                        }
+                                        i <- i + len;
+                                    }
+                                    $while (i < size && byte_at(f, i) != 39 && byte_at(f, i) != 10 && i < p + 14) {
+                                        i <- i + 1;
+                                    }
+                                    $if (byte_at(f, i) == 39) {
+                                        end <- i + 1;
+                                    } $else {
+                                        # a lifetime: a quote and a name
+                                        kind <- K_WORD;
+                                        i <- p + 1;
+                                        $while (is_idchar(byte_at(f, i))) {
+                                            i <- i + 1;
+                                        }
+                                        end <- i;
+                                    }
+                                } $else {
+                                    $if (c == 36 && next_byte == 64) {
+                                        kind <- K_AT;
+                                        end <- p + 2;
+                                    } $else {
+                                        $if (c == 36 || c == 64) {
+                                            $if (is_idstart(next_byte)) {
+                                                kind <- K_WORD;
+                                                $var: int64 i <- p + 2;
+                                                $loop {
+                                                    $if (is_idchar(byte_at(f, i))) {
+                                                        i <- i + 1;
+                                                        $continue;
+                                                    }
+                                                    $if (c == 36 && byte_at(f, i) == 45 && is_alpha(byte_at(f, i + 1))) {
+                                                        i <- i + 1;
+                                                        $continue;
+                                                    }
+                                                    $if (c == 64 && byte_at(f, i) == 46 && is_idstart(byte_at(f, i + 1))) {
+                                                        i <- i + 1;
+                                                        $continue;
+                                                    }
+                                                    $break;
+                                                }
+                                                end <- i;
+                                            } $else {
+                                                kind <- K_OP;
+                                                end <- p + 1;
+                                            }
+                                        } $else {
+                                            $if (is_idstart(c)) {
+                                                kind <- K_WORD;
+                                                $var: int64 i <- p + 1;
+                                                $while (is_idchar(byte_at(f, i))) {
+                                                    i <- i + 1;
+                                                }
+                                                end <- i;
+                                            } $else {
+                                                $if (c == 59) {
+                                                    kind <- K_SEMI;
+                                                    end <- p + 1;
+                                                } $else {
+                                                    $if (c == 44) {
+                                                        kind <- K_COMMA;
+                                                        end <- p + 1;
+                                                    } $else {
+                                                        $if (c == 40 || c == 91 || c == 123) {
+                                                            kind <- K_OPEN;
+                                                            end <- p + 1;
+                                                        } $else {
+                                                            $if (c == 41 || c == 93 || c == 125) {
+                                                                kind <- K_CLOSE;
+                                                                end <- p + 1;
+                                                            } $else {
+                                                                $if (c == 58) {
+                                                                    $if (next_byte == 58) {
+                                                                        kind <- K_PATH;
+                                                                        end <- p + 2;
+                                                                    } $else {
+                                                                        kind <- K_COLON;
+                                                                        end <- p + 1;
+                                                                    }
+                                                                } $else {
+                                                                    $if (c == 46 && next_byte != 46) {
+                                                                        kind <- K_PATH;
+                                                                        end <- p + 1;
+                                                                    } $else {
+                                                                        $var: int64 ol <- op_len_at(f, p);
+                                                                        $if (ol == 0) {
+                                                                            ol <- 1;
+                                                                        }
+                                                                        kind <- K_OP;
+                                                                        end <- p + ol;
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        $if (end < 0) {
+            $ret false;
+        }
+        add_unit(f, kind, start, end, nl);
+        nl <- 0;
+        p <- end;
+    }
+    $ret true;
+}
+
+# ---- the text of a unit ---------------------------------------------------------------------------------
+$fn: unit_len(f: &mut Fmt, i: int64) -> int64 {
+    $ret f.stop[i as uint64] - f.start[i as uint64];
+}
+$fn: ufirst(f: &mut Fmt, i: int64) -> int64 {
+    $ret byte_at(f, f.start[i as uint64]);
+}
+$fn: cstr_len(s: ptr) -> int64 {
+    $var: int64 n <- 0;
+    $while (load_u8(s + n) != 0) {
+        n <- n + 1;
+    }
+    $ret n;
+}
+# the unit has exactly the text of the literal
+$fn: unit_is(f: &mut Fmt, i: int64, lit: ptr) -> bool {
+    $var: int64 n <- cstr_len(lit);
+    $if (unit_len(f, i) != n) {
+        $ret false;
+    }
+    $var: int64 s <- f.start[i as uint64];
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $if (byte_at(f, s + k) != (load_u8(lit + k) as int64)) {
+            $ret false;
+        }
+        k <- k + 1;
+    }
+    $ret true;
+}
+# the unit is a word whose text, without a leading `$`, is the literal
+$fn: word_is(f: &mut Fmt, i: int64, lit: ptr) -> bool {
+    $if (i < 0 || f.kind[i as uint64] != K_WORD) {
+        $ret false;
+    }
+    $var: int64 n <- cstr_len(lit);
+    $var: int64 s <- f.start[i as uint64];
+    $var: int64 l <- unit_len(f, i);
+    $if (byte_at(f, s) == 36) {
+        s <- s + 1;
+        l <- l - 1;
+    }
+    $if (l != n) {
+        $ret false;
+    }
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $if (byte_at(f, s + k) != (load_u8(lit + k) as int64)) {
+            $ret false;
+        }
+        k <- k + 1;
+    }
+    $ret true;
+}
+# the unit is the word with the sigil exactly as given
+$fn: sigil_is(f: &mut Fmt, i: int64, lit: ptr) -> bool {
+    $ret i >= 0 && f.kind[i as uint64] == K_WORD && unit_is(f, i, lit);
+}
+
+# the class of a word (Appendix A); the bare spellings of the control words count, other words need the sigil
+$fn: word_class(f: &mut Fmt, i: int64) -> int64 {
+    $if (i < 0 || f.kind[i as uint64] != K_WORD) {
+        $ret W_NONE;
+    }
+    $var: bool sig <- ufirst(f, i) == 36;
+    $if (word_is(f, i, "if") || word_is(f, i, "elif") || word_is(f, i, "while") || word_is(f, i, "for") || word_is(f, i, "match")) {
+        $ret W_CTL;
+    }
+    $if (word_is(f, i, "else") || word_is(f, i, "loop")) {
+        $ret W_BLOCKKW;
+    }
+    $if (!sig) {
+        $if (word_is(f, i, "mut")) {
+            $ret W_STMTKW;
+        }
+        $ret W_NONE;
+    }
+    $if (word_is(f, i, "switch") || word_is(f, i, "catch")) {
+        $ret W_CTL;
+    }
+    $if (word_is(f, i, "unsafe") || word_is(f, i, "comptime") || word_is(f, i, "try") || word_is(f, i, "finally") || word_is(f, i, "defer")) {
+        $ret W_BLOCKKW;
+    }
+    $if (word_is(f, i, "ret") || word_is(f, i, "yld") || word_is(f, i, "yield") || word_is(f, i, "await") || word_is(f, i, "throw") || word_is(f, i, "spawn") || word_is(f, i, "in")) {
+        $ret W_STMTKW;
+    }
+    $if (word_is(f, i, "fn") || word_is(f, i, "mtd") || word_is(f, i, "method") || word_is(f, i, "operator") || word_is(f, i, "struct") || word_is(f, i, "enum") || word_is(f, i, "union") || word_is(f, i, "flags") || word_is(f, i, "bitfield")) {
+        $ret W_DECL;
+    }
+    $if (word_is(f, i, "class") || word_is(f, i, "cls") || word_is(f, i, "trait") || word_is(f, i, "impl") || word_is(f, i, "stmac") || word_is(f, i, "dec") || word_is(f, i, "extern")) {
+        $ret W_DECL;
+    }
+    $if (word_is(f, i, "var") || word_is(f, i, "val") || word_is(f, i, "const") || word_is(f, i, "static") || word_is(f, i, "type") || word_is(f, i, "alias") || word_is(f, i, "newtype")) {
+        $ret W_BINDKW;
+    }
+    $if (word_is(f, i, "import") || word_is(f, i, "export") || word_is(f, i, "reexport") || word_is(f, i, "module") || word_is(f, i, "lang")) {
+        $ret W_BINDKW;
+    }
+    $ret W_NONE;
+}
+# the first word of a statement that is not a modifier (`$async`, `$pub`, `$priv`, with an argument list after the last two)
+$fn: head_word(f: &mut Fmt, first: int64, e: int64) -> int64 {
+    $var: int64 h <- first;
+    $loop {
+        $if (h < 0 || h >= e || f.kind[h as uint64] != K_WORD) {
+            $ret h;
+        }
+        $if (!(sigil_is(f, h, "$async") || sigil_is(f, h, "$pub") || sigil_is(f, h, "$priv"))) {
+            $ret h;
+        }
+        $var: int64 n <- next_nc(f, h + 1, e);
+        $if (n >= 0 && f.kind[n as uint64] == K_OPEN && ufirst(f, n) == 40 && f.nl[n as uint64] == 0) {
+            n <- next_nc(f, f.mate[n as uint64] + 1, e);
+        }
+        $if (n < 0) {
+            $ret h;
+        }
+        h <- n;
+    }
+    $ret h;
+}
+$fn: is_chain_word(f: &mut Fmt, i: int64) -> bool {
+    $ret word_is(f, i, "else") || word_is(f, i, "elif");
+}
+
+# ---- matching delimiters and ternary marks ---------------------------------------------------------------
+# false when a delimiter has no partner
+$fn: match_pairs(f: &mut Fmt) -> bool {
+    $var: $list[int64] stack <- [];
+    $var: uint64 n <- f.kind.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: int64 k <- f.kind[i];
+        $if (k == K_OPEN) {
+            stack.push(i as int64);
+        }
+        $if (k == K_CLOSE) {
+            $if (stack.len() == 0) {
+                $ret false;
+            }
+            $var: int64 o <- stack[stack.len() - 1];
+            $var: int64 oc <- ufirst(f, o);
+            $var: int64 cc <- ufirst(f, i as int64);
+            $if (!((oc == 40 && cc == 41) || (oc == 91 && cc == 93) || (oc == 123 && cc == 125))) {
+                $ret false;
+            }
+            stack.pop();
+            f.mate[o as uint64] <- i as int64;
+            f.mate[i] <- o;
+        }
+        i <- i + 1;
+    }
+    $ret stack.len() == 0;
+}
+
+# can the unit begin an operand (the test of 6.2 for the token after a `?`)
+$fn: begins_operand(f: &mut Fmt, i: int64) -> bool {
+    $if (i < 0 || (i as uint64) >= f.kind.len()) {
+        $ret false;
+    }
+    $var: int64 k <- f.kind[i as uint64];
+    $if (k == K_WORD || k == K_NUM || k == K_STR || k == K_CHR || k == K_OPEN) {
+        $ret true;
+    }
+    $if (k == K_OP) {
+        $var: int64 c <- ufirst(f, i);
+        $ret c == 45 || c == 43 || c == 33 || c == 126 || c == 38 || c == 42;
+    }
+    $ret false;
+}
+
+# marks the ternary `?` and its `:` (6.2): a `?` is a mark when a `:` follows at the same level before a `,` `;` or closer, and an operand follows the `?`
+$fn: mark_ternary(f: &mut Fmt) -> void {
+    $var: uint64 n <- f.kind.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (f.kind[i] == K_OP && unit_len(f, i as int64) == 1 && ufirst(f, i as int64) == 63 && begins_operand(f, (i as int64) + 1)) {
+            $var: int64 depth <- 0;
+            $var: int64 nest <- 0;
+            $var: uint64 j <- i + 1;
+            $while (j < n) {
+                $var: int64 k <- f.kind[j];
+                $if (k == K_OPEN) {
+                    j <- (f.mate[j] as uint64) + 1;
+                    $continue;
+                }
+                $if (k == K_CLOSE || k == K_COMMA || k == K_SEMI) {
+                    $break;
+                }
+                $if (k == K_OP && unit_len(f, j as int64) == 1 && ufirst(f, j as int64) == 63 && begins_operand(f, (j as int64) + 1)) {
+                    nest <- nest + 1;
+                }
+                $if (k == K_COLON) {
+                    $if (nest == 0) {
+                        f.tern[i] <- 1;
+                        f.tern[j] <- 1;
+                        $break;
+                    }
+                    nest <- nest - 1;
+                }
+                j <- j + 1;
+            }
+        }
+        i <- i + 1;
+    }
+}
+
+# ---- the classes of a unit (6.1, 6.2) ---------------------------------------------------------------------
+# is the operator unit one of the compound assignment forms or `<-` (an operator that ends in `=` and is not a comparison)
+$fn: op_is_assign(f: &mut Fmt, i: int64) -> bool {
+    $var: int64 n <- unit_len(f, i);
+    $var: int64 s <- f.start[i as uint64];
+    $if (n == 1) {
+        $ret byte_at(f, s) == 61;
+    }
+    $if (unit_is(f, i, "<-") || unit_is(f, i, "<--") || unit_is(f, i, "-->") || unit_is(f, i, ":=")) {
+        $ret true;
+    }
+    $if (unit_is(f, i, "==") || unit_is(f, i, "!=") || unit_is(f, i, "<=") || unit_is(f, i, ">=") || unit_is(f, i, "===") || unit_is(f, i, "!==") || unit_is(f, i, "<==") || unit_is(f, i, ">==")) {
+        $ret false;
+    }
+    $ret byte_at(f, s + n - 1) == 61 && n >= 2;
+}
+
+# the class of unit i; pe is true when the unit before it is an operand end; nexti is the next non-comment unit (or -1)
+$fn: unit_class(f: &mut Fmt, i: int64, pe: bool, nexti: int64) -> int64 {
+    $var: int64 k <- f.kind[i as uint64];
+    $if (k == K_WORD) {
+        $var: int64 wc <- word_class(f, i);
+        $if (wc == W_NONE) {
+            $ret C_ATOM;
+        }
+        $ret C_KW;
+    }
+    $if (k == K_NUM || k == K_STR || k == K_CHR) {
+        $ret C_ATOM;
+    }
+    $if (k == K_OPEN) {
+        $ret C_OPEN;
+    }
+    $if (k == K_CLOSE) {
+        $ret C_CLOSE;
+    }
+    $if (k == K_COMMA) {
+        $ret C_COMMA;
+    }
+    $if (k == K_SEMI) {
+        $ret C_SEMI;
+    }
+    $if (k == K_AT) {
+        $ret C_AT;
+    }
+    $if (k == K_PATH) {
+        $ret C_PATH;
+    }
+    $if (k == K_COLON) {
+        $if (f.tern[i as uint64] == 1) {
+            $ret C_TERN;
+        }
+        $ret C_COLON;
+    }
+    # operators
+    $if (unit_is(f, i, "..") || unit_is(f, i, "..=") || unit_is(f, i, "...")) {
+        $ret C_RANGE;
+    }
+    $if (unit_is(f, i, "->") || unit_is(f, i, "=>")) {
+        $ret C_ARROW;
+    }
+    $if (unit_is(f, i, "?")) {
+        $if (f.tern[i as uint64] == 1) {
+            $ret C_TERN;
+        }
+        $ret C_POST;
+    }
+    $if (op_is_assign(f, i)) {
+        $ret C_ASSIGN;
+    }
+    $if (unit_is(f, i, "!") || unit_is(f, i, "~")) {
+        $ret C_PRE;
+    }
+    $if (unit_is(f, i, "++") || unit_is(f, i, "--")) {
+        $if (pe) {
+            $if (nexti < 0 || f.kind[nexti as uint64] == K_SEMI || f.kind[nexti as uint64] == K_CLOSE || f.kind[nexti as uint64] == K_COMMA || f.nl[nexti as uint64] > 0) {
+                $ret C_POST;
+            }
+            $ret C_BIN;
+        }
+        $ret C_PRE;
+    }
+    $if (unit_is(f, i, "-") || unit_is(f, i, "+") || unit_is(f, i, "&") || unit_is(f, i, "*") || unit_is(f, i, "+++") || unit_is(f, i, "---")) {
+        $if (pe) {
+            $ret C_BIN;
+        }
+        $ret C_PRE;
+    }
+    $ret C_BIN;
+}
+
+$fn: class_is_operand_end(c: int64, f: &mut Fmt, i: int64) -> bool {
+    $if (c == C_ATOM || c == C_POST) {
+        $ret true;
+    }
+    $if (c == C_CLOSE) {
+        $ret true;
+    }
+    $ret false;
+}
+
+# would the two units, written with no space, scan as something else (the lexical safety rule, 6.3 rule 0)
+$fn: joins(f: &mut Fmt, a: int64, b: int64) -> bool {
+    $var: int64 ka <- f.kind[a as uint64];
+    $var: int64 kb <- f.kind[b as uint64];
+    $if ((ka == K_OP || ka == K_COLON || ka == K_PATH) && (kb == K_OP || kb == K_COLON || kb == K_PATH)) {
+        $var: int64 la <- unit_len(f, a);
+        $var: int64 lb <- unit_len(f, b);
+        $var: int64 sa <- f.start[a as uint64];
+        $var: int64 sb <- f.start[b as uint64];
+        $var: int64 ba <- 0;
+        $var: int64 bb <- 0;
+        $var: int64 bc <- 0;
+        $if (la >= 3) {
+            ba <- byte_at(f, sa);
+            bb <- byte_at(f, sa + 1);
+            bc <- byte_at(f, sa + 2);
+        } $else {
+            $if (la == 2) {
+                ba <- byte_at(f, sa);
+                bb <- byte_at(f, sa + 1);
+                bc <- byte_at(f, sb);
+            } $else {
+                ba <- byte_at(f, sa);
+                bb <- byte_at(f, sb);
+                $if (lb >= 2) {
+                    bc <- byte_at(f, sb + 1);
+                }
+            }
+        }
+        $if (ka == K_PATH && la == 1 && kb == K_PATH && lb == 1) {
+            $ret true;
+        }
+        $if (ka == K_COLON && kb == K_COLON) {
+            $ret true;
+        }
+        $ret op_len_of(ba, bb, bc) > la;
+    }
+    $ret false;
+}
+
+# is there a space between unit li (class lc) and unit ri (class rc): the table of 6.3
+# lbrace is 0 when the left unit is not a brace, 1 for the `{` of a block, 2 for the `{` of a literal group;
+# rbrace is the same for the right unit's `{`, and 3 for the `}` of a literal group; inbr is true when the innermost group is `[ ]`
+$fn: space_between(f: &mut Fmt, li: int64, lc: int64, ri: int64, rc: int64, lbrace: int64, rbrace: int64, inbr: bool) -> bool {
+    $if (joins(f, li, ri)) {
+        $ret true;
+    }
+    $var: int64 rch <- ufirst(f, ri);
+    $if (rbrace == 5 || lbrace == 4) {
+        $ret false;
+    }
+    $if (rc == C_COMMA || rc == C_SEMI || rc == C_POST || rc == C_COLON) {
+        $ret false;
+    }
+    $if (rc == C_CLOSE && rbrace != 3 && (rch == 41 || rch == 93)) {
+        $ret false;
+    }
+    $if (lc == C_OPEN && lbrace == 0) {
+        $ret false;
+    }
+    $if (lc == C_PRE || lc == C_AT || lc == C_PATH) {
+        $ret false;
+    }
+    $if (rc == C_PATH) {
+        $ret false;
+    }
+    $if (lc == C_RANGE || rc == C_RANGE) {
+        $ret false;
+    }
+    $if (lc == C_COLON && inbr) {
+        $ret false;
+    }
+    $if (lc == C_COLON || lc == C_COMMA) {
+        $ret true;
+    }
+    $if (rc == C_OPEN && (rch == 40 || rch == 91) && (lc == C_ATOM || lc == C_CLOSE || lc == C_POST)) {
+        $ret false;
+    }
+    $if (rc == C_OPEN && rch == 40 && lc == C_KW && word_class(f, li) == W_CTL) {
+        $ret true;
+    }
+    $if (rc == C_OPEN && rch == 123) {
+        $ret true;
+    }
+    $if (lbrace == 2 || rbrace == 3) {
+        $if (lbrace == 2 && rbrace == 3) {
+            $ret false;
+        }
+        $ret true;
+    }
+    $if (lc == C_BIN || rc == C_BIN || lc == C_ASSIGN || rc == C_ASSIGN || lc == C_ARROW || rc == C_ARROW || lc == C_TERN || rc == C_TERN || lc == C_HDRC || rc == C_HDRC) {
+        $ret true;
+    }
+    $if (rc == C_PRE) {
+        $ret true;
+    }
+    $ret true;
+}
+
+# ---- output --------------------------------------------------------------------------------------------
+$fn: put(f: &mut Fmt, b: int64) -> void {
+    f.out.push(b as uint8);
+}
+$fn: put_lit(f: &mut Fmt, lit: ptr) -> void {
+    $var: int64 n <- cstr_len(lit);
+    $var: int64 k <- 0;
+    $while (k < n) {
+        f.out.push(load_u8(lit + k));
+        k <- k + 1;
+    }
+}
+$fn: put_spaces(f: &mut Fmt, n: int64) -> void {
+    $var: int64 k <- 0;
+    $while (k < n) {
+        f.out.push(32);
+        k <- k + 1;
+    }
+}
+# ends the line when something is on it
+$fn: line_break(f: &mut Fmt) -> void {
+    $if (f.bol == 0) {
+        f.out.push(10);
+        f.bol <- 1;
+    }
+}
+# one blank line (B-1): the output ends with a line break and gets one more
+$fn: blank_line(f: &mut Fmt) -> void {
+    line_break(f);
+    $var: uint64 n <- f.out.len();
+    $if (n >= 2 && f.out[n - 1] == 10 && f.out[n - 2] == 10) {
+        $ret;
+    }
+    $if (n == 0) {
+        $ret;
+    }
+    f.out.push(10);
+}
+# the bytes of unit i, at the start of a line with the indent col, else after one space when space is true
+$fn: emit_unit(f: &mut Fmt, i: int64, space: bool, col: int64) -> void {
+    $if (f.bol == 1) {
+        put_spaces(f, col);
+        f.line_indent <- col;
+        f.bol <- 0;
+    } $else {
+        $if (space) {
+            f.out.push(32);
+        }
+    }
+    $var: int64 s <- f.start[i as uint64];
+    $var: int64 e <- f.stop[i as uint64];
+    $while (s < e) {
+        f.out.push(byte_at(f, s) as uint8);
+        s <- s + 1;
+    }
+}
+$fn: emit_lit(f: &mut Fmt, lit: ptr, space: bool, col: int64) -> void {
+    $if (f.bol == 1) {
+        put_spaces(f, col);
+        f.line_indent <- col;
+        f.bol <- 0;
+    } $else {
+        $if (space) {
+            f.out.push(32);
+        }
+    }
+    put_lit(f, lit);
+}
+
+# ---- navigation ------------------------------------------------------------------------------------------
+$fn: next_nc(f: &mut Fmt, j: int64, e: int64) -> int64 {
+    $var: int64 k <- j;
+    $while (k < e) {
+        $if (f.kind[k as uint64] != K_CMT) {
+            $ret k;
+        }
+        k <- k + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: prev_nc(f: &mut Fmt, j: int64, lo: int64) -> int64 {
+    $var: int64 k <- j - 1;
+    $while (k >= lo) {
+        $if (f.kind[k as uint64] != K_CMT) {
+            $ret k;
+        }
+        k <- k - 1;
+    }
+    $ret 0 - 1;
+}
+$fn: last_nc(f: &mut Fmt, a: int64, e: int64) -> int64 {
+    $ret prev_nc(f, e, a);
+}
+
+# the unit is a prefix line: a decorator `$@` or an attribute word `@name`
+$fn: is_prefix_unit(f: &mut Fmt, i: int64) -> bool {
+    $if (i < 0) {
+        $ret false;
+    }
+    $var: int64 k <- f.kind[i as uint64];
+    $ret k == K_AT || (k == K_WORD && ufirst(f, i) == 64);
+}
+
+# BL-1: is the `{` of unit j a block; fwu is the first unit of the statement, top is true when the brace is at the top level of the statement
+$fn: brace_is_block(f: &mut Fmt, j: int64, lo: int64, fwu: int64, top: bool) -> bool {
+    $var: int64 pu <- prev_nc(f, j, lo);
+    $if (pu >= 0) {
+        $if (f.kind[pu as uint64] == K_CLOSE && ufirst(f, pu) == 41) {
+            $ret true;
+        }
+        $if (word_class(f, pu) == W_BLOCKKW) {
+            $ret true;
+        }
+        $if (unit_is(f, pu, "=>")) {
+            $ret true;
+        }
+    }
+    $if (top) {
+        $var: int64 wc <- word_class(f, fwu);
+        $if (wc == W_DECL || wc == W_CTL) {
+            $ret true;
+        }
+    }
+    $ret false;
+}
+
+# the unit after which the next line goes on with the same statement (the EOL rule)
+$fn: continues_after(f: &mut Fmt, i: int64) -> bool {
+    $var: int64 k <- f.kind[i as uint64];
+    $if (k == K_COMMA || k == K_PATH) {
+        $ret true;
+    }
+    $if (k == K_OP) {
+        $if (unit_is(f, i, "?") || unit_is(f, i, "++") || unit_is(f, i, "--")) {
+            $ret false;
+        }
+        $ret true;
+    }
+    $ret false;
+}
+# the unit at the start of a line that continues the line before
+$fn: continues_before(f: &mut Fmt, i: int64) -> bool {
+    $var: int64 k <- f.kind[i as uint64];
+    $if (k == K_PATH) {
+        $ret true;
+    }
+    $if (k == K_COLON && f.tern[i as uint64] == 1) {
+        $ret true;
+    }
+    $if (k == K_WORD) {
+        $ret is_chain_word(f, i);
+    }
+    $if (k == K_OP) {
+        $if (unit_is(f, i, "!") || unit_is(f, i, "~") || unit_is(f, i, "&") || unit_is(f, i, "*") || unit_is(f, i, "++") || unit_is(f, i, "--")) {
+            $ret false;
+        }
+        $ret true;
+    }
+    $ret false;
+}
+
+# the body of a brace-less clause that begins at unit j: its end (after the first `;`, before a chain word, or e)
+$fn: body_end_of(f: &mut Fmt, j: int64, e: int64) -> int64 {
+    # a body that is a control statement (`$else $if (...) ...`) holds the rest of the chain
+    $if (word_class(f, j) == W_CTL) {
+        $ret e;
+    }
+    $var: int64 k <- j;
+    $while (k < e) {
+        $var: int64 kd <- f.kind[k as uint64];
+        $if (kd == K_OPEN) {
+            k <- f.mate[k as uint64] + 1;
+            $continue;
+        }
+        $if (kd == K_SEMI) {
+            k <- k + 1;
+            $break;
+        }
+        $if (k > j && is_chain_word(f, k)) {
+            # the comment lines before the chain word belong to the statement that holds the chain
+            $while (k > j && f.kind[(k - 1) as uint64] == K_CMT && f.nl[(k - 1) as uint64] > 0) {
+                k <- k - 1;
+            }
+            $ret k;
+        }
+        k <- k + 1;
+    }
+    $while (k < e && f.kind[k as uint64] == K_CMT && f.nl[k as uint64] == 0) {
+        k <- k + 1;
+    }
+    $ret k;
+}
+
+# ---- splitting a range into items -----------------------------------------------------------------------
+# an item is a run of comment lines (kind I_COMMENTS), an empty statement (I_EMPTY) or a statement with its leading comments (I_STMT)
+$struct: Items {
+    $list[int64] lead;
+    $list[int64] first;
+    $list[int64] end;
+    $list[int64] blank;
+    $list[int64] kind;
+}
+
+$fn: add_item(it: &mut Items, lead: int64, first: int64, end: int64, blank: int64, kind: int64) -> void {
+    it.lead.push(lead);
+    it.first.push(first);
+    it.end.push(end);
+    it.blank.push(blank);
+    it.kind.push(kind);
+}
+
+$fn: split_items(f: &mut Fmt, a: int64, b: int64, mode: int64, it: &mut Items) -> void {
+    $var: int64 i <- a;
+    $while (i < b) {
+        $var: int64 lead <- i;
+        $var: int64 blank <- f.nl[i as uint64] - 1;
+        $if (blank < 0 || lead == a) {
+            blank <- 0;
+        }
+        $if (blank > 1) {
+            blank <- 1;
+        }
+        # comment lines: a blank line after them makes them an item of their own
+        $var: int64 c <- i;
+        $var: bool only <- false;
+        $while (c < b && f.kind[c as uint64] == K_CMT) {
+            c <- c + 1;
+            $if (c >= b || f.nl[c as uint64] >= 2) {
+                only <- true;
+                $break;
+            }
+        }
+        $if (only) {
+            add_item(it, lead, c, c, blank, I_COMMENTS);
+            i <- c;
+            $continue;
+        }
+        # the statement that starts at c
+        $var: int64 first <- c;
+        $var: int64 j <- c;
+        $var: int64 kind <- I_STMT;
+        $if (f.kind[first as uint64] == K_SEMI) {
+            j <- first + 1;
+            kind <- I_EMPTY;
+        } $else {
+            $if (is_prefix_unit(f, first)) {
+                # a decorator or an attribute line: the name and an argument list that follows it
+                j <- first + 1;
+                $if (f.kind[first as uint64] == K_AT && j < b) {
+                    j <- j + 1;
+                }
+                $if (j < b && f.kind[j as uint64] == K_OPEN && ufirst(f, j) == 40 && f.nl[j as uint64] == 0) {
+                    j <- f.mate[j as uint64] + 1;
+                }
+            } $else {
+                $var: int64 hw <- head_word(f, first, b);
+                $var: int64 fwc <- word_class(f, hw);
+                $var: int64 lasttok <- first;
+                $loop {
+                    $var: int64 k <- f.kind[j as uint64];
+                    $var: bool ended <- false;
+                    $if (k == K_OPEN) {
+                        $if (ufirst(f, j) == 123 && brace_is_block(f, j, first, hw, true)) {
+                            j <- f.mate[j as uint64] + 1;
+                            lasttok <- j - 1;
+                            $var: int64 jn <- next_nc(f, j, b);
+                            $if (jn >= 0 && is_chain_word(f, jn) && (fwc == W_CTL || fwc == W_BLOCKKW)) {} $else {
+                                $if (jn >= 0 && mode != M_STMTS && (f.kind[jn as uint64] == K_COMMA || f.kind[jn as uint64] == K_SEMI)) {
+                                    j <- jn + 1;
+                                    ended <- true;
+                                } $else {
+                                    ended <- true;
+                                }
+                            }
+                        } $else {
+                            j <- f.mate[j as uint64] + 1;
+                            lasttok <- j - 1;
+                        }
+                    } $else {
+                        $if (k == K_SEMI) {
+                            j <- j + 1;
+                            lasttok <- j - 1;
+                            $var: int64 next_after_semi <- next_nc(f, j, b);
+                            $if (next_after_semi >= 0 && is_chain_word(f, next_after_semi) && (fwc == W_CTL || fwc == W_BLOCKKW)) {} $else {
+                                ended <- true;
+                            }
+                        } $else {
+                            $if (k == K_COMMA && mode != M_STMTS) {
+                                j <- j + 1;
+                                lasttok <- j - 1;
+                                ended <- true;
+                            } $else {
+                                $if (k != K_CMT) {
+                                    lasttok <- j;
+                                }
+                                j <- j + 1;
+                            }
+                        }
+                    }
+                    $if (ended || j >= b) {
+                        $break;
+                    }
+                    # the end of the line ends the statement unless it goes on (the EOL rule)
+                    $var: int64 jt <- next_nc(f, j, b);
+                    $if (jt < 0) {
+                        j <- b;
+                        $break;
+                    }
+                    $var: bool anynl <- false;
+                    $var: int64 x <- j;
+                    $while (x <= jt) {
+                        $if (f.nl[x as uint64] > 0) {
+                            anynl <- true;
+                        }
+                        x <- x + 1;
+                    }
+                    $if (anynl) {
+                        $var: bool cont <- continues_after(f, lasttok) || continues_before(f, jt);
+                        $if (!cont && f.kind[jt as uint64] == K_OPEN && ufirst(f, jt) == 123) {
+                            $var: int64 wlast <- word_class(f, lasttok);
+                            $if (fwc == W_DECL || fwc == W_CTL || wlast == W_BLOCKKW || (f.kind[lasttok as uint64] == K_CLOSE && ufirst(f, lasttok) == 41)) {
+                                cont <- true;
+                            }
+                        }
+                        $if (!cont) {
+                            $break;
+                        }
+                    }
+                }
+            }
+        }
+        # comments on the line of the last token belong to the statement
+        $while (j < b && f.kind[j as uint64] == K_CMT && f.nl[j as uint64] == 0) {
+            j <- j + 1;
+        }
+        $if (kind == I_EMPTY) {
+            # an empty statement is dropped; the comments around it stay
+            $if (lead < first) {
+                add_item(it, lead, first, first, blank, I_COMMENTS);
+            }
+            $if (j > first + 1) {
+                add_item(it, first + 1, j, j, 0, I_COMMENTS);
+            }
+        } $else {
+            add_item(it, lead, first, j, blank, kind);
+        }
+        i <- j;
+    }
+}
+
+# ---- statements ---------------------------------------------------------------------------------------
+# a statement that is one triple-quoted literal (a doc string) with comments only
+$fn: is_docstring(f: &mut Fmt, first: int64, end: int64) -> bool {
+    $if (f.kind[first as uint64] != K_STR) {
+        $ret false;
+    }
+    $if (next_nc(f, first + 1, end) >= 0) {
+        $ret false;
+    }
+    $var: int64 s <- f.start[first as uint64];
+    $var: int64 q <- byte_at(f, s);
+    $if (q == 114) {
+        s <- s + 1;
+        q <- byte_at(f, s);
+    }
+    $ret (q == 34 || q == 39) && byte_at(f, s + 1) == q && byte_at(f, s + 2) == q;
+}
+
+# the unit after which a `;` must be written (4.4), or -1 when none is needed
+$fn: semi_index(f: &mut Fmt, first: int64, end: int64) -> int64 {
+    $var: int64 lt <- last_nc(f, first, end);
+    $if (lt < 0) {
+        $ret 0 - 1;
+    }
+    $var: int64 hw <- head_word(f, first, end);
+    $var: int64 fwc <- word_class(f, hw);
+    $if (fwc == W_CTL || fwc == W_BLOCKKW) {
+        $ret 0 - 1;
+    }
+    $if (is_prefix_unit(f, first) || is_docstring(f, first, end)) {
+        $ret 0 - 1;
+    }
+    $var: int64 k <- f.kind[lt as uint64];
+    $if (k == K_SEMI) {
+        $ret 0 - 1;
+    }
+    $if (k == K_CLOSE && ufirst(f, lt) == 125 && brace_is_block(f, f.mate[lt as uint64], first, hw, true)) {
+        $ret 0 - 1;
+    }
+    $ret lt;
+}
+
+# the mode of the block that is the body of the statement that starts with unit fw
+$fn: list_mode(f: &mut Fmt, fw: int64) -> int64 {
+    $if (word_is(f, fw, "match") || word_is(f, fw, "switch")) {
+        $ret M_ARMS;
+    }
+    $var: int64 wc <- word_class(f, fw);
+    $if (wc == W_DECL) {
+        $if (word_is(f, fw, "struct") || word_is(f, fw, "union") || word_is(f, fw, "flags") || word_is(f, fw, "bitfield") || word_is(f, fw, "class") || word_is(f, fw, "cls")) {
+            $ret M_MEMBERS;
+        }
+        $if (word_is(f, fw, "enum")) {
+            $ret M_VARIANTS;
+        }
+    }
+    $ret M_STMTS;
+}
+
+$fn: cont_col(level: int64, opens: int64) -> int64 {
+    $if (opens > 0) {
+        $ret level * 4 + 4 * opens;
+    }
+    $ret level * 4 + 4;
+}
+
+# prints the statement of the units [a, e) at the indent of level; the output is at the start of a line; semi_after is the unit that is followed by the
+# separator semi_ch (or -1)
+$fn: print_stmt(f: &mut Fmt, a: int64, e: int64, level: int64, semi_after: int64, semi_ch: int64) -> void {
+    $var: int64 base <- f.gopen.len() as int64;
+    $var: int64 fw <- head_word(f, next_nc(f, a, e), e);
+    $var: int64 fwc <- word_class(f, fw);
+    $var: int64 prev <- 0 - 1;
+    $var: int64 prevc <- 0;
+    $var: bool pe <- false;
+    $var: int64 prevbrace <- 0;
+    $var: bool body_pending <- false;
+    $var: bool hdr_wait <- false;
+    $var: int64 colons <- 0;
+    $var: bool force_space <- false;
+    $var: int64 stmt_col <- level * 4;
+    $var: bool hdrcolon_ok <- word_is(f, fw, "enum") || word_is(f, fw, "class") || word_is(f, fw, "cls");
+    $var: bool namelist <- word_is(f, fw, "import") || word_is(f, fw, "export") || word_is(f, fw, "reexport");
+    $var: int64 j <- a;
+    $while (j < e) {
+        $var: int64 k <- f.kind[j as uint64];
+        $var: int64 opens <- (f.gopen.len() as int64) - base;
+        $if (k == K_CMT) {
+            $var: int64 jn <- next_nc(f, j + 1, e);
+            $if (f.nl[j as uint64] > 0 && prev >= 0) {
+                line_break(f);
+                $var: int64 col <- cont_col(level, opens);
+                $if (jn >= 0 && f.kind[jn as uint64] == K_CLOSE && opens > 0) {
+                    col <- f.gline[f.gline.len() - 1];
+                }
+                $if (opens == 0 && prevc == C_CLOSE && jn >= 0 && is_chain_word(f, jn)) {
+                    col <- stmt_col;
+                }
+                emit_unit(f, j, false, col);
+            } $else {
+                $if (jn >= 0 && f.nl[jn as uint64] == 0 && ufirst(f, j) != 35) {
+                    emit_unit(f, j, true, stmt_col);
+                    force_space <- true;
+                } $else {
+                    $if (f.bol == 1) {
+                        emit_unit(f, j, false, cont_col(level, opens));
+                    } $else {
+                        put_spaces(f, 2);
+                        emit_unit(f, j, false, 0);
+                    }
+                }
+            }
+            $if (ufirst(f, j) == 35) {
+                line_break(f);
+            }
+            j <- j + 1;
+            $continue;
+        }
+        $var: int64 nexti <- next_nc(f, j + 1, e);
+        $var: int64 cl <- unit_class(f, j, pe, nexti);
+        $if (cl == C_COLON && opens == 0 && hdrcolon_ok) {
+            colons <- colons + 1;
+            $if (colons >= 2) {
+                cl <- C_HDRC;
+            }
+        }
+        # a clause that has no braces gets them (4.5)
+        $if (body_pending && opens == 0 && !(k == K_OPEN && ufirst(f, j) == 123)) {
+            body_pending <- false;
+            emit_lit(f, "{", true, stmt_col);
+            $var: int64 be <- body_end_of(f, j, e);
+            line_break(f);
+            print_stmt(f, j, be, level + 1, semi_index(f, j, be), 59);
+            line_break(f);
+            emit_lit(f, "}", false, stmt_col);
+            prev <- be - 1;
+            prevc <- C_CLOSE;
+            pe <- true;
+            prevbrace <- 0;
+            force_space <- true;
+            j <- be;
+            $continue;
+        }
+        $var: int64 rbrace <- 0;
+        $var: bool isblk <- false;
+        $if (k == K_OPEN && ufirst(f, j) == 123) {
+            isblk <- brace_is_block(f, j, a, fw, opens == 0);
+            $if (isblk) {
+                rbrace <- 1;
+            } $else {
+                $if (namelist) {
+                    rbrace <- 4;
+                } $else {
+                    rbrace <- 2;
+                }
+            }
+        }
+        $if (k == K_CLOSE && ufirst(f, j) == 125) {
+            $if (namelist) {
+                rbrace <- 5;
+            } $else {
+                rbrace <- 3;
+            }
+        }
+        $var: bool inbr <- false;
+        $if (opens > 0) {
+            inbr <- ufirst(f, f.gopen[f.gopen.len() - 1] as int64) == 91;
+        }
+        # the place of the unit: a line break kept from the source, or the space of Section 6
+        $var: bool broke <- false;
+        $if (f.nl[j as uint64] > 0 && prev >= 0 && !(isblk)) {
+            $var: bool chain <- k == K_WORD && is_chain_word(f, j) && prevc == C_CLOSE && opens == 0;
+            $if (chain && f.bol == 1) {
+                emit_unit(f, j, false, stmt_col);
+                broke <- true;
+            } $else {
+                $if (!chain) {
+                    line_break(f);
+                    $var: int64 col <- cont_col(level, opens);
+                    $if (k == K_CLOSE && opens > 0) {
+                        col <- f.gline[f.gline.len() - 1];
+                    }
+                    emit_unit(f, j, false, col);
+                    broke <- true;
+                }
+            }
+        }
+        $if (!broke) {
+            $var: bool sp <- false;
+            $if (prev >= 0) {
+                sp <- space_between(f, prev, prevc, j, cl, prevbrace, rbrace, inbr);
+                $if (force_space) {
+                    sp <- true;
+                }
+            }
+            $if (prev < 0 && f.bol == 0) {
+                sp <- false;
+            }
+            emit_unit(f, j, sp, stmt_col);
+        }
+        force_space <- false;
+        # a block: the statements of its body are indented one level
+        $if (isblk) {
+            body_pending <- false;
+            $var: int64 m <- f.mate[j as uint64];
+            $if (m == j + 1) {
+                emit_unit(f, m, false, 0);
+            } $else {
+                $var: int64 md <- M_STMTS;
+                $if (opens == 0) {
+                    md <- list_mode(f, fw);
+                }
+                line_break(f);
+                fmt_range(f, j + 1, m, level + 1, md);
+                line_break(f);
+                emit_unit(f, m, false, stmt_col);
+            }
+            prev <- m;
+            prevc <- C_CLOSE;
+            pe <- true;
+            prevbrace <- 0;
+            $if (m == semi_after) {
+                emit_lit(f, ";", false, 0);
+            }
+            j <- m + 1;
+            $continue;
+        }
+        $if (k == K_OPEN) {
+            f.gopen.push(j);
+            f.gline.push(f.line_indent);
+            f.gbrace.push(rbrace);
+        }
+        $if (k == K_CLOSE) {
+            $if (f.gopen.len() as int64 > base) {
+                f.gopen.pop();
+                f.gline.pop();
+                f.gbrace.pop();
+            }
+            $if (opens == 1 && hdr_wait && ufirst(f, j) == 41) {
+                hdr_wait <- false;
+                body_pending <- true;
+            }
+        }
+        $if (k == K_WORD && opens == 0) {
+            $var: int64 wc <- word_class(f, j);
+            $if (wc == W_CTL && !word_is(f, j, "match") && !word_is(f, j, "switch") && !word_is(f, j, "catch")) {
+                hdr_wait <- true;
+            }
+            $if (wc == W_BLOCKKW) {
+                body_pending <- true;
+            }
+        }
+        prev <- j;
+        prevc <- cl;
+        pe <- class_is_operand_end(cl, f, j);
+        $if (k == K_OPEN && ufirst(f, j) == 123) {
+            prevbrace <- rbrace;
+        } $else {
+            prevbrace <- 0;
+        }
+        $if (j == semi_after) {
+            put(f, semi_ch);
+        }
+        j <- j + 1;
+    }
+}
+
+# ---- imports and exports: sorting (Section 8) -----------------------------------------------------------
+# the bytes of the path of an import statement: the units after the colon up to `{`, `as`, `;` or a comment
+$fn: import_key(f: &mut Fmt, first: int64, end: int64) -> $list[uint8] {
+    $var: $list[uint8] key <- [];
+    $var: int64 j <- first + 1;
+    $if (j < end && f.kind[j as uint64] == K_COLON) {
+        j <- j + 1;
+    }
+    $while (j < end) {
+        $var: int64 k <- f.kind[j as uint64];
+        $if (k == K_CMT || k == K_SEMI || (k == K_OPEN && ufirst(f, j) == 123) || word_is(f, j, "as")) {
+            $break;
+        }
+        $var: int64 s <- f.start[j as uint64];
+        $var: int64 q <- f.stop[j as uint64];
+        $while (s < q) {
+            key.push(byte_at(f, s) as uint8);
+            s <- s + 1;
+        }
+        j <- j + 1;
+    }
+    $ret key;
+}
+
+$fn: key_less(x: &$list[uint8], y: &$list[uint8]) -> bool {
+    $var: uint64 n <- x.len();
+    $if (y.len() < n) {
+        n <- y.len();
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (x[i] != y[i]) {
+            $ret x[i] < y[i];
+        }
+        i <- i + 1;
+    }
+    $ret x.len() < y.len();
+}
+
+# sorts the entries of every innermost brace group of the statement [first, end) in place: the entries between the commas, by the bytes of their first unit
+# (I-1, E-1); a group with a comment inside, a nested group or fewer than two entries is left as it is
+$fn: sort_lists(f: &mut Fmt, first: int64, end: int64) -> void {
+    $var: int64 j <- first;
+    $while (j < end) {
+        $if (f.kind[j as uint64] == K_OPEN && ufirst(f, j) == 123) {
+            $var: int64 m <- f.mate[j as uint64];
+            $var: bool simple <- true;
+            $var: int64 x <- j + 1;
+            $while (x < m) {
+                $var: int64 kx <- f.kind[x as uint64];
+                $if (kx == K_CMT || kx == K_OPEN || kx == K_SEMI || kx == K_COLON) {
+                    simple <- false;
+                }
+                x <- x + 1;
+            }
+            $if (simple && m > j + 1) {
+                # the entries as ranges of units
+                $var: $list[int64] es <- [];
+                $var: $list[int64] ee <- [];
+                $var: int64 s <- j + 1;
+                $var: bool trailing <- false;
+                x <- j + 1;
+                $while (x <= m) {
+                    $if (x == m || f.kind[x as uint64] == K_COMMA) {
+                        $if (x > s) {
+                            es.push(s);
+                            ee.push(x);
+                        } $else {
+                            $if (x == m) {
+                                trailing <- true;
+                            }
+                        }
+                        s <- x + 1;
+                    }
+                    x <- x + 1;
+                }
+                $var: int64 cnt <- es.len() as int64;
+                $if (cnt >= 2) {
+                    # the order, by insertion sort on the key of the first unit
+                    $var: $list[int64] ord <- [];
+                    $var: int64 q <- 0;
+                    $while (q < cnt) {
+                        ord.push(q);
+                        q <- q + 1;
+                    }
+                    q <- 1;
+                    $while (q < cnt) {
+                        $var: int64 cur <- ord[q as uint64];
+                        $var: int64 p <- q - 1;
+                        $var: $list[uint8] kc <- unit_key(f, es[cur as uint64]);
+                        $while (p >= 0) {
+                            $var: $list[uint8] kp <- unit_key(f, es[ord[p as uint64] as uint64]);
+                            $if (!key_less(&kc, &kp)) {
+                                $break;
+                            }
+                            ord[(p + 1) as uint64] <- ord[p as uint64];
+                            p <- p - 1;
+                        }
+                        ord[(p + 1) as uint64] <- cur;
+                        q <- q + 1;
+                    }
+                    # rebuild the units of the group in the new order, keeping the line breaks of the slots
+                    $var: $list[int64] nk <- [];
+                    $var: $list[int64] ns <- [];
+                    $var: $list[int64] ne <- [];
+                    $var: $list[int64] nn <- [];
+                    $var: int64 slot <- 0;
+                    $while (slot < cnt) {
+                        $var: int64 src <- ord[slot as uint64];
+                        $var: int64 u <- es[src as uint64];
+                        $var: int64 firstnl <- f.nl[es[slot as uint64] as uint64];
+                        $while (u < ee[src as uint64]) {
+                            nk.push(f.kind[u as uint64]);
+                            ns.push(f.start[u as uint64]);
+                            ne.push(f.stop[u as uint64]);
+                            $if (u == es[src as uint64]) {
+                                nn.push(firstnl);
+                            } $else {
+                                nn.push(f.nl[u as uint64]);
+                            }
+                            u <- u + 1;
+                        }
+                        $if (slot + 1 < cnt || trailing) {
+                            $var: int64 cu <- ee[slot as uint64];
+                            nk.push(K_COMMA);
+                            ns.push(f.start[cu as uint64]);
+                            ne.push(f.stop[cu as uint64]);
+                            nn.push(0);
+                        }
+                        slot <- slot + 1;
+                    }
+                    $var: int64 w <- 0;
+                    $while (w < nk.len() as int64) {
+                        f.kind[(j + 1 + w) as uint64] <- nk[w as uint64];
+                        f.start[(j + 1 + w) as uint64] <- ns[w as uint64];
+                        f.stop[(j + 1 + w) as uint64] <- ne[w as uint64];
+                        f.nl[(j + 1 + w) as uint64] <- nn[w as uint64];
+                        w <- w + 1;
+                    }
+                }
+            }
+            $if (!simple) {
+                j <- j + 1;
+            } $else {
+                j <- m + 1;
+            }
+            $continue;
+        }
+        j <- j + 1;
+    }
+}
+$fn: unit_key(f: &mut Fmt, u: int64) -> $list[uint8] {
+    $var: $list[uint8] key <- [];
+    $var: int64 s <- f.start[u as uint64];
+    $var: int64 q <- f.stop[u as uint64];
+    $while (s < q) {
+        key.push(byte_at(f, s) as uint8);
+        s <- s + 1;
+    }
+    $ret key;
+}
+
+# ---- a list of statements ---------------------------------------------------------------------------------
+$fn: fmt_range(f: &mut Fmt, a: int64, b: int64, level: int64, mode: int64) -> void {
+    $var: Items it <- Items { lead: [], first: [], end: [], blank: [], kind: [] };
+    split_items(f, a, b, mode, &mut it);
+    $var: int64 n <- it.kind.len() as int64;
+    $var: $list[int64] ord <- [];
+    $var: int64 q <- 0;
+    $while (q < n) {
+        ord.push(q);
+        q <- q + 1;
+    }
+    # runs of import statements are sorted by their path (I-2); the blank lines before the run stay with their places
+    $if (mode == M_STMTS) {
+        q <- 0;
+        $while (q < n) {
+            $if (it.kind[q as uint64] == I_STMT && word_is(f, it.first[q as uint64], "import")) {
+                $var: int64 r <- q + 1;
+                $while (r < n && it.kind[r as uint64] == I_STMT && word_is(f, it.first[r as uint64], "import") && it.blank[r as uint64] == 0) {
+                    r <- r + 1;
+                }
+                $if (r - q >= 2) {
+                    $var: int64 x <- q + 1;
+                    $while (x < r) {
+                        $var: int64 cur <- ord[x as uint64];
+                        $var: $list[uint8] kc <- import_key(f, it.first[cur as uint64], it.end[cur as uint64]);
+                        $var: int64 p <- x - 1;
+                        $while (p >= q) {
+                            $var: int64 po <- ord[p as uint64];
+                            $var: $list[uint8] kp <- import_key(f, it.first[po as uint64], it.end[po as uint64]);
+                            $if (!key_less(&kc, &kp)) {
+                                $break;
+                            }
+                            ord[(p + 1) as uint64] <- po;
+                            p <- p - 1;
+                        }
+                        ord[(p + 1) as uint64] <- cur;
+                        x <- x + 1;
+                    }
+                }
+                q <- r;
+            } $else {
+                q <- q + 1;
+            }
+        }
+    }
+    # the separator of the members (M-3)
+    $var: int64 sepch <- 59;
+    $if (mode == M_VARIANTS) {
+        sepch <- 44;
+    }
+    $if (mode == M_MEMBERS || mode == M_VARIANTS) {
+        q <- 0;
+        $while (q < n) {
+            $if (it.kind[q as uint64] == I_STMT) {
+                $var: int64 lt <- last_nc(f, it.first[q as uint64], it.end[q as uint64]);
+                $if (lt >= 0 && (f.kind[lt as uint64] == K_SEMI || f.kind[lt as uint64] == K_COMMA)) {
+                    sepch <- ufirst(f, lt);
+                    $break;
+                }
+            }
+            q <- q + 1;
+        }
+    }
+    $var: int64 lastitem <- 0 - 1;
+    q <- 0;
+    $while (q < n) {
+        $if (it.kind[q as uint64] == I_STMT) {
+            lastitem <- q;
+        }
+        q <- q + 1;
+    }
+    $var: bool any <- false;
+    $var: int64 p <- 0;
+    $while (p < n) {
+        $var: int64 idx <- ord[p as uint64];
+        $var: int64 kd <- it.kind[idx as uint64];
+        $var: int64 blank <- it.blank[p as uint64];
+        $if (any && blank >= 1) {
+            blank_line(f);
+        }
+        any <- true;
+        # comment lines
+        $var: int64 c <- it.lead[idx as uint64];
+        $while (c < it.first[idx as uint64]) {
+            line_break(f);
+            emit_unit(f, c, false, level * 4);
+            line_break(f);
+            c <- c + 1;
+        }
+        $if (kd == I_COMMENTS) {
+            p <- p + 1;
+            $continue;
+        }
+        $var: int64 first <- it.first[idx as uint64];
+        $var: int64 end <- it.end[idx as uint64];
+        $if (word_is(f, first, "import") || word_is(f, first, "export") || word_is(f, first, "reexport")) {
+            sort_lists(f, first, end);
+        }
+        $var: int64 semi <- 0 - 1;
+        $var: int64 sch <- 59;
+        $if (mode == M_STMTS) {
+            semi <- semi_index(f, first, end);
+        } $else {
+            $if (mode == M_MEMBERS || mode == M_VARIANTS) {
+                $var: int64 lt <- last_nc(f, first, end);
+                $if (idx != lastitem && lt >= 0 && f.kind[lt as uint64] != K_SEMI && f.kind[lt as uint64] != K_COMMA) {
+                    $if (!(f.kind[lt as uint64] == K_CLOSE && ufirst(f, lt) == 125 && brace_is_block(f, f.mate[lt as uint64], first, head_word(f, first, end), true))) {
+                        semi <- lt;
+                        sch <- sepch;
+                    }
+                }
+            }
+        }
+        line_break(f);
+        print_stmt(f, first, end, level, semi, sch);
+        line_break(f);
+        p <- p + 1;
+    }
+}
+
+# the canonical text of the source, or false when the text cannot be scanned (2.4)
+$fn: format(f: &mut Fmt) -> bool {
+    $if (!scan(f)) {
+        $ret false;
+    }
+    $if (!match_pairs(f)) {
+        $ret false;
+    }
+    mark_ternary(f);
+    f.bol <- 1;
+    fmt_range(f, 0, f.kind.len() as int64, 0, M_STMTS);
+    $ret true;
+}
+
+# ---- the command line ---------------------------------------------------------------------------------------
+$fn: read_fd(fd: int64) -> $list[uint8] {
+    $var: $list[uint8] data <- [];
+    $var: int64 buf <- $sys_mmap(65536);
+    $loop {
+        $var: int64 n <- $sys_read(fd, buf as ptr, 65536);
+        $if (n <= 0) {
+            $break;
+        }
+        $var: int64 i <- 0;
+        $while (i < n) {
+            data.push(load_u8((buf as ptr) + i));
+            i <- i + 1;
+        }
+    }
+    $ret data;
+}
+$fn: write_fd(fd: int64, data: &$list[uint8]) -> void {
+    $if (data.len() == 0) {
+        $ret;
+    }
+    $sys_write(fd, data.data, data.len() as int64);
+}
+$fn: cstr_is(s: ptr, lit: ptr) -> bool {
+    $var: int64 n <- cstr_len(lit);
+    $if (cstr_len(s) != n) {
+        $ret false;
+    }
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $if (load_u8(s + k) != load_u8(lit + k)) {
+            $ret false;
+        }
+        k <- k + 1;
+    }
+    $ret true;
+}
+$fn: cstr_starts(s: ptr, lit: ptr) -> bool {
+    $var: int64 n <- cstr_len(lit);
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $if (load_u8(s + k) != load_u8(lit + k)) {
+            $ret false;
+        }
+        k <- k + 1;
+    }
+    $ret true;
+}
+$fn: say(fd: int64, s: ptr) -> void {
+    $sys_write(fd, s, cstr_len(s));
+}
+
+$fn: new_fmt(src: $list[uint8]) -> Fmt {
+    $ret Fmt { src: src, kind: [], start: [], stop: [], nl: [], mate: [], tern: [], out: [], bol: 1, line_indent: 0, gopen: [], gline: [], gbrace: [] };
+}
+
+# the canonical text of a source text; the result has no value when the text is refused
+$fn: format_text(src: $list[uint8], ok: &mut bool) -> $list[uint8] {
+    $var: Fmt f <- new_fmt(src);
+    *ok <- format(&mut f);
+    $ret f.out;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: bool check <- false;
+    $var: bool write <- false;
+    $var: bool use_stdin <- false;
+    $var: int64 status <- 0;
+    $var: int64 files <- 0;
+    $var: int64 i <- 1;
+    $while (i < argc) {
+        $var: ptr a <- load_i64(argv + i * 8) as ptr;
+        $if (cstr_is(a, "--print-ident")) {
+            say(1, "vfmt::0:0:0\n");
+            $ret 0;
+        }
+        $if (cstr_starts(a, "--ident=")) {
+            $if (!cstr_is(a + 8, "vfmt::0:0:0")) {
+                say(2, "ERR_DCV_FORMATTER_MISMATCH: this formatter is vfmt::0:0:0\n");
+                $ret 1;
+            }
+        } $else {
+            $if (cstr_is(a, "--check")) {
+                check <- true;
+            } $else {
+                $if (cstr_is(a, "--write")) {
+                    write <- true;
+                } $else {
+                    $if (cstr_is(a, "--stdin")) {
+                        use_stdin <- true;
+                    }
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    $if (use_stdin) {
+        $var: $list[uint8] src <- read_fd(0);
+        $var: bool ok <- true;
+        $var: $list[uint8] out <- format_text(src, &mut ok);
+        $if (!ok) {
+            say(2, "vfmt: the text cannot be scanned (an unbalanced delimiter or an unterminated string or comment)\n");
+            $ret 1;
+        }
+        write_fd(1, &out);
+        $ret 0;
+    }
+    i <- 1;
+    $while (i < argc) {
+        $var: ptr a <- load_i64(argv + i * 8) as ptr;
+        $if (!cstr_starts(a, "--")) {
+            files <- files + 1;
+            $var: int64 fd <- $sys_open(a, 0, 0);
+            $if (fd < 0) {
+                say(2, "vfmt: cannot read ");
+                say(2, a);
+                say(2, "\n");
+                status <- 1;
+                i <- i + 1;
+                $continue;
+            }
+            $var: $list[uint8] src <- read_fd(fd);
+            $sys_close(fd);
+            $var: $list[uint8] orig <- src;
+            $var: bool ok <- true;
+            $var: $list[uint8] out <- format_text(src, &mut ok);
+            $if (!ok) {
+                say(2, "vfmt: cannot scan ");
+                say(2, a);
+                say(2, "\n");
+                status <- 1;
+                i <- i + 1;
+                $continue;
+            }
+            $if (check) {
+                $var: bool same <- out.len() == orig.len();
+                $var: uint64 k <- 0;
+                $while (same && k < out.len()) {
+                    $if (out[k] != orig[k]) {
+                        same <- false;
+                    }
+                    k <- k + 1;
+                }
+                $if (!same) {
+                    say(1, "would change: ");
+                    say(1, a);
+                    say(1, "\n");
+                    $if (status == 0) {
+                        status <- 9;
+                    }
+                }
+            } $else {
+                $if (write) {
+                    $var: int64 wfd <- $sys_open(a, 0x241, 420);
+                    $if (wfd < 0) {
+                        say(2, "vfmt: cannot write ");
+                        say(2, a);
+                        say(2, "\n");
+                        status <- 1;
+                    } $else {
+                        write_fd(wfd, &out);
+                        $sys_close(wfd);
+                    }
+                } $else {
+                    write_fd(1, &out);
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    $if (files == 0) {
+        say(2, "vfmt: no file (use --stdin or give files)\n");
+        $ret 1;
+    }
+    $ret status;
+}

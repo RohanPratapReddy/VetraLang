@@ -1,7 +1,7 @@
 # VDK: `vetra fmt`, THE CANONICAL FORMATTER (SPECIFICATION OF THE OUTPUT RULES)
 
-- **NOTE (status)**: DESIGN. This file is the single formatter specification that [`9-documentation-formatting-and-lint-tools.md`](9-documentation-formatting-and-lint-tools.md) Section 3 asked for (**R6-VDK-17**). It defines the function `fmt` (source text to canonical text) completely enough for two independent implementations to agree byte for byte. Its identity string (`fmt_ident`, **R14-DCV2-04**, owner id R10-DCV-02) is **`vfmt::0:0:0`**, chosen by the owner; the rules of this file are the rules of that identity and are frozen under it (Section 12). Nothing here is built, so no module claims a level above `semantic` because of it until an implementation passes the suite of Section 14.
-- **NOTE (labels)**: every example pair is a **CONTRACT** vector: derived by hand from the rules, not produced by a program. When an implementation exists, its output replaces the hand derivation (label **COMPUTED**) and any difference is a bug in the implementation or in this file, never silently accepted.
+- **NOTE (status)**: IMPLEMENTED as a reference tool, DESIGN for the rest. This file is the single formatter specification that [`9-documentation-formatting-and-lint-tools.md`](9-documentation-formatting-and-lint-tools.md) Section 3 asked for (**R6-VDK-17**). It defines the function `fmt` (source text to canonical text) completely enough for two independent implementations to agree byte for byte. Its identity string (`fmt_ident`, **R14-DCV2-04**, closed) is **`vfmt::0:0:0`**, chosen by the owner; the rules of this file are the rules of that identity and are frozen under it (Section 12). The reference implementation is `vetra/vdk/tools/vfmt/vfmt.vtra` (the tool `vfmt`: `--stdin`, files, `--check`, `--write`, `--print-ident`, `--ident=`); it passes the vectors of Section 14 and the properties of Section 1 on the language tests (`tests/vetrac/vfmt`). Not built: the `vetra fmt` subcommand of the `vetra` command line, `--emit=diff` and `--json`, and the use of `vfmt::0:0:0` as the tool line of a recovered module (Section 15).
+- **NOTE (labels)**: every example pair is a **CONTRACT** vector: first derived by hand from the rules, and now **reproduced** byte for byte by the reference tool (every vector is also checked for idempotence). A difference between an implementation and a vector is a bug in the implementation or in this file, never silently accepted.
 - **NOTE (decisions)**: where the conventions leave a choice open, this file takes the choice marked **Decision (default)** with its reason, and lists all of them in Section 16 so that the owner can overrule one without reading the rest.
 
 ## Table of Contents
@@ -63,7 +63,7 @@ A **group** is a balanced pair `( )`, `[ ]` or `{ }` and everything inside. A br
 
 | Rule | A brace group is a **block** when |
 | :--- | :--- |
-| BL-1a | the statement begins with a word of the closed class DECL (a declaration that has a body) or CTL (Appendix A) and the group is the last top-level brace group of the statement header; a statement that begins with a word of the class BINDKW (`$var`, `$const`, `$import`, `$export`, ...) has **no** block header, so its brace groups are literal groups |
+| BL-1a | the first word of the statement (after the words of the class MODIFIER) is a word of the closed class DECL (a declaration that has a body) or CTL (Appendix A) and the group is the last top-level brace group of the statement header; a statement that begins with a word of the class BINDKW (`$var`, `$const`, `$import`, `$export`, ...) has **no** block header, so its brace groups are literal groups |
 | BL-1b | the token before `{` is `)`, a word of the class BLOCKKW (`$else`, `$loop`, `$unsafe`, `$comptime`, ... Appendix A), or the operator `=>` |
 
 Every other brace group is a **literal group** (a struct literal, a set, a dictionary, an export list, an import name list). The class of a group is decided by the text alone, before any layout.
@@ -212,6 +212,7 @@ Rules are applied in this order. `L` is the token on the left, `R` the one on th
 | 8 | `R` is `{` (the line rules of Section 4 apply to a block) | one |
 | 9 | `L` is the `{` of a literal group and `R` is not its `}`; or `R` is the `}` of a literal group and `L` is not its `{` | one |
 | 9b | `L` is the `{` and `R` the `}` of the same empty literal group | none |
+| 9c | `L` is the `{` of a **name list** or `R` is its `}`: the brace group of an `$import`, `$export` or `$reexport` statement | none |
 | 10 | `L` or `R` is BIN, ASSIGN, ARROW, TERN, HDRCOLON | one |
 | 11 | `R` is a PRE | one |
 | 12 | `R` is `(` or `[` and `L` is not covered by 6 or 7 (after a BIN, an ASSIGN, a COMMA, a KW, a PRE excluded by rule 2) | one |
@@ -276,7 +277,7 @@ A literal group (`P { x: 1, y: 2 }`) follows 5.2 or 5.3 and rule 9: one line, wi
 
 ## 8.1 Import statements
 
-The forms of 2.8 of the imports document are formatted by Section 6 with no other change of their parts: `$import: a::b;`, `$import: a::b as c;`, `$import: a::{x, y as z};`, `$import: a::*;`. A name list in braces is a literal group of one line unless the source broke it (5.3).
+The forms of 2.8 of the imports document are formatted by Section 6 with no other change of their parts: `$import: a::b;`, `$import: a::b as c;`, `$import: a::{x, y as z};`, `$import: a::*;`. A brace group in these statements is a **name list**: written with no space inside the braces (`{a, b}`, rule 9c), on one line unless the source broke it (5.3).
 
 ## 8.2 Sorting
 
@@ -818,7 +819,49 @@ s <- xs[a:b];
 $var: Arr[int32:4] v;
 ```
 
-**V26.** a tab and trailing spaces.
+**V26.** a comment between the `}` and the `$else` of a chain (4.6).
+
+```
+$if (a) {
+    f();
+}
+# note
+$else {
+    g();
+}
+```
+
+```
+$if (a) {
+    f();
+}
+# note
+$else {
+    g();
+}
+```
+
+**V27.** `$else $if` is an `$else` with a brace-less body that is a control statement: the body holds the rest of the chain (4.5).
+
+```
+$if (a) { f(); }
+$else $if (b) { g(); }
+$else { h(); }
+```
+
+```
+$if (a) {
+    f();
+} $else {
+    $if (b) {
+        g();
+    } $else {
+        h();
+    }
+}
+```
+
+**V28.** a tab and trailing spaces.
 
 ```
 $fn: f() -> void {
@@ -898,7 +941,8 @@ These lists are part of the identity (V-4). A word is in a class by its **regist
 | Class | Members |
 | :--- | :--- |
 | CTL (a header with a parenthesised condition, one space before `(`) | `$if`, `$elif`, `$while`, `$for`, `$match`, `$switch`, `$catch` |
-| BLOCKKW (a word that is directly followed by a block) | `$else`, `$loop`, `$unsafe`, `$comptime`, `$try`, `$finally`, `$defer`, `$async` |
+| BLOCKKW (a word that is directly followed by a block) | `$else`, `$loop`, `$unsafe`, `$comptime`, `$try`, `$finally`, `$defer` |
+| MODIFIER (a word before the declaration word of a statement; it is skipped when the first word of the statement is looked for, together with the argument list that directly follows `$pub` or `$priv`) | `$async`, `$pub`, `$priv` |
 | STMTKW (words that are followed by an operand and are never an operand end) | `$ret`, `$yld`, `$yield`, `$await`, `$throw`, `$spawn`, `$in`, `mut`; `$break` and `$continue` end a statement alone and are ATOMs for spacing |
 | DECL (a declaration that has a body) | `$fn`, `$mtd`, `$method`, `$operator`, `$struct`, `$enum`, `$union`, `$flags`, `$bitfield`, `$class`, `$cls`, `$trait`, `$impl`, `$stmac`, `$dec`, `$extern` |
 | BINDKW (a statement word whose brace groups are literal groups) | `$var`, `$val`, `$const`, `$static`, `$type`, `$alias`, `$newtype`, `$import`, `$export`, `$reexport`, `$module`, `$lang` |

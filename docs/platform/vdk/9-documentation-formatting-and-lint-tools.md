@@ -36,7 +36,7 @@
 | Tool | Role | Reads | Writes | Status |
 | :--- | :--- | :--- | :--- | :-: |
 | `vetra check` | front end plus borrow check, no code generation; the audits of Section 2 | sources, manifest | diagnostics | DOCUMENTED |
-| `vetra fmt` | canonical formatter | sources | sources or a diff | DOCUMENTED |
+| `vetra fmt` | canonical formatter | sources | sources or a diff | formatter core IMPLEMENTED (`vetra/vdk/tools/vfmt`, [`21-vetra-fmt-formatter-specification.md`](21-vetra-fmt-formatter-specification.md)); the subcommand is DOCUMENTED |
 | `vetra lint` | static linter with levels | sources | diagnostics | DOCUMENTED |
 | `vetra doc` | API documentation, doctests | docstrings, `$export` surfaces | `target/doc` | DOCUMENTED |
 | `vetra explain <code>` | long text of a diagnostic | built-in catalogue | stdout | DOCUMENTED |
