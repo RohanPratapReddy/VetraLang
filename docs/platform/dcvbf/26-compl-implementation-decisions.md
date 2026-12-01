@@ -65,7 +65,7 @@ The sources of the two tools were also brought to the language as it is specifie
 | block parameters in the back end | the verifier accepts them, the lowering refuses them (the writer produces none) |
 | `switch`, `invoke`, vectors, aggregates, `srem.fl`, `fabs`, float predicates other than `oeq`, `une`, `olt`, `ole`, `ogt`, `oge` | no producer or consumer yet |
 | `trap.if`, `bounds` canonical forms | the three trap terminators of the compiler stay as blocks |
-| `dcvbf_extra_hash` separate from the full hash | `DCVW` is inside the full hash, so rewrapping changes it |
+| `dcvbf_extra_hash` inside the seal manifest tag `0017` | there is no seal manifest in the compiler; the value of [`5-recovery-manifest-and-wrap-sections.md`](5-recovery-manifest-and-wrap-sections.md) Section 6 is **computed** by `--dcv-verify` (2026-12-01) and is unchanged by `--dcv-rewrap`, which changes only `DCVW` (and so `full_hash`) |
 | dual control, `recovery_modules`, `recovery_publishers`, `product_prefixes` | need a seal manifest or approvals; a certificate that states them is refused for recovery |
 | `ecc_mode` BCH or erasure, `stripe_parity` above 0 (vcfpack) | refused by the tool |
 
@@ -94,6 +94,26 @@ The sources of the two tools were also brought to the language as it is specifie
 | residue | top level statements of `$const`, `$struct`, `$enum`, `$union`, `$type`, `$trait`, `$alias` whose name fits the symbol set: reason `0x8908` (evaluated at compile time, source retained), item kind 2 for a constant and 3 for a type; the name is an `RNAM` row of role 7 at uid `core_uid_count + index` |
 | `RMAP` | per function that has a body and a file in the file table, a row for every instruction that has a source offset (the back end keeps the offset of the construct that produced the instruction, as the diagnostics do): `block` and `insn` in layout order of the written flow table (the terminator counted), the file, the span (start and length) and the node. The node is the outermost node the grouping made for that offset (a binary or assignment expression at its operator, a call, index, field, cast or unary expression at its start), else the token that starts there; an instruction with no such node, and the code the compiler generated without an offset, is not listed (absence means generated). The entity rows map a local function to the statement `$fn : name` that defines it. Macro expansion does not exist in this compiler, so no row maps to an invocation |
 | memory | the tree arrays are reserved from the source size and grow as far as the source does; 820 KB of compiler source takes a few seconds through `--tree-check` |
+
+### 4.9 `--dcv-verify` and `--dcv-rewrap` (2026-12-01)
+
+| Command | Behaviour |
+| :--- | :--- |
+| `compl --dcv-verify FILE [--seed HEX [--raw-key]]` | checks the container, the manifest (check 18) and `plain_core_hash`; prints `core_hash`, `full_hash` and `dcvbf_extra_hash`; with a seed it also runs the recovery (decrypt and byte comparison) without writing files unless `--out` is given |
+| `compl --dcv-rewrap FILE --seed HEX [--add PUBHEX:TIER]... [--remove KEYIDHEX]... -o OUT` | a holder of a key opens the module, then wraps are added (only for a tier that the holder opens) or removed; only `DCVW` changes, so `core_hash` and `dcvbf_extra_hash` are the same and `full_hash` follows; a policy 1 module may not end with no wrap |
+
+### 5.0 The formatter `vfmt::0:0:0` in the recovery sections (owner request 2026-12-01)
+
+`compl --emit-tree --fmt=vfmt` writes the tool line `vfmt::0:0:0` instead of `compl-tree/1`, and the canonical text of every file is the output of the formatter of [`../vdk/21-vetra-fmt-formatter-specification.md`](../vdk/21-vetra-fmt-formatter-specification.md) (the library `vetra/vdk/tools/vfmt/format.vtra`, which is also a part of the compiler). The recovery reads the tool line and selects the printer: `vfmt::0:0:0`, `compl-tree/1`, or `ERR_DCV_FORMATTER_MISMATCH` for any other identity of a module that has a tree.
+
+| Matter | Decision |
+| :--- | :--- |
+| canonical text `C` | rebuilt from the tree alone: the units of the tree in source order, each preceded by the line breaks that the file had before it (0, 1 or 2; attribute `0x8B10` and the bits 6 and 7 of the `RTRV` items) or by a space, form a **pseudo source**; the formatter turns it into `C`; `canon_sha256` is the hash of `C` |
+| layout base `U` | the same pseudo source formatted with the import runs and the name lists left in the order of the source; the units that `U` holds are the units of the file in source order; the units that the formatter drops (empty statements) and the bytes that it adds (`;`, braces, separators, spacing) are in the **gaps** of the script, which then skips and inserts as for any other difference; so the script (unchanged in format) goes from `U` to the file, and no permutation is stored |
+| checks of the writer | the units of the scanner of the formatter equal the units of the tree (positions); the pseudo source has the same units as the file (kind and bytes); a file that does not classify completely (the test schema `0x7F`), that has an unscannable string or comment, or whose units differ is **refused** with a diagnostic (the module cannot use the identity) |
+| reader | `C` and `U` are rebuilt from the decoded tree; `C` is hashed and compared with `canon_sha256`; the script is applied to `U`; the result is hashed and compared with the file hash |
+| claims | the module claims the fidelity levels as before; with this identity level 1 (`canonical`) is the formatter of the language, not only the printer of the tree |
+| default | `compl-tree/1` stays the default of `--emit-tree`; `--fmt=vfmt` selects the language formatter |
 
 ### 5.1 The rules of `compl-tree/1`
 

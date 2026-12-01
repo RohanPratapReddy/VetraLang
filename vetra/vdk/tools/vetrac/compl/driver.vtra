@@ -80,7 +80,9 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $if (name_is(cr1, str_len(cr1), "--tree-check")) { $ret tr_check_cli(cx, argc, argv); }
         $if (name_is(cr1, str_len(cr1), "--dcv-recover")) { $ret dcv_recover_cli(cx, argc, argv); }
         $if (name_is(cr1, str_len(cr1), "--dcv-strip")) { $ret dcv_strip_cli(cx, argc, argv); }
-        $if (name_is(cr1, str_len(cr1), "--dcv-inspect")) { $ret dcv_inspect_cli(cx, argc, argv); } }
+        $if (name_is(cr1, str_len(cr1), "--dcv-inspect")) { $ret dcv_inspect_cli(cx, argc, argv); }
+        $if (name_is(cr1, str_len(cr1), "--dcv-verify")) { $ret dcv_verify_cli(cx, argc, argv); }
+        $if (name_is(cr1, str_len(cr1), "--dcv-rewrap")) { $ret dcv_rewrap_cli(cx, argc, argv); } }
     $var: int64 i <- 1;
     $while (i < argc) {
         $var: ptr arg <- load_i64(argv + i * 8) as ptr;
@@ -92,6 +94,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $else $if (name_is(arg, str_len(arg), "--dump-tokens")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_DUMP_TOKENS); }
         $else $if (name_is(arg, str_len(arg), "--emit-dcvbf")) { wr(cx, C_DCV, 1); wr(cx, Y_XREQ, FEAT_DCV); }
         $else $if (name_is(arg, str_len(arg), "--emit-tree")) { wr(cx, C_TREE, 1); }
+        $else $if (name_is(arg, str_len(arg), "--fmt=vfmt")) { wr(cx, C_FMTID, 1); }
         $else $if (name_is(arg, str_len(arg), "--recipient-vc")) { i <- i + 1; wr(cx, C_RVC, load_i64(argv + i * 8)); }
         $else $if (name_is(arg, str_len(arg), "--anchor")) { i <- i + 1; wr(cx, C_ANCHOR, load_i64(argv + i * 8)); }
         $else $if (name_is(arg, str_len(arg), "--authority")) { i <- i + 1; wr(cx, C_AUTHH, load_i64(argv + i * 8)); }

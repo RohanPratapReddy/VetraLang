@@ -1893,13 +1893,20 @@ $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
             # the canonical text of the tree (tool line 1), and the script from it to the file
             $var: ptr ct <- bw_tmp(cx, sz * 16 + 1048576);
             wr(tr, TF_UN, rd(ufn, f * 8)); wr(tr, TF_US, rd(ufs, f * 8)); wr(tr, TF_UE, rd(ufe, f * 8));
-            tr_print(cx, tr, f, ct, 1);
             $var: ptr hc <- arena_alloc(cx, 32);
-            sha256(cx, bb_ptr(ct), bb_len(ct), hc);
+            $var: ptr ops <- bw_tmp(cx, sz * 8 + 1048576);
+            $var: int64 nops <- 0;
+            $if (rd(cx, C_FMTID) == 1) {
+                # the formatter vfmt::0:0:0: the line breaks of the file go into the tree, the canonical text is rebuilt from the tree and the script starts from its base
+                nops <- vft_encode(cx, tr, f, src, sz as int64, hc, ops, s6);
+                $if (nops < 0) { $ret 1; }
+            } $else {
+                tr_print(cx, tr, f, ct, 1);
+                sha256(cx, bb_ptr(ct), bb_len(ct), hc);
+                nops <- tr_layout(cx, tr, src, sz as int64, ct, ops, s6);
+            }
             bb_put(rs, hc, 32);
             bwu(rs, 1);
-            $var: ptr ops <- bw_tmp(cx, sz * 8 + 1048576);
-            $var: int64 nops <- tr_layout(cx, tr, src, sz as int64, ct, ops, s6);
             bwu(rs, nops as uint64);
             bb_put(rs, bb_ptr(ops), bb_len(ops));
         } $else {
@@ -1913,7 +1920,7 @@ $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
     $var: ptr tx <- bw_new(cx, bb_len(s1) + bb_len(s2) + 64);
     bb_put(tx, bb_ptr(s1), bb_len(s1)); bb_put(tx, bb_ptr(s2), bb_len(s2));
     $var: ptr tool <- "compl-no-tree/1";
-    $if (treem == 1) { tool <- "compl-tree/1"; }
+    $if (treem == 1) { tool <- "compl-tree/1"; $if (rd(cx, C_FMTID) == 1) { tool <- "vfmt::0:0:0"; } }
     bb_put(tx, tool, str_len(tool) + 1);
     $var: ptr t2 <- bw_new(cx, bb_len(s6) + 64);
     $if (treem == 1) { t2 <- tr_build_t2(cx, tr, s6); } $else { bb_put(t2, bb_ptr(s6), bb_len(s6)); }
@@ -5567,17 +5574,37 @@ $fn: dcv_recover_cli(ptr cx, int64 argc, ptr argv) -> int64 {
             out_str(1, "tree: "); out_dec(cx, 1, rd(tr, TF_NN)); out_str(1, " nodes, "); out_dec(cx, 1, rd(tr, TF_NCM)); out_str(1, " comment items, ");
             out_dec(cx, 1, rd(tr, TF_NLIT)); out_str(1, " literals\n");
         }
+        # the formatter that the tool line names: the last string of the text of tier 1
+        $var: int64 isvf <- 0;
+        $if (tr as int64 != 0) {
+            $var: int64 tq <- txl - 1;
+            $var: int64 tstart <- 0;
+            $if (tq >= 0 && load_u8(tx + tq) == 0) {
+                $var: int64 tw <- tq - 1;
+                $while (tw >= 0 && load_u8(tx + tw) != 0) { tw <- tw - 1; }
+                tstart <- tw + 1;
+            }
+            $var: int64 tlen <- tq - tstart;
+            $if (tlen == 11 && mem_eq(tx + tstart, "vfmt::0:0:0", 11)) { isvf <- 1; }
+            $else $if (!(tlen == 12 && mem_eq(tx + tstart, "compl-tree/1", 12))) { $ret dcv_fail(cx, "the formatter named by the tool line is not available (ERR_DCV_FORMATTER_MISMATCH)"); }
+        }
         fi <- 0;
         $while (fi < nfiles) {
             $var: int64 sz <- rd(fsz, fi * 8);
             $var: ptr shp <- rd(fsha, fi * 8) as ptr;
             $var: ptr ct <- bw_tmp(cx, (sz * 16 + 1048576) as uint64);
-            $if (tr as int64 != 0) { tr_print(cx, tr, fi, ct, 0); }
+            $var: ptr ub <- ct;
+            $if (tr as int64 != 0) {
+                $if (isvf == 1) {
+                    ub <- bw_tmp(cx, (sz * 16 + 1048576) as uint64);
+                    $if (!vft_regen(cx, tr, fi, ct, ub, sz * 16 + 1048576)) { $ret dcv_fail(cx, "the formatter vfmt::0:0:0 cannot print the tree (ERR_DCV_FIDELITY_UNMET)"); }
+                } $else { tr_print(cx, tr, fi, ct, 0); }
+            }
             $var: ptr hc <- arena_alloc(cx, 32);
             sha256(cx, bb_ptr(ct), bb_len(ct), hc);
             $if (!mem_eq(hc, shp + 34, 32)) { $ret dcv_fail(cx, "the canonical text does not match its hash (ERR_DCV_FIDELITY_UNMET)"); }
             $var: ptr content <- arena_alloc(cx, sz + 64);
-            $var: int64 got2 <- tr_apply(cx, bb_ptr(ct), bb_len(ct) as int64, rd(fops, fi * 8) as ptr, rd(fnops, fi * 8), cur, content);
+            $var: int64 got2 <- tr_apply(cx, bb_ptr(ub), bb_len(ub) as int64, rd(fops, fi * 8) as ptr, rd(fnops, fi * 8), cur, content);
             $if (got2 != sz) { $ret dcv_fail(cx, "the layout script does not give the recorded size (ERR_DCV_FIDELITY_UNMET)"); }
             $var: ptr hh <- arena_alloc(cx, 32);
             sha256(cx, content, sz as uint64, hh);
@@ -5779,7 +5806,12 @@ $const: int64 TF_GPA <- 640;
 $const: int64 TF_GPI <- 648;
 $const: int64 TF_GPT <- 656;
 $const: int64 TF_DTG <- 664;
-$const: int64 TF_SIZE <- 704;
+$const: int64 TF_UOWN <- 672;
+$const: int64 TF_UROLE <- 680;
+$const: int64 TF_NLO <- 688;
+$const: int64 TF_NLC <- 696;
+$const: int64 TF_NLS <- 704;
+$const: int64 TF_SIZE <- 720;
 # comment item kinds (RTRV pk bits 3 to 5) and positions (bits 0 to 2)
 $const: int64 CM_LINE <- 0;
 $const: int64 CM_BLOCK <- 1;
@@ -5825,6 +5857,7 @@ $fn: tr_new(ptr cx, int64 total, int64 nf) -> ptr {
     wr(tr, TF_CODE, arena_alloc(cx, cap * 8) as int64); wr(tr, TF_UREF, arena_alloc(cx, cap * 8) as int64); wr(tr, TF_XTI, arena_alloc(cx, cap * 8) as int64);
     wr(tr, TF_XTP, arena_alloc(cx, cap * 8) as int64); wr(tr, TF_XTL, arena_alloc(cx, cap * 8) as int64);
     wr(tr, TF_DTG, arena_alloc(cx, cap * 8) as int64);
+    wr(tr, TF_NLO, arena_alloc(cx, cap * 8) as int64); wr(tr, TF_NLC, arena_alloc(cx, cap * 8) as int64); wr(tr, TF_NLS, arena_alloc(cx, cap * 8) as int64);
     wr(tr, TF_NMHN, hn);
     wr(tr, TF_NMT, arena_alloc(cx, hn * 8) as int64);
     z <- 0;
@@ -5900,6 +5933,7 @@ $fn: tr_new_node(ptr sc, int64 kind, int64 s, int64 e) -> int64 {
     $if (n >= rd(tr, TF_CAP)) { tr_fail(scg(sc, 1) as ptr, "too many nodes for the source tree"); }
     $var: int64 top <- scg(sc, 6);
     $if (top > 0) { $var: int64 par <- rd(scg(sc, 5) as ptr, (top - 1) * 8); trs(tr, TF_NCH, par, trg(tr, TF_NCH, par) + 1); }
+    trs(tr, TF_NLO, n, 0); trs(tr, TF_NLC, n, 0); trs(tr, TF_NLS, n, 0);
     trs(tr, TF_KIND, n, kind); trs(tr, TF_NCH, n, 0); trs(tr, TF_IMPREF, n, 0 - 1); trs(tr, TF_ATXT, n, 0 - 1); trs(tr, TF_ALIT, n, 0 - 1); trs(tr, TF_FLG, n, 0);
     trs(tr, TF_NS, n, s); trs(tr, TF_NE, n, e);
     wr(tr, TF_NN, n + 1);
@@ -6337,18 +6371,41 @@ $fn: pr_space(ptr pr, ptr p, int64 n) -> bool {
 # one unit: mode 0 with the usual spacing, mode 1 as a trailing comment (two spaces)
 $fn: pr_unit(ptr pr, ptr p, int64 n, int64 mode) -> void {
     $var: ptr out <- prg(pr, 1) as ptr;
+    $if (prg(pr, 16) == 2) {
+        # the pseudo source (the units of the tree with the line breaks of the file): a space, or the recorded number of line breaks, before every unit but the first
+        $if (bb_len(out) > 0) {
+            $var: int64 nlb <- pr_nl_of(pr);
+            $if (nlb <= 0) { bb_u8(out, 32); }
+            $while (nlb > 0) { bb_u8(out, 10); nlb <- nlb - 1; }
+        }
+        bb_put(out, p, n as uint64);
+        $ret;
+    }
     $if (prg(pr, 3) == 1) {
         $var: int64 k <- prg(pr, 2) * 4;
         $while (k > 0) { bb_u8(out, 32); k <- k - 1; }
         prs(pr, 3, 0);
     } $else $if (mode == 1) { bb_u8(out, 32); bb_u8(out, 32); }
     $else $if (pr_space(pr, p, n)) { bb_u8(out, 32); }
-    $if (prg(pr, 9) == 1) { wr(prg(pr, 7) as ptr, prg(pr, 6) * 8, bb_len(out) as int64); }
+    $if (prg(pr, 9) == 1) { wr(prg(pr, 7) as ptr, prg(pr, 6) * 8, bb_len(out) as int64); wr(prg(pr, 19) as ptr, prg(pr, 6) * 8, prg(pr, 17)); wr(prg(pr, 20) as ptr, prg(pr, 6) * 8, prg(pr, 18)); }
     bb_put(out, p, n as uint64);
     $if (prg(pr, 9) == 1) { wr(prg(pr, 8) as ptr, prg(pr, 6) * 8, bb_len(out) as int64); prs(pr, 6, prg(pr, 6) + 1); }
     prs(pr, 4, p as int64); prs(pr, 5, n);
 }
+# the owner of the next unit: a node (role 0 the unit of the node itself, 1 its closer, 2 its semicolon) or a comment item (role 3)
+$fn: pr_own(ptr pr, int64 node, int64 role) -> void { prs(pr, 17, node); prs(pr, 18, role); }
+# the number of line breaks before the unit that the owner records (0, 1 or 2)
+$fn: pr_nl_of(ptr pr) -> int64 {
+    $var: ptr tr <- prg(pr, 0) as ptr;
+    $var: int64 node <- prg(pr, 17);
+    $var: int64 role <- prg(pr, 18);
+    $if (role == 0) { $ret trg(tr, TF_NLO, node); }
+    $if (role == 1) { $ret trg(tr, TF_NLC, node); }
+    $if (role == 2) { $ret trg(tr, TF_NLS, node); }
+    $ret trg(tr, TF_CC, node);
+}
 $fn: pr_nl(ptr pr) -> void {
+    $if (prg(pr, 16) == 2) { $ret; }
     $if (prg(pr, 3) == 0) { bb_u8(prg(pr, 1) as ptr, 10); prs(pr, 3, 1); prs(pr, 5, 0); }
 }
 # the comment items of node n at position pos: mode 0 inline, 1 on lines of their own, 2 trailing, 3 leading of a statement (blank lines and lines of their own)
@@ -6364,11 +6421,12 @@ $fn: pr_items(ptr pr, int64 n, int64 pos, int64 mode) -> void {
         $if ((cp & 7) != pos) { $continue; }
         $var: int64 kind <- (cp >&s 3) & 7;
         $if (kind == CM_BLANK) {
-            $if (mode == 3) { $var: int64 b <- trg(tr, TF_CC, it); $while (b > 0) { bb_u8(prg(pr, 1) as ptr, 10); b <- b - 1; } }
+            $if (mode == 3 && prg(pr, 16) != 2) { $var: int64 b <- trg(tr, TF_CC, it); $while (b > 0) { bb_u8(prg(pr, 1) as ptr, 10); b <- b - 1; } }
             $continue;
         }
         $var: ptr p <- trg(tr, TF_CS, it) as ptr;
         $var: int64 ln <- trg(tr, TF_CL, it);
+        pr_own(pr, it, 3);
         $if (mode == 1 || mode == 3) { pr_nl(pr); pr_unit(pr, p, ln, 0); pr_nl(pr); }
         $else $if (mode == 2) { pr_unit(pr, p, ln, 1); $if (kind != CM_BLOCK) { pr_nl(pr); } }
         $else { pr_unit(pr, p, ln, 0); $if (kind != CM_BLOCK) { pr_nl(pr); } }
@@ -6405,6 +6463,7 @@ $fn: pr_node(ptr pr, int64 n) -> int64 {
         pr_nl(pr);
         $while (c < nch) { next <- pr_node(pr, next); c <- c + 1; }
         pr_items(pr, n, 3, 0);
+        pr_own(pr, n, 2);
         $if ((flg & 1) != 0) { pr_unit(pr, ";", 1, 0); }
         pr_items(pr, n, 1, 2);
         pr_nl(pr);
@@ -6412,6 +6471,7 @@ $fn: pr_node(ptr pr, int64 n) -> int64 {
     }
     $if (kind == TR_BLOCK) {
         pr_items(pr, n, 0, 0);
+        pr_own(pr, n, 0);
         pr_unit(pr, "{", 1, 0);
         pr_items(pr, n, 2, 0);
         pr_nl(pr);
@@ -6420,16 +6480,19 @@ $fn: pr_node(ptr pr, int64 n) -> int64 {
         pr_items(pr, n, 3, 1);
         prs(pr, 2, prg(pr, 2) - 1);
         pr_nl(pr);
+        pr_own(pr, n, 1);
         $if ((flg & 2) == 0) { pr_unit(pr, "}", 1, 0); }
         pr_items(pr, n, 1, 2);
         $ret next;
     }
     $if (kind == TR_PAREN || kind == TR_BRACK) {
         pr_items(pr, n, 0, 0);
+        pr_own(pr, n, 0);
         $if (kind == TR_PAREN) { pr_unit(pr, "(", 1, 0); } $else { pr_unit(pr, "[", 1, 0); }
         pr_items(pr, n, 2, 0);
         $while (c < nch) { next <- pr_node(pr, next); c <- c + 1; }
         pr_items(pr, n, 3, 0);
+        pr_own(pr, n, 1);
         $if ((flg & 2) == 0) { $if (kind == TR_PAREN) { pr_unit(pr, ")", 1, 0); } $else { pr_unit(pr, "]", 1, 0); } }
         pr_items(pr, n, 1, 2);
         $ret next;
@@ -6440,18 +6503,22 @@ $fn: pr_node(ptr pr, int64 n) -> int64 {
     }
     pr_items(pr, n, 0, 0);
     $var: ptr tp <- pr_text(tr, n, pr + 88);
+    pr_own(pr, n, 0);
     pr_unit(pr, tp, load_i64(pr + 88), 0);
     pr_items(pr, n, 1, 2);
     $ret next;
 }
 # the canonical text of a file: record = 1 keeps the unit boundaries (tree units: the starts and ends in the canonical text)
 $fn: tr_print(ptr cx, ptr tr, int64 fidx, ptr out, int64 record) -> void {
-    $var: ptr pr <- arena_alloc(cx, 128);
-    mem_zero(pr, 128);
-    prs(pr, 0, tr as int64); prs(pr, 1, out as int64); prs(pr, 3, 1); prs(pr, 10, cx as int64);
-    $if (record == 1) { prs(pr, 9, 1); prs(pr, 7, arena_alloc(cx, rd(tr, TF_UCAP) * 8 + 8) as int64); prs(pr, 8, arena_alloc(cx, rd(tr, TF_UCAP) * 8 + 8) as int64); }
+    $var: ptr pr <- arena_alloc(cx, 192);
+    mem_zero(pr, 192);
+    prs(pr, 0, tr as int64); prs(pr, 1, out as int64); prs(pr, 3, 1); prs(pr, 10, cx as int64); prs(pr, 16, record);
+    $if (record == 1) {
+        prs(pr, 9, 1); prs(pr, 7, arena_alloc(cx, rd(tr, TF_UCAP) * 8 + 8) as int64); prs(pr, 8, arena_alloc(cx, rd(tr, TF_UCAP) * 8 + 8) as int64);
+        prs(pr, 19, arena_alloc(cx, rd(tr, TF_UCAP) * 8 + 8) as int64); prs(pr, 20, arena_alloc(cx, rd(tr, TF_UCAP) * 8 + 8) as int64);
+    }
     pr_node(pr, trg(tr, TF_ROOT, fidx));
-    $if (record == 1) { wr(tr, TF_CUS, prg(pr, 7)); wr(tr, TF_CUE, prg(pr, 8)); wr(tr, TF_CUN, prg(pr, 6)); }
+    $if (record == 1) { wr(tr, TF_CUS, prg(pr, 7)); wr(tr, TF_CUE, prg(pr, 8)); wr(tr, TF_CUN, prg(pr, 6)); wr(tr, TF_UOWN, prg(pr, 19)); wr(tr, TF_UROLE, prg(pr, 20)); }
 }
 
 # ---- the items of RTRV sorted by (node, position), stable; the per node index ----
@@ -6669,8 +6736,10 @@ $fn: tr_write_rast(ptr cx, ptr tr) -> ptr {
         $var: int64 uref <- 0 - 1;
         $var: int64 xti <- 0 - 1;
         $var: int64 dtg <- 0 - 1;
+        $var: int64 nlv <- 0;
         $if (s1 == 1) { dtg <- trg(tr, TF_GPT, i); }
         $if (o >= 0) {
+            $if (s1 == 1 && rd(cx, C_FMTID) == 1) { nlv <- trg(tr, TF_NLO, o) | (trg(tr, TF_NLC, o) <&s 2) | (trg(tr, TF_NLS, o) <&s 4); }
             flg <- trg(tr, TF_FLG, o); lit <- trg(tr, TF_ALIT, o); atx <- trg(tr, TF_ATXT, o); imp <- trg(tr, TF_IMPREF, o);
             $if (s1 == 1) { uref <- trg(tr, TF_UREF, o); xti <- trg(tr, TF_XTI, o); }
         }
@@ -6682,6 +6751,7 @@ $fn: tr_write_rast(ptr cx, ptr tr) -> ptr {
             $if (xti >= 0) { na <- na + 1; }
             $if (uref >= 0) { na <- na + 1; }
             $if (dtg >= 0) { na <- na + 1; }
+            $if (nlv != 0) { na <- na + 1; }
         } $else $if (atx >= 0) { na <- na + 1; }
         $if (imp >= 0) { na <- na + 1; }
         bwu(b, na as uint64);
@@ -6693,6 +6763,7 @@ $fn: tr_write_rast(ptr cx, ptr tr) -> ptr {
             $if ((flg & 1) != 0) { bb_u8(b, 12); bb_u8(b, 8); }
             $if (lit >= 0) { bb_u8(b, 14); bb_u8(b, 3); bwu(b, lit as uint64); }
             $if (uref >= 0) { bb_u8(b, 15); bb_u8(b, 2); bwu(b, uref as uint64); }
+            $if (nlv != 0) { bb_u8(b, 16); bb_u8(b, 0); bwu(b, nlv as uint64); }
         } $else {
             $if ((flg & 1) != 0) { bb_u8(b, 12); bb_u8(b, 8); }
             $if ((flg & 2) != 0) { bb_u8(b, 13); bb_u8(b, 8); }
@@ -6718,8 +6789,9 @@ $fn: tr_write_rtrv(ptr cx, ptr tr) -> ptr {
     $var: int64 i <- 0;
     $while (i < rd(tr, TF_NCM)) {
         bwu(b, (tr_wid(tr, trg(tr, TF_CN, i)) - prev) as uint64); prev <- tr_wid(tr, trg(tr, TF_CN, i));
-        bb_u8(b, trg(tr, TF_CP, i) as uint64);
-        $if (((trg(tr, TF_CP, i) >&s 3) & 7) == CM_BLANK) { bwu(b, trg(tr, TF_CC, i) as uint64); }
+        $if (((trg(tr, TF_CP, i) >&s 3) & 7) == CM_BLANK) { bb_u8(b, trg(tr, TF_CP, i) as uint64); bwu(b, trg(tr, TF_CC, i) as uint64); }
+        $else $if (rd(cx, C_FMTID) == 1) { bb_u8(b, (trg(tr, TF_CP, i) | (trg(tr, TF_CC, i) <&s 6)) as uint64); }
+        $else { bb_u8(b, trg(tr, TF_CP, i) as uint64); }
         i <- i + 1;
     }
     $ret b;
@@ -6852,11 +6924,11 @@ $fn: tr_decode(ptr cx, ptr dp) -> int64 {
     $while (i < ncm) {
         $var: int64 d <- br_uleb(cx, 5) as int64;
         $var: int64 pk <- br_byte(cx);
-        $if (rd(cx, B_RERR) != 0 || (pk & 192) != 0 || (pk & 7) > 5 || ((pk >&s 3) & 7) > 4) { $ret tr_bad(cx, "RTRV: bad item"); }
+        $if (rd(cx, B_RERR) != 0 || (pk & 7) > 5 || ((pk >&s 3) & 7) > 4 || ((pk >&s 6) & 3) == 3 || (((pk >&s 3) & 7) == CM_BLANK && (pk & 192) != 0)) { $ret tr_bad(cx, "RTRV: bad item"); }
         prevn <- prevn + d;
         $if (prevn >= nn) { $ret tr_bad(cx, "RTRV: node out of range"); }
-        trs(tr, TF_CN, i, prevn); trs(tr, TF_CP, i, pk); trs(tr, TF_CC, i, 0);
-        $if (((pk >&s 3) & 7) == CM_BLANK) { trs(tr, TF_CC, i, br_uleb(cx, 5) as int64); } $else { ntext5 <- ntext5 + 1; }
+        trs(tr, TF_CN, i, prevn); trs(tr, TF_CP, i, pk & 63); trs(tr, TF_CC, i, 0);
+        $if (((pk >&s 3) & 7) == CM_BLANK) { trs(tr, TF_CC, i, br_uleb(cx, 5) as int64); } $else { trs(tr, TF_CC, i, (pk >&s 6) & 3); ntext5 <- ntext5 + 1; }
         i <- i + 1;
     }
     $if (rd(cx, B_RERR) != 0 || (rd(dp, 32) != 0 && br_left(cx) != 0)) { $ret tr_bad(cx, "RTRV: bad payload"); }
@@ -6896,7 +6968,7 @@ $fn: tr_decode(ptr cx, ptr dp) -> int64 {
         }
         $if (ok == 0) { $ret tr_bad(cx, "RAST: a kind that is not in the schema"); }
         trs(tr, TF_KIND, i, kind); trs(tr, TF_NCH, i, nch); trs(tr, TF_ATXT, i, 0 - 1); trs(tr, TF_ALIT, i, 0 - 1); trs(tr, TF_FLG, i, 0); trs(tr, TF_IMPREF, i, 0 - 1);
-        trs(tr, TF_CODE, i, code); trs(tr, TF_UREF, i, 0 - 1); trs(tr, TF_DTG, i, 0 - 1);
+        trs(tr, TF_CODE, i, code); trs(tr, TF_UREF, i, 0 - 1); trs(tr, TF_DTG, i, 0 - 1); trs(tr, TF_NLO, i, 0); trs(tr, TF_NLC, i, 0); trs(tr, TF_NLS, i, 0);
         $var: int64 lastt <- 0 - 1;
         $var: int64 a <- 0;
         $while (a < na) {
@@ -6915,6 +6987,11 @@ $fn: tr_decode(ptr cx, ptr dp) -> int64 {
                 $else $if (full == 0x8B0C && vt == 8) { trs(tr, TF_FLG, i, trg(tr, TF_FLG, i) | 1); }
                 $else $if (full == 0x8B0E && vt == 3) { trs(tr, TF_ALIT, i, br_uleb(cx, 5) as int64); }
                 $else $if (full == 0x8B0F && vt == 2) { trs(tr, TF_UREF, i, br_uleb(cx, 5) as int64); }
+                $else $if (full == 0x8B10 && vt == 0) {
+                    $var: int64 nlv <- br_uleb(cx, 5) as int64;
+                    $if (nlv >= 64 || (nlv & 3) > 2 || ((nlv >&s 2) & 3) > 2 || ((nlv >&s 4) & 3) > 2) { $ret tr_bad(cx, "RAST: a line break count above two"); }
+                    trs(tr, TF_NLO, i, nlv & 3); trs(tr, TF_NLC, i, (nlv >&s 2) & 3); trs(tr, TF_NLS, i, (nlv >&s 4) & 3);
+                }
                 $else { $ret tr_bad(cx, "RAST: unknown attribute"); }
             } $else {
                 $if (tag == 12 && vt == 8) { trs(tr, TF_FLG, i, trg(tr, TF_FLG, i) | 1); }
@@ -7338,11 +7415,13 @@ $fn: tr_build_t2(ptr cx, ptr tr, ptr s6) -> ptr {
 $fn: tr_check_cli(ptr cx, int64 argc, ptr argv) -> int64 {
     $var: int64 bad <- 0;
     $var: int64 pflag <- 0;
+    $var: int64 vflag <- 0;
     $var: int64 ai <- 2;
     $while (ai < argc) {
         $var: ptr path <- load_i64(argv + ai * 8) as ptr;
         ai <- ai + 1;
         $if (name_is(path, str_len(path), "--print")) { pflag <- 1; $continue; }
+        $if (name_is(path, str_len(path), "--fmt=vfmt")) { vflag <- 1; wr(cx, C_FMTID, 1); $continue; }
         $var: ptr data <- read_file(cx, path);
         $if (data as int64 == 0) { out_str(2, "compl: cannot read "); out_str(2, path); out_str(2, "\n"); bad <- bad + 1; $continue; }
         $var: int64 size <- rd(cx, C_TMP_LEN);
@@ -7369,11 +7448,19 @@ $fn: tr_check_cli(ptr cx, int64 argc, ptr argv) -> int64 {
         bwu(nrn_b, nnr as uint64); bwu(nrn_b, 0);
         bb_put(nrn_b, bb_ptr(nrows_b), bb_len(nrows_b));
         $var: ptr ct <- bw_tmp(cx, (size * 16 + 1048576) as uint64);
-        tr_print(cx, tr, 0, ct, 1);
-        $if (pflag == 1) { $sys_write(1, bb_ptr(ct), bb_len(ct) as int64); }
         $var: ptr ops <- bw_tmp(cx, (size * 8 + 1048576) as uint64);
         $var: ptr s6 <- bw_tmp(cx, (size * 2 + 1048576) as uint64);
-        $var: int64 nops <- tr_layout(cx, tr, data, size, ct, ops, s6);
+        $var: ptr hcv <- arena_alloc(cx, 32);
+        $var: int64 nops <- 0;
+        $if (vflag == 1) {
+            nops <- vft_encode(cx, tr, 0, data, size, hcv, ops, s6);
+            $if (nops < 0) { out_str(2, "vfmt encode failed: "); out_str(2, path); out_str(2, "\n"); bad <- bad + 1; $continue; }
+            $if (!vft_regen(cx, tr, 0, ct, 0 as ptr, size * 16 + 1048576)) { out_str(2, "vfmt cannot print the tree: "); out_str(2, path); out_str(2, "\n"); bad <- bad + 1; $continue; }
+        } $else {
+            tr_print(cx, tr, 0, ct, 1);
+            nops <- tr_layout(cx, tr, data, size, ct, ops, s6);
+        }
+        $if (pflag == 1) { $sys_write(1, bb_ptr(ct), bb_len(ct) as int64); }
         # the script
         wr(cx, B_RPOS, bb_ptr(ops) as int64); wr(cx, B_REND, (bb_ptr(ops) as int64) + (bb_len(ops) as int64)); wr(cx, B_RERR, 0);
         $var: ptr oa <- arena_alloc(cx, nops * 8 + 8);
@@ -7395,12 +7482,16 @@ $fn: tr_check_cli(ptr cx, int64 argc, ptr argv) -> int64 {
         $if (tr_decode(cx, dp) != 0) { out_str(2, "decode failed: "); out_str(2, path); out_str(2, "\n"); bad <- bad + 1; $continue; }
         $var: ptr tr2 <- rd(dp, 88) as ptr;
         $var: ptr ct2 <- bw_tmp(cx, (size * 16 + 1048576) as uint64);
-        tr_print(cx, tr2, 0, ct2, 0);
+        $var: ptr ub2 <- ct2;
+        $if (vflag == 1) {
+            ub2 <- bw_tmp(cx, (size * 16 + 1048576) as uint64);
+            $if (!vft_regen(cx, tr2, 0, ct2, ub2, size * 16 + 1048576)) { out_str(2, "vfmt cannot print the decoded tree: "); out_str(2, path); out_str(2, "\n"); bad <- bad + 1; $continue; }
+        } $else { tr_print(cx, tr2, 0, ct2, 0); }
         $if (bb_len(ct2) != bb_len(ct) || !mem_eq(bb_ptr(ct2), bb_ptr(ct), bb_len(ct) as int64)) { out_str(2, "decoded tree prints another text: "); out_str(2, path); out_str(2, "\n"); bad <- bad + 1; $continue; }
         $var: ptr cur <- arena_alloc(cx, 16);
         wr(cur, 0, rd(dp, 96)); wr(cur, 8, (bb_ptr(t2) as int64) + (bb_len(t2) as int64));
         $var: ptr outb <- arena_alloc(cx, size + 64);
-        $var: int64 got <- tr_apply(cx, bb_ptr(ct2), bb_len(ct2) as int64, oa, nops, cur, outb);
+        $var: int64 got <- tr_apply(cx, bb_ptr(ub2), bb_len(ub2) as int64, oa, nops, cur, outb);
         $if (got != size || !mem_eq(outb, data, size)) { out_str(2, "not byte identical: "); out_str(2, path); out_str(2, "\n"); bad <- bad + 1; $continue; }
         out_str(1, "ok "); out_dec(cx, 1, rd(tr, TF_NN)); out_str(1, " nodes, "); out_dec(cx, 1, nops); out_str(1, " layout operations, canonical "); out_dec(cx, 1, bb_len(ct) as int64);
         out_str(1, " of "); out_dec(cx, 1, size); out_str(1, " bytes, schema "); $if (rd(tr, TF_OK) == 1) { out_str(1, "1"); } $else {

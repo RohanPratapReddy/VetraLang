@@ -174,7 +174,7 @@ Item: `node_delta` `ULEB` (`node - previous_node`; the first node absolute), the
 | :-: | :--- | :--- |
 | 0 to 2 | position (category `0xC`, codes `0x8C00` to `0x8C05`) | `0` leading, `1` trailing on the same line, `2` inner, `3` dangling at the end of a block, `4` file start, `5` file end |
 | 3 to 5 | kind (category `0x0`, codes `0x8000` to `0x8005`) | `0` line comment, `1` block comment, `2` doc comment, `3` blank lines, `4` shebang or tool line, `5` tool directive comment |
-| 6 and 7 | zero | |
+| 6 and 7 | line breaks before the unit (add-only, 2026-12-01) | `0` none, `1` a line break, `2` a blank line or more: the number of line breaks that the file had between the comment and the unit before it, kept by a writer that names the formatter `vfmt::0:0:0` in the tool line (the rebuilt canonical text depends on it); zero in every other module and always zero for kind 3 |
 
 For kind 3 a `ULEB` count of blank lines follows; for every other kind the text (including its marker bytes or delimiters, exactly as written) is the next string of segment **S5** of `RTX2`, in `RTRV` order. Kind 5 is a line comment with tool meaning kept as written (the Part III table carries it as `RTRV` kind 0 plus an attribute; here it has its own kind so no attribute is needed).
 
@@ -248,6 +248,8 @@ Attribute value types:
 | 10 | `code16` | `u16` little-endian: a construct code used as a value |
 
 **Reference compiler (compl):** it writes the tree only on request (`--emit-tree`), under `ast_schema 1` when every file classifies (the codes come from the table generated into `bytecode/construct_words.vtra`) and under the test schema `0x7F` otherwise (text that is not Vetra); the node kinds, attributes, name rows, the shape below statements and the source map rows it writes are listed in [`26-compl-implementation-decisions.md`](26-compl-implementation-decisions.md) Section 5. Two details of this file that the reference compiler settles: the import reference attribute, which category `0xB` has no tag for, is written with the escape tag `0xFF` and the full code `0x8608`; a subscript is the index expression `0x8502` whose second child is the bracket group `0x850C`.
+
+**Attribute `0x8B10`, line breaks before the unit (add-only, 2026-12-01; tag byte 16, value type 0).** A `ULEB` of six bits: bits 0 and 1 are the number of line breaks that the file had before the unit of the node itself (its token, or its opening delimiter), bits 2 and 3 before its closing delimiter, bits 4 and 5 before its `;`; each value is `0` none, `1` a line break, `2` a blank line or more. The attribute is written, when its value is not zero, by a writer that names the formatter `vfmt::0:0:0` in the tool line, and by no other. Together with the `RTRV` bits 6 and 7 it gives the formatter the one fact about the file's layout that the canonical text depends on and the tree did not keep (the formatter keeps the line breaks inside groups and ends statements by them, [`../vdk/21-vetra-fmt-formatter-specification.md`](../vdk/21-vetra-fmt-formatter-specification.md) Sections 2.2 and 5.3).
 
 The 8-bit dtype tag is an attribute of type nodes only and never appears in plain VBF (whose `TYPS` lowers types). The format stores the **un-expanded, un-instantiated** source: macro invocations, generic definitions and `$comptime` blocks are nodes ([`3-inventory-of-recovered-information.md`](3-inventory-of-recovered-information.md) Section 2).
 

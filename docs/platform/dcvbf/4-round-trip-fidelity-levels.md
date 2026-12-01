@@ -63,7 +63,7 @@ Levels are ordered: a module claiming level 2 also satisfies 1 and 0 (the recove
 | Level | Achievable? | Condition |
 | :--- | :--- | :--- |
 | 0 | yes | source tree stored (`RAST`) and a deterministic compiler; check exact only with the emission toolchain |
-| 1 | yes | additionally a formatter with a recordable identity and frozen output rules (`vetra fmt` plus R14-DCV2-04, the successor of R10-DCV-02); until `fmt_ident` is defined a producer must not claim level 1 outside tests |
+| 1 | yes | additionally a formatter with a recordable identity and frozen output rules: `vetra fmt` with the identity `vfmt::0:0:0` (R14-DCV2-04, closed 2026-12-01), implemented by the reference compiler (`--fmt=vfmt`) |
 | 2 | yes | level 1 plus the layout delta; always achievable because the delta can carry arbitrary bytes |
 | exact reconstruction **without** the recovery sections | no | information-theoretically absent from the core ([`3-inventory-of-recovered-information.md`](3-inventory-of-recovered-information.md)) |
 | any level for a **stripped** module | no | the data is gone; the plain projection is not recoverable ([`9-strip-recovery-and-downgrade-resistance.md`](9-strip-recovery-and-downgrade-resistance.md)) |

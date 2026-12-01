@@ -1,0 +1,177 @@
+# ============================================================================
+# DCVBF commands that work on a finished module: the extra hash, verify and rewrap (docs/platform/dcvbf/13 Sections 4, 5 and 7, and 5 Section 6)
+# ============================================================================
+
+# prints n bytes as lower case hexadecimal
+$fn: dct_hex(ptr p, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 b <- load_u8(p + i);
+        $var: int64 hi <- b >&s 4;
+        $var: int64 lo <- b & 15;
+        $var: ptr d <- "0123456789abcdef";
+        $sys_write(1, d + hi, 1);
+        $sys_write(1, d + lo, 1);
+        i <- i + 1;
+    }
+}
+
+# dcvbf_extra_hash (docs/platform/dcvbf/5 Section 6): SHA-256 over "DCVxtra" 0, the leaf hash of DCVM (kind 48) and the leaf hash of every section of the kinds 50 to 71
+# in table order; DCVW (kind 49) and the wraps are outside it. secs is the section list of dcv_load (count at 0, then kind, flags, payload, size per 32 bytes)
+$fn: dcv_extra_hash(ptr cx, ptr secs, ptr out) -> void {
+    $var: ptr c <- sha_new(cx);
+    $var: ptr tmp <- arena_alloc(cx, 16);
+    mem_copy(tmp, "DCVxtra", 8);
+    sha_update(c, tmp, 8);
+    $var: ptr leaf <- arena_alloc(cx, 64);
+    $var: int64 n <- rd(secs, 0);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr s <- secs + 8 + i * 32;
+        $if (rd(s, 0) == 48) { leaf_hash(cx, rd(s, 0), rd(s, 8) & 1, rd(s, 16) as ptr, rd(s, 24), leaf); sha_update(c, leaf, 32); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        $var: ptr s2 <- secs + 8 + i * 32;
+        $if (rd(s2, 0) >= 50 && rd(s2, 0) <= 71) { leaf_hash(cx, rd(s2, 0), rd(s2, 8) & 1, rd(s2, 16) as ptr, rd(s2, 24), leaf); sha_update(c, leaf, 32); }
+        i <- i + 1;
+    }
+    sha_final(c, out);
+}
+
+# compl --dcv-verify FILE [--seed HEX [--raw-key]]: the structure, the hashes and the manifest are checked (check 18), the three hashes are printed; with a seed the recovery
+# is run without writing files, so the sections are decrypted and the fidelity is verified
+$fn: dcv_verify_cli(ptr cx, int64 argc, ptr argv) -> int64 {
+    $var: ptr fp <- load_i64(argv + 16) as ptr;
+    $var: ptr data <- read_file(cx, fp);
+    $if (data as int64 == 0) { out_str(2, "compl: cannot read the file\n"); $ret 2; }
+    $var: int64 len <- rd(cx, C_TMP_LEN);
+    $var: ptr st <- arena_alloc(cx, ST_SIZE);
+    $if (dcv_load(cx, data, len, st) != 0) { $ret 1; }
+    $var: ptr xh <- arena_alloc(cx, 32);
+    dcv_extra_hash(cx, rd(st, 0) as ptr, xh);
+    out_str(1, "core_hash: "); dct_hex(data + 32, 32);
+    out_str(1, "\nfull_hash: "); dct_hex(data + 64, 32);
+    out_str(1, "\ndcvbf_extra_hash: "); dct_hex(xh, 32);
+    out_str(1, "\nverified: structure and hashes\n");
+    $var: ptr seedh <- vc_opt(argc, argv, "--seed");
+    $if (seedh as int64 != 0) { $ret dcv_recover_cli(cx, argc, argv); }
+    $ret 0;
+}
+
+# the key id of a recipient given as 64 hex digits of its public key
+$fn: dct_hex_arg(ptr cx, ptr s, int64 want) -> ptr {
+    $if (str_len(s) < want * 2) { $ret 0 as ptr; }
+    $var: ptr lp <- arena_alloc(cx, 16);
+    $var: ptr tmp <- arena_alloc(cx, want * 2 + 8);
+    mem_copy(tmp, s, want * 2);
+    store_u8(tmp + want * 2, 0);
+    $ret hex_decode(cx, tmp, lp);
+}
+
+# compl --dcv-rewrap FILE --seed HEX [--add PUBHEX:TIER]... [--remove KEYIDHEX]... -o OUT: recipients are added or removed without a change of the signed module (docs/platform/dcvbf/13
+# Section 7): only DCVW changes, so core_hash and dcvbf_extra_hash stay and full_hash follows the wraps. The holder of the seed must open the tier that it adds.
+$fn: dcv_rewrap_cli(ptr cx, int64 argc, ptr argv) -> int64 {
+    $var: ptr fp <- load_i64(argv + 16) as ptr;
+    $var: ptr seedh <- vc_opt(argc, argv, "--seed");
+    $var: ptr outp <- vc_opt(argc, argv, "-o");
+    $if (seedh as int64 == 0 || str_len(seedh) != 64 || outp as int64 == 0) { out_str(2, "usage: compl --dcv-rewrap FILE --seed HEX [--add PUBHEX:TIER]... [--remove KEYIDHEX]... -o OUT\n"); $ret 2; }
+    $var: ptr lp <- arena_alloc(cx, 16);
+    $var: ptr seed <- hex_decode(cx, seedh, lp);
+    $var: ptr data <- read_file(cx, fp);
+    $if (data as int64 == 0) { out_str(2, "compl: cannot read the file\n"); $ret 2; }
+    $var: int64 len <- rd(cx, C_TMP_LEN);
+    $var: ptr st <- arena_alloc(cx, ST_SIZE);
+    $if (dcv_load(cx, data, len, st) != 0) { $ret 1; }
+    $if (rd(st, 48) == 0) { $ret dcv_fail(cx, "the module has no wrap section"); }
+    $var: ptr k1 <- arena_alloc(cx, 32);
+    $var: ptr k2 <- arena_alloc(cx, 32);
+    $var: int64 got <- dcv_keys(cx, st, seed, k1, k2);
+    $if (got == 0) { $ret dcv_fail(cx, "no wrap opens with this key (ERR_DCV_NO_WRAP)"); }
+    # the records now: kept unless a --remove names their key id
+    wr(cx, B_RPOS, rd(st, 48)); wr(cx, B_REND, rd(st, 48) + rd(st, 56)); wr(cx, B_RERR, 0);
+    $var: int64 nw <- br_count(cx, 100, 255);
+    $if (rd(cx, B_RERR) != 0) { $ret 1; }
+    $var: ptr recs <- arena_alloc(cx, (nw + 64) * 100);
+    $var: int64 cnt <- 0;
+    $var: int64 removed <- 0;
+    $var: int64 q <- 0;
+    $while (q < nw) {
+        $var: ptr r <- (rd(cx, B_RPOS) + q * 100) as ptr;
+        $var: int64 drop <- 0;
+        $var: int64 ai <- 2;
+        $while (ai + 1 < argc) {
+            $var: ptr a <- load_i64(argv + ai * 8) as ptr;
+            $if (name_is(a, str_len(a), "--remove")) {
+                $var: ptr kid <- dct_hex_arg(cx, load_i64(argv + (ai + 1) * 8) as ptr, 16);
+                $if (kid as int64 == 0) { $ret dcv_fail(cx, "--remove takes 32 hex digits"); }
+                $if (mem_eq(r, kid, 16)) { drop <- 1; }
+            }
+            ai <- ai + 1;
+        }
+        $if (drop == 1) { removed <- removed + 1; } $else { mem_copy(recs + cnt * 100, r, 100); cnt <- cnt + 1; }
+        q <- q + 1;
+    }
+    # the recipients to add
+    $var: int64 added <- 0;
+    $var: int64 ai2 <- 2;
+    $while (ai2 + 1 < argc) {
+        $var: ptr a2 <- load_i64(argv + ai2 * 8) as ptr;
+        $if (name_is(a2, str_len(a2), "--add")) {
+            $var: ptr spec <- load_i64(argv + (ai2 + 1) * 8) as ptr;
+            $if (str_len(spec) != 66 || load_u8(spec + 64) != 58 || (load_u8(spec + 65) != 49 && load_u8(spec + 65) != 50)) { $ret dcv_fail(cx, "--add takes PUBHEX:TIER with the tier 1 or 2"); }
+            $var: ptr pub <- dct_hex_arg(cx, spec, 32);
+            $var: int64 tier <- load_u8(spec + 65) - 48;
+            $var: ptr key <- k1;
+            $if (tier == 2) { key <- k2; }
+            $if ((got & tier) == 0) { $ret dcv_fail(cx, "this key does not open the tier that is added (ERR_DCV_RECOVERY_DENIED)"); }
+            $if (cnt >= 255) { $ret dcv_fail(cx, "too many wraps"); }
+            $var: ptr nr <- recs + cnt * 100;
+            $if (dcv_wrap_one(cx, pub, rd(st, 64) as ptr, rd(st, 160) as ptr, tier, key, nr) == 0) { $ret dcv_fail(cx, "the recipient key gives an invalid shared secret"); }
+            # an earlier record for the same key id and tier is replaced
+            $var: int64 z <- 0;
+            $var: int64 dup <- 0 - 1;
+            $while (z < cnt) { $if (mem_cmp17(recs + z * 100, nr) == 0) { dup <- z; } z <- z + 1; }
+            $if (dup >= 0) { mem_copy(recs + dup * 100, nr, 100); } $else { cnt <- cnt + 1; }
+            added <- added + 1;
+        }
+        ai2 <- ai2 + 1;
+    }
+    $if (cnt == 0 && rd(st, 104) == 1) { $ret dcv_fail(cx, "recovery policy 1 needs a wrap (ERR_DCV_NO_WRAP)"); }
+    # sorted by the key id, the tier and the share index
+    $var: int64 x <- 1;
+    $var: ptr tmpr <- arena_alloc(cx, 100);
+    $while (x < cnt) {
+        mem_copy(tmpr, recs + x * 100, 100);
+        $var: int64 y <- x - 1;
+        $while (y >= 0 && mem_cmp17(recs + y * 100, tmpr) > 0) { mem_copy(recs + (y + 1) * 100, recs + y * 100, 100); y <- y - 1; }
+        mem_copy(recs + (y + 1) * 100, tmpr, 100);
+        x <- x + 1;
+    }
+    $var: ptr wv <- bw_new(cx, cnt * 100 + 64);
+    bwu(wv, cnt as uint64);
+    bb_put(wv, recs, (cnt * 100) as uint64);
+    # the module again, with the new DCVW
+    $var: ptr secs <- rd(st, 0) as ptr;
+    $var: ptr ns <- arena_alloc(cx, 4096);
+    mem_copy(ns, secs, 8 + rd(st, 8) * 32);
+    $var: int64 i <- 0;
+    $while (i < rd(st, 8)) {
+        $if (rd(ns, 8 + i * 32) == 49) { wr(ns, 24 + i * 32, bb_ptr(wv) as int64); wr(ns, 32 + i * 32, bb_len(wv) as int64); }
+        i <- i + 1;
+    }
+    $var: ptr lp2 <- arena_alloc(cx, 16);
+    $var: ptr f <- dcv_assemble(cx, ns, get_le(data + 14, 2), get_le(data + 16, 4), lp2);
+    $if (!mem_eq(f + 32, data + 32, 32)) { $ret dcv_fail(cx, "the core hash changed (ERR_DCV_CORE_MISMATCH)"); }
+    $var: ptr st2 <- arena_alloc(cx, ST_SIZE);
+    $if (dcv_load(cx, f, load_i64(lp2), st2) != 0) { $ret 1; }
+    $var: ptr xa <- arena_alloc(cx, 32);
+    $var: ptr xb <- arena_alloc(cx, 32);
+    dcv_extra_hash(cx, rd(st, 0) as ptr, xa);
+    dcv_extra_hash(cx, rd(st2, 0) as ptr, xb);
+    $if (!mem_eq(xa, xb, 32)) { $ret dcv_fail(cx, "the extra hash changed"); }
+    $if (!write_file(cx, outp, f, load_i64(lp2))) { out_str(2, "compl: cannot write the output\n"); $ret 1; }
+    out_str(1, "rewrapped: "); out_dec(cx, 1, added); out_str(1, " added, "); out_dec(cx, 1, removed); out_str(1, " removed, "); out_dec(cx, 1, cnt); out_str(1, " wraps\n");
+    $ret 0;
+}
