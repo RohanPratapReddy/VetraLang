@@ -2297,6 +2297,13 @@ $fn: fl_str(ptr fx, int64 off) -> int64 {
     wr(mx, 8, n + 1);
     $ret n;
 }
+# the vector type of lanes integers of w bits (the feature VECTOR is then required)
+$fn: fl_vec(ptr fx, int64 w, int64 lanes) -> int64 {
+    $var: ptr cx <- rd(fx, 80) as ptr;
+    $var: ptr tab <- rd(fx, 40) as ptr;
+    wr(cx, Y_FEAT, rd(cx, Y_FEAT) | FEAT_VECTOR);
+    $ret vc_intern(cx, tab, 4, vc_int(cx, tab, w), lanes, 0, tab);
+}
 # the translation of one VIR record; returns 0
 $fn: fl_instr(ptr fx, int64 i) -> int64 {
     $var: ptr cx <- rd(fx, 80) as ptr;
@@ -2458,6 +2465,37 @@ $fn: fl_instr(ptr fx, int64 i) -> int64 {
     }
     $else $if (op == VO_BITCAST) { h <- fl_e(fx, 0x81, fl_t(fx, ty), ha, 0, 0); }
     $else $if (op == VO_FSQRT) { $if (imm == 1) { h <- fl_e(fx, 0x6F, 0, ha, 0, 0); } $else { h <- fl_e(fx, 0x70, 0, ha, 0, 0); } }
+    $else $if (op == VO_SIMD) {
+        # a block operation of 16 bytes (dst, a, b) is two vector loads, the lane-wise operation and a vector store; a comparison goes through the mask vector and a sign extension
+        $var: ptr sl <- fl_args(fx, 0, b, i);
+        $var: int64 vopc <- 0 - 1;
+        $var: int64 vw <- 8;
+        $var: int64 vcmp <- 0;
+        $if (imm == 0xFC) { vopc <- 0x20; } $else $if (imm == 0xFD) { vopc <- 0x20; vw <- 16; } $else $if (imm == 0xFE) { vopc <- 0x20; vw <- 32; } $else $if (imm == 0xD4) { vopc <- 0x20; vw <- 64; }
+        $else $if (imm == 0xF8) { vopc <- 0x25; } $else $if (imm == 0xF9) { vopc <- 0x25; vw <- 16; } $else $if (imm == 0xFA) { vopc <- 0x25; vw <- 32; } $else $if (imm == 0xFB) { vopc <- 0x25; vw <- 64; }
+        $else $if (imm == 0xDB) { vopc <- 0x40; } $else $if (imm == 0xEB) { vopc <- 0x41; } $else $if (imm == 0xEF) { vopc <- 0x42; }
+        $else $if (imm == 0x74) { vopc <- 0x58; vcmp <- 1; } $else $if (imm == 0x75) { vopc <- 0x58; vw <- 16; vcmp <- 1; } $else $if (imm == 0x76) { vopc <- 0x58; vw <- 32; vcmp <- 1; }
+        $else $if (imm == 0xD5) { vopc <- 0x2A; vw <- 16; }
+        $if (vopc < 0 || rd(sl, 0) != 3) { fl_unsup(fx, op); $ret 0; }
+        $var: int64 vt <- fl_vec(fx, vw, 128 / vw);
+        $var: int64 va <- fl_e(fx, 0x88, vt, rd(sl, 16), 0, 15);
+        $var: int64 vb <- fl_e(fx, 0x88, vt, rd(sl, 24), 0, 15);
+        $var: int64 vr <- 0;
+        $if (vcmp == 1) { vr <- fl_e(fx, 0x7A, vt, fl_e(fx, 0x58, 0, va, vb, 0), 0, 0); } $else { vr <- fl_e(fx, vopc, 0, va, vb, 0); }
+        fl_e(fx, 0x89, 0, vr, rd(sl, 8), 15);
+        $ret 0;
+    }
+    $else $if (op == VO_SIMDMASK) {
+        # the sign bits of the 16 bytes: the lanes below zero, as a mask vector, in one integer
+        $var: ptr sm <- fl_args(fx, 0, b, i);
+        $if (rd(sm, 0) != 1) { fl_unsup(fx, op); $ret 0; }
+        $var: int64 vt8 <- fl_vec(fx, 8, 16);
+        $var: int64 mv <- fl_e(fx, 0x88, vt8, rd(sm, 8), 0, 15);
+        $var: int64 mz <- fl_e(fx, 0xB0, vt8, fl_e(fx, 0x18, 0, 0, 0, 0), 0, 0);
+        $var: int64 mm <- fl_e(fx, 0x5E, 0, mv, mz, 0);
+        $var: int64 mb <- fl_e(fx, 0x81, fl_t(fx, T_U16), mm, 0, 0);
+        h <- fl_e(fx, 0x79, fl_t(fx, ty), mb, 0, 0);
+    }
     $else { fl_unsup(fx, op); $ret 0; }
     $if (dst > 0 && h >= 0 && rd(fl_rec(fx, h), 56) == 1) { wr(tm, dst * 8, h); $if (op != VO_COPY) { wr(fl_rec(fx, h), 64, vir_temp_type(cx, dst)); } }
     $else $if (dst > 0 && op == VO_COPY) { wr(tm, dst * 8, h); }
@@ -2475,6 +2513,7 @@ $fn: fl_tmpl(int64 o) -> ptr {
     $if (o == 0x09) { $ret "b"; }
     $if (o == 0xBD) { $ret "vv"; }
     $if (o == 0xBE) { $ret "vb"; }
+    $if (o == 0xB0) { $ret "tv"; }
     $if (o == 0x10) { $ret "ts"; }
     $if (o == 0x13) { $ret "t"; }
     $if (o == 0x14) { $ret "C"; }
@@ -2537,7 +2576,7 @@ $fn: vc_visit(ptr tab, ptr newid, ptr cnt, int64 id) -> void {
     $if (rd(newid, id * 8) >= 0) { $ret; }
     $var: ptr r <- tab + id * VC_REC;
     $var: int64 tag <- rd(r, 0);
-    $if (tag == 3 || tag == 6) { vc_visit(tab, newid, cnt, rd(r, 8)); }
+    $if (tag == 3 || tag == 6 || tag == 4) { vc_visit(tab, newid, cnt, rd(r, 8)); }
     $if (tag == 11) {
         $var: int64 k <- 0;
         $while (k < rd(r, 24)) { vc_visit(tab, newid, cnt, rd(rd(r, 32) as ptr, k * 8)); k <- k + 1; }
@@ -2699,7 +2738,7 @@ $fn: fl_isconst(ptr r) -> bool { $var: int64 o <- rd(r, 0); $ret o == 0x10 || (o
 $fn: fl_pure(int64 o) -> bool {
     $ret o == 0x10 || o == 0x12 || o == 0x13 || o == 0x14 || o == 0x15 || o == 0x16 || (o >= 0x18 && o <= 0x1C) || o == 0x20 || o == 0x25 || o == 0x2A || o == 0x2F || (o >= 0x40 && o <= 0x46)
         || o == 0x4A || o == 0x4B || (o >= 0x58 && o <= 0x62) || (o >= 0x68 && o <= 0x6F) || o == 0x70 || o == 0x71 || (o >= 0x78 && o <= 0x7A) || o == 0x7F || o == 0x80 || o == 0x81
-        || o == 0x82 || o == 0x83 || o == 0x8C || o == 0x90 || o == 0xBF || (o >= 0xC3 && o <= 0xCB);
+        || o == 0x82 || o == 0x83 || o == 0x8C || o == 0x90 || o == 0xBF || o == 0xB0 || (o >= 0xC3 && o <= 0xCB);
 }
 # operand fields of a record: the values it reads
 $fn: fl_nv(int64 o) -> int64 {
@@ -3348,7 +3387,7 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
         $if (tag == 1) { bwu(ts, rd(r, 8) as uint64); }
         $else $if (tag == 2) { bb_u8(ts, rd(r, 8) as uint64); }
         $else $if (tag == 3) { bwu(ts, rd(nw, rd(r, 8) * 8) as uint64); bb_u8(ts, 0); }
-        $else $if (tag == 6) { bwu(ts, rd(nw, rd(r, 8) * 8) as uint64); bwu(ts, rd(r, 16) as uint64); }
+        $else $if (tag == 6 || tag == 4) { bwu(ts, rd(nw, rd(r, 8) * 8) as uint64); bwu(ts, rd(r, 16) as uint64); }
         $else $if (tag == 11) {
             bwu(ts, rd(r, 24) as uint64);
             $var: int64 kk <- 0;
@@ -3465,6 +3504,8 @@ $const: int64 CK_FLT <- 2;
 $const: int64 CK_PTR <- 3;
 $const: int64 CK_OTHER <- 4;
 $const: int64 CK_VOID <- 5;
+$const: int64 CK_VEC <- 6;
+$const: int64 CK_VMASK <- 7;
 $fn: cv_key(int64 cls, int64 w) -> int64 { $ret cls * 65536 + w; }
 $fn: cv_bad(ptr cx, ptr why) -> int64 { br_fail(cx, why); $ret 0 - 1; }
 # the class and width of a type id
@@ -3474,9 +3515,15 @@ $fn: cv_tkey(ptr vx, int64 t) -> int64 {
     $if (tag == 1) { $ret cv_key(CK_INT, rd(r, 8)); }
     $if (tag == 2) { $var: int64 fk <- rd(r, 8); $if (fk == 0 || fk == 1) { $ret cv_key(CK_FLT, 16); } $if (fk == 2) { $ret cv_key(CK_FLT, 32); } $if (fk == 3) { $ret cv_key(CK_FLT, 64); } $ret cv_key(CK_FLT, 128); }
     $if (tag == 3) { $ret cv_key(CK_PTR, 0); }
+    $if (tag == 4) { $ret cv_key(CK_VEC, t); }
     $if (tag == 9) { $ret cv_key(CK_VOID, 0); }
     $ret cv_key(CK_OTHER, tag);
 }
+# vectors: the element key, the lane count, and whether the elements are integers (wider than one bit) or floats
+$fn: cv_vec_elem(ptr vx, int64 k) -> int64 { $ret cv_tkey(vx, rd((rd(vx, 8) + cv_width(k) * VC_REC) as ptr, 8)); }
+$fn: cv_vlanes(ptr vx, int64 k) -> int64 { $ret rd((rd(vx, 8) + cv_width(k) * VC_REC) as ptr, 16); }
+$fn: cv_vint(ptr vx, int64 k) -> bool { $ret cv_is(k, CK_VEC) && cv_is(cv_vec_elem(vx, k), CK_INT) && cv_width(cv_vec_elem(vx, k)) > 1; }
+$fn: cv_vflt(ptr vx, int64 k) -> bool { $ret cv_is(k, CK_VEC) && cv_is(cv_vec_elem(vx, k), CK_FLT); }
 $fn: cv_is(int64 k, int64 cls) -> bool { $ret k / 65536 == cls; }
 $fn: cv_width(int64 k) -> int64 { $ret k % 65536; }
 
@@ -3511,6 +3558,20 @@ $fn: cv_types(ptr cx, ptr vx, ptr p, int64 n) -> int64 {
             $var: int64 ec <- br_uleb(cx, 5) as int64;
             $if (el >= i) { $ret cv_bad(cx, "array element is not an earlier type"); }
             wr(r, 8, el); wr(r, 16, ec);
+        } $else $if (tag == 4) {
+            # a fixed vector: the element is an earlier integer (or the i1 of a comparison mask) or float type, the lane count a power of two; the feature VECTOR is needed
+            $var: int64 vel <- br_uleb(cx, 5) as int64;
+            $var: int64 vln <- br_uleb(cx, 5) as int64;
+            $if (rd(cx, B_RERR) != 0 || vel >= i) { $ret cv_bad(cx, "vector element is not an earlier type"); }
+            $var: ptr er <- tab + vel * VC_REC;
+            $var: int64 ew <- 0;
+            $if (rd(er, 0) == 1) { ew <- rd(er, 8); $if (ew != 1 && ew != 8 && ew != 16 && ew != 32 && ew != 64) { $ret cv_bad(cx, "vector element width (V5.10)"); } }
+            $else $if (rd(er, 0) == 2) { $if (rd(er, 8) == 2) { ew <- 32; } $else $if (rd(er, 8) == 3) { ew <- 64; } $else { $ret cv_bad(cx, "vector element float kind (V5.10)"); } }
+            $else { $ret cv_bad(cx, "vector element must be an integer or float type (V5.10)"); }
+            $if (vln < 2 || vln > 64 || (vln & (vln - 1)) != 0) { $ret cv_bad(cx, "vector lane count must be a power of two (V5.10)"); }
+            $if (ew > 1 && (ew * vln / 8 < 8 || ew * vln / 8 > 64)) { $ret cv_bad(cx, "vector size must be 8 to 64 bytes (V5.10)"); }
+            $if (rd(vx, 296) == 0) { $ret cv_bad(cx, "a vector type without the feature VECTOR"); }
+            wr(r, 8, vel); wr(r, 16, vln);
         } $else $if (tag == 9 || tag == 10) { }
         $else $if (tag == 11) {
             $var: int64 np <- br_count(cx, 1, 255);
@@ -4060,7 +4121,7 @@ $fn: cv_instr(ptr bs) -> int64 {
         $else $if (op == 0x1C) { rk <- cv_key(CK_INT, 64); }
         # integer arithmetic and logic
         $else $if ((op >= 0x20 && op <= 0x2E) || (op >= 0x30 && op <= 0x33) || op == 0x3C || op == 0x3D || (op >= 0x40 && op <= 0x42) || (op >= 0x44 && op <= 0x4B)) {
-            $if (!cv_is(k0, CK_INT) || k1 != k0) { $ret cv_bad(cx, "integer operation needs two integers of one width"); }
+            $if (!(cv_is(k0, CK_INT) || cv_vint(vx, k0)) || k1 != k0) { $ret cv_bad(cx, "integer operation needs two integers (or two integer vectors) of one type"); }
             rk <- k0;
             cv_rec_inst(bs, op, o0, o1);
         }
@@ -4070,24 +4131,30 @@ $fn: cv_instr(ptr bs) -> int64 {
             rk <- k0;
         }
         $else $if (op >= 0x58 && op <= 0x61) {
-            $if (k0 != k1 || !(cv_is(k0, CK_INT) || cv_is(k0, CK_PTR))) { $ret cv_bad(cx, "comparison operands differ"); }
+            $if (k0 != k1 || !(cv_is(k0, CK_INT) || cv_is(k0, CK_PTR) || cv_vint(vx, k0))) { $ret cv_bad(cx, "comparison operands differ"); }
             rk <- cv_key(CK_INT, 1);
+            $if (cv_is(k0, CK_VEC)) { rk <- cv_key(CK_VMASK, cv_vlanes(vx, k0)); }
         }
         $else $if (op == 0x62) {
             $if (bytes0 > 15 || !cv_is(k0, CK_FLT) || k1 != k0) { $ret cv_bad(cx, "float comparison"); }
             rk <- cv_key(CK_INT, 1);
         }
-        $else $if (op >= 0x68 && op <= 0x6C) { $if (!cv_is(k0, CK_FLT) || k1 != k0 || (bytes0 & 252) != 0) { $ret cv_bad(cx, "float operation"); } rk <- k0; }
+        $else $if (op >= 0x68 && op <= 0x6C) { $if (!(cv_is(k0, CK_FLT) || cv_vflt(vx, k0)) || k1 != k0 || (bytes0 & 252) != 0) { $ret cv_bad(cx, "float operation"); } rk <- k0; }
         $else $if (op == 0x6E || op == 0x6F) { $if (!cv_is(k0, CK_FLT)) { $ret cv_bad(cx, "float operation"); } rk <- k0; }
         $else $if (op == 0x70) { $if (!cv_is(k0, CK_FLT) || (bytes0 & 252) != 0) { $ret cv_bad(cx, "float operation"); } rk <- k0; }
         $else $if (op == 0x71) { rk <- cv_tkey(vx, t); $if (!cv_is(k0, CK_FLT) || !cv_is(rk, CK_FLT)) { $ret cv_bad(cx, "float conversion"); } }
         $else $if (op == 0x78) { rk <- cv_tkey(vx, t); $if (!cv_is(k0, CK_INT) || !cv_is(rk, CK_INT) || cv_width(rk) > cv_width(k0)) { $ret cv_bad(cx, "integer truncation"); } }
-        $else $if (op == 0x79 || op == 0x7A) { rk <- cv_tkey(vx, t); $if (!cv_is(k0, CK_INT) || !cv_is(rk, CK_INT) || cv_width(rk) < cv_width(k0)) { $ret cv_bad(cx, "integer extension"); } }
+        $else $if (op == 0x79 || op == 0x7A) {
+            rk <- cv_tkey(vx, t);
+            $if (op == 0x7A && cv_is(k0, CK_VMASK)) { $if (!cv_is(rk, CK_VEC) || cv_vlanes(vx, rk) != cv_width(k0) || !cv_vint(vx, rk)) { $ret cv_bad(cx, "sext of a vector mask needs an integer vector of the same lane count"); } }
+            $else $if (!cv_is(k0, CK_INT) || !cv_is(rk, CK_INT) || cv_width(rk) < cv_width(k0)) { $ret cv_bad(cx, "integer extension"); }
+        }
         $else $if (op >= 0x7B && op <= 0x7E) { rk <- cv_tkey(vx, t); $if (!cv_is(k0, CK_FLT) || !cv_is(rk, CK_INT)) { $ret cv_bad(cx, "float to integer"); } }
         $else $if (op == 0x7F || op == 0x80) { rk <- cv_tkey(vx, t); $if (!cv_is(k0, CK_INT) || !cv_is(rk, CK_FLT)) { $ret cv_bad(cx, "integer to float"); } }
         $else $if (op == 0x81) {
             rk <- cv_tkey(vx, t);
-            $if (cv_is(k0, CK_PTR) || cv_is(rk, CK_PTR) || cv_is(k0, CK_VOID) || cv_width(rk) != cv_width(k0)) { $ret cv_bad(cx, "bitcast between different sizes"); }
+            $if (cv_is(k0, CK_VMASK)) { $if (!cv_is(rk, CK_INT) || cv_width(rk) != cv_width(k0)) { $ret cv_bad(cx, "bitcast of a vector mask needs an integer with one bit per lane"); } }
+            $else $if (cv_is(k0, CK_PTR) || cv_is(rk, CK_PTR) || cv_is(k0, CK_VOID) || cv_is(k0, CK_VEC) || cv_is(rk, CK_VEC) || cv_width(rk) != cv_width(k0)) { $ret cv_bad(cx, "bitcast between different sizes"); }
         }
         $else $if (op == 0x82) { $if (!cv_is(k0, CK_PTR)) { $ret cv_bad(cx, "ptrtoint needs a pointer"); } rk <- cv_key(CK_INT, 64); }
         $else $if (op == 0x83) { rk <- cv_tkey(vx, t); $if (k0 != cv_key(CK_INT, 64) || !cv_is(rk, CK_PTR)) { $ret cv_bad(cx, "inttoptr"); } }
@@ -4116,6 +4183,10 @@ $fn: cv_instr(ptr bs) -> int64 {
         $else $if (op == 0xA6) { $if (bytes0 < 1 || bytes0 > 4) { $ret cv_bad(cx, "fence order"); } }
         $else $if (op == 0xBD) { $if (!cv_is(k0, CK_INT) || k1 != k0) { $ret cv_bad(cx, "bounds needs two integers of one width"); } }
         $else $if (op == 0xBE) { $if (k0 != cv_key(CK_INT, 1)) { $ret cv_bad(cx, "trap.if needs an i1 condition"); } $if (bytes0 < 1 || bytes0 > 8) { $ret cv_bad(cx, "undefined trap reason"); } }
+        $else $if (op == 0xB0) {
+            rk <- cv_tkey(vx, t);
+            $if (!cv_is(rk, CK_VEC) || k0 != cv_vec_elem(vx, rk)) { $ret cv_bad(cx, "vec.splat needs a vector type and a scalar of its element type"); }
+        }
         # calls
         $else $if (op == 0xC0) {
             $var: int64 rkind <- rd(rd(vx, 24) as ptr, uidx * 8);
@@ -4342,6 +4413,7 @@ $fn: core_verify(ptr cx, ptr file, int64 len, int64 canon) -> int64 {
     mem_zero(vx, 512);
     wr(vx, 88, canon);
     wr(vx, 288, (get_le(file + 16, 4) >&s 2) & 1);
+    wr(vx, 296, (get_le(file + 16, 4) >&s 10) & 1);
     wr(cx, Y_VX, vx as int64);
     wr(vx, 128, flow as int64); wr(vx, 136, flow_len); wr(vx, 168, impi as int64); wr(vx, 176, impi_len);
     wr(vx, 96, arena_alloc(cx, 8388608 * 8) as int64);
@@ -4653,6 +4725,129 @@ $fn: lw_vk(ptr ls, int64 v) -> int64 {
     $ret cv_key(CK_INT, 64);
 }
 # lowers one non-terminator; returns 0, or -1 after a diagnostic. pf: 0 o0, 8 o1, 16 o2, 24 type, 32 s, 40 b0, 48 b1, 56 constant index, 64 entity, 72 args count, 80 args
+# ---- vectors: a value of a vector type is a frame region of 16 bytes (the lanes in order, the lane width its element width; a comparison mask has all bits of a lane set or
+# clear), and every lane-wise operation is unrolled over the lanes; ls 208 holds the key of the vector or mask that a value is (0 for the other values) ----------------------
+$fn: lw_vregion(ptr cx) -> int64 {
+    $var: int64 base <- vir_new_region(cx, 2);
+    $ret vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, 2, base);
+}
+$fn: lw_vaddr(ptr cx, int64 p, int64 off) -> int64 {
+    $if (off == 0) { $ret p; }
+    $var: int64 oc <- lw_const(cx, T_I64, off);
+    $ret vir_def(cx, VO_ADD | (T_PTR <&s 8), T_PTR, p, lw_cast(cx, T_I64, T_PTR, oc), 0);
+}
+$fn: lw_vkey(ptr ls, int64 v) -> int64 { $ret rd(rd(ls, 208) as ptr, v * 8); }
+# the lane width in bytes and the lane count of a vector or mask key
+$fn: lw_vlane_bytes(ptr vx, int64 key) -> int64 {
+    $if (cv_is(key, CK_VMASK)) { $ret 16 / cv_width(key); }
+    $ret cv_width(cv_vec_elem(vx, key)) / 8;
+}
+$fn: lw_vlanes(ptr vx, int64 key) -> int64 {
+    $if (cv_is(key, CK_VMASK)) { $ret cv_width(key); }
+    $ret cv_vlanes(vx, key);
+}
+$fn: lw_vdef(ptr ls, int64 temp, int64 key) -> void {
+    $var: int64 v <- rd(ls, 48);
+    lw_define(ls, temp, T_PTR);
+    wr(rd(ls, 208) as ptr, v * 8, key);
+}
+$fn: lw_vec(ptr ls, int64 op, ptr pf) -> int64 {
+    $var: ptr cx <- rd(ls, 0) as ptr;
+    $var: ptr vx <- rd(ls, 8) as ptr;
+    $var: int64 o0 <- rd(pf, 0);
+    $var: int64 o1 <- rd(pf, 8);
+    $var: int64 t <- rd(pf, 24);
+    $var: int64 b0 <- rd(pf, 40);
+    $var: int64 k0 <- 0;
+    $if (o0 >= 0) { k0 <- lw_vkey(ls, o0); }
+    # loads and stores of a vector: 16 bytes are copied between the memory and the region
+    $if (op == 0x88) {
+        $var: int64 lk <- cv_tkey(vx, t);
+        $if (cv_width(cv_vec_elem(vx, lk)) * cv_vlanes(vx, lk) != 128) { $ret cv_bad(cx, "this back end lowers vectors of 16 bytes"); }
+        lw_acc(ls, o0, cv_key(CK_OTHER, 99));
+        $var: int64 reg <- lw_vregion(cx);
+        vir_emit(cx, VO_MEMCPY, 0, reg, lw_v(ls, o0), 16);
+        lw_vdef(ls, reg, lk);
+        $ret 0;
+    }
+    $if (op == 0x89) {
+        lw_acc(ls, o1, cv_key(CK_OTHER, 99));
+        vir_emit(cx, VO_MEMCPY, 0, lw_v(ls, o1), lw_v(ls, o0), 16);
+        $ret 0;
+    }
+    $if (op == 0xB0) {
+        $var: int64 sk <- cv_tkey(vx, t);
+        $if (cv_width(cv_vec_elem(vx, sk)) * cv_vlanes(vx, sk) != 128) { $ret cv_bad(cx, "this back end lowers vectors of 16 bytes"); }
+        $var: int64 sreg <- lw_vregion(cx);
+        $var: int64 seb <- lw_vlane_bytes(vx, sk);
+        $var: int64 smt <- lw_t(ls, o0);
+        $var: int64 sl <- 0;
+        $while (sl < cv_vlanes(vx, sk)) { vir_emit(cx, VO_STORE | (smt <&s 8), 0, lw_vaddr(cx, sreg, sl * seb), lw_v(ls, o0), 0); sl <- sl + 1; }
+        lw_vdef(ls, sreg, sk);
+        $ret 0;
+    }
+    $if (k0 == 0) { $ret cv_bad(cx, "a vector operation on a value that is not a vector"); }
+    $var: int64 eb <- lw_vlane_bytes(vx, k0);
+    $var: int64 ln <- lw_vlanes(vx, k0);
+    $if (eb * ln != 16) { $ret cv_bad(cx, "this back end lowers vectors of 16 bytes"); }
+    # a mask of a comparison widened to the integer vector of its lanes is the same bytes
+    $if (op == 0x7A) { lw_vdef(ls, lw_v(ls, o0), cv_tkey(vx, t)); $ret 0; }
+    # the sign bits of a mask as one integer (a bitcast to an integer with a bit per lane)
+    $if (op == 0x81) {
+        $var: int64 rmt <- lw_mt(cv_tkey(vx, t));
+        $var: int64 acc <- lw_const(cx, T_U32, 0);
+        $var: int64 q <- 0;
+        $while (q < ln) {
+            $var: int64 byt <- vir_def(cx, VO_LOAD | (T_U8 <&s 8), T_U8, lw_vaddr(cx, lw_v(ls, o0), q * eb + eb - 1), 0, 0);
+            $var: int64 wide <- lw_cast(cx, T_U8, T_U32, byt);
+            $var: int64 bit <- vir_def(cx, VO_SHR | (T_U32 <&s 8), T_U32, wide, lw_const(cx, T_U32, 7), 0);
+            $var: int64 shl <- vir_def(cx, VO_SHL | (T_U32 <&s 8), T_U32, bit, lw_const(cx, T_U32, q), 0);
+            acc <- vir_def(cx, VO_OR | (T_U32 <&s 8), T_U32, acc, shl, 0);
+            q <- q + 1;
+        }
+        lw_define(ls, lw_cast(cx, T_U32, rmt, acc), rmt);
+        $ret 0;
+    }
+    $var: int64 ek <- 0;
+    $if (cv_is(k0, CK_VEC)) { ek <- cv_vec_elem(vx, k0); } $else { ek <- cv_key(CK_INT, eb * 8); }
+    $var: int64 emt <- lw_mt(ek);
+    $var: int64 o1v <- lw_v(ls, o1);
+    $var: int64 res <- lw_vregion(cx);
+    $var: int64 rkey <- k0;
+    $var: int64 ln2 <- 0;
+    $while (ln2 < ln) {
+        $var: int64 x <- vir_def(cx, VO_LOAD | (emt <&s 8), emt, lw_vaddr(cx, lw_v(ls, o0), ln2 * eb), 0, 0);
+        $var: int64 y <- vir_def(cx, VO_LOAD | (emt <&s 8), emt, lw_vaddr(cx, o1v, ln2 * eb), 0, 0);
+        $var: int64 r <- 0 - 1;
+        $if (op == 0x20 || op == 0x25 || op == 0x2A || (op >= 0x68 && op <= 0x6B)) {
+            $var: int64 vo <- VO_ADD;
+            $if (op >= 0x68) { vo <- VO_ADD + (op - 0x68); } $else $if (op == 0x25) { vo <- VO_SUB; } $else $if (op == 0x2A) { vo <- VO_MUL; }
+            r <- vir_def(cx, vo | (emt <&s 8), emt, x, y, 0);
+        }
+        $else $if (op == 0x40 || op == 0x41 || op == 0x42) {
+            $var: int64 vo2 <- VO_AND;
+            $if (op == 0x41) { vo2 <- VO_OR; } $else $if (op == 0x42) { vo2 <- VO_XOR; }
+            r <- vir_def(cx, vo2 | (emt <&s 8), emt, x, y, 0);
+        }
+        $else $if (op >= 0x58 && op <= 0x61) {
+            $var: int64 pr <- op - 0x58;
+            $var: int64 vo3 <- VO_EQ;
+            $if (pr == 1) { vo3 <- VO_NE; } $else $if (pr == 2 || pr == 6) { vo3 <- VO_LT; } $else $if (pr == 3 || pr == 7) { vo3 <- VO_LE; } $else $if (pr == 4 || pr == 8) { vo3 <- VO_GT; } $else $if (pr == 5 || pr == 9) { vo3 <- VO_GE; }
+            $var: int64 cty <- emt;
+            $var: int64 xc <- x;
+            $var: int64 yc <- y;
+            $if (pr >= 6) { cty <- lw_signed(eb * 8); xc <- lw_cast(cx, emt, cty, x); yc <- lw_cast(cx, emt, cty, y); }
+            $var: int64 cb <- vir_def(cx, vo3 | (cty <&s 8), T_BOOL, xc, yc, 0);
+            r <- vir_def(cx, VO_NEG | (emt <&s 8), emt, lw_cast(cx, T_BOOL, emt, cb), 0, 0);
+        }
+        $else { $ret cv_bad(cx, "this back end lowers the lane-wise operations add, sub, mul, and, or, xor, the float operations and the integer comparisons on vectors"); }
+        vir_emit(cx, VO_STORE | (emt <&s 8), 0, lw_vaddr(cx, res, ln2 * eb), r, 0);
+        ln2 <- ln2 + 1;
+    }
+    $if (op >= 0x58 && op <= 0x61) { rkey <- cv_key(CK_VMASK, ln); }
+    lw_vdef(ls, res, rkey);
+    $ret 0;
+}
 $fn: lw_instr(ptr ls, int64 op, ptr pf) -> int64 {
     $var: ptr cx <- rd(ls, 0) as ptr;
     $var: ptr vx <- rd(ls, 8) as ptr;
@@ -4675,6 +4870,10 @@ $fn: lw_instr(ptr ls, int64 op, ptr pf) -> int64 {
     $if (op == 0x88 || op == 0xAA || op == 0xBF || op == 0xAC) { lw_esc(ls, o1); lw_esc(ls, o2); }
     $else $if (op == 0x89 || op == 0xAB) { lw_esc(ls, o0); lw_esc(ls, o2); }
     $else { lw_esc(ls, o0); lw_esc(ls, o1); lw_esc(ls, o2); }
+    # vectors
+    $var: int64 vk0 <- 0;
+    $if (o0 >= 0) { vk0 <- lw_vkey(ls, o0); }
+    $if (vk0 != 0 || op == 0xB0 || (op == 0x88 && cv_is(cv_tkey(vx, t), CK_VEC))) { $ret lw_vec(ls, op, pf); }
     # constants
     $if (op == 0x10 || (op >= 0x18 && op <= 0x1C)) {
         $var: int64 cw <- 64;
@@ -5047,6 +5246,7 @@ $fn: lw_pass(ptr cx, ptr lp) -> int64 {
     wr(ls, 160, 0); wr(ls, 168, arena_alloc(cx, 64 * 40 + 8) as int64);
     wr(ls, 184, arena_alloc(cx, maxv * 8 + 8) as int64); wr(ls, 192, arena_alloc(cx, maxv * 8 + 8) as int64); wr(ls, 200, arena_alloc(cx, maxv * 8 + 8) as int64);
     mem_zero(rd(ls, 184) as ptr, maxv * 8 + 8); mem_zero(rd(ls, 192) as ptr, maxv * 8 + 8); mem_zero(rd(ls, 200) as ptr, maxv * 8 + 8);
+    wr(ls, 208, arena_alloc(cx, maxv * 8 + 8) as int64); mem_zero(rd(ls, 208) as ptr, maxv * 8 + 8);
     $var: int64 retmt <- T_VOID;
     $var: int64 rk <- cv_tkey(vx, rd(ft, 8));
     $if (!cv_is(rk, CK_VOID)) { retmt <- lw_mt(rk); }

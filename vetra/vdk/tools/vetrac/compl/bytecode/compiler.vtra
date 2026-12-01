@@ -2345,6 +2345,7 @@ $const: int64 C_PUBL <- 3080;
 $const: int64 C_PROD <- 3088;
 $const: int64 FEAT_ATOMIC <- 512;
 $const: int64 FEAT_EH <- 4;
+$const: int64 FEAT_VECTOR <- 1024;
 
 # ---- writer ---------------------------------------------------------------------------------------
 $fn: bw_byte(ptr cx, int64 v) -> void {
@@ -2701,7 +2702,7 @@ $fn: vbf_check(ptr cx, ptr file, int64 len, ptr secs) -> int64 {
     $if ((flags & 65528) != 0) { br_fail(cx, "undefined header flags"); $ret 0 - 1; }
     $if ((flags & 4) != 0) { br_fail(cx, "stream form is not accepted here"); $ret 0 - 1; }
     $var: int64 req <- get_le(file + 16, 4);
-    $if ((req & ~(FEAT_SPEC | FEAT_DCV | FEAT_ATOMIC | FEAT_EH)) != 0) { br_fail(cx, "unknown required feature"); $ret 0 - 1; }
+    $if ((req & ~(FEAT_SPEC | FEAT_DCV | FEAT_ATOMIC | FEAT_EH | FEAT_VECTOR)) != 0) { br_fail(cx, "unknown required feature"); $ret 0 - 1; }
     $var: int64 opt <- get_le(file + 20, 4);
     $if (get_le(file + 24, 4) != len) { br_fail(cx, "file size field differs from the file"); $ret 0 - 1; }
     $var: int64 count <- get_le(file + 28, 2);
