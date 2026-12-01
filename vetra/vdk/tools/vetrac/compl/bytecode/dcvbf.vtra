@@ -6924,8 +6924,9 @@ $fn: tr_decode(ptr cx, ptr dp) -> int64 {
         $if (rd(cx, B_RERR) != 0) { $ret tr_bad(cx, "RAST: truncated attribute"); }
         $if (trg(tr, TF_ATXT, i) >= 0) { $if (trg(tr, TF_ATXT, i) != ntext7) { $ret tr_bad(cx, "RAST: text references are not in order"); } ntext7 <- ntext7 + 1; }
         $if (trg(tr, TF_ALIT, i) >= nlit) { $ret tr_bad(cx, "RAST: literal out of range"); }
-        $if (schema == 1 && ((code == 0x8707) != (trg(tr, TF_DTG, i) >= 0))) { $ret tr_bad(cx, "RAST: a dtype tag belongs to a dtype node and only to it"); }
+        $if (schema == 1 && ((code == 0x8707 || code == 0x8708) != (trg(tr, TF_DTG, i) >= 0))) { $ret tr_bad(cx, "RAST: a tag belongs to a dtype or container node and only to it"); }
         $if (schema == 1 && code == 0x8707 && !dt_valid(trg(tr, TF_DTG, i))) { $ret tr_bad(cx, "RAST: a dtype tag that the table does not define"); }
+        $if (schema == 1 && code == 0x8708 && !cn_valid(trg(tr, TF_DTG, i))) { $ret tr_bad(cx, "RAST: a container byte that the table does not define"); }
         i <- i + 1;
     }
     $if (br_left(cx) != 0) { $ret tr_bad(cx, "RAST: trailing bytes"); }
@@ -7666,7 +7667,7 @@ $fn: tr_kind1(ptr cx, ptr tr, int64 code, int64 parent, int64 nch) -> int64 {
     $if (code == 0x850C) { $ret TR_BRACK; }
     $if (code == 0x8500 || code == 0x8501 || code == 0x8502 || code == 0x8504 || code == 0x8505 || code == 0x8506 || code == 0x8507 || code == 0x8508 || code == 0x8509 || code == 0x860D) { $ret TR_GROUP; }
     $if (code == 0x9200 && nch > 0) { $ret TR_GROUP; }
-    $if (nch > 0 && ((code >= 0x8700 && code <= 0x8706) || code == 0x8707 || code == 0x870C || code == 0x8907)) { $ret TR_GROUP; }
+    $if (nch > 0 && ((code >= 0x8700 && code <= 0x8706) || code == 0x8707 || code == 0x8708 || code == 0x870C || code == 0x8907)) { $ret TR_GROUP; }
     $if (code == 0x8406) { $ret TR_COMMA; }
     $if (code == 0x8200 || code == 0x8201) { $ret TR_NUM; }
     $if (code == 0x8202 || code == 0x8204 || code == 0x8205 || code == 0x8206) { $ret TR_STR; }
@@ -7794,6 +7795,20 @@ $fn: tr_texts1(ptr cx, ptr tr, ptr nmv, int64 nrn) -> int64 {
                     $if (cw_code(tr, ap, al) != code && !(code == 0x7000 && tr_compound(ap, al))) { $ret tr_bad(cx, "RAST: a spelling that is not an alias of its code"); }
                 }
             }
+        }
+        i <- i + 1;
+    }
+    # a dtype or container node holds one written token, and its tag byte is the one of that spelling
+    i <- 0;
+    $while (i < nn) {
+        $var: int64 tc <- trg(tr, TF_CODE, i);
+        $if (tc == 0x8707 || tc == 0x8708) {
+            $var: int64 wt <- i + 1;
+            $if (trg(tr, TF_NCH, i) != 1 || trg(tr, TF_KIND, wt) != TR_WORD) { $ret tr_bad(cx, "RAST: a dtype or container node holds one written token"); }
+            $var: int64 xt <- trg(tr, TF_ATXT, wt);
+            $var: int64 want <- 0 - 1;
+            $if (tc == 0x8707) { want <- dt_tag(trg(tr, TF_TP, xt) as ptr, trg(tr, TF_TL, xt)); } $else { want <- cn_tag(trg(tr, TF_TP, xt) as ptr, trg(tr, TF_TL, xt)); }
+            $if (want != trg(tr, TF_DTG, i)) { $ret tr_bad(cx, "RAST: a tag byte that is not the one of the written spelling"); }
         }
         i <- i + 1;
     }
@@ -8005,11 +8020,128 @@ $fn: dt_valid(int64 tag) -> bool {
     $if (b == 10 || b == 11 || b == 12) { $ret true; }
     $ret false;
 }
+# the container byte of a written container (the table of vetra-containers.md section 8), -1 when the spelling is none
+$fn: cn_tag(ptr p, int64 n) -> int64 {
+    $if (name_is(p, n, "$vmem")) { $ret 0; }
+    $if (name_is(p, n, "$vpage")) { $ret 1; }
+    $if (name_is(p, n, "$page")) { $ret 2; }
+    $if (name_is(p, n, "$buf") || name_is(p, n, "BUF")) { $ret 3; }
+    $if (name_is(p, n, "PageLockedBuffer")) { $ret 4; }
+    $if (name_is(p, n, "$reg") || name_is(p, n, "REG")) { $ret 5; }
+    $if (name_is(p, n, "$pu")) { $ret 6; }
+    $if (name_is(p, n, "$mem")) { $ret 7; }
+    $if (name_is(p, n, "$store")) { $ret 8; }
+    $if (name_is(p, n, "$chan")) { $ret 9; }
+    $if (name_is(p, n, "$chan_ring")) { $ret 10; }
+    $if (name_is(p, n, "$rob")) { $ret 11; }
+    $if (name_is(p, n, "$cell")) { $ret 17; }
+    $if (name_is(p, n, "$handle")) { $ret 18; }
+    $if (name_is(p, n, "$arc")) { $ret 19; }
+    $if (name_is(p, n, "$rc")) { $ret 20; }
+    $if (name_is(p, n, "$weak")) { $ret 21; }
+    $if (name_is(p, n, "$unique_ptr")) { $ret 22; }
+    $if (name_is(p, n, "$shared_ptr")) { $ret 23; }
+    $if (name_is(p, n, "SmallVec")) { $ret 33; }
+    $if (name_is(p, n, "$padded_array")) { $ret 34; }
+    $if (name_is(p, n, "CachePaddedWorkerSlotArray")) { $ret 35; }
+    $if (name_is(p, n, "$hash_table")) { $ret 48; }
+    $if (name_is(p, n, "$dict")) { $ret 49; }
+    $if (name_is(p, n, "$btree_map") || name_is(p, n, "BTreeMap")) { $ret 50; }
+    $if (name_is(p, n, "$set")) { $ret 51; }
+    $if (name_is(p, n, "$ordered_set") || name_is(p, n, "BTreeSet")) { $ret 52; }
+    $if (name_is(p, n, "$frozen")) { $ret 53; }
+    $if (name_is(p, n, "$frozen_set")) { $ret 54; }
+    $if (name_is(p, n, "$heap") || name_is(p, n, "BinaryHeap")) { $ret 55; }
+    $if (name_is(p, n, "$list") || name_is(p, n, "DynamicArray")) { $ret 64; }
+    $if (name_is(p, n, "$tuple")) { $ret 65; }
+    $if (name_is(p, n, "$linked_list") || name_is(p, n, "$ll")) { $ret 66; }
+    $if (name_is(p, n, "$queue")) { $ret 67; }
+    $if (name_is(p, n, "$deque")) { $ret 68; }
+    $if (name_is(p, n, "$stack")) { $ret 70; }
+    $if (name_is(p, n, "$tree")) { $ret 80; }
+    $if (name_is(p, n, "$graph")) { $ret 81; }
+    $if (name_is(p, n, "$flowchart")) { $ret 82; }
+    $if (name_is(p, n, "$mermaid")) { $ret 83; }
+    $if (name_is(p, n, "$vec")) { $ret 96; }
+    $if (name_is(p, n, "$mat")) { $ret 97; }
+    $if (name_is(p, n, "Mat4x4")) { $ret 98; }
+    $if (name_is(p, n, "$tensor") || name_is(p, n, "Tensor")) { $ret 99; }
+    $if (name_is(p, n, "$poly")) { $ret 100; }
+    $if (name_is(p, n, "$diagconv")) { $ret 101; }
+    $if (name_is(p, n, "$dlpack_ptr")) { $ret 102; }
+    $if (name_is(p, n, "$py_tensor")) { $ret 103; }
+    $if (name_is(p, n, "$param")) { $ret 112; }
+    $if (name_is(p, n, "$pbuf")) { $ret 113; }
+    $if (name_is(p, n, "$preg")) { $ret 114; }
+    $if (name_is(p, n, "$plist")) { $ret 115; }
+    $if (name_is(p, n, "$pdict")) { $ret 116; }
+    $if (name_is(p, n, "$pshard")) { $ret 117; }
+    $if (name_is(p, n, "$pslice")) { $ret 118; }
+    $if (name_is(p, n, "$parray")) { $ret 119; }
+    $if (name_is(p, n, "$ppl") || name_is(p, n, "$parampipeline")) { $ret 120; }
+    $ret 0 - 1;
+}
+# a container byte that the table defines
+$fn: cn_valid(int64 tag) -> bool {
+    $if (tag < 0 || tag > 127) { $ret false; }
+    $var: int64 w <- tag & 15;
+    $match (tag >&s 4) {
+        0 => { $ret w <= 11; }
+        1 => { $ret w <= 7; }
+        2 => { $ret w <= 3; }
+        3 => { $ret w <= 7; }
+        4 => { $ret w <= 6; }
+        5 => { $ret w <= 3; }
+        6 => { $ret w <= 8; }
+        _ => { $ret w <= 8; }
+    }
+    $ret false;
+}
+# the names that the files of the tree define with a bracket group of parameters: a written `name[...]` of one of them is a generic application, also in an expression
+$fn: gp_gen_scan(ptr gp) -> void {
+    $var: ptr tr <- gpg(gp, 0) as ptr;
+    $var: ptr names <- arena_alloc(gpg(gp, 1) as ptr, 65536);
+    gps(gp, 29, names as int64); gps(gp, 30, 0);
+    $var: int64 n <- 0;
+    $while (n < rd(tr, TF_NN)) {
+        $if (trg(tr, TF_KIND, n) == TR_STMT && trg(tr, TF_NCH, n) >= 4 && gpg(gp, 30) < 4096) {
+            $var: int64 c0 <- n + 1;
+            $var: int64 c1 <- tr_end(tr, c0);
+            $var: int64 c2 <- tr_end(tr, c1);
+            $var: int64 c3 <- tr_end(tr, c2);
+            $if (trg(tr, TF_CODE, c1) == 0x8408 && trg(tr, TF_KIND, c2) == TR_WORD && trg(tr, TF_KIND, c3) == TR_BRACK && (tr_is_word(tr, c0, "$fn") || tr_is_word(tr, c0, "$struct") || tr_is_word(tr, c0, "$enum") || tr_is_word(tr, c0, "$union") || tr_is_word(tr, c0, "$impl") || tr_is_word(tr, c0, "$trait") || tr_is_word(tr, c0, "$cls") || tr_is_word(tr, c0, "$type"))) {
+                $var: int64 x <- trg(tr, TF_ATXT, c2);
+                wr(names, gpg(gp, 30) * 16, trg(tr, TF_TP, x)); wr(names, gpg(gp, 30) * 16 + 8, trg(tr, TF_TL, x));
+                gps(gp, 30, gpg(gp, 30) + 1);
+            }
+        }
+        n <- n + 1;
+    }
+}
+# a word of the scanned tree that names a generic definition of the tree
+$fn: gp_isgen(ptr gp, int64 o) -> bool {
+    $var: ptr tr <- gpg(gp, 0) as ptr;
+    $if (o < 0 || trg(tr, TF_KIND, o) != TR_WORD) { $ret false; }
+    $var: int64 x <- trg(tr, TF_ATXT, o);
+    $var: ptr names <- gpg(gp, 29) as ptr;
+    $var: int64 k <- 0;
+    $while (k < gpg(gp, 30)) {
+        $if (rd(names, k * 16 + 8) == trg(tr, TF_TL, x) && mem_eq(trg(tr, TF_TP, x) as ptr, rd(names, k * 16) as ptr, trg(tr, TF_TL, x))) { $ret true; }
+        k <- k + 1;
+    }
+    $ret false;
+}
 $fn: gp_dtag(ptr gp, int64 t) -> int64 {
     $var: ptr tr <- gpg(gp, 0) as ptr;
     $if (t < 0 || trg(tr, TF_KIND, t) != TR_WORD) { $ret 0 - 1; }
     $var: int64 x <- trg(tr, TF_ATXT, t);
     $ret dt_tag(trg(tr, TF_TP, x) as ptr, trg(tr, TF_TL, x));
+}
+$fn: gp_ctag(ptr gp, int64 t) -> int64 {
+    $var: ptr tr <- gpg(gp, 0) as ptr;
+    $if (t < 0 || trg(tr, TF_KIND, t) != TR_WORD) { $ret 0 - 1; }
+    $var: int64 x <- trg(tr, TF_ATXT, t);
+    $ret cn_tag(trg(tr, TF_TP, x) as ptr, trg(tr, TF_TL, x));
 }
 $fn: gp_name_word(ptr gp, int64 t) -> bool {
     $var: ptr tr <- gpg(gp, 0) as ptr;
@@ -8029,6 +8161,12 @@ $fn: gp_type(ptr gp) -> int64 {
         $var: int64 inner <- gp_type(gp);
         $if (inner < 0) { $ret 0 - 1; }
         $ret gp_wrap(gp, 0x8703, opn, mt, inner, 0 - 1);
+    }
+    $if (trg(tr, TF_KIND, t) == TR_PAREN && trg(tr, TF_NCH, t) > 0) {
+        gps(gp, 10, gpg(gp, 10) + 1);
+        $var: int64 tp <- gp_operand(gp, t);
+        gpw(gp, GP_M, tp, 6);
+        $ret gp_wrap(gp, 0x8706, tp, 0 - 1, 0 - 1, 0 - 1);
     }
     $if (trg(tr, TF_KIND, t) != TR_WORD) { $ret 0 - 1; }
     $var: int64 nx <- gp_at(gp, gpg(gp, 10) + 1);
@@ -8060,6 +8198,20 @@ $fn: gp_type(ptr gp) -> int64 {
         $var: int64 d <- gp_wrap(gp, 0x8707, gp_operand(gp, t), 0 - 1, 0 - 1, 0 - 1);
         gpw(gp, GP_TG, d, tag);
         $ret d;
+    }
+    $var: int64 ctag <- gp_ctag(gp, t);
+    $if (!path && ctag >= 0 && !tr_is_word(tr, t, "$arr")) {
+        gps(gp, 10, gpg(gp, 10) + 1);
+        $var: int64 cn <- gp_wrap(gp, 0x8708, gp_operand(gp, t), 0 - 1, 0 - 1, 0 - 1);
+        gpw(gp, GP_TG, cn, ctag);
+        $var: int64 cbr <- gp_cur(gp);
+        $if (cbr >= 0 && trg(tr, TF_KIND, cbr) == TR_BRACK) {
+            gps(gp, 10, gpg(gp, 10) + 1);
+            $var: int64 cbn <- gp_operand(gp, cbr);
+            gpw(gp, GP_M, cbn, 6);
+            $ret gp_wrap(gp, 0x8701, cn, cbn, 0 - 1, 0 - 1);
+        }
+        $ret cn;
     }
     $if (!path && tr_is_word(tr, t, "ptr")) {
         gps(gp, 10, gpg(gp, 10) + 1);
@@ -8235,6 +8387,14 @@ $fn: gp_postfix(ptr gp) -> int64 {
             $var: int64 w <- gp_wrap(gp, 0x8500, p, gp_arglist(gp, t), 0 - 1, 0 - 1);
             gpw(gp, GP_AN, w, gpa(gp, GP_ST, w));
             p <- w; $continue;
+        }
+        $if (k == TR_BRACK && gp_isgen(gp, gpa(gp, GP_O, p)) && gpa(gp, GP_NCH, p) == 0) {
+            gps(gp, 10, gpg(gp, 10) + 1);
+            $var: int64 gnm <- gp_wrap(gp, 0x8700, p, 0 - 1, 0 - 1, 0 - 1);
+            $var: int64 gbn <- gp_operand(gp, t);
+            gpw(gp, GP_M, gbn, 6);
+            p <- gp_wrap(gp, 0x8701, gnm, gbn, 0 - 1, 0 - 1);
+            $continue;
         }
         $if (k == TR_BRACK) {
             gps(gp, 10, gpg(gp, 10) + 1);
@@ -8484,6 +8644,7 @@ $fn: tr_group(ptr cx, ptr tr) -> void {
     gps(gp, 23, arena_alloc(cx, cap * 8) as int64); gps(gp, GP_M, arena_alloc(cx, cap * 8) as int64);
     gps(gp, GP_TG, arena_alloc(cx, cap * 8) as int64); gps(gp, GP_OTG, arena_alloc(cx, cap * 8) as int64);
     gps(gp, 15, 0);
+    gp_gen_scan(gp);
     $var: int64 f <- 0;
     $while (f < rd(tr, TF_NF)) {
         $var: int64 rt <- gp_operand(gp, trg(tr, TF_ROOT, f));
