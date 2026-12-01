@@ -1,6 +1,6 @@
 # VDK: `vetra fmt`, THE CANONICAL FORMATTER (SPECIFICATION OF THE OUTPUT RULES)
 
-- **NOTE (status)**: DESIGN. This file is the single formatter specification that [`9-documentation-formatting-and-lint-tools.md`](9-documentation-formatting-and-lint-tools.md) Section 3 asked for (**R6-VDK-17**). It defines the function `fmt` (source text to canonical text) completely enough for two independent implementations to agree byte for byte. It is **not frozen**: the identity string (`fmt_ident`, **R14-DCV2-04**, owner id R10-DCV-02) is chosen by the owner when this specification is accepted; until then the rules below carry the placeholder `<fmt_ident>` and no module may claim a round-trip level above `semantic` because of them. Nothing here is built.
+- **NOTE (status)**: DESIGN. This file is the single formatter specification that [`9-documentation-formatting-and-lint-tools.md`](9-documentation-formatting-and-lint-tools.md) Section 3 asked for (**R6-VDK-17**). It defines the function `fmt` (source text to canonical text) completely enough for two independent implementations to agree byte for byte. Its identity string (`fmt_ident`, **R14-DCV2-04**, owner id R10-DCV-02) is **`vfmt::0:0:0`**, chosen by the owner; the rules of this file are the rules of that identity and are frozen under it (Section 12). Nothing here is built, so no module claims a level above `semantic` because of it until an implementation passes the suite of Section 14.
 - **NOTE (labels)**: every example pair is a **CONTRACT** vector: derived by hand from the rules, not produced by a program. When an implementation exists, its output replaces the hand derivation (label **COMPUTED**) and any difference is a bug in the implementation or in this file, never silently accepted.
 - **NOTE (decisions)**: where the conventions leave a choice open, this file takes the choice marked **Decision (default)** with its reason, and lists all of them in Section 16 so that the owner can overrule one without reading the rest.
 
@@ -376,7 +376,19 @@ Every other difference between the input and the output is white space, line bre
 
 ## 12.1 What the identity names
 
-The identity `<fmt_ident>` names **this specification at one point in its history**: the whole of Sections 1 to 11, 14 and Appendix A. It is the text that DCVBF stores in the tool line (a string of `RTX1` segment S3, referenced by `RSRC.fmt`) and that recovery uses to select the printer ([`../dcvbf/4-round-trip-fidelity-levels.md`](../dcvbf/4-round-trip-fidelity-levels.md), [`../dcvbf/17-versioning-and-compatibility.md`](../dcvbf/17-versioning-and-compatibility.md)).
+The identity `vfmt::0:0:0` names **this specification at one point in its history**: the whole of Sections 1 to 11, 14 and Appendix A. It is the text that DCVBF stores in the tool line (a string of `RTX1` segment S3, referenced by `RSRC.fmt`) and that recovery uses to select the printer ([`../dcvbf/4-round-trip-fidelity-levels.md`](../dcvbf/4-round-trip-fidelity-levels.md), [`../dcvbf/17-versioning-and-compatibility.md`](../dcvbf/17-versioning-and-compatibility.md)).
+
+## 12.1b The string
+
+The identity is `vfmt::<major>:<minor>:<patch>`: the tool name `vfmt`, the separator `::`, and three decimal numbers without leading zeros joined by `:`. The first identity is **`vfmt::0:0:0`**. The string is compared **as a whole, byte for byte**; no tool orders or interprets the numbers except by the meaning below. It is stored as one NUL terminated string in `RTX1` segment S3; it contains no NUL, no space and no byte above `0x7E`, and is at most 64 bytes. The number `0` is not a pre-release mark: the rules are frozen from `vfmt::0:0:0` on, and a change takes the next number, never an edit.
+
+| Number | It increases when the output changes in this way |
+| :--- | :--- |
+| major | a text that was canonical under the old identity is **not canonical** under the new one (some `fmt(fmt(x))` of the old identity changes); minor and patch return to `0` |
+| minor | only texts that were **not canonical** change (a rule is added for input that the old rules left undefined or kept as written); every old canonical text stays canonical; patch returns to `0` |
+| patch | a defect of this specification is corrected: the old rules contradicted themselves or the suite (for instance an output that was not idempotent); every text that the old rules defined consistently stays as it was |
+
+Several of the three may be needed for one change; the largest class that applies decides which number increases. A change that cannot alter the output of any input does not change the string.
 
 ## 12.2 Rules of change
 
@@ -387,7 +399,7 @@ The identity `<fmt_ident>` names **this specification at one point in its histor
 | V-3 | a new identity is a new copy of the conformance suite with the old vectors changed where the output changed; the old identity and its suite stay available |
 | V-4 | the closed word classes of Appendix A are part of the identity: a keyword added to the language that changes how a pair is spaced takes a new identity |
 | V-5 | an implementation may implement several identities; `--ident=<id>` selects one (13.2); asking for one that is not installed is `ERR_DCV_FORMATTER_MISMATCH` (error 7696) |
-| V-6 | the string is a **name**: no hash of the code, no secret; its only meaning is "the rules of this version" |
+| V-6 | the string is a **name**: no hash of the code, no secret; its meaning is "the rules of this version" and the class of change that Section 12.1b gives its numbers |
 
 ## 12.3 The identity and the fidelity levels
 
@@ -414,7 +426,7 @@ Unchanged from [`9-documentation-formatting-and-lint-tools.md`](9-documentation-
 | Option | Behaviour |
 | :--- | :--- |
 | `--print-ident` | prints the identity of the formatter that would run, on one line, and exits `0` |
-| `--ident=<fmt_ident>` | runs that identity; if it is not installed, exits with `ERR_DCV_FORMATTER_MISMATCH` |
+| `--ident=<fmt_ident>` | runs that identity (`--ident=vfmt::0:0:0`); if it is not installed, exits with `ERR_DCV_FORMATTER_MISMATCH` |
 | `--json` | the record of every run has the key `fmt_ident` with the identity used |
 
 ## 13.3 Configuration and the modes outside the identity

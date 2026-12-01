@@ -43,7 +43,7 @@ Levels are ordered: a module claiming level 2 also satisfies 1 and 0 (the recove
 | carried | the source tree (`RAST`), the name table (`RNAM` rows and the names of `RTX1`), trivia, literal spellings, import statements (their texts in `RTX2`), and `canon_sha256` per file in `RSRC` |
 | check | print the tree with `fmt` (the printer **is** the formatter), compute SHA-256, compare with `canon_sha256`; mismatch is `ERR_DCV_FIDELITY_UNMET` |
 | why a hash and not the text | the module does not store the canonical text; storing it would duplicate the tree and double the size; the printer regenerates it |
-| formatter identity | `fmt_ident` (a tool line, a string of segment S3 of `RTX1`, for example `vetra-fmt/1`; the file's `fmt` field in `RSRC` indexes it) names the formatter and its version; a decompiler without that formatter reports `ERR_DCV_FORMATTER_MISMATCH` and may still print with its own formatter at level 0 quality |
+| formatter identity | `fmt_ident` (a tool line, a string of segment S3 of `RTX1`, for example `vfmt::0:0:0`; the file's `fmt` field in `RSRC` indexes it) names the formatter and its version; a decompiler without that formatter reports `ERR_DCV_FORMATTER_MISMATCH` and may still print with its own formatter at level 0 quality |
 | risk | a formatter change between emission and decompilation changes the output; hence the identity and the hash check |
 
 # 4. Level 2: Byte-Identical Source
