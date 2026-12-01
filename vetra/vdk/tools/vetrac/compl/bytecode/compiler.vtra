@@ -1143,7 +1143,7 @@ $const: int64 MAX_FNS <- 8192;
 $const: int64 MAX_CONSTS <- 65536;
 $const: int64 MAX_LOCALS <- 4096;
 $const: int64 MAX_SLOTS <- 8192;
-$const: int64 FN_REC <- 216;
+$const: int64 FN_REC <- 232;
 $const: int64 MAX_PARAMS <- 24;
 $const: int64 CONST_REC <- 64;
 $const: int64 Y_GSIZE <- 1704;
@@ -1156,7 +1156,7 @@ $const: int64 RELOC_CAP <- 4194304;
 $const: int64 LOC_REC <- 56;
 
 # function record: 0 name ptr, 8 name len, 16 return type, 24 parameter count, 32 state (1 declared, 2 defined), 40 code offset,
-# 48 hash, 56..103 parameter types (6), 104 declaration offset
+# 48 hash, 56..103 parameter types (6), 104 declaration offset, 216 expansion origin (offset + 1 of the invocation site, 0 for none), 224 module of the site
 $fn: sym_init(ptr cx) -> void {
     wr(cx, Y_FN_TABLE, arena_alloc(cx, MAX_FNS * FN_REC) as int64);
     wr(cx, Y_CONST_TABLE, arena_alloc(cx, MAX_CONSTS * CONST_REC) as int64);
@@ -1203,7 +1203,7 @@ $fn: fn_add(ptr cx, ptr name, int64 len, int64 off) -> int64 {
     $if (n >= MAX_FNS) { fatal(cx, "too many functions", 18); }
     $var: ptr r <- fn_rec(cx, n);
     wr(r, 0, name as int64); wr(r, 8, len); wr(r, 16, T_VOID); wr(r, 24, 0); wr(r, 32, 1); wr(r, 40, -1);
-    wr(r, 48, hash_bytes(name, len)); wr(r, 104, off); wr(r, 128, rd(cx, P_MOD)); wr(r, 112, 0); wr(r, 120, 0); wr(r, 136, 0); wr(r, 144, 0); wr(r, 152, 0); wr(r, 160, 0); wr(r, 168, 0); wr(r, 176, 0);
+    wr(r, 48, hash_bytes(name, len)); wr(r, 104, off); wr(r, 216, rd(cx, P_ORG)); wr(r, 224, rd(cx, P_ORGMOD)); wr(r, 128, rd(cx, P_MOD)); wr(r, 112, 0); wr(r, 120, 0); wr(r, 136, 0); wr(r, 144, 0); wr(r, 152, 0); wr(r, 160, 0); wr(r, 168, 0); wr(r, 176, 0);
     wr(cx, Y_FN_COUNT, n + 1);
     $ret n;
 }
@@ -2286,6 +2286,10 @@ $const: int64 C_TREE <- 2272;
 $const: int64 C_CWTAB <- 2280;
 $const: int64 C_SPANS <- 2288;
 $const: int64 C_FMOD <- 2296;
+$const: int64 C_FORG <- 3016;
+$const: int64 C_FORGM <- 3024;
+$const: int64 C_STMT <- 3032;
+$const: int64 C_NSTMT <- 3040;
 $const: int64 FEAT_ATOMIC <- 512;
 
 # ---- writer ---------------------------------------------------------------------------------------
@@ -6046,8 +6050,12 @@ $fn: fn_instantiate(ptr cx, int64 tf, ptr args, int64 nargs, int64 impl_t, int64
         dn <- b; dl <- tl + blen - cc;
     } $else { dn <- gen_display_name(cx, base, blen, args, nargs); dl <- rd(cx, P_MANGLED_LEN); }
     $var: int64 saved_mod <- rd(cx, P_MOD);
+    $var: int64 so <- rd(cx, P_ORG);
+    $var: int64 som <- rd(cx, P_ORGMOD);
     wr(cx, P_MOD, rd(tr, 128));
+    wr(cx, P_ORG, at + 1); wr(cx, P_ORGMOD, saved_mod);
     $var: int64 fi <- fn_add(cx, dn, dl, rd(tr, 104));
+    wr(cx, P_ORG, so); wr(cx, P_ORGMOD, som);
     wr(cx, P_MOD, saved_mod);
     $var: ptr fr <- fn_rec(cx, fi);
     wr(fr, 136, 2); wr(fr, 144, keep as int64); wr(fr, 152, nargs); wr(fr, 160, tf); wr(fr, 168, impl_t); wr(fr, 176, rd(tr, 176));
@@ -6079,6 +6087,9 @@ $fn: run_instance(ptr cx, int64 fi, int64 mode) -> void {
     $var: int64 s_fill <- rd(cx, P_FILL);
     $var: int64 s_inp <- rd(cx, P_IMPLNP);
     $var: int64 s_quiet <- rd(cx, C_QUIET);
+    $var: int64 s_org <- rd(cx, P_ORG);
+    $var: int64 s_orgm <- rd(cx, P_ORGMOD);
+    wr(cx, P_ORG, rd(fr, 216)); wr(cx, P_ORGMOD, rd(fr, 224));
     $var: int64 i <- 0;
     $while (i < nargs) { bind_push(cx, rd(names, i * 16) as ptr, rd(names, i * 16 + 8), rd(args, i * 8)); i <- i + 1; }
     $if (rd(fr, 168) >= 0) { bind_push(cx, "Self", 4, rd(fr, 168)); }
@@ -6090,6 +6101,7 @@ $fn: run_instance(ptr cx, int64 fi, int64 mode) -> void {
     $else { wr(cx, P_FILL, 0); parse_function(cx); }
     wr(cx, P_FILL, s_fill); wr(cx, P_FORCEFN, s_force); wr(cx, P_MTD, s_mtd); wr(cx, P_IMPL, s_impl); wr(cx, P_IMPLNP, s_inp);
     wr(cx, G_NB, s_nb); wr(cx, C_QUIET, s_quiet);
+    wr(cx, P_ORG, s_org); wr(cx, P_ORGMOD, s_orgm);
     mod_select(cx, s_mod);
     lex_restore(cx, sv);
 }
@@ -8106,6 +8118,7 @@ $fn: guard_emit(ptr t, ptr gk, ptr gp, ptr gl, int64 n, ptr inputs) -> void {
 
 # the block at the current $stmac token of module m: appends the generated source to out and returns 1, or skips the block and returns 0
 $fn: stmac_generate(ptr cx, ptr out) -> int64 {
+    $var: int64 at0 <- rd(cx, L_START);
     lex_next(cx); accept_op(cx, op1(58));
     $var: ptr nm <- 0 as ptr;
     $var: int64 nl <- 0;
@@ -8125,6 +8138,15 @@ $fn: stmac_generate(ptr cx, ptr out) -> int64 {
         }
     } $else { ok <- 0; }
     skip_semis(cx);
+    $if (ok == 1 && nl > 0 && tok_is_op(cx, op1(123))) {
+        # the table of the machines: name, module and offset of the `$stmac` keyword, for the expansion links of the source map
+        $if (rd(cx, C_STMT) == 0) { wr(cx, C_STMT, perm_alloc(cx, 32 * 1024) as int64); }
+        $if (rd(cx, C_NSTMT) < 1024) {
+            $var: ptr se <- (rd(cx, C_STMT) + rd(cx, C_NSTMT) * 32) as ptr;
+            wr(se, 0, nm as int64); wr(se, 8, nl); wr(se, 16, rd(cx, P_MOD)); wr(se, 24, at0);
+            wr(cx, C_NSTMT, rd(cx, C_NSTMT) + 1);
+        }
+    }
     $if (ok == 0 || nl == 0 || !tok_is_op(cx, op1(123))) { $loop { $if (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $if (tok_is_op(cx, op1(123))) { skip_body(cx); } $ret 0; }
     lex_next(cx);
     $var: ptr states <- arena_alloc(cx, 8 + 128 * 16);

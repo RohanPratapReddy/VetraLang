@@ -2542,7 +2542,7 @@ $fn: fl_encode(ptr fx) -> ptr {
             $var: ptr r <- fl_rec(fx, h2);
             $var: int64 o <- rd(r, 0);
             $if (o != 0xFFFE) {
-                $if (rec_on == 1 && rd(r, 88) > 0) {
+                $if (rec_on == 1) {
                     wr(rrows, 8 + rcnt * 24, npost - 1 - li); wr(rrows, 16 + rcnt * 24, insn); wr(rrows, 24 + rcnt * 24, rd(r, 88) - 1);
                     rcnt <- rcnt + 1;
                 }
@@ -2889,6 +2889,11 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     ni <- 0;
     $while (ni < nfn0) { wr(fmods, ni * 8, rd(fn_rec(cx, ni), 128)); ni <- ni + 1; }
     wr(cx, C_FMOD, fmods as int64);
+    $var: ptr forg <- perm_alloc(cx, (nfn0 + 1) * 8);
+    $var: ptr forgm <- perm_alloc(cx, (nfn0 + 1) * 8);
+    ni <- 0;
+    $while (ni < nfn0) { wr(forg, ni * 8, rd(fn_rec(cx, ni), 216)); wr(forgm, ni * 8, rd(fn_rec(cx, ni), 224)); ni <- ni + 1; }
+    wr(cx, C_FORG, forg as int64); wr(cx, C_FORGM, forgm as int64);
     $if (rd(cx, C_TREE) == 1) { $var: ptr spn <- perm_alloc(cx, (nfn0 + 1) * 8); mem_zero(spn, (nfn0 + 1) * 8); wr(cx, C_SPANS, spn as int64); }
     mem_zero(rd(cx, Y_FN_TABLE) as ptr, MAX_FNS * FN_REC);
     wr(cx, Y_FN_COUNT, 0);
@@ -7047,6 +7052,57 @@ $fn: tr_node_at(ptr tr, int64 f, int64 off) -> int64 {
     }
     $ret 0 - 1;
 }
+# the statement of file f that starts at byte offset off (-1 when there is none)
+$fn: tr_stmt_at(ptr tr, int64 f, int64 off) -> int64 {
+    $var: int64 lo <- trg(tr, TF_ROOT, f) + 1;
+    $var: int64 hi <- rd(tr, TF_NN);
+    $if (f + 1 < rd(tr, TF_NF)) { hi <- trg(tr, TF_ROOT, f + 1); }
+    $var: int64 end <- hi;
+    $while (lo < hi) {
+        $var: int64 mid <- (lo + hi) >&s 1;
+        $if (trg(tr, TF_NS, mid) < off) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $while (lo < end && trg(tr, TF_NS, lo) == off) {
+        $if (trg(tr, TF_KIND, lo) == TR_STMT) { $ret lo; }
+        lo <- lo + 1;
+    }
+    $ret 0 - 1;
+}
+# the node that a function was expanded from (RMAP expansion links, 0x8903): the site that instantiated a generic function (the outermost node that starts there), or the
+# `$stmac` statement of a state machine function; -1 for a function that is written in a file. mf maps a module to its file in the tree
+$fn: rmap_exp(ptr cx, ptr tr, ptr mf, ptr anc, int64 fi) -> int64 {
+    $var: int64 org <- rd(rd(cx, C_FORG) as ptr, fi * 8);
+    $if (org > 0) {
+        $var: int64 om <- rd(rd(cx, C_FORGM) as ptr, fi * 8);
+        $var: int64 of <- 0 - 1;
+        $if (om >= 0 && om <= rd(cx, M_COUNT)) { of <- rd(mf, om * 8); }
+        $if (of < 0) { $ret 0 - 1; }
+        $var: int64 gn <- anc_find(anc, of, org - 1);
+        $if (gn >= 0) { $ret gn; }
+        $var: int64 on <- tr_node_at(tr, of, org - 1);
+        $if (on < 0) { $ret 0 - 1; }
+        $ret tr_wid(tr, on);
+    }
+    $var: ptr np <- rd(rd(cx, Y_NAMES) as ptr, fi * 8) as ptr;
+    $var: int64 nl <- rd(rd(cx, Y_NAMELEN) as ptr, fi * 8);
+    $if (np as int64 == 0 || rd(cx, C_NSTMT) == 0) { $ret 0 - 1; }
+    $var: int64 cc <- 0;
+    $while (cc + 1 < nl && !(load_u8(np + cc) == 58 && load_u8(np + cc + 1) == 58)) { cc <- cc + 1; }
+    $if (cc + 1 >= nl) { $ret 0 - 1; }
+    $var: int64 k <- 0;
+    $while (k < rd(cx, C_NSTMT)) {
+        $var: ptr se <- (rd(cx, C_STMT) + k * 32) as ptr;
+        $if (rd(se, 8) == cc && mem_eq(rd(se, 0) as ptr, np, cc)) {
+            $var: int64 sf <- rd(mf, rd(se, 16) * 8);
+            $if (sf < 0) { $ret 0 - 1; }
+            $var: int64 sn <- tr_stmt_at(tr, sf, rd(se, 24));
+            $if (sn < 0) { $ret 0 - 1; }
+            $ret tr_wid(tr, sn);
+        }
+        k <- k + 1;
+    }
+    $ret 0 - 1;
+}
 # the nodes that the grouping made, by the offset of the instruction they stand for (the operator of a binary or assignment expression, the start of the others): the
 # outermost one of a file at an offset
 $fn: anc_build(ptr cx, ptr tr) -> ptr {
@@ -7131,30 +7187,55 @@ $fn: tr_write_rmap(ptr cx, ptr tr, ptr idx, int64 nf) -> ptr {
         $var: int64 fi1 <- rd(rd(cx, Y_UIDFI) as ptr, q * 8);
         $var: ptr rw <- rd(rd(cx, C_SPANS) as ptr, fi1 * 8) as ptr;
         $var: int64 file <- 0 - 1;
-        $if (rw as int64 != 0) { file <- rd(mf, rd(rd(cx, C_FMOD) as ptr, fi1 * 8) * 8); }
-        $if (rw as int64 != 0 && file >= 0) {
-            wr(rb, 8, 0);
-            $var: int64 cnt <- 0;
-            $var: int64 pfile <- 0;
-            $var: int64 pstart <- 0;
+        $var: int64 expn <- 0 - 1;
+        $if (rw as int64 != 0) { file <- rd(mf, rd(rd(cx, C_FMOD) as ptr, fi1 * 8) * 8); expn <- rmap_exp(cx, tr, mf, anc, fi1); }
+        $if (rw as int64 != 0 && (file >= 0 || expn >= 0)) {
+            # pass 1: the node, the span start and the span length of every instruction; -1 for the instructions that the compiler generated (no source offset, or a
+            # function that is not written in a file)
+            $var: int64 nr <- rd(rw, 0);
+            $var: ptr nds <- arena_alloc(cx, nr * 8 + 8);
+            $var: ptr sts <- arena_alloc(cx, nr * 8 + 8);
+            $var: ptr lns <- arena_alloc(cx, nr * 8 + 8);
             $var: int64 j <- 0;
-            $while (j < rd(rw, 0)) {
+            $var: int64 nreal <- 0;
+            $while (j < nr) {
                 $var: int64 off <- rd(rw, 24 + j * 24);
-                $var: int64 nd <- anc_find(anc, file, off);
+                $var: int64 nd <- 0 - 1;
                 $var: int64 sst <- off;
                 $var: int64 sln <- 0;
-                $if (nd >= 0) { sst <- trg(tr, TF_GPS, nd); sln <- trg(tr, TF_GPE, nd) - trg(tr, TF_GPS, nd); }
-                $else {
-                    $var: int64 ond <- tr_node_at(tr, file, off);
-                    $if (ond >= 0) { nd <- tr_wid(tr, ond); sln <- trg(tr, TF_NE, ond) - trg(tr, TF_NS, ond); }
+                $if (off >= 0 && file >= 0) {
+                    nd <- anc_find(anc, file, off);
+                    $if (nd >= 0) { sst <- trg(tr, TF_GPS, nd); sln <- trg(tr, TF_GPE, nd) - trg(tr, TF_GPS, nd); }
+                    $else {
+                        $var: int64 ond <- tr_node_at(tr, file, off);
+                        $if (ond >= 0) { nd <- tr_wid(tr, ond); sln <- trg(tr, TF_NE, ond) - trg(tr, TF_NS, ond); }
+                    }
                 }
-                $if (nd >= 0) {
-                    bwu(rb, rd(rw, 8 + j * 24) as uint64); bwu(rb, rd(rw, 16 + j * 24) as uint64);
-                    bws(rb, file - pfile); bws(rb, sst - pstart);
-                    bwu(rb, sln as uint64); bwu(rb, nd as uint64);
-                    pfile <- file; pstart <- sst;
-                    cnt <- cnt + 1;
+                wr(nds, j * 8, nd); wr(sts, j * 8, sst); wr(lns, j * 8, sln);
+                $if (nd >= 0) { nreal <- nreal + 1; }
+                j <- j + 1;
+            }
+            # pass 2: a generated instruction takes the node of the nearest instruction before it that has a source (else the first one after it, else the expansion node)
+            $var: int64 first <- expn;
+            j <- 0;
+            $while (j < nr && first == expn) { $if (rd(nds, j * 8) >= 0) { first <- rd(nds, j * 8); } j <- j + 1; }
+            $var: int64 lastn <- first;
+            j <- 0;
+            $var: int64 cnt <- 0;
+            wr(rb, 8, 0);
+            $var: int64 pfile <- 0;
+            $var: int64 pstart <- 0;
+            $while (j < nr && lastn >= 0) {
+                $var: int64 cn <- rd(nds, j * 8);
+                bwu(rb, rd(rw, 8 + j * 24) as uint64); bwu(rb, rd(rw, 16 + j * 24) as uint64);
+                $if (cn >= 0) {
+                    bws(rb, file - pfile); bws(rb, rd(sts, j * 8) - pstart);
+                    bwu(rb, rd(lns, j * 8) as uint64); bwu(rb, cn as uint64);
+                    pfile <- file; pstart <- rd(sts, j * 8); lastn <- cn;
+                } $else {
+                    bws(rb, 0); bws(rb, 0); bwu(rb, 0); bwu(rb, lastn as uint64);
                 }
+                cnt <- cnt + 1;
                 j <- j + 1;
             }
             $if (cnt > 0) {
@@ -7201,6 +7282,25 @@ $fn: tr_write_rmap(ptr cx, ptr tr, ptr idx, int64 nf) -> ptr {
     }
     bwu(b, cnt2 as uint64);
     bb_put(b, bb_ptr(rows), bb_len(rows));
+    # the expansion links: the functions that were generated from another place (an instance of a generic function, a state machine) and the node of that place
+    $var: ptr xrows <- bw_tmp(cx, (nfr * 12 + 64) as uint64);
+    $var: int64 cnt3 <- 0;
+    $var: int64 xprev <- 0 - 1;
+    q <- 0;
+    $while (rd(cx, C_SPANS) != 0 && q < nfr) {
+        $var: int64 fi3 <- rd(rd(cx, Y_UIDFI) as ptr, q * 8);
+        $var: int64 xn <- rmap_exp(cx, tr, mf, anc, fi3);
+        $if (xn >= 0 && rd(rd(cx, C_SPANS) as ptr, fi3 * 8) != 0) {
+            $var: int64 u3 <- rd(cx, Y_NIMP) + q;
+            $if (xprev < 0) { bwu(xrows, u3 as uint64); } $else { bwu(xrows, (u3 - xprev - 1) as uint64); }
+            xprev <- u3;
+            bwu(xrows, xn as uint64);
+            cnt3 <- cnt3 + 1;
+        }
+        q <- q + 1;
+    }
+    bwu(b, cnt3 as uint64);
+    bb_put(b, bb_ptr(xrows), bb_len(xrows));
     $ret b;
 }
 
