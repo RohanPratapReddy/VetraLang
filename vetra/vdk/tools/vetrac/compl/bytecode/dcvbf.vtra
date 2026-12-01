@@ -5772,6 +5772,8 @@ $const: int64 TF_GPS <- 624;
 $const: int64 TF_GPE <- 632;
 $const: int64 TF_GPA <- 640;
 $const: int64 TF_GPI <- 648;
+$const: int64 TF_GPT <- 656;
+$const: int64 TF_DTG <- 664;
 $const: int64 TF_SIZE <- 704;
 # comment item kinds (RTRV pk bits 3 to 5) and positions (bits 0 to 2)
 $const: int64 CM_LINE <- 0;
@@ -5817,6 +5819,7 @@ $fn: tr_new(ptr cx, int64 total, int64 nf) -> ptr {
     wr(tr, TF_RESNM, arena_alloc(cx, 65536 * 8) as int64); wr(tr, TF_RESNL, arena_alloc(cx, 65536 * 8) as int64);
     wr(tr, TF_CODE, arena_alloc(cx, cap * 8) as int64); wr(tr, TF_UREF, arena_alloc(cx, cap * 8) as int64); wr(tr, TF_XTI, arena_alloc(cx, cap * 8) as int64);
     wr(tr, TF_XTP, arena_alloc(cx, cap * 8) as int64); wr(tr, TF_XTL, arena_alloc(cx, cap * 8) as int64);
+    wr(tr, TF_DTG, arena_alloc(cx, cap * 8) as int64);
     wr(tr, TF_NMHN, hn);
     wr(tr, TF_NMT, arena_alloc(cx, hn * 8) as int64);
     z <- 0;
@@ -6660,6 +6663,8 @@ $fn: tr_write_rast(ptr cx, ptr tr) -> ptr {
         $var: int64 imp <- 0 - 1;
         $var: int64 uref <- 0 - 1;
         $var: int64 xti <- 0 - 1;
+        $var: int64 dtg <- 0 - 1;
+        $if (s1 == 1) { dtg <- trg(tr, TF_GPT, i); }
         $if (o >= 0) {
             flg <- trg(tr, TF_FLG, o); lit <- trg(tr, TF_ALIT, o); atx <- trg(tr, TF_ATXT, o); imp <- trg(tr, TF_IMPREF, o);
             $if (s1 == 1) { uref <- trg(tr, TF_UREF, o); xti <- trg(tr, TF_XTI, o); }
@@ -6671,6 +6676,7 @@ $fn: tr_write_rast(ptr cx, ptr tr) -> ptr {
         $if (s1 == 1) {
             $if (xti >= 0) { na <- na + 1; }
             $if (uref >= 0) { na <- na + 1; }
+            $if (dtg >= 0) { na <- na + 1; }
         } $else $if (atx >= 0) { na <- na + 1; }
         $if (imp >= 0) { na <- na + 1; }
         bwu(b, na as uint64);
@@ -6678,6 +6684,7 @@ $fn: tr_write_rast(ptr cx, ptr tr) -> ptr {
             # in ascending order of the full code: the import reference (0x8608, written with the escape tag), then the tags of category 0xB
             $if (imp >= 0) { bb_u8(b, 255); bb_u8(b, 0x08); bb_u8(b, 0x86); bb_u8(b, 4); bwu(b, imp as uint64); }
             $if (xti >= 0) { bb_u8(b, 0); bb_u8(b, 7); bwu(b, xti as uint64); }
+            $if (dtg >= 0) { bb_u8(b, 9); bb_u8(b, 9); bb_u8(b, dtg as uint64); }
             $if ((flg & 1) != 0) { bb_u8(b, 12); bb_u8(b, 8); }
             $if (lit >= 0) { bb_u8(b, 14); bb_u8(b, 3); bwu(b, lit as uint64); }
             $if (uref >= 0) { bb_u8(b, 15); bb_u8(b, 2); bwu(b, uref as uint64); }
@@ -6884,7 +6891,7 @@ $fn: tr_decode(ptr cx, ptr dp) -> int64 {
         }
         $if (ok == 0) { $ret tr_bad(cx, "RAST: a kind that is not in the schema"); }
         trs(tr, TF_KIND, i, kind); trs(tr, TF_NCH, i, nch); trs(tr, TF_ATXT, i, 0 - 1); trs(tr, TF_ALIT, i, 0 - 1); trs(tr, TF_FLG, i, 0); trs(tr, TF_IMPREF, i, 0 - 1);
-        trs(tr, TF_CODE, i, code); trs(tr, TF_UREF, i, 0 - 1);
+        trs(tr, TF_CODE, i, code); trs(tr, TF_UREF, i, 0 - 1); trs(tr, TF_DTG, i, 0 - 1);
         $var: int64 lastt <- 0 - 1;
         $var: int64 a <- 0;
         $while (a < na) {
@@ -6899,6 +6906,7 @@ $fn: tr_decode(ptr cx, ptr dp) -> int64 {
             $if (schema == 1) {
                 $if (full == 0x8608 && vt == 4) { trs(tr, TF_IMPREF, i, br_uleb(cx, 5) as int64); }
                 $else $if (full == 0x8B00 && vt == 7) { trs(tr, TF_ATXT, i, br_uleb(cx, 5) as int64); }
+                $else $if (full == 0x8B09 && vt == 9) { trs(tr, TF_DTG, i, br_byte(cx)); }
                 $else $if (full == 0x8B0C && vt == 8) { trs(tr, TF_FLG, i, trg(tr, TF_FLG, i) | 1); }
                 $else $if (full == 0x8B0E && vt == 3) { trs(tr, TF_ALIT, i, br_uleb(cx, 5) as int64); }
                 $else $if (full == 0x8B0F && vt == 2) { trs(tr, TF_UREF, i, br_uleb(cx, 5) as int64); }
@@ -6916,6 +6924,8 @@ $fn: tr_decode(ptr cx, ptr dp) -> int64 {
         $if (rd(cx, B_RERR) != 0) { $ret tr_bad(cx, "RAST: truncated attribute"); }
         $if (trg(tr, TF_ATXT, i) >= 0) { $if (trg(tr, TF_ATXT, i) != ntext7) { $ret tr_bad(cx, "RAST: text references are not in order"); } ntext7 <- ntext7 + 1; }
         $if (trg(tr, TF_ALIT, i) >= nlit) { $ret tr_bad(cx, "RAST: literal out of range"); }
+        $if (schema == 1 && ((code == 0x8707) != (trg(tr, TF_DTG, i) >= 0))) { $ret tr_bad(cx, "RAST: a dtype tag belongs to a dtype node and only to it"); }
+        $if (schema == 1 && code == 0x8707 && !dt_valid(trg(tr, TF_DTG, i))) { $ret tr_bad(cx, "RAST: a dtype tag that the table does not define"); }
         i <- i + 1;
     }
     $if (br_left(cx) != 0) { $ret tr_bad(cx, "RAST: trailing bytes"); }
@@ -7565,6 +7575,7 @@ $fn: cl_stmt_code(ptr cl, int64 n) -> int64 {
     $if (c == 0x1100 || c == 0x1200) { cls(cl, 4, 1); }
     $if (c == 0x1000 || c == 0x1001 || c == 0x1100 || c == 0x1200) { $ret 0x8604; }
     $if (c == 0xB100) { $ret 0x8608; }
+    $if (c == 0x2502) { $ret 0x8902; }
     $if (c >= 0x9000) { $ret c; }
     $ret 0x8603;
 }
@@ -7646,7 +7657,7 @@ $fn: tr_kind1(ptr cx, ptr tr, int64 code, int64 parent, int64 nch) -> int64 {
     $if (code == 0x8600) { $if (parent == 0) { $ret TR_ROOT; } $ret 0 - 1; }
     $if (parent == 0) { $ret 0 - 1; }
     $if (parent == TR_ROOT || parent == TR_BLOCK) {
-        $if (code == 0x8603 || code == 0x8604 || code == 0x8605 || code == 0x8608) { $ret TR_STMT; }
+        $if (code == 0x8603 || code == 0x8604 || code == 0x8605 || code == 0x8608 || code == 0x8902) { $ret TR_STMT; }
         $if (code >= 0x9000 && trg(tr, TF_CWR, code) >= 0) { $ret TR_STMT; }
         $ret 0 - 1;
     }
@@ -7655,6 +7666,7 @@ $fn: tr_kind1(ptr cx, ptr tr, int64 code, int64 parent, int64 nch) -> int64 {
     $if (code == 0x850C) { $ret TR_BRACK; }
     $if (code == 0x8500 || code == 0x8501 || code == 0x8502 || code == 0x8504 || code == 0x8505 || code == 0x8506 || code == 0x8507 || code == 0x8508 || code == 0x8509 || code == 0x860D) { $ret TR_GROUP; }
     $if (code == 0x9200 && nch > 0) { $ret TR_GROUP; }
+    $if (nch > 0 && ((code >= 0x8700 && code <= 0x8706) || code == 0x8707 || code == 0x870C || code == 0x8907)) { $ret TR_GROUP; }
     $if (code == 0x8406) { $ret TR_COMMA; }
     $if (code == 0x8200 || code == 0x8201) { $ret TR_NUM; }
     $if (code == 0x8202 || code == 0x8204 || code == 0x8205 || code == 0x8206) { $ret TR_STR; }
@@ -7808,6 +7820,8 @@ $const: int64 GP_ST <- 20;
 $const: int64 GP_EN <- 21;
 $const: int64 GP_AN <- 22;
 $const: int64 GP_M <- 24;
+$const: int64 GP_TG <- 26;
+$const: int64 GP_OTG <- 27;
 $const: int64 GP_SIZE <- 320;
 $fn: gpg(ptr gp, int64 i) -> int64 { $ret rd(gp, i * 8); }
 $fn: gps(ptr gp, int64 i, int64 v) -> void { wr(gp, i * 8, v); }
@@ -7817,7 +7831,7 @@ $fn: gp_new(ptr gp, int64 code, int64 old) -> int64 {
     $var: int64 t <- gpg(gp, GP_NT);
     $if (t >= gpg(gp, GP_CAP)) { tr_fail(gpg(gp, 1) as ptr, "the source tree is too large to group"); }
     gpw(gp, GP_C, t, code); gpw(gp, GP_O, t, old); gpw(gp, GP_F, t, 0 - 1); gpw(gp, GP_N, t, 0 - 1); gpw(gp, GP_L, t, 0 - 1);
-    gpw(gp, GP_NCH, t, 0); gpw(gp, GP_AN, t, 0 - 1); gpw(gp, GP_M, t, 0);
+    gpw(gp, GP_NCH, t, 0); gpw(gp, GP_AN, t, 0 - 1); gpw(gp, GP_M, t, 0); gpw(gp, GP_TG, t, 0 - 1);
     $if (old >= 0) { gpw(gp, GP_ST, t, trg(gpg(gp, 0) as ptr, TF_NS, old)); gpw(gp, GP_EN, t, trg(gpg(gp, 0) as ptr, TF_NE, old)); }
     $else { gpw(gp, GP_ST, t, 4611686018427387904); gpw(gp, GP_EN, t, 0 - 1); }
     gps(gp, GP_NT, t + 1);
@@ -7884,6 +7898,247 @@ $fn: gp_oplevel(ptr gp, int64 t) -> int64 {
     $if (name_is(tp, n, "*") || name_is(tp, n, "/") || name_is(tp, n, "%") || name_is(tp, n, "//")) { $ret 8; }
     $ret 0 - 1;
 }
+# ---- written types: the dtype tag nodes (0x8707) and the type expressions (0x8700 to 0x8706, 0x870C) ----
+# the width nibble of a dtype spelling after its family name (the tables of vetra-dtypes.md section 6); family 4 int, 5 uint, 6 float, 7 char, 8 byte; -1 when there is none
+$fn: dt_wid(ptr p, int64 n, int64 fam) -> int64 {
+    $if (fam == 4 || fam == 5) {
+        $if (name_is(p, n, "8")) { $ret 0; }
+        $if (name_is(p, n, "16")) { $ret 1; }
+        $if (name_is(p, n, "32")) { $ret 2; }
+        $if (name_is(p, n, "64")) { $ret 3; }
+        $if (name_is(p, n, "128")) { $ret 4; }
+        $if (name_is(p, n, "256")) { $ret 5; }
+        $if (name_is(p, n, "512")) { $ret 6; }
+        $if (name_is(p, n, "1k")) { $ret 7; }
+        $if (name_is(p, n, "4")) { $ret 8; }
+        $if (name_is(p, n, "2k")) { $ret 9; }
+        $if (name_is(p, n, "4k")) { $ret 10; }
+        $if (name_is(p, n, "8k")) { $ret 11; }
+        $if (fam == 5 && name_is(p, n, "16k")) { $ret 12; }
+        $ret 0 - 1;
+    }
+    $if (fam == 6) {
+        $if (name_is(p, n, "16")) { $ret 1; }
+        $if (name_is(p, n, "32")) { $ret 2; }
+        $if (name_is(p, n, "64")) { $ret 3; }
+        $if (name_is(p, n, "128")) { $ret 4; }
+        $if (name_is(p, n, "256")) { $ret 5; }
+        $if (name_is(p, n, "512")) { $ret 6; }
+        $if (name_is(p, n, "1k")) { $ret 7; }
+        $if (name_is(p, n, "2k")) { $ret 11; }
+        $if (name_is(p, n, "4k")) { $ret 12; }
+        $if (name_is(p, n, "8k")) { $ret 13; }
+        $if (name_is(p, n, "16k")) { $ret 14; }
+        $ret 0 - 1;
+    }
+    $if (fam == 7) {
+        $if (name_is(p, n, "8")) { $ret 0; }
+        $if (name_is(p, n, "16")) { $ret 1; }
+        $if (name_is(p, n, "32")) { $ret 2; }
+        $ret 0 - 1;
+    }
+    $if (name_is(p, n, "16")) { $ret 1; }
+    $if (name_is(p, n, "32")) { $ret 2; }
+    $if (name_is(p, n, "64")) { $ret 3; }
+    $if (name_is(p, n, "128")) { $ret 4; }
+    $if (name_is(p, n, "256")) { $ret 5; }
+    $if (name_is(p, n, "512")) { $ret 6; }
+    $if (name_is(p, n, "1k")) { $ret 7; }
+    $if (name_is(p, n, "4")) { $ret 8; }
+    $ret 0 - 1;
+}
+# the 8-bit dtype tag of a type spelling (base nibble, width nibble), -1 when the spelling is not a dtype
+$fn: dt_tag(ptr p, int64 n) -> int64 {
+    $if (name_is(p, n, "void")) { $ret 0; }
+    $if (name_is(p, n, "never")) { $ret 16; }
+    $if (name_is(p, n, "any")) { $ret 32; }
+    $if (name_is(p, n, "bool")) { $ret 48; }
+    $if (name_is(p, n, "int")) { $ret 66; }
+    $if (name_is(p, n, "long")) { $ret 67; }
+    $if (name_is(p, n, "uint")) { $ret 82; }
+    $if (name_is(p, n, "ulong")) { $ret 83; }
+    $if (name_is(p, n, "float")) { $ret 98; }
+    $if (name_is(p, n, "double")) { $ret 99; }
+    $if (name_is(p, n, "byte")) { $ret 128; }
+    $if (name_is(p, n, "str")) { $ret 144; }
+    $if (name_is(p, n, "str16")) { $ret 145; }
+    $if (name_is(p, n, "str32")) { $ret 146; }
+    $if (name_is(p, n, "cstr")) { $ret 152; }
+    $if (name_is(p, n, "bstr")) { $ret 153; }
+    $if (name_is(p, n, "i8")) { $ret 64; }
+    $if (name_is(p, n, "i16")) { $ret 65; }
+    $if (name_is(p, n, "i32")) { $ret 66; }
+    $if (name_is(p, n, "i64")) { $ret 67; }
+    $if (name_is(p, n, "i128")) { $ret 68; }
+    $if (name_is(p, n, "u8")) { $ret 80; }
+    $if (name_is(p, n, "u16")) { $ret 81; }
+    $if (name_is(p, n, "u32")) { $ret 82; }
+    $if (name_is(p, n, "u64")) { $ret 83; }
+    $if (name_is(p, n, "f16")) { $ret 97; }
+    $if (name_is(p, n, "f32")) { $ret 98; }
+    $if (name_is(p, n, "f64")) { $ret 99; }
+    $if (name_is(p, n, "f128")) { $ret 100; }
+    $var: int64 fam <- 0 - 1;
+    $var: int64 pl <- 0;
+    $if (n > 4 && mem_eq(p, "uint", 4)) { fam <- 5; pl <- 4; }
+    $else $if (n > 3 && mem_eq(p, "int", 3)) { fam <- 4; pl <- 3; }
+    $else $if (n > 5 && mem_eq(p, "float", 5)) { fam <- 6; pl <- 5; }
+    $else $if (n > 4 && mem_eq(p, "char", 4)) { fam <- 7; pl <- 4; }
+    $else $if (n > 4 && mem_eq(p, "byte", 4)) { fam <- 8; pl <- 4; }
+    $if (fam < 0) { $ret 0 - 1; }
+    $var: int64 w <- dt_wid(p + pl, n - pl, fam);
+    $if (w < 0) { $ret 0 - 1; }
+    $ret fam * 16 + w;
+}
+# a tag byte that the dtype table defines
+$fn: dt_valid(int64 tag) -> bool {
+    $if (tag < 0 || tag > 255) { $ret false; }
+    $var: int64 b <- tag >&s 4;
+    $var: int64 w <- tag & 15;
+    $if (b <= 3) { $ret w == 0; }
+    $if (b == 4) { $ret w <= 11; }
+    $if (b == 5) { $ret w <= 12; }
+    $if (b == 6) { $ret (w >= 1 && w <= 7) || (w >= 11 && w <= 14); }
+    $if (b == 7) { $ret w <= 2; }
+    $if (b == 8) { $ret w <= 7 || w == 8; }
+    $if (b == 9) { $ret w <= 2 || w == 8 || w == 9; }
+    $if (b == 10 || b == 11 || b == 12) { $ret true; }
+    $ret false;
+}
+$fn: gp_dtag(ptr gp, int64 t) -> int64 {
+    $var: ptr tr <- gpg(gp, 0) as ptr;
+    $if (t < 0 || trg(tr, TF_KIND, t) != TR_WORD) { $ret 0 - 1; }
+    $var: int64 x <- trg(tr, TF_ATXT, t);
+    $ret dt_tag(trg(tr, TF_TP, x) as ptr, trg(tr, TF_TL, x));
+}
+$fn: gp_name_word(ptr gp, int64 t) -> bool {
+    $var: ptr tr <- gpg(gp, 0) as ptr;
+    $ret t >= 0 && trg(tr, TF_KIND, t) == TR_WORD && !gp_keyword(gp, t);
+}
+# a type at the current position: the node, or -1
+$fn: gp_type(ptr gp) -> int64 {
+    $var: ptr tr <- gpg(gp, 0) as ptr;
+    $var: int64 t <- gp_cur(gp);
+    $if (t < 0) { $ret 0 - 1; }
+    $if (gp_isop(gp, t, "&")) {
+        gps(gp, 10, gpg(gp, 10) + 1);
+        $var: int64 opn <- gp_operand(gp, t);
+        $var: int64 mt <- 0 - 1;
+        $var: int64 mw <- gp_cur(gp);
+        $if (mw >= 0 && tr_is_word(tr, mw, "mut")) { gps(gp, 10, gpg(gp, 10) + 1); mt <- gp_operand(gp, mw); }
+        $var: int64 inner <- gp_type(gp);
+        $if (inner < 0) { $ret 0 - 1; }
+        $ret gp_wrap(gp, 0x8703, opn, mt, inner, 0 - 1);
+    }
+    $if (trg(tr, TF_KIND, t) != TR_WORD) { $ret 0 - 1; }
+    $var: int64 nx <- gp_at(gp, gpg(gp, 10) + 1);
+    $var: bool fnw <- tr_is_word(tr, t, "$fn") || tr_is_word(tr, t, "Fn") || tr_is_word(tr, t, "FnMut") || tr_is_word(tr, t, "FnOnce");
+    $if (fnw && nx >= 0 && trg(tr, TF_KIND, nx) == TR_PAREN) {
+        gps(gp, 10, gpg(gp, 10) + 2);
+        $var: int64 kw <- gp_operand(gp, t);
+        $var: int64 pn <- gp_operand(gp, nx);
+        gpw(gp, GP_M, pn, 6);
+        $var: int64 ar <- gp_cur(gp);
+        $if (ar < 0 || !gp_isop(gp, ar, "->")) { $ret 0 - 1; }
+        gps(gp, 10, gpg(gp, 10) + 1);
+        $var: int64 an <- gp_operand(gp, ar);
+        $var: int64 rt <- gp_type(gp);
+        $if (rt < 0) { $ret 0 - 1; }
+        $ret gp_wrap(gp, 0x8705, kw, pn, an, rt);
+    }
+    $var: bool path <- nx >= 0 && trg(tr, TF_CODE, nx) == 0x8409;
+    $if (!path && nx >= 0 && trg(tr, TF_KIND, nx) == TR_BRACK && (tr_is_word(tr, t, "Arr") || tr_is_word(tr, t, "$arr"))) {
+        gps(gp, 10, gpg(gp, 10) + 2);
+        $var: int64 kw2 <- gp_operand(gp, t);
+        $var: int64 bk <- gp_operand(gp, nx);
+        gpw(gp, GP_M, bk, 6);
+        $ret gp_wrap(gp, 0x8702, kw2, bk, 0 - 1, 0 - 1);
+    }
+    $var: int64 tag <- gp_dtag(gp, t);
+    $if (!path && tag >= 0) {
+        gps(gp, 10, gpg(gp, 10) + 1);
+        $var: int64 d <- gp_wrap(gp, 0x8707, gp_operand(gp, t), 0 - 1, 0 - 1, 0 - 1);
+        gpw(gp, GP_TG, d, tag);
+        $ret d;
+    }
+    $if (!path && tr_is_word(tr, t, "ptr")) {
+        gps(gp, 10, gpg(gp, 10) + 1);
+        $ret gp_wrap(gp, 0x8704, gp_operand(gp, t), 0 - 1, 0 - 1, 0 - 1);
+    }
+    $if (!path && tr_is_word(tr, t, "_")) {
+        gps(gp, 10, gpg(gp, 10) + 1);
+        $ret gp_wrap(gp, 0x870C, gp_operand(gp, t), 0 - 1, 0 - 1, 0 - 1);
+    }
+    $if (!gp_name_word(gp, t)) { $ret 0 - 1; }
+    gps(gp, 10, gpg(gp, 10) + 1);
+    $var: int64 nm <- gp_wrap(gp, 0x8700, gp_operand(gp, t), 0 - 1, 0 - 1, 0 - 1);
+    $loop {
+        $var: int64 sep <- gp_cur(gp);
+        $var: int64 seg <- gp_at(gp, gpg(gp, 10) + 1);
+        $if (sep < 0 || trg(tr, TF_CODE, sep) != 0x8409 || !gp_name_word(gp, seg)) { $break; }
+        gp_add(gp, nm, gp_operand(gp, sep)); gp_add(gp, nm, gp_operand(gp, seg));
+        gps(gp, 10, gpg(gp, 10) + 2);
+    }
+    $var: int64 br <- gp_cur(gp);
+    $if (br >= 0 && trg(tr, TF_KIND, br) == TR_BRACK) {
+        gps(gp, 10, gpg(gp, 10) + 1);
+        $var: int64 bn <- gp_operand(gp, br);
+        gpw(gp, GP_M, bn, 6);
+        $ret gp_wrap(gp, 0x8701, nm, bn, 0 - 1, 0 - 1);
+    }
+    $ret nm;
+}
+# the type written at the elements lo to hi of the current list: the node (the position after it in gp word 28), or -1 with the nodes made for it dropped
+$fn: gp_type_at(ptr gp, int64 lo, int64 hi) -> int64 {
+    $var: int64 sp <- gpg(gp, 10);
+    $var: int64 sh <- gpg(gp, 11);
+    $var: int64 mark <- gpg(gp, GP_NT);
+    gps(gp, 10, lo); gps(gp, 11, hi);
+    $var: int64 e <- gp_type(gp);
+    $var: int64 endp <- gpg(gp, 10);
+    gps(gp, 10, sp); gps(gp, 11, sh);
+    $if (e < 0) { gps(gp, GP_NT, mark); $ret 0 - 1; }
+    gps(gp, 28, endp);
+    $ret e;
+}
+# one element of a list of types or of the brackets of a written type: a type, then perhaps `: dimensions`; else an expression; else flat
+$fn: gp_tyelem(ptr gp, int64 t, int64 a, int64 i) -> void {
+    $var: ptr tr <- gpg(gp, 0) as ptr;
+    $var: int64 ty <- gp_type_at(gp, a, i);
+    $if (ty >= 0) {
+        $var: int64 e <- gpg(gp, 28);
+        gp_add(gp, t, ty);
+        $if (e >= i) { $ret; }
+        $if (trg(tr, TF_CODE, gp_at(gp, e)) == 0x8408) {
+            gp_add(gp, t, gp_operand(gp, gp_at(gp, e)));
+            e <- e + 1;
+        }
+        $if (e >= i) { $ret; }
+        $var: int64 x <- gp_range(gp, e, i);
+        $if (x >= 0) { gp_add(gp, t, x); } $else { gp_flat(gp, t, e, i); }
+        $ret;
+    }
+    $var: int64 x2 <- gp_range(gp, a, i);
+    $if (x2 >= 0) { gp_add(gp, t, x2); } $else { gp_flat(gp, t, a, i); }
+}
+# one parameter: `Type name [<- default]` or `name: Type [<- default]`, else flat
+$fn: gp_param(ptr gp, int64 t, int64 a, int64 i) -> void {
+    $var: ptr tr <- gpg(gp, 0) as ptr;
+    $var: int64 ty <- gp_type_at(gp, a, i);
+    $if (ty >= 0) {
+        $var: int64 e <- gpg(gp, 28);
+        $if (e < i && gp_name_word(gp, gp_at(gp, e))) { gp_add(gp, t, ty); gp_flat(gp, t, e, i); $ret; }
+    }
+    $if (i - a >= 3 && gp_name_word(gp, gp_at(gp, a)) && trg(tr, TF_CODE, gp_at(gp, a + 1)) == 0x8408) {
+        $var: int64 ty2 <- gp_type_at(gp, a + 2, i);
+        $if (ty2 >= 0) {
+            $var: int64 e2 <- gpg(gp, 28);
+            gp_flat(gp, t, a, a + 2); gp_add(gp, t, ty2); gp_flat(gp, t, e2, i);
+            $ret;
+        }
+    }
+    gp_flat(gp, t, a, i);
+}
 # a conditional expression: $if (condition) { value } $else { value }
 $fn: gp_cond(ptr gp, int64 t) -> int64 {
     $var: ptr tr <- gpg(gp, 0) as ptr;
@@ -7925,9 +8180,13 @@ $fn: gp_lambda(ptr gp, int64 t) -> int64 {
     gp_add(gp, w, gp_operand(gp, t));
     $if (nm >= 0) { gp_add(gp, w, gp_operand(gp, nm)); }
     $var: int64 po <- gp_operand(gp, p);
-    gpw(gp, GP_C, po, 0x860A); gpw(gp, GP_M, po, 3);
+    gpw(gp, GP_C, po, 0x860A); gpw(gp, GP_M, po, 7);
     gp_add(gp, w, po);
-    gp_flat(gp, w, j, c);
+    $if (c > j) {
+        gp_add(gp, w, gp_operand(gp, gp_at(gp, j)));
+        $var: int64 lty <- gp_type_at(gp, j + 1, c);
+        $if (lty >= 0 && gpg(gp, 28) == c) { gp_add(gp, w, lty); } $else { gp_flat(gp, w, j + 1, c); }
+    }
     gp_add(gp, w, gp_operand(gp, gp_at(gp, c)));
     $var: int64 b <- gp_at(gp, c + 1);
     $if (c + 2 == hi && trg(tr, TF_KIND, b) == TR_BLOCK) { gp_add(gp, w, gp_operand(gp, b)); }
@@ -7998,8 +8257,9 @@ $fn: gp_postfix(ptr gp) -> int64 {
         }
         $if (k == TR_WORD && tr_is_word(tr, t, "as") && gp_at(gp, gpg(gp, 10) + 1) >= 0 && trg(tr, TF_KIND, gp_at(gp, gpg(gp, 10) + 1)) == TR_WORD) {
             $var: int64 asn <- gp_operand(gp, t);
-            $var: int64 ty <- gp_operand(gp, gp_at(gp, gpg(gp, 10) + 1));
-            gps(gp, 10, gpg(gp, 10) + 2);
+            gps(gp, 10, gpg(gp, 10) + 1);
+            $var: int64 ty <- gp_type(gp);
+            $if (ty < 0) { $ret 0 - 1; }
             $var: int64 w4 <- gp_wrap(gp, 0x8505, p, asn, ty, 0 - 1);
             gpw(gp, GP_AN, w4, trg(tr, TF_NS, t));
             p <- w4; $continue;
@@ -8082,7 +8342,9 @@ $fn: gp_elems(ptr gp, int64 t, int64 old, int64 wrap) -> void {
     $var: int64 i <- 0;
     $while (i <= n) {
         $if (i == n || trg(tr, TF_KIND, rd(sb, i * 8)) == TR_COMMA) {
-            $if (i > a) {
+            $if (i > a && wrap == 3) { gp_tyelem(gp, t, a, i); }
+            $else $if (i > a && wrap == 4) { gp_param(gp, t, a, i); }
+            $else $if (i > a) {
                 $var: int64 e <- gp_range(gp, a, i);
                 $if (e < 0) { gp_flat(gp, t, a, i); }
                 $else $if (wrap == 1) { gp_add(gp, t, gp_wrap(gp, 0x860D, e, 0 - 1, 0 - 1, 0 - 1)); }
@@ -8111,6 +8373,26 @@ $fn: gp_stmt(ptr gp, int64 t, int64 old) -> void {
     $var: int64 i <- 0;
     $while (i < n && ai < 0) { $if (gp_assign_op(gp, rd(sb, i * 8))) { ai <- i; } i <- i + 1; }
     $if (code == 0x8604) {
+        # `$var: Type name [<- value]`: the written type is a type node
+        $var: int64 bmark <- gpg(gp, GP_NT);
+        $var: int64 bty <- 0 - 1;
+        $var: int64 bte <- 0 - 1;
+        $if (n >= 4 && trg(tr, TF_CODE, rd(sb, 8)) == 0x8408) {
+            bty <- gp_type_at(gp, 2, n);
+            $if (bty >= 0) {
+                bte <- gpg(gp, 28);
+                $if (!gp_name_word(gp, gp_at(gp, bte)) || (ai >= 0 && ai < bte)) { gps(gp, GP_NT, bmark); bty <- 0 - 1; }
+            }
+        }
+        $if (bty >= 0) {
+            gp_flat(gp, t, 0, 2);
+            gp_add(gp, t, bty);
+            $if (ai < 0) { gp_flat(gp, t, bte, n); $ret; }
+            gp_flat(gp, t, bte, ai + 1);
+            $var: int64 be <- gp_range(gp, ai + 1, n);
+            $if (be >= 0) { gp_add(gp, t, be); } $else { gp_flat(gp, t, ai + 1, n); }
+            $ret;
+        }
         $if (ai < 0) { gp_flat(gp, t, 0, n); $ret; }
         gp_flat(gp, t, 0, ai + 1);
         $var: int64 e <- gp_range(gp, ai + 1, n);
@@ -8122,16 +8404,37 @@ $fn: gp_stmt(ptr gp, int64 t, int64 old) -> void {
         $if (gp_keyword(gp, rd(sb, 0))) { st <- 1; gp_add(gp, t, gp_operand(gp, rd(sb, 0))); }
         $if (st >= n) { $ret; }
         $var: int64 e2 <- gp_range(gp, st, n);
-        $if (e2 >= 0) { gp_add(gp, t, e2); } $else { gp_flat(gp, t, st, n); }
+        $if (e2 >= 0) { gp_add(gp, t, e2); $ret; }
+        # `[$field][:] Type name [<- default]`
+        $var: int64 s2 <- st;
+        $if (st == 1 && trg(tr, TF_CODE, rd(sb, st * 8)) == 0x8408) { s2 <- st + 1; }
+        $var: int64 fmark <- gpg(gp, GP_NT);
+        $var: int64 fty <- gp_type_at(gp, s2, n);
+        $if (fty >= 0) {
+            $var: int64 fe <- gpg(gp, 28);
+            $if (gp_name_word(gp, gp_at(gp, fe))) {
+                $if (s2 > st) { gp_add(gp, t, gp_operand(gp, rd(sb, st * 8))); }
+                gp_add(gp, t, fty); gp_flat(gp, t, fe, n);
+                $ret;
+            }
+            gps(gp, GP_NT, fmark);
+        }
+        gp_flat(gp, t, st, n);
         $ret;
     }
     $var: int64 params <- 0;
+    $var: bool defn <- n >= 4 && trg(tr, TF_CODE, rd(sb, 8)) == 0x8408 && gp_name_word(gp, rd(sb, 16)) && trg(tr, TF_KIND, rd(sb, 24)) == TR_BRACK && (tr_is_word(tr, rd(sb, 0), "$fn") || tr_is_word(tr, rd(sb, 0), "$struct") || tr_is_word(tr, rd(sb, 0), "$enum") || tr_is_word(tr, rd(sb, 0), "$union") || tr_is_word(tr, rd(sb, 0), "$impl") || tr_is_word(tr, rd(sb, 0), "$trait") || tr_is_word(tr, rd(sb, 0), "$cls") || tr_is_word(tr, rd(sb, 0), "$type"));
     i <- 0;
     $while (i < n) {
         $var: int64 c <- rd(sb, i * 8);
         $var: int64 o <- gp_operand(gp, c);
-        $if (code == 0x9000 && params == 0 && trg(tr, TF_KIND, c) == TR_PAREN) { gpw(gp, GP_C, o, 0x860A); gpw(gp, GP_M, o, 3); params <- 1; }
+        $if (code == 0x9000 && params == 0 && trg(tr, TF_KIND, c) == TR_PAREN) { gpw(gp, GP_C, o, 0x860A); gpw(gp, GP_M, o, 7); params <- 1; }
+        $if (defn && i == 3) { o <- gp_wrap(gp, 0x8907, o, 0 - 1, 0 - 1, 0 - 1); }
         gp_add(gp, t, o);
+        $if (code == 0x9000 && params == 1 && gp_isop(gp, c, "->")) {
+            $var: int64 rty <- gp_type_at(gp, i + 1, n);
+            $if (rty >= 0) { gp_add(gp, t, rty); i <- gpg(gp, 28); $continue; }
+        }
         i <- i + 1;
     }
 }
@@ -8148,6 +8451,8 @@ $fn: gp_expand(ptr gp, int64 t) -> void {
     $else $if (m == 4) { gp_stmt(gp, t, old); }
     $else $if (m == 5) { gp_elems(gp, t, old, 0); }
     $else $if (m == 2) { gp_elems(gp, t, old, 1); }
+    $else $if (m == 6) { gp_elems(gp, t, old, 3); }
+    $else $if (m == 7) { gp_elems(gp, t, old, 4); }
     gpw(gp, GP_M, t, 0);
 }
 $fn: gp_ser(ptr gp, int64 t) -> void {
@@ -8158,6 +8463,7 @@ $fn: gp_ser(ptr gp, int64 t) -> void {
     $var: int64 old <- gpa(gp, GP_O, t);
     wr(gpg(gp, 12) as ptr, k * 8, old); wr(gpg(gp, 13) as ptr, k * 8, gpa(gp, GP_C, t)); wr(gpg(gp, 14) as ptr, k * 8, gpa(gp, GP_NCH, t));
     wr(gpg(gp, 18) as ptr, k * 8, gpa(gp, GP_ST, t)); wr(gpg(gp, 19) as ptr, k * 8, gpa(gp, GP_EN, t)); wr(gpg(gp, 23) as ptr, k * 8, gpa(gp, GP_AN, t));
+    wr(gpg(gp, GP_OTG) as ptr, k * 8, gpa(gp, GP_TG, t));
     $if (old >= 0) { wr(gpg(gp, 16) as ptr, old * 8, k); }
     $var: int64 c <- gpa(gp, GP_F, t);
     $while (c >= 0) { gp_ser(gp, c); c <- gpa(gp, GP_N, c); }
@@ -8176,6 +8482,7 @@ $fn: tr_group(ptr cx, ptr tr) -> void {
     gps(gp, 18, arena_alloc(cx, cap * 8) as int64); gps(gp, 19, arena_alloc(cx, cap * 8) as int64);
     gps(gp, GP_ST, arena_alloc(cx, cap * 8) as int64); gps(gp, GP_EN, arena_alloc(cx, cap * 8) as int64); gps(gp, GP_AN, arena_alloc(cx, cap * 8) as int64);
     gps(gp, 23, arena_alloc(cx, cap * 8) as int64); gps(gp, GP_M, arena_alloc(cx, cap * 8) as int64);
+    gps(gp, GP_TG, arena_alloc(cx, cap * 8) as int64); gps(gp, GP_OTG, arena_alloc(cx, cap * 8) as int64);
     gps(gp, 15, 0);
     $var: int64 f <- 0;
     $while (f < rd(tr, TF_NF)) {
@@ -8184,7 +8491,7 @@ $fn: tr_group(ptr cx, ptr tr) -> void {
         f <- f + 1;
     }
     wr(tr, TF_GPN, gpg(gp, 15)); wr(tr, TF_GPO, gpg(gp, 12)); wr(tr, TF_GPC, gpg(gp, 13)); wr(tr, TF_GPH, gpg(gp, 14));
-    wr(tr, TF_GPS, gpg(gp, 18)); wr(tr, TF_GPE, gpg(gp, 19)); wr(tr, TF_GPA, gpg(gp, 23)); wr(tr, TF_GPI, gpg(gp, 16));
+    wr(tr, TF_GPS, gpg(gp, 18)); wr(tr, TF_GPE, gpg(gp, 19)); wr(tr, TF_GPA, gpg(gp, 23)); wr(tr, TF_GPI, gpg(gp, 16)); wr(tr, TF_GPT, gpg(gp, GP_OTG));
 }
 # the number of a node of the scanned tree in the written tree
 $fn: tr_wid(ptr tr, int64 old) -> int64 {
