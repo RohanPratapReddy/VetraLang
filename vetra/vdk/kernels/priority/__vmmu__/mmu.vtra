@@ -1,0 +1,3830 @@
+$lang: 6;
+# ============================================================================
+# __vmmu__ : the virtual memory management unit of the Ring-0 executor
+# Location: vetra/vdk/kernels/priority/__vmmu__/mmu.vtra
+#
+# Specifications: docs/engines/memory-safety.md (Sections 2, 4.3-4.5, 7-11, 13, 16, 18, 19),
+#   docs/conventions/dunder-variables-and-special-identifiers.md (registry entries of __vmmu__, __stackpointer__,
+#   __addr_trans_table__, __addr_ref_table__), docs/std/systems/std-interrupts-library.md (#PF, IST, TLB shootdown),
+#   docs/std/core/std-memory-ops-and-casting-library.md (translate, pin, DMA, bus handles).
+#
+# One instance (the "unit") is one block of memory that holds, behind a sealed header: the translation table and the
+# reference table (open addressed, row checksums, three copies of the headers), the live extent map of the stack pointer,
+# the epoch based reclamation state, the page tables of every supported architecture, the TLBs of the simulated
+# processors with the shootdown mailboxes, the device translation (IOMMU) tables, a simulated physical memory with
+# SECDED error correction, the frame metadata, the memory colour tags, the checkpoint slots and the event log.
+# Everything is deterministic for a given seed. Hardware that is absent on the host is replaced by this model, which
+# is the same code path as the one that drives real hardware through the backend (docs/engines/memory-safety.md Section 19).
+#
+# Execution classes: COMPUTE = pure, wait free; ASYNC = completes through a later step call; GATE = SYNC-GATE of
+# Section 16.6 (table commit, TLB shootdown, pin commit, capability trap, strict fence).
+# ============================================================================
+
+# ---- sizes, kinds, error codes -------------------------------------------------------------------------------------------
+$const: int64 PAGE_BYTES        <- 4096;
+$const: int64 PAGE_SHIFT        <- 12;
+$const: int64 HUGE_FRAMES       <- 512;
+$const: int64 GIGA_FRAMES       <- 262144;
+$const: int64 MTE_GRANULE       <- 16;
+$const: int64 MAX_CPUS          <- 16;
+$const: int64 MAX_DEVICES       <- 16;
+$const: int64 MAX_TENANTS       <- 64;
+$const: int64 MAX_PARTICIPANTS  <- 64;
+
+# tiers (Section 1.3)
+$const: int64 TIER_CACHE        <- 0;
+$const: int64 TIER_VRAM         <- 1;
+$const: int64 TIER_DRAM         <- 2;
+$const: int64 TIER_CXL          <- 3;
+$const: int64 TIER_ZRAM         <- 4;
+$const: int64 TIER_STORAGE      <- 5;
+$const: int64 TIER_COUNT        <- 6;
+
+# compute nodes
+$const: int64 NODE_CPU          <- 0;
+$const: int64 NODE_GPU          <- 1;
+$const: int64 NODE_MPU          <- 2;
+$const: int64 NODE_DMA          <- 3;
+
+# architectures of the page table walker
+$const: int64 ARCH_X86_4        <- 0;
+$const: int64 ARCH_X86_5        <- 1;
+$const: int64 ARCH_ARM64        <- 2;
+$const: int64 ARCH_RISCV_39     <- 3;
+$const: int64 ARCH_RISCV_48     <- 4;
+$const: int64 ARCH_RISCV_57     <- 5;
+$const: int64 ARCH_GPU_FLAT     <- 6;
+$const: int64 ARCH_MPU_FLAT     <- 7;
+$const: int64 ARCH_COUNT        <- 8;
+
+# access kinds
+$const: int64 ACC_READ          <- 1;
+$const: int64 ACC_WRITE         <- 2;
+$const: int64 ACC_EXEC          <- 4;
+$const: int64 ACC_USER          <- 8;
+$const: int64 ACC_ATOMIC        <- 16;
+
+# permission bits of a mapping
+$const: int64 PERM_R            <- 1;
+$const: int64 PERM_W            <- 2;
+$const: int64 PERM_X            <- 4;
+$const: int64 PERM_U            <- 8;
+
+# flags of a translation row (Section 8.4.1)
+$const: int64 FL_PINNED         <- 1;
+$const: int64 FL_SECRET         <- 2;
+$const: int64 FL_FROZEN         <- 4;
+$const: int64 FL_ORIGIN_SHARED  <- 8;
+$const: int64 FL_DELTA          <- 16;
+$const: int64 FL_QUARANTINE     <- 32;
+$const: int64 FL_ZERO           <- 64;
+$const: int64 FL_MIGRATING      <- 128;
+$const: int64 FL_GUARD          <- 256;
+$const: int64 FL_COW            <- 512;
+$const: int64 FL_LAZY           <- 1024;
+$const: int64 FL_DEVICE         <- 2048;
+$const: int64 FL_EXEC           <- 4096;
+$const: int64 FL_DEAD           <- 8192;
+$const: int64 FL_ZERO_ON_FREE   <- 16384;
+$const: int64 FL_WRITE_TRACK    <- 32768;
+$const: int64 FL_QUIESCED       <- 65536;
+$const: int64 FL_REPLICA        <- 131072;
+
+# borrow kinds of a reference row
+$const: int64 BK_OWN            <- 0;
+$const: int64 BK_SHARED         <- 1;
+$const: int64 BK_EXCL           <- 2;
+$const: int64 BK_RAW            <- 3;
+$const: int64 BK_CURSOR         <- 4;
+$const: int64 BK_CAPTURE        <- 5;
+$const: int64 BK_DEVICE         <- 6;
+
+# error codes (Section 18.4): the legacy fault set, then the engine set
+$const: int64 E_NONE                      <- 0;
+$const: int64 E_STALE_ADDR_REF            <- 8301;
+$const: int64 E_ILLEGAL_RELOCATED_ACCESS  <- 8302;
+$const: int64 E_ADDR_TRANS_MISS           <- 8303;
+$const: int64 E_COMPACTION_OOM            <- 8304;
+$const: int64 E_ELASTIC_ROUTE_SATURATED   <- 8305;
+$const: int64 E_FORBIDDEN_GOT_ACCESS      <- 8306;
+$const: int64 E_FORBIDDEN_PHYS_ADDR       <- 8307;
+$const: int64 E_GOT_EPOCH_EXPIRED         <- 8308;
+$const: int64 E_CATASTROPHIC_FALLBACK     <- 8309;
+$const: int64 E_HOST_SINGLETON_COLLISION  <- 8310;
+$const: int64 E_CLONE_POOL_EXHAUSTED      <- 8311;
+$const: int64 E_ECC_UNCORRECTABLE         <- 8312;
+$const: int64 E_SHUTDOWN_CHECKPOINT       <- 8313;
+$const: int64 E_CHECKPOINT_CORRUPT        <- 8314;
+$const: int64 E_FROZEN_SLAB_WRITE         <- 8315;
+$const: int64 E_ALLOCATED_SPACE_VIOLATION <- 8316;
+$const: int64 E_CHECKPOINT_QUOTA          <- 8317;
+$const: int64 E_INVALID_ALIGNMENT         <- 8340;
+$const: int64 E_SIZE_OVERFLOW             <- 8341;
+$const: int64 E_TIER_UNAVAILABLE          <- 8342;
+$const: int64 E_FALLBACK_EXHAUSTED        <- 8343;
+$const: int64 E_POLICY_INVALID            <- 8344;
+$const: int64 E_POLICY_VIOLATION          <- 8345;
+$const: int64 E_PIN_QUOTA                 <- 8346;
+$const: int64 E_PINNED_RELOCATION         <- 8347;
+$const: int64 E_NOT_OWNER                 <- 8348;
+$const: int64 E_PROTECTION_CONFLICT       <- 8349;
+$const: int64 E_WX_VIOLATION              <- 8350;
+$const: int64 E_TAG_MISMATCH              <- 8351;
+$const: int64 E_POISONED_POINTER          <- 8352;
+$const: int64 E_MAP_FAILED                <- 8353;
+$const: int64 E_CHECKPOINT_NOT_FOUND      <- 8354;
+$const: int64 E_QUARANTINED_BANK          <- 8355;
+$const: int64 E_CAPABILITY_INVALID        <- 8356;
+$const: int64 E_ASYNC_QUEUE_FULL          <- 8357;
+$const: int64 E_BACKEND_CALL_FAILED       <- 8358;
+$const: int64 E_OUT_OF_BOUNDS             <- 8359;
+$const: int64 E_BUDGET_EXCEEDED            <- 8360;
+$const: int64 E_BUDGET_INVALID             <- 8361;
+$const: int64 E_EXTERNAL_PRESSURE          <- 8362;
+$const: int64 E_SHRINK_BLOCKED             <- 8363;
+$const: int64 E_NOT_IMPLEMENTED           <- 8379;
+
+# fault kinds produced by the page fault classifier (Section 11.4)
+$const: int64 FK_NONE             <- 0;
+$const: int64 FK_DEMAND           <- 1;
+$const: int64 FK_COW              <- 2;
+$const: int64 FK_GUARD            <- 3;
+$const: int64 FK_MIGRATING        <- 4;
+$const: int64 FK_STALE            <- 5;
+$const: int64 FK_FORGED_PHYS      <- 6;
+$const: int64 FK_WX               <- 7;
+$const: int64 FK_PKEY             <- 8;
+$const: int64 FK_TAG              <- 9;
+$const: int64 FK_ECC              <- 10;
+$const: int64 FK_ALIGN            <- 11;
+$const: int64 FK_UNMAPPED         <- 12;
+$const: int64 FK_PROT             <- 13;
+$const: int64 FK_FROZEN           <- 14;
+$const: int64 FK_QUARANTINE       <- 15;
+$const: int64 FK_DOUBLE           <- 16;
+
+# exec classes of operations (Section 16.6)
+$const: int64 EXEC_COMPUTE        <- 0;
+$const: int64 EXEC_ASYNC          <- 1;
+$const: int64 EXEC_GATE           <- 2;
+
+# ---- header slots of the unit (every slot is eight bytes) --------------------------------------------------------------------
+$const: int64 H_MAGIC             <- 0;
+$const: int64 H_VERSION           <- 8;
+$const: int64 H_SIZE              <- 16;
+$const: int64 H_ARCH              <- 24;
+$const: int64 H_FLAGS             <- 32;
+$const: int64 H_SEAL_TOKEN        <- 40;
+$const: int64 H_SEALED            <- 48;
+$const: int64 H_EPOCH             <- 56;
+$const: int64 H_GOT_EPOCH         <- 64;
+$const: int64 H_GOT_SALT          <- 72;
+$const: int64 H_RNG0              <- 80;
+$const: int64 H_RNG1              <- 88;
+$const: int64 H_RNG2              <- 96;
+$const: int64 H_RNG3              <- 104;
+$const: int64 H_WRITER_LOCK       <- 112;
+$const: int64 H_NEXT_HANDLE       <- 120;
+$const: int64 H_NEXT_REF          <- 128;
+$const: int64 H_CRC_TABLE         <- 136;
+$const: int64 H_ECC_POS           <- 144;
+$const: int64 H_TRANS_BASE        <- 152;
+$const: int64 H_TRANS_CAP         <- 160;
+$const: int64 H_TRANS_COUNT       <- 168;
+$const: int64 H_TRANS_TOMB        <- 176;
+$const: int64 H_REF_BASE          <- 184;
+$const: int64 H_REF_CAP           <- 192;
+$const: int64 H_REF_COUNT         <- 200;
+$const: int64 H_REF_TOMB          <- 208;
+$const: int64 H_EXT_BASE          <- 216;
+$const: int64 H_EXT_CAP           <- 224;
+$const: int64 H_EXT_COUNT         <- 232;
+$const: int64 H_SP_OFFSET         <- 240;
+$const: int64 H_SP_LIMIT          <- 248;
+$const: int64 H_PT_BASE           <- 256;
+$const: int64 H_PT_PAGES          <- 264;
+$const: int64 H_PT_USED           <- 272;
+$const: int64 H_PT_FREE_HEAD      <- 280;
+$const: int64 H_TLB_BASE          <- 288;
+$const: int64 H_TLB_SETS          <- 296;
+$const: int64 H_TLB_WAYS          <- 304;
+$const: int64 H_NCPU              <- 312;
+$const: int64 H_SHOOT_BASE        <- 320;
+$const: int64 H_SHOOT_SEQ         <- 328;
+$const: int64 H_IOMMU_BASE        <- 336;
+$const: int64 H_NDEV              <- 344;
+$const: int64 H_FRAME_BASE        <- 352;
+$const: int64 H_FRAMES            <- 360;
+$const: int64 H_FMETA_BASE        <- 368;
+$const: int64 H_PHYS_BASE         <- 376;
+$const: int64 H_ECC_BASE          <- 384;
+$const: int64 H_TAG_BASE          <- 392;
+$const: int64 H_TIER_FIRST        <- 400;
+$const: int64 H_TIER_FRAMES       <- 448;
+$const: int64 H_TIER_FREE         <- 496;
+$const: int64 H_TIER_ABSENT       <- 544;
+$const: int64 H_RETIRED_PAGES     <- 592;
+$const: int64 H_QUARANTINED       <- 600;
+$const: int64 H_CE_THRESHOLD      <- 608;
+$const: int64 H_EBR_BASE          <- 616;
+$const: int64 H_EBR_GLOBAL        <- 624;
+$const: int64 H_EBR_RING_BASE     <- 632;
+$const: int64 H_EBR_RING_CAP      <- 640;
+$const: int64 H_EBR_HEAD          <- 648;
+$const: int64 H_EBR_TAIL          <- 656;
+$const: int64 H_CKPT_BASE         <- 664;
+$const: int64 H_CKPT_SLOT_BYTES   <- 672;
+$const: int64 H_CKPT_ACTIVE       <- 680;
+$const: int64 H_CKPT_SEQ          <- 688;
+$const: int64 H_LOG_BASE          <- 696;
+$const: int64 H_LOG_CAP           <- 704;
+$const: int64 H_LOG_COUNT         <- 712;
+$const: int64 H_CMP_STATE         <- 720;
+$const: int64 H_CMP_ARG0          <- 728;
+$const: int64 H_CMP_ARG1          <- 736;
+$const: int64 H_FRAG_HIGH_PCT     <- 744;
+$const: int64 H_FRAG_LOW_PCT      <- 752;
+$const: int64 H_PIN_QUOTA         <- 760;
+$const: int64 H_PIN_BYTES         <- 768;
+$const: int64 H_STAT_FAULTS       <- 776;
+$const: int64 H_STAT_SHOOT        <- 784;
+$const: int64 H_STAT_MOVES        <- 792;
+$const: int64 H_STAT_COMMITS      <- 800;
+$const: int64 H_STAT_ABORTS       <- 808;
+$const: int64 H_STAT_RETRIES      <- 816;
+$const: int64 H_STAT_SCRUB        <- 824;
+$const: int64 H_STAT_REPAIRED     <- 832;
+$const: int64 H_STAT_HINT_MISS    <- 840;
+$const: int64 H_ZERO_ON_FREE      <- 848;
+$const: int64 H_WX_STRICT         <- 856;
+$const: int64 H_MTE_MODE          <- 864;
+$const: int64 H_PHYS_BYTES        <- 872;
+$const: int64 H_ADDR_MODE         <- 880;
+$const: int64 H_ASID_NEXT         <- 888;
+$const: int64 H_DETERMINISTIC     <- 896;
+$const: int64 H_TMR_A             <- 904;
+$const: int64 H_TMR_B             <- 912;
+$const: int64 H_TMR_C             <- 920;
+$const: int64 H_TMR_WORDS         <- 928;
+$const: int64 H_BANK_FRAMES       <- 936;
+$const: int64 H_BANK_STATE        <- 944;
+$const: int64 H_MIG_BASE          <- 952;
+$const: int64 H_MIG_CAP           <- 960;
+$const: int64 H_FOREIGN_BASE      <- 968;
+$const: int64 H_FOREIGN_COUNT     <- 976;
+$const: int64 H_HIT_BASE          <- 984;
+$const: int64 H_CLOCK_NS          <- 992;
+$const: int64 H_DEV_ATC_SEQ       <- 1000;
+$const: int64 H_STALE_COUNT       <- 1008;
+$const: int64 H_FALLBACK_LEVEL    <- 1016;
+$const: int64 H_CLONES            <- 1024;
+$const: int64 H_CLONE_MAX         <- 1032;
+$const: int64 H_TENANT_BASE       <- 1040;
+$const: int64 H_PKRU_BASE         <- 1048;
+$const: int64 H_FRAME_FREE_HINT   <- 1056;
+$const: int64 H_LOG_SEQ           <- 1064;
+$const: int64 H_BOOT_KEY0         <- 1072;
+$const: int64 H_BOOT_KEY1         <- 1080;
+$const: int64 H_BOOT_KEY2         <- 1088;
+$const: int64 H_BOOT_KEY3         <- 1096;
+$const: int64 H_SCRATCH_BASE      <- 1104;
+$const: int64 H_SCRATCH_BYTES     <- 1112;
+$const: int64 H_STAT_TRANSLATE    <- 1120;
+$const: int64 H_STAT_TLB_HIT      <- 1128;
+$const: int64 H_STAT_TLB_MISS     <- 1136;
+$const: int64 H_STAT_WALKS        <- 1144;
+$const: int64 H_STAT_ECC_CE       <- 1152;
+$const: int64 H_STAT_ECC_DUE      <- 1160;
+$const: int64 H_STAT_COW          <- 1168;
+$const: int64 H_STAT_DEMAND       <- 1176;
+$const: int64 H_AS_BASE           <- 1184;
+$const: int64 H_AS_COUNT          <- 1192;
+$const: int64 H_PM_STATUS         <- 1200;
+$const: int64 H_DUE_COUNT         <- 1208;
+$const: int64 H_RETIRE_QUEUE      <- 1216;
+$const: int64 H_RETIRE_QCAP       <- 1224;
+$const: int64 H_RETIRE_QCOUNT     <- 1232;
+$const: int64 H_FRAME_OF_TRANS    <- 1240;
+$const: int64 H_LOCK_OWNER        <- 1248;
+$const: int64 H_LOCK_DEPTH        <- 1256;
+$const: int64 H_SEAL_VIOLATIONS   <- 1264;
+$const: int64 H_TRAP_COUNT        <- 1272;
+$const: int64 H_LAST_FAULT        <- 1280;
+$const: int64 H_LAST_FAULT_ADDR   <- 1288;
+$const: int64 H_LAST_ERR          <- 1296;
+$const: int64 H_WAL_BASE          <- 1304;
+$const: int64 H_WAL_BYTES         <- 1312;
+$const: int64 H_WAL_LEN           <- 1320;
+$const: int64 H_FALLBACK_ACTIVE   <- 1328;
+$const: int64 H_STAT_PRESSURE     <- 1336;
+$const: int64 H_PRESSURE          <- 1344;
+$const: int64 H_SAVED_ARCH        <- 1352;
+$const: int64 H_UNIFIED_ALIAS     <- 1360;
+$const: int64 H_DCFG_BASE         <- 1368;
+$const: int64 H_LIDX_BASE         <- 1376;
+$const: int64 H_LIDX_COUNT        <- 1384;
+$const: int64 H_LOGICAL_NEXT      <- 1392;
+$const: int64 H_SP_TIER           <- 1400;
+$const: int64 H_LIDX_CAP          <- 1448;
+$const: int64 H_ROOT_OPEN         <- 1456;
+$const: int64 H_BUD_BASE          <- 1464;
+$const: int64 H_META_BASE         <- 1472;
+$const: int64 H_META_PAGES        <- 1480;
+$const: int64 H_META_BITMAP       <- 1488;
+$const: int64 H_META_USED         <- 1496;
+$const: int64 H_META_MAX_PAGES    <- 1504;
+$const: int64 H_META_HINT         <- 1512;
+$const: int64 H_MIN_TRANS_CAP     <- 1520;
+$const: int64 H_MIN_REF_CAP       <- 1528;
+$const: int64 H_MIN_EXT_CAP       <- 1536;
+$const: int64 H_PT_LIVE           <- 1544;
+$const: int64 H_HOST_MODEL_BYTES  <- 1552;
+$const: int64 H_FIXED_BYTES       <- 1560;
+$const: int64 H_META_PEAK         <- 1568;
+$const: int64 H_SCRUB_CURSOR      <- 1576;
+$const: int64 H_MIG_BUDGET_NS     <- 1584;
+$const: int64 H_QUIESCED          <- 1592;
+$const: int64 H_SIGNAL_LAST       <- 1600;
+$const: int64 H_SIGNAL_COUNT      <- 1608;
+$const: int64 H_ORDER_SEQ         <- 1616;
+$const: int64 H_ORDER_KEY         <- 1624;
+$const: int64 H_DRAINING          <- 1632;
+$const: int64 H_SHADOW_BASE       <- 1640;
+$const: int64 H_SHADOW_CAP        <- 1648;
+$const: int64 H_HEALTH_FLAGS      <- 1656;
+$const: int64 H_HEADER_BYTES      <- 4096;
+
+$const: int64 MAGIC_VALUE         <- 0x564D4D5500000001;
+
+# ---- raw access helpers (the unit is addressed by byte offsets) ----------------------------------------------------------------
+$fn: mm_rd(ptr b, int64 off) -> int64 { $ret load_i64(b + off); }
+$fn: mm_wr(ptr b, int64 off, int64 v) -> void { store_i64(b + off, v); }
+$fn: mm_rd32(ptr b, int64 off) -> int64 { $ret load_u32(b + off) as int64; }
+$fn: mm_wr32(ptr b, int64 off, int64 v) -> void { store_u32(b + off, (v & 0xFFFFFFFF) as uint32); }
+$fn: mm_rd16(ptr b, int64 off) -> int64 { $ret load_u16(b + off) as int64; }
+$fn: mm_wr16(ptr b, int64 off, int64 v) -> void { store_u16(b + off, (v & 0xFFFF) as uint16); }
+$fn: mm_rd8(ptr b, int64 off) -> int64 { $ret load_u8(b + off) as int64; }
+$fn: mm_wr8(ptr b, int64 off, int64 v) -> void { store_u8(b + off, (v & 0xFF) as uint8); }
+$fn: mm_at(ptr b, int64 off) -> ptr { $ret b + off; }
+$fn: hd(ptr m, int64 slot) -> int64 { $ret load_i64(m + slot); }
+$fn: hs(ptr m, int64 slot, int64 v) -> void { store_i64(m + slot, v); }
+$fn: hadd(ptr m, int64 slot, int64 d) -> void { store_i64(m + slot, load_i64(m + slot) + d); }
+$fn: mm_min(int64 a, int64 b) -> int64 { $if (a < b) { $ret a; } $ret b; }
+$fn: mm_max(int64 a, int64 b) -> int64 { $if (a > b) { $ret a; } $ret b; }
+$fn: mm_is_pow2(int64 v) -> bool { $ret v > 0 && (v & (v - 1)) == 0; }
+$fn: mm_align_up(int64 v, int64 a) -> int64 { $ret (v + a - 1) & (0 - a); }
+$fn: mm_zero(ptr p, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i + 8 <= n) { store_i64(p + i, 0); i <- i + 8; }
+    $while (i < n) { store_u8(p + i, 0); i <- i + 1; }
+}
+$fn: mm_copy(ptr dst, ptr src, int64 n) -> void {
+    $if (dst == src || n <= 0) { $ret; }
+    $var: int64 i <- 0;
+    $if ((dst as int64) < (src as int64)) {
+        $while (i + 8 <= n) { store_i64(dst + i, load_i64(src + i)); i <- i + 8; }
+        $while (i < n) { store_u8(dst + i, load_u8(src + i)); i <- i + 1; }
+    } $else {
+        i <- n;
+        $while (i >= 8) { i <- i - 8; store_i64(dst + i, load_i64(src + i)); }
+        $while (i > 0) { i <- i - 1; store_u8(dst + i, load_u8(src + i)); }
+    }
+}
+$fn: mm_eq(ptr a, ptr b, int64 n) -> bool {
+    $var: int64 i <- 0;
+    $var: int64 acc <- 0;
+    $while (i < n) { acc <- acc | ((load_u8(a + i) as int64) ^ (load_u8(b + i) as int64)); i <- i + 1; }
+    $ret acc == 0;
+}
+
+# ---- error names ---------------------------------------------------------------------------------------------------------------
+$fn: vmmu_error_name(int64 code) -> ptr {
+    $if (code == 8301) { $ret "StaleAddrRefError"; }
+    $if (code == 8302) { $ret "IllegalRelocatedAccessError"; }
+    $if (code == 8303) { $ret "AddrTransMissError"; }
+    $if (code == 8304) { $ret "CompactionOomExhaustedError"; }
+    $if (code == 8305) { $ret "ElasticRouteSaturatedError"; }
+    $if (code == 8306) { $ret "ForbiddenVetraGotAccessError"; }
+    $if (code == 8307) { $ret "ForbiddenPhysicalAddressError"; }
+    $if (code == 8308) { $ret "GotEpochExpiredError"; }
+    $if (code == 8309) { $ret "CatastrophicVmemFallbackError"; }
+    $if (code == 8310) { $ret "HostSingletonCollisionError"; }
+    $if (code == 8311) { $ret "ClonePoolExhaustedOrFaultError"; }
+    $if (code == 8312) { $ret "HardwareEccUncorrectableError"; }
+    $if (code == 8313) { $ret "CatastrophicShutdownCheckpointError"; }
+    $if (code == 8314) { $ret "CheckpointRestoreCorruptOrIncompatibleError"; }
+    $if (code == 8315) { $ret "ERR_VMEM_FROZEN_SLAB_WRITE"; }
+    $if (code == 8316) { $ret "ERR_VMEM_ALLOCATED_SPACE_VIOLATION"; }
+    $if (code == 8317) { $ret "ERR_VMEM_CHECKPOINT_QUOTA_EXCEEDED"; }
+    $if (code == 8340) { $ret "ERR_VMEM_INVALID_ALIGNMENT"; }
+    $if (code == 8341) { $ret "ERR_VMEM_SIZE_OVERFLOW"; }
+    $if (code == 8342) { $ret "ERR_VMEM_TIER_UNAVAILABLE"; }
+    $if (code == 8343) { $ret "ERR_VMEM_FALLBACK_CHAIN_EXHAUSTED"; }
+    $if (code == 8344) { $ret "ERR_VMEM_POLICY_INVALID"; }
+    $if (code == 8345) { $ret "ERR_VMEM_POLICY_VIOLATION"; }
+    $if (code == 8346) { $ret "ERR_VMEM_PIN_QUOTA_EXCEEDED"; }
+    $if (code == 8347) { $ret "ERR_VMEM_PINNED_RELOCATION"; }
+    $if (code == 8348) { $ret "ERR_VMEM_NOT_OWNER"; }
+    $if (code == 8349) { $ret "ERR_VMEM_PROTECTION_CONFLICT"; }
+    $if (code == 8350) { $ret "ERR_VMEM_WX_VIOLATION"; }
+    $if (code == 8351) { $ret "ERR_VMEM_TAG_MISMATCH"; }
+    $if (code == 8352) { $ret "ERR_VMEM_POISONED_POINTER"; }
+    $if (code == 8353) { $ret "ERR_VMEM_MAP_FAILED"; }
+    $if (code == 8354) { $ret "ERR_VMEM_CHECKPOINT_NOT_FOUND"; }
+    $if (code == 8355) { $ret "ERR_VMEM_QUARANTINED_BANK"; }
+    $if (code == 8356) { $ret "ERR_VMEM_CAPABILITY_INVALID"; }
+    $if (code == 8357) { $ret "ERR_VMEM_ASYNC_QUEUE_FULL"; }
+    $if (code == 8358) { $ret "ERR_VMEM_BACKEND_CALL_FAILED"; }
+    $if (code == 8359) { $ret "MemoryOutOfBoundsError"; }
+    $if (code == 8360) { $ret "ERR_VMEM_BUDGET_EXCEEDED"; }
+    $if (code == 8361) { $ret "ERR_VMEM_BUDGET_INVALID"; }
+    $if (code == 8362) { $ret "ERR_VMEM_EXTERNAL_PRESSURE"; }
+    $if (code == 8363) { $ret "ERR_VMEM_SHRINK_BLOCKED"; }
+    $if (code == 8379) { $ret "ERR_VMEM_NOT_IMPLEMENTED"; }
+    $if (code == 0) { $ret "ok"; }
+    $ret "unknown";
+}
+# true for every code that lies in the registry band E8300..E8399
+$fn: vmmu_error_in_band(int64 code) -> bool { $ret code >= 8300 && code <= 8399; }
+
+# ---- pseudo random generator (xoshiro256 star star), seeded, deterministic ---------------------------------------------------
+$fn: mm_rotl(uint64 x, int64 k) -> uint64 { $ret (x <&s k) | (x >&s (64 - k)); }
+$fn: mm_splitmix(ptr m, int64 slot) -> uint64 {
+    $var: uint64 z <- wrapping_add(load_i64(m + slot) as uint64, 0x9E3779B97F4A7C15);
+    store_i64(m + slot, z as int64);
+    z <- wrapping_mul(z ^ (z >&s 30), 0xBF58476D1CE4E5B9);
+    z <- wrapping_mul(z ^ (z >&s 27), 0x94D049BB133111EB);
+    $ret z ^ (z >&s 31);
+}
+$fn: mm_rng_seed(ptr m, uint64 seed) -> void {
+    $var: int64 tmp <- seed as int64;
+    $var: ptr scratch <- m + H_BOOT_KEY3;
+    store_i64(scratch, tmp);
+    store_i64(m + H_RNG0, mm_splitmix(m, H_BOOT_KEY3) as int64);
+    store_i64(m + H_RNG1, mm_splitmix(m, H_BOOT_KEY3) as int64);
+    store_i64(m + H_RNG2, mm_splitmix(m, H_BOOT_KEY3) as int64);
+    store_i64(m + H_RNG3, mm_splitmix(m, H_BOOT_KEY3) as int64);
+    $if (load_i64(m + H_RNG0) == 0 && load_i64(m + H_RNG1) == 0) { store_i64(m + H_RNG0, 1); }
+}
+$fn: mm_rng(ptr m) -> uint64 {
+    $var: uint64 s0 <- load_i64(m + H_RNG0) as uint64;
+    $var: uint64 s1 <- load_i64(m + H_RNG1) as uint64;
+    $var: uint64 s2 <- load_i64(m + H_RNG2) as uint64;
+    $var: uint64 s3 <- load_i64(m + H_RNG3) as uint64;
+    $var: uint64 result <- wrapping_mul(mm_rotl(wrapping_mul(s1, 5), 7), 9);
+    $var: uint64 t <- s1 <&s 17;
+    s2 <- s2 ^ s0;
+    s3 <- s3 ^ s1;
+    s1 <- s1 ^ s2;
+    s0 <- s0 ^ s3;
+    s2 <- s2 ^ t;
+    s3 <- mm_rotl(s3, 45);
+    store_i64(m + H_RNG0, s0 as int64);
+    store_i64(m + H_RNG1, s1 as int64);
+    store_i64(m + H_RNG2, s2 as int64);
+    store_i64(m + H_RNG3, s3 as int64);
+    $ret result;
+}
+$fn: mm_rng_below(ptr m, int64 n) -> int64 {
+    $if (n <= 1) { $ret 0; }
+    $ret ((mm_rng(m) >&s 1) % (n as uint64)) as int64;
+}
+
+# ---- CRC32C (Castagnoli, reflected polynomial 0x82F63B78) ----------------------------------------------------------------------
+$fn: mm_crc_init(ptr m) -> void {
+    $var: ptr t <- (hd(m, H_CRC_TABLE) as ptr);
+    $var: int64 i <- 0;
+    $while (i < 256) {
+        $var: uint64 c <- i as uint64;
+        $var: int64 k <- 0;
+        $while (k < 8) {
+            $if ((c & 1) == 1) { c <- (c >&s 1) ^ 0x82F63B78; } $else { c <- c >&s 1; }
+            k <- k + 1;
+        }
+        store_u32(t + i * 4, c as uint32);
+        i <- i + 1;
+    }
+}
+$fn: mm_crc32c(ptr m, ptr p, int64 n, int64 seed) -> int64 {
+    $var: ptr t <- (hd(m, H_CRC_TABLE) as ptr);
+    $var: uint64 c <- (seed as uint64) ^ 0xFFFFFFFF;
+    c <- c & 0xFFFFFFFF;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: uint64 idx <- (c ^ (load_u8(p + i) as uint64)) & 255;
+        c <- ((c >&s 8) ^ (load_u32(t + (idx as int64) * 4) as uint64)) & 0xFFFFFFFF;
+        i <- i + 1;
+    }
+    $ret ((c ^ 0xFFFFFFFF) & 0xFFFFFFFF) as int64;
+}
+# the checksum of a row of `words` eight byte words starting at `row`, the last word being the slot of the checksum itself
+$fn: mm_row_crc(ptr m, ptr row, int64 words) -> int64 { $ret mm_crc32c(m, row, (words - 1) * 8, 0); }
+$fn: mm_row_seal(ptr m, ptr row, int64 words) -> void { store_i64(row + (words - 1) * 8, mm_row_crc(m, row, words)); }
+$fn: mm_row_ok(ptr m, ptr row, int64 words) -> bool { $ret load_i64(row + (words - 1) * 8) == mm_row_crc(m, row, words); }
+
+# ---- triple modular redundancy of the control headers -----------------------------------------------------------------------
+# three copies of `words` words at a, b, c; a bitwise majority vote repairs one damaged copy
+$fn: mm_tmr_vote(int64 x, int64 y, int64 z) -> int64 { $ret (x & y) | (y & z) | (x & z); }
+$fn: mm_tmr_store(ptr a, ptr b, ptr c, int64 idx, int64 v) -> void {
+    store_i64(a + idx * 8, v); store_i64(b + idx * 8, v); store_i64(c + idx * 8, v);
+}
+$fn: mm_tmr_load(ptr a, ptr b, ptr c, int64 idx) -> int64 {
+    $ret mm_tmr_vote(load_i64(a + idx * 8), load_i64(b + idx * 8), load_i64(c + idx * 8));
+}
+# scrub: returns the number of words that were repaired
+$fn: mm_tmr_scrub(ptr a, ptr b, ptr c, int64 words) -> int64 {
+    $var: int64 fixed <- 0;
+    $var: int64 i <- 0;
+    $while (i < words) {
+        $var: int64 x <- load_i64(a + i * 8);
+        $var: int64 y <- load_i64(b + i * 8);
+        $var: int64 z <- load_i64(c + i * 8);
+        $var: int64 v <- mm_tmr_vote(x, y, z);
+        $if (x != v || y != v || z != v) {
+            store_i64(a + i * 8, v); store_i64(b + i * 8, v); store_i64(c + i * 8, v);
+            fixed <- fixed + 1;
+        }
+        i <- i + 1;
+    }
+    $ret fixed;
+}
+
+# ============================================================================
+# physical memory model: frames, SECDED error correction, colour tags
+# Frames are numbered globally; the tiers occupy consecutive ranges. A physical address is frame * 4096 + offset and is
+# only ever held by the sealed tables of the unit (Section 9.1); the word at every eight bytes carries an ECC byte
+# (single error correcting, double error detecting Hamming code over 64 data bits plus overall parity).
+# ============================================================================
+$const: int64 FS_FREE        <- 0;
+$const: int64 FS_USED        <- 1;
+$const: int64 FS_PAGETABLE   <- 2;
+$const: int64 FS_GUARD       <- 3;
+$const: int64 FS_QUARANTINE  <- 4;
+$const: int64 FS_RETIRED     <- 5;
+$const: int64 FS_RESERVED    <- 6;
+$const: int64 FS_HOSTFREE    <- 8;
+$const: int64 FS_FOREIGN     <- 9;
+$const: int64 FS_DUE         <- 7;
+$const: int64 FM_BYTES       <- 16;
+$const: int64 BANK_FRAMES    <- 64;
+
+$fn: mm_parity(uint64 v) -> int64 {
+    $var: uint64 x <- v ^ (v >&s 32);
+    x <- x ^ (x >&s 16);
+    x <- x ^ (x >&s 8);
+    x <- x ^ (x >&s 4);
+    x <- x ^ (x >&s 2);
+    x <- x ^ (x >&s 1);
+    $ret (x & 1) as int64;
+}
+$fn: mm_popcount(uint64 v) -> int64 {
+    $var: uint64 x <- v;
+    $var: int64 c <- 0;
+    $while (x != 0) { x <- x & (x - 1); c <- c + 1; }
+    $ret c;
+}
+$fn: mm_ecc_init(ptr m) -> void {
+    $var: ptr t <- (hd(m, H_ECC_POS) as ptr);
+    $var: int64 pos <- 3;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $while (mm_is_pow2(pos)) { pos <- pos + 1; }
+        store_i64(t + i * 8, pos);
+        pos <- pos + 1;
+        i <- i + 1;
+    }
+    $var: int64 j <- 0;
+    $while (j < 7) {
+        $var: uint64 mask <- 0;
+        $var: int64 b <- 0;
+        $while (b < 64) {
+            $if (((load_i64(t + b * 8) >&s j) & 1) == 1) { mask <- mask | ((1 <&s b) as uint64); }
+            b <- b + 1;
+        }
+        store_i64(t + (64 + j) * 8, mask as int64);
+        j <- j + 1;
+    }
+}
+# the ECC byte of a data word
+$fn: mm_ecc_encode(ptr m, uint64 data) -> int64 {
+    $var: ptr t <- (hd(m, H_ECC_POS) as ptr);
+    $var: int64 chk <- 0;
+    $var: int64 j <- 0;
+    $while (j < 7) {
+        $var: uint64 mask <- load_i64(t + (64 + j) * 8) as uint64;
+        chk <- chk | (mm_parity(data & mask) <&s j);
+        j <- j + 1;
+    }
+    $var: int64 overall <- mm_parity(data) ^ mm_parity(chk as uint64);
+    $ret chk | (overall <&s 7);
+}
+# decode: result code in H_PM_STATUS (0 clean, 1 corrected, 2 uncorrectable); the corrected data is returned,
+# the corrected ECC byte is stored in H_SCRATCH_BYTES
+$fn: mm_ecc_decode(ptr m, uint64 data, int64 ecc) -> uint64 {
+    $var: ptr t <- (hd(m, H_ECC_POS) as ptr);
+    $var: int64 syn <- 0;
+    $var: int64 j <- 0;
+    $while (j < 7) {
+        $var: uint64 mask <- load_i64(t + (64 + j) * 8) as uint64;
+        $var: int64 c <- mm_parity(data & mask) ^ ((ecc >&s j) & 1);
+        syn <- syn | (c <&s j);
+        j <- j + 1;
+    }
+    $var: int64 overall <- mm_parity(data) ^ mm_parity((ecc & 127) as uint64) ^ ((ecc >&s 7) & 1);
+    hs(m, H_PM_STATUS, 0);
+    hs(m, H_SCRATCH_BYTES, ecc);
+    $if (syn == 0 && overall == 0) { $ret data; }
+    $if (overall == 1) {
+        hs(m, H_PM_STATUS, 1);
+        $if (syn == 0) { hs(m, H_SCRATCH_BYTES, ecc ^ 128); $ret data; }
+        $if (mm_is_pow2(syn) && syn <= 64) {
+            $var: int64 cb <- 0;
+            $while ((1 <&s cb) != syn) { cb <- cb + 1; }
+            hs(m, H_SCRATCH_BYTES, ecc ^ (1 <&s cb));
+            $ret data;
+        }
+        $var: int64 i <- 0;
+        $while (i < 64) {
+            $if (load_i64(t + i * 8) == syn) {
+                $var: uint64 fixed <- data ^ ((1 <&s i) as uint64);
+                hs(m, H_SCRATCH_BYTES, mm_ecc_encode(m, fixed));
+                $ret fixed;
+            }
+            i <- i + 1;
+        }
+        hs(m, H_PM_STATUS, 2);
+        $ret data;
+    }
+    hs(m, H_PM_STATUS, 2);
+    $ret data;
+}
+
+# ---- frame metadata -----------------------------------------------------------------------------------------------------------
+$fn: fm_ptr(ptr m, int64 pfn) -> ptr { $ret (hd(m, H_FMETA_BASE) + pfn * FM_BYTES) as ptr; }
+$fn: fm_state(ptr m, int64 pfn) -> int64 { $ret load_i64(fm_ptr(m, pfn)) & 255; }
+$fn: fm_tier(ptr m, int64 pfn) -> int64 { $ret (load_i64(fm_ptr(m, pfn)) >&s 8) & 255; }
+$fn: fm_ce(ptr m, int64 pfn) -> int64 { $ret (load_i64(fm_ptr(m, pfn)) >&s 16) & 0xFFFF; }
+$fn: fm_colour(ptr m, int64 pfn) -> int64 { $ret (load_i64(fm_ptr(m, pfn)) >&s 32) & 15; }
+$fn: fm_owner(ptr m, int64 pfn) -> int64 { $ret load_i64(fm_ptr(m, pfn) + 8); }
+$fn: fm_set(ptr m, int64 pfn, int64 state, int64 tier, int64 ce, int64 colour, int64 owner) -> void {
+    $var: ptr p <- fm_ptr(m, pfn);
+    store_i64(p, state | (tier <&s 8) | (ce <&s 16) | (colour <&s 32));
+    store_i64(p + 8, owner);
+}
+$fn: fm_set_state(ptr m, int64 pfn, int64 state) -> void {
+    $var: ptr p <- fm_ptr(m, pfn);
+    store_i64(p, (load_i64(p) & (0 - 256)) | state);
+}
+$fn: fm_set_ce(ptr m, int64 pfn, int64 ce) -> void {
+    $var: ptr p <- fm_ptr(m, pfn);
+    store_i64(p, (load_i64(p) & (0 - 0x100000000 + 0xFFFF)) | (mm_min(ce, 65535) <&s 16));
+}
+$fn: fm_set_colour(ptr m, int64 pfn, int64 colour) -> void {
+    $var: ptr p <- fm_ptr(m, pfn);
+    $var: int64 w <- load_i64(p);
+    w <- w & (0 - 1 - (15 <&s 32));
+    store_i64(p, w | ((colour & 15) <&s 32));
+}
+$fn: fm_set_owner(ptr m, int64 pfn, int64 owner) -> void { store_i64(fm_ptr(m, pfn) + 8, owner); }
+$fn: tier_first(ptr m, int64 t) -> int64 { $ret load_i64(m + H_TIER_FIRST + t * 8); }
+$fn: tier_frames(ptr m, int64 t) -> int64 { $ret load_i64(m + H_TIER_FRAMES + t * 8); }
+$fn: tier_free(ptr m, int64 t) -> int64 { $ret load_i64(m + H_TIER_FREE + t * 8); }
+$fn: tier_absent(ptr m, int64 t) -> bool { $ret load_i64(m + H_TIER_ABSENT + t * 8) != 0 || load_i64(m + H_TIER_FRAMES + t * 8) == 0; }
+$fn: tier_of_pfn(ptr m, int64 pfn) -> int64 {
+    $var: int64 t <- 0;
+    $while (t < TIER_COUNT) {
+        $if (pfn >= tier_first(m, t) && pfn < tier_first(m, t) + tier_frames(m, t)) { $ret t; }
+        t <- t + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: pfn_valid(ptr m, int64 pfn) -> bool { $ret pfn >= 0 && pfn < hd(m, H_FRAMES); }
+
+# ---- physical access (always through ECC) -------------------------------------------------------------------------------------
+$fn: pm_word_ptr(ptr m, int64 paddr) -> ptr { $ret (hd(m, H_PHYS_BASE) + paddr) as ptr; }
+$fn: pm_ecc_ptr(ptr m, int64 paddr) -> ptr { $ret (hd(m, H_ECC_BASE) + (paddr >&s 3)) as ptr; }
+$fn: pm_valid(ptr m, int64 paddr, int64 n) -> bool {
+    $ret paddr >= 0 && n >= 0 && paddr + n <= hd(m, H_FRAMES) * PAGE_BYTES;
+}
+$fn: pm_w64(ptr m, int64 paddr, int64 v) -> void {
+    store_i64(pm_word_ptr(m, paddr), v);
+    store_u8(pm_ecc_ptr(m, paddr), mm_ecc_encode(m, v as uint64) as uint8);
+}
+# a read: decodes, repairs a single error in place, counts it against the frame, records an uncorrectable error
+$fn: pm_r64(ptr m, int64 paddr) -> int64 {
+    $var: ptr wp <- pm_word_ptr(m, paddr);
+    $var: ptr ep <- pm_ecc_ptr(m, paddr);
+    $var: uint64 data <- load_i64(wp) as uint64;
+    $var: int64 ecc <- load_u8(ep) as int64;
+    $var: uint64 fixed <- mm_ecc_decode(m, data, ecc);
+    $var: int64 st <- hd(m, H_PM_STATUS);
+    $if (st == 0) { $ret data as int64; }
+    $var: int64 pfn <- paddr >&s PAGE_SHIFT;
+    $if (st == 1) {
+        store_i64(wp, fixed as int64);
+        store_u8(ep, hd(m, H_SCRATCH_BYTES) as uint8);
+        hadd(m, H_STAT_ECC_CE, 1);
+        fm_set_ce(m, pfn, fm_ce(m, pfn) + 1);
+        hs(m, H_PM_STATUS, 1);
+        $ret fixed as int64;
+    }
+    hadd(m, H_STAT_ECC_DUE, 1);
+    hs(m, H_PM_STATUS, 2);
+    $ret data as int64;
+}
+$fn: pm_r8(ptr m, int64 paddr) -> int64 {
+    $var: int64 w <- pm_r64(m, paddr & (0 - 8));
+    $ret (w >&s ((paddr & 7) * 8)) & 255;
+}
+$fn: pm_w8(ptr m, int64 paddr, int64 v) -> void {
+    $var: int64 base <- paddr & (0 - 8);
+    $var: int64 sh <- (paddr & 7) * 8;
+    $var: int64 w <- pm_r64(m, base);
+    w <- (w & (0 - 1 - (255 <&s sh))) | ((v & 255) <&s sh);
+    pm_w64(m, base, w);
+}
+$fn: pm_zero(ptr m, int64 paddr, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i + 8 <= n) { pm_w64(m, paddr + i, 0); i <- i + 8; }
+    $while (i < n) { pm_w8(m, paddr + i, 0); i <- i + 1; }
+}
+# copies n bytes between physical addresses (source read through ECC, destination re-encoded); returns the worst status
+$fn: pm_copy(ptr m, int64 dst, int64 src, int64 n) -> int64 {
+    $var: int64 worst <- 0;
+    $var: int64 i <- 0;
+    $if (dst > src && dst < src + n) {
+        i <- n;
+        $while (i >= 8) { i <- i - 8; $var: int64 v <- pm_r64(m, src + i); worst <- mm_max(worst, hd(m, H_PM_STATUS)); pm_w64(m, dst + i, v); }
+        $while (i > 0) { i <- i - 1; pm_w8(m, dst + i, pm_r8(m, src + i)); }
+        hs(m, H_PM_STATUS, worst);
+        $ret worst;
+    }
+    $while (i + 8 <= n) {
+        $var: int64 v2 <- pm_r64(m, src + i);
+        worst <- mm_max(worst, hd(m, H_PM_STATUS));
+        pm_w64(m, dst + i, v2);
+        i <- i + 8;
+    }
+    $while (i < n) { pm_w8(m, dst + i, pm_r8(m, src + i)); i <- i + 1; }
+    hs(m, H_PM_STATUS, worst);
+    $ret worst;
+}
+$fn: pm_read_bytes(ptr m, int64 paddr, ptr out, int64 n) -> int64 {
+    $var: int64 worst <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 w <- pm_r64(m, (paddr + i) & (0 - 8));
+        worst <- mm_max(worst, hd(m, H_PM_STATUS));
+        $var: int64 k <- (paddr + i) & 7;
+        $while (k < 8 && i < n) { store_u8(out + i, ((w >&s (k * 8)) & 255) as uint8); k <- k + 1; i <- i + 1; }
+    }
+    hs(m, H_PM_STATUS, worst);
+    $ret worst;
+}
+$fn: pm_write_bytes(ptr m, int64 paddr, ptr src, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { pm_w8(m, paddr + i, load_u8(src + i) as int64); i <- i + 1; }
+}
+$fn: pm_checksum(ptr m, int64 paddr, int64 n) -> int64 {
+    $var: int64 h <- 1469598103934665603;
+    $var: int64 i <- 0;
+    $while (i + 8 <= n) { h <- wrapping_mul(h ^ pm_r64(m, paddr + i), 1099511628211); i <- i + 8; }
+    $while (i < n) { h <- wrapping_mul(h ^ pm_r8(m, paddr + i), 1099511628211); i <- i + 1; }
+    $ret h;
+}
+# fault injection: flip one data bit or one ECC bit without touching the code (what a cosmic ray does)
+$fn: pm_inject_data(ptr m, int64 paddr, int64 bit) -> void {
+    $var: ptr wp <- pm_word_ptr(m, paddr & (0 - 8));
+    store_i64(wp, load_i64(wp) ^ (1 <&s (bit & 63)));
+}
+$fn: pm_inject_ecc(ptr m, int64 paddr, int64 bit) -> void {
+    $var: ptr ep <- pm_ecc_ptr(m, paddr);
+    store_u8(ep, ((load_u8(ep) as int64) ^ (1 <&s (bit & 7))) as uint8);
+}
+
+# ---- colour tags (memory tagging model: four bits per sixteen byte granule) ----------------------------------------------
+$fn: tag_get(ptr m, int64 paddr) -> int64 {
+    $var: int64 g <- paddr >&s 4;
+    $var: int64 b <- load_u8((hd(m, H_TAG_BASE) + (g >&s 1)) as ptr) as int64;
+    $if ((g & 1) == 1) { $ret b >&s 4; }
+    $ret b & 15;
+}
+$fn: tag_put(ptr m, int64 paddr, int64 colour) -> void {
+    $var: int64 g <- paddr >&s 4;
+    $var: ptr p <- (hd(m, H_TAG_BASE) + (g >&s 1)) as ptr;
+    $var: int64 b <- load_u8(p) as int64;
+    $if ((g & 1) == 1) { b <- (b & 15) | ((colour & 15) <&s 4); } $else { b <- (b & 240) | (colour & 15); }
+    store_u8(p, b as uint8);
+}
+$fn: tag_set_range(ptr m, int64 paddr, int64 n, int64 colour) -> void {
+    $var: int64 a <- paddr & (0 - MTE_GRANULE);
+    $while (a < paddr + n) { tag_put(m, a, colour); a <- a + MTE_GRANULE; }
+}
+# new colour for an allocation: never zero, never equal to the previous colour
+$fn: tag_next_colour(ptr m, int64 prev) -> int64 {
+    $var: int64 c <- 1 + mm_rng_below(m, 15);
+    $if (c == prev) { c <- 1 + (c % 15); }
+    $ret c;
+}
+
+# ---- frame allocator ------------------------------------------------------------------------------------------------------------
+# finds `n` consecutive free frames of the tier, aligned to `align` frames; returns the frame number or -1
+$fn: fa_find(ptr m, int64 tier, int64 n, int64 align) -> int64 {
+    $if (tier < 0 || tier >= TIER_COUNT || tier_absent(m, tier) || n <= 0) { $ret 0 - 1; }
+    $var: int64 first <- tier_first(m, tier);
+    $var: int64 last <- first + tier_frames(m, tier);
+    $var: int64 a <- align;
+    $if (a < 1) { a <- 1; }
+    $var: int64 start <- mm_align_up(first, a);
+    $while (start + n <= last) {
+        $var: int64 k <- 0;
+        $while (k < n && fm_state(m, start + k) == FS_FREE) { k <- k + 1; }
+        $if (k == n) { $ret start; }
+        start <- mm_align_up(start + k + 1, a);
+    }
+    $ret 0 - 1;
+}
+$fn: fa_take(ptr m, int64 pfn, int64 n, int64 state, int64 owner) -> void {
+    $var: int64 k <- 0;
+    $var: int64 tier <- tier_of_pfn(m, pfn);
+    $while (k < n) {
+        fm_set(m, pfn + k, state, tier, fm_ce(m, pfn + k), fm_colour(m, pfn + k), owner);
+        k <- k + 1;
+    }
+    hs(m, H_TIER_FREE + tier * 8, hd(m, H_TIER_FREE + tier * 8) - n);
+}
+$fn: fa_alloc(ptr m, int64 tier, int64 n, int64 align, int64 owner) -> int64 {
+    $var: int64 pfn <- fa_find(m, tier, n, align);
+    $if (pfn < 0) { $ret 0 - 1; }
+    fa_take(m, pfn, n, FS_USED, owner);
+    $ret pfn;
+}
+$fn: fa_release(ptr m, int64 pfn, int64 n, bool zero) -> void {
+    $var: int64 k <- 0;
+    $var: int64 tier <- tier_of_pfn(m, pfn);
+    $while (k < n) {
+        $var: int64 st <- fm_state(m, pfn + k);
+        $if (st == FS_USED || st == FS_PAGETABLE || st == FS_GUARD) {
+            $if (zero) { pm_zero(m, (pfn + k) * PAGE_BYTES, PAGE_BYTES); }
+            fm_set(m, pfn + k, FS_FREE, tier, fm_ce(m, pfn + k), fm_colour(m, pfn + k), 0);
+            hs(m, H_TIER_FREE + tier * 8, hd(m, H_TIER_FREE + tier * 8) + 1);
+        }
+        k <- k + 1;
+    }
+}
+$fn: fa_largest_run(ptr m, int64 tier) -> int64 {
+    $if (tier_absent(m, tier)) { $ret 0; }
+    $var: int64 best <- 0;
+    $var: int64 run <- 0;
+    $var: int64 f <- tier_first(m, tier);
+    $var: int64 e <- f + tier_frames(m, tier);
+    $while (f < e) {
+        $if (fm_state(m, f) == FS_FREE) { run <- run + 1; $if (run > best) { best <- run; } } $else { run <- 0; }
+        f <- f + 1;
+    }
+    $ret best;
+}
+# fragmentation of a tier in percent: free frames that are not in the largest run
+$fn: fa_frag_pct(ptr m, int64 tier) -> int64 {
+    $var: int64 fr <- tier_free(m, tier);
+    $if (fr <= 0) { $ret 0; }
+    $ret ((fr - fa_largest_run(m, tier)) * 100) / fr;
+}
+$fn: fa_used_frames(ptr m, int64 tier) -> int64 { $ret tier_frames(m, tier) - tier_free(m, tier); }
+
+# ============================================================================
+# the unit: configuration, layout, creation
+# ============================================================================
+# configuration words (a block of 24 int64):
+#  0 architecture   1 processors   2..7 frames of tier 0..5   8 translation rows   9 reference rows   10 extents
+# 11 page table pages   12 TLB sets   13 TLB ways   14 devices   15 checkpoint slot bytes   16 seed   17 log entries
+# 18 EBR ring entries   19 pin quota in bytes   20 unified memory (tier 1 aliases tier 2)   21 deterministic   22 clones max
+# 23 scratch bytes
+$const: int64 CFG_WORDS       <- 80;
+$const: int64 CFG_ARCH        <- 0;
+$const: int64 CFG_CPUS        <- 1;
+$const: int64 CFG_FRAMES      <- 2;
+$const: int64 CFG_TRANS       <- 8;
+$const: int64 CFG_REFS        <- 9;
+$const: int64 CFG_EXTENTS     <- 10;
+$const: int64 CFG_PT_PAGES    <- 11;
+$const: int64 CFG_TLB_SETS    <- 12;
+$const: int64 CFG_TLB_WAYS    <- 13;
+$const: int64 CFG_DEVICES     <- 14;
+$const: int64 CFG_CKPT_BYTES  <- 15;
+$const: int64 CFG_SEED        <- 16;
+$const: int64 CFG_LOG         <- 17;
+$const: int64 CFG_EBR_RING    <- 18;
+$const: int64 CFG_PIN_QUOTA   <- 19;
+$const: int64 CFG_UNIFIED     <- 20;
+$const: int64 CFG_DETERMINISTIC <- 21;
+$const: int64 CFG_CLONES      <- 22;
+$const: int64 CFG_SCRATCH     <- 23;
+
+$const: int64 TROW            <- 128;
+$const: int64 RROW            <- 64;
+$const: int64 EROW            <- 64;
+$const: int64 ASROW           <- 64;
+$const: int64 TLB_ENT         <- 32;
+$const: int64 SHOOT_ROW       <- 64;
+$const: int64 DEVROW          <- 256;
+$const: int64 EBR_PART        <- 16;
+$const: int64 EBR_ENT         <- 32;
+$const: int64 LOG_ENT         <- 32;
+$const: int64 MIGROW          <- 128;
+$const: int64 RQ_ENT          <- 16;
+$const: int64 MAX_AS          <- 64;
+$const: int64 AS_PT_PAGES_DEFAULT <- 256;
+
+# the control block: the words that every operation depends on are kept in three copies and read by majority
+$const: int64 C_EPOCH         <- 0;
+$const: int64 C_GOT_EPOCH     <- 1;
+$const: int64 C_GOT_SALT      <- 2;
+$const: int64 C_NEXT_HANDLE   <- 3;
+$const: int64 C_NEXT_REF      <- 4;
+$const: int64 C_SP_OFFSET     <- 5;
+$const: int64 C_TRANS_COUNT   <- 6;
+$const: int64 C_REF_COUNT     <- 7;
+$const: int64 C_EXT_COUNT     <- 8;
+$const: int64 C_PIN_BYTES     <- 9;
+$const: int64 C_TRANS_TOMB    <- 10;
+$const: int64 C_REF_TOMB      <- 11;
+$const: int64 C_WORDS         <- 16;
+
+$fn: ctl_a(ptr m) -> ptr { $ret hd(m, H_TMR_A) as ptr; }
+$fn: ctl_b(ptr m) -> ptr { $ret hd(m, H_TMR_B) as ptr; }
+$fn: ctl_c(ptr m) -> ptr { $ret hd(m, H_TMR_C) as ptr; }
+$fn: ctl_get(ptr m, int64 idx) -> int64 { $ret mm_tmr_load(ctl_a(m), ctl_b(m), ctl_c(m), idx); }
+$fn: ctl_set(ptr m, int64 idx, int64 v) -> void { mm_tmr_store(ctl_a(m), ctl_b(m), ctl_c(m), idx, v); }
+$fn: ctl_add(ptr m, int64 idx, int64 d) -> int64 { $var: int64 v <- ctl_get(m, idx) + d; ctl_set(m, idx, v); $ret v; }
+$fn: ctl_scrub(ptr m) -> int64 { $ret mm_tmr_scrub(ctl_a(m), ctl_b(m), ctl_c(m), C_WORDS); }
+
+$fn: cfg_get(ptr cfg, int64 i) -> int64 { $ret load_i64(cfg + i * 8); }
+
+$fn: vmmu_valid(ptr m) -> bool { $ret m as int64 > 4096 && hd(m, H_MAGIC) == MAGIC_VALUE; }
+
+# ============================================================================
+# event log, privilege (sealed tables), writer lock, row sequence locks, epoch based reclamation
+# ============================================================================
+$const: int64 EV_MAP            <- 1;
+$const: int64 EV_UNMAP          <- 2;
+$const: int64 EV_COMMIT         <- 3;
+$const: int64 EV_ABORT          <- 4;
+$const: int64 EV_SHOOTDOWN      <- 5;
+$const: int64 EV_FAULT          <- 6;
+$const: int64 EV_RETIRE_PAGE    <- 7;
+$const: int64 EV_QUARANTINE     <- 8;
+$const: int64 EV_REKEY          <- 9;
+$const: int64 EV_CKPT           <- 10;
+$const: int64 EV_RESTORE        <- 11;
+$const: int64 EV_COMPACT        <- 12;
+$const: int64 EV_PIN            <- 13;
+$const: int64 EV_UNPIN          <- 14;
+$const: int64 EV_SEAL_VIOL      <- 15;
+$const: int64 EV_ECC_CE         <- 16;
+$const: int64 EV_ECC_DUE        <- 17;
+$const: int64 EV_PROTECT        <- 18;
+$const: int64 EV_FALLBACK       <- 19;
+$const: int64 EV_FSM            <- 20;
+$const: int64 EV_DMA            <- 21;
+$const: int64 EV_EBR_RECLAIM    <- 22;
+$const: int64 EV_SCRUB          <- 23;
+$const: int64 EV_MIGRATE        <- 24;
+$const: int64 EV_SPILL          <- 25;
+
+$fn: log_event(ptr m, int64 kind, int64 a, int64 b) -> void {
+    $var: int64 cap <- hd(m, H_LOG_CAP);
+    $var: int64 seq <- hd(m, H_LOG_SEQ);
+    hs(m, H_LOG_SEQ, seq + 1);
+    $var: ptr e <- (hd(m, H_LOG_BASE) + (seq % cap) * LOG_ENT) as ptr;
+    store_i64(e, seq + 1);
+    store_i64(e + 8, kind);
+    store_i64(e + 16, a);
+    store_i64(e + 24, b);
+    hs(m, H_LOG_COUNT, mm_min(seq + 1, cap));
+}
+# the n-th most recent event (0 is the newest); kind in the low word of the result, -1 when there is none
+$fn: log_recent_kind(ptr m, int64 n) -> int64 {
+    $var: int64 seq <- hd(m, H_LOG_SEQ);
+    $if (n >= seq || n >= hd(m, H_LOG_CAP)) { $ret 0 - 1; }
+    $var: int64 idx <- (seq - 1 - n) % hd(m, H_LOG_CAP);
+    $ret load_i64((hd(m, H_LOG_BASE) + idx * LOG_ENT + 8) as ptr);
+}
+$fn: log_recent_a(ptr m, int64 n) -> int64 {
+    $var: int64 seq <- hd(m, H_LOG_SEQ);
+    $if (n >= seq || n >= hd(m, H_LOG_CAP)) { $ret 0 - 1; }
+    $var: int64 idx <- (seq - 1 - n) % hd(m, H_LOG_CAP);
+    $ret load_i64((hd(m, H_LOG_BASE) + idx * LOG_ENT + 16) as ptr);
+}
+$fn: log_count_kind(ptr m, int64 kind) -> int64 {
+    $var: int64 seq <- hd(m, H_LOG_SEQ);
+    $var: int64 cap <- hd(m, H_LOG_CAP);
+    $var: int64 n <- mm_min(seq, cap);
+    $var: int64 c <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (load_i64((hd(m, H_LOG_BASE) + i * LOG_ENT + 8) as ptr) == kind) { c <- c + 1; }
+        i <- i + 1;
+    }
+    $ret c;
+}
+# an error is remembered so that the last failure of the unit can be read back
+$fn: fail(ptr m, int64 code) -> int64 { hs(m, H_LAST_ERR, code); $ret code; }
+
+# ---- privilege: the tables are reachable only with the token that the Ring-0 owner received at creation (Section 9.1) ----
+$fn: vmmu_token(ptr m) -> int64 {
+    $if (hd(m, H_SEALED) != 0) { hadd(m, H_SEAL_VIOLATIONS, 1); log_event(m, EV_SEAL_VIOL, 1, 0); $ret 0; }
+    hs(m, H_SEALED, 1);
+    $ret hd(m, H_SEAL_TOKEN);
+}
+# E_FORBIDDEN_GOT_ACCESS (8306) for every caller without the token
+$fn: priv(ptr m, int64 tok) -> int64 {
+    $if (tok != hd(m, H_SEAL_TOKEN) || tok == 0) {
+        hadd(m, H_SEAL_VIOLATIONS, 1);
+        log_event(m, EV_SEAL_VIOL, 2, tok);
+        $ret fail(m, E_FORBIDDEN_GOT_ACCESS);
+    }
+    $ret E_NONE;
+}
+
+# ---- the single writer lock of the tables (the host controller mover) ------------------------------------------------------
+$fn: wl_try(ptr m, int64 who) -> bool {
+    $var: int64 w <- who | 1;
+    $var: int64 old <- __atomic_cas64__((m + H_WRITER_LOCK) as ptr, 0, w as uint64) as int64;
+    $if (old == 0) { hs(m, H_LOCK_OWNER, w); $ret true; }
+    $ret old == w;
+}
+$fn: wl_release(ptr m, int64 who) -> void {
+    $var: int64 w <- who | 1;
+    $if (hd(m, H_WRITER_LOCK) == w) { __atomic_store64__((m + H_WRITER_LOCK) as ptr, 0); hs(m, H_LOCK_OWNER, 0); }
+}
+$fn: wl_held(ptr m) -> bool { $ret hd(m, H_WRITER_LOCK) != 0; }
+
+# ---- row sequence lock: word 11 of a translation row, word 6 of a reference row ----------------------------------------------
+# begin: the sequence becomes odd; end: even again with the checksum of the row recomputed. A reader that sees an odd sequence, or a
+# sequence that changed while it copied, retries; after the second try it gets E_ILLEGAL_RELOCATED_ACCESS.
+$fn: sq_begin(ptr row, int64 slot) -> bool {
+    $var: int64 s <- __atomic_load64__((row + slot * 8) as ptr) as int64;
+    $if ((s & 1) == 1) { $ret false; }
+    $var: int64 old <- __atomic_cas64__((row + slot * 8) as ptr, s as uint64, (s + 1) as uint64) as int64;
+    $ret old == s;
+}
+$fn: sq_end(ptr m, ptr row, int64 slot, int64 words) -> void {
+    $var: Arr[int64:16] tmp;
+    $var: ptr t <- (&tmp) as ptr;
+    mm_copy(t, row, words * 8);
+    store_i64(t + slot * 8, load_i64(row + slot * 8) + 1);
+    store_i64(row + (words - 1) * 8, mm_row_crc(m, t, words));
+    __atomic_fence__();
+    __atomic_store64__((row + slot * 8) as ptr, (load_i64(row + slot * 8) + 1) as uint64);
+}
+# copies `words` words of the row to out (excluding nothing); returns 0 on a consistent copy, E_ILLEGAL_RELOCATED_ACCESS otherwise
+$fn: sq_read(ptr m, ptr row, int64 slot, int64 words, ptr out) -> int64 {
+    $var: int64 tries <- 0;
+    $while (tries < 3) {
+        $var: int64 s1 <- __atomic_load64__((row + slot * 8) as ptr) as int64;
+        $if ((s1 & 1) == 0) {
+            mm_copy(out, row, words * 8);
+            __atomic_fence__();
+            $var: int64 s2 <- __atomic_load64__((row + slot * 8) as ptr) as int64;
+            $if (s1 == s2) { $ret E_NONE; }
+        }
+        hadd(m, H_STAT_RETRIES, 1);
+        tries <- tries + 1;
+    }
+    $ret E_ILLEGAL_RELOCATED_ACCESS;
+}
+
+# ---- epoch based reclamation ----------------------------------------------------------------------------------------------------
+# participants (routines, clones, device queues) announce the epoch they observe; memory retired in epoch e may be reused when the global epoch
+# reached e + 2, i.e. after every participant passed a quiescent point twice
+$const: int64 RET_FRAMES   <- 1;
+$const: int64 RET_ROW      <- 2;
+$const: int64 RET_UNQUAR   <- 3;
+$const: int64 RET_TABLE    <- 4;
+$fn: ebr_part(ptr m, int64 p) -> ptr { $ret (hd(m, H_EBR_BASE) + p * EBR_PART) as ptr; }
+$fn: ebr_register(ptr m) -> int64 {
+    $var: int64 p <- 0;
+    $while (p < MAX_PARTICIPANTS) {
+        $var: ptr e <- ebr_part(m, p);
+        $if (load_i64(e + 8) == 0) { store_i64(e, hd(m, H_EBR_GLOBAL)); store_i64(e + 8, 1); store_i64(e + 8, 2); $ret p; }
+        p <- p + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: ebr_unregister(ptr m, int64 p) -> void { $var: ptr e <- ebr_part(m, p); store_i64(e + 8, 0); }
+# enter a critical section: the participant is active and sees the current epoch
+$fn: ebr_enter(ptr m, int64 p) -> void {
+    $var: ptr e <- ebr_part(m, p);
+    store_i64(e, hd(m, H_EBR_GLOBAL));
+    store_i64(e + 8, 3);
+    __atomic_fence__();
+}
+$fn: ebr_exit(ptr m, int64 p) -> void { $var: ptr e <- ebr_part(m, p); store_i64(e + 8, 2); }
+$fn: ebr_active_count(ptr m) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 p <- 0;
+    $while (p < MAX_PARTICIPANTS) { $if (load_i64(ebr_part(m, p) + 8) == 3) { n <- n + 1; } p <- p + 1; }
+    $ret n;
+}
+# the epoch can advance when every active participant has observed it
+$fn: ebr_try_advance(ptr m) -> bool {
+    $var: int64 g <- hd(m, H_EBR_GLOBAL);
+    $var: int64 p <- 0;
+    $while (p < MAX_PARTICIPANTS) {
+        $var: ptr e <- ebr_part(m, p);
+        $if (load_i64(e + 8) == 3 && load_i64(e) != g) { $ret false; }
+        p <- p + 1;
+    }
+    hs(m, H_EBR_GLOBAL, g + 1);
+    $ret true;
+}
+# entries of the ring: epoch, kind, a, b
+$fn: ebr_retire(ptr m, int64 kind, int64 a, int64 b) -> int64 {
+    $var: int64 cap <- hd(m, H_EBR_RING_CAP);
+    $var: int64 head <- hd(m, H_EBR_HEAD);
+    $var: int64 tail <- hd(m, H_EBR_TAIL);
+    $if (tail - head >= cap) { $ret E_ASYNC_QUEUE_FULL; }
+    $var: ptr e <- (hd(m, H_EBR_RING_BASE) + (tail % cap) * EBR_ENT) as ptr;
+    store_i64(e, hd(m, H_EBR_GLOBAL));
+    store_i64(e + 8, kind);
+    store_i64(e + 16, a);
+    store_i64(e + 24, b);
+    hs(m, H_EBR_TAIL, tail + 1);
+    $ret E_NONE;
+}
+$fn: ebr_pending(ptr m) -> int64 { $ret hd(m, H_EBR_TAIL) - hd(m, H_EBR_HEAD); }
+
+# ============================================================================
+# the Phase-0 configuration dunders of the memory subsystem (ids 0x0601 to 0x0607)
+# __vmem_tiers__, __vmem_addrs__, __vmem_slabs__, __vmem_numa__, __vmem_dfrag__, __vmem_addr_partition_map__,
+# __vmem_tier5_nvme_direct_io_partition_table__ are owned by this unit: it validates every value, binds each name once, accepts
+# the values only at the package root (docs/engines/memory-safety.md Sections 2.3 and 2.4) and keeps them in a block of the unit.
+# Wire of the values (the second argument of the dispatch):
+#   0x0601 tiers      a0 = tier mask (bits 0..5), a1 = high watermark in percent
+#   0x0602 addrs      a0 = base of the logical window, a1 = span | (address mode << 62): 0 compact_64, 1 medium_128, 2 extended_256
+#   0x0603 slabs      a0 = slab page bytes (power of two), a1 = arenas
+#   0x0604 numa       a0 = node mask, a1 = interleave stride (power of two)
+#   0x0605 dfrag      a0 = threshold percent, a1 = batch pages
+#   0x0606 partition  a0 = base, a1 = size (appends one partition of the current tier mask)
+#   0x0607 nvme       a0 = base, a1 = blocks of 4096 bytes | (queue id << 48) (appends one direct partition of tier 5, hardware root only)
+# ============================================================================
+$const: int64 DE_DUPLICATE     <- 804;
+$const: int64 DE_UNREGISTERED  <- 805;
+$const: int64 DE_LENGTH        <- 806;
+$const: int64 DE_LEGACY        <- 807;
+$const: int64 DE_NORMAL_USAGE  <- 808;
+$const: int64 DE_MISSING       <- 814;
+
+$const: int64 D_BOUND          <- 0;
+$const: int64 D_APPLIED        <- 1;
+$const: int64 D_TIER_MASK      <- 2;
+$const: int64 D_WATERMARK      <- 3;
+$const: int64 D_VADDR_BASE     <- 4;
+$const: int64 D_VADDR_SPAN     <- 5;
+$const: int64 D_ADDR_MODE      <- 6;
+$const: int64 D_SLAB_BYTES     <- 7;
+$const: int64 D_SLAB_ARENAS    <- 8;
+$const: int64 D_NUMA_MASK      <- 9;
+$const: int64 D_NUMA_STRIDE    <- 10;
+$const: int64 D_DFRAG_PCT      <- 11;
+$const: int64 D_DFRAG_BATCH    <- 12;
+$const: int64 D_NVME_QID       <- 13;
+$const: int64 D_NVME_BLOCKS    <- 14;
+$const: int64 D_DISPATCH       <- 15;
+$const: int64 D_NPART          <- 16;
+$const: int64 D_PROBED_NUMA    <- 17;
+$const: int64 D_PROBED_QUEUES  <- 18;
+$const: int64 D_FSM            <- 19;
+$const: int64 D_PART_FIRST     <- 32;
+$const: int64 D_PART_MAX       <- 64;
+$const: int64 D_PART_WORDS     <- 4;
+
+$const: int64 DFSM_UNINIT      <- 0;
+$const: int64 DFSM_CONFIGURED  <- 1;
+$const: int64 DFSM_DEFRAG      <- 2;
+$const: int64 DFSM_NVME        <- 3;
+
+$const: int64 WINDOW_LIMIT     <- 72057594037927936;
+
+$fn: dcfg(ptr m) -> ptr { $ret hd(m, H_DCFG_BASE) as ptr; }
+$fn: dget(ptr m, int64 i) -> int64 { $ret load_i64(dcfg(m) + i * 8); }
+$fn: dset(ptr m, int64 i, int64 v) -> void { store_i64(dcfg(m) + i * 8, v); }
+$fn: mm_cstr_len(ptr s) -> int64 { $var: int64 n <- 0; $while (load_u8(s + n) != 0) { n <- n + 1; } $ret n; }
+$fn: mm_name_is(ptr a, int64 alen, ptr lit) -> bool {
+    $var: int64 n <- mm_cstr_len(lit);
+    $if (n != alen) { $ret false; }
+    $ret mm_eq(a, lit, n);
+}
+
+# the loaded defaults of the memory dunders
+$fn: dun_init_defaults(ptr m) -> void {
+    mm_zero(dcfg(m), 4096);
+    dset(m, D_TIER_MASK, 63);
+    dset(m, D_WATERMARK, 80);
+    dset(m, D_VADDR_BASE, 268435456);
+    dset(m, D_VADDR_SPAN, 4294967296);
+    dset(m, D_ADDR_MODE, 0);
+    dset(m, D_SLAB_BYTES, 2097152);
+    dset(m, D_SLAB_ARENAS, 8);
+    dset(m, D_NUMA_MASK, 1);
+    dset(m, D_NUMA_STRIDE, 4096);
+    dset(m, D_DFRAG_PCT, 25);
+    dset(m, D_DFRAG_BATCH, 64);
+    dset(m, D_PROBED_NUMA, 1);
+    dset(m, D_PROBED_QUEUES, 0);
+    dset(m, D_FSM, DFSM_UNINIT);
+}
+# the probe results that bound the NUMA mask and the queue id (set by the capability probe, Section 19.2)
+$fn: dun_set_probe(ptr m, int64 tok, int64 numa_nodes, int64 nvme_queues) -> int64 {
+    $var: int64 e <- priv(m, tok);
+    $if (e != 0) { $ret e; }
+    $if (numa_nodes < 1 || numa_nodes > 63 || nvme_queues < 0 || nvme_queues > 65535) { $ret fail(m, E_CAPABILITY_INVALID); }
+    dset(m, D_PROBED_NUMA, numa_nodes);
+    dset(m, D_PROBED_QUEUES, nvme_queues);
+    $ret E_NONE;
+}
+
+# the inner length of a name written __inner__ (lower case letters, digits and single underscores), or -1 when it has another shape
+$fn: dun_inner_len(ptr name, int64 len) -> int64 {
+    $if (len < 5) { $ret 0 - 1; }
+    $if (load_u8(name) != 95 || load_u8(name + 1) != 95 || load_u8(name + len - 1) != 95 || load_u8(name + len - 2) != 95) { $ret 0 - 1; }
+    $var: int64 i <- 2;
+    $var: int64 prev_us <- 0;
+    $while (i < len - 2) {
+        $var: int64 c <- load_u8(name + i) as int64;
+        $var: bool lower <- c >= 97 && c <= 122;
+        $var: bool digit <- c >= 48 && c <= 57;
+        $if (!(lower || digit || c == 95)) { $ret 0 - 1; }
+        $if (c == 95 && prev_us == 1) { $ret 0 - 1; }
+        $if (c == 95) { prev_us <- 1; } $else { prev_us <- 0; }
+        i <- i + 1;
+    }
+    $if (load_u8(name + 2) == 95 || load_u8(name + len - 3) == 95) { $ret 0 - 1; }
+    $ret len - 4;
+}
+# the width law: inner text of at most 12 characters is a 128 bit name, at most 28 a 256 bit name, at most 60 a 512 bit name; longer is E0806
+$fn: dun_width_class(int64 inner) -> int64 {
+    $if (inner <= 12) { $ret 0; }
+    $if (inner <= 28) { $ret 1; }
+    $if (inner <= 60) { $ret 2; }
+    $ret 0 - 1;
+}
+# legacy names that are banned (E0807)
+$fn: dun_legacy(ptr name, int64 len) -> bool {
+    $ret mm_name_is(name, len, "__main__") || mm_name_is(name, len, "__name__") || mm_name_is(name, len, "__file__")
+        || mm_name_is(name, len, "__init__") || mm_name_is(name, len, "__repr__") || mm_name_is(name, len, "__doc__");
+}
+# index 0..6 of the seven memory dunders, or -1
+$fn: dun_index(ptr name, int64 len) -> int64 {
+    $if (mm_name_is(name, len, "__vmem_tiers__")) { $ret 0; }
+    $if (mm_name_is(name, len, "__vmem_addrs__")) { $ret 1; }
+    $if (mm_name_is(name, len, "__vmem_slabs__")) { $ret 2; }
+    $if (mm_name_is(name, len, "__vmem_numa__")) { $ret 3; }
+    $if (mm_name_is(name, len, "__vmem_dfrag__")) { $ret 4; }
+    $if (mm_name_is(name, len, "__vmem_addr_partition_map__")) { $ret 5; }
+    $if (mm_name_is(name, len, "__vmem_tier5_nvme_direct_io_partition_table__")) { $ret 6; }
+    $ret 0 - 1;
+}
+# the width class that the registry gives to each of the seven names
+$fn: dun_declared_class(int64 idx) -> int64 { $if (idx == 5) { $ret 1; } $if (idx == 6) { $ret 2; } $ret 0; }
+
+# bind a name once (Phase-0): the root must still be open, the name registered, its length inside the law of its class, the binding not repeated;
+# the nvme table needs the hardware root capability (hw_root)
+$fn: dun_bind(ptr m, int64 tok, ptr name, int64 len, bool hw_root) -> int64 {
+    $var: int64 e <- priv(m, tok);
+    $if (e != 0) { $ret e; }
+    $if (hd(m, H_ROOT_OPEN) == 0) { $ret DE_NORMAL_USAGE; }
+    $if (dun_legacy(name, len)) { $ret DE_LEGACY; }
+    $var: int64 inner <- dun_inner_len(name, len);
+    $if (inner < 0) { $ret DE_UNREGISTERED; }
+    $var: int64 cls <- dun_width_class(inner);
+    $if (cls < 0) { $ret DE_LENGTH; }
+    $var: int64 idx <- dun_index(name, len);
+    $if (idx < 0) { $ret DE_UNREGISTERED; }
+    $if (cls > dun_declared_class(idx)) { $ret DE_LENGTH; }
+    $if (idx == 6 && !hw_root) { $ret DE_NORMAL_USAGE; }
+    $if ((dget(m, D_BOUND) & (1 <&s idx)) != 0) { $ret DE_DUPLICATE; }
+    dset(m, D_BOUND, dget(m, D_BOUND) | (1 <&s idx));
+    $ret E_NONE;
+}
+$fn: dun_all_bound(ptr m) -> bool { $ret dget(m, D_BOUND) == 127; }
+$fn: dun_close_root(ptr m, int64 tok) -> int64 {
+    $var: int64 e <- priv(m, tok);
+    $if (e != 0) { $ret e; }
+    hs(m, H_ROOT_OPEN, 0);
+    $ret E_NONE;
+}
+
+# checked multiplication: false when the product does not fit
+$fn: mm_mul_ok(int64 a, int64 b) -> bool {
+    $if (a < 0 || b < 0) { $ret false; }
+    $if (a == 0 || b == 0) { $ret true; }
+    $ret a <= 9223372036854775807 / b;
+}
+$fn: dun_part_row(ptr m, int64 i) -> ptr { $ret dcfg(m) + (D_PART_FIRST + i * D_PART_WORDS) * 8; }
+# a partition [base, base+size) must lie page aligned inside the logical window and must not overlap another partition
+$fn: dun_part_ok(ptr m, int64 base, int64 size) -> int64 {
+    $if (size <= 0 || (base & 4095) != 0 || (size & 4095) != 0) { $ret E_INVALID_ALIGNMENT; }
+    $if (base < dget(m, D_VADDR_BASE) || base >= WINDOW_LIMIT) { $ret E_POLICY_INVALID; }
+    $if (size > WINDOW_LIMIT - base) { $ret E_SIZE_OVERFLOW; }
+    $if (base + size > dget(m, D_VADDR_BASE) + dget(m, D_VADDR_SPAN)) { $ret E_POLICY_INVALID; }
+    $var: int64 i <- 0;
+    $while (i < dget(m, D_NPART)) {
+        $var: ptr r <- dun_part_row(m, i);
+        $var: int64 pb <- load_i64(r);
+        $var: int64 ps <- load_i64(r + 8);
+        $if (base < pb + ps && pb < base + size) { $ret E_POLICY_VIOLATION; }
+        i <- i + 1;
+    }
+    $if (dget(m, D_NPART) >= D_PART_MAX) { $ret E_ASYNC_QUEUE_FULL; }
+    $ret E_NONE;
+}
+$fn: dun_part_add(ptr m, int64 base, int64 size, int64 tmask, int64 flags) -> void {
+    $var: ptr r <- dun_part_row(m, dget(m, D_NPART));
+    store_i64(r, base); store_i64(r + 8, size); store_i64(r + 16, tmask); store_i64(r + 24, flags);
+    dset(m, D_NPART, dget(m, D_NPART) + 1);
+}
+
+# the values of one dunder; the id is 0x0601..0x0607. at_root: the call comes from the package root (Phase-0); hw_root: hardware root capability.
+# returns E_NONE or an error: the E08xx codes of the registry for binding faults, the E83xx codes for values
+$fn: dun_apply(ptr m, int64 tok, int64 id, int64 a0, int64 a1, bool at_root, bool hw_root) -> int64 {
+    $var: int64 e <- priv(m, tok);
+    $if (e != 0) { $ret e; }
+    $if (!dun_all_bound(m)) { $ret DE_NORMAL_USAGE; }
+    $if (id < 1537 || id > 1543) { $ret DE_UNREGISTERED; }
+    $if (!at_root) { $ret fail(m, E_POLICY_VIOLATION); }
+    $var: int64 idx <- id - 1537;
+    $var: int64 bit <- 1 <&s idx;
+    $if (idx <= 4 && (dget(m, D_APPLIED) & bit) != 0) { $ret DE_DUPLICATE; }
+    $if (id == 1537) {
+        # tiers: only the six canonical bits, the default home tier 2 must stay, watermark above the low watermark of 40 percent
+        $if (a0 <= 0 || (a0 & (0 - 64)) != 0) { $ret fail(m, E_POLICY_INVALID); }
+        $if ((a0 & (1 <&s TIER_DRAM)) == 0) { $ret fail(m, E_POLICY_INVALID); }
+        $if (a1 < 41 || a1 > 99) { $ret fail(m, E_POLICY_INVALID); }
+        $var: int64 t <- 0;
+        $while (t < TIER_COUNT) {
+            $if ((a0 & (1 <&s t)) == 0 && tier_frames(m, t) > 0 && fa_used_frames(m, t) > 0) { $ret fail(m, E_POLICY_VIOLATION); }
+            t <- t + 1;
+        }
+        t <- 0;
+        $while (t < TIER_COUNT) {
+            $if ((a0 & (1 <&s t)) == 0) { hs(m, H_TIER_ABSENT + t * 8, 1); } $else { hs(m, H_TIER_ABSENT + t * 8, 0); }
+            t <- t + 1;
+        }
+        dset(m, D_TIER_MASK, a0);
+        dset(m, D_WATERMARK, a1);
+    }
+    $if (id == 1538) {
+        $var: int64 mode <- (a1 >&s 62) & 3;
+        $var: int64 span <- a1 & 0x3FFFFFFFFFFFFFFF;
+        $if (mode > 2) { $ret fail(m, E_POLICY_INVALID); }
+        $if ((a0 & 4095) != 0 || (span & 4095) != 0 || span == 0 || a0 <= 0) { $ret fail(m, E_INVALID_ALIGNMENT); }
+        $if (a0 >= WINDOW_LIMIT || span > WINDOW_LIMIT - a0) { $ret fail(m, E_SIZE_OVERFLOW); }
+        $if (ctl_get(m, C_TRANS_COUNT) > 0 && (mode != dget(m, D_ADDR_MODE) || a0 != dget(m, D_VADDR_BASE))) { $ret fail(m, E_POLICY_VIOLATION); }
+        $if (span < dget(m, D_VADDR_SPAN) && ctl_get(m, C_TRANS_COUNT) > 0) { $ret fail(m, E_POLICY_VIOLATION); }
+        dset(m, D_VADDR_BASE, a0);
+        dset(m, D_VADDR_SPAN, span);
+        dset(m, D_ADDR_MODE, mode);
+        hs(m, H_ADDR_MODE, mode);
+        $if (ctl_get(m, C_TRANS_COUNT) == 0) { hs(m, H_LOGICAL_NEXT, a0); }
+    }
+    $if (id == 1539) {
+        $if (!mm_is_pow2(a0) || a0 < 4096 || a0 > 1073741824) { $ret fail(m, E_INVALID_ALIGNMENT); }
+        $if (a1 < 1 || a1 > 1024) { $ret fail(m, E_POLICY_INVALID); }
+        dset(m, D_SLAB_BYTES, a0);
+        dset(m, D_SLAB_ARENAS, a1);
+    }
+    $if (id == 1540) {
+        $var: int64 nodes <- dget(m, D_PROBED_NUMA);
+        $var: int64 all <- (1 <&s nodes) - 1;
+        $if (a0 <= 0 || (a0 & (0 - 1 - all)) != 0) { $ret fail(m, E_POLICY_INVALID); }
+        $if (!mm_is_pow2(a1) || a1 < PAGE_BYTES || a1 > 1073741824) { $ret fail(m, E_INVALID_ALIGNMENT); }
+        dset(m, D_NUMA_MASK, a0);
+        dset(m, D_NUMA_STRIDE, a1);
+    }
+    $if (id == 1541) {
+        $if (a0 < hd(m, H_FRAG_LOW_PCT) || a0 > 99) { $ret fail(m, E_POLICY_INVALID); }
+        $if (a1 < 1 || a1 > 65536) { $ret fail(m, E_POLICY_INVALID); }
+        dset(m, D_DFRAG_PCT, a0);
+        dset(m, D_DFRAG_BATCH, a1);
+        hs(m, H_FRAG_HIGH_PCT, a0);
+    }
+    $if (id == 1542) {
+        $var: int64 pe <- dun_part_ok(m, a0, a1);
+        $if (pe != 0) { $ret fail(m, pe); }
+        dun_part_add(m, a0, a1, dget(m, D_TIER_MASK), 0);
+    }
+    $if (id == 1543) {
+        $if (!hw_root) { $ret DE_NORMAL_USAGE; }
+        $if ((dget(m, D_TIER_MASK) & (1 <&s TIER_STORAGE)) == 0 || tier_frames(m, TIER_STORAGE) == 0) { $ret fail(m, E_TIER_UNAVAILABLE); }
+        $var: int64 qid <- (a1 >&s 48) & 0xFFFF;
+        $var: int64 blocks <- a1 & 0xFFFFFFFFFFFF;
+        $if (blocks <= 0) { $ret fail(m, E_POLICY_INVALID); }
+        $if (qid >= dget(m, D_PROBED_QUEUES)) { $ret fail(m, E_CAPABILITY_INVALID); }
+        $if (!mm_mul_ok(blocks, 4096)) { $ret fail(m, E_SIZE_OVERFLOW); }
+        $var: int64 bytes <- blocks * 4096;
+        $var: int64 pe2 <- dun_part_ok(m, a0, bytes);
+        $if (pe2 != 0) { $ret fail(m, pe2); }
+        dset(m, D_NVME_QID, qid);
+        dset(m, D_NVME_BLOCKS, blocks);
+        dun_part_add(m, a0, bytes, 32, 1);
+        dset(m, D_FSM, DFSM_NVME);
+    }
+    dset(m, D_APPLIED, dget(m, D_APPLIED) | bit);
+    $if (dget(m, D_FSM) == DFSM_UNINIT) { dset(m, D_FSM, DFSM_CONFIGURED); }
+    $ret E_NONE;
+}
+# dispatch of a kernel word (class 3 in bits 63..56, domain bank in bits 39..36, id in the low 16 bits)
+$fn: dun_dispatch(ptr m, int64 tok, uint64 word, int64 a0, int64 a1, bool at_root, bool hw_root) -> int64 {
+    $if ((word >&s 56) != 3) { $ret DE_UNREGISTERED; }
+    $if (((word >&s 36) & 15) != 6) { $ret DE_UNREGISTERED; }
+    $var: int64 e <- priv(m, tok);
+    $if (e != 0) { $ret e; }
+    dset(m, D_DISPATCH, dget(m, D_DISPATCH) + 1);
+    $ret dun_apply(m, tok, (word & 0xFFFF) as int64, a0, a1, at_root, hw_root);
+}
+# the finite state machine of the memory dunders: bind -> configured, defrag in and out, direct storage mount and unmount
+$fn: dun_fsm_step(ptr m, int64 event) -> int64 {
+    $var: int64 s <- dget(m, D_FSM);
+    $if (event == 1 && s == DFSM_UNINIT && dun_all_bound(m)) { dset(m, D_FSM, DFSM_CONFIGURED); $ret E_NONE; }
+    $if (event == 2 && s == DFSM_CONFIGURED) { dset(m, D_FSM, DFSM_DEFRAG); $ret E_NONE; }
+    $if (event == 3 && s == DFSM_DEFRAG) { dset(m, D_FSM, DFSM_CONFIGURED); $ret E_NONE; }
+    $if (event == 4 && s == DFSM_CONFIGURED && dget(m, D_NVME_BLOCKS) > 0) { dset(m, D_FSM, DFSM_NVME); $ret E_NONE; }
+    $if (event == 5 && s == DFSM_NVME) { dset(m, D_FSM, DFSM_CONFIGURED); $ret E_NONE; }
+    $ret fail(m, E_POLICY_VIOLATION);
+}
+
+# ============================================================================
+# the footprint of the unit: a budget that grows and shrinks (the unit never takes all free memory and never blocks external processes)
+#  - the host model (frame metadata, ECC plane, tags, physical frames) stands for the hardware, it is not part of the footprint
+#  - the unit claims frames of each tier from the memory that is free on the host at that moment: an initial value (bytes or percent of the free
+#    frames), clamped by a minimum and a maximum, keeping a headroom of the host free frames untouched; it grows in steps when a request does not fit
+#    and gives frames back (shrink) when enough of its pool is idle; under external pressure it releases first
+#  - the tables, the page table pages, the TLB, the checkpoint buffers and the scratch space come from the meta heap in pages that are taken when needed
+#    and returned when a table shrinks or a page table directory runs empty
+# ============================================================================
+$const: int64 BUD_ROW        <- 128;
+$const: int64 BUD_CLAIMED    <- 0;
+$const: int64 BUD_MIN        <- 8;
+$const: int64 BUD_MAX        <- 16;
+$const: int64 BUD_INIT       <- 24;
+$const: int64 BUD_HEADROOM   <- 32;
+$const: int64 BUD_GROW_STEP  <- 40;
+$const: int64 BUD_SHRINK_STEP <- 48;
+$const: int64 BUD_HYST       <- 56;
+$const: int64 BUD_FOREIGN    <- 64;
+$const: int64 BUD_PRESSURE   <- 72;
+$const: int64 BUD_GROWS      <- 80;
+$const: int64 BUD_SHRINKS    <- 88;
+$const: int64 BUD_YIELDED    <- 96;
+$const: int64 BUD_HOSTFREE   <- 104;
+$const: int64 BUD_META_ROW   <- 768;
+
+# configuration words of the budget of each tier: initial bytes, initial percent of the free frames, minimum bytes, maximum bytes (0: no bound),
+# headroom percent, grow step in frames, shrink step in frames, hysteresis percent
+$const: int64 CFGB_BASE      <- 32;
+$const: int64 CFGB_WORDS     <- 8;
+$const: int64 CFGB_INIT_BYTES <- 0;
+$const: int64 CFGB_INIT_PCT   <- 1;
+$const: int64 CFGB_MIN_BYTES  <- 2;
+$const: int64 CFGB_MAX_BYTES  <- 3;
+$const: int64 CFGB_HEADROOM   <- 4;
+$const: int64 CFGB_GROW       <- 5;
+$const: int64 CFGB_SHRINK     <- 6;
+$const: int64 CFGB_HYST       <- 7;
+$const: int64 CFG_META_BYTES  <- 24;
+
+$fn: bud(ptr m, int64 tier, int64 field) -> int64 { $ret load_i64((hd(m, H_BUD_BASE) + tier * BUD_ROW + field) as ptr); }
+$fn: bud_set(ptr m, int64 tier, int64 field, int64 v) -> void { store_i64((hd(m, H_BUD_BASE) + tier * BUD_ROW + field) as ptr, v); }
+$fn: bud_add(ptr m, int64 tier, int64 field, int64 d) -> void { bud_set(m, tier, field, bud(m, tier, field) + d); }
+$fn: tier_claimed(ptr m, int64 t) -> int64 { $ret bud(m, t, BUD_CLAIMED); }
+$fn: tier_hostfree(ptr m, int64 t) -> int64 { $ret bud(m, t, BUD_HOSTFREE); }
+
+# ---- the meta heap: page granular, first fit, zeroed on take and on return --------------------------------------------------
+$fn: mh_bit(ptr m, int64 page) -> int64 { $ret (load_u8((hd(m, H_META_BITMAP) + (page >&s 3)) as ptr) as int64 >&s (page & 7)) & 1; }
+$fn: mh_set(ptr m, int64 page, int64 v) -> void {
+    $var: ptr p <- (hd(m, H_META_BITMAP) + (page >&s 3)) as ptr;
+    $var: int64 b <- load_u8(p) as int64;
+    $if (v == 1) { b <- b | (1 <&s (page & 7)); } $else { b <- b & (255 - (1 <&s (page & 7))); }
+    store_u8(p, b as uint8);
+}
+$fn: mh_pages_for(int64 bytes) -> int64 { $ret (bytes + PAGE_BYTES - 1) >&s PAGE_SHIFT; }
+# a zeroed run of pages (address) or 0 when the budget of the meta heap is exhausted
+$fn: mh_alloc(ptr m, int64 bytes) -> int64 {
+    $var: int64 n <- mh_pages_for(bytes);
+    $if (n <= 0) { $ret 0; }
+    $if (hd(m, H_META_USED) + n > hd(m, H_META_MAX_PAGES)) { $ret 0; }
+    $var: int64 total <- hd(m, H_META_PAGES);
+    $var: int64 start <- hd(m, H_META_HINT);
+    $var: int64 pass <- 0;
+    $while (pass < 2) {
+        $var: int64 p <- start;
+        $while (p + n <= total) {
+            $var: int64 k <- 0;
+            $while (k < n && mh_bit(m, p + k) == 0) { k <- k + 1; }
+            $if (k == n) {
+                $var: int64 j <- 0;
+                $while (j < n) { mh_set(m, p + j, 1); j <- j + 1; }
+                hs(m, H_META_USED, hd(m, H_META_USED) + n);
+                hs(m, H_META_PEAK, mm_max(hd(m, H_META_PEAK), hd(m, H_META_USED)));
+                hs(m, H_META_HINT, p + n);
+                $var: int64 addr <- hd(m, H_META_BASE) + (p <&s PAGE_SHIFT);
+                mm_zero(addr as ptr, n * PAGE_BYTES);
+                $ret addr;
+            }
+            p <- p + k + 1;
+        }
+        start <- 0;
+        pass <- pass + 1;
+    }
+    $ret 0;
+}
+$fn: mh_free(ptr m, int64 addr, int64 bytes) -> void {
+    $var: int64 n <- mh_pages_for(bytes);
+    $var: int64 first <- (addr - hd(m, H_META_BASE)) >&s PAGE_SHIFT;
+    $if (n <= 0 || first < 0 || first + n > hd(m, H_META_PAGES)) { $ret; }
+    mm_zero(addr as ptr, n * PAGE_BYTES);
+    $var: int64 j <- 0;
+    $while (j < n) {
+        $if (mh_bit(m, first + j) == 1) { mh_set(m, first + j, 0); hs(m, H_META_USED, hd(m, H_META_USED) - 1); }
+        j <- j + 1;
+    }
+    $if (first < hd(m, H_META_HINT)) { hs(m, H_META_HINT, first); }
+}
+$fn: mh_used_bytes(ptr m) -> int64 { $ret hd(m, H_META_USED) * PAGE_BYTES; }
+
+# ---- the host model: memory that belongs to the host and to external processes ---------------------------------------------------
+# claimed frames are the pool of the unit (state free or used); host free frames can be claimed; foreign frames belong to external processes
+$fn: host_count(ptr m, int64 tier, int64 state) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 f <- tier_first(m, tier);
+    $var: int64 e <- f + tier_frames(m, tier);
+    $while (f < e) { $if (fm_state(m, f) == state) { n <- n + 1; } f <- f + 1; }
+    $ret n;
+}
+# an external process allocates n frames of the tier: they come from the host free frames, highest numbers first; returns how many it got
+$fn: host_take(ptr m, int64 tier, int64 n) -> int64 {
+    $var: int64 got <- 0;
+    $var: int64 f <- tier_first(m, tier) + tier_frames(m, tier) - 1;
+    $var: int64 lo <- tier_first(m, tier);
+    $while (f >= lo && got < n) {
+        $if (fm_state(m, f) == FS_HOSTFREE) {
+            fm_set(m, f, FS_FOREIGN, tier, fm_ce(m, f), 0, 0);
+            got <- got + 1;
+        }
+        f <- f - 1;
+    }
+    bud_add(m, tier, BUD_HOSTFREE, 0 - got);
+    bud_add(m, tier, BUD_FOREIGN, got);
+    $if (got < n) { bud_set(m, tier, BUD_PRESSURE, 1); }
+    $ret got;
+}
+$fn: host_give(ptr m, int64 tier, int64 n) -> int64 {
+    $var: int64 got <- 0;
+    $var: int64 f <- tier_first(m, tier);
+    $var: int64 e <- f + tier_frames(m, tier);
+    $while (f < e && got < n) {
+        $if (fm_state(m, f) == FS_FOREIGN) { fm_set(m, f, FS_HOSTFREE, tier, fm_ce(m, f), 0, 0); got <- got + 1; }
+        f <- f + 1;
+    }
+    bud_add(m, tier, BUD_HOSTFREE, got);
+    bud_add(m, tier, BUD_FOREIGN, 0 - got);
+    $if (bud(m, tier, BUD_FOREIGN) == 0) { bud_set(m, tier, BUD_PRESSURE, 0); }
+    $ret got;
+}
+
+# ---- the frame pool of a tier: claim, give back ---------------------------------------------------------------------------------
+$fn: pool_reserve_frames(ptr m, int64 tier) -> int64 { $ret (tier_frames(m, tier) * bud(m, tier, BUD_HEADROOM)) / 100; }
+# the largest number of frames that the pool of the tier may still claim: bounded by the maximum, by the host free frames above the headroom reserve
+$fn: pool_room(ptr m, int64 tier) -> int64 {
+    $var: int64 room <- tier_hostfree(m, tier) - pool_reserve_frames(m, tier);
+    $var: int64 mx <- bud(m, tier, BUD_MAX);
+    $if (mx > 0) { room <- mm_min(room, mx - tier_claimed(m, tier)); }
+    $if (room < 0) { $ret 0; }
+    $ret room;
+}
+$fn: vmmu_can_grow(ptr m, int64 bytes) -> bool {
+    $var: int64 need <- mh_pages_for(bytes);
+    $ret hd(m, H_META_USED) + need <= hd(m, H_META_MAX_PAGES);
+}
+$fn: pool_can_grow(ptr m, int64 tier, int64 frames) -> bool { $ret frames <= pool_room(m, tier) && bud(m, tier, BUD_PRESSURE) == 0; }
+# claims up to n host free frames (lowest numbers first); returns the number claimed
+$fn: pool_grow(ptr m, int64 tier, int64 n) -> int64 {
+    $if (tier < 0 || tier >= TIER_COUNT || tier_absent(m, tier)) { $ret 0; }
+    $var: int64 want <- mm_min(n, pool_room(m, tier));
+    $if (want <= 0) { $ret 0; }
+    $var: int64 got <- 0;
+    $var: int64 f <- tier_first(m, tier);
+    $var: int64 e <- f + tier_frames(m, tier);
+    $while (f < e && got < want) {
+        $if (fm_state(m, f) == FS_HOSTFREE) {
+            fm_set(m, f, FS_FREE, tier, fm_ce(m, f), 0, 0);
+            got <- got + 1;
+        }
+        f <- f + 1;
+    }
+    bud_add(m, tier, BUD_CLAIMED, got);
+    bud_add(m, tier, BUD_HOSTFREE, 0 - got);
+    hs(m, H_TIER_FREE + tier * 8, hd(m, H_TIER_FREE + tier * 8) + got);
+    $if (got > 0) { bud_add(m, tier, BUD_GROWS, 1); }
+    $ret got;
+}
+# gives back up to n idle frames of the pool (highest numbers first, scrubbed); never below the minimum; returns the number given back
+$fn: pool_shrink(ptr m, int64 tier, int64 n) -> int64 {
+    $if (tier < 0 || tier >= TIER_COUNT || tier_absent(m, tier)) { $ret 0; }
+    $var: int64 can <- tier_claimed(m, tier) - bud(m, tier, BUD_MIN);
+    $var: int64 want <- mm_min(n, mm_min(can, tier_free(m, tier)));
+    $if (want <= 0) { $ret 0; }
+    $var: int64 got <- 0;
+    $var: int64 lo <- tier_first(m, tier);
+    $var: int64 f <- lo + tier_frames(m, tier) - 1;
+    $while (f >= lo && got < want) {
+        $if (fm_state(m, f) == FS_FREE) {
+            pm_zero(m, f * PAGE_BYTES, PAGE_BYTES);
+            fm_set(m, f, FS_HOSTFREE, tier, fm_ce(m, f), 0, 0);
+            got <- got + 1;
+        }
+        f <- f - 1;
+    }
+    bud_add(m, tier, BUD_CLAIMED, 0 - got);
+    bud_add(m, tier, BUD_HOSTFREE, got);
+    hs(m, H_TIER_FREE + tier * 8, hd(m, H_TIER_FREE + tier * 8) - got);
+    $if (got > 0) { bud_add(m, tier, BUD_SHRINKS, 1); }
+    $ret got;
+}
+# policy of the shrink: idle frames are given back in steps when the idle part of the pool exceeds the used part by the hysteresis band
+$fn: pool_idle_excess(ptr m, int64 tier) -> int64 {
+    $var: int64 used <- fa_used_frames(m, tier) - bud(m, tier, BUD_FOREIGN) * 0;
+    $var: int64 keep <- used + (used * bud(m, tier, BUD_HYST)) / 100 + pool_reserve_frames(m, tier);
+    $var: int64 excess <- tier_claimed(m, tier) - keep;
+    $if (excess < 0) { $ret 0; }
+    $ret excess;
+}
+$fn: pool_maybe_shrink(ptr m, int64 tier) -> int64 {
+    $var: int64 step <- bud(m, tier, BUD_SHRINK_STEP);
+    $var: int64 excess <- pool_idle_excess(m, tier);
+    $if (step < 1 || excess < step) { $ret 0; }
+    $ret pool_shrink(m, tier, (excess / step) * step);
+}
+# a frame request that grows the pool when it does not fit (the only way the pool ever grows)
+$fn: fa_alloc_budget(ptr m, int64 tier, int64 n, int64 align, int64 owner) -> int64 {
+    $var: int64 pfn <- fa_alloc(m, tier, n, align, owner);
+    $if (pfn >= 0) { $ret pfn; }
+    $var: int64 step <- mm_max(bud(m, tier, BUD_GROW_STEP), 1);
+    $var: int64 need <- mm_align_up(n + align, step);
+    $var: int64 got <- pool_grow(m, tier, need);
+    $if (got < n) { $ret 0 - 1; }
+    $ret fa_alloc(m, tier, n, align, owner);
+}
+$fn: vmmu_pool_claimed_bytes(ptr m) -> int64 {
+    $var: int64 t <- 0;
+    $var: int64 s <- 0;
+    $while (t < TIER_COUNT) { s <- s + tier_claimed(m, t) * PAGE_BYTES; t <- t + 1; }
+    $ret s;
+}
+# the footprint of the unit: pool frames in use or idle plus meta heap pages plus the fixed part
+$fn: vmmu_report_resident_footprint(ptr m) -> int64 {
+    $ret vmmu_pool_claimed_bytes(m) + mh_used_bytes(m) + hd(m, H_FIXED_BYTES);
+}
+
+# ============================================================================
+# creation of a unit from a configuration
+# ============================================================================
+# fills a configuration block with the defaults of an architecture: host_free_frames is the memory that is free on the host in tier 2 at this moment
+$fn: vmmu_default_config(ptr cfg, int64 arch, int64 cpus, int64 host_free_frames, int64 seed) -> void {
+    mm_zero(cfg, CFG_WORDS * 8);
+    store_i64(cfg + CFG_ARCH * 8, arch);
+    store_i64(cfg + CFG_CPUS * 8, mm_max(1, mm_min(cpus, MAX_CPUS)));
+    store_i64(cfg + (CFG_FRAMES + TIER_VRAM) * 8, host_free_frames / 2);
+    store_i64(cfg + (CFG_FRAMES + TIER_DRAM) * 8, host_free_frames);
+    store_i64(cfg + (CFG_FRAMES + TIER_CXL) * 8, host_free_frames / 2);
+    store_i64(cfg + (CFG_FRAMES + TIER_ZRAM) * 8, host_free_frames / 2);
+    store_i64(cfg + (CFG_FRAMES + TIER_STORAGE) * 8, host_free_frames);
+    store_i64(cfg + CFG_TRANS * 8, 64);
+    store_i64(cfg + CFG_REFS * 8, 64);
+    store_i64(cfg + CFG_EXTENTS * 8, 64);
+    store_i64(cfg + CFG_TLB_SETS * 8, 8);
+    store_i64(cfg + CFG_TLB_WAYS * 8, 4);
+    store_i64(cfg + CFG_DEVICES * 8, 4);
+    store_i64(cfg + CFG_CKPT_BYTES * 8, 65536);
+    store_i64(cfg + CFG_SEED * 8, seed);
+    store_i64(cfg + CFG_LOG * 8, 512);
+    store_i64(cfg + CFG_EBR_RING * 8, 256);
+    store_i64(cfg + CFG_PIN_QUOTA * 8, (host_free_frames / 8) * PAGE_BYTES);
+    store_i64(cfg + CFG_UNIFIED * 8, 0);
+    store_i64(cfg + CFG_DETERMINISTIC * 8, 1);
+    store_i64(cfg + CFG_CLONES * 8, 16);
+    store_i64(cfg + CFG_SCRATCH * 8, 65536);
+    store_i64(cfg + CFG_META_BYTES * 8, 67108864);
+    $var: int64 t <- 0;
+    $while (t < TIER_COUNT) {
+        $var: ptr b <- cfg + (CFGB_BASE + t * CFGB_WORDS) * 8;
+        store_i64(b + CFGB_INIT_BYTES * 8, 0);
+        store_i64(b + CFGB_INIT_PCT * 8, 25);
+        store_i64(b + CFGB_MIN_BYTES * 8, 0);
+        store_i64(b + CFGB_MAX_BYTES * 8, 0);
+        store_i64(b + CFGB_HEADROOM * 8, 10);
+        store_i64(b + CFGB_GROW * 8, 16);
+        store_i64(b + CFGB_SHRINK * 8, 16);
+        store_i64(b + CFGB_HYST * 8, 50);
+        t <- t + 1;
+    }
+}
+# a budget row of tier t of a configuration block
+$fn: cfg_bud(ptr cfg, int64 t, int64 field) -> int64 { $ret load_i64(cfg + (CFGB_BASE + t * CFGB_WORDS + field) * 8); }
+$fn: cfg_bud_set(ptr cfg, int64 t, int64 field, int64 v) -> void { store_i64(cfg + (CFGB_BASE + t * CFGB_WORDS + field) * 8, v); }
+
+# validation of a configuration (Section 2.4: unknown or inconsistent values are rejected, never silently grown)
+$fn: vmmu_check_config(ptr cfg) -> int64 {
+    $var: int64 arch <- cfg_get(cfg, CFG_ARCH);
+    $if (arch < 0 || arch >= ARCH_COUNT) { $ret E_POLICY_INVALID; }
+    $if (cfg_get(cfg, CFG_CPUS) < 1 || cfg_get(cfg, CFG_CPUS) > MAX_CPUS) { $ret E_POLICY_INVALID; }
+    $if (!mm_is_pow2(cfg_get(cfg, CFG_TRANS)) || !mm_is_pow2(cfg_get(cfg, CFG_REFS)) || !mm_is_pow2(cfg_get(cfg, CFG_TLB_SETS))) { $ret E_POLICY_INVALID; }
+    $if (cfg_get(cfg, CFG_TRANS) < 16 || cfg_get(cfg, CFG_REFS) < 16) { $ret E_POLICY_INVALID; }
+    $if (cfg_get(cfg, CFG_TLB_WAYS) < 1 || cfg_get(cfg, CFG_TLB_WAYS) > 16) { $ret E_POLICY_INVALID; }
+    $if (cfg_get(cfg, CFG_EXTENTS) < 8) { $ret E_POLICY_INVALID; }
+    $if (cfg_get(cfg, CFG_DEVICES) < 0 || cfg_get(cfg, CFG_DEVICES) > MAX_DEVICES) { $ret E_POLICY_INVALID; }
+    $if (cfg_get(cfg, CFG_META_BYTES) < 1048576 || cfg_get(cfg, CFG_META_BYTES) > 1099511627776) { $ret E_BUDGET_INVALID; }
+    $var: int64 t <- 0;
+    $var: int64 total <- 0;
+    $while (t < TIER_COUNT) {
+        $var: int64 f <- cfg_get(cfg, CFG_FRAMES + t);
+        $if (f < 0) { $ret E_POLICY_INVALID; }
+        $if (f > 1073741824) { $ret E_SIZE_OVERFLOW; }
+        total <- total + f;
+        $var: int64 ib <- cfg_bud(cfg, t, CFGB_INIT_BYTES);
+        $var: int64 ip <- cfg_bud(cfg, t, CFGB_INIT_PCT);
+        $var: int64 mn <- cfg_bud(cfg, t, CFGB_MIN_BYTES);
+        $var: int64 mx <- cfg_bud(cfg, t, CFGB_MAX_BYTES);
+        $if (ib < 0 || mn < 0 || mx < 0 || ip < 0 || ip > 100) { $ret E_BUDGET_INVALID; }
+        $if (ib == 0 && ip == 0) { $ret E_BUDGET_INVALID; }
+        $if (mx > 0 && mn > mx) { $ret E_BUDGET_INVALID; }
+        $if (mx > 0 && ib > mx) { $ret E_BUDGET_INVALID; }
+        $if (ib > 0 && ib < mn) { $ret E_BUDGET_INVALID; }
+        $if (cfg_bud(cfg, t, CFGB_HEADROOM) < 0 || cfg_bud(cfg, t, CFGB_HEADROOM) > 90) { $ret E_BUDGET_INVALID; }
+        $if (cfg_bud(cfg, t, CFGB_GROW) < 1 || cfg_bud(cfg, t, CFGB_SHRINK) < 1) { $ret E_BUDGET_INVALID; }
+        $if (cfg_bud(cfg, t, CFGB_HYST) < 0 || cfg_bud(cfg, t, CFGB_HYST) > 500) { $ret E_BUDGET_INVALID; }
+        t <- t + 1;
+    }
+    $if (total < 8) { $ret E_CAPABILITY_INVALID; }
+    $if (cfg_get(cfg, CFG_CKPT_BYTES) < 4096) { $ret E_POLICY_INVALID; }
+    $ret E_NONE;
+}
+
+# the initial claim of a tier: bytes or percent of the free frames, clamped to [min, max], never into the headroom reserve
+$fn: bud_initial_frames(ptr m, ptr cfg, int64 t) -> int64 {
+    $var: int64 host <- tier_hostfree(m, t);
+    $var: int64 want <- cfg_bud(cfg, t, CFGB_INIT_BYTES) / PAGE_BYTES;
+    $if (cfg_bud(cfg, t, CFGB_INIT_BYTES) > 0 && want < 1) { want <- 1; }
+    $if (cfg_bud(cfg, t, CFGB_INIT_BYTES) == 0) { want <- (host * cfg_bud(cfg, t, CFGB_INIT_PCT)) / 100; }
+    $var: int64 mn <- cfg_bud(cfg, t, CFGB_MIN_BYTES) / PAGE_BYTES;
+    $var: int64 mx <- cfg_bud(cfg, t, CFGB_MAX_BYTES) / PAGE_BYTES;
+    $if (want < mn) { want <- mn; }
+    $if (mx > 0 && want > mx) { want <- mx; }
+    $var: int64 cap <- host - pool_reserve_frames(m, t);
+    $if (want > cap) { want <- cap; }
+    $if (want < 0) { want <- 0; }
+    $ret want;
+}
+
+# creates a unit; returns the pointer or 0 with the error code in the word at `err` (may be 0)
+$fn: vmmu_create(ptr cfg, ptr err) -> ptr {
+    $var: int64 code <- vmmu_check_config(cfg);
+    $if (code != 0) { $if (err as int64 != 0) { store_i64(err, code); } $ret 0 as ptr; }
+    $var: int64 ncpu <- cfg_get(cfg, CFG_CPUS);
+    $var: int64 tcap <- cfg_get(cfg, CFG_TRANS);
+    $var: int64 rcap <- cfg_get(cfg, CFG_REFS);
+    $var: int64 ecap <- cfg_get(cfg, CFG_EXTENTS);
+    $var: int64 sets <- cfg_get(cfg, CFG_TLB_SETS);
+    $var: int64 ways <- cfg_get(cfg, CFG_TLB_WAYS);
+    $var: int64 ndev <- cfg_get(cfg, CFG_DEVICES);
+    $var: int64 logn <- mm_max(64, cfg_get(cfg, CFG_LOG));
+    $var: int64 ebrn <- mm_max(64, cfg_get(cfg, CFG_EBR_RING));
+    $var: int64 metab <- mm_align_up(cfg_get(cfg, CFG_META_BYTES), PAGE_BYTES);
+    $var: int64 mpages <- metab >&s PAGE_SHIFT;
+    $var: Arr[int64:6] tf;
+    $var: int64 t <- 0;
+    $var: int64 frames <- 0;
+    $while (t < TIER_COUNT) { tf[t] <- cfg_get(cfg, CFG_FRAMES + t); frames <- frames + tf[t]; t <- t + 1; }
+    # the fixed part: headers, small control structures, the bitmap of the meta heap
+    $var: int64 o <- H_HEADER_BYTES;
+    $var: int64 o_crc <- o; o <- o + PAGE_BYTES;
+    $var: int64 o_ecc <- o; o <- o + PAGE_BYTES;
+    $var: int64 o_ctl <- o; o <- o + PAGE_BYTES;
+    $var: int64 o_as <- o; o <- o + mm_align_up(MAX_AS * ASROW, PAGE_BYTES);
+    $var: int64 o_shoot <- o; o <- o + mm_align_up(ncpu * SHOOT_ROW, PAGE_BYTES);
+    $var: int64 o_dev <- o; o <- o + mm_align_up((ndev + 1) * DEVROW, PAGE_BYTES);
+    $var: int64 o_ebr <- o; o <- o + mm_align_up(MAX_PARTICIPANTS * EBR_PART, PAGE_BYTES);
+    $var: int64 o_log <- o; o <- o + mm_align_up(logn * LOG_ENT, PAGE_BYTES);
+    $var: int64 o_mig <- o; o <- o + mm_align_up(64 * MIGROW, PAGE_BYTES);
+    $var: int64 o_rq <- o; o <- o + mm_align_up(1024 * RQ_ENT, PAGE_BYTES);
+    $var: int64 o_tenant <- o; o <- o + mm_align_up(MAX_TENANTS * 64, PAGE_BYTES);
+    $var: int64 o_dcfg <- o; o <- o + PAGE_BYTES;
+    $var: int64 o_bud <- o; o <- o + PAGE_BYTES;
+    $var: int64 o_bitmap <- o; o <- o + mm_align_up((mpages >&s 3) + 8, PAGE_BYTES);
+    $var: int64 fixed_end <- o;
+    # the meta heap (address space is reserved, pages are used when a table needs them)
+    $var: int64 o_meta <- o; o <- o + metab;
+    # the host model: what the hardware is made of in this simulation
+    $var: int64 o_fmeta <- o; o <- o + mm_align_up(frames * FM_BYTES, PAGE_BYTES);
+    $var: int64 o_tag <- o; o <- o + mm_align_up(frames * 128, PAGE_BYTES);
+    $var: int64 o_ecc_plane <- o; o <- o + mm_align_up(frames * 512, PAGE_BYTES);
+    $var: int64 o_phys <- o; o <- o + frames * PAGE_BYTES;
+    $var: int64 total <- o;
+    $var: ptr m <- $sys_mmap(total) as ptr;
+    $if (m as int64 <= 0 && m as int64 > 0 - 4096) { $if (err as int64 != 0) { store_i64(err, E_SIZE_OVERFLOW); } $ret 0 as ptr; }
+    hs(m, H_MAGIC, MAGIC_VALUE);
+    hs(m, H_VERSION, 1);
+    hs(m, H_SIZE, total);
+    hs(m, H_ARCH, cfg_get(cfg, CFG_ARCH));
+    hs(m, H_SAVED_ARCH, cfg_get(cfg, CFG_ARCH));
+    hs(m, H_NCPU, ncpu);
+    hs(m, H_CRC_TABLE, (m as int64) + o_crc);
+    hs(m, H_ECC_POS, (m as int64) + o_ecc);
+    hs(m, H_TMR_A, (m as int64) + o_ctl);
+    hs(m, H_TMR_B, (m as int64) + o_ctl + 512);
+    hs(m, H_TMR_C, (m as int64) + o_ctl + 1024);
+    hs(m, H_TMR_WORDS, C_WORDS);
+    hs(m, H_AS_BASE, (m as int64) + o_as);
+    hs(m, H_SHOOT_BASE, (m as int64) + o_shoot);
+    hs(m, H_IOMMU_BASE, (m as int64) + o_dev); hs(m, H_NDEV, ndev);
+    hs(m, H_FRAMES, frames);
+    hs(m, H_FMETA_BASE, (m as int64) + o_fmeta);
+    hs(m, H_TAG_BASE, (m as int64) + o_tag);
+    hs(m, H_ECC_BASE, (m as int64) + o_ecc_plane);
+    hs(m, H_PHYS_BASE, (m as int64) + o_phys);
+    hs(m, H_PHYS_BYTES, frames * PAGE_BYTES);
+    hs(m, H_HOST_MODEL_BYTES, total - fixed_end - metab);
+    hs(m, H_FIXED_BYTES, fixed_end);
+    hs(m, H_EBR_BASE, (m as int64) + o_ebr);
+    hs(m, H_LOG_BASE, (m as int64) + o_log); hs(m, H_LOG_CAP, logn);
+    hs(m, H_MIG_BASE, (m as int64) + o_mig); hs(m, H_MIG_CAP, 64);
+    hs(m, H_RETIRE_QUEUE, (m as int64) + o_rq); hs(m, H_RETIRE_QCAP, 1024);
+    hs(m, H_TENANT_BASE, (m as int64) + o_tenant);
+    hs(m, H_DCFG_BASE, (m as int64) + o_dcfg);
+    hs(m, H_BUD_BASE, (m as int64) + o_bud);
+    hs(m, H_META_BASE, (m as int64) + o_meta);
+    hs(m, H_META_PAGES, mpages);
+    hs(m, H_META_BITMAP, (m as int64) + o_bitmap);
+    hs(m, H_META_MAX_PAGES, mpages);
+    hs(m, H_META_USED, 0);
+    hs(m, H_PIN_QUOTA, cfg_get(cfg, CFG_PIN_QUOTA));
+    hs(m, H_CE_THRESHOLD, 8);
+    hs(m, H_FRAG_HIGH_PCT, 25);
+    hs(m, H_FRAG_LOW_PCT, 10);
+    hs(m, H_ZERO_ON_FREE, 1);
+    hs(m, H_WX_STRICT, 1);
+    hs(m, H_MTE_MODE, 1);
+    hs(m, H_ADDR_MODE, 0);
+    hs(m, H_ASID_NEXT, 1);
+    hs(m, H_BANK_FRAMES, BANK_FRAMES);
+    hs(m, H_DETERMINISTIC, cfg_get(cfg, CFG_DETERMINISTIC));
+    hs(m, H_CLONE_MAX, cfg_get(cfg, CFG_CLONES));
+    hs(m, H_CLONES, 1);
+    hs(m, H_UNIFIED_ALIAS, cfg_get(cfg, CFG_UNIFIED));
+    hs(m, H_CKPT_ACTIVE, 0);
+    hs(m, H_ROOT_OPEN, 1);
+    dun_init_defaults(m);
+    hs(m, H_LOGICAL_NEXT, dget(m, D_VADDR_BASE));
+    mm_crc_init(m);
+    mm_ecc_init(m);
+    $var: int64 seed <- cfg_get(cfg, CFG_SEED);
+    $if (seed == 0 && cfg_get(cfg, CFG_DETERMINISTIC) == 0) { seed <- (__rdtsc__() as int64) ^ (m as int64); }
+    $if (seed == 0) { seed <- 0x5EED5EED; }
+    mm_rng_seed(m, seed as uint64);
+    # tiers: every frame starts as host memory that is free; the budget decides what the unit claims
+    $var: int64 first <- 0;
+    t <- 0;
+    $while (t < TIER_COUNT) {
+        hs(m, H_TIER_FIRST + t * 8, first);
+        hs(m, H_TIER_FRAMES + t * 8, tf[t]);
+        hs(m, H_TIER_FREE + t * 8, 0);
+        hs(m, H_TIER_ABSENT + t * 8, 0);
+        $var: int64 k <- 0;
+        $while (k < tf[t]) { fm_set(m, first + k, FS_HOSTFREE, t, 0, 0, 0); k <- k + 1; }
+        bud_set(m, t, BUD_HOSTFREE, tf[t]);
+        bud_set(m, t, BUD_HEADROOM, cfg_bud(cfg, t, CFGB_HEADROOM));
+        bud_set(m, t, BUD_GROW_STEP, cfg_bud(cfg, t, CFGB_GROW));
+        bud_set(m, t, BUD_SHRINK_STEP, cfg_bud(cfg, t, CFGB_SHRINK));
+        bud_set(m, t, BUD_HYST, cfg_bud(cfg, t, CFGB_HYST));
+        bud_set(m, t, BUD_MIN, cfg_bud(cfg, t, CFGB_MIN_BYTES) / PAGE_BYTES);
+        bud_set(m, t, BUD_MAX, cfg_bud(cfg, t, CFGB_MAX_BYTES) / PAGE_BYTES);
+        first <- first + tf[t];
+        t <- t + 1;
+    }
+    t <- 0;
+    $while (t < TIER_COUNT) {
+        $var: int64 init <- bud_initial_frames(m, cfg, t);
+        bud_set(m, t, BUD_INIT, init);
+        pool_grow(m, t, init);
+        bud_set(m, t, BUD_GROWS, 0);
+        t <- t + 1;
+    }
+    # the control block
+    ctl_set(m, C_EPOCH, 1);
+    ctl_set(m, C_GOT_EPOCH, 1);
+    ctl_set(m, C_GOT_SALT, mm_rng(m) as int64);
+    ctl_set(m, C_NEXT_HANDLE, 1);
+    ctl_set(m, C_NEXT_REF, 1);
+    ctl_set(m, C_SP_OFFSET, 0);
+    hs(m, H_SEAL_TOKEN, (mm_rng(m) | 1) as int64);
+    hs(m, H_SEALED, 0);
+    hs(m, H_EBR_GLOBAL, 1);
+    # the tables start small and grow with use
+    hs(m, H_MIN_TRANS_CAP, tcap);
+    hs(m, H_MIN_REF_CAP, rcap);
+    hs(m, H_MIN_EXT_CAP, ecap);
+    hs(m, H_TRANS_CAP, tcap); hs(m, H_TRANS_BASE, mh_alloc(m, tcap * TROW));
+    hs(m, H_REF_CAP, rcap); hs(m, H_REF_BASE, mh_alloc(m, rcap * RROW));
+    hs(m, H_EXT_CAP, ecap); hs(m, H_EXT_BASE, mh_alloc(m, ecap * EROW));
+    hs(m, H_LIDX_CAP, tcap); hs(m, H_LIDX_BASE, mh_alloc(m, tcap * LIDX_ENT));
+    hs(m, H_EBR_RING_CAP, ebrn); hs(m, H_EBR_RING_BASE, mh_alloc(m, ebrn * EBR_ENT));
+    hs(m, H_TLB_SETS, sets); hs(m, H_TLB_WAYS, ways);
+    hs(m, H_TLB_BASE, mh_alloc(m, ncpu * sets * ways * TLB_ENT));
+    hs(m, H_CKPT_SLOT_BYTES, mm_align_up(cfg_get(cfg, CFG_CKPT_BYTES), PAGE_BYTES));
+    hs(m, H_SCRATCH_BYTES, mm_align_up(cfg_get(cfg, CFG_SCRATCH), PAGE_BYTES));
+    $if (hd(m, H_TRANS_BASE) == 0 || hd(m, H_REF_BASE) == 0 || hd(m, H_EXT_BASE) == 0 || hd(m, H_LIDX_BASE) == 0 || hd(m, H_TLB_BASE) == 0 || hd(m, H_EBR_RING_BASE) == 0) {
+        $if (err as int64 != 0) { store_i64(err, E_BUDGET_EXCEEDED); }
+        $ret 0 as ptr;
+    }
+    $ret m;
+}
+
+# ============================================================================
+# the translation table, the reference table, the logical index and the extent table: open addressed tables that start small, double when the
+# load passes 0.7, halve when it falls below 0.2 and release the old storage after the grace period (Section 8.4.1)
+# ============================================================================
+$const: int64 LIDX_ENT   <- 32;
+$const: int64 W_ID       <- 0;
+$const: int64 W_VA0      <- 1;
+$const: int64 W_VA1      <- 2;
+$const: int64 W_VA2      <- 3;
+$const: int64 W_VA3      <- 4;
+$const: int64 W_PHYS     <- 5;
+$const: int64 W_LEN      <- 6;
+$const: int64 W_META     <- 7;
+$const: int64 W_EPOCH    <- 8;
+$const: int64 W_FLAGS    <- 9;
+$const: int64 W_PIN      <- 10;
+$const: int64 W_SEQ      <- 11;
+$const: int64 W_ORIGIN   <- 12;
+$const: int64 W_AUX      <- 13;
+$const: int64 W_SPARE    <- 14;
+$const: int64 W_CRC      <- 15;
+$const: int64 TWORDS     <- 16;
+# the reference row
+$const: int64 R_ID       <- 0;
+$const: int64 R_REFERENT <- 1;
+$const: int64 R_SITE     <- 2;
+$const: int64 R_KIND     <- 3;
+$const: int64 R_EPOCH    <- 4;
+$const: int64 R_VALID    <- 5;
+$const: int64 R_SEQ      <- 6;
+$const: int64 R_CRC      <- 7;
+$const: int64 RWORDS     <- 8;
+# the extent row
+$const: int64 X_ID       <- 0;
+$const: int64 X_TIER     <- 1;
+$const: int64 X_PFN      <- 2;
+$const: int64 X_FRAMES   <- 3;
+$const: int64 X_STATE    <- 4;
+$const: int64 X_PINS     <- 5;
+$const: int64 X_LAST     <- 6;
+$const: int64 X_CRC      <- 7;
+$const: int64 XWORDS     <- 8;
+$const: int64 EX_LIVE    <- 1;
+$const: int64 EX_DEAD    <- 2;
+$const: int64 TOMB       <- 0 - 1;
+
+$fn: ht_hash(int64 key, int64 cap) -> int64 {
+    $var: uint64 h <- wrapping_mul(key as uint64, 0x9E3779B97F4A7C15);
+    h <- h ^ (h >&s 31);
+    h <- wrapping_mul(h, 0xBF58476D1CE4E5B9);
+    $ret ((h >&s 17) & ((cap - 1) as uint64)) as int64;
+}
+# slot index of the key or -1
+$fn: ht_find(int64 base, int64 cap, int64 rowb, int64 key) -> int64 {
+    $var: int64 i <- ht_hash(key, cap);
+    $var: int64 n <- 0;
+    $while (n < cap) {
+        $var: int64 k <- load_i64((base + i * rowb) as ptr);
+        $if (k == key) { $ret i; }
+        $if (k == 0) { $ret 0 - 1; }
+        i <- (i + 1) & (cap - 1);
+        n <- n + 1;
+    }
+    $ret 0 - 1;
+}
+# a free slot (empty or tombstone) on the probe chain of the key; the caller has checked that the key is absent
+$fn: ht_slot(int64 base, int64 cap, int64 rowb, int64 key) -> int64 {
+    $var: int64 i <- ht_hash(key, cap);
+    $var: int64 n <- 0;
+    $while (n < cap) {
+        $var: int64 k <- load_i64((base + i * rowb) as ptr);
+        $if (k == 0 || k == TOMB) { $ret i; }
+        i <- (i + 1) & (cap - 1);
+        n <- n + 1;
+    }
+    $ret 0 - 1;
+}
+# copies the live rows of one table into another of a different capacity
+$fn: ht_rehash(int64 ob, int64 ocap, int64 nb, int64 ncap, int64 rowb) -> int64 {
+    $var: int64 moved <- 0;
+    $var: int64 i <- 0;
+    $while (i < ocap) {
+        $var: ptr r <- (ob + i * rowb) as ptr;
+        $var: int64 k <- load_i64(r);
+        $if (k != 0 && k != TOMB) {
+            $var: int64 s <- ht_slot(nb, ncap, rowb, k);
+            $if (s < 0) { $ret 0 - 1; }
+            mm_copy((nb + s * rowb) as ptr, r, rowb);
+            moved <- moved + 1;
+        }
+        i <- i + 1;
+    }
+    $ret moved;
+}
+
+# ---- the translation table -------------------------------------------------------------------------------------------------------
+$fn: tr_base(ptr m) -> int64 { $ret hd(m, H_TRANS_BASE); }
+$fn: tr_cap(ptr m) -> int64 { $ret hd(m, H_TRANS_CAP); }
+$fn: tr_row(ptr m, int64 idx) -> ptr { $ret (hd(m, H_TRANS_BASE) + idx * TROW) as ptr; }
+$fn: tr_find(ptr m, int64 handle) -> int64 { $ret ht_find(hd(m, H_TRANS_BASE), hd(m, H_TRANS_CAP), TROW, handle); }
+$fn: tr_count(ptr m) -> int64 { $ret ctl_get(m, C_TRANS_COUNT); }
+# replaces the storage of the table by one of newcap rows; the old storage is returned after the grace period
+$fn: tr_resize(ptr m, int64 newcap) -> int64 {
+    $var: int64 nb <- mh_alloc(m, newcap * TROW);
+    $if (nb == 0) { $ret fail(m, E_BUDGET_EXCEEDED); }
+    $var: int64 ob <- hd(m, H_TRANS_BASE);
+    $var: int64 ocap <- hd(m, H_TRANS_CAP);
+    $var: int64 moved <- ht_rehash(ob, ocap, nb, newcap, TROW);
+    $if (moved < 0) { mh_free(m, nb, newcap * TROW); $ret fail(m, E_BUDGET_INVALID); }
+    hs(m, H_TRANS_BASE, nb);
+    hs(m, H_TRANS_CAP, newcap);
+    ctl_set(m, C_TRANS_TOMB, 0);
+    $if (ebr_retire(m, RET_TABLE, ob, ocap * TROW) != 0) { mh_free(m, ob, ocap * TROW); }
+    $ret E_NONE;
+}
+# grows when the occupied slots (live and tombstones) pass 0.7 of the capacity; cleans the tombstones in place when most of them are dead rows
+$fn: tr_make_room(ptr m) -> int64 {
+    $var: int64 cap <- hd(m, H_TRANS_CAP);
+    $var: int64 occ <- ctl_get(m, C_TRANS_COUNT) + ctl_get(m, C_TRANS_TOMB);
+    $if (occ * 10 < cap * 7) { $ret E_NONE; }
+    $if (ctl_get(m, C_TRANS_COUNT) * 10 < cap * 4) { $ret tr_resize(m, cap); }
+    $ret tr_resize(m, cap * 2);
+}
+$fn: tr_maybe_shrink(ptr m) -> int64 {
+    $var: int64 cap <- hd(m, H_TRANS_CAP);
+    $if (cap <= hd(m, H_MIN_TRANS_CAP) || ctl_get(m, C_TRANS_COUNT) * 5 >= cap) { $ret E_NONE; }
+    $ret tr_resize(m, cap / 2);
+}
+$fn: tr_write_begin(ptr row) -> bool { $ret sq_begin(row, W_SEQ); }
+$fn: tr_write_end(ptr m, ptr row) -> void { sq_end(m, row, W_SEQ, TWORDS); }
+# a consistent copy of the row (sixteen words) into out; E_ILLEGAL_RELOCATED_ACCESS when a writer keeps the row; E_FORBIDDEN... never
+$fn: tr_read(ptr m, int64 idx, ptr out) -> int64 {
+    $var: ptr row <- tr_row(m, idx);
+    $var: int64 e <- sq_read(m, row, W_SEQ, TWORDS, out);
+    $if (e != 0) { $ret e; }
+    $if (!mm_row_ok(m, out, TWORDS)) { $ret E_CHECKPOINT_CORRUPT; }
+    $ret E_NONE;
+}
+$fn: ro(ptr out, int64 w) -> int64 { $ret load_i64(out + w * 8); }
+
+# fields packed in word 7: tier, node, coherence domain, protection key, colour, numa node, permissions, tenant
+$fn: meta_pack(int64 tier, int64 node, int64 coh, int64 pkey, int64 colour, int64 numa, int64 perms, int64 tenant) -> int64 {
+    $ret (tier & 255) | ((node & 255) <&s 8) | ((coh & 255) <&s 16) | ((pkey & 255) <&s 24) | ((colour & 255) <&s 32)
+        | ((numa & 255) <&s 40) | ((perms & 255) <&s 48) | ((tenant & 255) <&s 56);
+}
+$fn: meta_tier(int64 w) -> int64 { $ret w & 255; }
+$fn: meta_node(int64 w) -> int64 { $ret (w >&s 8) & 255; }
+$fn: meta_coh(int64 w) -> int64 { $ret (w >&s 16) & 255; }
+$fn: meta_pkey(int64 w) -> int64 { $ret (w >&s 24) & 255; }
+$fn: meta_colour(int64 w) -> int64 { $ret (w >&s 32) & 255; }
+$fn: meta_numa(int64 w) -> int64 { $ret (w >&s 40) & 255; }
+$fn: meta_perms(int64 w) -> int64 { $ret (w >&s 48) & 255; }
+$fn: meta_tenant(int64 w) -> int64 { $ret (w >&s 56) & 255; }
+
+# ---- sealed physical locations: the row holds the address xor a mask that depends on the rotation epoch (Section 9.1) ----------------
+$fn: got_mask(ptr m, int64 epoch) -> int64 {
+    $var: uint64 s <- ctl_get(m, C_GOT_SALT) as uint64;
+    $var: uint64 x <- wrapping_mul(s ^ mm_rotl(epoch as uint64, 17), 0xD6E8FEB86659FD93);
+    x <- wrapping_mul(x ^ (x >&s 32), 0xD6E8FEB86659FD93);
+    $ret (x ^ (x >&s 32)) as int64;
+}
+$fn: got_seal(ptr m, int64 paddr, int64 epoch) -> int64 { $ret paddr ^ got_mask(m, epoch); }
+$fn: got_unseal(ptr m, int64 sealed, int64 epoch) -> int64 { $ret sealed ^ got_mask(m, epoch); }
+# the physical address of a row copy (only Ring-0 code calls this)
+$fn: row_paddr(ptr m, ptr out) -> int64 { $ret got_unseal(m, ro(out, W_PHYS), ro(out, W_AUX) & 0xFFFFFFFF); }
+
+# ---- pointers and addresses (Section 2.5): compact_64 = tier tag [63:60], colour [59:56], offset [55:0] ---------------------------
+$fn: ptr_pack(int64 tier, int64 colour, int64 offset) -> int64 { $ret ((tier & 15) <&s 60) | ((colour & 15) <&s 56) | (offset & 0xFFFFFFFFFFFFFF); }
+$fn: ptr_offset(int64 p) -> int64 { $ret p & 0xFFFFFFFFFFFFFF; }
+$fn: ptr_colour(int64 p) -> int64 { $ret (p >&s 56) & 15; }
+$fn: ptr_tier(int64 p) -> int64 { $ret (p >&s 60) & 15; }
+# the 256 bit address: word 0 is the compact word; word 1 arena id and page directory high; word 2 hardware node and tier; word 3 fabric and tenant
+$fn: addr_make(ptr out, int64 lo, int64 arena, int64 node_tier, int64 fabric) -> void {
+    store_i64(out, lo); store_i64(out + 8, arena); store_i64(out + 16, node_tier); store_i64(out + 24, fabric);
+}
+# the number of bytes a pointer takes in a mode: 8, 16 or 32
+$fn: addr_mode_bytes(int64 mode) -> int64 { $if (mode == 0) { $ret 8; } $if (mode == 1) { $ret 16; } $ret 32; }
+# widening and narrowing: the upper words are inherited from the context when narrowing, a width change across a boundary is E_POLICY_INVALID
+$fn: addr_widen(ptr dst, ptr ctx, int64 lo, int64 mode) -> void {
+    store_i64(dst, lo);
+    $if (mode >= 1) { store_i64(dst + 8, load_i64(ctx + 8)); } $else { store_i64(dst + 8, 0); }
+    $if (mode >= 2) { store_i64(dst + 16, load_i64(ctx + 16)); store_i64(dst + 24, load_i64(ctx + 24)); } $else { store_i64(dst + 16, 0); store_i64(dst + 24, 0); }
+}
+$fn: addr_narrow_ok(ptr a, ptr ctx, int64 mode) -> bool {
+    $if (mode >= 1 && load_i64(a + 8) != load_i64(ctx + 8)) { $ret false; }
+    $if (mode >= 2 && (load_i64(a + 16) != load_i64(ctx + 16) || load_i64(a + 24) != load_i64(ctx + 24))) { $ret false; }
+    $ret true;
+}
+
+# ---- the logical index: sorted entries (start, length, handle, kind) of the logical window, kind 0 mapping, 1 guard before, 2 guard after ----
+$fn: lx_base(ptr m) -> int64 { $ret hd(m, H_LIDX_BASE); }
+$fn: lx_count(ptr m) -> int64 { $ret hd(m, H_LIDX_COUNT); }
+$fn: lx_ent(ptr m, int64 i) -> ptr { $ret (hd(m, H_LIDX_BASE) + i * LIDX_ENT) as ptr; }
+# index of the entry that holds the address (greatest start not above it and the address below its end), or -1
+$fn: lx_find(ptr m, int64 addr) -> int64 {
+    $var: int64 lo <- 0;
+    $var: int64 hi <- lx_count(m) - 1;
+    $var: int64 best <- 0 - 1;
+    $while (lo <= hi) {
+        $var: int64 mid <- (lo + hi) / 2;
+        $var: ptr e <- lx_ent(m, mid);
+        $if (load_i64(e) <= addr) { best <- mid; lo <- mid + 1; } $else { hi <- mid - 1; }
+    }
+    $if (best < 0) { $ret 0 - 1; }
+    $var: ptr b <- lx_ent(m, best);
+    $if (addr < load_i64(b) + load_i64(b + 8)) { $ret best; }
+    $ret 0 - 1;
+}
+$fn: lx_resize(ptr m, int64 newcap) -> int64 {
+    $var: int64 nb <- mh_alloc(m, newcap * LIDX_ENT);
+    $if (nb == 0) { $ret fail(m, E_BUDGET_EXCEEDED); }
+    $var: int64 ob <- hd(m, H_LIDX_BASE);
+    $var: int64 ocap <- hd(m, H_LIDX_CAP);
+    mm_copy(nb as ptr, ob as ptr, lx_count(m) * LIDX_ENT);
+    hs(m, H_LIDX_BASE, nb);
+    hs(m, H_LIDX_CAP, newcap);
+    $if (ebr_retire(m, RET_TABLE, ob, ocap * LIDX_ENT) != 0) { mh_free(m, ob, ocap * LIDX_ENT); }
+    $ret E_NONE;
+}
+$fn: lx_insert(ptr m, int64 start, int64 len, int64 handle, int64 kind) -> int64 {
+    $if (lx_count(m) >= hd(m, H_LIDX_CAP)) { $var: int64 g <- lx_resize(m, hd(m, H_LIDX_CAP) * 2); $if (g != 0) { $ret g; } }
+    $var: int64 n <- lx_count(m);
+    $var: int64 i <- n;
+    $while (i > 0 && load_i64(lx_ent(m, i - 1)) > start) { i <- i - 1; }
+    mm_copy(lx_ent(m, i + 1), lx_ent(m, i), (n - i) * LIDX_ENT);
+    $var: ptr e <- lx_ent(m, i);
+    store_i64(e, start); store_i64(e + 8, len); store_i64(e + 16, handle); store_i64(e + 24, kind);
+    hs(m, H_LIDX_COUNT, n + 1);
+    $ret E_NONE;
+}
+$fn: lx_remove_handle(ptr m, int64 handle) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 removed <- 0;
+    $while (i < lx_count(m)) {
+        $if (load_i64(lx_ent(m, i) + 16) == handle) {
+            mm_copy(lx_ent(m, i), lx_ent(m, i + 1), (lx_count(m) - i - 1) * LIDX_ENT);
+            hs(m, H_LIDX_COUNT, lx_count(m) - 1);
+            removed <- removed + 1;
+        } $else { i <- i + 1; }
+    }
+    $if (hd(m, H_LIDX_CAP) > hd(m, H_MIN_TRANS_CAP) && lx_count(m) * 5 < hd(m, H_LIDX_CAP)) { lx_resize(m, hd(m, H_LIDX_CAP) / 2); }
+    $ret removed;
+}
+
+# ---- the reference table ---------------------------------------------------------------------------------------------------------
+$fn: rf_find(ptr m, int64 slot) -> int64 { $ret ht_find(hd(m, H_REF_BASE), hd(m, H_REF_CAP), RROW, slot); }
+$fn: rf_row(ptr m, int64 idx) -> ptr { $ret (hd(m, H_REF_BASE) + idx * RROW) as ptr; }
+$fn: rf_resize(ptr m, int64 newcap) -> int64 {
+    $var: int64 nb <- mh_alloc(m, newcap * RROW);
+    $if (nb == 0) { $ret fail(m, E_BUDGET_EXCEEDED); }
+    $var: int64 ob <- hd(m, H_REF_BASE);
+    $var: int64 ocap <- hd(m, H_REF_CAP);
+    $var: int64 moved <- ht_rehash(ob, ocap, nb, newcap, RROW);
+    $if (moved < 0) { mh_free(m, nb, newcap * RROW); $ret fail(m, E_BUDGET_INVALID); }
+    hs(m, H_REF_BASE, nb);
+    hs(m, H_REF_CAP, newcap);
+    ctl_set(m, C_REF_TOMB, 0);
+    $if (ebr_retire(m, RET_TABLE, ob, ocap * RROW) != 0) { mh_free(m, ob, ocap * RROW); }
+    $ret E_NONE;
+}
+$fn: rf_make_room(ptr m) -> int64 {
+    $var: int64 cap <- hd(m, H_REF_CAP);
+    $var: int64 occ <- ctl_get(m, C_REF_COUNT) + ctl_get(m, C_REF_TOMB);
+    $if (occ * 10 < cap * 7) { $ret E_NONE; }
+    $if (ctl_get(m, C_REF_COUNT) * 10 < cap * 4) { $ret rf_resize(m, cap); }
+    $ret rf_resize(m, cap * 2);
+}
+$fn: rf_maybe_shrink(ptr m) -> int64 {
+    $var: int64 cap <- hd(m, H_REF_CAP);
+    $if (cap <= hd(m, H_MIN_REF_CAP) || ctl_get(m, C_REF_COUNT) * 5 >= cap) { $ret E_NONE; }
+    $ret rf_resize(m, cap / 2);
+}
+
+# ---- the extent table (the live extents of the arenas, ordered by frame number when the stack pointer compacts) ---------------------
+$fn: ex_find(ptr m, int64 handle) -> int64 { $ret ht_find(hd(m, H_EXT_BASE), hd(m, H_EXT_CAP), EROW, handle); }
+$fn: ex_row(ptr m, int64 idx) -> ptr { $ret (hd(m, H_EXT_BASE) + idx * EROW) as ptr; }
+$fn: ex_resize(ptr m, int64 newcap) -> int64 {
+    $var: int64 nb <- mh_alloc(m, newcap * EROW);
+    $if (nb == 0) { $ret fail(m, E_BUDGET_EXCEEDED); }
+    $var: int64 ob <- hd(m, H_EXT_BASE);
+    $var: int64 ocap <- hd(m, H_EXT_CAP);
+    $var: int64 moved <- ht_rehash(ob, ocap, nb, newcap, EROW);
+    $if (moved < 0) { mh_free(m, nb, newcap * EROW); $ret fail(m, E_BUDGET_INVALID); }
+    hs(m, H_EXT_BASE, nb);
+    hs(m, H_EXT_CAP, newcap);
+    $if (ebr_retire(m, RET_TABLE, ob, ocap * EROW) != 0) { mh_free(m, ob, ocap * EROW); }
+    $ret E_NONE;
+}
+$fn: ex_make_room(ptr m) -> int64 {
+    $var: int64 cap <- hd(m, H_EXT_CAP);
+    $if (ctl_get(m, C_EXT_COUNT) * 10 < cap * 7) { $ret E_NONE; }
+    $ret ex_resize(m, cap * 2);
+}
+$fn: ex_maybe_shrink(ptr m) -> int64 {
+    $var: int64 cap <- hd(m, H_EXT_CAP);
+    $if (cap <= hd(m, H_MIN_EXT_CAP) || ctl_get(m, C_EXT_COUNT) * 5 >= cap) { $ret E_NONE; }
+    $ret ex_resize(m, cap / 2);
+}
+$fn: ex_set(ptr m, ptr row, int64 handle, int64 tier, int64 pfn, int64 frames, int64 state, int64 pins, int64 last) -> void {
+    store_i64(row, handle); store_i64(row + 8, tier); store_i64(row + 16, pfn); store_i64(row + 24, frames);
+    store_i64(row + 32, state); store_i64(row + 40, pins); store_i64(row + 48, last);
+    mm_row_seal(m, row, XWORDS);
+}
+
+# ---- reclamation: the ring entries whose epoch is old enough ---------------------------------------------------------------------
+# an entry retired in epoch e is processed when the global epoch has reached e + 2 (every participant passed a quiescent point twice)
+$fn: ebr_reclaim(ptr m) -> int64 {
+    $var: int64 done <- 0;
+    $var: int64 cap <- hd(m, H_EBR_RING_CAP);
+    $while (hd(m, H_EBR_HEAD) < hd(m, H_EBR_TAIL)) {
+        $var: ptr e <- (hd(m, H_EBR_RING_BASE) + (hd(m, H_EBR_HEAD) % cap) * EBR_ENT) as ptr;
+        $if (load_i64(e) + 2 > hd(m, H_EBR_GLOBAL)) { $break; }
+        $var: int64 kind <- load_i64(e + 8);
+        $var: int64 a <- load_i64(e + 16);
+        $var: int64 b <- load_i64(e + 24);
+        $if (kind == RET_FRAMES) {
+            $var: int64 pfn <- a;
+            $var: int64 n <- b & 0xFFFFFFFF;
+            fa_release(m, pfn, n, hd(m, H_ZERO_ON_FREE) != 0);
+        }
+        $if (kind == RET_TABLE) { mh_free(m, a, b); }
+        $if (kind == RET_ROW) { tr_drop_row(m, a); }
+        $if (kind == RET_UNQUAR) { $var: int64 k <- 0; $while (k < b) { $if (fm_state(m, a + k) == FS_QUARANTINE) { fm_set_state(m, a + k, FS_FREE); } k <- k + 1; } }
+        hs(m, H_EBR_HEAD, hd(m, H_EBR_HEAD) + 1);
+        done <- done + 1;
+    }
+    $if (done > 0) { log_event(m, EV_EBR_RECLAIM, done, hd(m, H_EBR_GLOBAL)); }
+    $ret done;
+}
+# advance the epoch as far as the participants allow and reclaim what became free
+$fn: ebr_quiesce(ptr m) -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 k <- 0;
+    $while (k < 4) { ebr_try_advance(m); r <- r + ebr_reclaim(m); k <- k + 1; }
+    $ret r;
+}
+
+# ============================================================================
+# mappings: create, free, pin, protect, freeze, references, resolve, load and store
+# A mapping is a handle with a logical address that never changes, an owner tenant, a set of frames in one tier and a row in each table.
+# Functions that can fail return a negative value (minus the error code) or the positive result.
+# ============================================================================
+$const: int64 MAX_ALIGN     <- 1073741824;
+$const: int64 MAX_MAP_BYTES <- 1099511627776;
+
+# removes the row of a handle from the tables (after the grace period): the tombstone keeps the id marked as used
+$fn: tr_drop_row(ptr m, int64 handle) -> void {
+    $var: int64 i <- tr_find(m, handle);
+    $if (i >= 0) {
+        mm_zero(tr_row(m, i), TROW);
+        store_i64(tr_row(m, i), TOMB);
+        ctl_add(m, C_TRANS_COUNT, 0 - 1);
+        ctl_add(m, C_TRANS_TOMB, 1);
+    }
+    $var: int64 x <- ex_find(m, handle);
+    $if (x >= 0) {
+        mm_zero(ex_row(m, x), EROW);
+        store_i64(ex_row(m, x), TOMB);
+        ctl_add(m, C_EXT_COUNT, 0 - 1);
+    }
+    tr_maybe_shrink(m);
+    ex_maybe_shrink(m);
+}
+$fn: neg(int64 code) -> int64 { $ret 0 - code; }
+
+# creates a mapping of `bytes` in `tier` for `tenant`; returns the handle or minus the error code. flags: FL_SECRET, FL_GUARD, FL_FROZEN, FL_EXEC, FL_ZERO_ON_FREE
+$fn: vmmu_map_new(ptr m, int64 tok, int64 tenant, int64 tier, int64 bytes, int64 align, int64 perms, int64 flags) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $if (tenant < 0 || tenant >= MAX_TENANTS) { $ret neg(fail(m, E_NOT_OWNER)); }
+    $if (!mm_is_pow2(align) || align < 16 || align > MAX_ALIGN) { $ret neg(fail(m, E_INVALID_ALIGNMENT)); }
+    $if (bytes <= 0 || bytes > MAX_MAP_BYTES) { $ret neg(fail(m, E_SIZE_OVERFLOW)); }
+    $if (tier < 0 || tier >= TIER_COUNT || tier_absent(m, tier)) { $ret neg(fail(m, E_TIER_UNAVAILABLE)); }
+    $if ((flags & FL_SECRET) != 0 && (tier == TIER_ZRAM || tier == TIER_STORAGE)) { $ret neg(fail(m, E_POLICY_VIOLATION)); }
+    $if ((perms & PERM_W) != 0 && (perms & PERM_X) != 0 && hd(m, H_WX_STRICT) != 0) { $ret neg(fail(m, E_WX_VIOLATION)); }
+    $var: int64 frames <- (bytes + PAGE_BYTES - 1) >&s PAGE_SHIFT;
+    $var: int64 guard <- 0;
+    $if ((flags & FL_GUARD) != 0) { guard <- 1; }
+    $var: int64 falign <- mm_max(1, align >&s PAGE_SHIFT);
+    # tables first: a failure leaves nothing behind
+    $var: int64 e1 <- tr_make_room(m);
+    $if (e1 != 0) { $ret neg(e1); }
+    $var: int64 e2 <- ex_make_room(m);
+    $if (e2 != 0) { $ret neg(e2); }
+    $var: int64 pfn <- fa_alloc_budget(m, tier, frames + 2 * guard, falign, 0);
+    $if (pfn < 0) { $ret neg(fail(m, E_FALLBACK_EXHAUSTED)); }
+    $var: int64 first <- pfn + guard;
+    $if (guard == 1) { fm_set_state(m, pfn, FS_GUARD); fm_set_state(m, pfn + frames + 1, FS_GUARD); }
+    $var: int64 handle <- ctl_get(m, C_NEXT_HANDLE);
+    ctl_set(m, C_NEXT_HANDLE, handle + 1);
+    # the logical address: bump, aligned; guard pages of the logical window surround a guarded mapping
+    $var: int64 la <- mm_align_up(hd(m, H_LOGICAL_NEXT), mm_max(align, PAGE_BYTES));
+    $var: int64 span <- frames * PAGE_BYTES;
+    $var: int64 gl <- guard * PAGE_BYTES;
+    $if (la + gl + span + gl > dget(m, D_VADDR_BASE) + dget(m, D_VADDR_SPAN)) {
+        fa_release(m, pfn, frames + 2 * guard, false);
+        $ret neg(fail(m, E_SIZE_OVERFLOW));
+    }
+    hs(m, H_LOGICAL_NEXT, la + gl + span + gl);
+    $var: int64 start <- la + gl;
+    $var: int64 ge <- lx_insert(m, start, span, handle, 0);
+    $if (ge != 0) { fa_release(m, pfn, frames + 2 * guard, false); $ret neg(ge); }
+    $if (guard == 1) { lx_insert(m, la, gl, handle, 1); lx_insert(m, start + span, gl, handle, 2); }
+    # colour, zeroed contents
+    $var: int64 colour <- tag_next_colour(m, fm_colour(m, first));
+    $var: int64 k <- 0;
+    $while (k < frames) {
+        fm_set(m, first + k, FS_USED, tier, fm_ce(m, first + k), colour, handle);
+        pm_zero(m, (first + k) * PAGE_BYTES, PAGE_BYTES);
+        k <- k + 1;
+    }
+    tag_set_range(m, first * PAGE_BYTES, span, colour);
+    # the rows
+    $var: int64 slot <- ht_slot(tr_base(m), tr_cap(m), TROW, handle);
+    $var: ptr row <- tr_row(m, slot);
+    $if (load_i64(row) == TOMB) { ctl_add(m, C_TRANS_TOMB, 0 - 1); }
+    mm_zero(row, TROW);
+    store_i64(row + W_ID * 8, handle);
+    store_i64(row + W_VA0 * 8, ptr_pack(tier, colour, start));
+    store_i64(row + W_PHYS * 8, got_seal(m, first * PAGE_BYTES, ctl_get(m, C_GOT_EPOCH)));
+    store_i64(row + W_LEN * 8, bytes);
+    store_i64(row + W_META * 8, meta_pack(tier, NODE_CPU, 1, tenant, colour, 0, perms, tenant));
+    store_i64(row + W_EPOCH * 8, 1);
+    store_i64(row + W_FLAGS * 8, flags & (FL_SECRET | FL_GUARD | FL_FROZEN | FL_EXEC | FL_ZERO_ON_FREE));
+    store_i64(row + W_AUX * 8, ctl_get(m, C_GOT_EPOCH) | (frames <&s 32));
+    mm_row_seal(m, row, TWORDS);
+    ctl_add(m, C_TRANS_COUNT, 1);
+    $var: int64 xs <- ht_slot(hd(m, H_EXT_BASE), hd(m, H_EXT_CAP), EROW, handle);
+    ex_set(m, ex_row(m, xs), handle, tier, first, frames, EX_LIVE, 0, hd(m, H_LOG_SEQ));
+    ctl_add(m, C_EXT_COUNT, 1);
+    log_event(m, EV_MAP, handle, bytes);
+    $var: int64 hk <- pt_hook_map(m, handle);
+    $if (hk != 0) { $ret neg(hk); }
+    $ret handle;
+}
+# pointer value (compact_64) of a handle
+$fn: vmmu_handle_ptr(ptr m, int64 handle) -> int64 {
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret 0; }
+    $ret load_i64(tr_row(m, i) + W_VA0 * 8);
+}
+$fn: vmmu_handle_len(ptr m, int64 handle) -> int64 {
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret 0 - 1; }
+    $ret load_i64(tr_row(m, i) + W_LEN * 8);
+}
+$fn: vmmu_handle_flags(ptr m, int64 handle) -> int64 {
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret 0 - 1; }
+    $ret load_i64(tr_row(m, i) + W_FLAGS * 8);
+}
+$fn: vmmu_handle_epoch(ptr m, int64 handle) -> int64 {
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret 0 - 1; }
+    $ret load_i64(tr_row(m, i) + W_EPOCH * 8);
+}
+$fn: vmmu_handle_tier(ptr m, int64 handle) -> int64 {
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret 0 - 1; }
+    $ret meta_tier(load_i64(tr_row(m, i) + W_META * 8));
+}
+$fn: vmmu_handle_pins(ptr m, int64 handle) -> int64 {
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret 0 - 1; }
+    $ret load_i64(tr_row(m, i) + W_PIN * 8) & 0xFFFFFFFF;
+}
+# first frame of a handle (Ring-0 only: the physical location stays sealed)
+$fn: vmmu_handle_pfn(ptr m, int64 tok, int64 handle) -> int64 {
+    $if (priv(m, tok) != 0) { $ret neg(E_FORBIDDEN_GOT_ACCESS); }
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret neg(E_ADDR_TRANS_MISS); }
+    $var: Arr[int64:16] buf;
+    $var: ptr b <- (&buf) as ptr;
+    $var: int64 e <- tr_read(m, i, b);
+    $if (e != 0) { $ret neg(e); }
+    $ret row_paddr(m, b) >&s PAGE_SHIFT;
+}
+# changes one row under the sequence lock: the edit function is given by `what` (see the callers); returns false when a writer holds the row
+$fn: row_edit_flags(ptr m, int64 idx, int64 set_bits, int64 clear_bits) -> bool {
+    $var: ptr row <- tr_row(m, idx);
+    $if (!tr_write_begin(row)) { $ret false; }
+    store_i64(row + W_FLAGS * 8, (load_i64(row + W_FLAGS * 8) | set_bits) & (0 - 1 - clear_bits));
+    tr_write_end(m, row);
+    $ret true;
+}
+
+# ---- references ------------------------------------------------------------------------------------------------------------------
+$fn: vmmu_ref_register(ptr m, int64 tok, int64 referent, int64 site, int64 kind, int64 affinity) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $var: int64 ti <- tr_find(m, referent);
+    $if (ti < 0) { $ret neg(fail(m, E_ADDR_TRANS_MISS)); }
+    $if ((load_i64(tr_row(m, ti) + W_FLAGS * 8) & FL_DEAD) != 0) { $ret neg(fail(m, E_STALE_ADDR_REF)); }
+    $if (kind < 0 || kind > BK_DEVICE) { $ret neg(fail(m, E_POLICY_INVALID)); }
+    $var: int64 e <- rf_make_room(m);
+    $if (e != 0) { $ret neg(e); }
+    $var: int64 slot <- ctl_get(m, C_NEXT_REF);
+    ctl_set(m, C_NEXT_REF, slot + 1);
+    $var: int64 idx <- ht_slot(hd(m, H_REF_BASE), hd(m, H_REF_CAP), RROW, slot);
+    $var: ptr r <- rf_row(m, idx);
+    $if (load_i64(r) == TOMB) { ctl_add(m, C_REF_TOMB, 0 - 1); }
+    mm_zero(r, RROW);
+    store_i64(r + R_ID * 8, slot);
+    store_i64(r + R_REFERENT * 8, referent);
+    store_i64(r + R_SITE * 8, site);
+    store_i64(r + R_KIND * 8, (kind & 7) | ((affinity & 255) <&s 8) | (1 <&s 16));
+    store_i64(r + R_EPOCH * 8, load_i64(tr_row(m, ti) + W_EPOCH * 8));
+    store_i64(r + R_VALID * 8, 1);
+    mm_row_seal(m, r, RWORDS);
+    ctl_add(m, C_REF_COUNT, 1);
+    $var: ptr tr <- tr_row(m, ti);
+    $if (tr_write_begin(tr)) { store_i64(tr + W_PIN * 8, load_i64(tr + W_PIN * 8) + (1 <&s 32)); tr_write_end(m, tr); }
+    $ret slot;
+}
+$fn: vmmu_ref_unregister(ptr m, int64 tok, int64 slot) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $var: int64 i <- rf_find(m, slot);
+    $if (i < 0) { $ret fail(m, E_STALE_ADDR_REF); }
+    $var: int64 referent <- load_i64(rf_row(m, i) + R_REFERENT * 8);
+    mm_zero(rf_row(m, i), RROW);
+    store_i64(rf_row(m, i), TOMB);
+    ctl_add(m, C_REF_COUNT, 0 - 1);
+    ctl_add(m, C_REF_TOMB, 1);
+    $var: int64 ti <- tr_find(m, referent);
+    $if (ti >= 0) {
+        $var: ptr tr <- tr_row(m, ti);
+        $if (load_i64(tr + W_PIN * 8) >&s 32 > 0 && tr_write_begin(tr)) { store_i64(tr + W_PIN * 8, load_i64(tr + W_PIN * 8) - (1 <&s 32)); tr_write_end(m, tr); }
+    }
+    rf_maybe_shrink(m);
+    $ret E_NONE;
+}
+# clears the valid bit of every reference to the handle and moves their epoch on (done before the frames are released)
+$fn: ref_invalidate_referent(ptr m, int64 referent) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 cap <- hd(m, H_REF_CAP);
+    $var: int64 i <- 0;
+    $while (i < cap) {
+        $var: ptr r <- rf_row(m, i);
+        $var: int64 k <- load_i64(r);
+        $if (k != 0 && k != TOMB && load_i64(r + R_REFERENT * 8) == referent) {
+            $if (sq_begin(r, R_SEQ)) {
+                store_i64(r + R_VALID * 8, 0);
+                store_i64(r + R_EPOCH * 8, load_i64(r + R_EPOCH * 8) + 1);
+                sq_end(m, r, R_SEQ, RWORDS);
+                n <- n + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret n;
+}
+# the check of a dereference through a registered reference: invalid -> E8301; epoch behind the referent -> one refresh, then E8302
+$fn: vmmu_ref_check(ptr m, int64 slot) -> int64 {
+    $var: int64 i <- rf_find(m, slot);
+    $if (i < 0) { $ret fail(m, E_STALE_ADDR_REF); }
+    $var: ptr r <- rf_row(m, i);
+    $var: Arr[int64:8] rb;
+    $var: ptr rbuf <- (&rb) as ptr;
+    $var: int64 e <- sq_read(m, r, R_SEQ, RWORDS, rbuf);
+    $if (e != 0) { $ret fail(m, e); }
+    $if (!mm_row_ok(m, rbuf, RWORDS)) { $ret fail(m, E_CHECKPOINT_CORRUPT); }
+    $if (load_i64(rbuf + R_VALID * 8) == 0) { $ret fail(m, E_STALE_ADDR_REF); }
+    $var: int64 ti <- tr_find(m, load_i64(rbuf + R_REFERENT * 8));
+    $if (ti < 0) { $ret fail(m, E_STALE_ADDR_REF); }
+    $var: int64 te <- load_i64(tr_row(m, ti) + W_EPOCH * 8);
+    $if (load_i64(rbuf + R_EPOCH * 8) < te) {
+        # relocated since the reference was validated: refresh it once (the host controller validates the reference against the table)
+        $if (sq_begin(r, R_SEQ)) { store_i64(r + R_EPOCH * 8, te); sq_end(m, r, R_SEQ, RWORDS); hadd(m, H_STAT_RETRIES, 1); $ret E_NONE; }
+        $ret fail(m, E_ILLEGAL_RELOCATED_ACCESS);
+    }
+    $ret E_NONE;
+}
+
+# ---- pins ------------------------------------------------------------------------------------------------------------------------
+$fn: vmmu_pin(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret neg(fail(m, E_STALE_ADDR_REF)); }
+    $var: ptr row <- tr_row(m, i);
+    $var: int64 fl <- load_i64(row + W_FLAGS * 8);
+    $if ((fl & FL_DEAD) != 0) { $ret neg(fail(m, E_STALE_ADDR_REF)); }
+    $if ((fl & FL_QUARANTINE) != 0) { $ret neg(fail(m, E_QUARANTINED_BANK)); }
+    $if (meta_tenant(load_i64(row + W_META * 8)) != tenant) { $ret neg(fail(m, E_NOT_OWNER)); }
+    $var: int64 len <- load_i64(row + W_LEN * 8);
+    $if (hd(m, H_PIN_BYTES) + len > hd(m, H_PIN_QUOTA)) { $ret neg(fail(m, E_PIN_QUOTA)); }
+    $if (!tr_write_begin(row)) { $ret neg(fail(m, E_ILLEGAL_RELOCATED_ACCESS)); }
+    store_i64(row + W_PIN * 8, load_i64(row + W_PIN * 8) + 1);
+    store_i64(row + W_FLAGS * 8, load_i64(row + W_FLAGS * 8) | FL_PINNED);
+    tr_write_end(m, row);
+    hs(m, H_PIN_BYTES, hd(m, H_PIN_BYTES) + len);
+    $var: int64 x <- ex_find(m, handle);
+    $if (x >= 0) { $var: ptr xr <- ex_row(m, x); store_i64(xr + X_PINS * 8, load_i64(xr + X_PINS * 8) + 1); mm_row_seal(m, xr, XWORDS); }
+    log_event(m, EV_PIN, handle, len);
+    $ret handle;
+}
+$fn: vmmu_unpin(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret fail(m, E_STALE_ADDR_REF); }
+    $var: ptr row <- tr_row(m, i);
+    $if (meta_tenant(load_i64(row + W_META * 8)) != tenant) { $ret fail(m, E_NOT_OWNER); }
+    $if ((load_i64(row + W_PIN * 8) & 0xFFFFFFFF) == 0) { $ret fail(m, E_POLICY_VIOLATION); }
+    $if (!tr_write_begin(row)) { $ret fail(m, E_ILLEGAL_RELOCATED_ACCESS); }
+    store_i64(row + W_PIN * 8, load_i64(row + W_PIN * 8) - 1);
+    $if ((load_i64(row + W_PIN * 8) & 0xFFFFFFFF) == 0) { store_i64(row + W_FLAGS * 8, load_i64(row + W_FLAGS * 8) & (0 - 1 - FL_PINNED)); }
+    tr_write_end(m, row);
+    hs(m, H_PIN_BYTES, hd(m, H_PIN_BYTES) - load_i64(row + W_LEN * 8));
+    $var: int64 x <- ex_find(m, handle);
+    $if (x >= 0) { $var: ptr xr <- ex_row(m, x); store_i64(xr + X_PINS * 8, load_i64(xr + X_PINS * 8) - 1); mm_row_seal(m, xr, XWORDS); }
+    log_event(m, EV_UNPIN, handle, 0);
+    $ret E_NONE;
+}
+
+# ---- free ------------------------------------------------------------------------------------------------------------------------
+# frees a mapping: references are invalidated, the colour changes, a secret mapping is zeroed in constant time, the frames are quarantined for one
+# epoch period and the rows removed after it; a pinned mapping cannot be freed
+$fn: vmmu_free(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret fail(m, E_STALE_ADDR_REF); }
+    $var: ptr row <- tr_row(m, i);
+    $var: int64 fl <- load_i64(row + W_FLAGS * 8);
+    $if ((fl & FL_DEAD) != 0) { $ret fail(m, E_STALE_ADDR_REF); }
+    $if (meta_tenant(load_i64(row + W_META * 8)) != tenant) { $ret fail(m, E_NOT_OWNER); }
+    $if ((load_i64(row + W_PIN * 8) & 0xFFFFFFFF) != 0 || (fl & FL_MIGRATING) != 0) { $ret fail(m, E_POLICY_VIOLATION); }
+    $var: Arr[int64:16] buf;
+    $var: ptr b <- (&buf) as ptr;
+    $var: int64 e <- tr_read(m, i, b);
+    $if (e != 0) { $ret fail(m, e); }
+    $var: int64 paddr <- row_paddr(m, b);
+    $var: int64 frames <- (ro(b, W_AUX) >&s 32) & 0xFFFFFFFF;
+    $var: int64 pfn <- paddr >&s PAGE_SHIFT;
+    $var: int64 tier <- meta_tier(ro(b, W_META));
+    $if (!tr_write_begin(row)) { $ret fail(m, E_ILLEGAL_RELOCATED_ACCESS); }
+    store_i64(row + W_FLAGS * 8, load_i64(row + W_FLAGS * 8) | FL_DEAD);
+    store_i64(row + W_EPOCH * 8, load_i64(row + W_EPOCH * 8) + 1);
+    tr_write_end(m, row);
+    ref_invalidate_referent(m, handle);
+    pt_hook_unmap(m, handle);
+    # recolour so that a stale pointer faults even when the frames are reused; secrets are zeroed before anything else
+    $var: int64 colour <- tag_next_colour(m, meta_colour(ro(b, W_META)));
+    $var: int64 k <- 0;
+    $while (k < frames) {
+        $if ((fl & FL_SECRET) != 0) { pm_zero(m, (pfn + k) * PAGE_BYTES, PAGE_BYTES); }
+        fm_set_colour(m, pfn + k, colour);
+        fm_set_owner(m, pfn + k, 0);
+        k <- k + 1;
+    }
+    tag_set_range(m, pfn * PAGE_BYTES, frames * PAGE_BYTES, colour);
+    lx_remove_handle(m, handle);
+    $var: int64 guard <- 0;
+    $if ((fl & FL_GUARD) != 0) { guard <- 1; }
+    $var: int64 x <- ex_find(m, handle);
+    $if (x >= 0) { $var: ptr xr <- ex_row(m, x); store_i64(xr + X_STATE * 8, EX_DEAD); mm_row_seal(m, xr, XWORDS); }
+    $var: int64 q1 <- ebr_retire(m, RET_FRAMES, pfn - guard, (frames + 2 * guard) | (1 <&s 40));
+    $if (q1 != 0) {
+        # the ring is full: advance and reclaim, then retry once
+        ebr_quiesce(m);
+        q1 <- ebr_retire(m, RET_FRAMES, pfn - guard, (frames + 2 * guard) | (1 <&s 40));
+        $if (q1 != 0) { fa_release(m, pfn - guard, frames + 2 * guard, true); }
+    }
+    ebr_retire(m, RET_ROW, handle, 0);
+    log_event(m, EV_UNMAP, handle, frames);
+    $ret E_NONE;
+}
+
+# ---- protection ------------------------------------------------------------------------------------------------------------------
+$fn: vmmu_protect(ptr m, int64 tok, int64 tenant, int64 handle, int64 perms) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret fail(m, E_STALE_ADDR_REF); }
+    $var: ptr row <- tr_row(m, i);
+    $var: int64 fl <- load_i64(row + W_FLAGS * 8);
+    $if ((fl & FL_DEAD) != 0) { $ret fail(m, E_STALE_ADDR_REF); }
+    $var: int64 mt <- load_i64(row + W_META * 8);
+    $if (meta_tenant(mt) != tenant) { $ret fail(m, E_NOT_OWNER); }
+    $if ((perms & PERM_W) != 0 && (perms & PERM_X) != 0) { $ret fail(m, E_WX_VIOLATION); }
+    $if ((fl & FL_FROZEN) != 0 && (perms & PERM_W) != 0) { $ret fail(m, E_PROTECTION_CONFLICT); }
+    $if ((fl & FL_SECRET) != 0 && (perms & PERM_X) != 0) { $ret fail(m, E_PROTECTION_CONFLICT); }
+    $if (!tr_write_begin(row)) { $ret fail(m, E_ILLEGAL_RELOCATED_ACCESS); }
+    store_i64(row + W_META * 8, (mt & (0 - 1 - (255 <&s 48))) | ((perms & 255) <&s 48));
+    store_i64(row + W_EPOCH * 8, load_i64(row + W_EPOCH * 8) + 1);
+    $if ((perms & PERM_X) != 0) { store_i64(row + W_FLAGS * 8, load_i64(row + W_FLAGS * 8) | FL_EXEC); } $else { store_i64(row + W_FLAGS * 8, load_i64(row + W_FLAGS * 8) & (0 - 1 - FL_EXEC)); }
+    tr_write_end(m, row);
+    pt_hook_protect(m, handle);
+    log_event(m, EV_PROTECT, handle, perms);
+    $ret E_NONE;
+}
+# a frozen mapping is read only for good (the quantized weights of a backward pass, shared without locks)
+$fn: vmmu_freeze(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret fail(m, E_STALE_ADDR_REF); }
+    $var: ptr row <- tr_row(m, i);
+    $var: int64 mt <- load_i64(row + W_META * 8);
+    $if (meta_tenant(mt) != tenant) { $ret fail(m, E_NOT_OWNER); }
+    $if (!tr_write_begin(row)) { $ret fail(m, E_ILLEGAL_RELOCATED_ACCESS); }
+    store_i64(row + W_META * 8, mt & (0 - 1 - (PERM_W <&s 48)));
+    store_i64(row + W_FLAGS * 8, load_i64(row + W_FLAGS * 8) | FL_FROZEN);
+    store_i64(row + W_EPOCH * 8, load_i64(row + W_EPOCH * 8) + 1);
+    tr_write_end(m, row);
+    pt_hook_protect(m, handle);
+    $ret E_NONE;
+}
+
+# ---- resolve: the access path of a logical address ------------------------------------------------------------------------------
+# returns the physical address (>= 0) or minus the error code; the address is returned only to Ring-0 callers (the load and store functions below use it)
+$fn: vmmu_resolve(ptr m, int64 tenant, int64 p, int64 len, int64 access) -> int64 {
+    hadd(m, H_STAT_TRANSLATE, 1);
+    $var: int64 off <- ptr_offset(p);
+    $var: int64 base <- dget(m, D_VADDR_BASE);
+    $var: int64 idx <- lx_find(m, off);
+    $if (idx < 0) {
+        $if (off < base || off >= base + dget(m, D_VADDR_SPAN)) { hs(m, H_LAST_FAULT, FK_FORGED_PHYS); $ret neg(fail(m, E_FORBIDDEN_PHYS_ADDR)); }
+        $if (off < hd(m, H_LOGICAL_NEXT)) { hs(m, H_LAST_FAULT, FK_STALE); $ret neg(fail(m, E_STALE_ADDR_REF)); }
+        hs(m, H_LAST_FAULT, FK_UNMAPPED);
+        $ret neg(fail(m, E_ADDR_TRANS_MISS));
+    }
+    $var: ptr le <- lx_ent(m, idx);
+    $var: int64 start <- load_i64(le);
+    $var: int64 llen <- load_i64(le + 8);
+    $var: int64 handle <- load_i64(le + 16);
+    $if (load_i64(le + 24) != 0) { hs(m, H_LAST_FAULT, FK_GUARD); $ret neg(fail(m, E_OUT_OF_BOUNDS)); }
+    $var: int64 ti <- tr_find(m, handle);
+    $if (ti < 0) { $ret neg(fail(m, E_STALE_ADDR_REF)); }
+    $var: Arr[int64:16] buf;
+    $var: ptr b <- (&buf) as ptr;
+    $var: int64 e <- tr_read(m, ti, b);
+    $if (e != 0) { hs(m, H_LAST_FAULT, FK_STALE); $ret neg(fail(m, e)); }
+    $var: int64 fl <- ro(b, W_FLAGS);
+    $var: int64 mt <- ro(b, W_META);
+    $if ((fl & FL_DEAD) != 0) { hs(m, H_LAST_FAULT, FK_STALE); $ret neg(fail(m, E_STALE_ADDR_REF)); }
+    $if ((fl & FL_QUARANTINE) != 0) { hs(m, H_LAST_FAULT, FK_QUARANTINE); $ret neg(fail(m, E_QUARANTINED_BANK)); }
+    $if (meta_tenant(mt) != tenant) { $ret neg(fail(m, E_NOT_OWNER)); }
+    $if (len < 0 || off + len > start + ro(b, W_LEN)) { hs(m, H_LAST_FAULT, FK_GUARD); $ret neg(fail(m, E_OUT_OF_BOUNDS)); }
+    $var: int64 perms <- meta_perms(mt);
+    $if ((access & ACC_WRITE) != 0) {
+        $if ((fl & FL_FROZEN) != 0) { hs(m, H_LAST_FAULT, FK_FROZEN); $ret neg(fail(m, E_FROZEN_SLAB_WRITE)); }
+        $if ((perms & PERM_W) == 0) { hs(m, H_LAST_FAULT, FK_PROT); $ret neg(fail(m, E_PROTECTION_CONFLICT)); }
+        $if ((perms & PERM_X) != 0) { hs(m, H_LAST_FAULT, FK_WX); $ret neg(fail(m, E_WX_VIOLATION)); }
+    }
+    $if ((access & ACC_READ) != 0 && (perms & PERM_R) == 0) { hs(m, H_LAST_FAULT, FK_PROT); $ret neg(fail(m, E_PROTECTION_CONFLICT)); }
+    $if ((access & ACC_EXEC) != 0) {
+        $if ((perms & PERM_X) == 0 || (perms & PERM_W) != 0) { hs(m, H_LAST_FAULT, FK_WX); $ret neg(fail(m, E_WX_VIOLATION)); }
+    }
+    $if (hd(m, H_MTE_MODE) != 0 && ptr_colour(p) != meta_colour(mt)) { hs(m, H_LAST_FAULT, FK_TAG); $ret neg(fail(m, E_TAG_MISMATCH)); }
+    $if (ptr_tier(p) != meta_tier(mt)) { hadd(m, H_STAT_HINT_MISS, 1); }
+    $if ((access & ACC_WRITE) != 0 && (fl & FL_MIGRATING) != 0) { mig_note_write(m, handle, off - start, len); }
+    $ret row_paddr(m, b) + (off - start);
+}
+# loads and stores through a logical pointer; the status is in H_LAST_ERR (0 on success) and the load returns the value
+$fn: vmmu_load64(ptr m, int64 tenant, int64 p) -> int64 {
+    hs(m, H_LAST_ERR, 0);
+    $var: int64 pa <- vmmu_resolve(m, tenant, p, 8, ACC_READ);
+    $if (pa < 0) { $ret 0; }
+    $var: int64 v <- pm_r64(m, pa & (0 - 8));
+    $if (hd(m, H_PM_STATUS) == 2) { $var: int64 r <- ecc_due(m, pa); $if (r != 0) { fail(m, r); $ret 0; } v <- pm_r64(m, pa & (0 - 8)); }
+    $ret v;
+}
+$fn: vmmu_store64(ptr m, int64 tenant, int64 p, int64 v) -> int64 {
+    hs(m, H_LAST_ERR, 0);
+    $var: int64 pa <- vmmu_resolve(m, tenant, p, 8, ACC_WRITE);
+    $if (pa < 0) { $ret neg(pa); }
+    pm_w64(m, pa & (0 - 8), v);
+    $ret E_NONE;
+}
+$fn: vmmu_load8(ptr m, int64 tenant, int64 p) -> int64 {
+    hs(m, H_LAST_ERR, 0);
+    $var: int64 pa <- vmmu_resolve(m, tenant, p, 1, ACC_READ);
+    $if (pa < 0) { $ret 0; }
+    $var: int64 v <- pm_r8(m, pa);
+    $if (hd(m, H_PM_STATUS) == 2) { $var: int64 r <- ecc_due(m, pa); $if (r != 0) { fail(m, r); $ret 0; } v <- pm_r8(m, pa); }
+    $ret v;
+}
+$fn: vmmu_store8(ptr m, int64 tenant, int64 p, int64 v) -> int64 {
+    hs(m, H_LAST_ERR, 0);
+    $var: int64 pa <- vmmu_resolve(m, tenant, p, 1, ACC_WRITE);
+    $if (pa < 0) { $ret neg(pa); }
+    pm_w8(m, pa, v);
+    $ret E_NONE;
+}
+
+# ---- hooks that later sections fill in (page tables, migration, ECC); defined here so that the sections stay independent -----------
+$fn: pt_hook_map(ptr m, int64 handle) -> int64 { $ret pt_map_handle_all(m, handle); }
+$fn: pt_hook_unmap(ptr m, int64 handle) -> void { pt_unmap_handle_all(m, handle); }
+$fn: pt_hook_protect(ptr m, int64 handle) -> void { pt_protect_handle_all(m, handle); }
+
+# ============================================================================
+# page tables of every supported architecture (software page table walker) and the address spaces
+# One address space is a root page and an identifier (ASID / PCID / VMID); the pages of a table come from the meta heap when a mapping needs them
+# and go back when a directory runs empty. Entry formats follow the hardware (x86-64 4 and 5 level, AArch64 VMSAv8 4 level, RISC-V Sv39 Sv48 Sv57,
+# a flat two level format for GPU and matrix units). The walker, the entry encoders and the permission translation are the same code on every host.
+# ============================================================================
+$const: int64 PT_ENTRIES   <- 512;
+$const: int64 CLASS_4K     <- 0;
+$const: int64 CLASS_2M     <- 1;
+$const: int64 CLASS_1G     <- 2;
+
+$fn: arch_levels(int64 arch) -> int64 {
+    $if (arch == ARCH_X86_4) { $ret 4; }
+    $if (arch == ARCH_X86_5) { $ret 5; }
+    $if (arch == ARCH_ARM64) { $ret 4; }
+    $if (arch == ARCH_RISCV_39) { $ret 3; }
+    $if (arch == ARCH_RISCV_48) { $ret 4; }
+    $if (arch == ARCH_RISCV_57) { $ret 5; }
+    $ret 2;
+}
+# largest page class of the architecture (the flat formats have 2 MiB leaves only)
+$fn: arch_max_class(int64 arch) -> int64 { $if (arch == ARCH_GPU_FLAT || arch == ARCH_MPU_FLAT) { $ret CLASS_2M; } $ret CLASS_1G; }
+$fn: arch_va_bits(int64 arch) -> int64 { $ret 12 + 9 * arch_levels(arch); }
+$fn: class_frames(int64 cls) -> int64 { $if (cls == CLASS_4K) { $ret 1; } $if (cls == CLASS_2M) { $ret HUGE_FRAMES; } $ret GIGA_FRAMES; }
+$fn: pt_index(int64 va, int64 level) -> int64 { $ret (va >&s (12 + 9 * level)) & 511; }
+$fn: pt_page_id(ptr m, int64 addr) -> int64 { $ret (addr - hd(m, H_META_BASE)) >&s PAGE_SHIFT; }
+$fn: pt_page_addr(ptr m, int64 id) -> int64 { $ret hd(m, H_META_BASE) + (id <&s PAGE_SHIFT); }
+
+# ---- entry encoders and decoders -----------------------------------------------------------------------------------------------
+# a leaf entry: pfn of the first frame, permissions, protection key, the level (0: 4 KiB, 1: 2 MiB, 2: 1 GiB)
+$fn: pte_leaf(int64 arch, int64 pfn, int64 perms, int64 pkey, int64 level) -> int64 {
+    $var: int64 w <- 0;
+    $if (arch == ARCH_X86_4 || arch == ARCH_X86_5) {
+        w <- 1 | (pfn <&s 12) | ((pkey & 15) <&s 59);
+        $if ((perms & PERM_W) != 0) { w <- w | 2; }
+        $if ((perms & PERM_U) != 0) { w <- w | 4; }
+        $if (level > 0) { w <- w | 128; }
+        $if ((perms & PERM_X) == 0) { w <- w | (1 <&s 63); }
+        $ret w;
+    }
+    $if (arch == ARCH_ARM64) {
+        # valid, page (level 0) or block (levels 1, 2), attribute index 3 (tagged normal memory), inner shareable, access flag, AP bits, execute never bits
+        w <- 1 | (pfn <&s 12) | (3 <&s 2) | (3 <&s 8) | (1 <&s 10) | ((pkey & 15) <&s 55);
+        $if (level == 0) { w <- w | 2; }
+        $if ((perms & PERM_U) != 0) { w <- w | (1 <&s 6); }
+        $if ((perms & PERM_W) == 0) { w <- w | (1 <&s 7); }
+        $if ((perms & PERM_X) == 0) { w <- w | (1 <&s 53) | (1 <&s 54); }
+        $ret w;
+    }
+    $if (arch == ARCH_RISCV_39 || arch == ARCH_RISCV_48 || arch == ARCH_RISCV_57) {
+        w <- 1 | (pfn <&s 10) | (1 <&s 6) | (1 <&s 7);
+        $if ((perms & PERM_R) != 0) { w <- w | 2; }
+        $if ((perms & PERM_W) != 0) { w <- w | 4; }
+        $if ((perms & PERM_X) != 0) { w <- w | 8; }
+        $if ((perms & PERM_U) != 0) { w <- w | 16; }
+        $ret w;
+    }
+    # flat formats: valid, read, write, execute, user, level marker for the 2 MiB leaf, pfn from bit 12
+    w <- 1 | (pfn <&s 12);
+    $if ((perms & PERM_R) != 0) { w <- w | 2; }
+    $if ((perms & PERM_W) != 0) { w <- w | 4; }
+    $if ((perms & PERM_X) != 0) { w <- w | 8; }
+    $if ((perms & PERM_U) != 0) { w <- w | 16; }
+    $if (level > 0) { w <- w | 64; }
+    $ret w;
+}
+# a pointer to a child page (page id of the meta heap)
+$fn: pte_table(int64 arch, int64 id) -> int64 {
+    $if (arch == ARCH_X86_4 || arch == ARCH_X86_5) { $ret 1 | 2 | 4 | (id <&s 12); }
+    $if (arch == ARCH_ARM64) { $ret 1 | 2 | (id <&s 12); }
+    $if (arch == ARCH_RISCV_39 || arch == ARCH_RISCV_48 || arch == ARCH_RISCV_57) { $ret 1 | (id <&s 10); }
+    $ret 1 | (id <&s 12);
+}
+$fn: pte_present(int64 arch, int64 w) -> bool { $ret (w & 1) != 0; }
+# true when the entry at `level` is a leaf (a mapping) and not a pointer to a child page
+$fn: pte_is_leaf(int64 arch, int64 level, int64 w) -> bool {
+    $if (level == 0) { $ret true; }
+    $if (arch == ARCH_X86_4 || arch == ARCH_X86_5) { $ret (w & 128) != 0; }
+    $if (arch == ARCH_ARM64) { $ret (w & 2) == 0; }
+    $if (arch == ARCH_RISCV_39 || arch == ARCH_RISCV_48 || arch == ARCH_RISCV_57) { $ret (w & 14) != 0; }
+    $ret (w & 64) != 0;
+}
+$fn: pte_frame(int64 arch, int64 w) -> int64 {
+    $if (arch == ARCH_X86_4 || arch == ARCH_X86_5) { $ret (w >&s 12) & 0xFFFFFFFFFF; }
+    $if (arch == ARCH_ARM64) { $ret (w >&s 12) & 0xFFFFFFFFF; }
+    $if (arch == ARCH_RISCV_39 || arch == ARCH_RISCV_48 || arch == ARCH_RISCV_57) { $ret (w >&s 10) & 0xFFFFFFFFFFF; }
+    $ret (w >&s 12) & 0xFFFFFFFFFF;
+}
+$fn: pte_perms(int64 arch, int64 w) -> int64 {
+    $var: int64 p <- 0;
+    $if (arch == ARCH_X86_4 || arch == ARCH_X86_5) {
+        p <- PERM_R;
+        $if ((w & 2) != 0) { p <- p | PERM_W; }
+        $if ((w & 4) != 0) { p <- p | PERM_U; }
+        $if ((w >&s 63) == 0 || (w & (1 <&s 63)) == 0) { p <- p | PERM_X; }
+        $ret p;
+    }
+    $if (arch == ARCH_ARM64) {
+        p <- PERM_R;
+        $if ((w & (1 <&s 7)) == 0) { p <- p | PERM_W; }
+        $if ((w & (1 <&s 6)) != 0) { p <- p | PERM_U; }
+        $if ((w & (1 <&s 53)) == 0) { p <- p | PERM_X; }
+        $ret p;
+    }
+    $if (arch == ARCH_RISCV_39 || arch == ARCH_RISCV_48 || arch == ARCH_RISCV_57) {
+        $if ((w & 2) != 0) { p <- p | PERM_R; }
+        $if ((w & 4) != 0) { p <- p | PERM_W; }
+        $if ((w & 8) != 0) { p <- p | PERM_X; }
+        $if ((w & 16) != 0) { p <- p | PERM_U; }
+        $ret p;
+    }
+    $if ((w & 2) != 0) { p <- p | PERM_R; }
+    $if ((w & 4) != 0) { p <- p | PERM_W; }
+    $if ((w & 8) != 0) { p <- p | PERM_X; }
+    $if ((w & 16) != 0) { p <- p | PERM_U; }
+    $ret p;
+}
+$fn: pte_pkey(int64 arch, int64 w) -> int64 {
+    $if (arch == ARCH_X86_4 || arch == ARCH_X86_5) { $ret (w >&s 59) & 15; }
+    $if (arch == ARCH_ARM64) { $ret (w >&s 55) & 15; }
+    $ret 0;
+}
+$fn: pte_child_id(int64 arch, int64 w) -> int64 { $ret pte_frame(arch, w); }
+# accessed and dirty bits
+$fn: pte_ad_set(int64 arch, int64 w, bool dirty) -> int64 {
+    $if (arch == ARCH_X86_4 || arch == ARCH_X86_5) { $if (dirty) { $ret w | 32 | 64; } $ret w | 32; }
+    $if (arch == ARCH_ARM64) { $ret w | (1 <&s 10); }
+    $if (arch == ARCH_RISCV_39 || arch == ARCH_RISCV_48 || arch == ARCH_RISCV_57) { $if (dirty) { $ret w | 64 | 128; } $ret w | 64; }
+    $ret w;
+}
+$fn: pte_dirty(int64 arch, int64 w) -> bool {
+    $if (arch == ARCH_X86_4 || arch == ARCH_X86_5) { $ret (w & 64) != 0; }
+    $if (arch == ARCH_RISCV_39 || arch == ARCH_RISCV_48 || arch == ARCH_RISCV_57) { $ret (w & 128) != 0; }
+    $ret false;
+}
+
+# ---- address spaces ---------------------------------------------------------------------------------------------------------------
+# row of 8 words: root page id plus one (0: free), architecture, asid, tenant, pkru, flags, mapped pages, spare
+$const: int64 AS_ROOT    <- 0;
+$const: int64 AS_ARCH    <- 1;
+$const: int64 AS_ASID    <- 2;
+$const: int64 AS_TENANT  <- 3;
+$const: int64 AS_PKRU    <- 4;
+$const: int64 AS_FLAGS   <- 5;
+$const: int64 AS_PAGES   <- 6;
+$const: int64 AS_TABLES  <- 7;
+$fn: as_row(ptr m, int64 i) -> ptr { $ret (hd(m, H_AS_BASE) + i * ASROW) as ptr; }
+$fn: as_valid(ptr m, int64 i) -> bool { $ret i >= 0 && i < MAX_AS && load_i64(as_row(m, i) + AS_ROOT * 8) != 0; }
+$fn: as_arch(ptr m, int64 i) -> int64 { $ret load_i64(as_row(m, i) + AS_ARCH * 8); }
+$fn: as_asid(ptr m, int64 i) -> int64 { $ret load_i64(as_row(m, i) + AS_ASID * 8); }
+$fn: as_root(ptr m, int64 i) -> int64 { $ret pt_page_addr(m, load_i64(as_row(m, i) + AS_ROOT * 8) - 1); }
+# creates an address space; returns its index or minus the error code
+$fn: vmmu_as_create(ptr m, int64 tok, int64 arch, int64 tenant) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $if (arch < 0 || arch >= ARCH_COUNT) { $ret neg(fail(m, E_POLICY_INVALID)); }
+    $var: int64 i <- 0;
+    $while (i < MAX_AS && load_i64(as_row(m, i) + AS_ROOT * 8) != 0) { i <- i + 1; }
+    $if (i >= MAX_AS) { $ret neg(fail(m, E_ASYNC_QUEUE_FULL)); }
+    $var: int64 page <- mh_alloc(m, PAGE_BYTES);
+    $if (page == 0) { $ret neg(fail(m, E_BUDGET_EXCEEDED)); }
+    $var: ptr r <- as_row(m, i);
+    mm_zero(r, ASROW);
+    store_i64(r + AS_ROOT * 8, pt_page_id(m, page) + 1);
+    store_i64(r + AS_ARCH * 8, arch);
+    store_i64(r + AS_ASID * 8, hd(m, H_ASID_NEXT));
+    hs(m, H_ASID_NEXT, hd(m, H_ASID_NEXT) + 1);
+    store_i64(r + AS_TENANT * 8, tenant);
+    store_i64(r + AS_PKRU * 8, 0);
+    store_i64(r + AS_TABLES * 8, 1);
+    hs(m, H_PT_USED, hd(m, H_PT_USED) + 1);
+    $ret i;
+}
+
+# ---- map, unmap, walk -------------------------------------------------------------------------------------------------------------
+$fn: pt_page_empty(ptr page) -> bool {
+    $var: int64 i <- 0;
+    $while (i < PT_ENTRIES) { $if (load_i64(page + i * 8) != 0) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# maps one page of class `cls` at va to the frames starting at pfn; returns E_NONE or an error. Alignment of va and pfn to the class size is required.
+$fn: pt_map_page(ptr m, int64 as, int64 va, int64 pfn, int64 cls, int64 perms, int64 pkey) -> int64 {
+    $if (!as_valid(m, as)) { $ret E_POLICY_INVALID; }
+    $var: int64 arch <- as_arch(m, as);
+    $if (cls > arch_max_class(arch)) { $ret E_POLICY_INVALID; }
+    $var: int64 span <- class_frames(cls) * PAGE_BYTES;
+    $if ((va & (span - 1)) != 0 || ((pfn * PAGE_BYTES) & (span - 1)) != 0) { $ret E_INVALID_ALIGNMENT; }
+    $if (va < 0 || (va >&s arch_va_bits(arch)) != 0) { $ret E_FORBIDDEN_PHYS_ADDR; }
+    $var: int64 level <- arch_levels(arch) - 1;
+    $var: int64 page <- as_root(m, as);
+    $while (level > cls) {
+        $var: ptr slot <- (page + pt_index(va, level) * 8) as ptr;
+        $var: int64 w <- load_i64(slot);
+        $if (pte_present(arch, w)) {
+            $if (pte_is_leaf(arch, level, w)) { $ret E_PROTECTION_CONFLICT; }
+            page <- pt_page_addr(m, pte_child_id(arch, w));
+        } $else {
+            $var: int64 np <- mh_alloc(m, PAGE_BYTES);
+            $if (np == 0) { $ret E_BUDGET_EXCEEDED; }
+            store_i64(slot, pte_table(arch, pt_page_id(m, np)));
+            store_i64(as_row(m, as) + AS_TABLES * 8, load_i64(as_row(m, as) + AS_TABLES * 8) + 1);
+            hs(m, H_PT_USED, hd(m, H_PT_USED) + 1);
+            page <- np;
+        }
+        level <- level - 1;
+    }
+    $var: ptr leaf <- (page + pt_index(va, cls) * 8) as ptr;
+    $if (pte_present(arch, load_i64(leaf))) { $ret E_PROTECTION_CONFLICT; }
+    store_i64(leaf, pte_leaf(arch, pfn, perms, pkey, cls));
+    store_i64(as_row(m, as) + AS_PAGES * 8, load_i64(as_row(m, as) + AS_PAGES * 8) + class_frames(cls));
+    $ret E_NONE;
+}
+# the walk: fills out (frame, class, perms, pkey, level, entry address) and returns E_NONE or FK_UNMAPPED style negative code via the fault kind
+# out words: 0 pfn of the page base, 1 class, 2 perms, 3 pkey, 4 raw entry, 5 address of the entry, 6 dirty
+$fn: pt_walk(ptr m, int64 as, int64 va, ptr out) -> int64 {
+    hadd(m, H_STAT_WALKS, 1);
+    $if (!as_valid(m, as)) { $ret FK_UNMAPPED; }
+    $var: int64 arch <- as_arch(m, as);
+    $if (va < 0 || (va >&s arch_va_bits(arch)) != 0) { $ret FK_FORGED_PHYS; }
+    $var: int64 level <- arch_levels(arch) - 1;
+    $var: int64 page <- as_root(m, as);
+    $while (level >= 0) {
+        $var: int64 sa <- page + pt_index(va, level) * 8;
+        $var: int64 w <- load_i64(sa as ptr);
+        $if (!pte_present(arch, w)) { $ret FK_UNMAPPED; }
+        $if (pte_is_leaf(arch, level, w)) {
+            store_i64(out, pte_frame(arch, w));
+            store_i64(out + 8, level);
+            store_i64(out + 16, pte_perms(arch, w));
+            store_i64(out + 24, pte_pkey(arch, w));
+            store_i64(out + 32, w);
+            store_i64(out + 40, sa);
+            $if (pte_dirty(arch, w)) { store_i64(out + 48, 1); } $else { store_i64(out + 48, 0); }
+            $ret FK_NONE;
+        }
+        page <- pt_page_addr(m, pte_child_id(arch, w));
+        level <- level - 1;
+    }
+    $ret FK_UNMAPPED;
+}
+# unmaps the page that covers va; the directory pages that become empty go back to the meta heap; returns the number of frames unmapped (0 when nothing was mapped)
+$fn: pt_unmap_page(ptr m, int64 as, int64 va) -> int64 {
+    $if (!as_valid(m, as)) { $ret 0; }
+    $var: int64 arch <- as_arch(m, as);
+    $if (va < 0 || (va >&s arch_va_bits(arch)) != 0) { $ret 0; }
+    $var: Arr[int64:8] path;
+    $var: Arr[int64:8] slots;
+    $var: int64 level <- arch_levels(arch) - 1;
+    $var: int64 page <- as_root(m, as);
+    $var: int64 depth <- 0;
+    $while (level >= 0) {
+        $var: int64 sa <- page + pt_index(va, level) * 8;
+        $var: int64 w <- load_i64(sa as ptr);
+        $if (!pte_present(arch, w)) { $ret 0; }
+        path[depth] <- page;
+        slots[depth] <- sa;
+        $if (pte_is_leaf(arch, level, w)) {
+            store_i64(sa as ptr, 0);
+            $var: int64 frames <- class_frames(level);
+            store_i64(as_row(m, as) + AS_PAGES * 8, load_i64(as_row(m, as) + AS_PAGES * 8) - frames);
+            # reclaim the empty directories from the bottom up (the root stays)
+            $var: int64 d <- depth;
+            $while (d > 0) {
+                $if (pt_page_empty(path[d] as ptr)) {
+                    mh_free(m, path[d], PAGE_BYTES);
+                    store_i64(slots[d - 1] as ptr, 0);
+                    store_i64(as_row(m, as) + AS_TABLES * 8, load_i64(as_row(m, as) + AS_TABLES * 8) - 1);
+                    hs(m, H_PT_USED, hd(m, H_PT_USED) - 1);
+                    d <- d - 1;
+                } $else { $break; }
+            }
+            $ret frames;
+        }
+        page <- pt_page_addr(m, pte_child_id(arch, w));
+        level <- level - 1;
+        depth <- depth + 1;
+    }
+    $ret 0;
+}
+# changes the permissions and the key of the leaf covering va
+$fn: pt_set_perms(ptr m, int64 as, int64 va, int64 perms, int64 pkey) -> int64 {
+    $var: Arr[int64:8] wb;
+    $var: ptr w <- (&wb) as ptr;
+    $if (pt_walk(m, as, va, w) != FK_NONE) { $ret E_ADDR_TRANS_MISS; }
+    $var: int64 arch <- as_arch(m, as);
+    $var: int64 cls <- load_i64(w + 8);
+    $var: int64 neww <- pte_leaf(arch, load_i64(w), perms, pkey, cls);
+    $if (pte_dirty(arch, load_i64(w + 32))) { neww <- pte_ad_set(arch, neww, true); }
+    store_i64(load_i64(w + 40) as ptr, neww);
+    $ret E_NONE;
+}
+# a range of whole frames: the largest page class that the alignment allows is used at each step
+$fn: pt_map_range(ptr m, int64 as, int64 va, int64 pfn, int64 nframes, int64 perms, int64 pkey) -> int64 {
+    $var: int64 arch <- as_arch(m, as);
+    $var: int64 done <- 0;
+    $while (done < nframes) {
+        $var: int64 cls <- CLASS_4K;
+        $var: int64 cur_va <- va + done * PAGE_BYTES;
+        $var: int64 cur_pfn <- pfn + done;
+        $var: int64 left <- nframes - done;
+        $if (arch_max_class(arch) >= CLASS_1G && left >= GIGA_FRAMES && (cur_va & (GIGA_FRAMES * PAGE_BYTES - 1)) == 0 && (cur_pfn & (GIGA_FRAMES - 1)) == 0) { cls <- CLASS_1G; }
+        $else $if (left >= HUGE_FRAMES && (cur_va & (HUGE_FRAMES * PAGE_BYTES - 1)) == 0 && (cur_pfn & (HUGE_FRAMES - 1)) == 0) { cls <- CLASS_2M; }
+        $var: int64 e <- pt_map_page(m, as, cur_va, cur_pfn, cls, perms, pkey);
+        $if (e != 0) { $ret e; }
+        done <- done + class_frames(cls);
+    }
+    $ret E_NONE;
+}
+$fn: pt_unmap_range(ptr m, int64 as, int64 va, int64 nframes) -> int64 {
+    $var: int64 done <- 0;
+    $while (done < nframes) {
+        $var: int64 n <- pt_unmap_page(m, as, va + done * PAGE_BYTES);
+        $if (n == 0) { done <- done + 1; } $else { done <- done + n; }
+    }
+    $ret done;
+}
+# destroys an address space: all pages of the table are returned
+$fn: pt_free_dir(ptr m, int64 arch, int64 page, int64 level) -> void {
+    $var: int64 i <- 0;
+    $while (i < PT_ENTRIES) {
+        $var: int64 w <- load_i64((page + i * 8) as ptr);
+        $if (pte_present(arch, w) && !pte_is_leaf(arch, level, w) && level > 0) { pt_free_dir(m, arch, pt_page_addr(m, pte_child_id(arch, w)), level - 1); }
+        i <- i + 1;
+    }
+    mh_free(m, page, PAGE_BYTES);
+    hs(m, H_PT_USED, hd(m, H_PT_USED) - 1);
+}
+$fn: vmmu_as_destroy(ptr m, int64 tok, int64 as) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $if (!as_valid(m, as)) { $ret fail(m, E_POLICY_INVALID); }
+    pt_free_dir(m, as_arch(m, as), as_root(m, as), arch_levels(as_arch(m, as)) - 1);
+    tlb_flush_asid_all(m, as_asid(m, as));
+    mm_zero(as_row(m, as), ASROW);
+    $ret E_NONE;
+}
+$fn: as_table_pages(ptr m, int64 as) -> int64 { $ret load_i64(as_row(m, as) + AS_TABLES * 8); }
+$fn: as_mapped_frames(ptr m, int64 as) -> int64 { $ret load_i64(as_row(m, as) + AS_PAGES * 8); }
+
+# ============================================================================
+# TLB model of the simulated processors, the shootdown protocol and the per-arch invalidation primitives
+# Each processor has `sets` sets of `ways` entries (a translation is cached by its page base and size class). A change of a mapping is complete only
+# after every processor that may hold the old translation has invalidated it and acknowledged (x86-64 and RISC-V: interprocessor request with
+# acknowledgements; AArch64: broadcast invalidation; devices: an invalidation sequence that the device acknowledges).
+# ============================================================================
+$const: int64 SH_PENDING  <- 0;
+$const: int64 SH_KIND     <- 8;
+$const: int64 SH_VA       <- 16;
+$const: int64 SH_LEN      <- 24;
+$const: int64 SH_ASID     <- 32;
+$const: int64 SH_ACK      <- 40;
+$const: int64 SH_SEQ      <- 48;
+$const: int64 SK_PAGE     <- 1;
+$const: int64 SK_ASID     <- 2;
+$const: int64 SK_ALL      <- 3;
+$const: int64 SPIN_LIMIT  <- 64;
+
+$fn: tlb_ent(ptr m, int64 cpu, int64 set, int64 way) -> ptr {
+    $var: int64 sets <- hd(m, H_TLB_SETS);
+    $var: int64 ways <- hd(m, H_TLB_WAYS);
+    $ret (hd(m, H_TLB_BASE) + (((cpu * sets + set) * ways) + way) * TLB_ENT) as ptr;
+}
+# entry: word 0 valid and page base number, word 1 asid and class, word 2 frame and permissions, word 3 pkey and last use
+$fn: tlb_set_of(ptr m, int64 va, int64 cls) -> int64 { $ret ((va >&s (PAGE_SHIFT + 9 * cls)) & (hd(m, H_TLB_SETS) - 1)); }
+$fn: tlb_lookup(ptr m, int64 cpu, int64 asid, int64 va, ptr out) -> bool {
+    $var: int64 cls <- 0;
+    $while (cls <= CLASS_1G) {
+        $var: int64 base <- va & (0 - (class_frames(cls) * PAGE_BYTES));
+        $var: int64 set <- tlb_set_of(m, base, cls);
+        $var: int64 w <- 0;
+        $while (w < hd(m, H_TLB_WAYS)) {
+            $var: ptr e <- tlb_ent(m, cpu, set, w);
+            $if (load_i64(e) == (base | 1) && (load_i64(e + 8) & 0xFFFFFFFF) == asid && (load_i64(e + 8) >&s 32) == cls) {
+                store_i64(e + 24, (load_i64(e + 24) & 15) | (hd(m, H_STAT_TLB_HIT) <&s 4));
+                store_i64(out, load_i64(e + 16) & 0xFFFFFFFFFFFF);
+                store_i64(out + 8, cls);
+                store_i64(out + 16, (load_i64(e + 16) >&s 48) & 255);
+                store_i64(out + 24, load_i64(e + 24) & 15);
+                hadd(m, H_STAT_TLB_HIT, 1);
+                $ret true;
+            }
+            w <- w + 1;
+        }
+        cls <- cls + 1;
+    }
+    hadd(m, H_STAT_TLB_MISS, 1);
+    $ret false;
+}
+$fn: tlb_insert(ptr m, int64 cpu, int64 asid, int64 va, int64 pfn, int64 cls, int64 perms, int64 pkey) -> void {
+    $var: int64 base <- va & (0 - (class_frames(cls) * PAGE_BYTES));
+    $var: int64 set <- tlb_set_of(m, base, cls);
+    $var: int64 victim <- 0;
+    $var: int64 oldest <- 0x7FFFFFFFFFFFFFFF;
+    $var: int64 w <- 0;
+    $while (w < hd(m, H_TLB_WAYS)) {
+        $var: ptr e <- tlb_ent(m, cpu, set, w);
+        $if (load_i64(e) == 0) { victim <- w; oldest <- 0 - 1; $break; }
+        $var: int64 use <- load_i64(e + 24) >&s 4;
+        $if (use < oldest) { oldest <- use; victim <- w; }
+        w <- w + 1;
+    }
+    $var: ptr v <- tlb_ent(m, cpu, set, victim);
+    store_i64(v, base | 1);
+    store_i64(v + 8, asid | (cls <&s 32));
+    store_i64(v + 16, (pfn & 0xFFFFFFFFFFFF) | ((perms & 255) <&s 48));
+    store_i64(v + 24, (pkey & 15) | (hd(m, H_STAT_TLB_HIT) <&s 4));
+}
+# invalidates every entry of the asid that covers [va, va + len)
+$fn: tlb_inval_range(ptr m, int64 cpu, int64 asid, int64 va, int64 len) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 sets <- hd(m, H_TLB_SETS);
+    $var: int64 ways <- hd(m, H_TLB_WAYS);
+    $var: int64 s <- 0;
+    $while (s < sets) {
+        $var: int64 w <- 0;
+        $while (w < ways) {
+            $var: ptr e <- tlb_ent(m, cpu, s, w);
+            $var: int64 tag <- load_i64(e);
+            $if (tag != 0 && (load_i64(e + 8) & 0xFFFFFFFF) == asid) {
+                $var: int64 cls <- load_i64(e + 8) >&s 32;
+                $var: int64 base <- tag & (0 - 2);
+                $var: int64 span <- class_frames(cls) * PAGE_BYTES;
+                $if (base < va + len && base + span > va) { mm_zero(e, TLB_ENT); n <- n + 1; }
+            }
+            w <- w + 1;
+        }
+        s <- s + 1;
+    }
+    $ret n;
+}
+$fn: tlb_flush_asid(ptr m, int64 cpu, int64 asid) -> int64 { $ret tlb_inval_range(m, cpu, asid, 0, 0x7FFFFFFFFFFFFFFF); }
+$fn: tlb_flush_asid_all(ptr m, int64 asid) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 c <- 0;
+    $while (c < hd(m, H_NCPU)) { n <- n + tlb_flush_asid(m, c, asid); c <- c + 1; }
+    $ret n;
+}
+$fn: tlb_flush_cpu(ptr m, int64 cpu) -> void {
+    $var: int64 bytes <- hd(m, H_TLB_SETS) * hd(m, H_TLB_WAYS) * TLB_ENT;
+    mm_zero(tlb_ent(m, cpu, 0, 0), bytes);
+}
+$fn: tlb_valid_count(ptr m, int64 cpu) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 s <- 0;
+    $while (s < hd(m, H_TLB_SETS)) {
+        $var: int64 w <- 0;
+        $while (w < hd(m, H_TLB_WAYS)) { $if (load_i64(tlb_ent(m, cpu, s, w)) != 0) { n <- n + 1; } w <- w + 1; }
+        s <- s + 1;
+    }
+    $ret n;
+}
+# does the processor hold a translation of the asid for va?
+$fn: tlb_holds(ptr m, int64 cpu, int64 asid, int64 va) -> bool {
+    $var: Arr[int64:4] o;
+    $var: int64 hits <- hd(m, H_STAT_TLB_HIT);
+    $var: int64 miss <- hd(m, H_STAT_TLB_MISS);
+    $var: bool r <- tlb_lookup(m, cpu, asid, va, (&o) as ptr);
+    hs(m, H_STAT_TLB_HIT, hits);
+    hs(m, H_STAT_TLB_MISS, miss);
+    $ret r;
+}
+
+# ---- shootdown --------------------------------------------------------------------------------------------------------------------
+$fn: sh_row(ptr m, int64 cpu) -> ptr { $ret (hd(m, H_SHOOT_BASE) + cpu * SHOOT_ROW) as ptr; }
+# how an architecture invalidates: 0 interprocessor request with acknowledgement, 1 broadcast, 2 device queue
+$fn: arch_shoot_mode(int64 arch) -> int64 {
+    $if (arch == ARCH_ARM64) { $ret 1; }
+    $if (arch == ARCH_GPU_FLAT || arch == ARCH_MPU_FLAT) { $ret 2; }
+    $ret 0;
+}
+# posts the request to every processor except the initiator (which invalidates at once); returns the sequence number of the request
+$fn: shoot_post(ptr m, int64 initiator, int64 asid, int64 va, int64 len, int64 kind) -> int64 {
+    $var: int64 seq <- hd(m, H_SHOOT_SEQ) + 1;
+    hs(m, H_SHOOT_SEQ, seq);
+    hadd(m, H_STAT_SHOOT, 1);
+    $if (kind == SK_ALL) { tlb_flush_cpu(m, initiator); } $else $if (kind == SK_ASID) { tlb_flush_asid(m, initiator, asid); } $else { tlb_inval_range(m, initiator, asid, va, len); }
+    $var: int64 c <- 0;
+    $while (c < hd(m, H_NCPU)) {
+        $if (c != initiator) {
+            $var: ptr r <- sh_row(m, c);
+            store_i64(r + SH_KIND, kind); store_i64(r + SH_VA, va); store_i64(r + SH_LEN, len); store_i64(r + SH_ASID, asid);
+            store_i64(r + SH_SEQ, seq);
+            __atomic_store64__((r + SH_PENDING) as ptr, 1);
+        }
+        c <- c + 1;
+    }
+    log_event(m, EV_SHOOTDOWN, seq, kind);
+    $ret seq;
+}
+# one processor handles its pending request (the interrupt handler): invalidates, then acknowledges the sequence
+$fn: shoot_service(ptr m, int64 cpu) -> bool {
+    $var: ptr r <- sh_row(m, cpu);
+    $if (__atomic_load64__((r + SH_PENDING) as ptr) == 0) { $ret false; }
+    $var: int64 kind <- load_i64(r + SH_KIND);
+    $if (kind == SK_ALL) { tlb_flush_cpu(m, cpu); } $else $if (kind == SK_ASID) { tlb_flush_asid(m, cpu, load_i64(r + SH_ASID)); }
+    $else { tlb_inval_range(m, cpu, load_i64(r + SH_ASID), load_i64(r + SH_VA), load_i64(r + SH_LEN)); }
+    __atomic_fence__();
+    store_i64(r + SH_ACK, load_i64(r + SH_SEQ));
+    __atomic_store64__((r + SH_PENDING) as ptr, 0);
+    $ret true;
+}
+$fn: shoot_acked(ptr m, int64 initiator, int64 seq) -> bool {
+    $var: int64 c <- 0;
+    $while (c < hd(m, H_NCPU)) {
+        $if (c != initiator && load_i64(sh_row(m, c) + SH_ACK) < seq) { $ret false; }
+        c <- c + 1;
+    }
+    $ret true;
+}
+# the whole protocol with immediate delivery: post, every processor services its request, the initiator checks the acknowledgements
+$fn: shoot_all(ptr m, int64 initiator, int64 asid, int64 va, int64 len, int64 kind) -> int64 {
+    $var: int64 seq <- shoot_post(m, initiator, asid, va, len, kind);
+    $var: int64 spin <- 0;
+    $while (spin < SPIN_LIMIT) {
+        $var: int64 c <- 0;
+        $while (c < hd(m, H_NCPU)) { $if (c != initiator) { shoot_service(m, c); } c <- c + 1; }
+        $if (shoot_acked(m, initiator, seq)) { $ret E_NONE; }
+        spin <- spin + 1;
+    }
+    $ret fail(m, E_BACKEND_CALL_FAILED);
+}
+# shoots every address space that maps the handle (used by the commit of a migration, protect and free)
+$fn: shoot_handle(ptr m, int64 handle) -> int64 {
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret E_NONE; }
+    $var: int64 va <- ptr_offset(load_i64(tr_row(m, i) + W_VA0 * 8));
+    $var: int64 len <- mm_align_up(load_i64(tr_row(m, i) + W_LEN * 8), PAGE_BYTES);
+    $var: int64 a <- 0;
+    $var: int64 worst <- E_NONE;
+    $while (a < MAX_AS) {
+        $if (as_valid(m, a)) { $var: int64 e <- shoot_all(m, 0, as_asid(m, a), va, len, SK_PAGE); $if (e != 0) { worst <- e; } }
+        a <- a + 1;
+    }
+    $ret worst;
+}
+
+# ---- the hooks of the mapping functions: the mapping of a handle in the address spaces of its tenant ---------------------------------
+$fn: handle_perms_for_pt(int64 meta, int64 flags) -> int64 {
+    $var: int64 p <- meta_perms(meta);
+    $if ((flags & FL_FROZEN) != 0) { p <- p & (0 - 1 - PERM_W); }
+    $ret p;
+}
+$fn: pt_map_handle_all(ptr m, int64 handle) -> int64 {
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret E_ADDR_TRANS_MISS; }
+    $var: Arr[int64:16] buf;
+    $var: ptr b <- (&buf) as ptr;
+    $var: int64 e <- tr_read(m, i, b);
+    $if (e != 0) { $ret e; }
+    $if ((ro(b, W_FLAGS) & FL_LAZY) != 0) { $ret E_NONE; }
+    $var: int64 va <- ptr_offset(ro(b, W_VA0));
+    $var: int64 pfn <- row_paddr(m, b) >&s PAGE_SHIFT;
+    $var: int64 frames <- (ro(b, W_AUX) >&s 32) & 0xFFFFFFFF;
+    $var: int64 mt <- ro(b, W_META);
+    $var: int64 perms <- handle_perms_for_pt(mt, ro(b, W_FLAGS)) | PERM_R;
+    $var: int64 a <- 0;
+    $while (a < MAX_AS) {
+        $if (as_valid(m, a) && load_i64(as_row(m, a) + AS_TENANT * 8) == meta_tenant(mt)) {
+            $var: int64 r <- pt_map_range(m, a, va, pfn, frames, perms | PERM_U, meta_pkey(mt) & 15);
+            $if (r != 0) { pt_unmap_range(m, a, va, frames); $ret r; }
+        }
+        a <- a + 1;
+    }
+    $ret E_NONE;
+}
+$fn: pt_unmap_handle_all(ptr m, int64 handle) -> void {
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret; }
+    $var: ptr row <- tr_row(m, i);
+    $var: int64 va <- ptr_offset(load_i64(row + W_VA0 * 8));
+    $var: int64 frames <- (load_i64(row + W_AUX * 8) >&s 32) & 0xFFFFFFFF;
+    $var: int64 a <- 0;
+    $while (a < MAX_AS) {
+        $if (as_valid(m, a)) {
+            pt_unmap_range(m, a, va, frames);
+            shoot_all(m, 0, as_asid(m, a), va, frames * PAGE_BYTES, SK_PAGE);
+        }
+        a <- a + 1;
+    }
+}
+$fn: pt_protect_handle_all(ptr m, int64 handle) -> void {
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret; }
+    $var: ptr row <- tr_row(m, i);
+    $var: int64 va <- ptr_offset(load_i64(row + W_VA0 * 8));
+    $var: int64 frames <- (load_i64(row + W_AUX * 8) >&s 32) & 0xFFFFFFFF;
+    $var: int64 mt <- load_i64(row + W_META * 8);
+    $var: int64 perms <- handle_perms_for_pt(mt, load_i64(row + W_FLAGS * 8)) | PERM_R | PERM_U;
+    $var: int64 a <- 0;
+    $while (a < MAX_AS) {
+        $if (as_valid(m, a) && load_i64(as_row(m, a) + AS_TENANT * 8) == meta_tenant(mt)) {
+            $var: int64 k <- 0;
+            $while (k < frames) {
+                $var: Arr[int64:8] wb;
+                $var: ptr w <- (&wb) as ptr;
+                $var: int64 pva <- va + k * PAGE_BYTES;
+                $if (pt_walk(m, a, pva, w) == FK_NONE) {
+                    pt_set_perms(m, a, pva, perms, meta_pkey(mt) & 15);
+                    k <- k + class_frames(load_i64(w + 8));
+                } $else { k <- k + 1; }
+            }
+            shoot_all(m, 0, as_asid(m, a), va, frames * PAGE_BYTES, SK_PAGE);
+        }
+        a <- a + 1;
+    }
+}
+
+
+
+
+# ============================================================================
+# error correction: corrected errors, page retirement, uncorrectable errors, replicas, bank quarantine, scrub, table repair
+# ============================================================================
+$fn: mig_note_write(ptr m, int64 handle, int64 off, int64 len) -> void { mig_dirty_mark(m, handle, off, len); }
+
+# replicas: a mapping can keep a second copy of its frames (written through); an uncorrectable error is repaired from the copy
+$fn: replica_pfn(ptr m, int64 handle) -> int64 {
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret 0 - 1; }
+    $var: int64 w <- load_i64(tr_row(m, i) + W_ORIGIN * 8);
+    $ret w - 1;
+}
+$fn: vmmu_enable_replica(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret fail(m, E_STALE_ADDR_REF); }
+    $var: Arr[int64:16] buf;
+    $var: ptr b <- (&buf) as ptr;
+    $var: int64 e <- tr_read(m, i, b);
+    $if (e != 0) { $ret fail(m, e); }
+    $if (meta_tenant(ro(b, W_META)) != tenant) { $ret fail(m, E_NOT_OWNER); }
+    $if ((ro(b, W_FLAGS) & FL_SECRET) != 0) { $ret fail(m, E_POLICY_VIOLATION); }
+    $var: int64 frames <- (ro(b, W_AUX) >&s 32) & 0xFFFFFFFF;
+    $var: int64 tier <- meta_tier(ro(b, W_META));
+    $var: int64 rp <- fa_alloc_budget(m, tier, frames, 1, handle);
+    $if (rp < 0) { $ret fail(m, E_FALLBACK_EXHAUSTED); }
+    pm_copy(m, rp * PAGE_BYTES, row_paddr(m, b), frames * PAGE_BYTES);
+    $var: ptr row <- tr_row(m, i);
+    $if (!tr_write_begin(row)) { fa_release(m, rp, frames, true); $ret fail(m, E_ILLEGAL_RELOCATED_ACCESS); }
+    store_i64(row + W_ORIGIN * 8, rp + 1);
+    store_i64(row + W_FLAGS * 8, load_i64(row + W_FLAGS * 8) | FL_REPLICA);
+    tr_write_end(m, row);
+    $ret E_NONE;
+}
+# the write path calls this after a word was written: the copy follows
+$fn: replica_write64(ptr m, int64 handle, int64 off, int64 v) -> void {
+    $var: int64 rp <- replica_pfn(m, handle);
+    $if (rp >= 0) { pm_w64(m, rp * PAGE_BYTES + off, v); }
+}
+# an uncorrectable error at paddr: repair the word from the replica when there is one (returns 0); otherwise the bank is quarantined and E8312 returned
+$fn: ecc_due(ptr m, int64 paddr) -> int64 {
+    $var: int64 pfn <- paddr >&s PAGE_SHIFT;
+    hadd(m, H_DUE_COUNT, 1);
+    log_event(m, EV_ECC_DUE, pfn, 0);
+    $var: int64 owner <- fm_owner(m, pfn);
+    $var: int64 ti <- 0 - 1;
+    $if (owner > 0) { ti <- tr_find(m, owner); }
+    $if (ti >= 0) {
+        $var: ptr row <- tr_row(m, ti);
+        $var: int64 rp <- load_i64(row + W_ORIGIN * 8) - 1;
+        $if ((load_i64(row + W_FLAGS * 8) & FL_REPLICA) != 0 && rp >= 0) {
+            $var: Arr[int64:16] buf;
+            $var: ptr b <- (&buf) as ptr;
+            $if (tr_read(m, ti, b) == 0) {
+                $var: int64 off <- (paddr & (0 - 8)) - row_paddr(m, b);
+                $var: int64 v <- pm_r64(m, rp * PAGE_BYTES + off);
+                $if (hd(m, H_PM_STATUS) != 2) {
+                    pm_w64(m, paddr & (0 - 8), v);
+                    hadd(m, H_STAT_REPAIRED, 1);
+                    hs(m, H_PM_STATUS, 0);
+                    $ret E_NONE;
+                }
+            }
+        }
+    }
+    fm_set_state(m, pfn, FS_DUE);
+    ecc_quarantine_bank(m, pfn);
+    hs(m, H_FALLBACK_LEVEL, mm_max(hd(m, H_FALLBACK_LEVEL), 2));
+    $ret E_ECC_UNCORRECTABLE;
+}
+# the bank of 64 frames around pfn: free frames are quarantined, a mapping that lives in it is marked and queued for evacuation
+$fn: ecc_quarantine_bank(ptr m, int64 pfn) -> int64 {
+    $var: int64 bank <- pfn / BANK_FRAMES;
+    $var: int64 f0 <- bank * BANK_FRAMES;
+    $var: int64 tier <- tier_of_pfn(m, pfn);
+    $var: int64 n <- 0;
+    $var: int64 k <- 0;
+    $while (k < BANK_FRAMES) {
+        $var: int64 f <- f0 + k;
+        $if (pfn_valid(m, f) && tier_of_pfn(m, f) == tier) {
+            $var: int64 st <- fm_state(m, f);
+            $if (st == FS_FREE) { fm_set_state(m, f, FS_QUARANTINE); hs(m, H_TIER_FREE + tier * 8, hd(m, H_TIER_FREE + tier * 8) - 1); n <- n + 1; }
+            $if (st == FS_USED) {
+                $var: int64 h <- fm_owner(m, f);
+                $var: int64 ti <- 0 - 1;
+                $if (h > 0) { ti <- tr_find(m, h); }
+                $if (ti >= 0) { row_edit_flags(m, ti, FL_QUARANTINE, 0); }
+                n <- n + 1;
+            }
+        }
+        k <- k + 1;
+    }
+    hadd(m, H_QUARANTINED, 1);
+    log_event(m, EV_QUARANTINE, bank, n);
+    $ret n;
+}
+# queue a frame for retirement (a corrected error counter reached the threshold)
+$fn: ecc_queue_retire(ptr m, int64 pfn) -> bool {
+    $var: int64 cap <- hd(m, H_RETIRE_QCAP);
+    $var: int64 n <- hd(m, H_RETIRE_QCOUNT);
+    $var: int64 i <- 0;
+    $while (i < n) { $if (load_i64((hd(m, H_RETIRE_QUEUE) + i * RQ_ENT) as ptr) == pfn) { $ret true; } i <- i + 1; }
+    $if (n >= cap) { $ret false; }
+    store_i64((hd(m, H_RETIRE_QUEUE) + n * RQ_ENT) as ptr, pfn);
+    hs(m, H_RETIRE_QCOUNT, n + 1);
+    $ret true;
+}
+# the scrub: reads `n` frames from the cursor, corrected errors are counted, frames over the threshold are queued; an uncorrectable error is handled
+$fn: ecc_scrub(ptr m, int64 n) -> int64 {
+    $var: int64 frames <- hd(m, H_FRAMES);
+    $var: int64 cursor <- hd(m, H_SCRUB_CURSOR);
+    $var: int64 count <- 0;
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $var: int64 pfn <- (cursor + k) % frames;
+        $var: int64 st <- fm_state(m, pfn);
+        $if (st == FS_USED || st == FS_FREE || st == FS_PAGETABLE) {
+            $var: int64 w <- 0;
+            $while (w < PAGE_BYTES) {
+                pm_r64(m, pfn * PAGE_BYTES + w);
+                $if (hd(m, H_PM_STATUS) == 2) { ecc_due(m, pfn * PAGE_BYTES + w); hs(m, H_PM_STATUS, 0); count <- count + 1; }
+                w <- w + 8;
+            }
+            $if (fm_ce(m, pfn) >= hd(m, H_CE_THRESHOLD) && st == FS_USED) { ecc_queue_retire(m, pfn); }
+        }
+        k <- k + 1;
+    }
+    hs(m, H_SCRUB_CURSOR, (cursor + n) % frames);
+    hadd(m, H_STAT_SCRUB, 1);
+    log_event(m, EV_SCRUB, n, count);
+    $ret count;
+}
+
+# ============================================================================
+# migration (Section 4.5): plan, pin check, copy, catch-up, commit (table commit and shootdown), abort; the logical address never changes
+# ============================================================================
+$const: int64 M_STATE    <- 0;
+$const: int64 M_HANDLE   <- 1;
+$const: int64 M_SRC_TIER <- 2;
+$const: int64 M_DST_TIER <- 3;
+$const: int64 M_DST_PFN  <- 4;
+$const: int64 M_FRAMES   <- 5;
+$const: int64 M_ROUND    <- 6;
+$const: int64 M_DIRTY    <- 7;
+$const: int64 M_COPIED   <- 8;
+$const: int64 M_COST     <- 9;
+$const: int64 M_ERR      <- 10;
+$const: int64 M_MODE     <- 11;
+$const: int64 M_SRC_PFN  <- 12;
+$const: int64 M_SEQ      <- 13;
+$const: int64 M_RETRIES  <- 14;
+$const: int64 M_TENANT   <- 15;
+$const: int64 MS_FREE      <- 0;
+$const: int64 MS_PLANNED   <- 1;
+$const: int64 MS_COPYING   <- 2;
+$const: int64 MS_CATCHUP   <- 3;
+$const: int64 MS_READY     <- 4;
+$const: int64 MS_COMMITTED <- 5;
+$const: int64 MS_ABORTED   <- 6;
+$const: int64 MM_MIGRATE   <- 0;
+$const: int64 MM_EVACUATE  <- 1;
+$const: int64 MM_SLIDE     <- 2;
+$const: int64 MAX_ROUNDS   <- 3;
+
+$fn: mig_job(ptr m, int64 i) -> ptr { $ret (hd(m, H_MIG_BASE) + i * MIGROW) as ptr; }
+$fn: mj(ptr m, int64 i, int64 w) -> int64 { $ret load_i64(mig_job(m, i) + w * 8); }
+$fn: mjs(ptr m, int64 i, int64 w, int64 v) -> void { store_i64(mig_job(m, i) + w * 8, v); }
+$fn: mig_active(ptr m, int64 i) -> bool { $var: int64 s <- mj(m, i, M_STATE); $ret s >= MS_PLANNED && s <= MS_READY; }
+$fn: mig_find_job(ptr m, int64 handle) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < hd(m, H_MIG_CAP)) { $if (mig_active(m, i) && mj(m, i, M_HANDLE) == handle) { $ret i; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: mig_active_count(ptr m) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 i <- 0;
+    $while (i < hd(m, H_MIG_CAP)) { $if (mig_active(m, i)) { n <- n + 1; } i <- i + 1; }
+    $ret n;
+}
+# latency in nanoseconds and bandwidth in MB/s of a tier (the design point of Section 1.3)
+$fn: tier_latency_ns(int64 t) -> int64 {
+    $if (t == 0) { $ret 5; } $if (t == 1) { $ret 450; } $if (t == 2) { $ret 100; } $if (t == 3) { $ret 300; } $if (t == 4) { $ret 5000; }
+    $ret 50000;
+}
+$fn: tier_bw_mbps(int64 t) -> int64 {
+    $if (t == 0) { $ret 4000000; } $if (t == 1) { $ret 2400000; } $if (t == 2) { $ret 100000; } $if (t == 3) { $ret 64000; } $if (t == 4) { $ret 5000; }
+    $ret 7000;
+}
+# cost = latency of the slower end + bytes / bandwidth of the slower end
+$fn: mig_cost_ns(int64 src, int64 dst, int64 bytes) -> int64 {
+    $var: int64 bw <- mm_min(tier_bw_mbps(src), tier_bw_mbps(dst));
+    $var: int64 lat <- mm_max(tier_latency_ns(src), tier_latency_ns(dst));
+    $ret lat + (bytes * 1000) / bw;
+}
+$fn: mig_dirty_mark(ptr m, int64 handle, int64 off, int64 len) -> void {
+    $var: int64 j <- mig_find_job(m, handle);
+    $if (j < 0 || mj(m, j, M_DIRTY) == 0 || len <= 0) { $ret; }
+    $var: int64 f0 <- off >&s PAGE_SHIFT;
+    $var: int64 f1 <- (off + len - 1) >&s PAGE_SHIFT;
+    $var: ptr bm <- mj(m, j, M_DIRTY) as ptr;
+    $while (f0 <= f1 && f0 < mj(m, j, M_FRAMES)) {
+        store_u8(bm + (f0 >&s 3), ((load_u8(bm + (f0 >&s 3)) as int64) | (1 <&s (f0 & 7))) as uint8);
+        f0 <- f0 + 1;
+    }
+}
+$fn: mig_dirty_test(ptr m, int64 j, int64 f) -> bool {
+    $var: ptr bm <- mj(m, j, M_DIRTY) as ptr;
+    $ret ((load_u8(bm + (f >&s 3)) as int64 >&s (f & 7)) & 1) != 0;
+}
+$fn: mig_dirty_clear(ptr m, int64 j, int64 f) -> void {
+    $var: ptr bm <- mj(m, j, M_DIRTY) as ptr;
+    store_u8(bm + (f >&s 3), ((load_u8(bm + (f >&s 3)) as int64) & (255 - (1 <&s (f & 7)))) as uint8);
+}
+$fn: mig_dirty_count(ptr m, int64 j) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 f <- 0;
+    $while (f < mj(m, j, M_FRAMES)) { $if (mig_dirty_test(m, j, f)) { n <- n + 1; } f <- f + 1; }
+    $ret n;
+}
+
+# plan: validates and reserves a job; returns the job index or minus the error code. dst_pfn >= 0 names the destination frames (used by the compaction slide)
+$fn: mig_plan(ptr m, int64 tok, int64 tenant, int64 handle, int64 dst_tier, int64 mode, int64 dst_pfn) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $if (hd(m, H_QUIESCED) != 0) { $ret neg(fail(m, E_POLICY_VIOLATION)); }
+    $var: int64 ti <- tr_find(m, handle);
+    $if (ti < 0) { $ret neg(fail(m, E_STALE_ADDR_REF)); }
+    $var: Arr[int64:16] buf;
+    $var: ptr b <- (&buf) as ptr;
+    $var: int64 e <- tr_read(m, ti, b);
+    $if (e != 0) { $ret neg(fail(m, e)); }
+    $var: int64 fl <- ro(b, W_FLAGS);
+    $var: int64 mt <- ro(b, W_META);
+    $if ((fl & FL_DEAD) != 0) { $ret neg(fail(m, E_STALE_ADDR_REF)); }
+    $if (meta_tenant(mt) != tenant) { $ret neg(fail(m, E_NOT_OWNER)); }
+    $if ((fl & FL_PINNED) != 0 || (ro(b, W_PIN) & 0xFFFFFFFF) != 0) { $ret neg(fail(m, E_PINNED_RELOCATION)); }
+    $if ((fl & FL_MIGRATING) != 0 || mig_find_job(m, handle) >= 0) { $ret neg(fail(m, E_ILLEGAL_RELOCATED_ACCESS)); }
+    $if (dst_tier < 0 || dst_tier >= TIER_COUNT || tier_absent(m, dst_tier)) { $ret neg(fail(m, E_TIER_UNAVAILABLE)); }
+    $if ((fl & FL_SECRET) != 0 && (dst_tier == TIER_ZRAM || dst_tier == TIER_STORAGE)) { $ret neg(fail(m, E_POLICY_VIOLATION)); }
+    $if ((dget(m, D_TIER_MASK) & (1 <&s dst_tier)) == 0) { $ret neg(fail(m, E_TIER_UNAVAILABLE)); }
+    $var: int64 src_tier <- meta_tier(mt);
+    $var: int64 frames <- (ro(b, W_AUX) >&s 32) & 0xFFFFFFFF;
+    $var: int64 cost <- mig_cost_ns(src_tier, dst_tier, frames * PAGE_BYTES);
+    $if (hd(m, H_MIG_BUDGET_NS) > 0 && cost > hd(m, H_MIG_BUDGET_NS) && mode == MM_MIGRATE) { $ret neg(fail(m, E_ELASTIC_ROUTE_SATURATED)); }
+    $var: int64 j <- 0;
+    $while (j < hd(m, H_MIG_CAP) && mj(m, j, M_STATE) != MS_FREE && mj(m, j, M_STATE) != MS_COMMITTED && mj(m, j, M_STATE) != MS_ABORTED) { j <- j + 1; }
+    $if (j >= hd(m, H_MIG_CAP)) { $ret neg(fail(m, E_ASYNC_QUEUE_FULL)); }
+    mm_zero(mig_job(m, j), MIGROW);
+    mjs(m, j, M_STATE, MS_PLANNED);
+    mjs(m, j, M_HANDLE, handle);
+    mjs(m, j, M_SRC_TIER, src_tier);
+    mjs(m, j, M_DST_TIER, dst_tier);
+    mjs(m, j, M_FRAMES, frames);
+    mjs(m, j, M_COST, cost);
+    mjs(m, j, M_MODE, mode);
+    mjs(m, j, M_SRC_PFN, row_paddr(m, b) >&s PAGE_SHIFT);
+    mjs(m, j, M_DST_PFN, dst_pfn);
+    mjs(m, j, M_TENANT, tenant);
+    mjs(m, j, M_SEQ, hd(m, H_LOG_SEQ));
+    $ret j;
+}
+$fn: mig_unified_alias(ptr m, int64 src, int64 dst) -> bool {
+    $ret hd(m, H_UNIFIED_ALIAS) != 0 && src != dst && (src == TIER_VRAM || src == TIER_DRAM) && (dst == TIER_VRAM || dst == TIER_DRAM);
+}
+$fn: mig_abort(ptr m, int64 j, int64 code) -> int64 {
+    $var: int64 h <- mj(m, j, M_HANDLE);
+    $var: int64 ti <- tr_find(m, h);
+    $if (ti >= 0) { row_edit_flags(m, ti, 0, FL_MIGRATING | FL_WRITE_TRACK | FL_QUIESCED); }
+    $if (mj(m, j, M_DIRTY) != 0) { mh_free(m, mj(m, j, M_DIRTY), mh_pages_for((mj(m, j, M_FRAMES) + 7) >&s 3) * PAGE_BYTES); mjs(m, j, M_DIRTY, 0); }
+    $var: int64 dp <- mj(m, j, M_DST_PFN);
+    $if (dp > 0 && mj(m, j, M_COPIED) > 0 && dp != mj(m, j, M_SRC_PFN)) { fa_release(m, dp, mj(m, j, M_FRAMES), true); }
+    mjs(m, j, M_ERR, code);
+    mjs(m, j, M_STATE, MS_ABORTED);
+    hadd(m, H_STAT_ABORTS, 1);
+    log_event(m, EV_ABORT, h, code);
+    $ret code;
+}
+# copy: the destination is filled while the source stays authoritative; writes during the copy are tracked
+$fn: mig_copy(ptr m, int64 j) -> int64 {
+    $if (mj(m, j, M_STATE) != MS_PLANNED) { $ret E_POLICY_VIOLATION; }
+    $var: int64 h <- mj(m, j, M_HANDLE);
+    $var: int64 ti <- tr_find(m, h);
+    $var: int64 frames <- mj(m, j, M_FRAMES);
+    $var: int64 dst <- mj(m, j, M_DST_TIER);
+    $var: int64 src <- mj(m, j, M_SRC_TIER);
+    $if (ti < 0) { $ret mig_abort(m, j, E_STALE_ADDR_REF); }
+    $if (mig_unified_alias(m, src, dst)) {
+        mjs(m, j, M_DST_PFN, mj(m, j, M_SRC_PFN));
+        mjs(m, j, M_STATE, MS_READY);
+        $ret E_NONE;
+    }
+    $if (mj(m, j, M_DST_PFN) <= 0) {
+        $var: int64 np <- fa_alloc_budget(m, dst, frames, 1, h);
+        $if (np < 0) { $ret mig_abort(m, j, E_FALLBACK_EXHAUSTED); }
+        mjs(m, j, M_DST_PFN, np);
+    } $else {
+        $var: int64 k0 <- 0;
+        $while (k0 < frames) { $if (fm_state(m, mj(m, j, M_DST_PFN) + k0) != FS_FREE && fm_state(m, mj(m, j, M_DST_PFN) + k0) != FS_USED) { $ret mig_abort(m, j, E_QUARANTINED_BANK); } k0 <- k0 + 1; }
+    }
+    $var: int64 bm <- mh_alloc(m, (frames + 7) >&s 3);
+    $if (bm == 0) { $ret mig_abort(m, j, E_BUDGET_EXCEEDED); }
+    mjs(m, j, M_DIRTY, bm);
+    $if (!row_edit_flags(m, ti, FL_MIGRATING | FL_WRITE_TRACK, 0)) { $ret mig_abort(m, j, E_ILLEGAL_RELOCATED_ACCESS); }
+    mjs(m, j, M_STATE, MS_COPYING);
+    $var: int64 sp <- mj(m, j, M_SRC_PFN);
+    $var: int64 dp <- mj(m, j, M_DST_PFN);
+    $var: int64 f <- 0;
+    $while (f < frames) {
+        $if (fm_state(m, dp + f) == FS_FREE) { fm_set(m, dp + f, FS_USED, tier_of_pfn(m, dp + f), fm_ce(m, dp + f), fm_colour(m, sp + f), h); }
+        $var: int64 st <- pm_copy(m, (dp + f) * PAGE_BYTES, (sp + f) * PAGE_BYTES, PAGE_BYTES);
+        $if (st == 2) { $ret mig_abort(m, j, E_ECC_UNCORRECTABLE); }
+        mjs(m, j, M_COPIED, mj(m, j, M_COPIED) + 1);
+        f <- f + 1;
+    }
+    mjs(m, j, M_STATE, MS_CATCHUP);
+    $ret E_NONE;
+}
+# catch-up: pages dirtied during the copy are copied again; after three rounds the writers are held back and the residue is copied
+$fn: mig_catchup(ptr m, int64 j) -> int64 {
+    $if (mj(m, j, M_STATE) == MS_READY) { $ret E_NONE; }
+    $if (mj(m, j, M_STATE) != MS_CATCHUP) { $ret E_POLICY_VIOLATION; }
+    $var: int64 h <- mj(m, j, M_HANDLE);
+    $var: int64 ti <- tr_find(m, h);
+    $var: int64 frames <- mj(m, j, M_FRAMES);
+    $var: int64 sp <- mj(m, j, M_SRC_PFN);
+    $var: int64 dp <- mj(m, j, M_DST_PFN);
+    $var: int64 round <- mj(m, j, M_ROUND);
+    $while (mig_dirty_count(m, j) > 0 && round < MAX_ROUNDS) {
+        $var: int64 f <- 0;
+        $while (f < frames) {
+            $if (mig_dirty_test(m, j, f)) {
+                mig_dirty_clear(m, j, f);
+                $if (pm_copy(m, (dp + f) * PAGE_BYTES, (sp + f) * PAGE_BYTES, PAGE_BYTES) == 2) { $ret mig_abort(m, j, E_ECC_UNCORRECTABLE); }
+            }
+            f <- f + 1;
+        }
+        round <- round + 1;
+        mjs(m, j, M_ROUND, round);
+    }
+    $if (mig_dirty_count(m, j) > 0) {
+        $if (ti >= 0) { row_edit_flags(m, ti, FL_QUIESCED, 0); }
+        $var: int64 g <- 0;
+        $while (g < frames) {
+            $if (mig_dirty_test(m, j, g)) {
+                mig_dirty_clear(m, j, g);
+                pm_copy(m, (dp + g) * PAGE_BYTES, (sp + g) * PAGE_BYTES, PAGE_BYTES);
+            }
+            g <- g + 1;
+        }
+    }
+    mjs(m, j, M_STATE, MS_READY);
+    $ret E_NONE;
+}
+# rewrites the pointer values that the reference table knows at their sites (the pointer carries the colour that changed with the move)
+$fn: ref_backpatch(ptr m, int64 referent, int64 newptr) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 cap <- hd(m, H_REF_CAP);
+    $var: int64 i <- 0;
+    $while (i < cap) {
+        $var: ptr r <- rf_row(m, i);
+        $var: int64 k <- load_i64(r);
+        $if (k != 0 && k != TOMB && load_i64(r + R_REFERENT * 8) == referent) {
+            $var: int64 site <- load_i64(r + R_SITE * 8);
+            $if (site != 0) {
+                $var: int64 pa <- site_paddr(m, site);
+                $if (pa >= 0) { pm_w64(m, pa & (0 - 8), newptr); n <- n + 1; }
+            }
+            $if (sq_begin(r, R_SEQ)) { store_i64(r + R_EPOCH * 8, load_i64(tr_row(m, tr_find(m, referent)) + W_EPOCH * 8)); sq_end(m, r, R_SEQ, RWORDS); }
+        }
+        i <- i + 1;
+    }
+    $ret n;
+}
+# the physical address of a logical site of the unit's own mappings (no ownership check: the reference table is a Ring-0 table)
+$fn: site_paddr(ptr m, int64 site) -> int64 {
+    $var: int64 idx <- lx_find(m, ptr_offset(site));
+    $if (idx < 0) { $ret 0 - 1; }
+    $var: ptr le <- lx_ent(m, idx);
+    $if (load_i64(le + 24) != 0) { $ret 0 - 1; }
+    $var: int64 ti <- tr_find(m, load_i64(le + 16));
+    $if (ti < 0) { $ret 0 - 1; }
+    $var: Arr[int64:16] buf;
+    $var: ptr b <- (&buf) as ptr;
+    $if (tr_read(m, ti, b) != 0) { $ret 0 - 1; }
+    $ret row_paddr(m, b) + (ptr_offset(site) - load_i64(le));
+}
+# the page tables follow the move: every address space of the owner maps the new frames, then the shootdown
+$fn: pt_retarget_handle(ptr m, int64 handle, int64 newpfn) -> int64 {
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret E_ADDR_TRANS_MISS; }
+    $var: ptr row <- tr_row(m, i);
+    $var: int64 va <- ptr_offset(load_i64(row + W_VA0 * 8));
+    $var: int64 frames <- (load_i64(row + W_AUX * 8) >&s 32) & 0xFFFFFFFF;
+    $var: int64 mt <- load_i64(row + W_META * 8);
+    $var: int64 perms <- handle_perms_for_pt(mt, load_i64(row + W_FLAGS * 8)) | PERM_R | PERM_U;
+    $var: int64 a <- 0;
+    $var: int64 worst <- E_NONE;
+    $while (a < MAX_AS) {
+        $if (as_valid(m, a) && load_i64(as_row(m, a) + AS_TENANT * 8) == meta_tenant(mt)) {
+            pt_unmap_range(m, a, va, frames);
+            $var: int64 r <- pt_map_range(m, a, va, newpfn, frames, perms, meta_pkey(mt) & 15);
+            $if (r != 0) { worst <- r; }
+            $var: int64 s <- shoot_all(m, 0, as_asid(m, a), va, frames * PAGE_BYTES, SK_PAGE);
+            $if (s != 0) { worst <- s; }
+        }
+        a <- a + 1;
+    }
+    $ret worst;
+}
+# commit: the single store that makes the destination authoritative (SYNC-GATE); the old frames go back after the grace period
+$fn: mig_commit(ptr m, int64 j) -> int64 {
+    $if (mj(m, j, M_STATE) != MS_READY) { $ret E_POLICY_VIOLATION; }
+    $var: int64 h <- mj(m, j, M_HANDLE);
+    $var: int64 ti <- tr_find(m, h);
+    $if (ti < 0) { $ret mig_abort(m, j, E_STALE_ADDR_REF); }
+    $if (!wl_try(m, 2)) { $ret mig_abort(m, j, E_ILLEGAL_RELOCATED_ACCESS); }
+    $var: ptr row <- tr_row(m, ti);
+    $var: int64 dp <- mj(m, j, M_DST_PFN);
+    $var: int64 sp <- mj(m, j, M_SRC_PFN);
+    $var: int64 frames <- mj(m, j, M_FRAMES);
+    $var: int64 dst <- mj(m, j, M_DST_TIER);
+    $var: int64 alias <- 0;
+    $if (dp == sp) { alias <- 1; }
+    $if (!tr_write_begin(row)) {
+        mjs(m, j, M_RETRIES, mj(m, j, M_RETRIES) + 1);
+        wl_release(m, 2);
+        $if (mj(m, j, M_RETRIES) > 3) { $ret mig_abort(m, j, E_ILLEGAL_RELOCATED_ACCESS); }
+        $ret E_ILLEGAL_RELOCATED_ACCESS;
+    }
+    $var: int64 mt <- load_i64(row + W_META * 8);
+    $var: int64 colour <- tag_next_colour(m, meta_colour(mt));
+    $var: int64 newepoch <- load_i64(row + W_EPOCH * 8) + 1;
+    $var: int64 va <- ptr_offset(load_i64(row + W_VA0 * 8));
+    store_i64(row + W_PHYS * 8, got_seal(m, dp * PAGE_BYTES, ctl_get(m, C_GOT_EPOCH)));
+    store_i64(row + W_AUX * 8, ctl_get(m, C_GOT_EPOCH) | (frames <&s 32));
+    store_i64(row + W_META * 8, (mt & (0 - 1 - 255 - (255 <&s 32))) | dst | ((colour & 255) <&s 32));
+    store_i64(row + W_VA0 * 8, ptr_pack(dst, colour, va));
+    store_i64(row + W_EPOCH * 8, newepoch);
+    store_i64(row + W_FLAGS * 8, load_i64(row + W_FLAGS * 8) & (0 - 1 - (FL_MIGRATING | FL_WRITE_TRACK | FL_QUIESCED)));
+    tr_write_end(m, row);
+    # colour of the new frames, extent, references, page tables
+    $var: int64 k <- 0;
+    $while (k < frames) { fm_set_colour(m, dp + k, colour); k <- k + 1; }
+    tag_set_range(m, dp * PAGE_BYTES, frames * PAGE_BYTES, colour);
+    $var: int64 x <- ex_find(m, h);
+    $if (x >= 0) { $var: ptr xr <- ex_row(m, x); store_i64(xr + X_TIER * 8, dst); store_i64(xr + X_PFN * 8, dp); mm_row_seal(m, xr, XWORDS); }
+    ref_backpatch(m, h, ptr_pack(dst, colour, va));
+    $var: int64 pt <- pt_retarget_handle(m, h, dp);
+    wl_release(m, 2);
+    $if (alias == 0) {
+        $var: int64 q <- ebr_retire(m, RET_FRAMES, sp, frames | (1 <&s 40));
+        $if (q != 0) { ebr_quiesce(m); q <- ebr_retire(m, RET_FRAMES, sp, frames | (1 <&s 40)); $if (q != 0) { fa_release(m, sp, frames, true); } }
+    }
+    $if (mj(m, j, M_DIRTY) != 0) { mh_free(m, mj(m, j, M_DIRTY), mh_pages_for((frames + 7) >&s 3) * PAGE_BYTES); mjs(m, j, M_DIRTY, 0); }
+    mjs(m, j, M_STATE, MS_COMMITTED);
+    hadd(m, H_STAT_COMMITS, 1);
+    hadd(m, H_STAT_MOVES, 1);
+    log_event(m, EV_MIGRATE, h, dst);
+    $if (pt != 0) { $ret pt; }
+    $ret E_NONE;
+}
+# the whole protocol; the result is 0 or the error
+$fn: mig_run(ptr m, int64 tok, int64 tenant, int64 handle, int64 dst_tier, int64 mode, int64 dst_pfn) -> int64 {
+    $var: int64 j <- mig_plan(m, tok, tenant, handle, dst_tier, mode, dst_pfn);
+    $if (j < 0) { $ret neg(j); }
+    $var: int64 e <- mig_copy(m, j);
+    $if (e != 0) { $ret e; }
+    e <- mig_catchup(m, j);
+    $if (e != 0) { $ret e; }
+    e <- mig_commit(m, j);
+    $ret e;
+}
+$fn: vmmu_migrate(ptr m, int64 tok, int64 tenant, int64 handle, int64 dst_tier) -> int64 { $ret mig_run(m, tok, tenant, handle, dst_tier, MM_MIGRATE, 0 - 1); }
