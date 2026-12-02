@@ -1782,6 +1782,8 @@ $fn: vm_alloc_ex(int64 tenant, int64 len, int64 pref, int64 align, int64 flags, 
     $var: ptr c <- vm_ctl();
     $if (c as int64 == 0 || vm_rd(c, VC_STATE) != VM_STATE_RUNNING) { $ret vm_fail(VM_E_POLICY_INVALID); }
     $if (vm_rd(c, VC_AUX + 160) != 0) { $ret vm_fail(VM_E_QUIESCED); }
+    $var: int64 gate <- vm_gate_check(pref);
+    $if (gate != 0) { $ret gate; }
     $var: ptr tn <- vm_tenant_rec(tenant);
     $if (tn as int64 == 0) { $ret vm_fail(VM_E_NOT_OWNER); }
     $if (len < 0) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
@@ -2914,3 +2916,22 @@ $fn: vm_fake_enable(int64 total_bytes, int64 free_bytes) -> void {
 $fn: vmmu_portable_notify_free(int64 tenant, int64 handle) -> int64 { $ret 0; }
 $fn: vm_ad_notify_free(int64 tenant, int64 handle) -> int64 { $var: $fn(int64, int64) -> int64 f <- vm_op_notify_free; $ret f(tenant, handle); }
 $fn: vm_adapter_notify_replace($fn(int64, int64) -> int64 f_free) -> void { vm_op_notify_free <- f_free; }
+
+# the gates of the allocator: an allocation inside a top-half interrupt handler, during the flush of the last fallback level, or on a tier whose accelerator is frozen is refused
+$fn: vm_gate_block() -> ptr {
+    $var: ptr c <- vm_ctl();
+    $var: int64 b <- vm_rd(c, VC_AUX + 504);
+    $if (b == 0) { b <- vm_map_chain(4096) as int64; vm_wr(c, VC_AUX + 504, b); }
+    $ret vm_p(b);
+}
+$fn: vm_gate_check(int64 tier) -> int64 {
+    $var: int64 b <- vm_rd(vm_ctl(), VC_AUX + 504);
+    $if (b == 0) { $ret 0; }
+    $var: ptr g <- vm_p(b);
+    $if (vm_rd(g, 0) > 0) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $if (vm_rd(g, 8) != 0) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $if (tier == VM_T1_VRAM && vm_rd(g, 16) != 0) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
+    $ret 0;
+}
+$fn: vm_isr_enter() -> void { $var: ptr g <- vm_gate_block(); vm_wr(g, 0, vm_rd(g, 0) + 1); }
+$fn: vm_isr_leave() -> void { $var: ptr g <- vm_gate_block(); $if (vm_rd(g, 0) > 0) { vm_wr(g, 0, vm_rd(g, 0) - 1); } }

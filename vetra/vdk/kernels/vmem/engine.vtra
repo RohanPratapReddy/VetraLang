@@ -1777,7 +1777,7 @@ $fn: vm_tick(int64 now_ms) -> int64 {
     $var: ptr c <- vm_ctl();
     $if (!vm_running()) { $ret vm_fail(VM_E_POLICY_INVALID); }
     $var: int64 acted <- 0;
-    vm_wr(c, VC_NOW_MS, now_ms);
+    $if (now_ms > vm_rd(c, VC_NOW_MS)) { vm_wr(c, VC_NOW_MS, now_ms); }
     vm_ad_ctrl_heartbeat(now_ms);
     acted <- acted + vm_orders_apply();
     vm_ext_probe(vm_cap());
@@ -2312,7 +2312,7 @@ $fn: vm_gc_block() -> ptr {
         vm_wr(g, GC_ROOTS, vm_map_chain(4096 * 8) as int64);
         vm_wr(g, GC_REMEMBERED, vm_map_chain(16384 * 8) as int64);
         vm_wr(g, GC_STACK, vm_map_chain(GCL_CAP * 8) as int64);
-        vm_wr(g, GC_NURSERY, 4096);
+        vm_wr(g, GC_NURSERY, 4096); vm_wr(g, 192, 2); vm_wr(g, 200, 1); vm_wr(g, 208, 200); vm_wr(g, 216, 512); vm_wr(g, 224, 1); vm_wr(g, 232, 700); vm_wr(g, 240, 67108864);
         vm_wr(g, GC_MOVED_FROM, vm_map_chain(4096 * 16) as int64);
         vm_wr(g, GC_REGIONS, vm_map_chain(256 * 64) as int64);
     }
@@ -2446,7 +2446,7 @@ $fn: vm_gc_sweep(ptr g, int64 list_off, int64 count_off, int64 young) -> int64 {
                 $if (young == 1) {
                     $var: int64 a <- vm_gc_age(o) + 1;
                     vm_gc_set_age(o, a);
-                    $if (a >= 2) {
+                    $if (a >= vm_rd(g, 192)) {
                         vm_wr(o, 0, vm_rd(o, 0) | (1 <&s 32));
                         $var: int64 no <- vm_rd(g, GC_N_OLD);
                         $if (no < GCL_CAP) { vm_wr(vm_p(vm_rd(g, GC_OLD)), no * 8, h); vm_wr(g, GC_N_OLD, no + 1); vm_wr(g, GC_PROMOTED, vm_rd(g, GC_PROMOTED) + 1); }
@@ -3412,4 +3412,255 @@ $fn: vm_paged_resident(int64 ps) -> int64 {
     $var: int64 n <- 0; $var: int64 j <- 0;
     $while (j < vm_rd(base, 0)) { $if (vm_rd(base, 16 + j * 24 + 16) == 1) { n <- n + 1; } j <- j + 1; }
     $ret n;
+}
+
+# ---------------------------------------------------------------------------
+# state machines whose every state is a record of its own in an immutable arena: the controller (init, ready, error, migrating, compacting, isolated), the lifecycle of the
+# memory (probing, mapped, prefetching, ready, near miss, ecc fault, synchronous recovery) and the staging of a transfer (idle, pinned, completed)
+# ---------------------------------------------------------------------------
+$const: int64 SM_CONTROLLER <- 0;
+$const: int64 SM_LIFECYCLE <- 1;
+$const: int64 SM_DMA <- 2;
+$const: int64 SM_INSTANCES <- 32;
+$fn: vm_sm_state_count(int64 kind) -> int64 { $if (kind == SM_CONTROLLER) { $ret 6; } $if (kind == SM_LIFECYCLE) { $ret 7; } $if (kind == SM_DMA) { $ret 3; } $ret 0; }
+# the table of edges: from state and event give the next state, minus one when there is no such edge
+$fn: vm_sm_edge(int64 kind, int64 s, int64 ev) -> int64 {
+    $if (kind == SM_CONTROLLER) {
+        $if (s == 0 && ev == 1) { $ret 1; } $if (s == 1 && ev == 2) { $ret 3; } $if (s == 3 && ev == 3) { $ret 4; }
+        $if (s == 4 && ev == 4) { $ret 5; } $if (s == 1 && ev == 5) { $ret 2; }
+    }
+    $if (kind == SM_LIFECYCLE) {
+        $if (s == 0 && ev == 1) { $ret 1; } $if (s == 1 && ev == 2) { $ret 2; } $if (s == 2 && ev == 3) { $ret 3; } $if (s == 2 && ev == 4) { $ret 4; }
+        $if (s == 4 && ev == 5) { $ret 3; } $if (s == 2 && ev == 6) { $ret 5; } $if (s == 5 && ev == 7) { $ret 6; } $if (s == 6 && ev == 8) { $ret 1; }
+    }
+    $if (kind == SM_DMA) { $if (s == 0 && ev == 1) { $ret 1; } $if (s == 1 && ev == 2) { $ret 2; } }
+    $ret 0 - 1;
+}
+$fn: vm_sm_block() -> ptr {
+    $var: ptr c <- vm_ctl();
+    $var: int64 b <- vm_rd(c, VC_AUX + 512);
+    $if (b == 0) {
+        b <- vm_map_chain(8192) as int64;
+        vm_wr(c, VC_AUX + 512, b);
+        # the arena of the state records: written once, then frozen
+        $var: int64 tn <- vm_attach_tenant(0x7374617465);
+        $var: int64 h <- vm_alloc_ex(tn, 4096, VM_T2_DRAM, 16, VM_F_NO_DEDUP | VM_F_NO_COMPRESS, 0);
+        $if (h > 0) {
+            $var: ptr tr <- vm_tt_find(h);
+            $var: ptr rec <- vm_p(vm_row_phys(tr));
+            $var: int64 kind <- 0;
+            $while (kind < 3) {
+                $var: int64 i <- 0;
+                $while (i < vm_sm_state_count(kind)) {
+                    vm_wr(rec, (kind * 8 + i) * 32, i); vm_wr(rec, (kind * 8 + i) * 32 + 8, kind); vm_wr(rec, (kind * 8 + i) * 32 + 16, VM_T0_CACHE);
+                    i <- i + 1;
+                }
+                kind <- kind + 1;
+            }
+            vm_note_write(vm_rd(tr, TR_TIER), vm_row_phys(tr), 4096);
+            vmem_freeze(tn, h);
+            vm_wr(vm_p(b), 8000, h);
+        }
+    }
+    $ret vm_p(b);
+}
+$fn: vm_sm_arena() -> int64 { $var: ptr b <- vm_sm_block(); $ret vm_rd(b, 8000); }
+# the record of a state is read from the frozen arena
+$fn: vm_sm_descriptor(int64 kind, int64 id) -> int64 {
+    $var: int64 h <- vm_sm_arena();
+    $if (h <= 0 || kind < 0 || kind > 2 || id < 0 || id >= vm_sm_state_count(kind)) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    $var: ptr tr <- vm_tt_find(h);
+    $ret vm_rd(vm_p(vm_row_phys(tr)), (kind * 8 + id) * 32);
+}
+$fn: vm_sm_new(int64 kind) -> int64 {
+    $var: ptr b <- vm_sm_block();
+    $if (kind < 0 || kind > 2) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: int64 i <- 0;
+    $while (i < SM_INSTANCES) {
+        $if (vm_rd(b, ((kind * SM_INSTANCES + i) * 2 + 1) * 8) == 0) {
+            vm_wr(b, ((kind * SM_INSTANCES + i) * 2 + 1) * 8, 1); vm_wr(b, ((kind * SM_INSTANCES + i) * 2) * 8, 0);
+            $ret i;
+        }
+        i <- i + 1;
+    }
+    $ret vm_fail(VM_E_ELASTIC_ROUTE_SATURATED);
+}
+$fn: vm_sm_state(int64 kind, int64 inst) -> int64 {
+    $var: ptr b <- vm_sm_block();
+    $if (kind < 0 || kind > 2 || inst < 0 || inst >= SM_INSTANCES || vm_rd(b, ((kind * SM_INSTANCES + inst) * 2 + 1) * 8) == 0) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    $ret vm_rd(b, ((kind * SM_INSTANCES + inst) * 2) * 8);
+}
+# an event moves the machine along an edge; an event with no edge from the state is refused and nothing changes
+$fn: vm_sm_fire(int64 kind, int64 inst, int64 ev) -> int64 {
+    $var: int64 s <- vm_sm_state(kind, inst);
+    $if (s < 0) { $ret s; }
+    $var: int64 n <- vm_sm_edge(kind, s, ev);
+    $if (n < 0) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    vm_wr(vm_sm_block(), ((kind * SM_INSTANCES + inst) * 2) * 8, n);
+    $ret n;
+}
+$fn: vm_sm_release(int64 kind, int64 inst) -> void {
+    $if (vm_sm_state(kind, inst) >= 0) { vm_wr(vm_sm_block(), ((kind * SM_INSTANCES + inst) * 2 + 1) * 8, 0); }
+}
+# the staging of a transfer: the pin commits (event one), the completion interrupt ends it (event two) and releases the pin
+$fn: vm_dma_begin(int64 tenant, int64 id) -> int64 {
+    $var: int64 inst <- vm_sm_new(SM_DMA);
+    $if (inst < 0) { $ret inst; }
+    $var: int64 r <- vmem_pin(tenant, id);
+    $if (r < 0) { vm_sm_release(SM_DMA, inst); $ret r; }
+    vm_sm_fire(SM_DMA, inst, 1);
+    vm_wr(vm_sm_block(), 4096 + inst * 8, id);
+    $ret inst;
+}
+$fn: vm_dma_complete(int64 tenant, int64 inst) -> int64 {
+    $var: int64 s <- vm_sm_fire(SM_DMA, inst, 2);
+    $if (s < 0) { $ret s; }
+    $var: int64 id <- vm_rd(vm_sm_block(), 4096 + inst * 8);
+    $var: int64 r <- vmem_unpin(tenant, id);
+    vm_sm_release(SM_DMA, inst);
+    $if (r < 0) { $ret r; }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------------------
+# the ladder of fallbacks: five levels, each contains one kind of failure without a crash; the levels return the amount of work they did
+# ---------------------------------------------------------------------------
+# L1: the ring is full, the pending requests are drained here and the background work is shed for the cooldown
+$fn: vm_fallback_one() -> int64 {
+    $var: int64 n <- vm_pump(AQ_CAP);
+    vm_wr(vm_gate_block(), 24, vm_rd(vm_ctl(), VC_NOW_MS) + 250);
+    $ret n;
+}
+$fn: vm_shed_active(int64 now) -> bool { $ret now < vm_rd(vm_gate_block(), 24); }
+# L2: the pool of frames for copy on write is empty or a delta faulted: every delta is turned into a standalone object, the shared origins stay as they are
+$fn: vm_fallback_two() -> int64 {
+    $var: ptr c <- vm_ctl();
+    $var: int64 cap <- vm_rd(c, VC_TRANS_CAP);
+    $var: int64 i <- 0;
+    $var: int64 n <- 0;
+    $while (i < cap) {
+        $var: ptr r <- vm_tt_slot(i);
+        $var: int64 k <- vm_rd(r, TR_ID);
+        $if (k != TR_EMPTY && k != TR_DELETED && !vm_row_has(r, VM_F_FREED) && vm_row_has(r, VM_F_DELTA)) {
+            $if (vm_promote(k, 1) >= 0) { n <- n + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret n;
+}
+# L3: the shadow of the table could not be finished: the verified active epoch stays and the attempt is dropped
+$fn: vm_fallback_three() -> int64 {
+    $var: ptr c <- vm_ctl();
+    $var: int64 e <- vm_rd(c, VC_GOT_EPOCH);
+    vm_fsm_fire(CE_SHADOW_FAILED);
+    $ret e;
+}
+# L4: an accelerator hung or dropped: its tier is frozen for new work and what lives there goes to the host memory (the handles stay the same)
+$fn: vm_fallback_four() -> int64 {
+    $var: ptr c <- vm_ctl();
+    vm_wr(vm_gate_block(), 16, 1);
+    $var: int64 cap <- vm_rd(c, VC_TRANS_CAP);
+    $var: int64 i <- 0;
+    $var: int64 n <- 0;
+    $while (i < cap) {
+        $var: ptr r <- vm_tt_slot(i);
+        $var: int64 k <- vm_rd(r, TR_ID);
+        $if (k != TR_EMPTY && k != TR_DELETED && !vm_row_has(r, VM_F_FREED) && vm_rd(r, TR_TIER) == VM_T1_VRAM) {
+            $if (vmem_migrate(0, k, VM_T2_DRAM) >= 0) { n <- n + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret n;
+}
+$fn: vm_unfreeze_accelerator() -> void { vm_wr(vm_gate_block(), 16, 0); }
+# L5: a double fault or a machine check: the journal of the epoch is committed (the emergency window of the checkpoint) while allocation is refused; the error is contained
+$fn: vm_fallback_five() -> int64 {
+    $var: ptr g <- vm_gate_block();
+    vm_wr(g, 8, 1);
+    $var: int64 r <- 0;
+    $if (vm_rd(vm_ctl(), VC_AUX + CK_DIR) != 0) { vm_wr(g, 8, 0); r <- vm_checkpoint_tenant(0, 1); vm_wr(g, 8, 1); }
+    vm_fsm_fire(CE_ECC_EVENT);
+    vm_wr(g, 8, 0);
+    $ret vm_fail(VM_E_CATASTROPHIC_FALLBACK);
+}
+$fn: vm_fallback_ladder(int64 level) -> int64 {
+    $if (level == 1) { $ret vm_fallback_one(); } $if (level == 2) { $ret vm_fallback_two(); } $if (level == 3) { $ret vm_fallback_three(); }
+    $if (level == 4) { $ret vm_fallback_four(); } $if (level == 5) { $ret vm_fallback_five(); }
+    $ret vm_fail(VM_E_POLICY_INVALID);
+}
+# an allocation that may not fail (no question mark at the call): the chain, then one compaction, then the cold objects go down, then the last level contains it
+$fn: vm_alloc_infallible(int64 tenant, int64 len, int64 tier, int64 align) -> int64 {
+    $var: int64 h <- vm_alloc(tenant, len, tier, align);
+    $if (h >= 0) { $ret h; }
+    $var: int64 e <- vm_last_error();
+    $if (e == VM_E_QUIESCED || e == VM_E_NOT_OWNER || e == VM_E_SIZE_OVERFLOW) { $ret h; }
+    vm_ad_compact_tier(VM_T2_DRAM);
+    h <- vm_alloc(tenant, len, tier, align);
+    $if (h >= 0) { $ret h; }
+    vm_demote_cold(vm_rd(vm_ctl(), VC_NOW_MS) + 1000000, 4096);
+    vm_ebr_advance(); vm_ebr_advance(); vm_ebr_advance();
+    h <- vm_alloc(tenant, len, tier, align);
+    $if (h >= 0) { $ret h; }
+    $ret vm_fallback_five();
+}
+# a new process gets a fresh tenant and its own handles and offsets: the objects are copied through a checkpoint style walk and the table is rekeyed; nothing of the source is shared
+$fn: vm_process_clone(int64 src, int64 name_hash) -> int64 {
+    $var: int64 dst <- vm_attach_tenant(name_hash);
+    $if (dst < 0 || dst == src) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: ptr c <- vm_ctl();
+    $var: int64 cap <- vm_rd(c, VC_TRANS_CAP);
+    $var: int64 i <- 0;
+    $var: int64 n <- 0;
+    $while (i < cap) {
+        $var: ptr r <- vm_tt_slot(i);
+        $var: int64 k <- vm_rd(r, TR_ID);
+        $if (k != TR_EMPTY && k != TR_DELETED && !vm_row_has(r, VM_F_FREED) && vm_rd(r, TR_TENANT) == src && !vm_row_has(r, VM_F_SECRET)) {
+            $var: int64 len <- vm_rd(r, TR_LEN);
+            $var: int64 h <- vm_alloc(dst, vm_max(len, 1), VM_T2_DRAM, vm_max(vm_row_align(r), 16));
+            $if (h < 0) { $ret h; }
+            $if (len > 0) {
+                $var: ptr tmp <- st_tmp(len + 16);
+                $var: int64 rb <- vm_row_bytes(r, tmp);
+                $if (rb >= 0) { vmem_write(vm_ptr_of(h), tmp, len); }
+                st_tmp_free(tmp, len + 16);
+            }
+            n <- n + 1;
+        }
+        i <- i + 1;
+    }
+    vm_rekey();
+    $ret dst;
+}
+
+# the keys of the collector (ranges of the table of Section 7.3); a value outside its range is refused
+$const: int64 GK_YOUNG_BYTES <- 0;
+$const: int64 GK_TENURE_AGE <- 1;
+$const: int64 GK_OLD_POLICY <- 2;
+$const: int64 GK_PAUSE_US <- 3;
+$const: int64 GK_CARD_BYTES <- 4;
+$const: int64 GK_THREADS <- 5;
+$const: int64 GK_TRIGGER <- 6;
+$fn: vm_gc_set_key(int64 key, int64 v) -> int64 {
+    $var: ptr g <- vm_gc_block();
+    $if (key == GK_YOUNG_BYTES) { $if (v < 1048576 || v > 4294967296) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(g, 240, v); vm_wr(g, GC_NURSERY, vm_min(v / 256, GCL_CAP - 2)); $ret 0; }
+    $if (key == GK_TENURE_AGE) { $if (v < 1 || v > 15) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(g, 192, v); $ret 0; }
+    $if (key == GK_OLD_POLICY) { $if (v < 0 || v > 1) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(g, 200, v); $ret 0; }
+    $if (key == GK_PAUSE_US) { $if (v < 50 || v > 10000) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(g, 208, v); $ret 0; }
+    $if (key == GK_CARD_BYTES) { $if (v < 128 || v > 4096 || (v & (v - 1)) != 0) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(g, 216, v); $ret 0; }
+    $if (key == GK_THREADS) { $if (v < 1 || v > 64) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(g, 224, v); $ret 0; }
+    $if (key == GK_TRIGGER) { $if (v < 300 || v > 950) { $ret vm_fail(VM_E_POLICY_INVALID); } vm_wr(g, 232, v); $ret 0; }
+    $ret vm_fail(VM_E_POLICY_INVALID);
+}
+$fn: vm_gc_get_key(int64 key) -> int64 {
+    $var: ptr g <- vm_gc_block();
+    $if (key == GK_YOUNG_BYTES) { $ret vm_rd(g, 240); } $if (key == GK_TENURE_AGE) { $ret vm_rd(g, 192); } $if (key == GK_OLD_POLICY) { $ret vm_rd(g, 200); }
+    $if (key == GK_PAUSE_US) { $ret vm_rd(g, 208); } $if (key == GK_CARD_BYTES) { $ret vm_rd(g, 216); } $if (key == GK_THREADS) { $ret vm_rd(g, 224); }
+    $if (key == GK_TRIGGER) { $ret vm_rd(g, 232); }
+    $ret 0 - 1;
+}
+$fn: vm_gc_occupancy() -> int64 { $var: ptr g <- vm_gc_block(); $ret vm_rd(g, GC_N_OLD) * 1000 / GCL_CAP; }
+$fn: vm_gc_poll() -> int64 {
+    $var: ptr g <- vm_gc_block();
+    $if (vm_gc_occupancy() >= vm_rd(g, 232) || vm_rd(g, GC_PHASE) != 0) { $ret vm_gc_step(vm_max(1, vm_rd(g, 208) / 10)); }
+    $ret 0;
 }
