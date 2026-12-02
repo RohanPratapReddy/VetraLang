@@ -1089,6 +1089,8 @@ $struct: Party {
     int64 progress;
     int64 progress_mark;
     int64 progress_tick;
+    int64 last_adv;
+    int64 act_since;
     int64 seen_epoch;
     int64 lamport;
     int64 term_deadline;
@@ -4249,7 +4251,7 @@ $impl: Ctl {
         $if (!$cslf.party_ok(id)) { $ret 0 - 1; }
         $ret $cslf.party[id].state;
     }
-    # a hook of the adapter: an unbound party answers success (nothing to do), a bound one is called by name through its function pointer
+    # a hook of the adapter: an unbound party answers success (nothing to do), a bound one is called by name through its function pointer (the signal hook receives party * 4096 + signal)
     $fn: hook($cslf, id: int64, which: int64, arg: int64) -> int64 {
         $if (!$cslf.party_ok(id) || $cslf.party[id].port.bound == 0) { $ret 0; }
         $match (which) {
@@ -4258,7 +4260,7 @@ $impl: Ctl {
             2 => { $ret $cslf.party[id].port.drain(arg); }
             3 => { $ret $cslf.party[id].port.resume(arg); }
             4 => { $ret $cslf.party[id].port.reset(arg); }
-            5 => { $ret $cslf.party[id].port.on_signal(arg); }
+            5 => { $ret $cslf.party[id].port.on_signal(id * 4096 + arg); }
             6 => { $ret $cslf.party[id].port.status(arg); }
             _ => { $ret ERR_UC_PACKET_MALFORMED; }
         }
@@ -4479,7 +4481,8 @@ $impl: Ctl {
         $cslf.party[id].hb_last <- now;
         $cslf.party[id].miss <- 0;
         $cslf.party[id].activity <- $cslf.party[id].activity + 1;
-        $if (progress > $cslf.party[id].progress) { $cslf.party[id].progress <- progress; }
+        $if (progress > $cslf.party[id].progress) { $cslf.party[id].progress <- progress; $cslf.party[id].last_adv <- now; $cslf.party[id].act_since <- 0; }
+        $else { $cslf.party[id].act_since <- $cslf.party[id].act_since + 1; }
         $cslf.party[id].seen_epoch <- $cslf.member_epoch;
         $var: int64 s <- $cslf.party[id].state;
         $if (s == PS_SUSPECT) {
@@ -4509,17 +4512,13 @@ $impl: Ctl {
                         $if (h != 0 && s == PS_RUNNING) { $cslf.party_event(i, PE_DEGRADE); acted <- acted + 1; }
                         $else $if (h == 0 && s == PS_DEGRADED) { $cslf.party_event(i, PE_RECOVER); }
                     }
-                    # livelock: busy but not advancing over a window
-                    $if (now - $cslf.party[i].progress_tick >= 16) {
-                        $if ($cslf.party[i].activity - $cslf.party[i].progress_mark >= 8 && $cslf.party[i].progress == $cslf.party[i].progress_mark && $cslf.party[i].state != PS_STARTING) {
-                            $cslf.fault(i, FK_LIVELOCK, ERR_UC_TIMEOUT, now);
-                            $cslf.n.livelocks <- $cslf.n.livelocks + 1;
-                            acted <- acted + 1;
-                        }
-                        $cslf.party[i].progress_mark <- $cslf.party[i].progress;
-                        $cslf.party[i].progress_tick <- now;
-                        $cslf.party[i].activity <- 0;
-                        $cslf.party[i].progress_mark <- $cslf.party[i].progress;
+                    # livelock: the heartbeats keep coming but the progress counter has not advanced for a window
+                    $if ($cslf.party[i].progress > 0 && $cslf.party[i].act_since >= 12 && now - $cslf.party[i].last_adv >= 16 && $cslf.party[i].state != PS_STARTING) {
+                        $cslf.party[i].act_since <- 0;
+                        $cslf.party[i].last_adv <- now;
+                        $cslf.fault(i, FK_LIVELOCK, ERR_UC_TIMEOUT, now);
+                        $cslf.n.livelocks <- $cslf.n.livelocks + 1;
+                        acted <- acted + 1;
                     }
                 }
             }
@@ -4565,7 +4564,7 @@ $impl: Ctl {
     $fn: restart_party($cslf, id: int64, now: int64) -> int64 {
         $if (!$cslf.party_ok(id) || id == PARTY_VCTRL) { $ret ERR_UC_PARTY_UNKNOWN; }
         $if ($cslf.party[id].state == PS_POISONED) { $ret ERR_UC_POISONED; }
-        $if (now - $cslf.party[id].window_start > RESTART_WINDOW) { $cslf.party[id].restarts <- 0; $cslf.party[id].window_start <- now; $cslf.party[id].backoff_exp <- 0; }
+        $if ($cslf.party[id].restarts == 0 || now - $cslf.party[id].window_start > RESTART_WINDOW) { $cslf.party[id].restarts <- 0; $cslf.party[id].window_start <- now; $cslf.party[id].backoff_exp <- 0; }
         $if ($cslf.party[id].restarts >= $cslf.party[id].restart_max) {
             $if ($cslf.party[id].kind == PK_KERNEL) { $cslf.degrade_all(); $cslf.party[id].backoff_until <- now + BACKOFF_CAP; }
             $else { $cslf.poison(id, ERR_UC_RESTART_LIMIT); $ret ERR_UC_RESTART_LIMIT; }
