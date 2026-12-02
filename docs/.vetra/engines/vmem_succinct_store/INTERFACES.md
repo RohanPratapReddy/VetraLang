@@ -10,3 +10,7 @@ Functions (stubs): vms_wavelet_build vms_fm_index_build vms_simd_memmem vms_gpu_
 
 
 Added parts (names prefixed `vms_`): `codec` (VmsCodec; pack set and get, for, delta, codebook, bool, column), `succinct` (VmsLouds, CSR, VmsWavelet, VmsFm), `store` (VmsStore build, get, decode_slice, count_eq, save, load). Each file header lists its functions. Status words add ERR_VMS_CORRUPT 14403 and ERR_VMS_NO_SPACE 14404.
+
+## Kernel surface (2026-12-02)
+
+`st_decode(frame, n, out, cap)`, `st_compress_auto`, `st_compress_best(effort)`, `st_compress_with`, one `st_compress_*` per container or lossy form, `st_scan_frame`, `st_scan_chunks`, `st_fm_count`, `st_fm_locate`, `st_wm_rank`, `st_wm_access`, `st_louds_*`, `st_bp_*`, `st_csr_neighbors`, `st_scan_token`.

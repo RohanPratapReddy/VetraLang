@@ -2078,3 +2078,87 @@ Every requirement is tested twice: on the portable backend (real Linux x86_64 ma
 `platform/vvm/memory`: `capability` (record, probe, parsers), `backend_portable` (real regions), `backend_fake` (injected records, latency classes, placement records), `resilience` (CRC, triple redundancy, checkpoint, async queues), `store` (same section 17 functions over the simulation or, when a backend is attached, over real regions). Errors: `E8356` capability record invalid, `E8357` async queue full, `E8358` backend call failed with no further backend.
 
 Current limits of the implementation: the node count comes from `/sys/devices/system/node/online`; `sched_getaffinity`, `get_mempolicy` and `mbind` are not issued yet (the node is recorded in the allocation); accelerator and CXL devices appear as placement records on the portable region until the closed host-call table of the VVM provides device memory.
+
+
+---
+
+# 20. DYNAMIC BUDGET FOR `$vmem` POOLS (add-only, 2026-12-02)
+
+`$vmem` does not take all the free memory of the host. Every tier has a **budget**: a promise of bytes that is reserved lazily (address space only), grows in steps when the pool is under pressure, shrinks when it is idle, and gives memory back when other processes need it. The budget is never larger than what the host can give beyond a headroom that stays free for the others.
+
+## 20.1 Sizing rules
+
+1. **Start small.** The initial budget of a tier is `init_bytes`, or `init_percent` of the memory that is *free now* on the host (free = `MemAvailable`, limited by the control group `memory.max` minus current use, and zero when `memory.high` is reached), clamped to `[min_bytes, max]`, and never into the headroom.
+2. **Headroom.** `headroom` is the larger of `headroom_bytes` and `headroom_percent` of the total. A growth never takes the last headroom; a request that would is refused with `E8360`.
+3. **Growth** happens when utilisation (`used / budget`) is above `band_high`, or when requests wait (`pending`). The step is the larger of `grow_step`, `pending`, and `budget * (grow_factor - 1000) / 1000`, cut to the room that is free beyond the headroom and to `max`. A growth for a failed allocation ignores the cool-down; a growth from the manager obeys it.
+4. **Shrink** happens when utilisation is below `band_low` for `cooldown_ms` and nothing waits: the budget goes down toward `used / mid-band` by at most `shrink_step`, never below `min_bytes`; the live data is compacted first, the vacated pages are returned to the host (remap), and idle committed pages are trimmed after `idle_ms`.
+5. **Yield.** When the budget is above what the free memory allows (`committed + free - headroom`), the tier yields first: trim, compact, send the coldest objects down to `$tier4_zram`, compact again, lower the budget as far as the live data allows. Growth then pauses until the host is calm again.
+6. **External feedback** comes from `MemAvailable`, the pressure stall information (`some avg10`, in hundredths of a percent; at 1000 or more growth pauses), the control group files, resource limits, and for the other tiers the free bytes of the device (VRAM, CXL, storage minus a reserved percent). On a host with less information the probe is partial and the safe default is used.
+7. **Caches** (`$tier0_cache`) are partitioned only: at most half of the cache bytes are ever given to `$vmem`.
+8. **Resume** after a checkpoint re-sizes every budget from the memory that is free *then*; objects that no longer fit in `$tier2_dram` are restored into the next tier of the chain.
+9. **Clean failure.** When the budget cannot be satisfied the call returns `E8359` (maximum reached) or `E8360` (headroom protected) or `E8362` (external pressure); nothing is half done.
+
+## 20.2 Keys (added to the table of Section 2.4)
+
+| Key | Default | Range | Meaning |
+| :--- | :--- | :--- | :--- |
+| `init_bytes` | 8 MiB | `>= 0` | initial budget (zero: use the percent) |
+| `init_percent` | 2 | `0..100` | initial budget as percent of the free memory |
+| `min_bytes` | 4 MiB | `<= max` | lower bound of the budget |
+| `max_bytes` | 0 | `>= min` | upper bound (zero: `max_percent` of the free memory) |
+| `max_percent` | 40 (caches 50 at most, other tiers 90 at most) | `1..90` | upper bound as percent of the free memory |
+| `headroom_bytes` | 64 MiB | `>= 0` | memory that stays free for the others |
+| `headroom_percent` | 10 | `0..90` | the same as percent of the total |
+| `grow_step` | 8 MiB | `>= 4096` | least step of a growth |
+| `grow_factor` | 1500 | `1000..8000` | growth by factor in thousandths |
+| `shrink_step` | 8 MiB | `>= 4096` | most that one shrink takes away |
+| `band_high` / `band_low` | 800 / 300 | `band_low < band_high <= 1000` | hysteresis band of the utilisation, thousandths |
+| `cooldown_ms` | 100 | `>= 0` | least time between two resizes |
+| `idle_ms` | 2000 | `>= 1` | idle time before free committed pages are trimmed |
+
+## 20.3 API and errors
+
+`vmem_set_budget(tier, init_bytes, init_percent, min_bytes, max_bytes, max_percent, headroom_bytes)` sets the common keys at once and resizes the tier now; a zero percent leaves the key as it is. `vmem_budget_stats(tier, out)` fills 21 words: reserved, budget, used, committed, external free, headroom, pending, grows, shrinks, yields, denied, pressure, peak, trimmed, min, max, slack, allowed, paused, boot free, live allocations. A value that is outside its range is `E8361` and the call changes nothing.
+
+| Code | Name | When |
+| :--- | :--- | :--- |
+| `E8359` | `ERR_VMEM_BUDGET_EXCEEDED` | the budget is at its maximum |
+| `E8360` | `ERR_VMEM_HEADROOM_PROTECTED` | the growth would take the headroom of the others |
+| `E8361` | `ERR_VMEM_BUDGET_INVALID` | a key out of range, unknown tier |
+| `E8362` | `ERR_VMEM_EXTERNAL_PRESSURE` | the host is under pressure, growth is paused |
+| `E8363` | `ERR_VMEM_RESIZE_COOLDOWN` | a resize inside the cool-down |
+| `E8364` | `ERR_VMEM_QUIESCED` | the controller is quiesced (supervision) |
+| `E8365` | `ERR_VMEM_DEADLINE` | a bounded drain or flush ran out of its window |
+| `E8366` | `ERR_VMEM_LIFETIME` | a region closes while a longer lived scope refers to its objects |
+| `E8367` | `ERR_VMEM_ADDRESS_COLLISION` | the check of the unified address space found an overlap |
+| `E8368`-`E8372` | domain denied, bad field, send refused, stack overflow, rule graph invalid | Sections 11, 14, 18.11 |
+
+All lie in the band `E8340`-`E8379` of Section 18.4.
+
+## 20.4 Edge cases
+
+- **Nothing free**: the tier starts at its minimum; an allocation larger than the budget grows it only inside the headroom, otherwise it follows the fallback chain.
+- **Host pressure while growing**: growth pauses (`paused = 1`), the manager yields; allocations of a tenant never starve because forced growth for an allocation is still allowed inside the headroom rule.
+- **Shrink below the live data**: refused (`E8304`); the manager compacts first and tries again on the next tick.
+- **Several tiers on the same pool** (`$tier2_dram`, `$tier4_zram`, host `$tier5_storage`): the promises of the others are subtracted from the room.
+- **Never above the budget**: used pages, committed pages and the budget are checked by `vm_free_memory_check`.
+
+# 21. `$vmem` AS THE LAYER ABOVE THE RING 0 KERNELS (add-only, 2026-12-02)
+
+`$vmem` is the layer that user code talks to. Frames, page tables, the offset table and the controller decisions belong to `__vmmu__`, `__vetragot__`, `__vctrl__` and `__pipeline__`; `$vmem` does not write them again.
+
+## 21.1 Adapters
+
+Thin adapters, by name, with portable fallbacks that can be replaced at run time: `allocate_frames`, `free_frames`, `resize_tier`, `retire_frame`, `compact_tier`, `map`, `unmap`, `translate`, `reverse_translate`, `pin`, `unpin`, `shootdown`, `info` (unit); `got_seal`, `got_unseal`, `got_rotate`, `dedup_lookup`, `dedup_register`, `dependency` (offset table); `ctrl_event`, `ctrl_poll_order`, `ctrl_budget`, `ctrl_heartbeat` (controller); `notify_free` (the free of a handle). `bridge.vtra` binds the unit and the offset table to the real functions of `__vmmu__` and `__vetragot__`: each operation is made in the table of `$vmem` (which owns the bytes of the portable backends), mirrored in the unit and checked by it; the first refusal of the kernel is the refusal of the call. The controller `__vctrl__` and `__pipeline__` are ring-zero modules: the compiler's privilege lattice (`E11330`) forbids a call from the user layer into them, so the integration runs the other way: they issue signed orders, which `$vmem` polls through `ctrl_poll_order` and applies (quiesce, drain, resume, reset, shrink, checkpoint, rekey, yield, stop growth).
+
+## 21.2 Supervision hooks
+
+`health()`, `quiesce()`, `drain(max_steps)`, `resume()`, `reset(level)`, `on_signal(sig)`, `status()`. `drain` and the flush on `SIGTERM` or power failure are bounded (`E8365` when the window ends, with the emergency window of the checkpoint); there is no panic, no blocking wait, and every error is typed and contained. With the bridge, the same hooks go through the unit as well (`vmem_bridge_*`).
+
+## 21.3 Further rules made executable
+
+Fault translation table (Section 11.4) and guard classification; key domains; the ladder of five fallbacks (Section 9.3) with its gates (no allocation in a top half handler or during the flush of level five); the state machines of Sections 12.1, 16.5 and 18.5 with every state record in a frozen arena; infallible allocation; process clones by copy and rekey; collector keys of Section 7.3; the rules of Sections 18.10 and 18.11 for decoded data (subtraction form of ranges, checked arithmetic, inert text, strict numbers, acyclic rule graphs, scratch quotas, authenticated frames before decode).
+
+# 22. IMPLEMENTATION MAP OF `vetra/vdk/kernels/vmem` (add-only, 2026-12-02)
+
+The few large files are the owner's explicit choice over the nested layout. `core.vtra`: controller, keys, tiers with portable backends, budget, sealed offset table, tables, allocator, pointers, adapters. `store.vtra`: frames, codecs (raw, zero, run length, lz four, rank pack, for, delta, codebook, bit vector, sparse mask, byte shuffle, xor stride, soa split, token rank, repair, rans, chain, zstd container, vlz, wavelet matrix, fm index, level order tree, balanced parentheses, graph rows, quantized forms, micro floats, context mixing coder), scan, selection. `resilience.vtra`: error correction, parity, triple words, authenticated encryption, fault injection. `engine.vtra`: API, dedup, migration, compaction, queue, budget manager, supervision, checkpoint, collector, borrows, traffic controller, faults, state machines, ladder. `bridge.vtra`: binding to `__vmmu__` and `__vetragot__`. Tests: `tests/vdk/kernels/vmem/*.vtra` with `run_tests.sh`.
