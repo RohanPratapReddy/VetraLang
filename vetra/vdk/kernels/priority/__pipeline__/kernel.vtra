@@ -411,25 +411,29 @@ $fn: pl_set_budget(bytes: uint64) -> int64 { $ret pl_config_set(CFG_BUDGET_BYTES
 $const: uint64 POOL_TASK  <- 0;
 $const: uint64 POOL_EDGE  <- 1;
 $const: uint64 POOL_OVF   <- 2;
-$const: uint64 POOL_COUNT <- 3;
+$const: uint64 POOL_RCB     <- 3;       # routine control blocks (the scheduler module)
+$const: uint64 POOL_HANDLE  <- 4;       # handles
+$const: uint64 POOL_CHAN    <- 5;       # channels
+$const: uint64 POOL_WAITER  <- 6;       # waiter nodes of channels and selects
+$const: uint64 POOL_COUNT   <- 7;
 $const: uint64 PCH_ABSENT <- 0;
 $const: uint64 PCH_LIVE   <- 1;
 $const: uint64 PCH_RETIRING <- 2;
 
-$var: Arr[uint64:4] pool_rows;
-$var: Arr[uint64:4] pool_chunk_bytes;
-$var: Arr[uint64:4] pool_max_chunks;
-$var: Arr[uint64:4] pool_base_chunks;
-$var: Arr[uint64:4] pool_committed;
-$var: Arr[uint64:4] pool_grows;
-$var: Arr[uint64:4] pool_shrinks;
-$var: Arr[uint64:4] pool_denied;
-$var: Arr[uint64:4] pool_rows_live;
-$var: Arr[uint64:1024] pool_state;      # [pool * 256 + chunk]
-$var: Arr[uint64:1024] pool_live;
-$var: Arr[uint64:16384] pool_bits;      # [(pool * 256 + chunk) * 16 + word]
+$var: Arr[uint64:8] pool_rows;
+$var: Arr[uint64:8] pool_chunk_bytes;
+$var: Arr[uint64:8] pool_max_chunks;
+$var: Arr[uint64:8] pool_base_chunks;
+$var: Arr[uint64:8] pool_committed;
+$var: Arr[uint64:8] pool_grows;
+$var: Arr[uint64:8] pool_shrinks;
+$var: Arr[uint64:8] pool_denied;
+$var: Arr[uint64:8] pool_rows_live;
+$var: Arr[uint64:2048] pool_state;      # [pool * 256 + chunk]
+$var: Arr[uint64:2048] pool_live;
+$var: Arr[uint64:32768] pool_bits;      # [(pool * 256 + chunk) * 16 + word]
 
-$fn: pool_words(p: uint64) -> uint64 { $ret pool_rows[p] / 64; }
+$fn: pool_words(p: uint64) -> uint64 { $ret (pool_rows[p] + 63) / 64; }
 
 # COMPUTE (boot): installs the base chunks (forced against the budget: the base is the fixed cost)
 $fn: pool_boot(p: uint64, rows: uint64, chunk_bytes: uint64, base: uint64, max: uint64) -> void {
@@ -461,6 +465,7 @@ $fn: pool_take_in_chunk(p: uint64, c: uint64) -> uint64 {
             $var: uint64 x <- __atomic_load64__((&pool_bits[key * 16 + w]) as ptr);
             $if (x == ATOMIC_MINUS_ONE) { $break; }
             $var: uint64 b <- lowest_zero_bit(x);
+            $if (w * 64 + b >= pool_rows[p]) { $break; }
             $if (__atomic_cas64__((&pool_bits[key * 16 + w]) as ptr, x, x | (1 <&s b)) == x) {
                 __atomic_add64__((&pool_live[key]) as ptr, 1);
                 $if (__atomic_load64__((&pool_state[key]) as ptr) != PCH_LIVE) {
