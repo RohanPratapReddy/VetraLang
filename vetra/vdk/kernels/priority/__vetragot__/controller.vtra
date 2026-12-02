@@ -14,10 +14,10 @@ $import: plane;
 $import: exec;
 $import: residency;
 
-$const: uint64 G_HT_ALIAS <- 14720;     # the extent number of the controller -> the handle of this table (a plain hash table; an extent without an alias is its own handle)
+$const: uint64 G_HT_ALIAS <- 14720;     # the extent number of the controller -> the handle of this table (a plain hash table; an extent without an alias is refused, see alias_get)
 $fn: alias_set(ptr g, uint64 session, uint64 ext, uint64 handle) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
-    $if (!extent_exists(g, handle)) { $ret E_TRANS_MISS; }
+    $if (ext == 0 || handle == 0 || !extent_exists(g, handle)) { $ret E_TRANS_MISS; }
     $var: uint64 i <- ht_first(g, G_HT_ALIAS, ext);
     $if (i != NO_ROW) { ht_delete_idx(g, G_HT_ALIAS, i); }
     $ret ht_insert(g, G_HT_ALIAS, ext, handle, 0);
@@ -26,10 +26,14 @@ $fn: alias_drop(ptr g, uint64 ext) -> void {
     $var: uint64 i <- ht_first(g, G_HT_ALIAS, ext);
     $if (i != NO_ROW) { ht_delete_idx(g, G_HT_ALIAS, i); ht_maybe_shrink(g, G_HT_ALIAS); }
 }
+# the handle behind an extent number of the controller, or 0 (no handle has the number 0): an extent that was never aliased, was unaliased, or whose handle is gone
+# (freed) is refused, never guessed: the number of the controller is not a handle of this table. A stale alias is removed when it is found.
 $fn: alias_get(ptr g, uint64 ext) -> uint64 {
     $var: uint64 i <- ht_first(g, G_HT_ALIAS, ext);
-    $if (i == NO_ROW) { $ret ext; }
-    $ret gl64(u_ptr(gl64(g, G_HT_ALIAS)), i * 32 + 16);
+    $if (i == NO_ROW) { $ret 0; }
+    $var: uint64 h <- gl64(u_ptr(gl64(g, G_HT_ALIAS)), i * 32 + 16);
+    $if (h == 0 || !extent_exists(g, h)) { ht_delete_idx(g, G_HT_ALIAS, i); ht_maybe_shrink(g, G_HT_ALIAS); $ret 0; }
+    $ret h;
 }
 # a replica that holds some data: the first one found (the host first)
 $fn: replica_source(ptr g, uint64 extent, uint64 not_dev) -> uint64 {
@@ -106,7 +110,12 @@ $fn: got_apply_flat(ptr g, uint64 session, ptr rec) -> uint64 {
     $if (nres > 8 || npre > 8) { $ret decision_reject(g, 1, gl64(rec, DR_WORK)); }
     $var: uint64 k <- 0;
     $while (k < nres) {
-        $if (!extent_exists(g, alias_get(g, gl64(rec, DR_RES + k * 32)))) { $ret E_TRANS_MISS; }
+        $if (alias_get(g, gl64(rec, DR_RES + k * 32)) == 0) { $ret E_TRANS_MISS; }
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < npre) {
+        $if (alias_get(g, gl64(rec, DR_PRE + k * 8)) == 0) { $ret E_TRANS_MISS; }
         k <- k + 1;
     }
     k <- 0;
@@ -121,7 +130,7 @@ $fn: got_apply_flat(ptr g, uint64 session, ptr rec) -> uint64 {
     k <- 0;
     $while (k < npre) {
         $var: uint64 ph <- alias_get(g, gl64(rec, DR_PRE + k * 8));
-        $if (extent_exists(g, ph)) { cmd_push(g, RC_HINT, ph, 0, HINT_PREFETCH); }
+        $if (ph != 0) { cmd_push(g, RC_HINT, ph, 0, HINT_PREFETCH); }
         k <- k + 1;
     }
     res_count(g, 0);

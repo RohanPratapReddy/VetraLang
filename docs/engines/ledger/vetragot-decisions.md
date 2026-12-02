@@ -18,3 +18,4 @@
 16. The entropy stage of the checkpoint is the one of `kernels/vmem/store.vtra` (called by name: `st_compress_auto`, `st_decode`; a static rANS coder, lz4 or runs, the smallest frame wins). A blob of version 1 (runs only) still restores.
 17. The transfer semantics follow the controller: during a copy both replicas are migrating; a read only copy ends shared on both; a copy for writing ends with the destination as the single owner, every other replica absent and the version one higher; a fault puts both back.
 18. A `registry.vtra` and `errors.vtra` repair: only the shift operators (`<<` `>>` became `<&s` `>&s`) and the transition actions of the registry machine (empty functions) were changed; public names are unchanged.
+19. alias_get never falls back to the extent number (cross-handle confusion): no alias, an alias to a freed handle, or a removed alias all give 0 and the decision is refused with E8303 before anything runs.
