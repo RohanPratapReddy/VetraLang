@@ -5694,7 +5694,19 @@ $fn: parse_primary(ptr cx) -> void {
             }
         }
         $if (tok_is_op(cx, op1(40)) && loc_find(cx, np, nl) < 0) {
+            $var: int64 fi0 <- fn_find(cx, np, nl);
+            $if (fi0 >= 0 && rd(fn_rec(cx, fi0), 136) == 1 && rd(fn_rec(cx, fi0), 152) <= 8) {
+                $var: ptr targs3 <- arena_alloc(cx, 64);
+                $var: int64 nt3 <- infer_targs(cx, fi0, targs3);
+                $if (nt3 < 0) { p_fail(cx, E_TYPE_MISMATCH, "the type arguments cannot be inferred; write them in brackets"); skip_group(cx); $ret; }
+                $var: int64 inst3 <- fn_instantiate(cx, fi0, targs3, nt3, 0 - 1, at);
+                $if (inst3 < 0) { p_err(cx); $ret; }
+                parse_call(cx, inst3, at); $ret;
+            }
+        }
+        $if (tok_is_op(cx, op1(40)) && loc_find(cx, np, nl) < 0) {
             $var: int64 fi <- fn_find(cx, np, nl);
+            $if (fi < 0 && want >= T_USER && ty_is_tagged(cx, want) && ty_enum_find(cx, want, np, nl) >= 0) { construct_variant(cx, want, np, nl, at); $ret; }
             $if (fi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "function"); skip_group(cx); p_err(cx); $ret; }
             parse_call(cx, fi, at); $ret;
         }
@@ -5736,6 +5748,8 @@ $fn: parse_primary(ptr cx) -> void {
                 $var: int64 envp <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, rd(loc_rec(cx, envi), 24));
                 $var: int64 ea <- ptr_plus(cx, envp, 8 + 8 * k);
                 p_set(cx, 1, oty, vir_def(cx, VO_LOAD | (ty_mach(cx, oty) <&s 8), ty_mach(cx, oty), ea, 0, 0));
+                # the captured variable is a field of the closure object: an assignment inside the lambda changes the closure's copy
+                wr(cx, P_LKIND, 1); wr(cx, P_LADDR, ea); wr(cx, P_LTY, oty);
                 $ret;
             }
         }
@@ -5762,6 +5776,8 @@ $fn: parse_primary(ptr cx) -> void {
         $if (tid >= 0 && ty_is_struct(cx, tid) && tok_is_op(cx, op1(123))) { parse_struct_lit(cx, tid, at); $ret; }
         $var: int64 ffi <- fn_find(cx, np, nl);
         $if (ffi >= 0 && rd(fn_rec(cx, ffi), 136) == 0 && rd(fn_rec(cx, ffi), 120) == 0) { fn_address(cx, ffi); $ret; }
+        # a bare variant name (Some(x), None, Ok(v), Err(e)) takes the enum that the context wants
+        $if (want >= T_USER && ty_is_tagged(cx, want) && ty_enum_find(cx, want, np, nl) >= 0) { construct_variant(cx, want, np, nl, at); $ret; }
         diag_emit(cx, E_UNKNOWN_NAME, at, 0);
         p_err(cx);
         $ret;
@@ -6042,6 +6058,77 @@ $fn: skip_mut(ptr cx) -> void {
 
 # one alternative Type::Variant[(names)]: emits the tag test (branch to lbody on a match when more alternatives follow, otherwise
 # to lnext on a mismatch) and collects the pattern variables. Returns false after a diagnostic.
+# a nested pattern Type::Variant(names or nested patterns) for the payload value of type st that lies base bytes after the start of the matched value: the tag of the inner
+# value is tested (a mismatch jumps to lnext), the names are recorded as bindings
+$fn: parse_nested_pat(ptr cx, int64 st, int64 base, int64 slot, int64 lnext) -> bool {
+    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a pattern Type::Variant"); $ret false; }
+    $var: ptr tp <- tok_ptr(cx);
+    $var: int64 tl <- tok_len(cx);
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $var: int64 tid <- bind_lookup(cx, tp, tl);
+    $if (tid < 0) { tid <- ty_find_named(cx, tp, tl); }
+    $if (!tok_is_op(cx, op2(58, 58))) { diag_emit(cx, E_EXPECTED, at, "Type::Variant"); $ret false; }
+    lex_next(cx);
+    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variant name"); $ret false; }
+    $var: ptr vp <- tok_ptr(cx);
+    $var: int64 vl <- tok_len(cx);
+    $var: int64 vat <- rd(cx, L_START);
+    lex_next(cx);
+    $var: int64 vi <- ty_enum_find(cx, st, vp, vl);
+    $if (vi < 0) { diag_emit(cx, E_UNKNOWN_NAME, vat, "enum variant"); $ret false; }
+    $var: ptr rec <- ty_rec(cx, st);
+    $var: ptr vr <- (rd(rec, 48) + vi * 64) as ptr;
+    $var: ptr pf <- rd(vr, 24) as ptr;
+    $var: int64 npf <- rd(vr, 32);
+    $var: int64 poff <- rd(vr, 40);
+    $var: int64 tagty <- rd(rec, 40);
+    $if (tok_is_op(cx, op1(40))) {
+        lex_next(cx);
+        $var: int64 k <- 0;
+        $if (!tok_is_op(cx, op1(41))) {
+            $loop {
+                skip_mut(cx);
+                $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a name or _"); $break; }
+                $var: int64 nested <- 0;
+                $if (k < npf && ty_is_tagged(cx, rd(pf, k * 48 + 16))) {
+                    $var: ptr psv <- arena_alloc(cx, LEX_SAVE_BYTES);
+                    lex_save(cx, psv);
+                    lex_next(cx);
+                    $if (tok_is_op(cx, op2(58, 58))) { nested <- 1; }
+                    lex_restore(cx, psv);
+                }
+                $if (nested == 1) {
+                    $if (!parse_nested_pat(cx, rd(pf, k * 48 + 16), base + poff + rd(pf, k * 48 + 24), slot, lnext)) { $ret false; }
+                } $else {
+                    $var: ptr bn <- tok_ptr(cx);
+                    $var: int64 bl <- tok_len(cx);
+                    lex_next(cx);
+                    $if (k >= npf) { diag_emit(cx, E_ARG_COUNT, vat, "more names than the variant has values"); }
+                    $else $if (!name_is(bn, bl, "_")) {
+                        $var: int64 nb <- rd(cx, P_NBINDS);
+                        $if (nb < 16) {
+                            $var: ptr bt <- rd(cx, P_BINDS) as ptr;
+                            wr(bt, nb * 40, bn as int64); wr(bt, nb * 40 + 8, bl); wr(bt, nb * 40 + 16, rd(pf, k * 48 + 16)); wr(bt, nb * 40 + 24, base + poff + rd(pf, k * 48 + 24));
+                            wr(cx, P_NBINDS, nb + 1);
+                        }
+                    }
+                }
+                k <- k + 1;
+                $if (!accept_op(cx, op1(44))) { $break; }
+            }
+        }
+        expect_op(cx, op1(41), ")");
+    }
+    wr(cx, V_SRCOFF, at);
+    $var: int64 addr0 <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, slot);
+    $var: int64 addr <- ptr_plus(cx, addr0, base);
+    $var: int64 tg <- vir_def(cx, VO_LOAD | ((tagty) <&s 8), tagty, addr, 0, 0);
+    $var: int64 tc <- vir_def(cx, VO_CONST | ((tagty) <&s 8), tagty, 0, 0, rd(vr, 16));
+    $var: int64 eq <- vir_def(cx, VO_EQ | ((tagty) <&s 8), T_BOOL, tg, tc, 0);
+    vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, eq, 0, lnext);
+    $ret true;
+}
 $fn: parse_tag_alt(ptr cx, int64 st, int64 slot, int64 lbody, int64 lnext) -> bool {
     $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a pattern Type::Variant"); $ret false; }
     $var: ptr tp <- tok_ptr(cx);
@@ -6083,6 +6170,21 @@ $fn: parse_tag_alt(ptr cx, int64 st, int64 slot, int64 lbody, int64 lnext) -> bo
         $if (!tok_is_op(cx, op1(41))) {
             $loop {
                 skip_mut(cx);
+                $if (rd(cx, L_KIND) == K_IDENT && k < npf && ty_is_tagged(cx, rd(pf, k * 48 + 16))) {
+                    $var: ptr psv0 <- arena_alloc(cx, LEX_SAVE_BYTES);
+                    lex_save(cx, psv0);
+                    lex_next(cx);
+                    $var: int64 isnest <- 0;
+                    $if (tok_is_op(cx, op2(58, 58))) { isnest <- 1; }
+                    lex_restore(cx, psv0);
+                    $if (isnest == 1) {
+                        $if (!parse_nested_pat(cx, rd(pf, k * 48 + 16), poff + rd(pf, k * 48 + 24), slot, lnext)) { $ret false; }
+                        $if (vi < 62) { wr(cx, P_COVER, (rd(cx, P_COVER) | (1 <&s vi)) ^ (1 <&s vi)); }
+                        k <- k + 1;
+                        $if (!accept_op(cx, op1(44))) { $break; }
+                        $continue;
+                    }
+                }
                 $if (tok_is_op(cx, op1(40)) && k < npf && ty_is_tuple(cx, rd(pf, k * 48 + 16))) {
                     # a tuple pattern: (a, b) binds the elements of a tuple payload
                     lex_next(cx);
@@ -6638,6 +6740,104 @@ $fn: ty_instantiate(ptr cx, int64 gid, ptr args, int64 nargs, int64 at) -> int64
 # ---- generic functions and methods ------------------------------------------------------------------
 # instance table entry (40 bytes): 0 template, 8 argument types ptr, 16 count, 24 impl type (-1 for plain functions), 32 function index
 # a function template instantiated with args (the template's parameters in order); impl_t is the instance type for methods (or -1)
+# inferred type arguments: "name(args)" of a generic function without "[...]": the arguments are read once with a scratch instruction buffer for their types, then every
+# type parameter takes the type of the first argument whose declared parameter type is that parameter alone. Returns the count, or -1 when a parameter stays unbound
+$fn: infer_targs(ptr cx, int64 tf, ptr targs) -> int64 {
+    $var: ptr tr <- fn_rec(cx, tf);
+    $var: int64 want <- rd(tr, 152);
+    $var: ptr gn <- rd(tr, 144) as ptr;
+    $var: ptr atypes <- arena_alloc(cx, 32 * 8);
+    $var: int64 na <- 0;
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: int64 sq <- rd(cx, C_QUIET);
+    $var: int64 se <- rd(cx, C_ERRORS);
+    wr(cx, C_QUIET, 1);
+    $var: ptr vsave <- arena_alloc(cx, 128);
+    mem_copy(vsave, cx + 1792, 128);
+    $var: int64 smark <- vir_begin(cx, 0);
+    lex_next(cx);
+    $if (!tok_is_op(cx, op1(41))) {
+        $loop {
+            parse_expr(cx);
+            $var: int64 t <- rd(cx, P_T);
+            $if (t == T_ILIT) { t <- T_I64; }
+            $if (t == T_FLIT) { t <- T_F64; }
+            $if (t == T_SLIT) { t <- ty_find_named(cx, "str", 3); }
+            $if (na < 32) { wr(atypes, na * 8, t); na <- na + 1; }
+            $if (!accept_op(cx, op1(44))) { $break; }
+        }
+    }
+    vir_end(cx, smark);
+    mem_copy(cx + 1792, vsave, 128);
+    wr(cx, C_QUIET, sq);
+    wr(cx, C_ERRORS, se);
+    lex_restore(cx, sv);
+    # the declared parameter types of the template
+    $var: ptr bound <- arena_alloc(cx, 16 * 8);
+    mem_zero(bound, 16 * 8);
+    $var: ptr sv2 <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv2);
+    $var: int64 s_mod <- rd(cx, P_MOD);
+    mod_select(cx, rd(tr, 128));
+    wr(cx, L_POS, rd(tr, 104)); wr(cx, L_DEPTH, 0); wr(cx, L_LASTK, K_SEMI); wr(cx, L_LASTCONT, 0);
+    lex_next(cx);
+    lex_next(cx);
+    $var: int64 d <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(91))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(93))) { d <- d - 1; $if (d == 0) { lex_next(cx); $break; } }
+        lex_next(cx);
+    }
+    $if (tok_is_op(cx, op1(40))) {
+        lex_next(cx);
+        $var: int64 k <- 0;
+        $loop {
+            $if (tok_is_op(cx, op1(41)) || rd(cx, L_KIND) == K_EOF) { $break; }
+            $var: ptr first <- tok_ptr(cx);
+            $var: int64 flen <- tok_len(cx);
+            $var: ptr last <- first;
+            $var: int64 llen <- flen;
+            $var: int64 cnt <- 0;
+            $var: int64 colon <- 0;
+            $var: int64 pd <- 0;
+            $loop {
+                $if (rd(cx, L_KIND) == K_EOF) { $break; }
+                $if (pd == 0 && (tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41)))) { $break; }
+                $if (tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(40))) { pd <- pd + 1; }
+                $if (tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(41))) { pd <- pd - 1; }
+                $if (tok_is_op(cx, op1(58))) { colon <- 1; }
+                last <- tok_ptr(cx); llen <- tok_len(cx);
+                cnt <- cnt + 1;
+                lex_next(cx);
+            }
+            # "a: T" (three tokens) or "T a" (two tokens)
+            $var: ptr tp <- 0 as ptr;
+            $var: int64 tl <- 0;
+            $if (colon == 1 && cnt == 3) { tp <- last; tl <- llen; }
+            $if (colon == 0 && cnt == 2) { tp <- first; tl <- flen; }
+            $if (tp as int64 != 0 && k < na) {
+                $var: int64 g <- 0;
+                $while (g < want) {
+                    $if (rd(bound, g * 8) == 0 && rd(gn, g * 16 + 8) == tl && mem_eq(rd(gn, g * 16) as ptr, tp, tl)) { wr(bound, g * 8, rd(atypes, k * 8)); }
+                    g <- g + 1;
+                }
+            }
+            k <- k + 1;
+            $if (!accept_op(cx, op1(44))) { $break; }
+        }
+    }
+    lex_restore(cx, sv2);
+    mod_select(cx, s_mod);
+    $var: int64 g2 <- 0;
+    $while (g2 < want) {
+        $if (rd(bound, g2 * 8) == 0 || rd(bound, g2 * 8) == T_ERR) { $ret 0 - 1; }
+        wr(targs, g2 * 8, rd(bound, g2 * 8));
+        g2 <- g2 + 1;
+    }
+    $ret want;
+}
 $fn: fn_instantiate(ptr cx, int64 tf, ptr args, int64 nargs, int64 impl_t, int64 at) -> int64 {
     $var: ptr tr <- fn_rec(cx, tf);
     $var: int64 want <- rd(tr, 152);
@@ -8137,6 +8337,17 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     expect_op(cx, op1(41), ")");
     $var: int64 rty <- T_VOID;
     $if (accept_op(cx, op2(45, 62))) { rty <- parse_type(cx); }
+    # where T: Bound, U: Bound ... : the bounds are read and not enforced
+    $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "where")) {
+        $var: int64 wd <- 0;
+        $loop {
+            $if (rd(cx, L_KIND) == K_EOF) { $break; }
+            $if (wd == 0 && (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_SEMI)) { $break; }
+            $if (tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(40))) { wd <- wd + 1; }
+            $if (tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(41))) { wd <- wd - 1; }
+            lex_next(cx);
+        }
+    }
     wr(cx, P_NPARAM, n);
     $var: int64 sret <- 0;
     $if (rty != T_ERR && ty_is_aggr(cx, rty)) { sret <- 1; ty_need(cx, rty, at); }
@@ -8942,6 +9153,7 @@ $fn: parse_impl(ptr cx, int64 prescan_mode) -> void {
     skip_semis(cx);
     $if (!expect_op(cx, op1(123), "{")) { sync_stmt(cx); $ret; }
     impl_body(cx, tid, prescan_mode, 0);
+    $if (trait_id >= 0) { trait_defaults(cx, trait_id, tid, prescan_mode); }
     $if (trait_id >= 0 && prescan_mode == 0) { trait_check(cx, trait_id, tid, at); }
 }
 # the members after the opening brace of an impl block or a struct body: methods are compiled, fields are skipped in a struct
@@ -9450,6 +9662,78 @@ $fn: tok_cstr(ptr cx) -> ptr {
 }
 
 # every method the trait declares without a body must exist on the type
+# default methods of a trait: a method of the trait that has a body and that the impl does not define becomes a method of the type (mode 1: its signature is registered
+# with the other signatures, mode 0: its body is compiled)
+$fn: trait_defaults(ptr cx, int64 trait_id, int64 tid, int64 mode) -> void {
+    $var: ptr tr <- ty_rec(cx, trait_id);
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: int64 home <- rd(cx, P_MOD);
+    $var: int64 s_impl <- rd(cx, P_IMPL);
+    $var: int64 s_mtd <- rd(cx, P_MTD);
+    $var: int64 s_nb <- rd(cx, G_NB);
+    mod_select(cx, rd(tr, 80));
+    wr(cx, L_POS, rd(tr, 64)); wr(cx, L_DEPTH, 0); wr(cx, L_LASTK, K_SEMI); wr(cx, L_LASTCONT, 0);
+    lex_next(cx);
+    skip_to_brace(cx);
+    $if (tok_is_op(cx, op1(123))) {
+        lex_next(cx);
+        $var: int64 depth <- 1;
+        $loop {
+            $if (rd(cx, L_KIND) == K_EOF) { $break; }
+            $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+            $if (tok_is_op(cx, op1(125))) { depth <- depth - 1; $if (depth == 0) { $break; } }
+            $if (depth == 1 && (at_word(cx, "$mtd") || at_word(cx, "$fn"))) {
+                $var: int64 is_mtd <- 0;
+                $if (at_word(cx, "$mtd")) { is_mtd <- 1; }
+                $var: ptr msv <- arena_alloc(cx, LEX_SAVE_BYTES);
+                lex_save(cx, msv);
+                lex_next(cx); accept_op(cx, op1(58));
+                $if (rd(cx, L_KIND) == K_IDENT) {
+                    $var: int64 mstart <- rd(cx, L_START);
+                    $var: ptr mnm <- tok_ptr(cx);
+                    $var: int64 mnl <- tok_len(cx);
+                    $var: int64 pd <- 0;
+                    $var: int64 has_body <- 0;
+                    $loop {
+                        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+                        $if (tok_is_op(cx, op1(40))) { pd <- pd + 1; }
+                        $if (tok_is_op(cx, op1(41))) { pd <- pd - 1; }
+                        $if (pd == 0 && tok_is_op(cx, op1(123))) { has_body <- 1; $break; }
+                        $if (pd == 0 && (rd(cx, L_KIND) == K_SEMI)) { $break; }
+                        lex_next(cx);
+                    }
+                    $if (has_body == 1) {
+                        $var: ptr ssv <- arena_alloc(cx, LEX_SAVE_BYTES);
+                        lex_save(cx, ssv);
+                        $var: int64 ofi <- find_method(cx, tid, mnm, mnl);
+                        $var: int64 go <- 0;
+                        $if (mode == 1 && ofi < 0) { go <- 1; }
+                        $if (mode == 0 && ofi >= 0 && rd(fn_rec(cx, ofi), 104) == mstart) { go <- 1; }
+                        $if (go == 1) {
+                            lex_restore(cx, msv);
+                            wr(cx, P_MOD, rd(ty_rec(cx, tid), 80));
+                            wr(cx, P_IMPL, tid);
+                            bind_push(cx, "Self", 4, tid);
+                            wr(cx, P_MTD, is_mtd);
+                            lex_next(cx); accept_op(cx, op1(58));
+                            $if (mode == 1) { parse_signature(cx, 1); } $else { parse_function(cx); }
+                            wr(cx, P_MTD, 0);
+                            wr(cx, G_NB, s_nb);
+                            lex_restore(cx, ssv);
+                        }
+                        skip_body(cx);
+                    }
+                    $continue;
+                }
+            }
+            lex_next(cx);
+        }
+    }
+    wr(cx, P_IMPL, s_impl); wr(cx, P_MTD, s_mtd); wr(cx, G_NB, s_nb);
+    mod_select(cx, home);
+    lex_restore(cx, sv);
+}
 $fn: trait_check(ptr cx, int64 trait_id, int64 tid, int64 at) -> void {
     $var: ptr tr <- ty_rec(cx, trait_id);
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
