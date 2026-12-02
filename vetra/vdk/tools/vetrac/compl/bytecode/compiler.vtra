@@ -1212,7 +1212,7 @@ $const: int64 MAX_FNS <- 65536;
 $const: int64 MAX_CONSTS <- 1048576;
 $const: int64 MAX_LOCALS <- 4096;
 $const: int64 MAX_SLOTS <- 8192;
-$const: int64 FN_REC <- 240;
+$const: int64 FN_REC <- 248;
 $const: int64 MAX_PARAMS <- 24;
 $const: int64 CONST_REC <- 64;
 $const: int64 Y_GSIZE <- 1704;
@@ -4319,7 +4319,37 @@ $fn: parse_binary(ptr cx, int64 level) -> void {
         $if (level == 5) { $break; }
     }
 }
-$fn: parse_expr(ptr cx) -> void { parse_binary(cx, 0); }
+# x |> f  and  x |> f(a, b): the value on the left is the first argument of the function on the right (left to right, lowest precedence)
+$fn: parse_expr(ptr cx) -> void {
+    parse_binary(cx, 0);
+    $while (tok_is_op(cx, op2(124, 62))) {
+        $var: int64 at <- rd(cx, L_START);
+        lex_next(cx);
+        $if (rd(cx, P_T) == T_ERR) { $ret; }
+        $if (rd(cx, L_KIND) != K_IDENT) { p_fail(cx, E_EXPECTED, "a function after |>"); $ret; }
+        $var: ptr fnp <- tok_ptr(cx);
+        $var: int64 fnl <- tok_len(cx);
+        $var: int64 fi <- fn_find(cx, fnp, fnl);
+        $if (fi < 0) { p_fail(cx, E_UNKNOWN_NAME, "function"); $ret; }
+        lex_next(cx);
+        $var: ptr fr <- fn_rec(cx, fi);
+        $var: int64 np <- rd(fr, 24);
+        $if (np < 1) { p_fail(cx, E_ARG_COUNT, "the function after |> takes no argument"); $ret; }
+        $if (!coerce(cx, fn_ptype(fr, 0))) { $ret; }
+        $var: ptr regs <- arena_alloc(cx, 256);
+        $var: ptr types <- arena_alloc(cx, 256);
+        $if (ty_is_aggr(cx, fn_ptype(fr, 0))) { wr(regs, 0, agg_copy(cx)); } $else { wr(regs, 0, mat(cx)); }
+        $var: int64 k <- 1;
+        $while (k < np) { wr(types, (k - 1) * 8, fn_ptype(fr, k)); k <- k + 1; }
+        $if (tok_is_op(cx, op1(40))) {
+            wr(cx, P_ARGFN, 0);
+            $if (parse_args(cx, np - 1, types, regs + 8) < 0) { p_err(cx); $ret; }
+        } $else $if (np != 1) { p_fail(cx, E_ARG_COUNT, "the function after |> needs its other arguments in parentheses"); $ret; }
+        wr(fr, 184, 1);
+        priv_check_call(cx, fi);
+        emit_call(cx, fi, regs, at);
+    }
+}
 
 $fn: parse_unary(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
@@ -4829,34 +4859,73 @@ $fn: default_arg(ptr cx, ptr fr, int64 pj, int64 want, ptr out, int64 j) -> bool
     $ret ok;
 }
 
+# the declared names of the parameters of a function (kept for named arguments): a persistent array of (pointer, length) at record offset 240
+$fn: fn_set_pnames(ptr cx, ptr fr, int64 n) -> void {
+    $var: ptr names <- rd(cx, P_PNAMES) as ptr;
+    $var: ptr keep <- perm_alloc(cx, (n + 1) * 16);
+    mem_copy(keep, names, n * 16);
+    wr(fr, 240, keep as int64);
+}
+# the index (among the n parameters after askip skipped ones) of the parameter with this name, or -1
+$fn: fn_pname_find(ptr fr, int64 askip, int64 n, ptr name, int64 len) -> int64 {
+    $if (rd(fr, 240) == 0) { $ret 0 - 1; }
+    $var: ptr names <- rd(fr, 240) as ptr;
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $var: int64 nl <- rd(names, (askip + k) * 16 + 8);
+        $if (nl == len && mem_eq(rd(names, (askip + k) * 16) as ptr, name, len)) { $ret k; }
+        k <- k + 1;
+    }
+    $ret 0 - 1;
+}
 $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
     $var: ptr afr <- rd(cx, P_ARGFN) as ptr;
     $var: int64 askip <- rd(cx, P_ARGSKIP);
     wr(cx, P_ARGFN, 0);
-    # parses "( e, e, ... )" with n parameters whose types are in types[0..n); the register of each argument goes to out[i]
+    # parses "( e, e, name: e, ... )" with n parameters whose types are in types[0..n); the register of each argument goes to out[i]
     $var: int64 i <- 0;
     $var: int64 bad <- 0;
+    $var: int64 mask <- 0;
+    $var: int64 named <- 0;
     $if (!expect_op(cx, op1(40), "(")) { $ret 0 - 1; }
     $if (!tok_is_op(cx, op1(41))) {
         $loop {
-            $if (i < n) { parse_expr_want(cx, rd(types, i * 8)); } $else { parse_expr(cx); }
-            $if (i < n) {
-                $if (coerce(cx, rd(types, i * 8))) {
-                    $if (ty_is_aggr(cx, rd(types, i * 8)) && rd(cx, P_T) != T_ERR) { wr(out, i * 8, agg_copy(cx)); } $else { wr(out, i * 8, mat(cx)); }
+            $var: int64 slot <- i;
+            $if (afr as int64 != 0 && rd(cx, L_KIND) == K_IDENT) {
+                $var: ptr nsv <- arena_alloc(cx, LEX_SAVE_BYTES);
+                lex_save(cx, nsv);
+                $var: ptr pnp <- tok_ptr(cx);
+                $var: int64 pnl <- tok_len(cx);
+                lex_next(cx);
+                $if (tok_is_op(cx, op1(58))) {
+                    $var: int64 pi <- fn_pname_find(afr, askip, n, pnp, pnl);
+                    $if (pi >= 0) { lex_next(cx); slot <- pi; named <- 1; } $else { lex_restore(cx, nsv); }
+                } $else { lex_restore(cx, nsv); }
+            }
+            $if (slot < n) { parse_expr_want(cx, rd(types, slot * 8)); } $else { parse_expr(cx); }
+            $if (slot < n) {
+                $if (coerce(cx, rd(types, slot * 8))) {
+                    $if (ty_is_aggr(cx, rd(types, slot * 8)) && rd(cx, P_T) != T_ERR) { wr(out, slot * 8, agg_copy(cx)); } $else { wr(out, slot * 8, mat(cx)); }
                 } $else { bad <- 1; }
+                mask <- mask | (1 <&s slot);
             } $else { mat(cx); }
             i <- i + 1;
             $if (!accept_op(cx, op1(44))) { $break; }
         }
     }
     $if (!expect_op(cx, op1(41), ")")) { $ret 0 - 1; }
-    $if (i < n && afr as int64 != 0) {
-        $while (i < n && fn_pdef(afr, askip + i) != 0) {
-            $if (!default_arg(cx, afr, askip + i, rd(types, i * 8), out, i)) { bad <- 1; }
-            i <- i + 1;
+    $if (i > n) { diag_emit(cx, E_ARG_COUNT, rd(cx, L_START), 0); $ret 0 - 1; }
+    $var: int64 miss <- 0;
+    $var: int64 kk <- 0;
+    $while (kk < n) {
+        $if ((mask & (1 <&s kk)) == 0) {
+            $if (afr as int64 != 0 && fn_pdef(afr, askip + kk) != 0) {
+                $if (!default_arg(cx, afr, askip + kk, rd(types, kk * 8), out, kk)) { bad <- 1; }
+            } $else { miss <- 1; }
         }
+        kk <- kk + 1;
     }
-    $if (i != n) { diag_emit(cx, E_ARG_COUNT, rd(cx, L_START), 0); $ret 0 - 1; }
+    $if (miss == 1) { diag_emit(cx, E_ARG_COUNT, rd(cx, L_START), 0); $ret 0 - 1; }
     $if (bad == 1) { $ret 0 - 1; }
     $ret n;
 }
@@ -7017,6 +7086,63 @@ $fn: stmt_fallthrough(ptr cx) -> void {
     wr(cx, P_REACH, 0);
     end_stmt(cx);
 }
+# panic text: a call of the prelude's panic (message and exit code 101); without the prelude a trap
+$fn: emit_panic(ptr cx, int64 off, int64 len, int64 at) -> void {
+    $var: int64 fi <- fn_find(cx, "panic", 5);
+    $if (fi >= 0 && rd(fn_rec(cx, fi), 24) == 2) {
+        $var: ptr regs <- arena_alloc(cx, 64);
+        wr(regs, 0, vir_def(cx, VO_STRADDR | (T_PTR <&s 8), T_PTR, 0, 0, off));
+        wr(regs, 8, vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, len));
+        wr(fn_rec(cx, fi), 184, 1);
+        emit_call(cx, fi, regs, at);
+    }
+    vir_emit(cx, VO_TRAP, 0, 0, 0, TRAP_UNREACHABLE);
+}
+# $panic("text");  $todo();  $unimplemented();  $assert(cond [, "text"]);  $debug_assert(cond [, "text"]);  assert_eq(a, b);  assert_ne(a, b)
+# kind: 0 panic, 1 assert, 2 assert_eq, 3 assert_ne
+$fn: stmt_panic(ptr cx, int64 kind, ptr dflt, int64 dlen) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $if (!expect_op(cx, op1(40), "(")) { sync_stmt(cx); end_stmt(cx); $ret; }
+    $var: int64 off <- 0 - 1;
+    $var: int64 len <- 0;
+    $var: int64 lok <- vir_new_label(cx);
+    $if (kind == 0) {
+        $if (rd(cx, L_KIND) == K_STR) {
+            parse_expr(cx);
+            $if (rd(cx, P_T) == T_SLIT) { off <- rd(cx, P_V); len <- rd(cx, P_BIG); }
+        }
+    } $else $if (kind == 1) {
+        parse_expr(cx);
+        $if (rd(cx, P_T) != T_ERR && coerce(cx, T_BOOL)) { vir_emit(cx, VO_BRNZ | ((T_BOOL) <&s 8), 0, mat(cx), 0, lok); }
+        $if (accept_op(cx, op1(44)) && rd(cx, L_KIND) == K_STR) {
+            parse_expr(cx);
+            $if (rd(cx, P_T) == T_SLIT) { off <- rd(cx, P_V); len <- rd(cx, P_BIG); }
+        }
+    } $else {
+        parse_expr(cx);
+        $var: int64 t <- rd(cx, P_T);
+        $var: int64 wt <- T_I64;
+        $if (t != T_ERR && t != T_ILIT && (ty_is_int(t) || t == T_BOOL || ty_is_float(t))) { wt <- t; }
+        $var: int64 av <- 0;
+        $if (t != T_ERR && coerce(cx, wt)) { av <- mat(cx); }
+        expect_op(cx, op1(44), ",");
+        parse_expr(cx);
+        $if (rd(cx, P_T) != T_ERR && coerce(cx, wt)) {
+            $var: int64 bv <- mat(cx);
+            $var: int64 cmpop <- VO_EQ;
+            $if (kind == 3) { cmpop <- VO_NE; }
+            $var: int64 cmp <- vir_def(cx, cmpop | ((wt) <&s 8), T_BOOL, av, bv, 0);
+            vir_emit(cx, VO_BRNZ | ((T_BOOL) <&s 8), 0, cmp, 0, lok);
+        }
+    }
+    expect_op(cx, op1(41), ")");
+    $if (off < 0) { off <- str_pool_add(cx, dflt, dlen); len <- dlen; }
+    emit_panic(cx, off, len, at);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lok);
+    $if (kind == 0) { wr(cx, P_REACH, 0); }
+    end_stmt(cx);
+}
 # a statement that begins with a bare keyword; false when the word is an ordinary name here
 $fn: stmt_keyword(ptr cx) -> bool {
     $var: ptr p <- tok_ptr(cx);
@@ -7035,6 +7161,12 @@ $fn: stmt_keyword(ptr cx) -> bool {
     $if (name_is(p, n, "try")) { stmt_try(cx); $ret true; }
     $if (name_is(p, n, "error")) { stmt_error(cx); $ret true; }
     $if (name_is(p, n, "fallthrough")) { stmt_fallthrough(cx); $ret true; }
+    $if (name_is(p, n, "assert") || name_is(p, n, "debug_assert")) { stmt_panic(cx, 1, "assertion failed", 16); $ret true; }
+    $if (name_is(p, n, "assert_eq")) { stmt_panic(cx, 2, "assertion failed: the values differ", 35); $ret true; }
+    $if (name_is(p, n, "assert_ne")) { stmt_panic(cx, 3, "assertion failed: the values are equal", 38); $ret true; }
+    $if (name_is(p, n, "todo")) { stmt_panic(cx, 0, "not yet implemented", 19); $ret true; }
+    $if (name_is(p, n, "unimplemented")) { stmt_panic(cx, 0, "not implemented", 15); $ret true; }
+    $if (name_is(p, n, "unsafe")) { lex_next(cx); parse_block(cx); $ret true; }
     $ret false;
 }
 $fn: stmt_while(ptr cx) -> void {
@@ -7736,6 +7868,11 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$switch")) { lex_next(cx); stmt_switch(cx); $ret; }
         $if (name_is(p, n, "$do")) { stmt_do(cx); $ret; }
         $if (name_is(p, n, "$pass")) { lex_next(cx); end_stmt(cx); $ret; }
+        $if (name_is(p, n, "$panic")) { stmt_panic(cx, 0, "panic", 5); $ret; }
+        $if (name_is(p, n, "$assert") || name_is(p, n, "$debug_assert")) { stmt_panic(cx, 1, "assertion failed", 16); $ret; }
+        $if (name_is(p, n, "$todo")) { stmt_panic(cx, 0, "not yet implemented", 19); $ret; }
+        $if (name_is(p, n, "$unimplemented")) { stmt_panic(cx, 0, "not implemented", 15); $ret; }
+        $if (name_is(p, n, "$unsafe")) { lex_next(cx); parse_block(cx); $ret; }
         $if (name_is(p, n, "$error")) { stmt_error(cx); $ret; }
         $if (name_is(p, n, "$fallthrough")) { stmt_fallthrough(cx); $ret; }
         $if (name_is(p, n, "$unreachable")) {
@@ -8000,6 +8137,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
         wr(ir, 16, rty); wr(ir, 24, n); wr(ir, 112, sret); wr(ir, 120, has_recv);
         $var: int64 q <- 0;
         $while (q < n) { fn_set_ptype(cx, ir, q, rd(types, q * 8)); fn_set_pdef(cx, ir, q, rd(pdefs, q * 8)); q <- q + 1; }
+        fn_set_pnames(cx, ir, n);
         $ret forced;
     }
     $if (forced >= 0) { $ret forced; }
@@ -8010,6 +8148,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
         wr(fr, 16, rty); wr(fr, 24, n); wr(fr, 112, sret); wr(fr, 120, has_recv);
         $var: int64 k <- 0;
         $while (k < n) { fn_set_ptype(cx, fr, k, rd(types, k * 8)); fn_set_pdef(cx, fr, k, rd(pdefs, k * 8)); k <- k + 1; }
+        fn_set_pnames(cx, fr, n);
         $ret fi;
     }
     $if (fi < 0) { fi <- fn_add(cx, np, nl, at); }
