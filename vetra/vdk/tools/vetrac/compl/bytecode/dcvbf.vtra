@@ -8431,6 +8431,12 @@ $fn: tr_scan(ptr cx, ptr tr, int64 fidx, ptr src, int64 size) -> int64 {
                 $if (ce > 0) { end <- ce; kind <- TR_CHR; done <- 1; }
             } $else { end <- tr_str_end(src, size, pos, 0); kind <- TR_STR; done <- 1; }
         }
+        # a loop label: an apostrophe and a name (one word, as the formatter reads it)
+        $if (done == 0 && c == 39 && is_idstart(c1) && c2 != 39) {
+            end <- pos + 2;
+            $while (end < size && is_idchar(load_u8(src + end))) { end <- end + 1; }
+            kind <- TR_WORD; done <- 1;
+        }
         $if (done == 0 && is_idstart(c)) {
             $var: int64 pl <- 0;
             $var: int64 raw <- 0;
@@ -9902,6 +9908,7 @@ $fn: cl_word(ptr cl, int64 n, int64 prev, int64 next, ptr tp, int64 len) -> void
     $var: int64 nl <- len;
     $var: int64 role <- 2;
     $var: int64 c0 <- load_u8(tp);
+    $if (c0 == 39 && len > 1) { trs(tr, TF_CODE, n, 0x840F); cl_text_attr(cl, n, tp, len); $ret; }
     $if (c0 == 64) { np <- tp + 1; nl <- len - 1; role <- 11; }
     $else $if (c0 == 36) { np <- tp + 1; nl <- len - 1; role <- 12; }
     $else $if (!is_idstart(c0)) { cl_fail(cl, n); $ret; }
@@ -10073,7 +10080,7 @@ $fn: tr_kind1(ptr cx, ptr tr, int64 code, int64 parent, int64 nch) -> int64 {
     $if (code == 0x8203) { $ret TR_CHR; }
     $if (code == 0x8407 || code == 0x840B || code == 0x840D || code == 0x840E) { $ret TR_OTHER; }
     $if (code == 0x8408 || code == 0x8409 || code == 0x840A) { $ret TR_OP; }
-    $if (code == 0x8208 || (code >= 0x8300 && code <= 0x830E)) { $ret TR_WORD; }
+    $if (code == 0x8208 || code == 0x840F || (code >= 0x8300 && code <= 0x830E)) { $ret TR_WORD; }
     $if ((code < 0x8000 || code >= 0x9000) && trg(tr, TF_CWR, code) >= 0) {
         $if ((code >&s 12) == 7) { $ret TR_OP; }
         $ret TR_WORD;
@@ -10167,6 +10174,11 @@ $fn: tr_texts1(ptr cx, ptr tr, ptr nmv, int64 nrn) -> int64 {
                     np <- bf; nl <- nl + 1;
                 }
                 trs(tr, TF_ATXT, i, tr_text_add(cx, tr, np, nl));
+            } $else $if (code == 0x840F) {
+                # a loop label: an apostrophe and a name, one unit that carries its spelling
+                $if (at < 0) { $ret tr_bad(cx, "RAST: a label without its spelling"); }
+                $var: ptr lbp <- trg(tr, TF_TP, at) as ptr;
+                $if (trg(tr, TF_TL, at) < 2 || load_u8(lbp) != 39) { $ret tr_bad(cx, "RAST: a label is an apostrophe and a name"); }
             } $else $if (code == 0x8208) {
                 $if (at < 0) { $ret tr_bad(cx, "RAST: a boolean without its spelling"); }
                 $var: ptr bp <- trg(tr, TF_TP, at) as ptr;
