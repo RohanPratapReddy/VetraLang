@@ -14,6 +14,7 @@ $import: core;
 $import: got;
 $import: plane;
 $import: exec;
+$import: residency;
 
 $const: uint16 ERR_FORBIDDEN_VETRAGOT_ACCESS <- 8306;
 $const: uint16 ERR_GOT_EPOCH_EXPIRED         <- 8308;
@@ -192,14 +193,22 @@ $impl: VetraGotKernel {
     }
 
     # the supervision hooks of the controller: one word of health, status words, quiesce, drain, resume, reset, signals, signed orders
-    $fn: health($cslf) -> uint64 { $ret sup_exec_health($cslf.table); }
+    $fn: health($cslf) -> uint64 { $ret sup_res_health($cslf.table); }
     $fn: status($cslf, out: ptr) -> void { sup_status($cslf.table, out); }
     $fn: quiesce($cslf) -> uint64 { $ret sup_exec_quiesce($cslf.table, $cslf.session); }
     $fn: drain($cslf, budget: uint64) -> uint64 { $ret sup_drain($cslf.table, $cslf.session, budget); }
     $fn: resume($cslf) -> uint64 { $ret sup_exec_resume($cslf.table, $cslf.session); }
-    $fn: reset($cslf) -> uint64 { $ret sup_exec_reset($cslf.table, $cslf.session); }
+    $fn: reset($cslf) -> uint64 { $ret sup_res_reset($cslf.table, $cslf.session); }
     $fn: on_signal($cslf, sig: uint64) -> uint64 { $ret sup_on_signal($cslf.table, $cslf.session, sig); }
     $fn: accept_order($cslf, order: ptr) -> uint64 { $ret exec_order_accept($cslf.table, order); }
+
+    # the residency interface with the pipeline and the controller: signed decisions in, commands out, device events in, replicas on request
+    $fn: route_decision($cslf, decision: ptr) -> uint64 { $ret got_route($cslf.table, decision); }
+    $fn: take_command($cslf, out: ptr) -> bool { $ret command($cslf.table, out); }
+    $fn: on_device_event($cslf, dev: uint64, kind: uint64) -> uint64 { $ret device_event($cslf.table, $cslf.session, dev, kind); }
+    $fn: report_completion($cslf, extent: uint64, dev: uint64, ok: uint64) -> uint64 { $ret res_report($cslf.table, $cslf.session, extent, dev, ok); }
+    $fn: residency_of($cslf, extent: uint64, out: ptr, cap: uint64) -> uint64 { $ret residency_query($cslf.table, extent, out, cap); }
+    $fn: control_word($cslf, word: uint64) -> uint64 { $ret got_ctrl_word($cslf.table, $cslf.session, word); }
 
     # the memory hooks of the controller
     $fn: can_grow($cslf, tier: uint64, bytes: uint64) -> bool { $ret got_can_grow($cslf.table, tier, bytes); }
