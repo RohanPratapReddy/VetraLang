@@ -331,3 +331,150 @@ $fn: vm_inject_control_flip(int64 index, int64 bit) -> int64 {
     vm_wr(c, rs_ctl_offset(index), vm_rd(c, rs_ctl_offset(index)) ^ (1 <&s bit));
     $ret 0;
 }
+
+# ---------------------------------------------------------------------------
+# the stream cipher with authentication (ChaCha20 and Poly1305, RFC 8439): seals the checkpoint, compress then encrypt
+# ---------------------------------------------------------------------------
+$fn: rs_chacha_ctx() -> ptr {
+    $var: ptr w <- vm_map_chain(4096);
+    vm_wr(w, 0, (w + 512) as int64);
+    $ret w;
+}
+$fn: rs_chacha_free(ptr w) -> void { vm_secure_zero(w, 4096); $sys_munmap(w, 4096); }
+# xors the stream of (key, nonce, counter) into src and writes dst; n bytes
+$fn: rs_chacha_xor(ptr key, ptr nonce, int64 counter, ptr src, ptr dst, int64 n) -> void {
+    $var: ptr w <- rs_chacha_ctx();
+    $var: ptr blk <- w + 2048;
+    $var: int64 off <- 0;
+    $var: int64 ctr <- counter;
+    $while (off < n) {
+        vm_chacha_block(key, nonce, ctr, w, blk);
+        $var: int64 take <- vm_min(64, n - off);
+        $var: int64 i <- 0;
+        $while (i < take) { store_u8(dst + off + i, (vm_u8(src + off + i) ^ vm_u8(blk + i)) as uint8); i <- i + 1; }
+        off <- off + take;
+        ctr <- ctr + 1;
+    }
+    rs_chacha_free(w);
+}
+# Poly1305: five limbs of 26 bits; state in a 20 word area: r 0..4, h 5..9, pad 10..13
+$fn: rs_poly_block(ptr st, ptr m, int64 hibit) -> void {
+    $var: int64 r0 <- vm_rd(st, 0); $var: int64 r1 <- vm_rd(st, 8); $var: int64 r2 <- vm_rd(st, 16); $var: int64 r3 <- vm_rd(st, 24); $var: int64 r4 <- vm_rd(st, 32);
+    $var: int64 s1 <- r1 * 5; $var: int64 s2 <- r2 * 5; $var: int64 s3 <- r3 * 5; $var: int64 s4 <- r4 * 5;
+    $var: int64 t0 <- vm_rd32(m, 0); $var: int64 t1 <- vm_rd32(m, 4); $var: int64 t2 <- vm_rd32(m, 8); $var: int64 t3 <- vm_rd32(m, 12);
+    $var: int64 h0 <- vm_rd(st, 40) + (t0 & 0x3ffffff);
+    $var: int64 h1 <- vm_rd(st, 48) + (((vm_lsr(t0, 26)) | (t1 <&s 6)) & 0x3ffffff);
+    $var: int64 h2 <- vm_rd(st, 56) + (((vm_lsr(t1, 20)) | (t2 <&s 12)) & 0x3ffffff);
+    $var: int64 h3 <- vm_rd(st, 64) + (((vm_lsr(t2, 14)) | (t3 <&s 18)) & 0x3ffffff);
+    $var: int64 h4 <- vm_rd(st, 72) + (vm_lsr(t3, 8) | hibit);
+    $var: int64 d0 <- h0 * r0 + h1 * s4 + h2 * s3 + h3 * s2 + h4 * s1;
+    $var: int64 d1 <- h0 * r1 + h1 * r0 + h2 * s4 + h3 * s3 + h4 * s2;
+    $var: int64 d2 <- h0 * r2 + h1 * r1 + h2 * r0 + h3 * s4 + h4 * s3;
+    $var: int64 d3 <- h0 * r3 + h1 * r2 + h2 * r1 + h3 * r0 + h4 * s4;
+    $var: int64 d4 <- h0 * r4 + h1 * r3 + h2 * r2 + h3 * r1 + h4 * r0;
+    $var: int64 c <- vm_lsr(d0, 26); h0 <- d0 & 0x3ffffff;
+    d1 <- d1 + c; c <- vm_lsr(d1, 26); h1 <- d1 & 0x3ffffff;
+    d2 <- d2 + c; c <- vm_lsr(d2, 26); h2 <- d2 & 0x3ffffff;
+    d3 <- d3 + c; c <- vm_lsr(d3, 26); h3 <- d3 & 0x3ffffff;
+    d4 <- d4 + c; c <- vm_lsr(d4, 26); h4 <- d4 & 0x3ffffff;
+    h0 <- h0 + c * 5; c <- vm_lsr(h0, 26); h0 <- h0 & 0x3ffffff;
+    h1 <- h1 + c;
+    vm_wr(st, 40, h0); vm_wr(st, 48, h1); vm_wr(st, 56, h2); vm_wr(st, 64, h3); vm_wr(st, 72, h4);
+}
+$fn: rs_poly_init(ptr st, ptr key) -> void {
+    $var: int64 t0 <- vm_rd32(key, 0); $var: int64 t1 <- vm_rd32(key, 4); $var: int64 t2 <- vm_rd32(key, 8); $var: int64 t3 <- vm_rd32(key, 12);
+    vm_wr(st, 0, t0 & 0x3ffffff);
+    vm_wr(st, 8, ((vm_lsr(t0, 26)) | (t1 <&s 6)) & 0x3ffff03);
+    vm_wr(st, 16, ((vm_lsr(t1, 20)) | (t2 <&s 12)) & 0x3ffc0ff);
+    vm_wr(st, 24, ((vm_lsr(t2, 14)) | (t3 <&s 18)) & 0x3f03fff);
+    vm_wr(st, 32, vm_lsr(t3, 8) & 0x00fffff);
+    $var: int64 i <- 0;
+    $while (i < 5) { vm_wr(st, 40 + i * 8, 0); i <- i + 1; }
+    vm_wr(st, 80, vm_rd32(key, 16)); vm_wr(st, 88, vm_rd32(key, 20)); vm_wr(st, 96, vm_rd32(key, 24)); vm_wr(st, 104, vm_rd32(key, 28));
+}
+# feeds n bytes; the last partial block is padded with a one bit; call with last = 1 on the final piece
+$fn: rs_poly_update(ptr st, ptr data, int64 n, ptr tmp) -> void {
+    $var: int64 off <- 0;
+    $while (off + 16 <= n) { rs_poly_block(st, data + off, 16777216); off <- off + 16; }
+    $if (off < n) {
+        vm_mem_zero(tmp, 16);
+        vm_mem_copy(tmp, data + off, n - off);
+        store_u8(tmp + (n - off), 1);
+        rs_poly_block(st, tmp, 0);
+    }
+}
+# full blocks, the last one padded with zero bytes (the construction of the AEAD)
+$fn: rs_poly_update_padded(ptr st, ptr data, int64 n, ptr tmp) -> void {
+    $var: int64 off <- 0;
+    $while (off + 16 <= n) { rs_poly_block(st, data + off, 16777216); off <- off + 16; }
+    $if (off < n) {
+        vm_mem_zero(tmp, 16);
+        vm_mem_copy(tmp, data + off, n - off);
+        rs_poly_block(st, tmp, 16777216);
+    }
+}
+$fn: rs_poly_finish(ptr st, ptr tag) -> void {
+    $var: int64 h0 <- vm_rd(st, 40); $var: int64 h1 <- vm_rd(st, 48); $var: int64 h2 <- vm_rd(st, 56); $var: int64 h3 <- vm_rd(st, 64); $var: int64 h4 <- vm_rd(st, 72);
+    $var: int64 c <- vm_lsr(h1, 26); h1 <- h1 & 0x3ffffff;
+    h2 <- h2 + c; c <- vm_lsr(h2, 26); h2 <- h2 & 0x3ffffff;
+    h3 <- h3 + c; c <- vm_lsr(h3, 26); h3 <- h3 & 0x3ffffff;
+    h4 <- h4 + c; c <- vm_lsr(h4, 26); h4 <- h4 & 0x3ffffff;
+    h0 <- h0 + c * 5; c <- vm_lsr(h0, 26); h0 <- h0 & 0x3ffffff;
+    h1 <- h1 + c;
+    $var: int64 g0 <- h0 + 5; c <- vm_lsr(g0, 26); g0 <- g0 & 0x3ffffff;
+    $var: int64 g1 <- h1 + c; c <- vm_lsr(g1, 26); g1 <- g1 & 0x3ffffff;
+    $var: int64 g2 <- h2 + c; c <- vm_lsr(g2, 26); g2 <- g2 & 0x3ffffff;
+    $var: int64 g3 <- h3 + c; c <- vm_lsr(g3, 26); g3 <- g3 & 0x3ffffff;
+    $var: int64 g4 <- h4 + c - 67108864;
+    $if (g4 >= 0) { h0 <- g0; h1 <- g1; h2 <- g2; h3 <- g3; h4 <- g4 & 0x3ffffff; }
+    $var: int64 a0 <- (h0 | (h1 <&s 26)) & 0xffffffff;
+    $var: int64 a1 <- (vm_lsr(h1, 6) | (h2 <&s 20)) & 0xffffffff;
+    $var: int64 a2 <- (vm_lsr(h2, 12) | (h3 <&s 14)) & 0xffffffff;
+    $var: int64 a3 <- (vm_lsr(h3, 18) | (h4 <&s 8)) & 0xffffffff;
+    $var: int64 f <- a0 + vm_rd(st, 80); a0 <- f & 0xffffffff;
+    f <- a1 + vm_rd(st, 88) + vm_lsr(f, 32); a1 <- f & 0xffffffff;
+    f <- a2 + vm_rd(st, 96) + vm_lsr(f, 32); a2 <- f & 0xffffffff;
+    f <- a3 + vm_rd(st, 104) + vm_lsr(f, 32); a3 <- f & 0xffffffff;
+    vm_wr32(tag, 0, a0); vm_wr32(tag, 4, a1); vm_wr32(tag, 8, a2); vm_wr32(tag, 12, a3);
+}
+$fn: rs_poly1305(ptr key, ptr msg, int64 n, ptr tag) -> void {
+    $var: ptr st <- vm_map_chain(4096);
+    rs_poly_init(st, key);
+    rs_poly_update(st, msg, n, st + 512);
+    rs_poly_finish(st, tag);
+    vm_secure_zero(st, 4096);
+    $sys_munmap(st, 4096);
+}
+# AEAD: key 32 bytes, nonce 12 bytes; ct receives n bytes, tag 16 bytes over (aad, ciphertext)
+$fn: rs_aead_mac(ptr key, ptr nonce, ptr aad, int64 alen, ptr ct, int64 n, ptr tag) -> void {
+    $var: ptr w <- rs_chacha_ctx();
+    $var: ptr blk <- w + 2048;
+    vm_chacha_block(key, nonce, 0, w, blk);
+    $var: ptr st <- vm_map_chain(4096);
+    rs_poly_init(st, blk);
+    rs_chacha_free(w);
+    $var: ptr z <- st + 512;
+    rs_poly_update_padded(st, aad, alen, z);
+    rs_poly_update_padded(st, ct, n, z);
+    vm_wr(z, 0, alen); vm_wr(z, 8, n);
+    rs_poly_block(st, z, 16777216);
+    rs_poly_finish(st, tag);
+    vm_secure_zero(st, 4096);
+    $sys_munmap(st, 4096);
+}
+$fn: rs_aead_seal(ptr key, ptr nonce, ptr aad, int64 alen, ptr pt, int64 n, ptr ct, ptr tag) -> void {
+    rs_chacha_xor(key, nonce, 1, pt, ct, n);
+    rs_aead_mac(key, nonce, aad, alen, ct, n, tag);
+}
+# returns 0 and the plaintext when the tag matches (compared without early exit), minus one otherwise: nothing is decrypted then
+$fn: rs_aead_open(ptr key, ptr nonce, ptr aad, int64 alen, ptr ct, int64 n, ptr tag, ptr pt) -> int64 {
+    $var: ptr calc <- vm_map_chain(4096);
+    rs_aead_mac(key, nonce, aad, alen, ct, n, calc);
+    $var: int64 diff <- 0;
+    $var: int64 i <- 0;
+    $while (i < 16) { diff <- diff | (vm_u8(calc + i) ^ vm_u8(tag + i)); i <- i + 1; }
+    $sys_munmap(calc, 4096);
+    $if (diff != 0) { $ret 0 - 1; }
+    rs_chacha_xor(key, nonce, 1, ct, pt, n);
+    $ret 0;
+}

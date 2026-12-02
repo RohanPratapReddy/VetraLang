@@ -1920,6 +1920,8 @@ $fn: vm_resolve(int64 ptrval, int64 size, int64 write) -> int64 {
     $if (size < 0) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
     # a value that is the address of a frame of a tier is a forged physical pointer
     $if (off < VM_LOGICAL_BASE || off >= vm_rd(c, VC_LOGICAL_NEXT)) {
+        $var: int64 gotp <- vm_rd(c, VC_GOT);
+        $if ((off >= gotp && off < gotp + VM_PAGE) || (ptrval >= gotp && ptrval < gotp + VM_PAGE)) { $ret vm_fail(VM_E_FORBIDDEN_GOT_ACCESS); }
         $if (vm_tier_of_addr(ptrval) >= 0 || vm_tier_of_addr(off) >= 0) { $ret vm_fail(VM_E_FORBIDDEN_PHYSICAL_ADDRESS); }
         $ret vm_fail(VM_E_ADDR_TRANS_MISS);
     }
@@ -2847,4 +2849,41 @@ $fn: vm_note_install($fn(int64, int64, int64) -> void f) -> void { vm_note_fn <-
 $fn: vm_note_off() -> void { vm_note_on <- 0; }
 $fn: vm_note_write(int64 t, int64 addr, int64 n) -> void {
     $if (vm_note_on == 1) { $var: $fn(int64, int64, int64) -> void f <- vm_note_fn; f(t, addr, n); }
+}
+
+# a handle that is restored from a checkpoint keeps its number and its logical address (the records arrive in ascending order of the logical address)
+$fn: vm_map_restore(int64 id, int64 la, int64 tenant, int64 tier, int64 phys, int64 len, int64 al, int64 fl, int64 colour, int64 epoch) -> int64 {
+    $var: ptr c <- vm_ctl();
+    $var: ptr tn <- vm_tenant_rec(tenant);
+    $if (tn as int64 == 0) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $if (vm_tt_find(id) as int64 != 0) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $var: ptr tr <- vm_tt_insert(id);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
+    $if (la + vm_align_up(vm_max(len, 1), 16) + 16 > vm_rd(c, VC_LOGICAL_NEXT)) { vm_wr(c, VC_LOGICAL_NEXT, la + vm_align_up(vm_max(len, 1), 16) + 16); }
+    $if (id >= vm_rd(c, VC_NEXT_HANDLE)) { vm_wr(c, VC_NEXT_HANDLE, id + 1); }
+    vm_wr(tr, TR_LOGICAL, la);
+    $if (len == 0) { vm_row_set_phys(tr, 0); } $else { vm_row_set_phys(tr, phys); }
+    vm_wr(tr, TR_LEN, len);
+    vm_wr(tr, TR_TIER, tier);
+    vm_wr(tr, TR_COHERENCE, vm_rd(vm_tier(tier), TD_COHERENCE));
+    vm_wr(tr, TR_EPOCH, epoch + 1);
+    vm_wr(tr, TR_FLAGS, fl);
+    vm_wr(tr, TR_TENANT, tenant);
+    vm_wr(tr, TR_ALIGN, al);
+    vm_wr(tr, TR_COLOUR, colour);
+    vm_wr(tr, TR_LAST_MS, vm_rd(c, VC_NOW_MS));
+    vm_row_commit(tr);
+    vm_lm_add(la, la + len, id);
+    $var: int64 lmi <- vm_rd(c, VC_LMAP_COUNT) - 1;
+    $while (lmi > 0 && vm_rd(vm_lm_entry(lmi - 1), 0) > la) {
+        $var: int64 sa <- vm_rd(vm_lm_entry(lmi - 1), 0); $var: int64 sb <- vm_rd(vm_lm_entry(lmi - 1), 8); $var: int64 sc <- vm_rd(vm_lm_entry(lmi - 1), 16);
+        vm_wr(vm_lm_entry(lmi - 1), 0, la); vm_wr(vm_lm_entry(lmi - 1), 8, la + len); vm_wr(vm_lm_entry(lmi - 1), 16, id);
+        vm_wr(vm_lm_entry(lmi), 0, sa); vm_wr(vm_lm_entry(lmi), 8, sb); vm_wr(vm_lm_entry(lmi), 16, sc);
+        lmi <- lmi - 1;
+    }
+    vm_wr(tn, 8, vm_rd(tn, 8) + len);
+    vm_wr(tn, 16, vm_rd(tn, 16) + 1);
+    vm_wr(vm_tier(tier), TD_LIVE_ALLOCS, vm_rd(vm_tier(tier), TD_LIVE_ALLOCS) + 1);
+    $if ((fl & VM_F_PINNED) != 0) { vm_wr(c, VC_PINNED_BYTES, vm_rd(c, VC_PINNED_BYTES) + len); }
+    $ret id;
 }
