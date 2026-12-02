@@ -1583,8 +1583,19 @@ $fn: mod_load(ptr cx, ptr path) -> int64 {
     $if (n >= MAX_MODULES) { fatal(cx, "too many modules", 16); }
     $var: ptr src <- read_file(cx, path);
     $if (src as int64 == 0) { $ret 0 - 1; }
+    # a symbolic link names the same module as the file it points to: a link is detected by opening without following it, and a link matches a loaded module with the same content
+    $var: int64 slen <- rd(cx, C_TMP_LEN);
+    $var: int64 lk <- 0;
+    $var: int64 lfd <- $sys_open(path, 0x20000, 0);
+    $if (lfd < 0) { lk <- 1; } $else { $sys_close(lfd); }
+    $var: int64 mi <- 0;
+    $while (mi < n) {
+        $var: ptr om <- mod_rec(cx, mi);
+        $if ((lk == 1 || rd(om, 48) == 1) && rd(om, 16) == slen && mem_eq(rd(om, 8) as ptr, src, slen)) { $ret mi; }
+        mi <- mi + 1;
+    }
     $var: ptr m <- mod_rec(cx, n);
-    wr(m, 0, path as int64); wr(m, 8, src as int64); wr(m, 16, rd(cx, C_TMP_LEN)); wr(m, 24, 0);
+    wr(m, 0, path as int64); wr(m, 8, src as int64); wr(m, 16, slen); wr(m, 24, 0); wr(m, 48, lk);
     $if (rd(cx, C_MCAN) == 0) { wr(cx, C_MCAN, perm_alloc(cx, MAX_MODULES * 8) as int64); }
     wr(rd(cx, C_MCAN) as ptr, n * 8, path_canon(cx, path) as int64);
     wr(cx, M_COUNT, n + 1);
@@ -3303,7 +3314,7 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
         $if (!parse_field_type_name(cx, tmp)) { sync_stmt(cx); accept_op(cx, op1(44)); $continue; }
         $var: int64 ft <- rd(tmp, 0);
         $var: ptr dblob <- 0 as ptr;
-        $if (tok_is_op(cx, op1(61))) {
+        $if ((tok_is_op(cx, op1(61)) || tok_is_op(cx, op2(60, 45)))) {
             lex_next(cx);
             dblob <- perm_alloc(cx, LEX_SAVE_BYTES);
             lex_save(cx, dblob);
@@ -8237,6 +8248,8 @@ $fn: parse_function(ptr cx) -> void {
     $var: int64 fi <- parse_signature(cx, 0);
     $if (fi == 0 - 2) { skip_semis(cx); $if (tok_is_op(cx, op1(123))) { skip_body(cx); } $ret; }
     $if (fi < 0) { sync_stmt(cx); $ret; }
+    # a signature without a body ("$fn: name(...) -> T;") declares a function that another unit defines
+    $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); $ret; }
     function_rest(cx, fi, err0, 0);
 }
 
@@ -8836,9 +8849,11 @@ $fn: parse_top_level(ptr cx) -> void {
             $continue;
         }
         $if (at_word(cx, "$type")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
-        $if (at_word(cx, "$pub") || at_word(cx, "$export")) { lex_next(cx); accept_op(cx, op1(58)); $if (at_word(cx, "$all")) { lex_next(cx); } $continue; }
+        $if (at_word(cx, "$pub") || at_word(cx, "$export")) { lex_next(cx); accept_op(cx, op1(58)); $if (at_word(cx, "$all")) { lex_next(cx); } $if (tok_is_op(cx, op1(123))) { skip_body(cx); accept_op(cx, op1(59)); } $continue; }
         $if (rd(cx, L_KIND) == K_ATTR) { skip_attrs(cx); $continue; }
         $if (at_word(cx, "$import") || at_word(cx, "$use")) { skip_import(cx); $continue; }
+        $if (at_word(cx, "$mod")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
+        $if (at_word(cx, "$class")) { skip_to_brace(cx); skip_body(cx); $continue; }
         $if (at_word(cx, "$namespace") || at_word(cx, "$package") || at_word(cx, "$pkg")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
         diag_emit(cx, E_UNEXPECTED, rd(cx, L_START), tok_cstr(cx));
         lex_next(cx);
