@@ -2,12 +2,14 @@ $lang: 6;
 # ============================================================================
 # __vetragot__ control plane: the asynchronous request ring and completion table, the fallback ladder, the device queues,
 # clone shards with their control law and watchdog, the supervisory state machine, the checkpoint (compress, then seal with
-# ChaCha20-Poly1305) with its ping-pong zone and the emergency journal, the supervision hooks of the controller and the signed orders.
+# ChaCha20-Poly1305; the compression is the chain: sparse zero-page coding, origin and delta links, xor-stride and byte planes, run length, then the
+# entropy stage of the store (a static rANS coder, or the smaller of its other codecs)) with its ping-pong zone and the emergency journal, the supervision hooks of the controller and the signed orders.
 # Package: vetra/vdk/kernels/priority/__vetragot__ (module plane, uses core and got)
 # Every queue is bounded, nothing blocks, every fault is a typed code.
 # ============================================================================
 $import: core;
 $import: got;
+$import: ../../vmem/store::{ st_compress_auto, st_decode };
 
 # ---- layout of this module inside the control block --------------------------------------------------
 # 12160 request ring (pointer, capacity, head, tail), 12192 completion table (generic table descriptor), 12224 shed flag,
@@ -858,19 +860,27 @@ $fn: ck_seal_image(ptr g, ptr img, uint64 n, ptr out, uint64 cap, ptr err) -> ui
     g_copy(padded, img, n);
     img_transform(padded, tr, padn);
     $var: uint64 cl <- rle_encode(tr, padn, rl);
-    $var: uint64 total <- CKH_SIZE + cl + 16;
+    # the entropy stage: the smaller of the store codecs (a static rANS coder among them); the plain run length stream is kept when nothing is smaller
+    $var: uint64 ver <- 1;
+    $var: ptr body <- rl;
+    $var: uint64 bl <- cl;
+    $var: ptr ent <- stage_alloc(cl + 70000);
+    $var: int64 fl <- st_compress_auto(rl, cl as int64, ent, (cl + 70000) as int64, 0);
+    $if (fl > 0 && (fl as uint64) < cl) { ver <- 2; body <- ent; bl <- fl as uint64; }
+    $var: uint64 total <- CKH_SIZE + bl + 16;
     $if (total > cap) {
         gs64(err, 0, E_CKPT_QUOTA);
-        stage_free(tr, padn); stage_free(rl, padn * 2 + 64); stage_free(padded, padn);
+        stage_free(tr, padn); stage_free(rl, padn * 2 + 64); stage_free(padded, padn); stage_free(ent, cl + 70000);
         $ret 0;
     }
     ck_key_ensure(g);
-    gs32(out, 0, CK_MAGIC); gs32(out, 4, 1); gs64(out, 8, n); gs64(out, 16, cl);
+    gs32(out, 0, CK_MAGIC); gs32(out, 4, ver); gs64(out, 8, n); gs64(out, 16, bl);
     $var: uint64 seq <- gl64(g, G_CKZ + 16) + 1;
     gs64(g, G_CKZ + 16, seq);
     gs64(out, 24, seq); gs32(out, 32, rng_u64(g)); gs64(out, 40, got_epoch(g));
-    aead_seal(g, padd(g, G_CKKEY), out + 24, out, CKH_SIZE, rl, cl, out + CKH_SIZE, out + CKH_SIZE + cl);
-    secure_zero(tr, padn); secure_zero(padded, padn); secure_zero(rl, cl);
+    aead_seal(g, padd(g, G_CKKEY), out + 24, out, CKH_SIZE, body, bl, out + CKH_SIZE, out + CKH_SIZE + bl);
+    secure_zero(tr, padn); secure_zero(padded, padn); secure_zero(rl, cl); secure_zero(ent, cl + 70000);
+    stage_free(ent, cl + 70000);
     stage_free(tr, padn); stage_free(rl, padn * 2 + 64); stage_free(padded, padn);
     gs64(err, 0, E_NONE);
     $ret total;
@@ -1110,7 +1120,7 @@ $fn: restore_rollback(ptr g, ptr img, uint64 nh_done, uint64 no_done) -> void {
 }
 $fn: got_ckpt_restore(ptr g, uint64 session, ptr blob, uint64 len, ptr err) -> uint64 {
     $if (!ring0_ok(g, session)) { gs64(err, 0, trap(g, E_FORBIDDEN_GOT)); $ret 0; }
-    $if (len < CKH_SIZE + 16 || gl32(blob, 0) != CK_MAGIC || gl32(blob, 4) != 1) { gs64(err, 0, E_CKPT_RESTORE); $ret 0; }
+    $if (len < CKH_SIZE + 16 || gl32(blob, 0) != CK_MAGIC || (gl32(blob, 4) != 1 && gl32(blob, 4) != 2)) { gs64(err, 0, E_CKPT_RESTORE); $ret 0; }
     $var: uint64 plain <- gl64(blob, 8);
     $var: uint64 cl <- gl64(blob, 16);
     $if (plain < IMG_HDR || plain > CK_MAX_PLAIN || cl > len || CKH_SIZE + cl + 16 != len) { gs64(err, 0, E_CKPT_RESTORE); $ret 0; }
@@ -1121,7 +1131,19 @@ $fn: got_ckpt_restore(ptr g, uint64 session, ptr blob, uint64 len, ptr err) -> u
     $if (!ok) { stage_free(rl, cl + 64); gs64(err, 0, E_CKPT_RESTORE); $ret 0; }
     $var: ptr tr <- stage_alloc(padn);
     $var: ptr img <- stage_alloc(padn);
-    $if (!rle_decode(rl, cl, tr, padn)) { stage_free(rl, cl + 64); stage_free(tr, padn); stage_free(img, padn); gs64(err, 0, E_CKPT_RESTORE); $ret 0; }
+    # version 2: the entropy stage is undone first (the frame is bounded by the size of the run length stream, a bomb stops at that bound)
+    $var: uint64 rn <- cl;
+    $var: ptr rs <- rl;
+    $var: uint64 rcap <- padn * 2 + 64;
+    $if (gl32(blob, 4) == 2) {
+        rs <- stage_alloc(rcap);
+        $var: int64 dn <- st_decode(rl, cl as int64, rs, rcap as int64);
+        $if (dn <= 0) { stage_free(rs, rcap); stage_free(rl, cl + 64); stage_free(tr, padn); stage_free(img, padn); gs64(err, 0, E_CKPT_RESTORE); $ret 0; }
+        rn <- dn as uint64;
+    }
+    $var: bool rok <- rle_decode(rs, rn, tr, padn);
+    $if (gl32(blob, 4) == 2) { secure_zero(rs, rcap); stage_free(rs, rcap); }
+    $if (!rok) { stage_free(rl, cl + 64); stage_free(tr, padn); stage_free(img, padn); gs64(err, 0, E_CKPT_RESTORE); $ret 0; }
     img_untransform(tr, img, padn);
     stage_free(rl, cl + 64); stage_free(tr, padn);
     $if (!img_valid(img, plain)) { stage_free(img, padn); gs64(err, 0, E_CKPT_RESTORE); $ret 0; }

@@ -42,6 +42,7 @@ $const: uint64 RC_UNMAP <- 4;
 $const: uint64 HINT_RESIDENT <- 1;
 $const: uint64 HINT_RELEASE  <- 2;
 $const: uint64 HINT_COLD     <- 3;
+$const: uint64 HINT_PREFETCH <- 4;
 # kinds of device events
 $const: uint64 DE_THERMAL_HIGH <- 1;
 $const: uint64 DE_THERMAL_OK   <- 2;
@@ -262,6 +263,68 @@ $fn: device_event(ptr g, uint64 session, uint64 dev, uint64 kind) -> uint64 {
     $ret r;
 }
 
+# ---- transfers: the source stays authoritative until the copy is done (the destination replica appears with it; both are migrating meanwhile) ----------
+# a read only copy ends with both shared; a copy for writing ends with the destination as the single owner (host owned on the host, device owned elsewhere),
+# every other replica absent and the version one higher; a fault puts both back to the state they had before
+$fn: res_transfer_start(ptr g, uint64 session, uint64 extent, uint64 src, uint64 dst, uint64 ro) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: uint64 ks <- repl_find(g, extent, src);
+    $if (ks == NO_ROW || src == dst) { $ret E_REPLICA_EVENT; }
+    $var: uint64 ss <- rv_state(repl_value(g, ks));
+    $if (ss == RS_ABSENT || ss == RS_EVICTING || ss == RS_COMPRESSED || ss == RS_MIGRATING) { $ret E_REPLICA_EVENT; }
+    $var: uint64 kd <- repl_find(g, extent, dst);
+    $if (kd == NO_ROW) {
+        $var: uint64 ir <- ht_insert(g, G_HT_REPL, extent, rv_make(dst, RS_ABSENT, RS_ABSENT, 0, 0), 1);
+        $if (ir != E_NONE) { $ret ir; }
+        kd <- repl_find(g, extent, dst);
+        ks <- repl_find(g, extent, src);
+    }
+    $var: uint64 ds <- rv_state(repl_value(g, kd));
+    $if (ds == RS_MIGRATING) { $ret E_REPLICA_EVENT; }
+    repl_set_value(g, ks, rv_make(src, RS_MIGRATING, ss, dst, ro & 1));
+    repl_set_value(g, kd, rv_make(dst, RS_MIGRATING, ds, src, ro & 1));
+    $ret E_NONE;
+}
+$fn: res_transfer_done(ptr g, uint64 session, uint64 extent, uint64 src, uint64 dst) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: uint64 ks <- repl_find(g, extent, src);
+    $var: uint64 kd <- repl_find(g, extent, dst);
+    $if (ks == NO_ROW || kd == NO_ROW) { $ret E_REPLICA_EVENT; }
+    $if (rv_state(repl_value(g, ks)) != RS_MIGRATING || rv_state(repl_value(g, kd)) != RS_MIGRATING) { $ret E_REPLICA_EVENT; }
+    $var: uint64 ro <- rv_flags(repl_value(g, ks));
+    $if (ro == 1) {
+        repl_set_value(g, ks, rv_make(src, RS_SHARED_RO, RS_ABSENT, 0, 0));
+        repl_set_value(g, kd, rv_make(dst, RS_SHARED_RO, RS_ABSENT, 0, 0));
+        $ret E_NONE;
+    }
+    $var: uint64 cap <- gl64(g, G_HT_REPL + 8);
+    $var: uint64 i <- 0;
+    $while (i < cap) {
+        $var: ptr t <- u_ptr(gl64(g, G_HT_REPL));
+        $if (gl64(t, i * 32) == 1 && gl64(t, i * 32 + 8) == extent && i != kd) {
+            gs64(t, i * 32 + 16, rv_make(rv_dev(gl64(t, i * 32 + 16)), RS_ABSENT, RS_ABSENT, 0, 0));
+        }
+        i <- i + 1;
+    }
+    $var: uint64 ns <- RS_DEVICE;
+    $if (dst == 0) { ns <- RS_HOST; }
+    repl_set_value(g, kd, rv_make(dst, ns, RS_ABSENT, 0, 0));
+    repl_bump(g, kd);
+    $ret E_NONE;
+}
+$fn: res_transfer_fault(ptr g, uint64 session, uint64 extent, uint64 src, uint64 dst) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: uint64 ks <- repl_find(g, extent, src);
+    $var: uint64 kd <- repl_find(g, extent, dst);
+    $if (ks == NO_ROW || kd == NO_ROW) { $ret E_REPLICA_EVENT; }
+    $var: uint64 vs <- repl_value(g, ks);
+    $var: uint64 vd <- repl_value(g, kd);
+    $if (rv_state(vs) != RS_MIGRATING || rv_state(vd) != RS_MIGRATING) { $ret E_REPLICA_EVENT; }
+    repl_set_value(g, ks, rv_make(src, rv_prev(vs), RS_ABSENT, 0, 0));
+    $if (rv_prev(vd) == RS_ABSENT) { ht_delete_idx(g, G_HT_REPL, kd); ht_maybe_shrink(g, G_HT_REPL); }
+    $else { repl_set_value(g, kd, rv_make(dst, rv_prev(vd), RS_ABSENT, 0, 0)); }
+    $ret E_NONE;
+}
 # ---- the outgoing commands (taken by the mechanism) ------------------------------------------------------------------------------------------
 # 0 command, 8 extent, 16 source, 24 destination or hint
 $fn: cmd_push(ptr g, uint64 op, uint64 extent, uint64 a, uint64 b) -> uint64 {
@@ -329,17 +392,17 @@ $fn: decision_execute(ptr g, uint64 session, ptr d) -> uint64 {
     }
     $else $if (op == RC_COPY) {
         $if (device_state(g, dst) == DS_LOST) { $ret E_TIER_UNAVAILABLE; }
-        r <- repl_event(g, session, ext, src, EV_COPY_START, dst | ((fl & 1) <&s 16));
+        r <- res_transfer_start(g, session, ext, src, dst, fl & 1);
         $if (r == E_NONE) {
             r <- cmd_push(g, RC_COPY, ext, src, dst | ((fl & 1) <&s 16));
-            $if (r != E_NONE) { repl_event(g, session, ext, src, EV_FAULT, 0); }
+            $if (r != E_NONE) { res_transfer_fault(g, session, ext, src, dst); }
         }
     }
     $else $if (op == RC_HINT) {
         $var: uint64 ten <- extent_tenant(g, ext);
         $if (fl == HINT_RESIDENT) { r <- got_pin(g, ten, ext); }
         $else $if (fl == HINT_RELEASE) { r <- got_unpin(g, ten, ext); }
-        $else $if (fl != HINT_COLD) { r <- E_POLICY_INVALID; }
+        $else $if (fl != HINT_COLD && fl != HINT_PREFETCH) { r <- E_POLICY_INVALID; }
         $if (r == E_NONE) { r <- cmd_push(g, RC_HINT, ext, src, fl); }
     }
     $else $if (op == RC_UNMAP) {
@@ -374,16 +437,8 @@ $fn: res_report(ptr g, uint64 session, uint64 extent, uint64 src, uint64 ok) -> 
     $if (rv_state(v) == RS_MIGRATING) {
         $var: uint64 dst <- rv_dst(v);
         $var: uint64 fl <- rv_flags(v);
-        $if (ok == 1) {
-            # the source replica ends in the state of the machine (shared read only or device owned); the destination holds a replica of its own
-            r <- repl_event(g, session, extent, src, EV_COPY_DONE, 0);
-            $var: uint64 dstate <- RS_DEVICE;
-            $if (fl == 1) { dstate <- RS_SHARED_RO; }
-            $var: uint64 j <- repl_find(g, extent, dst);
-            $if (j == NO_ROW) {
-                ht_insert(g, G_HT_REPL, extent, rv_make(dst, dstate, RS_ABSENT, 0, fl), 1);
-            } $else { repl_set_value(g, j, rv_make(dst, dstate, RS_ABSENT, 0, fl)); }
-        } $else { r <- repl_event(g, session, extent, src, EV_FAULT, 0); }
+        $if (ok == 1) { r <- res_transfer_done(g, session, extent, src, dst); }
+        $else { r <- res_transfer_fault(g, session, extent, src, dst); }
     }
     res_count(g, 6);
     dlog_append(g, 3, extent, ok, r);

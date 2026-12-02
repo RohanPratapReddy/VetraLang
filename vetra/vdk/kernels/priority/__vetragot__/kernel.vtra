@@ -100,6 +100,8 @@ $impl: VetraGotKernel {
                 $if (r == E_NONE) { r <- got_budget_apply(g, s); }
                 $if (r != E_NONE) { $ret Result[VetraGotKernel, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
                 host_attach(g, 1);
+                # the first tenant (index 0) is the process of the kernel itself; others attach through tenant_attach with their own quota
+                tenant_attach(g, 1, 0, 0, 1, budget_max_pages(g) / 2, 100000, padd(g, G_SCR_MISC + 700));
                 $ret Result[VetraGotKernel, DunderError]::Ok(VetraGotKernel {
                     bound:                    true,
                     hardware_prot_none_pkru0: true,
@@ -216,6 +218,26 @@ $impl: VetraGotKernel {
     $fn: release_slots($cslf, steps: uint64) -> uint64 { $ret got_release_slots($cslf.table, $cslf.session, steps); }
     $fn: report_footprint($cslf, out: ptr) -> void { got_report_footprint($cslf.table, out); }
 
+    # the configuration dunders of the table (lifecycle operation 3, ids 0x0B01..0x0B04): rotation timing, dedup threshold and copy-on-write floor,
+    # memory budget percentages, replication of shared origins. Every value is checked by the function that owns it.
+    $fn: apply_config($cslf, id: uint16, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if (!$cslf.bound) { $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
+        $var: uint64 r <- E_POLICY_INVALID;
+        $if (id == 0x0B01) {
+            r <- got_configure($cslf.table, $cslf.session, arg0, arg1, gl64($cslf.table, G_OPS_PER_ROT), gl64($cslf.table, G_RATIO_MILLI), gl64($cslf.table, G_COW_FLOOR_US));
+        }
+        $if (id == 0x0B02) {
+            r <- got_configure($cslf.table, $cslf.session, gl64($cslf.table, G_REKEY_MS), gl64($cslf.table, G_JITTER_US), gl64($cslf.table, G_OPS_PER_ROT), arg0, arg1);
+        }
+        $if (id == 0x0B03) {
+            r <- got_budget_keys($cslf.table, $cslf.session, 0, arg0 & 255, gl64($cslf.table, K_MIN_BYTES), 0, (arg0 >&s 8) & 255, (arg0 >&s 16) & 255, arg1, arg1);
+            $if (r == E_NONE) { r <- got_budget_apply($cslf.table, $cslf.session); }
+        }
+        $if (id == 0x0B04) { r <- got_set_replication($cslf.table, $cslf.session, arg0); }
+        $if (r != E_NONE) { $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER); }
+        $ret Result[uint64, DunderError]::Ok(arg0);
+    }
+
     $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
         $match: unpack_dunder_kernel_word64(word64) {
             Result[DunderKernelWord64, DunderError]::Err(e) => {
@@ -226,6 +248,7 @@ $impl: VetraGotKernel {
                     $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
                 }
                 $if (hdr.lifecycle_op == 0) { $ret Result[uint64, DunderError]::Ok(got_epoch($cslf.table)); }
+                $if (hdr.lifecycle_op == 3) { $ret $cslf.apply_config((hdr.dunder_or_kernel_id & 0xFFFF) as uint16, arg0, arg1); }
                 $if (hdr.lifecycle_op == 1) { $ret Result[uint64, DunderError]::Ok($cslf.health()); }
                 $if (hdr.lifecycle_op == 2) {
                     $var: ptr res <- heap_alloc_grow($cslf.table, 4096);
