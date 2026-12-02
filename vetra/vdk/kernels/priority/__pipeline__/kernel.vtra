@@ -276,6 +276,279 @@ $fn: ir_len(id: uint64) -> uint64 {
     $ret e - d;
 }
 
+# ---- 3b. the memory budget, the configuration keys and the chunk pools ------------------------------------------------------------------------
+# The structures below are reserved as address space only; what counts is the COMMITTED footprint: the chunks that are installed. At boot a small base of
+# chunks is installed, growth installs chunks one by one while producers keep committing (no stop of the world), idle chunks are released again, and every
+# installation asks the budget first. The budget is set by the $vmem controller (pl_set_budget) and lowered by external pressure (pl_on_pressure); when it is
+# exhausted nothing is allocated: the denial raises the pressure seen by the rate limiter and the callers divert (backpressure), they never block and never
+# take memory from other processes. The top half ring is fixed and small and is never grown; the emergency pool of the overflow list is reserved at boot so that
+# an interrupt path never needs growth.
+
+$const: uint64 CFG_INITIAL_SEGMENTS <- 0;     # segments of a waitlist lane installed at boot
+$const: uint64 CFG_MAX_SLOTS_LANE   <- 1;     # most slots of one lane in flight (a multiple of the segment size)
+$const: uint64 CFG_HEADROOM_SEGMENTS <- 2;    # segments kept ahead of the claim position once the current one is half full
+$const: uint64 CFG_GROW_STEP        <- 3;     # chunks installed per growth step
+$const: uint64 CFG_SHRINK_STEP      <- 4;     # chunks released per shrink step
+$const: uint64 CFG_HYSTERESIS_TICKS <- 5;     # idle ticks before anything is released
+$const: uint64 CFG_TASK_BASE        <- 6;     # base chunks of the task pool (256 rows each)
+$const: uint64 CFG_TASK_MAX         <- 7;
+$const: uint64 CFG_EDGE_BASE        <- 8;     # base chunks of the edge pool (1024 edges each)
+$const: uint64 CFG_EDGE_MAX         <- 9;
+$const: uint64 CFG_OVF_BASE         <- 10;    # base chunks of the overflow pool (256 nodes each)
+$const: uint64 CFG_OVF_MAX          <- 11;
+$const: uint64 CFG_BUDGET_BYTES     <- 12;    # budget granted by the controller
+$const: uint64 CFG_HEADROOM_PERMILLE <- 13;   # part of the budget that growth must leave free
+$const: uint64 CFG_HIGH_WM          <- 14;    # fill (per mille) that starts growth
+$const: uint64 CFG_LOW_WM           <- 15;    # fill (per mille) below which shrinking may start
+$const: uint64 CFG_WORKERS_ACTIVE   <- 16;
+$const: uint64 CFG_COUNT            <- 17;
+
+$const: uint64 SEG_CAP    <- 256;
+$const: uint64 SEG_MASK   <- 255;
+$const: uint64 SEG_SHIFT  <- 8;
+$const: uint64 SEG_TABLE  <- 256;     # segment table entries per lane
+$const: uint64 SEG_BYTES  <- 16384;   # 256 slots of 64 bytes
+$const: uint64 RC_IDS     <- 1024;
+$const: uint64 SEG_RETIRING <- 0x8000000000000000;
+
+$const: int64 R_NO_SEGMENT <- 18;
+$const: int64 R_BUDGET     <- 19;
+# free registry slots used for the budget rules (proposed, owner confirmation pending: ExecEngineError has E9458, E9459 free; the unified compute band E9929 on)
+$const: int64 E_EXEC_BUDGET_EXHAUSTED <- 9458;
+$const: int64 E_EXEC_BAD_CONFIG       <- 9459;
+$const: int64 E_UC_GROWTH_DENIED      <- 9929;
+$const: int64 E_UC_PRESSURE           <- 9930;
+$const: int64 E_UC_SHRINK_BUSY        <- 9931;
+
+$var: Arr[uint64:32] cfg;
+$var: uint64 last_error;
+$var: uint64 cfg_ready;
+$var: uint64 bud_limit;
+$var: uint64 bud_used;
+$var: uint64 bud_peak;
+$var: uint64 bud_denied;
+$var: uint64 bud_grants;
+$var: uint64 bud_returns;
+$var: uint64 bud_pressure;        # 0 none, 1 soft (no proactive growth, rate limiter throttled), 2 hard (no growth, idle chunks released), 3 critical (fallback asked)
+$var: uint64 bud_denied_tick;
+$var: uint64 bud_grown_bytes;
+$var: uint64 bud_shrunk_bytes;
+
+$fn: cfg_default() -> void {
+    cfg[CFG_INITIAL_SEGMENTS] <- 1; cfg[CFG_MAX_SLOTS_LANE] <- 65536; cfg[CFG_HEADROOM_SEGMENTS] <- 1; cfg[CFG_GROW_STEP] <- 1; cfg[CFG_SHRINK_STEP] <- 1;
+    cfg[CFG_HYSTERESIS_TICKS] <- 10; cfg[CFG_TASK_BASE] <- 1; cfg[CFG_TASK_MAX] <- 256; cfg[CFG_EDGE_BASE] <- 1; cfg[CFG_EDGE_MAX] <- 256;
+    cfg[CFG_OVF_BASE] <- 1; cfg[CFG_OVF_MAX] <- 120; cfg[CFG_BUDGET_BYTES] <- 33554432; cfg[CFG_HEADROOM_PERMILLE] <- 100;
+    cfg[CFG_HIGH_WM] <- 850; cfg[CFG_LOW_WM] <- 400; cfg[CFG_WORKERS_ACTIVE] <- 1;
+}
+# COMPUTE: sets one key (validated; a bad value leaves the key as it was and sets last_error to the bad configuration code)
+$fn: pl_config_set(key: uint64, value: uint64) -> int64 {
+    $if (key >= CFG_COUNT) { last_error <- E_EXEC_BAD_CONFIG as uint64; $ret R_BAD_ARG; }
+    $var: bool ok <- true;
+    $if (key == CFG_INITIAL_SEGMENTS && (value < 1 || value > SEG_TABLE / 2)) { ok <- false; }
+    $if (key == CFG_MAX_SLOTS_LANE && (value < SEG_CAP * 2 || value > SEG_CAP * SEG_TABLE || value % SEG_CAP != 0)) { ok <- false; }
+    $if (key == CFG_HEADROOM_SEGMENTS && value > 16) { ok <- false; }
+    $if ((key == CFG_GROW_STEP || key == CFG_SHRINK_STEP) && (value < 1 || value > 16)) { ok <- false; }
+    $if ((key == CFG_TASK_BASE || key == CFG_EDGE_BASE || key == CFG_OVF_BASE) && (value < 1 || value > 64)) { ok <- false; }
+    $if ((key == CFG_TASK_MAX || key == CFG_EDGE_MAX) && (value < 1 || value > 256)) { ok <- false; }
+    $if (key == CFG_OVF_MAX && (value < 1 || value > 120)) { ok <- false; }
+    $if (key == CFG_HEADROOM_PERMILLE && value > 500) { ok <- false; }
+    $if ((key == CFG_HIGH_WM || key == CFG_LOW_WM) && (value == 0 || value > 1000)) { ok <- false; }
+    $if (key == CFG_HIGH_WM && value <= cfg[CFG_LOW_WM]) { ok <- false; }
+    $if (key == CFG_LOW_WM && value >= cfg[CFG_HIGH_WM]) { ok <- false; }
+    $if (key == CFG_WORKERS_ACTIVE && (value < 1 || value > 64)) { ok <- false; }
+    $if (!ok) { last_error <- E_EXEC_BAD_CONFIG as uint64; $ret R_BAD_ARG; }
+    cfg[key] <- value;
+    $if (key == CFG_BUDGET_BYTES) { bud_limit <- value; }
+    $ret R_OK;
+}
+
+# ---- the budget ----
+
+# COMPUTE: may the footprint grow by bytes (no side effect)
+$fn: pl_can_grow(bytes: uint64) -> bool {
+    $if (bud_pressure >= 2) { $ret false; }
+    $var: uint64 lim <- bud_limit;
+    $var: uint64 keep <- lim * cfg[CFG_HEADROOM_PERMILLE] / 1000;
+    $if (bytes + __atomic_load64__((&bud_used) as ptr) + keep > lim) { $ret false; }
+    $ret true;
+}
+# the grant: one compare-and-swap loop on the used counter; a denial is counted and raises the backpressure seen by the rate limiter
+$fn: bud_grant(bytes: uint64, forced: bool) -> bool {
+    $var: uint64 tries <- 0;
+    $while (tries < 64) {
+        $var: uint64 u <- __atomic_load64__((&bud_used) as ptr);
+        $if (!forced) {
+            $if (bud_pressure >= 2 || bytes + u + bud_limit * cfg[CFG_HEADROOM_PERMILLE] / 1000 > bud_limit) {
+                __atomic_add64__((&bud_denied) as ptr, 1);
+                bud_denied_tick <- bud_denied_tick + 1;
+                $ret false;
+            }
+        }
+        $if (__atomic_cas64__((&bud_used) as ptr, u, u + bytes) == u) {
+            $if (u + bytes > bud_peak) { bud_peak <- u + bytes; }
+            bud_grants <- bud_grants + 1;
+            bud_grown_bytes <- bud_grown_bytes + bytes;
+            $ret true;
+        }
+        tries <- tries + 1;
+    }
+    $ret false;
+}
+$fn: bud_return(bytes: uint64) -> void {
+    $var: uint64 tries <- 0;
+    $while (tries < 64) {
+        $var: uint64 u <- __atomic_load64__((&bud_used) as ptr);
+        $var: uint64 nu <- 0;
+        $if (u > bytes) { nu <- u - bytes; }
+        $if (__atomic_cas64__((&bud_used) as ptr, u, nu) == u) { bud_returns <- bud_returns + 1; bud_shrunk_bytes <- bud_shrunk_bytes + bytes; $ret; }
+        tries <- tries + 1;
+    }
+}
+# hooks of the $vmem controller (called through the thin adapter by name): the budget it grants, the pressure it signals
+$fn: pl_set_budget(bytes: uint64) -> int64 { $ret pl_config_set(CFG_BUDGET_BYTES, bytes); }
+
+# ---- the chunk pools: bitmap allocators over rows of equal size, committed chunk by chunk; the lowest free row is taken first so that the top chunks empty out
+$const: uint64 POOL_TASK  <- 0;
+$const: uint64 POOL_EDGE  <- 1;
+$const: uint64 POOL_OVF   <- 2;
+$const: uint64 POOL_COUNT <- 3;
+$const: uint64 PCH_ABSENT <- 0;
+$const: uint64 PCH_LIVE   <- 1;
+$const: uint64 PCH_RETIRING <- 2;
+
+$var: Arr[uint64:4] pool_rows;
+$var: Arr[uint64:4] pool_chunk_bytes;
+$var: Arr[uint64:4] pool_max_chunks;
+$var: Arr[uint64:4] pool_base_chunks;
+$var: Arr[uint64:4] pool_committed;
+$var: Arr[uint64:4] pool_grows;
+$var: Arr[uint64:4] pool_shrinks;
+$var: Arr[uint64:4] pool_denied;
+$var: Arr[uint64:4] pool_rows_live;
+$var: Arr[uint64:1024] pool_state;      # [pool * 256 + chunk]
+$var: Arr[uint64:1024] pool_live;
+$var: Arr[uint64:16384] pool_bits;      # [(pool * 256 + chunk) * 16 + word]
+
+$fn: pool_words(p: uint64) -> uint64 { $ret pool_rows[p] / 64; }
+
+# COMPUTE (boot): installs the base chunks (forced against the budget: the base is the fixed cost)
+$fn: pool_boot(p: uint64, rows: uint64, chunk_bytes: uint64, base: uint64, max: uint64) -> void {
+    pool_rows[p] <- rows;
+    pool_chunk_bytes[p] <- chunk_bytes;
+    pool_base_chunks[p] <- base;
+    pool_max_chunks[p] <- max;
+    $var: uint64 c <- 0;
+    $while (c < base) {
+        pool_state[p * 256 + c] <- PCH_LIVE;
+        pool_committed[p] <- pool_committed[p] + 1;
+        bud_grant(chunk_bytes, true);
+        c <- c + 1;
+    }
+}
+$fn: lowest_zero_bit(x: uint64) -> uint64 {
+    $var: uint64 b <- 0;
+    $while (b < 64 && (x & (1 <&s b)) != 0) { b <- b + 1; }
+    $ret b;
+}
+# takes a free row of chunk c (NIL when full); the live count is raised first, the chunk state is re-checked afterwards (a releasing chunk is left alone)
+$fn: pool_take_in_chunk(p: uint64, c: uint64) -> uint64 {
+    $var: uint64 key <- p * 256 + c;
+    $var: uint64 words <- pool_words(p);
+    $var: uint64 w <- 0;
+    $while (w < words) {
+        $var: uint64 tries <- 0;
+        $while (tries < 64) {
+            $var: uint64 x <- __atomic_load64__((&pool_bits[key * 16 + w]) as ptr);
+            $if (x == ATOMIC_MINUS_ONE) { $break; }
+            $var: uint64 b <- lowest_zero_bit(x);
+            $if (__atomic_cas64__((&pool_bits[key * 16 + w]) as ptr, x, x | (1 <&s b)) == x) {
+                __atomic_add64__((&pool_live[key]) as ptr, 1);
+                $if (__atomic_load64__((&pool_state[key]) as ptr) != PCH_LIVE) {
+                    $var: uint64 tries2 <- 0;
+                    $while (tries2 < 64) {
+                        $var: uint64 y <- __atomic_load64__((&pool_bits[key * 16 + w]) as ptr);
+                        $if (__atomic_cas64__((&pool_bits[key * 16 + w]) as ptr, y, y & (~(1 <&s b))) == y) { $break; }
+                        tries2 <- tries2 + 1;
+                    }
+                    __atomic_add64__((&pool_live[key]) as ptr, ATOMIC_MINUS_ONE);
+                    $ret NIL;
+                }
+                __atomic_add64__((&pool_rows_live[p]) as ptr, 1);
+                $ret c * pool_rows[p] + w * 64 + b;
+            }
+            tries <- tries + 1;
+        }
+        w <- w + 1;
+    }
+    $ret NIL;
+}
+# COMPUTE: a free row; with may_grow a new chunk is installed when all installed chunks are full and the budget allows (an interrupt path passes false)
+$fn: pool_alloc(p: uint64, may_grow: bool) -> uint64 {
+    $var: uint64 c <- 0;
+    $var: uint64 lim <- pool_max_chunks[p];
+    $while (c < lim) {
+        $if (__atomic_load64__((&pool_state[p * 256 + c]) as ptr) == PCH_LIVE && __atomic_load64__((&pool_live[p * 256 + c]) as ptr) < pool_rows[p]) {
+            $var: uint64 r <- pool_take_in_chunk(p, c);
+            $if (r != NIL) { $ret r; }
+        }
+        c <- c + 1;
+    }
+    $if (!may_grow) { $ret NIL; }
+    c <- 0;
+    $while (c < lim) {
+        $if (__atomic_load64__((&pool_state[p * 256 + c]) as ptr) == PCH_ABSENT) {
+            $if (!bud_grant(pool_chunk_bytes[p], false)) { pool_denied[p] <- pool_denied[p] + 1; $ret NIL; }
+            $if (__atomic_cas64__((&pool_state[p * 256 + c]) as ptr, PCH_ABSENT, PCH_LIVE) == PCH_ABSENT) {
+                __atomic_add64__((&pool_committed[p]) as ptr, 1);
+                pool_grows[p] <- pool_grows[p] + 1;
+                $var: uint64 r2 <- pool_take_in_chunk(p, c);
+                $if (r2 != NIL) { $ret r2; }
+            } $else { bud_return(pool_chunk_bytes[p]); }
+        }
+        c <- c + 1;
+    }
+    pool_denied[p] <- pool_denied[p] + 1;
+    $ret NIL;
+}
+$fn: pool_free(p: uint64, row: uint64) -> void {
+    $var: uint64 c <- row / pool_rows[p];
+    $var: uint64 key <- p * 256 + c;
+    $var: uint64 w <- (row % pool_rows[p]) / 64;
+    $var: uint64 b <- row % 64;
+    $var: uint64 tries <- 0;
+    $while (tries < 64) {
+        $var: uint64 x <- __atomic_load64__((&pool_bits[key * 16 + w]) as ptr);
+        $if ((x & (1 <&s b)) == 0) { $ret; }
+        $if (__atomic_cas64__((&pool_bits[key * 16 + w]) as ptr, x, x & (~(1 <&s b))) == x) {
+            __atomic_add64__((&pool_live[key]) as ptr, ATOMIC_MINUS_ONE);
+            __atomic_add64__((&pool_rows_live[p]) as ptr, ATOMIC_MINUS_ONE);
+            $ret;
+        }
+        tries <- tries + 1;
+    }
+}
+# ASYNC: releases up to max_chunks idle chunks above the base (empty chunks only; a chunk that an allocator touched meanwhile is restored); returns the number released
+$fn: pool_shrink(p: uint64, max_chunks: uint64) -> uint64 {
+    $var: uint64 done <- 0;
+    $var: uint64 c <- pool_max_chunks[p];
+    $while (c > pool_base_chunks[p] && done < max_chunks) {
+        c <- c - 1;
+        $var: uint64 key <- p * 256 + c;
+        $if (__atomic_load64__((&pool_state[key]) as ptr) == PCH_LIVE && __atomic_load64__((&pool_live[key]) as ptr) == 0) {
+            $if (__atomic_cas64__((&pool_state[key]) as ptr, PCH_LIVE, PCH_RETIRING) == PCH_LIVE) {
+                $if (__atomic_load64__((&pool_live[key]) as ptr) == 0) {
+                    __atomic_store64__((&pool_state[key]) as ptr, PCH_ABSENT);
+                    __atomic_add64__((&pool_committed[p]) as ptr, ATOMIC_MINUS_ONE);
+                    pool_shrinks[p] <- pool_shrinks[p] + 1;
+                    bud_return(pool_chunk_bytes[p]);
+                    done <- done + 1;
+                } $else { __atomic_store64__((&pool_state[key]) as ptr, PCH_LIVE); }
+            }
+        }
+    }
+    $ret done;
+}
+
 # ---- 4. the task table ----------------------------------------------------------------------------------------------------------------------
 # One row per waiting asynchronous task: the dependency counter (outstanding predecessors plus one guard until the task is submitted), the successor
 # list (a lock-free stack of edges; the head is DONE_MARK once the task completed, so an edge can never be added to a finished predecessor), the
@@ -312,18 +585,14 @@ $var: Arr[uint64:65536] task_submit_tick;
 $var: Arr[uint64:65536] task_mark;
 $var: Arr[uint64:262144] edge_to;
 $var: Arr[uint64:262144] edge_next;
-$var: uint64 task_bump;
-$var: uint64 edge_bump;
 $var: uint64 ticket_counter;
 $var: uint64 mark_stamp;
 $var: uint64 logical_tick;
 $var: uint64 live_tasks;
 
-$const: uint64 IR_TASK_FREE   <- 0;
-$const: uint64 IR_EDGE_FREE   <- 1;
-$const: uint64 IR_OVF_FREE    <- 2;
-$const: uint64 IR_CANCEL_WORK <- 3;
-$const: uint64 IR_FIRST_FREE  <- 8;      # ring ids from here on are assigned by the other modules
+$const: uint64 IR_FIRST_FREE  <- 0;      # ring ids are assigned by the other modules
+$var: Arr[uint64:65536] task_cancel_next;
+$var: uint64 cancel_head;
 
 $var: uint64 kernel_ready;
 
@@ -343,17 +612,14 @@ $fn: task_state_cas(idx: uint64, from: uint64, to: uint64) -> bool {
 $fn: task_state_now(idx: uint64) -> uint64 { $ret __atomic_load64__((&task_state[idx]) as ptr); }
 $fn: task_pending_now(idx: uint64) -> uint64 { $ret __atomic_load64__((&task_pending[idx]) as ptr); }
 
-# COMPUTE (boot time): the free lists and the cancellation work ring; idempotent
+# COMPUTE (boot time): configuration defaults, the chunk pools with their base chunks, the gate ledger; idempotent. Nothing is installed beyond the base.
 $fn: kernel_boot_storage() -> int64 {
     $if (kernel_ready == 1) { $ret R_OK; }
-    $var: int64 r <- ir_define(IR_TASK_FREE, 65536);
-    $if (r != R_OK) { $ret r; }
-    r <- ir_define(IR_EDGE_FREE, 262144);
-    $if (r != R_OK) { $ret r; }
-    r <- ir_define(IR_OVF_FREE, 32768);
-    $if (r != R_OK) { $ret r; }
-    r <- ir_define(IR_CANCEL_WORK, 65536);
-    $if (r != R_OK) { $ret r; }
+    $if (cfg_ready == 0) { cfg_default(); cfg_ready <- 1; }
+    $if (bud_limit == 0) { bud_limit <- cfg[CFG_BUDGET_BYTES]; }
+    pool_boot(POOL_TASK, 256, 256 * 128, cfg[CFG_TASK_BASE], cfg[CFG_TASK_MAX]);
+    pool_boot(POOL_EDGE, 1024, 1024 * 16, cfg[CFG_EDGE_BASE], cfg[CFG_EDGE_MAX]);
+    pool_boot(POOL_OVF, 256, 256 * 64, cfg[CFG_OVF_BASE], cfg[CFG_OVF_MAX]);
     gate_ledger_init();
     ticket_counter <- 1;
     gate_strict <- 1;
@@ -370,14 +636,8 @@ $fn: kernel_now() -> uint64 { $ret __atomic_load64__((&logical_tick) as ptr); }
 # COMPUTE: a new task, state NEW, counter 1 (the guard); returns the instruction id or NIL when the table is full
 $fn: task_new(lane: uint64, payload: uint64, sig: uint64, flags: uint64) -> uint64 {
     $if (lane >= LANE_COUNT) { $ret NIL; }
-    $var: PopResult f <- ir_pop(IR_TASK_FREE);
-    $var: uint64 idx <- 0;
-    $if (f.status == R_OK) { idx <- f.value; }
-    $else {
-        $var: uint64 b <- __atomic_add64__((&task_bump) as ptr, 1);
-        $if (b >= TASK_MAX) { __atomic_add64__((&task_bump) as ptr, ATOMIC_MINUS_ONE); $ret NIL; }
-        idx <- b;
-    }
+    $var: uint64 idx <- pool_alloc(POOL_TASK, true);
+    $if (idx == NIL) { $ret NIL; }
     $var: uint64 gen <- task_gen[idx] + 1;
     task_gen[idx] <- gen;
     task_pending[idx] <- 1;
@@ -401,15 +661,27 @@ $fn: task_new(lane: uint64, payload: uint64, sig: uint64, flags: uint64) -> uint
 $fn: task_release(idx: uint64) -> void {
     __atomic_store64__((&task_state[idx]) as ptr, TS_FREE);
     __atomic_add64__((&live_tasks) as ptr, ATOMIC_MINUS_ONE);
-    ir_push(IR_TASK_FREE, idx);
+    pool_free(POOL_TASK, idx);
+}
+# reap: the owner has read the result of a finished task (done, failed or cancelled) and gives the row back
+$fn: pipe_reap(instr: uint64) -> int64 {
+    $var: uint64 idx <- instr_row(instr);
+    $if (idx == NIL) { $ret R_NO_TASK; }
+    $var: uint64 s <- task_state_now(idx);
+    $if (s != TS_DONE && s != TS_FAILED && s != TS_CANCELLED) { $ret R_BAD_STATE; }
+    task_release(idx);
+    $ret R_OK;
 }
 
-$fn: edge_alloc() -> uint64 {
-    $var: PopResult f <- ir_pop(IR_EDGE_FREE);
-    $if (f.status == R_OK) { $ret f.value; }
-    $var: uint64 b <- __atomic_add64__((&edge_bump) as ptr, 1);
-    $if (b >= EDGE_MAX) { __atomic_add64__((&edge_bump) as ptr, ATOMIC_MINUS_ONE); $ret NIL; }
-    $ret b;
+$fn: edge_alloc() -> uint64 { $ret pool_alloc(POOL_EDGE, true); }
+# the rows that can hold a task: scans of the task table stop at the end of the highest installed chunk
+$fn: task_rows_limit() -> uint64 {
+    $var: uint64 c <- pool_max_chunks[POOL_TASK];
+    $while (c > 0) {
+        c <- c - 1;
+        $if (pool_state[POOL_TASK * 256 + c] != PCH_ABSENT) { $ret (c + 1) * pool_rows[POOL_TASK]; }
+    }
+    $ret 0;
 }
 
 # is task `target` reachable from `start` along successor edges (iterative depth first search with a stamp, no recursion)
@@ -453,7 +725,7 @@ $fn: pipe_add_dep(pred_instr: uint64, succ_instr: uint64) -> int64 {
         $var: uint64 head <- __atomic_load64__((&task_succ[p]) as ptr);
         $if (head == DONE_MARK) {
             __atomic_add64__((&task_pending[s]) as ptr, ATOMIC_MINUS_ONE);
-            ir_push(IR_EDGE_FREE, e);
+            pool_free(POOL_EDGE, e);
             $var: uint64 ps <- task_state_now(p);
             $if ((ps == TS_FAILED || ps == TS_CANCELLED) && (task_flags[s] & TF_CONTINUE_ON_ERROR) == 0) {
                 task_err[s] <- E_UC_CANCELLED as uint64;
@@ -481,6 +753,16 @@ $fn: ready_push(idx: uint64) -> void {
         tries <- tries + 1;
     }
 }
+# the cancellation work stack: tasks that were cancelled and whose dependents still have to be released (lock-free push, one exchange to take all; no ABA)
+$fn: cancel_push(t: uint64) -> void {
+    $var: uint64 tries <- 0;
+    $while (tries < 1000000) {
+        $var: uint64 head <- __atomic_load64__((&cancel_head) as ptr);
+        task_cancel_next[t] <- head;
+        $if (__atomic_cas64__((&cancel_head) as ptr, head, t + 1) == head) { $ret; }
+        tries <- tries + 1;
+    }
+}
 
 # a predecessor finished: decrement every successor, the one that reaches zero is made ready (the state CAS decides who does it, exactly once);
 # with an error, every successor that did not opt for continue_on_error is cancelled by that error and its own successors follow (work ring, no recursion)
@@ -490,7 +772,7 @@ $fn: release_one(idx: uint64) -> void {
     $while (e != 0 && e != DONE_MARK) {
         $var: uint64 s <- edge_to[e - 1];
         $var: uint64 nx <- edge_next[e - 1];
-        ir_push(IR_EDGE_FREE, e - 1);
+        pool_free(POOL_EDGE, e - 1);
         $var: uint64 old <- __atomic_add64__((&task_pending[s]) as ptr, ATOMIC_MINUS_ONE);
         $if (err != 0 && (task_flags[s] & TF_CONTINUE_ON_ERROR) == 0) {
             $if (task_err[s] == 0) { task_err[s] <- E_UC_CANCELLED as uint64; task_cause[s] <- err; }
@@ -500,7 +782,7 @@ $fn: release_one(idx: uint64) -> void {
                 $var: bool c1 <- task_state_cas(s, TS_ADMITTED, TS_CANCELLED);
                 $var: bool c2 <- c1;
                 $if (!c1) { c2 <- task_state_cas(s, TS_NEW, TS_CANCELLED); }
-                $if (c2) { ir_push(IR_CANCEL_WORK, s); }
+                $if (c2) { cancel_push(s); }
             } $else {
                 $if (task_state_cas(s, TS_ADMITTED, TS_READY)) { ready_push(s); }
             }
@@ -510,10 +792,12 @@ $fn: release_one(idx: uint64) -> void {
 }
 $fn: release_dependents(idx: uint64) -> void {
     release_one(idx);
-    $var: PopResult w <- ir_pop(IR_CANCEL_WORK);
-    $while (w.status == R_OK) {
-        release_one(w.value);
-        w <- ir_pop(IR_CANCEL_WORK);
+    $var: uint64 h <- __atomic_xchg64__((&cancel_head) as ptr, 0);
+    $while (h != 0) {
+        $var: uint64 t <- h - 1;
+        h <- task_cancel_next[t];
+        release_one(t);
+        $if (h == 0) { h <- __atomic_xchg64__((&cancel_head) as ptr, 0); }
     }
 }
 
@@ -568,16 +852,134 @@ $var: uint64 frozen_refusals;
 
 $struct: ClaimSnap { uint64 word; uint64 pos; uint64 epoch; int64 status; }
 
-# COMPUTE (boot time): stamps the slot sequences of all rings
+# the lanes are chains of segments: a lane is a table of segment entries (tag = segment number plus one, chunk id plus one); a position names its segment, its
+# slot is the position inside the chunk. A producer that finds its segment missing installs it (not on an interrupt path), the dispatcher retires segments that
+# were consumed completely, and the proactive growth keeps headroom segments ahead of the claim position. Slot sequences are stamped with the positions of
+# the segment when it is installed, so a slot of a retired segment can never be confused with a live one (the sequence compare is the guard, as in the plain ring).
+$var: Arr[uint64:1024] rseg;
+$var: Arr[uint64:16] rc_bits;
+$var: Arr[uint64:4] seg_installed;
+$var: Arr[uint64:4] seg_peak;
+$var: Arr[uint64:4] seg_installs;
+$var: Arr[uint64:4] seg_retires;
+$var: Arr[uint64:4] seg_released_idle;
+$var: Arr[uint64:4] growth_wanted;
+$var: Arr[uint64:4] idle_ticks;
+$var: Arr[uint64:4] last_enq_seen;
+$var: uint64 ring_retiring_marker;
+
+$fn: rc_alloc() -> uint64 {
+    $var: uint64 w <- 0;
+    $while (w < 16) {
+        $var: uint64 tries <- 0;
+        $while (tries < 64) {
+            $var: uint64 x <- __atomic_load64__((&rc_bits[w]) as ptr);
+            $if (x == ATOMIC_MINUS_ONE) { $break; }
+            $var: uint64 b <- lowest_zero_bit(x);
+            $if (__atomic_cas64__((&rc_bits[w]) as ptr, x, x | (1 <&s b)) == x) { $ret w * 64 + b; }
+            tries <- tries + 1;
+        }
+        w <- w + 1;
+    }
+    $ret NIL;
+}
+$fn: rc_free(id: uint64) -> void {
+    $var: uint64 w <- id / 64;
+    $var: uint64 b <- id % 64;
+    $var: uint64 tries <- 0;
+    $while (tries < 64) {
+        $var: uint64 x <- __atomic_load64__((&rc_bits[w]) as ptr);
+        $if (__atomic_cas64__((&rc_bits[w]) as ptr, x, x & (~(1 <&s b))) == x) { $ret; }
+        tries <- tries + 1;
+    }
+}
+$fn: seg_entry(lane: uint64, k: uint64) -> uint64 { $ret __atomic_load64__((&rseg[lane * SEG_TABLE + (k & (SEG_TABLE - 1))]) as ptr); }
+# the slot array index of a position, or NIL when its segment is not installed
+$fn: seg_slot(lane: uint64, pos: uint64) -> uint64 {
+    $var: uint64 k <- pos >&s SEG_SHIFT;
+    $var: uint64 e <- seg_entry(lane, k);
+    $if (e == 0 || (e >&s 16) != k + 1) { $ret NIL; }
+    $ret ((e & 0xFFFF) - 1) * SEG_CAP + (pos & SEG_MASK);
+}
+# install segment k of a lane: budget first (a denial is the backpressure signal), a chunk, the sequence stamps, then one compare-and-swap that publishes the entry
+$fn: seg_install(lane: uint64, k: uint64) -> int64 {
+    $var: uint64 dk <- __atomic_load64__((&wdeq[lane]) as ptr) >&s SEG_SHIFT;
+    $if (k < dk) { $ret R_BAD_STATE; }
+    $if (k >= dk + cfg[CFG_MAX_SLOTS_LANE] / SEG_CAP) { $ret R_CAPACITY; }
+    $var: uint64 slot <- lane * SEG_TABLE + (k & (SEG_TABLE - 1));
+    $var: uint64 cur <- __atomic_load64__((&rseg[slot]) as ptr);
+    $if (cur != 0) {
+        $if ((cur >&s 16) == k + 1) { $ret R_OK; }
+        $ret R_BUSY;
+    }
+    $if (!bud_grant(SEG_BYTES, false)) { growth_wanted[lane] <- 1; $ret R_BUDGET; }
+    $var: uint64 ch <- rc_alloc();
+    $if (ch == NIL) { bud_return(SEG_BYTES); $ret R_CAPACITY; }
+    $var: uint64 i <- 0;
+    $while (i < SEG_CAP) { wslots[ch * SEG_CAP + i].seq <- k * SEG_CAP + i; i <- i + 1; }
+    $if (__atomic_cas64__((&rseg[slot]) as ptr, 0, ((k + 1) <&s 16) | (ch + 1)) != 0) {
+        rc_free(ch);
+        bud_return(SEG_BYTES);
+        $ret R_OK;
+    }
+    __atomic_add64__((&seg_installed[lane]) as ptr, 1);
+    seg_installs[lane] <- seg_installs[lane] + 1;
+    $if (seg_installed[lane] > seg_peak[lane]) { seg_peak[lane] <- seg_installed[lane]; }
+    growth_wanted[lane] <- 0;
+    $ret R_OK;
+}
+# retire a segment that the dispatcher consumed completely
+$fn: seg_retire(lane: uint64, k: uint64) -> void {
+    $var: uint64 slot <- lane * SEG_TABLE + (k & (SEG_TABLE - 1));
+    $var: uint64 e <- __atomic_load64__((&rseg[slot]) as ptr);
+    $if (e == 0 || (e >&s 16) != k + 1) { $ret; }
+    __atomic_store64__((&rseg[slot]) as ptr, 0);
+    rc_free((e & 0xFFFF) - 1);
+    bud_return(SEG_BYTES);
+    __atomic_add64__((&seg_installed[lane]) as ptr, ATOMIC_MINUS_ONE);
+    seg_retires[lane] <- seg_retires[lane] + 1;
+}
+# release an installed segment AHEAD of the claim position (idle shrink). Safe against producers: the entry is first made unusable (a lookup then fails), then the
+# claim position is read again; if it reached the segment meanwhile the entry is restored, otherwise the chunk is freed. A producer that read the old entry can
+# only be working on a position of an earlier segment, because a position inside this segment is claimed only after the position word crossed into it.
+$fn: seg_release_ahead(lane: uint64, k: uint64) -> bool {
+    $var: uint64 slot <- lane * SEG_TABLE + (k & (SEG_TABLE - 1));
+    $var: uint64 e <- __atomic_load64__((&rseg[slot]) as ptr);
+    $if (e == 0 || (e >&s 16) != k + 1) { $ret false; }
+    $if (__atomic_cas64__((&rseg[slot]) as ptr, e, SEG_RETIRING) != e) { $ret false; }
+    $var: uint64 pos <- word_pos(__atomic_load64__((&wenq[lane]) as ptr));
+    $if ((pos >&s SEG_SHIFT) >= k) {
+        __atomic_store64__((&rseg[slot]) as ptr, e);
+        $ret false;
+    }
+    __atomic_store64__((&rseg[slot]) as ptr, 0);
+    rc_free((e & 0xFFFF) - 1);
+    bud_return(SEG_BYTES);
+    __atomic_add64__((&seg_installed[lane]) as ptr, ATOMIC_MINUS_ONE);
+    seg_released_idle[lane] <- seg_released_idle[lane] + 1;
+    $ret true;
+}
+
+# COMPUTE (boot time): the base segments of every lane (forced against the budget: the base is the fixed cost)
 $fn: waitlist_boot() -> int64 {
     $if (waitlist_ready == 1) { $ret R_OK; }
+    $if (kernel_ready == 0) { kernel_boot_storage(); }
     $var: uint64 lane <- 0;
     $while (lane < LANE_COUNT) {
-        $var: uint64 i <- 0;
-        $while (i < RING_CAP) { wslots[lane * RING_CAP + i].seq <- i; i <- i + 1; }
         wenq[lane] <- 0;
         wdeq[lane] <- 0;
         inbox_head[lane] <- 0;
+        $var: uint64 k <- 0;
+        $while (k < cfg[CFG_INITIAL_SEGMENTS]) {
+            $var: uint64 ch <- rc_alloc();
+            $var: uint64 i <- 0;
+            $while (i < SEG_CAP) { wslots[ch * SEG_CAP + i].seq <- k * SEG_CAP + i; i <- i + 1; }
+            rseg[lane * SEG_TABLE + k] <- ((k + 1) <&s 16) | (ch + 1);
+            bud_grant(SEG_BYTES, true);
+            seg_installed[lane] <- seg_installed[lane] + 1;
+            seg_peak[lane] <- seg_installed[lane];
+            k <- k + 1;
+        }
         lane <- lane + 1;
     }
     waitlist_ready <- 1;
@@ -593,14 +995,15 @@ $fn: wl_claim_load(lane: uint64) -> ClaimSnap {
     $var: ClaimSnap s;
     $var: uint64 word <- __atomic_load64__((&wenq[lane]) as ptr);
     $var: uint64 pos <- word_pos(word);
-    $var: uint64 idx <- lane * RING_CAP + (pos & RING_MASK);
-    $var: uint64 seq <- __atomic_load64__((&wslots[idx].seq) as ptr);
-    $var: int64 dif <- (seq as int64) - (pos as int64);
+    $var: uint64 idx <- seg_slot(lane, pos);
     s.word <- word;
     s.pos <- pos;
     s.epoch <- word_epoch(word);
     s.status <- R_OK;
     $if ((s.epoch & 1) == 1) { s.status <- R_FROZEN; $ret s; }
+    $if (idx == NIL) { s.status <- R_NO_SEGMENT; $ret s; }
+    $var: uint64 seq <- __atomic_load64__((&wslots[idx].seq) as ptr);
+    $var: int64 dif <- (seq as int64) - (pos as int64);
     $if (dif < 0) { s.status <- R_FULL; }
     $if (dif > 0) { s.status <- R_RETRY; }
     $ret s;
@@ -614,7 +1017,8 @@ $fn: wl_claim_commit(lane: uint64, snap: ClaimSnap) -> int64 {
 }
 # the claimed slot is ours alone: ordinary stores, then one store that makes it visible
 $fn: wl_publish(lane: uint64, pos: uint64, instr: uint64, payload: uint64, sig: uint64, ticket: uint64, pending: uint64, flags: uint64) -> void {
-    $var: uint64 idx <- lane * RING_CAP + (pos & RING_MASK);
+    $var: uint64 idx <- seg_slot(lane, pos);
+    $if (idx == NIL) { $ret; }
     wslots[idx].trace <- pos;
     wslots[idx].instr <- instr;
     wslots[idx].payload <- payload;
@@ -637,18 +1041,44 @@ $var: Arr[uint64:32768] ovf_flags;
 $var: Arr[uint64:32768] ovf_next;
 $var: Arr[uint64:32768] ovf_tmp;
 $var: uint64 ovf_head;
-$var: uint64 ovf_bump;
+
 $var: uint64 ovf_count;
 
-$fn: ovf_push(lane: uint64, instr: uint64, payload: uint64, sig: uint64, ticket: uint64, pending: uint64, flags: uint64) -> int64 {
-    $var: PopResult f <- ir_pop(IR_OVF_FREE);
-    $var: uint64 n <- 0;
-    $if (f.status == R_OK) { n <- f.value; }
-    $else {
-        $var: uint64 b <- __atomic_add64__((&ovf_bump) as ptr, 1);
-        $if (b >= OVF_MAX) { __atomic_add64__((&ovf_bump) as ptr, ATOMIC_MINUS_ONE); $ret R_CAPACITY; }
-        n <- b;
+# overflow nodes: rows of the overflow pool (grown and released with the load) plus a small emergency reserve that is committed at boot and never released, so
+# the interrupt path can always divert a record without any growth
+$const: uint64 OVF_EMERG_BASE <- 30720;
+$const: uint64 OVF_EMERG_ROWS <- 64;
+$var: uint64 emg_bits;
+$var: uint64 emg_used_total;
+$fn: ovf_node_alloc(may_grow: bool) -> uint64 {
+    $var: uint64 n <- pool_alloc(POOL_OVF, may_grow);
+    $if (n != NIL) { $ret n; }
+    $var: uint64 tries <- 0;
+    $while (tries < 64) {
+        $var: uint64 x <- __atomic_load64__((&emg_bits) as ptr);
+        $if (x == ATOMIC_MINUS_ONE) { $ret NIL; }
+        $var: uint64 b <- lowest_zero_bit(x);
+        $if (__atomic_cas64__((&emg_bits) as ptr, x, x | (1 <&s b)) == x) { emg_used_total <- emg_used_total + 1; $ret OVF_EMERG_BASE + b; }
+        tries <- tries + 1;
     }
+    $ret NIL;
+}
+$fn: ovf_node_free(n: uint64) -> void {
+    $if (n >= OVF_EMERG_BASE) {
+        $var: uint64 b <- n - OVF_EMERG_BASE;
+        $var: uint64 tries <- 0;
+        $while (tries < 64) {
+            $var: uint64 x <- __atomic_load64__((&emg_bits) as ptr);
+            $if (__atomic_cas64__((&emg_bits) as ptr, x, x & (~(1 <&s b))) == x) { $ret; }
+            tries <- tries + 1;
+        }
+        $ret;
+    }
+    pool_free(POOL_OVF, n);
+}
+$fn: ovf_push(lane: uint64, instr: uint64, payload: uint64, sig: uint64, ticket: uint64, pending: uint64, flags: uint64, may_grow: bool) -> int64 {
+    $var: uint64 n <- ovf_node_alloc(may_grow);
+    $if (n == NIL) { $ret R_CAPACITY; }
     ovf_lane[n] <- lane;
     ovf_instr[n] <- instr;
     ovf_payload[n] <- payload;
@@ -672,7 +1102,7 @@ $fn: ovf_push(lane: uint64, instr: uint64, payload: uint64, sig: uint64, ticket:
 # ENQUEUE (the sealed interface enqueue(slot, priority) is reserve plus publish; here as one step with the bounded retry rule R = CLAIM_ATTEMPTS):
 # returns R_OK when the record is in the ring, R_DIVERTED when it went to the overflow list (full, frozen or contended: never dropped),
 # R_CAPACITY when even the overflow list is exhausted (ERR_RING0_PIPELINE_CAPACITY_EXCEEDED)
-$fn: pipe_enqueue(lane: uint64, instr: uint64, payload: uint64, sig: uint64, ticket: uint64, pending: uint64, flags: uint64) -> int64 {
+$fn: pipe_enqueue(lane: uint64, instr: uint64, payload: uint64, sig: uint64, ticket: uint64, pending: uint64, flags: uint64, isr: bool) -> int64 {
     $if (lane >= LANE_COUNT) { $ret R_BAD_ARG; }
     $var: uint64 attempt <- 0;
     $var: int64 why <- R_BUSY;
@@ -680,6 +1110,12 @@ $fn: pipe_enqueue(lane: uint64, instr: uint64, payload: uint64, sig: uint64, tic
         $var: ClaimSnap s <- wl_claim_load(lane);
         $if (s.status == R_FROZEN) { why <- R_FROZEN; frozen_refusals <- frozen_refusals + 1; $break; }
         $if (s.status == R_FULL) { why <- R_FULL; $break; }
+        $if (s.status == R_NO_SEGMENT) {
+            # the segment of this position is not installed: an interrupt path never grows, it diverts and asks for growth; others install it
+            growth_wanted[lane] <- 1;
+            $if (isr) { why <- R_NO_SEGMENT; $break; }
+            $if (seg_install(lane, s.pos >&s SEG_SHIFT) == R_BUDGET) { why <- R_BUDGET; $break; }
+        }
         $if (s.status == R_OK) {
             $if (wl_claim_commit(lane, s) == R_OK) {
                 wl_publish(lane, s.pos, instr, payload, sig, ticket, pending, flags);
@@ -689,7 +1125,7 @@ $fn: pipe_enqueue(lane: uint64, instr: uint64, payload: uint64, sig: uint64, tic
         }
         attempt <- attempt + 1;
     }
-    $var: int64 o <- ovf_push(lane, instr, payload, sig, ticket, pending, flags);
+    $var: int64 o <- ovf_push(lane, instr, payload, sig, ticket, pending, flags, !isr);
     $if (o == R_OK) { __atomic_add64__((&diverted_total) as ptr, 1); $ret R_DIVERTED; }
     $ret R_CAPACITY;
 }
@@ -697,7 +1133,7 @@ $fn: pipe_enqueue(lane: uint64, instr: uint64, payload: uint64, sig: uint64, tic
 $fn: pipe_enqueue_gated(w: uint64, lane: uint64, instr: uint64, payload: uint64, sig: uint64, ticket: uint64, pending: uint64, flags: uint64) -> int64 {
     $if (gate_enter(w, GATE_SLOT_CLAIM) != R_OK) { $ret R_NESTED_GATE; }
     gate_ops(w, 3);
-    $var: int64 r <- pipe_enqueue(lane, instr, payload, sig, ticket, pending, flags);
+    $var: int64 r <- pipe_enqueue(lane, instr, payload, sig, ticket, pending, flags, false);
     gate_ops(w, 1);
     $if (r == R_OK) { gate_ops(w, 8); }
     $var: int64 g <- gate_exit(w);
@@ -706,15 +1142,18 @@ $fn: pipe_enqueue_gated(w: uint64, lane: uint64, instr: uint64, payload: uint64,
 }
 
 # SUBMIT: a task becomes visible to the dispatcher. Drops the guard of the counter and enqueues the record (ticket = arrival order at submit).
-$fn: pipe_submit(instr: uint64) -> int64 {
+$fn: pipe_submit_mode(instr: uint64, isr: bool) -> int64 {
     $var: uint64 idx <- instr_row(instr);
     $if (idx == NIL) { $ret R_NO_TASK; }
     $if (!task_state_cas(idx, TS_NEW, TS_SUBMITTED)) { $ret R_BAD_STATE; }
     task_ticket[idx] <- __atomic_add64__((&ticket_counter) as ptr, 1);
     task_submit_tick[idx] <- kernel_now();
     $var: uint64 old <- __atomic_add64__((&task_pending[idx]) as ptr, ATOMIC_MINUS_ONE);
-    $ret pipe_enqueue(task_lane[idx], instr, task_payload[idx], task_sig[idx], task_ticket[idx], old - 1, task_flags[idx]);
+    $ret pipe_enqueue(task_lane[idx], instr, task_payload[idx], task_sig[idx], task_ticket[idx], old - 1, task_flags[idx], isr);
 }
+$fn: pipe_submit(instr: uint64) -> int64 { $ret pipe_submit_mode(instr, false); }
+# the submit of an interrupt top half: never grows anything, a full or missing segment diverts to the overflow list (emergency reserve) and asks for growth
+$fn: pipe_submit_isr(instr: uint64) -> int64 { $ret pipe_submit_mode(instr, true); }
 
 # ---- the ready heaps (one consumer: the dispatcher of the lane) ----
 $var: Arr[uint64:262144] hp_key;
@@ -804,13 +1243,16 @@ $fn: pipe_scan(lane: uint64, budget: uint64) -> uint64 {
     $var: uint64 n <- 0;
     $while (n < budget) {
         $var: uint64 pos <- __atomic_load64__((&wdeq[lane]) as ptr);
-        $var: uint64 idx <- lane * RING_CAP + (pos & RING_MASK);
+        $var: uint64 idx <- seg_slot(lane, pos);
+        $if (idx == NIL) { $break; }
         $var: uint64 s <- __atomic_load64__((&wslots[idx].seq) as ptr);
         $if (s != pos + 1) { $break; }
         $var: uint64 instr <- wslots[idx].instr;
-        __atomic_store64__((&wslots[idx].seq) as ptr, pos + RING_CAP);
+        __atomic_store64__((&wslots[idx].seq) as ptr, pos + 1099511627776);
         __atomic_store64__((&wdeq[lane]) as ptr, pos + 1);
+        $if (((pos + 1) & SEG_MASK) == 0) { seg_retire(lane, pos >&s SEG_SHIFT); }
         admit(instr);
+        tap_record(lane, pos, instr);
         n <- n + 1;
     }
     __atomic_store64__((&scan_busy[lane]) as ptr, 0);
@@ -854,7 +1296,7 @@ $fn: ovf_drain(budget: uint64) -> uint64 {
         }
         $if (done) {
             __atomic_add64__((&ovf_count) as ptr, ATOMIC_MINUS_ONE);
-            ir_push(IR_OVF_FREE, nd);
+            ovf_node_free(nd);
             moved <- moved + 1;
         } $else {
             # keep it: push the node itself back (it keeps its ticket, so the next drain sorts it again)
@@ -1067,7 +1509,7 @@ $fn: pipe_inject_edge(pred_instr: uint64, succ_instr: uint64) -> int64 {
 
 # one pass; returns 0 no cycle, 1 a victim was cancelled, 2 the fallback was requested; cyc_members (cyc_count of them) hold the reported cycle
 $fn: pipe_deadlock_scan() -> int64 {
-    $var: uint64 n <- task_bump;
+    $var: uint64 n <- task_rows_limit();
     $var: uint64 i <- 0;
     $while (i < n) { tj_index[i] <- 0; tj_on[i] <- 0; i <- i + 1; }
     tj_clock <- 0;
@@ -1370,8 +1812,8 @@ $fn: fsm_now() -> uint64 { $ret __atomic_load64__((&fsm_state) as ptr); }
 # Vector map: 0x00..0x1F processor traps, 0x20..0xEF user and device vectors, 0xF0..0xFE engine reserved, 0xFA disparity of the voting engine.
 
 $const: uint64 WORKERS_MAX   <- 64;
-$const: uint64 TH_CAP        <- 1024;
-$const: uint64 TH_MASK       <- 1023;
+$const: uint64 TH_CAP        <- 256;
+$const: uint64 TH_MASK       <- 255;
 $const: uint64 VEC_COUNT     <- 256;
 $const: uint64 VEC_TRAP_LAST <- 31;
 $const: uint64 VEC_ENGINE_FIRST <- 240;
@@ -1388,6 +1830,7 @@ $var: Arr[uint64:64] th_tail;
 $var: Arr[uint64:64] th_lost;
 $var: Arr[uint64:64] th_seqno;
 $var: Arr[uint64:64] th_acked;
+$var: Arr[uint64:64] th_attached;
 $var: Arr[uint64:256] irq_handler;
 $var: Arr[uint64:256] irq_bh;
 $var: Arr[uint64:256] irq_tier;
@@ -1437,6 +1880,7 @@ $fn: th_put(w: uint64, vector: uint64, status: uint64) -> int64 {
 # arriving while the worker holds the virtual mask is remembered in the pending bits and delivered at the matching enable.
 $fn: th_append(w: uint64, vector: uint64, status: uint64) -> int64 {
     $if (w >= WORKERS_MAX || vector >= VEC_COUNT) { $ret R_BAD_ARG; }
+    $if (th_attached[w] == 0) { $ret R_BAD_STATE; }
     $if (gate_enter(w, GATE_ISR_ACK) != R_OK) { $ret R_NESTED_GATE; }
     th_acked[w] <- th_acked[w] + 1;
     gate_ops(w, 2);
@@ -1465,7 +1909,7 @@ $fn: th_append(w: uint64, vector: uint64, status: uint64) -> int64 {
 $fn: th_append_wake(w: uint64, vector: uint64, status: uint64, instr: uint64) -> int64 {
     $var: int64 r <- th_append(w, vector, status);
     $if (instr != NIL) {
-        $var: int64 s <- pipe_submit(instr);
+        $var: int64 s <- pipe_submit_isr(instr);
         $if (s != R_OK && s != R_DIVERTED) { $ret s; }
     }
     $ret r;
@@ -1575,6 +2019,7 @@ $const: uint64 CH_ECC_SCRUB     <- 11;
 $const: uint64 CH_MAPS_AUDIT    <- 12;
 $const: uint64 CH_STORM_WINDOW  <- 13;
 $const: uint64 CH_WATCHDOG      <- 14;
+$const: uint64 CH_SIZING        <- 15;
 $const: uint64 CH_COUNT         <- 16;
 $var: Arr[uint64:16] cycle_period;
 $var: Arr[uint64:16] cycle_lane;
@@ -1591,7 +2036,7 @@ $fn: cycle_boot() -> void {
     cycle_set(CH_SPEC_VALIDATE, 1, LANE_STANDARD); cycle_set(CH_TIMER_WHEEL, 1, LANE_STANDARD); cycle_set(CH_EPOCH_ADVANCE, 1, LANE_BACKGROUND);
     cycle_set(CH_CLONE_CONTROL, 1, LANE_BACKGROUND); cycle_set(CH_PRESSURE, 100, LANE_BACKGROUND); cycle_set(CH_CHECKPOINT, 25, LANE_BACKGROUND);
     cycle_set(CH_GOT_ROTATION, 5, LANE_STANDARD);  cycle_set(CH_ECC_SCRUB, 10, LANE_BACKGROUND); cycle_set(CH_MAPS_AUDIT, 100, LANE_BACKGROUND);
-    cycle_set(CH_STORM_WINDOW, 100, LANE_BACKGROUND); cycle_set(CH_WATCHDOG, 5, LANE_BACKGROUND);
+    cycle_set(CH_STORM_WINDOW, 100, LANE_BACKGROUND); cycle_set(CH_WATCHDOG, 5, LANE_BACKGROUND); cycle_set(CH_SIZING, 1, LANE_BACKGROUND);
     cycle_ready <- 1;
 }
 $fn: cycle_tick(now: uint64) -> uint64 {
@@ -1724,7 +2169,7 @@ $fn: pipe_submit_limited(instr: uint64, c: uint64, cost: uint64, now: uint64) ->
     task_ticket[idx] <- __atomic_add64__((&ticket_counter) as ptr, 1);
     task_submit_tick[idx] <- kernel_now();
     $var: uint64 old <- __atomic_add64__((&task_pending[idx]) as ptr, ATOMIC_MINUS_ONE);
-    $var: int64 o <- ovf_push(task_lane[idx], instr, task_payload[idx], task_sig[idx], task_ticket[idx], old - 1, task_flags[idx]);
+    $var: int64 o <- ovf_push(task_lane[idx], instr, task_payload[idx], task_sig[idx], task_ticket[idx], old - 1, task_flags[idx], true);
     $if (o != R_OK) { $ret R_CAPACITY; }
     rl_diverted[c] <- rl_diverted[c] + 1;
     __atomic_add64__((&diverted_total) as ptr, 1);
@@ -1783,4 +2228,251 @@ $fn: pipe_snapshot() -> PipeSnapshot {
 $fn: pipe_wait_mean_milli(lane: uint64) -> uint64 {
     $if (served_per_lane[lane] == 0) { $ret 0; }
     $ret wait_sum_ticks[lane] * 1000 / served_per_lane[lane];
+}
+
+# ---- 12. dynamic sizing: growth and shrink, backpressure from the budget, the hooks of the $vmem controller ----------------------------------------------------
+# Nothing here allocates on an interrupt path. Growth runs in the bottom half (the sizing tick) or inline in a producer that finds its own segment missing;
+# shrinking runs only after the hysteresis of idle ticks (or at once under hard pressure). Every installation is granted by the budget; a denial is the
+# backpressure signal: the rate limiter sees a high queue saturation, the classes are halved, and a critical pressure asks for the synchronous fallback.
+# The controller reaches this module through these hooks only: pl_set_budget, pl_on_pressure, pl_footprint_report, pl_release_shrink, pl_can_grow.
+
+$var: uint64 th_fixed_bytes;
+$var: uint64 sizing_ticks;
+$var: uint64 sizing_grown;
+$var: uint64 sizing_released;
+$var: uint64 backpressure_ticks;
+$const: uint64 TH_RING_BYTES <- 6272;     # 256 records of vector, status and sequence plus the counters of one worker ring
+
+# a worker ring joins (accounting only; the ring itself is a fixed small array): forced against the budget, never grown
+$fn: th_attach(w: uint64) -> int64 {
+    $if (w >= WORKERS_MAX) { $ret R_BAD_ARG; }
+    $if (__atomic_cas64__((&th_attached[w]) as ptr, 0, 1) != 0) { $ret R_OK; }
+    bud_grant(TH_RING_BYTES, true);
+    th_fixed_bytes <- th_fixed_bytes + TH_RING_BYTES;
+    $ret R_OK;
+}
+$fn: th_detach(w: uint64) -> int64 {
+    $if (w >= WORKERS_MAX) { $ret R_BAD_ARG; }
+    $if (th_depth(w) != 0) { $ret R_BAD_STATE; }
+    $if (__atomic_cas64__((&th_attached[w]) as ptr, 1, 0) != 1) { $ret R_OK; }
+    bud_return(TH_RING_BYTES);
+    th_fixed_bytes <- th_fixed_bytes - TH_RING_BYTES;
+    $ret R_OK;
+}
+
+# fill of a lane in per mille of its installed slots
+$fn: pipe_fill_permille(lane: uint64) -> uint64 {
+    $var: uint64 cap <- seg_installed[lane] * SEG_CAP;
+    $if (cap == 0) { $ret 1000; }
+    $var: uint64 f <- pipe_depth_lane(lane) * 1000 / cap;
+    $if (f > 1000) { $ret 1000; }
+    $ret f;
+}
+
+# ASYNC: proactive growth of the lanes. Without pressure, a lane whose claim position passed the middle of its segment (or that is over the high watermark, or
+# whose producers asked for growth) gets headroom segments ahead of the claim position. Returns the number of segments installed.
+$fn: pipe_grow_tick() -> uint64 {
+    $if (bud_pressure >= 1) { $ret 0; }
+    $var: uint64 installed <- 0;
+    $var: uint64 lane <- 0;
+    $while (lane < LANE_COUNT) {
+        $var: uint64 pos <- word_pos(__atomic_load64__((&wenq[lane]) as ptr));
+        $var: uint64 k <- pos >&s SEG_SHIFT;
+        $var: bool need <- growth_wanted[lane] == 1 || (pos & SEG_MASK) >= SEG_CAP / 2 || pipe_fill_permille(lane) >= cfg[CFG_HIGH_WM];
+        $if (need) {
+            $var: uint64 j <- 0;
+            $var: uint64 steps <- 0;
+            $while (j <= cfg[CFG_HEADROOM_SEGMENTS] && steps < cfg[CFG_GROW_STEP] + cfg[CFG_HEADROOM_SEGMENTS]) {
+                $var: uint64 before <- seg_installs[lane];
+                seg_install(lane, k + j);
+                $if (seg_installs[lane] != before) { installed <- installed + 1; steps <- steps + 1; }
+                j <- j + 1;
+            }
+        }
+        lane <- lane + 1;
+    }
+    sizing_grown <- sizing_grown + installed;
+    $ret installed;
+}
+
+# ASYNC: idle shrink. A lane counts idle ticks while its claim position does not move and its fill is below the low watermark; after the hysteresis (or at once
+# under hard pressure) the segments ahead of the claim position are released, shrink_step per lane and tick; the pools release their empty chunks above the base.
+$fn: pipe_shrink_tick() -> uint64 {
+    $var: uint64 released <- 0;
+    $var: bool hard <- bud_pressure >= 2;
+    $var: uint64 lane <- 0;
+    $while (lane < LANE_COUNT) {
+        $var: uint64 pos <- word_pos(__atomic_load64__((&wenq[lane]) as ptr));
+        $if (pos == last_enq_seen[lane] && pipe_fill_permille(lane) <= cfg[CFG_LOW_WM]) { idle_ticks[lane] <- idle_ticks[lane] + 1; } $else { idle_ticks[lane] <- 0; }
+        last_enq_seen[lane] <- pos;
+        $if (hard || idle_ticks[lane] >= cfg[CFG_HYSTERESIS_TICKS]) {
+            $var: uint64 k <- pos >&s SEG_SHIFT;
+            $var: uint64 m <- 8;
+            $var: uint64 got <- 0;
+            $while (m > 0 && got < cfg[CFG_SHRINK_STEP]) {
+                $if (seg_release_ahead(lane, k + m)) { got <- got + 1; released <- released + 1; }
+                m <- m - 1;
+            }
+        }
+        lane <- lane + 1;
+    }
+    $var: bool idle_all <- true;
+    lane <- 0;
+    $while (lane < LANE_COUNT) { $if (idle_ticks[lane] < cfg[CFG_HYSTERESIS_TICKS]) { idle_all <- false; } lane <- lane + 1; }
+    $if (hard || idle_all) {
+        $var: uint64 p <- 0;
+        $while (p < POOL_COUNT) { released <- released + pool_shrink(p, cfg[CFG_SHRINK_STEP]); p <- p + 1; }
+    }
+    sizing_released <- sizing_released + released;
+    $ret released;
+}
+
+# the pressure hook: level 0 none, 1 soft (no proactive growth, the rate limiter is throttled), 2 hard (no growth at all, idle chunks released at once, classes
+# halved), 3 critical (as hard and the synchronous fallback is asked); lower levels restore what was throttled
+$fn: pl_on_pressure(level: uint64) -> void {
+    $var: uint64 lv <- level;
+    $if (lv > 3) { lv <- 3; }
+    bud_pressure <- lv;
+    $if (lv == 0) { rl_pressure <- 0; }
+    $if (lv == 1) { rl_pressure <- 500; }
+    $if (lv >= 2) { rl_pressure <- 800; }
+    $var: uint64 c <- 0;
+    $while (c < RC_COUNT) { $if (lv >= 2) { rl_halve(c); } $else { rl_restore(c); } c <- c + 1; }
+    $if (lv >= 3) { fallback_requested <- 1; }
+}
+
+# ASYNC (interrupt cycle handler CH_SIZING): the backpressure that the budget exerts, then growth, then idle shrink. A denial in the last tick raises the queue
+# saturation seen by the rate limiter; the saturation also follows the fullest lane, so a lane that cannot grow throttles its producers instead of dropping.
+$fn: pipe_sizing_tick() -> void {
+    sizing_ticks <- sizing_ticks + 1;
+    $var: uint64 worst <- 0;
+    $var: uint64 lane <- 0;
+    $while (lane < LANE_COUNT) {
+        $var: uint64 f <- pipe_fill_permille(lane);
+        $if (f > worst) { worst <- f; }
+        lane <- lane + 1;
+    }
+    $if (bud_denied_tick > 0) { backpressure_ticks <- backpressure_ticks + 1; $if (worst < 900) { worst <- 900; } }
+    $if (worst >= cfg[CFG_HIGH_WM]) { rl_queue <- worst; } $else { rl_queue <- 0; }
+    bud_denied_tick <- 0;
+    pipe_grow_tick();
+    pipe_shrink_tick();
+}
+
+$struct: FootprintReport {
+    uint64 committed; uint64 limit; uint64 peak; uint64 reserved;
+    uint64 ring_segments; uint64 ring_bytes; uint64 task_chunks; uint64 task_bytes; uint64 edge_chunks; uint64 edge_bytes; uint64 ovf_chunks; uint64 ovf_bytes;
+    uint64 fixed_bytes; uint64 grows; uint64 shrinks; uint64 denied; uint64 pressure; uint64 backpressure_ticks;
+}
+# the footprint report for the controller: what is committed now, the budget, the peak, the address space reserved (static, committed by the OS only on touch)
+$fn: pl_footprint_report() -> FootprintReport {
+    $var: FootprintReport r;
+    r.committed <- __atomic_load64__((&bud_used) as ptr);
+    r.limit <- bud_limit;
+    r.peak <- bud_peak;
+    r.reserved <- 4 * 262144 * 64 / 4 + 16 * 65536 * 8 + 4 * 262144 * 8 + 262144 * 8 + 65536 * 24 + 32768 * 72;
+    r.ring_segments <- seg_installed[0] + seg_installed[1] + seg_installed[2] + seg_installed[3];
+    r.ring_bytes <- r.ring_segments * SEG_BYTES;
+    r.task_chunks <- pool_committed[POOL_TASK];
+    r.task_bytes <- r.task_chunks * pool_chunk_bytes[POOL_TASK];
+    r.edge_chunks <- pool_committed[POOL_EDGE];
+    r.edge_bytes <- r.edge_chunks * pool_chunk_bytes[POOL_EDGE];
+    r.ovf_chunks <- pool_committed[POOL_OVF];
+    r.ovf_bytes <- r.ovf_chunks * pool_chunk_bytes[POOL_OVF];
+    r.fixed_bytes <- th_fixed_bytes;
+    r.grows <- seg_installs[0] + seg_installs[1] + seg_installs[2] + seg_installs[3] + pool_grows[0] + pool_grows[1] + pool_grows[2];
+    r.shrinks <- seg_retires[0] + seg_retires[1] + seg_retires[2] + seg_retires[3] + seg_released_idle[0] + seg_released_idle[1] + seg_released_idle[2] + seg_released_idle[3] + pool_shrinks[0] + pool_shrinks[1] + pool_shrinks[2];
+    r.denied <- bud_denied;
+    r.pressure <- bud_pressure;
+    r.backpressure_ticks <- backpressure_ticks;
+    $ret r;
+}
+# the release hook: gives chunks back until the committed footprint is at most target (or nothing more can be released); returns the bytes released
+$fn: pl_release_shrink(target: uint64) -> uint64 {
+    $var: uint64 before <- __atomic_load64__((&bud_used) as ptr);
+    $var: uint64 rounds <- 0;
+    $while (__atomic_load64__((&bud_used) as ptr) > target && rounds < 64) {
+        $var: uint64 got <- 0;
+        $var: uint64 lane <- 0;
+        $while (lane < LANE_COUNT) {
+            $var: uint64 pos <- word_pos(__atomic_load64__((&wenq[lane]) as ptr));
+            $var: uint64 k <- pos >&s SEG_SHIFT;
+            $var: uint64 m <- 8;
+            $while (m > 0) { $if (seg_release_ahead(lane, k + m)) { got <- got + 1; } m <- m - 1; }
+            lane <- lane + 1;
+        }
+        $var: uint64 p <- 0;
+        $while (p < POOL_COUNT) { got <- got + pool_shrink(p, 4); p <- p + 1; }
+        $if (got == 0) { $break; }
+        rounds <- rounds + 1;
+    }
+    $var: uint64 after <- __atomic_load64__((&bud_used) as ptr);
+    $if (before > after) { $ret before - after; }
+    $ret 0;
+}
+
+# ---- 13. the debugger tap and the hooks of the test engine ----------------------------------------------------------------------------------------
+# The tap records every record that the dispatcher admitted (lane, position, instruction id) in a small fixed ring after the commit; it only observes. The
+# test hooks put a lane into a given position or back to its base state; they are engine entry points and not part of any user surface.
+$const: uint64 TAP_CAP <- 4096;
+$var: Arr[uint64:4096] tap_lane;
+$var: Arr[uint64:4096] tap_pos;
+$var: Arr[uint64:4096] tap_instr;
+$var: uint64 tap_count;
+
+$fn: tap_record(lane: uint64, pos: uint64, instr: uint64) -> void {
+    $var: uint64 i <- tap_count & (TAP_CAP - 1);
+    tap_lane[i] <- lane;
+    tap_pos[i] <- pos;
+    tap_instr[i] <- instr;
+    tap_count <- tap_count + 1;
+}
+# a lane returns to its base state: all segments released, positions zero, base segments installed again (budget kept consistent)
+$fn: pipe_test_reset() -> void {
+    $var: uint64 lane <- 0;
+    $while (lane < LANE_COUNT) {
+        $var: uint64 i <- 0;
+        $while (i < SEG_TABLE) {
+            $var: uint64 e <- rseg[lane * SEG_TABLE + i];
+            $if (e != 0 && e != SEG_RETIRING) { rc_free((e & 0xFFFF) - 1); bud_return(SEG_BYTES); }
+            rseg[lane * SEG_TABLE + i] <- 0;
+            i <- i + 1;
+        }
+        seg_installed[lane] <- 0;
+        wenq[lane] <- 0;
+        wdeq[lane] <- 0;
+        hp_n[lane] <- 0;
+        inbox_head[lane] <- 0;
+        scan_busy[lane] <- 0;
+        growth_wanted[lane] <- 0;
+        idle_ticks[lane] <- 0;
+        last_enq_seen[lane] <- 0;
+        lane <- lane + 1;
+    }
+    ovf_head <- 0;
+    ovf_count <- 0;
+    tap_count <- 0;
+    waitlist_ready <- 0;
+    waitlist_boot();
+}
+# the lane is empty and its next position is pos: the segment of pos is the only installed one
+$fn: pipe_test_position(lane: uint64, pos: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < SEG_TABLE) {
+        $var: uint64 e <- rseg[lane * SEG_TABLE + i];
+        $if (e != 0 && e != SEG_RETIRING) { rc_free((e & 0xFFFF) - 1); bud_return(SEG_BYTES); }
+        rseg[lane * SEG_TABLE + i] <- 0;
+        i <- i + 1;
+    }
+    seg_installed[lane] <- 0;
+    wenq[lane] <- pos;
+    wdeq[lane] <- pos;
+    scan_busy[lane] <- 0;
+    $var: uint64 k <- pos >&s SEG_SHIFT;
+    $var: uint64 ch <- rc_alloc();
+    $var: uint64 j <- 0;
+    $while (j < SEG_CAP) { wslots[ch * SEG_CAP + j].seq <- k * SEG_CAP + j; j <- j + 1; }
+    rseg[lane * SEG_TABLE + (k & (SEG_TABLE - 1))] <- ((k + 1) <&s 16) | (ch + 1);
+    bud_grant(SEG_BYTES, true);
+    seg_installed[lane] <- 1;
 }
