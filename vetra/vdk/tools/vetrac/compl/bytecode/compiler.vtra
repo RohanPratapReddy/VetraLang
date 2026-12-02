@@ -2018,6 +2018,11 @@ $fn: vir_slot_type(ptr cx, int64 s) -> int64 { $ret ty_mach(cx, rd(rd(cx, V_SLOT
 # a frame region of n slots (aggregates live in memory); returns its first slot
 $fn: vir_new_region(ptr cx, int64 n) -> int64 {
     $var: int64 s <- rd(cx, V_NSLOT);
+    # a region of two or more slots starts on a 16-byte boundary (its address is rbp - 8 * (first + count)): atomics on 16 bytes and block moves need it
+    $if (n >= 2 && (s + n) % 2 == 1 && s + n + 1 <= MAX_SLOTS) {
+        wr(rd(cx, V_SLOTTY) as ptr, s * 8, T_I64);
+        s <- s + 1;
+    }
     $if (s + n > MAX_SLOTS) { $ret 0 - 1; }
     $var: int64 i <- 0;
     $while (i < n) { wr(rd(cx, V_SLOTTY) as ptr, (s + i) * 8, T_I64); i <- i + 1; }

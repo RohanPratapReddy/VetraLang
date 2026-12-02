@@ -1,0 +1,21 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/kernels/priority/__pipeline__/dunder::{ pipeline_boot, pipeline_entry_flat };
+$import: ../../../../vetra/vdk/kernels/priority/__pipeline__/port::{ pipeline_published, pipeline_out };
+$import: ../../../../vetra/vdk/kernels/priority/__vctrl__/dunder::{ vctrl_boot, vctrl_entry_flat };
+$import: ../../../../vetra/vdk/kernels/priority/__vctrl__/port::{ vctrl_published, vctrl_out };
+# The ring zero part of the fabric boot: both kernels bind at ring zero and publish their entries; one kernel word of each is dispatched through the entry. The user layer
+# half (PriorityKernelFabric::bootstrap_all, one word per subsystem) is priority_kernels_smoke_test in vpi.vtra; the privilege lattice refuses a call between the two
+# layers in one program, so the loader that runs both is outside this test.
+$fn: word(id: uint64, op: uint64) -> uint64 { $ret (3 <&s 56) | (op <&s 50) | id; }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (pipeline_boot() != 0) { $ret 1; }
+    $if (pipeline_published != 1) { $ret 2; }
+    $if (pipeline_entry_flat(word(0x0103, 0), 0, 0) != 0) { $ret 3; }
+    $if (pipeline_entry_flat(word(0x0103, 3), 0, 0) != 0) { $ret 4; }
+    $if (pipeline_entry_flat(word(0x0104, 0), 0, 0) == 0) { $ret 5; }
+    $if (vctrl_boot(0xCAFE_BABE) != 0) { $ret 6; }
+    $if (vctrl_published != 1) { $ret 7; }
+    $if (vctrl_entry_flat(word(0x0104, 0), 0, 0) != 0) { $ret 8; }
+    $if (vctrl_entry_flat(word(0x0103, 0), 0, 0) == 0) { $ret 9; }
+    $ret 0;
+}

@@ -39,6 +39,7 @@ $fn: target_name(int64 t) -> ptr {
 $fn: driver_usage() -> void {
     out_str(2, "usage: compl [options] input.vtra -o output\n");
     out_str(2, "  --test                   add a main that runs the test blocks\n");
+    out_str(2, "  --poison                 fill every stack frame with 0xAB at function entry (finds slots read before they are written)\n");
     out_str(2, "  -o file                  output file\n  --target=name            x86_64-linux (default)\n  -O0 .. -O3               optimisation level\n");
     out_str(2, "  --profile=dev|release    checks of the generated code\n  --check                  compile and check, write nothing\n  --ssa                    block parameters from the frame slots\n");
     out_str(2, "  --emit-vbf file          write the VBF container\n  --from-vbf file          back end alone, on a container\n  --emit-dcvbf             write the DCVBF recovery sections\n  --no-tree                no source tree sections\n");
@@ -164,6 +165,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $else $if (name_is(arg, str_len(arg), "--profile=release")) { wr(cx, P_DEV, 0); }
         $else $if (name_is(arg, str_len(arg), "--profile=dev")) { wr(cx, P_DEV, 1); }
         $else $if (name_is(arg, str_len(arg), "--check")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_CHECK); }
+        $else $if (name_is(arg, str_len(arg), "--poison")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_POISON); }
         $else $if (name_is(arg, str_len(arg), "--test")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_TEST); }
         $else $if (name_is(arg, str_len(arg), "--help") || name_is(arg, str_len(arg), "-h")) { driver_usage(); $ret 0; }
         $else $if (name_is(arg, str_len(arg), "--target") || (str_len(arg) > 9 && mem_eq(arg, "--target=", 9))) {

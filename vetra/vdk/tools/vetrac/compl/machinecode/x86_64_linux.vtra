@@ -57,10 +57,18 @@ $fn: mov_store(ptr cx, int64 reg, int64 disp) -> void {
 $fn: mov_rbp_load(ptr cx, int64 disp) -> void { ebytes3(cx, 0x48, 0x8B, 0x85); e32(cx, disp); }
 # the arguments from the seventh on are pushed right to left before a call and popped after it
 $fn: push_extra_args(ptr cx, int64 b) -> void {
+    # an odd number of stack arguments is padded by 8 bytes so that the stack is 16-byte aligned at the call
+    $if (b > 6 && (b - 6) % 2 == 1) { ebytes4(cx, 0x48, 0x83, 0xEC, 0x08); }
     $var: int64 k <- b - 1;
     $while (k >= 6) { mov_load(cx, 0, temp_off(cx, rd(rd(cx, X_ARGS) as ptr, k * 8))); eb(cx, 0x50); k <- k - 1; }
 }
-$fn: pop_extra_args(ptr cx, int64 b) -> void { $if (b > 6) { ebytes3(cx, 0x48, 0x81, 0xC4); e32(cx, 8 * (b - 6)); } }
+$fn: pop_extra_args(ptr cx, int64 b) -> void {
+    $if (b > 6) {
+        $var: int64 pad <- 0;
+        $if ((b - 6) % 2 == 1) { pad <- 8; }
+        ebytes3(cx, 0x48, 0x81, 0xC4); e32(cx, 8 * (b - 6) + pad);
+    }
+}
 $fn: ld_a(ptr cx, int64 t) -> void { mov_load(cx, 0, temp_off(cx, t)); }
 $fn: ld_c(ptr cx, int64 t) -> void { mov_load(cx, 1, temp_off(cx, t)); }
 $fn: st_d(ptr cx, int64 t) -> void { mov_store(cx, 0, temp_off(cx, t)); }
@@ -607,6 +615,14 @@ $fn: x86_gen_function(ptr cx, int64 fi) -> void {
     wr(cx, X_JFIX, arena_alloc(cx, rd(cx, V_COUNT) * 16 + 16) as int64);
     eb(cx, 0x55); ebytes3(cx, 0x48, 0x89, 0xE5);
     ebytes3(cx, 0x48, 0x81, 0xEC); e32(cx, frame);
+    $if ((rd(cx, C_FLAGS) & F_POISON) != 0 && frame > 0) {
+        # --poison: the whole frame is filled with 0xAB bytes (r10 cursor, r11 count, rax pattern; none of them carries an argument) so that a slot read before it is written
+        # shows up as a repeatable failure
+        ebytes3(cx, 0x49, 0x89, 0xE2);
+        ebytes2(cx, 0x41, 0xBB); e32(cx, frame / 8);
+        ebytes2(cx, 0x48, 0xB8); e32(cx, 0xABABABAB); e32(cx, 0xABABABAB);
+        ebytes3(cx, 0x49, 0x89, 0x02); ebytes4(cx, 0x49, 0x83, 0xC2, 0x08); ebytes3(cx, 0x49, 0xFF, 0xCB); ebytes2(cx, 0x75, 0xF4);
+    }
     $var: int64 np <- rd(fr, 24) + rd(fr, 112);
     $var: int64 k <- 0;
     $while (k < np && k < 6) { mov_store(cx, arg_reg(k), slot_off(cx, k)); k <- k + 1; }
