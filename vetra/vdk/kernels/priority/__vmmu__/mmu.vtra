@@ -388,6 +388,28 @@ $const: int64 H_CKPT_RETAIN_MS   <- 2168;
 $const: int64 H_CKPT_FAULTED     <- 2176;
 $const: int64 H_CKPT_STAMP_MS    <- 2184;
 $const: int64 H_STAT_CKPT_REAPED <- 2192;
+$const: int64 H_SNAP_BASE        <- 2200;
+$const: int64 H_SNAP_BYTES       <- 2208;
+$const: int64 H_SNAP_ACTIVE      <- 2216;
+$const: int64 H_SNAP_LIMIT       <- 2224;
+$const: int64 H_SNAP_RETIRED     <- 2232;
+$const: int64 H_SNAP_QUAR        <- 2240;
+$const: int64 H_STAT_ROLLBACKS   <- 2248;
+$const: int64 H_STAT_SNAPS       <- 2256;
+$const: int64 H_MIG_FAIL_AT      <- 2264;
+$const: int64 H_CONT_T0          <- 2272;
+$const: int64 H_CONT_SEQ         <- 2280;
+$const: int64 H_CONT_ACK         <- 2288;
+$const: int64 H_CONT_LEFT        <- 2296;
+$const: int64 H_CONT_PARKS       <- 2304;
+$const: int64 H_CONT_DEADLINE    <- 2312;
+$const: int64 H_CONT_MAXPARK     <- 2320;
+$const: int64 H_CONT_QUIET       <- 2328;
+$const: int64 H_CONT_HEALTHY     <- 2336;
+$const: int64 H_BYPASS_DELTA     <- 2344;
+$const: int64 H_STAT_DRAIN_ORD   <- 2352;
+$const: int64 H_CONT_ORDER_WORD  <- 2360;
+$const: int64 H_SNAP_AS_COUNT    <- 2368;
 $const: int64 H_STAT_MIG_RESIDUE <- 1720;
 $const: int64 H_HEADER_BYTES      <- 4096;
 
@@ -986,6 +1008,9 @@ $const: int64 C_EXT_COUNT     <- 8;
 $const: int64 C_PIN_BYTES     <- 9;
 $const: int64 C_TRANS_TOMB    <- 10;
 $const: int64 C_REF_TOMB      <- 11;
+$const: int64 C_SNAP_VER      <- 12;
+$const: int64 C_SNAP_CRC      <- 13;
+$const: int64 C_SNAP_BYTES    <- 14;
 $const: int64 C_WORDS         <- 16;
 
 $fn: ctl_a(ptr m) -> ptr { $ret hd(m, H_TMR_A) as ptr; }
@@ -1944,6 +1969,7 @@ $fn: vmmu_create(ptr cfg, ptr err) -> ptr {
     hs(m, H_CKPT_ACTIVE, 0);
     hs(m, H_ROOT_OPEN, 1);
     hs(m, H_CKPT_INTERVAL_MS, 250); hs(m, H_CKPT_RETAIN_MS, 1800000);
+    hs(m, H_SNAP_LIMIT, (hd(m, H_META_PAGES) * PAGE_BYTES) / 4); hs(m, H_CONT_DEADLINE, 50); hs(m, H_CONT_MAXPARK, 3); hs(m, H_CONT_QUIET, 200);
     hs(m, H_POL_HOT_HITS, 1000); hs(m, H_POL_COOLDOWN_MS, 250); hs(m, H_POL_COLD_MS, 2000); hs(m, H_POL_ARCHIVE_S, 300); hs(m, H_POL_PRESSURE_PCT, 85); hs(m, H_POL_MOVES, 8); hs(m, H_POL_LOW_PCT, 40);
     dun_init_defaults(m);
     hs(m, H_LOGICAL_NEXT, dget(m, D_VADDR_BASE));
@@ -2320,6 +2346,7 @@ $fn: ex_set(ptr m, ptr row, int64 handle, int64 tier, int64 pfn, int64 frames, i
 # ---- reclamation: the ring entries whose epoch is old enough ---------------------------------------------------------------------
 # an entry retired in epoch e is processed when the global epoch has reached e + 2 (every participant passed a quiescent point twice)
 $fn: ebr_reclaim(ptr m) -> int64 {
+    $if (hd(m, H_SNAP_ACTIVE) != 0) { $ret 0; }
     $var: int64 done <- 0;
     $var: int64 cap <- hd(m, H_EBR_RING_CAP);
     $while (hd(m, H_EBR_HEAD) < hd(m, H_EBR_TAIL)) {
@@ -3697,7 +3724,7 @@ $fn: mig_abort(ptr m, int64 j, int64 code) -> int64 {
     $if (ti >= 0) { row_edit_flags(m, ti, 0, FL_MIGRATING | FL_WRITE_TRACK | FL_QUIESCED); }
     $if (mj(m, j, M_DIRTY) != 0) { mh_free(m, mj(m, j, M_DIRTY), mh_pages_for((mj(m, j, M_FRAMES) + 7) >&s 3) * PAGE_BYTES); mjs(m, j, M_DIRTY, 0); }
     $var: int64 dp <- mj(m, j, M_DST_PFN);
-    $if (dp > 0 && mj(m, j, M_COPIED) > 0 && dp != mj(m, j, M_SRC_PFN)) { fa_release(m, dp, mj(m, j, M_FRAMES), true); }
+    $if (dp >= 0 && mj(m, j, M_COPIED) > 0 && dp != mj(m, j, M_SRC_PFN)) { fa_release(m, dp, mj(m, j, M_FRAMES), true); }
     mjs(m, j, M_ERR, code);
     mjs(m, j, M_STATE, MS_ABORTED);
     hadd(m, H_STAT_ABORTS, 1);
@@ -3718,7 +3745,7 @@ $fn: mig_copy(ptr m, int64 j) -> int64 {
         mjs(m, j, M_STATE, MS_READY);
         $ret E_NONE;
     }
-    $if (mj(m, j, M_DST_PFN) <= 0) {
+    $if (mj(m, j, M_DST_PFN) < 0) {
         $var: int64 np <- fa_alloc_budget(m, dst, frames, 1, h);
         $if (np < 0) { $ret mig_abort(m, j, E_FALLBACK_EXHAUSTED); }
         mjs(m, j, M_DST_PFN, np);
@@ -3739,6 +3766,7 @@ $fn: mig_copy(ptr m, int64 j) -> int64 {
         $var: int64 st <- pm_copy(m, (dp + f) * PAGE_BYTES, (sp + f) * PAGE_BYTES, PAGE_BYTES);
         $if (st == 2) { $ret mig_abort(m, j, E_ECC_UNCORRECTABLE); }
         mjs(m, j, M_COPIED, mj(m, j, M_COPIED) + 1);
+        $if (hd(m, H_MIG_FAIL_AT) == 1 && f == 0) { $ret mig_abort(m, j, E_BACKEND_CALL_FAILED); }
         f <- f + 1;
     }
     $if (hd(m, H_MIG_STORM) > 0) { mig_dirty_mark(m, h, 0, mm_min(hd(m, H_MIG_STORM), frames) * PAGE_BYTES); }
@@ -3870,6 +3898,7 @@ $fn: mig_commit(ptr m, int64 j) -> int64 {
     store_i64(row + W_EPOCH * 8, newepoch);
     store_i64(row + W_FLAGS * 8, load_i64(row + W_FLAGS * 8) & (0 - 1 - (FL_MIGRATING | FL_WRITE_TRACK | FL_QUIESCED)));
     tr_write_end(m, row);
+    $if (hd(m, H_MIG_FAIL_AT) == 2) { wl_release(m, 2); $ret fail(m, E_BACKEND_CALL_FAILED); }
     # colour of the new frames, extent, references, page tables
     $var: int64 k <- 0;
     $while (k < frames) { fm_set_colour(m, dp + k, colour); k <- k + 1; }
@@ -5497,7 +5526,7 @@ $fn: vmmu_resume(ptr m, int64 tok) -> int64 {
     $var: int64 pe <- priv(m, tok);
     $if (pe != 0) { $ret pe; }
     hs(m, H_QUIESCED, 0);
-    hs(m, H_FALLBACK_LEVEL, 0);
+    hs(m, H_FALLBACK_LEVEL, 0); hs(m, H_BYPASS_DELTA, 0); hs(m, H_CONT_PARKS, 0); hs(m, H_CONT_HEALTHY, 0);
     $var: int64 d <- 0;
     $while (d < hd(m, H_NDEV)) { $if (dv_valid(m, d)) { store_i64(dv_row(m, d) + DV_FLAGS * 8, 0); } d <- d + 1; }
     hs(m, H_SUP_STATE, SUP_RUNNING);
@@ -6132,6 +6161,7 @@ $fn: vmmu_contain(ptr m, int64 tok, int64 level) -> int64 {
 $fn: pf_handle(ptr m, int64 as, int64 va, int64 access) -> int64 {
     $if (hd(m, H_IN_FAULT) != 0) {
         hs(m, H_LAST_FAULT, FK_DOUBLE);
+        $if (hd(m, H_SNAP_BASE) != 0) { vmmu_snapshot_rollback(m, hd(m, H_SEAL_TOKEN)); }
         $ret fail(m, contain_internal(m, 4));
     }
     hs(m, H_IN_FAULT, 1);
@@ -6667,4 +6697,326 @@ $fn: vmmu_checkpoint_reap(ptr m, int64 tok, int64 now_ms) -> int64 {
     hs(m, H_CKPT_FAULTED, 0);
     hadd(m, H_STAT_CKPT_REAPED, 1);
     $ret 1;
+}
+
+# ============================================================================
+# shadow copy of the tables and the pool state (level three of the containment ladder): a versioned snapshot in the meta heap, committed or rolled back
+# The snapshot holds the translation, reference, extent and logical index tables and the frame metadata. Its bytes are bounded by H_SNAP_LIMIT (the elastic
+# budget rule: a snapshot that does not fit is refused, never forced), its header is kept in three copies (version, checksum, size) that must agree, and while
+# it is held the reclamation of retired blocks is paused so that the frames it names cannot be reused. One snapshot at a time; a new one replaces the old.
+# ============================================================================
+$const: int64 SNAP_HDR     <- 512;
+$const: int64 SNAP_MAGIC   <- 0x534E415053484457;
+$const: int64 SH_MAGIC_W   <- 0;
+$const: int64 SH_VERSION_W <- 1;
+$const: int64 SH_TCAP_W    <- 2;
+$const: int64 SH_RCAP_W    <- 3;
+$const: int64 SH_ECAP_W    <- 4;
+$const: int64 SH_LCAP_W    <- 5;
+$const: int64 SH_LCOUNT_W  <- 6;
+$const: int64 SH_FRAMES_W  <- 7;
+$const: int64 SH_CTL_W     <- 8;
+$const: int64 SH_LNEXT_W   <- 24;
+$const: int64 SH_EBRT_W    <- 25;
+$const: int64 SH_EBRH_W    <- 26;
+$fn: snap_bytes_needed(ptr m) -> int64 {
+    $ret SNAP_HDR + mm_align_up(hd(m, H_TRANS_CAP) * TROW, 8) + hd(m, H_REF_CAP) * RROW + hd(m, H_EXT_CAP) * EROW + hd(m, H_LIDX_CAP) * LIDX_ENT + hd(m, H_FRAMES) * FM_BYTES;
+}
+$fn: snap_part(ptr m, int64 which) -> int64 {
+    $var: int64 b <- hd(m, H_SNAP_BASE) + SNAP_HDR;
+    $if (which == 0) { $ret b; }
+    b <- b + load_i64((hd(m, H_SNAP_BASE) + SH_TCAP_W * 8) as ptr) * TROW;
+    $if (which == 1) { $ret b; }
+    b <- b + load_i64((hd(m, H_SNAP_BASE) + SH_RCAP_W * 8) as ptr) * RROW;
+    $if (which == 2) { $ret b; }
+    b <- b + load_i64((hd(m, H_SNAP_BASE) + SH_ECAP_W * 8) as ptr) * EROW;
+    $if (which == 3) { $ret b; }
+    b <- b + load_i64((hd(m, H_SNAP_BASE) + SH_LCAP_W * 8) as ptr) * LIDX_ENT;
+    $ret b;
+}
+$fn: snap_crc(ptr m) -> int64 { $ret mm_crc32c(m, hd(m, H_SNAP_BASE) as ptr, hd(m, H_SNAP_BYTES), 0); }
+$fn: snap_drop(ptr m) -> void {
+    $if (hd(m, H_SNAP_BASE) != 0) { mh_free(m, hd(m, H_SNAP_BASE), hd(m, H_SNAP_BYTES)); }
+    hs(m, H_SNAP_BASE, 0); hs(m, H_SNAP_BYTES, 0); hs(m, H_SNAP_ACTIVE, 0);
+    ctl_set(m, C_SNAP_VER, 0); ctl_set(m, C_SNAP_CRC, 0); ctl_set(m, C_SNAP_BYTES, 0);
+}
+$fn: vmmu_snapshot_limit(ptr m, int64 tok, int64 bytes) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $if (bytes < 0 || bytes > hd(m, H_META_PAGES) * PAGE_BYTES) { $ret fail(m, E_BUDGET_INVALID); }
+    hs(m, H_SNAP_LIMIT, bytes);
+    $ret E_NONE;
+}
+# takes the shadow copy; returns its version or minus the error (E_BUDGET_EXCEEDED when it does not fit in the limit or in the meta heap)
+$fn: vmmu_snapshot_take(ptr m, int64 tok) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $if (hd(m, H_SNAP_BASE) != 0) { snap_drop(m); }
+    $var: int64 need <- snap_bytes_needed(m);
+    $if (need > hd(m, H_SNAP_LIMIT)) { $ret neg(fail(m, E_BUDGET_EXCEEDED)); }
+    $var: int64 b <- mh_alloc(m, need);
+    $if (b == 0) { $ret neg(fail(m, E_BUDGET_EXCEEDED)); }
+    mm_zero(b as ptr, SNAP_HDR);
+    $var: ptr h <- b as ptr;
+    $var: int64 ver <- hd(m, H_STAT_SNAPS) + 1;
+    $var: int64 old <- ctl_get(m, C_EPOCH);
+    store_i64(h, SNAP_MAGIC);
+    store_i64(h + SH_TCAP_W * 8, hd(m, H_TRANS_CAP)); store_i64(h + SH_RCAP_W * 8, hd(m, H_REF_CAP));
+    store_i64(h + SH_ECAP_W * 8, hd(m, H_EXT_CAP)); store_i64(h + SH_LCAP_W * 8, hd(m, H_LIDX_CAP));
+    store_i64(h + SH_LCOUNT_W * 8, hd(m, H_LIDX_COUNT)); store_i64(h + SH_FRAMES_W * 8, hd(m, H_FRAMES));
+    $var: int64 i <- 0;
+    $while (i < C_WORDS) { store_i64(h + (SH_CTL_W + i) * 8, ctl_get(m, i)); i <- i + 1; }
+    store_i64(h + SH_LNEXT_W * 8, hd(m, H_LOGICAL_NEXT));
+    store_i64(h + SH_EBRT_W * 8, hd(m, H_EBR_TAIL)); store_i64(h + SH_EBRH_W * 8, hd(m, H_EBR_HEAD));
+    store_i64(h + SH_VERSION_W * 8, ver);
+    hs(m, H_SNAP_BASE, b); hs(m, H_SNAP_BYTES, need);
+    mm_copy(snap_part(m, 0) as ptr, hd(m, H_TRANS_BASE) as ptr, hd(m, H_TRANS_CAP) * TROW);
+    mm_copy(snap_part(m, 1) as ptr, hd(m, H_REF_BASE) as ptr, hd(m, H_REF_CAP) * RROW);
+    mm_copy(snap_part(m, 2) as ptr, hd(m, H_EXT_BASE) as ptr, hd(m, H_EXT_CAP) * EROW);
+    mm_copy(snap_part(m, 3) as ptr, hd(m, H_LIDX_BASE) as ptr, hd(m, H_LIDX_CAP) * LIDX_ENT);
+    mm_copy(snap_part(m, 4) as ptr, hd(m, H_FMETA_BASE) as ptr, hd(m, H_FRAMES) * FM_BYTES);
+    hs(m, H_SNAP_RETIRED, hd(m, H_RETIRED_PAGES)); hs(m, H_SNAP_QUAR, hd(m, H_QUARANTINED));
+    ctl_set(m, C_SNAP_VER, ver); ctl_set(m, C_SNAP_BYTES, need); ctl_set(m, C_SNAP_CRC, snap_crc(m));
+    hs(m, H_SNAP_ACTIVE, 1);
+    hadd(m, H_STAT_SNAPS, 1);
+    $ret ver;
+}
+# accepts the current state: the shadow copy is released and the reclamation resumes
+$fn: vmmu_snapshot_commit(ptr m, int64 tok) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $if (hd(m, H_SNAP_BASE) == 0) { $ret fail(m, E_POLICY_VIOLATION); }
+    snap_drop(m);
+    ebr_quiesce(m);
+    $ret E_NONE;
+}
+$fn: snap_verify(ptr m) -> int64 {
+    $if (hd(m, H_SNAP_BASE) == 0 || hd(m, H_SNAP_ACTIVE) == 0) { $ret E_POLICY_VIOLATION; }
+    $var: ptr h <- hd(m, H_SNAP_BASE) as ptr;
+    $if (load_i64(h) != SNAP_MAGIC || load_i64(h + SH_VERSION_W * 8) != ctl_get(m, C_SNAP_VER) || ctl_get(m, C_SNAP_BYTES) != hd(m, H_SNAP_BYTES)) { $ret E_CHECKPOINT_CORRUPT; }
+    $if (snap_crc(m) != ctl_get(m, C_SNAP_CRC)) { $ret E_CHECKPOINT_CORRUPT; }
+    $ret E_NONE;
+}
+$fn: snap_restore_table(ptr m, int64 base_slot, int64 cap_slot, int64 rowb, int64 src, int64 scap) -> int64 {
+    $if (hd(m, cap_slot) != scap) {
+        $var: int64 nb <- mh_alloc(m, scap * rowb);
+        $if (nb == 0) { $ret E_BUDGET_EXCEEDED; }
+        $var: int64 ob <- hd(m, base_slot);
+        $var: int64 ocap <- hd(m, cap_slot);
+        hs(m, base_slot, nb); hs(m, cap_slot, scap);
+        $if (ebr_retire(m, RET_TABLE, ob, ocap * rowb) != 0) { mh_free(m, ob, ocap * rowb); }
+    }
+    mm_copy(hd(m, base_slot) as ptr, src as ptr, scap * rowb);
+    $ret E_NONE;
+}
+# the counts of the pool derived again from the frame states
+$fn: pool_recount(ptr m) -> void {
+    $var: int64 t <- 0;
+    $while (t < TIER_COUNT) {
+        $var: int64 f <- tier_first(m, t);
+        $var: int64 e <- f + tier_frames(m, t);
+        $var: int64 fr <- 0;
+        $var: int64 cl <- 0;
+        $var: int64 hf <- 0;
+        $while (f < e) {
+            $var: int64 s <- fm_state(m, f);
+            $if (s == FS_FREE) { fr <- fr + 1; cl <- cl + 1; }
+            $else $if (s == FS_HOSTFREE) { hf <- hf + 1; }
+            $else $if (s != FS_FOREIGN && s != FS_RESERVED) { cl <- cl + 1; }
+            f <- f + 1;
+        }
+        hs(m, H_TIER_FREE + t * 8, fr); bud_set(m, t, BUD_CLAIMED, cl); bud_set(m, t, BUD_HOSTFREE, hf);
+        t <- t + 1;
+    }
+}
+# returns the page table entries of a mapping that the rollback removes or re-targets
+$fn: snap_unmap_everywhere(ptr m, ptr row) -> void {
+    $var: int64 va <- ptr_offset(load_i64(row + W_VA0 * 8));
+    $var: int64 frames <- (load_i64(row + W_AUX * 8) >&s 32) & 0xFFFFFFFF;
+    $var: int64 a <- 0;
+    $while (a < MAX_AS) {
+        $if (as_valid(m, a)) { pt_unmap_range(m, a, va, frames); shoot_all(m, 0, as_asid(m, a), va, frames * PAGE_BYTES, SK_PAGE); }
+        a <- a + 1;
+    }
+}
+# puts the tables and the pool back to the state of the shadow copy: moves in flight are aborted, rows that did not exist are unmapped, the page tables of the
+# rows that did exist are rebuilt; handles and logical addresses are never reused; frames retired or quarantined since the copy refuse the rollback (E8314
+# class: the caller restores the checkpoint instead)
+$fn: vmmu_snapshot_rollback(ptr m, int64 tok) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $var: int64 v <- snap_verify(m);
+    $if (v != 0) { $ret fail(m, v); }
+    $if (hd(m, H_RETIRED_PAGES) != hd(m, H_SNAP_RETIRED) || hd(m, H_QUARANTINED) != hd(m, H_SNAP_QUAR)) { $ret fail(m, E_CHECKPOINT_CORRUPT); }
+    $var: ptr h <- hd(m, H_SNAP_BASE) as ptr;
+    ckpt_abort_jobs(m);
+    # retirements queued after the copy are dropped
+    $var: int64 cap <- hd(m, H_EBR_RING_CAP);
+    $var: int64 t <- load_i64(h + SH_EBRT_W * 8);
+    $while (t < hd(m, H_EBR_TAIL)) {
+        $var: ptr e <- (hd(m, H_EBR_RING_BASE) + (t % cap) * EBR_ENT) as ptr;
+        $if (load_i64(e + 8) == RET_TABLE) { mh_free(m, load_i64(e + 16), load_i64(e + 24)); }
+        t <- t + 1;
+    }
+    hs(m, H_EBR_TAIL, load_i64(h + SH_EBRT_W * 8));
+    # mappings that exist now: unmap the ones the copy does not know
+    $var: int64 scap <- load_i64(h + SH_TCAP_W * 8);
+    $var: int64 sbase <- snap_part(m, 0);
+    $var: int64 i <- 0;
+    $while (i < hd(m, H_TRANS_CAP)) {
+        $var: ptr row <- tr_row(m, i);
+        $var: int64 k <- load_i64(row);
+        $if (k != 0 && k != TOMB) {
+
+            snap_unmap_everywhere(m, row);
+        }
+        i <- i + 1;
+    }
+    $var: int64 e1 <- snap_restore_table(m, H_TRANS_BASE, H_TRANS_CAP, TROW, sbase, scap);
+    $if (e1 == 0) { e1 <- snap_restore_table(m, H_REF_BASE, H_REF_CAP, RROW, snap_part(m, 1), load_i64(h + SH_RCAP_W * 8)); }
+    $if (e1 == 0) { e1 <- snap_restore_table(m, H_EXT_BASE, H_EXT_CAP, EROW, snap_part(m, 2), load_i64(h + SH_ECAP_W * 8)); }
+    $if (e1 == 0) { e1 <- snap_restore_table(m, H_LIDX_BASE, H_LIDX_CAP, LIDX_ENT, snap_part(m, 3), load_i64(h + SH_LCAP_W * 8)); }
+    $if (e1 != 0) { $ret fail(m, e1); }
+    hs(m, H_LIDX_COUNT, load_i64(h + SH_LCOUNT_W * 8));
+    $var: int64 w <- 0;
+    $while (w < C_WORDS) {
+        $if (w != C_NEXT_HANDLE && w != C_NEXT_REF && w != C_EPOCH && w != C_GOT_EPOCH && w != C_GOT_SALT && w != C_SNAP_VER && w != C_SNAP_CRC && w != C_SNAP_BYTES) { ctl_set(m, w, load_i64(h + (SH_CTL_W + w) * 8)); }
+        w <- w + 1;
+    }
+    $if (hd(m, H_SHADOW_BASE) != 0) { sh_rebuild_all(m); }
+    # frame metadata: every frame comes back except the page table pages and the frames of retired banks, which are facts of the present
+    $var: int64 fb <- snap_part(m, 4);
+    $var: int64 f <- 0;
+    $while (f < hd(m, H_FRAMES)) {
+        $var: int64 cur <- fm_state(m, f);
+        $var: int64 old <- load_i64((fb + f * FM_BYTES) as ptr) & 255;
+        $if (cur != FS_PAGETABLE && old != FS_PAGETABLE && cur != FS_RETIRED && cur != FS_DUE) {
+            mm_copy(fm_ptr(m, f), (fb + f * FM_BYTES) as ptr, FM_BYTES);
+            $if (old == FS_USED) { tag_set_range(m, f * PAGE_BYTES, PAGE_BYTES, fm_colour(m, f)); }
+        }
+        f <- f + 1;
+    }
+    pool_recount(m);
+    # page tables: every mapping of the restored table is mapped again
+    i <- 0;
+    $while (i < hd(m, H_TRANS_CAP)) {
+        $var: ptr row2 <- tr_row(m, i);
+        $var: int64 k2 <- load_i64(row2);
+        $if (k2 != 0 && k2 != TOMB && (load_i64(row2 + W_FLAGS * 8) & (FL_DEAD | FL_LAZY)) == 0) {
+            $var: Arr[int64:16] buf;
+            $var: ptr b <- (&buf) as ptr;
+            $if (tr_read(m, i, b) == 0) { pt_retarget_handle(m, k2, row_paddr(m, b) / PAGE_BYTES); }
+        }
+        i <- i + 1;
+    }
+    $var: int64 sa <- 0;
+    $while (sa < MAX_AS) { $if (as_valid(m, sa)) { shoot_all(m, 0, as_asid(m, sa), 0, 0, SK_ASID); } sa <- sa + 1; }
+    snap_drop(m);
+    ebr_quiesce(m);
+    hadd(m, H_STAT_ROLLBACKS, 1);
+    log_event(m, EV_RESTORE, 0, 0);
+    $ret E_NONE;
+}
+# a move under the protection of a shadow copy: any error rolls the tables back
+$fn: vmmu_migrate_safe(ptr m, int64 tok, int64 tenant, int64 handle, int64 dst_tier) -> int64 {
+    $var: int64 v <- vmmu_snapshot_take(m, tok);
+    $if (v < 0) { $ret vmmu_migrate(m, tok, tenant, handle, dst_tier); }
+    $var: int64 e <- mig_run(m, tok, tenant, handle, dst_tier, MM_MIGRATE, 0 - 1);
+    $if (e == 0) { vmmu_snapshot_commit(m, tok); $ret E_NONE; }
+    $var: int64 r <- vmmu_snapshot_rollback(m, tok);
+    $if (r != 0) { snap_drop(m); $ret r; }
+    $ret e;
+}
+
+# ============================================================================
+# the containment ladder with its waiting and escalation (Section 9.3), driven by logical time in milliseconds
+#   level 1  the ring of the pipeline is full or stalled: a signed drain order goes to the pipeline (operation 2: argument = the budget of the drain in ticks);
+#            the unit waits for the acknowledgement for the deadline, parks again with a doubled budget at most H_CONT_MAXPARK times, then escalates
+#   level 2  the pool of copy-on-write frames is empty or a delta faulted: moves are aborted and the delta encoding is bypassed (H_BYPASS_DELTA)
+#   level 3  the shadow copy is rolled back (tables and pool); when the rollback is refused or the copy is corrupt the unit escalates to level 4
+#   level 4 and 5 are the containment of the unit (checkpoint, quiesce); only a resume leaves them
+# Recovery: with the healthy report set and a quiet time (H_CONT_QUIET) since the last raise, the level steps down one at a time.
+# ============================================================================
+$const: int64 RAISE_RING_FULL   <- 1;
+$const: int64 RAISE_COW_EMPTY   <- 2;
+$const: int64 RAISE_SHADOW_ABORT <- 3;
+$const: int64 RAISE_DEVICE_HANG <- 4;
+$const: int64 RAISE_DUE_DOUBLE  <- 5;
+$fn: cont_make_order(ptr m, int64 now_ms, ptr out) -> void {
+    $var: int64 seq <- hd(m, H_CONT_SEQ) + 1;
+    hs(m, H_CONT_SEQ, seq);
+    $var: int64 budget <- hd(m, H_CONT_DEADLINE) * (1 <&s hd(m, H_CONT_PARKS));
+    $var: int64 w <- order_pack(2, mm_min(budget, 16777215), seq);
+    store_i64(out, w); store_i64(out + 8, order_mac(m, w, hd(m, H_ORDER_EPOCH))); store_i64(out + 16, hd(m, H_ORDER_EPOCH));
+    hs(m, H_CONT_ORDER_WORD, w);
+    hs(m, H_CONT_ACK, 0); hs(m, H_CONT_LEFT, 0 - 1);
+    hs(m, H_CONT_T0, now_ms + 1);
+    hadd(m, H_STAT_DRAIN_ORD, 1);
+}
+# the acknowledgement of the pipeline: the sequence of the drain order and the work that is left
+$fn: vmmu_drain_ack(ptr m, int64 seq, int64 left) -> int64 {
+    $if (seq != hd(m, H_CONT_SEQ) || hd(m, H_FALLBACK_LEVEL) < 1) { $ret fail(m, E_ORDER_REJECTED); }
+    hs(m, H_CONT_ACK, 1); hs(m, H_CONT_LEFT, left);
+    $ret E_NONE;
+}
+$fn: vmmu_contain_healthy(ptr m, bool ok) -> void { $if (ok) { hs(m, H_CONT_HEALTHY, 1); } $else { hs(m, H_CONT_HEALTHY, 0); } }
+# raises the level to at least `level` with the action of that level; out receives the drain order of level one (word, mac, epoch); returns the level reached
+$fn: vmmu_contain_raise(ptr m, int64 tok, int64 level, int64 now_ms, ptr out) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $if (level < 1 || level > 5) { $ret neg(fail(m, E_POLICY_INVALID)); }
+    $var: int64 cur <- hd(m, H_FALLBACK_LEVEL);
+    hs(m, H_CONT_T0, now_ms + 1);
+    hs(m, H_CONT_HEALTHY, 0);
+    $if (level <= cur) { $ret cur; }
+    $if (level == 1) {
+        hs(m, H_FALLBACK_LEVEL, 1); hs(m, H_CONT_PARKS, 0);
+        log_event(m, EV_FALLBACK, 1, 0);
+        cont_make_order(m, now_ms, out);
+        $ret 1;
+    }
+    $if (level == 2) {
+        hs(m, H_FALLBACK_LEVEL, 2); hs(m, H_BYPASS_DELTA, 1);
+        log_event(m, EV_FALLBACK, 2, 0);
+        ckpt_abort_jobs(m);
+        $ret 2;
+    }
+    $if (level == 3) {
+        hs(m, H_FALLBACK_LEVEL, 3); hs(m, H_BYPASS_DELTA, 1);
+        log_event(m, EV_FALLBACK, 3, 0);
+        ckpt_abort_jobs(m);
+        $var: int64 r <- 0;
+        $if (hd(m, H_SNAP_BASE) != 0) { r <- vmmu_snapshot_rollback(m, tok); } $else { r <- E_POLICY_VIOLATION; }
+        $if (r != 0) { $ret vmmu_contain_raise(m, tok, 4, now_ms, out); }
+        $ret 3;
+    }
+    contain_internal(m, level);
+    $ret level;
+}
+# one step of the waiting: returns the level after the step
+$fn: vmmu_contain_step(ptr m, int64 tok, int64 now_ms, ptr out) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $var: int64 lv <- hd(m, H_FALLBACK_LEVEL);
+    $if (lv == 0 || lv >= 4) { $ret lv; }
+    $var: int64 t0 <- hd(m, H_CONT_T0) - 1;
+    $if (lv == 1) {
+        $if (hd(m, H_CONT_HEALTHY) == 1) { hs(m, H_FALLBACK_LEVEL, 0); hs(m, H_CONT_PARKS, 0); hs(m, H_CONT_HEALTHY, 0); log_event(m, EV_FALLBACK, 0, 1); $ret 0; }
+        $if (hd(m, H_CONT_ACK) == 1 && hd(m, H_CONT_LEFT) == 0) { hs(m, H_FALLBACK_LEVEL, 0); hs(m, H_CONT_PARKS, 0); log_event(m, EV_FALLBACK, 0, 1); $ret 0; }
+        $if (now_ms - t0 < hd(m, H_CONT_DEADLINE) * (1 <&s hd(m, H_CONT_PARKS))) { $ret 1; }
+        hs(m, H_CONT_PARKS, hd(m, H_CONT_PARKS) + 1);
+        $if (hd(m, H_CONT_PARKS) <= hd(m, H_CONT_MAXPARK)) { cont_make_order(m, now_ms, out); $ret 1; }
+        $ret vmmu_contain_raise(m, tok, 2, now_ms, out);
+    }
+    # levels two and three step down after the quiet time with a healthy report; level two escalates when nothing improves within the deadline times the parks
+    $if (hd(m, H_CONT_HEALTHY) == 1 && now_ms - t0 >= hd(m, H_CONT_QUIET)) {
+        hs(m, H_FALLBACK_LEVEL, lv - 1);
+        hs(m, H_CONT_T0, now_ms + 1);
+        hs(m, H_CONT_HEALTHY, 0);
+        $if (lv - 1 < 2) { hs(m, H_BYPASS_DELTA, 0); }
+        log_event(m, EV_FALLBACK, lv - 1, 1);
+        $ret lv - 1;
+    }
+    $if (lv == 2 && hd(m, H_CONT_HEALTHY) == 0 && now_ms - t0 >= hd(m, H_CONT_DEADLINE) * (hd(m, H_CONT_MAXPARK) + 1)) { $ret vmmu_contain_raise(m, tok, 3, now_ms, out); }
+    $ret lv;
 }

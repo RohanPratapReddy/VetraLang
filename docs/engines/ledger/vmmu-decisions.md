@@ -16,3 +16,7 @@
 - Pressure for the pipeline is sent as a signed order of the pipeline supervisor (operation 7); the pipeline never imports the unit.
 - The checkpoint interval has a floor of 250 ms; faulted slots are retained for 30 minutes to 7 days.
 - Clone autoscaling uses EWMA with a of 0.3 in permille, doubling spawn, halving despawn after 500 ms below 250 permille, a heartbeat limit of 50 microseconds.
+- Level one waits for the acknowledgement of a signed drain order for the deadline (50 ms), parks again with a doubled budget at most three times, then escalates; level two escalates to three after the deadline times the parks without a healthy report; recovery steps down one level per quiet time (200 ms) after a healthy report.
+- The shadow copy pauses the reclamation of retired blocks while held; page table pages and frames of retired banks are facts of the present and are never rolled back; a rollback after a retirement is refused (E8314 class) and the caller restores the checkpoint.
+- Handles, references and logical addresses are never reused after a rollback; growth of the pool after the copy is rolled back too (frames return to the host).
+- An unset destination frame of a move is minus one (frame zero is valid).

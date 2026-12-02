@@ -25,3 +25,6 @@
 | registry | the adapter binds the dunders once in ring 0 | `VmmuKernel::bootstrap_singletons`, `VmemDunderKernel::bootstrap_singletons` |
 
 Tests of the directions: `registry_boot`, `sibling_surface`, `surface_named` (this layer) and the integration cases of `tests/vdk/kernels/vmem` and `tests/vdk/kernels/vetragot/t_int_vmem`.
+
+## Containment ladder and shadow copy
+`vmmu_contain_raise` (level, now_ms, out order), `vmmu_contain_step` (waiting and escalation), `vmmu_drain_ack` (acknowledgement of the drain order, sequence and work left), `vmmu_contain_healthy`; shadow copy `vmmu_snapshot_take`, `vmmu_snapshot_commit`, `vmmu_snapshot_rollback`, `vmmu_snapshot_limit`, `vmmu_migrate_safe`. The drain order is the pipeline supervisor operation 2 (argument: budget in ticks) signed like the pressure order; the caller delivers it and sends the acknowledgement back.
