@@ -2836,3 +2836,332 @@ $fn: st_decode_more2(int64 codec, ptr params, int64 plen, ptr pay, int64 paylen,
     $if (codec == CD_NEURAL_AC) { $if (plen != 0 || elems != raw) { $ret vm_fail(VM_E_CMP_BAD_FRAME); } $ret st_dec_ac(pay, paylen, raw, out); }
     $ret vm_fail(VM_E_CMP_UNKNOWN_CODEC);
 }
+
+# ---------------------------------------------------------------------------
+# the selection policy: a pure function of the segment, the dtype, the goal and the switches; the candidate that wins is the smallest, ties by the lower codec number
+# ---------------------------------------------------------------------------
+$const: int64 DT_BYTE <- 1;
+$const: int64 DT_CHAR <- 2;
+$const: int64 DT_UINT <- 3;
+$const: int64 DT_INT <- 4;
+$const: int64 DT_FLOAT <- 5;
+$const: int64 DT_BOOL <- 6;
+$const: int64 GOAL_SCAN <- 0;
+$const: int64 GOAL_BALANCED <- 1;
+$const: int64 GOAL_SIZE <- 2;
+$fn: st_cand(ptr src, int64 n, int64 codec, int64 unit, int64 aux, ptr tmp, int64 tc, int64 flags) -> int64 {
+    $if (codec == CD_CHAIN) { $ret st_compress_chain(src, n, CD_BYTE_SHUFFLE, unit, 0, tmp, tc, flags); }
+    $if (codec == CD_TOKEN_RANK) { $ret st_compress_token(src, n, tmp, tc, flags); }
+    $if (codec == CD_REPAIR) { $ret st_compress_repair(src, n, tmp, tc, flags); }
+    $if (codec == CD_VLZ) { $ret st_compress_with_vlz(src, n, tmp, tc, flags); }
+    $if (codec == CD_BITVECTOR) { $ret st_compress_bits(CD_BITVECTOR, src, n * 8, 64, tmp, tc, flags); }
+    $if (codec == CD_QUANT_BLOCK) { $ret st_compress_quant(CD_QUANT_BLOCK, src, n, 32, tmp, tc, flags); }
+    $if (codec == CD_MICRO_FLOAT) { $ret st_compress_micro(src, n, 0, tmp, tc, flags); }
+    $ret st_compress_with(codec, src, n, unit, aux, tmp, tc, flags);
+}
+# unit is the element width in bytes, signed 1 for signed integers; the frame that is chosen goes to out, its length is returned
+$fn: st_select(ptr src, int64 n, int64 dtype, int64 unit, int64 signed, int64 goal, int64 lossy_ok, int64 verify, int64 secret, ptr out, int64 cap) -> int64 {
+    $if (secret != 0) { $ret vm_fail(VM_E_CMP_SECRET_REFUSED); }
+    $if (n < 0 || n > ST_MAX_RAW) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    $if (n == 0) { $ret st_frame_write(out, cap, CD_RAW, ST_DTYPE_BYTES, 1, 0, 0, out, 0, out, 0); }
+    $if (st_is_zero(src, n)) { $ret st_frame_write(out, cap, CD_ZERO, ST_DTYPE_BYTES, 1, n, n, out, 0, out, 0); }
+    $if (n < 64) { $ret st_compress_with(CD_RAW, src, n, 1, 0, out, cap, 1); }
+    $var: int64 u <- vm_max(unit, 1);
+    $var: int64 tc <- n + 80000;
+    $var: ptr tmp <- st_tmp(tc);
+    $var: ptr best <- st_tmp(tc);
+    $var: ptr res <- st_tmp(64);
+    $if (tmp as int64 == 0 || best as int64 == 0 || res as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 raw_len <- st_compress_with(CD_RAW, src, n, 1, 0, best, tc, 1);
+    vm_wr(res, 0, raw_len); vm_wr(res, 8, CD_RAW); vm_wr(res, 16, raw_len); vm_wr(res, 24, CD_RAW);
+    # res: 0 best size, 8 best codec, 16 best scan capable size, 24 its codec; the best frames are kept in best (any) and tmp2 (scan capable)
+    $var: ptr bests <- st_tmp(tc);
+    vm_mem_copy(bests, best, raw_len);
+    $var: int64 k <- 0;
+    $var: int64 list0 <- 0 - 1;
+    $while (k < 12) {
+        $var: int64 codec <- 0 - 1;
+        $var: int64 aux <- 0;
+        $if (dtype == DT_BYTE || dtype == DT_CHAR) {
+            $if (k == 0) { codec <- CD_RANK_PACK; aux <- 0; } $if (k == 1) { codec <- CD_RLE; } $if (k == 2) { codec <- CD_RANS; } $if (k == 3) { codec <- CD_LZ_FOUR; }
+            $if (k == 4) { codec <- CD_VLZ; } $if (k == 5 && n >= 4096) { codec <- CD_TOKEN_RANK; } $if (k == 6 && goal == GOAL_SIZE && n <= 65536) { codec <- CD_REPAIR; }
+            $if (k == 7) { codec <- CD_RANK_PACK; aux <- 1; }
+        }
+        $if (dtype == DT_UINT || dtype == DT_INT) {
+            $if (k == 0) { codec <- CD_FOR_PACK; aux <- signed; } $if (k == 1) { codec <- CD_DELTA_PACK; aux <- signed; } $if (k == 2) { codec <- CD_CODEBOOK; }
+            $if (k == 3) { codec <- CD_SPARSE_MASK; } $if (k == 4 && u >= 2) { codec <- CD_CHAIN; } $if (k == 5) { codec <- CD_RANS; } $if (k == 6) { codec <- CD_RLE; }
+        }
+        $if (dtype == DT_FLOAT) {
+            $if (k == 0 && u >= 2) { codec <- CD_CHAIN; } $if (k == 1) { codec <- CD_SPARSE_MASK; } $if (k == 2) { codec <- CD_CODEBOOK; } $if (k == 3) { codec <- CD_RANS; }
+            $if (k == 4 && lossy_ok != 0 && u == 4) { codec <- CD_QUANT_BLOCK; } $if (k == 5 && lossy_ok != 0 && u == 4) { codec <- CD_MICRO_FLOAT; }
+        }
+        $if (dtype == DT_BOOL) { $if (k == 0) { codec <- CD_BITVECTOR; } $if (k == 1) { codec <- CD_RLE; } }
+        $if (codec >= 0 && (codec != CD_FOR_PACK && codec != CD_DELTA_PACK && codec != CD_CODEBOOK && codec != CD_SPARSE_MASK && codec != CD_CHAIN || n % u == 0)) {
+            $var: int64 fl <- st_cand(src, n, codec, u, aux, tmp, tc, 1);
+            $if (fl > 0 && st_frame_ok(tmp, fl)) {
+                $var: int64 keep <- 1;
+                $if (st_codec_lossy(codec) && lossy_ok == 0) { keep <- 0; }
+                $if (keep == 1) {
+                    $if (fl < vm_rd(res, 0) || (fl == vm_rd(res, 0) && codec < vm_rd(res, 8))) { vm_wr(res, 0, fl); vm_wr(res, 8, codec); vm_mem_copy(best, tmp, fl); }
+                    $if (st_codec_scan(codec) && (fl < vm_rd(res, 16) || (fl == vm_rd(res, 16) && codec < vm_rd(res, 24)))) { vm_wr(res, 16, fl); vm_wr(res, 24, codec); vm_mem_copy(bests, tmp, fl); }
+                }
+            }
+        }
+        k <- k + 1;
+    }
+    $var: int64 chosen <- vm_rd(res, 0);
+    $var: ptr pick <- best;
+    $if (goal == GOAL_SCAN) { chosen <- vm_rd(res, 16); pick <- bests; }
+    $if (goal == GOAL_BALANCED) {
+        # scan capable forms win unless a form that cannot scan is smaller by more than a quarter
+        $if (vm_rd(res, 16) * 3 <= vm_rd(res, 0) * 4 + 0 || vm_rd(res, 16) <= vm_rd(res, 0) + vm_rd(res, 0) / 4) { chosen <- vm_rd(res, 16); pick <- bests; }
+    }
+    $var: int64 accepted <- chosen;
+    $if (chosen > n - (n >&s 4)) { accepted <- raw_len; pick <- st_tmp(tc); }
+    $var: ptr rawbuf <- 0 as ptr;
+    $if (accepted == raw_len && chosen > n - (n >&s 4)) { rawbuf <- pick; st_compress_with(CD_RAW, src, n, 1, 0, rawbuf, tc, 1); }
+    $var: int64 r <- accepted;
+    $if (verify != 0 && accepted != raw_len) {
+        $var: ptr chk <- st_tmp(n + 64);
+        $var: int64 d <- st_decode(pick, accepted, chk, n);
+        $if (d != n || !vm_mem_eq(chk, src, n)) { r <- vm_fail(VM_E_CMP_NONDETERMINISTIC); }
+        st_tmp_free(chk, n + 64);
+    }
+    $if (r >= 0) { $if (r <= cap) { vm_mem_copy(out, pick, r); } $else { r <- vm_fail(VM_E_CMP_OUTPUT_LIMIT); } }
+    $if (rawbuf as int64 != 0) { st_tmp_free(rawbuf, tc); }
+    st_tmp_free(tmp, tc); st_tmp_free(best, tc); st_tmp_free(bests, tc); st_tmp_free(res, 64);
+    $ret r;
+}
+
+# ---------------------------------------------------------------------------
+# the store image: header of 64 bytes, a directory of 24 bytes per segment (frame offset, frame length, raw length, first element), the frames padded to 64 bytes
+# ---------------------------------------------------------------------------
+$const: int64 SI_MAGIC <- 0x54534356;
+$const: int64 SK_HYBRID <- 1;
+$const: int64 SK_LANES <- 2;
+$const: int64 SK_COLUMNAR <- 3;
+$const: int64 SK_TENSOR <- 4;
+$const: int64 SK_MAP <- 5;
+$const: int64 SK_GRAPH <- 6;
+$const: int64 SK_WEIGHT <- 7;
+$fn: st_img_write(ptr src, int64 n, int64 kind, int64 seg_bytes, int64 dtype, int64 unit, int64 signed, int64 goal, ptr out, int64 cap) -> int64 {
+    $if (seg_bytes < 4096 || seg_bytes > 2097152 || (seg_bytes & (seg_bytes - 1)) != 0 || kind < 1 || kind > 7 || unit < 1 || n < 0 || n % unit != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 segs <- (n + seg_bytes - 1) / seg_bytes;
+    $if (segs == 0) { segs <- 1; }
+    $var: int64 dir_off <- 64;
+    $var: int64 dir_len <- segs * 24 + 4;
+    $var: int64 pos <- st_align64(dir_off + dir_len);
+    $if (pos > cap) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    vm_mem_zero(out, pos);
+    $var: int64 s <- 0;
+    $var: int64 first <- 0;
+    $var: int64 r <- 0;
+    $while (s < segs && r >= 0) {
+        $var: int64 lo <- s * seg_bytes;
+        $var: int64 len <- vm_min(seg_bytes, n - lo);
+        $var: int64 fl <- st_select(src + lo, len, dtype, unit, signed, goal, 0, 1, 0, out + pos, cap - pos);
+        $if (fl < 0) { r <- fl; }
+        $else {
+            $var: ptr de <- out + dir_off + s * 24;
+            st_wr64(de, 0, pos); st_wr32(de, 8, fl); st_wr32(de, 12, len); st_wr64(de, 16, first);
+            $var: int64 npos <- st_align64(pos + fl);
+            $if (npos > cap) { r <- vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+            $else { vm_mem_zero(out + pos + fl, npos - pos - fl); pos <- npos; first <- first + len / unit; }
+        }
+        s <- s + 1;
+    }
+    $if (r < 0) { $ret r; }
+    st_wr32(out, dir_off + segs * 24, vm_crc32c(out + dir_off, segs * 24, 0));
+    st_wr32(out, 0, SI_MAGIC); store_u8(out + 4, 1); store_u8(out + 5, kind as uint8);
+    st_wr32(out, 8, seg_bytes); st_wr32(out, 12, segs); st_wr64(out, 16, n); st_wr64(out, 24, dir_off); st_wr32(out, 32, dir_len);
+    store_u8(out + 6, unit as uint8); store_u8(out + 7, 0);
+    st_wr32(out, 60, vm_crc32c(out, 60, 0));
+    $ret pos;
+}
+$fn: st_align64(int64 x) -> int64 { $ret (x + 63) & (0 - 64); }
+# validates an image and fills view[0..]: kind, segment bytes, segment count, raw total, directory pointer, unit; every frame is parsed (bounds, checksum when present)
+$fn: st_img_open(ptr img, int64 n, ptr view) -> int64 {
+    $if (n < 64 || st_rd32(img, 0) != SI_MAGIC || vm_u8(img + 4) != 1 || vm_u8(img + 7) != 0) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $if (st_rd32(img, 60) != vm_crc32c(img, 60, 0)) { $ret vm_fail(VM_E_CMP_CHECKSUM); }
+    $var: int64 kind <- vm_u8(img + 5);
+    $var: int64 sb <- st_rd32(img, 8);
+    $var: int64 segs <- st_rd32(img, 12);
+    $var: int64 total <- st_rd64(img, 16);
+    $var: int64 doff <- st_rd64(img, 24);
+    $var: int64 dlen <- st_rd32(img, 32);
+    $var: int64 unit <- vm_u8(img + 6);
+    $if (kind < 1 || kind > 7 || sb < 4096 || sb > 2097152 || (sb & (sb - 1)) != 0 || segs < 1 || segs > 16777216 || unit < 1 || total < 0 || total > segs * sb) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $if (doff != 64 || dlen != segs * 24 + 4 || !st_range_ok(doff, dlen, n)) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $if (st_rd32(img, doff + segs * 24) != vm_crc32c(img + doff, segs * 24, 0)) { $ret vm_fail(VM_E_CMP_CHECKSUM); }
+    $var: ptr hdr <- st_tmp(FH_SIZE);
+    $var: int64 s <- 0;
+    $var: int64 sum <- 0;
+    $var: int64 first <- 0;
+    $var: int64 r <- 0;
+    $while (s < segs && r == 0) {
+        $var: ptr de <- img + doff + s * 24;
+        $var: int64 fo <- st_rd64(de, 0);
+        $var: int64 fl <- st_rd32(de, 8);
+        $var: int64 rl <- st_rd32(de, 12);
+        $if (fo % 64 != 0 || !st_range_ok(fo, fl, n) || fo < st_align64(doff + dlen) || rl > sb || st_rd64(de, 16) != first || rl % unit != 0) { r <- vm_fail(VM_E_CMP_BAD_FRAME); }
+        $else {
+            $var: int64 pr <- st_frame_parse(img + fo, fl, hdr);
+            $if (pr < 0) { r <- pr; } $else $if (vm_rd(hdr, FH_RAW) != rl) { r <- vm_fail(VM_E_CMP_BAD_FRAME); }
+        }
+        sum <- sum + rl; first <- first + rl / unit;
+        s <- s + 1;
+    }
+    st_tmp_free(hdr, FH_SIZE);
+    $if (r < 0) { $ret r; }
+    $if (sum != total) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    vm_wr(view, 0, kind); vm_wr(view, 8, sb); vm_wr(view, 16, segs); vm_wr(view, 24, total); vm_wr(view, 32, (img + doff) as int64); vm_wr(view, 40, unit); vm_wr(view, 48, img as int64); vm_wr(view, 56, n);
+    $ret 0;
+}
+$fn: st_img_seg_decode(ptr view, int64 s, ptr dst, int64 cap) -> int64 {
+    $var: ptr de <- vm_p(vm_rd(view, 32)) + s * 24;
+    $ret st_decode(vm_p(vm_rd(view, 48)) + st_rd64(de, 0), st_rd32(de, 8), dst, cap);
+}
+# exactly [start, start + len) bytes; the bounds in the subtraction form
+$fn: st_img_decode_slice(ptr view, int64 start, int64 len, ptr dst, int64 dst_cap) -> int64 {
+    $var: int64 total <- vm_rd(view, 24);
+    $if (start < 0 || len < 0 || start > total || len > total - start) { $ret vm_fail(VM_E_CMP_BAD_WINDOW); }
+    $if (dst_cap < len) { $ret vm_fail(VM_E_CMP_DST_TOO_SMALL); }
+    $var: int64 sb <- vm_rd(view, 8);
+    $var: ptr seg <- st_tmp(sb + 64);
+    $if (seg as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 done <- 0;
+    $var: int64 r <- 0;
+    $while (done < len && r == 0) {
+        $var: int64 at <- start + done;
+        $var: int64 s <- at / sb;
+        $var: int64 d <- st_img_seg_decode(view, s, seg, sb);
+        $if (d < 0) { r <- d; }
+        $else {
+            $var: int64 off <- at - s * sb;
+            $var: int64 take <- vm_min(len - done, d - off);
+            $if (take <= 0) { r <- vm_fail(VM_E_CMP_BAD_FRAME); } $else { vm_mem_copy(dst + done, seg + off, take); done <- done + take; }
+        }
+    }
+    st_tmp_free(seg, sb + 64);
+    $if (r < 0) { $ret r; }
+    $ret len;
+}
+# occurrences of a byte pattern (overlapping ones included); offsets from `from`, ascending, at most cap written; the total goes to *found; a match across the border of two
+# segments is found because each segment is scanned with the pattern length minus one bytes of the next
+$fn: st_img_find(ptr view, ptr pat, int64 plen, int64 from, ptr out, int64 cap, ptr found) -> int64 {
+    $var: int64 total <- vm_rd(view, 24);
+    vm_wr(found, 0, 0);
+    $if (plen < 1 || from < 0 || from > total) { $ret vm_fail(VM_E_CMP_BAD_WINDOW); }
+    $var: int64 sb <- vm_rd(view, 8);
+    $var: int64 segs <- vm_rd(view, 16);
+    $var: ptr buf <- st_tmp(sb + plen + 64);
+    $if (buf as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 count <- 0;
+    $var: int64 w <- 0;
+    $var: int64 s <- from / sb;
+    $var: int64 r <- 0;
+    $while (s < segs && r == 0) {
+        $var: int64 lo <- s * sb;
+        $var: int64 hi <- vm_min(total, lo + sb);
+        $var: int64 want <- vm_min(total, hi + plen - 1) - lo;
+        $var: int64 d <- st_img_decode_slice(view, lo, want, buf, sb + plen);
+        $if (d < 0) { r <- d; }
+        $else {
+            $var: int64 i <- vm_max(0, from - lo);
+            $while (i < hi - lo && i + plen <= d) {
+                $if (vm_mem_eq(buf + i, pat, plen)) {
+                    $if (w < cap) { vm_wr(out, w * 8, lo + i); w <- w + 1; }
+                    count <- count + 1;
+                }
+                i <- i + 1;
+            }
+        }
+        s <- s + 1;
+    }
+    st_tmp_free(buf, sb + plen + 64);
+    $if (r < 0) { $ret r; }
+    vm_wr(found, 0, count);
+    $ret w;
+}
+$fn: st_img_count(ptr view, ptr pat, int64 plen) -> int64 {
+    $var: ptr found <- st_tmp(16);
+    $var: ptr nothing <- st_tmp(16);
+    $var: int64 r <- st_img_find(view, pat, plen, 0, nothing, 0, found);
+    $var: int64 c <- vm_rd(found, 0);
+    st_tmp_free(found, 16); st_tmp_free(nothing, 16);
+    $if (r < 0) { $ret r; }
+    $ret c;
+}
+$fn: st_img_get(ptr view, int64 i) -> int64 {
+    $var: ptr b <- st_tmp(16);
+    $var: int64 u <- vm_rd(view, 40);
+    $var: int64 r <- st_img_decode_slice(view, i * u, u, b, 16);
+    $var: int64 v <- 0 - 1;
+    $if (r >= 0) { v <- st_rd_n(b, 0, vm_min(u, 8)); }
+    st_tmp_free(b, 16);
+    $if (r < 0) { $ret r; }
+    $ret v;
+}
+
+# ---------------------------------------------------------------------------
+# lanes: integer columns; frame of reference forms answer from the base and the offsets without decoding, the other forms decode the window
+# ---------------------------------------------------------------------------
+# returns the element i of a lane frame (unit bytes, signed per the frame)
+$fn: st_lanes_get(ptr f, int64 n, int64 i, int64 lane_unit) -> int64 {
+    $var: ptr hdr <- st_tmp(FH_SIZE);
+    $var: int64 r <- st_frame_parse(f, n, hdr);
+    $if (r < 0) { st_tmp_free(hdr, FH_SIZE); $ret r; }
+    $var: int64 codec <- vm_rd(hdr, FH_CODEC);
+    $var: int64 elems <- vm_rd(hdr, FH_ELEMS);
+    $var: int64 raw <- vm_rd(hdr, FH_RAW);
+    $var: ptr params <- vm_p(vm_rd(hdr, FH_PARAMS));
+    $var: ptr pay <- vm_p(vm_rd(hdr, FH_PAYLOAD));
+    st_tmp_free(hdr, FH_SIZE);
+    $if (i < 0 || i >= raw / lane_unit) { $ret vm_fail(VM_E_CMP_BAD_WINDOW); }
+    $if (codec == CD_FOR_PACK) {
+        $var: int64 unit <- vm_u8(params);
+        $var: int64 bits <- vm_u8(params + 2);
+        $var: int64 base <- st_rd64(params, 4);
+        $var: int64 off <- 0;
+        $if (bits > 0) { off <- st_bits_get(pay, i * bits, bits); }
+        $ret st_sext(base + off, unit);
+    }
+    $var: ptr tmp <- st_tmp(raw + 16);
+    $var: int64 d <- st_decode(f, n, tmp, raw);
+    $var: int64 v <- d;
+    $if (d >= 0) { v <- st_rd_n(tmp, i * lane_unit, lane_unit); }
+    st_tmp_free(tmp, raw + 16);
+    $ret v;
+}
+$fn: st_lanes_scan(ptr f, int64 n, int64 lane_unit, int64 mode, int64 lo, int64 hi) -> int64 {
+    # mode 0 count equal to lo, 1 count in [lo, hi], 2 min, 3 max, 4 sum (low word; the sum wraps at 64 bits)
+    $var: ptr hdr <- st_tmp(FH_SIZE);
+    $var: int64 r <- st_frame_parse(f, n, hdr);
+    $if (r < 0) { st_tmp_free(hdr, FH_SIZE); $ret r; }
+    $var: int64 elems <- vm_rd(hdr, FH_ELEMS);
+    $var: int64 raw <- vm_rd(hdr, FH_RAW);
+    st_tmp_free(hdr, FH_SIZE);
+    $var: int64 acc <- 0;
+    $if (mode == 2) { acc <- 0x7FFFFFFFFFFFFFFF; }
+    $if (mode == 3) { acc <- 0 - 0x7FFFFFFFFFFFFFFF; }
+    $var: int64 i <- 0;
+    $while (i < raw / lane_unit) {
+        $var: int64 v <- st_lanes_get(f, n, i, lane_unit);
+        $if (v < 0 && v > 0 - 9000 && vm_last_error() >= 8300) { $ret v; }
+        $if (mode == 0 && v == lo) { acc <- acc + 1; }
+        $if (mode == 1 && v >= lo && v <= hi) { acc <- acc + 1; }
+        $if (mode == 2 && v < acc) { acc <- v; }
+        $if (mode == 3 && v > acc) { acc <- v; }
+        $if (mode == 4) { acc <- wrapping_add(acc, v); }
+        i <- i + 1;
+    }
+    $ret acc;
+}
+# a frame the decoder would accept (the ratio caps hold): the selection never offers a frame that its own decoder refuses as a bomb
+$fn: st_frame_ok(ptr f, int64 n) -> bool {
+    $var: ptr hdr <- st_tmp(FH_SIZE);
+    $if (hdr as int64 == 0) { $ret false; }
+    $var: int64 r <- st_frame_parse(f, n, hdr);
+    st_tmp_free(hdr, FH_SIZE);
+    $ret r >= 0;
+}

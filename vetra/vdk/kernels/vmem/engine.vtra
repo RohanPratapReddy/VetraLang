@@ -3664,3 +3664,152 @@ $fn: vm_gc_poll() -> int64 {
     $if (vm_gc_occupancy() >= vm_rd(g, 232) || vm_rd(g, GC_PHASE) != 0) { $ret vm_gc_step(vm_max(1, vm_rd(g, 208) / 10)); }
     $ret 0;
 }
+
+# ---------------------------------------------------------------------------
+# levels of compression and views: a view is a borrow of a window of a handle; it owns nothing and stays valid while the epoch of the handle is the epoch it saw
+# ---------------------------------------------------------------------------
+$const: int64 CL_RAW <- 0;
+$const: int64 CL_SCAN <- 1;
+$const: int64 CL_PACKED <- 2;
+$const: int64 CL_SWAPPED <- 3;
+$fn: vm_level_of(int64 id) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0 || vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $if (!vm_row_has(tr, VM_F_COMPRESSED)) { $ret CL_RAW; }
+    $if (vm_rd(tr, TR_TIER) == VM_T5_STORAGE) { $ret CL_SWAPPED; }
+    $if (st_codec_scan(vm_u8(vm_p(vm_row_phys(tr)) + 5))) { $ret CL_SCAN; }
+    $ret CL_PACKED;
+}
+$fn: vm_view_table() -> ptr {
+    $var: ptr c <- vm_ctl();
+    $var: int64 b <- vm_rd(c, VC_AUX + 520);
+    $if (b == 0) { b <- vm_map_chain(4096 * 8) as int64; vm_wr(c, VC_AUX + 520, b); }
+    $ret vm_p(b);
+}
+# a view of [start, start + len) of a handle (bounds in the subtraction form); returns the slot
+$fn: vm_view_open(int64 id, int64 start, int64 len) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0 || vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $var: int64 n <- vm_rd(tr, TR_LEN);
+    $if (start < 0 || len < 0 || start > n || len > n - start) { $ret vm_fail(VM_E_CMP_BAD_WINDOW); }
+    $var: ptr v <- vm_view_table();
+    $var: int64 s <- 1;
+    $while (s < 1024) {
+        $if (vm_rd(v, s * 32) == 0) {
+            vm_wr(v, s * 32, id); vm_wr(v, s * 32 + 8, start); vm_wr(v, s * 32 + 16, len); vm_wr(v, s * 32 + 24, vm_rd(tr, TR_EPOCH));
+            $ret s;
+        }
+        s <- s + 1;
+    }
+    $ret vm_fail(VM_E_ELASTIC_ROUTE_SATURATED);
+}
+$fn: vm_view_close(int64 s) -> int64 {
+    $var: ptr v <- vm_view_table();
+    $if (s < 1 || s >= 1024 || vm_rd(v, s * 32) == 0) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    vm_wr(v, s * 32, 0);
+    $ret 0;
+}
+# the handle and the row of a live view; a view whose handle was freed or moved to a new epoch is stale
+$fn: vm_view_row(int64 s) -> ptr {
+    $var: ptr v <- vm_view_table();
+    $if (s < 1 || s >= 1024 || vm_rd(v, s * 32) == 0) { vm_fail(VM_E_INDEX_BOUNDS); $ret 0 as ptr; }
+    $var: ptr tr <- vm_tt_find(vm_rd(v, s * 32));
+    $if (tr as int64 == 0 || vm_row_has(tr, VM_F_FREED)) { vm_fail(VM_E_STALE_ADDR_REF); $ret 0 as ptr; }
+    $ret tr;
+}
+# the epoch moves when the storage of the handle changes form (promotion, migration, rekey); a view keeps its positions and re-reads its epoch once, a second change is stale
+$fn: vm_view_check(int64 s) -> int64 {
+    $var: ptr tr <- vm_view_row(s);
+    $if (tr as int64 == 0) { $ret 0 - vm_last_error(); }
+    $var: ptr v <- vm_view_table();
+    $if (vm_rd(v, s * 32 + 24) != vm_rd(tr, TR_EPOCH)) {
+        $if (vm_rd(v, s * 32 + 8) + vm_rd(v, s * 32 + 16) > vm_rd(tr, TR_LEN)) { $ret vm_fail(VM_E_CMP_VIEW_STALE); }
+        vm_wr(v, s * 32 + 24, vm_rd(tr, TR_EPOCH));
+    }
+    $ret 0;
+}
+$fn: vm_view_sub(int64 s, int64 start, int64 len) -> int64 {
+    $var: int64 c <- vm_view_check(s);
+    $if (c < 0) { $ret c; }
+    $var: ptr v <- vm_view_table();
+    $var: int64 n <- vm_rd(v, s * 32 + 16);
+    $if (start < 0 || len < 0 || start > n || len > n - start) { $ret vm_fail(VM_E_CMP_BAD_WINDOW); }
+    $ret vm_view_open(vm_rd(v, s * 32), vm_rd(v, s * 32 + 8) + start, len);
+}
+$fn: vm_view_decode_slice(int64 s, int64 start, int64 len, ptr dst, int64 cap) -> int64 {
+    $var: int64 c <- vm_view_check(s);
+    $if (c < 0) { $ret c; }
+    $var: ptr v <- vm_view_table();
+    $var: int64 n <- vm_rd(v, s * 32 + 16);
+    $if (start < 0 || len < 0 || start > n || len > n - start) { $ret vm_fail(VM_E_CMP_BAD_WINDOW); }
+    $if (cap < len) { $ret vm_fail(VM_E_CMP_DST_TOO_SMALL); }
+    $var: ptr tr <- vm_view_row(s);
+    $var: int64 abs <- vm_rd(v, s * 32 + 8) + start;
+    $if (len == 0) { $ret 0; }
+    $if (vm_row_has(tr, VM_F_COMPRESSED) || vm_row_has(tr, VM_F_DELTA)) {
+        # no promotion: the window is cut from a bounded scratch decode
+        $var: ptr tmp <- st_tmp(vm_rd(tr, TR_LEN) + 16);
+        $if (tmp as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+        $var: int64 rb <- vm_row_bytes(tr, tmp);
+        $if (rb >= 0) { vm_mem_copy(dst, tmp + abs, len); }
+        vm_secure_zero(tmp, vm_min(vm_rd(tr, TR_LEN), 65536));
+        st_tmp_free(tmp, vm_rd(tr, TR_LEN) + 16);
+        $if (rb < 0) { $ret rb; }
+        $ret len;
+    }
+    $var: int64 rd <- vmem_read(vm_ptr_make(vm_rd(tr, TR_TIER), vm_rd(tr, TR_COLOUR), vm_rd(tr, TR_LOGICAL) + abs), dst, len);
+    $if (rd < 0) { $ret rd; }
+    $ret len;
+}
+$fn: vm_view_get(int64 s, int64 i) -> int64 {
+    $var: ptr b <- st_tmp(16);
+    $var: int64 r <- vm_view_decode_slice(s, i, 1, b, 16);
+    $var: int64 x <- 0 - 1;
+    $if (r >= 0) { x <- vm_u8(b); }
+    st_tmp_free(b, 16);
+    $if (r < 0) { $ret r; }
+    $ret x;
+}
+# the number of occurrences of a pattern in the window: a compressed scan capable frame answers from its structure when the view is the whole handle, otherwise through a scratch window
+$fn: vm_view_count(int64 s, ptr pat, int64 plen) -> int64 {
+    $var: int64 c <- vm_view_check(s);
+    $if (c < 0) { $ret c; }
+    $var: ptr v <- vm_view_table();
+    $var: int64 n <- vm_rd(v, s * 32 + 16);
+    $var: ptr tr <- vm_view_row(s);
+    $if (vm_row_has(tr, VM_F_COMPRESSED) && n == vm_rd(tr, TR_LEN) && st_codec_scan(vm_u8(vm_p(vm_row_phys(tr)) + 5))) {
+        $ret st_scan_frame(vm_p(vm_row_phys(tr)), vm_rd(tr, TR_AUX), pat, plen);
+    }
+    $var: ptr tmp <- st_tmp(n + 16);
+    $if (tmp as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 r <- vm_view_decode_slice(s, 0, n, tmp, n);
+    $var: int64 cnt <- r;
+    $if (r >= 0) { cnt <- st_count_bytes(tmp, n, pat, plen); }
+    st_tmp_free(tmp, n + 16);
+    $ret cnt;
+}
+# a mutable window: the bytes are decoded into a scratch buffer that the caller owns; commit writes them back, abort zeroizes the scratch
+$fn: vm_view_open_mut(int64 s, ptr scratch, int64 cap) -> int64 {
+    $var: ptr v <- vm_view_table();
+    $var: int64 n <- vm_rd(v, s * 32 + 16);
+    $var: int64 r <- vm_view_decode_slice(s, 0, n, scratch, cap);
+    $if (r < 0) { $ret r; }
+    $ret n;
+}
+$fn: vm_view_commit(int64 s, ptr scratch) -> int64 {
+    $var: ptr v <- vm_view_table();
+    $var: ptr tr <- vm_view_row(s);
+    $if (tr as int64 == 0) { $ret 0 - vm_last_error(); }
+    $var: int64 n <- vm_rd(v, s * 32 + 16);
+    $var: int64 r <- vmem_write(vm_ptr_make(vm_rd(tr, TR_TIER), vm_rd(tr, TR_COLOUR), vm_rd(tr, TR_LOGICAL) + vm_rd(v, s * 32 + 8)), scratch, n);
+    vm_secure_zero(scratch, n);
+    $if (r < 0) { $ret r; }
+    vm_wr(v, s * 32 + 24, vm_rd(tr, TR_EPOCH));
+    $ret 0;
+}
+$fn: vm_view_abort(int64 s, ptr scratch) -> int64 {
+    $var: ptr v <- vm_view_table();
+    $if (s < 1 || s >= 1024 || vm_rd(v, s * 32) == 0) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    vm_secure_zero(scratch, vm_rd(v, s * 32 + 16));
+    $ret 0;
+}
