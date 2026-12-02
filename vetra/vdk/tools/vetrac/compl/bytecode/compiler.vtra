@@ -1799,7 +1799,9 @@ $const: int64 VO_THROW <- 53;
 $const: int64 VO_CATCH <- 54;
 $const: int64 VO_LAND <- 55;
 $const: int64 VO_JUMPREC <- 56;
-$const: int64 VO_MAX <- 57;
+$const: int64 VO_AGGGET <- 57;
+$const: int64 VO_AGGPUT <- 58;
+$const: int64 VO_MAX <- 59;
 # VO_LEASLOT: dst = address of a frame region (imm = first slot, b = number of slots); VO_MEMCPY: copy imm bytes from b to a;
 # VO_MEMZERO: clear imm bytes at a
 # VO_ADD/SUB/MUL carry imm = 1 when the operation traps on overflow
@@ -1914,7 +1916,7 @@ $fn: vop_uses_b(int64 op) -> bool {
     $ret (op >= VO_ADD && op <= VO_ROR) || (op >= VO_EQ && op <= VO_GE) || op == VO_STORE || op == VO_MEMCPY;
 }
 $fn: vop_defines(int64 op) -> bool {
-    $ret op == VO_CONST || op == VO_COPY || op == VO_LDLOC || (op >= VO_ADD && op <= VO_NOT) || op == VO_LNOT || (op >= VO_EQ && op <= VO_LOAD) || op == VO_STRADDR || op == VO_SYSCALL || (op == VO_CALL) || op == VO_LEASLOT || op == VO_FNADDR || op == VO_CALLI || op == VO_GADDR || op == VO_BITCAST || op == VO_FSQRT || op == VO_SIMDMASK || op == VO_CATCH;
+    $ret op == VO_CONST || op == VO_COPY || op == VO_LDLOC || (op >= VO_ADD && op <= VO_NOT) || op == VO_LNOT || (op >= VO_EQ && op <= VO_LOAD) || op == VO_STRADDR || op == VO_SYSCALL || (op == VO_CALL) || op == VO_LEASLOT || op == VO_FNADDR || op == VO_CALLI || op == VO_GADDR || op == VO_BITCAST || op == VO_FSQRT || op == VO_SIMDMASK || op == VO_CATCH || op == VO_AGGGET;
 }
 
 # checks one function; returns the number of failures. nparams/ptypes come from the function record.
@@ -2070,9 +2072,9 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
                 $if (vir_temp_type(cx, rd(sa, 24)) != T_PTR && !(sq == 2 && (imm & 4095) >= 0x200 && (imm & 4095) < 0x300)) { vfail(cx, sa, "vector operands are addresses of 16-byte blocks"); bad <- bad + 1; }
                 sq <- sq + 1;
             }
-            $if (!simd_opcode_ok(imm & 4095) || (imm >&s 12) > 2) { vfail(cx, r, "unknown vector operation"); bad <- bad + 1; }
+            $if (!simd_opcode_ok(imm & 4095) || (imm >&s 12) > 4) { vfail(cx, r, "unknown vector operation"); bad <- bad + 1; }
         }
-        $if (op == VO_CALL || op == VO_SYSCALL || op == VO_CALLI || op == VO_ATOMIC || op == VO_SIMD || op == VO_SIMDMASK) {
+        $if (op == VO_CALL || op == VO_SYSCALL || op == VO_CALLI || op == VO_ATOMIC || op == VO_SIMD || op == VO_SIMDMASK || op == VO_AGGGET || op == VO_AGGPUT) {
             $if (b != nargs) { vfail(cx, r, "argument count differs from the ARG sequence"); bad <- bad + 1; }
             $if (op == VO_CALL) {
                 $var: ptr callee <- fn_rec(cx, imm);
@@ -2352,6 +2354,12 @@ $const: int64 C_PUBL <- 3080;
 $const: int64 C_PROD <- 3088;
 $const: int64 C_SSA <- 3096;
 $const: int64 C_EXC <- 3104;
+$const: int64 C_DFR <- 3112;
+$const: int64 C_NDFR <- 3120;
+$const: int64 C_DFRB <- 3128;
+$const: int64 C_LDF <- 3136;
+$const: int64 C_EXCP <- 3144;
+$const: int64 DFR_MAX <- 64;
 $const: int64 FEAT_ATOMIC <- 512;
 $const: int64 FEAT_EH <- 4;
 $const: int64 FEAT_VECTOR <- 1024;
@@ -4513,18 +4521,23 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     }
     $if (name_is(p, n, "__atomic_fence__")) { $ret 412; }
     $if (n > 10 && mem_eq(p, "__simd", 6) && mem_eq(p + n - 2, "__", 2)) {
-        # __simd_<op>__ works on blocks of 16 bytes, __simd32_<op>__ on 32 and __simd64_<op>__ on 64
+        # __simd_<op>__ works on blocks of 16 bytes, __simd32_<op>__ on 32, __simd64_<op>__ on 64, __simd128_<op>__ on 128 and __simd256_<op>__ on 256 (no movemask above 64)
         $var: int64 sz <- 0 - 1;
         $var: int64 pre <- 7;
         $if (mem_eq(p + 6, "_", 1)) { sz <- 0; }
         $else $if (n > 12 && mem_eq(p + 6, "32_", 3)) { sz <- 1; pre <- 9; }
         $else $if (n > 12 && mem_eq(p + 6, "64_", 3)) { sz <- 2; pre <- 9; }
+        $else $if (n > 13 && mem_eq(p + 6, "128_", 4)) { sz <- 3; pre <- 10; }
+        $else $if (n > 13 && mem_eq(p + 6, "256_", 4)) { sz <- 4; pre <- 10; }
         $if (sz >= 0) {
             $var: int64 sc <- simd_code(p + pre, n - pre - 2, 16 <&s sz);
+            $if (sc == 0xD7 && sz > 2) { sc <- 0; }
             $if (sc > 0 && sz == 0 && sc < 0x100) { $ret 700 + sc; }
             $if (sc > 0) { $ret 100000 + sc + sz * 4096; }
         }
     }
+    $if (name_is(p, n, "__agg_get__")) { $ret 1201; }
+    $if (name_is(p, n, "__agg_put__")) { $ret 1202; }
     $if (name_is(p, n, "__rdtsc__")) { $ret 413; }
     $if (name_is(p, n, "__pause__")) { $ret 414; }
     $if (name_is(p, n, "__bitcast_f64__")) { $ret 415; }
@@ -4607,7 +4620,7 @@ $fn: simd_ext_code(ptr p, int64 n, int64 bb) -> int64 {
         $var: int64 w <- simd_digits(p, from, u);
         $var: int64 k <- simd_digits(p, u + 1, n);
         $var: int64 wc <- simd_wcode(w);
-        $if (wc < 0 || k < 0 || k >= bb / (w / 8)) { $ret 0; }
+        $if (wc < 0 || k < 0 || k >= 64 || k >= bb / (w / 8)) { $ret 0; }
         $ret base + wc * 64 + k;
     }
     $if (n > 7 && mem_eq(p, "reduce_", 7)) {
@@ -4741,6 +4754,42 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
     $ret n;
 }
 
+# can the aggregate type t be a value of the core (TYPS struct or array)? the fields lie in C order with their natural alignment and hold integers, floats or pointers
+$fn: ty_core_scalar(ptr cx, int64 t) -> bool {
+    $if (ty_is_aggr(cx, t)) { $ret false; }
+    $var: int64 m <- ty_mach(cx, t);
+    $ret m != T_BOOL && m != T_VOID && m != T_ERR && m != T_NEVER;
+}
+$fn: ty_core_ok(ptr cx, int64 t) -> bool {
+    $var: int64 k <- ty_kind(cx, t);
+    $var: ptr r <- ty_rec(cx, t);
+    $if (ty_is_tagged(cx, t)) { $ret false; }
+    $if (k == TK_ARRAY) {
+        $var: int64 el <- rd(r, 40);
+        $if (rd(r, 48) < 1) { $ret false; }
+        $if (ty_is_aggr(cx, el)) { $ret ty_core_ok(cx, el); }
+        $ret ty_core_scalar(cx, el);
+    }
+    $if (k != TK_STRUCT) { $ret false; }
+    $var: ptr f <- rd(r, 40) as ptr;
+    $var: int64 n <- rd(r, 48);
+    $if (n < 1) { $ret false; }
+    $var: int64 off <- 0;
+    $var: int64 mal <- 1;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 ft <- rd(f, i * 48 + 16);
+        $var: int64 al <- ty_align_of(cx, ft);
+        $if (al < 1) { al <- 1; }
+        off <- (off + al - 1) & (0 - al);
+        $if (rd(f, i * 48 + 24) != off) { $ret false; }
+        $if (ty_is_aggr(cx, ft)) { $if (!ty_core_ok(cx, ft)) { $ret false; } } $else { $if (!ty_core_scalar(cx, ft)) { $ret false; } }
+        off <- off + ty_size_of(cx, ft);
+        $if (al > mal) { mal <- al; }
+        i <- i + 1;
+    }
+    $ret rd(r, 8) == ((off + mal - 1) & (0 - mal));
+}
 $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     $var: ptr types <- arena_alloc(cx, 256);
     $var: ptr regs <- arena_alloc(cx, 256);
@@ -4795,6 +4844,46 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
             $var: int64 rv <- vir_def(cx, VO_LOAD | (pt <&s 8), pt, rd(regs, 0), 0, 0);
             vir_emit(cx, VO_ATOMIC | (T_U64 <&s 8), 0, 0, 0, 6);
             p_set(cx, 1, pt, rv);
+        }
+        $ret;
+    }
+    # __agg_get__(s, i) reads field i (a constant) of the struct or array value s; __agg_put__(s, i, v) is a copy of s with field i replaced: both go through the aggregate
+    # value of the core (load of the whole value, extract or insert, store of the result)
+    $if (kind == 1201 || kind == 1202) {
+        $if (!expect_op(cx, op1(40), "(")) { p_err(cx); $ret; }
+        parse_expr(cx);
+        $var: int64 ast <- rd(cx, P_T);
+        $if (ast == T_ERR) { skip_group(cx); p_err(cx); $ret; }
+        $var: int64 ak <- ty_kind(cx, ast);
+        $if (!(ak == TK_STRUCT || ak == TK_ARRAY) || !ty_core_ok(cx, ast)) { diag_emit(cx, E_TYPE_MISMATCH, at, "a struct or array value whose fields have natural alignment"); skip_group(cx); p_err(cx); $ret; }
+        $var: int64 asp <- mat(cx);
+        $if (!expect_op(cx, op1(44), ",")) { p_err(cx); $ret; }
+        parse_expr_want(cx, T_I64);
+        $if (rd(cx, P_T) == T_ERR || !coerce(cx, T_I64) || rd(cx, P_K) != 0) { diag_emit(cx, E_BAD_OPERAND, at, "the index of the field is a constant integer"); skip_group(cx); p_err(cx); $ret; }
+        $var: int64 aix <- rd(cx, P_V);
+        $var: ptr arec <- ty_rec(cx, ast);
+        $if (aix < 0 || aix >= rd(arec, 48) || aix >= 4096) { diag_emit(cx, E_BAD_OPERAND, at, "field index out of range"); skip_group(cx); p_err(cx); $ret; }
+        $var: int64 aft <- rd(arec, 40);
+        $if (ak == TK_STRUCT) { aft <- rd(rd(arec, 40) as ptr, aix * 48 + 16); }
+        $if (ty_is_aggr(cx, aft)) { diag_emit(cx, E_TYPE_MISMATCH, at, "a scalar field (use the field access for nested aggregates)"); skip_group(cx); p_err(cx); $ret; }
+        $var: int64 afm <- ty_mach(cx, aft);
+        $var: int64 aimm <- (ast * 4096 + aix) * 2;
+        $if (kind == 1202) {
+            $if (!expect_op(cx, op1(44), ",")) { p_err(cx); $ret; }
+            parse_expr_want(cx, aft);
+            $if (rd(cx, P_T) == T_ERR || !coerce(cx, aft)) { skip_group(cx); p_err(cx); $ret; }
+            $var: int64 avv <- mat(cx);
+            $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+            $var: int64 adst <- new_region_addr(cx, ast);
+            vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, adst, 0, 0);
+            vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, asp, 0, 1);
+            vir_emit(cx, VO_ARG | (afm <&s 8), 0, avv, 0, 2);
+            vir_emit(cx, VO_AGGPUT | (T_U8 <&s 8), 0, 0, 3, aimm + 1);
+            p_set(cx, 2, ast, adst);
+        } $else {
+            $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+            vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, asp, 0, 0);
+            p_set(cx, 1, aft, vir_def(cx, VO_AGGGET | (afm <&s 8), afm, 0, 1, aimm));
         }
         $ret;
     }
@@ -6510,12 +6599,14 @@ $fn: parse_block(ptr cx) -> void {
     $if (d > 200) { diag_emit(cx, E_NESTING, rd(cx, L_START), 0); $sys_exit(1); }
     wr(cx, P_DEPTH, d);
     bind_pending(cx);
+    $var: int64 dmark <- rd(cx, C_NDFR);
     $loop {
         skip_semis(cx);
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
         parse_stmt(cx);
     }
+    $if (rd(cx, C_NDFR) > dmark) { dfr_block_end(cx, dmark); }
     loc_pop_to(cx, d - 1);
     wr(cx, P_DEPTH, d - 1);
 }
@@ -6534,6 +6625,8 @@ $fn: loop_push(ptr cx, int64 brk, int64 cnt) -> void {
     $var: int64 d <- rd(cx, P_LOOPD);
     $if (d >= MAX_LOOPS) { diag_emit(cx, E_NESTING, rd(cx, L_START), "loops"); $sys_exit(1); }
     wr(rd(cx, P_BRK) as ptr, d * 8, brk); wr(rd(cx, P_CNT) as ptr, d * 8, cnt); wr(rd(cx, P_BRKUSED) as ptr, d * 8, 0);
+    $if (rd(cx, C_LDF) == 0) { wr(cx, C_LDF, perm_alloc(cx, MAX_LOOPS * 8) as int64); }
+    wr(rd(cx, C_LDF) as ptr, d * 8, rd(cx, C_NDFR));
     wr(cx, P_LOOPD, d + 1);
 }
 $fn: loop_pop(ptr cx) -> int64 {
@@ -6611,53 +6704,252 @@ $fn: stmt_loop(ptr cx) -> void {
     $if (used == 1) { wr(cx, P_REACH, 1); } $else { wr(cx, P_REACH, 0); }
 }
 
-# $try { ... } $catch (name) { ... } and $throw value; (the value is an int64): a $throw unwinds to the innermost $try that is active in the call chain, the handler binds the
-# value to the name. The writer turns each call inside the body into an `invoke` whose unwind edge goes to the handler, and a $throw into `resume` (or a branch to the handler
-# when it is inside the body); the back end registers the handler only around those calls, so leaving the body by a return or a jump needs no cleanup.
+# ---- exceptions and scope exits -----------------------------------------------------------------------------------------------------
+# $throw payload;  and  $throw kind, payload;  raise an exception: the kind (0 when absent) is the value that travels through the core (invoke, resume, the unwind edge),
+# the payload goes through the hidden global $exc_payload. $try { } is followed by one or more clauses $catch (name) { }, $catch (name: kind) { }, $catch (name: kind, kind_name) { }
+# and an optional filter  $except (condition)  before the block; the first clause whose kind matches and whose filter holds runs, when none does the exception goes on to the
+# next enclosing handler. $defer statement;  and  $drop call;  run their statement when the scope is left (at its end, by $ret, $break, $continue) and when an exception
+# unwinds through it, in the reverse order of their appearance. Every such region is a $try region of the writer (invokes, pads), the entries below are kept on one stack.
+$fn: exc_payload(ptr cx) -> int64 {
+    $if (rd(cx, C_EXCP) == 0) {
+        global_add(cx, "$exc_payload", 12, T_I64, 0, 0);
+        wr(cx, C_EXCP, rd(const_rec(cx, rd(cx, Y_CONST_COUNT) - 1), 24) + 1);
+    }
+    $ret rd(cx, C_EXCP) - 1;
+}
+$fn: dfr_rec(ptr cx, int64 i) -> ptr {
+    $if (rd(cx, C_DFR) == 0) { wr(cx, C_DFR, perm_alloc(cx, DFR_MAX * 32) as int64); }
+    $ret (rd(cx, C_DFR) + i * 32) as ptr;
+}
+# an entry: 0 saved lexer state of the statement (0 for a $try), 8 the label of its handler
+$fn: dfr_push(ptr cx, int64 sv, int64 lpad) -> void {
+    $var: int64 n <- rd(cx, C_NDFR);
+    $if (n >= DFR_MAX) { diag_emit(cx, E_NESTING, rd(cx, L_START), "$defer or $try regions"); $sys_exit(1); }
+    wr(dfr_rec(cx, n), 0, sv); wr(dfr_rec(cx, n), 8, lpad);
+    wr(cx, C_NDFR, n + 1);
+}
+# the statement of a deferred entry, compiled where it is used (the lexer is saved around it)
+$fn: dfr_stmt(ptr cx, ptr sv) -> void {
+    $var: ptr cur <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, cur);
+    lex_restore(cx, sv);
+    wr(cx, P_REACH, 1);
+    parse_stmt(cx);
+    lex_restore(cx, cur);
+}
+# leaving the entries from the top down to `to` along a normal path: each region is closed and its statement runs outside it
+$fn: dfr_unwind(ptr cx, int64 to) -> void {
+    $var: int64 n <- rd(cx, C_NDFR);
+    $var: int64 i <- n - 1;
+    $while (i >= to) {
+        vir_emit(cx, VO_TRYEND | ((0) <&s 8), 0, 0, 0, 0);
+        $var: ptr e <- dfr_rec(cx, i);
+        $if (rd(e, 0) != 0) {
+            wr(cx, C_NDFR, i);
+            dfr_stmt(cx, rd(e, 0) as ptr);
+        }
+        i <- i - 1;
+    }
+    wr(cx, C_NDFR, n);
+}
+# after a jump out of the regions the rest of the text is still inside them: the regions are opened again
+$fn: dfr_rearm(ptr cx, int64 to) -> void {
+    $var: int64 n <- rd(cx, C_NDFR);
+    $var: int64 i <- to;
+    $while (i < n) { vir_emit(cx, VO_TRY | ((0) <&s 8), 0, 0, 0, rd(dfr_rec(cx, i), 8)); i <- i + 1; }
+}
+# the end of a block: the entries that the block registered (above mark) end here
+$fn: dfr_block_end(ptr cx, int64 mark) -> void {
+    $var: int64 n <- rd(cx, C_NDFR);
+    $var: int64 reach <- rd(cx, P_REACH);
+    $var: ptr cur <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, cur);
+    $var: int64 pay <- exc_payload(cx);
+    $while (n > mark) {
+        n <- n - 1;
+        wr(cx, C_NDFR, n);
+        $var: ptr e <- dfr_rec(cx, n);
+        $var: int64 svi <- rd(e, 0);
+        $var: int64 lpad <- rd(e, 8);
+        $var: int64 lend <- vir_new_label(cx);
+        vir_emit(cx, VO_TRYEND | ((0) <&s 8), 0, 0, 0, 0);
+        $if (reach == 1) { dfr_stmt(cx, svi as ptr); vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lend); }
+        vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lpad);
+        $var: int64 kind <- vir_def(cx, VO_CATCH | ((T_I64) <&s 8), T_I64, 0, 0, 0);
+        $var: int64 ga <- vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, pay);
+        $var: int64 pv <- vir_def(cx, VO_LOAD | (T_I64 <&s 8), T_I64, ga, 0, 0);
+        $var: int64 ks <- vir_new_slot(cx, T_I64);
+        $var: int64 ps <- vir_new_slot(cx, T_I64);
+        vir_emit(cx, VO_STLOC | ((T_I64) <&s 8), 0, kind, 0, ks);
+        vir_emit(cx, VO_STLOC | ((T_I64) <&s 8), 0, pv, 0, ps);
+        dfr_stmt(cx, svi as ptr);
+        $var: int64 pv2 <- vir_def(cx, VO_LDLOC | (T_I64 <&s 8), T_I64, 0, 0, ps);
+        $var: int64 ga2 <- vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, pay);
+        vir_emit(cx, VO_STORE | (T_I64 <&s 8), 0, ga2, pv2, 0);
+        $var: int64 kv2 <- vir_def(cx, VO_LDLOC | (T_I64 <&s 8), T_I64, 0, 0, ks);
+        vir_emit(cx, VO_THROW | ((0) <&s 8), 0, kv2, 0, 0);
+        vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lend);
+    }
+    lex_restore(cx, cur);
+    wr(cx, P_REACH, reach);
+}
+$fn: stmt_defer(ptr cx) -> void {
+    lex_next(cx);
+    wr(cx, C_EXC, 1);
+    exc_payload(cx);
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    # the statement is skipped here and compiled where the scope is left
+    $if (tok_is_op(cx, op1(123))) {
+        $var: int64 depth <- 0;
+        $loop {
+            $if (rd(cx, L_KIND) == K_EOF) { $break; }
+            $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+            $if (tok_is_op(cx, op1(125))) { depth <- depth - 1; }
+            lex_next(cx);
+            $if (depth == 0) { $break; }
+        }
+    } $else {
+        $var: int64 pd <- 0;
+        $loop {
+            $var: int64 k <- rd(cx, L_KIND);
+            $if (k == K_EOF) { $break; }
+            $if (tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(123)) || tok_is_op(cx, op1(91))) { pd <- pd + 1; }
+            $if (tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(125)) || tok_is_op(cx, op1(93))) { pd <- pd - 1; }
+            $if (k == K_SEMI && pd <= 0) { lex_next(cx); $break; }
+            $if (pd < 0) { $break; }
+            lex_next(cx);
+        }
+    }
+    $var: int64 lpad <- vir_new_label(cx);
+    vir_emit(cx, VO_TRY | ((0) <&s 8), 0, 0, 0, lpad);
+    dfr_push(cx, sv as int64, lpad);
+}
 $fn: stmt_try(ptr cx) -> void {
     lex_next(cx);
     wr(cx, C_EXC, 1);
+    $var: int64 pay <- exc_payload(cx);
     $var: int64 lpad <- vir_new_label(cx);
     $var: int64 lend <- vir_new_label(cx);
     vir_emit(cx, VO_TRY | ((0) <&s 8), 0, 0, 0, lpad);
+    $var: int64 mark <- rd(cx, C_NDFR);
+    dfr_push(cx, 0, lpad);
     wr(cx, P_REACH, 1);
     parse_block(cx);
     $var: int64 r1 <- rd(cx, P_REACH);
+    wr(cx, C_NDFR, mark);
     vir_emit(cx, VO_TRYEND | ((0) <&s 8), 0, 0, 0, 0);
     $if (r1 == 1) { vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lend); }
     skip_semis(cx);
     $if (!at_word(cx, "$catch")) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "$catch after the $try block"); sync_stmt(cx); $ret; }
-    lex_next(cx);
-    expect_op(cx, op1(40), "(");
-    $var: int64 at <- rd(cx, L_START);
-    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, at, "a name for the thrown value"); sync_stmt(cx); $ret; }
-    $var: ptr np <- tok_ptr(cx);
-    $var: int64 nl <- tok_len(cx);
-    lex_next(cx);
-    expect_op(cx, op1(41), ")");
     vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lpad);
-    $var: int64 val <- vir_def(cx, VO_CATCH | ((T_I64) <&s 8), T_I64, 0, 0, 0);
-    $var: int64 d <- rd(cx, P_DEPTH) + 1;
-    wr(cx, P_DEPTH, d);
-    $var: int64 slot <- vir_new_slot(cx, T_I64);
-    $var: int64 li <- loc_add(cx, np, nl, T_I64, 0, d);
-    $if (li < 0 || slot < 0) { diag_emit(cx, E_TOO_MANY_LOCALS, at, 0); }
-    $else { wr(loc_rec(cx, li), 24, slot); vir_emit(cx, VO_STLOC | ((T_I64) <&s 8), 0, val, 0, slot); }
-    wr(cx, P_REACH, 1);
-    parse_block(cx);
-    $var: int64 r2 <- rd(cx, P_REACH);
-    loc_pop_to(cx, d - 1);
-    wr(cx, P_DEPTH, d - 1);
+    $var: int64 kind <- vir_def(cx, VO_CATCH | ((T_I64) <&s 8), T_I64, 0, 0, 0);
+    $var: int64 ga <- vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, pay);
+    $var: int64 pv <- vir_def(cx, VO_LOAD | (T_I64 <&s 8), T_I64, ga, 0, 0);
+    $var: int64 ks <- vir_new_slot(cx, T_I64);
+    $var: int64 ps <- vir_new_slot(cx, T_I64);
+    vir_emit(cx, VO_STLOC | ((T_I64) <&s 8), 0, kind, 0, ks);
+    vir_emit(cx, VO_STLOC | ((T_I64) <&s 8), 0, pv, 0, ps);
+    $var: int64 any <- r1;
+    $var: int64 all <- 0;
+    $loop {
+        lex_next(cx);
+        expect_op(cx, op1(40), "(");
+        $var: int64 at <- rd(cx, L_START);
+        $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, at, "a name for the thrown value"); sync_stmt(cx); $ret; }
+        $var: ptr np <- tok_ptr(cx);
+        $var: int64 nl <- tok_len(cx);
+        lex_next(cx);
+        $var: int64 hask <- 0;
+        $var: int64 kval <- 0;
+        $var: ptr kp <- 0 as ptr;
+        $var: int64 kl <- 0;
+        $if (accept_op(cx, op1(58))) {
+            parse_expr_want(cx, T_I64);
+            $if (rd(cx, P_T) != T_ERR && coerce(cx, T_I64) && rd(cx, P_K) == 0) { kval <- rd(cx, P_V); hask <- 1; }
+            $else { diag_emit(cx, E_BAD_OPERAND, at, "the kind of a $catch is a constant integer"); }
+        }
+        $if (accept_op(cx, op1(44))) {
+            $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a name for the kind"); sync_stmt(cx); $ret; }
+            kp <- tok_ptr(cx); kl <- tok_len(cx);
+            lex_next(cx);
+        }
+        expect_op(cx, op1(41), ")");
+        $var: int64 lnext <- vir_new_label(cx);
+        $if (hask == 1) {
+            $var: int64 kc <- vir_def(cx, VO_LDLOC | (T_I64 <&s 8), T_I64, 0, 0, ks);
+            $var: int64 kk <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, kval);
+            $var: int64 kne <- vir_def(cx, VO_NE | (T_I64 <&s 8), T_BOOL, kc, kk, 0);
+            vir_emit(cx, VO_BRNZ | ((T_BOOL) <&s 8), 0, kne, 0, lnext);
+        }
+        $var: int64 d <- rd(cx, P_DEPTH) + 1;
+        wr(cx, P_DEPTH, d);
+        $var: int64 vs <- vir_new_slot(cx, T_I64);
+        $var: int64 li <- loc_add(cx, np, nl, T_I64, 0, d);
+        $if (li < 0 || vs < 0) { diag_emit(cx, E_TOO_MANY_LOCALS, at, 0); }
+        $else {
+            wr(loc_rec(cx, li), 24, vs);
+            $var: int64 pc <- vir_def(cx, VO_LDLOC | (T_I64 <&s 8), T_I64, 0, 0, ps);
+            vir_emit(cx, VO_STLOC | ((T_I64) <&s 8), 0, pc, 0, vs);
+        }
+        $if (kl > 0) {
+            $var: int64 ks2 <- vir_new_slot(cx, T_I64);
+            $var: int64 li2 <- loc_add(cx, kp, kl, T_I64, 0, d);
+            $if (li2 < 0 || ks2 < 0) { diag_emit(cx, E_TOO_MANY_LOCALS, at, 0); }
+            $else {
+                wr(loc_rec(cx, li2), 24, ks2);
+                $var: int64 kc2 <- vir_def(cx, VO_LDLOC | (T_I64 <&s 8), T_I64, 0, 0, ks);
+                vir_emit(cx, VO_STLOC | ((T_I64) <&s 8), 0, kc2, 0, ks2);
+            }
+        }
+        skip_semis(cx);
+        $var: int64 filt <- 0;
+        $if (at_word(cx, "$except")) {
+            lex_next(cx);
+            $var: int64 fc <- cond_expr(cx);
+            $if (fc != 0) { vir_emit(cx, VO_BRZ | ((T_BOOL) <&s 8), 0, fc, 0, lnext); }
+            filt <- 1;
+        }
+        wr(cx, P_REACH, 1);
+        parse_block(cx);
+        $var: int64 r2 <- rd(cx, P_REACH);
+        loc_pop_to(cx, d - 1);
+        wr(cx, P_DEPTH, d - 1);
+        $if (r2 == 1) { vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lend); any <- 1; }
+        vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lnext);
+        $if (hask == 0 && filt == 0) { all <- 1; }
+        skip_semis(cx);
+        $if (!at_word(cx, "$catch")) { $break; }
+    }
+    $if (all == 0) {
+        $var: int64 pv2 <- vir_def(cx, VO_LDLOC | (T_I64 <&s 8), T_I64, 0, 0, ps);
+        $var: int64 ga2 <- vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, pay);
+        vir_emit(cx, VO_STORE | (T_I64 <&s 8), 0, ga2, pv2, 0);
+        $var: int64 kv2 <- vir_def(cx, VO_LDLOC | (T_I64 <&s 8), T_I64, 0, 0, ks);
+        vir_emit(cx, VO_THROW | ((0) <&s 8), 0, kv2, 0, 0);
+    }
     vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lend);
-    $if (r1 == 1 || r2 == 1) { wr(cx, P_REACH, 1); } $else { wr(cx, P_REACH, 0); }
+    $if (any == 1) { wr(cx, P_REACH, 1); } $else { wr(cx, P_REACH, 0); }
 }
 $fn: stmt_throw(ptr cx) -> void {
     lex_next(cx);
     wr(cx, C_EXC, 1);
+    $var: int64 pay <- exc_payload(cx);
     parse_expr_want(cx, T_I64);
     $if (rd(cx, P_T) != T_ERR && coerce(cx, T_I64)) {
-        $var: int64 v <- mat(cx);
-        $if (rd(cx, P_T) != T_ERR) { vir_emit(cx, VO_THROW | ((0) <&s 8), 0, v, 0, 0); }
+        $var: int64 v1 <- mat(cx);
+        $var: int64 kind <- 0;
+        $var: int64 payload <- v1;
+        $if (accept_op(cx, op1(44))) {
+            kind <- v1;
+            parse_expr_want(cx, T_I64);
+            $if (rd(cx, P_T) != T_ERR && coerce(cx, T_I64)) { payload <- mat(cx); } $else { payload <- 0 - 1; }
+        } $else { kind <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0); }
+        $if (rd(cx, P_T) != T_ERR && payload >= 0) {
+            $var: int64 ga <- vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, pay);
+            vir_emit(cx, VO_STORE | (T_I64 <&s 8), 0, ga, payload, 0);
+            vir_emit(cx, VO_THROW | ((0) <&s 8), 0, kind, 0, 0);
+        }
     }
     wr(cx, P_REACH, 0);
     end_stmt(cx);
@@ -6666,10 +6958,15 @@ $fn: stmt_jump(ptr cx, int64 is_break) -> void {
     $var: int64 d <- rd(cx, P_LOOPD);
     $if (d == 0) { diag_emit(cx, E_LOOP_OUTSIDE, rd(cx, L_START), 0); lex_next(cx); end_stmt(cx); $ret; }
     lex_next(cx);
+    $var: int64 dto <- 0;
+    $if (rd(cx, C_LDF) != 0) { dto <- rd(rd(cx, C_LDF) as ptr, (d - 1) * 8); }
+    $if (dto < rd(cx, C_DFRB)) { dto <- rd(cx, C_DFRB); }
+    dfr_unwind(cx, dto);
     $if (is_break == 1) {
         vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, rd(rd(cx, P_BRK) as ptr, (d - 1) * 8));
         wr(rd(cx, P_BRKUSED) as ptr, (d - 1) * 8, 1);
     } $else { vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, rd(rd(cx, P_CNT) as ptr, (d - 1) * 8)); }
+    dfr_rearm(cx, dto);
     wr(cx, P_REACH, 0);
     end_stmt(cx);
 }
@@ -6679,7 +6976,7 @@ $fn: stmt_ret(ptr cx) -> void {
     lex_next(cx);
     $if (rd(cx, L_KIND) == K_SEMI || tok_is_op(cx, op1(125))) {
         $if (rty != T_VOID) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "missing return value"); }
-        $else { vir_emit(cx, VO_RET | ((0) <&s 8), 0, 0, 0, 0); }
+        $else { dfr_unwind(cx, rd(cx, C_DFRB)); vir_emit(cx, VO_RET | ((0) <&s 8), 0, 0, 0, 0); dfr_rearm(cx, rd(cx, C_DFRB)); }
     } $else {
         parse_expr_want(cx, rty);
         $if (rty == T_VOID) { $if (rd(cx, P_T) != T_ERR) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "a void function returns a value"); } }
@@ -6688,10 +6985,12 @@ $fn: stmt_ret(ptr cx) -> void {
                 $var: int64 srcp <- mat(cx);
                 $var: int64 sretp <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, 0);
                 vir_emit(cx, VO_MEMCPY, 0, sretp, srcp, ty_size_of(cx, rty));
+                dfr_unwind(cx, rd(cx, C_DFRB));
                 vir_emit(cx, VO_RET | (T_PTR <&s 8), 0, sretp, 0, 0);
+                dfr_rearm(cx, rd(cx, C_DFRB));
             } $else {
                 $var: int64 v <- mat(cx);
-                $if (rd(cx, P_T) != T_ERR) { vir_emit(cx, VO_RET | ((rty) <&s 8), 0, v, 0, 0); }
+                $if (rd(cx, P_T) != T_ERR) { dfr_unwind(cx, rd(cx, C_DFRB)); vir_emit(cx, VO_RET | ((rty) <&s 8), 0, v, 0, 0); dfr_rearm(cx, rd(cx, C_DFRB)); }
             }
         }
     }
@@ -6893,6 +7192,7 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$match")) { lex_next(cx); accept_op(cx, op1(58)); stmt_match(cx); $ret; }
         $if (name_is(p, n, "$try")) { stmt_try(cx); $ret; }
         $if (name_is(p, n, "$throw")) { stmt_throw(cx); $ret; }
+        $if (name_is(p, n, "$defer") || name_is(p, n, "$drop")) { stmt_defer(cx); $ret; }
         $if (name_is(p, n, "$for")) { lex_next(cx); stmt_for(cx); $ret; }
         $if (name_is(p, n, "$unreachable")) {
             lex_next(cx);
@@ -7205,6 +7505,8 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
     $var: int64 mark <- vir_begin(cx, fi);
     $var: int64 keep_ops <- rd(cx, P_OPSP);
     $var: int64 keep_loops <- rd(cx, P_LOOPD);
+    $var: int64 keep_dfrb <- rd(cx, C_DFRB);
+    wr(cx, C_DFRB, rd(cx, C_NDFR));
     wr(cx, P_FN, fi); wr(cx, P_RETTY, rd(fr, 16)); wr(cx, P_DEPTH, 0); wr(cx, P_LOOPD, 0); wr(cx, P_REACH, 1);
     wr(cx, Y_LOC_COUNT, rd(cx, Y_LOC_BASE)); wr(cx, P_OPSP, 0);
     wr(cx, P_NBORROW, 0); wr(cx, P_BORROWS, arena_alloc(cx, 256 * 24) as int64);
@@ -7261,6 +7563,7 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
     $if (rd(cx, C_ERRORS) == err0) {
         $if (vir_verify(cx, fi) == 0) { vbf_add_function(cx, fi); }
     }
+    wr(cx, C_DFRB, keep_dfrb);
     vir_end(cx, mark);
 }
 
