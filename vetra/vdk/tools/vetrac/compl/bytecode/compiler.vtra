@@ -8180,6 +8180,57 @@ $fn: skip_body_scan(ptr cx) -> int64 {
     $ret uses;
 }
 
+# $test: "name" { ... }: a function without parameters that checks something (assert, assert_eq, assert_ne, $panic); with --test the compiler adds a main that runs
+# every test in the order of the source and returns 0 (a failing check stops the run with its message and exit code 101)
+$const: int64 C_TESTS <- 3232;
+$const: int64 C_NTESTS <- 3240;
+$fn: stmt_test(ptr cx) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    $var: int64 err0 <- rd(cx, C_ERRORS);
+    lex_next(cx); accept_op(cx, op1(58));
+    $if (rd(cx, L_KIND) != K_STR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "the name of the test as a string"); sync_stmt(cx); $ret; }
+    lex_next(cx);
+    $var: int64 n <- rd(cx, C_NTESTS);
+    $var: ptr nm <- arena_alloc(cx, 24);
+    mem_copy(nm, "$test_", 6);
+    $var: int64 d <- n;
+    $var: int64 nd <- 1;
+    $while (d >= 10) { d <- d / 10; nd <- nd + 1; }
+    $var: int64 v <- n;
+    $var: int64 q <- nd;
+    $while (q > 0) { q <- q - 1; store_u8(nm + 6 + q, (48 + v % 10) as uint8); v <- v / 10; }
+    store_u8(nm + 6 + nd, 0);
+    $var: int64 fi <- fn_add(cx, nm, 6 + nd, at);
+    $var: ptr fr <- fn_rec(cx, fi);
+    wr(fr, 16, T_VOID); wr(fr, 24, 0); wr(fr, 184, 1);
+    wr(cx, P_NPARAM, 0);
+    $if (rd(cx, C_TESTS) == 0) { wr(cx, C_TESTS, perm_alloc(cx, 8192 * 8) as int64); }
+    $if (n < 8192) { wr(rd(cx, C_TESTS) as ptr, n * 8, fi); wr(cx, C_NTESTS, n + 1); }
+    skip_semis(cx);
+    function_rest(cx, fi, err0, 0);
+}
+# the main of a test build
+$fn: gen_test_main(ptr cx, int64 root) -> void {
+    $var: int64 nt <- rd(cx, C_NTESTS);
+    mod_select(cx, root);
+    $var: int64 mi <- fn_add(cx, "main", 4, 0);
+    $var: ptr fr <- fn_rec(cx, mi);
+    wr(fr, 16, T_I64); wr(fr, 24, 2); wr(fr, 32, 2); wr(fr, 184, 1);
+    fn_set_ptype(cx, fr, 0, T_I64); fn_set_ptype(cx, fr, 1, T_PTR);
+    $var: int64 mark <- vir_begin(cx, mi);
+    vir_new_slot(cx, T_I64); vir_new_slot(cx, T_PTR);
+    $var: int64 k <- 0;
+    $while (k < nt) {
+        $var: int64 tf <- rd(rd(cx, C_TESTS) as ptr, k * 8);
+        wr(fn_rec(cx, tf), 184, 1);
+        vir_def(cx, VO_CALL | (T_VOID <&s 8), T_VOID, 0, 0, tf);
+        k <- k + 1;
+    }
+    $var: int64 z <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0);
+    vir_emit(cx, VO_RET | (T_I64 <&s 8), 0, z, 0, 0);
+    $if (vir_verify(cx, mi) == 0) { vbf_add_function(cx, mi); }
+    vir_end(cx, mark);
+}
 $fn: parse_function(ptr cx) -> void {
     # the current token is the name (after "$fn :")
     $var: int64 err0 <- rd(cx, C_ERRORS);
@@ -8748,6 +8799,7 @@ $fn: parse_top_level(ptr cx) -> void {
         $if (!at_word(cx, "$privilege") && !at_word(cx, "$lang")) { wr(cx, P_SEEN_DECL, 1); }
         $if (at_word(cx, "$@")) { decorated_function(cx, 0); $continue; }
         $if (at_word(cx, "$fn")) { lex_next(cx); accept_op(cx, op1(58)); parse_function(cx); $continue; }
+        $if (at_word(cx, "$test")) { stmt_test(cx); $continue; }
         $if (at_word(cx, "$const")) { lex_next(cx); accept_op(cx, op1(58)); parse_top_const(cx); $continue; }
         $if (at_word(cx, "$lang")) { lex_next(cx); accept_op(cx, op1(58)); lex_next(cx); end_stmt(cx); $continue; }
         $if (at_word(cx, "$struct")) {
