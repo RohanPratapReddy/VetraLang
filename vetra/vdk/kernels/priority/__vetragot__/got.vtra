@@ -199,6 +199,7 @@ $fn: pe_set_phys(ptr e, uint64 masked) -> void {
 }
 # the heat counter at 120 is outside the checksum (it changes on every read)
 $const: uint64 O_HEAT <- 120;
+$const: uint64 G_MIRROR_MIN <- 11848;   # an origin shared by this many pages gets a mirror frame (0 means 4); the mirror costs budget, so it is off for small groups
 $fn: org_crc(ptr g, ptr o) -> uint64 { $ret crc32c(g, o, 120); }
 $fn: org_seal(ptr g, ptr o) -> void { gs32(o, O_CRC, org_crc(g, o)); }
 $fn: org_verify(ptr g, ptr o) -> bool {
@@ -474,6 +475,17 @@ $fn: budget_total_pages(ptr g) -> uint64 {
     $while (tier < 6) { sum <- sum + gl64(tr_rec(g, tier), 72); tier <- tier + 1; }
     $ret sum;
 }
+# what the kernel may hold at most (the sum of the tier maxima): tenant quotas are limited by it, the live budget moves between the minimum and this
+$fn: budget_max_pages(ptr g) -> uint64 {
+    $var: uint64 tier <- 0;
+    $var: uint64 sum <- 0;
+    $while (tier < 6) {
+        $var: ptr t <- tr_rec(g, tier);
+        $if (gl64(t, 0) != 0) { sum <- sum + gl64(t, 104); }
+        tier <- tier + 1;
+    }
+    $ret sum;
+}
 $fn: quota_sum(ptr g) -> uint64 {
     $var: uint64 t <- 0;
     $var: uint64 sum <- 0;
@@ -499,7 +511,7 @@ $fn: tenant_attach(ptr g, uint64 n0, uint64 n1, uint64 n2, uint64 n3, uint64 quo
         t <- t + 1;
     }
     $if (free_t == NO_ROW) { gs64(err, 0, E_CLONE_POOL); $ret NO_ROW; }
-    $if (quota_sum(g) + quota_pages > budget_total_pages(g)) { gs64(err, 0, E_QUOTA_SUM); $ret NO_ROW; }
+    $if (quota_sum(g) + quota_pages > budget_max_pages(g)) { gs64(err, 0, E_QUOTA_SUM); $ret NO_ROW; }
     $var: uint64 chunk_i <- free_t >&s 3;
     $if (gl64(g, G_TEN_CHUNKS + chunk_i * 8) == 0) {
         $var: ptr nc <- heap_alloc_grow(g, 8 * TEN_SIZE);
@@ -539,6 +551,7 @@ $fn: set_count(ptr g, uint64 d) -> uint64 { $ret hdr_get(g, d, SET_COUNT); }
 $fn: set_tomb(ptr g, uint64 d) -> uint64 { $ret hdr_get(g, d, SET_TOMB); }
 $fn: set_find(ptr g, uint64 d, uint64 key) -> uint64 {
     $var: uint64 cap <- set_cap(g, d);
+    $if (cap == 0) { $ret NO_ROW; }
     $var: ptr rows <- set_rows(g, d);
     $var: uint64 i <- mix64(key) & (cap - 1);
     $var: uint64 n <- 0;
@@ -736,7 +749,7 @@ $const: uint64 G_ROT_BUILT   <- 11352;   # rows copied into the shadow
 $const: uint64 G_ROT_LAST_ERR <- 11360;
 $const: uint64 G_QUAR_N      <- 11368;   # rows quarantined for an unrecoverable fault
 $const: uint64 G_REFS        <- 11392;   # reference table: 0 pointer, 8 capacity, 16 count, 24 next id
-$const: uint64 G_STAT_BASE   <- 11520;   # dedup statistics, 16 words
+$const: uint64 G_STAT_BASE   <- 12000;   # dedup statistics, 16 words
 $const: uint64 ST_SAVED      <- 0;
 $const: uint64 ST_ORIGINS    <- 1;
 $const: uint64 ST_LINKED     <- 2;
@@ -1168,6 +1181,7 @@ $const: uint64 G_CLOG_HEAD <- 11592;
 $const: uint64 G_CLOG_TAIL <- 11600;
 $const: uint64 G_CLOG_DROP <- 11608;
 $const: uint64 G_FB_LEVEL  <- 11616;
+$const: uint64 G_ROT_TARGET <- 11384;   # a rotation may jump to this epoch (a restore wants the saved epoch plus one)
 $const: uint64 CL_ROTATE  <- 1;
 $const: uint64 CL_BIND    <- 2;
 $const: uint64 CL_FREE    <- 3;
@@ -1286,7 +1300,7 @@ $fn: rot_copy_row(ptr g, ptr src) -> uint64 {
     $var: uint64 sh <- shadow_set(g);
     $var: uint64 ac <- active_set(g);
     $var: uint64 oe <- got_epoch(g);
-    $var: uint64 ne <- oe + 1;
+    $var: uint64 ne <- rot_new_epoch(g);
     $var: ptr okey <- set_key(g, ac);
     $var: ptr nkey <- set_key(g, sh);
     $var: uint64 handle <- gl64(src, R_HANDLE);
@@ -1323,7 +1337,7 @@ $fn: rot_copy_origin(ptr g, ptr src) -> uint64 {
     $var: uint64 sh <- shadow_set(g);
     $var: uint64 ac <- active_set(g);
     $var: uint64 oe <- got_epoch(g);
-    $var: uint64 ne <- oe + 1;
+    $var: uint64 ne <- rot_new_epoch(g);
     $var: uint64 oid <- gl64(src, O_ID);
     $if (!org_verify(g, src)) { $ret E_ECC_DUE; }
     $var: ptr nrow <- heap_alloc_grow(g, OR_SIZE);
@@ -1347,6 +1361,11 @@ $fn: clock_next(ptr g) -> uint64 {
     $if (j > 0) { add <- add + rng_below(g, j + 1); }
     $ret clock_us(g) + add;
 }
+$fn: rot_new_epoch(ptr g) -> uint64 {
+    $var: uint64 e <- got_epoch(g) + 1;
+    $if (gl64(g, G_ROT_TARGET) > e) { $ret gl64(g, G_ROT_TARGET); }
+    $ret e;
+}
 $fn: rot_begin(ptr g, uint64 session) -> uint64 {
     $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
     $if (rotating(g)) { $ret E_POLICY_INVALID; }
@@ -1354,7 +1373,7 @@ $fn: rot_begin(ptr g, uint64 session) -> uint64 {
     $if (clock_us(g) < gl64(g, G_ROT_RETRY)) { $ret E_QUEUE_FULL; }
     $var: uint64 sh <- shadow_set(g);
     $var: uint64 ac <- active_set(g);
-    $var: uint64 ne <- got_epoch(g) + 1;
+    $var: uint64 ne <- rot_new_epoch(g);
     prf_next_key(g, set_key(g, ac), set_key(g, sh), ne);
     $var: uint64 r <- shadow_prepare(g);
     $if (r != E_NONE) { secure_zero(set_key(g, sh), 32); gs64(g, G_ROT_LAST_ERR, r); $ret r; }
@@ -1456,7 +1475,7 @@ $fn: rot_flip(ptr g, uint64 session) -> uint64 {
         i <- i + 1;
     }
     $var: uint64 w <- epoch_word(g);
-    $var: uint64 nw <- (((w >&s 1) + 1) <&s 1) | sh;
+    $var: uint64 nw <- (rot_new_epoch(g) <&s 1) | sh;
     $if (__atomic_cas64__(padd(g, G_EPOCHW), w, nw) != w) { rot_abort(g, E_ILLEGAL_RELOCATED); $ret E_ILLEGAL_RELOCATED; }
     # flipped: the new set is live. The old set and its key are scrubbed after the grace period.
     gs64(g, G_SHADOW_EPOCH, (nw >&s 1) + 1);
@@ -1466,6 +1485,7 @@ $fn: rot_flip(ptr g, uint64 session) -> uint64 {
     gs64(g, G_ROT_BACKOFF, 0);
     gs64(g, G_FLAGS, gl64(g, G_FLAGS) & (0xFFFFFFFFFFFFFFFF ^ GF_ROTATING));
     gs64(g, G_ROT_TOTAL, gl64(g, G_ROT_TOTAL) + 1);
+    $if (gl64(g, G_ROT_TARGET) <= (nw >&s 1)) { gs64(g, G_ROT_TARGET, 0); }
     gs64(g, G_ROT_NEXT, clock_next(g));
     gs64(g, G_FB_LEVEL, 0);
     clog_push(g, CL_ROTATE, nw >&s 1, gl64(g, G_ROT_BUILT));
@@ -1809,7 +1829,9 @@ $fn: origin_ref_inc(ptr g, uint64 oid) -> void {
     org_seal(g, o);
     got_touch(g, 1, oid);
     # an origin that several pages share is replicated so that a damaged page can be rebuilt (the mirror is taken from the budget)
-    $if (gl64(o, O_REF) == 2 && gl64(o, O_MIRROR) == 0 && gl16(o, O_SCOPE) != 0xFFFE) {
+    $var: uint64 mmin <- gl64(g, G_MIRROR_MIN);
+    $if (mmin == 0) { mmin <- 4; }
+    $if (gl64(o, O_REF) == mmin && gl64(o, O_MIRROR) == 0 && gl16(o, O_SCOPE) != 0xFFFE) {
         $var: ptr err <- padd(g, G_SCR_MISC + 456);
         $var: ptr tmp <- scr_page(g, 3);
         $if (ptr_u(tmp) != 0 && pb_read(g, origin_phys(g, o), tmp, PAGE_SIZE) == E_NONE) {
@@ -1984,6 +2006,19 @@ $fn: scope_ok(ptr row, ptr o) -> bool {
     $if (sc == tenant_of(row)) { $ret true; }
     $ret sc == SCOPE_SHARED && (gl16(row, R_FLAGS) & F_SHARED_IMMUT) != 0;
 }
+# an origin that only immutable shared objects use (flag 1) becomes shared between tenants when another tenant's immutable object joins and both allow each other
+$fn: origin_upgrade_shared(ptr g, ptr row, ptr o) -> bool {
+    $var: uint64 sc <- gl16(o, O_SCOPE);
+    $if (sc == SCOPE_SHARED || (gl16(o, O_FLAGS) & 1) == 0 || (gl16(row, R_FLAGS) & F_SHARED_IMMUT) == 0) { $ret false; }
+    $var: uint64 t1 <- tenant_of(row);
+    $if (!ten_valid(g, sc) || !ten_valid(g, t1)) { $ret false; }
+    $if (((gl64(ten_rec(g, t1), TN_ACL) >&s sc) & 1) == 0) { $ret false; }
+    $if (((gl64(ten_rec(g, sc), TN_ACL) >&s t1) & 1) == 0) { $ret false; }
+    gs16(o, O_SCOPE, SCOPE_SHARED);
+    org_seal(g, o);
+    got_touch(g, 1, gl64(o, O_ID));
+    $ret true;
+}
 $fn: can_dedup(ptr g, ptr row) -> bool {
     $var: uint64 f <- gl16(row, R_FLAGS);
     $ret (f & (F_SECRET | F_NO_DEDUP | F_PINNED | F_QUARANTINE)) == 0;
@@ -1999,9 +2034,14 @@ $fn: link_exact(ptr g, ptr row, uint64 i, uint64 oid) -> void {
     gs64(e, P_DELTA, 0);
     pe_seal(g, e);
     origin_ref_inc(g, oid);
+    $if ((gl16(row, R_FLAGS) & F_SHARED_IMMUT) == 0) { origin_clear_sharable(g, oid); }
     stat_add(g, ST_LINKED, 1);
     got_touch(g, 0, gl64(row, R_HANDLE));
     clog_push(g, CL_DEDUP, gl64(row, R_HANDLE), oid);
+}
+$fn: origin_clear_sharable(ptr g, uint64 oid) -> void {
+    $var: ptr o <- origin_row(g, oid);
+    $if (ptr_u(o) != 0 && (gl16(o, O_FLAGS) & 1) != 0) { gs16(o, O_FLAGS, gl16(o, O_FLAGS) & 0xFFFE); org_seal(g, o); got_touch(g, 1, oid); }
 }
 $fn: link_delta(ptr g, ptr row, uint64 i, uint64 oid, ptr blob, uint64 mode) -> void {
     $var: ptr e <- pe_at(u_ptr(gl64(row, R_PT)), i);
@@ -2017,6 +2057,7 @@ $fn: link_delta(ptr g, ptr row, uint64 i, uint64 oid, ptr blob, uint64 mode) -> 
     gs64(e, P_DELTA, ptr_u(blob));
     pe_seal(g, e);
     origin_ref_inc(g, oid);
+    origin_clear_sharable(g, oid);
     stat_add(g, ST_DELTA_LINKED, 1);
     stat_add(g, ST_DELTA_BYTES, delta_len(blob));
     got_touch(g, 0, gl64(row, R_HANDLE));
@@ -2088,7 +2129,7 @@ $fn: dedup_page(ptr g, ptr row, uint64 i, bool aggressive) -> uint64 {
     $while (j != NO_ROW) {
         $var: uint64 oid <- gl64(u_ptr(gl64(g, G_HT_ORG)), j * 32 + 16);
         $var: ptr o <- origin_row(g, oid);
-        $if (ptr_u(o) != 0 && scope_ok(row, o) && origin_read(g, oid, ta) == E_NONE && g_equal(ta, tb, PAGE_SIZE)) {
+        $if (ptr_u(o) != 0 && (scope_ok(row, o) || origin_upgrade_shared(g, row, o)) && origin_read(g, oid, ta) == E_NONE && g_equal(ta, tb, PAGE_SIZE)) {
             link_exact(g, row, i, oid);
             $ret DD_EXACT;
         }
@@ -2112,6 +2153,10 @@ $fn: dedup_page(ptr g, ptr row, uint64 i, bool aggressive) -> uint64 {
                         $if (pb_read(g, row_phys(g, row2, e2, p2), ta, PAGE_SIZE) == E_NONE && g_equal(ta, tb, PAGE_SIZE)) {
                             $var: uint64 oid2 <- promote_to_origin(g, row2, p2, sc, h, tb, err);
                             $if (oid2 != 0) {
+                                $if ((gl16(row, R_FLAGS) & F_SHARED_IMMUT) != 0 && (gl16(row2, R_FLAGS) & F_SHARED_IMMUT) != 0) {
+                                    $var: ptr onew <- origin_row(g, oid2);
+                                    gs16(onew, O_FLAGS, gl16(onew, O_FLAGS) | 1); org_seal(g, onew);
+                                }
                                 link_exact(g, row, i, oid2);
                                 ht_delete_idx(g, G_HT_CAND, j);
                                 $ret DD_EXACT;
@@ -2206,10 +2251,15 @@ $fn: dedup_scan(ptr g, uint64 budget, bool aggressive) -> uint64 {
     $var: uint64 d <- slot_d(g);
     $var: uint64 cap <- set_cap(g, d);
     $var: uint64 looked <- 0;
-    $var: uint64 rows_seen <- 0;
-    $while (looked < budget && rows_seen <= cap) {
+    $var: uint64 iter <- 0;
+    $var: uint64 limit <- cap * 40 + budget + 8;
+    $while (looked < budget && iter < limit) {
+        iter <- iter + 1;
         $var: uint64 ri <- gl64(g, G_DD_ROW);
-        $if (ri >= cap) { gs64(g, G_DD_ROW, 0); gs64(g, G_DD_PAGE, 0); ri <- 0; rows_seen <- rows_seen + cap + 1; }
+        $if (ri >= cap) {
+            gs64(g, G_DD_ROW, 0); gs64(g, G_DD_PAGE, 0);
+            $if (iter > cap * 8 + 8 && looked == 0) { $break; }
+        }
         $else {
             $var: ptr r <- set_rows(g, d) + ri * ROW_SIZE;
             $if (gl8(r, 0) == ROW_FULL && row_ok(g, r)) {
@@ -2221,7 +2271,6 @@ $fn: dedup_scan(ptr g, uint64 budget, bool aggressive) -> uint64 {
                     looked <- looked + 1;
                 }
             } $else { gs64(g, G_DD_ROW, ri + 1); gs64(g, G_DD_PAGE, 0); }
-            rows_seen <- rows_seen + 1;
         }
     }
     $ret looked;
@@ -2771,4 +2820,10 @@ $fn: got_report_footprint(ptr g, ptr out) -> void {
     gs64(out, 168, scr); gs64(out, 176, gl64(g, G_PRESSURE)); gs64(out, 184, gl64(g, G_GROWS));
     gs64(out, 192, gl64(g, G_SHRINKS)); gs64(out, 200, gl64(g, G_GROW_REFUSED)); gs64(out, 208, ebr_pending(g));
     gs64(out, 216, gl64(g, G_TEN_COUNT)); gs64(out, 224, got_epoch(g));
+}
+$fn: got_set_replication(ptr g, uint64 session, uint64 min_ref) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $if (min_ref == 0) { $ret E_POLICY_INVALID; }
+    gs64(g, G_MIRROR_MIN, min_ref);
+    $ret E_NONE;
 }

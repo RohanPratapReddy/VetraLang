@@ -1,0 +1,1399 @@
+$lang: 6;
+# ============================================================================
+# __vetragot__ executions: the dependencies and the engines of one code execution.
+# Package: vetra/vdk/kernels/priority/__vetragot__ (module exec, uses core, got and plane)
+#
+# Besides the offsets of its data, the table keeps for every execution (a task of a tenant) what that execution needs: the modules,
+# packages and libraries it imports, the kernels and the engines that serve it (executor, interpreter, debugger, translator, network,
+# tensor, cache, database, flowchart, regex, autograd, ...), the data it depends on (handles, buffers, tensors, checkpoints), the tiers
+# and devices that must hold them, and the order and readiness between all of those. It resolves them (topological order, cycles refused),
+# loads lazily or ahead of time, invalidates and rebinds on change (hot reload, migration, resume), answers the scheduler which of them are
+# ready and the memory unit what must stay resident, and answers a sealed question: which engine and which offset serves this call.
+# The tables are sealed like the rest: every row has a checksum, and a manifest per execution is the replica from which damage is repaired.
+# ============================================================================
+$import: core;
+$import: got;
+$import: plane;
+
+# ---- codes of this module (free slots of the engine band) ------------------------------------------------------------------------
+$const: uint64 E_ENGINE_BUSY      <- 8369;
+$const: uint64 E_ENGINE_UNBOUND   <- 8370;
+$const: uint64 E_NODE_STATE       <- 8371;
+$const: uint64 E_DEP_CYCLE        <- 8377;
+$const: uint64 E_DEP_UNRESOLVED   <- 8378;
+
+# ---- kinds of nodes ------------------------------------------------------------------------------------------------------------------
+$const: uint64 NK_MODULE   <- 1;
+$const: uint64 NK_PACKAGE  <- 2;
+$const: uint64 NK_LIBRARY  <- 3;
+$const: uint64 NK_KERNEL   <- 4;
+$const: uint64 NK_ENGINE   <- 5;
+$const: uint64 NK_DATA     <- 6;
+$const: uint64 NK_DEVICE   <- 7;
+$const: uint64 NK_DAEMON   <- 8;
+$const: uint64 NK_CHECKPOINT <- 9;
+# flags of a node
+$const: uint64 NF_LAZY     <- 1;
+$const: uint64 NF_PREFETCH <- 2;
+$const: uint64 NF_RESIDENT <- 4;
+$const: uint64 NF_OPTIONAL <- 8;
+# states of a node
+$const: uint64 NS_DECLARED    <- 0;
+$const: uint64 NS_RESOLVING   <- 1;
+$const: uint64 NS_LOADING     <- 2;
+$const: uint64 NS_READY       <- 3;
+$const: uint64 NS_FAILED      <- 4;
+$const: uint64 NS_INVALIDATED <- 5;
+$const: uint64 NS_UNLOADING   <- 6;
+# kinds of edges: hard (the source needs the target ready), soft (used when present), order (after), data
+$const: uint64 EK_HARD  <- 1;
+$const: uint64 EK_SOFT  <- 2;
+$const: uint64 EK_ORDER <- 3;
+$const: uint64 EK_DATA  <- 4;
+# the engines of the registry and docs/engines
+$const: uint64 EG_EXEC <- 1;      $const: uint64 EG_INTERP <- 2;   $const: uint64 EG_JIT <- 3;       $const: uint64 EG_COMP <- 4;
+$const: uint64 EG_NET <- 5;       $const: uint64 EG_DB <- 6;       $const: uint64 EG_DEBUG <- 7;     $const: uint64 EG_TRANSL <- 8;
+$const: uint64 EG_TENSOR <- 9;    $const: uint64 EG_AUTOGRAD <- 10; $const: uint64 EG_CACHE <- 11;   $const: uint64 EG_DSA <- 12;
+$const: uint64 EG_FLOW <- 13;     $const: uint64 EG_REGEX <- 14;   $const: uint64 EG_AGENT <- 15;    $const: uint64 EG_ORCH <- 16;
+$const: uint64 EG_MESH <- 17;     $const: uint64 EG_HW <- 18;      $const: uint64 EG_SEC <- 19;      $const: uint64 EG_TEST <- 20;
+$const: uint64 EG_MK <- 21;       $const: uint64 EG_TC <- 22;      $const: uint64 EG_PIPELINE <- 23; $const: uint64 EG_VMEM <- 24;
+$const: uint64 EG_VMMU <- 25;     $const: uint64 EG_VCTRL <- 26;   $const: uint64 EG_SWARM <- 27;
+$const: uint64 EG_MAX <- 27;
+# states of an execution
+$const: uint64 XS_DECLARED  <- 0;
+$const: uint64 XS_RESOLVING <- 1;
+$const: uint64 XS_READY     <- 2;
+$const: uint64 XS_RUNNING   <- 3;
+$const: uint64 XS_SUSPENDED <- 4;
+$const: uint64 XS_MIGRATING <- 5;
+$const: uint64 XS_FAILED    <- 6;
+$const: uint64 XS_ENDED     <- 7;
+
+# ---- layout in the control block: 13760 executions, 13856 nodes, 13952 and 13984 edge tables (forward, reverse), 14016 bindings,
+# 14112 manifest directory, 14208 serve table, 14240 row replicas, 14336 origin replicas, 14432 counters
+$const: uint64 G_EXSET     <- 13760;
+$const: uint64 G_NODESET   <- 13856;
+$const: uint64 G_HT_EDGE   <- 13952;
+$const: uint64 G_HT_REDGE  <- 13984;
+$const: uint64 G_BNDSET    <- 14016;
+$const: uint64 G_MANSET    <- 14112;
+$const: uint64 G_HT_SERVE  <- 14208;
+$const: uint64 G_REPSET    <- 14240;
+$const: uint64 G_REPORG    <- 14336;
+$const: uint64 G_NEXT_EXEC <- 14432;
+$const: uint64 G_NEXT_NODE <- 14440;
+$const: uint64 G_NEXT_BND  <- 14448;
+$const: uint64 G_RB_STATS  <- 14456;      # rebuild counters: 8 words up to 14520
+
+# execution row: 0 state, 1 run state, 2 flags, 4 tenant, 8 id, 16 nodes, 24 edges, 32 created, 56 generation, 64 root node, 72 device,
+# 80 ready nodes, 88 invalidated nodes, 96 last error, 124 checksum
+$const: uint64 X_RUN   <- 1;
+$const: uint64 X_FLAGS <- 2;
+$const: uint64 X_TEN   <- 4;
+$const: uint64 X_ID    <- 8;
+$const: uint64 X_NODES <- 16;
+$const: uint64 X_EDGES <- 24;
+$const: uint64 X_TIME  <- 32;
+$const: uint64 X_GEN   <- 56;
+$const: uint64 X_ROOT  <- 64;
+$const: uint64 X_DEV   <- 72;
+$const: uint64 X_READY <- 80;
+$const: uint64 X_INVAL <- 88;
+$const: uint64 X_ERR   <- 96;
+# node row: 0 state, 1 node state, 2 kind, 3 flags, 4 tenant, 8 id, 16 execution, 24 name hash, 32 version, 40 payload, 48 residency tier mask, 56 aux (size),
+# 64 hard dependencies, 72 dependents, 80 in flight, 88 provider binding, 96 name (24 bytes), 124 checksum
+$const: uint64 N_STATE <- 1;
+$const: uint64 N_KIND  <- 2;
+$const: uint64 N_FLAGS <- 3;
+$const: uint64 N_TEN   <- 4;
+$const: uint64 N_ID    <- 8;
+$const: uint64 N_EXEC  <- 16;
+$const: uint64 N_HASH  <- 24;
+$const: uint64 N_VER   <- 32;
+$const: uint64 N_PAY   <- 40;
+$const: uint64 N_TIERS <- 48;
+$const: uint64 N_AUX   <- 56;
+$const: uint64 N_NDEP  <- 64;
+$const: uint64 N_NDEPT <- 72;
+$const: uint64 N_INFL  <- 80;
+$const: uint64 N_PROV  <- 88;
+$const: uint64 N_NAME  <- 96;
+# binding row: 0 state, 1 binding state (0 bound, 1 draining), 2 engine kind, 8 id, 16 execution, 24 in flight, 32 version, 40 flags, 48 engine node, 56 calls served
+$const: uint64 B_STATE <- 1;
+$const: uint64 B_ENG   <- 2;
+$const: uint64 B_ID    <- 8;
+$const: uint64 B_EXEC  <- 16;
+$const: uint64 B_INFL  <- 24;
+$const: uint64 B_VER   <- 32;
+$const: uint64 B_FLAGS <- 40;
+$const: uint64 B_NODE  <- 48;
+$const: uint64 B_CALLS <- 56;
+
+$fn: xrow(ptr g, uint64 exec) -> ptr {
+    $var: uint64 i <- set_find(g, G_EXSET, exec);
+    $if (i == NO_ROW) { $ret u_ptr(0); }
+    $var: ptr r <- set_rows(g, G_EXSET) + i * ROW_SIZE;
+    $if (!row_ok(g, r)) { $ret u_ptr(0); }
+    $ret r;
+}
+$fn: nrow(ptr g, uint64 node) -> ptr {
+    $var: uint64 i <- set_find(g, G_NODESET, node);
+    $if (i == NO_ROW) { $ret u_ptr(0); }
+    $var: ptr r <- set_rows(g, G_NODESET) + i * ROW_SIZE;
+    $if (!row_ok(g, r)) { $ret u_ptr(0); }
+    $ret r;
+}
+$fn: brow(ptr g, uint64 bnd) -> ptr {
+    $var: uint64 i <- set_find(g, G_BNDSET, bnd);
+    $if (i == NO_ROW) { $ret u_ptr(0); }
+    $var: ptr r <- set_rows(g, G_BNDSET) + i * ROW_SIZE;
+    $if (!row_ok(g, r)) { $ret u_ptr(0); }
+    $ret r;
+}
+$fn: node_owned(ptr g, uint64 exec, uint64 node) -> ptr {
+    $var: ptr n <- nrow(g, node);
+    $if (ptr_u(n) == 0 || gl64(n, N_EXEC) != exec) { $ret u_ptr(0); }
+    $ret n;
+}
+# the sets of this module start with the same small block as the others: they are created at the first use
+$fn: ex_set_ensure(ptr g, uint64 d) -> uint64 {
+    $if (gl64(g, d) != 0 || hdr_get(g, d, SET_ROWS) != 0) { $ret E_NONE; }
+    $var: ptr rows <- heap_alloc_grow(g, SET_MIN_CAP * ROW_SIZE);
+    $if (ptr_u(rows) == 0) { $ret E_BUDGET_EXCEEDED; }
+    hdr_set(g, d, SET_ROWS, ptr_u(rows)); hdr_set(g, d, SET_CAP, SET_MIN_CAP); hdr_set(g, d, SET_COUNT, 0); hdr_set(g, d, SET_TOMB, 0);
+    $ret E_NONE;
+}
+$fn: ex_put(ptr g, uint64 d, ptr row) -> uint64 {
+    $var: uint64 r <- ex_set_ensure(g, d);
+    $if (r != E_NONE) { $ret r; }
+    r <- set_ensure_room(g, d);
+    $if (r != E_NONE) { $ret r; }
+    $if (set_put_row(g, d, row) == NO_ROW) { $ret E_BUDGET_EXCEEDED; }
+    $ret E_NONE;
+}
+# any change of a row seals it again
+$fn: ex_reseal(ptr g, ptr row) -> void { row_seal(g, row); }
+
+# ---- the manifest of an execution -----------------------------------------------------------------------------------------------------
+# Every declaration is also written to the manifest of its execution: a block (header, node records of 64 bytes, edge records of 24 bytes,
+# checksum) that the directory G_MANSET points to. The manifest is the replica of the dependency tables: a damaged node or edge is rebuilt from it.
+# Header (32 bytes): 0 execution id, 8 tenant, 16 nodes, 24 edges. Node record: id, kind|flags<<8, name hash, payload, tier mask, aux, version, spare.
+# Edge record: from, to, kind.
+$const: uint64 MF_HDR  <- 32;
+$const: uint64 MF_NODE <- 64;
+$const: uint64 MF_EDGE <- 24;
+$const: uint64 M_PTR   <- 16;
+$const: uint64 M_LEN   <- 24;
+$const: uint64 M_CAP   <- 32;
+$fn: manifest_size(uint64 nodes, uint64 edges) -> uint64 { $ret MF_HDR + nodes * MF_NODE + edges * MF_EDGE + 8; }
+# rewrite the manifest of an execution from the live tables
+$fn: manifest_sync(ptr g, uint64 exec) -> uint64 {
+    $var: ptr x <- xrow(g, exec);
+    $if (ptr_u(x) == 0) { $ret E_TRANS_MISS; }
+    $var: uint64 nn <- gl64(x, X_NODES);
+    $var: uint64 ne <- gl64(x, X_EDGES);
+    $var: uint64 size <- manifest_size(nn, ne);
+    $var: ptr blob <- heap_alloc_grow(g, size);
+    $if (ptr_u(blob) == 0) { $ret E_BUDGET_EXCEEDED; }
+    gs64(blob, 0, exec); gs64(blob, 8, gl16(x, X_TEN)); gs64(blob, 16, nn); gs64(blob, 24, ne);
+    $var: uint64 np <- MF_HDR;
+    $var: uint64 d <- G_NODESET;
+    $var: uint64 cap <- set_cap(g, d);
+    $var: uint64 i <- 0;
+    $var: uint64 cnt <- 0;
+    $while (i < cap && cnt < nn) {
+        $var: ptr n <- set_rows(g, d) + i * ROW_SIZE;
+        $if (gl8(n, 0) == ROW_FULL && gl64(n, N_EXEC) == exec) {
+            gs64(blob, np, gl64(n, N_ID)); gs64(blob, np + 8, gl8(n, N_KIND) | (gl8(n, N_FLAGS) <&s 8)); gs64(blob, np + 16, gl64(n, N_HASH));
+            gs64(blob, np + 24, gl64(n, N_PAY)); gs64(blob, np + 32, gl64(n, N_TIERS)); gs64(blob, np + 40, gl64(n, N_AUX)); gs64(blob, np + 48, gl64(n, N_VER));
+            np <- np + MF_NODE;
+            cnt <- cnt + 1;
+        }
+        i <- i + 1;
+    }
+    # the edges of the execution (forward table, entries whose source node belongs to it)
+    $var: uint64 ec <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 ecap <- gl64(g, G_HT_EDGE + 8);
+    $while (j < ecap && ec < ne) {
+        $var: ptr et <- u_ptr(gl64(g, G_HT_EDGE));
+        $if (gl64(et, j * 32) == 1 && (gl64(et, j * 32 + 24) >&s 8) == exec) {
+            gs64(blob, np, gl64(et, j * 32 + 8)); gs64(blob, np + 8, gl64(et, j * 32 + 16)); gs64(blob, np + 16, gl64(et, j * 32 + 24) & 255);
+            np <- np + MF_EDGE;
+            ec <- ec + 1;
+        }
+        j <- j + 1;
+    }
+    gs64(blob, 16, cnt); gs64(blob, 24, ec);
+    $var: uint64 used <- MF_HDR + cnt * MF_NODE + ec * MF_EDGE;
+    gs64(blob, used, crc32c(g, blob, used));
+    # the directory row: key = execution id
+    $var: uint64 di <- set_find(g, G_MANSET, exec);
+    $if (di != NO_ROW) {
+        $var: ptr dr <- set_rows(g, G_MANSET) + di * ROW_SIZE;
+        $if (gl64(dr, M_PTR) != 0) { heap_free(g, u_ptr(gl64(dr, M_PTR)), gl64(dr, M_CAP)); }
+        gs64(dr, M_PTR, ptr_u(blob)); gs64(dr, M_LEN, used + 8); gs64(dr, M_CAP, size);
+        row_seal(g, dr);
+    } $else {
+        $var: ptr nr <- heap_alloc_grow(g, ROW_SIZE);
+        $if (ptr_u(nr) == 0) { heap_free(g, blob, size); $ret E_BUDGET_EXCEEDED; }
+        gs8(nr, 0, ROW_FULL); gs64(nr, 8, exec); gs64(nr, M_PTR, ptr_u(blob)); gs64(nr, M_LEN, used + 8); gs64(nr, M_CAP, size);
+        row_seal(g, nr);
+        $var: uint64 pr <- ex_put(g, G_MANSET, nr);
+        heap_free(g, nr, ROW_SIZE);
+        $if (pr != E_NONE) { heap_free(g, blob, size); $ret pr; }
+    }
+    $ret E_NONE;
+}
+$fn: manifest_ok(ptr g, uint64 exec) -> bool {
+    $var: uint64 di <- set_find(g, G_MANSET, exec);
+    $if (di == NO_ROW) { $ret false; }
+    $var: ptr dr <- set_rows(g, G_MANSET) + di * ROW_SIZE;
+    $if (!row_ok(g, dr)) { $ret false; }
+    $var: uint64 used <- gl64(dr, M_LEN) - 8;
+    $ret crc32c(g, u_ptr(gl64(dr, M_PTR)), used) == gl64(u_ptr(gl64(dr, M_PTR)), used);
+}
+
+# ---- executions ---------------------------------------------------------------------------------------------------------------------------
+$fn: exec_create(ptr g, uint64 session, uint64 tenant, uint64 flags, ptr err) -> uint64 {
+    $if (!ring0_ok(g, session)) { gs64(err, 0, trap(g, E_FORBIDDEN_GOT)); $ret 0; }
+    $if (!ten_valid(g, tenant)) { gs64(err, 0, E_NOT_OWNER); $ret 0; }
+    $var: uint64 id <- gl64(g, G_NEXT_EXEC) + 1;
+    $var: ptr row <- heap_alloc_grow(g, ROW_SIZE);
+    $if (ptr_u(row) == 0) { gs64(err, 0, E_BUDGET_EXCEEDED); $ret 0; }
+    gs8(row, 0, ROW_FULL); gs8(row, X_RUN, XS_DECLARED); gs16(row, X_FLAGS, flags); gs16(row, X_TEN, tenant);
+    gs64(row, X_ID, id); gs64(row, X_TIME, clock_us(g)); gs64(row, X_GEN, 1);
+    row_seal(g, row);
+    $var: uint64 r <- ex_put(g, G_EXSET, row);
+    heap_free(g, row, ROW_SIZE);
+    $if (r != E_NONE) { gs64(err, 0, r); $ret 0; }
+    gs64(g, G_NEXT_EXEC, id);
+    $var: uint64 ms <- manifest_sync(g, id);
+    $if (ms != E_NONE) { gs64(err, 0, ms); $ret 0; }
+    gs64(err, 0, E_NONE);
+    $ret id;
+}
+$fn: exec_state(ptr g, uint64 exec) -> uint64 {
+    $var: ptr x <- xrow(g, exec);
+    $if (ptr_u(x) == 0) { $ret 0xFF; }
+    $ret gl8(x, X_RUN);
+}
+$fn: exec_set_state(ptr g, uint64 exec, uint64 st) -> void {
+    $var: ptr x <- xrow(g, exec);
+    $if (ptr_u(x) == 0) { $ret; }
+    gs8(x, X_RUN, st);
+    row_seal(g, x);
+}
+$fn: exec_touch(ptr g, uint64 exec) -> void {
+    $var: ptr x <- xrow(g, exec);
+    $if (ptr_u(x) == 0) { $ret; }
+    gs64(x, X_GEN, gl64(x, X_GEN) + 1);
+    row_seal(g, x);
+    clog_push(g, CL_DEP, exec, gl64(x, X_GEN));
+}
+$fn: exec_generation(ptr g, uint64 exec) -> uint64 {
+    $var: ptr x <- xrow(g, exec);
+    $if (ptr_u(x) == 0) { $ret 0; }
+    $ret gl64(x, X_GEN);
+}
+# a node is declared in an execution of the same tenant; DATA nodes name a handle of that tenant (payload) and its length (aux)
+$fn: dep_declare(ptr g, uint64 session, uint64 exec, uint64 kind, uint64 hash, uint64 flags, uint64 tiers, uint64 payload, uint64 aux, ptr err) -> uint64 {
+    $if (!ring0_ok(g, session)) { gs64(err, 0, trap(g, E_FORBIDDEN_GOT)); $ret 0; }
+    $var: ptr x <- xrow(g, exec);
+    $if (ptr_u(x) == 0) { gs64(err, 0, E_TRANS_MISS); $ret 0; }
+    $if (gl8(x, X_RUN) == XS_ENDED) { gs64(err, 0, E_NODE_STATE); $ret 0; }
+    $if (kind == 0 || kind > NK_CHECKPOINT || tiers > 63) { gs64(err, 0, E_POLICY_INVALID); $ret 0; }
+    $if (kind == NK_DATA) {
+        $var: ptr e1 <- padd(g, G_SCR_MISC + 456);
+        $var: ptr hr <- owner_row(g, gl16(x, X_TEN), payload, e1);
+        $if (ptr_u(hr) == 0) { gs64(err, 0, gl64(e1, 0)); $ret 0; }
+        $if (aux == 0) { aux <- gl64(hr, R_LEN); }
+    }
+    $var: uint64 id <- gl64(g, G_NEXT_NODE) + 1;
+    $var: ptr row <- heap_alloc_grow(g, ROW_SIZE);
+    $if (ptr_u(row) == 0) { gs64(err, 0, E_BUDGET_EXCEEDED); $ret 0; }
+    gs8(row, 0, ROW_FULL); gs8(row, N_STATE, NS_DECLARED); gs8(row, N_KIND, kind); gs8(row, N_FLAGS, flags); gs16(row, N_TEN, gl16(x, X_TEN));
+    gs64(row, N_ID, id); gs64(row, N_EXEC, exec); gs64(row, N_HASH, hash); gs64(row, N_VER, 1); gs64(row, N_PAY, payload);
+    gs64(row, N_TIERS, tiers); gs64(row, N_AUX, aux);
+    row_seal(g, row);
+    $var: uint64 r <- ex_put(g, G_NODESET, row);
+    heap_free(g, row, ROW_SIZE);
+    $if (r != E_NONE) { gs64(err, 0, r); $ret 0; }
+    gs64(g, G_NEXT_NODE, id);
+    $var: ptr x2 <- xrow(g, exec);
+    gs64(x2, X_NODES, gl64(x2, X_NODES) + 1);
+    $if (gl64(x2, X_ROOT) == 0) { gs64(x2, X_ROOT, id); }
+    row_seal(g, x2);
+    $var: uint64 ms <- manifest_sync(g, exec);
+    $if (ms != E_NONE) { gs64(err, 0, ms); $ret 0; }
+    exec_touch(g, exec);
+    gs64(err, 0, E_NONE);
+    $ret id;
+}
+# does a path of non-soft edges lead from `from` to `target`? (depth first with an explicit stack in the heap)
+$fn: dep_reaches(ptr g, uint64 from, uint64 target) -> bool {
+    $if (from == target) { $ret true; }
+    $var: uint64 cap <- 64;
+    $var: ptr stk <- heap_alloc_grow(g, cap * 8);
+    $if (ptr_u(stk) == 0) { $ret true; }
+    $var: ptr seen <- heap_alloc_grow(g, 64 * 8);
+    $var: uint64 ns <- 0;
+    $var: uint64 sp <- 0;
+    gs64(stk, 0, from); sp <- 1;
+    $var: bool found <- false;
+    $while (sp > 0 && !found) {
+        sp <- sp - 1;
+        $var: uint64 cur <- gl64(stk, sp * 8);
+        $var: bool dup <- false;
+        $var: uint64 q <- 0;
+        $while (q < ns) { $if (gl64(seen, q * 8) == cur) { dup <- true; } q <- q + 1; }
+        $if (!dup && ns < 64) {
+            gs64(seen, ns * 8, cur); ns <- ns + 1;
+            $var: uint64 e <- ht_first(g, G_HT_EDGE, cur);
+            $while (e != NO_ROW && !found) {
+                $var: ptr et <- u_ptr(gl64(g, G_HT_EDGE));
+                $var: uint64 to <- gl64(et, e * 32 + 16);
+                $var: uint64 ek <- gl64(et, e * 32 + 24) & 255;
+                $if (ek != EK_SOFT) {
+                    $if (to == target) { found <- true; }
+                    $else $if (sp < cap) { gs64(stk, sp * 8, to); sp <- sp + 1; }
+                }
+                e <- ht_next(g, G_HT_EDGE, cur, e);
+            }
+        } $else $if (!dup) { found <- true; }
+    }
+    heap_free(g, stk, cap * 8);
+    heap_free(g, seen, 64 * 8);
+    $ret found;
+}
+# an edge: `from` needs `to` (hard, data), uses it when present (soft) or follows it (order). A cycle through non-soft edges is refused (E8377).
+$fn: dep_edge(ptr g, uint64 session, uint64 exec, uint64 from, uint64 to, uint64 ekind) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $if (ekind < EK_HARD || ekind > EK_DATA) { $ret E_POLICY_INVALID; }
+    $var: ptr nf <- node_owned(g, exec, from);
+    $var: ptr nt <- node_owned(g, exec, to);
+    $if (ptr_u(nf) == 0 || ptr_u(nt) == 0) { $ret E_TRANS_MISS; }
+    $if (from == to) { $ret E_DEP_CYCLE; }
+    $if (ekind != EK_SOFT && dep_reaches(g, to, from)) { $ret E_DEP_CYCLE; }
+    $var: uint64 e <- ht_first(g, G_HT_EDGE, from);
+    $while (e != NO_ROW) {
+        $var: ptr et <- u_ptr(gl64(g, G_HT_EDGE));
+        $if (gl64(et, e * 32 + 16) == to) { $ret E_NONE; }
+        e <- ht_next(g, G_HT_EDGE, from, e);
+    }
+    $var: uint64 tag <- (exec <&s 8) | ekind;
+    $var: uint64 r <- ht_insert(g, G_HT_EDGE, from, to, tag);
+    $if (r != E_NONE) { $ret r; }
+    r <- ht_insert(g, G_HT_REDGE, to, from, tag);
+    $if (r != E_NONE) { $ret r; }
+    $if (ekind != EK_SOFT) { gs64(nf, N_NDEP, gl64(nf, N_NDEP) + 1); gs64(nt, N_NDEPT, gl64(nt, N_NDEPT) + 1); row_seal(g, nf); row_seal(g, nt); }
+    $var: ptr x <- xrow(g, exec);
+    gs64(x, X_EDGES, gl64(x, X_EDGES) + 1);
+    row_seal(g, x);
+    manifest_sync(g, exec);
+    exec_touch(g, exec);
+    $ret E_NONE;
+}
+
+# ---- resolving: topological loading with the loader of the owning engine ---------------------------------------------------------
+# The loader is a function (kernel context, execution, node) -> code that makes one node ready (E_NONE) or fails it. A node is loaded when
+# every node it needs through a hard or data edge is ready; a node that needs a failed one fails with E8378; an optional node may fail without
+# failing the execution; lazy nodes are only loaded when something that is loaded needs them (or when they are asked for).
+$fn: node_dep_state(ptr g, uint64 node) -> uint64 {
+    $var: uint64 e <- ht_first(g, G_HT_EDGE, node);
+    $var: uint64 worst <- 0;
+    $while (e != NO_ROW) {
+        $var: ptr et <- u_ptr(gl64(g, G_HT_EDGE));
+        $var: uint64 to <- gl64(et, e * 32 + 16);
+        $var: uint64 ek <- gl64(et, e * 32 + 24) & 255;
+        $var: ptr t <- nrow(g, to);
+        $if (ptr_u(t) != 0 && ek != EK_SOFT) {
+            $var: uint64 ts <- gl8(t, N_STATE);
+            $if (ts == NS_FAILED && (gl8(t, N_FLAGS) & NF_OPTIONAL) == 0) { $ret 2; }
+            $if (ek == EK_ORDER) { $if (ts != NS_READY && ts != NS_FAILED) { worst <- 1; } }
+            $else $if (ts != NS_READY) { worst <- 1; }
+        }
+        e <- ht_next(g, G_HT_EDGE, node, e);
+    }
+    $ret worst;
+}
+$fn: node_set_state(ptr g, ptr n, uint64 st) -> void { gs8(n, N_STATE, st); row_seal(g, n); }
+# mark a node and what it needs (hard and data edges) as needed, in the marks array (indexes of the id list)
+$fn: mark_needed(ptr g, ptr ids, ptr marks, uint64 count, uint64 node) -> void {
+    $var: uint64 q <- 0;
+    $while (q < count && gl64(ids, q * 8) != node) { q <- q + 1; }
+    $if (q >= count || gl64(marks, q * 8) == 1) { $ret; }
+    gs64(marks, q * 8, 1);
+    $var: uint64 e <- ht_first(g, G_HT_EDGE, node);
+    $while (e != NO_ROW) {
+        $var: ptr et <- u_ptr(gl64(g, G_HT_EDGE));
+        $var: uint64 ek <- gl64(et, e * 32 + 24) & 255;
+        $if (ek == EK_HARD || ek == EK_DATA) { mark_needed(g, ids, marks, count, gl64(et, e * 32 + 16)); }
+        e <- ht_next(g, G_HT_EDGE, node, e);
+    }
+}
+# the built in condition of a data node: its handle exists, belongs to the tenant, and lies in a tier the node accepts
+$fn: data_node_ok(ptr g, ptr n) -> uint64 {
+    $var: ptr e1 <- padd(g, G_SCR_MISC + 456);
+    $var: ptr hr <- owner_row(g, gl16(n, N_TEN), gl64(n, N_PAY), e1);
+    $if (ptr_u(hr) == 0) { $ret gl64(e1, 0); }
+    $if ((gl16(hr, R_FLAGS) & F_QUARANTINE) != 0) { $ret E_QUARANTINED_BANK; }
+    $var: uint64 mask <- gl64(n, N_TIERS);
+    $if (mask != 0) {
+        $var: ptr err <- padd(g, G_SCR_MISC + 456);
+        $var: ptr en <- entry_of(g, hr, 0, err);
+        $if (ptr_u(en) == 0) { $ret E_ECC_DUE; }
+        $if (gl8(en, P_MODE) == DM_STANDALONE) {
+            $var: uint64 tier <- pb_tier_of(row_phys(g, hr, en, 0));
+            $if (((mask >&s tier) & 1) == 0) { $ret E_TIER_UNAVAILABLE; }
+        }
+    }
+    $ret E_NONE;
+}
+$fn: dep_load_one(ptr g, uint64 exec, ptr n, loader: $fn(ptr, uint64, uint64) -> uint64) -> uint64 {
+    node_set_state(g, n, NS_LOADING);
+    $var: uint64 code <- E_NONE;
+    $if (gl8(n, N_KIND) == NK_DATA) { code <- data_node_ok(g, n); }
+    $if (code == E_NONE) { code <- loader(g, exec, gl64(n, N_ID)); }
+    $if (code == E_NONE) { node_set_state(g, n, NS_READY); }
+    $else { node_set_state(g, n, NS_FAILED); }
+    $ret code;
+}
+$fn: dep_resolve(ptr g, uint64 session, uint64 exec, loader: $fn(ptr, uint64, uint64) -> uint64, ptr loaded_out) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: ptr x <- xrow(g, exec);
+    $if (ptr_u(x) == 0) { $ret E_TRANS_MISS; }
+    $var: uint64 nn <- gl64(x, X_NODES);
+    $var: ptr ids <- heap_alloc_grow(g, nn * 8 + 8);
+    $var: ptr marks <- heap_alloc_grow(g, nn * 8 + 8);
+    $if (ptr_u(ids) == 0 || ptr_u(marks) == 0) { $ret E_BUDGET_EXCEEDED; }
+    $var: uint64 d <- G_NODESET;
+    $var: uint64 cnt <- 0;
+    $var: uint64 i <- 0;
+    $while (i < set_cap(g, d) && cnt < nn) {
+        $var: ptr n <- set_rows(g, d) + i * ROW_SIZE;
+        $if (gl8(n, 0) == ROW_FULL && gl64(n, N_EXEC) == exec) { gs64(ids, cnt * 8, gl64(n, N_ID)); cnt <- cnt + 1; }
+        i <- i + 1;
+    }
+    # what is needed: the nodes that are not lazy, prefetch ones, the root, and what those need
+    $var: uint64 q <- 0;
+    $while (q < cnt) {
+        $var: ptr nq <- nrow(g, gl64(ids, q * 8));
+        $if (ptr_u(nq) != 0 && ((gl8(nq, N_FLAGS) & NF_LAZY) == 0 || (gl8(nq, N_FLAGS) & NF_PREFETCH) != 0 || gl64(nq, N_ID) == gl64(x, X_ROOT))) { mark_needed(g, ids, marks, cnt, gl64(ids, q * 8)); }
+        q <- q + 1;
+    }
+    # passes until nothing changes
+    $var: uint64 loaded <- 0;
+    $var: bool progress <- true;
+    $var: uint64 pass <- 0;
+    $while (progress && pass <= cnt) {
+        progress <- false;
+        pass <- pass + 1;
+        q <- 0;
+        $while (q < cnt) {
+            $var: ptr nq2 <- nrow(g, gl64(ids, q * 8));
+            $if (gl64(marks, q * 8) == 1 && ptr_u(nq2) != 0) {
+                $var: uint64 st <- gl8(nq2, N_STATE);
+                $if (st != NS_READY && st != NS_FAILED) {
+                    $var: uint64 ds <- node_dep_state(g, gl64(ids, q * 8));
+                    $if (ds == 2) { node_set_state(g, nq2, NS_FAILED); progress <- true; }
+                    $else $if (ds == 0) {
+                        $var: uint64 code <- dep_load_one(g, exec, nq2, loader);
+                        $if (code == E_NONE) { loaded <- loaded + 1; }
+                        progress <- true;
+                    }
+                }
+            }
+            q <- q + 1;
+        }
+    }
+    # the verdict
+    $var: bool all_ready <- true;
+    $var: bool failed <- false;
+    $var: uint64 ready_n <- 0;
+    q <- 0;
+    $while (q < cnt) {
+        $var: ptr nq3 <- nrow(g, gl64(ids, q * 8));
+        $if (ptr_u(nq3) != 0) {
+            $var: uint64 st3 <- gl8(nq3, N_STATE);
+            $if (st3 == NS_READY) { ready_n <- ready_n + 1; }
+            $if (gl64(marks, q * 8) == 1 && st3 != NS_READY) {
+                $if ((gl8(nq3, N_FLAGS) & NF_OPTIONAL) == 0) { all_ready <- false; $if (st3 == NS_FAILED) { failed <- true; } }
+            }
+        }
+        q <- q + 1;
+    }
+    heap_free(g, ids, nn * 8 + 8);
+    heap_free(g, marks, nn * 8 + 8);
+    $var: ptr x2 <- xrow(g, exec);
+    gs64(x2, X_READY, ready_n);
+    $var: uint64 prev <- gl8(x2, X_RUN);
+    $var: uint64 verdict <- E_NONE;
+    $if (failed) { verdict <- E_DEP_UNRESOLVED; $if (prev != XS_ENDED) { gs8(x2, X_RUN, XS_FAILED); } gs64(x2, X_ERR, E_DEP_UNRESOLVED); }
+    $else $if (all_ready) { $if (prev == XS_DECLARED || prev == XS_RESOLVING || prev == XS_MIGRATING || prev == XS_FAILED) { gs8(x2, X_RUN, XS_READY); } gs64(x2, X_ERR, 0); }
+    $else { verdict <- E_DEP_UNRESOLVED; }
+    gs64(loaded_out, 0, loaded);
+    row_seal(g, x2);
+    exec_touch(g, exec);
+    $ret verdict;
+}
+# a lazy node is loaded when it is asked for, together with what it needs
+$fn: dep_request(ptr g, uint64 session, uint64 exec, uint64 node, loader: $fn(ptr, uint64, uint64) -> uint64) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: ptr n <- node_owned(g, exec, node);
+    $if (ptr_u(n) == 0) { $ret E_TRANS_MISS; }
+    $if (gl8(n, N_STATE) == NS_READY) { $ret E_NONE; }
+    # the needs first (a small recursion over hard and data edges)
+    $var: uint64 e <- ht_first(g, G_HT_EDGE, node);
+    $while (e != NO_ROW) {
+        $var: ptr et <- u_ptr(gl64(g, G_HT_EDGE));
+        $var: uint64 ek <- gl64(et, e * 32 + 24) & 255;
+        $var: uint64 to <- gl64(et, e * 32 + 16);
+        $var: uint64 nx <- ht_next(g, G_HT_EDGE, node, e);
+        $if (ek == EK_HARD || ek == EK_DATA) {
+            $var: uint64 r <- dep_request(g, session, exec, to, loader);
+            $if (r != E_NONE) { node_set_state(g, nrow(g, node), NS_FAILED); $ret E_DEP_UNRESOLVED; }
+        }
+        e <- nx;
+    }
+    $var: ptr n2 <- nrow(g, node);
+    $if (node_dep_state(g, node) != 0) { $ret E_DEP_UNRESOLVED; }
+    $var: uint64 code <- dep_load_one(g, exec, n2, loader);
+    exec_touch(g, exec);
+    $ret code;
+}
+$fn: dep_state(ptr g, uint64 exec, uint64 node) -> uint64 {
+    $var: ptr n <- node_owned(g, exec, node);
+    $if (ptr_u(n) == 0) { $ret 0xFF; }
+    $ret gl8(n, N_STATE);
+}
+$fn: dep_version(ptr g, uint64 exec, uint64 node) -> uint64 {
+    $var: ptr n <- node_owned(g, exec, node);
+    $if (ptr_u(n) == 0) { $ret 0; }
+    $ret gl64(n, N_VER);
+}
+# the scheduler asks which of a list of nodes are ready: the count, and a bit per node (first 64) in mask_out
+$fn: deps_ready(ptr g, uint64 exec, ptr nodes, uint64 n, ptr mask_out) -> uint64 {
+    $var: uint64 ready <- 0;
+    $var: uint64 mask <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (dep_state(g, exec, gl64(nodes, i * 8)) == NS_READY) { ready <- ready + 1; $if (i < 64) { mask <- mask | (1 <&s i); } }
+        i <- i + 1;
+    }
+    gs64(mask_out, 0, mask);
+    $ret ready;
+}
+# the execution as a whole: every node that is needed and not optional is ready
+$fn: exec_ready(ptr g, uint64 exec) -> bool {
+    $var: ptr x <- xrow(g, exec);
+    $if (ptr_u(x) == 0) { $ret false; }
+    $var: uint64 st <- gl8(x, X_RUN);
+    $if (st == XS_FAILED || st == XS_ENDED || st == XS_SUSPENDED) { $ret false; }
+    $var: uint64 d <- G_NODESET;
+    $var: uint64 i <- 0;
+    $while (i < set_cap(g, d)) {
+        $var: ptr n <- set_rows(g, d) + i * ROW_SIZE;
+        $if (gl8(n, 0) == ROW_FULL && gl64(n, N_EXEC) == exec && (gl8(n, N_FLAGS) & (NF_OPTIONAL | NF_LAZY)) == 0 && gl8(n, N_STATE) != NS_READY) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: exec_start(ptr g, uint64 session, uint64 exec) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $if (!exec_ready(g, exec)) { $ret E_NODE_STATE; }
+    exec_set_state(g, exec, XS_RUNNING);
+    exec_touch(g, exec);
+    $ret E_NONE;
+}
+$fn: exec_suspend(ptr g, uint64 session, uint64 exec) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: uint64 st <- exec_state(g, exec);
+    $if (st != XS_RUNNING && st != XS_READY) { $ret E_NODE_STATE; }
+    exec_set_state(g, exec, XS_SUSPENDED);
+    exec_touch(g, exec);
+    $ret E_NONE;
+}
+$fn: exec_unsuspend(ptr g, uint64 session, uint64 exec) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $if (exec_state(g, exec) != XS_SUSPENDED) { $ret E_NODE_STATE; }
+    $if (exec_ready(g, exec) || true) {
+        $var: ptr x <- xrow(g, exec);
+        $var: uint64 d <- G_NODESET;
+        $var: bool ok <- true;
+        $var: uint64 i <- 0;
+        $while (i < set_cap(g, d)) {
+            $var: ptr n <- set_rows(g, d) + i * ROW_SIZE;
+            $if (gl8(n, 0) == ROW_FULL && gl64(n, N_EXEC) == exec && (gl8(n, N_FLAGS) & (NF_OPTIONAL | NF_LAZY)) == 0 && gl8(n, N_STATE) != NS_READY) { ok <- false; }
+            i <- i + 1;
+        }
+        $if (ok) { gs8(x, X_RUN, XS_READY); } $else { gs8(x, X_RUN, XS_RESOLVING); }
+        row_seal(g, x);
+    }
+    exec_touch(g, exec);
+    $ret E_NONE;
+}
+
+# ---- invalidation, rebinding, hot reload, migration ------------------------------------------------------------------------------------
+# A node that changed is invalid together with everything that needs it (through hard and data edges); it has to be loaded again
+# before the execution is ready again.
+$fn: invalidate_from(ptr g, uint64 node, uint64 depth) -> uint64 {
+    $var: ptr n <- nrow(g, node);
+    $if (ptr_u(n) == 0 || depth > 64) { $ret 0; }
+    $var: uint64 cnt <- 0;
+    $if (gl8(n, N_STATE) != NS_INVALIDATED) {
+        gs8(n, N_STATE, NS_INVALIDATED);
+        gs64(n, N_VER, gl64(n, N_VER) + 1);
+        row_seal(g, n);
+        cnt <- 1;
+    }
+    $var: uint64 e <- ht_first(g, G_HT_REDGE, node);
+    $while (e != NO_ROW) {
+        $var: ptr rt <- u_ptr(gl64(g, G_HT_REDGE));
+        $var: uint64 from <- gl64(rt, e * 32 + 16);
+        $var: uint64 ek <- gl64(rt, e * 32 + 24) & 255;
+        $var: uint64 nx <- ht_next(g, G_HT_REDGE, node, e);
+        $if (ek == EK_HARD || ek == EK_DATA) { cnt <- cnt + invalidate_from(g, from, depth + 1); }
+        e <- nx;
+    }
+    $ret cnt;
+}
+$fn: dep_invalidate(ptr g, uint64 session, uint64 exec, uint64 node) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: ptr n <- node_owned(g, exec, node);
+    $if (ptr_u(n) == 0) { $ret E_TRANS_MISS; }
+    $var: uint64 c <- invalidate_from(g, node, 0);
+    $var: ptr x <- xrow(g, exec);
+    gs64(x, X_INVAL, gl64(x, X_INVAL) + c);
+    $if (gl8(x, X_RUN) == XS_READY) { gs8(x, X_RUN, XS_RESOLVING); }
+    row_seal(g, x);
+    exec_touch(g, exec);
+    $ret E_NONE;
+}
+$fn: dep_rebind(ptr g, uint64 session, uint64 exec, uint64 node, uint64 payload, loader: $fn(ptr, uint64, uint64) -> uint64, ptr loaded_out) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: ptr n <- node_owned(g, exec, node);
+    $if (ptr_u(n) == 0) { $ret E_TRANS_MISS; }
+    gs64(n, N_PAY, payload);
+    gs64(n, N_VER, gl64(n, N_VER) + 1);
+    row_seal(g, n);
+    $var: uint64 c <- dep_invalidate(g, session, exec, node);
+    $if (c != E_NONE) { $ret c; }
+    manifest_sync(g, exec);
+    $ret dep_resolve(g, session, exec, loader, loaded_out);
+}
+# a compatible hot reload keeps the dependents ready (the interface is unchanged): only the node itself is loaded again and its version moves
+$fn: dep_hot_reload(ptr g, uint64 session, uint64 exec, uint64 node, uint64 payload, bool compatible, loader: $fn(ptr, uint64, uint64) -> uint64, ptr loaded_out) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: ptr n <- node_owned(g, exec, node);
+    $if (ptr_u(n) == 0) { $ret E_TRANS_MISS; }
+    $if (!compatible) { $ret dep_rebind(g, session, exec, node, payload, loader, loaded_out); }
+    gs64(n, N_PAY, payload);
+    gs64(n, N_VER, gl64(n, N_VER) + 1);
+    row_seal(g, n);
+    $var: uint64 code <- dep_load_one(g, exec, n, loader);
+    gs64(loaded_out, 0, 1);
+    manifest_sync(g, exec);
+    exec_touch(g, exec);
+    $ret code;
+}
+# migration to another device: the nodes that depend on where the data lives (devices and data with a tier requirement) are loaded again there
+$fn: exec_migrate(ptr g, uint64 session, uint64 exec, uint64 device) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: ptr x <- xrow(g, exec);
+    $if (ptr_u(x) == 0) { $ret E_TRANS_MISS; }
+    gs64(x, X_DEV, device);
+    row_seal(g, x);
+    $var: uint64 d <- G_NODESET;
+    $var: uint64 i <- 0;
+    $var: uint64 inv <- 0;
+    $while (i < set_cap(g, d)) {
+        $var: ptr n <- set_rows(g, d) + i * ROW_SIZE;
+        $if (gl8(n, 0) == ROW_FULL && gl64(n, N_EXEC) == exec && (gl8(n, N_KIND) == NK_DEVICE || (gl8(n, N_KIND) == NK_DATA && gl64(n, N_TIERS) != 0))) {
+            inv <- inv + invalidate_from(g, gl64(n, N_ID), 0);
+        }
+        i <- i + 1;
+    }
+    $var: ptr x2 <- xrow(g, exec);
+    gs64(x2, X_INVAL, gl64(x2, X_INVAL) + inv);
+    gs8(x2, X_RUN, XS_MIGRATING);
+    row_seal(g, x2);
+    exec_touch(g, exec);
+    $ret E_NONE;
+}
+# after a restore from a checkpoint: every node is loaded again in dependency order from the manifest
+$fn: exec_resume_manifest(ptr g, uint64 session, uint64 exec, loader: $fn(ptr, uint64, uint64) -> uint64, ptr loaded_out) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: ptr x <- xrow(g, exec);
+    $if (ptr_u(x) == 0) { $ret E_TRANS_MISS; }
+    $var: uint64 d <- G_NODESET;
+    $var: uint64 i <- 0;
+    $while (i < set_cap(g, d)) {
+        $var: ptr n <- set_rows(g, d) + i * ROW_SIZE;
+        $if (gl8(n, 0) == ROW_FULL && gl64(n, N_EXEC) == exec) { gs8(n, N_STATE, NS_INVALIDATED); row_seal(g, n); }
+        i <- i + 1;
+    }
+    gs8(x, X_RUN, XS_RESOLVING);
+    row_seal(g, x);
+    $ret dep_resolve(g, session, exec, loader, loaded_out);
+}
+
+# ---- engines bound to an execution ------------------------------------------------------------------------------------------------------------
+# An engine is bound to an execution as a node of kind engine (payload: the engine kind) and a binding row that counts the calls in flight.
+# It can be unbound while the execution runs: the binding drains (no new call enters), when the last call has left it goes, and the nodes that
+# need the engine are invalidated so that they are bound again before they run.
+$fn: engine_find(ptr g, uint64 exec, uint64 kind) -> ptr {
+    $var: uint64 d <- G_BNDSET;
+    $var: uint64 i <- 0;
+    $while (i < set_cap(g, d)) {
+        $var: ptr b <- set_rows(g, d) + i * ROW_SIZE;
+        $if (gl8(b, 0) == ROW_FULL && gl64(b, B_EXEC) == exec && gl8(b, B_ENG) == kind) { $ret b; }
+        i <- i + 1;
+    }
+    $ret u_ptr(0);
+}
+$fn: engine_node_of(ptr g, uint64 exec, uint64 kind) -> ptr {
+    $var: uint64 d <- G_NODESET;
+    $var: uint64 i <- 0;
+    $while (i < set_cap(g, d)) {
+        $var: ptr n <- set_rows(g, d) + i * ROW_SIZE;
+        $if (gl8(n, 0) == ROW_FULL && gl64(n, N_EXEC) == exec && gl8(n, N_KIND) == NK_ENGINE && gl64(n, N_PAY) == kind) { $ret n; }
+        i <- i + 1;
+    }
+    $ret u_ptr(0);
+}
+$fn: engine_bind(ptr g, uint64 session, uint64 exec, uint64 kind, uint64 flags, uint64 offset, ptr err) -> uint64 {
+    $if (!ring0_ok(g, session)) { gs64(err, 0, trap(g, E_FORBIDDEN_GOT)); $ret 0; }
+    $if (kind == 0 || kind > EG_MAX) { gs64(err, 0, E_POLICY_INVALID); $ret 0; }
+    $if (ptr_u(xrow(g, exec)) == 0) { gs64(err, 0, E_TRANS_MISS); $ret 0; }
+    $if (ptr_u(engine_find(g, exec, kind)) != 0) { gs64(err, 0, E_POLICY_INVALID); $ret 0; }
+    $var: ptr node <- engine_node_of(g, exec, kind);
+    $var: uint64 nid <- 0;
+    $if (ptr_u(node) == 0) {
+        nid <- dep_declare(g, session, exec, NK_ENGINE, kind, flags, 0, kind, offset, err);
+        $if (nid == 0) { $ret 0; }
+    } $else { nid <- gl64(node, N_ID); gs64(node, N_AUX, offset); row_seal(g, node); }
+    $var: uint64 id <- gl64(g, G_NEXT_BND) + 1;
+    $var: ptr row <- heap_alloc_grow(g, ROW_SIZE);
+    $if (ptr_u(row) == 0) { gs64(err, 0, E_BUDGET_EXCEEDED); $ret 0; }
+    gs8(row, 0, ROW_FULL); gs8(row, B_STATE, 0); gs8(row, B_ENG, kind);
+    gs64(row, B_ID, id); gs64(row, B_EXEC, exec); gs64(row, B_VER, 1); gs64(row, B_FLAGS, flags); gs64(row, B_NODE, nid);
+    row_seal(g, row);
+    $var: uint64 r <- ex_put(g, G_BNDSET, row);
+    heap_free(g, row, ROW_SIZE);
+    $if (r != E_NONE) { gs64(err, 0, r); $ret 0; }
+    gs64(g, G_NEXT_BND, id);
+    $var: ptr nn <- nrow(g, nid);
+    gs64(nn, N_PROV, id);
+    row_seal(g, nn);
+    clog_push(g, CL_ENGINE, kind, id);
+    exec_touch(g, exec);
+    gs64(err, 0, E_NONE);
+    $ret id;
+}
+$fn: engine_enter(ptr g, uint64 bnd) -> uint64 {
+    $var: ptr b <- brow(g, bnd);
+    $if (ptr_u(b) == 0 || gl8(b, B_STATE) != 0) { $ret E_ENGINE_UNBOUND; }
+    $var: ptr n <- nrow(g, gl64(b, B_NODE));
+    $if (ptr_u(n) == 0 || gl8(n, N_STATE) != NS_READY) { $ret E_ENGINE_UNBOUND; }
+    gs64(b, B_INFL, gl64(b, B_INFL) + 1);
+    gs64(b, B_CALLS, gl64(b, B_CALLS) + 1);
+    row_seal(g, b);
+    $ret E_NONE;
+}
+$fn: engine_finish_unbind(ptr g, ptr b) -> void {
+    $var: uint64 bnd <- gl64(b, B_ID);
+    $var: uint64 exec <- gl64(b, B_EXEC);
+    $var: uint64 node <- gl64(b, B_NODE);
+    # the calls that were routed to it
+    $var: uint64 cap <- gl64(g, G_HT_SERVE + 8);
+    $var: uint64 i <- 0;
+    $while (i < cap) {
+        $var: ptr st <- u_ptr(gl64(g, G_HT_SERVE));
+        $if (gl64(st, i * 32) == 1 && gl64(st, i * 32 + 16) == bnd) { ht_delete_idx(g, G_HT_SERVE, i); }
+        i <- i + 1;
+    }
+    $var: ptr n <- nrow(g, node);
+    $if (ptr_u(n) != 0) {
+        gs64(n, N_PROV, 0);
+        gs8(n, N_STATE, NS_UNLOADING);
+        row_seal(g, n);
+        invalidate_from(g, node, 0);
+        $var: ptr n2 <- nrow(g, node);
+        gs8(n2, N_STATE, NS_DECLARED);
+        row_seal(g, n2);
+    }
+    $var: uint64 bi <- set_find(g, G_BNDSET, bnd);
+    $if (bi != NO_ROW) { set_delete_idx(g, G_BNDSET, bi); }
+    $var: ptr x <- xrow(g, exec);
+    $if (ptr_u(x) != 0 && gl8(x, X_RUN) == XS_READY) { gs8(x, X_RUN, XS_RESOLVING); row_seal(g, x); }
+    exec_touch(g, exec);
+}
+$fn: engine_leave(ptr g, uint64 bnd) -> uint64 {
+    $var: ptr b <- brow(g, bnd);
+    $if (ptr_u(b) == 0) { $ret E_ENGINE_UNBOUND; }
+    $if (gl64(b, B_INFL) == 0) { $ret E_NODE_STATE; }
+    gs64(b, B_INFL, gl64(b, B_INFL) - 1);
+    row_seal(g, b);
+    $if (gl8(b, B_STATE) == 1 && gl64(b, B_INFL) == 0) { engine_finish_unbind(g, b); }
+    $ret E_NONE;
+}
+# unbind: with calls in flight the binding drains (no new call enters) and the answer is E_ENGINE_BUSY; the last engine_leave completes it
+$fn: engine_unbind(ptr g, uint64 session, uint64 exec, uint64 bnd) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: ptr b <- brow(g, bnd);
+    $if (ptr_u(b) == 0 || gl64(b, B_EXEC) != exec) { $ret E_ENGINE_UNBOUND; }
+    $if (gl64(b, B_INFL) > 0) {
+        gs8(b, B_STATE, 1);
+        row_seal(g, b);
+        $ret E_ENGINE_BUSY;
+    }
+    engine_finish_unbind(g, b);
+    $ret E_NONE;
+}
+$fn: engine_inflight(ptr g, uint64 bnd) -> uint64 {
+    $var: ptr b <- brow(g, bnd);
+    $if (ptr_u(b) == 0) { $ret 0; }
+    $ret gl64(b, B_INFL);
+}
+# a call site is served by a binding (the call key is a hash of the call site chosen by the compiler or the engine)
+$fn: engine_route(ptr g, uint64 session, uint64 exec, uint64 call_key, uint64 bnd) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: ptr b <- brow(g, bnd);
+    $if (ptr_u(b) == 0 || gl64(b, B_EXEC) != exec) { $ret E_ENGINE_UNBOUND; }
+    $var: uint64 i <- ht_first(g, G_HT_SERVE, call_key);
+    $while (i != NO_ROW) {
+        $var: ptr st <- u_ptr(gl64(g, G_HT_SERVE));
+        $var: uint64 nx <- ht_next(g, G_HT_SERVE, call_key, i);
+        $if (gl64(st, i * 32 + 24) == exec) { ht_delete_idx(g, G_HT_SERVE, i); }
+        i <- nx;
+    }
+    $ret ht_insert(g, G_HT_SERVE, call_key, bnd, exec);
+}
+# the sealed question: which engine and which offset serve this call of this execution? The answer is a ticket that is masked with a
+# value that changes with the epoch of the table, so a ticket harvested before a rotation is dead (E8308) and a made up one does not decode (E8306).
+$fn: ticket_mask(ptr g, uint64 exec, uint64 call_key, uint64 which, uint64 epoch) -> uint64 {
+    $ret prf_mask(g, cur_key(g), mix64(exec ^ 0x5EED00000000) ^ mix64(call_key + which), epoch);
+}
+$fn: got_lookup(ptr g, uint64 session, uint64 exec, uint64 call_key, ptr out) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: uint64 i <- ht_first(g, G_HT_SERVE, call_key);
+    $var: uint64 bnd <- 0;
+    $while (i != NO_ROW) {
+        $var: ptr st <- u_ptr(gl64(g, G_HT_SERVE));
+        $if (gl64(st, i * 32 + 24) == exec) { bnd <- gl64(st, i * 32 + 16); }
+        i <- ht_next(g, G_HT_SERVE, call_key, i);
+    }
+    $if (bnd == 0) { $ret E_ENGINE_UNBOUND; }
+    $var: ptr b <- brow(g, bnd);
+    $if (ptr_u(b) == 0 || gl8(b, B_STATE) != 0) { $ret E_ENGINE_UNBOUND; }
+    $var: ptr n <- nrow(g, gl64(b, B_NODE));
+    $if (ptr_u(n) == 0 || gl8(n, N_STATE) != NS_READY) { $ret E_ENGINE_UNBOUND; }
+    $var: uint64 ep <- got_epoch(g);
+    gs64(out, 0, bnd ^ ticket_mask(g, exec, call_key, 1, ep));
+    gs64(out, 8, ep);
+    gs64(out, 16, gl8(b, B_ENG) ^ ticket_mask(g, exec, call_key, 2, ep));
+    gs64(out, 24, gl64(n, N_AUX) ^ ticket_mask(g, exec, call_key, 3, ep));
+    $ret E_NONE;
+}
+# decode a ticket (ring zero consumers): out gets the binding, the engine kind and the offset
+$fn: got_lookup_resolve(ptr g, uint64 session, uint64 exec, uint64 call_key, ptr tk, ptr out) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $if (gl64(tk, 8) != got_epoch(g)) { $ret trap(g, E_EPOCH_EXPIRED); }
+    $var: uint64 ep <- gl64(tk, 8);
+    $var: uint64 bnd <- gl64(tk, 0) ^ ticket_mask(g, exec, call_key, 1, ep);
+    $var: ptr b <- brow(g, bnd);
+    $if (ptr_u(b) == 0 || gl64(b, B_EXEC) != exec) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: uint64 kind <- gl64(tk, 16) ^ ticket_mask(g, exec, call_key, 2, ep);
+    $if (kind != gl8(b, B_ENG)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: ptr n <- nrow(g, gl64(b, B_NODE));
+    $if (ptr_u(n) == 0 || (gl64(tk, 24) ^ ticket_mask(g, exec, call_key, 3, ep)) != gl64(n, N_AUX)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    gs64(out, 0, bnd); gs64(out, 8, kind); gs64(out, 16, gl64(n, N_AUX));
+    $ret E_NONE;
+}
+
+# ---- what must stay resident (asked by the memory unit) ----------------------------------------------------------------------------------------
+# entries of 32 bytes: handle, tier mask, flags (1 pinned, 2 running execution), execution. Data nodes of executions that run, and nodes marked resident.
+$fn: exec_residency(ptr g, uint64 session, ptr out, uint64 cap) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: uint64 d <- G_NODESET;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < set_cap(g, d) && n < cap) {
+        $var: ptr nd <- set_rows(g, d) + i * ROW_SIZE;
+        $if (gl8(nd, 0) == ROW_FULL && gl8(nd, N_KIND) == NK_DATA && gl8(nd, N_STATE) == NS_READY) {
+            $var: uint64 st <- exec_state(g, gl64(nd, N_EXEC));
+            $if (st == XS_RUNNING || (gl8(nd, N_FLAGS) & NF_RESIDENT) != 0) {
+                $var: uint64 fl <- 0;
+                $if ((gl8(nd, N_FLAGS) & NF_RESIDENT) != 0) { fl <- fl | 1; }
+                $if (st == XS_RUNNING) { fl <- fl | 2; }
+                gs64(out, n * 32, gl64(nd, N_PAY)); gs64(out, n * 32 + 8, gl64(nd, N_TIERS)); gs64(out, n * 32 + 16, fl); gs64(out, n * 32 + 24, gl64(nd, N_EXEC));
+                n <- n + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret n;
+}
+# the end of an execution: bindings, nodes, edges, manifest and routes go; the data handles stay with their tenant
+$fn: exec_end(ptr g, uint64 session, uint64 exec) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: ptr x <- xrow(g, exec);
+    $if (ptr_u(x) == 0) { $ret E_TRANS_MISS; }
+    $var: uint64 d <- G_BNDSET;
+    $var: uint64 i <- 0;
+    $while (i < set_cap(g, d)) {
+        $var: ptr b <- set_rows(g, d) + i * ROW_SIZE;
+        $if (gl8(b, 0) == ROW_FULL && gl64(b, B_EXEC) == exec) { gs64(b, B_INFL, 0); engine_finish_unbind(g, b); }
+        i <- i + 1;
+    }
+    $var: uint64 nd <- G_NODESET;
+    i <- 0;
+    $while (i < set_cap(g, nd)) {
+        $var: ptr n <- set_rows(g, nd) + i * ROW_SIZE;
+        $if (gl8(n, 0) == ROW_FULL && gl64(n, N_EXEC) == exec) {
+            $var: uint64 id <- gl64(n, N_ID);
+            $var: uint64 e <- ht_first(g, G_HT_EDGE, id);
+            $while (e != NO_ROW) { $var: uint64 nx <- ht_next(g, G_HT_EDGE, id, e); ht_delete_idx(g, G_HT_EDGE, e); e <- nx; }
+            $var: uint64 re <- ht_first(g, G_HT_REDGE, id);
+            $while (re != NO_ROW) { $var: uint64 nx2 <- ht_next(g, G_HT_REDGE, id, re); ht_delete_idx(g, G_HT_REDGE, re); re <- nx2; }
+            set_delete_idx(g, nd, i);
+        }
+        i <- i + 1;
+    }
+    ht_maybe_shrink(g, G_HT_EDGE); ht_maybe_shrink(g, G_HT_REDGE); ht_maybe_shrink(g, G_HT_SERVE);
+    $var: uint64 di <- set_find(g, G_MANSET, exec);
+    $if (di != NO_ROW) {
+        $var: ptr dr <- set_rows(g, G_MANSET) + di * ROW_SIZE;
+        $if (gl64(dr, M_PTR) != 0) { heap_free(g, u_ptr(gl64(dr, M_PTR)), gl64(dr, M_CAP)); }
+        set_delete_idx(g, G_MANSET, di);
+    }
+    $var: uint64 xi <- set_find(g, G_EXSET, exec);
+    $if (xi != NO_ROW) { set_delete_idx(g, G_EXSET, xi); }
+    $if (!rotating(g)) { set_shrink(g, G_EXSET); set_shrink(g, G_NODESET); set_shrink(g, G_BNDSET); set_shrink(g, G_MANSET); }
+    clog_push(g, CL_DEP, exec, 0);
+    $ret E_NONE;
+}
+
+# ---- rebuilding after damage -------------------------------------------------------------------------------------------------------------
+# Three sources, in this order: the triple stored words (voted when read), the replica of the handle rows (G_REPSET, a copy of every sound row
+# of the active set whose page table checks out), and the manifests of the executions (nodes, edges, execution row). What cannot be rebuilt
+# is marked lost: a handle row becomes a quarantined shell (its tenant sees E8355), an execution becomes failed (E8378).
+# counters at G_RB_STATS: 0 nodes, 8 edges, 16 execution rows, 24 manifests, 32 handle rows from replica, 40 lost, 48 audits
+$fn: rb_count(ptr g, uint64 k) -> void { gs64(g, G_RB_STATS + k, gl64(g, G_RB_STATS + k) + 1); }
+$fn: rep_row_sound(ptr g, ptr row) -> bool {
+    $if (!row_ok(g, row) || gl8(row, R_STATE) != ROW_FULL) { $ret false; }
+    $var: uint64 np <- gl64(row, R_NPAGES);
+    $var: uint64 pt <- gl64(row, R_PT);
+    $if (np == 0 || pt == 0) { $ret false; }
+    $var: uint64 p <- 0;
+    $while (p < np) {
+        $if (!pe_verify(g, pe_at(u_ptr(pt), p))) { $ret false; }
+        p <- p + 1;
+    }
+    $ret true;
+}
+# copy the sound rows of the active set into the replica set (rows that are gone from the active set leave it)
+$fn: rep_sync(ptr g, uint64 session) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $if (rotating(g)) { $ret E_POLICY_VIOLATION; }
+    $var: uint64 d <- set_base(active_set(g));
+    $var: uint64 cap <- set_cap(g, d);
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < cap) {
+        $var: ptr r <- set_rows(g, d) + i * ROW_SIZE;
+        $if (gl8(r, 0) == ROW_FULL && rep_row_sound(g, r)) {
+            $var: uint64 h <- gl64(r, 8);
+            $var: uint64 ri <- set_find(g, G_REPSET, h);
+            $if (ri != NO_ROW) { g_copy(set_rows(g, G_REPSET) + ri * ROW_SIZE, r, ROW_SIZE); }
+            $else {
+                $var: uint64 pr <- ex_put(g, G_REPSET, r);
+                $if (pr != E_NONE) { $ret pr; }
+            }
+            n <- n + 1;
+        }
+        i <- i + 1;
+    }
+    # replicas of rows that no longer exist
+    $var: uint64 rc <- set_cap(g, G_REPSET);
+    i <- 0;
+    $while (i < rc) {
+        $var: ptr rr <- set_rows(g, G_REPSET) + i * ROW_SIZE;
+        $if (gl8(rr, 0) == ROW_FULL && set_find(g, d, gl64(rr, 8)) == NO_ROW) { set_delete_idx(g, G_REPSET, i); }
+        i <- i + 1;
+    }
+    $ret E_NONE;
+}
+# the replicas cost memory: under pressure they go (the tables are then rebuilt from the manifests and the voted words only)
+$fn: rep_drop(ptr g) -> uint64 {
+    $var: uint64 cap <- set_cap(g, G_REPSET);
+    $if (cap == 0) { $ret 0; }
+    $var: uint64 n <- set_count(g, G_REPSET);
+    heap_free(g, set_rows(g, G_REPSET), cap * ROW_SIZE);
+    hdr_set(g, G_REPSET, SET_ROWS, 0); hdr_set(g, G_REPSET, SET_CAP, 0); hdr_set(g, G_REPSET, SET_COUNT, 0); hdr_set(g, G_REPSET, SET_TOMB, 0);
+    $ret n;
+}
+# audit the handle rows against the replicas: a damaged or missing row comes back from its replica, or becomes a quarantined shell
+$fn: got_rows_audit(ptr g, uint64 session, ptr lost_out) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $if (rotating(g)) { $ret E_POLICY_VIOLATION; }
+    rb_count(g, 48);
+    $var: uint64 d <- set_base(active_set(g));
+    $var: uint64 fixed <- 0;
+    $var: uint64 lost <- 0;
+    $var: uint64 cap <- set_cap(g, d);
+    $var: uint64 i <- 0;
+    # damaged rows in place
+    $while (i < cap) {
+        $var: ptr r <- set_rows(g, d) + i * ROW_SIZE;
+        $if (gl8(r, 0) == ROW_FULL && !row_ok(g, r)) {
+            $var: uint64 h <- gl64(r, 8);
+            $var: uint64 ri <- set_find(g, G_REPSET, h);
+            $if (ri != NO_ROW && rep_row_sound(g, set_rows(g, G_REPSET) + ri * ROW_SIZE)) {
+                g_copy(r, set_rows(g, G_REPSET) + ri * ROW_SIZE, ROW_SIZE);
+                fixed <- fixed + 1; rb_count(g, 32);
+            } $else {
+                gs16(r, R_FLAGS, gl16(r, R_FLAGS) | F_QUARANTINE);
+                row_seal(g, r);
+                lost <- lost + 1; rb_count(g, 40);
+            }
+        }
+        i <- i + 1;
+    }
+    # rows that vanished (the key or the state byte was damaged): put the replica back
+    $var: uint64 rc <- set_cap(g, G_REPSET);
+    i <- 0;
+    $while (i < rc) {
+        $var: ptr rr <- set_rows(g, G_REPSET) + i * ROW_SIZE;
+        $if (gl8(rr, 0) == ROW_FULL && set_find(g, d, gl64(rr, 8)) == NO_ROW && rep_row_sound(g, rr)) {
+            $var: uint64 er <- set_ensure_room(g, d);
+            $if (er == E_NONE && set_put_row(g, d, rr) != NO_ROW) { fixed <- fixed + 1; rb_count(g, 32); }
+            $else { lost <- lost + 1; rb_count(g, 40); }
+        }
+        i <- i + 1;
+    }
+    gs64(lost_out, 0, lost);
+    clog_push(g, CL_REBUILD, fixed, lost);
+    $ret fixed;
+}
+# the execution tables are rebuilt from the manifest of the execution
+$fn: node_from_record(ptr g, ptr rec, uint64 exec, uint64 tenant, ptr row) -> void {
+    g_zero(row, ROW_SIZE);
+    gs8(row, 0, ROW_FULL); gs8(row, N_STATE, NS_INVALIDATED); gs8(row, N_KIND, gl64(rec, 8) & 255); gs8(row, N_FLAGS, (gl64(rec, 8) >&s 8) & 255);
+    gs16(row, N_TEN, tenant);
+    gs64(row, N_ID, gl64(rec, 0)); gs64(row, N_EXEC, exec); gs64(row, N_HASH, gl64(rec, 16)); gs64(row, N_VER, gl64(rec, 48) + 1);
+    gs64(row, N_PAY, gl64(rec, 24)); gs64(row, N_TIERS, gl64(rec, 32)); gs64(row, N_AUX, gl64(rec, 40));
+    row_seal(g, row);
+}
+$fn: edge_present(ptr g, uint64 from, uint64 to) -> bool {
+    $var: uint64 e <- ht_first(g, G_HT_EDGE, from);
+    $while (e != NO_ROW) {
+        $if (gl64(u_ptr(gl64(g, G_HT_EDGE)), e * 32 + 16) == to) { $ret true; }
+        e <- ht_next(g, G_HT_EDGE, from, e);
+    }
+    $ret false;
+}
+$fn: edge_present_rev(ptr g, uint64 to, uint64 from) -> bool {
+    $var: uint64 e <- ht_first(g, G_HT_REDGE, to);
+    $while (e != NO_ROW) {
+        $if (gl64(u_ptr(gl64(g, G_HT_REDGE)), e * 32 + 16) == from) { $ret true; }
+        e <- ht_next(g, G_HT_REDGE, to, e);
+    }
+    $ret false;
+}
+$fn: exec_rebuild(ptr g, uint64 session, uint64 exec) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    # 1. the manifest itself: when it is damaged and the tables are sound it is written again from them
+    $var: bool man_ok <- manifest_ok(g, exec);
+    $var: uint64 xi <- set_find(g, G_EXSET, exec);
+    $if (!man_ok) {
+        $if (xi != NO_ROW && row_ok(g, set_rows(g, G_EXSET) + xi * ROW_SIZE)) {
+            $if (manifest_sync(g, exec) == E_NONE) { rb_count(g, 24); man_ok <- true; }
+        }
+        $if (!man_ok) {
+            rb_count(g, 40);
+            $if (xi != NO_ROW) {
+                $var: ptr xr0 <- set_rows(g, G_EXSET) + xi * ROW_SIZE;
+                gs8(xr0, X_RUN, XS_FAILED); gs64(xr0, X_ERR, E_DEP_UNRESOLVED); row_seal(g, xr0);
+            }
+            $ret E_DEP_UNRESOLVED;
+        }
+    }
+    $var: uint64 di <- set_find(g, G_MANSET, exec);
+    $var: ptr dr <- set_rows(g, G_MANSET) + di * ROW_SIZE;
+    $var: ptr man <- u_ptr(gl64(dr, M_PTR));
+    $var: uint64 nn <- gl64(man, 16);
+    $var: uint64 ne <- gl64(man, 24);
+    $var: uint64 tenant <- gl64(man, 8);
+    $var: uint64 rebuilt <- 0;
+    # 2. the execution row
+    $if (xi == NO_ROW || !row_ok(g, set_rows(g, G_EXSET) + xi * ROW_SIZE)) {
+        $var: ptr xrow2 <- heap_alloc_grow(g, ROW_SIZE);
+        $if (ptr_u(xrow2) == 0) { $ret E_BUDGET_EXCEEDED; }
+        gs8(xrow2, 0, ROW_FULL); gs8(xrow2, X_RUN, XS_RESOLVING); gs16(xrow2, X_TEN, tenant); gs64(xrow2, X_ID, exec);
+        gs64(xrow2, X_NODES, nn); gs64(xrow2, X_EDGES, ne); gs64(xrow2, X_TIME, clock_us(g)); gs64(xrow2, X_GEN, 1);
+        $if (nn > 0) { gs64(xrow2, X_ROOT, gl64(man, MF_HDR)); }
+        row_seal(g, xrow2);
+        $if (xi != NO_ROW) { g_copy(set_rows(g, G_EXSET) + xi * ROW_SIZE, xrow2, ROW_SIZE); }
+        $else { ex_put(g, G_EXSET, xrow2); }
+        heap_free(g, xrow2, ROW_SIZE);
+        rb_count(g, 16);
+        rebuilt <- rebuilt + 1;
+    }
+    # 3. the nodes
+    $var: uint64 k <- 0;
+    $var: ptr tmp <- heap_alloc_grow(g, ROW_SIZE);
+    $if (ptr_u(tmp) == 0) { $ret E_BUDGET_EXCEEDED; }
+    $while (k < nn) {
+        $var: ptr rec <- man + MF_HDR + k * MF_NODE;
+        $var: uint64 ni <- set_find(g, G_NODESET, gl64(rec, 0));
+        $if (ni == NO_ROW || !row_ok(g, set_rows(g, G_NODESET) + ni * ROW_SIZE)) {
+            node_from_record(g, rec, exec, tenant, tmp);
+            $if (ni != NO_ROW) { g_copy(set_rows(g, G_NODESET) + ni * ROW_SIZE, tmp, ROW_SIZE); }
+            $else { ex_put(g, G_NODESET, tmp); }
+            rb_count(g, 0);
+            rebuilt <- rebuilt + 1;
+        }
+        k <- k + 1;
+    }
+    heap_free(g, tmp, ROW_SIZE);
+    # 4. the edges
+    k <- 0;
+    $while (k < ne) {
+        $var: ptr er <- man + MF_HDR + nn * MF_NODE + k * MF_EDGE;
+        $var: uint64 from <- gl64(er, 0);
+        $var: uint64 to <- gl64(er, 8);
+        $var: uint64 tag <- (exec <&s 8) | (gl64(er, 16) & 255);
+        $if (!edge_present(g, from, to)) { ht_insert(g, G_HT_EDGE, from, to, tag); rb_count(g, 8); rebuilt <- rebuilt + 1; }
+        $if (!edge_present_rev(g, to, from)) { ht_insert(g, G_HT_REDGE, to, from, tag); }
+        k <- k + 1;
+    }
+    # 5. the counts that hang on the edges, and the states: a rebuilt execution loads again from the beginning
+    $if (rebuilt > 0) {
+        k <- 0;
+        $while (k < nn) {
+            $var: ptr rec2 <- man + MF_HDR + k * MF_NODE;
+            $var: ptr nrw <- nrow(g, gl64(rec2, 0));
+            $if (ptr_u(nrw) != 0) {
+                $var: uint64 nd <- 0;
+                $var: uint64 nt <- 0;
+                $var: uint64 e <- ht_first(g, G_HT_EDGE, gl64(rec2, 0));
+                $while (e != NO_ROW) { $if ((gl64(u_ptr(gl64(g, G_HT_EDGE)), e * 32 + 24) & 255) != EK_SOFT) { nd <- nd + 1; } e <- ht_next(g, G_HT_EDGE, gl64(rec2, 0), e); }
+                e <- ht_first(g, G_HT_REDGE, gl64(rec2, 0));
+                $while (e != NO_ROW) { $if ((gl64(u_ptr(gl64(g, G_HT_REDGE)), e * 32 + 24) & 255) != EK_SOFT) { nt <- nt + 1; } e <- ht_next(g, G_HT_REDGE, gl64(rec2, 0), e); }
+                gs64(nrw, N_NDEP, nd); gs64(nrw, N_NDEPT, nt);
+                $if (gl8(nrw, N_STATE) == NS_READY) { gs8(nrw, N_STATE, NS_INVALIDATED); }
+                row_seal(g, nrw);
+            }
+            k <- k + 1;
+        }
+        $var: ptr xr <- xrow(g, exec);
+        $if (ptr_u(xr) != 0) {
+            gs64(xr, X_NODES, nn); gs64(xr, X_EDGES, ne);
+            $if (gl8(xr, X_RUN) != XS_ENDED) { gs8(xr, X_RUN, XS_RESOLVING); }
+            gs64(xr, X_ERR, 0);
+            row_seal(g, xr);
+        }
+        exec_touch(g, exec);
+    }
+    clog_push(g, CL_REBUILD, exec, rebuilt);
+    $ret E_NONE;
+}
+# every execution that has a manifest
+$fn: exec_rebuild_all(ptr g, uint64 session) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: uint64 cap <- set_cap(g, G_MANSET);
+    $var: uint64 i <- 0;
+    $var: uint64 bad <- 0;
+    $while (i < cap) {
+        $var: ptr m <- set_rows(g, G_MANSET) + i * ROW_SIZE;
+        $if (gl8(m, 0) == ROW_FULL) { $if (exec_rebuild(g, session, gl64(m, 8)) != E_NONE) { bad <- bad + 1; } }
+        i <- i + 1;
+    }
+    $ret bad;
+}
+
+# ---- supervision of executions (asked by the controller) ----------------------------------------------------------------------------------
+# status of one execution: 0 state, 8 generation, 16 nodes, 24 edges, 32 nodes ready, 40 bound engines, 48 calls in flight, 56 invalid nodes, 64 last error, 72 device
+$fn: exec_status(ptr g, uint64 exec, ptr out) -> uint64 {
+    $var: ptr x <- xrow(g, exec);
+    $if (ptr_u(x) == 0) { $ret E_TRANS_MISS; }
+    $var: uint64 ready <- 0;
+    $var: uint64 inval <- 0;
+    $var: uint64 d <- G_NODESET;
+    $var: uint64 i <- 0;
+    $while (i < set_cap(g, d)) {
+        $var: ptr n <- set_rows(g, d) + i * ROW_SIZE;
+        $if (gl8(n, 0) == ROW_FULL && gl64(n, N_EXEC) == exec) {
+            $if (gl8(n, N_STATE) == NS_READY) { ready <- ready + 1; }
+            $if (gl8(n, N_STATE) == NS_INVALIDATED) { inval <- inval + 1; }
+        }
+        i <- i + 1;
+    }
+    $var: uint64 bound <- 0;
+    $var: uint64 infl <- 0;
+    $var: uint64 bd <- G_BNDSET;
+    i <- 0;
+    $while (i < set_cap(g, bd)) {
+        $var: ptr b <- set_rows(g, bd) + i * ROW_SIZE;
+        $if (gl8(b, 0) == ROW_FULL && gl64(b, B_EXEC) == exec) { bound <- bound + 1; infl <- infl + gl64(b, B_INFL); }
+        i <- i + 1;
+    }
+    gs64(out, 0, gl8(x, X_RUN)); gs64(out, 8, gl64(x, X_GEN)); gs64(out, 16, gl64(x, X_NODES)); gs64(out, 24, gl64(x, X_EDGES));
+    gs64(out, 32, ready); gs64(out, 40, bound); gs64(out, 48, infl); gs64(out, 56, inval); gs64(out, 64, gl64(x, X_ERR)); gs64(out, 72, gl64(x, X_DEV));
+    $ret E_NONE;
+}
+# health: E_NONE sound, E_NODE_STATE when something is invalid, E_DEP_UNRESOLVED when failed, E_ECC_DUE when the manifest or a row is damaged
+$fn: exec_health(ptr g, uint64 exec) -> uint64 {
+    $var: uint64 xi <- set_find(g, G_EXSET, exec);
+    $if (xi == NO_ROW) { $ret E_TRANS_MISS; }
+    $if (!row_ok(g, set_rows(g, G_EXSET) + xi * ROW_SIZE) || !manifest_ok(g, exec)) { $ret E_ECC_DUE; }
+    $var: uint64 st <- gl8(set_rows(g, G_EXSET) + xi * ROW_SIZE, X_RUN);
+    $if (st == XS_FAILED) { $ret E_DEP_UNRESOLVED; }
+    $var: uint64 d <- G_NODESET;
+    $var: uint64 i <- 0;
+    $while (i < set_cap(g, d)) {
+        $var: ptr n <- set_rows(g, d) + i * ROW_SIZE;
+        $if (gl8(n, 0) == ROW_FULL && gl64(n, N_EXEC) == exec) {
+            $if (!row_ok(g, n)) { $ret E_ECC_DUE; }
+            $if (gl8(n, N_STATE) == NS_INVALIDATED && st != XS_SUSPENDED) { $ret E_NODE_STATE; }
+        }
+        i <- i + 1;
+    }
+    $ret E_NONE;
+}
+# quiesce: no new call enters any engine of the execution (the bindings drain) and the execution is suspended
+$fn: exec_quiesce(ptr g, uint64 session, uint64 exec) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: uint64 st <- exec_state(g, exec);
+    $if (st == 0xFF) { $ret E_TRANS_MISS; }
+    $var: uint64 bd <- G_BNDSET;
+    $var: uint64 i <- 0;
+    $while (i < set_cap(g, bd)) {
+        $var: ptr b <- set_rows(g, bd) + i * ROW_SIZE;
+        $if (gl8(b, 0) == ROW_FULL && gl64(b, B_EXEC) == exec && gl8(b, B_STATE) == 0) { gs8(b, B_STATE, 2); row_seal(g, b); }
+        i <- i + 1;
+    }
+    $if (st == XS_RUNNING || st == XS_READY) { exec_set_state(g, exec, XS_SUSPENDED); }
+    exec_touch(g, exec);
+    $ret E_NONE;
+}
+# drain: how many calls are still inside the engines of the execution (the caller asks again until it is zero)
+$fn: exec_drain(ptr g, uint64 session, uint64 exec) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: ptr st <- padd(g, G_SCR_MISC + 1600);
+    exec_status(g, exec, st);
+    $ret gl64(st, 48);
+}
+$fn: exec_resume(ptr g, uint64 session, uint64 exec) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $if (exec_state(g, exec) == 0xFF) { $ret E_TRANS_MISS; }
+    $var: uint64 bd <- G_BNDSET;
+    $var: uint64 i <- 0;
+    $while (i < set_cap(g, bd)) {
+        $var: ptr b <- set_rows(g, bd) + i * ROW_SIZE;
+        $if (gl8(b, 0) == ROW_FULL && gl64(b, B_EXEC) == exec && gl8(b, B_STATE) == 2) { gs8(b, B_STATE, 0); row_seal(g, b); }
+        i <- i + 1;
+    }
+    $if (exec_state(g, exec) == XS_SUSPENDED) { $ret exec_unsuspend(g, session, exec); }
+    $ret E_NONE;
+}
+# reset: damage is rebuilt, the nodes load again (the data of the handles stays)
+$fn: exec_reset(ptr g, uint64 session, uint64 exec, loader: $fn(ptr, uint64, uint64) -> uint64, ptr loaded_out) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $var: uint64 r <- exec_rebuild(g, session, exec);
+    $if (r != E_NONE) { $ret r; }
+    $ret exec_resume_manifest(g, session, exec, loader, loaded_out);
+}
+# signals reach one execution through the controller: TERM and INT end it after the calls leave, HUP loads it again, STOP and CONT suspend and resume it,
+# USR1 audits it, ALRM and USR2 are the business of the kernel as a whole and are ignored here
+$fn: exec_on_signal(ptr g, uint64 session, uint64 exec, uint64 sig, loader: $fn(ptr, uint64, uint64) -> uint64, ptr loaded_out) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    $if (exec_state(g, exec) == 0xFF) { $ret E_TRANS_MISS; }
+    $if (sig == SIG_TERM || sig == SIG_INT) {
+        exec_quiesce(g, session, exec);
+        $if (exec_drain(g, session, exec) > 0) { $ret E_ENGINE_BUSY; }
+        $ret exec_end(g, session, exec);
+    }
+    $if (sig == SIG_HUP) { $ret exec_resume_manifest(g, session, exec, loader, loaded_out); }
+    $if (sig == SIG_STOP) { $ret exec_quiesce(g, session, exec); }
+    $if (sig == SIG_CONT) { $ret exec_resume(g, session, exec); }
+    $if (sig == SIG_USR1) { $ret exec_rebuild(g, session, exec); }
+    $ret E_NONE;
+}
+# the kernel as a whole and its executions: health is the worst of both, quiesce and resume reach every execution
+$fn: sup_exec_health(ptr g) -> uint64 {
+    $var: uint64 h <- sup_health(g);
+    $if (h != E_NONE) { $ret h; }
+    $var: uint64 cap <- set_cap(g, G_EXSET);
+    $var: uint64 i <- 0;
+    $while (i < cap) {
+        $var: ptr x <- set_rows(g, G_EXSET) + i * ROW_SIZE;
+        $if (gl8(x, 0) == ROW_FULL) {
+            $var: uint64 eh <- exec_health(g, gl64(x, 8));
+            $if (eh == E_ECC_DUE) { $ret eh; }
+        }
+        i <- i + 1;
+    }
+    $ret E_NONE;
+}
+$fn: sup_exec_quiesce(ptr g, uint64 session) -> uint64 {
+    $var: uint64 cap <- set_cap(g, G_EXSET);
+    $var: uint64 i <- 0;
+    $while (i < cap) {
+        $var: ptr x <- set_rows(g, G_EXSET) + i * ROW_SIZE;
+        $if (gl8(x, 0) == ROW_FULL) { exec_quiesce(g, session, gl64(x, 8)); }
+        i <- i + 1;
+    }
+    $ret sup_quiesce(g, session);
+}
+$fn: sup_exec_resume(ptr g, uint64 session) -> uint64 {
+    $var: uint64 cap <- set_cap(g, G_EXSET);
+    $var: uint64 i <- 0;
+    $while (i < cap) {
+        $var: ptr x <- set_rows(g, G_EXSET) + i * ROW_SIZE;
+        $if (gl8(x, 0) == ROW_FULL) { exec_resume(g, session, gl64(x, 8)); }
+        i <- i + 1;
+    }
+    $ret sup_resume(g, session);
+}
+# a reset of the kernel rebuilds the execution tables from the manifests as well
+$fn: sup_exec_reset(ptr g, uint64 session) -> uint64 {
+    $var: uint64 r <- sup_reset(g, session);
+    exec_rebuild_all(g, session);
+    $ret r;
+}
+
+# ---- orders for the executions (signed like the others, E9924 on rejection) ---------------------------------------------------------------------
+$const: uint64 ORD_ENGINE_UNBIND <- 32;
+$const: uint64 ORD_EXEC_QUIESCE  <- 33;
+$const: uint64 ORD_EXEC_RESUME   <- 34;
+$const: uint64 ORD_EXEC_REBUILD  <- 35;
+$const: uint64 ORD_EXEC_END      <- 36;
+$const: uint64 ORD_ROWS_AUDIT    <- 37;
+$fn: exec_order_accept(ptr g, ptr order) -> uint64 {
+    $var: uint64 op <- gl64(order, 16);
+    $if (op < 32) { $ret got_order_accept(g, order); }
+    $var: uint64 v <- order_verify(g, order);
+    $if (v != E_NONE) { $ret v; }
+    gs64(g, G_ORDSEQ, gl64(order, 8));
+    gs64(g, G_ORDOK, gl64(g, G_ORDOK) + 1);
+    clog_push(g, CL_ORDER, op, gl64(order, 8));
+    $var: uint64 saved <- gl64(g, G_SESSION);
+    $var: uint64 saved_pk <- gl64(g, G_PKRU);
+    $var: uint64 s <- ring0_enter(g, gl64(g, G_BOOT_CRED));
+    $var: uint64 a <- gl64(order, 24);
+    $var: uint64 b <- gl64(order, 32);
+    $var: uint64 r <- E_NONE;
+    $if (op == ORD_ENGINE_UNBIND) { r <- engine_unbind(g, s, a, b); }
+    $else $if (op == ORD_EXEC_QUIESCE) { r <- exec_quiesce(g, s, a); }
+    $else $if (op == ORD_EXEC_RESUME) { r <- exec_resume(g, s, a); }
+    $else $if (op == ORD_EXEC_REBUILD) { r <- exec_rebuild(g, s, a); }
+    $else $if (op == ORD_EXEC_END) { r <- exec_end(g, s, a); }
+    $else $if (op == ORD_ROWS_AUDIT) { r <- got_rows_audit(g, s, padd(g, G_SCR_MISC + 1608)); }
+    $else { r <- E_POLICY_INVALID; }
+    gs64(g, G_SESSION, saved);
+    gs64(g, G_PKRU, saved_pk);
+    $ret r;
+}
