@@ -699,9 +699,9 @@ $fn: re_crc32c(data: &[uint8]) -> uint32 {
         $var: uint32 b <- 0;
         $while (b < 8) {
             $if ((crc & 1) != 0) {
-                crc <- (crc >> 1) ^ 0x82F63B78;
+                crc <- (crc >&s 1) ^ 0x82F63B78;
             } $else {
-                crc <- crc >> 1;
+                crc <- crc >&s 1;
             }
             b <- b + 1;
         }
@@ -1059,14 +1059,14 @@ $cls: ($name <- "Pattern") {
         buf.push(86); buf.push(82); buf.push(71); buf.push(88);
         buf.push(0); buf.push(0); buf.push(0); buf.push(1);
         $var: uint32 fl <- $cslf.compiled.flags;
-        buf.push(((fl >> 24) & 255) as uint8);
-        buf.push(((fl >> 16) & 255) as uint8);
-        buf.push(((fl >> 8) & 255) as uint8);
+        buf.push(((fl >&s 24) & 255) as uint8);
+        buf.push(((fl >&s 16) & 255) as uint8);
+        buf.push(((fl >&s 8) & 255) as uint8);
         buf.push((fl & 255) as uint8);
         $var: uint32 crc <- re_crc32c($cslf.pattern_string[0:$cslf.pattern_string.len]);
-        buf.push(((crc >> 24) & 255) as uint8);
-        buf.push(((crc >> 16) & 255) as uint8);
-        buf.push(((crc >> 8) & 255) as uint8);
+        buf.push(((crc >&s 24) & 255) as uint8);
+        buf.push(((crc >&s 16) & 255) as uint8);
+        buf.push(((crc >&s 8) & 255) as uint8);
         buf.push((crc & 255) as uint8);
         $var: uint64 i <- 0;
         $while (i < $cslf.pattern_string.len) {
@@ -1084,8 +1084,8 @@ $cls: ($name <- "Pattern") {
         $if (data[0] != 86 || data[1] != 82 || data[2] != 71 || data[3] != 88 || data[7] != 1) {
             $ret Result[Pattern, RegexError]::Err(RegexError::ERR_RE_PATTERN_SYNTAX_ERROR);
         }
-        $var: uint32 fl <- ((data[8] as uint32) << 24) | ((data[9] as uint32) << 16) | ((data[10] as uint32) << 8) | (data[11] as uint32);
-        $var: uint32 expected_crc <- ((data[12] as uint32) << 24) | ((data[13] as uint32) << 16) | ((data[14] as uint32) << 8) | (data[15] as uint32);
+        $var: uint32 fl <- ((data[8] as uint32) <&s 24) | ((data[9] as uint32) <&s 16) | ((data[10] as uint32) <&s 8) | (data[11] as uint32);
+        $var: uint32 expected_crc <- ((data[12] as uint32) <&s 24) | ((data[13] as uint32) <&s 16) | ((data[14] as uint32) <&s 8) | (data[15] as uint32);
         $var: uint32 actual_crc <- re_crc32c(data[16:data.len]);
         $if (actual_crc != expected_crc) {
             $ret Result[Pattern, RegexError]::Err(RegexError::ERR_RE_PATTERN_SYNTAX_ERROR);

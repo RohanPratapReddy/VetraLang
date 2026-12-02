@@ -19,9 +19,9 @@ $const: uint64  _SPY_SEED      <- 0x9E3779B97F4A7C15;
 
 $fn: _spy_mix64(x: uint64, seed: uint64) -> uint64 {
     $var: uint64 z <- x + seed + 0x9E3779B97F4A7C15;
-    z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
-    z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
-    $ret z ^ (z >> 31);
+    z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >&s 31);
 }
 
 $fn: _spy_hash_str(s: str, seed: uint64) -> uint64 {
@@ -1974,7 +1974,7 @@ $impl: PyCuckooFilter {
     }
 
     $mtd: _fp(h: uint64) -> uint16 {
-        $var: uint16 fp <- ((h >> 48) & 0xFFFF) as uint16;
+        $var: uint16 fp <- ((h >&s 48) & 0xFFFF) as uint16;
         $if (fp == 0) { $ret 1; }
         $ret fp;
     }

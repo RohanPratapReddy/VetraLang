@@ -261,7 +261,7 @@ $impl: PyDict[K, V] {
                 $var: uint64 slot <- hv & mask;
                 $while (nidx[slot] >= 0) {
                     slot <- ((slot * 5) + 1 + perturb) & mask;
-                    perturb <- perturb >> 5;
+                    perturb <- perturb >&s 5;
                 }
                 nidx[slot] <- dense_i as int64;
             }
@@ -292,7 +292,7 @@ $impl: PyDict[K, V] {
                 }
             }
             slot <- ((slot * 5) + 1 + perturb) & mask;
-            perturb <- perturb >> 5;
+            perturb <- perturb >&s 5;
         }
     }
 
@@ -873,7 +873,7 @@ $fn: _py_heap_cmp[T](a: T, b: T, is_max: bool) -> bool {
 $fn: _py_sift_up[T](heap: &$list[T], idx_in: uint64, is_max: bool) -> void {
     $var: uint64 idx <- idx_in;
     $while (idx > 0) {
-        $var: uint64 p <- (idx - 1) >> 1;
+        $var: uint64 p <- (idx - 1) >&s 1;
         $if (_py_heap_cmp(heap[idx], heap[p], is_max)) {
             $var: T tmp <- heap[p];
             heap[p] <- heap[idx];
@@ -890,7 +890,7 @@ $fn: _py_sift_down[T](heap: &$list[T], idx_in: uint64, is_max: bool) -> void {
     $var: uint64 idx <- idx_in;
     $while (true) {
         $var: uint64 best <- idx;
-        $var: uint64 l <- (idx << 1) + 1;
+        $var: uint64 l <- (idx <&s 1) + 1;
         $var: uint64 r <- l + 1;
         $if (l < n && _py_heap_cmp(heap[l], heap[best], is_max)) { best <- l; }
         $if (r < n && _py_heap_cmp(heap[r], heap[best], is_max)) { best <- r; }
@@ -904,7 +904,7 @@ $fn: _py_sift_down[T](heap: &$list[T], idx_in: uint64, is_max: bool) -> void {
 
 $fn: py_heapify[T](heap: &$list[T]) -> void {
     $if (heap.len() <= 1) { $ret; }
-    $var: uint64 i <- heap.len() >> 1;
+    $var: uint64 i <- heap.len() >&s 1;
     $while (i > 0) { i <- i - 1; _py_sift_down(heap, i, false); }
 }
 
@@ -943,7 +943,7 @@ $fn: py_heappushpop[T](heap: &$list[T], item: T) -> T {
 
 $fn: py_heapify_max[T](heap: &$list[T]) -> void {
     $if (heap.len() <= 1) { $ret; }
-    $var: uint64 i <- heap.len() >> 1;
+    $var: uint64 i <- heap.len() >&s 1;
     $while (i > 0) { i <- i - 1; _py_sift_down(heap, i, true); }
 }
 
@@ -1046,7 +1046,7 @@ $fn: py_bisect_left[T](arr: &$list[T], x: T, lo_in: uint64 = 0) -> uint64 {
     $var: uint64 hi <- arr.len();
     $if (lo > hi) { lo <- hi; }
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (arr[mid] < x) { lo <- mid + 1; } $else { hi <- mid; }
     }
     $ret lo;
@@ -1057,7 +1057,7 @@ $fn: py_bisect_right[T](arr: &$list[T], x: T, lo_in: uint64 = 0) -> uint64 {
     $var: uint64 hi <- arr.len();
     $if (lo > hi) { lo <- hi; }
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (x < arr[mid]) { hi <- mid; } $else { lo <- mid + 1; }
     }
     $ret lo;

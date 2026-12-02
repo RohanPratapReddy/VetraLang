@@ -291,27 +291,27 @@ $struct: Pcg64XoroshiroRng {
 $impl: Pcg64XoroshiroRng {
     $fn: new(seed: uint64, stream: uint64) -> Pcg64XoroshiroRng {
         $var: uint64 s0 <- seed ^ 11400714819323198485;
-        $var: uint64 s1 <- (stream << 1) | 1;
+        $var: uint64 s1 <- (stream <&s 1) | 1;
         $ret Pcg64XoroshiroRng { state: s0 + s1, inc: s1, x0: s0, x1: s0 ^ 7046029254386353131 };
     }
 
     $mtd: next_u64() -> uint64 {
         $var: uint64 old <- $cslf.state;
         $cslf.state <- old * 6364136223846793005 + $cslf.inc;
-        $var: uint64 xorshifted <- ((old >> 18) ^ old) >> 27;
-        $var: uint64 rot <- old >> 59;
-        $var: uint64 pcg <- (xorshifted >> rot) | (xorshifted << ((64 - rot) & 63));
+        $var: uint64 xorshifted <- ((old >&s 18) ^ old) >&s 27;
+        $var: uint64 rot <- old >&s 59;
+        $var: uint64 pcg <- (xorshifted >&s rot) | (xorshifted <&s ((64 - rot) & 63));
         $var: uint64 s0 <- $cslf.x0;
         $var: uint64 s1 <- $cslf.x1;
         $var: uint64 xoro <- s0 + s1;
         s1 <- s1 ^ s0;
-        $cslf.x0 <- ((s0 << 24) | (s0 >> 40)) ^ s1 ^ (s1 << 16);
-        $cslf.x1 <- (s1 << 37) | (s1 >> 27);
+        $cslf.x0 <- ((s0 <&s 24) | (s0 >&s 40)) ^ s1 ^ (s1 <&s 16);
+        $cslf.x1 <- (s1 <&s 37) | (s1 >&s 27);
         $ret pcg ^ xoro;
     }
 
     $mtd: next_unit_f64() -> float64 {
-        $var: uint64 v <- $cslf.next_u64() >> 11;
+        $var: uint64 v <- $cslf.next_u64() >&s 11;
         $ret (v $as float64) / 9007199254740992.0;
     }
 }
@@ -329,7 +329,7 @@ $impl: SobolQuasiMonteCarlo {
         $var: $list[uint64] st <- [];
         $var: uint64 d <- 0;
         $while (d < dim) {
-            dirs.push(1 << (31 - (d % 16)));
+            dirs.push(1 <&s (31 - (d % 16)));
             st.push(0);
             d <- d + 1;
         }
@@ -341,13 +341,13 @@ $impl: SobolQuasiMonteCarlo {
         $var: uint64 c <- 0;
         $var: uint64 v <- $cslf.index;
         $while ((v & 1) == 0 && c < 31) {
-            v <- v >> 1;
+            v <- v >&s 1;
             c <- c + 1;
         }
         $var: $list[float64] pt <- [];
         $var: uint64 d <- 0;
         $while (d < $cslf.dim) {
-            $var: uint64 dir <- $cslf.dir_nums[d] >> c;
+            $var: uint64 dir <- $cslf.dir_nums[d] >&s c;
             $if (dir == 0) { dir <- 1; }
             $cslf.state_bits[d] <- $cslf.state_bits[d] ^ dir;
             pt.push((($cslf.state_bits[d] & 4294967295) $as float64) / 4294967296.0);

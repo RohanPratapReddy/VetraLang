@@ -38,7 +38,7 @@ $impl: JavaVectorSpeciesMask {
         $var: uint32 i <- 0;
         $while (i < $cslf.lane_count && i < 64) {
             $if (offset + i < limit) {
-                m <- m | (1 << i);
+                m <- m | (1 <&s i);
                 active <- active + 1;
             }
             i <- i + 1;
@@ -50,7 +50,7 @@ $impl: JavaVectorSpeciesMask {
     $mtd: first_true() -> uint32 {
         $var: uint32 i <- 0;
         $while (i < $cslf.lane_count && i < 64) {
-            $if ((($cslf.mask_bits >> i) & 1) == 1) { $ret i; }
+            $if ((($cslf.mask_bits >&s i) & 1) == 1) { $ret i; }
             i <- i + 1;
         }
         $ret $cslf.lane_count;
@@ -86,7 +86,7 @@ $struct: GoNetipAddrPrefix {
 
 $impl: GoNetipAddrPrefix {
     $fn: from_v4(a: uint8, b: uint8, c: uint8, d: uint8, bits: uint8) -> GoNetipAddrPrefix {
-        $var: uint32 ip <- (a << 24) | (b << 16) | (c << 8) | d;
+        $var: uint32 ip <- (a <&s 24) | (b <&s 16) | (c <&s 8) | d;
         $var: bool ok <- bits <= 32;
         $ret GoNetipAddrPrefix { ipv4_addr: ip, prefix_len: bits, valid: ok };
     }
@@ -95,7 +95,7 @@ $impl: GoNetipAddrPrefix {
         $if ($cslf.prefix_len == 0) { $ret 0; }
         $if ($cslf.prefix_len >= 32) { $ret 4294967295; }
         $var: uint32 shift <- 32 - $cslf.prefix_len;
-        $ret (4294967295 << shift) & 4294967295;
+        $ret (4294967295 <&s shift) & 4294967295;
     }
 
     $mtd: masked_network() -> uint32 {
@@ -228,7 +228,7 @@ $impl: WasmSimd128Lane {
         $var: uint32 m <- 0;
         $var: uint32 i <- 0;
         $while (i < 4) {
-            $if ($cslf.i32x4[i] < 0) { m <- m | (1 << i); }
+            $if ($cslf.i32x4[i] < 0) { m <- m | (1 <&s i); }
             i <- i + 1;
         }
         $ret m;
@@ -341,7 +341,7 @@ $impl: FpuEnvStatusRegister {
 
     $mtd: set_rounding_mode(mode: uint32) -> uint32 {
         $cslf.rounding_mode <- mode & 3;
-        $cslf.mxcsr <- ($cslf.mxcsr & 4294942719) | ($cslf.rounding_mode << 13);
+        $cslf.mxcsr <- ($cslf.mxcsr & 4294942719) | ($cslf.rounding_mode <&s 13);
         $ret $cslf.mxcsr;
     }
 }
@@ -352,7 +352,7 @@ $fn: hw_hw_systems_polyglot_smoke_test() -> bool {
     $var: GoCpuFeatureMatrix cpu <- GoCpuFeatureMatrix::new(1, 64);
     cpu.enable_feature(_HWS_CPU_AVX2 | _HWS_CPU_AES);
     $var: GoNetipAddrPrefix pfx <- GoNetipAddrPrefix::from_v4(10, 20, 0, 0, 16);
-    $var: uint32 test_ip <- (10 << 24) | (20 << 16) | (5 << 8) | 9;
+    $var: uint32 test_ip <- (10 <&s 24) | (20 <&s 16) | (5 <&s 8) | 9;
     $var: RustEmbeddedHalGpio gpio <- RustEmbeddedHalGpio::new_output(13, false);
     gpio.toggle();
     $var: RustSmoltcpCubicBbr bbr <- RustSmoltcpCubicBbr::new(1460, 10);

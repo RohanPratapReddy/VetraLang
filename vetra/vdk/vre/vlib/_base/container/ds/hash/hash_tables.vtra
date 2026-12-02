@@ -30,9 +30,9 @@ $enum: ProbePolicy : uint8 {
 
 $fn: _ht_mix64(x: uint64, seed: uint64) -> uint64 {
     $var: uint64 z <- x + seed + 0x9E3779B97F4A7C15;
-    z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
-    z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
-    $ret z ^ (z >> 31);
+    z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >&s 31);
 }
 
 $fn: _ht_normalize_pow2(cap: uint64, min_cap: uint64) -> uint64 {
@@ -42,7 +42,7 @@ $fn: _ht_normalize_pow2(cap: uint64, min_cap: uint64) -> uint64 {
 }
 
 $fn: _ht_h2_tag(h: uint64) -> uint8 {
-    $ret ((h >> 57) & 0x7F) as uint8;
+    $ret ((h >&s 57) & 0x7F) as uint8;
 }
 
 $fn: _ht_ctz_u64(x: uint64) -> uint64 {
@@ -51,7 +51,7 @@ $fn: _ht_ctz_u64(x: uint64) -> uint64 {
     $var: uint64 c <- 0;
     $while ((v & 1) == 0) {
         c <- c + 1;
-        v <- v >> 1;
+        v <- v >&s 1;
     }
     $ret c;
 }
@@ -294,7 +294,7 @@ $struct: OpenAddressingHashTable[K, V, Probe] {
 $fn: _oa_step_index(h0: uint64, h2: uint64, step: uint64, mask: uint64, policy: ProbePolicy) -> uint64 {
     $match: policy {
         ProbePolicy::Linear => { $ret (h0 + step) & mask; },
-        ProbePolicy::Quadratic => { $ret (h0 + ((step * (step + 1)) >> 1)) & mask; },
+        ProbePolicy::Quadratic => { $ret (h0 + ((step * (step + 1)) >&s 1)) & mask; },
         ProbePolicy::DoubleHash => {
             $var: uint64 delta <- h2 | 1;
             $ret (h0 + step * delta) & mask;
@@ -1187,7 +1187,7 @@ $impl: HopscotchHashTable[K, V, H, W] {
                         $cslf.slots[move_pos].key <- Option[K]::None;
                         $cslf.slots[move_pos].value <- Option[V]::None;
 
-                        $cslf.slots[cand_home].hop_bitmap <- ($cslf.slots[cand_home].hop_bitmap & (~((1 as uint64) << lowest_bit))) | ((1 as uint64) << off);
+                        $cslf.slots[cand_home].hop_bitmap <- ($cslf.slots[cand_home].hop_bitmap & (~((1 as uint64) <&s lowest_bit))) | ((1 as uint64) <&s off);
                         free_pos <- move_pos;
                         dist <- (free_pos + $cslf.cap_pow2 - home) & mask;
                         swapped <- true;
@@ -1210,7 +1210,7 @@ $impl: HopscotchHashTable[K, V, H, W] {
         $cslf.slots[free_pos].hash_val <- h;
         $cslf.slots[free_pos].key <- Option[K]::Some(key);
         $cslf.slots[free_pos].value <- Option[V]::Some(value);
-        $cslf.slots[home].hop_bitmap <- $cslf.slots[home].hop_bitmap | ((1 as uint64) << dist);
+        $cslf.slots[home].hop_bitmap <- $cslf.slots[home].hop_bitmap | ((1 as uint64) <&s dist);
         $cslf.size_len <- $cslf.size_len + 1;
         $ret Result[Option[V], DataStructureError]::Ok(Option[V]::None);
     }
@@ -1240,7 +1240,7 @@ $impl: HopscotchHashTable[K, V, H, W] {
             Option[uint64]::Some(pos) => {
                 $var: Option[V] old <- $cslf.slots[pos].value;
                 $var: uint64 bit <- (pos + $cslf.cap_pow2 - home) & mask;
-                $cslf.slots[home].hop_bitmap <- $cslf.slots[home].hop_bitmap & (~((1 as uint64) << bit));
+                $cslf.slots[home].hop_bitmap <- $cslf.slots[home].hop_bitmap & (~((1 as uint64) <&s bit));
                 $cslf.slots[pos].occupied <- false;
                 $cslf.slots[pos].key <- Option[K]::None;
                 $cslf.slots[pos].value <- Option[V]::None;
@@ -1576,7 +1576,7 @@ $impl: ExtendibleHashTable[K, V] {
     $mtd: bucket_count() -> uint64 { $ret $cslf.buckets.len(); }
 
     $mtd: _dir_index(h: uint64) -> uint64 {
-        $var: uint64 mask <- ((1 as uint64) << ($cslf.global_depth as uint64)) - 1;
+        $var: uint64 mask <- ((1 as uint64) <&s ($cslf.global_depth as uint64)) - 1;
         $ret h & mask;
     }
 
@@ -1591,7 +1591,7 @@ $impl: ExtendibleHashTable[K, V] {
             }
             $cslf.global_depth <- $cslf.global_depth + 1;
         }
-        $var: uint64 split_bit <- (1 as uint64) << (ld as uint64);
+        $var: uint64 split_bit <- (1 as uint64) <&s (ld as uint64);
         $var: uint32 new_ld <- ld + 1;
         $var: uint64 new_b_idx <- $cslf.buckets.len();
         $cslf.buckets.push(_ExtBucket[K, V] { local_depth: new_ld, entries: [] });
@@ -1734,7 +1734,7 @@ $impl: LinearHashTable[K, V] {
     $mtd: current_split_ptr() -> uint64 { $ret $cslf.split_ptr; }
 
     $mtd: _bucket_index(h: uint64) -> uint64 {
-        $var: uint64 n_lvl <- $cslf.base_cap << ($cslf.level as uint64);
+        $var: uint64 n_lvl <- $cslf.base_cap <&s ($cslf.level as uint64);
         $var: uint64 idx <- h & (n_lvl - 1);
         $if (idx < $cslf.split_ptr) {
             idx <- h & ((n_lvl * 2) - 1);
@@ -1743,7 +1743,7 @@ $impl: LinearHashTable[K, V] {
     }
 
     $mtd: _split_next_bucket() -> void {
-        $var: uint64 n_lvl <- $cslf.base_cap << ($cslf.level as uint64);
+        $var: uint64 n_lvl <- $cslf.base_cap <&s ($cslf.level as uint64);
         $var: uint64 mask_next <- (n_lvl * 2) - 1;
         $var: uint64 s <- $cslf.split_ptr;
         $var: uint64 new_b <- $cslf.buckets.len();

@@ -113,13 +113,13 @@ $impl: SignalMaskSet {
 
     $mtd: add_signal(signo: uint32) -> bool {
         $if (signo == 0 || signo > 64) { $ret false; }
-        $cslf.mask_bits <- $cslf.mask_bits | (1 << (signo - 1));
+        $cslf.mask_bits <- $cslf.mask_bits | (1 <&s (signo - 1));
         $ret true;
     }
 
     $mtd: is_member(signo: uint32) -> bool {
         $if (signo == 0 || signo > 64) { $ret false; }
-        $ret (($cslf.mask_bits >> (signo - 1)) & 1) != 0;
+        $ret (($cslf.mask_bits >&s (signo - 1)) & 1) != 0;
     }
 }
 
@@ -218,9 +218,9 @@ $impl: Elf64HeaderParser {
         $if (!magic_ok) {
             $ret Elf64HeaderParser { elf_class: 0, endian: 0, machine: 0, entry_addr: 0, valid: false };
         }
-        $var: uint16 mach <- (hdr[18] $as uint16) | ((hdr[19] $as uint16) << 8);
-        $var: uint64 entry <- (hdr[24] $as uint64) | ((hdr[25] $as uint64) << 8)
-            | ((hdr[26] $as uint64) << 16) | ((hdr[27] $as uint64) << 24);
+        $var: uint16 mach <- (hdr[18] $as uint16) | ((hdr[19] $as uint16) <&s 8);
+        $var: uint64 entry <- (hdr[24] $as uint64) | ((hdr[25] $as uint64) <&s 8)
+            | ((hdr[26] $as uint64) <&s 16) | ((hdr[27] $as uint64) <&s 24);
         $ret Elf64HeaderParser {
             elf_class: hdr[4],
             endian: hdr[5],
@@ -246,8 +246,8 @@ $impl: PeCoffHeaderParser {
         $if (!mz) {
             $ret PeCoffHeaderParser { machine: 0, num_sections: 0, valid: false };
         }
-        $var: uint16 m <- (hdr[4] $as uint16) | ((hdr[5] $as uint16) << 8);
-        $var: uint16 ns <- (hdr[6] $as uint16) | ((hdr[7] $as uint16) << 8);
+        $var: uint16 m <- (hdr[4] $as uint16) | ((hdr[5] $as uint16) <&s 8);
+        $var: uint16 ns <- (hdr[6] $as uint16) | ((hdr[7] $as uint16) <&s 8);
         $ret PeCoffHeaderParser { machine: m, num_sections: ns, valid: true };
     }
 }

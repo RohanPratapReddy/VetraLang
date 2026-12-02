@@ -749,9 +749,9 @@ $struct: PerturbedSgd {
 
 $fn: xorshift(x: uint64) -> uint64 {
     $var: uint64 v <- x;
-    v <- v ^ (v << 13);
-    v <- v ^ (v >> 7);
-    v <- v ^ (v << 17);
+    v <- v ^ (v <&s 13);
+    v <- v ^ (v >&s 7);
+    v <- v ^ (v <&s 17);
     $ret v;
 }
 
@@ -775,7 +775,7 @@ $impl: PerturbedSgd {
                 $var: float64 gr <- g.grads[i].data[j];
                 $if (escaped) {
                     $cslf.rng <- xorshift($cslf.rng);
-                    gr <- gr + $cslf.noise_radius * ((($cslf.rng >> 11) as float64) / 9007199254740992.0 - 0.5) * 2.0;
+                    gr <- gr + $cslf.noise_radius * ((($cslf.rng >&s 11) as float64) / 9007199254740992.0 - 0.5) * 2.0;
                 }
                 $var: float64 v <- $cslf.momentum * $cslf.vel[i as uint64].data[j] + gr;
                 $cslf.vel[i as uint64].data[j] <- v;

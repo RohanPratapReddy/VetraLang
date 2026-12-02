@@ -176,8 +176,8 @@ $impl: HwDr7State {
             $ret Result[uint64, DebugError]::Err(DebugError::ERR_DEBUG_WATCH_UNALIGNED);
         }
         $cslf.dr_addrs[slot as uint64] <- addr;
-        # L0..L3 bit = 1 << (slot * 2)
-        $var: uint64 enable_bit <- 1 << ((slot as uint64) * 2);
+        # L0..L3 bit = 1 <&s (slot * 2)
+        $var: uint64 enable_bit <- 1 <&s ((slot as uint64) * 2);
         # R/W field (2 bits) at 16 + slot*4: 00=exec, 01=write, 11=rw
         $var: uint64 rw_bits <- 1;
         $match: access {
@@ -192,8 +192,8 @@ $impl: HwDr7State {
         $else $if (size == 4) { len_bits <- 3; }
         $else $if (size == 8) { len_bits <- 2; }
         $var: uint64 shift <- 16 + ((slot as uint64) * 4);
-        $var: uint64 mask <- 0xF << shift;
-        $cslf.dr7_control <- ($cslf.dr7_control & (~mask)) | enable_bit | ((rw_bits | (len_bits << 2)) << shift);
+        $var: uint64 mask <- 0xF <&s shift;
+        $cslf.dr7_control <- ($cslf.dr7_control & (~mask)) | enable_bit | ((rw_bits | (len_bits <&s 2)) <&s shift);
         $ret Result[uint64, DebugError]::Ok($cslf.dr7_control);
     }
 }

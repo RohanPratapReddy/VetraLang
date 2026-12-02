@@ -125,7 +125,7 @@ $impl: LibsodiumArgon2idKdf {
         }
         $var: uint64 w <- 0;
         $while (w < out_words) {
-            acc <- acc ^ (acc >> 30);
+            acc <- acc ^ (acc >&s 30);
             acc <- acc * 0xBF58476D1CE4E5B9;
             out.push(acc ^ w);
             w <- w + 1;
@@ -156,7 +156,7 @@ $impl: LibsodiumBlake2bTreeHash {
     }
 
     $mtd: compute_root() -> uint64 {
-        $var: uint64 acc <- 0x6A09E667F3BCC908 ^ (($cslf.fanout $as uint64) << 8) ^ ($cslf.depth $as uint64);
+        $var: uint64 acc <- 0x6A09E667F3BCC908 ^ (($cslf.fanout $as uint64) <&s 8) ^ ($cslf.depth $as uint64);
         $var: uint64 i <- 0;
         $while (i < $cslf.leaf_hashes.len()) {
             acc <- (acc ^ $cslf.leaf_hashes[i]) * 0x94D049BB133111EB;

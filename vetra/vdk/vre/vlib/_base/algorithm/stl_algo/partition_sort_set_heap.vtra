@@ -49,9 +49,9 @@ $fn: _pssh_insertion_sort_range[T](xs: &mut $list[T], lo: uint64, hi: uint64) ->
 $fn: _pssh_sift_down_range[T](xs: &mut $list[T], base: uint64, count: uint64, root_in: uint64) -> void {
     $var: uint64 root <- root_in;
     $var: T val <- xs[base + root];
-    $var: uint64 half <- count >> 1;
+    $var: uint64 half <- count >&s 1;
     $while (root < half) {
-        $var: uint64 child <- (root << 1) + 1;
+        $var: uint64 child <- (root <&s 1) + 1;
         $var: uint64 right <- child + 1;
         $if (right < count && xs[base + child] < xs[base + right]) {
             child <- right;
@@ -69,7 +69,7 @@ $fn: _pssh_sift_down_range[T](xs: &mut $list[T], base: uint64, count: uint64, ro
 $fn: _pssh_heapsort_range[T](xs: &mut $list[T], lo: uint64, hi: uint64) -> void {
     $if (hi <= lo + 1) { $ret; }
     $var: uint64 n <- hi - lo;
-    $var: uint64 i <- n >> 1;
+    $var: uint64 i <- n >&s 1;
     $while (i > 0) {
         i <- i - 1;
         _pssh_sift_down_range[T](xs, lo, n, i);
@@ -84,7 +84,7 @@ $fn: _pssh_heapsort_range[T](xs: &mut $list[T], lo: uint64, hi: uint64) -> void 
 }
 
 $fn: _pssh_median3_pivot[T](xs: &mut $list[T], lo: uint64, hi: uint64) -> T {
-    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 mid <- lo + ((hi - lo) >&s 1);
     $var: uint64 last <- hi - 1;
     $if (xs[mid] < xs[lo]) { _pssh_swap[T](xs, lo, mid); }
     $if (xs[last] < xs[lo]) { _pssh_swap[T](xs, lo, last); }
@@ -161,7 +161,7 @@ $fn: _pssh_floor_log2(n: uint64) -> uint64 {
     $var: uint64 lg <- 0;
     $var: uint64 v <- n;
     $while (v > 1) {
-        v <- v >> 1;
+        v <- v >&s 1;
         lg <- lg + 1;
     }
     $ret lg;
@@ -252,7 +252,7 @@ $fn: partition_point[T](xs: &$list[T], pred: $fn(T) -> bool) -> uint64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- xs.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (pred(xs[mid])) {
             lo <- mid + 1;
         } $else {
@@ -294,13 +294,13 @@ $fn: stl_stable_sort[T](xs: &mut $list[T]) -> void {
         $var: uint64 lo <- 0;
         $while (lo < n) {
             $var: uint64 mid <- algo_min_u64(lo + width, n);
-            $var: uint64 hi <- algo_min_u64(lo + (width << 1), n);
+            $var: uint64 hi <- algo_min_u64(lo + (width <&s 1), n);
             $if (mid < hi && xs[mid] < xs[mid - 1]) {
                 _pssh_merge_buf[T](xs, &mut buf, lo, mid, hi);
             }
-            lo <- lo + (width << 1);
+            lo <- lo + (width <&s 1);
         }
-        width <- width << 1;
+        width <- width <&s 1;
         $yield;
     }
 }
@@ -310,7 +310,7 @@ $fn: partial_sort[T](xs: &mut $list[T], k: uint64) -> void {
     $var: uint64 lim <- algo_min_u64(k, n);
     $if (lim == 0) { $ret; }
     # Build binary max-heap over [0..lim)
-    $var: uint64 i <- lim >> 1;
+    $var: uint64 i <- lim >&s 1;
     $while (i > 0) {
         i <- i - 1;
         _pssh_sift_down_range[T](xs, 0, lim, i);
@@ -344,7 +344,7 @@ $fn: partial_sort_copy[T](src: &$list[T], k: uint64) -> $list[T] {
         out.push(src[i]);
         i <- i + 1;
     }
-    $var: uint64 h <- lim >> 1;
+    $var: uint64 h <- lim >&s 1;
     $while (h > 0) {
         h <- h - 1;
         _pssh_sift_down_range[T](&mut out, 0, lim, h);
@@ -425,7 +425,7 @@ $fn: stl_lower_bound[T](xs: &$list[T], val: T) -> uint64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- xs.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (xs[mid] < val) {
             lo <- mid + 1;
         } $else {
@@ -439,7 +439,7 @@ $fn: stl_upper_bound[T](xs: &$list[T], val: T) -> uint64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- xs.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (!(val < xs[mid])) {
             lo <- mid + 1;
         } $else {
@@ -612,7 +612,7 @@ $fn: set_symmetric_difference[T](a: &$list[T], b: &$list[T]) -> $list[T] {
 $fn: make_heap[T](xs: &mut $list[T]) -> void {
     $var: uint64 n <- xs.len();
     $if (n <= 1) { $ret; }
-    $var: uint64 i <- n >> 1;
+    $var: uint64 i <- n >&s 1;
     $while (i > 0) {
         i <- i - 1;
         _pssh_sift_down_range[T](xs, 0, n, i);
@@ -625,7 +625,7 @@ $fn: push_heap[T](xs: &mut $list[T]) -> void {
     $var: uint64 idx <- n - 1;
     $var: T item <- xs[idx];
     $while (idx > 0) {
-        $var: uint64 parent <- (idx - 1) >> 1;
+        $var: uint64 parent <- (idx - 1) >&s 1;
         $if (xs[parent] < item) {
             xs[idx] <- xs[parent];
             idx <- parent;
@@ -657,7 +657,7 @@ $fn: is_heap_until[T](xs: &$list[T]) -> uint64 {
     $var: uint64 n <- xs.len();
     $var: uint64 child <- 1;
     $while (child < n) {
-        $var: uint64 parent <- (child - 1) >> 1;
+        $var: uint64 parent <- (child - 1) >&s 1;
         $if (xs[parent] < xs[child]) {
             $ret child;
         }

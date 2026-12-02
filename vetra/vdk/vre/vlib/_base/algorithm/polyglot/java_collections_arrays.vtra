@@ -167,13 +167,13 @@ $fn: java_arrays_parallel_sort(xs: &mut $list[int64], grain: uint64) -> void {
         $var: uint64 lo <- 0;
         $while (lo < n) {
             $var: uint64 mid <- algo_min_u64(lo + width, n);
-            $var: uint64 hi <- algo_min_u64(lo + (width << 1), n);
+            $var: uint64 hi <- algo_min_u64(lo + (width <&s 1), n);
             $if (mid < hi) {
                 _java_merge_buf_i64(xs, &mut buf, lo, mid, hi);
             }
-            lo <- lo + (width << 1);
+            lo <- lo + (width <&s 1);
         }
-        width <- width << 1;
+        width <- width <&s 1;
         $yield;
     }
 }
@@ -183,7 +183,7 @@ $fn: java_arrays_binary_search(xs: &$list[int64], key: int64) -> int64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- xs.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $var: int64 mv <- xs[mid];
         $if (mv < key) {
             lo <- mid + 1;

@@ -118,7 +118,7 @@ $impl: RetryDecorator {
     $mtd: delay_for_attempt(attempt: uint32) -> uint64 {
         $var: uint32 shift <- attempt;
         $if (shift > 20) { shift <- 20; }
-        $var: uint64 d <- $cslf.base_backoff_ms << shift;
+        $var: uint64 d <- $cslf.base_backoff_ms <&s shift;
         $if (d > $cslf.max_backoff_ms) { $ret $cslf.max_backoff_ms; }
         $ret d;
     }
@@ -471,26 +471,26 @@ $impl: BitFieldSpec {
 
     $mtd: btest(val: uint64, pos: uint8) -> bool {
         $if (pos >= $cslf.bit_width) { $ret false; }
-        $ret ((val >> (pos as uint64)) & 1) == 1;
+        $ret ((val >&s (pos as uint64)) & 1) == 1;
     }
 
     $mtd: ibset(val: uint64, pos: uint8) -> uint64 {
         $if (pos >= $cslf.bit_width) { $ret val; }
-        $ret val | (1 << (pos as uint64));
+        $ret val | (1 <&s (pos as uint64));
     }
 
     $mtd: ibclr(val: uint64, pos: uint8) -> uint64 {
         $if (pos >= $cslf.bit_width) { $ret val; }
-        $ret val & ((1 << (pos as uint64)) ^ 18446744073709551615);
+        $ret val & ((1 <&s (pos as uint64)) ^ 18446744073709551615);
     }
 
     $mtd: ibits(val: uint64, pos: uint8, length: uint8) -> uint64 {
         $if (length == 0 || pos >= $cslf.bit_width) { $ret 0; }
         $var: uint64 mask <- 18446744073709551615;
         $if (length < 64) {
-            mask <- (1 << (length as uint64)) - 1;
+            mask <- (1 <&s (length as uint64)) - 1;
         }
-        $ret (val >> (pos as uint64)) & mask;
+        $ret (val >&s (pos as uint64)) & mask;
     }
 
     $mtd: popcnt(val: uint64) -> uint32 {

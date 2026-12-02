@@ -31,7 +31,7 @@ $fn: var_crc32c(data: $list[uint8]) -> uint32 {
         $var: uint8 k <- 0;
         $while (k < 8) {
             $var: uint32 mask <- 0 - (crc & 1);
-            crc <- (crc >> 1) ^ (0x82F6_3B78 & mask);
+            crc <- (crc >&s 1) ^ (0x82F6_3B78 & mask);
             k <- k + 1;
         }
     }
@@ -142,40 +142,40 @@ $struct: UvcfCompressedSegment {
 
 $fn: push_u16_le(dst: $list[uint8], v: uint16) -> void {
     dst.push((v & 0xFF) as uint8);
-    dst.push(((v >> 8) & 0xFF) as uint8);
+    dst.push(((v >&s 8) & 0xFF) as uint8);
 }
 
 $fn: push_u32_le(dst: $list[uint8], v: uint32) -> void {
     dst.push((v & 0xFF) as uint8);
-    dst.push(((v >> 8) & 0xFF) as uint8);
-    dst.push(((v >> 16) & 0xFF) as uint8);
-    dst.push(((v >> 24) & 0xFF) as uint8);
+    dst.push(((v >&s 8) & 0xFF) as uint8);
+    dst.push(((v >&s 16) & 0xFF) as uint8);
+    dst.push(((v >&s 24) & 0xFF) as uint8);
 }
 
 $fn: push_u64_le(dst: $list[uint8], v: uint64) -> void {
     $var: uint8 i <- 0;
     $while (i < 8) {
-        dst.push(((v >> ((i as uint64) * 8)) & 0xFF) as uint8);
+        dst.push(((v >&s ((i as uint64) * 8)) & 0xFF) as uint8);
         i <- i + 1;
     }
 }
 
 $fn: read_u16_le(src: $list[uint8], off: uint64) -> uint16 {
-    $ret (src[off] as uint16) | ((src[off + 1] as uint16) << 8);
+    $ret (src[off] as uint16) | ((src[off + 1] as uint16) <&s 8);
 }
 
 $fn: read_u32_le(src: $list[uint8], off: uint64) -> uint32 {
     $ret (src[off] as uint32)
-        | ((src[off + 1] as uint32) << 8)
-        | ((src[off + 2] as uint32) << 16)
-        | ((src[off + 3] as uint32) << 24);
+        | ((src[off + 1] as uint32) <&s 8)
+        | ((src[off + 2] as uint32) <&s 16)
+        | ((src[off + 3] as uint32) <&s 24);
 }
 
 $fn: read_u64_le(src: $list[uint8], off: uint64) -> uint64 {
     $var: uint64 v <- 0;
     $var: uint8 i <- 0;
     $while (i < 8) {
-        v <- v | ((src[off + (i as uint64)] as uint64) << ((i as uint64) * 8));
+        v <- v | ((src[off + (i as uint64)] as uint64) <&s ((i as uint64) * 8));
         i <- i + 1;
     }
     $ret v;

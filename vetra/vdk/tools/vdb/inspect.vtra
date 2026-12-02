@@ -532,14 +532,14 @@ $impl: ExprEvaluator {
 
 $fn: _push_u32_le(out: &mut $list[uint8], v: uint32) -> void {
     out.push((v & 0xFF) as uint8);
-    out.push(((v >> 8) & 0xFF) as uint8);
-    out.push(((v >> 16) & 0xFF) as uint8);
-    out.push(((v >> 24) & 0xFF) as uint8);
+    out.push(((v >&s 8) & 0xFF) as uint8);
+    out.push(((v >&s 16) & 0xFF) as uint8);
+    out.push(((v >&s 24) & 0xFF) as uint8);
 }
 
 $fn: _push_u64_le(out: &mut $list[uint8], v: uint64) -> void {
     _push_u32_le(out, (v & 0xFFFFFFFF) as uint32);
-    _push_u32_le(out, ((v >> 32) & 0xFFFFFFFF) as uint32);
+    _push_u32_le(out, ((v >&s 32) & 0xFFFFFFFF) as uint32);
 }
 
 $fn: write_zeroized_core_dump(kind: DumpKind, path_hash: uint64, base_addr: uint64, mem: &$list[uint8], policy: &RedactionPolicy, trace_tail: &$list[uint8]) -> Result[$list[uint8], DebugError] {

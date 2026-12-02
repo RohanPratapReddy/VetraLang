@@ -62,7 +62,7 @@ $impl: _GoEcoHashCore[K, V] {
                 $var: uint64 slot <- hv & mask;
                 $while (nidx[slot] >= 0) {
                     slot <- ((slot * 5) + 1 + perturb) & mask;
-                    perturb <- perturb >> 5;
+                    perturb <- perturb >&s 5;
                 }
                 nidx[slot] <- di as int64;
             }
@@ -93,7 +93,7 @@ $impl: _GoEcoHashCore[K, V] {
                 }
             }
             slot <- ((slot * 5) + 1 + perturb) & mask;
-            perturb <- perturb >> 5;
+            perturb <- perturb >&s 5;
         }
     }
 
@@ -201,9 +201,9 @@ $fn: _go_eco_max_f64(a: float64, b: float64) -> float64 {
 
 $fn: _go_eco_mix64(x: uint64, seed: uint64) -> uint64 {
     $var: uint64 z <- x + seed + 0x9E3779B97F4A7C15;
-    z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
-    z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
-    $ret z ^ (z >> 31);
+    z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >&s 31);
 }
 
 $fn: _go_eco_ln(x: float64) -> float64 {
@@ -670,7 +670,7 @@ $impl: GodsBinaryHeap[T] {
         $cslf.heap.push(v);
         $var: uint64 idx <- $cslf.heap.len() - 1;
         $while (idx > 0) {
-            $var: uint64 p <- (idx - 1) >> 1;
+            $var: uint64 p <- (idx - 1) >&s 1;
             $if ($cslf._better($cslf.heap[idx], $cslf.heap[p])) {
                 $var: T tmp <- $cslf.heap[p];
                 $cslf.heap[p] <- $cslf.heap[idx];
@@ -689,7 +689,7 @@ $impl: GodsBinaryHeap[T] {
         $var: uint64 idx <- 0;
         $while (true) {
             $var: uint64 best <- idx;
-            $var: uint64 l <- (idx << 1) + 1;
+            $var: uint64 l <- (idx <&s 1) + 1;
             $var: uint64 r <- l + 1;
             $if (l < n && $cslf._better($cslf.heap[l], $cslf.heap[best])) { best <- l; }
             $if (r < n && $cslf._better($cslf.heap[r], $cslf.heap[best])) { best <- r; }
@@ -2435,28 +2435,28 @@ $impl: GoBitSet {
 
     $mtd: _ensure_bit(i: uint64) -> void {
         $if (i >= $cslf.length) { $cslf.length <- i + 1; }
-        $var: uint64 w <- i >> 6;
+        $var: uint64 w <- i >&s 6;
         $while ($cslf.words.len() <= w) { $cslf.words.push(0); }
     }
 
     $mtd: set(i: uint64) -> void {
         $cslf._ensure_bit(i);
-        $cslf.words[i >> 6] <- $cslf.words[i >> 6] | ((1 as uint64) << (i & 63));
+        $cslf.words[i >&s 6] <- $cslf.words[i >&s 6] | ((1 as uint64) <&s (i & 63));
     }
 
     $mtd: clear_bit(i: uint64) -> void {
         $if (i >= $cslf.length) { $ret; }
-        $cslf.words[i >> 6] <- $cslf.words[i >> 6] & (~((1 as uint64) << (i & 63)));
+        $cslf.words[i >&s 6] <- $cslf.words[i >&s 6] & (~((1 as uint64) <&s (i & 63)));
     }
 
     $mtd: flip(i: uint64) -> void {
         $cslf._ensure_bit(i);
-        $cslf.words[i >> 6] <- $cslf.words[i >> 6] ^ ((1 as uint64) << (i & 63));
+        $cslf.words[i >&s 6] <- $cslf.words[i >&s 6] ^ ((1 as uint64) <&s (i & 63));
     }
 
     $mtd: test(i: uint64) -> bool {
         $if (i >= $cslf.length) { $ret false; }
-        $ret (($cslf.words[i >> 6] >> (i & 63)) & 1) != 0;
+        $ret (($cslf.words[i >&s 6] >&s (i & 63)) & 1) != 0;
     }
 
     $mtd: count() -> uint64 {
@@ -2683,12 +2683,12 @@ $impl: GoGammazeroDeque[T] {
     }
 
     $mtd: _grow_if_full() -> void {
-        $if ($cslf.count_len == $cslf.buf.len()) { $cslf._resize($cslf.buf.len() << 1); }
+        $if ($cslf.count_len == $cslf.buf.len()) { $cslf._resize($cslf.buf.len() <&s 1); }
     }
 
     $mtd: _shrink_if_excess() -> void {
-        $if ($cslf.buf.len() > $cslf.min_cap && ($cslf.count_len << 2) == $cslf.buf.len()) {
-            $cslf._resize($cslf.buf.len() >> 1);
+        $if ($cslf.buf.len() > $cslf.min_cap && ($cslf.count_len <&s 2) == $cslf.buf.len()) {
+            $cslf._resize($cslf.buf.len() >&s 1);
         }
     }
 

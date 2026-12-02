@@ -156,7 +156,7 @@ $fn: _ce_nth_element[T](xs: &mut $list[T], lo_in: uint64, hi_in: uint64, nth: ui
     $while (hi - lo > 1) {
         steps <- steps + 1;
         $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $var: uint64 last <- hi - 1;
         $if (xs[mid] < xs[lo]) { _ce_swap_t[T](xs, lo, mid); }
         $if (xs[last] < xs[lo]) { _ce_swap_t[T](xs, lo, last); }
@@ -462,7 +462,7 @@ $fn: boost_hex_encode(data: &$list[uint8], upper: bool = true) -> str {
     $var: uint64 i <- 0;
     $while (i < data.len()) {
         $var: uint8 b <- data[i];
-        out.push(_ce_hex_digit((b >> 4) & 0x0F, upper));
+        out.push(_ce_hex_digit((b >&s 4) & 0x0F, upper));
         out.push(_ce_hex_digit(b & 0x0F, upper));
         i <- i + 1;
         $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
@@ -492,7 +492,7 @@ $fn: boost_hex_decode(hex_str: str) -> Result[$list[uint8], AlgoError] {
                 $ret Result[$list[uint8], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
             }
         }
-        out.push((hi << 4) | lo);
+        out.push((hi <&s 4) | lo);
         i <- i + 2;
         $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
     }
@@ -639,7 +639,7 @@ $fn: boost_power_monoid[T](base: T, exp: uint64, identity: T, op: $fn(T, T) -> T
         $if ((e & 1) != 0) {
             res <- op(res, cur);
         }
-        e <- e >> 1;
+        e <- e >&s 1;
         $if (e > 0) {
             cur <- op(cur, cur);
         }
@@ -910,14 +910,14 @@ $fn: rangev3_sample_reservoir[T](xs: &$list[T], k: uint64, rng: &mut AlgoRng) ->
 $fn: _ce_kv_heapsort(keys: &mut $list[int64], vals: &mut $list[int64], lo: uint64, hi: uint64) -> void {
     $var: uint64 count <- hi - lo;
     $if (count <= 1) { $ret; }
-    $var: uint64 idx <- count >> 1;
+    $var: uint64 idx <- count >&s 1;
     $while (idx > 0) {
         idx <- idx - 1;
         $var: uint64 root <- idx;
         $var: int64 rk <- keys[lo + root];
         $var: int64 rv <- vals[lo + root];
-        $while ((root << 1) + 1 < count) {
-            $var: uint64 ch <- (root << 1) + 1;
+        $while ((root <&s 1) + 1 < count) {
+            $var: uint64 ch <- (root <&s 1) + 1;
             $if (ch + 1 < count && keys[lo + ch] < keys[lo + ch + 1]) {
                 ch <- ch + 1;
             }
@@ -940,8 +940,8 @@ $fn: _ce_kv_heapsort(keys: &mut $list[int64], vals: &mut $list[int64], lo: uint6
         $var: uint64 root <- 0;
         $var: int64 rk <- keys[lo];
         $var: int64 rv <- vals[lo];
-        $while ((root << 1) + 1 < end_k) {
-            $var: uint64 ch <- (root << 1) + 1;
+        $while ((root <&s 1) + 1 < end_k) {
+            $var: uint64 ch <- (root <&s 1) + 1;
             $if (ch + 1 < end_k && keys[lo + ch] < keys[lo + ch + 1]) {
                 ch <- ch + 1;
             }
@@ -968,7 +968,7 @@ $fn: _ce_kv_introsort(keys: &mut $list[int64], vals: &mut $list[int64], lo: uint
             $ret;
         }
         rem <- rem - 1;
-        $var: uint64 mid <- cur_lo + ((cur_hi - cur_lo) >> 1);
+        $var: uint64 mid <- cur_lo + ((cur_hi - cur_lo) >&s 1);
         $var: uint64 last <- cur_hi - 1;
         $if (keys[mid] < keys[cur_lo]) { _ce_swap_t[int64](keys, cur_lo, mid); _ce_swap_t[int64](vals, cur_lo, mid); }
         $if (keys[last] < keys[cur_lo]) { _ce_swap_t[int64](keys, cur_lo, last); _ce_swap_t[int64](vals, cur_lo, last); }
@@ -1087,7 +1087,7 @@ $fn: thrust_sort_by_key(keys: &mut $list[int64], vals: &mut $list[int64]) -> Res
     $if (n <= 1) { $ret Result[void, AlgoError]::Ok(void); }
     $var: uint64 lg <- 0;
     $var: uint64 v <- n;
-    $while (v > 1) { v <- v >> 1; lg <- lg + 1; }
+    $while (v > 1) { v <- v >&s 1; lg <- lg + 1; }
     _ce_kv_introsort(keys, vals, 0, n, lg * 2);
     $ret Result[void, AlgoError]::Ok(void);
 }
@@ -1107,7 +1107,7 @@ $fn: thrust_stable_sort_by_key(keys: &mut $list[int64], vals: &mut $list[int64])
         $var: uint64 lo <- 0;
         $while (lo < n) {
             $var: uint64 mid <- algo_min_u64(lo + width, n);
-            $var: uint64 hi <- algo_min_u64(lo + (width << 1), n);
+            $var: uint64 hi <- algo_min_u64(lo + (width <&s 1), n);
             $var: uint64 p <- lo;
             $var: uint64 q <- mid;
             $var: uint64 dst <- lo;
@@ -1127,9 +1127,9 @@ $fn: thrust_stable_sort_by_key(keys: &mut $list[int64], vals: &mut $list[int64])
             $while (q < hi) { bk[dst] <- keys[q]; bv[dst] <- vals[q]; q <- q + 1; dst <- dst + 1; }
             $var: uint64 c <- lo;
             $while (c < hi) { keys[c] <- bk[c]; vals[c] <- bv[c]; c <- c + 1; }
-            lo <- lo + (width << 1);
+            lo <- lo + (width <&s 1);
         }
-        width <- width << 1;
+        width <- width <&s 1;
         $yield;
     }
     $ret Result[void, AlgoError]::Ok(void);
@@ -1326,7 +1326,7 @@ $fn: _ce_tbb_invoke_rec(xs: &$list[int64], lo: uint64, hi: uint64, grain: uint64
         }
         $ret acc;
     }
-    $var: uint64 mid <- lo + (len >> 1);
+    $var: uint64 mid <- lo + (len >&s 1);
     $var: int64 lval <- _ce_tbb_invoke_rec(xs, lo, mid, grain, op);
     $var: int64 rval <- _ce_tbb_invoke_rec(xs, mid, hi, grain, op);
     $yield;
@@ -2070,9 +2070,9 @@ $fn: boost_math_bessel_j0(x: float64) -> Result[float64, AlgoError] {
         $var: float64 odd <- (2 * m - 1) as float64;
         t <- t * (odd * odd) / ((m as float64) * 8.0 * ax);
         $if ((m & 1) != 0) {
-            $if ((((m - 1) >> 1) & 1) == 0) { q <- q - t; } $else { q <- q + t; }
+            $if ((((m - 1) >&s 1) & 1) == 0) { q <- q - t; } $else { q <- q + t; }
         } $else {
-            $if (((m >> 1) & 1) == 1) { p <- p - t; } $else { p <- p + t; }
+            $if (((m >&s 1) & 1) == 1) { p <- p - t; } $else { p <- p + t; }
         }
         m <- m + 1;
     }
@@ -2266,7 +2266,7 @@ $fn: _ce_find_knot_interval(xs: &$list[float64], x: float64) -> uint64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- xs.len() - 2;
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo + 1) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo + 1) >&s 1);
         $if (xs[mid] <= x) {
             lo <- mid;
         } $else {

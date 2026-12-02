@@ -17,7 +17,7 @@ $fn: _ih_bit_width(u: uint64) -> uint8 {
     $var: uint64 p <- 1;
     $var: uint8 b <- 0;
     $while (p < u && b < 64) {
-        p <- p << 1;
+        p <- p <&s 1;
         b <- b + 1;
     }
     $ret b;
@@ -206,7 +206,7 @@ $impl: VanEmdeBoasTree[U] {
     $mtd: _alloc_node(u: uint64) -> uint64 {
         $var: uint8 bits <- _ih_bit_width(u);
         $var: uint8 lo_bits <- bits / 2;
-        $var: uint64 lo_mask <- (1 << lo_bits) - 1;
+        $var: uint64 lo_mask <- (1 <&s lo_bits) - 1;
         $var: uint64 idx <- $cslf.nodes.len();
         $cslf.nodes.push(_VebNode {
             u: u,
@@ -225,8 +225,8 @@ $impl: VanEmdeBoasTree[U] {
         $if ($cslf.nodes[v].clusters.len() == 0) {
             $var: uint8 bits <- _ih_bit_width($cslf.nodes[v].u);
             $var: uint8 hi_bits <- bits - $cslf.nodes[v].lower_bits;
-            $var: uint64 hi_sqrt <- 1 << hi_bits;
-            $var: uint64 lo_sqrt <- 1 << $cslf.nodes[v].lower_bits;
+            $var: uint64 hi_sqrt <- 1 <&s hi_bits;
+            $var: uint64 lo_sqrt <- 1 <&s $cslf.nodes[v].lower_bits;
             $cslf.nodes[v].summary <- $cslf._alloc_node(hi_sqrt);
             $var: uint64 i <- 0;
             $while (i < hi_sqrt) {
@@ -240,7 +240,7 @@ $impl: VanEmdeBoasTree[U] {
     }
 
     $mtd: _high(v: uint64, x: uint64) -> uint64 {
-        $ret x >> $cslf.nodes[v].lower_bits;
+        $ret x >&s $cslf.nodes[v].lower_bits;
     }
 
     $mtd: _low(v: uint64, x: uint64) -> uint64 {
@@ -248,7 +248,7 @@ $impl: VanEmdeBoasTree[U] {
     }
 
     $mtd: _index(v: uint64, hi: uint64, lo: uint64) -> uint64 {
-        $ret (hi << $cslf.nodes[v].lower_bits) | lo;
+        $ret (hi <&s $cslf.nodes[v].lower_bits) | lo;
     }
 
     $mtd: _member_at(v: uint64, x: uint64) -> bool {
@@ -281,7 +281,7 @@ $impl: VanEmdeBoasTree[U] {
             $cslf._ensure_clusters(v);
             $var: uint64 c <- $cslf._high(v, x);
             $var: uint64 lo <- $cslf._low(v, x);
-            $var: uint64 lo_u <- 1 << $cslf.nodes[v].lower_bits;
+            $var: uint64 lo_u <- 1 <&s $cslf.nodes[v].lower_bits;
             $if ($cslf.nodes[v].clusters[c] == DSA_NIL_U64) {
                 $var: uint64 cl <- $cslf._alloc_node(lo_u);
                 $cslf.nodes[v].clusters[c] <- cl;
@@ -522,16 +522,16 @@ $impl: XFastTrie[U] {
     $mtd: _prefix_at(x: uint64, level: uint8) -> uint64 {
         $if (level == 0) { $ret 0; }
         $var: uint8 shift <- $cslf.word_bits - level;
-        $ret x >> shift;
+        $ret x >&s shift;
     }
 
     $mtd: _bit_at_level(x: uint64, level: uint8) -> uint64 {
         $var: uint8 shift <- $cslf.word_bits - level;
-        $ret (x >> shift) & 1;
+        $ret (x >&s shift) & 1;
     }
 
     $mtd: member(x: uint64) -> bool {
-        $if ($cslf.word_bits < 64 && (x >> $cslf.word_bits) != 0) { $ret false; }
+        $if ($cslf.word_bits < 64 && (x >&s $cslf.word_bits) != 0) { $ret false; }
         $match: $cslf.levels[$cslf.word_bits].get(x) {
             Option[uint64]::Some(_) => { $ret true; },
             Option[uint64]::None => { $ret false; }
@@ -642,7 +642,7 @@ $impl: XFastTrie[U] {
     }
 
     $mtd: insert(x: uint64) -> Result[void, TreeContainerError] {
-        $if ($cslf.word_bits < 64 && (x >> $cslf.word_bits) != 0) {
+        $if ($cslf.word_bits < 64 && (x >&s $cslf.word_bits) != 0) {
             $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_UNIVERSE_OVERFLOW);
         }
         $if ($cslf.member(x)) {
@@ -740,7 +740,7 @@ $impl: XFastTrie[U] {
     }
 
     $mtd: delete(x: uint64) -> Result[bool, TreeContainerError] {
-        $if ($cslf.word_bits < 64 && (x >> $cslf.word_bits) != 0) {
+        $if ($cslf.word_bits < 64 && (x >&s $cslf.word_bits) != 0) {
             $ret Result[bool, TreeContainerError]::Err(TreeContainerError::ERR_TREE_UNIVERSE_OVERFLOW);
         }
         $var: uint64 lf <- DSA_NIL_U64;
@@ -933,7 +933,7 @@ $impl: YFastTrie[U] {
     }
 
     $mtd: member(x: uint64) -> bool {
-        $if ($cslf.reps.word_bits < 64 && (x >> $cslf.reps.word_bits) != 0) { $ret false; }
+        $if ($cslf.reps.word_bits < 64 && (x >&s $cslf.reps.word_bits) != 0) { $ret false; }
         $match: $cslf._find_bucket_id_ge(x) {
             Option[uint64]::None => { $ret false; },
             Option[uint64]::Some(bid) => { $ret $cslf._bucket_contains(bid, x); }
@@ -941,7 +941,7 @@ $impl: YFastTrie[U] {
     }
 
     $mtd: insert(x: uint64) -> Result[void, TreeContainerError] {
-        $if ($cslf.reps.word_bits < 64 && (x >> $cslf.reps.word_bits) != 0) {
+        $if ($cslf.reps.word_bits < 64 && (x >&s $cslf.reps.word_bits) != 0) {
             $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_UNIVERSE_OVERFLOW);
         }
         $if ($cslf.reps.len() == 0) {
@@ -985,7 +985,7 @@ $impl: YFastTrie[U] {
     }
 
     $mtd: delete(x: uint64) -> Result[bool, TreeContainerError] {
-        $if ($cslf.reps.word_bits < 64 && (x >> $cslf.reps.word_bits) != 0) {
+        $if ($cslf.reps.word_bits < 64 && (x >&s $cslf.reps.word_bits) != 0) {
             $ret Result[bool, TreeContainerError]::Err(TreeContainerError::ERR_TREE_UNIVERSE_OVERFLOW);
         }
         $match: $cslf._find_bucket_id_ge(x) {

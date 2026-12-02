@@ -25,7 +25,7 @@ $fn: _ej_max_u64(a: uint64, b: uint64) -> uint64 {
 $fn: _ej_floor_log2(x: uint64) -> uint64 {
     $var: uint64 v <- x;
     $var: uint64 r <- 0;
-    $while (v > 1) { v <- v >> 1; r <- r + 1; }
+    $while (v > 1) { v <- v >&s 1; r <- r + 1; }
     $ret r;
 }
 
@@ -38,14 +38,14 @@ $fn: _ej_popcnt_u32(x: uint32) -> uint64 {
 
 $fn: _ej_phi_mix(x: int64) -> uint64 {
     $var: uint64 h <- (x as uint64) * 0x9E3779B97F4A7C15;
-    $ret h ^ (h >> 16);
+    $ret h ^ (h >&s 16);
 }
 
 $fn: _ej_lb[K](arr: &$list[K], k: K) -> uint64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- arr.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (arr[mid] < k) { lo <- mid + 1; } $else { hi <- mid; }
     }
     $ret lo;
@@ -68,9 +68,9 @@ $fn: _ej_del_at[T](arr: &$list[T], pos: uint64) -> void {
 $fn: _ej_key_bit(s: str, bit_idx: uint64) -> uint8 {
     $var: uint64 total_bits <- s.len() * 8;
     $if (bit_idx < total_bits) {
-        $var: uint8 b <- s.byte_at(bit_idx >> 3);
+        $var: uint8 b <- s.byte_at(bit_idx >&s 3);
         $var: uint64 shift <- 7 - (bit_idx & 7);
-        $ret ((b >> shift) & 1) as uint8;
+        $ret ((b >&s shift) & 1) as uint8;
     }
     $if (bit_idx == total_bits) { $ret 1; }
     $ret 0;
@@ -1195,7 +1195,7 @@ $impl: GuavaTreeRangeSet[K] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.ranges.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if ($cslf.ranges[mid].hi <= x) { lo <- mid + 1; }
             $elif (x < $cslf.ranges[mid].lo) { hi <- mid; }
             $else { $ret Option[$tuple[K, K]]::Some(($cslf.ranges[mid].lo, $cslf.ranges[mid].hi)); }
@@ -1294,7 +1294,7 @@ $impl: GuavaTreeRangeMap[K, V] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.segs.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if ($cslf.segs[mid].hi <= x) { lo <- mid + 1; }
             $elif (x < $cslf.segs[mid].lo) { hi <- mid; }
             $else { $ret Option[V]::Some($cslf.segs[mid].val); }
@@ -1380,7 +1380,7 @@ $impl: GuavaMinMaxPriorityQueue[T] {
     $mtd: _bubble_up_min(idx_in: uint64) -> void {
         $var: uint64 idx <- idx_in;
         $while (idx > 2) {
-            $var: uint64 gp <- (idx - 3) >> 2;
+            $var: uint64 gp <- (idx - 3) >&s 2;
             $if ($cslf.heap[idx] < $cslf.heap[gp]) {
                 $cslf._swap(idx, gp);
                 idx <- gp;
@@ -1391,7 +1391,7 @@ $impl: GuavaMinMaxPriorityQueue[T] {
     $mtd: _bubble_up_max(idx_in: uint64) -> void {
         $var: uint64 idx <- idx_in;
         $while (idx > 2) {
-            $var: uint64 gp <- (idx - 3) >> 2;
+            $var: uint64 gp <- (idx - 3) >&s 2;
             $if ($cslf.heap[idx] > $cslf.heap[gp]) {
                 $cslf._swap(idx, gp);
                 idx <- gp;
@@ -1401,7 +1401,7 @@ $impl: GuavaMinMaxPriorityQueue[T] {
 
     $mtd: _bubble_up(idx: uint64) -> void {
         $if (idx == 0) { $ret; }
-        $var: uint64 p <- (idx - 1) >> 1;
+        $var: uint64 p <- (idx - 1) >&s 1;
         $if ($cslf._is_min_level(idx)) {
             $if ($cslf.heap[idx] > $cslf.heap[p]) {
                 $cslf._swap(idx, p);
@@ -1436,7 +1436,7 @@ $impl: GuavaMinMaxPriorityQueue[T] {
             $if (is_gc) {
                 $if ($cslf.heap[m] < $cslf.heap[idx]) {
                     $cslf._swap(idx, m);
-                    $var: uint64 mp <- (m - 1) >> 1;
+                    $var: uint64 mp <- (m - 1) >&s 1;
                     $if ($cslf.heap[m] > $cslf.heap[mp]) { $cslf._swap(m, mp); }
                     idx <- m;
                 } $else { $break; }
@@ -1464,7 +1464,7 @@ $impl: GuavaMinMaxPriorityQueue[T] {
             $if (is_gc) {
                 $if ($cslf.heap[m] > $cslf.heap[idx]) {
                     $cslf._swap(idx, m);
-                    $var: uint64 mp <- (m - 1) >> 1;
+                    $var: uint64 mp <- (m - 1) >&s 1;
                     $if ($cslf.heap[m] < $cslf.heap[mp]) { $cslf._swap(m, mp); }
                     idx <- m;
                 } $else { $break; }
@@ -2779,7 +2779,7 @@ $impl: FastutilIntHeapPriorityQueue {
         $var: uint64 n <- $cslf.heap.len();
         $while (true) {
             $var: uint64 best <- idx;
-            $var: uint64 l <- (idx << 1) + 1;
+            $var: uint64 l <- (idx <&s 1) + 1;
             $var: uint64 r <- l + 1;
             $if (l < n && $cslf._better($cslf.heap[l], $cslf.heap[best])) { best <- l; }
             $if (r < n && $cslf._better($cslf.heap[r], $cslf.heap[best])) { best <- r; }
@@ -2794,7 +2794,7 @@ $impl: FastutilIntHeapPriorityQueue {
         $cslf.heap.push(v);
         $var: uint64 idx <- $cslf.heap.len() - 1;
         $while (idx > 0) {
-            $var: uint64 p <- (idx - 1) >> 1;
+            $var: uint64 p <- (idx - 1) >&s 1;
             $if ($cslf._better($cslf.heap[idx], $cslf.heap[p])) {
                 $var: int64 tmp <- $cslf.heap[p];
                 $cslf.heap[p] <- $cslf.heap[idx];
@@ -3158,16 +3158,16 @@ $fn: _ej_align8(n: uint64) -> uint64 { $ret (n + 7) & (~7); }
 $fn: _ej_put_i32_le(buf: &$list[uint8], pos: uint64, val: int32) -> void {
     $var: uint32 u <- val as uint32;
     buf[pos] <- (u & 0xFF) as uint8;
-    buf[pos + 1] <- ((u >> 8) & 0xFF) as uint8;
-    buf[pos + 2] <- ((u >> 16) & 0xFF) as uint8;
-    buf[pos + 3] <- ((u >> 24) & 0xFF) as uint8;
+    buf[pos + 1] <- ((u >&s 8) & 0xFF) as uint8;
+    buf[pos + 2] <- ((u >&s 16) & 0xFF) as uint8;
+    buf[pos + 3] <- ((u >&s 24) & 0xFF) as uint8;
 }
 
 $fn: _ej_get_i32_le(buf: &$list[uint8], pos: uint64) -> int32 {
     $var: uint32 u <- (buf[pos] as uint32)
-        | ((buf[pos + 1] as uint32) << 8)
-        | ((buf[pos + 2] as uint32) << 16)
-        | ((buf[pos + 3] as uint32) << 24);
+        | ((buf[pos + 1] as uint32) <&s 8)
+        | ((buf[pos + 2] as uint32) <&s 16)
+        | ((buf[pos + 3] as uint32) <&s 24);
     $ret u as int32;
 }
 
@@ -3362,7 +3362,7 @@ $impl: AgronaInt2IntHashMap {
 
     $mtd: _rehash(new_cap: uint64) -> void {
         $var: uint64 cap <- dsa_next_pow2_u64(new_cap);
-        $var: uint64 mask <- (cap << 1) - 2;
+        $var: uint64 mask <- (cap <&s 1) - 2;
         $var: $list[int64] old <- $cslf.entries;
         $var: $list[int64] arr <- [];
         $var: uint64 i <- 0;
@@ -3370,7 +3370,7 @@ $impl: AgronaInt2IntHashMap {
         i <- 0;
         $while (i < old.len()) {
             $if (old[i + 1] != $cslf.missing_val) {
-                $var: uint64 idx <- (_ej_phi_mix(old[i]) << 1) & mask;
+                $var: uint64 idx <- (_ej_phi_mix(old[i]) <&s 1) & mask;
                 $while (arr[idx + 1] != $cslf.missing_val) { idx <- (idx + 2) & mask; }
                 arr[idx] <- old[i];
                 arr[idx + 1] <- old[i + 1];
@@ -3386,8 +3386,8 @@ $impl: AgronaInt2IntHashMap {
         $if ((($cslf.size_len + 1) * 100) > ($cslf.cap_slots * 65)) {
             $cslf._rehash($cslf.cap_slots * 2);
         }
-        $var: uint64 mask <- ($cslf.cap_slots << 1) - 2;
-        $var: uint64 idx <- (_ej_phi_mix(k) << 1) & mask;
+        $var: uint64 mask <- ($cslf.cap_slots <&s 1) - 2;
+        $var: uint64 idx <- (_ej_phi_mix(k) <&s 1) & mask;
         $while ($cslf.entries[idx + 1] != $cslf.missing_val) {
             $if ($cslf.entries[idx] == k) {
                 $var: int64 old <- $cslf.entries[idx + 1];
@@ -3403,8 +3403,8 @@ $impl: AgronaInt2IntHashMap {
     }
 
     $mtd: get(k: int64) -> int64 {
-        $var: uint64 mask <- ($cslf.cap_slots << 1) - 2;
-        $var: uint64 idx <- (_ej_phi_mix(k) << 1) & mask;
+        $var: uint64 mask <- ($cslf.cap_slots <&s 1) - 2;
+        $var: uint64 idx <- (_ej_phi_mix(k) <&s 1) & mask;
         $while ($cslf.entries[idx + 1] != $cslf.missing_val) {
             $if ($cslf.entries[idx] == k) { $ret $cslf.entries[idx + 1]; }
             idx <- (idx + 2) & mask;
@@ -3415,7 +3415,7 @@ $impl: AgronaInt2IntHashMap {
     $mtd: contains_key(k: int64) -> bool { $ret $cslf.get(k) != $cslf.missing_val; }
 
     $mtd: _compact_chain(del_idx: uint64) -> void {
-        $var: uint64 mask <- ($cslf.cap_slots << 1) - 2;
+        $var: uint64 mask <- ($cslf.cap_slots <&s 1) - 2;
         $var: uint64 idx <- del_idx;
         $while (true) {
             $cslf.entries[idx + 1] <- $cslf.missing_val;
@@ -3424,7 +3424,7 @@ $impl: AgronaInt2IntHashMap {
                 next_idx <- (next_idx + 2) & mask;
                 $var: int64 nv <- $cslf.entries[next_idx + 1];
                 $if (nv == $cslf.missing_val) { $ret; }
-                $var: uint64 home <- (_ej_phi_mix($cslf.entries[next_idx]) << 1) & mask;
+                $var: uint64 home <- (_ej_phi_mix($cslf.entries[next_idx]) <&s 1) & mask;
                 $var: bool move <- false;
                 $if (idx < next_idx) { move <- home <= idx || home > next_idx; }
                 $else { move <- home <= idx && home > next_idx; }
@@ -3439,8 +3439,8 @@ $impl: AgronaInt2IntHashMap {
     }
 
     $mtd: remove(k: int64) -> int64 {
-        $var: uint64 mask <- ($cslf.cap_slots << 1) - 2;
-        $var: uint64 idx <- (_ej_phi_mix(k) << 1) & mask;
+        $var: uint64 mask <- ($cslf.cap_slots <&s 1) - 2;
+        $var: uint64 idx <- (_ej_phi_mix(k) <&s 1) & mask;
         $while ($cslf.entries[idx + 1] != $cslf.missing_val) {
             $if ($cslf.entries[idx] == k) {
                 $var: int64 old <- $cslf.entries[idx + 1];
@@ -3530,7 +3530,7 @@ $impl: CaffeineWindowTinyLfuCache[K, V] {
     $mtd: _sketch_idx(hv: uint64, row: uint64) -> uint64 {
         $var: uint64 seed <- 0x517CC1B727220A95 * (row + 1);
         $var: uint64 h <- (hv ^ seed) * 0xBF58476D1CE4E5B9;
-        $ret (row * $cslf.sketch_width) + ((h ^ (h >> 30)) & ($cslf.sketch_width - 1));
+        $ret (row * $cslf.sketch_width) + ((h ^ (h >&s 30)) & ($cslf.sketch_width - 1));
     }
 
     $mtd: _sketch_inc(hv: uint64) -> void {
@@ -3544,10 +3544,10 @@ $impl: CaffeineWindowTinyLfuCache[K, V] {
         $if ($cslf.sample_cnt >= $cslf.sample_limit) {
             $var: uint64 i <- 0;
             $while (i < $cslf.sketch.len()) {
-                $cslf.sketch[i] <- $cslf.sketch[i] >> 1;
+                $cslf.sketch[i] <- $cslf.sketch[i] >&s 1;
                 i <- i + 1;
             }
-            $cslf.sample_cnt <- $cslf.sample_cnt >> 1;
+            $cslf.sample_cnt <- $cslf.sample_cnt >&s 1;
         }
     }
 
@@ -3834,8 +3834,8 @@ $impl: VavrPersistentHashMap[K, V] {
                 }
                 $ret Option[V]::None;
             }
-            $var: uint32 frag <- ((hv >> (shift as uint64)) & 0x1F) as uint32;
-            $var: uint32 bit <- (1 as uint32) << frag;
+            $var: uint32 frag <- ((hv >&s (shift as uint64)) & 0x1F) as uint32;
+            $var: uint32 bit <- (1 as uint32) <&s frag;
             $if (($cslf.nodes[cur].data_map & bit) != 0) {
                 $var: uint64 di <- _ej_popcnt_u32($cslf.nodes[cur].data_map & (bit - 1));
                 $var: uint64 ei2 <- $cslf.nodes[cur].kv_idx[di];
@@ -3887,8 +3887,8 @@ $impl: VavrPersistentHashMap[K, V] {
             ns.push(nd);
             $ret nid2;
         }
-        $var: uint32 frag <- ((hv >> (shift as uint64)) & 0x1F) as uint32;
-        $var: uint32 bit <- (1 as uint32) << frag;
+        $var: uint32 frag <- ((hv >&s (shift as uint64)) & 0x1F) as uint32;
+        $var: uint32 bit <- (1 as uint32) <&s frag;
         $if ((nd.data_map & bit) != 0) {
             $var: uint64 di <- _ej_popcnt_u32(nd.data_map & (bit - 1));
             $var: uint64 ei_old <- nd.kv_idx[di];
@@ -3979,8 +3979,8 @@ $impl: VavrPersistentHashMap[K, V] {
             }
             $ret node_id;
         }
-        $var: uint32 frag <- ((hv >> (shift as uint64)) & 0x1F) as uint32;
-        $var: uint32 bit <- (1 as uint32) << frag;
+        $var: uint32 frag <- ((hv >&s (shift as uint64)) & 0x1F) as uint32;
+        $var: uint32 bit <- (1 as uint32) <&s frag;
         $if ((nd.data_map & bit) != 0) {
             $var: uint64 di <- _ej_popcnt_u32(nd.data_map & (bit - 1));
             $var: uint64 ei <- nd.kv_idx[di];
@@ -4055,7 +4055,7 @@ $impl: VavrPersistentVector[T] {
 
     $mtd: _tail_offset() -> uint64 {
         $if ($cslf.count_len < 32) { $ret 0; }
-        $ret (($cslf.count_len - 1) >> 5) << 5;
+        $ret (($cslf.count_len - 1) >&s 5) <&s 5;
     }
 
     $mtd: get(idx: uint64) -> Option[T] {
@@ -4065,7 +4065,7 @@ $impl: VavrPersistentVector[T] {
         $var: uint64 cur <- $cslf.root;
         $var: uint32 lv <- $cslf.shift;
         $while (lv > 0) {
-            $var: uint64 cidx <- (idx >> (lv as uint64)) & 31;
+            $var: uint64 cidx <- (idx >&s (lv as uint64)) & 31;
             cur <- $cslf.nodes[cur].children[cidx];
             lv <- lv - 5;
         }
@@ -4081,7 +4081,7 @@ $impl: VavrPersistentVector[T] {
     }
 
     $mtd: _push_tail(ns: &$list[_EjPvNode[T]], lv: uint32, parent: uint64, tail_leaf: uint64) -> uint64 {
-        $var: uint64 sub_idx <- (($cslf.count_len - 1) >> (lv as uint64)) & 31;
+        $var: uint64 sub_idx <- (($cslf.count_len - 1) >&s (lv as uint64)) & 31;
         $var: _EjPvNode[T] nd <- ns[parent];
         $if (lv == 5) {
             nd.children.push(tail_leaf);
@@ -4112,7 +4112,7 @@ $impl: VavrPersistentVector[T] {
         ns.push(_EjPvNode[T] { is_leaf: true, children: [], items: $cslf.tail });
         $var: uint32 nshift <- $cslf.shift;
         $var: uint64 nroot <- $cslf.root;
-        $if ((n >> 5) > ((1 as uint64) << ($cslf.shift as uint64))) {
+        $if ((n >&s 5) > ((1 as uint64) <&s ($cslf.shift as uint64))) {
             $var: uint64 rpath <- $cslf._new_path(&ns, $cslf.shift, tail_leaf);
             $var: uint64 new_r <- ns.len();
             ns.push(_EjPvNode[T] { is_leaf: false, children: [$cslf.root, rpath], items: [] });
@@ -4131,7 +4131,7 @@ $impl: VavrPersistentVector[T] {
         $if (lv == 0) {
             nd.items[idx & 31] <- v;
         } $else {
-            $var: uint64 cidx <- (idx >> (lv as uint64)) & 31;
+            $var: uint64 cidx <- (idx >&s (lv as uint64)) & 31;
             nd.children[cidx] <- $cslf._update_trie(ns, lv - 5, nd.children[cidx], idx, v);
         }
         $var: uint64 nid <- ns.len();
@@ -4159,7 +4159,7 @@ $impl: VavrPersistentVector[T] {
     }
 
     $mtd: _pop_tail(ns: &$list[_EjPvNode[T]], lv: uint32, cur: uint64) -> uint64 {
-        $var: uint64 sub_idx <- (($cslf.count_len - 2) >> (lv as uint64)) & 31;
+        $var: uint64 sub_idx <- (($cslf.count_len - 2) >&s (lv as uint64)) & 31;
         $if (lv > 5) {
             $var: uint64 nsub <- $cslf._pop_tail(ns, lv - 5, ns[cur].children[sub_idx]);
             $if (nsub != DSA_NIL_U64) {
@@ -4195,7 +4195,7 @@ $impl: VavrPersistentVector[T] {
         $var: uint32 lv <- $cslf.shift;
         $var: uint64 last_idx <- $cslf.count_len - 2;
         $while (lv > 0) {
-            cur <- $cslf.nodes[cur].children[(last_idx >> (lv as uint64)) & 31];
+            cur <- $cslf.nodes[cur].children[(last_idx >&s (lv as uint64)) & 31];
             lv <- lv - 5;
         }
         $var: $list[T] nt2 <- $cslf.nodes[cur].items;

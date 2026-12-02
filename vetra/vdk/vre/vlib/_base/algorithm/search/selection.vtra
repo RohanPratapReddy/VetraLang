@@ -30,7 +30,7 @@ $fn: _sel_floor_log2(n: uint64) -> uint64 {
     $var: uint64 v <- n;
     $var: uint64 r <- 0;
     $while (v > 1) {
-        v <- v >> 1;
+        v <- v >&s 1;
         r <- r + 1;
     }
     $ret r;
@@ -139,11 +139,11 @@ $fn: _sel_bfprt_range_i64(s: &mut $list[int64], lo_in: uint64, hi_in: uint64, k:
             $var: uint64 g_hi <- g_lo + 4;
             $if (g_hi > hi) { g_hi <- hi; }
             _sel_ins_sort_i64(s, g_lo, g_hi, &mut comps);
-            $var: uint64 med_idx <- g_lo + ((g_hi - g_lo) >> 1);
+            $var: uint64 med_idx <- g_lo + ((g_hi - g_lo) >&s 1);
             _sel_swap_i64(s, lo + g, med_idx);
             g <- g + 1;
         }
-        $var: uint64 mid_g <- lo + (num_groups >> 1);
+        $var: uint64 mid_g <- lo + (num_groups >&s 1);
         $var: int64 pivot <- _sel_bfprt_range_i64(s, lo, (lo + num_groups) - 1, mid_g, &mut comps);
         $var: (uint64, uint64) eq <- _sel_partition_3way_i64(s, lo, hi, pivot, &mut comps);
         $if (k < eq.0) {
@@ -173,11 +173,11 @@ $fn: _sel_bfprt_range_f64(s: &mut $list[float64], lo_in: uint64, hi_in: uint64, 
             $var: uint64 g_hi <- g_lo + 4;
             $if (g_hi > hi) { g_hi <- hi; }
             _sel_ins_sort_f64(s, g_lo, g_hi, &mut comps);
-            $var: uint64 med_idx <- g_lo + ((g_hi - g_lo) >> 1);
+            $var: uint64 med_idx <- g_lo + ((g_hi - g_lo) >&s 1);
             _sel_swap_f64(s, lo + g, med_idx);
             g <- g + 1;
         }
-        $var: uint64 mid_g <- lo + (num_groups >> 1);
+        $var: uint64 mid_g <- lo + (num_groups >&s 1);
         $var: float64 pivot <- _sel_bfprt_range_f64(s, lo, (lo + num_groups) - 1, mid_g, &mut comps);
         $var: (uint64, uint64) eq <- _sel_partition_3way_f64(s, lo, hi, pivot, &mut comps);
         $if (k < eq.0) {
@@ -192,7 +192,7 @@ $fn: _sel_bfprt_range_f64(s: &mut $list[float64], lo_in: uint64, hi_in: uint64, 
 }
 
 $fn: _sel_median3_i64(s: &mut $list[int64], lo: uint64, hi: uint64, comps: &mut uint64) -> int64 {
-    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 mid <- lo + ((hi - lo) >&s 1);
     comps <- comps + 3;
     $if (s[lo] > s[mid]) { _sel_swap_i64(s, lo, mid); }
     $if (s[mid] > s[hi]) { _sel_swap_i64(s, mid, hi); }
@@ -201,7 +201,7 @@ $fn: _sel_median3_i64(s: &mut $list[int64], lo: uint64, hi: uint64, comps: &mut 
 }
 
 $fn: _sel_median3_f64(s: &mut $list[float64], lo: uint64, hi: uint64, comps: &mut uint64) -> float64 {
-    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 mid <- lo + ((hi - lo) >&s 1);
     comps <- comps + 3;
     $if (algo_total_order_f64(s[lo], s[mid]) == AlgoOrdering::Greater) { _sel_swap_f64(s, lo, mid); }
     $if (algo_total_order_f64(s[mid], s[hi]) == AlgoOrdering::Greater) { _sel_swap_f64(s, mid, hi); }
@@ -621,7 +621,7 @@ $fn: _sel_kth_two_sorted_ordered(a: &$list[int64], b: &$list[int64], k: uint64) 
     $if (target < hi) { hi <- target; }
 
     $while (lo <= hi) {
-        $var: uint64 i <- lo + ((hi - lo) >> 1);
+        $var: uint64 i <- lo + ((hi - lo) >&s 1);
         $var: uint64 j <- target - i;
 
         $var: bool left_ok <- true;
@@ -691,7 +691,7 @@ $fn: weighted_median_f64(values: &$list[float64], weights: &$list[float64]) -> R
     $var: float64 target_w <- 0.5 * total_w;
     $var: uint64 steps <- 0;
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $var: float64 pivot <- items[mid].val;
         $var: uint64 lt <- lo;
         $var: uint64 cur <- lo;
@@ -756,7 +756,7 @@ $fn: _sel_heap_push(heap: &mut $list[_SelHeapItem], item: _SelHeapItem, is_max: 
     heap.push(item);
     $var: uint64 i <- heap.len() - 1;
     $while (i > 0) {
-        $var: uint64 p <- (i - 1) >> 1;
+        $var: uint64 p <- (i - 1) >&s 1;
         $if (_sel_heap_cmp(heap[i], heap[p], is_max)) {
             $var: _SelHeapItem tmp <- heap[i];
             heap[i] <- heap[p];
@@ -779,7 +779,7 @@ $fn: _sel_heap_pop(heap: &mut $list[_SelHeapItem], is_max: bool) -> _SelHeapItem
         $var: uint64 m <- n - 1;
         $while (true) {
             $var: uint64 best <- i;
-            $var: uint64 l <- (i << 1) + 1;
+            $var: uint64 l <- (i <&s 1) + 1;
             $var: uint64 r <- l + 1;
             $if (l < m && _sel_heap_cmp(heap[l], heap[best], is_max)) { best <- l; }
             $if (r < m && _sel_heap_cmp(heap[r], heap[best], is_max)) { best <- r; }
@@ -896,10 +896,10 @@ $fn: sliding_window_median_f64(s: &$list[float64], window_size: uint64) -> Resul
 
 $fn: _sel_min_sift_down_i64(h: &mut $list[int64], idx_in: uint64, limit: uint64) -> void {
     $var: uint64 idx <- idx_in;
-    $var: uint64 half <- limit >> 1;
+    $var: uint64 half <- limit >&s 1;
     $var: int64 item <- h[idx];
     $while (idx < half) {
-        $var: uint64 child <- (idx << 1) + 1;
+        $var: uint64 child <- (idx <&s 1) + 1;
         $var: uint64 right <- child + 1;
         $if (right < limit && h[right] < h[child]) {
             child <- right;
@@ -926,7 +926,7 @@ $fn: top_k_min_heap_i64(s: &$list[int64], k: uint64) -> $list[int64] {
         i <- i + 1;
     }
     $if (cap > 1) {
-        $var: uint64 p <- cap >> 1;
+        $var: uint64 p <- cap >&s 1;
         $while (p > 0) {
             p <- p - 1;
             _sel_min_sift_down_i64(&mut heap, p, cap);

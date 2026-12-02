@@ -262,7 +262,7 @@ $impl: W3cTraceparentContext {
         $var: int32 v0 <- _dias_hex_nibble(header[0]);
         $var: int32 v1 <- _dias_hex_nibble(header[1]);
         $if (v0 < 0 || v1 < 0) { $ret ctx; }
-        ctx.version <- (v0 << 4) | v1;
+        ctx.version <- (v0 <&s 4) | v1;
         $if (ctx.version == 255) { $ret ctx; }
         $var: uint64 i <- 3;
         $var: bool any_nz_trace <- false;
@@ -270,7 +270,7 @@ $impl: W3cTraceparentContext {
             $var: int32 hi <- _dias_hex_nibble(header[i]);
             $var: int32 lo <- _dias_hex_nibble(header[i + 1]);
             $if (hi < 0 || lo < 0) { $ret ctx; }
-            $var: uint8 bv <- (hi << 4) | lo;
+            $var: uint8 bv <- (hi <&s 4) | lo;
             $if (bv != 0) { any_nz_trace <- true; }
             ctx.trace_id_bytes.push(bv);
             i <- i + 2;
@@ -282,7 +282,7 @@ $impl: W3cTraceparentContext {
             $var: int32 hi <- _dias_hex_nibble(header[i]);
             $var: int32 lo <- _dias_hex_nibble(header[i + 1]);
             $if (hi < 0 || lo < 0) { $ret ctx; }
-            $var: uint8 bv <- (hi << 4) | lo;
+            $var: uint8 bv <- (hi <&s 4) | lo;
             $if (bv != 0) { any_nz_parent <- true; }
             ctx.parent_id_bytes.push(bv);
             i <- i + 2;
@@ -291,7 +291,7 @@ $impl: W3cTraceparentContext {
         $var: int32 f0 <- _dias_hex_nibble(header[53]);
         $var: int32 f1 <- _dias_hex_nibble(header[54]);
         $if (f0 < 0 || f1 < 0) { $ret ctx; }
-        ctx.trace_flags <- (f0 << 4) | f1;
+        ctx.trace_flags <- (f0 <&s 4) | f1;
         ctx.valid <- true;
         $ret ctx;
     }

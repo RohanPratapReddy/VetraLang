@@ -540,9 +540,9 @@ $fn: hw_interrupts_kernel_driver_smoke_test() -> bool {
     $ret idt_ok && apic_ok && ctrl_ok && br_ok && cap_ok && mmio_ok && dma_ok && iommu_ok;
 }
 
-// ============================================================================
-// VBF v2.2 0x01 Fast-Ctrl & 0x80 -> 0x01 User Interrupt Chaining
-// ============================================================================
+# ============================================================================
+# VBF v2.2 0x01 Fast-Ctrl & 0x80 -> 0x01 User Interrupt Chaining
+# ============================================================================
 
 $struct: HwFastCtrlWord0x01 {
     uint8  ctrl_mask;        // bits[55:53]: __pipeline__ | __vetragot__ | __vctrl__
@@ -559,29 +559,29 @@ $struct: HwFastCtrlWord0x01 {
 
 $impl: HwFastCtrlWord0x01 {
     $mtd: pack() -> uint64 {
-        $var: uint32 h <- ((($cslf.ctrl_mask & 0x07) as uint32) << 21)
-            | ((($cslf.ring_dir & 0x01) as uint32) << 20)
-            | ((($cslf.lane_prio & 0x03) as uint32) << 18)
-            | ((($cslf.sync_gate & 0x01) as uint32) << 17)
-            | ((($cslf.event_class & 0x07) as uint32) << 14)
-            | ((($cslf.exec_mode & 0x03) as uint32) << 12)
-            | ((($cslf.ctrl_action & 0x0F) as uint32) << 8)
-            | ((($cslf.batch_scale_log2 & 0x1F) as uint32) << 3)
+        $var: uint32 h <- ((($cslf.ctrl_mask & 0x07) as uint32) <&s 21)
+            | ((($cslf.ring_dir & 0x01) as uint32) <&s 20)
+            | ((($cslf.lane_prio & 0x03) as uint32) <&s 18)
+            | ((($cslf.sync_gate & 0x01) as uint32) <&s 17)
+            | ((($cslf.event_class & 0x07) as uint32) <&s 14)
+            | ((($cslf.exec_mode & 0x03) as uint32) <&s 12)
+            | ((($cslf.ctrl_action & 0x0F) as uint32) <&s 8)
+            | ((($cslf.batch_scale_log2 & 0x1F) as uint32) <&s 3)
             | (($cslf.epoch_tag & 0x07) as uint32);
-        $ret (0x0100000000000000) | (((h & 0x00FFFFFF) as uint64) << 32) | ($cslf.descriptor32 as uint64);
+        $ret (0x0100000000000000) | (((h & 0x00FFFFFF) as uint64) <&s 32) | ($cslf.descriptor32 as uint64);
     }
 
     $fn: unpack(word64: uint64) -> HwFastCtrlWord0x01 {
-        $var: uint32 h <- ((word64 >> 32) & 0x00FFFFFF) as uint32;
+        $var: uint32 h <- ((word64 >&s 32) & 0x00FFFFFF) as uint32;
         $ret HwFastCtrlWord0x01 {
-            ctrl_mask: ((h >> 21) & 0x07) as uint8,
-            ring_dir: ((h >> 20) & 0x01) as uint8,
-            lane_prio: ((h >> 18) & 0x03) as uint8,
-            sync_gate: ((h >> 17) & 0x01) as uint8,
-            event_class: ((h >> 14) & 0x07) as uint8,
-            exec_mode: ((h >> 12) & 0x03) as uint8,
-            ctrl_action: ((h >> 8) & 0x0F) as uint8,
-            batch_scale_log2: ((h >> 3) & 0x1F) as uint8,
+            ctrl_mask: ((h >&s 21) & 0x07) as uint8,
+            ring_dir: ((h >&s 20) & 0x01) as uint8,
+            lane_prio: ((h >&s 18) & 0x03) as uint8,
+            sync_gate: ((h >&s 17) & 0x01) as uint8,
+            event_class: ((h >&s 14) & 0x07) as uint8,
+            exec_mode: ((h >&s 12) & 0x03) as uint8,
+            ctrl_action: ((h >&s 8) & 0x0F) as uint8,
+            batch_scale_log2: ((h >&s 3) & 0x1F) as uint8,
             epoch_tag: (h & 0x07) as uint8,
             descriptor32: (word64 & 0xFFFFFFFF) as uint32
         };
@@ -596,7 +596,7 @@ $struct: HwUserIrqWord0x80 {
 
 $impl: HwUserIrqWord0x80 {
     $mtd: validate_chain() -> Result[bool, InterruptExtError] {
-        $var: uint8 parent_msb <- (($cslf.chained_0x01_word >> 56) & 0xFF) as uint8;
+        $var: uint8 parent_msb <- (($cslf.chained_0x01_word >&s 56) & 0xFF) as uint8;
         $if (parent_msb != 0x01) {
             $ret Result[bool, InterruptExtError]::Err(InterruptExtError::ERR_IRQX_INVALID_VECTOR);
         }
@@ -604,7 +604,7 @@ $impl: HwUserIrqWord0x80 {
     }
 
     $mtd: pack() -> uint64 {
-        $ret (0x8000000000000000) | ((($cslf.hdr24 & 0x00FFFFFF) as uint64) << 32) | ($cslf.irq_payload32 as uint64);
+        $ret (0x8000000000000000) | ((($cslf.hdr24 & 0x00FFFFFF) as uint64) <&s 32) | ($cslf.irq_payload32 as uint64);
     }
 }
 

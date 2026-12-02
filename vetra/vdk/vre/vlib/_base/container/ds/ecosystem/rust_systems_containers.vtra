@@ -21,7 +21,7 @@ $const: uint64  _SRS_SEED     <- 0x9E3779B97F4A7C15;
 $fn: _srs_rotl64(x: uint64, r: uint32) -> uint64 {
     $var: uint64 sh <- (r as uint64) & 63;
     $if (sh == 0) { $ret x; }
-    $ret (x << sh) | (x >> (64 - sh));
+    $ret (x <&s sh) | (x >&s (64 - sh));
 }
 
 $fn: _srs_fxhash_step(h: uint64, word: uint64) -> uint64 {
@@ -30,9 +30,9 @@ $fn: _srs_fxhash_step(h: uint64, word: uint64) -> uint64 {
 
 $fn: _srs_mix64(x: uint64, seed: uint64) -> uint64 {
     $var: uint64 z <- x + seed + 0x9E3779B97F4A7C15;
-    z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
-    z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
-    $ret z ^ (z >> 31);
+    z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >&s 31);
 }
 
 $fn: _srs_popcnt_u64(x: uint64) -> uint64 {
@@ -46,7 +46,7 @@ $fn: _srs_ctz_u64(x: uint64) -> uint64 {
     $if (x == 0) { $ret 64; }
     $var: uint64 c <- 0;
     $var: uint64 v <- x;
-    $while ((v & 1) == 0) { c <- c + 1; v <- v >> 1; }
+    $while ((v & 1) == 0) { c <- c + 1; v <- v >&s 1; }
     $ret c;
 }
 
@@ -332,11 +332,11 @@ $impl: RustEntityAllocator {
     }
 
     $mtd: _pack(idx: uint32, gen: uint32) -> uint64 {
-        $ret ((gen as uint64) << 32) | (idx as uint64);
+        $ret ((gen as uint64) <&s 32) | (idx as uint64);
     }
 
     $mtd: entity_index(handle: uint64) -> uint32 { $ret (handle & 0xFFFFFFFF) as uint32; }
-    $mtd: entity_gen(handle: uint64) -> uint32 { $ret ((handle >> 32) & 0xFFFFFFFF) as uint32; }
+    $mtd: entity_gen(handle: uint64) -> uint32 { $ret ((handle >&s 32) & 0xFFFFFFFF) as uint32; }
 
     $mtd: alloc() -> uint64 {
         $cslf.active_count <- $cslf.active_count + 1;
@@ -643,7 +643,7 @@ $impl: RustHeaplessFnvIndexMap[K, V, N] {
         $var: uint64 h <- 0xCBF29CE484222325;
         $var: uint64 i <- 0;
         $while (i < 8) {
-            h <- h ^ ((raw >> (i * 8)) & 0xFF);
+            h <- h ^ ((raw >&s (i * 8)) & 0xFF);
             h <- h * 0x100000001B3;
             i <- i + 1;
         }
@@ -1233,8 +1233,8 @@ $impl: RustcBitSet {
 
     $mtd: insert(elem: uint64) -> bool {
         $if (elem >= $cslf.domain_size) { $ret false; }
-        $var: uint64 wi <- elem >> 6;
-        $var: uint64 mask <- (1 as uint64) << (elem & 63);
+        $var: uint64 wi <- elem >&s 6;
+        $var: uint64 mask <- (1 as uint64) <&s (elem & 63);
         $var: bool changed <- ($cslf.words[wi] & mask) == 0;
         $cslf.words[wi] <- $cslf.words[wi] | mask;
         $ret changed;
@@ -1242,8 +1242,8 @@ $impl: RustcBitSet {
 
     $mtd: remove(elem: uint64) -> bool {
         $if (elem >= $cslf.domain_size) { $ret false; }
-        $var: uint64 wi <- elem >> 6;
-        $var: uint64 mask <- (1 as uint64) << (elem & 63);
+        $var: uint64 wi <- elem >&s 6;
+        $var: uint64 mask <- (1 as uint64) <&s (elem & 63);
         $var: bool changed <- ($cslf.words[wi] & mask) != 0;
         $cslf.words[wi] <- $cslf.words[wi] & (~mask);
         $ret changed;
@@ -1251,7 +1251,7 @@ $impl: RustcBitSet {
 
     $mtd: contains(elem: uint64) -> bool {
         $if (elem >= $cslf.domain_size) { $ret false; }
-        $ret (($cslf.words[elem >> 6] >> (elem & 63)) & 1) == 1;
+        $ret (($cslf.words[elem >&s 6] >&s (elem & 63)) & 1) == 1;
     }
 
     $mtd: union_with(other: RustcBitSet) -> bool {
@@ -1683,8 +1683,8 @@ $impl: RustcWorkQueue {
 
     $mtd: insert(elem: uint64) -> bool {
         $if (elem >= $cslf.domain_size) { $ret false; }
-        $var: uint64 wi <- elem >> 6;
-        $var: uint64 mask <- (1 as uint64) << (elem & 63);
+        $var: uint64 wi <- elem >&s 6;
+        $var: uint64 mask <- (1 as uint64) <&s (elem & 63);
         $if (($cslf.present_bits[wi] & mask) != 0) { $ret false; }
         $cslf.present_bits[wi] <- $cslf.present_bits[wi] | mask;
         $cslf.deque.push(elem);
@@ -1697,8 +1697,8 @@ $impl: RustcWorkQueue {
         $var: uint64 elem <- $cslf.deque[$cslf.head];
         $cslf.head <- $cslf.head + 1;
         $cslf.active_len <- $cslf.active_len - 1;
-        $var: uint64 wi <- elem >> 6;
-        $var: uint64 mask <- (1 as uint64) << (elem & 63);
+        $var: uint64 wi <- elem >&s 6;
+        $var: uint64 mask <- (1 as uint64) <&s (elem & 63);
         $cslf.present_bits[wi] <- $cslf.present_bits[wi] & (~mask);
         $if ($cslf.head >= $cslf.deque.len()) { $cslf.deque <- []; $cslf.head <- 0; }
         $ret Option[uint64]::Some(elem);
@@ -1765,8 +1765,8 @@ $impl: ArrowBooleanBuffer {
     $mtd: set_bit(idx: uint64, val: bool) -> void {
         $if (idx >= $cslf.bit_len) { $ret; }
         $var: uint64 b <- $cslf.bit_offset + idx;
-        $var: uint64 wi <- b >> 6;
-        $var: uint64 mask <- (1 as uint64) << (b & 63);
+        $var: uint64 wi <- b >&s 6;
+        $var: uint64 mask <- (1 as uint64) <&s (b & 63);
         $if (val) { $cslf.words[wi] <- $cslf.words[wi] | mask; }
         $else { $cslf.words[wi] <- $cslf.words[wi] & (~mask); }
     }
@@ -1774,7 +1774,7 @@ $impl: ArrowBooleanBuffer {
     $mtd: value(idx: uint64) -> bool {
         $if (idx >= $cslf.bit_len) { $ret false; }
         $var: uint64 b <- $cslf.bit_offset + idx;
-        $ret (($cslf.words[b >> 6] >> (b & 63)) & 1) == 1;
+        $ret (($cslf.words[b >&s 6] >&s (b & 63)) & 1) == 1;
     }
 
     $mtd: slice(off: uint64, len: uint64) -> ArrowBooleanBuffer {
@@ -1874,33 +1874,33 @@ $impl: TantivyBitSet {
 
     $mtd: insert(doc: uint64) -> void {
         $if (doc >= $cslf.max_doc) { $ret; }
-        $cslf.words[doc >> 6] <- $cslf.words[doc >> 6] | ((1 as uint64) << (doc & 63));
+        $cslf.words[doc >&s 6] <- $cslf.words[doc >&s 6] | ((1 as uint64) <&s (doc & 63));
     }
 
     $mtd: remove(doc: uint64) -> void {
         $if (doc >= $cslf.max_doc) { $ret; }
-        $cslf.words[doc >> 6] <- $cslf.words[doc >> 6] & (~((1 as uint64) << (doc & 63)));
+        $cslf.words[doc >&s 6] <- $cslf.words[doc >&s 6] & (~((1 as uint64) <&s (doc & 63)));
     }
 
     $mtd: contains(doc: uint64) -> bool {
         $if (doc >= $cslf.max_doc) { $ret false; }
-        $ret (($cslf.words[doc >> 6] >> (doc & 63)) & 1) == 1;
+        $ret (($cslf.words[doc >&s 6] >&s (doc & 63)) & 1) == 1;
     }
 
     $mtd: first_set_gte(doc: uint64) -> Option[uint64] {
         $if (doc >= $cslf.max_doc) { $ret Option[uint64]::None; }
-        $var: uint64 wi <- doc >> 6;
+        $var: uint64 wi <- doc >&s 6;
         $var: uint64 bit <- doc & 63;
-        $var: uint64 w <- $cslf.words[wi] & (0xFFFFFFFFFFFFFFFF << bit);
+        $var: uint64 w <- $cslf.words[wi] & (0xFFFFFFFFFFFFFFFF <&s bit);
         $if (w != 0) {
-            $var: uint64 d <- (wi << 6) + _srs_ctz_u64(w);
+            $var: uint64 d <- (wi <&s 6) + _srs_ctz_u64(w);
             $if (d < $cslf.max_doc) { $ret Option[uint64]::Some(d); }
             $ret Option[uint64]::None;
         }
         wi <- wi + 1;
         $while (wi < $cslf.words.len()) {
             $if ($cslf.words[wi] != 0) {
-                $var: uint64 d <- (wi << 6) + _srs_ctz_u64($cslf.words[wi]);
+                $var: uint64 d <- (wi <&s 6) + _srs_ctz_u64($cslf.words[wi]);
                 $if (d < $cslf.max_doc) { $ret Option[uint64]::Some(d); }
                 $ret Option[uint64]::None;
             }
@@ -2327,7 +2327,7 @@ $impl: RustCuckooFilter {
     }
 
     $mtd: _fp(h: uint64) -> uint16 {
-        $var: uint16 fp <- ((h >> 48) & 0xFFFF) as uint16;
+        $var: uint16 fp <- ((h >&s 48) & 0xFFFF) as uint16;
         $if (fp == 0) { $ret 1; }
         $ret fp;
     }
@@ -2430,7 +2430,7 @@ $impl: RustXor8Filter {
     }
 
     $fn: _fp(x: uint64, seed: uint64) -> uint8 {
-        $ret ((_srs_mix64(x, seed ^ 0x517CC1B727220A95) >> 56) & 0xFF) as uint8;
+        $ret ((_srs_mix64(x, seed ^ 0x517CC1B727220A95) >&s 56) & 0xFF) as uint8;
     }
 
     $fn: from_keys(keys_in: $list[uint64]) -> Result[RustXor8Filter, DataStructureError] {
@@ -2583,11 +2583,11 @@ $impl: RustRibbonFilter {
                 $var: uint64 x <- keys[i];
                 $var: uint64 start <- _srs_mix64(x, sd ^ 0x1111111111111111) % num_starts;
                 $var: uint64 coeff <- _srs_mix64(x, sd ^ 0x2222222222222222) | 1;
-                $var: uint8 rhs <- ((_srs_mix64(x, sd ^ 0x3333333333333333) >> 56) & 0xFF) as uint8;
+                $var: uint8 rhs <- ((_srs_mix64(x, sd ^ 0x3333333333333333) >&s 56) & 0xFF) as uint8;
                 $while (coeff != 0) {
                     $var: uint64 lsb <- _srs_ctz_u64(coeff);
                     $var: uint64 slot <- start + lsb;
-                    coeff <- coeff >> lsb;
+                    coeff <- coeff >&s lsb;
                     $if (t_coeff[slot] == 0) {
                         t_coeff[slot] <- coeff;
                         t_rhs[slot] <- rhs;
@@ -2610,11 +2610,11 @@ $impl: RustRibbonFilter {
                     $var: uint64 c <- t_coeff[slot];
                     $if (c != 0) {
                         $var: uint8 v <- t_rhs[slot];
-                        $var: uint64 rest <- c >> 1;
+                        $var: uint64 rest <- c >&s 1;
                         $var: uint64 j <- 1;
                         $while (rest != 0) {
                             $if ((rest & 1) != 0) { v <- v ^ sol[slot + j]; }
-                            rest <- rest >> 1;
+                            rest <- rest >&s 1;
                             j <- j + 1;
                         }
                         sol[slot] <- v;
@@ -2634,11 +2634,11 @@ $impl: RustRibbonFilter {
         $var: uint64 num_starts <- $cslf.num_slots - 64 + 1;
         $var: uint64 start <- _srs_mix64(x, $cslf.seed ^ 0x1111111111111111) % num_starts;
         $var: uint64 coeff <- _srs_mix64(x, $cslf.seed ^ 0x2222222222222222) | 1;
-        $var: uint8 rhs <- ((_srs_mix64(x, $cslf.seed ^ 0x3333333333333333) >> 56) & 0xFF) as uint8;
+        $var: uint8 rhs <- ((_srs_mix64(x, $cslf.seed ^ 0x3333333333333333) >&s 56) & 0xFF) as uint8;
         $var: uint8 acc <- 0;
         $var: uint64 j <- 0;
         $while (j < 64) {
-            $if (((coeff >> j) & 1) != 0) { acc <- acc ^ $cslf.sol[start + j]; }
+            $if (((coeff >&s j) & 1) != 0) { acc <- acc ^ $cslf.sol[start + j]; }
             j <- j + 1;
         }
         $ret acc == rhs;

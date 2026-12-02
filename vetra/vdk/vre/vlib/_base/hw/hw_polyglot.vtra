@@ -29,7 +29,7 @@ $impl: Avx512MaskRegister {
         $var: uint32 c <- 0;
         $var: uint32 i <- 0;
         $while (i < $cslf.active_lanes) {
-            $if ((($cslf.kmask >> i) & 1) == 1) { c <- c + 1; }
+            $if ((($cslf.kmask >&s i) & 1) == 1) { c <- c + 1; }
             i <- i + 1;
         }
         $ret c;
@@ -38,7 +38,7 @@ $impl: Avx512MaskRegister {
     $mtd: tzcnt() -> uint32 {
         $var: uint32 i <- 0;
         $while (i < $cslf.active_lanes) {
-            $if ((($cslf.kmask >> i) & 1) == 1) { $ret i; }
+            $if ((($cslf.kmask >&s i) & 1) == 1) { $ret i; }
             i <- i + 1;
         }
         $ret $cslf.active_lanes;
@@ -55,7 +55,7 @@ $impl: Avx512MaskRegister {
         $var: $list[int32] out <- [];
         $var: uint32 i <- 0;
         $while (i < a.len() && i < b.len() && i < $cslf.active_lanes) {
-            $if ((($cslf.kmask >> i) & 1) == 1) { out.push(b[i]); } $else { out.push(a[i]); }
+            $if ((($cslf.kmask >&s i) & 1) == 1) { out.push(b[i]); } $else { out.push(a[i]); }
             i <- i + 1;
         }
         $ret out;
@@ -106,7 +106,7 @@ $impl: SimdLane256I32 {
         $var: uint32 i <- 0;
         $while (i < 8) {
             $if ($cslf.lanes[i] > other.lanes[i]) {
-                mask <- mask | (1 << i);
+                mask <- mask | (1 <&s i);
             }
             i <- i + 1;
         }
@@ -327,7 +327,7 @@ $impl: I2cSpiBusFrame {
 
     $mtd: smbus_pec_crc8() -> uint8 {
         $var: uint8 crc <- 0;
-        $var: uint8 addr_byte <- ($cslf.addr << 1);
+        $var: uint8 addr_byte <- ($cslf.addr <&s 1);
         $if ($cslf.read_dir) { addr_byte <- addr_byte | 1; }
         $var: $list[uint8] stream <- [addr_byte];
         $var: uint64 i <- 0;
@@ -338,9 +338,9 @@ $impl: I2cSpiBusFrame {
             $var: uint32 b <- 0;
             $while (b < 8) {
                 $if ((crc & 128) != 0) {
-                    crc <- ((crc << 1) ^ 7) & 255;
+                    crc <- ((crc <&s 1) ^ 7) & 255;
                 } $else {
-                    crc <- (crc << 1) & 255;
+                    crc <- (crc <&s 1) & 255;
                 }
                 b <- b + 1;
             }

@@ -19,13 +19,13 @@ $impl: RedisResp3ClusterClient {
         $var: uint16 crc <- 0;
         $var: uint64 i <- 0;
         $while (i < key_bytes.len()) {
-            crc <- ((crc << 8) ^ ((key_bytes[i] as uint16) << 8)) & 65535;
+            crc <- ((crc <&s 8) ^ ((key_bytes[i] as uint16) <&s 8)) & 65535;
             $var: uint8 b <- 0;
             $while (b < 8) {
                 $if ((crc & 32768) != 0) {
-                    crc <- ((crc << 1) ^ 4129) & 65535;
+                    crc <- ((crc <&s 1) ^ 4129) & 65535;
                 } $else {
-                    crc <- (crc << 1) & 65535;
+                    crc <- (crc <&s 1) & 65535;
                 }
                 b <- b + 1;
             }

@@ -160,7 +160,7 @@ $fn: _pye_sum_f64(xs: &$list[float64]) -> float64 {
 
 $fn: _pye_merge_sort_f64(xs: &mut $list[float64], buf: &mut $list[float64], lo: uint64, hi: uint64) -> void {
     $if (hi <= lo + 1) { $ret; }
-    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 mid <- lo + ((hi - lo) >&s 1);
     _pye_merge_sort_f64(xs, buf, lo, mid);
     _pye_merge_sort_f64(xs, buf, mid, hi);
     $var: uint64 i <- lo;
@@ -200,7 +200,7 @@ $fn: _pye_sort_f64_copy(xs: &$list[float64]) -> $list[float64] {
 
 $fn: _pye_merge_sort_i64(xs: &mut $list[int64], buf: &mut $list[int64], lo: uint64, hi: uint64) -> void {
     $if (hi <= lo + 1) { $ret; }
-    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 mid <- lo + ((hi - lo) >&s 1);
     _pye_merge_sort_i64(xs, buf, lo, mid);
     _pye_merge_sort_i64(xs, buf, mid, hi);
     $var: uint64 i <- lo;
@@ -240,7 +240,7 @@ $fn: _pye_sort_i64_copy(xs: &$list[int64]) -> $list[int64] {
 
 $fn: _pye_argsort_merge(xs: &$list[float64], idx: &mut $list[uint64], buf: &mut $list[uint64], lo: uint64, hi: uint64) -> void {
     $if (hi <= lo + 1) { $ret; }
-    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 mid <- lo + ((hi - lo) >&s 1);
     _pye_argsort_merge(xs, idx, buf, lo, mid);
     _pye_argsort_merge(xs, idx, buf, mid, hi);
     $var: uint64 i <- lo;
@@ -292,7 +292,7 @@ $fn: _pye_dijk_push(heap: &mut $list[_PyeDijkNode], node: _PyeDijkNode) -> void 
     heap.push(node);
     $var: uint64 cur <- heap.len() - 1;
     $while (cur > 0) {
-        $var: uint64 par <- (cur - 1) >> 1;
+        $var: uint64 par <- (cur - 1) >&s 1;
         $if (heap[par].dist <= heap[cur].dist) { $break; }
         $var: _PyeDijkNode tmp <- heap[par];
         heap[par] <- heap[cur];
@@ -309,7 +309,7 @@ $fn: _pye_dijk_pop(heap: &mut $list[_PyeDijkNode]) -> _PyeDijkNode {
     $var: uint64 n <- heap.len();
     $var: uint64 i <- 0;
     $while (true) {
-        $var: uint64 l <- (i << 1) + 1;
+        $var: uint64 l <- (i <&s 1) + 1;
         $var: uint64 r <- l + 1;
         $var: uint64 best <- i;
         $if (l < n && heap[l].dist < heap[best].dist) { best <- l; }
@@ -373,7 +373,7 @@ $fn: np_argpartition_f64(xs: &$list[float64], kth: uint64) -> Result[$list[uint6
             $break;
         }
         # Median-of-three pivot selection
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $var: uint64 last <- hi - 1;
         $if (_pye_idx_less(xs, idx[mid], idx[lo])) { _pye_swap_u64(&mut idx, mid, lo); }
         $if (_pye_idx_less(xs, idx[last], idx[lo])) { _pye_swap_u64(&mut idx, last, lo); }
@@ -406,7 +406,7 @@ $fn: np_searchsorted_left(sorted_xs: &$list[float64], v: float64) -> uint64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- sorted_xs.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (algo_total_order_f64(sorted_xs[mid], v) == AlgoOrdering::Less) {
             lo <- mid + 1;
         } $else {
@@ -420,7 +420,7 @@ $fn: np_searchsorted_right(sorted_xs: &$list[float64], v: float64) -> uint64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- sorted_xs.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (algo_total_order_f64(sorted_xs[mid], v) != AlgoOrdering::Greater) {
             lo <- mid + 1;
         } $else {
@@ -620,7 +620,7 @@ $fn: np_histogram_1d(xs: &$list[float64], bins: uint64) -> Result[NpHistResult, 
             $var: uint64 lo <- 0;
             $var: uint64 hi <- bins;
             $while (lo + 1 < hi) {
-                $var: uint64 mid <- lo + ((hi - lo) >> 1);
+                $var: uint64 mid <- lo + ((hi - lo) >&s 1);
                 $if (v < edges[mid]) {
                     hi <- mid;
                 } $else {
@@ -663,7 +663,7 @@ $fn: np_digitize_f64(xs: &$list[float64], bins: &$list[float64], right: bool) ->
         $var: uint64 hi <- m;
         $if (inc) {
             $while (lo < hi) {
-                $var: uint64 mid <- lo + ((hi - lo) >> 1);
+                $var: uint64 mid <- lo + ((hi - lo) >&s 1);
                 $if (right) {
                     $if (bins[mid] < v) { lo <- mid + 1; } $else { hi <- mid; }
                 } $else {
@@ -672,7 +672,7 @@ $fn: np_digitize_f64(xs: &$list[float64], bins: &$list[float64], right: bool) ->
             }
         } $else {
             $while (lo < hi) {
-                $var: uint64 mid <- lo + ((hi - lo) >> 1);
+                $var: uint64 mid <- lo + ((hi - lo) >&s 1);
                 $if (right) {
                     $if (bins[mid] > v) { lo <- mid + 1; } $else { hi <- mid; }
                 } $else {
@@ -716,7 +716,7 @@ $fn: np_interp_1d(x: &$list[float64], xp: &$list[float64], fp: &$list[float64]) 
             $var: uint64 lo <- 0;
             $var: uint64 hi <- np - 1;
             $while (lo + 1 < hi) {
-                $var: uint64 mid <- lo + ((hi - lo) >> 1);
+                $var: uint64 mid <- lo + ((hi - lo) >&s 1);
                 $if (xp[mid] <= xi) { lo <- mid; } $else { hi <- mid; }
             }
             $var: float64 dx <- xp[lo + 1] - xp[lo];
@@ -858,7 +858,7 @@ $fn: np_where_select(cond: &$list[bool], x: &$list[float64], y: &$list[float64])
 
 $fn: _pye_lexsort_merge(p: &$list[int64], s: &$list[int64], idx: &mut $list[uint64], buf: &mut $list[uint64], lo: uint64, hi: uint64) -> void {
     $if (hi <= lo + 1) { $ret; }
-    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 mid <- lo + ((hi - lo) >&s 1);
     _pye_lexsort_merge(p, s, idx, buf, lo, mid);
     _pye_lexsort_merge(p, s, idx, buf, mid, hi);
     $var: uint64 i <- lo;
@@ -1149,7 +1149,7 @@ $fn: scipy_medfilt_1d(xs: &$list[float64], kernel_size: uint64) -> Result[$list[
     $if (kernel_size == 0 || (kernel_size % 2) == 0 || !_pye_list_finite(xs)) {
         $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
-    $var: uint64 half <- kernel_size >> 1;
+    $var: uint64 half <- kernel_size >&s 1;
     $var: $list[float64] out <- [];
     $var: uint64 i <- 0;
     $while (i < n) {
@@ -1184,7 +1184,7 @@ $fn: scipy_find_peaks_1d(xs: &$list[float64], min_height: float64, min_distance:
                 ia <- ia + 1;
             }
             $if (ia + 1 < n && xs[ia + 1] < xs[i]) {
-                $var: uint64 mid <- i + ((ia - i) >> 1);
+                $var: uint64 mid <- i + ((ia - i) >&s 1);
                 $if (xs[mid] >= min_height) {
                     cand.push(mid);
                 }
@@ -1648,7 +1648,7 @@ $fn: scipy_kendalltau_f64(x: &$list[float64], y: &$list[float64]) -> Result[floa
         }
         i <- i + 1;
     }
-    $var: uint64 n0 <- (n * (n - 1)) >> 1;
+    $var: uint64 n0 <- (n * (n - 1)) >&s 1;
     $var: float64 denom <- _pye_sqrt(((n0 - tie_x) as float64) * ((n0 - tie_y) as float64));
     $if (denom <= ALGO_FLOAT_EPS) {
         $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
@@ -1850,7 +1850,7 @@ $fn: _pye_kmerge_sift_down(heap: &mut $list[_PyeKMergeCur], i_start: uint64) -> 
     $var: uint64 n <- heap.len();
     $var: uint64 i <- i_start;
     $while (true) {
-        $var: uint64 l <- (i << 1) + 1;
+        $var: uint64 l <- (i <&s 1) + 1;
         $var: uint64 r <- l + 1;
         $var: uint64 best <- i;
         $if (l < n && heap[l].val < heap[best].val) { best <- l; }
@@ -1873,7 +1873,7 @@ $fn: toolz_merge_sorted(lists: &$list[$list[int64]]) -> $list[int64] {
         li <- li + 1;
     }
     $if (heap.len() > 1) {
-        $var: uint64 p <- heap.len() >> 1;
+        $var: uint64 p <- heap.len() >&s 1;
         $while (p > 0) {
             p <- p - 1;
             _pye_kmerge_sift_down(&mut heap, p);
@@ -1901,7 +1901,7 @@ $fn: _pye_minheap_sift_down(heap: &mut $list[int64], i_start: uint64) -> void {
     $var: uint64 n <- heap.len();
     $var: uint64 i <- i_start;
     $while (true) {
-        $var: uint64 l <- (i << 1) + 1;
+        $var: uint64 l <- (i <&s 1) + 1;
         $var: uint64 r <- l + 1;
         $var: uint64 best <- i;
         $if (l < n && heap[l] < heap[best]) { best <- l; }
@@ -1920,7 +1920,7 @@ $fn: toolz_topk(k: uint64, xs: &$list[int64]) -> $list[int64] {
     $var: $list[int64] heap <- [];
     $var: uint64 i <- 0;
     $while (i < lim) { heap.push(xs[i]); i <- i + 1; }
-    $var: uint64 p <- heap.len() >> 1;
+    $var: uint64 p <- heap.len() >&s 1;
     $while (p > 0) {
         p <- p - 1;
         _pye_minheap_sift_down(&mut heap, p);
@@ -2231,7 +2231,7 @@ $fn: py_statistics_median(xs: &$list[float64]) -> Result[float64, AlgoError] {
         $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
     $var: $list[float64] s <- _pye_sort_f64_copy(xs);
-    $var: uint64 mid <- n >> 1;
+    $var: uint64 mid <- n >&s 1;
     $if ((n % 2) == 1) {
         $ret Result[float64, AlgoError]::Ok(s[mid]);
     }

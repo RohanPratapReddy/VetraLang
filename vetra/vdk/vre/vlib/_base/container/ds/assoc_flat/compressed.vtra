@@ -66,7 +66,7 @@ $impl: FmIndex {
             $while (start < n) {
                 $var: uint64 mid <- start + width;
                 $if (mid > n) { mid <- n; }
-                $var: uint64 end <- start + (width << 1);
+                $var: uint64 end <- start + (width <&s 1);
                 $if (end > n) { end <- n; }
                 $var: uint64 p1 <- start;
                 $var: uint64 p2 <- mid;
@@ -98,7 +98,7 @@ $impl: FmIndex {
                 sa[cp] <- tmp[cp];
                 cp <- cp + 1;
             }
-            width <- width << 1;
+            width <- width <&s 1;
         }
 
         $var: $list[uint8] bwt <- [];
@@ -256,9 +256,9 @@ $impl: LoudsTree {
         i <- 0;
         $while (i < blen) {
             $if (seq[i] == 1) {
-                $var: uint64 w <- i >> 6;
+                $var: uint64 w <- i >&s 6;
                 $var: uint64 b <- i & 63;
-                words[w] <- words[w] | (1 << b);
+                words[w] <- words[w] | (1 <&s b);
             }
             i <- i + 1;
         }
@@ -270,16 +270,16 @@ $impl: LoudsTree {
     $mtd: node_count() -> uint64 { $ret $cslf.nodes_cnt; }
 
     $mtd: _bit_at(pos: uint64) -> uint8 {
-        $var: uint64 w <- pos >> 6;
+        $var: uint64 w <- pos >&s 6;
         $var: uint64 b <- pos & 63;
-        $ret (($cslf.words[w] >> b) & 1) as uint8;
+        $ret (($cslf.words[w] >&s b) & 1) as uint8;
     }
 
     $mtd: rank1(pos: uint64) -> uint64 {
         $var: uint64 limit <- pos;
         $if (limit >= $cslf.bit_len) { limit <- $cslf.bit_len - 1; }
         $var: uint64 cnt <- 0;
-        $var: uint64 full_words <- limit >> 6;
+        $var: uint64 full_words <- limit >&s 6;
         $var: uint64 wi <- 0;
         $while (wi < full_words) {
             $var: uint64 v <- $cslf.words[wi];
@@ -288,7 +288,7 @@ $impl: LoudsTree {
         }
         $var: uint64 rem <- limit & 63;
         $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF;
-        $if (rem < 63) { mask <- (1 << (rem + 1)) - 1; }
+        $if (rem < 63) { mask <- (1 <&s (rem + 1)) - 1; }
         $var: uint64 tail_v <- $cslf.words[full_words] & mask;
         $while (tail_v != 0) { tail_v <- tail_v & (tail_v - 1); cnt <- cnt + 1; }
         $ret cnt;
@@ -367,17 +367,17 @@ $fn: _cdg_push_varint(buf: &$list[uint8], v_in: uint64) -> void {
     $var: uint64 v <- v_in;
     $while (v >= 128) {
         buf.push(((v & 127) | 128) as uint8);
-        v <- v >> 7;
+        v <- v >&s 7;
     }
     buf.push((v & 127) as uint8);
 }
 
 $fn: _cdg_zigzag_encode(d: int64) -> uint64 {
-    $ret ((d << 1) ^ (d >> 63)) as uint64;
+    $ret ((d <&s 1) ^ (d >&s 63)) as uint64;
 }
 
 $fn: _cdg_zigzag_decode(u: uint64) -> int64 {
-    $ret ((u >> 1) as int64) ^ (-((u & 1) as int64));
+    $ret ((u >&s 1) as int64) ^ (-((u & 1) as int64));
 }
 
 $impl: CsrDeltaGraph {
@@ -434,7 +434,7 @@ $impl: CsrDeltaGraph {
         $while (pos < end_pos) {
             $var: uint8 b <- $cslf.packed_deltas[pos];
             pos <- pos + 1;
-            deg <- deg | (((b & 127) as uint64) << shift);
+            deg <- deg | (((b & 127) as uint64) <&s shift);
             $if ((b & 128) == 0) { $break; }
             shift <- shift + 7;
         }
@@ -448,7 +448,7 @@ $impl: CsrDeltaGraph {
             $while (pos < end_pos) {
                 $var: uint8 b2 <- $cslf.packed_deltas[pos];
                 pos <- pos + 1;
-                raw_u <- raw_u | (((b2 & 127) as uint64) << sh);
+                raw_u <- raw_u | (((b2 & 127) as uint64) <&s sh);
                 $if ((b2 & 128) == 0) { $break; }
                 sh <- sh + 7;
             }
@@ -504,9 +504,9 @@ $impl: WaveletMatrixFrame {
             i <- 0;
             $while (i < n) {
                 $var: uint32 v <- cur[i];
-                $var: uint32 b <- (v >> shift) & 1;
+                $var: uint32 b <- (v >&s shift) & 1;
                 $if (b == 1) {
-                    words[i >> 6] <- words[i >> 6] | (1 << (i & 63));
+                    words[i >&s 6] <- words[i >&s 6] | (1 <&s (i & 63));
                     ones.push(v);
                 } $else {
                     zeros.push(v);
@@ -536,14 +536,14 @@ $impl: WaveletMatrixFrame {
     $mtd: len() -> uint64 { $ret $cslf.seq_len; }
 
     $mtd: _bit_at(lvl: uint64, pos: uint64) -> uint32 {
-        $ret (($cslf.levels_words[lvl][pos >> 6] >> (pos & 63)) & 1) as uint32;
+        $ret (($cslf.levels_words[lvl][pos >&s 6] >&s (pos & 63)) & 1) as uint32;
     }
 
     $mtd: _rank1_before(lvl: uint64, end_pos: uint64) -> uint64 {
         $if (end_pos == 0) { $ret 0; }
         $var: uint64 lim <- end_pos;
         $if (lim > $cslf.seq_len) { lim <- $cslf.seq_len; }
-        $var: uint64 full <- lim >> 6;
+        $var: uint64 full <- lim >&s 6;
         $var: uint64 cnt <- 0;
         $var: uint64 wi <- 0;
         $while (wi < full) {
@@ -552,7 +552,7 @@ $impl: WaveletMatrixFrame {
         }
         $var: uint64 rem <- lim & 63;
         $if (rem > 0) {
-            $var: uint64 mask <- (1 << rem) - 1;
+            $var: uint64 mask <- (1 <&s rem) - 1;
             cnt <- cnt + _wm_popcnt_u64($cslf.levels_words[lvl][full] & mask);
         }
         $ret cnt;
@@ -574,7 +574,7 @@ $impl: WaveletMatrixFrame {
             $if (b == 0) {
                 pos <- $cslf._rank0_before(lvl as uint64, pos);
             } $else {
-                ans <- ans | (1 << (($cslf.bit_width - 1) - lvl));
+                ans <- ans | (1 <&s (($cslf.bit_width - 1) - lvl));
                 pos <- $cslf.zeros_count[lvl as uint64] + $cslf._rank1_before(lvl as uint64, pos);
             }
             lvl <- lvl + 1;
@@ -588,7 +588,7 @@ $impl: WaveletMatrixFrame {
         $if (hi > $cslf.seq_len) { hi <- $cslf.seq_len; }
         $var: uint32 lvl <- 0;
         $while (lvl < $cslf.bit_width) {
-            $var: uint32 b <- (sym >> (($cslf.bit_width - 1) - lvl)) & 1;
+            $var: uint32 b <- (sym >&s (($cslf.bit_width - 1) - lvl)) & 1;
             $if (b == 0) {
                 lo <- $cslf._rank0_before(lvl as uint64, lo);
                 hi <- $cslf._rank0_before(lvl as uint64, hi);
@@ -620,7 +620,7 @@ $impl: WaveletMatrixFrame {
                 hi <- z_hi;
             } $else {
                 rem <- rem - z_cnt;
-                ans <- ans | (1 << (($cslf.bit_width - 1) - lvl));
+                ans <- ans | (1 <&s (($cslf.bit_width - 1) - lvl));
                 lo <- $cslf.zeros_count[lvl as uint64] + (lo - z_lo);
                 hi <- $cslf.zeros_count[lvl as uint64] + (hi - z_hi);
             }

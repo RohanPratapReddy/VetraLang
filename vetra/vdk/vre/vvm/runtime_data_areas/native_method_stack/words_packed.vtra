@@ -1,5 +1,5 @@
 # --- Packed words (128, 256 and 512 bit) ---
-# One lane engine runs every packed word: the code word is kind | lane bits << 8 | byte count << 16.
+# One lane engine runs every packed word: the code word is kind | lane bits <&s 8 | byte count <&s 16.
 # Kinds: 1 add 2 sub 3 and 4 andn 5 or 6 xor 7 cmpeq 8 cmpgt 9 mullo_i16 10 mul_u32 11 min_u8 12 max_u8 13 min_i16 14 max_i16 15 avg_u8
 #   16 addsat_u8 17 subsat_u8 18 addsat_i8 19 subsat_i8 20..25 float add sub mul div min max 26 sad_u8 27 movemask_i8 28 set1_i32
 #   29 fma 30 dot_u8_i8 31 sha256_msg1 32 aes_enc 33 clmul_lo
@@ -169,7 +169,7 @@ $fn: w_sha256_msg1(ptr st, int64 dst, int64 src) -> void {
     lane_put(dst + 12, 32, (w3 + sigma_zero(w4)) & 4294967295);
 }
 
-# The engine. code = kind | lane bits << 8 | byte count << 16.
+# The engine. code = kind | lane bits <&s 8 | byte count <&s 16.
 $fn: packed_exec(ptr st, int64 code, int64 x, int64 y, int64 z) -> int64 {
     $var: int64 kind <- code & 255;
     $var: int64 eb <- (code >&s 8) & 255;

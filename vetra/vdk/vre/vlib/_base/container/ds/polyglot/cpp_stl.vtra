@@ -1405,7 +1405,7 @@ $fn: _stl_pq_sift_down[T](h: &$list[T], idx_in: uint64) -> void {
     $var: uint64 idx <- idx_in;
     $while (true) {
         $var: uint64 best <- idx;
-        $var: uint64 l <- (idx << 1) + 1;
+        $var: uint64 l <- (idx <&s 1) + 1;
         $var: uint64 r <- l + 1;
         $if (l < n && h[best] < h[l]) { best <- l; }
         $if (r < n && h[best] < h[r]) { best <- r; }
@@ -1423,7 +1423,7 @@ $impl: StlPriorityQueue[T] {
     $fn: from_list(items: $list[T]) -> StlPriorityQueue[T] {
         $var: $list[T] h <- items;
         $if (h.len() > 1) {
-            $var: uint64 i <- h.len() >> 1;
+            $var: uint64 i <- h.len() >&s 1;
             $while (i > 0) {
                 i <- i - 1;
                 _stl_pq_sift_down(&h, i);
@@ -1436,7 +1436,7 @@ $impl: StlPriorityQueue[T] {
         $cslf.heap.push(val);
         $var: uint64 idx <- $cslf.heap.len() - 1;
         $while (idx > 0) {
-            $var: uint64 p <- (idx - 1) >> 1;
+            $var: uint64 p <- (idx - 1) >&s 1;
             $if ($cslf.heap[p] < $cslf.heap[idx]) {
                 $var: T tmp <- $cslf.heap[p];
                 $cslf.heap[p] <- $cslf.heap[idx];
@@ -1470,7 +1470,7 @@ $fn: _stl_flat_lb[K](arr: &$list[K], k: K) -> uint64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- arr.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (arr[mid] < k) { lo <- mid + 1; } $else { hi <- mid; }
     }
     $ret lo;
@@ -1480,7 +1480,7 @@ $fn: _stl_flat_ub[K](arr: &$list[K], k: K) -> uint64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- arr.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (!(k < arr[mid])) { lo <- mid + 1; } $else { hi <- mid; }
     }
     $ret lo;
@@ -1672,7 +1672,7 @@ $impl: StlBitSet[N] {
         $var: StlBitSet[N] b <- StlBitSet[N]::new();
         $if (b.words.len() > 0) {
             $var: uint64 m <- mask;
-            $if (N < 64) { m <- m & ((1 << N) - 1); }
+            $if (N < 64) { m <- m & ((1 <&s N) - 1); }
             b.words[0] <- m;
         }
         $ret b;
@@ -1682,8 +1682,8 @@ $impl: StlBitSet[N] {
         $if (pos >= $cslf.bit_len) {
             $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
         }
-        $if (v) { $cslf.words[pos >> 6] <- $cslf.words[pos >> 6] | (1 << (pos & 63)); }
-        $else { $cslf.words[pos >> 6] <- $cslf.words[pos >> 6] & (~(1 << (pos & 63))); }
+        $if (v) { $cslf.words[pos >&s 6] <- $cslf.words[pos >&s 6] | (1 <&s (pos & 63)); }
+        $else { $cslf.words[pos >&s 6] <- $cslf.words[pos >&s 6] & (~(1 <&s (pos & 63))); }
         $ret Result[void, ContainerUsageError]::Ok(void);
     }
     $mtd: reset(pos: uint64) -> Result[void, ContainerUsageError] { $ret $cslf.set(pos, false); }
@@ -1691,14 +1691,14 @@ $impl: StlBitSet[N] {
         $if (pos >= $cslf.bit_len) {
             $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
         }
-        $cslf.words[pos >> 6] <- $cslf.words[pos >> 6] ^ (1 << (pos & 63));
+        $cslf.words[pos >&s 6] <- $cslf.words[pos >&s 6] ^ (1 <&s (pos & 63));
         $ret Result[void, ContainerUsageError]::Ok(void);
     }
     $mtd: test(pos: uint64) -> Result[bool, ContainerUsageError] {
         $if (pos >= $cslf.bit_len) {
             $ret Result[bool, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
         }
-        $ret Result[bool, ContainerUsageError]::Ok((($cslf.words[pos >> 6] >> (pos & 63)) & 1) == 1);
+        $ret Result[bool, ContainerUsageError]::Ok((($cslf.words[pos >&s 6] >&s (pos & 63)) & 1) == 1);
     }
     $mtd: any() -> bool {
         $var: uint64 i <- 0;
@@ -1740,39 +1740,39 @@ $impl: StlVectorBool {
     $mtd: size() -> uint64 { $ret $cslf.bit_len; }
     $mtd: empty() -> bool { $ret $cslf.bit_len == 0; }
     $mtd: push_back(v: bool) -> void {
-        $var: uint64 w <- $cslf.bit_len >> 6;
+        $var: uint64 w <- $cslf.bit_len >&s 6;
         $if (w >= $cslf.words.len()) { $cslf.words.push(0); }
-        $if (v) { $cslf.words[w] <- $cslf.words[w] | (1 << ($cslf.bit_len & 63)); }
+        $if (v) { $cslf.words[w] <- $cslf.words[w] | (1 <&s ($cslf.bit_len & 63)); }
         $cslf.bit_len <- $cslf.bit_len + 1;
     }
     $mtd: pop_back() -> Option[bool] {
         $if ($cslf.bit_len == 0) { $ret Option[bool]::None; }
         $cslf.bit_len <- $cslf.bit_len - 1;
-        $var: uint64 w <- $cslf.bit_len >> 6;
+        $var: uint64 w <- $cslf.bit_len >&s 6;
         $var: uint64 b <- $cslf.bit_len & 63;
-        $var: bool v <- (($cslf.words[w] >> b) & 1) == 1;
-        $cslf.words[w] <- $cslf.words[w] & (~(1 << b));
+        $var: bool v <- (($cslf.words[w] >&s b) & 1) == 1;
+        $cslf.words[w] <- $cslf.words[w] & (~(1 <&s b));
         $ret Option[bool]::Some(v);
     }
     $mtd: get(pos: uint64) -> Result[bool, ContainerUsageError] {
         $if (pos >= $cslf.bit_len) {
             $ret Result[bool, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
         }
-        $ret Result[bool, ContainerUsageError]::Ok((($cslf.words[pos >> 6] >> (pos & 63)) & 1) == 1);
+        $ret Result[bool, ContainerUsageError]::Ok((($cslf.words[pos >&s 6] >&s (pos & 63)) & 1) == 1);
     }
     $mtd: set(pos: uint64, val: bool) -> Result[void, ContainerUsageError] {
         $if (pos >= $cslf.bit_len) {
             $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
         }
-        $if (val) { $cslf.words[pos >> 6] <- $cslf.words[pos >> 6] | (1 << (pos & 63)); }
-        $else { $cslf.words[pos >> 6] <- $cslf.words[pos >> 6] & (~(1 << (pos & 63))); }
+        $if (val) { $cslf.words[pos >&s 6] <- $cslf.words[pos >&s 6] | (1 <&s (pos & 63)); }
+        $else { $cslf.words[pos >&s 6] <- $cslf.words[pos >&s 6] & (~(1 <&s (pos & 63))); }
         $ret Result[void, ContainerUsageError]::Ok(void);
     }
     $mtd: flip(pos: uint64) -> Result[void, ContainerUsageError] {
         $if (pos >= $cslf.bit_len) {
             $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
         }
-        $cslf.words[pos >> 6] <- $cslf.words[pos >> 6] ^ (1 << (pos & 63));
+        $cslf.words[pos >&s 6] <- $cslf.words[pos >&s 6] ^ (1 <&s (pos & 63));
         $ret Result[void, ContainerUsageError]::Ok(void);
     }
 }

@@ -152,7 +152,7 @@ $fn: _spya_pow_u64_f64(base: float64, exp: uint64) -> float64 {
     $while (e > 0) {
         $if ((e & 1) == 1) { res <- res * b; }
         b <- b * b;
-        e <- e >> 1;
+        e <- e >&s 1;
     }
     $ret res;
 }
@@ -441,7 +441,7 @@ $fn: _spya_mul_mod_u64(a: uint64, b: uint64, m: uint64) -> uint64 {
         }
         $var: uint64 rem_a <- m - ua;
         $if (ua >= rem_a) { ua <- ua - rem_a; } $else { ua <- ua + ua; }
-        ub <- ub >> 1;
+        ub <- ub >&s 1;
     }
     $ret res;
 }
@@ -454,7 +454,7 @@ $fn: _spya_pow_mod_u64(base: uint64, exp: uint64, m: uint64) -> uint64 {
     $while (e > 0) {
         $if ((e & 1) == 1) { res <- _spya_mul_mod_u64(res, b, m); }
         b <- _spya_mul_mod_u64(b, b, m);
-        e <- e >> 1;
+        e <- e >&s 1;
     }
     $ret res;
 }
@@ -472,7 +472,7 @@ $fn: _spya_is_prime_u64(n: uint64) -> bool {
     $var: uint64 d <- n - 1;
     $var: uint64 s <- 0;
     $while ((d & 1) == 0) {
-        d <- d >> 1;
+        d <- d >&s 1;
         s <- s + 1;
     }
     i <- 0;
@@ -1636,7 +1636,7 @@ $fn: sympy_reduced_totient_carmichael(n: uint64) -> Result[uint64, AlgoError] {
         }
         $var: uint64 lam_pe <- (pe / p) * (p - 1);
         $if ((p == 2) && (e >= 3)) {
-            lam_pe <- lam_pe >> 1;
+            lam_pe <- lam_pe >&s 1;
         }
         $match: _spya_lcm_u64(ans, lam_pe) {
             Result[uint64, AlgoError]::Ok(v) => { ans <- v; },
@@ -1730,7 +1730,7 @@ $fn: sympy_legendre_symbol(a: int64, p: uint64) -> Result[int64, AlgoError] {
     $var: int64 rem <- a % pi;
     $if (rem < 0) { rem <- rem + pi; }
     $if (rem == 0) { $ret Result[int64, AlgoError]::Ok(0); }
-    $var: uint64 r <- _spya_pow_mod_u64(rem as uint64, (p - 1) >> 1, p);
+    $var: uint64 r <- _spya_pow_mod_u64(rem as uint64, (p - 1) >&s 1, p);
     $if (r == 1) { $ret Result[int64, AlgoError]::Ok(1); }
     $ret Result[int64, AlgoError]::Ok(-1);
 }
@@ -1747,7 +1747,7 @@ $fn: sympy_jacobi_symbol(a_in: int64, n_in: uint64) -> Result[int64, AlgoError] 
     $var: int64 t <- 1;
     $while (a != 0) {
         $while ((a & 1) == 0) {
-            a <- a >> 1;
+            a <- a >&s 1;
             $var: uint64 r8 <- n & 7;
             $if ((r8 == 3) || (r8 == 5)) { t <- -t; }
         }
@@ -1776,7 +1776,7 @@ $fn: sympy_kronecker_symbol(a_in: int64, n_in: int64) -> int64 {
     }
     $var: uint64 twos <- 0;
     $while ((n & 1) == 0) {
-        n <- n >> 1;
+        n <- n >&s 1;
         twos <- twos + 1;
     }
     $if ((twos & 1) == 1) {
@@ -1936,7 +1936,7 @@ $fn: polars_hash_join_inner(left_keys: &$list[int64], right_keys: &$list[int64])
     $var: $list[PolarsJoinPair] out <- [];
     $if ((left_keys.len() == 0) || (right_keys.len() == 0)) { $ret out; }
     $var: uint64 cap <- 16;
-    $while (cap < right_keys.len() * 2) { cap <- cap << 1; }
+    $while (cap < right_keys.len() * 2) { cap <- cap <&s 1; }
     $var: $list[_SpyAJoinBucket] table <- [];
     $var: uint64 i <- 0;
     $while (i < cap) {
@@ -1947,7 +1947,7 @@ $fn: polars_hash_join_inner(left_keys: &$list[int64], right_keys: &$list[int64])
     i <- 0;
     $while (i < right_keys.len()) {
         $var: int64 k <- right_keys[i];
-        $var: uint64 h <- (((k as uint64) * 0x9E3779B97F4A7C15) ^ ((k as uint64) >> 30)) & mask;
+        $var: uint64 h <- (((k as uint64) * 0x9E3779B97F4A7C15) ^ ((k as uint64) >&s 30)) & mask;
         $while (table[h].occupied && (table[h].key != k)) {
             h <- (h + 1) & mask;
         }
@@ -1959,7 +1959,7 @@ $fn: polars_hash_join_inner(left_keys: &$list[int64], right_keys: &$list[int64])
     i <- 0;
     $while (i < left_keys.len()) {
         $var: int64 k <- left_keys[i];
-        $var: uint64 h <- (((k as uint64) * 0x9E3779B97F4A7C15) ^ ((k as uint64) >> 30)) & mask;
+        $var: uint64 h <- (((k as uint64) * 0x9E3779B97F4A7C15) ^ ((k as uint64) >&s 30)) & mask;
         $while (table[h].occupied && (table[h].key != k)) {
             h <- (h + 1) & mask;
         }

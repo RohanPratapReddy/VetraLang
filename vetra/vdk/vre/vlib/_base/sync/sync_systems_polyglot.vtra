@@ -413,14 +413,14 @@ $impl: ParkingLotBucketTable {
     }
 
     $mtd: park(key_addr: uint64, tid: uint64) -> uint64 {
-        $var: uint64 bidx <- (key_addr ^ (key_addr >> 12)) % $cslf.num_buckets;
+        $var: uint64 bidx <- (key_addr ^ (key_addr >&s 12)) % $cslf.num_buckets;
         $cslf.buckets[bidx].keys.push(key_addr);
         $cslf.buckets[bidx].threads.push(tid);
         $ret bidx;
     }
 
     $mtd: unpark_one(key_addr: uint64) -> int64 {
-        $var: uint64 bidx <- (key_addr ^ (key_addr >> 12)) % $cslf.num_buckets;
+        $var: uint64 bidx <- (key_addr ^ (key_addr >&s 12)) % $cslf.num_buckets;
         $var: uint64 i <- 0;
         $while (i < $cslf.buckets[bidx].keys.len()) {
             $if ($cslf.buckets[bidx].keys[i] == key_addr) {

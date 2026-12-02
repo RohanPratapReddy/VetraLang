@@ -208,18 +208,18 @@ $struct: GstRuleAutomaton {
 
 $fn: mask_of(tok: str) -> ChildPat {
     $if (tok == "=") { $ret ChildPat { mask: 0, any_diff: 0, exact: 0, eq_prev: 1 }; }
-    $if (tok == "U") { $ret ChildPat { mask: (1 << 1) | (1 << 2) | (1 << 9) | (1 << 10) | (1 << 11), any_diff: 1, exact: 0, eq_prev: 0 }; }
-    $if (tok == "X") { $ret ChildPat { mask: 1 << 1, any_diff: 0, exact: 0, eq_prev: 0 }; }
-    $if (tok == "P") { $ret ChildPat { mask: 1 << 2, any_diff: 0, exact: 0, eq_prev: 0 }; }
-    $if (tok == "C") { $ret ChildPat { mask: (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8), any_diff: 0, exact: 0, eq_prev: 0 }; }
-    $if (tok == "C0") { $ret ChildPat { mask: 1 << 4, any_diff: 0, exact: 0, eq_prev: 0 }; }
-    $if (tok == "C1") { $ret ChildPat { mask: 1 << 5, any_diff: 0, exact: 0, eq_prev: 0 }; }
-    $if (tok == "C2") { $ret ChildPat { mask: 1 << 6, any_diff: 0, exact: 0, eq_prev: 0 }; }
-    $if (tok == "C3") { $ret ChildPat { mask: 1 << 7, any_diff: 0, exact: 0, eq_prev: 0 }; }
-    $if (tok == "Chalf") { $ret ChildPat { mask: 1 << 8, any_diff: 0, exact: 0, eq_prev: 0 }; }
-    $if (tok == "M") { $ret ChildPat { mask: 1 << 10, any_diff: 0, exact: 0, eq_prev: 0 }; }
-    $if (tok == "T") { $ret ChildPat { mask: 1 << 11, any_diff: 0, exact: 0, eq_prev: 0 }; }
-    $if (tok == "D") { $ret ChildPat { mask: 1 << 12, any_diff: 0, exact: 0, eq_prev: 0 }; }
+    $if (tok == "U") { $ret ChildPat { mask: (1 <&s 1) | (1 <&s 2) | (1 <&s 9) | (1 <&s 10) | (1 <&s 11), any_diff: 1, exact: 0, eq_prev: 0 }; }
+    $if (tok == "X") { $ret ChildPat { mask: 1 <&s 1, any_diff: 0, exact: 0, eq_prev: 0 }; }
+    $if (tok == "P") { $ret ChildPat { mask: 1 <&s 2, any_diff: 0, exact: 0, eq_prev: 0 }; }
+    $if (tok == "C") { $ret ChildPat { mask: (1 <&s 3) | (1 <&s 4) | (1 <&s 5) | (1 <&s 6) | (1 <&s 7) | (1 <&s 8), any_diff: 0, exact: 0, eq_prev: 0 }; }
+    $if (tok == "C0") { $ret ChildPat { mask: 1 <&s 4, any_diff: 0, exact: 0, eq_prev: 0 }; }
+    $if (tok == "C1") { $ret ChildPat { mask: 1 <&s 5, any_diff: 0, exact: 0, eq_prev: 0 }; }
+    $if (tok == "C2") { $ret ChildPat { mask: 1 <&s 6, any_diff: 0, exact: 0, eq_prev: 0 }; }
+    $if (tok == "C3") { $ret ChildPat { mask: 1 <&s 7, any_diff: 0, exact: 0, eq_prev: 0 }; }
+    $if (tok == "Chalf") { $ret ChildPat { mask: 1 <&s 8, any_diff: 0, exact: 0, eq_prev: 0 }; }
+    $if (tok == "M") { $ret ChildPat { mask: 1 <&s 10, any_diff: 0, exact: 0, eq_prev: 0 }; }
+    $if (tok == "T") { $ret ChildPat { mask: 1 <&s 11, any_diff: 0, exact: 0, eq_prev: 0 }; }
+    $if (tok == "D") { $ret ChildPat { mask: 1 <&s 12, any_diff: 0, exact: 0, eq_prev: 0 }; }
     # any other token names a fusion state (exact class), resolved at compile time by name
     $ret ChildPat { mask: 0, any_diff: 0, exact: 0, eq_prev: 0 };
 }
@@ -353,7 +353,7 @@ $fn: child_pats_accept(kids: &$list[ChildPat], classes: &$list[uint16], eqs: &$l
             $if (cs != p.exact) { $ret false; }
         } $else {
             $var: bool ok <- false;
-            $if (cs < 32 && ((p.mask >> (cs as uint32)) & 1) == 1) { ok <- true; }
+            $if (cs < 32 && ((p.mask >&s (cs as uint32)) & 1) == 1) { ok <- true; }
             $if (p.any_diff == 1 && (is_leaf_class(cs) || is_fusion_class(cs))) { ok <- true; }
             $if (!ok) { $ret false; }
         }

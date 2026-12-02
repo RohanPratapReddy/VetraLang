@@ -29,7 +29,7 @@ $enum: PiecewiseError : uint16 {
 
 $fn: pw_error_to_vbf_word64(err: PiecewiseError, ns24: uint32) -> uint64 {
     $var: uint32 clamped <- ns24 & 0x00FFFFFF;
-    $ret ((clamped as uint64) << 32) | ((err as uint16) as uint64);
+    $ret ((clamped as uint64) <&s 32) | ((err as uint16) as uint64);
 }
 
 $enum: PiecewiseMode : uint8 {
@@ -277,7 +277,7 @@ $impl: PwBoxD {
         $var: $list[float64] max_pt <- [];
         $var: uint64 i <- 0;
         $while (i < $cslf.lo.len()) {
-            $var: bool pos <- (($cslf.sign_mask >> i) & 1) == 1;
+            $var: bool pos <- (($cslf.sign_mask >&s i) & 1) == 1;
             $if (pos) {
                 min_pt.push($cslf.lo[i]);
                 max_pt.push($cslf.hi[i]);
@@ -573,7 +573,7 @@ $impl: PiecewiseF64 {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- n;
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $var: int8 cmp <- $cslf.intervals[mid].compare_point(x);
             $if (cmp == 0) { $ret Option[uint64]::Some(mid); }
             $if (cmp < 0) { hi <- mid; }
@@ -890,7 +890,7 @@ $impl: PiecewiseF64 {
         # 8-byte VBF word 0x20000000_000200A0 LE
         $var: uint32 b <- 0;
         $while (b < 8) {
-            out.push(((PW_VBF_WORD64 >> (b * 8)) & 0xFF) as uint8);
+            out.push(((PW_VBF_WORD64 >&s (b * 8)) & 0xFF) as uint8);
             b <- b + 1;
         }
         out.push($cslf.mode as uint8);
@@ -899,19 +899,19 @@ $impl: PiecewiseF64 {
         out.push(0);
         # dims (u32 LE)
         out.push(($cslf.dims & 0xFF) as uint8);
-        out.push((($cslf.dims >> 8) & 0xFF) as uint8);
-        out.push((($cslf.dims >> 16) & 0xFF) as uint8);
-        out.push((($cslf.dims >> 24) & 0xFF) as uint8);
+        out.push((($cslf.dims >&s 8) & 0xFF) as uint8);
+        out.push((($cslf.dims >&s 16) & 0xFF) as uint8);
+        out.push((($cslf.dims >&s 24) & 0xFF) as uint8);
         # region_count (u64 LE)
         b <- 0;
         $while (b < 8) {
-            out.push((($cslf.region_count >> (b * 8)) & 0xFF) as uint8);
+            out.push((($cslf.region_count >&s (b * 8)) & 0xFF) as uint8);
             b <- b + 1;
         }
         # epoch (u64 LE)
         b <- 0;
         $while (b < 8) {
-            out.push((($cslf.epoch >> (b * 8)) & 0xFF) as uint8);
+            out.push((($cslf.epoch >&s (b * 8)) & 0xFF) as uint8);
             b <- b + 1;
         }
         $ret out;
@@ -924,26 +924,26 @@ $impl: PiecewiseF64 {
         $var: uint64 w <- 0;
         $var: uint32 b <- 0;
         $while (b < 8) {
-            w <- w | ((bytes[b as uint64] as uint64) << (b * 8));
+            w <- w | ((bytes[b as uint64] as uint64) <&s (b * 8));
             b <- b + 1;
         }
         $if (w != PW_VBF_WORD64) {
             $ret Result[PiecewiseF64, PiecewiseError]::Err(PiecewiseError::E_PW_UNORDERED);
         }
         $var: uint32 dims <- (bytes[12] as uint32)
-            | ((bytes[13] as uint32) << 8)
-            | ((bytes[14] as uint32) << 16)
-            | ((bytes[15] as uint32) << 24);
+            | ((bytes[13] as uint32) <&s 8)
+            | ((bytes[14] as uint32) <&s 16)
+            | ((bytes[15] as uint32) <&s 24);
         $var: uint64 rcnt <- 0;
         b <- 0;
         $while (b < 8) {
-            rcnt <- rcnt | ((bytes[16 + (b as uint64)] as uint64) << (b * 8));
+            rcnt <- rcnt | ((bytes[16 + (b as uint64)] as uint64) <&s (b * 8));
             b <- b + 1;
         }
         $var: uint64 ep <- 0;
         b <- 0;
         $while (b < 8) {
-            ep <- ep | ((bytes[24 + (b as uint64)] as uint64) << (b * 8));
+            ep <- ep | ((bytes[24 + (b as uint64)] as uint64) <&s (b * 8));
             b <- b + 1;
         }
         $var: PiecewiseF64 pw <- PiecewiseF64::new(PiecewiseMode::StaticRo, dims);
@@ -985,13 +985,13 @@ $fn: pw_is_monotonic_approx(arr: &$list[float64], eps: float64, seed: uint64) ->
     $var: uint64 p <- 0;
     $while (p < probes) {
         rng <- rng * 6364136223846793005 + 1442695040888963407;
-        $var: uint64 idx <- (rng >> 16) % n;
+        $var: uint64 idx <- (rng >&s 16) % n;
         $var: float64 target <- arr[idx];
         $var: uint64 lo <- 0;
         $var: uint64 hi <- n - 1;
         $var: bool found <- false;
         $while (lo <= hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if (arr[mid] == target) {
                 found <- true;
                 $brk;
@@ -1093,9 +1093,9 @@ $fn: pw_from_smooth_bnb(box: &PwBoxD, grad_lo: &$list[float64], grad_hi: &$list[
     $var: uint64 i <- 0;
     $while (i < d) {
         $if (grad_lo[i] >= 0.0) {
-            sign_mask <- sign_mask | (1 << i);
+            sign_mask <- sign_mask | (1 <&s i);
         } $elif (grad_hi[i] <= 0.0) {
-            // negative monotonic along dim i (bit 0)
+            # negative monotonic along dim i (bit 0)
         } $else {
             all_certified <- false;
             split_dim <- i;

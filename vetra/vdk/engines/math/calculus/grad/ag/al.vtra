@@ -421,9 +421,9 @@ $impl: FeedbackAlignmentBridge {
         $var: uint64 i <- 0;
         $while (i < b.data.len()) {
             s <- xorshift(s);
-            $var: float64 u1 <- ((s >> 11) as float64) / 9007199254740992.0;
+            $var: float64 u1 <- ((s >&s 11) as float64) / 9007199254740992.0;
             s <- xorshift(s);
-            $var: float64 u2 <- ((s >> 11) as float64) / 9007199254740992.0;
+            $var: float64 u2 <- ((s >&s 11) as float64) / 9007199254740992.0;
             $var: float64 r <- sqrt_f64(-2.0 * math_ln_f64(u1 + 0.0000000000000001));
             b.data[i] <- std_scale * r * math_cos_approx(6.283185307179586 * u2);
             i <- i + 1;
@@ -521,7 +521,7 @@ $impl: ForwardForwardLayer {
         $var: Tensor w <- Tensor::zeros([outf, inf]);
         $var: uint64 s <- seed | 1;
         $var: uint64 i <- 0;
-        $while (i < w.data.len()) { s <- xorshift(s); w.data[i] <- (((s >> 11) as float64) / 9007199254740992.0 - 0.5) * 2.0 / sqrt_f64(inf as float64); i <- i + 1; }
+        $while (i < w.data.len()) { s <- xorshift(s); w.data[i] <- (((s >&s 11) as float64) / 9007199254740992.0 - 0.5) * 2.0 / sqrt_f64(inf as float64); i <- i + 1; }
         $ret ForwardForwardLayer { weight: w, bias: Tensor::zeros([outf]), in_features: inf, out_features: outf, goodness: GoodnessMetric::new(theta) };
     }
 

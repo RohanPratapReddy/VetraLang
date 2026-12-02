@@ -312,13 +312,13 @@ $impl: AdjacencyMatrixGraph[V, W] {
 
     $mtd: _set_bit(u: uint64, v: uint64) -> void {
         $var: uint64 w_idx <- u * $cslf.words_per_row + (v / 64);
-        $var: uint64 bit <- 1 << (v % 64);
+        $var: uint64 bit <- 1 <&s (v % 64);
         $cslf.bitset[w_idx] <- $cslf.bitset[w_idx] | bit;
     }
 
     $mtd: _clear_bit(u: uint64, v: uint64) -> void {
         $var: uint64 w_idx <- u * $cslf.words_per_row + (v / 64);
-        $var: uint64 bit <- 1 << (v % 64);
+        $var: uint64 bit <- 1 <&s (v % 64);
         $cslf.bitset[w_idx] <- $cslf.bitset[w_idx] & (~bit);
     }
 
@@ -338,7 +338,7 @@ $impl: AdjacencyMatrixGraph[V, W] {
     $mtd: has_edge(u: uint64, v: uint64) -> bool {
         $if (u >= $cslf.n || v >= $cslf.n) { $ret false; }
         $var: uint64 w_idx <- u * $cslf.words_per_row + (v / 64);
-        $ret (($cslf.bitset[w_idx] >> (v % 64)) & 1) != 0;
+        $ret (($cslf.bitset[w_idx] >&s (v % 64)) & 1) != 0;
     }
 
     $mtd: weight(u: uint64, v: uint64) -> Option[W] {
@@ -374,7 +374,7 @@ $impl: AdjacencyMatrixGraph[V, W] {
                     $var: uint64 vid <- w * 64 + b;
                     $if (vid < $cslf.n) { out.push(vid); }
                 }
-                word <- word >> 1;
+                word <- word >&s 1;
                 b <- b + 1;
             }
             w <- w + 1;

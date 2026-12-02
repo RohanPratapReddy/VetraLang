@@ -31,14 +31,14 @@ $fn: grad_gid(sheet: uint8, id: uint32) -> uint32 {
 
 # gid -> row record (kinds: 0 numeric function, 1 text carrier; fi / di index the function or text table)
 $fn: grad_row(gid: uint32) -> GradRowRef {
-    $var: uint8 sh <- (gid >> 31) as uint8;
+    $var: uint8 sh <- (gid >&s 31) as uint8;
     $var: uint64 id <- (gid & 0x7FFFFFFF) as uint64;
     $if (sh == 0) {
         $var: uint8 kk <- a_rkk(id);
-        $ret GradRowRef { sheet: 0, id: id as uint32, kf: kk & 15, kd: kk >> 4, fi: a_rfi(id), di: a_rdi(id), pn: a_rpn(id), head: a_rhd(id) };
+        $ret GradRowRef { sheet: 0, id: id as uint32, kf: kk & 15, kd: kk >&s 4, fi: a_rfi(id), di: a_rdi(id), pn: a_rpn(id), head: a_rhd(id) };
     }
     $var: uint8 kx <- a_xkk(id);
-    $ret GradRowRef { sheet: 1, id: id as uint32, kf: kx & 15, kd: kx >> 4, fi: a_xfi(id), di: a_xdi(id), pn: a_xpn(id), head: a_xhd(id) };
+    $ret GradRowRef { sheet: 1, id: id as uint32, kf: kx & 15, kd: kx >&s 4, fi: a_xfi(id), di: a_xdi(id), pn: a_xpn(id), head: a_xhd(id) };
 }
 
 # expression text -> first row with that text (0 = none). One hash and at most 2 probes.
@@ -52,9 +52,9 @@ $fn: grad_find_expr(sheet: uint8, text: str) -> uint32 {
 $fn: grad_next_same(gid: uint32) -> uint32 {
     $var: uint64 id <- (gid & 0x7FFFFFFF) as uint64;
     $var: uint32 nx <- 0;
-    $if ((gid >> 31) == 0) { nx <- a_rnx(id); } $else { nx <- a_xnx(id); }
+    $if ((gid >&s 31) == 0) { nx <- a_rnx(id); } $else { nx <- a_xnx(id); }
     $if (nx == 0) { $ret 0; }
-    $if ((gid >> 31) == 0) { $ret nx; }
+    $if ((gid >&s 31) == 0) { $ret nx; }
     $ret 0x80000000 | nx;
 }
 
@@ -79,7 +79,7 @@ $fn: grad_canon_range(name: str) -> GradRange {
     $ret GradRange { lo: a_cnoff(g as uint64) as uint64, hi: a_cnoff(g as uint64 + 1) as uint64 };
 }
 
-# symbol id -> range of rows that use it in A_rvent (rules) / A_xvent (expressions); entry = (row << 2) | side bits (1 original, 2 derivative)
+# symbol id -> range of rows that use it in A_rvent (rules) / A_xvent (expressions); entry = (row <&s 2) | side bits (1 original, 2 derivative)
 $fn: grad_rows_using(sheet: uint8, sym: uint32) -> GradRange {
     $if (sheet == 0) { $ret GradRange { lo: a_rrvoff(sym as uint64) as uint64, hi: a_rrvoff(sym as uint64 + 1) as uint64 }; }
     $ret GradRange { lo: a_xrvoff(sym as uint64) as uint64, hi: a_xrvoff(sym as uint64 + 1) as uint64 };

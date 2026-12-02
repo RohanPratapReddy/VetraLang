@@ -177,10 +177,10 @@ $impl: FdtDeviceTreeParser {
         $if (hdr.len() < 16) {
             $ret FdtDeviceTreeParser { magic: 0, totalsize: 0, version: 0, valid: false };
         }
-        $var: uint32 magic <- ((hdr[0] $as uint32) << 24) | ((hdr[1] $as uint32) << 16)
-            | ((hdr[2] $as uint32) << 8) | (hdr[3] $as uint32);
-        $var: uint32 tsz <- ((hdr[4] $as uint32) << 24) | ((hdr[5] $as uint32) << 16)
-            | ((hdr[6] $as uint32) << 8) | (hdr[7] $as uint32);
+        $var: uint32 magic <- ((hdr[0] $as uint32) <&s 24) | ((hdr[1] $as uint32) <&s 16)
+            | ((hdr[2] $as uint32) <&s 8) | (hdr[3] $as uint32);
+        $var: uint32 tsz <- ((hdr[4] $as uint32) <&s 24) | ((hdr[5] $as uint32) <&s 16)
+            | ((hdr[6] $as uint32) <&s 8) | (hdr[7] $as uint32);
         $ret FdtDeviceTreeParser { magic: magic, totalsize: tsz, version: 17, valid: magic == 0xD00DFEED };
     }
 }
@@ -225,7 +225,7 @@ $impl: SimdCrc32cAccelerator {
         $var: uint32 c <- $cslf.crc ^ (b $as uint32);
         $var: uint32 i <- 0;
         $while (i < 8) {
-            $if ((c & 1) != 0) { c <- (c >> 1) ^ 0x82F63B78; } $else { c <- c >> 1; }
+            $if ((c & 1) != 0) { c <- (c >&s 1) ^ 0x82F63B78; } $else { c <- c >&s 1; }
             i <- i + 1;
         }
         $cslf.crc <- c;

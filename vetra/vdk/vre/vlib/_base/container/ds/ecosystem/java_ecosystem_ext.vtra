@@ -37,7 +37,7 @@ $fn: _je_lb[K](arr: &$list[K], k: K) -> uint64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- arr.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (arr[mid] < k) { lo <- mid + 1; } $else { hi <- mid; }
     }
     $ret lo;
@@ -218,7 +218,7 @@ $impl: JdkConcurrentHashMap[K, V] {
     }
 
     $mtd: _stripe(k: K) -> uint64 {
-        $ret ($cslf.hasher.hash_u64(k as uint64) >> 16) & $cslf.stripe_mask;
+        $ret ($cslf.hasher.hash_u64(k as uint64) >&s 16) & $cslf.stripe_mask;
     }
 
     $mtd: put(k: K, v: V) -> Option[V] {
@@ -637,7 +637,7 @@ $impl: JdkPriorityBlockingQueue[T] {
         $cslf.heap.push(val);
         $var: uint64 i <- $cslf.heap.len() - 1;
         $while (i > 0) {
-            $var: uint64 p <- (i - 1) >> 1;
+            $var: uint64 p <- (i - 1) >&s 1;
             $if ($cslf.heap[i] < $cslf.heap[p]) {
                 $var: T tmp <- $cslf.heap[p];
                 $cslf.heap[p] <- $cslf.heap[i];
@@ -657,7 +657,7 @@ $impl: JdkPriorityBlockingQueue[T] {
         $var: uint64 n <- $cslf.heap.len();
         $var: uint64 i <- 0;
         $while (true) {
-            $var: uint64 l <- (i << 1) + 1;
+            $var: uint64 l <- (i <&s 1) + 1;
             $var: uint64 r <- l + 1;
             $var: uint64 best <- i;
             $if (l < n && $cslf.heap[l] < $cslf.heap[best]) { best <- l; }
@@ -694,7 +694,7 @@ $impl: JdkDelayQueue[T] {
         $cslf.heap.push(_JeDelayItem[T] { deadline_ns: deadline_ns, payload: payload });
         $var: uint64 i <- $cslf.heap.len() - 1;
         $while (i > 0) {
-            $var: uint64 p <- (i - 1) >> 1;
+            $var: uint64 p <- (i - 1) >&s 1;
             $if ($cslf.heap[i].deadline_ns < $cslf.heap[p].deadline_ns) {
                 $var: _JeDelayItem[T] tmp <- $cslf.heap[p];
                 $cslf.heap[p] <- $cslf.heap[i];
@@ -714,7 +714,7 @@ $impl: JdkDelayQueue[T] {
         $var: uint64 n <- $cslf.heap.len();
         $var: uint64 i <- 0;
         $while (true) {
-            $var: uint64 l <- (i << 1) + 1;
+            $var: uint64 l <- (i <&s 1) + 1;
             $var: uint64 r <- l + 1;
             $var: uint64 best <- i;
             $if (l < n && $cslf.heap[l].deadline_ns < $cslf.heap[best].deadline_ns) { best <- l; }
@@ -739,7 +739,7 @@ $struct: JdkBitSet {
 
 $impl: JdkBitSet {
     $fn: new(nbits: uint64 = 64) -> JdkBitSet {
-        $var: uint64 nw <- (nbits + 63) >> 6;
+        $var: uint64 nw <- (nbits + 63) >&s 6;
         $var: $list[uint64] w <- [];
         $var: uint64 i <- 0;
         $while (i < nw) { w.push(0); i <- i + 1; }
@@ -751,22 +751,22 @@ $impl: JdkBitSet {
     }
 
     $mtd: set(bit_idx: uint64) -> void {
-        $var: uint64 wi <- bit_idx >> 6;
+        $var: uint64 wi <- bit_idx >&s 6;
         $cslf._ensure(wi);
-        $cslf.words[wi] <- $cslf.words[wi] | ((1 as uint64) << (bit_idx & 63));
+        $cslf.words[wi] <- $cslf.words[wi] | ((1 as uint64) <&s (bit_idx & 63));
     }
 
     $mtd: clear_bit(bit_idx: uint64) -> void {
-        $var: uint64 wi <- bit_idx >> 6;
+        $var: uint64 wi <- bit_idx >&s 6;
         $if (wi < $cslf.words.len()) {
-            $cslf.words[wi] <- $cslf.words[wi] & (~((1 as uint64) << (bit_idx & 63)));
+            $cslf.words[wi] <- $cslf.words[wi] & (~((1 as uint64) <&s (bit_idx & 63)));
         }
     }
 
     $mtd: get(bit_idx: uint64) -> bool {
-        $var: uint64 wi <- bit_idx >> 6;
+        $var: uint64 wi <- bit_idx >&s 6;
         $if (wi >= $cslf.words.len()) { $ret false; }
-        $ret (($cslf.words[wi] >> (bit_idx & 63)) & 1) != 0;
+        $ret (($cslf.words[wi] >&s (bit_idx & 63)) & 1) != 0;
     }
 
     $mtd: cardinality() -> uint64 {
@@ -827,7 +827,7 @@ $impl: JdkEnumSet {
 
     $mtd: add(ordinal: uint64) -> bool {
         $if (ordinal >= $cslf.universe_sz) { $ret false; }
-        $var: uint64 m <- (1 as uint64) << ordinal;
+        $var: uint64 m <- (1 as uint64) <&s ordinal;
         $var: bool is_new <- ($cslf.bits & m) == 0;
         $cslf.bits <- $cslf.bits | m;
         $ret is_new;
@@ -835,12 +835,12 @@ $impl: JdkEnumSet {
 
     $mtd: contains(ordinal: uint64) -> bool {
         $if (ordinal >= $cslf.universe_sz) { $ret false; }
-        $ret (($cslf.bits >> ordinal) & 1) != 0;
+        $ret (($cslf.bits >&s ordinal) & 1) != 0;
     }
 
     $mtd: remove(ordinal: uint64) -> bool {
         $if (ordinal >= $cslf.universe_sz) { $ret false; }
-        $var: uint64 m <- (1 as uint64) << ordinal;
+        $var: uint64 m <- (1 as uint64) <&s ordinal;
         $var: bool was <- ($cslf.bits & m) != 0;
         $cslf.bits <- $cslf.bits & (~m);
         $ret was;
@@ -870,7 +870,7 @@ $impl: JdkIdentityHashMap[V] {
 
     $mtd: put(obj_id: uint64, val: V) -> Option[V] {
         $var: uint64 mask <- $cslf.id_keys.len() - 1;
-        $var: uint64 idx <- ((obj_id * 0x9E3779B97F4A7C15) >> 32) & mask;
+        $var: uint64 idx <- ((obj_id * 0x9E3779B97F4A7C15) >&s 32) & mask;
         $var: uint64 step <- 0;
         $while (step < $cslf.id_keys.len()) {
             $if ($cslf.id_keys[idx] == DSA_NIL_U64) {
@@ -892,7 +892,7 @@ $impl: JdkIdentityHashMap[V] {
 
     $mtd: get(obj_id: uint64) -> Option[V] {
         $var: uint64 mask <- $cslf.id_keys.len() - 1;
-        $var: uint64 idx <- ((obj_id * 0x9E3779B97F4A7C15) >> 32) & mask;
+        $var: uint64 idx <- ((obj_id * 0x9E3779B97F4A7C15) >&s 32) & mask;
         $var: uint64 step <- 0;
         $while (step < $cslf.id_keys.len()) {
             $if ($cslf.id_keys[idx] == DSA_NIL_U64) { $ret Option::None; }
@@ -1130,7 +1130,7 @@ $impl: GuavaBloomFilter {
     $fn: new(num_bits: uint64 = 1024, num_hashes: uint32 = 5) -> GuavaBloomFilter {
         $var: uint64 nb <- dsa_next_pow2_u64(num_bits);
         $if (nb < 64) { nb <- 64; }
-        $var: uint64 nw <- nb >> 6;
+        $var: uint64 nw <- nb >&s 6;
         $var: $list[uint64] b <- [];
         $var: uint64 i <- 0;
         $while (i < nw) { b.push(0); i <- i + 1; }
@@ -1149,8 +1149,8 @@ $impl: GuavaBloomFilter {
         $var: uint32 i <- 0;
         $while (i < $cslf.num_hashes) {
             $var: uint64 bit <- (a + (i as uint64) * b) & mask;
-            $var: uint64 wi <- bit >> 6;
-            $var: uint64 m <- (1 as uint64) << (bit & 63);
+            $var: uint64 wi <- bit >&s 6;
+            $var: uint64 m <- (1 as uint64) <&s (bit & 63);
             $if (($cslf.bits[wi] & m) == 0) {
                 $cslf.bits[wi] <- $cslf.bits[wi] | m;
                 changed <- true;
@@ -1167,7 +1167,7 @@ $impl: GuavaBloomFilter {
         $var: uint32 i <- 0;
         $while (i < $cslf.num_hashes) {
             $var: uint64 bit <- (a + (i as uint64) * b) & mask;
-            $if ((($cslf.bits[bit >> 6] >> (bit & 63)) & 1) == 0) { $ret false; }
+            $if ((($cslf.bits[bit >&s 6] >&s (bit & 63)) & 1) == 0) { $ret false; }
             i <- i + 1;
         }
         $ret true;
@@ -1555,14 +1555,14 @@ $impl: JavaRoaringBitmap {
         $var: uint64 lo <- 0;
         $var: uint64 hi_i <- $cslf.chunks.len();
         $while (lo < hi_i) {
-            $var: uint64 mid <- lo + ((hi_i - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi_i - lo) >&s 1);
             $if ($cslf.chunks[mid].hi16 < hi) { lo <- mid + 1; } $else { hi_i <- mid; }
         }
         $ret lo;
     }
 
     $mtd: add(x: uint32) -> bool {
-        $var: uint16 hi <- ((x >> 16) & 0xFFFF) as uint16;
+        $var: uint16 hi <- ((x >&s 16) & 0xFFFF) as uint16;
         $var: uint16 lo16 <- (x & 0xFFFF) as uint16;
         $var: uint64 cpos <- $cslf._find_chunk(hi);
         $if (cpos == $cslf.chunks.len() || $cslf.chunks[cpos].hi16 != hi) {
@@ -1578,7 +1578,7 @@ $impl: JavaRoaringBitmap {
     }
 
     $mtd: contains(x: uint32) -> bool {
-        $var: uint16 hi <- ((x >> 16) & 0xFFFF) as uint16;
+        $var: uint16 hi <- ((x >&s 16) & 0xFFFF) as uint16;
         $var: uint16 lo16 <- (x & 0xFFFF) as uint16;
         $var: uint64 cpos <- $cslf._find_chunk(hi);
         $if (cpos == $cslf.chunks.len() || $cslf.chunks[cpos].hi16 != hi) { $ret false; }
@@ -1785,7 +1785,7 @@ $impl: VavrPriorityQueue[T] {
         h.push(val);
         $var: uint64 idx <- h.len() - 1;
         $while (idx > 0) {
-            $var: uint64 p <- (idx - 1) >> 1;
+            $var: uint64 p <- (idx - 1) >&s 1;
             $if (h[idx] < h[p]) {
                 $var: T tmp <- h[p]; h[p] <- h[idx]; h[idx] <- tmp;
                 idx <- p;

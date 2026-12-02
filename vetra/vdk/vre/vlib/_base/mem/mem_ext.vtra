@@ -144,13 +144,13 @@ $impl: VirtualPageTable {
     }
 
     $mtd: translate(vaddr: uint64, is_write: bool) -> int64 {
-        $var: uint64 vpn <- vaddr >> 12;
+        $var: uint64 vpn <- vaddr >&s 12;
         $var: uint64 off <- vaddr & 0xFFF;
         $var: uint64 t <- 0;
         $while (t < $cslf.tlb_vpn.len()) {
             $if ($cslf.tlb_vpn[t] == vpn) {
                 $cslf.tlb_hits <- $cslf.tlb_hits + 1;
-                $ret (($cslf.tlb_ppn[t] << 12) | off) $as int64;
+                $ret (($cslf.tlb_ppn[t] <&s 12) | off) $as int64;
             }
             t <- t + 1;
         }
@@ -167,7 +167,7 @@ $impl: VirtualPageTable {
                     $cslf.tlb_vpn.push(vpn);
                     $cslf.tlb_ppn.push($cslf.entries[i].ppn);
                 }
-                $ret (($cslf.entries[i].ppn << 12) | off) $as int64;
+                $ret (($cslf.entries[i].ppn <&s 12) | off) $as int64;
             }
             i <- i + 1;
         }
@@ -206,7 +206,7 @@ $impl: MemoryPoolArena64 {
     $mtd: alloc_slot() -> int64 {
         $var: uint64 i <- 0;
         $while (i < $cslf.capacity) {
-            $var: uint64 mask <- 1 << i;
+            $var: uint64 mask <- 1 <&s i;
             $if (($cslf.free_bitmap & mask) == 0) {
                 $cslf.free_bitmap <- $cslf.free_bitmap | mask;
                 $cslf.used_count <- $cslf.used_count + 1;
@@ -221,7 +221,7 @@ $impl: MemoryPoolArena64 {
         $if (addr < $cslf.base_addr || $cslf.slot_size == 0) { $ret false; }
         $var: uint64 idx <- (addr - $cslf.base_addr) / $cslf.slot_size;
         $if (idx >= $cslf.capacity) { $ret false; }
-        $var: uint64 mask <- 1 << idx;
+        $var: uint64 mask <- 1 <&s idx;
         $if (($cslf.free_bitmap & mask) == 0) { $ret false; }
         $cslf.free_bitmap <- $cslf.free_bitmap & (~mask);
         $cslf.used_count <- $cslf.used_count - 1;
@@ -478,8 +478,8 @@ $fn: mem_mem_ext_smoke_test() -> bool {
 
     $var: VirtualPageTable vpt <- VirtualPageTable::new(8);
     vpt.map_page(5, 99, 3);
-    $var: int64 pa <- vpt.translate((5 << 12) | 0x2A, true);
-    $if (pa != (((99 << 12) | 0x2A) $as int64)) { $ret false; }
+    $var: int64 pa <- vpt.translate((5 <&s 12) | 0x2A, true);
+    $if (pa != (((99 <&s 12) | 0x2A) $as int64)) { $ret false; }
 
     $var: MemoryPoolArena64 pool <- MemoryPoolArena64::new(0x4000, 64, 16);
     $var: int64 s0 <- pool.alloc_slot();

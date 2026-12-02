@@ -408,7 +408,7 @@ $impl: KDTree {
         $var: uint64 left <- lo;
         $var: uint64 right <- hi - 1;
         $while (left < right) {
-            $var: uint64 mid <- left + ((right - left) >> 1);
+            $var: uint64 mid <- left + ((right - left) >&s 1);
             $var: float64 pivot <- $cslf.points[indices[mid]][axis];
             $var: uint64 tmp_m <- indices[mid];
             indices[mid] <- indices[right];
@@ -448,7 +448,7 @@ $impl: KDTree {
             $ret nid;
         }
         $var: uint64 axis <- $cslf._pick_axis(indices, lo, hi, depth);
-        $var: uint64 mid <- lo + (count >> 1);
+        $var: uint64 mid <- lo + (count >&s 1);
         $cslf._partition_median(indices, lo, hi, mid, axis);
         $var: float64 sv <- $cslf.points[indices[mid]][axis];
         $var: uint64 nid2 <- $cslf.nodes.len();
@@ -1326,7 +1326,7 @@ $impl: FenwickTree {
     $mtd: lower_bound(target: int64) -> uint64 {
         $if ($cslf.n == 0) { $ret 0; }
         $var: uint64 step <- 1;
-        $while ((step << 1) <= $cslf.n) { step <- step << 1; }
+        $while ((step <&s 1) <= $cslf.n) { step <- step <&s 1; }
         $var: uint64 pos <- 0;
         $var: int64 acc <- 0;
         $while (step > 0) {
@@ -1335,7 +1335,7 @@ $impl: FenwickTree {
                 pos <- nxt;
                 acc <- acc + $cslf.bit_array[nxt];
             }
-            step <- step >> 1;
+            step <- step >&s 1;
         }
         $ret pos;
     }
@@ -1354,7 +1354,7 @@ $impl: SegmentTree {
             };
             $ret;
         }
-        $var: uint64 tm <- tl + ((tr - tl) >> 1);
+        $var: uint64 tm <- tl + ((tr - tl) >&s 1);
         $cslf._build_rec(2 * v, tl, tm, vals);
         $cslf._build_rec(2 * v + 1, tm + 1, tr, vals);
         $cslf.tree_buffer[v].sum_val <- $cslf.tree_buffer[2 * v].sum_val + $cslf.tree_buffer[2 * v + 1].sum_val;
@@ -1394,7 +1394,7 @@ $impl: SegmentTree {
     }
 
     $mtd: _push(v: uint64, tl: uint64, tr: uint64) -> void {
-        $var: uint64 tm <- tl + ((tr - tl) >> 1);
+        $var: uint64 tm <- tl + ((tr - tl) >&s 1);
         $var: uint64 l <- 2 * v;
         $var: uint64 r <- 2 * v + 1;
         $if ($cslf.tree_buffer[v].has_set) {
@@ -1416,7 +1416,7 @@ $impl: SegmentTree {
         $if (ql > tr || qr < tl) { $ret 0; }
         $if (ql <= tl && tr <= qr) { $ret $cslf.tree_buffer[v].sum_val; }
         $cslf._push(v, tl, tr);
-        $var: uint64 tm <- tl + ((tr - tl) >> 1);
+        $var: uint64 tm <- tl + ((tr - tl) >&s 1);
         $ret $cslf._query_rec(2 * v, tl, tm, ql, qr) + $cslf._query_rec(2 * v + 1, tm + 1, tr, ql, qr);
     }
 
@@ -1434,7 +1434,7 @@ $impl: SegmentTree {
             $ret;
         }
         $cslf._push(v, tl, tr);
-        $var: uint64 tm <- tl + ((tr - tl) >> 1);
+        $var: uint64 tm <- tl + ((tr - tl) >&s 1);
         $cslf._update_add_rec(2 * v, tl, tm, ql, qr, delta);
         $cslf._update_add_rec(2 * v + 1, tm + 1, tr, ql, qr, delta);
         $cslf.tree_buffer[v].sum_val <- $cslf.tree_buffer[2 * v].sum_val + $cslf.tree_buffer[2 * v + 1].sum_val;
@@ -1455,7 +1455,7 @@ $impl: SegmentTree {
             $ret;
         }
         $cslf._push(v, tl, tr);
-        $var: uint64 tm <- tl + ((tr - tl) >> 1);
+        $var: uint64 tm <- tl + ((tr - tl) >&s 1);
         $cslf._assign_rec(2 * v, tl, tm, ql, qr, val);
         $cslf._assign_rec(2 * v + 1, tm + 1, tr, ql, qr, val);
         $cslf.tree_buffer[v].sum_val <- $cslf.tree_buffer[2 * v].sum_val + $cslf.tree_buffer[2 * v + 1].sum_val;
@@ -1485,7 +1485,7 @@ $impl: SegmentTree {
             $if (tl == tr) { $ret (true, tl, cand); }
         }
         $cslf._push(v, tl, tr);
-        $var: uint64 tm <- tl + ((tr - tl) >> 1);
+        $var: uint64 tm <- tl + ((tr - tl) >&s 1);
         $var: (bool, uint64, int64) left_res <- $cslf._find_first_rec(2 * v, tl, tm, start_idx, acc_in, pred);
         $if (left_res.0) { $ret left_res; }
         $ret $cslf._find_first_rec(2 * v + 1, tm + 1, tr, start_idx, left_res.2, pred);
@@ -1541,8 +1541,8 @@ $impl: MonoidSegmentTree[T] {
                 r <- r - 1;
                 acc_r <- ($cslf.combine_fn)($cslf.tree[r], acc_r);
             }
-            l <- l >> 1;
-            r <- r >> 1;
+            l <- l >&s 1;
+            r <- r >&s 1;
         }
         $ret Result[T, AlgoError]::Ok(($cslf.combine_fn)(acc_l, acc_r));
     }
@@ -1554,7 +1554,7 @@ $impl: MonoidSegmentTree[T] {
         $var: uint64 pos <- idx + $cslf.n;
         $cslf.tree[pos] <- v;
         $while (pos > 1) {
-            pos <- pos >> 1;
+            pos <- pos >&s 1;
             $cslf.tree[pos] <- ($cslf.combine_fn)($cslf.tree[2 * pos], $cslf.tree[2 * pos + 1]);
         }
         $ret Result[void, AlgoError]::Ok(void);
@@ -1574,7 +1574,7 @@ $impl: SparseTable[T] {
         $var: $list[uint64] lg <- [0];
         $var: uint64 i <- 1;
         $while (i <= n) {
-            $if (i >= 2) { lg.push(lg[i >> 1] + 1); }
+            $if (i >= 2) { lg.push(lg[i >&s 1] + 1); }
             $else { lg.push(0); }
             i <- i + 1;
         }
@@ -1587,8 +1587,8 @@ $impl: SparseTable[T] {
             $var: uint64 max_k <- lg[n];
             $var: uint64 k <- 1;
             $while (k <= max_k) {
-                $var: uint64 span <- 1 << k;
-                $var: uint64 half <- span >> 1;
+                $var: uint64 span <- 1 <&s k;
+                $var: uint64 half <- span >&s 1;
                 $var: $list[T] row <- [];
                 $var: uint64 pos <- 0;
                 $while ((pos + span) <= n) {
@@ -1610,7 +1610,7 @@ $impl: SparseTable[T] {
         }
         $var: uint64 len <- hi - lo;
         $var: uint64 k <- $cslf.lg2[len];
-        $var: uint64 step <- 1 << k;
+        $var: uint64 step <- 1 <&s k;
         $ret Result[T, AlgoError]::Ok(($cslf.combine_fn)($cslf.table[k][lo], $cslf.table[k][hi - step]));
     }
 }
@@ -2081,7 +2081,7 @@ $fn: floyd_distinct_sample(population: uint64, k: uint64, rng: &mut AlgoRng) -> 
         $ret Result[$list[uint64], AlgoError]::Ok([]);
     }
     $var: uint64 cap <- 16;
-    $while (cap < (k * 4)) { cap <- cap << 1; }
+    $while (cap < (k * 4)) { cap <- cap <&s 1; }
     $var: uint64 mask <- cap - 1;
     $var: $list[_U64SetSlot] table <- [];
     $var: uint64 ti <- 0;
@@ -2367,7 +2367,7 @@ $fn: mo_offline_queries(arr: &$list[int64], q_lefts: &$list[uint64], q_rights: &
         $var: uint64 lo <- 0;
         $var: uint64 hi <- uniq.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if (uniq[mid] < target) { lo <- mid + 1; } $else { hi <- mid; }
         }
         comp.push(lo);
@@ -2515,7 +2515,7 @@ $fn: _ro_pbs_rec(
         $ret;
     }
 
-    $var: uint64 mid <- t_lo + ((t_hi - t_lo) >> 1);
+    $var: uint64 mid <- t_lo + ((t_hi - t_lo) >&s 1);
     $while (*cur_applied <= mid) {
         $var: uint64 u_idx <- *cur_applied;
         $if (u_idx < update_l.len()) {
@@ -2606,7 +2606,7 @@ $fn: parallel_binary_search_offline(
 
 $fn: _ro_cdq_rec(elems: &mut $list[_CdqElem], lo: uint64, hi: uint64, bit: &mut FenwickTree) -> void {
     $if ((hi - lo) <= 1) { $ret; }
-    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 mid <- lo + ((hi - lo) >&s 1);
     _ro_cdq_rec(elems, lo, mid, bit);
     _ro_cdq_rec(elems, mid, hi, bit);
 
@@ -2717,7 +2717,7 @@ $fn: cdq_divide_conquer_3d(xs: &$list[int64], ys: &$list[int64], zs: &$list[int6
         $var: uint64 lo <- 0;
         $var: uint64 hi <- z_uniq.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if (z_uniq[mid] < zv) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $if (elems.len() > 0 && xs[idx] == elems[elems.len() - 1].x && ys[idx] == elems[elems.len() - 1].y && lo == elems[elems.len() - 1].z_rank) {

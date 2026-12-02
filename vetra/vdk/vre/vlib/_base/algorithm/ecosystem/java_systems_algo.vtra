@@ -196,20 +196,20 @@ $fn: _sja_sort_u64(xs: &mut $list[uint64]) -> void {
 
 $fn: _sja_mix64(x_in: uint64) -> uint64 {
     $var: uint64 z <- x_in + 0x9E3779B97F4A7C15;
-    z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
-    z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
-    $ret z ^ (z >> 31);
+    z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >&s 31);
 }
 
 $fn: _sja_clz64(x_in: uint64) -> uint32 {
     $if (x_in == 0) { $ret 64; }
     $var: uint64 x <- x_in;
     $var: uint32 n <- 0;
-    $if ((x & 0xFFFFFFFF00000000) == 0) { n <- n + 32; x <- x << 32; }
-    $if ((x & 0xFFFF000000000000) == 0) { n <- n + 16; x <- x << 16; }
-    $if ((x & 0xFF00000000000000) == 0) { n <- n + 8; x <- x << 8; }
-    $if ((x & 0xF000000000000000) == 0) { n <- n + 4; x <- x << 4; }
-    $if ((x & 0xC000000000000000) == 0) { n <- n + 2; x <- x << 2; }
+    $if ((x & 0xFFFFFFFF00000000) == 0) { n <- n + 32; x <- x <&s 32; }
+    $if ((x & 0xFFFF000000000000) == 0) { n <- n + 16; x <- x <&s 16; }
+    $if ((x & 0xFF00000000000000) == 0) { n <- n + 8; x <- x <&s 8; }
+    $if ((x & 0xF000000000000000) == 0) { n <- n + 4; x <- x <&s 4; }
+    $if ((x & 0xC000000000000000) == 0) { n <- n + 2; x <- x <&s 2; }
     $if ((x & 0x8000000000000000) == 0) { n <- n + 1; }
     $ret n;
 }
@@ -235,7 +235,7 @@ $fn: _sja_lower_bound_posting(posting: &$list[LuceneScoredDoc], start: uint64, t
     $var: uint64 lo <- start;
     $var: uint64 hi <- posting.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (posting[mid].doc_id < target) {
             lo <- mid + 1;
         } $else {
@@ -253,13 +253,13 @@ $fn: _sja_gallop_u64(arr: &$list[uint64], start: uint64, target: uint64) -> uint
     $var: uint64 cur <- start + 1;
     $while ((cur < n) && (arr[cur] < target)) {
         prev <- cur;
-        step <- step << 1;
+        step <- step <&s 1;
         cur <- start + step;
     }
     $var: uint64 lo <- prev + 1;
     $var: uint64 hi <- algo_min_u64(cur + 1, n);
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (arr[mid] < target) {
             lo <- mid + 1;
         } $else {
@@ -542,7 +542,7 @@ $fn: lucene_block_max_wand_threshold(
                 # Sift up min-heap by score
                 $var: uint64 idx <- heap.len() - 1;
                 $while (idx > 0) {
-                    $var: uint64 p <- (idx - 1) >> 1;
+                    $var: uint64 p <- (idx - 1) >&s 1;
                     $if (heap[p].score <= heap[idx].score) { $break; }
                     $var: LuceneScoredDoc tmp <- heap[p];
                     heap[p] <- heap[idx];
@@ -859,7 +859,7 @@ $fn: lucene_vbyte_encode(val: uint64) -> $list[uint8] {
     $var: uint64 v <- val;
     $while (v >= 128) {
         out.push(((v & 0x7F) | 0x80) as uint8);
-        v <- v >> 7;
+        v <- v >&s 7;
     }
     out.push((v & 0x7F) as uint8);
     $ret out;
@@ -880,7 +880,7 @@ $fn: lucene_vbyte_decode(bytes: &$list[uint8], offset: uint64) -> Result[LuceneD
         $if ((count == 10) && ((b & 0x7F) > 1)) {
             $ret Result[LuceneDecodeResult, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
         }
-        val <- val | (((b & 0x7F) as uint64) << (shift as uint64));
+        val <- val | (((b & 0x7F) as uint64) <&s (shift as uint64));
         $if ((b & 0x80) == 0) {
             $ret Result[LuceneDecodeResult, AlgoError]::Ok(LuceneDecodeResult {
                 value:      val,
@@ -897,14 +897,14 @@ $fn: lucene_vbyte_decode(bytes: &$list[uint8], offset: uint64) -> Result[LuceneD
 
 $fn: lucene_zigzag_encode(v: int64) -> uint64 {
     $if (v >= 0) {
-        $ret (v as uint64) << 1;
+        $ret (v as uint64) <&s 1;
     }
     $var: uint64 mag <- (0 as uint64) - (v as uint64);
-    $ret (mag << 1) - 1;
+    $ret (mag <&s 1) - 1;
 }
 
 $fn: lucene_zigzag_decode(v: uint64) -> int64 {
-    $var: uint64 half <- v >> 1;
+    $var: uint64 half <- v >&s 1;
     $if ((v & 1) == 0) {
         $ret half as int64;
     }
@@ -937,7 +937,7 @@ $fn: lucene_for_delta_encode(sorted_docs: &$list[uint64]) -> Result[$list[uint64
     $var: uint64 span <- max_d - min_d;
     $var: uint64 bw <- 0;
     $var: uint64 tmp <- span;
-    $while (tmp > 0) { bw <- bw + 1; tmp <- tmp >> 1; }
+    $while (tmp > 0) { bw <- bw + 1; tmp <- tmp >&s 1; }
 
     $var: $list[uint64] out <- [n, sorted_docs[0], min_d, bw];
     $if (bw == 0) {
@@ -951,7 +951,7 @@ $fn: lucene_for_delta_encode(sorted_docs: &$list[uint64]) -> Result[$list[uint64
     $while (i < deltas.len()) {
         $var: uint64 v <- deltas[i] - min_d;
         $var: uint64 rem_in_word <- 64 - cur_bit;
-        cur_word <- cur_word | (v << cur_bit);
+        cur_word <- cur_word | (v <&s cur_bit);
         $if (bw <= rem_in_word) {
             cur_bit <- cur_bit + bw;
             $if (cur_bit == 64) {
@@ -961,7 +961,7 @@ $fn: lucene_for_delta_encode(sorted_docs: &$list[uint64]) -> Result[$list[uint64
             }
         } $else {
             out.push(cur_word);
-            cur_word <- v >> rem_in_word;
+            cur_word <- v >&s rem_in_word;
             cur_bit <- bw - rem_in_word;
         }
         i <- i + 1;
@@ -1006,7 +1006,7 @@ $fn: lucene_for_delta_decode(encoded: &$list[uint64]) -> Result[$list[uint64], A
     }
 
     $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF;
-    $if (bw < 64) { mask <- (1 << bw) - 1; }
+    $if (bw < 64) { mask <- (1 <&s bw) - 1; }
 
     $var: uint64 word_idx <- 4;
     $var: uint64 bit_off <- 0;
@@ -1015,14 +1015,14 @@ $fn: lucene_for_delta_decode(encoded: &$list[uint64]) -> Result[$list[uint64], A
         $if (word_idx >= encoded.len()) {
             $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
         }
-        $var: uint64 val <- encoded[word_idx] >> bit_off;
+        $var: uint64 val <- encoded[word_idx] >&s bit_off;
         $var: uint64 rem_in_word <- 64 - bit_off;
         $if (bw > rem_in_word) {
             word_idx <- word_idx + 1;
             $if (word_idx >= encoded.len()) {
                 $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
             }
-            val <- val | (encoded[word_idx] << rem_in_word);
+            val <- val | (encoded[word_idx] <&s rem_in_word);
             bit_off <- bw - rem_in_word;
         } $else {
             bit_off <- bit_off + bw;
@@ -1046,7 +1046,7 @@ $fn: lucene_pfor_exception_count(deltas: &$list[uint64], bit_width: uint32) -> R
         $ret Result[uint64, AlgoError]::Ok(0);
     }
     $var: uint64 max_fit <- 0;
-    $if (bit_width > 0) { max_fit <- (1 << (bit_width as uint64)) - 1; }
+    $if (bit_width > 0) { max_fit <- (1 <&s (bit_width as uint64)) - 1; }
     $var: uint64 exc <- 0;
     $var: uint64 i <- 0;
     $while (i < deltas.len()) {
@@ -1176,7 +1176,7 @@ $fn: datasketches_kll_quantile(
     $var: uint64 total_w <- 0;
     $var: uint64 h <- 0;
     $while (h < levels.len()) {
-        $var: uint64 w <- 1 << h;
+        $var: uint64 w <- 1 <&s h;
         $var: uint64 j <- 0;
         $while (j < levels[h].len()) {
             items.push(_SjaKllItem { val: levels[h][j], weight: w });
@@ -1992,7 +1992,7 @@ $fn: calcite_selinger_join_order_cost(
         i <- i + 1;
     }
 
-    $var: uint64 total_masks <- 1 << n;
+    $var: uint64 total_masks <- 1 <&s n;
     $var: $list[float64] card <- _sja_fill_f64(total_masks, 1.0);
     $var: $list[float64] dp_cost <- _sja_fill_f64(total_masks, ALGO_INF_F64);
     $var: $list[uint64] best_left <- _sja_fill_u64(total_masks, 0);
@@ -2003,11 +2003,11 @@ $fn: calcite_selinger_join_order_cost(
         $var: float64 c <- 1.0;
         i <- 0;
         $while (i < n) {
-            $if (((mask >> i) & 1) != 0) {
+            $if (((mask >&s i) & 1) != 0) {
                 c <- c * rel_cardinalities[i];
                 $var: uint64 j <- i + 1;
                 $while (j < n) {
-                    $if (((mask >> j) & 1) != 0) {
+                    $if (((mask >&s j) & 1) != 0) {
                         c <- c * selectivity_matrix[i * n + j];
                     }
                     j <- j + 1;
@@ -2022,7 +2022,7 @@ $fn: calcite_selinger_join_order_cost(
 
     i <- 0;
     $while (i < n) {
-        dp_cost[1 << i] <- 0.0;
+        dp_cost[1 <&s i] <- 0.0;
         i <- i + 1;
     }
 
@@ -2055,7 +2055,7 @@ $fn: calcite_selinger_join_order_cost(
         st.pop();
         $if ((m & (m - 1)) == 0) {
             $var: uint64 bit <- 0;
-            $while (((m >> bit) & 1) == 0) { bit <- bit + 1; }
+            $while (((m >&s bit) & 1) == 0) { bit <- bit + 1; }
             order.push(bit);
         } $else {
             $var: uint64 left <- best_left[m];
@@ -2104,7 +2104,7 @@ $fn: calcite_distinct_count_ll(hashes: &$list[uint64], p_bits: uint32 = 10) -> R
     $if ((p_bits < 4) || (p_bits > 16)) {
         $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
-    $var: uint64 m <- 1 << (p_bits as uint64);
+    $var: uint64 m <- 1 <&s (p_bits as uint64);
     $var: $list[uint32] regs <- [];
     $var: uint64 i <- 0;
     $while (i < m) { regs.push(0); i <- i + 1; }
@@ -2114,8 +2114,8 @@ $fn: calcite_distinct_count_ll(hashes: &$list[uint64], p_bits: uint32 = 10) -> R
     i <- 0;
     $while (i < hashes.len()) {
         $var: uint64 h <- hashes[i];
-        $var: uint64 bucket <- h >> idx_shift;
-        $var: uint64 w <- (h << (p_bits as uint64)) | (1 << ((p_bits - 1) as uint64));
+        $var: uint64 bucket <- h >&s idx_shift;
+        $var: uint64 w <- (h <&s (p_bits as uint64)) | (1 <&s ((p_bits - 1) as uint64));
         $var: uint32 rho <- _sja_clz64(w) + 1;
         $if (rho > max_rho) { rho <- max_rho; }
         $if (rho > regs[bucket]) { regs[bucket] <- rho; }
@@ -2167,7 +2167,7 @@ $fn: cassandra_consistent_hash_token(
     $var: uint64 lo <- 0;
     $var: uint64 hi <- n;
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (ring_tokens[mid] < key_hash) {
             lo <- mid + 1;
         } $else {
@@ -2213,7 +2213,7 @@ $fn: cassandra_jump_consistent_hash(key: uint64, num_buckets: uint64) -> Result[
     $while (j < nb) {
         b <- j;
         k <- k * 2862933555777941757 + 1;
-        $var: float64 denom <- ((k >> 33) + 1) as float64;
+        $var: float64 denom <- ((k >&s 33) + 1) as float64;
         $var: float64 num <- ((b + 1) as float64) * 2147483648.0;
         j <- (num / denom) as int64;
     }
@@ -2222,10 +2222,10 @@ $fn: cassandra_jump_consistent_hash(key: uint64, num_buckets: uint64) -> Result[
 
 $fn: _sja_merkle_hash_range(hashes: &$list[uint64], lo: uint64, hi: uint64) -> uint64 {
     $if (lo + 1 >= hi) { $ret hashes[lo]; }
-    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 mid <- lo + ((hi - lo) >&s 1);
     $var: uint64 hl <- _sja_merkle_hash_range(hashes, lo, mid);
     $var: uint64 hr <- _sja_merkle_hash_range(hashes, mid, hi);
-    $var: uint64 rot_r <- (hr << 17) | (hr >> 47);
+    $var: uint64 rot_r <- (hr <&s 17) | (hr >&s 47);
     $ret _sja_mix64(hl ^ rot_r);
 }
 
@@ -2252,7 +2252,7 @@ $fn: cassandra_merkle_range_diff(
         $if (seg.lo + 1 >= seg.hi) {
             diff_leaves.push(seg.lo);
         } $else {
-            $var: uint64 mid <- seg.lo + ((seg.hi - seg.lo) >> 1);
+            $var: uint64 mid <- seg.lo + ((seg.hi - seg.lo) >&s 1);
             stack.push(_SjaMerkleSeg { lo: mid, hi: seg.hi });
             stack.push(_SjaMerkleSeg { lo: seg.lo, hi: mid });
         }
@@ -2277,13 +2277,13 @@ $fn: netty_crc16_ccitt(bytes: &$list[uint8]) -> uint16 {
     $var: uint16 crc <- 0xFFFF;
     $var: uint64 i <- 0;
     $while (i < bytes.len()) {
-        crc <- crc ^ ((bytes[i] as uint16) << 8);
+        crc <- crc ^ ((bytes[i] as uint16) <&s 8);
         $var: uint32 b <- 0;
         $while (b < 8) {
             $if ((crc & 0x8000) != 0) {
-                crc <- ((crc << 1) ^ 0x1021) & 0xFFFF;
+                crc <- ((crc <&s 1) ^ 0x1021) & 0xFFFF;
             } $else {
-                crc <- (crc << 1) & 0xFFFF;
+                crc <- (crc <&s 1) & 0xFFFF;
             }
             b <- b + 1;
         }

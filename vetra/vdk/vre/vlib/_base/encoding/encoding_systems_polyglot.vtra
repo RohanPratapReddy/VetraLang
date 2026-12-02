@@ -63,13 +63,13 @@ $impl: RustBincodeWireCodec {
     $mtd: write_u32(v: uint32) -> uint64 {
         $if ($cslf.little_endian) {
             $cslf.buf.push(v & 255);
-            $cslf.buf.push((v >> 8) & 255);
-            $cslf.buf.push((v >> 16) & 255);
-            $cslf.buf.push((v >> 24) & 255);
+            $cslf.buf.push((v >&s 8) & 255);
+            $cslf.buf.push((v >&s 16) & 255);
+            $cslf.buf.push((v >&s 24) & 255);
         } $else {
-            $cslf.buf.push((v >> 24) & 255);
-            $cslf.buf.push((v >> 16) & 255);
-            $cslf.buf.push((v >> 8) & 255);
+            $cslf.buf.push((v >&s 24) & 255);
+            $cslf.buf.push((v >&s 16) & 255);
+            $cslf.buf.push((v >&s 8) & 255);
             $cslf.buf.push(v & 255);
         }
         $ret 4;
@@ -83,9 +83,9 @@ $impl: RustBincodeWireCodec {
         $var: uint32 b3 <- $cslf.buf[$cslf.cursor + 3];
         $cslf.cursor <- $cslf.cursor + 4;
         $if ($cslf.little_endian) {
-            $ret b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+            $ret b0 | (b1 <&s 8) | (b2 <&s 16) | (b3 <&s 24);
         }
-        $ret (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+        $ret (b0 <&s 24) | (b1 <&s 16) | (b2 <&s 8) | b3;
     }
 
     $mtd: write_len_prefixed_bytes(data: $list[uint8]) -> uint64 {
@@ -114,7 +114,7 @@ $impl: RustPostcardVarint {
         $var: uint64 count <- 0;
         $while (v >= 128) {
             $cslf.wire.push((v & 127) | 128);
-            v <- v >> 7;
+            v <- v >&s 7;
             count <- count + 1;
         }
         $cslf.wire.push(v & 127);
@@ -127,7 +127,7 @@ $impl: RustPostcardVarint {
         $while ($cslf.pos < $cslf.wire.len() && shift <= 63) {
             $var: uint8 b <- $cslf.wire[$cslf.pos];
             $cslf.pos <- $cslf.pos + 1;
-            acc <- acc | ((b & 127) << shift);
+            acc <- acc | ((b & 127) <&s shift);
             $if ((b & 128) == 0) { $ret acc; }
             shift <- shift + 7;
         }
@@ -153,7 +153,7 @@ $impl: RustLz4BlockCodec {
         $if (match_len >= 4) { m_adj <- match_len - 4; }
         $var: uint32 m_nib <- 15;
         $if (m_adj < 15) { m_nib <- m_adj; }
-        out.push((l_nib << 4) | m_nib);
+        out.push((l_nib <&s 4) | m_nib);
         $if (lit_len >= 15) {
             $var: uint64 rem_l <- lit_len - 15;
             $while (rem_l >= 255) {
@@ -170,7 +170,7 @@ $impl: RustLz4BlockCodec {
         $cslf.literals_emitted <- $cslf.literals_emitted + lit_len;
         $if (offset > 0) {
             out.push(offset & 255);
-            out.push((offset >> 8) & 255);
+            out.push((offset >&s 8) & 255);
             $if (m_adj >= 15) {
                 $var: uint64 rem_m <- m_adj - 15;
                 $while (rem_m >= 255) {
@@ -207,19 +207,19 @@ $impl: RustZstdFrameHeader {
             window_size: 0
         };
         $if (hdr.len() < 5) { $ret z; }
-        z.magic <- hdr[0] | (hdr[1] << 8) | (hdr[2] << 16) | (hdr[3] << 24);
+        z.magic <- hdr[0] | (hdr[1] <&s 8) | (hdr[2] <&s 16) | (hdr[3] <&s 24);
         $if (z.magic != _ENCS_ZSTD_MAGIC) { $ret z; }
         $var: uint8 fhd <- hdr[4];
         z.dict_id_flag <- fhd & 3;
-        z.has_checksum <- ((fhd >> 2) & 1) == 1;
-        z.single_segment <- ((fhd >> 5) & 1) == 1;
-        z.fcs_flag <- (fhd >> 6) & 3;
+        z.has_checksum <- ((fhd >&s 2) & 1) == 1;
+        z.single_segment <- ((fhd >&s 5) & 1) == 1;
+        z.fcs_flag <- (fhd >&s 6) & 3;
         $var: uint64 pos <- 5;
         $if (!z.single_segment && pos < hdr.len()) {
             $var: uint8 wd <- hdr[pos];
-            $var: uint32 exp <- (wd >> 3) & 31;
+            $var: uint32 exp <- (wd >&s 3) & 31;
             $var: uint32 mant <- wd & 7;
-            $var: uint32 base <- 1 << (10 + exp);
+            $var: uint32 base <- 1 <&s (10 + exp);
             z.window_size <- base + (base / 8) * mant;
             pos <- pos + 1;
         }
@@ -227,7 +227,7 @@ $impl: RustZstdFrameHeader {
             z.content_size <- hdr[pos];
         } $else {
             $if (z.fcs_flag == 1 && pos + 2 <= hdr.len()) {
-                z.content_size <- (hdr[pos] | (hdr[pos + 1] << 8)) + 256;
+                z.content_size <- (hdr[pos] | (hdr[pos + 1] <&s 8)) + 256;
             }
         }
         $ret z;
@@ -583,9 +583,9 @@ $impl: RRdsXdrStreamHeader {
         # Check "X\n" or "B\n" or "A\n"
         $if ((hdr[0] == 88 || hdr[0] == 66 || hdr[0] == 65) && hdr[1] == 10) {
             r.format_char <- hdr[0];
-            r.format_version <- (hdr[2] << 24) | (hdr[3] << 16) | (hdr[4] << 8) | hdr[5];
-            r.writer_version <- (hdr[6] << 24) | (hdr[7] << 16) | (hdr[8] << 8) | hdr[9];
-            r.min_reader_version <- (hdr[10] << 24) | (hdr[11] << 16) | (hdr[12] << 8) | hdr[13];
+            r.format_version <- (hdr[2] <&s 24) | (hdr[3] <&s 16) | (hdr[4] <&s 8) | hdr[5];
+            r.writer_version <- (hdr[6] <&s 24) | (hdr[7] <&s 16) | (hdr[8] <&s 8) | hdr[9];
+            r.min_reader_version <- (hdr[10] <&s 24) | (hdr[11] <&s 16) | (hdr[12] <&s 8) | hdr[13];
             r.valid_header <- r.format_version >= 2 && r.format_version <= 3;
         }
         $ret r;

@@ -194,7 +194,7 @@ $impl: GoSignalNotifyContext {
 
     $mtd: deliver_signal(signo: uint32) -> bool {
         $if ($cslf.canceled || signo == 0 || signo > 64) { $ret false; }
-        $var: uint64 bit <- 1 << (signo - 1);
+        $var: uint64 bit <- 1 <&s (signo - 1);
         $if (($cslf.watched_mask & bit) != 0) {
             $cslf.canceled <- true;
             $cslf.cause_signal <- signo;
@@ -276,7 +276,7 @@ $impl: RustNixCapBitset {
 
     $mtd: raise_effective(cap_bit: uint32) -> bool {
         $if (cap_bit >= 64) { $ret false; }
-        $var: uint64 mask <- 1 << cap_bit;
+        $var: uint64 mask <- 1 <&s cap_bit;
         $if (($cslf.permitted & mask) == 0) { $ret false; }
         $cslf.effective <- $cslf.effective | mask;
         $ret true;
@@ -284,13 +284,13 @@ $impl: RustNixCapBitset {
 
     $mtd: drop_effective(cap_bit: uint32) -> void {
         $if (cap_bit < 64) {
-            $cslf.effective <- $cslf.effective & ~(1 << cap_bit);
+            $cslf.effective <- $cslf.effective & ~(1 <&s cap_bit);
         }
     }
 
     $mtd: has_effective(cap_bit: uint32) -> bool {
         $if (cap_bit >= 64) { $ret false; }
-        $ret ($cslf.effective & (1 << cap_bit)) != 0;
+        $ret ($cslf.effective & (1 <&s cap_bit)) != 0;
     }
 }
 
@@ -423,7 +423,7 @@ $impl: PyOsSchedAffinityMask {
         $var: uint64 mask <- 0;
         $var: uint32 i <- 0;
         $while (i < max_cpus && i < 64) {
-            mask <- mask | (1 << i);
+            mask <- mask | (1 <&s i);
             i <- i + 1;
         }
         $ret PyOsSchedAffinityMask { cpu_mask: mask, max_cpus: max_cpus };
@@ -431,7 +431,7 @@ $impl: PyOsSchedAffinityMask {
 
     $mtd: pin_cpu(cpu_id: uint32) -> bool {
         $if (cpu_id >= $cslf.max_cpus || cpu_id >= 64) { $ret false; }
-        $cslf.cpu_mask <- 1 << cpu_id;
+        $cslf.cpu_mask <- 1 <&s cpu_id;
         $ret true;
     }
 
@@ -439,7 +439,7 @@ $impl: PyOsSchedAffinityMask {
         $var: uint32 cnt <- 0;
         $var: uint32 i <- 0;
         $while (i < $cslf.max_cpus && i < 64) {
-            $if (($cslf.cpu_mask & (1 << i)) != 0) { cnt <- cnt + 1; }
+            $if (($cslf.cpu_mask & (1 <&s i)) != 0) { cnt <- cnt + 1; }
             i <- i + 1;
         }
         $ret cnt;

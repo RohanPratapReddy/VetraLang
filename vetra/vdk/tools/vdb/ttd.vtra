@@ -32,30 +32,30 @@ $struct: VttdHeader128 {
 
 $fn: _ttd_push_u16(out: &mut $list[uint8], v: uint16) -> void {
     out.push((v & 0xFF) as uint8);
-    out.push(((v >> 8) & 0xFF) as uint8);
+    out.push(((v >&s 8) & 0xFF) as uint8);
 }
 
 $fn: _ttd_push_u32(out: &mut $list[uint8], v: uint32) -> void {
     out.push((v & 0xFF) as uint8);
-    out.push(((v >> 8) & 0xFF) as uint8);
-    out.push(((v >> 16) & 0xFF) as uint8);
-    out.push(((v >> 24) & 0xFF) as uint8);
+    out.push(((v >&s 8) & 0xFF) as uint8);
+    out.push(((v >&s 16) & 0xFF) as uint8);
+    out.push(((v >&s 24) & 0xFF) as uint8);
 }
 
 $fn: _ttd_push_u64(out: &mut $list[uint8], v: uint64) -> void {
     _ttd_push_u32(out, (v & 0xFFFFFFFF) as uint32);
-    _ttd_push_u32(out, ((v >> 32) & 0xFFFFFFFF) as uint32);
+    _ttd_push_u32(out, ((v >&s 32) & 0xFFFFFFFF) as uint32);
 }
 
 $fn: _ttd_read_u32(buf: &$list[uint8], off: uint64) -> uint32 {
     $ret (buf[off] as uint32)
-       | ((buf[off + 1] as uint32) << 8)
-       | ((buf[off + 2] as uint32) << 16)
-       | ((buf[off + 3] as uint32) << 24);
+       | ((buf[off + 1] as uint32) <&s 8)
+       | ((buf[off + 2] as uint32) <&s 16)
+       | ((buf[off + 3] as uint32) <&s 24);
 }
 
 $fn: _ttd_read_u64(buf: &$list[uint8], off: uint64) -> uint64 {
-    $ret (_ttd_read_u32(buf, off) as uint64) | ((_ttd_read_u32(buf, off + 4) as uint64) << 32);
+    $ret (_ttd_read_u32(buf, off) as uint64) | ((_ttd_read_u32(buf, off + 4) as uint64) <&s 32);
 }
 
 $impl: VttdHeader128 {
@@ -110,8 +110,8 @@ $impl: VttdHeader128 {
         $if (mag != VTTD_MAGIC_LE) {
             $ret Result[VttdHeader128, DebugError]::Err(DebugError::ERR_DEBUG_CORE_FORMAT);
         }
-        $var: uint16 ver <- (buf[4] as uint16) | ((buf[5] as uint16) << 8);
-        $var: uint16 flg <- (buf[6] as uint16) | ((buf[7] as uint16) << 8);
+        $var: uint16 ver <- (buf[4] as uint16) | ((buf[5] as uint16) <&s 8);
+        $var: uint16 flg <- (buf[6] as uint16) | ((buf[7] as uint16) <&s 8);
         $var: uint8 aid <- buf[8];
         $var: $list[uint8] h <- [];
         $var: uint64 i <- 0;
@@ -233,7 +233,7 @@ $impl: VttdReplayer {
         $var: uint64 best <- 0;
         $var: bool found <- false;
         $while (lo <= hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if ($cslf.snapshots[mid].tick <= target_tick) {
                 best <- mid;
                 found <- true;

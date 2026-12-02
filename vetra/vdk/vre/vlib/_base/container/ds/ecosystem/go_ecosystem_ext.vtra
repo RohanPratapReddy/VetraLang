@@ -27,7 +27,7 @@ $fn: _goext_clz_u64(x: uint64) -> uint64 {
     $var: uint64 v <- x;
     $while ((v & 0x8000000000000000) == 0) {
         n <- n + 1;
-        v <- v << 1;
+        v <- v <&s 1;
     }
     $ret n;
 }
@@ -550,7 +550,7 @@ $impl: GoRoaringBitmap {
     $fn: new() -> GoRoaringBitmap { $ret GoRoaringBitmap { chunks: [] }; }
 
     $mtd: add(x: uint32) -> void {
-        $var: uint16 hi <- (x >> 16) as uint16;
+        $var: uint16 hi <- (x >&s 16) as uint16;
         $var: uint16 lo <- (x & 0xFFFF) as uint16;
         $var: uint64 i <- 0;
         $while (i < $cslf.chunks.len()) {
@@ -569,7 +569,7 @@ $impl: GoRoaringBitmap {
     }
 
     $mtd: contains(x: uint32) -> bool {
-        $var: uint16 hi <- (x >> 16) as uint16;
+        $var: uint16 hi <- (x >&s 16) as uint16;
         $var: uint16 lo <- (x & 0xFFFF) as uint16;
         $var: uint64 i <- 0;
         $while (i < $cslf.chunks.len()) {
@@ -610,7 +610,7 @@ $impl: GoRoaring64Bitmap {
     $fn: new() -> GoRoaring64Bitmap { $ret GoRoaring64Bitmap { chunks: [] }; }
 
     $mtd: add(x: uint64) -> void {
-        $var: uint64 hi <- x >> 16;
+        $var: uint64 hi <- x >&s 16;
         $var: uint16 lo <- (x & 0xFFFF) as uint16;
         $var: uint64 i <- 0;
         $while (i < $cslf.chunks.len()) {
@@ -629,7 +629,7 @@ $impl: GoRoaring64Bitmap {
     }
 
     $mtd: contains(x: uint64) -> bool {
-        $var: uint64 hi <- x >> 16;
+        $var: uint64 hi <- x >&s 16;
         $var: uint16 lo <- (x & 0xFFFF) as uint16;
         $var: uint64 i <- 0;
         $while (i < $cslf.chunks.len()) {
@@ -976,17 +976,17 @@ $impl: GoWorkivaBitArray {
 
     $mtd: set_bit(k: uint64) -> void {
         $if (k >= $cslf.cap_bits) { $ret; }
-        $cslf.words[k / 64] <- $cslf.words[k / 64] | ((1 as uint64) << (k % 64));
+        $cslf.words[k / 64] <- $cslf.words[k / 64] | ((1 as uint64) <&s (k % 64));
     }
 
     $mtd: clear_bit(k: uint64) -> void {
         $if (k >= $cslf.cap_bits) { $ret; }
-        $cslf.words[k / 64] <- $cslf.words[k / 64] & (~((1 as uint64) << (k % 64)));
+        $cslf.words[k / 64] <- $cslf.words[k / 64] & (~((1 as uint64) <&s (k % 64)));
     }
 
     $mtd: get_bit(k: uint64) -> bool {
         $if (k >= $cslf.cap_bits) { $ret false; }
-        $ret (($cslf.words[k / 64] >> (k % 64)) & 1) == 1;
+        $ret (($cslf.words[k / 64] >&s (k % 64)) & 1) == 1;
     }
 
     $mtd: popcount() -> uint64 {
@@ -1372,7 +1372,7 @@ $impl: GoAxiomHLL {
         $var: uint64 p <- precision;
         $if (p < 4) { p <- 4; }
         $if (p > 14) { p <- 14; }
-        $var: uint64 m <- (1 as uint64) << p;
+        $var: uint64 m <- (1 as uint64) <&s p;
         $var: $list[uint8] rs <- [];
         $var: uint64 i <- 0;
         $while (i < m) { rs.push(0); i <- i + 1; }
@@ -1381,8 +1381,8 @@ $impl: GoAxiomHLL {
 
     $mtd: insert(item: uint64) -> void {
         $var: uint64 hv <- $cslf.hasher.hash_u64(item);
-        $var: uint64 idx <- hv >> (64 - $cslf.precision);
-        $var: uint8 rho <- (_goext_clz_u64(hv << $cslf.precision) + 1) as uint8;
+        $var: uint64 idx <- hv >&s (64 - $cslf.precision);
+        $var: uint8 rho <- (_goext_clz_u64(hv <&s $cslf.precision) + 1) as uint8;
         $if (rho > $cslf.regs[idx]) { $cslf.regs[idx] <- rho; }
     }
 
@@ -1413,13 +1413,13 @@ $impl: GoKelindarBitmap {
     $mtd: set(bit: uint64) -> void {
         $var: uint64 wi <- bit / 64;
         $while ($cslf.words.len() <= wi) { $cslf.words.push(0); }
-        $cslf.words[wi] <- $cslf.words[wi] | ((1 as uint64) << (bit % 64));
+        $cslf.words[wi] <- $cslf.words[wi] | ((1 as uint64) <&s (bit % 64));
     }
 
     $mtd: contains(bit: uint64) -> bool {
         $var: uint64 wi <- bit / 64;
         $if (wi >= $cslf.words.len()) { $ret false; }
-        $ret (($cslf.words[wi] >> (bit % 64)) & 1) == 1;
+        $ret (($cslf.words[wi] >&s (bit % 64)) & 1) == 1;
     }
 
     $mtd: ones_count() -> uint64 {

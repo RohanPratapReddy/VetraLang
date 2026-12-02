@@ -165,7 +165,7 @@ $struct: NetIpV4Addr {
 
 $impl: NetIpV4Addr {
     $fn: from_octets(a: uint8, b: uint8, c: uint8, d: uint8) -> NetIpV4Addr {
-        $var: uint32 v <- ((a as uint32) << 24) | ((b as uint32) << 16) | ((c as uint32) << 8) | (d as uint32);
+        $var: uint32 v <- ((a as uint32) <&s 24) | ((b as uint32) <&s 16) | ((c as uint32) <&s 8) | (d as uint32);
         $ret NetIpV4Addr { octets_be: v };
     }
 
@@ -178,12 +178,12 @@ $impl: NetIpV4Addr {
     }
 
     $mtd: is_loopback() -> bool {
-        $ret (($cslf.octets_be >> 24) & 255) == 127;
+        $ret (($cslf.octets_be >&s 24) & 255) == 127;
     }
 
     $mtd: is_private() -> bool {
-        $var: uint32 b0 <- ($cslf.octets_be >> 24) & 255;
-        $var: uint32 b1 <- ($cslf.octets_be >> 16) & 255;
+        $var: uint32 b0 <- ($cslf.octets_be >&s 24) & 255;
+        $var: uint32 b1 <- ($cslf.octets_be >&s 16) & 255;
         $if (b0 == 10) {
             $ret true;
         }
@@ -197,7 +197,7 @@ $impl: NetIpV4Addr {
     }
 
     $mtd: is_multicast() -> bool {
-        $var: uint32 b0 <- ($cslf.octets_be >> 24) & 255;
+        $var: uint32 b0 <- ($cslf.octets_be >&s 24) & 255;
         $ret b0 >= 224 && b0 <= 239;
     }
 }
@@ -225,7 +225,7 @@ $impl: NetIpV6Addr {
     }
 
     $mtd: is_multicast() -> bool {
-        $ret (($cslf.hi >> 56) & 255) == 255;
+        $ret (($cslf.hi >&s 56) & 255) == 255;
     }
 }
 

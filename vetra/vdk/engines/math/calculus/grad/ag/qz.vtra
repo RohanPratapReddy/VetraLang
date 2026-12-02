@@ -583,7 +583,7 @@ $impl: AutogradTimeCoordScheduler {
     $mtd: issue_async_tc_lane(layer: uint64, allow_ff: bool) -> uint64 {
         $cslf.current_tc <- $cslf.current_tc + 1;
         $if (allow_ff) { $cslf.ff_speculative_enabled <- 1; }
-        $ret ($cslf.current_tc << 16) | (layer & 0xFFFF);
+        $ret ($cslf.current_tc <&s 16) | (layer & 0xFFFF);
     }
 
     # 2^k clones share one deduplicated quantized base (Origin) registered at Phase 0
@@ -803,7 +803,7 @@ $impl: Phase0Autograd {
         $match: r4 { Result[uint64, DunderError]::Err(e) => { $ret Result[uint32, DunderError]::Err(e); }, Result[uint64, DunderError]::Ok(_) => { applied <- applied + 1; } }
         $var: Result[uint64, DunderError] r5 <- k.apply_config(DUNDER_AG_FF, ($cslf.ff_theta * 1000.0) as uint64, $cslf.ff_strip_norm as uint64);
         $match: r5 { Result[uint64, DunderError]::Err(e) => { $ret Result[uint32, DunderError]::Err(e); }, Result[uint64, DunderError]::Ok(_) => { applied <- applied + 1; } }
-        $var: Result[uint64, DunderError] r6 <- k.apply_config(DUNDER_AG_JIT, ($cslf.jit_tier as uint64) | (($cslf.jit_osr_bypass as uint64) << 8) | (($cslf.jit_fuse_param_chg as uint64) << 9), $cslf.jit_precompile as uint64);
+        $var: Result[uint64, DunderError] r6 <- k.apply_config(DUNDER_AG_JIT, ($cslf.jit_tier as uint64) | (($cslf.jit_osr_bypass as uint64) <&s 8) | (($cslf.jit_fuse_param_chg as uint64) <&s 9), $cslf.jit_precompile as uint64);
         $match: r6 { Result[uint64, DunderError]::Err(e) => { $ret Result[uint32, DunderError]::Err(e); }, Result[uint64, DunderError]::Ok(_) => { applied <- applied + 1; } }
         $var: Result[uint64, DunderError] r7 <- k.apply_config(DUNDER_AG_SLOTS, $cslf.slot_names.len() as uint64, 0);
         $match: r7 { Result[uint64, DunderError]::Err(e) => { $ret Result[uint32, DunderError]::Err(e); }, Result[uint64, DunderError]::Ok(_) => { applied <- applied + 1; } }

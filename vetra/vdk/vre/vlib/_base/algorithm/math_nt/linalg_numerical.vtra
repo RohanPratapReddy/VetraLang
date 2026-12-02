@@ -108,10 +108,10 @@ $fn: _la_fft_core(re: &mut $list[float64], im: &mut $list[float64], invert: bool
     $var: uint64 i <- 1;
     $var: uint64 j <- 0;
     $while (i < n) {
-        $var: uint64 bit <- n >> 1;
+        $var: uint64 bit <- n >&s 1;
         $while ((j & bit) != 0) {
             j <- j ^ bit;
-            bit <- bit >> 1;
+            bit <- bit >&s 1;
         }
         j <- j ^ bit;
         $if (i < j) {
@@ -132,7 +132,7 @@ $fn: _la_fft_core(re: &mut $list[float64], im: &mut $list[float64], invert: bool
         $var: float64 ang <- sign * _LA_TAU / (len as float64);
         $var: float64 wlen_re <- _la_cos(ang);
         $var: float64 wlen_im <- _la_sin(ang);
-        $var: uint64 half <- len >> 1;
+        $var: uint64 half <- len >&s 1;
         $var: uint64 idx <- 0;
         $while (idx < n) {
             $var: float64 w_re <- 1.0;
@@ -157,7 +157,7 @@ $fn: _la_fft_core(re: &mut $list[float64], im: &mut $list[float64], invert: bool
             }
             idx <- idx + len;
         }
-        len <- len << 1;
+        len <- len <&s 1;
     }
 
     $if (invert) {
@@ -772,7 +772,7 @@ $fn: fft_convolve_f64(a: &$list[float64], b: &$list[float64]) -> Result[$list[fl
     }
     $var: uint64 out_len <- a.len() + b.len() - 1;
     $var: uint64 n <- 1;
-    $while (n < out_len) { n <- n << 1; }
+    $while (n < out_len) { n <- n <&s 1; }
 
     $var: $list[float64] fa_re <- [];
     $var: $list[float64] fa_im <- [];

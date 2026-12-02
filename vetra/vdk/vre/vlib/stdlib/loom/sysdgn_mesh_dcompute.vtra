@@ -127,7 +127,7 @@ $impl: SysdgnConsistentHashDbRouter {
     }
 
     $mtd: route_key_hash(key_hash: uint64) -> uint32 {
-        $var: uint64 mixed <- (key_hash * 2654435761) ^ (key_hash >> 16);
+        $var: uint64 mixed <- (key_hash * 2654435761) ^ (key_hash >&s 16);
         $ret (mixed % ($cslf.shard_count as uint64)) as uint32;
     }
 }
@@ -288,7 +288,7 @@ $impl: SysdgnServiceMeshRetryPolicy {
         $if (attempt >= $cslf.max_retries) {
             $ret 0;
         }
-        $var: uint32 delay <- $cslf.base_backoff_ms << (attempt as uint32);
+        $var: uint32 delay <- $cslf.base_backoff_ms <&s (attempt as uint32);
         $if (delay > $cslf.max_backoff_ms) {
             delay <- $cslf.max_backoff_ms;
         }

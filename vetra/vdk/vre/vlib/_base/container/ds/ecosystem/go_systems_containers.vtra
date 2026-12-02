@@ -22,9 +22,9 @@ $const: uint64  _SGO_SEED          <- 0x9E3779B97F4A7C15;
 
 $fn: _sgo_mix64(x: uint64, seed: uint64) -> uint64 {
     $var: uint64 z <- x + seed + 0x9E3779B97F4A7C15;
-    z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
-    z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
-    $ret z ^ (z >> 31);
+    z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >&s 31);
 }
 
 $fn: _sgo_hash_str(s: str, seed: uint64) -> uint64 {
@@ -90,7 +90,7 @@ $fn: _sgo_clz_u64(x: uint64) -> uint32 {
     $var: uint64 v <- x;
     $while ((v & 0x8000000000000000) == 0) {
         c <- c + 1;
-        v <- v << 1;
+        v <- v <&s 1;
     }
     $ret c;
 }
@@ -101,7 +101,7 @@ $fn: _sgo_ctz_u64(x: uint64) -> uint32 {
     $var: uint64 v <- x;
     $while ((v & 1) == 0) {
         c <- c + 1;
-        v <- v >> 1;
+        v <- v >&s 1;
     }
     $ret c;
 }
@@ -115,7 +115,7 @@ $fn: _sgo_f64_to_bits(v_in: float64) -> uint64 {
     $var: uint64 sign <- 0;
     $var: float64 v <- v_in;
     $if (v < 0.0) { sign <- 1; v <- -v; }
-    $if ((v * 0.5) == v) { $ret (sign << 63) | 0x7FF0000000000000; }
+    $if ((v * 0.5) == v) { $ret (sign <&s 63) | 0x7FF0000000000000; }
     $var: uint64 exp <- 1023;
     $var: float64 m <- v;
     $while (m >= 2.0 && exp < 2046) { m <- m * 0.5; exp <- exp + 1; }
@@ -128,27 +128,27 @@ $fn: _sgo_f64_to_bits(v_in: float64) -> uint64 {
         $var: uint32 b <- 0;
         $while (b < 52) {
             m <- m * 2.0;
-            mant <- mant << 1;
+            mant <- mant <&s 1;
             $if (m >= 1.0) { mant <- mant | 1; m <- m - 1.0; }
             b <- b + 1;
         }
-        $ret (sign << 63) | mant;
+        $ret (sign <&s 63) | mant;
     }
     m <- m - 1.0;
     $var: uint64 mant <- 0;
     $var: uint32 b <- 0;
     $while (b < 52) {
         m <- m * 2.0;
-        mant <- mant << 1;
+        mant <- mant <&s 1;
         $if (m >= 1.0) { mant <- mant | 1; m <- m - 1.0; }
         b <- b + 1;
     }
-    $ret (sign << 63) | (exp << 52) | mant;
+    $ret (sign <&s 63) | (exp <&s 52) | mant;
 }
 
 $fn: _sgo_bits_to_f64(bits: uint64) -> float64 {
-    $var: uint64 sign <- (bits >> 63) & 1;
-    $var: uint64 exp <- (bits >> 52) & 0x7FF;
+    $var: uint64 sign <- (bits >&s 63) & 1;
+    $var: uint64 exp <- (bits >&s 52) & 0x7FF;
     $var: uint64 mant <- bits & 0x000FFFFFFFFFFFFF;
     $if (exp == 0x7FF) {
         $if (mant != 0) { $ret 0.0 / 0.0; }
@@ -174,7 +174,7 @@ $fn: _sgo_bits_to_f64(bits: uint64) -> float64 {
         $var: uint64 p <- e as uint64;
         $while (p > 0) {
             $if ((p & 1) != 0) { val <- val * base; }
-            p <- p >> 1;
+            p <- p >&s 1;
             $if (p > 0) { base <- base * base; }
         }
     } $elif (e < 0) {
@@ -182,7 +182,7 @@ $fn: _sgo_bits_to_f64(bits: uint64) -> float64 {
         $var: uint64 p <- (-e) as uint64;
         $while (p > 0) {
             $if ((p & 1) != 0) { val <- val * base; }
-            p <- p >> 1;
+            p <- p >&s 1;
             $if (p > 0) { base <- base * base; }
         }
     }
@@ -778,8 +778,8 @@ $impl: PromXorChunk {
         $var: uint64 rem <- $cslf.bit_len & 7;
         $if (rem == 0) { $cslf.bits_buf.push(0); }
         $if ((b & 1) != 0) {
-            $var: uint64 bi <- $cslf.bit_len >> 3;
-            $cslf.bits_buf[bi] <- $cslf.bits_buf[bi] | (((1 as uint64) << (7 - rem)) as uint8);
+            $var: uint64 bi <- $cslf.bit_len >&s 3;
+            $cslf.bits_buf[bi] <- $cslf.bits_buf[bi] | (((1 as uint64) <&s (7 - rem)) as uint8);
         }
         $cslf.bit_len <- $cslf.bit_len + 1;
     }
@@ -788,21 +788,21 @@ $impl: PromXorChunk {
         $var: uint32 k <- nbits;
         $while (k > 0) {
             k <- k - 1;
-            $cslf._write_bit(((val >> (k as uint64)) & 1) as uint8);
+            $cslf._write_bit(((val >&s (k as uint64)) & 1) as uint8);
         }
     }
 
     $mtd: _read_bit(pos: uint64) -> uint8 {
-        $var: uint64 bi <- pos >> 3;
+        $var: uint64 bi <- pos >&s 3;
         $var: uint64 rem <- pos & 7;
-        $ret ((($cslf.bits_buf[bi] as uint64) >> (7 - rem)) & 1) as uint8;
+        $ret ((($cslf.bits_buf[bi] as uint64) >&s (7 - rem)) & 1) as uint8;
     }
 
     $mtd: _read_bits(pos_start: uint64, nbits: uint32) -> uint64 {
         $var: uint64 acc <- 0;
         $var: uint32 i <- 0;
         $while (i < nbits) {
-            acc <- (acc << 1) | ($cslf._read_bit(pos_start + (i as uint64)) as uint64);
+            acc <- (acc <&s 1) | ($cslf._read_bit(pos_start + (i as uint64)) as uint64);
             i <- i + 1;
         }
         $ret acc;
@@ -820,13 +820,13 @@ $impl: PromXorChunk {
             $if ($cslf.prev_lz != 255 && lz >= $cslf.prev_lz && tz >= $cslf.prev_tz) {
                 $cslf._write_bit(0);
                 $var: uint32 mbits <- 64 - $cslf.prev_lz - $cslf.prev_tz;
-                $cslf._write_bits(x >> ($cslf.prev_tz as uint64), mbits);
+                $cslf._write_bits(x >&s ($cslf.prev_tz as uint64), mbits);
             } $else {
                 $cslf._write_bit(1);
                 $var: uint32 mbits <- 64 - lz - tz;
                 $cslf._write_bits(lz as uint64, 5);
                 $cslf._write_bits((mbits - 1) as uint64, 6);
-                $cslf._write_bits(x >> (tz as uint64), mbits);
+                $cslf._write_bits(x >&s (tz as uint64), mbits);
                 $cslf.prev_lz <- lz;
                 $cslf.prev_tz <- tz;
             }
@@ -941,7 +941,7 @@ $impl: PromXorChunk {
                 $var: uint32 mbits <- 64 - dlz - dtz;
                 $var: uint64 xpart <- $cslf._read_bits(pos, mbits);
                 pos <- pos + (mbits as uint64);
-                cur_vb <- cur_vb ^ (xpart << (dtz as uint64));
+                cur_vb <- cur_vb ^ (xpart <&s (dtz as uint64));
             }
             out.push((cur_t, _sgo_bits_to_f64(cur_vb)));
             i <- i + 1;
@@ -1404,7 +1404,7 @@ $impl: K8sRateLimitingQueue {
         }
         $var: uint64 shift <- cnt;
         $if (shift > 30) { shift <- 30; }
-        $var: uint64 delay <- $cslf.base_delay_ms << shift;
+        $var: uint64 delay <- $cslf.base_delay_ms <&s shift;
         $if (delay > $cslf.max_delay_ms) { delay <- $cslf.max_delay_ms; }
         $cslf.add(item);
         $ret delay;
@@ -1776,13 +1776,13 @@ $impl: ValyalaByteBufferPool {
         $var: uint64 total <- 0;
         $var: uint64 i <- 0;
         $while (i < $cslf.calls.len()) {
-            $var: uint64 sz <- (64 as uint64) << i;
+            $var: uint64 sz <- (64 as uint64) <&s i;
             $var: uint64 weight <- $cslf.calls[i] * sz;
             total <- total + $cslf.calls[i];
             $if (weight > max_sum) { max_sum <- weight; def_idx <- i; }
             i <- i + 1;
         }
-        $cslf.default_size <- (64 as uint64) << def_idx;
+        $cslf.default_size <- (64 as uint64) <&s def_idx;
         # Max size covers 95th percentile bucket
         $var: uint64 target <- (total * 95) / 100;
         $var: uint64 acc <- 0;
@@ -1793,7 +1793,7 @@ $impl: ValyalaByteBufferPool {
             $if (acc >= target) { max_idx <- i; $break; }
             i <- i + 1;
         }
-        $cslf.max_size <- (64 as uint64) << max_idx;
+        $cslf.max_size <- (64 as uint64) <&s max_idx;
         $if ($cslf.max_size < $cslf.default_size) { $cslf.max_size <- $cslf.default_size; }
         $ret $cslf.default_size;
     }
@@ -1947,7 +1947,7 @@ $impl: CockroachSwissMap {
         $while (i < $cslf.ctrl.len()) {
             $if ($cslf.ctrl[i] < 0x80) {
                 $var: uint64 hv <- _sgo_mix64($cslf.keys[i], _SGO_SEED);
-                $var: uint8 h2 <- ((hv >> 57) & 0x7F) as uint8;
+                $var: uint8 h2 <- ((hv >&s 57) & 0x7F) as uint8;
                 $var: uint64 pos <- hv & mask;
                 $while (nc[pos] != _SGO_SWISS_EMPTY) { pos <- (pos + 1) & mask; }
                 nc[pos] <- h2;
@@ -1970,7 +1970,7 @@ $impl: CockroachSwissMap {
         }
         $var: uint64 mask <- $cslf.ctrl.len() - 1;
         $var: uint64 hv <- _sgo_mix64(k, _SGO_SEED);
-        $var: uint8 h2 <- ((hv >> 57) & 0x7F) as uint8;
+        $var: uint8 h2 <- ((hv >&s 57) & 0x7F) as uint8;
         $var: uint64 pos <- hv & mask;
         $var: uint64 first_del <- DSA_NIL_U64;
         $var: uint64 step <- 0;
@@ -2001,7 +2001,7 @@ $impl: CockroachSwissMap {
     $mtd: get(k: uint64) -> Option[int64] {
         $var: uint64 mask <- $cslf.ctrl.len() - 1;
         $var: uint64 hv <- _sgo_mix64(k, _SGO_SEED);
-        $var: uint8 h2 <- ((hv >> 57) & 0x7F) as uint8;
+        $var: uint8 h2 <- ((hv >&s 57) & 0x7F) as uint8;
         $var: uint64 pos <- hv & mask;
         $var: uint64 step <- 0;
         $while (step < $cslf.ctrl.len()) {
@@ -2017,7 +2017,7 @@ $impl: CockroachSwissMap {
     $mtd: delete(k: uint64) -> Option[int64] {
         $var: uint64 mask <- $cslf.ctrl.len() - 1;
         $var: uint64 hv <- _sgo_mix64(k, _SGO_SEED);
-        $var: uint8 h2 <- ((hv >> 57) & 0x7F) as uint8;
+        $var: uint8 h2 <- ((hv >&s 57) & 0x7F) as uint8;
         $var: uint64 pos <- hv & mask;
         $var: uint64 step <- 0;
         $while (step < $cslf.ctrl.len()) {
@@ -2189,17 +2189,17 @@ $impl: GoTinyLfu {
         $cslf.samples <- $cslf.samples + 1;
         $if ($cslf.samples >= $cslf.reset_threshold) {
             $var: uint64 i <- 0;
-            $while (i < $cslf.sketch.len()) { $cslf.sketch[i] <- $cslf.sketch[i] >> 1; i <- i + 1; }
+            $while (i < $cslf.sketch.len()) { $cslf.sketch[i] <- $cslf.sketch[i] >&s 1; i <- i + 1; }
             i <- 0;
             $while (i < $cslf.doorkeeper.len()) { $cslf.doorkeeper[i] <- 0; i <- i + 1; }
             $cslf.samples <- $cslf.samples / 2;
         }
         $var: uint64 b1 <- _sgo_mix64(k, 0x11) % $cslf.dk_bits;
         $var: uint64 b2 <- _sgo_mix64(k, 0x22) % $cslf.dk_bits;
-        $var: bool seen <- (($cslf.doorkeeper[b1 >> 6] >> (b1 & 63)) & 1) == 1
-                        && (($cslf.doorkeeper[b2 >> 6] >> (b2 & 63)) & 1) == 1;
-        $cslf.doorkeeper[b1 >> 6] <- $cslf.doorkeeper[b1 >> 6] | ((1 as uint64) << (b1 & 63));
-        $cslf.doorkeeper[b2 >> 6] <- $cslf.doorkeeper[b2 >> 6] | ((1 as uint64) << (b2 & 63));
+        $var: bool seen <- (($cslf.doorkeeper[b1 >&s 6] >&s (b1 & 63)) & 1) == 1
+                        && (($cslf.doorkeeper[b2 >&s 6] >&s (b2 & 63)) & 1) == 1;
+        $cslf.doorkeeper[b1 >&s 6] <- $cslf.doorkeeper[b1 >&s 6] | ((1 as uint64) <&s (b1 & 63));
+        $cslf.doorkeeper[b2 >&s 6] <- $cslf.doorkeeper[b2 >&s 6] | ((1 as uint64) <&s (b2 & 63));
         $if (!seen) { $ret; }
         $var: uint64 r <- 0;
         $while (r < 4) {
@@ -2222,7 +2222,7 @@ $impl: GoTinyLfu {
         $var: uint64 b1 <- _sgo_mix64(k, 0x11) % $cslf.dk_bits;
         $var: uint64 b2 <- _sgo_mix64(k, 0x22) % $cslf.dk_bits;
         $var: uint64 dk <- 0;
-        $if ((($cslf.doorkeeper[b1 >> 6] >> (b1 & 63)) & 1) == 1 && (($cslf.doorkeeper[b2 >> 6] >> (b2 & 63)) & 1) == 1) {
+        $if ((($cslf.doorkeeper[b1 >&s 6] >&s (b1 & 63)) & 1) == 1 && (($cslf.doorkeeper[b2 >&s 6] >&s (b2 & 63)) & 1) == 1) {
             dk <- 1;
         }
         $ret (best as uint64) + dk;
@@ -2274,7 +2274,7 @@ $impl: GoCuckooFilter {
     }
 
     $mtd: _fp(h: uint64) -> uint16 {
-        $var: uint16 fp <- ((h >> 48) & 0xFFFF) as uint16;
+        $var: uint16 fp <- ((h >&s 48) & 0xFFFF) as uint16;
         $if (fp == 0) { $ret 1; }
         $ret fp;
     }

@@ -1034,7 +1034,7 @@ $fn: feedback_arc_set(n: uint64, edges: &$list[AlgoEdge], exact: bool) -> Result
             $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_SIZE_LIMIT);
         }
         # Exact O(2^V V) subset DP minimizing backward edges
-        $var: uint64 lim <- 1 << n;
+        $var: uint64 lim <- 1 <&s n;
         $var: $list[uint64] dp <- _gt_fill_u64(lim, ALGO_NIL_U64);
         $var: $list[uint64] last_v <- _gt_fill_u64(lim, 0);
         dp[0] <- 0;
@@ -1043,16 +1043,16 @@ $fn: feedback_arc_set(n: uint64, edges: &$list[AlgoEdge], exact: bool) -> Result
             $if (dp[mask] != ALGO_NIL_U64) {
                 $var: uint64 v <- 0;
                 $while (v < n) {
-                    $if (((mask >> v) & 1) == 0) {
+                    $if (((mask >&s v) & 1) == 0) {
                         # Count edges from v back into mask
                         $var: uint64 back <- 0;
                         $var: uint64 ei <- 0;
                         $while (ei < edges.len()) {
                             $var: AlgoEdge e <- edges[ei];
-                            $if (e.u == v && e.v < n && ((mask >> e.v) & 1) != 0) { back <- back + 1; }
+                            $if (e.u == v && e.v < n && ((mask >&s e.v) & 1) != 0) { back <- back + 1; }
                             ei <- ei + 1;
                         }
-                        $var: uint64 nm <- mask | (1 << v);
+                        $var: uint64 nm <- mask | (1 <&s v);
                         $if (dp[mask] + back < dp[nm]) {
                             dp[nm] <- dp[mask] + back;
                             last_v[nm] <- v;
@@ -1070,7 +1070,7 @@ $fn: feedback_arc_set(n: uint64, edges: &$list[AlgoEdge], exact: bool) -> Result
             idx <- idx - 1;
             $var: uint64 v <- last_v[cur_m];
             pos[v] <- idx;
-            cur_m <- cur_m ^ (1 << v);
+            cur_m <- cur_m ^ (1 <&s v);
         }
         $var: $list[(uint64, uint64)] fas <- [];
         $var: uint64 ei <- 0;
@@ -1908,7 +1908,7 @@ $fn: rmat_graph(scale: uint32, edge_factor: uint64, a: float64, b: float64, c: f
     $if (scale > 20 || a < 0.0 || b < 0.0 || c < 0.0 || a + b + c > 1.0) {
         $ret Result[(uint64, $list[AlgoEdge]), GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_PARAM_RANGE);
     }
-    $var: uint64 n <- 1 << scale;
+    $var: uint64 n <- 1 <&s scale;
     $var: uint64 m <- edge_factor * n;
     $var: AlgoRng rng <- AlgoRng::new(seed);
     $var: $list[AlgoEdge] es <- [];
@@ -1918,8 +1918,8 @@ $fn: rmat_graph(scale: uint32, edge_factor: uint64, a: float64, b: float64, c: f
         $var: uint64 v <- 0;
         $var: uint32 bit <- 0;
         $while (bit < scale) {
-            u <- u << 1;
-            v <- v << 1;
+            u <- u <&s 1;
+            v <- v <&s 1;
             $var: float64 r <- rng.next_f64();
             $if (r < a) {
             } $elif (r < a + b) {
@@ -2197,13 +2197,13 @@ $fn: grid_2d_graph(rows: uint32, cols: uint32, periodic: bool) -> (uint64, $list
 
 $fn: hypercube_graph(dim_d: uint32) -> (uint64, $list[AlgoEdge]) {
     $if (dim_d > 20) { $ret (0, []); }
-    $var: uint64 n <- 1 << dim_d;
+    $var: uint64 n <- 1 <&s dim_d;
     $var: $list[AlgoEdge] es <- [];
     $var: uint64 u <- 0;
     $while (u < n) {
         $var: uint32 b <- 0;
         $while (b < dim_d) {
-            $var: uint64 v <- u ^ (1 << b);
+            $var: uint64 v <- u ^ (1 <&s b);
             $if (u < v) { es.push(AlgoEdge { u: u, v: v, weight: 1.0 }); }
             b <- b + 1;
         }

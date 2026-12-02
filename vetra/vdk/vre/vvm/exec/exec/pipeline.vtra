@@ -183,11 +183,11 @@ $impl: PipelineWaitlist {
 
     # Route 0x25 $sync / $async / $p0..$p2 keyword words into pi0..pi3 lanes
     $fn: route_kw_0x25_lane(word64: uint64, qos_ring: uint8) -> Result[PipelineLane, ExecEngineError] {
-        $var: uint8 msb <- ((word64 >> 56) & 0xFF) as uint8;
+        $var: uint8 msb <- ((word64 >&s 56) & 0xFF) as uint8;
         $if (msb != KW_MSB_0X25) {
             $ret Result[PipelineLane, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TC_CONFIG_INVALID);
         }
-        $var: uint16 kw_id <- ((word64 >> 16) & 0xFFFF) as uint16;
+        $var: uint16 kw_id <- ((word64 >&s 16) & 0xFFFF) as uint16;
         $if (kw_id == KW_ID_SYNC) {
             $ret Result[PipelineLane, ExecEngineError]::Ok(PipelineLane::Pi0Kernel);
         }

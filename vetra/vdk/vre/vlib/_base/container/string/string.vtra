@@ -294,21 +294,21 @@ $fn: char32_encode_utf8(uint32 c) -> $list[uint8] {
     $if (c <= 127) { $ret [c as uint8]; }
     $if (c <= 2047) {
         $ret [
-            (192 | (c >> 6)) as uint8,
+            (192 | (c >&s 6)) as uint8,
             (128 | (c & 63)) as uint8
         ];
     }
     $if (c <= 65535) {
         $ret [
-            (224 | (c >> 12)) as uint8,
-            (128 | ((c >> 6) & 63)) as uint8,
+            (224 | (c >&s 12)) as uint8,
+            (128 | ((c >&s 6) & 63)) as uint8,
             (128 | (c & 63)) as uint8
         ];
     }
     $ret [
-        (240 | (c >> 18)) as uint8,
-        (128 | ((c >> 12) & 63)) as uint8,
-        (128 | ((c >> 6) & 63)) as uint8,
+        (240 | (c >&s 18)) as uint8,
+        (128 | ((c >&s 12) & 63)) as uint8,
+        (128 | ((c >&s 6) & 63)) as uint8,
         (128 | (c & 63)) as uint8
     ];
 }
@@ -318,7 +318,7 @@ $fn: char32_encode_utf16(uint32 c) -> $list[uint16] {
     $if (c <= 65535) { $ret [c as uint16]; }
     $var: uint32 adj <- c - 65536;
     $ret [
-        (55296 + (adj >> 10)) as uint16,
+        (55296 + (adj >&s 10)) as uint16,
         (56320 + (adj & 1023)) as uint16
     ];
 }
@@ -423,19 +423,19 @@ $fn: _decode_utf8_at($list[uint8] raw, uint64 pos) -> DecodedScalar {
         $ret DecodedScalar { scalar: b0 as uint32, byte_len: 1 };
     }
     $if (b0 >= 194 && b0 <= 223 && pos + 1 < raw.len()) {
-        $var: uint32 cp <- (((b0 & 31) as uint32) << 6) | ((raw[pos + 1] & 63) as uint32);
+        $var: uint32 cp <- (((b0 & 31) as uint32) <&s 6) | ((raw[pos + 1] & 63) as uint32);
         $ret DecodedScalar { scalar: cp, byte_len: 2 };
     }
     $if (b0 >= 224 && b0 <= 239 && pos + 2 < raw.len()) {
-        $var: uint32 cp <- (((b0 & 15) as uint32) << 12)
-            | (((raw[pos + 1] & 63) as uint32) << 6)
+        $var: uint32 cp <- (((b0 & 15) as uint32) <&s 12)
+            | (((raw[pos + 1] & 63) as uint32) <&s 6)
             | ((raw[pos + 2] & 63) as uint32);
         $ret DecodedScalar { scalar: cp, byte_len: 3 };
     }
     $if (b0 >= 240 && b0 <= 244 && pos + 3 < raw.len()) {
-        $var: uint32 cp <- (((b0 & 7) as uint32) << 18)
-            | (((raw[pos + 1] & 63) as uint32) << 12)
-            | (((raw[pos + 2] & 63) as uint32) << 6)
+        $var: uint32 cp <- (((b0 & 7) as uint32) <&s 18)
+            | (((raw[pos + 1] & 63) as uint32) <&s 12)
+            | (((raw[pos + 2] & 63) as uint32) <&s 6)
             | ((raw[pos + 3] & 63) as uint32);
         $ret DecodedScalar { scalar: cp, byte_len: 4 };
     }
@@ -537,7 +537,7 @@ $fn: from_utf8_escape($list[uint8] raw) -> VetraStr {
                 $while (j < e.valid_up_to) { out.push(tail[j]); j += 1; }
                 $var: uint8 bad <- tail[e.valid_up_to];
                 out.push(92); out.push(120);
-                out.push(_hex_nibble((bad >> 4) & 15));
+                out.push(_hex_nibble((bad >&s 4) & 15));
                 out.push(_hex_nibble(bad & 15));
                 pos <- pos + e.valid_up_to + 1;
             }
@@ -559,7 +559,7 @@ $fn: from_utf16($list[uint16] units) -> Result[VetraStr, Utf16Error] {
             $if (lo < 56320 || lo > 57343) {
                 $ret Result[VetraStr, Utf16Error]::Err(Utf16Error { unit_index: i, bad_unit: u });
             }
-            $var: uint32 cp <- 65536 + (((u - 55296) as uint32) << 10) + ((lo - 56320) as uint32);
+            $var: uint32 cp <- 65536 + (((u - 55296) as uint32) <&s 10) + ((lo - 56320) as uint32);
             $var: $list[uint8] enc <- char32_encode_utf8(cp);
             $var: uint64 j <- 0;
             $while (j < enc.len()) { out.push(enc[j]); j += 1; }
@@ -582,7 +582,7 @@ $fn: from_utf16_lossy($list[uint16] units) -> VetraStr {
     $while (i < units.len()) {
         $var: uint16 u <- units[i];
         $if (u >= 55296 && u <= 56319 && i + 1 < units.len() && units[i + 1] >= 56320 && units[i + 1] <= 57343) {
-            $var: uint32 cp <- 65536 + (((u - 55296) as uint32) << 10) + ((units[i + 1] - 56320) as uint32);
+            $var: uint32 cp <- 65536 + (((u - 55296) as uint32) <&s 10) + ((units[i + 1] - 56320) as uint32);
             $var: $list[uint8] enc <- char32_encode_utf8(cp);
             $var: uint64 j <- 0;
             $while (j < enc.len()) { out.push(enc[j]); j += 1; }

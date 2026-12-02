@@ -18,14 +18,14 @@ $impl: SimdMask {
         }
         $var: uint32 valid_mask <- 0xFFFFFFFF;
         $if (lane_count < 32) {
-            valid_mask <- ((1 as uint32) << lane_count) - 1;
+            valid_mask <- ((1 as uint32) <&s lane_count) - 1;
         }
         $ret Result[SimdMask, SimdError]::Ok(SimdMask { bits: bits & valid_mask, lane_count: lane_count });
     }
 
     $mtd: lane_active(idx: uint8) -> bool {
         $if (idx >= $cslf.lane_count) { $ret false; }
-        $ret (($cslf.bits >> idx) & 1) != 0;
+        $ret (($cslf.bits >&s idx) & 1) != 0;
     }
 
     $mtd: count_ones() -> uint32 {
@@ -229,7 +229,7 @@ $impl: SimdVecU8x32 {
         $var: uint32 i <- 0;
         $while (i < 32 && i < ($cslf.bytes.len() as uint32)) {
             $if ($cslf.bytes[i as uint64] == needle) {
-                bits <- bits | ((1 as uint32) << i);
+                bits <- bits | ((1 as uint32) <&s i);
             }
             i <- i + 1;
         }

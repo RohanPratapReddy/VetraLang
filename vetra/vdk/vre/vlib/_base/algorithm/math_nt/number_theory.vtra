@@ -21,10 +21,10 @@ $fn: _nt_abs_i64_to_u64(x: int64) -> uint64 {
 $fn: _nt_isqrt_u64(n: uint64) -> uint64 {
     $if (n <= 1) { $ret n; }
     $var: uint64 x <- n;
-    $var: uint64 y <- (x + (n / x)) >> 1;
+    $var: uint64 y <- (x + (n / x)) >&s 1;
     $while (y < x) {
         x <- y;
-        y <- (x + (n / x)) >> 1;
+        y <- (x + (n / x)) >&s 1;
     }
     $ret x;
 }
@@ -65,9 +65,9 @@ $struct: _BsgsSlot {
 
 $fn: _nt_hash_u64(x: uint64) -> uint64 {
     $var: uint64 z <- x + 0x9E3779B97F4A7C15;
-    z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
-    z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
-    $ret z ^ (z >> 31);
+    z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >&s 31);
 }
 
 $fn: _nt_rho_split(n: uint64, seed: uint64) -> uint64 {
@@ -107,7 +107,7 @@ $fn: _nt_rho_split(n: uint64, seed: uint64) -> uint64 {
             g <- nt_gcd_u64(q, n);
             k <- k + m;
         }
-        r <- r << 1;
+        r <- r <&s 1;
         $if (r > 0x10000000) { $break; }
     }
 
@@ -250,16 +250,16 @@ $fn: nt_gcd_u64(a: uint64, b: uint64) -> uint64 {
     $var: uint64 ub <- b;
     $var: uint32 shift <- 0;
     $while (((ua | ub) & 1) == 0) {
-        ua <- ua >> 1;
-        ub <- ub >> 1;
+        ua <- ua >&s 1;
+        ub <- ub >&s 1;
         shift <- shift + 1;
     }
     $while ((ua & 1) == 0) {
-        ua <- ua >> 1;
+        ua <- ua >&s 1;
     }
     $while (ub != 0) {
         $while ((ub & 1) == 0) {
-            ub <- ub >> 1;
+            ub <- ub >&s 1;
         }
         $if (ua > ub) {
             $var: uint64 tmp <- ua;
@@ -268,7 +268,7 @@ $fn: nt_gcd_u64(a: uint64, b: uint64) -> uint64 {
         }
         ub <- ub - ua;
     }
-    $ret ua << shift;
+    $ret ua <&s shift;
 }
 
 $fn: nt_lcm_u64(a: uint64, b: uint64) -> uint64 {
@@ -307,17 +307,17 @@ $fn: midpoint_i64(a: int64, b: int64) -> int64 {
     $var: uint64 ub <- b as uint64;
     $if (a > b) {
         $var: uint64 diff <- ua - ub;
-        $ret (ua - (diff >> 1)) as int64;
+        $ret (ua - (diff >&s 1)) as int64;
     }
     $var: uint64 diff2 <- ub - ua;
-    $ret (ua + (diff2 >> 1)) as int64;
+    $ret (ua + (diff2 >&s 1)) as int64;
 }
 
 $fn: midpoint_u64(a: uint64, b: uint64) -> uint64 {
     $if (a > b) {
-        $ret a - ((a - b) >> 1);
+        $ret a - ((a - b) >&s 1);
     }
-    $ret a + ((b - a) >> 1);
+    $ret a + ((b - a) >&s 1);
 }
 
 $fn: midpoint_f64(a: float64, b: float64) -> float64 {
@@ -447,7 +447,7 @@ $fn: mod_pow_u64(base: uint64, exp: uint64, mod_val: uint64) -> uint64 {
             res <- mod_mul_u128_safe(res, b, mod_val);
         }
         b <- mod_mul_u128_safe(b, b, mod_val);
-        e <- e >> 1;
+        e <- e >&s 1;
     }
     $ret res;
 }
@@ -581,7 +581,7 @@ $fn: miller_rabin_is_prime(n: uint64) -> bool {
     $var: uint64 d <- n - 1;
     $var: uint32 s <- 0;
     $while ((d & 1) == 0) {
-        d <- d >> 1;
+        d <- d >&s 1;
         s <- s + 1;
     }
     # Deterministic Sinclair 2011 7-witness base set valid for all uint64
@@ -616,7 +616,7 @@ $fn: pollard_rho_factor(n: uint64) -> $list[uint64] {
     $var: uint64 rem <- n;
     $while ((rem & 1) == 0) {
         factors.push(2);
-        rem <- rem >> 1;
+        rem <- rem >&s 1;
     }
     $var: $list[uint64] small_p <- [3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37];
     $var: uint64 si <- 0;
@@ -730,7 +730,7 @@ $fn: discrete_log_bsgs(a: uint64, b: uint64, m: uint64) -> Result[Option[uint64]
     $var: uint64 step_n <- _nt_isqrt_u64(mod_cur) + 1;
     $var: uint64 cap <- 16;
     $while (cap < (step_n * 2)) {
-        cap <- cap << 1;
+        cap <- cap <&s 1;
     }
     $var: uint64 mask <- cap - 1;
     $var: $list[_BsgsSlot] table <- [];
@@ -822,28 +822,28 @@ $fn: tonelli_shanks_sqrt_mod(n: uint64, p: uint64) -> Result[Option[uint64], Alg
     $if (a == 0) {
         $ret Result[Option[uint64], AlgoError]::Ok(Option[uint64]::Some(0));
     }
-    $if (mod_pow_u64(a, (p - 1) >> 1, p) != 1) {
+    $if (mod_pow_u64(a, (p - 1) >&s 1, p) != 1) {
         $ret Result[Option[uint64], AlgoError]::Ok(Option[uint64]::None);
     }
     $if ((p & 3) == 3) {
-        $var: uint64 r3 <- mod_pow_u64(a, (p + 1) >> 2, p);
+        $var: uint64 r3 <- mod_pow_u64(a, (p + 1) >&s 2, p);
         $ret Result[Option[uint64], AlgoError]::Ok(Option[uint64]::Some(r3));
     }
 
     $var: uint64 q <- p - 1;
     $var: uint32 s <- 0;
     $while ((q & 1) == 0) {
-        q <- q >> 1;
+        q <- q >&s 1;
         s <- s + 1;
     }
     $var: uint64 z <- 2;
-    $while (mod_pow_u64(z, (p - 1) >> 1, p) != (p - 1)) {
+    $while (mod_pow_u64(z, (p - 1) >&s 1, p) != (p - 1)) {
         z <- z + 1;
     }
     $var: uint32 m <- s;
     $var: uint64 c <- mod_pow_u64(z, q, p);
     $var: uint64 t <- mod_pow_u64(a, q, p);
-    $var: uint64 r <- mod_pow_u64(a, (q + 1) >> 1, p);
+    $var: uint64 r <- mod_pow_u64(a, (q + 1) >&s 1, p);
 
     $while (t != 1) {
         $var: uint32 i <- 0;
@@ -918,7 +918,7 @@ $fn: matrix_pow_mod(mat: &$list[int64], n: uint64, exp: uint64, mod_val: int64) 
             }
             res <- prod;
         }
-        e <- e >> 1;
+        e <- e >&s 1;
         $if (e > 0) {
             $var: $list[int64] sq <- [];
             $var: uint64 z <- 0;
@@ -968,10 +968,10 @@ $fn: ntt_transform_i64(a: &mut $list[int64], invert: bool, mod_val: int64, prim_
     $var: uint64 i <- 1;
     $var: uint64 j <- 0;
     $while (i < n) {
-        $var: uint64 bit <- n >> 1;
+        $var: uint64 bit <- n >&s 1;
         $while ((j & bit) != 0) {
             j <- j ^ bit;
-            bit <- bit >> 1;
+            bit <- bit >&s 1;
         }
         j <- j ^ bit;
         $if (i < j) {
@@ -995,7 +995,7 @@ $fn: ntt_transform_i64(a: &mut $list[int64], invert: bool, mod_val: int64, prim_
         $var: uint64 root_base <- prim_root as uint64;
         $if (invert) { root_base <- inv_root as uint64; }
         $var: int64 wlen <- mod_pow_u64(root_base, ((mod_val - 1) as uint64) / len, mod_val as uint64) as int64;
-        $var: uint64 half <- len >> 1;
+        $var: uint64 half <- len >&s 1;
         $var: uint64 idx <- 0;
         $while (idx < n) {
             $var: int64 w <- 1;
@@ -1014,7 +1014,7 @@ $fn: ntt_transform_i64(a: &mut $list[int64], invert: bool, mod_val: int64, prim_
             }
             idx <- idx + len;
         }
-        len <- len << 1;
+        len <- len <&s 1;
     }
 
     $if (invert) {

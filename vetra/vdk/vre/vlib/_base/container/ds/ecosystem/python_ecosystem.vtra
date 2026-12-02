@@ -61,7 +61,7 @@ $impl: _PyEcoHashMap[K, V] {
                 $var: uint64 slot <- hv & mask;
                 $while (nidx[slot] >= 0) {
                     slot <- ((slot * 5) + 1 + perturb) & mask;
-                    perturb <- perturb >> 5;
+                    perturb <- perturb >&s 5;
                 }
                 nidx[slot] <- di as int64;
             }
@@ -92,7 +92,7 @@ $impl: _PyEcoHashMap[K, V] {
                 }
             }
             slot <- ((slot * 5) + 1 + perturb) & mask;
-            perturb <- perturb >> 5;
+            perturb <- perturb >&s 5;
         }
     }
 
@@ -247,7 +247,7 @@ $impl: PySortedList[T] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.maxes.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if ($cslf.maxes[mid] < val) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $ret lo;
@@ -257,7 +257,7 @@ $impl: PySortedList[T] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.maxes.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if (val < $cslf.maxes[mid]) { hi <- mid; } $else { lo <- mid + 1; }
         }
         $ret lo;
@@ -267,7 +267,7 @@ $impl: PySortedList[T] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.lists[pos].len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if ($cslf.lists[pos][mid] < val) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $ret lo;
@@ -277,7 +277,7 @@ $impl: PySortedList[T] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.lists[pos].len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if (val < $cslf.lists[pos][mid]) { hi <- mid; } $else { lo <- mid + 1; }
         }
         $ret lo;
@@ -701,7 +701,7 @@ $impl: PySortedKeyList[K, V] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.maxes.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if ($cslf.maxes[mid] < k) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $ret lo;
@@ -711,7 +711,7 @@ $impl: PySortedKeyList[K, V] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.maxes.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if (k < $cslf.maxes[mid]) { hi <- mid; } $else { lo <- mid + 1; }
         }
         $ret lo;
@@ -721,7 +721,7 @@ $impl: PySortedKeyList[K, V] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.lists[pos].len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if ($cslf.lists[pos][mid].key < k) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $ret lo;
@@ -731,7 +731,7 @@ $impl: PySortedKeyList[K, V] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.lists[pos].len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if (k < $cslf.lists[pos][mid].key) { hi <- mid; } $else { lo <- mid + 1; }
         }
         $ret lo;
@@ -1828,7 +1828,7 @@ $impl: PyPVector[T] {
         $var: uint64 cur <- $cslf.root;
         $var: uint64 lvl <- $cslf.shift;
         $while (lvl > 0) {
-            $var: uint64 slot <- (idx >> lvl) & 3;
+            $var: uint64 slot <- (idx >&s lvl) & 3;
             cur <- $cslf.nodes[cur].children[slot];
             lvl <- lvl - 2;
         }
@@ -1848,7 +1848,7 @@ $impl: PyPVector[T] {
         $var: $list[uint64] nch <- [];
         $var: uint64 i <- 0;
         $while (i < pool[cur].children.len()) { nch.push(pool[cur].children[i]); i <- i + 1; }
-        $var: uint64 slot <- (idx >> lvl) & 3;
+        $var: uint64 slot <- (idx >&s lvl) & 3;
         nch[slot] <- $cslf._set_path(pool, nch[slot], lvl - 2, idx, val);
         pool.push(_PyEcoPvNode[T] { children: nch, items: [], is_leaf: false });
         $ret nid;
@@ -1882,7 +1882,7 @@ $impl: PyPVector[T] {
             $var: uint64 i <- 0;
             $while (i < pool[cur].children.len()) { nch.push(pool[cur].children[i]); i <- i + 1; }
         }
-        $var: uint64 slot <- (idx >> lvl) & 3;
+        $var: uint64 slot <- (idx >&s lvl) & 3;
         $var: uint64 sub_cur <- DSA_NIL_U64;
         $if (slot < nch.len()) { sub_cur <- nch[slot]; }
         $var: uint64 new_child <- $cslf._push_path(pool, sub_cur, lvl - 2, idx, val);
@@ -1898,7 +1898,7 @@ $impl: PyPVector[T] {
             pool.push(_PyEcoPvNode[T] { children: [], items: [val], is_leaf: true });
             $ret PyPVector[T] { nodes: pool, root: 0, shift: 0, count_len: 1 };
         }
-        $var: uint64 cap_at_shift <- (1 as uint64) << ($cslf.shift + 2);
+        $var: uint64 cap_at_shift <- (1 as uint64) <&s ($cslf.shift + 2);
         $var: uint64 cur_root <- $cslf.root;
         $var: uint64 cur_shift <- $cslf.shift;
         $if ($cslf.count_len >= cap_at_shift) {
@@ -2005,8 +2005,8 @@ $impl: PyPMap[K, V] {
                 }
                 $ret Option[V]::None;
             }
-            $var: uint32 frag <- ((hv >> shift) & 15) as uint32;
-            $var: uint32 bit <- (1 as uint32) << frag;
+            $var: uint32 frag <- ((hv >&s shift) & 15) as uint32;
+            $var: uint32 bit <- (1 as uint32) <&s frag;
             $if (($cslf.nodes[cur].data_map & bit) != 0) {
                 $var: uint64 idx <- $cslf._bit_pos($cslf.nodes[cur].data_map, bit);
                 $if ($cslf.nodes[cur].entries[idx].hv == hv && $cslf.nodes[cur].entries[idx].key == k) {
@@ -2061,8 +2061,8 @@ $impl: PyPMap[K, V] {
             });
             $ret nid;
         }
-        $var: uint32 frag <- ((hv >> shift) & 15) as uint32;
-        $var: uint32 bit <- (1 as uint32) << frag;
+        $var: uint32 frag <- ((hv >&s shift) & 15) as uint32;
+        $var: uint32 bit <- (1 as uint32) <&s frag;
         $var: uint32 dm <- pool[cur].data_map;
         $var: uint32 nm <- pool[cur].node_map;
 
@@ -2182,8 +2182,8 @@ $impl: PyPMap[K, V] {
             });
             $ret nid;
         }
-        $var: uint32 frag <- ((hv >> shift) & 15) as uint32;
-        $var: uint32 bit <- (1 as uint32) << frag;
+        $var: uint32 frag <- ((hv >&s shift) & 15) as uint32;
+        $var: uint32 bit <- (1 as uint32) <&s frag;
         $var: uint32 dm <- pool[cur].data_map;
         $var: uint32 nm <- pool[cur].node_map;
         $if ((dm & bit) != 0) {
@@ -2926,11 +2926,11 @@ $impl: PyBitArray {
 
     $mtd: append(bit: bool) -> void {
         $var: uint64 idx <- $cslf.bit_len;
-        $var: uint64 w <- idx >> 6;
+        $var: uint64 w <- idx >&s 6;
         $while ($cslf.words.len() <= w) { $cslf.words.push(0); }
         $cslf.bit_len <- $cslf.bit_len + 1;
         $if (bit) {
-            $cslf.words[w] <- $cslf.words[w] | ((1 as uint64) << (idx & 63));
+            $cslf.words[w] <- $cslf.words[w] | ((1 as uint64) <&s (idx & 63));
         }
     }
 
@@ -2938,17 +2938,17 @@ $impl: PyBitArray {
         $if (idx >= $cslf.bit_len) {
             $ret Result[bool, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
         }
-        $var: uint64 w <- idx >> 6;
+        $var: uint64 w <- idx >&s 6;
         $var: uint64 b <- idx & 63;
-        $ret Result[bool, ContainerUsageError]::Ok((($cslf.words[w] >> b) & 1) != 0);
+        $ret Result[bool, ContainerUsageError]::Ok((($cslf.words[w] >&s b) & 1) != 0);
     }
 
     $mtd: set(idx: uint64, bit: bool) -> Result[void, ContainerUsageError] {
         $if (idx >= $cslf.bit_len) {
             $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
         }
-        $var: uint64 w <- idx >> 6;
-        $var: uint64 mask <- (1 as uint64) << (idx & 63);
+        $var: uint64 w <- idx >&s 6;
+        $var: uint64 mask <- (1 as uint64) <&s (idx & 63);
         $if (bit) { $cslf.words[w] <- $cslf.words[w] | mask; }
         $else { $cslf.words[w] <- $cslf.words[w] & (~mask); }
         $ret Result[void, ContainerUsageError]::Ok(void);
@@ -2962,7 +2962,7 @@ $impl: PyBitArray {
         }
         $var: uint64 rem <- $cslf.bit_len & 63;
         $if (rem > 0 && $cslf.words.len() > 0) {
-            $var: uint64 mask <- ((1 as uint64) << rem) - 1;
+            $var: uint64 mask <- ((1 as uint64) <&s rem) - 1;
             $var: uint64 last <- $cslf.words.len() - 1;
             $cslf.words[last] <- $cslf.words[last] & mask;
         }
@@ -2982,7 +2982,7 @@ $impl: PyBitArray {
     $mtd: find_first(val: bool, start: uint64 = 0) -> Option[uint64] {
         $var: uint64 i <- start;
         $while (i < $cslf.bit_len) {
-            $var: bool b <- (($cslf.words[i >> 6] >> (i & 63)) & 1) != 0;
+            $var: bool b <- (($cslf.words[i >&s 6] >&s (i & 63)) & 1) != 0;
             $if (b == val) { $ret Option[uint64]::Some(i); }
             i <- i + 1;
         }
@@ -3964,7 +3964,7 @@ $impl: PyPriorityDict[K, P] {
     $mtd: _sift_up(idx_in: uint64) -> void {
         $var: uint64 idx <- idx_in;
         $while (idx > 0) {
-            $var: uint64 p <- (idx - 1) >> 1;
+            $var: uint64 p <- (idx - 1) >&s 1;
             $if ($cslf.heap[idx].prio < $cslf.heap[p].prio) {
                 $cslf._swap(idx, p);
                 idx <- p;
@@ -3977,7 +3977,7 @@ $impl: PyPriorityDict[K, P] {
         $var: uint64 idx <- idx_in;
         $while (true) {
             $var: uint64 best <- idx;
-            $var: uint64 l <- (idx << 1) + 1;
+            $var: uint64 l <- (idx <&s 1) + 1;
             $var: uint64 r <- l + 1;
             $if (l < n && $cslf.heap[l].prio < $cslf.heap[best].prio) { best <- l; }
             $if (r < n && $cslf.heap[r].prio < $cslf.heap[best].prio) { best <- r; }

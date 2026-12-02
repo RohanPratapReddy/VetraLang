@@ -121,7 +121,7 @@ $fn: _goe_sum_f64(xs: &$list[float64]) -> float64 {
 
 $fn: _goe_argsort_merge(xs: &$list[float64], idx: &mut $list[uint64], buf: &mut $list[uint64], lo: uint64, hi: uint64) -> void {
     $if (hi <= lo + 1) { $ret; }
-    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 mid <- lo + ((hi - lo) >&s 1);
     _goe_argsort_merge(xs, idx, buf, lo, mid);
     _goe_argsort_merge(xs, idx, buf, mid, hi);
     $var: uint64 i <- lo;
@@ -154,30 +154,30 @@ $fn: _goe_contains[T](xs: &$list[T], v: T) -> bool {
 
 $fn: _goe_rotl64(x: uint64, r: uint64) -> uint64 {
     $if (r == 0) { $ret x; }
-    $ret (x << r) | (x >> (64 - r));
+    $ret (x <&s r) | (x >&s (64 - r));
 }
 
 $fn: _goe_read_u32_le(data: &$list[uint8], off: uint64) -> uint64 {
     $var: uint64 b0 <- data[off] as uint64;
-    $var: uint64 b1 <- (data[off + 1] as uint64) << 8;
-    $var: uint64 b2 <- (data[off + 2] as uint64) << 16;
-    $var: uint64 b3 <- (data[off + 3] as uint64) << 24;
+    $var: uint64 b1 <- (data[off + 1] as uint64) <&s 8;
+    $var: uint64 b2 <- (data[off + 2] as uint64) <&s 16;
+    $var: uint64 b3 <- (data[off + 3] as uint64) <&s 24;
     $ret b0 | b1 | b2 | b3;
 }
 
 $fn: _goe_read_u64_le(data: &$list[uint8], off: uint64) -> uint64 {
     $var: uint64 lo <- _goe_read_u32_le(data, off);
     $var: uint64 hi <- _goe_read_u32_le(data, off + 4);
-    $ret lo | (hi << 32);
+    $ret lo | (hi <&s 32);
 }
 
 $fn: _goe_fmix64(k_in: uint64) -> uint64 {
     $var: uint64 k <- k_in;
-    k <- k ^ (k >> 33);
+    k <- k ^ (k >&s 33);
     k <- k * 0xff51afd7ed558ccd;
-    k <- k ^ (k >> 33);
+    k <- k ^ (k >&s 33);
     k <- k * 0xc4ceb9fe1a85ec53;
-    $ret k ^ (k >> 33);
+    $ret k ^ (k >&s 33);
 }
 
 $fn: _goe_validate_weights(n: uint64, weights: &$list[float64]) -> Result[bool, AlgoError] {
@@ -651,7 +651,7 @@ $fn: gonum_stat_histogram(xs: &$list[float64], dividers: &$list[float64]) -> Res
             $var: uint64 lo <- 0;
             $var: uint64 hi <- nb;
             $while (lo + 1 < hi) {
-                $var: uint64 mid <- lo + ((hi - lo) >> 1);
+                $var: uint64 mid <- lo + ((hi - lo) >&s 1);
                 $if (v < dividers[mid]) { hi <- mid; } $else { lo <- mid; }
             }
             counts[lo] <- counts[lo] + 1;
@@ -679,8 +679,8 @@ $fn: gonum_dsp_fft_mag(xs: &$list[float64]) -> Result[$list[float64], AlgoError]
         i <- 1;
         $var: uint64 j <- 0;
         $while (i < n) {
-            $var: uint64 bit <- n >> 1;
-            $while ((j & bit) != 0) { j <- j ^ bit; bit <- bit >> 1; }
+            $var: uint64 bit <- n >&s 1;
+            $while ((j & bit) != 0) { j <- j ^ bit; bit <- bit >&s 1; }
             j <- j ^ bit;
             $if (i < j) {
                 $var: float64 tr <- re[i]; re[i] <- re[j]; re[j] <- tr;
@@ -693,7 +693,7 @@ $fn: gonum_dsp_fft_mag(xs: &$list[float64]) -> Result[$list[float64], AlgoError]
             $var: float64 ang <- -_GOE_TAU / (len as float64);
             $var: float64 wr <- _goe_cos(ang);
             $var: float64 wi <- _goe_sin(ang);
-            $var: uint64 half <- len >> 1;
+            $var: uint64 half <- len >&s 1;
             $var: uint64 base <- 0;
             $while (base < n) {
                 $var: float64 cr <- 1.0;
@@ -718,7 +718,7 @@ $fn: gonum_dsp_fft_mag(xs: &$list[float64]) -> Result[$list[float64], AlgoError]
                 }
                 base <- base + len;
             }
-            len <- len << 1;
+            len <- len <&s 1;
         }
         i <- 0;
         $while (i < n) {
@@ -1237,11 +1237,11 @@ $fn: go_xxhash64_bytes(data: &$list[uint8], seed: uint64) -> uint64 {
         h64 <- _goe_rotl64(h64 ^ ((data[idx] as uint64) * p5), 11) * p1;
         idx <- idx + 1;
     }
-    h64 <- h64 ^ (h64 >> 33);
+    h64 <- h64 ^ (h64 >&s 33);
     h64 <- h64 * p2;
-    h64 <- h64 ^ (h64 >> 29);
+    h64 <- h64 ^ (h64 >&s 29);
     h64 <- h64 * p3;
-    h64 <- h64 ^ (h64 >> 32);
+    h64 <- h64 ^ (h64 >&s 32);
     $ret h64;
 }
 
@@ -1251,10 +1251,10 @@ $fn: go_murmur3_64_bytes(data: &$list[uint8], seed: uint64) -> uint64 {
     $var: uint64 h1 <- seed;
     $var: uint64 h2 <- seed;
     $var: uint64 n <- data.len();
-    $var: uint64 nblocks <- n >> 4;
+    $var: uint64 nblocks <- n >&s 4;
     $var: uint64 b <- 0;
     $while (b < nblocks) {
-        $var: uint64 off <- b << 4;
+        $var: uint64 off <- b <&s 4;
         $var: uint64 k1 <- _goe_read_u64_le(data, off);
         $var: uint64 k2 <- _goe_read_u64_le(data, off + 8);
         k1 <- _goe_rotl64(k1 * c1, 31) * c2;
@@ -1266,7 +1266,7 @@ $fn: go_murmur3_64_bytes(data: &$list[uint8], seed: uint64) -> uint64 {
         b <- b + 1;
     }
 
-    $var: uint64 tail_off <- nblocks << 4;
+    $var: uint64 tail_off <- nblocks <&s 4;
     $var: uint64 rem <- n & 15;
     $var: uint64 tk1 <- 0;
     $var: uint64 tk2 <- 0;
@@ -1274,7 +1274,7 @@ $fn: go_murmur3_64_bytes(data: &$list[uint8], seed: uint64) -> uint64 {
         $var: uint64 j <- rem - 8;
         $while (j > 0) {
             j <- j - 1;
-            tk2 <- tk2 ^ ((data[tail_off + 8 + j] as uint64) << (j * 8));
+            tk2 <- tk2 ^ ((data[tail_off + 8 + j] as uint64) <&s (j * 8));
         }
         tk2 <- _goe_rotl64(tk2 * c2, 33) * c1;
         h2 <- h2 ^ tk2;
@@ -1284,7 +1284,7 @@ $fn: go_murmur3_64_bytes(data: &$list[uint8], seed: uint64) -> uint64 {
         $var: uint64 j <- lim1;
         $while (j > 0) {
             j <- j - 1;
-            tk1 <- tk1 ^ ((data[tail_off + j] as uint64) << (j * 8));
+            tk1 <- tk1 ^ ((data[tail_off + j] as uint64) <&s (j * 8));
         }
         tk1 <- _goe_rotl64(tk1 * c1, 31) * c2;
         h1 <- h1 ^ tk1;

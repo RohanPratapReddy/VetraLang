@@ -268,9 +268,9 @@ $impl: RustBytesMut {
     $mtd: put_u8(b: uint8) -> void { $cslf.buf.push(b); }
 
     $mtd: put_u32_be(v: uint32) -> void {
-        $cslf.buf.push(((v >> 24) & 0xFF) as uint8);
-        $cslf.buf.push(((v >> 16) & 0xFF) as uint8);
-        $cslf.buf.push(((v >> 8) & 0xFF) as uint8);
+        $cslf.buf.push(((v >&s 24) & 0xFF) as uint8);
+        $cslf.buf.push(((v >&s 16) & 0xFF) as uint8);
+        $cslf.buf.push(((v >&s 8) & 0xFF) as uint8);
         $cslf.buf.push((v & 0xFF) as uint8);
     }
 
@@ -638,7 +638,7 @@ $impl: RustRoaringBitmap {
     $fn: new() -> RustRoaringBitmap { $ret RustRoaringBitmap { chunks: [] }; }
 
     $mtd: insert(x: uint32) -> bool {
-        $var: uint16 hi <- (x >> 16) as uint16;
+        $var: uint16 hi <- (x >&s 16) as uint16;
         $var: uint16 lo <- (x & 0xFFFF) as uint16;
         $var: uint64 i <- 0;
         $while (i < $cslf.chunks.len()) {
@@ -658,7 +658,7 @@ $impl: RustRoaringBitmap {
     }
 
     $mtd: contains(x: uint32) -> bool {
-        $var: uint16 hi <- (x >> 16) as uint16;
+        $var: uint16 hi <- (x >&s 16) as uint16;
         $var: uint16 lo <- (x & 0xFFFF) as uint16;
         $var: uint64 i <- 0;
         $while (i < $cslf.chunks.len()) {
@@ -696,7 +696,7 @@ $impl: RustRoaringTreemap {
     $fn: new() -> RustRoaringTreemap { $ret RustRoaringTreemap { chunks: [] }; }
 
     $mtd: insert(x: uint64) -> bool {
-        $var: uint64 hi <- x >> 16;
+        $var: uint64 hi <- x >&s 16;
         $var: uint16 lo <- (x & 0xFFFF) as uint16;
         $var: uint64 i <- 0;
         $while (i < $cslf.chunks.len()) {
@@ -739,12 +739,12 @@ $impl: RustFixedBitSet {
 
     $mtd: insert(bit: uint64) -> void {
         $if (bit >= $cslf.bit_len) { $ret; }
-        $cslf.words[bit / 64] <- $cslf.words[bit / 64] | ((1 as uint64) << (bit % 64));
+        $cslf.words[bit / 64] <- $cslf.words[bit / 64] | ((1 as uint64) <&s (bit % 64));
     }
 
     $mtd: contains(bit: uint64) -> bool {
         $if (bit >= $cslf.bit_len) { $ret false; }
-        $ret (($cslf.words[bit / 64] >> (bit % 64)) & 1) == 1;
+        $ret (($cslf.words[bit / 64] >&s (bit % 64)) & 1) == 1;
     }
 
     $mtd: count_ones() -> uint64 {
@@ -772,20 +772,20 @@ $impl: RustHiBitSet {
     $mtd: add(id: uint64) -> bool {
         $var: uint64 w0 <- id / 64;
         $while ($cslf.l0.len() <= w0) { $cslf.l0.push(0); }
-        $var: uint64 mask <- (1 as uint64) << (id % 64);
+        $var: uint64 mask <- (1 as uint64) <&s (id % 64);
         $var: bool existed <- ($cslf.l0[w0] & mask) != 0;
         $cslf.l0[w0] <- $cslf.l0[w0] | mask;
         $var: uint64 w1 <- w0 / 64;
         $while ($cslf.l1.len() <= w1) { $cslf.l1.push(0); }
-        $cslf.l1[w1] <- $cslf.l1[w1] | ((1 as uint64) << (w0 % 64));
-        $cslf.l2 <- $cslf.l2 | ((1 as uint64) << (w1 % 64));
+        $cslf.l1[w1] <- $cslf.l1[w1] | ((1 as uint64) <&s (w0 % 64));
+        $cslf.l2 <- $cslf.l2 | ((1 as uint64) <&s (w1 % 64));
         $ret !existed;
     }
 
     $mtd: contains(id: uint64) -> bool {
         $var: uint64 w0 <- id / 64;
         $if (w0 >= $cslf.l0.len()) { $ret false; }
-        $ret (($cslf.l0[w0] >> (id % 64)) & 1) == 1;
+        $ret (($cslf.l0[w0] >&s (id % 64)) & 1) == 1;
     }
 }
 
@@ -1258,7 +1258,7 @@ $impl: RustQpTrie {
         $var: uint64 i <- 0;
         $while (i < k.len()) {
             $var: uint8 b <- k.byte_at(i);
-            cur <- $cslf._step(cur, (b >> 4) & 0x0F, true);
+            cur <- $cslf._step(cur, (b >&s 4) & 0x0F, true);
             cur <- $cslf._step(cur, b & 0x0F, true);
             i <- i + 1;
         }
@@ -1272,7 +1272,7 @@ $impl: RustQpTrie {
         $var: uint64 i <- 0;
         $while (i < k.len()) {
             $var: uint8 b <- k.byte_at(i);
-            cur <- $cslf._step(cur, (b >> 4) & 0x0F, false);
+            cur <- $cslf._step(cur, (b >&s 4) & 0x0F, false);
             $if (cur == DSA_NIL_U64) { $ret Option[int64]::None; }
             cur <- $cslf._step(cur, b & 0x0F, false);
             $if (cur == DSA_NIL_U64) { $ret Option[int64]::None; }

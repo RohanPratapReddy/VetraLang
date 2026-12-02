@@ -48,7 +48,7 @@ $impl: DeflateCompressor {
     }
 
     $mtd: max_compressed_length(src_len: uint64) -> uint64 {
-        $ret src_len + (src_len >> 12) + (src_len >> 14) + (src_len >> 25) + 13;
+        $ret src_len + (src_len >&s 12) + (src_len >&s 14) + (src_len >&s 25) + 13;
     }
 
     $mtd: compress_stored_block(src: $list[uint8], is_final: bool) -> Result[$list[uint8], CompressError] {
@@ -65,9 +65,9 @@ $impl: DeflateCompressor {
         $var: uint16 n <- src.len() as uint16;
         $var: uint16 nlen <- n ^ 0xFFFF;
         out.push((n & 0xFF) as uint8);
-        out.push(((n >> 8) & 0xFF) as uint8);
+        out.push(((n >&s 8) & 0xFF) as uint8);
         out.push((nlen & 0xFF) as uint8);
-        out.push(((nlen >> 8) & 0xFF) as uint8);
+        out.push(((nlen >&s 8) & 0xFF) as uint8);
         $var: uint64 i <- 0;
         $while (i < src.len()) {
             out.push(src[i]);
@@ -111,9 +111,9 @@ $impl: GzipStream {
     $mtd: emit_header() -> $list[uint8] {
         $var: $list[uint8] h <- [0x1F, 0x8B, 0x08, 0x00];
         h.push(($cslf.mtime & 0xFF) as uint8);
-        h.push((($cslf.mtime >> 8) & 0xFF) as uint8);
-        h.push((($cslf.mtime >> 16) & 0xFF) as uint8);
-        h.push((($cslf.mtime >> 24) & 0xFF) as uint8);
+        h.push((($cslf.mtime >&s 8) & 0xFF) as uint8);
+        h.push((($cslf.mtime >&s 16) & 0xFF) as uint8);
+        h.push((($cslf.mtime >&s 24) & 0xFF) as uint8);
         h.push(0x00);
         h.push(0x03);
         $ret h;
@@ -132,13 +132,13 @@ $impl: GzipStream {
         $cslf.closed <- true;
         $var: $list[uint8] t <- [];
         t.push(($cslf.running_crc32 & 0xFF) as uint8);
-        t.push((($cslf.running_crc32 >> 8) & 0xFF) as uint8);
-        t.push((($cslf.running_crc32 >> 16) & 0xFF) as uint8);
-        t.push((($cslf.running_crc32 >> 24) & 0xFF) as uint8);
+        t.push((($cslf.running_crc32 >&s 8) & 0xFF) as uint8);
+        t.push((($cslf.running_crc32 >&s 16) & 0xFF) as uint8);
+        t.push((($cslf.running_crc32 >&s 24) & 0xFF) as uint8);
         t.push(($cslf.isize_mod32 & 0xFF) as uint8);
-        t.push((($cslf.isize_mod32 >> 8) & 0xFF) as uint8);
-        t.push((($cslf.isize_mod32 >> 16) & 0xFF) as uint8);
-        t.push((($cslf.isize_mod32 >> 24) & 0xFF) as uint8);
+        t.push((($cslf.isize_mod32 >&s 8) & 0xFF) as uint8);
+        t.push((($cslf.isize_mod32 >&s 16) & 0xFF) as uint8);
+        t.push((($cslf.isize_mod32 >&s 24) & 0xFF) as uint8);
         $ret t;
     }
 
@@ -174,15 +174,15 @@ $impl: ZlibStream {
     }
 
     $mtd: encode_header() -> $list[uint8] {
-        $var: uint8 cmf <- ((($cslf.wbits - 8) << 4) | 8);
+        $var: uint8 cmf <- ((($cslf.wbits - 8) <&s 4) | 8);
         $var: uint8 flevel <- 2;
         $if ($cslf.level <= 1) { flevel <- 0; }
         $else $if ($cslf.level <= 5) { flevel <- 1; }
         $else $if ($cslf.level >= 7) { flevel <- 3; }
         $var: uint8 fdict <- 0;
         $if ($cslf.dict_id != 0) { fdict <- 1; }
-        $var: uint16 flg_base <- ((flevel as uint16) << 6) | ((fdict as uint16) << 5);
-        $var: uint16 rem <- (((cmf as uint16) << 8) | flg_base) % 31;
+        $var: uint16 flg_base <- ((flevel as uint16) <&s 6) | ((fdict as uint16) <&s 5);
+        $var: uint16 rem <- (((cmf as uint16) <&s 8) | flg_base) % 31;
         $var: uint16 fcheck <- (31 - rem) % 31;
         $var: uint8 flg <- (flg_base | fcheck) as uint8;
         $ret [cmf, flg];
@@ -192,7 +192,7 @@ $impl: ZlibStream {
         $if ((cmf & 0x0F) != 8) {
             $ret Result[bool, CompressError]::Err(CompressError::ERR_COMP_CORRUPT_HEADER_OR_MAGIC);
         }
-        $var: uint32 combined <- ((cmf as uint32) << 8) | (flg as uint32);
+        $var: uint32 combined <- ((cmf as uint32) <&s 8) | (flg as uint32);
         $if ((combined % 31) != 0) {
             $ret Result[bool, CompressError]::Err(CompressError::ERR_COMP_CORRUPT_HEADER_OR_MAGIC);
         }
@@ -299,7 +299,7 @@ $impl: ZstdFrameCompressor {
     }
 
     $mtd: max_compressed_length(src_len: uint64) -> uint64 {
-        $ret src_len + (src_len >> 8) + 128;
+        $ret src_len + (src_len >&s 8) + 128;
     }
 
     $mtd: set_pledged_size(sz: uint64) -> void {
@@ -342,7 +342,7 @@ $impl: Lz4FastBlock {
         $var: $list[uint8] out <- [];
         $var: uint64 n <- src.len();
         $if (n < 15) {
-            out.push(((n as uint8) << 4));
+            out.push(((n as uint8) <&s 4));
         } $else {
             out.push(0xF0);
             $var: uint64 rem <- n - 15;
@@ -443,9 +443,9 @@ $fn: encoding_compress_smoke_test() -> bool {
     $ret defl_ok && gz_ok && zl_ok && bz_ok && lzma_ok && zstd_ok && lz4_ok;
 }
 
-// ============================================================================
-// VBF v2.2 / VLZ1 Normative Compression Bounds (1024x Expansion Cap)
-// ============================================================================
+# ============================================================================
+# VBF v2.2 / VLZ1 Normative Compression Bounds (1024x Expansion Cap)
+# ============================================================================
 
 $const: uint64 VBF_MAX_COMPRESSION_RATIO <- 1024;
 
@@ -460,9 +460,9 @@ $impl: VlzFrameHeader {
             $ret Result[VlzFrameHeader, CompressError]::Err(CompressError::ERR_COMP_CORRUPT_HEADER_OR_MAGIC);
         }
         $var: uint32 rlen <- (comp[4] as uint32)
-            | ((comp[5] as uint32) << 8)
-            | ((comp[6] as uint32) << 16)
-            | ((comp[7] as uint32) << 24);
+            | ((comp[5] as uint32) <&s 8)
+            | ((comp[6] as uint32) <&s 16)
+            | ((comp[7] as uint32) <&s 24);
         $if ((rlen as uint64) > comp.len() * VBF_MAX_COMPRESSION_RATIO) {
             $ret Result[VlzFrameHeader, CompressError]::Err(CompressError::ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED);
         }

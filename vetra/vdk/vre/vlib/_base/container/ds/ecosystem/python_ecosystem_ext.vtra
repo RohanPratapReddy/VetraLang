@@ -33,7 +33,7 @@ $fn: _pyext_clz_u64(x: uint64) -> uint64 {
     $var: uint64 v <- x;
     $while ((v & 0x8000000000000000) == 0) {
         n <- n + 1;
-        v <- v << 1;
+        v <- v <&s 1;
     }
     $ret n;
 }
@@ -1234,21 +1234,21 @@ $impl: ArrowBitBuffer {
         $if (idx >= $cslf.bit_len) { $ret; }
         $var: uint64 wi <- idx / 64;
         $var: uint64 bi <- idx % 64;
-        $cslf.words[wi] <- $cslf.words[wi] | ((1 as uint64) << bi);
+        $cslf.words[wi] <- $cslf.words[wi] | ((1 as uint64) <&s bi);
     }
 
     $mtd: clear_bit(idx: uint64) -> void {
         $if (idx >= $cslf.bit_len) { $ret; }
         $var: uint64 wi <- idx / 64;
         $var: uint64 bi <- idx % 64;
-        $cslf.words[wi] <- $cslf.words[wi] & (~((1 as uint64) << bi));
+        $cslf.words[wi] <- $cslf.words[wi] & (~((1 as uint64) <&s bi));
     }
 
     $mtd: get_bit(idx: uint64) -> bool {
         $if (idx >= $cslf.bit_len) { $ret false; }
         $var: uint64 wi <- idx / 64;
         $var: uint64 bi <- idx % 64;
-        $ret (($cslf.words[wi] >> bi) & 1) == 1;
+        $ret (($cslf.words[wi] >&s bi) & 1) == 1;
     }
 
     $mtd: popcount() -> uint64 {
@@ -1747,7 +1747,7 @@ $impl: PyScalableBloomFilter {
         $var: uint64 k <- 0;
         $while (k < 4) {
             $var: uint64 bit <- (a + (k * b)) % $cslf.slices[last].bit_cap;
-            $cslf.slices[last].words[bit / 64] <- $cslf.slices[last].words[bit / 64] | ((1 as uint64) << (bit % 64));
+            $cslf.slices[last].words[bit / 64] <- $cslf.slices[last].words[bit / 64] | ((1 as uint64) <&s (bit % 64));
             k <- k + 1;
         }
         $cslf.slices[last].count <- $cslf.slices[last].count + 1;
@@ -1764,7 +1764,7 @@ $impl: PyScalableBloomFilter {
             $var: uint64 k <- 0;
             $while (k < 4) {
                 $var: uint64 bit <- (a + (k * b)) % $cslf.slices[si].bit_cap;
-                $if ((($cslf.slices[si].words[bit / 64] >> (bit % 64)) & 1) == 0) { all_set <- false; }
+                $if ((($cslf.slices[si].words[bit / 64] >&s (bit % 64)) & 1) == 0) { all_set <- false; }
                 k <- k + 1;
             }
             $if (all_set) { $ret true; }
@@ -1830,7 +1830,7 @@ $impl: PyHyperLogLogPlusPlus {
         $var: uint64 p <- p_bits;
         $if (p < 4) { p <- 4; }
         $if (p > 14) { p <- 14; }
-        $var: uint64 m <- (1 as uint64) << p;
+        $var: uint64 m <- (1 as uint64) <&s p;
         $var: $list[uint8] r <- [];
         $var: uint64 i <- 0;
         $while (i < m) { r.push(0); i <- i + 1; }
@@ -1839,8 +1839,8 @@ $impl: PyHyperLogLogPlusPlus {
 
     $mtd: add(item: uint64) -> void {
         $var: uint64 hv <- $cslf.hasher.hash_u64(item);
-        $var: uint64 idx <- hv >> (64 - $cslf.p_bits);
-        $var: uint64 w <- hv << $cslf.p_bits;
+        $var: uint64 idx <- hv >&s (64 - $cslf.p_bits);
+        $var: uint64 w <- hv <&s $cslf.p_bits;
         $var: uint8 rho <- (_pyext_clz_u64(w) + 1) as uint8;
         $if (rho > $cslf.regs[idx]) { $cslf.regs[idx] <- rho; }
     }

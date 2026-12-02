@@ -112,33 +112,33 @@ $struct: DunderKernelWord64 {
 }
 
 $fn: pack_dunder_kernel_word64(hdr: DunderKernelWord64) -> uint64 {
-    $var: uint64 w <- ((VBF_MSB_DUNDER_KERNEL as uint64) << 56);
-    w <- w | (((hdr.obj_kind as uint64) & 0x07) << 53);
-    w <- w | (((hdr.lifecycle_op as uint64) & 0x07) << 50);
-    w <- w | (((hdr.priv_scope as uint64) & 0x03) << 48);
-    w <- w | (((hdr.width_or_arch as uint64) & 0x07) << 45);
-    w <- w | (((hdr.det_seal as uint64) & 0x07) << 42);
-    w <- w | (((hdr.exec_class as uint64) & 0x03) << 40);
-    w <- w | (((hdr.domain_bank as uint64) & 0x0F) << 36);
-    w <- w | (((hdr.abi_rev as uint64) & 0x0F) << 32);
+    $var: uint64 w <- ((VBF_MSB_DUNDER_KERNEL as uint64) <&s 56);
+    w <- w | (((hdr.obj_kind as uint64) & 0x07) <&s 53);
+    w <- w | (((hdr.lifecycle_op as uint64) & 0x07) <&s 50);
+    w <- w | (((hdr.priv_scope as uint64) & 0x03) <&s 48);
+    w <- w | (((hdr.width_or_arch as uint64) & 0x07) <&s 45);
+    w <- w | (((hdr.det_seal as uint64) & 0x07) <&s 42);
+    w <- w | (((hdr.exec_class as uint64) & 0x03) <&s 40);
+    w <- w | (((hdr.domain_bank as uint64) & 0x0F) <&s 36);
+    w <- w | (((hdr.abi_rev as uint64) & 0x0F) <&s 32);
     w <- w | (hdr.dunder_or_kernel_id as uint64);
     $ret w;
 }
 
 $fn: unpack_dunder_kernel_word64(word: uint64) -> Result[DunderKernelWord64, DunderError] {
-    $var: uint8 msb <- ((word >> 56) & 0xFF) as uint8;
+    $var: uint8 msb <- ((word >&s 56) & 0xFF) as uint8;
     $if (msb != VBF_MSB_DUNDER_KERNEL) {
         $ret Result[DunderKernelWord64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
     }
     $ret Result[DunderKernelWord64, DunderError]::Ok(DunderKernelWord64 {
-        obj_kind:            ((word >> 53) & 0x07) as uint8,
-        lifecycle_op:        ((word >> 50) & 0x07) as uint8,
-        priv_scope:          ((word >> 48) & 0x03) as uint8,
-        width_or_arch:       ((word >> 45) & 0x07) as uint8,
-        det_seal:            ((word >> 42) & 0x07) as uint8,
-        exec_class:          ((word >> 40) & 0x03) as uint8,
-        domain_bank:         ((word >> 36) & 0x0F) as uint8,
-        abi_rev:             ((word >> 32) & 0x0F) as uint8,
+        obj_kind:            ((word >&s 53) & 0x07) as uint8,
+        lifecycle_op:        ((word >&s 50) & 0x07) as uint8,
+        priv_scope:          ((word >&s 48) & 0x03) as uint8,
+        width_or_arch:       ((word >&s 45) & 0x07) as uint8,
+        det_seal:            ((word >&s 42) & 0x07) as uint8,
+        exec_class:          ((word >&s 40) & 0x03) as uint8,
+        domain_bank:         ((word >&s 36) & 0x0F) as uint8,
+        abi_rev:             ((word >&s 32) & 0x0F) as uint8,
         dunder_or_kernel_id: (word & 0xFFFF_FFFF) as uint32
     });
 }
@@ -585,6 +585,12 @@ $struct: $state_dunder_bootstrapping { uint16 bound_count; bool pipeline_bound; 
 $struct: $state_dunder_verified      { uint16 bound_count; uint64 digest; }
 $struct: $state_dunder_sealed        { uint64 seal_epoch; }
 $struct: $state_dunder_faulted       { DunderError error; }
+
+$fn: begin_phase0_scan() -> void { }
+$fn: verify_mandatory_pipeline() -> void { }
+$fn: missing_or_invalid_dunder() -> void { }
+$fn: seal_phase0_registry() -> void { }
+$fn: ring0_violation_detected() -> void { }
 
 $stmac: dunder_control_registry_fsm {
     $init: $state_dunder_unbound;

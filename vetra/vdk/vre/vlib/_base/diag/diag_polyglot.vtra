@@ -296,9 +296,9 @@ $impl: GoFuzzCorpusMutator {
 
     $mtd: next_u64() -> uint64 {
         $var: uint64 x <- $cslf.prng_state;
-        x <- x ^ (x << 13);
-        x <- x ^ (x >> 7);
-        x <- x ^ (x << 17);
+        x <- x ^ (x <&s 13);
+        x <- x ^ (x >&s 7);
+        x <- x ^ (x <&s 17);
         $cslf.prng_state <- x;
         $ret x;
     }
@@ -310,7 +310,7 @@ $impl: GoFuzzCorpusMutator {
         $if (out.len() == 0) { $ret out; }
         $var: uint64 r <- $cslf.next_u64();
         $var: uint64 idx <- r % out.len();
-        $var: uint8 bit <- 1 << ((r >> 8) & 7);
+        $var: uint8 bit <- 1 <&s ((r >&s 8) & 7);
         out[idx] <- out[idx] ^ bit;
         $cslf.mutations_applied <- $cslf.mutations_applied + 1;
         $ret out;

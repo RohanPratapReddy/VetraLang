@@ -332,22 +332,22 @@ $impl: CpuAffinitySet {
         $if (cpu >= 256) {
             $ret Result[void, ProcessError]::Err(ProcessError::ERR_PROC_INVALID_AFFINITY_MASK);
         }
-        $var: uint64 w <- (cpu >> 6) as uint64;
+        $var: uint64 w <- (cpu >&s 6) as uint64;
         $var: uint32 b <- cpu & 63;
-        $cslf.words[w] <- $cslf.words[w] | ((1 as uint64) << b);
+        $cslf.words[w] <- $cslf.words[w] | ((1 as uint64) <&s b);
         $ret Result[void, ProcessError]::Ok(void);
     }
     $mtd: clear_cpu(cpu: uint32) -> void {
         $if (cpu >= 256) { $ret; }
-        $var: uint64 w <- (cpu >> 6) as uint64;
+        $var: uint64 w <- (cpu >&s 6) as uint64;
         $var: uint32 b <- cpu & 63;
-        $cslf.words[w] <- $cslf.words[w] & (((1 as uint64) << b) ^ 0xFFFFFFFFFFFFFFFF);
+        $cslf.words[w] <- $cslf.words[w] & (((1 as uint64) <&s b) ^ 0xFFFFFFFFFFFFFFFF);
     }
     $mtd: has_cpu(cpu: uint32) -> bool {
         $if (cpu >= 256) { $ret false; }
-        $var: uint64 w <- (cpu >> 6) as uint64;
+        $var: uint64 w <- (cpu >&s 6) as uint64;
         $var: uint32 b <- cpu & 63;
-        $ret (($cslf.words[w] >> b) & 1) != 0;
+        $ret (($cslf.words[w] >&s b) & 1) != 0;
     }
     $mtd: count() -> uint32 {
         $var: uint32 total <- 0;

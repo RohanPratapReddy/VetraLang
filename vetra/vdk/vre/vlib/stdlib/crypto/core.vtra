@@ -110,14 +110,14 @@ $impl: StdCryptoTranscript {
     }
     $mtd: absorb_u64(val: uint64) -> void {
         $cslf.state_lo <- ($cslf.state_lo ^ val) * 0xBF58476D1CE4E5B9;
-        $cslf.state_hi <- ($cslf.state_hi + $cslf.state_lo) ^ (val >> 17);
+        $cslf.state_hi <- ($cslf.state_hi + $cslf.state_lo) ^ (val >&s 17);
         $cslf.absorbed_bytes <- $cslf.absorbed_bytes + 8;
     }
     $mtd: challenge_u64() -> uint64 {
         $var: uint64 z <- $cslf.state_lo ^ $cslf.state_hi;
-        z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
-        z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
-        $ret z ^ (z >> 31);
+        z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
+        z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+        $ret z ^ (z >&s 31);
     }
 }
 

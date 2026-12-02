@@ -85,13 +85,13 @@ $fn: go_slices_sort_stable[T](xs: &mut $list[T], less: $fn(T, T) -> bool) -> voi
         $var: uint64 lo <- 0;
         $while (lo < n) {
             $var: uint64 mid <- algo_min_u64(lo + width, n);
-            $var: uint64 hi <- algo_min_u64(lo + (width << 1), n);
+            $var: uint64 hi <- algo_min_u64(lo + (width <&s 1), n);
             $if (mid < hi && less(xs[mid], xs[mid - 1])) {
                 _go_merge_stable[T](xs, &mut buf, lo, mid, hi, less);
             }
-            lo <- lo + (width << 1);
+            lo <- lo + (width <&s 1);
         }
-        width <- width << 1;
+        width <- width <&s 1;
         $yield;
     }
 }
@@ -110,7 +110,7 @@ $fn: go_slices_binary_search[T](xs: &$list[T], target: T) -> GoBinarySearchResul
     $var: uint64 lo <- 0;
     $var: uint64 hi <- xs.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (xs[mid] < target) {
             lo <- mid + 1;
         } $else {
@@ -341,7 +341,7 @@ $fn: go_sort_search_first_true(n: uint64, pred: $fn(uint64) -> bool) -> uint64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- n;
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (!pred(mid)) {
             lo <- mid + 1;
         } $else {

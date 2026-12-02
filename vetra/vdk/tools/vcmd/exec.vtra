@@ -158,13 +158,13 @@ $impl: CheckpointSlotHeader {
     $mtd: encode_vckpt_header() -> $list[uint8] {
         $var: $list[uint8] out <- [80, 75, 67, 86]; // "VCKP" LE
         out.push(($cslf.version & 0xFF) as uint8);
-        out.push((($cslf.version >> 8) & 0xFF) as uint8);
+        out.push((($cslf.version >&s 8) & 0xFF) as uint8);
         out.push($cslf.compression_stages);
         $if ($cslf.sealed) { out.push(1); } $else { out.push(0); }
         $var: uint32 b <- 0;
-        $while (b < 8) { out.push((($cslf.slot_id >> (b * 8)) & 0xFF) as uint8); b <- b + 1; }
+        $while (b < 8) { out.push((($cslf.slot_id >&s (b * 8)) & 0xFF) as uint8); b <- b + 1; }
         b <- 0;
-        $while (b < 8) { out.push((($cslf.payload_len >> (b * 8)) & 0xFF) as uint8); b <- b + 1; }
+        $while (b < 8) { out.push((($cslf.payload_len >&s (b * 8)) & 0xFF) as uint8); b <- b + 1; }
         $var: uint64 i <- 0;
         $while (i < 32 && i < $cslf.sha256_digest.len()) { out.push($cslf.sha256_digest[i]); i <- i + 1; }
         $ret out;

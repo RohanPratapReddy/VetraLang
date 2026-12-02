@@ -29,9 +29,9 @@ $fn: _ccpp_swap_i64(xs: &mut $list[int64], i: uint64, j: uint64) -> void {
 $fn: _ccpp_sift_down_cmp(xs: &mut $list[int64], lo: uint64, count: uint64, root_in: uint64, cmp: $fn(int64, int64) -> int8) -> void {
     $var: uint64 root <- root_in;
     $var: int64 val <- xs[lo + root];
-    $var: uint64 half <- count >> 1;
+    $var: uint64 half <- count >&s 1;
     $while (root < half) {
-        $var: uint64 child <- (root << 1) + 1;
+        $var: uint64 child <- (root <&s 1) + 1;
         $var: uint64 right <- child + 1;
         $if (right < count && cmp(xs[lo + child], xs[lo + right]) < 0) {
             child <- right;
@@ -49,7 +49,7 @@ $fn: _ccpp_sift_down_cmp(xs: &mut $list[int64], lo: uint64, count: uint64, root_
 $fn: _ccpp_heapsort_cmp(xs: &mut $list[int64], lo: uint64, hi: uint64, cmp: $fn(int64, int64) -> int8) -> void {
     $var: uint64 n <- hi - lo;
     $if (n <= 1) { $ret; }
-    $var: uint64 i <- n >> 1;
+    $var: uint64 i <- n >&s 1;
     $while (i > 0) {
         i <- i - 1;
         _ccpp_sift_down_cmp(xs, lo, n, i, cmp);
@@ -72,7 +72,7 @@ $fn: _ccpp_qsort_rec(xs: &mut $list[int64], lo: uint64, hi: uint64, depth: uint6
             $ret;
         }
         rem <- rem - 1;
-        $var: uint64 mid <- cur_lo + ((cur_hi - cur_lo) >> 1);
+        $var: uint64 mid <- cur_lo + ((cur_hi - cur_lo) >&s 1);
         $var: uint64 last <- cur_hi - 1;
         $if (cmp(xs[mid], xs[cur_lo]) < 0) { _ccpp_swap_i64(xs, cur_lo, mid); }
         $if (cmp(xs[last], xs[cur_lo]) < 0) { _ccpp_swap_i64(xs, cur_lo, last); }
@@ -115,7 +115,7 @@ $fn: qsort_comparator_i64(xs: &mut $list[int64], cmp: $fn(int64, int64) -> int8)
     $if (n <= 1) { $ret; }
     $var: uint64 lg <- 0;
     $var: uint64 v <- n;
-    $while (v > 1) { v <- v >> 1; lg <- lg + 1; }
+    $while (v > 1) { v <- v >&s 1; lg <- lg + 1; }
     _ccpp_qsort_rec(xs, 0, n, lg * 2, cmp);
 }
 
@@ -123,7 +123,7 @@ $fn: bsearch_i64(xs: &$list[int64], key: int64, cmp: $fn(int64, int64) -> int8) 
     $var: uint64 lo <- 0;
     $var: uint64 hi <- xs.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $var: int8 ord <- cmp(key, xs[mid]);
         $if (ord == 0) {
             $ret Option[uint64]::Some(mid);

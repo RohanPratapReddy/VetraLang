@@ -16,7 +16,6 @@ $pub $module: __tc__;
 $pub $module: __hw__;
 $pub $module: __vm__;
 $pub $module: __dbg__;
-$pub $module: __vmem__;
 $pub $module: __autograd__;
 $pub $module: __nete__;
 $pub $module: __dbe__;
@@ -53,7 +52,7 @@ $import: ./__vetragot__/vpi::{
 };
 $import: ./__vmmu__/vpi::{
     VmmuTier, ComputeNodeKind, PressureSignal, AddrTransEntry, AddrRefEntry,
-    VmmuKernel, vmmu_compaction_fsm
+    VmmuKernel, vmmu_compaction_fsm, VmemDunderKernel, vmem_dunder_fsm
 };
 $import: ./__comp__/vpi::{ CompDunderKernel, comp_pipeline_fsm };
 $import: ./__exec__/vpi::{ ExecDunderKernel, exec_sched_fsm };
@@ -61,7 +60,6 @@ $import: ./__tc__/vpi::{ TcDunderKernel, tc_topology_fsm };
 $import: ./__hw__/vpi::{ HwDunderKernel, hw_pu_fsm };
 $import: ./__vm__/vpi::{ VmDunderKernel, vm_tier_fsm };
 $import: ./__dbg__/vpi::{ DbgDunderKernel, dbg_session_fsm };
-$import: ./__vmem__/vpi::{ VmemDunderKernel, vmem_dunder_fsm };
 $import: ./__autograd__/vpi::{ AutogradDunderKernel, autograd_dunder_fsm };
 $import: ./__nete__/vpi::{ NeteDunderKernel, nete_dunder_fsm };
 $import: ./__dbe__/vpi::{ DbeDunderKernel, dbe_engine_fsm };
@@ -107,9 +105,10 @@ $fn: priority_kernels_smoke_test() -> bool {
     $if (got.resolve_phys_ptr(0x2000_0000, ep2, true).unwrap() != 0x9000_0040) { $ret false; }
 
     # __vmmu__ invariant logical mapping + elastic compaction
-    vmmu.map_logical_block(0x1000_0000, VmmuTier::Tier1Vram, ComputeNodeKind::GpuMesh, 0x9000_0000, 4096, 1);
-    $if (!vmmu.elastic_compact_and_spill(0x1000_0000, VmmuTier::Tier2Dram, 0xA000_0000, PressureSignal::GpuFull)) { $ret false; }
-    $if (vmmu.sync_ebr_epoch(ep2) != ep2) { $ret false; }
+    $var: int64 vhandle <- vmmu.map_logical_block(VmmuTier::Tier2Dram, 1, 4096, 1);
+    $if (vhandle <= 0) { $ret false; }
+    $if (!vmmu.elastic_compact_and_spill(1, vhandle, VmmuTier::Tier1Vram, PressureSignal::GpuFull)) { $ret false; }
+    $if (vmmu.sync_ebr_epoch() < 0) { $ret false; }
 
     $ret fabric_smoke_test();
 }

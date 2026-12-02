@@ -378,7 +378,7 @@ $fn: _kw_id_lexeme(kw_id: uint16) -> str {
 }
 
 $fn: disasm_kw_0x25(word: uint64) -> Result[KwDisasm0x25, DebugError] {
-    $var: uint64 msb <- (word >> 56) & 0xFF;
+    $var: uint64 msb <- (word >&s 56) & 0xFF;
     $if (msb != (MSB_KEYWORDS_0X25 as uint64)) {
         $ret Result[KwDisasm0x25, DebugError]::Err(DebugError::ERR_DEBUG_CORE_FORMAT);
     }
@@ -386,16 +386,16 @@ $fn: disasm_kw_0x25(word: uint64) -> Result[KwDisasm0x25, DebugError] {
     $if (pay == 0xFFFFFFFE || pay == 0xFFFFFFFF) {
         $ret Result[KwDisasm0x25, DebugError]::Err(DebugError::ERR_DEBUG_CORE_FORMAT);
     }
-    $var: uint8 b <- ((word >> 52) & 0xF) as uint8;
+    $var: uint8 b <- ((word >&s 52) & 0xF) as uint8;
     $if (b > 0xA) {
         $ret Result[KwDisasm0x25, DebugError]::Err(DebugError::ERR_DEBUG_CORE_FORMAT);
     }
     $var: KwBank bank <- b as KwBank;
-    $var: KwSpelling sp <- (((word >> 50) & 0x3) as uint8) as KwSpelling;
-    $var: KwPhase ph <- (((word >> 48) & 0x3) as uint8) as KwPhase;
-    $var: uint8 flg <- ((word >> 40) & 0xFF) as uint8;
-    $var: uint8 sub <- ((word >> 32) & 0xFF) as uint8;
-    $var: uint16 kw_id <- ((word >> 16) & 0xFFFF) as uint16;
+    $var: KwSpelling sp <- (((word >&s 50) & 0x3) as uint8) as KwSpelling;
+    $var: KwPhase ph <- (((word >&s 48) & 0x3) as uint8) as KwPhase;
+    $var: uint8 flg <- ((word >&s 40) & 0xFF) as uint8;
+    $var: uint8 sub <- ((word >&s 32) & 0xFF) as uint8;
+    $var: uint16 kw_id <- ((word >&s 16) & 0xFFFF) as uint16;
     $var: uint16 aux <- (word & 0xFFFF) as uint16;
     $var: str bname <- _kw_bank_name(bank);
     $var: str lex <- _kw_id_lexeme(kw_id);
@@ -497,8 +497,8 @@ $impl: VbfSymbolReader {
         $var: uint64 i <- 0;
         $while (i < words.len()) {
             $var: uint64 w <- words[i];
-            $var: uint16 kind <- ((w >> 48) & 0xFFFF) as uint16;
-            $var: uint16 aux  <- ((w >> 32) & 0xFFFF) as uint16;
+            $var: uint16 kind <- ((w >&s 48) & 0xFFFF) as uint16;
+            $var: uint16 aux  <- ((w >&s 32) & 0xFFFF) as uint16;
             $var: uint32 pay  <- (w & 0xFFFFFFFF) as uint32;
             $if (kind == VBF_SEC_DBGN) {
                 $ret Result[uint32, DebugError]::Err(DebugError::ERR_DEBUG_SYMBOLS_MISSING);
@@ -681,10 +681,10 @@ $fn: vdb_sym_smoke_test() -> bool {
     $var: VbfSymbolReader sr <- VbfSymbolReader::new();
     $var: uint32 s0 <- sr.rtx1.add("main");
     $var: $list[uint64] words <- [
-        ((VBF_SEC_DBGL as uint64) << 48) | (10 << 32) | 0x1000,
-        ((VBF_SEC_DBGS as uint64) << 48) | (1 << 32)  | 0x1000,
-        ((DCV_SEC_RMAP as uint64) << 48) | (1 << 32)  | 4,
-        ((DCV_SEC_RNAM as uint64) << 48) | (1 << 32)  | (s0 as uint64)
+        ((VBF_SEC_DBGL as uint64) <&s 48) | (10 <&s 32) | 0x1000,
+        ((VBF_SEC_DBGS as uint64) <&s 48) | (1 <&s 32)  | 0x1000,
+        ((DCV_SEC_RMAP as uint64) <&s 48) | (1 <&s 32)  | 4,
+        ((DCV_SEC_RNAM as uint64) <&s 48) | (1 <&s 32)  | (s0 as uint64)
     ];
     $if (sr.load_section_words(&words).unwrap() != 4) { $ret false; }
     $if (sr.lookup_pc_line(0x1000).unwrap().line != 10) { $ret false; }
@@ -697,7 +697,7 @@ $fn: vdb_sym_smoke_test() -> bool {
     $if (sr.recover_fn_name(1).unwrap() != "main") { $ret false; }
 
     # Step 3B: 0x25 disasm, RNAM role E + RIMP alias, overload demangle, decorator site
-    $var: uint64 kw_word <- ((0x25 as uint64) << 56) | ((0x3 as uint64) << 52) | ((0x1 as uint64) << 48) | ((0x0302 as uint64) << 16) | 7;
+    $var: uint64 kw_word <- ((0x25 as uint64) <&s 56) | ((0x3 as uint64) <&s 52) | ((0x1 as uint64) <&s 48) | ((0x0302 as uint64) <&s 16) | 7;
     $var: KwDisasm0x25 kd <- disasm_kw_0x25(kw_word).unwrap();
     $if (kd.lexeme != "$before" || kd.aux != 7) { $ret false; }
     sr.add_rnam(2, RNAM_ROLE_ALIAS, "fast_add");

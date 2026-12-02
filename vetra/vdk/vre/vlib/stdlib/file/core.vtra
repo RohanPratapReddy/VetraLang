@@ -212,7 +212,7 @@ $impl: FileByteCursor {
         $var: uint16 b0 <- $cslf.data[$cslf.pos] as uint16;
         $var: uint16 b1 <- $cslf.data[$cslf.pos + 1] as uint16;
         $cslf.pos <- $cslf.pos + 2;
-        $ret b0 | (b1 << 8);
+        $ret b0 | (b1 <&s 8);
     }
     $mtd: read_u32_le() -> uint32 {
         $if ($cslf.remaining() < 4) { $ret 0; }
@@ -221,7 +221,7 @@ $impl: FileByteCursor {
         $var: uint32 b2 <- $cslf.data[$cslf.pos + 2] as uint32;
         $var: uint32 b3 <- $cslf.data[$cslf.pos + 3] as uint32;
         $cslf.pos <- $cslf.pos + 4;
-        $ret b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+        $ret b0 | (b1 <&s 8) | (b2 <&s 16) | (b3 <&s 24);
     }
     $mtd: read_u32_be() -> uint32 {
         $if ($cslf.remaining() < 4) { $ret 0; }
@@ -230,12 +230,12 @@ $impl: FileByteCursor {
         $var: uint32 b2 <- $cslf.data[$cslf.pos + 2] as uint32;
         $var: uint32 b3 <- $cslf.data[$cslf.pos + 3] as uint32;
         $cslf.pos <- $cslf.pos + 4;
-        $ret (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+        $ret (b0 <&s 24) | (b1 <&s 16) | (b2 <&s 8) | b3;
     }
     $mtd: read_u64_le() -> uint64 {
         $var: uint64 lo <- $cslf.read_u32_le() as uint64;
         $var: uint64 hi <- $cslf.read_u32_le() as uint64;
-        $ret lo | (hi << 32);
+        $ret lo | (hi <&s 32);
     }
 }
 
@@ -247,9 +247,9 @@ $fn: file_crc32_ieee(buf: &$list[uint8]) -> uint32 {
         $var: uint8 b <- 0;
         $while (b < 8) {
             $if ((crc & 1) != 0) {
-                crc <- (crc >> 1) ^ 0xEDB88320;
+                crc <- (crc >&s 1) ^ 0xEDB88320;
             } $else {
-                crc <- crc >> 1;
+                crc <- crc >&s 1;
             }
             b <- b + 1;
         }

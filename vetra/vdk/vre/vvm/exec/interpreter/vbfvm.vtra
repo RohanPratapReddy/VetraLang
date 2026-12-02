@@ -119,7 +119,7 @@ $impl: VbfGuestArena {
         $var: uint64 acc <- 0;
         $var: uint64 i <- 0;
         $while (i < width) {
-            acc <- acc | (($cslf.mem[off + i] as uint64) << (i * 8));
+            acc <- acc | (($cslf.mem[off + i] as uint64) <&s (i * 8));
             i <- i + 1;
         }
         $ret Result[int64, VbfTrapKind]::Ok(acc as int64);
@@ -134,7 +134,7 @@ $impl: VbfGuestArena {
         $var: uint64 u <- val as uint64;
         $var: uint64 i <- 0;
         $while (i < width) {
-            $cslf.mem[off + i] <- ((u >> (i * 8)) & 0xFF) as uint8;
+            $cslf.mem[off + i] <- ((u >&s (i * 8)) & 0xFF) as uint8;
             i <- i + 1;
         }
         $ret Result[bool, VbfTrapKind]::Ok(true);
@@ -215,27 +215,27 @@ $impl: VbfVmImage {
         $var: uint64 i <- 0;
         $while (i < $cslf.words64.len()) {
             $var: uint64 w <- $cslf.words64[i];
-            $var: uint8 msb <- ((w >> 56) & 0xFF) as uint8;
+            $var: uint8 msb <- ((w >&s 56) & 0xFF) as uint8;
             $var: uint32 pay <- (w & 0xFFFFFFFF) as uint32;
             $if (pay == 0xFFFFFFFE) {
                 $if (msb != 0x20 || i == 0) {
                     $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_BYTECODE_VERIFY);
                 }
-                stk.push(((w >> 32) & 0x3FFFFF) as uint32);
+                stk.push(((w >&s 32) & 0x3FFFFF) as uint32);
             } $else $if (pay == 0xFFFFFFFF) {
                 $if (msb != 0x20 || stk.len() == 0) {
                     $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_BYTECODE_VERIFY);
                 }
                 $var: uint32 top <- stk[stk.len() - 1];
                 stk.pop();
-                $if (top != (((w >> 32) & 0x3FFFFF) as uint32)) {
+                $if (top != (((w >&s 32) & 0x3FFFFF) as uint32)) {
                     $ret Result[bool, InterpError]::Err(InterpError::ERR_INTERP_BYTECODE_VERIFY);
                 }
             } $else $if (msb == 0x84) {
-                $var: uint8 ckind <- ((w >> 52) & 0xF) as uint8;
+                $var: uint8 ckind <- ((w >&s 52) & 0xF) as uint8;
                 $if (ckind == 3 || ckind == 4) {
                     $var: uint64 entry <- i + 2;
-                    $if (entry < $cslf.words64.len() && ((($cslf.words64[entry] >> 56) & 0xFF) == 0x81)) {
+                    $if (entry < $cslf.words64.len() && ((($cslf.words64[entry] >&s 56) & 0xFF) == 0x81)) {
                         entry <- entry + 1;
                     }
                     $while ($cslf.fn_entry_pcs.len() <= (pay as uint64)) {
@@ -243,7 +243,7 @@ $impl: VbfVmImage {
                     }
                     $cslf.fn_entry_pcs[pay as uint64] <- entry;
                 }
-            } $else $if (msb == 0x20 && (((w >> 40) & 0xFFFF) == 2) && (((w >> 32) & 0xFF) == 20)) {
+            } $else $if (msb == 0x20 && (((w >&s 40) & 0xFFFF) == 2) && (((w >&s 32) & 0xFF) == 20)) {
                 $while ($cslf.label_pcs.len() <= (pay as uint64)) {
                     $cslf.label_pcs.push(0);
                 }
@@ -356,20 +356,20 @@ $impl: VbfVmEngine {
         $if (width == 8) {
             $var: uint64 c <- (cnt as uint64) & 7;
             $var: uint64 b <- u & 0xFF;
-            $ret (((b << c) | (b >> ((8 - c) & 7))) & 0xFF) as int64;
+            $ret (((b <&s c) | (b >&s ((8 - c) & 7))) & 0xFF) as int64;
         }
         $if (width == 16) {
             $var: uint64 c <- (cnt as uint64) & 15;
             $var: uint64 b <- u & 0xFFFF;
-            $ret (((b << c) | (b >> ((16 - c) & 15))) & 0xFFFF) as int64;
+            $ret (((b <&s c) | (b >&s ((16 - c) & 15))) & 0xFFFF) as int64;
         }
         $if (width == 32) {
             $var: uint64 c <- (cnt as uint64) & 31;
             $var: uint64 b <- u & 0xFFFFFFFF;
-            $ret (((b << c) | (b >> ((32 - c) & 31))) & 0xFFFFFFFF) as int64;
+            $ret (((b <&s c) | (b >&s ((32 - c) & 31))) & 0xFFFFFFFF) as int64;
         }
         $var: uint64 c <- (cnt as uint64) & 63;
-        $ret ((u << c) | (u >> ((64 - c) & 63))) as int64;
+        $ret ((u <&s c) | (u >&s ((64 - c) & 63))) as int64;
     }
 
     $fn: rotr_width(val: int64, cnt: int64, width: uint8) -> int64 {
@@ -377,20 +377,20 @@ $impl: VbfVmEngine {
         $if (width == 8) {
             $var: uint64 c <- (cnt as uint64) & 7;
             $var: uint64 b <- u & 0xFF;
-            $ret (((b >> c) | (b << ((8 - c) & 7))) & 0xFF) as int64;
+            $ret (((b >&s c) | (b <&s ((8 - c) & 7))) & 0xFF) as int64;
         }
         $if (width == 16) {
             $var: uint64 c <- (cnt as uint64) & 15;
             $var: uint64 b <- u & 0xFFFF;
-            $ret (((b >> c) | (b << ((16 - c) & 15))) & 0xFFFF) as int64;
+            $ret (((b >&s c) | (b <&s ((16 - c) & 15))) & 0xFFFF) as int64;
         }
         $if (width == 32) {
             $var: uint64 c <- (cnt as uint64) & 31;
             $var: uint64 b <- u & 0xFFFFFFFF;
-            $ret (((b >> c) | (b << ((32 - c) & 31))) & 0xFFFFFFFF) as int64;
+            $ret (((b >&s c) | (b <&s ((32 - c) & 31))) & 0xFFFFFFFF) as int64;
         }
         $var: uint64 c <- (cnt as uint64) & 63;
-        $ret ((u >> c) | (u << ((64 - c) & 63))) as int64;
+        $ret ((u >&s c) | (u <&s ((64 - c) & 63))) as int64;
     }
 
     $fn: popcount64(x: uint64) -> int64 {
@@ -483,14 +483,14 @@ $impl: VbfVmEngine {
             $if ($cslf.img.checked_arith && (rhs < 0 || rhs >= 64)) {
                 $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::ShiftRange));
             }
-            $ret Result[int64, InterpError]::Ok(lhs << (rhs & 63));
+            $ret Result[int64, InterpError]::Ok(lhs <&s (rhs & 63));
         }
         $if (op == 137) {
             $if ($cslf.img.checked_arith && (rhs < 0 || rhs >= 64)) {
                 $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::ShiftRange));
             }
-            $if (is_signed) { $ret Result[int64, InterpError]::Ok(lhs >> (rhs & 63)); }
-            $ret Result[int64, InterpError]::Ok(((lhs as uint64) >> ((rhs as uint64) & 63)) as int64);
+            $if (is_signed) { $ret Result[int64, InterpError]::Ok(lhs >&s (rhs & 63)); }
+            $ret Result[int64, InterpError]::Ok(((lhs as uint64) >&s ((rhs as uint64) & 63)) as int64);
         }
         $if (op == 138) { $ret Result[int64, InterpError]::Ok(VbfVmEngine::rotl_width(lhs, rhs, width)); }
         $if (op == 139) { $ret Result[int64, InterpError]::Ok(VbfVmEngine::rotr_width(lhs, rhs, width)); }
@@ -619,9 +619,9 @@ $impl: VbfVmEngine {
                 Result[uint64, InterpError]::Ok(h)  => { $cslf.rax <- h as int64; }
             }
         } $else $if (op == 0xE3) {
-            # stmac.step (single CAS commit): graph_id = pay & 0xFFFF, event = (pay >> 16) & 0xFFFF, cur_state = rax
+            # stmac.step (single CAS commit): graph_id = pay & 0xFFFF, event = (pay >&s 16) & 0xFFFF, cur_state = rax
             $var: uint32 gid <- pay & 0xFFFF;
-            $var: uint32 ev  <- (pay >> 16) & 0xFFFF;
+            $var: uint32 ev  <- (pay >&s 16) & 0xFFFF;
             $var: uint32 cur <- $cslf.rax as uint32;
             $for (edge in $cslf.img.stmac_edges) {
                 $if (edge.graph_id == gid && edge.from_state == cur && edge.event_id == ev) {
@@ -683,8 +683,8 @@ $impl: VbfVmEngine {
     # Direct dispatch for MSB == 0x25 64-bit keyword words (banks 0x0, 0x1, 0x2, 0x3, 0xA)
     # Returns: 0 = advance pc + 1, 1 = pc already updated, 2 = return from main
     $fn: exec_kw_0x25($cslf, w: uint64) -> Result[uint8, InterpError] {
-        $var: uint8 bank <- ((w >> 52) & 0xF) as uint8;
-        $var: uint16 kw_id <- ((w >> 16) & 0xFFFF) as uint16;
+        $var: uint8 bank <- ((w >&s 52) & 0xF) as uint8;
+        $var: uint16 kw_id <- ((w >&s 16) & 0xFFFF) as uint16;
         $var: uint16 aux <- (w & 0xFFFF) as uint16;
         $var: uint32 cur_fn <- $cslf.frames[$cslf.frames.len() - 1].fn_uid;
 
@@ -773,7 +773,7 @@ $impl: VbfVmEngine {
             $var: uint32 target_fn <- cur_fn;
             $if (aux != 0) { target_fn <- aux as uint32; }
             $if (kw_id == 0x0300) {
-                $var: uint8 sub_phase <- ((w >> 32) & 0xFF) as uint8;
+                $var: uint8 sub_phase <- ((w >&s 32) & 0xFF) as uint8;
                 $var: HookPhase hp <- HookPhase::Before;
                 $if (sub_phase == 2)      { hp <- HookPhase::After; }
                 $else $if (sub_phase == 3) { hp <- HookPhase::Around; }
@@ -910,8 +910,8 @@ $impl: VbfVmEngine {
             }
 
             $var: uint64 w <- $cslf.img.words64[$cslf.pc];
-            $var: uint8 msb <- ((w >> 56) & 0xFF) as uint8;
-            $var: uint32 sub <- ((w >> 32) & 0xFFFFFF) as uint32;
+            $var: uint8 msb <- ((w >&s 56) & 0xFF) as uint8;
+            $var: uint32 sub <- ((w >&s 32) & 0xFFFFFF) as uint32;
             $var: uint32 pay <- (w & 0xFFFFFFFF) as uint32;
 
             # Skip 0x81 DCVBF recovery words & scope delimiters cleanly in O(1)
@@ -943,7 +943,7 @@ $impl: VbfVmEngine {
                 $continue;
             }
 
-            $var: uint16 sub_dom <- ((sub >> 8) & 0xFFFF) as uint16;
+            $var: uint16 sub_dom <- ((sub >&s 8) & 0xFFFF) as uint16;
             $var: uint8 vop <- (sub & 0xFF) as uint8;
 
             # Domain ops D0..E7 & stmac.step
@@ -1033,7 +1033,7 @@ $impl: VbfVmEngine {
                     Result[int64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
                     Result[int64, InterpError]::Ok(v)  => { rhs <- v; }
                 }
-                $match: $cslf.eval_binop_checked((pay & 0xFF) as uint8, $cslf.rax, rhs, ((pay >> 8) & 0xFF) as uint8, ((pay >> 16) & 1) == 1) {
+                $match: $cslf.eval_binop_checked((pay & 0xFF) as uint8, $cslf.rax, rhs, ((pay >&s 8) & 0xFF) as uint8, ((pay >&s 16) & 1) == 1) {
                     Result[int64, InterpError]::Err(e) => { $ret Result[int64, InterpError]::Err(e); },
                     Result[int64, InterpError]::Ok(v)  => { $cslf.rax <- v; }
                 }
@@ -1072,7 +1072,7 @@ $impl: VbfVmEngine {
                 $if ($cslf.frames.len() >= VBF_MAX_CALL_DEPTH) {
                     $ret Result[int64, InterpError]::Err($cslf.raise_trap(VbfTrapKind::StackDepth));
                 }
-                $var: uint32 argc <- (pay >> 16) & 0xFF;
+                $var: uint32 argc <- (pay >&s 16) & 0xFF;
                 $var: uint32 uid  <- pay & 0xFFFF;
                 $var: $list[int64] nlocs <- $list[int64]::new();
                 $var: uint32 li <- 0;

@@ -25,7 +25,7 @@ $struct: NearestPairIdx {
 
 $fn: _pdc_merge_inv_rec(arr: &mut $list[int64], buf: &mut $list[int64], lo: uint64, hi: uint64) -> uint64 {
     $if (hi - lo <= 1) { $ret 0; }
-    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 mid <- lo + ((hi - lo) >&s 1);
     $var: uint64 inv <- _pdc_merge_inv_rec(arr, buf, lo, mid) + _pdc_merge_inv_rec(arr, buf, mid, hi);
     $var: uint64 i <- lo;
     $var: uint64 j <- mid;
@@ -63,7 +63,7 @@ $fn: _pdc_mul_mod(a: uint64, b: uint64, m: uint64) -> uint64 {
     $while (y > 0) {
         $if ((y & 1) != 0) { res <- _pdc_add_mod(res, x, m); }
         x <- _pdc_add_mod(x, x, m);
-        y <- y >> 1;
+        y <- y >&s 1;
     }
     $ret res;
 }
@@ -183,7 +183,7 @@ $fn: _pdc_strassen_rec(a: &$list[float64], b: &$list[float64], n: uint64) -> $li
         $ret c;
     }
 
-    $var: uint64 m <- n >> 1;
+    $var: uint64 m <- n >&s 1;
     $var: uint64 qsz <- m * m;
     $var: $list[float64] a11 <- [];
     $var: $list[float64] a12 <- [];
@@ -256,7 +256,7 @@ $fn: _pdc_closest_1d_rec(xs: &$list[float64], lo: uint64, hi: uint64) -> Nearest
         }
         $ret NearestPairIdx { left_idx: lo + 1, right_idx: lo + 2, distance: d12 };
     }
-    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 mid <- lo + ((hi - lo) >&s 1);
     $var: NearestPairIdx best_l <- _pdc_closest_1d_rec(xs, lo, mid);
     $var: NearestPairIdx best_r <- _pdc_closest_1d_rec(xs, mid, hi);
     $var: NearestPairIdx best <- $if (best_l.distance <= best_r.distance) { best_l } $else { best_r };
@@ -269,7 +269,7 @@ $fn: _pdc_closest_1d_rec(xs: &$list[float64], lo: uint64, hi: uint64) -> Nearest
 
 $fn: _pdc_max_sub_rec(arr: &$list[float64], lo: uint64, hi: uint64) -> float64 {
     $if (hi - lo == 1) { $ret arr[lo]; }
-    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 mid <- lo + ((hi - lo) >&s 1);
     $var: float64 left_best <- _pdc_max_sub_rec(arr, lo, mid);
     $var: float64 right_best <- _pdc_max_sub_rec(arr, mid, hi);
 
@@ -347,9 +347,9 @@ $fn: karatsuba_poly_mul(a: &$list[int64], b: &$list[int64]) -> $list[int64] {
 
 $fn: karatsuba_u64_pair(a: uint64, b: uint64) -> $tuple[uint64, uint64] {
     $var: uint64 a0 <- a & 0xFFFFFFFF;
-    $var: uint64 a1 <- a >> 32;
+    $var: uint64 a1 <- a >&s 32;
     $var: uint64 b0 <- b & 0xFFFFFFFF;
-    $var: uint64 b1 <- b >> 32;
+    $var: uint64 b1 <- b >&s 32;
 
     $var: uint64 z0 <- a0 * b0;
     $var: uint64 z2 <- a1 * b1;
@@ -371,10 +371,10 @@ $fn: karatsuba_u64_pair(a: uint64, b: uint64) -> $tuple[uint64, uint64] {
         $if (mid_lo < prev) { mid_hi <- mid_hi + 1; }
     }
 
-    $var: uint64 mid_shifted_lo <- mid_lo << 32;
+    $var: uint64 mid_shifted_lo <- mid_lo <&s 32;
     $var: uint64 lo <- z0 + mid_shifted_lo;
     $var: uint64 carry <- $if (lo < z0) { 1 } $else { 0 };
-    $var: uint64 hi <- z2 + (mid_lo >> 32) + (mid_hi << 32) + carry;
+    $var: uint64 hi <- z2 + (mid_lo >&s 32) + (mid_hi <&s 32) + carry;
     $ret (hi, lo);
 }
 
@@ -473,7 +473,7 @@ $fn: fast_exponentiation_u64(base: uint64, exp: uint64, modulus: uint64) -> Resu
             res <- _pdc_mul_mod(res, b, modulus);
         }
         b <- _pdc_mul_mod(b, b, modulus);
-        e <- e >> 1;
+        e <- e >&s 1;
     }
     $ret Result[uint64, AlgoError]::Ok(res);
 }
@@ -502,7 +502,7 @@ $fn: binary_lifting_step(
             }
             cur <- up_flat[bit * n + cur];
         }
-        rem <- rem >> 1;
+        rem <- rem >&s 1;
         bit <- bit + 1;
     }
     $ret Result[uint64, AlgoError]::Ok(cur);
@@ -546,7 +546,7 @@ $fn: mitm_subset_sums(arr: &$list[int64], target: int64) -> bool {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- rlen;
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if (right_sums[mid] < need) { lo <- mid + 1; }
             $else                         { hi <- mid; }
         }

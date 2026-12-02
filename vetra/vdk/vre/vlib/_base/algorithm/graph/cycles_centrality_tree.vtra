@@ -1086,7 +1086,7 @@ $fn: binary_lifting_lca(n: uint64, edges: &$list[AlgoEdge], root: uint64, querie
     }
     $var: $list[$list[uint64]] adj <- _cc_build_simple_adj(n, edges);
     $var: uint64 log_n <- 1;
-    $while ((1 << log_n) <= n) { log_n <- log_n + 1; }
+    $while ((1 <&s log_n) <= n) { log_n <- log_n + 1; }
     $var: $list[uint64] up <- _cc_fill_u64(n * log_n, root);
     $var: $list[uint32] depth <- _cc_fill_u32(n, 0);
     $var: $list[bool] vis <- _cc_fill_bool(n, false);
@@ -1129,7 +1129,7 @@ $fn: binary_lifting_lca(n: uint64, edges: &$list[AlgoEdge], root: uint64, querie
         $var: uint32 diff <- depth[a] - depth[b];
         k <- 0;
         $while (k < log_n) {
-            $if (((diff >> (k as uint32)) & 1) != 0) { a <- up[k * n + a]; }
+            $if (((diff >&s (k as uint32)) & 1) != 0) { a <- up[k * n + a]; }
             k <- k + 1;
         }
         $if (a == b) {
@@ -1199,7 +1199,7 @@ $fn: euler_tour_rmq_lca(n: uint64, edges: &$list[AlgoEdge], root: uint64, querie
     $while (i < m) { st[i] <- i; i <- i + 1; }
     $var: uint64 k <- 1;
     $while (k < kmax) {
-        $var: uint64 span <- 1 << k;
+        $var: uint64 span <- 1 <&s k;
         $var: uint64 half <- span / 2;
         i <- 0;
         $while (i + span <= m) {
@@ -1224,7 +1224,7 @@ $fn: euler_tour_rmq_lca(n: uint64, edges: &$list[AlgoEdge], root: uint64, querie
         $if (l > r) { $var: uint64 t <- l; l <- r; r <- t; }
         $var: uint64 j <- lg2[r - l + 1];
         $var: uint64 i1 <- st[j * m + l];
-        $var: uint64 i2 <- st[j * m + (r + 1 - (1 << j))];
+        $var: uint64 i2 <- st[j * m + (r + 1 - (1 <&s j))];
         $if (edepth[i1] <= edepth[i2]) { out.push(euler[i1]); }
         $else { out.push(euler[i2]); }
         qi <- qi + 1;
@@ -5351,12 +5351,12 @@ $fn: _cc_ahu_tree_hash(u: uint64, p: uint64, adj: &$list[$list[uint64]]) -> uint
     $var: uint64 h <- 0x9E3779B97F4A7C15 ^ ((ch.len() as uint64) + 1);
     j <- 0;
     $while (j < ch.len()) {
-        h <- h ^ (ch[j] + 0x517CC1B727220A95 + (h << 6) + (h >> 2));
+        h <- h ^ (ch[j] + 0x517CC1B727220A95 + (h <&s 6) + (h >&s 2));
         j <- j + 1;
     }
-    h <- (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9;
-    h <- (h ^ (h >> 27)) * 0x94D049BB133111EB;
-    $ret h ^ (h >> 31);
+    h <- (h ^ (h >&s 30)) * 0xBF58476D1CE4E5B9;
+    h <- (h ^ (h >&s 27)) * 0x94D049BB133111EB;
+    $ret h ^ (h >&s 31);
 }
 
 $fn: _cc_tree_centers(n: uint64, adj: &$list[$list[uint64]]) -> $list[uint64] {
@@ -5416,9 +5416,9 @@ $fn: tree_isomorphism(n1: uint64, e1: &$list[AlgoEdge], n2: uint64, e2: &$list[A
 }
 
 $fn: _cc_mix64(x_in: uint64) -> uint64 {
-    $var: uint64 x <- (x_in ^ (x_in >> 30)) * 0xBF58476D1CE4E5B9;
-    x <- (x ^ (x >> 27)) * 0x94D049BB133111EB;
-    $ret x ^ (x >> 31);
+    $var: uint64 x <- (x_in ^ (x_in >&s 30)) * 0xBF58476D1CE4E5B9;
+    x <- (x ^ (x >&s 27)) * 0x94D049BB133111EB;
+    $ret x ^ (x >&s 31);
 }
 
 $fn: weisfeiler_lehman_subgraph_hashes(n: uint64, edges: &$list[AlgoEdge], iterations: uint32) -> $list[$list[uint64]] {
@@ -6164,7 +6164,7 @@ $fn: _cc_min_weight_odd_matching(k: uint64, pair_dist: &$list[float64]) -> $list
     # Exact bitmask DP for k <= 16, else greedy shortest-pair matching for larger odd sets
     $if (k == 0) { $ret []; }
     $if (k <= 16) {
-        $var: uint64 lim <- 1 << k;
+        $var: uint64 lim <- 1 <&s k;
         $var: $list[float64] dp <- _cc_fill_f64(lim, ALGO_INF_F64);
         $var: $list[uint64] choice <- _cc_fill_u64(lim, ALGO_NIL_U64);
         dp[0] <- 0.0;
@@ -6172,16 +6172,16 @@ $fn: _cc_min_weight_odd_matching(k: uint64, pair_dist: &$list[float64]) -> $list
         $while (mask < lim) {
             $if (dp[mask] < ALGO_INF_F64 * 0.5) {
                 $var: uint64 i <- 0;
-                $while (i < k && ((mask >> i) & 1) != 0) { i <- i + 1; }
+                $while (i < k && ((mask >&s i) & 1) != 0) { i <- i + 1; }
                 $if (i < k) {
                     $var: uint64 j <- i + 1;
                     $while (j < k) {
-                        $if (((mask >> j) & 1) == 0) {
-                            $var: uint64 nmask <- mask | (1 << i) | (1 << j);
+                        $if (((mask >&s j) & 1) == 0) {
+                            $var: uint64 nmask <- mask | (1 <&s i) | (1 <&s j);
                             $var: float64 cand <- dp[mask] + pair_dist[i * k + j];
                             $if (cand < dp[nmask]) {
                                 dp[nmask] <- cand;
-                                choice[nmask] <- (i << 16) | j;
+                                choice[nmask] <- (i <&s 16) | j;
                             }
                         }
                         j <- j + 1;
@@ -6193,10 +6193,10 @@ $fn: _cc_min_weight_odd_matching(k: uint64, pair_dist: &$list[float64]) -> $list
         $var: $list[(uint64, uint64)] out <- [];
         $var: uint64 cur <- lim - 1;
         $while (cur > 0 && choice[cur] != ALGO_NIL_U64) {
-            $var: uint64 i <- choice[cur] >> 16;
+            $var: uint64 i <- choice[cur] >&s 16;
             $var: uint64 j <- choice[cur] & 0xFFFF;
             out.push((i, j));
-            cur <- cur ^ (1 << i) ^ (1 << j);
+            cur <- cur ^ (1 <&s i) ^ (1 <&s j);
         }
         $ret out;
     }
@@ -6310,19 +6310,19 @@ $fn: hamiltonian_path_exact(n: uint64, edges: &$list[AlgoEdge]) -> Result[Option
         }
         i <- i + 1;
     }
-    $var: uint64 lim <- 1 << n;
+    $var: uint64 lim <- 1 <&s n;
     $var: $list[uint64] par <- _cc_fill_u64(lim * n, ALGO_NIL_U64);
     i <- 0;
-    $while (i < n) { par[(1 << i) * n + i] <- i; i <- i + 1; }
+    $while (i < n) { par[(1 <&s i) * n + i] <- i; i <- i + 1; }
     $var: uint64 mask <- 1;
     $while (mask < lim) {
         $var: uint64 u <- 0;
         $while (u < n) {
-            $if (((mask >> u) & 1) != 0 && par[mask * n + u] != ALGO_NIL_U64) {
+            $if (((mask >&s u) & 1) != 0 && par[mask * n + u] != ALGO_NIL_U64) {
                 $var: uint64 v <- 0;
                 $while (v < n) {
-                    $if (((mask >> v) & 1) == 0 && adj[u * n + v]) {
-                        $var: uint64 nm <- mask | (1 << v);
+                    $if (((mask >&s v) & 1) == 0 && adj[u * n + v]) {
+                        $var: uint64 nm <- mask | (1 <&s v);
                         $if (par[nm * n + v] == ALGO_NIL_U64) { par[nm * n + v] <- u; }
                     }
                     v <- v + 1;
@@ -6343,7 +6343,7 @@ $fn: hamiltonian_path_exact(n: uint64, edges: &$list[AlgoEdge]) -> Result[Option
     $while (cmask != 0) {
         rev.push(cur);
         $var: uint64 p <- par[cmask * n + cur];
-        cmask <- cmask ^ (1 << cur);
+        cmask <- cmask ^ (1 <&s cur);
         cur <- p;
     }
     $var: $list[uint64] path <- [];
@@ -6391,7 +6391,7 @@ $fn: held_karp_exact_tsp(n: uint64, dist_mat: &$list[float64]) -> Result[(float6
     $if (dist_mat.len() != n * n) {
         $ret Result[(float64, $list[uint32]), GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
     }
-    $var: uint64 lim <- 1 << n;
+    $var: uint64 lim <- 1 <&s n;
     $var: $list[float64] dp <- _cc_fill_f64(lim * n, ALGO_INF_F64);
     $var: $list[uint64] par <- _cc_fill_u64(lim * n, ALGO_NIL_U64);
     dp[1 * n + 0] <- 0.0;
@@ -6404,8 +6404,8 @@ $fn: held_karp_exact_tsp(n: uint64, dist_mat: &$list[float64]) -> Result[(float6
                 $if (du < ALGO_INF_F64 * 0.5) {
                     $var: uint64 v <- 1;
                     $while (v < n) {
-                        $if (((mask >> v) & 1) == 0) {
-                            $var: uint64 nm <- mask | (1 << v);
+                        $if (((mask >&s v) & 1) == 0) {
+                            $var: uint64 nm <- mask | (1 <&s v);
                             $var: float64 cand <- du + dist_mat[u * n + v];
                             $if (cand < dp[nm * n + v]) {
                                 dp[nm * n + v] <- cand;
@@ -6438,7 +6438,7 @@ $fn: held_karp_exact_tsp(n: uint64, dist_mat: &$list[float64]) -> Result[(float6
     $while (cur != 0 && cur != ALGO_NIL_U64) {
         rev.push(cur as uint32);
         $var: uint64 p <- par[cmask * n + cur];
-        cmask <- cmask ^ (1 << cur);
+        cmask <- cmask ^ (1 <&s cur);
         cur <- p;
     }
     $var: $list[uint32] tour <- [0];

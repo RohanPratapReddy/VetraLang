@@ -127,7 +127,7 @@ $impl: ConvexHullTrick {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.lines.len() - 1;
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $var: float64 v1 <- $cslf.lines[mid].m * x + $cslf.lines[mid].b;
             $var: float64 v2 <- $cslf.lines[mid + 1].m * x + $cslf.lines[mid + 1].b;
             $var: bool move_right <- $if ($cslf.min_hull) { v2 <= v1 } $else { v2 >= v1 };
@@ -172,7 +172,7 @@ $struct: LiChaoTree {
 
 $fn: _pdo_lc_mid(lo: int64, hi: int64) -> int64 {
     $var: uint64 dist <- (hi as uint64) - (lo as uint64);
-    $ret ((lo as uint64) + (dist >> 1)) as int64;
+    $ret ((lo as uint64) + (dist >&s 1)) as int64;
 }
 
 $impl: LiChaoTree {
@@ -375,7 +375,7 @@ $impl: DivideConquerDpSolver {
                 $var: _PdoDcFrame fr <- stack[stack.len() - 1];
                 stack.pop();
                 $if (fr.l > fr.r) { $continue; }
-                $var: uint64 mid <- fr.l + ((fr.r - fr.l) >> 1);
+                $var: uint64 mid <- fr.l + ((fr.r - fr.l) >&s 1);
                 $var: uint64 hi_p <- algo_min_u64(fr.opt_r, mid - 1);
                 $var: int64 best_val <- inf;
                 $var: uint64 best_p <- fr.opt_l;
@@ -581,7 +581,7 @@ $fn: _pdo_log2_pow2(n: uint64) -> Option[uint64] {
     $if (n == 0 || (n & (n - 1)) != 0) { $ret Option[uint64]::None; }
     $var: uint64 b <- 0;
     $var: uint64 v <- n;
-    $while (v > 1) { v <- v >> 1; b <- b + 1; }
+    $while (v > 1) { v <- v >&s 1; b <- b + 1; }
     $ret Option[uint64]::Some(b);
 }
 
@@ -600,7 +600,7 @@ $fn: sos_dp_subset_sums(arr: &$list[int64]) -> Result[$list[int64], AlgoError] {
     $var: uint64 n <- arr.len();
     $var: uint64 bit <- 0;
     $while (bit < bits) {
-        $var: uint64 step_mask <- 1 << bit;
+        $var: uint64 step_mask <- 1 <&s bit;
         $var: uint64 mask <- 0;
         $while (mask < n) {
             $if ((mask & step_mask) != 0) {
@@ -628,7 +628,7 @@ $fn: sos_dp_superset_sums(arr: &$list[int64]) -> Result[$list[int64], AlgoError]
     $var: uint64 n <- arr.len();
     $var: uint64 bit <- 0;
     $while (bit < bits) {
-        $var: uint64 step_mask <- 1 << bit;
+        $var: uint64 step_mask <- 1 <&s bit;
         $var: uint64 mask <- 0;
         $while (mask < n) {
             $if ((mask & step_mask) == 0) {
@@ -657,7 +657,7 @@ $fn: bitmask_dp_assignment(cost_flat: &$list[int64], n: uint64) -> Result[int64,
     }
     $if (n == 0) { $ret Result[int64, AlgoError]::Ok(0); }
 
-    $var: uint64 states <- 1 << n;
+    $var: uint64 states <- 1 <&s n;
     $var: int64 inf <- 4000000000000000000;
     $var: $list[int64] dp <- [];
     $var: uint64 m <- 0;
@@ -672,7 +672,7 @@ $fn: bitmask_dp_assignment(cost_flat: &$list[int64], n: uint64) -> Result[int64,
             $var: uint64 worker <- _pdo_popcnt64(mask);
             $var: uint64 task <- 0;
             $while (task < n) {
-                $var: uint64 bit <- 1 << task;
+                $var: uint64 bit <- 1 <&s task;
                 $if ((mask & bit) == 0) {
                     $var: uint64 nxt <- mask | bit;
                     $var: int64 cand <- cur + cost_flat[worker * n + task];
@@ -755,7 +755,7 @@ $fn: _pdo_maxheap_push(heap: &mut $list[int64], val: int64) -> void {
     heap.push(val);
     $var: uint64 i <- heap.len() - 1;
     $while (i > 0) {
-        $var: uint64 p <- (i - 1) >> 1;
+        $var: uint64 p <- (i - 1) >&s 1;
         $if (heap[i] > heap[p]) {
             $var: int64 tmp <- heap[i];
             heap[i] <- heap[p];

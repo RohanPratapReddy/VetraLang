@@ -85,14 +85,14 @@ $impl: TcDunderKernel {
         }
         $if (id == DUNDER_TC_RINGS) {
             $var: uint16 rid <- (arg0 & 0xFFFF) as uint16;
-            $var: uint32 depth <- ((arg0 >> 16) & 0xFFFF) as uint32;
+            $var: uint32 depth <- ((arg0 >&s 16) & 0xFFFF) as uint32;
             $if (depth == 0) { depth <- 256; }
             $cslf.rings.push(TcRingDescriptor {
                 ring_id:        rid,
-                ring_class:     TcDunderKernel::decode_ring_class(arg0 >> 32),
+                ring_class:     TcDunderKernel::decode_ring_class(arg0 >&s 32),
                 depth:          depth,
                 peer_ring_id:   (arg1 & 0xFFFF) as uint32,
-                bandwidth_mbps: (arg1 >> 16)
+                bandwidth_mbps: (arg1 >&s 16)
             });
             $cslf.active_ring_count <- $cslf.rings.len() as uint32;
             $cslf.applied_count <- $cslf.applied_count + 1;

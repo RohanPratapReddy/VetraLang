@@ -315,7 +315,7 @@ $fn: arbitration_cell_new() -> ArbitrationCell {
 }
 
 $fn: arbitration_cell_propose(cell: &ArbitrationCell, priority: uint32, end_off: uint64) -> bool {
-    $var: uint64 packed <- ((priority as uint64) << 40) | (end_off & 0xFFFFFFFFFF);
+    $var: uint64 packed <- ((priority as uint64) <&s 40) | (end_off & 0xFFFFFFFFFF);
     $if (packed < cell.best) {
         cell.best <- packed;
         $ret true;
@@ -1113,7 +1113,7 @@ $fn: rgx_lex_pattern(pat: &[uint8], flags: uint32) -> Result[$list[RgxToken], Rg
                         $if (!rgx_is_hex_digit(pat[j])) {
                             $ret Result[$list[RgxToken], RgxCompileError]::Err(rgx_make_error(14200, 9299, j, 1, "invalid hex digit in scalar escape"));
                         }
-                        cp <- (cp << 4) | rgx_hex_val(pat[j]);
+                        cp <- (cp <&s 4) | rgx_hex_val(pat[j]);
                         digits <- digits + 1;
                         j <- j + 1;
                     }
@@ -1125,7 +1125,7 @@ $fn: rgx_lex_pattern(pat: &[uint8], flags: uint32) -> Result[$list[RgxToken], Rg
                     $continue;
                 }
                 $if (nx == 120 && i + 3 < n && rgx_is_hex_digit(pat[i + 2]) && rgx_is_hex_digit(pat[i + 3])) {
-                    $var: uint32 cp2 <- (rgx_hex_val(pat[i + 2]) << 4) | rgx_hex_val(pat[i + 3]);
+                    $var: uint32 cp2 <- (rgx_hex_val(pat[i + 2]) <&s 4) | rgx_hex_val(pat[i + 3]);
                     toks.push(RgxToken { kind: RgxTokKind::TOK_LITERAL, offset: i, length: 4, codepoint: cp2, text: "" });
                     i <- i + 4;
                     $continue;
@@ -1846,10 +1846,10 @@ $fn: rgx_compile_program(pat: str, ast: &RgxAst, flags: uint32, limits: &RegexLi
     # Compute deterministic 64-bit program hash from pattern bytes via SHA-256 prefix
     $var: [uint8; 32] digest <- [0; 32];
     hash_sha256_digest(pat[0:pat.len], digest[0:32]);
-    $var: uint64 phash <- ((digest[0] as uint64) << 56) | ((digest[1] as uint64) << 48)
-        | ((digest[2] as uint64) << 40) | ((digest[3] as uint64) << 32)
-        | ((digest[4] as uint64) << 24) | ((digest[5] as uint64) << 16)
-        | ((digest[6] as uint64) << 8) | (digest[7] as uint64);
+    $var: uint64 phash <- ((digest[0] as uint64) <&s 56) | ((digest[1] as uint64) <&s 48)
+        | ((digest[2] as uint64) <&s 40) | ((digest[3] as uint64) <&s 32)
+        | ((digest[4] as uint64) <&s 24) | ((digest[5] as uint64) <&s 16)
+        | ((digest[6] as uint64) <&s 8) | (digest[7] as uint64);
 
     $ret Result[RgxProgram, RgxCompileError]::Ok(RgxProgram {
         insts: insts,
@@ -1894,7 +1894,7 @@ $fn: rgx_check_one_pass(prog: &RgxProgram) -> bool {
 
 # Engine §11 nano_dfa_step: register-resident table lookup
 $nano_routine: "nano_dfa_step"(transitions: &[uint32], current_state: uint32, byte_val: uint8) -> uint32 {
-    $var: uint64 idx <- ((current_state as uint64) << 8) | (byte_val as uint64);
+    $var: uint64 idx <- ((current_state as uint64) <&s 8) | (byte_val as uint64);
     $if (idx >= transitions.len) { $ret 0; }
     $ret transitions[idx];
 }
@@ -2008,10 +2008,10 @@ $fn: frozen_set_verify(image: str) -> Result[uint64, RegexEngineError] {
         $ret Result[uint64, RegexEngineError]::Err(RegexEngineError::ERR_RGX_SNAPSHOT_INTEGRITY);
     }
     # Parse big-endian uint64 epoch at bytes 8..16
-    $var: uint64 img_epoch <- ((image[8] as uint64) << 56) | ((image[9] as uint64) << 48)
-        | ((image[10] as uint64) << 40) | ((image[11] as uint64) << 32)
-        | ((image[12] as uint64) << 24) | ((image[13] as uint64) << 16)
-        | ((image[14] as uint64) << 8) | (image[15] as uint64);
+    $var: uint64 img_epoch <- ((image[8] as uint64) <&s 56) | ((image[9] as uint64) <&s 48)
+        | ((image[10] as uint64) <&s 40) | ((image[11] as uint64) <&s 32)
+        | ((image[12] as uint64) <&s 24) | ((image[13] as uint64) <&s 16)
+        | ((image[14] as uint64) <&s 8) | (image[15] as uint64);
     $if (img_epoch <= RGX_FROZEN_INSTALLED_EPOCH) {
         $ret Result[uint64, RegexEngineError]::Err(RegexEngineError::ERR_RGX_SNAPSHOT_ROLLBACK);
     }
@@ -4100,7 +4100,7 @@ $fn: rgx_rule_at(idx: uint32) -> Option[RgxRuleRecord] {
         326 => { $ret Option[RgxRuleRecord]::Some(RgxRuleRecord { id: "RGX-DIV-05", area: "DIV", number: 5, modal: "MUST", section: "7.12", diagnostic: "", defined: true, summary: "**Coverage.** Every counter value in `[min, n]` is a live exit fork from the state transition until it is flushed (RGX-CDA-FLUSH-01) or the search ends; `MATCH_FAILED` is reachable from a divergent..." }); },
         327 => { $ret Option[RgxRuleRecord]::Some(RgxRuleRecord { id: "RGX-DIV-06", area: "DIV", number: 6, modal: "MUST", section: "7.12", diagnostic: "", defined: true, summary: "**Priority.** Every fork carries a rank in the total order of RGX-SEM-02: `(priority of this state's choice, priority of the downstream path)` compared lexicographically; nested divergent states co..." }); },
         328 => { $ret Option[RgxRuleRecord]::Some(RgxRuleRecord { id: "RGX-DIV-07", area: "DIV", number: 7, modal: "MUST", section: "7.12", diagnostic: "", defined: true, summary: "**Winner.** The winner is the **highest-priority fork that reaches `$state_accept`**; `argmax matched_count` (engine 9) coincides with it only for a single greedy divergent state." }); },
-        329 => { $ret Option[RgxRuleRecord]::Some(RgxRuleRecord { id: "RGX-DIV-08", area: "DIV", number: 8, modal: "MUST", section: "7.12", diagnostic: "", defined: true, summary: "**Arbitration cell.** Proposals `(rank, end)` are packed `best = (rank << 40) | end` and published by a `fetch_min`-class compare-and-swap; `end` is relative to the window start and MUST fit `40` b..." }); },
+        329 => { $ret Option[RgxRuleRecord]::Some(RgxRuleRecord { id: "RGX-DIV-08", area: "DIV", number: 8, modal: "MUST", section: "7.12", diagnostic: "", defined: true, summary: "**Arbitration cell.** Proposals `(rank, end)` are packed `best = (rank <&s 40) | end` and published by a `fetch_min`-class compare-and-swap; `end` is relative to the window start and MUST fit `40` b..." }); },
         330 => { $ret Option[RgxRuleRecord]::Some(RgxRuleRecord { id: "RGX-DIV-09", area: "DIV", number: 9, modal: "MUST", section: "7.12", diagnostic: "", defined: true, summary: "**Captures** are written once, by the winner only, after arbitration (RGX-CAP-10); losing forks have private scratch." }); },
         331 => { $ret Option[RgxRuleRecord]::Some(RgxRuleRecord { id: "RGX-DIV-10", area: "DIV", number: 10, modal: "MUST", section: "7.12", diagnostic: "", defined: true, summary: "**Tail-subgraph fallback (retired).** The tier FSA and the tail-subgraph instances are replaced by the fork groups of RGX-CDA-15; the tail-subgraph descriptor of engine 3.3 is retained only as a do..." }); },
         332 => { $ret Option[RgxRuleRecord]::Some(RgxRuleRecord { id: "RGX-DIV-11", area: "DIV", number: 11, modal: "MUST", section: "7.12", diagnostic: "", defined: true, summary: "**Persistence (retired).** `persistancedepth` and the dealloc of the tail FSA no longer exist as behaviour (there is no tail FSA); the setting is accepted and ignored (`persistancedepth` is a no-op..." }); },

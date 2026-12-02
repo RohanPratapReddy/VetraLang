@@ -404,9 +404,9 @@ $fn: _sca_reflect_101(idx: int64, n: uint64) -> uint64 {
 
 $fn: _sca_hash_i64(key: int64) -> uint64 {
     $var: uint64 z <- (key as uint64) + 0x9E3779B97F4A7C15;
-    z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
-    z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
-    $ret z ^ (z >> 31);
+    z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >&s 31);
 }
 
 # ============================================================================
@@ -1264,7 +1264,7 @@ $fn: llvm_known_bits_add(
     $var: uint64 out_one <- sum_min & known_both;
     $var: uint64 out_zero <- (~sum_min) & known_both;
 
-    $var: uint64 sign_bit <- 9223372036854775808; # 1 << 63
+    $var: uint64 sign_bit <- 9223372036854775808; # 1 <&s 63
     $if (nuw) {
         out_one <- out_one | ((lo | ro) & sign_bit);
     }
@@ -3056,7 +3056,7 @@ $fn: zstd_fse_norm_counts(
     $if ((m < 2) || (table_log < 5) || (table_log > 12)) {
         $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
-    $var: uint64 table_size <- 1 << (table_log as uint64);
+    $var: uint64 table_size <- 1 <&s (table_log as uint64);
     $var: uint64 total <- 0;
     $var: uint64 non_zero <- 0;
     $var: uint64 max_s <- 0;
@@ -3135,8 +3135,8 @@ $fn: lz4_hash_sequence(val_u32: uint32, hash_log: uint32 = 12) -> uint32 {
     $var: uint32 masked <- (prod & 0xFFFFFFFF) as uint32;
     $if (hash_log >= 32) { $ret masked; }
     $var: uint32 shift <- 32 - hash_log;
-    $var: uint32 mask <- (1 << hash_log) - 1;
-    $ret (masked >> shift) & mask;
+    $var: uint32 mask <- (1 <&s hash_log) - 1;
+    $ret (masked >&s shift) & mask;
 }
 
 $fn: hwy_simd_dot_f64(a: &$list[float64], b: &$list[float64]) -> Result[float64, AlgoError] {
@@ -3239,13 +3239,13 @@ $fn: duckdb_radix_partition_counts(
     $if ((radix_bits == 0) || (radix_bits > 16)) {
         $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
-    $var: uint64 num_parts <- 1 << (radix_bits as uint64);
+    $var: uint64 num_parts <- 1 <&s (radix_bits as uint64);
     $var: uint64 shift <- (64 - radix_bits) as uint64;
     $var: uint64 mask <- num_parts - 1;
     $var: $list[uint64] counts <- _sca_fill_u64(num_parts, 0);
     $var: uint64 i <- 0;
     $while (i < keys.len()) {
-        $var: uint64 part <- (keys[i] >> shift) & mask;
+        $var: uint64 part <- (keys[i] >&s shift) & mask;
         counts[part] <- counts[part] + 1;
         i <- i + 1;
         $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
@@ -3262,7 +3262,7 @@ $fn: duckdb_hash_join_build_probe(
     $if ((nb == 0) || (probe_keys.len() == 0)) { $ret out; }
 
     $var: uint64 cap <- 8;
-    $while (cap < nb * 2) { cap <- cap << 1; }
+    $while (cap < nb * 2) { cap <- cap <&s 1; }
     $var: uint64 mask <- cap - 1;
 
     $var: $list[_ScaJoinBucket] table <- [];
@@ -3621,7 +3621,7 @@ $fn: ecosystem_cpp_systems_algo_smoke_test() -> bool {
         Result[HwyMinMaxI64, AlgoError]::Err(_) => { $ret false; },
         Result[HwyMinMaxI64, AlgoError]::Ok(mm) => { $if ((mm.min_val != -3) || (mm.max_val != 12)) { $ret false; } }
     }
-    $match: duckdb_radix_partition_counts(&[0, 1, 1 << 63, (1 << 63) + 7], 1) {
+    $match: duckdb_radix_partition_counts(&[0, 1, 1 <&s 63, (1 <&s 63) + 7], 1) {
         Result[$list[uint64], AlgoError]::Err(_) => { $ret false; },
         Result[$list[uint64], AlgoError]::Ok(rp) => { $if ((rp.len() != 2) || (rp[0] != 2) || (rp[1] != 2)) { $ret false; } }
     }

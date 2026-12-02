@@ -138,7 +138,7 @@ $fn: interval_scheduling_weighted(intervals: &$list[ActivityInterval]) -> int64 
         $var: uint64 lo <- 0;
         $var: uint64 hi <- i;
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if (sorted[mid].end <= s_i) { lo <- mid + 1; }
             $else                         { hi <- mid; }
         }
@@ -384,7 +384,7 @@ $fn: _pgb_nqueens_count_bit(cols: uint64, d1: uint64, d2: uint64, all_mask: uint
     $while (avail != 0) {
         $var: uint64 bit <- avail & ((~avail) + 1);
         avail <- avail ^ bit;
-        total <- total + _pgb_nqueens_count_bit(cols | bit, (d1 | bit) << 1, (d2 | bit) >> 1, all_mask);
+        total <- total + _pgb_nqueens_count_bit(cols | bit, (d1 | bit) <&s 1, (d2 | bit) >&s 1, all_mask);
     }
     $ret total;
 }
@@ -392,7 +392,7 @@ $fn: _pgb_nqueens_count_bit(cols: uint64, d1: uint64, d2: uint64, all_mask: uint
 $fn: n_queens_count(n: uint64) -> uint64 {
     $if (n == 0 || n == 1) { $ret 1; }
     $if (n == 2 || n == 3 || n > 63) { $ret 0; }
-    $var: uint64 all_mask <- (1 << n) - 1;
+    $var: uint64 all_mask <- (1 <&s n) - 1;
     $ret _pgb_nqueens_count_bit(0, 0, 0, all_mask);
 }
 
@@ -440,7 +440,7 @@ $fn: _pgb_sudoku_dfs(
     $var: uint64 b <- (r / 3) * 3 + (c / 3);
     $var: uint64 d <- 0;
     $while (d < 9) {
-        $var: uint16 bit <- (1 << d) as uint16;
+        $var: uint16 bit <- (1 <&s d) as uint16;
         $if ((best_cands & bit) != 0) {
             board[best_idx] <- (d + 1) as uint8;
             row_m[r] <- row_m[r] | bit;
@@ -475,7 +475,7 @@ $fn: sudoku_solve_9x9(board: &mut $list[uint8]) -> Result[bool, AlgoError] {
             $var: uint64 r <- idx / 9;
             $var: uint64 c <- idx % 9;
             $var: uint64 b <- (r / 3) * 3 + (c / 3);
-            $var: uint16 bit <- (1 << ((v - 1) as uint64)) as uint16;
+            $var: uint16 bit <- (1 <&s ((v - 1) as uint64)) as uint16;
             $if (((row_m[r] | col_m[c] | box_m[b]) & bit) != 0) {
                 $ret Result[bool, AlgoError]::Ok(false);
             }

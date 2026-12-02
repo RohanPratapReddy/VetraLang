@@ -121,7 +121,7 @@ $fn: _popcnt_u8(x: uint8) -> uint32 {
     $mut c: uint32 <- 0;
     $while (v != 0) {
         c <- c + ((v & 1) $as uint32);
-        v <- v >> 1;
+        v <- v >&s 1;
     }
     $ret c;
 }
@@ -142,7 +142,7 @@ $fn: _clz_u8(x: uint8) -> uint32 {
     $mut mask: uint8 <- 0x80;
     $while ((x & mask) == 0) {
         c <- c + 1;
-        mask <- mask >> 1;
+        mask <- mask >&s 1;
     }
     $ret c;
 }
@@ -153,7 +153,7 @@ $fn: _ctz_u8(x: uint8) -> uint32 {
     $mut v: uint8 <- x;
     $while ((v & 1) == 0) {
         c <- c + 1;
-        v <- v >> 1;
+        v <- v >&s 1;
     }
     $ret c;
 }
@@ -162,8 +162,8 @@ $fn: _rbit_u8(x: uint8) -> uint8 {
     $mut out: uint8 <- 0;
     $mut i: uint32 <- 0;
     $while (i < 8) {
-        $if (((x >> i) & 1) != 0) {
-            out <- out | (1 << (7 - i));
+        $if (((x >&s i) & 1) != 0) {
+            out <- out | (1 <&s (7 - i));
         }
         i <- i + 1;
     }
@@ -224,7 +224,7 @@ $impl: Byte4 {
 
     $mtd: test_bit(idx: uint8) -> bool {
         $if (idx >= 4) { $ret false; }
-        $ret (($cslf.raw >> idx) & 1) != 0;
+        $ret (($cslf.raw >&s idx) & 1) != 0;
     }
 
     $mtd: get_bit(idx: uint8) -> uint8 {
@@ -234,21 +234,21 @@ $impl: Byte4 {
 
     $mtd: set_bit_(idx: uint8) -> &$cslf {
         $if (idx < 4) {
-            $cslf.raw <- ($cslf.raw | ((1 << idx) $as uint8)) & 0x0F;
+            $cslf.raw <- ($cslf.raw | ((1 <&s idx) $as uint8)) & 0x0F;
         }
         $ret &$cslf;
     }
 
     $mtd: clear_bit_(idx: uint8) -> &$cslf {
         $if (idx < 4) {
-            $cslf.raw <- ($cslf.raw & (~((1 << idx) $as uint8))) & 0x0F;
+            $cslf.raw <- ($cslf.raw & (~((1 <&s idx) $as uint8))) & 0x0F;
         }
         $ret &$cslf;
     }
 
     $mtd: toggle_bit_(idx: uint8) -> &$cslf {
         $if (idx < 4) {
-            $cslf.raw <- ($cslf.raw ^ ((1 << idx) $as uint8)) & 0x0F;
+            $cslf.raw <- ($cslf.raw ^ ((1 <&s idx) $as uint8)) & 0x0F;
         }
         $ret &$cslf;
     }
@@ -260,24 +260,24 @@ $impl: Byte4 {
 
     $mtd: shl(bits: uint32) -> Byte4 {
         $if (bits >= 4) { $ret Byte4 { raw: 0 }; }
-        $ret Byte4 { raw: (($cslf.raw << bits) & 0x0F) };
+        $ret Byte4 { raw: (($cslf.raw <&s bits) & 0x0F) };
     }
 
     $mtd: shr(bits: uint32) -> Byte4 {
         $if (bits >= 4) { $ret Byte4 { raw: 0 }; }
-        $ret Byte4 { raw: (($cslf.raw & 0x0F) >> bits) };
+        $ret Byte4 { raw: (($cslf.raw & 0x0F) >&s bits) };
     }
 
     $mtd: rotl(bits: uint32) -> Byte4 {
         $let s: uint32 <- bits % 4;
         $let v: uint8 <- $cslf.raw & 0x0F;
-        $ret Byte4 { raw: (((v << s) | (v >> (4 - s))) & 0x0F) };
+        $ret Byte4 { raw: (((v <&s s) | (v >&s (4 - s))) & 0x0F) };
     }
 
     $mtd: rotr(bits: uint32) -> Byte4 {
         $let s: uint32 <- bits % 4;
         $let v: uint8 <- $cslf.raw & 0x0F;
-        $ret Byte4 { raw: (((v >> s) | (v << (4 - s))) & 0x0F) };
+        $ret Byte4 { raw: (((v >&s s) | (v <&s (4 - s))) & 0x0F) };
     }
 
     $mtd: count_ones() -> uint32    { $ret _popcnt_u8($cslf.raw & 0x0F); }
@@ -285,7 +285,7 @@ $impl: Byte4 {
     $mtd: leading_zeros() -> uint32 {
         $let v: uint8 <- $cslf.raw & 0x0F;
         $if (v == 0) { $ret 4; }
-        $ret _clz_u8(v << 4);
+        $ret _clz_u8(v <&s 4);
     }
     $mtd: trailing_zeros() -> uint32 {
         $let v: uint8 <- $cslf.raw & 0x0F;
@@ -294,7 +294,7 @@ $impl: Byte4 {
     }
     $mtd: leading_ones() -> uint32  { $ret $cslf.bitnot().leading_zeros(); }
     $mtd: trailing_ones() -> uint32 { $ret $cslf.bitnot().trailing_zeros(); }
-    $mtd: reverse_bits() -> Byte4   { $ret Byte4 { raw: (_rbit_u8($cslf.raw & 0x0F) >> 4) & 0x0F }; }
+    $mtd: reverse_bits() -> Byte4   { $ret Byte4 { raw: (_rbit_u8($cslf.raw & 0x0F) >&s 4) & 0x0F }; }
     $mtd: parity() -> bool          { $ret ($cslf.count_ones() & 1) == 0; }
 
     $mtd: ct_eq(other: Byte4) -> bool {
@@ -350,7 +350,7 @@ $impl: Byte8 {
 
     # -- Nibble accessors --
     $mtd: low_nibble() -> Byte4  { $ret Byte4 { raw: $cslf.raw & 0x0F }; }
-    $mtd: high_nibble() -> Byte4 { $ret Byte4 { raw: ($cslf.raw >> 4) & 0x0F }; }
+    $mtd: high_nibble() -> Byte4 { $ret Byte4 { raw: ($cslf.raw >&s 4) & 0x0F }; }
     $mtd: to_nibbles() -> Byte4Pair {
         $ret Byte4Pair { high: $cslf.high_nibble(), low: $cslf.low_nibble() };
     }
@@ -358,7 +358,7 @@ $impl: Byte8 {
     # -- Bit indexing & in-place mutation --
     $mtd: test_bit(idx: uint8) -> bool {
         $if (idx >= 8) { $ret false; }
-        $ret (($cslf.raw >> idx) & 1) != 0;
+        $ret (($cslf.raw >&s idx) & 1) != 0;
     }
 
     $mtd: get_bit(idx: uint8) -> uint8 {
@@ -367,17 +367,17 @@ $impl: Byte8 {
     }
 
     $mtd: set_bit_(idx: uint8) -> &$cslf {
-        $if (idx < 8) { $cslf.raw <- $cslf.raw | ((1 << idx) $as uint8); }
+        $if (idx < 8) { $cslf.raw <- $cslf.raw | ((1 <&s idx) $as uint8); }
         $ret &$cslf;
     }
 
     $mtd: clear_bit_(idx: uint8) -> &$cslf {
-        $if (idx < 8) { $cslf.raw <- $cslf.raw & (~((1 << idx) $as uint8)); }
+        $if (idx < 8) { $cslf.raw <- $cslf.raw & (~((1 <&s idx) $as uint8)); }
         $ret &$cslf;
     }
 
     $mtd: toggle_bit_(idx: uint8) -> &$cslf {
-        $if (idx < 8) { $cslf.raw <- $cslf.raw ^ ((1 << idx) $as uint8); }
+        $if (idx < 8) { $cslf.raw <- $cslf.raw ^ ((1 <&s idx) $as uint8); }
         $ret &$cslf;
     }
 
@@ -395,24 +395,24 @@ $impl: Byte8 {
     # -- Shifts & hardware rotates (value + in-place) --
     $mtd: shl(bits: uint32) -> Byte8 {
         $if (bits >= 8) { $ret Byte8 { raw: 0 }; }
-        $ret Byte8 { raw: ($cslf.raw << bits) & 0xFF };
+        $ret Byte8 { raw: ($cslf.raw <&s bits) & 0xFF };
     }
 
     $mtd: shr(bits: uint32) -> Byte8 {
         $if (bits >= 8) { $ret Byte8 { raw: 0 }; }
-        $ret Byte8 { raw: $cslf.raw >> bits };
+        $ret Byte8 { raw: $cslf.raw >&s bits };
     }
 
     $mtd: rotl(bits: uint32) -> Byte8 {
         $let s: uint32 <- bits % 8;
         $if (s == 0) { $ret Byte8 { raw: $cslf.raw }; }
-        $ret Byte8 { raw: ((($cslf.raw << s) | ($cslf.raw >> (8 - s))) & 0xFF) };
+        $ret Byte8 { raw: ((($cslf.raw <&s s) | ($cslf.raw >&s (8 - s))) & 0xFF) };
     }
 
     $mtd: rotr(bits: uint32) -> Byte8 {
         $let s: uint32 <- bits % 8;
         $if (s == 0) { $ret Byte8 { raw: $cslf.raw }; }
-        $ret Byte8 { raw: ((($cslf.raw >> s) | ($cslf.raw << (8 - s))) & 0xFF) };
+        $ret Byte8 { raw: ((($cslf.raw >&s s) | ($cslf.raw <&s (8 - s))) & 0xFF) };
     }
 
     $mtd: shl_(bits: uint32) -> &$cslf  { $cslf.raw <- $cslf.shl(bits).raw; $ret &$cslf; }
@@ -498,7 +498,7 @@ $impl: Byte8 {
     }
 
     $static $fn: "from_nibbles"(high: Byte4, low: Byte4) -> Byte8 {
-        $ret Byte8 { raw: (((high.raw & 0x0F) << 4) | (low.raw & 0x0F)) };
+        $ret Byte8 { raw: (((high.raw & 0x0F) <&s 4) | (low.raw & 0x0F)) };
     }
 
     $static $fn: "ct_select"(cond: bool, a: Byte8, b: Byte8) -> Byte8 {
@@ -530,8 +530,8 @@ $impl: Byte16 {
     $mtd: to_uint() -> uint16 { $ret $cslf.raw; }
 
     $mtd: swap_bytes() -> Byte16 {
-        $let lo: uint16 <- ($cslf.raw & 0x00FF) << 8;
-        $let hi: uint16 <- ($cslf.raw >> 8) & 0x00FF;
+        $let lo: uint16 <- ($cslf.raw & 0x00FF) <&s 8;
+        $let hi: uint16 <- ($cslf.raw >&s 8) & 0x00FF;
         $ret Byte16 { raw: lo | hi };
     }
 
@@ -541,13 +541,13 @@ $impl: Byte16 {
     $mtd: to_le_bytes() -> $list[uint8] {
         $mut out: $list[uint8] <- [];
         out.push(($cslf.raw & 0xFF) $as uint8);
-        out.push((($cslf.raw >> 8) & 0xFF) $as uint8);
+        out.push((($cslf.raw >&s 8) & 0xFF) $as uint8);
         $ret out;
     }
 
     $mtd: to_be_bytes() -> $list[uint8] {
         $mut out: $list[uint8] <- [];
-        out.push((($cslf.raw >> 8) & 0xFF) $as uint8);
+        out.push((($cslf.raw >&s 8) & 0xFF) $as uint8);
         out.push(($cslf.raw & 0xFF) $as uint8);
         $ret out;
     }
@@ -561,24 +561,24 @@ $impl: Byte16 {
 
     $mtd: shl(bits: uint32) -> Byte16 {
         $if (bits >= 16) { $ret Byte16 { raw: 0 }; }
-        $ret Byte16 { raw: ($cslf.raw << bits) & 0xFFFF };
+        $ret Byte16 { raw: ($cslf.raw <&s bits) & 0xFFFF };
     }
 
     $mtd: shr(bits: uint32) -> Byte16 {
         $if (bits >= 16) { $ret Byte16 { raw: 0 }; }
-        $ret Byte16 { raw: $cslf.raw >> bits };
+        $ret Byte16 { raw: $cslf.raw >&s bits };
     }
 
     $mtd: rotl(bits: uint32) -> Byte16 {
         $let s: uint32 <- bits % 16;
         $if (s == 0) { $ret Byte16 { raw: $cslf.raw }; }
-        $ret Byte16 { raw: ((($cslf.raw << s) | ($cslf.raw >> (16 - s))) & 0xFFFF) };
+        $ret Byte16 { raw: ((($cslf.raw <&s s) | ($cslf.raw >&s (16 - s))) & 0xFFFF) };
     }
 
     $mtd: rotr(bits: uint32) -> Byte16 {
         $let s: uint32 <- bits % 16;
         $if (s == 0) { $ret Byte16 { raw: $cslf.raw }; }
-        $ret Byte16 { raw: ((($cslf.raw >> s) | ($cslf.raw << (16 - s))) & 0xFFFF) };
+        $ret Byte16 { raw: ((($cslf.raw >&s s) | ($cslf.raw <&s (16 - s))) & 0xFFFF) };
     }
 
     $mtd: count_ones() -> uint32  { $ret _popcnt_u64($cslf.raw $as uint64); }
@@ -593,12 +593,12 @@ $impl: Byte16 {
 
     $static $fn: "from_le_bytes"(b: $list[uint8]) -> Byte16 {
         $if (b.len() < 2) { $ret Byte16 { raw: 0 }; }
-        $ret Byte16 { raw: (b[0] $as uint16) | ((b[1] $as uint16) << 8) };
+        $ret Byte16 { raw: (b[0] $as uint16) | ((b[1] $as uint16) <&s 8) };
     }
 
     $static $fn: "from_be_bytes"(b: $list[uint8]) -> Byte16 {
         $if (b.len() < 2) { $ret Byte16 { raw: 0 }; }
-        $ret Byte16 { raw: ((b[0] $as uint16) << 8) | (b[1] $as uint16) };
+        $ret Byte16 { raw: ((b[0] $as uint16) <&s 8) | (b[1] $as uint16) };
     }
 
     $static $fn: "ct_select"(cond: bool, a: Byte16, b: Byte16) -> Byte16 {
@@ -625,10 +625,10 @@ $impl: Byte32 {
     $mtd: to_uint() -> uint32 { $ret $cslf.raw; }
 
     $mtd: swap_bytes() -> Byte32 {
-        $let b0: uint32 <- ($cslf.raw & 0x000000FF) << 24;
-        $let b1: uint32 <- ($cslf.raw & 0x0000FF00) << 8;
-        $let b2: uint32 <- ($cslf.raw >> 8) & 0x0000FF00;
-        $let b3: uint32 <- ($cslf.raw >> 24) & 0x000000FF;
+        $let b0: uint32 <- ($cslf.raw & 0x000000FF) <&s 24;
+        $let b1: uint32 <- ($cslf.raw & 0x0000FF00) <&s 8;
+        $let b2: uint32 <- ($cslf.raw >&s 8) & 0x0000FF00;
+        $let b3: uint32 <- ($cslf.raw >&s 24) & 0x000000FF;
         $ret Byte32 { raw: b0 | b1 | b2 | b3 };
     }
 
@@ -639,7 +639,7 @@ $impl: Byte32 {
         $mut out: $list[uint8] <- [];
         $mut i: uint32 <- 0;
         $while (i < 4) {
-            out.push((($cslf.raw >> (i * 8)) & 0xFF) $as uint8);
+            out.push((($cslf.raw >&s (i * 8)) & 0xFF) $as uint8);
             i <- i + 1;
         }
         $ret out;
@@ -658,24 +658,24 @@ $impl: Byte32 {
 
     $mtd: shl(bits: uint32) -> Byte32 {
         $if (bits >= 32) { $ret Byte32 { raw: 0 }; }
-        $ret Byte32 { raw: ($cslf.raw << bits) & 0xFFFFFFFF };
+        $ret Byte32 { raw: ($cslf.raw <&s bits) & 0xFFFFFFFF };
     }
 
     $mtd: shr(bits: uint32) -> Byte32 {
         $if (bits >= 32) { $ret Byte32 { raw: 0 }; }
-        $ret Byte32 { raw: $cslf.raw >> bits };
+        $ret Byte32 { raw: $cslf.raw >&s bits };
     }
 
     $mtd: rotl(bits: uint32) -> Byte32 {
         $let s: uint32 <- bits % 32;
         $if (s == 0) { $ret Byte32 { raw: $cslf.raw }; }
-        $ret Byte32 { raw: ((($cslf.raw << s) | ($cslf.raw >> (32 - s))) & 0xFFFFFFFF) };
+        $ret Byte32 { raw: ((($cslf.raw <&s s) | ($cslf.raw >&s (32 - s))) & 0xFFFFFFFF) };
     }
 
     $mtd: rotr(bits: uint32) -> Byte32 {
         $let s: uint32 <- bits % 32;
         $if (s == 0) { $ret Byte32 { raw: $cslf.raw }; }
-        $ret Byte32 { raw: ((($cslf.raw >> s) | ($cslf.raw << (32 - s))) & 0xFFFFFFFF) };
+        $ret Byte32 { raw: ((($cslf.raw >&s s) | ($cslf.raw <&s (32 - s))) & 0xFFFFFFFF) };
     }
 
     $mtd: count_ones() -> uint32  { $ret _popcnt_u64($cslf.raw $as uint64); }
@@ -691,17 +691,17 @@ $impl: Byte32 {
     $static $fn: "from_le_bytes"(b: $list[uint8]) -> Byte32 {
         $if (b.len() < 4) { $ret Byte32 { raw: 0 }; }
         $let v: uint32 <- (b[0] $as uint32)
-            | ((b[1] $as uint32) << 8)
-            | ((b[2] $as uint32) << 16)
-            | ((b[3] $as uint32) << 24);
+            | ((b[1] $as uint32) <&s 8)
+            | ((b[2] $as uint32) <&s 16)
+            | ((b[3] $as uint32) <&s 24);
         $ret Byte32 { raw: v };
     }
 
     $static $fn: "from_be_bytes"(b: $list[uint8]) -> Byte32 {
         $if (b.len() < 4) { $ret Byte32 { raw: 0 }; }
-        $let v: uint32 <- ((b[0] $as uint32) << 24)
-            | ((b[1] $as uint32) << 16)
-            | ((b[2] $as uint32) << 8)
+        $let v: uint32 <- ((b[0] $as uint32) <&s 24)
+            | ((b[1] $as uint32) <&s 16)
+            | ((b[2] $as uint32) <&s 8)
             | (b[3] $as uint32);
         $ret Byte32 { raw: v };
     }
@@ -733,8 +733,8 @@ $impl: Byte64 {
         $mut out: uint64 <- 0;
         $mut i: uint32 <- 0;
         $while (i < 8) {
-            $let b: uint64 <- ($cslf.raw >> (i * 8)) & 0xFF;
-            out <- out | (b << ((7 - i) * 8));
+            $let b: uint64 <- ($cslf.raw >&s (i * 8)) & 0xFF;
+            out <- out | (b <&s ((7 - i) * 8));
             i <- i + 1;
         }
         $ret Byte64 { raw: out };
@@ -747,7 +747,7 @@ $impl: Byte64 {
         $mut out: $list[uint8] <- [];
         $mut i: uint32 <- 0;
         $while (i < 8) {
-            out.push((($cslf.raw >> (i * 8)) & 0xFF) $as uint8);
+            out.push((($cslf.raw >&s (i * 8)) & 0xFF) $as uint8);
             i <- i + 1;
         }
         $ret out;
@@ -766,24 +766,24 @@ $impl: Byte64 {
 
     $mtd: shl(bits: uint32) -> Byte64 {
         $if (bits >= 64) { $ret Byte64 { raw: 0 }; }
-        $ret Byte64 { raw: $cslf.raw << bits };
+        $ret Byte64 { raw: $cslf.raw <&s bits };
     }
 
     $mtd: shr(bits: uint32) -> Byte64 {
         $if (bits >= 64) { $ret Byte64 { raw: 0 }; }
-        $ret Byte64 { raw: $cslf.raw >> bits };
+        $ret Byte64 { raw: $cslf.raw >&s bits };
     }
 
     $mtd: rotl(bits: uint32) -> Byte64 {
         $let s: uint32 <- bits % 64;
         $if (s == 0) { $ret Byte64 { raw: $cslf.raw }; }
-        $ret Byte64 { raw: ($cslf.raw << s) | ($cslf.raw >> (64 - s)) };
+        $ret Byte64 { raw: ($cslf.raw <&s s) | ($cslf.raw >&s (64 - s)) };
     }
 
     $mtd: rotr(bits: uint32) -> Byte64 {
         $let s: uint32 <- bits % 64;
         $if (s == 0) { $ret Byte64 { raw: $cslf.raw }; }
-        $ret Byte64 { raw: ($cslf.raw >> s) | ($cslf.raw << (64 - s)) };
+        $ret Byte64 { raw: ($cslf.raw >&s s) | ($cslf.raw <&s (64 - s)) };
     }
 
     $mtd: count_ones() -> uint32  { $ret _popcnt_u64($cslf.raw); }
@@ -793,7 +793,7 @@ $impl: Byte64 {
         $mut c: uint32 <- 0;
         $mut i: int32 <- 7;
         $while (i >= 0) {
-            $let b: uint8 <- (($cslf.raw >> ((i $as uint32) * 8)) & 0xFF) $as uint8;
+            $let b: uint8 <- (($cslf.raw >&s ((i $as uint32) * 8)) & 0xFF) $as uint8;
             $if (b == 0) {
                 c <- c + 8;
             } $else {
@@ -809,7 +809,7 @@ $impl: Byte64 {
         $mut c: uint32 <- 0;
         $mut i: uint32 <- 0;
         $while (i < 8) {
-            $let b: uint8 <- (($cslf.raw >> (i * 8)) & 0xFF) $as uint8;
+            $let b: uint8 <- (($cslf.raw >&s (i * 8)) & 0xFF) $as uint8;
             $if (b == 0) {
                 c <- c + 8;
             } $else {
@@ -827,9 +827,9 @@ $impl: Byte64 {
         $mut out: uint64 <- 0;
         $mut i: uint32 <- 0;
         $while (i < 8) {
-            $let b: uint8 <- (($cslf.raw >> (i * 8)) & 0xFF) $as uint8;
+            $let b: uint8 <- (($cslf.raw >&s (i * 8)) & 0xFF) $as uint8;
             $let rb: uint64 <- _rbit_u8(b) $as uint64;
-            out <- out | (rb << ((7 - i) * 8));
+            out <- out | (rb <&s ((7 - i) * 8));
             i <- i + 1;
         }
         $ret Byte64 { raw: out };
@@ -848,7 +848,7 @@ $impl: Byte64 {
         $mut v: uint64 <- 0;
         $mut i: uint32 <- 0;
         $while (i < 8) {
-            v <- v | ((b[i] $as uint64) << (i * 8));
+            v <- v | ((b[i] $as uint64) <&s (i * 8));
             i <- i + 1;
         }
         $ret Byte64 { raw: v };
@@ -859,7 +859,7 @@ $impl: Byte64 {
         $mut v: uint64 <- 0;
         $mut i: uint32 <- 0;
         $while (i < 8) {
-            v <- v | ((b[i] $as uint64) << ((7 - i) * 8));
+            v <- v | ((b[i] $as uint64) <&s ((7 - i) * 8));
             i <- i + 1;
         }
         $ret Byte64 { raw: v };
@@ -894,9 +894,9 @@ $pub $fn: byte_crc32c(data: $list[uint8]) -> uint32 {
         $mut b: uint32 <- 0;
         $while (b < 8) {
             $if ((crc & 1) != 0) {
-                crc <- (crc >> 1) ^ 0x82F63B78;
+                crc <- (crc >&s 1) ^ 0x82F63B78;
             } $else {
-                crc <- crc >> 1;
+                crc <- crc >&s 1;
             }
             b <- b + 1;
         }
@@ -908,14 +908,14 @@ $pub $fn: byte_crc32c(data: $list[uint8]) -> uint32 {
 $fn: _rotl64(x: uint64, r: uint32) -> uint64 {
     $let s: uint32 <- r % 64;
     $if (s == 0) { $ret x; }
-    $ret (x << s) | (x >> (64 - s));
+    $ret (x <&s s) | (x >&s (64 - s));
 }
 
 $fn: _read_u64_le(data: $list[uint8], off: uint64) -> uint64 {
     $mut v: uint64 <- 0;
     $mut i: uint64 <- 0;
     $while (i < 8) {
-        v <- v | ((data[off + i] $as uint64) << ((i $as uint32) * 8));
+        v <- v | ((data[off + i] $as uint64) <&s ((i $as uint32) * 8));
         i <- i + 1;
     }
     $ret v;
@@ -923,9 +923,9 @@ $fn: _read_u64_le(data: $list[uint8], off: uint64) -> uint64 {
 
 $fn: _read_u32_le(data: $list[uint8], off: uint64) -> uint32 {
     $ret (data[off] $as uint32)
-        | ((data[off + 1] $as uint32) << 8)
-        | ((data[off + 2] $as uint32) << 16)
-        | ((data[off + 3] $as uint32) << 24);
+        | ((data[off + 1] $as uint32) <&s 8)
+        | ((data[off + 2] $as uint32) <&s 16)
+        | ((data[off + 3] $as uint32) <&s 24);
 }
 
 $fn: _xxh64_round(acc: uint64, input: uint64) -> uint64 {
@@ -997,11 +997,11 @@ $pub $fn: byte_xxhash64(data: $list[uint8], seed: uint64) -> uint64 {
         p <- p + 1;
     }
 
-    h <- h ^ (h >> 33);
+    h <- h ^ (h >&s 33);
     h <- h * P2;
-    h <- h ^ (h >> 29);
+    h <- h ^ (h >&s 29);
     h <- h * P3;
-    h <- h ^ (h >> 32);
+    h <- h ^ (h >&s 32);
     $ret h;
 }
 
@@ -1024,7 +1024,7 @@ $pub $fn: bytes_to_hex(data: $list[uint8], uppercase: bool) -> $list[uint8] {
     $mut i: uint64 <- 0;
     $while (i < data.len()) {
         $let b: uint8 <- data[i];
-        out.push(_hex_digit_char((b >> 4) & 0x0F, uppercase));
+        out.push(_hex_digit_char((b >&s 4) & 0x0F, uppercase));
         out.push(_hex_digit_char(b & 0x0F, uppercase));
         i <- i + 1;
     }
@@ -1044,7 +1044,7 @@ $pub $fn: bytes_from_hex(ascii_hex: $list[uint8]) -> HexDecodeResult {
         $if (hi < 0 || lo < 0) {
             $ret HexDecodeResult { err: HexError::InvalidHexChar, bytes: [] };
         }
-        out.push((((hi $as uint8) << 4) | (lo $as uint8)));
+        out.push((((hi $as uint8) <&s 4) | (lo $as uint8)));
         i <- i + 2;
     }
     $ret HexDecodeResult { err: HexError::Ok, bytes: out };
@@ -1075,26 +1075,26 @@ $pub $fn: bytes_to_base64(data: $list[uint8]) -> $list[uint8] {
         $let b0: uint32 <- data[i] $as uint32;
         $let b1: uint32 <- data[i + 1] $as uint32;
         $let b2: uint32 <- data[i + 2] $as uint32;
-        $let triple: uint32 <- (b0 << 16) | (b1 << 8) | b2;
-        out.push(_b64_encode_sextet(((triple >> 18) & 0x3F) $as uint8));
-        out.push(_b64_encode_sextet(((triple >> 12) & 0x3F) $as uint8));
-        out.push(_b64_encode_sextet(((triple >> 6) & 0x3F) $as uint8));
+        $let triple: uint32 <- (b0 <&s 16) | (b1 <&s 8) | b2;
+        out.push(_b64_encode_sextet(((triple >&s 18) & 0x3F) $as uint8));
+        out.push(_b64_encode_sextet(((triple >&s 12) & 0x3F) $as uint8));
+        out.push(_b64_encode_sextet(((triple >&s 6) & 0x3F) $as uint8));
         out.push(_b64_encode_sextet((triple & 0x3F) $as uint8));
         i <- i + 3;
     }
     $let rem: uint64 <- n - i;
     $if (rem == 1) {
         $let b0: uint32 <- data[i] $as uint32;
-        out.push(_b64_encode_sextet(((b0 >> 2) & 0x3F) $as uint8));
-        out.push(_b64_encode_sextet(((b0 << 4) & 0x3F) $as uint8));
+        out.push(_b64_encode_sextet(((b0 >&s 2) & 0x3F) $as uint8));
+        out.push(_b64_encode_sextet(((b0 <&s 4) & 0x3F) $as uint8));
         out.push(61);
         out.push(61);
     } $elif (rem == 2) {
         $let b0: uint32 <- data[i] $as uint32;
         $let b1: uint32 <- data[i + 1] $as uint32;
-        out.push(_b64_encode_sextet(((b0 >> 2) & 0x3F) $as uint8));
-        out.push(_b64_encode_sextet((((b0 << 4) | (b1 >> 4)) & 0x3F) $as uint8));
-        out.push(_b64_encode_sextet(((b1 << 2) & 0x3F) $as uint8));
+        out.push(_b64_encode_sextet(((b0 >&s 2) & 0x3F) $as uint8));
+        out.push(_b64_encode_sextet((((b0 <&s 4) | (b1 >&s 4)) & 0x3F) $as uint8));
+        out.push(_b64_encode_sextet(((b1 <&s 2) & 0x3F) $as uint8));
         out.push(61);
     }
     $ret out;
@@ -1130,7 +1130,7 @@ $pub $fn: bytes_from_base64(encoded: $list[uint8]) -> Base64DecodeResult {
             $if ((v1 & 0x0F) != 0) {
                 $ret Base64DecodeResult { err: Base64Error::NonZeroTrailingBits, bytes: [] };
             }
-            out.push((((v0 << 2) | (v1 >> 4)) & 0xFF) $as uint8);
+            out.push((((v0 <&s 2) | (v1 >&s 4)) & 0xFF) $as uint8);
         } $elif (c3 == 61) {
             $if (!is_last) {
                 $ret Base64DecodeResult { err: Base64Error::InvalidPadding, bytes: [] };
@@ -1142,17 +1142,17 @@ $pub $fn: bytes_from_base64(encoded: $list[uint8]) -> Base64DecodeResult {
             $if ((v2 & 0x03) != 0) {
                 $ret Base64DecodeResult { err: Base64Error::NonZeroTrailingBits, bytes: [] };
             }
-            out.push((((v0 << 2) | (v1 >> 4)) & 0xFF) $as uint8);
-            out.push((((v1 << 4) | (v2 >> 2)) & 0xFF) $as uint8);
+            out.push((((v0 <&s 2) | (v1 >&s 4)) & 0xFF) $as uint8);
+            out.push((((v1 <&s 4) | (v2 >&s 2)) & 0xFF) $as uint8);
         } $else {
             $let v2: int32 <- _b64_decode_char(c2);
             $let v3: int32 <- _b64_decode_char(c3);
             $if (v2 < 0 || v3 < 0) {
                 $ret Base64DecodeResult { err: Base64Error::InvalidBase64Char, bytes: [] };
             }
-            out.push((((v0 << 2) | (v1 >> 4)) & 0xFF) $as uint8);
-            out.push((((v1 << 4) | (v2 >> 2)) & 0xFF) $as uint8);
-            out.push((((v2 << 6) | v3) & 0xFF) $as uint8);
+            out.push((((v0 <&s 2) | (v1 >&s 4)) & 0xFF) $as uint8);
+            out.push((((v1 <&s 4) | (v2 >&s 2)) & 0xFF) $as uint8);
+            out.push((((v2 <&s 6) | v3) & 0xFF) $as uint8);
         }
         i <- i + 4;
     }
@@ -1186,7 +1186,7 @@ $impl: ByteBlock {
         $let byte_idx: uint64 <- bit_idx / 8;
         $let bit_off: uint8 <- (bit_idx % 8) $as uint8;
         $if (byte_idx >= $cslf.data.len()) { $ret false; }
-        $ret (($cslf.data[byte_idx] >> bit_off) & 1) != 0;
+        $ret (($cslf.data[byte_idx] >&s bit_off) & 1) != 0;
     }
 
     $mtd: get_bit(bit_idx: uint64) -> uint8 {
@@ -1198,7 +1198,7 @@ $impl: ByteBlock {
         $let byte_idx: uint64 <- bit_idx / 8;
         $let bit_off: uint8 <- (bit_idx % 8) $as uint8;
         $if (byte_idx < $cslf.data.len()) {
-            $cslf.data[byte_idx] <- $cslf.data[byte_idx] | ((1 << bit_off) $as uint8);
+            $cslf.data[byte_idx] <- $cslf.data[byte_idx] | ((1 <&s bit_off) $as uint8);
         }
         $ret &$cslf;
     }
@@ -1207,7 +1207,7 @@ $impl: ByteBlock {
         $let byte_idx: uint64 <- bit_idx / 8;
         $let bit_off: uint8 <- (bit_idx % 8) $as uint8;
         $if (byte_idx < $cslf.data.len()) {
-            $cslf.data[byte_idx] <- $cslf.data[byte_idx] & (~((1 << bit_off) $as uint8));
+            $cslf.data[byte_idx] <- $cslf.data[byte_idx] & (~((1 <&s bit_off) $as uint8));
         }
         $ret &$cslf;
     }
@@ -1216,7 +1216,7 @@ $impl: ByteBlock {
         $let byte_idx: uint64 <- bit_idx / 8;
         $let bit_off: uint8 <- (bit_idx % 8) $as uint8;
         $if (byte_idx < $cslf.data.len()) {
-            $cslf.data[byte_idx] <- $cslf.data[byte_idx] ^ ((1 << bit_off) $as uint8);
+            $cslf.data[byte_idx] <- $cslf.data[byte_idx] ^ ((1 <&s bit_off) $as uint8);
         }
         $ret &$cslf;
     }
@@ -1279,7 +1279,7 @@ $impl: ByteBlock {
             $if ($cslf.test_bit(src)) {
                 $let bi: uint64 <- dst / 8;
                 $let bo: uint8 <- (dst % 8) $as uint8;
-                out[bi] <- out[bi] | ((1 << bo) $as uint8);
+                out[bi] <- out[bi] | ((1 <&s bo) $as uint8);
             }
             dst <- dst + 1;
         }
@@ -1298,7 +1298,7 @@ $impl: ByteBlock {
             $if ($cslf.test_bit(dst + bits)) {
                 $let bi: uint64 <- dst / 8;
                 $let bo: uint8 <- (dst % 8) $as uint8;
-                out[bi] <- out[bi] | ((1 << bo) $as uint8);
+                out[bi] <- out[bi] | ((1 <&s bo) $as uint8);
             }
             dst <- dst + 1;
         }
@@ -1319,7 +1319,7 @@ $impl: ByteBlock {
                 $let dst: uint64 <- (src + s) % total;
                 $let bi: uint64 <- dst / 8;
                 $let bo: uint8 <- (dst % 8) $as uint8;
-                out[bi] <- out[bi] | ((1 << bo) $as uint8);
+                out[bi] <- out[bi] | ((1 <&s bo) $as uint8);
             }
             src <- src + 1;
         }
@@ -1420,7 +1420,7 @@ $impl: ByteBlock {
         $while (i < $cslf.data.len()) {
             $let b: uint8 <- $cslf.data[i];
             out.push(Byte4 { raw: b & 0x0F });
-            out.push(Byte4 { raw: (b >> 4) & 0x0F });
+            out.push(Byte4 { raw: (b >&s 4) & 0x0F });
             i <- i + 1;
         }
         $ret out;
@@ -1512,7 +1512,7 @@ $impl: ByteBlock {
         $while (i < nibbles.len()) {
             $let lo: uint8 <- nibbles[i].raw & 0x0F;
             $let hi: uint8 <- $if (i + 1 < nibbles.len()) { nibbles[i + 1].raw & 0x0F } $else { 0 };
-            out.push((hi << 4) | lo);
+            out.push((hi <&s 4) | lo);
             i <- i + 2;
         }
         $ret ByteBlock { data: out, is_secret: false };

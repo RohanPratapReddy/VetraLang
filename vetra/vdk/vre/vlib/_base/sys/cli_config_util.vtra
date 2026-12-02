@@ -702,7 +702,7 @@ $impl: Uuid128 {
         $var: $list[uint8] out <- [];
         i <- 0;
         $while (i < 16) {
-            out.push((nibs[i * 2] << 4) | nibs[(i * 2) + 1]);
+            out.push((nibs[i * 2] <&s 4) | nibs[(i * 2) + 1]);
             i <- i + 1;
         }
         $ret Result[Uuid128, UtilError]::Ok(Uuid128 { bytes: out });
@@ -723,11 +723,11 @@ $impl: Uuid128 {
             $ret Result[Uuid128, UtilError]::Err(UtilError::ERR_UTIL_BAD_UUID_HEX);
         }
         $var: $list[uint8] out <- [
-            ((unix_ms >> 40) & 0xFF) as uint8,
-            ((unix_ms >> 32) & 0xFF) as uint8,
-            ((unix_ms >> 24) & 0xFF) as uint8,
-            ((unix_ms >> 16) & 0xFF) as uint8,
-            ((unix_ms >> 8) & 0xFF) as uint8,
+            ((unix_ms >&s 40) & 0xFF) as uint8,
+            ((unix_ms >&s 32) & 0xFF) as uint8,
+            ((unix_ms >&s 24) & 0xFF) as uint8,
+            ((unix_ms >&s 16) & 0xFF) as uint8,
+            ((unix_ms >&s 8) & 0xFF) as uint8,
             (unix_ms & 0xFF) as uint8,
             (rand_bytes10[0] & 0x0F) | 0x70,
             rand_bytes10[1],
@@ -738,7 +738,7 @@ $impl: Uuid128 {
         $ret Result[Uuid128, UtilError]::Ok(Uuid128 { bytes: out });
     }
     $mtd: version() -> uint8 {
-        $ret ($cslf.bytes[6] >> 4) & 0x0F;
+        $ret ($cslf.bytes[6] >&s 4) & 0x0F;
     }
     $mtd: is_rfc4122() -> bool {
         $ret ($cslf.bytes[8] & 0xC0) == 0x80;
@@ -750,7 +750,7 @@ $impl: Uuid128 {
         $while (i < 16) {
             $if (i == 4 || i == 6 || i == 8 || i == 10) { out <- out + "-"; }
             $var: uint64 b <- $cslf.bytes[i] as uint64;
-            out <- out + hx[b >> 4] + hx[b & 0x0F];
+            out <- out + hx[b >&s 4] + hx[b & 0x0F];
             i <- i + 1;
         }
         $ret out;
@@ -773,7 +773,7 @@ $impl: Ulid128 {
             "A", "B", "C", "D", "E", "F", "G", "H", "J", "K",
             "M", "N", "P", "Q", "R", "S", "T", "V", "W", "X", "Y", "Z"
         ];
-        $var: uint64 hi <- ($cslf.ms << 16) | ($cslf.rand_hi16 & 0xFFFF);
+        $var: uint64 hi <- ($cslf.ms <&s 16) | ($cslf.rand_hi16 & 0xFFFF);
         $var: uint64 lo <- $cslf.rand_lo64;
         $var: $list[uint64] idx <- [];
         $var: uint64 k <- 0;
@@ -783,8 +783,8 @@ $impl: Ulid128 {
         $while (pos > 0) {
             pos <- pos - 1;
             idx[pos] <- lo & 31;
-            lo <- (lo >> 5) | ((hi & 31) << 59);
-            hi <- hi >> 5;
+            lo <- (lo >&s 5) | ((hi & 31) <&s 59);
+            hi <- hi >&s 5;
         }
         $var: str out <- "";
         k <- 0;
@@ -821,8 +821,8 @@ $impl: Ulid128 {
                     $if (i == 0 && v > 7) {
                         $ret Result[Ulid128, UtilError]::Err(UtilError::ERR_UTIL_BAD_ULID_CHAR);
                     }
-                    hi <- (hi << 5) | (lo >> 59);
-                    lo <- (lo << 5) | v;
+                    hi <- (hi <&s 5) | (lo >&s 59);
+                    lo <- (lo <&s 5) | v;
                 },
                 Option[uint64]::None => {
                     $ret Result[Ulid128, UtilError]::Err(UtilError::ERR_UTIL_BAD_ULID_CHAR);
@@ -831,7 +831,7 @@ $impl: Ulid128 {
             i <- i + 1;
         }
         $ret Result[Ulid128, UtilError]::Ok(Ulid128 {
-            ms: hi >> 16,
+            ms: hi >&s 16,
             rand_hi16: hi & 0xFFFF,
             rand_lo64: lo
         });

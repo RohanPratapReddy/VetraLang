@@ -126,7 +126,7 @@ $fn: verify_v10_12(ptr st, int64 wcnt) -> void {
         } $else $if (msb == 0x84) {
             $var: int64 ckind <- (w >&s 52) & 0xF;
             $if (ckind == 3 || ckind == 4) {
-                // O(1) entry index: point fn_pc[pay] to first word after $start (+2, or +3 if 0x81 DCVBF)
+                # O(1) entry index: point fn_pc[pay] to first word after $start (+2, or +3 if 0x81 DCVBF)
                 $var: int64 entry <- i + 2;
                 $if (((load_i64(st + OFF_VBF + entry * 8) >&s 56) & 0xFF) == 0x81) {
                     entry <- entry + 1;
@@ -134,7 +134,7 @@ $fn: verify_v10_12(ptr st, int64 wcnt) -> void {
                 store_i64(st + OFF_FN_PC + pay * 8, entry);
             }
         } $else $if (msb == 0x20 && ((w >&s 40) & 0xFFFF) == 2 && ((w >&s 32) & 0xFF) == 20) {
-            // Vop::DefLabel
+            # Vop::DefLabel
             store_i64(st + OFF_LBL_PC + pay * 8, i + 1);
         }
         i <- i + 1;
@@ -218,7 +218,7 @@ $fn: run_vbf_vm(ptr st, int64 wcnt, int64 main_uid) -> int64 {
 
         $var: int64 vop <- sub & 0xFF;
         $if (vop == 1) {
-            // FnArgs: already placed in locals by CallUid
+            # FnArgs: already placed in locals by CallUid
         } $else $if (vop == 2) {
             rax <- load_i64(st + OFF_CPOOL + pay * 8);
         } $else $if (vop == 3) {

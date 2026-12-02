@@ -15,7 +15,7 @@ $fn: _ah_floor_log2(x: uint64) -> uint64 {
     $var: uint64 v <- x;
     $var: uint64 r <- 0;
     $while (v > 1) {
-        v <- v >> 1;
+        v <- v >&s 1;
         r <- r + 1;
     }
     $ret r;
@@ -23,8 +23,8 @@ $fn: _ah_floor_log2(x: uint64) -> uint64 {
 
 $fn: _ah_msb_pow2(x: uint64) -> uint64 {
     $var: uint64 p <- 1;
-    $while ((p << 1) <= x) {
-        p <- p << 1;
+    $while ((p <&s 1) <= x) {
+        p <- p <&s 1;
     }
     $ret p;
 }
@@ -73,7 +73,7 @@ $impl: BinaryHeap[T, Cmp] {
         $var: uint64 idx <- idx_in;
         $var: T item <- $cslf.data[idx];
         $while (idx > 0) {
-            $var: uint64 parent <- (idx - 1) >> 1;
+            $var: uint64 parent <- (idx - 1) >&s 1;
             $if ($cslf._better(item, $cslf.data[parent])) {
                 $cslf.data[idx] <- $cslf.data[parent];
                 idx <- parent;
@@ -89,10 +89,10 @@ $impl: BinaryHeap[T, Cmp] {
         $var: uint64 idx <- idx_in;
         $var: uint64 n <- $cslf.data.len();
         $if (n == 0) { $ret; }
-        $var: uint64 half <- n >> 1;
+        $var: uint64 half <- n >&s 1;
         $var: T item <- $cslf.data[idx];
         $while (idx < half) {
-            $var: uint64 child <- (idx << 1) + 1;
+            $var: uint64 child <- (idx <&s 1) + 1;
             $var: uint64 right <- child + 1;
             $if (right < n && $cslf._better($cslf.data[right], $cslf.data[child])) {
                 child <- right;
@@ -211,7 +211,7 @@ $impl: IndexedBinaryHeap[T, Cmp] {
     $mtd: _sift_up(idx_in: uint64) -> void {
         $var: uint64 idx <- idx_in;
         $while (idx > 0) {
-            $var: uint64 p <- (idx - 1) >> 1;
+            $var: uint64 p <- (idx - 1) >&s 1;
             $if ($cslf._better_id($cslf.heap_ids[idx], $cslf.heap_ids[p])) {
                 $cslf._swap(idx, p);
                 idx <- p;
@@ -226,7 +226,7 @@ $impl: IndexedBinaryHeap[T, Cmp] {
         $var: uint64 n <- $cslf.heap_ids.len();
         $while (true) {
             $var: uint64 best <- idx;
-            $var: uint64 l <- (idx << 1) + 1;
+            $var: uint64 l <- (idx <&s 1) + 1;
             $var: uint64 r <- l + 1;
             $if (l < n && $cslf._better_id($cslf.heap_ids[l], $cslf.heap_ids[best])) { best <- l; }
             $if (r < n && $cslf._better_id($cslf.heap_ids[r], $cslf.heap_ids[best])) { best <- r; }
@@ -514,7 +514,7 @@ $impl: MinMaxHeap[T, Cmp] {
 
     $mtd: _bubble_up(idx: uint64) -> void {
         $if (idx == 0) { $ret; }
-        $var: uint64 p <- (idx - 1) >> 1;
+        $var: uint64 p <- (idx - 1) >&s 1;
         $if ($cslf._is_min_level(idx)) {
             $if ($cslf.data[idx] > $cslf.data[p]) {
                 $cslf._swap(idx, p);
@@ -555,7 +555,7 @@ $impl: MinMaxHeap[T, Cmp] {
             $if (m_is_gc) {
                 $if ($cslf.data[m] < $cslf.data[idx]) {
                     $cslf._swap(m, idx);
-                    $var: uint64 mp <- (m - 1) >> 1;
+                    $var: uint64 mp <- (m - 1) >&s 1;
                     $if ($cslf.data[m] > $cslf.data[mp]) {
                         $cslf._swap(m, mp);
                     }
@@ -595,7 +595,7 @@ $impl: MinMaxHeap[T, Cmp] {
             $if (m_is_gc) {
                 $if ($cslf.data[m] > $cslf.data[idx]) {
                     $cslf._swap(m, idx);
-                    $var: uint64 mp <- (m - 1) >> 1;
+                    $var: uint64 mp <- (m - 1) >&s 1;
                     $if ($cslf.data[m] < $cslf.data[mp]) {
                         $cslf._swap(m, mp);
                     }
@@ -719,27 +719,27 @@ $impl: Deap[T, Cmp] {
 
     $mtd: _in_max_heap(idx: uint64) -> bool {
         $var: uint64 k <- _ah_msb_pow2(idx);
-        $var: uint64 half <- k >> 1;
+        $var: uint64 half <- k >&s 1;
         $ret (idx & half) != 0;
     }
 
     $mtd: _max_partner(min_idx: uint64) -> uint64 {
         $var: uint64 last <- $cslf.size_len + 1;
         $var: uint64 k <- _ah_msb_pow2(min_idx);
-        $var: uint64 j <- min_idx + (k >> 1);
-        $if (j > last) { j <- j >> 1; }
+        $var: uint64 j <- min_idx + (k >&s 1);
+        $if (j > last) { j <- j >&s 1; }
         $ret j;
     }
 
     $mtd: _min_partner(max_idx: uint64) -> uint64 {
         $var: uint64 k <- _ah_msb_pow2(max_idx);
-        $ret max_idx - (k >> 1);
+        $ret max_idx - (k >&s 1);
     }
 
     $mtd: _bubble_min(idx_in: uint64, val: T) -> void {
         $var: uint64 idx <- idx_in;
         $while (idx > 2) {
-            $var: uint64 p <- idx >> 1;
+            $var: uint64 p <- idx >&s 1;
             $if ($cslf._val_lt_slot(val, p)) {
                 $cslf.slots[idx] <- $cslf.slots[p];
                 idx <- p;
@@ -754,7 +754,7 @@ $impl: Deap[T, Cmp] {
     $mtd: _bubble_max(idx_in: uint64, val: T) -> void {
         $var: uint64 idx <- idx_in;
         $while (idx > 3) {
-            $var: uint64 p <- idx >> 1;
+            $var: uint64 p <- idx >&s 1;
             $if ($cslf._val_gt_slot(val, p)) {
                 $cslf.slots[idx] <- $cslf.slots[p];
                 idx <- p;

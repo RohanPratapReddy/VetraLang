@@ -129,7 +129,7 @@ $impl: ParquetRleBitPackCodec {
             $while (i + run < vals.len() && vals[i + run] == cur && run < 127) {
                 run <- run + 1;
             }
-            out.push((run << 1) as uint8);
+            out.push((run <&s 1) as uint8);
             out.push((cur & 0xFF) as uint8);
             $cslf.encoded_runs <- $cslf.encoded_runs + 1;
             i <- i + run;
@@ -346,7 +346,7 @@ $impl: Sqlite3VarintCodec {
         $var: uint64 i <- 0;
         $while (i < 8 && offset + i < buf.len()) {
             $var: uint8 b <- buf[offset + i];
-            val <- (val << 7) | ((b & 0x7F) as uint64);
+            val <- (val <&s 7) | ((b & 0x7F) as uint64);
             $if ((b & 0x80) == 0) {
                 $cslf.decoded_count <- $cslf.decoded_count + 1;
                 $ret Result[uint64, SqliteHdf5Error]::Ok(val);

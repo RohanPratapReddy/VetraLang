@@ -116,13 +116,13 @@ $fn: levenshtein_distance(s1: str, s2: str) -> uint64 {
         $var: uint64 j <- 0;
         $while (j < m) {
             $var: uint64 ch <- a.byte_at(j) as uint64;
-            peq[ch] <- peq[ch] | (1 << j);
+            peq[ch] <- peq[ch] | (1 <&s j);
             j <- j + 1;
         }
         $var: uint64 pv <- 0xFFFFFFFFFFFFFFFF;
         $var: uint64 mv <- 0;
         $var: uint64 score <- m;
-        $var: uint64 hi_bit <- 1 << (m - 1);
+        $var: uint64 hi_bit <- 1 <&s (m - 1);
         $var: uint64 i <- 0;
         $while (i < n) {
             $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
@@ -136,8 +136,8 @@ $fn: levenshtein_distance(s1: str, s2: str) -> uint64 {
             } $elif ((mh & hi_bit) != 0) {
                 score <- score - 1;
             }
-            ph <- (ph << 1) | 1;
-            mh <- mh << 1;
+            ph <- (ph <&s 1) | 1;
+            mh <- mh <&s 1;
             pv <- mh | (~(xv | ph));
             mv <- ph & xv;
             i <- i + 1;
@@ -840,7 +840,7 @@ $fn: _sac_heap_push(heap: &mut $list[uint64], nodes: &$list[_SacHuffNode], nid: 
     heap.push(nid);
     $var: uint64 i <- heap.len() - 1;
     $while (i > 0) {
-        $var: uint64 p <- (i - 1) >> 1;
+        $var: uint64 p <- (i - 1) >&s 1;
         $if (nodes[heap[i]].freq < nodes[heap[p]].freq) {
             $var: uint64 tmp <- heap[i];
             heap[i] <- heap[p];
@@ -999,7 +999,7 @@ $fn: canonical_huffman_encode(data: &$list[uint8]) -> Result[CanonicalHuffmanRes
         $var: uint32 clen <- lens[sym];
         $if (si > 0) {
             code <- code + 1;
-            code <- code << (clen - prev_len);
+            code <- code <&s (clen - prev_len);
         }
         codes[sym] <- code;
         prev_len <- clen;
@@ -1018,8 +1018,8 @@ $fn: canonical_huffman_encode(data: &$list[uint8]) -> Result[CanonicalHuffmanRes
         $var: uint32 b <- clen;
         $while (b > 0) {
             b <- b - 1;
-            $var: uint8 bit <- ((cval >> b) & 1) as uint8;
-            cur_byte <- (cur_byte << 1) | bit;
+            $var: uint8 bit <- ((cval >&s b) & 1) as uint8;
+            cur_byte <- (cur_byte <&s 1) | bit;
             cur_bits <- cur_bits + 1;
             total_bits <- total_bits + 1;
             $if (cur_bits == 8) {
@@ -1031,7 +1031,7 @@ $fn: canonical_huffman_encode(data: &$list[uint8]) -> Result[CanonicalHuffmanRes
         i <- i + 1;
     }
     $if (cur_bits > 0) {
-        cur_byte <- cur_byte << (8 - cur_bits);
+        cur_byte <- cur_byte <&s (8 - cur_bits);
         packed.push(cur_byte);
     }
 

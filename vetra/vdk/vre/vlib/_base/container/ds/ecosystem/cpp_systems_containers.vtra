@@ -52,7 +52,7 @@ $fn: _scp_ctz_u64(x: uint64) -> uint64 {
     $var: uint64 v <- x;
     $var: uint64 c <- 0;
     $while ((v & 1) == 0) {
-        v <- v >> 1;
+        v <- v >&s 1;
         c <- c + 1;
     }
     $ret c;
@@ -64,7 +64,7 @@ $fn: _scp_clz_u64(x: uint64) -> uint64 {
     $var: uint64 m <- 0x8000000000000000;
     $while ((x & m) == 0) {
         c <- c + 1;
-        m <- m >> 1;
+        m <- m >&s 1;
     }
     $ret c;
 }
@@ -103,9 +103,9 @@ $fn: _scp_hash_bytes(b: &$list[uint8], seed: uint64) -> uint64 {
         h <- h * 0x100000001B3;
         i <- i + 1;
     }
-    h <- (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9;
-    h <- (h ^ (h >> 27)) * 0x94D049BB133111EB;
-    $ret h ^ (h >> 31);
+    h <- (h ^ (h >&s 30)) * 0xBF58476D1CE4E5B9;
+    h <- (h ^ (h >&s 27)) * 0x94D049BB133111EB;
+    $ret h ^ (h >&s 31);
 }
 
 $fn: _scp_cmp_bytes(a: &$list[uint8], b: &$list[uint8]) -> Ordering {
@@ -135,7 +135,7 @@ $fn: _scp_lb[K](arr: &$list[K], k: K) -> uint64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- arr.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (arr[mid] < k) { lo <- mid + 1; } $else { hi <- mid; }
     }
     $ret lo;
@@ -592,9 +592,9 @@ $impl: LlvmSmallPtrSet {
     }
 
     $mtd: _hash_ptr(p: uint64) -> uint64 {
-        $var: uint64 x <- (p >> 4) ^ (p >> 9);
-        x <- (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9;
-        $ret x ^ (x >> 31);
+        $var: uint64 x <- (p >&s 4) ^ (p >&s 9);
+        x <- (x ^ (x >&s 30)) * 0xBF58476D1CE4E5B9;
+        $ret x ^ (x >&s 31);
     }
 
     $mtd: _rehash_large(new_cap: uint64) -> void {
@@ -1023,7 +1023,7 @@ $impl: LlvmIntervalMap[V] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.segs.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if ($cslf.segs[mid].hi < x) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $ret lo;
@@ -1144,7 +1144,7 @@ $impl: LlvmBitVector {
         $if ($cslf.words.len() == 0) { $ret; }
         $var: uint64 rem <- $cslf.num_bits & 63;
         $if (rem != 0) {
-            $var: uint64 mask <- ((1 as uint64) << rem) - 1;
+            $var: uint64 mask <- ((1 as uint64) <&s rem) - 1;
             $var: uint64 last <- $cslf.words.len() - 1;
             $cslf.words[last] <- $cslf.words[last] & mask;
         }
@@ -1162,7 +1162,7 @@ $impl: LlvmBitVector {
             $var: uint64 i <- old_bits;
             $var: uint64 boundary <- _scp_min_u64(new_bits, ((old_bits + 63) / 64) * 64);
             $while (i < boundary) {
-                $cslf.words[i >> 6] <- $cslf.words[i >> 6] | ((1 as uint64) << (i & 63));
+                $cslf.words[i >&s 6] <- $cslf.words[i >&s 6] | ((1 as uint64) <&s (i & 63));
                 i <- i + 1;
             }
         }
@@ -1171,25 +1171,25 @@ $impl: LlvmBitVector {
 
     $mtd: set(idx: uint64) -> bool {
         $if (idx >= $cslf.num_bits) { $ret false; }
-        $cslf.words[idx >> 6] <- $cslf.words[idx >> 6] | ((1 as uint64) << (idx & 63));
+        $cslf.words[idx >&s 6] <- $cslf.words[idx >&s 6] | ((1 as uint64) <&s (idx & 63));
         $ret true;
     }
 
     $mtd: reset(idx: uint64) -> bool {
         $if (idx >= $cslf.num_bits) { $ret false; }
-        $cslf.words[idx >> 6] <- $cslf.words[idx >> 6] & ~((1 as uint64) << (idx & 63));
+        $cslf.words[idx >&s 6] <- $cslf.words[idx >&s 6] & ~((1 as uint64) <&s (idx & 63));
         $ret true;
     }
 
     $mtd: flip(idx: uint64) -> bool {
         $if (idx >= $cslf.num_bits) { $ret false; }
-        $cslf.words[idx >> 6] <- $cslf.words[idx >> 6] ^ ((1 as uint64) << (idx & 63));
+        $cslf.words[idx >&s 6] <- $cslf.words[idx >&s 6] ^ ((1 as uint64) <&s (idx & 63));
         $ret true;
     }
 
     $mtd: test(idx: uint64) -> bool {
         $if (idx >= $cslf.num_bits) { $ret false; }
-        $ret (($cslf.words[idx >> 6] >> (idx & 63)) & 1) != 0;
+        $ret (($cslf.words[idx >&s 6] >&s (idx & 63)) & 1) != 0;
     }
 
     $mtd: count() -> uint64 {
@@ -1206,7 +1206,7 @@ $impl: LlvmBitVector {
         $var: uint64 wi <- 0;
         $while (wi < $cslf.words.len()) {
             $if ($cslf.words[wi] != 0) {
-                $var: uint64 pos <- (wi << 6) + _scp_ctz_u64($cslf.words[wi]);
+                $var: uint64 pos <- (wi <&s 6) + _scp_ctz_u64($cslf.words[wi]);
                 $if (pos < $cslf.num_bits) { $ret Option::Some(pos); }
             }
             wi <- wi + 1;
@@ -1217,17 +1217,17 @@ $impl: LlvmBitVector {
     $mtd: find_next(prev_idx: uint64) -> Option[uint64] {
         $var: uint64 start <- prev_idx + 1;
         $if (start >= $cslf.num_bits) { $ret Option::None; }
-        $var: uint64 wi <- start >> 6;
+        $var: uint64 wi <- start >&s 6;
         $var: uint64 off <- start & 63;
-        $var: uint64 w <- $cslf.words[wi] & (~(((1 as uint64) << off) - 1));
+        $var: uint64 w <- $cslf.words[wi] & (~(((1 as uint64) <&s off) - 1));
         $if (w != 0) {
-            $var: uint64 pos <- (wi << 6) + _scp_ctz_u64(w);
+            $var: uint64 pos <- (wi <&s 6) + _scp_ctz_u64(w);
             $if (pos < $cslf.num_bits) { $ret Option::Some(pos); }
         }
         wi <- wi + 1;
         $while (wi < $cslf.words.len()) {
             $if ($cslf.words[wi] != 0) {
-                $var: uint64 pos <- (wi << 6) + _scp_ctz_u64($cslf.words[wi]);
+                $var: uint64 pos <- (wi <&s 6) + _scp_ctz_u64($cslf.words[wi]);
                 $if (pos < $cslf.num_bits) { $ret Option::Some(pos); }
             }
             wi <- wi + 1;
@@ -1284,48 +1284,48 @@ $impl: LlvmSparseBitVector {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.elems.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if ($cslf.elems[mid].elem_idx < eidx) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $ret lo;
     }
 
     $mtd: set(bit: uint64) -> bool {
-        $var: uint64 eidx <- bit >> 7;
+        $var: uint64 eidx <- bit >&s 7;
         $var: uint64 sub <- bit & 127;
         $var: uint64 pos <- $cslf._find_elem(eidx);
         $if (pos == $cslf.elems.len() || $cslf.elems[pos].elem_idx != eidx) {
             $var: uint64 lo_w <- 0;
             $var: uint64 hi_w <- 0;
-            $if (sub < 64) { lo_w <- (1 as uint64) << sub; }
-            $else { hi_w <- (1 as uint64) << (sub - 64); }
+            $if (sub < 64) { lo_w <- (1 as uint64) <&s sub; }
+            $else { hi_w <- (1 as uint64) <&s (sub - 64); }
             _scp_ins_at(&$cslf.elems, pos, _ScpSbvElem { elem_idx: eidx, lo_word: lo_w, hi_word: hi_w });
             $ret true;
         }
         $if (sub < 64) {
-            $var: uint64 mask <- (1 as uint64) << sub;
+            $var: uint64 mask <- (1 as uint64) <&s sub;
             $var: bool changed <- ($cslf.elems[pos].lo_word & mask) == 0;
             $cslf.elems[pos].lo_word <- $cslf.elems[pos].lo_word | mask;
             $ret changed;
         }
-        $var: uint64 mask <- (1 as uint64) << (sub - 64);
+        $var: uint64 mask <- (1 as uint64) <&s (sub - 64);
         $var: bool changed <- ($cslf.elems[pos].hi_word & mask) == 0;
         $cslf.elems[pos].hi_word <- $cslf.elems[pos].hi_word | mask;
         $ret changed;
     }
 
     $mtd: reset(bit: uint64) -> bool {
-        $var: uint64 eidx <- bit >> 7;
+        $var: uint64 eidx <- bit >&s 7;
         $var: uint64 sub <- bit & 127;
         $var: uint64 pos <- $cslf._find_elem(eidx);
         $if (pos == $cslf.elems.len() || $cslf.elems[pos].elem_idx != eidx) { $ret false; }
         $var: bool changed <- false;
         $if (sub < 64) {
-            $var: uint64 mask <- (1 as uint64) << sub;
+            $var: uint64 mask <- (1 as uint64) <&s sub;
             changed <- ($cslf.elems[pos].lo_word & mask) != 0;
             $cslf.elems[pos].lo_word <- $cslf.elems[pos].lo_word & ~mask;
         } $else {
-            $var: uint64 mask <- (1 as uint64) << (sub - 64);
+            $var: uint64 mask <- (1 as uint64) <&s (sub - 64);
             changed <- ($cslf.elems[pos].hi_word & mask) != 0;
             $cslf.elems[pos].hi_word <- $cslf.elems[pos].hi_word & ~mask;
         }
@@ -1336,12 +1336,12 @@ $impl: LlvmSparseBitVector {
     }
 
     $mtd: test(bit: uint64) -> bool {
-        $var: uint64 eidx <- bit >> 7;
+        $var: uint64 eidx <- bit >&s 7;
         $var: uint64 sub <- bit & 127;
         $var: uint64 pos <- $cslf._find_elem(eidx);
         $if (pos == $cslf.elems.len() || $cslf.elems[pos].elem_idx != eidx) { $ret false; }
-        $if (sub < 64) { $ret (($cslf.elems[pos].lo_word >> sub) & 1) != 0; }
-        $ret (($cslf.elems[pos].hi_word >> (sub - 64)) & 1) != 0;
+        $if (sub < 64) { $ret (($cslf.elems[pos].lo_word >&s sub) & 1) != 0; }
+        $ret (($cslf.elems[pos].hi_word >&s (sub - 64)) & 1) != 0;
     }
 
     $mtd: count() -> uint64 {
@@ -1357,7 +1357,7 @@ $impl: LlvmSparseBitVector {
     $mtd: find_first() -> Option[uint64] {
         $if ($cslf.elems.len() == 0) { $ret Option::None; }
         $var: _ScpSbvElem e <- $cslf.elems[0];
-        $var: uint64 base <- e.elem_idx << 7;
+        $var: uint64 base <- e.elem_idx <&s 7;
         $if (e.lo_word != 0) { $ret Option::Some(base + _scp_ctz_u64(e.lo_word)); }
         $ret Option::Some(base + 64 + _scp_ctz_u64(e.hi_word));
     }
@@ -2748,12 +2748,12 @@ $impl: LinuxXArray[V] {
     $mtd: _ensure_root_for(idx: uint64) -> void {
         $if ($cslf.root == DSA_NIL_U64) {
             $var: uint32 sh <- 0;
-            $while ((idx >> sh) >= 64) { sh <- sh + 6; }
+            $while ((idx >&s sh) >= 64) { sh <- sh + 6; }
             $cslf.root <- $cslf._alloc_node(sh, DSA_NIL_U64, 0);
             $ret;
         }
         $while (($cslf.pool[$cslf.root].shift + 6) < 64 &&
-               (idx >> ($cslf.pool[$cslf.root].shift + 6)) != 0) {
+               (idx >&s ($cslf.pool[$cslf.root].shift + 6)) != 0) {
             $var: uint32 nsh <- $cslf.pool[$cslf.root].shift + 6;
             $var: uint64 nr <- $cslf._alloc_node(nsh, DSA_NIL_U64, 0);
             $var: uint64 old_r <- $cslf.root;
@@ -2771,7 +2771,7 @@ $impl: LinuxXArray[V] {
         $cslf._ensure_root_for(idx);
         $var: uint64 cur <- $cslf.root;
         $while ($cslf.pool[cur].shift > 0) {
-            $var: uint64 off <- (idx >> $cslf.pool[cur].shift) & 63;
+            $var: uint64 off <- (idx >&s $cslf.pool[cur].shift) & 63;
             $var: uint64 nxt <- $cslf.pool[cur].children[off];
             $if (nxt == DSA_NIL_U64) {
                 nxt <- $cslf._alloc_node($cslf.pool[cur].shift - 6, cur, off);
@@ -2785,10 +2785,10 @@ $impl: LinuxXArray[V] {
     $mtd: _descend_find(idx: uint64) -> uint64 {
         $if ($cslf.root == DSA_NIL_U64) { $ret DSA_NIL_U64; }
         $var: uint32 top_sh <- $cslf.pool[$cslf.root].shift;
-        $if (top_sh + 6 < 64 && (idx >> (top_sh + 6)) != 0) { $ret DSA_NIL_U64; }
+        $if (top_sh + 6 < 64 && (idx >&s (top_sh + 6)) != 0) { $ret DSA_NIL_U64; }
         $var: uint64 cur <- $cslf.root;
         $while ($cslf.pool[cur].shift > 0) {
-            $var: uint64 off <- (idx >> $cslf.pool[cur].shift) & 63;
+            $var: uint64 off <- (idx >&s $cslf.pool[cur].shift) & 63;
             cur <- $cslf.pool[cur].children[off];
             $if (cur == DSA_NIL_U64) { $ret DSA_NIL_U64; }
         }
@@ -2856,7 +2856,7 @@ $impl: LinuxXArray[V] {
         $var: uint64 bit <- off;
         $while (cur != DSA_NIL_U64) {
             $var: uint64 m <- $cslf._node_mark(cur, mark);
-            $cslf._set_node_mark(cur, mark, m | ((1 as uint64) << bit));
+            $cslf._set_node_mark(cur, mark, m | ((1 as uint64) <&s bit));
             bit <- $cslf.pool[cur].parent_slot;
             cur <- $cslf.pool[cur].parent;
         }
@@ -2870,7 +2870,7 @@ $impl: LinuxXArray[V] {
         $var: uint64 cur <- leaf;
         $var: uint64 bit <- idx & 63;
         $while (cur != DSA_NIL_U64) {
-            $var: uint64 m <- $cslf._node_mark(cur, mark) & ~((1 as uint64) << bit);
+            $var: uint64 m <- $cslf._node_mark(cur, mark) & ~((1 as uint64) <&s bit);
             $cslf._set_node_mark(cur, mark, m);
             $if (m != 0) { $ret true; }
             bit <- $cslf.pool[cur].parent_slot;
@@ -2883,7 +2883,7 @@ $impl: LinuxXArray[V] {
         $if (mark > 2) { $ret false; }
         $var: uint64 leaf <- $cslf._descend_find(idx);
         $if (leaf == DSA_NIL_U64) { $ret false; }
-        $ret (($cslf._node_mark(leaf, mark) >> (idx & 63)) & 1) != 0;
+        $ret (($cslf._node_mark(leaf, mark) >&s (idx & 63)) & 1) != 0;
     }
 
     $mtd: xa_find_marked(start: uint64, mark: uint8) -> Option[uint64] {
@@ -3022,23 +3022,23 @@ $impl: LinuxIda {
 
     $mtd: ida_alloc_range(min_id: uint64, max_id: uint64) -> Option[uint64] {
         $if (min_id > max_id) { $ret Option::None; }
-        $var: uint64 wi <- min_id >> 6;
+        $var: uint64 wi <- min_id >&s 6;
         $var: uint64 bit <- min_id & 63;
         $while (true) {
             $cslf._ensure_word(wi);
             $var: uint64 free_mask <- ~$cslf.words[wi];
             $if (bit > 0) {
-                free_mask <- free_mask & (~(((1 as uint64) << bit) - 1));
+                free_mask <- free_mask & (~(((1 as uint64) <&s bit) - 1));
             }
             $if (free_mask != 0) {
                 $var: uint64 found_bit <- _scp_ctz_u64(free_mask);
-                $var: uint64 cand <- (wi << 6) + found_bit;
+                $var: uint64 cand <- (wi <&s 6) + found_bit;
                 $if (cand > max_id) { $ret Option::None; }
-                $cslf.words[wi] <- $cslf.words[wi] | ((1 as uint64) << found_bit);
+                $cslf.words[wi] <- $cslf.words[wi] | ((1 as uint64) <&s found_bit);
                 $cslf.alloc_count <- $cslf.alloc_count + 1;
                 $ret Option::Some(cand);
             }
-            $var: uint64 next_start <- (wi + 1) << 6;
+            $var: uint64 next_start <- (wi + 1) <&s 6;
             $if (next_start > max_id) { $ret Option::None; }
             wi <- wi + 1;
             bit <- 0;
@@ -3054,9 +3054,9 @@ $impl: LinuxIda {
     }
 
     $mtd: ida_free(id: uint64) -> bool {
-        $var: uint64 wi <- id >> 6;
+        $var: uint64 wi <- id >&s 6;
         $if (wi >= $cslf.words.len()) { $ret false; }
-        $var: uint64 mask <- (1 as uint64) << (id & 63);
+        $var: uint64 mask <- (1 as uint64) <&s (id & 63);
         $if (($cslf.words[wi] & mask) == 0) { $ret false; }
         $cslf.words[wi] <- $cslf.words[wi] & ~mask;
         $cslf.alloc_count <- $cslf.alloc_count - 1;
@@ -3064,9 +3064,9 @@ $impl: LinuxIda {
     }
 
     $mtd: ida_is_allocated(id: uint64) -> bool {
-        $var: uint64 wi <- id >> 6;
+        $var: uint64 wi <- id >&s 6;
         $if (wi >= $cslf.words.len()) { $ret false; }
-        $ret (($cslf.words[wi] >> (id & 63)) & 1) != 0;
+        $ret (($cslf.words[wi] >&s (id & 63)) & 1) != 0;
     }
 
     $mtd: len() -> uint64 { $ret $cslf.alloc_count; }
@@ -3195,7 +3195,7 @@ $impl: LinuxMapleTree[V] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.leaves.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if ($cslf.leaves[mid].max_k < idx) { lo <- mid + 1; }
             $elif ($cslf.leaves[mid].min_k > idx) { hi <- mid; }
             $else {
@@ -3526,7 +3526,7 @@ $impl: LinuxBitmap {
         $var: uint64 rem <- $cslf.nbits & 63;
         $if (rem != 0) {
             $var: uint64 last <- $cslf.words.len() - 1;
-            $cslf.words[last] <- $cslf.words[last] & (((1 as uint64) << rem) - 1);
+            $cslf.words[last] <- $cslf.words[last] & (((1 as uint64) <&s rem) - 1);
         }
     }
 
@@ -3534,7 +3534,7 @@ $impl: LinuxBitmap {
         $var: uint64 end <- _scp_min_u64(start + count, $cslf.nbits);
         $var: uint64 i <- start;
         $while (i < end) {
-            $cslf.words[i >> 6] <- $cslf.words[i >> 6] | ((1 as uint64) << (i & 63));
+            $cslf.words[i >&s 6] <- $cslf.words[i >&s 6] | ((1 as uint64) <&s (i & 63));
             i <- i + 1;
         }
     }
@@ -3543,32 +3543,32 @@ $impl: LinuxBitmap {
         $var: uint64 end <- _scp_min_u64(start + count, $cslf.nbits);
         $var: uint64 i <- start;
         $while (i < end) {
-            $cslf.words[i >> 6] <- $cslf.words[i >> 6] & ~((1 as uint64) << (i & 63));
+            $cslf.words[i >&s 6] <- $cslf.words[i >&s 6] & ~((1 as uint64) <&s (i & 63));
             i <- i + 1;
         }
     }
 
     $mtd: test_bit(bit: uint64) -> bool {
         $if (bit >= $cslf.nbits) { $ret false; }
-        $ret (($cslf.words[bit >> 6] >> (bit & 63)) & 1) != 0;
+        $ret (($cslf.words[bit >&s 6] >&s (bit & 63)) & 1) != 0;
     }
 
     $mtd: find_first_bit() -> Option[uint64] { $ret $cslf.find_next_bit(0); }
 
     $mtd: find_next_bit(offset: uint64) -> Option[uint64] {
         $if (offset >= $cslf.nbits) { $ret Option::None; }
-        $var: uint64 wi <- offset >> 6;
+        $var: uint64 wi <- offset >&s 6;
         $var: uint64 bit <- offset & 63;
-        $var: uint64 w <- $cslf.words[wi] & (~(((1 as uint64) << bit) - 1));
+        $var: uint64 w <- $cslf.words[wi] & (~(((1 as uint64) <&s bit) - 1));
         $if (w != 0) {
-            $var: uint64 pos <- (wi << 6) + _scp_ctz_u64(w);
+            $var: uint64 pos <- (wi <&s 6) + _scp_ctz_u64(w);
             $if (pos < $cslf.nbits) { $ret Option::Some(pos); }
             $ret Option::None;
         }
         wi <- wi + 1;
         $while (wi < $cslf.words.len()) {
             $if ($cslf.words[wi] != 0) {
-                $var: uint64 pos <- (wi << 6) + _scp_ctz_u64($cslf.words[wi]);
+                $var: uint64 pos <- (wi <&s 6) + _scp_ctz_u64($cslf.words[wi]);
                 $if (pos < $cslf.nbits) { $ret Option::Some(pos); }
                 $ret Option::None;
             }
@@ -3582,7 +3582,7 @@ $impl: LinuxBitmap {
         $while (wi < $cslf.words.len()) {
             $var: uint64 inv <- ~$cslf.words[wi];
             $if (inv != 0) {
-                $var: uint64 pos <- (wi << 6) + _scp_ctz_u64(inv);
+                $var: uint64 pos <- (wi <&s 6) + _scp_ctz_u64(inv);
                 $if (pos < $cslf.nbits) { $ret Option::Some(pos); }
                 $ret Option::None;
             }
@@ -3657,7 +3657,7 @@ $impl: RocksSkipList {
         $var: uint64 r <- $cslf.rng.next_u64();
         $while (h < 12 && (r & 3) == 0) {
             h <- h + 1;
-            r <- r >> 2;
+            r <- r >&s 2;
         }
         $ret h;
     }
@@ -3772,7 +3772,7 @@ $impl: RocksWriteBatch {
         $var: uint64 v <- v_in;
         $while (v >= 128) {
             $cslf.rep.push(((v & 0x7F) | 0x80) as uint8);
-            v <- v >> 7;
+            v <- v >&s 7;
         }
         $cslf.rep.push((v & 0x7F) as uint8);
     }
@@ -3793,9 +3793,9 @@ $impl: RocksWriteBatch {
     $mtd: _sync_count_header() -> void {
         $var: uint32 c <- $cslf.count_ops;
         $cslf.rep[8]  <- (c & 0xFF) as uint8;
-        $cslf.rep[9]  <- ((c >> 8) & 0xFF) as uint8;
-        $cslf.rep[10] <- ((c >> 16) & 0xFF) as uint8;
-        $cslf.rep[11] <- ((c >> 24) & 0xFF) as uint8;
+        $cslf.rep[9]  <- ((c >&s 8) & 0xFF) as uint8;
+        $cslf.rep[10] <- ((c >&s 16) & 0xFF) as uint8;
+        $cslf.rep[11] <- ((c >&s 24) & 0xFF) as uint8;
     }
 
     $mtd: put(key: &$list[uint8], val: &$list[uint8]) -> void {
@@ -3919,7 +3919,7 @@ $impl: RocksMemTable {
         }
         $var: uint32 h <- 1;
         $var: uint64 r <- $cslf.rng.next_u64();
-        $while (h < 12 && (r & 3) == 0) { h <- h + 1; r <- r >> 2; }
+        $while (h < 12 && (r & 3) == 0) { h <- h + 1; r <- r >&s 2; }
         $if (h > $cslf.max_height) {
             $var: uint32 j <- $cslf.max_height;
             $while (j < h) { prev[j] <- 0; j <- j + 1; }
@@ -4112,7 +4112,7 @@ $impl: LevelDbLruCache[K, V] {
     }
 
     $mtd: _shard_idx(k: K) -> uint64 {
-        $ret ($cslf.hasher.hash_u64(k as uint64) >> 20) & $cslf.shard_mask;
+        $ret ($cslf.hasher.hash_u64(k as uint64) >&s 20) & $cslf.shard_mask;
     }
 
     $mtd: insert(k: K, v: V, charge: uint64 = 1) -> uint64 {
@@ -4177,11 +4177,11 @@ $impl: LevelDbBloomFilterPolicy {
         i <- 0;
         $while (i < keys.len()) {
             $var: uint64 h <- _scp_hash_bytes(&keys[i], 0xBC9F1D34);
-            $var: uint64 delta <- (h >> 17) | (h << 47);
+            $var: uint64 delta <- (h >&s 17) | (h <&s 47);
             $var: uint32 j <- 0;
             $while (j < $cslf.k_probes) {
                 $var: uint64 bitpos <- h % $cslf.total_bits;
-                buf[bitpos >> 3] <- buf[bitpos >> 3] | ((1 as uint8) << ((bitpos & 7) as uint8));
+                buf[bitpos >&s 3] <- buf[bitpos >&s 3] | ((1 as uint8) <&s ((bitpos & 7) as uint8));
                 h <- h + delta;
                 j <- j + 1;
             }
@@ -4196,11 +4196,11 @@ $impl: LevelDbBloomFilterPolicy {
         $var: uint32 k <- $cslf.filter_bytes_buf[$cslf.filter_bytes_buf.len() - 1] as uint32;
         $if (k > 30) { $ret true; }
         $var: uint64 h <- _scp_hash_bytes(key, 0xBC9F1D34);
-        $var: uint64 delta <- (h >> 17) | (h << 47);
+        $var: uint64 delta <- (h >&s 17) | (h <&s 47);
         $var: uint32 j <- 0;
         $while (j < k) {
             $var: uint64 bitpos <- h % $cslf.total_bits;
-            $if (($cslf.filter_bytes_buf[bitpos >> 3] & ((1 as uint8) << ((bitpos & 7) as uint8))) == 0) {
+            $if (($cslf.filter_bytes_buf[bitpos >&s 3] & ((1 as uint8) <&s ((bitpos & 7) as uint8))) == 0) {
                 $ret false;
             }
             h <- h + delta;
@@ -4238,28 +4238,28 @@ $impl: SdslBitVector {
         $var: uint64 rem <- new_bits & 63;
         $if (rem != 0 && $cslf.words.len() > 0) {
             $var: uint64 last <- $cslf.words.len() - 1;
-            $cslf.words[last] <- $cslf.words[last] & (((1 as uint64) << rem) - 1);
+            $cslf.words[last] <- $cslf.words[last] & (((1 as uint64) <&s rem) - 1);
         }
     }
 
     $mtd: set(idx: uint64, bit: bool) -> void {
         $if (idx >= $cslf.n_bits) { $ret; }
         $if (bit) {
-            $cslf.words[idx >> 6] <- $cslf.words[idx >> 6] | ((1 as uint64) << (idx & 63));
+            $cslf.words[idx >&s 6] <- $cslf.words[idx >&s 6] | ((1 as uint64) <&s (idx & 63));
         } $else {
-            $cslf.words[idx >> 6] <- $cslf.words[idx >> 6] & ~((1 as uint64) << (idx & 63));
+            $cslf.words[idx >&s 6] <- $cslf.words[idx >&s 6] & ~((1 as uint64) <&s (idx & 63));
         }
     }
 
     $mtd: get(idx: uint64) -> bool {
         $if (idx >= $cslf.n_bits) { $ret false; }
-        $ret (($cslf.words[idx >> 6] >> (idx & 63)) & 1) != 0;
+        $ret (($cslf.words[idx >&s 6] >&s (idx & 63)) & 1) != 0;
     }
 
     $mtd: set_int(bit_idx: uint64, val: uint64, width: uint32) -> void {
         $var: uint32 b <- 0;
         $while (b < width && bit_idx + (b as uint64) < $cslf.n_bits) {
-            $cslf.set(bit_idx + (b as uint64), ((val >> b) & 1) != 0);
+            $cslf.set(bit_idx + (b as uint64), ((val >&s b) & 1) != 0);
             b <- b + 1;
         }
     }
@@ -4269,7 +4269,7 @@ $impl: SdslBitVector {
         $var: uint32 b <- 0;
         $while (b < width && bit_idx + (b as uint64) < $cslf.n_bits) {
             $if ($cslf.get(bit_idx + (b as uint64))) {
-                out <- out | ((1 as uint64) << b);
+                out <- out | ((1 as uint64) <&s b);
             }
             b <- b + 1;
         }
@@ -4313,7 +4313,7 @@ $impl: SdslRankSupportV {
             $var: uint64 b <- 0;
             $while (b < 8 && wi + b < ws.len()) {
                 $if (b > 0) {
-                    packed <- packed | (blk_sum << ((b - 1) * 9));
+                    packed <- packed | (blk_sum <&s ((b - 1) * 9));
                 }
                 blk_sum <- blk_sum + _scp_popcnt_u64(ws[wi + b]);
                 b <- b + 1;
@@ -4329,16 +4329,16 @@ $impl: SdslRankSupportV {
     $mtd: rank(idx: uint64) -> uint64 {
         $if (idx >= $cslf.n_bits) { $ret $cslf.ones_total; }
         $if (idx == 0) { $ret 0; }
-        $var: uint64 wi <- idx >> 6;
-        $var: uint64 sb <- wi >> 3;
+        $var: uint64 wi <- idx >&s 6;
+        $var: uint64 sb <- wi >&s 3;
         $var: uint64 sub <- wi & 7;
         $var: uint64 res <- $cslf.directory[sb].abs_rank;
         $if (sub > 0) {
-            res <- res + (($cslf.directory[sb].packed_sub >> ((sub - 1) * 9)) & 0x1FF);
+            res <- res + (($cslf.directory[sb].packed_sub >&s ((sub - 1) * 9)) & 0x1FF);
         }
         $var: uint64 bit_off <- idx & 63;
         $if (bit_off > 0) {
-            $var: uint64 mask <- ((1 as uint64) << bit_off) - 1;
+            $var: uint64 mask <- ((1 as uint64) <&s bit_off) - 1;
             res <- res + _scp_popcnt_u64($cslf.words[wi] & mask);
         }
         $ret res;
@@ -4375,7 +4375,7 @@ $impl: SdslSelectSupportMcl {
             $var: uint64 rem <- w;
             $while (rem != 0) {
                 $var: uint64 tz <- _scp_ctz_u64(rem);
-                $var: uint64 pos <- (wi << 6) + tz;
+                $var: uint64 pos <- (wi <&s 6) + tz;
                 $if (pos < bv.n_bits) {
                     $if ((seen % step) == 0) { smp.push(pos); }
                     seen <- seen + 1;
@@ -4395,9 +4395,9 @@ $impl: SdslSelectSupportMcl {
         $var: uint64 smp_idx <- target_zero_based / $cslf.sample_step;
         $var: uint64 start_pos <- $cslf.samples[smp_idx];
         $var: uint64 rem_ones <- target_zero_based - smp_idx * $cslf.sample_step;
-        $var: uint64 wi <- start_pos >> 6;
+        $var: uint64 wi <- start_pos >&s 6;
         $var: uint64 off <- start_pos & 63;
-        $var: uint64 w <- $cslf.words[wi] & (~(((1 as uint64) << off) - 1));
+        $var: uint64 w <- $cslf.words[wi] & (~(((1 as uint64) <&s off) - 1));
         $while (wi < $cslf.words.len()) {
             $var: uint64 pc <- _scp_popcnt_u64(w);
             $if (rem_ones < pc) {
@@ -4406,7 +4406,7 @@ $impl: SdslSelectSupportMcl {
                     w <- w & (w - 1);
                     r <- r - 1;
                 }
-                $ret Option::Some((wi << 6) + _scp_ctz_u64(w));
+                $ret Option::Some((wi <&s 6) + _scp_ctz_u64(w));
             }
             rem_ones <- rem_ones - pc;
             wi <- wi + 1;
@@ -4448,7 +4448,7 @@ $impl: SdslWaveletMatrix {
             $var: $list[uint64] ones <- [];
             i <- 0;
             $while (i < n) {
-                $var: bool is_one <- ((cur[i] >> d) & 1) != 0;
+                $var: bool is_one <- ((cur[i] >&s d) & 1) != 0;
                 bv.set(i, is_one);
                 $if (is_one) { ones.push(cur[i]); } $else { zeros.push(cur[i]); }
                 i <- i + 1;
@@ -4475,7 +4475,7 @@ $impl: SdslWaveletMatrix {
             $var: uint32 d <- $cslf.bit_width - 1 - lvl;
             $var: uint64 r1 <- $cslf.levels[lvl].rank.rank(p);
             $if ($cslf.levels[lvl].bv.get(p)) {
-                ans <- ans | ((1 as uint64) << d);
+                ans <- ans | ((1 as uint64) <&s d);
                 p <- $cslf.levels[lvl].zeros_count + r1;
             } $else {
                 p <- p - r1;
@@ -4493,7 +4493,7 @@ $impl: SdslWaveletMatrix {
             $var: uint32 d <- $cslf.bit_width - 1 - lvl;
             $var: uint64 r1_l <- $cslf.levels[lvl].rank.rank(l);
             $var: uint64 r1_r <- $cslf.levels[lvl].rank.rank(r);
-            $if (((sym >> d) & 1) != 0) {
+            $if (((sym >&s d) & 1) != 0) {
                 l <- $cslf.levels[lvl].zeros_count + r1_l;
                 r <- $cslf.levels[lvl].zeros_count + r1_r;
             } $else {
@@ -4523,7 +4523,7 @@ $impl: SdslWaveletMatrix {
                 l <- l - r1_l;
                 r <- r - r1_r;
             } $else {
-                ans <- ans | ((1 as uint64) << d);
+                ans <- ans | ((1 as uint64) <&s d);
                 k <- k - c0;
                 l <- $cslf.levels[lvl].zeros_count + r1_l;
                 r <- $cslf.levels[lvl].zeros_count + r1_r;
@@ -4544,7 +4544,7 @@ $impl: SdslWaveletMatrix {
             $var: uint64 r1_l <- $cslf.levels[lvl].rank.rank(l);
             $var: uint64 r1_r <- $cslf.levels[lvl].rank.rank(r);
             $var: uint64 c0 <- (r - l) - (r1_r - r1_l);
-            $if (((upper_excl >> d) & 1) != 0) {
+            $if (((upper_excl >&s d) & 1) != 0) {
                 cnt <- cnt + c0;
                 l <- $cslf.levels[lvl].zeros_count + r1_l;
                 r <- $cslf.levels[lvl].zeros_count + r1_r;
@@ -4797,7 +4797,7 @@ $impl: SdslLcpDac {
             $while (i < cur.len()) {
                 $var: uint64 v <- cur[i];
                 chs.push((v & 0xF) as uint8);
-                $var: uint64 rem <- v >> 4;
+                $var: uint64 rem <- v >&s 4;
                 $if (rem > 0) {
                     bv.set(i, true);
                     nxt.push(rem);
@@ -4819,7 +4819,7 @@ $impl: SdslLcpDac {
         $var: uint64 lvl <- 0;
         $while (lvl < $cslf.levels.len()) {
             $var: uint64 nib <- $cslf.levels[lvl].chunks[pos] as uint64;
-            val <- val | (nib << shift);
+            val <- val | (nib <&s shift);
             $if (!$cslf.levels[lvl].cont_bv.get(pos)) {
                 $ret Option::Some(val);
             }
@@ -4867,8 +4867,8 @@ $impl: SdslRmqSparse {
         tbl.push(_ScpRmqRow { idx: row0 });
         $var: uint64 k <- 1;
         $var: uint64 step <- 1;
-        $while ((step << 1) <= n) {
-            $var: uint64 span <- step << 1;
+        $while ((step <&s 1) <= n) {
+            $var: uint64 span <- step <&s 1;
             $var: $list[uint64] row <- [];
             i <- 0;
             $while (i + span <= n) {
@@ -4889,8 +4889,8 @@ $impl: SdslRmqSparse {
         $if (l > r || r >= $cslf.values.len()) { $ret Option::None; }
         $var: uint64 len <- (r - l) + 1;
         $var: uint64 k <- 0;
-        $while (((1 as uint64) << (k + 1)) <= len) { k <- k + 1; }
-        $var: uint64 span <- (1 as uint64) << k;
+        $while (((1 as uint64) <&s (k + 1)) <= len) { k <- k + 1; }
+        $var: uint64 span <- (1 as uint64) <&s k;
         $var: uint64 i1 <- $cslf.table[k].idx[l];
         $var: uint64 i2 <- $cslf.table[k].idx[r + 1 - span];
         $if ($cslf.values[i1] <= $cslf.values[i2]) { $ret Option::Some(i1); }
@@ -5033,7 +5033,7 @@ $impl: ClickHouseArena {
         }
         $cslf.chunks[last].pos <- cur_pos + nbytes;
         $cslf.total_used <- $cslf.total_used + nbytes;
-        $ret (last << 32) | cur_pos;
+        $ret (last <&s 32) | cur_pos;
     }
 
     $mtd: alloc_aligned(nbytes: uint64, align: uint64) -> uint64 {
@@ -5048,11 +5048,11 @@ $impl: ClickHouseArena {
         }
         $cslf.chunks[last].pos <- aligned + nbytes;
         $cslf.total_used <- $cslf.total_used + nbytes;
-        $ret (last << 32) | aligned;
+        $ret (last <&s 32) | aligned;
     }
 
     $mtd: write_bytes(handle: uint64, data: &$list[uint8]) -> bool {
-        $var: uint64 ci <- handle >> 32;
+        $var: uint64 ci <- handle >&s 32;
         $var: uint64 off <- handle & 0xFFFFFFFF;
         $if (ci >= $cslf.chunks.len() || off + data.len() > $cslf.chunks[ci].buf.len()) {
             $ret false;
@@ -5067,7 +5067,7 @@ $impl: ClickHouseArena {
 
     $mtd: read_bytes(handle: uint64, nbytes: uint64) -> $list[uint8] {
         $var: $list[uint8] out <- [];
-        $var: uint64 ci <- handle >> 32;
+        $var: uint64 ci <- handle >&s 32;
         $var: uint64 off <- handle & 0xFFFFFFFF;
         $if (ci >= $cslf.chunks.len() || off + nbytes > $cslf.chunks[ci].buf.len()) {
             $ret out;
@@ -5081,7 +5081,7 @@ $impl: ClickHouseArena {
     }
 
     $mtd: rollback(handle: uint64) -> bool {
-        $var: uint64 ci <- handle >> 32;
+        $var: uint64 ci <- handle >&s 32;
         $var: uint64 off <- handle & 0xFFFFFFFF;
         $if (ci >= $cslf.chunks.len() || off > $cslf.chunks[ci].pos) { $ret false; }
         $var: uint64 reclaimed <- $cslf.chunks[ci].pos - off;
@@ -5293,18 +5293,18 @@ $impl: DuckDbValidityMask {
     $mtd: row_is_valid(row: uint64) -> bool {
         $if (row >= $cslf.row_count) { $ret false; }
         $if ($cslf.all_valid_fast) { $ret true; }
-        $ret (($cslf.masks[row >> 6] >> (row & 63)) & 1) != 0;
+        $ret (($cslf.masks[row >&s 6] >&s (row & 63)) & 1) != 0;
     }
 
     $mtd: set_invalid(row: uint64) -> void {
         $if (row >= $cslf.row_count) { $ret; }
         $cslf._ensure_allocated();
-        $cslf.masks[row >> 6] <- $cslf.masks[row >> 6] & ~((1 as uint64) << (row & 63));
+        $cslf.masks[row >&s 6] <- $cslf.masks[row >&s 6] & ~((1 as uint64) <&s (row & 63));
     }
 
     $mtd: set_valid(row: uint64) -> void {
         $if (row >= $cslf.row_count || $cslf.all_valid_fast) { $ret; }
-        $cslf.masks[row >> 6] <- $cslf.masks[row >> 6] | ((1 as uint64) << (row & 63));
+        $cslf.masks[row >&s 6] <- $cslf.masks[row >&s 6] | ((1 as uint64) <&s (row & 63));
     }
 
     $mtd: set_all_valid() -> void {
@@ -5322,7 +5322,7 @@ $impl: DuckDbValidityMask {
         $if ($cslf.all_valid_fast) { $ret $cslf.row_count; }
         $if ($cslf.row_count == 0) { $ret 0; }
         $var: uint64 c <- 0;
-        $var: uint64 full_words <- $cslf.row_count >> 6;
+        $var: uint64 full_words <- $cslf.row_count >&s 6;
         $var: uint64 i <- 0;
         $while (i < full_words) {
             c <- c + _scp_popcnt_u64($cslf.masks[i]);
@@ -5330,7 +5330,7 @@ $impl: DuckDbValidityMask {
         }
         $var: uint64 rem <- $cslf.row_count & 63;
         $if (rem != 0) {
-            $var: uint64 tail_mask <- ((1 as uint64) << rem) - 1;
+            $var: uint64 tail_mask <- ((1 as uint64) <&s rem) - 1;
             c <- c + _scp_popcnt_u64($cslf.masks[full_words] & tail_mask);
         }
         $ret c;

@@ -264,7 +264,7 @@ $impl: CppProtobufWireCodec {
     }
 
     $mtd: zigzag_decode_u64(u: uint64) -> int64 {
-        $var: uint64 half <- u >> 1;
+        $var: uint64 half <- u >&s 1;
         $if ((u & 1) == 0) {
             $ret half;
         }
@@ -278,7 +278,7 @@ $impl: CppProtobufWireCodec {
         $while (v >= 128) {
             $var: uint8 byte_val <- (v & 127) | 128;
             $cslf.wire.push(byte_val);
-            v <- v >> 7;
+            v <- v >&s 7;
             written <- written + 1;
         }
         $cslf.wire.push(v & 127);
@@ -286,7 +286,7 @@ $impl: CppProtobufWireCodec {
     }
 
     $mtd: write_tag(field_number: uint32, wire_type: uint32) -> uint64 {
-        $var: uint64 tag <- (field_number << 3) | (wire_type & 7);
+        $var: uint64 tag <- (field_number <&s 3) | (wire_type & 7);
         $ret $cslf.write_varint(tag);
     }
 
@@ -296,7 +296,7 @@ $impl: CppProtobufWireCodec {
         $while ($cslf.read_pos < $cslf.wire.len() && shift < 64) {
             $var: uint8 b <- $cslf.wire[$cslf.read_pos];
             $cslf.read_pos <- $cslf.read_pos + 1;
-            acc <- acc | ((b & 127) << shift);
+            acc <- acc | ((b & 127) <&s shift);
             $if ((b & 128) == 0) { $ret acc; }
             shift <- shift + 7;
         }
@@ -322,15 +322,15 @@ $impl: FlatBufferVtableReader {
             table_bytes: 0
         };
         $if (data.len() >= 8) {
-            $var: uint32 root <- data[0] | (data[1] << 8) | (data[2] << 16) | (data[3] << 24);
+            $var: uint32 root <- data[0] | (data[1] <&s 8) | (data[2] <&s 16) | (data[3] <&s 24);
             r.root_table_offset <- root;
             $if (root + 4 <= data.len()) {
-                $var: int32 soff <- data[root] | (data[root + 1] << 8) | (data[root + 2] << 16) | (data[root + 3] << 24);
+                $var: int32 soff <- data[root] | (data[root + 1] <&s 8) | (data[root + 2] <&s 16) | (data[root + 3] <&s 24);
                 $var: uint32 vt <- root - soff;
                 r.vtable_offset <- vt;
                 $if (vt + 4 <= data.len()) {
-                    r.vtable_bytes <- data[vt] | (data[vt + 1] << 8);
-                    r.table_bytes <- data[vt + 2] | (data[vt + 3] << 8);
+                    r.vtable_bytes <- data[vt] | (data[vt + 1] <&s 8);
+                    r.table_bytes <- data[vt + 2] | (data[vt + 3] <&s 8);
                 }
             }
         }
@@ -341,7 +341,7 @@ $impl: FlatBufferVtableReader {
         $var: uint32 byte_pos <- $cslf.vtable_offset + 4 + (slot_index * 2);
         $if (byte_pos + 2 > $cslf.vtable_offset + $cslf.vtable_bytes) { $ret 0; }
         $if (byte_pos + 2 > $cslf.buf.len()) { $ret 0; }
-        $ret $cslf.buf[byte_pos] | ($cslf.buf[byte_pos + 1] << 8);
+        $ret $cslf.buf[byte_pos] | ($cslf.buf[byte_pos + 1] <&s 8);
     }
 
     $mtd: read_u32_field(slot_index: uint16, default_val: uint32) -> uint32 {
@@ -349,7 +349,7 @@ $impl: FlatBufferVtableReader {
         $if (rel == 0) { $ret default_val; }
         $var: uint32 pos <- $cslf.root_table_offset + rel;
         $if (pos + 4 > $cslf.buf.len()) { $ret default_val; }
-        $ret $cslf.buf[pos] | ($cslf.buf[pos + 1] << 8) | ($cslf.buf[pos + 2] << 16) | ($cslf.buf[pos + 3] << 24);
+        $ret $cslf.buf[pos] | ($cslf.buf[pos + 1] <&s 8) | ($cslf.buf[pos + 2] <&s 16) | ($cslf.buf[pos + 3] <&s 24);
     }
 }
 
@@ -394,10 +394,10 @@ $impl: JavaBase64MimeCodec {
             $var: uint32 rem <- src.len() - i;
             $if (rem >= 2) { b1 <- src[i + 1]; }
             $if (rem >= 3) { b2 <- src[i + 2]; }
-            $var: uint32 triple <- (b0 << 16) | (b1 << 8) | b2;
-            out.push(_encp_b64_char((triple >> 18) & 63));
-            out.push(_encp_b64_char((triple >> 12) & 63));
-            $if (rem >= 2) { out.push(_encp_b64_char((triple >> 6) & 63)); } $else { out.push(61); }
+            $var: uint32 triple <- (b0 <&s 16) | (b1 <&s 8) | b2;
+            out.push(_encp_b64_char((triple >&s 18) & 63));
+            out.push(_encp_b64_char((triple >&s 12) & 63));
+            $if (rem >= 2) { out.push(_encp_b64_char((triple >&s 6) & 63)); } $else { out.push(61); }
             $if (rem >= 3) { out.push(_encp_b64_char(triple & 63)); } $else { out.push(61); }
             col <- col + 4;
             i <- i + 3;
@@ -433,9 +433,9 @@ $impl: JavaBase64MimeCodec {
                 }
             }
             $if (quad.len() == 4) {
-                $var: uint32 packed <- (quad[0] << 18) | (quad[1] << 12) | (quad[2] << 6) | quad[3];
-                out.push((packed >> 16) & 255);
-                $if (pad_count < 2) { out.push((packed >> 8) & 255); }
+                $var: uint32 packed <- (quad[0] <&s 18) | (quad[1] <&s 12) | (quad[2] <&s 6) | quad[3];
+                out.push((packed >&s 16) & 255);
+                $if (pad_count < 2) { out.push((packed >&s 8) & 255); }
                 $if (pad_count == 0) { out.push(packed & 255); }
                 quad <- [];
                 pad_count <- 0;
@@ -524,7 +524,7 @@ $impl: CborMajorTypeCodec {
     }
 
     $mtd: encode_head(major_type: uint8, arg: uint64) -> uint64 {
-        $var: uint8 mt <- (major_type & 7) << 5;
+        $var: uint8 mt <- (major_type & 7) <&s 5;
         $if (arg <= _ENCP_CBOR_MAX_TINY) {
             $cslf.out.push(mt | arg);
             $ret 1;
@@ -536,15 +536,15 @@ $impl: CborMajorTypeCodec {
         }
         $if (arg <= 65535) {
             $cslf.out.push(mt | 25);
-            $cslf.out.push((arg >> 8) & 255);
+            $cslf.out.push((arg >&s 8) & 255);
             $cslf.out.push(arg & 255);
             $ret 3;
         }
         $if (arg <= 4294967295) {
             $cslf.out.push(mt | 26);
-            $cslf.out.push((arg >> 24) & 255);
-            $cslf.out.push((arg >> 16) & 255);
-            $cslf.out.push((arg >> 8) & 255);
+            $cslf.out.push((arg >&s 24) & 255);
+            $cslf.out.push((arg >&s 16) & 255);
+            $cslf.out.push((arg >&s 8) & 255);
             $cslf.out.push(arg & 255);
             $ret 5;
         }
@@ -552,7 +552,7 @@ $impl: CborMajorTypeCodec {
         $var: uint32 s <- 56;
         $var: uint32 c <- 0;
         $while (c < 8) {
-            $cslf.out.push((arg >> s) & 255);
+            $cslf.out.push((arg >&s s) & 255);
             s <- s - 8;
             c <- c + 1;
         }
@@ -581,13 +581,13 @@ $impl: CborMajorTypeCodec {
             $ret v1;
         }
         $if (ai == 25 && $cslf.pos + 2 <= $cslf.out.len()) {
-            $var: uint64 v2 <- ($cslf.out[$cslf.pos] << 8) | $cslf.out[$cslf.pos + 1];
+            $var: uint64 v2 <- ($cslf.out[$cslf.pos] <&s 8) | $cslf.out[$cslf.pos + 1];
             $cslf.pos <- $cslf.pos + 2;
             $ret v2;
         }
         $if (ai == 26 && $cslf.pos + 4 <= $cslf.out.len()) {
-            $var: uint64 v4 <- ($cslf.out[$cslf.pos] << 24) | ($cslf.out[$cslf.pos + 1] << 16)
-                | ($cslf.out[$cslf.pos + 2] << 8) | $cslf.out[$cslf.pos + 3];
+            $var: uint64 v4 <- ($cslf.out[$cslf.pos] <&s 24) | ($cslf.out[$cslf.pos + 1] <&s 16)
+                | ($cslf.out[$cslf.pos + 2] <&s 8) | $cslf.out[$cslf.pos + 3];
             $cslf.pos <- $cslf.pos + 4;
             $ret v4;
         }
@@ -700,10 +700,10 @@ $impl: GoPemBlockCodec {
         $var: uint32 crc <- 11994318;
         $var: uint64 i <- 0;
         $while (i < data.len()) {
-            crc <- crc ^ (data[i] << 16);
+            crc <- crc ^ (data[i] <&s 16);
             $var: uint32 b <- 0;
             $while (b < 8) {
-                crc <- crc << 1;
+                crc <- crc <&s 1;
                 $if ((crc & 16777216) != 0) {
                     crc <- crc ^ 25578747;
                 }
@@ -735,7 +735,7 @@ $impl: GoAscii85Codec {
             $var: uint32 v <- 0;
             $var: uint64 k <- 0;
             $while (k < 4) {
-                v <- v << 8;
+                v <- v <&s 8;
                 $if (k < take) { v <- v | src[i + k]; }
                 k <- k + 1;
             }

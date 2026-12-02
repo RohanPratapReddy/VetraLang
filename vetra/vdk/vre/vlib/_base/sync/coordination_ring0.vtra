@@ -616,9 +616,9 @@ $fn: sync_coordination_ring0_smoke_test() -> bool {
     $ret cs_ok && bs_ok && lat1 && lat2 && bar_ok && ol_ok && ll_ok && hp_full && (r1 == 1) && (r2 == 1) && er_ok && gate_ok && ipi_post && ipi_pend && ipi_ack1 && ipi_ack2 && ipi_over && ipi_done;
 }
 
-// ============================================================================
-// VBF v2.2 0x01 O(1) Wave/Batch Fast-Ctrl Gate (n >> 10,000 tasks)
-// ============================================================================
+# ============================================================================
+# VBF v2.2 0x01 O(1) Wave/Batch Fast-Ctrl Gate (n >&s 10,000 tasks)
+# ============================================================================
 
 $struct: Ring0FastCtrlGate {
     uint8  epoch_tag;
@@ -631,18 +631,18 @@ $impl: Ring0FastCtrlGate {
     }
 
     $mtd: emit_wave_word0x01(ctrl_mask: uint8, exec_mode: uint8, ctrl_action: uint8, batch_scale_log2: uint8, descriptor32: uint32) -> uint64 {
-        $var: uint32 h <- (((ctrl_mask & 0x07) as uint32) << 21)
-            | (1 << 17) // sync_gate = 1
-            | (((exec_mode & 0x03) as uint32) << 12)
-            | (((ctrl_action & 0x0F) as uint32) << 8)
-            | (((batch_scale_log2 & 0x1F) as uint32) << 3)
+        $var: uint32 h <- (((ctrl_mask & 0x07) as uint32) <&s 21)
+            | (1 <&s 17) // sync_gate = 1
+            | (((exec_mode & 0x03) as uint32) <&s 12)
+            | (((ctrl_action & 0x0F) as uint32) <&s 8)
+            | (((batch_scale_log2 & 0x1F) as uint32) <&s 3)
             | ($cslf.epoch_tag as uint32);
         $cslf.waves_dispatched <- $cslf.waves_dispatched + 1;
-        $ret (0x0100000000000000) | (((h & 0x00FFFFFF) as uint64) << 32) | (descriptor32 as uint64);
+        $ret (0x0100000000000000) | (((h & 0x00FFFFFF) as uint64) <&s 32) | (descriptor32 as uint64);
     }
 
     $fn: is_valid_0x01_word(word64: uint64) -> bool {
-        $ret ((word64 >> 56) & 0xFF) == 0x01;
+        $ret ((word64 >&s 56) & 0xFF) == 0x01;
     }
 }
 

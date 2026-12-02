@@ -632,7 +632,7 @@ $fn: tantivy_bitpack_min_bits(values: &$list[uint64]) -> uint32 {
     $var: uint32 bits <- 0;
     $while (mx_or > 0) {
         bits <- bits + 1;
-        mx_or <- mx_or >> 1;
+        mx_or <- mx_or >&s 1;
     }
     $ret bits;
 }
@@ -641,9 +641,9 @@ $fn: tantivy_bitpack_encode_delta(sorted_docs: &$list[uint32]) -> Result[$list[u
     $var: uint64 n <- sorted_docs.len();
     $var: $list[uint8] out <- [
         (n & 0xFF) as uint8,
-        ((n >> 8) & 0xFF) as uint8,
-        ((n >> 16) & 0xFF) as uint8,
-        ((n >> 24) & 0xFF) as uint8
+        ((n >&s 8) & 0xFF) as uint8,
+        ((n >&s 16) & 0xFF) as uint8,
+        ((n >&s 24) & 0xFF) as uint8
     ];
     $if (n == 0) {
         out.push(0);
@@ -662,7 +662,7 @@ $fn: tantivy_bitpack_encode_delta(sorted_docs: &$list[uint32]) -> Result[$list[u
     out.push(bw as uint8);
     $if (bw == 0) { $ret Result[$list[uint8], AlgoError]::Ok(out); }
     $var: uint64 total_bits <- n * (bw as uint64);
-    $var: uint64 total_bytes <- (total_bits + 7) >> 3;
+    $var: uint64 total_bytes <- (total_bits + 7) >&s 3;
     $var: uint64 z <- 0;
     $while (z < total_bytes) { out.push(0); z <- z + 1; }
     $var: uint64 bit_pos <- 0;
@@ -671,10 +671,10 @@ $fn: tantivy_bitpack_encode_delta(sorted_docs: &$list[uint32]) -> Result[$list[u
         $var: uint64 val <- deltas[i];
         $var: uint32 b <- 0;
         $while (b < bw) {
-            $if (((val >> b) & 1) != 0) {
-                $var: uint64 byte_i <- 5 + (bit_pos >> 3);
+            $if (((val >&s b) & 1) != 0) {
+                $var: uint64 byte_i <- 5 + (bit_pos >&s 3);
                 $var: uint32 bit_off <- (bit_pos & 7) as uint32;
-                out[byte_i] <- out[byte_i] | ((1 as uint8) << bit_off);
+                out[byte_i] <- out[byte_i] | ((1 as uint8) <&s bit_off);
             }
             bit_pos <- bit_pos + 1;
             b <- b + 1;
@@ -689,14 +689,14 @@ $fn: tantivy_bitpack_decode_delta(packed: &$list[uint8]) -> Result[$list[uint32]
         $ret Result[$list[uint32], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
     $var: uint64 n <- (packed[0] as uint64)
-        | ((packed[1] as uint64) << 8)
-        | ((packed[2] as uint64) << 16)
-        | ((packed[3] as uint64) << 24);
+        | ((packed[1] as uint64) <&s 8)
+        | ((packed[2] as uint64) <&s 16)
+        | ((packed[3] as uint64) <&s 24);
     $var: uint32 bw <- packed[4] as uint32;
     $if (bw > 32) {
         $ret Result[$list[uint32], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
-    $var: uint64 need_bytes <- 5 + (((n * (bw as uint64)) + 7) >> 3);
+    $var: uint64 need_bytes <- 5 + (((n * (bw as uint64)) + 7) >&s 3);
     $if (packed.len() < need_bytes) {
         $ret Result[$list[uint32], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
@@ -708,10 +708,10 @@ $fn: tantivy_bitpack_decode_delta(packed: &$list[uint8]) -> Result[$list[uint32]
         $var: uint32 delta <- 0;
         $var: uint32 b <- 0;
         $while (b < bw) {
-            $var: uint64 byte_i <- 5 + (bit_pos >> 3);
+            $var: uint64 byte_i <- 5 + (bit_pos >&s 3);
             $var: uint32 bit_off <- (bit_pos & 7) as uint32;
-            $if (((packed[byte_i] >> bit_off) & 1) != 0) {
-                delta <- delta | ((1 as uint32) << b);
+            $if (((packed[byte_i] >&s bit_off) & 1) != 0) {
+                delta <- delta | ((1 as uint32) <&s b);
             }
             bit_pos <- bit_pos + 1;
             b <- b + 1;
@@ -728,7 +728,7 @@ $fn: tantivy_vint_encode(val_in: uint64) -> $list[uint8] {
     $var: uint64 v <- val_in;
     $while (v >= 0x80) {
         out.push(((v & 0x7F) | 0x80) as uint8);
-        v <- v >> 7;
+        v <- v >&s 7;
     }
     out.push(v as uint8);
     $ret out;
@@ -745,11 +745,11 @@ $fn: tantivy_vint_decode(buf: &$list[uint8]) -> Result[TantivyVintDecodeResult, 
         }
         $if (b < 0x80) {
             $ret Result[TantivyVintDecodeResult, AlgoError]::Ok(TantivyVintDecodeResult {
-                value: val | ((b as uint64) << shift),
+                value: val | ((b as uint64) <&s shift),
                 bytes_read: i + 1
             });
         }
-        val <- val | (((b & 0x7F) as uint64) << shift);
+        val <- val | (((b & 0x7F) as uint64) <&s shift);
         shift <- shift + 7;
         i <- i + 1;
     }
@@ -1116,7 +1116,7 @@ $fn: datafusion_hash_aggregate_sum(keys: &$list[int64], vals: &$list[float64]) -
     }
     $if (n == 0) { $ret Result[$list[DataFusionAggBucket], AlgoError]::Ok([]); }
     $var: uint64 cap <- 16;
-    $while (cap < n * 2) { cap <- cap << 1; }
+    $while (cap < n * 2) { cap <- cap <&s 1; }
     $var: $list[_SrsAAggSlot] table <- [];
     $var: uint64 i <- 0;
     $while (i < cap) {
@@ -1128,7 +1128,7 @@ $fn: datafusion_hash_aggregate_sum(keys: &$list[int64], vals: &$list[float64]) -
     i <- 0;
     $while (i < n) {
         $var: int64 k <- keys[i];
-        $var: uint64 h <- (((k as uint64) * 0x9E3779B97F4A7C15) ^ ((k as uint64) >> 30)) & mask;
+        $var: uint64 h <- (((k as uint64) * 0x9E3779B97F4A7C15) ^ ((k as uint64) >&s 30)) & mask;
         $while (table[h].occupied && (table[h].key != k)) {
             h <- (h + 1) & mask;
         }
@@ -1205,7 +1205,7 @@ $fn: datafusion_top_k_heap_select(xs: &$list[float64], k: uint64) -> $list[float
             heap.push(v);
             $var: uint64 c <- heap.len() - 1;
             $while (c > 0) {
-                $var: uint64 p <- (c - 1) >> 1;
+                $var: uint64 p <- (c - 1) >&s 1;
                 $if (heap[c] < heap[p]) {
                     $var: float64 tmp <- heap[c];
                     heap[c] <- heap[p];

@@ -59,9 +59,9 @@ $impl: I2cController {
             $var: uint8 b <- 0;
             $while (b < 8) {
                 $if ((crc & 0x80) != 0) {
-                    crc <- ((crc << 1) ^ 0x07) & 0xFF;
+                    crc <- ((crc <&s 1) ^ 0x07) & 0xFF;
                 } $else {
-                    crc <- (crc << 1) & 0xFF;
+                    crc <- (crc <&s 1) & 0xFF;
                 }
                 b <- b + 1;
             }
@@ -170,7 +170,7 @@ $impl: PcieConfigSpace {
         $if (reg_offset >= 4096 || (reg_offset % 4) != 0) {
             $ret Result[uint64, DriverError]::Err(DriverError::ERR_DRV_INVALID_OFFSET);
         }
-        $var: uint64 bdf_off <- ((($cslf.bus as uint64) << 20) | (($cslf.device as uint64) << 15) | (($cslf.function as uint64) << 12));
+        $var: uint64 bdf_off <- ((($cslf.bus as uint64) <&s 20) | (($cslf.device as uint64) <&s 15) | (($cslf.function as uint64) <&s 12));
         $ret Result[uint64, DriverError]::Ok(bdf_off + (reg_offset as uint64));
     }
 }

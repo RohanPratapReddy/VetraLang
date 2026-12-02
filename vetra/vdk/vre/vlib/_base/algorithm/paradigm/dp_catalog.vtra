@@ -111,7 +111,7 @@ $fn: longest_increasing_subsequence(data: &$list[int64]) -> $list[uint64] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- tail_idx.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if (data[tail_idx[mid]] < x) { lo <- mid + 1; }
             $else                          { hi <- mid; }
         }
@@ -184,8 +184,8 @@ $fn: knapsack_01(weights: &$list[uint64], values: &$list[uint64], capacity: uint
                     $if (cand > dp[cap_cur]) {
                         dp[cap_cur] <- cand;
                         $var: uint64 bit_pos <- i * stride + cap_cur;
-                        $var: uint64 wd <- bit_pos >> 6;
-                        take_bits[wd] <- take_bits[wd] | (1 << (bit_pos & 63));
+                        $var: uint64 wd <- bit_pos >&s 6;
+                        take_bits[wd] <- take_bits[wd] | (1 <&s (bit_pos & 63));
                     }
                 }
                 $if (cap_cur == wt || cap_cur == 0) { $break; }
@@ -201,7 +201,7 @@ $fn: knapsack_01(weights: &$list[uint64], values: &$list[uint64], capacity: uint
     $while (ri > 0) {
         ri <- ri - 1;
         $var: uint64 bit_pos <- ri * stride + cur_c;
-        $if (((take_bits[bit_pos >> 6] >> (bit_pos & 63)) & 1) != 0) {
+        $if (((take_bits[bit_pos >&s 6] >&s (bit_pos & 63)) & 1) != 0) {
             rev_chosen.push(ri);
             cur_c <- cur_c - weights[ri];
         }
@@ -300,7 +300,7 @@ $fn: subset_sum(items: &$list[uint64], target: uint64) -> Option[$list[uint64]] 
     $while (i < n) {
         $var: uint64 v <- items[i];
         $if (v > 0 && v <= target) {
-            $var: uint64 word_sh <- v >> 6;
+            $var: uint64 word_sh <- v >&s 6;
             $var: uint64 bit_sh <- v & 63;
             $var: $list[uint64] next_r <- [];
             w <- 0;
@@ -309,33 +309,33 @@ $fn: subset_sum(items: &$list[uint64], target: uint64) -> Option[$list[uint64]] 
             w <- word_sh;
             $while (w < nwords) {
                 $var: uint64 src_w <- w - word_sh;
-                $var: uint64 shifted <- reachable[src_w] << bit_sh;
+                $var: uint64 shifted <- reachable[src_w] <&s bit_sh;
                 $if (bit_sh > 0 && src_w > 0) {
-                    shifted <- shifted | (reachable[src_w - 1] >> (64 - bit_sh));
+                    shifted <- shifted | (reachable[src_w - 1] >&s (64 - bit_sh));
                 }
                 $var: uint64 newly <- shifted & (~reachable[w]);
                 next_r[w] <- next_r[w] | shifted;
                 $var: uint64 b <- 0;
                 $while (newly != 0 && b < 64) {
                     $if ((newly & 1) != 0) {
-                        $var: uint64 sum_val <- (w << 6) + b;
+                        $var: uint64 sum_val <- (w <&s 6) + b;
                         $if (sum_val <= target && reach_item[sum_val] == ALGO_NIL_U64) {
                             reach_item[sum_val] <- i;
                         }
                     }
-                    newly <- newly >> 1;
+                    newly <- newly >&s 1;
                     b <- b + 1;
                 }
                 w <- w + 1;
             }
             w <- 0;
             $while (w < nwords) { reachable[w] <- next_r[w]; w <- w + 1; }
-            $if (((reachable[target >> 6] >> (target & 63)) & 1) != 0) { $break; }
+            $if (((reachable[target >&s 6] >&s (target & 63)) & 1) != 0) { $break; }
         }
         i <- i + 1;
     }
 
-    $if (((reachable[target >> 6] >> (target & 63)) & 1) == 0) {
+    $if (((reachable[target >&s 6] >&s (target & 63)) & 1) == 0) {
         $ret Option[$list[uint64]]::None;
     }
 

@@ -69,11 +69,11 @@ $impl: CronScheduleExpr {
         $if (minute >= 60 || hour >= 24 || dom == 0 || dom > 31 || month == 0 || month > 12 || dow >= 7) {
             $ret false;
         }
-        $var: bool m_ok <- (($cslf.minute_mask >> minute) & 1) != 0;
-        $var: bool h_ok <- (($cslf.hour_mask >> hour) & 1) != 0;
-        $var: bool d_ok <- (($cslf.dom_mask >> dom) & 1) != 0;
-        $var: bool mo_ok <- (($cslf.month_mask >> month) & 1) != 0;
-        $var: bool dw_ok <- (($cslf.dow_mask >> dow) & 1) != 0;
+        $var: bool m_ok <- (($cslf.minute_mask >&s minute) & 1) != 0;
+        $var: bool h_ok <- (($cslf.hour_mask >&s hour) & 1) != 0;
+        $var: bool d_ok <- (($cslf.dom_mask >&s dom) & 1) != 0;
+        $var: bool mo_ok <- (($cslf.month_mask >&s month) & 1) != 0;
+        $var: bool dw_ok <- (($cslf.dow_mask >&s dow) & 1) != 0;
         $ret m_ok && h_ok && d_ok && mo_ok && dw_ok;
     }
 }
@@ -177,7 +177,7 @@ $impl: ExponentialBackoffJitter {
     $mtd: next_delay_ms() -> uint64 {
         $var: uint64 shift <- $cslf.attempt $as uint64;
         $if (shift > 20) { shift <- 20; }
-        $var: uint64 raw <- $cslf.base_ms << shift;
+        $var: uint64 raw <- $cslf.base_ms <&s shift;
         $if (raw > $cslf.max_ms) { raw <- $cslf.max_ms; }
         $cslf.rng_state <- ($cslf.rng_state * 6364136223846793005) + 1;
         $var: uint64 jitter <- $cslf.rng_state % (raw + 1);

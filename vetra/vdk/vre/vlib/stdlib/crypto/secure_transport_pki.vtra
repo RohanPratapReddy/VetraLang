@@ -82,7 +82,7 @@ $impl: Dtls13EpochWindow {
         $if (seq > $cslf.highest_seq) {
             $var: uint64 shift <- seq - $cslf.highest_seq;
             $if (shift < 64) {
-                $cslf.replay_mask <- ($cslf.replay_mask << shift) | 1;
+                $cslf.replay_mask <- ($cslf.replay_mask <&s shift) | 1;
             } $else {
                 $cslf.replay_mask <- 1;
             }
@@ -93,7 +93,7 @@ $impl: Dtls13EpochWindow {
         $if (delta >= 64) {
             $ret Result[uint64, TlsTransportError]::Err(TlsTransportError::ERR_TLS_DTLS_REPLAY_WINDOW);
         }
-        $var: uint64 bit <- 1 << delta;
+        $var: uint64 bit <- 1 <&s delta;
         $if (($cslf.replay_mask & bit) != 0) {
             $ret Result[uint64, TlsTransportError]::Err(TlsTransportError::ERR_TLS_DTLS_REPLAY_WINDOW);
         }
@@ -189,7 +189,7 @@ $impl: PkiAsn1DerTlvCodec {
         $var: uint64 total_len <- 0;
         $var: uint64 i <- 0;
         $while (i < num_octets) {
-            total_len <- (total_len << 8) | (buf[offset + 2 + i] as uint64);
+            total_len <- (total_len <&s 8) | (buf[offset + 2 + i] as uint64);
             i <- i + 1;
         }
         $ret Result[PkiAsn1DerTlvCodec, X509PkiError]::Ok(PkiAsn1DerTlvCodec {

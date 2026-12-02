@@ -57,7 +57,7 @@ $fn: _ce_lb[K](arr: &$list[K], k: K) -> uint64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- arr.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (arr[mid] < k) { lo <- mid + 1; } $else { hi <- mid; }
     }
     $ret lo;
@@ -1650,7 +1650,7 @@ $impl: BoostUnorderedFlatMap[K, V] {
         $var: uint64 hv <- $cslf.hasher.hash_u64(k as uint64);
         $var: uint8 h2 <- (hv & 0x7F) as uint8;
         $var: uint64 mask <- $cslf.slots.len() - 1;
-        $var: uint64 idx <- (hv >> 7) & mask;
+        $var: uint64 idx <- (hv >&s 7) & mask;
         $var: uint64 first_del <- DSA_NIL_U64;
         $var: uint64 step <- 0;
         $while (step < $cslf.slots.len()) {
@@ -1679,7 +1679,7 @@ $impl: BoostUnorderedFlatMap[K, V] {
         $var: uint64 hv <- $cslf.hasher.hash_u64(k as uint64);
         $var: uint8 h2 <- (hv & 0x7F) as uint8;
         $var: uint64 mask <- $cslf.slots.len() - 1;
-        $var: uint64 idx <- (hv >> 7) & mask;
+        $var: uint64 idx <- (hv >&s 7) & mask;
         $var: uint64 step <- 0;
         $while (step < $cslf.slots.len()) {
             $var: uint8 c <- $cslf.slots[idx].ctrl;
@@ -1695,7 +1695,7 @@ $impl: BoostUnorderedFlatMap[K, V] {
         $var: uint64 hv <- $cslf.hasher.hash_u64(k as uint64);
         $var: uint8 h2 <- (hv & 0x7F) as uint8;
         $var: uint64 mask <- $cslf.slots.len() - 1;
-        $var: uint64 idx <- (hv >> 7) & mask;
+        $var: uint64 idx <- (hv >&s 7) & mask;
         $var: uint64 step <- 0;
         $while (step < $cslf.slots.len()) {
             $var: uint8 c <- $cslf.slots[idx].ctrl;
@@ -1744,7 +1744,7 @@ $impl: BoostConcurrentFlatMap[K, V] {
     }
 
     $mtd: _shard_idx(k: K) -> uint64 {
-        $ret ($cslf.hasher.hash_u64(k as uint64) >> 32) & $cslf.shard_mask;
+        $ret ($cslf.hasher.hash_u64(k as uint64) >&s 32) & $cslf.shard_mask;
     }
 
     $mtd: insert_or_assign(k: K, v: V) -> Option[V] {
@@ -1924,7 +1924,7 @@ $impl: TbbConcurrentVector[T] {
             $cslf.segments.push([val]);
         } $else {
             $var: uint64 seg_id <- $cslf.segments.len() - 1;
-            $var: uint64 seg_cap <- (1 as uint64) << seg_id;
+            $var: uint64 seg_cap <- (1 as uint64) <&s seg_id;
             $if ($cslf.segments[seg_id].len() >= seg_cap) {
                 $cslf.segments.push([val]);
             } $else {
@@ -2057,7 +2057,7 @@ $impl: TbbConcurrentHashMap[K, V] {
     }
 
     $mtd: _seg(k: K) -> uint64 {
-        $ret ($cslf.hasher.hash_u64(k as uint64) >> 24) & $cslf.seg_mask;
+        $ret ($cslf.hasher.hash_u64(k as uint64) >&s 24) & $cslf.seg_mask;
     }
 
     $mtd: insert(k: K, v: V) -> Option[V] { $ret $cslf.segments[$cslf._seg(k)].put(k, v); }
@@ -2087,7 +2087,7 @@ $impl: TbbConcurrentPriorityQueue[T] {
         $cslf.heap.push(val);
         $var: uint64 i <- $cslf.heap.len() - 1;
         $while (i > 0) {
-            $var: uint64 p <- (i - 1) >> 1;
+            $var: uint64 p <- (i - 1) >&s 1;
             $if ($cslf.heap[p] < $cslf.heap[i]) {
                 $var: T tmp <- $cslf.heap[p];
                 $cslf.heap[p] <- $cslf.heap[i];
@@ -2106,7 +2106,7 @@ $impl: TbbConcurrentPriorityQueue[T] {
         $var: uint64 n <- $cslf.heap.len();
         $var: uint64 i <- 0;
         $while (true) {
-            $var: uint64 l <- (i << 1) + 1;
+            $var: uint64 l <- (i <&s 1) + 1;
             $var: uint64 r <- l + 1;
             $var: uint64 best <- i;
             $if (l < n && $cslf.heap[best] < $cslf.heap[l]) { best <- l; }
@@ -2522,7 +2522,7 @@ $impl: TslHopscotchMap[K, V] {
         $var: uint32 bm <- $cslf.slots[home].hop_info;
         $var: uint32 off <- 0;
         $while (off < 32) {
-            $if (((bm >> off) & 1) != 0) {
+            $if (((bm >&s off) & 1) != 0) {
                 $var: uint64 idx <- (home + (off as uint64)) & mask;
                 $if ($cslf.slots[idx].used && $cslf.slots[idx].key == k) {
                     $var: V old <- $cslf.slots[idx].val;
@@ -2539,7 +2539,7 @@ $impl: TslHopscotchMap[K, V] {
                 $cslf.slots[probe].key <- k;
                 $cslf.slots[probe].val <- v;
                 $cslf.slots[probe].used <- true;
-                $cslf.slots[home].hop_info <- $cslf.slots[home].hop_info | ((1 as uint32) << (dist as uint32));
+                $cslf.slots[home].hop_info <- $cslf.slots[home].hop_info | ((1 as uint32) <&s (dist as uint32));
                 $cslf.count_len <- $cslf.count_len + 1;
                 $ret Option::None;
             }
@@ -2555,7 +2555,7 @@ $impl: TslHopscotchMap[K, V] {
         $var: uint32 bm <- $cslf.slots[home].hop_info;
         $var: uint32 off <- 0;
         $while (off < 32) {
-            $if (((bm >> off) & 1) != 0) {
+            $if (((bm >&s off) & 1) != 0) {
                 $var: uint64 idx <- (home + (off as uint64)) & mask;
                 $if ($cslf.slots[idx].used && $cslf.slots[idx].key == k) {
                     $ret Option::Some($cslf.slots[idx].val);
@@ -2711,7 +2711,7 @@ $impl: PhmapParallelFlatMap[K, V] {
     }
 
     $mtd: _sub(k: K) -> uint64 {
-        $ret ($cslf.hasher.hash_u64(k as uint64) >> 40) & $cslf.submap_mask;
+        $ret ($cslf.hasher.hash_u64(k as uint64) >&s 40) & $cslf.submap_mask;
     }
 
     $mtd: insert(k: K, v: V) -> Option[V] { $ret $cslf.submaps[$cslf._sub(k)].put(k, v); }
@@ -3276,7 +3276,7 @@ $impl: JudyDigitalArray[V] {
         $var: uint64 shift <- 56;
         $var: uint64 step <- 0;
         $while (step < 8) {
-            $var: uint8 b <- ((index >> shift) & 0xFF) as uint8;
+            $var: uint8 b <- ((index >&s shift) & 0xFF) as uint8;
             $var: uint64 nxt <- $cslf._find_edge(cur, b);
             $if (nxt == DSA_NIL_U64) {
                 nxt <- $cslf.nodes.len();
@@ -3304,7 +3304,7 @@ $impl: JudyDigitalArray[V] {
         $var: uint64 shift <- 56;
         $var: uint64 step <- 0;
         $while (step < 8) {
-            $var: uint8 b <- ((index >> shift) & 0xFF) as uint8;
+            $var: uint8 b <- ((index >&s shift) & 0xFF) as uint8;
             $var: uint64 nxt <- $cslf._find_edge(cur, b);
             $if (nxt == DSA_NIL_U64) { $ret Option::None; }
             cur <- nxt;
@@ -3426,14 +3426,14 @@ $impl: CRoaring64Bitmap {
         $var: uint64 lo <- 0;
         $var: uint64 hi_i <- $cslf.chunks.len();
         $while (lo < hi_i) {
-            $var: uint64 mid <- lo + ((hi_i - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi_i - lo) >&s 1);
             $if ($cslf.chunks[mid].hi48 < hi) { lo <- mid + 1; } $else { hi_i <- mid; }
         }
         $ret lo;
     }
 
     $mtd: add(x: uint64) -> bool {
-        $var: uint64 hi <- x >> 16;
+        $var: uint64 hi <- x >&s 16;
         $var: uint16 lo16 <- (x & 0xFFFF) as uint16;
         $var: uint64 cpos <- $cslf._find_chunk(hi);
         $if (cpos == $cslf.chunks.len() || $cslf.chunks[cpos].hi48 != hi) {
@@ -3449,7 +3449,7 @@ $impl: CRoaring64Bitmap {
     }
 
     $mtd: contains(x: uint64) -> bool {
-        $var: uint64 hi <- x >> 16;
+        $var: uint64 hi <- x >&s 16;
         $var: uint16 lo16 <- (x & 0xFFFF) as uint16;
         $var: uint64 cpos <- $cslf._find_chunk(hi);
         $if (cpos == $cslf.chunks.len() || $cslf.chunks[cpos].hi48 != hi) { $ret false; }

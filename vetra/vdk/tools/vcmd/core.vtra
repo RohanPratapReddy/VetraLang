@@ -242,7 +242,7 @@ $struct: CliDiagnostic {
 
 $impl: CliDiagnostic {
     $mtd: to_json_line() -> $list[uint8] {
-        // {"code":9200,"severity":2,"line":1,"col":1}
+        # {"code":9200,"severity":2,"line":1,"col":1}
         $var: $list[uint8] out <- [123, 34, 99, 111, 100, 101, 34, 58];
         $var: uint16 c <- $cslf.code as uint16;
         out.push(48 + ((c / 1000) % 10) as uint8);
@@ -256,7 +256,7 @@ $impl: CliDiagnostic {
     }
 
     $mtd: to_sarif_result() -> $list[uint8] {
-        // {"ruleId":"E9200","level":"error"}
+        # {"ruleId":"E9200","level":"error"}
         $var: $list[uint8] out <- [123, 34, 114, 117, 108, 101, 73, 100, 34, 58, 34, 69];
         $var: uint16 c <- $cslf.code as uint16;
         out.push(48 + ((c / 1000) % 10) as uint8);
@@ -290,7 +290,7 @@ $fn: cmd_new_init(is_init: bool, pkg_name_hash: uint64, ns24: uint32) -> CliDisp
             $var: uint64 w82 <- m.pack_0x82_word64(1);
             $var: $list[uint8] out <- [];
             $var: uint32 b <- 0;
-            $while (b < 8) { out.push(((w82 >> (b * 8)) & 0xFF) as uint8); b <- b + 1; }
+            $while (b < 8) { out.push(((w82 >&s (b * 8)) & 0xFF) as uint8); b <- b + 1; }
             $ret CliDispatchResult { exit_code: CliExitCode::OK, error: CliToolError::OK, payload: out };
         }
     }

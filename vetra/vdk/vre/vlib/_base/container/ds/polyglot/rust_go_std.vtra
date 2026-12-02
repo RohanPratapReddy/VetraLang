@@ -243,7 +243,7 @@ $impl: RustHashMap[K, V] {
             $if ($cslf.has_slot[i] && $cslf.ctrl[i] < 0x80) {
                 $var: uint64 hv <- $cslf.slots[i].hv;
                 $var: uint8 h2 <- (hv & 0x7F) as uint8;
-                $var: uint64 pos <- (hv >> 7) & mask;
+                $var: uint64 pos <- (hv >&s 7) & mask;
                 $while (nctrl[pos] != _RUST_SWISS_EMPTY) { pos <- (pos + 1) & mask; }
                 nctrl[pos] <- h2;
                 nslots[pos] <- $cslf.slots[i];
@@ -261,7 +261,7 @@ $impl: RustHashMap[K, V] {
         $var: uint64 cap <- $cslf.ctrl.len();
         $var: uint64 mask <- cap - 1;
         $var: uint8 h2 <- (hv & 0x7F) as uint8;
-        $var: uint64 pos <- (hv >> 7) & mask;
+        $var: uint64 pos <- (hv >&s 7) & mask;
         $var: uint64 step <- 0;
         $while (step < cap) {
             $var: uint8 c <- $cslf.ctrl[pos];
@@ -285,7 +285,7 @@ $impl: RustHashMap[K, V] {
         $var: uint64 hv <- $cslf.hasher.hash_u64(k.hash() as uint64);
         $var: uint8 h2 <- (hv & 0x7F) as uint8;
         $var: uint64 mask <- $cslf.ctrl.len() - 1;
-        $var: uint64 pos <- (hv >> 7) & mask;
+        $var: uint64 pos <- (hv >&s 7) & mask;
         $var: uint64 first_del <- DSA_NIL_U64;
         $while (true) {
             $var: uint8 c <- $cslf.ctrl[pos];
@@ -614,7 +614,7 @@ $fn: _rust_bh_sift_down[T](h: &$list[T], idx_in: uint64) -> void {
     $var: uint64 idx <- idx_in;
     $while (true) {
         $var: uint64 best <- idx;
-        $var: uint64 l <- (idx << 1) + 1;
+        $var: uint64 l <- (idx <&s 1) + 1;
         $var: uint64 r <- l + 1;
         $if (l < n && h[best] < h[l]) { best <- l; }
         $if (r < n && h[best] < h[r]) { best <- r; }
@@ -627,7 +627,7 @@ $impl: RustBinaryHeap[T] {
     $fn: from_vec(v: $list[T]) -> RustBinaryHeap[T] {
         $var: $list[T] h <- v;
         $if (h.len() > 1) {
-            $var: uint64 i <- h.len() >> 1;
+            $var: uint64 i <- h.len() >&s 1;
             $while (i > 0) { i <- i - 1; _rust_bh_sift_down(&h, i); }
         }
         $ret RustBinaryHeap[T] { heap: h };
@@ -636,7 +636,7 @@ $impl: RustBinaryHeap[T] {
         $cslf.heap.push(v);
         $var: uint64 idx <- $cslf.heap.len() - 1;
         $while (idx > 0) {
-            $var: uint64 p <- (idx - 1) >> 1;
+            $var: uint64 p <- (idx - 1) >&s 1;
             $if ($cslf.heap[p] < $cslf.heap[idx]) {
                 $var: T tmp <- $cslf.heap[p]; $cslf.heap[p] <- $cslf.heap[idx]; $cslf.heap[idx] <- tmp; idx <- p;
             } $else { $break; }
@@ -906,7 +906,7 @@ $struct: GoMap[K, V] {
 }
 
 $fn: _go_tophash(hv: uint64) -> uint8 {
-    $var: uint8 th <- ((hv >> 56) & 0xFF) as uint8;
+    $var: uint8 th <- ((hv >&s 56) & 0xFF) as uint8;
     $if (th < 2) { th <- th + 2; }
     $ret th;
 }
@@ -1221,7 +1221,7 @@ $impl: GoContainerHeap[T] {
     $fn: init(items: $list[T]) -> GoContainerHeap[T] {
         $var: GoContainerHeap[T] h <- GoContainerHeap[T] { items: items };
         $if (h.items.len() > 1) {
-            $var: uint64 i <- h.items.len() >> 1;
+            $var: uint64 i <- h.items.len() >&s 1;
             $while (i > 0) { i <- i - 1; h._down(i); }
         }
         $ret h;
@@ -1230,7 +1230,7 @@ $impl: GoContainerHeap[T] {
     $mtd: _up(j_in: uint64) -> void {
         $var: uint64 j <- j_in;
         $while (j > 0) {
-            $var: uint64 i <- (j - 1) >> 1;
+            $var: uint64 i <- (j - 1) >&s 1;
             $if (!($cslf.items[j] < $cslf.items[i])) { $break; }
             $var: T tmp <- $cslf.items[i]; $cslf.items[i] <- $cslf.items[j]; $cslf.items[j] <- tmp;
             j <- i;
@@ -1241,7 +1241,7 @@ $impl: GoContainerHeap[T] {
         $var: uint64 i0 <- i_in;
         $var: uint64 n <- $cslf.items.len();
         $while (true) {
-            $var: uint64 j1 <- (i << 1) + 1;
+            $var: uint64 j1 <- (i <&s 1) + 1;
             $if (j1 >= n) { $break; }
             $var: uint64 j <- j1;
             $var: uint64 j2 <- j1 + 1;

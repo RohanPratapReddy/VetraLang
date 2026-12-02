@@ -49,7 +49,7 @@ $const: int64  UCF_ERR_UNSUPPORTED_TRANSFORM       <- 14919;
 $const: int64  UCF_ERR_TRAILING_DATA               <- 14920;
 $const: int64  UCF_ERR_UNSUPPORTED_WIDTH           <- 14921;
 $const: uint64 UCF_ALL_ONES                        <- 0xFFFFFFFFFFFFFFFF;
-$const: uint64 UCF_STORAGE_TAG_BASE                <- 0x5643535400000000; # 'VCST' << 32
+$const: uint64 UCF_STORAGE_TAG_BASE                <- 0x5643535400000000; # 'VCST' <&s 32
 $const: uint64 UCF_STORAGE_VERSION                 <- 1;
 $const: uint64 UCF_BYTECODE_SUBTYPE_VBF64          <- 3;
 $const: uint64 UCF_VBF64_MAX_EXPANSION_RATIO       <- 1024;
@@ -2528,9 +2528,9 @@ $fn: ucf_encode_vbf64_stream(words: &$list[uint64], compressed: bool) -> $list[u
         64,
         cflag,
         (cnt & 0xFF) as uint8,
-        ((cnt >> 8) & 0xFF) as uint8,
-        ((cnt >> 16) & 0xFF) as uint8,
-        ((cnt >> 24) & 0xFF) as uint8
+        ((cnt >&s 8) & 0xFF) as uint8,
+        ((cnt >&s 16) & 0xFF) as uint8,
+        ((cnt >&s 24) & 0xFF) as uint8
     ];
     $if (!compressed) {
         $var: uint64 i <- 0;
@@ -2538,7 +2538,7 @@ $fn: ucf_encode_vbf64_stream(words: &$list[uint64], compressed: bool) -> $list[u
             $var: uint64 w <- words[i];
             $var: uint32 b <- 0;
             $while (b < 8) {
-                out.push(((w >> (b * 8)) & 0xFF) as uint8);
+                out.push(((w >&s (b * 8)) & 0xFF) as uint8);
                 b <- b + 1;
             }
             i <- i + 1;
@@ -2555,7 +2555,7 @@ $fn: ucf_encode_vbf64_stream(words: &$list[uint64], compressed: bool) -> $list[u
         out.push(run as uint8);
         $var: uint32 b <- 0;
         $while (b < 8) {
-            out.push(((w >> (b * 8)) & 0xFF) as uint8);
+            out.push(((w >&s (b * 8)) & 0xFF) as uint8);
             b <- b + 1;
         }
         i <- i + run;
@@ -2571,9 +2571,9 @@ $fn: ucf_decode_vbf64_stream(buf: &$list[uint8]) -> Result[$list[uint64], UcfErr
         $ret Result[$list[uint64], UcfError]::Err(UcfError::BAD_DOMAIN_OR_SUBTYPE);
     }
     $var: uint32 cnt <- (buf[4] as uint32)
-        | ((buf[5] as uint32) << 8)
-        | ((buf[6] as uint32) << 16)
-        | ((buf[7] as uint32) << 24);
+        | ((buf[5] as uint32) <&s 8)
+        | ((buf[6] as uint32) <&s 16)
+        | ((buf[7] as uint32) <&s 24);
     $var: uint64 expected_bytes <- (cnt as uint64) * 8;
     $if (expected_bytes > buf.len() * UCF_VBF64_MAX_EXPANSION_RATIO) {
         $ret Result[$list[uint64], UcfError]::Err(UcfError::LIMIT_EXCEEDED);
@@ -2589,7 +2589,7 @@ $fn: ucf_decode_vbf64_stream(buf: &$list[uint8]) -> Result[$list[uint64], UcfErr
             $var: uint64 w <- 0;
             $var: uint32 b <- 0;
             $while (b < 8) {
-                w <- w | ((buf[pos + (b as uint64)] as uint64) << (b * 8));
+                w <- w | ((buf[pos + (b as uint64)] as uint64) <&s (b * 8));
                 b <- b + 1;
             }
             words.push(w);
@@ -2610,7 +2610,7 @@ $fn: ucf_decode_vbf64_stream(buf: &$list[uint8]) -> Result[$list[uint64], UcfErr
         $var: uint64 w <- 0;
         $var: uint32 b <- 0;
         $while (b < 8) {
-            w <- w | ((buf[pos + (b as uint64)] as uint64) << (b * 8));
+            w <- w | ((buf[pos + (b as uint64)] as uint64) <&s (b * 8));
             b <- b + 1;
         }
         pos <- pos + 8;

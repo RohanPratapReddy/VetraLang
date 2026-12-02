@@ -120,7 +120,7 @@ $impl: ProtobufWireCodec {
         $var: uint64 written <- 0;
         $while (x >= 0x80) {
             $cslf.buf.push(((x & 0x7F) | 0x80) $as uint8);
-            x <- x >> 7;
+            x <- x >&s 7;
             written <- written + 1;
         }
         $cslf.buf.push((x & 0x7F) $as uint8);
@@ -128,7 +128,7 @@ $impl: ProtobufWireCodec {
     }
 
     $fn: zigzag_encode(v: int64) -> uint64 {
-        $ret ((v << 1) ^ (v >> 63)) $as uint64;
+        $ret ((v <&s 1) ^ (v >&s 63)) $as uint64;
     }
 }
 
@@ -193,12 +193,12 @@ $struct: RansEntropyCoder {
 
 $impl: RansEntropyCoder {
     $fn: new(scale_bits: uint32) -> RansEntropyCoder {
-        $ret RansEntropyCoder { state: 1 << 23, scale_bits: scale_bits };
+        $ret RansEntropyCoder { state: 1 <&s 23, scale_bits: scale_bits };
     }
 
     $mtd: encode_step(cum_freq: uint64, freq: uint64) -> uint64 {
         $if (freq == 0) { $ret $cslf.state; }
-        $var: uint64 scale <- 1 << ($cslf.scale_bits $as uint64);
+        $var: uint64 scale <- 1 <&s ($cslf.scale_bits $as uint64);
         $cslf.state <- (($cslf.state / freq) * scale) + ($cslf.state % freq) + cum_freq;
         $ret $cslf.state;
     }
@@ -332,14 +332,14 @@ $impl: BloomFilterCacheGuard {
     $mtd: add(key: uint64) -> uint64 {
         $var: uint64 b1 <- key % 64;
         $var: uint64 b2 <- ((key * 31) + 17) % 64;
-        $cslf.bits <- $cslf.bits | (1 << b1) | (1 << b2);
+        $cslf.bits <- $cslf.bits | (1 <&s b1) | (1 <&s b2);
         $ret $cslf.bits;
     }
 
     $mtd: may_contain(key: uint64) -> bool {
         $var: uint64 b1 <- key % 64;
         $var: uint64 b2 <- ((key * 31) + 17) % 64;
-        $ret (($cslf.bits >> b1) & 1) != 0 && (($cslf.bits >> b2) & 1) != 0;
+        $ret (($cslf.bits >&s b1) & 1) != 0 && (($cslf.bits >&s b2) & 1) != 0;
     }
 }
 

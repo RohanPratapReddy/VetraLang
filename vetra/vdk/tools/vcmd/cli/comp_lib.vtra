@@ -68,18 +68,18 @@ $enum: Vop : uint8 {
     ListFreeze = 37
 }
 
-// Scalar state offsets from st:
-//   0: src_ptr      8: src_end     16: in_path      24: out_path
-//  32: cur_tok     40: tok_val     48: tok_len      56: vbf_cnt
-//  64: scop_cnt    72: code_pos    80: rodata_pos   88: fn_cnt
-//  96: struct_cnt 104: field_cnt  112: local_cnt   120: stack_slots
-// 128: label_cnt  136: call_pcnt  144: lbl_pcnt    152: str_pcnt
-// 160: cur_cls    168: expr_w     176: expr_s      184: tmp_w
-// 192: tmp_s      200: tmp_st     208: loop_depth  216: after_op
-// 224: out_mode   232: enum_cnt   240: enum_vcnt   248: const_cnt
-// 256: scop_stk_d 264: pay_alloc  272: cpool_cnt   280: main_uid
-// 288: next_lbl   296: imp_depth  304: imp_done_c  312: stmac_cnt
-// 320: max_slot
+# Scalar state offsets from st:
+#   0: src_ptr      8: src_end     16: in_path      24: out_path
+#  32: cur_tok     40: tok_val     48: tok_len      56: vbf_cnt
+#  64: scop_cnt    72: code_pos    80: rodata_pos   88: fn_cnt
+#  96: struct_cnt 104: field_cnt  112: local_cnt   120: stack_slots
+# 128: label_cnt  136: call_pcnt  144: lbl_pcnt    152: str_pcnt
+# 160: cur_cls    168: expr_w     176: expr_s      184: tmp_w
+# 192: tmp_s      200: tmp_st     208: loop_depth  216: after_op
+# 224: out_mode   232: enum_cnt   240: enum_vcnt   248: const_cnt
+# 256: scop_stk_d 264: pay_alloc  272: cpool_cnt   280: main_uid
+# 288: next_lbl   296: imp_depth  304: imp_done_c  312: stmac_cnt
+# 320: max_slot
 
 $fn: sg(ptr st, int64 off) -> int64 { $ret load_i64(st + off); }
 $fn: ss(ptr st, int64 off, int64 v) -> void { store_i64(st + off, v); }
@@ -126,7 +126,7 @@ $fn: tok_is(ptr st, ptr s) -> int64 {
     $ret str_eq(tok_buf(st), s);
 }
 
-// --- VBF / DCVBF Stream & O(1) VbfFastIndex ---
+# --- VBF / DCVBF Stream & O(1) VbfFastIndex ---
 $fn: alloc_pay(ptr st) -> int64 {
     $var: int64 idx <- sg(st, 264) + 1;
     $if (idx >= VBF_START) { die_msg("[ERR_VBF_OOB] payload_idx\n", 26); }
@@ -244,7 +244,7 @@ $fn: verify_vbf_stream(ptr st) -> void {
     }
 }
 
-// --- Lexer ---
+# --- Lexer ---
 $fn: is_alpha_usd(uint8 c) -> int64 {
     $if (c == 36 || c == 95) { $ret 1; }
     $if (c >= 97 && c <= 122) { $ret 1; }
@@ -447,7 +447,7 @@ $fn: opt_semi(ptr st) -> void {
     die_msg("[ERR_BOOT_001] syntax\n", 22);
 }
 
-// --- Symbol Tables ---
+# --- Symbol Tables ---
 $fn: vbf_push_kw(ptr st, int64 bank, int64 kw_id, int64 aux) -> void {
     vbf_push(st, (0x25 <&s 56) | ((bank & 0xF) <&s 52) | ((kw_id & 0xFFFF) <&s 16) | (aux & 0xFFFF));
 }
@@ -691,7 +691,7 @@ $fn: intern_rodata(ptr st) -> int64 {
     $ret ro;
 }
 
-// --- Type Parser (supports $list[T], Arr[T:N], $dict, $tuple, Option, Result, generics) ---
+# --- Type Parser (supports $list[T], Arr[T:N], $dict, $tuple, Option, Result, generics) ---
 $fn: skip_brackets(ptr st) -> void {
     $if (sg(st, 32) != 91) { $ret; }
     $var: int64 d <- 1;
@@ -707,7 +707,7 @@ $fn: skip_brackets(ptr st) -> void {
 }
 
 
-// --- Phase-0 dunder registry (108 canonical entries; MSB 0x03 words) ---
+# --- Phase-0 dunder registry (108 canonical entries; MSB 0x03 words) ---
 $fn: dunder_is_legacy(ptr nm) -> int64 {
     $if (str_eq(nm, "__main__") == 1) { $ret 1; }
     $if (str_eq(nm, "__name__") == 1) { $ret 1; }
@@ -772,7 +772,7 @@ $fn: dunder_is_legacy(ptr nm) -> int64 {
     $ret 0;
 }
 
-// Returns canonical MSB 0x03 word64, or 0 when unregistered
+# Returns canonical MSB 0x03 word64, or 0 when unregistered
 $fn: dunder_word(ptr nm) -> int64 {
     $if (str_eq(nm, "__comp_opt__") == 1) { $ret 0x0300050100000001; }
     $if (str_eq(nm, "__comp_isa__") == 1) { $ret 0x0300050100000002; }
@@ -900,7 +900,7 @@ $fn: is_dunder_name(ptr nm, int64 n) -> int64 {
     $ret 0;
 }
 
-// Top-level Phase-0 statement: __xxx__ <- expr;  -> validates and emits one MSB 0x03 word
+# Top-level Phase-0 statement: __xxx__ <- expr;  -> validates and emits one MSB 0x03 word
 $fn: parse_dunder_stmt(ptr st) -> void {
     $if (sg(st, 408) != 0) { die_msg("[ERR_E0801] dunder inside $fn\n", 30); }
     $var: ptr nm <- tok_buf(st);
@@ -952,7 +952,7 @@ $fn: parse_type(ptr st) -> void {
     skip_brackets(st);
 }
 
-// --- Phase 1: Frontend (.vtra -> 64-bit VBF/DCVBF ONLY, ZERO AST, ZERO x86) ---
+# --- Phase 1: Frontend (.vtra -> 64-bit VBF/DCVBF ONLY, ZERO AST, ZERO x86) ---
 $fn: emit_vbf_call(ptr st, ptr fn_name) -> void {
     $var: ptr res_nm <- st + 0x1E80;
     resolve_alias(st, fn_name, res_nm);
@@ -1200,7 +1200,7 @@ $fn: parse_primary_vbf(ptr st) -> void {
             vbf_push_const(st, ev);
             ss(st, 168, 64); ss(st, 176, 1); $ret;
         }
-        // Type::assoc_fn(...) via $impl
+        # Type::assoc_fn(...) via $impl
         $var: ptr cls_cp <- st + 0x1380;
         str_copy(cls_cp, nm);
         next_tok(st);
@@ -1496,7 +1496,7 @@ $fn: parse_expr_vbf(ptr st) -> void {
     }
 }
 
-// --- Phase 1 Statements -> 64-bit VBF Scopes ($start / $end) ---
+# --- Phase 1 Statements -> 64-bit VBF Scopes ($start / $end) ---
 $fn: push_vbf_loop(ptr st, int64 brk_l, int64 cont_l) -> void {
     $var: int64 d <- sg(st, 208);
     store_i64(st + 0xA0000 + d * 8, brk_l);
@@ -1660,7 +1660,7 @@ $fn: parse_for_vbf(ptr st) -> void {
         vop_push(st, Vop::JmpLabel as int64, l_step);
         vop_push(st, Vop::DefLabel as int64, l_exit);
     } $else {
-        // $for (x in start..end) or $for (x in list_var)
+        # $for (x in start..end) or $for (x in list_var)
         $var: ptr xnm <- st + 0x1600 + sg(st, 208) * 64;
         str_copy(xnm, tok_buf(st));
         next_tok(st);
@@ -2088,7 +2088,7 @@ $fn: parse_stmt_vbf(ptr st) -> void {
     die_msg("[ERR_BOOT_001] stmt\n", 20);
 }
 
-// --- Phase 1 Top-Level Declarations -> VBF/DCVBF ---
+# --- Phase 1 Top-Level Declarations -> VBF/DCVBF ---
 $fn: parse_decl_name(ptr st) -> void {
     next_tok(st); $if (sg(st, 32) == 58) { next_tok(st); }
     str_copy(tmp_buf(st), tok_buf(st)); next_tok(st);
@@ -2427,7 +2427,7 @@ $fn: parse_top_const_vbf(ptr st) -> void {
     add_const(st, enum_buf(st), val);
 }
 
-// --- Multi-file $import with E9220 cycle detection ---
+# --- Multi-file $import with E9220 cycle detection ---
 $fn: build_rel_path(ptr cur_file, ptr mod_tok, ptr out, int64 up_cnt) -> void {
     $var: int64 last_sl <- -1;
     $var: int64 i <- 0;
@@ -2473,7 +2473,7 @@ $fn: parse_import_vbf(ptr st, ptr cur_file) -> void {
     }
     expect_ch(st, 59);
 
-    // Cycle check (E9220)
+    # Cycle check (E9220)
     $var: int64 d <- sg(st, 296);
     $var: int64 ci <- 0;
     $while (ci < d) {
@@ -2482,7 +2482,7 @@ $fn: parse_import_vbf(ptr st, ptr cur_file) -> void {
         }
         ci <- ci + 1;
     }
-    // Already imported?
+    # Already imported?
     $var: int64 dc <- sg(st, 304);
     $var: int64 di <- 0;
     $while (di < dc) {
@@ -2492,7 +2492,7 @@ $fn: parse_import_vbf(ptr st, ptr cur_file) -> void {
     str_copy(st + 0xC4000 + dc * 256, imp_path);
     ss(st, 304, dc + 1);
 
-    // Save lexer state & parse imported file into same VBF stream
+    # Save lexer state & parse imported file into same VBF stream
     $var: ptr save_ptr <- sg(st, 0); $var: ptr save_end <- sg(st, 8);
     $var: int64 save_tok <- sg(st, 32); $var: int64 save_val <- sg(st, 40);
     $var: int64 save_len <- sg(st, 48); $var: int64 save_aop <- sg(st, 216);
@@ -2698,7 +2698,7 @@ $fn: parse_file_vbf(ptr st, ptr path) -> void {
     ss(st, 296, d);
 }
 
-// --- Phase 3: Backend (VBF/DCVBF + VbfFastIndex -> Native x86-64 ELF64) ---
+# --- Phase 3: Backend (VBF/DCVBF + VbfFastIndex -> Native x86-64 ELF64) ---
 $fn: emit_u8(ptr st, int64 b) -> void {
     $var: int64 pos <- sg(st, 72);
     store_u8(st + OFF_CODE_BUF + pos, b & 255);
@@ -2785,7 +2785,7 @@ $fn: lower_vop_syscall(ptr st, int64 sid) -> void {
 
 $fn: lower_vop_list(ptr st, int64 vop) -> void {
     $if (vop == 24) {
-        // ListNew: mmap 4096 bytes -> store data_ptr = buf+32, len=0, cap=500, ret buf
+        # ListNew: mmap 4096 bytes -> store data_ptr = buf+32, len=0, cap=500, ret buf
         emit_u8(st, 0x48); emit_u8(st, 0xC7); emit_u8(st, 0xC6); emit_u32(st, 4096);
         emit_u8(st, 0x31); emit_u8(st, 0xFF); emit_u8(st, 0xBA); emit_u32(st, 3);
         emit_u8(st, 0x41); emit_u8(st, 0xBA); emit_u32(st, 0x22);
@@ -2800,7 +2800,7 @@ $fn: lower_vop_list(ptr st, int64 vop) -> void {
         $ret;
     }
     $if (vop == 25) {
-        // ListPush: [rsp]=desc, rax=val -> rbx=desc; if [rbx+24]!=0 exit(138); rcx=[rbx+8], rdx=[rbx], [rdx+rcx*8]=rax, inc [rbx+8]
+        # ListPush: [rsp]=desc, rax=val -> rbx=desc; if [rbx+24]!=0 exit(138); rcx=[rbx+8], rdx=[rbx], [rdx+rcx*8]=rax, inc [rbx+8]
         emit_u8(st, 0x5B);
         emit_u8(st, 0x48); emit_u8(st, 0x83); emit_u8(st, 0x7B); emit_u8(st, 24); emit_u8(st, 0);
         emit_u8(st, 0x74); emit_u8(st, 12);
@@ -2814,7 +2814,7 @@ $fn: lower_vop_list(ptr st, int64 vop) -> void {
         $ret;
     }
     $if (vop == 26) {
-        // ListPop: rax=desc -> dec qword [rax+8], rcx=[rax+8], rdx=[rax], rax=[rdx+rcx*8]
+        # ListPop: rax=desc -> dec qword [rax+8], rcx=[rax+8], rdx=[rax], rax=[rdx+rcx*8]
         emit_u8(st, 0x48); emit_u8(st, 0xFF); emit_u8(st, 0x48); emit_u8(st, 8);
         emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x48); emit_u8(st, 8);
         emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x10);
@@ -2825,20 +2825,20 @@ $fn: lower_vop_list(ptr st, int64 vop) -> void {
         emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x40); emit_u8(st, 8); $ret;
     }
     $if (vop == 28) {
-        // ListGet: [rsp]=desc, rax=idx -> pop rbx; rbx=[rbx]; rax=[rbx+rax*8]
+        # ListGet: [rsp]=desc, rax=idx -> pop rbx; rbx=[rbx]; rax=[rbx+rax*8]
         emit_u8(st, 0x5B);
         emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x1B);
         emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x04); emit_u8(st, 0xC3);
         $ret;
     }
-    // ListSet: [rsp+8]=desc, [rsp]=idx, rax=val -> pop rcx; pop rbx; rbx=[rbx]; [rbx+rcx*8]=rax
+    # ListSet: [rsp+8]=desc, [rsp]=idx, rax=val -> pop rcx; pop rbx; rbx=[rbx]; [rbx+rcx*8]=rax
     emit_u8(st, 0x59); emit_u8(st, 0x5B);
     emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x1B);
     emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x04); emit_u8(st, 0xCB);
 }
 
 $fn: lower_vbf_to_x86(ptr st) -> void {
-    // Emit _start stub calling main_uid
+    # Emit _start stub calling main_uid
     emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x3C); emit_u8(st, 0x24);
     emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x74); emit_u8(st, 0x24); emit_u8(st, 0x08);
     emit_u8(st, 0xE8);
@@ -2981,11 +2981,11 @@ $fn: lower_vbf_to_x86(ptr st) -> void {
         } $else $if (vop >= 24 && vop <= 29) {
             lower_vop_list(st, vop);
         } $else $if (vop == 37) {
-            // ListFreeze: mov qword [rax+24], 1; xor eax, eax
+            # ListFreeze: mov qword [rax+24], 1; xor eax, eax
             emit_u8(st, 0x48); emit_u8(st, 0xC7); emit_u8(st, 0x40); emit_u8(st, 24); emit_u32(st, 1);
             emit_u8(st, 0x31); emit_u8(st, 0xC0);
         } $else $if (vop == 33) {
-            // StrLen: rdi=rax, xor rcx,rcx; L: cmp byte [rdi+rcx],0; je +5; inc rcx; jmp -9; mov rax,rcx
+            # StrLen: rdi=rax, xor rcx,rcx; L: cmp byte [rdi+rcx],0; je +5; inc rcx; jmp -9; mov rax,rcx
             emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC7);
             emit_u8(st, 0x48); emit_u8(st, 0x31); emit_u8(st, 0xC9);
             emit_u8(st, 0x80); emit_u8(st, 0x3C); emit_u8(st, 0x0F); emit_u8(st, 0x00);
@@ -2994,7 +2994,7 @@ $fn: lower_vbf_to_x86(ptr st) -> void {
             emit_u8(st, 0xEB); emit_u8(st, 0xF5);
             emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC8);
         } $else $if (vop == 30) {
-            // PrintStr(fd=pay): rsi=rax, xor rdx,rdx; L: cmp byte [rsi+rdx],0; je +5; inc rdx; jmp -9; edi=pay; eax=1; syscall
+            # PrintStr(fd=pay): rsi=rax, xor rdx,rdx; L: cmp byte [rsi+rdx],0; je +5; inc rdx; jmp -9; edi=pay; eax=1; syscall
             emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC6);
             emit_u8(st, 0x48); emit_u8(st, 0x31); emit_u8(st, 0xD2);
             emit_u8(st, 0x80); emit_u8(st, 0x3C); emit_u8(st, 0x16); emit_u8(st, 0x00);
@@ -3005,7 +3005,7 @@ $fn: lower_vbf_to_x86(ptr st) -> void {
             emit_u8(st, 0xB8); emit_u32(st, 1);
             emit_u8(st, 0x0F); emit_u8(st, 0x05);
         } $else $if (vop == 32) {
-            // PrintNl(fd=pay): push 10; mov rsi,rsp; mov edx,1; mov edi,pay; mov eax,1; syscall; pop rcx
+            # PrintNl(fd=pay): push 10; mov rsi,rsp; mov edx,1; mov edi,pay; mov eax,1; syscall; pop rcx
             emit_u8(st, 0x6A); emit_u8(st, 0x0A);
             emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xE6);
             emit_u8(st, 0xBA); emit_u32(st, 1);
@@ -3014,7 +3014,7 @@ $fn: lower_vbf_to_x86(ptr st) -> void {
             emit_u8(st, 0x0F); emit_u8(st, 0x05);
             emit_u8(st, 0x59);
         } $else $if (vop == 31) {
-            // PrintI64(fd=pay): convert signed rax to decimal on [rsp-32..rsp] and write(pay, rsi, rdx)
+            # PrintI64(fd=pay): convert signed rax to decimal on [rsp-32..rsp] and write(pay, rsi, rdx)
             emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xE6); // mov rsi, rsp
             emit_u8(st, 0x48); emit_u8(st, 0x83); emit_u8(st, 0xEC); emit_u8(st, 32); // sub rsp, 32
             emit_u8(st, 0x45); emit_u8(st, 0x31); emit_u8(st, 0xC0); // xor r8d, r8d (neg flag)
@@ -3023,7 +3023,7 @@ $fn: lower_vbf_to_x86(ptr st) -> void {
             emit_u8(st, 0x41); emit_u8(st, 0xB0); emit_u8(st, 0x01); // mov r8b, 1
             emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xD8); // neg rax
             emit_u8(st, 0x49); emit_u8(st, 0xC7); emit_u8(st, 0xC1); emit_u32(st, 10); // mov r9, 10
-            // loop:
+            # loop:
             emit_u8(st, 0x48); emit_u8(st, 0x31); emit_u8(st, 0xD2); // xor rdx, rdx
             emit_u8(st, 0x49); emit_u8(st, 0xF7); emit_u8(st, 0xF1); // div r9
             emit_u8(st, 0x80); emit_u8(st, 0xC2); emit_u8(st, 48);   // add dl, '0'
@@ -3042,7 +3042,7 @@ $fn: lower_vbf_to_x86(ptr st) -> void {
             emit_u8(st, 0x0F); emit_u8(st, 0x05);                   // syscall
             emit_u8(st, 0x48); emit_u8(st, 0x83); emit_u8(st, 0xC4); emit_u8(st, 32); // add rsp, 32
         } $else $if (vop == 34) {
-            // FloatBinOp(op=pay): rcx=lhs, rax=rhs -> xmm0=rcx, xmm1=rax; op; movq rax,xmm0
+            # FloatBinOp(op=pay): rcx=lhs, rax=rhs -> xmm0=rcx, xmm1=rax; op; movq rax,xmm0
             emit_u8(st, 0x66); emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0x6E); emit_u8(st, 0xC1); // movq xmm0, rcx
             emit_u8(st, 0x66); emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0x6E); emit_u8(st, 0xC8); // movq xmm1, rax
             emit_u8(st, 0xF2); emit_u8(st, 0x0F);
@@ -3053,18 +3053,18 @@ $fn: lower_vbf_to_x86(ptr st) -> void {
             emit_u8(st, 0xC1); // xmm0, xmm1
             emit_u8(st, 0x66); emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0x7E); emit_u8(st, 0xC0); // movq rax, xmm0
         } $else $if (vop == 35) {
-            // FloatToI64: movq xmm0, rax; cvttsd2si rax, xmm0
+            # FloatToI64: movq xmm0, rax; cvttsd2si rax, xmm0
             emit_u8(st, 0x66); emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0x6E); emit_u8(st, 0xC0);
             emit_u8(st, 0xF2); emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0x2C); emit_u8(st, 0xC0);
         } $else $if (vop == 36) {
-            // I64ToFloat: cvtsi2sd xmm0, rax; movq rax, xmm0
+            # I64ToFloat: cvtsi2sd xmm0, rax; movq rax, xmm0
             emit_u8(st, 0xF2); emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0x2A); emit_u8(st, 0xC0);
             emit_u8(st, 0x66); emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0x7E); emit_u8(st, 0xC0);
         }
         i <- i + 1;
     }
 
-    // Resolve all calls by fn_uid & .rodata strings
+    # Resolve all calls by fn_uid & .rodata strings
     $var: int64 cpc_end <- sg(st, 136);
     $var: int64 k <- 0;
     $while (k < cpc_end) {
@@ -3083,7 +3083,7 @@ $fn: lower_vbf_to_x86(ptr st) -> void {
     }
 }
 
-// --- VBF1 / DCV1 & ELF64 Writers / Loaders ---
+# --- VBF1 / DCV1 & ELF64 Writers / Loaders ---
 $fn: write_vbf_file(ptr st, int64 is_dcv) -> void {
     $var: ptr hdr <- st + 0xA3000;
     $if (is_dcv == 1) { store_u8(hdr + 0, 68); store_u8(hdr + 1, 67); store_u8(hdr + 2, 86); store_u8(hdr + 3, 49); }

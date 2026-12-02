@@ -110,7 +110,7 @@ $fn: _dp_floor_log2(n: uint64) -> uint64 {
     $var: uint64 v <- n;
     $var: uint64 r <- 0;
     $while (v > 1) {
-        v <- v >> 1;
+        v <- v >&s 1;
         r <- r + 1;
     }
     $ret r;
@@ -340,7 +340,7 @@ $impl: ParallelPoolRunner {
                 $var: uint64 lo <- 0;
                 $while (lo + w < n) {
                     $var: uint64 mid <- lo + w;
-                    $var: uint64 hi <- lo + (w << 1);
+                    $var: uint64 hi <- lo + (w <&s 1);
                     $if (hi > n) { hi <- n; }
                     $var: uint64 p <- lo;
                     $var: uint64 q <- mid;
@@ -361,9 +361,9 @@ $impl: ParallelPoolRunner {
                     $var: uint64 k <- lo;
                     $while (k < hi) { data[k] <- buf[k]; k <- k + 1; }
                     $cslf.tasks_dispatched <- $cslf.tasks_dispatched + 1;
-                    lo <- lo + (w << 1);
+                    lo <- lo + (w <&s 1);
                 }
-                w <- w << 1;
+                w <- w <&s 1;
                 $yield;
             }
         } $else {
@@ -401,7 +401,7 @@ $impl: ParallelPoolRunner {
             $var: uint64 lo <- 0;
             $while (lo + w < n) {
                 $var: uint64 mid <- lo + w;
-                $var: uint64 hi <- lo + (w << 1);
+                $var: uint64 hi <- lo + (w <&s 1);
                 $if (hi > n) { hi <- n; }
                 $var: uint64 p <- lo;
                 $var: uint64 q <- mid;
@@ -422,9 +422,9 @@ $impl: ParallelPoolRunner {
                 $while (q < hi) { buf[dst] <- data[q]; q <- q + 1; dst <- dst + 1; }
                 $var: uint64 k <- lo;
                 $while (k < hi) { data[k] <- buf[k]; k <- k + 1; }
-                lo <- lo + (w << 1);
+                lo <- lo + (w <&s 1);
             }
-            w <- w << 1;
+            w <- w <&s 1;
             $yield;
         }
         $if (stable) { m.runs_detected <- $cslf.chunk_count(n); }
@@ -552,12 +552,12 @@ $fn: radix_sort_lsd_u64(s: &mut $list[uint64]) -> void {
 
         i <- 0;
         $while (i < n) {
-            $var: uint64 d <- (s[i] >> shift) & 255;
+            $var: uint64 d <- (s[i] >&s shift) & 255;
             cnt[d] <- cnt[d] + 1;
             i <- i + 1;
         }
 
-        $var: uint64 first_d <- (s[0] >> shift) & 255;
+        $var: uint64 first_d <- (s[0] >&s shift) & 255;
         $if (cnt[first_d] != n) {
             $var: uint64 acc <- 0;
             b <- 0;
@@ -570,7 +570,7 @@ $fn: radix_sort_lsd_u64(s: &mut $list[uint64]) -> void {
             i <- 0;
             $while (i < n) {
                 $var: uint64 v <- s[i];
-                $var: uint64 d <- (v >> shift) & 255;
+                $var: uint64 d <- (v >&s shift) & 255;
                 tmp[cnt[d]] <- v;
                 cnt[d] <- cnt[d] + 1;
                 i <- i + 1;
@@ -603,7 +603,7 @@ $fn: _dp_msd_radix_u64(s: &mut $list[uint64], lo: uint64, hi_excl: uint64, shift
             i <- i + 1;
         }
         $if (diff == 0) { $ret; }
-        $while (cur_shift >= 8 && ((diff >> cur_shift) & 255) == 0) {
+        $while (cur_shift >= 8 && ((diff >&s cur_shift) & 255) == 0) {
             cur_shift <- cur_shift - 8;
         }
     }
@@ -621,7 +621,7 @@ $fn: _dp_msd_radix_u64(s: &mut $list[uint64], lo: uint64, hi_excl: uint64, shift
 
     $var: uint64 i <- lo;
     $while (i < hi_excl) {
-        $var: uint64 d <- (s[i] >> cur_shift) & 255;
+        $var: uint64 d <- (s[i] >&s cur_shift) & 255;
         cnt[d] <- cnt[d] + 1;
         i <- i + 1;
     }
@@ -642,7 +642,7 @@ $fn: _dp_msd_radix_u64(s: &mut $list[uint64], lo: uint64, hi_excl: uint64, shift
         $while (b_cur[b] < b_end) {
             $var: uint64 pos <- b_cur[b];
             $var: uint64 v <- s[pos];
-            $var: uint64 target_b <- (v >> cur_shift) & 255;
+            $var: uint64 target_b <- (v >&s cur_shift) & 255;
             $if (target_b == b) {
                 b_cur[b] <- b_cur[b] + 1;
             } $else {
@@ -652,7 +652,7 @@ $fn: _dp_msd_radix_u64(s: &mut $list[uint64], lo: uint64, hi_excl: uint64, shift
                     $var: uint64 displaced <- s[dst];
                     s[dst] <- v;
                     v <- displaced;
-                    target_b <- (v >> cur_shift) & 255;
+                    target_b <- (v >&s cur_shift) & 255;
                 }
                 s[pos] <- v;
                 b_cur[b] <- b_cur[b] + 1;
@@ -844,7 +844,7 @@ $fn: _dp_spread_range(s: &mut $list[int64], lo: uint64, hi_excl: uint64) -> void
 
     i <- lo;
     $while (i < hi_excl) {
-        $var: uint64 d <- ((_dp_i64_to_ordered_u64(s[i]) - min_k) >> shift) & 255;
+        $var: uint64 d <- ((_dp_i64_to_ordered_u64(s[i]) - min_k) >&s shift) & 255;
         bins[d].push(s[i]);
         i <- i + 1;
     }
@@ -940,7 +940,7 @@ $fn: bitonic_sort_u64(s: &mut $list[uint64]) -> void {
     $var: uint64 n <- s.len();
     $if (n < 2) { $ret; }
     $var: uint64 p2 <- 1;
-    $while (p2 < n) { p2 <- p2 << 1; }
+    $while (p2 < n) { p2 <- p2 <&s 1; }
 
     $var: $list[_DpBitonicItem] work <- [];
     $var: uint64 i <- 0;
@@ -956,7 +956,7 @@ $fn: bitonic_sort_u64(s: &mut $list[uint64]) -> void {
     $var: uint64 k <- 2;
     $var: uint64 steps <- 0;
     $while (k <= p2) {
-        $var: uint64 j <- k >> 1;
+        $var: uint64 j <- k >&s 1;
         $while (j > 0) {
             i <- 0;
             $while (i < p2) {
@@ -979,9 +979,9 @@ $fn: bitonic_sort_u64(s: &mut $list[uint64]) -> void {
                 steps <- steps + 1;
                 $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
             }
-            j <- j >> 1;
+            j <- j >&s 1;
         }
-        k <- k << 1;
+        k <- k <&s 1;
     }
 
     i <- 0;
@@ -995,7 +995,7 @@ $fn: batcher_odd_even_mergesort(s: &mut $list[uint64]) -> void {
     $var: uint64 n <- s.len();
     $if (n < 2) { $ret; }
     $var: uint64 p2 <- 1;
-    $while (p2 < n) { p2 <- p2 << 1; }
+    $while (p2 < n) { p2 <- p2 <&s 1; }
 
     $var: $list[_DpBitonicItem] work <- [];
     $var: uint64 i <- 0;
@@ -1019,7 +1019,7 @@ $fn: batcher_odd_even_mergesort(s: &mut $list[uint64]) -> void {
                 $while (off < k && j + off + k < p2) {
                     $var: uint64 a <- j + off;
                     $var: uint64 b <- a + k;
-                    $if ((a / (p << 1)) == (b / (p << 1))) {
+                    $if ((a / (p <&s 1)) == (b / (p <&s 1))) {
                         $if (_dp_bitonic_gt(work[a], work[b])) {
                             $var: _DpBitonicItem tmp <- work[a];
                             work[a] <- work[b];
@@ -1030,11 +1030,11 @@ $fn: batcher_odd_even_mergesort(s: &mut $list[uint64]) -> void {
                     steps <- steps + 1;
                     $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
                 }
-                j <- j + (k << 1);
+                j <- j + (k <&s 1);
             }
-            k <- k >> 1;
+            k <- k >&s 1;
         }
-        p <- p << 1;
+        p <- p <&s 1;
     }
 
     i <- 0;
@@ -1110,7 +1110,7 @@ $fn: _dp_ips4o_range(s: &mut $list[int64], lo: uint64, hi_excl: uint64) -> void 
         $var: uint64 bl <- 0;
         $var: uint64 bh <- splitters.len();
         $while (bl < bh) {
-            $var: uint64 mid <- bl + ((bh - bl) >> 1);
+            $var: uint64 mid <- bl + ((bh - bl) >&s 1);
             $if (x < splitters[mid]) {
                 bh <- mid;
             } $else {
@@ -1164,8 +1164,8 @@ $fn: _dp_kway_sift_down(h: &mut $list[_DpKWayNode], idx_in: uint64) -> void {
     $var: uint64 n <- h.len();
     $var: uint64 idx <- idx_in;
     $var: _DpKWayNode item <- h[idx];
-    $while ((idx << 1) + 1 < n) {
-        $var: uint64 c <- (idx << 1) + 1;
+    $while ((idx <&s 1) + 1 < n) {
+        $var: uint64 c <- (idx <&s 1) + 1;
         $var: uint64 r <- c + 1;
         $if (r < n && h[r].val < h[c].val) { c <- r; }
         $if (h[c].val < item.val) {
@@ -1213,7 +1213,7 @@ $fn: external_k_way_merge_sort(s: &mut $list[int64], chunk_size: uint64 = 64) ->
         r <- r + 1;
     }
     $if (heap.len() > 1) {
-        $var: uint64 p <- heap.len() >> 1;
+        $var: uint64 p <- heap.len() >&s 1;
         $while (p > 0) {
             p <- p - 1;
             _dp_kway_sift_down(&mut heap, p);

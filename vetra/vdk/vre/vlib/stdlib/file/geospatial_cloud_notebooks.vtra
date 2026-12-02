@@ -114,7 +114,7 @@ $impl: GeohashH3SpatialCell {
     $fn: encode_cell(lat_e6: int64, lon_e6: int64, res: uint8) -> GeohashH3SpatialCell {
         $var: uint64 ulat <- (lat_e6 + 90000000) as uint64;
         $var: uint64 ulon <- (lon_e6 + 180000000) as uint64;
-        $var: uint64 idx <- ((res as uint64) << 56) ^ (ulat << 28) ^ ulon;
+        $var: uint64 idx <- ((res as uint64) <&s 56) ^ (ulat <&s 28) ^ ulon;
         $ret GeohashH3SpatialCell { h3_index: idx, resolution: res };
     }
     $mtd: parent_res() -> uint8 {
@@ -282,7 +282,7 @@ $impl: GeohashBase32Encoder {
         $var: uint8 i <- 0;
         $var: bool is_lon <- true;
         $while (i < total_bits && i < 60) {
-            bits <- bits << 1;
+            bits <- bits <&s 1;
             $if (is_lon) {
                 $var: int64 mid <- (lon_min + lon_max) / 2;
                 $if (lon_e6 >= mid) { bits <- bits | 1; lon_min <- mid; }

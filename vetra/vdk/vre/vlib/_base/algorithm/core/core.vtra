@@ -392,9 +392,9 @@ $impl: AlgoRng {
     $mtd: next_u64() -> uint64 {
         $cslf.state <- $cslf.state + 0x9E3779B97F4A7C15;
         $var: uint64 z <- $cslf.state;
-        z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
-        z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
-        $ret z ^ (z >> 31);
+        z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
+        z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+        $ret z ^ (z >&s 31);
     }
 
     $mtd: range_u64(bound: uint64) -> uint64 {
@@ -404,7 +404,7 @@ $impl: AlgoRng {
     }
 
     $mtd: next_f64() -> float64 {
-        $var: uint64 top53 <- $cslf.next_u64() >> 11;
+        $var: uint64 top53 <- $cslf.next_u64() >&s 11;
         # Multiply by 2^-53 for uniform sample in [0, 1)
         $ret (top53 as float64) * 1.1102230246251565e-16;
     }
@@ -471,7 +471,7 @@ $fn: total_order_bits(x: float64) -> uint64 {
         $ret 0x8000000000000000;
     }
     $var: uint64 bits <- x as uint64;
-    $var: uint64 sign_mask <- (bits >> 63) & 1;
+    $var: uint64 sign_mask <- (bits >&s 63) & 1;
     $if (sign_mask != 0) {
         $ret bits ^ 0xFFFFFFFFFFFFFFFF;
     }

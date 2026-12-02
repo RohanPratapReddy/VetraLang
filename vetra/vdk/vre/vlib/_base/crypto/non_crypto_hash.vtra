@@ -42,11 +42,11 @@ $fn: _crync_siphash_core(k0: uint64, k1: uint64, data: &$list[uint8], c_rounds: 
         i <- i + 1;
     }
     $var: uint64 tail_off <- n_blocks * 8;
-    $var: uint64 b <- (data.len() & 0xFF) << 56;
+    $var: uint64 b <- (data.len() & 0xFF) <&s 56;
     $var: uint64 rem <- data.len() - tail_off;
     $var: uint64 j <- 0;
     $while (j < rem) {
-        b <- b | ((data[tail_off + j] as uint64) << ((j * 8) as uint32));
+        b <- b | ((data[tail_off + j] as uint64) <&s ((j * 8) as uint32));
         j <- j + 1;
     }
     v[3] <- v[3] ^ b;
@@ -159,9 +159,9 @@ $impl: XxHash64Hasher {
             h <- crypto_rotl64(h, 11) * p1;
             pos <- pos + 1;
         }
-        h <- (h ^ (h >> 33)) * p2;
-        h <- (h ^ (h >> 29)) * p3;
-        $ret h ^ (h >> 32);
+        h <- (h ^ (h >&s 33)) * p2;
+        h <- (h ^ (h >&s 29)) * p3;
+        $ret h ^ (h >&s 32);
     }
 }
 
@@ -174,16 +174,16 @@ $impl: XxHash3Hasher {
         $ret XxHash3Hasher { seed: seed };
     }
     $fn: _avalanche(h: uint64) -> uint64 {
-        $var: uint64 x <- h ^ (h >> 37);
+        $var: uint64 x <- h ^ (h >&s 37);
         x <- x * 0x165667919E3779F9;
-        $ret x ^ (x >> 32);
+        $ret x ^ (x >&s 32);
     }
     $fn: _rrmxmx(h: uint64, len: uint64) -> uint64 {
         $var: uint64 x <- h ^ (crypto_rotl64(h, 49) ^ crypto_rotl64(h, 24));
         x <- x * 0x9FB21C651E98DF25;
-        x <- x ^ ((x >> 35) + len);
+        x <- x ^ ((x >&s 35) + len);
         x <- x * 0x9FB21C651E98DF25;
-        $ret x ^ (x >> 28);
+        $ret x ^ (x >&s 28);
     }
     $fn: _mul128_fold64(lhs: uint64, rhs: uint64) -> uint64 {
         $var: $list[uint64] p <- crypto_mul128_pair(lhs, rhs);
@@ -205,18 +205,18 @@ $impl: XxHash3Hasher {
             $var: uint64 s0 <- crypto_load64_le(&k_secret, 56);
             $var: uint64 s1 <- crypto_load64_le(&k_secret, 64);
             $var: uint64 z <- $cslf.seed ^ s0 ^ s1;
-            $var: uint64 x <- z ^ (z >> 37);
+            $var: uint64 x <- z ^ (z >&s 37);
             x <- x * 0x165667919E3779F9;
-            $ret x ^ (x >> 32);
+            $ret x ^ (x >&s 32);
         }
         $if (len <= 3) {
             $var: uint32 c1 <- data[0] as uint32;
-            $var: uint32 c2 <- data[len >> 1] as uint32;
+            $var: uint32 c2 <- data[len >&s 1] as uint32;
             $var: uint32 c3 <- data[len - 1] as uint32;
-            $var: uint64 combined <- ((c1 << 16) | (c2 << 24) | c3 | ((len as uint32) << 8)) as uint64;
+            $var: uint64 combined <- ((c1 <&s 16) | (c2 <&s 24) | c3 | ((len as uint32) <&s 8)) as uint64;
             $var: uint64 bitflip <- ((crypto_load32_le(&k_secret, 0) ^ crypto_load32_le(&k_secret, 4)) as uint64) + $cslf.seed;
             $var: uint64 keyed <- combined ^ bitflip;
-            $var: uint64 h <- (keyed ^ (keyed >> 47)) * 0x9E3779B185EBCA87;
+            $var: uint64 h <- (keyed ^ (keyed >&s 47)) * 0x9E3779B185EBCA87;
             $ret XxHash3Hasher::_avalanche(h ^ (len * 0xC2B2AE3D27D4EB4F));
         }
         $if (len <= 8) {
@@ -224,9 +224,9 @@ $impl: XxHash3Hasher {
             $var: uint64 hi <- crypto_load32_le(data, len - 4) as uint64;
             $var: uint64 s0 <- crypto_load64_le(&k_secret, 8);
             $var: uint64 s1 <- crypto_load64_le(&k_secret, 16);
-            $var: uint64 seed_mix <- $cslf.seed ^ (((($cslf.seed & 0xFFFFFFFF) as uint64) << 32) | ($cslf.seed >> 32));
+            $var: uint64 seed_mix <- $cslf.seed ^ (((($cslf.seed & 0xFFFFFFFF) as uint64) <&s 32) | ($cslf.seed >&s 32));
             $var: uint64 bitflip <- (s0 ^ s1) - seed_mix;
-            $var: uint64 keyed <- ((hi + (lo << 32)) ^ bitflip);
+            $var: uint64 keyed <- ((hi + (lo <&s 32)) ^ bitflip);
             $ret XxHash3Hasher::_rrmxmx(keyed, len);
         }
         $if (len <= 16) {
@@ -259,11 +259,11 @@ $struct: MurmurHash3_128 {
 
 $impl: MurmurHash3_128 {
     $fn: fmix64(k_in: uint64) -> uint64 {
-        $var: uint64 k <- k_in ^ (k_in >> 33);
+        $var: uint64 k <- k_in ^ (k_in >&s 33);
         k <- k * 0xFF51AFD7ED558CCD;
-        k <- k ^ (k >> 33);
+        k <- k ^ (k >&s 33);
         k <- k * 0xC4CEB9FE1A85EC53;
-        $ret k ^ (k >> 33);
+        $ret k ^ (k >&s 33);
     }
     $fn: hash(data: &$list[uint8], seed: uint32) -> MurmurHash3_128 {
         $var: uint64 h1 <- seed as uint64;
@@ -289,8 +289,8 @@ $impl: MurmurHash3_128 {
             $var: uint64 j <- 0;
             $while (j < rem) {
                 $var: uint64 bv <- data[tail_off + j] as uint64;
-                $if (j < 8) { k1 <- k1 | (bv << ((j * 8) as uint32)); }
-                $else { k2 <- k2 | (bv << (((j - 8) * 8) as uint32)); }
+                $if (j < 8) { k1 <- k1 | (bv <&s ((j * 8) as uint32)); }
+                $else { k2 <- k2 | (bv <&s (((j - 8) * 8) as uint32)); }
                 j <- j + 1;
             }
             $if (rem > 8) {
@@ -335,10 +335,10 @@ $impl: WyHash64 {
         $var: uint64 b <- 0;
         $if (len <= 16) {
             $if (len >= 4) {
-                a <- ((crypto_load32_le(data, 0) as uint64) << 32) | (crypto_load32_le(data, (len >> 3) << 2) as uint64);
-                b <- ((crypto_load32_le(data, len - 4) as uint64) << 32) | (crypto_load32_le(data, len - 4 - ((len >> 3) << 2)) as uint64);
+                a <- ((crypto_load32_le(data, 0) as uint64) <&s 32) | (crypto_load32_le(data, (len >&s 3) <&s 2) as uint64);
+                b <- ((crypto_load32_le(data, len - 4) as uint64) <&s 32) | (crypto_load32_le(data, len - 4 - ((len >&s 3) <&s 2)) as uint64);
             } $elif (len > 0) {
-                a <- ((data[0] as uint64) << 16) | ((data[len >> 1] as uint64) << 8) | (data[len - 1] as uint64);
+                a <- ((data[0] as uint64) <&s 16) | ((data[len >&s 1] as uint64) <&s 8) | (data[len - 1] as uint64);
             }
         } $else {
             $var: uint64 pos <- 0;
@@ -404,13 +404,13 @@ $impl: CityHash64 {
         $ret CityHash64 { seed: seed };
     }
     $fn: _shift_mix(v: uint64) -> uint64 {
-        $ret v ^ (v >> 47);
+        $ret v ^ (v >&s 47);
     }
     $fn: _hash_len_16(u: uint64, v: uint64, mul: uint64) -> uint64 {
         $var: uint64 a <- (u ^ v) * mul;
-        a <- a ^ (a >> 47);
+        a <- a ^ (a >&s 47);
         $var: uint64 b <- (v ^ a) * mul;
-        b <- b ^ (b >> 47);
+        b <- b ^ (b >&s 47);
         $ret b * mul;
     }
     $mtd: hash(data: &$list[uint8]) -> uint64 {
@@ -430,10 +430,10 @@ $impl: CityHash64 {
             } $elif (len >= 4) {
                 $var: uint64 mul <- k2 + (len * 2);
                 $var: uint64 a <- crypto_load32_le(data, 0) as uint64;
-                h <- CityHash64::_hash_len_16(len + (a << 3), crypto_load32_le(data, len - 4) as uint64, mul);
+                h <- CityHash64::_hash_len_16(len + (a <&s 3), crypto_load32_le(data, len - 4) as uint64, mul);
             } $elif (len > 0) {
-                $var: uint32 y <- (data[0] as uint32) + ((data[len >> 1] as uint32) << 8);
-                $var: uint32 z <- (len as uint32) + ((data[len - 1] as uint32) << 2);
+                $var: uint32 y <- (data[0] as uint32) + ((data[len >&s 1] as uint32) <&s 8);
+                $var: uint32 z <- (len as uint32) + ((data[len - 1] as uint32) <&s 2);
                 h <- CityHash64::_shift_mix(((y as uint64) * k2) ^ ((z as uint64) * k0)) * k2;
             } $else {
                 h <- k2;
@@ -461,9 +461,9 @@ $fn: _crync_crc32_reflect(data: &$list[uint8], init_crc: uint32, poly_rev: uint3
         $var: uint32 bit <- 0;
         $while (bit < 8) {
             $if ((crc & 1) != 0) {
-                crc <- (crc >> 1) ^ poly_rev;
+                crc <- (crc >&s 1) ^ poly_rev;
             } $else {
-                crc <- crc >> 1;
+                crc <- crc >&s 1;
             }
             bit <- bit + 1;
         }
@@ -513,13 +513,13 @@ $impl: Crc64Ecma {
         $var: uint64 poly <- 0x42F0E1EBA9EA3693;
         $var: uint64 i <- 0;
         $while (i < data.len()) {
-            crc <- crc ^ ((data[i] as uint64) << 56);
+            crc <- crc ^ ((data[i] as uint64) <&s 56);
             $var: uint32 b <- 0;
             $while (b < 8) {
                 $if ((crc & 0x8000000000000000) != 0) {
-                    crc <- (crc << 1) ^ poly;
+                    crc <- (crc <&s 1) ^ poly;
                 } $else {
-                    crc <- crc << 1;
+                    crc <- crc <&s 1;
                 }
                 b <- b + 1;
             }
@@ -532,11 +532,11 @@ $impl: Crc64Ecma {
         $var: uint64 crc <- $cslf.state;
         $var: uint64 i <- 0;
         $while (i < data.len()) {
-            crc <- crc ^ ((data[i] as uint64) << 56);
+            crc <- crc ^ ((data[i] as uint64) <&s 56);
             $var: uint32 b <- 0;
             $while (b < 8) {
-                $if ((crc & 0x8000000000000000) != 0) { crc <- (crc << 1) ^ poly; }
-                $else { crc <- crc << 1; }
+                $if ((crc & 0x8000000000000000) != 0) { crc <- (crc <&s 1) ^ poly; }
+                $else { crc <- crc <&s 1; }
                 b <- b + 1;
             }
             i <- i + 1;
@@ -564,7 +564,7 @@ $impl: Adler32Hasher {
         }
     }
     $mtd: finish() -> uint32 {
-        $ret ($cslf.s2 << 16) | $cslf.s1;
+        $ret ($cslf.s2 <&s 16) | $cslf.s1;
     }
     $fn: compute(data: &$list[uint8]) -> uint32 {
         $var: Adler32Hasher h <- Adler32Hasher::new();
@@ -603,8 +603,8 @@ $impl: ConsistentHashRing {
         $while (j < (num_buckets as int64)) {
             b <- j;
             k <- (k * 2862933555777941757) + 1;
-            $var: uint64 denom <- (k >> 33) + 1;
-            $var: uint64 num <- ((b + 1) as uint64) << 31;
+            $var: uint64 denom <- (k >&s 33) + 1;
+            $var: uint64 num <- ((b + 1) as uint64) <&s 31;
             j <- (num / denom) as int64;
         }
         $ret Result[uint32, HashError]::Ok(b as uint32);
@@ -638,7 +638,7 @@ $impl: ConsistentHashRing {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.ring.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if ($cslf.ring[mid].token < key) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $if (lo >= $cslf.ring.len()) { $ret Result[str, HashError]::Ok($cslf.ring[0].node_id); }

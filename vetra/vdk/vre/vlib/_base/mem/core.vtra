@@ -384,9 +384,9 @@ $fn: mem_core_smoke_test() -> bool {
     $ret p1 && p2 && (u == 128) && (d == 64) && lay.is_ok() && (st.bytes_in_use == 128) && code_ok && tier_ok;
 }
 
-// ============================================================================
-// VBF v2.2 0x02 $vmem Control Word ([0x02:8 | 3B $vmem Hdr | tenant:12 | extent:20])
-// ============================================================================
+# ============================================================================
+# VBF v2.2 0x02 $vmem Control Word ([0x02:8 | 3B $vmem Hdr | tenant:12 | extent:20])
+# ============================================================================
 
 $struct: MemVmemWord0x02 {
     MemVmemTier tier;
@@ -404,22 +404,22 @@ $struct: MemVmemWord0x02 {
 $impl: MemVmemWord0x02 {
     $mtd: pack() -> uint64 {
         $var: uint8 tid <- $cslf.tier as uint8;
-        $var: uint32 h <- (((tid & 0x07) as uint32) << 21)
-            | ((($cslf.vmem_op & 0x0F) as uint32) << 17)
-            | ((($cslf.sync_gate & 0x01) as uint32) << 16)
-            | ((($cslf.residency & 0x03) as uint32) << 14)
-            | ((($cslf.policy_flags & 0x07) as uint32) << 11)
-            | ((($cslf.addr_mode & 0x03) as uint32) << 9)
-            | ((($cslf.pkey_domain & 0x1F) as uint32) << 4)
+        $var: uint32 h <- (((tid & 0x07) as uint32) <&s 21)
+            | ((($cslf.vmem_op & 0x0F) as uint32) <&s 17)
+            | ((($cslf.sync_gate & 0x01) as uint32) <&s 16)
+            | ((($cslf.residency & 0x03) as uint32) <&s 14)
+            | ((($cslf.policy_flags & 0x07) as uint32) <&s 11)
+            | ((($cslf.addr_mode & 0x03) as uint32) <&s 9)
+            | ((($cslf.pkey_domain & 0x1F) as uint32) <&s 4)
             | (($cslf.got_epoch_low4 & 0x0F) as uint32);
-        $var: uint32 p <- ((($cslf.tenant12 & 0x0FFF) as uint32) << 20) | ($cslf.extent20 & 0x000FFFFF);
-        $ret (0x0200000000000000) | (((h & 0x00FFFFFF) as uint64) << 32) | (p as uint64);
+        $var: uint32 p <- ((($cslf.tenant12 & 0x0FFF) as uint32) <&s 20) | ($cslf.extent20 & 0x000FFFFF);
+        $ret (0x0200000000000000) | (((h & 0x00FFFFFF) as uint64) <&s 32) | (p as uint64);
     }
 
     $fn: unpack(word64: uint64) -> MemVmemWord0x02 {
-        $var: uint32 h <- ((word64 >> 32) & 0x00FFFFFF) as uint32;
+        $var: uint32 h <- ((word64 >&s 32) & 0x00FFFFFF) as uint32;
         $var: uint32 p <- (word64 & 0xFFFFFFFF) as uint32;
-        $var: uint8 tid <- ((h >> 21) & 0x07) as uint8;
+        $var: uint8 tid <- ((h >&s 21) & 0x07) as uint8;
         $var: MemVmemTier tr <- MemVmemTier::Tier2Dram;
         $if (tid == 0) { tr <- MemVmemTier::Tier0Cache; }
         $elif (tid == 1) { tr <- MemVmemTier::Tier1Vram; }
@@ -429,14 +429,14 @@ $impl: MemVmemWord0x02 {
         $elif (tid == 5) { tr <- MemVmemTier::Tier5Storage; }
         $ret MemVmemWord0x02 {
             tier: tr,
-            vmem_op: ((h >> 17) & 0x0F) as uint8,
-            sync_gate: ((h >> 16) & 0x01) as uint8,
-            residency: ((h >> 14) & 0x03) as uint8,
-            policy_flags: ((h >> 11) & 0x07) as uint8,
-            addr_mode: ((h >> 9) & 0x03) as uint8,
-            pkey_domain: ((h >> 4) & 0x1F) as uint8,
+            vmem_op: ((h >&s 17) & 0x0F) as uint8,
+            sync_gate: ((h >&s 16) & 0x01) as uint8,
+            residency: ((h >&s 14) & 0x03) as uint8,
+            policy_flags: ((h >&s 11) & 0x07) as uint8,
+            addr_mode: ((h >&s 9) & 0x03) as uint8,
+            pkey_domain: ((h >&s 4) & 0x1F) as uint8,
             got_epoch_low4: (h & 0x0F) as uint8,
-            tenant12: ((p >> 20) & 0x0FFF) as uint16,
+            tenant12: ((p >&s 20) & 0x0FFF) as uint16,
             extent20: p & 0x000FFFFF
         };
     }

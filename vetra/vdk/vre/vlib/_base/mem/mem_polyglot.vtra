@@ -342,7 +342,7 @@ $impl: GoMspanAllocator {
         $if (span_idx >= $cslf.spans.len()) { $ret -1; }
         $var: uint64 i <- 0;
         $while (i < $cslf.spans[span_idx].nelems) {
-            $var: uint64 mask <- 1 << i;
+            $var: uint64 mask <- 1 <&s i;
             $if (($cslf.spans[span_idx].alloc_bits & mask) == 0) {
                 $cslf.spans[span_idx].alloc_bits <- $cslf.spans[span_idx].alloc_bits | mask;
                 $ret ($cslf.spans[span_idx].start_addr + i * $cslf.spans[span_idx].elem_size) $as int64;
@@ -358,7 +358,7 @@ $impl: GoMspanAllocator {
         $var: uint64 freed <- 0;
         $var: uint64 i <- 0;
         $while (i < $cslf.spans[span_idx].nelems) {
-            $var: uint64 bit <- 1 << i;
+            $var: uint64 bit <- 1 <&s i;
             $if (($cslf.spans[span_idx].alloc_bits & bit) != 0 && ($cslf.spans[span_idx].gcmark_bits & bit) == 0) {
                 freed <- freed + 1;
             }
@@ -613,13 +613,13 @@ $impl: JsDataViewCursor {
         $var: uint64 v <- val $as uint64;
         $if ($cslf.little_endian) {
             $cslf.buffer[$cslf.offset] <- (v & 0xFF) $as uint8;
-            $cslf.buffer[$cslf.offset + 1] <- ((v >> 8) & 0xFF) $as uint8;
-            $cslf.buffer[$cslf.offset + 2] <- ((v >> 16) & 0xFF) $as uint8;
-            $cslf.buffer[$cslf.offset + 3] <- ((v >> 24) & 0xFF) $as uint8;
+            $cslf.buffer[$cslf.offset + 1] <- ((v >&s 8) & 0xFF) $as uint8;
+            $cslf.buffer[$cslf.offset + 2] <- ((v >&s 16) & 0xFF) $as uint8;
+            $cslf.buffer[$cslf.offset + 3] <- ((v >&s 24) & 0xFF) $as uint8;
         } $else {
-            $cslf.buffer[$cslf.offset] <- ((v >> 24) & 0xFF) $as uint8;
-            $cslf.buffer[$cslf.offset + 1] <- ((v >> 16) & 0xFF) $as uint8;
-            $cslf.buffer[$cslf.offset + 2] <- ((v >> 8) & 0xFF) $as uint8;
+            $cslf.buffer[$cslf.offset] <- ((v >&s 24) & 0xFF) $as uint8;
+            $cslf.buffer[$cslf.offset + 1] <- ((v >&s 16) & 0xFF) $as uint8;
+            $cslf.buffer[$cslf.offset + 2] <- ((v >&s 8) & 0xFF) $as uint8;
             $cslf.buffer[$cslf.offset + 3] <- (v & 0xFF) $as uint8;
         }
         $cslf.offset <- $cslf.offset + 4;
@@ -633,9 +633,9 @@ $impl: JsDataViewCursor {
         $var: uint64 b2 <- $cslf.buffer[pos + 2] $as uint64;
         $var: uint64 b3 <- $cslf.buffer[pos + 3] $as uint64;
         $if ($cslf.little_endian) {
-            $ret (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) $as int64;
+            $ret (b0 | (b1 <&s 8) | (b2 <&s 16) | (b3 <&s 24)) $as int64;
         }
-        $ret ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3) $as int64;
+        $ret ((b0 <&s 24) | (b1 <&s 16) | (b2 <&s 8) | b3) $as int64;
     }
 }
 

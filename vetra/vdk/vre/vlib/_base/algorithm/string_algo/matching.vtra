@@ -108,7 +108,7 @@ $fn: _sm_mul_mod(a: uint64, b: uint64, m: uint64) -> uint64 {
             res <- _sm_add_mod(res, x, m);
         }
         x <- _sm_add_mod(x, x, m);
-        y <- y >> 1;
+        y <- y >&s 1;
     }
     $ret res;
 }
@@ -905,15 +905,15 @@ $fn: shift_or_bitap(pattern: str, text: str) -> Option[uint64] {
         $var: uint64 j <- 0;
         $while (j < m) {
             $var: uint64 b <- pattern.byte_at(j) as uint64;
-            mask[b] <- mask[b] & (~(1 << j));
+            mask[b] <- mask[b] & (~(1 <&s j));
             j <- j + 1;
         }
         $var: uint64 state <- all_ones;
-        $var: uint64 hit_bit <- 1 << (m - 1);
+        $var: uint64 hit_bit <- 1 <&s (m - 1);
         $var: uint64 i <- 0;
         $while (i < n) {
             $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
-            state <- (state << 1) | mask[text.byte_at(i) as uint64];
+            state <- (state <&s 1) | mask[text.byte_at(i) as uint64];
             $if ((state & hit_bit) == 0) {
                 $ret Option[uint64]::Some(i + 1 - m);
             }
@@ -931,17 +931,17 @@ $fn: shift_or_bitap(pattern: str, text: str) -> Option[uint64] {
     $var: uint64 pj <- 0;
     $while (pj < m) {
         $var: uint64 ch <- pattern.byte_at(pj) as uint64;
-        $var: uint64 w <- pj >> 6;
+        $var: uint64 w <- pj >&s 6;
         $var: uint64 bit <- pj & 63;
         $var: uint64 idx <- ch * words + w;
-        mask_w[idx] <- mask_w[idx] & (~(1 << bit));
+        mask_w[idx] <- mask_w[idx] & (~(1 <&s bit));
         pj <- pj + 1;
     }
     $var: $list[uint64] state_w <- [];
     $var: uint64 wi <- 0;
     $while (wi < words) { state_w.push(0xFFFFFFFFFFFFFFFF); wi <- wi + 1; }
-    $var: uint64 hit_w <- (m - 1) >> 6;
-    $var: uint64 hit_b <- 1 << ((m - 1) & 63);
+    $var: uint64 hit_w <- (m - 1) >&s 6;
+    $var: uint64 hit_b <- 1 <&s ((m - 1) & 63);
     $var: uint64 ti <- 0;
     $while (ti < n) {
         $if ((ti % ALGO_YIELD_QUANTUM) == 0 && ti > 0) { $yield; }
@@ -949,8 +949,8 @@ $fn: shift_or_bitap(pattern: str, text: str) -> Option[uint64] {
         $var: uint64 carry <- 0;
         $var: uint64 w <- 0;
         $while (w < words) {
-            $var: uint64 next_carry <- (state_w[w] >> 63) & 1;
-            $var: uint64 shifted <- (state_w[w] << 1) | carry;
+            $var: uint64 next_carry <- (state_w[w] >&s 63) & 1;
+            $var: uint64 shifted <- (state_w[w] <&s 1) | carry;
             state_w[w] <- shifted | mask_w[ch * words + w];
             carry <- next_carry;
             w <- w + 1;
@@ -1184,14 +1184,14 @@ $fn: shift_and_approx_search(pattern: str, text: str, max_mismatches: uint64) ->
         $var: uint64 j <- 0;
         $while (j < m) {
             $var: uint64 ch <- pattern.byte_at(j) as uint64;
-            peq[ch] <- peq[ch] | (1 << j);
+            peq[ch] <- peq[ch] | (1 <&s j);
             j <- j + 1;
         }
         $var: $list[uint64] r <- [];
         $var: $list[uint64] old_r <- [];
         $var: uint64 d <- 0;
         $while (d <= k) { r.push(0); old_r.push(0); d <- d + 1; }
-        $var: uint64 hit_bit <- 1 << (m - 1);
+        $var: uint64 hit_bit <- 1 <&s (m - 1);
 
         $var: uint64 i <- 0;
         $while (i < n) {
@@ -1199,11 +1199,11 @@ $fn: shift_and_approx_search(pattern: str, text: str, max_mismatches: uint64) ->
             d <- 0;
             $while (d <= k) { old_r[d] <- r[d]; d <- d + 1; }
             $var: uint64 bmask <- peq[text.byte_at(i) as uint64];
-            r[0] <- ((old_r[0] << 1) | 1) & bmask;
+            r[0] <- ((old_r[0] <&s 1) | 1) & bmask;
             d <- 1;
             $while (d <= k) {
-                $var: uint64 match_step <- ((old_r[d] << 1) | 1) & bmask;
-                $var: uint64 sub_step <- (old_r[d - 1] << 1) | 1;
+                $var: uint64 match_step <- ((old_r[d] <&s 1) | 1) & bmask;
+                $var: uint64 sub_step <- (old_r[d - 1] <&s 1) | 1;
                 r[d] <- match_step | sub_step;
                 d <- d + 1;
             }
@@ -1224,8 +1224,8 @@ $fn: shift_and_approx_search(pattern: str, text: str, max_mismatches: uint64) ->
     $var: uint64 pj <- 0;
     $while (pj < m) {
         $var: uint64 ch <- pattern.byte_at(pj) as uint64;
-        $var: uint64 idx <- ch * words + (pj >> 6);
-        peq_w[idx] <- peq_w[idx] | (1 << (pj & 63));
+        $var: uint64 idx <- ch * words + (pj >&s 6);
+        peq_w[idx] <- peq_w[idx] | (1 <&s (pj & 63));
         pj <- pj + 1;
     }
 
@@ -1234,8 +1234,8 @@ $fn: shift_and_approx_search(pattern: str, text: str, max_mismatches: uint64) ->
     $var: uint64 tot_w <- (k + 1) * words;
     $var: uint64 z <- 0;
     $while (z < tot_w) { rw.push(0); old_rw.push(0); z <- z + 1; }
-    $var: uint64 hit_w <- (m - 1) >> 6;
-    $var: uint64 hit_b <- 1 << ((m - 1) & 63);
+    $var: uint64 hit_w <- (m - 1) >&s 6;
+    $var: uint64 hit_b <- 1 <&s ((m - 1) & 63);
 
     $var: uint64 ti <- 0;
     $while (ti < n) {
@@ -1246,8 +1246,8 @@ $fn: shift_and_approx_search(pattern: str, text: str, max_mismatches: uint64) ->
         $var: uint64 c0 <- 1;
         $var: uint64 w <- 0;
         $while (w < words) {
-            $var: uint64 nc <- (old_rw[w] >> 63) & 1;
-            rw[w] <- ((old_rw[w] << 1) | c0) & peq_w[ch * words + w];
+            $var: uint64 nc <- (old_rw[w] >&s 63) & 1;
+            rw[w] <- ((old_rw[w] <&s 1) | c0) & peq_w[ch * words + w];
             c0 <- nc;
             w <- w + 1;
         }
@@ -1259,10 +1259,10 @@ $fn: shift_and_approx_search(pattern: str, text: str, max_mismatches: uint64) ->
             $while (w < words) {
                 $var: uint64 cur_i <- d * words + w;
                 $var: uint64 prev_i <- (d - 1) * words + w;
-                $var: uint64 ncd <- (old_rw[cur_i] >> 63) & 1;
-                $var: uint64 ncp <- (old_rw[prev_i] >> 63) & 1;
-                $var: uint64 m_step <- ((old_rw[cur_i] << 1) | cd) & peq_w[ch * words + w];
-                $var: uint64 s_step <- (old_rw[prev_i] << 1) | cp;
+                $var: uint64 ncd <- (old_rw[cur_i] >&s 63) & 1;
+                $var: uint64 ncp <- (old_rw[prev_i] >&s 63) & 1;
+                $var: uint64 m_step <- ((old_rw[cur_i] <&s 1) | cd) & peq_w[ch * words + w];
+                $var: uint64 s_step <- (old_rw[prev_i] <&s 1) | cp;
                 rw[cur_i] <- m_step | s_step;
                 cd <- ncd;
                 cp <- ncp;

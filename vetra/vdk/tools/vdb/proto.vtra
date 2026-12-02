@@ -181,7 +181,7 @@ $fn: rsp_encode_packet(payload: &$list[uint8]) -> $list[uint8] {
         i <- i + 1;
     }
     out.push(35); // '#'
-    out.push(_rsp_hex_digit(sum >> 4));
+    out.push(_rsp_hex_digit(sum >&s 4));
     out.push(_rsp_hex_digit(sum & 0x0F));
     $ret out;
 }
@@ -195,7 +195,7 @@ $fn: rsp_decode_packet(frame: &$list[uint8]) -> Result[$list[uint8], DebugError]
     $if (hi < 0 || lo < 0) {
         $ret Result[$list[uint8], DebugError]::Err(DebugError::ERR_DEBUG_PROTOCOL_VIOLATION);
     }
-    $var: uint8 expected <- (((hi as uint8) << 4) | (lo as uint8));
+    $var: uint8 expected <- (((hi as uint8) <&s 4) | (lo as uint8));
     $var: uint8 sum <- 0;
     $var: $list[uint8] body <- [];
     $var: uint64 i <- 1;
@@ -239,8 +239,8 @@ $impl: RspDispatcher {
                         $var: uint64 val <- rf.gpr[ri];
                         $var: uint8 b <- 0;
                         $while (b < 8) {
-                            $var: uint8 byte_v <- ((val >> ((b as uint64) * 8)) & 0xFF) as uint8;
-                            hex.push(_rsp_hex_digit(byte_v >> 4));
+                            $var: uint8 byte_v <- ((val >&s ((b as uint64) * 8)) & 0xFF) as uint8;
+                            hex.push(_rsp_hex_digit(byte_v >&s 4));
                             hex.push(_rsp_hex_digit(byte_v & 0x0F));
                             b <- b + 1;
                         }

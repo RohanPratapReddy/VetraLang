@@ -108,14 +108,14 @@ $fn: lower_plan(plan: &GradPlan, tree: &GradShadowTree) -> GradProgram {
 # ---------------------------------------------------------------------------
 $fn: put_u32(buf: &$list[uint8], v: uint32) -> void {
     buf.push((v & 0xFF) as uint8);
-    buf.push(((v >> 8) & 0xFF) as uint8);
-    buf.push(((v >> 16) & 0xFF) as uint8);
-    buf.push(((v >> 24) & 0xFF) as uint8);
+    buf.push(((v >&s 8) & 0xFF) as uint8);
+    buf.push(((v >&s 16) & 0xFF) as uint8);
+    buf.push(((v >&s 24) & 0xFF) as uint8);
 }
 
 $fn: put_u64(buf: &$list[uint8], v: uint64) -> void {
     put_u32(buf, (v & 0xFFFFFFFF) as uint32);
-    put_u32(buf, (v >> 32) as uint32);
+    put_u32(buf, (v >&s 32) as uint32);
 }
 
 $fn: put_str(buf: &$list[uint8], s: str) -> void {
@@ -138,7 +138,7 @@ $fn: emit_bytecode(p: &GradProgram) -> $list[uint8] {
         buf.push(c.op);
         buf.push(c.flags);
         buf.push((c.n_in & 0xFF) as uint8);
-        buf.push((c.n_in >> 8) as uint8);
+        buf.push((c.n_in >&s 8) as uint8);
         put_u32(&buf, c.out);
         put_u32(&buf, c.rule);
         put_u32(&buf, c.imm);
@@ -224,7 +224,7 @@ $fn: emit_fused_kernels(p: &GradProgram, cache: &KernelCache) -> $list[uint32] {
     $while (i < p.code.len()) {
         $var: GradInstr c <- p.code[i];
         $if (c.op == GRAD_FUSED_EW || c.op == GRAD_ACC) {
-            $var: uint64 key <- (((c.op as uint64) << 56) ^ ((c.rule as uint64) << 24) ^ (c.imm as uint64)) * 0x9E3779B97F4A7C15;
+            $var: uint64 key <- (((c.op as uint64) <&s 56) ^ ((c.rule as uint64) <&s 24) ^ (c.imm as uint64)) * 0x9E3779B97F4A7C15;
             ids.push(cache.get_or_add(key));
         }
         i <- i + 1;

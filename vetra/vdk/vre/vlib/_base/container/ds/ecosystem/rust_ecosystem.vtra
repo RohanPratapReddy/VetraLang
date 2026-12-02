@@ -314,7 +314,7 @@ $impl: RustHashBrownTable[K, V] {
             $if ($cslf.ctrl[i] < 0x80) {
                 $match: $cslf.slots[i] {
                     Option[_RustEcoHbSlot[K, V]]::Some(sl) => {
-                        $var: uint8 h2 <- ((sl.hv >> 57) & 0x7F) as uint8;
+                        $var: uint8 h2 <- ((sl.hv >&s 57) & 0x7F) as uint8;
                         $var: uint64 pos <- sl.hv & mask;
                         $while (nc[pos] != _RUST_ECO_SWISS_EMPTY) { pos <- (pos + 1) & mask; }
                         nc[pos] <- h2;
@@ -333,7 +333,7 @@ $impl: RustHashBrownTable[K, V] {
     $mtd: _find_pos(hv: uint64, k: K) -> uint64 {
         $var: uint64 cap <- $cslf.ctrl.len();
         $var: uint64 mask <- cap - 1;
-        $var: uint8 h2 <- ((hv >> 57) & 0x7F) as uint8;
+        $var: uint8 h2 <- ((hv >&s 57) & 0x7F) as uint8;
         $var: uint64 pos <- hv & mask;
         $var: uint64 step <- 0;
         $while (step < cap) {
@@ -359,7 +359,7 @@ $impl: RustHashBrownTable[K, V] {
             $if (($cslf.count_len * 2) >= ncap) { ncap <- ncap * 2; }
             $cslf._rehash(ncap);
         }
-        $var: uint8 h2 <- ((hv >> 57) & 0x7F) as uint8;
+        $var: uint8 h2 <- ((hv >&s 57) & 0x7F) as uint8;
         $var: uint64 mask <- $cslf.ctrl.len() - 1;
         $var: uint64 pos <- hv & mask;
         $var: uint64 first_del <- DSA_NIL_U64;
@@ -457,13 +457,13 @@ $impl: RustDashMap[K, V] {
 
     $mtd: insert(k: K, v: V) -> Option[V] {
         $var: uint64 hv <- $cslf.hasher.hash_u64(k.hash() as uint64);
-        $var: uint64 sid <- (hv >> 48) & $cslf.shard_mask;
+        $var: uint64 sid <- (hv >&s 48) & $cslf.shard_mask;
         $ret $cslf.shards[sid].insert_unique(hv, k, v);
     }
 
     $mtd: get(k: K) -> Option[V] {
         $var: uint64 hv <- $cslf.hasher.hash_u64(k.hash() as uint64);
-        $var: uint64 sid <- (hv >> 48) & $cslf.shard_mask;
+        $var: uint64 sid <- (hv >&s 48) & $cslf.shard_mask;
         $ret $cslf.shards[sid].find(hv, k);
     }
 
@@ -473,7 +473,7 @@ $impl: RustDashMap[K, V] {
 
     $mtd: remove(k: K) -> Option[V] {
         $var: uint64 hv <- $cslf.hasher.hash_u64(k.hash() as uint64);
-        $var: uint64 sid <- (hv >> 48) & $cslf.shard_mask;
+        $var: uint64 sid <- (hv >&s 48) & $cslf.shard_mask;
         $ret $cslf.shards[sid].remove_entry(hv, k);
     }
 
@@ -987,7 +987,7 @@ $impl: RustImVector[T] {
         $var: uint64 cur <- $cslf.root;
         $var: uint64 lvl <- $cslf.shift;
         $while (lvl > 0) {
-            $var: uint64 slot <- (idx >> lvl) & 3;
+            $var: uint64 slot <- (idx >&s lvl) & 3;
             cur <- $cslf.nodes[cur].children[slot];
             lvl <- lvl - 2;
         }
@@ -1007,7 +1007,7 @@ $impl: RustImVector[T] {
         $var: $list[uint64] nch <- [];
         $var: uint64 i <- 0;
         $while (i < pool[cur].children.len()) { nch.push(pool[cur].children[i]); i <- i + 1; }
-        $var: uint64 slot <- (idx >> lvl) & 3;
+        $var: uint64 slot <- (idx >&s lvl) & 3;
         nch[slot] <- $cslf._set_path(pool, nch[slot], lvl - 2, idx, val);
         pool.push(_RustEcoImVecNode[T] { children: nch, items: [], is_leaf: false });
         $ret nid;
@@ -1039,7 +1039,7 @@ $impl: RustImVector[T] {
             $var: uint64 i <- 0;
             $while (i < pool[cur].children.len()) { nch.push(pool[cur].children[i]); i <- i + 1; }
         }
-        $var: uint64 slot <- (idx >> lvl) & 3;
+        $var: uint64 slot <- (idx >&s lvl) & 3;
         $var: uint64 sub_cur <- DSA_NIL_U64;
         $if (slot < nch.len()) { sub_cur <- nch[slot]; }
         $var: uint64 new_ch <- $cslf._push_path(pool, sub_cur, lvl - 2, idx, val);
@@ -1055,7 +1055,7 @@ $impl: RustImVector[T] {
             pool.push(_RustEcoImVecNode[T] { children: [], items: [v], is_leaf: true });
             $ret RustImVector[T] { nodes: pool, root: 0, shift: 0, count_len: 1 };
         }
-        $var: uint64 cap_at_shift <- (1 as uint64) << ($cslf.shift + 2);
+        $var: uint64 cap_at_shift <- (1 as uint64) <&s ($cslf.shift + 2);
         $var: uint64 cr <- $cslf.root;
         $var: uint64 cs <- $cslf.shift;
         $if ($cslf.count_len >= cap_at_shift) {
@@ -1160,8 +1160,8 @@ $impl: RustImHashMap[K, V] {
                 }
                 $ret Option[V]::None;
             }
-            $var: uint32 frag <- ((hv >> shift) & 15) as uint32;
-            $var: uint32 bit <- (1 as uint32) << frag;
+            $var: uint32 frag <- ((hv >&s shift) & 15) as uint32;
+            $var: uint32 bit <- (1 as uint32) <&s frag;
             $if (($cslf.nodes[cur].data_map & bit) != 0) {
                 $var: uint64 idx <- _rust_eco_popcnt_u32($cslf.nodes[cur].data_map & (bit - 1));
                 $if ($cslf.nodes[cur].entries[idx].hv == hv && $cslf.nodes[cur].entries[idx].key == k) {
@@ -1207,8 +1207,8 @@ $impl: RustImHashMap[K, V] {
             pool.push(_RustEcoHamtNode[K, V] { data_map: 0, node_map: 0, entries: nes, children: [], is_collision: true });
             $ret nid;
         }
-        $var: uint32 frag <- ((hv >> shift) & 15) as uint32;
-        $var: uint32 bit <- (1 as uint32) << frag;
+        $var: uint32 frag <- ((hv >&s shift) & 15) as uint32;
+        $var: uint32 bit <- (1 as uint32) <&s frag;
         $var: uint32 dm <- pool[cur].data_map;
         $var: uint32 nm <- pool[cur].node_map;
         $if ((dm & bit) != 0) {
@@ -1309,8 +1309,8 @@ $impl: RustImHashMap[K, V] {
             pool.push(_RustEcoHamtNode[K, V] { data_map: 0, node_map: 0, entries: nes, children: [], is_collision: true });
             $ret nid;
         }
-        $var: uint32 frag <- ((hv >> shift) & 15) as uint32;
-        $var: uint32 bit <- (1 as uint32) << frag;
+        $var: uint32 frag <- ((hv >&s shift) & 15) as uint32;
+        $var: uint32 bit <- (1 as uint32) <&s frag;
         $var: uint32 dm <- pool[cur].data_map;
         $var: uint32 nm <- pool[cur].node_map;
         $if ((dm & bit) != 0) {
@@ -1908,7 +1908,7 @@ $impl: RustKeyedPriorityQueue[K, P] {
     $mtd: _sift_up(idx_in: uint64) -> void {
         $var: uint64 idx <- idx_in;
         $while (idx > 0) {
-            $var: uint64 p <- (idx - 1) >> 1;
+            $var: uint64 p <- (idx - 1) >&s 1;
             $if ($cslf.heap[idx].prio > $cslf.heap[p].prio) { $cslf._swap(idx, p); idx <- p; }
             $else { $break; }
         }
@@ -1919,7 +1919,7 @@ $impl: RustKeyedPriorityQueue[K, P] {
         $var: uint64 idx <- idx_in;
         $while (true) {
             $var: uint64 best <- idx;
-            $var: uint64 l <- (idx << 1) + 1;
+            $var: uint64 l <- (idx <&s 1) + 1;
             $var: uint64 r <- l + 1;
             $if (l < n && $cslf.heap[l].prio > $cslf.heap[best].prio) { best <- l; }
             $if (r < n && $cslf.heap[r].prio > $cslf.heap[best].prio) { best <- r; }
@@ -2190,29 +2190,29 @@ $impl: RustBitVec {
     $mtd: len() -> uint64 { $ret $cslf.bit_len; }
     $mtd: is_empty() -> bool { $ret $cslf.bit_len == 0; }
     $mtd: push(bit: bool) -> void {
-        $var: uint64 w <- $cslf.bit_len >> 6;
+        $var: uint64 w <- $cslf.bit_len >&s 6;
         $while ($cslf.words.len() <= w) { $cslf.words.push(0); }
-        $if (bit) { $cslf.words[w] <- $cslf.words[w] | ((1 as uint64) << ($cslf.bit_len & 63)); }
+        $if (bit) { $cslf.words[w] <- $cslf.words[w] | ((1 as uint64) <&s ($cslf.bit_len & 63)); }
         $cslf.bit_len <- $cslf.bit_len + 1;
     }
     $mtd: pop() -> Option[bool] {
         $if ($cslf.bit_len == 0) { $ret Option[bool]::None; }
         $cslf.bit_len <- $cslf.bit_len - 1;
-        $var: uint64 w <- $cslf.bit_len >> 6;
-        $var: uint64 mask <- (1 as uint64) << ($cslf.bit_len & 63);
+        $var: uint64 w <- $cslf.bit_len >&s 6;
+        $var: uint64 mask <- (1 as uint64) <&s ($cslf.bit_len & 63);
         $var: bool b <- ($cslf.words[w] & mask) != 0;
         $cslf.words[w] <- $cslf.words[w] & (~mask);
         $ret Option[bool]::Some(b);
     }
     $mtd: get(idx: uint64) -> Option[bool] {
         $if (idx >= $cslf.bit_len) { $ret Option[bool]::None; }
-        $ret Option[bool]::Some((($cslf.words[idx >> 6] >> (idx & 63)) & 1) != 0);
+        $ret Option[bool]::Some((($cslf.words[idx >&s 6] >&s (idx & 63)) & 1) != 0);
     }
     $mtd: set(idx: uint64, val: bool) -> bool {
         $if (idx >= $cslf.bit_len) { $ret false; }
-        $var: uint64 mask <- (1 as uint64) << (idx & 63);
-        $if (val) { $cslf.words[idx >> 6] <- $cslf.words[idx >> 6] | mask; }
-        $else { $cslf.words[idx >> 6] <- $cslf.words[idx >> 6] & (~mask); }
+        $var: uint64 mask <- (1 as uint64) <&s (idx & 63);
+        $if (val) { $cslf.words[idx >&s 6] <- $cslf.words[idx >&s 6] | mask; }
+        $else { $cslf.words[idx >&s 6] <- $cslf.words[idx >&s 6] & (~mask); }
         $ret true;
     }
     $mtd: count_ones() -> uint64 {
@@ -2225,7 +2225,7 @@ $impl: RustBitVec {
     $mtd: first_one() -> Option[uint64] {
         $var: uint64 i <- 0;
         $while (i < $cslf.bit_len) {
-            $if ((($cslf.words[i >> 6] >> (i & 63)) & 1) != 0) { $ret Option[uint64]::Some(i); }
+            $if ((($cslf.words[i >&s 6] >&s (i & 63)) & 1) != 0) { $ret Option[uint64]::Some(i); }
             i <- i + 1;
         }
         $ret Option[uint64]::None;

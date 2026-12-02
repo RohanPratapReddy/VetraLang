@@ -93,8 +93,8 @@ $impl: RegistrarManifest {
 
     # Dynamic MSB 0x82 package word
     $mtd: pack_0x82_word64(pkg_idx: uint32) -> uint64 {
-        $var: uint32 hdr <- ((($cslf.vmem_tier as uint32) & 0x0F) << 12) | 0x001;
-        $ret 0x8200000000000000 | (((hdr & 0x00FFFFFF) as uint64) << 32) | (pkg_idx as uint64);
+        $var: uint32 hdr <- ((($cslf.vmem_tier as uint32) & 0x0F) <&s 12) | 0x001;
+        $ret 0x8200000000000000 | (((hdr & 0x00FFFFFF) as uint64) <&s 32) | (pkg_idx as uint64);
     }
 }
 
@@ -187,10 +187,10 @@ $struct: ImportBinding {
 
 $impl: ImportBinding {
     $mtd: pack_0x83_word64() -> uint64 {
-        $var: uint32 hdr <- ((($cslf.exec_class as uint32) & 0x03) << 16)
-            | ((($cslf.visibility as uint32) & 0x03) << 12)
-            | ((($cslf.translated as uint32) & 0x01) << 8);
-        $ret 0x8300000000000000 | (((hdr & 0x00FFFFFF) as uint64) << 32) | ($cslf.import_ord as uint64);
+        $var: uint32 hdr <- ((($cslf.exec_class as uint32) & 0x03) <&s 16)
+            | ((($cslf.visibility as uint32) & 0x03) <&s 12)
+            | ((($cslf.translated as uint32) & 0x01) <&s 8);
+        $ret 0x8300000000000000 | (((hdr & 0x00FFFFFF) as uint64) <&s 32) | ($cslf.import_ord as uint64);
     }
 }
 
@@ -240,7 +240,7 @@ $fn: vpackage_smoke_test() -> bool {
     $if (!v2.satisfies_caret(&v1) || v2.satisfies_tilde(&v1)) { $ret false; }
     $if (RegistrarManifest::new(101, v1, 2, false).is_ok()) { $ret false; }
     $var: RegistrarManifest rm <- RegistrarManifest::new(101, v1, 42, false).unwrap();
-    $if ((rm.pack_0x82_word64(1) >> 56) != 0x82) { $ret false; }
+    $if ((rm.pack_0x82_word64(1) >&s 56) != 0x82) { $ret false; }
 
     $var: DepGraph dg <- DepGraph::new(3);
     dg.add_dep(0, 1);
@@ -252,7 +252,7 @@ $fn: vpackage_smoke_test() -> bool {
     $if (res.add_import(999, ImportExecClass::Async, VisibilityKind::Private, false).is_ok()) { $ret false; }
     $var: uint64 w83 <- res.add_import(999, ImportExecClass::Async, VisibilityKind::Public, true).unwrap();
     $var: uint64 w84 <- res.add_export(888).unwrap();
-    $ret ((w83 >> 56) == 0x83) && ((w84 >> 56) == 0x84);
+    $ret ((w83 >&s 56) == 0x83) && ((w84 >&s 56) == 0x84);
 }
 
 $export: $all;

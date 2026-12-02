@@ -156,7 +156,7 @@ $fn: _je_mul_mod(a: uint64, b: uint64, m: uint64) -> uint64 {
             res <- _je_add_mod(res, x, m);
         }
         x <- _je_add_mod(x, x, m);
-        y <- y >> 1;
+        y <- y >&s 1;
     }
     $ret res;
 }
@@ -169,7 +169,7 @@ $fn: _je_pow_mod(base_in: uint64, exp_in: uint64, m: uint64) -> uint64 {
     $while (e > 0) {
         $if ((e & 1) != 0) { res <- _je_mul_mod(res, base, m); }
         base <- _je_mul_mod(base, base, m);
-        e <- e >> 1;
+        e <- e >&s 1;
     }
     $ret res;
 }
@@ -242,9 +242,9 @@ $fn: _je_sort_i64(xs: &mut $list[int64]) -> void {
 
 $fn: _je_mix64(z_in: uint64) -> uint64 {
     $var: uint64 z <- z_in + 0x9E3779B97F4A7C15;
-    z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
-    z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
-    $ret z ^ (z >> 31);
+    z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >&s 31);
 }
 
 # ============================================================================
@@ -312,14 +312,14 @@ $fn: guava_sets_power_set[T](xs: &$list[T]) -> Result[$list[$list[T]], AlgoError
     $if (n > 20) {
         $ret Result[$list[$list[T]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
-    $var: uint64 total <- 1 << n;
+    $var: uint64 total <- 1 <&s n;
     $var: $list[$list[T]] out <- [];
     $var: uint64 mask <- 0;
     $while (mask < total) {
         $var: $list[T] sub <- [];
         $var: uint64 b <- 0;
         $while (b < n) {
-            $if (((mask >> b) & 1) != 0) {
+            $if (((mask >&s b) & 1) != 0) {
                 sub.push(elems[b]);
             }
             b <- b + 1;
@@ -503,7 +503,7 @@ $fn: guava_math_log2_floor(x_in: uint64) -> Result[uint64, AlgoError] {
     $var: uint64 x <- x_in;
     $var: uint64 lg <- 0;
     $while (x > 1) {
-        x <- x >> 1;
+        x <- x >&s 1;
         lg <- lg + 1;
     }
     $ret Result[uint64, AlgoError]::Ok(lg);
@@ -515,7 +515,7 @@ $fn: guava_math_sqrt_floor(x: uint64) -> uint64 {
     $var: uint64 hi <- algo_min_u64(x, 4294967295);
     $var: uint64 ans <- 1;
     $while (lo <= hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (mid <= x / mid) {
             ans <- mid;
             lo <- mid + 1;
@@ -700,7 +700,7 @@ $fn: commons_math_is_prime(n: uint64) -> bool {
     $var: uint64 d <- n - 1;
     $var: uint32 s <- 0;
     $while ((d & 1) == 0) {
-        d <- d >> 1;
+        d <- d >&s 1;
         s <- s + 1;
     }
     i <- 0;
@@ -753,7 +753,7 @@ $fn: commons_math_prime_factors(n_in: uint64) -> Result[$list[uint64], AlgoError
     $var: $list[uint64] out <- [];
     $if (n_in == 1) { $ret Result[$list[uint64], AlgoError]::Ok(out); }
     $var: uint64 n <- n_in;
-    $while ((n & 1) == 0) { out.push(2); n <- n >> 1; }
+    $while ((n & 1) == 0) { out.push(2); n <- n >&s 1; }
     $while ((n % 3) == 0) { out.push(3); n <- n / 3; }
     $var: uint64 f <- 5;
     $while (f <= 100000 && f <= (n / f)) {
@@ -1431,10 +1431,10 @@ $fn: commons_math_fft_power_spectrum(signal: &$list[float64]) -> Result[$list[fl
     i <- 1;
     $var: uint64 j <- 0;
     $while (i < n) {
-        $var: uint64 bit <- n >> 1;
+        $var: uint64 bit <- n >&s 1;
         $while ((j & bit) != 0) {
             j <- j ^ bit;
-            bit <- bit >> 1;
+            bit <- bit >&s 1;
         }
         j <- j ^ bit;
         $if (i < j) {
@@ -1450,7 +1450,7 @@ $fn: commons_math_fft_power_spectrum(signal: &$list[float64]) -> Result[$list[fl
         $var: float64 ang <- -_JE_TAU / (len as float64);
         $var: float64 wlen_re <- _je_cos(ang);
         $var: float64 wlen_im <- _je_sin(ang);
-        $var: uint64 half <- len >> 1;
+        $var: uint64 half <- len >&s 1;
         $var: uint64 idx <- 0;
         $while (idx < n) {
             $var: float64 w_re <- 1.0;
@@ -1475,7 +1475,7 @@ $fn: commons_math_fft_power_spectrum(signal: &$list[float64]) -> Result[$list[fl
             }
             idx <- idx + len;
         }
-        len <- len << 1;
+        len <- len <&s 1;
     }
 
     $var: $list[float64] power <- [];
@@ -2018,7 +2018,7 @@ $fn: jgrapht_color_refinement_hashes(n: uint64, edges: &$list[AlgoEdge], rounds:
             $var: uint64 h <- _je_mix64(colors[i] ^ 0x517CC1B727220A95);
             j <- 0;
             $while (j < nb_cols.len()) {
-                h <- _je_mix64(h ^ (nb_cols[j] + 0x9E3779B97F4A7C15 + (h << 6) + (h >> 2)));
+                h <- _je_mix64(h ^ (nb_cols[j] + 0x9E3779B97F4A7C15 + (h <&s 6) + (h >&s 2)));
                 j <- j + 1;
             }
             nxt.push(h);

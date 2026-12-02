@@ -418,7 +418,7 @@ $fn: bitset_dispatch_first_set(mask: uint64) -> uint8 {
     $var: uint8 idx <- 0;
     $var: uint64 m <- mask;
     $while ((m & 1) == 0 && idx < 64) {
-        m <- m >> 1;
+        m <- m >&s 1;
         idx <- idx + 1;
     }
     $ret idx;
@@ -1604,8 +1604,8 @@ $fn: nfa_epsilon_closure(g: &NfaGraph, initial_mask: uint64) -> uint64 {
         $while (i < g.transitions.len()) {
             $var: AutomatonTransition tr <- g.transitions[i];
             $if (tr.is_epsilon && tr.from_id < 64 && tr.to_id < 64) {
-                $var: uint64 fbit <- (1 as uint64) << (tr.from_id as uint64);
-                $var: uint64 tbit <- (1 as uint64) << (tr.to_id as uint64);
+                $var: uint64 fbit <- (1 as uint64) <&s (tr.from_id as uint64);
+                $var: uint64 tbit <- (1 as uint64) <&s (tr.to_id as uint64);
                 $if ((closure & fbit) != 0 && (closure & tbit) == 0) {
                     closure <- closure | tbit;
                     changed <- true;
@@ -1623,9 +1623,9 @@ $fn: nfa_step_bitset(g: &NfaGraph, active_mask: uint64, sym: uint32) -> uint64 {
     $while (i < g.transitions.len()) {
         $var: AutomatonTransition tr <- g.transitions[i];
         $if (!tr.is_epsilon && tr.from_id < 64 && tr.to_id < 64) {
-            $var: uint64 fbit <- (1 as uint64) << (tr.from_id as uint64);
+            $var: uint64 fbit <- (1 as uint64) <&s (tr.from_id as uint64);
             $if ((active_mask & fbit) != 0 && sym >= tr.sym_lo && sym <= tr.sym_hi) {
-                next_mask <- next_mask | ((1 as uint64) << (tr.to_id as uint64));
+                next_mask <- next_mask | ((1 as uint64) <&s (tr.to_id as uint64));
             }
         }
         i <- i + 1;
@@ -1636,7 +1636,7 @@ $fn: nfa_step_bitset(g: &NfaGraph, active_mask: uint64, sym: uint32) -> uint64 {
 $fn: nfa_any_accept(g: &NfaGraph, active_mask: uint64) -> bool {
     $var: uint64 i <- 0;
     $while (i < g.states.len() && i < 64) {
-        $if (g.states[i].is_accept && ((active_mask & ((1 as uint64) << i)) != 0)) {
+        $if (g.states[i].is_accept && ((active_mask & ((1 as uint64) <&s i)) != 0)) {
             $ret true;
         }
         i <- i + 1;
@@ -1646,7 +1646,7 @@ $fn: nfa_any_accept(g: &NfaGraph, active_mask: uint64) -> bool {
 
 $fn: nfa_matches(g: &NfaGraph, input: &$list[uint32]) -> bool {
     $if (g.states.len() == 0 || g.start_state >= 64) { $ret false; }
-    $var: uint64 active <- nfa_epsilon_closure(g, (1 as uint64) << (g.start_state as uint64));
+    $var: uint64 active <- nfa_epsilon_closure(g, (1 as uint64) <&s (g.start_state as uint64));
     $var: uint64 i <- 0;
     $while (i < input.len()) {
         active <- nfa_step_bitset(g, active, input[i]);
@@ -1667,7 +1667,7 @@ $fn: nfa_to_dfa_subset(g: &NfaGraph, alphabet_size: uint32) -> DfaGraph {
         $ret DfaGraph { states: [], alphabet_size: alphabet_size, table: [], mealy_outputs: [], start_state: 0 };
     }
 
-    $var: uint64 init_mask <- nfa_epsilon_closure(g, (1 as uint64) << (g.start_state as uint64));
+    $var: uint64 init_mask <- nfa_epsilon_closure(g, (1 as uint64) <&s (g.start_state as uint64));
     dfa_masks.push(init_mask);
     dfa_states.push(AutomatonState { id: 0, is_accept: nfa_any_accept(g, init_mask), moore_out: 0 });
 
@@ -1996,16 +1996,16 @@ $cls: ($name <- "Xoshiro256Rng") {
         $var: uint64 x <- this.s0;
         $var: uint64 y <- this.s1;
         this.s0 <- y;
-        x <- x ^ (x << 23);
-        x <- x ^ (x >> 17);
-        x <- x ^ y ^ (y >> 26);
+        x <- x ^ (x <&s 23);
+        x <- x ^ (x >&s 17);
+        x <- x ^ y ^ (y >&s 26);
         this.s1 <- x;
         $ret x + y;
     }
 
     $mtd: next_f64() -> float64 {
         # Uniform in [0, 1) using top 53 bits
-        $var: uint64 u <- this.next_u64() >> 11;
+        $var: uint64 u <- this.next_u64() >&s 11;
         $ret (u as float64) / 9007199254740992.0;
     }
 }

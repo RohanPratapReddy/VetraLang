@@ -94,7 +94,7 @@ $impl: PriorityQueue[T, Ctr, Cmp] {
         $var: uint64 idx <- idx_in;
         $var: T item <- $cslf.heap[idx];
         $while (idx > 0) {
-            $var: uint64 parent <- (idx - 1) >> 1;
+            $var: uint64 parent <- (idx - 1) >&s 1;
             $if ($cslf._higher_priority(item, $cslf.heap[parent])) {
                 $cslf.heap[idx] <- $cslf.heap[parent];
                 idx <- parent;
@@ -108,11 +108,11 @@ $impl: PriorityQueue[T, Ctr, Cmp] {
     $mtd: _sift_down(idx_in: uint64) -> void {
         $var: uint64 idx <- idx_in;
         $var: uint64 n <- $cslf.heap.len();
-        $var: uint64 half <- n >> 1;
+        $var: uint64 half <- n >&s 1;
         $if (idx >= half) { $ret; }
         $var: T item <- $cslf.heap[idx];
         $while (idx < half) {
-            $var: uint64 child <- (idx << 1) + 1;
+            $var: uint64 child <- (idx <&s 1) + 1;
             $var: uint64 right <- child + 1;
             $if (right < n && $cslf._higher_priority($cslf.heap[right], $cslf.heap[child])) {
                 child <- right;
@@ -129,7 +129,7 @@ $impl: PriorityQueue[T, Ctr, Cmp] {
 
     $mtd: _floyd_heapify() -> void {
         $var: uint64 n <- $cslf.heap.len();
-        $var: uint64 i <- n >> 1;
+        $var: uint64 i <- n >&s 1;
         $while (i > 0) {
             i <- i - 1;
             $cslf._sift_down(i);

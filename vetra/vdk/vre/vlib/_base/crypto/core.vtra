@@ -181,89 +181,89 @@ $fn: zeroize_bytes(buf: &mut $list[uint8]) -> void {
 $fn: crypto_rotl32(x: uint32, n: uint32) -> uint32 {
     $var: uint32 s <- n & 31;
     $if (s == 0) { $ret x; }
-    $ret (x << s) | (x >> (32 - s));
+    $ret (x <&s s) | (x >&s (32 - s));
 }
 
 $fn: crypto_rotr32(x: uint32, n: uint32) -> uint32 {
     $var: uint32 s <- n & 31;
     $if (s == 0) { $ret x; }
-    $ret (x >> s) | (x << (32 - s));
+    $ret (x >&s s) | (x <&s (32 - s));
 }
 
 $fn: crypto_rotl64(x: uint64, n: uint32) -> uint64 {
     $var: uint32 s <- n & 63;
     $if (s == 0) { $ret x; }
-    $ret (x << s) | (x >> (64 - s));
+    $ret (x <&s s) | (x >&s (64 - s));
 }
 
 $fn: crypto_rotr64(x: uint64, n: uint32) -> uint64 {
     $var: uint32 s <- n & 63;
     $if (s == 0) { $ret x; }
-    $ret (x >> s) | (x << (64 - s));
+    $ret (x >&s s) | (x <&s (64 - s));
 }
 
 $fn: crypto_load32_le(b: &$list[uint8], off: uint64) -> uint32 {
     $ret (b[off] as uint32)
-        | ((b[off + 1] as uint32) << 8)
-        | ((b[off + 2] as uint32) << 16)
-        | ((b[off + 3] as uint32) << 24);
+        | ((b[off + 1] as uint32) <&s 8)
+        | ((b[off + 2] as uint32) <&s 16)
+        | ((b[off + 3] as uint32) <&s 24);
 }
 
 $fn: crypto_load32_be(b: &$list[uint8], off: uint64) -> uint32 {
-    $ret ((b[off] as uint32) << 24)
-        | ((b[off + 1] as uint32) << 16)
-        | ((b[off + 2] as uint32) << 8)
+    $ret ((b[off] as uint32) <&s 24)
+        | ((b[off + 1] as uint32) <&s 16)
+        | ((b[off + 2] as uint32) <&s 8)
         | (b[off + 3] as uint32);
 }
 
 $fn: crypto_load64_le(b: &$list[uint8], off: uint64) -> uint64 {
     $var: uint64 lo <- crypto_load32_le(b, off) as uint64;
     $var: uint64 hi <- crypto_load32_le(b, off + 4) as uint64;
-    $ret lo | (hi << 32);
+    $ret lo | (hi <&s 32);
 }
 
 $fn: crypto_load64_be(b: &$list[uint8], off: uint64) -> uint64 {
     $var: uint64 hi <- crypto_load32_be(b, off) as uint64;
     $var: uint64 lo <- crypto_load32_be(b, off + 4) as uint64;
-    $ret (hi << 32) | lo;
+    $ret (hi <&s 32) | lo;
 }
 
 $fn: crypto_push32_le(out: &mut $list[uint8], v: uint32) -> void {
     out.push((v & 0xFF) as uint8);
-    out.push(((v >> 8) & 0xFF) as uint8);
-    out.push(((v >> 16) & 0xFF) as uint8);
-    out.push(((v >> 24) & 0xFF) as uint8);
+    out.push(((v >&s 8) & 0xFF) as uint8);
+    out.push(((v >&s 16) & 0xFF) as uint8);
+    out.push(((v >&s 24) & 0xFF) as uint8);
 }
 
 $fn: crypto_push32_be(out: &mut $list[uint8], v: uint32) -> void {
-    out.push(((v >> 24) & 0xFF) as uint8);
-    out.push(((v >> 16) & 0xFF) as uint8);
-    out.push(((v >> 8) & 0xFF) as uint8);
+    out.push(((v >&s 24) & 0xFF) as uint8);
+    out.push(((v >&s 16) & 0xFF) as uint8);
+    out.push(((v >&s 8) & 0xFF) as uint8);
     out.push((v & 0xFF) as uint8);
 }
 
 $fn: crypto_push64_le(out: &mut $list[uint8], v: uint64) -> void {
     crypto_push32_le(out, (v & 0xFFFFFFFF) as uint32);
-    crypto_push32_le(out, ((v >> 32) & 0xFFFFFFFF) as uint32);
+    crypto_push32_le(out, ((v >&s 32) & 0xFFFFFFFF) as uint32);
 }
 
 $fn: crypto_push64_be(out: &mut $list[uint8], v: uint64) -> void {
-    crypto_push32_be(out, ((v >> 32) & 0xFFFFFFFF) as uint32);
+    crypto_push32_be(out, ((v >&s 32) & 0xFFFFFFFF) as uint32);
     crypto_push32_be(out, (v & 0xFFFFFFFF) as uint32);
 }
 
 $fn: crypto_mul128_pair(a: uint64, b: uint64) -> $list[uint64] {
     $var: uint64 a_lo <- a & 0xFFFFFFFF;
-    $var: uint64 a_hi <- a >> 32;
+    $var: uint64 a_hi <- a >&s 32;
     $var: uint64 b_lo <- b & 0xFFFFFFFF;
-    $var: uint64 b_hi <- b >> 32;
+    $var: uint64 b_hi <- b >&s 32;
     $var: uint64 p0 <- a_lo * b_lo;
     $var: uint64 p1 <- a_lo * b_hi;
     $var: uint64 p2 <- a_hi * b_lo;
     $var: uint64 p3 <- a_hi * b_hi;
-    $var: uint64 mid <- (p0 >> 32) + (p1 & 0xFFFFFFFF) + (p2 & 0xFFFFFFFF);
-    $var: uint64 lo <- (p0 & 0xFFFFFFFF) | ((mid & 0xFFFFFFFF) << 32);
-    $var: uint64 hi <- p3 + (p1 >> 32) + (p2 >> 32) + (mid >> 32);
+    $var: uint64 mid <- (p0 >&s 32) + (p1 & 0xFFFFFFFF) + (p2 & 0xFFFFFFFF);
+    $var: uint64 lo <- (p0 & 0xFFFFFFFF) | ((mid & 0xFFFFFFFF) <&s 32);
+    $var: uint64 hi <- p3 + (p1 >&s 32) + (p2 >&s 32) + (mid >&s 32);
     $ret [lo, hi];
 }
 

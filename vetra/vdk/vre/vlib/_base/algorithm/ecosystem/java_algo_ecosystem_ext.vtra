@@ -1116,7 +1116,7 @@ $fn: jgrapht_held_karp_tsp(dist: &$list[$list[float64]]) -> Result[JGraphTTspRes
         $if (dist[i].len() != n) { $ret Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
         i <- i + 1;
     }
-    $var: uint64 full_mask <- (1 << n) - 1;
+    $var: uint64 full_mask <- (1 <&s n) - 1;
     $var: $list[$list[float64]] dp <- [];
     $var: $list[$list[uint64]] parent <- [];
     $var: uint64 m <- 0;
@@ -1135,11 +1135,11 @@ $fn: jgrapht_held_karp_tsp(dist: &$list[$list[float64]]) -> Result[JGraphTTspRes
         $if ((m & 1) != 0) {
             $var: uint64 u <- 0;
             $while (u < n) {
-                $if (((m & (1 << u)) != 0) && (dp[m][u] < ALGO_INF_F64)) {
+                $if (((m & (1 <&s u)) != 0) && (dp[m][u] < ALGO_INF_F64)) {
                     $var: uint64 v <- 1;
                     $while (v < n) {
-                        $if ((m & (1 << v)) == 0) {
-                            $var: uint64 nm <- m | (1 << v);
+                        $if ((m & (1 <&s v)) == 0) {
+                            $var: uint64 nm <- m | (1 <&s v);
                             $var: float64 cand <- dp[m][u] + dist[u][v];
                             $if (cand < dp[nm][v]) {
                                 dp[nm][v] <- cand;
@@ -1169,7 +1169,7 @@ $fn: jgrapht_held_karp_tsp(dist: &$list[$list[float64]]) -> Result[JGraphTTspRes
     $while (cur_u != 0) {
         rev.push(cur_u);
         $var: uint64 prev_u <- parent[cur_mask][cur_u];
-        cur_mask <- cur_mask ^ (1 << cur_u);
+        cur_mask <- cur_mask ^ (1 <&s cur_u);
         cur_u <- prev_u;
     }
     rev.push(0);
@@ -1282,7 +1282,7 @@ $fn: jgrapht_lca_binary_lifting(
     }
     $var: $list[$list[AlgoEdge]] adj <- _jext_build_adj(n, edges, false)?;
     $var: uint64 max_log <- 1;
-    $while ((1 << max_log) <= n) { max_log <- max_log + 1; }
+    $while ((1 <&s max_log) <= n) { max_log <- max_log + 1; }
     $var: $list[uint64] depth <- [];
     $var: $list[bool] vis <- [];
     $var: $list[$list[uint64]] up <- [];
@@ -1329,7 +1329,7 @@ $fn: jgrapht_lca_binary_lifting(
     $var: uint64 diff <- depth[u] - depth[v];
     k <- 0;
     $while (k < max_log) {
-        $if (((diff >> k) & 1) != 0) { u <- up[u][k]; }
+        $if (((diff >&s k) & 1) != 0) { u <- up[u][k]; }
         k <- k + 1;
     }
     $if (u == v) { $ret Ok(u); }
@@ -1767,8 +1767,8 @@ $fn: commons_fft_transform(data: &$list[CommonsComplex], inverse: bool = false) 
     $var: uint64 j <- 0;
     i <- 1;
     $while (i < n) {
-        $var: uint64 bit <- n >> 1;
-        $while ((j & bit) != 0) { j <- j ^ bit; bit <- bit >> 1; }
+        $var: uint64 bit <- n >&s 1;
+        $while ((j & bit) != 0) { j <- j ^ bit; bit <- bit >&s 1; }
         j <- j ^ bit;
         $if (i < j) { $var: CommonsComplex t <- a[i]; a[i] <- a[j]; a[j] <- t; }
         i <- i + 1;

@@ -121,7 +121,7 @@ $fn: rust_slice_binary_search_by[T](xs: &$list[T], cmp_target: $fn(T) -> AlgoOrd
     $var: uint64 lo <- 0;
     $var: uint64 hi <- xs.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $match: cmp_target(xs[mid]) {
             AlgoOrdering::Less    => { lo <- mid + 1; },
             AlgoOrdering::Greater => { hi <- mid; },
@@ -173,7 +173,7 @@ $fn: rust_slice_select_nth_unstable[T](xs: &mut $list[T], index: uint64) -> Resu
     $var: uint64 lo <- 0;
     $var: uint64 hi <- n;
     $while (lo + 1 < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         _rust_swap[T](xs, mid, hi - 1);
         $var: T pivot <- xs[hi - 1];
         $var: uint64 store <- lo;
@@ -201,7 +201,7 @@ $fn: rust_slice_partition_point[T](xs: &$list[T], pred: $fn(T) -> bool) -> uint6
     $var: uint64 lo <- 0;
     $var: uint64 hi <- xs.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (pred(xs[mid])) {
             lo <- mid + 1;
         } $else {
@@ -544,9 +544,9 @@ $fn: _rust_kmerge_sift_down[T](heap: &mut $list[_RustKMergeCursor], lists: &$lis
     $var: uint64 root <- root_in;
     $var: _RustKMergeCursor item <- heap[root];
     $var: T item_val <- lists[item.list_idx][item.elem_idx];
-    $var: uint64 half <- n >> 1;
+    $var: uint64 half <- n >&s 1;
     $while (root < half) {
-        $var: uint64 child <- (root << 1) + 1;
+        $var: uint64 child <- (root <&s 1) + 1;
         $var: uint64 right <- child + 1;
         $if (right < n) {
             $var: _RustKMergeCursor rc <- heap[right];
@@ -578,7 +578,7 @@ $fn: rust_itertools_kmerge[T](lists: &$list[$list[T]]) -> $list[T] {
     }
     $var: uint64 hlen <- heap.len();
     $if (hlen > 1) {
-        $var: uint64 h <- hlen >> 1;
+        $var: uint64 h <- hlen >&s 1;
         $while (h > 0) {
             h <- h - 1;
             _rust_kmerge_sift_down[T](&mut heap, lists, h);
@@ -682,9 +682,9 @@ $fn: rust_itertools_exactly_one[T](xs: &$list[T]) -> Result[T, IterError] {
 $fn: _rust_sift_down_extremum[T](heap: &mut $list[T], count: uint64, root_in: uint64, is_max_heap: bool) -> void {
     $var: uint64 root <- root_in;
     $var: T val <- heap[root];
-    $var: uint64 half <- count >> 1;
+    $var: uint64 half <- count >&s 1;
     $while (root < half) {
-        $var: uint64 child <- (root << 1) + 1;
+        $var: uint64 child <- (root <&s 1) + 1;
         $var: uint64 right <- child + 1;
         $if (right < count) {
             $var: bool pick_right <- false;
@@ -718,7 +718,7 @@ $fn: rust_itertools_k_smallest[T](xs: &$list[T], k: uint64) -> $list[T] {
     $var: uint64 lim <- algo_min_u64(k, n);
     $var: uint64 i <- 0;
     $while (i < lim) { heap.push(xs[i]); i <- i + 1; }
-    $var: uint64 h <- lim >> 1;
+    $var: uint64 h <- lim >&s 1;
     $while (h > 0) {
         h <- h - 1;
         _rust_sift_down_extremum[T](&mut heap, lim, h, true);
@@ -746,7 +746,7 @@ $fn: rust_itertools_k_largest[T](xs: &$list[T], k: uint64) -> $list[T] {
     $var: uint64 lim <- algo_min_u64(k, n);
     $var: uint64 i <- 0;
     $while (i < lim) { heap.push(xs[i]); i <- i + 1; }
-    $var: uint64 h <- lim >> 1;
+    $var: uint64 h <- lim >&s 1;
     $while (h > 0) {
         h <- h - 1;
         _rust_sift_down_extremum[T](&mut heap, lim, h, false);

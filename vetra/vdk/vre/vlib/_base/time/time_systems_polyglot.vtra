@@ -168,8 +168,8 @@ $struct: GoDualClockTime {
 
 $impl: GoDualClockTime {
     $fn: new_monotonic(unix_sec: int64, nsec: uint32, mono_ns: int64, loc_offset_sec: int64) -> GoDualClockTime {
-        $var: uint64 w <- (1 $as uint64) << 63;
-        w <- w | (((unix_sec $as uint64) & 8589934591) << 30) | (nsec $as uint64);
+        $var: uint64 w <- (1 $as uint64) <&s 63;
+        w <- w | (((unix_sec $as uint64) & 8589934591) <&s 30) | (nsec $as uint64);
         $ret GoDualClockTime {
             wall: w,
             ext: mono_ns,
@@ -327,8 +327,8 @@ $impl: TokioHashedWheelTimer6x64 {
         $if (deadline_ms > $cslf.elapsed_ms) { delta <- deadline_ms - $cslf.elapsed_ms; }
         $var: uint32 lvl <- $cslf.level_for_delta(delta);
         $var: uint32 shift <- lvl * 6;
-        $var: uint32 slot <- ((deadline_ms >> shift) & 63) $as uint32;
-        $var: uint64 bit <- (1 $as uint64) << slot;
+        $var: uint32 slot <- ((deadline_ms >&s shift) & 63) $as uint32;
+        $var: uint64 bit <- (1 $as uint64) <&s slot;
         $cslf.level_occupied_masks[lvl] <- $cslf.level_occupied_masks[lvl] | bit;
         $cslf.entries.push(_TimSysWheelBucket {
             level: lvl,

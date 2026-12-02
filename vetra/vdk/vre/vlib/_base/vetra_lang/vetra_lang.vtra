@@ -162,9 +162,9 @@ $impl: VetraDtypeAbi32 {
     }
 
     $mtd: pack_d32() -> uint32 {
-        $ret (($cslf.type_nibble as uint32) << 28)
-            | (($cslf.bitset3 as uint32) << 25)
-            | (($cslf.count17 as uint32) << 8)
+        $ret (($cslf.type_nibble as uint32) <&s 28)
+            | (($cslf.bitset3 as uint32) <&s 25)
+            | (($cslf.count17 as uint32) <&s 8)
             | ($cslf.var8 as uint32);
     }
 
@@ -174,9 +174,9 @@ $impl: VetraDtypeAbi32 {
 
     $fn: unpack_d32(d32: uint32) -> VetraDtypeAbi32 {
         $ret VetraDtypeAbi32 {
-            type_nibble: ((d32 >> 28) & 0x0F) as uint8,
-            bitset3: ((d32 >> 25) & 0x07) as uint8,
-            count17: (d32 >> 8) & 0x1FFFF,
+            type_nibble: ((d32 >&s 28) & 0x0F) as uint8,
+            bitset3: ((d32 >&s 25) & 0x07) as uint8,
+            count17: (d32 >&s 8) & 0x1FFFF,
             var8: (d32 & 0xFF) as uint8
         };
     }
@@ -307,7 +307,7 @@ $fn: vetra_lang_smoke_test() -> bool {
     $if (sc.len() != 3 || sc[2] != 6.0) { $ret false; }
 
     $var: VetraDtypeAbi32 dt <- VetraDtypeAbi32::new(6, 0, 32, 0);
-    $if ((dt.pack_0x21_word64() >> 56) != 0x21) { $ret false; }
+    $if ((dt.pack_0x21_word64() >&s 56) != 0x21) { $ret false; }
 
     $var: VetraStateMachineV2 fsm <- VetraStateMachineV2::new(0, 99);
     fsm.add_transition(0, 1, 777, 1);

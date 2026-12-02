@@ -327,9 +327,9 @@ $fn: diag_core_smoke_test() -> bool {
         && (ReplError::ERR_REPL_THEME_CONTRAST as uint16) == 14672;
 }
 
-// ============================================================================
-// VBF v2.2 56-bit Error Band Reference (MSB 0x00: [0x00:8 | ns:24 | local:32])
-// ============================================================================
+# ============================================================================
+# VBF v2.2 56-bit Error Band Reference (MSB 0x00: [0x00:8 | ns:24 | local:32])
+# ============================================================================
 
 $struct: DiagVbfErrorRef {
     uint64 word64;
@@ -342,7 +342,7 @@ $impl: DiagVbfErrorRef {
         $if (ns24 > 16777215) {
             $ret Result[DiagVbfErrorRef, LintError]::Err(LintError::ERR_LINT_POSITION_OUT_OF_RANGE);
         }
-        $var: uint64 w <- (((ns24 & 0x00FFFFFF) as uint64) << 32) | (local_code as uint64);
+        $var: uint64 w <- (((ns24 & 0x00FFFFFF) as uint64) <&s 32) | (local_code as uint64);
         $ret Result[DiagVbfErrorRef, LintError]::Ok(DiagVbfErrorRef {
             word64: w,
             ns24: ns24,
@@ -351,12 +351,12 @@ $impl: DiagVbfErrorRef {
     }
 
     $fn: unpack(word64: uint64) -> Result[DiagVbfErrorRef, LintError] {
-        $if (((word64 >> 56) & 0xFF) != 0) {
+        $if (((word64 >&s 56) & 0xFF) != 0) {
             $ret Result[DiagVbfErrorRef, LintError]::Err(LintError::ERR_LINT_POSITION_OUT_OF_RANGE);
         }
         $ret Result[DiagVbfErrorRef, LintError]::Ok(DiagVbfErrorRef {
             word64: word64,
-            ns24: ((word64 >> 32) & 0x00FFFFFF) as uint32,
+            ns24: ((word64 >&s 32) & 0x00FFFFFF) as uint32,
             local_code: (word64 & 0xFFFFFFFF) as uint32
         });
     }

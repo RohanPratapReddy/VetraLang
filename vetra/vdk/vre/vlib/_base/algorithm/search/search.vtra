@@ -13,10 +13,10 @@ $import: ../core;
 $fn: _srch_isqrt_u64(n: uint64) -> uint64 {
     $if (n < 2) { $ret n; }
     $var: uint64 x <- n;
-    $var: uint64 y <- (x + 1) >> 1;
+    $var: uint64 y <- (x + 1) >&s 1;
     $while (y < x) {
         x <- y;
-        y <- (x + (n / x)) >> 1;
+        y <- (x + (n / x)) >&s 1;
     }
     $ret x;
 }
@@ -26,7 +26,7 @@ $fn: _srch_lower_bound_i64_range(s: &$list[int64], target: int64, lo_in: uint64,
     $var: uint64 hi <- hi_in;
     $var: uint64 steps <- 0;
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         comps <- comps + 1;
         $if (s[mid] < target) {
             lo <- mid + 1;
@@ -44,7 +44,7 @@ $fn: _srch_upper_bound_i64_range(s: &$list[int64], target: int64, lo_in: uint64,
     $var: uint64 hi <- hi_in;
     $var: uint64 steps <- 0;
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         comps <- comps + 1;
         $if (s[mid] <= target) {
             lo <- mid + 1;
@@ -307,9 +307,9 @@ $impl: Searcher {
         $var: uint64 bound <- 1;
         $while (bound < n && data[bound] < key) {
             cmps <- cmps + 1;
-            bound <- bound << 1;
+            bound <- bound <&s 1;
         }
-        $var: uint64 lo <- bound >> 1;
+        $var: uint64 lo <- bound >&s 1;
         $var: uint64 hi <- bound + 1;
         $if (hi > n) { hi <- n; }
         $var: Result[uint64, uint64] res <- _srch_binary_search_i64_range(data, key, lo, hi, &mut cmps);
@@ -326,7 +326,7 @@ $impl: Searcher {
         $if (n > 1) {
             $var: uint64 v <- n;
             $while (v > 1) {
-                v <- v >> 1;
+                v <- v >&s 1;
                 est <- est + 1;
             }
         }
@@ -441,7 +441,7 @@ $fn: lower_bound_f64(s: &$list[float64], target: float64) -> uint64 {
     $var: uint64 hi <- s.len();
     $var: uint64 steps <- 0;
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (algo_total_order_f64(s[mid], target) == AlgoOrdering::Less) {
             lo <- mid + 1;
         } $else {
@@ -463,7 +463,7 @@ $fn: upper_bound_f64(s: &$list[float64], target: float64) -> uint64 {
     $var: uint64 hi <- s.len();
     $var: uint64 steps <- 0;
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $var: AlgoOrdering ord <- algo_total_order_f64(s[mid], target);
         $if (ord == AlgoOrdering::Less || ord == AlgoOrdering::Equal) {
             lo <- mid + 1;
@@ -500,7 +500,7 @@ $fn: meta_binary_search_i64(s: &$list[int64], target: int64) -> Result[uint64, u
     $var: uint64 n <- s.len();
     $if (n == 0) { $ret Result[uint64, uint64]::Err(0); }
     $var: uint64 lg <- 1;
-    $while ((1 << lg) <= n) {
+    $while ((1 <&s lg) <= n) {
         lg <- lg + 1;
     }
     $var: uint64 pos <- 0;
@@ -510,7 +510,7 @@ $fn: meta_binary_search_i64(s: &$list[int64], target: int64) -> Result[uint64, u
         $if (pos < n && s[pos] == target) {
             $ret Result[uint64, uint64]::Ok(pos);
         }
-        $var: uint64 step <- 1 << bit;
+        $var: uint64 step <- 1 <&s bit;
         $var: uint64 new_pos <- pos | step;
         $if (new_pos < n && s[new_pos] <= target) {
             pos <- new_pos;
@@ -594,9 +594,9 @@ $fn: exponential_search_i64(s: &$list[int64], target: int64) -> Result[uint64, u
     $if (s[0] > target) { $ret Result[uint64, uint64]::Err(0); }
     $var: uint64 bound <- 1;
     $while (bound < n && s[bound] < target) {
-        bound <- bound << 1;
+        bound <- bound <&s 1;
     }
-    $var: uint64 lo <- bound >> 1;
+    $var: uint64 lo <- bound >&s 1;
     $var: uint64 hi <- bound + 1;
     $if (hi > n) { hi <- n; }
     $var: uint64 cmps <- 0;
@@ -622,7 +622,7 @@ $fn: interpolation_search_i64(s: &$list[int64], target: int64) -> Result[uint64,
         $var: uint64 pos <- lo;
         $if (stalled >= 2) {
             # Guaranteed O(log n) worst-case fallback after two non-halving probes
-            pos <- lo + (prev_span >> 1);
+            pos <- lo + (prev_span >&s 1);
             stalled <- 0;
         } $else {
             $var: float64 num <- (target - s[lo]) as float64;
@@ -748,7 +748,7 @@ $fn: fractional_cascading_query(catalog: &FractionalCascadingCatalog, target: in
     $var: uint64 lo <- 0;
     $var: uint64 hi <- catalog.levels[0].len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (catalog.levels[0][mid].val < target) {
             lo <- mid + 1;
         } $else {

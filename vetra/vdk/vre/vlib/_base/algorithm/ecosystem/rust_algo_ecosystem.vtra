@@ -277,7 +277,7 @@ $fn: _rse_sum_f64(xs: &$list[float64]) -> float64 {
 
 $fn: _rse_rotl64(x: uint64, r: uint64) -> uint64 {
     $if (r == 0) { $ret x; }
-    $ret (x << r) | (x >> (64 - r));
+    $ret (x <&s r) | (x >&s (64 - r));
 }
 
 $fn: _rse_swap_i64(xs: &mut $list[int64], i: uint64, j: uint64) -> void {
@@ -292,7 +292,7 @@ $fn: _rse_heap_push(heap: &mut $list[_RseHeapNode], node: _RseHeapNode) -> void 
     heap.push(node);
     $var: uint64 cur <- heap.len() - 1;
     $while (cur > 0) {
-        $var: uint64 par <- (cur - 1) >> 1;
+        $var: uint64 par <- (cur - 1) >&s 1;
         $if (heap[par].key <= heap[cur].key) { $break; }
         $var: _RseHeapNode tmp <- heap[par];
         heap[par] <- heap[cur];
@@ -309,7 +309,7 @@ $fn: _rse_heap_pop(heap: &mut $list[_RseHeapNode]) -> _RseHeapNode {
     $var: uint64 n <- heap.len();
     $var: uint64 i <- 0;
     $while (true) {
-        $var: uint64 l <- (i << 1) + 1;
+        $var: uint64 l <- (i <&s 1) + 1;
         $var: uint64 r <- l + 1;
         $var: uint64 best <- i;
         $if (l < n && heap[l].key < heap[best].key) { best <- l; }
@@ -346,7 +346,7 @@ $fn: _rse_par_mergesort_rec(xs: &mut $list[int64], buf: &mut $list[int64], lo: u
         _rse_ins_sort_i64(xs, lo, hi);
         $ret;
     }
-    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 mid <- lo + ((hi - lo) >&s 1);
     _rse_par_mergesort_rec(xs, buf, lo, mid);
     _rse_par_mergesort_rec(xs, buf, mid, hi);
     $if (xs[mid - 1] <= xs[mid]) { $ret; }
@@ -382,7 +382,7 @@ $fn: rayon_par_sort_i64(xs: &mut $list[int64]) -> void {
 $fn: _rse_sift_down_i64(xs: &mut $list[int64], base: uint64, count: uint64, root: uint64) -> void {
     $var: uint64 r <- root;
     $while (true) {
-        $var: uint64 lc <- (r << 1) + 1;
+        $var: uint64 lc <- (r <&s 1) + 1;
         $if (lc >= count) { $break; }
         $var: uint64 best <- r;
         $if (xs[base + lc] > xs[base + best]) { best <- lc; }
@@ -397,7 +397,7 @@ $fn: _rse_sift_down_i64(xs: &mut $list[int64], base: uint64, count: uint64, root
 $fn: _rse_heapsort_range_i64(xs: &mut $list[int64], lo: uint64, hi: uint64) -> void {
     $var: uint64 count <- hi - lo;
     $if (count <= 1) { $ret; }
-    $var: uint64 p <- count >> 1;
+    $var: uint64 p <- count >&s 1;
     $while (p > 0) {
         p <- p - 1;
         _rse_sift_down_i64(xs, lo, count, p);
@@ -420,7 +420,7 @@ $fn: _rse_introsort_rec(xs: &mut $list[int64], lo_in: uint64, hi_in: uint64, dep
             $ret;
         }
         depth <- depth - 1;
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $var: uint64 last <- hi - 1;
         $if (xs[mid] < xs[lo]) { _rse_swap_i64(xs, mid, lo); }
         $if (xs[last] < xs[lo]) { _rse_swap_i64(xs, last, lo); }
@@ -454,7 +454,7 @@ $fn: rayon_par_sort_unstable_i64(xs: &mut $list[int64]) -> void {
     $if (n <= 1) { $ret; }
     $var: uint32 depth <- 0;
     $var: uint64 tmp <- n;
-    $while (tmp > 1) { tmp <- tmp >> 1; depth <- depth + 2; }
+    $while (tmp > 1) { tmp <- tmp >&s 1; depth <- depth + 2; }
     _rse_introsort_rec(xs, 0, n, depth);
 }
 
@@ -1437,7 +1437,7 @@ $fn: rust_pf_topological_sort(n: uint64, adj: &$list[$list[uint64]]) -> Result[$
 
 $fn: _rse_sort_edges_merge(es: &mut $list[AlgoEdge], buf: &mut $list[AlgoEdge], lo: uint64, hi: uint64) -> void {
     $if (hi <= lo + 1) { $ret; }
-    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 mid <- lo + ((hi - lo) >&s 1);
     _rse_sort_edges_merge(es, buf, lo, mid);
     _rse_sort_edges_merge(es, buf, mid, hi);
     $var: uint64 i <- lo;
@@ -1670,7 +1670,7 @@ $fn: rust_strsim_jaro(a: str, b: str) -> float64 {
     $if (l1 == 0 && l2 == 0) { $ret 1.0; }
     $if (l1 == 0 || l2 == 0) { $ret 0.0; }
     $var: uint64 max_l <- algo_max_u64(l1, l2);
-    $var: uint64 win <- $if (max_l >= 2) { (max_l >> 1) - 1 } $else { 0 };
+    $var: uint64 win <- $if (max_l >= 2) { (max_l >&s 1) - 1 } $else { 0 };
     $var: $list[bool] m1 <- [];
     $var: $list[bool] m2 <- [];
     $var: uint64 i <- 0;
@@ -1881,7 +1881,7 @@ $fn: _rse_patience_recurse(a: &$list[int64], a0_in: uint64, a1_in: uint64, b: &$
                 $var: uint64 lo <- 0;
                 $var: uint64 hi <- pile_idx.len();
                 $while (lo < hi) {
-                    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+                    $var: uint64 mid <- lo + ((hi - lo) >&s 1);
                     $if (anch_b[pile_idx[mid]] < val) { lo <- mid + 1; } $else { hi <- mid; }
                 }
                 $if (lo > 0) { prev_idx[p] <- pile_idx[lo - 1]; }
@@ -2036,7 +2036,7 @@ $fn: rust_num_nth_root(x: int64, n: uint32) -> Result[int64, AlgoError] {
     $var: uint64 hi <- mag;
     $var: uint64 ans <- 1;
     $while (lo <= hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (_rse_pow_le_u64(mid, n, mag)) {
             ans <- mid;
             lo <- mid + 1;
@@ -2095,7 +2095,7 @@ $fn: _rse_mul_mod_u64(a_in: uint64, b_in: uint64, m: uint64) -> uint64 {
             res <- _rse_add_mod_u64(res, a, m);
         }
         a <- _rse_add_mod_u64(a, a, m);
-        b <- b >> 1;
+        b <- b >&s 1;
     }
     $ret res;
 }
@@ -2107,7 +2107,7 @@ $fn: _rse_pow_mod_u64(base: uint64, exp_in: uint64, m: uint64) -> uint64 {
     $while (e > 0) {
         $if ((e & 1) != 0) { res <- _rse_mul_mod_u64(res, b, m); }
         b <- _rse_mul_mod_u64(b, b, m);
-        e <- e >> 1;
+        e <- e >&s 1;
     }
     $ret res;
 }
@@ -2118,7 +2118,7 @@ $fn: rust_primal_is_prime(n: uint64) -> bool {
     $if ((n % 2) == 0 || (n % 3) == 0 || (n % 5) == 0) { $ret false; }
     $var: uint64 d <- n - 1;
     $var: uint32 s <- 0;
-    $while ((d & 1) == 0) { d <- d >> 1; s <- s + 1; }
+    $while ((d & 1) == 0) { d <- d >&s 1; s <- s + 1; }
     $var: $list[uint64] bases <- [2, 325, 9375, 28178, 450775, 9780504, 1795265022];
     $var: uint64 bi <- 0;
     $while (bi < bases.len()) {
@@ -2259,7 +2259,7 @@ $fn: rust_statrs_median(xs: &$list[float64]) -> Result[float64, AlgoError] {
         $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
     $var: $list[float64] s <- _rse_sort_f64_copy(xs);
-    $var: uint64 mid <- n >> 1;
+    $var: uint64 mid <- n >&s 1;
     $if ((n % 2) == 1) { $ret Result[float64, AlgoError]::Ok(s[mid]); }
     $ret Result[float64, AlgoError]::Ok(0.5 * (s[mid - 1] + s[mid]));
 }
@@ -2560,21 +2560,21 @@ $fn: rust_fxhash_u64(data: &$list[uint8]) -> uint64 {
     $var: uint64 i <- 0;
     $while (i + 8 <= n) {
         $var: uint64 w <- (data[i] as uint64)
-            | ((data[i + 1] as uint64) << 8)
-            | ((data[i + 2] as uint64) << 16)
-            | ((data[i + 3] as uint64) << 24)
-            | ((data[i + 4] as uint64) << 32)
-            | ((data[i + 5] as uint64) << 40)
-            | ((data[i + 6] as uint64) << 48)
-            | ((data[i + 7] as uint64) << 56);
+            | ((data[i + 1] as uint64) <&s 8)
+            | ((data[i + 2] as uint64) <&s 16)
+            | ((data[i + 3] as uint64) <&s 24)
+            | ((data[i + 4] as uint64) <&s 32)
+            | ((data[i + 5] as uint64) <&s 40)
+            | ((data[i + 6] as uint64) <&s 48)
+            | ((data[i + 7] as uint64) <&s 56);
         h <- (_rse_rotl64(h, 5) ^ w) * k;
         i <- i + 8;
     }
     $if (i + 4 <= n) {
         $var: uint64 w4 <- (data[i] as uint64)
-            | ((data[i + 1] as uint64) << 8)
-            | ((data[i + 2] as uint64) << 16)
-            | ((data[i + 3] as uint64) << 24);
+            | ((data[i + 1] as uint64) <&s 8)
+            | ((data[i + 2] as uint64) <&s 16)
+            | ((data[i + 3] as uint64) <&s 24);
         h <- (_rse_rotl64(h, 5) ^ w4) * k;
         i <- i + 4;
     }
@@ -2611,23 +2611,23 @@ $fn: rust_siphash_24_u64(data: &$list[uint8], k0: uint64, k1: uint64) -> uint64 
     $var: uint64 i <- 0;
     $while (i + 8 <= n) {
         $var: uint64 m <- (data[i] as uint64)
-            | ((data[i + 1] as uint64) << 8)
-            | ((data[i + 2] as uint64) << 16)
-            | ((data[i + 3] as uint64) << 24)
-            | ((data[i + 4] as uint64) << 32)
-            | ((data[i + 5] as uint64) << 40)
-            | ((data[i + 6] as uint64) << 48)
-            | ((data[i + 7] as uint64) << 56);
+            | ((data[i + 1] as uint64) <&s 8)
+            | ((data[i + 2] as uint64) <&s 16)
+            | ((data[i + 3] as uint64) <&s 24)
+            | ((data[i + 4] as uint64) <&s 32)
+            | ((data[i + 5] as uint64) <&s 40)
+            | ((data[i + 6] as uint64) <&s 48)
+            | ((data[i + 7] as uint64) <&s 56);
         v3 <- v3 ^ m;
         _rse_sipround(&mut v0, &mut v1, &mut v2, &mut v3);
         _rse_sipround(&mut v0, &mut v1, &mut v2, &mut v3);
         v0 <- v0 ^ m;
         i <- i + 8;
     }
-    $var: uint64 tail <- (n & 0xFF) << 56;
+    $var: uint64 tail <- (n & 0xFF) <&s 56;
     $var: uint64 j <- 0;
     $while (i + j < n) {
-        tail <- tail | ((data[i + j] as uint64) << (j * 8));
+        tail <- tail | ((data[i + j] as uint64) <&s (j * 8));
         j <- j + 1;
     }
     v3 <- v3 ^ tail;

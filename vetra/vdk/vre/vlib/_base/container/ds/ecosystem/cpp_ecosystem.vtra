@@ -47,7 +47,7 @@ $fn: _ec_ctz_u64(x: uint64) -> uint64 {
     $var: uint64 v <- x;
     $var: uint64 c <- 0;
     $while ((v & 1) == 0) {
-        v <- v >> 1;
+        v <- v >&s 1;
         c <- c + 1;
     }
     $ret c;
@@ -56,14 +56,14 @@ $fn: _ec_ctz_u64(x: uint64) -> uint64 {
 $fn: _ec_tail_mask_u64(bit_len: uint64) -> uint64 {
     $var: uint64 rem <- bit_len & 63;
     $if (rem == 0) { $ret 0xFFFFFFFFFFFFFFFF; }
-    $ret ((1 as uint64) << rem) - 1;
+    $ret ((1 as uint64) <&s rem) - 1;
 }
 
 $fn: _ec_lb[K](arr: &$list[K], k: K) -> uint64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- arr.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (arr[mid] < k) { lo <- mid + 1; } $else { hi <- mid; }
     }
     $ret lo;
@@ -73,7 +73,7 @@ $fn: _ec_ub[K](arr: &$list[K], k: K) -> uint64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- arr.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $if (!(k < arr[mid])) { lo <- mid + 1; } $else { hi <- mid; }
     }
     $ret lo;
@@ -847,8 +847,8 @@ $impl: _EcSwissCore[K, V] {
         $while (i < old_ctrl.len()) {
             $if (old_ctrl[i] < _EC_SWISS_EMPTY) {
                 $var: uint64 hv <- old_slots[i].hv;
-                $var: uint8 h2 <- ((hv >> 57) & 0x7F) as uint8;
-                $var: uint64 g <- (hv >> 7) & gmask;
+                $var: uint8 h2 <- ((hv >&s 57) & 0x7F) as uint8;
+                $var: uint64 g <- (hv >&s 7) & gmask;
                 $var: uint64 step <- 0;
                 $var: bool placed <- false;
                 $while (!placed) {
@@ -878,9 +878,9 @@ $impl: _EcSwissCore[K, V] {
     }
 
     $mtd: _find_slot(k: K, hv: uint64) -> uint64 {
-        $var: uint8 h2 <- ((hv >> 57) & 0x7F) as uint8;
+        $var: uint8 h2 <- ((hv >&s 57) & 0x7F) as uint8;
         $var: uint64 gmask <- $cslf.num_groups - 1;
-        $var: uint64 g <- (hv >> 7) & gmask;
+        $var: uint64 g <- (hv >&s 7) & gmask;
         $var: uint64 step <- 0;
         $while (step < $cslf.num_groups) {
             $var: uint64 base <- g * _EC_SWISS_GROUP_SZ;
@@ -913,9 +913,9 @@ $impl: _EcSwissCore[K, V] {
             $cslf.rehash(ncap);
         }
         $var: uint64 hv <- $cslf.hasher.hash_u64(k.hash() as uint64);
-        $var: uint8 h2 <- ((hv >> 57) & 0x7F) as uint8;
+        $var: uint8 h2 <- ((hv >&s 57) & 0x7F) as uint8;
         $var: uint64 gmask <- $cslf.num_groups - 1;
-        $var: uint64 g <- (hv >> 7) & gmask;
+        $var: uint64 g <- (hv >&s 7) & gmask;
         $var: uint64 first_del <- DSA_NIL_U64;
         $var: uint64 step <- 0;
         $while (step < $cslf.num_groups) {
@@ -1065,10 +1065,10 @@ $impl: _EcF14Core[K, V] {
     }
 
     $mtd: _find_pos(k: K, hv: uint64) -> Option[$tuple[uint64, uint64]] {
-        $var: uint8 tag <- (0x80 | ((hv >> 57) & 0x7F)) as uint8;
+        $var: uint8 tag <- (0x80 | ((hv >&s 57) & 0x7F)) as uint8;
         $var: uint64 cmask <- $cslf.num_chunks - 1;
-        $var: uint64 cidx <- (hv >> 7) & cmask;
-        $var: uint64 delta <- (((hv >> 57) & 0x7F) * 2) + 1;
+        $var: uint64 cidx <- (hv >&s 7) & cmask;
+        $var: uint64 delta <- (((hv >&s 57) & 0x7F) * 2) + 1;
         $var: uint64 step <- 0;
         $while (step < $cslf.num_chunks) {
             $var: uint64 si <- 0;
@@ -1104,10 +1104,10 @@ $impl: _EcF14Core[K, V] {
         $if (($cslf.size_len + 1) > ($cslf.num_chunks * 12)) {
             $cslf.rehash($cslf.num_chunks * 2);
         }
-        $var: uint8 tag <- (0x80 | ((hv >> 57) & 0x7F)) as uint8;
+        $var: uint8 tag <- (0x80 | ((hv >&s 57) & 0x7F)) as uint8;
         $var: uint64 cmask <- $cslf.num_chunks - 1;
-        $var: uint64 home <- (hv >> 7) & cmask;
-        $var: uint64 delta <- (((hv >> 57) & 0x7F) * 2) + 1;
+        $var: uint64 home <- (hv >&s 7) & cmask;
+        $var: uint64 delta <- (((hv >&s 57) & 0x7F) * 2) + 1;
         $var: uint64 cidx <- home;
         $var: uint64 step <- 0;
         $while (step < $cslf.num_chunks) {
@@ -1149,7 +1149,7 @@ $impl: _EcF14Core[K, V] {
                 $var: uint64 home <- $cslf.chunks[target_c].slots[target_s].home_chunk;
                 $if (home != target_c) {
                     $var: uint64 cmask <- $cslf.num_chunks - 1;
-                    $var: uint64 delta <- (((hv >> 57) & 0x7F) * 2) + 1;
+                    $var: uint64 delta <- (((hv >&s 57) & 0x7F) * 2) + 1;
                     $var: uint64 cur <- home;
                     $while (cur != target_c) {
                         $if ($cslf.chunks[cur].overflow_count > 0) {
@@ -2087,7 +2087,7 @@ $impl: BoostIntervalSet[K] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.intervals.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if ($cslf.intervals[mid].hi <= x) { lo <- mid + 1; }
             $elif (x < $cslf.intervals[mid].lo) { hi <- mid; }
             $else { $ret true; }
@@ -2189,7 +2189,7 @@ $impl: BoostIntervalMap[K, V] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.segs.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi - lo) >&s 1);
             $if ($cslf.segs[mid].hi <= x) { lo <- mid + 1; }
             $elif (x < $cslf.segs[mid].lo) { hi <- mid; }
             $else { $ret Option[V]::Some($cslf.segs[mid].val); }
@@ -2236,7 +2236,7 @@ $impl: BoostDynamicBitset {
         $if (val && new_bits > old_len) {
             $var: uint64 i <- old_len;
             $while (i < new_bits) {
-                $cslf.words[i >> 6] <- $cslf.words[i >> 6] | ((1 as uint64) << (i & 63));
+                $cslf.words[i >&s 6] <- $cslf.words[i >&s 6] | ((1 as uint64) <&s (i & 63));
                 i <- i + 1;
             }
         }
@@ -2246,15 +2246,15 @@ $impl: BoostDynamicBitset {
     $mtd: push_back(bit: bool) -> void {
         $var: uint64 pos <- $cslf.bit_len;
         $cslf.resize(pos + 1, false);
-        $if (bit) { $cslf.words[pos >> 6] <- $cslf.words[pos >> 6] | ((1 as uint64) << (pos & 63)); }
+        $if (bit) { $cslf.words[pos >&s 6] <- $cslf.words[pos >&s 6] | ((1 as uint64) <&s (pos & 63)); }
     }
 
     $mtd: set(pos: uint64, val: bool = true) -> Result[void, DataStructureError] {
         $if (pos >= $cslf.bit_len) {
             $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
         }
-        $var: uint64 w <- pos >> 6;
-        $var: uint64 mask <- (1 as uint64) << (pos & 63);
+        $var: uint64 w <- pos >&s 6;
+        $var: uint64 mask <- (1 as uint64) <&s (pos & 63);
         $if (val) { $cslf.words[w] <- $cslf.words[w] | mask; }
         $else { $cslf.words[w] <- $cslf.words[w] & (~mask); }
         $ret Result[void, DataStructureError]::Ok(void);
@@ -2266,7 +2266,7 @@ $impl: BoostDynamicBitset {
         $if (pos >= $cslf.bit_len) {
             $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
         }
-        $cslf.words[pos >> 6] <- $cslf.words[pos >> 6] ^ ((1 as uint64) << (pos & 63));
+        $cslf.words[pos >&s 6] <- $cslf.words[pos >&s 6] ^ ((1 as uint64) <&s (pos & 63));
         $ret Result[void, DataStructureError]::Ok(void);
     }
 
@@ -2274,7 +2274,7 @@ $impl: BoostDynamicBitset {
         $if (pos >= $cslf.bit_len) {
             $ret Result[bool, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
         }
-        $ret Result[bool, DataStructureError]::Ok((($cslf.words[pos >> 6] >> (pos & 63)) & 1) == 1);
+        $ret Result[bool, DataStructureError]::Ok((($cslf.words[pos >&s 6] >&s (pos & 63)) & 1) == 1);
     }
 
     $mtd: count() -> uint64 {
@@ -2299,7 +2299,7 @@ $impl: BoostDynamicBitset {
         $var: uint64 i <- 0;
         $while (i < $cslf.words.len()) {
             $if ($cslf.words[i] != 0) {
-                $var: uint64 pos <- (i << 6) + _ec_ctz_u64($cslf.words[i]);
+                $var: uint64 pos <- (i <&s 6) + _ec_ctz_u64($cslf.words[i]);
                 $if (pos < $cslf.bit_len) { $ret Option[uint64]::Some(pos); }
             }
             i <- i + 1;
@@ -2310,17 +2310,17 @@ $impl: BoostDynamicBitset {
     $mtd: find_next(prev: uint64) -> Option[uint64] {
         $var: uint64 start <- prev + 1;
         $if (start >= $cslf.bit_len) { $ret Option[uint64]::None; }
-        $var: uint64 w <- start >> 6;
-        $var: uint64 masked <- $cslf.words[w] & ((0xFFFFFFFFFFFFFFFF as uint64) << (start & 63));
+        $var: uint64 w <- start >&s 6;
+        $var: uint64 masked <- $cslf.words[w] & ((0xFFFFFFFFFFFFFFFF as uint64) <&s (start & 63));
         $if (masked != 0) {
-            $var: uint64 pos <- (w << 6) + _ec_ctz_u64(masked);
+            $var: uint64 pos <- (w <&s 6) + _ec_ctz_u64(masked);
             $if (pos < $cslf.bit_len) { $ret Option[uint64]::Some(pos); }
             $ret Option[uint64]::None;
         }
         w <- w + 1;
         $while (w < $cslf.words.len()) {
             $if ($cslf.words[w] != 0) {
-                $var: uint64 pos2 <- (w << 6) + _ec_ctz_u64($cslf.words[w]);
+                $var: uint64 pos2 <- (w <&s 6) + _ec_ctz_u64($cslf.words[w]);
                 $if (pos2 < $cslf.bit_len) { $ret Option[uint64]::Some(pos2); }
             }
             w <- w + 1;
@@ -3742,7 +3742,7 @@ $impl: FollyFBVector[T] {
         $var: uint64 nc <- $cslf.cap_len;
         $if (nc < 2) { nc <- 4; }
         $while (nc < min_need) {
-            nc <- nc + (nc >> 1);
+            nc <- nc + (nc >&s 1);
         }
         $cslf.cap_len <- nc;
     }
@@ -5274,7 +5274,7 @@ $impl: KlibKvec[T] {
     $mtd: kv_push(v: T) -> void {
         $if ($cslf.n == $cslf.m) {
             $if ($cslf.m == 0) { $cslf.m <- 2; }
-            $else { $cslf.m <- $cslf.m << 1; }
+            $else { $cslf.m <- $cslf.m <&s 1; }
         }
         $if ($cslf.n < $cslf.a.len()) { $cslf.a[$cslf.n] <- v; }
         $else { $cslf.a.push(v); }
@@ -5358,7 +5358,7 @@ $impl: RoaringBitmap {
         $var: uint64 lo <- 0;
         $var: uint64 hi_b <- $cslf.chunks.len();
         $while (lo < hi_b) {
-            $var: uint64 mid <- lo + ((hi_b - lo) >> 1);
+            $var: uint64 mid <- lo + ((hi_b - lo) >&s 1);
             $if ($cslf.chunks[mid].high_key < hi) { lo <- mid + 1; }
             $else { hi_b <- mid; }
         }
@@ -5375,7 +5375,7 @@ $impl: RoaringBitmap {
                 $var: uint64 w <- $cslf.chunks[cidx].bits[wi];
                 $while (w != 0) {
                     $var: uint64 b <- _ec_ctz_u64(w);
-                    out.push(((wi << 6) + b) as uint16);
+                    out.push(((wi <&s 6) + b) as uint16);
                     w <- w & (w - 1);
                 }
                 wi <- wi + 1;
@@ -5405,7 +5405,7 @@ $impl: RoaringBitmap {
         i <- 0;
         $while (i < $cslf.chunks[cidx].arr.len()) {
             $var: uint64 v <- $cslf.chunks[cidx].arr[i] as uint64;
-            bs[v >> 6] <- bs[v >> 6] | ((1 as uint64) << (v & 63));
+            bs[v >&s 6] <- bs[v >&s 6] | ((1 as uint64) <&s (v & 63));
             i <- i + 1;
         }
         $cslf.chunks[cidx].arr <- [];
@@ -5421,13 +5421,13 @@ $impl: RoaringBitmap {
         }
         $if (k == 1) {
             $var: uint64 v <- lo as uint64;
-            $ret (($cslf.chunks[cidx].bits[v >> 6] >> (v & 63)) & 1) == 1;
+            $ret (($cslf.chunks[cidx].bits[v >&s 6] >&s (v & 63)) & 1) == 1;
         }
         $var: uint64 l <- 0;
         $var: uint64 r <- $cslf.chunks[cidx].runs.len();
         $var: uint32 lv <- lo as uint32;
         $while (l < r) {
-            $var: uint64 mid <- l + ((r - l) >> 1);
+            $var: uint64 mid <- l + ((r - l) >&s 1);
             $var: uint32 st <- $cslf.chunks[cidx].runs[mid].start as uint32;
             $var: uint32 en <- st + ($cslf.chunks[cidx].runs[mid].len_m1 as uint32);
             $if (lv < st) { r <- mid; }
@@ -5438,7 +5438,7 @@ $impl: RoaringBitmap {
     }
 
     $mtd: contains(x: uint32) -> bool {
-        $var: uint16 hi <- ((x >> 16) & 0xFFFF) as uint16;
+        $var: uint16 hi <- ((x >&s 16) & 0xFFFF) as uint16;
         $var: uint16 lo <- (x & 0xFFFF) as uint16;
         $var: uint64 pos <- $cslf._find_chunk(hi);
         $if (pos >= $cslf.chunks.len() || $cslf.chunks[pos].high_key != hi) { $ret false; }
@@ -5446,7 +5446,7 @@ $impl: RoaringBitmap {
     }
 
     $mtd: add(x: uint32) -> bool {
-        $var: uint16 hi <- ((x >> 16) & 0xFFFF) as uint16;
+        $var: uint16 hi <- ((x >&s 16) & 0xFFFF) as uint16;
         $var: uint16 lo <- (x & 0xFFFF) as uint16;
         $var: uint64 pos <- $cslf._find_chunk(hi);
         $if (pos >= $cslf.chunks.len() || $cslf.chunks[pos].high_key != hi) {
@@ -5471,13 +5471,13 @@ $impl: RoaringBitmap {
             }
         }
         $var: uint64 v <- lo as uint64;
-        $cslf.chunks[pos].bits[v >> 6] <- $cslf.chunks[pos].bits[v >> 6] | ((1 as uint64) << (v & 63));
+        $cslf.chunks[pos].bits[v >&s 6] <- $cslf.chunks[pos].bits[v >&s 6] | ((1 as uint64) <&s (v & 63));
         $cslf.chunks[pos].card <- $cslf.chunks[pos].card + 1;
         $ret true;
     }
 
     $mtd: remove(x: uint32) -> bool {
-        $var: uint16 hi <- ((x >> 16) & 0xFFFF) as uint16;
+        $var: uint16 hi <- ((x >&s 16) & 0xFFFF) as uint16;
         $var: uint16 lo <- (x & 0xFFFF) as uint16;
         $var: uint64 pos <- $cslf._find_chunk(hi);
         $if (pos >= $cslf.chunks.len() || $cslf.chunks[pos].high_key != hi) { $ret false; }
@@ -5492,7 +5492,7 @@ $impl: RoaringBitmap {
             $cslf.chunks[pos].card <- $cslf.chunks[pos].card - 1;
         } $else {
             $var: uint64 v <- lo as uint64;
-            $cslf.chunks[pos].bits[v >> 6] <- $cslf.chunks[pos].bits[v >> 6] & (~((1 as uint64) << (v & 63)));
+            $cslf.chunks[pos].bits[v >&s 6] <- $cslf.chunks[pos].bits[v >&s 6] & (~((1 as uint64) <&s (v & 63)));
             $cslf.chunks[pos].card <- $cslf.chunks[pos].card - 1;
             $if ($cslf.chunks[pos].card <= _EC_ROARING_MAX_ARR) { $cslf._chunk_to_array(pos); }
         }
@@ -5513,7 +5513,7 @@ $impl: RoaringBitmap {
                         $var: uint64 w <- $cslf.chunks[ci].bits[wi];
                         $while (w != 0) {
                             $var: uint64 b <- _ec_ctz_u64(w);
-                            vals.push(((wi << 6) + b) as uint16);
+                            vals.push(((wi <&s 6) + b) as uint16);
                             w <- w & (w - 1);
                         }
                         wi <- wi + 1;
@@ -5554,7 +5554,7 @@ $impl: RoaringBitmap {
         $var: $list[uint32] out <- [];
         $var: uint64 ci <- 0;
         $while (ci < $cslf.chunks.len()) {
-            $var: uint32 base <- ($cslf.chunks[ci].high_key as uint32) << 16;
+            $var: uint32 base <- ($cslf.chunks[ci].high_key as uint32) <&s 16;
             $var: uint8 k <- $cslf.chunks[ci].kind;
             $if (k == 0) {
                 $var: uint64 i <- 0;
@@ -5568,7 +5568,7 @@ $impl: RoaringBitmap {
                     $var: uint64 w <- $cslf.chunks[ci].bits[wi];
                     $while (w != 0) {
                         $var: uint64 b <- _ec_ctz_u64(w);
-                        out.push(base | (((wi << 6) + b) as uint32));
+                        out.push(base | (((wi <&s 6) + b) as uint32));
                         w <- w & (w - 1);
                     }
                     wi <- wi + 1;

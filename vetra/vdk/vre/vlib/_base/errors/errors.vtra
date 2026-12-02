@@ -1790,7 +1790,7 @@ $struct: RetryPolicy {
             BackoffKind::LinearBackoff => { raw <- $cslf.base_delay_ms * ((attempt as uint64) + 1); },
             BackoffKind::ExponentialBackoff => {
                 $var: uint32 shift <- $if (attempt > 30) { 30 } $else { attempt };
-                raw <- $cslf.base_delay_ms << (shift as uint64);
+                raw <- $cslf.base_delay_ms <&s (shift as uint64);
             }
         }
         $var: uint64 capped <- $if (raw > $cslf.max_delay_ms) { $cslf.max_delay_ms } $else { raw };
@@ -2913,10 +2913,10 @@ $struct: VrgRegistryBuilder {
         $if (row.namespace_id > VRG_NAMESPACE_MAX) {
             $ret VRG_E_NAMESPACE_OVERFLOW;
         }
-        $var: uint64 code64 <- (((row.namespace_id & VRG_NAMESPACE_MAX) as uint64) << 32) | (row.local_code as uint64);
+        $var: uint64 code64 <- (((row.namespace_id & VRG_NAMESPACE_MAX) as uint64) <&s 32) | (row.local_code as uint64);
         $var: uint64 i <- 0;
         $while (i < $cslf.rows.len()) {
-            $var: uint64 existing <- ((($cslf.rows[i].namespace_id & VRG_NAMESPACE_MAX) as uint64) << 32) | ($cslf.rows[i].local_code as uint64);
+            $var: uint64 existing <- ((($cslf.rows[i].namespace_id & VRG_NAMESPACE_MAX) as uint64) <&s 32) | ($cslf.rows[i].local_code as uint64);
             $if ($cslf.rows[i].name == row.name && existing != code64) {
                 $ret VRG_E_DUPLICATE_NAME;
             }
@@ -2937,7 +2937,7 @@ $fn: vrg_get($list[uint8] b, uint64 at, uint64 n) -> uint64 {
     $var: uint64 v <- 0;
     $var: uint64 i <- 0;
     $while (i < n) {
-        v <- (v << 8) | (b[at + i] as uint64);
+        v <- (v <&s 8) | (b[at + i] as uint64);
         i += 1;
     }
     $ret v;
@@ -2949,7 +2949,7 @@ $fn: vrg_put($list[uint8] b, uint64 at, uint64 n, uint64 v) -> $list[uint8] {
     $while (i > 0) {
         i -= 1;
         b[at + i] <- (w & 255) as uint8;
-        w <- w >> 8;
+        w <- w >&s 8;
     }
     $ret b;
 }
@@ -2993,17 +2993,17 @@ $fn: vrg_name_pack($list[uint8] name) -> $list[uint8] {
             s <- vrg_sym(name[i] as uint64);
             $if (s == 0) { $ret []; }
         }
-        acc <- (acc << 6) | s;
+        acc <- (acc <&s 6) | s;
         nbits += 6;
         $while (nbits >= 8) {
-            out.push(((acc >> (nbits - 8)) & 255) as uint8);
+            out.push(((acc >&s (nbits - 8)) & 255) as uint8);
             nbits -= 8;
-            acc <- acc & ((1 << nbits) - 1);
+            acc <- acc & ((1 <&s nbits) - 1);
         }
         i += 1;
     }
     $if (nbits > 0) {
-        out.push(((acc << (8 - nbits)) & 255) as uint8);
+        out.push(((acc <&s (8 - nbits)) & 255) as uint8);
     }
     $ret out;
 }
@@ -3012,11 +3012,11 @@ $fn: vrg_name_unpack($list[uint8] b, uint64 at, uint64 limit) -> $list[uint8] {
     $var: $list[uint8] dst <- [];
     $var: uint64 pos <- 0;
     $while (true) {
-        $var: uint64 idx <- at + (pos >> 3);
+        $var: uint64 idx <- at + (pos >&s 3);
         $if (idx >= limit) { $ret []; }
-        $var: uint64 v <- (b[idx] as uint64) << 8;
+        $var: uint64 v <- (b[idx] as uint64) <&s 8;
         $if (idx + 1 < limit) { v <- v | (b[idx + 1] as uint64); }
-        $var: uint64 s <- (v >> (10 - (pos & 7))) & 63;
+        $var: uint64 s <- (v >&s (10 - (pos & 7))) & 63;
         pos += 6;
         $if (s == 0) { $break; }
         dst.push(vrg_sym_char(s) as uint8);
@@ -3077,14 +3077,14 @@ $fn: vrg_prefix_eight($list[uint8] img, uint64 row_off) -> uint64 {
 }
 
 $fn: vrg_find_code($list[uint8] img, uint64 target_code) -> int64 {
-    $if (((target_code >> 56) & 255) != (VRG_MSB_CLASSIFIER as uint64)) { $ret -1; }
+    $if (((target_code >&s 56) & 255) != (VRG_MSB_CLASSIFIER as uint64)) { $ret -1; }
     $if (vrg_check_shape(img) != VRG_E_OK) { $ret -1; }
     $var: uint64 nr <- vrg_get(img, VRG_H_ROWS, 4);
     $var: uint64 offr <- vrg_get(img, VRG_H_ROW_OFF, 8);
     $var: uint64 lo <- 0;
     $var: uint64 hi <- nr;
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $var: uint64 c <- vrg_get(img, offr + mid * VRG_ROW_SIZE + 8, 8);
         $if (c == target_code) { $ret mid as int64; }
         $if (c < target_code) { lo <- mid + 1; } $else { hi <- mid; }
@@ -3100,7 +3100,7 @@ $fn: vrg_find_name($list[uint8] img, $list[uint8] name_bytes) -> int64 {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- nr;
     $while (lo < hi) {
-        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 mid <- lo + ((hi - lo) >&s 1);
         $var: uint64 h <- vrg_get(img, offi + mid * VRG_INDEX_SIZE, 8);
         $if (h < target_hash) { lo <- mid + 1; } $else { hi <- mid; }
     }
@@ -3124,7 +3124,7 @@ $fn: vrg_verify($list[uint8] img) -> int64 {
         $var: uint64 at <- offr + i * VRG_ROW_SIZE;
         $if (!vrg_row_sum_ok(img, at)) { $ret VRG_E_ROW_CHECK; }
         $var: uint64 code <- vrg_get(img, at + 8, 8);
-        $if (((code >> 56) & 255) != (VRG_MSB_CLASSIFIER as uint64)) { $ret VRG_E_BAD_MSB_CLASSIFIER; }
+        $if (((code >&s 56) & 255) != (VRG_MSB_CLASSIFIER as uint64)) { $ret VRG_E_BAD_MSB_CLASSIFIER; }
         $if (i > 0 && code <= prev) { $ret VRG_E_ROW_ORDER; }
         prev <- code;
         i += 1;
@@ -3133,19 +3133,19 @@ $fn: vrg_verify($list[uint8] img) -> int64 {
 }
 
 $fn: vrg_is_valid_error_word64(uint64 word64) -> bool {
-    $ret ((word64 >> 56) & 255) == (VRG_MSB_CLASSIFIER as uint64);
+    $ret ((word64 >&s 56) & 255) == (VRG_MSB_CLASSIFIER as uint64);
 }
 
 $fn: vrg_pack_error_word64(uint32 ns24, uint32 local_code) -> Result[uint64, int64] {
     $if (ns24 > VRG_NAMESPACE_MAX) {
         $ret Result[uint64, int64]::Err(VRG_E_NAMESPACE_OVERFLOW);
     }
-    $var: uint64 w <- (((ns24 & VRG_NAMESPACE_MAX) as uint64) << 32) | (local_code as uint64);
+    $var: uint64 w <- (((ns24 & VRG_NAMESPACE_MAX) as uint64) <&s 32) | (local_code as uint64);
     $ret Result[uint64, int64]::Ok(w);
 }
 
 $fn: vrg_unpack_namespace(uint64 word64) -> uint32 {
-    $ret ((word64 >> 32) & (VRG_NAMESPACE_MAX as uint64)) as uint32;
+    $ret ((word64 >&s 32) & (VRG_NAMESPACE_MAX as uint64)) as uint32;
 }
 
 $fn: vrg_unpack_local(uint64 word64) -> uint32 {

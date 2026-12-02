@@ -29,7 +29,7 @@ $impl: IpCidrRoutingTable {
             $ret 4294967295;
         }
         $var: uint32 shift <- (32 - (prefix_len as uint32));
-        $ret (4294967295 << shift) & 4294967295;
+        $ret (4294967295 <&s shift) & 4294967295;
     }
 
     $mtd: add_route(network: uint32, prefix_len: uint8, next_hop: uint32, metric: uint32, iface_id: uint16) -> uint64 {
@@ -191,7 +191,7 @@ $impl: UdpMulticastGroup {
     }
 
     $mtd: join_source(src_v4: uint32) -> bool {
-        $var: uint32 b0 <- ($cslf.group_addr_v4 >> 24) & 255;
+        $var: uint32 b0 <- ($cslf.group_addr_v4 >&s 24) & 255;
         $if (b0 < 224 || b0 > 239) {
             $ret false;
         }
@@ -289,7 +289,7 @@ $impl: DnsRecursiveResolver {
             flags_hi <- 1;
         }
         $ret [
-            ((tx >> 8) & 255) as uint8,
+            ((tx >&s 8) & 255) as uint8,
             (tx & 255) as uint8,
             flags_hi,
             0,
@@ -384,7 +384,7 @@ $impl: DohDotEncryptedDns {
 
     $mtd: frame_dot_length(wire_len: uint16) -> $list[uint8] {
         $cslf.queries_sent <- $cslf.queries_sent + 1;
-        $ret [((wire_len >> 8) & 255) as uint8, (wire_len & 255) as uint8];
+        $ret [((wire_len >&s 8) & 255) as uint8, (wire_len & 255) as uint8];
     }
 }
 

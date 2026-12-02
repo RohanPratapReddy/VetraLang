@@ -87,7 +87,7 @@ $impl: BaseCodecEngine {
         $var: uint64 i <- 0;
         $while (i < data.len()) {
             $var: uint8 b <- data[i];
-            out.push(_enc_cm_hex_nibble((b >> 4) & 0x0F, upper));
+            out.push(_enc_cm_hex_nibble((b >&s 4) & 0x0F, upper));
             out.push(_enc_cm_hex_nibble(b & 0x0F, upper));
             i <- i + 1;
         }
@@ -107,7 +107,7 @@ $impl: BaseCodecEngine {
             $if (hi < 0 || lo < 0) {
                 $ret Result[$list[uint8], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_INVALID_BASE_N);
             }
-            out.push((((hi as uint8) << 4) | (lo as uint8)));
+            out.push((((hi as uint8) <&s 4) | (lo as uint8)));
             i <- i + 2;
         }
         $cslf.bytes_decoded <- $cslf.bytes_decoded + out.len();
@@ -131,11 +131,11 @@ $impl: BaseCodecEngine {
                 b2 <- data[i + 2] as uint32;
                 rem <- 3;
             }
-            $var: uint32 triple <- (b0 << 16) | (b1 << 8) | b2;
-            out.push(_enc_cm_b64_char(((triple >> 18) & 0x3F) as uint8, url_safe));
-            out.push(_enc_cm_b64_char(((triple >> 12) & 0x3F) as uint8, url_safe));
+            $var: uint32 triple <- (b0 <&s 16) | (b1 <&s 8) | b2;
+            out.push(_enc_cm_b64_char(((triple >&s 18) & 0x3F) as uint8, url_safe));
+            out.push(_enc_cm_b64_char(((triple >&s 12) & 0x3F) as uint8, url_safe));
             $if (rem >= 2) {
-                out.push(_enc_cm_b64_char(((triple >> 6) & 0x3F) as uint8, url_safe));
+                out.push(_enc_cm_b64_char(((triple >&s 6) & 0x3F) as uint8, url_safe));
             } $else $if (pad) {
                 out.push(61);
             }
@@ -200,9 +200,9 @@ $impl: BaseCodecEngine {
             $if ($cslf.strict_padding && p3 && !p2 && ((v2 & 0x03) != 0)) {
                 $ret Result[$list[uint8], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_INVALID_BASE_N);
             }
-            $var: uint32 quad <- ((v0 as uint32) << 18) | ((v1 as uint32) << 12) | ((v2 as uint32) << 6) | (v3 as uint32);
-            out.push(((quad >> 16) & 0xFF) as uint8);
-            $if (!p2) { out.push(((quad >> 8) & 0xFF) as uint8); }
+            $var: uint32 quad <- ((v0 as uint32) <&s 18) | ((v1 as uint32) <&s 12) | ((v2 as uint32) <&s 6) | (v3 as uint32);
+            out.push(((quad >&s 16) & 0xFF) as uint8);
+            $if (!p2) { out.push(((quad >&s 8) & 0xFF) as uint8); }
             $if (!p3) { out.push((quad & 0xFF) as uint8); }
             j <- j + 4;
         }
@@ -231,7 +231,7 @@ $impl: BaseCodecEngine {
                 out.push(b);
             } $else {
                 out.push(61);
-                out.push(_enc_cm_hex_nibble((b >> 4) & 0x0F, true));
+                out.push(_enc_cm_hex_nibble((b >&s 4) & 0x0F, true));
                 out.push(_enc_cm_hex_nibble(b & 0x0F, true));
             }
             i <- i + 1;
@@ -375,7 +375,7 @@ $impl: VarintCodec {
         $var: bool cont <- true;
         $while (cont) {
             $var: uint8 byte_val <- (v & 0x7F) as uint8;
-            v <- v >> 7;
+            v <- v >&s 7;
             $if (v != 0) {
                 out.push(byte_val | 0x80);
             } $else {
@@ -399,7 +399,7 @@ $impl: VarintCodec {
             $if (step == 9 && (b & 0x7F) > 1) {
                 $ret Result[(uint64, uint64), EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_VARINT_OVERFLOW_OR_TRUNCATED);
             }
-            acc <- acc | (((b & 0x7F) as uint64) << shift);
+            acc <- acc | (((b & 0x7F) as uint64) <&s shift);
             idx <- idx + 1;
             $if ((b & 0x80) == 0) {
                 $ret Result[(uint64, uint64), EncodingErrorKind]::Ok((acc, idx));
@@ -411,11 +411,11 @@ $impl: VarintCodec {
     }
 
     $mtd: encode_zigzag_i64(n: int64) -> uint64 {
-        $ret ((n << 1) ^ (n >> 63)) as uint64;
+        $ret ((n <&s 1) ^ (n >&s 63)) as uint64;
     }
 
     $mtd: decode_zigzag_i64(u: uint64) -> int64 {
-        $ret ((u >> 1) as int64) ^ (-((u & 1) as int64));
+        $ret ((u >&s 1) as int64) ^ (-((u & 1) as int64));
     }
 }
 
@@ -472,7 +472,7 @@ $impl: CborValue {
 
     $mtd: encode_head(major: uint8, arg: uint64) -> $list[uint8] {
         $var: $list[uint8] out <- [];
-        $var: uint8 m <- (major & 0x07) << 5;
+        $var: uint8 m <- (major & 0x07) <&s 5;
         $if (arg < 24) {
             out.push(m | (arg as uint8));
         } $else $if (arg <= 0xFF) {
@@ -480,23 +480,23 @@ $impl: CborValue {
             out.push(arg as uint8);
         } $else $if (arg <= 0xFFFF) {
             out.push(m | 25);
-            out.push(((arg >> 8) & 0xFF) as uint8);
+            out.push(((arg >&s 8) & 0xFF) as uint8);
             out.push((arg & 0xFF) as uint8);
         } $else $if (arg <= 0xFFFFFFFF) {
             out.push(m | 26);
-            out.push(((arg >> 24) & 0xFF) as uint8);
-            out.push(((arg >> 16) & 0xFF) as uint8);
-            out.push(((arg >> 8) & 0xFF) as uint8);
+            out.push(((arg >&s 24) & 0xFF) as uint8);
+            out.push(((arg >&s 16) & 0xFF) as uint8);
+            out.push(((arg >&s 8) & 0xFF) as uint8);
             out.push((arg & 0xFF) as uint8);
         } $else {
             out.push(m | 27);
-            out.push(((arg >> 56) & 0xFF) as uint8);
-            out.push(((arg >> 48) & 0xFF) as uint8);
-            out.push(((arg >> 40) & 0xFF) as uint8);
-            out.push(((arg >> 32) & 0xFF) as uint8);
-            out.push(((arg >> 24) & 0xFF) as uint8);
-            out.push(((arg >> 16) & 0xFF) as uint8);
-            out.push(((arg >> 8) & 0xFF) as uint8);
+            out.push(((arg >&s 56) & 0xFF) as uint8);
+            out.push(((arg >&s 48) & 0xFF) as uint8);
+            out.push(((arg >&s 40) & 0xFF) as uint8);
+            out.push(((arg >&s 32) & 0xFF) as uint8);
+            out.push(((arg >&s 24) & 0xFF) as uint8);
+            out.push(((arg >&s 16) & 0xFF) as uint8);
+            out.push(((arg >&s 8) & 0xFF) as uint8);
             out.push((arg & 0xFF) as uint8);
         }
         $ret out;
@@ -545,24 +545,24 @@ $impl: MsgPackFrame {
         } $else $if (v <= 0xFFFF) {
             tag <- 0xCD;
             buf.push(tag);
-            buf.push(((v >> 8) & 0xFF) as uint8);
+            buf.push(((v >&s 8) & 0xFF) as uint8);
             buf.push((v & 0xFF) as uint8);
         } $else $if (v <= 0xFFFFFFFF) {
             tag <- 0xCE;
             buf.push(tag);
-            buf.push(((v >> 24) & 0xFF) as uint8);
-            buf.push(((v >> 16) & 0xFF) as uint8);
-            buf.push(((v >> 8) & 0xFF) as uint8);
+            buf.push(((v >&s 24) & 0xFF) as uint8);
+            buf.push(((v >&s 16) & 0xFF) as uint8);
+            buf.push(((v >&s 8) & 0xFF) as uint8);
             buf.push((v & 0xFF) as uint8);
         } $else {
             buf.push(tag);
-            buf.push(((v >> 56) & 0xFF) as uint8);
-            buf.push(((v >> 48) & 0xFF) as uint8);
-            buf.push(((v >> 40) & 0xFF) as uint8);
-            buf.push(((v >> 32) & 0xFF) as uint8);
-            buf.push(((v >> 24) & 0xFF) as uint8);
-            buf.push(((v >> 16) & 0xFF) as uint8);
-            buf.push(((v >> 8) & 0xFF) as uint8);
+            buf.push(((v >&s 56) & 0xFF) as uint8);
+            buf.push(((v >&s 48) & 0xFF) as uint8);
+            buf.push(((v >&s 40) & 0xFF) as uint8);
+            buf.push(((v >&s 32) & 0xFF) as uint8);
+            buf.push(((v >&s 24) & 0xFF) as uint8);
+            buf.push(((v >&s 16) & 0xFF) as uint8);
+            buf.push(((v >&s 8) & 0xFF) as uint8);
             buf.push((v & 0xFF) as uint8);
         }
         $ret MsgPackFrame { tag_byte: tag, payload: buf };
