@@ -1,0 +1,47 @@
+$lang: 6;
+$privilege: ring0;
+# ============================================================================
+# __vctrl__ dunder surface: the kernel word dispatch of the fabric (dunder 0x0104, classifier 0x03). The word is decoded here by bit operations (the layout of
+# DunderKernelWord64), because ring zero may not call the user layer registry. The lifecycle operation selects the query:
+#   0 the epoch of the controller      1 the state of a work slot (arg0)        2 the replica state of an extent (arg0) on a device (arg1)
+#   3 health (0 when the invariants hold, else the invariant code)             4 the status word (membership epoch, devices, tick) 5 the state of a party (arg0)
+# Nothing blocks; every answer is a typed value or a registry error.
+# ============================================================================
+$import: ./kernel;
+$import: ../registry::{ DunderError };
+
+$struct: VctrlKernel {
+    int64 dispatches;
+    int64 refused;
+}
+$var: VctrlKernel vctrl_kernel;
+
+$impl VctrlKernel {
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $var: int64 cls <- ((word64 >&s 56) & 0xFF) as int64;
+        $var: int64 op <- ((word64 >&s 50) & 0x07) as int64;
+        $var: int64 id <- (word64 & 0xFFFFFFFF) as int64;
+        $if (cls != 3 || id != 0x0104) { $cslf.refused <- $cslf.refused + 1; $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER); }
+        $if (ctl.bound == 0) { $cslf.refused <- $cslf.refused + 1; $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
+        $cslf.dispatches <- $cslf.dispatches + 1;
+        $if (op == 0) { $ret Result[uint64, DunderError]::Ok(ctl.epoch as uint64); }
+        $if (op == 1) {
+            $var: int64 ws <- ctl.work_state(arg0 as int64);
+            $if (ws < 0) { $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER); }
+            $ret Result[uint64, DunderError]::Ok(ws as uint64);
+        }
+        $if (op == 2) { $ret Result[uint64, DunderError]::Ok(ctl.repl_state_of(arg0 as int64, arg1 as int64) as uint64); }
+        $if (op == 3) { $ret Result[uint64, DunderError]::Ok(ctl.check_invariants() as uint64); }
+        $if (op == 4) { $ret Result[uint64, DunderError]::Ok(((ctl.member_epoch as uint64) <&s 32) | ((ctl.ndev as uint64) <&s 16) | ((ctl.tick as uint64) & 0xFFFF)); }
+        $if (op == 5) {
+            $var: int64 p <- arg0 as int64;
+            $if (!ctl.party_ok(p)) { $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER); }
+            $ret Result[uint64, DunderError]::Ok(ctl.party[p].state as uint64);
+        }
+        $cslf.refused <- $cslf.refused + 1;
+        $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+    }
+}
+$fn: vctrl_dispatch_0x03(word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+    $ret vctrl_kernel.dispatch_0x03(word64, arg0, arg1);
+}
