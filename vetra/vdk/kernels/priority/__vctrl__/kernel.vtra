@@ -1960,6 +1960,11 @@ $impl: Ctl {
         }
         $ret 0;
     }
+    $fn: repl_state_of($cslf, e: int64, dev: int64) -> int64 {
+        $var: int64 k <- $cslf.repl_find(e, dev);
+        $if (k < 0) { $ret RS_ABSENT; }
+        $ret $cslf.ext[e].repl_state[k];
+    }
     # ---- the read-only snapshot of the directory --------------------------------------------------------------------------------------------------------------------
     # COMPUTE: residency_query(extent) -> replicas; the answer is a copy, the directory stays private to the controller
     $fn: residency_query($cslf, lo: uint64, hi: uint64, id: int64, out: &mut ResView) -> int64 {
@@ -2917,6 +2922,7 @@ $impl: Ctl {
             }
         }
         $if (why == WHY_COST_MODEL && cwhy == WHY_FALLBACK_CPU) { why <- WHY_FALLBACK_CPU; }
+        $if (why == WHY_COST_MODEL && cand != feas && (cand & (cand - 1)) == 0) { why <- WHY_CLASS_DEFAULT; }
         # a chain of dependent items stays on one device when the cost is within the near tie
         $if (n.ndeps >= 1 && out.why != WHY_STRICT_HINT) {
             $for (k in 0..n.ndeps) {
@@ -3004,7 +3010,7 @@ $impl: Ctl {
             $var: int64 fp <- $cslf.footprint(n, d);
             $var: int64 head <- $cslf.bud[bi].current - $cslf.bud[bi].used;
             $var: int64 gr <- 0;
-            $if (fp > head) { gr <- $cslf.grow_for(bi, fp - head, true); }
+            $if (fp > head) { gr <- $cslf.grow_for(bi, fp, true); }
             head <- $cslf.bud[bi].current - $cslf.bud[bi].used;
             $if (fp > head) {
                 # the memory controller refused or the ceiling is reached: tile what is tileable, else run on the host
@@ -5347,7 +5353,7 @@ $impl: Ctl {
                 $if ($cslf.bud[bi].used < 0 || $cslf.bud[bi].current < 0) { $ret 1100 + bi; }
                 $if ($cslf.bud[bi].used > $cslf.bud[bi].current + $cslf.bud[bi].shrink_pending + $cslf.bud[bi].peak_used * 0) { $ret 1130 + bi; }
                 $if ($cslf.bud[bi].yielding == 0 && $cslf.bud[bi].current > $cslf.bud_ceiling(bi)) { $ret 1160 + bi; }
-                $if ($cslf.bud[bi].current + $cslf.bud[bi].ext_used + $cslf.bud[bi].reserve > $cslf.bud[bi].phys_total && $cslf.bud[bi].yielding == 0) { $ret 1190 + bi; }
+                $if ($cslf.bud[bi].current + $cslf.bud[bi].ext_used > $cslf.bud[bi].phys_total && $cslf.bud[bi].yielding == 0) { $ret 1190 + bi; }
             }
         }
         $for (p in 0..PARTY_MAX) {
