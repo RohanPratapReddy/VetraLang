@@ -89,6 +89,7 @@ $const: int64 FL_ZERO_ON_FREE   <- 16384;
 $const: int64 FL_WRITE_TRACK    <- 32768;
 $const: int64 FL_QUIESCED       <- 65536;
 $const: int64 FL_REPLICA        <- 131072;
+$const: int64 FL_EXPOSED        <- 262144;
 
 # borrow kinds of a reference row
 $const: int64 BK_OWN            <- 0;
@@ -358,6 +359,36 @@ $const: int64 H_ORDER_EPOCH       <- 1672;
 $const: int64 H_ORDERS_OK         <- 1680;
 $const: int64 H_ORDERS_REJECTED   <- 1688;
 $const: int64 H_SUP_STATE         <- 1696;
+$const: int64 H_STAT_TLB_RESIZES <- 1704;
+$const: int64 H_MIG_STORM        <- 1712;
+$const: int64 H_IN_FAULT         <- 1728;
+$const: int64 H_HEAT_BASE        <- 1736;
+$const: int64 H_HEAT_CAP         <- 1744;
+$const: int64 H_CLOCK_MS         <- 1752;
+$const: int64 H_POL_HOT_HITS     <- 1760;
+$const: int64 H_POL_COOLDOWN_MS  <- 1768;
+$const: int64 H_POL_COLD_MS      <- 1776;
+$const: int64 H_POL_ARCHIVE_S    <- 1784;
+$const: int64 H_POL_PRESSURE_PCT <- 1792;
+$const: int64 H_POL_MOVES        <- 1800;
+$const: int64 H_POL_LOW_PCT      <- 1808;
+$const: int64 H_STAT_PROMOTIONS  <- 1816;
+$const: int64 H_STAT_DEMOTIONS   <- 1824;
+$const: int64 H_CL_EWMA          <- 1832;
+$const: int64 H_CL_PREV          <- 1840;
+$const: int64 H_CL_TS            <- 1848;
+$const: int64 H_CL_LOW           <- 1856;
+$const: int64 H_CL_BEATS         <- 1864;
+$const: int64 H_CL_OWNER         <- 2000;
+$const: int64 H_STAT_STEALS      <- 2136;
+$const: int64 H_STAT_REVOKED     <- 2144;
+$const: int64 H_CKPT_INTERVAL_MS <- 2152;
+$const: int64 H_CKPT_LAST_MS     <- 2160;
+$const: int64 H_CKPT_RETAIN_MS   <- 2168;
+$const: int64 H_CKPT_FAULTED     <- 2176;
+$const: int64 H_CKPT_STAMP_MS    <- 2184;
+$const: int64 H_STAT_CKPT_REAPED <- 2192;
+$const: int64 H_STAT_MIG_RESIDUE <- 1720;
 $const: int64 H_HEADER_BYTES      <- 4096;
 
 $const: int64 MAGIC_VALUE         <- 0x564D4D5500000001;
@@ -996,6 +1027,7 @@ $const: int64 EV_DMA            <- 21;
 $const: int64 EV_EBR_RECLAIM    <- 22;
 $const: int64 EV_SCRUB          <- 23;
 $const: int64 EV_MIGRATE        <- 24;
+$const: int64 EV_TLB_RESIZE       <- 30;
 $const: int64 EV_SPILL          <- 25;
 
 $fn: log_event(ptr m, int64 kind, int64 a, int64 b) -> void {
@@ -1911,6 +1943,8 @@ $fn: vmmu_create(ptr cfg, ptr err) -> ptr {
     hs(m, H_UNIFIED_ALIAS, cfg_get(cfg, CFG_UNIFIED));
     hs(m, H_CKPT_ACTIVE, 0);
     hs(m, H_ROOT_OPEN, 1);
+    hs(m, H_CKPT_INTERVAL_MS, 250); hs(m, H_CKPT_RETAIN_MS, 1800000);
+    hs(m, H_POL_HOT_HITS, 1000); hs(m, H_POL_COOLDOWN_MS, 250); hs(m, H_POL_COLD_MS, 2000); hs(m, H_POL_ARCHIVE_S, 300); hs(m, H_POL_PRESSURE_PCT, 85); hs(m, H_POL_MOVES, 8); hs(m, H_POL_LOW_PCT, 40);
     dun_init_defaults(m);
     hs(m, H_LOGICAL_NEXT, dget(m, D_VADDR_BASE));
     mm_crc_init(m);
@@ -2413,6 +2447,7 @@ $fn: vmmu_map_new(ptr m, int64 tok, int64 tenant, int64 tier, int64 bytes, int64
     ex_set(m, ex_row(m, xs), handle, tier, first, frames, EX_LIVE, tenant <&s 32, hd(m, H_LOG_SEQ));
     ctl_add(m, C_EXT_COUNT, 1);
     log_event(m, EV_MAP, handle, bytes);
+    vmmu_heat_touch(m, handle);
     $var: int64 hk <- pt_hook_map(m, handle);
     $if (hk != 0) { $ret neg(hk); }
     $ret handle;
@@ -2751,6 +2786,7 @@ $fn: vmmu_resolve(ptr m, int64 tenant, int64 p, int64 len, int64 access) -> int6
     $if (hd(m, H_MTE_MODE) != 0 && ptr_colour(p) != meta_colour(mt)) { hs(m, H_LAST_FAULT, FK_TAG); $ret neg(fail(m, E_TAG_MISMATCH)); }
     $if (ptr_tier(p) != meta_tier(mt)) { hadd(m, H_STAT_HINT_MISS, 1); }
     $if ((access & ACC_WRITE) != 0 && (fl & FL_MIGRATING) != 0) { mig_note_write(m, handle, off - start, len); }
+    vmmu_heat_touch(m, handle);
     $ret row_paddr(m, b) + (off - start);
 }
 # loads and stores through a logical pointer; the status is in H_LAST_ERR (0 on success) and the load returns the value
@@ -3705,6 +3741,7 @@ $fn: mig_copy(ptr m, int64 j) -> int64 {
         mjs(m, j, M_COPIED, mj(m, j, M_COPIED) + 1);
         f <- f + 1;
     }
+    $if (hd(m, H_MIG_STORM) > 0) { mig_dirty_mark(m, h, 0, mm_min(hd(m, H_MIG_STORM), frames) * PAGE_BYTES); }
     mjs(m, j, M_STATE, MS_CATCHUP);
     $ret E_NONE;
 }
@@ -3729,9 +3766,11 @@ $fn: mig_catchup(ptr m, int64 j) -> int64 {
         }
         round <- round + 1;
         mjs(m, j, M_ROUND, round);
+        $if (hd(m, H_MIG_STORM) > 0) { mig_dirty_mark(m, h, 0, mm_min(hd(m, H_MIG_STORM), frames) * PAGE_BYTES); }
     }
     $if (mig_dirty_count(m, j) > 0) {
         $if (ti >= 0) { row_edit_flags(m, ti, FL_QUIESCED, 0); }
+        hadd(m, H_STAT_MIG_RESIDUE, 1);
         $var: int64 g <- 0;
         $while (g < frames) {
             $if (mig_dirty_test(m, j, g)) {
@@ -4395,7 +4434,7 @@ $fn: fault_code(int64 kind) -> int64 {
     $ret E_ADDR_TRANS_MISS;
 }
 # classifies and repairs a fault of an access to va in the address space: returns 0 when the access can be retried, otherwise the error code
-$fn: pf_handle(ptr m, int64 as, int64 va, int64 access) -> int64 {
+$fn: pf_handle_inner(ptr m, int64 as, int64 va, int64 access) -> int64 {
     hadd(m, H_TRAP_COUNT, 1);
     hs(m, H_LAST_FAULT_ADDR, va);
     $var: int64 base <- dget(m, D_VADDR_BASE);
@@ -5669,7 +5708,7 @@ $fn: vmmu_on_external_pressure(ptr m, int64 tok, int64 tier, int64 frames) -> in
         got <- got + pool_shrink(m, tier, mm_min(frames - got, tier_free(m, tier)));
     }
     bud_add(m, tier, BUD_YIELDED, got);
-    $if (got < frames) { bud_set(m, tier, BUD_PRESSURE, 1); vmmu_shrink_tables(m, tok); }
+    $if (got < frames) { bud_set(m, tier, BUD_PRESSURE, 1); vmmu_shrink_tables(m, tok); vmmu_tlb_tune(m, tok, true); }
     $ret got;
 }
 
@@ -5834,18 +5873,15 @@ $fn: vmmu_mark_foreign(ptr m, int64 tok, int64 tier, int64 pfn, int64 n) -> int6
 }
 
 # ---- catastrophic fallback (Section 16.4): levels 1 to 5; from level 2 the asynchronous machinery stops and every access is a synchronous, checked one ---------------
-$fn: vmmu_contain(ptr m, int64 tok, int64 level) -> int64 {
-    $var: int64 pe <- priv(m, tok);
-    $if (pe != 0) { $ret pe; }
+$fn: contain_internal(ptr m, int64 level) -> int64 {
     $if (level < 1 || level > 5) { $ret fail(m, E_POLICY_INVALID); }
     hs(m, H_FALLBACK_LEVEL, mm_max(hd(m, H_FALLBACK_LEVEL), level));
     log_event(m, EV_FALLBACK, level, 0);
     $if (level >= 2) { ckpt_abort_jobs(m); }
     $if (level >= 4) {
+        vmmu_checkpoint(m, hd(m, H_SEAL_TOKEN));
         hs(m, H_SUP_STATE, SUP_FALLBACK);
         hs(m, H_QUIESCED, 1);
-        $var: int64 s <- vmmu_checkpoint(m, tok);
-        $if (s < 0) { $ret neg(s); }
     }
     $ret E_CATASTROPHIC_FALLBACK;
 }
@@ -6047,3 +6083,588 @@ $fn: shootdown(ptr m, int64 tok, int64 asid, int64 va, int64 len) -> int64 {
     $ret shoot_all(m, 0, asid, va, len, SK_PAGE);
 }
 $fn: compact(ptr m, int64 tok, int64 tier) -> int64 { $ret compact_cycle(m, tok, tier); }
+
+# ============================================================================
+# the translation caches follow the budget: their block lives in the meta heap, so it is part of the footprint and is resized with it
+# ============================================================================
+$const: int64 TLB_MIN_SETS <- 4;
+$const: int64 TLB_MAX_SETS <- 1024;
+# the caches are rebuilt empty with a new geometry (a cache holds no truth: the flush is always correct); the old block returns after a grace period.
+# sets must be a power of two; returns the new set count or minus the error
+$fn: vmmu_tlb_resize(ptr m, int64 tok, int64 sets, int64 ways) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $if (sets < TLB_MIN_SETS || sets > TLB_MAX_SETS || (sets & (sets - 1)) != 0 || ways < 1 || ways > 16) { $ret neg(fail(m, E_POLICY_INVALID)); }
+    $if (hd(m, H_QUIESCED) != 0) { $ret neg(fail(m, E_ILLEGAL_RELOCATED_ACCESS)); }
+    $var: int64 osets <- hd(m, H_TLB_SETS);
+    $var: int64 oways <- hd(m, H_TLB_WAYS);
+    $if (osets == sets && oways == ways) { $ret sets; }
+    $var: int64 nbytes <- hd(m, H_NCPU) * sets * ways * TLB_ENT;
+    $var: int64 nb <- mh_alloc(m, nbytes);
+    $if (nb == 0) { $ret neg(fail(m, E_BUDGET_EXCEEDED)); }
+    $var: int64 ob <- hd(m, H_TLB_BASE);
+    $var: int64 obytes <- hd(m, H_NCPU) * osets * oways * TLB_ENT;
+    # a pending request of the shootdown mailboxes is served first so that no request is lost across the swap
+    $var: int64 c <- 0;
+    $while (c < hd(m, H_NCPU)) { shoot_service(m, c); c <- c + 1; }
+    hs(m, H_TLB_BASE, nb); hs(m, H_TLB_SETS, sets); hs(m, H_TLB_WAYS, ways);
+    $if (ebr_retire(m, RET_TABLE, ob, obytes) != 0) { mh_free(m, ob, obytes); }
+    hadd(m, H_STAT_TLB_RESIZES, 1);
+    log_event(m, EV_TLB_RESIZE, osets, sets);
+    $ret sets;
+}
+# policy: under pressure the caches halve down to the minimum; with no pressure and a miss ratio above three in four they double
+$fn: vmmu_tlb_tune(ptr m, int64 tok, bool pressure) -> int64 {
+    $var: int64 sets <- hd(m, H_TLB_SETS);
+    $if (pressure && sets > TLB_MIN_SETS) { $ret vmmu_tlb_resize(m, tok, sets / 2, hd(m, H_TLB_WAYS)); }
+    $var: int64 hit <- hd(m, H_STAT_TLB_HIT);
+    $var: int64 miss <- hd(m, H_STAT_TLB_MISS);
+    $if (!pressure && sets < TLB_MAX_SETS && miss > 3 * hit && miss > 256) { $ret vmmu_tlb_resize(m, tok, sets * 2, hd(m, H_TLB_WAYS)); }
+    $ret sets;
+}
+
+$fn: vmmu_contain(ptr m, int64 tok, int64 level) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $ret contain_internal(m, level);
+}
+# a fault that happens while a fault is being handled cannot be repaired: the unit contains itself (level four) and reports E8309
+$fn: pf_handle(ptr m, int64 as, int64 va, int64 access) -> int64 {
+    $if (hd(m, H_IN_FAULT) != 0) {
+        hs(m, H_LAST_FAULT, FK_DOUBLE);
+        $ret fail(m, contain_internal(m, 4));
+    }
+    hs(m, H_IN_FAULT, 1);
+    $var: int64 r <- pf_handle_inner(m, as, va, access);
+    hs(m, H_IN_FAULT, 0);
+    $ret r;
+}
+
+# ============================================================================
+# surfaces for the siblings. Directions: the controller (__vctrl__, ring 0) calls the unit through its bridge and tells __pipeline__ by signed order;
+# __vetragot__ (ring 0) calls the unit for frames, translation, pins, retirement and epochs and reads the event feed to resync its table; kernels/vmem
+# (the user facing layer) reaches the unit only through the named surface above. A user layer module never imports the unit: the lattice forbids it.
+# ============================================================================
+# the pressure level for the pipeline (0 none, 1 soft, 2 hard, 3 critical), derived from the budgets and the containment level
+$fn: vmmu_pressure_level(ptr m) -> int64 {
+    $var: int64 lv <- 0;
+    $var: int64 t <- 0;
+    $while (t < TIER_COUNT) {
+        $if (!tier_absent(m, t)) {
+            $var: int64 room <- pool_room(m, t);
+            $var: int64 free <- tier_free(m, t);
+            $if (bud(m, t, BUD_PRESSURE) != 0) { lv <- mm_max(lv, 2); }
+            $if (room == 0 && free * 10 < tier_claimed(m, t)) { lv <- mm_max(lv, 1); }
+            $if (room == 0 && free == 0 && tier_claimed(m, t) > 0) { lv <- mm_max(lv, 2); }
+        }
+        t <- t + 1;
+    }
+    $if (hd(m, H_FALLBACK_LEVEL) >= 2) { lv <- mm_max(lv, 3); }
+    $ret lv;
+}
+# the order word of the pressure operation (operation 7 of the pipeline supervisor) signed with the key of the unit: the caller sends word and mac
+$fn: vmmu_pressure_order(ptr m, int64 tok, int64 seq, ptr out) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $var: int64 w <- order_pack(7, vmmu_pressure_level(m), seq);
+    store_i64(out, w); store_i64(out + 8, order_mac(m, w, hd(m, H_ORDER_EPOCH))); store_i64(out + 16, hd(m, H_ORDER_EPOCH));
+    $ret E_NONE;
+}
+# the share of the free memory of a tier that a client may budget (percent of what the pool could still claim plus what it holds idle)
+$fn: vmmu_client_budget(ptr m, int64 tier, int64 pct) -> int64 {
+    $if (tier < 0 || tier >= TIER_COUNT || tier_absent(m, tier) || pct < 0 || pct > 100) { $ret 0 - 1; }
+    $ret ((pool_room(m, tier) + tier_free(m, tier)) * PAGE_BYTES / 100) * pct;
+}
+# the event feed: copies up to `max` events newer than `after` (kinds of retirement, migration, quarantine, rekey, restore) to out as 32 byte records
+# (sequence, kind, a, b); returns the count; the newest sequence is read with vmmu_event_head
+$fn: vmmu_event_head(ptr m) -> int64 { $ret hd(m, H_LOG_SEQ); }
+$fn: vmmu_events_since(ptr m, int64 after, ptr out, int64 max) -> int64 {
+    $var: int64 cap <- hd(m, H_LOG_CAP);
+    $var: int64 head <- hd(m, H_LOG_SEQ);
+    $var: int64 s <- mm_max(after, head - cap);
+    $var: int64 n <- 0;
+    $while (s < head && n < max) {
+        $var: ptr e <- (hd(m, H_LOG_BASE) + (s % cap) * LOG_ENT) as ptr;
+        $var: int64 k <- load_i64(e + 8);
+        $if (load_i64(e) == s + 1 && (k == EV_RETIRE_PAGE || k == EV_MIGRATE || k == EV_QUARANTINE || k == EV_REKEY || k == EV_RESTORE || k == EV_COMMIT)) {
+            store_i64(out + n * 32, s + 1); store_i64(out + n * 32 + 8, k); store_i64(out + n * 32 + 16, load_i64(e + 16)); store_i64(out + n * 32 + 24, load_i64(e + 24));
+            n <- n + 1;
+        }
+        s <- s + 1;
+    }
+    $ret n;
+}
+# the epoch that seals the physical addresses (a table that mirrors them re-reads after it changes)
+$fn: vmmu_seal_epoch(ptr m) -> int64 { $ret ctl_get(m, C_GOT_EPOCH); }
+# a frame of a mapping for a mirror table: the physical frame number of a handle of the tenant, or minus the error (ring 0 only)
+$fn: vmmu_frame_of(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret neg(fail(m, E_ADDR_TRANS_MISS)); }
+    $var: Arr[int64:16] buf;
+    $var: ptr b <- (&buf) as ptr;
+    $var: int64 e <- tr_read(m, i, b);
+    $if (e != 0) { $ret neg(e); }
+    $if (meta_tenant(ro(b, W_META)) != tenant) { $ret neg(fail(m, E_NOT_OWNER)); }
+    $ret row_paddr(m, b) / PAGE_BYTES;
+}
+
+# ============================================================================
+# placement policy of the unit (Section 4.3 to 4.6): heat of every mapping, promotion, demotion, archive, prediction, fallback chains, spill
+# The clock is logical (vmmu_policy_tick advances it) so that the behaviour is deterministic; a window is 100 ms.
+# ============================================================================
+$const: int64 HEAT_ENT    <- 16;
+$const: int64 WIN_MS      <- 100;
+$const: int64 FB_DEVICE   <- 1;
+$const: int64 FB_COLD     <- 2;
+$const: int64 FB_STORAGE  <- 4;
+$const: int64 FB_SECRET   <- 8;
+# the k-th tier of the fallback chain of a preferred tier (Section 4.4), or minus one; flags: FB_DEVICE (device visible value), FB_COLD (cold data),
+# FB_STORAGE (the hint named storage), FB_SECRET (no fallback at all). Absent tiers are skipped, the chain never leaves its table.
+$fn: fallback_tier(ptr m, int64 preferred, int64 k, int64 flags) -> int64 {
+    $if (preferred < 0 || preferred >= TIER_COUNT || k < 0) { $ret 0 - 1; }
+    $if ((flags & FB_SECRET) != 0) { $if (k == 0 && !tier_absent(m, preferred)) { $ret preferred; } $ret 0 - 1; }
+    $var: Arr[int64:6] ch;
+    $var: ptr c <- (&ch) as ptr;
+    $var: int64 n <- 0;
+    store_i64(c, preferred); n <- 1;
+    $if (preferred == TIER_CACHE) { store_i64(c + 8, TIER_VRAM); store_i64(c + 16, TIER_DRAM); n <- 3; }
+    $if (preferred == TIER_VRAM) {
+        store_i64(c + 8, TIER_DRAM); store_i64(c + 16, TIER_CXL); store_i64(c + 24, TIER_ZRAM); n <- 4;
+        $if ((flags & FB_STORAGE) != 0) { store_i64(c + 32, TIER_STORAGE); n <- 5; }
+    }
+    $if (preferred == TIER_DRAM) {
+        store_i64(c + 8, TIER_CXL); store_i64(c + 16, TIER_ZRAM); n <- 3;
+        $if ((flags & FB_COLD) != 0 || (flags & FB_STORAGE) != 0) { store_i64(c + 24, TIER_STORAGE); n <- 4; }
+        $if ((flags & FB_DEVICE) != 0) { store_i64(c + 8 * n, TIER_VRAM); n <- n + 1; }
+    }
+    $if (preferred == TIER_CXL) { store_i64(c + 8, TIER_DRAM); store_i64(c + 16, TIER_ZRAM); n <- 3; }
+    $if (preferred == TIER_ZRAM) { store_i64(c + 8, TIER_STORAGE); n <- 2; }
+    $var: int64 i <- 0;
+    $var: int64 seen <- 0;
+    $while (i < n) {
+        $var: int64 t <- load_i64(c + i * 8);
+        $if (!tier_absent(m, t)) {
+            $if (seen == k) { $ret t; }
+            seen <- seen + 1;
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+# an allocation that walks the chain: the first tier that can satisfy the request; mode 0 exact (no fallback), mode 1 with fallback;
+# the actual tier is read with vmmu_handle_tier. Exhaustion is E_FALLBACK_EXHAUSTED (E_CHECKPOINT_QUOTA for checkpoint data of tier 5).
+$fn: vmmu_map_chain(ptr m, int64 tok, int64 tenant, int64 preferred, int64 bytes, int64 align, int64 perms, int64 flags, int64 mode, int64 fbflags) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $if (preferred < 0 || preferred >= TIER_COUNT) { $ret neg(fail(m, E_TIER_UNAVAILABLE)); }
+    $var: int64 fb <- fbflags;
+    $if ((flags & FL_SECRET) != 0) { fb <- fb | FB_SECRET; }
+    $if (mode == 0) { $ret vmmu_map_new(m, tok, tenant, preferred, bytes, align, perms, flags); }
+    $var: int64 k <- 0;
+    $var: int64 last <- 0;
+    $while (k < TIER_COUNT) {
+        $var: int64 t <- fallback_tier(m, preferred, k, fb);
+        $if (t < 0) { $break; }
+        $var: int64 h <- vmmu_map_new(m, tok, tenant, t, bytes, align, perms, flags);
+        $if (h > 0) { $ret h; }
+        last <- neg(h);
+        $if (last == E_SIZE_OVERFLOW || last == E_INVALID_ALIGNMENT || last == E_POLICY_VIOLATION || last == E_NOT_OWNER) { $ret h; }
+        k <- k + 1;
+    }
+    $if (preferred == TIER_STORAGE && (fbflags & FB_COLD) != 0 && (flags & FL_ZERO) != 0) { $ret neg(fail(m, E_CHECKPOINT_QUOTA)); }
+    $ret neg(fail(m, E_FALLBACK_EXHAUSTED));
+}
+$fn: heat_ensure(ptr m) -> bool {
+    $var: int64 cap <- hd(m, H_TRANS_CAP);
+    $if (hd(m, H_HEAT_BASE) != 0 && hd(m, H_HEAT_CAP) == cap) { $ret true; }
+    $var: int64 nb <- mh_alloc(m, cap * HEAT_ENT);
+    $if (nb == 0) { $ret false; }
+    $if (hd(m, H_HEAT_BASE) != 0) { mh_free(m, hd(m, H_HEAT_BASE), hd(m, H_HEAT_CAP) * HEAT_ENT); }
+    hs(m, H_HEAT_BASE, nb); hs(m, H_HEAT_CAP, cap);
+    $ret true;
+}
+$fn: heat_ent(ptr m, int64 handle) -> ptr { $ret (hd(m, H_HEAT_BASE) + (handle & (hd(m, H_HEAT_CAP) - 1)) * HEAT_ENT) as ptr; }
+$fn: heat_win(ptr m) -> int64 { $ret (hd(m, H_CLOCK_MS) / WIN_MS) & 0xFFFF; }
+# brings an entry to the current window: the previous window keeps its hits only when it is the immediately preceding one
+$fn: heat_roll(ptr m, ptr e) -> void {
+    $var: int64 st <- load_i64(e + 8);
+    $var: int64 w <- heat_win(m);
+    $var: int64 lw <- (st >&s 32) & 0xFFFF;
+    $var: int64 cur <- st & 0xFFFF;
+    $var: int64 prev <- (st >&s 16) & 0xFFFF;
+    $var: int64 d <- (w - lw) & 0xFFFF;
+    $if (d == 0) { $ret; }
+    $var: int64 np <- 0;
+    $if (d == 1) { np <- cur; }
+    $if (d > 1) { np <- 0; }
+    prev <- np;
+    store_i64(e + 8, (st & (0 - 1 - 0xFFFFFFFF - (0xFFFF <&s 32))) | (prev <&s 16));
+    store_i64(e + 8, (load_i64(e + 8) & (0 - 1 - 0xFFFF - (0xFFFF <&s 32))) | (w <&s 32));
+}
+# one access to a mapping (called by the translation path of every access)
+$fn: vmmu_heat_touch(ptr m, int64 handle) -> void {
+    $if (!heat_ensure(m)) { $ret; }
+    $var: ptr e <- heat_ent(m, handle);
+    $var: int64 w <- heat_win(m);
+    $if (load_i64(e) != handle) {
+        store_i64(e, handle);
+        store_i64(e + 8, (w <&s 32) | (((w - 1000) & 0xFFFF) <&s 48) | 1);
+        $ret;
+    }
+    heat_roll(m, e);
+    $var: int64 st <- load_i64(e + 8);
+    $var: int64 cur <- st & 0xFFFF;
+    $if (cur < 65535) { store_i64(e + 8, (st & (0 - 1 - 0xFFFF)) | (cur + 1)); }
+}
+$fn: heat_cur(ptr m, int64 handle) -> int64 {
+    $if (hd(m, H_HEAT_BASE) == 0) { $ret 0; }
+    $var: ptr e <- heat_ent(m, handle);
+    $if (load_i64(e) != handle) { $ret 0; }
+    heat_roll(m, e);
+    $ret load_i64(e + 8) & 0xFFFF;
+}
+$fn: heat_prev(ptr m, int64 handle) -> int64 {
+    $if (hd(m, H_HEAT_BASE) == 0) { $ret 0; }
+    $var: ptr e <- heat_ent(m, handle);
+    $if (load_i64(e) != handle) { $ret 0; }
+    heat_roll(m, e);
+    $ret (load_i64(e + 8) >&s 16) & 0xFFFF;
+}
+# windows since the last access (a mapping that was never touched counts from its creation, which touches it once)
+$fn: heat_idle_windows(ptr m, int64 handle) -> int64 {
+    $if (hd(m, H_HEAT_BASE) == 0) { $ret 0; }
+    $var: ptr e <- heat_ent(m, handle);
+    $if (load_i64(e) != handle) { $ret 0; }
+    $ret (heat_win(m) - (((load_i64(e + 8) >&s 32) & 0xFFFF) )) & 0xFFFF;
+}
+$fn: heat_last_access(ptr m, int64 handle) -> int64 {
+    $if (hd(m, H_HEAT_BASE) == 0) { $ret 0; }
+    $var: ptr e <- heat_ent(m, handle);
+    $if (load_i64(e) != handle) { $ret 0; }
+    $ret (load_i64(e + 8) >&s 32) & 0xFFFF;
+}
+$fn: heat_since_move(ptr m, int64 handle) -> int64 {
+    $var: ptr e <- heat_ent(m, handle);
+    $if (hd(m, H_HEAT_BASE) == 0 || load_i64(e) != handle) { $ret 1000; }
+    $ret (heat_win(m) - ((load_i64(e + 8) >&s 48) & 0xFFFF)) & 0xFFFF;
+}
+$fn: heat_mark_move(ptr m, int64 handle) -> void {
+    $if (!heat_ensure(m)) { $ret; }
+    $var: ptr e <- heat_ent(m, handle);
+    $if (load_i64(e) != handle) { store_i64(e, handle); store_i64(e + 8, (heat_win(m) <&s 32) | 0); }
+    store_i64(e + 8, (load_i64(e + 8) & 0xFFFFFFFFFFFF) | (heat_win(m) <&s 48));
+}
+$fn: vmmu_policy_set(ptr m, int64 tok, int64 key, int64 value) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $if (key == 1 && value >= 1 && value <= 60000) { hs(m, H_POL_HOT_HITS, value); $ret E_NONE; }
+    $if (key == 2 && value >= 0 && value <= 60000) { hs(m, H_POL_COOLDOWN_MS, value); $ret E_NONE; }
+    $if (key == 3 && value >= 100 && value <= 3600000) { hs(m, H_POL_COLD_MS, value); $ret E_NONE; }
+    $if (key == 4 && value >= 1 && value <= 86400) { hs(m, H_POL_ARCHIVE_S, value); $ret E_NONE; }
+    $if (key == 5 && value >= 1 && value <= 100 && value > hd(m, H_POL_LOW_PCT)) { hs(m, H_POL_PRESSURE_PCT, value); $ret E_NONE; }
+    $if (key == 6 && value >= 1 && value <= 256) { hs(m, H_POL_MOVES, value); $ret E_NONE; }
+    $if (key == 7 && value >= 0 && value < hd(m, H_POL_PRESSURE_PCT)) { hs(m, H_POL_LOW_PCT, value); $ret E_NONE; }
+    $ret fail(m, E_POLICY_INVALID);
+}
+# the share of a tier in use, in percent of the claimed pool
+$fn: policy_pressure(ptr m, int64 tier) -> int64 {
+    $var: int64 cl <- tier_claimed(m, tier);
+    $if (cl <= 0) { $ret 100; }
+    $ret (fa_used_frames(m, tier) * 100) / cl;
+}
+# moves one mapping when the policy allows it; returns 1 when it moved
+$fn: policy_move(ptr m, int64 tok, int64 tenant, int64 handle, int64 dst) -> int64 {
+    $if (dst < 0 || tier_absent(m, dst)) { $ret 0; }
+    $var: int64 e <- mig_run(m, tok, tenant, handle, dst, MM_MIGRATE, 0 - 1);
+    $if (e != 0) { $ret 0; }
+    heat_mark_move(m, handle);
+    $ret 1;
+}
+# one pass of the policy at logical time now_ms: at most H_POL_MOVES moves. Hot mappings of tier 2 or 4 go to tier 1 (two windows above the threshold, after the
+# cool-down), cold mappings leave under pressure (tier 1 to 2, tier 2 to 4 or 3), tier 4 mappings idle for the archive time go to tier 5 under pressure until the
+# low mark. Pinned, secret, migrating, frozen-in-flight and quarantined mappings are never moved. Returns the number of moves or minus the error.
+$fn: vmmu_policy_tick(ptr m, int64 tok, int64 now_ms) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $if (hd(m, H_QUIESCED) != 0) { $ret 0; }
+    $if (now_ms > hd(m, H_CLOCK_MS)) { hs(m, H_CLOCK_MS, now_ms); }
+    $var: int64 moved <- 0;
+    $var: int64 budget <- hd(m, H_POL_MOVES);
+    $var: int64 cap <- tr_cap(m);
+    $var: int64 hot <- hd(m, H_POL_HOT_HITS);
+    $var: int64 cool_w <- (hd(m, H_POL_COOLDOWN_MS) + WIN_MS - 1) / WIN_MS;
+    $var: int64 cold_w <- hd(m, H_POL_COLD_MS) / WIN_MS;
+    $var: int64 arch_w <- hd(m, H_POL_ARCHIVE_S) * 1000 / WIN_MS;
+    $var: int64 i <- 0;
+    $while (i < cap && moved < budget) {
+        $var: ptr row <- tr_row(m, i);
+        $var: int64 k <- load_i64(row);
+        $if (k != 0 && k != TOMB) {
+            $var: Arr[int64:16] buf;
+            $var: ptr b <- (&buf) as ptr;
+            $if (tr_read(m, i, b) == 0) {
+                $var: int64 fl <- ro(b, W_FLAGS);
+                $var: int64 mt <- ro(b, W_META);
+                $var: int64 tier <- meta_tier(mt);
+                $var: int64 tenant <- meta_tenant(mt);
+                $var: int64 ten_ok <- 1;
+                $if ((fl & (FL_PINNED | FL_SECRET | FL_MIGRATING | FL_DEAD | FL_QUARANTINE | FL_LAZY | FL_DEVICE)) != 0) { ten_ok <- 0; }
+                $if (ten_ok == 1) {
+                    $var: int64 hnd <- ro(b, W_ID);
+                    $var: int64 idle <- heat_idle_windows(m, hnd);
+                    $var: int64 since <- heat_since_move(m, hnd);
+                    $var: int64 done <- 0;
+                    $if (idle == 0 || idle < cold_w) {
+                        $if ((tier == TIER_DRAM || tier == TIER_ZRAM) && !tier_absent(m, TIER_VRAM) && heat_cur(m, hnd) >= hot && heat_prev(m, hnd) >= hot && since >= cool_w) {
+                            done <- policy_move(m, tok, tenant, hnd, TIER_VRAM);
+                            $if (done == 1) { hadd(m, H_STAT_PROMOTIONS, 1); }
+                        }
+                    }
+                    $if (done == 0 && idle >= cold_w && idle > 0 && since > 1 && policy_pressure(m, tier) >= hd(m, H_POL_PRESSURE_PCT)) {
+                        $if (tier == TIER_VRAM) { done <- policy_move(m, tok, tenant, hnd, TIER_DRAM); }
+                        $else $if (tier == TIER_DRAM) {
+                            $if (!tier_absent(m, TIER_ZRAM)) { done <- policy_move(m, tok, tenant, hnd, TIER_ZRAM); }
+                            $else { done <- policy_move(m, tok, tenant, hnd, TIER_CXL); }
+                        }
+                        $if (done == 1) { hadd(m, H_STAT_DEMOTIONS, 1); }
+                    }
+                    $if (done == 0 && tier == TIER_ZRAM && idle >= arch_w && idle > 0 && policy_pressure(m, TIER_ZRAM) >= hd(m, H_POL_PRESSURE_PCT)) {
+                        done <- policy_move(m, tok, tenant, hnd, TIER_STORAGE);
+                        $if (done == 1) { hadd(m, H_STAT_DEMOTIONS, 1); }
+                    }
+                    moved <- moved + done;
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret moved;
+}
+# the predictor says the mapping is needed within a few steps: it comes up to tier 2 (tier 1 for a device visible mapping) and is protected against demotion by
+# a fresh access stamp (near-miss retention)
+$fn: vmmu_policy_predict(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $var: int64 i <- tr_find(m, handle);
+    $if (i < 0) { $ret neg(fail(m, E_STALE_ADDR_REF)); }
+    $var: int64 mt <- load_i64(tr_row(m, i) + W_META * 8);
+    $if (meta_tenant(mt) != tenant) { $ret neg(fail(m, E_NOT_OWNER)); }
+    $var: int64 tier <- meta_tier(mt);
+    vmmu_heat_touch(m, handle);
+    $if (tier == TIER_ZRAM || tier == TIER_STORAGE) {
+        $var: int64 e <- mig_run(m, tok, tenant, handle, TIER_DRAM, MM_MIGRATE, 0 - 1);
+        $if (e != 0) { $ret neg(e); }
+        hadd(m, H_STAT_PROMOTIONS, 1);
+        heat_mark_move(m, handle);
+        $ret TIER_DRAM;
+    }
+    $ret tier;
+}
+# spill: the coldest movable mappings of a tier go to the next tier of its chain until `want` frames are free or `nmax` moves were made
+$fn: vmmu_spill(ptr m, int64 tok, int64 tier, int64 want, int64 nmax) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $var: int64 moved <- 0;
+    $var: int64 round <- 0;
+    $while (moved < nmax && tier_free(m, tier) < want && round < nmax) {
+        $var: int64 best <- 0 - 1;
+        $var: int64 bidle <- 0 - 1;
+        $var: int64 cap <- tr_cap(m);
+        $var: int64 i <- 0;
+        $while (i < cap) {
+            $var: ptr row <- tr_row(m, i);
+            $var: int64 k <- load_i64(row);
+            $if (k != 0 && k != TOMB) {
+                $var: Arr[int64:16] buf;
+                $var: ptr b <- (&buf) as ptr;
+                $if (tr_read(m, i, b) == 0 && meta_tier(ro(b, W_META)) == tier && (ro(b, W_FLAGS) & (FL_PINNED | FL_SECRET | FL_MIGRATING | FL_DEAD | FL_QUARANTINE | FL_LAZY | FL_DEVICE)) == 0) {
+                    $var: int64 idle <- heat_idle_windows(m, ro(b, W_ID));
+                    $if (idle > bidle) { bidle <- idle; best <- i; }
+                }
+            }
+            i <- i + 1;
+        }
+        $if (best < 0) { $break; }
+        $var: ptr br <- tr_row(m, best);
+        $var: int64 bh <- load_i64(br);
+        $var: int64 bt <- meta_tenant(load_i64(br + W_META * 8));
+        $var: int64 dst <- fallback_tier(m, tier, 1, FB_COLD);
+        $if (dst < 0) { $break; }
+        $if (policy_move(m, tok, bt, bh, dst) == 1) { moved <- moved + 1; hadd(m, H_STAT_DEMOTIONS, 1); } $else { $break; }
+        round <- round + 1;
+    }
+    $ret moved;
+}
+
+# ---- exposed provenance (Section 2.5.3): an integer made from a pointer may become a pointer again only for a mapping whose provenance was exposed ---------------
+# returns the integer address of the pointer (its offset) or minus the error; the mapping is marked exposed
+$fn: vmmu_expose_provenance(ptr m, int64 tenant, int64 p) -> int64 {
+    $if (ptr_poisoned(p)) { $ret neg(fail(m, E_POISONED_POINTER)); }
+    $var: int64 idx <- lx_find(m, ptr_offset(p));
+    $if (idx < 0) { $ret neg(fail(m, E_ADDR_TRANS_MISS)); }
+    $var: ptr le <- lx_ent(m, idx);
+    $if (load_i64(le + 24) != 0) { $ret neg(fail(m, E_OUT_OF_BOUNDS)); }
+    $var: int64 ti <- tr_find(m, load_i64(le + 16));
+    $if (ti < 0) { $ret neg(fail(m, E_STALE_ADDR_REF)); }
+    $if (meta_tenant(load_i64(tr_row(m, ti) + W_META * 8)) != tenant) { $ret neg(fail(m, E_NOT_OWNER)); }
+    $if (!row_edit_flags(m, ti, FL_EXPOSED, 0)) { $ret neg(fail(m, E_ILLEGAL_RELOCATED_ACCESS)); }
+    $ret ptr_offset(p);
+}
+# the pointer for an integer: valid only inside a live mapping of the tenant whose provenance is exposed; otherwise the poisoned pointer
+$fn: vmmu_with_exposed_provenance(ptr m, int64 tenant, int64 addr) -> int64 {
+    $var: int64 idx <- lx_find(m, addr);
+    $if (idx < 0) { $ret addr | POISON_BIT; }
+    $var: ptr le <- lx_ent(m, idx);
+    $if (load_i64(le + 24) != 0) { $ret addr | POISON_BIT; }
+    $var: int64 ti <- tr_find(m, load_i64(le + 16));
+    $if (ti < 0) { $ret addr | POISON_BIT; }
+    $var: Arr[int64:16] buf;
+    $var: ptr b <- (&buf) as ptr;
+    $if (tr_read(m, ti, b) != 0) { $ret addr | POISON_BIT; }
+    $if (meta_tenant(ro(b, W_META)) != tenant || (ro(b, W_FLAGS) & (FL_EXPOSED | FL_DEAD)) != FL_EXPOSED) { $ret addr | POISON_BIT; }
+    $ret ptr_pack(meta_tier(ro(b, W_META)), meta_colour(ro(b, W_META)), addr);
+}
+
+# ============================================================================
+# autoscaling of the mover clones (Sections 9.4 and 9.7): EWMA of the ring fill with its derivative, doubling spawn, halving despawn after a quiet time, shard
+# assignment by the high bits of the slot hash, heartbeat watchdog with lease revocation and work stealing by a neighbour
+# fill is in permille; time in milliseconds (signal) and microseconds (heartbeats)
+# ============================================================================
+$const: int64 CLONE_SLOTS      <- 16;
+$const: int64 CL_SPAWN_FILL    <- 750;
+$const: int64 CL_SOLO_FILL     <- 250;
+$const: int64 CL_COOLDOWN_MS   <- 500;
+$const: int64 CL_WINDOW_MS     <- 10;
+$const: int64 CL_BEAT_LIMIT_US <- 50;
+$fn: vmmu_clone_signal(ptr m, int64 tok, int64 fill_pm, int64 now_ms) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $if (fill_pm < 0 || fill_pm > 1000) { $ret neg(fail(m, E_POLICY_INVALID)); }
+    $var: int64 f <- (3 * fill_pm + 7 * hd(m, H_CL_EWMA)) / 10;
+    hs(m, H_CL_EWMA, f);
+    $var: int64 d <- 0;
+    $if (now_ms - hd(m, H_CL_TS) >= CL_WINDOW_MS) { d <- f - hd(m, H_CL_PREV); hs(m, H_CL_PREV, f); hs(m, H_CL_TS, now_ms); }
+    $else { d <- f - hd(m, H_CL_PREV); }
+    $var: int64 c <- hd(m, H_CLONES);
+    $if (f >= CL_SPAWN_FILL && d > 0) {
+        hs(m, H_CL_LOW, 0);
+        $if (c < hd(m, H_CLONE_MAX)) {
+            clones_spawn(m);
+            $var: int64 q <- c;
+            $while (q < hd(m, H_CLONES)) { store_i64(m + H_CL_OWNER + q * 8, 0); store_i64(m + H_CL_BEATS + q * 8, now_ms * 1000); q <- q + 1; }
+            $ret hd(m, H_CLONES);
+        }
+        $if (fill_pm >= 1000) { $ret neg(fail(m, E_CLONE_POOL_EXHAUSTED)); }
+        $ret c;
+    }
+    $if (f < CL_SOLO_FILL) {
+        $if (hd(m, H_CL_LOW) == 0) { hs(m, H_CL_LOW, now_ms + 1); $ret c; }
+        $if (c > 1 && now_ms + 1 - hd(m, H_CL_LOW) >= CL_COOLDOWN_MS) {
+            clones_drain(m);
+            $var: int64 z <- hd(m, H_CLONES);
+            $while (z < c) { store_i64(m + H_CL_OWNER + z * 8, 0); z <- z + 1; }
+            hs(m, H_CL_LOW, now_ms + 1);
+        }
+        $ret hd(m, H_CLONES);
+    }
+    hs(m, H_CL_LOW, 0);
+    $ret c;
+}
+# the clone that owns a slot: the high bits of the slot hash select the shard, shards map to the live clones in order
+$fn: vmmu_clone_shard(ptr m, int64 slot_hash) -> int64 {
+    $var: int64 n <- hd(m, H_CLONES);
+    $if (n <= 1) { $ret 0; }
+    $var: int64 s <- (slot_hash >&s 56) & 255;
+    $var: int64 idx <- s % n;
+    $var: int64 hops <- 0;
+    $while (hops < CLONE_SLOTS && load_i64(m + H_CL_OWNER + idx * 8) == 0 - 2) { idx <- (idx + 1) % n; hops <- hops + 1; }
+    $var: int64 o <- load_i64(m + H_CL_OWNER + idx * 8);
+    $if (o > 0) { $ret o - 1; }
+    $ret idx;
+}
+$fn: vmmu_clone_beat(ptr m, int64 id, int64 now_us) -> int64 {
+    $if (id < 0 || id >= hd(m, H_CLONES)) { $ret fail(m, E_CLONE_POOL_EXHAUSTED); }
+    $if (load_i64(m + H_CL_OWNER + id * 8) == 0 - 2) { $ret fail(m, E_CLONE_POOL_EXHAUSTED); }
+    store_i64(m + H_CL_BEATS + id * 8, now_us);
+    $ret E_NONE;
+}
+# a clone that missed its heartbeat loses its lease (its slot is marked revoked) and the next live clone steals the ring; returns the number revoked
+$fn: vmmu_clone_watch(ptr m, int64 tok, int64 now_us) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $var: int64 n <- hd(m, H_CLONES);
+    $var: int64 revoked <- 0;
+    $var: int64 i <- 1;
+    $while (i < n) {
+        $if (load_i64(m + H_CL_OWNER + i * 8) != 0 - 2 && now_us - load_i64(m + H_CL_BEATS + i * 8) > CL_BEAT_LIMIT_US) {
+            store_i64(m + H_CL_OWNER + i * 8, 0 - 2);
+            $var: int64 j <- 0;
+            $var: int64 k <- (i + 1) % n;
+            $while (j < n && load_i64(m + H_CL_OWNER + k * 8) == 0 - 2) { k <- (k + 1) % n; j <- j + 1; }
+            hadd(m, H_STAT_STEALS, 1);
+            hadd(m, H_STAT_REVOKED, 1);
+            log_event(m, EV_FALLBACK, i, k);
+            revoked <- revoked + 1;
+        }
+        i <- i + 1;
+    }
+    $ret revoked;
+}
+
+# ============================================================================
+# the stack pointer view and the periodic checkpoint policy (Sections 8.4.3 introspection, 10.3 interval, retention and clean exit)
+# ============================================================================
+# out: 0 tier, 1 top of the arena in bytes from the tier start, 2 live bytes, 3 reclaimable dead bytes, 4 contiguous headroom in bytes, 5 compaction epoch
+$fn: vmmu_sp_snapshot(ptr m, int64 tier, ptr out) -> int64 {
+    $if (tier < 0 || tier >= TIER_COUNT || tier_absent(m, tier)) { $ret fail(m, E_TIER_UNAVAILABLE); }
+    store_i64(out, tier);
+    store_i64(out + 8, sp_compute(m, tier) * PAGE_BYTES);
+    store_i64(out + 16, sp_bytes(m, tier, EX_LIVE));
+    store_i64(out + 24, sp_bytes(m, tier, EX_DEAD));
+    store_i64(out + 32, (tier_frames(m, tier) - sp_compute(m, tier)) * PAGE_BYTES);
+    store_i64(out + 40, hd(m, H_STAT_COMMITS));
+    $ret E_NONE;
+}
+# the interval of the periodic checkpoint: 250 ms is the default and the floor
+$fn: vmmu_checkpoint_policy(ptr m, int64 tok, int64 interval_ms, int64 retain_ms) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $if (interval_ms < 250 || retain_ms < 1800000 || retain_ms > 604800000) { $ret fail(m, E_POLICY_INVALID); }
+    hs(m, H_CKPT_INTERVAL_MS, interval_ms); hs(m, H_CKPT_RETAIN_MS, retain_ms);
+    $ret E_NONE;
+}
+# one tick: a checkpoint is taken when the interval has passed; a unit that is quiesced or in containment takes none (the containment took its own); returns the
+# sequence of the checkpoint or zero when none was due or minus the error
+$fn: vmmu_checkpoint_tick(ptr m, int64 tok, int64 now_ms) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $if (hd(m, H_QUIESCED) != 0 || hd(m, H_FALLBACK_LEVEL) >= 2) { $ret 0; }
+    $if (hd(m, H_CKPT_LAST_MS) != 0 && now_ms - hd(m, H_CKPT_LAST_MS) < hd(m, H_CKPT_INTERVAL_MS)) { $ret 0; }
+    $var: int64 s <- vmmu_checkpoint(m, tok);
+    $if (s < 0) { $ret s; }
+    hs(m, H_CKPT_LAST_MS, now_ms + 1);
+    hs(m, H_CKPT_STAMP_MS, now_ms + 1);
+    $ret s;
+}
+# a clean end of the task deletes the slots at once; a faulted end keeps them until the retention time has passed
+$fn: vmmu_checkpoint_finish(ptr m, int64 tok, bool clean, int64 now_ms) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $if (clean) { hs(m, H_CKPT_FAULTED, 0); $ret vmmu_checkpoint_release(m, tok); }
+    hs(m, H_CKPT_FAULTED, 1);
+    hs(m, H_CKPT_STAMP_MS, now_ms + 1);
+    $ret E_NONE;
+}
+# removes the retained slots of a faulted task after the retention time; returns 1 when reaped
+$fn: vmmu_checkpoint_reap(ptr m, int64 tok, int64 now_ms) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $if (hd(m, H_CKPT_FAULTED) == 0 || hd(m, H_CKPT_BASE) == 0) { $ret 0; }
+    $if (now_ms + 1 - hd(m, H_CKPT_STAMP_MS) < hd(m, H_CKPT_RETAIN_MS)) { $ret 0; }
+    vmmu_checkpoint_release(m, tok);
+    hs(m, H_CKPT_FAULTED, 0);
+    hadd(m, H_STAT_CKPT_REAPED, 1);
+    $ret 1;
+}
