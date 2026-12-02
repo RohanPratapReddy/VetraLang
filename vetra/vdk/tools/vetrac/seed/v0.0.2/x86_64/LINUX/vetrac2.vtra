@@ -6,7 +6,11 @@ $lang: 6;
    Written in L1; supports L0 + L1 + L2 ($import, $impl, $list, $stmac, DCVBF).
 ?/
 
-$const: int64 ARENA_SIZE       <- 67108864;
+# the state of 64 MiB, then the buffer of the current token (a string literal may be up to 1 GiB; the pages are used only as far as the token fills them)
+$const: int64 ARENA_SIZE       <- 1140850688;
+$const: int64 OFF_TOK_BUF      <- 0x4000000;
+$const: int64 TOK_MAX          <- 1073741808;
+$const: int64 SRC_MAX          <- 1073741824;
 $const: int64 VBF_START        <- 0xFFFFFFFE;
 $const: int64 VBF_END          <- 0xFFFFFFFF;
 $const: int64 VBF_MAX_IDX      <- 0xFFFFFFFD;
@@ -126,7 +130,7 @@ $fn: str_len(ptr s) -> int64 {
     $ret i;
 }
 
-$fn: tok_buf(ptr st) -> ptr { $ret st + 0x1000; }
+$fn: tok_buf(ptr st) -> ptr { $ret st + OFF_TOK_BUF; }
 $fn: tmp_buf(ptr st) -> ptr { $ret st + 0x1100; }
 $fn: cls_buf(ptr st) -> ptr { $ret st + 0x1200; }
 $fn: enum_buf(ptr st) -> ptr { $ret st + 0x1300; }
@@ -725,7 +729,7 @@ $fn: next_tok(ptr st) -> void {
                 $else $if (esc == 48) { sc <- 0; }
                 $else { sc <- esc; }
             }
-            $if (n >= 240) { die_msg(st, "[ERR_BOOT_011] string too long\n", 31); }
+            $if (n >= TOK_MAX) { die_msg(st, "[ERR_BOOT_011] string too long\n", 31); }
             store_u8(tb + n, sc); n <- n + 1;
             p <- p + 1;
         }
@@ -1048,7 +1052,7 @@ $fn: emit_vbf_call_sig(ptr st, ptr fn_name, int64 use_sig) -> void {
         next_tok(st);
     }
     expect_ch(st, 41);
-    $if (argc > 6) { die_msg(st, "[ERR_BOOT_005] too many arguments\n", 34); }
+    $if (argc > 32) { die_msg(st, "[ERR_BOOT_005] too many arguments\n", 34); }
     vop_push(st, Vop::CallUid as int64, (uid & 0xFFFF) | ((argc & 0xFF) <&s 16));
     ss(st, 168, 64); ss(st, 176, 1);
     $if (csig >= 0 && (csig & 1) == 1) { ss(st, 176, 2); }
@@ -1824,7 +1828,7 @@ $fn: parse_fn_vbf(ptr st, int64 is_mtd, ptr cls_name) -> void {
         $var: ptr pnm <- st + 0x1A00; str_copy(pnm, tok_buf(st)); next_tok(st);
         add_local(st, pnm, 1, sg(st, 184), sg(st, 192));
         aidx <- aidx + 1;
-        $if (aidx > 6) { die_msg(st, "[ERR_BOOT_005] too many parameters\n", 35); }
+        $if (aidx > 32) { die_msg(st, "[ERR_BOOT_005] too many parameters\n", 35); }
         $if (sg(st, 32) != 44) { $break; }
         next_tok(st);
     }
@@ -2013,8 +2017,10 @@ $fn: parse_file_vbf(ptr st, ptr path) -> void {
 
     $var: int64 fd <- $sys_open(path, 0, 0);
     $if (fd < 0) { die_msg(st, "[ERR_BOOT_006] open\n", 20); }
-    $var: ptr src <- st + 0x200000 + d * 0x80000;
-    $var: int64 n <- $sys_read(fd, src, 0x7FFFE);
+    # each source file gets a mapping of its own (reserved address space, only the pages that the file fills are used): a file may be up to 1 GiB
+    $var: ptr src <- $sys_mmap(SRC_MAX + 8);
+    $if (src as int64 < 0) { die_msg(st, "[ERR_BOOT_006] map\n", 19); }
+    $var: int64 n <- $sys_read(fd, src, SRC_MAX);
     $sys_close(fd);
     $if (n < 0) { die_msg(st, "[ERR_BOOT_006] read\n", 20); }
     store_u8(src + n, 0);
@@ -3279,8 +3285,15 @@ $fn: lower_vbf_to_x86(ptr st) -> void {
         $var: int64 vop <- sub & 0xFF;
         $if (vop == 1) {
             $var: int64 ai <- 0;
+            $var: int64 fstk <- 0;
+            $if (pay > 6) { fstk <- pay - 6; }
             $while (ai < pay) {
-                emit_spill_arg(st, 0 - (ai + 1) * 8, ai);
+                $if (ai >= fstk) { emit_spill_arg(st, 0 - (ai + 1) * 8, ai - fstk); }
+                $else {
+                    # an argument on the stack: the first of them lies at rbp + 16, the next ones above it
+                    emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x85); emit_u32(st, 16 + (fstk - 1 - ai) * 8);
+                    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x85); emit_u32(st, 0 - (ai + 1) * 8);
+                }
                 $if (ai + 1 > max_slot) { max_slot <- ai + 1; }
                 ai <- ai + 1;
             }
@@ -3331,13 +3344,16 @@ $fn: lower_vbf_to_x86(ptr st) -> void {
             $var: int64 argc <- (pay >&s 16) & 0xFF;
             $var: int64 uid <- pay & 0xFFFF;
             $var: int64 j <- argc;
-            $while (j > 0) { j <- j - 1; emit_pop_arg(st, j); }
+            $var: int64 nstk <- 0;
+            $if (argc > 6) { nstk <- argc - 6; }
+            $while (j > nstk) { j <- j - 1; emit_pop_arg(st, j - nstk); }
             emit_u8(st, 0xE8);
             $var: int64 cp_i <- sg(st, 136);
             store_i64(st + 0x40000 + cp_i * 16, sg(st, 72));
             store_i64(st + 0x40000 + cp_i * 16 + 8, uid);
             ss(st, 136, cp_i + 1);
             emit_u32(st, 0);
+            $if (nstk > 0) { emit_u8(st, 0x48); emit_u8(st, 0x81); emit_u8(st, 0xC4); emit_u32(st, nstk * 8); }
         } $else $if (vop == 30) {
             emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x05);
             $var: int64 fa_i <- sg(st, 136);

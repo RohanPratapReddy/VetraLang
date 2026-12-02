@@ -1,6 +1,17 @@
 # dcvbf: cryptography and the DCVBF recovery container for the main compiler (seed dialect). UNAUDITED: every primitive is checked against its
 # RFC known-answer vectors and cross-checked with an independent implementation (tests/vetrac/compl/crypto_check.py), nothing more.
 # Conventions: byte buffers are `ptr`; words live in memory slots; no secret-dependent branch or index in the field and stream code.
+$const: int64 VC_SIZE <- 176;
+$const: int64 SC_RECOVERY <- 64;
+$const: int64 TF_NN <- 0;
+$const: int64 TF_NLIT <- 64;
+$const: int64 TF_NCM <- 120;
+$const: int64 TF_NF <- 168;
+$const: int64 TF_UN <- 224;
+$const: int64 TF_US <- 232;
+$const: int64 TF_UE <- 240;
+$const: int64 TF_NIMP <- 304;
+$const: int64 TF_NRES <- 360;
 
 # ---- SHA-512 (state 0..63, buffer 64..191, fill 192, length 200, schedule 208..847) ----------------------------------------------------------
 $fn: sha512_k(uint64 i) -> uint64 {
@@ -6958,7 +6969,6 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
 # ---- verifiable certificates (docs/platform/seal/12 to 14): build, parse, chain validation for the scopes of recovery ------------------------------
 # vc record (176 bytes): 0 file, 8 length, 16 body, 24 body length, 32 serial, 40 subject key, 48 subject name, 56 its length, 64 issuer key, 72 issuer name,
 #     80 its length, 88 not_before, 96 not_after, 104 scopes, 112 path_len (-1 none), 120 constraints, 128 constraints length, 136 signature, 144 enc_key (0 none)
-$const: int64 VC_SIZE <- 176;
 $const: int64 VCE_MALFORMED <- 7660;
 $const: int64 VCE_VERSION <- 7661;
 $const: int64 VCE_SIGNATURE <- 7662;
@@ -6976,7 +6986,6 @@ $const: int64 VCE_ALGORITHM <- 7675;
 $const: int64 VCE_APPROVAL <- 7677;
 $const: int64 SC_SEAL_SIGN <- 1;
 $const: int64 SC_RECIPIENT <- 2;
-$const: int64 SC_RECOVERY <- 64;
 $const: int64 SC_ORG_CA <- 128;
 $fn: vc_err(ptr cx, int64 code, ptr why) -> int64 {
     out_str(2, "compl: ERR_VC "); out_dec(cx, 2, code); out_str(2, ": "); out_str(2, why); out_str(2, "\n");
@@ -7906,7 +7915,6 @@ $const: int64 TR_COMMA <- 32533;
 $const: int64 TR_OTHER <- 32534;
 $const: int64 TR_GROUP <- 32535;
 # tree record fields
-$const: int64 TF_NN <- 0;
 $const: int64 TF_KIND <- 8;
 $const: int64 TF_NCH <- 16;
 $const: int64 TF_ATXT <- 24;
@@ -7914,29 +7922,23 @@ $const: int64 TF_ALIT <- 32;
 $const: int64 TF_FLG <- 40;
 $const: int64 TF_NS <- 48;
 $const: int64 TF_NE <- 56;
-$const: int64 TF_NLIT <- 64;
 $const: int64 TF_LK <- 72;
 $const: int64 TF_LS <- 80;
 $const: int64 TF_LL <- 88;
 $const: int64 TF_NTX <- 96;
 $const: int64 TF_TP <- 104;
 $const: int64 TF_TL <- 112;
-$const: int64 TF_NCM <- 120;
 $const: int64 TF_CN <- 128;
 $const: int64 TF_CP <- 136;
 $const: int64 TF_CC <- 144;
 $const: int64 TF_CS <- 152;
 $const: int64 TF_CL <- 160;
-$const: int64 TF_NF <- 168;
 $const: int64 TF_ROOT <- 176;
 $const: int64 TF_CAP <- 184;
 $const: int64 TF_CCAP <- 192;
 $const: int64 TF_LCAP <- 200;
 $const: int64 TF_LHT <- 208;
 $const: int64 TF_LHN <- 216;
-$const: int64 TF_UN <- 224;
-$const: int64 TF_US <- 232;
-$const: int64 TF_UE <- 240;
 $const: int64 TF_UCAP <- 248;
 $const: int64 TF_TCAP <- 256;
 $const: int64 TF_CFIRST <- 264;
@@ -7944,14 +7946,12 @@ $const: int64 TF_CNUM <- 272;
 $const: int64 TF_CUN <- 280;
 $const: int64 TF_CUS <- 288;
 $const: int64 TF_CUE <- 296;
-$const: int64 TF_NIMP <- 304;
 $const: int64 TF_IMF <- 312;
 $const: int64 TF_IMN <- 320;
 $const: int64 TF_N8 <- 328;
 $const: int64 TF_S8P <- 336;
 $const: int64 TF_S8L <- 344;
 $const: int64 TF_IMPREF <- 352;
-$const: int64 TF_NRES <- 360;
 $const: int64 TF_RESN <- 368;
 $const: int64 TF_RESK <- 376;
 $const: int64 TF_RESR <- 384;

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds the main compiler: vcmd/build_compl.sh [output]. The first compiler is built by the decoupled seed compiler from the boot parts of vpi.vtra (the seed
-# reads at most 512 KiB of source, so DCVBF is left out); that compiler then builds the full compiler from the full parts of vpi.vtra, and the full compiler builds
+# Builds the main compiler: vcmd/build_compl.sh [output]. The seed compiler builds the first compiler from the "both" parts of vpi.vtra (everything but the formatter, which
+# needs forms that only compl reads); that compiler then builds the full compiler from all parts of vpi.vtra, and the full compiler builds
 # itself once more to prove the fixpoint. The toolchain (assembler seed -> first stage -> second -> decoupled compiler) is built once per source
 # state and cached under $TMPDIR (default /root/.tmp).
 set -eu
