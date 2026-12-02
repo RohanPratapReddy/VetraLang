@@ -2324,7 +2324,7 @@ $fn: vm_set_budget(int64 t, int64 init_bytes, int64 init_percent, int64 min_byte
     $if (r < 0) { $ret r; }
     r <- vm_budget_key(t, BKEY_INIT_PERCENT, init_percent);
     $if (r < 0) { $ret r; }
-    r <- vm_budget_key(t, BKEY_MAX_PERCENT, max_percent);
+    $if (max_percent != 0) { r <- vm_budget_key(t, BKEY_MAX_PERCENT, max_percent); }
     $if (r < 0) { $ret r; }
     r <- vm_budget_key(t, BKEY_MAX_BYTES, max_bytes);
     $if (r < 0) { $ret r; }
@@ -2888,4 +2888,15 @@ $fn: vm_map_restore(int64 id, int64 la, int64 tenant, int64 tier, int64 phys, in
     vm_wr(vm_tier(tier), TD_LIVE_ALLOCS, vm_rd(vm_tier(tier), TD_LIVE_ALLOCS) + 1);
     $if ((fl & VM_F_PINNED) != 0) { vm_wr(c, VC_PINNED_BYTES, vm_rd(c, VC_PINNED_BYTES) + len); }
     $ret id;
+}
+
+# the host of the tests: from now on the capabilities are what the calls say, the system files are no longer read
+$fn: vm_fake_enable(int64 total_bytes, int64 free_bytes) -> void {
+    $var: ptr rec <- vm_cap();
+    vm_wr(rec, CP_SOURCE, 1);
+    vm_wr(rec, CP_MEM_TOTAL_KB, total_bytes / 1024);
+    vm_wr(rec, CP_MEM_AVAIL_KB, free_bytes / 1024);
+    vm_wr(rec, CP_PSI, 0);
+    vm_wr(rec, CP_CGROUP_LIMIT, 0); vm_wr(rec, CP_CG_CURRENT, 0); vm_wr(rec, CP_CG_HIGH, 0);
+    vm_wr(rec, CP_NODE_FREE_KB, 0);
 }
