@@ -6724,4 +6724,21 @@ $impl Ctl {
         }
         $ret firsterr;
     }
+    # the lifecycle commands of the execution engine on a party (an execution or a pipeline): start, pause, restart, hlt
+    $fn: lifecycle_cmd($cslf, from_party: int64, id: int64, cmd: int64, now: int64) -> int64 {
+        $if (!$cslf.party_ok(id)) { $ret ERR_UC_PARTY_UNKNOWN; }
+        $if (id != from_party && !$cslf.sig_allowed(from_party, id)) { $cslf.n2.fast_denied <- $cslf.n2.fast_denied + 1; $ret ERR_UC_CAPABILITY_DENIED; }
+        $if (cmd == 0) {
+            $if ($cslf.party[id].state == PS_QUIESCING) { $ret $cslf.signal_send(from_party, id, SIG_CONT, now); }
+            $var: int64 r <- $cslf.party_event(id, PE_START);
+            $if (r != 0) { $ret r; }
+            $cslf.hook(id, HOOK_RESET, id);
+            $cslf.hook(id, HOOK_RESUME, id);
+            $ret $cslf.party_event(id, PE_STARTED);
+        }
+        $if (cmd == 1) { $ret $cslf.signal_send(from_party, id, SIG_STOP, now); }
+        $if (cmd == 2) { $ret $cslf.restart_party(id, now); }
+        $if (cmd == 3) { $ret $cslf.signal_send(from_party, id, SIG_KILL, now); }
+        $ret ERR_UC_PACKET_MALFORMED;
+    }
 }
