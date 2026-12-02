@@ -1517,6 +1517,9 @@ $fn: mod_select(ptr cx, int64 i) -> void {
 # the identity of a module is its canonical path: made absolute with the working directory (PWD of the environment), "." and ".." segments and doubled slashes removed;
 # every spelling of one file (absolute, relative, through ../) gives the same string
 $const: int64 C_CWD <- 3216;
+$const: int64 C_CAPREF <- 3248;
+$const: int64 P_MOVE <- 3256;
+$const: int64 C_CAPADDR <- 3264;
 $const: int64 C_MCAN <- 3224;
 $fn: path_canon(ptr cx, ptr path) -> ptr {
     $var: int64 il <- str_len(path);
@@ -5747,9 +5750,11 @@ $fn: parse_primary(ptr cx) -> void {
                 }
                 $var: int64 envp <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, rd(loc_rec(cx, envi), 24));
                 $var: int64 ea <- ptr_plus(cx, envp, 8 + 8 * k);
-                p_set(cx, 1, oty, vir_def(cx, VO_LOAD | (ty_mach(cx, oty) <&s 8), ty_mach(cx, oty), ea, 0, 0));
-                # the captured variable is a field of the closure object: an assignment inside the lambda changes the closure's copy
-                wr(cx, P_LKIND, 1); wr(cx, P_LADDR, ea); wr(cx, P_LTY, oty);
+                $var: int64 vaddr <- ea;
+                # a closure that does not escape holds the address of each captured variable (reads and assignments reach the outer variable); an escaping or move closure holds copies
+                $if (rd(cx, C_CAPREF) == 1) { vaddr <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, ea, 0, 0); }
+                p_set(cx, 1, oty, vir_def(cx, VO_LOAD | (ty_mach(cx, oty) <&s 8), ty_mach(cx, oty), vaddr, 0, 0));
+                wr(cx, P_LKIND, 1); wr(cx, P_LADDR, vaddr); wr(cx, P_LTY, oty);
                 $ret;
             }
         }
@@ -6941,6 +6946,17 @@ $fn: compile_instances(ptr cx) -> void {
 
 # the method `name` of type t: a plain impl method, or an instance of a generic impl's method; -1 when there is none
 # a method of that name on any struct or class (a state machine names its actions that way when the actions are methods of the kernel type)
+# a function of that name in any module
+$fn: fn_named_anywhere(ptr cx, ptr name, int64 len) -> bool {
+    $var: int64 n <- rd(cx, Y_FN_COUNT);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- fn_rec(cx, i);
+        $if (rd(r, 8) == len && mem_eq(rd(r, 0) as ptr, name, len)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
 $fn: any_method_named(ptr cx, ptr name, int64 len) -> bool {
     $var: int64 t <- T_USER;
     $var: int64 n <- rd(cx, Y_NTYPES);
@@ -7867,11 +7883,47 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     end_stmt(cx);
 }
 
+# an outer variable used inside a lambda: records it in the capture list and returns its type (or -1 when it is not an outer variable); the register that holds the address of
+# its storage (the closure object field, or the variable itself for a by-reference capture) goes to C_CAPADDR
+$fn: cap_addr(ptr cx, ptr np, int64 nl) -> int64 {
+    $if (rd(cx, P_LAMDEPTH) != 1 || rd(cx, P_CAPS) == 0) { $ret 0 - 1; }
+    $var: int64 envi <- loc_find(cx, "$env", 4);
+    $var: int64 oi <- rd(cx, Y_LOC_BASE) - 1;
+    $while (oi >= 0 && !(rd(loc_rec(cx, oi), 8) == nl && mem_eq(rd(loc_rec(cx, oi), 0) as ptr, np, nl))) { oi <- oi - 1; }
+    $if (envi < 0 || oi < 0) { $ret 0 - 1; }
+    $var: ptr orr <- loc_rec(cx, oi);
+    $var: int64 oty <- rd(orr, 16);
+    $if (ty_is_aggr(cx, oty)) { $ret 0 - 1; }
+    $var: ptr caps <- rd(cx, P_CAPS) as ptr;
+    $var: int64 nc <- rd(cx, P_NCAPS);
+    $var: int64 k <- 0;
+    $while (k < nc && rd(caps, k * 16) != rd(orr, 24)) { k <- k + 1; }
+    $if (k == nc) {
+        $if (nc >= 32) { $ret 0 - 1; }
+        wr(caps, nc * 16, rd(orr, 24)); wr(caps, nc * 16 + 8, oty);
+        wr(cx, P_NCAPS, nc + 1);
+    }
+    $var: int64 envp <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, rd(loc_rec(cx, envi), 24));
+    $var: int64 ea <- ptr_plus(cx, envp, 8 + 8 * k);
+    $if (rd(cx, C_CAPREF) == 1) { ea <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, ea, 0, 0); }
+    wr(cx, C_CAPADDR, ea);
+    $ret oty;
+}
+
 $fn: stmt_assign(ptr cx, ptr np, int64 nl, int64 at) -> void {
     # the "<-" is the current token
     lex_next(cx);
     $var: int64 li <- loc_find(cx, np, nl);
-    $if (li < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, 0); parse_expr(cx); end_stmt(cx); $ret; }
+    $if (li < 0) {
+        $var: int64 cty <- cap_addr(cx, np, nl);
+        $if (cty >= 0) {
+            $var: int64 caddr <- rd(cx, C_CAPADDR);
+            $if (cty >= T_USER) { parse_expr_want(cx, cty); } $else { parse_expr(cx); }
+            $if (rd(cx, P_T) != T_ERR && coerce(cx, cty)) { vir_emit(cx, VO_STORE | (ty_mach(cx, cty) <&s 8), 0, caddr, mat(cx), 0); }
+            end_stmt(cx); $ret;
+        }
+        diag_emit(cx, E_UNKNOWN_NAME, at, 0); parse_expr(cx); end_stmt(cx); $ret;
+    }
     $var: ptr lr <- loc_rec(cx, li);
     $if (rd(lr, 32) == 1) { diag_emit(cx, E_CONST_ASSIGN, at, 0); }
     $if (bor_conflict(cx, rd(lr, 24), 1)) { diag_emit(cx, E_BORROW, at, "assignment to a borrowed variable"); }
@@ -7908,6 +7960,86 @@ $fn: is_binding_pat(ptr cx) -> bool {
     lex_restore(cx, sv);
     $ret r;
 }
+# a tuple pattern (p, p, ...) for the tuple value of type tty that lies base bytes after the start of the matched value: an element that is a name binds, "_" matches anything,
+# a constant is compared (a mismatch jumps to lnext), a nested (..) is read the same way
+$fn: parse_tuple_pat(ptr cx, int64 tty, int64 base, int64 slot, int64 lnext) -> bool {
+    $if (!expect_op(cx, op1(40), "(")) { $ret false; }
+    $var: ptr tfs <- rd(ty_rec(cx, tty), 40) as ptr;
+    $var: int64 tcnt <- rd(ty_rec(cx, tty), 48);
+    $var: int64 j <- 0;
+    $loop {
+        $if (tok_is_op(cx, op1(41))) { $break; }
+        $if (j >= tcnt) { diag_emit(cx, E_ARG_COUNT, rd(cx, L_START), "more patterns than the tuple has elements"); $ret false; }
+        $var: int64 ft <- rd(tfs, j * 48 + 16);
+        $var: int64 off <- base + rd(tfs, j * 48 + 24);
+        $if (tok_is_op(cx, op1(40)) && ty_is_tuple(cx, ft)) {
+            $if (!parse_tuple_pat(cx, ft, off, slot, lnext)) { $ret false; }
+        } $else $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "_")) {
+            lex_next(cx);
+        } $else $if (is_binding_pat(cx)) {
+            $var: ptr bn <- tok_ptr(cx);
+            $var: int64 bl <- tok_len(cx);
+            lex_next(cx);
+            $var: int64 nb <- rd(cx, P_NBINDS);
+            $if (nb < 16) {
+                $var: ptr bt <- rd(cx, P_BINDS) as ptr;
+                wr(bt, nb * 40, bn as int64); wr(bt, nb * 40 + 8, bl); wr(bt, nb * 40 + 16, ft); wr(bt, nb * 40 + 24, off);
+                wr(cx, P_NBINDS, nb + 1);
+            }
+        } $else {
+            $var: int64 at <- rd(cx, L_START);
+            parse_expr_want(cx, ft);
+            $if (rd(cx, P_T) != T_ERR && coerce(cx, ft) && !ty_is_aggr(cx, ft)) {
+                $var: int64 cv <- mat(cx);
+                wr(cx, V_SRCOFF, at);
+                $var: int64 a0 <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, slot);
+                $var: int64 fa <- ptr_plus(cx, a0, off);
+                $var: int64 fv <- vir_def(cx, VO_LOAD | (ty_mach(cx, ft) <&s 8), ty_mach(cx, ft), fa, 0, 0);
+                $var: int64 eq <- vir_def(cx, VO_EQ | (ty_mach(cx, ft) <&s 8), T_BOOL, fv, cv, 0);
+                vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, eq, 0, lnext);
+            } $else { $ret false; }
+        }
+        j <- j + 1;
+        $if (!accept_op(cx, op1(44))) { $break; }
+    }
+    $if (!expect_op(cx, op1(41), ")")) { $ret false; }
+    $if (j < tcnt) { diag_emit(cx, E_ARG_COUNT, rd(cx, L_START), "fewer patterns than the tuple has elements"); }
+    $ret true;
+}
+# the arms of a match over a tuple; the address of the tuple is in the hidden slot. Patterns with constants are refutable, so the match is not exhaustive without "_"
+$fn: match_tuple(ptr cx, int64 st, int64 slot) -> void {
+    $var: int64 lend <- vir_new_label(cx);
+    $var: int64 any <- 0;
+    wr(cx, P_SCRSLOT, slot);
+    $loop {
+        skip_semis(cx);
+        $if (tok_is_op(cx, op1(125)) || rd(cx, L_KIND) == K_EOF) { $break; }
+        wr(cx, P_REACH, 1);
+        wr(cx, P_NBINDS, 0);
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "_")) {
+            lex_next(cx);
+            expect_op(cx, op2(61, 62), "=>");
+            parse_block(cx);
+            $if (rd(cx, P_REACH) == 1) { any <- 1; }
+            accept_op(cx, op1(44));
+            skip_semis(cx);
+            $break;
+        }
+        $var: int64 lnext <- vir_new_label(cx);
+        $if (!parse_tuple_pat(cx, st, 0, slot, lnext)) { sync_stmt(cx); $break; }
+        expect_op(cx, op2(61, 62), "=>");
+        wr(cx, P_REACH, 1);
+        parse_block(cx);
+        $if (rd(cx, P_REACH) == 1) { any <- 1; vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lend); }
+        vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lnext);
+        accept_op(cx, op1(44));
+    }
+    expect_op(cx, op1(125), "}");
+    wr(cx, P_NBINDS, 0);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lend);
+    wr(cx, P_REACH, 1);
+}
+
 $fn: stmt_match(ptr cx) -> void {
     parse_expr(cx);
     $var: int64 st <- rd(cx, P_T);
@@ -7923,6 +8055,15 @@ $fn: stmt_match(ptr cx) -> void {
         skip_semis(cx);
         $if (!expect_op(cx, op1(123), "{")) { $ret; }
         match_tagged(cx, st, sslot);
+        $ret;
+    }
+    $if (st != T_ERR && ty_is_tuple(cx, st) && rd(cx, P_K) == 2) {
+        $var: int64 ta <- mat(cx);
+        $var: int64 tslot <- vir_new_slot(cx, T_PTR);
+        vir_emit(cx, VO_STLOC | (T_PTR <&s 8), 0, ta, 0, tslot);
+        skip_semis(cx);
+        $if (!expect_op(cx, op1(123), "{")) { $ret; }
+        match_tuple(cx, st, tslot);
         $ret;
     }
     $var: int64 ok <- 1;
@@ -8079,6 +8220,14 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$switch")) { lex_next(cx); stmt_switch(cx); $ret; }
         $if (name_is(p, n, "$do")) { stmt_do(cx); $ret; }
         $if (name_is(p, n, "$pass")) { lex_next(cx); end_stmt(cx); $ret; }
+        $if (name_is(p, n, "$stm_act")) {
+            lex_next(cx);
+            $if (rd(cx, L_KIND) == K_IDENT && fn_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && !any_method_named(cx, tok_ptr(cx), tok_len(cx))) {
+                $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF || tok_is_op(cx, op1(125))) { $break; } lex_next(cx); }
+                end_stmt(cx); $ret;
+            }
+            parse_stmt(cx); $ret;
+        }
         $if (name_is(p, n, "$panic")) { stmt_panic(cx, 0, "panic", 5); $ret; }
         $if (name_is(p, n, "$assert") || name_is(p, n, "$debug_assert")) { stmt_panic(cx, 1, "assertion failed", 16); $ret; }
         $if (name_is(p, n, "$todo")) { stmt_panic(cx, 0, "not yet implemented", 19); $ret; }
@@ -8568,6 +8717,7 @@ $fn: lambda_body(ptr cx, int64 fi) -> void {
 $fn: parse_lambda(ptr cx, int64 want) -> void {
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
+    $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "move")) { wr(cx, P_MOVE, 1); lex_next(cx); }
     $if (tok_is_op(cx, op1(123))) {
         lex_next(cx);
         $if (rd(cx, L_KIND) == K_IDENT) { lex_next(cx); }
@@ -8576,6 +8726,10 @@ $fn: parse_lambda(ptr cx, int64 want) -> void {
     $if (!tok_is_op(cx, op1(40))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "("); p_err(cx); $ret; }
     $var: int64 is_cl <- 0;
     $if (want >= T_USER && ty_is_closure(cx, want)) { is_cl <- 1; }
+    $var: int64 byref <- 0;
+    $if (is_cl == 1 && rd(cx, P_MOVE) == 0 && !ty_is_closure(cx, rd(cx, P_RETTY))) { byref <- 1; }
+    wr(cx, P_MOVE, 0);
+    $var: int64 s_capref <- rd(cx, C_CAPREF);
     $var: int64 fi <- fn_add(cx, "$lambda", 7, at);
     wr(fn_rec(cx, fi), 128, rd(cx, P_MOD));
     wr(fn_rec(cx, fi), 216, at + 1); wr(fn_rec(cx, fi), 224, rd(cx, P_MOD));
@@ -8593,7 +8747,7 @@ $fn: parse_lambda(ptr cx, int64 want) -> void {
     $var: int64 err0 <- rd(cx, C_ERRORS);
     $var: ptr caps <- arena_alloc(cx, 32 * 16);
     wr(cx, Y_LOC_BASE, s_cnt);
-    wr(cx, P_CAPS, caps as int64); wr(cx, P_NCAPS, 0); wr(cx, P_LAMDEPTH, rd(cx, P_LAMDEPTH) + 1);
+    wr(cx, P_CAPS, caps as int64); wr(cx, P_NCAPS, 0); wr(cx, P_LAMDEPTH, rd(cx, P_LAMDEPTH) + 1); wr(cx, C_CAPREF, byref);
     wr(cx, P_MTD, 0); wr(cx, P_IMPL, 0 - 1); wr(cx, P_FORCEFN, fi); wr(cx, P_FILL, 1); wr(cx, P_LAMBDA, 1 + is_cl);
     $var: int64 sig <- parse_signature(cx, 0);
     wr(cx, P_LAMBDA, 0); wr(cx, P_FILL, 0);
@@ -8602,6 +8756,7 @@ $fn: parse_lambda(ptr cx, int64 want) -> void {
     $if (ok == 1 && !expect_op(cx, op1(58), ":")) { ok <- 0; }
     $if (ok == 1) { function_rest(cx, fi, err0, 1); }
     $var: int64 ncaps <- rd(cx, P_NCAPS);
+    wr(cx, C_CAPREF, s_capref);
     mem_copy(cx + 768, save1, 1300 - 768);
     mem_copy(cx + 1792, save2, 1920 - 1792);
     wr(cx, Y_LOC_BASE, s_base); wr(cx, Y_LOC_COUNT, s_cnt); wr(cx, P_FILL, s_fill); wr(cx, P_FORCEFN, s_force); wr(cx, P_MTD, s_mtd); wr(cx, P_IMPL, s_impl);
@@ -8630,8 +8785,13 @@ $fn: parse_lambda(ptr cx, int64 want) -> void {
     $var: int64 ci <- 0;
     $while (ci < ncaps) {
         $var: int64 cty <- rd(caps, ci * 16 + 8);
-        $var: int64 cv <- vir_def(cx, VO_LDLOC | (ty_mach(cx, cty) <&s 8), ty_mach(cx, cty), 0, 0, rd(caps, ci * 16));
-        vir_emit(cx, VO_STORE | (ty_mach(cx, cty) <&s 8), 0, ptr_plus(cx, obj, 8 + 8 * ci), cv, 0);
+        $if (byref == 1) {
+            $var: int64 sa <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, 1, rd(caps, ci * 16));
+            vir_emit(cx, VO_STORE | (T_PTR <&s 8), 0, ptr_plus(cx, obj, 8 + 8 * ci), sa, 0);
+        } $else {
+            $var: int64 cv <- vir_def(cx, VO_LDLOC | (ty_mach(cx, cty) <&s 8), ty_mach(cx, cty), 0, 0, rd(caps, ci * 16));
+            vir_emit(cx, VO_STORE | (ty_mach(cx, cty) <&s 8), 0, ptr_plus(cx, obj, 8 + 8 * ci), cv, 0);
+        }
         ci <- ci + 1;
     }
     p_set(cx, 1, want, obj);
@@ -9587,7 +9747,6 @@ $fn: decl_stmac(ptr cx) -> void {
                 stmac_state_name(cx);
                 $if (!expect_op(cx, op1(58), ":")) { sync_stmt(cx); $continue; }
                 $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "the action function"); sync_stmt(cx); $continue; }
-                $if (fn_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && !any_method_named(cx, tok_ptr(cx), tok_len(cx))) { diag_emit(cx, E_UNKNOWN_NAME, rd(cx, L_START), "transition action"); }
                 lex_next(cx);
                 $if (tok_is_op(cx, op1(40))) { skip_group(cx); }
                 ntrans <- ntrans + 1;
@@ -10012,6 +10171,8 @@ $fn: stmac_generate(ptr cx, ptr out) -> int64 {
             accept_op(cx, op1(58));
             tb_str(steps, "$if ($cslf.current_state == "); tb_int(steps, fr);
             tb_str(steps, ") { $cslf.prev_state <- "); tb_int(steps, fr); tb_str(steps, "; $cslf.state_age <- 0; $cslf.current_state <- "); tb_int(steps, tt); tb_str(steps, "; ");
+            # an action that no function or method defines is an event symbol of the machine: the transition happens and nothing is called
+            $if (rd(cx, L_KIND) == K_IDENT) { tb_str(steps, "$stm_act "); }
             $loop {
                 $if (rd(cx, L_KIND) == K_EOF || rd(cx, L_KIND) == K_SEMI) { $break; }
                 tb_tok(cx, steps);
