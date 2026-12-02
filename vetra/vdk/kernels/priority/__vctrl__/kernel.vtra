@@ -3791,12 +3791,12 @@ $impl: Ctl {
             $cslf.learn(w, c.t_end_ns - c.t_start_ns, c);
             $cslf.commit_effects(w);
             $cslf.work[w].state <- WS_DONE;
-            $cslf.dev[d].done_count <- $cslf.dev[d].done_count + 1;
+            $if (d >= 0 && d < $cslf.ndev) { $cslf.dev[d].done_count <- $cslf.dev[d].done_count + 1; }
             $cslf.wake_dependents();
             $ret 0;
         }
         # an error: an idempotent item is placed again (up to the retry limit), the others fail and their dependents are cancelled; an error is never a silent success
-        $cslf.dev[d].failed_count <- $cslf.dev[d].failed_count + 1;
+        $if (d >= 0 && d < $cslf.ndev) { $cslf.dev[d].failed_count <- $cslf.dev[d].failed_count + 1; }
         $var: int64 code <- c.status;
         $if (code == ERR_UC_KERNEL_SIGNATURE || code == ERR_UC_KERNEL_NOT_SEALED || code == ERR_UC_COHERENCE_VIOLATION) {
             # a security fault: the capabilities of the task group are revoked and the debug engine is told
@@ -4168,9 +4168,62 @@ $fn: party_next(state: int64, ev: int64) -> int64 {
 
 $impl: Ctl {
     # ---- registry -----------------------------------------------------------------------------------------------------------------------------------------------------------
+    # every field of a party slot back to its initial value (a slot is reused after a reap and after a controller reset)
+    $fn: party_zero($cslf, i: int64) -> void {
+        $cslf.party[i].used <- 0;
+        $cslf.party[i].id <- 0;
+        $cslf.party[i].kind <- 0;
+        $cslf.party[i].name_hash <- 0;
+        $cslf.party[i].state <- 0;
+        $cslf.party[i].parent <- 0;
+        $cslf.party[i].deps <- 0;
+        $cslf.party[i].tenant <- 0;
+        $cslf.party[i].incarnation <- 0;
+        $cslf.party[i].hb_last <- 0;
+        $cslf.party[i].hb_period <- 0;
+        $cslf.party[i].miss <- 0;
+        $cslf.party[i].restarts <- 0;
+        $cslf.party[i].window_start <- 0;
+        $cslf.party[i].restart_max <- 0;
+        $cslf.party[i].backoff_until <- 0;
+        $cslf.party[i].backoff_exp <- 0;
+        $cslf.party[i].esc_level <- 0;
+        $cslf.party[i].esc_since <- 0;
+        $cslf.party[i].poisoned <- 0;
+        $cslf.party[i].quarantined <- 0;
+        $cslf.party[i].sig_mask <- 0;
+        $cslf.party[i].sig_pending <- 0;
+        $for (z in 0..64) { $cslf.party[i].sig_count[z] <- 0; }
+        $for (z in 0..8) { $cslf.party[i].rtq[z] <- 0; }
+        $cslf.party[i].nrtq <- 0;
+        $cslf.party[i].sig_budget <- 0;
+        $cslf.party[i].sig_dropped <- 0;
+        $cslf.party[i].activity <- 0;
+        $cslf.party[i].progress <- 0;
+        $cslf.party[i].progress_mark <- 0;
+        $cslf.party[i].progress_tick <- 0;
+        $cslf.party[i].last_adv <- 0;
+        $cslf.party[i].act_since <- 0;
+        $cslf.party[i].seen_epoch <- 0;
+        $cslf.party[i].lamport <- 0;
+        $cslf.party[i].term_deadline <- 0;
+        $cslf.party[i].term_state <- 0;
+        $cslf.party[i].exit_code <- 0;
+        $cslf.party[i].started_tick <- 0;
+        $cslf.party[i].locks_held <- 0;
+        $cslf.party[i].waiting_lock <- 0;
+        $cslf.party[i].prio <- 0;
+        $cslf.party[i].fault_count <- 0;
+        $cslf.party[i].last_fault <- 0;
+        $cslf.party[i].boot_done <- 0;
+        $cslf.party[i].port.bound <- 0;
+        $cslf.party[i].waiting_lock <- 0 - 1;
+        $cslf.party[i].parent <- 0 - 1;
+    }
     # the four kernel parties exist from the start with the boot dependencies vmmu -> vetragot -> pipeline; this controller is running by definition
     $fn: party_init_kernels($cslf) -> void {
         $for (i in 0..4) {
+            $cslf.party_zero(i);
             $cslf.party[i].used <- 1;
             $cslf.party[i].id <- i;
             $cslf.party[i].kind <- PK_KERNEL;
@@ -4200,6 +4253,7 @@ $impl: Ctl {
         $if (slot < 0) { $ret 0 - 1; }
         $if (parent >= 0 && (parent >= PARTY_MAX || $cslf.party[parent].used == 0)) { $ret ERR_UC_PARTY_UNKNOWN; }
         $for (i in 0..PARTY_MAX) { $if (((deps >&s i) & 1) == 1 && ($cslf.party[i].used == 0 || i >= slot)) { $ret ERR_UC_PARTY_UNKNOWN; } }
+        $cslf.party_zero(slot);
         $cslf.party[slot].used <- 1;
         $cslf.party[slot].id <- slot;
         $cslf.party[slot].kind <- kind;
@@ -4652,7 +4706,16 @@ $impl: Ctl {
                     }
                 }
             }
-            $for (bi in 0..BUDGET_SLOTS) { $if ($cslf.bud[bi].valid == 1) { $cslf.port_set(bi); fixed <- fixed + 1; } }
+            $for (bi in 0..BUDGET_SLOTS) {
+                $if ($cslf.bud[bi].valid == 1) {
+                    # usage found above the budget (the accounting of a crashed unit was lost): demote first, then grow the budget to what is really held
+                    $if ($cslf.bud[bi].used > $cslf.bud[bi].current) { $cslf.make_room(bi, 0, $cslf.bud[bi].current); }
+                    $if ($cslf.bud[bi].used > $cslf.bud[bi].current) { $cslf.apply_scale(bi, SK_GROW, $cslf.bud[bi].used, SR_DEMAND, 0); }
+                    $if ($cslf.bud[bi].used > $cslf.bud[bi].current) { $cslf.bud[bi].current <- $cslf.bud[bi].used; }
+                    $cslf.port_set(bi);
+                    fixed <- fixed + 1;
+                }
+            }
         } $else {
             $var: int64 tenant <- $cslf.party[id].tenant;
             $for (i in 0..$cslf.nwork) {
@@ -4790,9 +4853,9 @@ $impl: Ctl {
         $if ($cslf.party[to].sig_budget <= 0) {
             $cslf.party[to].sig_dropped <- $cslf.party[to].sig_dropped + 1;
             $cslf.n.signals_dropped <- $cslf.n.signals_dropped + 1;
-            $if ($cslf.party[to].sig_dropped >= $cslf.sig_burst * 2 && $cslf.party[to].state != PS_DEGRADED && $cslf.party[from_party].kind != PK_KERNEL) {
+            $if ($cslf.party[to].sig_dropped >= $cslf.sig_burst * 2 && from_party > PARTY_VCTRL && $cslf.party_ok(from_party)) {
                 # the sender is the one in a storm: it is contained (its own signals are masked and it is degraded)
-                $if (from_party > PARTY_VCTRL) { $cslf.fault(from_party, FK_STORM, ERR_UC_STORM, now); }
+                $if ($cslf.party[from_party].kind != PK_KERNEL && $cslf.party[from_party].state != PS_DEGRADED) { $cslf.fault(from_party, FK_STORM, ERR_UC_STORM, now); }
             }
             $ret ERR_UC_STORM;
         }
@@ -4927,6 +4990,7 @@ $impl: Ctl {
             4 => { $ret $cslf.signal_mask(caller, a0); }
             5 => { $ret $cslf.heartbeat(caller, now, a0); }
             6 => {
+                $if (!$cslf.party_ok(a0)) { $ret ERR_UC_PARTY_UNKNOWN; }
                 $if (!$cslf.sig_allowed(caller, a0) && a0 != caller) { $cslf.n.syscalls_denied <- $cslf.n.syscalls_denied + 1; $ret ERR_UC_CAPABILITY_DENIED; }
                 *ret <- $cslf.party_state(a0);
                 $ret 0;
@@ -5170,7 +5234,7 @@ $impl: Ctl {
         $cslf.party[id].locks_held <- 0;
     }
     $fn: lock_release($cslf, id: int64, l: int64) -> int64 {
-        $if (l < 0 || l >= LOCK_MAX || $cslf.lock[l].used == 0 || $cslf.lock[l].holder != id) { $ret ERR_UC_PARTY_STATE; }
+        $if (!$cslf.party_ok(id) || l < 0 || l >= LOCK_MAX || $cslf.lock[l].used == 0 || $cslf.lock[l].holder != id) { $ret ERR_UC_PARTY_STATE; }
         $cslf.party[id].locks_held <- $cslf.party[id].locks_held & ~(1 <&s l);
         $cslf.lock[l].holder <- 0 - 1;
         # the first waiter (lowest id) gets it
@@ -5201,7 +5265,7 @@ $impl: Ctl {
     $fn: lock_try($cslf, id: int64, l: int64, now: int64) -> int64 {
         $if (!$cslf.party_ok(id) || l < 0 || l >= LOCK_MAX) { $ret ERR_UC_PARTY_UNKNOWN; }
         $cslf.lock[l].used <- 1;
-        $if ($cslf.lock[l].holder == id && ($cslf.party[id].locks_held >&s l & 1) == 1) { $ret 0; }
+        $if ($cslf.lock[l].holder == id && ((($cslf.party[id].locks_held) >&s l) & 1) == 1) { $ret 0; }
         $if ($cslf.lock[l].holder < 0 || ($cslf.lock[l].used == 1 && (($cslf.party[$cslf.lock[l].holder].locks_held >&s l) & 1) == 0)) {
             $cslf.lock[l].holder <- id;
             $cslf.party[id].locks_held <- $cslf.party[id].locks_held | (1 <&s l);
