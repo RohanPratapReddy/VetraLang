@@ -160,8 +160,10 @@ $fn: q_boot() -> void {
 }
 $fn: q_depth(q: uint64) -> uint64 { $if (q >= Q_COUNT) { $ret 0; } $ret chan_len(qn_chan[q]) + ch_spill_n[qn_chan[q]]; }
 # push: R_OK, or R_DENIED with the queue full code (E9912) and one back-pressure event; the done queue only fails when the budget for its spill nodes is gone
+$var: uint64 async_queue_error;       # E8301 when the submission queue of a device class is exhausted
 $fn: q_push(q: uint64, v: uint64) -> int64 {
     $if (q >= Q_COUNT) { $ret R_BAD_ARG; }
+    $if ((q == Q_COMPUTE || q == Q_COPY) && qn_limit[q] != 0 && q_depth(q) >= qn_limit[q]) { async_queue_error <- ERR_ASYNC_DISPATCH_QUEUE_FULL as uint64; }
     $if (qn_limit[q] != 0 && q_depth(q) >= qn_limit[q]) {
         qn_refused[q] <- qn_refused[q] + 1;
         qn_bp_events[q] <- qn_bp_events[q] + 1;
@@ -244,7 +246,7 @@ $fn: cap_check(row: uint64, op: uint64, device: uint64, extent: uint64, now: uin
     $if (row == 0 || row >= CAP_MAX || cap_used[row] == 0 || cap_revoked[row] == 1) { cap_denied <- cap_denied + 1; $ret E_UC_CAP_DENIED; }
     $if (cap_seal(row) != cap_mac[row]) { cap_denied <- cap_denied + 1; $ret E_UC_CAP_DENIED; }
     $if (cap_expiry[row] != 0 && now >= cap_expiry[row]) { cap_denied <- cap_denied + 1; $ret E_UC_CAP_DENIED; }
-    $if (!cap_allows_op(row, op & 127)) { cap_denied <- cap_denied + 1; $ret E_UC_CAP_DENIED; }
+    $if (!cap_allows_op(row, op & 127) && (op & 127) != OP_NOP) { cap_denied <- cap_denied + 1; $ret E_UC_CAP_DENIED; }
     $if (device < 64 && (cap_dmask[row] & (1 <&s device)) == 0) { cap_denied <- cap_denied + 1; $ret E_UC_CAP_DENIED; }
     $if (extent != NIL && cap_nr[row] > 0) {
         $var: bool inside <- false;
@@ -701,6 +703,8 @@ $fn: staged_add(item: uint64) -> void {
 }
 $fn: spec_predict(cur: uint64, k: uint64) -> uint64 {
     $var: uint64 steps <- k;
+    $if (k == 0) { steps <- 4; }
+    $if (steps < 2) { steps <- 2; }
     $if (steps > 8) { steps <- 8; }
     $var: uint64 at <- cur;
     $var: uint64 got <- 0;
@@ -725,7 +729,7 @@ $fn: staged_resolve(actual: uint64) -> bool {
             stg_item[i] <- stg_item[stg_n - 1]; stg_age[i] <- stg_age[stg_n - 1]; stg_n <- stg_n - 1;
         } $else {
             stg_age[i] <- stg_age[i] + 1;
-            $if (stg_age[i] > 3) { stg_item[i] <- stg_item[stg_n - 1]; stg_age[i] <- stg_age[stg_n - 1]; stg_n <- stg_n - 1; stg_dropped <- stg_dropped + 1; }
+            $if (stg_age[i] > 3) { stg_item[i] <- stg_item[stg_n - 1]; stg_age[i] <- stg_age[stg_n - 1]; stg_n <- stg_n - 1; stg_dropped <- stg_dropped + 1; last_error <- ERR_LOOKAHEAD_PRESTAGE_TIMEOUT as uint64; }
             $else { stg_near <- stg_near + 1; i <- i + 1; }
         }
     }
@@ -757,6 +761,161 @@ $fn: client_submit(id: uint64, group: uint64, cap: uint64, device: uint64, op: u
     r <- work_submit(op, lane, group, cap, device, 0, 0, 0, now);
     $if (r.status == 0) { cl_submitted[id] <- cl_submitted[id] + 1; }
     $ret r;
+}
+
+# ---- 9. the error band of the command routing (every code of the table; the codes that the placement and residency side raise are kept here so that both sides
+# speak one set) and the handling of the commands ---------------------------------------------------------------------------------------------------------
+$const: int64 E_UC_TARGET_UNKNOWN       <- 9900;
+$const: int64 E_UC_TARGET_UNSUPPORTED_OS <- 9901;
+$const: int64 E_UC_CAPABILITY_MISSING   <- 9902;
+$const: int64 E_UC_DEVICE_LOST          <- 9903;
+$const: int64 E_UC_DEVICE_OOM           <- 9904;
+$const: int64 E_UC_KERNEL_SIGNATURE_INVALID <- 9905;
+$const: int64 E_UC_KERNEL_NOT_SEALED    <- 9906;
+$const: int64 E_UC_RESIDENCY_CONFLICT   <- 9916;
+$const: int64 E_UC_COHERENCE_VIOLATION  <- 9917;
+$const: int64 E_UC_MAP_OUT_OF_BOUNDS    <- 9918;
+$const: int64 E_UC_COPY_FAILED          <- 9919;
+$const: int64 E_UC_VERSION_STALE        <- 9920;
+$const: int64 E_UC_NO_PLACEMENT         <- 9921;
+$const: int64 E_UC_DETERMINISM_VIOLATION <- 9922;
+$const: int64 E_UC_THERMAL_THROTTLE     <- 9923;
+$const: int64 E_UC_ZEROIZE_FAILED       <- 9925;
+$const: int64 E_UC_TAPE_EVICTED         <- 9927;
+$const: int64 E_UC_ABI_MISMATCH         <- 9928;
+# a code of the band of the table (E9900 to E9928 and the extension reserve up to E9999)
+$fn: uc_code_known(code: uint64) -> bool { $ret code >= 9900 && code <= 9928; }
+$fn: uc_code_reserved(code: uint64) -> bool { $ret code >= 9980 && code <= 9999; }
+# a code that is a security fault: the owning task group is stopped and its capability revoked, the event goes to the controller
+$fn: uc_code_fatal(code: uint64) -> bool { $ret code == 9917 || code == 9905 || code == 9906; }
+$var: uint64 fatal_events;
+$var: uint64 fatal_last_group;
+$fn: fatal_event(code: uint64, group: uint64, cap: uint64) -> bool {
+    $if (!uc_code_fatal(code)) { $ret false; }
+    grp_stop(group);
+    cap_revoke(cap);
+    fatal_events <- fatal_events + 1;
+    fatal_last_group <- group;
+    event_emit(group, 0x100 + (code - 9900));
+    $ret true;
+}
+# backpressure with the retry hint: E9912 plus an event that says after how many microseconds to retry (proportional to the depth over the limit, at least 50)
+$fn: q_retry_after_us(q: uint64) -> uint64 {
+    $if (q >= Q_COUNT || qn_limit[q] == 0) { $ret 0; }
+    $var: uint64 d <- q_depth(q);
+    $if (d < qn_limit[q]) { $ret 0; }
+    $ret 50 + (d - qn_limit[q] + 1) * 10;
+}
+# the compile queue: priority by lane and dedupe by (function hash, target, isa); a second request for the same key joins the first
+$const: uint64 CQ_MAX <- 512;
+$var: Arr[uint64:512] cq_key;
+$var: Arr[uint64:512] cq_lane;
+$var: Arr[uint64:512] cq_work;
+$var: Arr[uint64:512] cq_used;
+$var: uint64 cq_n;
+$var: uint64 cq_deduped;
+$fn: cq_key_of(fn_hash: uint64, target: uint64, isa: uint64) -> uint64 { $ret siphash_u64(fn_hash, target * 65536 + isa, 77); }
+$fn: compile_request(fn_hash: uint64, target: uint64, isa: uint64, lane: uint64, work: uint64) -> int64 {
+    $var: uint64 key <- cq_key_of(fn_hash, target, isa);
+    $var: uint64 i <- 0;
+    $while (i < CQ_MAX) {
+        $if (cq_used[i] == 1 && cq_key[i] == key) {
+            cq_deduped <- cq_deduped + 1;
+            $if (lane < cq_lane[i]) { cq_lane[i] <- lane; }
+            $ret R_DUPLICATE;
+        }
+        i <- i + 1;
+    }
+    $if (cq_n >= CQ_MAX) { qn_refused[Q_COMPILE] <- qn_refused[Q_COMPILE] + 1; last_error <- E_UC_QUEUE_FULL as uint64; $ret R_DENIED; }
+    i <- 0;
+    $while (i < CQ_MAX) {
+        $if (cq_used[i] == 0) { cq_used[i] <- 1; cq_key[i] <- key; cq_lane[i] <- lane; cq_work[i] <- work; cq_n <- cq_n + 1; $ret R_OK; }
+        i <- i + 1;
+    }
+    $ret R_DENIED;
+}
+# the next compile job: the best lane, then the oldest slot
+$fn: compile_take() -> uint64 {
+    $var: uint64 best <- NIL;
+    $var: uint64 i <- 0;
+    $while (i < CQ_MAX) {
+        $if (cq_used[i] == 1 && (best == NIL || cq_lane[i] < cq_lane[best])) { best <- i; }
+        i <- i + 1;
+    }
+    $if (best == NIL) { $ret NIL; }
+    cq_used[best] <- 0;
+    cq_n <- cq_n - 1;
+    $ret cq_work[best];
+}
+# the decide queue hands out batches of at most 64 work items to the placement side
+$fn: decide_batch_take(out_first: uint64) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (n < 64) {
+        $var: uint64 w <- q_pop(Q_DECIDE);
+        $if (w == NIL) { $break; }
+        $if (n == 0) { dec_batch_head <- w; }
+        n <- n + 1;
+    }
+    dec_batch_last <- n;
+    $ret n;
+}
+$var: uint64 dec_batch_head;
+$var: uint64 dec_batch_last;
+# verification of a device module (VERIFY and the signature of generated code): E9905 for a failed signature, E9906 for a missing sealing trailer; both are fatal
+$var: uint64 verify_ok;
+$var: uint64 verify_failed;
+$fn: verify_module(sealed: bool, signature_ok: bool, group: uint64, cap: uint64) -> int64 {
+    $if (!sealed) { verify_failed <- verify_failed + 1; fatal_event(9906, group, cap); last_error <- 9906; $ret E_UC_KERNEL_NOT_SEALED; }
+    $if (!signature_ok) { verify_failed <- verify_failed + 1; fatal_event(9905, group, cap); last_error <- 9905; $ret E_UC_KERNEL_SIGNATURE_INVALID; }
+    verify_ok <- verify_ok + 1;
+    $ret 0;
+}
+# launch arguments are (extent id, version, access); a pointer-looking value (bit 63 set: the form of a raw address) never comes from user code
+$fn: launch_args_valid(nargs: uint64, grid: uint64, block: uint64, shared: uint64, arg_extent: uint64) -> int64 {
+    $if (nargs > 64 || grid == 0 || block == 0 || block > 1024 || shared > 1048576) { last_error <- 9908; $ret E_UC_LAUNCH_INVALID; }
+    $if ((arg_extent >&s 63) != 0 && arg_extent != NIL) { last_error <- 9908; $ret E_UC_LAUNCH_INVALID; }
+    $ret 0;
+}
+# execution of one validated packet by command: returns 0, or the code of the error. The effect of each command is the entry of the right queue or machine; the
+# payload offsets are those of the packet layout
+$var: uint64 cmd_executed;
+$fn: cmd_dispatch(p: uint64, now: uint64) -> int64 {
+    $var: int64 v <- pk_validate(p);
+    $if (v != 0) { $ret v; }
+    $var: uint64 op <- pk_get8(p, PK_OP);
+    $var: uint64 work <- pk_get(p, PK_WORK, 8);
+    $var: uint64 cap <- pk_get(p, PK_CAP, 8);
+    $var: uint64 dev <- pk_get(p, PK_DEVICE, 2);
+    $var: uint64 nd <- pk_get8(p, PK_NDEPS);
+    $var: uint64 base <- PK_HEADER + nd * 8;
+    $var: int64 c <- cap_check(cap, op, dev, NIL, now);
+    $if (c != 0) { $ret c; }
+    cmd_executed <- cmd_executed + 1;
+    $if (op == OP_NOP) { $ret 0; }
+    $if (op == OP_LAUNCH) {
+        $var: int64 la <- launch_args_valid(pk_get(p, base + 20, 2), pk_get(p, base + 8, 4), pk_get(p, base + 12, 4), pk_get(p, base + 16, 4), NIL);
+        $if (la != 0) { $ret la; }
+        $ret q_push(Q_COMPUTE, work);
+    }
+    $if (op == OP_COPY) { $ret q_push(Q_COPY, work); }
+    $if (op == OP_FENCE) {
+        $var: uint64 k <- 0;
+        $while (k < nd) { work_dep(work, pk_get(p, PK_HEADER + k * 8, 8)); k <- k + 1; }
+        $ret 0;
+    }
+    $if (op == OP_EVENT) { event_emit(dev, pk_get8(p, base + 8)); $ret 0; }
+    $if (op == OP_QUERY) { $ret q_push(Q_DONE, work); }
+    $if (op == OP_CANCEL) {
+        $var: uint64 scope <- pk_get8(p, base + 8);
+        work_cancel(pk_get(p, base, 8), scope == 1);
+        $ret 0;
+    }
+    $if (op == OP_MAP || op == OP_UNMAP || op == OP_HINT) { $ret q_push(Q_SERVICE, work); }
+    $if (op == OP_COMPILE) { $ret compile_request(pk_get(p, base, 8), pk_get(p, base + 8, 2), pk_get(p, base + 10, 4), pk_get8(p, PK_LANE), work); }
+    $if (op == OP_VERIFY) { $ret q_push(Q_SERVICE, work); }
+    $if (op == OP_RESIZE_POOL) { $ret 0; }
+    $if (op == OP_SUBMIT) { $ret q_push(Q_SUBMIT, work); }
+    $ret E_UC_PACKET_MALFORMED;
 }
 
 # COMPUTE (boot): the tables of this module

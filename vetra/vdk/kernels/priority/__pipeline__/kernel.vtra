@@ -312,6 +312,7 @@ $const: uint64 RC_IDS     <- 1024;
 $const: uint64 SEG_RETIRING <- 0x8000000000000000;
 
 $const: int64 R_NO_SEGMENT <- 18;
+$const: int64 R_DUPLICATE  <- 20;     # the request joined an equal one that is already queued
 $const: int64 R_BUDGET     <- 19;
 # free registry slots used for the budget rules (proposed, owner confirmation pending: ExecEngineError has E9458, E9459 free; the unified compute band E9929 on)
 $const: int64 E_EXEC_BUDGET_EXHAUSTED <- 9458;
@@ -849,7 +850,7 @@ $struct: WSlot {
 }
 
 $var: Arr[WSlot:262144] wslots;
-$var: Arr[uint64:4] wenq;
+$var: Arr[uint64:9] wenq;     # four pairs of 16 bytes and one word to reach the alignment
 $var: Arr[uint64:4] wdeq;
 $var: Arr[uint64:4] scan_busy;
 $var: uint64 waitlist_ready;
@@ -993,27 +994,32 @@ $fn: waitlist_boot() -> int64 {
     $ret R_OK;
 }
 
-# ---- the enqueue gate word of a lane: epoch and position, changed together by ONE atomic step. These functions are the only place that knows how the pair is stored.
-# The stored form is the packed 64-bit word (epoch 16 bits, position 48 bits) until the 16-byte compare-and-swap (cmpxchg16b, ldaxp and stlxp) is available in the compiler used for
-# the build; then the bodies of slot_pos, slot_epoch, slot_set and slot_cas are replaced by the 128-bit forms (position in the low word, epoch in the high word) and nothing else changes.
+# ---- the enqueue gate word of a lane: epoch and position, changed together by ONE atomic step, the 16-byte compare-and-swap (lock cmpxchg16b on x86-64, ldaxp and stlxp on
+# ARM64): position in the low word, epoch in the high word (odd epoch = frozen). These functions are the only place that knows how the pair is stored. The pair must be 16-byte
+# aligned: the array has room for one more word and the pair of a lane starts at the first aligned word.
 $fn: word_pos(w: uint64) -> uint64 { $ret w & POS_MASK; }
 $fn: word_epoch(w: uint64) -> uint64 { $ret w >&s EPOCH_SHIFT; }
 $fn: word_pack(epoch: uint64, pos: uint64) -> uint64 { $ret (epoch <&s EPOCH_SHIFT) | (pos & POS_MASK); }
-$fn: slot_pos(lane: uint64) -> uint64 { $ret word_pos(__atomic_load64__((&wenq[lane]) as ptr)); }
-$fn: slot_epoch(lane: uint64) -> uint64 { $ret word_epoch(__atomic_load64__((&wenq[lane]) as ptr)); }
-$fn: slot_set(lane: uint64, epoch: uint64, pos: uint64) -> void { wenq[lane] <- word_pack(epoch, pos); }
+$fn: slot_ptr(lane: uint64) -> ptr {
+    $var: uint64 base <- (&wenq[0]) as uint64;
+    $var: uint64 skip <- 0;
+    $if ((base & 15) != 0) { skip <- 1; }
+    $ret (&wenq[skip + lane * 2]) as ptr;
+}
 $struct: SlotView { uint64 epoch; uint64 pos; }
-# a consistent read of the pair
 $fn: slot_view(lane: uint64) -> SlotView {
-    $var: uint64 w <- __atomic_load64__((&wenq[lane]) as ptr);
+    $var: Arr[uint64:2] t;
+    __atomic_load128__(slot_ptr(lane), (&t) as ptr);
     $var: SlotView v;
-    v.epoch <- word_epoch(w); v.pos <- word_pos(w);
+    v.pos <- t[0]; v.epoch <- t[1];
     $ret v;
 }
+$fn: slot_pos(lane: uint64) -> uint64 { $var: SlotView v <- slot_view(lane); $ret v.pos; }
+$fn: slot_epoch(lane: uint64) -> uint64 { $var: SlotView v <- slot_view(lane); $ret v.epoch; }
+$fn: slot_set(lane: uint64, epoch: uint64, pos: uint64) -> void { __atomic_store128__(slot_ptr(lane), pos, epoch); }
 # compare-and-swap of the pair: true when (epoch, pos) was (e0, p0) and is now (e1, p1)
 $fn: slot_cas(lane: uint64, e0: uint64, p0: uint64, e1: uint64, p1: uint64) -> bool {
-    $var: uint64 old <- word_pack(e0, p0);
-    $ret __atomic_cas64__((&wenq[lane]) as ptr, old, word_pack(e1, p1)) == old;
+    $ret __atomic_cas128__(slot_ptr(lane), p0, e0, p1, e1);
 }
 
 # the first half of a claim: read the packed word and the sequence of the slot that the position names (R_FROZEN, R_FULL, R_RETRY, R_OK)
@@ -2141,9 +2147,15 @@ $fn: rl_refill_value(milli: uint64, last: uint64, now: uint64, c: uint64) -> uin
     $ret milli + add;
 }
 # COMPUTE: admit cost tokens of class c at logical time now (R_OK) or deny (R_DENIED, the reason in rl_last_reason: 1 bus saturated, 2 too few tokens, 3 contention)
+$const: uint64 RL_MAX_STREAK <- 256;
+$var: Arr[uint64:8] rl_streak;
+$fn: rl_note_denial(c: uint64) -> void {
+    rl_streak[c] <- rl_streak[c] + 1;
+    $if (rl_streak[c] == RL_MAX_STREAK) { last_error <- ERR_RATE_LIMITER_SATURATION as uint64; }
+}
 $fn: rl_try_admit(c: uint64, cost: uint64, now: uint64) -> int64 {
     $if (c >= RC_COUNT) { $ret R_BAD_ARG; }
-    $if (rl_bus > RL_BUS_DENY) { rl_denied[c] <- rl_denied[c] + 1; rl_last_reason <- 1; $ret R_DENIED; }
+    $if (rl_bus > RL_BUS_DENY) { rl_denied[c] <- rl_denied[c] + 1; rl_last_reason <- 1; rl_note_denial(c); $ret R_DENIED; }
     $var: uint64 attempt <- 0;
     $while (attempt < CLAIM_ATTEMPTS) {
         $var: uint64 w <- __atomic_load64__((&rl_word[c]) as ptr);
@@ -2155,10 +2167,11 @@ $fn: rl_try_admit(c: uint64, cost: uint64, now: uint64) -> int64 {
         $if (have < cost * 1000) {
             rl_denied[c] <- rl_denied[c] + 1;
             rl_last_reason <- 2;
+            rl_note_denial(c);
             $ret R_DENIED;
         }
         $var: uint64 nw <- rl_pack(have - cost * 1000, stamp);
-        $if (__atomic_cas64__((&rl_word[c]) as ptr, w, nw) == w) { rl_admitted[c] <- rl_admitted[c] + 1; $ret R_OK; }
+        $if (__atomic_cas64__((&rl_word[c]) as ptr, w, nw) == w) { rl_admitted[c] <- rl_admitted[c] + 1; rl_streak[c] <- 0; $ret R_OK; }
         attempt <- attempt + 1;
     }
     rl_denied[c] <- rl_denied[c] + 1;

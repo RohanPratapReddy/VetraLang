@@ -44,6 +44,9 @@ $const: uint64 RCB_MAX       <- 16384;
 $var: Arr[uint64:16384] r_state;
 $var: Arr[uint64:16384] r_kind;
 $var: Arr[uint64:16384] r_lane;
+$var: Arr[uint64:16384] r_base_lane;     # the lane before a priority boost
+$var: Arr[uint64:16384] r_boosted;
+$var: Arr[uint64:16384] r_stack_class;
 $var: Arr[uint64:16384] r_wait;
 $var: Arr[uint64:16384] r_home;
 $var: Arr[uint64:16384] r_gen;
@@ -83,6 +86,7 @@ $const: uint64 WS_DRAINING    <- 5;
 $const: uint64 WS_STOPPED     <- 6;
 $const: uint64 WS_CRASHED     <- 7;
 $const: uint64 WS_QUARANTINED <- 8;
+$const: uint64 WS_BLOCKED     <- 9;        # inside a long system call: detached, its queues are stolen
 $const: uint64 DQ_CAP         <- 256;
 $const: uint64 DQ_MASK        <- 255;
 $const: uint64 DQ_ORIGIN      <- 4294967296;    # positions start high so that no subtraction can underflow
@@ -252,6 +256,7 @@ $fn: routine_new(kind: uint64, lane: uint64, prog: uint64, flags: uint64) -> uin
     r_gen[row] <- gen;
     r_kind[row] <- kind;
     r_lane[row] <- lane;
+    r_boosted[row] <- 0; r_stack_class[row] <- 0;
     r_prog[row] <- prog;
     r_flags[row] <- flags;
     r_wait[row] <- WAIT_NONE;
@@ -285,7 +290,7 @@ $fn: routine_start(w: uint64, rid: uint64, now: uint64) -> int64 {
     r_home[row] <- w;
     $var: bool ordered <- (r_flags[row] & RF_ORDERED) != 0 || r_lane[row] == LANE_KERNEL || pipe_is_frozen();
     $var: bool denied <- rl_try_admit(RC_SPAWN, 1, now) != R_OK;
-    $if (!ordered && !denied && w_state[w] != WS_CRASHED && w_state[w] != WS_QUARANTINED && worker_enqueue(w, rid)) { $ret R_OK; }
+    $if (!ordered && !denied && w_state[w] != WS_CRASHED && w_state[w] != WS_QUARANTINED && w_state[w] != WS_BLOCKED && worker_enqueue(w, rid)) { $ret R_OK; }
     # the waitlist: a task whose payload is the routine; when the dispatcher releases it the routine becomes runnable on a worker
     $var: uint64 t <- task_new(r_lane[row], rid, 0, 0);
     $if (t == NIL) { last_error <- E_EXEC_POOL_SATURATED as uint64; rstate_cas(row, RS_READY, RS_NEW); $ret R_CAPACITY; }
@@ -540,7 +545,7 @@ $fn: sched_steal(w: uint64) -> uint64 {
     $while (dist < 5) {
         $var: uint64 v <- 0;
         $while (v < WORKERS_MAX) {
-            $if (v != w && (w_state[v] == WS_RUNNING || w_state[v] == WS_IDLE || w_state[v] == WS_SPINNING) && topo_distance(w, v) == dist) {
+            $if (v != w && (w_state[v] == WS_RUNNING || w_state[v] == WS_IDLE || w_state[v] == WS_SPINNING || w_state[v] == WS_BLOCKED) && topo_distance(w, v) == dist) {
                 $var: uint64 n <- dq_len(v);
                 $if (n > 0) {
                     $var: uint64 want <- (n + 1) / 2;
@@ -614,6 +619,7 @@ $fn: sched_pick(w: uint64, now: uint64) -> uint64 {
     $if (r == NIL) { r <- sched_steal(w); $if (r != NIL && !ready_check(r)) { r <- NIL; } }
     $if (r == NIL) {
         timer_advance(w, now);
+        $if (w == 0) { telemetry_tick(now); syscall_watch(now); }
         r <- ring_take(wring(w, RING_P1));
     }
     $if (r == NIL || tk % 128 == 0) {
@@ -1269,7 +1275,7 @@ $fn: rob_boot(p: uint64, width: uint64) -> void { rob_width[p] <- width; rob_hea
 $fn: rob_alloc(p: uint64) -> uint64 {
     $var: uint64 h <- rob_head[p];
     $var: uint64 t <- rob_tail[p];
-    $if (t - h >= ROB_CAP) { $ret NIL; }
+    $if (t - h >= ROB_CAP) { last_error <- ERR_ASYNC_SPECULATIVE_OVERFLOW as uint64; $ret NIL; }
     $var: uint64 idx <- p * ROB_CAP + (t & (ROB_CAP - 1));
     rob_state[idx] <- 1;
     rob_epoch[idx] <- rob_spec_epoch[p];
@@ -1928,6 +1934,14 @@ $fn: sup_set_order_key(k0: uint64, k1: uint64) -> void { sup_key0 <- k0; sup_key
 $fn: sup_set_epoch(e: uint64) -> void { sup_epoch <- e; }
 $fn: order_mac(word: uint64, epoch: uint64) -> uint64 { $ret siphash_u64(sup_key0, sup_key1, word ^ epoch); }
 $fn: order_pack(op: uint64, arg: uint64, seq: uint64) -> uint64 { $ret (op & 0xFF) | ((arg & 0xFFFFFF) <&s 8) | ((seq & 0xFFFFFFFF) <&s 32); }
+# the acknowledgement of a drain order for the unit that issued it: the sequence of the last accepted drain order in the high word, the work still left (routines not finished
+# plus the depth of the waitlist, saturated at 32 bits) in the low word; the issuer compares the sequence and re-issues with a larger budget when work is left at its deadline
+$var: uint64 sup_ack_seq;
+$fn: sup_drain_ack() -> uint64 {
+    $var: uint64 left <- unfinished_routines() + pipe_depth_total();
+    $if (left > 0xFFFFFFFF) { left <- 0xFFFFFFFF; }
+    $ret ((sup_ack_seq & 0xFFFFFFFF) <&s 32) | left;
+}
 $fn: order_accept(word: uint64, mac: uint64, epoch: uint64, now: uint64) -> int64 {
     $if (epoch != sup_epoch || order_mac(word, epoch) != mac) { sup_orders_rejected <- sup_orders_rejected + 1; last_error <- E_UC_DECISION_REJECTED as uint64; $ret R_DENIED; }
     $var: uint64 seq <- word >&s 32;
@@ -1937,7 +1951,7 @@ $fn: order_accept(word: uint64, mac: uint64, epoch: uint64, now: uint64) -> int6
     $var: uint64 op <- word & 0xFF;
     $var: uint64 arg <- (word >&s 8) & 0xFFFFFF;
     $if (op == OP_QUIESCE) { $ret sup_quiesce_begin(now, now + arg); }
-    $if (op == OP_DRAIN) { $ret sup_drain_begin(now, arg); }
+    $if (op == OP_DRAIN) { sup_ack_seq <- seq; $ret sup_drain_begin(now, arg); }
     $if (op == OP_RESUME) { $ret sup_resume(now); }
     $if (op == OP_RESET) { sup_reset(now); $ret R_OK; }
     $if (op == OP_FREEZE) { pipe_freeze(); fsm_fire(0, EV_FREEZE); $ret R_OK; }
@@ -1946,6 +1960,21 @@ $fn: order_accept(word: uint64, mac: uint64, epoch: uint64, now: uint64) -> int6
     $if (op == OP_SCALE) { $if (arg < 1 || arg > WORKERS_MAX) { $ret R_BAD_ARG; } ep_max <- arg; $ret R_OK; }
     $if (op == OP_SIGNAL) { sup_signal_post(arg); $ret R_OK; }
     $ret R_BAD_ARG;
+}
+
+# a fault that persists across the synchronous fallback: after three retries it is unrecoverable (typed code), the supervisor stops and nothing keeps running unobserved
+$const: uint64 FB_RETRY_MAX <- 3;
+$var: uint64 fb_retries;
+$fn: fallback_fault_event(now: uint64) -> int64 {
+    $if (fb_active == 0) { $ret R_OK; }
+    fb_quiet <- 0;
+    fb_retries <- fb_retries + 1;
+    $if (fb_retries >= FB_RETRY_MAX) {
+        last_error <- ERR_FALLBACK_UNRECOVERABLE as uint64;
+        sup_state <- SUP_STOPPED;
+        $ret R_DENIED;
+    }
+    $ret R_OK;
 }
 
 # ---- the synchronous fallback engine (deterministic, lock step) ----
@@ -2044,6 +2073,211 @@ $fn: fallback_quiet_tick(now: uint64, quiet: bool) -> bool {
     $while (fb_pos < fb_n) { $var: uint64 rid <- fb_list[fb_pos]; fb_pos <- fb_pos + 1; $if (ready_check(rid)) { ir_push(IR_INJECTOR, rid); } }
     ovf_drain(1000);
     $ret true;
+}
+
+# ---- priority inheritance: a routine that holds a runtime lock runs with the lane of its most urgent waiter until it releases; the lane it had is restored
+$var: uint64 prio_boosts;
+$fn: prio_boost(owner: uint64, waiter_lane: uint64) -> int64 {
+    $var: uint64 row <- rid_row(owner);
+    $if (row == NIL || waiter_lane >= LANE_COUNT) { $ret R_BAD_ARG; }
+    $if (r_boosted[row] == 0) { r_base_lane[row] <- r_lane[row]; r_boosted[row] <- 1; }
+    $if (waiter_lane < r_lane[row]) { r_lane[row] <- waiter_lane; prio_boosts <- prio_boosts + 1; }
+    $ret R_OK;
+}
+$fn: prio_restore(owner: uint64) -> int64 {
+    $var: uint64 row <- rid_row(owner);
+    $if (row == NIL) { $ret R_BAD_ARG; }
+    $if (r_boosted[row] == 1) { r_lane[row] <- r_base_lane[row]; r_boosted[row] <- 0; }
+    $ret R_OK;
+}
+
+# ---- stack classes of the stackful routine: 16 KiB (default), 64 KiB, 256 KiB, 1 MiB; a use above the class limit is a routine-local trap (E9444), never silent corruption:
+# the routine fails typed and its siblings are untouched
+$const: int64 E_EXEC_STACK_OVERFLOW <- 9444;
+$var: uint64 stack_overflows;
+$fn: stack_class_bytes(c: uint64) -> uint64 {
+    $if (c == 1) { $ret 65536; }
+    $if (c == 2) { $ret 262144; }
+    $if (c == 3) { $ret 1048576; }
+    $ret 16384;
+}
+$fn: routine_set_stack(rid: uint64, c: uint64) -> int64 {
+    $var: uint64 row <- rid_row(rid);
+    $if (row == NIL || c > 3) { $ret R_BAD_ARG; }
+    r_stack_class[row] <- c;
+    $ret R_OK;
+}
+# called by the prologue check with the depth in bytes: R_OK, or the routine fails with E9444 (the routine must be running on worker w)
+$fn: routine_stack_check(w: uint64, used: uint64) -> int64 {
+    $if (w >= WORKERS_MAX) { $ret R_BAD_ARG; }
+    $var: uint64 row <- rid_row(w_current[w]);
+    $if (row == NIL) { $ret R_NO_TASK; }
+    $if (used <= stack_class_bytes(r_stack_class[row])) { $ret R_OK; }
+    stack_overflows <- stack_overflows + 1;
+    last_error <- E_EXEC_STACK_OVERFLOW as uint64;
+    routine_finish(w, E_EXEC_STACK_OVERFLOW as uint64);
+    $ret R_DENIED;
+}
+
+# ---- the reasons that engage the synchronous fallback (one entry point; the reason is kept for the diagnostics)
+$const: uint64 FR_REPLICAS_FAILED <- 1;
+$const: uint64 FR_MEMORY_LEVEL    <- 2;
+$const: uint64 FR_STORM           <- 3;
+$const: uint64 FR_DEADLOCK        <- 4;
+$const: uint64 FR_PRESSURE        <- 5;
+$const: uint64 FR_CHECKPOINT      <- 6;
+$var: uint64 fb_reason;
+$fn: fallback_request(reason: uint64) -> int64 {
+    $if (reason < 1 || reason > 6) { $ret R_BAD_ARG; }
+    fb_reason <- reason;
+    fallback_requested <- 1;
+    $ret R_OK;
+}
+
+# ---- telemetry (the sampled fields of the traffic controller): throughput EWMA with alpha 0.2 in milli items per tick, drop rate in permille, worst tier fill in permille,
+# the occupancy of the three priority rings, the successful steals and the OS pressure; reading is a pure local snapshot (no lock, may lag by one tick)
+$struct: Telemetry { uint64 throughput_milli; uint64 drop_permille; uint64 memory_permille; uint64 fill0; uint64 fill1; uint64 fill2; uint64 steals; uint64 os_pressure; }
+$var: uint64 tel_throughput;
+$var: uint64 tel_last_completed;
+$var: uint64 tel_last_admitted;
+$var: uint64 tel_last_dropped;
+$var: uint64 tel_drop_permille;
+$var: uint64 tel_os_pressure;
+$var: uint64 tel_samples;
+$fn: telemetry_tick(now: uint64) -> void {
+    $var: uint64 done <- routines_spawned - routines_live;
+    $var: uint64 delta <- 0;
+    $if (done >= tel_last_completed) { delta <- done - tel_last_completed; }
+    tel_last_completed <- done;
+    # EWMA: new = 0.2 * sample + 0.8 * old, in milli units
+    tel_throughput <- (2 * (delta * 1000) + 8 * tel_throughput) / 10;
+    $var: uint64 adm <- 0;
+    $var: uint64 drp <- 0;
+    $var: uint64 c <- 0;
+    $while (c < RC_COUNT) { adm <- adm + rl_admitted[c]; drp <- drp + rl_denied[c]; c <- c + 1; }
+    $var: uint64 da <- 0;
+    $var: uint64 dd <- 0;
+    $if (adm >= tel_last_admitted) { da <- adm - tel_last_admitted; }
+    $if (drp >= tel_last_dropped) { dd <- drp - tel_last_dropped; }
+    tel_last_admitted <- adm; tel_last_dropped <- drp;
+    $if (da + dd > 0) { tel_drop_permille <- dd * 1000 / (da + dd); } $else { tel_drop_permille <- 0; }
+    tel_samples <- tel_samples + 1;
+}
+$fn: telemetry_set_os_pressure(v: uint64) -> void { tel_os_pressure <- v & 255; }
+$fn: telemetry_read() -> Telemetry {
+    $var: Telemetry t;
+    t.throughput_milli <- tel_throughput; t.drop_permille <- tel_drop_permille;
+    $var: uint64 worst <- 0;
+    $if (bud_limit > 0) { worst <- bud_used * 1000 / bud_limit; }
+    t.memory_permille <- worst;
+    t.fill0 <- pipe_fill_permille(0); t.fill1 <- pipe_fill_permille(1); t.fill2 <- pipe_fill_permille(2);
+    t.steals <- steals_ok; t.os_pressure <- tel_os_pressure;
+    $ret t;
+}
+
+# ---- the syscall handoff: a routine that enters a blocking system call is watched; a worker whose call lasts longer than the threshold (default 20 ticks) is detached:
+# it is marked blocked, its queues become stealable for everybody and new work is no longer routed to it; when the call returns the worker is attached again
+$var: Arr[uint64:64] w_sys_since;
+$var: uint64 syscall_handoff_ticks;
+$var: uint64 handoffs_total;
+$fn: syscall_enter(w: uint64, now: uint64) -> int64 {
+    $if (w >= WORKERS_MAX || w_state[w] != WS_RUNNING) { $ret R_BAD_STATE; }
+    w_sys_since[w] <- now + 1;
+    $ret R_OK;
+}
+$fn: syscall_exit(w: uint64) -> int64 {
+    $if (w >= WORKERS_MAX) { $ret R_BAD_ARG; }
+    $var: uint64 was_blocked <- 0;
+    $if (w_state[w] == WS_BLOCKED) { w_state[w] <- WS_RUNNING; was_blocked <- 1; }
+    w_sys_since[w] <- 0;
+    $ret R_OK;
+}
+$fn: syscall_watch(now: uint64) -> uint64 {
+    $var: uint64 lim <- syscall_handoff_ticks;
+    $if (lim == 0) { lim <- 20; }
+    $var: uint64 n <- 0;
+    $var: uint64 w <- 0;
+    $while (w < WORKERS_MAX) {
+        $if (w_sys_since[w] != 0 && w_state[w] == WS_RUNNING && now + 1 > w_sys_since[w] + lim) {
+            w_state[w] <- WS_BLOCKED;
+            handoffs_total <- handoffs_total + 1;
+            n <- n + 1;
+        }
+        w <- w + 1;
+    }
+    $ret n;
+}
+
+# ---- awaiting several handles: all of them, or the first that finishes. A set holds up to eight handles; aset_wait parks the routine once, with a waiter on every pending
+# handle (a wake from a handle that did not decide the question only makes the routine look again, which the poll does)
+$const: uint64 AW_PENDING <- 0;
+$const: uint64 AW_ALL_DONE <- 1;
+$const: uint64 AW_ANY_DONE <- 2;
+$const: uint64 ASET_MAX <- 16;
+$var: Arr[uint64:128] aset_h;
+$var: Arr[uint64:16] aset_n;
+$var: Arr[uint64:16] aset_used;
+$fn: aset_new() -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < ASET_MAX) { $if (aset_used[i] == 0) { aset_used[i] <- 1; aset_n[i] <- 0; $ret i; } i <- i + 1; }
+    $ret NIL;
+}
+$fn: aset_free(a: uint64) -> void { $if (a < ASET_MAX) { aset_used[a] <- 0; aset_n[a] <- 0; } }
+$fn: aset_add(a: uint64, h: uint64) -> int64 {
+    $if (a >= ASET_MAX || aset_used[a] == 0 || aset_n[a] >= 8) { $ret R_BAD_ARG; }
+    aset_h[a * 8 + aset_n[a]] <- h;
+    aset_n[a] <- aset_n[a] + 1;
+    $ret R_OK;
+}
+$fn: aset_done_count(a: uint64) -> uint64 {
+    $if (a >= ASET_MAX) { $ret 0; }
+    $var: uint64 k <- 0;
+    $var: uint64 i <- 0;
+    $while (i < aset_n[a]) {
+        $var: uint64 row <- hid_row(aset_h[a * 8 + i]);
+        $if (row != NIL && __atomic_load64__((&h_state[row]) as ptr) >= HS_DONE) { k <- k + 1; }
+        i <- i + 1;
+    }
+    $ret k;
+}
+# the state of the question: AW_ALL_DONE when every handle finished, AW_ANY_DONE when at least one did (for any), else AW_PENDING
+$fn: aset_poll(a: uint64, any: bool) -> uint64 {
+    $if (a >= ASET_MAX || aset_n[a] == 0) { $ret AW_PENDING; }
+    $var: uint64 k <- aset_done_count(a);
+    $if (k == aset_n[a]) { $ret AW_ALL_DONE; }
+    $if (any && k > 0) { $ret AW_ANY_DONE; }
+    $ret AW_PENDING;
+}
+$fn: aset_wait(w: uint64, a: uint64, any: bool, now: uint64, deadline: uint64) -> uint64 {
+    $if (a >= ASET_MAX || w >= WORKERS_MAX) { $ret AWAIT_BAD; }
+    $if (aset_poll(a, any) != AW_PENDING) { $ret AWAIT_READY; }
+    $if (deadline != 0 && now >= deadline) { $ret AWAIT_TIMEOUT; }
+    $var: uint64 rid <- w_current[w];
+    $var: uint64 rrow <- rid_row(rid);
+    $if (rrow == NIL) { $ret AWAIT_BAD; }
+    routine_prepare_park(rrow);
+    $var: uint64 i <- 0;
+    $while (i < aset_n[a]) {
+        $var: uint64 row <- hid_row(aset_h[a * 8 + i]);
+        $if (row != NIL && __atomic_load64__((&h_state[row]) as ptr) < HS_DONE) {
+            $var: uint64 node <- wn_alloc();
+            $if (node != NIL) {
+                wn_a[node] <- rid; wn_c[node] <- WNK_RECV; wn_d[node] <- 0;
+                $var: uint64 tries <- 0;
+                $while (tries < 1000000) {
+                    $var: uint64 head <- __atomic_load64__((&h_waiter[row]) as ptr);
+                    wn_next[node] <- head;
+                    $if (__atomic_cas64__((&h_waiter[row]) as ptr, head, node + 1) == head) { $break; }
+                    tries <- tries + 1;
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    $if (deadline != 0) { timer_add(w, rid, deadline); }
+    $if (aset_poll(a, any) != AW_PENDING) { __atomic_store64__((&r_wait[rrow]) as ptr, WAIT_NONE); $ret AWAIT_READY; }
+    $if (routine_commit_park(rrow)) { $ret AWAIT_PARKED; }
+    $ret AWAIT_READY;
 }
 
 # ---- the five stage shutdown ----
