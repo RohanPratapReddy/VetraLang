@@ -29,6 +29,7 @@
 | Pending item | Default taken | Where |
 | :--- | :--- | :--- |
 | `R14-VBF2-09` native namespace ids | namespace 1 = Linux system call table (ordinal = call number), namespace 2 = processor services (1 time stamp counter, 2 pause) | `vbfcore` writer, `core_backend` reader |
+| `R8-VBF-13` 16-byte atomics (`cmpxchg16b` on x86-64, `ldaxp`/`stlxp` on ARM64) | processor services of namespace 2: ordinal 3 `cas128(p, exp_lo, exp_hi, new_lo, new_hi) -> bool`, 4 `cas128_old(..., out) -> bool` (the 16 bytes found are stored at `out`), 5 `load128(p, out)`, 6 `store128(p, lo, hi)`; front end names `__atomic_cas128__`, `__atomic_cas128_old__`, `__atomic_load128__`, `__atomic_store128__`; the pointer must be 16-byte aligned (x86 back end: `test edi,15` then `ud2`, i.e. the program traps); x86-64 uses `lock cmpxchg16b` (rax/rdx expected, rbx/rcx new), loads and stores are cmpxchg16b loops so the memory must be writable | `compl` front end intrinsic kinds 1300 to 1303, VIR atomic subs 9 to 12, `vbfcore` writer, `core_back` reader, x86-64 back end |
 | `R8-VBF-09` capability classes of natives | 1 files for most calls, 2 memory for `mmap` family, 3 exit for `exit` and `exit_group`; processor services use 1 | writer |
 | trap reasons of the compiler | overflow to 2, divide by zero to 1, no match to 8, unreachable to 7, bounds to 6 | writer and `lw_trap_kind` |
 | shifts | the `.def` forms in every profile: the language gives 0 (the sign fill) for a count at least the width, also in `$dev` | writer |

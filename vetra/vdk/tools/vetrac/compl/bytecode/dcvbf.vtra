@@ -2580,14 +2580,16 @@ $fn: fl_instr(ptr fx, int64 i) -> int64 {
         $else $if (imm == 4) { h <- fl_e(fx, 0x9A, 0, rd(atl, 8), rd(atl, 16), 4); }
         $else $if (imm == 5) { h <- fl_e(fx, 0x9B, 0, rd(atl, 8), rd(atl, 16), 4); wr(fl_rec(fx, h), 32, rd(atl, 24)); }
         $else $if (imm == 6) { fl_e(fx, 0xA6, 0, 0, 0, 4); $ret 0; }
-        $else $if (imm == 7 || imm == 8) {
+        $else $if (imm >= 7 && imm <= 12) {
             $var: ptr mx3 <- rd(fx, 88) as ptr;
             $var: int64 nk <- 1024 + imm - 6;
             $var: int64 nu3 <- rd(rd(mx3, 48) as ptr, nk * 8);
             $if (nu3 < 0 || rd(rd(mx3, 24) as ptr, nk * 8) != 1 || rd(rd(mx3, 40) as ptr, nk * 8) != ty) { fl_unsup(fx, op); $ret 0; }
             h <- fl_e(fx, 0xC0, 0, 0, 0, nu3);
-            wr(fl_rec(fx, h), 48, fl_args(fx, 0, 0, i) as int64);
-            $if (imm == 8) { wr(fl_rec(fx, h), 56, 0); }
+            $var: int64 nsa <- 0;
+            $if (imm >= 9) { nsa <- b; }
+            wr(fl_rec(fx, h), 48, fl_args(fx, 0, nsa, i) as int64);
+            $if (imm == 8 || imm == 11 || imm == 12) { wr(fl_rec(fx, h), 56, 0); }
         }
         $else { fl_unsup(fx, op); $ret 0; }
     }
@@ -4114,7 +4116,7 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
             $var: ptr vr <- vir_rec(cx, vi);
             $var: int64 sn <- 0 - 1;
             $if (rd(vr, 0) == VO_SYSCALL && rd(vr, 40) >= 0 && rd(vr, 40) < 1024) { sn <- rd(vr, 40); }
-            $if (rd(vr, 0) == VO_ATOMIC && (rd(vr, 40) == 7 || rd(vr, 40) == 8)) { sn <- 1024 + rd(vr, 40) - 6; }
+            $if (rd(vr, 0) == VO_ATOMIC && rd(vr, 40) >= 7 && rd(vr, 40) <= 12) { sn <- 1024 + rd(vr, 40) - 6; }
             $if (sn >= 0 && rd(vr, 32) <= 6 && rd(rd(mx, 24) as ptr, sn * 8) == 0) {
                 wr(rd(mx, 24) as ptr, sn * 8, rd(vr, 32) + 1);
                 wr(rd(mx, 40) as ptr, sn * 8, ty_mach(cx, rd(vr, 8)));
@@ -6565,8 +6567,11 @@ $fn: lw_instr(ptr ls, int64 op, ptr pf) -> int64 {
             # a native service
             $if (key >= 1024) {
                 $var: int64 sub2 <- key - 1024 + 6;
+                $var: int64 nsa2 <- 0;
+                $if (sub2 >= 9) { nsa2 <- rd(pf, 72); }
                 $if (sub2 == 8) { vir_emit(cx, VO_ATOMIC | (T_U32 <&s 8), 0, 0, 0, 8); $ret 0; }
-                res <- vir_def(cx, VO_ATOMIC | (T_U64 <&s 8), T_U64, 0, 0, 7); rmt <- T_I64;
+                $if (sub2 == 11 || sub2 == 12) { vir_emit(cx, VO_ATOMIC | (T_U64 <&s 8), 0, 0, nsa2, sub2); $ret 0; }
+                res <- vir_def(cx, VO_ATOMIC | (T_U64 <&s 8), T_U64, 0, nsa2, sub2); rmt <- T_I64;
             } $else {
                 res <- vir_def(cx, VO_SYSCALL | (T_I64 <&s 8), T_I64, 0, rd(pf, 72), key); rmt <- T_I64;
                 $if (ret_mt == T_VOID) { rmt <- 0 - 1; }

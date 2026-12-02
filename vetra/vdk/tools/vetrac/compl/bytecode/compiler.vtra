@@ -2059,7 +2059,7 @@ $fn: vir_def(ptr cx, int64 opty, int64 rty, int64 a, int64 b, int64 imm) -> int6
 $fn: vfail(ptr cx, ptr r, ptr what) -> void { diag_emit(cx, E_VERIFY, rd(r, 48), what); }
 
 # atomic operations that produce a value: load, add, exchange, compare-exchange
-$fn: vir_atomic_result(int64 sub) -> bool { $ret sub == 1 || sub == 3 || sub == 4 || sub == 5 || sub == 7; }
+$fn: vir_atomic_result(int64 sub) -> bool { $ret sub == 1 || sub == 3 || sub == 4 || sub == 5 || sub == 7 || sub == 9 || sub == 10; }
 # the closed set of packed operations (the second opcode byte of the 66 0F form): add and subtract by lane width, logic, equality, 16-bit multiply
 $fn: simd_opcode_ok(int64 c) -> bool {
     $if (c >= 0x100) { $ret c < 0x324 || (c >= 0x330 && c < 0x334) || (c >= 0x340 && c < 0x348) || (c >= 0x350 && c < 0x354) || (c >= 0x360 && c < 0x364) || (c >= 0x370 && c < 0x374); }
@@ -2202,10 +2202,11 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
             $if (vir_temp_type(cx, a) != T_PTR) { vfail(cx, r, "indirect call target must be a pointer"); bad <- bad + 1; }
         }
         $if (op == VO_ATOMIC) {
-            $if (imm < 1 || imm > 8) { vfail(cx, r, "unknown atomic operation"); bad <- bad + 1; }
+            $if (imm < 1 || imm > 12) { vfail(cx, r, "unknown atomic operation"); bad <- bad + 1; }
             $if (ty != T_U32 && ty != T_U64) { vfail(cx, r, "atomic width must be 32 or 64 bits"); bad <- bad + 1; }
             $var: int64 want <- 2;
             $if (imm == 1) { want <- 1; } $else $if (imm == 5) { want <- 3; } $else $if (imm == 6 || imm == 7 || imm == 8) { want <- 0; }
+            $if (imm == 9) { want <- 5; } $else $if (imm == 10) { want <- 6; } $else $if (imm == 11) { want <- 2; } $else $if (imm == 12) { want <- 3; }
             $if (b != want) { vfail(cx, r, "atomic operand count"); bad <- bad + 1; }
             $if (want > 0 && nargs == want) {
                 $var: int64 q <- 0;
@@ -2213,6 +2214,7 @@ $fn: vir_verify(ptr cx, int64 fn_idx) -> int64 {
                     $var: ptr aq <- vir_rec(cx, i - nargs + q);
                     $var: int64 wt <- ty;
                     $if (q == 0) { wt <- T_PTR; }
+                    $if ((imm == 10 && q == 5) || (imm == 11 && q == 1)) { wt <- T_PTR; }
                     $if (vir_temp_type(cx, rd(aq, 24)) != wt) { vfail(cx, aq, "atomic operand type"); bad <- bad + 1; }
                     q <- q + 1;
                 }
@@ -4763,6 +4765,10 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "__agg_put__")) { $ret 1202; }
     $if (name_is(p, n, "__rdtsc__")) { $ret 413; }
     $if (name_is(p, n, "__pause__")) { $ret 414; }
+    $if (name_is(p, n, "__atomic_cas128__")) { $ret 1300; }
+    $if (name_is(p, n, "__atomic_cas128_old__")) { $ret 1301; }
+    $if (name_is(p, n, "__atomic_load128__")) { $ret 1302; }
+    $if (name_is(p, n, "__atomic_store128__")) { $ret 1303; }
     $if (name_is(p, n, "__bitcast_f64__")) { $ret 415; }
     $if (name_is(p, n, "__bitcast_i64__")) { $ret 416; }
     $if (name_is(p, n, "__fsqrt64__")) { $ret 417; }
@@ -5179,6 +5185,29 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
         }
         $if (sres != 0) { p_set(cx, 1, sres, vir_def(cx, VO_SIMDMASK | (sres <&s 8), sres, 0, sn, oc)); }
         $else { vir_emit(cx, VO_SIMD | (T_U8 <&s 8), 0, 0, sn, oc); p_set(cx, 1, T_VOID, 0); }
+        $ret;
+    }
+    $if (kind >= 1300 && kind <= 1303) {
+        # 128-bit atomics (lock cmpxchg16b; the pointer must be 16-byte aligned, otherwise the program traps):
+        #   __atomic_cas128__(p, exp_lo, exp_hi, new_lo, new_hi) -> bool          1300  (processor service 3)
+        #   __atomic_cas128_old__(p, exp_lo, exp_hi, new_lo, new_hi, out) -> bool  1301  (service 4; the 16 bytes found in memory are stored at out)
+        #   __atomic_load128__(p, out) -> void                                      1302  (service 5; the 16 bytes at p are stored at out)
+        #   __atomic_store128__(p, lo, hi) -> void                                  1303  (service 6)
+        $var: int64 sub128 <- kind - 1300 + 9;
+        $var: int64 an128 <- 5;
+        $if (kind == 1301) { an128 <- 6; } $else $if (kind == 1302) { an128 <- 2; } $else $if (kind == 1303) { an128 <- 3; }
+        wr(types, 0, T_PTR); wr(types, 8, T_U64); wr(types, 16, T_U64); wr(types, 24, T_U64); wr(types, 32, T_U64); wr(types, 40, T_U64);
+        $if (kind == 1301) { wr(types, 40, T_PTR); }
+        $if (kind == 1302) { wr(types, 8, T_PTR); }
+        $if (parse_args(cx, an128, types, regs) < 0) { p_err(cx); $ret; }
+        $var: int64 q128 <- 0;
+        $while (q128 < an128) { vir_emit(cx, VO_ARG | (rd(types, q128 * 8) <&s 8), 0, rd(regs, q128 * 8), 0, q128); q128 <- q128 + 1; }
+        $if (vir_atomic_result(sub128)) {
+            $var: int64 r128 <- vir_def(cx, VO_ATOMIC | (T_U64 <&s 8), T_U64, 0, an128, sub128);
+            $var: int64 z128 <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, 0);
+            p_set(cx, 1, T_BOOL, vir_def(cx, VO_NE | (T_U64 <&s 8), T_BOOL, r128, z128, 0));
+        }
+        $else { vir_emit(cx, VO_ATOMIC | (T_U64 <&s 8), 0, 0, an128, sub128); p_set(cx, 1, T_VOID, 0); }
         $ret;
     }
     $if (kind == 413 || kind == 414) {
