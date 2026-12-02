@@ -1,10 +1,10 @@
 #!/bin/sh
-# Builds the main compiler: compl/build.sh [output]. The first compiler is built by the decoupled seed compiler from the boot parts of vpi.vtra (the seed
+# Builds the main compiler: vcmd/build_compl.sh [output]. The first compiler is built by the decoupled seed compiler from the boot parts of vpi.vtra (the seed
 # reads at most 512 KiB of source, so DCVBF is left out); that compiler then builds the full compiler from the full parts of vpi.vtra, and the full compiler builds
 # itself once more to prove the fixpoint. The toolchain (assembler seed -> first stage -> second -> decoupled compiler) is built once per source
 # state and cached under $TMPDIR (default /root/.tmp).
 set -eu
-HERE=$(cd "$(dirname "$0")" && pwd)
+HERE=$(cd "$(dirname "$0")/../vetrac/compl" && pwd)
 SEEDS=$HERE/../seed
 OUT=${1:-$HERE/compl}
 # the sources and their order are in vpi.vtra (the facade of the package): lines "$module: path;  # both|boot|full"
