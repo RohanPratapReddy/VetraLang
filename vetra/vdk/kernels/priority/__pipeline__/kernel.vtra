@@ -440,6 +440,7 @@ $fn: pool_words(p: uint64) -> uint64 { $ret (pool_rows[p] + 63) / 64; }
 # COMPUTE (boot): installs the base chunks (forced against the budget: the base is the fixed cost)
 $fn: pool_boot(p: uint64, rows: uint64, chunk_bytes: uint64, base: uint64, max: uint64) -> void {
     pool_rows[p] <- rows;
+    pool_hint[p] <- 0;
     pool_chunk_bytes[p] <- chunk_bytes;
     pool_base_chunks[p] <- base;
     pool_max_chunks[p] <- max;
@@ -490,15 +491,22 @@ $fn: pool_take_in_chunk(p: uint64, c: uint64) -> uint64 {
     $ret NIL;
 }
 # COMPUTE: a free row; with may_grow a new chunk is installed when all installed chunks are full and the budget allows (an interrupt path passes false)
+$var: Arr[uint64:8] pool_hint;          # no chunk below it has a free row (lowered by a free, raised by an allocation that passed full chunks): the scan starts here
 $fn: pool_alloc(p: uint64, may_grow: bool) -> uint64 {
-    $var: uint64 c <- 0;
     $var: uint64 lim <- pool_max_chunks[p];
-    $while (c < lim) {
-        $if (__atomic_load64__((&pool_state[p * 256 + c]) as ptr) == PCH_LIVE && __atomic_load64__((&pool_live[p * 256 + c]) as ptr) < pool_rows[p]) {
-            $var: uint64 r <- pool_take_in_chunk(p, c);
-            $if (r != NIL) { $ret r; }
+    $var: uint64 pass <- 0;
+    $var: uint64 c <- pool_hint[p];
+    $while (pass < 2) {
+        $if (pass == 1) { c <- 0; }
+        $while (c < lim) {
+            $if (__atomic_load64__((&pool_state[p * 256 + c]) as ptr) == PCH_LIVE && __atomic_load64__((&pool_live[p * 256 + c]) as ptr) < pool_rows[p]) {
+                $var: uint64 r <- pool_take_in_chunk(p, c);
+                $if (r != NIL) { $if (c > pool_hint[p]) { pool_hint[p] <- c; } $ret r; }
+            }
+            c <- c + 1;
         }
-        c <- c + 1;
+        $if (pool_hint[p] == 0) { $break; }
+        pass <- pass + 1;
     }
     $if (!may_grow) { $ret NIL; }
     c <- 0;
@@ -509,7 +517,7 @@ $fn: pool_alloc(p: uint64, may_grow: bool) -> uint64 {
                 __atomic_add64__((&pool_committed[p]) as ptr, 1);
                 pool_grows[p] <- pool_grows[p] + 1;
                 $var: uint64 r2 <- pool_take_in_chunk(p, c);
-                $if (r2 != NIL) { $ret r2; }
+                $if (r2 != NIL) { $if (c > pool_hint[p]) { pool_hint[p] <- c; } $ret r2; }
             } $else { bud_return(pool_chunk_bytes[p]); }
         }
         c <- c + 1;
@@ -520,6 +528,7 @@ $fn: pool_alloc(p: uint64, may_grow: bool) -> uint64 {
 $fn: pool_free(p: uint64, row: uint64) -> void {
     $if (p >= POOL_COUNT || pool_rows[p] == 0 || row == NIL || row >= pool_rows[p] * 256) { $ret; }
     $var: uint64 c <- row / pool_rows[p];
+    $if (c < pool_hint[p]) { pool_hint[p] <- c; }
     $var: uint64 key <- p * 256 + c;
     $var: uint64 w <- (row % pool_rows[p]) / 64;
     $var: uint64 b <- row % 64;
@@ -1173,6 +1182,16 @@ $fn: pipe_enqueue_gated(w: uint64, lane: uint64, instr: uint64, payload: uint64,
 }
 
 # SUBMIT: a task becomes visible to the dispatcher. Drops the guard of the counter and enqueues the record (ticket = arrival order at submit).
+# SUBMIT from worker w with the slot claim wrapped in its gate (operation count recorded against the budget, nesting refused)
+$fn: pipe_submit_gated(w: uint64, instr: uint64) -> int64 {
+    $var: uint64 idx <- instr_row(instr);
+    $if (idx == NIL || w >= 64) { $ret R_NO_TASK; }
+    $if (!task_state_cas(idx, TS_NEW, TS_SUBMITTED)) { $ret R_BAD_STATE; }
+    task_ticket[idx] <- __atomic_add64__((&ticket_counter) as ptr, 1);
+    task_submit_tick[idx] <- kernel_now();
+    $var: uint64 old <- __atomic_add64__((&task_pending[idx]) as ptr, ATOMIC_MINUS_ONE);
+    $ret pipe_enqueue_gated(w, task_lane[idx], instr, task_payload[idx], task_sig[idx], task_ticket[idx], old - 1, task_flags[idx]);
+}
 $fn: pipe_submit_mode(instr: uint64, isr: bool) -> int64 {
     $var: uint64 idx <- instr_row(instr);
     $if (idx == NIL) { $ret R_NO_TASK; }

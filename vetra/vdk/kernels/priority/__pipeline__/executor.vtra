@@ -86,7 +86,6 @@ $const: uint64 WS_DRAINING    <- 5;
 $const: uint64 WS_STOPPED     <- 6;
 $const: uint64 WS_CRASHED     <- 7;
 $const: uint64 WS_QUARANTINED <- 8;
-$const: uint64 WS_BLOCKED     <- 9;        # inside a long system call: detached, its queues are stolen
 $const: uint64 DQ_CAP         <- 256;
 $const: uint64 DQ_MASK        <- 255;
 $const: uint64 DQ_ORIGIN      <- 4294967296;    # positions start high so that no subtraction can underflow
@@ -152,6 +151,25 @@ $fn: exec_boot() -> int64 {
 }
 
 # a worker joins: its three rings (small, defined once and kept), the deque, the fixed top half ring; a re-attach after a stop reuses them
+# carriers: the OS threads that run a worker context (P). Carrier w starts bound to worker w; carriers 64 and up are spares created for handoffs; the standby pool holds the
+# parked ones (a futex word each). A worker context in a long system call is moved to a standby carrier; the thread that comes back parks itself in the standby pool.
+$const: uint64 CAR_MAX <- 128;
+$const: uint64 CAR_ABSENT <- 0;
+$const: uint64 CAR_STANDBY <- 1;
+$const: uint64 CAR_BOUND <- 2;
+$const: uint64 CAR_SYSCALL <- 3;      # in a system call and still holding its context
+$const: uint64 CAR_LOST <- 4;         # in a system call, its context was taken
+$var: Arr[uint64:128] car_state;
+$var: Arr[uint64:128] car_p;
+$var: Arr[uint64:128] car_sys_rid;
+$var: Arr[uint64:128] car_since;
+$var: Arr[uint64:64] p_car;
+$var: uint64 standby_count;
+$var: uint64 standby_max;
+$var: uint64 handoffs_total;
+$var: uint64 handoffs_failed;
+$var: uint64 carriers_parked;
+$var: uint64 syscall_handoff_ticks;
 $fn: worker_attach(w: uint64) -> int64 {
     $if (w >= WORKERS_MAX) { $ret R_BAD_ARG; }
     $var: uint64 st <- w_state[w];
@@ -163,6 +181,7 @@ $fn: worker_attach(w: uint64) -> int64 {
         bud_grant(576 * 16, true);
         w_ring_ready[w] <- 1;
     }
+    $if (car_state[w] == CAR_ABSENT) { car_state[w] <- CAR_BOUND; car_p[w] <- w; p_car[w] <- w; }
     dq_top[w] <- DQ_ORIGIN;
     dq_bot[w] <- DQ_ORIGIN;
     w_runnext[w] <- NIL;
@@ -290,7 +309,7 @@ $fn: routine_start(w: uint64, rid: uint64, now: uint64) -> int64 {
     r_home[row] <- w;
     $var: bool ordered <- (r_flags[row] & RF_ORDERED) != 0 || r_lane[row] == LANE_KERNEL || pipe_is_frozen();
     $var: bool denied <- rl_try_admit(RC_SPAWN, 1, now) != R_OK;
-    $if (!ordered && !denied && w_state[w] != WS_CRASHED && w_state[w] != WS_QUARANTINED && w_state[w] != WS_BLOCKED && worker_enqueue(w, rid)) { $ret R_OK; }
+    $if (!ordered && !denied && w_state[w] != WS_CRASHED && w_state[w] != WS_QUARANTINED && worker_enqueue(w, rid)) { $ret R_OK; }
     # the waitlist: a task whose payload is the routine; when the dispatcher releases it the routine becomes runnable on a worker
     $var: uint64 t <- task_new(r_lane[row], rid, 0, 0);
     $if (t == NIL) { last_error <- E_EXEC_POOL_SATURATED as uint64; rstate_cas(row, RS_READY, RS_NEW); $ret R_CAPACITY; }
@@ -344,10 +363,14 @@ $var: Arr[uint64:65536] wn_b;
 $var: Arr[uint64:65536] wn_c;
 $var: Arr[uint64:65536] wn_d;
 $var: Arr[uint64:65536] wn_next;
-# ---- the hierarchical timing wheel: one per worker, five levels of 64 slots, base tick of one unit; insert and cancel are O(1), expiry is O(1) per timer plus the
-# cascades (a timer is touched at most once per level it descends through). Slot lists are lock-free stacks; a timer has a state word (live, cancelled, fired) and
-# whoever wins the compare-and-swap out of live (the cancel, the consumer, or the producer that finds its deadline already passed) owns the effect, so a timer fires
-# or is cancelled exactly once and a producer racing with the advance never loses a timer.
+$var: Arr[uint64:65536] wn_prev;     # timer nodes: the doubly linked slot lists (node + 1, 0 = none)
+$var: Arr[uint64:65536] wn_slot;     # slot list index + 1 while linked, 0 when not linked
+$var: Arr[uint64:65536] wn_gen;      # generation of the node as a timer: a stale id cannot touch a reused node
+# ---- the hierarchical timing wheel: one per worker, five levels of 64 slots, base tick of one unit. Slot lists are intrusive doubly linked lists, so insert and cancel
+# are O(1) pointer operations under the short per-slot lock (a few pointer stores; no holder ever waits for anything, and every wait for it is bounded: a producer tries 256 times,
+# the consumer 1,000,000 times). A cancel that cannot take the lock in its bound falls back to the state word (tombstone) and the node is freed at the next visit. A timer has a
+# state word (live, cancelled, fired): whoever wins the compare-and-swap out of live (cancel, consumer, or the producer that finds its deadline already passed) owns the effect, so a
+# timer fires or is cancelled exactly once. A timer id is (generation << 32 | node): a stale id never touches a node that was reused.
 $const: uint64 TW_WORKERS <- 8;
 $const: uint64 TW_LEVELS  <- 5;
 $const: uint64 TW_SLOTS   <- 64;
@@ -355,11 +378,14 @@ $const: uint64 TW_LIVE <- 0;
 $const: uint64 TW_CANCELLED <- 1;
 $const: uint64 TW_FIRED <- 2;
 $var: Arr[uint64:2560] tw_head;      # [(worker * 5 + level) * 64 + slot] = node + 1
+$var: Arr[uint64:2560] tw_lock;
 $var: Arr[uint64:8] tw_cur;          # the next tick that the worker's wheel has to process
 $var: uint64 timers_live;
 $var: uint64 timers_fired;
 $var: uint64 timers_cancelled;
 $var: uint64 timers_cascaded;
+$var: uint64 timers_unlinked;        # cancels that unlinked and freed at once
+$var: uint64 timers_tombstoned;      # cancels that fell back to the state word
 
 $fn: wn_alloc() -> uint64 { $ret pool_alloc(POOL_WAITER, true); }
 $fn: wn_free(n: uint64) -> void { pool_free(POOL_WAITER, n); }
@@ -369,21 +395,43 @@ $fn: tw_level_of(delta: uint64) -> uint64 {
     $while (l < TW_LEVELS - 1 && (delta >&s (6 * (l + 1))) != 0) { l <- l + 1; }
     $ret l;
 }
-# push node n into the slot of its level for expiry `at`, relative to the tick `cur` of the wheel
-$fn: tw_push(w: uint64, n: uint64, at: uint64, cur: uint64) -> void {
+$fn: tw_try_lock(idx: uint64, bound: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < bound) {
+        $if (__atomic_load64__((&tw_lock[idx]) as ptr) == 0 && __atomic_cas64__((&tw_lock[idx]) as ptr, 0, 1) == 0) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: tw_unlock(idx: uint64) -> void { __atomic_store64__((&tw_lock[idx]) as ptr, 0); }
+# link n at the head of list idx (the lock is held)
+$fn: tw_link(idx: uint64, n: uint64) -> void {
+    $var: uint64 h <- tw_head[idx];
+    wn_next[n] <- h; wn_prev[n] <- 0;
+    $if (h != 0) { wn_prev[h - 1] <- n + 1; }
+    tw_head[idx] <- n + 1;
+    wn_slot[n] <- idx + 1;
+}
+# unlink n from list idx (the lock is held and wn_slot[n] == idx + 1)
+$fn: tw_unlink(idx: uint64, n: uint64) -> void {
+    $var: uint64 pv <- wn_prev[n];
+    $var: uint64 nx <- wn_next[n];
+    $if (pv == 0) { tw_head[idx] <- nx; } $else { wn_next[pv - 1] <- nx; }
+    $if (nx != 0) { wn_prev[nx - 1] <- pv; }
+    wn_slot[n] <- 0; wn_next[n] <- 0; wn_prev[n] <- 0;
+}
+# place node n for expiry `at`, relative to the tick `cur`; false when the slot lock was not taken within the bound
+$fn: tw_push(w: uint64, n: uint64, at: uint64, cur: uint64, bound: uint64) -> bool {
     $var: uint64 delta <- 0;
     $if (at > cur) { delta <- at - cur; }
     $var: uint64 l <- tw_level_of(delta);
     $var: uint64 slot <- (at >&s (6 * l)) & 63;
     $if (delta == 0) { l <- 0; slot <- cur & 63; }
     $var: uint64 idx <- (w * TW_LEVELS + l) * TW_SLOTS + slot;
-    $var: uint64 tries <- 0;
-    $while (tries < 1000000) {
-        $var: uint64 h <- __atomic_load64__((&tw_head[idx]) as ptr);
-        wn_next[n] <- h;
-        $if (__atomic_cas64__((&tw_head[idx]) as ptr, h, n + 1) == h) { $ret; }
-        tries <- tries + 1;
-    }
+    $if (!tw_try_lock(idx, bound)) { $ret false; }
+    tw_link(idx, n);
+    tw_unlock(idx);
+    $ret true;
 }
 # fire a node whose state is still live (the winner of the exchange wakes the routine)
 $fn: tw_fire(n: uint64) -> bool {
@@ -393,44 +441,64 @@ $fn: tw_fire(n: uint64) -> bool {
     __atomic_add64__((&timers_live) as ptr, ATOMIC_MINUS_ONE);
     $ret true;
 }
-# COMPUTE: wake routine rid at tick `at` on the wheel of worker w; O(1); NIL when the node pool is exhausted
+# COMPUTE: wake routine rid at tick `at` on the wheel of worker w; O(1); NIL when the node pool is exhausted; the result is the timer id
 $fn: timer_add(w: uint64, rid: uint64, at: uint64) -> uint64 {
     $if (w >= TW_WORKERS) { $ret NIL; }
     $var: uint64 tries <- 0;
     $while (tries < 16) {
         $var: uint64 n <- wn_alloc();
         $if (n == NIL) { $ret NIL; }
-        wn_a[n] <- rid; wn_b[n] <- at; wn_c[n] <- WNK_TIMER; wn_d[n] <- TW_LIVE;
+        wn_gen[n] <- wn_gen[n] + 1;
+        $var: uint64 id <- ((wn_gen[n] & 0x7FFFFFFF) <&s 32) | n;
+        wn_a[n] <- rid; wn_b[n] <- at; wn_c[n] <- WNK_TIMER; wn_d[n] <- TW_LIVE; wn_slot[n] <- 0;
         $var: uint64 cur <- __atomic_load64__((&tw_cur[w]) as ptr);
-        tw_push(w, n, at, cur);
+        $var: bool placed <- tw_push(w, n, at, cur, 256);
+        $if (!placed) { wn_free(n); tries <- tries + 1; $continue; }
         $var: uint64 after <- __atomic_load64__((&tw_cur[w]) as ptr);
-        $if (after == cur) { __atomic_add64__((&timers_live) as ptr, 1); $ret n; }
+        $if (after == cur) { __atomic_add64__((&timers_live) as ptr, 1); $ret id; }
         # the advance moved while the node was placed: a deadline that already passed is fired by this producer; otherwise the slot may have been cascaded already, so
         # the node is retired (state cancelled, freed at the next visit) and placed again against the new tick
-        $if (at < after) { __atomic_add64__((&timers_live) as ptr, 1); tw_fire(n); $ret n; }
+        $if (at < after) { __atomic_add64__((&timers_live) as ptr, 1); tw_fire(n); $ret id; }
         __atomic_store64__((&wn_d[n]) as ptr, TW_CANCELLED);
         tries <- tries + 1;
     }
     $ret NIL;
 }
-# COMPUTE: cancel by the state word; the node is freed when its slot is next visited. True when this call cancelled it
-$fn: timer_cancel(n: uint64) -> bool {
-    $if (n >= WN_MAX) { $ret false; }
+# COMPUTE: cancel; O(1): the state word is won, then the node is unlinked and freed at once when the slot lock is free. True when this call cancelled the timer
+$fn: timer_cancel(id: uint64) -> bool {
+    $var: uint64 n <- id & 0xFFFFFFFF;
+    $if (n >= WN_MAX || id == NIL) { $ret false; }
+    $if (((id >&s 32) & 0x7FFFFFFF) != (wn_gen[n] & 0x7FFFFFFF)) { $ret false; }
     $if (__atomic_cas64__((&wn_d[n]) as ptr, TW_LIVE, TW_CANCELLED) != TW_LIVE) { $ret false; }
     __atomic_add64__((&timers_live) as ptr, ATOMIC_MINUS_ONE);
     __atomic_add64__((&timers_cancelled) as ptr, 1);
+    $var: uint64 sl <- __atomic_load64__((&wn_slot[n]) as ptr);
+    $if (sl != 0) {
+        $var: uint64 idx <- sl - 1;
+        $if (tw_try_lock(idx, 64)) {
+            $if (wn_slot[n] == idx + 1) { tw_unlink(idx, n); wn_free(n); timers_unlinked <- timers_unlinked + 1; tw_unlock(idx); $ret true; }
+            tw_unlock(idx);
+        }
+    }
+    timers_tombstoned <- timers_tombstoned + 1;
     $ret true;
 }
-# the list of a slot is detached with one exchange and every node is visited: finished nodes are freed, live nodes are fired (when due at tick t) or pushed again
+# the list of a slot is detached under the lock, every node is visited: finished nodes are freed, live nodes are fired (when due at tick t) or placed again
 $fn: tw_visit(w: uint64, idx: uint64, t: uint64) -> uint64 {
     $var: uint64 fired <- 0;
-    $var: uint64 h <- __atomic_xchg64__((&tw_head[idx]) as ptr, 0);
+    $if (tw_head[idx] == 0) { $ret 0; }
+    $if (!tw_try_lock(idx, 1000000)) { $ret 0; }
+    $var: uint64 h <- tw_head[idx];
+    tw_head[idx] <- 0;
+    $var: uint64 x <- h;
+    $while (x != 0) { wn_slot[x - 1] <- 0; x <- wn_next[x - 1]; }
+    tw_unlock(idx);
     $while (h != 0) {
         $var: uint64 n <- h - 1;
         h <- wn_next[n];
         $if (wn_d[n] != TW_LIVE) { wn_free(n); }
         $else $if (wn_b[n] <= t) { $if (tw_fire(n)) { fired <- fired + 1; } wn_free(n); }
-        $else { tw_push(w, n, wn_b[n], t); __atomic_add64__((&timers_cascaded) as ptr, 1); }
+        $else { $if (tw_push(w, n, wn_b[n], t, 1000000)) { __atomic_add64__((&timers_cascaded) as ptr, 1); } }
     }
     $ret fired;
 }
@@ -545,7 +613,7 @@ $fn: sched_steal(w: uint64) -> uint64 {
     $while (dist < 5) {
         $var: uint64 v <- 0;
         $while (v < WORKERS_MAX) {
-            $if (v != w && (w_state[v] == WS_RUNNING || w_state[v] == WS_IDLE || w_state[v] == WS_SPINNING || w_state[v] == WS_BLOCKED) && topo_distance(w, v) == dist) {
+            $if (v != w && (w_state[v] == WS_RUNNING || w_state[v] == WS_IDLE || w_state[v] == WS_SPINNING ) && topo_distance(w, v) == dist) {
                 $var: uint64 n <- dq_len(v);
                 $if (n > 0) {
                     $var: uint64 want <- (n + 1) / 2;
@@ -2175,37 +2243,71 @@ $fn: telemetry_read() -> Telemetry {
     $ret t;
 }
 
-# ---- the syscall handoff: a routine that enters a blocking system call is watched; a worker whose call lasts longer than the threshold (default 20 ticks) is detached:
-# it is marked blocked, its queues become stealable for everybody and new work is no longer routed to it; when the call returns the worker is attached again
-$var: Arr[uint64:64] w_sys_since;
-$var: uint64 syscall_handoff_ticks;
-$var: uint64 handoffs_total;
-$fn: syscall_enter(w: uint64, now: uint64) -> int64 {
-    $if (w >= WORKERS_MAX || w_state[w] != WS_RUNNING) { $ret R_BAD_STATE; }
-    w_sys_since[w] <- now + 1;
-    $ret R_OK;
+# ---- the syscall handoff (blocking regions): a routine that enters a blocking system call marks its carrier; a context whose carrier has been in the call longer than the
+# threshold (default 20 ticks) moves to a standby carrier (a parked spare, created when none is parked and the pool allows it); the blocked routine stays with its thread. When the
+# thread returns and finds its context gone, the routine goes back to the runnable queue and the thread parks itself in the standby pool; a standby pool beyond its limit is E9443
+$fn: syscall_enter(w: uint64, now: uint64) -> uint64 {
+    $if (w >= WORKERS_MAX || w_state[w] != WS_RUNNING || w_current[w] == NIL) { $ret NIL; }
+    $var: uint64 c <- p_car[w];
+    $if (c >= CAR_MAX || car_state[c] != CAR_BOUND) { $ret NIL; }
+    car_state[c] <- CAR_SYSCALL;
+    car_sys_rid[c] <- w_current[w];
+    car_since[c] <- now + 1;
+    $ret c;
 }
-$fn: syscall_exit(w: uint64) -> int64 {
-    $if (w >= WORKERS_MAX) { $ret R_BAD_ARG; }
-    $var: uint64 was_blocked <- 0;
-    $if (w_state[w] == WS_BLOCKED) { w_state[w] <- WS_RUNNING; was_blocked <- 1; }
-    w_sys_since[w] <- 0;
-    $ret R_OK;
+# a standby carrier: a parked one, else a new spare when the pool allows it (spares are the ids from 64)
+$fn: carrier_acquire() -> uint64 {
+    $var: uint64 c <- 0;
+    $while (c < CAR_MAX) { $if (car_state[c] == CAR_STANDBY) { standby_count <- standby_count - 1; $ret c; } c <- c + 1; }
+    c <- WORKERS_MAX;
+    $while (c < CAR_MAX) { $if (car_state[c] == CAR_ABSENT) { $ret c; } c <- c + 1; }
+    $ret NIL;
 }
 $fn: syscall_watch(now: uint64) -> uint64 {
     $var: uint64 lim <- syscall_handoff_ticks;
     $if (lim == 0) { lim <- 20; }
     $var: uint64 n <- 0;
-    $var: uint64 w <- 0;
-    $while (w < WORKERS_MAX) {
-        $if (w_sys_since[w] != 0 && w_state[w] == WS_RUNNING && now + 1 > w_sys_since[w] + lim) {
-            w_state[w] <- WS_BLOCKED;
-            handoffs_total <- handoffs_total + 1;
-            n <- n + 1;
+    $var: uint64 c <- 0;
+    $while (c < CAR_MAX) {
+        $if (car_state[c] == CAR_SYSCALL && now + 1 > car_since[c] + lim) {
+            $var: uint64 w <- car_p[c];
+            $var: uint64 sp <- carrier_acquire();
+            $if (sp == NIL) { handoffs_failed <- handoffs_failed + 1; }
+            $else {
+                car_state[sp] <- CAR_BOUND; car_p[sp] <- w; p_car[w] <- sp;
+                car_state[c] <- CAR_LOST;
+                w_current[w] <- NIL;
+                handoffs_total <- handoffs_total + 1;
+                n <- n + 1;
+            }
         }
-        w <- w + 1;
+        c <- c + 1;
     }
     $ret n;
+}
+# the thread returns from the call: R_OK with its context still its own, or the context is gone: the routine becomes runnable again and the thread parks (R_DIVERTED), or the
+# standby pool is full and the thread ends (R_CAPACITY, E9443)
+$fn: syscall_exit(c: uint64) -> int64 {
+    $if (c >= CAR_MAX) { $ret R_BAD_ARG; }
+    $if (car_state[c] == CAR_SYSCALL) { car_state[c] <- CAR_BOUND; car_since[c] <- 0; $ret R_OK; }
+    $if (car_state[c] != CAR_LOST) { $ret R_BAD_STATE; }
+    $var: uint64 rid <- car_sys_rid[c];
+    $var: uint64 row <- rid_row(rid);
+    $if (row != NIL && rstate_cas(row, RS_RUNNING, RS_READY)) { ir_push(IR_INJECTOR, rid); }
+    car_sys_rid[c] <- NIL; car_since[c] <- 0;
+    $var: uint64 lim <- standby_max;
+    $if (lim == 0) { lim <- WORKERS_MAX; }
+    $if (standby_count >= lim) { car_state[c] <- CAR_ABSENT; last_error <- E_EXEC_POOL_SATURATED as uint64; $ret R_CAPACITY; }
+    car_state[c] <- CAR_STANDBY;
+    standby_count <- standby_count + 1;
+    carriers_parked <- carriers_parked + 1;
+    $ret R_DIVERTED;
+}
+# a spare parked in advance (the pool is filled at boot in the runtime; here on request)
+$fn: carrier_park_spare() -> int64 {
+    $var: uint64 c <- WORKERS_MAX;
+    $while (c < CAR_MAX) { $if (car_state[c] == CAR_ABSENT) { car_state[c] <- CAR_STANDBY; standby_count <- standby_count + 1; $ret R_OK; } c <- c + 1; }
+    $ret R_CAPACITY;
 }
 
 # ---- awaiting several handles: all of them, or the first that finishes. A set holds up to eight handles; aset_wait parks the routine once, with a waiter on every pending
