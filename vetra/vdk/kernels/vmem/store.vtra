@@ -1,394 +1,1237 @@
 $lang: 6;
 # ============================================================================
-# VETRA COMPRESSED & SUCCINCT $vmem STORE (Wave G)
-# Location: vetra/vdk/kernels/vmem/store.vtra
-# Specs: vmem-compressed-succinct-store-note.md, mem compress.pdf, hybrid_store.c
+# vmem store: the compressed and succinct forms of the memory (frames, codecs,
+# packers, transforms, entropy and block coders, succinct structures, chains and
+# containers, the scan without decoding, and the checks that keep a hostile frame
+# from doing harm: bounds, bombs, checksums, zeroization).
+#
+# A frame is one compressed segment: 24 bytes of header, parameters, payload and
+# an optional checksum. Every decoder validates in a fixed order and stops at the
+# first failure; a bad frame gives a status, never a fault.
 # ============================================================================
+$import: core;
 
-$import: ./core::{
-    VmemSafetyError, VmemTier, VmemPerms, VmemHandle, VmemController
-};
+$const: int64 ST_MAGIC <- 0x47534356;
+$const: int64 ST_VERSION <- 1;
+$const: int64 ST_HEADER <- 24;
+$const: int64 ST_MAX_RAW <- 67108864;
+$const: int64 ST_FLAG_CHECKSUM <- 1;
+$const: int64 ST_FLAG_DICT <- 2;
+$const: int64 ST_FLAG_LOSSY <- 4;
+$const: int64 ST_FLAG_SCAN <- 8;
+$const: int64 ST_FLAG_CHAINED <- 16;
+$const: int64 ST_DTYPE_BYTES <- 255;
 
-# ============================================================================
-# 1. SUCCINCT STORE ERROR BAND (E8380..E8399) & MSX SECURITY CONSTANTS
-# ============================================================================
+# codec identifiers
+$const: int64 CD_RAW <- 0;
+$const: int64 CD_ZERO <- 1;
+$const: int64 CD_RLE <- 2;
+$const: int64 CD_RANK_PACK <- 3;
+$const: int64 CD_FOR_PACK <- 4;
+$const: int64 CD_DELTA_PACK <- 5;
+$const: int64 CD_CODEBOOK <- 6;
+$const: int64 CD_BITVECTOR <- 7;
+$const: int64 CD_SPARSE_MASK <- 8;
+$const: int64 CD_BYTE_SHUFFLE <- 9;
+$const: int64 CD_XOR_STRIDE <- 10;
+$const: int64 CD_SOA_SPLIT <- 11;
+$const: int64 CD_TOKEN_RANK <- 12;
+$const: int64 CD_REPAIR <- 13;
+$const: int64 CD_RANS <- 14;
+$const: int64 CD_CHAIN <- 15;
+$const: int64 CD_LZ_FOUR <- 16;
+$const: int64 CD_ZSTD <- 17;
+$const: int64 CD_DEFLATE <- 18;
+$const: int64 CD_SNAPPY <- 19;
+$const: int64 CD_LZMA <- 20;
+$const: int64 CD_BZIP <- 21;
+$const: int64 CD_VLZ <- 24;
+$const: int64 CD_WAVELET <- 32;
+$const: int64 CD_FM_INDEX <- 33;
+$const: int64 CD_LOUDS <- 34;
+$const: int64 CD_CSR_DELTA <- 35;
+$const: int64 CD_BALANCED <- 36;
+$const: int64 CD_QUANT_BLOCK <- 48;
+$const: int64 CD_QUANT_OUTLIER <- 49;
+$const: int64 CD_QUANT_CODEBOOK <- 50;
+$const: int64 CD_MICRO_FLOAT <- 51;
+$const: int64 CD_NEURAL_AC <- 56;
 
-@error_band("E8380..E8399")
-$enum: SuccinctStoreError : uint16 {
-    OK                                  = 0,
-    ERR_SUCCINCT_SECRET_EXCLUDED        = 8345,   # Shared E8345 policy violation
-    ERR_SUCCINCT_INVALID_FRAME_MAGIC    = 8380,
-    ERR_SUCCINCT_NON_CANONICAL_LEN      = 8381,
-    ERR_SUCCINCT_BOMB_LIMIT_EXCEEDED    = 8382,   # > 1024x expansion cap
-    ERR_SUCCINCT_AEAD_VERIFY_FAILED     = 8383,   # AEAD verify-before-decode
-    ERR_SUCCINCT_BOUNDS_OVERFLOW        = 8384,   # Subtraction-form bounds check
-    ERR_SUCCINCT_INVALID_RANK_WIDTH     = 8385,
-    ERR_SUCCINCT_EMPTY_PATTERN          = 8386,
-    ERR_SUCCINCT_TIER5_MOUNT_FAILED     = 8387,
-    ERR_SUCCINCT_UNSUPPORTED_CODEC      = 8388
+# the ratio cap of a codec: raw_len may not exceed ratio times the payload (zero: exempt), and whether it is scan capable (bit 8) or lossy (bit 9)
+$fn: st_codec_ratio(int64 id) -> int64 {
+    $if (id == 0) { $ret 1; } $if (id == 1) { $ret 0; } $if (id == 2) { $ret 65; } $if (id == 3) { $ret 8; }
+    $if (id == 4) { $ret 64; } $if (id == 5) { $ret 64; } $if (id == 6) { $ret 64; } $if (id == 7) { $ret 8; }
+    $if (id == 8) { $ret 64; } $if (id == 12) { $ret 16; } $if (id == 13) { $ret 256; } $if (id == 14) { $ret 64; }
+    $if (id == 16) { $ret 255; } $if (id == 17) { $ret 1024; } $if (id == 24) { $ret 1024; }
+    $if (id == 32) { $ret 8; } $if (id == 36) { $ret 8; }
+    $if (id == 48) { $ret 16; } $if (id == 49) { $ret 16; } $if (id == 50) { $ret 32; } $if (id == 51) { $ret 8; } $if (id == 56) { $ret 1024; }
+    $ret 1 <&s 30;
 }
-
-$const: uint32 SUCCINCT_FRAME_MAGIC       <- 0x564D_4331;   # "VMC1"
-$const: uint64 SUCCINCT_MAX_EXPANSION_X   <- 1024;
-$const: uint32 HYBRID_LUT_SIZE            <- 256;
-
-# ============================================================================
-# 2. COMPRESSION LEVELS, CODEC KINDS & INDEX DESCRIPTORS
-# ============================================================================
-
-$enum: CompressionLevel : uint8 {
-    ClRaw     = 0,
-    ClScan    = 1,   # Zero-decompression HybridStore / rank_pack / FoR+Delta
-    ClPacked  = 2,   # Succinct Wavelet / FM-Index / LOUDS / CSR / 1-bit bool
-    ClSwapped = 3    # Demand-paged $tier5_storage mmap
+$fn: st_codec_known(int64 id) -> bool {
+    $if (id >= 0 && id <= 17) { $ret true; }
+    $if (id == 24 || id == 18 || id == 19 || id == 20 || id == 21) { $ret true; }
+    $if (id >= 32 && id <= 36) { $ret true; }
+    $if (id >= 48 && id <= 51) { $ret true; }
+    $ret id == 56;
 }
-
-$enum: SuccinctIndexKind : uint8 {
-    HybridRankLut = 0,
-    ForDeltaInt   = 1,
-    CodebookDict  = 2,
-    SoaColumnar   = 3,
-    BitPackedBool = 4,
-    WaveletTree   = 5,
-    FmIndex       = 6,
-    LoudsTree     = 7,
-    CsrGraph      = 8
+$fn: st_codec_scan(int64 id) -> bool {
+    $ret id == 0 || id == 1 || id == 3 || id == 4 || id == 6 || id == 7 || id == 8 || id == 12 || id == 32 || id == 33 || id == 34 || id == 35 || id == 36 || id == 48 || id == 49 || id == 50 || id == 51;
 }
+$fn: st_codec_lossy(int64 id) -> bool { $ret id >= 48 && id <= 51; }
+# a codec that needs a provider outside the core set
+$fn: st_codec_ext(int64 id) -> bool { $ret id == 18 || id == 19 || id == 20 || id == 21; }
 
-$struct: SuccinctFrameHeader {
-    uint32            magic;
-    CompressionLevel  level;
-    SuccinctIndexKind codec;
-    uint8             rank_bits;      # 4, 8, or 16
-    uint64            raw_len;
-    uint64            packed_len;
-    uint64            aead_tag;
-    bool              aead_verified;
+# ---------------------------------------------------------------------------
+# little endian words and bit fields
+# ---------------------------------------------------------------------------
+$fn: st_rd16(ptr p, int64 o) -> int64 { $ret vm_rd16(p, o); }
+$fn: st_rd32(ptr p, int64 o) -> int64 { $ret vm_rd32(p, o); }
+$fn: st_wr16(ptr p, int64 o, int64 v) -> void { vm_wr16(p, o, v); }
+$fn: st_wr32(ptr p, int64 o, int64 v) -> void { vm_wr32(p, o, v); }
+$fn: st_rd64(ptr p, int64 o) -> int64 { $ret load_i64(p + o); }
+$fn: st_wr64(ptr p, int64 o, int64 v) -> void { store_i64(p + o, v); }
+# a value of up to 8 bytes, little endian
+$fn: st_rd_n(ptr p, int64 o, int64 n) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 i <- n;
+    $while (i > 0) { i <- i - 1; v <- (v <&s 8) | vm_u8(p + o + i); }
+    $ret v;
 }
-
-# MSX-1..MSX-22: Canonical frame, 1024x bomb cap, AEAD-before-decode, subtraction-form bounds
-$fn: msx_validate_frame(hdr: SuccinctFrameHeader) -> Result[bool, SuccinctStoreError] {
-    $if (hdr.magic != SUCCINCT_FRAME_MAGIC) {
-        $ret Result[bool, SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_INVALID_FRAME_MAGIC);
+$fn: st_wr_n(ptr p, int64 o, int64 n, int64 v) -> void {
+    $var: int64 i <- 0;
+    $var: int64 x <- v;
+    $while (i < n) { store_u8(p + o + i, (x & 255) as uint8); x <- vm_lsr(x, 8); i <- i + 1; }
+}
+# bits are packed least significant first: element k occupies bits k * w .. k * w + w - 1
+$fn: st_bits_put(ptr buf, int64 bitpos, int64 w, int64 val) -> void {
+    $if (w == 64 && (bitpos % 8) == 0) { store_i64(buf + bitpos / 8, val); $ret; }
+    $var: int64 done <- 0;
+    $var: int64 v <- val;
+    $while (done < w) {
+        $var: int64 byte <- (bitpos + done) / 8;
+        $var: int64 sh <- (bitpos + done) % 8;
+        $var: int64 take <- vm_min(8 - sh, w - done);
+        $var: int64 low <- v & ((1 <&s take) - 1);
+        $var: int64 mask <- ((1 <&s take) - 1) <&s sh;
+        $var: int64 cur <- vm_u8(buf + byte);
+        store_u8(buf + byte, ((cur & (0 - 1 - mask)) | (low <&s sh)) as uint8);
+        v <- vm_lsr(v, take);
+        done <- done + take;
     }
-    $if (!hdr.aead_verified) {
-        $ret Result[bool, SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_AEAD_VERIFY_FAILED);
+}
+$fn: st_bits_get(ptr buf, int64 bitpos, int64 w) -> int64 {
+    $if (w == 64 && (bitpos % 8) == 0) { $ret load_i64(buf + bitpos / 8); }
+    $var: int64 done <- 0;
+    $var: int64 v <- 0;
+    $while (done < w) {
+        $var: int64 byte <- (bitpos + done) / 8;
+        $var: int64 sh <- (bitpos + done) % 8;
+        $var: int64 take <- vm_min(8 - sh, w - done);
+        $var: int64 part <- vm_lsr(vm_u8(buf + byte), sh) & ((1 <&s take) - 1);
+        v <- v | (part <&s done);
+        done <- done + take;
     }
-    $if (hdr.packed_len == 0 && hdr.raw_len > 0) {
-        $ret Result[bool, SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_NON_CANONICAL_LEN);
+    $ret v;
+}
+$fn: st_uleb_put(ptr p, int64 o, int64 v) -> int64 {
+    $var: int64 x <- v;
+    $var: int64 n <- 0;
+    $loop {
+        $var: int64 b <- x & 127;
+        x <- vm_lsr(x, 7);
+        $if (x != 0) { store_u8(p + o + n, (b | 128) as uint8); n <- n + 1; } $else { store_u8(p + o + n, b as uint8); n <- n + 1; $break; }
     }
-    $if (hdr.packed_len > 0 && hdr.raw_len > (hdr.packed_len * SUCCINCT_MAX_EXPANSION_X)) {
-        $ret Result[bool, SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_BOMB_LIMIT_EXCEEDED);
+    $ret n;
+}
+# reads a uleb value at o (limit end); returns the value, the position after it goes to *next; minus one on a bad encoding
+$fn: st_uleb_get(ptr p, int64 o, int64 end, ptr next) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 sh <- 0;
+    $var: int64 i <- o;
+    $while (i < end && sh < 63) {
+        $var: int64 b <- vm_u8(p + i);
+        v <- v | ((b & 127) <&s sh);
+        i <- i + 1;
+        $if ((b & 128) == 0) { store_i64(next, i); $ret v; }
+        sh <- sh + 7;
     }
-    $ret Result[bool, SuccinctStoreError]::Ok(true);
+    $ret 0 - 1;
+}
+$fn: st_bitlen_u(int64 v) -> int64 { $ret vm_bitlen(v); }
+
+# ---------------------------------------------------------------------------
+# the frame
+# ---------------------------------------------------------------------------
+# parsed header words (64 bytes): codec, dtype, flags, raw_len, elem_count, params pointer, params length, payload pointer, payload length, total length
+$const: int64 FH_CODEC <- 0;
+$const: int64 FH_DTYPE <- 8;
+$const: int64 FH_FLAGS <- 16;
+$const: int64 FH_RAW <- 24;
+$const: int64 FH_ELEMS <- 32;
+$const: int64 FH_PARAMS <- 40;
+$const: int64 FH_PLEN <- 48;
+$const: int64 FH_PAYLOAD <- 56;
+$const: int64 FH_PAYLEN <- 64;
+$const: int64 FH_TOTAL <- 72;
+$const: int64 FH_SIZE <- 96;
+# writes a frame; returns the number of bytes or a negative error
+$fn: st_frame_write(ptr out, int64 cap, int64 codec, int64 dtype, int64 flags, int64 raw_len, int64 elems, ptr params, int64 plen, ptr payload, int64 paylen) -> int64 {
+    $var: int64 total <- ST_HEADER + plen + paylen;
+    $if ((flags & ST_FLAG_CHECKSUM) != 0) { total <- total + 4; }
+    $if (total > cap) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    $if (raw_len > ST_MAX_RAW || raw_len < 0 || plen > 65535) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    st_wr32(out, 0, ST_MAGIC);
+    store_u8(out + 4, ST_VERSION as uint8);
+    store_u8(out + 5, codec as uint8);
+    store_u8(out + 6, dtype as uint8);
+    $var: int64 fl <- flags & 31;
+    $if (st_codec_scan(codec)) { fl <- fl | ST_FLAG_SCAN; } $else { fl <- fl & (0 - 1 - ST_FLAG_SCAN); }
+    $if (st_codec_lossy(codec)) { fl <- fl | ST_FLAG_LOSSY; }
+    store_u8(out + 7, fl as uint8);
+    st_wr32(out, 8, raw_len);
+    st_wr32(out, 12, elems);
+    st_wr16(out, 16, plen);
+    st_wr16(out, 18, 0);
+    st_wr32(out, 20, paylen);
+    $if (plen > 0) { vm_mem_copy(out + ST_HEADER, params, plen); }
+    $if (paylen > 0) { vm_mem_copy(out + ST_HEADER + plen, payload, paylen); }
+    $if ((flags & ST_FLAG_CHECKSUM) != 0) { st_wr32(out, total - 4, vm_crc32c(out, total - 4, 0)); }
+    $ret total;
+}
+# validation order of a decoder: size, magic and version and reserved bits, lengths, checksum, codec known, flags agree with the catalog; hdr receives the fields
+$fn: st_frame_parse(ptr f, int64 n, ptr hdr) -> int64 {
+    $if (n < 24) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $if (st_rd32(f, 0) != ST_MAGIC || vm_u8(f + 4) != ST_VERSION) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $var: int64 fl <- vm_u8(f + 7);
+    $if ((fl & 0xE0) != 0 || st_rd16(f, 18) != 0) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $var: int64 plen <- st_rd16(f, 16);
+    $var: int64 paylen <- st_rd32(f, 20);
+    $var: int64 total <- ST_HEADER + plen + paylen;
+    $var: int64 cks <- fl & ST_FLAG_CHECKSUM;
+    $if (cks != 0) { total <- total + 4; }
+    $if (n < total + 0 || n != total) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $if (cks != 0 && st_rd32(f, total - 4) != vm_crc32c(f, total - 4, 0)) { $ret vm_fail(VM_E_CMP_CHECKSUM); }
+    $var: int64 codec <- vm_u8(f + 5);
+    $if (!st_codec_known(codec)) { $ret vm_fail(VM_E_CMP_UNKNOWN_CODEC); }
+    $if (((fl & ST_FLAG_SCAN) != 0) != st_codec_scan(codec)) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $if (((fl & ST_FLAG_LOSSY) != 0) != st_codec_lossy(codec)) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $var: int64 raw <- st_rd32(f, 8);
+    $if (raw > ST_MAX_RAW) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    $var: int64 ratio <- st_codec_ratio(codec);
+    $if (ratio != 0 && raw > ratio * vm_max(paylen, 1)) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    vm_wr(hdr, FH_CODEC, codec);
+    vm_wr(hdr, FH_DTYPE, vm_u8(f + 6));
+    vm_wr(hdr, FH_FLAGS, fl);
+    vm_wr(hdr, FH_RAW, raw);
+    vm_wr(hdr, FH_ELEMS, st_rd32(f, 12));
+    vm_wr(hdr, FH_PARAMS, (f + ST_HEADER) as int64);
+    vm_wr(hdr, FH_PLEN, plen);
+    vm_wr(hdr, FH_PAYLOAD, (f + ST_HEADER + plen) as int64);
+    vm_wr(hdr, FH_PAYLEN, paylen);
+    vm_wr(hdr, FH_TOTAL, total);
+    $ret 0;
 }
 
-$fn: msx_checked_slice_bounds(start: uint64, length: uint64, cap: uint64) -> Result[bool, SuccinctStoreError] {
-    # Subtraction-form check prevents u64 addition wraparound
-    $if (start > cap || length > (cap - start)) {
-        $ret Result[bool, SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_BOUNDS_OVERFLOW);
-    }
-    $ret Result[bool, SuccinctStoreError]::Ok(true);
+# ---------------------------------------------------------------------------
+# raw, zero, run length
+# ---------------------------------------------------------------------------
+$fn: st_is_zero(ptr p, int64 n) -> bool {
+    $var: int64 i <- 0;
+    $var: int64 d <- 0;
+    $while (i + 8 <= n) { d <- d | load_i64(p + i); i <- i + 8; }
+    $while (i < n) { d <- d | vm_u8(p + i); i <- i + 1; }
+    $ret d == 0;
 }
-
-# ============================================================================
-# 3. HYBRID STORE (mem compress.pdf / hybrid_store.c -> Pure Vetra)
-#    512 B L1 LUT (char_to_id[256] + id_to_char[256]), zero-decompression scan,
-#    parallel chunked scan with (p_len - 1) overlap, selective decode_slice
-# ============================================================================
-
-$struct: HybridStore {
-    $list[uint8] char_to_id;    # 256-entry LUT (255 = OOV sentinel)
-    $list[uint8] id_to_char;    # 256-entry inverse LUT
-    uint16       vocab_size;
-    uint64       data_len;
-    $list[uint8] data;
-    bool         is_tier5_mmap;
-    bool         secret_excluded;
-}
-
-$impl: HybridStore {
-    $fn: create_from_bytes(raw: $list[uint8], perms: VmemPerms) -> Result[HybridStore, SuccinctStoreError] {
-        $if (perms.is_secret || (!perms.allow_compress)) {
-            $ret Result[HybridStore, SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_SECRET_EXCLUDED);
-        }
-
-        $var: $list[uint64] freq <- $list[uint64]::new();
-        $var: $list[uint16] indices <- $list[uint16]::new();
-        $var: $list[uint8] c2id <- $list[uint8]::new();
-        $var: $list[uint8] id2c <- $list[uint8]::new();
-        $var: uint16 k <- 0;
-        $while (k < 256) {
-            freq.push(0);
-            indices.push(k);
-            c2id.push(255);
-            id2c.push(0);
-            k <- k + 1;
-        }
-
-        $for (b in raw) {
-            $var: uint16 idx <- b as uint16;
-            freq[idx] <- freq[idx] + 1;
-        }
-
-        # Sort symbols descending by frequency (256-entry deterministic sort)
-        $var: uint16 i <- 0;
-        $while (i < 255) {
-            $var: uint16 j <- 0;
-            $while (j < (255 - i)) {
-                $if (freq[indices[j]] < freq[indices[j + 1]]) {
-                    $var: uint16 tmp <- indices[j];
-                    indices[j] <- indices[j + 1];
-                    indices[j + 1] <- tmp;
-                }
-                j <- j + 1;
+# literal runs of at most 128 bytes, repeats of 3 to 130 of one byte; returns the payload length or minus one when cap is too small
+$fn: st_rle_encode(ptr src, int64 n, ptr dst, int64 cap) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 o <- 0;
+    $var: int64 lit <- 0;
+    $while (i < n) {
+        $var: int64 run <- 1;
+        $while (i + run < n && vm_u8(src + i + run) == vm_u8(src + i) && run < 130) { run <- run + 1; }
+        $if (run >= 3) {
+            $if (lit > 0) {
+                $if (o + 1 + lit > cap) { $ret 0 - 1; }
+                store_u8(dst + o, (lit - 1) as uint8); o <- o + 1;
+                vm_mem_copy(dst + o, src + i - lit, lit); o <- o + lit; lit <- 0;
             }
-            i <- i + 1;
-        }
-
-        $var: uint16 v_size <- 0;
-        $var: uint16 m <- 0;
-        $while (m < 256) {
-            $var: uint16 sym <- indices[m];
-            $if (freq[sym] > 0) {
-                c2id[sym] <- v_size as uint8;
-                id2c[v_size] <- sym as uint8;
-                v_size <- v_size + 1;
+            $if (o + 2 > cap) { $ret 0 - 1; }
+            store_u8(dst + o, (128 + run - 3) as uint8); store_u8(dst + o + 1, load_u8(src + i)); o <- o + 2;
+            i <- i + run;
+        } $else {
+            lit <- lit + 1; i <- i + 1;
+            $if (lit == 128) {
+                $if (o + 1 + lit > cap) { $ret 0 - 1; }
+                store_u8(dst + o, 127); o <- o + 1;
+                vm_mem_copy(dst + o, src + i - lit, lit); o <- o + lit; lit <- 0;
             }
-            m <- m + 1;
         }
-
-        $var: $list[uint8] encoded <- $list[uint8]::new();
-        $for (b in raw) {
-            encoded.push(c2id[b as uint16]);
-        }
-
-        $ret Result[HybridStore, SuccinctStoreError]::Ok(HybridStore {
-            char_to_id:      c2id,
-            id_to_char:      id2c,
-            vocab_size:      v_size,
-            data_len:        raw.len(),
-            data:            encoded,
-            is_tier5_mmap:   false,
-            secret_excluded: true
-        });
     }
-
-    # Zero-decompression pattern search in compressed token space
-    $fn: search_range($cslf, pattern: $list[uint8], range_start: uint64, range_end: uint64) -> Result[$list[uint64], SuccinctStoreError] {
-        $var: uint64 p_len <- pattern.len();
-        $if (p_len == 0) {
-            $ret Result[$list[uint64], SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_EMPTY_PATTERN);
-        }
-        $var: $list[uint64] matches <- $list[uint64]::new();
-        $if (range_end > $cslf.data_len) {
-            $ret Result[$list[uint64], SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_BOUNDS_OVERFLOW);
-        }
-        $if (p_len > $cslf.data_len || range_start >= range_end) {
-            $ret Result[$list[uint64], SuccinctStoreError]::Ok(matches);
-        }
-
-        # Encode query pattern once; OOV byte exits immediately with 0 matches
-        $var: $list[uint8] q_tokens <- $list[uint8]::new();
-        $for (pb in pattern) {
-            $var: uint8 tid <- $cslf.char_to_id[pb as uint16];
-            $if (tid == 255) {
-                $ret Result[$list[uint64], SuccinctStoreError]::Ok(matches);
-            }
-            q_tokens.push(tid);
-        }
-
-        $var: uint64 pos <- range_start;
-        $while (pos <= (range_end - p_len)) {
-            $var: bool eq <- true;
-            $var: uint64 j <- 0;
-            $while (j < p_len) {
-                $if ($cslf.data[pos + j] != q_tokens[j]) {
-                    eq <- false;
-                    $break;
-                }
-                j <- j + 1;
-            }
-            $if (eq) {
-                matches.push(pos);
-            }
-            pos <- pos + 1;
-        }
-        $ret Result[$list[uint64], SuccinctStoreError]::Ok(matches);
+    $if (lit > 0) {
+        $if (o + 1 + lit > cap) { $ret 0 - 1; }
+        store_u8(dst + o, (lit - 1) as uint8); o <- o + 1;
+        vm_mem_copy(dst + o, src + i - lit, lit); o <- o + lit;
     }
-
-    # Parallel-ready chunked search with (p_len - 1) boundary overlap clamped to frame_end (§11.1 rule 3)
-    $fn: search_chunked_overlap($cslf, pattern: $list[uint8], num_chunks: uint64) -> Result[$list[uint64], SuccinctStoreError] {
-        $var: uint64 p_len <- pattern.len();
-        $if (p_len == 0) {
-            $ret Result[$list[uint64], SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_EMPTY_PATTERN);
+    $ret o;
+}
+# decodes exactly raw bytes; 0 or an error
+$fn: st_rle_decode(ptr pay, int64 plen, ptr out, int64 raw) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 o <- 0;
+    $while (i < plen) {
+        $var: int64 c <- vm_u8(pay + i);
+        i <- i + 1;
+        $if (c < 128) {
+            $var: int64 cnt <- c + 1;
+            $if (i + cnt > plen || o + cnt > raw) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+            vm_mem_copy(out + o, pay + i, cnt); i <- i + cnt; o <- o + cnt;
+        } $else {
+            $var: int64 rep <- c - 128 + 3;
+            $if (i + 1 > plen || o + rep > raw) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+            vm_mem_fill(out + o, rep, vm_u8(pay + i)); i <- i + 1; o <- o + rep;
         }
-        $if (num_chunks <= 1 || $cslf.data_len <= p_len) {
-            $ret $cslf.search_range(pattern, 0, $cslf.data_len);
-        }
-        $var: $list[uint64] all_hits <- $list[uint64]::new();
-        $var: uint64 chunk_sz <- ($cslf.data_len + num_chunks - 1) / num_chunks;
-        $var: uint64 c <- 0;
-        $while (c < num_chunks) {
-            $var: uint64 start <- c * chunk_sz;
-            $if (start >= $cslf.data_len) { $break; }
-            $var: uint64 base_end <- start + chunk_sz;
-            $if (base_end > $cslf.data_len) { base_end <- $cslf.data_len; }
-            $var: uint64 end_with_overlap <- base_end + (p_len - 1);
-            $if (end_with_overlap > $cslf.data_len) {
-                end_with_overlap <- $cslf.data_len;
-            }
-            $match: $cslf.search_range(pattern, start, end_with_overlap) {
-                Result[$list[uint64], SuccinctStoreError]::Err(e) => {
-                    $ret Result[$list[uint64], SuccinctStoreError]::Err(e);
-                },
-                Result[$list[uint64], SuccinctStoreError]::Ok(chunk_hits) => {
-                    $for (idx in chunk_hits) {
-                        $if (idx < base_end) {
-                            all_hits.push(idx);
-                        }
-                    }
-                }
-            }
-            c <- c + 1;
-        }
-        $ret Result[$list[uint64], SuccinctStoreError]::Ok(all_hits);
     }
-
-    # Zero-copy $pslice window + selective decode_slice
-    $fn: decode_slice($cslf, start: uint64, length: uint64) -> Result[$list[uint8], SuccinctStoreError] {
-        $match: msx_checked_slice_bounds(start, length, $cslf.data_len) {
-            Result[bool, SuccinctStoreError]::Err(e) => {
-                $ret Result[$list[uint8], SuccinctStoreError]::Err(e);
-            },
-            Result[bool, SuccinctStoreError]::Ok(_) => {}
-        }
-        $var: $list[uint8] out <- $list[uint8]::new();
-        $var: uint64 i <- 0;
-        $while (i < length) {
-            $var: uint8 tok <- $cslf.data[start + i];
-            out.push($cslf.id_to_char[tok as uint16]);
-            i <- i + 1;
-        }
-        $ret Result[$list[uint8], SuccinctStoreError]::Ok(out);
-    }
+    $if (o != raw) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $ret 0;
 }
 
-# ============================================================================
-# 4. RANK_PACK (4b / 8b / 16b), FoR+DELTA, 1-BIT BOOL & TIER-5 MMAP MOUNT
-# ============================================================================
-
-$struct: ForDeltaBlock {
-    int64        frame_base;
-    $list[int64] deltas;
+# ---------------------------------------------------------------------------
+# lz_four: the block format of LZ4 (greedy matcher, hash of four bytes, window of 64 KiB)
+# ---------------------------------------------------------------------------
+$fn: st_lz4_hash(int64 v) -> int64 {
+    $var: uint64 h <- wrapping_mul((v & 0xFFFFFFFF) as uint64, 2654435761 as uint64);
+    $ret ((h >&s 20) & 0xFFF) as int64;
 }
-
-$fn: encode_for_delta(values: $list[int64]) -> ForDeltaBlock {
-    $if (values.len() == 0) {
-        $ret ForDeltaBlock { frame_base: 0, deltas: $list[int64]::new() };
-    }
-    $var: int64 min_v <- values[0];
-    $for (v in values) {
-        $if (v < min_v) { min_v <- v; }
-    }
-    $var: $list[int64] d <- $list[int64]::new();
-    $for (v in values) {
-        d.push(v - min_v);
-    }
-    $ret ForDeltaBlock { frame_base: min_v, deltas: d };
+$fn: st_lz4_write_len(ptr dst, int64 o, int64 len) -> int64 {
+    $var: int64 n <- len;
+    $while (n >= 255) { store_u8(dst + o, 255); o <- o + 1; n <- n - 255; }
+    store_u8(dst + o, n as uint8);
+    $ret o + 1;
 }
-
-$fn: rank_pack_4bit(tokens: $list[uint8]) -> Result[$list[uint8], SuccinctStoreError] {
-    $var: $list[uint8] packed <- $list[uint8]::new();
-    $var: uint64 i <- 0;
-    $while (i < tokens.len()) {
-        $var: uint8 lo <- tokens[i] & 0x0F;
-        $var: uint8 hi <- 0;
-        $if ((i + 1) < tokens.len()) {
-            hi <- tokens[i + 1] & 0x0F;
+# returns the compressed length, or minus one when cap does not suffice
+$fn: st_lz4_compress(ptr src, int64 n, ptr dst, int64 cap) -> int64 {
+    $var: ptr table <- vm_map_chain(16384);
+    $if (table as int64 == 0) { $ret 0 - 1; }
+    $var: int64 o <- 0;
+    $var: int64 anchor <- 0;
+    $var: int64 i <- 0;
+    $var: int64 limit <- n - 12;
+    $while (i < limit) {
+        $var: int64 seq <- st_rd32(src, i);
+        $var: int64 h <- st_lz4_hash(seq);
+        $var: int64 ref <- vm_rd32(table, h * 4) - 1;
+        vm_wr32(table, h * 4, i + 1);
+        $if (ref >= 0 && i - ref <= 65535 && st_rd32(src, ref) == seq) {
+            $var: int64 mlen <- 4;
+            $while (i + mlen < n - 5 && vm_u8(src + ref + mlen) == vm_u8(src + i + mlen)) { mlen <- mlen + 1; }
+            $var: int64 lit <- i - anchor;
+            $var: int64 need <- 1 + lit + lit / 255 + 1 + 2 + (mlen - 4) / 255 + 2;
+            $if (o + need > cap) { $sys_munmap(table, 16384); $ret 0 - 1; }
+            $var: int64 tok <- 0;
+            $if (lit >= 15) { tok <- 15 <&s 4; } $else { tok <- lit <&s 4; }
+            $if (mlen - 4 >= 15) { tok <- tok | 15; } $else { tok <- tok | (mlen - 4); }
+            store_u8(dst + o, tok as uint8); o <- o + 1;
+            $if (lit >= 15) { o <- st_lz4_write_len(dst, o, lit - 15); }
+            vm_mem_copy(dst + o, src + anchor, lit); o <- o + lit;
+            st_wr16(dst, o, i - ref); o <- o + 2;
+            $if (mlen - 4 >= 15) { o <- st_lz4_write_len(dst, o, mlen - 4 - 15); }
+            i <- i + mlen;
+            anchor <- i;
+        } $else { i <- i + 1; }
+    }
+    $var: int64 lit2 <- n - anchor;
+    $var: int64 need2 <- 1 + lit2 + lit2 / 255 + 1;
+    $if (o + need2 > cap) { $sys_munmap(table, 16384); $ret 0 - 1; }
+    $var: int64 tok2 <- 0;
+    $if (lit2 >= 15) { tok2 <- 15 <&s 4; } $else { tok2 <- lit2 <&s 4; }
+    store_u8(dst + o, tok2 as uint8); o <- o + 1;
+    $if (lit2 >= 15) { o <- st_lz4_write_len(dst, o, lit2 - 15); }
+    vm_mem_copy(dst + o, src + anchor, lit2); o <- o + lit2;
+    $sys_munmap(table, 16384);
+    $ret o;
+}
+# decodes a block into exactly raw bytes; every length and offset is checked first
+$fn: st_lz4_decompress(ptr src, int64 n, ptr out, int64 raw) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 o <- 0;
+    $while (i < n) {
+        $var: int64 tok <- vm_u8(src + i);
+        i <- i + 1;
+        $var: int64 lit <- tok >&s 4;
+        $if (lit == 15) {
+            $loop {
+                $if (i >= n) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+                $var: int64 b <- vm_u8(src + i);
+                i <- i + 1;
+                lit <- lit + b;
+                $if (lit > raw) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+                $if (b != 255) { $break; }
+            }
         }
-        packed.push((hi << 4) | lo);
+        $if (i + lit > n || o + lit > raw) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+        vm_mem_copy(out + o, src + i, lit);
+        i <- i + lit; o <- o + lit;
+        $if (i >= n) { $break; }
+        $if (i + 2 > n) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+        $var: int64 off <- st_rd16(src, i);
         i <- i + 2;
-    }
-    $ret Result[$list[uint8], SuccinctStoreError]::Ok(packed);
-}
-
-$struct: Tier5MmapMount {
-    str      backing_path;
-    uint64   mapped_bytes;
-    VmemTier tier;
-    bool     mounted;
-    bool     read_only;
-}
-
-$impl: Tier5MmapMount {
-    $fn: mount_read_only(backing_path: str, mapped_bytes: uint64) -> Result[Tier5MmapMount, SuccinctStoreError] {
-        $if (mapped_bytes == 0) {
-            $ret Result[Tier5MmapMount, SuccinctStoreError]::Err(SuccinctStoreError::ERR_SUCCINCT_TIER5_MOUNT_FAILED);
+        $if (off == 0 || off > o) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+        $var: int64 mlen <- (tok & 15) + 4;
+        $if ((tok & 15) == 15) {
+            $loop {
+                $if (i >= n) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+                $var: int64 b2 <- vm_u8(src + i);
+                i <- i + 1;
+                mlen <- mlen + b2;
+                $if (mlen > raw) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+                $if (b2 != 255) { $break; }
+            }
         }
-        $ret Result[Tier5MmapMount, SuccinctStoreError]::Ok(Tier5MmapMount {
-            backing_path: backing_path,
-            mapped_bytes: mapped_bytes,
-            tier:         VmemTier::Tier5Storage,
-            mounted:      true,
-            read_only:    true
-        });
+        $if (o + mlen > raw) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+        $var: int64 k <- 0;
+        $while (k < mlen) { store_u8(out + o + k, load_u8(out + o + k - off)); k <- k + 1; }
+        o <- o + mlen;
     }
-
-    $fn: unmount($cslf) -> bool {
-        $cslf.mounted <- false;
-        $cslf.mapped_bytes <- 0;
-        $ret true;
-    }
+    $if (o != raw) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $ret 0;
 }
 
-# ============================================================================
-# 5. END-TO-END $vmem + SUCCINCT STORE SMOKE TEST
-# ============================================================================
+# ---------------------------------------------------------------------------
+# scratch memory of the codecs
+# ---------------------------------------------------------------------------
+$fn: st_tmp(int64 n) -> ptr { $ret vm_map_chain(vm_align_up(vm_max(n, 1), 4096)); }
+$fn: st_tmp_free(ptr p, int64 n) -> void { $if (p as int64 != 0) { vm_secure_zero(p, vm_min(n, 65536)); $sys_munmap(p, vm_align_up(vm_max(n, 1), 4096)); } }
+# heap sort of count/value pairs of 16 bytes: count descending, then value ascending (unsigned)
+$fn: st_pair_less(ptr a, ptr b) -> bool {
+    $if (load_i64(a) != load_i64(b)) { $ret load_i64(a) > load_i64(b); }
+    $ret (load_i64(a + 8) as uint64) < (load_i64(b + 8) as uint64);
+}
+$fn: st_pair_swap(ptr a, ptr b) -> void {
+    $var: int64 x <- load_i64(a); $var: int64 y <- load_i64(a + 8);
+    store_i64(a, load_i64(b)); store_i64(a + 8, load_i64(b + 8));
+    store_i64(b, x); store_i64(b + 8, y);
+}
+$fn: st_sift(ptr arr, int64 start, int64 end) -> void {
+    $var: int64 root <- start;
+    $loop {
+        $var: int64 child <- root * 2 + 1;
+        $if (child >= end) { $break; }
+        $if (child + 1 < end && st_pair_less(arr + child * 16, arr + (child + 1) * 16)) { child <- child + 1; }
+        $if (st_pair_less(arr + root * 16, arr + child * 16)) { st_pair_swap(arr + root * 16, arr + child * 16); root <- child; } $else { $break; }
+    }
+}
+$fn: st_pair_sort(ptr arr, int64 n) -> void {
+    $var: int64 i <- n / 2;
+    $while (i > 0) { i <- i - 1; st_sift(arr, i, n); }
+    $var: int64 e <- n;
+    $while (e > 1) { e <- e - 1; st_pair_swap(arr, arr + e * 16); st_sift(arr, 0, e); }
+}
+# ascending order after the sort above means "less" first; a stable reading: the sort puts the largest (by st_pair_less) last, so reverse
+$fn: st_pair_sort_rank(ptr arr, int64 n) -> void {
+    st_pair_sort(arr, n);
+    $var: int64 i <- 0;
+    $while (i < n / 2) { st_pair_swap(arr + i * 16, arr + (n - 1 - i) * 16); i <- i + 1; }
+}
 
-$fn: vmem_smoke_test() -> bool {
-    $var: VmemController ctrl <- VmemController::new(1024 * 1024);
+# ---------------------------------------------------------------------------
+# distinct units with counts: a hash table of 262144 entries (key + 1, count); fails above 65536 distinct values
+# ---------------------------------------------------------------------------
+$fn: st_unit_hist(ptr src, int64 elems, int64 unit, ptr table) -> int64 {
+    $var: int64 distinct <- 0;
+    $var: int64 i <- 0;
+    $while (i < elems) {
+        $var: int64 key <- st_rd_n(src, i * unit, unit);
+        $var: int64 h <- vm_mix64(key) & 262143;
+        $loop {
+            $var: int64 k <- load_i64(table + h * 16);
+            $if (k == 0) {
+                $if (distinct >= 65536) { $ret 0 - 1; }
+                store_i64(table + h * 16, key + 1); store_i64(table + h * 16 + 8, 1);
+                distinct <- distinct + 1;
+                $break;
+            }
+            $if (k == key + 1) { store_i64(table + h * 16 + 8, load_i64(table + h * 16 + 8) + 1); $break; }
+            h <- (h + 1) & 262143;
+        }
+        i <- i + 1;
+    }
+    $ret distinct;
+}
+# collects the distinct (count, value) pairs from the table into arr, sorted by rank
+$fn: st_hist_pairs(ptr table, ptr arr) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 h <- 0;
+    $while (h < 262144) {
+        $var: int64 k <- load_i64(table + h * 16);
+        $if (k != 0) { store_i64(arr + n * 16, load_i64(table + h * 16 + 8)); store_i64(arr + n * 16 + 8, k - 1); n <- n + 1; }
+        h <- h + 1;
+    }
+    st_pair_sort_rank(arr, n);
+    $ret n;
+}
+# the id of a unit among the sorted pairs (binary search is not possible by rank, so a second table maps value to id)
+$fn: st_id_table(ptr arr, int64 n, ptr idt) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 key <- load_i64(arr + i * 16 + 8);
+        $var: int64 h <- vm_mix64(key) & 262143;
+        $while (load_i64(idt + h * 16) != 0) { h <- (h + 1) & 262143; }
+        store_i64(idt + h * 16, key + 1); store_i64(idt + h * 16 + 8, i);
+        i <- i + 1;
+    }
+}
+$fn: st_id_of(ptr idt, int64 key) -> int64 {
+    $var: int64 h <- vm_mix64(key) & 262143;
+    $loop {
+        $var: int64 k <- load_i64(idt + h * 16);
+        $if (k == 0) { $ret 0 - 1; }
+        $if (k == key + 1) { $ret load_i64(idt + h * 16 + 8); }
+        h <- (h + 1) & 262143;
+    }
+    $ret 0 - 1;
+}
 
-    # Standard alloc + PinGuard + MigrationLease + free
-    $var: VmemHandle h <- ctrl.alloc(4096, VmemTier::Tier1Vram, VmemPerms::standard_rw()).unwrap();
-    $var: PinGuard pg <- ctrl.pin(h.handle_id).unwrap();
-    $if (ctrl.page_migrate(h.handle_id, VmemTier::Tier2Dram).is_ok()) { $ret false; }
-    $if (!ctrl.unpin(pg).unwrap()) { $ret false; }
-    $if (ctrl.page_migrate(h.handle_id, VmemTier::Tier2Dram).is_err()) { $ret false; }
+# ---------------------------------------------------------------------------
+# rank_pack: the frequency ranked alphabet of the store
+# params: unit_bytes, bits, pack_mode, reserved, alphabet_len (u32), alphabet (rank order)
+# ---------------------------------------------------------------------------
+$fn: st_rank_bits(int64 alphabet, int64 mode) -> int64 {
+    $var: int64 b <- vm_max(1, vm_bitlen(alphabet - 1));
+    $if (mode == 1) { $if (b <= 4) { $ret 4; } $if (b <= 8) { $ret 8; } $ret 16; }
+    $ret b;
+}
+# encodes; res[0] receives the parameter length, res[1] the payload length
+$fn: st_enc_rank_pack(ptr src, int64 raw, int64 unit, int64 mode, ptr pbuf, ptr pay, int64 paycap, ptr res) -> int64 {
+    $if (unit != 1 && unit != 2 && unit != 4) { $ret vm_fail(VM_E_CMP_UNSUPPORTED_DTYPE); }
+    $if (raw % unit != 0 || raw == 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 elems <- raw / unit;
+    $var: ptr table <- st_tmp(262144 * 16);
+    $var: ptr arr <- st_tmp(65536 * 16 + 16);
+    $var: ptr idt <- st_tmp(262144 * 16);
+    $if (table as int64 == 0 || arr as int64 == 0 || idt as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 d <- st_unit_hist(src, elems, unit, table);
+    $if (d < 0) { st_tmp_free(table, 262144 * 16); st_tmp_free(arr, 65536 * 16 + 16); st_tmp_free(idt, 262144 * 16); $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 n <- st_hist_pairs(table, arr);
+    st_id_table(arr, n, idt);
+    $var: int64 bits <- st_rank_bits(n, mode);
+    $if (unit == 4 && mode == 1) { bits <- 16; }
+    $if (bits > 16 || n > (1 <&s bits)) { st_tmp_free(table, 262144 * 16); st_tmp_free(arr, 65536 * 16 + 16); st_tmp_free(idt, 262144 * 16); $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 paylen <- (elems * bits + 7) / 8;
+    $if (paylen > paycap || 8 + n * unit > 65535) { st_tmp_free(table, 262144 * 16); st_tmp_free(arr, 65536 * 16 + 16); st_tmp_free(idt, 262144 * 16); $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    vm_mem_zero(pay, paylen);
+    $var: int64 i <- 0;
+    $while (i < elems) {
+        st_bits_put(pay, i * bits, bits, st_id_of(idt, st_rd_n(src, i * unit, unit)));
+        i <- i + 1;
+    }
+    store_u8(pbuf, unit as uint8); store_u8(pbuf + 1, bits as uint8); store_u8(pbuf + 2, mode as uint8); store_u8(pbuf + 3, 0);
+    st_wr32(pbuf, 4, n);
+    i <- 0;
+    $while (i < n) { st_wr_n(pbuf, 8 + i * unit, unit, load_i64(arr + i * 16 + 8)); i <- i + 1; }
+    vm_wr(res, 0, 8 + n * unit); vm_wr(res, 8, paylen);
+    st_tmp_free(table, 262144 * 16); st_tmp_free(arr, 65536 * 16 + 16); st_tmp_free(idt, 262144 * 16);
+    $ret 0;
+}
+$fn: st_dec_rank_pack(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, int64 raw, ptr out) -> int64 {
+    $if (plen < 8) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 unit <- vm_u8(params);
+    $var: int64 bits <- vm_u8(params + 1);
+    $var: int64 mode <- vm_u8(params + 2);
+    $var: int64 n <- st_rd32(params, 4);
+    $if ((unit != 1 && unit != 2 && unit != 4) || bits < 1 || bits > 16 || mode > 1 || vm_u8(params + 3) != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $if (mode == 1 && bits != 4 && bits != 8 && bits != 16) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $if (n < 1 || n > (1 <&s bits) || plen != 8 + n * unit) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $if (raw != elems * unit || (elems * bits + 7) / 8 != paylen) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $var: int64 i <- 0;
+    $while (i < elems) {
+        $var: int64 id <- st_bits_get(pay, i * bits, bits);
+        $if (id >= n) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+        st_wr_n(out, i * unit, unit, st_rd_n(params, 8 + id * unit, unit));
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# the number of times a pattern of units occurs, evaluated on the packed ids without decoding: the pattern is translated once, a unit that is not in the alphabet gives zero without a scan
+$fn: st_scan_rank_pack(ptr params, ptr pay, int64 elems, ptr pat, int64 patlen) -> int64 {
+    $var: int64 unit <- vm_u8(params);
+    $var: int64 bits <- vm_u8(params + 1);
+    $var: int64 n <- st_rd32(params, 4);
+    $if (patlen % unit != 0 || patlen == 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 pn <- patlen / unit;
+    $var: ptr ids <- st_tmp(pn * 8 + 8);
+    $var: int64 k <- 0;
+    $while (k < pn) {
+        $var: int64 u <- st_rd_n(pat, k * unit, unit);
+        $var: int64 found <- 0 - 1;
+        $var: int64 a <- 0;
+        $while (a < n) { $if (st_rd_n(params, 8 + a * unit, unit) == u) { found <- a; $break; } a <- a + 1; }
+        $if (found < 0) { st_tmp_free(ids, pn * 8 + 8); $ret 0; }
+        store_i64(ids + k * 8, found);
+        k <- k + 1;
+    }
+    $var: int64 count <- 0;
+    $var: int64 i <- 0;
+    $while (i + pn <= elems) {
+        $var: int64 j <- 0;
+        $while (j < pn && st_bits_get(pay, (i + j) * bits, bits) == load_i64(ids + j * 8)) { j <- j + 1; }
+        $if (j == pn) { count <- count + 1; }
+        i <- i + 1;
+    }
+    st_tmp_free(ids, pn * 8 + 8);
+    $ret count;
+}
 
-    # $secret isolation (E8345): must reject Tier5 spill and compression
-    $var: VmemHandle sec <- ctrl.alloc(256, VmemTier::Tier2Dram, VmemPerms::secret_sealed()).unwrap();
-    $if (ctrl.page_migrate(sec.handle_id, VmemTier::Tier5Storage).is_ok()) { $ret false; }
+# ---------------------------------------------------------------------------
+# for_pack (frame of reference) and delta_pack: params of 12 bytes (unit, signed, bits, reserved, base)
+# ---------------------------------------------------------------------------
+$fn: st_sext(int64 v, int64 unit) -> int64 {
+    $if (unit >= 8) { $ret v; }
+    $var: int64 bits <- unit * 8;
+    $var: int64 sign <- 1 <&s (bits - 1);
+    $var: int64 m <- v & ((1 <&s bits) - 1);
+    $if ((m & sign) != 0) { $ret m - (1 <&s bits); }
+    $ret m;
+}
+$fn: st_umask(int64 unit) -> int64 { $if (unit >= 8) { $ret 0 - 1; } $ret (1 <&s (unit * 8)) - 1; }
+$fn: st_enc_for_pack(ptr src, int64 raw, int64 unit, int64 sgn, ptr pbuf, ptr pay, int64 paycap, ptr res) -> int64 {
+    $if (unit != 1 && unit != 2 && unit != 4 && unit != 8) { $ret vm_fail(VM_E_CMP_UNSUPPORTED_DTYPE); }
+    $if (raw % unit != 0 || raw == 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 elems <- raw / unit;
+    $var: int64 mn <- 0;
+    $var: int64 mx <- 0;
+    $var: int64 i <- 0;
+    $while (i < elems) {
+        $var: int64 v <- st_rd_n(src, i * unit, unit);
+        $if (sgn == 1) { v <- st_sext(v, unit); }
+        $if (i == 0) { mn <- v; mx <- v; }
+        $else {
+            $if (sgn == 1) { $if (v < mn) { mn <- v; } $if (v > mx) { mx <- v; } }
+            $else {
+                $if ((v as uint64) < (mn as uint64)) { mn <- v; }
+                $if ((v as uint64) > (mx as uint64)) { mx <- v; }
+            }
+        }
+        i <- i + 1;
+    }
+    $var: int64 range <- wrapping_sub(mx, mn);
+    $var: int64 bits <- vm_max(1, vm_bitlen(range));
+    $if (unit < 8 && bits > unit * 8) { bits <- unit * 8; }
+    $var: int64 paylen <- (elems * bits + 7) / 8;
+    $if (paylen > paycap) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    vm_mem_zero(pay, paylen);
+    i <- 0;
+    $while (i < elems) {
+        $var: int64 v2 <- st_rd_n(src, i * unit, unit);
+        $if (sgn == 1) { v2 <- st_sext(v2, unit); }
+        st_bits_put(pay, i * bits, bits, wrapping_sub(v2, mn));
+        i <- i + 1;
+    }
+    store_u8(pbuf, unit as uint8); store_u8(pbuf + 1, sgn as uint8); store_u8(pbuf + 2, bits as uint8); store_u8(pbuf + 3, 0);
+    st_wr64(pbuf, 4, mn);
+    vm_wr(res, 0, 12); vm_wr(res, 8, paylen);
+    $ret 0;
+}
+$fn: st_dec_for_pack(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, int64 raw, ptr out) -> int64 {
+    $if (plen != 12) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 unit <- vm_u8(params);
+    $var: int64 sgn <- vm_u8(params + 1);
+    $var: int64 bits <- vm_u8(params + 2);
+    $if ((unit != 1 && unit != 2 && unit != 4 && unit != 8) || sgn > 1 || bits < 1 || bits > 64 || vm_u8(params + 3) != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $if (raw != elems * unit || (elems * bits + 7) / 8 != paylen) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $var: int64 base <- st_rd64(params, 4);
+    $var: int64 i <- 0;
+    $while (i < elems) {
+        $var: int64 off <- st_bits_get(pay, i * bits, bits);
+        st_wr_n(out, i * unit, unit, wrapping_add(base, off));
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: st_zigzag(int64 d) -> int64 { $ret wrapping_add(d, d) ^ (d >&s 63); }
+$fn: st_unzigzag(int64 z) -> int64 { $ret vm_lsr(z, 1) ^ (0 - (z & 1)); }
+$fn: st_enc_delta_pack(ptr src, int64 raw, int64 unit, int64 sgn, ptr pbuf, ptr pay, int64 paycap, ptr res) -> int64 {
+    $if (unit != 1 && unit != 2 && unit != 4 && unit != 8) { $ret vm_fail(VM_E_CMP_UNSUPPORTED_DTYPE); }
+    $if (raw % unit != 0 || raw < 2 * unit) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 elems <- raw / unit;
+    $var: int64 first <- st_rd_n(src, 0, unit);
+    $var: int64 maxz <- 0;
+    $var: int64 i <- 1;
+    $while (i < elems) {
+        $var: int64 d <- st_sext(wrapping_sub(st_rd_n(src, i * unit, unit), st_rd_n(src, (i - 1) * unit, unit)), unit);
+        $var: int64 z <- st_zigzag(d);
+        $if (unit < 8) { z <- z & st_umask(unit); }
+        $if ((z as uint64) > (maxz as uint64)) { maxz <- z; }
+        i <- i + 1;
+    }
+    $var: int64 bits <- vm_max(1, vm_bitlen(maxz));
+    $var: int64 paylen <- ((elems - 1) * bits + 7) / 8;
+    $if (paylen > paycap) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    vm_mem_zero(pay, paylen);
+    i <- 1;
+    $while (i < elems) {
+        $var: int64 d2 <- st_sext(wrapping_sub(st_rd_n(src, i * unit, unit), st_rd_n(src, (i - 1) * unit, unit)), unit);
+        $var: int64 z2 <- st_zigzag(d2);
+        $if (unit < 8) { z2 <- z2 & st_umask(unit); }
+        st_bits_put(pay, (i - 1) * bits, bits, z2);
+        i <- i + 1;
+    }
+    store_u8(pbuf, unit as uint8); store_u8(pbuf + 1, sgn as uint8); store_u8(pbuf + 2, bits as uint8); store_u8(pbuf + 3, 0);
+    st_wr64(pbuf, 4, first);
+    vm_wr(res, 0, 12); vm_wr(res, 8, paylen);
+    $ret 0;
+}
+$fn: st_dec_delta_pack(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, int64 raw, ptr out) -> int64 {
+    $if (plen != 12) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 unit <- vm_u8(params);
+    $var: int64 bits <- vm_u8(params + 2);
+    $if ((unit != 1 && unit != 2 && unit != 4 && unit != 8) || vm_u8(params + 1) > 1 || bits < 1 || bits > 64 || vm_u8(params + 3) != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $if (elems < 2 || raw != elems * unit || ((elems - 1) * bits + 7) / 8 != paylen) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $var: int64 prev <- st_rd64(params, 4) & st_umask(unit);
+    st_wr_n(out, 0, unit, prev);
+    $var: int64 i <- 1;
+    $while (i < elems) {
+        $var: int64 z <- st_bits_get(pay, (i - 1) * bits, bits);
+        prev <- wrapping_add(prev, st_unzigzag(z)) & st_umask(unit);
+        st_wr_n(out, i * unit, unit, prev);
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# the value at index i of a delta frame: at most 255 additions from the sample table; here the frame itself is walked from the nearest sample (every 256 elements the caller keeps the prefix)
+$fn: st_delta_get(ptr params, ptr pay, int64 elems, int64 idx, int64 from_idx, int64 from_val) -> int64 {
+    $var: int64 unit <- vm_u8(params);
+    $var: int64 bits <- vm_u8(params + 2);
+    $if (idx < 0 || idx >= elems) { $ret 0; }
+    $var: int64 i <- from_idx;
+    $var: int64 prev <- from_val;
+    $if (from_idx < 0) { i <- 0; prev <- st_rd64(params, 4) & st_umask(unit); }
+    $while (i < idx) {
+        prev <- wrapping_add(prev, st_unzigzag(st_bits_get(pay, i * bits, bits))) & st_umask(unit);
+        i <- i + 1;
+    }
+    $ret prev;
+}
 
-    # HybridStore encode + zero-decompression chunked search + decode_slice
-    $var: $list[uint8] corpus <- $list[uint8]::new();
-    # "abracadabra"
-    corpus.push(97); corpus.push(98); corpus.push(114); corpus.push(97);
-    corpus.push(99); corpus.push(97); corpus.push(100); corpus.push(97);
-    corpus.push(98); corpus.push(114); corpus.push(97);
+# ---------------------------------------------------------------------------
+# codebook: params unit (1 to 64), bits, two reserved bytes, entry count (u32), the table in rank order (count descending, value ascending as big endian bytes)
+# ---------------------------------------------------------------------------
+$fn: st_cmp_bytes(ptr a, ptr b, int64 n) -> int64 {
+    $var: int64 i <- n;
+    $while (i > 0) {
+        i <- i - 1;
+        $var: int64 x <- vm_u8(a + i);
+        $var: int64 y <- vm_u8(b + i);
+        $if (x != y) { $if (x < y) { $ret 0 - 1; } $ret 1; }
+    }
+    $ret 0;
+}
+$fn: st_enc_codebook(ptr src, int64 raw, int64 unit, ptr pbuf, int64 pcap, ptr pay, int64 paycap, ptr res) -> int64 {
+    $if (unit < 1 || unit > 64) { $ret vm_fail(VM_E_CMP_UNSUPPORTED_DTYPE); }
+    $if (raw % unit != 0 || raw == 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 elems <- raw / unit;
+    # entries as indexes of first occurrence, counted by comparison through a hash of the bytes
+    $var: ptr tab <- st_tmp(262144 * 24);
+    $var: ptr first <- st_tmp(65536 * 8 + 8);
+    $var: ptr cnt <- st_tmp(65536 * 8 + 8);
+    $if (tab as int64 == 0 || first as int64 == 0 || cnt as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 n <- 0;
+    $var: int64 i <- 0;
+    $while (i < elems) {
+        $var: int64 h <- vm_hash64(src + i * unit, unit, 7) & 262143;
+        $var: int64 id <- 0 - 1;
+        $loop {
+            $var: int64 slot <- load_i64(tab + h * 24);
+            $if (slot == 0) { $break; }
+            $if (vm_mem_eq(src + (slot - 1) * unit, src + i * unit, unit)) { id <- load_i64(tab + h * 24 + 8); $break; }
+            h <- (h + 1) & 262143;
+        }
+        $if (id < 0) {
+            $if (n >= 65536) { st_tmp_free(tab, 262144 * 24); st_tmp_free(first, 65536 * 8 + 8); st_tmp_free(cnt, 65536 * 8 + 8); $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+            store_i64(tab + h * 24, i + 1); store_i64(tab + h * 24 + 8, n);
+            store_i64(first + n * 8, i); store_i64(cnt + n * 8, 1);
+            n <- n + 1;
+        } $else { store_i64(cnt + id * 8, load_i64(cnt + id * 8) + 1); }
+        i <- i + 1;
+    }
+    # rank order: insertion by count descending then bytes ascending over the most significant byte first (a simple stable merge via repeated selection is avoided: heap sort on indexes)
+    $var: ptr ord <- st_tmp(n * 8 + 8);
+    i <- 0;
+    $while (i < n) { store_i64(ord + i * 8, i); i <- i + 1; }
+    # insertion sort for small n, shell sort steps otherwise
+    $var: int64 gap <- n / 2;
+    $while (gap > 0) {
+        i <- gap;
+        $while (i < n) {
+            $var: int64 t <- load_i64(ord + i * 8);
+            $var: int64 j <- i;
+            $loop {
+                $if (j < gap) { $break; }
+                $var: int64 u <- load_i64(ord + (j - gap) * 8);
+                $var: int64 less <- 0;
+                $if (load_i64(cnt + t * 8) > load_i64(cnt + u * 8)) { less <- 1; }
+                $else $if (load_i64(cnt + t * 8) == load_i64(cnt + u * 8) && st_cmp_bytes(src + load_i64(first + t * 8) * unit, src + load_i64(first + u * 8) * unit, unit) < 0) { less <- 1; }
+                $if (less == 0) { $break; }
+                store_i64(ord + j * 8, u);
+                j <- j - gap;
+            }
+            store_i64(ord + j * 8, t);
+            i <- i + 1;
+        }
+        gap <- gap / 2;
+    }
+    $var: int64 bits <- vm_max(1, vm_bitlen(n - 1));
+    $var: int64 plen <- 8 + n * unit;
+    $var: int64 paylen <- (elems * bits + 7) / 8;
+    $if (plen > pcap || plen > 65535 || paylen > paycap) { st_tmp_free(tab, 262144 * 24); st_tmp_free(first, 65536 * 8 + 8); st_tmp_free(cnt, 65536 * 8 + 8); st_tmp_free(ord, n * 8 + 8); $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    store_u8(pbuf, unit as uint8); store_u8(pbuf + 1, bits as uint8); store_u8(pbuf + 2, 0); store_u8(pbuf + 3, 0);
+    st_wr32(pbuf, 4, n);
+    $var: ptr rank_of <- st_tmp(n * 8 + 8);
+    i <- 0;
+    $while (i < n) {
+        $var: int64 e <- load_i64(ord + i * 8);
+        vm_mem_copy(pbuf + 8 + i * unit, src + load_i64(first + e * 8) * unit, unit);
+        store_i64(rank_of + e * 8, i);
+        i <- i + 1;
+    }
+    vm_mem_zero(pay, paylen);
+    i <- 0;
+    $while (i < elems) {
+        $var: int64 h2 <- vm_hash64(src + i * unit, unit, 7) & 262143;
+        $var: int64 eid <- 0 - 1;
+        $loop {
+            $var: int64 slot2 <- load_i64(tab + h2 * 24);
+            $if (slot2 == 0) { $break; }
+            $if (vm_mem_eq(src + (slot2 - 1) * unit, src + i * unit, unit)) { eid <- load_i64(tab + h2 * 24 + 8); $break; }
+            h2 <- (h2 + 1) & 262143;
+        }
+        st_bits_put(pay, i * bits, bits, load_i64(rank_of + eid * 8));
+        i <- i + 1;
+    }
+    vm_wr(res, 0, plen); vm_wr(res, 8, paylen);
+    st_tmp_free(tab, 262144 * 24); st_tmp_free(first, 65536 * 8 + 8); st_tmp_free(cnt, 65536 * 8 + 8); st_tmp_free(ord, n * 8 + 8); st_tmp_free(rank_of, n * 8 + 8);
+    $ret 0;
+}
+$fn: st_dec_codebook(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, int64 raw, ptr out) -> int64 {
+    $if (plen < 8) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 unit <- vm_u8(params);
+    $var: int64 bits <- vm_u8(params + 1);
+    $var: int64 n <- st_rd32(params, 4);
+    $if (unit < 1 || unit > 64 || bits < 1 || bits > 32 || vm_u8(params + 2) != 0 || vm_u8(params + 3) != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $if (n < 1 || n > 65536 || n > elems || plen != 8 + n * unit || n > (1 <&s bits)) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $if (raw != elems * unit || (elems * bits + 7) / 8 != paylen) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $var: int64 i <- 0;
+    $while (i < elems) {
+        $var: int64 id <- st_bits_get(pay, i * bits, bits);
+        $if (id >= n) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+        vm_mem_copy(out + i * unit, params + 8 + id * unit, unit);
+        i <- i + 1;
+    }
+    $ret 0;
+}
 
-    $if (HybridStore::create_from_bytes(corpus, VmemPerms::secret_sealed()).is_ok()) { $ret false; }
-    $var: HybridStore hs <- HybridStore::create_from_bytes(corpus, VmemPerms::standard_rw()).unwrap();
+# ---------------------------------------------------------------------------
+# bitvector (params: directory stride, a multiple of 64 or zero; payload: the bits, then a count before every stride-th bit)
+# ---------------------------------------------------------------------------
+$fn: st_popcount_range(ptr bits, int64 from, int64 to) -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 i <- from;
+    $while (i < to) {
+        $if ((i & 7) == 0 && i + 8 <= to) { n <- n + vm_popcount(vm_u8(bits + i / 8)); i <- i + 8; }
+        $else { n <- n + ((vm_u8(bits + i / 8) >&s (i & 7)) & 1); i <- i + 1; }
+    }
+    $ret n;
+}
+$fn: st_enc_bitvector(ptr src, int64 elems, int64 stride, ptr pbuf, ptr pay, int64 paycap, ptr res) -> int64 {
+    $if (stride != 0 && stride % 64 != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 nbytes <- (elems + 7) / 8;
+    $var: int64 ndir <- 0;
+    $if (stride > 0) { ndir <- (elems + stride - 1) / stride; }
+    $var: int64 paylen <- nbytes + ndir * 4;
+    $if (paylen > paycap) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    vm_mem_copy(pay, src, nbytes);
+    $if ((elems & 7) != 0) { store_u8(pay + nbytes - 1, (vm_u8(pay + nbytes - 1) & ((1 <&s (elems & 7)) - 1)) as uint8); }
+    $var: int64 k <- 0;
+    $var: int64 run <- 0;
+    $while (k < ndir) {
+        st_wr32(pay, nbytes + k * 4, run);
+        run <- run + st_popcount_range(pay, k * stride, vm_min(elems, (k + 1) * stride));
+        k <- k + 1;
+    }
+    st_wr16(pbuf, 0, stride);
+    vm_wr(res, 0, 2); vm_wr(res, 8, paylen);
+    $ret 0;
+}
+$fn: st_dec_bitvector(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, int64 raw, ptr out) -> int64 {
+    $if (plen != 2) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 stride <- st_rd16(params, 0);
+    $if (stride != 0 && stride % 64 != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 nbytes <- (elems + 7) / 8;
+    $var: int64 ndir <- 0;
+    $if (stride > 0) { ndir <- (elems + stride - 1) / stride; }
+    $if (raw != nbytes || paylen != nbytes + ndir * 4) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $if ((elems & 7) != 0 && (vm_u8(pay + nbytes - 1) >&s (elems & 7)) != 0) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $var: int64 run <- 0;
+    $var: int64 k <- 0;
+    $while (k < ndir) {
+        $if (st_rd32(pay, nbytes + k * 4) != run) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+        run <- run + st_popcount_range(pay, k * stride, vm_min(elems, (k + 1) * stride));
+        k <- k + 1;
+    }
+    vm_mem_copy(out, pay, nbytes);
+    $ret 0;
+}
+$fn: st_bv_rank1(ptr pay, int64 elems, int64 stride, int64 i) -> int64 {
+    $var: int64 pos <- vm_min(i, elems);
+    $var: int64 nbytes <- (elems + 7) / 8;
+    $if (stride > 0) {
+        $var: int64 blk <- pos / stride;
+        $var: int64 base <- st_rd32(pay, nbytes + blk * 4);
+        $if (blk * stride >= elems) { $ret base; }
+        $ret base + st_popcount_range(pay, blk * stride, pos);
+    }
+    $ret st_popcount_range(pay, 0, pos);
+}
+$fn: st_bv_select1(ptr pay, int64 elems, int64 stride, int64 k) -> int64 {
+    $var: int64 nbytes <- (elems + 7) / 8;
+    $var: int64 from <- 0;
+    $var: int64 seen <- 0;
+    $if (stride > 0) {
+        $var: int64 ndir <- (elems + stride - 1) / stride;
+        $var: int64 lo <- 0;
+        $var: int64 hi <- ndir - 1;
+        $var: int64 best <- 0;
+        $while (lo <= hi) {
+            $var: int64 mid <- (lo + hi) / 2;
+            $if (st_rd32(pay, nbytes + mid * 4) <= k) { best <- mid; lo <- mid + 1; } $else { hi <- mid - 1; }
+        }
+        from <- best * stride;
+        seen <- st_rd32(pay, nbytes + best * 4);
+    }
+    $var: int64 i <- from;
+    $while (i < elems) {
+        $if (((vm_u8(pay + i / 8) >&s (i & 7)) & 1) == 1) {
+            $if (seen == k) { $ret i; }
+            seen <- seen + 1;
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: st_bv_rank0(ptr pay, int64 elems, int64 stride, int64 i) -> int64 { $ret vm_min(i, elems) - st_bv_rank1(pay, elems, stride, i); }
+$fn: st_bv_get(ptr pay, int64 i) -> int64 { $ret (vm_u8(pay + i / 8) >&s (i & 7)) & 1; }
 
-    $var: $list[uint8] pat <- $list[uint8]::new();
-    pat.push(97); pat.push(98); pat.push(114); pat.push(97);   # "abra"
-
-    $var: $list[uint64] hits <- hs.search_chunked_overlap(pat, 3).unwrap();
-    $if (hits.len() != 2) { $ret false; }
-    $if (hits[0] != 0 || hits[1] != 7) { $ret false; }
-
-    $var: $list[uint8] sl <- hs.decode_slice(4, 3).unwrap();
-    $if (sl.len() != 3 || sl[0] != 99 || sl[1] != 97 || sl[2] != 100) { $ret false; }
-
-    # MSX subtraction-form bounds & 1024x bomb guard
-    $if (hs.decode_slice(9, 5).is_ok()) { $ret false; }
-    $var: SuccinctFrameHeader bad_bomb <- SuccinctFrameHeader {
-        magic: SUCCINCT_FRAME_MAGIC, level: CompressionLevel::ClScan,
-        codec: SuccinctIndexKind::HybridRankLut, rank_bits: 8,
-        raw_len: 4096, packed_len: 2, aead_tag: 1, aead_verified: true
-    };
-    $if (msx_validate_frame(bad_bomb).is_ok()) { $ret false; }
-
+# ---------------------------------------------------------------------------
+# sparse_bitmask: a presence mask, then the nonzero elements
+# ---------------------------------------------------------------------------
+$fn: st_unit_zero(ptr p, int64 unit) -> bool {
+    $var: int64 i <- 0;
+    $while (i < unit) { $if (vm_u8(p + i) != 0) { $ret false; } i <- i + 1; }
     $ret true;
 }
+$fn: st_enc_sparse(ptr src, int64 raw, int64 unit, ptr pbuf, ptr pay, int64 paycap, ptr res) -> int64 {
+    $if (unit < 1 || unit > 64 || raw % unit != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 elems <- raw / unit;
+    $var: int64 mb <- (elems + 7) / 8;
+    $var: int64 nz <- 0;
+    $var: int64 i <- 0;
+    $while (i < elems) { $if (!st_unit_zero(src + i * unit, unit)) { nz <- nz + 1; } i <- i + 1; }
+    $var: int64 paylen <- mb + nz * unit;
+    $if (paylen > paycap) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    vm_mem_zero(pay, mb);
+    $var: int64 o <- mb;
+    i <- 0;
+    $while (i < elems) {
+        $if (!st_unit_zero(src + i * unit, unit)) {
+            store_u8(pay + i / 8, (vm_u8(pay + i / 8) | (1 <&s (i & 7))) as uint8);
+            vm_mem_copy(pay + o, src + i * unit, unit); o <- o + unit;
+        }
+        i <- i + 1;
+    }
+    store_u8(pbuf, unit as uint8);
+    vm_wr(res, 0, 1); vm_wr(res, 8, paylen);
+    $ret 0;
+}
+$fn: st_dec_sparse(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, int64 raw, ptr out) -> int64 {
+    $if (plen != 1) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 unit <- vm_u8(params);
+    $if (unit < 1 || unit > 64 || raw != elems * unit) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $var: int64 mb <- (elems + 7) / 8;
+    $if (paylen < mb) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $var: int64 nz <- st_popcount_range(pay, 0, elems);
+    $if (paylen != mb + nz * unit) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $var: int64 o <- mb;
+    $var: int64 i <- 0;
+    vm_mem_zero(out, raw);
+    $while (i < elems) {
+        $if (((vm_u8(pay + i / 8) >&s (i & 7)) & 1) == 1) { vm_mem_copy(out + i * unit, pay + o, unit); o <- o + unit; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
 
+# ---------------------------------------------------------------------------
+# transforms: byte_shuffle (planes) and xor_stride
+# ---------------------------------------------------------------------------
+$fn: st_enc_shuffle(ptr src, int64 raw, int64 unit, ptr out) -> int64 {
+    $if (unit < 2 || unit > 64) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 elems <- raw / unit;
+    $var: int64 k <- 0;
+    $while (k < unit) {
+        $var: int64 i <- 0;
+        $while (i < elems) { store_u8(out + k * elems + i, load_u8(src + i * unit + k)); i <- i + 1; }
+        k <- k + 1;
+    }
+    vm_mem_copy(out + elems * unit, src + elems * unit, raw - elems * unit);
+    $ret 0;
+}
+$fn: st_dec_shuffle(ptr params, int64 plen, ptr pay, int64 paylen, int64 raw, ptr out) -> int64 {
+    $if (plen != 1) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 unit <- vm_u8(params);
+    $if (unit < 2 || unit > 64 || paylen != raw) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 elems <- raw / unit;
+    $var: int64 k <- 0;
+    $while (k < unit) {
+        $var: int64 i <- 0;
+        $while (i < elems) { store_u8(out + i * unit + k, load_u8(pay + k * elems + i)); i <- i + 1; }
+        k <- k + 1;
+    }
+    vm_mem_copy(out + elems * unit, pay + elems * unit, raw - elems * unit);
+    $ret 0;
+}
+$fn: st_enc_xor_stride(ptr src, int64 raw, int64 unit, int64 stride, ptr out) -> int64 {
+    $if (unit < 1 || unit > 64 || stride < 1 || raw % unit != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 elems <- raw / unit;
+    $var: int64 i <- 0;
+    $while (i < elems) {
+        $var: int64 b <- 0;
+        $while (b < unit) {
+            $var: int64 v <- vm_u8(src + i * unit + b);
+            $if (i >= stride) { v <- v ^ vm_u8(src + (i - stride) * unit + b); }
+            store_u8(out + i * unit + b, v as uint8);
+            b <- b + 1;
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: st_dec_xor_stride(ptr params, int64 plen, ptr pay, int64 paylen, int64 raw, ptr out) -> int64 {
+    $if (plen != 3) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 unit <- vm_u8(params);
+    $var: int64 stride <- st_rd16(params, 1);
+    $if (unit < 1 || unit > 64 || stride < 1 || paylen != raw || raw % unit != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 elems <- raw / unit;
+    $var: int64 i <- 0;
+    $while (i < elems) {
+        $var: int64 b <- 0;
+        $while (b < unit) {
+            $var: int64 v <- vm_u8(pay + i * unit + b);
+            $if (i >= stride) { v <- v ^ vm_u8(out + (i - stride) * unit + b); }
+            store_u8(out + i * unit + b, v as uint8);
+            b <- b + 1;
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------------------
+# rans: static byte alphabet, scale of 4096, state of 32 bits with a low bound of 2^23
+# params: scale bits (12), unit (1), symbol count (u16), then (symbol, frequency u16) ascending
+# ---------------------------------------------------------------------------
+$const: int64 RANS_L <- 8388608;
+$fn: st_enc_rans(ptr src, int64 n, ptr pbuf, ptr pay, int64 paycap, ptr res) -> int64 {
+    $if (n < 1) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: ptr cnt <- st_tmp(256 * 8);
+    $var: ptr freq <- st_tmp(256 * 8);
+    $var: ptr start <- st_tmp(257 * 8);
+    $if (cnt as int64 == 0 || freq as int64 == 0 || start as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 i <- 0;
+    $while (i < n) { store_i64(cnt + vm_u8(src + i) * 8, load_i64(cnt + vm_u8(src + i) * 8) + 1); i <- i + 1; }
+    $var: int64 sum <- 0;
+    $var: int64 largest <- 0;
+    $var: int64 syms <- 0;
+    i <- 0;
+    $while (i < 256) {
+        $var: int64 c <- load_i64(cnt + i * 8);
+        $if (c > 0) {
+            $var: int64 f <- vm_max(1, c * 4096 / n);
+            store_i64(freq + i * 8, f);
+            sum <- sum + f;
+            syms <- syms + 1;
+            $if (load_i64(freq + largest * 8) < f || load_i64(cnt + largest * 8) == 0) { largest <- i; }
+        }
+        i <- i + 1;
+    }
+    store_i64(freq + largest * 8, load_i64(freq + largest * 8) + (4096 - sum));
+    $if (load_i64(freq + largest * 8) < 1) { st_tmp_free(cnt, 2048); st_tmp_free(freq, 2048); st_tmp_free(start, 2056); $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 acc <- 0;
+    i <- 0;
+    $while (i < 256) { store_i64(start + i * 8, acc); acc <- acc + load_i64(freq + i * 8); i <- i + 1; }
+    $var: ptr tmp <- st_tmp(n * 2 + 64);
+    $var: int64 o <- 0;
+    $var: int64 x <- RANS_L;
+    i <- n;
+    $while (i > 0) {
+        i <- i - 1;
+        $var: int64 s <- vm_u8(src + i);
+        $var: int64 f2 <- load_i64(freq + s * 8);
+        $var: int64 xmax <- ((RANS_L >&s 12) <&s 8) * f2;
+        $while (x >= xmax) { store_u8(tmp + o, (x & 255) as uint8); o <- o + 1; x <- x >&s 8; }
+        x <- ((x / f2) <&s 12) + (x % f2) + load_i64(start + s * 8);
+    }
+    store_u8(tmp + o, ((x >&s 24) & 255) as uint8); store_u8(tmp + o + 1, ((x >&s 16) & 255) as uint8); store_u8(tmp + o + 2, ((x >&s 8) & 255) as uint8); store_u8(tmp + o + 3, (x & 255) as uint8);
+    o <- o + 4;
+    $if (o > paycap) { st_tmp_free(cnt, 2048); st_tmp_free(freq, 2048); st_tmp_free(start, 2056); st_tmp_free(tmp, n * 2 + 64); $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    i <- 0;
+    $while (i < o) { store_u8(pay + i, load_u8(tmp + o - 1 - i)); i <- i + 1; }
+    store_u8(pbuf, 12); store_u8(pbuf + 1, 1); st_wr16(pbuf, 2, syms);
+    $var: int64 pp <- 4;
+    i <- 0;
+    $while (i < 256) {
+        $if (load_i64(cnt + i * 8) > 0) { store_u8(pbuf + pp, i as uint8); st_wr16(pbuf, pp + 1, load_i64(freq + i * 8)); pp <- pp + 3; }
+        i <- i + 1;
+    }
+    vm_wr(res, 0, pp); vm_wr(res, 8, o);
+    st_tmp_free(cnt, 2048); st_tmp_free(freq, 2048); st_tmp_free(start, 2056); st_tmp_free(tmp, n * 2 + 64);
+    $ret 0;
+}
+$fn: st_dec_rans(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, int64 raw, ptr out) -> int64 {
+    $if (plen < 4 || vm_u8(params) != 12 || vm_u8(params + 1) != 1) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 syms <- st_rd16(params, 2);
+    $if (syms < 1 || syms > 256 || plen != 4 + syms * 3 || raw != elems || paylen < 4) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: ptr slot <- st_tmp(4096 * 8 + 4096);
+    $var: ptr fq <- st_tmp(256 * 8);
+    $var: ptr st0 <- st_tmp(256 * 8);
+    $if (slot as int64 == 0 || fq as int64 == 0 || st0 as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 acc <- 0;
+    $var: int64 last <- 0 - 1;
+    $var: int64 i <- 0;
+    $while (i < syms) {
+        $var: int64 s <- vm_u8(params + 4 + i * 3);
+        $var: int64 f <- st_rd16(params, 5 + i * 3);
+        $if (s <= last || f < 1 || acc + f > 4096) { st_tmp_free(slot, 4096 * 8 + 4096); st_tmp_free(fq, 2048); st_tmp_free(st0, 2048); $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+        last <- s;
+        store_i64(fq + s * 8, f); store_i64(st0 + s * 8, acc);
+        $var: int64 k <- 0;
+        $while (k < f) { store_i64(slot + (acc + k) * 8, s); k <- k + 1; }
+        acc <- acc + f;
+        i <- i + 1;
+    }
+    $if (acc != 4096) { st_tmp_free(slot, 4096 * 8 + 4096); st_tmp_free(fq, 2048); st_tmp_free(st0, 2048); $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 x <- st_rd32(pay, 0);
+    $var: int64 pos <- 4;
+    $var: int64 bad <- 0;
+    i <- 0;
+    $while (i < elems && bad == 0) {
+        $var: int64 sl <- x & 4095;
+        $var: int64 sym <- load_i64(slot + sl * 8);
+        store_u8(out + i, sym as uint8);
+        x <- load_i64(fq + sym * 8) * (x >&s 12) + sl - load_i64(st0 + sym * 8);
+        $while (x < RANS_L) {
+            $if (pos >= paylen) { bad <- 1; $break; }
+            x <- (x <&s 8) | vm_u8(pay + pos);
+            pos <- pos + 1;
+        }
+        i <- i + 1;
+    }
+    st_tmp_free(slot, 4096 * 8 + 4096); st_tmp_free(fq, 2048); st_tmp_free(st0, 2048);
+    $if (bad == 1 || x != RANS_L || pos != paylen) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------------------
+# decode dispatch and the encoders that build whole frames
+# ---------------------------------------------------------------------------
+# decodes one frame into out (capacity cap); returns raw_len or a negative error. depth bounds the nesting of containers.
+$fn: st_decode_depth(ptr f, int64 n, ptr out, int64 cap, int64 depth) -> int64 {
+    $var: ptr hdr <- st_tmp(FH_SIZE);
+    $if (hdr as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 r <- st_frame_parse(f, n, hdr);
+    $if (r < 0) { st_tmp_free(hdr, FH_SIZE); $ret r; }
+    $var: int64 codec <- vm_rd(hdr, FH_CODEC);
+    $var: int64 raw <- vm_rd(hdr, FH_RAW);
+    $var: int64 elems <- vm_rd(hdr, FH_ELEMS);
+    $var: ptr params <- vm_p(vm_rd(hdr, FH_PARAMS));
+    $var: int64 plen <- vm_rd(hdr, FH_PLEN);
+    $var: ptr pay <- vm_p(vm_rd(hdr, FH_PAYLOAD));
+    $var: int64 paylen <- vm_rd(hdr, FH_PAYLEN);
+    $var: int64 flags <- vm_rd(hdr, FH_FLAGS);
+    st_tmp_free(hdr, FH_SIZE);
+    $if (raw > cap) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    $var: int64 res <- 0;
+    $if (codec == CD_RAW) { $if (paylen != raw || plen != 0) { $ret vm_fail(VM_E_CMP_BAD_FRAME); } vm_mem_copy(out, pay, raw); $ret raw; }
+    $if (codec == CD_ZERO) { $if (paylen != 0 || plen != 0) { $ret vm_fail(VM_E_CMP_BAD_FRAME); } vm_mem_zero(out, raw); $ret raw; }
+    $if (codec == CD_RLE) { res <- st_rle_decode(pay, paylen, out, raw); }
+    $else $if (codec == CD_RANK_PACK) { res <- st_dec_rank_pack(params, plen, pay, paylen, elems, raw, out); }
+    $else $if (codec == CD_FOR_PACK) { res <- st_dec_for_pack(params, plen, pay, paylen, elems, raw, out); }
+    $else $if (codec == CD_DELTA_PACK) { res <- st_dec_delta_pack(params, plen, pay, paylen, elems, raw, out); }
+    $else $if (codec == CD_CODEBOOK) { res <- st_dec_codebook(params, plen, pay, paylen, elems, raw, out); }
+    $else $if (codec == CD_BITVECTOR) { res <- st_dec_bitvector(params, plen, pay, paylen, elems, raw, out); }
+    $else $if (codec == CD_SPARSE_MASK) { res <- st_dec_sparse(params, plen, pay, paylen, elems, raw, out); }
+    $else $if (codec == CD_BYTE_SHUFFLE) { res <- st_dec_shuffle(params, plen, pay, paylen, raw, out); }
+    $else $if (codec == CD_XOR_STRIDE) { res <- st_dec_xor_stride(params, plen, pay, paylen, raw, out); }
+    $else $if (codec == CD_RANS) { res <- st_dec_rans(params, plen, pay, paylen, elems, raw, out); }
+    $else $if (codec == CD_LZ_FOUR) { $if (plen != 1) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); } res <- st_lz4_decompress(pay, paylen, out, raw); }
+    $else { res <- st_decode_more(codec, params, plen, pay, paylen, elems, raw, out, cap, depth, flags); }
+    $if (res < 0) { $ret res; }
+    $ret raw;
+}
+$fn: st_decode(ptr f, int64 n, ptr out, int64 cap) -> int64 { $ret st_decode_depth(f, n, out, cap, 0); }
+# the codecs that are not decoded inline (containers, dictionaries, succinct forms): filled in below
+$fn: st_decode_more(int64 codec, ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, int64 raw, ptr out, int64 cap, int64 depth, int64 flags) -> int64 {
+    $if (st_codec_ext(codec)) { $ret vm_fail(VM_E_CMP_PROVIDER_MISSING); }
+    $ret vm_fail(VM_E_CMP_UNKNOWN_CODEC);
+}
+# one frame from a simple codec: unit is the element width in bytes, aux the signedness (for and delta), the stride (xor), the mode (rank) or the level
+$fn: st_compress_with(int64 codec, ptr src, int64 n, int64 unit, int64 aux, ptr out, int64 cap, int64 flags) -> int64 {
+    $if (n < 0 || n > ST_MAX_RAW) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    $var: ptr pbuf <- st_tmp(70000);
+    $var: ptr pay <- st_tmp(n * 2 + 8192);
+    $var: ptr res <- st_tmp(64);
+    $if (pbuf as int64 == 0 || pay as int64 == 0 || res as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 paycap <- n * 2 + 8192;
+    $var: int64 plen <- 0;
+    $var: int64 paylen <- 0;
+    $var: int64 r <- 0;
+    $var: int64 elems <- n;
+    $if (unit > 1) { elems <- n / unit; }
+    $if (codec == CD_RAW) { vm_mem_copy(pay, src, n); paylen <- n; }
+    $else $if (codec == CD_ZERO) {
+        $if (!st_is_zero(src, n)) { r <- vm_fail(VM_E_CMP_BAD_PARAMS); }
+    }
+    $else $if (codec == CD_RLE) { paylen <- st_rle_encode(src, n, pay, paycap); $if (paylen < 0) { r <- vm_fail(VM_E_CMP_OUTPUT_LIMIT); } }
+    $else $if (codec == CD_RANK_PACK) { r <- st_enc_rank_pack(src, n, unit, aux, pbuf, pay, paycap, res); }
+    $else $if (codec == CD_FOR_PACK) { r <- st_enc_for_pack(src, n, unit, aux, pbuf, pay, paycap, res); }
+    $else $if (codec == CD_DELTA_PACK) { r <- st_enc_delta_pack(src, n, unit, aux, pbuf, pay, paycap, res); }
+    $else $if (codec == CD_CODEBOOK) { r <- st_enc_codebook(src, n, unit, pbuf, 65535, pay, paycap, res); }
+    $else $if (codec == CD_SPARSE_MASK) { r <- st_enc_sparse(src, n, unit, pbuf, pay, paycap, res); }
+    $else $if (codec == CD_BYTE_SHUFFLE) { r <- st_enc_shuffle(src, n, unit, pay); store_u8(pbuf, unit as uint8); vm_wr(res, 0, 1); vm_wr(res, 8, n); }
+    $else $if (codec == CD_XOR_STRIDE) { r <- st_enc_xor_stride(src, n, unit, aux, pay); store_u8(pbuf, unit as uint8); st_wr16(pbuf, 1, aux); vm_wr(res, 0, 3); vm_wr(res, 8, n); }
+    $else $if (codec == CD_RANS) { r <- st_enc_rans(src, n, pbuf, pay, paycap, res); }
+    $else $if (codec == CD_LZ_FOUR) {
+        paylen <- st_lz4_compress(src, n, pay, paycap);
+        $if (paylen < 0) { r <- vm_fail(VM_E_CMP_OUTPUT_LIMIT); } $else { store_u8(pbuf, aux as uint8); plen <- 1; }
+    }
+    $else { r <- vm_fail(VM_E_CMP_UNKNOWN_CODEC); }
+    $if (r >= 0) {
+        $if (codec == CD_RANK_PACK || codec == CD_FOR_PACK || codec == CD_DELTA_PACK || codec == CD_CODEBOOK || codec == CD_SPARSE_MASK || codec == CD_BYTE_SHUFFLE || codec == CD_XOR_STRIDE || codec == CD_RANS) {
+            plen <- vm_rd(res, 0); paylen <- vm_rd(res, 8);
+        }
+        r <- st_frame_write(out, cap, codec, ST_DTYPE_BYTES, flags, n, elems, pbuf, plen, pay, paylen);
+    }
+    st_tmp_free(pbuf, 70000); st_tmp_free(pay, n * 2 + 8192); st_tmp_free(res, 64);
+    $ret r;
+}
+# the frame of a bit sequence (bitvector or balanced parentheses share the layout)
+$fn: st_compress_bits(int64 codec, ptr src, int64 nbits, int64 stride, ptr out, int64 cap, int64 flags) -> int64 {
+    $var: ptr pbuf <- st_tmp(16);
+    $var: int64 paycap <- (nbits + 7) / 8 + (nbits / 64 + 2) * 4 + 64;
+    $var: ptr pay <- st_tmp(paycap);
+    $var: ptr res <- st_tmp(64);
+    $if (pbuf as int64 == 0 || pay as int64 == 0 || res as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 r <- st_enc_bitvector(src, nbits, stride, pbuf, pay, paycap, res);
+    $if (r >= 0) { r <- st_frame_write(out, cap, codec, ST_DTYPE_BYTES, flags, (nbits + 7) / 8, nbits, pbuf, vm_rd(res, 0), pay, vm_rd(res, 8)); }
+    st_tmp_free(pbuf, 16); st_tmp_free(pay, paycap); st_tmp_free(res, 64);
+    $ret r;
+}
