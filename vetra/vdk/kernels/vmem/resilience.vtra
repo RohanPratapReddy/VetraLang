@@ -1,0 +1,333 @@
+$lang: 6;
+# ============================================================================
+# vmem resilience: protection against bit flips and lost frames (single error
+# correction and double error detection per word, parity groups of pages,
+# triple redundancy of the control words, scrub, retirement of bad pages),
+# the stream cipher with authentication that seals a checkpoint, and the
+# injection of faults for the tests.
+# ============================================================================
+$import: core;
+
+# per word protection (72, 64): seven check bits at the power of two positions of a code word of 71 positions plus one overall parity bit
+$const: int64 RS_OK <- 0;
+$const: int64 RS_CORRECTED <- 1;
+$const: int64 RS_DETECTED <- 2;
+$var: int64 rs_pos_table <- 0;
+$fn: rs_init() -> void {
+    $if (rs_pos_table != 0) { $ret; }
+    $var: ptr t <- vm_map_chain(4096);
+    $var: int64 pos <- 3;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $while (vm_is_pow2(pos)) { pos <- pos + 1; }
+        vm_wr(t, i * 8, pos);
+        pos <- pos + 1;
+        i <- i + 1;
+    }
+    # the inverse: position to data index (minus one for a check position)
+    $var: int64 p <- 0;
+    $while (p < 128) { vm_wr(t, 1024 + p * 8, 0 - 1); p <- p + 1; }
+    i <- 0;
+    $while (i < 64) { vm_wr(t, 1024 + vm_rd(t, i * 8) * 8, i); i <- i + 1; }
+    rs_pos_table <- t as int64;
+}
+$fn: rs_parity64(int64 x) -> int64 {
+    $var: int64 v <- x;
+    v <- v ^ vm_lsr(v, 32);
+    v <- v ^ vm_lsr(v, 16);
+    v <- v ^ vm_lsr(v, 8);
+    v <- v ^ vm_lsr(v, 4);
+    v <- v ^ vm_lsr(v, 2);
+    v <- v ^ vm_lsr(v, 1);
+    $ret v & 1;
+}
+# the check byte of a data word: bits 0 to 6 the check bits, bit 7 the overall parity
+$fn: rs_encode(int64 data) -> int64 {
+    rs_init();
+    $var: ptr t <- vm_p(rs_pos_table);
+    $var: int64 syn <- 0;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $if (((vm_lsr(data, i)) & 1) == 1) { syn <- syn ^ vm_rd(t, i * 8); }
+        i <- i + 1;
+    }
+    $var: int64 overall <- rs_parity64(data) ^ rs_parity64(syn);
+    $ret (syn & 127) | (overall <&s 7);
+}
+# verifies and corrects: returns the status and puts the corrected data in out[0]
+$fn: rs_check(int64 data, int64 check, ptr out) -> int64 {
+    rs_init();
+    $var: ptr t <- vm_p(rs_pos_table);
+    $var: int64 syn <- 0;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        $if (((vm_lsr(data, i)) & 1) == 1) { syn <- syn ^ vm_rd(t, i * 8); }
+        i <- i + 1;
+    }
+    $var: int64 diff <- (syn ^ check) & 127;
+    $var: int64 overall <- rs_parity64(data) ^ rs_parity64(check & 127) ^ ((check >&s 7) & 1);
+    vm_wr(out, 0, data);
+    $if (diff == 0 && overall == 0) { $ret RS_OK; }
+    $if (overall == 1) {
+        # one bit is wrong: a data bit (the position is the syndrome), a check bit or the overall bit
+        $if (diff == 0) { $ret RS_CORRECTED; }
+        $if (vm_is_pow2(diff)) { $ret RS_CORRECTED; }
+        $var: int64 idx <- vm_rd(t, 1024 + diff * 8);
+        $if (diff < 128 && idx >= 0) { vm_wr(out, 0, data ^ (1 <&s idx)); $ret RS_CORRECTED; }
+        $ret RS_DETECTED;
+    }
+    $ret RS_DETECTED;
+}
+
+# ---------------------------------------------------------------------------
+# the shadows of a tier: check bytes (one per eight bytes) and parity (one page for each group of eight)
+# ---------------------------------------------------------------------------
+$const: int64 RS_GROUP <- 8;
+$fn: rs_ecc_ptr(int64 t) -> ptr {
+    $var: ptr d <- vm_tier(t);
+    $var: int64 p <- vm_rd(d, TD_ECC);
+    $if (p == 0) {
+        p <- vm_map_chain(vm_rd(d, TD_BYTES) / 8 + 4096) as int64;
+        vm_wr(d, TD_ECC, p);
+    }
+    $ret vm_p(p);
+}
+$fn: rs_par_ptr(int64 t) -> ptr {
+    $var: ptr d <- vm_tier(t);
+    $var: int64 p <- vm_rd(d, TD_PARITY);
+    $if (p == 0) {
+        p <- vm_map_chain(vm_rd(d, TD_BYTES) / RS_GROUP + 4096) as int64;
+        vm_wr(d, TD_PARITY, p);
+    }
+    $ret vm_p(p);
+}
+# the parity word of the group that holds addr: the xor of the same word of every page of the group
+$fn: rs_group_xor(int64 t, int64 addr) -> int64 {
+    $var: ptr d <- vm_tier(t);
+    $var: int64 base <- vm_rd(d, TD_BASE);
+    $var: int64 page <- (addr - base) / VM_PAGE;
+    $var: int64 g0 <- (page / RS_GROUP) * RS_GROUP;
+    $var: int64 off <- (addr - base) % VM_PAGE;
+    $var: int64 x <- 0;
+    $var: int64 k <- 0;
+    $while (k < RS_GROUP) {
+        $if (g0 + k < vm_rd(d, TD_PAGES)) { x <- x ^ load_i64(vm_p(base + (g0 + k) * VM_PAGE + off)); }
+        k <- k + 1;
+    }
+    $ret x;
+}
+$fn: rs_par_slot(int64 t, int64 addr) -> int64 {
+    $var: ptr d <- vm_tier(t);
+    $var: int64 base <- vm_rd(d, TD_BASE);
+    $var: int64 page <- (addr - base) / VM_PAGE;
+    $var: int64 off <- (addr - base) % VM_PAGE;
+    $ret (page / RS_GROUP) * VM_PAGE + off;
+}
+# a write touched [addr, addr + n): the check bytes and parity words of the words it covers are refreshed
+$fn: vm_ecc_note_write(int64 t, int64 addr, int64 n) -> void {
+    $if (t < 0 || t >= VM_TIER_COUNT || !vm_tier_present(t) || n <= 0) { $ret; }
+    $var: ptr d <- vm_tier(t);
+    $if (vm_rd(d, TD_ECC) == 0 && vm_rd(vm_ctl(), VC_AUX + 240) == 0) { $ret; }
+    $var: int64 base <- vm_rd(d, TD_BASE);
+    $var: ptr ecc <- rs_ecc_ptr(t);
+    $var: ptr par <- rs_par_ptr(t);
+    $var: int64 a <- addr & (0 - 8);
+    $var: int64 end <- vm_align_up(addr + n, 8);
+    $while (a < end) {
+        $if (a >= base && a + 8 <= base + vm_rd(d, TD_BYTES)) {
+            store_u8(ecc + (a - base) / 8, rs_encode(load_i64(vm_p(a))) as uint8);
+            store_i64(par + rs_par_slot(t, a), rs_group_xor(t, a));
+        }
+        a <- a + 8;
+    }
+}
+# the state of the word at addr: ok, corrected in place, or detected and not repairable here; the stored check byte must exist (the page was written through the API)
+$fn: vm_ecc_check_word(int64 t, int64 addr) -> int64 {
+    $var: ptr d <- vm_tier(t);
+    $var: int64 base <- vm_rd(d, TD_BASE);
+    $var: ptr ecc <- rs_ecc_ptr(t);
+    $var: ptr tmp <- vm_p(vm_rd(vm_ctl(), VC_AUX + 240));
+    $var: int64 data <- load_i64(vm_p(addr));
+    $var: int64 chk <- vm_u8(ecc + (addr - base) / 8);
+    $var: int64 st <- rs_check(data, chk, tmp);
+    $if (st == RS_CORRECTED) {
+        store_i64(vm_p(addr), vm_rd(tmp, 0));
+        store_u8(ecc + (addr - base) / 8, rs_encode(vm_rd(tmp, 0)) as uint8);
+    }
+    $ret st;
+}
+# rebuilds a word that cannot be corrected from the other pages of its parity group and the parity word
+$fn: vm_ecc_rebuild_word(int64 t, int64 addr) -> int64 {
+    $var: ptr d <- vm_tier(t);
+    $var: int64 base <- vm_rd(d, TD_BASE);
+    $var: int64 page <- (addr - base) / VM_PAGE;
+    $var: int64 g0 <- (page / RS_GROUP) * RS_GROUP;
+    $var: int64 off <- (addr - base) % VM_PAGE;
+    $var: ptr par <- rs_par_ptr(t);
+    $var: ptr ecc <- rs_ecc_ptr(t);
+    $var: ptr tmp <- vm_p(vm_rd(vm_ctl(), VC_AUX + 240));
+    $var: int64 x <- load_i64(par + rs_par_slot(t, addr));
+    $var: int64 k <- 0;
+    $while (k < RS_GROUP) {
+        $if (g0 + k < vm_rd(d, TD_PAGES) && g0 + k != page) {
+            $var: int64 a2 <- base + (g0 + k) * VM_PAGE + off;
+            # a second damaged word in the group cannot be repaired
+            $var: int64 s2 <- rs_check(load_i64(vm_p(a2)), vm_u8(ecc + (a2 - base) / 8), tmp);
+            $if (s2 == RS_DETECTED) { $ret vm_fail(VM_E_ECC_UNCORRECTABLE); }
+            x <- x ^ vm_rd(tmp, 0);
+        }
+        k <- k + 1;
+    }
+    store_i64(vm_p(addr), x);
+    store_u8(ecc + (addr - base) / 8, rs_encode(x) as uint8);
+    $ret 0;
+}
+$var: $fn(int64, int64) -> int64 vm_hook_retire_page;
+$var: int64 vm_hook_retire_set <- 0;
+$fn: vm_hook_retire_install($fn(int64, int64) -> int64 f) -> void { vm_hook_retire_page <- f; vm_hook_retire_set <- 1; }
+# scrubs up to maxpages pages that hold data: single errors are corrected, double errors are rebuilt from parity, pages with too many corrections are retired. returns the number of errors seen
+$fn: vm_ecc_scrub(int64 t, int64 first_page, int64 maxpages) -> int64 {
+    $if (!vm_tier_present(t)) { $ret 0; }
+    $var: ptr c <- vm_ctl();
+    $var: ptr d <- vm_tier(t);
+    $var: int64 base <- vm_rd(d, TD_BASE);
+    $var: int64 total <- vm_min(vm_rd(d, TD_BUDGET_PAGES), vm_rd(d, TD_PAGES));
+    $var: int64 seen <- 0;
+    $var: int64 p <- first_page;
+    $var: int64 done <- 0;
+    $var: ptr cecount <- vm_p(vm_rd(c, VC_AUX + 248));
+    $if (cecount as int64 == 0) { vm_wr(c, VC_AUX + 248, vm_map_chain(65536 * 8) as int64); cecount <- vm_p(vm_rd(c, VC_AUX + 248)); }
+    $while (p < total && done < maxpages) {
+        $var: int64 m <- vm_tier_pm(t, p);
+        $if (m == PM_RUN_HEAD || m == PM_RUN_TAIL || m == PM_SLAB) {
+            $var: int64 w <- 0;
+            $var: int64 page_ce <- 0;
+            $while (w < VM_PAGE) {
+                $var: int64 addr <- base + p * VM_PAGE + w;
+                $var: int64 st <- vm_ecc_check_word(t, addr);
+                $if (st == RS_CORRECTED) { page_ce <- page_ce + 1; seen <- seen + 1; vm_wr(c, VC_AUX + 128, vm_rd(c, VC_AUX + 128) + 1); }
+                $if (st == RS_DETECTED) {
+                    seen <- seen + 1;
+                    vm_wr(c, VC_AUX + 120, vm_rd(c, VC_AUX + 120) + 1);
+                    $if (vm_ecc_rebuild_word(t, addr) < 0) {
+                        vm_wr(vm_tier(t), TD_QUARANTINED, vm_rd(vm_tier(t), TD_QUARANTINED) + 1);
+                        $ret vm_fail(VM_E_ECC_UNCORRECTABLE);
+                    }
+                    page_ce <- page_ce + 1;
+                }
+                w <- w + 8;
+            }
+            $if (page_ce > 0 && p < 65536) {
+                vm_wr(cecount, p * 8, vm_rd(cecount, p * 8) + page_ce);
+                $if (vm_rd(cecount, p * 8) >= vm_rd(c, VC_ECC_RETIRE_THRESHOLD)) {
+                    # too many corrected errors: the page is relocated and retired (the hook of the engine moves its objects)
+                    $if (vm_hook_retire_set == 1) {
+                        $var: $fn(int64, int64) -> int64 hk <- vm_hook_retire_page;
+                        hk(t, p);
+                    } $else { vm_ad_retire_frame(t, base + p * VM_PAGE); }
+                    vm_wr(cecount, p * 8, 0);
+                }
+            }
+        }
+        p <- p + 1;
+        done <- done + 1;
+    }
+    $ret seen;
+}
+$fn: vm_ecc_ce_total() -> int64 { $ret vm_rd(vm_ctl(), VC_AUX + 128); }
+$fn: vm_ecc_due_total() -> int64 { $ret vm_rd(vm_ctl(), VC_AUX + 120); }
+# the whole region of a tier is refreshed (after data was written through pointers instead of the API)
+$fn: vm_ecc_refresh_tier(int64 t) -> void {
+    $var: ptr d <- vm_tier(t);
+    $var: int64 base <- vm_rd(d, TD_BASE);
+    $var: int64 p <- 0;
+    $var: int64 total <- vm_min(vm_rd(d, TD_BUDGET_PAGES), vm_rd(d, TD_PAGES));
+    $while (p < total) {
+        $var: int64 m <- vm_tier_pm(t, p);
+        $if (m == PM_RUN_HEAD || m == PM_RUN_TAIL || m == PM_SLAB) { vm_ecc_note_write(t, base + p * VM_PAGE, VM_PAGE); }
+        p <- p + 1;
+    }
+}
+$fn: vm_ecc_enable() -> void {
+    $var: ptr c <- vm_ctl();
+    $if (vm_rd(c, VC_AUX + 240) == 0) { vm_wr(c, VC_AUX + 240, vm_map_chain(64) as int64); }
+    vm_note_install(vm_ecc_note_write);
+}
+
+# ---------------------------------------------------------------------------
+# triple redundancy of the control words: three copies, a vote repairs the damaged one
+# ---------------------------------------------------------------------------
+$const: int64 RS_CTL_WORDS <- 14;
+$fn: rs_ctl_offset(int64 i) -> int64 {
+    $if (i == 0) { $ret VC_ADDR_MODE; } $if (i == 1) { $ret VC_ACTIVE_WIDTH; } $if (i == 2) { $ret VC_POLICY; } $if (i == 3) { $ret VC_TRANS; }
+    $if (i == 4) { $ret VC_TRANS_CAP; } $if (i == 5) { $ret VC_REF; } $if (i == 6) { $ret VC_REF_CAP; } $if (i == 7) { $ret VC_LMAP; }
+    $if (i == 8) { $ret VC_GOT; } $if (i == 9) { $ret VC_TMR_A; } $if (i == 10) { $ret VC_TMR_B; } $if (i == 11) { $ret VC_CAP_RECORD; }
+    $if (i == 12) { $ret VC_FAULT_COUNTS; } $ret VC_PRNG;
+}
+$fn: rs_ctl_copies() -> ptr {
+    $var: ptr c <- vm_ctl();
+    $var: int64 p <- vm_rd(c, VC_AUX + 256);
+    $if (p == 0) { p <- vm_map_chain(4096) as int64; vm_wr(c, VC_AUX + 256, p); }
+    $ret vm_p(p);
+}
+# records the current control words in the two copies
+$fn: vm_tmr_commit() -> void {
+    $var: ptr c <- vm_ctl();
+    $var: ptr cp <- rs_ctl_copies();
+    $var: int64 i <- 0;
+    $while (i < RS_CTL_WORDS) {
+        $var: int64 v <- vm_rd(c, rs_ctl_offset(i));
+        vm_wr(cp, i * 8, v);
+        vm_wr(cp, 1024 + i * 8, v);
+        i <- i + 1;
+    }
+    vm_wr(c, VC_AUX + 264, 1);
+}
+# votes the three copies of every control word and repairs the odd one; returns the number of repairs
+$fn: vm_tmr_vote() -> int64 {
+    $var: ptr c <- vm_ctl();
+    $if (vm_rd(c, VC_AUX + 264) != 1) { $ret 0; }
+    $var: ptr cp <- rs_ctl_copies();
+    $var: int64 fixes <- 0;
+    $var: int64 i <- 0;
+    $while (i < RS_CTL_WORDS) {
+        $var: int64 x <- vm_rd(c, rs_ctl_offset(i));
+        $var: int64 y <- vm_rd(cp, i * 8);
+        $var: int64 z <- vm_rd(cp, 1024 + i * 8);
+        $if (x != y || y != z) {
+            $var: int64 v <- x;
+            $if (y == z) { v <- y; } $else $if (x == y) { v <- x; } $else $if (x == z) { v <- x; }
+            $if (x != v) { vm_wr(c, rs_ctl_offset(i), v); fixes <- fixes + 1; }
+            $if (y != v) { vm_wr(cp, i * 8, v); fixes <- fixes + 1; }
+            $if (z != v) { vm_wr(cp, 1024 + i * 8, v); fixes <- fixes + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret fixes;
+}
+
+# ---------------------------------------------------------------------------
+# fault injection for the tests: a flipped bit, two flipped bits, a damaged record, a damaged control word
+# ---------------------------------------------------------------------------
+$fn: vm_inject_bitflip(int64 phys, int64 bit) -> int64 {
+    $if (vm_tier_of_addr(phys) < 0) { $ret vm_fail(VM_E_FORBIDDEN_PHYSICAL_ADDRESS); }
+    store_u8(vm_p(phys + bit / 8), (vm_u8(vm_p(phys + bit / 8)) ^ (1 <&s (bit % 8))) as uint8);
+    $ret 0;
+}
+$fn: vm_inject_double(int64 phys, int64 bit1, int64 bit2) -> int64 {
+    $var: int64 r <- vm_inject_bitflip(phys, bit1);
+    $if (r < 0) { $ret r; }
+    $ret vm_inject_bitflip(phys, bit2);
+}
+$fn: vm_inject_row_corrupt(int64 handle, int64 word) -> int64 {
+    $var: ptr tr <- vm_tt_find(handle);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    vm_wr(tr, word * 8, vm_rd(tr, word * 8) ^ 0x10);
+    $ret 0;
+}
+$fn: vm_inject_control_flip(int64 index, int64 bit) -> int64 {
+    $var: ptr c <- vm_ctl();
+    $if (index < 0 || index >= RS_CTL_WORDS) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    vm_wr(c, rs_ctl_offset(index), vm_rd(c, rs_ctl_offset(index)) ^ (1 <&s bit));
+    $ret 0;
+}

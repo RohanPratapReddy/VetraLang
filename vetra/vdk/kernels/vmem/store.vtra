@@ -1235,3 +1235,30 @@ $fn: st_compress_bits(int64 codec, ptr src, int64 nbits, int64 stride, ptr out, 
     st_tmp_free(pbuf, 16); st_tmp_free(pay, paycap); st_tmp_free(res, 64);
     $ret r;
 }
+
+# ---------------------------------------------------------------------------
+# the selection of the codec: every candidate is built and the smallest frame wins (a zero segment is always the zero codec)
+# ---------------------------------------------------------------------------
+$fn: st_compress_auto(ptr src, int64 n, ptr out, int64 cap, int64 flags) -> int64 {
+    $if (n < 0 || n > ST_MAX_RAW) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    $if (n == 0) { $ret st_frame_write(out, cap, CD_RAW, ST_DTYPE_BYTES, flags, 0, 0, out, 0, out, 0); }
+    $if (st_is_zero(src, n)) { $ret st_frame_write(out, cap, CD_ZERO, ST_DTYPE_BYTES, flags, n, n, out, 0, out, 0); }
+    $var: int64 tmpcap <- n + 70000;
+    $var: ptr tmp <- st_tmp(tmpcap);
+    $if (tmp as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 best <- 0 - 1;
+    $var: int64 bestc <- CD_RAW;
+    $var: int64 c <- 0;
+    $while (c < 4) {
+        $var: int64 codec <- CD_RAW;
+        $if (c == 1) { codec <- CD_RLE; } $if (c == 2) { codec <- CD_LZ_FOUR; } $if (c == 3) { codec <- CD_RANS; }
+        $if (!(c == 3 && n < 256)) {
+            $var: int64 r <- st_compress_with(codec, src, n, 1, 0, tmp, tmpcap, flags);
+            $if (r > 0 && (best < 0 || r < best)) { best <- r; bestc <- codec; }
+        }
+        c <- c + 1;
+    }
+    st_tmp_free(tmp, tmpcap);
+    $if (best < 0) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    $ret st_compress_with(bestc, src, n, 1, 0, out, cap, flags);
+}

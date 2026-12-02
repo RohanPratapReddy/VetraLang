@@ -55,6 +55,8 @@ $const: int64 VM_E_HEADROOM_PROTECTED <- 8360;
 $const: int64 VM_E_BUDGET_INVALID <- 8361;
 $const: int64 VM_E_EXTERNAL_PRESSURE <- 8362;
 $const: int64 VM_E_RESIZE_COOLDOWN <- 8363;
+$const: int64 VM_E_QUIESCED <- 8364;
+$const: int64 VM_E_DEADLINE <- 8365;
 $const: int64 VM_E_NOT_IMPLEMENTED <- 8379;
 # the borrow and ownership diagnostics that the runtime checks can raise (outside the band, kept as plain numbers)
 $const: int64 VM_E_USE_AFTER_MOVE <- 382;
@@ -112,6 +114,8 @@ $const: int64 VM_F_MAPPED_FILE <- 4194304;
 $const: int64 VM_F_HOT <- 8388608;
 $const: int64 VM_F_COLD <- 16777216;
 $const: int64 VM_F_STORAGE_HINT <- 33554432;
+$const: int64 VM_F_MOVED <- 67108864;
+$const: int64 VM_F_DIRTY <- 134217728;
 
 # ---------------------------------------------------------------------------
 # controller block (offsets)
@@ -271,6 +275,7 @@ $const: int64 TR_COLOUR <- 96;
 $const: int64 TR_REFHEAD <- 104;
 $const: int64 TR_ORIGIN <- 112;
 $const: int64 TR_ALIGN <- 120;
+$const: int64 TR_WINDOWS <- 128;
 $const: int64 TR_CRC <- 136;
 $const: int64 TR_HITS <- 144;
 $const: int64 TR_LAST_MS <- 152;
@@ -817,6 +822,7 @@ $fn: vm_run_alloc(int64 t, int64 pages, int64 guard) -> int64 {
                     $if (guard > 0) { vm_tier_set_pm(t, runstart + pages, PM_GUARD); }
                     vm_wr(d, TD_USED_PAGES, vm_rd(d, TD_USED_PAGES) + need);
                     vm_wr(d, TD_HINT, runstart + need);
+                    vm_note_write(t, vm_page_addr(t, runstart), pages * VM_PAGE);
                     $ret vm_page_addr(t, runstart);
                 }
             } $else { runlen <- 0; }
@@ -878,6 +884,7 @@ $fn: vm_slab_new_page(int64 t, int64 cls) -> int64 {
     $var: ptr heads <- vm_p(vm_rd(vm_tier(t), TD_SLAB_HEADS));
     vm_wr(pg, SH_NEXT, vm_rd(heads, cls * 8));
     vm_wr(heads, cls * 8, addr);
+    vm_note_write(t, addr, VM_PAGE);
     $ret addr;
 }
 $fn: vm_slab_alloc(int64 t, int64 cls) -> int64 {
@@ -901,6 +908,7 @@ $fn: vm_slab_alloc(int64 t, int64 cls) -> int64 {
             vm_wr(pg, SH_INLIST, 0);
         }
         vm_mem_zero(vm_p(o), vm_rd(pg, SH_SIZE));
+        vm_note_write(t, pa, SH_HEAD); vm_note_write(t, o, vm_rd(pg, SH_SIZE));
         $ret o;
     }
     $ret 0;
@@ -913,6 +921,7 @@ $fn: vm_slab_free(int64 t, int64 o) -> void {
     vm_wr(vm_p(o), 0, vm_rd(pg, SH_FREE));
     vm_wr(pg, SH_FREE, o);
     vm_wr(pg, SH_USED, vm_rd(pg, SH_USED) - 1);
+    vm_note_write(t, o, 8); vm_note_write(t, pa, SH_HEAD);
     $var: ptr heads <- vm_p(vm_rd(vm_tier(t), TD_SLAB_HEADS));
     $if (vm_rd(pg, SH_USED) == 0) {
         # the page is empty: it goes back to the page pool (its entry in the class list becomes stale)
@@ -1764,6 +1773,7 @@ $fn: vm_logical_alloc(int64 len, int64 align) -> int64 {
 $fn: vm_alloc_ex(int64 tenant, int64 len, int64 pref, int64 align, int64 flags, int64 exact) -> int64 {
     $var: ptr c <- vm_ctl();
     $if (c as int64 == 0 || vm_rd(c, VC_STATE) != VM_STATE_RUNNING) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $if (vm_rd(c, VC_AUX + 160) != 0) { $ret vm_fail(VM_E_QUIESCED); }
     $var: ptr tn <- vm_tenant_rec(tenant);
     $if (tn as int64 == 0) { $ret vm_fail(VM_E_NOT_OWNER); }
     $if (len < 0) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
@@ -1860,6 +1870,7 @@ $fn: vm_frame_release_plain(ptr tr) -> void {
     $var: int64 sz <- vm_phys_size(tier, phys);
     # the wipe happens always, secret or not
     $if (vm_row_has(tr, VM_F_SECRET)) { vm_secure_zero(vm_p(phys), sz); } $else { vm_mem_zero(vm_p(phys), sz); }
+    vm_note_write(tier, phys, sz);
     vm_ebr_retire(tier, phys, 0);
     vm_wr(vm_tier(tier), TD_LIVE_ALLOCS, vm_rd(vm_tier(tier), TD_LIVE_ALLOCS) - 1);
 }
@@ -1936,6 +1947,7 @@ $fn: vm_resolve(int64 ptrval, int64 size, int64 write) -> int64 {
     $if (write == 1) {
         $if (vm_row_has(tr, VM_F_FROZEN)) { $ret vm_fail(VM_E_FROZEN_SLAB_WRITE); }
         $if (!vm_row_has(tr, VM_F_PERM_W)) { $ret vm_fail(VM_E_PROTECTION_CONFLICT); }
+        $if (vm_row_has(tr, VM_F_MIGRATING)) { vm_wr(tr, TR_FLAGS, vm_rd(tr, TR_FLAGS) | VM_F_DIRTY); }
     } $else {
         $if (!vm_row_has(tr, VM_F_PERM_R)) { $ret vm_fail(VM_E_PROTECTION_CONFLICT); }
     }
@@ -1945,7 +1957,7 @@ $fn: vm_resolve(int64 ptrval, int64 size, int64 write) -> int64 {
     }
     vm_wr(tr, TR_HITS, vm_rd(tr, TR_HITS) + 1);
     vm_wr(tr, TR_LAST_MS, vm_rd(c, VC_NOW_MS));
-    $if (vm_row_has(tr, VM_F_COMPRESSED) || vm_row_has(tr, VM_F_DELTA) || vm_row_has(tr, VM_F_MIGRATING) && vm_row_has(tr, VM_F_FROZEN)) { $ret VM_NEEDS_PROMOTE; }
+    $if (vm_row_has(tr, VM_F_COMPRESSED) || vm_row_has(tr, VM_F_DELTA) || (write == 1 && (vm_row_has(tr, VM_F_SHARED_VIEW) || vm_row_has(tr, VM_F_ORIGIN_SHARED)))) { $ret VM_NEEDS_PROMOTE; }
     $var: int64 phys <- vm_row_phys(tr);
     $if (phys == 0) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
     $ret phys + rel;
@@ -2172,6 +2184,7 @@ $fn: vm_release_pages(int64 t, int64 first, int64 count) -> int64 {
             $while (k < j) { vm_page_set_committed(t, k, 0); k <- k + 1; }
             vm_wr(d, TD_COMMITTED, vm_rd(d, TD_COMMITTED) - len);
             vm_wr(d, TD_TRIMMED, vm_rd(d, TD_TRIMMED) + len);
+            vm_note_write(t, addr, len);
             released <- released + (j - i);
             i <- j;
         } $else { i <- i + 1; }
@@ -2824,3 +2837,14 @@ $fn: vm_ad_ctrl_event(int64 kind, int64 a, int64 b) -> int64 { $var: $fn(int64, 
 $fn: vm_ad_ctrl_poll_order() -> int64 { $var: $fn() -> int64 f <- vm_op_ctrl_poll_order; $ret f(); }
 $fn: vm_ad_ctrl_budget(int64 tier, int64 requested) -> int64 { $var: $fn(int64, int64) -> int64 f <- vm_op_ctrl_budget; $ret f(tier, requested); }
 $fn: vm_ad_ctrl_heartbeat(int64 now) -> int64 { $var: $fn(int64) -> int64 f <- vm_op_ctrl_heartbeat; $ret f(now); }
+
+# ---------------------------------------------------------------------------
+# the hook of the protection layer: every write of the allocator itself is noted so that the check bytes and the parity stay true
+# ---------------------------------------------------------------------------
+$var: $fn(int64, int64, int64) -> void vm_note_fn;
+$var: int64 vm_note_on <- 0;
+$fn: vm_note_install($fn(int64, int64, int64) -> void f) -> void { vm_note_fn <- f; vm_note_on <- 1; }
+$fn: vm_note_off() -> void { vm_note_on <- 0; }
+$fn: vm_note_write(int64 t, int64 addr, int64 n) -> void {
+    $if (vm_note_on == 1) { $var: $fn(int64, int64, int64) -> void f <- vm_note_fn; f(t, addr, n); }
+}

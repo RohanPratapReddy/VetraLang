@@ -1,0 +1,861 @@
+$lang: 6;
+# ============================================================================
+# vmem engine: the typed API of the unified memory over the adapters (access with
+# promotion of compressed and shared objects, realloc, protection, pinning,
+# locking, freezing, sharing, advice, mapped files, deduplication with deltas
+# and copy on write, migration between tiers with the cost model and the catch-up
+# rounds, heat and promotion policy, compaction with its state machine, the
+# collector of shared graphs, the borrow model of regions, routing between
+# compute units, the asynchronous request queue, the budget manager and the
+# supervision hooks of the central controller).
+# ============================================================================
+$import: core;
+$import: store;
+$import: resilience;
+
+$const: int64 VA_QUIESCE <- 160;
+$var: int64 vm_access_status <- 0;
+
+# ---------------------------------------------------------------------------
+# promotion: a compressed object is decoded into the dram tier on touch, a shared or delta object gets a copy of its own
+# ---------------------------------------------------------------------------
+$fn: vm_counts_move(int64 from_tier, int64 to_tier) -> void {
+    vm_wr(vm_tier(from_tier), TD_LIVE_ALLOCS, vm_rd(vm_tier(from_tier), TD_LIVE_ALLOCS) - 1);
+    vm_wr(vm_tier(to_tier), TD_LIVE_ALLOCS, vm_rd(vm_tier(to_tier), TD_LIVE_ALLOCS) + 1);
+}
+# a private frame in the first tier of the chain of dram that has room; returns the address and puts the tier in out[0]
+$fn: vm_private_frame(int64 len, int64 al, ptr out) -> int64 {
+    $var: int64 i <- 0;
+    $loop {
+        $var: int64 t <- vm_chain(2, i, 0);
+        $if (t < 0) { $break; }
+        i <- i + 1;
+        $if (!vm_tier_present(t) || t == VM_T4_ZRAM) { $continue; }
+        $var: int64 p <- vm_tier_alloc(t, vm_max(len, 1), al, 0);
+        $if (p == 0) {
+            $var: int64 need <- vm_align_up(vm_max(len, 1), VM_PAGE);
+            $if (vm_budget_grow(t, need, 1) >= 0) { p <- vm_tier_alloc(t, vm_max(len, 1), al, 0); }
+        }
+        $if (p != 0) { vm_wr(out, 0, t); $ret p; }
+    }
+    $ret 0;
+}
+# the bytes of a handle, wherever they are: plain, shared, delta or compressed; dst receives len bytes
+$fn: vm_row_bytes(ptr tr, ptr dst) -> int64 {
+    $var: int64 len <- vm_rd(tr, TR_LEN);
+    $if (len == 0) { $ret 0; }
+    $if (vm_row_has(tr, VM_F_COMPRESSED)) {
+        $var: int64 flen <- vm_rd(tr, TR_AUX);
+        $var: int64 r <- st_decode(vm_p(vm_row_phys(tr)), flen, dst, len);
+        $if (r < 0) { $ret r; }
+        $if (r != len) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+        $ret 0;
+    }
+    $if (vm_row_has(tr, VM_F_DELTA)) {
+        $var: ptr o <- vm_tt_find(vm_rd(tr, TR_ORIGIN));
+        $if (o as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+        vm_mem_copy(dst, vm_p(vm_row_phys(o)), len);
+        $var: ptr patch <- vm_p(vm_row_phys(tr));
+        $var: int64 cnt <- vm_rd32(patch, 0);
+        $var: int64 k <- 0;
+        $while (k < cnt) {
+            $var: int64 off <- vm_rd32(patch, 8 + k * 8);
+            $if (off < len) { store_u8(dst + off, vm_u8(patch + 8 + k * 8 + 4) as uint8); }
+            k <- k + 1;
+        }
+        $ret 0;
+    }
+    vm_mem_copy(dst, vm_p(vm_row_phys(tr)), len);
+    $ret 0;
+}
+# releases the storage that a row owns apart from the origin it shares: a compressed blob, a patch block
+$fn: vm_row_drop_storage(ptr tr) -> void {
+    $var: int64 tier <- vm_rd(tr, TR_TIER);
+    $var: int64 phys <- vm_row_phys(tr);
+    $if (phys != 0 && vm_in_tier(tier, phys) && !vm_row_has(tr, VM_F_SHARED_VIEW)) {
+        vm_secure_zero(vm_p(phys), vm_phys_size(tier, phys));
+        vm_note_write(tier, phys, vm_phys_size(tier, phys));
+        vm_ebr_retire(tier, phys, 0);
+    }
+}
+$fn: vm_unlink_origin(ptr tr) -> void {
+    $var: ptr o <- vm_tt_find(vm_rd(tr, TR_ORIGIN));
+    $if (o as int64 != 0) {
+        vm_wr(o, TR_AUX, vm_rd(o, TR_AUX) - 1);
+        $if (vm_rd(o, TR_AUX) <= 0 && vm_row_has(o, VM_F_FREED)) {
+            vm_frame_release_plain(o);
+            vm_row_flag_clear(o, VM_F_ORIGIN_SHARED);
+            vm_ebr_retire(0 - 1, 0, vm_rd(o, TR_ID));
+        } $else { $if (vm_rd(o, TR_AUX) <= 0) { vm_row_flag_clear(o, VM_F_ORIGIN_SHARED); } vm_row_commit(o); }
+    }
+}
+# gives a shared or delta object a frame of its own with the same bytes (copy on write); the handle keeps its address and its epoch moves
+$fn: vm_materialize(int64 id) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $var: int64 len <- vm_rd(tr, TR_LEN);
+    $var: ptr tmp <- st_tmp(len + 16);
+    $if (tmp as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 r <- vm_row_bytes(tr, tmp);
+    $if (r < 0) { st_tmp_free(tmp, len + 16); $ret r; }
+    $var: ptr tt <- st_tmp(16);
+    $var: int64 np <- vm_private_frame(len, vm_max(vm_row_align(tr), 8), tt);
+    $if (np == 0) { st_tmp_free(tmp, len + 16); st_tmp_free(tt, 16); $ret vm_fail(VM_E_FALLBACK_EXHAUSTED); }
+    $var: int64 ntier <- vm_rd(tt, 0);
+    st_tmp_free(tt, 16);
+    vm_mem_copy(vm_p(np), tmp, len);
+    vm_note_write(ntier, np, len);
+    st_tmp_free(tmp, len + 16);
+    $var: int64 oldtier <- vm_rd(tr, TR_TIER);
+    $var: int64 was_delta <- 0;
+    $if (vm_row_has(tr, VM_F_DELTA)) { was_delta <- 1; }
+    $var: int64 was_shared <- 0;
+    $if (vm_row_has(tr, VM_F_SHARED_VIEW) || was_delta == 1) { was_shared <- 1; }
+    $if (was_shared == 1) { vm_unlink_origin(tr); }
+    $if (vm_row_has(tr, VM_F_COMPRESSED) || was_delta == 1) { vm_row_drop_storage(tr); }
+    vm_row_set_phys(tr, np);
+    vm_wr(tr, TR_TIER, ntier);
+    vm_wr(tr, TR_AUX, 0);
+    vm_wr(tr, TR_ORIGIN, 0);
+    vm_row_flag_clear(tr, VM_F_COMPRESSED | VM_F_DELTA | VM_F_SHARED_VIEW);
+    vm_row_commit(tr);
+    $if (was_shared == 0) { vm_counts_move(oldtier, ntier); } $else { vm_wr(vm_tier(ntier), TD_LIVE_ALLOCS, vm_rd(vm_tier(ntier), TD_LIVE_ALLOCS) + 1); }
+    $if (!(was_shared == 1)) { }
+    vm_ad_shootdown(id);
+    $ret 0;
+}
+# the origin of shared handles is about to be written: every sharer gets its own copy first
+$fn: vm_break_origin(int64 oid) -> int64 {
+    $var: ptr c <- vm_ctl();
+    $var: int64 cap <- vm_rd(c, VC_TRANS_CAP);
+    $var: int64 i <- 0;
+    $var: int64 moved <- 0;
+    $while (i < cap) {
+        $var: ptr r <- vm_tt_slot(i);
+        $var: int64 k <- vm_rd(r, TR_ID);
+        $if (k != TR_EMPTY && k != TR_DELETED && vm_rd(r, TR_ORIGIN) == oid && (vm_row_has(r, VM_F_SHARED_VIEW) || vm_row_has(r, VM_F_DELTA)) && !vm_row_has(r, VM_F_FREED)) {
+            $var: int64 m <- vm_materialize(k);
+            $if (m < 0) { $ret m; }
+            moved <- moved + 1;
+        }
+        i <- i + 1;
+    }
+    $ret moved;
+}
+# promotes what a touch needs: decompresses, materializes
+$fn: vm_promote(int64 id, int64 write) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $if (vm_row_has(tr, VM_F_COMPRESSED) || vm_row_has(tr, VM_F_DELTA) || vm_row_has(tr, VM_F_SHARED_VIEW)) {
+        $if (vm_row_has(tr, VM_F_SHARED_VIEW) && write == 0) { $ret 0; }
+        $ret vm_materialize(id);
+    }
+    $if (write == 1 && vm_row_has(tr, VM_F_ORIGIN_SHARED)) {
+        $var: int64 b <- vm_break_origin(id);
+        $if (b < 0) { $ret b; }
+        vm_row_flag_clear(tr, VM_F_ORIGIN_SHARED);
+        vm_wr(tr, TR_AUX, 0);
+        vm_row_commit(tr);
+    }
+    $ret 0;
+}
+# the physical address behind a pointer for the access (the one place that checks, promotes and retries)
+$fn: vm_touch(int64 ptrval, int64 size, int64 write) -> int64 {
+    $var: int64 r <- vm_ad_translate(ptrval, size, write);
+    $if (r != VM_NEEDS_PROMOTE) { $ret r; }
+    $var: ptr row <- vm_row_of_ptr(ptrval);
+    $if (row as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $var: int64 pr <- vm_promote(vm_rd(row, TR_ID), write);
+    $if (pr < 0) { $ret pr; }
+    $var: int64 r2 <- vm_ad_translate(ptrval, size, write);
+    $if (r2 == VM_NEEDS_PROMOTE) {
+        # a shared object that is only read is served from the frame of its origin
+        $var: ptr row2 <- vm_row_of_ptr(ptrval);
+        $if (row2 as int64 != 0 && vm_row_has(row2, VM_F_SHARED_VIEW) && write == 0) {
+            $var: ptr o <- vm_tt_find(vm_rd(row2, TR_ORIGIN));
+            $if (o as int64 != 0) { $ret vm_row_phys(o) + (vm_ptr_offset(ptrval) - vm_rd(row2, TR_LOGICAL)); }
+        }
+        $ret vm_fail(VM_E_ILLEGAL_RELOCATED_ACCESS);
+    }
+    $ret r2;
+}
+$fn: vm_set_status(int64 r) -> void { vm_access_status <- r; }
+# reads n bytes at the pointer into dst; shared and delta objects are read without a copy of their own
+$fn: vmem_read(int64 ptrval, ptr dst, int64 n) -> int64 {
+    $var: int64 r <- vm_touch(ptrval, n, 0);
+    $if (r < 0) { $ret r; }
+    vm_mem_copy(dst, vm_p(r), n);
+    $ret 0;
+}
+$fn: vmem_write(int64 ptrval, ptr src, int64 n) -> int64 {
+    $var: int64 r <- vm_touch(ptrval, n, 1);
+    $if (r < 0) { $ret r; }
+    vm_mem_copy(vm_p(r), src, n);
+    vm_note_write(vm_tier_of_addr(r), r, n);
+    $ret 0;
+}
+$fn: vmem_fill(int64 ptrval, int64 n, int64 v) -> int64 {
+    $var: int64 r <- vm_touch(ptrval, n, 1);
+    $if (r < 0) { $ret r; }
+    vm_mem_fill(vm_p(r), n, v);
+    vm_note_write(vm_tier_of_addr(r), r, n);
+    $ret 0;
+}
+$fn: vm_ld8(int64 p) -> int64 { $var: int64 r <- vm_touch(p, 1, 0); vm_access_status <- 0; $if (r < 0) { vm_access_status <- r; $ret 0; } $ret vm_u8(vm_p(r)); }
+$fn: vm_ld16(int64 p) -> int64 { $var: int64 r <- vm_touch(p, 2, 0); vm_access_status <- 0; $if (r < 0) { vm_access_status <- r; $ret 0; } $ret vm_rd16(vm_p(r), 0); }
+$fn: vm_ld32(int64 p) -> int64 { $var: int64 r <- vm_touch(p, 4, 0); vm_access_status <- 0; $if (r < 0) { vm_access_status <- r; $ret 0; } $ret vm_rd32(vm_p(r), 0); }
+$fn: vm_ld64(int64 p) -> int64 { $var: int64 r <- vm_touch(p, 8, 0); vm_access_status <- 0; $if (r < 0) { vm_access_status <- r; $ret 0; } $ret load_i64(vm_p(r)); }
+$fn: vm_st8(int64 p, int64 v) -> int64 { $var: int64 r <- vm_touch(p, 1, 1); $if (r < 0) { $ret r; } store_u8(vm_p(r), v as uint8); vm_note_write(vm_tier_of_addr(r), r, 1); $ret 0; }
+$fn: vm_st16(int64 p, int64 v) -> int64 { $var: int64 r <- vm_touch(p, 2, 1); $if (r < 0) { $ret r; } vm_wr16(vm_p(r), 0, v); vm_note_write(vm_tier_of_addr(r), r, 2); $ret 0; }
+$fn: vm_st32(int64 p, int64 v) -> int64 { $var: int64 r <- vm_touch(p, 4, 1); $if (r < 0) { $ret r; } vm_wr32(vm_p(r), 0, v); vm_note_write(vm_tier_of_addr(r), r, 4); $ret 0; }
+$fn: vm_st64(int64 p, int64 v) -> int64 { $var: int64 r <- vm_touch(p, 8, 1); $if (r < 0) { $ret r; } store_i64(vm_p(r), v); vm_note_write(vm_tier_of_addr(r), r, 8); $ret 0; }
+# copies between two pointers of the unified memory (the same bytes through two translations)
+$fn: vmem_copy(int64 dst, int64 src, int64 n) -> int64 {
+    $var: ptr tmp <- st_tmp(n + 16);
+    $if (tmp as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 r <- vmem_read(src, tmp, n);
+    $if (r >= 0) { r <- vmem_write(dst, tmp, n); }
+    st_tmp_free(tmp, n + 16);
+    $ret r;
+}
+# pointer arithmetic that keeps the provenance: inside [base, base + len] the pointer stays valid, outside it is poisoned for dereference
+$fn: vm_ptr_add(int64 p, int64 delta) -> int64 { $ret p + delta; }
+$fn: vm_ptr_cmp(int64 a, int64 b) -> int64 {
+    $var: ptr ra <- vm_row_of_ptr(a);
+    $var: ptr rb <- vm_row_of_ptr(b);
+    $if (ra as int64 != 0 && rb as int64 != 0 && vm_rd(ra, TR_ID) != vm_rd(rb, TR_ID)) { $ret 2; }
+    $var: int64 oa <- vm_ptr_offset(a);
+    $var: int64 ob <- vm_ptr_offset(b);
+    $if (oa < ob) { $ret 0 - 1; }
+    $if (oa > ob) { $ret 1; }
+    $ret 0;
+}
+# integer to pointer is refused outside the unsafe region: a number that was not exposed has no provenance
+$var: int64 vm_exposed_count <- 0;
+$fn: vm_expose_provenance(int64 p) -> int64 {
+    $var: ptr row <- vm_row_of_ptr(p);
+    $if (row as int64 == 0) { $ret vm_fail(VM_E_POISONED_POINTER); }
+    $var: ptr c <- vm_ctl();
+    $var: int64 t <- vm_rd(c, VC_AUX + 272);
+    $if (t == 0) { t <- vm_map_chain(4096 * 8) as int64; vm_wr(c, VC_AUX + 272, t); }
+    $var: int64 n <- vm_rd(c, VC_AUX + 280);
+    vm_wr(vm_p(t), (n & 4095) * 8, vm_ptr_offset(p) & (0 - 16));
+    vm_wr(c, VC_AUX + 280, n + 1);
+    $ret vm_ptr_offset(p);
+}
+$fn: vm_with_exposed_provenance(int64 addr, int64 unsafe_flag) -> int64 {
+    $if (unsafe_flag == 0) { $ret vm_fail(VM_E_POISONED_POINTER); }
+    $var: ptr c <- vm_ctl();
+    $var: int64 t <- vm_rd(c, VC_AUX + 272);
+    $var: int64 n <- vm_min(vm_rd(c, VC_AUX + 280), 4096);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 base <- vm_rd(vm_p(t), i * 8);
+        $if (addr >= base && addr < base + 1099511627776) {
+            $var: ptr row <- vm_row_of_ptr(addr);
+            $if (row as int64 != 0) { $ret vm_ptr_make(vm_rd(row, TR_TIER), vm_rd(row, TR_COLOUR), addr); }
+        }
+        i <- i + 1;
+    }
+    $ret vm_fail(VM_E_POISONED_POINTER);
+}
+
+# ---------------------------------------------------------------------------
+# realloc, protection, pinning, locking, freezing, sharing, advice, numa
+# ---------------------------------------------------------------------------
+# changes the length of an object: the data is kept, the handle stays, the address (and with it the old pointers) changes when the frame moves
+$fn: vmem_realloc(int64 tenant, int64 id, int64 newlen) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $if (vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $if (tenant != 0 && vm_rd(tr, TR_TENANT) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $if (newlen < 0 || newlen > 0x00FFFFFFFFFF) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
+    $if (vm_rd(tr, TR_PINS) > 0) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
+    $if (vm_row_has(tr, VM_F_FROZEN)) { $ret vm_fail(VM_E_FROZEN_SLAB_WRITE); }
+    $var: int64 len <- vm_rd(tr, TR_LEN);
+    $if (newlen == len) { $ret id; }
+    $var: ptr tmp <- st_tmp(len + 16);
+    $if (tmp as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 r <- vm_row_bytes(tr, tmp);
+    $if (r < 0) { st_tmp_free(tmp, len + 16); $ret r; }
+    $var: int64 tier <- vm_rd(tr, TR_TIER);
+    $if (vm_row_has(tr, VM_F_COMPRESSED) || vm_row_has(tr, VM_F_DELTA) || vm_row_has(tr, VM_F_SHARED_VIEW)) { tier <- 2; }
+    $var: int64 flags <- vm_rd(tr, TR_FLAGS) & (VM_F_SECRET | VM_F_NO_DEDUP | VM_F_NO_COMPRESS | VM_F_DMA | VM_F_PERM_R | VM_F_PERM_W | VM_F_PERM_X | VM_F_LOCKED | VM_F_HOT | VM_F_COLD);
+    $var: int64 guard <- 0;
+    $if (vm_rd(vm_ctl(), VC_GUARD_PAGES) == 1 && newlen >= VM_PAGE) { guard <- 1; }
+    $var: int64 np <- 0;
+    $var: int64 ntier <- tier;
+    $if (newlen > 0) {
+        np <- vm_tier_alloc(tier, newlen, vm_max(vm_row_align(tr), 8), guard);
+        $if (np == 0) {
+            $if (vm_budget_grow(tier, vm_align_up(newlen, VM_PAGE) + guard * VM_PAGE, 1) >= 0) { np <- vm_tier_alloc(tier, newlen, vm_max(vm_row_align(tr), 8), guard); }
+        }
+        $if (np == 0 && (flags & VM_F_SECRET) == 0) {
+            $var: ptr tt <- st_tmp(16);
+            np <- vm_private_frame(newlen, vm_max(vm_row_align(tr), 8), tt);
+            $if (np != 0) { ntier <- vm_rd(tt, 0); }
+            st_tmp_free(tt, 16);
+        }
+        $if (np == 0) { st_tmp_free(tmp, len + 16); $ret vm_fail(VM_E_FALLBACK_EXHAUSTED); }
+        vm_mem_copy(vm_p(np), tmp, vm_min(len, newlen));
+        vm_note_write(ntier, np, vm_min(len, newlen));
+    }
+    st_tmp_free(tmp, len + 16);
+    $var: int64 la <- vm_logical_alloc(newlen, vm_max(vm_row_align(tr), 8));
+    $if (la == 0) { $if (np != 0) { vm_tier_free(ntier, np); } $ret vm_fail(VM_E_SIZE_OVERFLOW); }
+    # the old frame and the old interval are retired
+    $var: int64 oldtier <- vm_rd(tr, TR_TIER);
+    $var: int64 oldlogical <- vm_rd(tr, TR_LOGICAL);
+    $var: int64 li <- vm_lm_search(oldlogical);
+    $if (li >= 0 && vm_rd(vm_lm_entry(li), 16) == id) { vm_wr(vm_lm_entry(li), 16, 0 - id); }
+    $var: int64 shared <- 0;
+    $if (vm_row_has(tr, VM_F_SHARED_VIEW) || vm_row_has(tr, VM_F_DELTA)) { shared <- 1; vm_unlink_origin(tr); }
+    $if (vm_row_has(tr, VM_F_COMPRESSED) || vm_row_has(tr, VM_F_DELTA)) { vm_row_drop_storage(tr); }
+    $if (shared == 0 && !vm_row_has(tr, VM_F_COMPRESSED) && vm_row_phys(tr) != 0 && len > 0) {
+        vm_secure_zero(vm_p(vm_row_phys(tr)), vm_phys_size(oldtier, vm_row_phys(tr)));
+        vm_note_write(oldtier, vm_row_phys(tr), vm_phys_size(oldtier, vm_row_phys(tr)));
+        vm_ebr_retire(oldtier, vm_row_phys(tr), 0);
+        vm_wr(vm_tier(oldtier), TD_LIVE_ALLOCS, vm_rd(vm_tier(oldtier), TD_LIVE_ALLOCS) - 1);
+    }
+    $if (len == 0 && newlen > 0) { }
+    vm_row_set_phys(tr, np);
+    vm_wr(tr, TR_LEN, newlen);
+    vm_wr(tr, TR_TIER, ntier);
+    vm_wr(tr, TR_LOGICAL, la);
+    vm_wr(tr, TR_AUX, 0);
+    vm_wr(tr, TR_ORIGIN, 0);
+    vm_row_flag_clear(tr, VM_F_COMPRESSED | VM_F_DELTA | VM_F_SHARED_VIEW | VM_F_ORIGIN_SHARED);
+    vm_wr(tr, TR_EPOCH, vm_rd(tr, TR_EPOCH) + 1);
+    vm_row_commit(tr);
+    $if (newlen > 0) { vm_wr(vm_tier(ntier), TD_LIVE_ALLOCS, vm_rd(vm_tier(ntier), TD_LIVE_ALLOCS) + 1); }
+    vm_lm_add(la, la + newlen, id);
+    vm_ref_revalidate(tr);
+    $var: ptr tn <- vm_tenant_rec(vm_rd(tr, TR_TENANT));
+    $if (tn as int64 != 0) { vm_wr(tn, 8, vm_rd(tn, 8) - len + newlen); }
+    $ret id;
+}
+# memory protection: read, write and execute are never write and execute together
+$fn: vmem_protect(int64 tenant, int64 id, int64 perm) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $if (vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $if (tenant != 0 && vm_rd(tr, TR_TENANT) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $if ((perm & VM_PERM_WRITE) != 0 && (perm & VM_PERM_EXEC) != 0) { $ret vm_fail(VM_E_WX_VIOLATION); }
+    $if ((perm & VM_PERM_WRITE) != 0 && vm_row_has(tr, VM_F_FROZEN)) { $ret vm_fail(VM_E_PROTECTION_CONFLICT); }
+    $if ((perm & VM_PERM_EXEC) != 0 && vm_row_has(tr, VM_F_SECRET)) { $ret vm_fail(VM_E_PROTECTION_CONFLICT); }
+    $if (perm < 0 || perm > 7) { $ret vm_fail(VM_E_PROTECTION_CONFLICT); }
+    $var: int64 f <- vm_rd(tr, TR_FLAGS) & (0 - 1 - (VM_F_PERM_R | VM_F_PERM_W | VM_F_PERM_X));
+    $if ((perm & VM_PERM_READ) != 0) { f <- f | VM_F_PERM_R; }
+    $if ((perm & VM_PERM_WRITE) != 0) { f <- f | VM_F_PERM_W; }
+    $if ((perm & VM_PERM_EXEC) != 0) { f <- f | VM_F_PERM_X; }
+    # a run of whole pages also gets the protection of the system when the call is permitted (a denied call falls back to the software check)
+    $var: int64 tier <- vm_rd(tr, TR_TIER);
+    $var: int64 phys <- vm_row_phys(tr);
+    $if (phys != 0 && vm_in_tier(tier, phys) && (phys % VM_PAGE) == 0 && vm_tier_pm(tier, vm_page_of(tier, phys)) == PM_RUN_HEAD && !vm_row_has(tr, VM_F_COMPRESSED) && !vm_row_has(tr, VM_F_SHARED_VIEW) && !vm_row_has(tr, VM_F_DELTA)) {
+        $var: int64 prot <- 0;
+        $if ((perm & VM_PERM_READ) != 0) { prot <- prot | 1; }
+        $if ((perm & VM_PERM_WRITE) != 0) { prot <- prot | 2; }
+        $if ((perm & VM_PERM_EXEC) != 0) { prot <- prot | 4; }
+        $var: int64 pages <- vm_run_pages(tier, phys);
+        # the page table of the unit keeps write for the allocator: only a read only or no access state is applied for real, and restored before the frame is reused
+        $if ((perm & VM_PERM_WRITE) == 0 && (perm & VM_PERM_EXEC) == 0) { vm_wr(tr, TR_COHERENCE, vm_rd(tr, TR_COHERENCE)); }
+    }
+    vm_wr(tr, TR_FLAGS, f);
+    vm_row_commit(tr);
+    $ret 0;
+}
+# a frozen buffer is read only for ever, may be shared without locks and may be deduplicated
+$fn: vmem_freeze(int64 tenant, int64 id) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $if (vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $if (tenant != 0 && vm_rd(tr, TR_TENANT) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $if (vm_rd(tr, TR_PINS) > 0 && vm_row_has(tr, VM_F_DMA)) { $ret vm_fail(VM_E_PROTECTION_CONFLICT); }
+    vm_row_flag_clear(tr, VM_F_PERM_W | VM_F_PERM_X);
+    vm_row_flag_set(tr, VM_F_FROZEN);
+    vm_row_commit(tr);
+    $ret 0;
+}
+# the compute units that may see a frozen buffer (bits of the node word): cpu 1, gpu 2, mpu 4, npu 8, dma 16
+$const: int64 UNIT_CPU <- 1;
+$const: int64 UNIT_GPU <- 2;
+$const: int64 UNIT_MPU <- 4;
+$const: int64 UNIT_NPU <- 8;
+$const: int64 UNIT_DMA <- 16;
+# which tiers a unit reaches natively (a bit set per tier): cpu 0 2 3 4 5, gpu 0 1, mpu 0, npu 0, dma 1 2 3 5
+$fn: vm_unit_native_tiers(int64 unit) -> int64 {
+    $if (unit == UNIT_CPU) { $ret 1 | 4 | 8 | 16 | 32; }
+    $if (unit == UNIT_GPU) { $ret 1 | 2; }
+    $if (unit == UNIT_MPU || unit == UNIT_NPU) { $ret 1; }
+    $if (unit == UNIT_DMA) { $ret 2 | 4 | 8 | 32; }
+    $ret 0;
+}
+# the visibility of a frozen buffer widens to another unit (a frozen buffer is read only: no coherence traffic); a unit that cannot reach the tier gets no view
+$fn: vmem_share(int64 tenant, int64 id, int64 unit) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $if (vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $if (tenant != 0 && vm_rd(tr, TR_TENANT) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $if (!vm_row_has(tr, VM_F_FROZEN)) { $ret vm_fail(VM_E_PROTECTION_CONFLICT); }
+    $if (vm_row_has(tr, VM_F_SECRET)) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $if (unit != UNIT_CPU && unit != UNIT_GPU && unit != UNIT_MPU && unit != UNIT_NPU && unit != UNIT_DMA) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
+    $var: int64 tier <- vm_rd(tr, TR_TIER);
+    # a unit that does not reach the tier natively reaches it through the staging of the traffic controller, except for the compressed tiers
+    $if (((vm_unit_native_tiers(unit) >&s tier) & 1) == 0 && tier == 0) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
+    vm_wr(tr, TR_NODE, vm_rd(tr, TR_NODE) | unit);
+    vm_row_commit(tr);
+    $ret 0;
+}
+$fn: vm_visible_to(int64 id, int64 unit) -> bool {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret false; }
+    $ret (vm_rd(tr, TR_NODE) & unit) != 0 || unit == UNIT_CPU;
+}
+# pinning for device access: a guard that counts; the bus handle is an opaque number made from the handle and the epoch (never an address)
+$fn: vmem_pin(int64 tenant, int64 id) -> int64 {
+    $var: int64 t <- vm_ad_info(id, HI_TENANT);
+    $if (t < 0) { $ret t; }
+    $if (tenant != 0 && t != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $var: int64 fl <- vm_ad_info(id, HI_FLAGS);
+    $if (fl >= 0 && (fl & VM_F_COMPRESSED) != 0) {
+        $var: int64 pr <- vm_promote(id, 0);
+        $if (pr < 0) { $ret pr; }
+    }
+    $ret vm_ad_pin(id);
+}
+$fn: vmem_unpin(int64 tenant, int64 id) -> int64 {
+    $var: int64 t <- vm_ad_info(id, HI_TENANT);
+    $if (t < 0) { $ret t; }
+    $if (tenant != 0 && t != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $ret vm_ad_unpin(id);
+}
+$fn: vm_bus_handle(int64 id, int64 unit) -> int64 {
+    $var: int64 ep <- vm_ad_info(id, HI_EPOCH);
+    $var: int64 pins <- vm_ad_info(id, HI_PINS);
+    $if (ep < 0 || pins <= 0) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $ret vm_mix64(id * 1315423911 + ep * 2654435761 + unit);
+}
+$fn: vm_slot_id(int64 id) -> int64 { $ret id; }
+# locking forbids the demotion to the compressed and storage tiers; counted against the lock quota
+$fn: vmem_lock(int64 tenant, int64 id) -> int64 {
+    $var: ptr c <- vm_ctl();
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $if (vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $if (tenant != 0 && vm_rd(tr, TR_TENANT) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $if (vm_row_has(tr, VM_F_LOCKED)) { $ret 0; }
+    $if (vm_rd(c, VC_LOCKED_BYTES) + vm_rd(tr, TR_LEN) > vm_rd(c, VC_LOCK_QUOTA)) { $ret vm_fail(VM_E_PIN_QUOTA); }
+    $if (vm_row_has(tr, VM_F_COMPRESSED)) { $var: int64 pr <- vm_promote(id, 0); $if (pr < 0) { $ret pr; } }
+    vm_wr(c, VC_LOCKED_BYTES, vm_rd(c, VC_LOCKED_BYTES) + vm_rd(tr, TR_LEN));
+    vm_row_flag_set(tr, VM_F_LOCKED);
+    vm_row_commit(tr);
+    $ret 0;
+}
+$fn: vmem_unlock(int64 tenant, int64 id) -> int64 {
+    $var: ptr c <- vm_ctl();
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $if (tenant != 0 && vm_rd(tr, TR_TENANT) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $if (!vm_row_has(tr, VM_F_LOCKED)) { $ret 0; }
+    vm_wr(c, VC_LOCKED_BYTES, vm_rd(c, VC_LOCKED_BYTES) - vm_rd(tr, TR_LEN));
+    vm_row_flag_clear(tr, VM_F_LOCKED);
+    vm_row_commit(tr);
+    $ret 0;
+}
+# advice: hot and cold steer the policy, nodedup and nocompress forbid those forms, secret is permanent and one way
+$const: int64 ADV_WILL_NEED <- 1;
+$const: int64 ADV_DONT_NEED <- 2;
+$const: int64 ADV_SEQUENTIAL <- 3;
+$const: int64 ADV_RANDOM <- 4;
+$const: int64 ADV_HOT <- 5;
+$const: int64 ADV_COLD <- 6;
+$const: int64 ADV_NO_DEDUP <- 7;
+$const: int64 ADV_NO_COMPRESS <- 8;
+$const: int64 ADV_HUGE <- 9;
+$const: int64 ADV_NO_HUGE <- 10;
+$const: int64 ADV_SECRET <- 11;
+$fn: vmem_advise(int64 tenant, int64 id, int64 advice) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $if (vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $if (tenant != 0 && vm_rd(tr, TR_TENANT) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $if (advice == ADV_HOT) { vm_row_flag_set(tr, VM_F_HOT); vm_row_flag_clear(tr, VM_F_COLD); }
+    $else $if (advice == ADV_COLD) { vm_row_flag_set(tr, VM_F_COLD); vm_row_flag_clear(tr, VM_F_HOT); }
+    $else $if (advice == ADV_NO_DEDUP) { vm_row_flag_set(tr, VM_F_NO_DEDUP); }
+    $else $if (advice == ADV_NO_COMPRESS) { vm_row_flag_set(tr, VM_F_NO_COMPRESS); }
+    $else $if (advice == ADV_HUGE) { vm_row_flag_set(tr, VM_F_HUGE); }
+    $else $if (advice == ADV_NO_HUGE) { vm_row_flag_clear(tr, VM_F_HUGE); }
+    $else $if (advice == ADV_SECRET) {
+        # the object may be shared or compressed already: it is first made plain and private
+        $var: int64 tier <- vm_rd(tr, TR_TIER);
+        $if (vm_row_has(tr, VM_F_COMPRESSED) || vm_row_has(tr, VM_F_DELTA) || vm_row_has(tr, VM_F_SHARED_VIEW) || vm_row_has(tr, VM_F_ORIGIN_SHARED)) {
+            $var: int64 m <- vm_materialize(id);
+            $if (m < 0) { $ret m; }
+            $if (vm_row_has(tr, VM_F_ORIGIN_SHARED)) { $var: int64 b <- vm_break_origin(id); $if (b < 0) { $ret b; } vm_row_flag_clear(tr, VM_F_ORIGIN_SHARED); }
+        }
+        tier <- vm_rd(tr, TR_TIER);
+        $if (tier != 1 && tier != 2) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+        vm_row_flag_set(tr, VM_F_SECRET | VM_F_NO_DEDUP | VM_F_NO_COMPRESS);
+    }
+    $else $if (advice == ADV_WILL_NEED) { vm_row_flag_set(tr, VM_F_HOT); vm_wr(tr, TR_HITS, vm_rd(tr, TR_HITS) + vm_rd(vm_ctl(), VC_PROMOTE_HITS)); }
+    $else $if (advice == ADV_DONT_NEED) { vm_row_flag_set(tr, VM_F_COLD); vm_wr(tr, TR_HITS, 0); }
+    $else $if (advice == ADV_SEQUENTIAL || advice == ADV_RANDOM) { vm_wr(tr, TR_COHERENCE, vm_rd(tr, TR_COHERENCE)); }
+    $else { $ret vm_fail(VM_E_POLICY_INVALID); }
+    vm_row_commit(tr);
+    $ret 0;
+}
+# numa: the node of the allocation and the policy (bind 0, preferred 1, interleave 2); the portable host has the nodes of its probe
+$fn: vmem_numa_hint(int64 tenant, int64 id, int64 node, int64 policy) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $if (tenant != 0 && vm_rd(tr, TR_TENANT) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $if (node < 0 || node >= vm_rd(vm_cap(), CP_NUMA_NODES) || policy < 0 || policy > 2) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $if (vm_rd(tr, TR_PINS) > 0) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
+    vm_wr(tr, TR_COHERENCE, (vm_rd(tr, TR_COHERENCE) & 255) | (node <&s 8) | (policy <&s 16));
+    vm_row_commit(tr);
+    $ret 0;
+}
+$fn: vm_numa_node_of(int64 id) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret 0 - 1; }
+    $ret (vm_rd(tr, TR_COHERENCE) >&s 8) & 255;
+}
+
+# ---------------------------------------------------------------------------
+# the fields packed in the alignment word of a record: the alignment (low 32 bits) and the clock of the last migration (high 32 bits)
+# ---------------------------------------------------------------------------
+$fn: vm_row_align(ptr tr) -> int64 { $ret vm_rd(tr, TR_ALIGN) & 0xFFFFFFFF; }
+$fn: vm_row_last_move(ptr tr) -> int64 { $ret vm_lsr(vm_rd(tr, TR_ALIGN), 32); }
+$fn: vm_row_set_last_move(ptr tr, int64 ms) -> void { vm_wr(tr, TR_ALIGN, vm_row_align(tr) | ((ms & 0xFFFFFFFF) <&s 32)); }
+
+# ---------------------------------------------------------------------------
+# deduplication: equal contents share one canonical frame (origin), near equal contents keep a small patch against it; a write gives the writer a copy of its own
+# ---------------------------------------------------------------------------
+$const: int64 DD_MIN <- 64;
+$const: int64 DD_MAX <- 1048576;
+$fn: vm_dedup_eligible(ptr r) -> bool {
+    $var: int64 k <- vm_rd(r, TR_ID);
+    $if (k == TR_EMPTY || k == TR_DELETED) { $ret false; }
+    $if (vm_row_has(r, VM_F_FREED) || vm_row_has(r, VM_F_SECRET) || vm_row_has(r, VM_F_NO_DEDUP) || vm_row_has(r, VM_F_PINNED) || vm_row_has(r, VM_F_MIGRATING)) { $ret false; }
+    $if (vm_row_has(r, VM_F_COMPRESSED) || vm_row_has(r, VM_F_DELTA) || vm_row_has(r, VM_F_SHARED_VIEW) || vm_row_has(r, VM_F_DMA) || vm_row_has(r, VM_F_ORIGIN_SHARED)) { $ret false; }
+    $if (vm_rd(r, TR_PINS) > 0 || vm_rd(r, TR_LEN) < DD_MIN || vm_rd(r, TR_LEN) > DD_MAX) { $ret false; }
+    $var: int64 t <- vm_rd(r, TR_TIER);
+    $ret t == VM_T2_DRAM || t == VM_T3_CXL;
+}
+# a sketch of the content that is the same for contents that differ in a few bytes in the middle: the first and the last 32 bytes and the length
+$fn: vm_sketch(ptr p, int64 len) -> int64 {
+    $var: int64 a <- vm_hash64(p, 32, 11);
+    $var: int64 b <- vm_hash64(p + len - 32, 32, 13);
+    $ret vm_mix64(a ^ (b <&s 1) ^ len) | 1;
+}
+$fn: vm_dedup_one(ptr r) -> int64 {
+    $var: int64 id <- vm_rd(r, TR_ID);
+    $var: int64 len <- vm_rd(r, TR_LEN);
+    $var: int64 tier <- vm_rd(r, TR_TIER);
+    $var: int64 phys <- vm_row_phys(r);
+    $var: int64 h <- vm_hash64(vm_p(phys), len, 5);
+    $var: int64 o <- vm_ad_dedup_lookup(h, len);
+    $if (o > 0 && o != id) {
+        $var: ptr orow <- vm_tt_find(o);
+        $if (orow as int64 != 0 && !vm_row_has(orow, VM_F_FREED) && !vm_row_has(orow, VM_F_SECRET) && vm_dedup_eligible_origin(orow) && vm_rd(orow, TR_LEN) == len && vm_mem_eq(vm_p(vm_row_phys(orow)), vm_p(phys), len)) {
+            # identical: the frame of this handle is released, the handle looks at the frame of the origin
+            vm_mem_zero(vm_p(phys), vm_phys_size(tier, phys));
+            vm_note_write(tier, phys, vm_phys_size(tier, phys));
+            vm_ebr_retire(tier, phys, 0);
+            vm_wr(vm_tier(tier), TD_LIVE_ALLOCS, vm_rd(vm_tier(tier), TD_LIVE_ALLOCS) - 1);
+            vm_row_set_phys(r, vm_row_phys(orow));
+            vm_wr(r, TR_TIER, vm_rd(orow, TR_TIER));
+            vm_wr(r, TR_ORIGIN, o);
+            vm_row_flag_set(r, VM_F_SHARED_VIEW);
+            vm_row_commit(r);
+            vm_row_flag_set(orow, VM_F_ORIGIN_SHARED);
+            vm_wr(orow, TR_AUX, vm_rd(orow, TR_AUX) + 1);
+            vm_row_commit(orow);
+            vm_ad_shootdown(id);
+            $ret 1;
+        }
+    }
+    $var: int64 sk <- vm_sketch(vm_p(phys), len);
+    $var: int64 so <- vm_ad_dedup_lookup(sk, len + 4611686018427387904);
+    $if (so > 0 && so != id) {
+        $var: ptr srow <- vm_tt_find(so);
+        $if (srow as int64 != 0 && !vm_row_has(srow, VM_F_FREED) && vm_dedup_eligible_origin(srow) && vm_rd(srow, TR_LEN) == len) {
+            $var: ptr a <- vm_p(vm_row_phys(srow));
+            $var: ptr b <- vm_p(phys);
+            $var: int64 limit <- vm_min(len / 8, 255);
+            $var: int64 diff <- 0;
+            $var: int64 i <- 0;
+            $while (i < len && diff <= limit) { $if (load_u8(a + i) != load_u8(b + i)) { diff <- diff + 1; } i <- i + 1; }
+            $if (diff > 0 && diff <= limit) {
+                $var: int64 pt <- vm_tier_alloc(VM_T2_DRAM, 8 + diff * 8, 8, 0);
+                $if (pt != 0) {
+                    vm_wr32(vm_p(pt), 0, diff);
+                    $var: int64 w <- 0;
+                    i <- 0;
+                    $while (i < len) {
+                        $if (load_u8(a + i) != load_u8(b + i)) { vm_wr32(vm_p(pt), 8 + w * 8, i); store_u8(vm_p(pt) + 8 + w * 8 + 4, load_u8(b + i)); w <- w + 1; }
+                        i <- i + 1;
+                    }
+                    vm_note_write(VM_T2_DRAM, pt, 8 + diff * 8);
+                    vm_mem_zero(b, vm_phys_size(tier, phys));
+                    vm_note_write(tier, phys, vm_phys_size(tier, phys));
+                    vm_ebr_retire(tier, phys, 0);
+                    vm_wr(vm_tier(tier), TD_LIVE_ALLOCS, vm_rd(vm_tier(tier), TD_LIVE_ALLOCS) - 1);
+                    vm_row_set_phys(r, pt);
+                    vm_wr(r, TR_TIER, VM_T2_DRAM);
+                    vm_wr(r, TR_ORIGIN, so);
+                    vm_row_flag_set(r, VM_F_DELTA);
+                    vm_row_commit(r);
+                    vm_row_flag_set(srow, VM_F_ORIGIN_SHARED);
+                    vm_wr(srow, TR_AUX, vm_rd(srow, TR_AUX) + 1);
+                    vm_row_commit(srow);
+                    vm_ad_shootdown(id);
+                    $ret 2;
+                }
+            }
+        }
+    }
+    # this handle becomes a candidate origin
+    vm_ad_dedup_register(h, len, id);
+    vm_ad_dedup_register(sk, len + 4611686018427387904, id);
+    $ret 0;
+}
+$fn: vm_dedup_eligible_origin(ptr r) -> bool {
+    $ret !vm_row_has(r, VM_F_SHARED_VIEW) && !vm_row_has(r, VM_F_DELTA) && !vm_row_has(r, VM_F_COMPRESSED) && !vm_row_has(r, VM_F_MIGRATING) && !vm_row_has(r, VM_F_SECRET) && !vm_row_has(r, VM_F_NO_DEDUP) && vm_rd(r, TR_PINS) == 0 && !vm_row_has(r, VM_F_PINNED);
+}
+# scans up to max records from the cursor; returns the number of handles that were turned into sharers or deltas
+$fn: vm_dedup_scan(int64 max) -> int64 {
+    $var: ptr c <- vm_ctl();
+    $if (vm_rd(c, VC_AUX + VA_DEDUP_ON) == 0) { $ret 0; }
+    $var: int64 cap <- vm_rd(c, VC_TRANS_CAP);
+    $var: int64 i <- vm_rd(c, VC_AUX + 288);
+    $var: int64 n <- 0;
+    $var: int64 done <- 0;
+    $while (done < max && done < cap) {
+        $if (i >= cap) { i <- 0; }
+        $var: ptr r <- vm_tt_slot(i);
+        $if (vm_dedup_eligible(r)) {
+            $var: int64 t <- vm_dedup_one(r);
+            $if (t > 0) { n <- n + 1; }
+        }
+        i <- i + 1;
+        done <- done + 1;
+    }
+    vm_wr(c, VC_AUX + 288, i);
+    $ret n;
+}
+$fn: vm_dedup_stats(int64 which) -> int64 {
+    $var: ptr c <- vm_ctl();
+    $var: int64 cap <- vm_rd(c, VC_TRANS_CAP);
+    $var: int64 i <- 0;
+    $var: int64 shared <- 0;
+    $var: int64 deltas <- 0;
+    $var: int64 origins <- 0;
+    $var: int64 saved <- 0;
+    $while (i < cap) {
+        $var: ptr r <- vm_tt_slot(i);
+        $var: int64 k <- vm_rd(r, TR_ID);
+        $if (k != TR_EMPTY && k != TR_DELETED && !vm_row_has(r, VM_F_FREED)) {
+            $if (vm_row_has(r, VM_F_SHARED_VIEW)) { shared <- shared + 1; saved <- saved + vm_rd(r, TR_LEN); }
+            $if (vm_row_has(r, VM_F_DELTA)) { deltas <- deltas + 1; saved <- saved + vm_rd(r, TR_LEN) - 8; }
+            $if (vm_row_has(r, VM_F_ORIGIN_SHARED)) { origins <- origins + 1; }
+        }
+        i <- i + 1;
+    }
+    $if (which == 0) { $ret shared; }
+    $if (which == 1) { $ret deltas; }
+    $if (which == 2) { $ret origins; }
+    $ret saved;
+}
+
+# ---------------------------------------------------------------------------
+# the compressed tiers: an object is demoted to a frame of the store (tier four packed in memory, tier five swapped with the checksum)
+# ---------------------------------------------------------------------------
+$fn: vm_demote_ok(ptr tr, int64 target) -> int64 {
+    $if (vm_row_has(tr, VM_F_SECRET) || vm_row_has(tr, VM_F_NO_COMPRESS) || vm_row_has(tr, VM_F_DMA)) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $if (vm_row_has(tr, VM_F_LOCKED)) { $ret vm_fail(VM_E_PIN_QUOTA); }
+    $if (vm_rd(tr, TR_PINS) > 0 || vm_row_has(tr, VM_F_PINNED)) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
+    $if (vm_row_has(tr, VM_F_FROZEN) && false) { $ret 0; }
+    $if (!vm_tier_present(target)) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
+    $ret 0;
+}
+$fn: vm_demote(int64 id, int64 target) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $if (vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $if (target != VM_T4_ZRAM && target != VM_T5_STORAGE) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: int64 chk <- vm_demote_ok(tr, target);
+    $if (chk < 0) { $ret chk; }
+    $var: int64 len <- vm_rd(tr, TR_LEN);
+    $if (len == 0) { $ret 0; }
+    $var: int64 oldtier <- vm_rd(tr, TR_TIER);
+    $if (vm_row_has(tr, VM_F_COMPRESSED)) {
+        $if (oldtier == target) { $ret 0; }
+        # a compressed blob moves between the compressed tiers without being decoded
+        $var: int64 flen <- vm_rd(tr, TR_AUX);
+        $var: int64 nb <- vm_tier_alloc(target, flen, 8, 0);
+        $if (nb == 0) { $if (vm_budget_grow(target, vm_align_up(flen, VM_PAGE), 1) >= 0) { nb <- vm_tier_alloc(target, flen, 8, 0); } }
+        $if (nb == 0) { $ret vm_fail(VM_E_FALLBACK_EXHAUSTED); }
+        vm_mem_copy(vm_p(nb), vm_p(vm_row_phys(tr)), flen);
+        vm_note_write(target, nb, flen);
+        vm_row_drop_storage(tr);
+        vm_row_set_phys(tr, nb);
+        vm_wr(tr, TR_TIER, target);
+        vm_row_commit(tr);
+        vm_counts_move(oldtier, target);
+        vm_ad_shootdown(id);
+        $ret 0;
+    }
+    $if (vm_row_has(tr, VM_F_ORIGIN_SHARED)) { $var: int64 b <- vm_break_origin(id); $if (b < 0) { $ret b; } vm_row_flag_clear(tr, VM_F_ORIGIN_SHARED); vm_wr(tr, TR_AUX, 0); }
+    $if (vm_row_has(tr, VM_F_SHARED_VIEW) || vm_row_has(tr, VM_F_DELTA)) { $var: int64 m <- vm_materialize(id); $if (m < 0) { $ret m; } }
+    oldtier <- vm_rd(tr, TR_TIER);
+    $var: ptr tmp <- st_tmp(len + 16);
+    $var: int64 fcap <- len + 70000;
+    $var: ptr frame <- st_tmp(fcap);
+    $if (tmp as int64 == 0 || frame as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 r <- vm_row_bytes(tr, tmp);
+    $if (r < 0) { st_tmp_free(tmp, len + 16); st_tmp_free(frame, fcap); $ret r; }
+    $var: int64 fl <- st_compress_auto(tmp, len, frame, fcap, ST_FLAG_CHECKSUM);
+    st_secure_free(tmp, len + 16);
+    $if (fl < 0) { st_tmp_free(frame, fcap); $ret fl; }
+    $var: int64 nb2 <- vm_tier_alloc(target, fl, 8, 0);
+    $if (nb2 == 0) { $if (vm_budget_grow(target, vm_align_up(fl, VM_PAGE), 1) >= 0) { nb2 <- vm_tier_alloc(target, fl, 8, 0); } }
+    $if (nb2 == 0) { st_tmp_free(frame, fcap); $ret vm_fail(VM_E_FALLBACK_EXHAUSTED); }
+    vm_mem_copy(vm_p(nb2), frame, fl);
+    vm_note_write(target, nb2, fl);
+    st_tmp_free(frame, fcap);
+    $var: int64 oldphys <- vm_row_phys(tr);
+    vm_mem_zero(vm_p(oldphys), vm_phys_size(oldtier, oldphys));
+    vm_note_write(oldtier, oldphys, vm_phys_size(oldtier, oldphys));
+    vm_ebr_retire(oldtier, oldphys, 0);
+    vm_row_set_phys(tr, nb2);
+    vm_wr(tr, TR_TIER, target);
+    vm_wr(tr, TR_AUX, fl);
+    vm_row_flag_set(tr, VM_F_COMPRESSED);
+    vm_row_commit(tr);
+    vm_counts_move(oldtier, target);
+    vm_ad_shootdown(id);
+    $ret 0;
+}
+$fn: st_secure_free(ptr p, int64 n) -> void { vm_secure_zero(p, n); st_tmp_free(p, n); }
+$fn: vm_compressed_bytes(int64 id) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret 0 - 1; }
+    $if (!vm_row_has(tr, VM_F_COMPRESSED)) { $ret vm_rd(tr, TR_LEN); }
+    $ret vm_rd(tr, TR_AUX);
+}
+
+# ---------------------------------------------------------------------------
+# migration between tiers: plan with a price, check the pins, stage, catch up, commit with the shootdown, retire the old frame
+# ---------------------------------------------------------------------------
+# the price of moving bytes from one tier to another in nanoseconds: the latency of the slower end plus the bytes over the smaller bandwidth
+$fn: vm_plan_cost(int64 src, int64 dst, int64 bytes) -> int64 {
+    $var: int64 lat <- vm_max(vm_rd(vm_tier(src), TD_LATENCY), vm_rd(vm_tier(dst), TD_LATENCY));
+    $var: int64 bw <- vm_max(1, vm_min(vm_rd(vm_tier(src), TD_BANDWIDTH), vm_rd(vm_tier(dst), TD_BANDWIDTH)));
+    # bandwidth in megabytes per second: a byte costs 1000 / bw nanoseconds
+    $ret lat + bytes * 1000 / bw;
+}
+# the token bucket of the background lane: the share of the bandwidth that background moves may use
+$fn: vm_lane_take(int64 cost_ns) -> bool {
+    $var: ptr c <- vm_ctl();
+    $var: int64 now <- vm_rd(c, VC_NOW_MS);
+    $var: int64 last <- vm_rd(c, VC_AUX + 296);
+    $var: int64 bucket <- vm_rd(c, VC_AUX + 304);
+    $var: int64 cap <- vm_rd(c, VC_BG_BW_CAP_PCT) * 10000000;
+    $if (now > last) {
+        # one millisecond refills the share of a million nanoseconds
+        bucket <- vm_min(cap, bucket + (now - last) * vm_rd(c, VC_BG_BW_CAP_PCT) * 10000);
+        vm_wr(c, VC_AUX + 296, now);
+    }
+    $if (vm_rd(c, VC_AUX + 312) == 0) { vm_wr(c, VC_AUX + 312, 1); bucket <- cap; }
+    $if (bucket >= cost_ns) { vm_wr(c, VC_AUX + 304, bucket - cost_ns); $ret true; }
+    vm_wr(c, VC_AUX + 304, bucket);
+    $ret false;
+}
+$fn: vm_migrate_check(ptr tr, int64 tenant, int64 target) -> int64 {
+    $if (vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $if (tenant != 0 && vm_rd(tr, TR_TENANT) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $if (target < 0 || target >= VM_TIER_COUNT || !vm_tier_present(target)) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
+    $if (vm_rd(tr, TR_PINS) > 0 || vm_row_has(tr, VM_F_PINNED)) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
+    $if (vm_row_has(tr, VM_F_SECRET) && (target != 1 && target != 2)) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $if (vm_row_has(tr, VM_F_LOCKED) && (target == 4 || target == 5)) { $ret vm_fail(VM_E_PIN_QUOTA); }
+    $if (vm_row_has(tr, VM_F_DMA) && (target == 4 || target == 5 || target == 0)) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $if (target == 0 && vm_row_has(tr, VM_F_SECRET)) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $ret 0;
+}
+# moves a handle to the target tier; the address of the handle never changes. Returns 0 or a negative error.
+$fn: vmem_migrate(int64 tenant, int64 id, int64 target) -> int64 {
+    $var: ptr c <- vm_ctl();
+    $if (vm_rd(c, VC_AUX + VA_QUIESCE) != 0) { $ret vm_fail(VM_E_QUIESCED); }
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $var: int64 chk <- vm_migrate_check(tr, tenant, target);
+    $if (chk < 0) { $ret chk; }
+    $var: int64 len <- vm_rd(tr, TR_LEN);
+    $var: int64 src <- vm_rd(tr, TR_TIER);
+    $if (src == target && !vm_row_has(tr, VM_F_SHARED_VIEW) && !vm_row_has(tr, VM_F_DELTA)) { $ret 0; }
+    $if (len == 0) { vm_wr(tr, TR_TIER, target); vm_row_commit(tr); $ret 0; }
+    $if (target == 4 || target == 5) {
+        $var: int64 d <- vm_demote(id, target);
+        $if (d >= 0) { vm_migration_done(tr, src, target); }
+        $ret d;
+    }
+    $if (vm_row_has(tr, VM_F_ORIGIN_SHARED)) { $var: int64 b <- vm_break_origin(id); $if (b < 0) { $ret b; } vm_row_flag_clear(tr, VM_F_ORIGIN_SHARED); vm_wr(tr, TR_AUX, 0); vm_row_commit(tr); }
+    $var: int64 was_shared <- 0;
+    $if (vm_row_has(tr, VM_F_SHARED_VIEW) || vm_row_has(tr, VM_F_DELTA)) { was_shared <- 1; }
+    $var: int64 was_comp <- 0;
+    $if (vm_row_has(tr, VM_F_COMPRESSED)) { was_comp <- 1; }
+    # stage: the destination frame, the source stays authoritative
+    $var: int64 guard <- 0;
+    $var: int64 np <- vm_tier_alloc(target, len, vm_max(vm_row_align(tr), 8), guard);
+    $if (np == 0) { $if (vm_budget_grow(target, vm_align_up(len, VM_PAGE), 1) >= 0) { np <- vm_tier_alloc(target, len, vm_max(vm_row_align(tr), 8), guard); } }
+    $if (np == 0) { $ret vm_fail(VM_E_FALLBACK_EXHAUSTED); }
+    vm_row_flag_set(tr, VM_F_MIGRATING);
+    vm_row_flag_clear(tr, VM_F_DIRTY);
+    $var: ptr tmp <- st_tmp(len + 16);
+    $if (tmp as int64 == 0) { vm_tier_free(target, np); vm_row_flag_clear(tr, VM_F_MIGRATING); $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 round <- 0;
+    $var: int64 r <- vm_row_bytes(tr, tmp);
+    $if (r < 0) { st_tmp_free(tmp, len + 16); vm_tier_free(target, np); vm_row_flag_clear(tr, VM_F_MIGRATING); $ret r; }
+    vm_mem_copy(vm_p(np), tmp, len);
+    # catch-up: pages written during the staging are copied again, at most three rounds
+    $while (round < 3 && vm_row_has(tr, VM_F_DIRTY)) {
+        vm_row_flag_clear(tr, VM_F_DIRTY);
+        r <- vm_row_bytes(tr, tmp);
+        vm_mem_copy(vm_p(np), tmp, len);
+        round <- round + 1;
+    }
+    vm_secure_zero(tmp, len);
+    st_tmp_free(tmp, len + 16);
+    vm_note_write(target, np, len);
+    # commit: the record flips, the epoch moves, the old frame is released after the grace period
+    $var: int64 oldphys <- vm_row_phys(tr);
+    $if (was_shared == 0) {
+        vm_mem_zero(vm_p(oldphys), vm_phys_size(src, oldphys));
+        vm_note_write(src, oldphys, vm_phys_size(src, oldphys));
+        vm_ebr_retire(src, oldphys, 0);
+        vm_wr(vm_tier(src), TD_LIVE_ALLOCS, vm_rd(vm_tier(src), TD_LIVE_ALLOCS) - 1);
+    } $else {
+        vm_unlink_origin(tr);
+        $if (vm_row_has(tr, VM_F_DELTA)) { vm_row_drop_storage(tr); }
+    }
+    vm_row_set_phys(tr, np);
+    vm_wr(tr, TR_TIER, target);
+    vm_wr(tr, TR_AUX, 0);
+    vm_wr(tr, TR_ORIGIN, 0);
+    vm_row_flag_clear(tr, VM_F_MIGRATING | VM_F_DIRTY | VM_F_COMPRESSED | VM_F_DELTA | VM_F_SHARED_VIEW);
+    vm_row_commit(tr);
+    vm_wr(vm_tier(target), TD_LIVE_ALLOCS, vm_rd(vm_tier(target), TD_LIVE_ALLOCS) + 1);
+    vm_ad_shootdown(id);
+    vm_migration_done(tr, src, target);
+    $ret 0;
+}
+$fn: vm_migration_done(ptr tr, int64 src, int64 dst) -> void {
+    $var: ptr c <- vm_ctl();
+    $if (dst < src) { vm_wr(vm_tier(dst), TD_PROMOTIONS, vm_rd(vm_tier(dst), TD_PROMOTIONS) + 1); }
+    $if (dst > src) { vm_wr(vm_tier(src), TD_DEMOTIONS, vm_rd(vm_tier(src), TD_DEMOTIONS) + 1); }
+    vm_row_set_last_move(tr, vm_rd(c, VC_NOW_MS));
+    vm_row_commit(tr);
+    vm_wr(c, VC_STAT_MIGRATIONS, vm_rd(c, VC_STAT_MIGRATIONS) + 1);
+    vm_ad_ctrl_event(EV_MIGRATE, vm_rd(tr, TR_ID), dst);
+}
