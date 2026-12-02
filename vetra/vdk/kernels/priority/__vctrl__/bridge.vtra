@@ -1,0 +1,53 @@
+$lang: 6;
+# __vctrl__ bridge for the memory management kernel and the unified memory engine: supervision hooks and the budget surface
+# bound to the controller's function pointer ports. Every adapter is a bounded call returning the callee's typed code.
+$import: ./kernel;
+$import: ../__vmmu__/mmu::{ vmmu_health, vmmu_quiesce, vmmu_drain, vmmu_resume, vmmu_reset, vmmu_on_signal };
+$import: ../../vmem/engine::{ vmem_health, vmem_quiesce, vmem_drain, vmem_resume, vmem_reset, vmem_on_signal, vmem_status };
+$import: ../../vmem/core::{ vmem_set_budget, vmem_budget_stats, vm_rd };
+
+$var: ptr br_vmmu <- 0 as ptr;
+$var: int64 br_vmmu_token <- 0;
+$fn: br_sig(v: int64) -> int64 { $ret v - (v / 4096) * 4096; }
+$fn: vmmu_h(p: int64) -> int64 { $ret vmmu_health(br_vmmu); }
+$fn: vmmu_q(p: int64) -> int64 { $ret vmmu_quiesce(br_vmmu, br_vmmu_token); }
+$fn: vmmu_d(p: int64) -> int64 { $ret vmmu_drain(br_vmmu, br_vmmu_token); }
+$fn: vmmu_r(p: int64) -> int64 { $ret vmmu_resume(br_vmmu, br_vmmu_token); }
+$fn: vmmu_x(p: int64) -> int64 { $ret vmmu_reset(br_vmmu, br_vmmu_token); }
+$fn: vmmu_s(v: int64) -> int64 { $ret vmmu_on_signal(br_vmmu, br_vmmu_token, br_sig(v)); }
+$fn: vmmu_t(p: int64) -> int64 { $ret 0; }
+$fn: bind_vmmu(id: int64, m: ptr, token: int64) -> void {
+    br_vmmu <- m;
+    br_vmmu_token <- token;
+    ctl.party[id].port.health <- vmmu_h; ctl.party[id].port.quiesce <- vmmu_q; ctl.party[id].port.drain <- vmmu_d; ctl.party[id].port.resume <- vmmu_r;
+    ctl.party[id].port.reset <- vmmu_x; ctl.party[id].port.on_signal <- vmmu_s; ctl.party[id].port.status <- vmmu_t;
+    ctl.party[id].port.bound <- 1;
+}
+$fn: vm_h(p: int64) -> int64 { $ret vmem_health(); }
+$fn: vm_q(p: int64) -> int64 { $ret vmem_quiesce(); }
+$fn: vm_d(p: int64) -> int64 { $ret vmem_drain(64); }
+$fn: vm_r(p: int64) -> int64 { $ret vmem_resume(); }
+$fn: vm_x(p: int64) -> int64 { $ret vmem_reset(1); }
+$fn: vm_s(v: int64) -> int64 { $ret vmem_on_signal(br_sig(v)); }
+$fn: vm_t(p: int64) -> int64 { $ret vmem_status(); }
+$fn: bind_vmem(id: int64) -> void {
+    ctl.party[id].port.health <- vm_h; ctl.party[id].port.quiesce <- vm_q; ctl.party[id].port.drain <- vm_d; ctl.party[id].port.resume <- vm_r;
+    ctl.party[id].port.reset <- vm_x; ctl.party[id].port.on_signal <- vm_s; ctl.party[id].port.status <- vm_t;
+    ctl.party[id].port.bound <- 1;
+}
+# the budget surface: set_budget(tier, device, bytes) and budget_stats(tier, device, which)
+$fn: vm_set(tier: int64, dev: int64, bytes: int64) -> int64 { $ret vmem_set_budget(tier, bytes, 0, 0, 0, 0, 0 - 1); }
+$fn: vm_stat(tier: int64, dev: int64, which: int64) -> int64 {
+    $var: Arr[int64:24] buf;
+    $var: ptr b <- (&buf) as ptr;
+    $if (vmem_budget_stats(tier, b) != 0) { $ret 0 - 1; }
+    $if (which == STAT_CURRENT) { $ret vm_rd(b, 8); }
+    $if (which == STAT_USED) { $ret vm_rd(b, 16); }
+    $if (which == STAT_MAX) { $ret vm_rd(b, 120); }
+    $ret vm_rd(b, 32);
+}
+$fn: bind_budget_port() -> void {
+    ctl.port.set_budget <- vm_set;
+    ctl.port.budget_stats <- vm_stat;
+    ctl.port.bound <- 1;
+}

@@ -1,0 +1,34 @@
+$lang: 6;
+$privilege: ring0;
+# __vctrl__ bridge for the pipeline kernel: its supervision hooks (they take the current tick) bound to the controller's function pointer ports.
+$import: ./kernel;
+$import: ../__pipeline__/executor::{ sup_health, sup_quiesce_begin, sup_drain_begin, sup_resume, sup_reset, sup_on_signal };
+
+$fn: pl_sig(v: int64) -> int64 { $ret v - (v / 4096) * 4096; }
+$fn: pl_h(p: int64) -> int64 { $ret sup_health(ctl.tick as uint64) as int64; }
+$fn: pl_q(p: int64) -> int64 { $ret sup_quiesce_begin(ctl.tick as uint64, (ctl.tick + 8) as uint64); }
+$fn: pl_d(p: int64) -> int64 { $ret sup_drain_begin(ctl.tick as uint64, 0 as uint64); }
+$fn: pl_r(p: int64) -> int64 { $ret sup_resume(ctl.tick as uint64); }
+$fn: pl_x(p: int64) -> int64 { $ret sup_reset(ctl.tick as uint64) as int64; }
+$fn: pl_s(v: int64) -> int64 { $ret sup_on_signal(pl_sig(v) as uint64, ctl.tick as uint64); }
+$fn: pl_t(p: int64) -> int64 { $ret 0; }
+$fn: bind_pipeline(id: int64) -> void {
+    ctl.party[id].port.health <- pl_h; ctl.party[id].port.quiesce <- pl_q; ctl.party[id].port.drain <- pl_d; ctl.party[id].port.resume <- pl_r;
+    ctl.party[id].port.reset <- pl_x; ctl.party[id].port.on_signal <- pl_s; ctl.party[id].port.status <- pl_t;
+    ctl.party[id].port.bound <- 1;
+}
+# a decision is checked with the controller's own verifier and written as the flat record that the table's controller module takes
+$var: Arr[int64:48] br_rec;
+$fn: br_record_ptr() -> ptr { $ret (&br_rec) as ptr; }
+$fn: br_record(d: &mut Decision) -> int64 {
+    $if (ctl.verify_decision(d, ctl.epoch) != 0) { $ret ERR_UC_KERNEL_SIGNATURE; }
+    $var: int64 n <- min_i(d.nres, 8);
+    $var: int64 np <- min_i(d.nprefetch, 8);
+    $for (i in 0..48) { br_rec[i] <- 0; }
+    br_rec[0] <- d.epoch; br_rec[1] <- d.work_id; br_rec[2] <- d.seq; br_rec[3] <- n; br_rec[4] <- np;
+    $for (k in 0..n) {
+        br_rec[5 + k * 4] <- d.res_ext[k]; br_rec[6 + k * 4] <- d.res_state[k]; br_rec[7 + k * 4] <- d.res_dev[k]; br_rec[8 + k * 4] <- d.res_how[k];
+    }
+    $for (k in 0..np) { br_rec[37 + k] <- d.prefetch[k]; }
+    $ret 0;
+}
