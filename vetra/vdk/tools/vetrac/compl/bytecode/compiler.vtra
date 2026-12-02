@@ -4112,10 +4112,41 @@ $fn: float_combine(ptr cx, int64 op) -> void {
 }
 
 # left operand in the L slots, right operand in the result slots; the result goes to the result slots
+# the text of an operator for $operator methods (0 when the operation has none)
+$fn: op_text(int64 op) -> ptr {
+    $if (op == VO_ADD) { $ret "+"; }
+    $if (op == VO_SUB) { $ret "-"; }
+    $if (op == VO_MUL) { $ret "*"; }
+    $if (op == VO_DIV) { $ret "/"; }
+    $if (op == VO_REM) { $ret "%"; }
+    $if (op == VO_EQ) { $ret "=="; }
+    $if (op == VO_NE) { $ret "!="; }
+    $if (op == VO_AND) { $ret "&"; }
+    $if (op == VO_OR) { $ret "|"; }
+    $if (op == VO_XOR) { $ret "^"; }
+    $ret 0 as ptr;
+}
 $fn: combine(ptr cx, int64 op) -> void {
     $var: int64 lt <- rd(cx, P_L_T);
     $var: int64 rt <- rd(cx, P_T);
     $if (lt == T_ERR || rt == T_ERR) { p_err(cx); $ret; }
+    $if (lt >= T_USER && ty_is_struct(cx, lt) && rd(cx, P_L_K) == 2) {
+        # an operator defined for the type: a method named by the operator ("+" ...) takes the right operand
+        $var: ptr otx <- op_text(op);
+        $if (otx as int64 != 0) {
+            $var: int64 omf <- find_method(cx, lt, otx, str_len(otx));
+            $if (omf >= 0 && rd(fn_rec(cx, omf), 24) == 2) {
+                $var: ptr ofr <- fn_rec(cx, omf);
+                $var: ptr oregs <- arena_alloc(cx, 32);
+                wr(oregs, 0, rd(cx, P_L_V));
+                $if (!coerce(cx, fn_ptype(ofr, 1))) { $ret; }
+                $if (ty_is_aggr(cx, fn_ptype(ofr, 1))) { wr(oregs, 8, agg_copy(cx)); } $else { wr(oregs, 8, mat(cx)); }
+                wr(ofr, 184, 1);
+                emit_call(cx, omf, oregs, rd(cx, V_SRCOFF));
+                $ret;
+            }
+        }
+    }
     $if (op >= MS_LL) { multi_scale(cx, op); $ret; }
     $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && op == VO_FDIV) { op <- VO_DIV; }
     $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && op == VO_SUB && rt == T_PTR && lt != T_PTR) {
@@ -5828,6 +5859,20 @@ $fn: parse_path_tid(ptr cx, int64 tid, int64 at) -> void {
         $ret;
     }
     $var: int64 fi <- find_method(cx, tid, mp, ml);
+    $if (fi < 0) {
+        # an associated constant Type::NAME
+        $var: ptr ctn <- ty_display(cx, tid);
+        $var: int64 ctl <- str_len(ctn);
+        $var: ptr cfull <- arena_alloc(cx, ctl + ml + 4);
+        mem_copy(cfull, ctn, ctl); mem_copy(cfull + ctl, "::", 2); mem_copy(cfull + ctl + 2, mp, ml);
+        $var: int64 cci <- const_find_mod(cx, cfull, ctl + 2 + ml, rd(ty_rec(cx, tid), 80));
+        $if (cci >= 0) {
+            $var: ptr ccr <- const_rec(cx, cci);
+            p_set(cx, 0, rd(ccr, 16), rd(ccr, 24));
+            wr(cx, P_BIG, rd(ccr, 40));
+            $ret;
+        }
+    }
     $if (fi < 0) { diag_emit(cx, E_UNKNOWN_NAME, mat_, "associated function"); p_err(cx); $ret; }
     $if (!tok_is_op(cx, op1(40))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "("); p_err(cx); $ret; }
     parse_call(cx, fi, mat_);
@@ -7080,6 +7125,7 @@ $fn: if_else_follows(ptr cx) -> bool {
     $ret r;
 }
 $fn: stmt_if(ptr cx) -> void {
+    $if (at_word(cx, "$comptime")) { lex_next(cx); }
     $var: int64 c <- cond_expr(cx);
     $var: int64 lelse <- vir_new_label(cx);
     $if (c != 0) { vir_emit(cx, VO_BRZ | ((T_BOOL) <&s 8), 0, c, 0, lelse); }
@@ -9206,7 +9252,7 @@ $fn: parse_top_level(ptr cx) -> void {
             end_stmt(cx);
             $continue;
         }
-        $if (at_word(cx, "$async")) { lex_next(cx); $continue; }
+        $if (at_word(cx, "$async") || at_word(cx, "$comptime")) { lex_next(cx); $continue; }
         $if (at_word(cx, "$dec")) { decl_decorator(cx); $continue; }
         $if (at_word(cx, "$module")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
         $if (at_word(cx, "$stmac")) { decl_stmac(cx); $continue; }
@@ -9327,10 +9373,35 @@ $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
         $if (at_word(cx, "$@")) { decorated_function(cx, prescan_mode); $continue; }
-        $if (at_word(cx, "$async")) { lex_next(cx); $continue; }
-        $if (at_decl(cx, "$fn") || at_word(cx, "$mtd") || at_word(cx, "$method")) {
+        $if (at_word(cx, "$async") || at_word(cx, "$comptime")) { lex_next(cx); $continue; }
+        $if (at_word(cx, "$const")) {
+            # an associated constant: "$const NAME: Type = value;" is the constant "Type::NAME"
+            lex_next(cx);
+            $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a constant name"); sync_stmt(cx); end_stmt(cx); $continue; }
+            $var: ptr acn <- tok_ptr(cx);
+            $var: int64 acl <- tok_len(cx);
+            lex_next(cx);
+            accept_op(cx, op1(58));
+            $var: int64 acty <- parse_type(cx);
+            $if (tok_is_op(cx, op1(61)) || tok_is_op(cx, op2(60, 45))) {
+                lex_next(cx);
+                wr(cx, P_CTX, 1);
+                parse_expr(cx);
+                $if (prescan_mode == 1 && acty != T_ERR && rd(cx, P_T) != T_ERR && coerce(cx, acty) && rd(cx, P_K) == 0) {
+                    $var: ptr tdn <- ty_display(cx, tid);
+                    $var: int64 tdl <- str_len(tdn);
+                    $var: ptr full <- perm_alloc(cx, tdl + acl + 4);
+                    mem_copy(full, tdn, tdl); mem_copy(full + tdl, "::", 2); mem_copy(full + tdl + 2, acn, acl);
+                    $if (const_find_mod(cx, full, tdl + 2 + acl, rd(cx, P_MOD)) < 0) { const_add(cx, full, tdl + 2 + acl, acty, rd(cx, P_V), rd(cx, P_BIG)); }
+                }
+                wr(cx, P_CTX, 0);
+            }
+            end_stmt(cx);
+            $continue;
+        }
+        $if (at_decl(cx, "$fn") || at_word(cx, "$mtd") || at_word(cx, "$method") || at_word(cx, "$operator")) {
             $var: int64 is_mtd <- 0;
-            $if (at_word(cx, "$mtd") || at_word(cx, "$method")) { is_mtd <- 1; }
+            $if (at_word(cx, "$mtd") || at_word(cx, "$method") || at_word(cx, "$operator")) { is_mtd <- 1; }
             lex_next(cx); accept_op(cx, op1(58));
             wr(cx, P_MTD, is_mtd);
             $if (prescan_mode == 1) {
@@ -9587,7 +9658,7 @@ $fn: dec_find(ptr cx, ptr name, int64 len) -> int64 {
 $fn: dec_specs(ptr cx, ptr specs) -> int64 {
     $var: int64 n <- 0;
     $while (at_word(cx, "$@") || at_word(cx, "$async")) {
-        $if (at_word(cx, "$async")) { lex_next(cx); $continue; }
+        $if (at_word(cx, "$async") || at_word(cx, "$comptime")) { lex_next(cx); $continue; }
         $var: int64 at <- rd(cx, L_START);
         lex_next(cx);
         $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a decorator name"); $ret 0 - 1; }
