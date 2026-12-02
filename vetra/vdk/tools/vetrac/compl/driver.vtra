@@ -39,6 +39,7 @@ $fn: target_name(int64 t) -> ptr {
 $fn: driver_usage() -> void {
     out_str(2, "usage: compl [options] input.vtra -o output\n");
     out_str(2, "  --test                   add a main that runs the test blocks\n");
+    out_str(2, "  --privilege=off          test and loader mode (alias --no-privilege-check): privilege lattice errors become warnings; not for production images\n");
     out_str(2, "  --poison                 fill every stack frame with 0xAB at function entry (finds slots read before they are written)\n");
     out_str(2, "  -o file                  output file\n  --target=name            x86_64-linux (default)\n  -O0 .. -O3               optimisation level\n");
     out_str(2, "  --profile=dev|release    checks of the generated code\n  --check                  compile and check, write nothing\n  --ssa                    block parameters from the frame slots\n");
@@ -165,6 +166,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $else $if (name_is(arg, str_len(arg), "--profile=release")) { wr(cx, P_DEV, 0); }
         $else $if (name_is(arg, str_len(arg), "--profile=dev")) { wr(cx, P_DEV, 1); }
         $else $if (name_is(arg, str_len(arg), "--check")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_CHECK); }
+        $else $if (name_is(arg, str_len(arg), "--privilege=off") || name_is(arg, str_len(arg), "--no-privilege-check")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_NOPRIV); }
         $else $if (name_is(arg, str_len(arg), "--poison")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_POISON); }
         $else $if (name_is(arg, str_len(arg), "--test")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_TEST); }
         $else $if (name_is(arg, str_len(arg), "--help") || name_is(arg, str_len(arg), "-h")) { driver_usage(); $ret 0; }
@@ -235,6 +237,8 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     k <- 0;
     $while (k < nm) { mod_select(cx, k); prescan_sigs(cx); k <- k + 1; }
     vbf_begin(cx);
+    # the image was built without the privilege lattice check: a marker string in the data lets a verifier refuse it for sealed or production use
+    $if ((rd(cx, C_FLAGS) & F_NOPRIV) != 0) { str_pool_add(cx, "VETRA-PRIVILEGE-CHECK-OFF", 25); }
     k <- 0;
     $while (k < rd(cx, M_NORDER)) { mod_select(cx, rd(rd(cx, M_ORDER) as ptr, k * 8)); parse_top_level(cx); k <- k + 1; }
     compile_instances(cx);

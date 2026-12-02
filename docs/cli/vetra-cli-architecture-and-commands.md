@@ -1248,3 +1248,13 @@ vetra inspect <file> [--json]       # sniffs the magic and dispatches; read-only
 All other conventions used in Sections 7 and 8 keep the ids of their owners (`R6-VVM-nn`, `R6-VRE-nn`, `R6-VDK-nn`, `R7-SEAL-nn`, `R8-VBF-nn`, `R10-DCV-nn`).
 
 > **PENDING (vpi facade commands)**: `vetra pkg facades`, the `--to-vpi` rewrite and the `src/vpi.vtra` library template are proposals of [`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md) Section 10.10; the owner has not fixed their spelling. `vetra check --verify-scaffolding` and `vetra lint` report the `ERR_PKG_VPI_*` / `WARN_PKG_VPI_*` ids of that section.
+
+## Compiler options for loaders and tests: `--privilege=off`, `--poison`, `--test`
+
+The main compiler (`compl`) accepts three options that are not part of a normal build:
+
+| Option | Meaning |
+| :--- | :--- |
+| `--privilege=off` (alias `--no-privilege-check`) | **Test and loader mode, not for production images.** The privilege lattice diagnostics (`E11330` call across the lattice, `E11331` system call at ring zero, `E11332` ring-zero recursion) are reported as warnings and the program is compiled as one image (a ring-zero boot function may be called by user code in the same program). The produced image contains the marker string `VETRA-PRIVILEGE-CHECK-OFF` in its data so that a verifier can refuse it for sealed or production use. |
+| `--poison` | At every function entry the stack frame is filled with `0xAB` bytes, so that a slot read before it is written fails repeatably. For test runs only. |
+| `--test` | Adds a `main` that runs every `$test` block in source order; a failed `assert` exits with 101. |

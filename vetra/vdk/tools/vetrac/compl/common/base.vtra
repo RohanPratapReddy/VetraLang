@@ -261,6 +261,7 @@ $const: int64 F_LIB <- 16;
 $const: int64 F_STATS <- 32;
 $const: int64 F_SEED <- 64;
 $const: int64 F_POISON <- 512;
+$const: int64 F_NOPRIV <- 1024;
 $const: int64 P_SEEN_DECL <- 1912;
 $const: int64 P_LAMBDA <- 1920;
 $const: int64 Y_LOC_BASE <- 1928;
@@ -421,12 +422,16 @@ $fn: diag_col(ptr cx, int64 off) -> int64 {
 # file:line:col: error[Ennnn]: text (detail)
 $fn: diag_emit(ptr cx, int64 code, int64 off, ptr detail) -> void {
     $if (rd(cx, C_QUIET) == 1) { $ret; }
-    wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1);
+    # --privilege=off (loaders and tests): the privilege lattice diagnostics are warnings
+    $var: int64 is_warn <- 0;
+    $if ((rd(cx, C_FLAGS) & F_NOPRIV) != 0 && code >= 11330 && code <= 11332) { is_warn <- 1; }
+    $if (is_warn == 0) { wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1); }
     $var: ptr f <- rd(cx, C_FILE) as ptr;
     $if (f as int64 != 0) { out_str(2, f); }
     out_str(2, ":");
     out_dec(cx, 2, diag_line(cx, off)); out_str(2, ":"); out_dec(cx, 2, diag_col(cx, off));
-    out_str(2, ": error[E"); out_dec(cx, 2, code); out_str(2, "]: ");
+    $if (is_warn == 1) { out_str(2, ": warning[E"); } $else { out_str(2, ": error[E"); }
+    out_dec(cx, 2, code); out_str(2, "]: ");
     out_str(2, diag_text(code));
     $if (detail as int64 != 0) { out_str(2, " ("); out_str(2, detail); out_str(2, ")"); }
     out_str(2, "\n");
