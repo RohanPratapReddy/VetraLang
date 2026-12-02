@@ -2588,16 +2588,28 @@ $fn: fl_instr(ptr fx, int64 i) -> int64 {
     $else $if (op == VO_AGGGET || op == VO_AGGPUT) {
         # a field of a struct or array value: the whole value is loaded from memory, a field is extracted (or replaced and the result stored)
         $var: ptr gl <- fl_args(fx, 0, b, i);
-        $var: int64 gst <- imm >&s 13;
-        $var: int64 gix <- (imm >&s 1) & 4095;
+        $var: int64 gst <- imm >&s 14;
+        $var: int64 gix <- (imm >&s 2) & 4095;
+        $var: int64 gmode <- imm & 3;
         $var: int64 gty <- fl_agg(fx, gst);
+        $var: ptr grec <- ty_rec(rd(fx, 80) as ptr, gst);
+        $var: int64 gft <- rd(grec, 40);
+        $if (ty_kind(rd(fx, 80) as ptr, gst) == TK_STRUCT) { gft <- rd(rd(grec, 40) as ptr, gix * 48 + 16); }
+        $var: bool gfa <- ty_is_aggr(rd(fx, 80) as ptr, gft);
         $if (op == VO_AGGGET) {
             $var: int64 gld <- fl_e(fx, 0x88, gty, rd(gl, 8), 0, 15);
             h <- fl_e(fx, 0xBB, 0, gld, 0, gix);
             wr(fl_rec(fx, h), 64, ty);
+        } $else $if (gmode == 2) {
+            $var: int64 gld3 <- fl_e(fx, 0x88, gty, rd(gl, 16), 0, 15);
+            $var: int64 gex <- fl_e(fx, 0xBB, 0, gld3, 0, gix);
+            fl_e(fx, 0x89, 0, gex, rd(gl, 8), 15);
+            $ret 0;
         } $else {
             $var: int64 gld2 <- fl_e(fx, 0x88, gty, rd(gl, 16), 0, 15);
-            $var: int64 gin <- fl_e(fx, 0xBC, 0, gld2, rd(gl, 24), gix);
+            $var: int64 gval <- rd(gl, 24);
+            $if (gfa) { gval <- fl_e(fx, 0x88, fl_agg_el(fx, gft), gval, 0, 15); }
+            $var: int64 gin <- fl_e(fx, 0xBC, 0, gld2, gval, gix);
             fl_e(fx, 0x89, 0, gin, rd(gl, 8), 15);
             $ret 0;
         }

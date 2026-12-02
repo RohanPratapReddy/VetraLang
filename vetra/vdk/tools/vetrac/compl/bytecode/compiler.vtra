@@ -4865,9 +4865,8 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
         $if (aix < 0 || aix >= rd(arec, 48) || aix >= 4096) { diag_emit(cx, E_BAD_OPERAND, at, "field index out of range"); skip_group(cx); p_err(cx); $ret; }
         $var: int64 aft <- rd(arec, 40);
         $if (ak == TK_STRUCT) { aft <- rd(rd(arec, 40) as ptr, aix * 48 + 16); }
-        $if (ty_is_aggr(cx, aft)) { diag_emit(cx, E_TYPE_MISMATCH, at, "a scalar field (use the field access for nested aggregates)"); skip_group(cx); p_err(cx); $ret; }
         $var: int64 afm <- ty_mach(cx, aft);
-        $var: int64 aimm <- (ast * 4096 + aix) * 2;
+        $var: int64 aimm <- (ast * 4096 + aix) * 4;
         $if (kind == 1202) {
             $if (!expect_op(cx, op1(44), ",")) { p_err(cx); $ret; }
             parse_expr_want(cx, aft);
@@ -4880,6 +4879,13 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
             vir_emit(cx, VO_ARG | (afm <&s 8), 0, avv, 0, 2);
             vir_emit(cx, VO_AGGPUT | (T_U8 <&s 8), 0, 0, 3, aimm + 1);
             p_set(cx, 2, ast, adst);
+        } $else $if (ty_is_aggr(cx, aft)) {
+            $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+            $var: int64 agd <- new_region_addr(cx, aft);
+            vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, agd, 0, 0);
+            vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, asp, 0, 1);
+            vir_emit(cx, VO_AGGPUT | (T_U8 <&s 8), 0, 0, 2, aimm + 2);
+            p_set(cx, 2, aft, agd);
         } $else {
             $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
             vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, asp, 0, 0);
@@ -6718,15 +6724,27 @@ $fn: exc_payload(ptr cx) -> int64 {
     $ret rd(cx, C_EXCP) - 1;
 }
 $fn: dfr_rec(ptr cx, int64 i) -> ptr {
-    $if (rd(cx, C_DFR) == 0) { wr(cx, C_DFR, perm_alloc(cx, DFR_MAX * 32) as int64); }
-    $ret (rd(cx, C_DFR) + i * 32) as ptr;
+    $if (rd(cx, C_DFR) == 0) { wr(cx, C_DFR, perm_alloc(cx, DFR_MAX * 48) as int64); }
+    $ret (rd(cx, C_DFR) + i * 48) as ptr;
 }
 # an entry: 0 saved lexer state of the statement (0 for a $try), 8 the label of its handler
 $fn: dfr_push(ptr cx, int64 sv, int64 lpad) -> void {
     $var: int64 n <- rd(cx, C_NDFR);
     $if (n >= DFR_MAX) { diag_emit(cx, E_NESTING, rd(cx, L_START), "$defer or $try regions"); $sys_exit(1); }
-    wr(dfr_rec(cx, n), 0, sv); wr(dfr_rec(cx, n), 8, lpad);
+    wr(dfr_rec(cx, n), 0, sv); wr(dfr_rec(cx, n), 8, lpad); wr(dfr_rec(cx, n), 16, 0);
     wr(cx, C_NDFR, n + 1);
+}
+# the action of an entry: the statement of a $defer, or the call of the drop method of an object (entry fields 16: function index plus one, 24: region, 32: slots)
+$fn: dfr_run(ptr cx, ptr e) -> void {
+    $if (rd(e, 16) != 0) {
+        $var: int64 dfi <- rd(e, 16) - 1;
+        $var: int64 dad <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, rd(e, 32), rd(e, 24));
+        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, dad, 0, 0);
+        wr(fn_rec(cx, dfi), 184, 1);
+        vir_def(cx, VO_CALL | (T_VOID <&s 8), T_VOID, 0, 1, dfi);
+        $ret;
+    }
+    dfr_stmt(cx, rd(e, 0) as ptr);
 }
 # the statement of a deferred entry, compiled where it is used (the lexer is saved around it)
 $fn: dfr_stmt(ptr cx, ptr sv) -> void {
@@ -6744,9 +6762,9 @@ $fn: dfr_unwind(ptr cx, int64 to) -> void {
     $while (i >= to) {
         vir_emit(cx, VO_TRYEND | ((0) <&s 8), 0, 0, 0, 0);
         $var: ptr e <- dfr_rec(cx, i);
-        $if (rd(e, 0) != 0) {
+        $if (rd(e, 0) != 0 || rd(e, 16) != 0) {
             wr(cx, C_NDFR, i);
-            dfr_stmt(cx, rd(e, 0) as ptr);
+            dfr_run(cx, e);
         }
         i <- i - 1;
     }
@@ -6773,7 +6791,7 @@ $fn: dfr_block_end(ptr cx, int64 mark) -> void {
         $var: int64 lpad <- rd(e, 8);
         $var: int64 lend <- vir_new_label(cx);
         vir_emit(cx, VO_TRYEND | ((0) <&s 8), 0, 0, 0, 0);
-        $if (reach == 1) { dfr_stmt(cx, svi as ptr); vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lend); }
+        $if (reach == 1) { dfr_run(cx, e); vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lend); }
         vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lpad);
         $var: int64 kind <- vir_def(cx, VO_CATCH | ((T_I64) <&s 8), T_I64, 0, 0, 0);
         $var: int64 ga <- vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, pay);
@@ -6782,7 +6800,7 @@ $fn: dfr_block_end(ptr cx, int64 mark) -> void {
         $var: int64 ps <- vir_new_slot(cx, T_I64);
         vir_emit(cx, VO_STLOC | ((T_I64) <&s 8), 0, kind, 0, ks);
         vir_emit(cx, VO_STLOC | ((T_I64) <&s 8), 0, pv, 0, ps);
-        dfr_stmt(cx, svi as ptr);
+        dfr_run(cx, e);
         $var: int64 pv2 <- vir_def(cx, VO_LDLOC | (T_I64 <&s 8), T_I64, 0, 0, ps);
         $var: int64 ga2 <- vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, pay);
         vir_emit(cx, VO_STORE | (T_I64 <&s 8), 0, ga2, pv2, 0);
@@ -6998,6 +7016,24 @@ $fn: stmt_ret(ptr cx) -> void {
     end_stmt(cx);
 }
 
+# an object whose type has a method drop() -> void is dropped when its scope is left, by the end of the block, $ret, $break, $continue and by an exception, after the
+# later objects and $defer statements (the region of the variable is `region`)
+$fn: drop_register(ptr cx, int64 ty, int64 region) -> void {
+    $if (!(ty_kind(cx, ty) == TK_STRUCT)) { $ret; }
+    $var: int64 dm <- find_method(cx, ty, "drop", 4);
+    $if (dm < 0) { $ret; }
+    $var: ptr dfr <- fn_rec(cx, dm);
+    $if (rd(dfr, 24) != 1 || rd(dfr, 16) != T_VOID) { $ret; }
+    wr(cx, C_EXC, 1);
+    exc_payload(cx);
+    $var: int64 dl <- vir_new_label(cx);
+    vir_emit(cx, VO_TRY | ((0) <&s 8), 0, 0, 0, dl);
+    dfr_push(cx, 0, dl);
+    $var: ptr de <- dfr_rec(cx, rd(cx, C_NDFR) - 1);
+    $var: int64 dns <- (ty_size_of(cx, ty) + 7) / 8;
+    $if (dns < 1) { dns <- 1; }
+    wr(de, 16, dm + 1); wr(de, 24, region); wr(de, 32, dns);
+}
 $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     lex_next(cx);
     accept_op(cx, op1(58));
@@ -7045,6 +7081,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $if (li < 0 || slot < 0) { diag_emit(cx, E_TOO_MANY_LOCALS, at, 0); }
     $else {
         wr(loc_rec(cx, li), 24, slot);
+        $if (region >= 0 && ty >= T_USER && is_const == 0) { drop_register(cx, ty, region); }
         $if (val != 0 && ty != T_ERR && region < 0) { vir_emit(cx, VO_STLOC | ((ty) <&s 8), 0, val, 0, slot); }
         $if (decl_bslot >= 0 && ty != T_ERR && ty_is_ref(cx, ty)) { bor_add(cx, slot, decl_bslot, decl_bmut); }
     }
