@@ -1,20 +1,56 @@
 $lang: 6;
 # ============================================================================
 # PACKAGE FACADE (vetra/vdk/kernels/priority/__pipeline__/vpi.vtra)
+# __pipeline__: the supervisory waitlist and the worker scheduler of ring zero.
+#   kernel    the waitlist: lanes, segments, tasks, dependencies, top half, rate limiter, sizing, wire words, supervisory machine
+#   executor  the worker scheduler: routines, workers, stealing, timers, handles, channels, select, elastic pools, supervision hooks (health, quiesce,
+#             drain, resume, reset, on_signal, status), signed orders, fallback engine, shutdown
+#   routing   the command packets, queues, capability tokens, work item machines, completions
+#   dunder    ring zero boot and the kernel word dispatch of dunder 0x0103
+#   port      the user layer handle PipelineKernel that the fabric holds
 # ============================================================================
 
 $pub $module: kernel;
+$pub $module: executor;
+$pub $module: routing;
+$pub $module: dunder;
+$pub $module: port;
+$import: ../registry::{ DunderError, Phase0DunderRegistry, Phase0DunderEntry };
+$import: ./port::{ pipeline_entry, pipeline_published, pipeline_out };
 
 $const: str PIPELINE_KERNEL_PKG_NAME <- "vdk_kernels_priority_pipeline";
-$const: uint32 PIPELINE_KERNEL_PKG_REEXPORT_COUNT <- 12;
 
-$import: ./kernel::{
-    PipelineLane, PipelinePriority, PipelineHalf, PipelineSlot, PipelineDepEdge,
-    PipelineKernel, $state_pl_uninitialized, $state_pl_top_half_commit,
-    $state_pl_waitlist_parked, $state_pl_bottom_half_run, $state_pl_frozen,
-    pipeline_supervisory_fsm
-};
+
+# the handle that the fabric holds (user layer); dispatch goes through the entry that dunder.vtra publishes in port.vtra
+$struct: PipelineKernel {
+    int64 dispatches;
+    int64 refused;
+}
+
+$impl: PipelineKernel {
+    $fn: bootstrap_singleton(reg: Phase0DunderRegistry) -> Result[PipelineKernel, DunderError] {
+        $match: reg.bind_singleton("__pipeline__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => { $ret Result[PipelineKernel, DunderError]::Err(e); },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $if (pipeline_published == 0) { $ret Result[PipelineKernel, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER); }
+        $var: PipelineKernel k;
+        k.dispatches <- 0;
+        k.refused <- 0;
+        $ret Result[PipelineKernel, DunderError]::Ok(k);
+    }
+    # the kernel word: classifier 0x03, the lifecycle operation selects the query (see dunder.vtra); arg0 and arg1 as the operation needs them
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if (pipeline_published == 0) { $cslf.refused <- $cslf.refused + 1; $ret Result[uint64, DunderError]::Err(DunderError::E_MISSING_REQUIRED_ENGINE_DUNDER); }
+        $var: $fn(uint64, uint64, uint64) -> int64 f <- pipeline_entry;
+        $var: int64 st <- f(word64, arg0, arg1);
+        $cslf.dispatches <- $cslf.dispatches + 1;
+        $if (st == 0) { $ret Result[uint64, DunderError]::Ok(pipeline_out); }
+        $cslf.refused <- $cslf.refused + 1;
+        $if (st == 1) { $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER); }
+        $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+    }
+}
 
 $export: $all;
 # exports: end
-

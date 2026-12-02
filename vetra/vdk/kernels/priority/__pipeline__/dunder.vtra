@@ -1,0 +1,49 @@
+$lang: 6;
+$privilege: ring0;
+# ============================================================================
+# __pipeline__ dunder surface: the kernel word dispatch of the fabric (dunder 0x0103, classifier 0x03). The word is decoded by bit operations (the layout of
+# DunderKernelWord64), because ring zero may not call the user layer registry. The lifecycle operation selects the query:
+#   0 depth of the waitlist (ring and overflow)   1 total enqueued   2 health (0 healthy .. 3 draining or stopped)   3 supervision state
+#   4 frozen (1 when a lane is frozen)           5 workers active    6 live routines                                  7 budget footprint in use
+# Orders (freeze, drain, quiesce, resume, signals) arrive as signed order words through the controller, never through this query word.
+# Nothing blocks; every answer is a typed value or a registry error.
+# ============================================================================
+$import: ./kernel;
+$import: ./executor;
+$import: ./routing;
+$import: ./port::{ pipeline_entry, pipeline_published, pipeline_out };
+
+$var: int64 pipeline_dispatches <- 0;
+$var: int64 pipeline_refused <- 0;
+$fn: pipeline_query(word64: uint64, arg0: uint64, arg1: uint64, out: &mut uint64) -> int64 {
+    $var: uint64 cls <- (word64 >&s 56) & 0xFF;
+    $var: uint64 op <- (word64 >&s 50) & 0x07;
+    $var: uint64 id <- word64 & 0xFFFFFFFF;
+    $if (cls != 3 || id != 0x0103) { $ret 1; }
+    $if (routing_ready == 0) { $ret 2; }
+    $if (op == 0) { *out <- pipe_depth_total(); $ret 0; }
+    $if (op == 1) { $var: PipeSnapshot s <- pipe_snapshot(); *out <- s.enq_total; $ret 0; }
+    $if (op == 2) { *out <- sup_health(arg0); $ret 0; }
+    $if (op == 3) { *out <- sup_state; $ret 0; }
+    $if (op == 4) { $if (pipe_is_frozen()) { *out <- 1; } $else { *out <- 0; } $ret 0; }
+    $if (op == 5) { *out <- workers_active; $ret 0; }
+    $if (op == 6) { *out <- routines_live; $ret 0; }
+    $if (op == 7) { *out <- bud_used; $ret 0; }
+    $ret 1;
+}
+$fn: pipeline_entry_flat(word64: uint64, arg0: uint64, arg1: uint64) -> int64 {
+    $var: uint64 v <- 0;
+    $var: int64 st <- pipeline_query(word64, arg0, arg1, &mut v);
+    $if (st == 0) { pipeline_dispatches <- pipeline_dispatches + 1; pipeline_out <- v; } $else { pipeline_refused <- pipeline_refused + 1; }
+    $ret st;
+}
+# the ring zero boot: binds the singleton at privilege ring0 (once), boots the kernel, the scheduler and the routing, publishes the entry for the fabric
+$fn: pipeline_boot() -> int64 {
+    $var: int64 b <- registry_bind(PRIV_RING0);
+    $if (b != 0 && b != E_DUNDER_DUPLICATE) { $ret b; }
+    $var: int64 r <- routing_boot();
+    $if (r != R_OK) { $ret r; }
+    pipeline_entry <- pipeline_entry_flat;
+    pipeline_published <- 1;
+    $ret 0;
+}
