@@ -2721,6 +2721,114 @@ $fn: st_compress_ac(ptr src, int64 n, ptr out, int64 cap, int64 flags) -> int64 
     $ret r;
 }
 
+
+# ---------------------------------------------------------------------------
+# selection with effort, scan of a frame, scan of chunks with the boundary overlap
+# ---------------------------------------------------------------------------
+# effort 0 is the fast set (run length, lz four, rans); 1 adds vlz, the byte planes chain, token rank and repair for blocks that fit; 2 adds the context mixing coder
+$fn: st_try(ptr best, ptr bestlen, int64 r, ptr cand, ptr cur) -> void {
+    $if (r > 0 && (vm_rd(bestlen, 0) < 0 || r < vm_rd(bestlen, 0))) { vm_wr(bestlen, 0, r); vm_mem_copy(best, cand, r); }
+}
+$fn: st_compress_best(ptr src, int64 n, ptr out, int64 cap, int64 flags, int64 effort) -> int64 {
+    $var: int64 base <- st_compress_auto(src, n, out, cap, flags);
+    $if (base < 0 || effort <= 0 || n < 64 || st_is_zero(src, n)) { $ret base; }
+    $var: int64 tc <- n + 80000;
+    $var: ptr cand <- st_tmp(tc);
+    $var: ptr best <- st_tmp(tc);
+    $var: ptr bl <- st_tmp(16);
+    $if (cand as int64 == 0 || best as int64 == 0 || bl as int64 == 0) { $ret base; }
+    vm_mem_copy(best, out, base); vm_wr(bl, 0, base);
+    st_try(best, bl, st_compress_with_vlz(src, n, cand, tc, flags), cand, cand);
+    $if (n % 4 == 0) { st_try(best, bl, st_compress_chain(src, n, CD_BYTE_SHUFFLE, 4, 0, cand, tc, flags), cand, cand); }
+    $if (n % 8 == 0) { st_try(best, bl, st_compress_chain(src, n, CD_BYTE_SHUFFLE, 8, 0, cand, tc, flags), cand, cand); }
+    st_try(best, bl, st_compress_token(src, n, cand, tc, flags), cand, cand);
+    $if (n <= 65536) { st_try(best, bl, st_compress_repair(src, n, cand, tc, flags), cand, cand); }
+    $if (effort >= 2 && n <= 262144) { st_try(best, bl, st_compress_ac(src, n, cand, tc, flags), cand, cand); }
+    $var: int64 r <- vm_rd(bl, 0);
+    $if (r <= cap) { vm_mem_copy(out, best, r); } $else { r <- vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    st_tmp_free(cand, tc); st_tmp_free(best, tc); st_tmp_free(bl, 16);
+    $ret r;
+}
+$fn: st_compress_with_vlz(ptr src, int64 n, ptr out, int64 cap, int64 flags) -> int64 {
+    $var: ptr pay <- st_tmp(n * 2 + 128);
+    $var: ptr pb <- st_tmp(16);
+    $var: int64 pl <- st_enc_vlz(src, n, pay, n * 2 + 128);
+    $var: int64 r <- pl;
+    $if (pl >= 0) { r <- st_frame_write(out, cap, CD_VLZ, ST_DTYPE_BYTES, flags, n, n, pb, 0, pay, pl); }
+    st_tmp_free(pay, n * 2 + 128); st_tmp_free(pb, 16);
+    $ret r;
+}
+$fn: st_count_bytes(ptr hay, int64 n, ptr pat, int64 plen) -> int64 {
+    $if (plen < 1 || plen > n) { $ret 0; }
+    $var: int64 c <- 0;
+    $var: int64 i <- 0;
+    $while (i + plen <= n) { $if (vm_mem_eq(hay + i, pat, plen)) { c <- c + 1; } i <- i + 1; }
+    $ret c;
+}
+# the number of occurrences of a pattern in the data of a scan capable frame; forms with their own structure answer from it (rank pack, token rank, fm index), the others from a scratch decode
+$fn: st_scan_frame(ptr f, int64 n, ptr pat, int64 plen) -> int64 {
+    $var: ptr hdr <- st_tmp(FH_SIZE);
+    $if (hdr as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 r <- st_frame_parse(f, n, hdr);
+    $if (r < 0) { st_tmp_free(hdr, FH_SIZE); $ret r; }
+    $var: int64 codec <- vm_rd(hdr, FH_CODEC);
+    $var: int64 raw <- vm_rd(hdr, FH_RAW);
+    $var: int64 elems <- vm_rd(hdr, FH_ELEMS);
+    $var: ptr params <- vm_p(vm_rd(hdr, FH_PARAMS));
+    $var: int64 plen2 <- vm_rd(hdr, FH_PLEN);
+    $var: ptr pay <- vm_p(vm_rd(hdr, FH_PAYLOAD));
+    $var: int64 paylen <- vm_rd(hdr, FH_PAYLEN);
+    st_tmp_free(hdr, FH_SIZE);
+    $if (!st_codec_scan(codec)) { $ret vm_fail(VM_E_CMP_NOT_SCAN_CAPABLE); }
+    $if (plen < 1) { $ret 0; }
+    $if (codec == CD_RAW) { $if (paylen != raw) { $ret vm_fail(VM_E_CMP_BAD_FRAME); } $ret st_count_bytes(pay, raw, pat, plen); }
+    $if (codec == CD_ZERO) { $if (!st_is_zero(pat, plen) || plen > raw) { $ret 0; } $ret raw - plen + 1; }
+    $if (codec == CD_RANK_PACK) { $ret st_scan_rank_pack(params, pay, elems, pat, plen); }
+    $if (codec == CD_TOKEN_RANK) {
+        $var: int64 width <- vm_u8(params);
+        $var: int64 c <- 0;
+        $var: int64 s <- 0;
+        $while (s < elems) {
+            $var: int64 at <- st_scan_token(params, plen2, pay + s * width, elems - s, pat, plen);
+            $if (at < 0) { $break; }
+            c <- c + 1; s <- s + at + 1;
+        }
+        $ret c;
+    }
+    $if (codec == CD_FM_INDEX) {
+        $var: ptr vt <- st_tmp(raw + 16);
+        $var: int64 chk <- st_dec_fm(params, plen2, pay, paylen, elems, raw, vt);
+        st_tmp_free(vt, raw + 16);
+        $if (chk < 0) { $ret chk; }
+        $ret st_fm_count(pay, raw, pat, plen);
+    }
+    $var: ptr tmp <- st_tmp(raw + 16);
+    $if (tmp as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 d <- st_decode(f, n, tmp, raw);
+    $var: int64 res <- d;
+    $if (d >= 0) { res <- st_count_bytes(tmp, raw, pat, plen); }
+    st_tmp_free(tmp, raw + 16);
+    $ret res;
+}
+# counts in chunks of start positions (the last chunk may be short); a match that starts in a chunk is counted there even when it ends in the next one; the sum is the aggregate
+$fn: st_scan_chunks(ptr src, int64 n, ptr pat, int64 plen, int64 chunk, ptr counts) -> int64 {
+    $if (chunk < 1 || plen < 1) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
+    $var: int64 nch <- (n + chunk - 1) / chunk;
+    $var: int64 total <- 0;
+    $var: int64 c <- 0;
+    $while (c < nch) {
+        $var: int64 lo <- c * chunk;
+        $var: int64 hi <- vm_min(n, lo + chunk);
+        $var: int64 cnt <- 0;
+        $var: int64 i <- lo;
+        $while (i < hi && i + plen <= n) { $if (vm_mem_eq(src + i, pat, plen)) { cnt <- cnt + 1; } i <- i + 1; }
+        vm_wr(counts, c * 8, cnt);
+        total <- total + cnt;
+        c <- c + 1;
+    }
+    $ret total;
+}
+
 $fn: st_decode_more2(int64 codec, ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, int64 raw, ptr out, int64 cap, int64 depth, int64 flags) -> int64 {
     $if (codec == CD_QUANT_BLOCK || codec == CD_QUANT_OUTLIER) { $ret st_dec_quant(codec, params, plen, pay, paylen, elems, raw, out); }
     $if (codec == CD_QUANT_CODEBOOK) { $ret st_dec_qbook(params, plen, pay, paylen, elems, raw, out); }
