@@ -16,3 +16,5 @@
 
 ## Registry numbers (proposed, pending owner)
 E9458 budget exhausted, E9459 bad configuration, E9929 growth denied, E9930 pressure, E9931 shrink busy are used as the default numbers; they are proposed, pending owner confirmation.
+- Every tested row names at most six exact functions chosen from the statement (per statement refinement inside each topic); the checker (.dmp/.audit/tools/pl_check.py) fails a tested row without the note "curated per statement", with more than six symbols, with a symbol missing from the module, or whose tests do not mention the symbol. Final counts: 1083 rows, 440 tested, 112 not_a_requirement, 531 out_of_scope (each with a document citation).
+- Std library statements that describe what the pipeline must provide (bounded waits, keyed ordering, completion through the bottom half, top half without allocation, fast control word) are tested rows; the rest of the library API is cited as out of scope.
