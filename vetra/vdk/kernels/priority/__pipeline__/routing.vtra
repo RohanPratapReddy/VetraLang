@@ -106,6 +106,7 @@ $fn: op_min_payload(op: uint64) -> uint64 {
 $fn: op_known(op: uint64) -> bool { $ret (op >= 1 && op <= 13) || op == OP_NOP; }
 # validation of a received packet: E9913 (malformed) for a bad magic, length, checksum, an unknown command or too short a payload
 $fn: pk_validate(p: uint64) -> int64 {
+    $if (p >= 4096) { $ret E_UC_PACKET_MALFORMED; }
     $if (pk_get(p, PK_MAGIC, 2) != PKT_MAGIC) { $ret E_UC_PACKET_MALFORMED; }
     $var: uint64 len <- pk_get(p, PK_LEN, 4);
     $if (len < 64 || len > PKT_SLOT || len % 64 != 0) { $ret E_UC_PACKET_MALFORMED; }
@@ -158,7 +159,7 @@ $fn: q_boot() -> void {
     qn_limit[Q_SUBMIT] <- 4096; qn_limit[Q_DECIDE] <- 1024; qn_limit[Q_CPU_A] <- 8192; qn_limit[Q_CPU_B] <- 8192; qn_limit[Q_COMPUTE] <- 64;
     qn_limit[Q_COPY] <- 256; qn_limit[Q_COMPILE] <- 512; qn_limit[Q_SERVICE] <- 1024; qn_limit[Q_DONE] <- 0;
 }
-$fn: q_depth(q: uint64) -> uint64 { $ret chan_len(qn_chan[q]) + ch_spill_n[qn_chan[q]]; }
+$fn: q_depth(q: uint64) -> uint64 { $if (q >= Q_COUNT) { $ret 0; } $ret chan_len(qn_chan[q]) + ch_spill_n[qn_chan[q]]; }
 # push: R_OK, or R_DENIED with the queue full code (E9912) and one back-pressure event; the done queue only fails when the budget for its spill nodes is gone
 $fn: q_push(q: uint64, v: uint64) -> int64 {
     $if (q >= Q_COUNT) { $ret R_BAD_ARG; }
@@ -174,6 +175,7 @@ $fn: q_push(q: uint64, v: uint64) -> int64 {
     $ret R_OK;
 }
 $fn: q_pop(q: uint64) -> uint64 {
+    $if (q >= Q_COUNT) { $ret NIL; }
     $var: PopResult p <- chan_try_recv(qn_chan[q]);
     $if (p.status != C_OK) { $ret NIL; }
     qn_popped[q] <- qn_popped[q] + 1;

@@ -500,6 +500,7 @@ $var: uint64 sup_state;
 # Steps: safepoint, top half drain, control ring, runnext, local deque, the standard ring every 32nd tick, the injector every 61st tick, the waitlist batch, steal,
 # timers, then spin or park. Every step is bounded; nothing waits.
 $fn: sched_pick(w: uint64, now: uint64) -> uint64 {
+    $if (w >= WORKERS_MAX) { $ret NIL; }
     $var: uint64 st <- w_state[w];
     $if (st == WS_ABSENT || st == WS_STOPPED || st == WS_CRASHED || st == WS_QUARANTINED) { $ret NIL; }
     w_tick[w] <- w_tick[w] + 1;
@@ -566,6 +567,7 @@ $fn: sched_pick(w: uint64, now: uint64) -> uint64 {
 
 # ---- the run of a routine: begin, yield, finish ----
 $fn: sched_run_begin(w: uint64, rid: uint64, now: uint64) -> int64 {
+    $if (w >= WORKERS_MAX) { $ret R_BAD_ARG; }
     $var: uint64 row <- rid_row(rid);
     $if (row == NIL) { $ret R_NO_TASK; }
     $if (!rstate_cas(row, RS_READY, RS_RUNNING)) { $ret R_BAD_STATE; }
@@ -595,6 +597,7 @@ $fn: routine_yield(w: uint64) -> int64 {
 }
 # the routine ends: its handle completes (one publish), its waitlist task completes (releasing the dependents)
 $fn: routine_finish(w: uint64, err: uint64) -> int64 {
+    $if (w >= WORKERS_MAX) { $ret R_BAD_ARG; }
     $var: uint64 rid <- w_current[w];
     $var: uint64 row <- rid_row(rid);
     $if (row == NIL) { $ret R_NO_TASK; }
@@ -1083,6 +1086,7 @@ $fn: chan_recv(w: uint64, c: uint64) -> PopResult {
     $ret r;
 }
 $fn: chan_len(c: uint64) -> uint64 {
+    $if (c >= CHAN_MAX) { $ret 0; }
     $var: uint64 e <- __atomic_load64__((&ch_enq[c]) as ptr);
     $var: uint64 d <- __atomic_load64__((&ch_deq[c]) as ptr);
     $ret e - d;
@@ -1897,7 +1901,7 @@ $fn: fb_add(rid: uint64) -> void {
     $var: uint64 key <- (r_lane[row] <&s 56) | (r_seq[row] & 0x00FFFFFFFFFFFFFF);
     $var: uint64 i <- fb_n;
     fb_n <- fb_n + 1;
-    $while (i > 0 && fb_key[i - 1] > key) { fb_key[i] <- fb_key[i - 1]; fb_list[i] <- fb_list[i - 1]; i <- i - 1; }
+    $while (i > fb_pos && fb_key[i - 1] > key) { fb_key[i] <- fb_key[i - 1]; fb_list[i] <- fb_list[i - 1]; i <- i - 1; }
     fb_key[i] <- key;
     fb_list[i] <- rid;
 }

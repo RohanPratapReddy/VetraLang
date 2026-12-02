@@ -517,6 +517,7 @@ $fn: pool_alloc(p: uint64, may_grow: bool) -> uint64 {
     $ret NIL;
 }
 $fn: pool_free(p: uint64, row: uint64) -> void {
+    $if (p >= POOL_COUNT || pool_rows[p] == 0 || row == NIL || row >= pool_rows[p] * 256) { $ret; }
     $var: uint64 c <- row / pool_rows[p];
     $var: uint64 key <- p * 256 + c;
     $var: uint64 w <- (row % pool_rows[p]) / 64;
