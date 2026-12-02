@@ -6002,3 +6002,48 @@ $fn: shoot_all(ptr m, int64 initiator, int64 asid, int64 va, int64 len, int64 ki
     }
     $ret fail(m, E_BACKEND_CALL_FAILED);
 }
+
+# ============================================================================
+# the named surface that kernels/vmem calls: one name per operation, each one a thin, total function over the parts above
+# ============================================================================
+# frames of a tier from the pool, growing the pool within the budget; the first frame number or minus the error
+$fn: allocate_frames(ptr m, int64 tok, int64 tier, int64 n, int64 align, int64 owner) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $if (tier < 0 || tier >= TIER_COUNT || tier_absent(m, tier) || n <= 0) { $ret neg(fail(m, E_TIER_UNAVAILABLE)); }
+    $var: int64 pfn <- fa_alloc_budget(m, tier, n, mm_max(align, 1), owner);
+    $if (pfn < 0) { $ret neg(fail(m, E_BUDGET_EXCEEDED)); }
+    $ret pfn;
+}
+$fn: free_frames(ptr m, int64 tok, int64 pfn, int64 n) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $if (n <= 0 || !pfn_valid(m, pfn) || !pfn_valid(m, pfn + n - 1)) { $ret fail(m, E_OUT_OF_BOUNDS); }
+    $var: int64 k <- 0;
+    $while (k < n) { $if (fm_state(m, pfn + k) != FS_USED) { $ret fail(m, E_ALLOCATED_SPACE_VIOLATION); } k <- k + 1; }
+    fa_release(m, pfn, n, hd(m, H_ZERO_ON_FREE) != 0);
+    $ret E_NONE;
+}
+# the pool of a tier is moved toward `frames` (never below the minimum or the frames in use, never above the maximum or the room); returns the new claim
+$fn: resize_tier(ptr m, int64 tok, int64 tier, int64 frames) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret neg(pe); }
+    $if (tier < 0 || tier >= TIER_COUNT || tier_absent(m, tier) || frames < 0) { $ret neg(fail(m, E_TIER_UNAVAILABLE)); }
+    $var: int64 c <- tier_claimed(m, tier);
+    $if (frames > c) { pool_grow(m, tier, frames - c); }
+    $if (frames < c) { pool_shrink(m, tier, c - frames); }
+    $ret tier_claimed(m, tier);
+}
+$fn: map(ptr m, int64 tok, int64 tenant, int64 tier, int64 bytes, int64 align, int64 perm, int64 flags) -> int64 { $ret vmmu_map_new(m, tok, tenant, tier, bytes, align, perm, flags); }
+$fn: unmap(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 { $ret vmmu_free(m, tok, tenant, handle); }
+# logical pointer to the physical address (checked, with the fault classes); minus the error
+$fn: translate(ptr m, int64 tenant, int64 p, int64 len, int64 access) -> int64 { $ret vmmu_resolve(m, tenant, p, len, access); }
+$fn: reverse_translate(ptr m, int64 tok, int64 paddr) -> int64 { $ret vmmu_reverse_translate(m, tok, paddr); }
+$fn: pin(ptr m, int64 tok, int64 tenant, int64 handle) -> int64 { $ret vmmu_pin(m, tok, tenant, handle); }
+$fn: retire(ptr m, int64 tok, int64 pfn) -> int64 { $ret ecc_retire_frame(m, tok, pfn); }
+$fn: shootdown(ptr m, int64 tok, int64 asid, int64 va, int64 len) -> int64 {
+    $var: int64 pe <- priv(m, tok);
+    $if (pe != 0) { $ret pe; }
+    $ret shoot_all(m, 0, asid, va, len, SK_PAGE);
+}
+$fn: compact(ptr m, int64 tok, int64 tier) -> int64 { $ret compact_cycle(m, tok, tier); }
