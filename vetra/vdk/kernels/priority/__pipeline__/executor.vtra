@@ -109,6 +109,7 @@ $var: Arr[uint64:64] w_safepoint;
 $var: Arr[uint64:64] w_spin_since;
 $var: Arr[uint64:64] w_ran;
 $var: Arr[uint64:64] w_stolen;
+$var: Arr[uint64:64] w_streak;
 $var: Arr[uint64:64] w_lastfault_tick;
 $var: Arr[uint64:64] w_ring_ready;
 $var: Arr[uint64:256] w_topo;            # [w * 4 + level]: smt group, shared cache group, socket, numa node
@@ -602,6 +603,7 @@ $fn: routine_finish(w: uint64, err: uint64) -> int64 {
     $if (!rstate_cas(row, RS_RUNNING, target)) { $ret R_BAD_STATE; }
     r_err[row] <- err;
     sched_run_end(w);
+    $if (err == 0) { w_streak[w] <- 0; }
     $if (r_handle[row] != NIL) { handle_complete(r_handle[row], err, 0); }
     $if (r_task[row] != NIL) { pipe_complete(r_task[row], err); }
     $ret R_OK;
@@ -871,6 +873,7 @@ $var: Arr[uint64:256] ch_wait_recv;
 $var: Arr[uint64:256] ch_spill;          # stack of overflow nodes (unbounded channels)
 $var: Arr[uint64:256] ch_spill_busy;
 $var: Arr[uint64:256] ch_ticket;
+$var: Arr[uint64:256] ch_spill_n;
 $var: Arr[uint64:65536] ch_seq;
 $var: Arr[uint64:65536] ch_val;
 $var: uint64 chans_live;
@@ -884,7 +887,7 @@ $fn: chan_new(cap: uint64, mode: uint64) -> uint64 {
     $var: uint64 c <- pool_alloc(POOL_CHAN, true);
     $if (c == NIL) { $ret NIL; }
     ch_cap[c] <- ring; ch_mode[c] <- mode; ch_closed[c] <- 0; ch_enq[c] <- 0; ch_deq[c] <- 0; ch_wait_send[c] <- 0; ch_wait_recv[c] <- 0; ch_spill[c] <- 0;
-    ch_spill_busy[c] <- 0; ch_ticket[c] <- 0;
+    ch_spill_busy[c] <- 0; ch_ticket[c] <- 0; ch_spill_n[c] <- 0;
     ch_gen[c] <- ch_gen[c] + 1;
     $var: uint64 i <- 0;
     $while (i < ring) { ch_seq[c * CHAN_SLOTS + i] <- i; i <- i + 1; }
@@ -948,7 +951,7 @@ $fn: spill_push(c: uint64, v: uint64) -> int64 {
     $while (tries < 1000000) {
         $var: uint64 h <- __atomic_load64__((&ch_spill[c]) as ptr);
         wn_next[n] <- h;
-        $if (__atomic_cas64__((&ch_spill[c]) as ptr, h, n + 1) == h) { $ret C_OK; }
+        $if (__atomic_cas64__((&ch_spill[c]) as ptr, h, n + 1) == h) { __atomic_add64__((&ch_spill_n[c]) as ptr, 1); $ret C_OK; }
         tries <- tries + 1;
     }
     wn_free(n);
@@ -974,7 +977,7 @@ $fn: spill_refill(c: uint64) -> uint64 {
     $var: bool stuck <- false;
     $while (k < n) {
         $var: uint64 nd <- spill_tmp[k];
-        $if (!stuck && ring_send(c, wn_a[nd]) == C_OK) { wn_free(nd); moved <- moved + 1; }
+        $if (!stuck && ring_send(c, wn_a[nd]) == C_OK) { wn_free(nd); moved <- moved + 1; __atomic_add64__((&ch_spill_n[c]) as ptr, ATOMIC_MINUS_ONE); }
         $else {
             stuck <- true;
             $var: uint64 tries <- 0;
@@ -1477,9 +1480,9 @@ $fn: flow_account(f: uint64) -> void { fl_pass[f] <- fl_pass[f] + STRIDE_UNIT / 
 # ---- 7. wrapping arithmetic and the keyed hash of the signed orders -------------------------------------------------------------------------------------------
 # The development profile traps an unsigned overflow; the hash needs addition modulo 2^64, done with the atomic add of a local cell (wraps by definition).
 $fn: wadd(a: uint64, b: uint64) -> uint64 {
-    $var: uint64 x <- a;
-    __atomic_add64__((&x) as ptr, b);
-    $ret __atomic_load64__((&x) as ptr);
+    $var: uint64 lo <- (a & 0xFFFFFFFF) + (b & 0xFFFFFFFF);
+    $var: uint64 hi <- ((a >&s 32) + (b >&s 32) + (lo >&s 32)) & 0xFFFFFFFF;
+    $ret (hi <&s 32) | (lo & 0xFFFFFFFF);
 }
 $fn: rotl(x: uint64, b: uint64) -> uint64 { $ret (x <&s b) | (x >&s (64 - b)); }
 $var: Arr[uint64:4] sip_v;
@@ -1597,6 +1600,7 @@ $fn: worker_fault(w: uint64, kind: uint64, now: uint64) -> uint64 {
     $if (st == WS_ABSENT || st == WS_STOPPED || st == WS_CRASHED || st == WS_QUARANTINED) { $ret 0; }
     sup_faults <- sup_faults + 1;
     w_crashes[w] <- w_crashes[w] + 1;
+    w_streak[w] <- w_streak[w] + 1;
     w_fault_kind[w] <- kind;
     w_lastfault_tick[w] <- now;
     $var: uint64 moved <- 0;
@@ -1620,11 +1624,11 @@ $fn: worker_fault(w: uint64, kind: uint64, now: uint64) -> uint64 {
     w_current[w] <- NIL;
     moved <- moved + worker_stop(w);
     w_state[w] <- WS_CRASHED;
-    $var: uint64 back <- 1 <&s w_crashes[w];
-    $if (w_crashes[w] > 6) { back <- 64; }
+    $var: uint64 back <- 1 <&s w_streak[w];
+    $if (w_streak[w] > 6) { back <- 64; }
     $if (back > 64) { back <- 64; }
     w_backoff_until[w] <- now + back;
-    $if (w_crashes[w] >= RESTART_WINDOW_FAULTS + w_restarts[w]) { w_state[w] <- WS_QUARANTINED; workers_quarantined <- workers_quarantined + 1; }
+    $if (w_streak[w] >= RESTART_WINDOW_FAULTS) { w_state[w] <- WS_QUARANTINED; workers_quarantined <- workers_quarantined + 1; }
     $ret moved;
 }
 $const: uint64 E_EXEC_TRAP_UNHANDLED_CODE <- 9448;
