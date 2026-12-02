@@ -1,19 +1,28 @@
 $lang: 6;
 # ============================================================================
 # PACKAGE FACADE (vetra/vdk/kernels/priority/__vmmu__/vpi.vtra)
+# The virtual memory management unit of the Ring-0 kernels: mmu.vtra is the unit, kernel.vtra binds it to the Phase-0 registry and to the fabric.
+# The seven memory configuration dunders (0x0601..0x0607) belong to this package: VmemDunderKernel and its machine are exported from here.
 # ============================================================================
 
+$pub $module: mmu;
 $pub $module: kernel;
 
 $const: str VMMU_KERNEL_PKG_NAME <- "vdk_kernels_priority_vmmu";
-$const: uint32 VMMU_KERNEL_PKG_REEXPORT_COUNT <- 15;
+$const: uint32 VMMU_KERNEL_PKG_REEXPORT_COUNT <- 40;
 
 $import: ./kernel::{
-    ERR_VMMU_ECC_DUE_PAGE_RETIRED, ERR_VMMU_HOT_CKPT_PRETRIM,
-    ERR_VMMU_HOT_CKPT_SEAL_FAIL, VmmuTier, ComputeNodeKind, PressureSignal,
-    AddrTransEntry, AddrRefEntry, VmmuKernel, $state_vmmu_steady,
-    $state_vmmu_compacting, $state_vmmu_spilling, $state_vmmu_ecc_failover,
-    $state_vmmu_hot_ckpt, vmmu_compaction_fsm
+    ERR_VMMU_ECC_DUE_PAGE_RETIRED, ERR_VMMU_HOT_CKPT_PRETRIM, ERR_VMMU_HOT_CKPT_SEAL_FAIL, ERR_VMMU_TRANSLATION_MISS, ERR_VMMU_STALE_REFERENCE,
+    VmmuTier, VmemTierPolicy, ComputeNodeKind, PressureSignal, AddrTransEntry, AddrRefEntry, VmemPartitionEntry, VmmuKernel, VmemDunderKernel,
+    $state_vmmu_steady, $state_vmmu_compacting, $state_vmmu_spilling, $state_vmmu_ecc_failover, $state_vmmu_hot_ckpt, vmmu_compaction_fsm,
+    $state_vmem_uninit, $state_vmem_configured, $state_vmem_defragging, $state_vmem_nvme_direct, vmem_dunder_fsm
+};
+$import: ./mmu::{
+    vmmu_create, vmmu_default_config, vmmu_check_config, vmmu_token, vmmu_host_create, vmmu_host_get, vmmu_host_default,
+    vmmu_map_new, vmmu_map_lazy, vmmu_clone_cow, vmmu_free, vmmu_pin, vmmu_unpin, vmmu_protect, vmmu_freeze, vmmu_resolve, vmmu_load64, vmmu_store64,
+    vmmu_migrate, vmmu_as_create, vmmu_dev_attach, vmmu_dev_map, vmmu_bus_resolve, vmmu_reverse_translate, vmmu_reverse_logical,
+    vmmu_checkpoint, vmmu_restore_from, vmmu_health, vmmu_status, vmmu_quiesce, vmmu_drain, vmmu_resume, vmmu_reset, vmmu_on_signal,
+    vmmu_order_accept, vmmu_release_frames, vmmu_shrink_tables, vmmu_can_grow, vmmu_report_resident_footprint, vmmu_error_name
 };
 
 $export: $all;
