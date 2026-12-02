@@ -8,40 +8,51 @@ $privilege: ring0;
 # Nothing blocks; every answer is a typed value or a registry error.
 # ============================================================================
 $import: ./kernel;
+$import: ./port::{ vctrl_entry, vctrl_published, vctrl_out };
 $import: ../registry::{ DunderError };
 
-$struct: VctrlKernel {
-    int64 dispatches;
-    int64 refused;
-}
-$var: VctrlKernel vctrl_kernel;
-
-$impl VctrlKernel {
-    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
-        $var: int64 cls <- ((word64 >&s 56) & 0xFF) as int64;
-        $var: int64 op <- ((word64 >&s 50) & 0x07) as int64;
-        $var: int64 id <- (word64 & 0xFFFFFFFF) as int64;
-        $if (cls != 3 || id != 0x0104) { $cslf.refused <- $cslf.refused + 1; $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER); }
-        $if (ctl.bound == 0) { $cslf.refused <- $cslf.refused + 1; $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
-        $cslf.dispatches <- $cslf.dispatches + 1;
-        $if (op == 0) { $ret Result[uint64, DunderError]::Ok(ctl.epoch as uint64); }
-        $if (op == 1) {
-            $var: int64 ws <- ctl.work_state(arg0 as int64);
-            $if (ws < 0) { $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER); }
-            $ret Result[uint64, DunderError]::Ok(ws as uint64);
-        }
-        $if (op == 2) { $ret Result[uint64, DunderError]::Ok(ctl.repl_state_of(arg0 as int64, arg1 as int64) as uint64); }
-        $if (op == 3) { $ret Result[uint64, DunderError]::Ok(ctl.check_invariants() as uint64); }
-        $if (op == 4) { $ret Result[uint64, DunderError]::Ok(((ctl.member_epoch as uint64) <&s 32) | ((ctl.ndev as uint64) <&s 16) | ((ctl.tick as uint64) & 0xFFFF)); }
-        $if (op == 5) {
-            $var: int64 p <- arg0 as int64;
-            $if (!ctl.party_ok(p)) { $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER); }
-            $ret Result[uint64, DunderError]::Ok(ctl.party[p].state as uint64);
-        }
-        $cslf.refused <- $cslf.refused + 1;
-        $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+$var: int64 vctrl_dispatches <- 0;
+$var: int64 vctrl_refused <- 0;
+# the answer of one query as a status (0 ok, 1 unregistered, 2 normal usage violation) and a value
+$fn: vctrl_query(word64: uint64, arg0: uint64, arg1: uint64, out: &mut uint64) -> int64 {
+    $var: int64 cls <- ((word64 >&s 56) & 0xFF) as int64;
+    $var: int64 op <- ((word64 >&s 50) & 0x07) as int64;
+    $var: int64 id <- (word64 & 0xFFFFFFFF) as int64;
+    $if (cls != 3 || id != 0x0104) { $ret 1; }
+    $if (ctl.bound == 0) { $ret 2; }
+    $if (op == 0) { *out <- ctl.epoch as uint64; $ret 0; }
+    $if (op == 1) {
+        $var: int64 ws <- ctl.work_state(arg0 as int64);
+        $if (ws < 0) { $ret 1; }
+        *out <- ws as uint64;
+        $ret 0;
     }
+    $if (op == 2) { *out <- ctl.repl_state_of(arg0 as int64, arg1 as int64) as uint64; $ret 0; }
+    $if (op == 3) { *out <- ctl.check_invariants() as uint64; $ret 0; }
+    $if (op == 4) { *out <- ((ctl.member_epoch as uint64) <&s 32) | ((ctl.ndev as uint64) <&s 16) | ((ctl.tick as uint64) & 0xFFFF); $ret 0; }
+    $if (op == 5) {
+        $var: int64 p <- arg0 as int64;
+        $if (!ctl.party_ok(p)) { $ret 1; }
+        *out <- ctl.party[p].state as uint64;
+        $ret 0;
+    }
+    $ret 1;
 }
-$fn: vctrl_dispatch_0x03(word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
-    $ret vctrl_kernel.dispatch_0x03(word64, arg0, arg1);
+# the entry that the fabric calls through the published variable
+$fn: vctrl_entry_flat(word64: uint64, arg0: uint64, arg1: uint64) -> int64 {
+    $var: uint64 v <- 0;
+    $var: int64 st <- vctrl_query(word64, arg0, arg1, &mut v);
+    $if (st == 0) { vctrl_dispatches <- vctrl_dispatches + 1; vctrl_out <- v; } $else { vctrl_refused <- vctrl_refused + 1; }
+    $ret st;
+}
+# the ring zero boot: binds the controller (once) and publishes the entry for the fabric
+$fn: vctrl_boot(seed: uint64) -> int64 {
+    $if (ctl.bound == 0) {
+        $var: int64 r <- ctl.bind(seed, 1);
+        $if (r != 0) { $ret r; }
+        ctl.supervisor_init(4, 8, 2);
+    }
+    vctrl_entry <- vctrl_entry_flat;
+    vctrl_published <- 1;
+    $ret 0;
 }

@@ -2,7 +2,8 @@ $lang: 6;
 $privilege: ring0;
 # __vctrl__ bridge for the pipeline kernel: its supervision hooks (they take the current tick) bound to the controller's function pointer ports.
 $import: ./kernel;
-$import: ../__pipeline__/executor::{ sup_health, sup_quiesce_begin, sup_drain_begin, sup_resume, sup_reset, sup_on_signal };
+$import: ../__pipeline__/kernel::{ pipe_depth_lane, pipe_wait_mean_milli, pipe_fill_permille, rl_tokens, rl_factor, rl_cap, rl_rate, rl_denied };
+$import: ../__pipeline__/executor::{ sup_health, sup_quiesce_begin, sup_drain_begin, sup_resume, sup_reset, sup_on_signal, sup_set_order_key, sup_set_epoch, order_accept };
 
 $fn: pl_sig(v: int64) -> int64 { $ret v - (v / 4096) * 4096; }
 $fn: pl_h(p: int64) -> int64 { $ret sup_health(ctl.tick as uint64) as int64; }
@@ -32,3 +33,28 @@ $fn: br_record(d: &mut Decision) -> int64 {
     $for (k in 0..np) { br_rec[37 + k] <- d.prefetch[k]; }
     $ret 0;
 }
+
+# the lanes and the rate classes of the waitlist kernel as the controller's port (lane 0 kernel, 1 critical, 2 standard, 3 background; rate classes in the pipeline's order)
+$fn: pl_lane_stat(l: int64, which: int64) -> int64 {
+    $if (l < 0 || l >= 4) { $ret 0; }
+    $if (which == 0) { $ret pipe_depth_lane(l as uint64) as int64; }
+    $if (which == 1) { $ret pipe_wait_mean_milli(l as uint64) as int64; }
+    $if (which == 2) { $ret pipe_fill_permille(l as uint64) as int64; }
+    $ret 0;
+}
+$fn: pl_rate_stat(c: int64, which: int64) -> int64 {
+    $if (c < 0 || c >= 5) { $ret 0; }
+    $if (which == 0) { $ret rl_tokens(c as uint64) as int64; }
+    $if (which == 1) { $ret rl_cap[c] as int64; }
+    $if (which == 2) { $ret rl_rate[c] as int64; }
+    $if (which == 3) { $ret rl_denied[c] as int64; }
+    $ret rl_factor() as int64;
+}
+$fn: bind_pipeline_lanes() -> void {
+    ctl.pport.lane_stat <- pl_lane_stat;
+    ctl.pport.rate_stat <- pl_rate_stat;
+    ctl.pport.bound <- 1;
+}
+# signed orders to the waitlist kernel (the memory management unit signs a pressure order with its own key; the controller relays or the unit sends it)
+$fn: pl_set_keys(k0: int64, k1: int64, epoch: int64) -> void { sup_set_order_key(k0 as uint64, k1 as uint64); sup_set_epoch(epoch as uint64); }
+$fn: pl_accept(word: int64, mac: int64, epoch: int64, now: int64) -> int64 { $ret order_accept(word as uint64, mac as uint64, epoch as uint64, now as uint64); }

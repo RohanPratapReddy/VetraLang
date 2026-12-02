@@ -1,0 +1,42 @@
+$lang: 6;
+# ============================================================================
+# __vctrl__ port for the fabric (user layer side): the handle that the fabric holds and the kernel word dispatch of dunder 0x0104.
+# The controller is ring zero: nothing at the user layer may call it and it may not call the user layer, so the two sides meet in data. The ring zero boot
+# (dunder.vtra, vctrl_boot) binds the controller and publishes the entry of the kernel word dispatch in this module; the fabric then reaches the controller
+# through the published entry, which is a function value of ring zero code called through a variable.
+# ============================================================================
+$import: ../registry::{ DunderError, Phase0DunderRegistry, Phase0DunderEntry };
+
+$var: $fn(uint64, uint64, uint64) -> int64 vctrl_entry;
+$var: int64 vctrl_published <- 0;
+$var: uint64 vctrl_out <- 0;
+
+$struct: VctrlKernel {
+    int64 dispatches;
+    int64 refused;
+}
+
+$impl: VctrlKernel {
+    $fn: bootstrap_singleton(reg: Phase0DunderRegistry, csprng_salt: uint64) -> Result[VctrlKernel, DunderError] {
+        $match: reg.bind_singleton("__vctrl__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => { $ret Result[VctrlKernel, DunderError]::Err(e); },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $if (vctrl_published == 0) { $ret Result[VctrlKernel, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
+        $var: VctrlKernel k;
+        k.dispatches <- 0;
+        k.refused <- 0;
+        $ret Result[VctrlKernel, DunderError]::Ok(k);
+    }
+    # the kernel word: the classifier 0x03 word with the lifecycle operation; arg0 and arg1 as the operation needs them (see dunder.vtra)
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if (vctrl_published == 0) { $cslf.refused <- $cslf.refused + 1; $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
+        $var: $fn(uint64, uint64, uint64) -> int64 f <- vctrl_entry;
+        $var: int64 st <- f(word64, arg0, arg1);
+        $cslf.dispatches <- $cslf.dispatches + 1;
+        $if (st == 0) { $ret Result[uint64, DunderError]::Ok(vctrl_out); }
+        $cslf.refused <- $cslf.refused + 1;
+        $if (st == 1) { $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER); }
+        $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+    }
+}
