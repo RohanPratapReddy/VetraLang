@@ -1,0 +1,16 @@
+$lang: 6;
+$privilege: ring0;
+# __vctrl__ bridge, controller side of the unified memory engine: publishes the controller's answers into the engine's adapter variables (events, orders,
+# budget grants, heartbeat). The assignments are made here, at ring zero, because a function value of ring zero code may only be taken by ring zero code.
+$import: ./kernel;
+$import: ../../vmem/core::{ vm_op_ctrl_event, vm_op_ctrl_poll_order, vm_op_ctrl_budget, vm_op_ctrl_heartbeat };
+
+$fn: vmem_publish_controller(party: int64) -> int64 {
+    $var: int64 r <- ctl.vmem_attach(party);
+    $if (r != 0) { $ret r; }
+    vm_op_ctrl_event <- ctrl_event_entry;
+    vm_op_ctrl_poll_order <- ctrl_poll_entry;
+    vm_op_ctrl_budget <- ctrl_budget_entry;
+    vm_op_ctrl_heartbeat <- ctrl_beat_entry;
+    $ret 0;
+}

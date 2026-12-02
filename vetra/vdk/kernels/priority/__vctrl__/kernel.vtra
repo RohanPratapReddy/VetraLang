@@ -503,8 +503,8 @@ $const: int64 RC_SPAWN             <- 4;
 $const: int64 TICK_NS              <- 1000000;
 $const: int64 LANE_HOT_WAIT_MILLI  <- 8000;
 $const: int64 LANE_COOL_WAIT_MILLI <- 3000;
-$const: int64 LANE_HOT_FILL_PM     <- 800;
-$const: int64 LANE_COOL_FILL_PM    <- 500;
+$const: int64 LANE_HOT_FILL_PM     <- 850;
+$const: int64 LANE_COOL_FILL_PM    <- 400;
 $const: int64 LANE_ENTER_TICKS     <- 3;
 $const: int64 LANE_EXIT_TICKS      <- 6;
 $const: int64 RATE_LOW_PM          <- 150;
@@ -539,6 +539,29 @@ $const: int64 CLS_REPLANNING        <- 5;
 $const: int64 COLL_MAX_STEPS       <- 128;
 $const: int64 COLL_MAX_ATTEMPTS    <- 3;
 $const: int64 COLL_REF_BYTES       <- 1048576;
+
+# ---- the controller side of the unified memory engine's adapters: events, orders, budget grants, heartbeat -------------------------------------------------
+$const: int64 VQ_CAP               <- 64;
+$const: int64 VO_NONE              <- 0;
+$const: int64 VO_QUIESCE           <- 1;
+$const: int64 VO_DRAIN             <- 2;
+$const: int64 VO_RESUME            <- 3;
+$const: int64 VO_RESET             <- 4;
+$const: int64 VO_SHRINK            <- 5;
+$const: int64 VO_CHECKPOINT        <- 6;
+$const: int64 VO_REKEY             <- 7;
+$const: int64 VO_YIELD             <- 8;
+$const: int64 VO_STOP_GROWTH       <- 9;
+$const: int64 LA_THROTTLE          <- 0;
+$const: int64 LA_PAUSE             <- 1;
+$const: int64 LA_DROP              <- 2;
+$const: int64 LA_REROUTE           <- 3;
+$const: int64 OS_HIGH              <- 160;
+$const: int64 OS_LOW               <- 96;
+$const: int64 OS_SEVERE            <- 220;
+$const: int64 OS_ENTER_TICKS       <- 2;
+$const: int64 OS_EXIT_TICKS        <- 4;
+$const: int64 OS_MIN_SHARE_PM      <- 250;
 
 # ============================================================================
 # KEYED MAC OF THE DECISIONS (SipHash with two rounds per block and four at the end, two keyed instances give a 128 bit tag), CRC32C OF THE PACKETS, CONSTANT TIME COMPARE
@@ -977,17 +1000,6 @@ $struct: Counters {
     int64 poisoned_parties;
     int64 forced_stops;
     int64 escalations;
-    int64 lane_sheds;
-    int64 lane_flips;
-    int64 rate_flips;
-    int64 rate_penalties;
-    int64 rate_blocks;
-    int64 coll_started;
-    int64 coll_done;
-    int64 coll_replans;
-    int64 coll_failed;
-    int64 coll_steps;
-    int64 coll_rejected;
 }
 
 # the answer of a residency query: a snapshot of the replicas of one extent
@@ -1279,9 +1291,62 @@ $struct: Coll {
     uint64 sig_hi;
 }
 
+# counters of the lane coupling, the collectives, the engine adapters, the fast word and the host load (a second record: one type holds at most 96 fields)
+$struct: Counters2 {
+    int64 lane_sheds;
+    int64 lane_flips;
+    int64 rate_flips;
+    int64 rate_penalties;
+    int64 rate_blocks;
+    int64 coll_started;
+    int64 coll_done;
+    int64 coll_replans;
+    int64 coll_failed;
+    int64 coll_steps;
+    int64 coll_rejected;
+    int64 vm_events;
+    int64 vm_orders;
+    int64 vm_grants;
+    int64 vm_clamped;
+    int64 vm_beats;
+    int64 fast_words;
+    int64 fast_stale;
+    int64 fast_reserved;
+    int64 fast_chained;
+    int64 fast_acted;
+    int64 fast_denied;
+    int64 fast_ignored;
+    int64 os_flips;
+    int64 lane_drops;
+    int64 lane_reroutes;
+}
+
 # ============================================================================
 # THE CONTROLLER STATE AND ITS BINDING (singleton, sealed, engine private)
 # ============================================================================
+$struct: CtlX {
+    Arr[LaneView:4] lv;
+    Arr[RateView:5] rv;
+    PipePort pport;
+    Arr[Coll:8] coll;
+    int64 coll_seq;
+    uint64 coll_chain_lo;
+    uint64 coll_chain_hi;
+    Arr[int64:64] vq;
+    int64 vq_head;
+    int64 vq_tail;
+    int64 vmem_party;
+    int64 vmem_bound;
+    Arr[int64:16] vm_ev_count;
+    Arr[int64:16] fdesc;
+    Arr[int64:16] chain_tab;
+    int64 lane_action;
+    int64 os_raw;
+    int64 os_on;
+    int64 os_hi_ticks;
+    int64 os_lo_ticks;
+}
+
 $struct: Ctl {
     int64 state;
     int64 bound;
@@ -1359,14 +1424,9 @@ $struct: Ctl {
     int64 hb_default;
     int64 sig_refill;
     int64 sig_burst;
-    Arr[LaneView:4] lv;
-    Arr[RateView:5] rv;
-    PipePort pport;
-    Arr[Coll:8] coll;
-    int64 coll_seq;
-    uint64 coll_chain_lo;
-    uint64 coll_chain_hi;
     Counters n;
+    Counters2 n2;
+    CtlX x;
 }
 
 $var: Ctl ctl;
@@ -1469,6 +1529,7 @@ $impl: Ctl {
         $cslf.nscale <- 0;
         $cslf.scale_seq <- 0;
         $cslf.lane_reset();
+        $cslf.vmq_reset();
         $cslf.coll_reset();
         $cslf.bound <- 1;
         $cslf.state <- CS_IDLE;
@@ -2746,6 +2807,7 @@ $impl: Ctl {
         $if ($cslf.bud[bi].current <= allowed && $cslf.bud[bi].used <= allowed) { $ret 0; }
         $cslf.bud[bi].yielding <- 1;
         $cslf.n.yields <- $cslf.n.yields + 1;
+        $if ($cslf.x.vmem_bound == 1 && bi >= BUDGET_HOST_BASE) { $cslf.vmem_push_order(VO_YIELD); }
         $var: int64 demote <- 0;
         $if ($cslf.bud[bi].used > allowed) { demote <- $cslf.make_room(bi, 0, allowed); }
         $var: int64 to <- max_i(allowed, $cslf.bud[bi].used);
@@ -3011,6 +3073,8 @@ $impl: Ctl {
             out.status <- firsterr;
             $ret firsterr;
         }
+        # the reroute action of the lane gate: a shed item goes to the host pools
+        $if ((out.flags & DF_LANE_SHED) != 0 && $cslf.cpu_mask(feas) != 0) { feas <- $cslf.cpu_mask(feas); out.flags <- 0; }
         # determinism: a reproducible run takes the recorded placement
         $var: int64 sig <- $cslf.locality_sig(&n);
         $if ($cslf.det_mode == DET_REPRODUCIBLE && out.why != WHY_STRICT_HINT) {
@@ -3450,6 +3514,7 @@ $impl: Ctl {
             $var: int64 th <- $cslf.dev[d].thermal_pm;
             $if (th < THERMAL_DERATE_PM) { dr <- muldiv(max_i(th, 0), PRIME_ONE, THERMAL_DERATE_PM); }
             $if (($cslf.dev[d].caps.flags & CAP_MOBILE) != 0) { dr <- muldiv(dr, MOBILE_BUDGET_PM, PRIME_ONE); }
+            $if ($cslf.x.os_on == 1 && $cslf.dev[d].caps.klass == CLASS_CPU_POOL) { dr <- muldiv(dr, max_i(OS_MIN_SHARE_PM, PRIME_ONE - muldiv($cslf.x.os_raw, PRIME_ONE, 255)), PRIME_ONE); }
             $if ($cslf.power_cap_mw > 0 && total > $cslf.power_cap_mw) { dr <- muldiv(dr, $cslf.power_cap_mw, total); }
             $cslf.dev[d].derate_pm <- max_i(dr, 10);
         }
@@ -5808,40 +5873,52 @@ $fn: caps_gpu_unified(c: &mut Caps, ordinal: int64, cores: int64, tflops: int64,
 $impl Ctl {
     $fn: lane_reset($cslf) -> void {
         $for (i in 0..LANES_N) {
-            $cslf.lv[i].depth <- 0; $cslf.lv[i].wait_milli <- 0; $cslf.lv[i].fill_pm <- 0; $cslf.lv[i].hot <- 0;
-            $cslf.lv[i].hot_ticks <- 0; $cslf.lv[i].cool_ticks <- 0; $cslf.lv[i].flips <- 0;
+            $cslf.x.lv[i].depth <- 0; $cslf.x.lv[i].wait_milli <- 0; $cslf.x.lv[i].fill_pm <- 0; $cslf.x.lv[i].hot <- 0;
+            $cslf.x.lv[i].hot_ticks <- 0; $cslf.x.lv[i].cool_ticks <- 0; $cslf.x.lv[i].flips <- 0;
         }
         $for (i in 0..RATE_N) {
-            $cslf.rv[i].tokens <- 0; $cslf.rv[i].cap <- 0; $cslf.rv[i].rate <- 0; $cslf.rv[i].denied <- 0; $cslf.rv[i].last_denied <- 0;
-            $cslf.rv[i].factor_pm <- 1000; $cslf.rv[i].limited <- 0; $cslf.rv[i].lim_ticks <- 0; $cslf.rv[i].ok_ticks <- 0; $cslf.rv[i].flips <- 0;
+            $cslf.x.rv[i].tokens <- 0; $cslf.x.rv[i].cap <- 0; $cslf.x.rv[i].rate <- 0; $cslf.x.rv[i].denied <- 0; $cslf.x.rv[i].last_denied <- 0;
+            $cslf.x.rv[i].factor_pm <- 1000; $cslf.x.rv[i].limited <- 0; $cslf.x.rv[i].lim_ticks <- 0; $cslf.x.rv[i].ok_ticks <- 0; $cslf.x.rv[i].flips <- 0;
         }
-        $cslf.pport.bound <- 0;
+        $cslf.x.pport.bound <- 0;
+        $cslf.x.lane_action <- LA_THROTTLE;
+        $cslf.x.os_raw <- 0;
+        $cslf.x.os_on <- 0;
+        $cslf.x.os_hi_ticks <- 0;
+        $cslf.x.os_lo_ticks <- 0;
     }
+    $fn: lane_action_set($cslf, a: int64) -> int64 {
+        $if (a < LA_THROTTLE || a > LA_REROUTE) { $ret ERR_UC_PACKET_MALFORMED; }
+        $cslf.x.lane_action <- a;
+        $ret 0;
+    }
+    # the load of the host as the operating system reports it (0..255): above the high mark for two ticks the CPU pools give way, below the low mark for four they take it back
+    $fn: os_pressure_set($cslf, raw: int64) -> void { $cslf.x.os_raw <- clamp_i(raw, 0, 255); }
     # direct feed (a test, a simulation or an adapter that already holds the numbers)
     $fn: lane_feed($cslf, lane: int64, depth: int64, wait_milli: int64, fill_pm: int64) -> int64 {
         $if (lane < 0 || lane >= LANES_N) { $ret ERR_UC_TARGET_UNKNOWN; }
-        $cslf.lv[lane].depth <- max_i(depth, 0);
-        $cslf.lv[lane].wait_milli <- max_i(wait_milli, 0);
-        $cslf.lv[lane].fill_pm <- clamp_i(fill_pm, 0, PRIME_ONE);
+        $cslf.x.lv[lane].depth <- max_i(depth, 0);
+        $cslf.x.lv[lane].wait_milli <- max_i(wait_milli, 0);
+        $cslf.x.lv[lane].fill_pm <- clamp_i(fill_pm, 0, PRIME_ONE);
         $ret 0;
     }
     $fn: rate_feed($cslf, c: int64, tokens: int64, cap: int64, rate: int64, denied_total: int64, factor_pm: int64) -> int64 {
         $if (c < 0 || c >= RATE_N) { $ret ERR_UC_TARGET_UNKNOWN; }
-        $cslf.rv[c].tokens <- max_i(tokens, 0);
-        $cslf.rv[c].cap <- max_i(cap, 0);
-        $cslf.rv[c].rate <- max_i(rate, 0);
-        $cslf.rv[c].denied <- max_i(denied_total, 0);
-        $cslf.rv[c].factor_pm <- clamp_i(factor_pm, 0, PRIME_ONE);
+        $cslf.x.rv[c].tokens <- max_i(tokens, 0);
+        $cslf.x.rv[c].cap <- max_i(cap, 0);
+        $cslf.x.rv[c].rate <- max_i(rate, 0);
+        $cslf.x.rv[c].denied <- max_i(denied_total, 0);
+        $cslf.x.rv[c].factor_pm <- clamp_i(factor_pm, 0, PRIME_ONE);
         $ret 0;
     }
     # read the live numbers through the port
     $fn: lane_pull($cslf) -> void {
-        $if ($cslf.pport.bound == 0) { $ret; }
+        $if ($cslf.x.pport.bound == 0) { $ret; }
         $for (l in 0..LANES_N) {
-            $cslf.lane_feed(l, $cslf.pport.lane_stat(l, 0), $cslf.pport.lane_stat(l, 1), $cslf.pport.lane_stat(l, 2));
+            $cslf.lane_feed(l, $cslf.x.pport.lane_stat(l, 0), $cslf.x.pport.lane_stat(l, 1), $cslf.x.pport.lane_stat(l, 2));
         }
         $for (c in 0..RATE_N) {
-            $cslf.rate_feed(c, $cslf.pport.rate_stat(c, 0), $cslf.pport.rate_stat(c, 1), $cslf.pport.rate_stat(c, 2), $cslf.pport.rate_stat(c, 3), $cslf.pport.rate_stat(c, 4));
+            $cslf.rate_feed(c, $cslf.x.pport.rate_stat(c, 0), $cslf.x.pport.rate_stat(c, 1), $cslf.x.pport.rate_stat(c, 2), $cslf.x.pport.rate_stat(c, 3), $cslf.x.pport.rate_stat(c, 4));
         }
     }
     # one step of the hysteresis; returns the number of state changes (each one drops the cache of placements: decisions made under the old view are stale)
@@ -5850,42 +5927,54 @@ $impl Ctl {
         $for (l in 0..LANES_N) {
             $var: int64 hot_now <- 0;
             $var: int64 cool_now <- 0;
-            $if ($cslf.lv[l].wait_milli >= LANE_HOT_WAIT_MILLI || $cslf.lv[l].fill_pm >= LANE_HOT_FILL_PM) { hot_now <- 1; }
-            $if ($cslf.lv[l].wait_milli <= LANE_COOL_WAIT_MILLI && $cslf.lv[l].fill_pm <= LANE_COOL_FILL_PM) { cool_now <- 1; }
-            $if (hot_now == 1) { $cslf.lv[l].hot_ticks <- $cslf.lv[l].hot_ticks + 1; $cslf.lv[l].cool_ticks <- 0; }
-            $else $if (cool_now == 1) { $cslf.lv[l].cool_ticks <- $cslf.lv[l].cool_ticks + 1; $cslf.lv[l].hot_ticks <- 0; }
-            $else { $cslf.lv[l].hot_ticks <- 0; $cslf.lv[l].cool_ticks <- 0; }
-            $if ($cslf.lv[l].hot == 0 && $cslf.lv[l].hot_ticks >= LANE_ENTER_TICKS) {
-                $cslf.lv[l].hot <- 1; $cslf.lv[l].flips <- $cslf.lv[l].flips + 1; flips <- flips + 1;
-                $cslf.n.lane_flips <- $cslf.n.lane_flips + 1;
-                $cslf.emit(14, l, ERR_UC_BACKPRESSURE, $cslf.lv[l].wait_milli);
+            $if ($cslf.x.lv[l].wait_milli >= LANE_HOT_WAIT_MILLI || $cslf.x.lv[l].fill_pm >= LANE_HOT_FILL_PM) { hot_now <- 1; }
+            $if ($cslf.x.lv[l].wait_milli <= LANE_COOL_WAIT_MILLI && $cslf.x.lv[l].fill_pm <= LANE_COOL_FILL_PM) { cool_now <- 1; }
+            $if (hot_now == 1) { $cslf.x.lv[l].hot_ticks <- $cslf.x.lv[l].hot_ticks + 1; $cslf.x.lv[l].cool_ticks <- 0; }
+            $else $if (cool_now == 1) { $cslf.x.lv[l].cool_ticks <- $cslf.x.lv[l].cool_ticks + 1; $cslf.x.lv[l].hot_ticks <- 0; }
+            $else { $cslf.x.lv[l].hot_ticks <- 0; $cslf.x.lv[l].cool_ticks <- 0; }
+            $if ($cslf.x.lv[l].hot == 0 && $cslf.x.lv[l].hot_ticks >= LANE_ENTER_TICKS) {
+                $cslf.x.lv[l].hot <- 1; $cslf.x.lv[l].flips <- $cslf.x.lv[l].flips + 1; flips <- flips + 1;
+                $cslf.n2.lane_flips <- $cslf.n2.lane_flips + 1;
+                $cslf.emit(14, l, ERR_UC_BACKPRESSURE, $cslf.x.lv[l].wait_milli);
             }
-            $else $if ($cslf.lv[l].hot == 1 && $cslf.lv[l].cool_ticks >= LANE_EXIT_TICKS) {
-                $cslf.lv[l].hot <- 0; $cslf.lv[l].flips <- $cslf.lv[l].flips + 1; flips <- flips + 1;
-                $cslf.n.lane_flips <- $cslf.n.lane_flips + 1;
+            $else $if ($cslf.x.lv[l].hot == 1 && $cslf.x.lv[l].cool_ticks >= LANE_EXIT_TICKS) {
+                $cslf.x.lv[l].hot <- 0; $cslf.x.lv[l].flips <- $cslf.x.lv[l].flips + 1; flips <- flips + 1;
+                $cslf.n2.lane_flips <- $cslf.n2.lane_flips + 1;
             }
         }
         $for (c in 0..RATE_N) {
             $var: int64 pct <- PRIME_ONE;
-            $if ($cslf.rv[c].cap > 0) { pct <- muldiv($cslf.rv[c].tokens, PRIME_ONE, $cslf.rv[c].cap); }
-            $var: int64 burst <- max_i($cslf.rv[c].denied - $cslf.rv[c].last_denied, 0);
-            $cslf.rv[c].last_denied <- $cslf.rv[c].denied;
+            $if ($cslf.x.rv[c].cap > 0) { pct <- muldiv($cslf.x.rv[c].tokens, PRIME_ONE, $cslf.x.rv[c].cap); }
+            $var: int64 burst <- max_i($cslf.x.rv[c].denied - $cslf.x.rv[c].last_denied, 0);
+            $cslf.x.rv[c].last_denied <- $cslf.x.rv[c].denied;
             $var: int64 low <- 0;
             $var: int64 ok <- 0;
-            $if ($cslf.rv[c].cap > 0 && (pct <= RATE_LOW_PM || burst >= RATE_DENY_BURST)) { low <- 1; }
-            $if ($cslf.rv[c].cap == 0 || (pct >= RATE_OK_PM && burst == 0)) { ok <- 1; }
-            $if (low == 1) { $cslf.rv[c].lim_ticks <- $cslf.rv[c].lim_ticks + 1; $cslf.rv[c].ok_ticks <- 0; }
-            $else $if (ok == 1) { $cslf.rv[c].ok_ticks <- $cslf.rv[c].ok_ticks + 1; $cslf.rv[c].lim_ticks <- 0; }
-            $else { $cslf.rv[c].lim_ticks <- 0; $cslf.rv[c].ok_ticks <- 0; }
-            $if ($cslf.rv[c].limited == 0 && $cslf.rv[c].lim_ticks >= RATE_ENTER_TICKS) {
-                $cslf.rv[c].limited <- 1; $cslf.rv[c].flips <- $cslf.rv[c].flips + 1; flips <- flips + 1;
-                $cslf.n.rate_flips <- $cslf.n.rate_flips + 1;
+            $if ($cslf.x.rv[c].cap > 0 && (pct <= RATE_LOW_PM || burst >= RATE_DENY_BURST)) { low <- 1; }
+            $if ($cslf.x.rv[c].cap == 0 || (pct >= RATE_OK_PM && burst == 0)) { ok <- 1; }
+            $if (low == 1) { $cslf.x.rv[c].lim_ticks <- $cslf.x.rv[c].lim_ticks + 1; $cslf.x.rv[c].ok_ticks <- 0; }
+            $else $if (ok == 1) { $cslf.x.rv[c].ok_ticks <- $cslf.x.rv[c].ok_ticks + 1; $cslf.x.rv[c].lim_ticks <- 0; }
+            $else { $cslf.x.rv[c].lim_ticks <- 0; $cslf.x.rv[c].ok_ticks <- 0; }
+            $if ($cslf.x.rv[c].limited == 0 && $cslf.x.rv[c].lim_ticks >= RATE_ENTER_TICKS) {
+                $cslf.x.rv[c].limited <- 1; $cslf.x.rv[c].flips <- $cslf.x.rv[c].flips + 1; flips <- flips + 1;
+                $cslf.n2.rate_flips <- $cslf.n2.rate_flips + 1;
                 $cslf.emit(14, c, ERR_UC_BACKPRESSURE, pct);
             }
-            $else $if ($cslf.rv[c].limited == 1 && $cslf.rv[c].ok_ticks >= RATE_EXIT_TICKS) {
-                $cslf.rv[c].limited <- 0; $cslf.rv[c].flips <- $cslf.rv[c].flips + 1; flips <- flips + 1;
-                $cslf.n.rate_flips <- $cslf.n.rate_flips + 1;
+            $else $if ($cslf.x.rv[c].limited == 1 && $cslf.x.rv[c].ok_ticks >= RATE_EXIT_TICKS) {
+                $cslf.x.rv[c].limited <- 0; $cslf.x.rv[c].flips <- $cslf.x.rv[c].flips + 1; flips <- flips + 1;
+                $cslf.n2.rate_flips <- $cslf.n2.rate_flips + 1;
             }
+        }
+        $if ($cslf.x.os_raw >= OS_HIGH) { $cslf.x.os_hi_ticks <- $cslf.x.os_hi_ticks + 1; $cslf.x.os_lo_ticks <- 0; }
+        $else $if ($cslf.x.os_raw <= OS_LOW) { $cslf.x.os_lo_ticks <- $cslf.x.os_lo_ticks + 1; $cslf.x.os_hi_ticks <- 0; }
+        $else { $cslf.x.os_hi_ticks <- 0; $cslf.x.os_lo_ticks <- 0; }
+        $var: int64 os_flip <- 0;
+        $if ($cslf.x.os_on == 0 && $cslf.x.os_hi_ticks >= OS_ENTER_TICKS) { $cslf.x.os_on <- 1; os_flip <- 1; }
+        $else $if ($cslf.x.os_on == 1 && $cslf.x.os_lo_ticks >= OS_EXIT_TICKS) { $cslf.x.os_on <- 0; os_flip <- 1; }
+        $if (os_flip == 1) {
+            $cslf.n2.os_flips <- $cslf.n2.os_flips + 1;
+            flips <- flips + 1;
+            $cslf.recompute_derate();
+            $cslf.emit(14, 0 - 1, ERR_UC_BACKPRESSURE, $cslf.x.os_raw);
         }
         $if (flips > 0) { $cslf.invalidate_cache(); }
         $ret flips;
@@ -5902,36 +5991,57 @@ $impl Ctl {
     }
     $fn: rate_is_limited($cslf, c: int64) -> int64 {
         $if (c < 0 || c >= RATE_N) { $ret 0; }
-        $ret $cslf.rv[c].limited;
+        $ret $cslf.x.rv[c].limited;
     }
     # nanoseconds that the item waits for tokens of its class on this device (only a limited class costs anything)
     $fn: rate_term_ns($cslf, n: &WorkNode, d: int64, base: int64) -> int64 {
         $var: int64 c <- $cslf.rate_class_of(n, d);
-        $if ($cslf.rv[c].limited == 0) { $ret 0; }
+        $if ($cslf.x.rv[c].limited == 0) { $ret 0; }
         $var: int64 pen <- base / 2;
-        $if ($cslf.rv[c].tokens <= 0) {
-            $var: int64 per <- max_i(1, muldiv($cslf.rv[c].rate, $cslf.rv[c].factor_pm, PRIME_ONE));
+        $if ($cslf.x.rv[c].tokens <= 0) {
+            $var: int64 per <- max_i(1, muldiv($cslf.x.rv[c].rate, $cslf.x.rv[c].factor_pm, PRIME_ONE));
             pen <- pen + muldiv(TICK_NS, 1, per);
         }
         $ret pen;
     }
-    # the lane check of a decision: the critical lane is never shed; while it is hot the lower lanes wait (an item past the starvation bound goes through)
+    # the lane check of a decision: the critical lane is never shed; while it is hot the lower lanes wait (an item past the starvation bound goes through);
+    # while the operating system is under pressure the background lane gives way (and the standard lane too at the severe level). The action is the one of the
+    # traffic controller's backpressure block: throttle (retry soon), pause (retry after the cool down), drop (the item is cancelled), reroute (to the host)
     $fn: lane_gate($cslf, n: &WorkNode, out: &mut Decision) -> int64 {
         $if (n.lane <= LANE_P0) { $ret 0; }
         $if (n.wait_ticks >= STARVATION_BOUND) { $ret 0; }
         $var: int64 own <- n.lane + 1;
         $var: int64 shed <- 0;
-        $if ($cslf.lv[1].hot == 1) {
+        $if ($cslf.x.lv[1].hot == 1) {
             $if (n.lane == LANE_P2) { shed <- 1; }
             $if (n.lane == LANE_P1 && n.deadline_ns == 0) { shed <- 1; }
         }
-        $if (n.lane == LANE_P2 && $cslf.lv[3].hot == 1) { shed <- 1; }
+        $if (n.lane == LANE_P2 && $cslf.x.lv[3].hot == 1) { shed <- 1; }
+        $if ($cslf.x.os_on == 1) {
+            $if (n.lane == LANE_P2) { shed <- 1; }
+            $if (n.lane == LANE_P1 && n.deadline_ns == 0 && $cslf.x.os_raw >= OS_SEVERE) { shed <- 1; }
+        }
         $if (shed == 0) { $ret 0; }
+        $var: int64 act <- $cslf.x.lane_action;
+        $if (act == LA_REROUTE) {
+            out.flags <- out.flags | DF_LANE_SHED;
+            $cslf.n2.lane_reroutes <- $cslf.n2.lane_reroutes + 1;
+            $ret 0;
+        }
+        $if (act == LA_DROP) {
+            out.status <- ERR_UC_CANCELLED;
+            out.flags <- DF_LANE_SHED;
+            out.why <- WHY_LANE_SHED;
+            $cslf.n2.lane_drops <- $cslf.n2.lane_drops + 1;
+            $cslf.emit(5, own, ERR_UC_CANCELLED, n.work_id);
+            $ret ERR_UC_CANCELLED;
+        }
         out.status <- ERR_UC_BACKPRESSURE;
         out.flags <- DF_LANE_SHED | DF_BACKPRESSURE;
         out.why <- WHY_LANE_SHED;
-        out.retry_after_us <- max_i(1, $cslf.lv[1].wait_milli);
-        $cslf.n.lane_sheds <- $cslf.n.lane_sheds + 1;
+        out.retry_after_us <- max_i(1, $cslf.x.lv[1].wait_milli);
+        $if (act == LA_PAUSE) { out.retry_after_us <- max_i(1, $cslf.x.lv[1].wait_milli) * LANE_EXIT_TICKS; }
+        $cslf.n2.lane_sheds <- $cslf.n2.lane_sheds + 1;
         $cslf.n.backpressure <- $cslf.n.backpressure + 1;
         $cslf.emit(5, own, ERR_UC_BACKPRESSURE, out.retry_after_us);
         $ret ERR_UC_BACKPRESSURE;
@@ -5940,14 +6050,14 @@ $impl Ctl {
     $fn: rate_blocks($cslf, n: &WorkNode, pick: int64, cand: int64) -> int64 {
         $if (n.lane != LANE_P2 || n.wait_ticks >= STARVATION_BOUND) { $ret 0; }
         $var: int64 c <- $cslf.rate_class_of(n, pick);
-        $if ($cslf.rv[c].limited == 0 || $cslf.rv[c].tokens > 0) { $ret 0; }
+        $if ($cslf.x.rv[c].limited == 0 || $cslf.x.rv[c].tokens > 0) { $ret 0; }
         $for (d in 0..$cslf.ndev) {
             $if (Ctl::mask_has(cand, d)) {
                 $var: int64 cc <- $cslf.rate_class_of(n, d);
-                $if ($cslf.rv[cc].limited == 0 || $cslf.rv[cc].tokens > 0) { $ret 0; }
+                $if ($cslf.x.rv[cc].limited == 0 || $cslf.x.rv[cc].tokens > 0) { $ret 0; }
             }
         }
-        $cslf.n.rate_blocks <- $cslf.n.rate_blocks + 1;
+        $cslf.n2.rate_blocks <- $cslf.n2.rate_blocks + 1;
         $ret 1;
     }
 }
@@ -5961,10 +6071,10 @@ $impl Ctl {
 # ============================================================================
 $impl Ctl {
     $fn: coll_reset($cslf) -> void {
-        $for (i in 0..8) { $cslf.coll[i].used <- 0; $cslf.coll[i].state <- CLS_FREE; }
-        $cslf.coll_seq <- 0;
-        $cslf.coll_chain_lo <- mix64($cslf.key0 ^ 0x434f4c4c);
-        $cslf.coll_chain_hi <- mix64($cslf.key1 ^ 0x434f4c4c);
+        $for (i in 0..8) { $cslf.x.coll[i].used <- 0; $cslf.x.coll[i].state <- CLS_FREE; }
+        $cslf.x.coll_seq <- 0;
+        $cslf.x.coll_chain_lo <- mix64($cslf.key0 ^ 0x434f4c4c);
+        $cslf.x.coll_chain_hi <- mix64($cslf.key1 ^ 0x434f4c4c);
     }
     $fn: popcount($cslf, m: int64) -> int64 {
         $var: int64 n <- 0;
@@ -5992,21 +6102,21 @@ $impl Ctl {
     }
     # the steps of the plan: add one
     $fn: coll_add_step($cslf, c: int64, round: int64, src: int64, dst: int64, bytes: int64, reduce: int64) -> int64 {
-        $var: int64 n <- $cslf.coll[c].nsteps;
+        $var: int64 n <- $cslf.x.coll[c].nsteps;
         $if (n >= COLL_MAX_STEPS) { $ret ERR_UC_COLL_FULL; }
-        $cslf.coll[c].step[n].round <- round;
-        $cslf.coll[c].step[n].src <- src;
-        $cslf.coll[c].step[n].dst <- dst;
-        $cslf.coll[c].step[n].bytes <- bytes;
-        $cslf.coll[c].step[n].reduce <- reduce;
-        $cslf.coll[c].step[n].done <- 0;
-        $cslf.coll[c].nsteps <- n + 1;
-        $cslf.coll[c].nrounds <- max_i($cslf.coll[c].nrounds, round + 1);
+        $cslf.x.coll[c].step[n].round <- round;
+        $cslf.x.coll[c].step[n].src <- src;
+        $cslf.x.coll[c].step[n].dst <- dst;
+        $cslf.x.coll[c].step[n].bytes <- bytes;
+        $cslf.x.coll[c].step[n].reduce <- reduce;
+        $cslf.x.coll[c].step[n].done <- 0;
+        $cslf.x.coll[c].nsteps <- n + 1;
+        $cslf.x.coll[c].nrounds <- max_i($cslf.x.coll[c].nrounds, round + 1);
         $ret 0;
     }
     # the ring order of the live ranks: nearest neighbour from the first rank by the cost of one reference block (the canonical order in the strict modes)
     $fn: coll_ring_order($cslf, c: int64, order: &mut Arr[int64:8]) -> void {
-        $var: int64 p <- $cslf.coll[c].nranks;
+        $var: int64 p <- $cslf.x.coll[c].nranks;
         $var: Arr[int64:8] used;
         $for (i in 0..8) { used[i] <- 0; }
         order[0] <- 0;
@@ -6017,7 +6127,7 @@ $impl Ctl {
             $var: int64 bc <- 0;
             $for (j in 0..p) {
                 $if (used[j] == 0) {
-                    $var: int64 h <- $cslf.hop_ns($cslf.coll[c].rank_dev[cur], $cslf.coll[c].rank_dev[j], COLL_REF_BYTES);
+                    $var: int64 h <- $cslf.hop_ns($cslf.x.coll[c].rank_dev[cur], $cslf.x.coll[c].rank_dev[j], COLL_REF_BYTES);
                     $if ($cslf.det_mode != DET_FAST) { h <- j; }
                     $if (best < 0 || h < bc) { best <- j; bc <- h; }
                 }
@@ -6029,14 +6139,14 @@ $impl Ctl {
     }
     # build the steps of one algorithm; returns 0 or a code; est is the estimate of the whole plan
     $fn: coll_build($cslf, c: int64, algo: int64) -> int64 {
-        $var: int64 p <- $cslf.coll[c].nranks;
-        $var: int64 kind <- $cslf.coll[c].kind;
-        $var: int64 b <- $cslf.coll[c].bytes;
+        $var: int64 p <- $cslf.x.coll[c].nranks;
+        $var: int64 kind <- $cslf.x.coll[c].kind;
+        $var: int64 b <- $cslf.x.coll[c].bytes;
         $var: int64 rr0 <- 0;
-        $for (i in 0..p) { $if ($cslf.coll[c].rank_dev[i] == $cslf.coll[c].root) { rr0 <- i; } }
-        $cslf.coll[c].nsteps <- 0;
-        $cslf.coll[c].nrounds <- 0;
-        $cslf.coll[c].algo <- algo;
+        $for (i in 0..p) { $if ($cslf.x.coll[c].rank_dev[i] == $cslf.x.coll[c].root) { rr0 <- i; } }
+        $cslf.x.coll[c].nsteps <- 0;
+        $cslf.x.coll[c].nrounds <- 0;
+        $cslf.x.coll[c].algo <- algo;
         $var: int64 r <- 0;
         $if (p < 2) { $ret ERR_UC_COLL_BAD; }
         $if (algo == COLA_RING) {
@@ -6051,7 +6161,7 @@ $impl Ctl {
                 $var: int64 red <- 0;
                 $if (kind == COLL_REDUCE_SCATTER || (kind == COLL_ALLREDUCE && rd < p - 1)) { red <- 1; }
                 $for (i in 0..p) {
-                    r <- $cslf.coll_add_step(c, rd, $cslf.coll[c].rank_dev[ord[i]], $cslf.coll[c].rank_dev[ord[(i + 1) % p]], chunk, red);
+                    r <- $cslf.coll_add_step(c, rd, $cslf.x.coll[c].rank_dev[ord[i]], $cslf.x.coll[c].rank_dev[ord[(i + 1) % p]], chunk, red);
                     $if (r != 0) { $ret r; }
                 }
             }
@@ -6072,7 +6182,7 @@ $impl Ctl {
                             $var: int64 by <- b;
                             $var: int64 red <- 1;
                             $if (kind == COLL_GATHER || kind == COLL_ALLGATHER) { by <- b * min_i(half, p - rr); red <- 0; }
-                            r <- $cslf.coll_add_step(c, round, $cslf.coll[c].rank_dev[src], $cslf.coll[c].rank_dev[dst], by, red);
+                            r <- $cslf.coll_add_step(c, round, $cslf.x.coll[c].rank_dev[src], $cslf.x.coll[c].rank_dev[dst], by, red);
                             $if (r != 0) { $ret r; }
                         }
                     }
@@ -6092,7 +6202,7 @@ $impl Ctl {
                             $if (kind == COLL_SCATTER) { by <- b * min_i(half, p - rr - half); }
                             $if (kind == COLL_ALLGATHER) { by <- b * p; }
                             $if (kind == COLL_REDUCE_SCATTER) { by <- max_i(1, b / p) * min_i(half, p - rr - half); }
-                            r <- $cslf.coll_add_step(c, round, $cslf.coll[c].rank_dev[src], $cslf.coll[c].rank_dev[dst], by, 0);
+                            r <- $cslf.coll_add_step(c, round, $cslf.x.coll[c].rank_dev[src], $cslf.x.coll[c].rank_dev[dst], by, 0);
                             $if (r != 0) { $ret r; }
                         }
                     }
@@ -6109,7 +6219,7 @@ $impl Ctl {
                 $if (i != rr0) {
                     $var: int64 red <- 1;
                     $if (kind == COLL_GATHER || kind == COLL_ALLGATHER) { red <- 0; }
-                    r <- $cslf.coll_add_step(c, round, $cslf.coll[c].rank_dev[i], $cslf.coll[c].root, b, red);
+                    r <- $cslf.coll_add_step(c, round, $cslf.x.coll[c].rank_dev[i], $cslf.x.coll[c].root, b, red);
                     $if (r != 0) { $ret r; }
                     round <- round + 1;
                 }
@@ -6121,7 +6231,7 @@ $impl Ctl {
                     $var: int64 by <- b;
                     $if (kind == COLL_ALLGATHER) { by <- b * p; }
                     $if (kind == COLL_REDUCE_SCATTER) { by <- max_i(1, b / p); }
-                    r <- $cslf.coll_add_step(c, round, $cslf.coll[c].root, $cslf.coll[c].rank_dev[i], by, 0);
+                    r <- $cslf.coll_add_step(c, round, $cslf.x.coll[c].root, $cslf.x.coll[c].rank_dev[i], by, 0);
                     $if (r != 0) { $ret r; }
                     round <- round + 1;
                 }
@@ -6132,11 +6242,11 @@ $impl Ctl {
     # the estimate: per round the slowest step (steps of one round run in parallel)
     $fn: coll_estimate($cslf, c: int64) -> int64 {
         $var: int64 total <- 0;
-        $for (rd in 0..$cslf.coll[c].nrounds) {
+        $for (rd in 0..$cslf.x.coll[c].nrounds) {
             $var: int64 mx <- 0;
-            $for (s in 0..$cslf.coll[c].nsteps) {
-                $if ($cslf.coll[c].step[s].round == rd) {
-                    $var: int64 h <- $cslf.hop_ns($cslf.coll[c].step[s].src, $cslf.coll[c].step[s].dst, $cslf.coll[c].step[s].bytes);
+            $for (s in 0..$cslf.x.coll[c].nsteps) {
+                $if ($cslf.x.coll[c].step[s].round == rd) {
+                    $var: int64 h <- $cslf.hop_ns($cslf.x.coll[c].step[s].src, $cslf.x.coll[c].step[s].dst, $cslf.x.coll[c].step[s].bytes);
                     $if (h > mx) { mx <- h; }
                 }
             }
@@ -6146,119 +6256,119 @@ $impl Ctl {
     }
     # scratch bytes per participant for an algorithm
     $fn: coll_scratch($cslf, c: int64, algo: int64) -> int64 {
-        $var: int64 p <- $cslf.coll[c].nranks;
-        $var: int64 b <- $cslf.coll[c].bytes;
-        $var: int64 kind <- $cslf.coll[c].kind;
+        $var: int64 p <- $cslf.x.coll[c].nranks;
+        $var: int64 b <- $cslf.x.coll[c].bytes;
+        $var: int64 kind <- $cslf.x.coll[c].kind;
         $var: int64 s <- b;
         $if (algo == COLA_RING) { s <- max_i(1, b / p); }
         $if (kind == COLL_ALLGATHER || kind == COLL_GATHER || kind == COLL_SCATTER) { s <- b * p; }
         $ret s;
     }
     $fn: coll_fits($cslf, c: int64, scratch: int64) -> int64 {
-        $for (i in 0..$cslf.coll[c].nranks) {
-            $var: int64 bi <- $cslf.bud_idx($cslf.coll[c].rank_dev[i]);
+        $for (i in 0..$cslf.x.coll[c].nranks) {
+            $var: int64 bi <- $cslf.bud_idx($cslf.x.coll[c].rank_dev[i]);
             $if ($cslf.bud[bi].current - $cslf.bud[bi].used < scratch) { $ret 0; }
         }
         $ret 1;
     }
     $fn: coll_charge($cslf, c: int64, sign: int64) -> void {
-        $for (i in 0..$cslf.coll[c].nranks) {
-            $var: int64 bi <- $cslf.bud_idx($cslf.coll[c].rank_dev[i]);
-            $if (sign > 0) { $cslf.charge(bi, $cslf.coll[c].scratch); } $else { $cslf.discharge(bi, $cslf.coll[c].scratch); }
+        $for (i in 0..$cslf.x.coll[c].nranks) {
+            $var: int64 bi <- $cslf.bud_idx($cslf.x.coll[c].rank_dev[i]);
+            $if (sign > 0) { $cslf.charge(bi, $cslf.x.coll[c].scratch); } $else { $cslf.discharge(bi, $cslf.x.coll[c].scratch); }
         }
     }
     # the center of a mask: the device with the smallest sum of costs to all others (ties: the lowest ordinal)
     $fn: coll_center($cslf, c: int64) -> int64 {
         $var: int64 best <- 0 - 1;
         $var: int64 bs <- 0;
-        $for (i in 0..$cslf.coll[c].nranks) {
+        $for (i in 0..$cslf.x.coll[c].nranks) {
             $var: int64 sum <- 0;
-            $for (j in 0..$cslf.coll[c].nranks) {
-                sum <- sum + $cslf.hop_ns($cslf.coll[c].rank_dev[i], $cslf.coll[c].rank_dev[j], COLL_REF_BYTES) + $cslf.hop_ns($cslf.coll[c].rank_dev[j], $cslf.coll[c].rank_dev[i], COLL_REF_BYTES);
+            $for (j in 0..$cslf.x.coll[c].nranks) {
+                sum <- sum + $cslf.hop_ns($cslf.x.coll[c].rank_dev[i], $cslf.x.coll[c].rank_dev[j], COLL_REF_BYTES) + $cslf.hop_ns($cslf.x.coll[c].rank_dev[j], $cslf.x.coll[c].rank_dev[i], COLL_REF_BYTES);
             }
-            $if (best < 0 || sum < bs) { best <- $cslf.coll[c].rank_dev[i]; bs <- sum; }
+            $if (best < 0 || sum < bs) { best <- $cslf.x.coll[c].rank_dev[i]; bs <- sum; }
         }
         $ret best;
     }
     $fn: coll_tag($cslf, c: int64, lo_out: &mut uint64, hi_out: &mut uint64) -> void {
         $var: MacState m;
         m.start($cslf.key0 ^ 0x434f4c4c504c414e, $cslf.key1);
-        m.feed_signed($cslf.coll[c].id);
-        m.feed_signed($cslf.coll[c].kind);
-        m.feed_signed($cslf.coll[c].algo);
-        m.feed_signed($cslf.coll[c].live_mask);
-        m.feed_signed($cslf.coll[c].root);
-        m.feed_signed($cslf.coll[c].bytes);
-        m.feed_signed($cslf.coll[c].epoch);
-        m.feed_signed($cslf.coll[c].seq);
-        m.feed_signed($cslf.coll[c].attempt);
-        m.feed_signed($cslf.coll[c].nsteps);
-        $for (s in 0..$cslf.coll[c].nsteps) {
-            m.feed_signed($cslf.coll[c].step[s].round);
-            m.feed_signed($cslf.coll[c].step[s].src);
-            m.feed_signed($cslf.coll[c].step[s].dst);
-            m.feed_signed($cslf.coll[c].step[s].bytes);
-            m.feed_signed($cslf.coll[c].step[s].reduce);
+        m.feed_signed($cslf.x.coll[c].id);
+        m.feed_signed($cslf.x.coll[c].kind);
+        m.feed_signed($cslf.x.coll[c].algo);
+        m.feed_signed($cslf.x.coll[c].live_mask);
+        m.feed_signed($cslf.x.coll[c].root);
+        m.feed_signed($cslf.x.coll[c].bytes);
+        m.feed_signed($cslf.x.coll[c].epoch);
+        m.feed_signed($cslf.x.coll[c].seq);
+        m.feed_signed($cslf.x.coll[c].attempt);
+        m.feed_signed($cslf.x.coll[c].nsteps);
+        $for (s in 0..$cslf.x.coll[c].nsteps) {
+            m.feed_signed($cslf.x.coll[c].step[s].round);
+            m.feed_signed($cslf.x.coll[c].step[s].src);
+            m.feed_signed($cslf.x.coll[c].step[s].dst);
+            m.feed_signed($cslf.x.coll[c].step[s].bytes);
+            m.feed_signed($cslf.x.coll[c].step[s].reduce);
         }
         *lo_out <- m.tag_lo();
         *hi_out <- m.tag_hi();
     }
     $fn: coll_sign($cslf, c: int64) -> void {
-        $cslf.coll[c].epoch <- $cslf.epoch;
-        $cslf.coll[c].seq <- $cslf.seq;
+        $cslf.x.coll[c].epoch <- $cslf.epoch;
+        $cslf.x.coll[c].seq <- $cslf.seq;
         $cslf.seq <- $cslf.seq + 1;
         $var: uint64 a <- 0;
         $var: uint64 b <- 0;
         $cslf.coll_tag(c, &mut a, &mut b);
-        $cslf.coll[c].sig_lo <- a;
-        $cslf.coll[c].sig_hi <- b;
+        $cslf.x.coll[c].sig_lo <- a;
+        $cslf.x.coll[c].sig_hi <- b;
         $cslf.n.signed_count <- $cslf.n.signed_count + 1;
     }
     # the consumer side: a forged, altered or stale plan is refused
     $fn: coll_verify($cslf, c: int64, current_epoch: int64) -> int64 {
-        $if (c < 0 || c >= 8 || $cslf.coll[c].used == 0) { $ret ERR_UC_COLL_BAD; }
+        $if (c < 0 || c >= 8 || $cslf.x.coll[c].used == 0) { $ret ERR_UC_COLL_BAD; }
         $var: uint64 a <- 0;
         $var: uint64 b <- 0;
         $cslf.coll_tag(c, &mut a, &mut b);
-        $if (ct_eq_tag(a, b, $cslf.coll[c].sig_lo, $cslf.coll[c].sig_hi) != 1) { $cslf.n.coll_rejected <- $cslf.n.coll_rejected + 1; $ret ERR_UC_DECISION_REJECTED; }
-        $if ($cslf.coll[c].epoch != current_epoch) { $cslf.n.coll_rejected <- $cslf.n.coll_rejected + 1; $ret ERR_UC_STALE_ORDER; }
+        $if (ct_eq_tag(a, b, $cslf.x.coll[c].sig_lo, $cslf.x.coll[c].sig_hi) != 1) { $cslf.n2.coll_rejected <- $cslf.n2.coll_rejected + 1; $ret ERR_UC_DECISION_REJECTED; }
+        $if ($cslf.x.coll[c].epoch != current_epoch) { $cslf.n2.coll_rejected <- $cslf.n2.coll_rejected + 1; $ret ERR_UC_STALE_ORDER; }
         $ret 0;
     }
     # the chained log of the plans (a digest of the whole history, replayable)
     $fn: coll_chain($cslf, c: int64, outcome: int64) -> void {
         $var: MacState m;
-        m.start($cslf.coll_chain_lo ^ 0x434841494e, $cslf.coll_chain_hi);
-        m.feed_signed($cslf.coll[c].id);
-        m.feed_signed($cslf.coll[c].algo);
-        m.feed_signed($cslf.coll[c].live_mask);
-        m.feed_signed($cslf.coll[c].est_ns);
-        m.feed_signed($cslf.coll[c].attempt);
+        m.start($cslf.x.coll_chain_lo ^ 0x434841494e, $cslf.x.coll_chain_hi);
+        m.feed_signed($cslf.x.coll[c].id);
+        m.feed_signed($cslf.x.coll[c].algo);
+        m.feed_signed($cslf.x.coll[c].live_mask);
+        m.feed_signed($cslf.x.coll[c].est_ns);
+        m.feed_signed($cslf.x.coll[c].attempt);
         m.feed_signed(outcome);
-        $cslf.coll_chain_lo <- m.tag_lo();
-        $cslf.coll_chain_hi <- m.tag_hi();
+        $cslf.x.coll_chain_lo <- m.tag_lo();
+        $cslf.x.coll_chain_hi <- m.tag_hi();
     }
-    $fn: coll_digest($cslf) -> uint64 { $ret $cslf.coll_chain_lo; }
+    $fn: coll_digest($cslf) -> uint64 { $ret $cslf.x.coll_chain_lo; }
     # the plan over the live ranks: the algorithms that apply are priced, the cheapest that fits the budgets wins (the strict modes take the canonical tree)
     $fn: coll_plan($cslf, c: int64) -> int64 {
         $var: int64 n <- 0;
         $for (d in 0..MAX_DEVICES) {
-            $if (((($cslf.coll[c].live_mask) >&s d) & 1) == 1) {
-                $if (n < 8) { $cslf.coll[c].rank_dev[n] <- d; n <- n + 1; }
+            $if (((($cslf.x.coll[c].live_mask) >&s d) & 1) == 1) {
+                $if (n < 8) { $cslf.x.coll[c].rank_dev[n] <- d; n <- n + 1; }
             }
         }
-        $cslf.coll[c].nranks <- n;
+        $cslf.x.coll[c].nranks <- n;
         $if (n < 2) { $ret ERR_UC_COLL_BAD; }
-        $var: int64 kind <- $cslf.coll[c].kind;
+        $var: int64 kind <- $cslf.x.coll[c].kind;
         $var: int64 rooted <- 0;
         $if (kind == COLL_BROADCAST || kind == COLL_REDUCE || kind == COLL_SCATTER || kind == COLL_GATHER) { rooted <- 1; }
-        $if (((($cslf.coll[c].live_mask) >&s $cslf.coll[c].root) & 1) == 0 || $cslf.coll[c].root < 0) { $cslf.coll[c].root <- $cslf.coll_center(c); }
+        $if (((($cslf.x.coll[c].live_mask) >&s $cslf.x.coll[c].root) & 1) == 0 || $cslf.x.coll[c].root < 0) { $cslf.x.coll[c].root <- $cslf.coll_center(c); }
         $if ($cslf.det_mode != DET_FAST) {
-            $cslf.coll[c].root <- $cslf.coll[c].rank_dev[0];
+            $cslf.x.coll[c].root <- $cslf.x.coll[c].rank_dev[0];
             $var: int64 r0 <- $cslf.coll_build(c, COLA_TREE);
             $if (r0 != 0) { $ret r0; }
-            $cslf.coll[c].scratch <- $cslf.coll_scratch(c, COLA_TREE);
-            $if ($cslf.coll_fits(c, $cslf.coll[c].scratch) == 0) { $ret ERR_UC_BUDGET_EXCEEDED; }
-            $cslf.coll[c].est_ns <- $cslf.coll_estimate(c);
+            $cslf.x.coll[c].scratch <- $cslf.coll_scratch(c, COLA_TREE);
+            $if ($cslf.coll_fits(c, $cslf.x.coll[c].scratch) == 0) { $ret ERR_UC_BUDGET_EXCEEDED; }
+            $cslf.x.coll[c].est_ns <- $cslf.coll_estimate(c);
             $ret 0;
         }
         $var: int64 best <- 0 - 1;
@@ -6276,8 +6386,8 @@ $impl Ctl {
         $if (best < 0) { $ret ERR_UC_BUDGET_EXCEEDED; }
         $var: int64 rb <- $cslf.coll_build(c, best);
         $if (rb != 0) { $ret rb; }
-        $cslf.coll[c].scratch <- $cslf.coll_scratch(c, best);
-        $cslf.coll[c].est_ns <- bc;
+        $cslf.x.coll[c].scratch <- $cslf.coll_scratch(c, best);
+        $cslf.x.coll[c].est_ns <- bc;
         $ret 0;
     }
     # a collective over the devices of the mask: kind, root (negative: the center), bytes as defined for the kind, the tenant, whether survivors may continue
@@ -6291,108 +6401,108 @@ $impl Ctl {
         $if ($cslf.popcount(live) < 2) { $ret ERR_UC_COLL_NO_ROUTE; }
         $if ($cslf.popcount(live) != $cslf.popcount(mask) && allow_shrink == 0) { $ret ERR_UC_COLL_NO_ROUTE; }
         $var: int64 c <- 0 - 1;
-        $for (i in 0..8) { $if (c < 0 && $cslf.coll[i].used == 0) { c <- i; } }
+        $for (i in 0..8) { $if (c < 0 && $cslf.x.coll[i].used == 0) { c <- i; } }
         $if (c < 0) { $ret ERR_UC_COLL_FULL; }
-        $cslf.coll[c].used <- 1;
-        $cslf.coll_seq <- $cslf.coll_seq + 1;
-        $cslf.coll[c].id <- $cslf.coll_seq;
-        $cslf.coll[c].kind <- kind;
-        $cslf.coll[c].mask <- mask;
-        $cslf.coll[c].live_mask <- live;
-        $cslf.coll[c].root <- root;
-        $cslf.coll[c].bytes <- bytes;
-        $cslf.coll[c].tenant <- tenant;
-        $cslf.coll[c].det_mode <- $cslf.det_mode;
-        $cslf.coll[c].allow_shrink <- allow_shrink;
-        $cslf.coll[c].attempt <- 0;
-        $cslf.coll[c].round <- 0;
-        $cslf.coll[c].pending <- 0;
-        $cslf.coll[c].status <- 0;
-        $cslf.coll[c].scratch <- 0;
-        $cslf.coll[c].started_tick <- $cslf.tick;
-        $cslf.coll[c].deadline_tick <- 0;
+        $cslf.x.coll[c].used <- 1;
+        $cslf.x.coll_seq <- $cslf.x.coll_seq + 1;
+        $cslf.x.coll[c].id <- $cslf.x.coll_seq;
+        $cslf.x.coll[c].kind <- kind;
+        $cslf.x.coll[c].mask <- mask;
+        $cslf.x.coll[c].live_mask <- live;
+        $cslf.x.coll[c].root <- root;
+        $cslf.x.coll[c].bytes <- bytes;
+        $cslf.x.coll[c].tenant <- tenant;
+        $cslf.x.coll[c].det_mode <- $cslf.det_mode;
+        $cslf.x.coll[c].allow_shrink <- allow_shrink;
+        $cslf.x.coll[c].attempt <- 0;
+        $cslf.x.coll[c].round <- 0;
+        $cslf.x.coll[c].pending <- 0;
+        $cslf.x.coll[c].status <- 0;
+        $cslf.x.coll[c].scratch <- 0;
+        $cslf.x.coll[c].started_tick <- $cslf.tick;
+        $cslf.x.coll[c].deadline_tick <- 0;
         $var: int64 r <- $cslf.coll_plan(c);
-        $if (r != 0) { $cslf.coll[c].used <- 0; $cslf.coll[c].state <- CLS_FREE; $ret r; }
+        $if (r != 0) { $cslf.x.coll[c].used <- 0; $cslf.x.coll[c].state <- CLS_FREE; $ret r; }
         $cslf.coll_charge(c, 1);
         $cslf.coll_sign(c);
-        $cslf.coll[c].state <- CLS_PLANNED;
+        $cslf.x.coll[c].state <- CLS_PLANNED;
         $cslf.coll_chain(c, 0);
-        $cslf.n.coll_started <- $cslf.n.coll_started + 1;
+        $cslf.n2.coll_started <- $cslf.n2.coll_started + 1;
         $ret c;
     }
     # issue the copy commands of the current round (all or nothing: a full command queue leaves the round for the next tick)
     $fn: coll_issue($cslf, c: int64) -> int64 {
         $var: int64 k <- 0;
-        $for (s in 0..$cslf.coll[c].nsteps) { $if ($cslf.coll[c].step[s].round == $cslf.coll[c].round && $cslf.coll[c].step[s].done == 0) { k <- k + 1; } }
+        $for (s in 0..$cslf.x.coll[c].nsteps) { $if ($cslf.x.coll[c].step[s].round == $cslf.x.coll[c].round && $cslf.x.coll[c].step[s].done == 0) { k <- k + 1; } }
         $if ($cslf.ncmd + k > CMD_CAP) { $ret ERR_UC_QUEUE_FULL; }
-        $for (s in 0..$cslf.coll[c].nsteps) {
-            $if ($cslf.coll[c].step[s].round == $cslf.coll[c].round && $cslf.coll[c].step[s].done == 0) {
+        $for (s in 0..$cslf.x.coll[c].nsteps) {
+            $if ($cslf.x.coll[c].step[s].round == $cslf.x.coll[c].round && $cslf.x.coll[c].step[s].done == 0) {
                 $var: int64 kd <- CK_PEER;
-                $if ($cslf.dev_is_host($cslf.coll[c].step[s].src) == 1 || $cslf.dev_is_host($cslf.coll[c].step[s].dst) == 1) { kd <- CK_H2D; }
-                $cslf.push_cmd(OP_COPY, $cslf.coll[c].id, $cslf.coll[c].attempt * 256 + s, $cslf.coll[c].step[s].src, $cslf.coll[c].step[s].dst, 0, $cslf.coll[c].step[s].bytes, kd, $cslf.coll[c].step[s].reduce, $cslf.coll[c].round);
-                $cslf.n.coll_steps <- $cslf.n.coll_steps + 1;
+                $if ($cslf.dev_is_host($cslf.x.coll[c].step[s].src) == 1 || $cslf.dev_is_host($cslf.x.coll[c].step[s].dst) == 1) { kd <- CK_H2D; }
+                $cslf.push_cmd(OP_COPY, $cslf.x.coll[c].id, $cslf.x.coll[c].attempt * 256 + s, $cslf.x.coll[c].step[s].src, $cslf.x.coll[c].step[s].dst, 0, $cslf.x.coll[c].step[s].bytes, kd, $cslf.x.coll[c].step[s].reduce, $cslf.x.coll[c].round);
+                $cslf.n2.coll_steps <- $cslf.n2.coll_steps + 1;
             }
         }
-        $cslf.coll[c].pending <- k;
+        $cslf.x.coll[c].pending <- k;
         $ret 0;
     }
     $fn: coll_start($cslf, c: int64, deadline_ticks: int64) -> int64 {
-        $if (c < 0 || c >= 8 || $cslf.coll[c].used == 0 || $cslf.coll[c].state != CLS_PLANNED) { $ret ERR_UC_COLL_BAD; }
+        $if (c < 0 || c >= 8 || $cslf.x.coll[c].used == 0 || $cslf.x.coll[c].state != CLS_PLANNED) { $ret ERR_UC_COLL_BAD; }
         $var: int64 v <- $cslf.coll_verify(c, $cslf.epoch);
         $if (v != 0) { $ret v; }
-        $cslf.coll[c].state <- CLS_RUNNING;
-        $cslf.coll[c].round <- 0;
-        $if (deadline_ticks > 0) { $cslf.coll[c].deadline_tick <- $cslf.tick + deadline_ticks; }
+        $cslf.x.coll[c].state <- CLS_RUNNING;
+        $cslf.x.coll[c].round <- 0;
+        $if (deadline_ticks > 0) { $cslf.x.coll[c].deadline_tick <- $cslf.tick + deadline_ticks; }
         $var: int64 r <- $cslf.coll_issue(c);
         $if (r != 0) { $ret 0; }
         $ret 0;
     }
     $fn: coll_finish($cslf, c: int64, ok: int64, code: int64) -> void {
         $cslf.coll_charge(c, 0 - 1);
-        $cslf.coll[c].scratch <- 0;
-        $if (ok == 1) { $cslf.coll[c].state <- CLS_DONE; $cslf.n.coll_done <- $cslf.n.coll_done + 1; }
-        $else { $cslf.coll[c].state <- CLS_FAILED; $cslf.coll[c].status <- code; $cslf.n.coll_failed <- $cslf.n.coll_failed + 1; $cslf.emit(15, 0 - 1, code, $cslf.coll[c].id); }
+        $cslf.x.coll[c].scratch <- 0;
+        $if (ok == 1) { $cslf.x.coll[c].state <- CLS_DONE; $cslf.n2.coll_done <- $cslf.n2.coll_done + 1; }
+        $else { $cslf.x.coll[c].state <- CLS_FAILED; $cslf.x.coll[c].status <- code; $cslf.n2.coll_failed <- $cslf.n2.coll_failed + 1; $cslf.emit(15, 0 - 1, code, $cslf.x.coll[c].id); }
         $cslf.coll_chain(c, ok);
     }
     # the report of one step (its attempt and number came out of the command): the round advances when all of its steps are done
     $fn: coll_report($cslf, c: int64, attempt: int64, s: int64, ok: int64) -> int64 {
-        $if (c < 0 || c >= 8 || $cslf.coll[c].used == 0 || $cslf.coll[c].state != CLS_RUNNING) { $ret ERR_UC_COLL_BAD; }
-        $if (attempt != $cslf.coll[c].attempt) { $ret ERR_UC_STALE_ORDER; }
-        $if (s < 0 || s >= $cslf.coll[c].nsteps || $cslf.coll[c].step[s].done == 1 || $cslf.coll[c].step[s].round != $cslf.coll[c].round) { $ret ERR_UC_COLL_BAD; }
+        $if (c < 0 || c >= 8 || $cslf.x.coll[c].used == 0 || $cslf.x.coll[c].state != CLS_RUNNING) { $ret ERR_UC_COLL_BAD; }
+        $if (attempt != $cslf.x.coll[c].attempt) { $ret ERR_UC_STALE_ORDER; }
+        $if (s < 0 || s >= $cslf.x.coll[c].nsteps || $cslf.x.coll[c].step[s].done == 1 || $cslf.x.coll[c].step[s].round != $cslf.x.coll[c].round) { $ret ERR_UC_COLL_BAD; }
         $if (ok == 0) { $ret $cslf.coll_replan(c, 0 - 1); }
-        $cslf.coll[c].step[s].done <- 1;
-        $cslf.coll[c].pending <- $cslf.coll[c].pending - 1;
-        $if ($cslf.coll[c].pending > 0) { $ret 0; }
-        $cslf.coll[c].round <- $cslf.coll[c].round + 1;
-        $if ($cslf.coll[c].round >= $cslf.coll[c].nrounds) { $cslf.coll_finish(c, 1, 0); $ret 1; }
+        $cslf.x.coll[c].step[s].done <- 1;
+        $cslf.x.coll[c].pending <- $cslf.x.coll[c].pending - 1;
+        $if ($cslf.x.coll[c].pending > 0) { $ret 0; }
+        $cslf.x.coll[c].round <- $cslf.x.coll[c].round + 1;
+        $if ($cslf.x.coll[c].round >= $cslf.x.coll[c].nrounds) { $cslf.coll_finish(c, 1, 0); $ret 1; }
         $cslf.coll_issue(c);
         $ret 0;
     }
     # a new plan over the survivors (or the same devices after a failed step): restart from the first round, the old attempt's reports are stale
     $fn: coll_replan($cslf, c: int64, lost0: int64) -> int64 {
-        $if (c < 0 || c >= 8 || $cslf.coll[c].used == 0 || ($cslf.coll[c].state != CLS_RUNNING && $cslf.coll[c].state != CLS_PLANNED)) { $ret ERR_UC_COLL_BAD; }
+        $if (c < 0 || c >= 8 || $cslf.x.coll[c].used == 0 || ($cslf.x.coll[c].state != CLS_RUNNING && $cslf.x.coll[c].state != CLS_PLANNED)) { $ret ERR_UC_COLL_BAD; }
         $var: int64 lost <- lost0;
         $if (lost >= MAX_DEVICES) { lost <- 0 - 1; }
-        $var: int64 kind <- $cslf.coll[c].kind;
-        $var: int64 was <- $cslf.coll[c].state;
+        $var: int64 kind <- $cslf.x.coll[c].kind;
+        $var: int64 was <- $cslf.x.coll[c].state;
         $cslf.coll_charge(c, 0 - 1);
-        $cslf.coll[c].scratch <- 0;
-        $cslf.coll[c].attempt <- $cslf.coll[c].attempt + 1;
-        $if ($cslf.coll[c].attempt > COLL_MAX_ATTEMPTS) { $cslf.coll_finish(c, 0, ERR_UC_COLL_ABORTED); $ret ERR_UC_COLL_ABORTED; }
+        $cslf.x.coll[c].scratch <- 0;
+        $cslf.x.coll[c].attempt <- $cslf.x.coll[c].attempt + 1;
+        $if ($cslf.x.coll[c].attempt > COLL_MAX_ATTEMPTS) { $cslf.coll_finish(c, 0, ERR_UC_COLL_ABORTED); $ret ERR_UC_COLL_ABORTED; }
         $if (lost >= 0) {
             $var: int64 rooted_src <- 0;
-            $if ((kind == COLL_BROADCAST || kind == COLL_SCATTER) && $cslf.coll[c].root == lost) { rooted_src <- 1; }
-            $if ($cslf.coll[c].allow_shrink == 0 || rooted_src == 1) { $cslf.coll_finish(c, 0, ERR_UC_COLL_ABORTED); $ret ERR_UC_COLL_ABORTED; }
-            $cslf.coll[c].live_mask <- $cslf.coll[c].live_mask & ~(1 <&s lost);
-            $if ($cslf.coll[c].root == lost) { $cslf.coll[c].root <- 0 - 1; }
+            $if ((kind == COLL_BROADCAST || kind == COLL_SCATTER) && $cslf.x.coll[c].root == lost) { rooted_src <- 1; }
+            $if ($cslf.x.coll[c].allow_shrink == 0 || rooted_src == 1) { $cslf.coll_finish(c, 0, ERR_UC_COLL_ABORTED); $ret ERR_UC_COLL_ABORTED; }
+            $cslf.x.coll[c].live_mask <- $cslf.x.coll[c].live_mask & ~(1 <&s lost);
+            $if ($cslf.x.coll[c].root == lost) { $cslf.x.coll[c].root <- 0 - 1; }
         }
         $var: int64 r <- $cslf.coll_plan(c);
         $if (r != 0) { $cslf.coll_finish(c, 0, ERR_UC_COLL_ABORTED); $ret ERR_UC_COLL_ABORTED; }
         $cslf.coll_charge(c, 1);
         $cslf.coll_sign(c);
-        $cslf.coll[c].round <- 0;
-        $cslf.coll[c].state <- was;
-        $cslf.n.coll_replans <- $cslf.n.coll_replans + 1;
+        $cslf.x.coll[c].round <- 0;
+        $cslf.x.coll[c].state <- was;
+        $cslf.n2.coll_replans <- $cslf.n2.coll_replans + 1;
         $cslf.coll_chain(c, 2);
         $if (was == CLS_RUNNING) { $cslf.coll_issue(c); }
         $ret 0;
@@ -6401,7 +6511,7 @@ $impl Ctl {
     $fn: coll_device_lost($cslf, d: int64) -> int64 {
         $var: int64 hit <- 0;
         $for (c in 0..8) {
-            $if ($cslf.coll[c].used == 1 && ($cslf.coll[c].state == CLS_RUNNING || $cslf.coll[c].state == CLS_PLANNED) && ((($cslf.coll[c].live_mask) >&s d) & 1) == 1) {
+            $if ($cslf.x.coll[c].used == 1 && ($cslf.x.coll[c].state == CLS_RUNNING || $cslf.x.coll[c].state == CLS_PLANNED) && ((($cslf.x.coll[c].live_mask) >&s d) & 1) == 1) {
                 hit <- hit + 1;
                 $cslf.coll_replan(c, d);
             }
@@ -6412,30 +6522,206 @@ $impl Ctl {
     $fn: coll_tick($cslf, now: int64) -> int64 {
         $var: int64 acted <- 0;
         $for (c in 0..8) {
-            $if ($cslf.coll[c].used == 1 && $cslf.coll[c].state == CLS_RUNNING) {
-                $if ($cslf.coll[c].deadline_tick > 0 && now > $cslf.coll[c].deadline_tick) { $cslf.coll_finish(c, 0, ERR_UC_TIMEOUT); acted <- acted + 1; }
-                $else $if ($cslf.coll[c].epoch != $cslf.epoch) { $cslf.coll_replan(c, 0 - 1); acted <- acted + 1; }
-                $else $if ($cslf.coll[c].pending == 0 && $cslf.coll[c].round < $cslf.coll[c].nrounds) { $cslf.coll_issue(c); acted <- acted + 1; }
+            $if ($cslf.x.coll[c].used == 1 && $cslf.x.coll[c].state == CLS_RUNNING) {
+                $if ($cslf.x.coll[c].deadline_tick > 0 && now > $cslf.x.coll[c].deadline_tick) { $cslf.coll_finish(c, 0, ERR_UC_TIMEOUT); acted <- acted + 1; }
+                $else $if ($cslf.x.coll[c].epoch != $cslf.epoch) { $cslf.coll_replan(c, 0 - 1); acted <- acted + 1; }
+                $else $if ($cslf.x.coll[c].pending == 0 && $cslf.x.coll[c].round < $cslf.x.coll[c].nrounds) { $cslf.coll_issue(c); acted <- acted + 1; }
             }
         }
         $ret acted;
     }
     $fn: coll_release($cslf, c: int64) -> int64 {
-        $if (c < 0 || c >= 8 || $cslf.coll[c].used == 0) { $ret ERR_UC_COLL_BAD; }
-        $if ($cslf.coll[c].state == CLS_RUNNING || $cslf.coll[c].state == CLS_PLANNED) { $cslf.coll_finish(c, 0, ERR_UC_COLL_ABORTED); }
-        $cslf.coll[c].used <- 0;
-        $cslf.coll[c].state <- CLS_FREE;
+        $if (c < 0 || c >= 8 || $cslf.x.coll[c].used == 0) { $ret ERR_UC_COLL_BAD; }
+        $if ($cslf.x.coll[c].state == CLS_RUNNING || $cslf.x.coll[c].state == CLS_PLANNED) { $cslf.coll_finish(c, 0, ERR_UC_COLL_ABORTED); }
+        $cslf.x.coll[c].used <- 0;
+        $cslf.x.coll[c].state <- CLS_FREE;
         $ret 0;
     }
     $fn: coll_invariants($cslf) -> int64 {
         $for (c in 0..8) {
-            $if ($cslf.coll[c].used == 1) {
-                $if ($cslf.coll[c].nsteps < 0 || $cslf.coll[c].nsteps > COLL_MAX_STEPS) { $ret 1900 + c; }
-                $if (($cslf.coll[c].live_mask & ~$cslf.coll[c].mask) != 0) { $ret 1910 + c; }
-                $if ($cslf.coll[c].state == CLS_RUNNING && $cslf.coll[c].round > $cslf.coll[c].nrounds) { $ret 1920 + c; }
-                $if (($cslf.coll[c].state == CLS_DONE || $cslf.coll[c].state == CLS_FAILED) && $cslf.coll[c].scratch != 0) { $ret 1930 + c; }
+            $if ($cslf.x.coll[c].used == 1) {
+                $if ($cslf.x.coll[c].nsteps < 0 || $cslf.x.coll[c].nsteps > COLL_MAX_STEPS) { $ret 1900 + c; }
+                $if (($cslf.x.coll[c].live_mask & ~$cslf.x.coll[c].mask) != 0) { $ret 1910 + c; }
+                $if ($cslf.x.coll[c].state == CLS_RUNNING && $cslf.x.coll[c].round > $cslf.x.coll[c].nrounds) { $ret 1920 + c; }
+                $if (($cslf.x.coll[c].state == CLS_DONE || $cslf.x.coll[c].state == CLS_FAILED) && $cslf.x.coll[c].scratch != 0) { $ret 1930 + c; }
             }
         }
         $ret 0;
+    }
+}
+# ============================================================================
+# THE CONTROLLER SIDE OF THE UNIFIED MEMORY ENGINE
+# The engine reports events (growth, shrink, yield, ECC, migration, checkpoint, fault, health, drained, rekey), polls the orders that the controller left for it,
+# asks the controller for a grant before it grows a pool, and sends a heartbeat. The controller answers from its elastic budgets: a grant never goes past the
+# ceiling that leaves the outside its share; orders are queued (bounded) and taken one by one; a heartbeat is the heartbeat of the engine's party.
+# ============================================================================
+$impl Ctl {
+    $fn: vmq_reset($cslf) -> void {
+        $cslf.x.vq_head <- 0;
+        $cslf.x.vq_tail <- 0;
+        $cslf.x.vmem_party <- 0 - 1;
+        $cslf.x.vmem_bound <- 0;
+        $for (i in 0..16) { $cslf.x.vm_ev_count[i] <- 0; $cslf.x.fdesc[i] <- 0; $cslf.x.chain_tab[i] <- 0; }
+    }
+    $fn: vmem_attach($cslf, party: int64) -> int64 {
+        $if (party != 0 - 1 && !$cslf.party_ok(party)) { $ret ERR_UC_PARTY_UNKNOWN; }
+        $cslf.x.vmem_party <- party;
+        $cslf.x.vmem_bound <- 1;
+        $ret 0;
+    }
+    $fn: vmem_event($cslf, kind: int64, a: int64, b: int64) -> int64 {
+        $if (kind < 0 || kind > 15) { $ret ERR_UC_PACKET_MALFORMED; }
+        $cslf.x.vm_ev_count[kind] <- $cslf.x.vm_ev_count[kind] + 1;
+        $cslf.n2.vm_events <- $cslf.n2.vm_events + 1;
+        $if (kind == 1 || kind == 5 || kind == 8) { $cslf.emit(16, a, ERR_UC_BACKPRESSURE, b); }
+        $ret $cslf.n2.vm_events;
+    }
+    $fn: vmem_push_order($cslf, o: int64) -> int64 {
+        $if (o <= VO_NONE || o > VO_STOP_GROWTH) { $ret ERR_UC_PACKET_MALFORMED; }
+        $if ($cslf.x.vq_tail - $cslf.x.vq_head >= VQ_CAP) { $ret ERR_UC_QUEUE_FULL; }
+        $cslf.x.vq[$cslf.x.vq_tail % VQ_CAP] <- o;
+        $cslf.x.vq_tail <- $cslf.x.vq_tail + 1;
+        $ret 0;
+    }
+    $fn: vmem_poll_order($cslf) -> int64 {
+        $if ($cslf.x.vq_head >= $cslf.x.vq_tail) { $ret VO_NONE; }
+        $var: int64 o <- $cslf.x.vq[$cslf.x.vq_head % VQ_CAP];
+        $cslf.x.vq_head <- $cslf.x.vq_head + 1;
+        $cslf.n2.vm_orders <- $cslf.n2.vm_orders + 1;
+        $ret o;
+    }
+    # the grant for a pool that wants to grow: the request, cut to what the outside leaves (the ceiling of the controller's own budget of that tier)
+    $fn: vmem_grant($cslf, tier: int64, requested: int64) -> int64 {
+        $cslf.n2.vm_grants <- $cslf.n2.vm_grants + 1;
+        $if (requested < 0) { $ret 0; }
+        $if (tier < 0 || tier >= 8) { $ret requested; }
+        $var: int64 bi <- BUDGET_HOST_BASE + tier;
+        $if (bi >= BUDGET_SLOTS || $cslf.bud[bi].valid == 0) { $ret requested; }
+        $var: int64 cap <- $cslf.bud_ceiling(bi);
+        $if ($cslf.bud[bi].yielding == 1) { cap <- min_i(cap, $cslf.bud[bi].current); }
+        $if (requested > cap) { $cslf.n2.vm_clamped <- $cslf.n2.vm_clamped + 1; $ret max_i(cap, 0); }
+        $ret requested;
+    }
+    $fn: vmem_beat($cslf, now: int64) -> int64 {
+        $cslf.n2.vm_beats <- $cslf.n2.vm_beats + 1;
+        $if ($cslf.x.vmem_party >= 0 && $cslf.party_live($cslf.x.vmem_party)) { $cslf.heartbeat($cslf.x.vmem_party, $cslf.tick, now); }
+        $ret 0;
+    }
+}
+# the entries that the engine calls through its adapter variables (signatures of the engine)
+$fn: ctrl_event_entry(kind: int64, a: int64, b: int64) -> int64 { $ret ctl.vmem_event(kind, a, b); }
+$fn: ctrl_poll_entry() -> int64 { $ret ctl.vmem_poll_order(); }
+$fn: ctrl_budget_entry(tier: int64, requested: int64) -> int64 { $ret ctl.vmem_grant(tier, requested); }
+$fn: ctrl_beat_entry(now: int64) -> int64 { $ret ctl.vmem_beat(now); }
+# ============================================================================
+# THE FAST CONTROL WORD (classifier 0x01) AND THE USER WORD CHAIN (classifier 0x80)
+# One 64 bit word carries a control action for the Ring-0 kernels: the controller acts when its bit is in CTRL_MASK, drops a word of another epoch tag, and
+# turns the word into signals, interrupts, drains, kills, an epoch bump or a lockdown on one party, on a registered set of parties, or on all of them
+# (fan-out). A user word (0x80) never reaches ring zero by itself: only through a chain descriptor that ring zero registered beforehand, which names the
+# 0x01 word to run. Reserved classifiers (0x05 to 0x1F) and every other classifier are refused (fail closed).
+# ============================================================================
+$impl Ctl {
+    # registered sets of parties (bit mask of party ids 0..31) for the descriptor form, and the chain table of pre validated 0x01 words
+    $fn: fast_desc_set($cslf, idx: int64, mask: int64) -> int64 {
+        $if (idx < 0 || idx >= 16) { $ret ERR_UC_TARGET_UNKNOWN; }
+        $cslf.x.fdesc[idx] <- mask;
+        $ret 0;
+    }
+    $fn: chain_set($cslf, idx: int64, w: uint64) -> int64 {
+        $if (idx < 0 || idx >= 16 || (w >&s 56) != 1) { $ret ERR_UC_PACKET_MALFORMED; }
+        $cslf.x.chain_tab[idx] <- w as int64;
+        $ret 0;
+    }
+    # one action on one party
+    $fn: fast_act($cslf, from_party: int64, tgt: int64, f: &FastWord, now: int64) -> int64 {
+        $var: int64 act <- f.ctrl_action;
+        $var: int64 ring0 <- 0;
+        $if (from_party >= 0 && from_party <= PARTY_VCTRL) { ring0 <- 1; }
+        $if (act == 6 || act == 7) {
+            $if (ring0 == 0) { $cslf.n2.fast_denied <- $cslf.n2.fast_denied + 1; $ret ERR_UC_CAPABILITY_DENIED; }
+        }
+        $if (act == 0) {
+            $var: int64 ec <- f.event_class;
+            $if (ec == 3) { $ret $cslf.irq_raise(tgt); }
+            $if (ec == 4) { $ret $cslf.fault(tgt, FK_PROTOCOL, ERR_UC_PARTY_STATE, now) * 0; }
+            $if (ec == 1) { $ret $cslf.sigterm(tgt, now, now + 8) * 0; }
+            $var: int64 sg <- SIG_USR1;
+            $if (ec == 6) { sg <- SIG_ALRM; }
+            $if (ec == 5) { sg <- SIG_CHLD; }
+            $ret $cslf.signal_send(from_party, tgt, sg, now);
+        }
+        $if (act == 1) {
+            $if (tgt < 0 || tgt >= 64) { $ret ERR_UC_TARGET_UNKNOWN; }
+            $cslf.irq_pending[tgt] <- 0;
+            $ret 0;
+        }
+        $if (act == 2) { $ret $cslf.signal_send(from_party, tgt, SIG_STOP, now); }
+        $if (act == 3) { $ret $cslf.signal_send(from_party, tgt, SIG_CONT, now); }
+        $if (act == 4) {
+            $if (!$cslf.party_ok(tgt)) { $ret ERR_UC_PARTY_UNKNOWN; }
+            $if (!$cslf.sig_allowed(from_party, tgt)) { $cslf.n2.fast_denied <- $cslf.n2.fast_denied + 1; $ret ERR_UC_CAPABILITY_DENIED; }
+            $cslf.hook(tgt, HOOK_DRAIN, tgt);
+            $cslf.cancel_tenant_work($cslf.party[tgt].tenant);
+            $ret 0;
+        }
+        $if (act == 5) {
+            $if (f.lane_prio != 3 && ring0 == 0) { $cslf.n2.fast_denied <- $cslf.n2.fast_denied + 1; $ret ERR_UC_CAPABILITY_DENIED; }
+            $if (!$cslf.party_ok(tgt)) { $ret ERR_UC_PARTY_UNKNOWN; }
+            $if (!$cslf.sig_allowed(from_party, tgt)) { $cslf.n2.fast_denied <- $cslf.n2.fast_denied + 1; $ret ERR_UC_CAPABILITY_DENIED; }
+            $ret $cslf.signal_send(from_party, tgt, SIG_KILL, now);
+        }
+        $if (act == 6) { $cslf.set_epoch($cslf.epoch + 1); $ret 0; }
+        # lockdown: the target party is frozen; the controller itself freezes its own placement
+        $if (tgt == PARTY_VCTRL) { $ret $cslf.freeze(); }
+        $if (!$cslf.party_ok(tgt)) { $ret ERR_UC_PARTY_UNKNOWN; }
+        $cslf.hook(tgt, HOOK_STATUS, tgt);
+        $ret $cslf.signal_send(from_party, tgt, SIG_STOP, now);
+    }
+    $fn: fast_ctrl($cslf, w: uint64, from_party: int64, now: int64) -> int64 {
+        $if ($cslf.bound == 0) { $ret ERR_UC_PARTY_STATE; }
+        $var: uint64 wd <- w;
+        $var: uint64 cls <- w >&s 56;
+        $cslf.n2.fast_words <- $cslf.n2.fast_words + 1;
+        $if (cls == 0x80) {
+            # a user word: only a chain descriptor that ring zero registered reaches ring zero
+            $if (((w >&s 49) & 1) == 0) { $cslf.n2.fast_ignored <- $cslf.n2.fast_ignored + 1; $ret 0; }
+            $if (((w >&s 31) & 1) == 0) { $cslf.n2.fast_denied <- $cslf.n2.fast_denied + 1; $ret ERR_UC_CAPABILITY_DENIED; }
+            $var: int64 ci <- (w & 15) as int64;
+            $if ($cslf.x.chain_tab[ci] == 0) { $cslf.n2.fast_denied <- $cslf.n2.fast_denied + 1; $ret ERR_UC_CAPABILITY_DENIED; }
+            $cslf.n2.fast_chained <- $cslf.n2.fast_chained + 1;
+            wd <- $cslf.x.chain_tab[ci] as uint64;
+            cls <- 1;
+        }
+        $if (cls != 1) { $cslf.n2.fast_reserved <- $cslf.n2.fast_reserved + 1; $ret ERR_UC_PACKET_MALFORMED; }
+        $var: FastWord f;
+        $var: int64 dr <- fast_word_decode(wd, &mut f);
+        $if (dr != 0) { $ret dr; }
+        # not addressed to the controller
+        $if ((f.ctrl_mask & 1) == 0) { $cslf.n2.fast_ignored <- $cslf.n2.fast_ignored + 1; $ret 0; }
+        # a word of another generation is dropped
+        $if (f.epoch_tag != ($cslf.epoch & 7)) { $cslf.n2.fast_stale <- $cslf.n2.fast_stale + 1; $ret ERR_UC_STALE_ORDER; }
+        # the set of targets
+        $var: int64 mask <- 0;
+        $if (((f.band >&s 31) & 1) == 1) { mask <- $cslf.x.fdesc[f.band & 15]; }
+        $else $if ((f.band & 65535) == 65535) {
+            $for (p in 0..32) { $if ($cslf.party_live(p)) { mask <- mask | (1 <&s p); } }
+        } $else { $var: int64 one <- f.band & 65535; $if (one < 32) { mask <- 1 <&s one; } }
+        $if (mask == 0) { $ret ERR_UC_TARGET_UNKNOWN; }
+        $var: int64 limit <- 64;
+        $if (f.batch_log2 < 31) { limit <- 1 <&s f.batch_log2; }
+        $if (f.exec_mode == 0) { limit <- 1; }
+        $var: int64 done <- 0;
+        $var: int64 firsterr <- 0;
+        $for (p in 0..32) {
+            $if (((mask >&s p) & 1) == 1 && done < limit) {
+                $var: int64 r <- $cslf.fast_act(from_party, p, &f, now);
+                $if (r == 0) { done <- done + 1; $cslf.n2.fast_acted <- $cslf.n2.fast_acted + 1; }
+                $else {
+                    $if (firsterr == 0) { firsterr <- r; }
+                    $if (f.exec_mode == 1) { done <- limit; }
+                }
+            }
+        }
+        $ret firsterr;
     }
 }
