@@ -1,0 +1,961 @@
+$lang: 6;
+# ============================================================================
+# __vetragot__ core: layout of the sealed state, memory helpers, the heap of the
+# kernel, CRC32C, ChaCha20, Poly1305, the CSPRNG, the keyed page hash, the
+# simulated physical backend (six tiers), epoch based reclamation.
+# Package: vetra/vdk/kernels/priority/__vetragot__
+# Everything lives in one arena of bytes that the kernel owns: the control block
+# G (a pointer) is passed to every function, the way the main compiler passes its
+# context. Arithmetic that must wrap uses wrapping_add / wrapping_mul so the code
+# behaves the same in the dev and the release profile.
+# Exec classes used in the comments: COMPUTE (pure, wait-free), ASYNC (queued,
+# completes through a completion handle), SYNC-GATE (one of the minimal gates).
+# ============================================================================
+
+# ---- errors (memory-safety.md Section 18.4, band E8300 to E8399) ------------
+$const: uint64 E_NONE                     <- 0;
+$const: uint64 E_STALE_REF                <- 8301;
+$const: uint64 E_ILLEGAL_RELOCATED        <- 8302;
+$const: uint64 E_TRANS_MISS               <- 8303;
+$const: uint64 E_COMPACTION_OOM           <- 8304;
+$const: uint64 E_ROUTE_SATURATED          <- 8305;
+$const: uint64 E_FORBIDDEN_GOT            <- 8306;
+$const: uint64 E_FORBIDDEN_PHYS           <- 8307;
+$const: uint64 E_EPOCH_EXPIRED            <- 8308;
+$const: uint64 E_CATASTROPHIC             <- 8309;
+$const: uint64 E_HOST_COLLISION           <- 8310;
+$const: uint64 E_CLONE_POOL               <- 8311;
+$const: uint64 E_ECC_DUE                  <- 8312;
+$const: uint64 E_SHUTDOWN_CKPT            <- 8313;
+$const: uint64 E_CKPT_RESTORE             <- 8314;
+$const: uint64 E_FROZEN_WRITE             <- 8315;
+$const: uint64 E_ALLOCATED_SPACE          <- 8316;
+$const: uint64 E_CKPT_QUOTA               <- 8317;
+$const: uint64 E_INVALID_ALIGNMENT        <- 8340;
+$const: uint64 E_SIZE_OVERFLOW            <- 8341;
+$const: uint64 E_TIER_UNAVAILABLE         <- 8342;
+$const: uint64 E_FALLBACK_EXHAUSTED       <- 8343;
+$const: uint64 E_POLICY_INVALID           <- 8344;
+$const: uint64 E_POLICY_VIOLATION         <- 8345;
+$const: uint64 E_PIN_QUOTA                <- 8346;
+$const: uint64 E_PINNED_RELOCATION        <- 8347;
+$const: uint64 E_NOT_OWNER                <- 8348;
+$const: uint64 E_PROTECTION_CONFLICT      <- 8349;
+$const: uint64 E_WX_VIOLATION             <- 8350;
+$const: uint64 E_TAG_MISMATCH             <- 8351;
+$const: uint64 E_POISONED_POINTER         <- 8352;
+$const: uint64 E_MAP_FAILED               <- 8353;
+$const: uint64 E_CKPT_NOT_FOUND           <- 8354;
+$const: uint64 E_QUARANTINED_BANK         <- 8355;
+$const: uint64 E_CAPABILITY_INVALID       <- 8356;
+$const: uint64 E_QUEUE_FULL               <- 8357;
+$const: uint64 E_BACKEND_FAILED           <- 8358;
+$const: uint64 E_NOT_IMPLEMENTED          <- 8379;
+# growth and budget (the slots E8372 to E8376 of the engine band)
+$const: uint64 E_BUDGET_EXCEEDED          <- 8372;
+$const: uint64 E_QUOTA_SUM                <- 8373;
+$const: uint64 E_HEADROOM_VIOLATION       <- 8374;
+$const: uint64 E_SHRINK_BLOCKED           <- 8375;
+$const: uint64 E_RESIZE_ABORTED           <- 8376;
+
+# registry diagnostics that the sealed table reports at the compiler boundary
+$const: uint64 E_REG_SEALED               <- 801;
+$const: uint64 E_REG_UNBOUND              <- 814;
+
+# ---- the six tiers ------------------------------------------------------------
+$const: uint64 TIER_CACHE    <- 0;
+$const: uint64 TIER_VRAM     <- 1;
+$const: uint64 TIER_DRAM     <- 2;
+$const: uint64 TIER_CXL      <- 3;
+$const: uint64 TIER_ZRAM     <- 4;
+$const: uint64 TIER_STORAGE  <- 5;
+
+$const: uint64 PAGE_SIZE     <- 4096;
+$const: uint64 PAGE_SHIFT    <- 12;
+
+# ---- flags of a handle (the flags field of the translation record) ------------
+$const: uint64 F_PINNED         <- 1;
+$const: uint64 F_SECRET         <- 2;
+$const: uint64 F_FROZEN         <- 4;
+$const: uint64 F_ORIGIN_SHARED  <- 8;
+$const: uint64 F_DELTA          <- 16;
+$const: uint64 F_QUARANTINE     <- 32;
+$const: uint64 F_ZERO           <- 64;
+$const: uint64 F_MIGRATING      <- 128;
+$const: uint64 F_SHARED_IMMUT   <- 256;
+$const: uint64 F_NO_DEDUP       <- 512;
+$const: uint64 F_DEVICE_DEDUP   <- 1024;
+
+# ---- delta modes of a page --------------------------------------------------
+$const: uint64 DM_STANDALONE    <- 0;
+$const: uint64 DM_EXACT_ORIGIN  <- 1;
+$const: uint64 DM_NUMERIC       <- 2;
+$const: uint64 DM_SPARSE        <- 3;
+
+# ---- control block layout (G) ---------------------------------------------------
+$const: uint64 G_MAGIC          <- 0;
+$const: uint64 G_FLAGS          <- 8;
+$const: uint64 G_EPOCHW         <- 16;
+$const: uint64 G_SHADOW_EPOCH   <- 24;
+$const: uint64 G_SEAL_KEY       <- 32;
+$const: uint64 G_SESSION        <- 40;
+$const: uint64 G_SESSION_NONCE  <- 48;
+$const: uint64 G_REKEY_MS       <- 56;
+$const: uint64 G_JITTER_US      <- 64;
+$const: uint64 G_OPS_PER_ROT    <- 72;
+$const: uint64 G_RATIO_MILLI    <- 80;
+$const: uint64 G_COW_FLOOR_US   <- 88;
+$const: uint64 G_ROT_TOTAL      <- 96;
+$const: uint64 G_ROT_ABORTS     <- 104;
+$const: uint64 G_TRAP6          <- 112;
+$const: uint64 G_TRAP7          <- 120;
+$const: uint64 G_TRAP8          <- 128;
+$const: uint64 G_TRAP_OTHER     <- 136;
+$const: uint64 G_HEAP_BASE      <- 144;
+$const: uint64 G_HEAP_CUR       <- 152;
+$const: uint64 G_HEAP_END       <- 160;
+$const: uint64 G_HEAP_LIVE      <- 168;
+$const: uint64 G_CRC_TAB        <- 176;
+$const: uint64 G_CLOCK_US       <- 184;
+$const: uint64 G_OPS_COUNT      <- 192;
+$const: uint64 G_HEAP_BUDGET    <- 200;
+$const: uint64 G_HEAP_PEAK      <- 208;
+$const: uint64 G_FREELIST       <- 256;
+$const: uint64 G_RNG            <- 1024;
+$const: uint64 G_RNG_KEY        <- 1024;
+$const: uint64 G_RNG_CTR        <- 1056;
+$const: uint64 G_RNG_NONCE      <- 1064;
+$const: uint64 G_RNG_BUF        <- 1080;
+$const: uint64 G_RNG_POS        <- 1144;
+$const: uint64 G_RNG_DRAWS      <- 1152;
+$const: uint64 G_RNG_MODE       <- 1160;
+$const: uint64 G_RNG_SEEDSTATE  <- 1168;
+$const: uint64 G_PRF_KEY        <- 1184;
+$const: uint64 G_PRF_KEY_SHADOW <- 1216;
+$const: uint64 G_HASH_KEY       <- 1248;
+$const: uint64 G_SCRATCH        <- 1280;
+$const: uint64 G_STATE_END      <- 16384;
+
+$const: uint64 GF_BOUND         <- 1;
+$const: uint64 GF_SEALED        <- 2;
+$const: uint64 GF_PHYS_BLOCKED  <- 4;
+$const: uint64 GF_ROTATING      <- 8;
+$const: uint64 GF_FROZEN        <- 16;
+$const: uint64 GF_FALLBACK      <- 32;
+
+$const: uint64 GOT_MAGIC        <- 0x544F47415254454D;
+
+# ---- raw access --------------------------------------------------------------------
+$fn: gl64(ptr p, uint64 o) -> uint64 { $ret load_u64(p + o); }
+$fn: gs64(ptr p, uint64 o, uint64 v) -> void { store_u64(p + o, v); }
+$fn: gl32(ptr p, uint64 o) -> uint64 { $ret load_u32(p + o) as uint64; }
+$fn: gs32(ptr p, uint64 o, uint64 v) -> void { store_u32(p + o, (v & 0xFFFFFFFF) as uint32); }
+$fn: gl16(ptr p, uint64 o) -> uint64 { $ret load_u16(p + o) as uint64; }
+$fn: gs16(ptr p, uint64 o, uint64 v) -> void { store_u16(p + o, (v & 0xFFFF) as uint16); }
+$fn: gl8(ptr p, uint64 o) -> uint64 { $ret load_u8(p + o) as uint64; }
+$fn: gs8(ptr p, uint64 o, uint64 v) -> void { store_u8(p + o, (v & 0xFF) as uint8); }
+$fn: padd(ptr p, uint64 o) -> ptr { $ret p + o; }
+$fn: ptr_u(ptr p) -> uint64 { $ret p as uint64; }
+$fn: u_ptr(uint64 v) -> ptr { $ret v as ptr; }
+
+$fn: g_zero(ptr p, uint64 n) -> void {
+    $var: uint64 i <- 0;
+    $while (i + 8 <= n) { store_u64(p + i, 0); i <- i + 8; }
+    $while (i < n) { store_u8(p + i, 0); i <- i + 1; }
+}
+$fn: g_fill(ptr p, uint64 n, uint64 b) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { store_u8(p + i, (b & 0xFF) as uint8); i <- i + 1; }
+}
+$fn: g_copy(ptr d, ptr s, uint64 n) -> void {
+    $var: uint64 i <- 0;
+    $while (i + 8 <= n) { store_u64(d + i, load_u64(s + i)); i <- i + 8; }
+    $while (i < n) { store_u8(d + i, load_u8(s + i)); i <- i + 1; }
+}
+$fn: g_equal(ptr a, ptr b, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 diff <- 0;
+    $while (i < n) { diff <- diff | ((load_u8(a + i) ^ load_u8(b + i)) as uint64); i <- i + 1; }
+    $ret diff == 0;
+}
+# constant time wipe of a buffer: every byte is overwritten, the loop does not depend on the content
+$fn: secure_zero(ptr p, uint64 n) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { store_u8(p + i, 0); i <- i + 1; }
+    __atomic_fence__();
+}
+$fn: rotl64(uint64 x, uint64 n) -> uint64 {
+    $var: uint64 k <- n & 63;
+    $if (k == 0) { $ret x; }
+    $ret (x <&s k) | (x >&s (64 - k));
+}
+$fn: le32(ptr p, uint64 o) -> uint64 { $ret load_u32(p + o) as uint64; }
+$fn: st_le32(ptr p, uint64 o, uint64 v) -> void { store_u32(p + o, (v & 0xFFFFFFFF) as uint32); }
+
+# ---- the heap of the kernel -------------------------------------------------------
+# size classes are powers of two from 16 bytes; a freed block goes to the list of its class
+$fn: size_class(uint64 n) -> uint64 {
+    $var: uint64 c <- 4;
+    $var: uint64 s <- 16;
+    $while (s < n) { s <- s <&s 1; c <- c + 1; }
+    $ret c;
+}
+$fn: heap_alloc(ptr g, uint64 n) -> ptr {
+    $var: uint64 c <- size_class(n);
+    $var: uint64 sz <- 1 <&s c;
+    $var: uint64 head <- gl64(g, G_FREELIST + c * 8);
+    # the metadata of the kernel stays inside its budget: a request beyond it is refused, the caller grows through the budget gate
+    $if (gl64(g, G_HEAP_BUDGET) != 0 && gl64(g, G_HEAP_LIVE) + sz > gl64(g, G_HEAP_BUDGET)) { $ret u_ptr(0); }
+    $if (head != 0) {
+        $var: ptr blk <- u_ptr(head);
+        gs64(g, G_FREELIST + c * 8, gl64(blk, 0));
+        g_zero(blk, sz);
+        gs64(g, G_HEAP_LIVE, gl64(g, G_HEAP_LIVE) + sz);
+        $if (gl64(g, G_HEAP_LIVE) > gl64(g, G_HEAP_PEAK)) { gs64(g, G_HEAP_PEAK, gl64(g, G_HEAP_LIVE)); }
+        $ret blk;
+    }
+    $var: uint64 cur <- gl64(g, G_HEAP_CUR);
+    $var: uint64 al <- (cur + 15) & 0xFFFFFFFFFFFFFFF0;
+    $if (al + sz > gl64(g, G_HEAP_END)) { $ret u_ptr(0); }
+    gs64(g, G_HEAP_CUR, al + sz);
+    gs64(g, G_HEAP_LIVE, gl64(g, G_HEAP_LIVE) + sz);
+    $if (gl64(g, G_HEAP_LIVE) > gl64(g, G_HEAP_PEAK)) { gs64(g, G_HEAP_PEAK, gl64(g, G_HEAP_LIVE)); }
+    $ret u_ptr(al);
+}
+$fn: heap_free(ptr g, ptr p, uint64 n) -> void {
+    $if (ptr_u(p) == 0) { $ret; }
+    $var: uint64 c <- size_class(n);
+    $var: uint64 sz <- 1 <&s c;
+    secure_zero(p, sz);
+    gs64(p, 0, gl64(g, G_FREELIST + c * 8));
+    gs64(g, G_FREELIST + c * 8, ptr_u(p));
+    gs64(g, G_HEAP_LIVE, gl64(g, G_HEAP_LIVE) - sz);
+}
+
+# ---- CRC32C (Castagnoli, reflected polynomial 0x82F63B78) ----------------------
+$fn: crc_build(ptr g) -> void {
+    $var: ptr t <- gl64(g, G_CRC_TAB) as ptr;
+    $var: uint64 i <- 0;
+    $while (i < 256) {
+        $var: uint64 c <- i;
+        $var: uint64 k <- 0;
+        $while (k < 8) {
+            $if ((c & 1) == 1) { c <- 0x82F63B78 ^ (c >&s 1); } $else { c <- c >&s 1; }
+            k <- k + 1;
+        }
+        gs32(t, i * 4, c);
+        i <- i + 1;
+    }
+}
+$fn: crc32c_update(ptr g, uint64 crc, ptr p, uint64 n) -> uint64 {
+    $var: ptr t <- gl64(g, G_CRC_TAB) as ptr;
+    $var: uint64 c <- crc ^ 0xFFFFFFFF;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        c <- gl32(t, ((c ^ gl8(p, i)) & 255) * 4) ^ (c >&s 8);
+        i <- i + 1;
+    }
+    $ret (c ^ 0xFFFFFFFF) & 0xFFFFFFFF;
+}
+$fn: crc32c(ptr g, ptr p, uint64 n) -> uint64 { $ret crc32c_update(g, 0, p, n); }
+$fn: crc32c_u64(ptr g, uint64 crc, uint64 v) -> uint64 {
+    $var: ptr s <- padd(g, G_SCRATCH);
+    gs64(s, 0, v);
+    $ret crc32c_update(g, crc, s, 8);
+}
+
+# ---- ChaCha20 (RFC 8439) ------------------------------------------------------------
+$fn: cc_quarter(ptr s, uint64 a, uint64 b, uint64 c, uint64 d) -> void {
+    $var: uint32 xa <- load_u32(s + a * 4);
+    $var: uint32 xb <- load_u32(s + b * 4);
+    $var: uint32 xc <- load_u32(s + c * 4);
+    $var: uint32 xd <- load_u32(s + d * 4);
+    xa <- wrapping_add(xa, xb); xd <- xd ^ xa; xd <- xd <&r 16;
+    xc <- wrapping_add(xc, xd); xb <- xb ^ xc; xb <- xb <&r 12;
+    xa <- wrapping_add(xa, xb); xd <- xd ^ xa; xd <- xd <&r 8;
+    xc <- wrapping_add(xc, xd); xb <- xb ^ xc; xb <- xb <&r 7;
+    store_u32(s + a * 4, xa); store_u32(s + b * 4, xb); store_u32(s + c * 4, xc); store_u32(s + d * 4, xd);
+}
+# one 64 byte block from key (32 bytes), counter and nonce (12 bytes) into out; work is a 128 byte scratch
+$fn: chacha_block(ptr key, uint64 counter, ptr nonce, ptr out, ptr work) -> void {
+    $var: ptr s <- work;
+    $var: ptr x <- work + 64;
+    store_u32(s + 0, 0x61707865); store_u32(s + 4, 0x3320646e); store_u32(s + 8, 0x79622d32); store_u32(s + 12, 0x6b206574);
+    $var: uint64 i <- 0;
+    $while (i < 8) { store_u32(s + 16 + i * 4, load_u32(key + i * 4)); i <- i + 1; }
+    store_u32(s + 48, (counter & 0xFFFFFFFF) as uint32);
+    store_u32(s + 52, load_u32(nonce + 0)); store_u32(s + 56, load_u32(nonce + 4)); store_u32(s + 60, load_u32(nonce + 8));
+    g_copy(x, s, 64);
+    $var: uint64 r <- 0;
+    $while (r < 10) {
+        cc_quarter(x, 0, 4, 8, 12); cc_quarter(x, 1, 5, 9, 13); cc_quarter(x, 2, 6, 10, 14); cc_quarter(x, 3, 7, 11, 15);
+        cc_quarter(x, 0, 5, 10, 15); cc_quarter(x, 1, 6, 11, 12); cc_quarter(x, 2, 7, 8, 13); cc_quarter(x, 3, 4, 9, 14);
+        r <- r + 1;
+    }
+    i <- 0;
+    $while (i < 16) {
+        $var: uint32 v <- wrapping_add(load_u32(x + i * 4), load_u32(s + i * 4));
+        store_u32(out + i * 4, v);
+        i <- i + 1;
+    }
+}
+# xor a buffer with the key stream that starts at block counter0
+$fn: chacha_xor(ptr key, uint64 counter0, ptr nonce, ptr src, ptr dst, uint64 n, ptr work) -> void {
+    $var: ptr ks <- work + 128;
+    $var: uint64 off <- 0;
+    $var: uint64 ctr <- counter0;
+    $while (off < n) {
+        chacha_block(key, ctr, nonce, ks, work);
+        $var: uint64 m <- n - off;
+        $if (m > 64) { m <- 64; }
+        $var: uint64 j <- 0;
+        $while (j < m) { store_u8(dst + off + j, (load_u8(src + off + j) ^ load_u8(ks + j)) as uint8); j <- j + 1; }
+        off <- off + 64;
+        ctr <- ctr + 1;
+    }
+    secure_zero(ks, 64);
+}
+
+# ---- Poly1305 (RFC 8439, 26 bit limbs) ------------------------------------------------
+$fn: poly1305(ptr key, ptr msg, uint64 len, ptr tag) -> void {
+    $var: uint64 mk <- 0x3ffffff;
+    $var: uint64 r0 <- le32(key, 0) & 0x3ffffff;
+    $var: uint64 r1 <- (le32(key, 3) >&s 2) & 0x3ffff03;
+    $var: uint64 r2 <- (le32(key, 6) >&s 4) & 0x3ffc0ff;
+    $var: uint64 r3 <- (le32(key, 9) >&s 6) & 0x3f03fff;
+    $var: uint64 r4 <- (le32(key, 12) >&s 8) & 0x00fffff;
+    $var: uint64 s1 <- r1 * 5;
+    $var: uint64 s2 <- r2 * 5;
+    $var: uint64 s3 <- r3 * 5;
+    $var: uint64 s4 <- r4 * 5;
+    $var: uint64 h0 <- 0; $var: uint64 h1 <- 0; $var: uint64 h2 <- 0; $var: uint64 h3 <- 0; $var: uint64 h4 <- 0;
+    $var: uint64 pos <- 0;
+    $var: Arr[uint8:32] blkbuf;
+    $var: ptr blk <- (&blkbuf) as ptr;
+    $while (pos < len) {
+        $var: uint64 m <- len - pos;
+        $var: uint64 hibit <- 1 <&s 24;
+        $if (m >= 16) { g_copy(blk, msg + pos, 16); m <- 16; }
+        $else {
+            g_zero(blk, 16);
+            g_copy(blk, msg + pos, m);
+            store_u8(blk + m, 1);
+            hibit <- 0;
+        }
+        h0 <- h0 + (le32(blk, 0) & mk);
+        h1 <- h1 + ((le32(blk, 3) >&s 2) & mk);
+        h2 <- h2 + ((le32(blk, 6) >&s 4) & mk);
+        h3 <- h3 + ((le32(blk, 9) >&s 6) & mk);
+        h4 <- h4 + ((le32(blk, 12) >&s 8) | hibit);
+        $var: uint64 d0 <- h0 * r0 + h1 * s4 + h2 * s3 + h3 * s2 + h4 * s1;
+        $var: uint64 d1 <- h0 * r1 + h1 * r0 + h2 * s4 + h3 * s3 + h4 * s2;
+        $var: uint64 d2 <- h0 * r2 + h1 * r1 + h2 * r0 + h3 * s4 + h4 * s3;
+        $var: uint64 d3 <- h0 * r3 + h1 * r2 + h2 * r1 + h3 * r0 + h4 * s4;
+        $var: uint64 d4 <- h0 * r4 + h1 * r3 + h2 * r2 + h3 * r1 + h4 * r0;
+        $var: uint64 c <- d0 >&s 26; h0 <- d0 & mk;
+        d1 <- d1 + c; c <- d1 >&s 26; h1 <- d1 & mk;
+        d2 <- d2 + c; c <- d2 >&s 26; h2 <- d2 & mk;
+        d3 <- d3 + c; c <- d3 >&s 26; h3 <- d3 & mk;
+        d4 <- d4 + c; c <- d4 >&s 26; h4 <- d4 & mk;
+        h0 <- h0 + c * 5; c <- h0 >&s 26; h0 <- h0 & mk;
+        h1 <- h1 + c;
+        pos <- pos + 16;
+    }
+    $var: uint64 c2 <- h1 >&s 26; h1 <- h1 & mk;
+    h2 <- h2 + c2; c2 <- h2 >&s 26; h2 <- h2 & mk;
+    h3 <- h3 + c2; c2 <- h3 >&s 26; h3 <- h3 & mk;
+    h4 <- h4 + c2; c2 <- h4 >&s 26; h4 <- h4 & mk;
+    h0 <- h0 + c2 * 5; c2 <- h0 >&s 26; h0 <- h0 & mk;
+    h1 <- h1 + c2;
+    $var: uint64 g0 <- h0 + 5; c2 <- g0 >&s 26; g0 <- g0 & mk;
+    $var: uint64 g1 <- h1 + c2; c2 <- g1 >&s 26; g1 <- g1 & mk;
+    $var: uint64 g2 <- h2 + c2; c2 <- g2 >&s 26; g2 <- g2 & mk;
+    $var: uint64 g3 <- h3 + c2; c2 <- g3 >&s 26; g3 <- g3 & mk;
+    $var: uint64 g4 <- wrapping_sub(h4 + c2, 1 <&s 26);
+    # g4 has its top bit set when h < p (the subtraction borrowed): then keep h
+    $var: uint64 keep <- wrapping_sub(0, g4 >&s 63);
+    $var: uint64 take <- ~keep;
+    h0 <- (h0 & keep) | (g0 & take);
+    h1 <- (h1 & keep) | (g1 & take);
+    h2 <- (h2 & keep) | (g2 & take);
+    h3 <- (h3 & keep) | (g3 & take);
+    h4 <- (h4 & keep) | (g4 & take);
+    h0 <- (h0 | (h1 <&s 26)) & 0xffffffff;
+    h1 <- ((h1 >&s 6) | (h2 <&s 20)) & 0xffffffff;
+    h2 <- ((h2 >&s 12) | (h3 <&s 14)) & 0xffffffff;
+    h3 <- ((h3 >&s 18) | (h4 <&s 8)) & 0xffffffff;
+    $var: uint64 f <- h0 + le32(key, 16); st_le32(tag, 0, f);
+    f <- h1 + le32(key, 20) + (f >&s 32); st_le32(tag, 4, f);
+    f <- h2 + le32(key, 24) + (f >&s 32); st_le32(tag, 8, f);
+    f <- h3 + le32(key, 28) + (f >&s 32); st_le32(tag, 12, f);
+    secure_zero(blk, 32);
+}
+
+# ---- scratch areas inside G ---------------------------------------------------------
+$const: uint64 G_SCR_CC   <- 1344;
+$const: uint64 G_SCR_MISC <- 2400;
+
+# ---- CSPRNG: ChaCha20 with fast key erasure, reseeded every 2^20 draws -----------
+# entropy comes from the hardware source: a deterministic seedable chain in the simulation
+# (mode zero), the system random source otherwise (mode one)
+$fn: splitmix_next(ptr g) -> uint64 {
+    $var: uint64 z <- wrapping_add(gl64(g, G_RNG_SEEDSTATE), 0x9E3779B97F4A7C15);
+    gs64(g, G_RNG_SEEDSTATE, z);
+    z <- wrapping_mul(z ^ (z >&s 30), 0xBF58476D1CE4E5B9);
+    z <- wrapping_mul(z ^ (z >&s 27), 0x94D049BB133111EB);
+    $ret z ^ (z >&s 31);
+}
+$fn: hw_entropy(ptr g, ptr out, uint64 n) -> void {
+    $if (gl64(g, G_RNG_MODE) == 1) {
+        $var: int64 got <- $sys_getrandom(out, n as int64, 0);
+        $if (got == (n as int64)) { $ret; }
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 w <- splitmix_next(g);
+        $var: uint64 k <- 0;
+        $while (k < 8 && i + k < n) { store_u8(out + i + k, ((w >&s (k * 8)) & 255) as uint8); k <- k + 1; }
+        i <- i + 8;
+    }
+}
+$fn: rng_reseed(ptr g) -> void {
+    $var: ptr scr <- padd(g, G_SCR_MISC);
+    hw_entropy(g, scr, 32);
+    $var: uint64 i <- 0;
+    $while (i < 32) { gs8(g, G_RNG_KEY + i, gl8(g, G_RNG_KEY + i) ^ gl8(scr, i)); i <- i + 1; }
+    secure_zero(scr, 32);
+    gs64(g, G_RNG_CTR, 0);
+    # the nonce is a 96 bit counter that advances on every reseed
+    gs64(g, G_RNG_NONCE, gl64(g, G_RNG_NONCE) + 1);
+    gs64(g, G_RNG_DRAWS, 0);
+    gs64(g, G_RNG_POS, 64);
+}
+$fn: rng_refill(ptr g) -> void {
+    $var: ptr key <- padd(g, G_RNG_KEY);
+    $var: ptr buf <- padd(g, G_RNG_BUF);
+    chacha_block(key, gl64(g, G_RNG_CTR), padd(g, G_RNG_NONCE), buf, padd(g, G_SCR_CC));
+    gs64(g, G_RNG_CTR, gl64(g, G_RNG_CTR) + 1);
+    # fast key erasure: the first 32 bytes of the block become the next key, the other 32 are output
+    g_copy(key, buf, 32);
+    gs64(g, G_RNG_POS, 32);
+}
+$fn: rng_u64(ptr g) -> uint64 {
+    $if (gl64(g, G_RNG_POS) + 8 > 64) { rng_refill(g); }
+    $var: uint64 pos <- gl64(g, G_RNG_POS);
+    $var: uint64 v <- gl64(padd(g, G_RNG_BUF), pos);
+    gs64(padd(g, G_RNG_BUF), pos, 0);
+    gs64(g, G_RNG_POS, pos + 8);
+    gs64(g, G_RNG_DRAWS, gl64(g, G_RNG_DRAWS) + 1);
+    $if (gl64(g, G_RNG_DRAWS) >= 1048576) { rng_reseed(g); }
+    $ret v;
+}
+# a draw below n without modulo bias
+$fn: rng_below(ptr g, uint64 n) -> uint64 {
+    $if (n <= 1) { $ret 0; }
+    $var: uint64 lim <- (0xFFFFFFFFFFFFFFFF / n) * n;
+    $var: uint64 v <- rng_u64(g);
+    $while (v >= lim) { v <- rng_u64(g); }
+    $ret v % n;
+}
+$fn: rng_init(ptr g, uint64 seed, uint64 mode) -> void {
+    gs64(g, G_RNG_MODE, mode);
+    gs64(g, G_RNG_SEEDSTATE, seed);
+    $var: ptr scr <- padd(g, G_SCR_MISC);
+    hw_entropy(g, scr, 32);
+    g_copy(padd(g, G_RNG_KEY), scr, 32);
+    secure_zero(scr, 32);
+    gs64(g, G_RNG_CTR, 0);
+    gs64(g, G_RNG_NONCE, 0);
+    gs64(g, G_RNG_DRAWS, 0);
+    gs64(g, G_RNG_POS, 64);
+}
+# the time source of the simulation: ticks advance only through the kernel (microseconds)
+$fn: clock_us(ptr g) -> uint64 { $ret gl64(g, G_CLOCK_US); }
+$fn: clock_advance(ptr g, uint64 us) -> void { gs64(g, G_CLOCK_US, gl64(g, G_CLOCK_US) + us); }
+
+# ---- PRF of the offset masks: a ChaCha20 block keyed per epoch ------------------------
+# mask(handle, epoch) = first 8 bytes of the block of key K with nonce (handle, epoch low 32 bits)
+$fn: prf_mask(ptr g, ptr key, uint64 handle, uint64 epoch) -> uint64 {
+    $var: ptr nonce <- padd(g, G_SCR_MISC + 64);
+    gs64(nonce, 0, handle);
+    gs32(nonce, 8, epoch);
+    $var: ptr out <- padd(g, G_SCR_MISC + 80);
+    chacha_block(key, epoch >&s 32, nonce, out, padd(g, G_SCR_CC));
+    $var: uint64 v <- gl64(out, 0);
+    secure_zero(out, 64);
+    $ret v;
+}
+# the key of the next epoch: derived from the current key and fresh entropy, so that a key
+# leaked in one epoch says nothing about the next one
+$fn: prf_next_key(ptr g, ptr cur, ptr nxt, uint64 epoch) -> void {
+    $var: ptr scr <- padd(g, G_SCR_MISC + 160);
+    hw_entropy(g, scr, 32);
+    $var: ptr nonce <- padd(g, G_SCR_MISC + 64);
+    g_zero(nonce, 12);
+    gs64(nonce, 0, epoch);
+    $var: ptr out <- padd(g, G_SCR_MISC + 80);
+    chacha_block(cur, 0xFFFFFFFF, nonce, out, padd(g, G_SCR_CC));
+    $var: uint64 i <- 0;
+    $while (i < 32) { store_u8(nxt + i, (load_u8(out + i) ^ load_u8(scr + i)) as uint8); i <- i + 1; }
+    secure_zero(out, 64);
+    secure_zero(scr, 32);
+}
+
+# ---- keyed page hash (not cryptographic, content is always confirmed by comparison) ----
+$fn: key_hash(ptr g, ptr p, uint64 n) -> uint64 {
+    $var: uint64 h <- gl64(g, G_HASH_KEY) ^ wrapping_mul(n, 0x9E3779B185EBCA87);
+    $var: uint64 i <- 0;
+    $while (i + 8 <= n) {
+        $var: uint64 w <- load_u64(p + i);
+        h <- wrapping_mul(rotl64(h ^ wrapping_mul(w, 0x9E3779B185EBCA87), 27), 0xC2B2AE3D27D4EB4F);
+        h <- wrapping_add(h, 0x165667B19E3779F9);
+        i <- i + 8;
+    }
+    $var: uint64 tail <- 0;
+    $var: uint64 k <- 0;
+    $while (i + k < n) { tail <- tail | ((load_u8(p + i + k) as uint64) <&s (k * 8)); k <- k + 1; }
+    h <- wrapping_mul(rotl64(h ^ wrapping_mul(tail, 0x9E3779B185EBCA87), 27), 0xC2B2AE3D27D4EB4F);
+    h <- h ^ (h >&s 33);
+    h <- wrapping_mul(h, 0xC2B2AE3D27D4EB4F);
+    h <- h ^ (h >&s 29);
+    h <- wrapping_mul(h, 0x165667B19E3779F9);
+    $ret h ^ (h >&s 32);
+}
+
+# ---- ECC of the simulated memory: extended Hamming (72,64) per 64 bit word ----------
+# check bit i sits at position 2^i of the 71 position code word, the 64 data bits fill the other
+# positions; byte 7 of the check byte is the overall parity. One flipped bit is corrected, two are detected.
+$const: uint64 ECC_POS     <- 0;     # 64 bytes at G_ECC_TABLES: position of data bit j
+$const: uint64 G_ECC_TABLES <- 2048;
+$const: uint64 G_ECC_MASKS  <- 2176;   # 7 masks of 64 bits
+$const: uint64 G_ECC_INV    <- 2240;   # 72 bytes: data bit at position, 255 for a check position
+$fn: parity64(uint64 x0) -> uint64 {
+    $var: uint64 x <- x0;
+    x <- x ^ (x >&s 32); x <- x ^ (x >&s 16); x <- x ^ (x >&s 8); x <- x ^ (x >&s 4); x <- x ^ (x >&s 2); x <- x ^ (x >&s 1);
+    $ret x & 1;
+}
+$fn: ecc_build(ptr g) -> void {
+    $var: uint64 pos <- 1;
+    $var: uint64 j <- 0;
+    $var: uint64 q <- 0;
+    $while (q < 72) { gs8(g, G_ECC_INV + q, 255); q <- q + 1; }
+    $while (j < 64) {
+        $while ((pos & (pos - 1)) == 0) { pos <- pos + 1; }
+        gs8(g, G_ECC_TABLES + j, pos);
+        gs8(g, G_ECC_INV + pos, j);
+        pos <- pos + 1;
+        j <- j + 1;
+    }
+    $var: uint64 i <- 0;
+    $while (i < 7) {
+        $var: uint64 m <- 0;
+        j <- 0;
+        $while (j < 64) {
+            $if (((gl8(g, G_ECC_TABLES + j) >&s i) & 1) == 1) { m <- m | (1 <&s j); }
+            j <- j + 1;
+        }
+        gs64(g, G_ECC_MASKS + i * 8, m);
+        i <- i + 1;
+    }
+}
+$fn: ecc_encode(ptr g, uint64 w) -> uint64 {
+    $var: uint64 chk <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 7) { chk <- chk | (parity64(w & gl64(g, G_ECC_MASKS + i * 8)) <&s i); i <- i + 1; }
+    $var: uint64 overall <- parity64(w) ^ parity64(chk);
+    $ret chk | (overall <&s 7);
+}
+# result: bits 0..1 status (0 clean, 1 corrected, 2 uncorrectable), bits 8.. the corrected word is returned in word_out
+$fn: ecc_decode(ptr g, uint64 w, uint64 stored, ptr word_out) -> uint64 {
+    $var: uint64 chk <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 7) { chk <- chk | (parity64(w & gl64(g, G_ECC_MASKS + i * 8)) <&s i); i <- i + 1; }
+    $var: uint64 syn <- chk ^ (stored & 127);
+    $var: uint64 ov <- parity64(w) ^ parity64(stored & 127) ^ ((stored >&s 7) & 1);
+    gs64(word_out, 0, w);
+    $if (syn == 0 && ov == 0) { $ret 0; }
+    $if (ov == 0) { $ret 2; }
+    # single error: syn is the position (0 means the overall parity bit itself)
+    $if (syn == 0) { $ret 1; }
+    $if (syn > 71) { $ret 2; }
+    $var: uint64 dj <- gl8(g, G_ECC_INV + syn);
+    $if (dj != 255) { gs64(word_out, 0, w ^ (1 <&s dj)); }
+    $ret 1;
+}
+
+# ---- the simulated physical backend ----------------------------------------------------
+# A tier record (64 bytes): 0 memory base, 8 pages, 16 used bitmap, 24 bad bitmap, 32 poison bitmap,
+# 40 ecc bytes (one per 64 bit word), 48 used pages, 56 next hint, 64 corrected error counters, 72 budget in pages (what the
+# kernel may hold), 80 external free pages (reported by the host), 88 headroom pages kept for other processes, 96 minimum budget,
+# 104 maximum budget, 112 grow step, 120 shrink step. Page zero of a tier is never handed out,
+# so a physical coordinate is never zero. Coordinate: tier << 56 | node << 48 | page << 12.
+$const: uint64 G_TIERS       <- 8192;   # 6 records of 128 bytes up to 8960
+$const: uint64 G_PB_CE       <- 8960;   # corrected error count
+$const: uint64 G_PB_DUE      <- 8968;   # uncorrectable error count
+$const: uint64 G_PB_RETIRED  <- 8976;   # retired pages
+$const: uint64 G_PB_CE_THRESH <- 8984;  # corrected errors of one page before it is retired
+
+$fn: tr_rec(ptr g, uint64 tier) -> ptr { $ret padd(g, G_TIERS + tier * 128); }
+$fn: pb_init(ptr g, uint64 tier, uint64 pages) -> uint64 {
+    $var: ptr t <- tr_rec(g, tier);
+    $if (pages < 2 || pages > 1048576) { $ret E_CAPABILITY_INVALID; }
+    $var: uint64 bytes <- pages * PAGE_SIZE;
+    $var: ptr mem <- $sys_mmap(bytes as int64) as ptr;
+    $if (ptr_u(mem) > 0xFFFFFFFFFFFF0000) { $ret E_TIER_UNAVAILABLE; }
+    gs64(t, 0, ptr_u(mem));
+    gs64(t, 8, pages);
+    # the check bytes and the bitmaps belong to the simulated hardware (mapped lazily, not part of the budget of the kernel metadata)
+    gs64(t, 16, ptr_u($sys_mmap((pages / 8 + 16) as int64) as ptr));
+    gs64(t, 24, ptr_u($sys_mmap((pages / 8 + 16) as int64) as ptr));
+    gs64(t, 32, ptr_u($sys_mmap((pages / 8 + 16) as int64) as ptr));
+    gs64(t, 40, ptr_u($sys_mmap((pages * 512 + 16) as int64) as ptr));
+    gs64(t, 48, 0);
+    gs64(t, 56, 1);
+    # page zero is reserved
+    $var: ptr ub <- u_ptr(gl64(t, 16));
+    gs8(ub, 0, 1);
+    # a zero page has all zero check bytes (the encoding of the zero word is zero), nothing else to initialise
+    $var: ptr ce <- $sys_mmap((pages + 16) as int64) as ptr;
+    gs64(t, 64, ptr_u(ce));
+    # the tier starts with a small share of what is free right now and grows with the use (the budget words)
+    gs64(t, 80, pages);
+    pb_budget_defaults(g, t, pages);
+    $ret E_NONE;
+}
+# default budget of a tier: one percent of the free pages (at least 16), at most half of them, a quarter of the free pages stay
+# for other processes; steps of 64 pages
+$fn: pb_budget_defaults(ptr g, ptr t, uint64 free_pages) -> void {
+    $var: uint64 init <- free_pages / 100;
+    $if (init < 16) { init <- 16; }
+    $if (init > free_pages / 2) { init <- free_pages / 2; }
+    $if (init < 2) { init <- 2; }
+    gs64(t, 72, init);
+    gs64(t, 88, free_pages / 4);
+    gs64(t, 96, init);
+    gs64(t, 104, free_pages / 2 + 1);
+    gs64(t, 112, 64);
+    gs64(t, 120, 64);
+}
+$fn: pb_tier_of(uint64 p) -> uint64 { $ret (p >&s 56) & 255; }
+$fn: pb_node_of(uint64 p) -> uint64 { $ret (p >&s 48) & 255; }
+$fn: pb_page_of(uint64 p) -> uint64 { $ret (p & 0xFFFFFFFFFFFF) >&s 12; }
+$fn: pb_make(uint64 tier, uint64 node, uint64 page) -> uint64 { $ret (tier <&s 56) | (node <&s 48) | (page <&s 12); }
+$fn: pb_bit(ptr bm, uint64 i) -> uint64 { $ret (gl8(bm, i >&s 3) >&s (i & 7)) & 1; }
+$fn: pb_setbit(ptr bm, uint64 i, uint64 v) -> void {
+    $var: uint64 b <- gl8(bm, i >&s 3);
+    $if (v == 1) { b <- b | (1 <&s (i & 7)); } $else { b <- b & (0xFF ^ (1 <&s (i & 7))); }
+    gs8(bm, i >&s 3, b);
+}
+$fn: pb_valid(ptr g, uint64 p) -> bool {
+    $var: uint64 tier <- pb_tier_of(p);
+    $if (tier > 5) { $ret false; }
+    $var: ptr t <- tr_rec(g, tier);
+    $if (gl64(t, 0) == 0) { $ret false; }
+    $var: uint64 pg <- pb_page_of(p);
+    $ret pg >= 1 && pg < gl64(t, 8);
+}
+# a run of npages pages; zero when the tier has none
+$fn: pb_alloc(ptr g, uint64 tier, uint64 node, uint64 npages) -> uint64 {
+    $if (tier > 5 || npages == 0) { $ret 0; }
+    $var: ptr t <- tr_rec(g, tier);
+    $if (gl64(t, 0) == 0) { $ret 0; }
+    $var: uint64 total <- gl64(t, 8);
+    $if (gl64(t, 48) + npages > gl64(t, 72)) { $ret 0; }
+    $var: ptr ub <- u_ptr(gl64(t, 16));
+    $var: ptr bad <- u_ptr(gl64(t, 24));
+    $var: uint64 start <- gl64(t, 56);
+    $var: uint64 scanned <- 0;
+    $var: uint64 i <- start;
+    $var: uint64 run <- 0;
+    $var: uint64 run_start <- 0;
+    $while (scanned < total) {
+        $if (i >= total) { i <- 1; run <- 0; }
+        $if (pb_bit(ub, i) == 0 && pb_bit(bad, i) == 0) {
+            $if (run == 0) { run_start <- i; }
+            run <- run + 1;
+            $if (run == npages) {
+                $var: uint64 k <- 0;
+                $while (k < npages) { pb_setbit(ub, run_start + k, 1); k <- k + 1; }
+                gs64(t, 48, gl64(t, 48) + npages);
+                gs64(t, 56, run_start + npages);
+                $ret pb_make(tier, node, run_start);
+            }
+        } $else { run <- 0; }
+        i <- i + 1;
+        scanned <- scanned + 1;
+    }
+    $ret 0;
+}
+$fn: pb_free(ptr g, uint64 p, uint64 npages, bool wipe) -> void {
+    $if (!pb_valid(g, p)) { $ret; }
+    $var: uint64 tier <- pb_tier_of(p);
+    $var: ptr t <- tr_rec(g, tier);
+    $var: uint64 pg <- pb_page_of(p);
+    $var: ptr ub <- u_ptr(gl64(t, 16));
+    $var: ptr bad <- u_ptr(gl64(t, 24));
+    $var: uint64 k <- 0;
+    $while (k < npages) {
+        $if (pg + k < gl64(t, 8) && pb_bit(ub, pg + k) == 1) {
+            $if (wipe) {
+                secure_zero(u_ptr(gl64(t, 0) + (pg + k) * PAGE_SIZE), PAGE_SIZE);
+                g_zero(u_ptr(gl64(t, 40) + (pg + k) * 512), 512);
+            }
+            pb_setbit(ub, pg + k, 0);
+            gs64(t, 48, gl64(t, 48) - 1);
+        }
+        k <- k + 1;
+    }
+    $if (pg < gl64(t, 56)) { gs64(t, 56, pg); }
+}
+$fn: pb_free_pages(ptr g, uint64 tier) -> uint64 {
+    $var: ptr t <- tr_rec(g, tier);
+    $ret gl64(t, 8) - 1 - gl64(t, 48);
+}
+# the host pointer of a physical coordinate: only the kernel may call this (it is the one dereference of a physical address)
+$fn: pb_ptr(ptr g, uint64 p) -> ptr {
+    $if (!pb_valid(g, p)) { $ret u_ptr(0); }
+    $var: ptr t <- tr_rec(g, pb_tier_of(p));
+    $ret u_ptr(gl64(t, 0) + pb_page_of(p) * PAGE_SIZE + (p & 4095));
+}
+$fn: pb_is_bad(ptr g, uint64 p) -> bool {
+    $if (!pb_valid(g, p)) { $ret true; }
+    $var: ptr t <- tr_rec(g, pb_tier_of(p));
+    $ret pb_bit(u_ptr(gl64(t, 24)), pb_page_of(p)) == 1;
+}
+# check one 64 bit word of a tier: a single flipped bit is corrected in place (and counted), two flipped bits are an
+# uncorrectable error. Returns E_NONE or E_ECC_DUE.
+$fn: pb_check_word(ptr g, ptr t, uint64 wd) -> uint64 {
+    $var: ptr wout <- padd(g, G_SCR_MISC + 200);
+    $var: uint64 raw <- load_u64(u_ptr(gl64(t, 0) + wd * 8));
+    $var: uint64 st <- gl8(u_ptr(gl64(t, 40)), wd);
+    $var: uint64 r <- ecc_decode(g, raw, st, wout);
+    $if (r == 2) { gs64(g, G_PB_DUE, gl64(g, G_PB_DUE) + 1); $ret E_ECC_DUE; }
+    $if (r == 1) {
+        store_u64(u_ptr(gl64(t, 0) + wd * 8), gl64(wout, 0));
+        gs8(u_ptr(gl64(t, 40)), wd, ecc_encode(g, gl64(wout, 0)));
+        gs64(g, G_PB_CE, gl64(g, G_PB_CE) + 1);
+        $var: ptr cem <- u_ptr(gl64(t, 64));
+        $var: uint64 pgi <- (wd * 8) / PAGE_SIZE;
+        $if (gl8(cem, pgi) < 255) { gs8(cem, pgi, gl8(cem, pgi) + 1); }
+    }
+    $ret E_NONE;
+}
+# write bytes: the words at both ends of the run are verified first (a partial word write must not bless a damaged word),
+# then the check bytes of every touched word are recomputed
+$fn: pb_write(ptr g, uint64 p, ptr src, uint64 n) -> uint64 {
+    $if (!pb_valid(g, p)) { $ret E_TRANS_MISS; }
+    $if (n == 0) { $ret E_NONE; }
+    $var: ptr t <- tr_rec(g, pb_tier_of(p));
+    $var: uint64 pg <- pb_page_of(p);
+    $if (pb_bit(u_ptr(gl64(t, 24)), pg) == 1) { $ret E_QUARANTINED_BANK; }
+    $if (pb_bit(u_ptr(gl64(t, 32)), pg) == 1) { $ret E_ECC_DUE; }
+    $var: uint64 off0 <- pg * PAGE_SIZE + (p & 4095);
+    $if (off0 + n > gl64(t, 8) * PAGE_SIZE) { $ret E_SIZE_OVERFLOW; }
+    $var: uint64 first <- off0 >&s 3;
+    $var: uint64 last <- (off0 + n - 1) >&s 3;
+    $var: uint64 r <- pb_check_word(g, t, first);
+    $if (r != E_NONE) { $ret r; }
+    r <- pb_check_word(g, t, last);
+    $if (r != E_NONE) { $ret r; }
+    $var: uint64 i <- 0;
+    $while (i < n) { store_u8(u_ptr(gl64(t, 0) + off0 + i), load_u8(src + i)); i <- i + 1; }
+    $var: uint64 wd <- first;
+    $while (wd <= last) {
+        gs8(u_ptr(gl64(t, 40)), wd, ecc_encode(g, load_u64(u_ptr(gl64(t, 0) + wd * 8))));
+        wd <- wd + 1;
+    }
+    $ret E_NONE;
+}
+# read bytes: every touched word is checked; on an uncorrectable error the destination is left untouched
+$fn: pb_read(ptr g, uint64 p, ptr dst, uint64 n) -> uint64 {
+    $if (!pb_valid(g, p)) { $ret E_TRANS_MISS; }
+    $if (n == 0) { $ret E_NONE; }
+    $var: ptr t <- tr_rec(g, pb_tier_of(p));
+    $var: uint64 pg <- pb_page_of(p);
+    $if (pb_bit(u_ptr(gl64(t, 24)), pg) == 1) { $ret E_QUARANTINED_BANK; }
+    $if (pb_bit(u_ptr(gl64(t, 32)), pg) == 1) { gs64(g, G_PB_DUE, gl64(g, G_PB_DUE) + 1); $ret E_ECC_DUE; }
+    $var: uint64 off0 <- pg * PAGE_SIZE + (p & 4095);
+    $if (off0 + n > gl64(t, 8) * PAGE_SIZE) { $ret E_SIZE_OVERFLOW; }
+    $var: uint64 wd <- off0 >&s 3;
+    $var: uint64 last <- (off0 + n - 1) >&s 3;
+    $while (wd <= last) {
+        $var: uint64 r <- pb_check_word(g, t, wd);
+        $if (r != E_NONE) { $ret r; }
+        wd <- wd + 1;
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) { store_u8(dst + i, load_u8(u_ptr(gl64(t, 0) + off0 + i))); i <- i + 1; }
+    $ret E_NONE;
+}
+$fn: pb_ce_count(ptr g, uint64 p) -> uint64 {
+    $var: ptr t <- tr_rec(g, pb_tier_of(p));
+    $ret gl8(u_ptr(gl64(t, 64)), pb_page_of(p));
+}
+# fault injection of the simulation
+$fn: pb_inject_flip(ptr g, uint64 p, uint64 bit) -> void {
+    $var: ptr t <- tr_rec(g, pb_tier_of(p));
+    $var: uint64 a <- gl64(t, 0) + pb_page_of(p) * PAGE_SIZE + (p & 4095) + (bit >&s 3);
+    gs8(u_ptr(a), 0, gl8(u_ptr(a), 0) ^ (1 <&s (bit & 7)));
+}
+$fn: pb_inject_poison(ptr g, uint64 p) -> void {
+    $var: ptr t <- tr_rec(g, pb_tier_of(p));
+    pb_setbit(u_ptr(gl64(t, 32)), pb_page_of(p), 1);
+}
+# a page that leaves service for good (bad page retirement); an allocated page stays allocated until freed
+$fn: pb_quarantine(ptr g, uint64 p) -> void {
+    $var: ptr t <- tr_rec(g, pb_tier_of(p));
+    $if (pb_bit(u_ptr(gl64(t, 24)), pb_page_of(p)) == 0) {
+        pb_setbit(u_ptr(gl64(t, 24)), pb_page_of(p), 1);
+        gs64(g, G_PB_RETIRED, gl64(g, G_PB_RETIRED) + 1);
+    }
+}
+$fn: pb_clear_poison(ptr g, uint64 p) -> void {
+    $var: ptr t <- tr_rec(g, pb_tier_of(p));
+    pb_setbit(u_ptr(gl64(t, 32)), pb_page_of(p), 0);
+}
+
+# ---- epoch based reclamation --------------------------------------------------------------
+# G_EBR: 0 global epoch, 8 retire head, 16 retire tail, 24 retired count, 32 reclaimed count;
+# readers at G_EBR_READERS: 64 slots of 16 bytes (local epoch, active); the retire ring (4096 entries of 32 bytes) is in the heap
+$const: uint64 G_EBR       <- 9216;
+$const: uint64 G_EBR_READERS <- 9280;
+$const: uint64 G_EBR_RING  <- 10304;
+$const: uint64 EBR_RING_MIN  <- 64;
+$const: uint64 G_EBR_CAP     <- 9256;
+$fn: ebr_init(ptr g) -> void {
+    gs64(g, G_EBR, 1);
+    gs64(g, G_EBR + 8, 0); gs64(g, G_EBR + 16, 0); gs64(g, G_EBR + 24, 0); gs64(g, G_EBR + 32, 0);
+    # the ring starts small and doubles when it fills; it halves again when it is nearly empty (ebr_shrink)
+    gs64(g, G_EBR_CAP, EBR_RING_MIN);
+    gs64(g, G_EBR_RING, ptr_u(heap_alloc(g, EBR_RING_MIN * 32)));
+}
+$fn: ebr_enter(ptr g, uint64 rid) -> void {
+    $var: uint64 a <- G_EBR_READERS + (rid & 63) * 16;
+    gs64(g, a + 8, 1);
+    __atomic_fence__();
+    gs64(g, a, gl64(g, G_EBR));
+}
+$fn: ebr_exit(ptr g, uint64 rid) -> void {
+    $var: uint64 a <- G_EBR_READERS + (rid & 63) * 16;
+    __atomic_fence__();
+    gs64(g, a + 8, 0);
+}
+# the global epoch advances only when every active reader has observed the current one
+$fn: ebr_advance(ptr g) -> bool {
+    $var: uint64 cur <- gl64(g, G_EBR);
+    $var: uint64 i <- 0;
+    $while (i < 64) {
+        $var: uint64 a <- G_EBR_READERS + i * 16;
+        $if (gl64(g, a + 8) == 1 && gl64(g, a) != cur) { $ret false; }
+        i <- i + 1;
+    }
+    gs64(g, G_EBR, cur + 1);
+    $ret true;
+}
+# the ring changes size: entries keep their order, head and tail restart at zero and the old block is wiped
+$fn: ebr_resize(ptr g, uint64 newcap) -> bool {
+    $var: uint64 head <- gl64(g, G_EBR + 8);
+    $var: uint64 tail <- gl64(g, G_EBR + 16);
+    $var: uint64 oldcap <- gl64(g, G_EBR_CAP);
+    $if (tail - head > newcap || newcap < EBR_RING_MIN) { $ret false; }
+    $var: ptr nr <- heap_alloc(g, newcap * 32);
+    $if (ptr_u(nr) == 0) { $ret false; }
+    $var: ptr old <- u_ptr(gl64(g, G_EBR_RING));
+    $var: uint64 i <- head;
+    $while (i < tail) {
+        g_copy(nr + (i - head) * 32, old + (i & (oldcap - 1)) * 32, 32);
+        i <- i + 1;
+    }
+    gs64(g, G_EBR_RING, ptr_u(nr));
+    gs64(g, G_EBR_CAP, newcap);
+    gs64(g, G_EBR + 8, 0);
+    gs64(g, G_EBR + 16, tail - head);
+    heap_free(g, old, oldcap * 32);
+    $ret true;
+}
+# kind 0: heap block (wiped and returned); kind 1: wipe only; kind 2: a physical run (p is the coordinate, size the page count);
+# kind 3: heap block overwritten with random bytes first (superseded sealed rows), then wiped and returned
+$fn: ebr_retire(ptr g, uint64 kind, uint64 p, uint64 size) -> bool {
+    $var: uint64 head <- gl64(g, G_EBR + 8);
+    $var: uint64 tail <- gl64(g, G_EBR + 16);
+    $var: uint64 cap <- gl64(g, G_EBR_CAP);
+    $if (tail - head >= cap) {
+        $if (!ebr_resize(g, cap * 2)) { $ret false; }
+        head <- gl64(g, G_EBR + 8);
+        tail <- gl64(g, G_EBR + 16);
+        cap <- gl64(g, G_EBR_CAP);
+    }
+    $var: ptr e <- u_ptr(gl64(g, G_EBR_RING) + (tail & (cap - 1)) * 32);
+    gs64(e, 0, kind); gs64(e, 8, p); gs64(e, 16, size); gs64(e, 24, gl64(g, G_EBR));
+    gs64(g, G_EBR + 16, tail + 1);
+    gs64(g, G_EBR + 24, gl64(g, G_EBR + 24) + 1);
+    $ret true;
+}
+$fn: rand_fill(ptr g, ptr p, uint64 n) -> void {
+    $var: uint64 i <- 0;
+    $while (i + 8 <= n) { store_u64(p + i, rng_u64(g)); i <- i + 8; }
+    $while (i < n) { store_u8(p + i, (rng_u64(g) & 255) as uint8); i <- i + 1; }
+}
+$fn: ebr_collect(ptr g) -> uint64 {
+    $var: uint64 freed <- 0;
+    $var: uint64 head <- gl64(g, G_EBR + 8);
+    $var: uint64 tail <- gl64(g, G_EBR + 16);
+    $var: uint64 cap <- gl64(g, G_EBR_CAP);
+    $while (head < tail) {
+        $var: ptr e <- u_ptr(gl64(g, G_EBR_RING) + (head & (cap - 1)) * 32);
+        $if (gl64(e, 24) + 2 > gl64(g, G_EBR)) { $break; }
+        $var: uint64 kind <- gl64(e, 0);
+        $if (kind == 0) { heap_free(g, u_ptr(gl64(e, 8)), gl64(e, 16)); }
+        $else $if (kind == 1) { secure_zero(u_ptr(gl64(e, 8)), gl64(e, 16)); }
+        $else $if (kind == 3) { rand_fill(g, u_ptr(gl64(e, 8)), gl64(e, 16)); heap_free(g, u_ptr(gl64(e, 8)), gl64(e, 16)); }
+        $else { pb_free(g, gl64(e, 8), gl64(e, 16), true); }
+        head <- head + 1;
+        freed <- freed + 1;
+    }
+    gs64(g, G_EBR + 8, head);
+    gs64(g, G_EBR + 32, gl64(g, G_EBR + 32) + freed);
+    # a ring that has emptied out gives memory back
+    $if (head == tail && cap > EBR_RING_MIN) { ebr_resize(g, cap / 2); }
+    $ret freed;
+}
+$fn: ebr_pending(ptr g) -> uint64 { $ret gl64(g, G_EBR + 16) - gl64(g, G_EBR + 8); }
+
+# ---- the budget of a tier: grow on demand, give back, never take what other processes need ----------
+# can_grow: the budget may rise by `pages` when it stays below the maximum and the host keeps its headroom
+# (external free pages minus what the kernel already holds beyond its budget never fall under the headroom)
+$fn: pb_can_grow(ptr g, uint64 tier, uint64 pages) -> bool {
+    $if (tier > 5) { $ret false; }
+    $var: ptr t <- tr_rec(g, tier);
+    $if (gl64(t, 0) == 0) { $ret false; }
+    $if (gl64(t, 72) + pages > gl64(t, 104)) { $ret false; }
+    $var: uint64 ext <- gl64(t, 80);
+    $if (ext < pages) { $ret false; }
+    $ret ext - pages >= gl64(t, 88);
+}
+$fn: pb_grow_budget(ptr g, uint64 tier, uint64 pages) -> uint64 {
+    $if (!pb_can_grow(g, tier, pages)) { $ret E_BUDGET_EXCEEDED; }
+    $var: ptr t <- tr_rec(g, tier);
+    gs64(t, 72, gl64(t, 72) + pages);
+    gs64(t, 80, gl64(t, 80) - pages);
+    $ret E_NONE;
+}
+# the budget falls by up to `pages`, never below the pages in use and never below the minimum; what falls is returned to the host
+$fn: pb_shrink_budget(ptr g, uint64 tier, uint64 pages) -> uint64 {
+    $var: ptr t <- tr_rec(g, tier);
+    $var: uint64 floor <- gl64(t, 48);
+    $if (gl64(t, 96) > floor) { floor <- gl64(t, 96); }
+    $var: uint64 cur <- gl64(t, 72);
+    $if (cur <= floor) { $ret 0; }
+    $var: uint64 give <- pages;
+    $if (give > cur - floor) { give <- cur - floor; }
+    gs64(t, 72, cur - give);
+    gs64(t, 80, gl64(t, 80) + give);
+    $ret give;
+}
+# the host reports how many pages other processes leave free in a tier now
+$fn: pb_report_external_free(ptr g, uint64 tier, uint64 pages) -> void {
+    $var: ptr t <- tr_rec(g, tier);
+    gs64(t, 80, pages);
+}
+$fn: pb_budget(ptr g, uint64 tier) -> uint64 { $ret gl64(tr_rec(g, tier), 72); }
+$fn: pb_used(ptr g, uint64 tier) -> uint64 { $ret gl64(tr_rec(g, tier), 48); }
