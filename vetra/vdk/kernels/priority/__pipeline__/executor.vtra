@@ -56,6 +56,7 @@ $var: Arr[uint64:16384] r_err;
 $var: Arr[uint64:16384] r_handle;
 $var: Arr[uint64:16384] r_attempts;
 $var: Arr[uint64:16384] r_cancel_req;
+$var: Arr[uint64:16384] r_seq;
 $var: uint64 exec_ready;
 $var: uint64 exec_shutdown_flag;      # intake closed (E9450 to spawners)
 $var: uint64 routines_live;
@@ -261,6 +262,7 @@ $fn: routine_new(kind: uint64, lane: uint64, prog: uint64, flags: uint64) -> uin
     r_handle[row] <- NIL;
     r_attempts[row] <- 0;
     r_cancel_req[row] <- 0;
+    r_seq[row] <- __atomic_add64__((&ticket_counter) as ptr, 1);
     __atomic_store64__((&r_state[row]) as ptr, RS_NEW);
     __atomic_add64__((&routines_live) as ptr, 1);
     $ret rid_pack(gen, row);
@@ -280,7 +282,7 @@ $fn: routine_start(w: uint64, rid: uint64, now: uint64) -> int64 {
     $if (!rstate_cas(row, RS_NEW, RS_READY)) { $ret R_BAD_STATE; }
     __atomic_add64__((&routines_spawned) as ptr, 1);
     r_home[row] <- w;
-    $var: bool ordered <- (r_flags[row] & RF_ORDERED) != 0 || r_lane[row] == LANE_KERNEL;
+    $var: bool ordered <- (r_flags[row] & RF_ORDERED) != 0 || r_lane[row] == LANE_KERNEL || pipe_is_frozen();
     $var: bool denied <- rl_try_admit(RC_SPAWN, 1, now) != R_OK;
     $if (!ordered && !denied && w_state[w] != WS_CRASHED && w_state[w] != WS_QUARANTINED && worker_enqueue(w, rid)) { $ret R_OK; }
     # the waitlist: a task whose payload is the routine; when the dispatcher releases it the routine becomes runnable on a worker
@@ -1471,3 +1473,602 @@ $fn: flow_pick() -> uint64 {
     $ret best;
 }
 $fn: flow_account(f: uint64) -> void { fl_pass[f] <- fl_pass[f] + STRIDE_UNIT / fl_weight[f]; fl_served[f] <- fl_served[f] + 1; }
+
+# ---- 7. wrapping arithmetic and the keyed hash of the signed orders -------------------------------------------------------------------------------------------
+# The development profile traps an unsigned overflow; the hash needs addition modulo 2^64, done with the atomic add of a local cell (wraps by definition).
+$fn: wadd(a: uint64, b: uint64) -> uint64 {
+    $var: uint64 x <- a;
+    __atomic_add64__((&x) as ptr, b);
+    $ret __atomic_load64__((&x) as ptr);
+}
+$fn: rotl(x: uint64, b: uint64) -> uint64 { $ret (x <&s b) | (x >&s (64 - b)); }
+$var: Arr[uint64:4] sip_v;
+$fn: sip_round() -> void {
+    sip_v[0] <- wadd(sip_v[0], sip_v[1]); sip_v[1] <- rotl(sip_v[1], 13); sip_v[1] <- sip_v[1] ^ sip_v[0]; sip_v[0] <- rotl(sip_v[0], 32);
+    sip_v[2] <- wadd(sip_v[2], sip_v[3]); sip_v[3] <- rotl(sip_v[3], 16); sip_v[3] <- sip_v[3] ^ sip_v[2];
+    sip_v[0] <- wadd(sip_v[0], sip_v[3]); sip_v[3] <- rotl(sip_v[3], 21); sip_v[3] <- sip_v[3] ^ sip_v[0];
+    sip_v[2] <- wadd(sip_v[2], sip_v[1]); sip_v[1] <- rotl(sip_v[1], 17); sip_v[1] <- sip_v[1] ^ sip_v[2]; sip_v[2] <- rotl(sip_v[2], 32);
+}
+# SipHash-2-4 of one 64-bit message (length 8) under the key k0, k1
+$fn: siphash_u64(k0: uint64, k1: uint64, m: uint64) -> uint64 {
+    sip_v[0] <- k0 ^ 0x736f6d6570736575;
+    sip_v[1] <- k1 ^ 0x646f72616e646f6d;
+    sip_v[2] <- k0 ^ 0x6c7967656e657261;
+    sip_v[3] <- k1 ^ 0x7465646279746573;
+    sip_v[3] <- sip_v[3] ^ m;
+    sip_round(); sip_round();
+    sip_v[0] <- sip_v[0] ^ m;
+    $var: uint64 b <- 8 <&s 56;
+    sip_v[3] <- sip_v[3] ^ b;
+    sip_round(); sip_round();
+    sip_v[0] <- sip_v[0] ^ b;
+    sip_v[2] <- sip_v[2] ^ 0xff;
+    sip_round(); sip_round(); sip_round(); sip_round();
+    $ret sip_v[0] ^ sip_v[1] ^ sip_v[2] ^ sip_v[3];
+}
+
+# ---- 8. fault containment, supervision, signals, signed orders, watchdog, fallback, shutdown ---------------------------------------------------------------------
+# The supervisor of the ecosystem (the Ring-0 controller) reaches this module only through these entry points: health, quiesce, drain, resume, reset, on_signal, status,
+# and signed orders. A fault of one worker or routine is contained and typed: the worker is restarted (or quarantined after repeated failures), its work is requeued when
+# the routine is idempotent and failed with a typed code otherwise. No wait is unbounded: every wait here is a poll with a deadline, the caller decides when to poll again.
+$const: uint64 SUP_RUNNING   <- 0;
+$const: uint64 SUP_QUIESCING <- 1;
+$const: uint64 SUP_QUIESCED  <- 2;
+$const: uint64 SUP_DRAINING  <- 3;
+$const: uint64 SUP_DRAINED   <- 4;
+$const: uint64 SUP_FALLBACK  <- 5;
+$const: uint64 SUP_STOPPED   <- 6;
+$const: uint64 FAULT_HUNG    <- 1;
+$const: uint64 FAULT_CRASH   <- 2;
+$const: uint64 FAULT_SILENT  <- 3;
+$const: uint64 OP_QUIESCE    <- 1;
+$const: uint64 OP_DRAIN      <- 2;
+$const: uint64 OP_RESUME     <- 3;
+$const: uint64 OP_RESET      <- 4;
+$const: uint64 OP_FREEZE     <- 5;
+$const: uint64 OP_THAW       <- 6;
+$const: uint64 OP_PRESSURE   <- 7;
+$const: uint64 OP_SCALE      <- 8;
+$const: uint64 OP_SIGNAL     <- 9;
+$const: uint64 SIG_HUP  <- 1;
+$const: uint64 SIG_INT  <- 2;
+$const: uint64 SIG_USR1 <- 10;
+$const: uint64 SIG_TERM <- 15;
+$const: uint64 SIG_CHLD <- 17;
+$const: uint64 SIG_CONT <- 18;
+$const: uint64 SIG_PWR  <- 30;
+$const: uint64 RESTART_WINDOW_FAULTS <- 5;
+
+$var: uint64 sup_deadline;
+$var: uint64 sup_stuck;
+$var: uint64 sup_orders_ok;
+$var: uint64 sup_orders_rejected;
+$var: uint64 sup_last_seq;
+$var: uint64 sup_key0;
+$var: uint64 sup_key1;
+$var: uint64 sup_epoch;
+$var: uint64 sup_faults;
+$var: uint64 sup_signals_total;
+$var: uint64 sup_sig_pending;
+$var: Arr[uint64:64] sup_sig_count;
+$var: uint64 sup_sig_limit;
+$var: uint64 sup_status_requests;
+$var: uint64 sup_reloads;
+$var: uint64 sup_drain_grace_default;
+$var: uint64 hb_seq;
+$var: uint64 hang_limit;
+$var: uint64 hb_limit;
+$var: Arr[uint64:64] w_backoff_until;
+$var: Arr[uint64:64] w_fault_kind;
+$var: uint64 routines_requeued;
+$var: uint64 routines_failed_typed;
+$var: uint64 workers_restarted;
+$var: uint64 workers_quarantined;
+$var: uint64 drain_abandoned;
+$var: uint64 vmem_flushes;
+$var: uint64 owners_dropped;
+
+$fn: rcb_rows_limit() -> uint64 {
+    $var: uint64 c <- pool_max_chunks[POOL_RCB];
+    $while (c > 0) {
+        c <- c - 1;
+        $if (pool_state[POOL_RCB * 256 + c] != PCH_ABSENT) { $ret (c + 1) * pool_rows[POOL_RCB]; }
+    }
+    $ret 0;
+}
+# fail a routine that is not running (ready, parked or new) with a typed code: its handle and its waitlist task complete with that code (dependents are cancelled by it)
+$fn: routine_fail_idle(row: uint64, err: uint64) -> bool {
+    $var: bool c <- rstate_cas(row, RS_READY, RS_FAILED);
+    $if (!c) { c <- rstate_cas(row, RS_PARKED, RS_FAILED); }
+    $if (!c) { c <- rstate_cas(row, RS_NEW, RS_FAILED); }
+    $if (!c) { $ret false; }
+    r_err[row] <- err;
+    $if (r_handle[row] != NIL) { handle_complete(r_handle[row], err, 0); }
+    $if (r_task[row] != NIL) { pipe_complete(r_task[row], err); }
+    routines_failed_typed <- routines_failed_typed + 1;
+    $ret true;
+}
+# CONTAINED FAULT of worker w: the routine it runs is requeued when it is idempotent (and tried fewer than three times), else failed with the typed code of the fault; the
+# queues of the worker move to the injector; the worker is CRASHED and will be restarted after a backoff (2^faults ticks, at most 64) unless it failed five times in a row
+# (QUARANTINED). Never panics, never loses work. Returns the number of routines that moved or failed.
+$fn: worker_fault(w: uint64, kind: uint64, now: uint64) -> uint64 {
+    $if (w >= WORKERS_MAX) { $ret 0; }
+    $var: uint64 st <- w_state[w];
+    $if (st == WS_ABSENT || st == WS_STOPPED || st == WS_CRASHED || st == WS_QUARANTINED) { $ret 0; }
+    sup_faults <- sup_faults + 1;
+    w_crashes[w] <- w_crashes[w] + 1;
+    w_fault_kind[w] <- kind;
+    w_lastfault_tick[w] <- now;
+    $var: uint64 moved <- 0;
+    $var: uint64 rid <- w_current[w];
+    $var: uint64 row <- rid_row(rid);
+    $if (row != NIL && r_state[row] == RS_RUNNING) {
+        $if ((r_flags[row] & RF_IDEMPOTENT) != 0 && r_attempts[row] < 3) {
+            $if (rstate_cas(row, RS_RUNNING, RS_READY)) { ir_push(IR_INJECTOR, rid); routines_requeued <- routines_requeued + 1; moved <- moved + 1; }
+        } $else {
+            $var: uint64 err <- E_EXEC_TRAP_UNHANDLED_CODE;
+            $if (kind == FAULT_HUNG) { err <- E_EXEC_DEADLINE as uint64; }
+            $if (rstate_cas(row, RS_RUNNING, RS_FAILED)) {
+                r_err[row] <- err;
+                $if (r_handle[row] != NIL) { handle_complete(r_handle[row], err, 0); }
+                $if (r_task[row] != NIL) { pipe_complete(r_task[row], err); }
+                routines_failed_typed <- routines_failed_typed + 1;
+                moved <- moved + 1;
+            }
+        }
+    }
+    w_current[w] <- NIL;
+    moved <- moved + worker_stop(w);
+    w_state[w] <- WS_CRASHED;
+    $var: uint64 back <- 1 <&s w_crashes[w];
+    $if (w_crashes[w] > 6) { back <- 64; }
+    $if (back > 64) { back <- 64; }
+    w_backoff_until[w] <- now + back;
+    $if (w_crashes[w] >= RESTART_WINDOW_FAULTS + w_restarts[w]) { w_state[w] <- WS_QUARANTINED; workers_quarantined <- workers_quarantined + 1; }
+    $ret moved;
+}
+$const: uint64 E_EXEC_TRAP_UNHANDLED_CODE <- 9448;
+# a crashed worker returns after its backoff; a quarantined one never does without a reset
+$fn: worker_restart(w: uint64, now: uint64) -> int64 {
+    $if (w >= WORKERS_MAX || w_state[w] != WS_CRASHED) { $ret R_BAD_STATE; }
+    $if (now < w_backoff_until[w]) { $ret R_RETRY; }
+    w_state[w] <- WS_STOPPED;
+    $var: int64 r <- worker_attach(w);
+    $if (r == R_OK) { w_restarts[w] <- w_restarts[w] + 1; workers_restarted <- workers_restarted + 1; }
+    $ret r;
+}
+# ASYNC (interrupt cycle): the watchdog. A worker whose routine ran longer than hang_limit ticks without being preemptible is HUNG; a worker that did not call the
+# scheduler for hb_limit ticks while it has work is SILENT; both are contained faults. Crashed workers are restarted when their backoff ended. Returns the number of faults.
+$fn: wd_scan(now: uint64) -> uint64 {
+    $if (hang_limit == 0) { hang_limit <- 16; }
+    $if (hb_limit == 0) { hb_limit <- 32; }
+    hb_seq <- hb_seq + 1;
+    $var: uint64 faults <- 0;
+    $var: uint64 w <- 0;
+    $while (w < WORKERS_MAX) {
+        $var: uint64 st <- w_state[w];
+        $if (st == WS_RUNNING && w_current[w] != NIL && now > w_slice_start[w] + hang_limit) {
+            $var: uint64 row <- rid_row(w_current[w]);
+            $if (row == NIL || (r_flags[row] & RF_PREEMPTIBLE) == 0 || now > w_slice_start[w] + 2 * hang_limit) { worker_fault(w, FAULT_HUNG, now); faults <- faults + 1; }
+        } $else $if ((st == WS_IDLE || st == WS_SPINNING) && now > w_heartbeat[w] + hb_limit && worker_load(w) > 0) {
+            worker_fault(w, FAULT_SILENT, now);
+            faults <- faults + 1;
+        } $else $if (st == WS_CRASHED) { worker_restart(w, now); }
+        w <- w + 1;
+    }
+    $ret faults;
+}
+$struct: Heartbeat { uint64 seq; uint64 healthy; uint64 hung; uint64 crashed; uint64 quarantined; uint64 depth; uint64 oldest_wait; uint64 now; }
+# the report for the controller: sequence number (a gap means the cycle did not run), the worker counts, the depth, the oldest ready wait
+$fn: hb_report(now: uint64) -> Heartbeat {
+    $var: Heartbeat h;
+    h.seq <- hb_seq; h.now <- now; h.healthy <- 0; h.hung <- 0; h.crashed <- 0; h.quarantined <- 0;
+    $var: uint64 w <- 0;
+    $while (w < WORKERS_MAX) {
+        $var: uint64 st <- w_state[w];
+        $if (st == WS_CRASHED) { h.crashed <- h.crashed + 1; }
+        $else $if (st == WS_QUARANTINED) { h.quarantined <- h.quarantined + 1; }
+        $else $if (st != WS_ABSENT && st != WS_STOPPED) {
+            $if (st == WS_RUNNING && now > w_slice_start[w] + hang_limit && hang_limit != 0) { h.hung <- h.hung + 1; } $else { h.healthy <- h.healthy + 1; }
+        }
+        w <- w + 1;
+    }
+    h.depth <- pipe_depth_total();
+    h.oldest_wait <- wait_max_ticks[0];
+    $var: uint64 l <- 1;
+    $while (l < 4) { $if (wait_max_ticks[l] > h.oldest_wait) { h.oldest_wait <- wait_max_ticks[l]; } l <- l + 1; }
+    $ret h;
+}
+
+# ---- supervision hooks of the controller ----
+$struct: SupStatus {
+    uint64 state; uint64 workers; uint64 crashed; uint64 quarantined; uint64 routines; uint64 depth; uint64 pressure; uint64 fsm; uint64 hb_seq;
+    uint64 faults; uint64 requeued; uint64 failed_typed; uint64 restarted; uint64 orders_ok; uint64 orders_rejected; uint64 signals; uint64 footprint;
+}
+$fn: sup_status() -> SupStatus {
+    $var: SupStatus s;
+    s.state <- sup_state; s.workers <- workers_active; s.crashed <- 0; s.quarantined <- 0;
+    $var: uint64 w <- 0;
+    $while (w < WORKERS_MAX) { $if (w_state[w] == WS_CRASHED) { s.crashed <- s.crashed + 1; } $if (w_state[w] == WS_QUARANTINED) { s.quarantined <- s.quarantined + 1; } w <- w + 1; }
+    s.routines <- routines_live; s.depth <- pipe_depth_total(); s.pressure <- bud_pressure; s.fsm <- fsm_now(); s.hb_seq <- hb_seq;
+    s.faults <- sup_faults; s.requeued <- routines_requeued; s.failed_typed <- routines_failed_typed; s.restarted <- workers_restarted;
+    s.orders_ok <- sup_orders_ok; s.orders_rejected <- sup_orders_rejected; s.signals <- sup_signals_total; s.footprint <- bud_used;
+    $ret s;
+}
+# health: 0 healthy, 1 degraded (a worker crashed, hung or is quarantined, or the budget is under soft pressure), 2 critical (hard or critical pressure, fallback), 3 draining or stopped
+$fn: sup_health(now: uint64) -> uint64 {
+    $if (sup_state == SUP_DRAINING || sup_state == SUP_DRAINED || sup_state == SUP_STOPPED) { $ret 3; }
+    $if (sup_state == SUP_FALLBACK || bud_pressure >= 2) { $ret 2; }
+    $var: Heartbeat h <- hb_report(now);
+    $if (h.crashed > 0 || h.hung > 0 || h.quarantined > 0 || bud_pressure == 1) { $ret 1; }
+    $ret 0;
+}
+# quiesce: the workers finish their current slice and park at the safepoint; poll with the deadline: 0 not yet, 1 quiescent, 2 quiescent after the stuck workers were
+# contained (a worker that did not reach the safepoint by the deadline is faulted: its routine is requeued or failed typed and the worker restarts later)
+$fn: sup_quiesce_begin(now: uint64, deadline: uint64) -> int64 {
+    $if (sup_state != SUP_RUNNING && sup_state != SUP_QUIESCING) { $ret R_BAD_STATE; }
+    sup_deadline <- deadline;
+    sup_stuck <- 0;
+    __atomic_store64__((&sup_quiesce) as ptr, 1);
+    sup_state <- SUP_QUIESCING;
+    fsm_fire(0, EV_FREEZE);
+    $ret R_OK;
+}
+$fn: sup_quiesce_poll(now: uint64) -> uint64 {
+    $if (sup_state == SUP_QUIESCED) { $ret 1; }
+    $if (sup_state != SUP_QUIESCING) { $ret 0; }
+    $var: uint64 running <- 0;
+    $var: uint64 w <- 0;
+    $while (w < WORKERS_MAX) { $if (w_state[w] == WS_RUNNING && w_current[w] != NIL) { running <- running + 1; } w <- w + 1; }
+    $if (running == 0) { sup_state <- SUP_QUIESCED; $ret 1; }
+    $if (now >= sup_deadline) {
+        w <- 0;
+        $while (w < WORKERS_MAX) {
+            $if (w_state[w] == WS_RUNNING && w_current[w] != NIL) { worker_fault(w, FAULT_HUNG, now); sup_stuck <- sup_stuck + 1; }
+            w <- w + 1;
+        }
+        sup_state <- SUP_QUIESCED;
+        $ret 2;
+    }
+    $ret 0;
+}
+$fn: sup_resume(now: uint64) -> int64 {
+    $if (sup_state != SUP_QUIESCED && sup_state != SUP_QUIESCING && sup_state != SUP_FALLBACK && sup_state != SUP_DRAINED) { $ret R_BAD_STATE; }
+    $if (sup_state == SUP_DRAINED) { __atomic_store64__((&exec_shutdown_flag) as ptr, 0); }
+    __atomic_store64__((&sup_quiesce) as ptr, 0);
+    $if (pipe_is_frozen()) { pipe_thaw(); }
+    $if (fsm_now() == PS_FROZEN) { fsm_fire(0, EV_THAW); }
+    $if (fsm_now() == PS_FALLBACK) { fsm_fire(0, EV_STABILIZED); }
+    sup_state <- SUP_RUNNING;
+    $ret R_OK;
+}
+# drain: intake closes (spawners get the shutdown error), the queues run empty; at the grace deadline the routines that are still queued are cancelled and the ones that are
+# still running are abandoned: the worker is faulted and the routine fails with the deadline code (a stuck routine never blocks the drain)
+$fn: sup_drain_begin(now: uint64, grace: uint64) -> int64 {
+    $if (sup_state == SUP_STOPPED) { $ret R_BAD_STATE; }
+    $if (grace == 0) { sup_deadline <- now + sup_drain_grace_default; } $else { sup_deadline <- now + grace; }
+    __atomic_store64__((&exec_shutdown_flag) as ptr, 1);
+    sup_state <- SUP_DRAINING;
+    $ret R_OK;
+}
+$fn: unfinished_routines() -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 lim <- rcb_rows_limit();
+    $var: uint64 row <- 0;
+    $while (row < lim) {
+        $var: uint64 s <- r_state[row];
+        $if (s == RS_NEW || s == RS_READY || s == RS_RUNNING || s == RS_PARKED) { n <- n + 1; }
+        row <- row + 1;
+    }
+    $ret n;
+}
+# returns the number of unfinished routines; at the deadline it forces the end (cancel queued, abandon running) and the state becomes DRAINED
+$fn: sup_drain_poll(now: uint64) -> uint64 {
+    $if (sup_state != SUP_DRAINING) { $ret 0; }
+    $var: uint64 left <- unfinished_routines();
+    $if (left == 0) { sup_state <- SUP_DRAINED; $ret 0; }
+    $if (now < sup_deadline) { $ret left; }
+    $var: uint64 w <- 0;
+    $while (w < WORKERS_MAX) {
+        $if (w_state[w] == WS_RUNNING && w_current[w] != NIL) { worker_fault(w, FAULT_HUNG, now); drain_abandoned <- drain_abandoned + 1; }
+        w <- w + 1;
+    }
+    $var: uint64 lim <- rcb_rows_limit();
+    $var: uint64 row <- 0;
+    $while (row < lim) {
+        $var: uint64 s <- r_state[row];
+        $if (s == RS_NEW || s == RS_READY || s == RS_PARKED) {
+            $if (routine_fail_idle(row, E_EXEC_CANCELLED as uint64)) { drain_abandoned <- drain_abandoned + 1; }
+        }
+        row <- row + 1;
+    }
+    sup_state <- SUP_DRAINED;
+    $ret unfinished_routines();
+}
+# reset: every live routine fails with a typed code (nothing is dropped silently), the workers return to idle, the injector and the rings are empty; counters stay
+$fn: sup_reset(now: uint64) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 w <- 0;
+    $while (w < WORKERS_MAX) {
+        $if (w_state[w] == WS_RUNNING && w_current[w] != NIL) { n <- n + worker_fault(w, FAULT_CRASH, now); }
+        w <- w + 1;
+    }
+    $var: uint64 lim <- rcb_rows_limit();
+    $var: uint64 row <- 0;
+    $while (row < lim) {
+        $if (routine_fail_idle(row, E_UC_FALLBACK_TAKEN as uint64)) { n <- n + 1; }
+        row <- row + 1;
+    }
+    w <- 0;
+    $while (w < WORKERS_MAX) {
+        $if (w_state[w] == WS_CRASHED || w_state[w] == WS_QUARANTINED) { w_crashes[w] <- 0; w_state[w] <- WS_STOPPED; worker_attach(w); }
+        $if (w_state[w] != WS_ABSENT && w_state[w] != WS_STOPPED) { w_current[w] <- NIL; w_state[w] <- WS_IDLE; }
+        w <- w + 1;
+    }
+    $var: PopResult p <- ir_pop(IR_INJECTOR);
+    $while (p.status == R_OK) { p <- ir_pop(IR_INJECTOR); }
+    __atomic_store64__((&sup_quiesce) as ptr, 0);
+    sup_state <- SUP_RUNNING;
+    $ret n;
+}
+
+# signals: posting is O(1) (one bit), processing takes each distinct pending signal once per tick in fixed order, so a storm of one signal costs one action per tick
+$fn: sup_signal_post(sig: uint64) -> void {
+    $if (sig >= 64) { $ret; }
+    sup_sig_count[sig] <- sup_sig_count[sig] + 1;
+    $var: uint64 tries <- 0;
+    $while (tries < 64) {
+        $var: uint64 p <- __atomic_load64__((&sup_sig_pending) as ptr);
+        $if (__atomic_cas64__((&sup_sig_pending) as ptr, p, p | (1 <&s sig)) == p) { $ret; }
+        tries <- tries + 1;
+    }
+}
+$fn: sup_on_signal(sig: uint64, now: uint64) -> int64 {
+    sup_signals_total <- sup_signals_total + 1;
+    $if (sig == SIG_TERM) { $ret sup_drain_begin(now, 0); }
+    $if (sig == SIG_INT) { $ret sup_quiesce_begin(now, now + 8); }
+    $if (sig == SIG_CONT) { $ret sup_resume(now); }
+    $if (sig == SIG_USR1) { sup_status_requests <- sup_status_requests + 1; $ret R_OK; }
+    $if (sig == SIG_HUP) { sup_reloads <- sup_reloads + 1; $ret R_OK; }
+    $if (sig == SIG_PWR) { pipe_freeze(); fsm_fire(0, EV_FREEZE); fallback_requested <- 1; $ret R_OK; }
+    $ret R_OK;
+}
+$fn: sup_signal_tick(now: uint64) -> uint64 {
+    $var: uint64 p <- __atomic_xchg64__((&sup_sig_pending) as ptr, 0);
+    $var: uint64 n <- 0;
+    $var: uint64 s <- 0;
+    $while (s < 64) {
+        $if ((p & (1 <&s s)) != 0) { sup_on_signal(s, now); n <- n + 1; }
+        s <- s + 1;
+    }
+    $ret n;
+}
+
+# signed orders of the controller: word = op | arg << 8 | sequence << 32, mac = SipHash-2-4 over (word xor epoch); an order is rejected (the code of a rejected decision,
+# E9924 class) when the mac is wrong, the epoch is stale, or the sequence is not newer than the last accepted one (replay)
+$fn: sup_set_order_key(k0: uint64, k1: uint64) -> void { sup_key0 <- k0; sup_key1 <- k1; }
+$fn: sup_set_epoch(e: uint64) -> void { sup_epoch <- e; }
+$fn: order_mac(word: uint64, epoch: uint64) -> uint64 { $ret siphash_u64(sup_key0, sup_key1, word ^ epoch); }
+$fn: order_pack(op: uint64, arg: uint64, seq: uint64) -> uint64 { $ret (op & 0xFF) | ((arg & 0xFFFFFF) <&s 8) | ((seq & 0xFFFFFFFF) <&s 32); }
+$fn: order_accept(word: uint64, mac: uint64, epoch: uint64, now: uint64) -> int64 {
+    $if (epoch != sup_epoch || order_mac(word, epoch) != mac) { sup_orders_rejected <- sup_orders_rejected + 1; last_error <- E_UC_DECISION_REJECTED as uint64; $ret R_DENIED; }
+    $var: uint64 seq <- word >&s 32;
+    $if (seq <= sup_last_seq) { sup_orders_rejected <- sup_orders_rejected + 1; last_error <- E_UC_DECISION_REJECTED as uint64; $ret R_DENIED; }
+    sup_last_seq <- seq;
+    sup_orders_ok <- sup_orders_ok + 1;
+    $var: uint64 op <- word & 0xFF;
+    $var: uint64 arg <- (word >&s 8) & 0xFFFFFF;
+    $if (op == OP_QUIESCE) { $ret sup_quiesce_begin(now, now + arg); }
+    $if (op == OP_DRAIN) { $ret sup_drain_begin(now, arg); }
+    $if (op == OP_RESUME) { $ret sup_resume(now); }
+    $if (op == OP_RESET) { sup_reset(now); $ret R_OK; }
+    $if (op == OP_FREEZE) { pipe_freeze(); fsm_fire(0, EV_FREEZE); $ret R_OK; }
+    $if (op == OP_THAW) { pipe_thaw(); fsm_fire(0, EV_THAW); $ret R_OK; }
+    $if (op == OP_PRESSURE) { pl_on_pressure(arg); $ret R_OK; }
+    $if (op == OP_SCALE) { $if (arg < 1 || arg > WORKERS_MAX) { $ret R_BAD_ARG; } ep_max <- arg; $ret R_OK; }
+    $if (op == OP_SIGNAL) { sup_signal_post(arg); $ret R_OK; }
+    $ret R_BAD_ARG;
+}
+
+# ---- the synchronous fallback engine (deterministic, lock step) ----
+# Triggers: an unrecoverable memory fault, an interrupt storm that did not stop, an unresolvable waitlist deadlock, critical pressure, repeated checkpoint failure.
+# Engage: freeze the waitlist rings (new spawns go to the overflow list), every worker parks at the safepoint, the queued routines move into one ordered list (lane, then
+# arrival order) and ONE lock-step executor runs them in that order, each until it parks, yields or finishes. Recovery after ten quiet ticks: thaw, release the workers.
+$struct: $state_async_sync_fallback { $field: uint64 fallback_epoch; $field: uint64 drained_handles_count; $field: uint64 lock_step_active; }
+$const: uint64 FB_QUIET_TICKS <- 10;
+$const: uint64 FB_MAX <- 2048;
+$var: Arr[uint64:2048] fb_list;
+$var: Arr[uint64:2048] fb_key;
+$var: uint64 fb_n;
+$var: uint64 fb_pos;
+$var: uint64 fb_epoch;
+$var: uint64 fb_active;
+$var: uint64 fb_quiet;
+$var: uint64 fb_drained;
+$var: uint64 fb_engagements;
+$var: uint64 fb_lock_worker;
+$fn: fb_add(rid: uint64) -> void {
+    $var: uint64 row <- rid_row(rid);
+    $if (row == NIL || fb_n >= FB_MAX) { $ret; }
+    $var: uint64 key <- (r_lane[row] <&s 56) | (r_seq[row] & 0x00FFFFFFFFFFFFFF);
+    $var: uint64 i <- fb_n;
+    fb_n <- fb_n + 1;
+    $while (i > 0 && fb_key[i - 1] > key) { fb_key[i] <- fb_key[i - 1]; fb_list[i] <- fb_list[i - 1]; i <- i - 1; }
+    fb_key[i] <- key;
+    fb_list[i] <- rid;
+}
+$fn: fb_collect_ring(id: uint64) -> void {
+    $var: PopResult p <- ir_pop(id);
+    $while (p.status == R_OK) {
+        $if (ready_check(p.value)) { fb_add(p.value); fb_drained <- fb_drained + 1; }
+        p <- ir_pop(id);
+    }
+}
+$fn: fallback_engage(now: uint64) -> int64 {
+    $if (fb_active == 1) { $ret R_OK; }
+    pipe_freeze();
+    fsm_fire(0, EV_FALLBACK);
+    __atomic_store64__((&sup_quiesce) as ptr, 1);
+    sup_state <- SUP_FALLBACK;
+    fb_active <- 1; fb_quiet <- 0; fb_n <- 0; fb_pos <- 0; fb_drained <- 0;
+    fb_epoch <- fb_epoch + 1;
+    fb_engagements <- fb_engagements + 1;
+    last_error <- ERR_FALLBACK_SYNC_DEGRADED as uint64;
+    $var: uint64 w <- 0;
+    $while (w < WORKERS_MAX) {
+        $if (w_ring_ready[w] == 1) {
+            $var: uint64 x <- dq_pop(w);
+            $while (x != NIL) { $if (ready_check(x)) { fb_add(x); fb_drained <- fb_drained + 1; } x <- dq_pop(w); }
+            fb_collect_ring(wring(w, 0)); fb_collect_ring(wring(w, 1)); fb_collect_ring(wring(w, 2));
+        }
+        w <- w + 1;
+    }
+    fb_collect_ring(IR_INJECTOR);
+    $ret R_OK;
+}
+# the lock-step executor: the next routine in the deterministic order (lane, then arrival); the caller runs it on the lock-step worker until it parks, yields or finishes
+$fn: fallback_next() -> uint64 {
+    $while (fb_pos < fb_n) {
+        $var: uint64 rid <- fb_list[fb_pos];
+        fb_pos <- fb_pos + 1;
+        $if (ready_check(rid)) { $ret rid; }
+    }
+    # routines that became ready while the fallback runs (woken, yielded, released by the waitlist) join the list
+    $var: uint64 w <- 0;
+    $var: uint64 before <- fb_n;
+    $while (w < WORKERS_MAX) {
+        $if (w_ring_ready[w] == 1) { fb_collect_ring(wring(w, 0)); fb_collect_ring(wring(w, 1)); fb_collect_ring(wring(w, 2)); }
+        w <- w + 1;
+    }
+    fb_collect_ring(IR_INJECTOR);
+    $var: uint64 t <- pipe_dequeue_next();
+    $while (t != NIL) {
+        $var: uint64 rid2 <- task_payload[t & 0xFFFFFFFF];
+        $if (ready_check(rid2) && r_task[rid2 & 0xFFFFFFFF] == t) { fb_add(rid2); } $else { pipe_complete(t, 0); }
+        t <- pipe_dequeue_next();
+    }
+    $if (fb_n > before) { fb_pos <- before; $while (fb_pos < fb_n) { $var: uint64 r3 <- fb_list[fb_pos]; fb_pos <- fb_pos + 1; $if (ready_check(r3)) { $ret r3; } } }
+    $ret NIL;
+}
+# a quiet tick (no new fault event) counts; after FB_QUIET_TICKS the system is stable: thaw, release the workers, back to idle
+$fn: fallback_quiet_tick(now: uint64, quiet: bool) -> bool {
+    $if (fb_active == 0) { $ret false; }
+    $if (!quiet) { fb_quiet <- 0; $ret false; }
+    fb_quiet <- fb_quiet + 1;
+    $if (fb_quiet < FB_QUIET_TICKS) { $ret false; }
+    pipe_thaw();
+    fsm_fire(0, EV_STABILIZED);
+    __atomic_store64__((&sup_quiesce) as ptr, 0);
+    sup_state <- SUP_RUNNING;
+    fb_active <- 0;
+    fallback_requested <- 0;
+    # what the lock-step executor did not run goes back to the lanes
+    $while (fb_pos < fb_n) { $var: uint64 rid <- fb_list[fb_pos]; fb_pos <- fb_pos + 1; $if (ready_check(rid)) { ir_push(IR_INJECTOR, rid); } }
+    ovf_drain(1000);
+    $ret true;
+}
+
+# ---- the five stage shutdown ----
+$const: uint64 SD_RUNNING <- 0;
+$const: uint64 SD_INTAKE_CLOSED <- 1;
+$const: uint64 SD_DRAINED <- 2;
+$const: uint64 SD_JOINED <- 3;
+$const: uint64 SD_FLUSHED <- 4;
+$const: uint64 SD_CLOSED <- 5;
+$var: uint64 sd_stage;
+$var: uint64 sd_deadline;
+$fn: shutdown_begin(now: uint64, grace: uint64) -> int64 {
+    $if (sd_stage != SD_RUNNING) { $ret R_BAD_STATE; }
+    __atomic_store64__((&exec_shutdown_flag) as ptr, 1);
+    sd_deadline <- now + grace;
+    sd_stage <- SD_INTAKE_CLOSED;
+    sup_state <- SUP_DRAINING;
+    sup_deadline <- sd_deadline;
+    $ret R_OK;
+}
+# advances one stage per call when its condition holds: 2 the rings are empty (or the grace expired: the rest is cancelled and abandoned), 3 every worker is at a
+# safepoint, 4 the memory flush ran (the vmem hook), 5 the remaining owners were dropped; returns the stage
+$fn: shutdown_poll(now: uint64) -> uint64 {
+    $if (sd_stage == SD_INTAKE_CLOSED) {
+        $var: uint64 left <- sup_drain_poll(now);
+        $if (left == 0) { sd_stage <- SD_DRAINED; }
+    }
+    $if (sd_stage == SD_DRAINED) {
+        __atomic_store64__((&sup_quiesce) as ptr, 1);
+        $var: uint64 running <- 0;
+        $var: uint64 w <- 0;
+        $while (w < WORKERS_MAX) { $if (w_state[w] == WS_RUNNING && w_current[w] != NIL) { running <- running + 1; } w <- w + 1; }
+        $if (running == 0) { sd_stage <- SD_JOINED; }
+    }
+    $if (sd_stage == SD_JOINED) { vmem_flushes <- vmem_flushes + 1; sd_stage <- SD_FLUSHED; }
+    $if (sd_stage == SD_FLUSHED) {
+        $var: uint64 lim <- rcb_rows_limit();
+        $var: uint64 row <- lim;
+        $while (row > 0) {
+            row <- row - 1;
+            $var: uint64 s <- r_state[row];
+            $if (s == RS_DONE || s == RS_FAILED || s == RS_CANCELLED) { owners_dropped <- owners_dropped + 1; routine_reap(rid_pack(r_gen[row], row)); }
+        }
+        sd_stage <- SD_CLOSED;
+        sup_state <- SUP_STOPPED;
+    }
+    $ret sd_stage;
+}
+
+# ---- the universal asynchronous coordinator: a table driven conformance monitor ----
+# Fifteen states and seventeen transitions of the design; fed with events by the real subsystems, it validates that the observable history of every flow is a legal path.
+$const: uint64 UC_IDLE <- 0; $const: uint64 UC_WAITLIST <- 1; $const: uint64 UC_LOOKAHEAD <- 2; $const: uint64 UC_PREARMED <- 3; $const: uint64 UC_RATE_LIMITED <- 4;
+$const: uint64 UC_SCALING <- 5; $const: uint64 UC_GIVEAWAY <- 6; $const: uint64 UC_DISPATCHED <- 7; $const: uint64 UC_IN_FLIGHT <- 8; $const: uint64 UC_TOP_HALF <- 9;
+$const: uint64 UC_BOTTOM_HALF <- 10; $const: uint64 UC_NEAR_MISS <- 11; $const: uint64 UC_COMPLETED <- 12; $const: uint64 UC_CATASTROPHIC <- 13; $const: uint64 UC_FALLBACK <- 14;
+$const: uint64 UC_STATES <- 15;
+$const: uint64 UE_ENQUEUE_SURGE <- 0; $const: uint64 UE_PREDECESSOR_DONE <- 1; $const: uint64 UE_LOOKAHEAD_ARMED <- 2; $const: uint64 UE_BACKPRESSURE_HIGH <- 3;
+$const: uint64 UE_TOKENS_AVAILABLE <- 4; $const: uint64 UE_TOKENS_REPLENISHED <- 5; $const: uint64 UE_HARDWARE_ACCEPT <- 6; $const: uint64 UE_OS_PRESSURE <- 7;
+$const: uint64 UE_OS_EASED <- 8; $const: uint64 UE_IRQ_FIRED <- 9; $const: uint64 UE_DRAIN_RING <- 10; $const: uint64 UE_BRANCH_DIVERGED <- 11; $const: uint64 UE_EXACT_COMPLETION <- 12;
+$const: uint64 UE_REUSED_COMPLETION <- 13; $const: uint64 UE_UNRECOVERABLE_TRAP <- 14; $const: uint64 UE_ENGAGE_RECOVERY <- 15; $const: uint64 UE_STABILIZED <- 16;
+$const: uint64 UE_COUNT <- 17;
+$var: Arr[uint64:256] uc_next;           # [state * 17 + event] = next state + 1
+$var: Arr[uint64:256] uc_flow;           # current state of each monitored flow
+$var: uint64 uc_illegal;
+$var: uint64 uc_steps;
+$var: uint64 uc_ready;
+$fn: uc_edge(a: uint64, e: uint64, b: uint64) -> void { uc_next[a * UE_COUNT + e] <- b + 1; }
+$fn: uc_boot() -> void {
+    uc_edge(UC_IDLE, UE_ENQUEUE_SURGE, UC_WAITLIST);
+    uc_edge(UC_WAITLIST, UE_PREDECESSOR_DONE, UC_LOOKAHEAD);
+    uc_edge(UC_LOOKAHEAD, UE_LOOKAHEAD_ARMED, UC_PREARMED);
+    uc_edge(UC_PREARMED, UE_BACKPRESSURE_HIGH, UC_RATE_LIMITED);
+    uc_edge(UC_PREARMED, UE_TOKENS_AVAILABLE, UC_DISPATCHED);
+    uc_edge(UC_RATE_LIMITED, UE_TOKENS_REPLENISHED, UC_DISPATCHED);
+    uc_edge(UC_DISPATCHED, UE_HARDWARE_ACCEPT, UC_IN_FLIGHT);
+    uc_edge(UC_IN_FLIGHT, UE_OS_PRESSURE, UC_GIVEAWAY);
+    uc_edge(UC_GIVEAWAY, UE_OS_EASED, UC_IN_FLIGHT);
+    uc_edge(UC_IN_FLIGHT, UE_IRQ_FIRED, UC_TOP_HALF);
+    uc_edge(UC_TOP_HALF, UE_DRAIN_RING, UC_BOTTOM_HALF);
+    uc_edge(UC_BOTTOM_HALF, UE_BRANCH_DIVERGED, UC_NEAR_MISS);
+    uc_edge(UC_BOTTOM_HALF, UE_EXACT_COMPLETION, UC_COMPLETED);
+    uc_edge(UC_NEAR_MISS, UE_REUSED_COMPLETION, UC_COMPLETED);
+    uc_edge(UC_IN_FLIGHT, UE_UNRECOVERABLE_TRAP, UC_CATASTROPHIC);
+    uc_edge(UC_CATASTROPHIC, UE_ENGAGE_RECOVERY, UC_FALLBACK);
+    uc_edge(UC_FALLBACK, UE_STABILIZED, UC_IDLE);
+    uc_ready <- 1;
+}
+$fn: uc_step(flow: uint64, ev: uint64) -> bool {
+    $if (flow >= 256 || ev >= UE_COUNT) { uc_illegal <- uc_illegal + 1; $ret false; }
+    uc_steps <- uc_steps + 1;
+    $var: uint64 nx <- uc_next[uc_flow[flow] * UE_COUNT + ev];
+    $if (nx == 0) { uc_illegal <- uc_illegal + 1; $ret false; }
+    uc_flow[flow] <- nx - 1;
+    $ret true;
+}
+$struct: $state_async_idle { $field: uint64 timestamp; }
+$struct: $state_async_pipeline_waitlist { $field: uint64 queued_instruction_id; $field: uint64 priority_tier; $field: uint64 waitlist_depth; $field: uint64 predecessor_handle_id; }
+$struct: $state_async_lookahead_predicting { $field: uint64 current_pc; $field: uint64 lookahead_steps; $field: uint64 predicted_target_branch; }
+$struct: $state_async_pipeline_prearmed { $field: uint64 mpu_tile_id; $field: uint64 gpu_warp_mask; $field: uint64 memory_prestage_bytes; }
+$struct: $state_async_rate_limited { $field: uint64 queue_depth; $field: uint64 backpressure_tokens; $field: uint64 throttle_duration_ns; }
+$struct: $state_async_dispatched { $field: uint64 handle_id; $field: uint64 target_device; }
+$struct: $state_async_in_flight { $field: uint64 handle_id; $field: uint64 hardware_queue_slot; $field: uint64 speculative_epoch; }
+$struct: $state_async_intr_top_half { $field: uint64 irq_vector; $field: uint64 raw_status_bits; }
+$struct: $state_async_intr_bottom_half { $field: uint64 irq_vector; $field: uint64 continuation_fn_ptr; $field: uint64 execution_tier; }
+$struct: $state_async_near_miss_repurposed { $field: uint64 repurposed_bytes; $field: uint64 pipeline_reuse_factor; }
+$struct: $state_async_completed { $field: uint64 handle_id; $field: uint64 latency_cycles; }
+$struct: $state_async_catastrophic_fault { $field: uint64 fault_code; $field: uint64 failing_pc; $field: uint64 hardware_error_reg; }
