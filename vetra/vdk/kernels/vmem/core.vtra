@@ -1900,6 +1900,7 @@ $fn: vm_free(int64 tenant, int64 id) -> int64 {
     vm_row_flag_set(tr, VM_F_FREED);
     vm_wr(tr, TR_EPOCH, vm_rd(tr, TR_EPOCH) + 1);
     vm_row_commit(tr);
+    vm_ad_notify_free(vm_rd(tr, TR_TENANT), id);
     $var: int64 li <- vm_lm_search(vm_rd(tr, TR_LOGICAL));
     $if (li >= 0 && vm_rd(vm_lm_entry(li), 16) == id) { vm_wr(vm_lm_entry(li), 16, 0 - id); }
     vm_frame_release(tr, id);
@@ -2451,6 +2452,7 @@ $var: $fn() -> int64 vm_op_got_rotate;
 $var: $fn(int64, int64) -> int64 vm_op_dedup_lookup;
 $var: $fn(int64, int64, int64) -> int64 vm_op_dedup_register;
 $var: $fn(int64, int64, int64) -> int64 vm_op_dependency;
+$var: $fn(int64, int64) -> int64 vm_op_notify_free;
 $var: $fn(int64, int64, int64) -> int64 vm_op_ctrl_event;
 $var: $fn() -> int64 vm_op_ctrl_poll_order;
 $var: $fn(int64, int64) -> int64 vm_op_ctrl_budget;
@@ -2789,6 +2791,7 @@ $fn: vm_adapter_install_portable() -> void {
     vm_op_dedup_lookup <- vgot_portable_dedup_lookup;
     vm_op_dedup_register <- vgot_portable_dedup_register;
     vm_op_dependency <- vgot_portable_dependency;
+    vm_op_notify_free <- vmmu_portable_notify_free;
     vm_op_ctrl_event <- vctrl_portable_event;
     vm_op_ctrl_poll_order <- vctrl_portable_poll_order;
     vm_op_ctrl_budget <- vctrl_portable_budget;
@@ -2906,3 +2909,8 @@ $fn: vm_fake_enable(int64 total_bytes, int64 free_bytes) -> void {
     vm_wr(rec, CP_CGROUP_LIMIT, 0); vm_wr(rec, CP_CG_CURRENT, 0); vm_wr(rec, CP_CG_HIGH, 0);
     vm_wr(rec, CP_NODE_FREE_KB, 0);
 }
+
+# a handle was freed: the unit that mirrors the table (the memory management unit of Ring 0, when bound) drops its own record
+$fn: vmmu_portable_notify_free(int64 tenant, int64 handle) -> int64 { $ret 0; }
+$fn: vm_ad_notify_free(int64 tenant, int64 handle) -> int64 { $var: $fn(int64, int64) -> int64 f <- vm_op_notify_free; $ret f(tenant, handle); }
+$fn: vm_adapter_notify_replace($fn(int64, int64) -> int64 f_free) -> void { vm_op_notify_free <- f_free; }

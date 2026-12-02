@@ -1,28 +1,37 @@
 $lang: 6;
 # ============================================================================
 # PACKAGE FACADE (vetra/vdk/kernels/vmem/vpi.vtra)
+# $vmem: the unified virtual memory that user code talks to. It stands on the Ring 0 kernels (__vmmu__, __vetragot__, __vctrl__, __pipeline__) through the
+# adapters of core.vtra; bridge.vtra binds them to the real kernels and is imported on its own where those kernels are present.
+#   core        controller, tiers and portable backends, dynamic budget, sealed offset table, tables, allocator, pointers, adapters
+#   store       frames and codecs of the compressed and succinct forms, scan, selection
+#   resilience  error correction, parity groups, triple control words, authenticated encryption, fault injection
+#   engine      the API facade, deduplication, migration, compaction, asynchronous requests, budget manager, supervision, checkpoint and restore,
+#               collector, borrows and regions, traffic controller, faults, rules for decoded data, quantized slabs
 # ============================================================================
 
 $pub $module: core;
 $pub $module: store;
+$pub $module: resilience;
+$pub $module: engine;
 
 $const: str VMEM_PKG_NAME <- "vdk_kernels_vmem";
-$const: uint32 VMEM_PKG_REEXPORT_COUNT <- 35;
+$const: uint32 VMEM_PKG_REEXPORT_COUNT <- 40;
 
 $import: ./core::{
-    VmemSafetyError, vmem_error_to_vbf_word64, VmemAddrMode, VmemTier,
-    VmemAddr256, VmemPerms, VmemHandle, PinGuard, MigrationLease,
-    next_fallback_tier, BackendCapabilities, probe_backend_capabilities,
-    HotCheckpointSlot, VmemController, $state_vmem_uninit,
-    $state_vmem_allocated, $state_vmem_pinned, $state_vmem_migrating,
-    $state_vmem_freed, vmem_lifecycle_fsm
+    vm_boot, vm_attach_tenant, vm_alloc, vm_alloc_exact, vm_alloc_secret, vm_alloc_dma, vm_free, vm_ptr_of, vm_resolve,
+    vmem_set_budget, vmem_budget_stats, vm_fake_enable, vm_adapter_unit_replace, vm_adapter_unit_replace_more, vm_adapter_got_replace,
+    vm_adapter_ctrl_replace, vm_adapter_notify_replace, vm_last_error
 };
 $import: ./store::{
-    SuccinctStoreError, SUCCINCT_FRAME_MAGIC, SUCCINCT_MAX_EXPANSION_X,
-    HYBRID_LUT_SIZE, CompressionLevel, SuccinctIndexKind,
-    SuccinctFrameHeader, msx_validate_frame, msx_checked_slice_bounds,
-    HybridStore, ForDeltaBlock, encode_for_delta, rank_pack_4bit,
-    Tier5MmapMount, vmem_smoke_test
+    st_decode, st_compress_auto, st_compress_best, st_compress_with, st_compress_soa, st_compress_chain, st_compress_token, st_compress_repair,
+    st_compress_wavelet, st_compress_fm, st_compress_quant, st_compress_micro, st_compress_qbook, st_compress_ac, st_compress_csr, st_scan_frame
+};
+$import: ./resilience::{ rs_aead_seal, rs_aead_open };
+$import: ./engine::{
+    vm_boot_full, vmem_read, vmem_write, vmem_fill, vmem_copy, vmem_realloc, vmem_protect, vmem_freeze, vmem_share, vmem_pin, vmem_unpin, vmem_lock, vmem_unlock,
+    vmem_advise, vmem_migrate, vmem_map_file, vmem_sync, vm_checkpoint, vm_restore, vmem_health, vmem_quiesce, vmem_drain, vmem_resume, vmem_reset, vmem_on_signal,
+    vmem_status, vm_tick, vmem_stats, vmem_tier_info
 };
 
 $export: $all;

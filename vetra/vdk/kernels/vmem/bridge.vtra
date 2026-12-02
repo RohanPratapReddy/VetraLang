@@ -1,0 +1,218 @@
+$lang: 6;
+# ============================================================================
+# vmem bridge: $vmem is the layer that user code talks to; the Ring 0 kernels below it are the memory management unit (__vmmu__), the offset table
+# (__vetragot__) and the central controller (__vctrl__). The adapters of core.vtra are bound here, by name, to their real functions. The table of
+# $vmem stays the one that answers (it owns the bytes of the portable backends); each operation is mirrored in the unit and checked by it, and the
+# first refusal of the kernel is the refusal of the call. Nothing of the frame allocation or the page tables is written again here.
+# ============================================================================
+$import: ../priority/__vmmu__/mmu;
+$import: ../priority/__vetragot__/core;
+$import: ../priority/__vetragot__/got;
+$import: core;
+$import: engine;
+
+$var: ptr vb_unit;
+$var: int64 vb_tok;
+$var: ptr vb_mirror;
+$var: ptr vb_got;
+$var: int64 vb_gsession;
+$var: ptr vb_gmirror;
+$var: ptr vb_gtenants;
+$var: int64 vb_bound;
+$var: int64 vb_stat_mirrored;
+$var: int64 vb_stat_refused;
+$var: int64 vb_stat_got_skips;
+$var: int64 vb_stat_got_mirrored;
+$const: int64 VB_HANDLES <- 65536;
+$const: int64 VB_PERM_RW <- 3;
+
+$fn: vb_tenant_of(int64 tenant) -> int64 { $ret tenant % 64; }
+# the memory management unit: one unit for the host, sized for the frames the caller names (the unit holds the simulated frames of its own)
+$fn: vb_attach_unit(int64 frames) -> int64 {
+    $var: Arr[int64:80] cfg;
+    $var: ptr c <- (&cfg) as ptr;
+    vmmu_default_config(c, 0, 4, frames, 17);
+    $var: int64 e <- 0;
+    vb_unit <- vmmu_create(c, (&e) as ptr);
+    $if (vb_unit as int64 == 0) { $ret 0 - e; }
+    vb_tok <- vmmu_token(vb_unit);
+    $if (vb_mirror as int64 == 0) { vb_mirror <- $sys_mmap(VB_HANDLES * 8) as ptr; }
+    $ret 0;
+}
+$fn: vb_attach_table(int64 dram_pages) -> int64 {
+    $var: uint64 arena <- 134217728;
+    vb_got <- $sys_mmap(arena as int64) as ptr;
+    $var: uint64 r <- got_boot(vb_got, arena, 9, 0, 1);
+    $if (r != 0) { $ret 0 - (r as int64); }
+    vb_gsession <- ring0_enter(vb_got, got_credential(vb_got)) as int64;
+    $var: uint64 s <- vb_gsession as uint64;
+    got_tier_init(vb_got, s, 2, dram_pages as uint64);
+    got_tier_init(vb_got, s, 4, (dram_pages / 2) as uint64);
+    got_tier_init(vb_got, s, 5, (dram_pages / 2) as uint64);
+    got_tier_init(vb_got, s, 1, (dram_pages / 2) as uint64);
+    r <- got_budget_keys(vb_got, s, 0, 20, 262144, 0, 80, 10, 262144, 262144);
+    $if (r != 0) { $ret 0 - (r as int64); }
+    r <- got_budget_apply(vb_got, s);
+    $if (r != 0) { $ret 0 - (r as int64); }
+    host_attach(vb_got, 99);
+    $if (vb_gmirror as int64 == 0) { vb_gmirror <- $sys_mmap(VB_HANDLES * 8) as ptr; vb_gtenants <- $sys_mmap(4096) as ptr; }
+    $ret 0;
+}
+$fn: vb_got_tenant(int64 tenant) -> int64 {
+    $var: int64 cur <- vm_rd(vb_gtenants, (tenant % 64) * 8);
+    $if (cur != 0) { $ret cur - 1; }
+    $var: Arr[int64:2] err;
+    $var: uint64 q <- budget_max_pages(vb_got) / 8;
+    $var: uint64 row <- tenant_attach(vb_got, tenant as uint64, 0, 0, tenant as uint64, q, 100000, (&err) as ptr);
+    $if (row == 0xFFFFFFFFFFFFFFFF) { $ret 0 - 1; }
+    vm_wr(vb_gtenants, (tenant % 64) * 8, (row as int64) + 1);
+    $ret row as int64;
+}
+# ---- the adapters bound to the kernels ----
+$fn: vb_map(int64 tenant, int64 tier, int64 phys, int64 len, int64 al, int64 fl) -> int64 {
+    $var: int64 id <- vmmu_portable_map(tenant, tier, phys, len, al, fl);
+    $if (id < 0 || len == 0 || id >= VB_HANDLES) { $ret id; }
+    $var: int64 flags <- 0;
+    $if ((fl & VM_F_SECRET) != 0) { flags <- 2; }
+    $var: int64 mh <- vmmu_map_new(vb_unit, vb_tok, vb_tenant_of(tenant), tier, len, vm_max(al, 16), VB_PERM_RW, flags);
+    $if (mh <= 0) {
+        vb_stat_refused <- vb_stat_refused + 1;
+        vmmu_portable_unmap(id);
+        $if (mh == 0) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+        $ret mh;
+    }
+    vm_wr(vb_mirror, id * 8, mh);
+    vb_stat_mirrored <- vb_stat_mirrored + 1;
+    $if (vb_got as int64 != 0) {
+        $var: int64 gt <- vb_got_tenant(tenant);
+        $if (gt >= 0) {
+            $var: Arr[int64:2] err;
+            $var: uint64 gh <- got_bind(vb_got, gt as uint64, 0, tier as uint64, 0, len as uint64, 0, (&err) as ptr);
+            $if (gh != 0) { vm_wr(vb_gmirror, id * 8, gh as int64); vb_stat_got_mirrored <- vb_stat_got_mirrored + 1; } $else { vb_stat_got_skips <- vb_stat_got_skips + 1; }
+        } $else { vb_stat_got_skips <- vb_stat_got_skips + 1; }
+    }
+    $ret id;
+}
+$fn: vb_notify_free(int64 tenant, int64 handle) -> int64 {
+    $if (handle < 0 || handle >= VB_HANDLES) { $ret 0; }
+    $var: int64 mh <- vm_rd(vb_mirror, handle * 8);
+    $if (mh > 0) {
+        vmmu_free(vb_unit, vb_tok, vb_tenant_of(tenant), mh);
+        vm_wr(vb_mirror, handle * 8, 0);
+    }
+    $var: int64 gh <- vm_rd(vb_gmirror, handle * 8);
+    $if (gh > 0 && vb_got as int64 != 0) {
+        $var: int64 gt <- vb_got_tenant(tenant);
+        $if (gt >= 0) { got_free(vb_got, gt as uint64, gh as uint64); }
+        vm_wr(vb_gmirror, handle * 8, 0);
+    }
+    $ret 0;
+}
+$fn: vb_row_tenant(int64 handle) -> int64 { $var: ptr tr <- vm_tt_find(handle); $if (tr as int64 == 0) { $ret 0; } $ret vm_rd(tr, TR_TENANT); }
+$fn: vb_unmap(int64 handle) -> int64 { $ret vmmu_portable_unmap(handle); }
+# a dereference: the table of $vmem answers with the physical address, then the unit checks the same access through its own translation (stale, owner, bounds, permissions, colour)
+$fn: vb_translate(int64 ptrval, int64 size, int64 write) -> int64 {
+    $var: int64 r <- vm_resolve(ptrval, size, write);
+    $if (r < 0) { $ret r; }
+    $var: ptr row <- vm_row_of_ptr(ptrval);
+    $if (row as int64 == 0) { $ret r; }
+    $var: int64 id <- vm_rd(row, TR_ID);
+    $if (id < 0 || id >= VB_HANDLES) { $ret r; }
+    $var: int64 mh <- vm_rd(vb_mirror, id * 8);
+    $if (mh <= 0 || size < 1) { $ret r; }
+    $var: int64 off <- vm_ptr_offset(ptrval) - vm_rd(row, TR_LOGICAL);
+    $var: int64 acc <- 1;
+    $if (write == 1) { acc <- 2; }
+    $var: int64 u <- vmmu_resolve(vb_unit, vb_tenant_of(vm_rd(row, TR_TENANT)), vmmu_handle_ptr(vb_unit, mh) + off, size, acc);
+    $if (u < 0 && vm_row_has(row, VM_F_FROZEN) == false) { vb_stat_refused <- vb_stat_refused + 1; $ret u; }
+    $ret r;
+}
+$fn: vb_pin(int64 handle) -> int64 {
+    $var: int64 r <- vmmu_portable_pin(handle);
+    $if (r < 0 || handle >= VB_HANDLES) { $ret r; }
+    $var: int64 mh <- vm_rd(vb_mirror, handle * 8);
+    $if (mh > 0) {
+        $var: int64 e <- vmmu_pin(vb_unit, vb_tok, vb_tenant_of(vb_row_tenant(handle)), mh);
+        $if (e < 0) { vmmu_portable_unpin(handle); $ret e; }
+    }
+    $var: int64 gh <- vm_rd(vb_gmirror, handle * 8);
+    $if (gh > 0 && vb_got as int64 != 0) { got_pin(vb_got, vb_got_tenant(vb_row_tenant(handle)) as uint64, gh as uint64); }
+    $ret r;
+}
+$fn: vb_unpin(int64 handle) -> int64 {
+    $var: int64 r <- vmmu_portable_unpin(handle);
+    $if (r < 0 || handle >= VB_HANDLES) { $ret r; }
+    $var: int64 mh <- vm_rd(vb_mirror, handle * 8);
+    $if (mh > 0) { vmmu_unpin(vb_unit, vb_tok, vb_tenant_of(vb_row_tenant(handle)), mh); }
+    $var: int64 gh <- vm_rd(vb_gmirror, handle * 8);
+    $if (gh > 0 && vb_got as int64 != 0) { got_unpin(vb_got, vb_got_tenant(vb_row_tenant(handle)) as uint64, gh as uint64); }
+    $ret r;
+}
+$fn: vb_compact(int64 tier) -> int64 {
+    $var: int64 r <- vmmu_portable_compact_tier(tier);
+    vmmu_shrink_tables(vb_unit, vb_tok);
+    $ret r;
+}
+# the budget of a tier grows only when the unit says it has the room for it
+$fn: vb_resize(int64 tier, int64 bytes) -> int64 {
+    $var: int64 cur <- vm_rd(vm_tier(tier), TD_BUDGET);
+    $if (bytes > cur && !vmmu_can_grow(vb_unit, bytes - cur)) { vb_stat_refused <- vb_stat_refused + 1; $ret vm_fail(VM_E_BUDGET_EXCEEDED); }
+    $ret vmmu_portable_resize_tier(tier, bytes);
+}
+$fn: vb_got_rotate() -> int64 {
+    $var: int64 r <- vgot_portable_rotate();
+    $if (vb_got as int64 != 0) { rot_run(vb_got, vb_gsession as uint64); }
+    $ret r;
+}
+# binds the adapters: the unit of the host and the offset table are created, the controller port is synchronised, the adapters of core are replaced
+$fn: vm_bridge_attach(int64 frames) -> int64 {
+    $if (!vm_running()) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: int64 r <- vb_attach_unit(frames);
+    $if (r < 0) { $ret r; }
+    r <- vb_attach_table(frames);
+    $if (r < 0) { $ret r; }
+    vm_adapter_unit_replace(vmmu_portable_allocate_frames, vmmu_portable_free_frames, vb_resize, vmmu_portable_retire_frame, vb_compact, vb_map, vb_unmap, vb_translate);
+    vm_adapter_unit_replace_more(vmmu_portable_reverse_translate, vb_pin, vb_unpin, vmmu_portable_shootdown, vmmu_portable_info);
+    vm_adapter_got_replace(vgot_portable_seal, vgot_portable_unseal, vb_got_rotate, vgot_portable_dedup_lookup, vgot_portable_dedup_register, vgot_portable_dependency);
+    vm_adapter_notify_replace(vb_notify_free);
+    vb_bound <- 1;
+    $ret 0;
+}
+$fn: vm_bridge_bound() -> int64 { $ret vb_bound; }
+$fn: vm_bridge_stat(int64 which) -> int64 {
+    $if (which == 0) { $ret vb_stat_mirrored; } $if (which == 1) { $ret vb_stat_refused; } $if (which == 2) { $ret vb_stat_got_mirrored; }
+    $if (which == 3) { $ret vb_stat_got_skips; }
+    $ret 0 - 1;
+}
+$fn: vm_bridge_unit() -> ptr { $ret vb_unit; }
+$fn: vm_bridge_table() -> ptr { $ret vb_got; }
+$fn: vm_bridge_mirror_of(int64 handle) -> int64 { $ret vm_rd(vb_mirror, handle * 8); }
+# the hooks of supervision go through both layers: the unit and $vmem answer together
+$fn: vmem_bridge_health() -> int64 {
+    $var: int64 h <- vmem_health();
+    $if (h < 0) { $ret h; }
+    $var: int64 u <- vmmu_health(vb_unit);
+    $if (u < 0) { $ret u; }
+    $ret h | (u <&s 32);
+}
+$fn: vmem_bridge_quiesce() -> int64 {
+    $var: int64 r <- vmem_quiesce();
+    $if (r < 0) { $ret r; }
+    $ret vmmu_quiesce(vb_unit, vb_tok);
+}
+$fn: vmem_bridge_drain(int64 steps) -> int64 {
+    $var: int64 r <- vmem_drain(steps);
+    $if (r < 0) { $ret r; }
+    $ret vmmu_drain(vb_unit, vb_tok);
+}
+$fn: vmem_bridge_resume() -> int64 {
+    $var: int64 r <- vmem_resume();
+    $if (r < 0) { $ret r; }
+    $ret vmmu_resume(vb_unit, vb_tok);
+}
+$fn: vmem_bridge_on_signal(int64 sig) -> int64 {
+    $var: int64 r <- vmem_on_signal(sig);
+    vmmu_on_signal(vb_unit, vb_tok, sig);
+    $ret r;
+}
+$fn: vm_bridge_dedup_scan(int64 budget) -> int64 { $ret dedup_scan(vb_got, budget as uint64, false) as int64; }
