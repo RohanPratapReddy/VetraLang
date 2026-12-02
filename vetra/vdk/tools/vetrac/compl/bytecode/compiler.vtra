@@ -563,7 +563,17 @@ $fn: lex_string(ptr cx, int64 prefix_len, int64 flavor, int64 triple, int64 raw)
     $if (triple == 1) { dl <- 3; }
     $var: int64 quote <- lex_at(cx, prefix_len);
     $var: int64 i <- prefix_len + dl;
-    $var: ptr out <- arena_alloc(cx, lex_size(cx) - (start + i) + 16);
+    # the buffer is sized by the text up to the closing quote (a buffer for the rest of the file per literal made a table of N strings cost N times the file size)
+    $var: int64 lim <- i;
+    $loop {
+        $if (start + lim >= lex_size(cx)) { $break; }
+        $var: int64 cc <- lex_at(cx, lim);
+        $if (cc == 92 && raw == 0) { lim <- lim + 2; $continue; }
+        $if (cc == quote && (triple == 0 || (lex_at(cx, lim + 1) == quote && lex_at(cx, lim + 2) == quote))) { $break; }
+        $if (cc == 10 && triple == 0) { $break; }
+        lim <- lim + 1;
+    }
+    $var: ptr out <- arena_alloc(cx, lim - i + 16);
     $var: int64 n <- 0;
     $var: int64 closed <- 0;
     $var: int64 bad <- 0;
@@ -1830,18 +1840,46 @@ $const: int64 TRAP_DIVZERO <- 2;
 $const: int64 TRAP_NOMATCH <- 3;
 $const: int64 TRAP_UNREACHABLE <- 4;
 
+# the instruction buffers of a function are kept between functions (one set per nesting depth, in the persistent area) and only the part that a function used is cleared
+# when it is finished: clearing the whole buffers (more than 30 MB) after every function was the larger part of the time per function
+$const: int64 C_VDEPTH <- 3168;
+$const: int64 C_VPOOL <- 3176;
+$const: int64 V_POOL_DEPTH <- 16;
 $fn: vir_begin(ptr cx, int64 fn_idx) -> int64 {
     # returns the arena mark to release after the function is finished
     $var: int64 m <- arena_mark(cx);
-    wr(cx, V_BUF, arena_alloc(cx, V_MAX_INSTR * V_REC) as int64);
-    wr(cx, V_COUNT, 0); wr(cx, V_CAP, V_MAX_INSTR);
-    wr(cx, V_TEMPTY, arena_alloc(cx, V_MAX_TEMP * 8) as int64);
-    wr(cx, V_SLOTTY, arena_alloc(cx, MAX_SLOTS * 8) as int64);
-    wr(cx, V_LABDEF, arena_alloc(cx, V_MAX_LABEL * 8) as int64);
+    $var: int64 d <- rd(cx, C_VDEPTH);
+    $if (d >= V_POOL_DEPTH) { fatal(cx, "functions nested too deep", 25); }
+    $if (rd(cx, C_VPOOL) == 0) { wr(cx, C_VPOOL, perm_alloc(cx, V_POOL_DEPTH * 40) as int64); }
+    $var: ptr e <- (rd(cx, C_VPOOL) + d * 40) as ptr;
+    $if (rd(e, 0) == 0) {
+        wr(e, 0, perm_alloc(cx, V_MAX_INSTR * V_REC) as int64);
+        wr(e, 8, perm_alloc(cx, V_MAX_TEMP * 8) as int64);
+        wr(e, 16, perm_alloc(cx, MAX_SLOTS * 8) as int64);
+        wr(e, 24, perm_alloc(cx, V_MAX_LABEL * 8) as int64);
+    }
+    wr(cx, C_VDEPTH, d + 1);
+    wr(cx, V_BUF, rd(e, 0)); wr(cx, V_COUNT, 0); wr(cx, V_CAP, V_MAX_INSTR);
+    wr(cx, V_TEMPTY, rd(e, 8)); wr(cx, V_SLOTTY, rd(e, 16)); wr(cx, V_LABDEF, rd(e, 24));
     wr(cx, V_NTEMP, 1); wr(cx, V_NLABEL, 0); wr(cx, V_NSLOT, 0); wr(cx, V_FN, fn_idx);
     $ret m;
 }
-$fn: vir_end(ptr cx, int64 mark) -> void { arena_release(cx, mark); }
+$fn: vir_clear(ptr p, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i + 8 <= n) { store_i64(p + i, 0); i <- i + 8; }
+    $while (i < n) { store_u8(p + i, 0); i <- i + 1; }
+}
+$fn: vir_end(ptr cx, int64 mark) -> void {
+    $var: int64 d <- rd(cx, C_VDEPTH);
+    $if (d > 0) {
+        vir_clear(rd(cx, V_BUF) as ptr, (rd(cx, V_COUNT) + 1) * V_REC);
+        vir_clear(rd(cx, V_TEMPTY) as ptr, (rd(cx, V_NTEMP) + 1) * 8);
+        vir_clear(rd(cx, V_SLOTTY) as ptr, (rd(cx, V_NSLOT) + 1) * 8);
+        vir_clear(rd(cx, V_LABDEF) as ptr, (rd(cx, V_NLABEL) + 1) * 8);
+        wr(cx, C_VDEPTH, d - 1);
+    }
+    arena_release(cx, mark);
+}
 
 $fn: vir_rec(ptr cx, int64 i) -> ptr { $ret (rd(cx, V_BUF) + i * V_REC) as ptr; }
 $fn: vir_new_temp(ptr cx, int64 ty) -> int64 {
@@ -5339,7 +5377,10 @@ $fn: parse_primary(ptr cx) -> void {
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$if")) { parse_if_expr(cx, want); $ret; }
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$proceed")) { parse_proceed(cx, rd(cx, L_START)); $ret; }
     $if (k == K_DOLLAR && !at_word(cx, "$cslf") && loc_find(cx, tok_ptr(cx), tok_len(cx)) >= 0) { k <- K_IDENT; }
-    $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$lambda")) { parse_lambda(cx, want); $ret; }
+    $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$lambda")) {
+        $if (rd(cx, P_CTX) == 1) { diag_emit(cx, E_BAD_OPERAND, rd(cx, L_START), "a lambda is not a constant expression"); skip_const_init(cx); p_err(cx); $ret; }
+        parse_lambda(cx, want); $ret;
+    }
     $if (k == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "void") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0) { lex_next(cx); p_set(cx, 0, T_VOID, 0); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(91)) { parse_array_lit(cx, want, rd(cx, L_START)); $ret; }
     $var: int64 at <- rd(cx, L_START);
@@ -7683,8 +7724,17 @@ $fn: parse_lambda(ptr cx, int64 want) -> void {
     # the closure object: the code address, then the captured values
     wr(fn_rec(cx, fi), 184, 1);
     $var: int64 nsl <- 1 + ncaps;
-    $var: int64 reg <- vir_new_region(cx, nsl);
-    $var: int64 obj <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, reg);
+    $var: int64 obj <- 0;
+    $if (ty_is_closure(cx, rd(cx, P_RETTY))) {
+        # the function gives closures away: the object must outlive its frame, so it is a mapping of its own (never released: it belongs to whoever holds the closure)
+        $var: int64 lenv <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 4096);
+        vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, lenv, 0, 0);
+        $var: int64 mm <- vir_def(cx, VO_SYSCALL | (T_I64 <&s 8), T_I64, 0, 1, 9);
+        obj <- vir_def(cx, VO_CAST | (T_PTR <&s 8), T_PTR, mm, 0, T_I64);
+    } $else {
+        $var: int64 reg <- vir_new_region(cx, nsl);
+        obj <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, reg);
+    }
     $var: int64 fa <- vir_def(cx, VO_FNADDR | (T_PTR <&s 8), T_PTR, 0, 0, fi);
     vir_emit(cx, VO_STORE | (T_PTR <&s 8), 0, obj, fa, 0);
     $var: int64 ci <- 0;
@@ -7869,6 +7919,18 @@ $fn: parse_const_array(ptr cx, int64 ty, ptr np, int64 nl, int64 at) -> void {
 }
 
 # after "$var :" at file level: "Type name [<- constant] ;" or "name : Type [<- constant] ;" (static storage, zero unless initialised)
+# skips the rest of an initializer up to the ';' that ends it (the ';' stays), balancing brackets
+$fn: skip_const_init(ptr cx) -> void {
+    $var: int64 d <- 0;
+    $loop {
+        $var: int64 k <- rd(cx, L_KIND);
+        $if (k == K_EOF) { $break; }
+        $if (k == K_SEMI && d <= 0) { $break; }
+        $if (tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(123))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(125))) { $if (d <= 0) { $break; } d <- d - 1; }
+        lex_next(cx);
+    }
+}
 $fn: parse_top_var(ptr cx) -> void {
     $var: ptr tmp <- arena_alloc(cx, 32);
     $var: int64 at <- rd(cx, L_START);
@@ -7886,12 +7948,19 @@ $fn: parse_top_var(ptr cx) -> void {
             $if (tok_is_op(cx, op1(91))) { lex_next(cx); $if (tok_is_op(cx, op1(93))) { empty <- 1; } }
             $if (empty == 0) { diag_emit(cx, E_UNSUPPORTED, at, "a global aggregate initializer other than []"); }
             $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); }
+        } $else $if (ty == T_ERR) {
+            # the type is unknown: its initializer is not looked at (nothing in it can be checked)
+            skip_const_init(cx);
         } $else {
+            # the expression is checked with a scratch instruction buffer: an operation that is not a constant leaves instructions behind that nobody reads
+            $var: int64 smark <- vir_begin(cx, 0);
             wr(cx, P_CTX, 1);
             parse_expr_want(cx, ty);
             $if (ty != T_ERR && rd(cx, P_T) != T_ERR && coerce(cx, ty) && rd(cx, P_K) == 0) { bits <- rd(cx, P_V); has <- 1; }
             $else $if (ty != T_ERR && rd(cx, P_T) != T_ERR) { diag_emit(cx, E_BAD_OPERAND, at, "a global initializer must be a constant scalar"); }
             wr(cx, P_CTX, 0);
+            vir_end(cx, smark);
+            wr(cx, V_BUF, 0);
         }
     }
     $if (ty != T_ERR && ty != T_VOID && ty_need(cx, ty, at) && rd(cx, P_GREAL) == 0) {
