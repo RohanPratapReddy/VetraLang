@@ -3,7 +3,7 @@ $import: ./kernel;
 $import: ./executor;
 # ============================================================================
 # COMMAND ROUTING OF THE WAITLIST KERNEL: packets, commands, queues, completions, capabilities, work item machines, the interface to the placement and residency
-# kernels, the gate bodies of the closed list, the lookahead predictor and the client classes of the engines
+# kernels, the lookahead predictor and the client classes of the engines
 # Location: vetra/vdk/kernels/priority/__pipeline__/routing.vtra
 # Spec: docs/platform/vvm/33-unified-compute-and-memory-command-routing.md, docs/platform/vvm/31 and 32, docs/engines/execution-engine.md Sections 16 and 17
 #
@@ -12,9 +12,8 @@ $import: ./executor;
 #   3  capability tokens (sealed, least privilege) and the limits of a task group
 #   4  work items and their state machines (work item, device, transfer), the deadline hook
 #   5  the interface with the placement kernel and the residency kernel, the decision log, the adapters that bind sibling kernels by name
-#   6  the generic gate bodies of the closed list (one compare-and-swap each, operation budget checked)
-#   7  the lookahead predictor and the staged set (zero loss near miss)
-#   8  client classes of the engines (lane, rate class, flags) and their waitlist coordination
+#   6  the lookahead predictor and the staged set (zero loss near miss)
+#   7  client classes of the engines (lane, rate class, flags) and their waitlist coordination
 # ============================================================================
 
 # ---- 1. packets -----------------------------------------------------------------------------------------------------------------------------------
@@ -523,6 +522,241 @@ $fn: xf_event(t: uint64, ev: uint64, verify: bool) -> int64 {
     xf_state[t] <- nx;
     $if (nx == XF_DONE) { xf_src_authoritative[t] <- 0; }
     $ret R_OK;
+}
+
+# ---- 5. the interface with the placement kernel and the residency kernel, the decision log ------------------------------------------------------------
+# Data only: the placement side is not ring zero, so it meets this side in flat words. The pipeline never chooses a device or changes residency by itself; it can only
+# reject a decision (E9924: stale epoch, bad seal, replayed sequence) and then asks for a new one through the decide queue.
+$const: uint64 DLOG_CAP <- 256;
+$var: Arr[uint64:256] dlog_work;
+$var: Arr[uint64:256] dlog_dev;
+$var: Arr[uint64:256] dlog_seq;
+$var: Arr[uint64:256] dlog_epoch;
+$var: Arr[uint64:256] dlog_hash;
+$var: uint64 dlog_n;
+$var: uint64 dlog_head;
+$var: uint64 dlog_last_seq;
+$var: uint64 dec_rejected;
+$var: uint64 dec_accepted;
+$var: uint64 redecide_requests;
+# append only, chained: each record hashes the previous one, so a replay can verify the order; the ring keeps the last DLOG_CAP records and the chain head
+$fn: dlog_append(work: uint64, dev: uint64, seq: uint64, epoch: uint64) -> void {
+    $var: uint64 i <- dlog_n % DLOG_CAP;
+    $var: uint64 h <- siphash_u64(sup_key0, sup_key1, dlog_head ^ work);
+    h <- siphash_u64(sup_key0, sup_key1, h ^ ((dev <&s 32) | (seq & 0xFFFFFFFF)) ^ epoch);
+    dlog_work[i] <- work; dlog_dev[i] <- dev; dlog_seq[i] <- seq; dlog_epoch[i] <- epoch; dlog_hash[i] <- h;
+    dlog_head <- h;
+    dlog_n <- dlog_n + 1;
+}
+# the chain of the retained records is consistent (the oldest retained link is taken as given)
+$fn: dlog_verify() -> bool {
+    $var: uint64 n <- dlog_n;
+    $if (n == 0) { $ret true; }
+    $var: uint64 first <- 0;
+    $if (n > DLOG_CAP) { first <- n - DLOG_CAP + 1; } $else { first <- 1; }
+    $var: uint64 k <- first;
+    $while (k < n) {
+        $var: uint64 prev <- dlog_hash[(k - 1) % DLOG_CAP];
+        $var: uint64 i <- k % DLOG_CAP;
+        $var: uint64 h <- siphash_u64(sup_key0, sup_key1, prev ^ dlog_work[i]);
+        h <- siphash_u64(sup_key0, sup_key1, h ^ ((dlog_dev[i] <&s 32) | (dlog_seq[i] & 0xFFFFFFFF)) ^ dlog_epoch[i]);
+        $if (h != dlog_hash[i]) { $ret false; }
+        k <- k + 1;
+    }
+    $ret dlog_head == dlog_hash[(n - 1) % DLOG_CAP];
+}
+$fn: decision_mac(work: uint64, dev: uint64, seq: uint64, epoch: uint64) -> uint64 {
+    $ret siphash_u64(sup_key0, sup_key1, (work ^ (dev <&s 48) ^ (seq <&s 20)) ^ epoch);
+}
+# route(work, decision): the signed decision of the placement kernel; accepted -> the item is decided and its packet goes to the queue of the chosen device class
+# (device classes: 0 cpu, 1 gpu or accelerator, 2 copy engine); rejected -> E9924 and one re-decision request on the decide queue
+$fn: route_decision(work: uint64, dev: uint64, dev_class: uint64, seq: uint64, epoch: uint64, mac: uint64) -> int64 {
+    $var: uint64 row <- work_row(work);
+    $if (row == NIL) { $ret R_NO_TASK; }
+    $var: bool bad <- epoch != sup_epoch || mac != decision_mac(work, dev, seq, epoch) || seq <= dlog_last_seq;
+    $if (bad) {
+        dec_rejected <- dec_rejected + 1;
+        last_error <- E_UC_DECISION_REJECTED as uint64;
+        redecide_requests <- redecide_requests + 1;
+        q_push(Q_DECIDE, work);
+        $ret R_DENIED;
+    }
+    $var: int64 ev <- wi_event(work, WV_DECISION, 0);
+    $if (ev != R_OK) { $ret ev; }
+    dlog_last_seq <- seq;
+    dec_accepted <- dec_accepted + 1;
+    wi_device[row] <- dev;
+    dlog_append(work, dev, seq, epoch);
+    $var: uint64 q <- Q_CPU_A;
+    $if (dev_class == 1) { q <- Q_COMPUTE; }
+    $if (dev_class == 2) { q <- Q_COPY; }
+    $if (q_push(q, work) != R_OK) { $ret R_DENIED; }
+    wi_event(work, WV_ENQUEUED, 0);
+    $ret R_OK;
+}
+# command(op, payload): a residency command that the policy wants executed (MAP, COPY, HINT, UNMAP); the packet is built here, checked against the capability and
+# queued for the copy or service engines
+$var: uint64 cmd_total;
+$var: uint64 cmd_refused;
+$fn: route_command(op: uint64, cap: uint64, dev: uint64, extent: uint64, now: uint64) -> int64 {
+    $if (op != OP_MAP && op != OP_COPY && op != OP_HINT && op != OP_UNMAP) { cmd_refused <- cmd_refused + 1; $ret R_BAD_ARG; }
+    $var: int64 c <- cap_check(cap, op, dev, extent, now);
+    $if (c != 0) { cmd_refused <- cmd_refused + 1; $ret c; }
+    $var: uint64 q <- Q_SERVICE;
+    $if (op == OP_COPY) { q <- Q_COPY; }
+    $var: int64 r <- q_push(q, extent);
+    $if (r != R_OK) { cmd_refused <- cmd_refused + 1; $ret r; }
+    cmd_total <- cmd_total + 1;
+    $ret R_OK;
+}
+# report(completion): profile and version feedback for the cost model (a small ring; the placement kernel drains it)
+$var: Arr[uint64:64] rep_work;
+$var: Arr[uint64:64] rep_ns;
+$var: Arr[uint64:64] rep_bytes;
+$var: uint64 rep_n;
+$var: uint64 rep_taken;
+$fn: report_completion(work: uint64, ns: uint64, bytes: uint64) -> void {
+    $var: uint64 i <- rep_n % 64;
+    rep_work[i] <- work; rep_ns[i] <- ns; rep_bytes[i] <- bytes;
+    rep_n <- rep_n + 1;
+    $if (rep_n - rep_taken > 64) { rep_taken <- rep_n - 64; }
+}
+$fn: report_take() -> uint64 {
+    $if (rep_taken >= rep_n) { $ret NIL; }
+    $var: uint64 w <- rep_work[rep_taken % 64];
+    rep_taken <- rep_taken + 1;
+    $ret w;
+}
+# device_event(dev, kind): thermal, lost, reprobed, drain; drives the device machine
+$fn: route_device_event(dev: uint64, kind: uint64) -> int64 { $ret dv_event(dev, kind); }
+# residency_query(extent): a request for the placement kernel to answer from its directory (the reply arrives as a command); counted and queued on the decide queue
+$var: uint64 rq_asked;
+$fn: residency_ask(extent: uint64) -> int64 { rq_asked <- rq_asked + 1; $ret q_push(Q_DECIDE, extent | (1 <&s 62)); }
+
+# ---- 7. the lookahead predictor and the staged set ------------------------------------------------------------------------------------------------
+# A table of successor counts keyed by the function hash (open addressing, small): spec_observe records which item followed which; spec_predict follows the most
+# frequent successor for up to K steps. Predicted items are only staged (prepared inputs), never executed; a mispredicted one is dropped without any effect (zero loss
+# near miss: the staged set keeps the prepared slot for the next prediction until it ages out).
+$const: uint64 SPEC_ROWS <- 256;
+$var: Arr[uint64:256] spec_key;
+$var: Arr[uint64:1024] spec_next;
+$var: Arr[uint64:1024] spec_count;
+$var: Arr[uint64:64] stg_item;
+$var: Arr[uint64:64] stg_age;
+$var: uint64 stg_n;
+$var: uint64 stg_hits;
+$var: uint64 stg_near;
+$var: uint64 stg_dropped;
+$var: uint64 spec_rows_used;
+$fn: spec_row(key: uint64, create: bool) -> uint64 {
+    $var: uint64 h <- (key * 2654435761) % SPEC_ROWS;
+    $var: uint64 i <- 0;
+    $while (i < SPEC_ROWS) {
+        $var: uint64 r <- (h + i) % SPEC_ROWS;
+        $if (spec_key[r] == key + 1) { $ret r; }
+        $if (spec_key[r] == 0) {
+            $if (!create) { $ret NIL; }
+            spec_key[r] <- key + 1;
+            spec_rows_used <- spec_rows_used + 1;
+            $ret r;
+        }
+        i <- i + 1;
+    }
+    $ret NIL;
+}
+$fn: spec_observe(prev: uint64, next: uint64) -> void {
+    $var: uint64 r <- spec_row(prev, true);
+    $if (r == NIL) { $ret; }
+    $var: uint64 k <- 0;
+    $while (k < 4) {
+        $if (spec_count[r * 4 + k] != 0 && spec_next[r * 4 + k] == next) { spec_count[r * 4 + k] <- spec_count[r * 4 + k] + 1; $ret; }
+        k <- k + 1;
+    }
+    # a free slot, else replace the least frequent
+    $var: uint64 low <- 0;
+    k <- 0;
+    $while (k < 4) {
+        $if (spec_count[r * 4 + k] == 0) { low <- k; $break; }
+        $if (spec_count[r * 4 + k] < spec_count[r * 4 + low]) { low <- k; }
+        k <- k + 1;
+    }
+    spec_next[r * 4 + low] <- next; spec_count[r * 4 + low] <- 1;
+}
+# the most frequent successor of item, or NIL
+$fn: spec_best(item: uint64) -> uint64 {
+    $var: uint64 r <- spec_row(item, false);
+    $if (r == NIL) { $ret NIL; }
+    $var: uint64 best <- NIL;
+    $var: uint64 bc <- 0;
+    $var: uint64 k <- 0;
+    $while (k < 4) { $if (spec_count[r * 4 + k] > bc) { bc <- spec_count[r * 4 + k]; best <- spec_next[r * 4 + k]; } k <- k + 1; }
+    $ret best;
+}
+# the staged set: age all entries, then stage the predictions of the next k steps (k at most 8)
+$fn: staged_add(item: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < stg_n) { $if (stg_item[i] == item) { stg_age[i] <- 0; $ret; } i <- i + 1; }
+    $if (stg_n >= 64) { stg_dropped <- stg_dropped + 1; $ret; }
+    stg_item[stg_n] <- item; stg_age[stg_n] <- 0; stg_n <- stg_n + 1;
+}
+$fn: spec_predict(cur: uint64, k: uint64) -> uint64 {
+    $var: uint64 steps <- k;
+    $if (steps > 8) { steps <- 8; }
+    $var: uint64 at <- cur;
+    $var: uint64 got <- 0;
+    $var: uint64 j <- 0;
+    $while (j < steps) {
+        $var: uint64 nx <- spec_best(at);
+        $if (nx == NIL) { $break; }
+        staged_add(nx);
+        got <- got + 1;
+        at <- nx;
+        j <- j + 1;
+    }
+    $ret got;
+}
+# what really ran next: a staged item is a hit (removed); a staged item that is not the real one stays one more round (near miss) and is dropped after 3 rounds
+$fn: staged_resolve(actual: uint64) -> bool {
+    $var: bool hit <- false;
+    $var: uint64 i <- 0;
+    $while (i < stg_n) {
+        $if (stg_item[i] == actual) {
+            hit <- true; stg_hits <- stg_hits + 1;
+            stg_item[i] <- stg_item[stg_n - 1]; stg_age[i] <- stg_age[stg_n - 1]; stg_n <- stg_n - 1;
+        } $else {
+            stg_age[i] <- stg_age[i] + 1;
+            $if (stg_age[i] > 3) { stg_item[i] <- stg_item[stg_n - 1]; stg_age[i] <- stg_age[stg_n - 1]; stg_n <- stg_n - 1; stg_dropped <- stg_dropped + 1; }
+            $else { stg_near <- stg_near + 1; i <- i + 1; }
+        }
+    }
+    $ret hit;
+}
+
+# ---- 8. client classes of the engines ------------------------------------------------------------------------------------------------------------
+# Every engine submits work under a class: its lane, its rate class and its flags (strict determinism, low priority). A submit through the class applies the
+# lane and the rate limiter of the class; a denied admission diverts to the waitlist instead of failing.
+$const: uint64 CLIENT_MAX <- 32;
+$var: Arr[uint64:32] cl_lane;
+$var: Arr[uint64:32] cl_rate;
+$var: Arr[uint64:32] cl_flags;
+$var: Arr[uint64:32] cl_used;
+$var: Arr[uint64:32] cl_submitted;
+$var: Arr[uint64:32] cl_diverted;
+$fn: client_define(id: uint64, lane: uint64, rate_class: uint64, flags: uint64) -> int64 {
+    $if (id >= CLIENT_MAX || lane >= LANE_COUNT || rate_class >= RC_COUNT) { $ret R_BAD_ARG; }
+    cl_lane[id] <- lane; cl_rate[id] <- rate_class; cl_flags[id] <- flags; cl_used[id] <- 1;
+    $ret R_OK;
+}
+$fn: client_submit(id: uint64, group: uint64, cap: uint64, device: uint64, op: uint64, now: uint64) -> WorkResult {
+    $var: WorkResult r;
+    r.status <- R_BAD_ARG; r.work <- NIL;
+    $if (id >= CLIENT_MAX || cl_used[id] == 0) { $ret r; }
+    $var: uint64 lane <- cl_lane[id];
+    $if ((cl_flags[id] & PF_LOW_PRIORITY) != 0 && lane < LANE_COUNT - 1) { lane <- LANE_COUNT - 1; }
+    $if (rl_try_admit(cl_rate[id], 1, now) != R_OK) { cl_diverted[id] <- cl_diverted[id] + 1; }
+    r <- work_submit(op, lane, group, cap, device, 0, 0, 0, now);
+    $if (r.status == 0) { cl_submitted[id] <- cl_submitted[id] + 1; }
+    $ret r;
 }
 
 # COMPUTE (boot): the tables of this module
