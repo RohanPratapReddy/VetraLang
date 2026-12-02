@@ -987,6 +987,29 @@ $fn: ty_find_mod(ptr cx, ptr name, int64 len, int64 mod) -> int64 {
     }
     $ret -1;
 }
+# a name that a module does not define itself but imports from another (a package facade re-exports what it imports): kind 0 function, 1 type, 2 constant, 3 trait
+$fn: find_in_mod(ptr cx, int64 kind, ptr name, int64 len, int64 mod) -> int64 {
+    $if (kind == 0) { $ret fn_find_mod(cx, name, len, mod); }
+    $if (kind == 1) { $ret ty_find_mod(cx, name, len, mod); }
+    $if (kind == 2) { $ret const_find_mod(cx, name, len, mod); }
+    $ret ty_find_trait_mod(cx, name, len, mod);
+}
+$fn: find_reexported(ptr cx, int64 kind, ptr name, int64 len, int64 mod, int64 depth) -> int64 {
+    $if (depth >= 4) { $ret 0 - 1; }
+    $var: int64 n <- rd(cx, M_NIMPORTS);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr e <- imp_rec(cx, i);
+        $if (rd(e, 0) == mod && (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len)))) {
+            $var: int64 f <- find_in_mod(cx, kind, name, len, rd(e, 24));
+            $if (f >= 0) { $ret f; }
+            f <- find_reexported(cx, kind, name, len, rd(e, 24), depth + 1);
+            $if (f >= 0) { $ret f; }
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
 $fn: ty_find_named(ptr cx, ptr name, int64 len) -> int64 {
     $var: int64 m <- rd(cx, P_MOD);
     $var: int64 f <- ty_find_mod(cx, name, len, m);
@@ -997,6 +1020,8 @@ $fn: ty_find_named(ptr cx, ptr name, int64 len) -> int64 {
         $var: ptr e <- imp_rec(cx, i);
         $if (rd(e, 0) == m && (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len)))) {
             f <- ty_find_mod(cx, name, len, rd(e, 24));
+            $if (f >= 0) { $ret f; }
+            f <- find_reexported(cx, 1, name, len, rd(e, 24), 0);
             $if (f >= 0) { $ret f; }
         }
         i <- i + 1;
@@ -1187,6 +1212,8 @@ $fn: ty_find_trait(ptr cx, ptr name, int64 len) -> int64 {
         $if (rd(e, 0) == m && (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len)))) {
             f <- ty_find_trait_mod(cx, name, len, rd(e, 24));
             $if (f >= 0) { $ret f; }
+            f <- find_reexported(cx, 3, name, len, rd(e, 24), 0);
+            $if (f >= 0) { $ret f; }
         }
         i <- i + 1;
     }
@@ -1258,6 +1285,8 @@ $fn: fn_find(ptr cx, ptr name, int64 len) -> int64 {
         $if (rd(e, 0) == m && (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len)))) {
             f <- fn_find_mod(cx, name, len, rd(e, 24));
             $if (f >= 0) { $ret f; }
+            f <- find_reexported(cx, 0, name, len, rd(e, 24), 0);
+            $if (f >= 0) { $ret f; }
         }
         i <- i + 1;
     }
@@ -1300,6 +1329,8 @@ $fn: const_find(ptr cx, ptr name, int64 len) -> int64 {
         $var: ptr e <- imp_rec(cx, i);
         $if (rd(e, 0) == m && (rd(e, 32) == 1 || (rd(e, 16) == len && mem_eq(rd(e, 8) as ptr, name, len)))) {
             f <- const_find_mod(cx, name, len, rd(e, 24));
+            $if (f >= 0) { $ret f; }
+            f <- find_reexported(cx, 2, name, len, rd(e, 24), 0);
             $if (f >= 0) { $ret f; }
         }
         i <- i + 1;
@@ -1730,6 +1761,14 @@ $fn: discover(ptr cx, int64 m) -> void {
     $loop {
         $if (rd(cx, L_KIND) == K_EOF) { $break; }
         $if (depth == 0 && (at_word(cx, "$import") || at_word(cx, "$use"))) { process_import(cx, m); skip_semis(cx); $continue; }
+        $if (depth == 0 && at_word(cx, "$pub")) {
+            # "$pub $module: name;" in a package facade: the names of the submodule are visible through the facade
+            $var: ptr psv <- arena_alloc(cx, LEX_SAVE_BYTES);
+            lex_save(cx, psv);
+            lex_next(cx);
+            $if (at_word(cx, "$module")) { process_import(cx, m); skip_semis(cx); $continue; }
+            lex_restore(cx, psv);
+        }
         $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
         $if (tok_is_op(cx, op1(125)) && depth > 0) { depth <- depth - 1; }
         lex_next(cx);
@@ -1751,6 +1790,8 @@ $fn: import_fallback(ptr cx, ptr importer, ptr rel, int64 rel_len) -> int64 {
     }
     $var: int64 rl <- rel_len - s;
     $if (rl <= 0) { $ret 0 - 1; }
+    # the ancestors are those of the importer's canonical path (a relative importer path has none of its own)
+    importer <- path_canon(cx, importer);
     $var: int64 il <- str_len(importer);
     $var: int64 pos <- il - 1;
     $while (pos >= 0 && load_u8(importer + pos) != 47) { pos <- pos - 1; }
@@ -8268,7 +8309,7 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$pass")) { lex_next(cx); end_stmt(cx); $ret; }
         $if (name_is(p, n, "$stm_act")) {
             lex_next(cx);
-            $if (rd(cx, L_KIND) == K_IDENT && fn_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && !any_method_named(cx, tok_ptr(cx), tok_len(cx))) {
+            $if (rd(cx, L_KIND) == K_IDENT && fn_find(cx, tok_ptr(cx), tok_len(cx)) < 0) {
                 $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF || tok_is_op(cx, op1(125))) { $break; } lex_next(cx); }
                 end_stmt(cx); $ret;
             }
