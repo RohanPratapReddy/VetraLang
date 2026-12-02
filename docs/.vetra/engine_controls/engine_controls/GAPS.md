@@ -13,7 +13,7 @@ Status values: `done`, `subset` (implemented with the deviations named), `blocke
 | duplicate, unknown, type and range rejection | done | 804, 805, 806, 807, 1000; first error stops; offset reported |
 | module-local versus root precedence, package-root-only singletons, dependency crates (sections 8.2, 10.2) | blocked | needs the module graph of the compiler driver |
 | bootstrap-stage availability (section 10.4, proposed) | blocked | the stage subset is a pending convention |
-| `__pipeline__` ring 0 supervisory waitlist evaluation | blocked | stub: `ctl_eval` only requires the binding; the waitlist belongs to `supervisor_sync` (not built) |
+| `__pipeline__` ring 0 supervisory waitlist evaluation | subset | the waitlist and worker scheduler are built (`vetra/vdk/kernels/priority/__pipeline__`: lanes, dependencies, top half, rate limiter, dynamic capacity, scheduler, supervision hooks, signed orders, fallback, routing; ledger `docs/engines/ledger/pipeline.tsv`); `ctl_eval` itself still only requires the binding and does not feed control values to the kernel |
 | `__tc_rings__`, `__stackpointer__`, `__vetragot__`, `__mk_*__` value schemas | blocked | schemas live in the engine documents; values are kept as opaque records |
 | `$vmem` tier descriptors 0..5, aliases, size strings | subset | binary multiples of 1024 for B..PB; `$tier1_sram` resolves to tier 0 (the device dependent choice is not modelled) |
 | address mode and width pairing, partition map (1 to 8 fields adding up to 256 bits) | subset | field names and the compact_64 tag and colour bit positions are not checked |

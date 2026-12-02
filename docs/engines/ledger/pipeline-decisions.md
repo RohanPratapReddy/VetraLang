@@ -8,3 +8,6 @@
 - Fallback order: entries known at engage run sorted by (lane, arrival); later arrivals run after the cursor in their own sorted order.
 - Tests import the kernel modules by relative path (absolute imports of one module from two importers duplicated it in older compilers).
 - Open: vetragot/vmem adapters, decision log, lookahead predictor, client classes (see pipeline.tsv status open).
+
+## Registry numbers (proposed, pending owner)
+E9458 budget exhausted, E9459 bad configuration, E9929 growth denied, E9930 pressure, E9931 shrink busy are used as the default numbers; they are proposed, pending owner confirmation.

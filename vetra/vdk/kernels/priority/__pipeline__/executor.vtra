@@ -135,7 +135,7 @@ $fn: exec_boot() -> int64 {
     pool_boot(POOL_RCB, 256, 256 * 128, 1, 64);
     pool_boot(POOL_HANDLE, 256, 256 * 64, 1, 16);
     pool_boot(POOL_CHAN, 16, 16 * 256 * 16, 1, 16);
-    pool_boot(POOL_WAITER, 256, 256 * 48, 1, 32);
+    pool_boot(POOL_WAITER, 256, 256 * 48, 1, 256);
     ir_define(IR_INJECTOR, 1024);
     ir_define(IR_COMPLETIONS, 1024);
     ir_define(IR_SIGNALS, 64);
@@ -328,76 +328,146 @@ $fn: routine_wake(rid: uint64) -> int64 {
 # ---- 3. waiter nodes, timers, the scheduler step -------------------------------------------------------------------------------------------------
 # Generic waiter nodes (one pool): the waiters of channels and selects, and the timers. A node: a = routine id, b = value or expiry tick, c = kind, d = extra,
 # next = index plus one of the next node of its stack or slot list.
-$const: uint64 WN_MAX <- 8192;
+$const: uint64 WN_MAX <- 65536;
 $const: uint64 WNK_SEND  <- 1;
 $const: uint64 WNK_RECV  <- 2;
 $const: uint64 WNK_TIMER <- 3;
 $const: uint64 WNK_SELECT_SEND <- 4;
 $const: uint64 WNK_SELECT_RECV <- 5;
-$var: Arr[uint64:8192] wn_a;
-$var: Arr[uint64:8192] wn_b;
-$var: Arr[uint64:8192] wn_c;
-$var: Arr[uint64:8192] wn_d;
-$var: Arr[uint64:8192] wn_next;
-$const: uint64 TW_SLOTS <- 256;
-$var: Arr[uint64:256] tw_head;      # hashed timing wheel: slot = expiry mod 256, the node keeps its absolute expiry
-$var: uint64 tw_now;
+$var: Arr[uint64:65536] wn_a;
+$var: Arr[uint64:65536] wn_b;
+$var: Arr[uint64:65536] wn_c;
+$var: Arr[uint64:65536] wn_d;
+$var: Arr[uint64:65536] wn_next;
+# ---- the hierarchical timing wheel: one per worker, five levels of 64 slots, base tick of one unit; insert and cancel are O(1), expiry is O(1) per timer plus the
+# cascades (a timer is touched at most once per level it descends through). Slot lists are lock-free stacks; a timer has a state word (live, cancelled, fired) and
+# whoever wins the compare-and-swap out of live (the cancel, the consumer, or the producer that finds its deadline already passed) owns the effect, so a timer fires
+# or is cancelled exactly once and a producer racing with the advance never loses a timer.
+$const: uint64 TW_WORKERS <- 8;
+$const: uint64 TW_LEVELS  <- 5;
+$const: uint64 TW_SLOTS   <- 64;
+$const: uint64 TW_LIVE <- 0;
+$const: uint64 TW_CANCELLED <- 1;
+$const: uint64 TW_FIRED <- 2;
+$var: Arr[uint64:2560] tw_head;      # [(worker * 5 + level) * 64 + slot] = node + 1
+$var: Arr[uint64:8] tw_cur;          # the next tick that the worker's wheel has to process
 $var: uint64 timers_live;
 $var: uint64 timers_fired;
+$var: uint64 timers_cancelled;
+$var: uint64 timers_cascaded;
 
 $fn: wn_alloc() -> uint64 { $ret pool_alloc(POOL_WAITER, true); }
 $fn: wn_free(n: uint64) -> void { pool_free(POOL_WAITER, n); }
 
-# COMPUTE: wake routine rid at tick `at` (sleep, deadline, timeout); O(1) insert; NIL when the node pool is exhausted
-$fn: timer_add(rid: uint64, at: uint64) -> uint64 {
-    $var: uint64 n <- wn_alloc();
-    $if (n == NIL) { $ret NIL; }
-    wn_a[n] <- rid; wn_b[n] <- at; wn_c[n] <- WNK_TIMER; wn_d[n] <- 0;
-    $var: uint64 slot <- at & (TW_SLOTS - 1);
+$fn: tw_level_of(delta: uint64) -> uint64 {
+    $var: uint64 l <- 0;
+    $while (l < TW_LEVELS - 1 && (delta >&s (6 * (l + 1))) != 0) { l <- l + 1; }
+    $ret l;
+}
+# push node n into the slot of its level for expiry `at`, relative to the tick `cur` of the wheel
+$fn: tw_push(w: uint64, n: uint64, at: uint64, cur: uint64) -> void {
+    $var: uint64 delta <- 0;
+    $if (at > cur) { delta <- at - cur; }
+    $var: uint64 l <- tw_level_of(delta);
+    $var: uint64 slot <- (at >&s (6 * l)) & 63;
+    $if (delta == 0) { l <- 0; slot <- cur & 63; }
+    $var: uint64 idx <- (w * TW_LEVELS + l) * TW_SLOTS + slot;
     $var: uint64 tries <- 0;
     $while (tries < 1000000) {
-        $var: uint64 h <- __atomic_load64__((&tw_head[slot]) as ptr);
+        $var: uint64 h <- __atomic_load64__((&tw_head[idx]) as ptr);
         wn_next[n] <- h;
-        $if (__atomic_cas64__((&tw_head[slot]) as ptr, h, n + 1) == h) { __atomic_add64__((&timers_live) as ptr, 1); $ret n; }
+        $if (__atomic_cas64__((&tw_head[idx]) as ptr, h, n + 1) == h) { $ret; }
         tries <- tries + 1;
     }
-    wn_free(n);
+}
+# fire a node whose state is still live (the winner of the exchange wakes the routine)
+$fn: tw_fire(n: uint64) -> bool {
+    $if (__atomic_cas64__((&wn_d[n]) as ptr, TW_LIVE, TW_FIRED) != TW_LIVE) { $ret false; }
+    routine_wake(wn_a[n]);
+    __atomic_add64__((&timers_fired) as ptr, 1);
+    __atomic_add64__((&timers_live) as ptr, ATOMIC_MINUS_ONE);
+    $ret true;
+}
+# COMPUTE: wake routine rid at tick `at` on the wheel of worker w; O(1); NIL when the node pool is exhausted
+$fn: timer_add(w: uint64, rid: uint64, at: uint64) -> uint64 {
+    $if (w >= TW_WORKERS) { $ret NIL; }
+    $var: uint64 tries <- 0;
+    $while (tries < 16) {
+        $var: uint64 n <- wn_alloc();
+        $if (n == NIL) { $ret NIL; }
+        wn_a[n] <- rid; wn_b[n] <- at; wn_c[n] <- WNK_TIMER; wn_d[n] <- TW_LIVE;
+        $var: uint64 cur <- __atomic_load64__((&tw_cur[w]) as ptr);
+        tw_push(w, n, at, cur);
+        $var: uint64 after <- __atomic_load64__((&tw_cur[w]) as ptr);
+        $if (after == cur) { __atomic_add64__((&timers_live) as ptr, 1); $ret n; }
+        # the advance moved while the node was placed: a deadline that already passed is fired by this producer; otherwise the slot may have been cascaded already, so
+        # the node is retired (state cancelled, freed at the next visit) and placed again against the new tick
+        $if (at < after) { __atomic_add64__((&timers_live) as ptr, 1); tw_fire(n); $ret n; }
+        __atomic_store64__((&wn_d[n]) as ptr, TW_CANCELLED);
+        tries <- tries + 1;
+    }
     $ret NIL;
 }
-# COMPUTE: cancel by marking (the node is dropped when its slot is next visited)
-$fn: timer_cancel(n: uint64) -> void { wn_d[n] <- 1; }
-# ASYNC: advances the wheel to `now`, wakes the routines of the expired timers; one consumer. The detached list of a slot is taken with one exchange; nodes that are not
-# due yet (a later round) are pushed back. Returns the number fired.
-$fn: timer_advance(now: uint64) -> uint64 {
+# COMPUTE: cancel by the state word; the node is freed when its slot is next visited. True when this call cancelled it
+$fn: timer_cancel(n: uint64) -> bool {
+    $if (n >= WN_MAX) { $ret false; }
+    $if (__atomic_cas64__((&wn_d[n]) as ptr, TW_LIVE, TW_CANCELLED) != TW_LIVE) { $ret false; }
+    __atomic_add64__((&timers_live) as ptr, ATOMIC_MINUS_ONE);
+    __atomic_add64__((&timers_cancelled) as ptr, 1);
+    $ret true;
+}
+# the list of a slot is detached with one exchange and every node is visited: finished nodes are freed, live nodes are fired (when due at tick t) or pushed again
+$fn: tw_visit(w: uint64, idx: uint64, t: uint64) -> uint64 {
     $var: uint64 fired <- 0;
-    $var: uint64 t <- tw_now;
-    $if (now > t + TW_SLOTS) { t <- now - TW_SLOTS; }
-    $while (t <= now) {
-        $var: uint64 slot <- t & (TW_SLOTS - 1);
-        $var: uint64 h <- __atomic_xchg64__((&tw_head[slot]) as ptr, 0);
-        $while (h != 0) {
-            $var: uint64 n <- h - 1;
-            h <- wn_next[n];
-            $if (wn_d[n] == 1) { __atomic_add64__((&timers_live) as ptr, ATOMIC_MINUS_ONE); wn_free(n); }
-            $else $if (wn_b[n] <= now) {
-                routine_wake(wn_a[n]);
-                fired <- fired + 1;
-                __atomic_add64__((&timers_live) as ptr, ATOMIC_MINUS_ONE);
-                wn_free(n);
-            } $else {
-                $var: uint64 tries <- 0;
-                $while (tries < 1000000) {
-                    $var: uint64 h2 <- __atomic_load64__((&tw_head[slot]) as ptr);
-                    wn_next[n] <- h2;
-                    $if (__atomic_cas64__((&tw_head[slot]) as ptr, h2, n + 1) == h2) { $break; }
-                    tries <- tries + 1;
-                }
-            }
-        }
-        t <- t + 1;
+    $var: uint64 h <- __atomic_xchg64__((&tw_head[idx]) as ptr, 0);
+    $while (h != 0) {
+        $var: uint64 n <- h - 1;
+        h <- wn_next[n];
+        $if (wn_d[n] != TW_LIVE) { wn_free(n); }
+        $else $if (wn_b[n] <= t) { $if (tw_fire(n)) { fired <- fired + 1; } wn_free(n); }
+        $else { tw_push(w, n, wn_b[n], t); __atomic_add64__((&timers_cascaded) as ptr, 1); }
     }
-    tw_now <- now + 1;
-    timers_fired <- timers_fired + fired;
+    $ret fired;
+}
+# the cascade at tick t: when the level below wrapped to slot 0, the slot of the next level that covers t is taken and its timers descend
+$fn: tw_cascade(w: uint64, t: uint64) -> uint64 {
+    $var: uint64 fired <- 0;
+    $var: uint64 l <- 1;
+    $while (l < TW_LEVELS) {
+        $if (((t >&s (6 * (l - 1))) & 63) != 0) { $break; }
+        $var: uint64 idx <- (w * TW_LEVELS + l) * TW_SLOTS + ((t >&s (6 * l)) & 63);
+        fired <- fired + tw_visit(w, idx, t);
+        l <- l + 1;
+    }
+    $ret fired;
+}
+# a very large gap: every list of the wheel is visited once, due timers fire, the others are placed again relative to the new tick
+$fn: tw_sweep(w: uint64, now: uint64) -> uint64 {
+    $var: uint64 fired <- 0;
+    $var: uint64 l <- 0;
+    $while (l < TW_LEVELS) {
+        $var: uint64 s <- 0;
+        $while (s < TW_SLOTS) { fired <- fired + tw_visit(w, (w * TW_LEVELS + l) * TW_SLOTS + s, now); s <- s + 1; }
+        l <- l + 1;
+    }
+    $ret fired;
+}
+# ASYNC: advances the wheel of worker w to `now`, wakes the routines of the expired timers; one consumer per wheel. Returns the number fired.
+$fn: timer_advance(w: uint64, now: uint64) -> uint64 {
+    $if (w >= TW_WORKERS) { $ret 0; }
+    $var: uint64 fired <- 0;
+    $var: uint64 t <- tw_cur[w];
+    $if (now >= t && now - t > 4096) {
+        fired <- tw_sweep(w, now);
+        __atomic_store64__((&tw_cur[w]) as ptr, now + 1);
+        t <- now + 1;
+    }
+    $while (t <= now) {
+        fired <- fired + tw_cascade(w, t);
+        fired <- fired + tw_visit(w, (w * TW_LEVELS) * TW_SLOTS + (t & 63), t);
+        t <- t + 1;
+        __atomic_store64__((&tw_cur[w]) as ptr, t);
+    }
     $ret fired;
 }
 
@@ -543,7 +613,7 @@ $fn: sched_pick(w: uint64, now: uint64) -> uint64 {
     }
     $if (r == NIL) { r <- sched_steal(w); $if (r != NIL && !ready_check(r)) { r <- NIL; } }
     $if (r == NIL) {
-        timer_advance(now);
+        timer_advance(w, now);
         r <- ring_take(wring(w, RING_P1));
     }
     $if (r == NIL || tk % 128 == 0) {
@@ -778,7 +848,7 @@ $fn: handle_await(w: uint64, h: uint64, now: uint64, deadline: uint64) -> uint64
         $if (__atomic_cas64__((&h_waiter[row]) as ptr, head, node + 1) == head) { $break; }
         tries <- tries + 1;
     }
-    $if (deadline != 0) { timer_add(rid, deadline); }
+    $if (deadline != 0) { timer_add(w, rid, deadline); }
     # no lost wake-up: look again after the waiter is visible
     $if (__atomic_load64__((&h_state[row]) as ptr) >= HS_DONE) {
         __atomic_store64__((&r_wait[rrow]) as ptr, WAIT_NONE);

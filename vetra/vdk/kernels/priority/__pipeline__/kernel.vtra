@@ -954,7 +954,7 @@ $fn: seg_release_ahead(lane: uint64, k: uint64) -> bool {
     $var: uint64 e <- __atomic_load64__((&rseg[slot]) as ptr);
     $if (e == 0 || (e >&s 16) != k + 1) { $ret false; }
     $if (__atomic_cas64__((&rseg[slot]) as ptr, e, SEG_RETIRING) != e) { $ret false; }
-    $var: uint64 pos <- word_pos(__atomic_load64__((&wenq[lane]) as ptr));
+    $var: uint64 pos <- slot_pos(lane);
     $if ((pos >&s SEG_SHIFT) >= k) {
         __atomic_store64__((&rseg[slot]) as ptr, e);
         $ret false;
@@ -973,7 +973,7 @@ $fn: waitlist_boot() -> int64 {
     $if (kernel_ready == 0) { kernel_boot_storage(); }
     $var: uint64 lane <- 0;
     $while (lane < LANE_COUNT) {
-        wenq[lane] <- 0;
+        slot_set(lane, 0, 0);
         wdeq[lane] <- 0;
         inbox_head[lane] <- 0;
         $var: uint64 k <- 0;
@@ -993,19 +993,39 @@ $fn: waitlist_boot() -> int64 {
     $ret R_OK;
 }
 
+# ---- the enqueue gate word of a lane: epoch and position, changed together by ONE atomic step. These functions are the only place that knows how the pair is stored.
+# The stored form is the packed 64-bit word (epoch 16 bits, position 48 bits) until the 16-byte compare-and-swap (cmpxchg16b, ldaxp and stlxp) is available in the compiler used for
+# the build; then the bodies of slot_pos, slot_epoch, slot_set and slot_cas are replaced by the 128-bit forms (position in the low word, epoch in the high word) and nothing else changes.
 $fn: word_pos(w: uint64) -> uint64 { $ret w & POS_MASK; }
 $fn: word_epoch(w: uint64) -> uint64 { $ret w >&s EPOCH_SHIFT; }
 $fn: word_pack(epoch: uint64, pos: uint64) -> uint64 { $ret (epoch <&s EPOCH_SHIFT) | (pos & POS_MASK); }
+$fn: slot_pos(lane: uint64) -> uint64 { $ret word_pos(__atomic_load64__((&wenq[lane]) as ptr)); }
+$fn: slot_epoch(lane: uint64) -> uint64 { $ret word_epoch(__atomic_load64__((&wenq[lane]) as ptr)); }
+$fn: slot_set(lane: uint64, epoch: uint64, pos: uint64) -> void { wenq[lane] <- word_pack(epoch, pos); }
+$struct: SlotView { uint64 epoch; uint64 pos; }
+# a consistent read of the pair
+$fn: slot_view(lane: uint64) -> SlotView {
+    $var: uint64 w <- __atomic_load64__((&wenq[lane]) as ptr);
+    $var: SlotView v;
+    v.epoch <- word_epoch(w); v.pos <- word_pos(w);
+    $ret v;
+}
+# compare-and-swap of the pair: true when (epoch, pos) was (e0, p0) and is now (e1, p1)
+$fn: slot_cas(lane: uint64, e0: uint64, p0: uint64, e1: uint64, p1: uint64) -> bool {
+    $var: uint64 old <- word_pack(e0, p0);
+    $ret __atomic_cas64__((&wenq[lane]) as ptr, old, word_pack(e1, p1)) == old;
+}
 
 # the first half of a claim: read the packed word and the sequence of the slot that the position names (R_FROZEN, R_FULL, R_RETRY, R_OK)
 $fn: wl_claim_load(lane: uint64) -> ClaimSnap {
     $var: ClaimSnap s;
-    $var: uint64 word <- __atomic_load64__((&wenq[lane]) as ptr);
-    $var: uint64 pos <- word_pos(word);
+    $var: SlotView sv <- slot_view(lane);
+    $var: uint64 word <- 0;
+    $var: uint64 pos <- sv.pos;
     $var: uint64 idx <- seg_slot(lane, pos);
     s.word <- word;
     s.pos <- pos;
-    s.epoch <- word_epoch(word);
+    s.epoch <- sv.epoch;
     s.status <- R_OK;
     $if ((s.epoch & 1) == 1) { s.status <- R_FROZEN; $ret s; }
     $if (idx == NIL) { s.status <- R_NO_SEGMENT; $ret s; }
@@ -1017,9 +1037,7 @@ $fn: wl_claim_load(lane: uint64) -> ClaimSnap {
 }
 # the second half: THE GATE, one compare-and-swap that moves the position and keeps the epoch
 $fn: wl_claim_commit(lane: uint64, snap: ClaimSnap) -> int64 {
-    $var: uint64 nw <- word_pack(snap.epoch, snap.pos + 1);
-    $var: uint64 old <- __atomic_cas64__((&wenq[lane]) as ptr, snap.word, nw);
-    $if (old == snap.word) { $ret R_OK; }
+    $if (slot_cas(lane, snap.epoch, snap.pos, snap.epoch, snap.pos + 1)) { $ret R_OK; }
     $ret R_LOST;
 }
 # the claimed slot is ours alone: ordinary stores, then one store that makes it visible
@@ -1338,13 +1356,13 @@ $fn: pipe_depth() -> uint64 {
     $var: uint64 d <- 0;
     $var: uint64 lane <- 0;
     $while (lane < LANE_COUNT) {
-        d <- d + (word_pos(__atomic_load64__((&wenq[lane]) as ptr)) - __atomic_load64__((&wdeq[lane]) as ptr));
+        d <- d + (slot_pos(lane) - __atomic_load64__((&wdeq[lane]) as ptr));
         lane <- lane + 1;
     }
     $ret d;
 }
 $fn: pipe_depth_lane(lane: uint64) -> uint64 {
-    $ret word_pos(__atomic_load64__((&wenq[lane]) as ptr)) - __atomic_load64__((&wdeq[lane]) as ptr);
+    $ret slot_pos(lane) - __atomic_load64__((&wdeq[lane]) as ptr);
 }
 # everything that waits: ring records, overflow records and ready tasks
 $fn: pipe_depth_total() -> uint64 {
@@ -1361,9 +1379,10 @@ $fn: pipe_freeze() -> uint64 {
     $while (lane < LANE_COUNT) {
         $var: uint64 tries <- 0;
         $while (tries < 1000000) {
-            $var: uint64 w <- __atomic_load64__((&wenq[lane]) as ptr);
-            $if ((word_epoch(w) & 1) == 1) { $break; }
-            $if (__atomic_cas64__((&wenq[lane]) as ptr, w, word_pack(word_epoch(w) + 1, word_pos(w))) == w) { changed <- changed + 1; $break; }
+            $var: uint64 e <- slot_epoch(lane);
+            $var: uint64 ps <- slot_pos(lane);
+            $if ((e & 1) == 1) { $break; }
+            $if (slot_cas(lane, e, ps, e + 1, ps)) { changed <- changed + 1; $break; }
             tries <- tries + 1;
         }
         lane <- lane + 1;
@@ -1377,9 +1396,10 @@ $fn: pipe_thaw() -> uint64 {
     $while (lane < LANE_COUNT) {
         $var: uint64 tries <- 0;
         $while (tries < 1000000) {
-            $var: uint64 w <- __atomic_load64__((&wenq[lane]) as ptr);
-            $if ((word_epoch(w) & 1) == 0) { $break; }
-            $if (__atomic_cas64__((&wenq[lane]) as ptr, w, word_pack(word_epoch(w) + 1, word_pos(w))) == w) { changed <- changed + 1; $break; }
+            $var: uint64 e <- slot_epoch(lane);
+            $var: uint64 ps <- slot_pos(lane);
+            $if ((e & 1) == 0) { $break; }
+            $if (slot_cas(lane, e, ps, e + 1, ps)) { changed <- changed + 1; $break; }
             tries <- tries + 1;
         }
         lane <- lane + 1;
@@ -1389,7 +1409,7 @@ $fn: pipe_thaw() -> uint64 {
 $fn: pipe_is_frozen() -> bool {
     $var: uint64 lane <- 0;
     $while (lane < LANE_COUNT) {
-        $if ((word_epoch(__atomic_load64__((&wenq[lane]) as ptr)) & 1) == 1) { $ret true; }
+        $if ((slot_epoch(lane) & 1) == 1) { $ret true; }
         lane <- lane + 1;
     }
     $ret false;
@@ -2217,7 +2237,7 @@ $fn: pipe_snapshot() -> PipeSnapshot {
     }
     s.frozen <- 0;
     $if (pipe_is_frozen()) { s.frozen <- 1; }
-    s.epoch_kernel <- word_epoch(__atomic_load64__((&wenq[0]) as ptr));
+    s.epoch_kernel <- slot_epoch(0);
     s.tick <- kernel_now();
     s.fsm <- fsm_now();
     s.lost_total <- 0;
@@ -2283,7 +2303,7 @@ $fn: pipe_grow_tick() -> uint64 {
     $var: uint64 installed <- 0;
     $var: uint64 lane <- 0;
     $while (lane < LANE_COUNT) {
-        $var: uint64 pos <- word_pos(__atomic_load64__((&wenq[lane]) as ptr));
+        $var: uint64 pos <- slot_pos(lane);
         $var: uint64 k <- pos >&s SEG_SHIFT;
         $var: bool need <- growth_wanted[lane] == 1 || (pos & SEG_MASK) >= SEG_CAP / 2 || pipe_fill_permille(lane) >= cfg[CFG_HIGH_WM];
         $if (need) {
@@ -2309,7 +2329,7 @@ $fn: pipe_shrink_tick() -> uint64 {
     $var: bool hard <- bud_pressure >= 2;
     $var: uint64 lane <- 0;
     $while (lane < LANE_COUNT) {
-        $var: uint64 pos <- word_pos(__atomic_load64__((&wenq[lane]) as ptr));
+        $var: uint64 pos <- slot_pos(lane);
         $if (pos == last_enq_seen[lane] && pipe_fill_permille(lane) <= cfg[CFG_LOW_WM]) { idle_ticks[lane] <- idle_ticks[lane] + 1; } $else { idle_ticks[lane] <- 0; }
         last_enq_seen[lane] <- pos;
         $if (hard || idle_ticks[lane] >= cfg[CFG_HYSTERESIS_TICKS]) {
@@ -2402,7 +2422,7 @@ $fn: pl_release_shrink(target: uint64) -> uint64 {
         $var: uint64 got <- 0;
         $var: uint64 lane <- 0;
         $while (lane < LANE_COUNT) {
-            $var: uint64 pos <- word_pos(__atomic_load64__((&wenq[lane]) as ptr));
+            $var: uint64 pos <- slot_pos(lane);
             $var: uint64 k <- pos >&s SEG_SHIFT;
             $var: uint64 m <- 8;
             $while (m > 0) { $if (seg_release_ahead(lane, k + m)) { got <- got + 1; } m <- m - 1; }
@@ -2446,7 +2466,7 @@ $fn: pipe_test_reset() -> void {
             i <- i + 1;
         }
         seg_installed[lane] <- 0;
-        wenq[lane] <- 0;
+        slot_set(lane, 0, 0);
         wdeq[lane] <- 0;
         hp_n[lane] <- 0;
         inbox_head[lane] <- 0;
@@ -2472,7 +2492,7 @@ $fn: pipe_test_position(lane: uint64, pos: uint64) -> void {
         i <- i + 1;
     }
     seg_installed[lane] <- 0;
-    wenq[lane] <- pos;
+    slot_set(lane, 0, pos);
     wdeq[lane] <- pos;
     scan_busy[lane] <- 0;
     $var: uint64 k <- pos >&s SEG_SHIFT;
