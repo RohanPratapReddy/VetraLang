@@ -2924,3 +2924,492 @@ $fn: vm_populate(int64 id, int64 mode) -> int64 {
     }
     $ret pages;
 }
+
+# ---------------------------------------------------------------------------
+# faults: the table that turns a hardware or software event into a registered error, guard checks, address canaries (the colour of a pointer), key domains
+# ---------------------------------------------------------------------------
+$const: int64 FK_GUARD_HIT <- 0;
+$const: int64 FK_UNMAPPED <- 1;
+$const: int64 FK_STALE <- 2;
+$const: int64 FK_KEY_VIOLATION <- 3;
+$const: int64 FK_TAG_MISMATCH <- 4;
+$const: int64 FK_WX <- 5;
+$const: int64 FK_ECC_UNCORRECTABLE <- 6;
+$const: int64 FK_STACK_GUARD <- 7;
+$const: int64 FK_MACHINE_CHECK <- 8;
+$const: int64 FK_MISALIGNED <- 9;
+$const: int64 FK_COUNT <- 10;
+$fn: vm_fault_code(int64 kind) -> int64 {
+    $if (kind == FK_GUARD_HIT) { $ret VM_E_INDEX_BOUNDS; }
+    $if (kind == FK_UNMAPPED) { $ret VM_E_STALE_ADDR_REF; }
+    $if (kind == FK_STALE) { $ret VM_E_ILLEGAL_RELOCATED_ACCESS; }
+    $if (kind == FK_KEY_VIOLATION) { $ret VM_E_PROTECTION_CONFLICT; }
+    $if (kind == FK_TAG_MISMATCH) { $ret VM_E_TAG_MISMATCH; }
+    $if (kind == FK_WX) { $ret VM_E_WX_VIOLATION; }
+    $if (kind == FK_ECC_UNCORRECTABLE) { $ret VM_E_ECC_UNCORRECTABLE; }
+    $if (kind == FK_STACK_GUARD) { $ret VM_E_STACK_OVERFLOW; }
+    $if (kind == FK_MACHINE_CHECK) { $ret VM_E_CATASTROPHIC_FALLBACK; }
+    $if (kind == FK_MISALIGNED) { $ret VM_E_INVALID_ALIGNMENT; }
+    $ret 0 - 1;
+}
+$fn: vm_fault_table() -> ptr {
+    $var: ptr c <- vm_ctl();
+    $var: int64 b <- vm_rd(c, VC_AUX + 488);
+    $if (b == 0) { b <- vm_map_chain(16384) as int64; vm_wr(c, VC_AUX + 488, b); }
+    $ret vm_p(b);
+}
+# the operating system signal (11 segv access, 12 segv map, 13 segv key, 14 segv tag, 15 bus ecc, 16 bus alignment) or an engine event goes to a kind
+$fn: vm_fault_from_signal(int64 sig, int64 code, int64 on_alt_stack) -> int64 {
+    $if (sig == 11) {
+        $if (code == 2) { $ret FK_GUARD_HIT; }
+        $if (code == 1) { $ret FK_UNMAPPED; }
+        $if (code == 4) { $ret FK_KEY_VIOLATION; }
+        $if (code == 8 || code == 9) { $ret FK_TAG_MISMATCH; }
+        $if (on_alt_stack != 0) { $ret FK_STACK_GUARD; }
+        $ret FK_GUARD_HIT;
+    }
+    $if (sig == 7) {
+        $if (code == 1) { $ret FK_MISALIGNED; }
+        $if (code == 4 || code == 5) { $ret FK_ECC_UNCORRECTABLE; }
+        $ret FK_MACHINE_CHECK;
+    }
+    $ret 0 - 1;
+}
+# a fault is recorded (counted per kind, remembered in a ring of eight) and its registered error returned as a negative number: never a process fault
+$fn: vm_fault_translate(int64 kind, int64 addr, int64 detail) -> int64 {
+    $var: int64 code <- vm_fault_code(kind);
+    $if (code < 0) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: ptr t <- vm_fault_table();
+    vm_wr(t, kind * 8, vm_rd(t, kind * 8) + 1);
+    $var: int64 n <- vm_rd(t, 128);
+    vm_wr(t, 256 + (n & 7) * 24, kind); vm_wr(t, 264 + (n & 7) * 24, addr); vm_wr(t, 272 + (n & 7) * 24, detail);
+    vm_wr(t, 128, n + 1);
+    $if (kind == FK_MACHINE_CHECK) { vm_fsm_fire(CE_ECC_EVENT); }
+    $ret vm_fail(code);
+}
+$fn: vm_fault_kind_count(int64 kind) -> int64 { $if (kind < 0 || kind >= FK_COUNT) { $ret 0 - 1; } $ret vm_rd(vm_fault_table(), kind * 8); }
+$fn: vm_fault_last_address() -> int64 {
+    $var: ptr t <- vm_fault_table();
+    $var: int64 n <- vm_rd(t, 128);
+    $if (n == 0) { $ret 0 - 1; }
+    $ret vm_rd(t, 264 + ((n - 1) & 7) * 24);
+}
+# an access of a pointer classified before it happens: the kind of fault it would be (zero kind and ok when it is fine); returns kind + 1, zero when the access is valid
+$fn: vm_access_classify(int64 ptrval, int64 n, int64 write) -> int64 {
+    $var: ptr row <- vm_row_of_ptr(ptrval);
+    $if (row as int64 == 0) { $ret FK_UNMAPPED + 1; }
+    $if (vm_row_has(row, VM_F_FREED)) { $ret FK_STALE + 1; }
+    $var: int64 off <- vm_ptr_offset(ptrval) - vm_rd(row, TR_LOGICAL);
+    $if (n < 0 || off < 0 || n > vm_rd(row, TR_LEN) - off) { $ret FK_GUARD_HIT + 1; }
+    $if (vm_ptr_colour(ptrval) != vm_rd(row, TR_COLOUR) && vm_rd(row, TR_COLOUR) != 0) { $ret FK_TAG_MISMATCH + 1; }
+    $if (write == 1 && (vm_row_has(row, VM_F_FROZEN) || (vm_rd(row, TR_FLAGS) & VM_F_PERM_W) == 0)) { $ret FK_KEY_VIOLATION + 1; }
+    $if (write == 1 && vm_row_has(row, VM_F_PERM_X)) { $ret FK_WX + 1; }
+    $ret 0;
+}
+# the checked entry: read or write through the classification, a fault becomes its error
+$fn: vm_access_guarded(int64 ptrval, ptr buf, int64 n, int64 write) -> int64 {
+    $var: int64 k <- vm_access_classify(ptrval, n, write);
+    $if (k != 0) { $ret vm_fault_translate(k - 1, ptrval, n); }
+    $if (write == 1) { $ret vmem_write(ptrval, buf, n); }
+    $ret vmem_read(ptrval, buf, n);
+}
+# key domains (the portable form of protection keys): a handle carries the key of its domain, the thread holds the mask of the domains it may touch
+$fn: vm_pkey_set_mask(int64 mask) -> void { vm_wr(vm_fault_table(), 2048, mask & 0xFFFF); }
+$fn: vm_pkey_mask() -> int64 { $var: int64 m <- vm_rd(vm_fault_table(), 2048); $ret m; }
+$fn: vm_pkey_assign(int64 id, int64 key) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0 || key < 0 || key > 15) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $if (vm_rd(vm_fault_table(), 2056) == 0) { vm_wr(vm_fault_table(), 2056, vm_map_chain(65536 * 8) as int64); }
+    $if (id >= 65536) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
+    vm_wr(vm_p(vm_rd(vm_fault_table(), 2056)), id * 8, key + 1);
+    $ret 0;
+}
+$fn: vm_pkey_of(int64 id) -> int64 {
+    $var: int64 b <- vm_rd(vm_fault_table(), 2056);
+    $if (b == 0 || id < 0 || id >= 65536) { $ret 0; }
+    $var: int64 k <- vm_rd(vm_p(b), id * 8);
+    $if (k == 0) { $ret 0; }
+    $ret k - 1;
+}
+$fn: vm_pkey_access(int64 id, int64 write) -> int64 {
+    $var: int64 k <- vm_pkey_of(id);
+    $var: int64 m <- vm_pkey_mask();
+    $if (m == 0 && vm_rd(vm_fault_table(), 2056) == 0) { $ret 0; }
+    $if (((m >&s k) & 1) == 0) { $ret vm_fault_translate(FK_KEY_VIOLATION, id, write); }
+    $ret 0;
+}
+# the invariant of the free memory law: no tier promises beyond what it may, nothing live beyond what is committed, the budgets inside their reservations; returns the number of violations
+$fn: vm_free_memory_check() -> int64 {
+    $var: int64 bad <- 0;
+    $var: int64 t <- 0;
+    $while (t < VM_TIER_COUNT) {
+        $if (vm_tier_present(t)) {
+            $var: ptr d <- vm_tier(t);
+            $if (vm_rd(d, TD_BUDGET) > vm_rd(d, TD_RESERVED)) { bad <- bad + 1; }
+            $if (vm_rd(d, TD_BUDGET) > vm_rd(d, TD_MAX) && vm_rd(d, TD_MAX) > 0 && vm_rd(d, TD_BUDGET) > vm_rd(d, TD_MIN)) { bad <- bad + 1; }
+            $if (vm_rd(d, TD_USED_PAGES) * VM_PAGE > vm_rd(d, TD_BUDGET)) { bad <- bad + 1; }
+            $if (vm_rd(d, TD_COMMITTED) > vm_rd(d, TD_BUDGET)) { bad <- bad + 1; }
+        }
+        t <- t + 1;
+    }
+    $if (vm_rd(vm_ctl(), VC_PINNED_BYTES) < 0) { bad <- bad + 1; }
+    $ret bad;
+}
+# one coordination cycle: a tick bounded in work, its cost recorded so the cycle length is visible
+$fn: vm_intr_cycle(int64 now_ms) -> int64 {
+    $var: ptr t <- vm_fault_table();
+    $var: int64 a <- vm_tick(now_ms);
+    vm_wr(t, 2064, vm_rd(t, 2064) + 1);
+    vm_wr(t, 2072, vm_max(vm_rd(t, 2072), a));
+    $ret a;
+}
+$fn: vm_intr_cycles() -> int64 { $ret vm_rd(vm_fault_table(), 2064); }
+
+# ---------------------------------------------------------------------------
+# rules for decoded data: sizes in the subtraction form, checked arithmetic, inert text, strict numbers, graphs of rules, scratch quotas
+# ---------------------------------------------------------------------------
+# [pos, pos + len) lies inside n bytes: written so that nothing wraps
+$fn: vm_range_ok(int64 pos, int64 len, int64 n) -> bool { $ret pos >= 0 && len >= 0 && n >= 0 && pos <= n && len <= n - pos; }
+# checked sum and product: ok flag in out[0] (1 good), the value is returned
+$fn: vm_checked_add(int64 a, int64 b, ptr ok) -> int64 {
+    vm_wr(ok, 0, 1);
+    $if (b > 0 && a > 0x7FFFFFFFFFFFFFFF - b) { vm_wr(ok, 0, 0); $ret 0; }
+    $if (b < 0 && a < (0 - 0x7FFFFFFFFFFFFFFF) - 1 - b) { vm_wr(ok, 0, 0); $ret 0; }
+    $ret a + b;
+}
+$fn: vm_checked_mul(int64 a, int64 b, ptr ok) -> int64 {
+    vm_wr(ok, 0, 1);
+    $if (a == 0 || b == 0) { $ret 0; }
+    $if (a < 0 || b < 0) { vm_wr(ok, 0, 0); $ret 0; }
+    $if (a > 0x7FFFFFFFFFFFFFFF / b) { vm_wr(ok, 0, 0); $ret 0; }
+    $ret a * b;
+}
+# text that was stored is printed as inert bytes: control characters, the escape and the bytes above the ascii range become \xNN; returns the length written (dst holds 4 * n + 1 bytes)
+$fn: vm_inert_text(ptr src, int64 n, ptr dst) -> int64 {
+    $var: int64 w <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 ch <- vm_u8(src + i);
+        $if (ch >= 32 && ch < 127 && ch != 92) { store_u8(dst + w, ch as uint8); w <- w + 1; }
+        $else {
+            store_u8(dst + w, 92); store_u8(dst + w + 1, 120);
+            $var: int64 hi <- ch / 16; $var: int64 lo <- ch % 16;
+            $if (hi < 10) { store_u8(dst + w + 2, (48 + hi) as uint8); } $else { store_u8(dst + w + 2, (87 + hi) as uint8); }
+            $if (lo < 10) { store_u8(dst + w + 3, (48 + lo) as uint8); } $else { store_u8(dst + w + 3, (87 + lo) as uint8); }
+            w <- w + 4;
+        }
+        i <- i + 1;
+    }
+    store_u8(dst + w, 0);
+    $ret w;
+}
+# a number from text: digits only, no sign, no space, at most eighteen digits, at least one; a bad value is an error, never a default
+$fn: vm_parse_strict(ptr s, int64 n) -> int64 {
+    $if (n < 1 || n > 18) { $ret vm_fail(VM_E_BAD_FIELD); }
+    $var: int64 v <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 ch <- vm_u8(s + i);
+        $if (ch < 48 || ch > 57) { $ret vm_fail(VM_E_BAD_FIELD); }
+        v <- v * 10 + (ch - 48);
+        i <- i + 1;
+    }
+    $ret v;
+}
+# a table of rules: entry i holds up to two references (words 2i and 2i + 1, zero none, otherwise index + 1); acyclic, inside the table, depth bounded; returns 0 or the error
+$fn: vm_rule_graph_check(ptr tab, int64 n, int64 max_depth) -> int64 {
+    $if (n < 0 || n > 65536) { $ret vm_fail(VM_E_GRAPH_INVALID); }
+    $var: ptr colour <- st_tmp(n + 16);
+    $var: ptr stack <- st_tmp(n * 16 + 16);
+    $var: int64 bad <- 0;
+    $var: int64 root <- 0;
+    $while (root < n && bad == 0) {
+        $if (vm_u8(colour + root) == 0) {
+            $var: int64 sp <- 0;
+            vm_wr(stack, 0, root); vm_wr(stack, 8, 0);
+            sp <- 1;
+            store_u8(colour + root, 1);
+            $while (sp > 0 && bad == 0) {
+                $var: int64 node <- vm_rd(stack, (sp - 1) * 16);
+                $var: int64 ix <- vm_rd(stack, (sp - 1) * 16 + 8);
+                $if (ix >= 2) { store_u8(colour + node, 2); sp <- sp - 1; }
+                $else {
+                    vm_wr(stack, (sp - 1) * 16 + 8, ix + 1);
+                    $var: int64 ref <- vm_rd(tab, (node * 2 + ix) * 8);
+                    $if (ref != 0) {
+                        $if (ref < 1 || ref > n) { bad <- 1; }
+                        $else {
+                            $var: int64 tgt <- ref - 1;
+                            $if (vm_u8(colour + tgt) == 1) { bad <- 1; }
+                            $else $if (vm_u8(colour + tgt) == 0) {
+                                $if (sp >= max_depth || sp >= n) { bad <- 1; }
+                                $else { store_u8(colour + tgt, 1); vm_wr(stack, sp * 16, tgt); vm_wr(stack, sp * 16 + 8, 0); sp <- sp + 1; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        root <- root + 1;
+    }
+    st_tmp_free(colour, n + 16); st_tmp_free(stack, n * 16 + 16);
+    $if (bad != 0) { $ret vm_fail(VM_E_GRAPH_INVALID); }
+    $ret 0;
+}
+# the live decoded scratch of a tenant is limited: the smaller of 64 MiB and five percent of the dram tier budget; the scratch is zeroed when it is released
+$fn: vm_scratch_limit() -> int64 { $ret vm_min(67108864, vm_rd(vm_tier(VM_T2_DRAM), TD_BUDGET) / 20); }
+$fn: vm_scratch_acquire(int64 tenant, int64 n) -> ptr {
+    $var: ptr tn <- vm_tenant_rec(tenant);
+    $if (tn as int64 == 0 || n < 0) { vm_fail(VM_E_NOT_OWNER); $ret 0 as ptr; }
+    $if (vm_rd(vm_fault_table(), 4096 + tenant * 8) + n > vm_scratch_limit()) { vm_fail(VM_E_CMP_QUOTA); $ret 0 as ptr; }
+    $var: ptr p <- st_tmp(n);
+    $if (p as int64 == 0) { vm_fail(VM_E_CMP_QUOTA); $ret 0 as ptr; }
+    vm_wr(vm_fault_table(), 4096 + tenant * 8, vm_rd(vm_fault_table(), 4096 + tenant * 8) + n);
+    $ret p;
+}
+$fn: vm_scratch_release(int64 tenant, ptr p, int64 n) -> void {
+    $var: ptr tn <- vm_tenant_rec(tenant);
+    st_tmp_free(p, n);
+    $if (tn as int64 != 0) { vm_wr(vm_fault_table(), 4096 + tenant * 8, vm_max(0, vm_rd(vm_fault_table(), 4096 + tenant * 8) - n)); }
+}
+$fn: vm_scratch_live(int64 tenant) -> int64 { $var: ptr tn <- vm_tenant_rec(tenant); $if (tn as int64 == 0) { $ret 0; } $ret vm_rd(vm_fault_table(), 4096 + tenant * 8); }
+# a frame that crosses a trust boundary is opened only after its tag verified (the same call as a checkpoint uses); a flipped bit, an old frame (sequence not newer) or a frame of another tenant is refused
+$fn: vm_frame_open_sealed(ptr key, ptr frame, int64 flen, int64 tenant, int64 min_seq, ptr out) -> int64 {
+    $if (flen < 64 || !vm_range_ok(0, flen, flen)) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $var: int64 fb <- vm_rd(frame, 0);
+    $var: int64 fseq <- vm_rd(frame, 8);
+    $var: int64 plen <- flen - 48 - 16;
+    $if (vm_rd(frame, 16) != tenant) { $ret vm_fail(VM_E_CMP_TAMPER); }
+    $if (fseq < min_seq) { $ret vm_fail(VM_E_CMP_TAMPER); }
+    $if (plen < 0) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $var: int64 r <- rs_aead_open(key, frame + 24, frame, 24, frame + 48 + 0, plen - 0, frame + 48 + plen, out);
+    $if (r != 0) { $ret vm_fail(VM_E_CMP_TAMPER); }
+    $ret plen;
+}
+$fn: vm_frame_seal(ptr key, ptr src, int64 n, int64 tenant, int64 seq, ptr frame) -> int64 {
+    vm_wr(frame, 0, 0x4C41455347); vm_wr(frame, 8, seq); vm_wr(frame, 16, tenant);
+    vm_random_bytes(frame + 24, 12);
+    vm_wr32(frame, 36, 0);
+    rs_aead_seal(key, frame + 24, frame, 24, src, n, frame + 48, frame + 48 + n);
+    $ret 48 + n + 16;
+}
+
+# ---------------------------------------------------------------------------
+# sending between tasks and units, latch pinning, zeroed allocation, prefetch, asynchronous fill, statistics, tier information
+# ---------------------------------------------------------------------------
+# a handle crosses to another owner or unit only when nothing borrows it, it is not secret, and a writable one is moved (never shared)
+$fn: vm_send_check(int64 id, int64 to_unit, int64 as_move) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $if (vm_row_has(tr, VM_F_SECRET) && to_unit != UNIT_CPU) { $ret vm_fail(VM_E_SEND_REFUSED); }
+    $var: int64 cur <- vm_rd(tr, TR_REFHEAD);
+    $while (cur != 0) {
+        $var: ptr r <- vm_rr_slot(cur);
+        $if (vm_rd(r, RR_VALID) == 1 && (vm_rd(r, RR_KIND) == BK_EXCL || (as_move == 1 && vm_rd(r, RR_KIND) == BK_SHARED))) { $ret vm_fail(VM_E_ALIASING); }
+        cur <- vm_rd(r, RR_NEXT);
+    }
+    $if (as_move == 0 && !vm_row_has(tr, VM_F_FROZEN)) { $ret vm_fail(VM_E_SEND_REFUSED); }
+    $ret 0;
+}
+$fn: vm_sync_ok(int64 id) -> bool {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret false; }
+    $ret vm_row_has(tr, VM_F_FROZEN);
+}
+$fn: vm_latch_pin(int64 tenant, int64 id) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $if (vm_rd(tr, TR_LEN) > 4096) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
+    $var: int64 r <- vmem_pin(tenant, id);
+    $if (r < 0) { $ret r; }
+    vm_wr(vm_fault_table(), 2080, vm_rd(vm_fault_table(), 2080) + 1);
+    $ret 0;
+}
+$fn: vmem_alloc_zeroed(int64 tenant, int64 len, int64 tier, int64 align) -> int64 {
+    $var: int64 h <- vm_alloc(tenant, len, tier, align);
+    $if (h < 0) { $ret h; }
+    $var: ptr tr <- vm_tt_find(h);
+    $if (!vm_row_has(tr, VM_F_ZERO)) { vmem_fill(vm_ptr_of(h), len, 0); }
+    $ret h;
+}
+$fn: vm_prefetch(int64 tenant, int64 id, int64 tier, int64 lookahead) -> int64 {
+    $if (lookahead < 0 || lookahead > 1024) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $ret vm_async_submit(AQ_MIGRATE, tenant, id, tier, lookahead, 0);
+}
+# the statistics record of 10 words: capacity, used, pinned, quarantined, free runs, largest free run, hint misses, promotions, demotions, pressure in thousandths
+$fn: vm_tier_free_runs(int64 t) -> int64 {
+    $var: int64 n <- 0; $var: int64 p <- 0; $var: int64 inrun <- 0;
+    $var: int64 pages <- vm_rd(vm_tier(t), TD_BUDGET_PAGES);
+    $while (p < pages) {
+        $if (vm_tier_pm(t, p) == PM_FREE) { $if (inrun == 0) { n <- n + 1; inrun <- 1; } } $else { inrun <- 0; }
+        p <- p + 1;
+    }
+    $ret n;
+}
+$fn: vm_tier_largest_run(int64 t) -> int64 {
+    $var: int64 best <- 0; $var: int64 cur <- 0; $var: int64 p <- 0;
+    $var: int64 pages <- vm_rd(vm_tier(t), TD_BUDGET_PAGES);
+    $while (p < pages) {
+        $if (vm_tier_pm(t, p) == PM_FREE) { cur <- cur + 1; $if (cur > best) { best <- cur; } } $else { cur <- 0; }
+        p <- p + 1;
+    }
+    $ret best;
+}
+$fn: vmem_stats(int64 t, ptr out) -> int64 {
+    $if (!vm_running() || t < 0 || t >= VM_TIER_COUNT) { $ret vm_fail(VM_E_BUDGET_INVALID); }
+    $var: ptr d <- vm_tier(t);
+    vm_wr(out, 0, vm_rd(d, TD_BUDGET)); vm_wr(out, 8, vm_rd(d, TD_USED_PAGES) * VM_PAGE);
+    vm_wr(out, 16, vm_rd(vm_ctl(), VC_PINNED_BYTES)); vm_wr(out, 24, vm_rd(d, TD_QUARANTINED) * VM_PAGE);
+    vm_wr(out, 32, vm_tier_free_runs(t)); vm_wr(out, 40, vm_tier_largest_run(t) * VM_PAGE);
+    vm_wr(out, 48, vm_rd(d, TD_HINT_MISSES)); vm_wr(out, 56, vm_rd(d, TD_PROMOTIONS)); vm_wr(out, 64, vm_rd(d, TD_DEMOTIONS));
+    vm_wr(out, 72, vm_tier_pressure_milli(t));
+    $ret 0;
+}
+# the descriptor: capacity, latency, bandwidth, coherence, present flag
+$fn: vmem_tier_info(int64 t, ptr out) -> int64 {
+    $if (!vm_running() || t < 0 || t >= VM_TIER_COUNT) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
+    $var: ptr d <- vm_tier(t);
+    vm_wr(out, 0, vm_rd(d, TD_RESERVED)); vm_wr(out, 8, vm_rd(d, TD_LATENCY)); vm_wr(out, 16, vm_rd(d, TD_BANDWIDTH));
+    vm_wr(out, 24, vm_rd(d, TD_COHERENCE));
+    $if (vm_tier_present(t)) { vm_wr(out, 32, 1); } $else { vm_wr(out, 32, 0); }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------------------
+# quantized slabs: values of two, three, four or eight bits packed in a handle with a scale per block; the state of an optimizer paged between tiers
+# ---------------------------------------------------------------------------
+# layout of the handle: word 0 count, word 1 bits, word 2 block size, then the scales (one word per block, a float as a scaled integer in millionths), then the packed bits
+$fn: vm_quant_alloc(int64 tenant, int64 count, int64 bits, int64 block) -> int64 {
+    $if (bits != 2 && bits != 3 && bits != 4 && bits != 8) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $if (count < 1 || block < 1 || count > 1073741824) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
+    $var: int64 nb <- (count + block - 1) / block;
+    $var: int64 payload <- (count * bits + 7) / 8;
+    $var: int64 h <- vm_alloc_ex(tenant, 24 + nb * 8 + payload, VM_T2_DRAM, 16, VM_F_NO_DEDUP | VM_F_NO_COMPRESS, 0);
+    $if (h < 0) { $ret h; }
+    $var: int64 p <- vm_ptr_of(h);
+    $var: ptr tr <- vm_tt_find(h);
+    $var: ptr base <- vm_p(vm_row_phys(tr));
+    vm_mem_zero(base, 24 + nb * 8 + payload);
+    vm_wr(base, 0, count); vm_wr(base, 8, bits); vm_wr(base, 16, block);
+    $var: int64 b <- 0;
+    $while (b < nb) { vm_wr(base, 24 + b * 8, 1000000); b <- b + 1; }
+    vm_note_write(vm_rd(tr, TR_TIER), vm_row_phys(tr), 24 + nb * 8 + payload);
+    $ret h;
+}
+$fn: vm_quant_set_scale(int64 h, int64 block, int64 scale_micro) -> int64 {
+    $var: ptr tr <- vm_tt_find(h);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $var: ptr base <- vm_p(vm_row_phys(tr));
+    $var: int64 nb <- (vm_rd(base, 0) + vm_rd(base, 16) - 1) / vm_rd(base, 16);
+    $if (block < 0 || block >= nb || scale_micro < 1) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    vm_wr(base, 24 + block * 8, scale_micro);
+    $ret 0;
+}
+$fn: vm_quant_put(int64 h, int64 i, int64 v) -> int64 {
+    $var: ptr tr <- vm_tt_find(h);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $var: ptr base <- vm_p(vm_row_phys(tr));
+    $var: int64 count <- vm_rd(base, 0);
+    $var: int64 bits <- vm_rd(base, 8);
+    $if (i < 0 || i >= count) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    $var: int64 mask <- (1 <&s bits) - 1;
+    $if (v < 0 || v > mask) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    $var: int64 nb <- (count + vm_rd(base, 16) - 1) / vm_rd(base, 16);
+    $var: ptr pay <- base + 24 + nb * 8;
+    $var: int64 bit <- i * bits;
+    $var: int64 k <- 0;
+    $while (k < bits) {
+        $var: int64 pos <- bit + k;
+        $var: int64 by <- vm_u8(pay + pos / 8);
+        $var: int64 sh <- pos % 8;
+        $if (((v >&s k) & 1) == 1) { by <- by | (1 <&s sh); } $else { by <- by & (255 - (1 <&s sh)); }
+        store_u8(pay + pos / 8, by as uint8);
+        k <- k + 1;
+    }
+    vm_note_write(vm_rd(tr, TR_TIER), vm_row_phys(tr) + 24 + nb * 8 + (bit / 8), (bits + 7) / 8 + 1);
+    $ret 0;
+}
+$fn: vm_quant_get(int64 h, int64 i) -> int64 {
+    $var: ptr tr <- vm_tt_find(h);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $var: ptr base <- vm_p(vm_row_phys(tr));
+    $var: int64 count <- vm_rd(base, 0);
+    $var: int64 bits <- vm_rd(base, 8);
+    $if (i < 0 || i >= count) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    $var: int64 nb <- (count + vm_rd(base, 16) - 1) / vm_rd(base, 16);
+    $var: ptr pay <- base + 24 + nb * 8;
+    $var: int64 bit <- i * bits;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $while (k < bits) {
+        $var: int64 pos <- bit + k;
+        $if (((vm_u8(pay + pos / 8) >&s (pos % 8)) & 1) == 1) { v <- v | (1 <&s k); }
+        k <- k + 1;
+    }
+    $ret v;
+}
+# the dequantized value in millionths: (code - middle) * scale of its block / middle
+$fn: vm_quant_value(int64 h, int64 i) -> int64 {
+    $var: int64 q <- vm_quant_get(h, i);
+    $if (q < 0) { $ret q; }
+    $var: ptr tr <- vm_tt_find(h);
+    $var: ptr base <- vm_p(vm_row_phys(tr));
+    $var: int64 mid <- (1 <&s (vm_rd(base, 8) - 1));
+    $var: int64 scale <- vm_rd(base, 24 + (i / vm_rd(base, 16)) * 8);
+    $ret (q - mid) * scale / mid;
+}
+# the state of an optimizer in blocks: only a few are resident in dram, the others rest in the compressed tier; touching a block brings it up and sends the least recently used one down
+$fn: vm_paged_new(int64 tenant, int64 blocks, int64 block_bytes, int64 resident_max) -> int64 {
+    $if (blocks < 1 || blocks > 1024 || resident_max < 1) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: int64 idx <- vm_alloc(tenant, 16 + blocks * 24, 2, 16);
+    $if (idx < 0) { $ret idx; }
+    $var: ptr base <- vm_p(vm_row_phys(vm_tt_find(idx)));
+    vm_mem_zero(base, 16 + blocks * 24);
+    vm_wr(base, 0, blocks); vm_wr(base, 8, resident_max);
+    $var: int64 i <- 0;
+    $while (i < blocks) {
+        $var: int64 b <- vm_alloc(tenant, block_bytes, 2, 16);
+        $if (b < 0) { $ret b; }
+        vm_wr(base, 16 + i * 24, b);
+        i <- i + 1;
+    }
+    $ret idx;
+}
+$fn: vm_paged_touch(int64 tenant, int64 ps, int64 block, int64 now) -> int64 {
+    $var: ptr base <- vm_p(vm_row_phys(vm_tt_find(ps)));
+    $var: int64 blocks <- vm_rd(base, 0);
+    $if (block < 0 || block >= blocks) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    $var: int64 hnd <- vm_rd(base, 16 + block * 24);
+    $var: ptr tr <- vm_tt_find(hnd);
+    $if (vm_rd(tr, TR_TIER) != VM_T2_DRAM || vm_row_has(tr, VM_F_COMPRESSED)) {
+        $var: int64 r <- vmem_migrate(tenant, hnd, VM_T2_DRAM);
+        $if (r < 0) { $ret r; }
+    }
+    vm_wr(base, 16 + block * 24 + 8, now);
+    vm_wr(base, 16 + block * 24 + 16, 1);
+    # evict: count the resident, send the oldest down while there are too many
+    $var: int64 guard <- 0;
+    $while (guard < blocks) {
+        $var: int64 res <- 0; $var: int64 oldest <- 0 - 1; $var: int64 oldest_t <- 0x7FFFFFFFFFFFFFFF;
+        $var: int64 j <- 0;
+        $while (j < blocks) {
+            $if (vm_rd(base, 16 + j * 24 + 16) == 1) {
+                res <- res + 1;
+                $if (j != block && vm_rd(base, 16 + j * 24 + 8) < oldest_t) { oldest_t <- vm_rd(base, 16 + j * 24 + 8); oldest <- j; }
+            }
+            j <- j + 1;
+        }
+        $if (res <= vm_rd(base, 8) || oldest < 0) { $break; }
+        $var: int64 vh <- vm_rd(base, 16 + oldest * 24);
+        vmem_migrate(tenant, vh, VM_T4_ZRAM);
+        vm_wr(base, 16 + oldest * 24 + 16, 0);
+        guard <- guard + 1;
+    }
+    $ret hnd;
+}
+$fn: vm_paged_resident(int64 ps) -> int64 {
+    $var: ptr base <- vm_p(vm_row_phys(vm_tt_find(ps)));
+    $var: int64 n <- 0; $var: int64 j <- 0;
+    $while (j < vm_rd(base, 0)) { $if (vm_rd(base, 16 + j * 24 + 16) == 1) { n <- n + 1; } j <- j + 1; }
+    $ret n;
+}
