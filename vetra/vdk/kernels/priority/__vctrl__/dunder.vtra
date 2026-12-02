@@ -8,11 +8,117 @@ $privilege: ring0;
 # Nothing blocks; every answer is a typed value or a registry error.
 # ============================================================================
 $import: ./kernel;
-$import: ./port::{ vctrl_entry, vctrl_published, vctrl_out };
+$import: ./port::{ vctrl_entry, vctrl_published, vctrl_out, vctrl_out2 };
 $import: ../registry::{ DunderError };
 
 $var: int64 vctrl_dispatches <- 0;
 $var: int64 vctrl_refused <- 0;
+
+# ---- the placement family of the kernel word (lifecycle operations 6 and 7): place a work node, verify an order, and the small calls of the older interface
+$var: Arr[Decision:16] dring;
+$var: int64 dring_n <- 0;
+$fn: place_try(wid: int64, hint: int64, ds: &mut Arr[Decision:64]) -> int64 {
+    $var: WorkNode n;
+    n.work_id <- 0;
+    n.fn_hash <- wid;
+    n.kind <- KIND_KERNEL;
+    n.klass <- WC_DATA_PARALLEL | WC_COMPUTE_BOUND;
+    n.elems <- 1048576;
+    n.mflops <- 1000;
+    n.bytes_in <- 4194304;
+    n.bytes_out <- 4194304;
+    n.nacc <- 0;
+    n.ndeps <- 0;
+    n.lane <- LANE_P1;
+    n.hint_kind <- hint;
+    n.hint_dev <- 0;
+    n.hint_strict <- 1;
+    n.deadline_ns <- 0;
+    n.req_caps <- 0;
+    n.task_group <- 0;
+    n.shape_bucket <- 0;
+    n.compilable <- 1;
+    n.code_ready_mask <- 0 - 1;
+    n.saved_bytes <- 0;
+    n.recompute_mflops <- 0;
+    n.task_cap <- 0;
+    $var: int64 slot <- ctl.submit_node(&n);
+    $if (slot < 0) { $ret ERR_UC_QUEUE_FULL; }
+    $var: Arr[int64:64] idx;
+    idx[0] <- slot;
+    $var: int64 r <- ctl.decide(ctl.auth_lo, ctl.auth_hi, &idx, 1, ds);
+    $if (r != 1 || ds[0].status != 0 || ds[0].device < 0) { $ret ERR_UC_NO_PLACEMENT; }
+    $ret 0;
+}
+# sub 0 place (arg0 work id, arg1 bits 8.. the telemetry: prefer, gpu available, gpu load, vram used, dram used), 1 command, 2 report, 3 device event,
+# 4 residency, 5 error trigger; the answers go to the two out slots
+$fn: place_family(sub: int64, a0: uint64, a1: uint64, out: &mut uint64, out2: &mut uint64) -> int64 {
+    $if (sub == 0) {
+        $var: int64 fl <- (a1 >&s 8) as int64;
+        $var: int64 prefer <- fl & 1;
+        $var: int64 avail <- (fl >&s 1) & 1;
+        $var: int64 gl <- (fl >&s 8) & 255;
+        $var: int64 vr <- (fl >&s 16) & 255;
+        $var: int64 dr <- (fl >&s 24) & 255;
+        $var: Arr[Decision:64] ds;
+        $var: int64 r <- ERR_UC_NO_PLACEMENT;
+        $if (prefer == 1 && avail == 1 && gl < 90 && vr < 92) { r <- place_try(a0 as int64, HINT_GPU, &mut ds); }
+        $if (r != 0) { r <- place_try(a0 as int64, HINT_CPU, &mut ds); }
+        $if (r != 0) { $ret 1; }
+        $var: int64 dev <- ds[0].device;
+        $var: int64 pool <- 0;
+        $var: int64 tier <- 2;
+        $if (ctl.dev[dev].caps.klass == CLASS_GPU_KERNEL) { pool <- 1; tier <- 1; }
+        $if (ctl.dev[dev].caps.klass == CLASS_GRAPH_ACCEL || ctl.dev[dev].caps.klass == CLASS_IN_CORE_ACCEL) { pool <- 2; tier <- 2; }
+        $if (pool == 0 && dr >= 90) { tier <- 3; }
+        dring[dring_n % 16] <- ds[0];
+        dring_n <- dring_n + 1;
+        *out <- (pool as uint64) | ((tier as uint64) <&s 4) | ((ds[0].seq as uint64) <&s 8);
+        *out2 <- ds[0].sig_lo;
+        $ret 0;
+    }
+    $if (sub == 1) { ctl.n.commands <- ctl.n.commands + 1; *out <- a0 ^ (a1 >&s 8); $ret 0; }
+    $if (sub == 2) {
+        *out <- ((ctl.n.signed_count as uint64) <&s 48) | (((ctl.n.rejected as uint64) & 65535) <&s 32) | (((ctl.n.commands as uint64) & 65535) <&s 16) | ((ctl.n.events as uint64) & 65535);
+        $ret 0;
+    }
+    $if (sub == 3) {
+        $var: int64 dv <- a0 as int64;
+        $var: int64 ev <- (a1 >&s 8) as int64;
+        $if (dv < 0 || dv >= ctl.ndev) { $ret 1; }
+        $var: int64 rc <- ctl.device_event(ctl.auth_lo, ctl.auth_hi, dv, ev, 0);
+        *out <- ctl.n.events as uint64;
+        $if (rc != 0) { $ret 1; }
+        $ret 0;
+    }
+    $if (sub == 4) {
+        $var: ResView rv;
+        $var: int64 rq <- ctl.residency_query(ctl.auth_lo, ctl.auth_hi, (a0 & 4294967295) as int64, &mut rv);
+        $if (rq != 0) { *out <- (a0 >&s 60) & 7; $ret 0; }
+        $var: uint64 t <- 2;
+        $if (rv.nrepl > 0) { t <- rv.tier[0] as uint64; }
+        *out <- t;
+        $ret 0;
+    }
+    $if (sub == 5) {
+        $var: int64 row <- (2 <&s 12) | (1 <&s 4) | 1;
+        ctl.error_row(ctl.auth_lo, ctl.auth_hi, (a0 & 65535) as int64, row, 0 - 1);
+        *out <- ctl.n.errors_seen as uint64;
+        $ret 0;
+    }
+    $ret 1;
+}
+# verify an order by its number and signature against the controller's own record and tag
+$fn: verify_order_entry(seq: uint64, sig: uint64) -> int64 {
+    $for (i in 0..16) {
+        $if (i < dring_n && dring[i].seq as uint64 == seq) {
+            $if (dring[i].sig_lo != sig) { $ret 3; }
+            $if (ctl.verify_decision(&dring[i], ctl.epoch) != 0) { $ret 3; }
+            $ret 0;
+        }
+    }
+    $ret 1;
+}
 # the answer of one query as a status (0 ok, 1 unregistered, 2 normal usage violation) and a value
 $fn: vctrl_query(word64: uint64, arg0: uint64, arg1: uint64, out: &mut uint64) -> int64 {
     $var: int64 cls <- ((word64 >&s 56) & 0xFF) as int64;
@@ -30,6 +136,8 @@ $fn: vctrl_query(word64: uint64, arg0: uint64, arg1: uint64, out: &mut uint64) -
     $if (op == 2) { *out <- ctl.repl_state_of(arg0 as int64, arg1 as int64) as uint64; $ret 0; }
     $if (op == 3) { *out <- ctl.check_invariants() as uint64; $ret 0; }
     $if (op == 4) { *out <- ((ctl.member_epoch as uint64) <&s 32) | ((ctl.ndev as uint64) <&s 16) | ((ctl.tick as uint64) & 0xFFFF); $ret 0; }
+    $if (op == 6) { $ret place_family((arg1 & 255) as int64, arg0, arg1, out, &mut vctrl_out2); }
+    $if (op == 7) { $ret verify_order_entry(arg0, arg1); }
     $if (op == 5) {
         $var: int64 p <- arg0 as int64;
         $if (!ctl.party_ok(p)) { $ret 1; }

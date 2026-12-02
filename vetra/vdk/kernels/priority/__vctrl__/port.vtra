@@ -10,33 +10,177 @@ $import: ../registry::{ DunderError, Phase0DunderRegistry, Phase0DunderEntry };
 $var: $fn(uint64, uint64, uint64) -> int64 vctrl_entry;
 $var: int64 vctrl_published <- 0;
 $var: uint64 vctrl_out <- 0;
+$var: uint64 vctrl_out2 <- 0;
+
+# ---- the types of the placement interface (what the priority facade and the fabric import) -------------------------------------------------------------------
+$enum: ComputePool : uint8 {
+    CpuPool = 0,
+    GpuQueue = 1,
+    NpuMpuQueue = 2
+}
+$enum: MemoryTierHint : uint8 {
+    Tier0Cache   = 0,
+    Tier1Vram    = 1,
+    Tier2Dram    = 2,
+    Tier3Cxl     = 3,
+    Tier4Zram    = 4,
+    Tier5Storage = 5
+}
+$struct: DeviceTelemetry {
+    uint8 cpu_load_pct;
+    uint8 gpu_load_pct;
+    uint8 vram_used_pct;
+    uint8 dram_used_pct;
+    bool  gpu_available;
+    bool  npu_available;
+}
+# an order as the caller sees it: the signature is the controller's own tag (the low word); only verify_order says whether it holds
+$struct: PlacementOrder {
+    uint64         order_id;
+    uint64         work_node_id;
+    ComputePool    target_pool;
+    MemoryTierHint target_tier;
+    uint64         epoch_salt;
+    uint64         signature;
+    bool           rejected;
+}
+# a local identifier of an order for logs (NOT a signature: the authority is the controller's keyed tag, checked by verify_order)
+$fn: sign_placement_order(order_id: uint64, work_node_id: uint64, pool: ComputePool, tier: MemoryTierHint, epoch_salt: uint64) -> uint64 {
+    $var: uint64 h <- order_id ^ (work_node_id <&s 17) ^ (((pool as uint64) <&s 8) | (tier as uint64)) ^ (epoch_salt <&s 29);
+    $if (h == 0) { h <- 1; }
+    $ret h;
+}
+$const: str vctrl_placement_fsm <- "placement_fsm";
 
 $struct: VctrlKernel {
-    int64 dispatches;
-    int64 refused;
+    bool   bound;
+    uint64 epoch_salt;
+    uint64 next_order_id;
+    uint64 issued_count;
+    uint64 rejected_count;
+    uint64 command_count;
+    uint64 event_count;
+    uint64 error_trigger_mask;
+    uint64 residency_probes;
+}
+
+# one call of the published entry: the status (0 ok, 1 unregistered, 2 normal usage violation, 3 order rejected) and the two out slots
+$fn: vctrl_call(op: uint64, a0: uint64, a1: uint64) -> int64 {
+    $if (vctrl_published == 0) { $ret 2; }
+    $var: $fn(uint64, uint64, uint64) -> int64 f <- vctrl_entry;
+    $ret f((3 <&s 56) | (op <&s 50) | 0x0104, a0, a1);
+}
+$fn: vctrl_status_error(st: int64) -> DunderError {
+    $if (st == 1) { $ret DunderError::E_UNREGISTERED_DUNDER; }
+    $if (st == 3) { $ret DunderError::E_VCTRL_ORDER_REJECTED; }
+    $ret DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION;
 }
 
 $impl: VctrlKernel {
-    $fn: bootstrap_singleton(reg: Phase0DunderRegistry, csprng_salt: uint64) -> Result[VctrlKernel, DunderError] {
+    $fn: bootstrap_singleton(reg: Phase0DunderRegistry, epoch_salt: uint64) -> Result[VctrlKernel, DunderError] {
         $match: reg.bind_singleton("__vctrl__", true) {
             Result[Phase0DunderEntry, DunderError]::Err(e) => { $ret Result[VctrlKernel, DunderError]::Err(e); },
             Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
         }
         $if (vctrl_published == 0) { $ret Result[VctrlKernel, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
         $var: VctrlKernel k;
-        k.dispatches <- 0;
-        k.refused <- 0;
+        k.bound <- true;
+        k.epoch_salt <- epoch_salt;
+        k.next_order_id <- 1;
+        k.issued_count <- 0;
+        k.rejected_count <- 0;
+        k.command_count <- 0;
+        k.event_count <- 0;
+        k.error_trigger_mask <- 0;
+        k.residency_probes <- 0;
         $ret Result[VctrlKernel, DunderError]::Ok(k);
     }
     # the kernel word: the classifier 0x03 word with the lifecycle operation; arg0 and arg1 as the operation needs them (see dunder.vtra)
     $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
-        $if (vctrl_published == 0) { $cslf.refused <- $cslf.refused + 1; $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
+        $if (vctrl_published == 0) { $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
         $var: $fn(uint64, uint64, uint64) -> int64 f <- vctrl_entry;
         $var: int64 st <- f(word64, arg0, arg1);
-        $cslf.dispatches <- $cslf.dispatches + 1;
         $if (st == 0) { $ret Result[uint64, DunderError]::Ok(vctrl_out); }
-        $cslf.refused <- $cslf.refused + 1;
-        $if (st == 1) { $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER); }
-        $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+        $ret Result[uint64, DunderError]::Err(vctrl_status_error(st));
     }
+    # the controller decides: its own cost model, the telemetry only says whether the accelerator may be used; the order carries the controller's tag
+    $fn: decide_and_sign($cslf, work_node_id: uint64, prefer_gpu: bool, tel: DeviceTelemetry) -> Result[PlacementOrder, DunderError] {
+        $if (!$cslf.bound) { $ret Result[PlacementOrder, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
+        $var: uint64 fl <- 0;
+        $if (prefer_gpu) { fl <- fl | 1; }
+        $if (tel.gpu_available) { fl <- fl | 2; }
+        fl <- fl | ((tel.gpu_load_pct as uint64) <&s 8) | ((tel.vram_used_pct as uint64) <&s 16) | ((tel.dram_used_pct as uint64) <&s 24);
+        $var: int64 st <- vctrl_call(6, work_node_id, (fl <&s 8));
+        $if (st != 0) { $ret Result[PlacementOrder, DunderError]::Err(vctrl_status_error(st)); }
+        $var: ComputePool pool <- ComputePool::CpuPool;
+        $var: uint64 pv <- vctrl_out & 15;
+        $if (pv == 1) { pool <- ComputePool::GpuQueue; }
+        $if (pv == 2) { pool <- ComputePool::NpuMpuQueue; }
+        $var: MemoryTierHint tier <- MemoryTierHint::Tier2Dram;
+        $var: uint64 tv <- (vctrl_out >&s 4) & 15;
+        $if (tv == 1) { tier <- MemoryTierHint::Tier1Vram; }
+        $if (tv == 3) { tier <- MemoryTierHint::Tier3Cxl; }
+        $var: uint64 oid <- vctrl_out >&s 8;
+        $cslf.next_order_id <- $cslf.next_order_id + 1;
+        $cslf.issued_count <- $cslf.issued_count + 1;
+        $ret Result[PlacementOrder, DunderError]::Ok(PlacementOrder {
+            order_id:     oid,
+            work_node_id: work_node_id,
+            target_pool:  pool,
+            target_tier:  tier,
+            epoch_salt:   $cslf.epoch_salt,
+            signature:    vctrl_out2,
+            rejected:     false
+        });
+    }
+    $fn: verify_order($cslf, order: PlacementOrder) -> Result[bool, DunderError] {
+        $if (order.rejected) { $cslf.rejected_count <- $cslf.rejected_count + 1; $ret Result[bool, DunderError]::Err(DunderError::E_VCTRL_ORDER_REJECTED); }
+        $var: int64 st <- vctrl_call(7, order.order_id, order.signature);
+        $if (st != 0) { $cslf.rejected_count <- $cslf.rejected_count + 1; $ret Result[bool, DunderError]::Err(DunderError::E_VCTRL_ORDER_REJECTED); }
+        $ret Result[bool, DunderError]::Ok(true);
+    }
+    $fn: route($cslf, work_node_id: uint64, target_pool: ComputePool) -> Result[PlacementOrder, DunderError] {
+        $var: DeviceTelemetry tel;
+        tel.cpu_load_pct <- 0;
+        tel.gpu_load_pct <- 0;
+        tel.vram_used_pct <- 0;
+        tel.dram_used_pct <- 0;
+        tel.gpu_available <- target_pool == ComputePool::GpuQueue;
+        tel.npu_available <- false;
+        $ret $cslf.decide_and_sign(work_node_id, target_pool == ComputePool::GpuQueue, tel);
+    }
+    $fn: command($cslf, cmd_id: uint16, arg0: uint64) -> Result[uint64, DunderError] {
+        $if (!$cslf.bound) { $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
+        $var: int64 st <- vctrl_call(6, arg0, 1 | ((cmd_id as uint64) <&s 8));
+        $if (st != 0) { $ret Result[uint64, DunderError]::Err(vctrl_status_error(st)); }
+        $cslf.command_count <- $cslf.command_count + 1;
+        $ret Result[uint64, DunderError]::Ok(vctrl_out);
+    }
+    $fn: residency_query($cslf, logical_vaddr: uint64) -> Result[uint64, DunderError] {
+        $if (!$cslf.bound) { $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
+        $var: int64 st <- vctrl_call(6, logical_vaddr, 4);
+        $if (st != 0) { $ret Result[uint64, DunderError]::Err(vctrl_status_error(st)); }
+        $cslf.residency_probes <- $cslf.residency_probes + 1;
+        $ret Result[uint64, DunderError]::Ok(vctrl_out);
+    }
+    $fn: report($cslf) -> uint64 {
+        $var: int64 st <- vctrl_call(6, 0, 2);
+        $if (st != 0) { $ret 0; }
+        $ret vctrl_out;
+    }
+    $fn: device_event($cslf, dev_id: uint32, evt_code: uint16) -> Result[bool, DunderError] {
+        $if (!$cslf.bound) { $ret Result[bool, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
+        $var: int64 st <- vctrl_call(6, dev_id as uint64, 3 | ((evt_code as uint64) <&s 8));
+        $if (st != 0) { $ret Result[bool, DunderError]::Err(vctrl_status_error(st)); }
+        $cslf.event_count <- $cslf.event_count + 1;
+        $ret Result[bool, DunderError]::Ok(true);
+    }
+    $fn: handle_error_trigger($cslf, err_code: uint16, trigger_mask: uint8) -> Result[bool, DunderError] {
+        $if ((trigger_mask & 2) == 0) { $ret Result[bool, DunderError]::Ok(false); }
+        $var: int64 st <- vctrl_call(6, err_code as uint64, 5);
+        $if (st != 0) { $ret Result[bool, DunderError]::Err(vctrl_status_error(st)); }
+        $cslf.error_trigger_mask <- $cslf.error_trigger_mask | ((1 as uint64) <&s ((err_code & 63) as uint64));
+        $ret Result[bool, DunderError]::Ok(true);
+    }
+    $fn: trigger_target_mask($cslf) -> uint8 { $ret 2; }
 }
