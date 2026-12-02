@@ -49,6 +49,7 @@ $fn: vm_row_bytes(ptr tr, ptr dst) -> int64 {
         $var: int64 r <- st_decode(vm_p(vm_row_phys(tr)), flen, dst, len);
         $if (r < 0) { $ret r; }
         $if (r != len) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+        vm_ov_apply(vm_rd(tr, TR_ID), dst, 0, len);
         $ret 0;
     }
     $if (vm_row_has(tr, VM_F_DELTA)) {
@@ -112,6 +113,7 @@ $fn: vm_materialize(int64 id) -> int64 {
     $var: int64 was_shared <- 0;
     $if (vm_row_has(tr, VM_F_SHARED_VIEW) || was_delta == 1) { was_shared <- 1; }
     $if (was_shared == 1) { vm_unlink_origin(tr); }
+    $if (vm_row_has(tr, VM_F_COMPRESSED)) { vm_overlay_drop(id); }
     $if (vm_row_has(tr, VM_F_COMPRESSED) || was_delta == 1) { vm_row_drop_storage(tr); }
     vm_row_set_phys(tr, np);
     vm_wr(tr, TR_TIER, ntier);
@@ -182,12 +184,16 @@ $fn: vm_touch(int64 ptrval, int64 size, int64 write) -> int64 {
 $fn: vm_set_status(int64 r) -> void { vm_access_status <- r; }
 # reads n bytes at the pointer into dst; shared and delta objects are read without a copy of their own
 $fn: vmem_read(int64 ptrval, ptr dst, int64 n) -> int64 {
+    $var: int64 ov <- vm_overlay_try_read(ptrval, dst, n);
+    $if (ov != 0) { $if (ov < 0) { $ret ov; } $ret 0; }
     $var: int64 r <- vm_touch(ptrval, n, 0);
     $if (r < 0) { $ret r; }
     vm_mem_copy(dst, vm_p(r), n);
     $ret 0;
 }
 $fn: vmem_write(int64 ptrval, ptr src, int64 n) -> int64 {
+    $var: int64 ow <- vm_overlay_try_write(ptrval, src, n);
+    $if (ow != 0) { $if (ow < 0) { $ret ow; } $ret 0; }
     $var: int64 r <- vm_touch(ptrval, n, 1);
     $if (r < 0) { $ret r; }
     vm_mem_copy(vm_p(r), src, n);
@@ -715,7 +721,7 @@ $fn: vm_demote(int64 id, int64 target) -> int64 {
     $if (tmp as int64 == 0 || frame as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
     $var: int64 r <- vm_row_bytes(tr, tmp);
     $if (r < 0) { st_tmp_free(tmp, len + 16); st_tmp_free(frame, fcap); $ret r; }
-    $var: int64 fl <- st_compress_auto(tmp, len, frame, fcap, ST_FLAG_CHECKSUM);
+    $var: int64 fl <- st_select(tmp, len, DT_BYTE, 1, 0, GOAL_BALANCED, 0, 1, 0, frame, fcap);
     st_secure_free(tmp, len + 16);
     $if (fl < 0) { st_tmp_free(frame, fcap); $ret fl; }
     $var: int64 nb2 <- vm_tier_alloc(target, fl, 8, 0);
@@ -1452,6 +1458,7 @@ $fn: vmem_tier_stats(int64 t, ptr out) -> int64 {
 # ---------------------------------------------------------------------------
 $fn: vm_engine_init() -> void {
     vm_op_compact_tier <- vm_compact_tier_impl;
+    vm_overlay_hook_install(vm_overlay_drop);
     vm_hook_retire_install(vm_retire_page_impl);
     vm_tmr_commit();
 }
@@ -1786,6 +1793,7 @@ $fn: vm_tick(int64 now_ms) -> int64 {
     vm_ebr_advance();
     $if (vm_rd(c, VC_AUX + VA_QUIESCE) == 0) {
         acted <- acted + vm_pump(16);
+        acted <- acted + vm_overlay_pump(4);
         $var: int64 t <- 0;
         $while (t < VM_TIER_COUNT) { acted <- acted + vm_budget_manage(t, now_ms); t <- t + 1; }
         $if (now_ms - vm_rd(c, VC_AUX + 368) >= 100) {
@@ -2015,7 +2023,7 @@ $fn: vm_checkpoint_tenant(int64 tenant, int64 mode) -> int64 {
             st_tmp_free(tmp, len + 16);
         }
         vm_wr(rec, 0, vm_rd(r, TR_ID)); vm_wr(rec, 8, vm_rd(r, TR_LOGICAL)); vm_wr(rec, 16, len);
-        vm_wr(rec, 24, vm_rd(r, TR_FLAGS) & (0 - 1 - (VM_F_PINNED | VM_F_MIGRATING | VM_F_DIRTY | VM_F_COMPRESSED | VM_F_DELTA | VM_F_SHARED_VIEW | VM_F_ORIGIN_SHARED | VM_F_FREED)));
+        vm_wr(rec, 24, vm_rd(r, TR_FLAGS) & (0 - 1 - (VM_F_PINNED | VM_F_MIGRATING | VM_F_DIRTY | VM_F_COMPRESSED | VM_F_DELTA | VM_F_SHARED_VIEW | VM_F_ORIGIN_SHARED | VM_F_FREED | VM_F_OVERLAY)));
         vm_wr(rec, 32, vm_rd(r, TR_TENANT)); vm_wr(rec, 40, vm_row_align(r)); vm_wr(rec, 48, vm_rd(r, TR_COLOUR));
         vm_wr(rec, 56, kind); vm_wr(rec, 64, origin); vm_wr(rec, 72, un); vm_wr(rec, 80, flen); vm_wr(rec, 88, vm_rd(r, TR_EPOCH));
         pos <- pos + CK_REC + flen;
@@ -3813,3 +3821,192 @@ $fn: vm_view_abort(int64 s, ptr scratch) -> int64 {
     vm_secure_zero(scratch, vm_rd(v, s * 32 + 16));
     $ret 0;
 }
+
+# ---------------------------------------------------------------------------
+# the write log of a compressed handle (docs/platform/vvm/21 Section 7): frames are immutable; a write to a scan capable frame is kept in a log of at most 64 entries of at most
+# 64 bytes, reads merge the log over the decoded bytes, and a merge re-encodes into a fresh blob and flips it in (state 1 building, state 2 flipped: crash safe in both)
+# ---------------------------------------------------------------------------
+$const: int64 OV_LOGS <- 256;
+$const: int64 OV_SIZE <- 5248;
+$const: int64 OV_ENTRIES <- 64;
+$const: int64 OV_ENTRY <- 80;
+$fn: vm_ov_pool() -> ptr {
+    $var: ptr c <- vm_ctl();
+    $var: int64 b <- vm_rd(c, VC_AUX + 528);
+    $if (b == 0) { b <- vm_map_chain(OV_LOGS * OV_SIZE) as int64; vm_wr(c, VC_AUX + 528, b); }
+    $ret vm_p(b);
+}
+$fn: vm_ov_find(int64 id) -> ptr {
+    $var: ptr p <- vm_ov_pool();
+    $var: int64 i <- 0;
+    $while (i < OV_LOGS) {
+        $var: ptr l <- p + i * OV_SIZE;
+        $if (vm_rd(l, 0) == id && id != 0) { $ret l; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+$fn: vm_ov_new(int64 id) -> ptr {
+    $var: ptr p <- vm_ov_pool();
+    $var: int64 i <- 0;
+    $while (i < OV_LOGS) {
+        $var: ptr l <- p + i * OV_SIZE;
+        $if (vm_rd(l, 0) == 0) { vm_mem_zero(l, OV_SIZE); vm_wr(l, 0, id); $ret l; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+# lays the entries of the log over buf, which holds the bytes [buf_off, buf_off + buf_len) of the handle; a log whose merge already flipped is not applied (the frame holds it)
+$fn: vm_ov_apply(int64 id, ptr buf, int64 buf_off, int64 buf_len) -> void {
+    $var: ptr l <- vm_ov_find(id);
+    $if (l as int64 == 0 || vm_rd(l, 16) == 2) { $ret; }
+    $var: int64 k <- 0;
+    $while (k < vm_rd(l, 8)) {
+        $var: ptr e <- l + 64 + k * OV_ENTRY;
+        $var: int64 off <- vm_rd(e, 0);
+        $var: int64 len <- vm_rd(e, 8);
+        $var: int64 lo <- vm_max(off, buf_off);
+        $var: int64 hi <- vm_min(off + len, buf_off + buf_len);
+        $if (hi > lo) { vm_mem_copy(buf + (lo - buf_off), e + 16 + (lo - off), hi - lo); }
+        k <- k + 1;
+    }
+}
+$fn: vm_overlay_drop(int64 id) -> int64 {
+    $var: ptr l <- vm_ov_find(id);
+    $if (l as int64 != 0) { vm_secure_zero(l, OV_SIZE); }
+    $ret 0;
+}
+# a write to a compressed handle: 1 when the log took it, 0 when the ordinary path must handle it (not compressed, not scan capable, log full, more than a quarter changed, or an error the ordinary path reports)
+$fn: vm_overlay_try_write(int64 ptrval, ptr src, int64 n) -> int64 {
+    $var: ptr row <- vm_row_of_ptr(ptrval);
+    $if (row as int64 == 0 || n <= 0 || !vm_row_has(row, VM_F_COMPRESSED)) { $ret 0; }
+    $if (vm_row_has(row, VM_F_SECRET) || vm_row_has(row, VM_F_FROZEN)) { $ret 0; }
+    $if (!st_codec_scan(vm_u8(vm_p(vm_row_phys(row)) + 5))) { $ret 0; }
+    $var: int64 chk <- vm_ad_translate(ptrval, n, 1);
+    $if (chk != VM_NEEDS_PROMOTE) { $ret 0; }
+    $var: int64 id <- vm_rd(row, TR_ID);
+    $var: ptr l <- vm_ov_find(id);
+    $var: int64 chunks <- (n + 63) / 64;
+    $var: int64 count <- 0;
+    $var: int64 changed <- 0;
+    $if (l as int64 != 0) {
+        $if (vm_rd(l, 16) != 0) { $ret 0; }
+        count <- vm_rd(l, 8); changed <- vm_rd(l, 24);
+    }
+    $if (count + chunks > OV_ENTRIES || (changed + n) * 4 > vm_rd(row, TR_LEN)) { $ret 0; }
+    $if (l as int64 == 0) { l <- vm_ov_new(id); }
+    $if (l as int64 == 0) { $ret 0; }
+    $var: int64 off <- vm_ptr_offset(ptrval) - vm_rd(row, TR_LOGICAL);
+    $var: int64 done <- 0;
+    $while (done < n) {
+        $var: int64 take <- vm_min(64, n - done);
+        $var: ptr e <- l + 64 + vm_rd(l, 8) * OV_ENTRY;
+        vm_wr(e, 0, off + done); vm_wr(e, 8, take);
+        vm_mem_copy(e + 16, src + done, take);
+        vm_wr(l, 8, vm_rd(l, 8) + 1);
+        done <- done + take;
+    }
+    vm_wr(l, 24, changed + n);
+    vm_row_flag_set(row, VM_F_OVERLAY);
+    vm_row_commit(row);
+    $ret 1;
+}
+# a read of a compressed handle that has a log: the decoded frame with the log over it, no promotion; 1 when served, 0 when the ordinary path serves it
+$fn: vm_overlay_try_read(int64 ptrval, ptr dst, int64 n) -> int64 {
+    $var: ptr row <- vm_row_of_ptr(ptrval);
+    $if (row as int64 == 0 || n <= 0 || !vm_row_has(row, VM_F_OVERLAY) || !vm_row_has(row, VM_F_COMPRESSED)) { $ret 0; }
+    $var: int64 chk <- vm_ad_translate(ptrval, n, 0);
+    $if (chk != VM_NEEDS_PROMOTE) { $ret 0; }
+    $var: int64 len <- vm_rd(row, TR_LEN);
+    $var: ptr tmp <- st_tmp(len + 16);
+    $if (tmp as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 rb <- vm_row_bytes(row, tmp);
+    $if (rb >= 0) { vm_mem_copy(dst, tmp + (vm_ptr_offset(ptrval) - vm_rd(row, TR_LOGICAL)), n); }
+    vm_secure_zero(tmp, vm_min(len, 65536));
+    st_tmp_free(tmp, len + 16);
+    $if (rb < 0) { $ret rb; }
+    $ret 1;
+}
+$fn: vm_ov_crash_set(int64 stage) -> void { vm_wr(vm_gate_block(), 32, stage); }
+# merges the log into a fresh frame: build (state 1, nothing visible), flip (state 2, the frame holds the log), clear; the crash stage of a test stops it after the build or after the flip
+$fn: vm_overlay_merge(int64 id) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $var: ptr l <- vm_ov_find(id);
+    $if (tr as int64 == 0 || l as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $if (vm_rd(l, 16) != 0) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $if (!vm_row_has(tr, VM_F_COMPRESSED)) { vm_overlay_drop(id); $ret 0; }
+    $var: int64 len <- vm_rd(tr, TR_LEN);
+    $var: int64 tier <- vm_rd(tr, TR_TIER);
+    vm_wr(l, 16, 1);
+    $var: ptr tmp <- st_tmp(len + 16);
+    $var: int64 fcap <- len + 70000;
+    $var: ptr frame <- st_tmp(fcap);
+    $if (tmp as int64 == 0 || frame as int64 == 0) { vm_wr(l, 16, 0); $ret vm_fail(VM_E_CMP_QUOTA); }
+    $var: int64 r <- vm_row_bytes(tr, tmp);
+    $var: int64 fl <- r;
+    $if (r >= 0) { fl <- st_select(tmp, len, DT_BYTE, 1, 0, GOAL_BALANCED, 0, 1, 0, frame, fcap); }
+    st_secure_free(tmp, len + 16);
+    $if (fl < 0) { st_tmp_free(frame, fcap); vm_wr(l, 16, 0); $ret fl; }
+    $var: int64 nb <- vm_tier_alloc(tier, fl, 8, 0);
+    $if (nb == 0) { $if (vm_budget_grow(tier, vm_align_up(fl, VM_PAGE), 1) >= 0) { nb <- vm_tier_alloc(tier, fl, 8, 0); } }
+    $if (nb == 0) { st_tmp_free(frame, fcap); vm_wr(l, 16, 0); $ret vm_fail(VM_E_FALLBACK_EXHAUSTED); }
+    vm_mem_copy(vm_p(nb), frame, fl);
+    vm_note_write(tier, nb, fl);
+    st_tmp_free(frame, fcap);
+    $if (vm_rd(vm_gate_block(), 32) == 1) {
+        # the crash before the flip: the new blob is lost with the volatile state, the old frame and the log are intact
+        vm_mem_zero(vm_p(nb), vm_phys_size(tier, nb)); vm_ebr_retire(tier, nb, 0);
+        vm_wr(vm_gate_block(), 32, 0);
+        $ret vm_fail(VM_E_DEADLINE);
+    }
+    $var: int64 oldphys <- vm_row_phys(tr);
+    vm_wr(l, 32, oldphys); vm_wr(l, 40, tier);
+    vm_row_set_phys(tr, nb);
+    vm_wr(tr, TR_AUX, fl);
+    vm_wr(tr, TR_EPOCH, vm_rd(tr, TR_EPOCH) + 1);
+    vm_row_commit(tr);
+    vm_wr(l, 16, 2);
+    $if (vm_rd(vm_gate_block(), 32) == 2) { vm_wr(vm_gate_block(), 32, 0); $ret vm_fail(VM_E_DEADLINE); }
+    vm_overlay_finish(id);
+    vm_ad_shootdown(id);
+    $ret 0;
+}
+# the last step: the superseded blob is retired and the log is cleared
+$fn: vm_overlay_finish(int64 id) -> void {
+    $var: ptr l <- vm_ov_find(id);
+    $var: ptr tr <- vm_tt_find(id);
+    $if (l as int64 == 0) { $ret; }
+    $var: int64 oldphys <- vm_rd(l, 32);
+    $var: int64 oldtier <- vm_rd(l, 40);
+    $if (oldphys != 0) { vm_mem_zero(vm_p(oldphys), vm_phys_size(oldtier, oldphys)); vm_note_write(oldtier, oldphys, vm_phys_size(oldtier, oldphys)); vm_ebr_retire(oldtier, oldphys, 0); }
+    $if (tr as int64 != 0) { vm_row_flag_clear(tr, VM_F_OVERLAY); vm_row_commit(tr); }
+    vm_secure_zero(l, OV_SIZE);
+}
+# after a crash: a log in state 2 is finished (the flip happened), a log in state 1 is returned to idle (the build was lost); returns the number of logs repaired
+$fn: vm_overlay_recover() -> int64 {
+    $var: ptr p <- vm_ov_pool();
+    $var: int64 n <- 0;
+    $var: int64 i <- 0;
+    $while (i < OV_LOGS) {
+        $var: ptr l <- p + i * OV_SIZE;
+        $if (vm_rd(l, 0) != 0) {
+            $if (vm_rd(l, 16) == 2) { vm_overlay_finish(vm_rd(l, 0)); n <- n + 1; }
+            $else $if (vm_rd(l, 16) == 1) { vm_wr(l, 16, 0); n <- n + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret n;
+}
+# the background merge: logs that are nearly full or hold a lot go first
+$fn: vm_overlay_pump(int64 budget) -> int64 {
+    $var: ptr p <- vm_ov_pool();
+    $var: int64 done <- 0;
+    $var: int64 i <- 0;
+    $while (i < OV_LOGS && done < budget) {
+        $var: ptr l <- p + i * OV_SIZE;
+        $if (vm_rd(l, 0) != 0 && vm_rd(l, 16) == 0 && vm_rd(l, 8) >= 48) { $if (vm_overlay_merge(vm_rd(l, 0)) >= 0) { done <- done + 1; } }
+        i <- i + 1;
+    }
+    $ret done;
+}
+$fn: vm_overlay_count(int64 id) -> int64 { $var: ptr l <- vm_ov_find(id); $if (l as int64 == 0) { $ret 0; } $ret vm_rd(l, 8); }

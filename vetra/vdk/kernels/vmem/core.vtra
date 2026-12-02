@@ -127,6 +127,7 @@ $const: int64 VM_F_COLD <- 16777216;
 $const: int64 VM_F_STORAGE_HINT <- 33554432;
 $const: int64 VM_F_MOVED <- 67108864;
 $const: int64 VM_F_DIRTY <- 134217728;
+$const: int64 VM_F_OVERLAY <- 268435456;
 
 # ---------------------------------------------------------------------------
 # controller block (offsets)
@@ -1908,6 +1909,7 @@ $fn: vm_free(int64 tenant, int64 id) -> int64 {
     vm_ad_notify_free(vm_rd(tr, TR_TENANT), id);
     $var: int64 li <- vm_lm_search(vm_rd(tr, TR_LOGICAL));
     $if (li >= 0 && vm_rd(vm_lm_entry(li), 16) == id) { vm_wr(vm_lm_entry(li), 16, 0 - id); }
+    vm_ad_overlay_drop(id);
     vm_frame_release(tr, id);
     vm_wr(c, VC_STAT_FREES, vm_rd(c, VC_STAT_FREES) + 1);
     $ret 0;
@@ -2458,6 +2460,7 @@ $var: $fn(int64, int64) -> int64 vm_op_dedup_lookup;
 $var: $fn(int64, int64, int64) -> int64 vm_op_dedup_register;
 $var: $fn(int64, int64, int64) -> int64 vm_op_dependency;
 $var: $fn(int64, int64) -> int64 vm_op_notify_free;
+$var: $fn(int64) -> int64 vm_op_overlay_drop;
 $var: $fn(int64, int64, int64) -> int64 vm_op_ctrl_event;
 $var: $fn() -> int64 vm_op_ctrl_poll_order;
 $var: $fn(int64, int64) -> int64 vm_op_ctrl_budget;
@@ -2797,6 +2800,7 @@ $fn: vm_adapter_install_portable() -> void {
     vm_op_dedup_register <- vgot_portable_dedup_register;
     vm_op_dependency <- vgot_portable_dependency;
     vm_op_notify_free <- vmmu_portable_notify_free;
+    vm_op_overlay_drop <- vm_overlay_noop;
     vm_op_ctrl_event <- vctrl_portable_event;
     vm_op_ctrl_poll_order <- vctrl_portable_poll_order;
     vm_op_ctrl_budget <- vctrl_portable_budget;
@@ -2938,3 +2942,13 @@ $fn: vm_gate_check(int64 tier) -> int64 {
 }
 $fn: vm_isr_enter() -> void { $var: ptr g <- vm_gate_block(); vm_wr(g, 0, vm_rd(g, 0) + 1); }
 $fn: vm_isr_leave() -> void { $var: ptr g <- vm_gate_block(); $if (vm_rd(g, 0) > 0) { vm_wr(g, 0, vm_rd(g, 0) - 1); } }
+
+# the write log of a compressed handle is dropped with the handle (the engine installs the real function)
+$fn: vm_overlay_noop(int64 id) -> int64 { $ret 0; }
+$fn: vm_ad_overlay_drop(int64 id) -> int64 { $var: $fn(int64) -> int64 f <- vm_op_overlay_drop; $ret f(id); }
+$fn: vm_overlay_hook_install($fn(int64) -> int64 f) -> void { vm_op_overlay_drop <- f; }
+
+# the new error values of the compression band
+$const: int64 VM_E_CMP_ERROR_BOUND <- 8397;
+$const: int64 VM_E_CMP_MODEL_MISMATCH <- 8398;
+$const: int64 VM_E_CMP_QUOTA_EXCEEDED <- 8399;
