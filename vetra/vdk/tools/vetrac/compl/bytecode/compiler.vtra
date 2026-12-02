@@ -1514,13 +1514,62 @@ $fn: mod_select(ptr cx, int64 i) -> void {
     wr(cx, C_SRC, rd(m, 8)); wr(cx, C_SRC_END, rd(m, 8) + rd(m, 16)); wr(cx, C_FILE, rd(m, 0)); wr(cx, P_MOD, i);
 }
 
+# the identity of a module is its canonical path: made absolute with the working directory (PWD of the environment), "." and ".." segments and doubled slashes removed;
+# every spelling of one file (absolute, relative, through ../) gives the same string
+$const: int64 C_CWD <- 3216;
+$const: int64 C_MCAN <- 3224;
+$fn: path_canon(ptr cx, ptr path) -> ptr {
+    $var: int64 il <- str_len(path);
+    $var: int64 cl <- 0;
+    $var: ptr cwd <- rd(cx, C_CWD) as ptr;
+    $if (load_u8(path) != 47 && cwd as int64 != 0) { cl <- str_len(cwd); }
+    $var: ptr tmp <- arena_alloc(cx, cl + il + 8);
+    $var: int64 n <- 0;
+    $if (cl > 0) { mem_copy(tmp, cwd, cl); n <- cl; store_u8(tmp + n, 47); n <- n + 1; }
+    mem_copy(tmp + n, path, il); n <- n + il;
+    store_u8(tmp + n, 0);
+    $var: ptr out <- arena_alloc(cx, n + 8);
+    $var: int64 o <- 0;
+    $var: int64 abs <- 0;
+    $if (n > 0 && load_u8(tmp) == 47) { abs <- 1; }
+    $var: int64 i <- abs;
+    $while (i <= n) {
+        $var: int64 s <- i;
+        $while (i < n && load_u8(tmp + i) != 47) { i <- i + 1; }
+        $var: int64 sl <- i - s;
+        $if (sl == 0 || (sl == 1 && load_u8(tmp + s) == 46)) { }
+        $else $if (sl == 2 && load_u8(tmp + s) == 46 && load_u8(tmp + s + 1) == 46) {
+            $if (o > 0) {
+                $var: int64 b <- o - 1;
+                $while (b > 0 && load_u8(out + b - 1) != 47) { b <- b - 1; }
+                $if (!(o - b == 3 && load_u8(out + b) == 46 && load_u8(out + b + 1) == 46 && load_u8(out + b + 2) == 47)) { o <- b; } $else { mem_copy(out + o, "../", 3); o <- o + 3; }
+            } $else { $if (abs == 0) { mem_copy(out + o, "../", 3); o <- o + 3; } }
+        } $else {
+            mem_copy(out + o, tmp + s, sl); o <- o + sl;
+            $if (i < n) { store_u8(out + o, 47); o <- o + 1; }
+        }
+        i <- i + 1;
+    }
+    $if (o > 0 && load_u8(out + o - 1) == 47) { o <- o - 1; }
+    store_u8(out + o, 0);
+    $if (abs == 1) {
+        # keep the leading slash: the segments were copied without it
+        $var: ptr ab <- arena_alloc(cx, o + 8);
+        store_u8(ab, 47);
+        mem_copy(ab + 1, out, o);
+        store_u8(ab + 1 + o, 0);
+        $ret ab;
+    }
+    $ret out;
+}
 $fn: path_find(ptr cx, ptr path) -> int64 {
     $var: int64 n <- rd(cx, M_COUNT);
     $var: int64 i <- 0;
-    $var: int64 len <- str_len(path);
+    $var: ptr canon <- path_canon(cx, path);
+    $var: int64 len <- str_len(canon);
     $while (i < n) {
-        $var: ptr p <- rd(mod_rec(cx, i), 0) as ptr;
-        $if (str_len(p) == len && mem_eq(p, path, len)) { $ret i; }
+        $var: ptr p <- rd(rd(cx, C_MCAN) as ptr, i * 8) as ptr;
+        $if (str_len(p) == len && mem_eq(p, canon, len)) { $ret i; }
         i <- i + 1;
     }
     $ret -1;
@@ -1536,6 +1585,8 @@ $fn: mod_load(ptr cx, ptr path) -> int64 {
     $if (src as int64 == 0) { $ret 0 - 1; }
     $var: ptr m <- mod_rec(cx, n);
     wr(m, 0, path as int64); wr(m, 8, src as int64); wr(m, 16, rd(cx, C_TMP_LEN)); wr(m, 24, 0);
+    $if (rd(cx, C_MCAN) == 0) { wr(cx, C_MCAN, perm_alloc(cx, MAX_MODULES * 8) as int64); }
+    wr(rd(cx, C_MCAN) as ptr, n * 8, path_canon(cx, path) as int64);
     wr(cx, M_COUNT, n + 1);
     $ret n;
 }
@@ -1548,7 +1599,7 @@ $fn: build_import_path(ptr cx, ptr importer, ptr rel, int64 rel_len) -> ptr {
     $var: int64 slash <- 0 - 1;
     $while (i < il) { $if (load_u8(importer + i) == 47) { slash <- i; } i <- i + 1; }
     $var: int64 n <- 0;
-    $if (slash >= 0) { mem_copy(tmp, importer, slash + 1); n <- slash + 1; }
+    $if (slash >= 0 && !(rel_len > 0 && load_u8(rel) == 47)) { mem_copy(tmp, importer, slash + 1); n <- slash + 1; }
     mem_copy(tmp + n, rel, rel_len); n <- n + rel_len;
     store_u8(tmp + n, 0);
     # normalise: copy segment by segment into out

@@ -104,6 +104,14 @@ $fn: init_compiler(ptr cx) -> void {
 $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr cx <- $sys_mmap(65536) as ptr;
     init_compiler(cx);
+    # the working directory (PWD of the environment) makes relative module paths absolute for the identity of modules
+    $var: int64 envi <- argc + 1;
+    $loop {
+        $var: ptr ev <- load_i64(argv + envi * 8) as ptr;
+        $if (ev as int64 == 0) { $break; }
+        $if (mem_eq(ev, "PWD=", 4) && load_u8(ev + 4) == 47) { wr(cx, C_CWD, (ev + 4) as int64); $break; }
+        envi <- envi + 1;
+    }
     $if (argc > 2) { $var: ptr cr1 <- load_i64(argv + 8) as ptr; $if (name_is(cr1, str_len(cr1), "--crypto")) { $ret crypto_cli(cx, argc, argv); } $if (name_is(cr1, str_len(cr1), "--verify-core")) { $ret core_verify_cli(cx, argc, argv); }
         $if (name_is(cr1, str_len(cr1), "--vc-issue")) { $ret vc_issue_cli(cx, argc, argv); }
         $if (name_is(cr1, str_len(cr1), "--vc-verify")) { $ret vc_verify_cli(cx, argc, argv); }
