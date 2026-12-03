@@ -8,7 +8,9 @@ $lang: 6;
 #   vpackage tree
 #   vpackage verify
 #   vpackage publish [--key=<hex> --signature=<hex>]    into the folder registry; without a signature it prints the text to sign and writes nothing
-#   vpackage snapshot <name> [--key=<hex> --signature=<hex>]   signs the index of a package (printed first, written when the signature holds)
+#   vpackage add <name>[@<requirement>] [--dev]    remove <name> [--dev]    edits one dependency and synchronises; undone when that fails
+#   vpackage snapshot <name> [--until=<seconds>] [--key=<hex> --signature=<hex>]   signs the index of a package (printed first, written when
+#                                                      the signature holds); --until (seconds since 1970) makes it expire
 #   vpackage yank <name> <version>   unyank <name> <version>   withdraws a version of the folder registry, or takes that back
 #   vpackage search <text>   info <name>                        listings of the folder registry; they verify nothing
 # A trust file may restrict a key to names and may name index keys (registry.vtra). sync records accepted snapshots in pkg.seen beside
@@ -20,6 +22,7 @@ $lang: 6;
 $import: ../tool_support/digest::*;
 $import: ../tool_support/host_io::*;
 $import: ../var/archive::*;
+$import: ./edit::*;
 $import: ./maintain::*;
 $import: ./manifest::*;
 $import: ./registry::*;
@@ -34,11 +37,13 @@ $struct: Options {
     str name;
     str key;
     str signature;
+    str until;
     $list[str] registries;
     $list[str] words;
     uint64 locked;
     uint64 library;
     uint64 publishing;
+    uint64 development;
 }
 
 $fn: vp_fail(fault: str) -> int64 {
@@ -52,7 +57,7 @@ $fn: vp_usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vpackage: " + why + "\n");
     }
-    h_err("usage: vpackage new|init|check|sync|tree|verify|publish|snapshot|yank|unyank|search|info [--project=F] [--registry=[N=]F] [--trust=F] [--verifier=COMPILER] [--cache=F] [--locked|--frozen] [--name=N] [--lib] [--publish] [--key=HEX --signature=HEX]\n");
+    h_err("usage: vpackage new|init|check|add|remove|sync|tree|verify|publish|snapshot|yank|unyank|search|info [--project=F] [--registry=[N=]F] [--trust=F] [--verifier=COMPILER] [--cache=F] [--locked|--frozen] [--dev] [--name=N] [--lib] [--publish] [--until=SECONDS] [--key=HEX --signature=HEX]\n");
     $ret 2;
 }
 
@@ -84,6 +89,10 @@ $fn: vp_options(args: &$list[str], o: &mut Options) -> str {
             o.key <- v;
         } $elif (vp_value(a, "--signature=", &mut v)) {
             o.signature <- v;
+        } $elif (vp_value(a, "--until=", &mut v)) {
+            o.until <- v;
+        } $elif (a == "--dev") {
+            o.development <- 1;
         } $elif (vp_value(a, "--registry=", &mut v)) {
             o.registries.push(v);
         } $elif (a == "--locked" || a == "--frozen" || a == "--frozen-lockfile") {
@@ -226,7 +235,7 @@ $fn: vp_registry_command(o: &Options, command: str) -> str {
         $ret "ERR_PKG_009: " + command + " needs --registry=<folder>";
     }
     $if (command == "snapshot") {
-        $ret mn_snapshot(folder, o.words[1], o.key, o.signature, o.verifier);
+        $ret mn_snapshot(folder, o.words[1], o.until, o.key, o.signature, o.verifier);
     }
     $if (command == "search") {
         $ret mn_search(folder, o.words[1]);
@@ -239,6 +248,123 @@ $fn: vp_registry_command(o: &Options, command: str) -> str {
 
 $fn: vp_lock_path(o: &Options) -> str {
     $ret h_join(o.project, "pkg.lock");
+}
+
+# the greatest published release of a name that is not withdrawn; the listing is only a proposal, sync verifies what is then selected
+$fn: vp_newest(o: &Options, name: str, requirement: &mut str) -> str {
+    $var: Resolution res <- rs_new();
+    $var: str fault <- vp_registries(o, &mut res);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: str folder <- rs_registry_folder(&res, "default");
+    $if (folder.length == 0) {
+        $ret "ERR_PKG_009: add without a requirement needs --registry=<folder>";
+    }
+    $var: $list[Record] records <- [];
+    fault <- rg_load(folder, name, &mut records);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: int64 best <- 0 - 1;
+    $var: uint64 i <- 0;
+    $while (i < records.len()) {
+        $if (records[i].yanked == 0 && records[i].version.pre.length == 0 && (best < 0 || ver_compare(records[i].version, records[best as uint64].version) > 0)) {
+            best <- i as int64;
+        }
+        i <- i + 1;
+    }
+    $if (best < 0) {
+        $ret "ERR_PKG_005: no release of " + name + " is published";
+    }
+    $var: Version v <- records[best as uint64].version;
+    *requirement <- "^" + str_from_u64(v.major) + "." + str_from_u64(v.minor) + "." + str_from_u64(v.patch);
+    $ret "";
+}
+
+$fn: vp_declared(m: &Manifest, alias: str) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < m.dependencies.len()) {
+        $if (m.dependencies[i].alias == alias) {
+            n <- n + 1;
+        }
+        i <- i + 1;
+    }
+    $ret n;
+}
+
+# add and remove: the manifest is edited in place and synchronised; when that fails the old manifest comes back
+$fn: vp_change(o: &Options, command: str, spec: str) -> str {
+    $if (o.locked == 1) {
+        $ret "ERR_PKG_007: " + command + " changes the lock and --locked forbids that";
+    }
+    $var: str name <- spec;
+    $var: str requirement <- "";
+    $var: int64 mark <- spec.find("@");
+    $if (mark >= 0) {
+        name <- spec.slice(0, mark as uint64);
+        requirement <- spec.slice(mark as uint64 + 1, spec.length);
+        $if (requirement.length == 0 || command == "remove") {
+            $ret "ERR_PKG_004: add takes <name> or <name>@<requirement>, remove takes <name>";
+        }
+    }
+    $if (!mf_name_ok(name) || mf_reserved(name)) {
+        $ret "ERR_PKG_003: bad or reserved package name " + name;
+    }
+    $var: str path <- h_join(o.project, "registrar.pkg.yml");
+    $var: $list[uint8] old <- [];
+    $if (h_stat(path).kind != H_FILE || h_read_file(path, MF_MAX_BYTES, &mut old) != H_READ_OK) {
+        $ret "ERR_PKG_001: cannot read " + path;
+    }
+    $var: Manifest before <- mf_empty();
+    $var: str fault <- mf_parse(&old, &mut before);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: $list[uint8] text <- [];
+    $var: uint64 expected <- before.dependencies.len();
+    $var: str section <- "$dependencies";
+    $if (o.development == 1) {
+        section <- "$dev_dependencies";
+    }
+    $if (command == "add") {
+        $if (vp_declared(&before, name) > 0) {
+            $ret "ERR_PKG_001: " + name + " is a dependency already";
+        }
+        $if (requirement.length == 0) {
+            fault <- vp_newest(o, name, &mut requirement);
+            $if (fault.length > 0) {
+                $ret fault;
+            }
+        }
+        text <- ed_add(&old, section, name, requirement);
+        expected <- expected + 1;
+    } $else {
+        $if (!ed_remove(&old, section, name, &mut text)) {
+            $ret "ERR_PKG_001: " + section + " holds no dependency " + name;
+        }
+        expected <- expected - 1;
+    }
+    $var: Manifest after <- mf_empty();
+    fault <- mf_parse(&text, &mut after);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $if (after.dependencies.len() != expected || (command == "add" && vp_declared(&after, name) != 1)) {
+        $ret "ERR_PKG_001: the manifest could not be edited safely; nothing was changed";
+    }
+    $if (!h_write_atomic(path, &text, 420)) {
+        $ret "cannot write " + path;
+    }
+    fault <- vp_sync(o);
+    $if (fault.length > 0) {
+        $if (!h_write_atomic(path, &old, 420)) {
+            $ret fault + "; and the old manifest could not be put back";
+        }
+        $ret fault + "; the manifest was not changed";
+    }
+    $ret "";
 }
 
 $fn: vp_sync(o: &Options) -> str {
@@ -503,7 +629,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[str] registries <- [];
     $var: $list[str] words <- [];
-    $var: Options o <- Options { project: ".", cache: "", trust: "", verifier: "", name: "", key: "", signature: "", registries: registries, words: words, locked: 0, library: 0, publishing: 0 };
+    $var: Options o <- Options { project: ".", cache: "", trust: "", verifier: "", name: "", key: "", signature: "", until: "", registries: registries, words: words, locked: 0, library: 0, publishing: 0, development: 0 };
     $var: str fault <- vp_options(&args, &mut o);
     $if (fault.length > 0) {
         $ret vp_usage(fault);
@@ -544,6 +670,16 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             $ret vp_usage(command + " takes " + str_from_u64(wanted - 1) + " words");
         }
         fault <- vp_registry_command(&o, command);
+        $if (fault.length > 0) {
+            $ret vp_fail(fault);
+        }
+        $ret 0;
+    }
+    $if (command == "add" || command == "remove") {
+        $if (o.words.len() != 2) {
+            $ret vp_usage(command + " takes one dependency");
+        }
+        fault <- vp_change(&o, command, o.words[1]);
         $if (fault.length > 0) {
             $ret vp_fail(fault);
         }

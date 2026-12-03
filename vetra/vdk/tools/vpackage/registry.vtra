@@ -367,13 +367,18 @@ $fn: rg_load_trust(path: str, trust: &mut Trust) -> str {
 }
 
 # ---- signed index snapshots ----------------------------------------------------------------------------------
-# <index file>.vsnap holds one line "vpkg-index <name> <sequence> sha256:<hex of the index file> <key> <signature>". The signature is over the
-# text of rg_snapshot_message. A reader keeps the highest sequence it has accepted ("seen"), so that an older snapshot is refused later.
+# <index file>.vsnap holds one line "vpkg-index <name> <sequence> sha256:<hex of the index file> [until=<seconds>] <key> <signature>". The
+# signature is over the text of rg_snapshot_message. A reader keeps the highest sequence it has accepted ("seen"), so that an older snapshot is
+# refused later. A snapshot with "until" (seconds since 1970, UTC) is refused from that moment on, so that a frozen mirror is noticed.
 $fn: rg_snapshot_path(folder: str, name: str) -> str {
     $ret rg_index_path(folder, name) + ".vsnap";
 }
-$fn: rg_snapshot_message(name: str, sequence: int64, digest: str) -> str {
-    $ret "vetra-vpkg-index name:" + name + " seq:" + str_from_i64(sequence) + " sha256:" + digest;
+$fn: rg_snapshot_message(name: str, sequence: int64, digest: str, until: int64) -> str {
+    $var: str message <- "vetra-vpkg-index name:" + name + " seq:" + str_from_i64(sequence) + " sha256:" + digest;
+    $if (until > 0) {
+        message <- message + " until:" + str_from_i64(until);
+    }
+    $ret message;
 }
 
 $struct: Snapshot {
@@ -381,6 +386,10 @@ $struct: Snapshot {
     str digest;
     str key;
     str signature;
+    int64 until;
+}
+$fn: rg_empty_snapshot() -> Snapshot {
+    $ret Snapshot { sequence: 0, digest: "", key: "", signature: "", until: 0 };
 }
 
 $fn: rg_read_snapshot(folder: str, name: str, out: &mut Snapshot) -> str {
@@ -389,13 +398,23 @@ $fn: rg_read_snapshot(folder: str, name: str, out: &mut Snapshot) -> str {
         $ret "ERR_PKG_010: the index of " + name + " has no readable signed snapshot";
     }
     $var: $list[str] w <- h_split(h_str_range(&text, 0, text.len() - 1), 32);
-    $if (w.len() != 6 || !(w[0] == "vpkg-index") || !(w[1] == name) || w[2].length > 15 || h_parse_count(w[2]) <= 0 || !w[3].starts_with("sha256:") || !h_is_hex(w[3].slice(7, w[3].length), 64) || !h_is_hex(w[4], 64) || !h_is_hex(w[5], 128)) {
-        $ret "ERR_PKG_010: the snapshot of " + name + " is damaged or of another package";
+    $var: str damaged <- "ERR_PKG_010: the snapshot of " + name + " is damaged or of another package";
+    $var: uint64 at <- 4;
+    out.until <- 0;
+    $if (w.len() == 7) {
+        $if (!w[4].starts_with("until=") || w[4].length > 21 || h_parse_count(w[4].slice(6, w[4].length)) <= 0) {
+            $ret damaged;
+        }
+        out.until <- h_parse_count(w[4].slice(6, w[4].length));
+        at <- 5;
+    }
+    $if (w.len() != at + 2 || !(w[0] == "vpkg-index") || !(w[1] == name) || w[2].length > 15 || h_parse_count(w[2]) <= 0 || !w[3].starts_with("sha256:") || !h_is_hex(w[3].slice(7, w[3].length), 64) || !h_is_hex(w[at], 64) || !h_is_hex(w[at + 1], 128)) {
+        $ret damaged;
     }
     out.sequence <- h_parse_count(w[2]);
     out.digest <- w[3].slice(7, w[3].length);
-    out.key <- w[4];
-    out.signature <- w[5];
+    out.key <- w[at];
+    out.signature <- w[at + 1];
     $ret "";
 }
 
@@ -432,10 +451,13 @@ $fn: rg_load_trusted(folder: str, label: str, name: str, trust: &Trust, seen: &m
         $ret fault;
     }
     $if (trust.index_keys.len() > 0) {
-        $var: Snapshot s <- Snapshot { sequence: 0, digest: "", key: "", signature: "" };
+        $var: Snapshot s <- rg_empty_snapshot();
         fault <- rg_read_snapshot(folder, name, &mut s);
         $if (fault.length > 0) {
             $ret fault;
+        }
+        $if (s.until > 0 && h_now() >= s.until) {
+            $ret "ERR_PKG_010: the snapshot of " + name + " has expired";
         }
         $if (!rg_key_for(&trust.index_keys, &trust.index_scopes, s.key, name)) {
             $ret "ERR_PKG_010: the snapshot of " + name + " is signed by a key that is not trusted for this index";
@@ -457,7 +479,7 @@ $fn: rg_load_trusted(folder: str, label: str, name: str, trust: &Trust, seen: &m
         $if (trust.verifier.length == 0) {
             $ret "ERR_PKG_010: no verifier was named (--verifier=<compiler>), so no signature can be checked";
         }
-        $if (!rg_verify(trust, s.key, rg_snapshot_message(name, s.sequence, s.digest), s.signature)) {
+        $if (!rg_verify(trust, s.key, rg_snapshot_message(name, s.sequence, s.digest, s.until), s.signature)) {
             $ret "ERR_PKG_010: the signature of the snapshot of " + name + " does not verify";
         }
         fault <- rg_seen(seen, label + "/" + name, s.sequence, s.digest);

@@ -17,14 +17,14 @@ Build all tools: `sh vetra/vdk/tools/tool_support/build_tools.sh <compiler> <out
 ## Done
 | Tool | What it does | Checks run |
 | :--- | :--- | :--- |
-| `var` | create, list, verify, extract, digest of deterministic ustar archives; bounded; links, devices, duplicates and leaving paths refused; extraction into a new folder only | `tests/vdk/tools/var/archive_check.py`, thirty one checks |
-| `vpackage` | new, init, check, sync, tree, verify, publish, snapshot, yank, unyank, search, info over folder registries; minimal version selection, lock file, checksum and Ed25519 signature before unpacking; no network; no program of a package is run | `tests/vdk/tools/vpackage/package_check.py`, forty one checks; `index_trust.vtra`; a signed end to end run of twenty eight checks from scratch |
-| `vlint` | legacy spellings, unreachable code, unused variable, naming; levels allow, warn, deny, forbid; never writes | `tests/vdk/tools/source/source_tools_check.py` |
-| `vetradoc` | Markdown or JSON of declarations with their comments and doc strings | the same script |
-| `vmake` | build files: Phase-0 controls (jobs, arch, prof, hash `sha256`, default target, artifact folder, strict only as false), `$mk_var`, `$mk_env`, `$mk_allow_env`, `$mk_include`, `$mk_phony`, `$mk_target`, `$mk_pattern`, `$mk_clean`; staleness by content; no shell; outputs renamed only when all exist; cycles and leaving paths refused | `tests/vdk/tools/vmake/make_check.py`, forty eight checks |
-| `vdigest` | SHA-256 and CRC-32C of files, `<artifact>.sha256` record and check, byte comparison (exit seven) | `tests/vdk/tools/vdigest/digest_check.py`, thirty eight checks |
-| `vtest` | runs each `$test` block in a program of its own with a time limit; filter, list, fail fast; `@ignore` (`--ignored`), `@timeout(Ns)`, `@should_panic`; other attributes are refused | the same script, thirty seven checks in all |
-| `vfmt` | existing formatter; fixed: paths of `$import` and `$module` pulled apart; `===`, `<==`, wrapping operators split; `$asm` bodies reformatted; `case` and `else:` labels, `do while`, decorator hooks and `$comptime` or `$unsafe` blocks mangled; a statement that begins with `//` or `/*` is now refused | command line checks sixteen, vectors eighty seven, properties two hundred and forty seven with none failing; a formatted copy of the compiler and the earlier tools builds byte identical programs (where the specified sorting of `$import` runs reorders them, only function layout differs and the tool tests pass); a copy of `vre` formats without refusal and a second pass changes nothing |
+| `var` | create, list, verify, extract, digest of deterministic ustar archives; bounded; links, devices, duplicates and leaving paths refused; extraction into a new folder only | `tests/vdk/tools/var/archive.vtra` |
+| `vpackage` | new, init, check, add, remove, sync, tree, verify, publish, snapshot (with an optional end), yank, unyank, search, info over folder registries; minimal version selection, lock file, checksum and Ed25519 signature before unpacking; `add` and `remove` change one dependency in the manifest text, synchronise, and put the old manifest back when that fails; no network; no program of a package is run | `tests/vdk/tools/vpackage/commands.vtra`, `index_trust.vtra` |
+| `vlint` | legacy spellings, unreachable code, unused variable, naming; levels allow, warn, deny, forbid; never writes | `tests/vdk/tools/source/lint.vtra` |
+| `vetradoc` | Markdown or JSON of declarations with their comments and doc strings | `tests/vdk/tools/source/documentation.vtra` |
+| `vmake` | build files: Phase-0 controls (jobs, arch, prof, hash `sha256`, default target, artifact folder, strict only as false), `$mk_var`, `$mk_env`, `$mk_allow_env`, `$mk_include`, `$mk_phony`, `$mk_target`, `$mk_pattern`, `$mk_clean`; staleness by content; no shell; outputs renamed only when all exist; cycles and leaving paths refused | `tests/vdk/tools/vmake/build.vtra`, `no_shell.vtra` |
+| `vdigest` | SHA-256 and CRC-32C of files, `<artifact>.sha256` record and check, byte comparison (exit seven) | `tests/vdk/tools/vdigest/commands.vtra` |
+| `vtest` | runs each `$test` block in a program of its own with a time limit; filter, list, fail fast; `@ignore` (`--ignored`), `@timeout(Ns)`, `@should_panic`; other attributes are refused | `tests/vdk/tools/source/runner.vtra` |
+| `vfmt` | existing formatter; fixed: paths of `$import` and `$module` pulled apart; `===`, `<==`, wrapping operators split; `$asm` bodies reformatted; `case` and `else:` labels, `do while`, decorator hooks and `$comptime` or `$unsafe` blocks mangled; a statement that begins with `//` or `/*` is now refused | `tests/vetrac/vfmt`: command line, the vectors read from the specification, idempotence on the language tests and the compiler sources, identical executables for a sample of thirty two language tests, file paths of imports. An earlier pass also compared a formatted copy of the compiler and the tools (identical programs, or only function layout where `$import` runs are sorted) and formatted a copy of `vre` |
 
 `vlint`, `vetradoc` and `vtest` work through each source or test in a child process, because the memory of a list is not returned before a process ends.
 
@@ -40,18 +40,19 @@ Build all tools: `sh vetra/vdk/tools/tool_support/build_tools.sh <compiler> <out
 | Finding | State | Left open |
 | :--- | :--- | :--- |
 | VF-14 (`VP-SUP-04`) | fixed: `VETRA_VERIFIER` is no longer read; the verifier comes from `--verifier=` only | none known |
-| VF-13 (`VP-SUP-02`) | closed for readers who ask for it: a trust line `index ed25519 KEY` makes every index read need a snapshot (`<index>.vsnap`) that signs the exact bytes and a sequence; `pkg.seen` beside `pkg.lock` refuses an older or a second index of a sequence | without an index line nothing is checked and `sync` warns; the first read of a package, or a deleted `pkg.seen`, accepts any signed snapshot; snapshots have no expiry, so a mirror that freezes is not noticed; `publish` and `yank` leave the snapshot stale until `snapshot` is signed |
+| VF-13 (`VP-SUP-02`) | closed for readers who ask for it: a trust line `index ed25519 KEY` makes every index read need a snapshot (`<index>.vsnap`) that signs the exact bytes and a sequence; `pkg.seen` beside `pkg.lock` refuses an older or a second index of a sequence; `snapshot --until=SECONDS` signs an end after which the snapshot is refused | without an index line nothing is checked and `sync` warns; the first read of a package, or a deleted `pkg.seen`, accepts any signed snapshot that has not ended; a snapshot signed without `--until` never ends, and a reader cannot demand one; the end is judged by the host clock; `publish` and `yank` leave the snapshot stale until `snapshot` is signed |
 | VF-13 (`VP-SUP-03`) | closed for restricted keys: a trust line may list name patterns after the key, for record and index keys | a key line without patterns still signs every name |
 | `VP-VDK-03` | `tests/vdk/tools/vmake/no_shell.vtra`: values never become more words; `--clean` now refuses a folder reached through a link | rules themselves are programs without a sandbox |
 
 Trust file lines: `[index] ed25519 <64 hex> [pattern ...]`, a pattern being a name or a beginning followed by `*`. `vulnerability-fixes.md` was being edited by another session and was not changed here.
 
-New tests are Vetra code (`tests/vdk/tools/vpackage/index_trust.vtra`, `tests/vdk/tools/vmake/no_shell.vtra`, uncommitted, pass in both profiles). The earlier `*_check.py` files there do not meet the tests folder rule and still need porting or removal.
+## Tests
+The tests of these tools are Vetra code (`tests/vdk/tools/{support,source,var,vdigest,vmake,vpackage}` and `tests/vetrac/vfmt`, not committed); the earlier Python checks were replaced and removed. A tool is tested through its `main` in a child process (`support/command.vtra`). Some need the installed tree of the testing workflow (`VETRA_ROOT` with `bin/compl`, `docs` and `tests`) and the host programs `patch`, `sha256sum`, `sh`, `cp`, `cat`, `touch` and `false`. All pass in both profiles with a copy of the stable compiler, except that `layout_only.vtra` was run in the development profile only. The replacement compares thirty two programs where the Python check compared at least a hundred, to stay within the time limit of the workflow.
 
 ## Not built
 - Page four: assembler, disassembler, linker, image canon, rehash, verify, fuzz. The `.vasm` and image tools belong to the held virtual machine set; the `.vobj` layout is pending in the design and the compiler writes no objects. Sealing and signing belong to the seal item.
 - Page five: parallel rules, sandbox, `$mk_toolchain`, `$mk_pre`, `$mk_post`, `$mk_verify`, `$mk_var_lazy`, pools, depfiles, restat, remote cache, watch, touch, `compile_commands`, timings, Phase-0 controls other than those listed. All are refused.
-- Page six: add, remove, update, audit, login, owner, network registries, features, workspaces.
+- Page six: update, audit, login, owner, network registries, features, workspaces; `add` takes registry dependencies only (a path dependency is written by hand).
 - Page eight: benchmarks, fuzzing, doctests, coverage, other test attributes, fixtures, parallel runs, machine readable reports.
 - Page nine: HTML documentation and doctests; lints that need types; automatic fixes.
 - Page two: the single `vetra` front that dispatches to these tools (command line item).
@@ -64,7 +65,7 @@ SHA-256 and CRC-32C compile and are used. The TOML, YAML, zstd and Ed25519 units
 The earlier eight failures are fixed. Sources that put `//` or `/*` comments where a statement begins (the seed tests, the held debugger sources, some of `vre/vlib`) are refused. `--write` over the repository has still not been run and stays the owner's decision; the corpus check covered `vdk` only.
 
 ## Resume list
-1. Package add, remove, update (they need manifest rewriting); `vetra pkg` does not yet forward snapshot, yank, unyank, search and info (command line item). Keep network commands refused.
+1. Package `update` (raising locked versions, with `--dry-run` and `--precise`); `vetra pkg` forwards search, info, yank and unyank but not add, remove or snapshot (command line item). Keep network commands refused.
 2. Verify the library Ed25519, zstd and YAML units; then drop the verifier subprocess, accept zstd and block YAML.
 3. `vmake`: parallel rules on a worker set, `$mk_pre` and `$mk_post`, `$mk_toolchain`.
 4. HTML output and doctests (`vetradoc`, `vtest`), automatic fix of legacy spellings (`vlint`), benchmarks and fuzzing.

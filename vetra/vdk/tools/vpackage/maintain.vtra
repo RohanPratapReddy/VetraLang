@@ -14,9 +14,16 @@ $import: ./version::*;
 $const: uint64 MN_MAX_NAMES <- 10000;
 
 # prints the text to sign for the next snapshot of a package, or writes the snapshot when its signature holds
-$fn: mn_snapshot(folder: str, name: str, key: str, signature: str, verifier: str) -> str {
+$fn: mn_snapshot(folder: str, name: str, until_text: str, key: str, signature: str, verifier: str) -> str {
     $if (!mf_name_ok(name)) {
         $ret "ERR_PKG_003: not a package name: " + name;
+    }
+    $var: int64 until <- 0;
+    $if (until_text.length > 0) {
+        until <- h_parse_count(until_text);
+        $if (until <= h_now()) {
+            $ret "ERR_PKG_010: --until takes a moment to come, in seconds since 1970; nothing was written";
+        }
     }
     $var: $list[uint8] text <- [];
     $var: str fault <- rg_read_index(folder, name, &mut text);
@@ -31,7 +38,7 @@ $fn: mn_snapshot(folder: str, name: str, key: str, signature: str, verifier: str
     $var: int64 sequence <- 1;
     $var: str path <- rg_snapshot_path(folder, name);
     $if (h_stat(path).kind != H_MISSING) {
-        $var: Snapshot old <- Snapshot { sequence: 0, digest: "", key: "", signature: "" };
+        $var: Snapshot old <- rg_empty_snapshot();
         fault <- rg_read_snapshot(folder, name, &mut old);
         $if (fault.length > 0) {
             $ret fault;
@@ -39,7 +46,11 @@ $fn: mn_snapshot(folder: str, name: str, key: str, signature: str, verifier: str
         sequence <- old.sequence + 1;
     }
     $var: str digest <- digest_sha256(&text);
-    $var: str message <- rg_snapshot_message(name, sequence, digest);
+    $var: str message <- rg_snapshot_message(name, sequence, digest, until);
+    $var: str limit <- "";
+    $if (until > 0) {
+        limit <- " until=" + str_from_i64(until);
+    }
     $if (signature.length == 0) {
         h_out("index sha256:" + digest + " sequence " + str_from_i64(sequence) + "\nsign this text (Ed25519): " + message + "\nin hexadecimal: " + h_hex(message.data, message.length) + "\nnothing was written\n");
         $ret "";
@@ -48,7 +59,7 @@ $fn: mn_snapshot(folder: str, name: str, key: str, signature: str, verifier: str
     $if (!rg_verify(&trust, key, message, signature)) {
         $ret "ERR_PKG_010: the signature does not verify (or no --verifier was named); nothing was written";
     }
-    $var: str line <- "vpkg-index " + name + " " + str_from_i64(sequence) + " sha256:" + digest + " " + key + " " + signature + "\n";
+    $var: str line <- "vpkg-index " + name + " " + str_from_i64(sequence) + " sha256:" + digest + limit + " " + key + " " + signature + "\n";
     $var: $list[uint8] bytes <- h_bytes(line);
     $if (!h_write_atomic(path, &bytes, 420)) {
         $ret "ERR_PKG_009: cannot write the snapshot of " + name;

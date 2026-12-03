@@ -1,0 +1,172 @@
+$lang: 6;
+# ============================================================================
+# edit: adding and removing one dependency in the text of a manifest without rewriting the rest of it. It only finds places: the text comes from
+# a manifest that mf_parse accepted, and the caller parses the result again and refuses it when the dependencies are not the wanted ones.
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+$import: ./manifest::*;
+
+$struct: Member {
+    uint64 key_at;
+    uint64 key_end;
+    uint64 value_at;
+    uint64 value_end;
+}
+
+$fn: ed_blank(c: uint8) -> bool {
+    $ret c == 32 || c == 9 || c == 10 || c == 13;
+}
+$fn: ed_skip(src: &$list[uint8], at: uint64) -> uint64 {
+    $var: uint64 i <- at;
+    $while (i < src.len() && ed_blank(src[i])) {
+        i <- i + 1;
+    }
+    $ret i;
+}
+# the place after the closing quote of the string that opens at "at"
+$fn: ed_string_end(src: &$list[uint8], at: uint64) -> uint64 {
+    $var: uint64 i <- at + 1;
+    $while (i < src.len() && src[i] != 34) {
+        $if (src[i] == 92) {
+            i <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret i + 1;
+}
+$fn: ed_value_end(src: &$list[uint8], at: uint64) -> uint64 {
+    $if (at >= src.len()) {
+        $ret at;
+    }
+    $if (src[at] == 34) {
+        $ret ed_string_end(src, at);
+    }
+    $var: uint64 i <- at;
+    $if (src[at] == 123 || src[at] == 91) {
+        $var: uint64 depth <- 0;
+        $while (i < src.len()) {
+            $if (src[i] == 34) {
+                i <- ed_string_end(src, i);
+                $continue;
+            }
+            $if (src[i] == 123 || src[i] == 91) {
+                depth <- depth + 1;
+            }
+            $if (src[i] == 125 || src[i] == 93) {
+                depth <- depth - 1;
+                $if (depth == 0) {
+                    $ret i + 1;
+                }
+            }
+            i <- i + 1;
+        }
+        $ret i;
+    }
+    $while (i < src.len() && src[i] != 44 && src[i] != 125 && src[i] != 93 && !ed_blank(src[i])) {
+        i <- i + 1;
+    }
+    $ret i;
+}
+# the members of the object that opens at "open"
+$fn: ed_members(src: &$list[uint8], open: uint64) -> $list[Member] {
+    $var: $list[Member] found <- [];
+    $var: uint64 i <- ed_skip(src, open + 1);
+    $while (i < src.len() && src[i] == 34) {
+        $var: uint64 key_end <- ed_string_end(src, i);
+        $var: uint64 colon <- ed_skip(src, key_end);
+        $var: uint64 value <- ed_skip(src, colon + 1);
+        $var: uint64 end <- ed_value_end(src, value);
+        found.push(Member { key_at: i, key_end: key_end, value_at: value, value_end: end });
+        i <- ed_skip(src, end);
+        $if (i < src.len() && src[i] == 44) {
+            i <- ed_skip(src, i + 1);
+        }
+    }
+    $ret found;
+}
+# where the object of a section of the top map opens, or -1 (a key written with escapes is not found and the edit is then refused)
+$fn: ed_section(src: &$list[uint8], section: str) -> int64 {
+    $var: uint64 top <- ed_skip(src, 0);
+    $var: $list[Member] members <- ed_members(src, top);
+    $var: str wanted <- "\"" + section + "\"";
+    $var: uint64 i <- 0;
+    $while (i < members.len()) {
+        $if (h_str_range(src, members[i].key_at, members[i].key_end) == wanted) {
+            $ret members[i].value_at as int64;
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: ed_copy(out: &mut $list[uint8], src: &$list[uint8], from: uint64, to: uint64) -> void {
+    $var: uint64 i <- from;
+    $while (i < to) {
+        out.push(src[i]);
+        i <- i + 1;
+    }
+}
+
+# the manifest text with the dependency name = requirement added to the section; the layout of the neighbours is repeated
+$fn: ed_add(src: &$list[uint8], section: str, name: str, requirement: str) -> $list[uint8] {
+    $var: str entry <- json_quoted(name) + ": " + json_quoted(requirement);
+    $var: $list[uint8] out <- [];
+    $var: int64 at <- ed_section(src, section);
+    $if (at < 0) {
+        $var: uint64 top <- ed_skip(src, 0);
+        $var: uint64 first <- ed_skip(src, top + 1);
+        ed_copy(&mut out, src, 0, first);
+        h_push_str(&mut out, json_quoted(section) + ": {" + entry + "},");
+        ed_copy(&mut out, src, top + 1, first);
+        ed_copy(&mut out, src, first, src.len());
+        $ret out;
+    }
+    $var: uint64 open <- at as uint64;
+    $var: $list[Member] members <- ed_members(src, open);
+    $if (members.len() == 0) {
+        ed_copy(&mut out, src, 0, open + 1);
+        h_push_str(&mut out, entry);
+        ed_copy(&mut out, src, open + 1, src.len());
+        $ret out;
+    }
+    $var: uint64 last <- members[members.len() - 1].value_end;
+    ed_copy(&mut out, src, 0, last);
+    out.push(44);
+    ed_copy(&mut out, src, open + 1, members[0].key_at);
+    h_push_str(&mut out, entry);
+    ed_copy(&mut out, src, last, src.len());
+    $ret out;
+}
+
+# the manifest text without the dependency; false when the section does not hold it
+$fn: ed_remove(src: &$list[uint8], section: str, name: str, out: &mut $list[uint8]) -> bool {
+    $var: int64 at <- ed_section(src, section);
+    $if (at < 0) {
+        $ret false;
+    }
+    $var: uint64 open <- at as uint64;
+    $var: $list[Member] members <- ed_members(src, open);
+    $var: str wanted <- json_quoted(name);
+    $var: uint64 i <- 0;
+    $while (i < members.len()) {
+        $if (h_str_range(src, members[i].key_at, members[i].key_end) == wanted) {
+            $var: uint64 from <- members[i].key_at;
+            $var: uint64 to <- members[i].value_end;
+            $if (i + 1 < members.len()) {
+                to <- members[i + 1].key_at;
+            } $elif (i > 0) {
+                from <- members[i - 1].value_end;
+            } $else {
+                from <- open + 1;
+                to <- ed_skip(src, to);
+            }
+            ed_copy(out, src, 0, from);
+            ed_copy(out, src, to, src.len());
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$export: $all;
