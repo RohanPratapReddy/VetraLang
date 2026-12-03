@@ -1,0 +1,189 @@
+$lang: 6;
+# ============================================================================
+# Numeric sequence algorithms.
+# ============================================================================
+$import: ./sources;
+$import: ./adapters;
+
+$fn: iter_running_sum[T](src: $iter[T]) -> $iter[T] {
+    $var: T acc <- 0 as T;
+    $for v in src { acc <- acc + v; $yld acc; }
+}
+$fn: iter_running_product[T](src: $iter[T]) -> $iter[T] {
+    $var: T acc <- 1 as T;
+    $for v in src { acc <- acc * v; $yld acc; }
+}
+$fn: iter_differences[T](src: $iter[T]) -> $iter[T] {
+    $var: bool have <- false;
+    $var: T prev;
+    $for v in src { $if (have) { $yld v - prev; } prev <- v; have <- true; }
+}
+$fn: iter_running_min[T](src: $iter[T]) -> $iter[T] {
+    $var: bool have <- false;
+    $var: T best;
+    $for v in src { $if (!have || v < best) { best <- v; have <- true; } $yld best; }
+}
+$fn: iter_running_max[T](src: $iter[T]) -> $iter[T] {
+    $var: bool have <- false;
+    $var: T best;
+    $for v in src { $if (!have || best < v) { best <- v; have <- true; } $yld best; }
+}
+$fn: iter_running_mean(src: $iter[float64]) -> $iter[float64] {
+    $var: float64 mean <- 0.0;
+    $var: uint64 n <- 0;
+    $for v in src { n <- n + 1; mean <- mean + (v - mean) / (n as float64); $yld mean; }
+}
+# minimum or maximum of each full window with a monotonic queue
+$fn: _window_extreme[T](xs: &$list[T], width: uint64, want_max: bool) -> $iter[T] {
+    $if (width == 0 || width > xs.len()) { $ret; }
+    $var: $list[uint64] queue <- $list[uint64]::new();
+    $var: uint64 head <- 0;
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $while (queue.len() > head) {
+            $var: T back <- xs[queue[queue.len() - 1]];
+            $var: bool beaten <- !(xs[i] < back);
+            $if (!want_max) { beaten <- !(back < xs[i]); }
+            $if (!beaten) { $break; }
+            queue.pop();
+        }
+        queue.push(i);
+        $if (queue[head] + width <= i) { head <- head + 1; }
+        $if (i + 1 >= width) { $yld xs[queue[head]]; }
+        i <- i + 1;
+    }
+}
+$fn: iter_window_min[T](xs: &$list[T], width: uint64) -> $iter[T] { $for v in _window_extreme[T](xs, width, false) { $yld v; } }
+$fn: iter_window_max[T](xs: &$list[T], width: uint64) -> $iter[T] { $for v in _window_extreme[T](xs, width, true) { $yld v; } }
+$fn: _median_insert(sorted: &mut $list[float64], v: float64) -> void {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- sorted.len();
+    $while (lo < hi) { $var: uint64 mid <- lo + (hi - lo) / 2; $if (sorted[mid] < v) { lo <- mid + 1; } $else { hi <- mid; } }
+    sorted.push(v);
+    $var: uint64 j <- sorted.len() - 1;
+    $while (j > lo) { sorted[j] <- sorted[j - 1]; j <- j - 1; }
+    sorted[lo] <- v;
+}
+$fn: _median_remove(sorted: &mut $list[float64], v: float64) -> void {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- sorted.len();
+    $while (lo < hi) { $var: uint64 mid <- lo + (hi - lo) / 2; $if (sorted[mid] < v) { lo <- mid + 1; } $else { hi <- mid; } }
+    $var: uint64 j <- lo;
+    $while (j + 1 < sorted.len()) { sorted[j] <- sorted[j + 1]; j <- j + 1; }
+    sorted.pop();
+}
+# median of the items seen so far, or of the last width items when width is not zero
+$fn: iter_running_median(src: $iter[float64], width: uint64) -> $iter[float64] {
+    $var: $list[float64] sorted <- $list[float64]::new();
+    $var: $list[float64] ring <- $list[float64]::new();
+    $var: uint64 head <- 0;
+    $for v in src {
+        $if (width > 0) {
+            $if (ring.len() < width) { ring.push(v); }
+            $else { _median_remove(&mut sorted, ring[head]); ring[head] <- v; head <- (head + 1) % width; }
+        }
+        _median_insert(&mut sorted, v);
+        $var: uint64 n <- sorted.len();
+        $if ((n & 1) == 1) { $yld sorted[n / 2]; }
+        $else { $yld sorted[n / 2 - 1] * 0.5 + sorted[n / 2] * 0.5; }
+    }
+}
+$fn: iter_dot[T](a: &$list[T], b: &$list[T]) -> Result[T, SeqError] {
+    $if (a.len() != b.len()) { $ret Result[T, SeqError]::Err(SeqError::LengthMismatch); }
+    $var: T acc <- 0 as T;
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { acc <- acc + a[i] * b[i]; i <- i + 1; }
+    $ret Result[T, SeqError]::Ok(acc);
+}
+# full linear convolution of a stream with a kernel, produced lazily
+$fn: iter_convolve[T](signal: $iter[T], kernel: &$list[T]) -> $iter[T] {
+    $var: uint64 k <- kernel.len();
+    $if (k == 0) { $ret; }
+    $var: $list[T] window <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < k) { window.push(0 as T); i <- i + 1; }
+    $var: uint64 head <- 0;
+    $var: uint64 seen <- 0;
+    $for v in signal {
+        head <- (head + k - 1) % k;
+        window[head] <- v;
+        $var: T acc <- 0 as T;
+        i <- 0;
+        $while (i < k) { acc <- acc + window[(head + i) % k] * kernel[i]; i <- i + 1; }
+        seen <- seen + 1;
+        $yld acc;
+    }
+    $if (seen == 0) { $ret; }
+    $var: uint64 tail <- 1;
+    $while (tail < k) {
+        head <- (head + k - 1) % k;
+        window[head] <- 0 as T;
+        $var: T acc <- 0 as T;
+        i <- 0;
+        $while (i < k) { acc <- acc + window[(head + i) % k] * kernel[i]; i <- i + 1; }
+        tail <- tail + 1;
+        $yld acc;
+    }
+}
+# polynomial with the given coefficients, highest power first
+$fn: iter_polynomial_value[T](coefficients: &$list[T], x: T) -> T {
+    $var: T acc <- 0 as T;
+    $var: uint64 i <- 0;
+    $while (i < coefficients.len()) { acc <- acc * x + coefficients[i]; i <- i + 1; }
+    $ret acc;
+}
+$fn: iter_polynomial_from_roots[T](roots: &$list[T]) -> $list[T] {
+    $var: $list[T] c <- $list[T]::new();
+    c.push(1 as T);
+    $var: uint64 r <- 0;
+    $while (r < roots.len()) {
+        c.push(0 as T);
+        $var: uint64 i <- c.len() - 1;
+        $while (i > 0) { c[i] <- c[i] - roots[r] * c[i - 1]; i <- i - 1; }
+        r <- r + 1;
+    }
+    $ret c;
+}
+$fn: iter_polynomial_slope[T](coefficients: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 n <- coefficients.len();
+    $var: uint64 i <- 0;
+    $while (i + 1 < n) { out.push(coefficients[i] * ((n - 1 - i) as T)); i <- i + 1; }
+    $ret out;
+}
+# number of distinct arrangements of a multiset with the given multiplicities; none on overflow
+$fn: iter_multinomial(counts: &$list[uint64]) -> Option[uint64] {
+    $var: uint64 total <- 0;
+    $var: uint64 acc <- 1;
+    $var: uint64 i <- 0;
+    $while (i < counts.len()) {
+        $var: uint64 j <- 1;
+        $while (j <= counts[i]) {
+            total <- total + 1;
+            # acc * total / j stays an integer at every step
+            $var: uint64 q <- acc / j;
+            $var: uint64 rem <- acc % j;
+            $if (q > 0xFFFFFFFFFFFFFFFF / total) { $ret Option[uint64]::None; }
+            $var: uint64 head <- q * total;
+            $var: uint64 tail <- (rem * total) / j;
+            $if (head > 0xFFFFFFFFFFFFFFFF - tail) { $ret Option[uint64]::None; }
+            acc <- head + tail;
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Option[uint64]::Some(acc);
+}
+# closeness under a relative and an absolute tolerance
+$fn: iter_is_close(a: float64, b: float64, relative: float64, absolute: float64) -> bool {
+    $var: float64 d <- a - b;
+    $if (d < 0.0) { d <- -d; }
+    $var: float64 x <- a; $if (x < 0.0) { x <- -x; }
+    $var: float64 y <- b; $if (y < 0.0) { y <- -y; }
+    $if (y > x) { x <- y; }
+    $var: float64 lim <- relative * x;
+    $if (absolute > lim) { lim <- absolute; }
+    $ret a == b || d <= lim;
+}
+
+$export: $all;

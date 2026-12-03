@@ -1,0 +1,602 @@
+$lang: 6;
+# ============================================================================
+# Combinatorial sequences, their ranking and unranking, and random selection.
+# Items are treated by position; value-distinct variants say so.
+# ============================================================================
+$import: ./sources;
+$import: ./adapters;
+
+$fn: _combo_pick[T](xs: &$list[T], idx: &$list[uint64]) -> $list[T] {
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < idx.len()) { out.push(xs[idx[i]]); i <- i + 1; }
+    $ret out;
+}
+$fn: _combo_ascending(count: uint64) -> $list[uint64] {
+    $var: $list[uint64] out <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < count) { out.push(i); i <- i + 1; }
+    $ret out;
+}
+# binomial coefficient; none on overflow of the unsigned range
+$fn: iter_binomial_count(n: uint64, k: uint64) -> Option[uint64] {
+    $if (k > n) { $ret Option[uint64]::Some(0); }
+    $var: uint64 r <- k;
+    $if (r > n - r) { r <- n - r; }
+    $var: uint64 acc <- 1;
+    $var: uint64 i <- 1;
+    $while (i <= r) {
+        $var: uint64 factor <- n - r + i;
+        # acc * factor / i is exact; divide first to delay overflow
+        $var: uint64 q <- acc / i;
+        $var: uint64 rem <- acc % i;
+        $if (q > 0xFFFFFFFFFFFFFFFF / factor) { $ret Option[uint64]::None; }
+        $var: uint64 head <- q * factor;
+        $var: uint64 tail <- (rem * factor) / i;
+        $if (head > 0xFFFFFFFFFFFFFFFF - tail) { $ret Option[uint64]::None; }
+        acc <- head + tail;
+        i <- i + 1;
+    }
+    $ret Option[uint64]::Some(acc);
+}
+$fn: iter_factorial_count(n: uint64) -> Option[uint64] {
+    $if (n > 20) { $ret Option[uint64]::None; }
+    $var: uint64 acc <- 1;
+    $var: uint64 i <- 2;
+    $while (i <= n) { acc <- acc * i; i <- i + 1; }
+    $ret Option[uint64]::Some(acc);
+}
+# number of ordered selections of k from n
+$fn: iter_arrangement_count(n: uint64, k: uint64) -> Option[uint64] {
+    $if (k > n) { $ret Option[uint64]::Some(0); }
+    $var: uint64 acc <- 1;
+    $var: uint64 i <- 0;
+    $while (i < k) {
+        $if (acc > 0xFFFFFFFFFFFFFFFF / (n - i)) { $ret Option[uint64]::None; }
+        acc <- acc * (n - i);
+        i <- i + 1;
+    }
+    $ret Option[uint64]::Some(acc);
+}
+$fn: iter_combinations[T](xs: &$list[T], k: uint64) -> $iter[$list[T]] {
+    $var: uint64 n <- xs.len();
+    $if (k > n) { $ret; }
+    $var: $list[uint64] idx <- _combo_ascending(k);
+    $loop {
+        $yld _combo_pick[T](xs, &idx);
+        $var: uint64 i <- k;
+        $while (i > 0 && idx[i - 1] == i - 1 + n - k) { i <- i - 1; }
+        $if (i == 0) { $break; }
+        idx[i - 1] <- idx[i - 1] + 1;
+        $var: uint64 j <- i;
+        $while (j < k) { idx[j] <- idx[j - 1] + 1; j <- j + 1; }
+    }
+}
+$fn: iter_combinations_repeating[T](xs: &$list[T], k: uint64) -> $iter[$list[T]] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0 && k > 0) { $ret; }
+    $var: $list[uint64] idx <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < k) { idx.push(0); i <- i + 1; }
+    $loop {
+        $yld _combo_pick[T](xs, &idx);
+        i <- k;
+        $while (i > 0 && idx[i - 1] == n - 1) { i <- i - 1; }
+        $if (i == 0) { $break; }
+        $var: uint64 v <- idx[i - 1] + 1;
+        $var: uint64 j <- i - 1;
+        $while (j < k) { idx[j] <- v; j <- j + 1; }
+    }
+}
+# ordered selections of k positions in lexicographic order
+$fn: iter_permutations[T](xs: &$list[T], k: uint64) -> $iter[$list[T]] {
+    $var: uint64 n <- xs.len();
+    $if (k > n) { $ret; }
+    $var: $list[uint64] pool <- _combo_ascending(n);
+    $var: $list[uint64] cycles <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < k) { cycles.push(n - i); i <- i + 1; }
+    $var: $list[uint64] head <- seq_range[uint64](&pool, 0, k);
+    $yld _combo_pick[T](xs, &head);
+    $loop {
+        $var: bool advanced <- false;
+        i <- k;
+        $while (i > 0) {
+            i <- i - 1;
+            cycles[i] <- cycles[i] - 1;
+            $if (cycles[i] == 0) {
+                $var: uint64 moved <- pool[i];
+                $var: uint64 j <- i;
+                $while (j + 1 < n) { pool[j] <- pool[j + 1]; j <- j + 1; }
+                pool[n - 1] <- moved;
+                cycles[i] <- n - i;
+            } $else {
+                seq_swap[uint64](&mut pool, i, n - cycles[i]);
+                $var: $list[uint64] cur <- seq_range[uint64](&pool, 0, k);
+                $yld _combo_pick[T](xs, &cur);
+                advanced <- true;
+                $break;
+            }
+        }
+        $if (!advanced) { $break; }
+    }
+}
+# rearranges into the next lexicographic order; false once the last order wraps to the first
+$fn: iter_next_permutation[T](xs: &mut $list[T]) -> bool {
+    $var: uint64 n <- xs.len();
+    $if (n < 2) { $ret false; }
+    $var: uint64 i <- n - 1;
+    $while (i > 0 && !(xs[i - 1] < xs[i])) { i <- i - 1; }
+    $if (i == 0) { seq_reverse_range[T](xs, 0, n); $ret false; }
+    $var: uint64 j <- n - 1;
+    $while (!(xs[i - 1] < xs[j])) { j <- j - 1; }
+    seq_swap[T](xs, i - 1, j);
+    seq_reverse_range[T](xs, i, n);
+    $ret true;
+}
+$fn: iter_prev_permutation[T](xs: &mut $list[T]) -> bool {
+    $var: uint64 n <- xs.len();
+    $if (n < 2) { $ret false; }
+    $var: uint64 i <- n - 1;
+    $while (i > 0 && !(xs[i] < xs[i - 1])) { i <- i - 1; }
+    $if (i == 0) { seq_reverse_range[T](xs, 0, n); $ret false; }
+    $var: uint64 j <- n - 1;
+    $while (!(xs[j] < xs[i - 1])) { j <- j - 1; }
+    seq_swap[T](xs, i - 1, j);
+    seq_reverse_range[T](xs, i, n);
+    $ret true;
+}
+# each distinct arrangement of the values exactly once, in increasing order
+$fn: iter_permutations_distinct[T](xs: &$list[T]) -> $iter[$list[T]] {
+    $var: $list[T] cur <- seq_sorted[T](xs);
+    $loop {
+        $yld seq_clone[T](&cur);
+        $if (!iter_next_permutation[T](&mut cur)) { $break; }
+    }
+}
+# each distinct multiset of k values exactly once
+$fn: iter_combinations_distinct[T](xs: &$list[T], k: uint64) -> $iter[$list[T]] {
+    $var: $list[T] sorted <- seq_sorted[T](xs);
+    $var: uint64 n <- sorted.len();
+    $if (k > n) { $ret; }
+    $var: $list[uint64] idx <- _combo_ascending(k);
+    $loop {
+        $yld _combo_pick[T](&sorted, &idx);
+        # advance the rightmost position that can move to a strictly different value
+        $var: uint64 i <- k;
+        $var: bool moved <- false;
+        $while (i > 0 && !moved) {
+            i <- i - 1;
+            $var: uint64 j <- idx[i] + 1;
+            $while (j < n && sorted[j] == sorted[idx[i]]) { j <- j + 1; }
+            $if (j + (k - i - 1) < n) {
+                $var: uint64 t <- i;
+                $while (t < k) { idx[t] <- j + (t - i); t <- t + 1; }
+                moved <- true;
+            }
+        }
+        $if (!moved) { $break; }
+    }
+}
+# arrangements in which no position keeps its original item
+$fn: iter_derangements[T](xs: &$list[T]) -> $iter[$list[T]] {
+    $var: $list[uint64] idx <- _combo_ascending(xs.len());
+    $loop {
+        $var: bool ok <- true;
+        $var: uint64 i <- 0;
+        $while (i < idx.len()) { $if (idx[i] == i) { ok <- false; $break; } i <- i + 1; }
+        $if (ok) { $yld _combo_pick[T](xs, &idx); }
+        $if (!iter_next_permutation[uint64](&mut idx)) { $break; }
+    }
+}
+# every subset, ordered by size and then position
+$fn: iter_power_set[T](xs: &$list[T]) -> $iter[$list[T]] {
+    $var: uint64 k <- 0;
+    $while (k <= xs.len()) {
+        $for c in iter_combinations[T](xs, k) { $yld c; }
+        k <- k + 1;
+    }
+}
+$fn: iter_power_set_unique[T](xs: &$list[T]) -> $iter[$list[T]] {
+    $var: $list[T] seen <- $list[T]::new();
+    $var: $set[T] marks <- $set[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { $if (marks.insert(xs[i])) { seen.push(xs[i]); } i <- i + 1; }
+    $for s in iter_power_set[T](&seen) { $yld s; }
+}
+# cartesian product of the pools, rightmost position varying fastest
+$fn: iter_cartesian[T](pools: &$list[$list[T]]) -> $iter[$list[T]] {
+    $var: uint64 n <- pools.len();
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (pools[i].len() == 0) { $ret; } i <- i + 1; }
+    $var: $list[uint64] idx <- $list[uint64]::new();
+    i <- 0;
+    $while (i < n) { idx.push(0); i <- i + 1; }
+    $loop {
+        $var: $list[T] row <- $list[T]::new();
+        i <- 0;
+        $while (i < n) { row.push(pools[i][idx[i]]); i <- i + 1; }
+        $yld row;
+        i <- n;
+        $while (i > 0 && idx[i - 1] + 1 == pools[i - 1].len()) { idx[i - 1] <- 0; i <- i - 1; }
+        $if (i == 0) { $break; }
+        idx[i - 1] <- idx[i - 1] + 1;
+    }
+}
+$fn: iter_cartesian_pairs[A, B](a: &$list[A], b: &$list[B]) -> $iter[(A, B)] {
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $var: uint64 j <- 0;
+        $while (j < b.len()) { $yld (a[i], b[j]); j <- j + 1; }
+        i <- i + 1;
+    }
+}
+$fn: iter_cartesian_triples[A, B, C](a: &$list[A], b: &$list[B], c: &$list[C]) -> $iter[(A, B, C)] {
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $var: uint64 j <- 0;
+        $while (j < b.len()) {
+            $var: uint64 k <- 0;
+            $while (k < c.len()) { $yld (a[i], b[j], c[k]); k <- k + 1; }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+}
+# product visiting neighbours that differ in exactly one position
+$fn: iter_cartesian_gray[T](pools: &$list[$list[T]]) -> $iter[$list[T]] {
+    $var: uint64 n <- pools.len();
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (pools[i].len() == 0) { $ret; } i <- i + 1; }
+    $var: $list[uint64] pos <- $list[uint64]::new();
+    $var: $list[int64] dir <- $list[int64]::new();
+    i <- 0;
+    $while (i < n) { pos.push(0); dir.push(1); i <- i + 1; }
+    $loop {
+        $var: $list[T] row <- $list[T]::new();
+        i <- 0;
+        $while (i < n) { row.push(pools[i][pos[i]]); i <- i + 1; }
+        $yld row;
+        i <- 0;
+        $var: bool moved <- false;
+        $while (i < n && !moved) {
+            $var: int64 next <- (pos[i] as int64) + dir[i];
+            $if (next >= 0 && next < (pools[i].len() as int64)) { pos[i] <- next as uint64; moved <- true; }
+            $else { dir[i] <- -dir[i]; i <- i + 1; }
+        }
+        $if (!moved) { $break; }
+    }
+}
+# ---------------------------------------------------------------- ranking
+$fn: iter_nth_product[T](pools: &$list[$list[T]], index: uint64) -> Result[$list[T], SeqError] {
+    $var: uint64 rest <- index;
+    $var: $list[T] rev <- $list[T]::new();
+    $var: uint64 i <- pools.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $if (pools[i].len() == 0) { $ret Result[$list[T], SeqError]::Err(SeqError::Empty); }
+        rev.push(pools[i][rest % pools[i].len()]);
+        rest <- rest / pools[i].len();
+    }
+    $if (rest != 0) { $ret Result[$list[T], SeqError]::Err(SeqError::OutOfRange); }
+    seq_reverse_range[T](&mut rev, 0, rev.len());
+    $ret Result[$list[T], SeqError]::Ok(rev);
+}
+$fn: iter_product_rank[T](item: &$list[T], pools: &$list[$list[T]]) -> Result[uint64, SeqError] {
+    $if (item.len() != pools.len()) { $ret Result[uint64, SeqError]::Err(SeqError::LengthMismatch); }
+    $var: uint64 acc <- 0;
+    $var: uint64 i <- 0;
+    $while (i < pools.len()) {
+        $var: uint64 at <- 0;
+        $while (at < pools[i].len() && !(pools[i][at] == item[i])) { at <- at + 1; }
+        $if (at == pools[i].len()) { $ret Result[uint64, SeqError]::Err(SeqError::NotFound); }
+        acc <- acc * pools[i].len() + at;
+        i <- i + 1;
+    }
+    $ret Result[uint64, SeqError]::Ok(acc);
+}
+$fn: iter_nth_permutation[T](xs: &$list[T], k: uint64, index: uint64) -> Result[$list[T], SeqError] {
+    $var: uint64 n <- xs.len();
+    $if (k > n) { $ret Result[$list[T], SeqError]::Err(SeqError::InvalidArgument); }
+    $var: Option[uint64] total <- iter_arrangement_count(n, k);
+    $if (total.is_none()) { $ret Result[$list[T], SeqError]::Err(SeqError::OutOfRange); }
+    $if (index >= total.unwrap()) { $ret Result[$list[T], SeqError]::Err(SeqError::OutOfRange); }
+    $var: $list[T] pool <- seq_clone[T](xs);
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 rest <- index;
+    $var: uint64 block <- total.unwrap();
+    $var: uint64 i <- 0;
+    $while (i < k) {
+        block <- block / (n - i);
+        $var: uint64 at <- rest / block;
+        rest <- rest % block;
+        out.push(pool[at]);
+        $var: uint64 j <- at;
+        $while (j + 1 < pool.len()) { pool[j] <- pool[j + 1]; j <- j + 1; }
+        pool.pop();
+        i <- i + 1;
+    }
+    $ret Result[$list[T], SeqError]::Ok(out);
+}
+$fn: iter_permutation_rank[T](item: &$list[T], xs: &$list[T]) -> Result[uint64, SeqError] {
+    $var: $list[T] pool <- seq_clone[T](xs);
+    $var: uint64 acc <- 0;
+    $var: uint64 i <- 0;
+    $while (i < item.len()) {
+        $var: uint64 at <- 0;
+        $while (at < pool.len() && !(pool[at] == item[i])) { at <- at + 1; }
+        $if (at == pool.len()) { $ret Result[uint64, SeqError]::Err(SeqError::NotFound); }
+        acc <- acc * pool.len() + at;
+        $var: uint64 j <- at;
+        $while (j + 1 < pool.len()) { pool[j] <- pool[j + 1]; j <- j + 1; }
+        pool.pop();
+        i <- i + 1;
+    }
+    $ret Result[uint64, SeqError]::Ok(acc);
+}
+$fn: iter_nth_combination[T](xs: &$list[T], k: uint64, index: uint64) -> Result[$list[T], SeqError] {
+    $var: uint64 n <- xs.len();
+    $if (k > n) { $ret Result[$list[T], SeqError]::Err(SeqError::InvalidArgument); }
+    $var: Option[uint64] total <- iter_binomial_count(n, k);
+    $if (total.is_none()) { $ret Result[$list[T], SeqError]::Err(SeqError::OutOfRange); }
+    $if (index >= total.unwrap()) { $ret Result[$list[T], SeqError]::Err(SeqError::OutOfRange); }
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 rest <- index;
+    $var: uint64 at <- 0;
+    $var: uint64 need <- k;
+    $while (need > 0) {
+        $var: uint64 with_here <- iter_binomial_count(n - at - 1, need - 1).unwrap();
+        $if (rest < with_here) { out.push(xs[at]); need <- need - 1; }
+        $else { rest <- rest - with_here; }
+        at <- at + 1;
+    }
+    $ret Result[$list[T], SeqError]::Ok(out);
+}
+$fn: iter_combination_rank[T](item: &$list[T], xs: &$list[T]) -> Result[uint64, SeqError] {
+    $var: uint64 n <- xs.len();
+    $var: uint64 k <- item.len();
+    $var: uint64 acc <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $while (i < k) {
+        $while (at < n && !(xs[at] == item[i])) {
+            acc <- acc + iter_binomial_count(n - at - 1, k - i - 1).unwrap_or(0);
+            at <- at + 1;
+        }
+        $if (at == n) { $ret Result[uint64, SeqError]::Err(SeqError::NotFound); }
+        at <- at + 1;
+        i <- i + 1;
+    }
+    $ret Result[uint64, SeqError]::Ok(acc);
+}
+$fn: iter_nth_combination_repeating[T](xs: &$list[T], k: uint64, index: uint64) -> Result[$list[T], SeqError] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0 && k > 0) { $ret Result[$list[T], SeqError]::Err(SeqError::InvalidArgument); }
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 rest <- index;
+    $var: uint64 at <- 0;
+    $var: uint64 need <- k;
+    $while (need > 0) {
+        $if (at >= n) { $ret Result[$list[T], SeqError]::Err(SeqError::OutOfRange); }
+        $var: Option[uint64] here <- iter_binomial_count(n - at + need - 2, need - 1);
+        $if (here.is_none()) { $ret Result[$list[T], SeqError]::Err(SeqError::OutOfRange); }
+        $if (rest < here.unwrap()) { out.push(xs[at]); need <- need - 1; }
+        $else { rest <- rest - here.unwrap(); at <- at + 1; }
+    }
+    $if (rest != 0 && k == 0) { $ret Result[$list[T], SeqError]::Err(SeqError::OutOfRange); }
+    $ret Result[$list[T], SeqError]::Ok(out);
+}
+$fn: iter_combination_repeating_rank[T](item: &$list[T], xs: &$list[T]) -> Result[uint64, SeqError] {
+    $var: uint64 n <- xs.len();
+    $var: uint64 k <- item.len();
+    $var: uint64 acc <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $while (i < k) {
+        $while (at < n && !(xs[at] == item[i])) {
+            acc <- acc + iter_binomial_count(n - at + (k - i) - 2, k - i - 1).unwrap_or(0);
+            at <- at + 1;
+        }
+        $if (at == n) { $ret Result[uint64, SeqError]::Err(SeqError::NotFound); }
+        i <- i + 1;
+    }
+    $ret Result[uint64, SeqError]::Ok(acc);
+}
+# the subset at the index in the size-then-position order of iter_power_set
+$fn: iter_nth_subset[T](xs: &$list[T], index: uint64) -> Result[$list[T], SeqError] {
+    $var: uint64 rest <- index;
+    $var: uint64 k <- 0;
+    $while (k <= xs.len()) {
+        $var: Option[uint64] c <- iter_binomial_count(xs.len(), k);
+        $if (c.is_none() || rest < c.unwrap()) { $ret iter_nth_combination[T](xs, k, rest); }
+        rest <- rest - c.unwrap();
+        k <- k + 1;
+    }
+    $ret Result[$list[T], SeqError]::Err(SeqError::OutOfRange);
+}
+
+# ---------------------------------------------------------------- partitions
+# every way to cut the list into contiguous non-empty blocks
+$fn: iter_contiguous_partitions[T](xs: &$list[T]) -> $iter[$list[$list[T]]] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0 || n > 63) { $ret; }
+    $var: uint64 cuts <- 0;
+    $var: uint64 limit <- 1 <&s (n - 1);
+    $while (cuts < limit) {
+        $var: $list[$list[T]] blocks <- $list[$list[T]]::new();
+        $var: uint64 start <- 0;
+        $var: uint64 i <- 1;
+        $while (i < n) {
+            $if (((cuts >&s (i - 1)) & 1) == 1) { blocks.push(seq_range[T](xs, start, i)); start <- i; }
+            i <- i + 1;
+        }
+        blocks.push(seq_range[T](xs, start, n));
+        $yld blocks;
+        cuts <- cuts + 1;
+    }
+}
+# every partition of the positions into unordered non-empty blocks; block_count of zero means any
+$fn: iter_set_partitions[T](xs: &$list[T], block_count: uint64) -> $iter[$list[$list[T]]] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret; }
+    # restricted growth strings
+    $var: $list[uint64] code <- $list[uint64]::new();
+    $var: $list[uint64] high <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) { code.push(0); high.push(0); i <- i + 1; }
+    $loop {
+        $var: uint64 blocks <- high[n - 1] + 1;
+        $if (block_count == 0 || blocks == block_count) {
+            $var: $list[$list[T]] out <- $list[$list[T]]::new();
+            i <- 0;
+            $while (i < blocks) { out.push($list[T]::new()); i <- i + 1; }
+            i <- 0;
+            $while (i < n) { out[code[i]].push(xs[i]); i <- i + 1; }
+            $yld out;
+        }
+        i <- n - 1;
+        $while (i > 0 && code[i] == high[i - 1] + 1) { i <- i - 1; }
+        $if (i == 0) { $break; }
+        code[i] <- code[i] + 1;
+        $if (code[i] > high[i - 1]) { high[i] <- code[i]; } $else { high[i] <- high[i - 1]; }
+        $var: uint64 j <- i + 1;
+        $while (j < n) { code[j] <- 0; high[j] <- high[i]; j <- j + 1; }
+    }
+}
+$fn: iter_circular_shifts[T](xs: &$list[T]) -> $iter[$list[T]] { $for w in iter_rotations[T](xs, 1) { $yld w; } }
+
+# ---------------------------------------------------------------- random choice
+$fn: iter_shuffle[T](xs: &mut $list[T], state: &mut uint64) -> void {
+    $var: uint64 i <- xs.len();
+    $while (i > 1) {
+        i <- i - 1;
+        seq_swap[T](xs, i, seq_random_below(state, i + 1));
+    }
+}
+$fn: iter_random_permutation[T](xs: &$list[T], k: uint64, state: &mut uint64) -> Result[$list[T], SeqError] {
+    $if (k > xs.len()) { $ret Result[$list[T], SeqError]::Err(SeqError::InvalidArgument); }
+    $var: $list[T] pool <- seq_clone[T](xs);
+    $var: uint64 i <- 0;
+    $while (i < k) { seq_swap[T](&mut pool, i, i + seq_random_below(state, pool.len() - i)); i <- i + 1; }
+    $ret Result[$list[T], SeqError]::Ok(seq_range[T](&pool, 0, k));
+}
+$fn: iter_random_combination[T](xs: &$list[T], k: uint64, state: &mut uint64) -> Result[$list[T], SeqError] {
+    $if (k > xs.len()) { $ret Result[$list[T], SeqError]::Err(SeqError::InvalidArgument); }
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 need <- k;
+    $var: uint64 i <- 0;
+    $while (need > 0) {
+        $if (seq_random_below(state, xs.len() - i) < need) { out.push(xs[i]); need <- need - 1; }
+        i <- i + 1;
+    }
+    $ret Result[$list[T], SeqError]::Ok(out);
+}
+$fn: iter_random_combination_repeating[T](xs: &$list[T], k: uint64, state: &mut uint64) -> Result[$list[T], SeqError] {
+    $if (xs.len() == 0 && k > 0) { $ret Result[$list[T], SeqError]::Err(SeqError::Empty); }
+    $var: $list[T] out <- $list[T]::new();
+    $if (k == 0) { $ret Result[$list[T], SeqError]::Ok(out); }
+    # uniform over multisets: choose k of n + k - 1 slots
+    $var: uint64 n <- xs.len();
+    $var: uint64 slots <- n + k - 1;
+    $var: uint64 need <- k;
+    $var: uint64 i <- 0;
+    $var: uint64 taken <- 0;
+    $while (need > 0) {
+        $if (seq_random_below(state, slots - i) < need) { out.push(xs[i - taken]); need <- need - 1; taken <- taken + 1; }
+        i <- i + 1;
+    }
+    $ret Result[$list[T], SeqError]::Ok(out);
+}
+$fn: iter_random_product[T](pools: &$list[$list[T]], state: &mut uint64) -> Result[$list[T], SeqError] {
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < pools.len()) {
+        $if (pools[i].len() == 0) { $ret Result[$list[T], SeqError]::Err(SeqError::Empty); }
+        out.push(pools[i][seq_random_below(state, pools[i].len())]);
+        i <- i + 1;
+    }
+    $ret Result[$list[T], SeqError]::Ok(out);
+}
+# uniform sample of k items from a sequence of unknown length; shorter input is returned whole
+$fn: iter_reservoir_sample[T](src: $iter[T], k: uint64, state: &mut uint64) -> $list[T] {
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 seen <- 0;
+    $for v in src {
+        seen <- seen + 1;
+        $if (out.len() < k) { out.push(v); }
+        $else {
+            $var: uint64 at <- seq_random_below(state, seen);
+            $if (at < k) { out[at] <- v; }
+        }
+    }
+    $ret out;
+}
+# a random merge that keeps the order within each row
+$fn: iter_interleave_random[T](rows: &$list[$list[T]], state: &mut uint64) -> $list[T] {
+    $var: $list[uint64] pos <- $list[uint64]::new();
+    $var: uint64 left <- 0;
+    $var: uint64 i <- 0;
+    $while (i < rows.len()) { pos.push(0); left <- left + rows[i].len(); i <- i + 1; }
+    $var: $list[T] out <- $list[T]::new();
+    $while (left > 0) {
+        $var: uint64 r <- seq_random_below(state, left);
+        i <- 0;
+        $while (r >= rows[i].len() - pos[i]) { r <- r - (rows[i].len() - pos[i]); i <- i + 1; }
+        out.push(rows[i][pos[i]]);
+        pos[i] <- pos[i] + 1;
+        left <- left - 1;
+    }
+    $ret out;
+}
+# merges the rows so that each one is spread evenly through the result
+$fn: iter_interleave_evenly[T](rows: &$list[$list[T]]) -> $list[T] {
+    $var: $list[uint64] pos <- $list[uint64]::new();
+    $var: uint64 total <- 0;
+    $var: uint64 i <- 0;
+    $while (i < rows.len()) { pos.push(0); total <- total + rows[i].len(); i <- i + 1; }
+    $var: $list[T] out <- $list[T]::new();
+    $while (out.len() < total) {
+        # pick the row that is furthest behind its share: smallest (pos + 1/2) / length
+        $var: uint64 best <- rows.len();
+        i <- 0;
+        $while (i < rows.len()) {
+            $if (pos[i] < rows[i].len()) {
+                $if (best == rows.len() || (2 * pos[i] + 1) * rows[best].len() < (2 * pos[best] + 1) * rows[i].len()) { best <- i; }
+            }
+            i <- i + 1;
+        }
+        out.push(rows[best][pos[best]]);
+        pos[best] <- pos[best] + 1;
+    }
+    $ret out;
+}
+# spreads equal neighbours apart by pushing the earliest remaining different item forward
+$fn: iter_stagger[T](xs: &$list[T], offsets: &$list[int64], fill: T, longest: bool) -> $iter[$list[T]] {
+    $if (offsets.len() == 0) { $ret; }
+    $var: int64 n <- xs.len() as int64;
+    $var: int64 limit <- n;
+    $var: uint64 i <- 0;
+    $while (i < offsets.len()) {
+        $var: int64 room <- n - offsets[i];
+        $if (!longest && room < limit) { limit <- room; }
+        i <- i + 1;
+    }
+    $if (longest) {
+        i <- 0;
+        $while (i < offsets.len()) { $if (n - offsets[i] > limit) { limit <- n - offsets[i]; } i <- i + 1; }
+    }
+    $var: int64 t <- 0;
+    $while (t < limit) {
+        $var: $list[T] row <- $list[T]::new();
+        i <- 0;
+        $while (i < offsets.len()) {
+            $var: int64 at <- t + offsets[i];
+            $if (at >= 0 && at < n) { row.push(xs[at as uint64]); } $else { row.push(fill); }
+            i <- i + 1;
+        }
+        $yld row;
+        t <- t + 1;
+    }
+}
+
+$export: $all;

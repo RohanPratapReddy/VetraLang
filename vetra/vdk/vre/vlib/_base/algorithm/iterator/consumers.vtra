@@ -1,0 +1,489 @@
+$lang: 6;
+# ============================================================================
+# Consumers that reduce a sequence to a value.
+# ============================================================================
+$import: ./sources;
+$import: ./adapters;
+
+$fn: iter_count[T](src: $iter[T]) -> uint64 { $var: uint64 n <- 0; $for v in src { n <- n + 1; } $ret n; }
+$fn: iter_count_where[T](src: $iter[T], pred: Fn(T) -> bool) -> uint64 {
+    $var: uint64 n <- 0;
+    $for v in src { $if (pred(v)) { n <- n + 1; } }
+    $ret n;
+}
+$fn: iter_first[T](src: $iter[T]) -> Option[T] { $ret src.next(); }
+$fn: iter_last[T](src: $iter[T]) -> Option[T] {
+    $var: Option[T] out <- Option[T]::None;
+    $for v in src { out <- Option[T]::Some(v); }
+    $ret out;
+}
+$fn: iter_nth[T](src: $iter[T], index: uint64) -> Option[T] {
+    $var: uint64 i <- 0;
+    $for v in src { $if (i == index) { $ret Option[T]::Some(v); } i <- i + 1; }
+    $ret Option[T]::None;
+}
+# the item at the index, or the last one when the sequence is shorter
+$fn: iter_nth_or_last[T](src: $iter[T], index: uint64) -> Option[T] {
+    $var: uint64 i <- 0;
+    $var: Option[T] out <- Option[T]::None;
+    $for v in src { out <- Option[T]::Some(v); $if (i == index) { $break; } i <- i + 1; }
+    $ret out;
+}
+# discards up to count items and reports how many were missing
+$fn: iter_advance[T](src: $iter[T], count: uint64) -> uint64 {
+    $var: uint64 left <- count;
+    $while (left > 0) {
+        $match: src.next() { Option::Some(v) => { left <- left - 1; } _ => { $break; } }
+    }
+    $ret left;
+}
+$fn: iter_next_chunk[T](src: $iter[T], count: uint64) -> Result[$list[T], $list[T]] {
+    $var: $list[T] out <- $list[T]::new();
+    $while (out.len() < count) {
+        $match: src.next() {
+            Option::Some(v) => { out.push(v); }
+            _ => { $ret Result[$list[T], $list[T]]::Err(out); }
+        }
+    }
+    $ret Result[$list[T], $list[T]]::Ok(out);
+}
+$fn: iter_single[T](src: $iter[T]) -> Result[T, SeqError] {
+    $match: src.next() {
+        Option::Some(v) => {
+            $match: src.next() {
+                Option::Some(w) => { $ret Result[T, SeqError]::Err(SeqError::TooLong); }
+                _ => { $ret Result[T, SeqError]::Ok(v); }
+            }
+        }
+        _ => { $ret Result[T, SeqError]::Err(SeqError::Empty); }
+    }
+}
+$fn: iter_at_most_one[T](src: $iter[T]) -> Result[Option[T], SeqError] {
+    $match: src.next() {
+        Option::Some(v) => {
+            $match: src.next() {
+                Option::Some(w) => { $ret Result[Option[T], SeqError]::Err(SeqError::TooLong); }
+                _ => { $ret Result[Option[T], SeqError]::Ok(Option[T]::Some(v)); }
+            }
+        }
+        _ => { $ret Result[Option[T], SeqError]::Ok(Option[T]::None); }
+    }
+}
+$fn: iter_exactly[T](src: $iter[T], count: uint64) -> Result[$list[T], SeqError] {
+    $var: $list[T] out <- $list[T]::new();
+    $for v in src {
+        $if (out.len() == count) { $ret Result[$list[T], SeqError]::Err(SeqError::TooLong); }
+        out.push(v);
+    }
+    $if (out.len() < count) { $ret Result[$list[T], SeqError]::Err(SeqError::TooShort); }
+    $ret Result[$list[T], SeqError]::Ok(out);
+}
+$fn: iter_fold[T, S](src: $iter[T], seed: S, step: Fn(S, T) -> S) -> S {
+    $var: S acc <- seed;
+    $for v in src { acc <- step(acc, v); }
+    $ret acc;
+}
+$fn: iter_fold_while[T, S](src: $iter[T], seed: S, step: Fn(S, T) -> (bool, S)) -> (bool, S) {
+    $var: S acc <- seed;
+    $for v in src {
+        $var: (bool, S) r <- step(acc, v);
+        acc <- r.1;
+        $if (!r.0) { $ret (false, acc); }
+    }
+    $ret (true, acc);
+}
+$fn: iter_try_fold[T, S, E](src: $iter[T], seed: S, step: Fn(S, T) -> Result[S, E]) -> Result[S, E] {
+    $var: S acc <- seed;
+    $for v in src {
+        $match: step(acc, v) {
+            Result::Ok(n) => { acc <- n; }
+            Result::Err(e) => { $ret Result[S, E]::Err(e); }
+        }
+    }
+    $ret Result[S, E]::Ok(acc);
+}
+$fn: iter_try_for_each[T, E](src: $iter[T], action: Fn(T) -> Result[bool, E]) -> Result[bool, E] {
+    $for v in src {
+        $match: action(v) { Result::Err(e) => { $ret Result[bool, E]::Err(e); } _ => {} }
+    }
+    $ret Result[bool, E]::Ok(true);
+}
+$fn: iter_for_each[T](src: $iter[T], action: Fn(T) -> void) -> void { $for v in src { action(v); } }
+$fn: iter_reduce[T](src: $iter[T], combine: Fn(T, T) -> T) -> Option[T] {
+    $var: T acc;
+    $var: bool have <- false;
+    $for v in src { $if (have) { acc <- combine(acc, v); } $else { acc <- v; have <- true; } }
+    $if (have) { $ret Option[T]::Some(acc); }
+    $ret Option[T]::None;
+}
+$fn: iter_try_reduce[T, E](src: $iter[T], combine: Fn(T, T) -> Result[T, E]) -> Result[Option[T], E] {
+    $var: T acc;
+    $var: bool have <- false;
+    $for v in src {
+        $if (!have) { acc <- v; have <- true; }
+        $else {
+            $match: combine(acc, v) {
+                Result::Ok(n) => { acc <- n; }
+                Result::Err(e) => { $ret Result[Option[T], E]::Err(e); }
+            }
+        }
+    }
+    $if (have) { $ret Result[Option[T], E]::Ok(Option[T]::Some(acc)); }
+    $ret Result[Option[T], E]::Ok(Option[T]::None);
+}
+# balanced pairwise reduction, which limits error growth for non-associative arithmetic
+$fn: iter_tree_reduce[T](src: $iter[T], combine: Fn(T, T) -> T) -> Option[T] {
+    $var: $list[T] level <- iter_collect[T](src);
+    $if (level.len() == 0) { $ret Option[T]::None; }
+    $while (level.len() > 1) {
+        $var: $list[T] up <- $list[T]::new();
+        $var: uint64 i <- 0;
+        $while (i + 1 < level.len()) { up.push(combine(level[i], level[i + 1])); i <- i + 2; }
+        $if (i < level.len()) { up.push(level[i]); }
+        level <- up;
+    }
+    $ret Option[T]::Some(level[0]);
+}
+# stops at the first failure and otherwise returns every success
+$fn: iter_try_collect[T, E](src: $iter[Result[T, E]]) -> Result[$list[T], E] {
+    $var: $list[T] out <- $list[T]::new();
+    $for item in src {
+        $match: item {
+            Result::Ok(v) => { out.push(v); }
+            Result::Err(e) => { $ret Result[$list[T], E]::Err(e); }
+        }
+    }
+    $ret Result[$list[T], E]::Ok(out);
+}
+$fn: iter_collect_options[T](src: $iter[Option[T]]) -> Option[$list[T]] {
+    $var: $list[T] out <- $list[T]::new();
+    $for item in src {
+        $match: item { Option::Some(v) => { out.push(v); } _ => { $ret Option[$list[T]]::None; } }
+    }
+    $ret Option[$list[T]]::Some(out);
+}
+$fn: iter_sum[T](src: $iter[T]) -> T { $var: T acc <- 0 as T; $for v in src { acc <- acc + v; } $ret acc; }
+$fn: iter_product_value[T](src: $iter[T]) -> T { $var: T acc <- 1 as T; $for v in src { acc <- acc * v; } $ret acc; }
+$fn: iter_sum_nonempty[T](src: $iter[T]) -> Option[T] {
+    $ret iter_reduce[T](src, $lambda(a: T, b: T) -> T: a + b);
+}
+$fn: iter_product_nonempty[T](src: $iter[T]) -> Option[T] {
+    $ret iter_reduce[T](src, $lambda(a: T, b: T) -> T: a * b);
+}
+$fn: iter_sum_of_squares[T](src: $iter[T]) -> T { $var: T acc <- 0 as T; $for v in src { acc <- acc + v * v; } $ret acc; }
+# compensated summation of reals
+$fn: iter_sum_precise(src: $iter[float64]) -> float64 {
+    $var: float64 s <- 0.0;
+    $var: float64 c <- 0.0;
+    $for v in src {
+        $var: float64 t <- s + v;
+        $var: float64 as_ <- s; $if (as_ < 0.0) { as_ <- -as_; }
+        $var: float64 av <- v; $if (av < 0.0) { av <- -av; }
+        $if (as_ >= av) { c <- c + ((s - t) + v); } $else { c <- c + ((v - t) + s); }
+        s <- t;
+    }
+    $ret s + c;
+}
+$fn: iter_any[T](src: $iter[T], pred: Fn(T) -> bool) -> bool { $for v in src { $if (pred(v)) { $ret true; } } $ret false; }
+$fn: iter_all[T](src: $iter[T], pred: Fn(T) -> bool) -> bool { $for v in src { $if (!pred(v)) { $ret false; } } $ret true; }
+$fn: iter_find[T](src: $iter[T], pred: Fn(T) -> bool) -> Option[T] {
+    $for v in src { $if (pred(v)) { $ret Option[T]::Some(v); } }
+    $ret Option[T]::None;
+}
+$fn: iter_try_find[T, E](src: $iter[T], pred: Fn(T) -> Result[bool, E]) -> Result[Option[T], E] {
+    $for v in src {
+        $match: pred(v) {
+            Result::Ok(hit) => { $if (hit) { $ret Result[Option[T], E]::Ok(Option[T]::Some(v)); } }
+            Result::Err(e) => { $ret Result[Option[T], E]::Err(e); }
+        }
+    }
+    $ret Result[Option[T], E]::Ok(Option[T]::None);
+}
+$fn: iter_find_map[T, U](src: $iter[T], f: Fn(T) -> Option[U]) -> Option[U] {
+    $for v in src {
+        $match: f(v) { Option::Some(w) => { $ret Option[U]::Some(w); } _ => {} }
+    }
+    $ret Option[U]::None;
+}
+# the first match, otherwise the first item
+$fn: iter_find_or_first[T](src: $iter[T], pred: Fn(T) -> bool) -> Option[T] {
+    $var: Option[T] fallback <- Option[T]::None;
+    $var: bool first <- true;
+    $for v in src {
+        $if (pred(v)) { $ret Option[T]::Some(v); }
+        $if (first) { fallback <- Option[T]::Some(v); first <- false; }
+    }
+    $ret fallback;
+}
+$fn: iter_find_or_last[T](src: $iter[T], pred: Fn(T) -> bool) -> Option[T] {
+    $var: Option[T] fallback <- Option[T]::None;
+    $for v in src {
+        $if (pred(v)) { $ret Option[T]::Some(v); }
+        fallback <- Option[T]::Some(v);
+    }
+    $ret fallback;
+}
+$fn: iter_find_position[T](src: $iter[T], pred: Fn(T) -> bool) -> Option[(uint64, T)] {
+    $var: uint64 i <- 0;
+    $for v in src { $if (pred(v)) { $ret Option[(uint64, T)]::Some((i, v)); } i <- i + 1; }
+    $ret Option[(uint64, T)]::None;
+}
+$fn: iter_position[T](src: $iter[T], pred: Fn(T) -> bool) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $for v in src { $if (pred(v)) { $ret Option[uint64]::Some(i); } i <- i + 1; }
+    $ret Option[uint64]::None;
+}
+$fn: iter_position_last[T](src: $iter[T], pred: Fn(T) -> bool) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $var: Option[uint64] out <- Option[uint64]::None;
+    $for v in src { $if (pred(v)) { out <- Option[uint64]::Some(i); } i <- i + 1; }
+    $ret out;
+}
+$fn: iter_index_of[T](src: $iter[T], target: T) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $for v in src { $if (v == target) { $ret Option[uint64]::Some(i); } i <- i + 1; }
+    $ret Option[uint64]::None;
+}
+$fn: iter_contains[T](src: $iter[T], target: T) -> bool { $for v in src { $if (v == target) { $ret true; } } $ret false; }
+$fn: iter_max_by[T](src: $iter[T], less: Fn(T, T) -> bool) -> Option[T] {
+    $var: T best;
+    $var: bool have <- false;
+    $for v in src { $if (!have || !less(v, best)) { best <- v; have <- true; } }
+    $if (have) { $ret Option[T]::Some(best); }
+    $ret Option[T]::None;
+}
+$fn: iter_min_by[T](src: $iter[T], less: Fn(T, T) -> bool) -> Option[T] {
+    $var: T best;
+    $var: bool have <- false;
+    $for v in src { $if (!have || less(v, best)) { best <- v; have <- true; } }
+    $if (have) { $ret Option[T]::Some(best); }
+    $ret Option[T]::None;
+}
+$fn: iter_max[T](src: $iter[T]) -> Option[T] { $ret iter_max_by[T](src, $lambda(a: T, b: T) -> bool: a < b); }
+$fn: iter_min[T](src: $iter[T]) -> Option[T] { $ret iter_min_by[T](src, $lambda(a: T, b: T) -> bool: a < b); }
+# smallest and largest item; earliest smallest and latest largest among equals
+$fn: iter_min_max_by[T](src: $iter[T], less: Fn(T, T) -> bool) -> Option[(T, T)] {
+    $var: T lo;
+    $var: T hi;
+    $var: bool have <- false;
+    $for v in src {
+        $if (!have) { lo <- v; hi <- v; have <- true; }
+        $else $if (less(v, lo)) { lo <- v; }
+        $else $if (!less(v, hi)) { hi <- v; }
+    }
+    $if (have) { $ret Option[(T, T)]::Some((lo, hi)); }
+    $ret Option[(T, T)]::None;
+}
+$fn: iter_min_max[T](src: $iter[T]) -> Option[(T, T)] { $ret iter_min_max_by[T](src, $lambda(a: T, b: T) -> bool: a < b); }
+$fn: iter_max_by_key[T, K](src: $iter[T], key: Fn(T) -> K) -> Option[T] {
+    $var: T best;
+    $var: K best_key;
+    $var: bool have <- false;
+    $for v in src {
+        $var: K k <- key(v);
+        $if (!have || !(k < best_key)) { best <- v; best_key <- k; have <- true; }
+    }
+    $if (have) { $ret Option[T]::Some(best); }
+    $ret Option[T]::None;
+}
+$fn: iter_min_by_key[T, K](src: $iter[T], key: Fn(T) -> K) -> Option[T] {
+    $var: T best;
+    $var: K best_key;
+    $var: bool have <- false;
+    $for v in src {
+        $var: K k <- key(v);
+        $if (!have || k < best_key) { best <- v; best_key <- k; have <- true; }
+    }
+    $if (have) { $ret Option[T]::Some(best); }
+    $ret Option[T]::None;
+}
+$fn: iter_min_max_by_key[T, K](src: $iter[T], key: Fn(T) -> K) -> Option[(T, T)] {
+    $var: T lo;
+    $var: T hi;
+    $var: K lo_key;
+    $var: K hi_key;
+    $var: bool have <- false;
+    $for v in src {
+        $var: K k <- key(v);
+        $if (!have) { lo <- v; hi <- v; lo_key <- k; hi_key <- k; have <- true; }
+        $else $if (k < lo_key) { lo <- v; lo_key <- k; }
+        $else $if (!(k < hi_key)) { hi <- v; hi_key <- k; }
+    }
+    $if (have) { $ret Option[(T, T)]::Some((lo, hi)); }
+    $ret Option[(T, T)]::None;
+}
+# every item tied for the maximum under the ordering
+$fn: iter_max_set_by[T](src: $iter[T], less: Fn(T, T) -> bool) -> $list[T] {
+    $var: $list[T] out <- $list[T]::new();
+    $for v in src {
+        $if (out.len() == 0) { out.push(v); }
+        $else $if (less(out[0], v)) { out <- $list[T]::new(); out.push(v); }
+        $else $if (!less(v, out[0])) { out.push(v); }
+    }
+    $ret out;
+}
+$fn: iter_min_set_by[T](src: $iter[T], less: Fn(T, T) -> bool) -> $list[T] {
+    $var: $list[T] out <- $list[T]::new();
+    $for v in src {
+        $if (out.len() == 0) { out.push(v); }
+        $else $if (less(v, out[0])) { out <- $list[T]::new(); out.push(v); }
+        $else $if (!less(out[0], v)) { out.push(v); }
+    }
+    $ret out;
+}
+$fn: iter_max_set[T](src: $iter[T]) -> $list[T] { $ret iter_max_set_by[T](src, $lambda(a: T, b: T) -> bool: a < b); }
+$fn: iter_min_set[T](src: $iter[T]) -> $list[T] { $ret iter_min_set_by[T](src, $lambda(a: T, b: T) -> bool: a < b); }
+# positions of the first minimum and the last maximum
+$fn: iter_arg_max[T](src: $iter[T]) -> Option[uint64] {
+    $var: T best;
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $for v in src { $if (i == 0 || best < v) { best <- v; at <- i; } i <- i + 1; }
+    $if (i == 0) { $ret Option[uint64]::None; }
+    $ret Option[uint64]::Some(at);
+}
+$fn: iter_arg_min[T](src: $iter[T]) -> Option[uint64] {
+    $var: T best;
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $for v in src { $if (i == 0 || v < best) { best <- v; at <- i; } i <- i + 1; }
+    $if (i == 0) { $ret Option[uint64]::None; }
+    $ret Option[uint64]::Some(at);
+}
+# three-way lexicographic comparison: negative, zero or positive
+$fn: iter_compare_by[T](a: $iter[T], b: $iter[T], order: Fn(T, T) -> int64) -> int64 {
+    $for x in a {
+        $match: b.next() {
+            Option::Some(y) => { $var: int64 c <- order(x, y); $if (c != 0) { $ret c; } }
+            _ => { $ret 1; }
+        }
+    }
+    $match: b.next() { Option::Some(y) => { $ret -1; } _ => { $ret 0; } }
+}
+$fn: iter_order[T](a: T, b: T) -> int64 { $if (a < b) { $ret -1; } $if (b < a) { $ret 1; } $ret 0; }
+$fn: iter_compare[T](a: $iter[T], b: $iter[T]) -> int64 {
+    $ret iter_compare_by[T](a, b, $lambda(x: T, y: T) -> int64: iter_order[T](x, y));
+}
+$fn: iter_equal_by[T, U](a: $iter[T], b: $iter[U], same: Fn(T, U) -> bool) -> bool {
+    $for x in a {
+        $match: b.next() { Option::Some(y) => { $if (!same(x, y)) { $ret false; } } _ => { $ret false; } }
+    }
+    $match: b.next() { Option::Some(y) => { $ret false; } _ => { $ret true; } }
+}
+$fn: iter_equal[T](a: $iter[T], b: $iter[T]) -> bool { $ret iter_equal_by[T, T](a, b, $lambda(x: T, y: T) -> bool: x == y); }
+$fn: iter_not_equal[T](a: $iter[T], b: $iter[T]) -> bool { $ret !iter_equal[T](a, b); }
+$fn: iter_is_less[T](a: $iter[T], b: $iter[T]) -> bool { $ret iter_compare[T](a, b) < 0; }
+$fn: iter_is_less_equal[T](a: $iter[T], b: $iter[T]) -> bool { $ret iter_compare[T](a, b) <= 0; }
+$fn: iter_is_greater[T](a: $iter[T], b: $iter[T]) -> bool { $ret iter_compare[T](a, b) > 0; }
+$fn: iter_is_greater_equal[T](a: $iter[T], b: $iter[T]) -> bool { $ret iter_compare[T](a, b) >= 0; }
+$fn: iter_is_sorted_by[T](src: $iter[T], less: Fn(T, T) -> bool) -> bool {
+    $var: T prev;
+    $var: bool have <- false;
+    $for v in src { $if (have && less(v, prev)) { $ret false; } prev <- v; have <- true; }
+    $ret true;
+}
+$fn: iter_is_sorted[T](src: $iter[T]) -> bool { $ret iter_is_sorted_by[T](src, $lambda(a: T, b: T) -> bool: a < b); }
+$fn: iter_is_sorted_by_key[T, K](src: $iter[T], key: Fn(T) -> K) -> bool {
+    $var: K prev;
+    $var: bool have <- false;
+    $for v in src { $var: K k <- key(v); $if (have && k < prev) { $ret false; } prev <- k; have <- true; }
+    $ret true;
+}
+# true when every item equals the first, and for the empty sequence
+$fn: iter_all_equal[T](src: $iter[T]) -> bool {
+    $var: T head;
+    $var: bool have <- false;
+    $for v in src { $if (!have) { head <- v; have <- true; } $else $if (!(v == head)) { $ret false; } }
+    $ret true;
+}
+$fn: iter_all_equal_value[T](src: $iter[T]) -> Result[T, SeqError] {
+    $var: T head;
+    $var: bool have <- false;
+    $for v in src { $if (!have) { head <- v; have <- true; } $else $if (!(v == head)) { $ret Result[T, SeqError]::Err(SeqError::InvalidArgument); } }
+    $if (!have) { $ret Result[T, SeqError]::Err(SeqError::Empty); }
+    $ret Result[T, SeqError]::Ok(head);
+}
+$fn: iter_all_unique[T](src: $iter[T]) -> bool {
+    $var: $set[T] seen <- $set[T]::new();
+    $for v in src { $if (!seen.insert(v)) { $ret false; } }
+    $ret true;
+}
+$fn: iter_is_permutation_of[T](a: $iter[T], b: $iter[T]) -> bool {
+    $var: $dict[T, int64] d <- $dict[T, int64]::new();
+    $for x in a { d.put(x, d.get_or_default(x, 0) + 1); }
+    $for y in b {
+        $var: int64 c <- d.get_or_default(y, 0);
+        $if (c == 0) { $ret false; }
+        $if (c == 1) { d.remove(y); } $else { d.put(y, c - 1); }
+    }
+    $ret d.len() == 0;
+}
+$fn: iter_unzip[A, B](src: $iter[(A, B)]) -> ($list[A], $list[B]) {
+    $var: $list[A] a <- $list[A]::new();
+    $var: $list[B] b <- $list[B]::new();
+    $for p in src { a.push(p.0); b.push(p.1); }
+    $ret (a, b);
+}
+$fn: iter_unzip_triples[A, B, C](src: $iter[(A, B, C)]) -> ($list[A], $list[B], $list[C]) {
+    $var: $list[A] a <- $list[A]::new();
+    $var: $list[B] b <- $list[B]::new();
+    $var: $list[C] c <- $list[C]::new();
+    $for p in src { a.push(p.0); b.push(p.1); c.push(p.2); }
+    $ret (a, b, c);
+}
+# items satisfying the predicate first in the result pair
+$fn: iter_partition[T](src: $iter[T], pred: Fn(T) -> bool) -> ($list[T], $list[T]) {
+    $var: $list[T] yes <- $list[T]::new();
+    $var: $list[T] no <- $list[T]::new();
+    $for v in src { $if (pred(v)) { yes.push(v); } $else { no.push(v); } }
+    $ret (yes, no);
+}
+$fn: iter_partition_map[T, L, R](src: $iter[T], pick: Fn(T) -> Result[L, R]) -> ($list[L], $list[R]) {
+    $var: $list[L] left <- $list[L]::new();
+    $var: $list[R] right <- $list[R]::new();
+    $for v in src {
+        $match: pick(v) { Result::Ok(l) => { left.push(l); } Result::Err(r) => { right.push(r); } }
+    }
+    $ret (left, right);
+}
+$fn: iter_partition_results[T, E](src: $iter[Result[T, E]]) -> ($list[T], $list[E]) {
+    $var: $list[T] ok <- $list[T]::new();
+    $var: $list[E] bad <- $list[E]::new();
+    $for item in src {
+        $match: item { Result::Ok(v) => { ok.push(v); } Result::Err(e) => { bad.push(e); } }
+    }
+    $ret (ok, bad);
+}
+# stable in-place partition of a list; returns the number of matching items now in front
+$fn: iter_partition_in_place[T](xs: &mut $list[T], pred: Fn(T) -> bool) -> uint64 {
+    $var: $list[T] yes <- $list[T]::new();
+    $var: $list[T] no <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { $if (pred(xs[i])) { yes.push(xs[i]); } $else { no.push(xs[i]); } i <- i + 1; }
+    i <- 0;
+    $while (i < yes.len()) { xs[i] <- yes[i]; i <- i + 1; }
+    $var: uint64 j <- 0;
+    $while (j < no.len()) { xs[i + j] <- no[j]; j <- j + 1; }
+    $ret yes.len();
+}
+$fn: iter_is_partitioned[T](src: $iter[T], pred: Fn(T) -> bool) -> bool {
+    $var: bool seen_false <- false;
+    $for v in src { $if (pred(v)) { $if (seen_false) { $ret false; } } $else { seen_false <- true; } }
+    $ret true;
+}
+# number of true items of a boolean sequence
+$fn: iter_count_true(src: $iter[bool]) -> uint64 { $var: uint64 n <- 0; $for v in src { $if (v) { n <- n + 1; } } $ret n; }
+$fn: iter_exactly_n_true(src: $iter[bool], n: uint64) -> bool {
+    $var: uint64 c <- 0;
+    $for v in src { $if (v) { c <- c + 1; $if (c > n) { $ret false; } } }
+    $ret c == n;
+}
+$fn: iter_has_at_least[T](src: $iter[T], count: uint64) -> bool {
+    $if (count == 0) { $ret true; }
+    $var: uint64 n <- 0;
+    $for v in src { n <- n + 1; $if (n == count) { $ret true; } }
+    $ret false;
+}
+$fn: iter_strictly[T](src: $iter[T], count: uint64) -> Result[$list[T], SeqError] { $ret iter_exactly[T](src, count); }
+
+$export: $all;

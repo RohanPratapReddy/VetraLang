@@ -1,0 +1,235 @@
+$lang: 6;
+# ============================================================================
+# Merging and joining sorted sequences, selection of extremes.
+# ============================================================================
+$import: ./sources;
+$import: ./adapters;
+
+# stable merge of two sequences already ordered by the predicate; the left side wins ties
+$fn: iter_merge_by[T](a: $iter[T], b: $iter[T], less: Fn(T, T) -> bool) -> $iter[T] {
+    $var: Fn(T, T) -> bool lt <- less;
+    $var: T x;
+    $var: T y;
+    $var: bool hx <- false;
+    $var: bool hy <- false;
+    $match: a.next() { Option::Some(v) => { x <- v; hx <- true; } _ => {} }
+    $match: b.next() { Option::Some(v) => { y <- v; hy <- true; } _ => {} }
+    $while (hx && hy) {
+        $if (lt(y, x)) {
+            $yld y;
+            hy <- false;
+            $match: b.next() { Option::Some(v) => { y <- v; hy <- true; } _ => {} }
+        } $else {
+            $yld x;
+            hx <- false;
+            $match: a.next() { Option::Some(v) => { x <- v; hx <- true; } _ => {} }
+        }
+    }
+    $if (hx) { $yld x; $for v in a { $yld v; } }
+    $if (hy) { $yld y; $for v in b { $yld v; } }
+}
+$fn: iter_merge[T](a: $iter[T], b: $iter[T]) -> $iter[T] {
+    $for v in iter_merge_by[T](a, b, $lambda(x: T, y: T) -> bool: x < y) { $yld v; }
+}
+# full outer join of two sorted sequences; each item says which sides were present
+$fn: iter_merge_join_by[T, U](a: $iter[T], b: $iter[U], order: Fn(T, U) -> int64) -> $iter[(Option[T], Option[U])] {
+    $var: Fn(T, U) -> int64 cmp <- order;
+    $var: T x;
+    $var: U y;
+    $var: bool hx <- false;
+    $var: bool hy <- false;
+    $match: a.next() { Option::Some(v) => { x <- v; hx <- true; } _ => {} }
+    $match: b.next() { Option::Some(v) => { y <- v; hy <- true; } _ => {} }
+    $while (hx || hy) {
+        $var: int64 c <- 0;
+        $if (!hx) { c <- 1; }
+        $else $if (!hy) { c <- -1; }
+        $else { c <- cmp(x, y); }
+        $if (c < 0) {
+            $yld (Option[T]::Some(x), Option[U]::None);
+        } $else $if (c > 0) {
+            $yld (Option[T]::None, Option[U]::Some(y));
+        } $else {
+            $yld (Option[T]::Some(x), Option[U]::Some(y));
+        }
+        $if (c <= 0) { hx <- false; $match: a.next() { Option::Some(v) => { x <- v; hx <- true; } _ => {} } }
+        $if (c >= 0) { hy <- false; $match: b.next() { Option::Some(v) => { y <- v; hy <- true; } _ => {} } }
+    }
+}
+# k-way merge of sorted lists with a binary heap of cursors; earlier lists win ties
+$fn: _merge_cursor_less[T](rows: &$list[$list[T]], pos: &$list[uint64], a: uint64, b: uint64, less: Fn(T, T) -> bool) -> bool {
+    $var: T x <- rows[a][pos[a]];
+    $var: T y <- rows[b][pos[b]];
+    $if (less(x, y)) { $ret true; }
+    $if (less(y, x)) { $ret false; }
+    $ret a < b;
+}
+$fn: _merge_sift_down[T](heap: &mut $list[uint64], rows: &$list[$list[T]], pos: &$list[uint64], start: uint64, less: Fn(T, T) -> bool) -> void {
+    $var: uint64 i <- start;
+    $loop {
+        $var: uint64 child <- 2 * i + 1;
+        $if (child >= heap.len()) { $break; }
+        $if (child + 1 < heap.len() && _merge_cursor_less[T](rows, pos, heap[child + 1], heap[child], less)) { child <- child + 1; }
+        $if (!_merge_cursor_less[T](rows, pos, heap[child], heap[i], less)) { $break; }
+        seq_swap[uint64](heap, i, child);
+        i <- child;
+    }
+}
+$fn: iter_merge_many_by[T](rows: &$list[$list[T]], less: Fn(T, T) -> bool) -> $iter[T] {
+    $var: Fn(T, T) -> bool lt <- less;
+    $var: $list[uint64] pos <- $list[uint64]::new();
+    $var: $list[uint64] heap <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < rows.len()) { pos.push(0); $if (rows[i].len() > 0) { heap.push(i); } i <- i + 1; }
+    i <- heap.len() / 2;
+    $while (i > 0) { i <- i - 1; _merge_sift_down[T](&mut heap, rows, &pos, i, lt); }
+    $while (heap.len() > 0) {
+        $var: uint64 top <- heap[0];
+        $yld rows[top][pos[top]];
+        pos[top] <- pos[top] + 1;
+        $if (pos[top] == rows[top].len()) {
+            heap[0] <- heap[heap.len() - 1];
+            heap.pop();
+        }
+        $if (heap.len() > 0) { _merge_sift_down[T](&mut heap, rows, &pos, 0, lt); }
+    }
+}
+$fn: iter_merge_many[T](rows: &$list[$list[T]]) -> $iter[T] {
+    $for v in iter_merge_many_by[T](rows, $lambda(a: T, b: T) -> bool: a < b) { $yld v; }
+}
+# the k first items in the order given by the predicate, or in its reverse, with bounded memory
+$fn: _merge_extremes[T](src: $iter[T], k: uint64, less: Fn(T, T) -> bool, reverse: bool) -> $list[T] {
+    $var: $list[T] best <- $list[T]::new();
+    $if (k == 0) { $ret best; }
+    $for v in src {
+        $var: bool wanted <- best.len() < k;
+        $if (!wanted) {
+            $if (reverse) { wanted <- less(best[best.len() - 1], v); }
+            $else { wanted <- less(v, best[best.len() - 1]); }
+        }
+        $if (wanted) {
+            # upper bound keeps earlier equal items first
+            $var: uint64 lo <- 0;
+            $var: uint64 hi <- best.len();
+            $while (lo < hi) {
+                $var: uint64 mid <- lo + (hi - lo) / 2;
+                $var: bool before <- false;
+                $if (reverse) { before <- less(best[mid], v); } $else { before <- less(v, best[mid]); }
+                $if (before) { hi <- mid; } $else { lo <- mid + 1; }
+            }
+            $if (best.len() < k) { best.push(v); }
+            $var: uint64 j <- best.len() - 1;
+            $while (j > lo) { best[j] <- best[j - 1]; j <- j - 1; }
+            best[lo] <- v;
+        }
+    }
+    $ret best;
+}
+# k smallest under the ordering, ascending
+$fn: iter_k_smallest_by[T](src: $iter[T], k: uint64, less: Fn(T, T) -> bool) -> $list[T] { $ret _merge_extremes[T](src, k, less, false); }
+# k largest under the ordering, descending
+$fn: iter_k_largest_by[T](src: $iter[T], k: uint64, less: Fn(T, T) -> bool) -> $list[T] { $ret _merge_extremes[T](src, k, less, true); }
+$fn: iter_k_smallest[T](src: $iter[T], k: uint64) -> $list[T] {
+    $ret _merge_extremes[T](src, k, $lambda(a: T, b: T) -> bool: a < b, false);
+}
+$fn: iter_k_largest[T](src: $iter[T], k: uint64) -> $list[T] {
+    $ret _merge_extremes[T](src, k, $lambda(a: T, b: T) -> bool: a < b, true);
+}
+$fn: _merge_keyed[T, K](src: $iter[T], key: Fn(T) -> K) -> $iter[(K, T)] {
+    $var: Fn(T) -> K g <- key;
+    $for v in src { $yld (g(v), v); }
+}
+$fn: _merge_values[T, K](pairs: &$list[(K, T)]) -> $list[T] {
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < pairs.len()) { out.push(pairs[i].1); i <- i + 1; }
+    $ret out;
+}
+$fn: iter_k_smallest_by_key[T, K](src: $iter[T], k: uint64, key: Fn(T) -> K) -> $list[T] {
+    $var: $list[(K, T)] best <- _merge_extremes[(K, T)](_merge_keyed[T, K](src, key), k, $lambda(a: (K, T), b: (K, T)) -> bool: a.0 < b.0, false);
+    $ret _merge_values[T, K](&best);
+}
+$fn: iter_k_largest_by_key[T, K](src: $iter[T], k: uint64, key: Fn(T) -> K) -> $list[T] {
+    $var: $list[(K, T)] best <- _merge_extremes[(K, T)](_merge_keyed[T, K](src, key), k, $lambda(a: (K, T), b: (K, T)) -> bool: a.0 < b.0, true);
+    $ret _merge_values[T, K](&best);
+}
+$fn: iter_sorted_by[T](src: $iter[T], less: Fn(T, T) -> bool) -> $list[T] {
+    $var: $list[T] all <- iter_collect[T](src);
+    $ret seq_sorted_by[T](&all, less);
+}
+$fn: iter_sorted[T](src: $iter[T]) -> $list[T] { $ret iter_sorted_by[T](src, $lambda(a: T, b: T) -> bool: a < b); }
+# computes every key once, then sorts stably
+$fn: iter_sorted_by_cached_key[T, K](src: $iter[T], key: Fn(T) -> K) -> $list[T] {
+    $var: $list[(K, T)] keyed <- iter_collect[(K, T)](_merge_keyed[T, K](src, key));
+    $var: $list[(K, T)] order <- seq_sorted_by[(K, T)](&keyed, $lambda(a: (K, T), b: (K, T)) -> bool: a.0 < b.0);
+    $ret _merge_values[T, K](&order);
+}
+$fn: iter_sorted_by_key[T, K](src: $iter[T], key: Fn(T) -> K) -> $list[T] { $ret iter_sorted_by_cached_key[T, K](src, key); }
+$fn: iter_reversed[T](src: $iter[T]) -> $iter[T] {
+    $var: $list[T] all <- iter_collect[T](src);
+    $var: uint64 i <- all.len();
+    $while (i > 0) { i <- i - 1; $yld all[i]; }
+}
+# set operations on sorted sequences with multiset counts
+$fn: iter_sorted_union[T](a: $iter[T], b: $iter[T]) -> $iter[T] {
+    $for p in iter_merge_join_by[T, T](a, b, $lambda(x: T, y: T) -> int64: _merge_order[T](x, y)) {
+        $match: p.0 {
+            Option::Some(v) => { $yld v; }
+            _ => { $match: p.1 { Option::Some(w) => { $yld w; } _ => {} } }
+        }
+    }
+}
+$fn: _merge_order[T](a: T, b: T) -> int64 { $if (a < b) { $ret -1; } $if (b < a) { $ret 1; } $ret 0; }
+$fn: iter_sorted_intersection[T](a: $iter[T], b: $iter[T]) -> $iter[T] {
+    $for p in iter_merge_join_by[T, T](a, b, $lambda(x: T, y: T) -> int64: _merge_order[T](x, y)) {
+        $match: p.0 {
+            Option::Some(v) => { $match: p.1 { Option::Some(w) => { $yld v; } _ => {} } }
+            _ => {}
+        }
+    }
+}
+$fn: iter_sorted_difference[T](a: $iter[T], b: $iter[T]) -> $iter[T] {
+    $for p in iter_merge_join_by[T, T](a, b, $lambda(x: T, y: T) -> int64: _merge_order[T](x, y)) {
+        $match: p.0 {
+            Option::Some(v) => { $match: p.1 { Option::Some(w) => {} _ => { $yld v; } } }
+            _ => {}
+        }
+    }
+}
+$fn: iter_sorted_symmetric_difference[T](a: $iter[T], b: $iter[T]) -> $iter[T] {
+    $for p in iter_merge_join_by[T, T](a, b, $lambda(x: T, y: T) -> int64: _merge_order[T](x, y)) {
+        $match: p.0 {
+            Option::Some(v) => { $match: p.1 { Option::Some(w) => {} _ => { $yld v; } } }
+            _ => { $match: p.1 { Option::Some(w) => { $yld w; } _ => {} } }
+        }
+    }
+}
+# true when every item of the sorted needle occurs in the sorted haystack, counting repeats
+$fn: iter_sorted_includes[T](haystack: $iter[T], needle: $iter[T]) -> bool {
+    $for p in iter_merge_join_by[T, T](haystack, needle, $lambda(x: T, y: T) -> int64: _merge_order[T](x, y)) {
+        $match: p.0 { Option::Some(v) => {} _ => { $ret false; } }
+    }
+    $ret true;
+}
+# joins two sequences of keyed rows on equal keys
+$fn: iter_hash_join[K, A, B](left: $iter[(K, A)], right: $iter[(K, B)]) -> $iter[(K, A, B)] {
+    $var: $dict[K, uint64] slot <- $dict[K, uint64]::new();
+    $var: $list[$list[B]] groups <- $list[$list[B]]::new();
+    $for r in right {
+        $match: slot.get(r.0) {
+            Option::Some(i) => { groups[i].push(r.1); }
+            _ => { slot.put(r.0, groups.len()); $var: $list[B] g <- $list[B]::new(); g.push(r.1); groups.push(g); }
+        }
+    }
+    $for l in left {
+        $match: slot.get(l.0) {
+            Option::Some(i) => {
+                $var: uint64 j <- 0;
+                $while (j < groups[i].len()) { $yld (l.0, l.1, groups[i][j]); j <- j + 1; }
+            }
+            _ => {}
+        }
+    }
+}
+
+$export: $all;

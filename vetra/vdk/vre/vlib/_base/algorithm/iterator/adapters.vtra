@@ -1,0 +1,638 @@
+$lang: 6;
+# ============================================================================
+# Lazy adapters over $iter sequences.
+# ============================================================================
+$import: ./sources;
+
+$fn: iter_map[T, U](src: $iter[T], f: Fn(T) -> U) -> $iter[U] {
+    $var: Fn(T) -> U g <- f;
+    $for v in src { $yld g(v); }
+}
+$fn: iter_filter[T](src: $iter[T], keep: Fn(T) -> bool) -> $iter[T] {
+    $var: Fn(T) -> bool p <- keep;
+    $for v in src { $if (p(v)) { $yld v; } }
+}
+$fn: iter_filter_false[T](src: $iter[T], drop: Fn(T) -> bool) -> $iter[T] {
+    $var: Fn(T) -> bool p <- drop;
+    $for v in src { $if (!p(v)) { $yld v; } }
+}
+$fn: iter_filter_map[T, U](src: $iter[T], f: Fn(T) -> Option[U]) -> $iter[U] {
+    $var: Fn(T) -> Option[U] g <- f;
+    $for v in src {
+        $match: g(v) { Option::Some(w) => { $yld w; } _ => {} }
+    }
+}
+# maps while the function returns a value, ends at the first none
+$fn: iter_map_while[T, U](src: $iter[T], f: Fn(T) -> Option[U]) -> $iter[U] {
+    $var: Fn(T) -> Option[U] g <- f;
+    $for v in src {
+        $match: g(v) { Option::Some(w) => { $yld w; } _ => { $break; } }
+    }
+}
+$fn: iter_map_if[T](src: $iter[T], cond: Fn(T) -> bool, then: Fn(T) -> T) -> $iter[T] {
+    $var: Fn(T) -> bool p <- cond;
+    $var: Fn(T) -> T g <- then;
+    $for v in src { $if (p(v)) { $yld g(v); } $else { $yld v; } }
+}
+# applies f and substitutes the failure handler for errors
+$fn: iter_map_recover[T, U, E](src: $iter[T], f: Fn(T) -> Result[U, E], recover: Fn(E) -> U) -> $iter[U] {
+    $var: Fn(T) -> Result[U, E] g <- f;
+    $var: Fn(E) -> U h <- recover;
+    $for v in src {
+        $match: g(v) { Result::Ok(w) => { $yld w; } Result::Err(e) => { $yld h(e); } }
+    }
+}
+# applies f and silently skips the failures
+$fn: iter_map_skip_errors[T, U, E](src: $iter[T], f: Fn(T) -> Result[U, E]) -> $iter[U] {
+    $var: Fn(T) -> Result[U, E] g <- f;
+    $for v in src {
+        $match: g(v) { Result::Ok(w) => { $yld w; } _ => {} }
+    }
+}
+$fn: iter_flat_map[T, U](src: $iter[T], f: Fn(T) -> $list[U]) -> $iter[U] {
+    $var: Fn(T) -> $list[U] g <- f;
+    $for v in src {
+        $var: $list[U] part <- g(v);
+        $var: uint64 i <- 0;
+        $while (i < part.len()) { $yld part[i]; i <- i + 1; }
+    }
+}
+$fn: iter_flatten[T](src: $iter[$list[T]]) -> $iter[T] {
+    $for part in src {
+        $var: uint64 i <- 0;
+        $while (i < part.len()) { $yld part[i]; i <- i + 1; }
+    }
+}
+# runs the side effect on every item as it passes
+$fn: iter_inspect[T](src: $iter[T], observe: Fn(T) -> void) -> $iter[T] {
+    $var: Fn(T) -> void g <- observe;
+    $for v in src { g(v); $yld v; }
+}
+$fn: iter_take[T](src: $iter[T], count: uint64) -> $iter[T] {
+    $if (count == 0) { $ret; }
+    $var: uint64 k <- 0;
+    $for v in src { $yld v; k <- k + 1; $if (k == count) { $break; } }
+}
+$fn: iter_skip[T](src: $iter[T], count: uint64) -> $iter[T] {
+    $var: uint64 k <- 0;
+    $for v in src { $if (k < count) { k <- k + 1; } $else { $yld v; } }
+}
+$fn: iter_skip_last[T](src: $iter[T], count: uint64) -> $iter[T] {
+    $var: $list[T] ring <- $list[T]::new();
+    $var: uint64 head <- 0;
+    $for v in src {
+        $if (count == 0) { $yld v; }
+        $else $if (ring.len() < count) { ring.push(v); }
+        $else { $yld ring[head]; ring[head] <- v; head <- (head + 1) % count; }
+    }
+}
+$fn: iter_take_last[T](src: $iter[T], count: uint64) -> $iter[T] {
+    $var: $list[T] ring <- $list[T]::new();
+    $var: uint64 head <- 0;
+    $for v in src {
+        $if (ring.len() < count) { ring.push(v); }
+        $else $if (count > 0) { ring[head] <- v; head <- (head + 1) % count; }
+    }
+    $var: uint64 i <- 0;
+    $while (i < ring.len()) { $yld ring[(head + i) % ring.len()]; i <- i + 1; }
+}
+# items from start up to stop, taking every step-th one
+$fn: iter_slice[T](src: $iter[T], start: uint64, stop: uint64, step: uint64) -> $iter[T] {
+    $if (step == 0 || start >= stop) { $ret; }
+    $var: uint64 i <- 0;
+    $var: uint64 want <- start;
+    $for v in src {
+        $if (i == want) {
+            $yld v;
+            $if (stop - want <= step) { $break; }
+            want <- want + step;
+        }
+        i <- i + 1;
+    }
+}
+$fn: iter_step_by[T](src: $iter[T], step: uint64) -> $iter[T] {
+    $if (step == 0) { $ret; }
+    $var: uint64 gap <- 0;
+    $for v in src {
+        $if (gap == 0) { $yld v; gap <- step; }
+        gap <- gap - 1;
+    }
+}
+$fn: iter_take_while[T](src: $iter[T], keep: Fn(T) -> bool) -> $iter[T] {
+    $var: Fn(T) -> bool p <- keep;
+    $for v in src { $if (!p(v)) { $break; } $yld v; }
+}
+# like iter_take_while but also yields the first failing item
+$fn: iter_take_through[T](src: $iter[T], keep: Fn(T) -> bool) -> $iter[T] {
+    $var: Fn(T) -> bool p <- keep;
+    $for v in src { $yld v; $if (!p(v)) { $break; } }
+}
+$fn: iter_drop_while[T](src: $iter[T], skip: Fn(T) -> bool) -> $iter[T] {
+    $var: Fn(T) -> bool p <- skip;
+    $var: bool dropping <- true;
+    $for v in src {
+        $if (dropping && !p(v)) { dropping <- false; }
+        $if (!dropping) { $yld v; }
+    }
+}
+$fn: iter_strip_front[T](src: $iter[T], strip: Fn(T) -> bool) -> $iter[T] { $for v in iter_drop_while[T](src, strip) { $yld v; } }
+$fn: iter_strip_back[T](src: $iter[T], strip: Fn(T) -> bool) -> $iter[T] {
+    $var: Fn(T) -> bool p <- strip;
+    $var: $list[T] held <- $list[T]::new();
+    $for v in src {
+        $if (p(v)) { held.push(v); }
+        $else {
+            $var: uint64 i <- 0;
+            $while (i < held.len()) { $yld held[i]; i <- i + 1; }
+            held <- $list[T]::new();
+            $yld v;
+        }
+    }
+}
+$fn: iter_strip[T](src: $iter[T], strip: Fn(T) -> bool) -> $iter[T] {
+    $for v in iter_strip_back[T](iter_drop_while[T](src, strip), strip) { $yld v; }
+}
+# ends after the first none and never resumes
+$fn: iter_while_some[T](src: $iter[Option[T]]) -> $iter[T] {
+    $for item in src {
+        $match: item { Option::Some(v) => { $yld v; } _ => { $break; } }
+    }
+}
+$fn: iter_present[T](src: $iter[Option[T]]) -> $iter[T] {
+    $for item in src {
+        $match: item { Option::Some(v) => { $yld v; } _ => {} }
+    }
+}
+$fn: iter_enumerate[T](src: $iter[T], start: uint64) -> $iter[(uint64, T)] {
+    $var: uint64 i <- start;
+    $for v in src { $yld (i, v); i <- i + 1; }
+}
+$fn: iter_zip[A, B](a: $iter[A], b: $iter[B]) -> $iter[(A, B)] {
+    $for x in a {
+        $match: b.next() { Option::Some(y) => { $yld (x, y); } _ => { $break; } }
+    }
+}
+$fn: iter_zip_longest[A, B](a: $iter[A], b: $iter[B], fill_a: A, fill_b: B) -> $iter[(A, B)] {
+    $var: bool a_done <- false;
+    $var: bool b_done <- false;
+    $loop {
+        $var: A x <- fill_a;
+        $var: B y <- fill_b;
+        $if (!a_done) { $match: a.next() { Option::Some(v) => { x <- v; } _ => { a_done <- true; } } }
+        $if (!b_done) { $match: b.next() { Option::Some(v) => { y <- v; } _ => { b_done <- true; } } }
+        $if (a_done && b_done) { $break; }
+        $yld (x, y);
+    }
+}
+# pairs with an error item and stops when the two sides end at different times
+$fn: iter_zip_strict[A, B](a: $iter[A], b: $iter[B]) -> $iter[Result[(A, B), SeqError]] {
+    $var: bool failed <- false;
+    $for x in a {
+        $match: b.next() {
+            Option::Some(y) => { $yld Result[(A, B), SeqError]::Ok((x, y)); }
+            _ => { failed <- true; $break; }
+        }
+    }
+    $if (!failed) {
+        $match: b.next() { Option::Some(y) => { failed <- true; } _ => {} }
+    }
+    $if (failed) { $yld Result[(A, B), SeqError]::Err(SeqError::LengthMismatch); }
+}
+$fn: iter_zip_with[A, B, C](a: $iter[A], b: $iter[B], f: Fn(A, B) -> C) -> $iter[C] {
+    $var: Fn(A, B) -> C g <- f;
+    $for x in a {
+        $match: b.next() { Option::Some(y) => { $yld g(x, y); } _ => { $break; } }
+    }
+}
+$fn: iter_apply_pairs[A, B, C](src: $iter[(A, B)], f: Fn(A, B) -> C) -> $iter[C] {
+    $var: Fn(A, B) -> C g <- f;
+    $for p in src { $yld g(p.0, p.1); }
+}
+$fn: iter_chain[T](a: $iter[T], b: $iter[T]) -> $iter[T] {
+    $for v in a { $yld v; }
+    $for v in b { $yld v; }
+}
+$fn: iter_chain_lists[T](parts: &$list[$list[T]]) -> $iter[T] {
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $var: uint64 j <- 0;
+        $while (j < parts[i].len()) { $yld parts[i][j]; j <- j + 1; }
+        i <- i + 1;
+    }
+}
+$fn: iter_prepend[T](value: T, src: $iter[T]) -> $iter[T] { $yld value; $for v in src { $yld v; } }
+$fn: iter_append[T](src: $iter[T], value: T) -> $iter[T] { $for v in src { $yld v; } $yld value; }
+# pads with the fill value without end
+$fn: iter_pad_forever[T](src: $iter[T], fill: T) -> $iter[T] {
+    $for v in src { $yld v; }
+    $loop { $yld fill; }
+}
+# pads up to the minimum length; with whole true the length becomes a multiple of it
+$fn: iter_pad_to[T](src: $iter[T], width: uint64, fill: T, whole: bool) -> $iter[T] {
+    $var: uint64 n <- 0;
+    $for v in src { $yld v; n <- n + 1; }
+    $var: uint64 target <- width;
+    $if (whole && width > 0) { target <- ((n + width - 1) / width) * width; }
+    $while (n < target) { $yld fill; n <- n + 1; }
+}
+$fn: iter_repeat_each[T](src: $iter[T], times: uint64) -> $iter[T] {
+    $for v in src {
+        $var: uint64 i <- 0;
+        $while (i < times) { $yld v; i <- i + 1; }
+    }
+}
+$fn: iter_repeat_last[T](src: $iter[T], fallback: T) -> $iter[T] {
+    $var: T last <- fallback;
+    $for v in src { last <- v; $yld v; }
+    $loop { $yld last; }
+}
+$fn: iter_concat_times[T](src: $iter[T], times: uint64) -> $iter[T] {
+    $var: $list[T] saved <- iter_collect[T](src);
+    $var: uint64 r <- 0;
+    $while (r < times) {
+        $var: uint64 i <- 0;
+        $while (i < saved.len()) { $yld saved[i]; i <- i + 1; }
+        r <- r + 1;
+    }
+}
+$fn: iter_cycle[T](src: $iter[T]) -> $iter[T] {
+    $var: $list[T] saved <- $list[T]::new();
+    $for v in src { saved.push(v); $yld v; }
+    $if (saved.len() == 0) { $ret; }
+    $loop {
+        $var: uint64 i <- 0;
+        $while (i < saved.len()) { $yld saved[i]; i <- i + 1; }
+    }
+}
+$fn: iter_intersperse[T](src: $iter[T], separator: T) -> $iter[T] {
+    $var: bool first <- true;
+    $for v in src { $if (!first) { $yld separator; } first <- false; $yld v; }
+}
+$fn: iter_intersperse_with[T](src: $iter[T], make: Fn() -> T) -> $iter[T] {
+    $var: Fn() -> T g <- make;
+    $var: bool first <- true;
+    $for v in src { $if (!first) { $yld g(); } first <- false; $yld v; }
+}
+# inserts the separator after every gap items
+$fn: iter_intersperse_every[T](src: $iter[T], separator: T, gap: uint64) -> $iter[T] {
+    $var: uint64 n <- 0;
+    $for v in src {
+        $if (gap > 0 && n == gap) { $yld separator; n <- 0; }
+        $yld v;
+        n <- n + 1;
+    }
+}
+# wraps the sequence with optional head and tail values
+$fn: iter_wrap[T](src: $iter[T], head: Option[T], tail: Option[T]) -> $iter[T] {
+    $match: head { Option::Some(v) => { $yld v; } _ => {} }
+    $for v in src { $yld v; }
+    $match: tail { Option::Some(v) => { $yld v; } _ => {} }
+}
+# alternates while both sides still have items
+$fn: iter_interleave_shortest[T](a: $iter[T], b: $iter[T]) -> $iter[T] {
+    $for x in a {
+        $yld x;
+        $match: b.next() { Option::Some(y) => { $yld y; } _ => { $break; } }
+    }
+}
+# alternates and then drains the longer side
+$fn: iter_interleave[T](a: $iter[T], b: $iter[T]) -> $iter[T] {
+    $var: bool b_done <- false;
+    $for x in a {
+        $yld x;
+        $if (!b_done) { $match: b.next() { Option::Some(y) => { $yld y; } _ => { b_done <- true; } } }
+    }
+    $if (!b_done) { $for y in b { $yld y; } }
+}
+# running accumulation seeded with the first item
+$fn: iter_accumulate[T](src: $iter[T], combine: Fn(T, T) -> T) -> $iter[T] {
+    $var: Fn(T, T) -> T g <- combine;
+    $var: bool first <- true;
+    $var: T acc;
+    $for v in src {
+        $if (first) { acc <- v; first <- false; } $else { acc <- g(acc, v); }
+        $yld acc;
+    }
+}
+$fn: iter_accumulate_from[T, S](src: $iter[T], seed: S, combine: Fn(S, T) -> S) -> $iter[S] {
+    $var: Fn(S, T) -> S g <- combine;
+    $var: S acc <- seed;
+    $yld acc;
+    $for v in src { acc <- g(acc, v); $yld acc; }
+}
+# state threading map; ends when the step returns none
+$fn: iter_scan[T, S, U](src: $iter[T], seed: S, step: Fn(&mut S, T) -> Option[U]) -> $iter[U] {
+    $var: Fn(&mut S, T) -> Option[U] g <- step;
+    $var: S state <- seed;
+    $for v in src {
+        $match: g(&mut state, v) { Option::Some(w) => { $yld w; } _ => { $break; } }
+    }
+}
+$fn: iter_pairwise[T](src: $iter[T]) -> $iter[(T, T)] {
+    $var: bool first <- true;
+    $var: T prev;
+    $for v in src {
+        $if (!first) { $yld (prev, v); }
+        prev <- v;
+        first <- false;
+    }
+}
+# every item with its neighbours where they exist
+$fn: iter_with_neighbours[T](src: $iter[T]) -> $iter[(Option[T], T, Option[T])] {
+    $var: Option[T] before <- Option[T]::None;
+    $var: bool have <- false;
+    $var: T cur;
+    $for v in src {
+        $if (have) { $yld (before, cur, Option[T]::Some(v)); before <- Option[T]::Some(cur); }
+        cur <- v;
+        have <- true;
+    }
+    $if (have) { $yld (before, cur, Option[T]::None); }
+}
+# flags telling whether each item is the first and whether it is the last
+$fn: iter_mark_ends[T](src: $iter[T]) -> $iter[(bool, bool, T)] {
+    $var: bool have <- false;
+    $var: bool first <- true;
+    $var: T cur;
+    $for v in src {
+        $if (have) { $yld (first, false, cur); first <- false; }
+        cur <- v;
+        have <- true;
+    }
+    $if (have) { $yld (first, true, cur); }
+}
+$fn: iter_compress[T](src: $iter[T], selectors: $iter[bool]) -> $iter[T] {
+    $for v in src {
+        $match: selectors.next() { Option::Some(keep) => { $if (keep) { $yld v; } } _ => { $break; } }
+    }
+}
+$fn: iter_dedup_by[T](src: $iter[T], same: Fn(T, T) -> bool) -> $iter[T] {
+    $var: Fn(T, T) -> bool eq <- same;
+    $var: bool first <- true;
+    $var: T prev;
+    $for v in src {
+        $if (first || !eq(prev, v)) { $yld v; prev <- v; first <- false; }
+    }
+}
+$fn: iter_dedup[T](src: $iter[T]) -> $iter[T] {
+    $var: bool first <- true;
+    $var: T prev;
+    $for v in src { $if (first || !(prev == v)) { $yld v; prev <- v; first <- false; } }
+}
+$fn: iter_dedup_counted[T](src: $iter[T]) -> $iter[(uint64, T)] {
+    $var: uint64 n <- 0;
+    $var: T prev;
+    $for v in src {
+        $if (n > 0 && prev == v) { n <- n + 1; }
+        $else { $if (n > 0) { $yld (n, prev); } prev <- v; n <- 1; }
+    }
+    $if (n > 0) { $yld (n, prev); }
+}
+# merges neighbours while the combiner accepts them
+$fn: iter_coalesce[T](src: $iter[T], merge: Fn(T, T) -> Option[T]) -> $iter[T] {
+    $var: Fn(T, T) -> Option[T] g <- merge;
+    $var: bool have <- false;
+    $var: T cur;
+    $for v in src {
+        $if (!have) { cur <- v; have <- true; }
+        $else {
+            $match: g(cur, v) {
+                Option::Some(m) => { cur <- m; }
+                _ => { $yld cur; cur <- v; }
+            }
+        }
+    }
+    $if (have) { $yld cur; }
+}
+$fn: iter_unique[T](src: $iter[T]) -> $iter[T] {
+    $var: $set[T] seen <- $set[T]::new();
+    $for v in src { $if (seen.insert(v)) { $yld v; } }
+}
+$fn: iter_unique_by[T, K](src: $iter[T], key: Fn(T) -> K) -> $iter[T] {
+    $var: Fn(T) -> K g <- key;
+    $var: $set[K] seen <- $set[K]::new();
+    $for v in src { $if (seen.insert(g(v))) { $yld v; } }
+}
+# every occurrence after the first
+$fn: iter_duplicates_all[T](src: $iter[T]) -> $iter[T] {
+    $var: $set[T] seen <- $set[T]::new();
+    $for v in src { $if (!seen.insert(v)) { $yld v; } }
+}
+# each repeated value reported once, at its second occurrence
+$fn: iter_duplicates[T](src: $iter[T]) -> $iter[T] {
+    $var: $set[T] seen <- $set[T]::new();
+    $var: $set[T] told <- $set[T]::new();
+    $for v in src { $if (!seen.insert(v)) { $if (told.insert(v)) { $yld v; } } }
+}
+$fn: iter_duplicates_adjacent[T](src: $iter[T]) -> $iter[T] {
+    $var: bool first <- true;
+    $var: T prev;
+    $for v in src { $if (!first && prev == v) { $yld v; } prev <- v; first <- false; }
+}
+# positions of the matching items
+$fn: iter_positions[T](src: $iter[T], pred: Fn(T) -> bool) -> $iter[uint64] {
+    $var: Fn(T) -> bool p <- pred;
+    $var: uint64 i <- 0;
+    $for v in src { $if (p(v)) { $yld i; } i <- i + 1; }
+}
+$fn: iter_indices_of[T](src: $iter[T], target: T) -> $iter[uint64] {
+    $var: uint64 i <- 0;
+    $for v in src { $if (v == target) { $yld i; } i <- i + 1; }
+}
+# items at the listed ascending positions
+$fn: iter_at_positions[T](xs: &$list[T], positions: &$list[uint64]) -> $iter[T] {
+    $var: uint64 i <- 0;
+    $while (i < positions.len()) { $if (positions[i] < xs.len()) { $yld xs[positions[i]]; } i <- i + 1; }
+}
+# overlapping windows of fixed size, advancing by step
+$fn: iter_windows[T](src: $iter[T], size: uint64, step: uint64) -> $iter[$list[T]] {
+    $if (size == 0 || step == 0) { $ret; }
+    $var: $list[T] win <- $list[T]::new();
+    $var: uint64 skip <- 0;
+    $for v in src {
+        $if (skip > 0) { skip <- skip - 1; }
+        $else {
+            win.push(v);
+            $if (win.len() == size) {
+                $yld seq_clone[T](&win);
+                $if (step >= size) { win <- $list[T]::new(); skip <- step - size; }
+                $else { win <- seq_range[T](&win, step, size); }
+            }
+        }
+    }
+}
+# windows that start filled with the pad value so that every item appears in each slot
+$fn: iter_windows_complete[T](src: $iter[T], size: uint64, pad: T) -> $iter[$list[T]] {
+    $if (size == 0) { $ret; }
+    $var: $list[T] win <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < size) { win.push(pad); i <- i + 1; }
+    $var: uint64 seen <- 0;
+    $for v in iter_chain[T](src, iter_repeat_times[T](pad, size - 1)) {
+        win <- seq_range[T](&win, 1, size);
+        win.push(v);
+        $yld seq_clone[T](&win);
+        seen <- seen + 1;
+    }
+}
+# every window of size items taken cyclically, one starting at each position
+$fn: iter_circular_windows[T](xs: &$list[T], size: uint64) -> $iter[$list[T]] {
+    $if (size == 0 || xs.len() == 0) { $ret; }
+    $var: uint64 s <- 0;
+    $while (s < xs.len()) {
+        $var: $list[T] w <- $list[T]::new();
+        $var: uint64 k <- 0;
+        $while (k < size) { w.push(xs[(s + k) % xs.len()]); k <- k + 1; }
+        $yld w;
+        s <- s + 1;
+    }
+}
+$fn: iter_rotations[T](xs: &$list[T], step: uint64) -> $iter[$list[T]] {
+    $if (xs.len() == 0 || step == 0) { $ret; }
+    $var: uint64 s <- 0;
+    $loop {
+        $var: $list[T] w <- $list[T]::new();
+        $var: uint64 k <- 0;
+        $while (k < xs.len()) { w.push(xs[(s + k) % xs.len()]); k <- k + 1; }
+        $yld w;
+        s <- (s + step) % xs.len();
+        $if (s == 0) { $break; }
+    }
+}
+# non-overlapping runs of size items; the last one may be shorter
+$fn: iter_batched[T](src: $iter[T], size: uint64) -> $iter[$list[T]] {
+    $if (size == 0) { $ret; }
+    $var: $list[T] cur <- $list[T]::new();
+    $for v in src {
+        cur.push(v);
+        $if (cur.len() == size) { $yld cur; cur <- $list[T]::new(); }
+    }
+    $if (cur.len() > 0) { $yld cur; }
+}
+# non-overlapping full runs only; a short tail is dropped
+$fn: iter_batched_exact[T](src: $iter[T], size: uint64) -> $iter[$list[T]] {
+    $for b in iter_batched[T](src, size) { $if (b.len() == size) { $yld b; } }
+}
+$fn: iter_batched_filled[T](src: $iter[T], size: uint64, fill: T) -> $iter[$list[T]] {
+    $for b in iter_batched[T](src, size) {
+        $var: $list[T] c <- b;
+        $while (c.len() < size) { c.push(fill); }
+        $yld c;
+    }
+}
+# runs whose summed weight stays within the limit; a single item above the limit forms its own run
+$fn: iter_batched_weighted[T](src: $iter[T], limit: uint64, weight: Fn(T) -> uint64, max_count: uint64) -> $iter[$list[T]] {
+    $var: Fn(T) -> uint64 w <- weight;
+    $var: $list[T] cur <- $list[T]::new();
+    $var: uint64 total <- 0;
+    $for v in src {
+        $var: uint64 s <- w(v);
+        $if (cur.len() > 0 && (total + s > limit || (max_count > 0 && cur.len() == max_count))) {
+            $yld cur;
+            cur <- $list[T]::new();
+            total <- 0;
+        }
+        cur.push(v);
+        total <- total + s;
+    }
+    $if (cur.len() > 0) { $yld cur; }
+}
+# yields items of the head that satisfy the predicate, leaving the rest in the source
+$fn: iter_yield_until_failure[T](src: $iter[T], keep: Fn(T) -> bool, rejected: &mut $list[T]) -> $iter[T] {
+    $var: Fn(T) -> bool p <- keep;
+    $for v in src {
+        $if (!p(v)) { rejected.push(v); $break; }
+        $yld v;
+    }
+}
+
+# sequence with an unbounded look-ahead and push-back
+$struct: Peekable[T] {
+    $iter[T] source;
+    $list[T] buffer;
+    uint64 head;
+}
+$impl: Peekable[T] {
+    $mtd: fill(count: uint64) -> bool {
+        $while ($cslf.buffer.len() - $cslf.head < count) {
+            $match: $cslf.source.next() {
+                Option::Some(v) => { $cslf.buffer.push(v); }
+                _ => { $ret false; }
+            }
+        }
+        $ret true;
+    }
+    $mtd: next() -> Option[T] {
+        $if (!$cslf.fill(1)) { $ret Option[T]::None; }
+        $var: T v <- $cslf.buffer[$cslf.head];
+        $cslf.head <- $cslf.head + 1;
+        $if ($cslf.head == $cslf.buffer.len()) { $cslf.buffer <- $list[T]::new(); $cslf.head <- 0; }
+        $ret Option[T]::Some(v);
+    }
+    $mtd: peek() -> Option[T] { $ret $cslf.peek_at(0); }
+    $mtd: peek_at(offset: uint64) -> Option[T] {
+        $if (!$cslf.fill(offset + 1)) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.buffer[$cslf.head + offset]);
+    }
+    $mtd: next_if(pred: Fn(T) -> bool) -> Option[T] {
+        $match: $cslf.peek() {
+            Option::Some(v) => { $if (pred(v)) { $ret $cslf.next(); } }
+            _ => {}
+        }
+        $ret Option[T]::None;
+    }
+    $mtd: has_next() -> bool { $ret $cslf.fill(1); }
+    $mtd: push_back(v: T) -> void {
+        $var: $list[T] rebuilt <- $list[T]::new();
+        rebuilt.push(v);
+        $var: uint64 i <- $cslf.head;
+        $while (i < $cslf.buffer.len()) { rebuilt.push($cslf.buffer[i]); i <- i + 1; }
+        $cslf.buffer <- rebuilt;
+        $cslf.head <- 0;
+    }
+}
+$fn: iter_peekable[T](src: $iter[T]) -> Peekable[T] {
+    $ret Peekable[T] { source: src, buffer: $list[T]::new(), head: 0 };
+}
+# sequence that remembers what it produced and can be rewound
+$struct: Seekable[T] {
+    $iter[T] source;
+    $list[T] history;
+    uint64 position;
+}
+$impl: Seekable[T] {
+    $mtd: next() -> Option[T] {
+        $if ($cslf.position == $cslf.history.len()) {
+            $match: $cslf.source.next() {
+                Option::Some(v) => { $cslf.history.push(v); }
+                _ => { $ret Option[T]::None; }
+            }
+        }
+        $var: T v <- $cslf.history[$cslf.position];
+        $cslf.position <- $cslf.position + 1;
+        $ret Option[T]::Some(v);
+    }
+    $mtd: seek(position: uint64) -> bool {
+        $while ($cslf.history.len() < position) {
+            $match: $cslf.source.next() {
+                Option::Some(v) => { $cslf.history.push(v); }
+                _ => { $cslf.position <- $cslf.history.len(); $ret false; }
+            }
+        }
+        $cslf.position <- position;
+        $ret true;
+    }
+}
+$fn: iter_seekable[T](src: $iter[T]) -> Seekable[T] {
+    $ret Seekable[T] { source: src, history: $list[T]::new(), position: 0 };
+}
+# independent copies of one sequence; the items are materialised once
+$fn: iter_fork[T](src: $iter[T], copies: uint64) -> $list[$list[T]] {
+    $var: $list[T] all <- iter_collect[T](src);
+    $var: $list[$list[T]] out <- $list[$list[T]]::new();
+    $var: uint64 i <- 0;
+    $while (i < copies) { out.push(seq_clone[T](&all)); i <- i + 1; }
+    $ret out;
+}
+
+$export: $all;

@@ -1,0 +1,189 @@
+$lang: 6;
+# ============================================================================
+# Lazy sequence sources, list bridges and shared helpers.
+# ============================================================================
+
+$enum: SeqError { Empty, LengthMismatch, TooShort, TooLong, OutOfRange, InvalidArgument, NotFound }
+
+# a list borrowed as a lazy sequence
+$fn: iter_over[T](xs: &$list[T]) -> $iter[T] {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { $yld xs[i]; i <- i + 1; }
+}
+$fn: iter_over_reversed[T](xs: &$list[T]) -> $iter[T] {
+    $var: uint64 i <- xs.len();
+    $while (i > 0) { i <- i - 1; $yld xs[i]; }
+}
+# drains a sequence into a new list; an unbounded source does not terminate
+$fn: iter_collect[T](src: $iter[T]) -> $list[T] {
+    $var: $list[T] out <- $list[T]::new();
+    $for v in src { out.push(v); }
+    $ret out;
+}
+# appends at most limit items of the sequence and reports how many arrived
+$fn: iter_collect_into[T](src: $iter[T], out: &mut $list[T], limit: uint64) -> uint64 {
+    $var: uint64 n <- 0;
+    $if (limit == 0) { $ret 0; }
+    $for v in src { out.push(v); n <- n + 1; $if (n == limit) { $break; } }
+    $ret n;
+}
+$fn: iter_nothing[T]() -> $iter[T] { $var: $list[T] none; $var: uint64 i <- 0; $while (i < none.len()) { $yld none[i]; i <- i + 1; } }
+$fn: iter_once[T](value: T) -> $iter[T] { $yld value; }
+$fn: iter_once_with[T](make: Fn() -> T) -> $iter[T] { $var: Fn() -> T f <- make; $yld f(); }
+$fn: iter_repeat_forever[T](value: T) -> $iter[T] { $loop { $yld value; } }
+$fn: iter_repeat_times[T](value: T, times: uint64) -> $iter[T] {
+    $var: uint64 i <- 0;
+    $while (i < times) { $yld value; i <- i + 1; }
+}
+$fn: iter_repeat_call[T](make: Fn() -> T) -> $iter[T] {
+    $var: Fn() -> T f <- make;
+    $loop { $yld f(); }
+}
+$fn: iter_repeat_call_times[T](make: Fn() -> T, times: uint64) -> $iter[T] {
+    $var: Fn() -> T f <- make;
+    $var: uint64 i <- 0;
+    $while (i < times) { $yld f(); i <- i + 1; }
+}
+# pulls from the producer until it returns none
+$fn: iter_from_producer[T](produce: Fn() -> Option[T]) -> $iter[T] {
+    $var: Fn() -> Option[T] f <- produce;
+    $loop {
+        $match: f() {
+            Option::Some(v) => { $yld v; }
+            _ => { $break; }
+        }
+    }
+}
+# seed, f(seed), f(f(seed)), ... without end
+$fn: iter_iterate[T](seed: T, step: Fn(T) -> T) -> $iter[T] {
+    $var: Fn(T) -> T f <- step;
+    $var: T cur <- seed;
+    $loop { $yld cur; cur <- f(cur); }
+}
+# like iter_iterate but ends when the step returns none
+$fn: iter_successors[T](seed: T, step: Fn(T) -> Option[T]) -> $iter[T] {
+    $var: Fn(T) -> Option[T] f <- step;
+    $var: T cur <- seed;
+    $loop {
+        $yld cur;
+        $match: f(cur) {
+            Option::Some(v) => { cur <- v; }
+            _ => { $break; }
+        }
+    }
+}
+$fn: iter_count_from(start: int64, step: int64) -> $iter[int64] {
+    $var: int64 v <- start;
+    $loop { $yld v; v <- v + step; }
+}
+# half-open integer range with a signed non-zero step
+$fn: iter_int_range(start: int64, stop: int64, step: int64) -> $iter[int64] {
+    $if (step == 0) { $ret; }
+    $var: int64 v <- start;
+    $while ((step > 0 && v < stop) || (step < 0 && v > stop)) { $yld v; v <- v + step; }
+}
+# half-open real range; each item is computed from its index so errors do not accumulate
+$fn: iter_real_range(start: float64, stop: float64, step: float64) -> $iter[float64] {
+    $if (step == 0.0) { $ret; }
+    $var: uint64 i <- 0;
+    $loop {
+        $var: float64 v <- start + step * (i as float64);
+        $if ((step > 0.0 && v >= stop) || (step < 0.0 && v <= stop)) { $break; }
+        $yld v;
+        i <- i + 1;
+    }
+}
+# n-th value of the endless repetition of a list, with the pass number
+$fn: iter_cycle_numbered[T](xs: &$list[T]) -> $iter[(uint64, T)] {
+    $if (xs.len() == 0) { $ret; }
+    $var: uint64 pass <- 0;
+    $loop {
+        $var: uint64 i <- 0;
+        $while (i < xs.len()) { $yld (pass, xs[i]); i <- i + 1; }
+        pass <- pass + 1;
+    }
+}
+$fn: iter_cycle_times[T](xs: &$list[T], times: uint64) -> $iter[T] {
+    $var: uint64 pass <- 0;
+    $while (pass < times) {
+        $var: uint64 i <- 0;
+        $while (i < xs.len()) { $yld xs[i]; i <- i + 1; }
+        pass <- pass + 1;
+    }
+}
+
+# ---------------------------------------------------------------- list helpers
+$fn: seq_clone[T](xs: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { out.push(xs[i]); i <- i + 1; }
+    $ret out;
+}
+$fn: seq_range[T](xs: &$list[T], from: uint64, to: uint64) -> $list[T] {
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 i <- from;
+    $while (i < to && i < xs.len()) { out.push(xs[i]); i <- i + 1; }
+    $ret out;
+}
+$fn: seq_swap[T](xs: &mut $list[T], i: uint64, j: uint64) -> void {
+    $var: T t <- xs[i];
+    xs[i] <- xs[j];
+    xs[j] <- t;
+}
+$fn: seq_reverse_range[T](xs: &mut $list[T], from: uint64, to: uint64) -> void {
+    $var: uint64 a <- from;
+    $var: uint64 b <- to;
+    $while (a + 1 < b) { b <- b - 1; seq_swap[T](xs, a, b); a <- a + 1; }
+}
+$fn: seq_less[T](a: T, b: T) -> bool { $ret a < b; }
+# stable bottom-up merge sort under a strict ordering
+$fn: seq_sorted_by[T](xs: &$list[T], less: Fn(T, T) -> bool) -> $list[T] {
+    $var: $list[T] cur <- seq_clone[T](xs);
+    $var: $list[T] next <- seq_clone[T](xs);
+    $var: uint64 n <- xs.len();
+    $var: uint64 width <- 1;
+    $while (width < n) {
+        $var: uint64 lo <- 0;
+        $while (lo < n) {
+            $var: uint64 mid <- lo + width;
+            $if (mid > n) { mid <- n; }
+            $var: uint64 hi <- mid + width;
+            $if (hi > n) { hi <- n; }
+            $var: uint64 i <- lo;
+            $var: uint64 j <- mid;
+            $var: uint64 k <- lo;
+            $while (k < hi) {
+                $var: bool right <- false;
+                $if (i >= mid) { right <- true; }
+                $else $if (j < hi) { right <- less(cur[j], cur[i]); }
+                $if (right) { next[k] <- cur[j]; j <- j + 1; }
+                $else { next[k] <- cur[i]; i <- i + 1; }
+                k <- k + 1;
+            }
+            lo <- hi;
+        }
+        $var: $list[T] t <- cur;
+        cur <- next;
+        next <- t;
+        width <- width * 2;
+    }
+    $ret cur;
+}
+$fn: seq_sorted[T](xs: &$list[T]) -> $list[T] { $ret seq_sorted_by[T](xs, $lambda(a: T, b: T) -> bool: a < b); }
+# fixed multiplicative generator used by the random selections; the caller owns the state
+$fn: seq_next_random(state: &mut uint64) -> uint64 {
+    *state <- *state + 0x9E3779B97F4A7C15;
+    $var: uint64 z <- *state;
+    z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >&s 31);
+}
+# unbiased draw below a positive bound
+$fn: seq_random_below(state: &mut uint64, bound: uint64) -> uint64 {
+    $var: uint64 limit <- (0xFFFFFFFFFFFFFFFF / bound) * bound;
+    $var: uint64 v <- seq_next_random(state);
+    $while (v >= limit) { v <- seq_next_random(state); }
+    $ret v % bound;
+}
+
+$export: $all;

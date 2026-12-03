@@ -1,0 +1,439 @@
+$lang: 6;
+# ============================================================================
+# Grouping, splitting and counting.
+# ============================================================================
+$import: ./sources;
+$import: ./adapters;
+
+# runs of neighbouring items that share a key
+$fn: iter_group_runs_by[T, K](src: $iter[T], key: Fn(T) -> K) -> $iter[(K, $list[T])] {
+    $var: Fn(T) -> K g <- key;
+    $var: $list[T] cur <- $list[T]::new();
+    $var: K cur_key;
+    $for v in src {
+        $var: K k <- g(v);
+        $if (cur.len() > 0 && !(k == cur_key)) { $yld (cur_key, cur); cur <- $list[T]::new(); }
+        cur_key <- k;
+        cur.push(v);
+    }
+    $if (cur.len() > 0) { $yld (cur_key, cur); }
+}
+$fn: iter_group_runs[T](src: $iter[T]) -> $iter[(T, $list[T])] {
+    $for g in iter_group_runs_by[T, T](src, $lambda(v: T) -> T: v) { $yld g; }
+}
+# neighbouring runs grouped by key with every member transformed, then reduced
+$fn: iter_group_runs_reduced[T, K, V, R](src: $iter[T], key: Fn(T) -> K, value: Fn(T) -> V, reduce: Fn($list[V]) -> R) -> $iter[(K, R)] {
+    $var: Fn(T) -> V f <- value;
+    $var: Fn($list[V]) -> R r <- reduce;
+    $for g in iter_group_runs_by[T, K](src, key) {
+        $var: $list[V] mapped <- $list[V]::new();
+        $var: uint64 i <- 0;
+        $while (i < g.1.len()) { mapped.push(f(g.1[i])); i <- i + 1; }
+        $yld (g.0, r(mapped));
+    }
+}
+$fn: iter_run_lengths[T](src: $iter[T]) -> $iter[(T, uint64)] {
+    $var: uint64 n <- 0;
+    $var: T prev;
+    $for v in src {
+        $if (n > 0 && prev == v) { n <- n + 1; }
+        $else { $if (n > 0) { $yld (prev, n); } prev <- v; n <- 1; }
+    }
+    $if (n > 0) { $yld (prev, n); }
+}
+$fn: iter_run_expand[T](runs: $iter[(T, uint64)]) -> $iter[T] {
+    $for r in runs {
+        $var: uint64 i <- 0;
+        $while (i < r.1) { $yld r.0; i <- i + 1; }
+    }
+}
+# groups of the whole sequence, keys in first-appearance order
+$struct: Grouping[K, V] {
+    $list[K] keys;
+    $list[$list[V]] groups;
+    $dict[K, uint64] slots;
+}
+$impl: Grouping[K, V] {
+    $fn: empty() -> Grouping[K, V] {
+        $ret Grouping[K, V] { keys: $list[K]::new(), groups: $list[$list[V]]::new(), slots: $dict[K, uint64]::new() };
+    }
+    $mtd: add(key: K, value: V) -> void {
+        $match: $cslf.slots.get(key) {
+            Option::Some(i) => { $cslf.groups[i].push(value); }
+            _ => {
+                $cslf.slots.put(key, $cslf.keys.len());
+                $cslf.keys.push(key);
+                $var: $list[V] g <- $list[V]::new();
+                g.push(value);
+                $cslf.groups.push(g);
+            }
+        }
+    }
+    $mtd: len() -> uint64 { $ret $cslf.keys.len(); }
+    $mtd: contains(key: K) -> bool {
+        $match: $cslf.slots.get(key) { Option::Some(i) => { $ret true; } _ => { $ret false; } }
+    }
+    $mtd: members(key: K) -> $list[V] {
+        $match: $cslf.slots.get(key) {
+            Option::Some(i) => { $ret seq_clone[V](&$cslf.groups[i]); }
+            _ => { $ret $list[V]::new(); }
+        }
+    }
+}
+$fn: iter_group_map_by[T, K, V](src: $iter[T], key: Fn(T) -> K, value: Fn(T) -> V) -> Grouping[K, V] {
+    $var: Grouping[K, V] out <- Grouping[K, V]::empty();
+    $for v in src { out.add(key(v), value(v)); }
+    $ret out;
+}
+$fn: iter_group_by_key[T, K](src: $iter[T], key: Fn(T) -> K) -> Grouping[K, T] {
+    $var: Grouping[K, T] out <- Grouping[K, T]::empty();
+    $for v in src { out.add(key(v), v); }
+    $ret out;
+}
+$fn: iter_group_pairs[K, V](src: $iter[(K, V)]) -> Grouping[K, V] {
+    $var: Grouping[K, V] out <- Grouping[K, V]::empty();
+    $for p in src { out.add(p.0, p.1); }
+    $ret out;
+}
+# one reduced value per group, groups in first-appearance order
+$fn: iter_map_reduce[T, K, V, R](src: $iter[T], key: Fn(T) -> K, value: Fn(T) -> V, reduce: Fn($list[V]) -> R) -> $list[(K, R)] {
+    $var: Grouping[K, V] g <- iter_group_map_by[T, K, V](src, key, value);
+    $var: $list[(K, R)] out <- $list[(K, R)]::new();
+    $var: uint64 i <- 0;
+    $while (i < g.keys.len()) { out.push((g.keys[i], reduce(seq_clone[V](&g.groups[i])))); i <- i + 1; }
+    $ret out;
+}
+# streaming reductions per key without keeping the members
+$fn: iter_fold_by_key[T, K, S](src: $iter[T], key: Fn(T) -> K, seed: S, step: Fn(S, K, T) -> S) -> $dict[K, S] {
+    $var: $dict[K, S] out <- $dict[K, S]::new();
+    $for v in src {
+        $var: K k <- key(v);
+        out.put(k, step(out.get_or_default(k, seed), k, v));
+    }
+    $ret out;
+}
+$fn: iter_reduce_by_key[T, K](src: $iter[T], key: Fn(T) -> K, combine: Fn(K, T, T) -> T) -> $dict[K, T] {
+    $var: $dict[K, T] out <- $dict[K, T]::new();
+    $for v in src {
+        $var: K k <- key(v);
+        $match: out.get(k) {
+            Option::Some(acc) => { out.put(k, combine(k, acc, v)); }
+            _ => { out.put(k, v); }
+        }
+    }
+    $ret out;
+}
+$fn: iter_count_by_key[T, K](src: $iter[T], key: Fn(T) -> K) -> $dict[K, uint64] {
+    $var: $dict[K, uint64] out <- $dict[K, uint64]::new();
+    $for v in src { $var: K k <- key(v); out.put(k, out.get_or_default(k, 0) + 1); }
+    $ret out;
+}
+$fn: iter_value_counts[T](src: $iter[T]) -> $dict[T, uint64] {
+    $var: $dict[T, uint64] out <- $dict[T, uint64]::new();
+    $for v in src { out.put(v, out.get_or_default(v, 0) + 1); }
+    $ret out;
+}
+$fn: iter_sum_by_key[T, K](src: $iter[(K, T)]) -> $dict[K, T] {
+    $var: $dict[K, T] out <- $dict[K, T]::new();
+    $for p in src { out.put(p.0, out.get_or_default(p.0, 0 as T) + p.1); }
+    $ret out;
+}
+$fn: iter_max_by_group[T, K](src: $iter[T], key: Fn(T) -> K, less: Fn(T, T) -> bool) -> $dict[K, T] {
+    $var: $dict[K, T] out <- $dict[K, T]::new();
+    $for v in src {
+        $var: K k <- key(v);
+        $match: out.get(k) {
+            Option::Some(best) => { $if (!less(v, best)) { out.put(k, v); } }
+            _ => { out.put(k, v); }
+        }
+    }
+    $ret out;
+}
+$fn: iter_min_by_group[T, K](src: $iter[T], key: Fn(T) -> K, less: Fn(T, T) -> bool) -> $dict[K, T] {
+    $var: $dict[K, T] out <- $dict[K, T]::new();
+    $for v in src {
+        $var: K k <- key(v);
+        $match: out.get(k) {
+            Option::Some(best) => { $if (less(v, best)) { out.put(k, v); } }
+            _ => { out.put(k, v); }
+        }
+    }
+    $ret out;
+}
+$fn: iter_index_by_key[T, K](src: $iter[T], key: Fn(T) -> K) -> $dict[K, T] {
+    $var: $dict[K, T] out <- $dict[K, T]::new();
+    $for v in src { out.put(key(v), v); }
+    $ret out;
+}
+$fn: iter_collect_set[T](src: $iter[T]) -> $set[T] {
+    $var: $set[T] out <- $set[T]::new();
+    $for v in src { out.insert(v); }
+    $ret out;
+}
+$fn: iter_collect_dict[K, V](src: $iter[(K, V)]) -> $dict[K, V] {
+    $var: $dict[K, V] out <- $dict[K, V]::new();
+    $for p in src { out.put(p.0, p.1); }
+    $ret out;
+}
+# groups items by the category the classifier assigns, and says whether each was seen before
+$fn: iter_classify_repeats[T, K](src: $iter[T], category: Fn(T) -> K) -> $iter[(T, bool, bool)] {
+    $var: Fn(T) -> K g <- category;
+    $var: $set[K] seen <- $set[K]::new();
+    $var: bool have <- false;
+    $var: K prev;
+    $for v in src {
+        $var: K k <- g(v);
+        $var: bool new_run <- !have || !(prev == k);
+        $var: bool new_ever <- seen.insert(k);
+        prev <- k;
+        have <- true;
+        $yld (v, new_run, new_ever);
+    }
+}
+# runs of consecutive integers
+$fn: iter_consecutive_runs(src: $iter[int64]) -> $iter[$list[int64]] {
+    $var: $list[int64] cur <- $list[int64]::new();
+    $for v in src {
+        $if (cur.len() > 0 && cur[cur.len() - 1] + 1 != v) { $yld cur; cur <- $list[int64]::new(); }
+        cur.push(v);
+    }
+    $if (cur.len() > 0) { $yld cur; }
+}
+
+# ---------------------------------------------------------------- splitting
+# cuts at every separator item; max_splits of zero means no limit
+$fn: iter_split_on[T](src: $iter[T], separator: Fn(T) -> bool, max_splits: uint64, keep_separator: bool) -> $iter[$list[T]] {
+    $var: Fn(T) -> bool p <- separator;
+    $var: $list[T] cur <- $list[T]::new();
+    $var: uint64 splits <- 0;
+    $for v in src {
+        $if (p(v) && (max_splits == 0 || splits < max_splits)) {
+            $yld cur;
+            cur <- $list[T]::new();
+            $if (keep_separator) { $var: $list[T] s <- $list[T]::new(); s.push(v); $yld s; }
+            splits <- splits + 1;
+        } $else { cur.push(v); }
+    }
+    $yld cur;
+}
+$fn: iter_split_before[T](src: $iter[T], starts: Fn(T) -> bool) -> $iter[$list[T]] {
+    $var: Fn(T) -> bool p <- starts;
+    $var: $list[T] cur <- $list[T]::new();
+    $for v in src {
+        $if (p(v) && cur.len() > 0) { $yld cur; cur <- $list[T]::new(); }
+        cur.push(v);
+    }
+    $if (cur.len() > 0) { $yld cur; }
+}
+$fn: iter_split_after[T](src: $iter[T], ends: Fn(T) -> bool) -> $iter[$list[T]] {
+    $var: Fn(T) -> bool p <- ends;
+    $var: $list[T] cur <- $list[T]::new();
+    $for v in src {
+        cur.push(v);
+        $if (p(v)) { $yld cur; cur <- $list[T]::new(); }
+    }
+    $if (cur.len() > 0) { $yld cur; }
+}
+# cuts between neighbours for which the predicate holds
+$fn: iter_split_when[T](src: $iter[T], boundary: Fn(T, T) -> bool) -> $iter[$list[T]] {
+    $var: Fn(T, T) -> bool p <- boundary;
+    $var: $list[T] cur <- $list[T]::new();
+    $for v in src {
+        $if (cur.len() > 0 && p(cur[cur.len() - 1], v)) { $yld cur; cur <- $list[T]::new(); }
+        cur.push(v);
+    }
+    $if (cur.len() > 0) { $yld cur; }
+}
+# consecutive parts with the requested sizes; leftover items are not produced
+$fn: iter_split_sizes[T](src: $iter[T], sizes: &$list[uint64]) -> $list[$list[T]] {
+    $var: $list[$list[T]] out <- $list[$list[T]]::new();
+    $var: uint64 i <- 0;
+    $while (i < sizes.len()) {
+        $var: $list[T] part <- $list[T]::new();
+        iter_collect_into[T](src, &mut part, sizes[i]);
+        out.push(part);
+        i <- i + 1;
+    }
+    $ret out;
+}
+# a number of parts whose sizes differ by at most one, in order
+$fn: iter_divide[T](src: $iter[T], parts: uint64) -> $list[$list[T]] {
+    $var: $list[$list[T]] out <- $list[$list[T]]::new();
+    $if (parts == 0) { $ret out; }
+    $var: $list[T] all <- iter_collect[T](src);
+    $var: uint64 base <- all.len() / parts;
+    $var: uint64 extra <- all.len() % parts;
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $while (i < parts) {
+        $var: uint64 size <- base;
+        $if (i < extra) { size <- size + 1; }
+        out.push(seq_range[T](&all, at, at + size));
+        at <- at + size;
+        i <- i + 1;
+    }
+    $ret out;
+}
+# deals the items round robin to a number of hands
+$fn: iter_distribute[T](src: $iter[T], hands: uint64) -> $list[$list[T]] {
+    $var: $list[$list[T]] out <- $list[$list[T]]::new();
+    $var: uint64 i <- 0;
+    $while (i < hands) { out.push($list[T]::new()); i <- i + 1; }
+    $if (hands == 0) { $ret out; }
+    i <- 0;
+    $for v in src { out[i % hands].push(v); i <- i + 1; }
+    $ret out;
+}
+# chunks of equal size where possible, never smaller than the requested size except when the input is
+$fn: iter_chunked_even[T](src: $iter[T], size: uint64) -> $list[$list[T]] {
+    $var: $list[T] all <- iter_collect[T](src);
+    $if (size == 0 || all.len() == 0) { $ret $list[$list[T]]::new(); }
+    $var: uint64 parts <- (all.len() + size - 1) / size;
+    $ret iter_divide[T](iter_over[T](&all), parts);
+}
+# every contiguous slice of positive length, ordered by start and then end
+$fn: iter_subslices[T](xs: &$list[T]) -> $iter[$list[T]] {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: uint64 j <- i + 1;
+        $while (j <= xs.len()) { $yld seq_range[T](xs, i, j); j <- j + 1; }
+        i <- i + 1;
+    }
+}
+# every contiguous slice, shortest first
+$fn: iter_substrings[T](xs: &$list[T]) -> $iter[(uint64, uint64, $list[T])] {
+    $var: uint64 n <- 1;
+    $while (n <= xs.len()) {
+        $var: uint64 i <- 0;
+        $while (i + n <= xs.len()) { $yld (i, i + n, seq_range[T](xs, i, i + n)); i <- i + 1; }
+        n <- n + 1;
+    }
+}
+
+# ---------------------------------------------------------------- tables
+$fn: iter_transpose[T](rows: &$list[$list[T]]) -> $list[$list[T]] {
+    $var: $list[$list[T]] out <- $list[$list[T]]::new();
+    $if (rows.len() == 0) { $ret out; }
+    $var: uint64 width <- rows[0].len();
+    $var: uint64 i <- 1;
+    $while (i < rows.len()) { $if (rows[i].len() < width) { width <- rows[i].len(); } i <- i + 1; }
+    $var: uint64 c <- 0;
+    $while (c < width) {
+        $var: $list[T] col <- $list[T]::new();
+        i <- 0;
+        $while (i < rows.len()) { col.push(rows[i][c]); i <- i + 1; }
+        out.push(col);
+        c <- c + 1;
+    }
+    $ret out;
+}
+$fn: iter_zip_columns_checked[T](rows: &$list[$list[T]]) -> Result[$list[$list[T]], SeqError] {
+    $var: uint64 i <- 1;
+    $while (i < rows.len()) {
+        $if (rows[i].len() != rows[0].len()) { $ret Result[$list[$list[T]], SeqError]::Err(SeqError::LengthMismatch); }
+        i <- i + 1;
+    }
+    $ret Result[$list[$list[T]], SeqError]::Ok(iter_transpose[T](rows));
+}
+# columns of ragged rows, each skipping the rows that have ended
+$fn: iter_columns_ragged[T](rows: &$list[$list[T]]) -> $iter[$list[T]] {
+    $var: uint64 c <- 0;
+    $loop {
+        $var: $list[T] col <- $list[T]::new();
+        $var: uint64 i <- 0;
+        $while (i < rows.len()) { $if (c < rows[i].len()) { col.push(rows[i][c]); } i <- i + 1; }
+        $if (col.len() == 0) { $break; }
+        $yld col;
+        c <- c + 1;
+    }
+}
+# one item from each row in turn until every row has ended
+$fn: iter_round_robin[T](rows: &$list[$list[T]]) -> $iter[T] {
+    $var: uint64 c <- 0;
+    $loop {
+        $var: bool any <- false;
+        $var: uint64 i <- 0;
+        $while (i < rows.len()) { $if (c < rows[i].len()) { any <- true; $yld rows[i][c]; } i <- i + 1; }
+        $if (!any) { $break; }
+        c <- c + 1;
+    }
+}
+$fn: iter_reshape[T](src: $iter[T], width: uint64) -> $iter[$list[T]] { $for row in iter_batched[T](src, width) { $yld row; } }
+# the values found in exactly one of the rows, listed per row
+$fn: iter_unique_to_each[T](rows: &$list[$list[T]]) -> $list[$list[T]] {
+    $var: $dict[T, uint64] owners <- $dict[T, uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < rows.len()) {
+        $var: $set[T] own <- $set[T]::new();
+        $var: uint64 j <- 0;
+        $while (j < rows[i].len()) {
+            $if (own.insert(rows[i][j])) { owners.put(rows[i][j], owners.get_or_default(rows[i][j], 0) + 1); }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $var: $list[$list[T]] out <- $list[$list[T]]::new();
+    i <- 0;
+    $while (i < rows.len()) {
+        $var: $list[T] only <- $list[T]::new();
+        $var: $set[T] done <- $set[T]::new();
+        $var: uint64 j <- 0;
+        $while (j < rows[i].len()) {
+            $if (owners.get_or_default(rows[i][j], 0) == 1 && done.insert(rows[i][j])) { only.push(rows[i][j]); }
+            j <- j + 1;
+        }
+        out.push(only);
+        i <- i + 1;
+    }
+    $ret out;
+}
+# sorts several equal-length columns together by the listed key columns
+$fn: iter_sort_columns[T](columns: &$list[$list[T]], key_columns: &$list[uint64], descending: bool) -> Result[$list[$list[T]], SeqError] {
+    $var: $list[$list[T]] out <- $list[$list[T]]::new();
+    $if (columns.len() == 0) { $ret Result[$list[$list[T]], SeqError]::Ok(out); }
+    $var: uint64 n <- columns[0].len();
+    $var: uint64 i <- 0;
+    $while (i < columns.len()) {
+        $if (columns[i].len() != n) { $ret Result[$list[$list[T]], SeqError]::Err(SeqError::LengthMismatch); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < key_columns.len()) {
+        $if (key_columns[i] >= columns.len()) { $ret Result[$list[$list[T]], SeqError]::Err(SeqError::OutOfRange); }
+        i <- i + 1;
+    }
+    $var: $list[uint64] order <- $list[uint64]::new();
+    i <- 0;
+    $while (i < n) { order.push(i); i <- i + 1; }
+    # stable passes from the least significant key to the most significant one
+    $var: uint64 k <- key_columns.len();
+    $while (k > 0) {
+        k <- k - 1;
+        $var: uint64 c <- key_columns[k];
+        $var: uint64 a <- 1;
+        $while (a < n) {
+            $var: uint64 row <- order[a];
+            $var: uint64 b <- a;
+            $while (b > 0) {
+                $var: bool after <- columns[c][row] < columns[c][order[b - 1]];
+                $if (descending) { after <- columns[c][order[b - 1]] < columns[c][row]; }
+                $if (!after) { $break; }
+                order[b] <- order[b - 1];
+                b <- b - 1;
+            }
+            order[b] <- row;
+            a <- a + 1;
+        }
+    }
+    i <- 0;
+    $while (i < columns.len()) {
+        $var: $list[T] col <- $list[T]::new();
+        $var: uint64 j <- 0;
+        $while (j < n) { col.push(columns[i][order[j]]); j <- j + 1; }
+        out.push(col);
+        i <- i + 1;
+    }
+    $ret Result[$list[$list[T]], SeqError]::Ok(out);
+}
+
+$export: $all;
