@@ -1,0 +1,154 @@
+$lang: 6;
+# trim.vtra : a trimmed runtime (docs/platform/vre/7 section 9.1 and 8): the closure of the asked modules and the eager set, the library files of the
+# members, the certificate and locale data only when a member needs them, a new manifest, release file and release list, written into an empty
+# directory. The module imports of program images come from the loader of the virtual machine, so the caller names the modules. No boot image is
+# built (the virtual machine is needed) and native libraries are copied as a whole directory, since no document names the file of a module.
+$import: ../layout/status;
+$import: ../layout/text;
+$import: ../layout/release;
+$import: ../library/shipped;
+$import: ../library/table;
+$import: ../library/forms;
+$import: ../library/loading;
+$import: ./membership;
+$import: ./closure;
+$import: ../files/confined;
+$import: ../files/remove;
+$import: ../integrity/sums;
+$import: ../config/documents;
+$import: ../../vlib/vndi/foundation;
+
+$struct: VreTrimResult { uint64 modules; uint64 libraries; uint64 files; str missing; str build_id; }
+
+$fn: vre_vlib_path(uint64 i) -> str {
+    $ret vre_text_join(vre_text_join(vre_text_join("lib/std/", vndi_str_copy(vre_mod_field(i, 1))), "/"), vre_text_join(vndi_str_copy(vre_mod_field(i, 0)), ".vlib"));
+}
+
+# the member flags for the comma separated module spellings; VRE_E_MODULE_NOT_FOUND names the first unknown one
+$fn: vre_trim_members(str modules, &[uint8] members, &mut str unknown) -> int64 {
+    $var: $list[str] names <- vndi_split(modules, 44);
+    $var: uint64 promoted <- 0;
+    $var: uint64 i <- 0;
+    vre_set_clear(members);
+    $drop vre_boot_closure(members, &promoted);
+    $while (i < names.len()) {
+        $if (names[i].len() > 0) {
+            $var: uint64 form <- 0;
+            $var: int64 j <- vre_std_lookup(names[i], &form);
+            $if (j < 0) { j <- vre_mod_index(names[i]); }
+            $if (j < 0) { *unknown <- names[i]; $ret VRE_E_MODULE_NOT_FOUND; }
+            members[j as uint64] <- 1;
+        }
+        i <- i + 1;
+    }
+    $drop vre_closure(members);
+    $ret VRE_OK;
+}
+
+$fn: vre_trim_wanted(str rel, &[uint8] members) -> bool {
+    $if (rel == "release" || rel == "runtime.yml" || rel.starts_with("lib/boot/") || rel.starts_with("lib/std/") || rel.starts_with("var/")) { $ret false; }
+    $if (rel.starts_with("share/certs/")) { $ret members[vre_mod_index("ssl-tls") as uint64] != 0; }
+    $if (rel.starts_with("share/locale/")) { $ret members[vre_mod_index("locale") as uint64] != 0; }
+    $ret true;
+}
+
+$fn: vre_trim_release(str source) -> $list[uint8] {
+    $var: $list[str] lines <- vndi_split(source, 10);
+    $var: $list[uint8] out;
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $if (lines[i].len() > 0 && !lines[i].starts_with("PROFILE=") && !lines[i].starts_with("BUILD_ID=")) { vre_put_text(&mut out, lines[i]); out.push(10); }
+        i <- i + 1;
+    }
+    vre_put_text(&mut out, "PROFILE=trimmed\n");
+    $ret out;
+}
+
+$fn: vre_trim_manifest(str version, &[uint8] members) -> $list[uint8] {
+    $var: $list[uint8] out;
+    vre_put_text(&mut out, "runtime:\n  version: ");
+    vre_put_text(&mut out, version);
+    vre_put_text(&mut out, "\n  profile: trimmed\n  modules:\n");
+    $var: uint64 i <- 0;
+    $while (i < vre_shipped_count()) {
+        $if (members[i] != 0) {
+            vre_put_text(&mut out, "    ");
+            vre_put_text(&mut out, vndi_str_copy(vre_mod_field(i, 0)));
+            vre_put_text(&mut out, ": { family: ");
+            vre_put_text(&mut out, vndi_str_copy(vre_mod_field(i, 1)));
+            vre_put_text(&mut out, ", layer: ");
+            vre_put_text(&mut out, vndi_str_copy(vre_mod_field(i, 2)));
+            vre_put_text(&mut out, ", loading: ");
+            vre_put_text(&mut out, vndi_str_copy(vre_mod_field(i, 3)));
+            vre_put_text(&mut out, " }\n");
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# source: a runtime home with a release list; target: an empty directory
+$fn: vre_trim_into(int64 source, int64 target, str modules, &mut VreTrimResult out) -> int64 {
+    out.modules <- 0; out.libraries <- 0; out.files <- 0; out.missing <- ""; out.build_id <- "";
+    $var: $list[str] present;
+    $if (!vre_at_list(target, ".", &mut present)) { $ret VRE_E_CWD_INVALID; }
+    $if (present.len() != 0) { $ret VRE_E_INSTALL_CONFLICT; }
+    $var: $list[uint8] sums;
+    $var: VreSumsList list;
+    $var: VreTreeReport report;
+    $if (!vre_at_load(source, "release.sums", VRE_SUMS_CEILING, &mut sums) || !vre_sums_parse(&sums, &mut list)) { $ret VRE_E_VERIFY_REJECT; }
+    $if (vre_tree_compare(source, &list, &mut report) != VRE_OK) { $ret VRE_E_VERIFY_REJECT; }
+    $var: Arr[uint8:256] members;
+    $var: str unknown <- "";
+    $var: int64 st <- vre_trim_members(modules, members[0:256], &mut unknown);
+    $if (st != VRE_OK) { out.missing <- unknown; $ret st; }
+    $var: uint64 i <- 0;
+    $while (i < vre_shipped_count()) {
+        $if (members[i] != 0) {
+            out.modules <- out.modules + 1;
+            $var: str library <- vre_vlib_path(i);
+            $if (vre_sums_find(&list, library).is_none()) { out.missing <- library; $ret VRE_E_PROFILE_MISSING; }
+            $if (!vre_at_copy(source, library, target, library, VRE_FILE_CEILING)) { $ret VRE_E_INTERNAL; }
+            out.libraries <- out.libraries + 1;
+            out.files <- out.files + 1;
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < list.paths.len()) {
+        $if (vre_trim_wanted(list.paths[i], members[0:256])) {
+            $if (!vre_at_copy(source, list.paths[i], target, list.paths[i], VRE_FILE_CEILING)) { $ret VRE_E_INTERNAL; }
+            out.files <- out.files + 1;
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint8] release;
+    $if (!vre_at_load(source, "release", 65536, &mut release)) { $ret VRE_E_RELEASE_INVALID; }
+    $var: str text <- vndi_list_str(&release);
+    $var: $list[uint8] fresh <- vre_trim_release(text);
+    $var: $list[uint8] manifest <- vre_trim_manifest(vndi_str_copy(vre_kv(text, "VRE_VERSION")), members[0:256]);
+    $if (!vre_at_store(target, "runtime.yml", &manifest, 420) || !vre_at_store(target, "release", &fresh, 420)) { $ret VRE_E_INTERNAL; }
+    # the build id leaves the line of the release file out, so it can be written into that file
+    $var: $list[uint8] first;
+    $var: VreSumsList draft;
+    $if (!vre_sums_build(target, &mut first) || !vre_sums_parse(&first, &mut draft)) { $ret VRE_E_INTERNAL; }
+    out.build_id <- vre_build_id(&draft);
+    vre_put_text(&mut fresh, "BUILD_ID=");
+    vre_put_text(&mut fresh, out.build_id);
+    fresh.push(10);
+    $var: $list[uint8] final;
+    $if (!vre_at_store(target, "release", &fresh, 420) || !vre_sums_build(target, &mut final) || !vre_at_store(target, "release.sums", &final, 420)) { $ret VRE_E_INTERNAL; }
+    out.files <- out.files + 2;
+    $ret VRE_OK;
+}
+
+$fn: vre_trim(str source_path, str target_path, str modules, &mut VreTrimResult out) -> int64 {
+    $var: int64 source <- vre_dir_open(source_path);
+    $if (source < 0) { $ret VRE_E_IMAGE_UNREADABLE; }
+    $var: int64 target <- vre_dir_open(target_path);
+    $if (target < 0) { vre_dir_close(source); $ret VRE_E_CWD_INVALID; }
+    $var: int64 st <- vre_trim_into(source, target, modules, out);
+    vre_dir_close(target);
+    vre_dir_close(source);
+    $ret st;
+}

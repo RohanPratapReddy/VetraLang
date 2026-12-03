@@ -1,0 +1,55 @@
+$lang: 6;
+# remove.vtra : copying and removing below a root, with the confinement of confined.vtra.
+$import: ./confined;
+$import: ../../vlib/vndi/foundation;
+
+# removes rel and everything below it; a link is removed, never followed
+$fn: vre_at_remove_tree(int64 root, str rel, uint64 depth) -> bool {
+    $if (depth > VRE_TREE_DEPTH) { $ret false; }
+    $if (vre_at_kind(root, rel) != VRE_KIND_DIR) { $ret vre_at_unlink(root, rel, false); }
+    $var: $list[str] names;
+    $if (!vre_at_list(root, rel, &mut names)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $if (!vre_at_remove_tree(root, vre_text_join(vre_text_join(rel, "/"), names[i]), depth + 1)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret vre_at_unlink(root, rel, true);
+}
+
+# removes the directory rel and then its parents inside the root while they are empty
+$fn: vre_at_drop_empty(int64 root, str rel) -> void {
+    $var: str here <- rel;
+    $while (here.len() > 0) {
+        $if (!vre_at_unlink(root, here, true)) { $break; }
+        $var: uint64 n <- here.len();
+        $while (n > 0 && here.byte_at(n - 1) != 47) { n <- n - 1; }
+        $if (n == 0) { $break; }
+        here <- vndi_sub(here, 0, n - 1);
+    }
+}
+
+$fn: vre_parent_of(str rel) -> str {
+    $var: uint64 n <- rel.len();
+    $while (n > 0 && rel.byte_at(n - 1) != 47) { n <- n - 1; }
+    $if (n == 0) { $ret ""; }
+    $ret vndi_sub(rel, 0, n - 1);
+}
+
+$fn: vre_at_store_deep(int64 root, str rel, &$list[uint8] content, int64 mode) -> bool {
+    $var: str parent <- vre_parent_of(rel);
+    $if (parent.len() > 0 && !vre_at_mkdirs(root, parent)) { $ret false; }
+    $ret vre_at_store(root, rel, content, mode);
+}
+
+# programs and native libraries are executable
+$fn: vre_file_mode(str rel) -> int64 {
+    $if (rel.starts_with("bin/") || rel.starts_with("lib/native/")) { $ret 493; }
+    $ret 420;
+}
+
+$fn: vre_at_copy(int64 from, str from_rel, int64 to, str to_rel, uint64 ceiling) -> bool {
+    $var: $list[uint8] content;
+    $if (!vre_at_load(from, from_rel, ceiling, &mut content)) { $ret false; }
+    $ret vre_at_store_deep(to, to_rel, &content, vre_file_mode(to_rel));
+}

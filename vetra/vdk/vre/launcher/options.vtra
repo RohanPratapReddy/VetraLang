@@ -27,7 +27,7 @@ $struct: VreArgs {
     Arr[str:48] val;
     Arr[uint64:48] cnt;
 }
-$fn:"vre_flag_count"() -> uint64 { $ret 44; }
+$fn:"vre_flag_count"() -> uint64 { $ret 45; }
 # name:kind
 $fn:"vre_flag_row"(uint64 i) -> str {
     $if (i == 0) { $ret "runtime-home:v"; }
@@ -74,6 +74,7 @@ $fn:"vre_flag_row"(uint64 i) -> str {
     $if (i == 41) { $ret "no-boot-image:b"; }
     $if (i == 42) { $ret "clear-env:b"; }
     $if (i == 43) { $ret "time:b"; }
+    $if (i == 44) { $ret "allow-superuser:b"; }
     $ret "";
 }
 # the slot of a flag name, or -1
@@ -261,7 +262,7 @@ $fn:"vre_parse"(&VreArgs a) -> int64 {
                 a.seen <- a.seen | (1 <&s (slot as uint64));
                 v <- "";
             } $else {
-                $if (a.target.len > 0 || a.mode != VRE_MODE_RUN) { $ret VRE_E_BAD_FLAG; }
+                $if (a.target.len > 0 || (a.mode != VRE_MODE_RUN && a.mode != VRE_MODE_VERIFY && a.mode != VRE_MODE_CHECK_POLICY)) { $ret VRE_E_BAD_FLAG; }
                 a.target <- t;
             } } } } }
         }

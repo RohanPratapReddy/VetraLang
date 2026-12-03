@@ -1,0 +1,266 @@
+$lang: 6;
+# context.vtra : steps one to six of the launch sequence (docs/platform/vre/2 section 7): parse, runtime home, release, configuration layers, policy,
+# superuser rule and tree check. Everything the host gives is passed in, so a caller decides which environment, directories and clock are used.
+$import: ../layout/status;
+$import: ../layout/text;
+$import: ../layout/release;
+$import: ../layout/home;
+$import: ../config/layers;
+$import: ../config/documents;
+$import: ../config/validate;
+$import: ../policy/limits;
+$import: ../policy/caps;
+$import: ../policy/documents;
+$import: ../policy/grants;
+$import: ../profiles/membership;
+$import: ../files/confined;
+$import: ./options;
+$import: ./env;
+$import: ../../vlib/vndi/foundation;
+
+$struct: VreHost {
+    str environment;
+    str arguments;
+    str binary;
+    str system_home;
+    str directory;
+    bool superuser;
+    uint64 cgroup_memory;
+}
+
+$struct: VreContext {
+    VreArgs args;
+    Arr[uint8:65536] scratch;
+    VreHome home;
+    VreRelease release;
+    VreCfg cfg;
+    VreLimits limits;
+    str trust;
+    VreGrantTable grants;
+    VreNativeList natives;
+    uint64 profile;
+    uint64 unknown_keys;
+    str problem;
+    $list[str] warnings;
+}
+
+$fn: vre_fail_at(&mut VreContext c, str what, int64 status) -> int64 {
+    c.problem <- what;
+    $ret status;
+}
+
+# one layer from a file below a directory; an absent file is an empty layer, an unreadable or invalid one fails
+$fn: vre_layer_file(&mut VreContext c, str directory, str leaf, bool strict, &mut $list[uint8] flat) -> int64 {
+    $var: int64 d <- vre_dir_open(directory);
+    $if (d < 0) { $ret VRE_OK; }
+    $if (vre_at_kind(d, leaf) == VRE_KIND_ABSENT) { vre_dir_close(d); $ret VRE_OK; }
+    $var: $list[uint8] source;
+    $var: bool ok <- vre_at_load(d, leaf, 1048576, &mut source);
+    vre_dir_close(d);
+    $var: str name <- vre_text_join(vre_text_join(directory, "/"), leaf);
+    $if (!ok) { $ret vre_fail_at(c, name, VRE_E_CONFIG_BAD_VALUE); }
+    $var: str text <- "";
+    $var: uint64 unknown <- 0;
+    $var: int64 st <- vre_config_layer(&source, &mut text, &unknown);
+    $if (st != VRE_OK) { $ret vre_fail_at(c, name, st); }
+    $if (unknown > 0) {
+        c.unknown_keys <- c.unknown_keys + unknown;
+        c.warnings.push(vre_text_join("unknown configuration key in ", name));
+        $if (strict) { $ret vre_fail_at(c, name, VRE_E_CONFIG_UNKNOWN_KEY); }
+    }
+    vre_put_text(flat, text);
+    $ret VRE_OK;
+}
+
+$fn: vre_layer_pair(&mut $list[uint8] out, str key, str value) -> void {
+    vre_put_text(out, key);
+    out.push(61);
+    vre_put_text(out, value);
+    out.push(10);
+}
+
+# the command line layer: --config key=value, --limit name=value and the flags that stand for a key
+$fn: vre_flag_layer(&mut VreContext c, &mut str out) -> int64 {
+    $var: $list[uint8] flat;
+    $var: uint64 n <- 0;
+    $while (true) {
+        $var: str v <- vre_arg_nth(&c.args, "config", n);
+        $if (v.len() == 0) { $break; }
+        vre_put_text(&mut flat, v);
+        flat.push(10);
+        n <- n + 1;
+    }
+    n <- 0;
+    $while (true) {
+        $var: str v <- vre_arg_nth(&c.args, "limit", n);
+        $if (v.len() == 0) { $break; }
+        vre_put_text(&mut flat, "limits.");
+        vre_put_text(&mut flat, v);
+        flat.push(10);
+        n <- n + 1;
+    }
+    $if (vre_arg_given(&c.args, "mode")) { vre_layer_pair(&mut flat, "engine.mode", vre_arg(&c.args, "mode")); }
+    $if (vre_arg_given(&c.args, "threads")) { vre_layer_pair(&mut flat, "sched.threads", vre_arg(&c.args, "threads")); }
+    $if (vre_arg_given(&c.args, "offline")) { vre_layer_pair(&mut flat, "net.offline", "true"); }
+    $if (vre_arg_given(&c.args, "crash-dir")) { vre_layer_pair(&mut flat, "state.crash_dir", vre_arg(&c.args, "crash-dir")); }
+    $if (vre_arg_given(&c.args, "verify")) { vre_layer_pair(&mut flat, "verify.mode", vre_arg(&c.args, "verify")); }
+    $var: str text <- vndi_list_str(&flat);
+    $var: uint64 unknown <- 0;
+    $var: int64 st <- vre_cfg_check_text(text, &unknown);
+    $if (st != VRE_OK) { $ret vre_fail_at(c, "command line", st); }
+    $if (unknown > 0) { $ret vre_fail_at(c, "command line", VRE_E_CONFIG_UNKNOWN_KEY); }
+    *out <- text;
+    $ret VRE_OK;
+}
+
+$fn: vre_environment_layer(&mut VreContext c, str environment, &mut str out) -> int64 {
+    $var: $list[uint8] flat;
+    $var: str list <- vre_kv(environment, "VETRA_LIMITS");
+    $if (list.len() > 0) {
+        $var: $list[str] items <- vndi_split(list, 44);
+        $var: uint64 i <- 0;
+        $while (i < items.len()) {
+            vre_put_text(&mut flat, "limits.");
+            vre_put_text(&mut flat, items[i]);
+            flat.push(10);
+            i <- i + 1;
+        }
+    }
+    $var: str text <- vndi_list_str(&flat);
+    $var: uint64 unknown <- 0;
+    $var: int64 st <- vre_cfg_check_text(text, &unknown);
+    $if (st != VRE_OK || unknown > 0) { $ret vre_fail_at(c, "VETRA_LIMITS", VRE_E_CONFIG_BAD_VALUE); }
+    *out <- text;
+    $ret VRE_OK;
+}
+
+$fn: vre_load_configuration(&mut VreContext c, &VreHost host) -> int64 {
+    $var: bool strict <- vre_arg_given(&c.args, "strict");
+    $var: $list[uint8] system;
+    $var: $list[str] leaves;
+    leaves.push("conf/vre.yml"); leaves.push("conf/limits.yml"); leaves.push("conf/logging.yml"); leaves.push("conf/modules.yml");
+    $var: uint64 i <- 0;
+    $while (i < leaves.len()) {
+        $var: int64 st <- vre_layer_file(c, c.home.path, leaves[i], strict, &mut system);
+        $if (st != VRE_OK) { $ret st; }
+        i <- i + 1;
+    }
+    $var: $list[uint8] user;
+    $var: $list[uint8] project;
+    $var: str toolchain <- vre_kv(host.environment, "VETRA_HOME");
+    $if (toolchain.len() > 0) {
+        $var: int64 st <- vre_layer_file(c, toolchain, "config.yml", strict, &mut user);
+        $if (st != VRE_OK) { $ret st; }
+    }
+    $if (host.directory.len() > 0) {
+        $var: int64 st <- vre_layer_file(c, host.directory, ".vetra/config.yml", strict, &mut project);
+        $if (st != VRE_OK) { $ret st; }
+    }
+    $var: str environment <- "";
+    $var: str flags <- "";
+    $var: int64 st <- vre_environment_layer(c, host.environment, &mut environment);
+    $if (st != VRE_OK) { $ret st; }
+    st <- vre_flag_layer(c, &mut flags);
+    $if (st != VRE_OK) { $ret st; }
+    vre_cfg_init(&c.cfg);
+    c.cfg.layer[1] <- vndi_list_str(&system);
+    c.cfg.layer[2] <- vndi_list_str(&user);
+    c.cfg.layer[3] <- vndi_list_str(&project);
+    c.cfg.layer[5] <- environment;
+    c.cfg.layer[6] <- flags;
+    $ret VRE_OK;
+}
+
+# conf/policy: an absent file leaves the deny by default state; a malformed one refuses the launch
+$fn: vre_load_policy(&mut VreContext c) -> int64 {
+    c.trust <- "";
+    c.grants.default_profile <- "$strict";
+    c.natives.deny_unlisted <- true;
+    c.natives.require_signed <- true;
+    $var: int64 d <- vre_dir_open(c.home.path);
+    $if (d < 0) { $ret vre_fail_at(c, c.home.path, VRE_E_NO_HOME); }
+    $var: $list[str] leaves;
+    leaves.push("conf/policy/trust.yml"); leaves.push("conf/policy/capabilities.yml"); leaves.push("conf/policy/natives.yml");
+    $var: int64 result <- VRE_OK;
+    $var: uint64 i <- 0;
+    $while (i < leaves.len() && result == VRE_OK) {
+        $if (vre_at_kind(d, leaves[i]) != VRE_KIND_ABSENT) {
+            $var: $list[uint8] source;
+            $if (!vre_at_load(d, leaves[i], 1048576, &mut source)) { result <- VRE_E_SANDBOX; }
+            $else $if (i == 0) { $var: str t <- ""; result <- vre_trust_document(&source, &mut t); c.trust <- t; }
+            $else $if (i == 1) { $var: VreGrantTable g; result <- vre_grant_document(&source, &mut g); c.grants <- g; }
+            $else { $var: VreNativeList n; result <- vre_native_document(&source, &mut n); c.natives <- n; }
+            $if (result != VRE_OK) { c.problem <- leaves[i]; }
+        }
+        i <- i + 1;
+    }
+    vre_dir_close(d);
+    $ret result;
+}
+
+# parse and combine the command line with the environment; the arguments are views into the scratch of the context, so a context is never copied
+$fn: vre_context_parse(&mut VreContext c, &VreHost host) -> int64 {
+    $var: str options <- vre_kv(host.environment, "VETRA_RUNTIME_OPTIONS");
+    $if (host.arguments.len() + options.len() + 2 > 65536) { $ret vre_fail_at(c, "command line", VRE_E_BAD_FLAG); }
+    $var: int64 st <- vre_launch_parse(host.environment, host.arguments, c.scratch[0:65536], &c.args);
+    $if (st != VRE_OK) {
+        c.problem <- "command line";
+        $ret st;
+    }
+    $ret VRE_OK;
+}
+
+$fn: vre_context_home(&mut VreContext c, &VreHost host) -> int64 {
+    $var: $list[str] candidates;
+    $var: bool flagged <- vre_arg_given(&c.args, "runtime-home");
+    candidates.push(vndi_str_copy(vre_arg(&c.args, "runtime-home")));
+    candidates.push(vre_kv(host.environment, "VETRA_RUNTIME_HOME"));
+    candidates.push(vre_home_of_binary(host.binary));
+    $var: str toolchain <- vre_kv(host.environment, "VETRA_HOME");
+    $if (toolchain.len() > 0) { candidates.push(vre_home_current(toolchain)); } $else { candidates.push(""); }
+    candidates.push(host.system_home);
+    $var: VreHome home;
+    $var: int64 st <- vre_home_find(flagged, &candidates, &mut home);
+    $if (st != VRE_OK) {
+        $var: $list[uint8] searched;
+        vre_put_text(&mut searched, "no runtime home; searched:");
+        $var: uint64 i <- 0;
+        $while (i < candidates.len()) {
+            $if (candidates[i].len() > 0) { searched.push(32); vre_put_text(&mut searched, candidates[i]); }
+            i <- i + 1;
+        }
+        $ret vre_fail_at(c, vndi_list_str(&searched), st);
+    }
+    c.home <- home;
+    $var: VreRelease r;
+    st <- vre_release_parse(c.home.release_text, &r);
+    $if (st != VRE_OK) { $ret vre_fail_at(c, "release", st); }
+    c.release <- r;
+    $var: int64 profile <- vre_profile_id(r.profile);
+    # a trimmed runtime takes the limit defaults of the slim profile
+    $if (profile < 0) { profile <- 3; }
+    c.profile <- profile as uint64;
+    $ret VRE_OK;
+}
+
+$fn: vre_context_open(&mut VreContext c, &VreHost host) -> int64 {
+    c.problem <- "";
+    c.unknown_keys <- 0;
+    $var: int64 st <- vre_context_parse(c, host);
+    $if (st != VRE_OK) { $ret st; }
+    $if (c.args.mode == VRE_MODE_HELP) { $ret VRE_OK; }
+    st <- vre_context_home(c, host);
+    $if (st != VRE_OK) { $ret st; }
+    st <- vre_load_configuration(c, host);
+    $if (st != VRE_OK) { $ret st; }
+    st <- vre_load_policy(c);
+    $if (st != VRE_OK) { $ret st; }
+    vre_limits_load(&c.cfg, c.profile, host.cgroup_memory, &c.limits);
+    $if (c.args.mode == VRE_MODE_RUN) {
+        $var: VreCfgHit hit;
+        $var: bool policy_allows <- vre_cfg_get(&c.cfg, "policy.allow_superuser", false, &hit) == VRE_OK && hit.value == "true";
+        st <- vre_superuser_check(host.superuser, vre_arg_given(&c.args, "allow-superuser"), policy_allows, c.profile);
+        $if (st != VRE_OK) { $ret vre_fail_at(c, "superuser", st); }
+    }
+    $ret VRE_OK;
+}

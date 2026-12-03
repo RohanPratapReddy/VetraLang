@@ -1,0 +1,94 @@
+$lang: 6;
+# release_check.vtra : what vre verify checks on an installed tree without the virtual machine: the release list against the files, the build id of the
+# release file, the manifest against the profile, and the release signature when present or required. Images inside the tree are not verified here.
+$import: ../layout/status;
+$import: ../layout/text;
+$import: ../layout/release;
+$import: ../layout/manifest;
+$import: ../library/shipped;
+$import: ../profiles/membership;
+$import: ../profiles/closure;
+$import: ../files/confined;
+$import: ./sums;
+$import: ./signature;
+$import: ../../vlib/vndi/foundation;
+
+$const: uint64 VRE_SIGNATURE_ABSENT <- 0;
+$const: uint64 VRE_SIGNATURE_VERIFIED <- 1;
+$const: uint64 VRE_SIGNATURE_REFUSED <- 2;
+$const: uint64 VRE_SIGNATURE_NOT_CHECKED <- 3;     # present, but the policy names no signer that may sign images
+
+$struct: VreCheck {
+    VreTreeReport tree;
+    uint64 signature;
+    bool build_id_ok;
+    bool manifest_ok;
+    str signer;
+    str build_id;
+}
+
+# the manifest of a home against its profile: the five named profiles must match their computed sets, a trimmed runtime must be dependency closed
+$fn: vre_manifest_verify(int64 root, str profile) -> int64 {
+    $var: $list[uint8] source;
+    $if (!vre_at_load(root, "runtime.yml", 1048576, &mut source)) { $ret VRE_E_RELEASE_INVALID; }
+    $var: VreManifest m;
+    $var: int64 st <- vre_manifest_read(&source, &mut m);
+    $if (st != VRE_OK) { $ret st; }
+    $if (m.profile != profile) { $ret VRE_E_RELEASE_INVALID; }
+    $var: Arr[uint8:256] members;
+    vre_set_clear(members[0:256]);
+    $if (profile != "trimmed") {
+        vre_profile_set(vre_profile_id(profile) as uint64, members[0:256]);
+        $ret vre_manifest_check(m.modules, members[0:256]);
+    }
+    $var: $list[str] lines <- vndi_split(m.modules, 10);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: int64 at <- lines[i].find(".family=");
+        $if (at > 8) { vre_set_add_list(members[0:256], vndi_sub(lines[i], 8, at as uint64)); }
+        i <- i + 1;
+    }
+    $if (vre_profile_open_edges(members[0:256]) != 0) { $ret VRE_E_CLOSURE; }
+    $ret vre_manifest_check(m.modules, members[0:256]);
+}
+
+# VRE_OK only when the tree matches its list, the build id and the manifest agree and no signature is refused; require_signed also refuses a tree
+# that is not verified by a signature
+$fn: vre_release_verify(int64 root, str trust, bool require_signed, uint64 now, uint64 counter, &mut VreCheck out) -> int64 {
+    $var: VreSumsList list;
+    out.signature <- VRE_SIGNATURE_ABSENT;
+    out.build_id_ok <- false;
+    out.manifest_ok <- false;
+    out.signer <- "";
+    out.build_id <- "";
+    $var: $list[uint8] sums;
+    $if (!vre_at_load(root, "release.sums", VRE_SUMS_CEILING, &mut sums) || !vre_sums_parse(&sums, &mut list)) { $ret VRE_E_VERIFY_REJECT; }
+    $var: VreTreeReport report;
+    $var: int64 tree <- vre_tree_compare(root, &list, &mut report);
+    out.tree <- report;
+    $var: $list[uint8] release;
+    $if (!vre_at_load(root, "release", 65536, &mut release)) { $ret VRE_E_RELEASE_INVALID; }
+    $var: str text <- vndi_list_str(&release);
+    $var: VreRelease r;
+    $if (vre_release_parse(text, &r) != VRE_OK) { $ret VRE_E_RELEASE_INVALID; }
+    out.build_id <- vre_build_id(&list);
+    out.build_id_ok <- out.build_id == r.build_id;
+    out.manifest_ok <- vre_manifest_verify(root, r.profile) == VRE_OK;
+    $if (vre_at_kind(root, "release.sums.sig") != VRE_KIND_ABSENT) {
+        $var: $list[uint8] signature;
+        $if (!vre_at_load(root, "release.sums.sig", 64, &mut signature)) { out.signature <- VRE_SIGNATURE_REFUSED; }
+        $else $if (!trust.contains(".public_key=")) { out.signature <- VRE_SIGNATURE_NOT_CHECKED; }
+        $else {
+            $var: str signer <- "";
+            $if (vre_release_signature_check(trust, &sums, &signature, now, counter, &mut signer) == VRE_OK) {
+                out.signature <- VRE_SIGNATURE_VERIFIED;
+                out.signer <- signer;
+            } $else { out.signature <- VRE_SIGNATURE_REFUSED; }
+        }
+    }
+    $if (tree != VRE_OK || !out.build_id_ok) { $ret VRE_E_VERIFY_REJECT; }
+    $if (!out.manifest_ok) { $ret VRE_E_RELEASE_INVALID; }
+    $if (out.signature == VRE_SIGNATURE_REFUSED) { $ret VRE_E_TRUST; }
+    $if (require_signed && out.signature != VRE_SIGNATURE_VERIFIED) { $ret VRE_E_TRUST; }
+    $ret VRE_OK;
+}

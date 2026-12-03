@@ -1,0 +1,343 @@
+$lang: 6;
+# executor.vtra : installation, default selection, rollback and removal below one scope directory (docs/platform/vre/7 sections 4 to 7). Nothing outside
+# the scope directory is written: no system path, link, package database or service is touched.
+#   <scope>/<version>/            one runtime home        <scope>/<version>.partial/   an installation that is not finished
+#   <scope>/current               the default version     <scope>/previous             the default before it
+#   <scope>/.vre-journal          the operation in flight <scope>/.install.yml         the record of the installed homes
+# The source is an unpacked runtime tree. It must match its release list and, unless the caller says otherwise, carry a release signature that a
+# signer of the given trust policy verifies. Reading distribution archives and building the boot image are not done here (the first needs the archive
+# format, the second the virtual machine). The default is a file, not a link: the host call gate of the library creates none.
+$import: ../layout/status;
+$import: ../layout/text;
+$import: ../layout/release;
+$import: ../layout/home;
+$import: ../files/confined;
+$import: ../files/remove;
+$import: ../integrity/sums;
+$import: ../integrity/digest;
+$import: ../integrity/release_check;
+$import: ../config/documents;
+$import: ../modules/versions;
+$import: ./steps;
+$import: ../../vlib/vndi/foundation;
+
+$struct: VreInstallRequest {
+    str source;
+    str trust;
+    bool allow_unsigned;
+    bool force;
+    bool set_default;
+    uint64 now;
+    uint64 counter;
+}
+
+$struct: VreInstallResult { str version; str build_id; bool unchanged; uint64 files; uint64 kept_configuration; }
+
+$fn: vre_version_name_ok(str v) -> bool {
+    $var: VreVer parsed;
+    $ret vre_rel_ok(v) && !v.contains("/") && !v.contains(",") && vre_ver_parse(v, &parsed) && !v.starts_with(".") && !v.contains(".partial") && !v.contains(".replaced");
+}
+
+$fn: vre_scope_pointer(int64 scope, str leaf) -> str {
+    $var: $list[uint8] source;
+    $if (!vre_at_load(scope, leaf, 256, &mut source)) { $ret ""; }
+    $ret vndi_trim(vre_first_text(vndi_list_str(&source)));
+}
+
+$fn: vre_first_text(str s) -> str {
+    $var: int64 at <- s.find("\n");
+    $if (at < 0) { $ret s; }
+    $ret vndi_sub(s, 0, at as uint64);
+}
+
+$fn: vre_scope_write(int64 scope, str leaf, str content) -> bool {
+    $var: $list[uint8] b <- vndi_bytes_of(content);
+    $ret vre_at_store(scope, leaf, &b, 420);
+}
+
+# the release of an installed home, false when the directory is not one
+$fn: vre_scope_release(int64 scope, str version, &mut str text) -> bool {
+    $var: $list[uint8] source;
+    $if (!vre_at_load(scope, vre_text_join(version, "/release"), 65536, &mut source)) { $ret false; }
+    $var: str t <- vndi_list_str(&source);
+    $var: VreRelease r;
+    $if (vre_release_parse(t, &r) != VRE_OK) { $ret false; }
+    *text <- t;
+    $ret true;
+}
+
+# the installed versions, joined by commas
+$fn: vre_scope_installed(int64 scope) -> str {
+    $var: $list[str] names;
+    $var: $list[uint8] out;
+    $if (!vre_at_list(scope, ".", &mut names)) { $ret ""; }
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str text <- "";
+        $if (vre_version_name_ok(names[i]) && vre_scope_release(scope, names[i], &mut text)) {
+            $if (out.len() > 0) { out.push(44); }
+            vre_put_text(&mut out, names[i]);
+        }
+        i <- i + 1;
+    }
+    $ret vndi_list_str(&out);
+}
+
+$fn: vre_scope_record(int64 scope, str scope_path) -> bool {
+    $var: str installed <- vre_scope_installed(scope);
+    $var: str current <- vre_scope_pointer(scope, "current");
+    $var: $list[uint8] out;
+    $if (installed.len() == 0) { vre_put_text(&mut out, "runtimes: []\n"); }
+    $else {
+        vre_put_text(&mut out, "runtimes:\n");
+        $var: $list[str] versions <- vndi_split(installed, 44);
+        $var: uint64 i <- 0;
+        $while (i < versions.len()) {
+            $var: str text <- "";
+            $if (!vre_scope_release(scope, versions[i], &mut text)) { $ret false; }
+            vre_put_text(&mut out, "  - version: "); vre_put_text(&mut out, versions[i]);
+            vre_put_text(&mut out, "\n    build_id: \""); vre_put_text(&mut out, vre_kv(text, "BUILD_ID"));
+            vre_put_text(&mut out, "\"\n    profile: "); vre_put_text(&mut out, vre_kv(text, "PROFILE"));
+            vre_put_text(&mut out, "\n    triple: "); vre_put_text(&mut out, vre_kv(text, "HOST_TRIPLE"));
+            vre_put_text(&mut out, "\n    root: \""); vre_put_text(&mut out, scope_path); out.push(47); vre_put_text(&mut out, versions[i]);
+            vre_put_text(&mut out, "\"\n    installed_by: archive\n    default: ");
+            $if (versions[i] == current) { vre_put_text(&mut out, "true"); } $else { vre_put_text(&mut out, "false"); }
+            vre_put_text(&mut out, "\n    files: release.sums\n");
+            i <- i + 1;
+        }
+    }
+    $ret vre_at_store(scope, ".install.yml", &out, 420);
+}
+
+# a journal left behind names an operation that did not finish: its partial and replaced directories are removed, a replaced home whose successor
+# never arrived is put back, and the record is rewritten. An interrupted removal deletes nothing more: what is left is no installed home
+$fn: vre_scope_recover(int64 scope, str scope_path) -> bool {
+    $if (vre_at_kind(scope, ".vre-journal") == VRE_KIND_ABSENT) { $ret true; }
+    $var: str line <- vre_scope_pointer(scope, ".vre-journal");
+    $var: int64 space <- line.find(" ");
+    $if (space <= 0) { $ret false; }
+    $var: str version <- vndi_sub(line, space as uint64 + 1, line.len());
+    $if (!vre_version_name_ok(version)) { $ret false; }
+    $var: str partial <- vre_text_join(version, ".partial");
+    $var: str replaced <- vre_text_join(version, ".replaced");
+    $if (vre_at_kind(scope, partial) != VRE_KIND_ABSENT && !vre_at_remove_tree(scope, partial, 0)) { $ret false; }
+    $if (vre_at_kind(scope, replaced) != VRE_KIND_ABSENT) {
+        $if (vre_at_kind(scope, version) == VRE_KIND_ABSENT) { $if (!vre_at_move(scope, replaced, version)) { $ret false; } }
+        $else $if (!vre_at_remove_tree(scope, replaced, 0)) { $ret false; }
+    }
+    $if (!vre_scope_record(scope, scope_path)) { $ret false; }
+    $ret vre_at_unlink(scope, ".vre-journal", false);
+}
+
+$fn: vre_scope_begin(int64 scope, str scope_path, str operation, str version) -> bool {
+    $if (!vre_scope_recover(scope, scope_path)) { $ret false; }
+    $ret vre_scope_write(scope, ".vre-journal", vre_text_join(vre_text_join(operation, " "), version));
+}
+
+$fn: vre_scope_end(int64 scope, str scope_path, int64 status) -> int64 {
+    $if (!vre_scope_record(scope, scope_path)) { $ret VRE_E_INTERNAL; }
+    $if (!vre_at_unlink(scope, ".vre-journal", false)) { $ret VRE_E_INTERNAL; }
+    $ret status;
+}
+
+$fn: vre_scope_default(int64 scope, str version) -> bool {
+    $var: str current <- vre_scope_pointer(scope, "current");
+    $if (current == version) { $ret true; }
+    $if (current.len() > 0 && !vre_scope_write(scope, "previous", current)) { $ret false; }
+    $ret vre_scope_write(scope, "current", version);
+}
+
+# configuration of the new home against the home that is the default now (section 6.2): an operator file that differs from what its release shipped is
+# carried over and the new default is kept beside it as <name>.new; operator policy files are always carried over
+$fn: vre_carry_configuration(int64 scope, str old, str staged, &VreSumsList fresh, &uint64 kept) -> bool {
+    $var: $list[uint8] source;
+    $var: VreSumsList before;
+    $if (!vre_at_load(scope, vre_text_join(old, "/release.sums"), VRE_SUMS_CEILING, &mut source) || !vre_sums_parse(&source, &mut before)) { $ret false; }
+    $var: str conf <- vre_text_join(old, "/conf");
+    $if (vre_at_kind(scope, conf) != VRE_KIND_DIR) { $ret true; }
+    $var: int64 d <- vre_at_open(scope, conf, vndi_open_directory, 0);
+    $if (d < 0) { $ret false; }
+    $var: $list[str] files;
+    $var: bool ok <- vre_at_walk(d, "", 0, &mut files);
+    vre_dir_close(d);
+    $var: uint64 i <- 0;
+    $while (ok && i < files.len()) {
+        $var: str rel <- vre_text_join("conf/", files[i]);
+        $var: $list[uint8] mine;
+        $if (!vre_at_load(scope, vre_text_join(vre_text_join(old, "/"), rel), 1048576, &mut mine)) { ok <- false; $break; }
+        $var: str digest <- vre_digest_hex(&mine);
+        $var: Option[uint64] shipped <- vre_sums_find(&before, rel);
+        $var: str was <- "";
+        $if (shipped.is_some()) { was <- before.digests[shipped.unwrap()]; }
+        $if (vre_conf_action(rel.starts_with("conf/policy/"), digest, was) != 1) {
+            $var: Option[uint64] now <- vre_sums_find(fresh, rel);
+            $var: str target <- vre_text_join(vre_text_join(staged, "/"), rel);
+            $if (now.is_some() && fresh.digests[now.unwrap()] != digest) { ok <- vre_at_copy(scope, target, scope, vre_text_join(target, ".new"), 1048576); }
+            $if (ok) { ok <- vre_at_store_deep(scope, target, &mine, 420); }
+            $if (ok && (now.is_none() || fresh.digests[now.unwrap()] != digest)) { *kept <- *kept + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret ok;
+}
+
+$fn: vre_stage(int64 source, int64 scope, str staged, &VreSumsList list, &uint64 copied) -> bool {
+    $var: uint64 i <- 0;
+    $if (!vre_at_mkdirs(scope, staged)) { $ret false; }
+    $while (i < list.paths.len()) {
+        $if (!vre_at_copy(source, list.paths[i], scope, vre_text_join(vre_text_join(staged, "/"), list.paths[i]), VRE_FILE_CEILING)) { $ret false; }
+        *copied <- *copied + 1;
+        i <- i + 1;
+    }
+    $if (!vre_at_copy(source, "release.sums", scope, vre_text_join(staged, "/release.sums"), VRE_SUMS_CEILING)) { $ret false; }
+    $if (vre_at_kind(source, "release.sums.sig") == VRE_KIND_FILE) { $ret vre_at_copy(source, "release.sums.sig", scope, vre_text_join(staged, "/release.sums.sig"), 64); }
+    $ret true;
+}
+
+# the staged copy is checked again: what was verified is what gets installed
+$fn: vre_staged_check(int64 scope, str staged, &VreInstallRequest q) -> int64 {
+    $var: int64 d <- vre_at_open(scope, staged, vndi_open_directory, 0);
+    $if (d < 0) { $ret VRE_E_INTERNAL; }
+    $var: VreCheck check;
+    $var: int64 st <- vre_release_verify(d, q.trust, !q.allow_unsigned, q.now, q.counter, &mut check);
+    vre_dir_close(d);
+    $ret st;
+}
+
+$fn: vre_install_into(int64 source, int64 scope, str scope_path, &VreInstallRequest q, &mut VreInstallResult out) -> int64 {
+    $var: VreCheck check;
+    $var: int64 st <- vre_release_verify(source, q.trust, !q.allow_unsigned, q.now, q.counter, &mut check);
+    $if (st != VRE_OK) { $ret st; }
+    $var: $list[uint8] release;
+    $if (!vre_at_load(source, "release", 65536, &mut release)) { $ret VRE_E_RELEASE_INVALID; }
+    $var: str text <- vndi_list_str(&release);
+    $var: str version <- vndi_str_copy(vre_kv(text, "VRE_VERSION"));
+    $if (!vre_version_name_ok(version)) { $ret VRE_E_RELEASE_INVALID; }
+    out.version <- version;
+    out.build_id <- check.build_id;
+    out.unchanged <- false;
+    out.files <- 0;
+    out.kept_configuration <- 0;
+    $if (!vre_scope_recover(scope, scope_path)) { $ret VRE_E_INTERNAL; }
+    $var: bool present <- vre_at_kind(scope, version) != VRE_KIND_ABSENT;
+    $if (present) {
+        $var: str there <- "";
+        $if (vre_scope_release(scope, version, &mut there) && vre_kv(there, "BUILD_ID") == check.build_id) {
+            out.unchanged <- true;
+            $if (q.set_default && !vre_scope_default(scope, version)) { $ret VRE_E_INTERNAL; }
+            $if (!vre_scope_record(scope, scope_path)) { $ret VRE_E_INTERNAL; }
+            $ret VRE_OK;
+        }
+        $if (!q.force) { $ret VRE_E_INSTALL_CONFLICT; }
+    }
+    $var: $list[uint8] sums;
+    $var: VreSumsList list;
+    $if (!vre_at_load(source, "release.sums", VRE_SUMS_CEILING, &mut sums) || !vre_sums_parse(&sums, &mut list)) { $ret VRE_E_VERIFY_REJECT; }
+    $var: str staged <- vre_text_join(version, ".partial");
+    $if (!vre_scope_begin(scope, scope_path, "install", version)) { $ret VRE_E_INTERNAL; }
+    $var: uint64 copied <- 0;
+    st <- VRE_OK;
+    $if (!vre_stage(source, scope, staged, &list, &copied)) { st <- VRE_E_INTERNAL; }
+    $if (st == VRE_OK) { st <- vre_staged_check(scope, staged, q); }
+    $var: str old <- vre_scope_pointer(scope, "current");
+    $var: uint64 kept <- 0;
+    $if (st == VRE_OK && old.len() > 0 && vre_at_kind(scope, old) == VRE_KIND_DIR && !vre_carry_configuration(scope, old, staged, &list, &kept)) { st <- VRE_E_INTERNAL; }
+    $if (st == VRE_OK && present) { $if (!vre_at_move(scope, version, vre_text_join(version, ".replaced"))) { st <- VRE_E_INTERNAL; } }
+    $if (st == VRE_OK) { $if (!vre_at_move(scope, staged, version)) { st <- VRE_E_INTERNAL; } }
+    # whatever failed is undone by the recovery rules
+    $if (st != VRE_OK) {
+        $if (!vre_scope_recover(scope, scope_path)) { $ret VRE_E_INTERNAL; }
+        $ret st;
+    }
+    $if (present) { $drop vre_at_remove_tree(scope, vre_text_join(version, ".replaced"), 0); }
+    $if (q.set_default && !vre_scope_default(scope, version)) { $ret VRE_E_INTERNAL; }
+    out.files <- copied;
+    out.kept_configuration <- kept;
+    $ret vre_scope_end(scope, scope_path, VRE_OK);
+}
+
+$fn: vre_install(str scope_path, &VreInstallRequest q, &mut VreInstallResult out) -> int64 {
+    $var: int64 source <- vre_dir_open(q.source);
+    $if (source < 0) { $ret VRE_E_IMAGE_UNREADABLE; }
+    $var: int64 scope <- vre_dir_open(scope_path);
+    $if (scope < 0) { vre_dir_close(source); $ret VRE_E_CWD_INVALID; }
+    $var: int64 st <- vre_install_into(source, scope, scope_path, q, out);
+    vre_dir_close(scope);
+    vre_dir_close(source);
+    $ret st;
+}
+
+$fn: vre_select_default(str scope_path, str version) -> int64 {
+    $var: int64 scope <- vre_dir_open(scope_path);
+    $if (scope < 0) { $ret VRE_E_CWD_INVALID; }
+    $var: int64 st <- VRE_E_INTERNAL;
+    $if (vre_scope_recover(scope, scope_path)) {
+        st <- vre_set_default(vre_scope_installed(scope), version);
+        $if (st == VRE_OK && !vre_scope_default(scope, version)) { st <- VRE_E_INTERNAL; }
+        $if (st == VRE_OK && !vre_scope_record(scope, scope_path)) { st <- VRE_E_INTERNAL; }
+    }
+    vre_dir_close(scope);
+    $ret st;
+}
+
+# resumed: a program was resumed from a checkpoint of the version that is left (section 6.4)
+$fn: vre_roll_back(str scope_path, bool resumed) -> int64 {
+    $var: int64 scope <- vre_dir_open(scope_path);
+    $if (scope < 0) { $ret VRE_E_CWD_INVALID; }
+    $var: str previous <- vre_scope_pointer(scope, "previous");
+    $var: int64 st <- vre_rollback(vre_scope_installed(scope), previous, resumed);
+    vre_dir_close(scope);
+    $if (st != VRE_OK) { $ret st; }
+    $ret vre_select_default(scope_path, previous);
+}
+
+# removes the files the release list names; files an operator added and the state under var stay unless purge or purge_state says otherwise.
+# left receives the number of files that remain
+$fn: vre_remove_from(int64 scope, str scope_path, str version, bool purge, bool purge_state, &uint64 left) -> int64 {
+    *left <- 0;
+    $if (!vre_scope_recover(scope, scope_path)) { $ret VRE_E_INTERNAL; }
+    $if (!vre_version_name_ok(version) || !vre_installed_has(vre_scope_installed(scope), version)) { $ret VRE_E_INSTALL_CONFLICT; }
+    $if (vre_scope_pointer(scope, "current") == version) { $ret VRE_E_INSTALL_CONFLICT; }
+    $var: $list[uint8] sums;
+    $var: VreSumsList list;
+    $if (!vre_at_load(scope, vre_text_join(version, "/release.sums"), VRE_SUMS_CEILING, &mut sums) || !vre_sums_parse(&sums, &mut list)) { $ret VRE_E_VERIFY_REJECT; }
+    $if (!vre_scope_begin(scope, scope_path, "remove", version)) { $ret VRE_E_INTERNAL; }
+    $var: str home <- vre_text_join(version, "/");
+    $if (purge && purge_state) {
+        $if (!vre_at_remove_tree(scope, version, 0)) { $ret VRE_E_INTERNAL; }
+    } $else {
+        $var: int64 d <- vre_at_open(scope, version, vndi_open_directory, 0);
+        $if (d < 0) { $ret VRE_E_INTERNAL; }
+        $var: $list[str] files;
+        $var: bool ok <- vre_at_walk(d, "", 0, &mut files);
+        vre_dir_close(d);
+        $if (!ok) { $ret VRE_E_INTERNAL; }
+        # the release file goes first: from then on the directory is no longer an installed home
+        $if (!vre_at_unlink(scope, vre_text_join(home, "release"), false)) { $ret VRE_E_INTERNAL; }
+        $var: uint64 i <- 0;
+        $while (i < files.len()) {
+            $if (files[i] != "release") {
+                $var: bool state <- files[i].starts_with("var/");
+                $var: bool shipped <- vre_sums_find(&list, files[i]).is_some() || files[i] == "release.sums" || files[i] == "release.sums.sig";
+                $if ((state && purge_state) || (!state && (shipped || purge))) {
+                    $var: str rel <- vre_text_join(home, files[i]);
+                    $if (!vre_at_unlink(scope, rel, false)) { $ret VRE_E_INTERNAL; }
+                    vre_at_drop_empty(scope, vre_parent_of(rel));
+                } $else { *left <- *left + 1; }
+            }
+            i <- i + 1;
+        }
+        $drop vre_at_unlink(scope, version, true);
+    }
+    $if (vre_scope_pointer(scope, "previous") == version) { $drop vre_at_unlink(scope, "previous", false); }
+    # operator files keep the directory; it holds no release file and is not listed as installed
+    $ret vre_scope_end(scope, scope_path, VRE_OK);
+}
+
+$fn: vre_remove_runtime(str scope_path, str version, bool purge, bool purge_state, &uint64 left) -> int64 {
+    $var: int64 scope <- vre_dir_open(scope_path);
+    $if (scope < 0) { $ret VRE_E_CWD_INVALID; }
+    $var: int64 st <- vre_remove_from(scope, scope_path, version, purge, purge_state, left);
+    vre_dir_close(scope);
+    $ret st;
+}

@@ -1,0 +1,48 @@
+$lang: 6;
+# program.vtra : the vre program: reads its command line and environment, launches once and exits with the status of the launch.
+$import: ../config/documents;
+$import: ../policy/host;
+$import: ../files/confined;
+$import: ./process;
+$import: ./context;
+$import: ./commands;
+$import: ../../vlib/vndi/foundation;
+
+$fn: vre_without_first(str lines) -> str {
+    $var: int64 at <- lines.find("\n");
+    $if (at < 0) { $ret ""; }
+    $ret vndi_sub(lines, at as uint64 + 1, lines.len());
+}
+$fn: vre_first_line(str lines) -> str {
+    $var: int64 at <- lines.find("\n");
+    $if (at < 0) { $ret lines; }
+    $ret vndi_sub(lines, 0, at as uint64);
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: str command <- "";
+    $var: str environment <- "";
+    $var: uint64 dropped <- 0;
+    $if (!vre_process_lines("/proc/self/cmdline", &mut command, &dropped) || dropped != 0) { vre_emit(2, "vre: error: unreadable command line\n"); $ret 2; }
+    $if (!vre_process_lines("/proc/self/environ", &mut environment, &dropped)) { environment <- ""; }
+    $var: VreHost host;
+    host.environment <- environment;
+    host.arguments <- vre_without_first(command);
+    host.binary <- vre_first_line(command);
+    host.system_home <- "/opt/vetra/vre/current";
+    host.directory <- ".";
+    host.superuser <- vre_is_superuser();
+    host.cgroup_memory <- 0;
+    $var: $list[uint8] limit;
+    $if (vre_file_load("/sys/fs/cgroup/memory.max", 64, &mut limit)) {
+        $var: uint64 bytes <- 0;
+        $if (vre_cgroup_memory(vndi_list_str(&limit), &bytes)) { host.cgroup_memory <- bytes; }
+    }
+    $var: VreContext context;
+    $var: $list[uint8] out;
+    $var: $list[uint8] diagnostics;
+    $var: uint64 status <- vre_launch(&mut context, &host, &mut out, &mut diagnostics);
+    $drop vndi_write_descriptor(1, &out);
+    $drop vndi_write_descriptor(2, &diagnostics);
+    $ret status as int64;
+}

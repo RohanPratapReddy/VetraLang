@@ -1,0 +1,47 @@
+$lang: 6;
+# process.vtra : what the launcher reads about its own process through the host call gate of the library: the command line, the environment, the user,
+# the working directory facts, and the two output streams.
+$import: ../files/confined;
+$import: ../config/documents;
+$import: ../../vlib/vndi/foundation;
+
+# the nul separated list of a /proc file as lines; an entry that holds a line feed is left out and counted
+$fn: vre_process_lines(str path, &mut str out, &uint64 dropped) -> bool {
+    $var: $list[uint8] raw;
+    *dropped <- 0;
+    $var: int64 f <- vndi_open_at(vndi_at_working_directory, path, vndi_open_read, 0);
+    $if (f < 0) { $ret false; }
+    $match (vndi_read_descriptor(f, 1048576)) {
+        Ok(b) => { raw <- b; }
+        Err(_) => { vndi_close_descriptor(f); $ret false; }
+    }
+    vndi_close_descriptor(f);
+    $var: $list[uint8] lines;
+    $var: $list[uint8] one;
+    $var: bool broken <- false;
+    $var: uint64 i <- 0;
+    $while (i < raw.len()) {
+        $if (raw[i] == 0) {
+            $if (broken) { *dropped <- *dropped + 1; }
+            $else { vndi_bytes_append(&mut lines, &one); lines.push(10); }
+            $var: $list[uint8] fresh;
+            one <- fresh;
+            broken <- false;
+        } $else {
+            $if (raw[i] == 10) { broken <- true; }
+            one.push(raw[i]);
+        }
+        i <- i + 1;
+    }
+    *out <- vndi_list_str(&lines);
+    $ret true;
+}
+
+$fn: vre_emit(int64 descriptor, str text) -> void {
+    $var: $list[uint8] b <- vndi_bytes_of(text);
+    $drop vndi_write_descriptor(descriptor, &b);
+}
+
+$fn: vre_is_superuser() -> bool { $ret vndi_os_call(vndi_os_getuid, 0, 0, 0, 0, 0) == 0; }
+
+$fn: vre_now_seconds() -> uint64 { $ret vndi_clock_ns(0) // vndi_ns_per_second; }

@@ -1,0 +1,238 @@
+$lang: 6;
+# commands.vtra : the subcommands of the launcher (docs/platform/vre/2 section 7) over an opened context. Output goes to a byte list; the result is a
+# status id. Everything that needs the virtual machine (loading, verifying or running an image, reading the capabilities an image asks for) fails
+# closed with VRE_E_NO_ENGINE: nothing is executed and no image is reported as verified.
+$import: ../layout/status;
+$import: ../layout/text;
+$import: ../layout/release;
+$import: ../layout/manifest;
+$import: ../config/layers;
+$import: ../config/catalog;
+$import: ../config/documents;
+$import: ../library/shipped;
+$import: ../library/table;
+$import: ../policy/documents;
+$import: ../policy/grants;
+$import: ../profiles/membership;
+$import: ../integrity/release_check;
+$import: ../integrity/sums;
+$import: ../files/confined;
+$import: ./options;
+$import: ./context;
+$import: ./process;
+$import: ../../vlib/vndi/foundation;
+
+$fn: vre_say(&mut $list[uint8] out, str name, str value) -> void {
+    vre_put_text(out, name);
+    out.push(61);
+    vre_put_text(out, value);
+    out.push(10);
+}
+$fn: vre_say_number(&mut $list[uint8] out, str name, uint64 value) -> void { vre_say(out, name, str_from_u64(value)); }
+
+$fn: vre_usage(&mut $list[uint8] out) -> void {
+    vre_put_text(out, "usage: vre <run|info|verify|list-modules|check-policy|config> [options] [image] [-- arguments]\n");
+    vre_put_text(out, "       vre --version | --help\n");
+    vre_put_text(out, "this build has no virtual machine: run and every check of an image refuse\n");
+}
+
+$fn: vre_command_info(&mut VreContext c, &mut $list[uint8] out) -> int64 {
+    vre_say(out, "runtime_home", c.home.path);
+    vre_say_number(out, "home_rank", c.home.rank);
+    vre_say(out, "version", c.release.version);
+    vre_say(out, "vvm_version", c.release.vvm_version);
+    vre_say_number(out, "isa_rev", c.release.isa_rev);
+    vre_say_number(out, "profile_mask", c.release.profile_mask);
+    vre_say_number(out, "edition", c.release.edition);
+    vre_say(out, "host_triple", c.release.host_triple);
+    vre_say(out, "profile", c.release.profile);
+    vre_say(out, "families", c.release.families);
+    vre_say(out, "build_id", c.release.build_id);
+    vre_say(out, "toolchain", c.release.toolchain);
+    vre_say(out, "engine", "unavailable");
+    $ret VRE_OK;
+}
+
+# the members of the profile of the home; a trimmed runtime lists what its manifest names
+$fn: vre_command_modules(&mut VreContext c, &mut $list[uint8] out) -> int64 {
+    $var: Arr[uint8:256] members;
+    vre_set_clear(members[0:256]);
+    $var: str profile <- c.release.profile;
+    $if (profile != "trimmed") { vre_profile_set(c.profile, members[0:256]); }
+    $else {
+        $var: int64 d <- vre_dir_open(c.home.path);
+        $var: $list[uint8] source;
+        $var: bool ok <- d >= 0 && vre_at_load(d, "runtime.yml", 1048576, &mut source);
+        $if (d >= 0) { vre_dir_close(d); }
+        $var: VreManifest m;
+        $if (!ok || vre_manifest_read(&source, &mut m) != VRE_OK) { $ret vre_fail_at(c, "runtime.yml", VRE_E_RELEASE_INVALID); }
+        $var: $list[str] lines <- vndi_split(m.modules, 10);
+        $var: uint64 i <- 0;
+        $while (i < lines.len()) {
+            $var: int64 at <- lines[i].find(".family=");
+            $if (at > 8) { vre_set_add_list(members[0:256], vndi_sub(lines[i], 8, at as uint64)); }
+            i <- i + 1;
+        }
+    }
+    $var: uint64 i <- 0;
+    $while (i < vre_shipped_count()) {
+        $if (members[i] != 0) {
+            vre_put_text(out, vre_mod_field(i, 0));
+            out.push(32);
+            vre_put_text(out, vre_mod_field(i, 8));
+            out.push(32);
+            vre_put_text(out, vre_mod_field(i, 2));
+            out.push(32);
+            vre_put_text(out, vre_mod_field(i, 3));
+            out.push(10);
+        }
+        i <- i + 1;
+    }
+    vre_say_number(out, "modules", vre_set_count(members[0:256]));
+    $ret VRE_OK;
+}
+
+# the effective configuration: every key of the catalog with the layer that decided it; secrets are not keys of the catalog
+$fn: vre_command_config(&mut VreContext c, &mut $list[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < vre_cat_count()) {
+        $var: str key <- vre_field(vre_cat_row(i), 0, 124);
+        $var: VreCfgHit hit;
+        $var: int64 st <- vre_cfg_get(&c.cfg, key, vre_arg_given(&c.args, "strict"), &hit);
+        $if (st != VRE_OK) { $ret vre_fail_at(c, key, st); }
+        vre_put_text(out, key);
+        out.push(61);
+        vre_put_text(out, hit.value);
+        vre_put_text(out, " # layer ");
+        vre_put_text(out, str_from_u64(hit.layer));
+        $if (hit.refused > 0) { vre_put_text(out, ", relaxation refused"); }
+        out.push(10);
+        i <- i + 1;
+    }
+    $ret VRE_OK;
+}
+
+$fn: vre_command_verify(&mut VreContext c, &mut $list[uint8] out) -> int64 {
+    $var: int64 d <- vre_dir_open(c.home.path);
+    $if (d < 0) { $ret vre_fail_at(c, c.home.path, VRE_E_NO_HOME); }
+    $var: VreCfgHit hit;
+    $var: bool required <- vre_cfg_get(&c.cfg, "verify.require_signed", false, &hit) == VRE_OK && hit.value == "true";
+    $var: VreCheck check;
+    $var: int64 st <- vre_release_verify(d, c.trust, required, vre_now_seconds(), 0, &mut check);
+    vre_dir_close(d);
+    vre_say_number(out, "listed", check.tree.listed);
+    vre_say_number(out, "missing", check.tree.missing);
+    vre_say_number(out, "changed", check.tree.changed);
+    vre_say_number(out, "unlisted", check.tree.extra);
+    vre_say_number(out, "configuration_modified", check.tree.conf_modified);
+    vre_say_number(out, "configuration_added", check.tree.conf_added);
+    $if (check.tree.first.len() > 0) { vre_say(out, "first_difference", check.tree.first); }
+    $if (check.build_id_ok) { vre_say(out, "build_id", "matches"); } $else { vre_say(out, "build_id", "differs"); }
+    $if (check.manifest_ok) { vre_say(out, "manifest", "matches"); } $else { vre_say(out, "manifest", "differs"); }
+    $if (check.signature == VRE_SIGNATURE_VERIFIED) { vre_say(out, "signature", check.signer); }
+    $else $if (check.signature == VRE_SIGNATURE_REFUSED) { vre_say(out, "signature", "refused"); }
+    $else $if (check.signature == VRE_SIGNATURE_NOT_CHECKED) { vre_say(out, "signature", "no trusted signer"); }
+    $else { vre_say(out, "signature", "absent"); }
+    vre_say(out, "images", "not verified: no virtual machine");
+    $if (st != VRE_OK) { $ret vre_fail_at(c, "verify", st); }
+    $if (c.args.target.len() > 0) { $ret vre_fail_at(c, "verify of an image", VRE_E_NO_ENGINE); }
+    $ret VRE_OK;
+}
+
+# the grants a program at this path gets. The identity by content digest and signer and the capabilities an image asks for come from the loader,
+# so a check of an image reports the path identity and then fails closed
+$fn: vre_command_policy(&mut VreContext c, &mut $list[uint8] out) -> int64 {
+    $var: VreIdentity who;
+    who.content_sha256 <- "";
+    who.signer <- "";
+    who.path <- vndi_str_copy(c.args.target);
+    $var: $list[str] grants;
+    $var: $list[str] denies;
+    $var: uint64 n <- 0;
+    $while (true) {
+        $var: str v <- vre_arg_nth(&c.args, "grant", n);
+        $if (v.len() == 0) { $break; }
+        grants.push(vndi_str_copy(v));
+        n <- n + 1;
+    }
+    n <- 0;
+    $while (true) {
+        $var: str v <- vre_arg_nth(&c.args, "deny", n);
+        $if (v.len() == 0) { $break; }
+        denies.push(vndi_str_copy(v));
+        n <- n + 1;
+    }
+    $var: VreGrantSet set;
+    $var: int64 st <- vre_grants_evaluate(&c.grants, &c.natives, &who, vndi_str_copy(vre_arg(&c.args, "sandbox")), &grants, &denies, &mut set);
+    $if (st != VRE_OK) { $ret vre_fail_at(c, "policy", st); }
+    vre_say(out, "profile", set.profile);
+    vre_say_number(out, "ceiling", set.ceiling);
+    vre_say_number(out, "clipped", set.clipped);
+    $var: uint64 i <- 0;
+    $while (i < set.grants.len()) { vre_say(out, "grant", set.grants[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < set.denies.len()) { vre_say(out, "deny", set.denies[i]); i <- i + 1; }
+    $if (c.args.target.len() > 0) { $ret vre_fail_at(c, "capabilities asked by an image", VRE_E_NO_ENGINE); }
+    $ret VRE_OK;
+}
+
+# steps seven and later: in strict mode the tree must verify; the image must be readable; then the missing engine ends the launch
+$fn: vre_command_run(&mut VreContext c, &mut $list[uint8] out) -> int64 {
+    $if (vre_arg_given(&c.args, "strict")) {
+        $var: $list[uint8] report;
+        $var: str target <- c.args.target;
+        c.args.target <- "";
+        $var: int64 st <- vre_command_verify(c, &mut report);
+        c.args.target <- target;
+        $if (st != VRE_OK) { $ret st; }
+    }
+    $if (c.args.target.len() > 0) {
+        $var: int64 f <- vndi_open_at(vndi_at_working_directory, vndi_str_copy(c.args.target), vndi_open_read | vndi_open_nonblock, 0);
+        $if (f < 0) { $ret vre_fail_at(c, vndi_str_copy(c.args.target), VRE_E_IMAGE_UNREADABLE); }
+        $var: Option[vndi_file_state] state <- vndi_descriptor_state(f);
+        vndi_close_descriptor(f);
+        $if (state.is_none() || (state.unwrap().mode & vndi_mode_type_mask) != vndi_mode_regular) { $ret vre_fail_at(c, vndi_str_copy(c.args.target), VRE_E_IMAGE_UNREADABLE); }
+    }
+    $ret vre_fail_at(c, "no virtual machine in this build; nothing was loaded or run", VRE_E_NO_ENGINE);
+}
+
+$fn: vre_dispatch(&mut VreContext c, &mut $list[uint8] out) -> int64 {
+    $if (c.args.mode == VRE_MODE_HELP) { vre_usage(out); $ret VRE_OK; }
+    $if (c.args.mode == VRE_MODE_VERSION) {
+        vre_put_text(out, "vre ");
+        vre_put_text(out, c.release.version);
+        out.push(10);
+        $ret VRE_OK;
+    }
+    $if (c.args.mode == VRE_MODE_INFO) { $ret vre_command_info(c, out); }
+    $if (c.args.mode == VRE_MODE_LIST_MODULES) { $ret vre_command_modules(c, out); }
+    $if (c.args.mode == VRE_MODE_CONFIG) {
+        $ret vre_command_config(c, out);
+    }
+    $if (c.args.mode == VRE_MODE_VERIFY) { $ret vre_command_verify(c, out); }
+    $if (c.args.mode == VRE_MODE_CHECK_POLICY) { $ret vre_command_policy(c, out); }
+    $ret vre_command_run(c, out);
+}
+
+# one launch: the whole sequence over the given host facts. Returns the exit status; out and diagnostics receive the two streams
+$fn: vre_launch(&mut VreContext c, &VreHost host, &mut $list[uint8] out, &mut $list[uint8] diagnostics) -> uint64 {
+    $var: int64 st <- vre_context_open(c, host);
+    $if (st == VRE_OK) {
+        $var: uint64 i <- 0;
+        $while (i < c.warnings.len()) {
+            vre_put_text(diagnostics, "vre: warning: ");
+            vre_put_text(diagnostics, c.warnings[i]);
+            diagnostics.push(10);
+            i <- i + 1;
+        }
+        st <- vre_dispatch(c, out);
+    }
+    $if (st != VRE_OK) {
+        vre_put_text(diagnostics, "vre: error ");
+        vre_put_text(diagnostics, str_from_u64(st as uint64));
+        vre_put_text(diagnostics, ": ");
+        vre_put_text(diagnostics, c.problem);
+        diagnostics.push(10);
+    }
+    $ret vre_exit_of(st);
+}

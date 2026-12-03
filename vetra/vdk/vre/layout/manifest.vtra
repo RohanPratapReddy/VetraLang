@@ -1,0 +1,47 @@
+$lang: 6;
+# manifest.vtra : runtime.yml (docs/platform/vre/1 section 7.2) read with the strict yaml reader of the library into the flat form
+# modules.<stem>.family=<family> that the profile check takes, with the version and profile it states.
+$import: ./status;
+$import: ../config/documents;
+$import: ../../vlib/vndi/foundation;
+
+$struct: VreManifest { str version; str profile; str modules; uint64 count; }
+
+$fn: vre_manifest_member(&yaml_document d, uint64 node, str key) -> str {
+    $var: Option[uint64] m <- vndi_yaml_member(d, node, key);
+    $if (m.is_none() || d.nodes[m.unwrap()].kind != yaml_kind::scalar) { $ret ""; }
+    $ret d.nodes[m.unwrap()].content;
+}
+
+$fn: vre_manifest_read(&$list[uint8] source, &mut VreManifest out) -> int64 {
+    $match (vndi_yaml_parse(source)) {
+        Ok(d) => {
+            $if (d.nodes[d.root].kind != yaml_kind::mapping) { $ret VRE_E_RELEASE_INVALID; }
+            $var: Option[uint64] r <- vndi_yaml_member(&d, d.root, "runtime");
+            $if (r.is_none() || d.nodes[r.unwrap()].kind != yaml_kind::mapping) { $ret VRE_E_RELEASE_INVALID; }
+            out.version <- vre_manifest_member(&d, r.unwrap(), "version");
+            out.profile <- vre_manifest_member(&d, r.unwrap(), "profile");
+            $var: Option[uint64] m <- vndi_yaml_member(&d, r.unwrap(), "modules");
+            $if (out.version.len() == 0 || out.profile.len() == 0 || m.is_none() || d.nodes[m.unwrap()].kind != yaml_kind::mapping) { $ret VRE_E_RELEASE_INVALID; }
+            $var: uint64 table <- m.unwrap();
+            $var: $list[uint8] flat;
+            $var: uint64 i <- 0;
+            $while (i < d.nodes[table].keys.len()) {
+                $var: uint64 row <- d.nodes[table].items[i];
+                $if (d.nodes[row].kind != yaml_kind::mapping) { $ret VRE_E_RELEASE_INVALID; }
+                $var: str family <- vre_manifest_member(&d, row, "family");
+                $if (family.len() == 0 || !vre_value_ok(family, false) || !vre_value_ok(d.nodes[table].keys[i], false)) { $ret VRE_E_RELEASE_INVALID; }
+                vre_put_text(&mut flat, "modules.");
+                vre_put_text(&mut flat, d.nodes[table].keys[i]);
+                vre_put_text(&mut flat, ".family=");
+                vre_put_text(&mut flat, family);
+                flat.push(10);
+                i <- i + 1;
+            }
+            out.modules <- vndi_list_str(&flat);
+            out.count <- d.nodes[table].keys.len();
+            $ret VRE_OK;
+        }
+        Err(_) => { $ret VRE_E_RELEASE_INVALID; }
+    }
+}
