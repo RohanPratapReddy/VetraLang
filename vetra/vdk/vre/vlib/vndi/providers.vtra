@@ -1280,7 +1280,13 @@ $fn: vndi_file_read_at(int64 directory, str leaf) -> Result[Option[provider_entr
     $var: Result[$list[uint8], naming_fault] content <- vndi_read_descriptor(d, 262144);
     vndi_close_descriptor(d);
     $match (content) {
-        Ok(bytes) => { $var: provider_entry e <- vndi_file_unpack(&bytes)?; $ret Ok(Some(e)); }
+        Ok(bytes) => {
+            $var: provider_entry e <- vndi_file_unpack(&bytes)?;
+            # contexts are folders: a stored file claiming to be one would swap a signed record or link for something
+            # no signature covers, and the metadata of a folder can be nothing else
+            $if ((leaf == "context") != (e.value.kind == value_kind::context_kind)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_INTEGRITY_REQUIRED)); }
+            $ret Ok(Some(e));
+        }
         Err(f) => { $ret Err(f); }
     }
 }
@@ -1462,7 +1468,7 @@ $fn: vndi_file_apply(&file_connection c, &mutation m, int64 holder) -> Result[mu
         $if (bound) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ALREADY_BOUND)); }
         e.value <- vndi_value_of_context();
         e.version <- vndi_version(1, incarnation);
-        $if (m.operation == vndi_mutate_bind_link) { e.value <- vndi_value_of_link(&m.second); }
+        $if (m.operation == vndi_mutate_bind_link) { e.value <- vndi_value_of_link(&m.second); e.envelope <- vndi_envelope_copy(&m.envelope); }
         $if (m.operation == vndi_mutate_bind) {
             $match (m.record) { Some(r) => { e.value <- vndi_value_of_record(&r); e.envelope <- vndi_envelope_copy(&m.envelope); } None => { } }
         }

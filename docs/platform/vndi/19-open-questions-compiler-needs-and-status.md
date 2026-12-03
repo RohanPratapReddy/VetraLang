@@ -16,7 +16,7 @@
 
 | Item | State |
 | :--- | :--- |
-| `$std::naming` and `vetra/vdk/vre/vlib/vndi/` | partly built: type checks, and memory, local and signed file paths pass local tests; network, registry and broker paths not executed; features needing TLS, authenticated encryption, a key store or runtime capabilities are refused |
+| `$std::naming` and `vetra/vdk/vre/vlib/vndi/` | partly built: type checks, and memory, local and signed file paths (records and links) pass local tests; network, registry and broker paths not executed; features needing TLS, authenticated encryption, a key store or runtime capabilities are refused |
 | library foundation `$std::net::directory_services` | partly built on `dev`; absent on `staging` (file 22) |
 | `LdapV3BerDirectoryClient` in `vetra/vdk/vre/vlib/stdlib/net/mq_ldap_ssh_webplatform.vtra` | an older stub; not part of VNDI; to be removed or redirected when the `ldap` provider is built |
 | error band, configuration keys, capability kind, command group | claimed or proposed here only |
