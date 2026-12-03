@@ -18,12 +18,12 @@ $struct: AesKey {
 }
 
 # multiplication in GF(2^8) modulo x^8 + x^4 + x^3 + x + 1, constant time
-$fn:"aes_gmul"(uint64 a, uint64 b) -> uint64 {
+$const_time $fn:"aes_gmul"($secret uint64 a, $secret uint64 b) -> uint64 {
     $var: uint64 r <- 0;
     $var: uint64 i <- 0;
     $while (i < 8) {
-        r <- r ^ (a & (0 - (b & 1)));
-        a <- ((a <&s 1) ^ (0x11b & (0 - ((a >&s 7) & 1)))) & 255;
+        r <- r ^ (a & wrapping_sub(0, b & 1));
+        a <- ((a <&s 1) ^ (0x11b & wrapping_sub(0, (a >&s 7) & 1))) & 255;
         b <- b >&s 1;
         i += 1;
     }
@@ -31,7 +31,7 @@ $fn:"aes_gmul"(uint64 a, uint64 b) -> uint64 {
 }
 
 # x^254 = x^-1 (0 maps to 0)
-$fn:"aes_inv_gf"(uint64 x) -> uint64 {
+$const_time $fn:"aes_inv_gf"($secret uint64 x) -> uint64 {
     $var: uint64 x2 <- aes_gmul(x, x);
     $var: uint64 x3 <- aes_gmul(x2, x);
     $var: uint64 x6 <- aes_gmul(x3, x3);
@@ -46,21 +46,21 @@ $fn:"aes_inv_gf"(uint64 x) -> uint64 {
     $ret x254;
 }
 
-$fn:"aes_rotl8"(uint64 x, uint64 r) -> uint64 {
+$const_time $fn:"aes_rotl8"($secret uint64 x, uint64 r) -> uint64 {
     $ret ((x <&s r) | (x >&s (8 - r))) & 255;
 }
 
-$fn:"aes_sbox"(uint64 x) -> uint64 {
+$const_time $fn:"aes_sbox"($secret uint64 x) -> uint64 {
     $var: uint64 b <- aes_inv_gf(x & 255);
     $ret (b ^ aes_rotl8(b, 1) ^ aes_rotl8(b, 2) ^ aes_rotl8(b, 3) ^ aes_rotl8(b, 4) ^ 0x63) & 255;
 }
 
-$fn:"aes_inv_sbox"(uint64 y) -> uint64 {
+$const_time $fn:"aes_inv_sbox"($secret uint64 y) -> uint64 {
     $var: uint64 b <- (aes_rotl8(y, 1) ^ aes_rotl8(y, 3) ^ aes_rotl8(y, 6) ^ 0x05) & 255;
     $ret aes_inv_gf(b);
 }
 
-$fn:"aes_key_init"(&AesKey k, &[uint8] key) -> int64 {
+$const_time $fn:"aes_key_init"(&AesKey k, $secret &[uint8] key) -> int64 {
     $var: uint64 nk <- key.len() // 4;
     $var: uint64 total <- 0;
     $var: uint64 i <- 0;
@@ -99,19 +99,19 @@ $fn:"aes_key_init"(&AesKey k, &[uint8] key) -> int64 {
     $ret 0;
 }
 
-$fn:"aes_key_wipe"(&AesKey k) {
+$const_time $fn:"aes_key_wipe"(&AesKey k) {
     secure_zero_u8(k.rk[0:240]);
     k.rounds <- 0;
     $ret;
 }
 
-$fn:"aes_add_round_key"(&[uint8] s, &AesKey k, uint64 r) {
+$const_time $fn:"aes_add_round_key"(&[uint8] s, &AesKey k, uint64 r) {
     $var: uint64 i <- 0;
     $while (i < 16) { s[i] <- s[i] ^ k.rk[16 * r + i]; i += 1; }
     $ret;
 }
 
-$fn:"aes_encrypt_block"(&AesKey k, &[uint8] src, &[uint8] out) {
+$const_time $fn:"aes_encrypt_block"(&AesKey k, &[uint8] src, &[uint8] out) {
     $var: Arr[uint8:16] s;
     $var: Arr[uint8:16] t;
     $var: uint64 r <- 1;
@@ -159,7 +159,7 @@ $fn:"aes_encrypt_block"(&AesKey k, &[uint8] src, &[uint8] out) {
     $ret;
 }
 
-$fn:"aes_decrypt_block"(&AesKey k, &[uint8] src, &[uint8] out) {
+$const_time $fn:"aes_decrypt_block"(&AesKey k, &[uint8] src, &[uint8] out) {
     $var: Arr[uint8:16] s;
     $var: Arr[uint8:16] t;
     $var: uint64 r <- 0;

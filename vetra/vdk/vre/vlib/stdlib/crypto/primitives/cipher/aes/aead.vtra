@@ -38,12 +38,12 @@ $fn:"ghash_mul"(&Ghash g) {
     $var: uint64 lsb <- 0;
     $while (i < 128) {
         $if (i < 64) { bit <- (g.yh >&s (63 - i)) & 1; } $else { bit <- (g.yl >&s (127 - i)) & 1; }
-        m <- 0 - bit;
+        m <- wrapping_sub(0, bit);
         zh <- zh ^ (vh & m);
         zl <- zl ^ (vl & m);
         lsb <- vl & 1;
         vl <- (vl >&s 1) | (vh <&s 63);
-        vh <- (vh >&s 1) ^ (0xE100000000000000 & (0 - lsb));
+        vh <- (vh >&s 1) ^ (0xE100000000000000 & wrapping_sub(0, lsb));
         i += 1;
     }
     g.yh <- zh;
@@ -219,7 +219,7 @@ $fn:"cmac_double"(&[uint8] b) {
         b[i] <- (((v <&s 1) & 255) | carry) as uint8;
         carry <- v >&s 7;
     }
-    b[15] <- b[15] ^ ((0x87 & (0 - top)) as uint8);
+    b[15] <- b[15] ^ ((0x87 & wrapping_sub(0, top)) as uint8);
     $ret;
 }
 
