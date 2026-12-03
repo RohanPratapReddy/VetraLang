@@ -19,27 +19,28 @@ $struct:_WordPart {
     uint64 latch;
 }
 
+# the word at position i of the part that starts at base; the caller keeps i below the part count
+$fn:"_word_at"(uint64 base, uint64 i) -> &uint64 { $ret (base + i * 8) as ptr as &uint64; }
+
 $fn:"_word_part_done"(uint64 latch) {
-    $if (atomic_fetch_sub_u64(latch as &uint8, 1) == 1) { sync_futex_wake(latch as &uint8, 0x7FFFFFFF); }
+    $var: &uint8 word <- latch as ptr as &uint8;
+    $if (atomic_fetch_sub_u64(word, 1) == 1) { sync_futex_wake(word, 0x7FFFFFFF); }
     $ret;
 }
 
 $fn:"_word_map_task"(uint64 record) -> int64 {
-    $var: &_WordPart p <- record as &_WordPart;
-    $var: &uint64 from <- p.source as &uint64;
-    $var: &uint64 to <- p.target as &uint64;
+    $var: &_WordPart p <- record as ptr as &_WordPart;
     $var: uint64 i <- 0;
-    $while (i < p.count) { to[i] <- p.change(from[i]); i += 1; }
+    $while (i < p.count) { *_word_at(p.target, i) <- p.change(*_word_at(p.source, i)); i += 1; }
     _word_part_done(p.latch);
     $ret 0;
 }
 
 $fn:"_word_reduce_task"(uint64 record) -> int64 {
-    $var: &_WordPart p <- record as &_WordPart;
-    $var: &uint64 from <- p.source as &uint64;
-    $var: uint64 acc <- from[0];
+    $var: &_WordPart p <- record as ptr as &_WordPart;
+    $var: uint64 acc <- *_word_at(p.source, 0);
     $var: uint64 i <- 1;
-    $while (i < p.count) { acc <- p.combine(acc, from[i]); i += 1; }
+    $while (i < p.count) { acc <- p.combine(acc, *_word_at(p.source, i)); i += 1; }
     p.total <- acc;
     _word_part_done(p.latch);
     $ret 0;
@@ -52,18 +53,18 @@ $fn:"_word_part_size"(uint64 n, uint64 grain) -> uint64 {
 }
 
 $fn:"_word_wait"(&uint64 latch) {
-    $while (atomic_load_acquire_u64(latch as &uint8) != 0) { sync_futex_wait(latch as &uint8, atomic_load_u64(latch as &uint8) & 0xFFFFFFFF, 0); }
+    conc_latch_wait(latch as ptr as &uint8);
     $ret;
 }
 
 # submits the prepared parts and waits for those that were accepted
-$fn:"_word_run"(&ConcPool pool, &_WordPart parts, uint64 used, &uint64 latch, $fn(uint64) -> int64 task) -> int64 {
+$fn:"_word_run"(&ConcPool pool, &[_WordPart] parts, uint64 used, &uint64 latch, $fn(uint64) -> int64 task) -> int64 {
     $var: uint64 i <- 0;
     $var: int64 st <- 0;
     $while (i < used) {
         st <- conc_pool_submit_wait(pool, task, (&parts[i]) as uint64, 0);
         $if (st != 0) {
-            atomic_fetch_sub_u64(latch as &uint8, used - i);
+            atomic_fetch_sub_u64(latch as ptr as &uint8, used - i);
             $break;
         }
         i += 1;
@@ -79,7 +80,7 @@ $fn:"parallel_map_words"(&ConcPool pool, &[uint64] input, $fn(uint64) -> uint64 
     $var: uint64 size <- 0;
     $var: uint64 at <- 0;
     $var: uint64 used <- 0;
-    $if (change == 0 || output.len < input.len) { $ret CONC_E_INVALID_ARGUMENT; }
+    $if ((change as ptr) == 0 || output.len < input.len) { $ret CONC_E_INVALID_ARGUMENT; }
     $if (input.len == 0) { $ret CONC_OK; }
     size <- _word_part_size(input.len, grain);
     $while (at < input.len) {
@@ -93,7 +94,7 @@ $fn:"parallel_map_words"(&ConcPool pool, &[uint64] input, $fn(uint64) -> uint64 
         used += 1;
     }
     latch[0] <- used;
-    $ret _word_run(pool, &parts[0], used, &latch[0], &_word_map_task);
+    $ret _word_run(pool, parts[0:64], used, &latch[0], &_word_map_task);
 }
 
 # combines all input words with an associative function, keeping their order; initial is combined first
@@ -106,7 +107,7 @@ $fn:"parallel_reduce_words"(&ConcPool pool, &[uint64] input, uint64 initial, $fn
     $var: uint64 i <- 0;
     $var: uint64 acc <- initial;
     $var: int64 st <- 0;
-    $if (combine == 0) { $ret CONC_E_INVALID_ARGUMENT; }
+    $if ((combine as ptr) == 0) { $ret CONC_E_INVALID_ARGUMENT; }
     $if (input.len == 0) { *out <- initial; $ret CONC_OK; }
     size <- _word_part_size(input.len, grain);
     $while (at < input.len) {
@@ -119,7 +120,7 @@ $fn:"parallel_reduce_words"(&ConcPool pool, &[uint64] input, uint64 initial, $fn
         used += 1;
     }
     latch[0] <- used;
-    st <- _word_run(pool, &parts[0], used, &latch[0], &_word_reduce_task);
+    st <- _word_run(pool, parts[0:64], used, &latch[0], &_word_reduce_task);
     $if (st != 0) { $ret st; }
     $while (i < used) { acc <- combine(acc, parts[i].total); i += 1; }
     *out <- acc;
@@ -137,11 +138,10 @@ $struct:_WordScan {
 }
 
 $fn:"_word_scan_task"(uint64 record) -> int64 {
-    $var: &_WordScan p <- record as &_WordScan;
-    $var: &uint64 from <- p.source as &uint64;
+    $var: &_WordScan p <- record as ptr as &_WordScan;
     $var: uint64 i <- 0;
     $while (i < p.count) {
-        $if (p.test(from[i])) {
+        $if (p.test(*_word_at(p.source, i))) {
             $if (p.matched == 0) { p.first <- p.base + i; }
             p.matched += 1;
         }
@@ -161,7 +161,7 @@ $fn:"parallel_scan_words"(&ConcPool pool, &[uint64] input, $fn(uint64) -> bool t
     $var: uint64 used <- 0;
     $var: uint64 i <- 0;
     $var: int64 st <- 0;
-    $if (test == 0) { $ret CONC_E_INVALID_ARGUMENT; }
+    $if ((test as ptr) == 0) { $ret CONC_E_INVALID_ARGUMENT; }
     *matched <- 0;
     *first <- input.len;
     $if (input.len == 0) { $ret CONC_OK; }
@@ -181,7 +181,7 @@ $fn:"parallel_scan_words"(&ConcPool pool, &[uint64] input, $fn(uint64) -> bool t
     $while (i < used) {
         st <- conc_pool_submit_wait(pool, &_word_scan_task, (&parts[i]) as uint64, 0);
         $if (st != 0) {
-            atomic_fetch_sub_u64((&latch[0]) as &uint8, used - i);
+            atomic_fetch_sub_u64((&latch[0]) as ptr as &uint8, used - i);
             $break;
         }
         i += 1;
@@ -204,35 +204,37 @@ $struct:_WordRun {
 }
 
 # in place heap sort of one part
-$fn:"_word_sift"(&uint64 v, uint64 root, uint64 end) {
+$fn:"_word_swap"(&uint64 a, &uint64 b) {
+    $var: uint64 t <- *a;
+    *a <- *b;
+    *b <- t;
+    $ret;
+}
+
+$fn:"_word_sift"(uint64 v, uint64 root, uint64 end) {
     $var: uint64 at <- root;
     $var: uint64 child <- 0;
-    $var: uint64 t <- 0;
     $while (at * 2 + 1 < end) {
         child <- at * 2 + 1;
-        $if (child + 1 < end && v[child] < v[child + 1]) { child += 1; }
-        $if (v[at] >= v[child]) { $break; }
-        t <- v[at];
-        v[at] <- v[child];
-        v[child] <- t;
+        $if (child + 1 < end) {
+            $if (*_word_at(v, child) < *_word_at(v, child + 1)) { child += 1; }
+        }
+        $if (*_word_at(v, at) >= *_word_at(v, child)) { $break; }
+        _word_swap(_word_at(v, at), _word_at(v, child));
         at <- child;
     }
     $ret;
 }
 
 $fn:"_word_sort_task"(uint64 record) -> int64 {
-    $var: &_WordRun p <- record as &_WordRun;
-    $var: &uint64 v <- p.source as &uint64;
+    $var: &_WordRun p <- record as ptr as &_WordRun;
     $var: uint64 i <- p.count // 2;
     $var: uint64 end <- p.count;
-    $var: uint64 t <- 0;
-    $while (i > 0) { i -= 1; _word_sift(v, i, p.count); }
+    $while (i > 0) { i -= 1; _word_sift(p.source, i, p.count); }
     $while (end > 1) {
         end -= 1;
-        t <- v[0];
-        v[0] <- v[end];
-        v[end] <- t;
-        _word_sift(v, 0, end);
+        _word_swap(_word_at(p.source, 0), _word_at(p.source, end));
+        _word_sift(p.source, 0, end);
     }
     _word_part_done(p.latch);
     $ret 0;
@@ -270,7 +272,7 @@ $fn:"parallel_sort_words"(&ConcPool pool, &[uint64] words, &[uint64] spare, uint
     $while (i < used) {
         st <- conc_pool_submit_wait(pool, &_word_sort_task, (&parts[i]) as uint64, 0);
         $if (st != 0) {
-            atomic_fetch_sub_u64((&latch[0]) as &uint8, used - i);
+            atomic_fetch_sub_u64((&latch[0]) as ptr as &uint8, used - i);
             $break;
         }
         i += 1;

@@ -42,14 +42,13 @@ $struct:ConcTask { $fn(uint64) -> int64 run; uint64 arg; }
 $const: uint64 CONC_POOL_DEFAULT_QUEUE <- 65536;
 
 $fn:"conc_pool_worker"(uint64 arg) -> int64 {
-    $var: &ConcPool p <- arg as &ConcPool;
-    $var: &ConcTask slot <- 0;
+    $var: &ConcPool p <- arg as ptr as &ConcPool;
     $var: ConcTask job;
     $loop {
         Mutex_lock(&p.lock);
         $while (p.count == 0 && p.shutdown == 0) { Condvar_wait(&p.not_empty, &p.lock, 0); }
         $if (p.count == 0) { Mutex_unlock(&p.lock); $break; }
-        slot <- (p.ring + (p.head & p.mask) * 16) as &ConcTask;
+        $var: &ConcTask slot <- (p.ring + (p.head & p.mask) * 16) as ptr as &ConcTask;
         job.run <- slot.run;
         job.arg <- slot.arg;
         p.head += 1;
@@ -91,7 +90,7 @@ $fn:"conc_pool_new"(&ConcPool p, uint64 threads, uint64 queue_capacity, bool cal
     p.caller_runs <- 0;
     $if (caller_runs) { p.caller_runs <- 1; }
     $while (i < n) {
-        st <- conc_thread_spawn((p.threads + i * 48) as &ConcThread, &conc_pool_worker, p as uint64, 0);
+        st <- conc_thread_spawn((p.threads + i * 48) as ptr as &ConcThread, &conc_pool_worker, p as uint64, 0);
         $if (st != 0) {
             Mutex_lock(&p.lock);
             p.shutdown <- 1;
@@ -112,7 +111,7 @@ $fn:"conc_pool_join_workers"(&ConcPool p) {
     $var: uint64 i <- 0;
     $var: int64 r <- 0;
     $while (i < p.workers) {
-        conc_thread_join((p.threads + i * 48) as &ConcThread, 0, &r);
+        conc_thread_join((p.threads + i * 48) as ptr as &ConcThread, 0, &r);
         i += 1;
     }
     $ret;
@@ -120,10 +119,9 @@ $fn:"conc_pool_join_workers"(&ConcPool p) {
 
 # one enqueue under the lock: 0 queued, 1 queue full, 2 shut down
 $fn:"conc_pool_enqueue"(&ConcPool p, $fn(uint64) -> int64 task, uint64 arg) -> int64 {
-    $var: &ConcTask slot <- 0;
     $if (p.shutdown != 0) { $ret 2; }
     $if (p.count == p.capacity) { $ret 1; }
-    slot <- (p.ring + (p.tail & p.mask) * 16) as &ConcTask;
+    $var: &ConcTask slot <- (p.ring + (p.tail & p.mask) * 16) as ptr as &ConcTask;
     slot.run <- task;
     slot.arg <- arg;
     p.tail += 1;
@@ -134,7 +132,7 @@ $fn:"conc_pool_enqueue"(&ConcPool p, $fn(uint64) -> int64 task, uint64 arg) -> i
 
 $fn:"conc_pool_submit"(&ConcPool p, $fn(uint64) -> int64 task, uint64 arg) -> int64 {
     $var: int64 r <- 0;
-    $if (task == 0) { $ret CONC_E_INVALID_ARGUMENT; }
+    $if ((task as ptr) == 0) { $ret CONC_E_INVALID_ARGUMENT; }
     Mutex_lock(&p.lock);
     r <- conc_pool_enqueue(p, task, arg);
     Mutex_unlock(&p.lock);
@@ -150,7 +148,7 @@ $fn:"conc_pool_submit"(&ConcPool p, $fn(uint64) -> int64 task, uint64 arg) -> in
 $fn:"conc_pool_submit_wait"(&ConcPool p, $fn(uint64) -> int64 task, uint64 arg, uint64 timeout_ns) -> int64 {
     $var: int64 r <- 0;
     $var: uint64 deadline <- sync_deadline(timeout_ns);
-    $if (task == 0) { $ret CONC_E_INVALID_ARGUMENT; }
+    $if ((task as ptr) == 0) { $ret CONC_E_INVALID_ARGUMENT; }
     Mutex_lock(&p.lock);
     $loop {
         r <- conc_pool_enqueue(p, task, arg);
@@ -177,11 +175,23 @@ $fn:"conc_pool_wait_idle"(&ConcPool p, uint64 timeout_ns) -> int64 {
 $struct:ConcChunk { $fn(uint64) -> int64 body; uint64 begin; uint64 end; uint64 latch; }
 
 $fn:"conc_chunk_run"(uint64 arg) -> int64 {
-    $var: &ConcChunk c <- arg as &ConcChunk;
+    $var: &ConcChunk c <- arg as ptr as &ConcChunk;
     $var: uint64 i <- c.begin;
     $while (i < c.end) { c.body(i); i += 1; }
-    $if (atomic_fetch_sub_u64(c.latch as &uint8, 1) == 1) { sync_futex_wake(c.latch as &uint8, 0x7FFFFFFF); }
+    # read the latch address first: once the count is down the caller may unmap the chunk records
+    $var: &uint8 word <- c.latch as ptr as &uint8;
+    $if (atomic_fetch_sub_u64(word, 1) == 1) { sync_futex_wake(word, 0x7FFFFFFF); }
     $ret 0;
+}
+
+# until the latch count is zero: the wait compares the low half of the word, so it is read again after every wake
+$fn:"conc_latch_wait"(&uint8 word) {
+    $loop {
+        $var: uint64 left <- atomic_load_acquire_u64(word);
+        $if (left == 0) { $break; }
+        sync_futex_wait(word, left & 0xFFFFFFFF, 0);
+    }
+    $ret;
 }
 
 $fn:"conc_pool_parallel_for"(&ConcPool p, uint64 begin, uint64 end, uint64 grain, $fn(uint64) -> int64 body) -> int64 {
@@ -193,7 +203,6 @@ $fn:"conc_pool_parallel_for"(&ConcPool p, uint64 begin, uint64 end, uint64 grain
     $var: uint64 pending <- 0;
     $var: int64 mem <- 0;
     $var: int64 st <- 0;
-    $var: &ConcChunk c <- 0;
     $var: Arr[uint64:1] latch;
     $if (end <= begin) { $ret CONC_OK; }
     n <- end - begin;
@@ -205,7 +214,7 @@ $fn:"conc_pool_parallel_for"(&ConcPool p, uint64 begin, uint64 end, uint64 grain
     latch[0] <- chunks;
     lo <- begin;
     $while (i < chunks) {
-        c <- ((mem as uint64) + i * 32) as &ConcChunk;
+        $var: &ConcChunk c <- ((mem as uint64) + i * 32) as ptr as &ConcChunk;
         c.body <- body;
         c.begin <- lo;
         c.end <- lo + g;
@@ -216,16 +225,14 @@ $fn:"conc_pool_parallel_for"(&ConcPool p, uint64 begin, uint64 end, uint64 grain
         $if (st != 0) {
             # chunks that were never queued must not be waited for: take them off the latch
             pending <- chunks - i;
-            atomic_fetch_sub_u64(&latch[0] as &uint8, pending);
-            $while (atomic_load_acquire_u64(&latch[0] as &uint8) != 0) { sync_futex_wait(&latch[0] as &uint8, atomic_load_u64(&latch[0] as &uint8) & 0xFFFFFFFF, 0); }
+            atomic_fetch_sub_u64((&latch[0]) as ptr as &uint8, pending);
+            conc_latch_wait((&latch[0]) as ptr as &uint8);
             $sys_call(11, mem, chunks * 32);
             $ret st;
         }
         i += 1;
     }
-    $while (atomic_load_acquire_u64(&latch[0] as &uint8) != 0) {
-        sync_futex_wait(&latch[0] as &uint8, atomic_load_u64(&latch[0] as &uint8) & 0xFFFFFFFF, 0);
-    }
+    conc_latch_wait((&latch[0]) as ptr as &uint8);
     $sys_call(11, mem, chunks * 32);
     $ret CONC_OK;
 }
