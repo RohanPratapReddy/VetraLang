@@ -8,9 +8,9 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
+| virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
 
 ## Queued, in order
 Installation key limits and sealing are passed over while they wait on the owner and on the running system libraries pass.
@@ -19,15 +19,15 @@ Installation key limits and sealing are passed over while they wait on the owner
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
 | 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 3 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 4 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 5 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 6 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 7 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 9 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
-| 10 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 11 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 3 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 5 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 8 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 9 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 10 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 11 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -54,6 +54,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
 
 ### M: structures and mathematics (`structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
+- Engines are blocked by `algorithm/sort/efficient.vtra` and 43 errors in `probabilistic.vtra` (engines pass 2).
 - From the compiler pass: no built in `Hash`; trait impls for scalar types now work, so containers calling `key.hash()` can use a library trait.
 - Pass of 2026-12-03 (278532a9e; replaces the older counts below): 166 of 200 files compile, 34 fail; math containers check; development profile traps in the shared hashers fixed. Open: generic key hashing needs compiler support or hash functions in constructors; `sort/efficient`, `container/byte`, unqualified `Option`/`Result`, named functions as callables; about 100 more lines may trap in development builds; `docs/std/math` surfaces unbuilt.
 - Two permission denials; the owner approved both actions (2026-12-03). Regenerated catalogs and generator committed (b0656b679) after 73 of 73 files passed `--lib --check` and the `x ln x` helper test passed in dev and release.
@@ -80,7 +81,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Pass 2 (6ddcf098a and later): VF-07 fixed (copied keys, session performs the operations); every math package compiles with `compl` (`cn.vtra`, autograd, shadow tree); the math self test runs to the end with only the expected case 10 in development and release builds; its catalog case is `catalog_reciprocal.vtra` and stops at load on the undefined externals of `_base/math/calculus/grad/bd.vtra` (`gs_abs_2` first; `vlib`). Open: `engines/pipe` and old `engines/re` need rewrites, `_base/pipe` and `_base/re` with them; `dsa`, `testing`, `network`, `swarm_dcompute` stop on `vlib` errors; math engines on `mvc` need the owner's decision on `str`, lists, `Result` and `$impl`; `gen_adv_math.py` change not run. For the compiler: methods of an `$impl` for an imported structure are not found (`E11200`). Tests uncommitted under `tests/vdk/engines/{math,security,re}` and `tests/vdk/lookups`.
 - For the owner: non-math engines depend on `vlib` units using `str`, lists, `Result` and generics, which `mvc` cannot read; `mvc` needs about 2.6 GB for grad plus one small package.
 
-### V: virtualization (`virtualization.md`)
+### V: virtualization (running; `virtualization.md`)
 - Pass of 2026-12-03 (c68b8c805): cgroup faults follow the new quota statuses, enclave encoding recorded in the design page (the older bullet below asking for it is done), 57 files compile, tests pass except `wasm_test.vtra`, which was not run (waits for the owner). Quote verification blocked: no ECDSA P-256 or P-384 verification under `vlib` (system libraries).
 - Real cgroup hierarchies, kernel seccomp loading, KVM, enclaves untested; evidence parsers never checked against real quotes; quote verification and sealing unbuilt.
 - Tar reader refuses links, devices and extended headers, so most real images; compressed layers and extraction unbuilt; WASI, wasm imports and floats, other virtio devices unbuilt.
@@ -167,6 +168,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Engines findings: engines item. VF-10 (X25519 branches on secrets) and library cryptography: system and service items.
 
 ## For the owner
+- Engines: every math engine file uses `str`, lists, `Result`, `Option` or `$impl`, which `mvc` does not have. Extend `mvc`, or rewrite the engines without them? `engines/pipe` and the old `engines/re` surface need a rewrite (they import modules that do not exist).
 - `mvc` ARM64 and RISC-V back ends (a29781b59) have never run: there is no emulator on this host and nothing was installed. Run them on your machines or the GitHub runner, or allow installing user mode `qemu` here (not recommended on this virtual server).
 - `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do.
 - Naming: attributes and contexts are not signed (the design signs records only), so a store writer can alter or add them unnoticed. Sign them too?
