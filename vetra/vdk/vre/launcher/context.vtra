@@ -185,7 +185,7 @@ $fn: vre_load_policy(&mut VreContext c) -> int64 {
     $var: int64 d <- vre_dir_open(c.home.path);
     $if (d < 0) { $ret vre_fail_at(c, c.home.path, VRE_E_NO_HOME); }
     $var: $list[str] leaves;
-    leaves.push("conf/policy/trust.yml"); leaves.push("conf/policy/capabilities.yml"); leaves.push("conf/policy/natives.yml");
+    leaves.push("conf/policy/trust.yml"); leaves.push("conf/policy/capabilities.yml"); leaves.push("conf/policy/natives.yml"); leaves.push("conf/policy/seal.yml");
     $var: int64 result <- VRE_OK;
     $var: uint64 i <- 0;
     $while (i < leaves.len() && result == VRE_OK) {
@@ -194,7 +194,8 @@ $fn: vre_load_policy(&mut VreContext c) -> int64 {
             $if (!vre_at_load(d, leaves[i], 1048576, &mut source)) { result <- VRE_E_SANDBOX; }
             $else $if (i == 0) { $var: str t <- ""; result <- vre_trust_document(&source, &mut t); c.trust <- t; }
             $else $if (i == 1) { $var: VreGrantTable g; result <- vre_grant_document(&source, &mut g); c.grants <- g; }
-            $else { $var: VreNativeList n; result <- vre_native_document(&source, &mut n); c.natives <- n; }
+            $else $if (i == 2) { $var: VreNativeList n; result <- vre_native_document(&source, &mut n); c.natives <- n; }
+            $else { $var: str t <- c.trust; result <- vre_seal_policy_document(&source, &mut t); c.trust <- t; }
             $if (result != VRE_OK) { c.problem <- leaves[i]; }
         }
         i <- i + 1;

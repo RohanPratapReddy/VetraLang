@@ -1,0 +1,39 @@
+$lang: 6;
+# uninstall.vtra : removal of every runtime of a scope (docs/platform/vre/7 section 7.2). Each home is removed by the rules of a single removal:
+# files of its release list go, operator files stay unless purged, state stays unless asked. The scope directory itself and entries that are not
+# installed homes are left alone.
+$import: ../layout/status;
+$import: ../files/confined;
+$import: ../../vlib/vndi/foundation;
+$import: ./executor;
+
+$fn: vre_uninstall_from(int64 scope, str scope_path, bool purge, bool purge_state, &mut uint64 removed, &mut uint64 left) -> int64 {
+    $if (!vre_scope_recover(scope, scope_path)) { $ret VRE_E_INTERNAL; }
+    $var: str installed <- vre_scope_installed(scope);
+    $if (installed.len() == 0) { $ret VRE_E_NOT_INSTALLED; }
+    # the default is withdrawn first: a single removal refuses it
+    $if (vre_at_kind(scope, "current") == VRE_KIND_FILE && !vre_at_unlink(scope, "current", false)) { $ret VRE_E_INTERNAL; }
+    $var: $list[str] versions <- vndi_split(installed, 44);
+    $var: uint64 i <- 0;
+    $while (i < versions.len()) {
+        $var: uint64 kept <- 0;
+        $var: int64 st <- vre_remove_from(scope, scope_path, versions[i], purge, purge_state, &kept);
+        $if (st != VRE_OK) { $ret st; }
+        *removed <- *removed + 1;
+        *left <- *left + kept;
+        i <- i + 1;
+    }
+    $drop vre_at_unlink(scope, "previous", false);
+    $drop vre_at_unlink(scope, ".install.yml", false);
+    $ret VRE_OK;
+}
+
+$fn: vre_uninstall_scope(str scope_path, bool purge, bool purge_state, &mut uint64 removed, &mut uint64 left) -> int64 {
+    *removed <- 0;
+    *left <- 0;
+    $var: int64 scope <- vre_dir_open(scope_path);
+    $if (scope < 0) { $ret VRE_E_CWD_INVALID; }
+    $var: int64 st <- vre_uninstall_from(scope, scope_path, purge, purge_state, removed, left);
+    vre_dir_close(scope);
+    $ret st;
+}

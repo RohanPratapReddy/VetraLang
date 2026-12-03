@@ -4,7 +4,8 @@ $lang: 6;
 #   signer.<id>.scope=image,native,seal-sign   signer.<id>.from=<unix>   signer.<id>.until=<unix>   signer.<id>.rollback_mark=<counter>
 #   revoked.<id>=<reason>
 # vre_trust_check: 0 when the signer may sign `scope` at time `now` with release counter `counter`; else VRE_E_TRUST and *why: 1 unknown signer,
-# 2 revoked, 3 scope not granted, 4 outside the validity window, 5 below the rollback mark, 6 unsupported version.
+# 2 revoked, 3 scope not granted, 4 outside the validity window, 5 below the rollback mark, 6 unsupported version, 7 strict revocation asked
+# (revocation=strict) while no revocation list can be read.
 $import: ../layout/status;
 $import: ../layout/text;
 
@@ -59,6 +60,7 @@ $fn:"vre_trust_check"(str trust, str id, str scope, uint64 now, uint64 counter, 
     $var: uint64 until <- 0;
     $var: uint64 mark <- 0;
     $if (ver != 1 && ver != 2) { *why <- 6; $ret VRE_E_TRUST; }
+    $if (vre_kv(trust, "revocation") == "strict") { *why <- 7; $ret VRE_E_TRUST; }
     rv <- vre_kv_cat(trust, "revoked.", id, "", &f);
     $if (f != 0) { *why <- 2; $ret VRE_E_TRUST; }
     sc <- vre_kv_cat(trust, "signer.", id, ".scope", &f);

@@ -178,7 +178,55 @@ $fn: vre_trust_document(&$list[uint8] source, &mut str out) -> int64 {
                 vre_flat_put(&mut flat, "revoked.", id, "", reason);
                 i <- i + 1;
             }
+            $var: $list[uint64] anchors;
+            $if (!vre_mapping_items(&d, root, "anchors", &mut anchors)) { $ret VRE_E_TRUST; }
+            i <- 0;
+            $while (i < anchors.len()) { $if (!vre_trust_anchor(&d, anchors[i], &mut flat)) { $ret VRE_E_TRUST; } i <- i + 1; }
             *out <- vndi_list_str(&flat);
+            $ret VRE_OK;
+        }
+        Err(_) => { $ret VRE_E_TRUST; }
+    }
+}
+
+# a registry index anchor gives anchor.<name>=<key>; a revocation feed is recorded so that callers know a list exists that they do not consult
+$fn: vre_trust_anchor(&yaml_document d, uint64 node, &mut $list[uint8] out) -> bool {
+    $var: str kind <- "";
+    $var: str key <- "";
+    $var: str name <- "";
+    $if (!vre_closed(d, node, "kind name url key max_age") || !vre_field_text(d, node, "kind", &mut kind) || !vre_field_text(d, node, "key", &mut key)) { $ret false; }
+    $var: Option[$list[uint8]] raw <- vndi_base_sixty_four_decode(key, 32);
+    $if (raw.is_none() || raw.unwrap().len() != 32) { $ret false; }
+    $if (kind == "registry-index") {
+        $if (!vre_field_text(d, node, "name", &mut name) || !vre_id_ok(name)) { $ret false; }
+        vre_flat_put(out, "anchor.", name, "", key);
+        $ret true;
+    }
+    $if (kind == "revocation-feed") {
+        $if (!vre_field_text(d, node, "url", &mut name)) { $ret false; }
+        vre_flat_put(out, "revocation_feed", "", "", "configured");
+        $ret true;
+    }
+    $ret false;
+}
+
+# conf/policy/seal.yml (docs/platform/seal/5 section 6) as far as verification of a release depends on it: strict revocation needs lists that the
+# runtime does not read, so it is recorded in the trust text and every signer is then refused
+$fn: vre_seal_policy_document(&$list[uint8] source, &mut str trust) -> int64 {
+    $match (vndi_yaml_parse(source)) {
+        Ok(d) => {
+            $var: uint64 root <- d.root;
+            $var: str version <- "";
+            $var: str mode <- "soft";
+            $if (d.nodes[root].kind != yaml_kind::mapping || !vre_closed(&d, root, "version floor ceiling min_suite revocation recovery_recipient")) { $ret VRE_E_TRUST; }
+            $if (!vre_field_text(&d, root, "version", &mut version) || version != "1") { $ret VRE_E_TRUST; }
+            $if (vndi_yaml_member(&d, root, "revocation").is_some() && !vre_field_text(&d, root, "revocation", &mut mode)) { $ret VRE_E_TRUST; }
+            $if (mode != "soft" && mode != "strict") { $ret VRE_E_TRUST; }
+            $if (mode == "strict") {
+                $var: $list[uint8] flat <- vndi_bytes_of(*trust);
+                vre_flat_put(&mut flat, "revocation", "", "", "strict");
+                *trust <- vndi_list_str(&flat);
+            }
             $ret VRE_OK;
         }
         Err(_) => { $ret VRE_E_TRUST; }

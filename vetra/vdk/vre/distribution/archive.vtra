@@ -1,0 +1,146 @@
+$lang: 6;
+# archive.vtra : the runtime archive vre-<version>-<triple>-<profile>.tar.zst (docs/platform/vre/7 sections 1 and 4.1) with the library's ustar and
+# zstandard parts. Packing is deterministic: entries in byte order of their paths, modification time zero, normalized modes, one fixed level.
+# Unpacking goes into a fresh folder below the installation scope and the ordinary installation verifies that folder before anything is kept.
+# Frames are written without the content checksum, which the library traps on; the signed release list covers the content.
+$import: ../../vlib/stdlib/file/archive_bundle/common;
+$import: ../../vlib/stdlib/file/archive_bundle/tar;
+$import: ../../vlib/_base/encoding/compression/zstd/encoder;
+$import: ../../vlib/_base/encoding/compression/zstd/decoder;
+$import: ../../vlib/vndi/foundation;
+$import: ../layout/status;
+$import: ../layout/text;
+$import: ../files/confined;
+$import: ../files/remove;
+$import: ../integrity/sums;
+$import: ../install/executor;
+
+# the largest unpacked archive and the largest compressed one
+$const: uint64 VRE_ARCHIVE_UNPACKED <- 67108864;
+$const: uint64 VRE_ARCHIVE_PACKED <- 67633152;
+$const: int64 VRE_ARCHIVE_LEVEL <- 9;
+$const: uint64 VRE_ARCHIVE_ENTRIES <- 65536;
+
+$static: CompZstd vre_archive_decoder;
+
+# pages obtained for one operation; only those written become resident
+$fn: vre_archive_room(uint64 n) -> str {
+    $var: str s <- str_alloc(n);
+    s.length <- n;
+    $ret s;
+}
+
+$fn: vre_archive_name(str version, str triple, str profile) -> str {
+    $var: str s <- vre_text_join(vre_text_join("vre-", version), "-");
+    s <- vre_text_join(vre_text_join(s, triple), "-");
+    $ret vre_text_join(vre_text_join(s, profile), ".tar.zst");
+}
+
+# the archive of every regular file below the directory tree; links and other entries are refused
+$fn: vre_pack_into(int64 tree, &[uint8] plain, &[uint8] frame, &mut $list[uint8] out) -> int64 {
+    $var: $list[str] found;
+    $if (!vre_at_walk(tree, "", 0, &mut found) || found.len() == 0) { $ret VRE_E_VERIFY_REJECT; }
+    $var: $list[str] paths <- vre_text_sorted(&found);
+    $var: TarWriter w;
+    arc_tar_writer(&w, plain);
+    $var: uint64 i <- 0;
+    $while (i < paths.len()) {
+        $var: $list[uint8] content;
+        $if (!vre_at_load(tree, paths[i], VRE_ARCHIVE_UNPACKED, &mut content)) { $ret VRE_E_IMAGE_UNREADABLE; }
+        $var: uint64 k <- 0;
+        $while (k < content.len()) { frame[k] <- content[k]; k <- k + 1; }
+        $var: $list[uint8] name <- vndi_bytes_of(paths[i]);
+        $var: Arr[uint8:512] namebuf;
+        $if (name.len() > 255) { $ret VRE_E_VERIFY_REJECT; }
+        k <- 0;
+        $while (k < name.len()) { namebuf[k] <- name[k]; k <- k + 1; }
+        $if (arc_tar_add(&w, namebuf[0:name.len()], frame[0:content.len()], ARC_FILE, vre_file_mode(paths[i]) as uint64, 0) != ARC_OK) { $ret VRE_E_VERIFY_REJECT; }
+        i <- i + 1;
+    }
+    $if (arc_tar_finish(&w) != ARC_OK) { $ret VRE_E_VERIFY_REJECT; }
+    $var: uint64 size <- 0;
+    $if (compress_zstd_compress(plain[0:w.pos], frame, VRE_ARCHIVE_LEVEL, false, &size) != 0) { $ret VRE_E_INTERNAL; }
+    $var: $list[uint8] bytes;
+    $var: uint64 k <- 0;
+    $while (k < size) { bytes.push(frame[k]); k <- k + 1; }
+    *out <- bytes;
+    $ret VRE_OK;
+}
+
+$fn: vre_archive_pack(int64 tree, &mut $list[uint8] out) -> int64 {
+    $var: str plain <- vre_archive_room(VRE_ARCHIVE_UNPACKED);
+    $var: str frame <- vre_archive_room(VRE_ARCHIVE_PACKED);
+    $ret vre_pack_into(tree, plain, frame, out);
+}
+
+# every entry of an archive below the existing empty directory target; unsafe names, links, devices and repeated names are refused
+# The library traps while computing a frame content checksum, so a frame that carries one is refused before it reaches the decoder.
+$fn: vre_frame_checksummed(&$list[uint8] packed) -> bool {
+    $ret packed.len() > 4 && packed[0] == 40 && packed[1] == 181 && packed[2] == 47 && packed[3] == 253 && (packed[4] & 4) != 0;
+}
+
+$fn: vre_unpack_into(&$list[uint8] packed, &[uint8] plain, &[uint8] frame, int64 target, &mut uint64 files) -> int64 {
+    *files <- 0;
+    $if (packed.len() == 0 || packed.len() > VRE_ARCHIVE_PACKED) { $ret VRE_E_IMAGE_UNREADABLE; }
+    $if (vre_frame_checksummed(packed)) { $ret VRE_E_VERIFY_REJECT; }
+    $var: uint64 k <- 0;
+    $while (k < packed.len()) { frame[k] <- packed[k]; k <- k + 1; }
+    $var: uint64 size <- 0;
+    $if (compress_zstd_decompress(&vre_archive_decoder, frame[0:packed.len()], plain, VRE_ARCHIVE_UNPACKED, &size) != 0) { $ret VRE_E_VERIFY_REJECT; }
+    $var: TarReader r;
+    arc_tar_open(&r, plain[0:size], VRE_ARCHIVE_ENTRIES, VRE_ARCHIVE_UNPACKED);
+    $var: Arr[uint8:4096] namebuf;
+    $while (true) {
+        $var: ArcEntry e;
+        $var: int64 st <- arc_tar_next(&r, namebuf[0:4096], &e);
+        $if (st == 1) { $break; }
+        $if (st != ARC_OK) { $ret VRE_E_VERIFY_REJECT; }
+        $var: str name <- vndi_str_copy(vre_view(namebuf[0:4096], e.name_len));
+        $if (name.starts_with("./")) { name <- vndi_sub(name, 2, name.len()); }
+        $if (name.len() > 0 && name.byte_at(name.len() - 1) == 47) { name <- vndi_sub(name, 0, name.len() - 1); }
+        $if (e.kind == ARC_DIR) {
+            $if (name.len() == 0 || name == ".") { $continue; }
+            $if (!vre_rel_ok(name) || !vre_at_mkdirs(target, name)) { $ret VRE_E_VERIFY_REJECT; }
+            $continue;
+        }
+        $if (!vre_rel_ok(name) || vre_at_kind(target, name) != VRE_KIND_ABSENT) { $ret VRE_E_VERIFY_REJECT; }
+        $var: $list[uint8] content;
+        k <- 0;
+        $while (k < e.size) { content.push(plain[e.data_off + k]); k <- k + 1; }
+        $if (!vre_at_store_deep(target, name, &content, vre_file_mode(name))) { $ret VRE_E_INTERNAL; }
+        *files <- *files + 1;
+    }
+    $if (*files == 0) { $ret VRE_E_VERIFY_REJECT; }
+    $ret VRE_OK;
+}
+
+$fn: vre_archive_unpack(&$list[uint8] packed, int64 target, &mut uint64 files) -> int64 {
+    $var: str plain <- vre_archive_room(VRE_ARCHIVE_UNPACKED);
+    $var: str frame <- vre_archive_room(VRE_ARCHIVE_PACKED);
+    $ret vre_unpack_into(packed, plain, frame, target, files);
+}
+
+# unpacks the archive file into scope/.unpack.partial, installs from there under the rules of the request (its source is set here) and removes it
+$fn: vre_install_archive(str scope_path, str archive_path, &VreInstallRequest q, &mut VreInstallResult out) -> int64 {
+    $var: $list[uint8] packed;
+    $if (!vre_file_load(archive_path, VRE_ARCHIVE_PACKED, &mut packed)) { $ret VRE_E_IMAGE_UNREADABLE; }
+    $var: int64 scope <- vre_dir_open(scope_path);
+    $if (scope < 0) { $ret VRE_E_CWD_INVALID; }
+    # a folder left by an interrupted run is ours to remove
+    $if (vre_at_kind(scope, ".unpack.partial") == VRE_KIND_DIR) { $drop vre_at_remove_tree(scope, ".unpack.partial", 0); }
+    $if (vre_at_kind(scope, ".unpack.partial") != VRE_KIND_ABSENT || !vre_at_mkdirs(scope, ".unpack.partial")) { vre_dir_close(scope); $ret VRE_E_INSTALL_CONFLICT; }
+    $var: str folder <- vre_text_join(scope_path, "/.unpack.partial");
+    $var: int64 target <- vre_dir_open(folder);
+    $var: int64 st <- VRE_E_INTERNAL;
+    $var: uint64 files <- 0;
+    $if (target >= 0) { st <- vre_archive_unpack(&packed, target, &mut files); vre_dir_close(target); }
+    $if (st == VRE_OK) {
+        $var: VreInstallRequest from;
+        from.source <- folder; from.trust <- q.trust; from.allow_unsigned <- q.allow_unsigned; from.force <- q.force; from.set_default <- q.set_default;
+        from.now <- q.now; from.counter <- q.counter;
+        st <- vre_install(scope_path, &from, out);
+    }
+    $if (!vre_at_remove_tree(scope, ".unpack.partial", 0) && st == VRE_OK) { st <- VRE_E_INTERNAL; }
+    vre_dir_close(scope);
+    $ret st;
+}

@@ -1,0 +1,43 @@
+$lang: 6;
+# hosts.vtra : availability of capabilities and features by host target (docs/platform/vre/4 section 7.2).
+#   vre_host_availability(feature, triple) -> uint64     0 unknown feature or triple, 1 available, 2 partial, 3 not available, 4 device add-on
+
+$const: uint64 VRE_HOST_UNKNOWN <- 0;
+$const: uint64 VRE_HOST_YES <- 1;
+$const: uint64 VRE_HOST_PARTIAL <- 2;
+$const: uint64 VRE_HOST_NO <- 3;
+$const: uint64 VRE_HOST_DEVICE <- 4;
+
+# the column of a host triple, six for another one
+$fn: vre_host_column(str triple) -> uint64 {
+    $if (triple == "x86_64-unknown-linux-gnu") { $ret 0; }
+    $if (triple == "aarch64-unknown-linux-gnu") { $ret 1; }
+    $if (triple == "aarch64-qualcomm-snapdragon") { $ret 2; }
+    $if (triple == "x86_64-pc-windows-msvc") { $ret 3; }
+    $if (triple == "x86_64-apple-darwin") { $ret 4; }
+    $if (triple == "aarch64-apple-darwin") { $ret 5; }
+    $ret 6;
+}
+
+# one letter per column
+$fn: vre_host_row(str feature) -> str {
+    $if (feature == "fs" || feature == "net" || feature == "proc" || feature == "env" || feature == "clock" || feature == "rng" || feature == "thr" || feature == "tty") { $ret "YYYYYY"; }
+    $if (feature == "nvme") { $ret "YYPPNN"; }
+    $if (feature == "net_acceleration") { $ret "DDNNNN"; }
+    $if (feature == "gpu") { $ret "DDDDDD"; }
+    $if (feature == "npu") { $ret "DDDDND"; }
+    $if (feature == "dev") { $ret "PPPPNN"; }
+    $if (feature == "jit") { $ret "YYYYYY"; }
+    $ret "";
+}
+
+$fn: vre_host_availability(str feature, str triple) -> uint64 {
+    $var: str row <- vre_host_row(feature);
+    $var: uint64 column <- vre_host_column(triple);
+    $if (row.len() == 0 || column > 5) { $ret VRE_HOST_UNKNOWN; }
+    $var: uint8 c <- row.byte_at(column);
+    $if (c == 89) { $ret VRE_HOST_YES; }
+    $if (c == 80) { $ret VRE_HOST_PARTIAL; }
+    $if (c == 68) { $ret VRE_HOST_DEVICE; }
+    $ret VRE_HOST_NO;
+}
