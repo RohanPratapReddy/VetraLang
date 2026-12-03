@@ -164,10 +164,17 @@ $fn: ct_bytes_eq(a: &$list[uint8], b: &$list[uint8]) -> bool {
     $ret diff == 0;
 }
 
-$fn: ct_select_u64(mask: uint64, if_one: uint64, if_zero: uint64) -> uint64 {
-    $var: uint64 full_mask <- 0;
-    $if (mask != 0) { full_mask <- 0xFFFFFFFFFFFFFFFF; }
-    $ret (if_one & full_mask) | (if_zero & (full_mask ^ 0xFFFFFFFFFFFFFFFF));
+# if_one when mask is not zero, if_zero when it is; no branch on any argument
+$const_time $fn: ct_select_u64($secret uint64 mask, $secret uint64 if_one, $secret uint64 if_zero) -> uint64 {
+    $ret ct_select(ct_mask_nonzero(mask), if_one, if_zero);
+}
+
+# a list of its own with the same bytes: assigning a list or dereferencing a reference to one gives a second name of the same storage, not a copy
+$fn: crypto_list_copy(src: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < src.len()) { out.push(src[i]); i <- i + 1; }
+    $ret out;
 }
 
 $fn: zeroize_bytes(buf: &mut $list[uint8]) -> void {

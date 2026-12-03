@@ -54,7 +54,7 @@ $impl: ChaCha20Cipher {
         $if (key32.len() != 32) {
             $ret Result[ChaCha20Cipher, CipherError]::Err(CipherError::ERR_CIPHER_BAD_KEY_LENGTH);
         }
-        $ret Result[ChaCha20Cipher, CipherError]::Ok(ChaCha20Cipher { key: *key32 });
+        $ret Result[ChaCha20Cipher, CipherError]::Ok(ChaCha20Cipher { key: crypto_list_copy(key32) });
     }
     $fn: hchacha20(key32: &$list[uint8], nonce16: &$list[uint8]) -> Result[$list[uint8], CipherError] {
         $if (key32.len() != 32) { $ret Result[$list[uint8], CipherError]::Err(CipherError::ERR_CIPHER_BAD_KEY_LENGTH); }
@@ -215,7 +215,7 @@ $impl: XChaCha20Poly1305Aead {
         $if (key32.len() != 32) {
             $ret Result[XChaCha20Poly1305Aead, CipherError]::Err(CipherError::ERR_CIPHER_BAD_KEY_LENGTH);
         }
-        $ret Result[XChaCha20Poly1305Aead, CipherError]::Ok(XChaCha20Poly1305Aead { key: *key32 });
+        $ret Result[XChaCha20Poly1305Aead, CipherError]::Ok(XChaCha20Poly1305Aead { key: crypto_list_copy(key32) });
     }
     $mtd: _derive_inner(nonce24: &$list[uint8]) -> Result[$list[uint8], CipherError] {
         $if (nonce24.len() != 24) {
@@ -628,7 +628,7 @@ $impl: FernetToken {
         crypto_push64_be(&mut payload, ts_sec);
         i <- 0;
         $while (i < 16) { payload.push(iv16[i]); i <- i + 1; }
-        $var: $list[uint8] prev <- *iv16;
+        $var: $list[uint8] prev <- crypto_list_copy(iv16);
         $var: uint64 off <- 0;
         $while (off < padded.len()) {
             $var: $list[uint8] blk <- [];
@@ -715,6 +715,14 @@ $fn: _crycip_gf_one() -> $list[uint64] {
     $ret [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
 }
 
+# a field element of its own: cswap changes limbs in place, so two names must never share one
+$fn: _crycip_gf_copy(a: &$list[uint64]) -> $list[uint64] {
+    $var: $list[uint64] o <- _crycip_gf_zero();
+    $var: uint64 i <- 0;
+    $while (i < 16) { o[i] <- a[i]; i <- i + 1; }
+    $ret o;
+}
+
 $fn: _crycip_gf_carry(o: &mut $list[uint64]) -> void {
     $var: uint64 i <- 0;
     $while (i < 16) {
@@ -780,7 +788,7 @@ $fn: _crycip_gf_sq(a: &$list[uint64]) -> $list[uint64] {
 }
 
 $fn: _crycip_gf_inv(z: &$list[uint64]) -> $list[uint64] {
-    $var: $list[uint64] c <- *z;
+    $var: $list[uint64] c <- _crycip_gf_copy(z);
     $var: uint64 i <- 253;
     $while (i > 0) {
         c <- _crycip_gf_sq(&c);
@@ -808,21 +816,29 @@ $fn: _crycip_gf_pack(n: &$list[uint64]) -> $list[uint8] {
     _crycip_gf_carry(&mut t);
     _crycip_gf_carry(&mut t);
     _crycip_gf_carry(&mut t);
-    $var: uint64 m0 <- t[0] + 19;
-    $var: uint64 c <- m0 >&s 16;
-    $var: $list[uint64] m <- [m0 & 0xFFFF];
-    i <- 1;
-    $while (i < 15) {
-        $var: uint64 v <- t[i] + c;
-        c <- v >&s 16;
-        m.push(v & 0xFFFF);
-        i <- i + 1;
-    }
-    $var: uint64 m15 <- t[15] + c;
-    $var: bool ge_p <- m15 >= 0x8000;
-    $if (ge_p) {
-        m[15] <- m15 & 0x7FFF;
-        t <- m;
+    # the carried value is below 2 to the 256, which is 2p + 38: subtract p twice, keeping each difference only when it did not borrow.
+    # The choice is made with a mask, never with a branch.
+    $var: $list[uint64] m <- _crycip_gf_zero();
+    $var: uint64 round <- 0;
+    $while (round < 2) {
+        $var: uint64 borrow <- 0;
+        i <- 0;
+        $while (i < 16) {
+            $var: uint64 limb <- 0xFFFF;
+            $if (i == 0) { limb <- 0xFFED; }
+            $if (i == 15) { limb <- 0x7FFF; }
+            $var: uint64 v <- wrapping_sub(wrapping_sub(t[i], limb), borrow);
+            borrow <- v >&s 63;
+            m[i] <- v & 0xFFFF;
+            i <- i + 1;
+        }
+        $var: uint64 keep <- wrapping_sub(borrow, 1);
+        i <- 0;
+        $while (i < 16) {
+            t[i] <- t[i] ^ (keep & (t[i] ^ m[i]));
+            i <- i + 1;
+        }
+        round <- round + 1;
     }
     $var: $list[uint8] out <- [];
     i <- 0;
@@ -834,9 +850,9 @@ $fn: _crycip_gf_pack(n: &$list[uint64]) -> $list[uint8] {
     $ret out;
 }
 
-$fn: _crycip_gf_cswap(p: &mut $list[uint64], q: &mut $list[uint64], bit: uint64) -> void {
-    $var: uint64 mask <- 0;
-    $if (bit != 0) { mask <- 0xFFFFFFFFFFFFFFFF; }
+$const_time $fn: _crycip_gf_cswap(p: &mut $list[uint64], q: &mut $list[uint64], $secret uint64 bit) -> void {
+    # bit is 0 or 1
+    $var: uint64 mask <- wrapping_sub(0, bit & 1);
     $var: uint64 i <- 0;
     $while (i < 16) {
         $var: uint64 t <- mask & (p[i] ^ q[i]);
@@ -855,7 +871,7 @@ $impl: X25519KeyExchange {
         $if (sk32.len() != 32) {
             $ret Result[X25519KeyExchange, DhEccError]::Err(DhEccError::ERR_DHECC_INVALID_KEY);
         }
-        $ret Result[X25519KeyExchange, DhEccError]::Ok(X25519KeyExchange { secret_key: *sk32 });
+        $ret Result[X25519KeyExchange, DhEccError]::Ok(X25519KeyExchange { secret_key: crypto_list_copy(sk32) });
     }
     $fn: scalar_mult(scalar32: &$list[uint8], point32: &$list[uint8]) -> Result[$list[uint8], DhEccError] {
         $if (scalar32.len() != 32 || point32.len() != 32) {
@@ -875,7 +891,7 @@ $impl: X25519KeyExchange {
         $var: $list[uint64] x1 <- _crycip_gf_unpack(&u_bytes);
         $var: $list[uint64] x2 <- _crycip_gf_one();
         $var: $list[uint64] z2 <- _crycip_gf_zero();
-        $var: $list[uint64] x3 <- x1;
+        $var: $list[uint64] x3 <- _crycip_gf_copy(&x1);
         $var: $list[uint64] z3 <- _crycip_gf_one();
         $var: $list[uint64] a24 <- _crycip_gf_zero();
         a24[0] <- 0xDB41;
@@ -973,7 +989,7 @@ $fn: _crycip_ed_scalarmult(base: &_CrycipEdPoint, s32: &$list[uint8]) -> _Crycip
     $var: _CrycipEdPoint r <- _CrycipEdPoint {
         x: _crycip_gf_zero(), y: _crycip_gf_one(), z: _crycip_gf_one(), t: _crycip_gf_zero()
     };
-    $var: _CrycipEdPoint q <- _CrycipEdPoint { x: base.x, y: base.y, z: base.z, t: base.t };
+    $var: _CrycipEdPoint q <- _CrycipEdPoint { x: _crycip_gf_copy(&base.x), y: _crycip_gf_copy(&base.y), z: _crycip_gf_copy(&base.z), t: _crycip_gf_copy(&base.t) };
     $var: uint64 bit_idx <- 256;
     $while (bit_idx > 0) {
         bit_idx <- bit_idx - 1;
@@ -1066,7 +1082,7 @@ $impl: Ed25519Signer {
         $var: _CrycipEdPoint a_pt <- _crycip_ed_scalarmult(&_crycip_ed_base(), &s);
         $var: $list[uint8] pk <- _crycip_ed_pack(&a_pt);
         $ret Result[Ed25519Signer, DhEccError]::Ok(Ed25519Signer {
-            seed32: *seed32,
+            seed32: crypto_list_copy(seed32),
             public_key32: pk,
             prefix32: p,
             scalar32: s
