@@ -1031,7 +1031,8 @@ $fn: _crycip_ed_mod_l(x64: &$list[uint8]) -> $list[uint8] {
         $var: uint64 base <- pos - 32;
         $var: int64 carry <- 0;
         $var: uint64 k <- base;
-        $while (k < base + 32) {
+        # the top limb of L cancels x[pos] itself, so the walk stops below it and the carry stays in the number
+        $while (k < pos - 12) {
             x[k] <- x[k] + carry - 16 * x[pos] * (l[k - base] as int64);
             $var: int64 rem <- x[k] & 255;
             $if (rem > 127) { rem <- rem - 256; }
@@ -1039,7 +1040,7 @@ $fn: _crycip_ed_mod_l(x64: &$list[uint8]) -> $list[uint8] {
             x[k] <- rem;
             k <- k + 1;
         }
-        x[base + 32] <- x[base + 32] + carry;
+        x[pos - 12] <- x[pos - 12] + carry;
         x[pos] <- 0;
     }
     $var: int64 carry2 <- 0;
@@ -1094,7 +1095,7 @@ $impl: Ed25519Signer {
         });
     }
     $mtd: public_key() -> $list[uint8] {
-        $ret $cslf.public_key32;
+        $ret crypto_list_copy(&$cslf.public_key32);
     }
     $mtd: sign(msg: &$list[uint8]) -> $list[uint8] {
         $var: $list[uint8] r_in <- [];
