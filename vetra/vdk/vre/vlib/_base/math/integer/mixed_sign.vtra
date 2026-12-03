@@ -161,3 +161,25 @@ $fn: int_truncate_signed(x: uint64, bits: uint64) -> int64 {
     $if (((low >> (bits - 1)) & 1) == 0) { $ret low as int64; }
     $ret (low | (_MS_WORD << bits)) as int64;
 }
+
+$struct: WideQuotient { uint64 quotient; uint64 remainder; }
+
+# divides the double word high * 2^64 + low; None for a zero divisor or a quotient that does not fit a word
+$fn: int_divide_wide(high: uint64, low: uint64, divisor: uint64) -> Option[WideQuotient] {
+    $if (divisor == 0 || high >= divisor) { $ret Option[WideQuotient]::None; }
+    $var: uint64 rest <- high;
+    $var: uint64 quotient <- 0;
+    $var: uint64 i <- 64;
+    $while (i > 0) {
+        i <- i - 1;
+        # the bit shifted out of the remainder means it already exceeds the divisor
+        $var: bool spill <- (rest >> 63) != 0;
+        rest <- (rest << 1) | ((low >> i) & 1);
+        quotient <- quotient << 1;
+        $if (spill || rest >= divisor) {
+            rest <- rest - divisor;
+            quotient <- quotient | 1;
+        }
+    }
+    $ret Option[WideQuotient]::Some(WideQuotient { quotient: quotient, remainder: rest });
+}
