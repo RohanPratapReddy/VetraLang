@@ -14,7 +14,7 @@ Import a part: `$import: $vvm::scheduler::vctrl;` with roots `vvm` (platform/vvm
 
 All placement and orchestration decisions live in `vctrl`; consumers read its signed decisions through routing/ring0.
 
-## `__vctrl__` kernel surfaces (ring zero, `vetra/vdk/kernels/priority/__vctrl__`)
+## `__vctrl__` kernel surfaces (ring zero, `vetra/vdk/tools/vetrac/kernels/priority/__vctrl__`)
 
 | Module | Level | Contents |
 | :-- | :-- | :-- |

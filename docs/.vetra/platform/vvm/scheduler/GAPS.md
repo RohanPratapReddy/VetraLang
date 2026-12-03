@@ -8,7 +8,7 @@
 | numeric target ids | pending | named constants in routing/ids |
 | decision authority | changed | `__vctrl__` decides, `__pipeline__` and `__vetragot__` consume; only vctrl needs adjusting when the docs land |
 
-## The Ring-0 controller kernel (`vetra/vdk/kernels/priority/__vctrl__`, 2026-12-02)
+## The Ring-0 controller kernel (`vetra/vdk/tools/vetrac/kernels/priority/__vctrl__`, 2026-12-02)
 
 The library above is the earlier subset. The controller kernel is the full implementation and covers the rows that the library lists as not built:
 

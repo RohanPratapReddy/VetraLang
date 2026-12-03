@@ -1,0 +1,87 @@
+$lang: 6;
+# ============================================================================
+# HARDWARE PU DUNDER KERNEL (0301..0301)
+# Location: vetra/vdk/tools/vetrac/kernels/priority/__hw__/kernel.vtra
+# Spec: docs/conventions/dunder-variables-and-special-identifiers.md (Bank 0x3)
+# ============================================================================
+
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
+
+$const: uint8 HW_DOMAIN_BANK <- 0x3;
+
+$const: uint16 DUNDER_HW_PU_MAP <- 0x0301;
+
+$struct: HwDunderKernel {
+    bool   hw_pu_map_bound;
+    uint64 hw_pu_map_a;
+    uint64 hw_pu_map_b;
+    uint64 applied_count;
+}
+
+$impl: HwDunderKernel {
+    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[HwDunderKernel, DunderError] {
+        $match: reg.bind_singleton("__hw_pu_map__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[HwDunderKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $ret Result[HwDunderKernel, DunderError]::Ok(HwDunderKernel {
+            hw_pu_map_bound: true, hw_pu_map_a: 0, hw_pu_map_b: 0,
+            applied_count: 0
+        });
+    }
+
+    $fn: apply_config($cslf, id: uint16, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if (!($cslf.hw_pu_map_bound)) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+        }
+        $if (id == DUNDER_HW_PU_MAP) {
+            $cslf.hw_pu_map_a <- arg0;
+            $cslf.hw_pu_map_b <- arg1;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.hw_pu_map_a ^ $cslf.hw_pu_map_b);
+        }
+        $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (hdr.domain_bank != HW_DOMAIN_BANK) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+                }
+                $var: uint16 id <- (hdr.dunder_or_kernel_id & 0xFFFF) as uint16;
+                $if (hdr.lifecycle_op == 0) {
+                    $ret Result[uint64, DunderError]::Ok($cslf.applied_count);
+                }
+                $ret $cslf.apply_config(id, arg0, arg1);
+            }
+        }
+    }
+}
+
+# ============================================================================
+# FORMAL $stmac: hw_pu_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_hw_probed { uint64 applied_count; }
+$struct: $state_hw_mapped { uint64 applied_count; }
+$struct: $state_hw_pinned { uint64 applied_count; }
+$struct: $state_hw_released { uint64 applied_count; }
+
+$stmac: hw_pu_fsm {
+    $init: $state_hw_probed;
+    $state_hw_probed -> $state_hw_mapped : advance_phase();
+    $state_hw_mapped -> $state_hw_pinned : commit_phase();
+    $state_hw_pinned -> $state_hw_released : finalize_phase();
+    $state_hw_released -> $state_hw_probed : reset_hw();
+}
+
+$export: $all;

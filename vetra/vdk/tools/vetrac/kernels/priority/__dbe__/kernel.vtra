@@ -1,0 +1,206 @@
+$lang: 6;
+# ============================================================================
+# DATABASE ENGINE DUNDER KERNEL (0901..0908)
+# Location: vetra/vdk/tools/vetrac/kernels/priority/__dbe__/kernel.vtra
+# Spec: docs/conventions/dunder-variables-and-special-identifiers.md (Bank 0x9)
+# ============================================================================
+
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
+
+$const: uint8 DBE_DOMAIN_BANK <- 0x9;
+
+$const: uint16 DUNDER_DBE_BPOOL <- 0x0901;
+$const: uint16 DUNDER_DBE_WAL <- 0x0902;
+$const: uint16 DUNDER_DBE_IDX <- 0x0903;
+$const: uint16 DUNDER_DBE_MVCC <- 0x0904;
+$const: uint16 DUNDER_DBE_JIT <- 0x0905;
+$const: uint16 DUNDER_DBE_UOW <- 0x0906;
+$const: uint16 DUNDER_DBE_VMEM_TIER_LAYOUT <- 0x0907;
+$const: uint16 DUNDER_DBE_JIT_PLAN_CACHE <- 0x0908;
+
+$struct: DbeDunderKernel {
+    bool   dbe_bpool_bound;
+    uint64 dbe_bpool_a;
+    uint64 dbe_bpool_b;
+    bool   dbe_wal_bound;
+    uint64 dbe_wal_a;
+    uint64 dbe_wal_b;
+    bool   dbe_idx_bound;
+    uint64 dbe_idx_a;
+    uint64 dbe_idx_b;
+    bool   dbe_mvcc_bound;
+    uint64 dbe_mvcc_a;
+    uint64 dbe_mvcc_b;
+    bool   dbe_jit_bound;
+    uint64 dbe_jit_a;
+    uint64 dbe_jit_b;
+    bool   dbe_uow_bound;
+    uint64 dbe_uow_a;
+    uint64 dbe_uow_b;
+    bool   dbe_vmem_tier_layout_bound;
+    uint64 dbe_vmem_tier_layout_a;
+    uint64 dbe_vmem_tier_layout_b;
+    bool   dbe_jit_plan_cache_bound;
+    uint64 dbe_jit_plan_cache_a;
+    uint64 dbe_jit_plan_cache_b;
+    uint64 applied_count;
+}
+
+$impl: DbeDunderKernel {
+    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[DbeDunderKernel, DunderError] {
+        $match: reg.bind_singleton("__dbe_bpool__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[DbeDunderKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $match: reg.bind_singleton("__dbe_wal__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[DbeDunderKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $match: reg.bind_singleton("__dbe_idx__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[DbeDunderKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $match: reg.bind_singleton("__dbe_mvcc__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[DbeDunderKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $match: reg.bind_singleton("__dbe_jit__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[DbeDunderKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $match: reg.bind_singleton("__dbe_uow__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[DbeDunderKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $match: reg.bind_singleton("__dbe_vmem_tier_layout__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[DbeDunderKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $match: reg.bind_singleton("__dbe_jit_plan_cache__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[DbeDunderKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {}
+        }
+        $ret Result[DbeDunderKernel, DunderError]::Ok(DbeDunderKernel {
+            dbe_bpool_bound: true, dbe_bpool_a: 0, dbe_bpool_b: 0,
+            dbe_wal_bound: true, dbe_wal_a: 0, dbe_wal_b: 0,
+            dbe_idx_bound: true, dbe_idx_a: 0, dbe_idx_b: 0,
+            dbe_mvcc_bound: true, dbe_mvcc_a: 0, dbe_mvcc_b: 0,
+            dbe_jit_bound: true, dbe_jit_a: 0, dbe_jit_b: 0,
+            dbe_uow_bound: true, dbe_uow_a: 0, dbe_uow_b: 0,
+            dbe_vmem_tier_layout_bound: true, dbe_vmem_tier_layout_a: 0, dbe_vmem_tier_layout_b: 0,
+            dbe_jit_plan_cache_bound: true, dbe_jit_plan_cache_a: 0, dbe_jit_plan_cache_b: 0,
+            applied_count: 0
+        });
+    }
+
+    $fn: apply_config($cslf, id: uint16, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if (!($cslf.dbe_bpool_bound && $cslf.dbe_wal_bound && $cslf.dbe_idx_bound && $cslf.dbe_mvcc_bound && $cslf.dbe_jit_bound && $cslf.dbe_uow_bound && $cslf.dbe_vmem_tier_layout_bound && $cslf.dbe_jit_plan_cache_bound)) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+        }
+        $if (id == DUNDER_DBE_BPOOL) {
+            $cslf.dbe_bpool_a <- arg0;
+            $cslf.dbe_bpool_b <- arg1;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.dbe_bpool_a ^ $cslf.dbe_bpool_b);
+        }
+        $if (id == DUNDER_DBE_WAL) {
+            $cslf.dbe_wal_a <- arg0;
+            $cslf.dbe_wal_b <- arg1;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.dbe_wal_a ^ $cslf.dbe_wal_b);
+        }
+        $if (id == DUNDER_DBE_IDX) {
+            $cslf.dbe_idx_a <- arg0;
+            $cslf.dbe_idx_b <- arg1;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.dbe_idx_a ^ $cslf.dbe_idx_b);
+        }
+        $if (id == DUNDER_DBE_MVCC) {
+            $cslf.dbe_mvcc_a <- arg0;
+            $cslf.dbe_mvcc_b <- arg1;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.dbe_mvcc_a ^ $cslf.dbe_mvcc_b);
+        }
+        $if (id == DUNDER_DBE_JIT) {
+            $cslf.dbe_jit_a <- arg0;
+            $cslf.dbe_jit_b <- arg1;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.dbe_jit_a ^ $cslf.dbe_jit_b);
+        }
+        $if (id == DUNDER_DBE_UOW) {
+            $cslf.dbe_uow_a <- arg0;
+            $cslf.dbe_uow_b <- arg1;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.dbe_uow_a ^ $cslf.dbe_uow_b);
+        }
+        $if (id == DUNDER_DBE_VMEM_TIER_LAYOUT) {
+            $cslf.dbe_vmem_tier_layout_a <- arg0;
+            $cslf.dbe_vmem_tier_layout_b <- arg1;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.dbe_vmem_tier_layout_a ^ $cslf.dbe_vmem_tier_layout_b);
+        }
+        $if (id == DUNDER_DBE_JIT_PLAN_CACHE) {
+            $cslf.dbe_jit_plan_cache_a <- arg0;
+            $cslf.dbe_jit_plan_cache_b <- arg1;
+            $cslf.applied_count <- $cslf.applied_count + 1;
+            $ret Result[uint64, DunderError]::Ok($cslf.dbe_jit_plan_cache_a ^ $cslf.dbe_jit_plan_cache_b);
+        }
+        $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (hdr.domain_bank != DBE_DOMAIN_BANK) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+                }
+                $var: uint16 id <- (hdr.dunder_or_kernel_id & 0xFFFF) as uint16;
+                $if (hdr.lifecycle_op == 0) {
+                    $ret Result[uint64, DunderError]::Ok($cslf.applied_count);
+                }
+                $ret $cslf.apply_config(id, arg0, arg1);
+            }
+        }
+    }
+}
+
+# ============================================================================
+# FORMAL $stmac: dbe_engine_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_dbe_cold { uint64 applied_count; }
+$struct: $state_dbe_warm { uint64 applied_count; }
+$struct: $state_dbe_committing { uint64 applied_count; }
+$struct: $state_dbe_checkpointed { uint64 applied_count; }
+
+$stmac: dbe_engine_fsm {
+    $init: $state_dbe_cold;
+    $state_dbe_cold -> $state_dbe_warm : advance_phase();
+    $state_dbe_warm -> $state_dbe_committing : commit_phase();
+    $state_dbe_committing -> $state_dbe_checkpointed : finalize_phase();
+    $state_dbe_checkpointed -> $state_dbe_cold : reset_dbe();
+}
+
+$export: $all;

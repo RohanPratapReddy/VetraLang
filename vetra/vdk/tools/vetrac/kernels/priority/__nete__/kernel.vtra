@@ -1,0 +1,202 @@
+$lang: 6;
+# ============================================================================
+# NETWORK ENGINE DUNDER KERNEL (0x0801..0x0808)
+# Location: vetra/vdk/tools/vetrac/kernels/priority/__nete__/kernel.vtra
+# Spec: dunder-variables-and-special-identifiers.md
+# ============================================================================
+
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
+
+# ============================================================================
+# 1. NETWORK I/O & RING/PARSER TYPES
+# ============================================================================
+
+$enum: NeteIoBackend : uint8 {
+    IoUring = 0,
+    Epoll   = 1,
+    Dpdk    = 2
+}
+
+$struct: NeteVmemRingEntry {
+    uint64 ring_id;
+    uint64 vmem_addr;
+}
+
+$struct: NeteJitParserEntry {
+    uint64 proto_id;
+    uint64 parser_fn_ptr;
+}
+
+# ============================================================================
+# 2. NeteDunderKernel (0x0801..0x0808)
+# ============================================================================
+
+$struct: NeteDunderKernel {
+    uint8                    bound_count;
+    NeteIoBackend            io_backend;
+    uint64                   io_queue_depth;
+    uint64                   slab_bytes;
+    uint64                   slab_pool_cap;
+    uint64                   h2_max_streams;
+    uint64                   h2_init_window;
+    uint64                   tls_epoch;
+    uint64                   tls_cipher_mask;
+    bool                     jit_enabled;
+    uint64                   jit_opt_level;
+    uint64                   domain_id;
+    uint64                   domain_flags;
+    uint64                   dispatch_count;
+    $list[NeteVmemRingEntry]  vmem_rings;
+    $list[NeteJitParserEntry] jit_parsers;
+}
+
+$impl: NeteDunderKernel {
+    $fn: bootstrap_singletons(reg: Phase0DunderRegistry) -> Result[NeteDunderKernel, DunderError] {
+        $var: $list[str] names <- $list[str]::new();
+        names.push("__nete_io__");
+        names.push("__nete_slab__");
+        names.push("__nete_h2__");
+        names.push("__nete_tls__");
+        names.push("__nete_jit__");
+        names.push("__nete_dom__");
+        names.push("__nete_vmem_ring_map__");
+        names.push("__nete_jit_parser_table__");
+
+        $var: uint8 bound <- 0;
+        $for (n in names) {
+            $match: reg.bind_singleton(n, true) {
+                Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                    $ret Result[NeteDunderKernel, DunderError]::Err(e);
+                },
+                Result[Phase0DunderEntry, DunderError]::Ok(_) => {
+                    bound <- bound + 1;
+                }
+            }
+        }
+
+        $ret Result[NeteDunderKernel, DunderError]::Ok(NeteDunderKernel {
+            bound_count:     bound,
+            io_backend:      NeteIoBackend::IoUring,
+            io_queue_depth:  4096,
+            slab_bytes:      2048,
+            slab_pool_cap:   65536,
+            h2_max_streams:  256,
+            h2_init_window:  65535,
+            tls_epoch:       1,
+            tls_cipher_mask: 0x0F,
+            jit_enabled:     true,
+            jit_opt_level:   2,
+            domain_id:       0,
+            domain_flags:    1,
+            dispatch_count:  0,
+            vmem_rings:      $list[NeteVmemRingEntry]::new(),
+            jit_parsers:     $list[NeteJitParserEntry]::new()
+        });
+    }
+
+    $fn: apply_config($cslf, id: uint16, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if ($cslf.bound_count != 8) {
+            $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+        }
+        $if (id == 0x0801) {
+            $if (arg0 == 1) {
+                $cslf.io_backend <- NeteIoBackend::Epoll;
+            } $else {
+                $if (arg0 == 2) {
+                    $cslf.io_backend <- NeteIoBackend::Dpdk;
+                } $else {
+                    $cslf.io_backend <- NeteIoBackend::IoUring;
+                }
+            }
+            $cslf.io_queue_depth <- arg1;
+            $ret Result[uint64, DunderError]::Ok($cslf.io_queue_depth);
+        }
+        $if (id == 0x0802) {
+            $cslf.slab_bytes <- arg0;
+            $cslf.slab_pool_cap <- arg1;
+            $ret Result[uint64, DunderError]::Ok($cslf.slab_bytes);
+        }
+        $if (id == 0x0803) {
+            $cslf.h2_max_streams <- arg0;
+            $cslf.h2_init_window <- arg1;
+            $ret Result[uint64, DunderError]::Ok($cslf.h2_max_streams);
+        }
+        $if (id == 0x0804) {
+            $cslf.tls_epoch <- arg0;
+            $cslf.tls_cipher_mask <- arg1;
+            $ret Result[uint64, DunderError]::Ok($cslf.tls_epoch);
+        }
+        $if (id == 0x0805) {
+            $cslf.jit_enabled <- (arg0 != 0);
+            $cslf.jit_opt_level <- arg1;
+            $ret Result[uint64, DunderError]::Ok($cslf.jit_opt_level);
+        }
+        $if (id == 0x0806) {
+            $cslf.domain_id <- arg0;
+            $cslf.domain_flags <- arg1;
+            $ret Result[uint64, DunderError]::Ok($cslf.domain_id);
+        }
+        $if (id == 0x0807) {
+            $cslf.vmem_rings.push(NeteVmemRingEntry {
+                ring_id:   arg0,
+                vmem_addr: arg1
+            });
+            $ret Result[uint64, DunderError]::Ok($cslf.vmem_rings.len());
+        }
+        $if (id == 0x0808) {
+            $cslf.jit_parsers.push(NeteJitParserEntry {
+                proto_id:      arg0,
+                parser_fn_ptr: arg1
+            });
+            $ret Result[uint64, DunderError]::Ok($cslf.jit_parsers.len());
+        }
+        $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (hdr.domain_bank != 0x8) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+                }
+                $var: uint16 id <- (hdr.dunder_or_kernel_id & 0xFFFF) as uint16;
+                $cslf.dispatch_count <- $cslf.dispatch_count + 1;
+                $ret $cslf.apply_config(id, arg0, arg1);
+            }
+        }
+    }
+
+    $fn: ring_count($cslf) -> uint64 {
+        $ret $cslf.vmem_rings.len();
+    }
+
+    $fn: parser_count($cslf) -> uint64 {
+        $ret $cslf.jit_parsers.len();
+    }
+}
+
+# ============================================================================
+# 3. FORMAL $stmac: nete_dunder_fsm (Individual $state_* Structs)
+# ============================================================================
+
+$struct: $state_nete_init       { NeteIoBackend backend; }
+$struct: $state_nete_listening  { uint64 domain_id; uint64 h2_streams; }
+$struct: $state_nete_tls_sealed { uint64 tls_epoch; }
+$struct: $state_nete_zerocopy   { uint64 ring_count; }
+
+$stmac: nete_dunder_fsm {
+    $init: $state_nete_init;
+    $state_nete_init       -> $state_nete_listening  : bind_io_rings();
+    $state_nete_listening  -> $state_nete_tls_sealed : seal_tls_epoch();
+    $state_nete_tls_sealed -> $state_nete_zerocopy   : map_vmem_rx_tx();
+    $state_nete_zerocopy   -> $state_nete_listening  : rotate_ring_epoch();
+}
+
+$export: $all;
+# exports: end

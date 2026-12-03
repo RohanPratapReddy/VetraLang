@@ -330,7 +330,7 @@ $fn:"split_borrow_example"($mut_ref(&mut Arr[float32:1024]) a) -> float32 {
 
 > **PENDING CONVENTION (R2-B1-01)**: borrow-checker diagnostics other than `E0382` (use after move), `E0401` (index bounds), `E0502` (aliasing XOR mutability) and `E2104` (use after channel handoff) have only symbolic ids in this document (`ERR_BORROW_*`); they need numeric codes in the `E2000`-`E2999` borrow-checker band. Proposed forms are logged in `gaps/B1.md`.
 
-> **Kernel build (2026-12-03)**: `vetra/vdk/kernels/vmem` answers the same conditions at run time and uses `E2001` (`ERR_BORROW_DOUBLE_MUT`), `E2002` (assign while borrowed), `E2003` (move out of borrow), `E2004` (dangling), `E2005` (elision ambiguous), `E2006` (across suspension), `E2007` (`Send`), `E2008` (`Sync`), `E2009` (unsafe only), in the order of the table of Section 3.7. The compile time form of these diagnostics belongs to the compiler.
+> **Kernel build (2026-12-03)**: `vetra/vdk/tools/vetrac/kernels/vmem` answers the same conditions at run time and uses `E2001` (`ERR_BORROW_DOUBLE_MUT`), `E2002` (assign while borrowed), `E2003` (move out of borrow), `E2004` (dangling), `E2005` (elision ambiguous), `E2006` (across suspension), `E2007` (`Send`), `E2008` (`Sync`), `E2009` (unsafe only), in the order of the table of Section 3.7. The compile time form of these diagnostics belongs to the compiler.
 
 ## 3.7 Borrow-Checker Diagnostics Catalog
 
@@ -2163,7 +2163,7 @@ Thin adapters, by name, with portable fallbacks that can be replaced at run time
 
 Fault translation table (Section 11.4) and guard classification; key domains; the ladder of five fallbacks (Section 9.3) with its gates (no allocation in a top half handler or during the flush of level five); the state machines of Sections 12.1, 16.5 and 18.5 with every state record in a frozen arena; infallible allocation; process clones by copy and rekey; collector keys of Section 7.3; the rules of Sections 18.10 and 18.11 for decoded data (subtraction form of ranges, checked arithmetic, inert text, strict numbers, acyclic rule graphs, scratch quotas, authenticated frames before decode).
 
-# 22. IMPLEMENTATION MAP OF `vetra/vdk/kernels/vmem` (add-only, 2026-12-02)
+# 22. IMPLEMENTATION MAP OF `vetra/vdk/tools/vetrac/kernels/vmem` (add-only, 2026-12-02)
 
 The few large files are the owner's explicit choice over the nested layout. `core.vtra`: controller, keys, tiers with portable backends, budget, sealed offset table, tables, allocator, pointers, adapters. `store.vtra`: frames, codecs (raw, zero, run length, lz four, rank pack, for, delta, codebook, bit vector, sparse mask, byte shuffle, xor stride, soa split, token rank, repair, rans, chain, zstd container, vlz, wavelet matrix, fm index, level order tree, balanced parentheses, graph rows, quantized forms, micro floats, context mixing coder), scan, selection. `resilience.vtra`: error correction, parity, triple words, authenticated encryption, fault injection. `engine.vtra`: API, dedup, migration, compaction, queue, budget manager, supervision, checkpoint, collector, borrows, traffic controller, faults, state machines, ladder. `bridge.vtra`: binding to `__vmmu__` and `__vetragot__`. Tests: `tests/vdk/kernels/vmem/*.vtra` with `run_tests.sh`.
 

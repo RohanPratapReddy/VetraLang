@@ -11,7 +11,7 @@ Rigorous tests: written (tests/engines/memory_safety/rigorous_*: known answers, 
 | 18 VmemEngineError | done | 8340..8355; 8379 used for not implemented (request a registry name); `VmemFaultCode` E8301..E8317 not defined here |
 | typed part (level 8) | done | `VmemHost` trait with `NoVmemHost` and a working `BumpArena` (alloc, free with epoch bump, pin quota), `vmem_alloc_checked`, `vmem_free_checked` (encoded pointers), scoped borrows `bc_scoped` (closure), float64 `vmem_utilization`; tiers, ECC, checkpoint, real allocator blocked |
 
-## Kernel build in `vetra/vdk/kernels/vmem` (2026-12-02)
+## Kernel build in `vetra/vdk/tools/vetrac/kernels/vmem` (2026-12-02)
 
 All non-out_of_scope rows of `docs/engines/ledger/memory_safety.tsv` are `built` with module and test filled (632 built, 128 out_of_scope: compile time analysis, comparison text, toolchain). The 128 and 256 bit address modes, split and two phase borrows, regions, the allocator, ECC, checkpoint with restore, pinning, the singleton controller, the dynamic budget (Section 20), the adapters over the Ring 0 kernels (Section 21) and the supervision hooks are built; the blocked rows above are closed by `core.vtra`, `engine.vtra`, `resilience.vtra`. Not covered by this build (by design): the controller `__vctrl__` and `__pipeline__` cannot be called from the user layer (privilege lattice `E11330`); they reach `$vmem` through signed orders (`ctrl_poll_order`). Decisions: `docs/engines/ledger/vmem-decisions.md`.
 

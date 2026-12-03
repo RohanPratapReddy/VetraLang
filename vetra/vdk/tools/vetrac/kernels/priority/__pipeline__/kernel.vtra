@@ -1,0 +1,2537 @@
+$privilege: ring0;
+# ============================================================================
+# RING-0 SUPERVISORY WAITLIST KERNEL (the engine singleton that orders all asynchronous work)
+# Location: vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/kernel.vtra
+# Spec: docs/conventions/dunder-variables-and-special-identifiers.md Section D, docs/engines/execution-engine.md Sections 16 and 17,
+#       docs/platform/vvm/33-unified-compute-and-memory-command-routing.md, docs/std/systems/std-ring0-synchronizers-library.md Sections 13 and 25
+#
+# Content of this module:
+#   1  sizes, lanes, error codes
+#   2  the gate ledger (closed list of synchronous gates, operation budgets, nesting refusal)
+#   3  the bounded index ring (sequence stamped slots, many producers, many consumers; free lists and queues are built on it)
+#   4  the task table: dependency counters, successor lists, completion, error propagation, cycle refusal
+#   5  the waitlist: one ring per lane, atomic slot claim (packed position and epoch word), publish, overflow list, dispatch scan,
+#      ready heaps in arrival order, aging, dequeue_next, freeze and thaw
+#   6  the dependency cycle watchdog (iterative Tarjan over the blocked tasks)
+#   7  the registry binding, the missing required singleton check and the privilege diagnostics, the wire words
+#   8  the supervisory state machine (one compare-and-swap of the active state)
+#   9  the top half: per worker rings, vector table, virtual interrupt mask, storm breaker, interrupt cycle table
+#   10 the rate limiter (token buckets that divert, never block)
+#   11 telemetry snapshots for the debugger and the benchmark hooks
+#
+# Execution classes: every function says COMPUTE (bounded, never parks), GATE (one of the synchronous gates of the ledger), or ASYNC (bottom half,
+# run from the interrupt cycle by the dispatcher). The code is ring0 level: no recursion, no raw memory access, no system call; storage is static.
+# Portability note: the 128-bit slot commit of the design is one compare-and-swap of a packed 64-bit word {epoch:16, position:48} here, because the
+# compiler offers 32 and 64-bit atomics; the freeze race and the claim stay atomic together exactly as with the double word.
+# ============================================================================
+
+# ---- 1. sizes, lanes, error codes ----------------------------------------------------------------------------------------------------------
+
+$const: uint64 LANE_KERNEL      <- 0;     # kernel critical, interrupt bottom halves, recovery
+$const: uint64 LANE_CRITICAL    <- 1;     # the $p0 lane of the traffic controller
+$const: uint64 LANE_STANDARD    <- 2;     # $p1
+$const: uint64 LANE_BACKGROUND  <- 3;     # $p2
+$const: uint64 LANE_COUNT       <- 4;
+
+$const: uint64 RING_CAP         <- 65536;
+$const: uint64 RING_MASK        <- 65535;
+$const: uint64 POS_MASK         <- 0x0000FFFFFFFFFFFF;
+$const: uint64 EPOCH_SHIFT      <- 48;
+$const: uint64 CLAIM_ATTEMPTS   <- 8;     # the bounded retry rule of the slot claim
+$const: uint64 TASK_MAX         <- 65536;
+$const: uint64 EDGE_MAX         <- 262144;
+$const: uint64 OVF_MAX          <- 32768;
+$const: uint64 DISPATCH_BATCH   <- 64;
+$const: uint64 NIL              <- 0xFFFFFFFFFFFFFFFF;
+$const: uint64 DONE_MARK        <- 0xFFFFFFFFFFFFFFFE;     # successor list head of a completed task
+$const: uint64 ATOMIC_MINUS_ONE <- 0xFFFFFFFFFFFFFFFF;
+$const: uint64 GATE_OPS_MAX     <- 256;
+
+# result codes of the entry points (not registry numbers; the registry numbers are the E codes below)
+$const: int64 R_OK              <- 0;
+$const: int64 R_DIVERTED        <- 1;     # the record went to the overflow list (never dropped)
+$const: int64 R_FROZEN          <- 2;
+$const: int64 R_FULL            <- 3;
+$const: int64 R_BUSY            <- 4;
+$const: int64 R_LOST            <- 5;
+$const: int64 R_RETRY           <- 6;
+$const: int64 R_EMPTY           <- 7;
+$const: int64 R_DONE_ALREADY    <- 8;
+$const: int64 R_BAD_STATE       <- 9;
+$const: int64 R_CYCLE           <- 10;
+$const: int64 R_NO_TASK         <- 11;
+$const: int64 R_NO_EDGE         <- 12;
+$const: int64 R_NESTED_GATE     <- 13;
+$const: int64 R_OVER_BUDGET     <- 14;
+$const: int64 R_DENIED          <- 15;
+$const: int64 R_CAPACITY        <- 16;
+$const: int64 R_BAD_ARG         <- 17;
+
+# registry numbers (docs: dunder Section 5.2, error registry 8.6, unified compute 10, execution engine 18, async engines 5.2)
+$const: int64 E_DUNDER_IN_FUNCTION   <- 801;
+$const: int64 E_DUNDER_IN_CLASS      <- 802;
+$const: int64 E_DUNDER_IN_STRUCT     <- 803;
+$const: int64 E_DUNDER_DUPLICATE     <- 804;
+$const: int64 E_UNREGISTERED_DUNDER  <- 805;
+$const: int64 E_DUNDER_LENGTH        <- 806;
+$const: int64 E_LEGACY_DUNDER        <- 807;
+$const: int64 E_DUNDER_USAGE         <- 808;
+$const: int64 E_MISSING_REQUIRED     <- 814;
+$const: int64 E_MOD_EXPORT           <- 501;
+$const: int64 E_EXEC_POOL_SATURATED  <- 9443;
+$const: int64 E_EXEC_SPAWN_IN_GATE   <- 9445;
+$const: int64 E_EXEC_TC_CONFIG       <- 9446;
+$const: int64 E_EXEC_SHUTDOWN        <- 9450;
+$const: int64 E_EXEC_DEADLINE        <- 9456;
+$const: int64 E_EXEC_CANCELLED       <- 9457;
+$const: int64 E_UC_COMPILE           <- 9907;
+$const: int64 E_UC_LAUNCH_INVALID    <- 9908;
+$const: int64 E_UC_TIMEOUT           <- 9909;
+$const: int64 E_UC_CANCELLED         <- 9910;
+$const: int64 E_UC_BACKPRESSURE      <- 9911;
+$const: int64 E_UC_QUEUE_FULL        <- 9912;
+$const: int64 E_UC_PACKET_MALFORMED  <- 9913;
+$const: int64 E_UC_CAP_DENIED        <- 9914;
+$const: int64 E_UC_FENCE_CYCLE       <- 9915;
+$const: int64 E_UC_DECISION_REJECTED <- 9924;
+$const: int64 E_UC_FALLBACK_TAKEN    <- 9926;
+# module local symbolic codes of the asynchronous engine set (their registry numbers were reassigned; the names are kept, numbers are local)
+$const: int64 ERR_ASYNC_DISPATCH_QUEUE_FULL       <- 8301;
+$const: int64 ERR_ASYNC_SPECULATIVE_OVERFLOW      <- 8302;
+$const: int64 ERR_INTR_STORM_DETECTED             <- 8303;
+$const: int64 ERR_INTR_UNREGISTERED_VECTOR        <- 8304;
+$const: int64 ERR_FALLBACK_SYNC_DEGRADED          <- 8305;
+$const: int64 ERR_FALLBACK_UNRECOVERABLE          <- 8306;
+$const: int64 ERR_LOOKAHEAD_PRESTAGE_TIMEOUT      <- 8307;
+$const: int64 ERR_RATE_LIMITER_SATURATION         <- 8308;
+$const: int64 ERR_TC_OS_STARVATION_PREVENTED      <- 8310;
+$const: int64 ERR_RING0_PIPELINE_CAPACITY_EXCEEDED <- 8311;
+
+# ---- 2. the gate ledger --------------------------------------------------------------------------------------------------------------------
+# The closed list of synchronous gates (execution engine 17.1, plan gate ledger). Each gate is one function wrapped by gate_enter / gate_exit;
+# the wrapper counts memory operations (gate_ops) and refuses to nest (NB-07). The budgets are the design numbers.
+
+$const: uint64 GATE_ISR_ACK         <- 1;     # top half ack and ring append, <= 12 operations
+$const: uint64 GATE_SLOT_CLAIM      <- 2;     # the waitlist slot claim, <= 38
+$const: uint64 GATE_TABLE_COMMIT    <- 3;     # translation table commit, <= 24
+$const: uint64 GATE_FAULT_TRAP      <- 4;     # capability, ECC trap entry, <= 64
+$const: uint64 GATE_ZEROIZE         <- 5;     # constant time zeroization, <= 4
+$const: uint64 GATE_DURABILITY      <- 6;     # strict durability fence, <= 8
+$const: uint64 GATE_SUPERBLOCK      <- 7;     # checkpoint superblock flip, <= 8
+$const: uint64 GATE_PIN_COMMIT      <- 8;     # pin commit, <= 40
+$const: uint64 GATE_MIGRATION_LEASE <- 9;     # migration lease, <= 12
+$const: uint64 GATE_HANDLE_PUBLISH  <- 10;    # handle completion publish, <= 12
+$const: uint64 GATE_STATE_POINTER   <- 11;    # state machine active state, <= 8
+$const: uint64 GATE_GOT_FLIP        <- 12;    # offset table shadow flip, <= 16
+$const: uint64 GATE_REGISTRY_FREEZE <- 13;    # test registry freeze and seed commit, <= 16
+$const: uint64 GATE_TIMER_ARM       <- 14;    # counter arm and timer read, <= 8
+$const: uint64 GATE_COUNT           <- 15;
+
+$var: Arr[uint64:16] gate_budget;
+$var: Arr[uint64:16] gate_entered;
+$var: Arr[uint64:16] gate_max_ops;
+$var: Arr[uint64:16] gate_over;
+$var: Arr[uint64:64] gate_active;      # per worker: the gate id that is open (0 none)
+$var: Arr[uint64:64] gate_ops_now;     # per worker: operations counted in the open gate
+$var: uint64 gate_nested_refused;
+$var: uint64 gate_strict;
+
+# COMPUTE: fills the budget table (idempotent)
+$fn: gate_ledger_init() -> void {
+    gate_budget[1] <- 12; gate_budget[2] <- 38; gate_budget[3] <- 24; gate_budget[4] <- 64; gate_budget[5] <- 4; gate_budget[6] <- 8; gate_budget[7] <- 8;
+    gate_budget[8] <- 40; gate_budget[9] <- 12; gate_budget[10] <- 12; gate_budget[11] <- 8; gate_budget[12] <- 16; gate_budget[13] <- 16; gate_budget[14] <- 8;
+}
+
+# COMPUTE: opens a gate on worker w; a second open gate on the same worker is refused (no nesting)
+$fn: gate_enter(w: uint64, id: uint64) -> int64 {
+    $if (gate_active[w] != 0) { gate_nested_refused <- gate_nested_refused + 1; $ret R_NESTED_GATE; }
+    gate_active[w] <- id;
+    gate_ops_now[w] <- 0;
+    gate_entered[id] <- gate_entered[id] + 1;
+    $ret R_OK;
+}
+$fn: gate_ops(w: uint64, n: uint64) -> void { gate_ops_now[w] <- gate_ops_now[w] + n; }
+# COMPUTE: closes the gate, records the maximum and any budget overrun; returns R_OVER_BUDGET when the count exceeded the budget of the gate or the global bound
+$fn: gate_exit(w: uint64) -> int64 {
+    $var: uint64 id <- gate_active[w];
+    $if (id == 0) { $ret R_BAD_STATE; }
+    $var: uint64 n <- gate_ops_now[w];
+    $if (n > gate_max_ops[id]) { gate_max_ops[id] <- n; }
+    gate_active[w] <- 0;
+    $if (n > gate_budget[id] || n > GATE_OPS_MAX) { gate_over[id] <- gate_over[id] + 1; $ret R_OVER_BUDGET; }
+    $ret R_OK;
+}
+
+# ---- 3. the bounded index ring ---------------------------------------------------------------------------------------------------------------
+# Sequence stamped slots (the claim is a compare-and-swap of the position, the value store ends in one release store of the slot sequence), many
+# producers and many consumers, never blocks: a full or empty ring answers at once. Free lists, work queues and the packet queues use it.
+
+$const: uint64 IR_SLOTS  <- 1048576;
+$const: uint64 IR_RINGS  <- 256;
+$const: uint64 IR_TRIES  <- 64;
+
+$struct: PopResult { int64 status; uint64 value; }
+
+$var: Arr[uint64:1048576] ir_seq;
+$var: Arr[uint64:1048576] ir_val;
+$var: Arr[uint64:256] ir_cap;
+$var: Arr[uint64:256] ir_base;
+$var: Arr[uint64:256] ir_enq;
+$var: Arr[uint64:256] ir_deq;
+$var: uint64 ir_used;
+
+# COMPUTE (boot time): defines ring id with a power of two capacity
+$fn: ir_define(id: uint64, cap: uint64) -> int64 {
+    $if (id >= IR_RINGS || cap < 2 || (cap & (cap - 1)) != 0) { $ret R_BAD_ARG; }
+    $if (ir_cap[id] != 0) { $ret R_BAD_STATE; }
+    $if (ir_used + cap > IR_SLOTS) { $ret R_CAPACITY; }
+    ir_cap[id] <- cap;
+    ir_base[id] <- ir_used;
+    ir_enq[id] <- 0;
+    ir_deq[id] <- 0;
+    $var: uint64 i <- 0;
+    $while (i < cap) { ir_seq[ir_used + i] <- i; i <- i + 1; }
+    ir_used <- ir_used + cap;
+    $ret R_OK;
+}
+
+# the two halves of a push, exposed so that the schedule exploration tests can interleave between them: load a position, then try to claim it
+$struct: RingSnap { uint64 pos; int64 status; }
+$fn: ir_claim_load(id: uint64) -> RingSnap {
+    $var: RingSnap s;
+    $var: uint64 pos <- __atomic_load64__((&ir_enq[id]) as ptr);
+    $var: uint64 idx <- ir_base[id] + (pos & (ir_cap[id] - 1));
+    $var: uint64 seq <- __atomic_load64__((&ir_seq[idx]) as ptr);
+    $var: int64 dif <- (seq as int64) - (pos as int64);
+    s.pos <- pos;
+    s.status <- R_OK;
+    $if (dif < 0) { s.status <- R_FULL; }
+    $if (dif > 0) { s.status <- R_RETRY; }
+    $ret s;
+}
+$fn: ir_claim_commit(id: uint64, pos: uint64) -> int64 {
+    $var: uint64 old <- __atomic_cas64__((&ir_enq[id]) as ptr, pos, pos + 1);
+    $if (old == pos) { $ret R_OK; }
+    $ret R_LOST;
+}
+$fn: ir_fill(id: uint64, pos: uint64, v: uint64) -> void {
+    $var: uint64 idx <- ir_base[id] + (pos & (ir_cap[id] - 1));
+    ir_val[idx] <- v;
+    __atomic_store64__((&ir_seq[idx]) as ptr, pos + 1);
+}
+# COMPUTE: push, at most IR_TRIES claim attempts (R_BUSY after that), R_FULL when the ring holds an unconsumed value
+$fn: ir_push(id: uint64, v: uint64) -> int64 {
+    $var: uint64 t <- 0;
+    $while (t < IR_TRIES) {
+        $var: RingSnap s <- ir_claim_load(id);
+        $if (s.status == R_FULL) { $ret R_FULL; }
+        $if (s.status == R_OK) {
+            $if (ir_claim_commit(id, s.pos) == R_OK) { ir_fill(id, s.pos, v); $ret R_OK; }
+        }
+        t <- t + 1;
+    }
+    $ret R_BUSY;
+}
+$fn: ir_pop_load(id: uint64) -> RingSnap {
+    $var: RingSnap s;
+    $var: uint64 pos <- __atomic_load64__((&ir_deq[id]) as ptr);
+    $var: uint64 idx <- ir_base[id] + (pos & (ir_cap[id] - 1));
+    $var: uint64 seq <- __atomic_load64__((&ir_seq[idx]) as ptr);
+    $var: int64 dif <- (seq as int64) - ((pos + 1) as int64);
+    s.pos <- pos;
+    s.status <- R_OK;
+    $if (dif < 0) { s.status <- R_EMPTY; }
+    $if (dif > 0) { s.status <- R_RETRY; }
+    $ret s;
+}
+$fn: ir_pop_commit(id: uint64, pos: uint64) -> int64 {
+    $var: uint64 old <- __atomic_cas64__((&ir_deq[id]) as ptr, pos, pos + 1);
+    $if (old == pos) { $ret R_OK; }
+    $ret R_LOST;
+}
+$fn: ir_take(id: uint64, pos: uint64) -> uint64 {
+    $var: uint64 idx <- ir_base[id] + (pos & (ir_cap[id] - 1));
+    $var: uint64 v <- ir_val[idx];
+    __atomic_store64__((&ir_seq[idx]) as ptr, pos + ir_cap[id]);
+    $ret v;
+}
+$fn: ir_pop(id: uint64) -> PopResult {
+    $var: PopResult r;
+    $var: uint64 t <- 0;
+    r.status <- R_BUSY;
+    r.value <- 0;
+    $while (t < IR_TRIES) {
+        $var: RingSnap s <- ir_pop_load(id);
+        $if (s.status == R_EMPTY) { r.status <- R_EMPTY; $ret r; }
+        $if (s.status == R_OK) {
+            $if (ir_pop_commit(id, s.pos) == R_OK) { r.value <- ir_take(id, s.pos); r.status <- R_OK; $ret r; }
+        }
+        t <- t + 1;
+    }
+    $ret r;
+}
+$fn: ir_len(id: uint64) -> uint64 {
+    $var: uint64 e <- __atomic_load64__((&ir_enq[id]) as ptr);
+    $var: uint64 d <- __atomic_load64__((&ir_deq[id]) as ptr);
+    $ret e - d;
+}
+
+# ---- 3b. the memory budget, the configuration keys and the chunk pools ------------------------------------------------------------------------
+# The structures below are reserved as address space only; what counts is the COMMITTED footprint: the chunks that are installed. At boot a small base of
+# chunks is installed, growth installs chunks one by one while producers keep committing (no stop of the world), idle chunks are released again, and every
+# installation asks the budget first. The budget is set by the $vmem controller (pl_set_budget) and lowered by external pressure (pl_on_pressure); when it is
+# exhausted nothing is allocated: the denial raises the pressure seen by the rate limiter and the callers divert (backpressure), they never block and never
+# take memory from other processes. The top half ring is fixed and small and is never grown; the emergency pool of the overflow list is reserved at boot so that
+# an interrupt path never needs growth.
+
+$const: uint64 CFG_INITIAL_SEGMENTS <- 0;     # segments of a waitlist lane installed at boot
+$const: uint64 CFG_MAX_SLOTS_LANE   <- 1;     # most slots of one lane in flight (a multiple of the segment size)
+$const: uint64 CFG_HEADROOM_SEGMENTS <- 2;    # segments kept ahead of the claim position once the current one is half full
+$const: uint64 CFG_GROW_STEP        <- 3;     # chunks installed per growth step
+$const: uint64 CFG_SHRINK_STEP      <- 4;     # chunks released per shrink step
+$const: uint64 CFG_HYSTERESIS_TICKS <- 5;     # idle ticks before anything is released
+$const: uint64 CFG_TASK_BASE        <- 6;     # base chunks of the task pool (256 rows each)
+$const: uint64 CFG_TASK_MAX         <- 7;
+$const: uint64 CFG_EDGE_BASE        <- 8;     # base chunks of the edge pool (1024 edges each)
+$const: uint64 CFG_EDGE_MAX         <- 9;
+$const: uint64 CFG_OVF_BASE         <- 10;    # base chunks of the overflow pool (256 nodes each)
+$const: uint64 CFG_OVF_MAX          <- 11;
+$const: uint64 CFG_BUDGET_BYTES     <- 12;    # budget granted by the controller
+$const: uint64 CFG_HEADROOM_PERMILLE <- 13;   # part of the budget that growth must leave free
+$const: uint64 CFG_HIGH_WM          <- 14;    # fill (per mille) that starts growth
+$const: uint64 CFG_LOW_WM           <- 15;    # fill (per mille) below which shrinking may start
+$const: uint64 CFG_WORKERS_ACTIVE   <- 16;
+$const: uint64 CFG_COUNT            <- 17;
+
+$const: uint64 SEG_CAP    <- 256;
+$const: uint64 SEG_MASK   <- 255;
+$const: uint64 SEG_SHIFT  <- 8;
+$const: uint64 SEG_TABLE  <- 256;     # segment table entries per lane
+$const: uint64 SEG_BYTES  <- 16384;   # 256 slots of 64 bytes
+$const: uint64 RC_IDS     <- 1024;
+$const: uint64 SEG_RETIRING <- 0x8000000000000000;
+
+$const: int64 R_NO_SEGMENT <- 18;
+$const: int64 R_DUPLICATE  <- 20;     # the request joined an equal one that is already queued
+$const: int64 R_BUDGET     <- 19;
+# free registry slots used for the budget rules (proposed, owner confirmation pending: ExecEngineError has E9458, E9459 free; the unified compute band E9929 on)
+$const: int64 E_EXEC_BUDGET_EXHAUSTED <- 9458;
+$const: int64 E_EXEC_BAD_CONFIG       <- 9459;
+$const: int64 E_UC_GROWTH_DENIED      <- 9929;
+$const: int64 E_UC_PRESSURE           <- 9930;
+$const: int64 E_UC_SHRINK_BUSY        <- 9931;
+
+$var: Arr[uint64:32] cfg;
+$var: uint64 last_error;
+$var: uint64 cfg_ready;
+$var: uint64 bud_limit;
+$var: uint64 bud_used;
+$var: uint64 bud_peak;
+$var: uint64 bud_denied;
+$var: uint64 bud_grants;
+$var: uint64 bud_returns;
+$var: uint64 bud_pressure;        # 0 none, 1 soft (no proactive growth, rate limiter throttled), 2 hard (no growth, idle chunks released), 3 critical (fallback asked)
+$var: uint64 bud_denied_tick;
+$var: uint64 bud_grown_bytes;
+$var: uint64 bud_shrunk_bytes;
+
+$fn: cfg_default() -> void {
+    cfg[CFG_INITIAL_SEGMENTS] <- 1; cfg[CFG_MAX_SLOTS_LANE] <- 65536; cfg[CFG_HEADROOM_SEGMENTS] <- 1; cfg[CFG_GROW_STEP] <- 1; cfg[CFG_SHRINK_STEP] <- 1;
+    cfg[CFG_HYSTERESIS_TICKS] <- 10; cfg[CFG_TASK_BASE] <- 1; cfg[CFG_TASK_MAX] <- 256; cfg[CFG_EDGE_BASE] <- 1; cfg[CFG_EDGE_MAX] <- 256;
+    cfg[CFG_OVF_BASE] <- 1; cfg[CFG_OVF_MAX] <- 120; cfg[CFG_BUDGET_BYTES] <- 33554432; cfg[CFG_HEADROOM_PERMILLE] <- 100;
+    cfg[CFG_HIGH_WM] <- 850; cfg[CFG_LOW_WM] <- 400; cfg[CFG_WORKERS_ACTIVE] <- 1;
+}
+# COMPUTE: sets one key (validated; a bad value leaves the key as it was and sets last_error to the bad configuration code)
+$fn: pl_config_set(key: uint64, value: uint64) -> int64 {
+    $if (key >= CFG_COUNT) { last_error <- E_EXEC_BAD_CONFIG as uint64; $ret R_BAD_ARG; }
+    $var: bool ok <- true;
+    $if (key == CFG_INITIAL_SEGMENTS && (value < 1 || value > SEG_TABLE / 2)) { ok <- false; }
+    $if (key == CFG_MAX_SLOTS_LANE && (value < SEG_CAP * 2 || value > SEG_CAP * SEG_TABLE || value % SEG_CAP != 0)) { ok <- false; }
+    $if (key == CFG_HEADROOM_SEGMENTS && value > 16) { ok <- false; }
+    $if ((key == CFG_GROW_STEP || key == CFG_SHRINK_STEP) && (value < 1 || value > 16)) { ok <- false; }
+    $if ((key == CFG_TASK_BASE || key == CFG_EDGE_BASE || key == CFG_OVF_BASE) && (value < 1 || value > 64)) { ok <- false; }
+    $if ((key == CFG_TASK_MAX || key == CFG_EDGE_MAX) && (value < 1 || value > 256)) { ok <- false; }
+    $if (key == CFG_OVF_MAX && (value < 1 || value > 120)) { ok <- false; }
+    $if (key == CFG_HEADROOM_PERMILLE && value > 500) { ok <- false; }
+    $if ((key == CFG_HIGH_WM || key == CFG_LOW_WM) && (value == 0 || value > 1000)) { ok <- false; }
+    $if (key == CFG_HIGH_WM && value <= cfg[CFG_LOW_WM]) { ok <- false; }
+    $if (key == CFG_LOW_WM && value >= cfg[CFG_HIGH_WM]) { ok <- false; }
+    $if (key == CFG_WORKERS_ACTIVE && (value < 1 || value > 64)) { ok <- false; }
+    $if (!ok) { last_error <- E_EXEC_BAD_CONFIG as uint64; $ret R_BAD_ARG; }
+    cfg[key] <- value;
+    $if (key == CFG_BUDGET_BYTES) { bud_limit <- value; }
+    $ret R_OK;
+}
+
+# ---- the budget ----
+
+# COMPUTE: may the footprint grow by bytes (no side effect)
+$fn: pl_can_grow(bytes: uint64) -> bool {
+    $if (bud_pressure >= 2) { $ret false; }
+    $var: uint64 lim <- bud_limit;
+    $var: uint64 keep <- lim * cfg[CFG_HEADROOM_PERMILLE] / 1000;
+    $if (bytes + __atomic_load64__((&bud_used) as ptr) + keep > lim) { $ret false; }
+    $ret true;
+}
+# the grant: one compare-and-swap loop on the used counter; a denial is counted and raises the backpressure seen by the rate limiter
+$fn: bud_grant(bytes: uint64, forced: bool) -> bool {
+    $var: uint64 tries <- 0;
+    $while (tries < 64) {
+        $var: uint64 u <- __atomic_load64__((&bud_used) as ptr);
+        $if (!forced) {
+            $if (bud_pressure >= 2 || bytes + u + bud_limit * cfg[CFG_HEADROOM_PERMILLE] / 1000 > bud_limit) {
+                __atomic_add64__((&bud_denied) as ptr, 1);
+                bud_denied_tick <- bud_denied_tick + 1;
+                $ret false;
+            }
+        }
+        $if (__atomic_cas64__((&bud_used) as ptr, u, u + bytes) == u) {
+            $if (u + bytes > bud_peak) { bud_peak <- u + bytes; }
+            bud_grants <- bud_grants + 1;
+            bud_grown_bytes <- bud_grown_bytes + bytes;
+            $ret true;
+        }
+        tries <- tries + 1;
+    }
+    $ret false;
+}
+$fn: bud_return(bytes: uint64) -> void {
+    $var: uint64 tries <- 0;
+    $while (tries < 64) {
+        $var: uint64 u <- __atomic_load64__((&bud_used) as ptr);
+        $var: uint64 nu <- 0;
+        $if (u > bytes) { nu <- u - bytes; }
+        $if (__atomic_cas64__((&bud_used) as ptr, u, nu) == u) { bud_returns <- bud_returns + 1; bud_shrunk_bytes <- bud_shrunk_bytes + bytes; $ret; }
+        tries <- tries + 1;
+    }
+}
+# hooks of the $vmem controller (called through the thin adapter by name): the budget it grants, the pressure it signals
+$fn: pl_set_budget(bytes: uint64) -> int64 { $ret pl_config_set(CFG_BUDGET_BYTES, bytes); }
+
+# ---- the chunk pools: bitmap allocators over rows of equal size, committed chunk by chunk; the lowest free row is taken first so that the top chunks empty out
+$const: uint64 POOL_TASK  <- 0;
+$const: uint64 POOL_EDGE  <- 1;
+$const: uint64 POOL_OVF   <- 2;
+$const: uint64 POOL_RCB     <- 3;       # routine control blocks (the scheduler module)
+$const: uint64 POOL_HANDLE  <- 4;       # handles
+$const: uint64 POOL_CHAN    <- 5;       # channels
+$const: uint64 POOL_WAITER  <- 6;       # waiter nodes of channels and selects
+$const: uint64 POOL_PACKET  <- 7;       # packet slots of the command routing
+$const: uint64 POOL_COUNT   <- 8;
+$const: uint64 PCH_ABSENT <- 0;
+$const: uint64 PCH_LIVE   <- 1;
+$const: uint64 PCH_RETIRING <- 2;
+
+$var: Arr[uint64:8] pool_rows;
+$var: Arr[uint64:8] pool_chunk_bytes;
+$var: Arr[uint64:8] pool_max_chunks;
+$var: Arr[uint64:8] pool_base_chunks;
+$var: Arr[uint64:8] pool_committed;
+$var: Arr[uint64:8] pool_grows;
+$var: Arr[uint64:8] pool_shrinks;
+$var: Arr[uint64:8] pool_denied;
+$var: Arr[uint64:8] pool_rows_live;
+$var: Arr[uint64:2048] pool_state;      # [pool * 256 + chunk]
+$var: Arr[uint64:2048] pool_live;
+$var: Arr[uint64:32768] pool_bits;      # [(pool * 256 + chunk) * 16 + word]
+
+$fn: pool_words(p: uint64) -> uint64 { $ret (pool_rows[p] + 63) / 64; }
+
+# COMPUTE (boot): installs the base chunks (forced against the budget: the base is the fixed cost)
+$fn: pool_boot(p: uint64, rows: uint64, chunk_bytes: uint64, base: uint64, max: uint64) -> void {
+    pool_rows[p] <- rows;
+    pool_hint[p] <- 0;
+    pool_chunk_bytes[p] <- chunk_bytes;
+    pool_base_chunks[p] <- base;
+    pool_max_chunks[p] <- max;
+    $var: uint64 c <- 0;
+    $while (c < base) {
+        pool_state[p * 256 + c] <- PCH_LIVE;
+        pool_committed[p] <- pool_committed[p] + 1;
+        bud_grant(chunk_bytes, true);
+        c <- c + 1;
+    }
+}
+$fn: lowest_zero_bit(x: uint64) -> uint64 {
+    $var: uint64 b <- 0;
+    $while (b < 64 && (x & (1 <&s b)) != 0) { b <- b + 1; }
+    $ret b;
+}
+# takes a free row of chunk c (NIL when full); the live count is raised first, the chunk state is re-checked afterwards (a releasing chunk is left alone)
+$fn: pool_take_in_chunk(p: uint64, c: uint64) -> uint64 {
+    $var: uint64 key <- p * 256 + c;
+    $var: uint64 words <- pool_words(p);
+    $var: uint64 w <- 0;
+    $while (w < words) {
+        $var: uint64 tries <- 0;
+        $while (tries < 64) {
+            $var: uint64 x <- __atomic_load64__((&pool_bits[key * 16 + w]) as ptr);
+            $if (x == ATOMIC_MINUS_ONE) { $break; }
+            $var: uint64 b <- lowest_zero_bit(x);
+            $if (w * 64 + b >= pool_rows[p]) { $break; }
+            $if (__atomic_cas64__((&pool_bits[key * 16 + w]) as ptr, x, x | (1 <&s b)) == x) {
+                __atomic_add64__((&pool_live[key]) as ptr, 1);
+                $if (__atomic_load64__((&pool_state[key]) as ptr) != PCH_LIVE) {
+                    $var: uint64 tries2 <- 0;
+                    $while (tries2 < 64) {
+                        $var: uint64 y <- __atomic_load64__((&pool_bits[key * 16 + w]) as ptr);
+                        $if (__atomic_cas64__((&pool_bits[key * 16 + w]) as ptr, y, y & (~(1 <&s b))) == y) { $break; }
+                        tries2 <- tries2 + 1;
+                    }
+                    __atomic_add64__((&pool_live[key]) as ptr, ATOMIC_MINUS_ONE);
+                    $ret NIL;
+                }
+                __atomic_add64__((&pool_rows_live[p]) as ptr, 1);
+                $ret c * pool_rows[p] + w * 64 + b;
+            }
+            tries <- tries + 1;
+        }
+        w <- w + 1;
+    }
+    $ret NIL;
+}
+# COMPUTE: a free row; with may_grow a new chunk is installed when all installed chunks are full and the budget allows (an interrupt path passes false)
+$var: Arr[uint64:8] pool_hint;          # no chunk below it has a free row (lowered by a free, raised by an allocation that passed full chunks): the scan starts here
+$fn: pool_alloc(p: uint64, may_grow: bool) -> uint64 {
+    $var: uint64 lim <- pool_max_chunks[p];
+    $var: uint64 pass <- 0;
+    $var: uint64 c <- pool_hint[p];
+    $while (pass < 2) {
+        $if (pass == 1) { c <- 0; }
+        $while (c < lim) {
+            $if (__atomic_load64__((&pool_state[p * 256 + c]) as ptr) == PCH_LIVE && __atomic_load64__((&pool_live[p * 256 + c]) as ptr) < pool_rows[p]) {
+                $var: uint64 r <- pool_take_in_chunk(p, c);
+                $if (r != NIL) { $if (c > pool_hint[p]) { pool_hint[p] <- c; } $ret r; }
+            }
+            c <- c + 1;
+        }
+        $if (pool_hint[p] == 0) { $break; }
+        pass <- pass + 1;
+    }
+    $if (!may_grow) { $ret NIL; }
+    c <- 0;
+    $while (c < lim) {
+        $if (__atomic_load64__((&pool_state[p * 256 + c]) as ptr) == PCH_ABSENT) {
+            $if (!bud_grant(pool_chunk_bytes[p], false)) { pool_denied[p] <- pool_denied[p] + 1; $ret NIL; }
+            $if (__atomic_cas64__((&pool_state[p * 256 + c]) as ptr, PCH_ABSENT, PCH_LIVE) == PCH_ABSENT) {
+                __atomic_add64__((&pool_committed[p]) as ptr, 1);
+                pool_grows[p] <- pool_grows[p] + 1;
+                $var: uint64 r2 <- pool_take_in_chunk(p, c);
+                $if (r2 != NIL) { $if (c > pool_hint[p]) { pool_hint[p] <- c; } $ret r2; }
+            } $else { bud_return(pool_chunk_bytes[p]); }
+        }
+        c <- c + 1;
+    }
+    pool_denied[p] <- pool_denied[p] + 1;
+    $ret NIL;
+}
+$fn: pool_free(p: uint64, row: uint64) -> void {
+    $if (p >= POOL_COUNT || pool_rows[p] == 0 || row == NIL || row >= pool_rows[p] * 256) { $ret; }
+    $var: uint64 c <- row / pool_rows[p];
+    $if (c < pool_hint[p]) { pool_hint[p] <- c; }
+    $var: uint64 key <- p * 256 + c;
+    $var: uint64 w <- (row % pool_rows[p]) / 64;
+    $var: uint64 b <- row % 64;
+    $var: uint64 tries <- 0;
+    $while (tries < 64) {
+        $var: uint64 x <- __atomic_load64__((&pool_bits[key * 16 + w]) as ptr);
+        $if ((x & (1 <&s b)) == 0) { $ret; }
+        $if (__atomic_cas64__((&pool_bits[key * 16 + w]) as ptr, x, x & (~(1 <&s b))) == x) {
+            __atomic_add64__((&pool_live[key]) as ptr, ATOMIC_MINUS_ONE);
+            __atomic_add64__((&pool_rows_live[p]) as ptr, ATOMIC_MINUS_ONE);
+            $ret;
+        }
+        tries <- tries + 1;
+    }
+}
+# ASYNC: releases up to max_chunks idle chunks above the base (empty chunks only; a chunk that an allocator touched meanwhile is restored); returns the number released
+$fn: pool_shrink(p: uint64, max_chunks: uint64) -> uint64 {
+    $var: uint64 done <- 0;
+    $var: uint64 c <- pool_max_chunks[p];
+    $while (c > pool_base_chunks[p] && done < max_chunks) {
+        c <- c - 1;
+        $var: uint64 key <- p * 256 + c;
+        $if (__atomic_load64__((&pool_state[key]) as ptr) == PCH_LIVE && __atomic_load64__((&pool_live[key]) as ptr) == 0) {
+            $if (__atomic_cas64__((&pool_state[key]) as ptr, PCH_LIVE, PCH_RETIRING) == PCH_LIVE) {
+                $if (__atomic_load64__((&pool_live[key]) as ptr) == 0) {
+                    __atomic_store64__((&pool_state[key]) as ptr, PCH_ABSENT);
+                    __atomic_add64__((&pool_committed[p]) as ptr, ATOMIC_MINUS_ONE);
+                    pool_shrinks[p] <- pool_shrinks[p] + 1;
+                    bud_return(pool_chunk_bytes[p]);
+                    done <- done + 1;
+                } $else { __atomic_store64__((&pool_state[key]) as ptr, PCH_LIVE); }
+            }
+        }
+    }
+    $ret done;
+}
+
+# ---- 4. the task table ----------------------------------------------------------------------------------------------------------------------
+# One row per waiting asynchronous task: the dependency counter (outstanding predecessors plus one guard until the task is submitted), the successor
+# list (a lock-free stack of edges; the head is DONE_MARK once the task completed, so an edge can never be added to a finished predecessor), the
+# state, the lane, the arrival ticket. The task that decrements the counter to zero makes the task ready: a counter, not a blocked thread.
+
+$const: uint64 TS_FREE       <- 0;
+$const: uint64 TS_NEW        <- 1;
+$const: uint64 TS_SUBMITTED  <- 2;     # the record is in a waitlist ring, not yet seen by the dispatcher
+$const: uint64 TS_ADMITTED   <- 3;     # seen by the dispatcher, waits for predecessors
+$const: uint64 TS_READY      <- 4;
+$const: uint64 TS_RUNNING    <- 5;
+$const: uint64 TS_DONE       <- 6;
+$const: uint64 TS_CANCELLED  <- 7;
+$const: uint64 TS_FAILED     <- 8;
+
+$const: uint64 TF_CONTINUE_ON_ERROR <- 1;
+$const: uint64 TF_NOT_CANCELABLE    <- 2;
+$const: uint64 TF_URGENT            <- 4;
+
+$var: Arr[uint64:65536] task_state;
+$var: Arr[uint64:65536] task_pending;
+$var: Arr[uint64:65536] task_succ;
+$var: Arr[uint64:65536] task_lane;
+$var: Arr[uint64:65536] task_ticket;
+$var: Arr[uint64:65536] task_payload;
+$var: Arr[uint64:65536] task_sig;
+$var: Arr[uint64:65536] task_gen;
+$var: Arr[uint64:65536] task_err;
+$var: Arr[uint64:65536] task_cause;
+$var: Arr[uint64:65536] task_flags;
+$var: Arr[uint64:65536] task_inbox_next;
+$var: Arr[uint64:65536] task_ready_tick;
+$var: Arr[uint64:65536] task_submit_tick;
+$var: Arr[uint64:65536] task_mark;
+$var: Arr[uint64:262144] edge_to;
+$var: Arr[uint64:262144] edge_next;
+$var: uint64 ticket_counter;
+$var: uint64 mark_stamp;
+$var: uint64 logical_tick;
+$var: uint64 live_tasks;
+
+$const: uint64 IR_FIRST_FREE  <- 0;      # ring ids are assigned by the other modules
+$var: Arr[uint64:65536] task_cancel_next;
+$var: uint64 cancel_head;
+
+$var: uint64 kernel_ready;
+
+# COMPUTE: the instruction id of a task row: generation in the high half, row in the low half
+$fn: instr_pack(gen: uint64, idx: uint64) -> uint64 { $ret (gen <&s 32) | idx; }
+$fn: instr_row(instr: uint64) -> uint64 {
+    $var: uint64 idx <- instr & 0xFFFFFFFF;
+    $if (idx >= TASK_MAX) { $ret NIL; }
+    $if (task_gen[idx] != (instr >&s 32)) { $ret NIL; }
+    $if (task_state[idx] == TS_FREE) { $ret NIL; }
+    $ret idx;
+}
+$fn: task_state_cas(idx: uint64, from: uint64, to: uint64) -> bool {
+    $var: uint64 old <- __atomic_cas64__((&task_state[idx]) as ptr, from, to);
+    $ret old == from;
+}
+$fn: task_state_now(idx: uint64) -> uint64 { $ret __atomic_load64__((&task_state[idx]) as ptr); }
+$fn: task_pending_now(idx: uint64) -> uint64 { $ret __atomic_load64__((&task_pending[idx]) as ptr); }
+
+# COMPUTE (boot time): configuration defaults, the chunk pools with their base chunks, the gate ledger; idempotent. Nothing is installed beyond the base.
+$fn: kernel_boot_storage() -> int64 {
+    $if (kernel_ready == 1) { $ret R_OK; }
+    $if (cfg_ready == 0) { cfg_default(); cfg_ready <- 1; }
+    $if (bud_limit == 0) { bud_limit <- cfg[CFG_BUDGET_BYTES]; }
+    pool_boot(POOL_TASK, 256, 256 * 128, cfg[CFG_TASK_BASE], cfg[CFG_TASK_MAX]);
+    pool_boot(POOL_EDGE, 1024, 1024 * 16, cfg[CFG_EDGE_BASE], cfg[CFG_EDGE_MAX]);
+    pool_boot(POOL_OVF, 256, 256 * 64, cfg[CFG_OVF_BASE], cfg[CFG_OVF_MAX]);
+    gate_ledger_init();
+    ticket_counter <- 1;
+    gate_strict <- 1;
+    kernel_ready <- 1;
+    $ret R_OK;
+}
+
+# the logical clock; advanced by the interrupt cycle (ASYNC) and by tests; every aging and watchdog rule is a function of it
+$fn: kernel_tick() -> uint64 {
+    $ret __atomic_add64__((&logical_tick) as ptr, 1) + 1;
+}
+$fn: kernel_now() -> uint64 { $ret __atomic_load64__((&logical_tick) as ptr); }
+
+# COMPUTE: a new task, state NEW, counter 1 (the guard); returns the instruction id or NIL when the table is full
+$fn: task_new(lane: uint64, payload: uint64, sig: uint64, flags: uint64) -> uint64 {
+    $if (lane >= LANE_COUNT) { $ret NIL; }
+    $var: uint64 idx <- pool_alloc(POOL_TASK, true);
+    $if (idx == NIL) { $ret NIL; }
+    $var: uint64 gen <- task_gen[idx] + 1;
+    task_gen[idx] <- gen;
+    task_pending[idx] <- 1;
+    task_succ[idx] <- 0;
+    task_lane[idx] <- lane;
+    task_payload[idx] <- payload;
+    task_sig[idx] <- sig;
+    task_err[idx] <- 0;
+    task_cause[idx] <- 0;
+    task_flags[idx] <- flags;
+    task_inbox_next[idx] <- 0;
+    task_ready_tick[idx] <- 0;
+    task_submit_tick[idx] <- 0;
+    task_ticket[idx] <- __atomic_add64__((&ticket_counter) as ptr, 1);
+    __atomic_store64__((&task_state[idx]) as ptr, TS_NEW);
+    __atomic_add64__((&live_tasks) as ptr, 1);
+    $ret instr_pack(gen, idx);
+}
+
+# COMPUTE: gives a finished row back (the generation makes stale instruction ids fail instr_row)
+$fn: task_release(idx: uint64) -> void {
+    __atomic_store64__((&task_state[idx]) as ptr, TS_FREE);
+    __atomic_add64__((&live_tasks) as ptr, ATOMIC_MINUS_ONE);
+    pool_free(POOL_TASK, idx);
+}
+# reap: the owner has read the result of a finished task (done, failed or cancelled) and gives the row back
+$fn: pipe_reap(instr: uint64) -> int64 {
+    $var: uint64 idx <- instr_row(instr);
+    $if (idx == NIL) { $ret R_NO_TASK; }
+    $var: uint64 s <- task_state_now(idx);
+    $if (s != TS_DONE && s != TS_FAILED && s != TS_CANCELLED) { $ret R_BAD_STATE; }
+    task_release(idx);
+    $ret R_OK;
+}
+
+$fn: edge_alloc() -> uint64 { $ret pool_alloc(POOL_EDGE, true); }
+# the rows that can hold a task: scans of the task table stop at the end of the highest installed chunk
+$fn: task_rows_limit() -> uint64 {
+    $var: uint64 c <- pool_max_chunks[POOL_TASK];
+    $while (c > 0) {
+        c <- c - 1;
+        $if (pool_state[POOL_TASK * 256 + c] != PCH_ABSENT) { $ret (c + 1) * pool_rows[POOL_TASK]; }
+    }
+    $ret 0;
+}
+
+# is task `target` reachable from `start` along successor edges (iterative depth first search with a stamp, no recursion)
+$var: Arr[uint64:65536] dfs_stack;
+$fn: task_reaches(start: uint64, target: uint64) -> bool {
+    $if (start == target) { $ret true; }
+    mark_stamp <- mark_stamp + 1;
+    $var: uint64 sp <- 0;
+    dfs_stack[0] <- start;
+    sp <- 1;
+    task_mark[start] <- mark_stamp;
+    $while (sp > 0) {
+        sp <- sp - 1;
+        $var: uint64 t <- dfs_stack[sp];
+        $var: uint64 e <- __atomic_load64__((&task_succ[t]) as ptr);
+        $while (e != 0 && e != DONE_MARK) {
+            $var: uint64 s <- edge_to[e - 1];
+            $if (s == target) { $ret true; }
+            $if (task_mark[s] != mark_stamp && sp < TASK_MAX) { task_mark[s] <- mark_stamp; dfs_stack[sp] <- s; sp <- sp + 1; }
+            e <- edge_next[e - 1];
+        }
+    }
+    $ret false;
+}
+
+# COMPUTE: the edge pred -> succ (succ waits for pred). Only before succ is submitted. A cycle is refused (E9915 class, R_CYCLE) at once; a predecessor
+# that already finished adds nothing (R_DONE_ALREADY), and when it finished with an error the successor is marked to be cancelled by that error.
+$fn: pipe_add_dep(pred_instr: uint64, succ_instr: uint64) -> int64 {
+    $var: uint64 p <- instr_row(pred_instr);
+    $var: uint64 s <- instr_row(succ_instr);
+    $if (p == NIL || s == NIL) { $ret R_NO_TASK; }
+    $if (task_state_now(s) != TS_NEW) { $ret R_BAD_STATE; }
+    $if (p == s) { $ret R_CYCLE; }
+    $if (task_reaches(s, p)) { $ret R_CYCLE; }
+    $var: uint64 e <- edge_alloc();
+    $if (e == NIL) { $ret R_CAPACITY; }
+    __atomic_add64__((&task_pending[s]) as ptr, 1);
+    edge_to[e] <- s;
+    $var: uint64 tries <- 0;
+    $while (tries < 4096) {
+        $var: uint64 head <- __atomic_load64__((&task_succ[p]) as ptr);
+        $if (head == DONE_MARK) {
+            __atomic_add64__((&task_pending[s]) as ptr, ATOMIC_MINUS_ONE);
+            pool_free(POOL_EDGE, e);
+            $var: uint64 ps <- task_state_now(p);
+            $if ((ps == TS_FAILED || ps == TS_CANCELLED) && (task_flags[s] & TF_CONTINUE_ON_ERROR) == 0) {
+                task_err[s] <- E_UC_CANCELLED as uint64;
+                task_cause[s] <- task_err[p];
+            }
+            $ret R_DONE_ALREADY;
+        }
+        edge_next[e] <- head;
+        $if (__atomic_cas64__((&task_succ[p]) as ptr, head, e + 1) == head) { $ret R_OK; }
+        tries <- tries + 1;
+    }
+    $ret R_BUSY;
+}
+
+# ready inbox of a lane: a lock-free stack that the lane dispatcher empties with one exchange (no pop side, so no ABA)
+$var: Arr[uint64:4] inbox_head;
+$fn: ready_push(idx: uint64) -> void {
+    $var: uint64 lane <- task_lane[idx];
+    task_ready_tick[idx] <- kernel_now();
+    $var: uint64 tries <- 0;
+    $while (tries < 1000000) {
+        $var: uint64 head <- __atomic_load64__((&inbox_head[lane]) as ptr);
+        task_inbox_next[idx] <- head;
+        $if (__atomic_cas64__((&inbox_head[lane]) as ptr, head, idx + 1) == head) { $ret; }
+        tries <- tries + 1;
+    }
+}
+# the cancellation work stack: tasks that were cancelled and whose dependents still have to be released (lock-free push, one exchange to take all; no ABA)
+$fn: cancel_push(t: uint64) -> void {
+    $var: uint64 tries <- 0;
+    $while (tries < 1000000) {
+        $var: uint64 head <- __atomic_load64__((&cancel_head) as ptr);
+        task_cancel_next[t] <- head;
+        $if (__atomic_cas64__((&cancel_head) as ptr, head, t + 1) == head) { $ret; }
+        tries <- tries + 1;
+    }
+}
+
+# a predecessor finished: decrement every successor, the one that reaches zero is made ready (the state CAS decides who does it, exactly once);
+# with an error, every successor that did not opt for continue_on_error is cancelled by that error and its own successors follow (work ring, no recursion)
+$fn: release_one(idx: uint64) -> void {
+    $var: uint64 err <- task_err[idx];
+    $var: uint64 e <- __atomic_xchg64__((&task_succ[idx]) as ptr, DONE_MARK);
+    $while (e != 0 && e != DONE_MARK) {
+        $var: uint64 s <- edge_to[e - 1];
+        $var: uint64 nx <- edge_next[e - 1];
+        pool_free(POOL_EDGE, e - 1);
+        $var: uint64 old <- __atomic_add64__((&task_pending[s]) as ptr, ATOMIC_MINUS_ONE);
+        $if (err != 0 && (task_flags[s] & TF_CONTINUE_ON_ERROR) == 0) {
+            $if (task_err[s] == 0) { task_err[s] <- E_UC_CANCELLED as uint64; task_cause[s] <- err; }
+        }
+        $if (old == 1) {
+            $if (task_err[s] != 0 && (task_flags[s] & TF_NOT_CANCELABLE) == 0) {
+                $var: bool c1 <- task_state_cas(s, TS_ADMITTED, TS_CANCELLED);
+                $var: bool c2 <- c1;
+                $if (!c1) { c2 <- task_state_cas(s, TS_NEW, TS_CANCELLED); }
+                $if (c2) { cancel_push(s); }
+            } $else {
+                $if (task_state_cas(s, TS_ADMITTED, TS_READY)) { ready_push(s); }
+            }
+        }
+        e <- nx;
+    }
+}
+$fn: release_dependents(idx: uint64) -> void {
+    release_one(idx);
+    $var: uint64 h <- __atomic_xchg64__((&cancel_head) as ptr, 0);
+    $while (h != 0) {
+        $var: uint64 t <- h - 1;
+        h <- task_cancel_next[t];
+        release_one(t);
+        $if (h == 0) { h <- __atomic_xchg64__((&cancel_head) as ptr, 0); }
+    }
+}
+
+# GATE-free COMPUTE: the task finished with error code err (0 = success). Allowed from RUNNING or READY (synchronous completion); a second completion is
+# refused (R_BAD_STATE), which makes completion idempotent per instruction id.
+$fn: pipe_complete(instr: uint64, err: uint64) -> int64 {
+    $var: uint64 idx <- instr_row(instr);
+    $if (idx == NIL) { $ret R_NO_TASK; }
+    $var: uint64 target <- TS_DONE;
+    $if (err != 0) { target <- TS_FAILED; }
+    task_err[idx] <- err;
+    $var: bool ok <- task_state_cas(idx, TS_RUNNING, target);
+    $if (!ok) { ok <- task_state_cas(idx, TS_READY, target); }
+    $if (!ok) { $ret R_BAD_STATE; }
+    release_dependents(idx);
+    $ret R_OK;
+}
+# an explicit cancellation request: a task that did not start is cancelled and its dependents with it
+$fn: pipe_cancel(instr: uint64) -> int64 {
+    $var: uint64 idx <- instr_row(instr);
+    $if (idx == NIL) { $ret R_NO_TASK; }
+    $if ((task_flags[idx] & TF_NOT_CANCELABLE) != 0) { $ret R_DENIED; }
+    task_err[idx] <- E_UC_CANCELLED as uint64;
+    $var: bool ok <- task_state_cas(idx, TS_NEW, TS_CANCELLED);
+    $if (!ok) { ok <- task_state_cas(idx, TS_SUBMITTED, TS_CANCELLED); }
+    $if (!ok) { ok <- task_state_cas(idx, TS_ADMITTED, TS_CANCELLED); }
+    $if (!ok) { ok <- task_state_cas(idx, TS_READY, TS_CANCELLED); }
+    $if (!ok) { $ret R_BAD_STATE; }
+    release_dependents(idx);
+    $ret R_OK;
+}
+
+# ---- 5. the waitlist -------------------------------------------------------------------------------------------------------------------------
+# One ring per lane. A record is claimed with one compare-and-swap of the packed word {epoch:16, position:48} (the GATE_SLOT_CLAIM gate; the epoch is odd
+# while the ring is frozen, so a claim and a freeze are atomic against each other), filled with ordinary stores and published by one store of the slot
+# sequence. The dispatcher (bottom half, one consumer per lane) admits published records into the task table, moves ready tasks into per lane heaps ordered by
+# arrival ticket (first come among the ready ones: a head that waits for predecessors never blocks ready successors) and recycles the slot.
+
+$struct: WSlot {
+    uint64 seq; uint64 trace; uint64 instr; uint64 payload; uint64 order_sig; uint64 ticket;
+    uint32 pending; uint8 lane; uint8 flags; uint16 tag; uint64 reserved;
+}
+
+$var: Arr[WSlot:262144] wslots;
+$var: Arr[uint64:9] wenq;     # four pairs of 16 bytes and one word to reach the alignment
+$var: Arr[uint64:4] wdeq;
+$var: Arr[uint64:4] scan_busy;
+$var: uint64 waitlist_ready;
+$var: uint64 enq_total;
+$var: uint64 diverted_total;
+$var: uint64 frozen_refusals;
+
+$struct: ClaimSnap { uint64 word; uint64 pos; uint64 epoch; int64 status; }
+
+# the lanes are chains of segments: a lane is a table of segment entries (tag = segment number plus one, chunk id plus one); a position names its segment, its
+# slot is the position inside the chunk. A producer that finds its segment missing installs it (not on an interrupt path), the dispatcher retires segments that
+# were consumed completely, and the proactive growth keeps headroom segments ahead of the claim position. Slot sequences are stamped with the positions of
+# the segment when it is installed, so a slot of a retired segment can never be confused with a live one (the sequence compare is the guard, as in the plain ring).
+$var: Arr[uint64:1024] rseg;
+$var: Arr[uint64:16] rc_bits;
+$var: Arr[uint64:4] seg_installed;
+$var: Arr[uint64:4] seg_peak;
+$var: Arr[uint64:4] seg_installs;
+$var: Arr[uint64:4] seg_retires;
+$var: Arr[uint64:4] seg_released_idle;
+$var: Arr[uint64:4] growth_wanted;
+$var: Arr[uint64:4] idle_ticks;
+$var: Arr[uint64:4] last_enq_seen;
+$var: uint64 ring_retiring_marker;
+
+$fn: rc_alloc() -> uint64 {
+    $var: uint64 w <- 0;
+    $while (w < 16) {
+        $var: uint64 tries <- 0;
+        $while (tries < 64) {
+            $var: uint64 x <- __atomic_load64__((&rc_bits[w]) as ptr);
+            $if (x == ATOMIC_MINUS_ONE) { $break; }
+            $var: uint64 b <- lowest_zero_bit(x);
+            $if (__atomic_cas64__((&rc_bits[w]) as ptr, x, x | (1 <&s b)) == x) { $ret w * 64 + b; }
+            tries <- tries + 1;
+        }
+        w <- w + 1;
+    }
+    $ret NIL;
+}
+$fn: rc_free(id: uint64) -> void {
+    $var: uint64 w <- id / 64;
+    $var: uint64 b <- id % 64;
+    $var: uint64 tries <- 0;
+    $while (tries < 64) {
+        $var: uint64 x <- __atomic_load64__((&rc_bits[w]) as ptr);
+        $if (__atomic_cas64__((&rc_bits[w]) as ptr, x, x & (~(1 <&s b))) == x) { $ret; }
+        tries <- tries + 1;
+    }
+}
+$fn: seg_entry(lane: uint64, k: uint64) -> uint64 { $ret __atomic_load64__((&rseg[lane * SEG_TABLE + (k & (SEG_TABLE - 1))]) as ptr); }
+# the slot array index of a position, or NIL when its segment is not installed
+$fn: seg_slot(lane: uint64, pos: uint64) -> uint64 {
+    $var: uint64 k <- pos >&s SEG_SHIFT;
+    $var: uint64 e <- seg_entry(lane, k);
+    $if (e == 0 || (e >&s 16) != k + 1) { $ret NIL; }
+    $ret ((e & 0xFFFF) - 1) * SEG_CAP + (pos & SEG_MASK);
+}
+# install segment k of a lane: budget first (a denial is the backpressure signal), a chunk, the sequence stamps, then one compare-and-swap that publishes the entry
+$fn: seg_install(lane: uint64, k: uint64) -> int64 {
+    $var: uint64 dk <- __atomic_load64__((&wdeq[lane]) as ptr) >&s SEG_SHIFT;
+    $if (k < dk) { $ret R_BAD_STATE; }
+    $if (k >= dk + cfg[CFG_MAX_SLOTS_LANE] / SEG_CAP) { $ret R_CAPACITY; }
+    $var: uint64 slot <- lane * SEG_TABLE + (k & (SEG_TABLE - 1));
+    $var: uint64 cur <- __atomic_load64__((&rseg[slot]) as ptr);
+    $if (cur != 0) {
+        $if ((cur >&s 16) == k + 1) { $ret R_OK; }
+        $ret R_BUSY;
+    }
+    $if (!bud_grant(SEG_BYTES, false)) { growth_wanted[lane] <- 1; $ret R_BUDGET; }
+    $var: uint64 ch <- rc_alloc();
+    $if (ch == NIL) { bud_return(SEG_BYTES); $ret R_CAPACITY; }
+    $var: uint64 i <- 0;
+    $while (i < SEG_CAP) { wslots[ch * SEG_CAP + i].seq <- k * SEG_CAP + i; i <- i + 1; }
+    $if (__atomic_cas64__((&rseg[slot]) as ptr, 0, ((k + 1) <&s 16) | (ch + 1)) != 0) {
+        rc_free(ch);
+        bud_return(SEG_BYTES);
+        $ret R_OK;
+    }
+    __atomic_add64__((&seg_installed[lane]) as ptr, 1);
+    seg_installs[lane] <- seg_installs[lane] + 1;
+    $if (seg_installed[lane] > seg_peak[lane]) { seg_peak[lane] <- seg_installed[lane]; }
+    growth_wanted[lane] <- 0;
+    $ret R_OK;
+}
+# retire a segment that the dispatcher consumed completely
+$fn: seg_retire(lane: uint64, k: uint64) -> void {
+    $var: uint64 slot <- lane * SEG_TABLE + (k & (SEG_TABLE - 1));
+    $var: uint64 e <- __atomic_load64__((&rseg[slot]) as ptr);
+    $if (e == 0 || (e >&s 16) != k + 1) { $ret; }
+    __atomic_store64__((&rseg[slot]) as ptr, 0);
+    rc_free((e & 0xFFFF) - 1);
+    bud_return(SEG_BYTES);
+    __atomic_add64__((&seg_installed[lane]) as ptr, ATOMIC_MINUS_ONE);
+    seg_retires[lane] <- seg_retires[lane] + 1;
+}
+# release an installed segment AHEAD of the claim position (idle shrink). Safe against producers: the entry is first made unusable (a lookup then fails), then the
+# claim position is read again; if it reached the segment meanwhile the entry is restored, otherwise the chunk is freed. A producer that read the old entry can
+# only be working on a position of an earlier segment, because a position inside this segment is claimed only after the position word crossed into it.
+$fn: seg_release_ahead(lane: uint64, k: uint64) -> bool {
+    $var: uint64 slot <- lane * SEG_TABLE + (k & (SEG_TABLE - 1));
+    $var: uint64 e <- __atomic_load64__((&rseg[slot]) as ptr);
+    $if (e == 0 || (e >&s 16) != k + 1) { $ret false; }
+    $if (__atomic_cas64__((&rseg[slot]) as ptr, e, SEG_RETIRING) != e) { $ret false; }
+    $var: uint64 pos <- slot_pos(lane);
+    $if ((pos >&s SEG_SHIFT) >= k) {
+        __atomic_store64__((&rseg[slot]) as ptr, e);
+        $ret false;
+    }
+    __atomic_store64__((&rseg[slot]) as ptr, 0);
+    rc_free((e & 0xFFFF) - 1);
+    bud_return(SEG_BYTES);
+    __atomic_add64__((&seg_installed[lane]) as ptr, ATOMIC_MINUS_ONE);
+    seg_released_idle[lane] <- seg_released_idle[lane] + 1;
+    $ret true;
+}
+
+# COMPUTE (boot time): the base segments of every lane (forced against the budget: the base is the fixed cost)
+$fn: waitlist_boot() -> int64 {
+    $if (waitlist_ready == 1) { $ret R_OK; }
+    $if (kernel_ready == 0) { kernel_boot_storage(); }
+    $var: uint64 lane <- 0;
+    $while (lane < LANE_COUNT) {
+        slot_set(lane, 0, 0);
+        wdeq[lane] <- 0;
+        inbox_head[lane] <- 0;
+        $var: uint64 k <- 0;
+        $while (k < cfg[CFG_INITIAL_SEGMENTS]) {
+            $var: uint64 ch <- rc_alloc();
+            $var: uint64 i <- 0;
+            $while (i < SEG_CAP) { wslots[ch * SEG_CAP + i].seq <- k * SEG_CAP + i; i <- i + 1; }
+            rseg[lane * SEG_TABLE + k] <- ((k + 1) <&s 16) | (ch + 1);
+            bud_grant(SEG_BYTES, true);
+            seg_installed[lane] <- seg_installed[lane] + 1;
+            seg_peak[lane] <- seg_installed[lane];
+            k <- k + 1;
+        }
+        lane <- lane + 1;
+    }
+    waitlist_ready <- 1;
+    $ret R_OK;
+}
+
+# ---- the enqueue gate word of a lane: epoch and position, changed together by ONE atomic step, the 16-byte compare-and-swap (lock cmpxchg16b on x86-64, ldaxp and stlxp on
+# ARM64): position in the low word, epoch in the high word (odd epoch = frozen). These functions are the only place that knows how the pair is stored. The pair must be 16-byte
+# aligned: the array has room for one more word and the pair of a lane starts at the first aligned word.
+$fn: word_pos(w: uint64) -> uint64 { $ret w & POS_MASK; }
+$fn: word_epoch(w: uint64) -> uint64 { $ret w >&s EPOCH_SHIFT; }
+$fn: word_pack(epoch: uint64, pos: uint64) -> uint64 { $ret (epoch <&s EPOCH_SHIFT) | (pos & POS_MASK); }
+$fn: slot_ptr(lane: uint64) -> ptr {
+    $var: uint64 base <- (&wenq[0]) as uint64;
+    $var: uint64 skip <- 0;
+    $if ((base & 15) != 0) { skip <- 1; }
+    $ret (&wenq[skip + lane * 2]) as ptr;
+}
+$struct: SlotView { uint64 epoch; uint64 pos; }
+$fn: slot_view(lane: uint64) -> SlotView {
+    $var: Arr[uint64:2] t;
+    __atomic_load128__(slot_ptr(lane), (&t) as ptr);
+    $var: SlotView v;
+    v.pos <- t[0]; v.epoch <- t[1];
+    $ret v;
+}
+$fn: slot_pos(lane: uint64) -> uint64 { $var: SlotView v <- slot_view(lane); $ret v.pos; }
+$fn: slot_epoch(lane: uint64) -> uint64 { $var: SlotView v <- slot_view(lane); $ret v.epoch; }
+$fn: slot_set(lane: uint64, epoch: uint64, pos: uint64) -> void { __atomic_store128__(slot_ptr(lane), pos, epoch); }
+# compare-and-swap of the pair: true when (epoch, pos) was (e0, p0) and is now (e1, p1)
+$fn: slot_cas(lane: uint64, e0: uint64, p0: uint64, e1: uint64, p1: uint64) -> bool {
+    $ret __atomic_cas128__(slot_ptr(lane), p0, e0, p1, e1);
+}
+
+# the first half of a claim: read the packed word and the sequence of the slot that the position names (R_FROZEN, R_FULL, R_RETRY, R_OK)
+$fn: wl_claim_load(lane: uint64) -> ClaimSnap {
+    $var: ClaimSnap s;
+    $var: SlotView sv <- slot_view(lane);
+    $var: uint64 word <- 0;
+    $var: uint64 pos <- sv.pos;
+    $var: uint64 idx <- seg_slot(lane, pos);
+    s.word <- word;
+    s.pos <- pos;
+    s.epoch <- sv.epoch;
+    s.status <- R_OK;
+    $if ((s.epoch & 1) == 1) { s.status <- R_FROZEN; $ret s; }
+    $if (idx == NIL) { s.status <- R_NO_SEGMENT; $ret s; }
+    $var: uint64 seq <- __atomic_load64__((&wslots[idx].seq) as ptr);
+    $var: int64 dif <- (seq as int64) - (pos as int64);
+    $if (dif < 0) { s.status <- R_FULL; }
+    $if (dif > 0) { s.status <- R_RETRY; }
+    $ret s;
+}
+# the second half: THE GATE, one compare-and-swap that moves the position and keeps the epoch
+$fn: wl_claim_commit(lane: uint64, snap: ClaimSnap) -> int64 {
+    $if (slot_cas(lane, snap.epoch, snap.pos, snap.epoch, snap.pos + 1)) { $ret R_OK; }
+    $ret R_LOST;
+}
+# the claimed slot is ours alone: ordinary stores, then one store that makes it visible
+$fn: wl_publish(lane: uint64, pos: uint64, instr: uint64, payload: uint64, sig: uint64, ticket: uint64, pending: uint64, flags: uint64) -> void {
+    $var: uint64 idx <- seg_slot(lane, pos);
+    $if (idx == NIL) { $ret; }
+    wslots[idx].trace <- pos;
+    wslots[idx].instr <- instr;
+    wslots[idx].payload <- payload;
+    wslots[idx].order_sig <- sig;
+    wslots[idx].ticket <- ticket;
+    wslots[idx].pending <- pending as uint32;
+    wslots[idx].lane <- lane as uint8;
+    wslots[idx].flags <- flags as uint8;
+    __atomic_store64__((&wslots[idx].seq) as ptr, pos + 1);
+}
+
+# the overflow list: a lock-free stack of full records that could not enter a ring (full, frozen, contended); drained back in ticket order
+$var: Arr[uint64:32768] ovf_lane;
+$var: Arr[uint64:32768] ovf_instr;
+$var: Arr[uint64:32768] ovf_payload;
+$var: Arr[uint64:32768] ovf_sig;
+$var: Arr[uint64:32768] ovf_ticket;
+$var: Arr[uint64:32768] ovf_pending;
+$var: Arr[uint64:32768] ovf_flags;
+$var: Arr[uint64:32768] ovf_next;
+$var: Arr[uint64:32768] ovf_tmp;
+$var: uint64 ovf_head;
+
+$var: uint64 ovf_count;
+
+# overflow nodes: rows of the overflow pool (grown and released with the load) plus a small emergency reserve that is committed at boot and never released, so
+# the interrupt path can always divert a record without any growth
+$const: uint64 OVF_EMERG_BASE <- 30720;
+$const: uint64 OVF_EMERG_ROWS <- 64;
+$var: uint64 emg_bits;
+$var: uint64 emg_used_total;
+$fn: ovf_node_alloc(may_grow: bool) -> uint64 {
+    $var: uint64 n <- pool_alloc(POOL_OVF, may_grow);
+    $if (n != NIL) { $ret n; }
+    $var: uint64 tries <- 0;
+    $while (tries < 64) {
+        $var: uint64 x <- __atomic_load64__((&emg_bits) as ptr);
+        $if (x == ATOMIC_MINUS_ONE) { $ret NIL; }
+        $var: uint64 b <- lowest_zero_bit(x);
+        $if (__atomic_cas64__((&emg_bits) as ptr, x, x | (1 <&s b)) == x) { emg_used_total <- emg_used_total + 1; $ret OVF_EMERG_BASE + b; }
+        tries <- tries + 1;
+    }
+    $ret NIL;
+}
+$fn: ovf_node_free(n: uint64) -> void {
+    $if (n >= OVF_EMERG_BASE) {
+        $var: uint64 b <- n - OVF_EMERG_BASE;
+        $var: uint64 tries <- 0;
+        $while (tries < 64) {
+            $var: uint64 x <- __atomic_load64__((&emg_bits) as ptr);
+            $if (__atomic_cas64__((&emg_bits) as ptr, x, x & (~(1 <&s b))) == x) { $ret; }
+            tries <- tries + 1;
+        }
+        $ret;
+    }
+    pool_free(POOL_OVF, n);
+}
+$fn: ovf_push(lane: uint64, instr: uint64, payload: uint64, sig: uint64, ticket: uint64, pending: uint64, flags: uint64, may_grow: bool) -> int64 {
+    $var: uint64 n <- ovf_node_alloc(may_grow);
+    $if (n == NIL) { $ret R_CAPACITY; }
+    ovf_lane[n] <- lane;
+    ovf_instr[n] <- instr;
+    ovf_payload[n] <- payload;
+    ovf_sig[n] <- sig;
+    ovf_ticket[n] <- ticket;
+    ovf_pending[n] <- pending;
+    ovf_flags[n] <- flags;
+    $var: uint64 tries <- 0;
+    $while (tries < 1000000) {
+        $var: uint64 head <- __atomic_load64__((&ovf_head) as ptr);
+        ovf_next[n] <- head;
+        $if (__atomic_cas64__((&ovf_head) as ptr, head, n + 1) == head) {
+            __atomic_add64__((&ovf_count) as ptr, 1);
+            $ret R_OK;
+        }
+        tries <- tries + 1;
+    }
+    $ret R_BUSY;
+}
+
+# ENQUEUE (the sealed interface enqueue(slot, priority) is reserve plus publish; here as one step with the bounded retry rule R = CLAIM_ATTEMPTS):
+# returns R_OK when the record is in the ring, R_DIVERTED when it went to the overflow list (full, frozen or contended: never dropped),
+# R_CAPACITY when even the overflow list is exhausted (ERR_RING0_PIPELINE_CAPACITY_EXCEEDED)
+$fn: pipe_enqueue(lane: uint64, instr: uint64, payload: uint64, sig: uint64, ticket: uint64, pending: uint64, flags: uint64, isr: bool) -> int64 {
+    $if (lane >= LANE_COUNT) { $ret R_BAD_ARG; }
+    $var: uint64 attempt <- 0;
+    $var: int64 why <- R_BUSY;
+    $while (attempt < CLAIM_ATTEMPTS) {
+        $var: ClaimSnap s <- wl_claim_load(lane);
+        $if (s.status == R_FROZEN) { why <- R_FROZEN; frozen_refusals <- frozen_refusals + 1; $break; }
+        $if (s.status == R_FULL) { why <- R_FULL; $break; }
+        $if (s.status == R_NO_SEGMENT) {
+            # the segment of this position is not installed: an interrupt path never grows, it diverts and asks for growth; others install it
+            growth_wanted[lane] <- 1;
+            $if (isr) { why <- R_NO_SEGMENT; $break; }
+            $if (seg_install(lane, s.pos >&s SEG_SHIFT) == R_BUDGET) { why <- R_BUDGET; $break; }
+        }
+        $if (s.status == R_OK) {
+            $if (wl_claim_commit(lane, s) == R_OK) {
+                wl_publish(lane, s.pos, instr, payload, sig, ticket, pending, flags);
+                __atomic_add64__((&enq_total) as ptr, 1);
+                $ret R_OK;
+            }
+        }
+        attempt <- attempt + 1;
+    }
+    $var: int64 o <- ovf_push(lane, instr, payload, sig, ticket, pending, flags, !isr);
+    $if (o == R_OK) { __atomic_add64__((&diverted_total) as ptr, 1); $ret R_DIVERTED; }
+    $ret R_CAPACITY;
+}
+# the same with the gate ledger around the claim (worker w): the gate counts its memory operations against the budget
+$fn: pipe_enqueue_gated(w: uint64, lane: uint64, instr: uint64, payload: uint64, sig: uint64, ticket: uint64, pending: uint64, flags: uint64) -> int64 {
+    $if (gate_enter(w, GATE_SLOT_CLAIM) != R_OK) { $ret R_NESTED_GATE; }
+    gate_ops(w, 3);
+    $var: int64 r <- pipe_enqueue(lane, instr, payload, sig, ticket, pending, flags, false);
+    gate_ops(w, 1);
+    $if (r == R_OK) { gate_ops(w, 8); }
+    $var: int64 g <- gate_exit(w);
+    $if (g == R_OVER_BUDGET) { $ret R_OVER_BUDGET; }
+    $ret r;
+}
+
+# SUBMIT: a task becomes visible to the dispatcher. Drops the guard of the counter and enqueues the record (ticket = arrival order at submit).
+# SUBMIT from worker w with the slot claim wrapped in its gate (operation count recorded against the budget, nesting refused)
+$fn: pipe_submit_gated(w: uint64, instr: uint64) -> int64 {
+    $var: uint64 idx <- instr_row(instr);
+    $if (idx == NIL || w >= 64) { $ret R_NO_TASK; }
+    $if (!task_state_cas(idx, TS_NEW, TS_SUBMITTED)) { $ret R_BAD_STATE; }
+    task_ticket[idx] <- __atomic_add64__((&ticket_counter) as ptr, 1);
+    task_submit_tick[idx] <- kernel_now();
+    $var: uint64 old <- __atomic_add64__((&task_pending[idx]) as ptr, ATOMIC_MINUS_ONE);
+    $ret pipe_enqueue_gated(w, task_lane[idx], instr, task_payload[idx], task_sig[idx], task_ticket[idx], old - 1, task_flags[idx]);
+}
+$fn: pipe_submit_mode(instr: uint64, isr: bool) -> int64 {
+    $var: uint64 idx <- instr_row(instr);
+    $if (idx == NIL) { $ret R_NO_TASK; }
+    $if (!task_state_cas(idx, TS_NEW, TS_SUBMITTED)) { $ret R_BAD_STATE; }
+    task_ticket[idx] <- __atomic_add64__((&ticket_counter) as ptr, 1);
+    task_submit_tick[idx] <- kernel_now();
+    $var: uint64 old <- __atomic_add64__((&task_pending[idx]) as ptr, ATOMIC_MINUS_ONE);
+    $ret pipe_enqueue(task_lane[idx], instr, task_payload[idx], task_sig[idx], task_ticket[idx], old - 1, task_flags[idx], isr);
+}
+$fn: pipe_submit(instr: uint64) -> int64 { $ret pipe_submit_mode(instr, false); }
+# the submit of an interrupt top half: never grows anything, a full or missing segment diverts to the overflow list (emergency reserve) and asks for growth
+$fn: pipe_submit_isr(instr: uint64) -> int64 { $ret pipe_submit_mode(instr, true); }
+
+# ---- the ready heaps (one consumer: the dispatcher of the lane) ----
+$var: Arr[uint64:262144] hp_key;
+$var: Arr[uint64:262144] hp_task;
+$var: Arr[uint64:4] hp_n;
+
+$fn: heap_push(lane: uint64, key: uint64, task: uint64) -> void {
+    $var: uint64 base <- lane * TASK_MAX;
+    $var: uint64 i <- hp_n[lane];
+    hp_n[lane] <- i + 1;
+    $while (i > 0) {
+        $var: uint64 par <- (i - 1) / 2;
+        $if (hp_key[base + par] <= key) { $break; }
+        hp_key[base + i] <- hp_key[base + par];
+        hp_task[base + i] <- hp_task[base + par];
+        i <- par;
+    }
+    hp_key[base + i] <- key;
+    hp_task[base + i] <- task;
+}
+$fn: heap_top_task(lane: uint64) -> uint64 {
+    $if (hp_n[lane] == 0) { $ret NIL; }
+    $ret hp_task[lane * TASK_MAX];
+}
+$fn: heap_top_key(lane: uint64) -> uint64 {
+    $if (hp_n[lane] == 0) { $ret NIL; }
+    $ret hp_key[lane * TASK_MAX];
+}
+$fn: heap_pop(lane: uint64) -> uint64 {
+    $var: uint64 n <- hp_n[lane];
+    $if (n == 0) { $ret NIL; }
+    $var: uint64 base <- lane * TASK_MAX;
+    $var: uint64 top <- hp_task[base];
+    n <- n - 1;
+    hp_n[lane] <- n;
+    $if (n > 0) {
+        $var: uint64 key <- hp_key[base + n];
+        $var: uint64 tk <- hp_task[base + n];
+        $var: uint64 i <- 0;
+        $loop {
+            $var: uint64 c <- 2 * i + 1;
+            $if (c >= n) { $break; }
+            $if (c + 1 < n && hp_key[base + c + 1] < hp_key[base + c]) { c <- c + 1; }
+            $if (key <= hp_key[base + c]) { $break; }
+            hp_key[base + i] <- hp_key[base + c];
+            hp_task[base + i] <- hp_task[base + c];
+            i <- c;
+        }
+        hp_key[base + i] <- key;
+        hp_task[base + i] <- tk;
+    }
+    $ret top;
+}
+
+# ASYNC: moves the ready tasks that completions pushed into the lane inbox onto the heap of the lane
+$fn: inbox_drain(lane: uint64) -> uint64 {
+    $var: uint64 head <- __atomic_xchg64__((&inbox_head[lane]) as ptr, 0);
+    $var: uint64 n <- 0;
+    $while (head != 0) {
+        $var: uint64 t <- head - 1;
+        $var: uint64 nx <- task_inbox_next[t];
+        heap_push(lane, task_ticket[t], t);
+        n <- n + 1;
+        head <- nx;
+    }
+    $ret n;
+}
+
+# admission of one published record (bottom half): the task becomes ADMITTED; with no predecessors left it becomes READY at once; a task that carries a
+# propagated error is cancelled without running and releases its dependents with that error
+$fn: admit(instr: uint64) -> void {
+    $var: uint64 idx <- instr_row(instr);
+    $if (idx == NIL) { $ret; }
+    $if (!task_state_cas(idx, TS_SUBMITTED, TS_ADMITTED)) { $ret; }
+    $if (task_err[idx] != 0 && (task_flags[idx] & TF_NOT_CANCELABLE) == 0) {
+        $if (task_state_cas(idx, TS_ADMITTED, TS_CANCELLED)) { release_dependents(idx); }
+        $ret;
+    }
+    $if (task_pending_now(idx) == 0) {
+        $if (task_state_cas(idx, TS_ADMITTED, TS_READY)) { ready_push(idx); }
+    }
+}
+
+# ASYNC: the dispatcher of one lane reads up to budget published records from the ring; one consumer at a time (a second caller returns 0 at once)
+$fn: pipe_scan(lane: uint64, budget: uint64) -> uint64 {
+    $if (__atomic_cas64__((&scan_busy[lane]) as ptr, 0, 1) != 0) { $ret 0; }
+    $var: uint64 n <- 0;
+    $while (n < budget) {
+        $var: uint64 pos <- __atomic_load64__((&wdeq[lane]) as ptr);
+        $var: uint64 idx <- seg_slot(lane, pos);
+        $if (idx == NIL) { $break; }
+        $var: uint64 s <- __atomic_load64__((&wslots[idx].seq) as ptr);
+        $if (s != pos + 1) { $break; }
+        $var: uint64 instr <- wslots[idx].instr;
+        __atomic_store64__((&wslots[idx].seq) as ptr, pos + 1099511627776);
+        __atomic_store64__((&wdeq[lane]) as ptr, pos + 1);
+        $if (((pos + 1) & SEG_MASK) == 0) { seg_retire(lane, pos >&s SEG_SHIFT); }
+        admit(instr);
+        tap_record(lane, pos, instr);
+        n <- n + 1;
+    }
+    __atomic_store64__((&scan_busy[lane]) as ptr, 0);
+    $ret n;
+}
+
+# ASYNC: puts the overflow records back into the rings in ticket order; stops when the rings refuse (frozen or full); returns the number moved
+$fn: ovf_drain(budget: uint64) -> uint64 {
+    $var: uint64 head <- __atomic_xchg64__((&ovf_head) as ptr, 0);
+    $var: uint64 n <- 0;
+    $while (head != 0 && n < budget && n < OVF_MAX) {
+        ovf_tmp[n] <- head - 1;
+        head <- ovf_next[head - 1];
+        n <- n + 1;
+    }
+    $var: uint64 rest <- head;
+    # insertion sort by ticket (the list is nearly sorted already)
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: uint64 v <- ovf_tmp[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && ovf_ticket[ovf_tmp[j - 1]] > ovf_ticket[v]) { ovf_tmp[j] <- ovf_tmp[j - 1]; j <- j - 1; }
+        ovf_tmp[j] <- v;
+        i <- i + 1;
+    }
+    $var: uint64 moved <- 0;
+    $var: uint64 k <- 0;
+    $var: bool stuck <- false;
+    $while (k < n) {
+        $var: uint64 nd <- ovf_tmp[k];
+        $var: bool done <- false;
+        $if (!stuck) {
+            $var: ClaimSnap s <- wl_claim_load(ovf_lane[nd]);
+            $if (s.status == R_OK) {
+                $if (wl_claim_commit(ovf_lane[nd], s) == R_OK) {
+                    wl_publish(ovf_lane[nd], s.pos, ovf_instr[nd], ovf_payload[nd], ovf_sig[nd], ovf_ticket[nd], ovf_pending[nd], ovf_flags[nd]);
+                    __atomic_add64__((&enq_total) as ptr, 1);
+                    done <- true;
+                }
+            } $else { stuck <- true; }
+        }
+        $if (done) {
+            __atomic_add64__((&ovf_count) as ptr, ATOMIC_MINUS_ONE);
+            ovf_node_free(nd);
+            moved <- moved + 1;
+        } $else {
+            # keep it: push the node itself back (it keeps its ticket, so the next drain sorts it again)
+            $var: uint64 tries <- 0;
+            $while (tries < 1000000) {
+                $var: uint64 h2 <- __atomic_load64__((&ovf_head) as ptr);
+                ovf_next[nd] <- h2;
+                $if (__atomic_cas64__((&ovf_head) as ptr, h2, nd + 1) == h2) { $break; }
+                tries <- tries + 1;
+            }
+        }
+        k <- k + 1;
+    }
+    # nodes beyond the budget go back as well
+    $while (rest != 0) {
+        $var: uint64 nd2 <- rest - 1;
+        $var: uint64 nx <- ovf_next[nd2];
+        $var: uint64 tries2 <- 0;
+        $while (tries2 < 1000000) {
+            $var: uint64 h3 <- __atomic_load64__((&ovf_head) as ptr);
+            ovf_next[nd2] <- h3;
+            $if (__atomic_cas64__((&ovf_head) as ptr, h3, nd2 + 1) == h3) { $break; }
+            tries2 <- tries2 + 1;
+        }
+        rest <- nx;
+    }
+    $ret moved;
+}
+
+# COMPUTE: depth() of the sealed interface: published or claimed records not yet consumed, over all rings (relaxed loads)
+$fn: pipe_depth() -> uint64 {
+    $var: uint64 d <- 0;
+    $var: uint64 lane <- 0;
+    $while (lane < LANE_COUNT) {
+        d <- d + (slot_pos(lane) - __atomic_load64__((&wdeq[lane]) as ptr));
+        lane <- lane + 1;
+    }
+    $ret d;
+}
+$fn: pipe_depth_lane(lane: uint64) -> uint64 {
+    $ret slot_pos(lane) - __atomic_load64__((&wdeq[lane]) as ptr);
+}
+# everything that waits: ring records, overflow records and ready tasks
+$fn: pipe_depth_total() -> uint64 {
+    $var: uint64 d <- pipe_depth() + __atomic_load64__((&ovf_count) as ptr);
+    $var: uint64 lane <- 0;
+    $while (lane < LANE_COUNT) { d <- d + hp_n[lane]; lane <- lane + 1; }
+    $ret d;
+}
+
+# freeze(): every ring word gets the epoch with its low bit set, atomically against the claims; idempotent; returns the number of rings that changed
+$fn: pipe_freeze() -> uint64 {
+    $var: uint64 changed <- 0;
+    $var: uint64 lane <- 0;
+    $while (lane < LANE_COUNT) {
+        $var: uint64 tries <- 0;
+        $while (tries < 1000000) {
+            $var: uint64 e <- slot_epoch(lane);
+            $var: uint64 ps <- slot_pos(lane);
+            $if ((e & 1) == 1) { $break; }
+            $if (slot_cas(lane, e, ps, e + 1, ps)) { changed <- changed + 1; $break; }
+            tries <- tries + 1;
+        }
+        lane <- lane + 1;
+    }
+    $ret changed;
+}
+# thaw: the next even epoch; returns the number of rings that changed
+$fn: pipe_thaw() -> uint64 {
+    $var: uint64 changed <- 0;
+    $var: uint64 lane <- 0;
+    $while (lane < LANE_COUNT) {
+        $var: uint64 tries <- 0;
+        $while (tries < 1000000) {
+            $var: uint64 e <- slot_epoch(lane);
+            $var: uint64 ps <- slot_pos(lane);
+            $if ((e & 1) == 0) { $break; }
+            $if (slot_cas(lane, e, ps, e + 1, ps)) { changed <- changed + 1; $break; }
+            tries <- tries + 1;
+        }
+        lane <- lane + 1;
+    }
+    $ret changed;
+}
+$fn: pipe_is_frozen() -> bool {
+    $var: uint64 lane <- 0;
+    $while (lane < LANE_COUNT) {
+        $if ((slot_epoch(lane) & 1) == 1) { $ret true; }
+        lane <- lane + 1;
+    }
+    $ret false;
+}
+
+# ---- dequeue_next: strict lanes with bounded aging ----
+$var: uint64 starve_ticks;          # a ready task of a lower lane that waited longer than this is served once per tick ahead of higher lanes
+$var: uint64 promoted_at;
+$var: uint64 served_lane_count0;
+$var: Arr[uint64:4] served_per_lane;
+$var: Arr[uint64:4] wait_sum_ticks;
+$var: Arr[uint64:4] wait_max_ticks;
+
+$fn: lane_refill(lane: uint64) -> void {
+    inbox_drain(lane);
+    pipe_scan(lane, DISPATCH_BATCH);
+    inbox_drain(lane);
+}
+# takes the best ready task of the lane (smallest arrival ticket); skips tasks that were cancelled while they waited; marks the task RUNNING
+$fn: lane_take(lane: uint64) -> uint64 {
+    $while (hp_n[lane] > 0) {
+        $var: uint64 t <- heap_pop(lane);
+        $if (task_state_cas(t, TS_READY, TS_RUNNING)) {
+            $var: uint64 waited <- kernel_now() - task_ready_tick[t];
+            wait_sum_ticks[lane] <- wait_sum_ticks[lane] + waited;
+            $if (waited > wait_max_ticks[lane]) { wait_max_ticks[lane] <- waited; }
+            served_per_lane[lane] <- served_per_lane[lane] + 1;
+            $ret instr_pack(task_gen[t], t);
+        }
+    }
+    $ret NIL;
+}
+# ASYNC dequeue_next(): the instruction id of the next task to run, or NIL. Lanes in order (kernel, critical, standard, background); a lower lane whose
+# oldest ready task is older than starve_ticks is served first, once per logical tick, so no lane starves.
+$fn: pipe_dequeue_next() -> uint64 {
+    $var: uint64 lane <- 0;
+    $while (lane < LANE_COUNT) { lane_refill(lane); lane <- lane + 1; }
+    $var: uint64 now <- kernel_now();
+    $if (starve_ticks == 0) { starve_ticks <- 8; }
+    $if (promoted_at != now + 1) {
+        $var: uint64 l <- LANE_COUNT - 1;
+        $while (l > 0) {
+            $if (hp_n[l] > 0) {
+                $var: uint64 top <- heap_top_task(l);
+                $if (top != NIL && now - task_ready_tick[top] > starve_ticks) {
+                    promoted_at <- now + 1;
+                    $var: uint64 got <- lane_take(l);
+                    $if (got != NIL) { $ret got; }
+                }
+            }
+            l <- l - 1;
+        }
+    }
+    lane <- 0;
+    $while (lane < LANE_COUNT) {
+        $var: uint64 got2 <- lane_take(lane);
+        $if (got2 != NIL) { $ret got2; }
+        lane <- lane + 1;
+    }
+    $ret NIL;
+}
+$fn: pipe_has_ready() -> bool {
+    $var: uint64 lane <- 0;
+    $while (lane < LANE_COUNT) {
+        $if (hp_n[lane] > 0 || __atomic_load64__((&inbox_head[lane]) as ptr) != 0 || pipe_depth_lane(lane) > 0) { $ret true; }
+        lane <- lane + 1;
+    }
+    $ret false;
+}
+# a batch of up to max tasks for the worker rings (the workers rarely touch the heap); the ids are left in batch_out
+$var: Arr[uint64:64] batch_out;
+$fn: pipe_dequeue_batch(max: uint64) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 cap <- max;
+    $if (cap > DISPATCH_BATCH) { cap <- DISPATCH_BATCH; }
+    $while (n < cap) {
+        $var: uint64 t <- pipe_dequeue_next();
+        $if (t == NIL) { $break; }
+        batch_out[n] <- t;
+        n <- n + 1;
+    }
+    $ret n;
+}
+
+# ---- 6. the dependency cycle watchdog ---------------------------------------------------------------------------------------------------------
+# Iterative Tarjan over the tasks that wait (NEW, SUBMITTED, ADMITTED): nodes are waiting tasks, edges go from a predecessor to its successors. A component
+# with more than one task (or a self edge) is a dependency cycle. Report order is deterministic: the cycle whose smallest instruction id is smallest, members
+# sorted. The victim is the member of the lowest lane, then the youngest ticket; it is completed with the fence-cycle error. When every member is a task
+# that cannot be cancelled (kernel or critical lane, or flagged) the synchronous fallback is requested.
+
+$const: uint64 TARJAN_UNSEEN <- 0;
+$var: Arr[uint64:65536] tj_index;
+$var: Arr[uint64:65536] tj_low;
+$var: Arr[uint64:65536] tj_on;
+$var: Arr[uint64:65536] tj_stack;
+$var: Arr[uint64:65536] tj_cs_node;
+$var: Arr[uint64:65536] tj_cs_edge;
+$var: Arr[uint64:65536] cyc_members;
+$var: Arr[uint64:65536] cyc_tmp;
+$var: uint64 cyc_count;
+$var: uint64 cyc_victim;
+$var: uint64 cyc_found_total;
+$var: uint64 fallback_requested;
+$var: uint64 tj_clock;
+
+$fn: task_waits(idx: uint64) -> bool {
+    $var: uint64 s <- task_state_now(idx);
+    $ret s == TS_NEW || s == TS_SUBMITTED || s == TS_ADMITTED;
+}
+
+# test and fault injection hook (engine only): an edge without the cycle check
+$fn: pipe_inject_edge(pred_instr: uint64, succ_instr: uint64) -> int64 {
+    $var: uint64 p <- instr_row(pred_instr);
+    $var: uint64 s <- instr_row(succ_instr);
+    $if (p == NIL || s == NIL) { $ret R_NO_TASK; }
+    $var: uint64 e <- edge_alloc();
+    $if (e == NIL) { $ret R_CAPACITY; }
+    __atomic_add64__((&task_pending[s]) as ptr, 1);
+    edge_to[e] <- s;
+    edge_next[e] <- __atomic_load64__((&task_succ[p]) as ptr);
+    __atomic_store64__((&task_succ[p]) as ptr, e + 1);
+    $ret R_OK;
+}
+
+# one pass; returns 0 no cycle, 1 a victim was cancelled, 2 the fallback was requested; cyc_members (cyc_count of them) hold the reported cycle
+$fn: pipe_deadlock_scan() -> int64 {
+    $var: uint64 n <- task_rows_limit();
+    $var: uint64 i <- 0;
+    $while (i < n) { tj_index[i] <- 0; tj_on[i] <- 0; i <- i + 1; }
+    tj_clock <- 0;
+    cyc_count <- 0;
+    cyc_victim <- NIL;
+    $var: uint64 best_min <- NIL;
+    $var: uint64 root <- 0;
+    $while (root < n) {
+        $if (tj_index[root] == 0 && task_waits(root)) {
+            $var: uint64 csp <- 0;
+            $var: uint64 sp <- 0;
+            tj_clock <- tj_clock + 1;
+            tj_index[root] <- tj_clock;
+            tj_low[root] <- tj_clock;
+            tj_stack[sp] <- root; sp <- sp + 1; tj_on[root] <- 1;
+            tj_cs_node[csp] <- root;
+            tj_cs_edge[csp] <- __atomic_load64__((&task_succ[root]) as ptr);
+            csp <- csp + 1;
+            $while (csp > 0) {
+                $var: uint64 v <- tj_cs_node[csp - 1];
+                $var: uint64 e <- tj_cs_edge[csp - 1];
+                $if (e != 0 && e != DONE_MARK) {
+                    tj_cs_edge[csp - 1] <- edge_next[e - 1];
+                    $var: uint64 w <- edge_to[e - 1];
+                    $if (task_waits(w)) {
+                        $if (tj_index[w] == 0) {
+                            tj_clock <- tj_clock + 1;
+                            tj_index[w] <- tj_clock;
+                            tj_low[w] <- tj_clock;
+                            tj_stack[sp] <- w; sp <- sp + 1; tj_on[w] <- 1;
+                            tj_cs_node[csp] <- w;
+                            tj_cs_edge[csp] <- __atomic_load64__((&task_succ[w]) as ptr);
+                            csp <- csp + 1;
+                        } $else $if (tj_on[w] == 1) {
+                            $if (tj_index[w] < tj_low[v]) { tj_low[v] <- tj_index[w]; }
+                        }
+                    }
+                } $else {
+                    # all successors of v seen
+                    $if (tj_low[v] == tj_index[v]) {
+                        $var: uint64 m <- 0;
+                        $var: bool self_edge <- false;
+                        $var: bool more <- true;
+                        $while (more) {
+                            sp <- sp - 1;
+                            $var: uint64 x <- tj_stack[sp];
+                            tj_on[x] <- 0;
+                            cyc_tmp[m] <- x;
+                            m <- m + 1;
+                            $if (x == v) { more <- false; }
+                        }
+                        $if (m == 1) {
+                            $var: uint64 se <- __atomic_load64__((&task_succ[v]) as ptr);
+                            $while (se != 0 && se != DONE_MARK) { $if (edge_to[se - 1] == v) { self_edge <- true; } se <- edge_next[se - 1]; }
+                        }
+                        $if (m > 1 || self_edge) {
+                            # smallest instruction id of the component decides which cycle is reported
+                            $var: uint64 mn <- NIL;
+                            $var: uint64 q <- 0;
+                            $while (q < m) {
+                                $var: uint64 id <- instr_pack(task_gen[cyc_tmp[q]], cyc_tmp[q]);
+                                $if (id < mn) { mn <- id; }
+                                q <- q + 1;
+                            }
+                            $if (mn < best_min) {
+                                best_min <- mn;
+                                cyc_count <- m;
+                                q <- 0;
+                                $while (q < m) { cyc_members[q] <- instr_pack(task_gen[cyc_tmp[q]], cyc_tmp[q]); q <- q + 1; }
+                            }
+                        }
+                    }
+                    csp <- csp - 1;
+                    $if (csp > 0) {
+                        $var: uint64 par <- tj_cs_node[csp - 1];
+                        $if (tj_low[v] < tj_low[par]) { tj_low[par] <- tj_low[v]; }
+                    }
+                }
+            }
+        }
+        root <- root + 1;
+    }
+    $if (cyc_count == 0) { $ret 0; }
+    cyc_found_total <- cyc_found_total + 1;
+    # members sorted by instruction id (insertion sort)
+    $var: uint64 a <- 1;
+    $while (a < cyc_count) {
+        $var: uint64 val <- cyc_members[a];
+        $var: uint64 b <- a;
+        $while (b > 0 && cyc_members[b - 1] > val) { cyc_members[b] <- cyc_members[b - 1]; b <- b - 1; }
+        cyc_members[b] <- val;
+        a <- a + 1;
+    }
+    # victim: lowest lane (largest number), then youngest ticket (largest)
+    $var: uint64 vi <- NIL;
+    $var: uint64 k <- 0;
+    $while (k < cyc_count) {
+        $var: uint64 t <- cyc_members[k] & 0xFFFFFFFF;
+        $if ((task_flags[t] & TF_NOT_CANCELABLE) == 0 && task_lane[t] >= LANE_STANDARD) {
+            $if (vi == NIL || task_lane[t] > task_lane[vi] || (task_lane[t] == task_lane[vi] && task_ticket[t] > task_ticket[vi])) { vi <- t; }
+        }
+        k <- k + 1;
+    }
+    $if (vi == NIL) { fallback_requested <- 1; $ret 2; }
+    cyc_victim <- instr_pack(task_gen[vi], vi);
+    task_err[vi] <- E_UC_FENCE_CYCLE as uint64;
+    $var: bool c <- task_state_cas(vi, TS_ADMITTED, TS_CANCELLED);
+    $if (!c) { c <- task_state_cas(vi, TS_SUBMITTED, TS_CANCELLED); }
+    $if (!c) { c <- task_state_cas(vi, TS_NEW, TS_CANCELLED); }
+    $if (c) { release_dependents(vi); }
+    $ret 1;
+}
+
+# ---- 7. registry binding, the required singleton, privilege diagnostics, wire words ---------------------------------------------------------------
+$var: uint64 reg_bound;
+$var: uint64 reg_bind_attempts;
+$var: uint64 reg_alias_attempts;
+$const: uint64 REG_ID_PIPELINE <- 9;
+$const: uint64 DUNDER_INNER_LEN <- 8;            # the inner text "pipeline" has 8 characters
+
+# the places where a user mention can occur (dunder Section 5.2)
+$const: uint64 CTX_FUNCTION    <- 1;
+$const: uint64 CTX_CLASS       <- 2;
+$const: uint64 CTX_STRUCT      <- 3;
+$const: uint64 CTX_ALIAS       <- 4;
+$const: uint64 CTX_USAGE       <- 5;
+$const: uint64 CTX_EXPORT      <- 6;
+$const: uint64 CTX_LEGACY      <- 7;
+$const: uint64 PRIV_USER       <- 0;
+$const: uint64 PRIV_SUPERVISOR <- 1;
+$const: uint64 PRIV_RING0      <- 2;
+
+# the binding of the singleton by the engine at phase zero: once, from ring0 only
+$fn: registry_bind(priv: uint64) -> int64 {
+    reg_bind_attempts <- reg_bind_attempts + 1;
+    $if (priv != PRIV_RING0) { $ret E_DUNDER_USAGE; }
+    $if (__atomic_cas64__((&reg_bound) as ptr, 0, 1) != 0) { reg_alias_attempts <- reg_alias_attempts + 1; $ret E_DUNDER_DUPLICATE; }
+    $ret 0;
+}
+# the boot check: an image whose phase zero left the required dunder unbound fails with E0814
+$fn: registry_boot_check() -> int64 {
+    $if (__atomic_load64__((&reg_bound) as ptr) == 1) { $ret 0; }
+    $ret E_MISSING_REQUIRED;
+}
+# any mention by user code: which diagnostic applies (inside a function E0801, a class E0802, a struct or trait E0803, alias E0804, use in expressions E0808,
+# legacy dunder E0807, export ERR_MOD_501)
+$fn: dunder_user_diagnostic(ctx: uint64) -> int64 {
+    $if (ctx == CTX_FUNCTION) { $ret E_DUNDER_IN_FUNCTION; }
+    $if (ctx == CTX_CLASS) { $ret E_DUNDER_IN_CLASS; }
+    $if (ctx == CTX_STRUCT) { $ret E_DUNDER_IN_STRUCT; }
+    $if (ctx == CTX_ALIAS) { $ret E_DUNDER_DUPLICATE; }
+    $if (ctx == CTX_LEGACY) { $ret E_LEGACY_DUNDER; }
+    $if (ctx == CTX_EXPORT) { $ret E_MOD_EXPORT; }
+    $ret E_DUNDER_USAGE;
+}
+# inner text length limits of the registry classes: 12 (128-bit), 28 (256-bit), 60 (512-bit and global hard limit)
+$fn: dunder_length_check(len: uint64, bits: uint64) -> int64 {
+    $var: uint64 lim <- 60;
+    $if (bits == 128) { lim <- 12; }
+    $if (bits == 256) { lim <- 28; }
+    $if (len > lim || len > 60) { $ret E_DUNDER_LENGTH; }
+    $ret 0;
+}
+# the sealed interface of the engines is not reachable at a privilege below ring0 (the entry points check it; this is the check)
+$fn: engine_entry_allowed(priv: uint64) -> bool { $ret priv == PRIV_RING0; }
+
+# --- the unified wire word of the registry, classifier 0x03 (bits 63..56), header bits 55..32, id bits 31..0 ---
+$fn: wire_registry_pack(obj_kind: uint64, lifecycle: uint64, scope: uint64, width: uint64, det_seal: uint64, exec_class: uint64, bank: uint64, abi: uint64, id: uint64) -> uint64 {
+    $ret (3 <&s 56) | ((obj_kind & 7) <&s 53) | ((lifecycle & 7) <&s 50) | ((scope & 3) <&s 48) | ((width & 7) <&s 45) | ((det_seal & 7) <&s 42)
+        | ((exec_class & 3) <&s 40) | ((bank & 15) <&s 36) | ((abi & 15) <&s 32) | (id & 0xFFFFFFFF);
+}
+# field selectors: 0 classifier, 1 obj_kind, 2 lifecycle, 3 scope, 4 width, 5 det_seal, 6 exec_class, 7 bank, 8 abi, 9 id
+$fn: wire_registry_field(word: uint64, which: uint64) -> uint64 {
+    $if (which == 0) { $ret word >&s 56; }
+    $if (which == 1) { $ret (word >&s 53) & 7; }
+    $if (which == 2) { $ret (word >&s 50) & 7; }
+    $if (which == 3) { $ret (word >&s 48) & 3; }
+    $if (which == 4) { $ret (word >&s 45) & 7; }
+    $if (which == 5) { $ret (word >&s 42) & 7; }
+    $if (which == 6) { $ret (word >&s 40) & 3; }
+    $if (which == 7) { $ret (word >&s 36) & 15; }
+    $if (which == 8) { $ret (word >&s 32) & 15; }
+    $ret word & 0xFFFFFFFF;
+}
+# the word of the singleton itself: dunder object kind 1, ring0 scope, 128-bit class, execution class sync-gate (2), bank of the executor (7), id 9
+$fn: wire_registry_pipeline_word() -> uint64 { $ret wire_registry_pack(1, 0, 2, 1, 0, 2, 7, 1, REG_ID_PIPELINE); }
+
+# --- the fast control word, classifier 0x01: bits 55..32 header, bits 31..0 band or descriptor ---
+$const: uint64 CTRL_PIPELINE <- 4;      # CTRL_MASK bit 55 (value 4 in the 3 bit field)
+$const: uint64 CTRL_GOT      <- 2;
+$const: uint64 CTRL_VCTRL    <- 1;
+$const: uint64 ACT_NOP       <- 0;
+$const: uint64 ACT_DOORBELL  <- 1;
+$const: uint64 ACT_FREEZE    <- 2;
+$const: uint64 ACT_THAW      <- 3;
+$const: uint64 ACT_DRAIN     <- 4;
+$const: uint64 ACT_TICK      <- 5;
+$const: uint64 ACT_SNAPSHOT  <- 6;
+$const: uint64 EXEC_SINGLE   <- 0;
+$const: uint64 EXEC_SERIAL   <- 1;
+$const: uint64 EXEC_FANOUT   <- 2;
+$const: uint64 EXEC_WAVE     <- 3;
+
+$fn: wire_fast_pack(ctrl_mask: uint64, ring_dir: uint64, lane: uint64, sync_gate: uint64, event_class: uint64, exec_mode: uint64, action: uint64, batch_log2: uint64, epoch_tag: uint64, low: uint64) -> uint64 {
+    $ret (1 <&s 56) | ((ctrl_mask & 7) <&s 53) | ((ring_dir & 3) <&s 51) | ((lane & 3) <&s 49) | ((sync_gate & 1) <&s 48) | ((event_class & 7) <&s 45)
+        | ((exec_mode & 3) <&s 43) | ((action & 7) <&s 40) | ((batch_log2 & 31) <&s 35) | ((epoch_tag & 7) <&s 32) | (low & 0xFFFFFFFF);
+}
+# selectors: 0 classifier, 1 ctrl_mask, 2 ring_dir, 3 lane, 4 sync_gate, 5 event_class, 6 exec_mode, 7 action, 8 batch_log2, 9 epoch_tag, 10 low word
+$fn: wire_fast_field(word: uint64, which: uint64) -> uint64 {
+    $if (which == 0) { $ret word >&s 56; }
+    $if (which == 1) { $ret (word >&s 53) & 7; }
+    $if (which == 2) { $ret (word >&s 51) & 3; }
+    $if (which == 3) { $ret (word >&s 49) & 3; }
+    $if (which == 4) { $ret (word >&s 48) & 1; }
+    $if (which == 5) { $ret (word >&s 45) & 7; }
+    $if (which == 6) { $ret (word >&s 43) & 3; }
+    $if (which == 7) { $ret (word >&s 40) & 7; }
+    $if (which == 8) { $ret (word >&s 35) & 31; }
+    $if (which == 9) { $ret (word >&s 32) & 7; }
+    $ret word & 0xFFFFFFFF;
+}
+# the low word: bit 31 set = index of a wave batch descriptor in tier zero, else a band (bits 18..16) and a number (bits 15..0) of the signal/interrupt bands
+$fn: wire_fast_is_descriptor(word: uint64) -> bool { $ret (word & 0x80000000) != 0; }
+$fn: wire_fast_band(word: uint64) -> uint64 { $ret (word >&s 16) & 7; }
+# number of executions named by the batch scale: 2^exp for 0..30, 31 = descriptor or all in flight (0 here, the caller supplies the count)
+$fn: wire_fast_batch(word: uint64) -> uint64 {
+    $var: uint64 e <- wire_fast_field(word, 8);
+    $if (e >= 31) { $ret 0; }
+    $ret 1 <&s e;
+}
+
+# ---- 8. the supervisory state machine of the singleton ---------------------------------------------------------------------------------------
+# One active state, changed by one compare-and-swap (GATE_STATE_POINTER). Each state is its own struct (E4001 rule of the design).
+
+$struct: $state_pl_uninitialized   { $field: uint64 stamp; }
+$struct: $state_pl_booted          { $field: uint64 stamp; $field: uint64 rings; }
+$struct: $state_pl_running         { $field: uint64 stamp; $field: uint64 depth; }
+$struct: $state_pl_frozen          { $field: uint64 stamp; $field: uint64 epoch; }
+$struct: $state_pl_fallback        { $field: uint64 stamp; $field: uint64 fallback_epoch; $field: uint64 drained; $field: uint64 lock_step; }
+$struct: $state_pl_draining        { $field: uint64 stamp; $field: uint64 left; }
+$struct: $state_pl_stopped         { $field: uint64 stamp; }
+
+$const: uint64 PS_UNINIT   <- 0;
+$const: uint64 PS_BOOTED   <- 1;
+$const: uint64 PS_RUNNING  <- 2;
+$const: uint64 PS_FROZEN   <- 3;
+$const: uint64 PS_FALLBACK <- 4;
+$const: uint64 PS_DRAINING <- 5;
+$const: uint64 PS_STOPPED  <- 6;
+$const: uint64 PS_COUNT    <- 7;
+$const: uint64 EV_BOOT       <- 0;
+$const: uint64 EV_START      <- 1;
+$const: uint64 EV_FREEZE     <- 2;
+$const: uint64 EV_THAW       <- 3;
+$const: uint64 EV_FALLBACK   <- 4;
+$const: uint64 EV_STABILIZED <- 5;
+$const: uint64 EV_DRAIN      <- 6;
+$const: uint64 EV_STOP       <- 7;
+$const: uint64 EV_COUNT      <- 8;
+
+$var: uint64 fsm_state;
+$var: Arr[uint64:64] fsm_next;          # [state * EV_COUNT + event] = next state + 1, 0 = illegal
+$var: uint64 fsm_illegal;
+$var: uint64 fsm_changes;
+
+$fn: fsm_edge(from: uint64, ev: uint64, to: uint64) -> void { fsm_next[from * EV_COUNT + ev] <- to + 1; }
+$fn: fsm_boot() -> void {
+    fsm_edge(PS_UNINIT, EV_BOOT, PS_BOOTED);
+    fsm_edge(PS_BOOTED, EV_START, PS_RUNNING);
+    fsm_edge(PS_RUNNING, EV_FREEZE, PS_FROZEN);
+    fsm_edge(PS_FROZEN, EV_THAW, PS_RUNNING);
+    fsm_edge(PS_RUNNING, EV_FALLBACK, PS_FALLBACK);
+    fsm_edge(PS_FROZEN, EV_FALLBACK, PS_FALLBACK);
+    fsm_edge(PS_FALLBACK, EV_STABILIZED, PS_RUNNING);
+    fsm_edge(PS_RUNNING, EV_DRAIN, PS_DRAINING);
+    fsm_edge(PS_FROZEN, EV_DRAIN, PS_DRAINING);
+    fsm_edge(PS_FALLBACK, EV_DRAIN, PS_DRAINING);
+    fsm_edge(PS_DRAINING, EV_STOP, PS_STOPPED);
+}
+# GATE: fires an event; the active state changes by one compare-and-swap, an event that is illegal in the state is counted and refused
+$fn: fsm_fire(w: uint64, ev: uint64) -> int64 {
+    $if (ev >= EV_COUNT) { $ret R_BAD_ARG; }
+    gate_enter(w, GATE_STATE_POINTER);
+    $var: uint64 cur <- __atomic_load64__((&fsm_state) as ptr);
+    gate_ops(w, 1);
+    $var: uint64 nx <- fsm_next[cur * EV_COUNT + ev];
+    $if (nx == 0) { fsm_illegal <- fsm_illegal + 1; gate_exit(w); $ret R_BAD_STATE; }
+    gate_ops(w, 1);
+    $if (__atomic_cas64__((&fsm_state) as ptr, cur, nx - 1) != cur) { gate_exit(w); $ret R_LOST; }
+    fsm_changes <- fsm_changes + 1;
+    gate_exit(w);
+    $ret R_OK;
+}
+$fn: fsm_now() -> uint64 { $ret __atomic_load64__((&fsm_state) as ptr); }
+
+# ---- 9. the top half ------------------------------------------------------------------------------------------------------------------------
+# One ring per worker with one producer (the top half of that worker) and one consumer (its bottom half): a cache aligned SPSC ring in tier zero with no
+# allocation and no lock. The top half acknowledges the source, appends one record, and may make one parked task runnable through one waitlist
+# commit (GATE_SLOT_CLAIM class). A full ring counts a lost record and still acknowledges; consumers see gaps through the sequence number.
+# Vector map: 0x00..0x1F processor traps, 0x20..0xEF user and device vectors, 0xF0..0xFE engine reserved, 0xFA disparity of the voting engine.
+
+$const: uint64 WORKERS_MAX   <- 64;
+$const: uint64 TH_CAP        <- 256;
+$const: uint64 TH_MASK       <- 255;
+$const: uint64 VEC_COUNT     <- 256;
+$const: uint64 VEC_TRAP_LAST <- 31;
+$const: uint64 VEC_ENGINE_FIRST <- 240;
+$const: uint64 VEC_ENGINE_LAST  <- 254;
+$const: uint64 VF_TRAP       <- 1;       # synchronous, caused by the executing instruction: never deferred
+$const: uint64 VF_ENGINE     <- 2;       # engine reserved vector
+$const: uint64 VF_REGISTERED <- 128;
+
+$var: Arr[uint64:65536] th_vec;
+$var: Arr[uint64:65536] th_status;
+$var: Arr[uint64:65536] th_seq;
+$var: Arr[uint64:64] th_head;
+$var: Arr[uint64:64] th_tail;
+$var: Arr[uint64:64] th_lost;
+$var: Arr[uint64:64] th_seqno;
+$var: Arr[uint64:64] th_acked;
+$var: Arr[uint64:64] th_attached;
+$var: Arr[uint64:256] irq_handler;
+$var: Arr[uint64:256] irq_bh;
+$var: Arr[uint64:256] irq_tier;
+$var: Arr[uint64:256] irq_flags;
+$var: Arr[uint64:256] irq_unregistered_hits;
+$var: Arr[uint64:64] virt_depth;
+$var: Arr[uint64:256] virt_pending;       # per worker 4 words = 256 vector bits
+$var: Arr[uint64:64] virt_unbalanced;
+$var: Arr[uint64:256] storm_count;
+$var: Arr[uint64:256] storm_masked;
+$var: uint64 storm_limit;                  # records of one vector per logical tick before the vector is masked
+$var: uint64 storm_trips;
+$var: uint64 storm_masked_ticks;
+$var: uint64 storm_fallback_after;
+
+# COMPUTE: registers a vector; engine vectors only with the engine flag; double registration refused
+$fn: irq_register(vector: uint64, handler: uint64, bh: uint64, tier: uint64, flags: uint64) -> int64 {
+    $if (vector >= VEC_COUNT) { $ret R_BAD_ARG; }
+    $if (vector >= VEC_ENGINE_FIRST && vector <= VEC_ENGINE_LAST && (flags & VF_ENGINE) == 0) { $ret R_DENIED; }
+    $if (vector <= VEC_TRAP_LAST && (flags & VF_TRAP) == 0) { $ret R_DENIED; }
+    $if ((irq_flags[vector] & VF_REGISTERED) != 0) { $ret R_BAD_STATE; }
+    irq_handler[vector] <- handler;
+    irq_bh[vector] <- bh;
+    irq_tier[vector] <- tier;
+    irq_flags[vector] <- flags | VF_REGISTERED;
+    $ret R_OK;
+}
+$fn: irq_unregister(vector: uint64) -> void { irq_flags[vector] <- 0; irq_handler[vector] <- 0; irq_bh[vector] <- 0; }
+
+$fn: th_depth(w: uint64) -> uint64 { $ret th_tail[w] - th_head[w]; }
+
+# the append of the top half proper (called inside the ack gate): returns R_OK, R_FULL (lost counted)
+$fn: th_put(w: uint64, vector: uint64, status: uint64) -> int64 {
+    $var: uint64 t <- th_tail[w];
+    $var: uint64 h <- __atomic_load64__((&th_head[w]) as ptr);
+    $if (t - h >= TH_CAP) { th_lost[w] <- th_lost[w] + 1; $ret R_FULL; }
+    $var: uint64 idx <- w * TH_CAP + (t & TH_MASK);
+    th_vec[idx] <- vector;
+    th_status[idx] <- status;
+    th_seqno[w] <- th_seqno[w] + 1;
+    th_seq[idx] <- th_seqno[w];
+    __atomic_store64__((&th_tail[w]) as ptr, t + 1);
+    $ret R_OK;
+}
+
+# GATE (ISR ack): acknowledges the vector and appends. A vector that the storm breaker masked is acknowledged and counted but not appended; a non trap vector
+# arriving while the worker holds the virtual mask is remembered in the pending bits and delivered at the matching enable.
+$fn: th_append(w: uint64, vector: uint64, status: uint64) -> int64 {
+    $if (w >= WORKERS_MAX || vector >= VEC_COUNT) { $ret R_BAD_ARG; }
+    $if (th_attached[w] == 0) { $ret R_BAD_STATE; }
+    $if (gate_enter(w, GATE_ISR_ACK) != R_OK) { $ret R_NESTED_GATE; }
+    th_acked[w] <- th_acked[w] + 1;
+    gate_ops(w, 2);
+    $var: int64 r <- R_OK;
+    $var: uint64 fl <- irq_flags[vector];
+    $if ((fl & VF_TRAP) == 0 && virt_depth[w] > 0) {
+        virt_pending[w * 4 + (vector >&s 6)] <- virt_pending[w * 4 + (vector >&s 6)] | (1 <&s (vector & 63));
+        gate_ops(w, 2);
+        r <- R_RETRY;
+    } $else {
+        storm_count[vector] <- storm_count[vector] + 1;
+        $if (storm_masked[vector] == 1) { r <- R_DENIED; }
+        $else $if (storm_limit != 0 && storm_count[vector] > storm_limit) {
+            storm_masked[vector] <- 1;
+            storm_trips <- storm_trips + 1;
+            r <- R_DENIED;
+        } $else {
+            gate_ops(w, 6);
+            r <- th_put(w, vector, status);
+        }
+    }
+    gate_exit(w);
+    $ret r;
+}
+# the top half that also wakes a parked task: after the ack gate closed, one waitlist commit of a task that was created in advance
+$fn: th_append_wake(w: uint64, vector: uint64, status: uint64, instr: uint64) -> int64 {
+    $var: int64 r <- th_append(w, vector, status);
+    $if (instr != NIL) {
+        $var: int64 s <- pipe_submit_isr(instr);
+        $if (s != R_OK && s != R_DIVERTED) { $ret s; }
+    }
+    $ret r;
+}
+
+# bottom half outputs of the drain: the continuation each record resolved to
+$var: Arr[uint64:1024] bh_vec;
+$var: Arr[uint64:1024] bh_id;
+$var: Arr[uint64:1024] bh_status;
+$var: Arr[uint64:1024] bh_tier;
+$var: Arr[uint64:1024] bh_seqno;
+$var: Arr[uint64:64] bh_gap_seen;
+
+# ASYNC: drains up to budget records of worker w (one consumer), resolves each through the vector table; an unregistered vector is counted
+# (ERR_INTR_UNREGISTERED_VECTOR); the continuations are left in bh_* and their number returned. A sequence gap (lost records) is counted in bh_gap_seen.
+$fn: th_drain(w: uint64, budget: uint64) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 cap <- budget;
+    $if (cap > 1024) { cap <- 1024; }
+    $while (n < cap) {
+        $var: uint64 h <- th_head[w];
+        $var: uint64 t <- __atomic_load64__((&th_tail[w]) as ptr);
+        $if (h == t) { $break; }
+        $var: uint64 idx <- w * TH_CAP + (h & TH_MASK);
+        $var: uint64 v <- th_vec[idx];
+        $var: uint64 sq <- th_seq[idx];
+        $if (n > 0 && sq != bh_seqno[n - 1] + 1) { bh_gap_seen[w] <- bh_gap_seen[w] + 1; }
+        __atomic_store64__((&th_head[w]) as ptr, h + 1);
+        $if ((irq_flags[v] & VF_REGISTERED) == 0) {
+            irq_unregistered_hits[v] <- irq_unregistered_hits[v] + 1;
+        } $else {
+            bh_vec[n] <- v;
+            bh_id[n] <- irq_bh[v];
+            bh_status[n] <- th_status[idx];
+            bh_tier[n] <- irq_tier[v];
+            bh_seqno[n] <- sq;
+            n <- n + 1;
+        }
+    }
+    $ret n;
+}
+
+# virtual interrupt mask of a worker: disable nests, enable at depth zero delivers the deferred vectors in vector order (traps are never deferred)
+$fn: irq_disable(w: uint64) -> uint64 { virt_depth[w] <- virt_depth[w] + 1; $ret virt_depth[w]; }
+$fn: irq_enable(w: uint64) -> uint64 {
+    $if (virt_depth[w] == 0) { virt_unbalanced[w] <- virt_unbalanced[w] + 1; $ret 0; }
+    virt_depth[w] <- virt_depth[w] - 1;
+    $if (virt_depth[w] > 0) { $ret 0; }
+    $var: uint64 delivered <- 0;
+    $var: uint64 word <- 0;
+    $while (word < 4) {
+        $var: uint64 bits <- virt_pending[w * 4 + word];
+        virt_pending[w * 4 + word] <- 0;
+        $var: uint64 b <- 0;
+        $while (b < 64) {
+            $if ((bits & (1 <&s b)) != 0) { th_append(w, word * 64 + b, 0); delivered <- delivered + 1; }
+            b <- b + 1;
+        }
+        word <- word + 1;
+    }
+    $ret delivered;
+}
+# at routine exit: a region left open is the error ERR_PROC_CRITICAL_SECTION_UNBALANCED (reported as true here)
+$fn: irq_region_unbalanced(w: uint64) -> bool { $ret virt_depth[w] != 0; }
+
+# ASYNC (interrupt cycle): resets the storm counters; a masked vector is released when no worker ring still holds records of it; sustained masking over
+# storm_fallback_after consecutive ticks asks for the synchronous fallback (returns 1 in that case)
+$fn: storm_tick() -> uint64 {
+    $var: uint64 masked <- 0;
+    $var: uint64 v <- 0;
+    $while (v < VEC_COUNT) {
+        storm_count[v] <- 0;
+        $if (storm_masked[v] == 1) {
+            $var: bool pending <- false;
+            $var: uint64 w <- 0;
+            $while (w < WORKERS_MAX && !pending) {
+                $var: uint64 h <- th_head[w];
+                $var: uint64 t <- th_tail[w];
+                $while (h != t && !pending) {
+                    $if (th_vec[w * TH_CAP + (h & TH_MASK)] == v) { pending <- true; }
+                    h <- h + 1;
+                }
+                w <- w + 1;
+            }
+            $if (!pending) { storm_masked[v] <- 0; } $else { masked <- masked + 1; }
+        }
+        v <- v + 1;
+    }
+    $if (masked > 0) { storm_masked_ticks <- storm_masked_ticks + 1; } $else { storm_masked_ticks <- 0; }
+    $if (storm_fallback_after != 0 && storm_masked_ticks >= storm_fallback_after) { fallback_requested <- 1; $ret 1; }
+    $ret 0;
+}
+
+# the interrupt cycle table: {period in ticks, lane}; cycle_tick(now) leaves the ids that are due in cycle_due and returns their number; the handlers that belong to
+# this module run inline (rate limiter refill, storm window, watchdog), the others are dispatched by their owners as nano routines on the named lane
+$const: uint64 CH_RATE_REFILL   <- 1;
+$const: uint64 CH_TELEMETRY     <- 2;
+$const: uint64 CH_AUTOSCALE     <- 3;
+$const: uint64 CH_SPEC_VALIDATE <- 4;
+$const: uint64 CH_TIMER_WHEEL   <- 5;
+$const: uint64 CH_EPOCH_ADVANCE <- 6;
+$const: uint64 CH_CLONE_CONTROL <- 7;
+$const: uint64 CH_PRESSURE      <- 8;
+$const: uint64 CH_CHECKPOINT    <- 9;
+$const: uint64 CH_GOT_ROTATION  <- 10;
+$const: uint64 CH_ECC_SCRUB     <- 11;
+$const: uint64 CH_MAPS_AUDIT    <- 12;
+$const: uint64 CH_STORM_WINDOW  <- 13;
+$const: uint64 CH_WATCHDOG      <- 14;
+$const: uint64 CH_SIZING        <- 15;
+$const: uint64 CH_COUNT         <- 16;
+$var: Arr[uint64:16] cycle_period;
+$var: Arr[uint64:16] cycle_lane;
+$var: Arr[uint64:16] cycle_last;
+$var: Arr[uint64:16] cycle_runs;
+$var: Arr[uint64:16] cycle_due;
+$var: uint64 cycle_ready;
+
+$fn: cycle_set(id: uint64, period: uint64, lane: uint64) -> void { cycle_period[id] <- period; cycle_lane[id] <- lane; cycle_last[id] <- 0; }
+# COMPUTE (boot): the defaults of the design (tick 10 ms): refill, telemetry, autoscale, validation, wheel, epoch, clone every tick; pressure sample 100 ticks (1 s),
+# checkpoint 25 (250 ms), offset rotation 5 (50 ms), scrub 10 (100 ms), maps audit 100, storm window 100, watchdog 5
+$fn: cycle_boot() -> void {
+    cycle_set(CH_RATE_REFILL, 1, LANE_STANDARD);   cycle_set(CH_TELEMETRY, 1, LANE_BACKGROUND); cycle_set(CH_AUTOSCALE, 1, LANE_STANDARD);
+    cycle_set(CH_SPEC_VALIDATE, 1, LANE_STANDARD); cycle_set(CH_TIMER_WHEEL, 1, LANE_STANDARD); cycle_set(CH_EPOCH_ADVANCE, 1, LANE_BACKGROUND);
+    cycle_set(CH_CLONE_CONTROL, 1, LANE_BACKGROUND); cycle_set(CH_PRESSURE, 100, LANE_BACKGROUND); cycle_set(CH_CHECKPOINT, 25, LANE_BACKGROUND);
+    cycle_set(CH_GOT_ROTATION, 5, LANE_STANDARD);  cycle_set(CH_ECC_SCRUB, 10, LANE_BACKGROUND); cycle_set(CH_MAPS_AUDIT, 100, LANE_BACKGROUND);
+    cycle_set(CH_STORM_WINDOW, 100, LANE_BACKGROUND); cycle_set(CH_WATCHDOG, 5, LANE_BACKGROUND); cycle_set(CH_SIZING, 1, LANE_BACKGROUND);
+    cycle_ready <- 1;
+}
+$fn: cycle_tick(now: uint64) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 id <- 1;
+    $while (id < CH_COUNT) {
+        $if (cycle_period[id] != 0 && now >= cycle_last[id] + cycle_period[id]) {
+            cycle_last[id] <- now;
+            cycle_runs[id] <- cycle_runs[id] + 1;
+            cycle_due[n] <- id;
+            n <- n + 1;
+        }
+        id <- id + 1;
+    }
+    $ret n;
+}
+
+# ---- 10. the rate limiter -----------------------------------------------------------------------------------------------------------------------
+# One token bucket per rate class; the state {milli tokens, last tick} is one packed 64-bit word updated with at most CLAIM_ATTEMPTS compare-and-swap attempts
+# (more contention counts as denied). Never blocks, never parks. A denied dispatch is not dropped: the caller diverts it to the waitlist (pipe_submit_limited).
+# effective rate = base * clamp(1 - max(bus, queue, pressure, thermal), 0.1, 1.0), all in per mille; a bus saturation above 920 denies.
+
+$const: uint64 RC_CPU_KERNEL <- 0;
+$const: uint64 RC_GPU_KERNEL <- 1;
+$const: uint64 RC_IO         <- 2;
+$const: uint64 RC_CRYPTO     <- 3;
+$const: uint64 RC_SPAWN      <- 4;
+$const: uint64 RC_COUNT      <- 5;
+$const: uint64 RL_BUS_DENY   <- 920;
+
+$var: Arr[uint64:8] rl_word;
+$var: Arr[uint64:8] rl_cap;
+$var: Arr[uint64:8] rl_rate;
+$var: Arr[uint64:8] rl_admitted;
+$var: Arr[uint64:8] rl_denied;
+$var: Arr[uint64:8] rl_diverted;
+$var: Arr[uint64:8] rl_throttle_div;     # 1 = normal, 2 = halved by backpressure or give-away
+$var: uint64 rl_bus;
+$var: uint64 rl_queue;
+$var: uint64 rl_pressure;
+$var: uint64 rl_thermal;
+$var: uint64 rl_last_reason;
+$var: uint64 rl_ready;
+
+$fn: rl_pack(milli: uint64, last: uint64) -> uint64 { $ret (milli <&s 32) | (last & 0xFFFFFFFF); }
+$fn: rl_set_class(c: uint64, cap: uint64, rate: uint64) -> void {
+    rl_cap[c] <- cap;
+    rl_rate[c] <- rate;
+    rl_throttle_div[c] <- 1;
+    rl_word[c] <- rl_pack(cap * 1000, 0);
+}
+# COMPUTE (boot): defaults
+$fn: rl_boot() -> void {
+    rl_set_class(RC_CPU_KERNEL, 256, 64);
+    rl_set_class(RC_GPU_KERNEL, 128, 32);
+    rl_set_class(RC_IO, 512, 128);
+    rl_set_class(RC_CRYPTO, 64, 16);
+    rl_set_class(RC_SPAWN, 1024, 256);
+    rl_ready <- 1;
+}
+# the fraction (per mille) of the base rate that is currently allowed
+$fn: rl_factor() -> uint64 {
+    $var: uint64 m <- rl_bus;
+    $if (rl_queue > m) { m <- rl_queue; }
+    $if (rl_pressure > m) { m <- rl_pressure; }
+    $if (rl_thermal > m) { m <- rl_thermal; }
+    $if (m > 900) { m <- 900; }
+    $ret 1000 - m;
+}
+$fn: rl_refill_value(milli: uint64, last: uint64, now: uint64, c: uint64) -> uint64 {
+    $if (now <= last) { $ret milli; }
+    $var: uint64 add <- (now - last) * rl_rate[c] * rl_factor() / rl_throttle_div[c];
+    $var: uint64 top <- rl_cap[c] * 1000;
+    $if (milli + add > top) { $ret top; }
+    $ret milli + add;
+}
+# COMPUTE: admit cost tokens of class c at logical time now (R_OK) or deny (R_DENIED, the reason in rl_last_reason: 1 bus saturated, 2 too few tokens, 3 contention)
+$const: uint64 RL_MAX_STREAK <- 256;
+$var: Arr[uint64:8] rl_streak;
+$fn: rl_note_denial(c: uint64) -> void {
+    rl_streak[c] <- rl_streak[c] + 1;
+    $if (rl_streak[c] == RL_MAX_STREAK) { last_error <- ERR_RATE_LIMITER_SATURATION as uint64; }
+}
+$fn: rl_try_admit(c: uint64, cost: uint64, now: uint64) -> int64 {
+    $if (c >= RC_COUNT) { $ret R_BAD_ARG; }
+    $if (rl_bus > RL_BUS_DENY) { rl_denied[c] <- rl_denied[c] + 1; rl_last_reason <- 1; rl_note_denial(c); $ret R_DENIED; }
+    $var: uint64 attempt <- 0;
+    $while (attempt < CLAIM_ATTEMPTS) {
+        $var: uint64 w <- __atomic_load64__((&rl_word[c]) as ptr);
+        $var: uint64 milli <- w >&s 32;
+        $var: uint64 last <- w & 0xFFFFFFFF;
+        $var: uint64 have <- rl_refill_value(milli, last, now, c);
+        $var: uint64 stamp <- last;
+        $if (now > last) { stamp <- now; }
+        $if (have < cost * 1000) {
+            rl_denied[c] <- rl_denied[c] + 1;
+            rl_last_reason <- 2;
+            rl_note_denial(c);
+            $ret R_DENIED;
+        }
+        $var: uint64 nw <- rl_pack(have - cost * 1000, stamp);
+        $if (__atomic_cas64__((&rl_word[c]) as ptr, w, nw) == w) { rl_admitted[c] <- rl_admitted[c] + 1; rl_streak[c] <- 0; $ret R_OK; }
+        attempt <- attempt + 1;
+    }
+    rl_denied[c] <- rl_denied[c] + 1;
+    rl_last_reason <- 3;
+    $ret R_DENIED;
+}
+# the tick refill of every class (interrupt cycle handler CH_RATE_REFILL)
+$fn: rl_refill_tick(now: uint64) -> void {
+    $var: uint64 c <- 0;
+    $while (c < RC_COUNT) {
+        $var: uint64 attempt <- 0;
+        $while (attempt < CLAIM_ATTEMPTS) {
+            $var: uint64 w <- __atomic_load64__((&rl_word[c]) as ptr);
+            $var: uint64 milli <- w >&s 32;
+            $var: uint64 last <- w & 0xFFFFFFFF;
+            $if (now <= last) { $break; }
+            $var: uint64 nw <- rl_pack(rl_refill_value(milli, last, now, c), now);
+            $if (__atomic_cas64__((&rl_word[c]) as ptr, w, nw) == w) { $break; }
+            attempt <- attempt + 1;
+        }
+        c <- c + 1;
+    }
+}
+$fn: rl_tokens(c: uint64) -> uint64 { $ret (__atomic_load64__((&rl_word[c]) as ptr) >&s 32) / 1000; }
+$fn: rl_halve(c: uint64) -> void { rl_throttle_div[c] <- 2; }
+$fn: rl_restore(c: uint64) -> void { rl_throttle_div[c] <- 1; }
+
+# SUBMIT with the rate limiter: an admitted task goes the normal way; a denied one is not blocked and not dropped, its record is diverted to the overflow list
+# (the waitlist takes it) and enters its ring when the dispatcher drains the overflow list
+$fn: pipe_submit_limited(instr: uint64, c: uint64, cost: uint64, now: uint64) -> int64 {
+    $var: uint64 idx <- instr_row(instr);
+    $if (idx == NIL) { $ret R_NO_TASK; }
+    $if (rl_try_admit(c, cost, now) == R_OK) { $ret pipe_submit(instr); }
+    $if (!task_state_cas(idx, TS_NEW, TS_SUBMITTED)) { $ret R_BAD_STATE; }
+    task_ticket[idx] <- __atomic_add64__((&ticket_counter) as ptr, 1);
+    task_submit_tick[idx] <- kernel_now();
+    $var: uint64 old <- __atomic_add64__((&task_pending[idx]) as ptr, ATOMIC_MINUS_ONE);
+    $var: int64 o <- ovf_push(task_lane[idx], instr, task_payload[idx], task_sig[idx], task_ticket[idx], old - 1, task_flags[idx], true);
+    $if (o != R_OK) { $ret R_CAPACITY; }
+    rl_diverted[c] <- rl_diverted[c] + 1;
+    __atomic_add64__((&diverted_total) as ptr, 1);
+    $ret R_DIVERTED;
+}
+
+# ---- 11. telemetry snapshots (debugger, inspector, benchmark hooks; read only, never disturbs the scheduler) ----------------------------------------
+$struct: PipeSnapshot {
+    uint64 depth_ring; uint64 depth_total; uint64 overflow; uint64 ready_total; uint64 live; uint64 enq_total; uint64 diverted_total;
+    uint64 frozen; uint64 epoch_kernel; uint64 tick; uint64 fsm; uint64 lost_total;
+    uint64 depth0; uint64 depth1; uint64 depth2; uint64 depth3;
+    uint64 ready0; uint64 ready1; uint64 ready2; uint64 ready3;
+    uint64 served0; uint64 served1; uint64 served2; uint64 served3;
+    uint64 wait_max0; uint64 wait_max1; uint64 wait_max2; uint64 wait_max3;
+    uint64 gate_nested_refused; uint64 gates_over; uint64 cycles_found; uint64 fallback;
+}
+# a consistent snapshot: the counters that move are read twice and the pass repeated (at most 8 times) until they agree
+$fn: pipe_snapshot() -> PipeSnapshot {
+    $var: PipeSnapshot s;
+    $var: uint64 tries <- 0;
+    $var: bool stable <- false;
+    $while (tries < 8 && !stable) {
+        $var: uint64 e0 <- __atomic_load64__((&enq_total) as ptr);
+        $var: uint64 d0 <- __atomic_load64__((&diverted_total) as ptr);
+        s.depth_ring <- pipe_depth();
+        s.depth_total <- pipe_depth_total();
+        s.overflow <- __atomic_load64__((&ovf_count) as ptr);
+        s.ready_total <- hp_n[0] + hp_n[1] + hp_n[2] + hp_n[3];
+        s.live <- __atomic_load64__((&live_tasks) as ptr);
+        s.depth0 <- pipe_depth_lane(0); s.depth1 <- pipe_depth_lane(1); s.depth2 <- pipe_depth_lane(2); s.depth3 <- pipe_depth_lane(3);
+        s.ready0 <- hp_n[0]; s.ready1 <- hp_n[1]; s.ready2 <- hp_n[2]; s.ready3 <- hp_n[3];
+        s.served0 <- served_per_lane[0]; s.served1 <- served_per_lane[1]; s.served2 <- served_per_lane[2]; s.served3 <- served_per_lane[3];
+        s.wait_max0 <- wait_max_ticks[0]; s.wait_max1 <- wait_max_ticks[1]; s.wait_max2 <- wait_max_ticks[2]; s.wait_max3 <- wait_max_ticks[3];
+        s.enq_total <- __atomic_load64__((&enq_total) as ptr);
+        s.diverted_total <- __atomic_load64__((&diverted_total) as ptr);
+        $if (e0 == s.enq_total && d0 == s.diverted_total) { stable <- true; }
+        tries <- tries + 1;
+    }
+    s.frozen <- 0;
+    $if (pipe_is_frozen()) { s.frozen <- 1; }
+    s.epoch_kernel <- slot_epoch(0);
+    s.tick <- kernel_now();
+    s.fsm <- fsm_now();
+    s.lost_total <- 0;
+    $var: uint64 w <- 0;
+    $while (w < WORKERS_MAX) { s.lost_total <- s.lost_total + th_lost[w]; w <- w + 1; }
+    s.gate_nested_refused <- gate_nested_refused;
+    s.gates_over <- 0;
+    $var: uint64 g <- 1;
+    $while (g < GATE_COUNT) { s.gates_over <- s.gates_over + gate_over[g]; g <- g + 1; }
+    s.cycles_found <- cyc_found_total;
+    s.fallback <- fallback_requested;
+    $ret s;
+}
+# mean wait in logical ticks of the served tasks of a lane, times 1000 (integer)
+$fn: pipe_wait_mean_milli(lane: uint64) -> uint64 {
+    $if (served_per_lane[lane] == 0) { $ret 0; }
+    $ret wait_sum_ticks[lane] * 1000 / served_per_lane[lane];
+}
+
+# ---- 12. dynamic sizing: growth and shrink, backpressure from the budget, the hooks of the $vmem controller ----------------------------------------------------
+# Nothing here allocates on an interrupt path. Growth runs in the bottom half (the sizing tick) or inline in a producer that finds its own segment missing;
+# shrinking runs only after the hysteresis of idle ticks (or at once under hard pressure). Every installation is granted by the budget; a denial is the
+# backpressure signal: the rate limiter sees a high queue saturation, the classes are halved, and a critical pressure asks for the synchronous fallback.
+# The controller reaches this module through these hooks only: pl_set_budget, pl_on_pressure, pl_footprint_report, pl_release_shrink, pl_can_grow.
+
+$var: uint64 th_fixed_bytes;
+$var: uint64 sizing_ticks;
+$var: uint64 sizing_grown;
+$var: uint64 sizing_released;
+$var: uint64 backpressure_ticks;
+$const: uint64 TH_RING_BYTES <- 6272;     # 256 records of vector, status and sequence plus the counters of one worker ring
+
+# a worker ring joins (accounting only; the ring itself is a fixed small array): forced against the budget, never grown
+$fn: th_attach(w: uint64) -> int64 {
+    $if (w >= WORKERS_MAX) { $ret R_BAD_ARG; }
+    $if (__atomic_cas64__((&th_attached[w]) as ptr, 0, 1) != 0) { $ret R_OK; }
+    bud_grant(TH_RING_BYTES, true);
+    th_fixed_bytes <- th_fixed_bytes + TH_RING_BYTES;
+    $ret R_OK;
+}
+$fn: th_detach(w: uint64) -> int64 {
+    $if (w >= WORKERS_MAX) { $ret R_BAD_ARG; }
+    $if (th_depth(w) != 0) { $ret R_BAD_STATE; }
+    $if (__atomic_cas64__((&th_attached[w]) as ptr, 1, 0) != 1) { $ret R_OK; }
+    bud_return(TH_RING_BYTES);
+    th_fixed_bytes <- th_fixed_bytes - TH_RING_BYTES;
+    $ret R_OK;
+}
+
+# fill of a lane in per mille of its installed slots
+$fn: pipe_fill_permille(lane: uint64) -> uint64 {
+    $var: uint64 cap <- seg_installed[lane] * SEG_CAP;
+    $if (cap == 0) { $ret 1000; }
+    $var: uint64 f <- pipe_depth_lane(lane) * 1000 / cap;
+    $if (f > 1000) { $ret 1000; }
+    $ret f;
+}
+
+# ASYNC: proactive growth of the lanes. Without pressure, a lane whose claim position passed the middle of its segment (or that is over the high watermark, or
+# whose producers asked for growth) gets headroom segments ahead of the claim position. Returns the number of segments installed.
+$fn: pipe_grow_tick() -> uint64 {
+    $if (bud_pressure >= 1) { $ret 0; }
+    $var: uint64 installed <- 0;
+    $var: uint64 lane <- 0;
+    $while (lane < LANE_COUNT) {
+        $var: uint64 pos <- slot_pos(lane);
+        $var: uint64 k <- pos >&s SEG_SHIFT;
+        $var: bool need <- growth_wanted[lane] == 1 || (pos & SEG_MASK) >= SEG_CAP / 2 || pipe_fill_permille(lane) >= cfg[CFG_HIGH_WM];
+        $if (need) {
+            $var: uint64 j <- 0;
+            $var: uint64 steps <- 0;
+            $while (j <= cfg[CFG_HEADROOM_SEGMENTS] && steps < cfg[CFG_GROW_STEP] + cfg[CFG_HEADROOM_SEGMENTS]) {
+                $var: uint64 before <- seg_installs[lane];
+                seg_install(lane, k + j);
+                $if (seg_installs[lane] != before) { installed <- installed + 1; steps <- steps + 1; }
+                j <- j + 1;
+            }
+        }
+        lane <- lane + 1;
+    }
+    sizing_grown <- sizing_grown + installed;
+    $ret installed;
+}
+
+# ASYNC: idle shrink. A lane counts idle ticks while its claim position does not move and its fill is below the low watermark; after the hysteresis (or at once
+# under hard pressure) the segments ahead of the claim position are released, shrink_step per lane and tick; the pools release their empty chunks above the base.
+$fn: pipe_shrink_tick() -> uint64 {
+    $var: uint64 released <- 0;
+    $var: bool hard <- bud_pressure >= 2;
+    $var: uint64 lane <- 0;
+    $while (lane < LANE_COUNT) {
+        $var: uint64 pos <- slot_pos(lane);
+        $if (pos == last_enq_seen[lane] && pipe_fill_permille(lane) <= cfg[CFG_LOW_WM]) { idle_ticks[lane] <- idle_ticks[lane] + 1; } $else { idle_ticks[lane] <- 0; }
+        last_enq_seen[lane] <- pos;
+        $if (hard || idle_ticks[lane] >= cfg[CFG_HYSTERESIS_TICKS]) {
+            $var: uint64 k <- pos >&s SEG_SHIFT;
+            $var: uint64 m <- 8;
+            $var: uint64 got <- 0;
+            $while (m > 0 && got < cfg[CFG_SHRINK_STEP]) {
+                $if (seg_release_ahead(lane, k + m)) { got <- got + 1; released <- released + 1; }
+                m <- m - 1;
+            }
+        }
+        lane <- lane + 1;
+    }
+    $var: bool idle_all <- true;
+    lane <- 0;
+    $while (lane < LANE_COUNT) { $if (idle_ticks[lane] < cfg[CFG_HYSTERESIS_TICKS]) { idle_all <- false; } lane <- lane + 1; }
+    $if (hard || idle_all) {
+        $var: uint64 p <- 0;
+        $while (p < POOL_COUNT) { released <- released + pool_shrink(p, cfg[CFG_SHRINK_STEP]); p <- p + 1; }
+    }
+    sizing_released <- sizing_released + released;
+    $ret released;
+}
+
+# the pressure hook: level 0 none, 1 soft (no proactive growth, the rate limiter is throttled), 2 hard (no growth at all, idle chunks released at once, classes
+# halved), 3 critical (as hard and the synchronous fallback is asked); lower levels restore what was throttled
+$fn: pl_on_pressure(level: uint64) -> void {
+    $var: uint64 lv <- level;
+    $if (lv > 3) { lv <- 3; }
+    bud_pressure <- lv;
+    $if (lv == 0) { rl_pressure <- 0; }
+    $if (lv == 1) { rl_pressure <- 500; }
+    $if (lv >= 2) { rl_pressure <- 800; }
+    $var: uint64 c <- 0;
+    $while (c < RC_COUNT) { $if (lv >= 2) { rl_halve(c); } $else { rl_restore(c); } c <- c + 1; }
+    $if (lv >= 3) { fallback_requested <- 1; }
+}
+
+# ASYNC (interrupt cycle handler CH_SIZING): the backpressure that the budget exerts, then growth, then idle shrink. A denial in the last tick raises the queue
+# saturation seen by the rate limiter; the saturation also follows the fullest lane, so a lane that cannot grow throttles its producers instead of dropping.
+$fn: pipe_sizing_tick() -> void {
+    sizing_ticks <- sizing_ticks + 1;
+    $var: uint64 worst <- 0;
+    $var: uint64 lane <- 0;
+    $while (lane < LANE_COUNT) {
+        $var: uint64 f <- pipe_fill_permille(lane);
+        $if (f > worst) { worst <- f; }
+        lane <- lane + 1;
+    }
+    $if (bud_denied_tick > 0) { backpressure_ticks <- backpressure_ticks + 1; $if (worst < 900) { worst <- 900; } }
+    $if (worst >= cfg[CFG_HIGH_WM]) { rl_queue <- worst; } $else { rl_queue <- 0; }
+    bud_denied_tick <- 0;
+    pipe_grow_tick();
+    pipe_shrink_tick();
+}
+
+$struct: FootprintReport {
+    uint64 committed; uint64 limit; uint64 peak; uint64 reserved;
+    uint64 ring_segments; uint64 ring_bytes; uint64 task_chunks; uint64 task_bytes; uint64 edge_chunks; uint64 edge_bytes; uint64 ovf_chunks; uint64 ovf_bytes;
+    uint64 fixed_bytes; uint64 grows; uint64 shrinks; uint64 denied; uint64 pressure; uint64 backpressure_ticks;
+}
+# the footprint report for the controller: what is committed now, the budget, the peak, the address space reserved (static, committed by the OS only on touch)
+$fn: pl_footprint_report() -> FootprintReport {
+    $var: FootprintReport r;
+    r.committed <- __atomic_load64__((&bud_used) as ptr);
+    r.limit <- bud_limit;
+    r.peak <- bud_peak;
+    r.reserved <- 4 * 262144 * 64 / 4 + 16 * 65536 * 8 + 4 * 262144 * 8 + 262144 * 8 + 65536 * 24 + 32768 * 72;
+    r.ring_segments <- seg_installed[0] + seg_installed[1] + seg_installed[2] + seg_installed[3];
+    r.ring_bytes <- r.ring_segments * SEG_BYTES;
+    r.task_chunks <- pool_committed[POOL_TASK];
+    r.task_bytes <- r.task_chunks * pool_chunk_bytes[POOL_TASK];
+    r.edge_chunks <- pool_committed[POOL_EDGE];
+    r.edge_bytes <- r.edge_chunks * pool_chunk_bytes[POOL_EDGE];
+    r.ovf_chunks <- pool_committed[POOL_OVF];
+    r.ovf_bytes <- r.ovf_chunks * pool_chunk_bytes[POOL_OVF];
+    r.fixed_bytes <- th_fixed_bytes;
+    r.grows <- seg_installs[0] + seg_installs[1] + seg_installs[2] + seg_installs[3] + pool_grows[0] + pool_grows[1] + pool_grows[2];
+    r.shrinks <- seg_retires[0] + seg_retires[1] + seg_retires[2] + seg_retires[3] + seg_released_idle[0] + seg_released_idle[1] + seg_released_idle[2] + seg_released_idle[3] + pool_shrinks[0] + pool_shrinks[1] + pool_shrinks[2];
+    r.denied <- bud_denied;
+    r.pressure <- bud_pressure;
+    r.backpressure_ticks <- backpressure_ticks;
+    $ret r;
+}
+# the release hook: gives chunks back until the committed footprint is at most target (or nothing more can be released); returns the bytes released
+$fn: pl_release_shrink(target: uint64) -> uint64 {
+    $var: uint64 before <- __atomic_load64__((&bud_used) as ptr);
+    $var: uint64 rounds <- 0;
+    $while (__atomic_load64__((&bud_used) as ptr) > target && rounds < 64) {
+        $var: uint64 got <- 0;
+        $var: uint64 lane <- 0;
+        $while (lane < LANE_COUNT) {
+            $var: uint64 pos <- slot_pos(lane);
+            $var: uint64 k <- pos >&s SEG_SHIFT;
+            $var: uint64 m <- 8;
+            $while (m > 0) { $if (seg_release_ahead(lane, k + m)) { got <- got + 1; } m <- m - 1; }
+            lane <- lane + 1;
+        }
+        $var: uint64 p <- 0;
+        $while (p < POOL_COUNT) { got <- got + pool_shrink(p, 4); p <- p + 1; }
+        $if (got == 0) { $break; }
+        rounds <- rounds + 1;
+    }
+    $var: uint64 after <- __atomic_load64__((&bud_used) as ptr);
+    $if (before > after) { $ret before - after; }
+    $ret 0;
+}
+
+# ---- 13. the debugger tap and the hooks of the test engine ----------------------------------------------------------------------------------------
+# The tap records every record that the dispatcher admitted (lane, position, instruction id) in a small fixed ring after the commit; it only observes. The
+# test hooks put a lane into a given position or back to its base state; they are engine entry points and not part of any user surface.
+$const: uint64 TAP_CAP <- 4096;
+$var: Arr[uint64:4096] tap_lane;
+$var: Arr[uint64:4096] tap_pos;
+$var: Arr[uint64:4096] tap_instr;
+$var: uint64 tap_count;
+
+$fn: tap_record(lane: uint64, pos: uint64, instr: uint64) -> void {
+    $var: uint64 i <- tap_count & (TAP_CAP - 1);
+    tap_lane[i] <- lane;
+    tap_pos[i] <- pos;
+    tap_instr[i] <- instr;
+    tap_count <- tap_count + 1;
+}
+# a lane returns to its base state: all segments released, positions zero, base segments installed again (budget kept consistent)
+$fn: pipe_test_reset() -> void {
+    $var: uint64 lane <- 0;
+    $while (lane < LANE_COUNT) {
+        $var: uint64 i <- 0;
+        $while (i < SEG_TABLE) {
+            $var: uint64 e <- rseg[lane * SEG_TABLE + i];
+            $if (e != 0 && e != SEG_RETIRING) { rc_free((e & 0xFFFF) - 1); bud_return(SEG_BYTES); }
+            rseg[lane * SEG_TABLE + i] <- 0;
+            i <- i + 1;
+        }
+        seg_installed[lane] <- 0;
+        slot_set(lane, 0, 0);
+        wdeq[lane] <- 0;
+        hp_n[lane] <- 0;
+        inbox_head[lane] <- 0;
+        scan_busy[lane] <- 0;
+        growth_wanted[lane] <- 0;
+        idle_ticks[lane] <- 0;
+        last_enq_seen[lane] <- 0;
+        lane <- lane + 1;
+    }
+    ovf_head <- 0;
+    ovf_count <- 0;
+    tap_count <- 0;
+    waitlist_ready <- 0;
+    waitlist_boot();
+}
+# the lane is empty and its next position is pos: the segment of pos is the only installed one
+$fn: pipe_test_position(lane: uint64, pos: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < SEG_TABLE) {
+        $var: uint64 e <- rseg[lane * SEG_TABLE + i];
+        $if (e != 0 && e != SEG_RETIRING) { rc_free((e & 0xFFFF) - 1); bud_return(SEG_BYTES); }
+        rseg[lane * SEG_TABLE + i] <- 0;
+        i <- i + 1;
+    }
+    seg_installed[lane] <- 0;
+    slot_set(lane, 0, pos);
+    wdeq[lane] <- pos;
+    scan_busy[lane] <- 0;
+    $var: uint64 k <- pos >&s SEG_SHIFT;
+    $var: uint64 ch <- rc_alloc();
+    $var: uint64 j <- 0;
+    $while (j < SEG_CAP) { wslots[ch * SEG_CAP + j].seq <- k * SEG_CAP + j; j <- j + 1; }
+    rseg[lane * SEG_TABLE + (k & (SEG_TABLE - 1))] <- ((k + 1) <&s 16) | (ch + 1);
+    bud_grant(SEG_BYTES, true);
+    seg_installed[lane] <- 1;
+}

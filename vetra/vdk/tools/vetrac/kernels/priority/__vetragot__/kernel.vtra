@@ -1,0 +1,298 @@
+$lang: 6;
+# ============================================================================
+# __vetragot__ bound to the closed Phase-0 registry and to the fabric (vetra/vdk/tools/vetrac/kernels/priority/__vetragot__/kernel.vtra)
+# The sealed Ring-0 table itself is core.vtra (primitives), got.vtra (the table, rotation, deduplication), plane.vtra (control plane, checkpoint,
+# supervision, orders) and exec.vtra (dependencies and engines of each execution). This file keeps the types that the fabric and its callers import:
+# VetraGotKernel (the registry binding of the dunder and a handle on the booted table), the error names, the slot and replica records and the epoch machine.
+# Nothing of the table is written again here: every method calls the function of the module that owns it.
+# ============================================================================
+$import: ../registry::{
+    DunderError, Phase0DunderRegistry, Phase0DunderEntry, TRIGGER_TARGET_VETRAGOT,
+    DunderKernelWord64, unpack_dunder_kernel_word64
+};
+$import: core;
+$import: got;
+$import: plane;
+$import: exec;
+$import: residency;
+
+$const: uint16 ERR_FORBIDDEN_VETRAGOT_ACCESS <- 8306;
+$const: uint16 ERR_GOT_EPOCH_EXPIRED         <- 8308;
+$const: uint16 ERR_GOT_TMR_CORRUPTION        <- 8312;
+
+$enum: GotDeltaMode : uint8 {
+    OriginZeroDelta = 0,
+    CompactPosDelta = 1,
+    CompactNegDelta = 2,
+    CowMaterialized = 3
+}
+
+$struct: GotTmrWord {
+    uint64 copy_a;
+    uint64 copy_b;
+    uint64 copy_c;
+    uint32 crc32c;
+}
+
+# the record that a caller sees of a slot: the row of the table without its masked coordinates
+$struct: VetraGotSlot {
+    uint64       logical_vaddr;
+    uint64       origin_slot_id;
+    GotDeltaMode delta_mode;
+    int64        delta_offset;
+    uint32       refcount;
+    uint64       got_epoch;
+    GotTmrWord   phys_ptr_tmr;
+    bool         sealed_secret_excluded;
+}
+
+$struct: GotShardClone {
+    uint16 shard_id;
+    uint64 epoch;
+    uint64 active_slots;
+    bool   ring0_locked;
+}
+
+$struct: GotDeviceReplica {
+    uint16 device_id;
+    uint8  tier;
+    uint64 replica_ptr;
+    uint64 epoch;
+    bool   valid;
+}
+
+$struct: GotAeadRecoveryManifest {
+    uint64 got_epoch;
+    uint64 slot_count;
+    uint64 seal_tag;
+    bool   cross_hw_resumable;
+}
+
+$const: uint64 VG_ARENA_BYTES <- 268435456;
+
+$struct: VetraGotKernel {
+    bool   bound;
+    bool   hardware_prot_none_pkru0;
+    ptr    table;
+    uint64 session;
+    uint64 csprng_salt;
+    uint64 tier_pages;
+}
+
+$impl: VetraGotKernel {
+    # the dunder is bound once; the table is booted with a first tier and the memory budget (it starts from a part of what is free, see got_budget_keys)
+    $fn: bootstrap_singleton(reg: Phase0DunderRegistry, csprng_salt: uint64) -> Result[VetraGotKernel, DunderError] {
+        $match: reg.bind_singleton("__vetragot__", true) {
+            Result[Phase0DunderEntry, DunderError]::Err(e) => {
+                $ret Result[VetraGotKernel, DunderError]::Err(e);
+            },
+            Result[Phase0DunderEntry, DunderError]::Ok(_) => {
+                $var: ptr g <- $sys_mmap(VG_ARENA_BYTES as int64) as ptr;
+                $var: uint64 pages <- 16384;
+                $var: uint64 r <- got_boot(g, VG_ARENA_BYTES, csprng_salt, 0, 1);
+                $if (r != E_NONE) { $ret Result[VetraGotKernel, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
+                $var: uint64 s <- ring0_enter(g, got_credential(g));
+                got_tier_init(g, s, TIER_DRAM, pages);
+                got_tier_init(g, s, TIER_ZRAM, pages / 2);
+                got_tier_init(g, s, TIER_STORAGE, pages / 2);
+                got_tier_init(g, s, TIER_VRAM, pages / 2);
+                r <- got_budget_keys(g, s, 0, 20, 262144, 0, 80, 10, 262144, 262144);
+                $if (r == E_NONE) { r <- got_budget_apply(g, s); }
+                $if (r != E_NONE) { $ret Result[VetraGotKernel, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
+                host_attach(g, 1);
+                # the first tenant (index 0) is the process of the kernel itself; others attach through tenant_attach with their own quota
+                tenant_attach(g, 1, 0, 0, 1, budget_max_pages(g) / 2, 100000, padd(g, G_SCR_MISC + 700));
+                $ret Result[VetraGotKernel, DunderError]::Ok(VetraGotKernel {
+                    bound:                    true,
+                    hardware_prot_none_pkru0: true,
+                    table:                    g,
+                    session:                  s,
+                    csprng_salt:              csprng_salt,
+                    tier_pages:               pages
+                });
+            }
+        }
+    }
+
+    # user, runtime, FFI and reflection reads and writes of the table end here with E8306; only a holder of the session passes
+    $fn: enforce_ring0_gate($cslf, caller_is_ring0: bool) -> Result[bool, uint16] {
+        $if (!caller_is_ring0 || !$cslf.hardware_prot_none_pkru0 || !ring0_ok($cslf.table, $cslf.session)) {
+            trap($cslf.table, E_FORBIDDEN_GOT);
+            $ret Result[bool, uint16]::Err(ERR_FORBIDDEN_VETRAGOT_ACCESS);
+        }
+        $ret Result[bool, uint16]::Ok(true);
+    }
+
+    $fn: epoch($cslf) -> uint64 { $ret got_epoch($cslf.table); }
+
+    # a block of the unified memory for a tenant: returns the handle; the coordinates stay inside
+    $fn: bind_block($cslf, tenant: uint64, tier: uint64, bytes: uint64, caller_is_ring0: bool) -> Result[uint64, uint16] {
+        $if (!caller_is_ring0) { $ret Result[uint64, uint16]::Err(ERR_FORBIDDEN_VETRAGOT_ACCESS); }
+        $var: ptr err <- padd($cslf.table, G_SCR_MISC + 720);
+        $var: uint64 h <- got_bind($cslf.table, tenant, 0, tier, 0, bytes, 0, err);
+        $if (h == 0) { $ret Result[uint64, uint16]::Err(gl64(err, 0) as uint16); }
+        $ret Result[uint64, uint16]::Ok(h);
+    }
+
+    # the sealed ticket of a page of a handle in the current epoch (dead after the next rotation)
+    $fn: resolve_page($cslf, handle: uint64, page: uint64, handle_epoch: uint64, caller_is_ring0: bool) -> Result[uint64, uint16] {
+        $if (!caller_is_ring0) { $ret Result[uint64, uint16]::Err(ERR_FORBIDDEN_VETRAGOT_ACCESS); }
+        $if (handle_epoch != got_epoch($cslf.table)) { trap($cslf.table, E_EPOCH_EXPIRED); $ret Result[uint64, uint16]::Err(ERR_GOT_EPOCH_EXPIRED); }
+        $var: ptr out <- padd($cslf.table, G_SCR_MISC + 760);
+        $var: uint64 r <- got_ticket($cslf.table, $cslf.session, handle, page, out);
+        $if (r != E_NONE) { $ret Result[uint64, uint16]::Err(r as uint16); }
+        $ret Result[uint64, uint16]::Ok(gl64(out, 0));
+    }
+
+    # one full rotation of the offsets (the shadow set is built with the next key, flipped under the epoch, the old set scrubbed)
+    $fn: rotate_epoch($cslf) -> Result[uint64, uint16] {
+        $var: uint64 r <- rot_run($cslf.table, $cslf.session);
+        $if (r != E_NONE) { $ret Result[uint64, uint16]::Err(r as uint16); }
+        $ret Result[uint64, uint16]::Ok(got_epoch($cslf.table));
+    }
+
+    $fn: spawn_shard_clone($cslf, shard_id: uint16) -> GotShardClone {
+        clone_spawn($cslf.table, 1);
+        $ret GotShardClone {
+            shard_id:     shard_id,
+            epoch:        got_epoch($cslf.table),
+            active_slots: set_count($cslf.table, set_base(active_set($cslf.table))),
+            ring0_locked: true
+        };
+    }
+
+    # the sealed recovery manifest: a checkpoint is encoded (compressed and sealed with the checkpoint key) and its tag is the manifest tag
+    $fn: seal_recovery_manifest($cslf, cross_hw: bool) -> GotAeadRecoveryManifest {
+        $var: ptr err <- padd($cslf.table, G_SCR_MISC + 800);
+        $var: ptr blob <- heap_alloc_grow($cslf.table, 1048576);
+        $var: uint64 n <- 0;
+        $var: uint64 tag <- 0;
+        $if (ptr_u(blob) != 0) {
+            n <- got_ckpt_encode($cslf.table, $cslf.session, NO_ROW, blob, 1048576, err);
+            $if (n > 16) { tag <- gl64(blob, n - 16); }
+            heap_free($cslf.table, blob, 1048576);
+        }
+        $ret GotAeadRecoveryManifest {
+            got_epoch:          got_epoch($cslf.table),
+            slot_count:         set_count($cslf.table, set_base(active_set($cslf.table))),
+            seal_tag:           tag,
+            cross_hw_resumable: cross_hw
+        };
+    }
+
+    # the dependencies and the engines of an execution
+    $fn: execution_begin($cslf, tenant: uint64) -> Result[uint64, uint16] {
+        $var: ptr err <- padd($cslf.table, G_SCR_MISC + 840);
+        $var: uint64 x <- exec_create($cslf.table, $cslf.session, tenant, 0, err);
+        $if (x == 0) { $ret Result[uint64, uint16]::Err(gl64(err, 0) as uint16); }
+        $ret Result[uint64, uint16]::Ok(x);
+    }
+    $fn: execution_bind_engine($cslf, exec: uint64, engine_kind: uint64, offset: uint64) -> Result[uint64, uint16] {
+        $var: ptr err <- padd($cslf.table, G_SCR_MISC + 840);
+        $var: uint64 b <- engine_bind($cslf.table, $cslf.session, exec, engine_kind, 0, offset, err);
+        $if (b == 0) { $ret Result[uint64, uint16]::Err(gl64(err, 0) as uint16); }
+        $ret Result[uint64, uint16]::Ok(b);
+    }
+
+    # the supervision hooks of the controller: one word of health, status words, quiesce, drain, resume, reset, signals, signed orders
+    $fn: health($cslf) -> uint64 { $ret sup_res_health($cslf.table); }
+    $fn: status($cslf, out: ptr) -> void { sup_status($cslf.table, out); }
+    $fn: quiesce($cslf) -> uint64 { $ret sup_exec_quiesce($cslf.table, $cslf.session); }
+    $fn: drain($cslf, budget: uint64) -> uint64 { $ret sup_drain($cslf.table, $cslf.session, budget); }
+    $fn: resume($cslf) -> uint64 { $ret sup_exec_resume($cslf.table, $cslf.session); }
+    $fn: reset($cslf) -> uint64 { $ret sup_res_reset($cslf.table, $cslf.session); }
+    $fn: on_signal($cslf, sig: uint64) -> uint64 { $ret sup_on_signal($cslf.table, $cslf.session, sig); }
+    $fn: accept_order($cslf, order: ptr) -> uint64 { $ret exec_order_accept($cslf.table, order); }
+
+    # the residency interface with the pipeline and the controller: signed decisions in, commands out, device events in, replicas on request
+    $fn: route_decision($cslf, decision: ptr) -> uint64 { $ret got_route($cslf.table, decision); }
+    $fn: take_command($cslf, out: ptr) -> bool { $ret command($cslf.table, out); }
+    $fn: on_device_event($cslf, dev: uint64, kind: uint64) -> uint64 { $ret device_event($cslf.table, $cslf.session, dev, kind); }
+    $fn: report_completion($cslf, extent: uint64, dev: uint64, ok: uint64) -> uint64 { $ret res_report($cslf.table, $cslf.session, extent, dev, ok); }
+    $fn: residency_of($cslf, extent: uint64, out: ptr, cap: uint64) -> uint64 { $ret residency_query($cslf.table, extent, out, cap); }
+    $fn: control_word($cslf, word: uint64) -> uint64 { $ret got_ctrl_word($cslf.table, $cslf.session, word); }
+
+    # the memory hooks of the controller
+    $fn: can_grow($cslf, tier: uint64, bytes: uint64) -> bool { $ret got_can_grow($cslf.table, tier, bytes); }
+    $fn: on_pressure($cslf, level: uint64) -> uint64 { $ret got_on_pressure($cslf.table, $cslf.session, level); }
+    $fn: release_slots($cslf, steps: uint64) -> uint64 { $ret got_release_slots($cslf.table, $cslf.session, steps); }
+    $fn: report_footprint($cslf, out: ptr) -> void { got_report_footprint($cslf.table, out); }
+
+    # the configuration dunders of the table (lifecycle operation 3, ids 0x0B01..0x0B04): rotation timing, dedup threshold and copy-on-write floor,
+    # memory budget percentages, replication of shared origins. Every value is checked by the function that owns it.
+    $fn: apply_config($cslf, id: uint16, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $if (!$cslf.bound) { $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION); }
+        $var: uint64 r <- E_POLICY_INVALID;
+        $if (id == 0x0B01) {
+            r <- got_configure($cslf.table, $cslf.session, arg0, arg1, gl64($cslf.table, G_OPS_PER_ROT), gl64($cslf.table, G_RATIO_MILLI), gl64($cslf.table, G_COW_FLOOR_US));
+        }
+        $if (id == 0x0B02) {
+            r <- got_configure($cslf.table, $cslf.session, gl64($cslf.table, G_REKEY_MS), gl64($cslf.table, G_JITTER_US), gl64($cslf.table, G_OPS_PER_ROT), arg0, arg1);
+        }
+        $if (id == 0x0B03) {
+            r <- got_budget_keys($cslf.table, $cslf.session, 0, arg0 & 255, gl64($cslf.table, K_MIN_BYTES), 0, (arg0 >&s 8) & 255, (arg0 >&s 16) & 255, arg1, arg1);
+            $if (r == E_NONE) { r <- got_budget_apply($cslf.table, $cslf.session); }
+        }
+        $if (id == 0x0B04) { r <- got_set_replication($cslf.table, $cslf.session, arg0); }
+        $if (r != E_NONE) { $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER); }
+        $ret Result[uint64, DunderError]::Ok(arg0);
+    }
+
+    $fn: dispatch_0x03($cslf, word64: uint64, arg0: uint64, arg1: uint64) -> Result[uint64, DunderError] {
+        $match: unpack_dunder_kernel_word64(word64) {
+            Result[DunderKernelWord64, DunderError]::Err(e) => {
+                $ret Result[uint64, DunderError]::Err(e);
+            },
+            Result[DunderKernelWord64, DunderError]::Ok(hdr) => {
+                $if (!$cslf.bound) {
+                    $ret Result[uint64, DunderError]::Err(DunderError::E_DUNDER_NORMAL_USAGE_VIOLATION);
+                }
+                $if (hdr.lifecycle_op == 0) { $ret Result[uint64, DunderError]::Ok(got_epoch($cslf.table)); }
+                $if (hdr.lifecycle_op == 3) { $ret $cslf.apply_config((hdr.dunder_or_kernel_id & 0xFFFF) as uint16, arg0, arg1); }
+                $if (hdr.lifecycle_op == 1) { $ret Result[uint64, DunderError]::Ok($cslf.health()); }
+                $if (hdr.lifecycle_op == 2) {
+                    $var: ptr res <- heap_alloc_grow($cslf.table, 4096);
+                    $var: uint64 n <- 0;
+                    $if (ptr_u(res) != 0) { n <- exec_residency($cslf.table, $cslf.session, res, 128); heap_free($cslf.table, res, 4096); }
+                    $ret Result[uint64, DunderError]::Ok(n);
+                }
+                $ret Result[uint64, DunderError]::Err(DunderError::E_UNREGISTERED_DUNDER);
+            }
+        }
+    }
+
+    $fn: trigger_target_mask($cslf) -> uint8 {
+        $ret TRIGGER_TARGET_VETRAGOT;
+    }
+}
+
+# ============================================================================
+# the epoch machine: the states are the phases of the table that the supervisor FSM of plane.vtra walks
+# ============================================================================
+$struct: $state_got_locked_active          { uint64 got_epoch; }
+$struct: $state_cmp_got_dedup_delta_cow    { uint64 origin_slot_id; }
+$struct: $state_got_shadow_rekey_staging   { uint64 shadow_epoch; }
+$struct: $state_got_ebr_epoch_flip         { uint64 new_epoch; }
+$struct: $state_got_tmr_fault_recovery     { uint16 fault_code; }
+
+$fn: stage_cow_delta() -> void { }
+$fn: commit_cow_origin() -> void { }
+$fn: begin_csprng_rekey() -> void { }
+$fn: flip_ebr_epoch() -> void { }
+$fn: scrub_old_epoch() -> void { }
+$fn: tmr_bitflip_detected() -> void { }
+$fn: tmr_vote_repaired() -> void { }
+
+$stmac: vetragot_epoch_fsm {
+    $init: $state_got_locked_active;
+    $state_got_locked_active        -> $state_cmp_got_dedup_delta_cow  : stage_cow_delta();
+    $state_cmp_got_dedup_delta_cow  -> $state_got_locked_active        : commit_cow_origin();
+    $state_got_locked_active        -> $state_got_shadow_rekey_staging : begin_csprng_rekey();
+    $state_got_shadow_rekey_staging -> $state_got_ebr_epoch_flip       : flip_ebr_epoch();
+    $state_got_ebr_epoch_flip       -> $state_got_locked_active        : scrub_old_epoch();
+    $state_got_locked_active        -> $state_got_tmr_fault_recovery   : tmr_bitflip_detected();
+    $state_got_tmr_fault_recovery   -> $state_got_locked_active        : tmr_vote_repaired();
+}
+
+$export: $all;
+# exports: end

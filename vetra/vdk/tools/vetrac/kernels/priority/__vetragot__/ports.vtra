@@ -1,0 +1,36 @@
+$lang: 6;
+# ============================================================================
+# __vetragot__ ports for the controller: the supervision hooks with the signatures that the controller's bridge binds (port_health, port_quiesce,
+# port_drain, port_resume, port_reset, port_on_signal, port_status), reaching the whole table: the executions, the engines, the replicas and the decision log,
+# not only the control plane. A bridge that imports these instead of the plane ones gets the complete hooks.
+# Package: vetra/vdk/tools/vetrac/kernels/priority/__vetragot__ (module ports)
+# ============================================================================
+$import: core;
+$import: got;
+$import: plane;
+$import: exec;
+$import: residency;
+
+$fn: port_health(ptr g) -> uint64 { $ret sup_res_health(g); }
+$fn: port_quiesce(ptr g, uint64 session) -> uint64 { $ret sup_exec_quiesce(g, session); }
+$fn: port_drain(ptr g, uint64 session, uint64 budget) -> uint64 {
+    $var: uint64 left <- sup_drain(g, session, budget);
+    # the calls still inside the engines of the executions count as work left
+    $var: uint64 cap <- set_cap(g, G_BNDSET);
+    $var: uint64 i <- 0;
+    $while (i < cap) {
+        $var: ptr b <- set_rows(g, G_BNDSET) + i * ROW_SIZE;
+        $if (gl8(b, 0) == ROW_FULL) { left <- left + gl64(b, B_INFL); }
+        i <- i + 1;
+    }
+    $ret left + command_depth(g);
+}
+$fn: port_resume(ptr g, uint64 session) -> uint64 { $ret sup_exec_resume(g, session); }
+$fn: port_reset(ptr g, uint64 session) -> uint64 { $ret sup_res_reset(g, session); }
+$fn: port_on_signal(ptr g, uint64 session, uint64 sig) -> uint64 { $ret sup_on_signal(g, session, sig); }
+# status: the words of the control plane, then 200 executions, 208 engine bindings, 216 replicas, 224 decisions logged, 232 commands waiting, 240 rebuilds
+$fn: port_status(ptr g, ptr out) -> void {
+    sup_status(g, out);
+    gs64(out, 200, set_count(g, G_EXSET)); gs64(out, 208, set_count(g, G_BNDSET)); gs64(out, 216, ht_count(g, G_HT_REPL));
+    gs64(out, 224, dlog_len(g)); gs64(out, 232, command_depth(g)); gs64(out, 240, gl64(g, G_RB_STATS) + gl64(g, G_RB_STATS + 8) + gl64(g, G_RB_STATS + 16) + gl64(g, G_RB_STATS + 24));
+}

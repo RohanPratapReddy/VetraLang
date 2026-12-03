@@ -13,6 +13,6 @@
 | libc style memory routines | covered by clib and memory_ops_casting | nothing added here |
 | backends, SIMD, GPU, mmap, grammar | blocked | stubs |
 
-## Kernel build in `vetra/vdk/kernels/vmem/store.vtra` (2026-12-02)
+## Kernel build in `vetra/vdk/tools/vetrac/kernels/vmem/store.vtra` (2026-12-02)
 
 All rows of `docs/engines/ledger/vmem_store.tsv` are `built` (108). Codecs: raw, zero, run length, lz four, rank pack, for, delta, codebook, bit vector, sparse mask, byte shuffle, xor stride, soa split, token rank, repair, rans, chain, zstd container (raw and run length blocks; compressed blocks answer `E8390`, the provider of the full codec), vlz, wavelet matrix, fm index, level order tree, balanced parentheses, graph rows, quant block, quant outlier, quant codebook, micro floats, context mixing coder. Tests: `store_basic`, `store_more`, `store_succinct`, `store_lossy`, `store_scan`, `store_fuzz` (every byte of every frame mutated, every truncation, one trailing byte).

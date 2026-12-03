@@ -1,0 +1,113 @@
+$lang: 6;
+# ============================================================================
+# __vetragot__ adapters for $vmem: the real functions behind the adapter slots of the offset table of the layer above (got_seal, got_unseal, got_rotate,
+# dedup_lookup, dedup_register, dependency), with the signatures of those slots (int64 words), bound to one booted table with got_adapters_attach.
+# Package: vetra/vdk/tools/vetrac/kernels/priority/__vetragot__ (module adapters, uses core, got, plane, exec and residency)
+# ============================================================================
+$import: core;
+$import: got;
+$import: plane;
+$import: exec;
+$import: residency;
+
+$var: ptr ad_g;
+$var: uint64 ad_s;
+$const: uint64 G_HT_DDX   <- 14752;      # content hash and length -> the handle that holds the canonical copy (plain hash table, second value the length)
+$const: uint64 G_HT_XEXEC <- 14784;      # the execution number of the layer above -> the execution of this table
+$const: uint64 AD_TOKEN_EPOCH_SHIFT <- 48;
+
+$fn: got_adapters_attach(ptr g, uint64 session) -> uint64 {
+    $if (!ring0_ok(g, session)) { $ret trap(g, E_FORBIDDEN_GOT); }
+    ad_g <- g;
+    ad_s <- session;
+    $ret E_NONE;
+}
+# a physical coordinate becomes a token that is good in this epoch only (the low 16 bits of the epoch ride in the top bits); a token of another epoch is E8308
+$fn: ad_mask(ptr g, uint64 epoch) -> uint64 { $ret prf_mask(g, cur_key(g), 0x5EA1, epoch) & 0xFFFFFFFFFFFF; }
+$fn: ad_seal(int64 phys) -> int64 {
+    $var: ptr g <- ad_g;
+    $if (ptr_u(g) == 0 || !ring0_ok(g, ad_s) || (phys as uint64) >= (1 <&s AD_TOKEN_EPOCH_SHIFT)) { $ret 0 - (E_FORBIDDEN_GOT as int64); }
+    $var: uint64 ep <- got_epoch(g);
+    $ret ((((phys as uint64) ^ ad_mask(g, ep)) & 0xFFFFFFFFFFFF) | ((ep & 0xFFFF) <&s AD_TOKEN_EPOCH_SHIFT)) as int64;
+}
+$fn: ad_unseal(int64 token) -> int64 {
+    $var: ptr g <- ad_g;
+    $if (ptr_u(g) == 0 || !ring0_ok(g, ad_s)) { $ret 0 - (E_FORBIDDEN_GOT as int64); }
+    $var: uint64 ep <- got_epoch(g);
+    $if ((((token as uint64) >&s AD_TOKEN_EPOCH_SHIFT) & 0xFFFF) != (ep & 0xFFFF)) { trap(g, E_EPOCH_EXPIRED); $ret 0 - (E_EPOCH_EXPIRED as int64); }
+    $ret (((token as uint64) & 0xFFFFFFFFFFFF) ^ ad_mask(g, ep)) as int64;
+}
+$fn: ad_rotate() -> int64 {
+    $var: ptr g <- ad_g;
+    $if (ptr_u(g) == 0) { $ret 0 - (E_FORBIDDEN_GOT as int64); }
+    $var: uint64 r <- rot_run(g, ad_s);
+    $if (r != E_NONE) { $ret 0 - (r as int64); }
+    $ret got_epoch(g) as int64;
+}
+# the canonical copy of a content: 0 when there is none (or its handle is gone)
+$fn: ad_dedup_lookup(int64 hash, int64 len) -> int64 {
+    $var: ptr g <- ad_g;
+    $if (ptr_u(g) == 0) { $ret 0; }
+    $var: uint64 i <- ht_first(g, G_HT_DDX, (hash as uint64) ^ wrapping_mul(len as uint64, 0x9E3779B97F4A7C15));
+    $while (i != NO_ROW) {
+        $var: ptr t <- u_ptr(gl64(g, G_HT_DDX));
+        $var: uint64 h <- gl64(t, i * 32 + 16);
+        $if (gl64(t, i * 32 + 24) == (len as uint64)) {
+            $if (extent_exists(g, h)) { $ret h as int64; }
+            ht_delete_idx(g, G_HT_DDX, i);
+            $ret 0;
+        }
+        i <- ht_next(g, G_HT_DDX, (hash as uint64) ^ wrapping_mul(len as uint64, 0x9E3779B97F4A7C15), i);
+    }
+    $ret 0;
+}
+$fn: ad_dedup_register(int64 hash, int64 len, int64 handle) -> int64 {
+    $var: ptr g <- ad_g;
+    $if (ptr_u(g) == 0) { $ret 0 - (E_FORBIDDEN_GOT as int64); }
+    $if (handle <= 0 || !extent_exists(g, handle as uint64)) { $ret 0 - (E_TRANS_MISS as int64); }
+    $var: uint64 key <- (hash as uint64) ^ wrapping_mul(len as uint64, 0x9E3779B97F4A7C15);
+    $var: uint64 i <- ht_first(g, G_HT_DDX, key);
+    $while (i != NO_ROW) {
+        $var: ptr t <- u_ptr(gl64(g, G_HT_DDX));
+        $if (gl64(t, i * 32 + 24) == (len as uint64)) { gs64(t, i * 32 + 16, handle as uint64); $ret 0; }
+        i <- ht_next(g, G_HT_DDX, key, i);
+    }
+    $var: uint64 r <- ht_insert(g, G_HT_DDX, key, handle as uint64, len as uint64);
+    $if (r != E_NONE) { $ret 0 - (r as int64); }
+    $ret 0;
+}
+# the dependencies of an execution of the layer above on a handle (1 reads, 2 writes, 3 owns): the execution is made in this table at the first use
+# (a module node at its root), each handle is a data node under it; an owned handle must stay resident. Returns the number of dependencies of the execution.
+$fn: ad_dependency(int64 exec_id, int64 handle, int64 kind) -> int64 {
+    $var: ptr g <- ad_g;
+    $if (ptr_u(g) == 0 || exec_id <= 0 || kind < 1 || kind > 3) { $ret 0 - (E_POLICY_INVALID as int64); }
+    $var: uint64 s <- ad_s;
+    $var: ptr err <- padd(g, G_SCR_MISC + 1950);
+    $var: uint64 ten <- extent_tenant(g, handle as uint64);
+    $if (ten == 0xFFFF) { $ret 0 - (E_TRANS_MISS as int64); }
+    $var: uint64 x <- 0;
+    $var: uint64 xi <- ht_first(g, G_HT_XEXEC, exec_id as uint64);
+    $if (xi != NO_ROW) { x <- gl64(u_ptr(gl64(g, G_HT_XEXEC)), xi * 32 + 16); }
+    $if (x == 0 || ptr_u(xrow(g, x)) == 0) {
+        x <- exec_create(g, s, ten, 0, err);
+        $if (x == 0) { $ret 0 - (gl64(err, 0) as int64); }
+        $if (xi != NO_ROW) { ht_delete_idx(g, G_HT_XEXEC, xi); }
+        ht_insert(g, G_HT_XEXEC, exec_id as uint64, x, 0);
+        $var: uint64 root <- dep_declare(g, s, x, NK_MODULE, exec_id as uint64, 0, 0, 0, 0, err);
+        $if (root == 0) { $ret 0 - (gl64(err, 0) as int64); }
+    }
+    $var: ptr xr <- xrow(g, x);
+    $if (gl16(xr, X_TEN) != ten) { $ret 0 - (E_NOT_OWNER as int64); }
+    $var: uint64 fl <- 0;
+    $if (kind == 3) { fl <- NF_RESIDENT; }
+    $var: uint64 nd <- dep_declare(g, s, x, NK_DATA, kind as uint64, fl, 0, handle as uint64, 0, err);
+    $if (nd == 0) { $ret 0 - (gl64(err, 0) as int64); }
+    $var: uint64 r <- dep_edge(g, s, x, gl64(xr, X_ROOT), nd, EK_DATA);
+    $if (r != E_NONE) { $ret 0 - (r as int64); }
+    $ret gl64(xrow(g, x), X_NODES) as int64 - 1;
+}
+$fn: ad_exec_of(ptr g, uint64 exec_id) -> uint64 {
+    $var: uint64 xi <- ht_first(g, G_HT_XEXEC, exec_id);
+    $if (xi == NO_ROW) { $ret 0; }
+    $ret gl64(u_ptr(gl64(g, G_HT_XEXEC)), xi * 32 + 16);
+}

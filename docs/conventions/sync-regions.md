@@ -4,7 +4,7 @@
 - **NOTE (what it is not)**: unlike the [bypass tag](bare-metal-bypass.md), a sync region removes **no** memory guardrail, no check, no kernel mediation, no admission control and no privilege rule. It only adds waiting and ordering. It can still hang a program: Sections 8 to 11.
 - **NOTE (owner syntax)**: the owner asked for "a sync tag just like the bypass tag to write part of code to work synchronously instead of async". The block and line forms mirror the bypass forms. Everything else (further selectors, gate, limits, diagnostics, words) is a recommended default taken without asking; each is listed in Section 18.
 - **NOTE (companions)**: compilation [`../platform/vdk/23-sync-region-compilation.md`](../platform/vdk/23-sync-region-compilation.md) · VBF lowering and the 64-bit assignment table [`../platform/vbf/36-sync-region-lowering.md`](../platform/vbf/36-sync-region-lowering.md) · DCVBF lowering and recovery [`../platform/dcvbf/28-sync-region-recovery.md`](../platform/dcvbf/28-sync-region-recovery.md).
-- **NOTE (kernel paths)**: on the owner's instruction the kernel sources are being moved from `vetra/vdk/tools/vetrac/kernels` to `vetra/vdk/tools/vetrac/kernels`; this set names the new location. Paths below it (`priority/__pipeline__`, `vmem`) are given as they stood under the old root.
+- **NOTE (kernel paths)**: on the owner's instruction the kernel sources were moved from `vetra/vdk/kernels` to `vetra/vdk/tools/vetrac/kernels`; this set names the new location. Paths below it (`priority/__pipeline__`, `vmem`) are unchanged relative to the kernel root.
 
 ## Table of Contents
 
