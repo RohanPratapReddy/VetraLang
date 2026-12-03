@@ -190,25 +190,42 @@ $fn: math_ceil_f64(x: float64) -> float64 {
     $ret fv;
 }
 
+# Out of range arguments follow the floating point conventions, so a finiteness test sees them: a not-a-number for an
+# argument outside the domain, and an infinity for overflow, a pole or the logarithm of zero.
+$fn: math_nan_f64() -> float64 { $var: float64 zero <- 0.0; $ret zero / zero; }
+
+$fn: math_inf_f64() -> float64 { $var: float64 zero <- 0.0; $ret 1.0 / zero; }
+
+$fn: math_is_nan_f64(x: float64) -> bool { $ret x != x; }
+
+$fn: math_is_finite_f64(x: float64) -> bool { $ret x - x == 0.0; }
+
 $fn: math_sqrt_f64(x: float64) -> float64 {
-    $if (x <= 0.0) { $ret 0.0; }
-    $var: float64 g <- x;
-    $if (x < 1.0) { g <- 1.0; }
+    $if (x != x || x == 0.0) { $ret x; }
+    $if (x < 0.0) { $ret math_nan_f64(); }
+    $if (!math_is_finite_f64(x)) { $ret x; }
+    # bring the argument into [0.25, 4) by powers of four, so the iteration count does not depend on the magnitude
+    $var: float64 v <- x;
+    $var: float64 scale <- 1.0;
+    $while (v >= 4.0) { v <- v * 0.25; scale <- scale * 2.0; }
+    $while (v < 0.25) { v <- v * 4.0; scale <- scale * 0.5; }
+    $var: float64 g <- 1.0;
     $var: uint64 i <- 0;
     $while (i < 48) {
-        $var: float64 nxt <- 0.5 * (g + x / g);
-        $if (math_abs_f64(nxt - g) <= MATH_EPS_F64 * math_abs_f64(nxt)) {
-            $ret nxt;
+        $var: float64 nxt <- 0.5 * (g + v / g);
+        $if (math_abs_f64(nxt - g) <= MATH_EPS_F64 * nxt) {
+            $ret nxt * scale;
         }
         g <- nxt;
         i <- i + 1;
     }
-    $ret g;
+    $ret g * scale;
 }
 
 $fn: math_hypot_f64(x: float64, y: float64) -> float64 {
     $var: float64 ax <- math_abs_f64(x);
     $var: float64 ay <- math_abs_f64(y);
+    $if ((ax == ax && !math_is_finite_f64(ax)) || (ay == ay && !math_is_finite_f64(ay))) { $ret math_inf_f64(); }
     $if (ax == 0.0) { $ret ay; }
     $if (ay == 0.0) { $ret ax; }
     $if (ax < ay) {
@@ -220,8 +237,9 @@ $fn: math_hypot_f64(x: float64, y: float64) -> float64 {
 }
 
 $fn: math_exp_f64(x: float64) -> float64 {
-    $if (x > 709.0) { $ret MATH_HUGE_F64; }
-    $if (x < -709.0) { $ret 0.0; }
+    $if (x != x) { $ret x; }
+    $if (x > 709.782712893384) { $ret math_inf_f64(); }
+    $if (x < -745.1332191019412) { $ret 0.0; }
     $var: float64 kf <- math_floor_f64(x / MATH_LN2 + 0.5);
     $var: int64 k <- kf $as int64;
     $var: float64 r <- x - kf * MATH_LN2;
@@ -237,19 +255,18 @@ $fn: math_exp_f64(x: float64) -> float64 {
             n <- n + 1;
         }
     }
-    $var: float64 scale <- 1.0;
-    $if (k > 0) {
-        $var: int64 j <- 0;
-        $while (j < k) { scale <- scale * 2.0; j <- j + 1; }
-    } $else {
-        $var: int64 j <- 0;
-        $while (j > k) { scale <- scale * 0.5; j <- j - 1; }
-    }
-    $ret sum * scale;
+    # the power of two is applied to the sum step by step: forming it alone would overflow at the upper end
+    $var: int64 j <- 0;
+    $while (j < k) { sum <- sum * 2.0; j <- j + 1; }
+    $while (j > k) { sum <- sum * 0.5; j <- j - 1; }
+    $ret sum;
 }
 
 $fn: math_ln_f64(x: float64) -> float64 {
-    $if (x <= 0.0) { $ret -MATH_HUGE_F64; }
+    $if (x != x) { $ret x; }
+    $if (x < 0.0) { $ret math_nan_f64(); }
+    $if (x == 0.0) { $ret -math_inf_f64(); }
+    $if (!math_is_finite_f64(x)) { $ret x; }
     $var: float64 v <- x;
     $var: int64 k <- 0;
     $while (v >= 2.0) { v <- v * 0.5; k <- k + 1; }
@@ -272,11 +289,35 @@ $fn: math_ln_f64(x: float64) -> float64 {
     $ret 2.0 * sum + (k $as float64) * MATH_LN2;
 }
 
+# 0: not an integer, 1: an odd integer, 2: an even integer. From two to the fifty third on every value is even.
+$fn: _mc_integer_kind(y: float64) -> uint64 {
+    $if (!math_is_finite_f64(y)) { $ret 0; }
+    $if (math_abs_f64(y) >= 9007199254740992.0) { $ret 2; }
+    $if (math_floor_f64(y) != y) { $ret 0; }
+    $if (math_floor_f64(y * 0.5) != y * 0.5) { $ret 1; }
+    $ret 2;
+}
+
+# base to the exponent. A negative base is defined for integer exponents only, and odd ones keep the sign. The sign
+# of a zero base is not examined: a negative zero behaves as zero.
 $fn: math_pow_f64(base: float64, exponent: float64) -> float64 {
-    $if (exponent == 0.0) { $ret 1.0; }
-    $if (base == 0.0) { $ret 0.0; }
-    $if (base == 1.0) { $ret 1.0; }
-    $ret math_exp_f64(exponent * math_ln_f64(math_abs_f64(base)));
+    $if (exponent == 0.0 || base == 1.0) { $ret 1.0; }
+    $if (base != base || exponent != exponent) { $ret math_nan_f64(); }
+    $if (base == 0.0) {
+        $if (exponent < 0.0) { $ret math_inf_f64(); }
+        $ret 0.0;
+    }
+    $if (!math_is_finite_f64(exponent)) {
+        $var: float64 size <- math_abs_f64(base);
+        $if (size == 1.0) { $ret 1.0; }
+        $if ((size > 1.0) == (exponent > 0.0)) { $ret math_inf_f64(); }
+        $ret 0.0;
+    }
+    $var: uint64 kind <- _mc_integer_kind(exponent);
+    $if (base < 0.0 && kind == 0 && math_is_finite_f64(base)) { $ret math_nan_f64(); }
+    $var: float64 result <- math_exp_f64(exponent * math_ln_f64(math_abs_f64(base)));
+    $if (base < 0.0 && kind == 1) { $ret -result; }
+    $ret result;
 }
 
 $fn: _mc_wrap_angle(x: float64) -> float64 {
@@ -362,6 +403,9 @@ $fn: math_cosh_f64(x: float64) -> float64 {
 }
 
 $fn: math_tanh_f64(x: float64) -> float64 {
+    # far out the quotient of the two exponentials is one to the last bit, and forming it would divide infinities
+    $if (x > 20.0) { $ret 1.0; }
+    $if (x < -20.0) { $ret -1.0; }
     $var: float64 e2 <- math_exp_f64(2.0 * x);
     $ret (e2 - 1.0) / (e2 + 1.0);
 }
