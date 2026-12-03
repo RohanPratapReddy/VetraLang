@@ -8,22 +8,23 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| mvc | minimal systems compiler and executor | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` |
 | translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 | runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 2 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 4 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
-| 5 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 6 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 8 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 1 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 2 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 3 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 5 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
+| 6 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 7 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 8 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 9 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 10 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 11 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -34,9 +35,8 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 
 A starts first when the compiler is complete. The engines item covers `vdk/engines` only, not the virtual machine.
 
-## Waiting for `mvc`
-- Borrow checking in `mvc` (VF-09; owner chose it 2026-12-03): minimal compile time check, `&T`, `&mut T`, moves, lifetimes; fails closed; raw `ptr` unchecked. Sent to the running `mvc` agent; must be done before the engines rewrite starts.
-- Engines and lookups on `mvc` (owner, 2026-12-03): rewrite `vdk/engines` and `vdk/lookups` so that `mvc`, not `compl`, compiles them, as real working backends. Takes the first free slot once the `mvc` core, structures and user library are finished and verified; it replaces the engines item in the queue. Nobody else edits those two folders before then.
+## `mvc` finished (plan steps A to D and the borrow check, 2026-12-03)
+- Last commit 2e0a75dc2. The engines and lookups rewrite is unblocked and takes the first free slot. VP-MVC-06 and VF-09 still read as open in the vulnerability pages.
 
 ## Open work
 
@@ -61,7 +61,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
 - Lookups: change the generators under `tools/` and regenerate where a file is generated; never modify `derivatives.xlsx`, add no workbooks or sheets.
 - Importers: only 5 tracked files outside these folders import them by path (`engines-importers.md`; an earlier count of 128 was wrong): `_base/pipe` (2), `_base/re` (2), the math self test. Keep each working under `compl`: write engine code in the part of Vetra both compilers accept, adapt these 5 where interfaces change, and say what breaks.
-- Starts only after `mvc` borrow checking exists; use `&T` and `&mut T` wherever possible, raw `ptr` only where unavoidable and listed.
+- `mvc` borrow checking exists (73e6f2883); use `&T` and `&mut T` wherever possible, raw `ptr` only where unavoidable and listed.
 - Real backends only: no stubs or imitations; what cannot be implemented fails closed and is listed.
 - `mvc` language stays minimal: each missing feature is written down in `minimal-systems-compiler.md` under engine gaps, with the files that need it, for the owner to decide.
 - Run as a rotation of passes: after each pass the item returns to the queue until nothing in it is open.
