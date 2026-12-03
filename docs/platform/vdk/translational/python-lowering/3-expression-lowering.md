@@ -80,9 +80,9 @@
 
 | Python | Lowering | Failure |
 | :--- | :--- | :--- |
-| `a + b`, `a - b`, `a * b` | `add.ovf.s`, `sub.ovf.s`, `mul.ovf.s` then `brif` on the flag | `OverflowError` path (DIFF-1) |
-| `a // b` | test `b == 0` → `ZeroDivisionError("division by zero")`; test `a == MIN && b == -1` → overflow; `sdiv.fl` | |
-| `a % b` | zero test; if `b == -1` result 0; `srem.fl` (sign of the divisor) | |
+| `a + b`, `a - b`, `a * b` | `add.ovf.s`, `sub.ovf.s`, `mul.ovf.s`; these trap with reason `overflow` (2) on overflow | trap, reported as `OverflowError` at the unit boundary; not catchable inside the unit (DIFF-1: the reference has no exception here at all) |
+| `a // b` | test `b == 0` → `ZeroDivisionError("division by zero")`; `sdiv.fl` (traps `overflow` for the minimum value divided by `-1`) | |
+| `a % b` | zero test; if `b == -1` the result is 0 without dividing (`srem.fl` would trap for the minimum value, the reference gives 0); else `srem.fl` (sign of the divisor) | |
 | `divmod(a, b)` | one zero test, both operations | |
 | `a / b` | zero test; convert both with the correctly rounded integer-quotient rule: `frt_py_int_truediv`(+) (a direct `fcvt` pair is wrong above 2^53); when both are proven within ±2^53, `fcvt` + `fdiv` | |
 | `a ** b` | `b < 0`: result type is `float`, so a statically unknown sign of a non-constant `b` requires a constant, a proven range, or annotation of the result; `b >= 0`: `frt_py_int_pow` (checked) | overflow |

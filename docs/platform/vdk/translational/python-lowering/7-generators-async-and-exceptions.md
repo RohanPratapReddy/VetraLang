@@ -120,7 +120,7 @@ Operations: `invoke` `…010C0006`, `exc.class` `0x20_02E040_010C01F3`, `resume`
 
 `finally` containing `return`, `break` or `continue` discards the pending exception, as in the reference (lint).
 
-Operations that can raise without a call (checked arithmetic, bounds) branch to a local raise block that constructs the exception and throws through the same path; no trap is used for a condition a Python program can catch. `trap` is reserved for conditions that CPython cannot recover from either.
+Conditions that the reference reports as exceptions without a call (zero divisor, index out of range, unbound name) are tested explicitly and branch to a local raise block that constructs the exception and throws through the same path; no trap is used for a condition a Python program can catch. Integer overflow is not such a condition (the reference never raises it for `int` arithmetic) and traps (DIFF-1). `trap` is reserved for conditions that CPython cannot recover from either.
 
 ### 6.4 Exception groups and `except*`
 

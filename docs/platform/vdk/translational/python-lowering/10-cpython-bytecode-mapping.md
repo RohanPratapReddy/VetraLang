@@ -12,7 +12,7 @@
 | absorbed | stack-machine or interpreter bookkeeping, or work done at translation time; no operation |
 | not used | never produced for an accepted program, or exists only inside the reference implementation |
 
-The **words** column gives the lead words (doc 18) of the operations named, in the same order, with the default header; async operations carry the async execution class, floating operations the strict float field. The proposed mirror words (P-PY-20) are all of the form `0x20_hhhhhh_010Cnnnn`. A lowering through a `frt_py_*` import is the `call` word preceded by the import's `0x83` word.
+The **words** column gives the lead words (doc 18) of the operations named, in the same order, with the default header; async operations carry the async execution class, floating operations the strict float field. The proposed mirror words (P-PY-20) are all of the form `0x20_hhhhhh_0C000nnn`. A lowering through a `frt_py_*` import is the `call` word preceded by the import's `0x83` word.
 
 ## 2. Instructions 0 to 128
 
@@ -148,7 +148,7 @@ The **words** column gives the lead words (doc 18) of the operations named, in t
 | --: | :--- | --: | :--- | :--- |
 | 0 | `+` | 13 | `add.ovf.s` | `fadd` |
 | 1 | `&` | 14 | `and` | type error |
-| 2 | `//` | 15 | zero and overflow tests, `sdiv.fl` | `frt_py_divmod` |
+| 2 | `//` | 15 | zero test, `sdiv.fl` | `frt_py_divmod` |
 | 3 | `<<` | 16 | range test, `shl.def` | type error |
 | 4 | `@` | 17 | type error | type error (arrays: doc 11) |
 | 5 | `*` | 18 | `mul.ovf.s` | `fmul` |
@@ -196,7 +196,7 @@ The **words** column gives the lead words (doc 18) of the operations named, in t
 | 7 | `None` | unit or option tag |
 | 8 | `""` | `DATA` constant |
 | 9, 10 | `True`, `False` | `0x24_000000_0000002E`, `0x24_000000_0000002F` |
-| 11 | `-1` | `cref` (rule W-IMM: never inline) |
+| 11 | `-1` | `iconst.8` immediate (rule W-IMM escapes the reserved chunk) |
 
 ### 3.5 Other operands
 

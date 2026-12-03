@@ -67,7 +67,7 @@ For every program that the engine accepts at L1 or L2, the lowered program produ
 
 | Id | Difference | Loud | Where |
 | :-: | :--- | :-: | :--- |
-| DIFF-1 | an `int` result outside the declared width stops the call with an overflow error instead of growing | yes | doc 6 |
+| DIFF-1 | an `int` result outside the declared width traps and stops the unit with an overflow error instead of growing | yes | doc 6 |
 | DIFF-2 | a real power of a negative base with a non-integer exponent raises instead of returning `complex` | yes | doc 6 |
 | DIFF-3 | iteration order of `set` and `frozenset` is insertion order (CPython: unspecified, hash dependent) | no | doc 6 |
 | DIFF-4 | memory addresses, `id()` values and default `repr` text with addresses differ | no (use refused where the value flows to output, doc 8) | doc 8 |

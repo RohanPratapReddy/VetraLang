@@ -117,7 +117,7 @@ A function value has `FTYP` `fclosure`: `struct { ptr fn, ptr env }`, `env` 0 no
 
 `object` is permitted as a static type only where the program applies nothing but identity, `repr`, `str`, equality by identity and pattern or `isinstance` tests over the closed world; it is then a tagged managed reference.
 
-Word form (doc 18 Section 6.1): `NoneType` `0x21_000000_00000000`, `bool` `0x21_000000_30000000`, `int` `0x21_000000_40004000`, `int1k` `0x21_000000_40040000`, `float` `0x21_000000_60004000`; every other row of this table is referenced by a type row index (`0x80000000 | type_uid` in an operand word).
+Word form (doc 18 Section 6.1): `NoneType` `0x21_000000_00000000`, `bool` `0x21_000000_30000000`, `int` `0x21_000000_40004000`, `int1k` `0x21_000000_40040000`, `float` `0x21_000000_60004000`; every other row of this table exists as `TYPS`/`FTYP` rows only. Operand words refer to types by `TYPS` id.
 
 ### 4.2 Sources of type facts, in priority order
 

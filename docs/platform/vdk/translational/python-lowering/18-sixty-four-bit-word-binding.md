@@ -170,18 +170,17 @@ Operand fields follow the template letters of vbf/6, in order. The result needs 
 
 | Template letter | Words | Payload |
 | :-: | :-: | :--- |
-| result or operand type | 1 | when the operation does not fix the type: the payload of the `D_32` word, or `0x80000000 \| type_uid` for a `TYPS`/`FTYP` row. A type is written first |
 | `v` value | 1 | function-local SSA value number (absolute, not the relative distance of the byte form) |
-| `t` type | 1 | as above |
+| `t` type | 1 | the `TYPS` type id, as in the byte form (scalar rows of `TYPS` correspond to `0x21` words, Section 6.1) |
 | `u` unsigned | 1 | the number; larger than `0xFFFFFFFD` is refused |
 | `b` byte or flags | 1 | the value |
-| `s` signed immediate | `ceil(width/32)` | two's complement, low word first |
+| `s` signed immediate | `ceil(width/32)`, plus escapes | two's complement, low word first, rule W-IMM |
 | `X` entity | 1 | entity uid |
 | `L` list | 1 + n | count, then n fields |
 | `E` edge | 2 + n | block number, argument count, arguments |
 | switch case | per case | `s` value, then `E` |
 
-**Reserved payloads.** `0xFFFFFFFE` and `0xFFFFFFFF` are the scope markers. An immediate whose any 32-bit chunk equals one of them (for example `-1`) is **not** written inline: the lowering emits `cref` to a `CNST` row (rule W-IMM). Integers wider than 64 bits always use `cref`.
+**Rule W-IMM (reserved payloads).** `0xFFFFFFFE` and `0xFFFFFFFF` are the scope markers and are never written by an operand. In an operand field a 32-bit chunk `c` that is `0xFFFFFFFD`, `0xFFFFFFFE` or `0xFFFFFFFF` is written as two words: the escape `0xFFFFFFFD`, then `0xFFFFFFFF - c` (`2`, `1`, `0`). Every other chunk is written as is. The rule is a bijection, so compact immediate forms survive in the word view. It is part of P-PY-21. Integers wider than 64 bits always use `cref`.
 
 ### 5.2 Example
 
@@ -226,7 +225,7 @@ Operand fields follow the template letters of vbf/6, in order. The result needs 
 
 The marker header layout `[kind:2 | scope_idx:22]` (vbf/6 Section 17) differs from the generic header. For markers this set follows vbf/6 (DIS-6): with kind `0` and scope index equal to the function ordinal, function 0 is delimited by `0x20_000000_FFFFFFFE` and `0x20_000000_FFFFFFFF`, function 1 by `0x20_000001_FFFFFFFE` and `0x20_000001_FFFFFFFF`.
 
-Type and constant words that a function needs appear as `0x21` and `0x24` words in the operand positions only; the pools themselves (`TYPS`, `CNST`, `DATA`, `FTYP`) are bulk payloads carried by UVCF framing (vbf/3 Section 10 item 2).
+Operand fields refer to types and constants by id. `0x21` words are the word view of the scalar rows of `TYPS` and `0x24` words the word view of fixed constants; the pools themselves (`TYPS`, `CNST`, `DATA`, `FTYP`) are bulk payloads carried by UVCF framing (vbf/3 Section 10 item 2).
 
 ## 6. Types, constants, errors, memory
 
@@ -243,7 +242,7 @@ Type and constant words that a function needs appear as `0x21` and `0x24` words 
 | `bytes` element | `0x21_000000_50000800` | `i8` |
 | `str` code point | `0x21_000000_70002000` | `i32` |
 
-`str`, containers and objects are not dtypes; their type fields reference `FTYP` or `TYPS` rows.
+These words are the word view of `TYPS` rows. `str`, containers and objects are not dtypes; they have `FTYP` and `TYPS` rows only.
 
 ### 6.2 Constant words (E)
 
@@ -343,6 +342,6 @@ Recorded, not resolved in the sources. The choice made here is given.
 1. every classifier is one of Section 2 marked as used; reserved classifiers refuse the run;
 2. continuation chains end, never cross a marker, and never exceed 65,535 fields;
 3. every mirror payload names an operation that vbf/6 defines and that is allowed for lowered Python (vbf/32 Section on forbidden operations);
-4. no payload equals `0xFFFFFFFE`/`0xFFFFFFFF` except in a marker; markers balance;
+4. no payload equals `0xFFFFFFFE`/`0xFFFFFFFF` except in a marker (rule W-IMM); markers balance;
 5. the word run regenerates the section bytes bit for bit, and the section bytes regenerate the word run;
 6. header revision, tier and format mode agree with the container's features.
