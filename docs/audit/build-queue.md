@@ -87,16 +87,13 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Sealing uses the installation key: hybrid Ed25519 and ML-DSA signatures (R7-SEAL-09, reserved in the design); existing Ed25519 verification must not weaken. Write the format into `docs/platform/seal`, then build. Signing is still blocked in the sealing item on Argon2.
 - Speed: key generation takes about 35 seconds, nearly all in the two prime searches. Faster arithmetic and sieving; the primes and seeds must stay identical (existing known answers).
 
-### Y: system libraries (running; resume list at the top of `system.vcf`)
-- High: `pq_mldsa_verify` traps in development builds (`vetra_key sign` and `verify` work only in release); sent to the running pass.
-- High, first: `Ed25519Signer.sign` in `_base/crypto/ciphers_signatures_rng.vtra` makes wrong signatures (35 of 40 differed from openssl, 27 failed the strict verifier; reported by the runtime pass). Verification not implicated.
-- `bn_adc` in `stdlib/crypto/primitives/number/bignum.vtra` traps on carry in the development profile (owner permission question open).
-- `stdlib/crypto` fails only the constant time rules (`primitives/cipher/aes/key_wrap.vtra`, `authentication/challenge_response.vtra`: the AES core is not `$const_time`); this also stops `_base/ucf` (which needs `$cls` `$build` too) and `_base` encoding and vetra_net.
-- `_base` facades still failing: algorithm, concurrency, container, diag, generics, hw, mem, os, pipe, re, stdio, sync, sys, time, uda, vetra_lang (references against 0, numbers cast to references, `&uint8` arithmetic, narrowing, missing engine imports).
-- Files failing: `_base/os/native_ffi/elf.vtra`.
-- VF-17 partly open: wipes cover SHA-256, HMAC, HKDF, PBKDF2, ChaCha20, the generator, one time passwords and operating system random, not the other hashes, MACs and signatures. A `$list` assigned or read through a reference shares storage, and lists are not freed in loops.
+### Y: system libraries (resume list at the top of `system.vcf`)
+- Fixed: Ed25519 signing in `_base/crypto` (lost carry), secp256k1 generator and reduction, stdlib Ed25519 field fold and ML-DSA hint use trapping in development builds, AES (core now checked `$const_time`; modes, key wrap, CMAC, GCM, XTS match openssl or published vectors), `_base/os/native_ffi/elf.vtra` compiles.
+- `stdlib/crypto` fails only in `authentication/challenge_response.vtra` (constant time rules: the secret password reaches `auth_printable`, PBKDF2, HMAC and SHA-256, which are not `$const_time`); this also stops `_base/ucf` (which needs `$cls` `$build` too) and `_base` encoding and vetra_net.
+- `_base` facades still failing: algorithm, concurrency, container, diag, generics, hw, mem, os, stdio, sync, sys, time, uda, vetra_lang (references against 0, numbers cast to references, `&uint8` arithmetic, narrowing, unknown types, constants out of range, missing engine imports); pipe and re belong to the engines rewrite.
+- VF-17 partly open: wipes cover SHA-256, HMAC, HKDF, PBKDF2, ChaCha20, the generator, one time passwords and operating system random, not the other hashes, MACs and signatures. A `$list` assigned or read through a reference shares storage, and lists are not freed in loops (compiler).
 - `ucf_frame_wrap` and `ucf_frame_unwrap` refuse: the frame reader they imported does not exist.
-- Unwritten: proc sandbox section 4; the `docs/non-std/sys` observability and security, distributed storage, streaming and cluster libraries; unmatched names; partial rows. `sys/ipc` and `sys/process_sandbox` have no runtime test; ticket logic unreviewed.
+- Unwritten: proc sandbox section 4; the `docs/non-std/sys` observability and security, distributed storage, streaming and cluster libraries; unmatched names; partial rows. `sys/ipc` and `sys/process_sandbox` have no runtime test; ticket logic unreviewed. The hybrid ML-KEM exchange has a round trip test only (its parts match openssl); FROST has no RFC 9591 vector run.
 
 ### X: translation (`translational-lowering.md`)
 - Not started: Go, JavaScript, TypeScript, Python, Ruby (the last four also need a runtime model; `ruby` and `tsc` absent on this host), VBF back to source.
