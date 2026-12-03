@@ -209,7 +209,7 @@ $fn:"compress_xxh32"(uint64 seed, &[uint8] d) -> uint64 {
         v1 <- (seed + COMP_XXH_P32_1 + COMP_XXH_P32_2) & 0xFFFFFFFF;
         v2 <- (seed + COMP_XXH_P32_2) & 0xFFFFFFFF;
         v3 <- seed & 0xFFFFFFFF;
-        v4 <- (seed - COMP_XXH_P32_1) & 0xFFFFFFFF;
+        v4 <- wrapping_sub(seed, COMP_XXH_P32_1) & 0xFFFFFFFF;
         $while (p + 16 <= n) {
             v1 <- compress_xxh32_round(v1, compress_le32(d, p));
             v2 <- compress_xxh32_round(v2, compress_le32(d, p + 4));
@@ -240,15 +240,16 @@ $fn:"compress_xxh32"(uint64 seed, &[uint8] d) -> uint64 {
     $ret h;
 }
 
+# the sums and products of XXH64 are modulo 2 to the 64
 $fn:"compress_xxh64_round"(uint64 acc, uint64 inp) -> uint64 {
-    $var: uint64 a <- acc + inp * COMP_XXH_P64_2;
+    $var: uint64 a <- wrapping_add(acc, wrapping_mul(inp, COMP_XXH_P64_2));
     a <- compress_rotl64(a, 31);
-    $ret a * COMP_XXH_P64_1;
+    $ret wrapping_mul(a, COMP_XXH_P64_1);
 }
 
 $fn:"compress_xxh64_merge"(uint64 acc, uint64 v) -> uint64 {
     $var: uint64 a <- acc ^ compress_xxh64_round(0, v);
-    $ret a * COMP_XXH_P64_1 + COMP_XXH_P64_4;
+    $ret wrapping_add(wrapping_mul(a, COMP_XXH_P64_1), COMP_XXH_P64_4);
 }
 
 $fn:"compress_xxh64"(uint64 seed, &[uint8] d) -> uint64 {
@@ -260,10 +261,10 @@ $fn:"compress_xxh64"(uint64 seed, &[uint8] d) -> uint64 {
     $var: uint64 v3 <- 0;
     $var: uint64 v4 <- 0;
     $if (n >= 32) {
-        v1 <- seed + COMP_XXH_P64_1 + COMP_XXH_P64_2;
-        v2 <- seed + COMP_XXH_P64_2;
+        v1 <- wrapping_add(seed, wrapping_add(COMP_XXH_P64_1, COMP_XXH_P64_2));
+        v2 <- wrapping_add(seed, COMP_XXH_P64_2);
         v3 <- seed;
-        v4 <- seed - COMP_XXH_P64_1;
+        v4 <- wrapping_sub(seed, COMP_XXH_P64_1);
         $while (p + 32 <= n) {
             v1 <- compress_xxh64_round(v1, compress_le64(d, p));
             v2 <- compress_xxh64_round(v2, compress_le64(d, p + 8));
@@ -271,34 +272,34 @@ $fn:"compress_xxh64"(uint64 seed, &[uint8] d) -> uint64 {
             v4 <- compress_xxh64_round(v4, compress_le64(d, p + 24));
             p += 32;
         }
-        h <- compress_rotl64(v1, 1) + compress_rotl64(v2, 7) + compress_rotl64(v3, 12) + compress_rotl64(v4, 18);
+        h <- wrapping_add(wrapping_add(compress_rotl64(v1, 1), compress_rotl64(v2, 7)), wrapping_add(compress_rotl64(v3, 12), compress_rotl64(v4, 18)));
         h <- compress_xxh64_merge(h, v1);
         h <- compress_xxh64_merge(h, v2);
         h <- compress_xxh64_merge(h, v3);
         h <- compress_xxh64_merge(h, v4);
     } $else {
-        h <- seed + COMP_XXH_P64_5;
+        h <- wrapping_add(seed, COMP_XXH_P64_5);
     }
-    h <- h + n;
+    h <- wrapping_add(h, n);
     $while (p + 8 <= n) {
         h <- h ^ compress_xxh64_round(0, compress_le64(d, p));
-        h <- compress_rotl64(h, 27) * COMP_XXH_P64_1 + COMP_XXH_P64_4;
+        h <- wrapping_add(wrapping_mul(compress_rotl64(h, 27), COMP_XXH_P64_1), COMP_XXH_P64_4);
         p += 8;
     }
     $if (p + 4 <= n) {
-        h <- h ^ (compress_le32(d, p) * COMP_XXH_P64_1);
-        h <- compress_rotl64(h, 23) * COMP_XXH_P64_2 + COMP_XXH_P64_3;
+        h <- h ^ wrapping_mul(compress_le32(d, p), COMP_XXH_P64_1);
+        h <- wrapping_add(wrapping_mul(compress_rotl64(h, 23), COMP_XXH_P64_2), COMP_XXH_P64_3);
         p += 4;
     }
     $while (p < n) {
-        h <- h ^ ((d[p] as uint64) * COMP_XXH_P64_5);
-        h <- compress_rotl64(h, 11) * COMP_XXH_P64_1;
+        h <- h ^ wrapping_mul(d[p] as uint64, COMP_XXH_P64_5);
+        h <- wrapping_mul(compress_rotl64(h, 11), COMP_XXH_P64_1);
         p += 1;
     }
     h <- h ^ (h >&s 33);
-    h <- h * COMP_XXH_P64_2;
+    h <- wrapping_mul(h, COMP_XXH_P64_2);
     h <- h ^ (h >&s 29);
-    h <- h * COMP_XXH_P64_3;
+    h <- wrapping_mul(h, COMP_XXH_P64_3);
     h <- h ^ (h >&s 32);
     $ret h;
 }
