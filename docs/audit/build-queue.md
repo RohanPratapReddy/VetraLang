@@ -8,19 +8,19 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | translation | lowering of other languages | `docs/platform/vdk/translational`, `docs/engines/translational-engine.md` | `vdk/tools/vetrac/translational` |
-| structures | structures and math follow ups | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | sealing | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` |
+| tools | development tools | `docs/platform/vdk` tool pages except the debugger | `vdk/tools/{vfmt,vpackage,var,vetradoc,vetrap}` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Note |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | development tools | `docs/platform/vdk` tool pages (assembler, linker, build files, package manager, format, lint, test) | `vdk/tools` except compl | |
-| 2 | runtime environment | `docs/platform/vre` | `vdk/vre` | |
-| 3 | virtualization | `docs/non-std/virt`, `docs/non-std` remainder | to be placed | host is itself a guest: no virtualization installs |
-| 4 | bootstrap | `docs/vetra` | `vdk/tools/vetrac/seed` | after the compiler |
-| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | second pass done, far from done; waits behind items not yet started |
-| 6 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | second pass done, far from done |
-| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | second pass done: 111 written, 32 partial, 1 absent; needs compiling |
+| 1 | runtime environment | `docs/platform/vre` | `vdk/vre` | |
+| 2 | virtualization | `docs/non-std/virt`, `docs/non-std` remainder | to be placed | host is itself a guest: no virtualization installs |
+| 3 | bootstrap | `docs/vetra` | `vdk/tools/vetrac/seed` | after the compiler |
+| 4 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | second pass done, far from done; waits behind items not yet started |
+| 5 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | second pass done, far from done |
+| 6 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | second pass done: 111 written, 32 partial, 1 absent; needs compiling |
+| 7 | structures | `structures.vcf`, `docs/std/math` outside adv-math-calc (11 documents largely unbuilt) | `vlib/_base/{algorithm,container,math}` | second pass done |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -31,6 +31,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 Held item A overlaps the engines item on `docs/engines/{debug,execution,interpreter}-engine.md`: the engines item covers `vdk/engines` only, not the virtual machine.
 
 ## Follow ups found by finished items
-- Fixed `vlib/stdlib/math/core` range and sign faults (4cc31d2b); files under `_base/math` that use `MATH_HUGE_F64` as infinity still need review (structures item).
+- Fixed `vlib/stdlib/math/core` range and sign faults (4cc31d2b); reviewed: `MATH_HUGE_F64` stands for infinity in 187 `calculus/grad` and 12 catalog places, and 18 catalog sites now give not-a-number at a singular point; fix through `tools/adv_math_gen`.
 - Math: see `docs/engines/math-linking-plan/10-fix-status.md` (self test case 10 fails; roadmap algorithms not built).
 - Engines: package gaps are listed in `docs/audit/engines-audit.md`; the design documents are still largely unbuilt (queue again after the other items). Older `vlib` imitations in `docs/audit/libraries.md` were not worked through. The new key exchange in `engines/security` needs a security review.
+- `vlib/_base/vpi.vtra` lacks `$pub $module: math;` (system libraries item).
