@@ -826,6 +826,17 @@ $fn: put16(ptr c, int64 at, int64 v) -> void { store_u8(c + at, (v & 255) as uin
 $fn: put32(ptr c, int64 at, int64 v) -> void { put16(c, at, v & 65535); put16(c, at + 2, (v >&s 16) & 65535); }
 $fn: put64(ptr c, int64 at, int64 v) -> void { put32(c, at, v & 0xFFFFFFFF); put32(c, at + 4, (v >&s 32) & 0xFFFFFFFF); }
 
+# the address a global's stored pointer holds in the image
+$fn: reloc_address(ptr cx, int64 t, int64 ro_off, int64 data_off) -> int64 {
+    $if (t >= RELOC_DATA) { $ret ELF_BASE + data_off + (t - RELOC_DATA); }
+    $if (t >= RELOC_FN) {
+        $var: int64 fi <- t - RELOC_FN;
+        $if (fi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, fi), 40) < 0) { diag_emit(cx, E_UNDEFINED_SYMBOL, 0, "a global holds the address of a function without code"); $ret 0; }
+        $ret ELF_BASE + rd(fn_rec(cx, fi), 40);
+    }
+    $ret ELF_BASE + ro_off + t;
+}
+
 $fn: elf_write(ptr cx) -> void {
     $var: ptr c <- rd(cx, X_CODE) as ptr;
     $var: int64 code_len <- rd(cx, X_LEN);
@@ -857,7 +868,7 @@ $fn: elf_write(ptr cx) -> void {
         $var: int64 gr <- 0;
         $while (gr < rd(cx, Y_NRELOC)) {
             $var: int64 ga <- rd(rd(cx, Y_RELOC) as ptr, gr * 16);
-            $if (ga >= RELOC_GLOBAL) { put64(c, data_off + ga - RELOC_GLOBAL, ELF_BASE + ro_off + rd(rd(cx, Y_RELOC) as ptr, gr * 16 + 8)); }
+            $if (ga >= RELOC_GLOBAL) { put64(c, data_off + ga - RELOC_GLOBAL, reloc_address(cx, rd(rd(cx, Y_RELOC) as ptr, gr * 16 + 8), ro_off, data_off)); }
             gr <- gr + 1;
         }
         $var: int64 gi <- 0;

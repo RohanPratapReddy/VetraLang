@@ -4108,7 +4108,8 @@ $fn: cv_put_blob(ptr cx, ptr dt, ptr data, int64 len, int64 base, int64 pool, pt
         $var: int64 stg <- rd(srt, i * 16 + 8);
         $if (sat < pend || sat + 8 > len) { fatal(cx, "data relocations overlap or leave the data", 41); }
         bwu(rt, (sat - pend) as uint64);
-        $if (stg >= 8589934592) { bb_u8(rt, 1); bwu(rt, rd(fi2uid, (stg - 8589934592) * 8) as uint64); }
+        $if (stg >= RELOC_DATA) { bb_u8(rt, 0); bwu(rt, 0); bwu(rt, (stg - RELOC_DATA) as uint64); }
+        $else $if (stg >= 8589934592) { bb_u8(rt, 1); bwu(rt, rd(fi2uid, (stg - 8589934592) * 8) as uint64); }
         $else { bb_u8(rt, 0); bwu(rt, pool as uint64); bwu(rt, stg as uint64); }
         mem_zero(copy + sat, 8);
         pend <- sat + 8;
@@ -4254,7 +4255,7 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     $var: int64 rq <- 0;
     $while (rq < rd(cx, Y_NRELOC)) {
         $var: int64 rtg0 <- rd(rd(cx, Y_RELOC) as ptr, rq * 16 + 8);
-        $if (rtg0 >= 8589934592) {
+        $if (rtg0 >= RELOC_FN && rtg0 < RELOC_DATA) {
             $var: int64 rfi0 <- rtg0 - 8589934592;
             $if (rfi0 >= total || rd(fi2uid, rfi0 * 8) < 0) { ok <- 0; }
         }
@@ -6945,16 +6946,24 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
         }
         kq <- kq + 1;
     }
-    # addresses of pool data that the initial value of a global holds
+    # the addresses that the initial value of a global holds: pool data, global data or a function
     $var: int64 gblob <- 0 - 1;
     $if (nglob == 1 && rd(vx, 232) == 1) { gblob <- rd(rd(vx, 56) as ptr, (rd(vx, 224) - 1) * 8); }
     $if (gblob >= 0 && rd(rd(vx, 200) as ptr, gblob * 8) > 0) {
-        $if (pblob < 0) { pblob <- rd(rd(rd(vx, 192) as ptr, gblob * 8) as ptr, 16); }
         $var: ptr grel <- rd(rd(vx, 192) as ptr, gblob * 8) as ptr;
         $var: int64 gq <- 0;
         $while (gq < rd(rd(vx, 200) as ptr, gblob * 8)) {
-            $if (rd(grel, gq * 32 + 8) != 0 || rd(grel, gq * 32 + 16) != pblob || pblob == gblob) { fatal(cx, "a global may hold addresses of the pool only", 40); }
-            reloc_add(cx, RELOC_GLOBAL + rd(grel, gq * 32), rd(grel, gq * 32 + 24));
+            $var: int64 gk <- rd(grel, gq * 32 + 8);
+            $var: int64 ga <- rd(grel, gq * 32 + 16);
+            $var: int64 gb <- rd(grel, gq * 32 + 24);
+            $var: int64 where <- RELOC_GLOBAL + rd(grel, gq * 32);
+            $if (gk != 0) { reloc_add(cx, where, RELOC_FN + (ga - nimp)); }
+            $else $if (ga == gblob) { reloc_add(cx, where, RELOC_DATA + gb); }
+            $else {
+                $if (pblob < 0) { pblob <- ga; }
+                $if (ga != pblob) { fatal(cx, "a global holds addresses of a second pool", 40); }
+                reloc_add(cx, where, gb);
+            }
             gq <- gq + 1;
         }
     }

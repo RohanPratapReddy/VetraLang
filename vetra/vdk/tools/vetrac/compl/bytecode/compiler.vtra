@@ -1322,6 +1322,13 @@ $const: int64 Y_NRELOC <- 1744;
 $const: int64 RELOC_CAP <- 4194304;
 # a relocation at or above this position is one of the global data image (its target is an offset in the string pool)
 $const: int64 RELOC_GLOBAL <- 4294967296;
+# the target of a data relocation: below this an offset in the string pool, from here a function index, from RELOC_DATA an offset in the global data;
+# RELOC_LATE marks an entry of the late list that is not resolved yet
+$const: int64 RELOC_FN <- 8589934592;
+$const: int64 RELOC_DATA <- 17179869184;
+$const: int64 RELOC_LATE <- 34359738368;
+$const: int64 LATE_MAX <- 4096;
+$const: int64 LATE_REC <- 56;
 $const: int64 LOC_REC <- 56;
 
 # function record: 0 name ptr, 8 name len, 16 return type, 24 parameter count, 32 state (1 declared, 2 defined), 40 code offset,
@@ -3162,8 +3169,8 @@ $fn: virb_open(ptr cx, ptr p, int64 n) -> int64 {
         $var: int64 rtg <- br_uleb(cx, 5) as int64;
         $if (rd(cx, B_RERR) != 0) { $ret 0 - 1; }
         $var: bool inpool <- rat >= 0 && rat + 8 <= pl;
-        $var: bool inglob <- rat >= RELOC_GLOBAL && rat - RELOC_GLOBAL + 8 <= gin && rtg < pl;
-        $if ((!inpool && !inglob) || rtg < 0 || (rtg < 8589934592 && rtg >= pl) || (rtg >= 8589934592 && rtg - 8589934592 >= MAX_FNS)) { br_fail(cx, "bad data relocation"); $ret 0 - 1; }
+        $var: bool inglob <- rat >= RELOC_GLOBAL && rat - RELOC_GLOBAL + 8 <= gin && (rtg < pl || (rtg >= RELOC_FN && rtg < RELOC_DATA) || (rtg >= RELOC_DATA && rtg - RELOC_DATA < gsz));
+        $if ((!inpool && !inglob) || rtg < 0 || (inpool && ((rtg < RELOC_FN && rtg >= pl) || rtg >= RELOC_DATA)) || (rtg >= RELOC_FN && rtg < RELOC_DATA && rtg - RELOC_FN >= MAX_FNS)) { br_fail(cx, "bad data relocation"); $ret 0 - 1; }
         reloc_add(cx, rat, rtg);
         rk <- rk + 1;
     }
@@ -3471,6 +3478,7 @@ $fn: parse_type_raw(ptr cx) -> int64 {
     $var: int64 nl <- tok_len(cx);
     $var: int64 at <- rd(cx, L_START);
     $var: int64 bt <- bind_lookup(cx, np, nl);
+    $if (bt >= CONSTARG_BASE) { diag_emit(cx, E_TYPE_MISMATCH, at, "a constant generic argument is not a type"); lex_next(cx); $ret T_ERR; }
     $if (bt >= 0) { lex_next(cx); $ret bt; }
     $if (name_is(np, nl, "Arr")) {
         lex_next(cx);
@@ -5060,6 +5068,12 @@ $fn: parse_unary(ptr cx) -> void {
     parse_postfix(cx);
 }
 
+# a global of a function type that no function shadows: "name(...)" calls the stored pointer
+$fn: global_callable(ptr cx, ptr np, int64 nl) -> bool {
+    $if (fn_find(cx, np, nl) >= 0) { $ret false; }
+    $var: int64 ci <- const_find(cx, np, nl);
+    $ret ci >= 0 && rd(const_rec(cx, ci), 56) == 1 && ty_is_fnptr(cx, rd(const_rec(cx, ci), 16));
+}
 # a function's name used as a value: a pointer typed by the function's signature
 $fn: fn_address(ptr cx, int64 fi) -> void {
     $var: ptr fr <- fn_rec(cx, fi);
@@ -6557,7 +6571,7 @@ $fn: parse_primary(ptr cx) -> void {
                 parse_call(cx, inst3, at); $ret;
             }
         }
-        $if (tok_is_op(cx, op1(40)) && loc_find(cx, np, nl) < 0) {
+        $if (tok_is_op(cx, op1(40)) && loc_find(cx, np, nl) < 0 && !global_callable(cx, np, nl)) {
             $var: int64 fi <- fn_find(cx, np, nl);
             $if (fi < 0 && want >= T_USER && ty_is_tagged(cx, want) && ty_enum_find(cx, want, np, nl) >= 0) { construct_variant(cx, want, np, nl, at); $ret; }
             $if (fi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "function"); skip_group(cx); p_err(cx); $ret; }
@@ -7575,6 +7589,10 @@ $fn: parse_type_args(ptr cx, ptr out) -> int64 {
             $var: int64 cv <- const_int(cx);
             $if (cv < 0) { $ret 0 - 1; }
             t <- CONSTARG_BASE + cv;
+        } $else $if (rd(cx, L_KIND) == K_IDENT && bind_lookup(cx, tok_ptr(cx), tok_len(cx)) >= CONSTARG_BASE) {
+            # a constant parameter handed on
+            t <- bind_lookup(cx, tok_ptr(cx), tok_len(cx));
+            lex_next(cx);
         } $else { t <- parse_type(cx); }
         $if (n >= 8) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "more than 8 type arguments"); $ret 0 - 1; }
         wr(out, n * 8, t); n <- n + 1;
@@ -9983,8 +10001,12 @@ $fn: const_struct_fields(ptr cx, int64 tid, ptr buf, int64 base, ptr pend, ptr n
             $if (!tok_is_op(cx, op1(123))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "{"); wr(cx, P_CTX, 0); $ret false; }
             $if (!const_struct_fields(cx, ft, buf, foff, pend, npend)) { wr(cx, P_CTX, 0); $ret false; }
         } $else {
+            $var: int64 addr <- const_address(cx, ft, foff, pend, npend);
+            $if (addr == 2) { wr(cx, P_CTX, 0); $ret false; }
+            $if (addr == 0) {
             parse_expr_want(cx, ft);
             $if (!const_store(cx, ft, buf, foff, pend, npend)) { $if (rd(cx, P_T) != T_ERR) { diag_emit(cx, E_BAD_OPERAND, fat, "a constant struct field must be a constant"); } wr(cx, P_CTX, 0); $ret false; }
+            }
         }
         wr(cx, P_CTX, 0);
         $if (!accept_op(cx, op1(44))) { skip_semis(cx); }
@@ -10091,6 +10113,100 @@ $fn: at_global(ptr cx) -> bool { $ret at_word(cx, "$var") || at_word(cx, "$stati
 # consumes the keyword of such a declaration (the buffer form has none: its type follows)
 $fn: global_keyword(ptr cx) -> void { $if (!at_word(cx, "$buf")) { lex_next(cx); accept_op(cx, op1(58)); } }
 
+# an address in a global initial value: "&global", "&global[i]" or a function's name where a pointer or a function type is wanted. The name is
+# resolved after every signature is known. 0: this is something else (nothing consumed), 1: recorded, 2: refused with a diagnostic
+$fn: const_address(ptr cx, int64 ft, int64 off, ptr pend, ptr npend) -> int64 {
+    $if (rd(cx, C_INGLOB) == 0) { $ret 0; }
+    $var: int64 amp <- 0;
+    $if (tok_is_op(cx, op1(38))) { amp <- 1; }
+    $if (amp == 0 && !function_name_follows(cx, ft)) { $ret 0; }
+    $var: int64 at <- rd(cx, L_START);
+    $if (amp == 1) { lex_next(cx); }
+    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "the name of a global or a function"); $ret 2; }
+    $var: ptr np <- tok_ptr(cx);
+    $var: int64 nl <- tok_len(cx);
+    lex_next(cx);
+    $var: int64 index <- 0 - 1;
+    $if (amp == 1 && tok_is_op(cx, op1(91))) {
+        lex_next(cx);
+        parse_expr_want(cx, T_I64);
+        $if (!coerce(cx, T_I64) || rd(cx, P_K) != 0 || rd(cx, P_V) < 0) { diag_emit(cx, E_CONST_RANGE, at, "the index of an address must be a constant"); $ret 2; }
+        index <- rd(cx, P_V);
+        $if (!expect_op(cx, op1(93), "]")) { $ret 2; }
+    }
+    $if (rd(cx, C_LATE) == 0) { wr(cx, C_LATE, perm_alloc(cx, LATE_MAX * LATE_REC) as int64); }
+    $var: int64 n <- rd(cx, C_NLATE);
+    $if (n >= LATE_MAX) { fatal(cx, "too many addresses in global initial values", 25); }
+    $var: ptr e <- rd(cx, C_LATE) as ptr + n * LATE_REC;
+    wr(e, 0, np as int64); wr(e, 8, nl); wr(e, 16, ft); wr(e, 24, rd(cx, P_MOD)); wr(e, 32, at); wr(e, 40, index); wr(e, 48, amp);
+    wr(cx, C_NLATE, n + 1);
+    $var: int64 k <- rd(npend, 0);
+    wr(pend, k * 16, off); wr(pend, k * 16 + 8, RELOC_LATE + n);
+    wr(npend, 0, k + 1);
+    $ret 1;
+}
+# a name that is no constant and ends the value, where a pointer or a function type is wanted
+$fn: function_name_follows(ptr cx, int64 ft) -> bool {
+    $if (rd(cx, L_KIND) != K_IDENT || !(ft == T_PTR || ty_is_fnptr(cx, ft))) { $ret false; }
+    $if (const_find(cx, tok_ptr(cx), tok_len(cx)) >= 0) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool ends <- rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF || tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(125));
+    lex_restore(cx, sv);
+    $ret ends;
+}
+# the target of one late entry: a global data or function relocation, 0 after a diagnostic
+$fn: late_target(ptr cx, ptr e) -> int64 {
+    $var: ptr np <- rd(e, 0) as ptr;
+    $var: int64 nl <- rd(e, 8);
+    $var: int64 ft <- rd(e, 16);
+    $var: int64 at <- rd(e, 32);
+    $if (rd(e, 48) == 1) {
+        $var: int64 ci <- const_find(cx, np, nl);
+        $if (ci >= 0 && rd(const_rec(cx, ci), 56) == 1) {
+            $var: int64 gty <- rd(const_rec(cx, ci), 16);
+            $var: int64 goff <- rd(const_rec(cx, ci), 24);
+            $var: int64 index <- rd(e, 40);
+            $if (index >= 0) {
+                $if (!ty_is_array(cx, gty)) { diag_emit(cx, E_TYPE_MISMATCH, at, "only an array has elements"); $ret 0; }
+                $if (index >= rd(ty_rec(cx, gty), 48)) { diag_emit(cx, E_CONST_RANGE, at, "the index is outside the array"); $ret 0; }
+                gty <- ty_pointee(cx, gty);
+                goff <- goff + index * ty_size_of(cx, gty);
+            }
+            $if (!(ft == T_PTR || (ty_is_ref(cx, ft) && ty_pointee(cx, ft) == gty))) { diag_emit(cx, E_TYPE_MISMATCH, at, "the address does not have the wanted type"); $ret 0; }
+            $ret RELOC_DATA + goff;
+        }
+    }
+    $var: int64 fi <- fn_find(cx, np, nl);
+    $if (fi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "no global or function of this name"); $ret 0; }
+    $if (fn_foreign(cx, fi) as int64 != 0 || rd(e, 40) >= 0) { diag_emit(cx, E_UNSUPPORTED, at, "this address in a global initial value"); $ret 0; }
+    $var: ptr fr <- fn_rec(cx, fi);
+    $if (ft != T_PTR) {
+        $var: int64 np2 <- rd(fr, 24);
+        $var: ptr ps <- arena_alloc(cx, 256);
+        $var: int64 k <- 0;
+        $while (k < np2) { wr(ps, k * 8, fn_ptype(fr, k)); k <- k + 1; }
+        $if (!ty_is_fnptr(cx, ft) || ty_fnptr(cx, rd(fr, 16), np2, ps) != ft) { diag_emit(cx, E_TYPE_MISMATCH, at, "the function does not have the wanted type"); $ret 0; }
+    }
+    wr(fr, 184, 1);
+    priv_check_call(cx, fi);
+    $ret RELOC_FN + fi;
+}
+$fn: global_late(ptr cx) -> void {
+    $var: int64 i <- 0;
+    $while (i < rd(cx, Y_NRELOC)) {
+        $var: ptr r <- rd(cx, Y_RELOC) as ptr + i * 16;
+        $var: int64 t <- rd(r, 8);
+        $if (t >= RELOC_LATE) {
+            $var: ptr e <- rd(cx, C_LATE) as ptr + (t - RELOC_LATE) * LATE_REC;
+            mod_select(cx, rd(e, 24));
+            wr(r, 8, late_target(cx, e));
+        }
+        i <- i + 1;
+    }
+}
+
 # the constant initial value of type ty written into buf at off: arrays "[a, b, ...]" (or "[]"), struct literals, scalars and text; false after a diagnostic.
 # Text records a relocation in pend (position in buf, offset in the string pool)
 $fn: const_fill(ptr cx, int64 ty, ptr buf, int64 off, ptr pend, ptr npend) -> bool {
@@ -10130,6 +10246,8 @@ $fn: const_fill(ptr cx, int64 ty, ptr buf, int64 off, ptr pend, ptr npend) -> bo
         $if (!tok_is_op(cx, op1(123))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "{"); $ret false; }
         $ret const_struct_fields(cx, ty, buf, off, pend, npend);
     }
+    $var: int64 addr <- const_address(cx, ty, off, pend, npend);
+    $if (addr != 0) { $ret addr == 1; }
     wr(cx, P_CTX, 1);
     parse_expr_want(cx, ty);
     $var: bool ok <- const_store(cx, ty, buf, off, pend, npend);
@@ -10147,7 +10265,9 @@ $fn: global_aggregate(ptr cx, ptr np, int64 nl, int64 ty, int64 at) -> void {
     $var: ptr pend <- arena_alloc(cx, 4096 * 16);
     $var: ptr npend <- arena_alloc(cx, 16);
     $var: int64 smark <- vir_begin(cx, 0);
+    wr(cx, C_INGLOB, 1);
     $var: bool ok <- const_fill(cx, ty, buf, 0, pend, npend);
+    wr(cx, C_INGLOB, 0);
     wr(cx, P_CTX, 0);
     vir_end(cx, smark);
     wr(cx, V_BUF, 0);
@@ -10188,7 +10308,7 @@ $fn: parse_top_var(ptr cx) -> void {
     $var: int64 has <- 0;
     $if (ty == T_VOID) { diag_emit(cx, E_TYPE_MISMATCH, at, "a variable cannot be void"); }
     $if (accept_op(cx, op2(60, 45))) {
-        $if (ty != T_ERR && ty_is_aggr(cx, ty)) {
+        $if (ty != T_ERR && (ty_is_aggr(cx, ty) || ((ty == T_PTR || ty_is_ref(cx, ty) || ty_is_fnptr(cx, ty)) && (tok_is_op(cx, op1(38)) || function_name_follows(cx, ty))))) {
             global_aggregate(cx, np, nl, ty, at);
             end_stmt(cx);
             $ret;

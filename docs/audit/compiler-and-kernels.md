@@ -16,9 +16,10 @@
 | Library files compiling (rebaseline, compiler causes) | in progress | causes fixed so far are listed below this table |
 | Certificate verification: revocation not enforced, anchor not checked (sealing audit) | fixed | fails closed: `--may-certify` is required, revocation is strict unless `--revocation soft`; `--vrl`, `--revoked-key`; name_permit, path_len and product_prefixes enforced; `tests/vetrac/compl/vc_check.py` 62/0 |
 | Cryptography in the compiler: unaudited, constant time unchecked | partly | secret sharing multiplication made constant time; field, scalar, stream and authenticator code read for secret dependent branches and indices; still unaudited, timing never measured, commitment comparisons stop at the first difference |
+| Crash on a constant generic argument given for a type parameter (found by fuzzing) | fixed | refused (`E1-1202`); `lang/err_constant_type_argument` |
 | Compare and branch not fused after SSA conversion removed a store (translation audit) | fixed | the canonical form is written |
 | Entry function and `META` language byte (translation audit) | fixed | `--entry=name`, `--source-language=n` |
-| Data image relocations (translation audit) | partly | globals may hold text (pool addresses) in all three containers; addresses of globals or functions in globals pending |
+| Data image relocations (translation audit) | fixed | globals hold text, `&global`, `&global[i]` and function addresses in all three containers; a global of a function type is callable; `lang/global_addresses` |
 | Truncating signed remainder and saturating float to integer in the intermediate form (translation audit) | fixed | written as `srem` and `fptosi.sat`/`fptoui.sat` and read back; `saturating_cast[T](x)`; the trapping conversion to `uint64` now traps for negative values and not-a-number (it passed them through) |
 | Importable compiler sources (translation audit) | fixed | `--compiler-library` with `--seed-dialect` and `--entry`; `tests/vetrac/compl/library_check.py` |
 | Registry rows of the translation audit | fixed | pending rows recorded: `lang_id` 33, tool id 52, slot `E1-2600..2699`; no registry words minted |
