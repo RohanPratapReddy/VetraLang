@@ -1873,7 +1873,7 @@ $fn: hash_tables_smoke_test() -> bool {
     $var: SplitMix64Hasher h <- SplitMix64Hasher::new(17);
 
     # 1. SeparateChainingHashTable + slot stability across rehash
-    $var: SeparateChainingHashTable[uint64, uint64, SplitMix64Hasher] sc <- SeparateChainingHashTable[uint64, uint64, SplitMix64Hasher]::new(h, _ht_smoke_hash_u64);
+    $var: SeparateChainingHashTable[uint64, uint64, SplitMix64Hasher] sc <- SeparateChainingHashTable[uint64, uint64, SplitMix64Hasher]::new(h, $lambda(x: uint64) -> uint64: _ht_smoke_hash_u64(x));
     sc.insert(10, 100);
     sc.insert(20, 200);
     $var: uint64 slot_before <- 999999;
@@ -1895,9 +1895,9 @@ $fn: hash_tables_smoke_test() -> bool {
     $var: bool sc_ok <- (slot_before == slot_after) && sc.contains(10) && !sc.contains(20) && (sc.len() == 31);
 
     # 2. OpenAddressingHashTable (Linear / Quadratic / DoubleHash)
-    $var: OpenAddressingHashTable[uint64, uint64, ProbePolicy] oa_lin <- OpenAddressingHashTable[uint64, uint64, ProbePolicy]::new(ProbePolicy::Linear, ProbePolicy::Linear, _ht_smoke_hash_u64);
-    $var: OpenAddressingHashTable[uint64, uint64, ProbePolicy] oa_qd <- OpenAddressingHashTable[uint64, uint64, ProbePolicy]::new(ProbePolicy::Quadratic, ProbePolicy::Quadratic, _ht_smoke_hash_u64);
-    $var: OpenAddressingHashTable[uint64, uint64, ProbePolicy] oa_dh <- OpenAddressingHashTable[uint64, uint64, ProbePolicy]::new(ProbePolicy::DoubleHash, ProbePolicy::DoubleHash, _ht_smoke_hash_u64);
+    $var: OpenAddressingHashTable[uint64, uint64, ProbePolicy] oa_lin <- OpenAddressingHashTable[uint64, uint64, ProbePolicy]::new(ProbePolicy::Linear, ProbePolicy::Linear, $lambda(x: uint64) -> uint64: _ht_smoke_hash_u64(x));
+    $var: OpenAddressingHashTable[uint64, uint64, ProbePolicy] oa_qd <- OpenAddressingHashTable[uint64, uint64, ProbePolicy]::new(ProbePolicy::Quadratic, ProbePolicy::Quadratic, $lambda(x: uint64) -> uint64: _ht_smoke_hash_u64(x));
+    $var: OpenAddressingHashTable[uint64, uint64, ProbePolicy] oa_dh <- OpenAddressingHashTable[uint64, uint64, ProbePolicy]::new(ProbePolicy::DoubleHash, ProbePolicy::DoubleHash, $lambda(x: uint64) -> uint64: _ht_smoke_hash_u64(x));
     $var: uint64 oi <- 0;
     $while (oi < 24) {
         oa_lin.insert(oi, oi + 1);
@@ -1909,7 +1909,7 @@ $fn: hash_tables_smoke_test() -> bool {
     $var: bool oa_ok <- oa_lin.contains(12) && oa_qd.contains(19) && !oa_dh.contains(5) && (oa_dh.len() == 23);
 
     # 3. RobinHoodHashMap + backward-shift deletion
-    $var: RobinHoodHashMap[uint64, uint64, SplitMix64Hasher] rh <- RobinHoodHashMap[uint64, uint64, SplitMix64Hasher]::new(h, _ht_smoke_hash_u64);
+    $var: RobinHoodHashMap[uint64, uint64, SplitMix64Hasher] rh <- RobinHoodHashMap[uint64, uint64, SplitMix64Hasher]::new(h, $lambda(x: uint64) -> uint64: _ht_smoke_hash_u64(x));
     $var: uint64 ri <- 0;
     $while (ri < 40) {
         rh.insert_or_assign(ri, ri * 5);
@@ -1920,7 +1920,7 @@ $fn: hash_tables_smoke_test() -> bool {
     $var: bool rh_ok <- !rh.contains(7) && !rh.contains(18) && rh.contains(39) && (rh.len() == 38);
 
     # 4. CuckooHashTable
-    $var: CuckooHashTable[uint64, uint64, SplitMix64Hasher, SplitMix64Hasher] ck <- CuckooHashTable[uint64, uint64, SplitMix64Hasher, SplitMix64Hasher]::new(h, h, _ht_smoke_hash_u64, _ht_smoke_hash2_u64);
+    $var: CuckooHashTable[uint64, uint64, SplitMix64Hasher, SplitMix64Hasher] ck <- CuckooHashTable[uint64, uint64, SplitMix64Hasher, SplitMix64Hasher]::new(h, h, $lambda(x: uint64) -> uint64: _ht_smoke_hash_u64(x), $lambda(x: uint64) -> uint64: _ht_smoke_hash2_u64(x));
     $var: uint64 ci <- 0;
     $while (ci < 30) {
         ck.insert(ci, ci * 7);
@@ -1930,7 +1930,7 @@ $fn: hash_tables_smoke_test() -> bool {
     $var: bool ck_ok <- ck.contains(25) && !ck.contains(11) && (ck.len() == 29);
 
     # 5. HopscotchHashTable
-    $var: HopscotchHashTable[uint64, uint64, SplitMix64Hasher, uint64] hp <- HopscotchHashTable[uint64, uint64, SplitMix64Hasher, uint64]::new(h, 64, _ht_smoke_hash_u64);
+    $var: HopscotchHashTable[uint64, uint64, SplitMix64Hasher, uint64] hp <- HopscotchHashTable[uint64, uint64, SplitMix64Hasher, uint64]::new(h, 64, $lambda(x: uint64) -> uint64: _ht_smoke_hash_u64(x));
     $var: uint64 hi <- 0;
     $while (hi < 48) {
         hp.insert(hi, hi * 3);
@@ -1940,7 +1940,7 @@ $fn: hash_tables_smoke_test() -> bool {
     $var: bool hp_ok <- hp.contains(40) && !hp.contains(15) && (hp.len() == 47);
 
     # 6. SwissTable
-    $var: SwissTable[uint64, uint64, SplitMix64Hasher] sw <- SwissTable[uint64, uint64, SplitMix64Hasher]::new(h, _ht_smoke_hash_u64);
+    $var: SwissTable[uint64, uint64, SplitMix64Hasher] sw <- SwissTable[uint64, uint64, SplitMix64Hasher]::new(h, $lambda(x: uint64) -> uint64: _ht_smoke_hash_u64(x));
     $var: uint64 si <- 0;
     $while (si < 45) {
         sw.insert(si, si + 100);
@@ -1950,8 +1950,8 @@ $fn: hash_tables_smoke_test() -> bool {
     $var: bool sw_ok <- sw.contains(44) && !sw.contains(9) && (sw.len() == 44);
 
     # 7. ExtendibleHashTable & LinearHashTable
-    $var: ExtendibleHashTable[uint64, uint64] eh <- ExtendibleHashTable[uint64, uint64]::new(4, _ht_smoke_hash_u64);
-    $var: LinearHashTable[uint64, uint64] lh <- LinearHashTable[uint64, uint64]::new(4, 2, _ht_smoke_hash_u64);
+    $var: ExtendibleHashTable[uint64, uint64] eh <- ExtendibleHashTable[uint64, uint64]::new(4, $lambda(x: uint64) -> uint64: _ht_smoke_hash_u64(x));
+    $var: LinearHashTable[uint64, uint64] lh <- LinearHashTable[uint64, uint64]::new(4, 2, $lambda(x: uint64) -> uint64: _ht_smoke_hash_u64(x));
     $var: uint64 di <- 0;
     $while (di < 36) {
         eh.insert(di, di * 2);

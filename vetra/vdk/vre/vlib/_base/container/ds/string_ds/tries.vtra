@@ -1186,7 +1186,7 @@ $impl: TernarySearchTree[Char, V] {
 
 $fn: string_tries_smoke_test() -> bool {
     # 1. PrefixTrie
-    $var: PrefixTrie[uint8, uint64] pt <- PrefixTrie[uint8, uint64]::new(_tr_u8_id, _tr_u8_id);
+    $var: PrefixTrie[uint8, uint64] pt <- PrefixTrie[uint8, uint64]::new($lambda(b: uint8) -> uint8: _tr_u8_id(b), $lambda(b: uint8) -> uint8: _tr_u8_id(b));
     pt.insert("alpha", 1);
     pt.insert("alpine", 2);
     pt.insert("beta", 3);
@@ -1208,7 +1208,7 @@ $fn: string_tries_smoke_test() -> bool {
     $var: bool rt_ok <- g_rom && (lcp_q == "roman") && (rt.len() == 3);
 
     # 3. AdaptiveRadixTree (exercise Node4 -> Node16 -> Node48 -> Node256 + remove + range_scan)
-    $var: AdaptiveRadixTree[uint64, uint64] art <- AdaptiveRadixTree[uint64, uint64]::new(_tr_u64_to_be_bytes);
+    $var: AdaptiveRadixTree[uint64, uint64] art <- AdaptiveRadixTree[uint64, uint64]::new($lambda(v: uint64) -> $list[uint8]: _tr_u64_to_be_bytes(v));
     $var: uint64 ai <- 0;
     $while (ai < 70) {
         art.insert(ai, ai * 10);
@@ -1229,7 +1229,7 @@ $fn: string_tries_smoke_test() -> bool {
     $var: bool art_ok <- art_get_ok && art_missing && (rscan.len() == 6) && (art.len() == 69);
 
     # 4. TernarySearchTree
-    $var: TernarySearchTree[uint8, uint64] tst <- TernarySearchTree[uint8, uint64]::new(_tr_u8_id, _tr_cmp_u8, 63);
+    $var: TernarySearchTree[uint8, uint64] tst <- TernarySearchTree[uint8, uint64]::new($lambda(b: uint8) -> uint8: _tr_u8_id(b), $lambda(a: uint8, b: uint8) -> Ordering: _tr_cmp_u8(a, b), 63);
     tst.insert("cat", 1);
     tst.insert("cut", 2);
     tst.insert("car", 3);

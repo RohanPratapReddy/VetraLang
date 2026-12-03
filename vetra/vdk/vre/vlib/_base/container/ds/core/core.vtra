@@ -292,6 +292,22 @@ $impl: DsaConfig {
     }
 }
 
+# What a hashed container asks of its key: a word that is equal for equal keys. The word need not be
+# spread out, because the container passes it through its seeded hasher. Floating point types have no
+# implementation, since equality does not hold for values that are not numbers. Text has none yet,
+# because the compiler refuses a trait implementation for str, so text keys are refused at compile time.
+# A key type of a program gets its own implementation.
+$trait: KeyHash { $mtd: hash() -> uint64; }
+$impl: KeyHash for uint8 { $mtd: hash() -> uint64 { $ret (*$cslf) as uint64; } }
+$impl: KeyHash for uint16 { $mtd: hash() -> uint64 { $ret (*$cslf) as uint64; } }
+$impl: KeyHash for uint32 { $mtd: hash() -> uint64 { $ret (*$cslf) as uint64; } }
+$impl: KeyHash for uint64 { $mtd: hash() -> uint64 { $ret *$cslf; } }
+$impl: KeyHash for int8 { $mtd: hash() -> uint64 { $ret ((*$cslf) as int64) as uint64; } }
+$impl: KeyHash for int16 { $mtd: hash() -> uint64 { $ret ((*$cslf) as int64) as uint64; } }
+$impl: KeyHash for int32 { $mtd: hash() -> uint64 { $ret ((*$cslf) as int64) as uint64; } }
+$impl: KeyHash for int64 { $mtd: hash() -> uint64 { $ret (*$cslf) as uint64; } }
+$impl: KeyHash for bool { $mtd: hash() -> uint64 { $if (*$cslf) { $ret 1; } $ret 0; } }
+
 $struct: SplitMix64Hasher {
     uint64 state;
 }

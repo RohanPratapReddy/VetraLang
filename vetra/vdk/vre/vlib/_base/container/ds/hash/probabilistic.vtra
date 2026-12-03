@@ -634,13 +634,13 @@ $impl: HyperLogLog[T] {
 $fn: hash_probabilistic_smoke_test() -> bool {
     # 1. BloomFilter
     $var: bool bf_ok <- false;
-    $match: BloomFilter[uint64]::with_fpr(128, 0.01, _prob_smoke_hash_u64) {
+    $match: BloomFilter[uint64]::with_fpr(128, 0.01, $lambda(x: uint64) -> uint64: _prob_smoke_hash_u64(x)) {
         Result[BloomFilter[uint64], DataStructureError]::Err(_) => {},
         Result[BloomFilter[uint64], DataStructureError]::Ok(bf1_in) => {
             $var: BloomFilter[uint64] bf1 <- bf1_in;
             bf1.insert(101);
             bf1.insert(202);
-            $match: BloomFilter[uint64]::with_fpr(128, 0.01, _prob_smoke_hash_u64) {
+            $match: BloomFilter[uint64]::with_fpr(128, 0.01, $lambda(x: uint64) -> uint64: _prob_smoke_hash_u64(x)) {
                 Result[BloomFilter[uint64], DataStructureError]::Err(_) => {},
                 Result[BloomFilter[uint64], DataStructureError]::Ok(bf2_in) => {
                     $var: BloomFilter[uint64] bf2 <- bf2_in;
@@ -654,7 +654,7 @@ $fn: hash_probabilistic_smoke_test() -> bool {
 
     # 2. CountingBloomFilter
     $var: bool cbf_ok <- false;
-    $match: CountingBloomFilter[uint64]::with_fpr(128, 0.01, _prob_smoke_hash_u64) {
+    $match: CountingBloomFilter[uint64]::with_fpr(128, 0.01, $lambda(x: uint64) -> uint64: _prob_smoke_hash_u64(x)) {
         Result[CountingBloomFilter[uint64], DataStructureError]::Err(_) => {},
         Result[CountingBloomFilter[uint64], DataStructureError]::Ok(cbf_in) => {
             $var: CountingBloomFilter[uint64] cbf <- cbf_in;
@@ -667,7 +667,7 @@ $fn: hash_probabilistic_smoke_test() -> bool {
     }
 
     # 3. CuckooFilter
-    $var: CuckooFilter[uint64] cf <- CuckooFilter[uint64]::new(128, _prob_smoke_hash_u64);
+    $var: CuckooFilter[uint64] cf <- CuckooFilter[uint64]::new(128, $lambda(x: uint64) -> uint64: _prob_smoke_hash_u64(x));
     cf.insert(50);
     cf.insert(60);
     $var: bool cf_has <- cf.might_contain(50);
@@ -676,12 +676,12 @@ $fn: hash_probabilistic_smoke_test() -> bool {
 
     # 4. CountMinSketch
     $var: bool cms_ok <- false;
-    $match: CountMinSketch[uint64]::with_error(0.01, 0.01, _prob_smoke_hash_u64) {
+    $match: CountMinSketch[uint64]::with_error(0.01, 0.01, $lambda(x: uint64) -> uint64: _prob_smoke_hash_u64(x)) {
         Result[CountMinSketch[uint64], DataStructureError]::Err(_) => {},
         Result[CountMinSketch[uint64], DataStructureError]::Ok(cms1_in) => {
             $var: CountMinSketch[uint64] cms1 <- cms1_in;
             cms1.add(7, 5);
-            $match: CountMinSketch[uint64]::with_error(0.01, 0.01, _prob_smoke_hash_u64) {
+            $match: CountMinSketch[uint64]::with_error(0.01, 0.01, $lambda(x: uint64) -> uint64: _prob_smoke_hash_u64(x)) {
                 Result[CountMinSketch[uint64], DataStructureError]::Err(_) => {},
                 Result[CountMinSketch[uint64], DataStructureError]::Ok(cms2_in) => {
                     $var: CountMinSketch[uint64] cms2 <- cms2_in;
@@ -695,7 +695,7 @@ $fn: hash_probabilistic_smoke_test() -> bool {
 
     # 5. HyperLogLog
     $var: bool hll_ok <- false;
-    $match: HyperLogLog[uint64]::new(10, _prob_smoke_hash_u64) {
+    $match: HyperLogLog[uint64]::new(10, $lambda(x: uint64) -> uint64: _prob_smoke_hash_u64(x)) {
         Result[HyperLogLog[uint64], DataStructureError]::Err(_) => {},
         Result[HyperLogLog[uint64], DataStructureError]::Ok(h1_in) => {
             $var: HyperLogLog[uint64] h1 <- h1_in;
@@ -704,7 +704,7 @@ $fn: hash_probabilistic_smoke_test() -> bool {
                 h1.add(i);
                 i <- i + 1;
             }
-            $match: HyperLogLog[uint64]::new(10, _prob_smoke_hash_u64) {
+            $match: HyperLogLog[uint64]::new(10, $lambda(x: uint64) -> uint64: _prob_smoke_hash_u64(x)) {
                 Result[HyperLogLog[uint64], DataStructureError]::Err(_) => {},
                 Result[HyperLogLog[uint64], DataStructureError]::Ok(h2_in) => {
                     $var: HyperLogLog[uint64] h2 <- h2_in;
