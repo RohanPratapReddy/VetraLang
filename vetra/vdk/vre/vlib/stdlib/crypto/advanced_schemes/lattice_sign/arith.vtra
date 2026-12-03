@@ -164,7 +164,8 @@ $fn:"ld_use_hint"(uint64 h, uint64 r, uint64 gamma2) -> uint64 {
     $if (h == 0) { $ret r1; }
     up <- ct_gt_u64(r0, 2 * gamma2);
     $if (up == 1) { $ret ct_select_u64(ct_mask(ct_eq_u64(r1 + 1, m)), 0, r1 + 1); }
-    $ret ct_select_u64(ct_mask(ct_is_zero_u64(r1)), m - 1, r1 - 1);
+    # both arms of the selection are computed, so the step down must not trap for r1 = 0
+    $ret ct_select_u64(ct_mask(ct_is_zero_u64(r1)), m - 1, wrapping_sub(r1, 1));
 }
 
 # ---- sampling
