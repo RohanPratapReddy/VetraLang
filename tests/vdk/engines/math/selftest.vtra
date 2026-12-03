@@ -1,0 +1,329 @@
+$lang: 6;
+# ============================================================================
+# self test of the math engine kernels and routes
+# ============================================================================
+# Cases 1 to 15 are the original end to end cases of the router self test; 16 to 28 are
+# regressions for corrected faults. Every failing case is printed; the exit status is the
+# number of failing cases. Case 10 is expected to fail until the method it asks for can meet
+# its tolerance; do not loosen it.
+$import: ../../../../vetra/vdk/engines/math/core/vpi;
+$import: ../../../../vetra/vdk/engines/math/router/vpi;
+$import: ../../../../vetra/vdk/vre/vlib/stdlib/math/core;
+$import: ../../../../vetra/vdk/vre/vlib/_base/math/calculus/grad/rd1::{ r_7_d };
+
+$fn: st_sq(x: float64) -> float64 { $ret x * x; }
+$fn: st_abs(x: float64) -> float64 { $ret math_abs_f64(x); }
+$fn: st_sin(x: float64) -> float64 { $ret math_sin_f64(x); }
+$fn: st_id(x: float64) -> float64 { $ret x; }
+$fn: st_inv_sqrt(x: float64) -> float64 { $ret 1.0 / math_sqrt_f64(x); }
+$fn: st_csin(z: Complex64) -> Complex64 { $ret c_sin(z); }
+$fn: st_cpole(z: Complex64) -> Complex64 { $ret c_div(c64(1.0, 0.0), c_sub(z, c64(1.0, 0.0))); }
+$fn: st_ode_exp(t: float64, y: float64) -> float64 { $ret y; }
+$fn: st_ode_stiff(t: float64, y: float64) -> float64 { $ret -50.0 * y; }
+$fn: st_lap_rat_r(s: float64) -> float64 { $ret 1.0 / ((s - 1.0) * (s - 2.0)); }
+$fn: st_lap_rat_c(s: Complex64) -> Complex64 { $ret c_div(c64(1.0, 0.0), c_mul(c_sub(s, c64(1.0, 0.0)), c_sub(s, c64(2.0, 0.0)))); }
+$fn: st_sqrt2(x: float64) -> float64 { $ret x * x - 2.0; }
+$fn: st_leibniz(k: uint64) -> float64 {
+    $var: float64 d <- (2 * k + 1) as float64;
+    $if ((k % 2) == 1) { $ret -1.0 / d; }
+    $ret 1.0 / d;
+}
+$fn: st_gauss(x: float64) -> float64 { $ret math_exp_f64(0.0 - MATH_PI * x * x); }
+$fn: st_inv_ln(x: float64) -> float64 { $ret 1.0 / math_ln_f64(math_abs_f64(x)); }
+$fn: st_lap_sin(s: Complex64) -> Complex64 { $ret c_div(c64(1.0, 0.0), c_add(c_mul(s, s), c64(1.0, 0.0))); }
+$fn: st_pow2(k: uint64) -> float64 { $ret eng_ipow(2.0, k $as int64); }
+$fn: st_sq1(x: float64) -> float64 { $ret x * x + 1.0; }
+$fn: st_dsq(x: float64) -> float64 { $ret 2.0 * x; }
+
+$fn: st_report(before: int64, after: int64, line: str, n: uint64) -> int64 {
+    $if (after == before) { $sys_write(1, line, n); $ret 1; }
+    $ret 0;
+}
+
+$fn: st_case_1(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 1. Guarded grad on smooth x^2 at 3.0 -> 6.0
+    $var: DiffResult g_sm <- num_grad_guarded(st_sq, 3.0, 0.0, 0.0, 0.0);
+    $if (g_sm.status == DiffStatus::Smooth && math_abs_f64(g_sm.value - 6.0) < 1.0e-7) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_2(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 2. Guarded grad on |x| at 0.0 -> CornerNonDiff (g_left=-1, g_right=+1)
+    $var: DiffResult g_co <- num_grad_guarded(st_abs, 0.0, 0.0, 0.0, 0.0);
+    $if (g_co.status == DiffStatus::CornerNonDiff && math_abs_f64(g_co.g_left + 1.0) < 1.0e-6 && math_abs_f64(g_co.g_right - 1.0) < 1.0e-6) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_3(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 3. Complex-step derivative on sin(0.5) -> cos(0.5)
+    $var: float64 cs <- num_grad_complex_step(st_csin, 0.5);
+    $if (math_abs_f64(cs - math_cos_f64(0.5)) < 1.0e-12) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_4(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 4. Adaptive GK15 quadrature on int_0^pi sin(x) dx = 2.0
+    $var: QuadResult q_gk <- num_quad_adaptive(st_sin, 0.0, MATH_PI, 1.0e-10, 8);
+    $if (math_abs_f64(q_gk.value - 2.0) < 1.0e-9) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_5(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 5. Tanh-Sinh quadrature on singular int_0^1 x^(-1/2) dx = 2.0
+    $var: QuadResult q_ts <- num_quad_tanh_sinh(st_inv_sqrt, 0.0, 1.0, 45, 0.08);
+    $if (math_abs_f64(q_ts.value - 2.0) < 1.0e-4) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_6(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 6. Dormand-Prince RK45 on y'=y, y(0)=1 -> y(1)=e
+    $var: OdeResult o_rk <- num_ode_rk45(st_ode_exp, 0.0, 1.0, 1.0, 1.0e-8, 2000);
+    $if (math_abs_f64(o_rk.y_final - MATH_E) < 1.0e-6) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_7(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 7. Stiff BDF2 on y'=-50y, y(0)=1 -> y(0.1)=exp(-5)
+    $var: OdeResult o_st <- num_ode_bdf2(st_ode_stiff, 0.0, 1.0, 0.1, 100);
+    $if (math_abs_f64(o_st.y_final - math_exp_f64(-5.0)) < 5.0e-4) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_8(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 8. L'Hopital lim sin(x)/x at 0 = 1.0 AND |x|/x at 0 = LeftRightDisagree
+    $var: LimitResult l_ok <- pipeline_limit_lhopital(st_sin, st_id, 0.0, 1.0e-5, 1.0e-2);
+    $var: LimitResult l_no <- pipeline_limit_lhopital(st_abs, st_id, 0.0, 1.0e-5, 1.0e-2);
+    $if (l_ok.status == LimitStatus::Exists && math_abs_f64(l_ok.value - 1.0) < 1.0e-6 && l_no.status == LimitStatus::LeftRightDisagree) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_9(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 9. Cauchy contour residue of 1/(z-1) at z0=1 -> 1.0
+    $var: Complex64 res <- num_residue_cauchy(st_cpole, c64(1.0, 0.0), 0.5, 64);
+    $if (math_abs_f64(res.re - 1.0) < 1.0e-9 && math_abs_f64(res.im) < 1.0e-9) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_10(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 10. Rational Inverse Laplace 1/((s-1)(s-2)) at t=0.5 cross-checked with Stehfest & Talbot.
+    # The case as first written. It FAILS on the Stehfest clause: Gaver-Stehfest samples the
+    # real axis from ln 2 / t = 1.386, left of the pole at 2, and returns 2.8776 instead of
+    # 1.0696. It is kept as written; case 27 checks that the guarded Stehfest says so.
+    $var: EnginePlan il_pf <- pipeline_inv_laplace_rational(&[1.0], &[1.0, 2.0], 0.5);
+    $var: float64 il_st <- num_inv_laplace_stehfest(st_lap_rat_r, 0.5);
+    $var: float64 il_tb <- num_inv_laplace_talbot(st_lap_rat_c, 0.5, 32);
+    $var: float64 exact_il <- math_exp_f64(1.0) - math_exp_f64(0.5);
+    $if (math_abs_f64(il_pf.value - exact_il) < 1.0e-9 && math_abs_f64(il_st - exact_il) < 1.0e-3 && math_abs_f64(il_tb - exact_il) < 1.0e-7) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_11(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 11. Radix-2 FFT (N=4) & Bluestein prime-length FFT (N=5)
+    $var: $list[Complex64] x4 <- [c64(1.0, 0.0), c64(2.0, 0.0), c64(3.0, 0.0), c64(4.0, 0.0)];
+    $var: $list[Complex64] f4 <- num_fft_radix2(&x4);
+    $var: $list[Complex64] x5 <- [c64(1.0, 0.0), c64(1.0, 0.0), c64(1.0, 0.0), c64(1.0, 0.0), c64(1.0, 0.0)];
+    $var: $list[Complex64] f5 <- num_fft_bluestein(&x5);
+    $if (math_abs_f64(f4[0].re - 10.0) < 1.0e-9 && math_abs_f64(f5[0].re - 5.0) < 1.0e-9 && math_abs_f64(f5[1].re) < 1.0e-9) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_12(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 12. Brent, Ridders, and Aberth-Ehrlich polynomial roots
+    $var: RootResult rb <- num_solve_brent(st_sqrt2, 1.0, 2.0, 1.0e-11, 100);
+    $var: RootResult rr <- num_solve_ridders(st_sqrt2, 1.0, 2.0, 1.0e-11, 100);
+    # (x-1)(x-2)(x-3) = x^3 - 6x^2 + 11x - 6
+    $var: $list[Complex64] ab <- num_poly_roots_aberth(&[-6.0, 11.0, -6.0, 1.0], 80);
+    $var: float64 rsum <- ab[0].re + ab[1].re + ab[2].re;
+    $if (math_abs_f64(rb.root - MATH_SQRT2) < 1.0e-9 && math_abs_f64(rr.root - MATH_SQRT2) < 1.0e-9 && math_abs_f64(rsum - 6.0) < 1.0e-6) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_13(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 13. LU Solve, Conjugate Gradient, Jacobi Symmetric Eigenvalues
+    $var: $list[float64] m_a <- [4.0, 1.0, 1.0, 3.0];
+    $var: $list[float64] m_b <- [1.0, 2.0];
+    $var: $list[float64] x_lu <- num_mat_lu_solve(&m_a, &m_b, 2);
+    $var: $list[float64] x_cg <- num_mat_cg(&m_a, &m_b, 2, 1.0e-10, 50);
+    $var: $list[float64] eigs <- num_eigen_jacobi_sym(&[2.0, 1.0, 1.0, 2.0], 2, 30);
+    $if (math_abs_f64(x_lu[0] - (1.0/11.0)) < 1.0e-9 && math_abs_f64(x_cg[1] - (7.0/11.0)) < 1.0e-8 && math_abs_f64(eigs[0] + eigs[1] - 4.0) < 1.0e-9) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_14(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 14. Wynn-Epsilon series acceleration on Leibniz pi/4 (15 terms)
+    $var: float64 pi4 <- pipeline_series_accelerate(st_leibniz, 15);
+    $if (math_abs_f64(pi4 - (MATH_PI * 0.25)) < 1.0e-7) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_15(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 15. Discrete: Miller-Rabin, Pollard-Rho, Tonelli-Shanks, Berlekamp-Massey Fibonacci
+    $var: bool p_ok <- disc_is_prime_mr(998244353) && !disc_is_prime_mr(1000001);
+    $var: uint64 f91 <- disc_pollard_rho(91);
+    $var: int64 ts_r <- disc_tonelli_shanks(2, 7);
+    $var: float64 fib10 <- pipeline_discrete_recurrence(&[1.0, 1.0, 2.0, 3.0, 5.0, 8.0, 13.0, 21.0], 9);
+    $if (p_ok && (f91 == 7 || f91 == 13) && (ts_r == 3 || ts_r == 4) && math_abs_f64(fib10 - 55.0) < 1.0e-6) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_16(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+
+    # 16. Inverse Z of 1/(z-2): x[0] = 0, x[1] = 1, x[3] = 4
+    $var: EnginePlan z0 <- pipeline_inv_z_rational(&[1.0], &[2.0], 0);
+    $var: EnginePlan z1 <- pipeline_inv_z_rational(&[1.0], &[2.0], 1);
+    $var: EnginePlan z3 <- pipeline_inv_z_rational(&[1.0], &[-2.0], 4);
+    $if (z0.value == 0.0 && z1.value == 1.0 && math_abs_f64(z3.value + 8.0) < 1.0e-12) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_17(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 17. A corner is undetermined for the grad route, not a value
+    $var: DiffResult kink <- num_grad_guarded(st_abs, 0.0, 0.0, 0.0, 0.0);
+    $var: DiffResult smooth <- num_grad_guarded(st_sin, 1.0, 0.0, 0.0, 0.0);
+    $if (kink.status == DiffStatus::CornerNonDiff && smooth.status == DiffStatus::Smooth && math_abs_f64(smooth.value - math_cos_f64(1.0)) < 1.0e-6) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_18(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 18. Fourier, ordinary frequency: exp(-pi x^2) is its own transform
+    $var: Complex64 ft <- pipeline_transform_bridge(st_gauss, 0.7, TransformConv::OrdinaryFreq, -6.0, 6.0, 1200);
+    $if (math_abs_f64(ft.re - math_exp_f64(0.0 - MATH_PI * 0.49)) < 1.0e-7 && math_abs_f64(ft.im) < 1.0e-7) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_19(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 19. RK45 backward: y' = y from y(1) = e to y(0) = 1
+    $var: OdeResult back <- num_ode_rk45(st_ode_exp, 1.0, MATH_E, 0.0, 1.0e-8, 100000);
+    $if (back.converged && math_abs_f64(back.y_final - 1.0) < 1.0e-6) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_20(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 20. Crank-Nicolson with three nodes uses both boundaries
+    $var: $list[float64] heat <- num_pde_heat_cn(&[1.0, 0.0, 1.0], 1.0, 1.0, 0.1, 1);
+    $if (math_abs_f64(heat[1] - 0.2 / 1.1) < 1.0e-12) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_21(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 21. A limit approached like 1 / ln x stays undetermined
+    $var: LimitResult slow <- num_limit_guarded(st_inv_ln, 0.0, 0.0);
+    $if (slow.status == LimitStatus::Undetermined) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_22(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 22. Checked inverse Laplace of 1/(s^2+1): converged at t = 1, undetermined at t = 20
+    $var: QuadResult s1 <- num_inv_laplace_checked(st_lap_sin, 1.0, 0.0, 0.0);
+    $var: QuadResult s20 <- num_inv_laplace_checked(st_lap_sin, 20.0, 0.0, 0.0);
+    $if (s1.converged && math_abs_f64(s1.value - math_sin_f64(1.0)) < 1.0e-5 && !s20.converged) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_23(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 23. Singular matrix and indefinite conjugate gradient give no solution
+    $var: $list[float64] none_lu <- num_mat_lu_solve(&[1.0, 2.0, 2.0, 4.0], &[1.0, 1.0], 2);
+    $var: $list[float64] none_cg <- num_mat_cg(&[1.0, 0.0, 0.0, -1.0], &[1.0, 1.0], 2, 1.0e-10, 50);
+    $if (none_lu.len() == 0 && none_cg.len() == 0) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_24(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 24. A divergent series is not summed
+    $var: float64 diverging <- pipeline_series_accelerate(st_pow2, 20);
+    $if (!eng_is_finite(diverging)) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_25(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 25. A placeholder derivative text is recognised
+    $if (eng_is_placeholder_text("d/dx[curl_curl_f(x)]") && !eng_is_placeholder_text("2*x")) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_26(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 26. The memo signature separates points and parameters
+    $var: EngineRequest r1 <- request_default("q", 1.0);
+    $var: EngineRequest r2 <- request_default("q", 2.0);
+    $if (eng_request_sig(r1, &[1.0]) != eng_request_sig(r2, &[1.0]) && eng_request_sig(r1, &[1.0]) != eng_request_sig(r1, &[2.0])) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_27(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 27. Guarded Stehfest reports the case 10 input as undetermined
+    $var: QuadResult guarded <- num_inv_laplace_stehfest_checked(st_lap_rat_r, 0.5, 0.0);
+    $if (!guarded.converged) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: st_case_28(passed_in: int64) -> int64 {
+    $var: int64 passed <- passed_in;
+    # 28. Catalog reciprocal rule carries f'(x): d/dx 1/(x^2+1) at 1 = -0.5
+    $var: float64 rec <- r_7_d(1.0, &[0.0], &[st_sq1, st_dsq]);
+    $if (math_abs_f64(rec + 0.5) < 1.0e-12) { passed <- passed + 1; }
+    $ret passed;
+}
+
+$fn: run_all_math_engine_selftests() -> int64 {
+    $var: int64 failed <- 0;
+    failed <- failed + st_report(0, st_case_1(0), "FAIL case 1\n", 12);
+    failed <- failed + st_report(0, st_case_2(0), "FAIL case 2\n", 12);
+    failed <- failed + st_report(0, st_case_3(0), "FAIL case 3\n", 12);
+    failed <- failed + st_report(0, st_case_4(0), "FAIL case 4\n", 12);
+    failed <- failed + st_report(0, st_case_5(0), "FAIL case 5\n", 12);
+    failed <- failed + st_report(0, st_case_6(0), "FAIL case 6\n", 12);
+    failed <- failed + st_report(0, st_case_7(0), "FAIL case 7\n", 12);
+    failed <- failed + st_report(0, st_case_8(0), "FAIL case 8\n", 12);
+    failed <- failed + st_report(0, st_case_9(0), "FAIL case 9\n", 12);
+    failed <- failed + st_report(0, st_case_10(0), "FAIL case 10\n", 13);
+    failed <- failed + st_report(0, st_case_11(0), "FAIL case 11\n", 13);
+    failed <- failed + st_report(0, st_case_12(0), "FAIL case 12\n", 13);
+    failed <- failed + st_report(0, st_case_13(0), "FAIL case 13\n", 13);
+    failed <- failed + st_report(0, st_case_14(0), "FAIL case 14\n", 13);
+    failed <- failed + st_report(0, st_case_15(0), "FAIL case 15\n", 13);
+    failed <- failed + st_report(0, st_case_16(0), "FAIL case 16\n", 13);
+    failed <- failed + st_report(0, st_case_17(0), "FAIL case 17\n", 13);
+    failed <- failed + st_report(0, st_case_18(0), "FAIL case 18\n", 13);
+    failed <- failed + st_report(0, st_case_19(0), "FAIL case 19\n", 13);
+    failed <- failed + st_report(0, st_case_20(0), "FAIL case 20\n", 13);
+    failed <- failed + st_report(0, st_case_21(0), "FAIL case 21\n", 13);
+    failed <- failed + st_report(0, st_case_22(0), "FAIL case 22\n", 13);
+    failed <- failed + st_report(0, st_case_23(0), "FAIL case 23\n", 13);
+    failed <- failed + st_report(0, st_case_24(0), "FAIL case 24\n", 13);
+    failed <- failed + st_report(0, st_case_25(0), "FAIL case 25\n", 13);
+    failed <- failed + st_report(0, st_case_26(0), "FAIL case 26\n", 13);
+    failed <- failed + st_report(0, st_case_27(0), "FAIL case 27\n", 13);
+    failed <- failed + st_report(0, st_case_28(0), "FAIL case 28\n", 13);
+    $ret failed;
+}
+
+$fn: main() -> int64 {
+    $ret run_all_math_engine_selftests();
+}

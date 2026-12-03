@@ -807,31 +807,42 @@ $fn: num_limit_side(num: $fn(float64) -> float64, den: $fn(float64) -> float64, 
     # confirm it closer to the point and off the ladder with a loose tolerance.
     k <- 5;
     $while (k + 6 < n) {
+        # among the columns that settle at this level, the one with the smallest change
+        $var: uint64 best <- 4;
+        $var: float64 score <- MATH_HUGE_F64;
         $var: uint64 j <- 0;
         $while (j < 4) {
-            $var: float64 a <- col[k * 4 + j];
-            $var: float64 b <- col[(k - 1) * 4 + j];
-            $var: float64 c <- col[(k - 2) * 4 + j];
-            $var: float64 sc <- math_max_f64(math_abs_f64(a), 1.0);
-            $if (math_abs_f64(a - b) <= tol * sc && math_abs_f64(b - c) <= 4.0 * tol * sc) {
-                $var: float64 loose <- 1000.0 * tol * sc + 4.0 * math_abs_f64(v[k] - a);
-                $var: bool ok <- true;
-                $var: uint64 i <- 0;
-                $while (i < 10 && ok) {
-                    $var: float64 t <- hs[k] / 8.0;
-                    $if (i == 1) { t <- hs[k] / 64.0; }
-                    $if (i > 1) {
-                        $var: float64 frac <- ((i - 1) $as float64) * 0.6180339887498949;
-                        frac <- frac - math_floor_f64(frac);
-                        t <- hs[k] * (frac * 0.9 + 0.05);
-                    }
-                    $var: float64 y <- num_limit_eval(num, den, quotient, x0 + sg * t);
-                    $if (!(math_abs_f64(y - a) <= loose)) { ok <- false; }
-                    i <- i + 1;
-                }
-                $if (ok) { $ret LimitSide { tag: 0, val: a, err: math_max_f64(math_abs_f64(a - b), math_abs_f64(a - c)) }; }
+            $var: float64 p <- col[k * 4 + j];
+            $var: float64 q <- col[(k - 1) * 4 + j];
+            $var: float64 w <- col[(k - 2) * 4 + j];
+            $var: float64 m <- math_max_f64(math_abs_f64(p), 1.0);
+            $if (math_abs_f64(p - q) <= tol * m && math_abs_f64(q - w) <= 4.0 * tol * m) {
+                $var: float64 change <- math_max_f64(math_abs_f64(p - q), math_abs_f64(p - w));
+                $if (change < score) { score <- change; best <- j; }
             }
             j <- j + 1;
+        }
+        $if (best < 4) {
+            $var: float64 a <- col[k * 4 + best];
+            $var: float64 b <- col[(k - 1) * 4 + best];
+            $var: float64 c <- col[(k - 2) * 4 + best];
+            $var: float64 sc <- math_max_f64(math_abs_f64(a), 1.0);
+            $var: float64 loose <- 1000.0 * tol * sc + 4.0 * math_abs_f64(v[k] - a);
+            $var: bool ok <- true;
+            $var: uint64 i <- 0;
+            $while (i < 10 && ok) {
+                $var: float64 t <- hs[k] / 8.0;
+                $if (i == 1) { t <- hs[k] / 64.0; }
+                $if (i > 1) {
+                    $var: float64 frac <- ((i - 1) $as float64) * 0.6180339887498949;
+                    frac <- frac - math_floor_f64(frac);
+                    t <- hs[k] * (frac * 0.9 + 0.05);
+                }
+                $var: float64 y <- num_limit_eval(num, den, quotient, x0 + sg * t);
+                $if (!(math_abs_f64(y - a) <= loose)) { ok <- false; }
+                i <- i + 1;
+            }
+            $if (ok) { $ret LimitSide { tag: 0, val: a, err: math_max_f64(math_abs_f64(a - b), math_abs_f64(a - c)) }; }
         }
         k <- k + 1;
     }
