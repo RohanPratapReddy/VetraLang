@@ -13,7 +13,7 @@ $fn:"bfs_journal_sum"(&[uint8] page, uint64 nonce) -> uint64 {
     $ret s;
 }
 $fn:"bfs_journal_begin"(&BfSqJournal jr, &[uint8] j, &BfSqDb db, uint64 nonce) -> int64 {
-    $var: uint64 i <- 0; $var: &[uint8] m <- "\xd9\xd5\x05\xf9\x20\xa1\x63\xd7";
+    $var: uint64 i <- 0; $var: Arr[uint8:8] m <- [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
     $if (j.len() < 512) { $ret ERR_BIN_SQLITE_MISUSE; }
     $while (i < 512) { j[i] <- 0; i += 1; }
     i <- 0; $while (i < 8) { j[i] <- m[i]; i += 1; }
@@ -35,7 +35,7 @@ $fn:"bfs_journal_save"(&BfSqJournal jr, &BfSqDb db, uint64 pno) -> int64 {
 }
 # restores the saved pages and the original size; a record with a bad checksum ends the replay (a torn tail); returns the records applied in *applied
 $fn:"bfs_journal_rollback"(&[uint8] j, &BfSqDb db, &uint64 applied) -> int64 {
-    $var: uint64 ps <- 0; $var: uint64 nonce <- 0; $var: uint64 cnt <- 0; $var: uint64 o <- 512; $var: uint64 n <- 0; $var: uint64 pno <- 0; $var: uint64 i <- 0; $var: uint64 orig <- 0; $var: &[uint8] pg <- j; $var: &[uint8] m <- "\xd9\xd5\x05\xf9\x20\xa1\x63\xd7";
+    $var: uint64 ps <- 0; $var: uint64 nonce <- 0; $var: uint64 cnt <- 0; $var: uint64 o <- 512; $var: uint64 n <- 0; $var: uint64 pno <- 0; $var: uint64 i <- 0; $var: uint64 orig <- 0; $var: &[uint8] pg <- j; $var: Arr[uint8:8] m <- [0xd9, 0xd5, 0x05, 0xf9, 0x20, 0xa1, 0x63, 0xd7];
     $if (j.len() < 512) { $ret ERR_BIN_SQLITE_CORRUPT; }
     $while (i < 8) { $if (j[i] != m[i]) { $ret ERR_BIN_SQLITE_CORRUPT; } i += 1; }
     cnt <- bfs_rd(j, 8, 4); nonce <- bfs_rd(j, 12, 4); orig <- bfs_rd(j, 16, 4); ps <- bfs_rd(j, 24, 4);

@@ -32,7 +32,7 @@ $fn:"md_blank"(&MdDoc d, uint64 ls, uint64 le) -> bool {
 
 $fn:"md_flush"(&MdDoc d, uint64 parent, &MdS s, uint64 kind, uint64 level) {
     $var: uint64 n <- 0;
-    $var: uint64 len <- s.len();
+    $var: uint64 len <- s.len;
     $if (s.on == 0) { $ret; }
     $while (len > 0 && d.arena[s.off + len - 1] == ' ') { len -= 1; }
     n <- md_new(d, kind);
@@ -177,7 +177,7 @@ $fn:"md_blocks"(&MdDoc d, uint64 off, uint64 len, uint64 parent, uint64 depth) {
     $var: uint64 ilen <- 0;
     $var: uint64 mark_end <- 0;
     $var: uint64 had_blank_between <- 0;
-    ps.on <- 0; ps.off <- 0; ps.len() <- 0;
+    ps.on <- 0; ps.off <- 0; ps.len <- 0;
     $if (depth > d.max_nesting) { d.failed <- ERR_TXT_NESTING_LIMIT as uint64; $ret; }
     $while (pos < end && d.failed == 0) {
         ls <- pos; le <- md_line_end(d, pos, end);
@@ -357,8 +357,8 @@ $fn:"md_blocks"(&MdDoc d, uint64 off, uint64 len, uint64 parent, uint64 depth) {
             }
         }
         # paragraph line
-        $if (ps.on == 0) { ps.on <- 1; ps.off <- d.apos; ps.len() <- 0; } $else { md_put(d, 10); ps.len() += 1; }
-        k <- f; $while (k < le) { md_put(d, d.arena[k] as uint64); k += 1; ps.len() += 1; }
+        $if (ps.on == 0) { ps.on <- 1; ps.off <- d.apos; ps.len <- 0; } $else { md_put(d, 10); ps.len += 1; }
+        k <- f; $while (k < le) { md_put(d, d.arena[k] as uint64); k += 1; ps.len += 1; }
     }
     md_flush(d, parent, &ps, MD_PARAGRAPH, 0);
     $ret;
