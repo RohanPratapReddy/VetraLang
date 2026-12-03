@@ -1,0 +1,273 @@
+$lang: 6;
+# bpf.vtra : seccomp filter programs (classic BPF over struct seccomp_data). The program checks the architecture first, ends the process on a foreign one and on
+# the x32 range, finds the call number by binary search and answers the rule action when every argument condition holds, else the default action.
+$import: ./errors;
+$import: ../common/bytes;
+
+$const: uint64 AUDIT_ARCH_X86_64 <- 0xC000003E;
+$const: uint64 AUDIT_ARCH_AARCH64 <- 0xC00000B7;
+$const: uint64 AUDIT_ARCH_RISCV64 <- 0xC00000F3;
+
+$const: uint64 SECCOMP_RET_ALLOW <- 0x7FFF0000;
+$const: uint64 SECCOMP_RET_ERRNO <- 0x00050000;
+$const: uint64 SECCOMP_RET_KILL_PROCESS <- 0x80000000;
+$const: uint64 SECCOMP_RET_KILL_THREAD <- 0;
+$const: uint64 SECCOMP_RET_TRACE <- 0x7FF00000;
+$const: uint64 SECCOMP_RET_LOG <- 0x7FFC0000;
+$const: uint64 SECCOMP_RET_TRAP <- 0x00030000;
+$const: uint64 SECCOMP_RET_USER_NOTIF <- 0x7FC00000;
+
+$const: uint64 BPF_LD_ABS <- 0x20;
+$const: uint64 BPF_JA <- 0x05;
+$const: uint64 BPF_JEQ <- 0x15;
+$const: uint64 BPF_JGT <- 0x25;
+$const: uint64 BPF_JGE <- 0x35;
+$const: uint64 BPF_JSET <- 0x45;
+$const: uint64 BPF_AND <- 0x54;
+$const: uint64 BPF_RET <- 0x06;
+$const: uint64 BPF_MAXINSNS <- 4096;
+$const: uint64 X32_SYSCALL_BIT <- 0x40000000;
+
+$enum: ArgCmp : uint8 { Eq = 0, Ne = 1, Lt = 2, Le = 3, Gt = 4, Ge = 5, MaskedEq = 6 }
+
+$struct: BpfInstruction {
+    uint16 code;
+    uint8 jt;
+    uint8 jf;
+    uint32 k;
+}
+
+$struct: ArgFilter {
+    uint8 arg_index;
+    ArgCmp cmp;
+    uint64 value;
+    uint64 mask;
+}
+
+$struct: SyscallFilterRule {
+    uint64 syscall_nr;
+    uint64 action;
+    $list[ArgFilter] args;
+}
+
+$struct: SeccompFilterBuilder {
+    $list[SyscallFilterRule] rules;
+    uint64 default_action;
+    $list[uint64] arches;
+}
+
+$struct: SeccompData {
+    uint64 nr;
+    uint64 arch;
+    uint64 instruction_pointer;
+    $list[uint64] args;
+}
+
+$fn: SeccompFilterBuilder_new(default_action: uint64) -> SeccompFilterBuilder {
+    $ret SeccompFilterBuilder { rules: [], default_action: default_action, arches: [] };
+}
+
+$fn: seccomp_fail(code: VirtSandboxError, at: uint64) -> Result[bool, SandboxFault] {
+    $ret Result[bool, SandboxFault]::Err(sandbox_fault(code, at));
+}
+
+# x86-64 numbers calls differently from the other two, so it cannot share a rule list with them
+$fn: SeccompFilterBuilder_for_arch(b: &mut SeccompFilterBuilder, name: str) -> Result[bool, SandboxFault] {
+    $var: uint64 arch <- 0;
+    $if (name == "x86_64") { arch <- AUDIT_ARCH_X86_64; }
+    $else if (name == "aarch64") { arch <- AUDIT_ARCH_AARCH64; }
+    $else if (name == "riscv64") { arch <- AUDIT_ARCH_RISCV64; }
+    $else { $ret seccomp_fail(VirtSandboxError::ERR_VIRT_SANDBOX_UNSUPPORTED_ARCH, name.length); }
+    $var: uint64 i <- 0;
+    $while (i < b.arches.len()) {
+        $if (b.arches[i] == arch) { $ret Result[bool, SandboxFault]::Ok(false); }
+        $if ((b.arches[i] == AUDIT_ARCH_X86_64) != (arch == AUDIT_ARCH_X86_64)) { $ret seccomp_fail(VirtSandboxError::ERR_VIRT_SANDBOX_PROFILE_INVALID, arch); }
+        i <- i + 1;
+    }
+    b.arches.push(arch);
+    $ret Result[bool, SandboxFault]::Ok(true);
+}
+
+# one rule per call number: the same rule again is accepted, a different one is ambiguous
+$fn: SeccompFilterBuilder_add(b: &mut SeccompFilterBuilder, rule: SyscallFilterRule) -> Result[bool, SandboxFault] {
+    $if (rule.syscall_nr >= X32_SYSCALL_BIT) { $ret seccomp_fail(VirtSandboxError::ERR_VIRT_SANDBOX_INVALID_SYSCALL_NUMBER, rule.syscall_nr); }
+    $if (rule.action > 0xFFFFFFFF || rule.args.len() > 6) { $ret seccomp_fail(VirtSandboxError::ERR_VIRT_SANDBOX_PROFILE_INVALID, rule.syscall_nr); }
+    $var: uint64 i <- 0;
+    $while (i < rule.args.len()) {
+        $if (rule.args[i].arg_index > 5) { $ret seccomp_fail(VirtSandboxError::ERR_VIRT_SANDBOX_PROFILE_INVALID, rule.syscall_nr); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < b.rules.len()) {
+        $if (b.rules[i].syscall_nr == rule.syscall_nr) {
+            $if (b.rules[i].action == rule.action && b.rules[i].args.len() == 0 && rule.args.len() == 0) { $ret Result[bool, SandboxFault]::Ok(false); }
+            $ret seccomp_fail(VirtSandboxError::ERR_VIRT_SANDBOX_PROFILE_INVALID, rule.syscall_nr);
+        }
+        i <- i + 1;
+    }
+    # kept sorted by call number
+    b.rules.push(rule);
+    i <- b.rules.len() - 1;
+    $while (i > 0 && b.rules[i - 1].syscall_nr > rule.syscall_nr) { b.rules[i] <- b.rules[i - 1]; i <- i - 1; }
+    b.rules[i] <- rule;
+    $ret Result[bool, SandboxFault]::Ok(true);
+}
+
+$fn: SeccompFilterBuilder_allow_syscall(b: &mut SeccompFilterBuilder, nr: uint64) -> Result[bool, SandboxFault] {
+    $ret SeccompFilterBuilder_add(b, SyscallFilterRule { syscall_nr: nr, action: SECCOMP_RET_ALLOW, args: [] });
+}
+
+$fn: SeccompFilterBuilder_allow_syscall_if(b: &mut SeccompFilterBuilder, nr: uint64, args: $list[ArgFilter]) -> Result[bool, SandboxFault] {
+    $ret SeccompFilterBuilder_add(b, SyscallFilterRule { syscall_nr: nr, action: SECCOMP_RET_ALLOW, args: args });
+}
+
+$fn: SeccompFilterBuilder_block_syscall_with(b: &mut SeccompFilterBuilder, nr: uint64, errno_value: uint64) -> Result[bool, SandboxFault] {
+    $if (errno_value == 0 || errno_value > 4095) { $ret seccomp_fail(VirtSandboxError::ERR_VIRT_SANDBOX_PROFILE_INVALID, errno_value); }
+    $ret SeccompFilterBuilder_add(b, SyscallFilterRule { syscall_nr: nr, action: SECCOMP_RET_ERRNO | errno_value, args: [] });
+}
+
+$fn: bpf_op(out: &mut $list[BpfInstruction], code: uint64, jt: uint64, jf: uint64, k: uint64) -> void {
+    out.push(BpfInstruction { code: code as uint16, jt: jt as uint8, jf: jf as uint8, k: k as uint32 });
+}
+
+# falls through when the condition holds, answers the default action when it does not
+$fn: bpf_condition(out: &mut $list[BpfInstruction], f: &ArgFilter, other: uint64) -> void {
+    $var: uint64 low <- 16 + 8 * (f.arg_index as uint64);
+    $var: uint64 high <- low + 4;
+    $var: uint64 vl <- f.value & 0xFFFFFFFF;
+    $var: uint64 vh <- f.value >&s 32;
+    bpf_op(out, BPF_LD_ABS, 0, 0, high);
+    $if (f.cmp == ArgCmp::Eq) {
+        bpf_op(out, BPF_JEQ, 1, 0, vh);
+        bpf_op(out, BPF_RET, 0, 0, other);
+        bpf_op(out, BPF_LD_ABS, 0, 0, low);
+        bpf_op(out, BPF_JEQ, 1, 0, vl);
+        bpf_op(out, BPF_RET, 0, 0, other);
+    } $else if (f.cmp == ArgCmp::MaskedEq) {
+        bpf_op(out, BPF_AND, 0, 0, f.mask >&s 32);
+        bpf_op(out, BPF_JEQ, 1, 0, vh);
+        bpf_op(out, BPF_RET, 0, 0, other);
+        bpf_op(out, BPF_LD_ABS, 0, 0, low);
+        bpf_op(out, BPF_AND, 0, 0, f.mask & 0xFFFFFFFF);
+        bpf_op(out, BPF_JEQ, 1, 0, vl);
+        bpf_op(out, BPF_RET, 0, 0, other);
+    } $else if (f.cmp == ArgCmp::Ne) {
+        bpf_op(out, BPF_JEQ, 0, 3, vh);
+        bpf_op(out, BPF_LD_ABS, 0, 0, low);
+        bpf_op(out, BPF_JEQ, 0, 1, vl);
+        bpf_op(out, BPF_RET, 0, 0, other);
+    } $else if (f.cmp == ArgCmp::Gt || f.cmp == ArgCmp::Ge) {
+        $var: uint64 last <- BPF_JGT;
+        $if (f.cmp == ArgCmp::Ge) { last <- BPF_JGE; }
+        bpf_op(out, BPF_JGT, 4, 0, vh);
+        bpf_op(out, BPF_JEQ, 0, 2, vh);
+        bpf_op(out, BPF_LD_ABS, 0, 0, low);
+        bpf_op(out, last, 1, 0, vl);
+        bpf_op(out, BPF_RET, 0, 0, other);
+    } $else {
+        $var: uint64 last <- BPF_JGE;
+        $if (f.cmp == ArgCmp::Le) { last <- BPF_JGT; }
+        bpf_op(out, BPF_JGT, 3, 0, vh);
+        bpf_op(out, BPF_JEQ, 0, 3, vh);
+        bpf_op(out, BPF_LD_ABS, 0, 0, low);
+        bpf_op(out, last, 0, 1, vl);
+        bpf_op(out, BPF_RET, 0, 0, other);
+    }
+}
+
+# the subtree over rules [from, to); every path through it ends in a return
+$fn: bpf_search(out: &mut $list[BpfInstruction], b: &SeccompFilterBuilder, from: uint64, to: uint64) -> void {
+    $if (to - from == 1) {
+        $var: SyscallFilterRule r <- b.rules[from];
+        bpf_op(out, BPF_JEQ, 1, 0, r.syscall_nr);
+        bpf_op(out, BPF_RET, 0, 0, b.default_action);
+        $var: uint64 i <- 0;
+        $while (i < r.args.len()) { $var: ArgFilter f <- r.args[i]; bpf_condition(out, &f, b.default_action); i <- i + 1; }
+        bpf_op(out, BPF_RET, 0, 0, r.action);
+        $ret;
+    }
+    $var: uint64 mid <- from + (to - from) // 2;
+    bpf_op(out, BPF_JGE, 0, 1, b.rules[mid].syscall_nr);
+    $var: uint64 skip <- out.len();
+    bpf_op(out, BPF_JA, 0, 0, 0);
+    bpf_search(out, b, from, mid);
+    out[skip].k <- (out.len() - skip - 1) as uint32;
+    bpf_search(out, b, mid, to);
+}
+
+$fn: SeccompFilterBuilder_compile(b: &SeccompFilterBuilder) -> Result[$list[BpfInstruction], SandboxFault] {
+    $var: uint64 n <- b.arches.len();
+    $if (n == 0 || b.default_action > 0xFFFFFFFF) {
+        $ret Result[$list[BpfInstruction], SandboxFault]::Err(sandbox_fault(VirtSandboxError::ERR_VIRT_SANDBOX_PROFILE_INVALID, n));
+    }
+    $var: $list[BpfInstruction] out <- [];
+    bpf_op(&mut out, BPF_LD_ABS, 0, 0, 4);
+    $var: uint64 i <- 0;
+    $while (i < n) { bpf_op(&mut out, BPF_JEQ, n - i, 0, b.arches[i]); i <- i + 1; }
+    bpf_op(&mut out, BPF_RET, 0, 0, SECCOMP_RET_KILL_PROCESS);
+    bpf_op(&mut out, BPF_LD_ABS, 0, 0, 0);
+    $if (b.arches[0] == AUDIT_ARCH_X86_64) {
+        bpf_op(&mut out, BPF_JSET, 0, 1, X32_SYSCALL_BIT);
+        bpf_op(&mut out, BPF_RET, 0, 0, SECCOMP_RET_KILL_PROCESS);
+    }
+    $if (b.rules.len() == 0) { bpf_op(&mut out, BPF_RET, 0, 0, b.default_action); }
+    $else { bpf_search(&mut out, b, 0, b.rules.len()); }
+    $if (out.len() > BPF_MAXINSNS) {
+        $ret Result[$list[BpfInstruction], SandboxFault]::Err(sandbox_fault(VirtSandboxError::ERR_VIRT_SANDBOX_FILTER_TOO_LARGE, out.len()));
+    }
+    $ret Result[$list[BpfInstruction], SandboxFault]::Ok(out);
+}
+
+# the 32 bit word of struct seccomp_data at an aligned offset (little endian)
+$fn: seccomp_word(d: &SeccompData, offset: uint64) -> uint64 {
+    $if (offset == 0) { $ret d.nr & 0xFFFFFFFF; }
+    $if (offset == 4) { $ret d.arch & 0xFFFFFFFF; }
+    $var: uint64 wide <- d.instruction_pointer;
+    $if (offset >= 16) {
+        $var: uint64 i <- (offset - 16) // 8;
+        wide <- 0;
+        $if (i < d.args.len()) { wide <- d.args[i]; }
+    }
+    $if (offset % 8 == 4) { $ret wide >&s 32; }
+    $ret wide & 0xFFFFFFFF;
+}
+
+# evaluates a program as the kernel would, for review and tests; an instruction outside the subset the compiler emits, a bad offset or running off the end is
+# an error
+$fn: seccomp_evaluate(program: &$list[BpfInstruction], d: &SeccompData) -> Result[uint64, SandboxFault] {
+    $var: uint64 pc <- 0;
+    $var: uint64 a <- 0;
+    $while (pc < program.len()) {
+        $var: BpfInstruction ins <- program[pc];
+        $var: uint64 code <- ins.code as uint64;
+        $var: uint64 k <- ins.k as uint64;
+        pc <- pc + 1;
+        $if (code == BPF_RET) { $ret Result[uint64, SandboxFault]::Ok(k); }
+        $if (code == BPF_LD_ABS && k % 4 == 0 && k < 64) { a <- seccomp_word(d, k); }
+        $else if (code == BPF_AND) { a <- a & k; }
+        $else if (code == BPF_JA) { pc <- pc + k; }
+        $else if (code == BPF_JEQ || code == BPF_JGT || code == BPF_JGE || code == BPF_JSET) {
+            $var: bool yes <- a == k;
+            $if (code == BPF_JGT) { yes <- a > k; }
+            $if (code == BPF_JGE) { yes <- a >= k; }
+            $if (code == BPF_JSET) { yes <- (a & k) != 0; }
+            $if (yes) { pc <- pc + (ins.jt as uint64); } $else { pc <- pc + (ins.jf as uint64); }
+        }
+        $else { $break; }
+    }
+    $ret Result[uint64, SandboxFault]::Err(sandbox_fault(VirtSandboxError::ERR_VIRT_SANDBOX_SECCOMP_COMPILE_FAILED, pc));
+}
+
+# struct sock_filter, eight bytes per instruction
+$fn: seccomp_program_bytes(program: &$list[BpfInstruction]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < program.len()) {
+        virt_push_le(&mut out, 2, program[i].code as uint64);
+        out.push(program[i].jt);
+        out.push(program[i].jf);
+        virt_push_le(&mut out, 4, program[i].k as uint64);
+        i <- i + 1;
+    }
+    $ret out;
+}

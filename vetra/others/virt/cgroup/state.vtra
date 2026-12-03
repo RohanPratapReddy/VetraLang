@@ -1,0 +1,19 @@
+$lang: 6;
+# state.vtra : the resource enforcement state machine of section 4 as a transition function.
+
+$enum: CgroupState : uint8 { NodeCreated = 0, ControllersBound = 1, LimitsActive = 2, SoftThrottling = 3, OomTerminating = 4, FrozenSuspended = 5 }
+$enum: CgroupSignal : uint8 {
+    ControllersEnabled = 0, LimitsWritten = 1, MemoryHighBreached = 2, MemoryBelowHigh = 3, OomEventSeen = 4, VictimsReaped = 5, FreezeRequested = 6, ThawRequested = 7
+}
+
+$fn: cgroup_state_next(s: CgroupState, e: CgroupSignal) -> Option[CgroupState] {
+    $if (s == CgroupState::NodeCreated && e == CgroupSignal::ControllersEnabled) { $ret Option[CgroupState]::Some(CgroupState::ControllersBound); }
+    $if (s == CgroupState::ControllersBound && e == CgroupSignal::LimitsWritten) { $ret Option[CgroupState]::Some(CgroupState::LimitsActive); }
+    $if (s == CgroupState::LimitsActive && e == CgroupSignal::MemoryHighBreached) { $ret Option[CgroupState]::Some(CgroupState::SoftThrottling); }
+    $if (s == CgroupState::SoftThrottling && e == CgroupSignal::MemoryBelowHigh) { $ret Option[CgroupState]::Some(CgroupState::LimitsActive); }
+    $if ((s == CgroupState::LimitsActive || s == CgroupState::SoftThrottling) && e == CgroupSignal::OomEventSeen) { $ret Option[CgroupState]::Some(CgroupState::OomTerminating); }
+    $if (s == CgroupState::OomTerminating && e == CgroupSignal::VictimsReaped) { $ret Option[CgroupState]::Some(CgroupState::LimitsActive); }
+    $if (s == CgroupState::LimitsActive && e == CgroupSignal::FreezeRequested) { $ret Option[CgroupState]::Some(CgroupState::FrozenSuspended); }
+    $if (s == CgroupState::FrozenSuspended && e == CgroupSignal::ThawRequested) { $ret Option[CgroupState]::Some(CgroupState::LimitsActive); }
+    $ret Option[CgroupState]::None;
+}

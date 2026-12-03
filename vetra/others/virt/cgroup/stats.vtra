@@ -1,0 +1,182 @@
+$lang: 6;
+# stats.vtra : the texts of the interface files, parsed strictly: a malformed line is an error, an unknown key is ignored (kernels add keys).
+$import: ./errors;
+$import: ../common/text;
+
+$struct: FlatKeyed {
+    $list[str] keys;
+    $list[uint64] values;
+}
+
+$struct: CpuUsageStats {
+    uint64 usage_usec;
+    uint64 user_usec;
+    uint64 system_usec;
+    uint64 nr_periods;
+    uint64 nr_throttled;
+    uint64 throttled_usec;
+    uint64 nr_bursts;
+    uint64 burst_usec;
+}
+
+$struct: MemoryEvents {
+    uint64 low;
+    uint64 high;
+    uint64 max;
+    uint64 oom;
+    uint64 oom_kill;
+    uint64 oom_group_kill;
+}
+
+# averages are in hundredths of a percent
+$struct: PsiLine {
+    uint64 avg10;
+    uint64 avg60;
+    uint64 avg300;
+    uint64 total_usec;
+}
+
+$struct: PsiStats {
+    PsiLine some;
+    Option[PsiLine] full;
+}
+
+$struct: CgroupEvents {
+    bool populated;
+    bool frozen;
+}
+
+$fn: cgroup_text_fault(detail: str) -> CgroupFault {
+    $ret cgroup_fault(CgroupError::ERR_CGROUP_INVALID_LIMIT, detail);
+}
+
+# lines of "key value" with decimal values
+$fn: cgroup_flat_keyed(text: str) -> Result[FlatKeyed, CgroupFault] {
+    $var: FlatKeyed out <- FlatKeyed { keys: [], values: [] };
+    $var: $list[str] lines <- virt_lines(text);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: $list[str] w <- virt_words(lines[i]);
+        $if (w.len() != 2) { $ret Result[FlatKeyed, CgroupFault]::Err(cgroup_text_fault(lines[i])); }
+        $var: Option[uint64] v <- virt_parse_u64(w[1]);
+        $if (v.is_none()) { $ret Result[FlatKeyed, CgroupFault]::Err(cgroup_text_fault(lines[i])); }
+        out.keys.push(w[0]);
+        out.values.push(v.unwrap());
+        i <- i + 1;
+    }
+    $ret Result[FlatKeyed, CgroupFault]::Ok(out);
+}
+
+# 0 when the key is absent
+$fn: FlatKeyed_get(f: &FlatKeyed, key: str) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < f.keys.len()) {
+        $if (f.keys[i] == key) { $ret f.values[i]; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$fn: cgroup_parse_cpu_stat(text: str) -> Result[CpuUsageStats, CgroupFault] {
+    $var: FlatKeyed f <- cgroup_flat_keyed(text)?;
+    $ret Result[CpuUsageStats, CgroupFault]::Ok(CpuUsageStats {
+        usage_usec: FlatKeyed_get(&f, "usage_usec"), user_usec: FlatKeyed_get(&f, "user_usec"), system_usec: FlatKeyed_get(&f, "system_usec"),
+        nr_periods: FlatKeyed_get(&f, "nr_periods"), nr_throttled: FlatKeyed_get(&f, "nr_throttled"), throttled_usec: FlatKeyed_get(&f, "throttled_usec"),
+        nr_bursts: FlatKeyed_get(&f, "nr_bursts"), burst_usec: FlatKeyed_get(&f, "burst_usec")
+    });
+}
+
+$fn: cgroup_parse_memory_events(text: str) -> Result[MemoryEvents, CgroupFault] {
+    $var: FlatKeyed f <- cgroup_flat_keyed(text)?;
+    $ret Result[MemoryEvents, CgroupFault]::Ok(MemoryEvents {
+        low: FlatKeyed_get(&f, "low"), high: FlatKeyed_get(&f, "high"), max: FlatKeyed_get(&f, "max"), oom: FlatKeyed_get(&f, "oom"),
+        oom_kill: FlatKeyed_get(&f, "oom_kill"), oom_group_kill: FlatKeyed_get(&f, "oom_group_kill")
+    });
+}
+
+$fn: cgroup_parse_events(text: str) -> Result[CgroupEvents, CgroupFault] {
+    $var: FlatKeyed f <- cgroup_flat_keyed(text)?;
+    $ret Result[CgroupEvents, CgroupFault]::Ok(CgroupEvents { populated: FlatKeyed_get(&f, "populated") == 1, frozen: FlatKeyed_get(&f, "frozen") == 1 });
+}
+
+# a single value file: a number, or "max" answered as the largest value
+$fn: cgroup_parse_value(text: str) -> Result[uint64, CgroupFault] {
+    $var: $list[str] lines <- virt_lines(text);
+    $if (lines.len() == 1) {
+        $if (lines[0] == "max") { $ret Result[uint64, CgroupFault]::Ok(0xFFFFFFFFFFFFFFFF); }
+        $match: virt_parse_u64(lines[0]) {
+            Option::Some(v) => { $ret Result[uint64, CgroupFault]::Ok(v); }
+            Option::None => { }
+        }
+    }
+    $ret Result[uint64, CgroupFault]::Err(cgroup_text_fault(text));
+}
+
+# cgroup.procs and cgroup.threads: one number per line
+$fn: cgroup_parse_id_list(text: str) -> Result[$list[uint64], CgroupFault] {
+    $var: $list[str] lines <- virt_lines(text);
+    $var: $list[uint64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: Option[uint64] v <- virt_parse_u64(lines[i]);
+        $if (v.is_none()) { $ret Result[$list[uint64], CgroupFault]::Err(cgroup_text_fault(lines[i])); }
+        out.push(v.unwrap());
+        i <- i + 1;
+    }
+    $ret Result[$list[uint64], CgroupFault]::Ok(out);
+}
+
+# "12.34" as 1234
+$fn: cgroup_hundredths(s: str) -> Option[uint64] {
+    $var: $list[str] p <- virt_split(s, 46);
+    $if (p.len() != 2 || p[1].length != 2) { $ret Option[uint64]::None; }
+    $var: Option[uint64] a <- virt_parse_u64(p[0]);
+    $var: Option[uint64] b <- virt_parse_u64(p[1]);
+    $if (a.is_none() || b.is_none() || a.unwrap() > 1000000) { $ret Option[uint64]::None; }
+    $ret Option[uint64]::Some(a.unwrap() * 100 + b.unwrap());
+}
+
+$fn: cgroup_psi_field(word: str, key: str) -> Option[str] {
+    $if (!word.starts_with(key)) { $ret Option[str]::None; }
+    $ret Option[str]::Some(word.slice(key.length, word.length));
+}
+
+$fn: cgroup_psi_line(words: &$list[str]) -> Option[PsiLine] {
+    $if (words.len() != 5) { $ret Option[PsiLine]::None; }
+    $var: Option[str] a <- cgroup_psi_field(words[1], "avg10=");
+    $var: Option[str] b <- cgroup_psi_field(words[2], "avg60=");
+    $var: Option[str] c <- cgroup_psi_field(words[3], "avg300=");
+    $var: Option[str] t <- cgroup_psi_field(words[4], "total=");
+    $if (a.is_none() || b.is_none() || c.is_none() || t.is_none()) { $ret Option[PsiLine]::None; }
+    $var: Option[uint64] x <- cgroup_hundredths(a.unwrap());
+    $var: Option[uint64] y <- cgroup_hundredths(b.unwrap());
+    $var: Option[uint64] z <- cgroup_hundredths(c.unwrap());
+    $var: Option[uint64] n <- virt_parse_u64(t.unwrap());
+    $if (x.is_none() || y.is_none() || z.is_none() || n.is_none()) { $ret Option[PsiLine]::None; }
+    $ret Option[PsiLine]::Some(PsiLine { avg10: x.unwrap(), avg60: y.unwrap(), avg300: z.unwrap(), total_usec: n.unwrap() });
+}
+
+# a pressure file: a "some" line and, for most resources, a "full" line
+$fn: cgroup_parse_pressure(text: str) -> Result[PsiStats, CgroupFault] {
+    $var: $list[str] lines <- virt_lines(text);
+    $var: Option[PsiLine] some <- Option[PsiLine]::None;
+    $var: Option[PsiLine] full <- Option[PsiLine]::None;
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: $list[str] w <- virt_words(lines[i]);
+        $var: Option[PsiLine] l <- cgroup_psi_line(&w);
+        $if (l.is_none()) { $ret Result[PsiStats, CgroupFault]::Err(cgroup_text_fault(lines[i])); }
+        $if (w[0] == "some" && some.is_none()) { some <- l; }
+        $else if (w[0] == "full" && full.is_none()) { full <- l; }
+        $else { $ret Result[PsiStats, CgroupFault]::Err(cgroup_text_fault(lines[i])); }
+        i <- i + 1;
+    }
+    $if (some.is_none()) { $ret Result[PsiStats, CgroupFault]::Err(cgroup_fault(CgroupError::ERR_CGROUP_PSI_UNAVAILABLE, "pressure")); }
+    $ret Result[PsiStats, CgroupFault]::Ok(PsiStats { some: some.unwrap(), full: full });
+}
+
+# the saturation signal of section 7: more than a quarter of the periods between two samples were throttled
+$fn: cgroup_cpu_saturated(before: &CpuUsageStats, after: &CpuUsageStats) -> bool {
+    $if (after.nr_periods <= before.nr_periods || after.nr_throttled < before.nr_throttled) { $ret false; }
+    $ret (after.nr_throttled - before.nr_throttled) > (after.nr_periods - before.nr_periods) // 4;
+}

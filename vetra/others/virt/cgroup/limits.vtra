@@ -1,0 +1,236 @@
+$lang: 6;
+# limits.vtra : CgroupLimitConfig, its validation (section 3) and the ordered writes that would apply it. None leaves a file untouched, Some(LIMIT_MAX) writes
+# the keyword "max". The pinned order: when memory.max goes down below the current memory.high, high is written first; otherwise max is written first;
+# cpuset.cpus.partition is written last.
+$import: ./errors;
+$import: ../common/text;
+
+$const: uint64 LIMIT_MAX <- 0xFFFFFFFFFFFFFFFF;
+
+$struct: CgroupLimitConfig {
+    Option[uint64] cpu_quota_us;
+    Option[uint64] cpu_period_us;
+    Option[uint64] cpu_weight;
+    Option[uint64] cpu_burst_us;
+    Option[uint64] memory_max_bytes;
+    Option[uint64] memory_high_bytes;
+    Option[uint64] memory_low_bytes;
+    Option[uint64] memory_min_bytes;
+    Option[uint64] memory_swap_max_bytes;
+    Option[bool] memory_oom_group;
+    Option[uint64] io_weight;
+    Option[uint64] pids_max;
+    Option[str] cpuset_cpus;
+    Option[str] cpuset_mems;
+    Option[str] cpuset_partition;
+    Option[uint64] hugetlb_2mb_max_bytes;
+    Option[uint64] max_depth;
+    Option[uint64] max_descendants;
+}
+
+$struct: IoThrottleRule {
+    uint64 major;
+    uint64 minor;
+    uint64 rbps;
+    uint64 wbps;
+    uint64 riops;
+    uint64 wiops;
+}
+
+$struct: CgroupWrite {
+    str file;
+    str value;
+}
+
+$fn: CgroupLimitConfig_none() -> CgroupLimitConfig {
+    $ret CgroupLimitConfig {
+        cpu_quota_us: Option[uint64]::None, cpu_period_us: Option[uint64]::None, cpu_weight: Option[uint64]::None, cpu_burst_us: Option[uint64]::None,
+        memory_max_bytes: Option[uint64]::None, memory_high_bytes: Option[uint64]::None, memory_low_bytes: Option[uint64]::None,
+        memory_min_bytes: Option[uint64]::None, memory_swap_max_bytes: Option[uint64]::None, memory_oom_group: Option[bool]::None,
+        io_weight: Option[uint64]::None, pids_max: Option[uint64]::None, cpuset_cpus: Option[str]::None, cpuset_mems: Option[str]::None,
+        cpuset_partition: Option[str]::None, hugetlb_2mb_max_bytes: Option[uint64]::None, max_depth: Option[uint64]::None, max_descendants: Option[uint64]::None
+    };
+}
+
+# a name of one group: 1 to 255 bytes, no separator, no control byte, not "." or ".."
+$fn: cgroup_valid_name(name: str) -> bool {
+    $if (name.length == 0 || name.length > 255 || name == "." || name == "..") { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < name.length) {
+        $var: uint8 c <- name.byte_at(i);
+        $if (c == 47 || c < 32 || c == 127) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# a file inside a group for the raw escape hatch: "controller.item" style, no separator
+$fn: cgroup_valid_file(name: str) -> bool {
+    $ret cgroup_valid_name(name) && name.contains(".") && !name.starts_with(".");
+}
+
+# "0-3,8,10-11": the set as a list of ranges (first, last, first, last, ...), ranges ascending and disjoint
+$fn: cgroup_parse_cpuset(s: str) -> Option[$list[uint64]] {
+    $var: $list[uint64] out <- [];
+    $var: $list[str] parts <- virt_split(s, 44);
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $var: $list[str] ends <- virt_split(parts[i], 45);
+        $if (ends.len() > 2) { $ret Option[$list[uint64]]::None; }
+        $var: Option[uint64] a <- virt_parse_u64(ends[0]);
+        $var: Option[uint64] b <- virt_parse_u64(ends[ends.len() - 1]);
+        $if (a.is_none() || b.is_none()) { $ret Option[$list[uint64]]::None; }
+        $var: uint64 first <- a.unwrap();
+        $var: uint64 last <- b.unwrap();
+        $if (first > last || last > 65535 || (out.len() != 0 && first <= out[out.len() - 1])) { $ret Option[$list[uint64]]::None; }
+        out.push(first);
+        out.push(last);
+        i <- i + 1;
+    }
+    $ret Option[$list[uint64]]::Some(out);
+}
+
+# every member of inner is a member of outer
+$fn: cgroup_cpuset_within(inner: &$list[uint64], outer: &$list[uint64]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < inner.len()) {
+        $var: uint64 at <- inner[i];
+        $var: uint64 k <- 0;
+        $while (k < outer.len() && at <= inner[i + 1]) {
+            $if (outer[k] <= at && at <= outer[k + 1]) { at <- outer[k + 1] + 1; }
+            k <- k + 2;
+        }
+        $if (at <= inner[i + 1]) { $ret false; }
+        i <- i + 2;
+    }
+    $ret true;
+}
+
+$fn: cgroup_bad(field: str) -> Result[bool, CgroupFault] {
+    $ret Result[bool, CgroupFault]::Err(cgroup_fault(CgroupError::ERR_CGROUP_INVALID_LIMIT, field));
+}
+
+$fn: cgroup_in_range(v: &Option[uint64], low: uint64, high: uint64) -> bool {
+    $match: v {
+        Option::Some(x) => { $ret x >= low && x <= high; }
+        Option::None => { }
+    }
+    $ret true;
+}
+
+# false only when both are given and low is above high
+$fn: cgroup_ordered(low: &Option[uint64], high: &Option[uint64]) -> bool {
+    $if (low.is_some() && high.is_some()) { $ret low.unwrap() <= high.unwrap(); }
+    $ret true;
+}
+
+$fn: cgroup_set_text_ok(v: &Option[str]) -> bool {
+    $match: v {
+        Option::Some(s) => { $ret cgroup_parse_cpuset(s).is_some(); }
+        Option::None => { }
+    }
+    $ret true;
+}
+
+$fn: CgroupLimitConfig_validate(c: &CgroupLimitConfig) -> Result[bool, CgroupFault] {
+    $if (!cgroup_in_range(&c.cpu_period_us, 1000, 1000000)) { $ret cgroup_bad("cpu_period_us"); }
+    $if (!cgroup_in_range(&c.cpu_quota_us, 1000, LIMIT_MAX)) { $ret cgroup_bad("cpu_quota_us"); }
+    $if (!cgroup_in_range(&c.cpu_weight, 1, 10000)) { $ret cgroup_bad("cpu_weight"); }
+    $if (!cgroup_in_range(&c.io_weight, 1, 10000)) { $ret cgroup_bad("io_weight"); }
+    # the burst cannot exceed the quota
+    $if (!cgroup_ordered(&c.cpu_burst_us, &c.cpu_quota_us)) { $ret cgroup_bad("cpu_burst_us"); }
+    $if (!cgroup_ordered(&c.memory_high_bytes, &c.memory_max_bytes)) { $ret cgroup_bad("memory_high_bytes"); }
+    $if (!cgroup_ordered(&c.memory_min_bytes, &c.memory_low_bytes)) { $ret cgroup_bad("memory_min_bytes"); }
+    $if (!cgroup_ordered(&c.memory_low_bytes, &c.memory_high_bytes)) { $ret cgroup_bad("memory_low_bytes"); }
+    $if (!cgroup_ordered(&c.memory_min_bytes, &c.memory_max_bytes)) { $ret cgroup_bad("memory_min_bytes"); }
+    $if (!cgroup_set_text_ok(&c.cpuset_cpus)) { $ret Result[bool, CgroupFault]::Err(cgroup_fault(CgroupError::ERR_CGROUP_INVALID_CPUSET, "cpuset.cpus")); }
+    $if (!cgroup_set_text_ok(&c.cpuset_mems)) { $ret Result[bool, CgroupFault]::Err(cgroup_fault(CgroupError::ERR_CGROUP_INVALID_CPUSET, "cpuset.mems")); }
+    $match: c.cpuset_partition {
+        Option::Some(s) => { $if (s != "member" && s != "root" && s != "isolated") { $ret cgroup_bad("cpuset_partition"); } }
+        Option::None => { }
+    }
+    $ret Result[bool, CgroupFault]::Ok(true);
+}
+
+$fn: cgroup_number(v: uint64) -> str {
+    $if (v == LIMIT_MAX) { $ret "max"; }
+    $ret v as str;
+}
+
+$fn: cgroup_put(out: &mut $list[CgroupWrite], file: str, value: str) -> void {
+    out.push(CgroupWrite { file: file, value: value });
+}
+
+$fn: cgroup_put_number(out: &mut $list[CgroupWrite], file: str, v: &Option[uint64]) -> void {
+    $match: v {
+        Option::Some(x) => { cgroup_put(out, file, cgroup_number(x)); }
+        Option::None => { }
+    }
+}
+
+$fn: cgroup_put_text(out: &mut $list[CgroupWrite], file: str, v: &Option[str]) -> void {
+    $match: v {
+        Option::Some(s) => { cgroup_put(out, file, s); }
+        Option::None => { }
+    }
+}
+
+$fn: cgroup_plan_cpu(c: &CgroupLimitConfig, out: &mut $list[CgroupWrite]) -> void {
+    $if (c.cpu_quota_us.is_some() || c.cpu_period_us.is_some()) {
+        $var: str quota <- "max";
+        $var: str period <- "100000";
+        $if (c.cpu_quota_us.is_some()) { quota <- cgroup_number(c.cpu_quota_us.unwrap()); }
+        $if (c.cpu_period_us.is_some()) { period <- c.cpu_period_us.unwrap() as str; }
+        cgroup_put(out, "cpu.max", quota + " " + period);
+    }
+    cgroup_put_number(out, "cpu.weight", &c.cpu_weight);
+    cgroup_put_number(out, "cpu.max.burst", &c.cpu_burst_us);
+}
+
+# current_high is the value memory.high holds now (LIMIT_MAX when unlimited)
+$fn: cgroup_plan_memory(c: &CgroupLimitConfig, current_high: uint64, out: &mut $list[CgroupWrite]) -> void {
+    $var: bool high_first <- c.memory_max_bytes.is_some() && c.memory_high_bytes.is_some() && c.memory_max_bytes.unwrap() < current_high;
+    $if (high_first) { cgroup_put_number(out, "memory.high", &c.memory_high_bytes); }
+    cgroup_put_number(out, "memory.max", &c.memory_max_bytes);
+    $if (!high_first) { cgroup_put_number(out, "memory.high", &c.memory_high_bytes); }
+    cgroup_put_number(out, "memory.low", &c.memory_low_bytes);
+    cgroup_put_number(out, "memory.min", &c.memory_min_bytes);
+    cgroup_put_number(out, "memory.swap.max", &c.memory_swap_max_bytes);
+    $if (c.memory_oom_group.is_some()) {
+        $var: str v <- "0";
+        $if (c.memory_oom_group.unwrap()) { v <- "1"; }
+        cgroup_put(out, "memory.oom.group", v);
+    }
+}
+
+$fn: CgroupLimitConfig_plan(c: &CgroupLimitConfig, current_high: uint64) -> Result[$list[CgroupWrite], CgroupFault] {
+    $match: CgroupLimitConfig_validate(c) {
+        Result::Err(f) => { $ret Result[$list[CgroupWrite], CgroupFault]::Err(f); }
+        Result::Ok(b) => { }
+    }
+    $var: $list[CgroupWrite] out <- [];
+    cgroup_plan_cpu(c, &mut out);
+    cgroup_plan_memory(c, current_high, &mut out);
+    cgroup_put_number(&mut out, "io.weight", &c.io_weight);
+    cgroup_put_number(&mut out, "pids.max", &c.pids_max);
+    cgroup_put_text(&mut out, "cpuset.cpus", &c.cpuset_cpus);
+    cgroup_put_text(&mut out, "cpuset.mems", &c.cpuset_mems);
+    cgroup_put_number(&mut out, "hugetlb.2MB.max", &c.hugetlb_2mb_max_bytes);
+    cgroup_put_number(&mut out, "cgroup.max.depth", &c.max_depth);
+    cgroup_put_number(&mut out, "cgroup.max.descendants", &c.max_descendants);
+    cgroup_put_text(&mut out, "cpuset.cpus.partition", &c.cpuset_partition);
+    $ret Result[$list[CgroupWrite], CgroupFault]::Ok(out);
+}
+
+# one io.max line of a device
+$fn: IoThrottleRule_line(r: &IoThrottleRule) -> str {
+    $ret (r.major as str) + ":" + (r.minor as str) + " rbps=" + cgroup_number(r.rbps) + " wbps=" + cgroup_number(r.wbps) + " riops=" + cgroup_number(r.riops) + " wiops=" + cgroup_number(r.wiops);
+}
+
+# the OCI translation of version one cpu.shares (2..262144) to cpu.weight (1..10000); shares outside the range are clamped
+$fn: cgroup_weight_of_shares(shares: uint64) -> uint64 {
+    $var: uint64 s <- shares;
+    $if (s < 2) { s <- 2; }
+    $if (s > 262144) { s <- 262144; }
+    $ret 1 + ((s - 2) * 9999) // 262142;
+}

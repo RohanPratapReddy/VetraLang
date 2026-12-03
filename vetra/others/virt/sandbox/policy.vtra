@@ -1,0 +1,158 @@
+$lang: 6;
+# policy.vtra : capability sets, Landlock right negotiation, profile checks and the jail state machine of section 3. Pure: nothing here touches the process.
+$import: ./errors;
+$import: ./bpf;
+$import: ../common/text;
+
+$const: uint64 CAP_NET_BIND_SERVICE <- 10;
+$const: uint64 CAP_NET_ADMIN <- 12;
+$const: uint64 CAP_NET_RAW <- 13;
+$const: uint64 CAP_SYS_MODULE <- 16;
+$const: uint64 CAP_SYS_PTRACE <- 19;
+$const: uint64 CAP_SYS_ADMIN <- 21;
+$const: uint64 CAP_LAST_KNOWN <- 40;
+
+$struct: CapabilityBitmask {
+    uint64 raw_mask;
+}
+
+$fn: CapabilityBitmask_has(m: &CapabilityBitmask, cap: uint64) -> bool {
+    $ret cap < 64 && (m.raw_mask & ((1 as uint64) <&s cap)) != 0;
+}
+
+$fn: CapabilityBitmask_with(m: &CapabilityBitmask, cap: uint64) -> Result[CapabilityBitmask, SandboxFault] {
+    $if (cap > CAP_LAST_KNOWN) { $ret Result[CapabilityBitmask, SandboxFault]::Err(sandbox_fault(VirtSandboxError::ERR_VIRT_SANDBOX_PROFILE_INVALID, cap)); }
+    $ret Result[CapabilityBitmask, SandboxFault]::Ok(CapabilityBitmask { raw_mask: m.raw_mask | ((1 as uint64) <&s cap) });
+}
+
+# the value of a "Cap...:" line of a /proc/<pid>/status text
+$fn: virt_status_capabilities(status: str, field: str) -> Option[CapabilityBitmask] {
+    $var: $list[str] lines <- virt_lines(status);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: $list[str] words <- virt_words(lines[i]);
+        $if (words.len() == 2 && words[0] == field + ":") {
+            $match: virt_parse_hex(words[1]) {
+                Option::Some(v) => { $ret Option[CapabilityBitmask]::Some(CapabilityBitmask { raw_mask: v }); }
+                Option::None => { $ret Option[CapabilityBitmask]::None; }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Option[CapabilityBitmask]::None;
+}
+
+# ---- Landlock -----------------------------------------------------------------------------------------------
+$const: uint64 LL_FS_EXECUTE <- 0x1;
+$const: uint64 LL_FS_WRITE_FILE <- 0x2;
+$const: uint64 LL_FS_READ_FILE <- 0x4;
+$const: uint64 LL_FS_READ_DIR <- 0x8;
+$const: uint64 LL_FS_REFER <- 0x2000;
+$const: uint64 LL_FS_TRUNCATE <- 0x4000;
+$const: uint64 LL_FS_IOCTL_DEV <- 0x8000;
+$const: uint64 LL_NET_BIND_TCP <- 0x1;
+$const: uint64 LL_NET_CONNECT_TCP <- 0x2;
+
+$enum: LandlockCompat : uint8 { HardRequirement = 0, BestEffort = 1, Disabled = 2 }
+$enum: LandlockStatus : uint8 { FullyEnforced = 0, PartiallyEnforced = 1, NotEnforced = 2 }
+
+$struct: LandlockPlan {
+    uint64 handled_fs;
+    uint64 handled_net;
+    LandlockStatus status;
+}
+
+$fn: landlock_fs_rights(abi: uint64) -> uint64 {
+    $if (abi == 0) { $ret 0; }
+    $var: uint64 m <- 0x1FFF;
+    $if (abi >= 2) { m <- m | LL_FS_REFER; }
+    $if (abi >= 3) { m <- m | LL_FS_TRUNCATE; }
+    $if (abi >= 5) { m <- m | LL_FS_IOCTL_DEV; }
+    $ret m;
+}
+
+$fn: landlock_net_rights(abi: uint64) -> uint64 {
+    $if (abi >= 4) { $ret LL_NET_BIND_TCP | LL_NET_CONNECT_TCP; }
+    $ret 0;
+}
+
+# what a kernel of the given ABI version would handle of the requested rights
+$fn: landlock_negotiate(handled_fs: uint64, handled_net: uint64, compat: LandlockCompat, abi: uint64) -> Result[LandlockPlan, SandboxFault] {
+    $if ((handled_fs & ~landlock_fs_rights(5)) != 0 || (handled_net & ~landlock_net_rights(4)) != 0) {
+        $ret Result[LandlockPlan, SandboxFault]::Err(sandbox_fault(VirtSandboxError::ERR_VIRT_SANDBOX_LANDLOCK_RULE_REJECTED, handled_fs));
+    }
+    $if (compat == LandlockCompat::Disabled) { $ret Result[LandlockPlan, SandboxFault]::Ok(LandlockPlan { handled_fs: 0, handled_net: 0, status: LandlockStatus::NotEnforced }); }
+    $var: uint64 fs <- handled_fs & landlock_fs_rights(abi);
+    $var: uint64 net <- handled_net & landlock_net_rights(abi);
+    $var: bool full <- fs == handled_fs && net == handled_net;
+    $if (compat == LandlockCompat::HardRequirement && (!full || abi == 0)) {
+        $ret Result[LandlockPlan, SandboxFault]::Err(sandbox_fault(VirtSandboxError::ERR_VIRT_SANDBOX_LANDLOCK_UNSUPPORTED_KERNEL, abi));
+    }
+    $var: LandlockStatus s <- LandlockStatus::FullyEnforced;
+    $if (!full) { s <- LandlockStatus::PartiallyEnforced; }
+    $if (fs == 0 && net == 0) { s <- LandlockStatus::NotEnforced; }
+    $ret Result[LandlockPlan, SandboxFault]::Ok(LandlockPlan { handled_fs: fs, handled_net: net, status: s });
+}
+
+# ---- profile ------------------------------------------------------------------------------------------------
+$struct: LandlockPathRule {
+    str path;
+    uint64 allowed_access;
+}
+
+$struct: SandboxProfile {
+    str profile_name;
+    uint64 default_action;
+    str arch;
+    $list[uint64] allowed_syscalls;
+    $list[SyscallFilterRule] extra_rules;
+    $list[LandlockPathRule] fs_rules;
+    CapabilityBitmask keep_caps;
+}
+
+# absolute, without "." or ".." components or a doubled separator
+$fn: virt_clean_absolute_path(p: str) -> bool {
+    $if (p.length == 0 || p.byte_at(0) != 47) { $ret false; }
+    $if (p.length == 1) { $ret true; }
+    $var: $list[str] parts <- virt_split(p.slice(1, p.length), 47);
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (parts[i].length == 0 || parts[i] == "." || parts[i] == "..") { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# checks a profile and builds its filter: allowed calls first, then the extra rules
+$fn: SandboxProfile_filter(p: &SandboxProfile) -> Result[SeccompFilterBuilder, SandboxFault] {
+    $var: Result[SeccompFilterBuilder, SandboxFault] bad <- Result[SeccompFilterBuilder, SandboxFault]::Err(sandbox_fault(VirtSandboxError::ERR_VIRT_SANDBOX_PROFILE_INVALID, 0));
+    $if (p.profile_name.length == 0) { $ret bad; }
+    $if ((p.keep_caps.raw_mask >&s (CAP_LAST_KNOWN + 1)) != 0) { $ret bad; }
+    $var: uint64 i <- 0;
+    $while (i < p.fs_rules.len()) {
+        $var: LandlockPathRule r <- p.fs_rules[i];
+        $if (!virt_clean_absolute_path(r.path) || r.allowed_access == 0 || (r.allowed_access & ~landlock_fs_rights(5)) != 0) { $ret bad; }
+        i <- i + 1;
+    }
+    $var: SeccompFilterBuilder b <- SeccompFilterBuilder_new(p.default_action);
+    SeccompFilterBuilder_for_arch(&mut b, p.arch)?;
+    i <- 0;
+    $while (i < p.allowed_syscalls.len()) { SeccompFilterBuilder_allow_syscall(&mut b, p.allowed_syscalls[i])?; i <- i + 1; }
+    i <- 0;
+    $while (i < p.extra_rules.len()) { $var: SyscallFilterRule r <- p.extra_rules[i]; SeccompFilterBuilder_add(&mut b, r)?; i <- i + 1; }
+    $ret Result[SeccompFilterBuilder, SandboxFault]::Ok(b);
+}
+
+# ---- jail state machine -------------------------------------------------------------------------------------
+$enum: JailState : uint8 { Open = 0, BpfCompiled = 1, CapsDropped = 2, SeccompLocked = 3, ViolationKilled = 4, LandlockEnforced = 5 }
+$enum: JailEvent : uint8 { FilterCompiled = 0, LandlockRestricted = 1, CapsDroppedNoLandlock = 2, CapsDropped = 3, FilterLoaded = 4, ForbiddenSyscall = 5 }
+
+$fn: syscall_jail_next(s: JailState, e: JailEvent) -> Option[JailState] {
+    $if (s == JailState::Open && e == JailEvent::FilterCompiled) { $ret Option[JailState]::Some(JailState::BpfCompiled); }
+    $if (s == JailState::BpfCompiled && e == JailEvent::LandlockRestricted) { $ret Option[JailState]::Some(JailState::LandlockEnforced); }
+    $if (s == JailState::BpfCompiled && e == JailEvent::CapsDroppedNoLandlock) { $ret Option[JailState]::Some(JailState::CapsDropped); }
+    $if (s == JailState::LandlockEnforced && e == JailEvent::CapsDropped) { $ret Option[JailState]::Some(JailState::CapsDropped); }
+    $if (s == JailState::CapsDropped && e == JailEvent::FilterLoaded) { $ret Option[JailState]::Some(JailState::SeccompLocked); }
+    $if (s == JailState::SeccompLocked && e == JailEvent::ForbiddenSyscall) { $ret Option[JailState]::Some(JailState::ViolationKilled); }
+    $ret Option[JailState]::None;
+}
