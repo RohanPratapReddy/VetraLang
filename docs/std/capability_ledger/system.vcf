@@ -114,14 +114,14 @@ column_names = capability | package | name | signature | sources | status | file
 @row: reader_limit | _base/stdio/direct | Take_new | (&Take t, &Reader inner, uint64 limit, &Reader out) | go:io.LimitReader | present | _base/stdio/direct/adaptors.vtra | 
 @row: reader_chain | _base/stdio/direct | Chain_new | (&Chain c, &Reader first, &Reader second, &Reader out) | go:io.MultiReader | present | _base/stdio/direct/adaptors.vtra | 
 @row: reader_tee | _base/stdio/direct | Tee_new | (&Tee t, &Reader src, &Writer side, &Reader out) | go:io.TeeReader | present | _base/stdio/direct/adaptors.vtra | 
-@row: writer_fan_out | stdio | MultiWriter_new |  | go:io.MultiWriter | missing |  | 
-@row: section_reader | stdio | SectionReader_new |  | go:io.SectionReader | missing |  | 
-@row: offset_writer | stdio | OffsetWriter_new |  | go:io.OffsetWriter | missing |  | 
+@row: writer_fan_out | _base/stdio | Writer_of_fan_out | (&FanOut f, &Writer out) | go:io.MultiWriter | written | _base/stdio/composed.vtra | 
+@row: section_reader | _base/stdio | SectionReader_read | (&SectionReader s, &[uint8] dst) -> int64 | go:io.SectionReader | written | _base/stdio/composed.vtra | 
+@row: offset_writer | _base/stdio | Writer_of_offset | (&OffsetWriter o, &Writer out) | go:io.OffsetWriter | written | _base/stdio/composed.vtra | 
 @row: reader_empty_repeat_sink | _base/stdio/direct | Reader_empty | (&Reader out) | rust:std::io.empty | present | _base/stdio/direct/memory.vtra | 
 @row: buffered_reader | _base/stdio/direct | BufReader_new | (&BufReader b, &Reader inner, &[uint8] storage) | go:bufio.Reader | present | _base/stdio/direct/buffered.vtra | 
 @row: buffered_writer | _base/stdio/direct | BufWriter_new | (&BufWriter b, &Writer inner, &[uint8] storage) | go:bufio.Writer | present | _base/stdio/direct/buffered.vtra | 
 @row: line_writer | _base/stdio/direct | LineWriter_new | (&BufWriter b, &Writer inner, &[uint8] storage) | rust:std::io::LineWriter | present | _base/stdio/direct/buffered.vtra | 
-@row: token_scanner | stdio | BufScanner_new |  | go:bufio.Scanner, java:java.util.Scanner | missing |  | 
+@row: token_scanner | _base/stdio | TokenScanner_next | (&TokenScanner s, &str token) -> int64 | go:bufio.Scanner, java:java.util.Scanner | written | _base/stdio/tokens.vtra | 
 @row: memory_stream | _base/stdio/direct | Cursor_new | (&Cursor c, &[uint8] storage, uint64 len, bool writable) | rust:std::io::Cursor, python:io.BytesIO | present | _base/stdio/direct/memory.vtra | 
 @row: text_stream_memory | _base/streams/iostreams | StringStream_new | (&StringStream s, &[uint8] storage, &[uint8] buffer) | python:io.StringIO | present | _base/streams/iostreams/memory.vtra | 
 @row: buffered_stdio_file | _base/stdio/direct | CFile_fopen | (&CFile f, str path, CFileMode mode) -> int64 | c:stdio.FILE | present | _base/stdio/direct/cfile.vtra | 
@@ -134,11 +134,11 @@ column_names = capability | package | name | signature | sources | status | file
 @row: line_input | _base/stdio/direct | io_read_line | (&[uint8] out, &uint64 n) -> int64 | python:builtins.input | present | _base/stdio/direct/console.vtra | 
 @row: read_all_input | _base/stdio/direct | io_read_all_stdin | (&[uint8] out, &uint64 n) -> int64 | go:io.ReadAll | present | _base/stdio/direct/console.vtra | 
 @row: newline_translation | _base/stdio | IncrementalNewlineDecoder_decode | (&IncrementalNewlineDecoder d, str input, bool is_final, &[uint8] out, &uint64 n) -> int64 | python:io.IncrementalNewlineDecoder | present | _base/stdio/newline_text.vtra | 
-@row: text_decoding_reader | stdio | TextReader_new |  | python:io.TextIOWrapper, java:java.io.InputStreamReader | missing |  | 
-@row: reversed_line_reader | stdio | ReverseLines_new |  | python:tac | missing |  | 
+@row: text_decoding_reader | _base/encoding/codec | TextReader_read | (&TextReader t, &[uint8] dst) -> int64 | python:io.TextIOWrapper, java:java.io.InputStreamReader | written | _base/encoding/codec/text_reader.vtra | 
+@row: reversed_line_reader | _base/stdio | ReverseLines_next | (&ReverseLines r, &str line) -> int64 | python:tac | written | _base/stdio/tokens.vtra | 
 @row: pipe_pair | _base/stdio | pipe | (&PipePair p) -> int64 | c:unistd.pipe | present | _base/stdio/pipes.vtra | 
 @row: pipe_splice | _base/stdio | pipe_splice | (int64 fd_in, int64 fd_out, uint64 count, uint64 flags) -> int64 | c:fcntl.splice | present | _base/stdio/pipes.vtra | 
-@row: memory_pipe | stdio | MemPipe_new |  | go:io.Pipe | missing |  | 
+@row: memory_pipe | _base/stdio | MemPipe_init | (&MemPipe p, &[uint8] storage) -> int64 | go:io.Pipe | written | _base/stdio/composed.vtra | 
 @row: readiness_poll | _base/stdio | Poll_poll | (&Poll p, int64 timeout_ms) -> int64 | c:poll.poll | present | _base/stdio/selectors.vtra | 
 @row: readiness_select | _base/stdio | select | (uint64 nfds, &[uint8] readable, &[uint8] writable, &[uint8] exceptional, int64 timeout_ns) -> int64 | c:sys/select.select | present | _base/stdio/selectors.vtra | 
 @row: readiness_epoll | _base/stdio | Epoll_poll | (&Epoll e, &[uint8] records, int64 timeout_ms) -> int64 | c:sys/epoll.epoll_wait | present | _base/stdio/selectors.vtra | 
@@ -149,7 +149,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: descriptor_duplicate | _base/stdio | io_dup | (int64 fd) -> int64 | c:unistd.dup | present | _base/stdio/vectored.vtra | 
 @row: descriptor_control | _base/stdio | io_fcntl | (int64 fd, uint64 command, uint64 argument) -> int64 | c:fcntl.fcntl | present | _base/stdio/vectored.vtra | 
 @row: descriptor_close_range | _base/os/process/host | proc_sys_close_range_cloexec | (uint64 first) -> int64 | c:unistd.close_range | present | _base/os/process/host/sys.vtra | close-on-exec variant
-@row: terminal_control_request | stdio | io_ioctl |  | c:sys/ioctl.ioctl | missing |  | 
+@row: terminal_control_request | stdio | io_control |  | c:sys/ioctl.ioctl | written |  | 
 @row: nonblocking_mode | _base/stdio | io_set_nonblocking | (int64 fd, bool enable) -> int64 | c:fcntl.O_NONBLOCK | present | _base/stdio/vectored.vtra | 
 @row: zero_copy_send | _base/stdio | io_send_file | (int64 out_fd, int64 in_fd, uint64 count) -> int64 | c:sys/sendfile.sendfile | present | _base/stdio/vectored.vtra | 
 @row: anonymous_memory_file | _base/stdio | io_memory_file | (str name) -> int64 | c:sys/mman.memfd_create | present | _base/stdio/vectored.vtra | 
@@ -170,9 +170,9 @@ column_names = capability | package | name | signature | sources | status | file
 @row: stream_format_flags | _base/streams/iostreams | OStream_setprecision | (&OStream o, uint64 n) | cpp:iomanip.setprecision | present | _base/streams/iostreams/ostream.vtra | 
 @row: span_stream | _base/streams/iostreams | OSpanStream_new | (&OSpanStream s, &[uint8] storage) | cpp:spanstream | present | _base/streams/iostreams/memory.vtra | 
 @row: synchronized_output | _base/streams/iostreams | OSyncStream_new | (&OSyncStream s, &OStream target, &[uint8] holding) | cpp:syncstream.osyncstream | present | _base/streams/iostreams/adapt.vtra | 
-@row: transform_stream | streams | Transform_new |  | javascript:node:stream.Transform, javascript:TransformStream | missing |  | 
-@row: duplex_stream | streams | Duplex_new |  | javascript:node:stream.Duplex | missing |  | 
-@row: stream_pipeline | streams | stream_pipeline |  | javascript:node:stream.pipeline | missing |  | 
+@row: transform_stream | _base/streams | Reader_of_transform | (&TransformReader t, &Reader out) | javascript:node:stream.Transform, javascript:TransformStream | written | _base/streams/composition.vtra | 
+@row: duplex_stream | _base/streams | duplex_pair | (&MemPipe first, &MemPipe second, &Duplex left, &Duplex right) | javascript:node:stream.Duplex | written | _base/streams/composition.vtra | 
+@row: stream_pipeline | _base/streams | stream_pipeline | (&Reader source, &[Transform] steps, &Writer sink, &[uint8] work, &uint64 copied) -> int64 | javascript:node:stream.pipeline | written | _base/streams/composition.vtra | 
 @row: backpressure_queue | _base/concurrency/tasking | FlowPublisher_request | (&FlowPublisher p, uint64 id, uint64 more) -> int64 | javascript:ReadableStream | written | _base/concurrency/tasking/actor.vtra | demand counted delivery; bounded channels block the producer
 # area os
 @row: environment_get | _base/fs/native | fs_getenv | (str name, &[uint8] out, &uint64 n) -> int64 | c:stdlib.getenv | present | _base/fs/native/backend.vtra | 
@@ -515,19 +515,19 @@ column_names = capability | package | name | signature | sources | status | file
 @row: terminal_size | _base/stdio/direct | io_terminal_size | (&uint64 cols, &uint64 rows) -> int64 | python:shutil.get_terminal_size | present | _base/stdio/direct/console.vtra | 
 @row: terminal_attributes | _base/stdio/direct | tty_get_attr | (int64 fd, &[uint8] t) -> int64 | c:termios.tcgetattr | present | _base/stdio/direct/terminal.vtra | 
 @row: terminal_raw_mode | _base/stdio/direct | tty_raw_enter | (int64 fd, &[uint8] saved) -> int64 | python:tty.setraw | present | _base/stdio/direct/terminal.vtra | 
-@row: terminal_line_speed | stdio/direct | tty_set_speed |  | c:termios.cfsetispeed | missing |  | 
+@row: terminal_line_speed | _base/stdio/direct | tty_set_speed | (int64 fd, uint64 baud) -> int64 | c:termios.cfsetispeed | written | _base/stdio/direct/screen.vtra | 
 @row: terminal_flow_control | _base/os/unix_services | termios_tcflush | (int64 fd, uint64 queue) -> int64 | c:termios.tcflush | present | _base/os/unix_services/termios.vtra | 
 @row: pseudo_terminal | _base/os/unix_services | pty_openpty | (&int64 master, &int64 slave) -> int64 | c:pty.openpty, python:pty | present | _base/os/unix_services/pty.vtra | 
 @row: password_prompt | _base/stdio/direct | tty_read_password | (int64 fd, str prompt, &[uint8] out, &uint64 n) -> int64 | python:getpass | present | _base/stdio/direct/terminal.vtra | 
 @row: ansi_control_sequences | _base/stdio/direct | ansi_sgr | (&[uint8] out, uint64 code) -> uint64 | python:colorama | present | _base/stdio/direct/terminal.vtra | 
 @row: color_support_detection | _base/stdio/direct | tty_is_color_supported | (int64 fd) -> bool | python:rich | present | _base/stdio/direct/terminal.vtra | 
-@row: full_screen_cells | stdio/direct | Screen_refresh |  | python:curses | missing |  | 
-@row: key_input_decoding | stdio/direct | key_decode |  | python:curses.getch, go:github.com/gdamore/tcell | missing |  | 
+@row: full_screen_cells | _base/stdio/direct | CellScreen_refresh | (&CellScreen s, &[uint8] out, &uint64 n) -> int64 | python:curses | written | _base/stdio/direct/screen.vtra | 
+@row: key_input_decoding | _base/stdio/direct | key_decode | (&[uint8] input, &KeyPress key) -> uint64 | python:curses.getch, go:github.com/gdamore/tcell | written | _base/stdio/direct/screen.vtra | 
 @row: line_editing | stdlib/devtools/terminal_ui/line_editor | line_editor_key_parse | (&[uint8] n, &uint64 key) -> int64 | python:readline, javascript:node:readline | partial | stdlib/devtools/terminal_ui/line_editor/keys.vtra | stdlib devtools key handling only
-@row: command_history | stdio/direct | History_add |  | c:readline.history | missing |  | 
+@row: command_history | _base/stdio/direct | InputHistory_add | (&InputHistory h, str line) -> bool | c:readline.history | written | _base/stdio/direct/screen.vtra | 
 @row: tab_completion | _base/diag/interactive_shell | sh_set_completer | (&ShHooks h, $fn(&[uint8], uint64) -> int64 f) -> int64 | python:rlcompleter | present | _base/diag/interactive_shell/hooks.vtra | 
 @row: text_attributes_styling | _base/stdio/direct | ansi_sgr | (&[uint8] out, uint64 code) -> uint64 | javascript:node:util.styleText | present | _base/stdio/direct/terminal.vtra | 
-@row: progress_display | stdio/direct | ProgressBar |  | python:tqdm | missing |  | 
+@row: progress_display | _base/stdio/direct | progress_render | (uint64 done, uint64 total, uint64 width, &[uint8] out) -> uint64 | python:tqdm | written | _base/stdio/direct/screen.vtra | 
 @row: table_display | stdlib/devtools/terminal_ui/terminal/render | terminal_render_table_render | (&[uint8] spec, &[uint8] out) -> int64 | python:tabulate | closed | stdlib/devtools/terminal_ui/terminal/render/stubs.vtra | 
 @row: interactive_prompt | stdlib/devtools/cli | cli_prompt_confirm | (&[uint8] question, &uint64 answer) -> int64 | python:inquirer | closed | stdlib/devtools/cli/stubs.vtra | 
 @row: display_column_width | _base/container/string | char32_display_width | (uint32 c) -> uint8 | c:wchar.wcwidth | present | _base/container/string/string.vtra | 
