@@ -45,13 +45,13 @@ $struct: Blake2s {
 }
 
 $fn:"blake2b_g"(&[uint64] v, uint64 a, uint64 b, uint64 c, uint64 d, uint64 x, uint64 y) {
-    v[a] <- v[a] + v[b] + x;
+    v[a] <- wrapping_add(wrapping_add(v[a], v[b]), x);
     v[d] <- hash_rotr64(v[d] ^ v[a], 32);
-    v[c] <- v[c] + v[d];
+    v[c] <- wrapping_add(v[c], v[d]);
     v[b] <- hash_rotr64(v[b] ^ v[c], 24);
-    v[a] <- v[a] + v[b] + y;
+    v[a] <- wrapping_add(wrapping_add(v[a], v[b]), y);
     v[d] <- hash_rotr64(v[d] ^ v[a], 16);
-    v[c] <- v[c] + v[d];
+    v[c] <- wrapping_add(v[c], v[d]);
     v[b] <- hash_rotr64(v[b] ^ v[c], 63);
     $ret;
 }

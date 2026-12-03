@@ -82,86 +82,100 @@ $fn:"argon2_blake2b_long"(&[uint8] input, &[uint8] out) {
     $ret;
 }
 
-# one BlaMka quarter round on four words of v
-$fn:"argon2_gb"(&[uint64] v, uint64 a, uint64 b, uint64 c, uint64 d) {
-    v[a] <- v[a] + v[b] + 2 * (v[a] & 0xFFFFFFFF) * (v[b] & 0xFFFFFFFF);
-    v[d] <- hash_rotr64(v[d] ^ v[a], 32);
-    v[c] <- v[c] + v[d] + 2 * (v[c] & 0xFFFFFFFF) * (v[d] & 0xFFFFFFFF);
-    v[b] <- hash_rotr64(v[b] ^ v[c], 24);
-    v[a] <- v[a] + v[b] + 2 * (v[a] & 0xFFFFFFFF) * (v[b] & 0xFFFFFFFF);
-    v[d] <- hash_rotr64(v[d] ^ v[a], 16);
-    v[c] <- v[c] + v[d] + 2 * (v[c] & 0xFFFFFFFF) * (v[d] & 0xFFFFFFFF);
-    v[b] <- hash_rotr64(v[b] ^ v[c], 63);
+# x + y + 2 * lo32(x) * lo32(y) modulo 2^64 (the BlaMka mixing sum of RFC 9106 section 3.6)
+$fn:"argon2_mix"(uint64 x, uint64 y) -> uint64 {
+    $var: uint64 p <- wrapping_mul(x & 0xFFFFFFFF, y & 0xFFFFFFFF);
+    $ret wrapping_add(wrapping_add(x, y), wrapping_add(p, p));
+}
+
+# one BlaMka quarter round
+$fn:"argon2_gb"(&mut uint64 a, &mut uint64 b, &mut uint64 c, &mut uint64 d) {
+    $var: uint64 va <- *a;
+    $var: uint64 vb <- *b;
+    $var: uint64 vc <- *c;
+    $var: uint64 vd <- *d;
+    $var: uint64 t <- 0;
+    va <- argon2_mix(va, vb);
+    t <- vd ^ va; vd <- (t >&s 32) | (t <&s 32);
+    vc <- argon2_mix(vc, vd);
+    t <- vb ^ vc; vb <- (t >&s 24) | (t <&s 40);
+    va <- argon2_mix(va, vb);
+    t <- vd ^ va; vd <- (t >&s 16) | (t <&s 48);
+    vc <- argon2_mix(vc, vd);
+    t <- vb ^ vc; vb <- (t >&s 63) | (t <&s 1);
+    *a <- va;
+    *b <- vb;
+    *c <- vc;
+    *d <- vd;
     $ret;
 }
 
-$fn:"argon2_p"(&[uint64] v) {
-    argon2_gb(v, 0, 4, 8, 12);
-    argon2_gb(v, 1, 5, 9, 13);
-    argon2_gb(v, 2, 6, 10, 14);
-    argon2_gb(v, 3, 7, 11, 15);
-    argon2_gb(v, 0, 5, 10, 15);
-    argon2_gb(v, 1, 6, 11, 12);
-    argon2_gb(v, 2, 7, 8, 13);
-    argon2_gb(v, 3, 4, 9, 14);
+# the permutation P (eight BlaMka quarter rounds) on the sixteen words z[base + step * k], z[base + step * k + 1] for k below 8
+$fn:"argon2_p"(&[uint64] z, uint64 base, uint64 step) {
+    $var: uint64 at <- base;
+    $var: uint64 a0 <- z[at]; $var: uint64 a1 <- z[at + 1]; at <- at + step;
+    $var: uint64 a2 <- z[at]; $var: uint64 a3 <- z[at + 1]; at <- at + step;
+    $var: uint64 b0 <- z[at]; $var: uint64 b1 <- z[at + 1]; at <- at + step;
+    $var: uint64 b2 <- z[at]; $var: uint64 b3 <- z[at + 1]; at <- at + step;
+    $var: uint64 c0 <- z[at]; $var: uint64 c1 <- z[at + 1]; at <- at + step;
+    $var: uint64 c2 <- z[at]; $var: uint64 c3 <- z[at + 1]; at <- at + step;
+    $var: uint64 d0 <- z[at]; $var: uint64 d1 <- z[at + 1]; at <- at + step;
+    $var: uint64 d2 <- z[at]; $var: uint64 d3 <- z[at + 1];
+    # columns of the 4 x 4 state
+    argon2_gb(&mut a0, &mut b0, &mut c0, &mut d0);
+    argon2_gb(&mut a1, &mut b1, &mut c1, &mut d1);
+    argon2_gb(&mut a2, &mut b2, &mut c2, &mut d2);
+    argon2_gb(&mut a3, &mut b3, &mut c3, &mut d3);
+    # diagonals
+    argon2_gb(&mut a0, &mut b1, &mut c2, &mut d3);
+    argon2_gb(&mut a1, &mut b2, &mut c3, &mut d0);
+    argon2_gb(&mut a2, &mut b3, &mut c0, &mut d1);
+    argon2_gb(&mut a3, &mut b0, &mut c1, &mut d2);
+    at <- base;
+    z[at] <- a0; z[at + 1] <- a1; at <- at + step;
+    z[at] <- a2; z[at + 1] <- a3; at <- at + step;
+    z[at] <- b0; z[at + 1] <- b1; at <- at + step;
+    z[at] <- b2; z[at + 1] <- b3; at <- at + step;
+    z[at] <- c0; z[at + 1] <- c1; at <- at + step;
+    z[at] <- c2; z[at + 1] <- c3; at <- at + step;
+    z[at] <- d0; z[at + 1] <- d1; at <- at + step;
+    z[at] <- d2; z[at + 1] <- d3;
     $ret;
 }
 
-# argon2_g(x, y, out, xor_old) : out <- G(x, y) (^ out when xor_old is 1); x, y, out are 128 word blocks, out may alias x or y
-$fn:"argon2_g"(&[uint64] x, &[uint64] y, &[uint64] out, uint64 xor_old) {
-    $var: Arr[uint64:128] r;
-    $var: Arr[uint64:128] z;
-    $var: Arr[uint64:16] v;
+# argon2_g(x, y, out, xor_old, r, z) : out <- G(x, y) (^ out when xor_old is 1); x, y, out are 128 word blocks, out may alias x or y.
+# r and z are 128 word scratch blocks of the caller, which wipes them once when it is done.
+$fn:"argon2_g"(&[uint64] x, &[uint64] y, &[uint64] out, uint64 xor_old, &[uint64] r, &[uint64] z) {
     $var: uint64 i <- 0;
-    $var: uint64 k <- 0;
+    $var: uint64 w <- 0;
     $while (i < 128) {
-        r[i] <- x[i] ^ y[i];
-        z[i] <- r[i];
+        w <- x[i] ^ y[i];
+        r[i] <- w;
+        z[i] <- w;
         i += 1;
     }
     i <- 0;
     $while (i < 8) {
-        k <- 0;
-        $while (k < 16) {
-            v[k] <- z[16 * i + k];
-            k += 1;
-        }
-        argon2_p(v[0:16]);
-        k <- 0;
-        $while (k < 16) {
-            z[16 * i + k] <- v[k];
-            k += 1;
-        }
+        argon2_p(z, 16 * i, 2);
         i += 1;
     }
     i <- 0;
     $while (i < 8) {
-        k <- 0;
-        $while (k < 8) {
-            v[2 * k] <- z[2 * i + 16 * k];
-            v[2 * k + 1] <- z[2 * i + 16 * k + 1];
-            k += 1;
-        }
-        argon2_p(v[0:16]);
-        k <- 0;
-        $while (k < 8) {
-            z[2 * i + 16 * k] <- v[2 * k];
-            z[2 * i + 16 * k + 1] <- v[2 * k + 1];
-            k += 1;
-        }
+        argon2_p(z, 2 * i, 16);
         i += 1;
     }
     i <- 0;
-    $while (i < 128) {
-        $if (xor_old != 0) {
+    $if (xor_old != 0) {
+        $while (i < 128) {
             out[i] <- r[i] ^ z[i] ^ out[i];
-        } $else {
-            out[i] <- r[i] ^ z[i];
+            i += 1;
         }
-        i += 1;
+    } $else {
+        $while (i < 128) {
+            out[i] <- r[i] ^ z[i];
+            i += 1;
+        }
     }
-    secure_zero_u64(r[0:128]);
-    secure_zero_u64(z[0:128]);
     $ret;
 }
 
@@ -175,6 +189,8 @@ $fn:"argon2_derive"(Argon2Variant variant, &[uint8] password, &[uint8] salt, &[u
     $var: Arr[uint64:128] inb;
     $var: Arr[uint64:128] addr;
     $var: Arr[uint64:128] cblock;
+    $var: Arr[uint64:128] gr;
+    $var: Arr[uint64:128] gz;
     $var: uint64 y <- 0;
     $var: uint64 mp <- 0;
     $var: uint64 q <- 0;
@@ -265,8 +281,8 @@ $fn:"argon2_derive"(Argon2Variant variant, &[uint8] password, &[uint8] salt, &[u
                     start <- 2;
                     $if (indep != 0) {
                         inb[6] <- inb[6] + 1;
-                        argon2_g(zero[0:128], inb[0:128], addr[0:128], 0);
-                        argon2_g(zero[0:128], addr[0:128], addr[0:128], 0);
+                        argon2_g(zero[0:128], inb[0:128], addr[0:128], 0, gr[0:128], gz[0:128]);
+                        argon2_g(zero[0:128], addr[0:128], addr[0:128], 0, gr[0:128], gz[0:128]);
                     }
                 }
                 i <- start;
@@ -280,8 +296,8 @@ $fn:"argon2_derive"(Argon2Variant variant, &[uint8] password, &[uint8] salt, &[u
                     $if (indep != 0) {
                         $if (i % 128 == 0) {
                             inb[6] <- inb[6] + 1;
-                            argon2_g(zero[0:128], inb[0:128], addr[0:128], 0);
-                            argon2_g(zero[0:128], addr[0:128], addr[0:128], 0);
+                            argon2_g(zero[0:128], inb[0:128], addr[0:128], 0, gr[0:128], gz[0:128]);
+                            argon2_g(zero[0:128], addr[0:128], addr[0:128], 0, gr[0:128], gz[0:128]);
                         }
                         pr <- addr[i % 128];
                     } $else {
@@ -319,9 +335,9 @@ $fn:"argon2_derive"(Argon2Variant variant, &[uint8] password, &[uint8] salt, &[u
                     }
                     refi <- rl * q + ((xo + rp) % q);
                     $if (pass == 0) {
-                        argon2_g(work[prev * 128:prev * 128 + 128], work[refi * 128:refi * 128 + 128], work[cur * 128:cur * 128 + 128], 0);
+                        argon2_g(work[prev * 128:prev * 128 + 128], work[refi * 128:refi * 128 + 128], work[cur * 128:cur * 128 + 128], 0, gr[0:128], gz[0:128]);
                     } $else {
-                        argon2_g(work[prev * 128:prev * 128 + 128], work[refi * 128:refi * 128 + 128], work[cur * 128:cur * 128 + 128], 1);
+                        argon2_g(work[prev * 128:prev * 128 + 128], work[refi * 128:refi * 128 + 128], work[cur * 128:cur * 128 + 128], 1, gr[0:128], gz[0:128]);
                     }
                     i += 1;
                 }
@@ -346,6 +362,8 @@ $fn:"argon2_derive"(Argon2Variant variant, &[uint8] password, &[uint8] salt, &[u
     secure_zero_u64(work[0:mp * 128]);
     secure_zero_u64(cblock[0:128]);
     secure_zero_u64(addr[0:128]);
+    secure_zero_u64(gr[0:128]);
+    secure_zero_u64(gz[0:128]);
     secure_zero_u8(bb[0:1024]);
     secure_zero_u8(h0[0:64]);
     secure_zero_u8(seed[0:72]);
