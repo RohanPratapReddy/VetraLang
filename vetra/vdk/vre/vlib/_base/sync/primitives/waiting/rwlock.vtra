@@ -16,7 +16,7 @@ $fn:"RwLock_new"() -> RwLock { $var: RwLock l; l.state <- 0; l.writers <- 0; $re
 
 $fn:"RwLock_try_read"(&RwLock l) -> bool {
     $var: uint64 s <- atomic_load_u32(l as &uint8);
-    $if (s >= RW_WRITER - 1 || atomic_load_u32((l as &uint8) + 4) != 0) { $ret false; }
+    $if (s >= RW_WRITER - 1 || atomic_load_u32((((l as uint64) + 4) as ptr as &uint8)) != 0) { $ret false; }
     $ret atomic_compare_exchange_u32(l as &uint8, s, s + 1) == s;
 }
 
@@ -25,7 +25,7 @@ $fn:"RwLock_read"(&RwLock l, uint64 timeout_ns) -> int64 {
     $var: uint64 s <- 0;
     $loop {
         s <- atomic_load_u32(l as &uint8);
-        $if (s < RW_WRITER - 1 && atomic_load_u32((l as &uint8) + 4) == 0) {
+        $if (s < RW_WRITER - 1 && atomic_load_u32((((l as uint64) + 4) as ptr as &uint8)) == 0) {
             $if (atomic_compare_exchange_u32(l as &uint8, s, s + 1) == s) { $ret SYNC_OK; }
         } $else {
             $if (sync_expired(deadline)) { $ret SYNC_E_WAIT_TIMEOUT; }
@@ -57,14 +57,14 @@ $fn:"RwLock_write"(&RwLock l, uint64 timeout_ns) -> int64 {
     $var: uint64 s <- 0;
     $var: int64 r <- SYNC_OK;
     $if (RwLock_try_write(l)) { $ret SYNC_OK; }
-    atomic_fetch_add_u32((l as &uint8) + 4, 1);
+    atomic_fetch_add_u32((((l as uint64) + 4) as ptr as &uint8), 1);
     $loop {
         $if (RwLock_try_write(l)) { $break; }
         $if (sync_expired(deadline)) { r <- SYNC_E_WAIT_TIMEOUT; $break; }
         s <- atomic_load_u32(l as &uint8);
         $if (s != 0) { sync_futex_wait(l as &uint8, s, sync_remaining_ns(deadline)); }
     }
-    atomic_fetch_add_u32((l as &uint8) + 4, 0xFFFFFFFF);
+    atomic_fetch_add_u32((((l as uint64) + 4) as ptr as &uint8), 0xFFFFFFFF);
     $if (r != SYNC_OK) { sync_futex_wake(l as &uint8, 0x7FFFFFFF); }
     $ret r;
 }

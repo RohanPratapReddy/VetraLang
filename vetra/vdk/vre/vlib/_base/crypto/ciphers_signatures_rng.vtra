@@ -54,7 +54,7 @@ $impl: ChaCha20Cipher {
         $if (key32.len() != 32) {
             $ret Result[ChaCha20Cipher, CipherError]::Err(CipherError::ERR_CIPHER_BAD_KEY_LENGTH);
         }
-        $ret Result[ChaCha20Cipher, CipherError]::Ok(ChaCha20Cipher { key: key32 });
+        $ret Result[ChaCha20Cipher, CipherError]::Ok(ChaCha20Cipher { key: *key32 });
     }
     $fn: hchacha20(key32: &$list[uint8], nonce16: &$list[uint8]) -> Result[$list[uint8], CipherError] {
         $if (key32.len() != 32) { $ret Result[$list[uint8], CipherError]::Err(CipherError::ERR_CIPHER_BAD_KEY_LENGTH); }
@@ -215,7 +215,7 @@ $impl: XChaCha20Poly1305Aead {
         $if (key32.len() != 32) {
             $ret Result[XChaCha20Poly1305Aead, CipherError]::Err(CipherError::ERR_CIPHER_BAD_KEY_LENGTH);
         }
-        $ret Result[XChaCha20Poly1305Aead, CipherError]::Ok(XChaCha20Poly1305Aead { key: key32 });
+        $ret Result[XChaCha20Poly1305Aead, CipherError]::Ok(XChaCha20Poly1305Aead { key: *key32 });
     }
     $mtd: _derive_inner(nonce24: &$list[uint8]) -> Result[$list[uint8], CipherError] {
         $if (nonce24.len() != 24) {
@@ -628,7 +628,7 @@ $impl: FernetToken {
         crypto_push64_be(&mut payload, ts_sec);
         i <- 0;
         $while (i < 16) { payload.push(iv16[i]); i <- i + 1; }
-        $var: $list[uint8] prev <- iv16;
+        $var: $list[uint8] prev <- *iv16;
         $var: uint64 off <- 0;
         $while (off < padded.len()) {
             $var: $list[uint8] blk <- [];
@@ -780,7 +780,7 @@ $fn: _crycip_gf_sq(a: &$list[uint64]) -> $list[uint64] {
 }
 
 $fn: _crycip_gf_inv(z: &$list[uint64]) -> $list[uint64] {
-    $var: $list[uint64] c <- z;
+    $var: $list[uint64] c <- *z;
     $var: uint64 i <- 253;
     $while (i > 0) {
         c <- _crycip_gf_sq(&c);
@@ -855,7 +855,7 @@ $impl: X25519KeyExchange {
         $if (sk32.len() != 32) {
             $ret Result[X25519KeyExchange, DhEccError]::Err(DhEccError::ERR_DHECC_INVALID_KEY);
         }
-        $ret Result[X25519KeyExchange, DhEccError]::Ok(X25519KeyExchange { secret_key: sk32 });
+        $ret Result[X25519KeyExchange, DhEccError]::Ok(X25519KeyExchange { secret_key: *sk32 });
     }
     $fn: scalar_mult(scalar32: &$list[uint8], point32: &$list[uint8]) -> Result[$list[uint8], DhEccError] {
         $if (scalar32.len() != 32 || point32.len() != 32) {
@@ -1066,7 +1066,7 @@ $impl: Ed25519Signer {
         $var: _CrycipEdPoint a_pt <- _crycip_ed_scalarmult(&_crycip_ed_base(), &s);
         $var: $list[uint8] pk <- _crycip_ed_pack(&a_pt);
         $ret Result[Ed25519Signer, DhEccError]::Ok(Ed25519Signer {
-            seed32: seed32,
+            seed32: *seed32,
             public_key32: pk,
             prefix32: p,
             scalar32: s
@@ -1272,7 +1272,7 @@ $impl: Secp256k1Point {
         };
     }
     $mtd: double_point() -> Secp256k1Point {
-        $if ($cslf.infinity) { $ret $cslf; }
+        $if ($cslf.infinity) { $ret *$cslf; }
         $var: $list[uint64] s <- _crycip_secp_mul(&_crycip_secp_add(&$cslf.x, &$cslf.x), &_crycip_secp_mul(&$cslf.y, &$cslf.y));
         $var: $list[uint64] xx <- _crycip_secp_mul(&$cslf.x, &$cslf.x);
         $var: $list[uint64] m <- _crycip_secp_add(&xx, &_crycip_secp_add(&xx, &xx));

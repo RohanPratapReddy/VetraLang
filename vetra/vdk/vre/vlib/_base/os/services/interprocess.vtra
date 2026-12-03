@@ -135,14 +135,14 @@ $fn:"NamedSemaphore_open"(&NamedSemaphore s, str name, uint64 initial, bool crea
 }
 
 $fn:"NamedSemaphore_post"(&NamedSemaphore s) -> int64 {
-    $var: &uint8 word <- s.at as &uint8;
+    $var: &uint8 word <- s.at as ptr as &uint8;
     $if (s.at == 0) { $ret -22; }
     atomic_fetch_add_u32(word, 1);
     $ret $sys_call(202, word, 1, 1, 0, 0, 0);
 }
 
 $fn:"NamedSemaphore_try_wait"(&NamedSemaphore s) -> bool {
-    $var: &uint8 word <- s.at as &uint8;
+    $var: &uint8 word <- s.at as ptr as &uint8;
     $var: uint64 v <- 0;
     $if (s.at == 0) { $ret false; }
     $loop {

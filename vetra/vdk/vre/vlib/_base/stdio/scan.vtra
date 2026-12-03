@@ -152,11 +152,11 @@ $fn:"sscanf"(str src, str format, &[ScanValue] results, &uint64 consumed) -> int
                     $if (negative) { limit <- 0x8000000000000000; }
                     $if (magnitude > limit) { failure <- SCAN_E_OVERFLOW; $continue; }
                     results[count].kind <- SCAN_SIGNED;
-                    $if (negative) { results[count].signed_value <- (0 -w magnitude) as int64; }
+                    $if (negative) { results[count].signed_value <- wrapping_sub(0, magnitude) as int64; }
                     $else { results[count].signed_value <- magnitude as int64; }
                 } $else {
                     results[count].kind <- SCAN_UNSIGNED;
-                    $if (negative) { results[count].unsigned_value <- 0 -w magnitude; }
+                    $if (negative) { results[count].unsigned_value <- wrapping_sub(0, magnitude); }
                     $else { results[count].unsigned_value <- magnitude; }
                 }
                 count += 1;

@@ -113,7 +113,7 @@ $fn:"os_sys_utime_ns"(&[uint8] path0, uint64 atime_ns, uint64 mtime_ns, bool nof
     $var: uint64 flags <- 0;
     ts[0] <- atime_ns // 1000000000; ts[1] <- atime_ns % 1000000000; ts[2] <- mtime_ns // 1000000000; ts[3] <- mtime_ns % 1000000000;
     $if (nofollow) { flags <- 0x100; }
-    $ret $sys_call(OS_NR_UTIMENSAT, 0 - OS_AT_FDCWD_NEG, path0.ptr, &ts[0], flags);
+    $ret $sys_call(OS_NR_UTIMENSAT, wrapping_sub(0, OS_AT_FDCWD_NEG), path0.ptr, &ts[0], flags);
 }
 $fn:"os_sys_statvfs"(&[uint8] path0, &StatvfsResult v) -> int64 {
     $var: Arr[uint8:120] b;

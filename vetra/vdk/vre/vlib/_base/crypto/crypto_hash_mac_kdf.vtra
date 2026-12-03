@@ -842,7 +842,7 @@ $impl: Kmac256 {
         $if (key.len() < 16) {
             $ret Result[Kmac256, HashKdfError]::Err(HashKdfError::ERR_HKDF_KEY_LENGTH_INVALID);
         }
-        $ret Result[Kmac256, HashKdfError]::Ok(Kmac256 { key: key, customization: custom });
+        $ret Result[Kmac256, HashKdfError]::Ok(Kmac256 { key: *key, customization: *custom });
     }
     $mtd: compute(msg: &$list[uint8], out_len: uint64) -> $list[uint8] {
         $var: $list[uint8] fn_name <- [75, 77, 65, 67];
@@ -982,7 +982,7 @@ $struct: HkdfSha256 {
 
 $impl: HkdfSha256 {
     $fn: extract(salt: &$list[uint8], ikm: &$list[uint8]) -> HkdfSha256 {
-        $var: $list[uint8] s <- salt;
+        $var: $list[uint8] s <- *salt;
         $if (s.len() == 0) {
             $var: uint64 i <- 0;
             $while (i < 32) { s.push(0); i <- i + 1; }
