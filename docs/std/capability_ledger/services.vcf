@@ -9,15 +9,16 @@
 # The per name crypto and testing rows that the structures owner filed under _base/algorithm are included in services_sources.vcf (all rows of those areas are accounted there).
 #
 # Resume list (build queue item services; in this order):
-# 0. docs/non-std/net: address_translation_engine (binding table with forward and reverse keys, connection tracking timeouts, port mapping messages, error message translation), then edge_ingress_library (audit existing parts first).
+# 0. docs/non-std/net: address_translation_engine, what its row notes as missing (error message translation, fragment cache, header translation between the two address versions, mapping server, engine class, permissions, state machine); then edge_ingress_library (audit the existing parts first).
 # 1. brotli_codec, missing: write the stream decoder (RFC 7932: window bits, meta block headers, simple and complex prefix codes, block type and count codes, context modes and maps, distance codes, word transforms). The static dictionary of 122784 octets must be supplied by the caller and checked by length and digest; dictionary references fail closed without it. No encoder.
 # 2. network_authentication_ticket: stays missing until key distribution protocol support exists.
-# 3. Handed by the system owner, not yet built: property_list_codec (text form first), json_schema_validation (over the SerDoc tree), columnar_array_format, xml_tree_query (path language over xml_find_all), xml_transform, encoders for binary_document_codec, offset_table_buffer_codec builder, the sampling runner for benchmark_timing.
-# 4. Small protocol and format rows still missing: baggage list for trace_context_propagation, console_grouping_and_tables, classified_system_message, stream_copy_archive, logging_configuration_file, form data parser for multipart_form, parameters for media_type_parse, suffix matching over a caller supplied list for public_suffix_rules.
+# 3. Handed by the system owner, not yet built: property_list_codec (text form first), columnar_array_format, xml_tree_query (path language over xml_find_all), xml_transform, encoders for binary_document_codec, offset_table_buffer_codec builder, the sampling runner for benchmark_timing.
+# 4. Small rows still missing: console_grouping_and_tables, classified_system_message, logging_configuration_file, form data parser for multipart_form, parameters for media_type_parse, suffix matching over a caller supplied list for public_suffix_rules.
 # 5. Larger missing rows: relational_catalog_metadata, relational_date_time_values, naming_directory_service, key_store_container, message_encryption_packets, signed_archive_verification, distributed_log_client, remote_procedure_streaming, datagram_multiplexed_transport, markup_document_view, styled_text_document_model, input_event_dispatch, list_selection_view_model, widget_decoration_painting, software_instrument_synthesis, embedded_ordered_key_store, disconnected_row_set, pluggable_login_flow, request_trace_hooks, web_authoring_extensions, documentation_example_testing, foreign_value_marshalling.
 # 6. Design rows (design_*): partial means only that some declared names are defined somewhere; each needs its bodies read and its missing names written. None was audited.
 # 7. Partial curated rows: see their notes.
 # 8. The source accounting groups many names by whole unit; refine catch-all groups (window widgets, key encodings, socket operations, client request flow) into finer capabilities before building from them.
+# Not owned here: _base/math files still use MATH_HUGE_F64 as a stand in for infinity and may expect the former out of range answers of stdlib/math/core.
 
 [meta]
 format = VCF/1
@@ -26,10 +27,10 @@ rows = 979
 status_closed = 26
 status_excluded = 7
 status_handed = 86
-status_missing = 186
-status_partial = 361
+status_missing = 185
+status_partial = 360
 status_present = 213
-status_written = 100
+status_written = 102
 
 [capabilities]
 # capability | package | name | signature | sources | status | file | notes
@@ -480,7 +481,7 @@ status_written = 100
 # area audio
 @row: software_instrument_synthesis |  |  |  | java:javax.sound.midi.Instrument | missing |  | area audio
 # area compression
-@row: stream_copy_archive |  |  |  | c:cpio.h.C_IRGRP | missing |  | area compression
+@row: stream_copy_archive | stdlib/file/archive_bundle | arc_cpio_next | (&CpioReader r, &[uint8] namebuf, &ArcEntry e) -> int64 | c:cpio.h.C_IRGRP | written | stdlib/file/archive_bundle/cpio.vtra | never compiled; new form only, files and directories
 # area graphics
 @row: styled_text_document_model |  |  |  | java:javax.swing.text.AbstractDocument | missing |  | area graphics
 # area other
@@ -489,7 +490,7 @@ status_written = 100
 # area graphics
 @row: text_input_method |  |  |  | java:java.awt.image.AbstractMultiResolutionImage;java:java.awt.image.renderable.ContextualRenderedImageFactory;java:java.awt.im.InputContext | closed |  | needs a window system input service
 # area logging
-@row: trace_context_propagation | stdlib/backend/workers/observe | bwk_traceparent_parse | (&[uint8] h, &[uint8] trace16, &[uint8] span8, &uint64 flags) -> int64 | go:go.opentelemetry.io/otel/baggage.Baggage;go:go.opentelemetry.io/otel/propagation.Baggage;go:go.opentelemetry.io/otel/baggage.Baggage.DeleteMember;go:go.opentelemetry.io/otel/baggage.Member.Key | partial | stdlib/backend/workers/observe/span.vtra | parent header only; no baggage list
+@row: trace_context_propagation | stdlib/backend/workers/observe | bwk_baggage_next | (&[uint8] h, &uint64 at, &uint64 key_at, &uint64 key_len, &[uint8] value, &uint64 value_len) -> int64 | go:go.opentelemetry.io/otel/baggage.Baggage;go:go.opentelemetry.io/otel/propagation.Baggage;go:go.opentelemetry.io/otel/baggage.Baggage.DeleteMember;go:go.opentelemetry.io/otel/baggage.Member.Key | written | stdlib/backend/workers/observe/baggage.vtra | parent header existed; baggage list reading added, never compiled
 # area crypto
 @row: transport_security_over_datagrams |  |  |  | rust:rustls::quic.Algorithm;go:crypto/tls.QUICConn.Close;rust:rustls::quic::Connection.Client;rust:rustls::quic::PacketKey.confidentiality_limit | closed |  | no datagram record layer
 @row: validated_module_mode |  |  |  | go:crypto/fips140.Enabled | excluded |  | an external certification, not a function

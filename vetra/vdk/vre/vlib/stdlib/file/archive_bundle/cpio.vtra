@@ -1,0 +1,175 @@
+$lang: 6;
+# cpio.vtra : the portable "new" form of the copy-in copy-out archive (magic 070701, and 070702 with a data sum) over
+# buffers: reader and writer of regular files and directories. Names pass arc_path_check, so an entry cannot leave the
+# destination; links and device entries are refused. Every header is thirteen fields of eight hexadecimal digits after
+# the magic; name and data are padded to a multiple of four.
+#   arc_cpio_next answers 0 with an entry, 1 after the closing entry, otherwise an ERR_ARCHIVE_* status.
+
+$import: ./common;
+
+$const: uint64 CPIO_HEADER <- 110;
+$const: uint64 CPIO_TYPE_BITS <- 61440;
+$const: uint64 CPIO_REGULAR <- 32768;
+$const: uint64 CPIO_DIRECTORY <- 16384;
+$const: uint64 CPIO_LINK <- 40960;
+
+$struct:CpioReader {
+    &[uint8] src;
+    uint64 pos;
+    uint64 count;
+    uint64 total;
+    uint64 max_entries;
+    uint64 max_total;
+    uint64 done;
+}
+
+$struct:CpioWriter {
+    &[uint8] out;
+    uint64 pos;
+    uint64 count;
+    uint64 closed;
+}
+
+$fn:"arc_cpio_open"(&CpioReader r, &[uint8] src, uint64 max_entries, uint64 max_total) {
+    r.src <- src; r.pos <- 0; r.count <- 0; r.total <- 0; r.max_entries <- max_entries; r.max_total <- max_total; r.done <- 0;
+    $ret;
+}
+
+$fn:"arc_cpio_field"(&[uint8] b, uint64 at, &uint64 v) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint8 c <- 0;
+    *v <- 0;
+    $while (i < 8) {
+        c <- b[at + i];
+        $if (c >= '0' && c <= '9') { *v <- *v * 16 + (c - '0') as uint64; }
+        $else $if (c >= 'a' && c <= 'f') { *v <- *v * 16 + (c - 'a') as uint64 + 10; }
+        $else $if (c >= 'A' && c <= 'F') { *v <- *v * 16 + (c - 'A') as uint64 + 10; }
+        $else { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"arc_cpio_pad"(uint64 n) -> uint64 { $ret (n + 3) // 4 * 4; }
+
+$fn:"arc_cpio_is_trailer"(&[uint8] name) -> bool {
+    $var: str mark <- "TRAILER!!!";
+    $var: uint64 i <- 0;
+    $if (name.len() != 10) { $ret false; }
+    $while (i < 10) { $if (name[i] != mark[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"arc_cpio_next"(&CpioReader r, &[uint8] namebuf, &ArcEntry e) -> int64 {
+    $var: Arr[uint64:13] field;
+    $var: uint64 i <- 0;
+    $var: uint64 at <- r.pos;
+    $var: uint64 n <- 0;
+    $var: uint64 data <- 0;
+    $var: uint64 size <- 0;
+    $var: uint64 type <- 0;
+    $var: uint64 sum <- 0;
+    $var: int64 st <- 0;
+    $if (r.done == 1) { $ret 1; }
+    $if (at > r.src.len() || r.src.len() - at < CPIO_HEADER) { $ret ERR_ARCHIVE_TRUNCATED_ARCHIVE; }
+    $if (r.src[at] != '0' || r.src[at + 1] != '7' || r.src[at + 2] != '0' || r.src[at + 3] != '7' || r.src[at + 4] != '0'
+        || (r.src[at + 5] != '1' && r.src[at + 5] != '2')) { $ret ERR_ARCHIVE_CORRUPT_HEADER; }
+    $while (i < 13) {
+        $if (!arc_cpio_field(r.src, at + 6 + i * 8, &field[i])) { $ret ERR_ARCHIVE_CORRUPT_HEADER; }
+        i += 1;
+    }
+    size <- field[6];
+    n <- field[11];
+    $if (n < 2 || n > ARC_MAX_NAME + 1) { $ret ERR_ARCHIVE_NAME_ENCODING_INVALID; }
+    data <- at + arc_cpio_pad(CPIO_HEADER + n);
+    $if (data > r.src.len() || size > r.src.len() - data) { $ret ERR_ARCHIVE_TRUNCATED_ARCHIVE; }
+    $if (r.src[at + CPIO_HEADER + n - 1] != 0) { $ret ERR_ARCHIVE_CORRUPT_HEADER; }
+    n -= 1;
+    $if (arc_cpio_is_trailer(r.src[at + CPIO_HEADER : at + CPIO_HEADER + n])) { r.done <- 1; $ret 1; }
+    st <- arc_path_check(r.src[at + CPIO_HEADER : at + CPIO_HEADER + n]);
+    $if (st != 0) { $ret st; }
+    type <- field[1] & CPIO_TYPE_BITS;
+    $if (type == CPIO_LINK) { $ret ERR_ARCHIVE_SYMLINK_REJECTED; }
+    $if (type != CPIO_REGULAR && type != CPIO_DIRECTORY) { $ret ERR_ARCHIVE_DEVICE_ENTRY_REJECTED; }
+    # a file with several names stores its data once: not handled, so refused
+    $if (type == CPIO_REGULAR && field[4] > 1) { $ret ERR_ARCHIVE_UNSUPPORTED_FEATURE; }
+    $if (r.count >= r.max_entries) { $ret ERR_ARCHIVE_ENTRY_LIMIT_EXCEEDED; }
+    $if (size > r.max_total - r.total) { $ret ERR_ARCHIVE_ZIP_BOMB_EXCEEDED; }
+    $if (r.src[at + 5] == '2') {
+        i <- 0;
+        $while (i < size) { sum <- (sum + r.src[data + i] as uint64) & 0xFFFFFFFF; i += 1; }
+        $if (sum != field[12]) { $ret ERR_ARCHIVE_CRC_MISMATCH; }
+    }
+    $if (n > namebuf.len()) { $ret ERR_ARCHIVE_NAME_ENCODING_INVALID; }
+    i <- 0;
+    $while (i < n) { namebuf[i] <- r.src[at + CPIO_HEADER + i]; i += 1; }
+    e.kind <- ARC_FILE;
+    $if (type == CPIO_DIRECTORY) { e.kind <- ARC_DIR; }
+    e.size <- size; e.csize <- size; e.mode <- field[1] & 4095; e.mtime <- field[5];
+    e.crc <- field[12]; e.method <- ARC_STORED; e.data_off <- data; e.name_len <- n;
+    r.count += 1;
+    r.total += size;
+    r.pos <- data + arc_cpio_pad(size);
+    $ret 0;
+}
+
+$fn:"arc_cpio_writer"(&CpioWriter w, &[uint8] out) { w.out <- out; w.pos <- 0; w.count <- 0; w.closed <- 0; $ret; }
+
+$fn:"arc_cpio_put_field"(&[uint8] b, uint64 at, uint64 v) {
+    $var: str digits <- "0123456789abcdef";
+    $var: uint64 i <- 0;
+    $while (i < 8) { b[at + 7 - i] <- digits[v & 15]; v <- v >&s 4; i += 1; }
+    $ret;
+}
+
+$fn:"arc_cpio_record"(&CpioWriter w, &[uint8] name, uint64 mode, uint64 mtime, uint64 number, &[uint8] data) -> int64 {
+    $var: str magic <- "070701";
+    $var: uint64 head <- arc_cpio_pad(CPIO_HEADER + name.len() + 1);
+    $var: uint64 need <- 0;
+    $var: uint64 at <- w.pos;
+    $var: uint64 i <- 0;
+    $if (data.len() > 0xFFFFFFFF || mtime > 0xFFFFFFFF) { $ret ERR_ARCHIVE_UNSUPPORTED_FEATURE; }
+    need <- head + arc_cpio_pad(data.len());
+    $if (need > w.out.len() - at) { $ret ERR_ARCHIVE_TRUNCATED_ARCHIVE; }
+    $while (i < need) { w.out[at + i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 6) { w.out[at + i] <- magic[i]; i += 1; }
+    i <- 0;
+    $while (i < 13) { arc_cpio_put_field(w.out, at + 6 + i * 8, 0); i += 1; }
+    arc_cpio_put_field(w.out, at + 6, number);
+    arc_cpio_put_field(w.out, at + 14, mode);
+    arc_cpio_put_field(w.out, at + 38, 1);
+    arc_cpio_put_field(w.out, at + 46, mtime);
+    arc_cpio_put_field(w.out, at + 54, data.len());
+    arc_cpio_put_field(w.out, at + 94, name.len() + 1);
+    i <- 0;
+    $while (i < name.len()) { w.out[at + CPIO_HEADER + i] <- name[i]; i += 1; }
+    i <- 0;
+    $while (i < data.len()) { w.out[at + head + i] <- data[i]; i += 1; }
+    w.pos <- at + need;
+    $ret 0;
+}
+
+# kind is ARC_FILE or ARC_DIR (a directory carries no data); mode holds the permission bits
+$fn:"arc_cpio_add"(&CpioWriter w, &[uint8] name, uint64 kind, uint64 mode, uint64 mtime, &[uint8] data) -> int64 {
+    $var: int64 st <- arc_path_check(name);
+    $var: uint64 type <- CPIO_REGULAR;
+    $if (st != 0) { $ret st; }
+    $if (w.closed == 1 || (kind != ARC_FILE && kind != ARC_DIR) || (kind == ARC_DIR && data.len() != 0) || arc_cpio_is_trailer(name)) { $ret ERR_ARCHIVE_UNSUPPORTED_FEATURE; }
+    $if (kind == ARC_DIR) { type <- CPIO_DIRECTORY; }
+    st <- arc_cpio_record(w, name, type | (mode & 4095), mtime, w.count + 1, data);
+    $if (st == 0) { w.count += 1; }
+    $ret st;
+}
+
+# writes the closing entry; *len is the length of the archive
+$fn:"arc_cpio_finish"(&CpioWriter w, &uint64 len) -> int64 {
+    $var: int64 st <- 0;
+    *len <- 0;
+    $if (w.closed == 1) { $ret ERR_ARCHIVE_UNSUPPORTED_FEATURE; }
+    st <- arc_cpio_record(w, "TRAILER!!!", 0, 0, 0, "");
+    $if (st != 0) { $ret st; }
+    w.closed <- 1;
+    *len <- w.pos;
+    $ret 0;
+}

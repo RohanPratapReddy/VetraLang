@@ -1,0 +1,72 @@
+$lang: 6;
+# baggage.vtra : the list of key and value pairs that travels beside the trace parent header (W3C Baggage). Reading
+# only walks and checks; values are percent decoded into a buffer of the caller. The header is untrusted input.
+#   bwk_baggage_next answers 0 with a member, 1 at the end, ERR_WORKERS_TASK_SERIALIZATION_FAILED for a bad header.
+
+$import: ../errors;
+
+$const: uint64 BWK_BAGGAGE_BYTES <- 8192;
+
+$fn:"bwk_baggage_token"(uint8 c) -> bool {
+    $if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) { $ret true; }
+    $ret c == '!' || c == '#' || c == '$' || c == '%' || c == '&' || c == 39 || c == '*' || c == '+' || c == '-' || c == '.'
+        || c == '^' || c == '_' || c == 96 || c == '|' || c == '~';
+}
+
+$fn:"bwk_baggage_space"(uint8 c) -> bool { $ret c == ' ' || c == 9; }
+
+$fn:"bwk_baggage_hex"(uint8 c) -> int64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as int64; }
+    $if (c >= 'a' && c <= 'f') { $ret (c - 'a') as int64 + 10; }
+    $if (c >= 'A' && c <= 'F') { $ret (c - 'A') as int64 + 10; }
+    $ret 0 - 1;
+}
+
+# start with *at 0. The key is h[*key_at : *key_at + *key_len]; the decoded value is value[0 : *value_len].
+# Properties after a semicolon are skipped.
+$fn:"bwk_baggage_next"(&[uint8] h, &uint64 at, &uint64 key_at, &uint64 key_len, &[uint8] value, &uint64 value_len) -> int64 {
+    $var: uint64 p <- *at;
+    $var: uint64 n <- 0;
+    $var: uint64 end <- 0;
+    $var: uint8 c <- 0;
+    $var: int64 high <- 0;
+    $var: int64 low <- 0;
+    *value_len <- 0;
+    $if (h.len() > BWK_BAGGAGE_BYTES) { $ret ERR_WORKERS_TASK_SERIALIZATION_FAILED; }
+    $if (p >= h.len()) { $ret 1; }
+    $while (p < h.len() && bwk_baggage_space(h[p])) { p += 1; }
+    *key_at <- p;
+    $while (p < h.len() && bwk_baggage_token(h[p])) { p += 1; }
+    *key_len <- p - *key_at;
+    $while (p < h.len() && bwk_baggage_space(h[p])) { p += 1; }
+    $if (*key_len == 0 || p >= h.len() || h[p] != '=') { $ret ERR_WORKERS_TASK_SERIALIZATION_FAILED; }
+    p += 1;
+    $while (p < h.len() && bwk_baggage_space(h[p])) { p += 1; }
+    end <- p;
+    $while (end < h.len() && h[end] != ',' && h[end] != ';') { end += 1; }
+    $var: uint64 stop <- end;
+    $while (stop > p && bwk_baggage_space(h[stop - 1])) { stop -= 1; }
+    $while (p < stop) {
+        c <- h[p];
+        $if (c <= 32 || c >= 127 || c == '"' || c == 92) { $ret ERR_WORKERS_TASK_SERIALIZATION_FAILED; }
+        $if (c == '%') {
+            $if (stop - p < 3) { $ret ERR_WORKERS_TASK_SERIALIZATION_FAILED; }
+            high <- bwk_baggage_hex(h[p + 1]);
+            low <- bwk_baggage_hex(h[p + 2]);
+            $if (high < 0 || low < 0) { $ret ERR_WORKERS_TASK_SERIALIZATION_FAILED; }
+            c <- (high * 16 + low) as uint8;
+            p += 2;
+        }
+        $if (n >= value.len()) { $ret ERR_WORKERS_TASK_SERIALIZATION_FAILED; }
+        value[n] <- c;
+        n += 1; p += 1;
+    }
+    $while (end < h.len() && h[end] != ',') { end += 1; }
+    $if (end < h.len()) {
+        end += 1;
+        $if (end >= h.len()) { $ret ERR_WORKERS_TASK_SERIALIZATION_FAILED; }
+    }
+    *at <- end;
+    *value_len <- n;
+    $ret 0;
+}
