@@ -8,24 +8,24 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
 | translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 | mvc | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` |
+| engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 2 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
-| 4 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 5 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 8 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 9 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 10 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 11 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 1 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
+| 3 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 4 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 8 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 9 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 10 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 11 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -102,7 +102,8 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Compiler: pool blob writer fault, foreign records, external imports, word form writer, recovery records for binary inputs.
 - Pass of 2026-12-03 (a376d2f24): VBF back to C built (`vtra_lower emit-c`), pool blob fault fixed. The first bullets above on those two are done. Tests sit in `vetra/tests/vetrac/translational` as shell scripts: move to `tests/` in the Vetra layout. `vulnerability-fixes.md` row for the pool blob still to be marked.
 
-### T: development tools (running; `development-tools.md`)
+### T: development tools (`development-tools.md`)
+- Pass of 2026-12-03 (42d29e83e): `vpackage add` and `remove`, signed snapshot end (`--until`), the old Python checks replaced by uncommitted Vetra tests. Open: VF-13 residuals; `update`; verification of library Ed25519, zstd and YAML; `vmake` parallel rules and hooks; docs, lint, benchmark and fuzz tools; `vcmd` not rebuilt after `h_now` was added to `host_io`; the VF-13 finding row (vulnerability item).
 - Assembler, disassembler, image canon, rehash, verify and fuzz, linker: wait on the virtual machine set, a `.vobj` layout and a compiler that writes objects.
 - `vmake`: parallel rules, sandbox, `$mk_pre`, `$mk_post`, `$mk_toolchain`, `$mk_verify`, watch, remote cache and other refused constructs.
 - Package add, remove, update, yank, search, audit, login, network registries; benchmarks, fuzzing, doctests, coverage, HTML documents, typed lints, autofix, front dispatcher, `vetrap`.
