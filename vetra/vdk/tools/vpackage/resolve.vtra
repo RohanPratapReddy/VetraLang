@@ -1,0 +1,660 @@
+$lang: 6;
+# ============================================================================
+# resolve: minimal version selection (modules document Section 2.4) over local packages and the local registry, and the lock file.
+# Selection keys are (package, compatibility class). Each requirement raises the selection to the lowest published version at or above its lower
+# bound; upper bounds are only verified, over the final build list. Nothing of a package is executed.
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+$import: ../tool_support/digest::*;
+$import: ../var/archive::*;
+$import: ../../vre/vlib/_base/encoding/codec/json::*;
+$import: ./version::*;
+$import: ./manifest::*;
+$import: ./registry::*;
+
+$const: uint64 RS_MAX_PACKAGES <- 512;
+
+$struct: Registry {
+    str name;
+    str folder;
+}
+
+# a member of the build: path packages have a folder, registry packages a record
+$struct: Package {
+    str name;
+    str class;
+    Version version;
+    str source;
+    str folder;
+    str checksum;
+    $list[Dependency] dependencies;
+    Record record;
+    uint64 local;
+    uint64 live;
+    str owner;
+}
+
+$struct: Locked {
+    str name;
+    str version;
+    str source;
+    str checksum;
+}
+
+$struct: Resolution {
+    $list[Package] packages;
+    $list[Record] visited;
+    $list[Registry] registries;
+    $list[Locked] locked;
+}
+
+$fn: rs_no_record() -> Record {
+    $var: $list[Dependency] none <- [];
+    $ret Record { name: "", version: ver_zero(), checksum: "", dependencies: none, yanked: 0, key: "", signature: "", unsupported: "" };
+}
+$fn: rs_new() -> Resolution {
+    $var: $list[Package] p <- [];
+    $var: $list[Record] v <- [];
+    $var: $list[Registry] r <- [];
+    $var: $list[Locked] l <- [];
+    $ret Resolution { packages: p, visited: v, registries: r, locked: l };
+}
+$fn: rs_registry_folder(res: &Resolution, name: str) -> str {
+    $var: uint64 i <- 0;
+    $while (i < res.registries.len()) {
+        $if (res.registries[i].name == name) {
+            $ret res.registries[i].folder;
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+$fn: rs_label(registry: str) -> str {
+    $if (registry.length == 0) {
+        $ret "default";
+    }
+    $ret registry;
+}
+$fn: rs_find(res: &Resolution, name: str, class: str) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < res.packages.len()) {
+        $if (res.packages[i].name == name && res.packages[i].class == class) {
+            $ret i as int64;
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: rs_locked(res: &Resolution, name: str, version: str) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < res.locked.len()) {
+        $if (res.locked[i].name == name && res.locked[i].version == version) {
+            $ret i as int64;
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+
+# the record that a requirement raises the selection to
+$fn: rs_pick(res: &mut Resolution, d: Dependency, out: &mut Record) -> str {
+    $var: $list[Clause] none <- [];
+    $var: Requirement req <- Requirement { clauses: none, text: "" };
+    req_parse(d.requirement, &mut req);
+    $var: Version low <- ver_zero();
+    $if (!req_lower(&req, &mut low)) {
+        $ret "ERR_PKG_004: the requirement of " + d.alias + " states no lower bound: " + d.requirement;
+    }
+    $var: str label <- rs_label(d.registry);
+    $var: str folder <- rs_registry_folder(res, label);
+    $if (folder.length == 0) {
+        $ret "ERR_PKG_009: no registry named " + label + " was given (--registry)";
+    }
+    $var: $list[Record] records <- [];
+    $var: str fault <- rg_load(folder, d.name, &mut records);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: str class <- ver_class(low);
+    # a locked version of the class that is not below the bound is the floor
+    $var: Version floor <- low;
+    $var: uint64 i <- 0;
+    $while (i < res.locked.len()) {
+        $var: Version lv <- ver_zero();
+        $if (res.locked[i].name == d.name && res.locked[i].source == "registry+" + label && ver_parse(res.locked[i].version, &mut lv)) {
+            $if (ver_class(lv) == class && ver_compare(lv, floor) > 0) {
+                floor <- lv;
+            }
+        }
+        i <- i + 1;
+    }
+    $var: int64 best <- 0 - 1;
+    i <- 0;
+    $while (i < records.len()) {
+        $var: Version v <- records[i].version;
+        $var: bool fits <- ver_class(v) == class && ver_compare(v, floor) >= 0;
+        # a strict lower bound is not itself a candidate, and a pre-release only when the requirement names it
+        fits <- fits && (v.pre.length == 0 || req_matches(&req, v));
+        $var: uint64 c <- 0;
+        $while (c < req.clauses.len()) {
+            $if (req.clauses[c].op == VR_ABOVE) {
+                fits <- fits && ver_compare(v, req.clauses[c].bound) > 0;
+            }
+            c <- c + 1;
+        }
+        $if (fits && records[i].yanked == 1 && rs_locked(res, d.name, v.text) < 0) {
+            fits <- false;
+        }
+        $if (fits && (best < 0 || ver_compare(v, records[best as uint64].version) < 0)) {
+            best <- i as int64;
+        }
+        i <- i + 1;
+    }
+    $if (best < 0) {
+        $ret "ERR_PKG_005: no published version of " + d.name + " satisfies the lower bound of " + d.requirement;
+    }
+    *out <- records[best as uint64];
+    $ret "";
+}
+
+$fn: rs_visited(res: &Resolution, name: str, version: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < res.visited.len()) {
+        $if (res.visited[i].name == name && res.visited[i].version.text == version) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# the canonical hash of a local package folder: lines "mode content-hash name" in the order of the names
+$fn: rs_tree_hash(folder: str, out: &mut str) -> str {
+    $var: $list[str] excludes <- rs_excluded();
+    $var: $list[VarEntry] found <- [];
+    $var: uint64 total <- 0;
+    $var: str fault <- var_walk(folder, "", 0, &excludes, &mut found, &mut total);
+    $if (fault.length > 0) {
+        $ret "ERR_PKG_014: " + fault;
+    }
+    var_order(&mut found);
+    $var: $list[uint8] text <- [];
+    $var: uint64 i <- 0;
+    $while (i < found.len()) {
+        $if (found[i].folder == 0) {
+            $var: $list[uint8] data <- [];
+            $if (h_read_file(h_join(folder, found[i].name), VAR_MAX_FILE, &mut data) != H_READ_OK) {
+                $ret "ERR_PKG_014: cannot read " + found[i].name;
+            }
+            h_push_str(&mut text, str_from_u64(found[i].mode) + " " + digest_sha256(&data) + " " + found[i].name + "\n");
+        }
+        i <- i + 1;
+    }
+    *out <- "sha256:" + digest_sha256(&text);
+    $ret "";
+}
+# what is never part of a package
+$fn: rs_excluded() -> $list[str] {
+    $var: $list[str] l <- [".git", ".vetra", "target", "pkg.lock"];
+    $ret l;
+}
+
+# "a/b" below the root joined with the relative path p, with "." and "x/.." parts folded
+$fn: rs_join_path(base: str, p: str) -> str {
+    $var: $list[str] parts <- h_split(h_join(base, p), 47);
+    $var: $list[str] kept <- [];
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $var: str q <- parts[i];
+        i <- i + 1;
+        $if (q.length == 0 || q == ".") {
+            $continue;
+        }
+        $if (q == ".." && kept.len() > 0 && !(kept[kept.len() - 1] == "..")) {
+            kept.pop();
+            $continue;
+        }
+        kept.push(q);
+    }
+    $var: str r <- "";
+    i <- 0;
+    $while (i < kept.len()) {
+        r <- h_join(r, kept[i]);
+        i <- i + 1;
+    }
+    $if (r.length == 0) {
+        r <- ".";
+    }
+    $ret r;
+}
+
+$struct: Pending {
+    Dependency dependency;
+    str base;
+    str owner;
+    uint64 from_local;
+}
+
+$fn: rs_queue(queue: &mut $list[Pending], deps: &$list[Dependency], base: str, owner: str, from_local: uint64, with_dev: bool) -> void {
+    $var: uint64 i <- 0;
+    $while (i < deps.len()) {
+        $if (with_dev || !(deps[i].kind == "dev")) {
+            queue.push(Pending { dependency: deps[i], base: base, owner: owner, from_local: from_local });
+        }
+        i <- i + 1;
+    }
+}
+
+$fn: rs_select(res: &mut Resolution, queue: &mut $list[Pending], root: str) -> str {
+    $var: uint64 next <- 0;
+    $while (next < queue.len()) {
+        $if (queue.len() > 8192) {
+            $ret "ERR_PKG_005: more than 8192 requirements";
+        }
+        $var: Pending p <- queue[next];
+        next <- next + 1;
+        $var: Dependency d <- p.dependency;
+        $if (d.path.length > 0) {
+            $if (p.from_local == 0) {
+                $ret "ERR_PKG_016: a registry package declares a path dependency: " + d.alias;
+            }
+            $var: str where <- rs_join_path(p.base, d.path);
+            $var: Manifest m <- mf_empty();
+            $var: str fault <- mf_load(h_join(root, where), &mut m);
+            $if (fault.length > 0) {
+                $ret fault;
+            }
+            $if (!(m.name == d.name)) {
+                $ret "ERR_PKG_014: the folder " + where + " holds " + m.name + ", not " + d.name;
+            }
+            $var: Version v <- ver_zero();
+            ver_parse(m.version, &mut v);
+            $var: int64 have <- rs_find(res, m.name, ver_class(v));
+            $if (have >= 0) {
+                $if (!(res.packages[have as uint64].source == "path+" + where)) {
+                    $ret "ERR_PKG_015: " + m.name + " is required from two places";
+                }
+                $continue;
+            }
+            $var: str hash <- "";
+            fault <- rs_tree_hash(h_join(root, where), &mut hash);
+            $if (fault.length > 0) {
+                $ret fault;
+            }
+            res.packages.push(Package { name: m.name, class: ver_class(v), version: v, source: "path+" + where, folder: where, checksum: hash, dependencies: m.dependencies, record: rs_no_record(), local: 1, live: 0, owner: p.owner });
+            rs_queue(queue, &m.dependencies, where, m.name, 1, false);
+        } $else {
+            $var: Record r <- rs_no_record();
+            $var: str fault <- rs_pick(res, d, &mut r);
+            $if (fault.length > 0) {
+                $ret fault;
+            }
+            $var: str class <- ver_class(r.version);
+            $var: int64 have <- rs_find(res, r.name, class);
+            $var: str source <- "registry+" + rs_label(d.registry);
+            $if (have < 0) {
+                res.packages.push(Package { name: r.name, class: class, version: r.version, source: source, folder: "", checksum: r.checksum, dependencies: r.dependencies, record: r, local: 0, live: 0, owner: p.owner });
+            } $else {
+                $var: uint64 h <- have as uint64;
+                $if (res.packages[h].local == 1 || !(res.packages[h].source == source)) {
+                    $ret "ERR_PKG_003: " + r.name + " is required from two sources";
+                }
+                $if (ver_compare(r.version, res.packages[h].version) > 0) {
+                    res.packages[h].version <- r.version;
+                    res.packages[h].checksum <- r.checksum;
+                    res.packages[h].dependencies <- r.dependencies;
+                    res.packages[h].record <- r;
+                }
+            }
+            $if (!rs_visited(res, r.name, r.version.text)) {
+                res.visited.push(r);
+                rs_queue(queue, &r.dependencies, "", r.name, 0, false);
+            }
+        }
+        $if (res.packages.len() > RS_MAX_PACKAGES) {
+            $ret "ERR_PKG_005: more than 512 packages";
+        }
+    }
+    $ret "";
+}
+
+# the member of the build list that satisfies a dependency, or -1
+$fn: rs_target(res: &Resolution, d: Dependency) -> int64 {
+    $var: $list[Clause] none <- [];
+    $var: Requirement req <- Requirement { clauses: none, text: "" };
+    $var: Version low <- ver_zero();
+    $if (d.path.length == 0) {
+        req_parse(d.requirement, &mut req);
+        req_lower(&req, &mut low);
+        $ret rs_find(res, d.name, ver_class(low));
+    }
+    $var: uint64 i <- 0;
+    $while (i < res.packages.len()) {
+        $if (res.packages[i].name == d.name && res.packages[i].local == 1) {
+            $ret i as int64;
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+# depth first over the build list: verifies every edge and refuses a cycle. state: 0 new, 1 on the way, 2 done
+$fn: rs_reach(res: &mut Resolution, deps: &$list[Dependency], state: &mut $list[uint64], with_dev: bool) -> str {
+    $var: uint64 i <- 0;
+    $while (i < deps.len()) {
+        $var: Dependency d <- deps[i];
+        i <- i + 1;
+        $if (!with_dev && d.kind == "dev") {
+            $continue;
+        }
+        $var: int64 t <- rs_target(res, d);
+        $if (t < 0) {
+            $ret "ERR_PKG_005: nothing selected for " + d.alias;
+        }
+        $var: uint64 k <- t as uint64;
+        $if (d.requirement.length > 0) {
+            $var: $list[Clause] none <- [];
+            $var: Requirement req <- Requirement { clauses: none, text: "" };
+            req_parse(d.requirement, &mut req);
+            $if (!req_matches(&req, res.packages[k].version)) {
+                $ret "ERR_PKG_005: " + d.name + " " + res.packages[k].version.text + " is selected but " + d.alias + " requires " + d.requirement;
+            }
+        }
+        $if (state[k] == 1) {
+            $ret "ERR_PKG_006: a dependency cycle through " + d.name;
+        }
+        $if (state[k] == 2) {
+            $continue;
+        }
+        $if (res.packages[k].record.unsupported.length > 0) {
+            $ret "ERR_PKG_002: " + res.packages[k].name + ": " + res.packages[k].record.unsupported;
+        }
+        state[k] <- 1;
+        res.packages[k].live <- 1;
+        $var: $list[Dependency] below <- res.packages[k].dependencies;
+        $var: str fault <- rs_reach(res, &below, state, false);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        state[k] <- 2;
+    }
+    $ret "";
+}
+
+# resolves the project at root; the build list is the live members of res.packages
+$fn: rs_resolve(res: &mut Resolution, root: str, m: &Manifest) -> str {
+    $var: $list[Pending] queue <- [];
+    rs_queue(&mut queue, &m.dependencies, ".", m.name, 1, true);
+    $var: str fault <- rs_select(res, &mut queue, root);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: $list[uint64] state <- [];
+    $var: uint64 i <- 0;
+    $while (i < res.packages.len()) {
+        state.push(0);
+        i <- i + 1;
+    }
+    $ret rs_reach(res, &m.dependencies, &mut state, true);
+}
+
+# ---- the lock file ------------------------------------------------------------------------------------------
+$fn: rs_order(res: &Resolution) -> $list[uint64] {
+    $var: $list[str] keys <- [];
+    $var: $list[uint64] order <- [];
+    $var: uint64 i <- 0;
+    $while (i < res.packages.len()) {
+        $if (res.packages[i].live == 1) {
+            $var: str k <- res.packages[i].name + " " + res.packages[i].version.text + " " + res.packages[i].source;
+            keys.push(k);
+            order.push(i);
+        }
+        i <- i + 1;
+    }
+    i <- 1;
+    $while (i < keys.len()) {
+        $var: str k <- keys[i];
+        $var: uint64 o <- order[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && str_cmp(keys[j - 1], k) > 0) {
+            keys[j] <- keys[j - 1];
+            order[j] <- order[j - 1];
+            j <- j - 1;
+        }
+        keys[j] <- k;
+        order[j] <- o;
+        i <- i + 1;
+    }
+    $ret order;
+}
+# the lock in the JSON form of the document of Section 2.6: no times, no absolute paths, packages and dependencies in order
+$fn: rs_lock_text(res: &Resolution) -> str {
+    $var: $list[uint8] out <- [];
+    h_push_str(&mut out, "{\n  \"$lock_version\": 1,\n  \"$resolver\": \"mvs-1\",\n  \"$packages\": [");
+    $var: $list[uint64] order <- rs_order(res);
+    $var: uint64 n <- 0;
+    $while (n < order.len()) {
+        $var: Package p <- res.packages[order[n]];
+        $if (n > 0) {
+            h_push_str(&mut out, ",");
+        }
+        h_push_str(&mut out, "\n    {\n      \"$name\": " + json_quoted(p.name) + ",\n      \"$version\": " + json_quoted(p.version.text) + ",\n      \"$source\": " + json_quoted(p.source));
+        $if (p.local == 1) {
+            h_push_str(&mut out, ",\n      \"$tree_hash\": " + json_quoted(p.checksum));
+        } $else {
+            h_push_str(&mut out, ",\n      \"$checksum\": " + json_quoted(p.checksum));
+        }
+        $var: $list[str] deps <- [];
+        $var: uint64 i <- 0;
+        $while (i < p.dependencies.len()) {
+            $var: Dependency d <- p.dependencies[i];
+            i <- i + 1;
+            $if (d.kind == "dev") {
+                $continue;
+            }
+            $var: int64 t <- rs_target(res, d);
+            $if (t >= 0) {
+                $var: Package q <- res.packages[t as uint64];
+                deps.push(q.name + " " + q.version.text + " (" + q.source + ")");
+            }
+        }
+        h_sort(&mut deps);
+        h_push_str(&mut out, ",\n      \"$dependencies\": [");
+        i <- 0;
+        $while (i < deps.len()) {
+            $if (i > 0) {
+                h_push_str(&mut out, ", ");
+            }
+            h_push_str(&mut out, json_quoted(deps[i]));
+            i <- i + 1;
+        }
+        h_push_str(&mut out, "]\n    }");
+        n <- n + 1;
+    }
+    $if (order.len() > 0) {
+        h_push_str(&mut out, "\n  ");
+    }
+    h_push_str(&mut out, "]\n}\n");
+    $ret h_str_range(&out, 0, out.len());
+}
+$fn: rs_read_lock(text: &$list[uint8], locked: &mut $list[Locked]) -> str {
+    $var: $list[TreeNode] nodes <- [];
+    $var: Tree tree <- Tree { nodes: nodes };
+    $var: str fault <- tree_read(text, &mut tree);
+    $if (fault.length > 0) {
+        $ret "ERR_PKG_027: the lock cannot be read: " + fault;
+    }
+    $var: int64 version <- tree_get(&tree, 0, "$lock_version");
+    $if (version < 0 || !(tree.nodes[version as uint64].text == "1")) {
+        $ret "ERR_PKG_027: unsupported lock version";
+    }
+    $var: int64 list <- tree_get(&tree, 0, "$packages");
+    $if (list < 0 || tree.nodes[list as uint64].kind != JSON_BEGIN_ARRAY) {
+        $ret "ERR_PKG_027: the lock has no package list";
+    }
+    $var: uint64 i <- 0;
+    $while (i < tree.nodes[list as uint64].items.len()) {
+        $var: uint64 n <- tree.nodes[list as uint64].items[i];
+        i <- i + 1;
+        $var: Locked l <- Locked { name: "", version: "", source: "", checksum: "" };
+        $if (!tree_string(&tree, n, "$name", &mut l.name) || !tree_string(&tree, n, "$version", &mut l.version) || !tree_string(&tree, n, "$source", &mut l.source)) {
+            $ret "ERR_PKG_027: a lock entry without name, version or source";
+        }
+        $if (!tree_string(&tree, n, "$checksum", &mut l.checksum) && !tree_string(&tree, n, "$tree_hash", &mut l.checksum)) {
+            $ret "ERR_PKG_027: a lock entry without a hash";
+        }
+        $var: Version v <- ver_zero();
+        $if (!mf_name_ok(l.name) || !ver_parse(l.version, &mut v) || !(v.text == l.version) || !l.checksum.starts_with("sha256:") || !h_is_hex(l.checksum.slice(7, l.checksum.length), 64)) {
+            $ret "ERR_PKG_027: a malformed lock entry";
+        }
+        locked.push(l);
+    }
+    $ret "";
+}
+
+# ---- fetching -----------------------------------------------------------------------------------------------
+$fn: rs_same_dependencies(a: &$list[Dependency], b: &$list[Dependency]) -> bool {
+    $ret rg_canonical("", "", "", a) == rg_canonical("", "", "", b);
+}
+# true when the folder holds exactly the entries of the archive
+$fn: rs_folder_matches(folder: str, archive: &$list[uint8]) -> bool {
+    $var: $list[VarEntry] wanted <- [];
+    $if (var_scan(archive, &mut wanted).length > 0) {
+        $ret false;
+    }
+    $var: $list[str] none <- [];
+    $var: $list[VarEntry] have <- [];
+    $var: uint64 total <- 0;
+    $if (var_walk(folder, "", 0, &none, &mut have, &mut total).length > 0) {
+        $ret false;
+    }
+    var_order(&mut wanted);
+    var_order(&mut have);
+    # folders that the archive implies without an entry of their own are allowed
+    $var: uint64 files <- 0;
+    $var: uint64 i <- 0;
+    $while (i < wanted.len()) {
+        $if (wanted[i].folder == 0) {
+            files <- files + 1;
+            $var: $list[uint8] data <- [];
+            $if (h_read_file(h_join(folder, wanted[i].name), VAR_MAX_FILE, &mut data) != H_READ_OK || data.len() != wanted[i].size) {
+                $ret false;
+            }
+            $if (!digest_same(digest_sha256(&data), digest_sha256_at(archive.data + wanted[i].offset, wanted[i].size))) {
+                $ret false;
+            }
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < have.len()) {
+        $if (have[i].folder == 0) {
+            $if (files == 0) {
+                $ret false;
+            }
+            files <- files - 1;
+        }
+        i <- i + 1;
+    }
+    $ret files == 0;
+}
+# the manifest inside an archive must say what the signed record says
+$fn: rs_inner_manifest(archive: &$list[uint8], p: &Package) -> str {
+    $var: $list[VarEntry] found <- [];
+    $var: str fault <- var_scan(archive, &mut found);
+    $if (fault.length > 0) {
+        $ret "ERR_CLI_ARCHIVE_REJECTED: " + fault;
+    }
+    $var: uint64 i <- 0;
+    $while (i < found.len()) {
+        $if (found[i].name == "registrar.pkg.yml" && found[i].folder == 0 && found[i].size <= MF_MAX_BYTES) {
+            $var: $list[uint8] text <- [];
+            $var: uint64 k <- 0;
+            $while (k < found[i].size) {
+                text.push(archive[found[i].offset + k]);
+                k <- k + 1;
+            }
+            $var: Manifest m <- mf_empty();
+            fault <- mf_parse(&text, &mut m);
+            $if (fault.length > 0) {
+                $ret fault;
+            }
+            $if (!(m.name == p.name && m.version == p.version.text)) {
+                $ret "ERR_PKG_008: the archive of " + p.name + " " + p.version.text + " holds the manifest of " + m.name + " " + m.version;
+            }
+            $var: $list[Dependency] wanted <- [];
+            $var: uint64 j <- 0;
+            $while (j < m.dependencies.len()) {
+                $if (!(m.dependencies[j].kind == "dev")) {
+                    wanted.push(m.dependencies[j]);
+                }
+                j <- j + 1;
+            }
+            $var: $list[Dependency] signed <- [];
+            j <- 0;
+            $while (j < p.dependencies.len()) {
+                $if (!(p.dependencies[j].kind == "dev")) {
+                    signed.push(p.dependencies[j]);
+                }
+                j <- j + 1;
+            }
+            $if (!rs_same_dependencies(&wanted, &signed)) {
+                $ret "ERR_PKG_008: the dependencies in the archive of " + p.name + " differ from the index record";
+            }
+            $ret "";
+        }
+        i <- i + 1;
+    }
+    $ret "ERR_PKG_001: the archive of " + p.name + " holds no registrar.pkg.yml";
+}
+$fn: rs_cache_name(name: str, version: str) -> str {
+    $ret rg_file_name(name) + "-" + version;
+}
+# signature, then checksum, then the archive checks, and only then anything is written into the cache
+$fn: rs_fetch(res: &Resolution, p: &Package, trust: &Trust, cache: str) -> str {
+    $var: str fault <- rg_check_signature(trust, &p.record);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: int64 l <- rs_locked(res, p.name, p.version.text);
+    $if (l >= 0 && !digest_same(res.locked[l as uint64].checksum, p.checksum)) {
+        $ret "ERR_PKG_008: the registry changed the checksum of the locked " + p.name + " " + p.version.text;
+    }
+    $var: str base <- h_join(cache, rs_cache_name(p.name, p.version.text));
+    $var: str kept <- base + ".vpkg";
+    $var: bool cached <- h_stat(kept).kind == H_FILE;
+    $var: str from <- kept;
+    $if (!cached) {
+        from <- rg_archive_path(rs_registry_folder(res, p.source.slice(9, p.source.length)), p.name, p.version.text);
+    }
+    $var: $list[uint8] archive <- [];
+    $if (h_read_file(from, RG_MAX_ARCHIVE, &mut archive) != H_READ_OK) {
+        $ret "ERR_PKG_009: cannot read the archive of " + p.name + " " + p.version.text + " (or it is over 50 MiB)";
+    }
+    $if (!digest_same("sha256:" + digest_sha256(&archive), p.checksum)) {
+        $if (cached) {
+            h_rename(kept, kept + ".quarantined");
+        }
+        $ret "ERR_PKG_008: checksum mismatch of " + p.name + " " + p.version.text;
+    }
+    fault <- rs_inner_manifest(&archive, p);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $if (h_stat(base).kind == H_MISSING) {
+        fault <- var_extract(&archive, base);
+        $if (fault.length > 0) {
+            $ret "ERR_CLI_ARCHIVE_REJECTED: " + fault;
+        }
+    } $else {
+        $if (!rs_folder_matches(base, &archive)) {
+            $ret "ERR_PKG_008: the cached folder " + base + " differs from its archive";
+        }
+    }
+    $if (!cached && !h_write_atomic(kept, &archive, 420)) {
+        $ret "cannot write " + kept;
+    }
+    $ret "";
+}
+
+$export: $all;

@@ -1,0 +1,418 @@
+$lang: 6;
+# ============================================================================
+# manifest: registrar.pkg.yml in its JSON form. The manifest is a YAML 1.2 document and every JSON text is one; the block form is refused
+# until the YAML reader of the standard library builds. The scanner is the strict JSON scanner of the library.
+# Unknown keys are refused (ERR_PKG_002); keys of the convention that this tool cannot honour yet are refused rather than ignored.
+# ============================================================================
+
+$import: ../../vre/vlib/_base/encoding/codec/failures::*;
+$import: ../../vre/vlib/_base/encoding/codec/json::*;
+$import: ../tool_support/host_io::*;
+$import: ./version::*;
+
+$const: uint64 MF_MAX_BYTES <- 1048576;
+$const: uint64 MF_MAX_NODES <- 100000;
+$const: uint64 MF_MAX_DEPENDENCIES <- 256;
+
+# ---- a bounded document tree over the scanner events ----------------------------------------------------------
+$struct: TreeNode {
+    uint64 kind;
+    str text;
+    $list[str] keys;
+    $list[uint64] items;
+}
+
+$struct: Tree {
+    $list[TreeNode] nodes;
+}
+
+$fn: tree_unescape(src: &$list[uint8], at: uint64, n: uint64, out: &mut str) -> bool {
+    $var: $list[uint8] raw <- [];
+    $var: $list[uint8] decoded <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        raw.push(src[at + i]);
+        i <- i + 1;
+    }
+    $while (decoded.len() < n + 4) {
+        decoded.push(0);
+    }
+    $if (n == 0) {
+        *out <- "";
+        $ret true;
+    }
+    $var: EncError e;
+    $var: int64 got <- enc_json_unescape(&raw[0..raw.len()], &decoded[0..decoded.len()], &e);
+    $if (got < 0) {
+        $ret false;
+    }
+    *out <- h_str_range(&decoded, 0, got as uint64);
+    $ret true;
+}
+
+# fills the tree from a JSON text; node 0 is the document. "" or the reason of the refusal
+$fn: tree_read(src: &$list[uint8], tree: &mut Tree) -> str {
+    $if (src.len() == 0) {
+        $ret "the document is empty";
+    }
+    $var: JsonScanner s;
+    enc_json_init(&s, &src[0..src.len()], 32);
+    $var: $list[uint64] open <- [];
+    $var: str key <- "";
+    $loop {
+        $var: JsonEvent ev;
+        $var: EncError e;
+        enc_error_clear(&e);
+        $var: int64 r <- enc_json_next(&s, &ev, &e);
+        $if (r < 0) {
+            $ret "not the JSON form (offset " + str_from_u64(e.offset) + ")";
+        }
+        $if (r == 0) {
+            $break;
+        }
+        $if (ev.kind == JSON_END_OBJECT || ev.kind == JSON_END_ARRAY) {
+            open.pop();
+            $continue;
+        }
+        $if (ev.kind == JSON_KEY) {
+            $if (!tree_unescape(src, ev.start, ev.len, &mut key)) {
+                $ret "a key cannot be decoded";
+            }
+            $var: uint64 top <- open[open.len() - 1];
+            $var: uint64 i <- 0;
+            $while (i < tree.nodes[top].keys.len()) {
+                $if (tree.nodes[top].keys[i] == key) {
+                    $ret "the key " + key + " appears twice";
+                }
+                i <- i + 1;
+            }
+            $continue;
+        }
+        $if (tree.nodes.len() >= MF_MAX_NODES) {
+            $ret "too many values";
+        }
+        $var: str text <- "";
+        $if (ev.kind == JSON_STRING) {
+            $if (!tree_unescape(src, ev.start, ev.len, &mut text)) {
+                $ret "a string cannot be decoded";
+            }
+        }
+        $if (ev.kind == JSON_NUMBER) {
+            text <- h_str_range(src, ev.start, ev.start + ev.len);
+        }
+        $var: $list[str] keys <- [];
+        $var: $list[uint64] items <- [];
+        tree.nodes.push(TreeNode { kind: ev.kind, text: text, keys: keys, items: items });
+        $var: uint64 id <- tree.nodes.len() - 1;
+        $if (open.len() > 0) {
+            $var: uint64 parent <- open[open.len() - 1];
+            $if (tree.nodes[parent].kind == JSON_BEGIN_OBJECT) {
+                tree.nodes[parent].keys.push(key);
+            }
+            tree.nodes[parent].items.push(id);
+        }
+        $if (ev.kind == JSON_BEGIN_OBJECT || ev.kind == JSON_BEGIN_ARRAY) {
+            open.push(id);
+        }
+    }
+    $ret "";
+}
+# the value of a key of an object, or -1
+$fn: tree_get(tree: &Tree, node: uint64, key: str) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < tree.nodes[node].keys.len()) {
+        $if (tree.nodes[node].keys[i] == key) {
+            $ret tree.nodes[node].items[i] as int64;
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: tree_string(tree: &Tree, node: uint64, key: str, out: &mut str) -> bool {
+    $var: int64 v <- tree_get(tree, node, key);
+    $if (v < 0 || tree.nodes[v as uint64].kind != JSON_STRING) {
+        $ret false;
+    }
+    *out <- tree.nodes[v as uint64].text;
+    $ret true;
+}
+
+# ---- the manifest -------------------------------------------------------------------------------------------
+$struct: Dependency {
+    str alias;
+    str name;
+    str requirement;
+    str path;
+    str registry;
+    str kind;
+}
+
+$struct: Manifest {
+    str name;
+    str version;
+    str description;
+    str license;
+    uint64 publishable;
+    $list[Dependency] dependencies;
+}
+
+# [a-z][a-z0-9_-]{1,63}, optionally scope/name
+$fn: mf_name_part(s: str) -> bool {
+    $if (s.length < 2 || s.length > 64) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 c <- s.byte_at(i);
+        $var: bool lower <- c >= 97 && c <= 122;
+        $if (!(lower || (i > 0 && ((c >= 48 && c <= 57) || c == 95 || c == 45)))) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: mf_name_ok(s: str) -> bool {
+    $var: $list[str] p <- h_split(s, 47);
+    $if (p.len() == 1) {
+        $ret mf_name_part(p[0]);
+    }
+    $ret p.len() == 2 && mf_name_part(p[0]) && mf_name_part(p[1]);
+}
+# the form under which two names are confusable: lower case already, "-" and "_" alike
+$fn: mf_name_shape(s: str) -> str {
+    $var: str r <- str_alloc(s.length);
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (c == 45) {
+            c <- 95;
+        }
+        store_u8(r.data + i, c);
+        i <- i + 1;
+    }
+    r.length <- s.length;
+    $ret r;
+}
+$fn: mf_reserved(name: str) -> bool {
+    $ret name == "std" || name.starts_with("std-") || name.starts_with("std_");
+}
+# a relative path of a local dependency
+$fn: mf_path_ok(p: str) -> bool {
+    $if (p.length == 0 || p.length > 255 || p.byte_at(0) == 47) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < p.length) {
+        $var: uint8 c <- p.byte_at(i);
+        $if (c < 32 || c == 127 || c == 92 || c == 34) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: mf_only(tree: &Tree, node: uint64, allowed: &$list[str], where: str) -> str {
+    $var: uint64 i <- 0;
+    $while (i < tree.nodes[node].keys.len()) {
+        $var: str k <- tree.nodes[node].keys[i];
+        $var: bool ok <- false;
+        $var: uint64 j <- 0;
+        $while (j < allowed.len()) {
+            ok <- ok || allowed[j] == k;
+            j <- j + 1;
+        }
+        $if (!ok) {
+            $ret "ERR_PKG_002: the key " + k + " in " + where + " is unknown or not honoured by this tool yet";
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+$fn: mf_dependency(tree: &Tree, alias: str, node: uint64, kind: str, out: &mut Dependency) -> str {
+    $var: Dependency d <- Dependency { alias: alias, name: alias, requirement: "", path: "", registry: "", kind: kind };
+    $if (!mf_name_ok(alias)) {
+        $ret "ERR_PKG_001: bad dependency name " + alias;
+    }
+    $if (tree.nodes[node].kind == JSON_STRING) {
+        d.requirement <- tree.nodes[node].text;
+    } $else {
+        $if (tree.nodes[node].kind != JSON_BEGIN_OBJECT) {
+            $ret "ERR_PKG_001: the dependency " + alias + " is neither a requirement nor a record";
+        }
+        $var: $list[str] allowed <- ["version", "path", "registry", "package", "public"];
+        $var: str fault <- mf_only(tree, node, &allowed, "the dependency " + alias);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        $var: uint64 i <- 0;
+        $while (i < tree.nodes[node].keys.len()) {
+            $var: str k <- tree.nodes[node].keys[i];
+            $var: uint64 v <- tree.nodes[node].items[i];
+            i <- i + 1;
+            $if (k == "public") {
+                $continue;
+            }
+            $if (tree.nodes[v].kind != JSON_STRING || tree.nodes[v].text.length == 0) {
+                $ret "ERR_PKG_001: " + k + " of " + alias + " is not a text";
+            }
+            $if (k == "version") {
+                d.requirement <- tree.nodes[v].text;
+            }
+            $if (k == "path") {
+                d.path <- tree.nodes[v].text;
+            }
+            $if (k == "registry") {
+                d.registry <- tree.nodes[v].text;
+            }
+            $if (k == "package") {
+                d.name <- tree.nodes[v].text;
+            }
+        }
+    }
+    $if (!mf_name_ok(d.name) || mf_reserved(d.name)) {
+        $ret "ERR_PKG_003: bad or reserved package name " + d.name;
+    }
+    $if (d.path.length > 0) {
+        $if (!mf_path_ok(d.path)) {
+            $ret "ERR_PKG_014: the path of " + alias + " is not a relative path";
+        }
+    } $else {
+        $if (d.requirement.length == 0) {
+            $ret "ERR_PKG_004: the dependency " + alias + " states no version requirement";
+        }
+    }
+    $if (d.registry.length > 0 && !mf_name_part(d.registry)) {
+        $ret "ERR_PKG_001: bad registry name of " + alias;
+    }
+    $if (d.requirement.length > 0) {
+        $var: $list[Clause] none <- [];
+        $var: Requirement r <- Requirement { clauses: none, text: "" };
+        $if (!req_parse(d.requirement, &mut r)) {
+            $ret "ERR_PKG_004: bad version requirement of " + alias + ": " + d.requirement;
+        }
+    }
+    *out <- d;
+    $ret "";
+}
+
+$fn: mf_section(tree: &Tree, key: str, kind: str, m: &mut Manifest) -> str {
+    $var: int64 node <- tree_get(tree, 0, key);
+    $if (node < 0) {
+        $ret "";
+    }
+    $var: uint64 n <- node as uint64;
+    $if (tree.nodes[n].kind != JSON_BEGIN_OBJECT) {
+        $ret "ERR_PKG_001: " + key + " is not a map";
+    }
+    $var: uint64 i <- 0;
+    $while (i < tree.nodes[n].keys.len()) {
+        $var: Dependency d <- Dependency { alias: "", name: "", requirement: "", path: "", registry: "", kind: "" };
+        $var: str fault <- mf_dependency(tree, tree.nodes[n].keys[i], tree.nodes[n].items[i], kind, &mut d);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        $if (m.dependencies.len() >= MF_MAX_DEPENDENCIES) {
+            $ret "ERR_PKG_001: more than 256 dependencies";
+        }
+        m.dependencies.push(d);
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+$fn: mf_empty() -> Manifest {
+    $var: $list[Dependency] none <- [];
+    $ret Manifest { name: "", version: "", description: "", license: "", publishable: 1, dependencies: none };
+}
+
+$fn: mf_parse(src: &$list[uint8], m: &mut Manifest) -> str {
+    $var: $list[TreeNode] nodes <- [];
+    $var: Tree tree <- Tree { nodes: nodes };
+    $var: str fault <- tree_read(src, &mut tree);
+    $if (fault.length > 0) {
+        $ret "ERR_PKG_001: " + fault;
+    }
+    $if (tree.nodes[0].kind != JSON_BEGIN_OBJECT) {
+        $ret "ERR_PKG_001: the manifest is not a map";
+    }
+    $var: $list[str] top <- ["$package", "$dependencies", "$dev_dependencies", "$build_dependencies"];
+    fault <- mf_only(&tree, 0, &top, "the manifest");
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: int64 pkg <- tree_get(&tree, 0, "$package");
+    $if (pkg < 0 || tree.nodes[pkg as uint64].kind != JSON_BEGIN_OBJECT) {
+        $ret "ERR_PKG_001: $package is missing";
+    }
+    $var: uint64 p <- pkg as uint64;
+    $var: $list[str] keys <- ["$name", "$version", "$edition", "$authors", "$license", "$description", "$publish", "$readme", "$repository", "$homepage", "$documentation", "$keywords"];
+    fault <- mf_only(&tree, p, &keys, "$package");
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $if (!tree_string(&tree, p, "$name", &mut m.name) || !mf_name_ok(m.name) || mf_reserved(m.name)) {
+        $ret "ERR_PKG_001: $name is missing, malformed or reserved";
+    }
+    $var: Version v <- ver_zero();
+    $if (!tree_string(&tree, p, "$version", &mut m.version) || !ver_parse(m.version, &mut v)) {
+        $ret "ERR_PKG_004: $version is missing or no version";
+    }
+    $var: str edition <- "";
+    $if (!tree_string(&tree, p, "$edition", &mut edition)) {
+        $ret "ERR_PKG_001: $edition is missing";
+    }
+    $if (!(edition == "2026")) {
+        $ret "ERR_PKG_019: unsupported edition " + edition;
+    }
+    tree_string(&tree, p, "$description", &mut m.description);
+    tree_string(&tree, p, "$license", &mut m.license);
+    $var: int64 publish <- tree_get(&tree, p, "$publish");
+    $if (publish >= 0 && tree.nodes[publish as uint64].kind == JSON_FALSE) {
+        m.publishable <- 0;
+    }
+    fault <- mf_section(&tree, "$dependencies", "normal", m);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    fault <- mf_section(&tree, "$build_dependencies", "build", m);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $ret mf_section(&tree, "$dev_dependencies", "dev", m);
+}
+# reads the manifest of a project folder
+$fn: mf_load(folder: str, m: &mut Manifest) -> str {
+    $var: str path <- h_join(folder, "registrar.pkg.yml");
+    $var: $list[uint8] src <- [];
+    $if (h_read_file(path, MF_MAX_BYTES, &mut src) != H_READ_OK) {
+        $ret "ERR_PKG_001: cannot read " + path;
+    }
+    $ret mf_parse(&src, m);
+}
+
+# a text as a JSON string with its quotes
+$fn: json_quoted(s: str) -> str {
+    $var: $list[uint8] out <- [34];
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (c == 34 || c == 92) {
+            out.push(92);
+            out.push(c);
+        } $else $if (c < 32) {
+            h_push_str(&mut out, "\\u00");
+            $var: $list[uint8] one <- [c];
+            h_push_str(&mut out, h_hex(one.data, 1));
+        } $else {
+            out.push(c);
+        }
+        i <- i + 1;
+    }
+    out.push(34);
+    $ret h_str_range(&out, 0, out.len());
+}
+
+$export: $all;

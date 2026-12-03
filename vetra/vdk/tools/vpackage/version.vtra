@@ -1,0 +1,368 @@
+$lang: 6;
+# ============================================================================
+# version: Semantic Versioning 2.0.0 and the version requirements of docs/conventions/modules-and-package-manager.md Section 2.3
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+
+$const: uint64 VR_AT_LEAST <- 0;
+$const: uint64 VR_ABOVE <- 1;
+$const: uint64 VR_AT_MOST <- 2;
+$const: uint64 VR_BELOW <- 3;
+$const: uint64 VR_EXACT <- 4;
+
+$struct: Version {
+    uint64 major;
+    uint64 minor;
+    uint64 patch;
+    str pre;
+    str text;
+}
+
+$struct: Clause {
+    uint64 op;
+    Version bound;
+}
+
+$struct: Requirement {
+    $list[Clause] clauses;
+    str text;
+}
+
+$fn: ver_zero() -> Version {
+    $ret Version { major: 0, minor: 0, patch: 0, pre: "", text: "0.0.0" };
+}
+
+$fn: ver_number(s: str) -> int64 {
+    $if (s.length > 1 && s.byte_at(0) == 48) {
+        $ret 0 - 1;
+    }
+    $if (s.length > 9) {
+        $ret 0 - 1;
+    }
+    $ret h_parse_count(s);
+}
+
+# dot separated identifiers of letters, digits and hyphens; numbers carry no leading zero when numeric_rule is set
+$fn: ver_identifiers(s: str, numeric_rule: bool) -> bool {
+    $var: $list[str] parts <- h_split(s, 46);
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $var: str p <- parts[i];
+        $if (p.length == 0) {
+            $ret false;
+        }
+        $var: bool digits <- true;
+        $var: uint64 k <- 0;
+        $while (k < p.length) {
+            $var: uint8 c <- p.byte_at(k);
+            $var: bool digit <- c >= 48 && c <= 57;
+            $if (!(digit || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45)) {
+                $ret false;
+            }
+            digits <- digits && digit;
+            k <- k + 1;
+        }
+        $if (numeric_rule && digits && p.length > 1 && p.byte_at(0) == 48) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# reads "major.minor.patch[-pre][+build]"; with partial the minor and patch numbers may be left out. given receives the count of numbers.
+$fn: ver_read(s: str, partial: bool, out: &mut Version, given: &mut uint64) -> bool {
+    $if (s.length == 0 || s.length > 128) {
+        $ret false;
+    }
+    $var: str core <- s;
+    $var: int64 plus <- core.find("+");
+    $if (plus >= 0) {
+        $if (!ver_identifiers(core.slice(plus as uint64 + 1, core.length), false)) {
+            $ret false;
+        }
+        core <- core.slice(0, plus as uint64);
+    }
+    $var: str pre <- "";
+    $var: int64 dash <- core.find("-");
+    $if (dash >= 0) {
+        pre <- core.slice(dash as uint64 + 1, core.length);
+        $if (!ver_identifiers(pre, true)) {
+            $ret false;
+        }
+        core <- core.slice(0, dash as uint64);
+    }
+    $var: $list[str] n <- h_split(core, 46);
+    $if (n.len() > 3 || (n.len() < 3 && (!partial || pre.length > 0))) {
+        $ret false;
+    }
+    $var: $list[uint64] v <- [0, 0, 0];
+    $var: uint64 i <- 0;
+    $while (i < n.len()) {
+        $var: int64 x <- ver_number(n[i]);
+        $if (x < 0) {
+            $ret false;
+        }
+        v[i] <- x as uint64;
+        i <- i + 1;
+    }
+    $var: str text <- str_from_u64(v[0]) + "." + str_from_u64(v[1]) + "." + str_from_u64(v[2]);
+    $if (pre.length > 0) {
+        text <- text + "-" + pre;
+    }
+    *out <- Version { major: v[0], minor: v[1], patch: v[2], pre: pre, text: text };
+    *given <- n.len();
+    $ret true;
+}
+# a complete version; build metadata is dropped from the stored text
+$fn: ver_parse(s: str, out: &mut Version) -> bool {
+    $var: uint64 given <- 0;
+    $ret ver_read(s, false, out, &mut given);
+}
+
+$fn: ver_digits(s: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (c < 48 || c > 57) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret s.length > 0;
+}
+$fn: ver_compare_pre(a: str, b: str) -> int64 {
+    $if (a == b) {
+        $ret 0;
+    }
+    $if (a.length == 0) {
+        $ret 1;
+    }
+    $if (b.length == 0) {
+        $ret 0 - 1;
+    }
+    $var: $list[str] x <- h_split(a, 46);
+    $var: $list[str] y <- h_split(b, 46);
+    $var: uint64 i <- 0;
+    $while (i < x.len() && i < y.len()) {
+        $var: bool nx <- ver_digits(x[i]);
+        $var: bool ny <- ver_digits(y[i]);
+        $if (nx && ny) {
+            $if (x[i].length != y[i].length) {
+                $if (x[i].length < y[i].length) {
+                    $ret 0 - 1;
+                }
+                $ret 1;
+            }
+        }
+        $if (nx != ny) {
+            $if (nx) {
+                $ret 0 - 1;
+            }
+            $ret 1;
+        }
+        $var: int64 c <- str_cmp(x[i], y[i]);
+        $if (c != 0) {
+            $ret c;
+        }
+        i <- i + 1;
+    }
+    $if (x.len() < y.len()) {
+        $ret 0 - 1;
+    }
+    $if (x.len() > y.len()) {
+        $ret 1;
+    }
+    $ret 0;
+}
+$fn: ver_compare(a: Version, b: Version) -> int64 {
+    $if (a.major != b.major) {
+        $if (a.major < b.major) {
+            $ret 0 - 1;
+        }
+        $ret 1;
+    }
+    $if (a.minor != b.minor) {
+        $if (a.minor < b.minor) {
+            $ret 0 - 1;
+        }
+        $ret 1;
+    }
+    $if (a.patch != b.patch) {
+        $if (a.patch < b.patch) {
+            $ret 0 - 1;
+        }
+        $ret 1;
+    }
+    $ret ver_compare_pre(a.pre, b.pre);
+}
+# the compatibility class: "1" for 1.x.y, "0.3" for 0.3.y, "0.0.7" for 0.0.7
+$fn: ver_class(v: Version) -> str {
+    $if (v.major > 0) {
+        $ret str_from_u64(v.major);
+    }
+    $if (v.minor > 0) {
+        $ret "0." + str_from_u64(v.minor);
+    }
+    $ret "0.0." + str_from_u64(v.patch);
+}
+
+$fn: ver_made(major: uint64, minor: uint64, patch: uint64) -> Version {
+    $var: str text <- str_from_u64(major) + "." + str_from_u64(minor) + "." + str_from_u64(patch);
+    $ret Version { major: major, minor: minor, patch: patch, pre: "", text: text };
+}
+$fn: req_trim(s: str) -> str {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- s.length;
+    $while (a < b && s.byte_at(a) == 32) {
+        a <- a + 1;
+    }
+    $while (b > a && s.byte_at(b - 1) == 32) {
+        b <- b - 1;
+    }
+    $ret s.slice(a, b);
+}
+$fn: req_pair(out: &mut Requirement, low: Version, high: Version) -> void {
+    out.clauses.push(Clause { op: VR_AT_LEAST, bound: low });
+    out.clauses.push(Clause { op: VR_BELOW, bound: high });
+}
+$fn: req_clause(s: str, out: &mut Requirement) -> bool {
+    $var: str c <- req_trim(s);
+    $if (c.length == 0) {
+        $ret false;
+    }
+    $var: Version v <- ver_zero();
+    $var: uint64 given <- 0;
+    $if (c.ends_with(".*")) {
+        $if (!ver_read(c.slice(0, c.length - 2), true, &mut v, &mut given) || given > 2 || v.pre.length > 0) {
+            $ret false;
+        }
+        $if (given == 1) {
+            req_pair(out, v, ver_made(v.major + 1, 0, 0));
+        } $else {
+            req_pair(out, v, ver_made(v.major, v.minor + 1, 0));
+        }
+        $ret true;
+    }
+    $var: uint64 op <- 99;
+    $var: uint64 skip <- 0;
+    $if (c.starts_with(">=")) {
+        op <- VR_AT_LEAST;
+        skip <- 2;
+    } $else $if (c.starts_with("<=")) {
+        op <- VR_AT_MOST;
+        skip <- 2;
+    } $else $if (c.starts_with(">")) {
+        op <- VR_ABOVE;
+        skip <- 1;
+    } $else $if (c.starts_with("<")) {
+        op <- VR_BELOW;
+        skip <- 1;
+    } $else $if (c.starts_with("=")) {
+        op <- VR_EXACT;
+        skip <- 1;
+    }
+    $var: bool tilde <- c.starts_with("~");
+    $if (tilde || c.starts_with("^")) {
+        skip <- 1;
+    }
+    $if (!ver_read(req_trim(c.slice(skip, c.length)), true, &mut v, &mut given)) {
+        $ret false;
+    }
+    $if (op != 99) {
+        $if (op == VR_EXACT && given != 3) {
+            $ret false;
+        }
+        out.clauses.push(Clause { op: op, bound: v });
+        $ret true;
+    }
+    $if (tilde) {
+        $if (given == 1) {
+            req_pair(out, v, ver_made(v.major + 1, 0, 0));
+        } $else {
+            req_pair(out, v, ver_made(v.major, v.minor + 1, 0));
+        }
+        $ret true;
+    }
+    $if (v.major > 0 || given == 1) {
+        req_pair(out, v, ver_made(v.major + 1, 0, 0));
+    } $else $if (v.minor > 0 || given == 2) {
+        req_pair(out, v, ver_made(0, v.minor + 1, 0));
+    } $else {
+        out.clauses.push(Clause { op: VR_AT_LEAST, bound: v });
+        out.clauses.push(Clause { op: VR_BELOW, bound: ver_made(0, 0, v.patch + 1) });
+    }
+    $ret true;
+}
+# comma separated clauses that must all hold; "*" alone holds for every release
+$fn: req_parse(s: str, out: &mut Requirement) -> bool {
+    $var: $list[Clause] none <- [];
+    *out <- Requirement { clauses: none, text: req_trim(s) };
+    $if (out.text == "*") {
+        $ret true;
+    }
+    $if (s.length > 256) {
+        $ret false;
+    }
+    $var: $list[str] parts <- h_split(s, 44);
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (!req_clause(parts[i], out)) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# the lower bound that minimal version selection starts from; false when the requirement states none
+$fn: req_lower(r: &Requirement, out: &mut Version) -> bool {
+    $var: bool found <- false;
+    $var: uint64 i <- 0;
+    $while (i < r.clauses.len()) {
+        $var: Clause c <- r.clauses[i];
+        $if (c.op == VR_AT_LEAST || c.op == VR_ABOVE || c.op == VR_EXACT) {
+            $if (!found || ver_compare(c.bound, *out) > 0) {
+                *out <- c.bound;
+            }
+            found <- true;
+        }
+        i <- i + 1;
+    }
+    $ret found;
+}
+$fn: req_holds(c: Clause, v: Version) -> bool {
+    $var: int64 d <- ver_compare(v, c.bound);
+    $if (c.op == VR_AT_LEAST) {
+        $ret d >= 0;
+    }
+    $if (c.op == VR_ABOVE) {
+        $ret d > 0;
+    }
+    $if (c.op == VR_AT_MOST) {
+        $ret d <= 0;
+    }
+    $if (c.op == VR_BELOW) {
+        # a pre-release of the excluded version is excluded with it
+        $ret d < 0 && !(v.pre.length > 0 && c.bound.pre.length == 0 && v.major == c.bound.major && v.minor == c.bound.minor && v.patch == c.bound.patch);
+    }
+    $ret d == 0;
+}
+# a pre-release matches only when a clause names a pre-release of the same three numbers
+$fn: req_matches(r: &Requirement, v: Version) -> bool {
+    $var: bool named <- v.pre.length == 0;
+    $var: uint64 i <- 0;
+    $while (i < r.clauses.len()) {
+        $var: Clause c <- r.clauses[i];
+        $if (!req_holds(c, v)) {
+            $ret false;
+        }
+        $if (c.bound.pre.length > 0 && c.bound.major == v.major && c.bound.minor == v.minor && c.bound.patch == v.patch) {
+            named <- true;
+        }
+        i <- i + 1;
+    }
+    $ret named;
+}
+
+$export: $all;

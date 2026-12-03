@@ -1,259 +1,481 @@
 $lang: 6;
 # ============================================================================
-# VETRA PACKAGE MANAGER, MODULES, IMPORTS & EXPORTS ENGINE
-# File: vetra/vdk/tools/vpackage/vpackage.vtra
-# Specs:
-#   - docs/conventions/modules-and-package-manager.md
-#   - docs/conventions/imports-and-exports.md
+# vpackage: the command line of the package tool (vetra pkg). It works on local folders only: no network is used, no program of a package is
+# ever run, and a registry package is unpacked only after its signature and checksum hold.
+#   vpackage new <folder> [--name=<name>] [--lib]        init <folder> --name=<name>
+#   vpackage check [--publish]
+#   vpackage sync [--locked | --frozen]
+#   vpackage tree
+#   vpackage verify
+#   vpackage publish [--key=<hex> --signature=<hex>]    into the folder registry; without a signature it prints the text to sign and writes nothing
+# Options: --project=<folder>  --registry=[<name>=]<folder>  --trust=<file>  --verifier=<compiler>  --cache=<folder>
+# Exit: 0 done, 2 usage, 3 manifest, resolution or lock, 8 registry, signature, checksum or archive.
+# Built with --profile=release (see tool_support/digest.vtra).
 # ============================================================================
 
-$const: uint32 PKG_REGISTRAR_NS_MIN <- 4;
-$const: uint32 PKG_REGISTRAR_NS_MAX <- 16777214;
-$const: uint32 PKG_EXAMPLE_NS       <- 16777215;
+$import: ../tool_support/host_io::*;
+$import: ../tool_support/digest::*;
+$import: ../var/archive::*;
+$import: ./version::*;
+$import: ./manifest::*;
+$import: ./registry::*;
+$import: ./resolve::*;
 
-@error_band("E14800..E14819")
-$enum: PackageError : uint16 {
-    OK                        = 0,
-    ERR_PKG_INVALID_SEMVER    = 14800,
-    ERR_PKG_NS_OUT_OF_RANGE   = 14801,
-    ERR_PKG_DEP_CYCLE         = 14802,
-    ERR_PKG_UNRESOLVED_DEP    = 14803,
-    ERR_PKG_VISIBILITY_DENIED = 14804,
-    ERR_PKG_DUPLICATE_EXPORT  = 14805,
-    ERR_PKG_MANIFEST_INVALID  = 14806
+$struct: Options {
+    str project;
+    str cache;
+    str trust;
+    str verifier;
+    str name;
+    str key;
+    str signature;
+    $list[str] registries;
+    $list[str] words;
+    uint64 locked;
+    uint64 library;
+    uint64 publishing;
 }
 
-$struct: SemVer {
-    uint32 major;
-    uint32 minor;
-    uint32 patch;
+$fn: vp_fail(fault: str) -> int64 {
+    h_err("vpackage: " + fault + "\n");
+    $if (fault.starts_with("ERR_PKG_008") || fault.starts_with("ERR_PKG_009") || fault.starts_with("ERR_PKG_010") || fault.starts_with("ERR_CLI_ARCHIVE") || fault.starts_with("ERR_CLI_REGISTRY")) {
+        $ret 8;
+    }
+    $ret 3;
+}
+$fn: vp_usage(why: str) -> int64 {
+    $if (why.length > 0) {
+        h_err("vpackage: " + why + "\n");
+    }
+    h_err("usage: vpackage new|init|check|sync|tree|verify|publish [--project=F] [--registry=[N=]F] [--trust=F] [--verifier=COMPILER] [--cache=F] [--locked|--frozen] [--name=N] [--lib] [--publish] [--key=HEX --signature=HEX]\n");
+    $ret 2;
 }
 
-$impl: SemVer {
-    $fn: new(major: uint32, minor: uint32, patch: uint32) -> SemVer {
-        $ret SemVer { major: major, minor: minor, patch: patch };
+$fn: vp_value(a: str, flag: str, out: &mut str) -> bool {
+    $if (!a.starts_with(flag)) {
+        $ret false;
     }
-
-    $mtd: compare(other: &SemVer) -> int8 {
-        $if ($cslf.major < other.major) { $ret -1; }
-        $if ($cslf.major > other.major) { $ret 1; }
-        $if ($cslf.minor < other.minor) { $ret -1; }
-        $if ($cslf.minor > other.minor) { $ret 1; }
-        $if ($cslf.patch < other.patch) { $ret -1; }
-        $if ($cslf.patch > other.patch) { $ret 1; }
-        $ret 0;
-    }
-
-    $mtd: satisfies_caret(req: &SemVer) -> bool {
-        $if ($cslf.compare(req) < 0) { $ret false; }
-        $if (req.major > 0) { $ret $cslf.major == req.major; }
-        $if (req.minor > 0) { $ret $cslf.major == 0 && $cslf.minor == req.minor; }
-        $ret $cslf.major == 0 && $cslf.minor == 0 && $cslf.patch == req.patch;
-    }
-
-    $mtd: satisfies_tilde(req: &SemVer) -> bool {
-        $if ($cslf.compare(req) < 0) { $ret false; }
-        $ret $cslf.major == req.major && $cslf.minor == req.minor;
-    }
+    *out <- a.slice(flag.length, a.length);
+    $ret true;
 }
 
-$struct: RegistrarManifest {
-    uint64 name_hash;
-    SemVer version;
-    uint32 lang_version;
-    uint32 error_ns24;
-    bool   deterministic_sha256;
-    bool   no_os;
-    uint8  vmem_tier;
-    bool   is_example;
+$fn: vp_options(args: &$list[str], o: &mut Options) -> str {
+    $var: uint64 i <- 1;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        i <- i + 1;
+        $if (vp_value(a, "--project=", &mut v)) {
+            o.project <- v;
+        } $else $if (vp_value(a, "--cache=", &mut v)) {
+            o.cache <- v;
+        } $else $if (vp_value(a, "--trust=", &mut v)) {
+            o.trust <- v;
+        } $else $if (vp_value(a, "--verifier=", &mut v)) {
+            o.verifier <- v;
+        } $else $if (vp_value(a, "--name=", &mut v)) {
+            o.name <- v;
+        } $else $if (vp_value(a, "--key=", &mut v)) {
+            o.key <- v;
+        } $else $if (vp_value(a, "--signature=", &mut v)) {
+            o.signature <- v;
+        } $else $if (vp_value(a, "--registry=", &mut v)) {
+            o.registries.push(v);
+        } $else $if (a == "--locked" || a == "--frozen" || a == "--frozen-lockfile") {
+            o.locked <- 1;
+        } $else $if (a == "--offline") {
+            # nothing here ever uses a network
+            $continue;
+        } $else $if (a == "--lib") {
+            o.library <- 1;
+        } $else $if (a == "--publish") {
+            o.publishing <- 1;
+        } $else $if (a.starts_with("-")) {
+            $ret "unknown option " + a;
+        } $else {
+            o.words.push(a);
+        }
+    }
+    $ret "";
 }
 
-$impl: RegistrarManifest {
-    $fn: new(name_hash: uint64, ver: SemVer, error_ns24: uint32, is_example: bool) -> Result[RegistrarManifest, PackageError] {
-        $if (is_example) {
-            $if (error_ns24 != PKG_EXAMPLE_NS) {
-                $ret Result[RegistrarManifest, PackageError]::Err(PackageError::ERR_PKG_NS_OUT_OF_RANGE);
+$fn: vp_registries(o: &Options, res: &mut Resolution) -> str {
+    $var: uint64 i <- 0;
+    $while (i < o.registries.len()) {
+        $var: str spec <- o.registries[i];
+        i <- i + 1;
+        $if (spec.contains("://")) {
+            $ret "ERR_CLI_REGISTRY_UNREACHABLE: only folder registries are read; this tool uses no network";
+        }
+        $var: str name <- "default";
+        $var: str folder <- spec;
+        $var: int64 eq <- spec.find("=");
+        $if (eq >= 0) {
+            name <- spec.slice(0, eq as uint64);
+            folder <- spec.slice(eq as uint64 + 1, spec.length);
+        }
+        $if (!mf_name_part(name) || folder.length == 0 || rs_registry_folder(res, name).length > 0) {
+            $ret "ERR_PKG_003: bad or repeated registry " + spec;
+        }
+        res.registries.push(Registry { name: name, folder: folder });
+    }
+    $ret "";
+}
+
+$fn: vp_scaffold(folder: str, name: str, library: uint64) -> str {
+    $if (!mf_name_part(name) || mf_reserved(name)) {
+        $ret "ERR_CLI_PACKAGE_NAME_INVALID: " + name;
+    }
+    $if (h_stat(h_join(folder, "registrar.pkg.yml")).kind != H_MISSING) {
+        $ret "ERR_CLI_NEW_TARGET_EXISTS: " + folder + " holds a manifest already";
+    }
+    $if (!h_mkdir_all(h_join(folder, "src"))) {
+        $ret "ERR_CLI_NEW_TARGET_EXISTS: cannot make " + folder;
+    }
+    $var: str manifest <- "{\n  \"$package\": {\n    \"$name\": " + json_quoted(name) + ",\n    \"$version\": \"0.1.0\",\n    \"$edition\": \"2026\"\n  },\n  \"$dependencies\": {}\n}\n";
+    $var: str source <- "$lang: 6;\n$fn: main(argc: int64, argv: ptr) -> int64 {\n    $ret 0;\n}\n";
+    $var: str file <- "src/main.vtra";
+    $if (library == 1) {
+        source <- "$lang: 6;\n$pub $fn: answer() -> int64 {\n    $ret 0;\n}\n";
+        file <- "src/lib.vtra";
+    }
+    $if (!h_write_new(h_join(folder, "registrar.pkg.yml"), manifest.data, manifest.length, 420)) {
+        $ret "ERR_CLI_NEW_TARGET_EXISTS: cannot create the manifest";
+    }
+    $if (h_stat(h_join(folder, file)).kind == H_MISSING && !h_write_new(h_join(folder, file), source.data, source.length, 420)) {
+        $ret "cannot create " + file;
+    }
+    $if (h_stat(h_join(folder, ".gitignore")).kind == H_MISSING) {
+        $var: str ignore <- "target/\n";
+        h_write_new(h_join(folder, ".gitignore"), ignore.data, ignore.length, 420);
+    }
+    $ret "";
+}
+
+$fn: vp_publish_rules(m: &Manifest) -> str {
+    $if (m.publishable == 0) {
+        $ret "ERR_PKG_016: $publish is false";
+    }
+    $if (m.description.length == 0 || m.description.length > 300 || m.license.length == 0) {
+        $ret "ERR_PKG_016: publishing needs $description (1 to 300 bytes) and $license";
+    }
+    $var: uint64 i <- 0;
+    $while (i < m.dependencies.len()) {
+        $var: Dependency d <- m.dependencies[i];
+        i <- i + 1;
+        $if (!(d.kind == "dev") && (d.requirement.length == 0 || d.requirement == "*")) {
+            $ret "ERR_PKG_016: the dependency " + d.alias + " needs a version requirement other than *";
+        }
+    }
+    $ret "";
+}
+
+$fn: vp_lock_path(o: &Options) -> str {
+    $ret h_join(o.project, "pkg.lock");
+}
+
+$fn: vp_sync(o: &Options) -> str {
+    $var: Manifest m <- mf_empty();
+    $var: str fault <- mf_load(o.project, &mut m);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: Resolution res <- rs_new();
+    fault <- vp_registries(o, &mut res);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: $list[uint8] old <- [];
+    $var: bool had <- h_stat(vp_lock_path(o)).kind != H_MISSING;
+    $if (had) {
+        $if (h_read_file(vp_lock_path(o), RG_MAX_INDEX, &mut old) != H_READ_OK) {
+            $ret "ERR_PKG_027: cannot read pkg.lock";
+        }
+        fault <- rs_read_lock(&old, &mut res.locked);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+    } $else {
+        $if (o.locked == 1) {
+            $ret "ERR_PKG_007: --locked and there is no pkg.lock";
+        }
+    }
+    fault <- rs_resolve(&mut res, o.project, &m);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: str text <- rs_lock_text(&res);
+    $var: bool same <- had && old.len() == text.length && h_str_range(&old, 0, old.len()) == text;
+    $if (o.locked == 1 && !same) {
+        $ret "ERR_PKG_007: pkg.lock would change";
+    }
+    $if (!h_mkdir_all(o.cache)) {
+        $ret "cannot make the cache folder " + o.cache;
+    }
+    $var: $list[str] keys <- [];
+    $if (o.trust.length > 0) {
+        fault <- rg_load_trust(o.trust, &mut keys);
+        $if (fault.length > 0) {
+            $ret "ERR_PKG_010: " + fault;
+        }
+    }
+    $var: Trust trust <- Trust { verifier: o.verifier, keys: keys, scratch: h_join(o.cache, "work") };
+    $var: uint64 i <- 0;
+    $var: uint64 count <- 0;
+    $while (i < res.packages.len()) {
+        $var: Package p <- res.packages[i];
+        i <- i + 1;
+        $if (p.live == 0) {
+            $continue;
+        }
+        count <- count + 1;
+        $if (p.local == 0) {
+            fault <- rs_fetch(&res, &p, &trust, o.cache);
+            $if (fault.length > 0) {
+                $ret fault;
+            }
+        }
+    }
+    $if (!same) {
+        $var: $list[uint8] bytes <- h_bytes(text);
+        $if (!h_write_atomic(vp_lock_path(o), &bytes, 420)) {
+            $ret "cannot write pkg.lock";
+        }
+    }
+    h_out("vpackage: " + str_from_u64(count) + " packages in the build list\n");
+    $ret "";
+}
+
+$fn: vp_locked(o: &Options, locked: &mut $list[Locked]) -> str {
+    $var: $list[uint8] text <- [];
+    $if (h_read_file(vp_lock_path(o), RG_MAX_INDEX, &mut text) != H_READ_OK) {
+        $ret "ERR_PKG_007: there is no readable pkg.lock (run sync)";
+    }
+    $ret rs_read_lock(&text, locked);
+}
+
+$fn: vp_tree(o: &Options) -> str {
+    $var: $list[Locked] locked <- [];
+    $var: str fault <- vp_locked(o, &mut locked);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: uint64 i <- 0;
+    $while (i < locked.len()) {
+        h_out(locked[i].name + " " + locked[i].version + " (" + locked[i].source + ")\n");
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+$fn: vp_verify(o: &Options) -> str {
+    $var: $list[Locked] locked <- [];
+    $var: str fault <- vp_locked(o, &mut locked);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: uint64 i <- 0;
+    $while (i < locked.len()) {
+        $var: Locked l <- locked[i];
+        i <- i + 1;
+        $if (l.source.starts_with("path+")) {
+            $var: str hash <- "";
+            fault <- rs_tree_hash(h_join(o.project, l.source.slice(5, l.source.length)), &mut hash);
+            $if (fault.length > 0) {
+                $ret fault;
+            }
+            $if (!digest_same(hash, l.checksum)) {
+                $ret "ERR_PKG_008: the folder of " + l.name + " changed since the lock";
             }
         } $else {
-            $if (error_ns24 < PKG_REGISTRAR_NS_MIN || error_ns24 > PKG_REGISTRAR_NS_MAX) {
-                $ret Result[RegistrarManifest, PackageError]::Err(PackageError::ERR_PKG_NS_OUT_OF_RANGE);
+            $var: str base <- h_join(o.cache, rs_cache_name(l.name, l.version));
+            $var: $list[uint8] archive <- [];
+            $if (h_read_file(base + ".vpkg", RG_MAX_ARCHIVE, &mut archive) != H_READ_OK) {
+                $ret "ERR_PKG_009: " + l.name + " " + l.version + " is not in the cache (run sync)";
+            }
+            $if (!digest_same("sha256:" + digest_sha256(&archive), l.checksum) || !rs_folder_matches(base, &archive)) {
+                $ret "ERR_PKG_008: the cached " + l.name + " " + l.version + " differs from the lock";
             }
         }
-        $ret Result[RegistrarManifest, PackageError]::Ok(RegistrarManifest {
-            name_hash: name_hash,
-            version: ver,
-            lang_version: 6,
-            error_ns24: error_ns24,
-            deterministic_sha256: true,
-            no_os: false,
-            vmem_tier: 2,
-            is_example: is_example
-        });
     }
-
-    # Dynamic MSB 0x82 package word
-    $mtd: pack_0x82_word64(pkg_idx: uint32) -> uint64 {
-        $var: uint32 hdr <- ((($cslf.vmem_tier as uint32) & 0x0F) <&s 12) | 0x001;
-        $ret 0x8200000000000000 | (((hdr & 0x00FFFFFF) as uint64) <&s 32) | (pkg_idx as uint64);
-    }
+    h_out("vpackage: " + str_from_u64(locked.len()) + " packages verified against pkg.lock\n");
+    $ret "";
 }
 
-$struct: DepEdge {
-    uint32 from_pkg;
-    uint32 to_pkg;
-}
-
-$struct: DepGraph {
-    uint32        node_count;
-    $list[DepEdge] edges;
-}
-
-$impl: DepGraph {
-    $fn: new(node_count: uint32) -> DepGraph {
-        $ret DepGraph { node_count: node_count, edges: [] };
-    }
-
-    $mtd: add_dep(from_pkg: uint32, to_pkg: uint32) -> Result[bool, PackageError] {
-        $if (from_pkg == to_pkg) {
-            $ret Result[bool, PackageError]::Err(PackageError::ERR_PKG_DEP_CYCLE);
+$fn: vp_record_line(m: &Manifest, checksum: str, deps: &$list[Dependency], key: str, signature: str) -> str {
+    $var: $list[uint8] out <- [];
+    h_push_str(&mut out, "{\"name\":" + json_quoted(m.name) + ",\"vers\":" + json_quoted(m.version) + ",\"deps\":[");
+    $var: uint64 i <- 0;
+    $while (i < deps.len()) {
+        $var: Dependency d <- deps[i];
+        $if (i > 0) {
+            h_push_str(&mut out, ",");
         }
-        $cslf.edges.push(DepEdge { from_pkg: from_pkg, to_pkg: to_pkg });
-        $ret Result[bool, PackageError]::Ok(true);
-    }
-
-    $mtd: topo_sort() -> Result[$list[uint32], PackageError] {
-        $var: $list[uint32] indeg <- [];
-        $var: uint32 i <- 0;
-        $while (i < $cslf.node_count) { indeg.push(0); i <- i + 1; }
-        $var: uint64 ei <- 0;
-        $while (ei < $cslf.edges.len()) {
-            $var: uint32 dst <- $cslf.edges[ei].to_pkg;
-            $if (dst < $cslf.node_count) { indeg[dst as uint64] <- indeg[dst as uint64] + 1; }
-            ei <- ei + 1;
+        h_push_str(&mut out, "{\"name\":" + json_quoted(d.alias) + ",\"package\":" + json_quoted(d.name) + ",\"req\":" + json_quoted(d.requirement) + ",\"kind\":" + json_quoted(d.kind));
+        $if (d.registry.length > 0) {
+            h_push_str(&mut out, ",\"registry\":" + json_quoted(d.registry));
         }
-        $var: $list[uint32] order <- [];
-        $var: $list[bool] done <- [];
-        i <- 0;
-        $while (i < $cslf.node_count) { done.push(false); i <- i + 1; }
-        $var: uint32 step <- 0;
-        $while (step < $cslf.node_count) {
-            $var: bool picked <- false;
-            $var: uint32 u <- 0;
-            $while (u < $cslf.node_count) {
-                $if (!done[u as uint64] && indeg[u as uint64] == 0) {
-                    done[u as uint64] <- true;
-                    order.push(u);
-                    $var: uint64 k <- 0;
-                    $while (k < $cslf.edges.len()) {
-                        $if ($cslf.edges[k].from_pkg == u) {
-                            $var: uint32 v <- $cslf.edges[k].to_pkg;
-                            $if (indeg[v as uint64] > 0) { indeg[v as uint64] <- indeg[v as uint64] - 1; }
-                        }
-                        k <- k + 1;
-                    }
-                    picked <- true;
-                    $brk;
-                }
-                u <- u + 1;
+        h_push_str(&mut out, "}");
+        i <- i + 1;
+    }
+    h_push_str(&mut out, "],\"cksum\":" + json_quoted(checksum) + ",\"features\":{},\"yanked\":false,\"v\":1,\"key\":" + json_quoted(key) + ",\"sig\":" + json_quoted(signature) + "}\n");
+    $ret h_str_range(&out, 0, out.len());
+}
+
+$fn: vp_publish(o: &Options) -> str {
+    $var: Manifest m <- mf_empty();
+    $var: str fault <- mf_load(o.project, &mut m);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    fault <- vp_publish_rules(&m);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: Resolution res <- rs_new();
+    fault <- vp_registries(o, &mut res);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: str folder <- rs_registry_folder(&res, "default");
+    $if (folder.length == 0) {
+        $ret "ERR_PKG_009: publishing needs --registry=<folder>";
+    }
+    $var: $list[str] excludes <- rs_excluded();
+    $var: $list[uint8] archive <- [];
+    fault <- var_pack_tree(o.project, &excludes, &mut archive);
+    $if (fault.length > 0) {
+        $ret "ERR_PKG_016: " + fault;
+    }
+    $if (archive.len() > RG_MAX_ARCHIVE) {
+        $ret "ERR_PKG_016: the archive is over 50 MiB";
+    }
+    $var: str checksum <- "sha256:" + digest_sha256(&archive);
+    $var: $list[Dependency] deps <- [];
+    $var: uint64 i <- 0;
+    $while (i < m.dependencies.len()) {
+        $if (!(m.dependencies[i].kind == "dev")) {
+            deps.push(m.dependencies[i]);
+        }
+        i <- i + 1;
+    }
+    $var: str message <- rg_signed_message(rg_canonical(m.name, m.version, checksum, &deps));
+    $var: $list[Record] records <- [];
+    $var: str index <- rg_index_path(folder, m.name);
+    $if (h_stat(index).kind != H_MISSING) {
+        fault <- rg_load(folder, m.name, &mut records);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+    }
+    $var: Version v <- ver_zero();
+    ver_parse(m.version, &mut v);
+    $if (!(v.text == m.version)) {
+        $ret "ERR_PKG_016: a published version carries no build metadata";
+    }
+    i <- 0;
+    $while (i < records.len()) {
+        $if (ver_compare(records[i].version, v) == 0) {
+            $ret "ERR_PKG_016: " + m.name + " " + m.version + " is published already; a version is never replaced";
+        }
+        i <- i + 1;
+    }
+    $if (o.signature.length == 0) {
+        h_out("archive " + checksum + "\nsign this text (Ed25519): " + message + "\nin hexadecimal: " + h_hex(message.data, message.length) + "\nnothing was written\n");
+        $ret "";
+    }
+    $var: $list[str] keys <- [o.key];
+    $var: Trust trust <- Trust { verifier: o.verifier, keys: keys, scratch: h_join(folder, "work") };
+    $if (!h_mkdir_all(folder)) {
+        $ret "cannot make the registry folder";
+    }
+    $if (!rg_verify(&trust, o.key, message, o.signature)) {
+        $ret "ERR_PKG_010: the signature does not verify (or no --verifier was named); nothing was written";
+    }
+    $var: str target <- rg_archive_path(folder, m.name, m.version);
+    $if (!h_mkdir_all(h_parent(target)) || !h_mkdir_all(h_parent(index))) {
+        $ret "cannot make the registry folders";
+    }
+    $if (!h_write_new(target, archive.data, archive.len(), 420)) {
+        $ret "ERR_PKG_016: the archive of this version exists already";
+    }
+    $var: $list[uint8] text <- [];
+    $if (h_stat(index).kind != H_MISSING && h_read_file(index, RG_MAX_INDEX, &mut text) != H_READ_OK) {
+        $ret "cannot read the index";
+    }
+    $if (text.len() > 0 && text[text.len() - 1] != 10) {
+        text.push(10);
+    }
+    h_push_str(&mut text, vp_record_line(&m, checksum, &deps, o.key, o.signature));
+    $if (!h_write_atomic(index, &text, 420)) {
+        h_unlink(target);
+        $ret "cannot write the index";
+    }
+    h_out("published " + m.name + " " + m.version + " " + checksum + "\n");
+    $ret "";
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] args <- h_args(argc, argv);
+    $var: $list[str] registries <- [];
+    $var: $list[str] words <- [];
+    $var: Options o <- Options { project: ".", cache: "", trust: "", verifier: h_env(argc, argv, "VETRA_VERIFIER"), name: "", key: "", signature: "", registries: registries, words: words, locked: 0, library: 0, publishing: 0 };
+    $var: str fault <- vp_options(&args, &mut o);
+    $if (fault.length > 0) {
+        $ret vp_usage(fault);
+    }
+    $if (o.words.len() == 0) {
+        $ret vp_usage("");
+    }
+    $var: str command <- o.words[0];
+    $if (o.cache.length == 0) {
+        o.cache <- h_join(o.project, "target/packages");
+    }
+    $if (command == "new" || command == "init") {
+        $if (o.words.len() != 2) {
+            $ret vp_usage("new and init take one folder");
+        }
+        $var: str folder <- o.words[1];
+        $var: str name <- o.name;
+        $if (name.length == 0) {
+            $if (command == "init") {
+                $ret vp_usage("init needs --name=<name>");
             }
-            $if (!picked) {
-                $ret Result[$list[uint32], PackageError]::Err(PackageError::ERR_PKG_DEP_CYCLE);
-            }
-            step <- step + 1;
+            $var: $list[str] parts <- h_split(folder, 47);
+            name <- parts[parts.len() - 1];
         }
-        $ret Result[$list[uint32], PackageError]::Ok(order);
-    }
-}
-
-$enum: ImportExecClass : uint8 {
-    Compute  = 0,
-    Async    = 1,
-    SyncGate = 2
-}
-
-$enum: VisibilityKind : uint8 {
-    Private = 0,
-    Package = 1,
-    Public  = 2
-}
-
-$struct: ImportBinding {
-    uint64          symbol_hash;
-    uint32          import_ord;
-    ImportExecClass exec_class;
-    VisibilityKind  visibility;
-    bool            translated;
-}
-
-$impl: ImportBinding {
-    $mtd: pack_0x83_word64() -> uint64 {
-        $var: uint32 hdr <- ((($cslf.exec_class as uint32) & 0x03) <&s 16)
-            | ((($cslf.visibility as uint32) & 0x03) <&s 12)
-            | ((($cslf.translated as uint32) & 0x01) <&s 8);
-        $ret 0x8300000000000000 | (((hdr & 0x00FFFFFF) as uint64) <&s 32) | ($cslf.import_ord as uint64);
-    }
-}
-
-$struct: ImportExportResolver {
-    $list[ImportBinding] imports;
-    $list[uint64]        export_hashes;
-}
-
-$impl: ImportExportResolver {
-    $fn: new() -> ImportExportResolver {
-        $ret ImportExportResolver { imports: [], export_hashes: [] };
-    }
-
-    $mtd: add_import(sym_hash: uint64, exec_class: ImportExecClass, vis: VisibilityKind, translated: bool) -> Result[uint64, PackageError] {
-        $if (vis == VisibilityKind::Private) {
-            $ret Result[uint64, PackageError]::Err(PackageError::ERR_PKG_VISIBILITY_DENIED);
+        fault <- vp_scaffold(folder, name, o.library);
+        $if (fault.length > 0) {
+            h_err("vpackage: " + fault + "\n");
+            $ret 2;
         }
-        $var: uint32 ord <- ($cslf.imports.len() + 1) as uint32;
-        $var: ImportBinding ib <- ImportBinding {
-            symbol_hash: sym_hash,
-            import_ord: ord,
-            exec_class: exec_class,
-            visibility: vis,
-            translated: translated
-        };
-        $cslf.imports.push(ib);
-        $ret Result[uint64, PackageError]::Ok(ib.pack_0x83_word64());
+        $ret 0;
     }
-
-    $mtd: add_export(sym_hash: uint64) -> Result[uint64, PackageError] {
-        $var: uint64 i <- 0;
-        $while (i < $cslf.export_hashes.len()) {
-            $if ($cslf.export_hashes[i] == sym_hash) {
-                $ret Result[uint64, PackageError]::Err(PackageError::ERR_PKG_DUPLICATE_EXPORT);
-            }
-            i <- i + 1;
+    $if (o.words.len() != 1) {
+        $ret vp_usage("unexpected " + o.words[1]);
+    }
+    $if (command == "check") {
+        $var: Manifest m <- mf_empty();
+        fault <- mf_load(o.project, &mut m);
+        $if (fault.length == 0 && o.publishing == 1) {
+            fault <- vp_publish_rules(&m);
         }
-        $cslf.export_hashes.push(sym_hash);
-        $var: uint32 uid <- $cslf.export_hashes.len() as uint32;
-        $ret Result[uint64, PackageError]::Ok(0x8400000000000000 | (uid as uint64));
+        $if (fault.length == 0) {
+            h_out(m.name + " " + m.version + ", " + str_from_u64(m.dependencies.len()) + " dependencies\n");
+        }
+    } $else $if (command == "sync") {
+        fault <- vp_sync(&o);
+    } $else $if (command == "tree") {
+        fault <- vp_tree(&o);
+    } $else $if (command == "verify") {
+        fault <- vp_verify(&o);
+    } $else $if (command == "publish") {
+        fault <- vp_publish(&o);
+    } $else {
+        $ret vp_usage("the command " + command + " is not built");
     }
+    $if (fault.length > 0) {
+        $ret vp_fail(fault);
+    }
+    $ret 0;
 }
-
-$fn: vpackage_smoke_test() -> bool {
-    $var: SemVer v1 <- SemVer::new(1, 2, 0);
-    $var: SemVer v2 <- SemVer::new(1, 4, 3);
-    $if (!v2.satisfies_caret(&v1) || v2.satisfies_tilde(&v1)) { $ret false; }
-    $if (RegistrarManifest::new(101, v1, 2, false).is_ok()) { $ret false; }
-    $var: RegistrarManifest rm <- RegistrarManifest::new(101, v1, 42, false).unwrap();
-    $if ((rm.pack_0x82_word64(1) >&s 56) != 0x82) { $ret false; }
-
-    $var: DepGraph dg <- DepGraph::new(3);
-    dg.add_dep(0, 1);
-    dg.add_dep(1, 2);
-    $var: $list[uint32] ord <- dg.topo_sort().unwrap();
-    $if (ord.len() != 3 || ord[0] != 0 || ord[2] != 2) { $ret false; }
-
-    $var: ImportExportResolver res <- ImportExportResolver::new();
-    $if (res.add_import(999, ImportExecClass::Async, VisibilityKind::Private, false).is_ok()) { $ret false; }
-    $var: uint64 w83 <- res.add_import(999, ImportExecClass::Async, VisibilityKind::Public, true).unwrap();
-    $var: uint64 w84 <- res.add_export(888).unwrap();
-    $ret ((w83 >&s 56) == 0x83) && ((w84 >&s 56) == 0x84);
-}
-
-$export: $all;
-
