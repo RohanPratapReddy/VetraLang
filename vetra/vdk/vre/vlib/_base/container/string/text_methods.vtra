@@ -1,0 +1,663 @@
+$lang: 6;
+# ============================================================================
+# Text methods on VetraStr beyond the core dtype surface: classification,
+# case styling, justification, splitting, trimming, translation and layout.
+# Character classes follow the tables of ./string.
+# ============================================================================
+$import: ./string;
+
+$fn: text_from_scalars(codes: &$list[uint32]) -> VetraStr {
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 i <- 0;
+    $while (i < codes.len()) {
+        $var: $list[uint8] enc <- char32_encode_utf8(codes[i]);
+        $var: uint64 j <- 0;
+        $while (j < enc.len()) { out.push(enc[j]); j <- j + 1; }
+        i <- i + 1;
+    }
+    $ret VetraStr::from_validated_bytes(out, true);
+}
+$fn: _text_scalar_bytes(out: &mut $list[uint8], code: uint32) -> void {
+    $var: $list[uint8] enc <- char32_encode_utf8(code);
+    $var: uint64 j <- 0;
+    $while (j < enc.len()) { out.push(enc[j]); j <- j + 1; }
+}
+$fn: _text_scalars(s: &VetraStr) -> $list[uint32] { $ret s.chars(); }
+$fn: _text_part(codes: &$list[uint32], from: uint64, to: uint64) -> VetraStr {
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 i <- from;
+    $while (i < to && i < codes.len()) { _text_scalar_bytes(&mut out, codes[i]); i <- i + 1; }
+    $ret VetraStr::from_validated_bytes(out, true);
+}
+$fn: _text_is_cased(c: uint32) -> bool { $ret char32_is_uppercase(c) || char32_is_lowercase(c); }
+$fn: _text_push_all(out: &mut $list[uint32], more: &$list[uint32]) -> void {
+    $var: uint64 j <- 0;
+    $while (j < more.len()) { out.push(more[j]); j <- j + 1; }
+}
+
+# ---------------------------------------------------------------- case styling
+$fn: text_capitalize(s: &VetraStr) -> VetraStr {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: $list[uint32] out <- $list[uint32]::new();
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $var: $list[uint32] m <- $list[uint32]::new();
+        $if (i == 0) { m <- char32_to_uppercase_full(cs[i]); } $else { m <- char32_to_lowercase_full(cs[i]); }
+        _text_push_all(&mut out, &m);
+        i <- i + 1;
+    }
+    $ret text_from_scalars(&out);
+}
+# upper case after every uncased character, lower case after a cased one
+$fn: text_title(s: &VetraStr) -> VetraStr {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: $list[uint32] out <- $list[uint32]::new();
+    $var: bool inside <- false;
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $var: $list[uint32] m <- $list[uint32]::new();
+        $if (inside) { m <- char32_to_lowercase_full(cs[i]); } $else { m <- char32_to_uppercase_full(cs[i]); }
+        _text_push_all(&mut out, &m);
+        inside <- _text_is_cased(cs[i]);
+        i <- i + 1;
+    }
+    $ret text_from_scalars(&out);
+}
+$fn: text_swap_case(s: &VetraStr) -> VetraStr {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: $list[uint32] out <- $list[uint32]::new();
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $var: $list[uint32] m <- $list[uint32]::new();
+        $if (char32_is_uppercase(cs[i])) { m <- char32_to_lowercase_full(cs[i]); }
+        $else $if (char32_is_lowercase(cs[i])) { m <- char32_to_uppercase_full(cs[i]); }
+        $else { m.push(cs[i]); }
+        _text_push_all(&mut out, &m);
+        i <- i + 1;
+    }
+    $ret text_from_scalars(&out);
+}
+
+# ---------------------------------------------------------------- classification
+$fn: _text_every(s: &VetraStr, class_id: uint8) -> bool {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $if (cs.len() == 0) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $var: uint32 c <- cs[i];
+        $var: bool ok <- false;
+        $if (class_id == 0) { ok <- char32_is_alphabetic(c); }
+        $else $if (class_id == 1) { ok <- char32_is_ascii_digit(c); }
+        $else $if (class_id == 2) { ok <- char32_is_numeric(c); }
+        $else $if (class_id == 3) { ok <- char32_is_alphanumeric(c); }
+        $else $if (class_id == 4) { ok <- char32_is_whitespace(c); }
+        $else $if (class_id == 5) { ok <- !char32_is_control(c) && (c == 32 || !char32_is_whitespace(c)); }
+        $else { ok <- c < 128; }
+        $if (!ok) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: text_is_alpha(s: &VetraStr) -> bool { $ret _text_every(s, 0); }
+$fn: text_is_decimal_digits(s: &VetraStr) -> bool { $ret _text_every(s, 1); }
+$fn: text_is_numeric(s: &VetraStr) -> bool { $ret _text_every(s, 2); }
+$fn: text_is_alnum(s: &VetraStr) -> bool { $ret _text_every(s, 3); }
+$fn: text_is_space(s: &VetraStr) -> bool { $ret _text_every(s, 4); }
+$fn: text_is_printable(s: &VetraStr) -> bool { $ret s.len() == 0 || _text_every(s, 5); }
+$fn: text_is_ascii(s: &VetraStr) -> bool { $ret s.len() == 0 || _text_every(s, 6); }
+$fn: text_is_upper(s: &VetraStr) -> bool {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: bool cased <- false;
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $if (char32_is_lowercase(cs[i])) { $ret false; }
+        $if (char32_is_uppercase(cs[i])) { cased <- true; }
+        i <- i + 1;
+    }
+    $ret cased;
+}
+$fn: text_is_lower(s: &VetraStr) -> bool {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: bool cased <- false;
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $if (char32_is_uppercase(cs[i])) { $ret false; }
+        $if (char32_is_lowercase(cs[i])) { cased <- true; }
+        i <- i + 1;
+    }
+    $ret cased;
+}
+$fn: text_is_title(s: &VetraStr) -> bool {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: bool cased <- false;
+    $var: bool inside <- false;
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $if (char32_is_uppercase(cs[i])) { $if (inside) { $ret false; } inside <- true; cased <- true; }
+        $else $if (char32_is_lowercase(cs[i])) { $if (!inside) { $ret false; } cased <- true; }
+        $else { inside <- false; }
+        i <- i + 1;
+    }
+    $ret cased;
+}
+$fn: text_is_identifier(s: &VetraStr) -> bool {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $if (cs.len() == 0) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $var: bool ok <- cs[i] == 95 || char32_is_alphabetic(cs[i]);
+        $if (i > 0 && char32_is_ascii_digit(cs[i])) { ok <- true; }
+        $if (!ok) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# ---------------------------------------------------------------- justification
+$fn: _text_padded(s: &VetraStr, left: uint64, right: uint64, fill: uint32) -> VetraStr {
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 i <- 0;
+    $while (i < left) { _text_scalar_bytes(&mut out, fill); i <- i + 1; }
+    $var: $list[uint8] raw <- s.as_bytes();
+    i <- 0;
+    $while (i < raw.len()) { out.push(raw[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < right) { _text_scalar_bytes(&mut out, fill); i <- i + 1; }
+    $ret VetraStr::from_validated_bytes(out, true);
+}
+$fn: _text_gap(s: &VetraStr, width: uint64) -> uint64 {
+    $var: uint64 n <- s.char_count();
+    $if (n >= width) { $ret 0; }
+    $ret width - n;
+}
+$fn: text_pad_start(s: &VetraStr, width: uint64, fill: uint32) -> VetraStr { $ret _text_padded(s, _text_gap(s, width), 0, fill); }
+$fn: text_pad_end(s: &VetraStr, width: uint64, fill: uint32) -> VetraStr { $ret _text_padded(s, 0, _text_gap(s, width), fill); }
+$fn: text_center(s: &VetraStr, width: uint64, fill: uint32) -> VetraStr {
+    $var: uint64 gap <- _text_gap(s, width);
+    $var: uint64 left <- gap / 2 + (gap & width & 1);
+    $ret _text_padded(s, left, gap - left, fill);
+}
+# pads with zeros after a leading sign
+$fn: text_zero_fill(s: &VetraStr, width: uint64) -> VetraStr {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: uint64 gap <- _text_gap(s, width);
+    $var: $list[uint32] out <- $list[uint32]::new();
+    $var: uint64 i <- 0;
+    $if (cs.len() > 0 && (cs[0] == 43 || cs[0] == 45)) { out.push(cs[0]); i <- 1; }
+    $var: uint64 k <- 0;
+    $while (k < gap) { out.push(48); k <- k + 1; }
+    $while (i < cs.len()) { out.push(cs[i]); i <- i + 1; }
+    $ret text_from_scalars(&out);
+}
+# replaces each tab with spaces up to the next stop; columns restart at line breaks
+$fn: text_expand_tabs(s: &VetraStr, tab_size: uint64) -> VetraStr {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: $list[uint32] out <- $list[uint32]::new();
+    $var: uint64 column <- 0;
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $if (cs[i] == 9) {
+            $if (tab_size > 0) {
+                $var: uint64 n <- tab_size - (column % tab_size);
+                $var: uint64 k <- 0;
+                $while (k < n) { out.push(32); k <- k + 1; }
+                column <- column + n;
+            }
+        } $else {
+            out.push(cs[i]);
+            $if (cs[i] == 10 || cs[i] == 13) { column <- 0; } $else { column <- column + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret text_from_scalars(&out);
+}
+
+# ---------------------------------------------------------------- splitting
+$fn: _text_is_line_break(c: uint32) -> bool {
+    $ret c == 10 || c == 11 || c == 12 || c == 13 || c == 28 || c == 29 || c == 30 || c == 133 || c == 8232 || c == 8233;
+}
+$fn: text_split_lines(s: &VetraStr, keep_ends: bool) -> $list[VetraStr] {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: $list[VetraStr] out <- $list[VetraStr]::new();
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $if (_text_is_line_break(cs[i])) {
+            $var: uint64 stop <- i + 1;
+            $if (cs[i] == 13 && stop < cs.len() && cs[stop] == 10) { stop <- stop + 1; }
+            $if (keep_ends) { out.push(_text_part(&cs, start, stop)); } $else { out.push(_text_part(&cs, start, i)); }
+            start <- stop;
+            i <- stop;
+        } $else { i <- i + 1; }
+    }
+    $if (start < cs.len()) { out.push(_text_part(&cs, start, cs.len())); }
+    $ret out;
+}
+$fn: _text_matches_at(hay: &$list[uint8], needle: &$list[uint8], at: uint64) -> bool {
+    $if (at + needle.len() > hay.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < needle.len()) { $if (hay[at + i] != needle[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _text_bytes_part(raw: &$list[uint8], from: uint64, to: uint64) -> VetraStr {
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 i <- from;
+    $while (i < to) { out.push(raw[i]); i <- i + 1; }
+    $ret VetraStr::from_validated_bytes(out, true);
+}
+# byte offsets of the non-overlapping matches from the left; an empty needle matches nowhere
+$fn: text_match_offsets(s: &VetraStr, needle: &VetraStr, limit: uint64) -> $list[uint64] {
+    $var: $list[uint8] h <- s.as_bytes();
+    $var: $list[uint8] n <- needle.as_bytes();
+    $var: $list[uint64] out <- $list[uint64]::new();
+    $if (n.len() == 0) { $ret out; }
+    $var: uint64 i <- 0;
+    $while (i + n.len() <= h.len() && (limit == 0 || out.len() < limit)) {
+        $if (_text_matches_at(&h, &n, i)) { out.push(i); i <- i + n.len(); } $else { i <- i + 1; }
+    }
+    $ret out;
+}
+# splits at no more than max_splits separators from the left; zero means every one
+$fn: text_split_limited(s: &VetraStr, separator: &VetraStr, max_splits: uint64) -> $list[VetraStr] {
+    $var: $list[uint8] h <- s.as_bytes();
+    $var: $list[uint64] at <- text_match_offsets(s, separator, max_splits);
+    $var: $list[VetraStr] out <- $list[VetraStr]::new();
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $while (i < at.len()) { out.push(_text_bytes_part(&h, start, at[i])); start <- at[i] + separator.len(); i <- i + 1; }
+    out.push(_text_bytes_part(&h, start, h.len()));
+    $ret out;
+}
+# the same counted from the right, returned in left to right order
+$fn: text_split_limited_from_end(s: &VetraStr, separator: &VetraStr, max_splits: uint64) -> $list[VetraStr] {
+    $var: $list[uint8] h <- s.as_bytes();
+    $var: $list[uint8] n <- separator.as_bytes();
+    $var: $list[uint64] at <- $list[uint64]::new();
+    $if (n.len() > 0 && h.len() >= n.len()) {
+        $var: uint64 i <- h.len() - n.len() + 1;
+        $while (i > 0 && (max_splits == 0 || at.len() < max_splits)) {
+            i <- i - 1;
+            $if (_text_matches_at(&h, &n, i)) {
+                at.push(i);
+                $if (i < n.len()) { $break; }
+                i <- i - n.len() + 1;
+            }
+        }
+    }
+    $var: $list[VetraStr] out <- $list[VetraStr]::new();
+    $var: uint64 start <- 0;
+    $var: uint64 k <- at.len();
+    $while (k > 0) { k <- k - 1; out.push(_text_bytes_part(&h, start, at[k])); start <- at[k] + n.len(); }
+    out.push(_text_bytes_part(&h, start, h.len()));
+    $ret out;
+}
+# every piece keeps the separator that ended it
+$fn: text_split_after(s: &VetraStr, separator: &VetraStr) -> $list[VetraStr] {
+    $var: $list[uint8] h <- s.as_bytes();
+    $var: $list[uint64] at <- text_match_offsets(s, separator, 0);
+    $var: $list[VetraStr] out <- $list[VetraStr]::new();
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $while (i < at.len()) {
+        $var: uint64 stop <- at[i] + separator.len();
+        out.push(_text_bytes_part(&h, start, stop));
+        start <- stop;
+        i <- i + 1;
+    }
+    out.push(_text_bytes_part(&h, start, h.len()));
+    $ret out;
+}
+# non-empty runs of characters that the predicate does not mark as separators
+$fn: text_fields_by(s: &VetraStr, is_separator: Fn(uint32) -> bool) -> $list[VetraStr] {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: $list[VetraStr] out <- $list[VetraStr]::new();
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $if (is_separator(cs[i])) {
+            $if (i > start) { out.push(_text_part(&cs, start, i)); }
+            start <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $if (cs.len() > start) { out.push(_text_part(&cs, start, cs.len())); }
+    $ret out;
+}
+$struct: TextCut {
+    VetraStr before;
+    VetraStr after;
+    bool found;
+}
+$fn: text_cut(s: &VetraStr, separator: &VetraStr) -> TextCut {
+    $var: $list[uint8] h <- s.as_bytes();
+    $var: $list[uint64] at <- text_match_offsets(s, separator, 1);
+    $if (at.len() == 0) { $ret TextCut { before: _text_bytes_part(&h, 0, h.len()), after: VetraStr::new(), found: false }; }
+    $ret TextCut { before: _text_bytes_part(&h, 0, at[0]), after: _text_bytes_part(&h, at[0] + separator.len(), h.len()), found: true };
+}
+$fn: text_cut_last(s: &VetraStr, separator: &VetraStr) -> TextCut {
+    $var: $list[VetraStr] parts <- text_split_limited_from_end(s, separator, 1);
+    $if (parts.len() == 1) { $ret TextCut { before: VetraStr::new(), after: parts[0], found: false }; }
+    $ret TextCut { before: parts[0], after: parts[1], found: true };
+}
+$fn: text_remove_prefix(s: &VetraStr, prefix: &VetraStr) -> VetraStr {
+    $var: $list[uint8] h <- s.as_bytes();
+    $var: $list[uint8] p <- prefix.as_bytes();
+    $if (_text_matches_at(&h, &p, 0)) { $ret _text_bytes_part(&h, p.len(), h.len()); }
+    $ret _text_bytes_part(&h, 0, h.len());
+}
+$fn: text_remove_suffix(s: &VetraStr, suffix: &VetraStr) -> VetraStr {
+    $var: $list[uint8] h <- s.as_bytes();
+    $var: $list[uint8] p <- suffix.as_bytes();
+    $if (p.len() <= h.len() && _text_matches_at(&h, &p, h.len() - p.len())) { $ret _text_bytes_part(&h, 0, h.len() - p.len()); }
+    $ret _text_bytes_part(&h, 0, h.len());
+}
+
+# ---------------------------------------------------------------- trimming
+$fn: _text_in_set(c: uint32, set_codes: &$list[uint32]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < set_codes.len()) { $if (set_codes[i] == c) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# strips characters that belong to the set from the chosen ends
+$fn: text_trim_set(s: &VetraStr, members: &VetraStr, at_start: bool, at_end: bool) -> VetraStr {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: $list[uint32] m <- _text_scalars(members);
+    $var: uint64 a <- 0;
+    $var: uint64 b <- cs.len();
+    $if (at_start) { $while (a < b && _text_in_set(cs[a], &m)) { a <- a + 1; } }
+    $if (at_end) { $while (b > a && _text_in_set(cs[b - 1], &m)) { b <- b - 1; } }
+    $ret _text_part(&cs, a, b);
+}
+$fn: text_trim_by(s: &VetraStr, strip: Fn(uint32) -> bool, at_start: bool, at_end: bool) -> VetraStr {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: uint64 a <- 0;
+    $var: uint64 b <- cs.len();
+    $if (at_start) { $while (a < b && strip(cs[a])) { a <- a + 1; } }
+    $if (at_end) { $while (b > a && strip(cs[b - 1])) { b <- b - 1; } }
+    $ret _text_part(&cs, a, b);
+}
+
+# ---------------------------------------------------------------- search and mapping, character positions
+$fn: text_index_by(s: &VetraStr, pred: Fn(uint32) -> bool) -> Option[uint64] {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) { $if (pred(cs[i])) { $ret Option[uint64]::Some(i); } i <- i + 1; }
+    $ret Option[uint64]::None;
+}
+$fn: text_last_index_by(s: &VetraStr, pred: Fn(uint32) -> bool) -> Option[uint64] {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: uint64 i <- cs.len();
+    $while (i > 0) { i <- i - 1; $if (pred(cs[i])) { $ret Option[uint64]::Some(i); } }
+    $ret Option[uint64]::None;
+}
+$fn: text_index_of_any(s: &VetraStr, members: &VetraStr) -> Option[uint64] {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: $list[uint32] m <- _text_scalars(members);
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) { $if (_text_in_set(cs[i], &m)) { $ret Option[uint64]::Some(i); } i <- i + 1; }
+    $ret Option[uint64]::None;
+}
+$fn: text_last_index_of_any(s: &VetraStr, members: &VetraStr) -> Option[uint64] {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: $list[uint32] m <- _text_scalars(members);
+    $var: uint64 i <- cs.len();
+    $while (i > 0) { i <- i - 1; $if (_text_in_set(cs[i], &m)) { $ret Option[uint64]::Some(i); } }
+    $ret Option[uint64]::None;
+}
+# character at a position; negative positions count from the end
+$fn: text_char_at(s: &VetraStr, index: int64) -> Option[uint32] {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: int64 i <- index;
+    $if (i < 0) { i <- i + (cs.len() as int64); }
+    $if (i < 0 || i >= (cs.len() as int64)) { $ret Option[uint32]::None; }
+    $ret Option[uint32]::Some(cs[i as uint64]);
+}
+# half-open character range with negative positions and a signed step
+$fn: text_slice_chars(s: &VetraStr, start: int64, stop: int64, step: int64) -> VetraStr {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: int64 n <- cs.len() as int64;
+    $var: int64 a <- start;
+    $var: int64 b <- stop;
+    $if (a < 0) { a <- a + n; }
+    $if (b < 0) { b <- b + n; }
+    $var: int64 low <- 0;
+    $var: int64 high <- n;
+    $if (step < 0) { low <- -1; high <- n - 1; }
+    $if (a < low) { a <- low; }
+    $if (a > high) { a <- high; }
+    $if (b < low) { b <- low; }
+    $if (b > high) { b <- high; }
+    $var: $list[uint32] out <- $list[uint32]::new();
+    $if (step != 0) {
+        $var: int64 i <- a;
+        $while ((step > 0 && i < b) || (step < 0 && i > b)) { out.push(cs[i as uint64]); i <- i + step; }
+    }
+    $ret text_from_scalars(&out);
+}
+$fn: text_reverse(s: &VetraStr) -> VetraStr {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: $list[uint32] out <- $list[uint32]::new();
+    $var: uint64 i <- cs.len();
+    $while (i > 0) { i <- i - 1; out.push(cs[i]); }
+    $ret text_from_scalars(&out);
+}
+# maps every character; a none result deletes it
+$fn: text_map_chars(s: &VetraStr, f: Fn(uint32) -> Option[uint32]) -> VetraStr {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: $list[uint32] out <- $list[uint32]::new();
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $match: f(cs[i]) { Option::Some(c) => { out.push(c); } _ => {} }
+        i <- i + 1;
+    }
+    $ret text_from_scalars(&out);
+}
+# character translation table; a deletion is stored as an absent replacement
+$struct: TextTranslation {
+    $dict[uint32, VetraStr] replace;
+    $set[uint32] remove;
+}
+$fn: text_translation(from: &VetraStr, to: &VetraStr, delete: &VetraStr) -> Result[TextTranslation, StringError] {
+    $var: $list[uint32] a <- _text_scalars(from);
+    $var: $list[uint32] b <- _text_scalars(to);
+    $var: TextTranslation t <- TextTranslation { replace: $dict[uint32, VetraStr]::new(), remove: $set[uint32]::new() };
+    $if (a.len() != b.len()) { $ret Result[TextTranslation, StringError]::Err(StringError::ERR_STR_ALLOCATION_FAILED); }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { t.replace.put(a[i], _text_part(&b, i, i + 1)); i <- i + 1; }
+    $var: $list[uint32] d <- _text_scalars(delete);
+    i <- 0;
+    $while (i < d.len()) { t.remove.insert(d[i]); i <- i + 1; }
+    $ret Result[TextTranslation, StringError]::Ok(t);
+}
+$fn: text_translate(s: &VetraStr, table: &TextTranslation) -> VetraStr {
+    $var: $list[uint32] cs <- _text_scalars(s);
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $if (!table.remove.contains(cs[i])) {
+            $match: table.replace.get(cs[i]) {
+                Option::Some(r) => {
+                    $var: $list[uint8] rb <- r.as_bytes();
+                    $var: uint64 j <- 0;
+                    $while (j < rb.len()) { out.push(rb[j]); j <- j + 1; }
+                }
+                _ => { _text_scalar_bytes(&mut out, cs[i]); }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret VetraStr::from_validated_bytes(out, true);
+}
+$fn: _text_append(out: &mut $list[uint8], s: &VetraStr) -> void {
+    $var: $list[uint8] raw <- s.as_bytes();
+    $var: uint64 i <- 0;
+    $while (i < raw.len()) { out.push(raw[i]); i <- i + 1; }
+}
+# at most limit replacements from the left; zero means every match
+$fn: text_replace_limited(s: &VetraStr, old: &VetraStr, new_text: &VetraStr, limit: uint64) -> VetraStr {
+    $var: $list[uint8] h <- s.as_bytes();
+    $var: $list[uint64] at <- text_match_offsets(s, old, limit);
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 pos <- 0;
+    $var: uint64 i <- 0;
+    $while (i < at.len()) {
+        $while (pos < at[i]) { out.push(h[pos]); pos <- pos + 1; }
+        _text_append(&mut out, new_text);
+        pos <- at[i] + old.len();
+        i <- i + 1;
+    }
+    $while (pos < h.len()) { out.push(h[pos]); pos <- pos + 1; }
+    $ret VetraStr::from_validated_bytes(out, true);
+}
+# simultaneous replacement: at each position the earliest listed non-empty old text that matches wins
+$fn: text_replace_many(s: &VetraStr, olds: &$list[VetraStr], news: &$list[VetraStr]) -> Result[VetraStr, StringError] {
+    $if (olds.len() != news.len()) { $ret Result[VetraStr, StringError]::Err(StringError::ERR_STR_ALLOCATION_FAILED); }
+    $var: $list[uint8] h <- s.as_bytes();
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 pos <- 0;
+    $while (pos < h.len()) {
+        $var: bool hit <- false;
+        $var: uint64 k <- 0;
+        $while (k < olds.len() && !hit) {
+            $var: $list[uint8] n <- olds[k].as_bytes();
+            $if (n.len() > 0 && _text_matches_at(&h, &n, pos)) { _text_append(&mut out, &news[k]); pos <- pos + n.len(); hit <- true; }
+            k <- k + 1;
+        }
+        $if (!hit) { out.push(h[pos]); pos <- pos + 1; }
+    }
+    $ret Result[VetraStr, StringError]::Ok(VetraStr::from_validated_bytes(out, true));
+}
+# substitutes {name} fields from the parallel name and value lists; doubled braces stand for themselves
+$fn: text_fill_fields(pattern: &VetraStr, names: &$list[VetraStr], values: &$list[VetraStr]) -> Result[VetraStr, StringError] {
+    $if (names.len() != values.len()) { $ret Result[VetraStr, StringError]::Err(StringError::ERR_STR_ALLOCATION_FAILED); }
+    $var: $list[uint8] p <- pattern.as_bytes();
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 i <- 0;
+    $while (i < p.len()) {
+        $if (p[i] == 123 && i + 1 < p.len() && p[i + 1] == 123) { out.push(123); i <- i + 2; }
+        $else $if (p[i] == 125 && i + 1 < p.len() && p[i + 1] == 125) { out.push(125); i <- i + 2; }
+        $else $if (p[i] == 123) {
+            $var: uint64 j <- i + 1;
+            $while (j < p.len() && p[j] != 125) { j <- j + 1; }
+            $if (j == p.len()) { $ret Result[VetraStr, StringError]::Err(StringError::ERR_STR_ALLOCATION_FAILED); }
+            $var: VetraStr key <- _text_bytes_part(&p, i + 1, j);
+            $var: uint64 k <- 0;
+            $while (k < names.len() && !str_eq(names[k], key)) { k <- k + 1; }
+            $if (k == names.len()) { $ret Result[VetraStr, StringError]::Err(StringError::ERR_STR_ALLOCATION_FAILED); }
+            _text_append(&mut out, &values[k]);
+            i <- j + 1;
+        }
+        $else $if (p[i] == 125) { $ret Result[VetraStr, StringError]::Err(StringError::ERR_STR_ALLOCATION_FAILED); }
+        $else { out.push(p[i]); i <- i + 1; }
+    }
+    $ret Result[VetraStr, StringError]::Ok(VetraStr::from_validated_bytes(out, true));
+}
+$fn: text_equal_fold(a: &VetraStr, b: &VetraStr) -> bool {
+    $var: VetraStr x <- a.casefold();
+    $var: VetraStr y <- b.casefold();
+    $var: $list[uint8] p <- x.as_bytes();
+    $var: $list[uint8] q <- y.as_bytes();
+    $ret p.len() == q.len() && _text_matches_at(&p, &q, 0);
+}
+
+# ---------------------------------------------------------------- builder
+$struct: TextBuilder {
+    $list[uint8] buffer;
+}
+$impl: TextBuilder {
+    $fn: new() -> TextBuilder { $ret TextBuilder { buffer: $list[uint8]::new() }; }
+    $mtd: len() -> uint64 { $ret $cslf.buffer.len(); }
+    $mtd: push_char(code: uint32) -> void { _text_scalar_bytes(&mut $cslf.buffer, code); }
+    $mtd: push_text(s: &VetraStr) -> void { _text_append(&mut $cslf.buffer, s); }
+    $mtd: push_byte_run(code: uint8, count: uint64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < count) { $cslf.buffer.push(code); i <- i + 1; }
+    }
+    $mtd: clear() -> void { $cslf.buffer <- $list[uint8]::new(); }
+    $mtd: finish() -> Result[VetraStr, Utf8Error] { $ret from_utf8($cslf.buffer); }
+}
+
+# ---------------------------------------------------------------- layout
+# greedy line filling on whitespace-separated words; longer words are cut when break_long is set
+$fn: text_wrap(s: &VetraStr, width: uint64, break_long: bool) -> $list[VetraStr] {
+    $var: $list[VetraStr] out <- $list[VetraStr]::new();
+    $if (width == 0) { $ret out; }
+    $var: $list[VetraStr] words <- text_fields_by(s, $lambda(uint32 c) -> bool: char32_is_whitespace(c));
+    $var: $list[uint32] line <- $list[uint32]::new();
+    $var: uint64 w <- 0;
+    $while (w < words.len()) {
+        $var: $list[uint32] word <- words[w].chars();
+        $var: uint64 need <- word.len();
+        $if (line.len() > 0) { need <- need + 1; }
+        $if (line.len() + need <= width) {
+            $if (line.len() > 0) { line.push(32); }
+            _text_push_all(&mut line, &word);
+            w <- w + 1;
+        } $else $if (line.len() > 0) {
+            out.push(text_from_scalars(&line));
+            line <- $list[uint32]::new();
+        } $else $if (break_long) {
+            $var: uint64 at <- 0;
+            $while (word.len() - at > width) { out.push(_text_part(&word, at, at + width)); at <- at + width; }
+            $while (at < word.len()) { line.push(word[at]); at <- at + 1; }
+            w <- w + 1;
+        } $else {
+            out.push(words[w]);
+            w <- w + 1;
+        }
+    }
+    $if (line.len() > 0) { out.push(text_from_scalars(&line)); }
+    $ret out;
+}
+# adds the prefix before every line that is not blank
+$fn: text_indent(s: &VetraStr, prefix: &VetraStr) -> VetraStr {
+    $var: $list[VetraStr] lines <- text_split_lines(s, true);
+    $var: $list[uint8] out <- $list[uint8]::new();
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $if (!text_is_space(&lines[i])) { _text_append(&mut out, prefix); }
+        _text_append(&mut out, &lines[i]);
+        i <- i + 1;
+    }
+    $ret VetraStr::from_validated_bytes(out, true);
+}
+# removes the whitespace margin common to all non-blank lines
+$fn: text_dedent(s: &VetraStr) -> VetraStr {
+    $var: $list[VetraStr] lines <- text_split_lines(s, true);
+    $var: $list[uint32] margin <- $list[uint32]::new();
+    $var: bool have <- false;
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $if (!text_is_space(&lines[i])) {
+            $var: $list[uint32] cs <- lines[i].chars();
+            $var: uint64 k <- 0;
+            $while (k < cs.len() && (cs[k] == 32 || cs[k] == 9)) { k <- k + 1; }
+            $if (!have) {
+                $var: uint64 j <- 0;
+                $while (j < k) { margin.push(cs[j]); j <- j + 1; }
+                have <- true;
+            } $else {
+                $var: uint64 same <- 0;
+                $while (same < k && same < margin.len() && cs[same] == margin[same]) { same <- same + 1; }
+                $while (margin.len() > same) { margin.pop(); }
+            }
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint8] out <- $list[uint8]::new();
+    i <- 0;
+    $while (i < lines.len()) {
+        $var: $list[uint32] cs <- lines[i].chars();
+        $var: uint64 from <- margin.len();
+        $if (text_is_space(&lines[i])) {
+            # blank lines keep only their line break
+            from <- 0;
+            $while (from < cs.len() && !_text_is_line_break(cs[from])) { from <- from + 1; }
+        }
+        $while (from < cs.len()) { _text_scalar_bytes(&mut out, cs[from]); from <- from + 1; }
+        i <- i + 1;
+    }
+    $ret VetraStr::from_validated_bytes(out, true);
+}
+
+$export: $all;
