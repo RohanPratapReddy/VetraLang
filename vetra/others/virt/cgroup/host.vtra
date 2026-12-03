@@ -1,6 +1,6 @@
 $lang: 6;
-# host.vtra : the operations of CgroupV2Manager that change a hierarchy or wait on the kernel. Every one refuses with ERR_CGROUP_NOT_SUPPORTED; the writer that
-# exists (QuotaController of $lib::sys::proc) is to be used here once it compiles, and is not written a second time.
+# host.vtra : the operations of CgroupV2Manager that create, remove or populate groups or wait on the kernel. Every one refuses with ERR_CGROUP_NOT_SUPPORTED.
+# Writing the limits of an existing group is in process.
 $import: ./errors;
 $import: ./limits;
 
@@ -11,10 +11,6 @@ $fn: cgroup_host_refusal(operation: str) -> Result[bool, CgroupFault] {
 $fn: CgroupV2Manager_create_cgroup(name: str) -> Result[bool, CgroupFault] {
     $if (!cgroup_valid_name(name)) { $ret cgroup_bad("name"); }
     $ret cgroup_host_refusal("create_cgroup");
-}
-$fn: CgroupV2Manager_apply_limits(c: &CgroupLimitConfig) -> Result[bool, CgroupFault] {
-    CgroupLimitConfig_validate(c)?;
-    $ret cgroup_host_refusal("apply_limits");
 }
 $fn: CgroupV2Manager_attach_process(pid: uint64) -> Result[bool, CgroupFault] { $ret cgroup_host_refusal("attach_process"); }
 $fn: CgroupV2Manager_freeze(frozen: bool) -> Result[bool, CgroupFault] { $ret cgroup_host_refusal("freeze"); }

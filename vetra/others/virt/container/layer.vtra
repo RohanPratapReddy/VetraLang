@@ -1,0 +1,111 @@
+$lang: 6;
+# layer.vtra : a layer archive against its record: size and SHA-256 identifier (digest of the system libraries), then, for an uncompressed tar, every entry name
+# through the archive reader of the file libraries and the layer entry rules. Nothing is extracted. The archive reader refuses links, devices and extended
+# headers, so layers that carry them are refused here as well.
+$import: ./errors;
+$import: ./image;
+$import: ../common/text;
+$import: ../../../vdk/vre/vlib/_base/crypto/hash/digest/sha256;
+$import: ../../../vdk/vre/vlib/stdlib/file/archive_bundle/common;
+$import: ../../../vdk/vre/vlib/stdlib/file/archive_bundle/tar;
+
+$const: uint64 CONTAINER_MAX_LAYER_BYTES <- 1099511627776;
+$const: uint64 CONTAINER_MAX_LAYER_ENTRIES <- 1000000;
+
+# diff_id is "sha256:" and the digest of the uncompressed tar
+$struct: ImageLayer {
+    str diff_id;
+    uint64 size_bytes;
+}
+
+# a layer fed in pieces; after finish it accepts nothing more
+$struct: LayerVerifier {
+    Sha256 hash;
+    str want;
+    uint64 size;
+    uint64 seen;
+    bool closed;
+}
+
+$fn: container_sha256_digest(data: &$list[uint8]) -> str {
+    $var: Arr[uint8:32] out;
+    hash_sha256_digest(data[0:data.len()], out[0:32]);
+    $var: $list[uint8] d <- [];
+    $var: uint64 i <- 0;
+    $while (i < 32) { d.push(out[i]); i <- i + 1; }
+    $ret "sha256:" + virt_hex(&d);
+}
+
+$fn: layer_refusal(detail: str) -> Result[bool, ContainerFault] {
+    $ret Result[bool, ContainerFault]::Err(image_fault(detail));
+}
+
+$fn: LayerVerifier_new(layer: &ImageLayer) -> Result[LayerVerifier, ContainerFault] {
+    $if (!container_valid_digest(layer.diff_id) || layer.size_bytes > CONTAINER_MAX_LAYER_BYTES) {
+        $ret Result[LayerVerifier, ContainerFault]::Err(image_fault(layer.diff_id));
+    }
+    $var: Sha256 s;
+    hash_sha256_init(&s);
+    $ret Result[LayerVerifier, ContainerFault]::Ok(LayerVerifier { hash: s, want: layer.diff_id, size: layer.size_bytes, seen: 0, closed: false });
+}
+
+# a piece that would pass the declared size is refused and closes the verifier
+$fn: LayerVerifier_update(v: &mut LayerVerifier, chunk: &$list[uint8]) -> Result[bool, ContainerFault] {
+    $if (v.closed || chunk.len() > v.size - v.seen) { v.closed <- true; $ret layer_refusal("layer size"); }
+    hash_sha256_update(&v.hash, chunk[0:chunk.len()]);
+    v.seen <- v.seen + chunk.len();
+    $ret Result[bool, ContainerFault]::Ok(true);
+}
+
+$fn: LayerVerifier_finish(v: &mut LayerVerifier) -> Result[bool, ContainerFault] {
+    $if (v.closed) { $ret layer_refusal("layer verifier closed"); }
+    v.closed <- true;
+    $if (v.seen != v.size) { $ret layer_refusal("layer size"); }
+    $var: Arr[uint8:32] out;
+    hash_sha256_finish(&v.hash, out[0:32]);
+    $var: $list[uint8] d <- [];
+    $var: uint64 i <- 0;
+    $while (i < 32) { d.push(out[i]); i <- i + 1; }
+    $if ("sha256:" + virt_hex(&d) != v.want) { $ret layer_refusal("layer digest"); }
+    $ret Result[bool, ContainerFault]::Ok(true);
+}
+
+$fn: container_verify_layer(layer: &ImageLayer, data: &$list[uint8]) -> Result[bool, ContainerFault] {
+    $var: LayerVerifier v <- LayerVerifier_new(layer)?;
+    LayerVerifier_update(&mut v, data)?;
+    $ret LayerVerifier_finish(&mut v);
+}
+
+$fn: layer_name(bytes: &$list[uint8]) -> str {
+    $var: str s <- str_alloc(bytes.len());
+    $var: uint64 i <- 0;
+    $while (i < bytes.len()) { store_u8(s.data + i, bytes[i]); i <- i + 1; }
+    s.length <- bytes.len();
+    $ret s;
+}
+
+# verifies the bytes first, then lists what the entries of the tar would do. max_entries must be a real limit (the reader would take zero as none).
+$fn: container_inspect_layer(layer: &ImageLayer, data: &$list[uint8], max_entries: uint64) -> Result[$list[LayerEntry], ContainerFault] {
+    $if (max_entries == 0 || max_entries > CONTAINER_MAX_LAYER_ENTRIES || data.len() == 0) {
+        $ret Result[$list[LayerEntry], ContainerFault]::Err(image_fault("layer limits"));
+    }
+    container_verify_layer(layer, data)?;
+    $var: $list[LayerEntry] out <- [];
+    $var: TarReader r;
+    arc_tar_open(&r, data[0:data.len()], max_entries, data.len());
+    $var: Arr[uint8:4096] name;
+    $var: ArcEntry e;
+    $loop {
+        $var: int64 status <- arc_tar_next(&r, name[0:4096], &e);
+        $if (status == 1) { $break; }
+        $if (status != ARC_OK || e.name_len > 4096) { $ret Result[$list[LayerEntry], ContainerFault]::Err(image_fault("layer archive")); }
+        $var: $list[uint8] raw <- [];
+        $var: uint64 i <- 0;
+        $while (i < e.name_len) { raw.push(name[i]); i <- i + 1; }
+        $var: str text <- layer_name(&raw);
+        # the root directory entry of some writers changes nothing
+        $if (text == "./" || text == ".") { $continue; }
+        out.push(container_layer_entry(text)?);
+    }
+    $ret Result[$list[LayerEntry], ContainerFault]::Ok(out);
+}

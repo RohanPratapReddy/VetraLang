@@ -9,6 +9,9 @@ $const: uint64 WASM_I64 <- 0x7E;
 $const: uint64 WASM_MAX_PAGES <- 65536;
 $const: uint64 WASM_MAX_LOCALS <- 50000;
 $const: uint64 WASM_MAX_TABLE <- 65536;
+$const: uint64 WASM_MAX_IMAGE <- 16777216;
+$const: uint64 WASM_MAX_ENTRIES <- 10000;
+$const: uint64 WASM_MAX_TOTAL_LOCALS <- 1000000;
 
 $struct: FuncType {
     $list[uint8] params;
@@ -57,6 +60,7 @@ $struct: WasmModule {
     $list[WasmSegment] elements;
     $list[WasmBody] bodies;
     $list[WasmSegment] data;
+    uint64 total_locals;
 }
 
 $fn: wasm_unsupported(at: uint64) -> WasmFault {
@@ -190,6 +194,9 @@ $fn: wasm_code_entry(m: &mut WasmModule, d: &$list[uint8], c: &mut WasmCursor) -
         $while (k < count) { locals.push(t); k <- k + 1; }
         g <- g + 1;
     }
+    # a few bytes declare many locals, so the module as a whole is bounded too
+    $if (locals.len() > WASM_MAX_TOTAL_LOCALS - m.total_locals) { $ret Result[bool, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, b.pos)); }
+    m.total_locals <- m.total_locals + locals.len();
     m.bodies.push(WasmBody { locals: locals, from: b.pos, to: b.end });
     c.pos <- b.end;
     $ret Result[bool, WasmFault]::Ok(true);
@@ -218,6 +225,7 @@ $fn: wasm_section(m: &mut WasmModule, d: &$list[uint8], c: &mut WasmCursor, id: 
         m.start <- Option[uint64]::Some(f);
     } $else {
         $var: uint64 n <- wasm_count(d, c)?;
+        $if (n > WASM_MAX_ENTRIES) { $ret Result[bool, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, n)); }
         $var: uint64 i <- 0;
         $while (i < n) { wasm_entry(m, d, c, id)?; i <- i + 1; }
     }
@@ -229,8 +237,9 @@ $fn: wasm_section(m: &mut WasmModule, d: &$list[uint8], c: &mut WasmCursor, id: 
 $fn: wasm_decode(image: $list[uint8]) -> Result[WasmModule, WasmFault] {
     $var: WasmModule m <- WasmModule {
         image: image, types: [], functions: [], table: WasmLimits { present: false, minimum: 0, maximum: 0 },
-        memory: WasmLimits { present: false, minimum: 0, maximum: 0 }, globals: [], exports: [], start: Option[uint64]::None, elements: [], bodies: [], data: []
+        memory: WasmLimits { present: false, minimum: 0, maximum: 0 }, globals: [], exports: [], start: Option[uint64]::None, elements: [], bodies: [], data: [], total_locals: 0
     };
+    $if (image.len() > WASM_MAX_IMAGE) { $ret Result[WasmModule, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, image.len())); }
     $if (image.len() < 8 || virt_get_le(&image, 0, 4) != 0x6D736100 || virt_get_le(&image, 4, 4) != 1) {
         $ret Result[WasmModule, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_INVALID_MAGIC_OR_VERSION, 0));
     }

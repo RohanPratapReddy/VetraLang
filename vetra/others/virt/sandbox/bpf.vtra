@@ -88,15 +88,26 @@ $fn: SeccompFilterBuilder_for_arch(b: &mut SeccompFilterBuilder, name: str) -> R
     $ret Result[bool, SandboxFault]::Ok(true);
 }
 
-# one rule per call number: the same rule again is accepted, a different one is ambiguous
-$fn: SeccompFilterBuilder_add(b: &mut SeccompFilterBuilder, rule: SyscallFilterRule) -> Result[bool, SandboxFault] {
-    $if (rule.syscall_nr >= X32_SYSCALL_BIT) { $ret seccomp_fail(VirtSandboxError::ERR_VIRT_SANDBOX_INVALID_SYSCALL_NUMBER, rule.syscall_nr); }
-    $if (rule.action > 0xFFFFFFFF || rule.args.len() > 6) { $ret seccomp_fail(VirtSandboxError::ERR_VIRT_SANDBOX_PROFILE_INVALID, rule.syscall_nr); }
+# one of the named actions; only the error action carries data, an error number from 1 to 4095 (zero would answer success without running the call)
+$fn: seccomp_valid_action(action: uint64) -> bool {
+    $if (action == SECCOMP_RET_ALLOW || action == SECCOMP_RET_KILL_PROCESS || action == SECCOMP_RET_KILL_THREAD || action == SECCOMP_RET_TRAP
+         || action == SECCOMP_RET_LOG || action == SECCOMP_RET_TRACE || action == SECCOMP_RET_USER_NOTIF) { $ret true; }
+    $ret action > SECCOMP_RET_ERRNO && action <= SECCOMP_RET_ERRNO + 4095;
+}
+
+# one rule per call number: the same rule again is accepted, a different one is ambiguous. The builder keeps its own copy of the argument conditions, so a later
+# change to the caller's list cannot alter a checked rule.
+$fn: SeccompFilterBuilder_add(b: &mut SeccompFilterBuilder, given: SyscallFilterRule) -> Result[bool, SandboxFault] {
+    $if (given.syscall_nr >= X32_SYSCALL_BIT) { $ret seccomp_fail(VirtSandboxError::ERR_VIRT_SANDBOX_INVALID_SYSCALL_NUMBER, given.syscall_nr); }
+    $if (!seccomp_valid_action(given.action) || given.args.len() > 6) { $ret seccomp_fail(VirtSandboxError::ERR_VIRT_SANDBOX_PROFILE_INVALID, given.syscall_nr); }
+    $var: $list[ArgFilter] own <- [];
     $var: uint64 i <- 0;
-    $while (i < rule.args.len()) {
-        $if (rule.args[i].arg_index > 5) { $ret seccomp_fail(VirtSandboxError::ERR_VIRT_SANDBOX_PROFILE_INVALID, rule.syscall_nr); }
+    $while (i < given.args.len()) {
+        $if (given.args[i].arg_index > 5) { $ret seccomp_fail(VirtSandboxError::ERR_VIRT_SANDBOX_PROFILE_INVALID, given.syscall_nr); }
+        own.push(given.args[i]);
         i <- i + 1;
     }
+    $var: SyscallFilterRule rule <- SyscallFilterRule { syscall_nr: given.syscall_nr, action: given.action, args: own };
     i <- 0;
     $while (i < b.rules.len()) {
         $if (b.rules[i].syscall_nr == rule.syscall_nr) {
@@ -197,7 +208,7 @@ $fn: bpf_search(out: &mut $list[BpfInstruction], b: &SeccompFilterBuilder, from:
 
 $fn: SeccompFilterBuilder_compile(b: &SeccompFilterBuilder) -> Result[$list[BpfInstruction], SandboxFault] {
     $var: uint64 n <- b.arches.len();
-    $if (n == 0 || b.default_action > 0xFFFFFFFF) {
+    $if (n == 0 || !seccomp_valid_action(b.default_action) || b.rules.len() > BPF_MAXINSNS) {
         $ret Result[$list[BpfInstruction], SandboxFault]::Err(sandbox_fault(VirtSandboxError::ERR_VIRT_SANDBOX_PROFILE_INVALID, n));
     }
     $var: $list[BpfInstruction] out <- [];

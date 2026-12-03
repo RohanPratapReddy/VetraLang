@@ -1,0 +1,90 @@
+$lang: 6;
+# process.vtra : the ordered writes of limits carried out through QuotaController of $lib::sys::proc, the one writer of control group files. The controller is
+# rooted at the group itself. Writing a real hierarchy needs the right to manage it; without it, or without the file, the first write fails and nothing after it
+# is attempted. This has only been run against ordinary files, never against a control group hierarchy.
+$import: ./errors;
+$import: ./limits;
+$import: ./stats;
+$import: ../common/text;
+$import: ../../../vdk/vre/vlib/_base/sys/process_sandbox/quota;
+
+# the controller builds a path of at most 299 bytes from a root of at most 199
+$const: uint64 CGROUP_MAX_ROOT <- 199;
+$const: uint64 CGROUP_MAX_FILE <- 99;
+$const: uint64 CGROUP_MAX_VALUE <- 4096;
+$const: uint64 CGROUP_READ_BYTES <- 4096;
+
+# a controller whose root is base/name; refused when the group does not answer
+$fn: cgroup_open(base: str, name: str, c: &mut QuotaController) -> Result[bool, CgroupFault] {
+    $if (!cgroup_valid_name(name)) { $ret cgroup_bad("name"); }
+    $var: str root <- base + "/" + name;
+    $if (base.length == 0 || virt_has_nul(base) || root.length > CGROUP_MAX_ROOT) { $ret cgroup_bad("base"); }
+    $if (QuotaController_new(root, c) != 0) { $ret Result[bool, CgroupFault]::Err(cgroup_fault(CgroupError::ERR_CGROUP_NOT_FOUND, root)); }
+    $ret Result[bool, CgroupFault]::Ok(true);
+}
+
+# a value is one line without control bytes
+$fn: cgroup_valid_value(v: str) -> bool {
+    $if (v.length == 0 || v.length > CGROUP_MAX_VALUE) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < v.length) { $if (v.byte_at(i) < 32 || v.byte_at(i) == 127) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# every entry of a plan is checked before the first one is written
+$fn: cgroup_check_writes(writes: &$list[CgroupWrite]) -> Result[bool, CgroupFault] {
+    $var: uint64 i <- 0;
+    $while (i < writes.len()) {
+        $var: CgroupWrite w <- writes[i];
+        $if (!cgroup_valid_file(w.file) || w.file.length > CGROUP_MAX_FILE || !cgroup_valid_value(w.value)) { $ret cgroup_bad(w.file); }
+        i <- i + 1;
+    }
+    $ret Result[bool, CgroupFault]::Ok(true);
+}
+
+# the number of files written. The writer does not tell a missing file from a refused write; both are answered as permission denied with the file name. Writes
+# made before a failure stay.
+$fn: cgroup_write_plan(c: &QuotaController, writes: &$list[CgroupWrite]) -> Result[uint64, CgroupFault] {
+    $match: cgroup_check_writes(writes) {
+        Result::Err(f) => { $ret Result[uint64, CgroupFault]::Err(f); }
+        Result::Ok(b) => { }
+    }
+    $var: uint64 i <- 0;
+    $while (i < writes.len()) {
+        $var: CgroupWrite w <- writes[i];
+        $var: str file <- w.file;
+        $var: str value <- w.value;
+        $if (sys_quota_write(c, 0, file, value) != 0) { $ret Result[uint64, CgroupFault]::Err(cgroup_fault(CgroupError::ERR_CGROUP_PERMISSION_DENIED, file)); }
+        i <- i + 1;
+    }
+    $ret Result[uint64, CgroupFault]::Ok(i);
+}
+
+# the whole text of one interface file of the group; a file that does not fit the buffer is refused, never cut
+$fn: cgroup_read_file(c: &QuotaController, file: str) -> Result[str, CgroupFault] {
+    $if (!cgroup_valid_file(file) || file.length > CGROUP_MAX_FILE) { $ret Result[str, CgroupFault]::Err(cgroup_fault(CgroupError::ERR_CGROUP_INVALID_LIMIT, file)); }
+    $var: Arr[uint8:4096] text;
+    $var: int64 n <- sys_quota_read(c, 0, file, text[0:4096]);
+    $if (n < 0) { $ret Result[str, CgroupFault]::Err(cgroup_fault(CgroupError::ERR_CGROUP_NOT_FOUND, file)); }
+    $if (n as uint64 >= CGROUP_READ_BYTES) { $ret Result[str, CgroupFault]::Err(cgroup_fault(CgroupError::ERR_CGROUP_NOT_SUPPORTED, file)); }
+    $var: str s <- str_alloc(n as uint64);
+    $var: uint64 i <- 0;
+    $while (i < n as uint64) { store_u8(s.data + i, text[i]); i <- i + 1; }
+    s.length <- n as uint64;
+    $ret Result[str, CgroupFault]::Ok(s);
+}
+
+# validates, reads memory.high when the order of the memory writes depends on it, plans and writes
+$fn: CgroupV2Manager_apply_limits(c: &QuotaController, config: &CgroupLimitConfig) -> Result[uint64, CgroupFault] {
+    $match: CgroupLimitConfig_validate(config) {
+        Result::Err(f) => { $ret Result[uint64, CgroupFault]::Err(f); }
+        Result::Ok(b) => { }
+    }
+    $var: uint64 high <- LIMIT_MAX;
+    $if (config.memory_max_bytes.is_some() && config.memory_high_bytes.is_some()) {
+        $var: str text <- cgroup_read_file(c, "memory.high")?;
+        high <- cgroup_parse_value(text)?;
+    }
+    $var: $list[CgroupWrite] plan <- CgroupLimitConfig_plan(config, high)?;
+    $ret cgroup_write_plan(c, &plan);
+}

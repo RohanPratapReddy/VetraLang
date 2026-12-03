@@ -137,6 +137,8 @@ $fn: CgroupLimitConfig_validate(c: &CgroupLimitConfig) -> Result[bool, CgroupFau
     $if (!cgroup_in_range(&c.cpu_quota_us, 1000, LIMIT_MAX)) { $ret cgroup_bad("cpu_quota_us"); }
     $if (!cgroup_in_range(&c.cpu_weight, 1, 10000)) { $ret cgroup_bad("cpu_weight"); }
     $if (!cgroup_in_range(&c.io_weight, 1, 10000)) { $ret cgroup_bad("io_weight"); }
+    # cpu.max takes a quota alone or with a period, never a period alone: writing one would have to invent the quota and could lift an existing cap
+    $if (c.cpu_period_us.is_some() && c.cpu_quota_us.is_none()) { $ret cgroup_bad("cpu_period_us"); }
     # the burst cannot exceed the quota
     $if (!cgroup_ordered(&c.cpu_burst_us, &c.cpu_quota_us)) { $ret cgroup_bad("cpu_burst_us"); }
     $if (!cgroup_ordered(&c.memory_high_bytes, &c.memory_max_bytes)) { $ret cgroup_bad("memory_high_bytes"); }
@@ -176,12 +178,11 @@ $fn: cgroup_put_text(out: &mut $list[CgroupWrite], file: str, v: &Option[str]) -
 }
 
 $fn: cgroup_plan_cpu(c: &CgroupLimitConfig, out: &mut $list[CgroupWrite]) -> void {
-    $if (c.cpu_quota_us.is_some() || c.cpu_period_us.is_some()) {
-        $var: str quota <- "max";
-        $var: str period <- "100000";
-        $if (c.cpu_quota_us.is_some()) { quota <- cgroup_number(c.cpu_quota_us.unwrap()); }
-        $if (c.cpu_period_us.is_some()) { period <- c.cpu_period_us.unwrap() as str; }
-        cgroup_put(out, "cpu.max", quota + " " + period);
+    $if (c.cpu_quota_us.is_some()) {
+        $var: str quota <- cgroup_number(c.cpu_quota_us.unwrap());
+        # without a period the one in force is kept
+        $if (c.cpu_period_us.is_some()) { quota <- quota + " " + (c.cpu_period_us.unwrap() as str); }
+        cgroup_put(out, "cpu.max", quota);
     }
     cgroup_put_number(out, "cpu.weight", &c.cpu_weight);
     cgroup_put_number(out, "cpu.max.burst", &c.cpu_burst_us);

@@ -74,3 +74,23 @@ $fn: virt_lines(s: str) -> $list[str] {
     }
     $ret out;
 }
+
+# a zero byte, where an operating system interface would cut the text
+$fn: virt_has_nul(s: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.length) { $if (s.byte_at(i) == 0) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+# lower case hexadecimal of a byte list
+$fn: virt_hex(data: &$list[uint8]) -> str {
+    $var: str digits <- "0123456789abcdef";
+    $var: str out <- "";
+    $var: uint64 i <- 0;
+    $while (i < data.len()) {
+        $var: uint64 v <- data[i] as uint64;
+        out <- out + digits.slice(v >&s 4, (v >&s 4) + 1) + digits.slice(v & 15, (v & 15) + 1);
+        i <- i + 1;
+    }
+    $ret out;
+}

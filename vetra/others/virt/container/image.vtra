@@ -1,6 +1,6 @@
 $lang: 6;
 # image.vtra : image references ("[registry/]repository[:tag][@sha256:hex]"), digests, the names of layer archive entries with their whiteout meaning and the
-# mount data of an overlay. Reading and checking layer archives against their digests is not built here.
+# mount data of an overlay. Layer bytes are checked against their digests in layer.
 $import: ./errors;
 $import: ../sandbox/policy;
 $import: ../common/text;
@@ -130,7 +130,7 @@ $fn: container_layer_entry(name: str) -> Result[LayerEntry, ContainerFault] {
     $var: str n <- name;
     $if (n.starts_with("./")) { n <- n.slice(2, n.length); }
     $if (n.ends_with("/")) { n <- n.slice(0, n.length - 1); }
-    $if (n.length == 0 || n.length > 4096) { $ret bad; }
+    $if (n.length == 0 || n.length > 4096 || virt_has_nul(n)) { $ret bad; }
     $var: $list[str] parts <- virt_split(n, 47);
     $var: str dir <- "";
     $var: uint64 i <- 0;

@@ -110,9 +110,9 @@ $struct: SandboxProfile {
     CapabilityBitmask keep_caps;
 }
 
-# absolute, without "." or ".." components or a doubled separator
+# absolute, without "." or ".." components, a doubled separator or a zero byte
 $fn: virt_clean_absolute_path(p: str) -> bool {
-    $if (p.length == 0 || p.byte_at(0) != 47) { $ret false; }
+    $if (p.length == 0 || p.byte_at(0) != 47 || virt_has_nul(p)) { $ret false; }
     $if (p.length == 1) { $ret true; }
     $var: $list[str] parts <- virt_split(p.slice(1, p.length), 47);
     $var: uint64 i <- 0;

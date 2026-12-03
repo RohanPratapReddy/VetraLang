@@ -173,6 +173,8 @@ $fn: virtio_walk_chain(q: &SplitVirtqueue, mem: &GuestMemoryMap, head: uint64) -
 $fn: SplitVirtqueue_pop(q: &mut SplitVirtqueue, mem: &GuestMemoryMap) -> Result[Option[DescriptorChain], VirtioFault] {
     $var: uint16 n <- SplitVirtqueue_pending(q, mem)?;
     $if (n == 0) { $ret Result[Option[DescriptorChain], VirtioFault]::Ok(Option[DescriptorChain]::None); }
+    # a driver cannot have more chains outstanding than the queue holds; one that keeps advancing the index is refused
+    $if (q.in_flight >= q.cfg.queue_size) { $ret Result[Option[DescriptorChain], VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_QUEUE_FULL, q.in_flight as uint64)); }
     $var: uint64 slot <- (q.last_avail_idx as uint64) % (q.cfg.queue_size as uint64);
     $var: uint64 head <- virtio_load(mem, q.cfg.avail_ring_gpa + 4 + slot * 2, 2)?;
     $var: DescriptorChain chain <- virtio_walk_chain(q, mem, head)?;

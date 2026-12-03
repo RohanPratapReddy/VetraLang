@@ -1,15 +1,17 @@
 $lang: 6;
-# vpi.vtra : facade of $lib::virt::cgroup (docs/non-std/virt/lib-virt-cgroup-library.md). Limits are checked and turned into the ordered list of file writes, and
-# the texts of the interface files are parsed. Nothing is written to a hierarchy: the writer of control group files is QuotaController of $lib::sys::proc
-# ($std::sys::process_sandbox), which the current compiler cannot build yet, and no second writer is made here.
+# vpi.vtra : facade of $lib::virt::cgroup (docs/non-std/virt/lib-virt-cgroup-library.md). Limits are checked and turned into the ordered list of file writes, the
+# texts of the interface files are parsed, and the writes to an existing group go through QuotaController of $lib::sys::proc, the one writer of control group
+# files. Groups are not created, removed or populated here.
 #   errors    the E10860..E10879 band
 #   limits    limit configuration, validation, write plan, group names, weight conversion
 #   stats     cpu.stat, memory files, pids files, pressure files, cgroup.events, list files
 #   state     the resource enforcement state machine of section 4
-#   host      operations that change a hierarchy: refused
+#   process   opening a group, writing a plan and reading interface files through the quota controller
+#   host      operations that create, remove or populate groups: refused
 $pub $module: errors;
 $pub $module: limits;
 $pub $module: stats;
 $pub $module: state;
+$pub $module: process;
 $pub $module: host;
 $export: $all;

@@ -121,21 +121,15 @@ $fn: container_valid_id(name: str) -> bool {
     $ret true;
 }
 
-$fn: container_has_nul(s: str) -> bool {
-    $var: uint64 i <- 0;
-    $while (i < s.length) { $if (s.byte_at(i) == 0) { $ret true; } i <- i + 1; }
-    $ret false;
-}
-
 $fn: container_check_process(c: &ContainerConfig) -> Result[bool, ContainerFault] {
-    $if (c.entrypoint_cmd.length == 0 || container_has_nul(c.entrypoint_cmd)) { $ret container_invalid("entrypoint_cmd"); }
+    $if (c.entrypoint_cmd.length == 0 || virt_has_nul(c.entrypoint_cmd)) { $ret container_invalid("entrypoint_cmd"); }
     $if (c.entrypoint_args.len() > CONTAINER_MAX_ARGUMENTS) { $ret container_invalid("entrypoint_args"); }
     $var: uint64 i <- 0;
-    $while (i < c.entrypoint_args.len()) { $if (container_has_nul(c.entrypoint_args[i])) { $ret container_invalid("entrypoint_args"); } i <- i + 1; }
+    $while (i < c.entrypoint_args.len()) { $if (virt_has_nul(c.entrypoint_args[i])) { $ret container_invalid("entrypoint_args"); } i <- i + 1; }
     i <- 0;
     $while (i < c.environment_vars.len()) {
         $var: str v <- c.environment_vars[i];
-        $if (v.find("=") <= 0 || container_has_nul(v)) { $ret container_invalid("environment_vars"); }
+        $if (v.find("=") <= 0 || virt_has_nul(v)) { $ret container_invalid("environment_vars"); }
         i <- i + 1;
     }
     $if (c.workdir.length != 0 && !virt_clean_absolute_path(c.workdir)) { $ret container_invalid("workdir"); }
@@ -148,7 +142,9 @@ $fn: container_check_mounts(c: &ContainerConfig) -> Result[bool, ContainerFault]
     $var: uint64 i <- 0;
     $while (i < c.mounts.len()) {
         $var: MountEntry m <- c.mounts[i];
-        $if (!virt_clean_absolute_path(m.target) || m.target == "/") { $ret Result[bool, ContainerFault]::Err(container_fault(ContainerError::ERR_CONTAINER_MOUNT_DENIED, m.target)); }
+        $if (!virt_clean_absolute_path(m.target) || m.target == "/" || virt_has_nul(m.source) || virt_has_nul(m.fstype)) {
+            $ret Result[bool, ContainerFault]::Err(container_fault(ContainerError::ERR_CONTAINER_MOUNT_DENIED, m.target));
+        }
         $if (m.fstype == "proc" && !c.namespaces.new_pid) { $ret Result[bool, ContainerFault]::Err(container_fault(ContainerError::ERR_CONTAINER_MOUNT_DENIED, m.target)); }
         i <- i + 1;
     }
@@ -158,7 +154,7 @@ $fn: container_check_mounts(c: &ContainerConfig) -> Result[bool, ContainerFault]
 $fn: ContainerConfig_validate(c: &ContainerConfig) -> Result[bool, ContainerFault] {
     $if (!container_valid_id(c.container_name)) { $ret container_invalid("container_name"); }
     $if (!virt_clean_absolute_path(c.rootfs_path) || c.rootfs_path == "/") { $ret container_invalid("rootfs_path"); }
-    $if (c.hostname.length > 64 || (c.hostname.length != 0 && !c.namespaces.new_uts)) { $ret container_invalid("hostname"); }
+    $if (c.hostname.length > 64 || virt_has_nul(c.hostname) || (c.hostname.length != 0 && !c.namespaces.new_uts)) { $ret container_invalid("hostname"); }
     container_check_process(c)?;
     container_check_mappings(&c.uid_maps, "uid_maps")?;
     container_check_mappings(&c.gid_maps, "gid_maps")?;

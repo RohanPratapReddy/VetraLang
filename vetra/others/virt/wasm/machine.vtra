@@ -6,6 +6,11 @@ $import: ./module;
 $import: ./validate;
 $import: ../common/bytes;
 
+# ceilings no caller limit may pass: calls recurse on the native stack, and the operand stack and memory are host lists
+$const: uint64 WASM_DEPTH_CEILING <- 1024;
+$const: uint64 WASM_PAGE_CEILING <- 4096;
+$const: uint64 WASM_STACK_CEILING <- 1048576;
+
 $struct: ResourceLimits {
     uint64 fuel;
     uint64 max_depth;
@@ -224,11 +229,14 @@ $fn: wasm_variable_op(inst: &mut WasmInstance, op: uint64, a: uint64, base: uint
 
 # calls function `index`; its parameters are on top of the stack and are replaced by its result
 $fn: wasm_execute(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFault] {
-    $if (inst.depth >= inst.limits.max_depth) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_CALL_STACK_OVERFLOW, index); }
+    $if (inst.depth >= inst.limits.max_depth || inst.depth >= WASM_DEPTH_CEILING) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_CALL_STACK_OVERFLOW, index); }
     $var: CompiledFunction f <- inst.functions[index];
     $var: uint64 base <- inst.stack.len() - f.params.len();
     $var: uint64 i <- f.params.len();
     $if (inst.stack.len() + f.locals.len() > inst.limits.max_stack) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_CALL_STACK_OVERFLOW, index); }
+    # zeroing the declared locals is work like any instruction and is paid in fuel
+    $if (inst.fuel < f.locals.len() - i) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_FUEL_EXHAUSTED, index); }
+    inst.fuel <- inst.fuel - (f.locals.len() - i);
     $while (i < f.locals.len()) { inst.stack.push(0); i <- i + 1; }
     $var: uint64 operands <- inst.stack.len();
     inst.depth <- inst.depth + 1;
@@ -328,6 +336,9 @@ $fn: wasm_place_segments(inst: &mut WasmInstance) -> Result[bool, WasmFault] {
 }
 
 $fn: WasmInstance_new(image: $list[uint8], limits: ResourceLimits) -> Result[WasmInstance, WasmFault] {
+    $if (limits.max_depth > WASM_DEPTH_CEILING || limits.max_memory_pages > WASM_PAGE_CEILING || limits.max_stack > WASM_STACK_CEILING) {
+        $ret Result[WasmInstance, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, 0));
+    }
     $var: WasmModule m <- wasm_decode(image)?;
     $var: $list[CompiledFunction] functions <- wasm_check_module(&m)?;
     $var: WasmInstance inst <- WasmInstance { module: m, functions: functions, memory: [], globals: [], table: [], stack: [], limits: limits, fuel: 0, depth: 0 };

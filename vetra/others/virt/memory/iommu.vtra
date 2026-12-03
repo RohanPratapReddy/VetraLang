@@ -48,7 +48,7 @@ $fn: DmaDomain_new() -> DmaDomain {
 
 # true when added, false when the identical mapping exists
 $fn: DmaDomain_map(d: &mut DmaDomain, m: DmaMapping) -> Result[bool, MemFault] {
-    $if (m.size == 0 || m.size % 4096 != 0 || m.iova % 4096 != 0 || m.hpa % 4096 != 0 || m.size > 0xFFFFFFFFFFFFFFFF - m.iova) {
+    $if (m.size == 0 || m.size % 4096 != 0 || m.iova % 4096 != 0 || m.hpa % 4096 != 0 || m.size > 0xFFFFFFFFFFFFFFFF - m.iova || m.size > 0xFFFFFFFFFFFFFFFF - m.hpa) {
         $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_UNALIGNED_ADDRESS, m.iova));
     }
     $var: uint64 i <- 0;
