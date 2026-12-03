@@ -786,3 +786,127 @@ $impl: $iter[T] {
     }
     $mtd: close() -> void { coro_close($cslf.frame); }
 }
+
+# ---- $atomic[T]: sequentially consistent operations on a value of at most 8 bytes ---------------------------------
+# every requested memory order is accepted and carried out at the strongest one
+$enum: MemoryOrder { Relaxed, Consume, Acquire, Release, AcqRel, SeqCst }
+
+$fn: atom_mask(size: uint64) -> uint64 {
+    $if (size >= 8) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $ret (1u64 <&s (size * 8)) - 1;
+}
+$fn: atom_load[T](a: uint64) -> uint64 {
+    $var: uint64 size <- $sizeof[T];
+    $if (size == 8) { $ret __atomic_load64__(a as ptr); }
+    $if (size == 4) { $ret __atomic_load32__(a as ptr) as uint64; }
+    $var: uint64 w <- __atomic_load32__((a & ~3u64) as ptr) as uint64;
+    $ret (w >&s ((a & 3) * 8)) & atom_mask(size);
+}
+# stores new when the value equals expected; returns the value found
+$fn: atom_cas[T](a: uint64, expected: uint64, new: uint64) -> uint64 {
+    $var: uint64 size <- $sizeof[T];
+    $if (size == 8) { $ret __atomic_cas64__(a as ptr, expected, new); }
+    $if (size == 4) { $ret __atomic_cas32__(a as ptr, expected as uint32, new as uint32) as uint64; }
+    $var: uint64 base <- a & ~3u64;
+    $var: uint64 shift <- (a & 3) * 8;
+    $var: uint64 m <- atom_mask(size);
+    $while (true) {
+        $var: uint64 w <- __atomic_load32__(base as ptr) as uint64;
+        $var: uint64 cur <- (w >&s shift) & m;
+        $if (cur != (expected & m)) { $ret cur; }
+        $var: uint64 nw <- (w & ~(m <&s shift)) | ((new & m) <&s shift);
+        $if (__atomic_cas32__(base as ptr, w as uint32, nw as uint32) as uint64 == w) { $ret cur; }
+    }
+    $ret 0;
+}
+$fn: atom_signed(v: uint64, size: uint64) -> int64 {
+    $if (size < 8 && (v >&s (size * 8 - 1)) != 0) { $ret (v | ~atom_mask(size)) as int64; }
+    $ret v as int64;
+}
+# op: 0 add, 1 sub, 2 and, 3 or, 4 xor, 5 nand, 6 min, 7 max, 8 exchange; returns the previous value
+$fn: atom_rmw[T](a: uint64, op: int64, v: uint64, signed: bool) -> uint64 {
+    $var: uint64 size <- $sizeof[T];
+    $var: uint64 m <- atom_mask(size);
+    $while (true) {
+        $var: uint64 cur <- atom_load[T](a);
+        $var: uint64 nw <- v;
+        $if (op == 0) { nw <- wrapping_add(cur, v); }
+        $else $if (op == 1) { nw <- wrapping_sub(cur, v); }
+        $else $if (op == 2) { nw <- cur & v; }
+        $else $if (op == 3) { nw <- cur | v; }
+        $else $if (op == 4) { nw <- cur ^ v; }
+        $else $if (op == 5) { nw <- ~(cur & v); }
+        $else $if (op == 6 || op == 7) {
+            $var: bool less <- (v & m) < cur;
+            $if (signed) { less <- atom_signed(v & m, size) < atom_signed(cur, size); }
+            nw <- cur;
+            $if ((op == 6) == less) { nw <- v; }
+        }
+        $if (atom_cas[T](a, cur, nw & m) == cur) { $ret cur; }
+    }
+    $ret 0;
+}
+$fn: atom_bits[T](v: T) -> uint64 {
+    $var: uint64 w <- 0;
+    $var: &mut T p <- (&w) as ptr as &mut T;
+    *p <- v;
+    $ret w;
+}
+$fn: atom_value[T](w: uint64) -> T {
+    $var: uint64 keep <- w;
+    $var: &T p <- (&keep) as ptr as &T;
+    $ret *p;
+}
+
+$struct: $atomic[T] { T value; }
+
+$impl: $atomic[T] {
+    $fn: new(v: T) -> $atomic[T] { $var: $atomic[T] a; a.value <- v; $ret a; }
+    $mtd: addr() -> uint64 { $ret (&$cslf.value) as ptr as uint64; }
+    $mtd: load(...MemoryOrder o) -> T { $ret atom_value[T](atom_load[T]($cslf.addr())); }
+    $mtd: store(v: T, ...MemoryOrder o) -> void { $var: uint64 old <- atom_rmw[T]($cslf.addr(), 8, atom_bits[T](v), false); }
+    $mtd: exchange(v: T, ...MemoryOrder o) -> T { $ret atom_value[T](atom_rmw[T]($cslf.addr(), 8, atom_bits[T](v), false)); }
+    $mtd: compare_exchange(expected: T, desired: T, ...MemoryOrder o) -> Result[T, T] {
+        $var: uint64 want <- atom_bits[T](expected);
+        $var: uint64 found <- atom_cas[T]($cslf.addr(), want, atom_bits[T](desired));
+        $if (found == want) { $ret Result[T, T]::Ok(expected); }
+        $ret Result[T, T]::Err(atom_value[T](found));
+    }
+    $mtd: compare_exchange_strong(expected: T, desired: T, ...MemoryOrder o) -> Result[T, T] { $ret $cslf.compare_exchange(expected, desired); }
+    $mtd: compare_exchange_weak(expected: T, desired: T, ...MemoryOrder o) -> Result[T, T] { $ret $cslf.compare_exchange(expected, desired); }
+    $mtd: fetch_add(v: T, ...MemoryOrder o) -> T { $ret atom_value[T](atom_rmw[T]($cslf.addr(), 0, atom_bits[T](v), false)); }
+    $mtd: fetch_sub(v: T, ...MemoryOrder o) -> T { $ret atom_value[T](atom_rmw[T]($cslf.addr(), 1, atom_bits[T](v), false)); }
+    $mtd: fetch_and(v: T, ...MemoryOrder o) -> T { $ret atom_value[T](atom_rmw[T]($cslf.addr(), 2, atom_bits[T](v), false)); }
+    $mtd: fetch_or(v: T, ...MemoryOrder o) -> T { $ret atom_value[T](atom_rmw[T]($cslf.addr(), 3, atom_bits[T](v), false)); }
+    $mtd: fetch_xor(v: T, ...MemoryOrder o) -> T { $ret atom_value[T](atom_rmw[T]($cslf.addr(), 4, atom_bits[T](v), false)); }
+    $mtd: fetch_nand(v: T, ...MemoryOrder o) -> T { $ret atom_value[T](atom_rmw[T]($cslf.addr(), 5, atom_bits[T](v), false)); }
+    $mtd: fetch_min(v: T, ...MemoryOrder o) -> T { $ret atom_value[T](atom_rmw[T]($cslf.addr(), 6, atom_bits[T](v), atom_is_signed[T]())); }
+    $mtd: fetch_max(v: T, ...MemoryOrder o) -> T { $ret atom_value[T](atom_rmw[T]($cslf.addr(), 7, atom_bits[T](v), atom_is_signed[T]())); }
+    $mtd: is_lock_free() -> bool { $ret true; }
+}
+# whether the integer type T is signed: all bits set reads as less than zero
+$fn: atom_is_signed[T]() -> bool {
+    $var: T all <- atom_value[T](0xFFFFFFFFFFFFFFFF);
+    $var: T zero <- atom_value[T](0);
+    $ret all < zero;
+}
+
+# ---- Vec[T:N]: N lanes of T with lane-wise arithmetic ------------------------------------------------------------
+$struct: $simd[T, const N: uint64] { Arr[T:N] lanes; }
+
+$impl: $simd[T, const N: uint64] {
+    $fn: splat(v: T) -> $simd[T, N] { $var: $simd[T, N] r; $var: uint64 i <- 0; $while (i < N) { r.lanes[i] <- v; i <- i + 1; } $ret r; }
+    $mtd: len() -> uint64 { $ret N; }
+    $mtd: get(i: uint64) -> T { $ret $cslf.lanes[i]; }
+    $mtd: set(i: uint64, v: T) -> void { $cslf.lanes[i] <- v; }
+    $mtd: index(i: uint64) -> &mut T {
+        $if (i >= N) { panic("lane out of range", 17); $unreachable; }
+        $ret (((&$cslf.lanes) as ptr as uint64) + i * $sizeof[T]) as ptr as &mut T;
+    }
+    $mtd: sum() -> T { $var: T s <- $cslf.lanes[0]; $var: uint64 i <- 1; $while (i < N) { s <- s + $cslf.lanes[i]; i <- i + 1; } $ret s; }
+    $mtd: dot(o: $simd[T, N]) -> T { $var: T s <- $cslf.lanes[0] * o.lanes[0]; $var: uint64 i <- 1; $while (i < N) { s <- s + $cslf.lanes[i] * o.lanes[i]; i <- i + 1; } $ret s; }
+    $operator: "+"(o: $simd[T, N]) -> $simd[T, N] { $var: $simd[T, N] r; $var: uint64 i <- 0; $while (i < N) { r.lanes[i] <- $cslf.lanes[i] + o.lanes[i]; i <- i + 1; } $ret r; }
+    $operator: "-"(o: $simd[T, N]) -> $simd[T, N] { $var: $simd[T, N] r; $var: uint64 i <- 0; $while (i < N) { r.lanes[i] <- $cslf.lanes[i] - o.lanes[i]; i <- i + 1; } $ret r; }
+    $operator: "*"(o: $simd[T, N]) -> $simd[T, N] { $var: $simd[T, N] r; $var: uint64 i <- 0; $while (i < N) { r.lanes[i] <- $cslf.lanes[i] * o.lanes[i]; i <- i + 1; } $ret r; }
+    $operator: "/"(o: $simd[T, N]) -> $simd[T, N] { $var: $simd[T, N] r; $var: uint64 i <- 0; $while (i < N) { r.lanes[i] <- $cslf.lanes[i] / o.lanes[i]; i <- i + 1; } $ret r; }
+}

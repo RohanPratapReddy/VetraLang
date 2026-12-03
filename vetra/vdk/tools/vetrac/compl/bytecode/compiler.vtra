@@ -3328,6 +3328,7 @@ $fn: parse_type_raw(ptr cx) -> int64 {
         $ret ty_tuple(cx, tys, tn);
     }
     $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_DOLLAR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type"); $ret T_ERR; }
+    $if (at_vec_type(cx)) { $ret parse_vec_type(cx); }
     $if (at_word(cx, "$fn")) { $ret parse_fn_type(cx); }
     $if (rd(cx, L_KIND) == K_IDENT && (name_is(tok_ptr(cx), tok_len(cx), "Fn") || name_is(tok_ptr(cx), tok_len(cx), "FnMut") || name_is(tok_ptr(cx), tok_len(cx), "FnOnce")) && bind_lookup(cx, tok_ptr(cx), tok_len(cx)) < 0) {
         wr(cx, P_CLOSURE_T, 1);
@@ -5990,6 +5991,7 @@ $fn: parse_primary(ptr cx) -> void {
         parse_lambda(cx, want); $ret;
     }
     $if (k == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "void") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0) { lex_next(cx); p_set(cx, 0, T_VOID, 0); $ret; }
+    $if (k == K_OP && rd(cx, L_VAL) == op1(91) && want >= T_USER && ty_instance_of(cx, want, "$simd")) { parse_vec_literal(cx, want); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(91)) { parse_array_lit(cx, want, rd(cx, L_START)); $ret; }
     $var: int64 at <- rd(cx, L_START);
     wr(cx, V_SRCOFF, at);
@@ -8738,6 +8740,7 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$var")) { stmt_decl(cx, 0); $ret; }
         $if (name_is(p, n, "$const")) { stmt_decl(cx, 1); $ret; }
         $if (name_is(p, n, "$own")) { wr(cx, C_OWNDECL, 1); stmt_decl(cx, 0); $ret; }
+        $if (name_is(p, n, "$atomic")) { stmt_atomic(cx); $ret; }
         $if (name_is(p, n, "$ref") || name_is(p, n, "$mut_ref")) { wr(cx, C_OWNDECL, 2); stmt_decl(cx, 0); $ret; }
         $if (name_is(p, n, "$ret")) { stmt_ret(cx); $ret; }
         $if (name_is(p, n, "$if")) { lex_next(cx); stmt_if(cx); $ret; }
@@ -9774,6 +9777,7 @@ $fn: parse_top_level(ptr cx) -> void {
         $if (at_word(cx, "$@")) { decorated_function(cx, 0); $continue; }
         $if (at_word(cx, "$fn")) { lex_next(cx); accept_op(cx, op1(58)); parse_function(cx); $continue; }
         $if (at_word(cx, "$extern")) { decl_extern(cx, 0); $continue; }
+        $if (at_word(cx, "$atomic")) { top_atomic(cx); $continue; }
         $if (at_word(cx, "$unsafe")) { top_unsafe(cx, 0); $continue; }
         $if (at_word(cx, "$test")) { stmt_test(cx); $continue; }
         $if (at_word(cx, "$const")) { lex_next(cx); accept_op(cx, op1(58)); parse_top_const(cx); $continue; }

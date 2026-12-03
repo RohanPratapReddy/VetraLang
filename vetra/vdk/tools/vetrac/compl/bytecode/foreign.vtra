@@ -447,3 +447,93 @@ $fn: stmt_asm(ptr cx) -> void {
     end_stmt(cx);
 }
 
+# ---- "$atomic: T name <- value;" declares a variable of type $atomic[T] -------------------------------------------
+# at "$atomic": the type $atomic[T] of the declaration (the name follows)
+$fn: atomic_decl_type(ptr cx, ptr inner) -> int64 {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx); accept_op(cx, op1(58));
+    $var: int64 t <- parse_type(cx);
+    $if (t == T_ERR) { $ret T_ERR; }
+    $var: int64 base <- ty_find_named(cx, "$atomic", 7);
+    $if (base < 0 || ty_is_aggr(cx, t) || ty_size_of(cx, t) > 8) { diag_emit(cx, E_UNSUPPORTED, at, "an atomic value of this type"); $ret T_ERR; }
+    $var: ptr args <- arena_alloc(cx, 8);
+    wr(args, 0, t);
+    wr(inner, 0, t);
+    $ret ty_instantiate(cx, base, args, 1, at);
+}
+$fn: stmt_atomic(ptr cx) -> void {
+    $var: ptr inner <- arena_alloc(cx, 8);
+    $var: int64 ty <- atomic_decl_type(cx, inner);
+    $if (ty == T_ERR || !ty_need(cx, ty, rd(cx, L_START)) || rd(cx, L_KIND) != K_IDENT) { sync_stmt(cx); end_stmt(cx); $ret; }
+    $var: ptr np <- tok_ptr(cx);
+    $var: int64 nl <- tok_len(cx);
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $var: int64 region <- vir_new_region(cx, 1);
+    $var: int64 raddr <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, 1, region);
+    vir_emit(cx, VO_MEMZERO, 0, raddr, 0, ty_size_of(cx, ty));
+    $if (accept_op(cx, op2(60, 45))) {
+        $var: int64 t <- rd(inner, 0);
+        parse_expr_want(cx, t);
+        $if (rd(cx, P_T) != T_ERR && coerce(cx, t)) { vir_emit(cx, VO_STORE | (ty_mach(cx, t) <&s 8), 0, raddr, mat(cx), 0); }
+    }
+    $var: int64 li <- loc_add(cx, np, nl, ty, 0, rd(cx, P_DEPTH));
+    $if (li < 0) { diag_emit(cx, E_TOO_MANY_LOCALS, at, 0); } $else { wr(loc_rec(cx, li), 24, region); }
+    end_stmt(cx);
+}
+$fn: top_atomic(ptr cx) -> void {
+    $var: ptr inner <- arena_alloc(cx, 8);
+    $var: int64 ty <- atomic_decl_type(cx, inner);
+    $if (ty == T_ERR || !ty_need(cx, ty, rd(cx, L_START)) || rd(cx, L_KIND) != K_IDENT) { sync_stmt(cx); end_stmt(cx); $ret; }
+    $var: ptr np <- tok_ptr(cx);
+    $var: int64 nl <- tok_len(cx);
+    lex_next(cx);
+    $var: int64 bits <- 0;
+    $var: int64 has <- 0;
+    $if (accept_op(cx, op2(60, 45))) {
+        bits <- const_int_value(cx, rd(inner, 0));
+        has <- 1;
+    }
+    global_add(cx, np, nl, ty, bits, has);
+    end_stmt(cx);
+}
+# a constant initial value of type t
+$fn: const_int_value(ptr cx, int64 t) -> int64 {
+    $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "true")) { lex_next(cx); $ret 1; }
+    $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "false")) { lex_next(cx); $ret 0; }
+    $var: bool neg <- accept_op(cx, op1(45));
+    $var: int64 v <- const_int(cx);
+    $if (neg) { v <- 0 - v; }
+    $ret v;
+}
+# ---- Vec[T:N] (lanes with lane-wise arithmetic) and Vec[T] (a growable list) --------------------------------------
+$fn: at_vec_type(ptr cx) -> bool {
+    $ret rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "Vec") && ty_find_named(cx, tok_ptr(cx), tok_len(cx)) < 0 && bind_lookup(cx, tok_ptr(cx), tok_len(cx)) < 0;
+}
+$fn: parse_vec_type(ptr cx) -> int64 {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $if (!expect_op(cx, op1(91), "[")) { $ret T_ERR; }
+    $var: int64 elem <- parse_type(cx);
+    $if (elem == T_ERR) { $ret T_ERR; }
+    $var: ptr args <- arena_alloc(cx, 16);
+    wr(args, 0, elem);
+    $var: int64 base <- 0 - 1;
+    $var: int64 n <- 1;
+    $if (accept_op(cx, op1(58))) {
+        $var: int64 count <- const_int(cx);
+        $if (count < 1) { diag_emit(cx, E_UNSUPPORTED, at, "a vector needs at least one lane"); $ret T_ERR; }
+        wr(args, 8, CONSTARG_BASE + count);
+        base <- ty_find_named(cx, "$simd", 5);
+        n <- 2;
+    } $else { base <- ty_find_named(cx, "$list", 5); }
+    $if (!expect_op(cx, op1(93), "]") || base < 0) { $ret T_ERR; }
+    $ret ty_instantiate(cx, base, args, n, at);
+}
+# an array literal where a Vec[T:N] is wanted fills its lanes
+$fn: parse_vec_literal(ptr cx, int64 want) -> void {
+    $if (!ty_need(cx, want, rd(cx, L_START))) { p_err(cx); $ret; }
+    $var: int64 lanes <- rd(rd(ty_rec(cx, want), 40) as ptr, 16);
+    parse_array_lit(cx, lanes, rd(cx, L_START));
+    $if (rd(cx, P_T) == lanes) { wr(cx, P_T, want); }
+}
