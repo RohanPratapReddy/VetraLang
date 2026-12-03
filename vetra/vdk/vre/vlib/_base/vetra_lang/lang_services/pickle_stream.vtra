@@ -1,0 +1,556 @@
+$lang: 6;
+# pickle_stream.vtra : pickletools.genops and dis (doc 2.12) over a pickle held in memory (protocols 0 to 5).
+#   PickleOp { pos, end, code, kind, ival, aoff, alen }  one decoded opcode: the argument is ival (integers, float bits for the two float kinds) or the byte range data[aoff:aoff+alen]
+#   lang_pickle_next(&[uint8] data, &uint64 pos, &PickleOp op) -> int64   1 an opcode was read and pos advanced; 0 after STOP was delivered on the previous call is not tracked: the caller stops at code 46;
+#       0 - 14746 (ERR_LANG_BAD_STREAM) when the stream ends inside an opcode or before STOP, 0 - 14745 (ERR_LANG_BAD_OPCODE) for an unknown opcode byte
+#   lang_pickle_op_name(uint64 code) -> str ("" for an unknown byte), lang_pickle_op_proto(code) -> int64 (first protocol of the opcode, -1 unknown)
+#   lang_pickle_dis(&DebugTx tx, &[uint8] data, uint64 indent) -> int64   the listing of pickletools.dis (one line per opcode through STOP: `%5d: %-4s <indent per open MARK>NAME  arg (MARK at N)`);
+#       sanity checks of dis (stack underflow, no MARK, memo key never stored): the offending line is printed and 0 - 14746 returned. The arguments of FLOAT and BINFLOAT need the shortest float text (rung 2f) and stop
+#       the listing with 0 - 14745 after the opcode name.
+$import: ./errors;
+$import: ../../diag/debug/textout;
+
+$struct:PickleOp {
+    uint64 pos;
+    uint64 end;
+    uint64 code;
+    uint64 kind;
+    int64 ival;
+    uint64 aoff;
+    uint64 alen;
+}
+
+# argument kinds
+$const: uint64 PK_NONE <- 0;
+$const: uint64 PK_UINT1 <- 1;
+$const: uint64 PK_UINT2 <- 2;
+$const: uint64 PK_INT4 <- 3;
+$const: uint64 PK_UINT4 <- 4;
+$const: uint64 PK_UINT8 <- 5;
+$const: uint64 PK_FLOAT8 <- 6;
+$const: uint64 PK_DECNL_SHORT <- 7;
+$const: uint64 PK_DECNL_LONG <- 8;
+$const: uint64 PK_FLOATNL <- 9;
+$const: uint64 PK_STRINGNL <- 10;
+$const: uint64 PK_STRING1 <- 11;
+$const: uint64 PK_STRING4 <- 12;
+$const: uint64 PK_BYTES1 <- 13;
+$const: uint64 PK_BYTES4 <- 14;
+$const: uint64 PK_BYTES8 <- 15;
+$const: uint64 PK_BYTEARRAY8 <- 16;
+$const: uint64 PK_USTRING1 <- 17;
+$const: uint64 PK_USTRING4 <- 18;
+$const: uint64 PK_USTRING8 <- 19;
+$const: uint64 PK_USTRINGNL <- 20;
+$const: uint64 PK_LONG1 <- 21;
+$const: uint64 PK_LONG4 <- 22;
+$const: uint64 PK_NL_NOESCAPE <- 23;
+$const: uint64 PK_NL_PAIR <- 24;
+
+$fn:"lang_pickle_op_name"(uint64 c) -> str {
+    $switch (c) {
+        $case 73: { $ret "INT"; }
+        $case 74: { $ret "BININT"; }
+        $case 75: { $ret "BININT1"; }
+        $case 77: { $ret "BININT2"; }
+        $case 76: { $ret "LONG"; }
+        $case 138: { $ret "LONG1"; }
+        $case 139: { $ret "LONG4"; }
+        $case 83: { $ret "STRING"; }
+        $case 84: { $ret "BINSTRING"; }
+        $case 85: { $ret "SHORT_BINSTRING"; }
+        $case 66: { $ret "BINBYTES"; }
+        $case 67: { $ret "SHORT_BINBYTES"; }
+        $case 142: { $ret "BINBYTES8"; }
+        $case 150: { $ret "BYTEARRAY8"; }
+        $case 151: { $ret "NEXT_BUFFER"; }
+        $case 152: { $ret "READONLY_BUFFER"; }
+        $case 78: { $ret "NONE"; }
+        $case 136: { $ret "NEWTRUE"; }
+        $case 137: { $ret "NEWFALSE"; }
+        $case 86: { $ret "UNICODE"; }
+        $case 140: { $ret "SHORT_BINUNICODE"; }
+        $case 88: { $ret "BINUNICODE"; }
+        $case 141: { $ret "BINUNICODE8"; }
+        $case 70: { $ret "FLOAT"; }
+        $case 71: { $ret "BINFLOAT"; }
+        $case 93: { $ret "EMPTY_LIST"; }
+        $case 97: { $ret "APPEND"; }
+        $case 101: { $ret "APPENDS"; }
+        $case 108: { $ret "LIST"; }
+        $case 41: { $ret "EMPTY_TUPLE"; }
+        $case 116: { $ret "TUPLE"; }
+        $case 133: { $ret "TUPLE1"; }
+        $case 134: { $ret "TUPLE2"; }
+        $case 135: { $ret "TUPLE3"; }
+        $case 125: { $ret "EMPTY_DICT"; }
+        $case 100: { $ret "DICT"; }
+        $case 115: { $ret "SETITEM"; }
+        $case 117: { $ret "SETITEMS"; }
+        $case 143: { $ret "EMPTY_SET"; }
+        $case 144: { $ret "ADDITEMS"; }
+        $case 145: { $ret "FROZENSET"; }
+        $case 48: { $ret "POP"; }
+        $case 50: { $ret "DUP"; }
+        $case 40: { $ret "MARK"; }
+        $case 49: { $ret "POP_MARK"; }
+        $case 103: { $ret "GET"; }
+        $case 104: { $ret "BINGET"; }
+        $case 106: { $ret "LONG_BINGET"; }
+        $case 112: { $ret "PUT"; }
+        $case 113: { $ret "BINPUT"; }
+        $case 114: { $ret "LONG_BINPUT"; }
+        $case 148: { $ret "MEMOIZE"; }
+        $case 130: { $ret "EXT1"; }
+        $case 131: { $ret "EXT2"; }
+        $case 132: { $ret "EXT4"; }
+        $case 99: { $ret "GLOBAL"; }
+        $case 147: { $ret "STACK_GLOBAL"; }
+        $case 82: { $ret "REDUCE"; }
+        $case 98: { $ret "BUILD"; }
+        $case 105: { $ret "INST"; }
+        $case 111: { $ret "OBJ"; }
+        $case 129: { $ret "NEWOBJ"; }
+        $case 146: { $ret "NEWOBJ_EX"; }
+        $case 128: { $ret "PROTO"; }
+        $case 46: { $ret "STOP"; }
+        $case 149: { $ret "FRAME"; }
+        $case 80: { $ret "PERSID"; }
+        $case 81: { $ret "BINPERSID"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"lang_pickle_op_kind"(uint64 c) -> uint64 {
+    $switch (c) {
+        $case 73: { $ret PK_DECNL_SHORT; }
+        $case 74: { $ret PK_INT4; }
+        $case 75: { $ret PK_UINT1; }
+        $case 77: { $ret PK_UINT2; }
+        $case 76: { $ret PK_DECNL_LONG; }
+        $case 138: { $ret PK_LONG1; }
+        $case 139: { $ret PK_LONG4; }
+        $case 83: { $ret PK_STRINGNL; }
+        $case 84: { $ret PK_STRING4; }
+        $case 85: { $ret PK_STRING1; }
+        $case 66: { $ret PK_BYTES4; }
+        $case 67: { $ret PK_BYTES1; }
+        $case 142: { $ret PK_BYTES8; }
+        $case 150: { $ret PK_BYTEARRAY8; }
+        $case 86: { $ret PK_USTRINGNL; }
+        $case 140: { $ret PK_USTRING1; }
+        $case 88: { $ret PK_USTRING4; }
+        $case 141: { $ret PK_USTRING8; }
+        $case 70: { $ret PK_FLOATNL; }
+        $case 71: { $ret PK_FLOAT8; }
+        $case 103: { $ret PK_DECNL_SHORT; }
+        $case 104: { $ret PK_UINT1; }
+        $case 106: { $ret PK_UINT4; }
+        $case 112: { $ret PK_DECNL_SHORT; }
+        $case 113: { $ret PK_UINT1; }
+        $case 114: { $ret PK_UINT4; }
+        $case 130: { $ret PK_UINT1; }
+        $case 131: { $ret PK_UINT2; }
+        $case 132: { $ret PK_INT4; }
+        $case 99: { $ret PK_NL_PAIR; }
+        $case 105: { $ret PK_NL_PAIR; }
+        $case 128: { $ret PK_UINT1; }
+        $case 149: { $ret PK_UINT8; }
+        $case 80: { $ret PK_NL_NOESCAPE; }
+        else: { $ret PK_NONE; }
+    }
+    $ret PK_NONE;
+}
+
+$fn:"lang_pickle_op_proto"(uint64 c) -> int64 {
+    $if (lang_pickle_op_name(c).len == 0) { $ret 0 - 1; }
+    $if (c == 150 || c == 151 || c == 152) { $ret 5; }
+    $if (c == 142 || c == 140 || c == 141 || c == 143 || c == 144 || c == 145 || c == 146 || c == 147 || c == 148 || c == 149) { $ret 4; }
+    $if (c == 66 || c == 67) { $ret 3; }
+    $if (c == 138 || c == 139 || c == 136 || c == 137 || c == 133 || c == 134 || c == 135 || c == 130 || c == 131 || c == 132 || c == 129 || c == 128) { $ret 2; }
+    $if (c == 74 || c == 75 || c == 77 || c == 84 || c == 85 || c == 88 || c == 71 || c == 93 || c == 101 || c == 41 || c == 125 || c == 117 || c == 49 || c == 104 || c == 106 || c == 113 || c == 114 || c == 111 || c == 81) { $ret 1; }
+    $ret 0;
+}
+
+# the bytes of a line argument: from at to the line feed (exclusive); false when there is no line feed
+$fn:"lang_pickle_line"(&[uint8] data, uint64 at, &uint64 e) -> bool {
+    $var: uint64 i <- at;
+    $while (i < data.len && data[i] != 10) { i += 1; }
+    $if (i >= data.len) { $ret false; }
+    *e <- i;
+    $ret true;
+}
+
+$fn:"lang_pickle_uint"(&[uint8] data, uint64 at, uint64 width, &uint64 v) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 acc <- 0;
+    $if (at + width > data.len) { $ret false; }
+    $while (i < width) { acc <- acc + (data[at + i] as uint64) * lang_pow256(i); i += 1; }
+    *v <- acc;
+    $ret true;
+}
+
+$fn:"lang_pow256"(uint64 n) -> uint64 {
+    $var: uint64 r <- 1;
+    $var: uint64 i <- 0;
+    $while (i < n) { r <- r * 256; i += 1; }
+    $ret r;
+}
+
+$fn:"lang_pickle_next"(&[uint8] data, &uint64 pos, &PickleOp op) -> int64 {
+    $var: uint64 p <- *pos;
+    $var: uint64 code <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 e2 <- 0;
+    $if (p >= data.len) { $ret 0 - 14746; }
+    code <- data[p] as uint64;
+    $if (lang_pickle_op_name(code).len == 0) { $ret 0 - 14745; }
+    kind <- lang_pickle_op_kind(code);
+    op.pos <- p; op.code <- code; op.kind <- kind; op.ival <- 0; op.aoff <- 0; op.alen <- 0;
+    p += 1;
+    $if (kind == PK_UINT1) { $if (!lang_pickle_uint(data, p, 1, &v)) { $ret 0 - 14746; } op.ival <- v as int64; p += 1; }
+    $if (kind == PK_UINT2) { $if (!lang_pickle_uint(data, p, 2, &v)) { $ret 0 - 14746; } op.ival <- v as int64; p += 2; }
+    $if (kind == PK_UINT4) { $if (!lang_pickle_uint(data, p, 4, &v)) { $ret 0 - 14746; } op.ival <- v as int64; p += 4; }
+    $if (kind == PK_UINT8) { $if (!lang_pickle_uint(data, p, 8, &v)) { $ret 0 - 14746; } op.ival <- v as int64; p += 8; }
+    $if (kind == PK_INT4) {
+        $if (!lang_pickle_uint(data, p, 4, &v)) { $ret 0 - 14746; }
+        $if (v >= 0x80000000) { op.ival <- (v as int64) - 0x100000000; } $else { op.ival <- v as int64; }
+        p += 4;
+    }
+    $if (kind == PK_FLOAT8) {
+        $if (p + 8 > data.len) { $ret 0 - 14746; }
+        op.aoff <- p; op.alen <- 8; p += 8;
+    }
+    $if (kind == PK_DECNL_SHORT || kind == PK_DECNL_LONG || kind == PK_FLOATNL || kind == PK_STRINGNL || kind == PK_USTRINGNL || kind == PK_NL_NOESCAPE) {
+        $if (!lang_pickle_line(data, p, &e)) { $ret 0 - 14746; }
+        op.aoff <- p; op.alen <- e - p; p <- e + 1;
+    }
+    $if (kind == PK_NL_PAIR) {
+        $if (!lang_pickle_line(data, p, &e)) { $ret 0 - 14746; }
+        $if (!lang_pickle_line(data, e + 1, &e2)) { $ret 0 - 14746; }
+        op.aoff <- p; op.alen <- e2 - p; p <- e2 + 1;
+    }
+    $if (kind == PK_STRING1 || kind == PK_BYTES1 || kind == PK_USTRING1 || kind == PK_LONG1) {
+        $if (!lang_pickle_uint(data, p, 1, &v)) { $ret 0 - 14746; }
+        p += 1;
+        $if (p + v > data.len) { $ret 0 - 14746; }
+        op.aoff <- p; op.alen <- v; p += v;
+    }
+    $if (kind == PK_STRING4 || kind == PK_BYTES4 || kind == PK_USTRING4 || kind == PK_LONG4) {
+        $if (!lang_pickle_uint(data, p, 4, &v)) { $ret 0 - 14746; }
+        p += 4;
+        $if (p + v > data.len) { $ret 0 - 14746; }
+        op.aoff <- p; op.alen <- v; p += v;
+    }
+    $if (kind == PK_BYTES8 || kind == PK_BYTEARRAY8 || kind == PK_USTRING8) {
+        $if (!lang_pickle_uint(data, p, 8, &v)) { $ret 0 - 14746; }
+        p += 8;
+        $if (p + v > data.len || v > data.len) { $ret 0 - 14746; }
+        op.aoff <- p; op.alen <- v; p += v;
+    }
+    op.end <- p;
+    *pos <- p;
+    $ret 1;
+}
+
+# ---- dis ----
+
+$fn:"lang_dis_pad_pos"(&DebugTx tx, uint64 pos) {
+    $var: uint64 digits <- 1;
+    $var: uint64 t <- pos;
+    $var: uint64 i <- 0;
+    $while (t >= 10) { digits += 1; t <- t // 10; }
+    $while (i + digits < 5) { debug_tx_byte(tx, ' '); i += 1; }
+    debug_tx_uint(tx, pos);
+    $ret;
+}
+
+$fn:"lang_dis_code"(&DebugTx tx, uint64 code, bool pad) -> uint64 {
+    $var: uint64 w <- 1;
+    $if (code >= 32 && code < 127 && code != '\\' && code != '\'') { debug_tx_byte(tx, code); }
+    $else {
+        $if (code == '\\') { debug_tx_text(tx, "\\\\"); w <- 2; }
+        $else { $if (code == '\'') { debug_tx_text(tx, "\\'"); w <- 2; } $else { debug_tx_text(tx, "\\x"); debug_tx_hex(tx, code, 2); w <- 4; } }
+    }
+    $if (pad) { $while (w < 4) { debug_tx_byte(tx, ' '); w += 1; } }
+    $ret w;
+}
+
+# Python repr of a str or bytes payload (bytes: b'..'); ascii: escape everything over 127
+$fn:"lang_dis_repr"(&DebugTx tx, &[uint8] s, bool is_bytes, bool ascii) {
+    $var: uint64 i <- 0;
+    $var: uint64 q <- '\'';
+    $var: bool has_sq <- false;
+    $var: bool has_dq <- false;
+    $while (i < s.len) { $if (s[i] == '\'') { has_sq <- true; } $if (s[i] == '"') { has_dq <- true; } i += 1; }
+    $if (has_sq && !has_dq) { q <- '"'; }
+    $if (is_bytes) { debug_tx_byte(tx, 'b'); }
+    debug_tx_byte(tx, q);
+    i <- 0;
+    $while (i < s.len) {
+        $var: uint64 c <- s[i] as uint64;
+        $if (c == q || c == '\\') { debug_tx_byte(tx, '\\'); debug_tx_byte(tx, c); }
+        $else { $if (c == 10) { debug_tx_text(tx, "\\n"); }
+        $else { $if (c == 13) { debug_tx_text(tx, "\\r"); }
+        $else { $if (c == 9) { debug_tx_text(tx, "\\t"); }
+        $else { $if (c >= 32 && c < 127) { debug_tx_byte(tx, c); }
+        $else { $if (c >= 128 && !is_bytes && !ascii) { debug_tx_byte(tx, c); }
+        $else { debug_tx_text(tx, "\\x"); debug_tx_hex(tx, c, 2); } } } } } }
+        i += 1;
+    }
+    debug_tx_byte(tx, q);
+    $ret;
+}
+
+# pops and pushes of the opcodes without a MARK: pops in the high half, pushes in the low half of the answer; 0xFFFF for an opcode that works on a MARK slice
+$fn:"lang_dis_effect"(uint64 c) -> uint64 {
+    $switch (c) {
+        $case 97: { $ret 2 * 256 + 1; }
+        $case 133: { $ret 1 * 256 + 1; }
+        $case 134: { $ret 2 * 256 + 1; }
+        $case 135: { $ret 3 * 256 + 1; }
+        $case 115: { $ret 3 * 256 + 1; }
+        $case 48: { $ret 1 * 256 + 0; }
+        $case 50: { $ret 1 * 256 + 2; }
+        $case 147: { $ret 2 * 256 + 1; }
+        $case 82: { $ret 2 * 256 + 1; }
+        $case 98: { $ret 2 * 256 + 1; }
+        $case 129: { $ret 2 * 256 + 1; }
+        $case 146: { $ret 3 * 256 + 1; }
+        $case 46: { $ret 1 * 256 + 0; }
+        $case 81: { $ret 1 * 256 + 1; }
+        $case 152: { $ret 1 * 256 + 1; }
+        $case 112: { $ret 0; }
+        $case 113: { $ret 0; }
+        $case 114: { $ret 0; }
+        $case 148: { $ret 0; }
+        $case 128: { $ret 0; }
+        $case 149: { $ret 0; }
+        $case 101: { $ret 65535; }
+        $case 108: { $ret 65535; }
+        $case 116: { $ret 65535; }
+        $case 100: { $ret 65535; }
+        $case 117: { $ret 65535; }
+        $case 144: { $ret 65535; }
+        $case 145: { $ret 65535; }
+        $case 49: { $ret 65535; }
+        $case 105: { $ret 65535; }
+        $case 111: { $ret 65535; }
+        else: { $ret 1; }
+    }
+    $ret 1;
+}
+
+$fn:"lang_pickle_dis"(&DebugTx tx, &[uint8] data, uint64 indent) -> int64 {
+    $var: PickleOp op;
+    $var: uint64 pos <- 0;
+    $var: Arr[uint8:512] stack;
+    $var: Arr[uint64:128] marks;
+    $var: Arr[uint64:512] memo;
+    $var: uint64 sp <- 0;
+    $var: uint64 mp <- 0;
+    $var: uint64 mn <- 0;
+    $var: int64 st <- 0;
+    $var: int64 fail <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 eff <- 0;
+    $var: uint64 pops <- 0;
+    $var: uint64 pushes <- 0;
+    $var: bool markmsg <- false;
+    $var: uint64 markpos <- 0;
+    $var: bool memo_as <- false;
+    $var: uint64 memo_idx <- 0;
+    $var: int64 maxproto <- 0 - 1;
+    $while (true) {
+        st <- lang_pickle_next(data, &pos, &op);
+        $if (st < 0) { $ret st; }
+        lang_dis_pad_pos(tx, op.pos);
+        debug_tx_text(tx, ": ");
+        lang_dis_code(tx, op.code, true);
+        debug_tx_byte(tx, ' ');
+        i <- 0;
+        $while (i < mp * indent) { debug_tx_byte(tx, ' '); i += 1; }
+        debug_tx_text(tx, lang_pickle_op_name(op.code));
+        markmsg <- false; memo_as <- false; fail <- 0;
+        $if (lang_pickle_op_proto(op.code) > maxproto) { maxproto <- lang_pickle_op_proto(op.code); }
+        eff <- lang_dis_effect(op.code);
+        pops <- eff // 256; pushes <- eff % 256;
+        $if (eff == 65535) {
+            $if (mp == 0) { fail <- 0 - 14746; }
+            $else {
+                mp -= 1; markpos <- marks[mp]; markmsg <- true;
+                $while (sp > 0 && stack[sp - 1] != 1) { sp -= 1; }
+                $if (sp > 0) { sp -= 1; }
+                pops <- 0; pushes <- 0;
+                $if (op.code == 101 || op.code == 117 || op.code == 144) { $if (sp > 0) { pops <- 0; } $else { fail <- 0 - 14746; } pushes <- 0; }
+                $else { $if (op.code != 49) { pushes <- 1; } }
+            }
+        }
+        $if (op.code == 48 && sp > 0 && stack[sp - 1] == 1 && eff != 65535) {
+            $if (mp > 0) { mp -= 1; markpos <- marks[mp]; markmsg <- true; }
+            sp -= 1; pops <- 0;
+        }
+        $if (op.code == 40) { $if (mp < 128 && sp < 512) { marks[mp] <- op.pos; mp += 1; stack[sp] <- 1; sp += 1; } pops <- 0; pushes <- 0; }
+        $if (op.code == 112 || op.code == 113 || op.code == 114) {
+            $if (sp == 0 || stack[sp - 1] == 1) { fail <- 0 - 14746; }
+            $else {
+                $if (mn < 512) {
+                    $if (op.code == 112) { memo[mn] <- lang_dec(data[op.aoff:op.aoff + op.alen]); } $else { memo[mn] <- op.ival as uint64; }
+                    mn += 1;
+                }
+            }
+        }
+        $if (op.code == 148) {
+            memo_as <- true; memo_idx <- mn;
+            $if (sp == 0 || stack[sp - 1] == 1) { fail <- 0 - 14746; } $else { $if (mn < 512) { memo[mn] <- mn; mn += 1; } }
+        }
+        $if (op.code == 104 || op.code == 106 || op.code == 103) {
+            $var: bool found <- false;
+            $var: uint64 key <- op.ival as uint64;
+            $if (op.code == 103) { key <- lang_dec(data[op.aoff:op.aoff + op.alen]); }
+            i <- 0;
+            $while (i < mn) { $if (memo[i] == key) { found <- true; } i += 1; }
+            $if (!found) { fail <- 0 - 14746; }
+        }
+        $if (op.kind == PK_FLOAT8 || op.kind == PK_FLOATNL) { debug_tx_nl(tx); $ret 0 - 14745; }
+        $if (op.kind != PK_NONE || markmsg || memo_as) {
+            i <- lang_pickle_op_name(op.code).len;
+            $while (i < 10) { debug_tx_byte(tx, ' '); i += 1; }
+            $if (op.kind != PK_NONE) {
+                debug_tx_byte(tx, ' ');
+                lang_dis_arg(tx, data, &op);
+            }
+            $if (markmsg) { debug_tx_text(tx, " (MARK at "); debug_tx_uint(tx, markpos); debug_tx_text(tx, ")"); }
+            $if (memo_as) { debug_tx_text(tx, " (as "); debug_tx_uint(tx, memo_idx); debug_tx_text(tx, ")"); }
+        }
+        debug_tx_nl(tx);
+        $if (fail != 0) { $ret fail; }
+        $if (pops > sp) { $ret 0 - 14746; }
+        sp -= pops;
+        i <- 0;
+        $while (i < pushes && sp < 512) { stack[sp] <- 0; sp += 1; i += 1; }
+        $if (op.code == 46) {
+            debug_tx_text(tx, "highest protocol among opcodes = ");
+            debug_tx_int(tx, maxproto);
+            debug_tx_nl(tx);
+            $if (sp != 0) { $ret 0 - 14746; }
+            $ret 0;
+        }
+    }
+    $ret 0;
+}
+
+$fn:"lang_dec"(&[uint8] t) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $while (i < t.len && t[i] >= '0' && t[i] <= '9') { v <- v * 10 + (t[i] - '0') as uint64; i += 1; }
+    $ret v;
+}
+
+$fn:"lang_dis_arg"(&DebugTx tx, &[uint8] data, &PickleOp op) {
+    $var: &[uint8] a <- data[op.aoff:op.aoff + op.alen];
+    $var: uint64 k <- op.kind;
+    $if (k == PK_UINT1 || k == PK_UINT2 || k == PK_UINT4 || k == PK_UINT8) { debug_tx_uint(tx, op.ival as uint64); $ret; }
+    $if (k == PK_INT4) { debug_tx_int(tx, op.ival); $ret; }
+    $if (k == PK_DECNL_SHORT) {
+        $if (a.len == 2 && a[0] == '0' && a[1] == '0') { debug_tx_text(tx, "False"); $ret; }
+        $if (a.len == 2 && a[0] == '0' && a[1] == '1') { debug_tx_text(tx, "True"); $ret; }
+        debug_tx_bytes(tx, a); $ret;
+    }
+    $if (k == PK_DECNL_LONG) { $if (a.len > 0 && a[a.len - 1] == 'L') { debug_tx_bytes(tx, a[0:a.len - 1]); } $else { debug_tx_bytes(tx, a); } $ret; }
+    $if (k == PK_STRINGNL || k == PK_STRING1 || k == PK_STRING4) {
+        $if (k == PK_STRINGNL && a.len >= 2 && (a[0] == '\'' || a[0] == '"')) { lang_dis_repr(tx, a[1:a.len - 1], false, true); }
+        $else { lang_dis_repr(tx, a, false, true); }
+        $ret;
+    }
+    $if (k == PK_USTRINGNL) { lang_dis_repr_rawuni(tx, a); $ret; }
+    $if (k == PK_USTRING1 || k == PK_USTRING4 || k == PK_USTRING8) { lang_dis_repr(tx, a, false, false); $ret; }
+    $if (k == PK_BYTES1 || k == PK_BYTES4 || k == PK_BYTES8) { lang_dis_repr(tx, a, true, false); $ret; }
+    $if (k == PK_BYTEARRAY8) { debug_tx_text(tx, "bytearray("); lang_dis_repr(tx, a, true, false); debug_tx_byte(tx, ')'); $ret; }
+    $if (k == PK_NL_NOESCAPE) { lang_dis_repr(tx, a, false, false); $ret; }
+    $if (k == PK_NL_PAIR) {
+        $var: uint64 i <- 0;
+        $while (i < a.len && a[i] != 10) { i += 1; }
+        debug_tx_byte(tx, '\'');
+        debug_tx_bytes(tx, a[0:i]);
+        debug_tx_text(tx, " ");
+        debug_tx_bytes(tx, a[i + 1:a.len]);
+        debug_tx_byte(tx, '\'');
+        $ret;
+    }
+    $if (k == PK_LONG1 || k == PK_LONG4) { lang_dis_long(tx, a); $ret; }
+    $ret;
+}
+
+# a little endian two's complement integer as decimal text (up to 8 bytes; longer values print their sign extended low 64 bits)
+$fn:"lang_dis_long"(&DebugTx tx, &[uint8] a) {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: bool neg <- false;
+    $if (a.len == 0) { debug_tx_text(tx, "0"); $ret; }
+    $if (a[a.len - 1] >= 128) { neg <- true; }
+    $while (i < a.len && i < 8) { v <- v + (a[i] as uint64) * lang_pow256(i); i += 1; }
+    $if (neg && a.len < 8) { v <- v + (0xFFFFFFFFFFFFFFFF - lang_pow256(a.len) + 1); }
+    debug_tx_int(tx, v as int64);
+    $ret;
+}
+
+$fn:"lang_hexval"(uint64 c) -> int64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as int64; }
+    $if (c >= 'a' && c <= 'f') { $ret (c - 'a' + 10) as int64; }
+    $if (c >= 'A' && c <= 'F') { $ret (c - 'A' + 10) as int64; }
+    $ret 0 - 1;
+}
+
+$fn:"lang_put_utf8"(&DebugTx tx, uint64 cp) {
+    $if (cp < 128) { debug_tx_byte(tx, cp); $ret; }
+    $if (cp < 2048) { debug_tx_byte(tx, 192 + cp // 64); debug_tx_byte(tx, 128 + cp % 64); $ret; }
+    $if (cp < 65536) { debug_tx_byte(tx, 224 + cp // 4096); debug_tx_byte(tx, 128 + (cp // 64) % 64); debug_tx_byte(tx, 128 + cp % 64); $ret; }
+    debug_tx_byte(tx, 240 + cp // 262144); debug_tx_byte(tx, 128 + (cp // 4096) % 64); debug_tx_byte(tx, 128 + (cp // 64) % 64); debug_tx_byte(tx, 128 + cp % 64);
+    $ret;
+}
+
+# the repr of a raw-unicode-escape payload (the UNICODE opcode): bytes over 127 are latin-1 code points, \uXXXX and \UXXXXXXXX are escapes;
+# code points from 0xA1 on (except 0xAD and the surrogates) are written as they are (printable), the others below 256 as \xNN, the rest as \uXXXX or \UXXXXXXXX
+$fn:"lang_dis_repr_rawuni"(&DebugTx tx, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $var: uint64 q <- '\'';
+    $var: bool has_sq <- false;
+    $var: bool has_dq <- false;
+    $var: uint64 cp <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 j <- 0;
+    $var: bool ok <- false;
+    $while (i < s.len) { $if (s[i] == '\'') { has_sq <- true; } $if (s[i] == '"') { has_dq <- true; } i += 1; }
+    $if (has_sq && !has_dq) { q <- '"'; }
+    debug_tx_byte(tx, q);
+    i <- 0;
+    $while (i < s.len) {
+        cp <- s[i] as uint64;
+        $if (cp == '\\' && i + 1 < s.len && (s[i + 1] == 'u' || s[i + 1] == 'U')) {
+            w <- 4;
+            $if (s[i + 1] == 'U') { w <- 8; }
+            ok <- i + 2 + w <= s.len;
+            cp <- 0; j <- 0;
+            $while (ok && j < w) {
+                $var: int64 hv <- lang_hexval(s[i + 2 + j] as uint64);
+                $if (hv < 0) { ok <- false; } $else { cp <- cp * 16 + hv as uint64; }
+                j += 1;
+            }
+            $if (ok) { i += 2 + w; } $else { cp <- '\\'; i += 1; }
+        } $else { i += 1; }
+        $if (cp == q || cp == '\\') { debug_tx_byte(tx, '\\'); debug_tx_byte(tx, cp); }
+        $else { $if (cp == 10) { debug_tx_text(tx, "\\n"); }
+        $else { $if (cp == 13) { debug_tx_text(tx, "\\r"); }
+        $else { $if (cp == 9) { debug_tx_text(tx, "\\t"); }
+        $else { $if (cp >= 32 && cp < 127) { debug_tx_byte(tx, cp); }
+        $else { $if (cp >= 161 && cp != 173 && cp < 55296) { lang_put_utf8(tx, cp); }
+        $else { $if (cp < 256) { debug_tx_text(tx, "\\x"); debug_tx_hex(tx, cp, 2); }
+        $else { debug_tx_text(tx, "\\u"); debug_tx_hex(tx, cp, 4); } } } } } } }
+    }
+    debug_tx_byte(tx, q);
+    $ret;
+}

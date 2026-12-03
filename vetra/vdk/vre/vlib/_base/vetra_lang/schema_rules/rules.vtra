@@ -1,0 +1,134 @@
+$lang: 6;
+# rules.vtra : declarative field rules over flat records (the common core of pydantic validators, marshmallow validate, cerberus rules, pandera checks, ajv and
+# zod keywords). A record is an array of SchemaValue indexed by field id; a rule names a field, a kind and its arguments. validate collects all violations.
+# Statuses: 0 ok, 1 = ERR_SCHEMA_INVALID (violations recorded), 2 = ERR_SCHEMA_FULL (violation buffers too small), 3 = ERR_SCHEMA_BAD_RULE (field id outside the record).
+$const: int64 SCHEMA_OK <- 0;
+$const: int64 SCHEMA_ERR_INVALID <- 1;
+$const: int64 SCHEMA_ERR_FULL <- 2;
+$const: int64 SCHEMA_ERR_BAD_RULE <- 3;
+$const: uint64 SCHEMA_REQUIRED <- 0;
+$const: uint64 SCHEMA_IS_INT <- 1;
+$const: uint64 SCHEMA_IS_TEXT <- 2;
+$const: uint64 SCHEMA_MIN <- 3;
+$const: uint64 SCHEMA_MAX <- 4;
+$const: uint64 SCHEMA_MIN_LEN <- 5;
+$const: uint64 SCHEMA_MAX_LEN <- 6;
+$const: uint64 SCHEMA_ONE_OF <- 7;
+$const: uint64 SCHEMA_PREFIX <- 8;
+$const: uint64 SCHEMA_SUFFIX <- 9;
+$const: uint64 SCHEMA_CONTAINS <- 10;
+$const: uint64 SCHEMA_EQUALS <- 11;
+$const: uint64 SCHEMA_NOT_EMPTY <- 12;
+$const: uint64 SCHEMA_ALPHANUM <- 13;
+# kind arguments: MIN, MAX use `a`; MIN_LEN, MAX_LEN use `a`; ONE_OF accepts the integers in [a, b] or, for text, the text list `text` separated by commas;
+# PREFIX, SUFFIX, CONTAINS, EQUALS use `text`.
+$struct:SchemaRule {
+    uint64 field;
+    uint64 kind;
+    int64 a;
+    int64 b;
+    &[uint8] text;
+}
+$struct:SchemaValue {
+    bool present;
+    bool is_text;
+    int64 num;
+    &[uint8] text;
+}
+$fn:"schema_value_int"(int64 v) -> SchemaValue { $ret SchemaValue { present: true, is_text: false, num: v, text: "" }; }
+$fn:"schema_value_text"(&[uint8] t) -> SchemaValue { $ret SchemaValue { present: true, is_text: true, num: 0, text: t }; }
+$fn:"schema_value_missing"() -> SchemaValue { $ret SchemaValue { present: false, is_text: false, num: 0, text: "" }; }
+$fn:"schema_starts"(&[uint8] s, &[uint8] p) -> bool {
+    $var: uint64 i <- 0;
+    $if (p.len > s.len) { $ret false; }
+    $while (i < p.len) { $if (s[i] != p[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"schema_ends"(&[uint8] s, &[uint8] p) -> bool {
+    $if (p.len > s.len) { $ret false; }
+    $ret schema_starts(s[s.len - p.len:s.len], p);
+}
+$fn:"schema_contains"(&[uint8] s, &[uint8] p) -> bool {
+    $var: uint64 i <- 0;
+    $if (p.len == 0) { $ret true; }
+    $while (i + p.len <= s.len) { $if (schema_starts(s[i:s.len], p)) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn:"schema_equal"(&[uint8] a, &[uint8] b) -> bool { $ret a.len == b.len && schema_starts(a, b); }
+# is s one of the comma separated items of list
+$fn:"schema_in_list"(&[uint8] s, &[uint8] list) -> bool {
+    $var: uint64 i <- 0; $var: uint64 st <- 0;
+    $while (i <= list.len) {
+        $if (i == list.len || list[i] == 44) {
+            $if (schema_equal(s, list[st:i])) { $ret true; }
+            st <- i + 1;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+$fn:"schema_is_alnum"(&[uint8] s) -> bool {
+    $var: uint64 i <- 0; $var: uint8 c <- 0;
+    $while (i < s.len) {
+        c <- s[i];
+        $if (!((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122))) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+# does the value satisfy the rule (a missing value satisfies every rule but REQUIRED: absent optional fields are not checked)
+$fn:"schema_check"(&SchemaRule r, &SchemaValue v) -> bool {
+    $if (r.kind == SCHEMA_REQUIRED) { $ret v.present; }
+    $if (!v.present) { $ret true; }
+    $if (r.kind == SCHEMA_IS_INT) { $ret !v.is_text; }
+    $if (r.kind == SCHEMA_IS_TEXT) { $ret v.is_text; }
+    $if (!v.is_text) {
+        $if (r.kind == SCHEMA_MIN) { $ret v.num >= r.a; }
+        $if (r.kind == SCHEMA_MAX) { $ret v.num <= r.a; }
+        $if (r.kind == SCHEMA_ONE_OF) { $ret v.num >= r.a && v.num <= r.b; }
+        $if (r.kind == SCHEMA_EQUALS) { $ret v.num == r.a; }
+        $ret false;
+    }
+    $if (r.kind == SCHEMA_MIN_LEN) { $ret v.text.len as int64 >= r.a; }
+    $if (r.kind == SCHEMA_MAX_LEN) { $ret v.text.len as int64 <= r.a; }
+    $if (r.kind == SCHEMA_NOT_EMPTY) { $ret v.text.len > 0; }
+    $if (r.kind == SCHEMA_PREFIX) { $ret schema_starts(v.text, r.text); }
+    $if (r.kind == SCHEMA_SUFFIX) { $ret schema_ends(v.text, r.text); }
+    $if (r.kind == SCHEMA_CONTAINS) { $ret schema_contains(v.text, r.text); }
+    $if (r.kind == SCHEMA_EQUALS) { $ret schema_equal(v.text, r.text); }
+    $if (r.kind == SCHEMA_ONE_OF) { $ret schema_in_list(v.text, r.text); }
+    $if (r.kind == SCHEMA_ALPHANUM) { $ret schema_is_alnum(v.text); }
+    $ret false;
+}
+# validate: bad_field and bad_rule receive the field id and rule index of each violation (in rule order); *count is the number recorded
+$fn:"schema_validate"(&[SchemaRule] rules, &[SchemaValue] values, &[uint64] bad_field, &[uint64] bad_rule, &uint64 count) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    *count <- 0;
+    $while (i < rules.len) {
+        $if (rules[i].field >= values.len) { $ret SCHEMA_ERR_BAD_RULE; }
+        $if (!schema_check(&rules[i], &values[rules[i].field])) {
+            $if (n >= bad_field.len || n >= bad_rule.len) { $ret SCHEMA_ERR_FULL; }
+            bad_field[n] <- rules[i].field; bad_rule[n] <- i; n += 1;
+        }
+        i += 1;
+    }
+    *count <- n;
+    $if (n > 0) { $ret SCHEMA_ERR_INVALID; }
+    $ret SCHEMA_OK;
+}
+# lenient coercion of text to an integer (pydantic lax mode, marshmallow Integer): optional sign, digits, surrounding blanks; false when not an integer
+$fn:"schema_coerce_int"(&[uint8] s, &int64 out) -> bool {
+    $var: uint64 i <- 0; $var: uint64 e <- s.len; $var: bool neg <- false; $var: int64 v <- 0; $var: uint64 d <- 0;
+    $while (i < e && (s[i] == 32 || s[i] == 9)) { i += 1; }
+    $while (e > i && (s[e - 1] == 32 || s[e - 1] == 9)) { e -= 1; }
+    $if (i < e && (s[i] == 45 || s[i] == 43)) { neg <- s[i] == 45; i += 1; }
+    $if (i >= e) { $ret false; }
+    $while (i < e) {
+        $if (s[i] < 48 || s[i] > 57) { $ret false; }
+        v <- v * 10 + (s[i] as int64 - 48); d += 1; i += 1;
+        $if (d > 18) { $ret false; }
+    }
+    $if (neg) { v <- 0 - v; }
+    *out <- v;
+    $ret true;
+}

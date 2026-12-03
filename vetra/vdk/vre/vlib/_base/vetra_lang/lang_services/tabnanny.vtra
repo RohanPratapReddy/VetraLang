@@ -1,0 +1,49 @@
+$lang: 6;
+# tabnanny.vtra : tabnanny (doc 2.6) as pure logic over a source string. Vetra indents with spaces: a tab in the indentation is ERR_LANG_INDENT_AMBIGUOUS.
+#   tab_check_source(str src, &uint64 line) -> int64     0 when clean, else 0 - 14743 and the 1-based line of the first offence
+#   ws_longest_run_of_spaces(str indent) -> uint64       Whitespace.longest_run_of_spaces
+#   ws_indent_level(str indent, uint64 tabsize) -> uint64    columns of the indent with tabs advancing to the next multiple of tabsize
+#   ws_equal(str a, str b, uint64 tabsize) -> bool, ws_less(str a, str b, uint64 tabsize) -> bool    comparison by indent level
+#   ws_not_less_than(str a, str b, uint64 tabsize) -> bool, ws_not_equal(str a, str b, uint64 tabsize) -> bool
+
+$fn:"tab_check_source"(str src, &uint64 line) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 row <- 1;
+    $var: bool lead <- true;
+    $while (i < src.len) {
+        $if (src[i] == 10) { row += 1; lead <- true; }
+        $else {
+            $if (lead && src[i] == 9) { *line <- row; $ret 0 - 14743; }
+            $if (src[i] != ' ' && src[i] != 13) { lead <- false; }
+        }
+        i += 1;
+    }
+    *line <- 0;
+    $ret 0;
+}
+
+$fn:"ws_longest_run_of_spaces"(str w) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 run <- 0;
+    $var: uint64 best <- 0;
+    $while (i < w.len) {
+        $if (w[i] == ' ') { run += 1; $if (run > best) { best <- run; } } $else { run <- 0; }
+        i += 1;
+    }
+    $ret best;
+}
+
+$fn:"ws_indent_level"(str w, uint64 tabsize) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 col <- 0;
+    $while (i < w.len) {
+        $if (w[i] == 9 && tabsize > 0) { col <- (col // tabsize + 1) * tabsize; } $else { col += 1; }
+        i += 1;
+    }
+    $ret col;
+}
+
+$fn:"ws_equal"(str a, str b, uint64 t) -> bool { $ret ws_indent_level(a, t) == ws_indent_level(b, t); }
+$fn:"ws_not_equal"(str a, str b, uint64 t) -> bool { $ret ws_indent_level(a, t) != ws_indent_level(b, t); }
+$fn:"ws_less"(str a, str b, uint64 t) -> bool { $ret ws_indent_level(a, t) < ws_indent_level(b, t); }
+$fn:"ws_not_less_than"(str a, str b, uint64 t) -> bool { $ret ws_indent_level(a, t) >= ws_indent_level(b, t); }
