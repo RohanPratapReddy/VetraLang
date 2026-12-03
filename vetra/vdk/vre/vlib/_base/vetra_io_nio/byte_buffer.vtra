@@ -1,0 +1,144 @@
+$lang: 6;
+# vetra_io_nio/byte_buffer : a position, limit and mark window over caller storage with relative and absolute access in either byte order.
+# A function that can fail answers 0 (or a count) on success and a negative status.
+
+$const: int64 BUF_E_UNDERFLOW <- 0 - 75;
+$const: int64 BUF_E_OVERFLOW <- 0 - 105;
+$const: int64 BUF_E_INVALID <- 0 - 22;
+$const: int64 BUF_E_READ_ONLY <- 0 - 30;
+
+$struct:ByteBuffer {
+    &[uint8] data;
+    uint64 position;
+    uint64 limit;
+    uint64 mark;
+    uint64 marked;
+    uint64 big_endian;
+    uint64 read_only;
+}
+
+$fn:"ByteBuffer_wrap"(&ByteBuffer b, &[uint8] storage) {
+    b.data <- storage;
+    b.position <- 0;
+    b.limit <- storage.len;
+    b.mark <- 0;
+    b.marked <- 0;
+    b.big_endian <- 1;
+    b.read_only <- 0;
+    $ret;
+}
+
+$fn:"ByteBuffer_capacity"(&ByteBuffer b) -> uint64 { $ret b.data.len; }
+$fn:"ByteBuffer_remaining"(&ByteBuffer b) -> uint64 { $ret b.limit - b.position; }
+$fn:"ByteBuffer_has_remaining"(&ByteBuffer b) -> bool { $ret b.position < b.limit; }
+
+$fn:"ByteBuffer_set_position"(&ByteBuffer b, uint64 at) -> int64 {
+    $if (at > b.limit) { $ret BUF_E_INVALID; }
+    b.position <- at;
+    $if (b.marked == 1 && b.mark > at) { b.marked <- 0; }
+    $ret 0;
+}
+
+$fn:"ByteBuffer_set_limit"(&ByteBuffer b, uint64 limit) -> int64 {
+    $if (limit > b.data.len) { $ret BUF_E_INVALID; }
+    b.limit <- limit;
+    $if (b.position > limit) { b.position <- limit; }
+    $if (b.marked == 1 && b.mark > limit) { b.marked <- 0; }
+    $ret 0;
+}
+
+$fn:"ByteBuffer_mark"(&ByteBuffer b) { b.mark <- b.position; b.marked <- 1; $ret; }
+
+$fn:"ByteBuffer_reset"(&ByteBuffer b) -> int64 {
+    $if (b.marked == 0) { $ret BUF_E_INVALID; }
+    b.position <- b.mark;
+    $ret 0;
+}
+
+$fn:"ByteBuffer_clear"(&ByteBuffer b) { b.position <- 0; b.limit <- b.data.len; b.marked <- 0; $ret; }
+$fn:"ByteBuffer_flip"(&ByteBuffer b) { b.limit <- b.position; b.position <- 0; b.marked <- 0; $ret; }
+$fn:"ByteBuffer_rewind"(&ByteBuffer b) { b.position <- 0; b.marked <- 0; $ret; }
+
+$fn:"ByteBuffer_compact"(&ByteBuffer b) -> int64 {
+    $if (b.read_only == 1) { $ret BUF_E_READ_ONLY; }
+    $var: uint64 n <- b.limit - b.position;
+    $var: uint64 i <- 0;
+    $while (i < n) { b.data[i] <- b.data[b.position + i]; i += 1; }
+    b.position <- n;
+    b.limit <- b.data.len;
+    b.marked <- 0;
+    $ret 0;
+}
+
+# an unsigned integer of width 1 to 8 bytes at an absolute offset below the limit
+$fn:"ByteBuffer_get_at"(&ByteBuffer b, uint64 at, uint64 width, &uint64 value) -> int64 {
+    *value <- 0;
+    $if (width == 0 || width > 8) { $ret BUF_E_INVALID; }
+    $if (at > b.limit || b.limit - at < width) { $ret BUF_E_UNDERFLOW; }
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < width) {
+        $var: uint64 shift <- i * 8;
+        $if (b.big_endian == 1) { shift <- (width - 1 - i) * 8; }
+        v <- v | ((b.data[at + i] as uint64) <&s shift);
+        i += 1;
+    }
+    *value <- v;
+    $ret 0;
+}
+
+$fn:"ByteBuffer_put_at"(&ByteBuffer b, uint64 at, uint64 width, uint64 value) -> int64 {
+    $if (b.read_only == 1) { $ret BUF_E_READ_ONLY; }
+    $if (width == 0 || width > 8) { $ret BUF_E_INVALID; }
+    $if (at > b.limit || b.limit - at < width) { $ret BUF_E_OVERFLOW; }
+    $var: uint64 i <- 0;
+    $while (i < width) {
+        $var: uint64 shift <- i * 8;
+        $if (b.big_endian == 1) { shift <- (width - 1 - i) * 8; }
+        b.data[at + i] <- ((value >&s shift) & 255) as uint8;
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"ByteBuffer_get"(&ByteBuffer b, uint64 width, &uint64 value) -> int64 {
+    $var: int64 r <- ByteBuffer_get_at(b, b.position, width, value);
+    $if (r == 0) { b.position += width; }
+    $ret r;
+}
+
+$fn:"ByteBuffer_put"(&ByteBuffer b, uint64 width, uint64 value) -> int64 {
+    $var: int64 r <- ByteBuffer_put_at(b, b.position, width, value);
+    $if (r == 0) { b.position += width; }
+    $ret r;
+}
+
+$fn:"ByteBuffer_put_bytes"(&ByteBuffer b, str src) -> int64 {
+    $if (b.read_only == 1) { $ret BUF_E_READ_ONLY; }
+    $if (src.len > b.limit - b.position) { $ret BUF_E_OVERFLOW; }
+    $var: uint64 i <- 0;
+    $while (i < src.len) { b.data[b.position + i] <- src[i]; i += 1; }
+    b.position += src.len;
+    $ret 0;
+}
+
+$fn:"ByteBuffer_get_bytes"(&ByteBuffer b, &[uint8] dst) -> int64 {
+    $if (dst.len > b.limit - b.position) { $ret BUF_E_UNDERFLOW; }
+    $var: uint64 i <- 0;
+    $while (i < dst.len) { dst[i] <- b.data[b.position + i]; i += 1; }
+    b.position += dst.len;
+    $ret 0;
+}
+
+# the unread bytes
+$fn:"ByteBuffer_view"(&ByteBuffer b) -> &[uint8] { $ret b.data[b.position:b.limit]; }
+
+# a second window over the unread bytes
+$fn:"ByteBuffer_slice"(&ByteBuffer b, &ByteBuffer out) {
+    ByteBuffer_wrap(out, b.data[b.position:b.limit]);
+    out.big_endian <- b.big_endian;
+    out.read_only <- b.read_only;
+    $ret;
+}
+
+$export: $all;
