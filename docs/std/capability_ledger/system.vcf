@@ -1,18 +1,20 @@
 # Capability ledger of the _base system packages (format VCF/1). Rules and columns: README.md in this folder.
 # One row per capability. Status present: a body was found and read in part; nothing here is built or tested.
-# Resume list for the build queue item "system" (docs/audit/build-queue.md). Stopped on the agent limit after surveying only: no library code written under this item yet.
-# 1. docs/non-std/sys (six documents: ipc, proc-sandbox, observability-security, storage-distrib, mq-streaming, cluster): their lib.sys types were not found in vlib.
-#    Search stdlib/net/message_queue and stdlib/loom/{messaging,consensus} first. For ipc reuse hash_crc_crc32c_update, _base/os/process/host/{socket,shm}.vtra,
-#    stdlib/crypto ed25519_sign/ed25519_verify and compress_lz4_block/compress_lz4_block_decode. Proposed home: nested modules under _base/sys.
-# 2. docs/std/systems: declared names not matched in vlib (rough name census): driver 62, process 46, bus 41, firmware 40, simd 36, daemon 35, engine 34,
+# Resume list for the build queue item "system" (docs/audit/build-queue.md). All new code is uncompiled.
+# Done: the three defects (run_in_trap_guard fails closed; one at_exit and panic state, in errors/runtime/handling; cache controls honest);
+#   docs/non-std/sys ipc library in _base/sys/ipc (asynchronous operations are blocking calls with deadlines; no connection pool; one request at a time
+#   per connection); proc-sandbox sections 2, 3 and 5 in _base/sys/process_sandbox (table, cgroup quota, signals).
+# 1. proc-sandbox section 4 (sandbox cells): reuse os_syscall_filter, os_sys_unshare, QuotaController, UniversalProcessTable; microVM and wasm levels fail closed.
+# 2. docs/non-std/sys observability-security, storage-distrib, mq-streaming, cluster: nothing written. Search stdlib/net/message_queue and
+#    stdlib/loom/{messaging,consensus} first; reuse _base/sys/ipc for transport and tickets.
+# 3. docs/std/systems: declared names not matched in vlib (rough name census): driver 62, process 46, bus 41, firmware 40, simd 36, daemon 35, engine 34,
 #    ring0-synchronizers 32, interrupts 29, kernel 26 (code under _base/hw, _base/os, _base/sync).
-# 3. docs/std/core, largest censuses: data-structures 305 and algorithms 97 (mostly the structures owner), memory-ops-and-casting 119, concurrency 109,
+# 4. docs/std/core, largest censuses (data-structures and algorithms mostly belong to the structures owner): memory-ops-and-casting 119, concurrency 109,
 #    utilities 102, testing 96, hooks 95, lint-and-analysis 86, streams 86, compress 84, clib 81, fs 81, profiler 81, routines 80, generic-programming 79,
 #    hash 78, encoding 77, sync 75, debug 73. Counts include names that exist under a Vetra spelling: read the bodies before writing.
-# 4. Body check of present rows: thin wrappers looked real; still unread: types ScopeGuard, Pattern, PatternSet; run_in_trap_guard in _base/errors/errors.vtra only
-#    calls its body (imitation: make it fail closed); errors.vtra also has a second at_exit that fails closed beside the real one in errors/runtime/handling.vtra.
-# 5. Open ledger rows: partial general_category, scripts_and_blocks, locale_conventions, locale_collation, foreign_memory_calls, local_zone (nothing reads the
-#    system local zone); _base/mem barrier.vtra cache_line_prefetch/flush/writeback have empty bodies.
+# 5. Still unread present rows: types ScopeGuard, Pattern, PatternSet. _base/errors/errors.vtra still duplicates types of errors/runtime (PanicInfo,
+#    PanicPayload, ExitCode among them): merge the old unit into runtime.
+# 6. Open partial rows: general_category, scripts_and_blocks, locale_conventions, locale_collation, foreign_memory_calls, local_zone.
 
 [meta]
 format = VCF/1
@@ -243,7 +245,7 @@ column_names = capability | package | name | signature | sources | status | file
 @row: process_wait | _base/os/process/host | proc_sys_wait4 | (int64 pid, &int64 status, uint64 options, ptr rusage) -> int64 | c:sys/wait.waitpid | present | _base/os/process/host/sys.vtra | 
 @row: process_kill | _base/os/services | os_sys_kill | (int64 pid, uint64 sig) -> int64 | c:signal.kill | present | _base/os/services/sys_linux.vtra | 
 @row: process_pipeline | _base/os/process/host | pipeline_spawn | (&HostPipeline p, &HostPipelineChild pc) -> int64 | python:subprocess.PIPE | present | _base/os/process/host/pipeline.vtra | 
-@row: process_exit | _base/errors | exit_process | (int32 status) -> void | c:stdlib.exit | present | _base/errors/errors.vtra | 
+@row: process_exit | _base/errors/runtime | exit_process | (int32 status) | c:stdlib.exit | present | _base/errors/runtime/handling.vtra | 
 @row: process_replace_image | _base/os/services | os_sys_exec | (&[uint8] path0, ptr argv, ptr envp) -> int64 | c:unistd.execve | present | _base/os/services/sys_linux.vtra | 
 @row: process_fork | _base/os/services | os_sys_fork | () -> int64 | c:unistd.fork | present | _base/os/services/sys_linux.vtra | 
 @row: process_ids | _base/os/services | os_sys_getpid | () -> int64 | c:unistd.getpid | present | _base/os/services/sys_linux.vtra | 
@@ -394,8 +396,8 @@ column_names = capability | package | name | signature | sources | status | file
 @row: bounds_checked_cast | _base/mem | bit_cast | (raw_bits: uint64, src_bit_width: uint8, dst_bit_width: uint8) -> Result[uint64, CastErrorKind] | cpp:bit.bit_cast | present | _base/mem/memops_cast.vtra | 
 @row: address_arithmetic | _base/mem/memory/ops_casting | ptr_offset | (&uint8 ptr, int64 count, uint64 elem_size, uint64 alloc_bound_bytes, &&uint8 out) -> int64 | rust:core::ptr | present | _base/mem/memory/ops_casting/pointers.vtra | 
 @row: volatile_access | _base/mem/memory/ops_casting | read_volatile_i8 | (&int8 src) -> int8 | rust:core::ptr.read_volatile | present | _base/mem/memory/ops_casting/scalars.vtra | 
-@row: prefetch | _base/mem/allocation/tracking | cache_line_prefetch | (&uint8 address, Locality locality) | c:builtin.__builtin_prefetch | closed | _base/mem/allocation/tracking/barrier.vtra | the compiler assembler has no cache line instructions
-@row: cache_flush | _base/mem/allocation/tracking | cache_line_flush | (&uint8 address) | c:builtin.clflush | closed | _base/mem/allocation/tracking/barrier.vtra | the compiler assembler has no cache line instructions; existing flush hints do nothing
+@row: prefetch | _base/mem/allocation/tracking | cache_line_prefetch | (&uint8 address, Locality locality) | c:builtin.__builtin_prefetch | written | _base/mem/allocation/tracking/barrier.vtra | carried out as a relaxed read of the addressed byte
+@row: cache_flush | _base/mem/allocation/tracking | cache_line_flush | (&uint8 address) -> bool | c:builtin.clflush | closed | _base/mem/allocation/tracking/barrier.vtra | no flush instruction available: the functions report that nothing was flushed
 # area time
 @row: monotonic_clock | _base/time/clocks | Instant_now | (&TimeBackend b) -> Instant | rust:std::time::Instant, c:time.CLOCK_MONOTONIC | present | _base/time/clocks/clock.vtra | 
 @row: wall_clock | _base/time/clocks | SystemTime_now | (&TimeBackend b, &SystemTime t) -> int64 | rust:std::time::SystemTime, go:time.Now | present | _base/time/clocks/clock.vtra | 
