@@ -1,0 +1,102 @@
+$lang: 6;
+# key_wrap.vtra : the key wrap algorithm of RFC 3394 over the block cipher. Key data is a multiple of eight bytes, at
+# least sixteen. Unwrapping compares the integrity block in constant time and wipes the output when it does not match.
+#   aes_key_wrap(kek, data, out) -> status          out holds data.len() + 8 bytes
+#   aes_key_unwrap(kek, wrapped, out) -> status     out holds wrapped.len() - 8 bytes
+
+$import: ../../../core/errors;
+$import: ../../../core/ct;
+$import: ../../../core/secret;
+$import: ./core;
+
+$fn:"aes_key_wrap"($secret &[uint8] kek, $secret &[uint8] data, &[uint8] out) -> int64 {
+    $var: AesKey k;
+    $var: Arr[uint8:16] block;
+    $var: Arr[uint8:16] mixed;
+    $var: uint64 n <- data.len() // 8;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 t <- 0;
+    $var: int64 status <- 0;
+    $if (data.len() % 8 != 0 || n < 2 || n > 4096 || out.len() != data.len() + 8) { $ret CRYPTO_E_INVALID_LENGTH; }
+    status <- aes_key_init(&k, kek);
+    $if (status != 0) { $ret status; }
+    $while (i < 8) { block[i] <- 0xA6; i += 1; }
+    i <- 0;
+    $while (i < data.len()) { out[i + 8] <- data[i]; i += 1; }
+    $while (j < 6) {
+        i <- 0;
+        $while (i < n) {
+            b <- 0;
+            $while (b < 8) { block[8 + b] <- out[8 + 8 * i + b]; b += 1; }
+            aes_encrypt_block(&k, block[0:16], mixed[0:16]);
+            t <- n * j + i + 1;
+            b <- 0;
+            $while (b < 8) {
+                block[b] <- mixed[b] ^ (((t >&s (56 - 8 * b)) & 255) as uint8);
+                out[8 + 8 * i + b] <- mixed[8 + b];
+                b += 1;
+            }
+            i += 1;
+        }
+        j += 1;
+    }
+    i <- 0;
+    $while (i < 8) { out[i] <- block[i]; i += 1; }
+    secure_zero_u8(block[0:16]);
+    secure_zero_u8(mixed[0:16]);
+    aes_key_wipe(&k);
+    $ret 0;
+}
+
+$fn:"aes_key_unwrap"($secret &[uint8] kek, &[uint8] wrapped, $secret &[uint8] out) -> int64 {
+    $var: AesKey k;
+    $var: Arr[uint8:16] block;
+    $var: Arr[uint8:16] mixed;
+    $var: Arr[uint8:8] expected;
+    $var: Arr[uint8:8] seen;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 6;
+    $var: uint64 b <- 0;
+    $var: uint64 t <- 0;
+    $var: int64 status <- 0;
+    $var: bool intact <- false;
+    $if (wrapped.len() % 8 != 0 || wrapped.len() < 24 || wrapped.len() > 32776 || out.len() != wrapped.len() - 8) { $ret CRYPTO_E_INVALID_LENGTH; }
+    n <- out.len() // 8;
+    status <- aes_key_init(&k, kek);
+    $if (status != 0) { $ret status; }
+    $while (i < 8) { block[i] <- wrapped[i]; expected[i] <- 0xA6; i += 1; }
+    i <- 0;
+    $while (i < out.len()) { out[i] <- wrapped[i + 8]; i += 1; }
+    $while (j > 0) {
+        j -= 1;
+        i <- n;
+        $while (i > 0) {
+            i -= 1;
+            t <- n * j + i + 1;
+            b <- 0;
+            $while (b < 8) {
+                block[b] <- block[b] ^ (((t >&s (56 - 8 * b)) & 255) as uint8);
+                block[8 + b] <- out[8 * i + b];
+                b += 1;
+            }
+            aes_decrypt_block(&k, block[0:16], mixed[0:16]);
+            b <- 0;
+            $while (b < 8) { block[b] <- mixed[b]; out[8 * i + b] <- mixed[8 + b]; b += 1; }
+        }
+    }
+    i <- 0;
+    $while (i < 8) { seen[i] <- block[i]; i += 1; }
+    intact <- constant_time_compare(seen[0:8], expected[0:8]);
+    secure_zero_u8(block[0:16]);
+    secure_zero_u8(mixed[0:16]);
+    secure_zero_u8(seen[0:8]);
+    aes_key_wipe(&k);
+    $if (!intact) {
+        secure_zero_u8(out);
+        $ret CRYPTO_E_VERIFICATION_FAILED;
+    }
+    $ret 0;
+}

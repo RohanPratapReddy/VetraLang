@@ -1,0 +1,56 @@
+$lang: 6;
+# commit_protocol.vtra : the state rules of a two phase commit coordinator. The caller moves messages and must write
+# the decision to durable storage before announcing it; nothing here does input or output.
+
+$import: ./tables::{ReshapeError};
+
+$enum: CommitVote : uint8 {
+    Pending = 0,
+    Prepared = 1,
+    Refused = 2
+}
+
+$enum: CommitDecision : uint8 {
+    Undecided = 0,
+    Commit = 1,
+    Abort = 2
+}
+
+$struct: CommitRound {
+    $list[CommitVote] votes;
+    CommitDecision decision;
+}
+
+$fn: commit_new_round(participants: uint64) -> Result[CommitRound, ReshapeError] {
+    $if (participants == 0 || participants > 4096) { $ret Err(ReshapeError::ERR_RESHAPE_LIMIT); }
+    $var: $list[CommitVote] votes <- [];
+    $var: uint64 i <- 0;
+    $while (i < participants) { votes.push(CommitVote::Pending); i <- i + 1; }
+    $ret Ok(CommitRound { votes: votes, decision: CommitDecision::Undecided });
+}
+
+# a repeated identical vote is accepted; a changed vote is a protocol violation
+$fn: commit_record_vote(round: &mut CommitRound, participant: uint64, vote: CommitVote) -> Result[CommitDecision, ReshapeError] {
+    $if (participant >= round.votes.len() || vote == CommitVote::Pending) { $ret Err(ReshapeError::ERR_RESHAPE_RANGE); }
+    $if (round.votes[participant] != CommitVote::Pending && round.votes[participant] != vote) { $ret Err(ReshapeError::ERR_RESHAPE_STATE); }
+    $if (round.decision == CommitDecision::Abort) { round.votes[participant] <- vote; $ret Ok(round.decision); }
+    round.votes[participant] <- vote;
+    $if (vote == CommitVote::Refused) {
+        $if (round.decision == CommitDecision::Commit) { $ret Err(ReshapeError::ERR_RESHAPE_STATE); }
+        round.decision <- CommitDecision::Abort;
+        $ret Ok(round.decision);
+    }
+    $var: uint64 i <- 0;
+    $while (i < round.votes.len()) {
+        $if (round.votes[i] != CommitVote::Prepared) { $ret Ok(round.decision); }
+        i <- i + 1;
+    }
+    round.decision <- CommitDecision::Commit;
+    $ret Ok(round.decision);
+}
+
+# the vote deadline passed: an undecided round aborts, a decided one keeps its decision
+$fn: commit_expire(round: &mut CommitRound) -> CommitDecision {
+    $if (round.decision == CommitDecision::Undecided) { round.decision <- CommitDecision::Abort; }
+    $ret round.decision;
+}

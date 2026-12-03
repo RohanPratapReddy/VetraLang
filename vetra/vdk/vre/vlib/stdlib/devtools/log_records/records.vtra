@@ -1,0 +1,155 @@
+$lang: 6;
+# records.vtra : builds one structured log record as a single JSON object line. Every key and text value is escaped,
+# so data can never start a new line or add a field. Bytes of 128 and above are copied only as valid UTF-8; others are
+# replaced by the replacement character.
+
+$enum: LogRecordError : uint16 {
+    ERR_RECORD_LIMIT = 1,
+    ERR_RECORD_KEY = 2
+}
+
+$const: uint64 RECORD_BYTE_LIMIT <- 65536;
+
+$struct: LogRecord {
+    $list[uint8] body;
+    uint64 fields;
+}
+
+# a bucket that admits burst records at once and refills one per interval of clock units
+$struct: LogLimiter {
+    uint64 burst;
+    uint64 interval;
+    uint64 tokens;
+    uint64 stamp;
+    uint64 suppressed;
+}
+
+$fn: record_new() -> LogRecord {
+    $var: $list[uint8] body <- [123];
+    $ret LogRecord { body: body, fields: 0 };
+}
+
+$fn: record_push_hex(out: &mut $list[uint8], v: uint8) -> void {
+    $if (v < 10) { out.push(48 + v); } $else { out.push(87 + v); }
+}
+
+# length of the valid UTF-8 sequence at i, zero when invalid
+$fn: record_sequence(text: &[uint8], i: uint64) -> uint64 {
+    $var: uint8 b <- text[i];
+    $var: uint64 n <- 0;
+    $var: uint8 low <- 0x80;
+    $var: uint8 high <- 0xBF;
+    $if (b >= 0xC2 && b <= 0xDF) { n <- 2; }
+    $else $if (b >= 0xE0 && b <= 0xEF) { n <- 3; $if (b == 0xE0) { low <- 0xA0; } $if (b == 0xED) { high <- 0x9F; } }
+    $else $if (b >= 0xF0 && b <= 0xF4) { n <- 4; $if (b == 0xF0) { low <- 0x90; } $if (b == 0xF4) { high <- 0x8F; } }
+    $if (n == 0 || i + n > text.len()) { $ret 0; }
+    $if (text[i + 1] < low || text[i + 1] > high) { $ret 0; }
+    $var: uint64 k <- 2;
+    $while (k < n) {
+        $if (text[i + k] < 0x80 || text[i + k] > 0xBF) { $ret 0; }
+        k <- k + 1;
+    }
+    $ret n;
+}
+
+$fn: record_push_quoted(out: &mut $list[uint8], text: &[uint8]) -> void {
+    out.push(34);
+    $var: uint64 i <- 0;
+    $while (i < text.len() && out.len() <= RECORD_BYTE_LIMIT) {
+        $var: uint8 b <- text[i];
+        $var: uint64 step <- 1;
+        $if (b == 34 || b == 92) { out.push(92); out.push(b); }
+        $else $if (b < 32 || b == 127) {
+            out.push(92); out.push(117); out.push(48); out.push(48);
+            record_push_hex(out, b >&s 4);
+            record_push_hex(out, b & 15);
+        }
+        $else $if (b < 128) { out.push(b); }
+        $else {
+            $var: uint64 n <- record_sequence(text, i);
+            $if (n == 0) { out.push(0xEF); out.push(0xBF); out.push(0xBD); }
+            $else {
+                $var: uint64 k <- 0;
+                $while (k < n) { out.push(text[i + k]); k <- k + 1; }
+                step <- n;
+            }
+        }
+        i <- i + step;
+    }
+    out.push(34);
+}
+
+$fn: record_open_field(r: &mut LogRecord, key: str) -> Result[bool, LogRecordError] {
+    $if (key.len() == 0 || key.len() > 128) { $ret Err(LogRecordError::ERR_RECORD_KEY); }
+    $if (r.body.len() > RECORD_BYTE_LIMIT) { $ret Err(LogRecordError::ERR_RECORD_LIMIT); }
+    $var: $list[uint8] name <- [];
+    $var: uint64 i <- 0;
+    $while (i < key.len()) {
+        $var: uint8 b <- key.byte_at(i);
+        $if (b <= 32 || b >= 127 || b == 34 || b == 92) { $ret Err(LogRecordError::ERR_RECORD_KEY); }
+        name.push(b);
+        i <- i + 1;
+    }
+    $if (r.fields > 0) { r.body.push(44); }
+    r.body.push(34);
+    i <- 0;
+    $while (i < name.len()) { r.body.push(name[i]); i <- i + 1; }
+    r.body.push(34);
+    r.body.push(58);
+    r.fields <- r.fields + 1;
+    $ret Ok(true);
+}
+
+$fn: record_text_field(r: &mut LogRecord, key: str, value: &[uint8]) -> Result[bool, LogRecordError] {
+    $if (value.len() > RECORD_BYTE_LIMIT) { $ret Err(LogRecordError::ERR_RECORD_LIMIT); }
+    record_open_field(r, key)?;
+    record_push_quoted(&mut r.body, value);
+    $ret Ok(true);
+}
+
+$fn: record_integer_field(r: &mut LogRecord, key: str, value: int64) -> Result[bool, LogRecordError] {
+    record_open_field(r, key)?;
+    $var: uint64 magnitude <- value as uint64;
+    $if (value < 0) { r.body.push(45); magnitude <- 0 -% magnitude; }
+    $var: uint64 scale <- 1;
+    $while (magnitude / scale >= 10) { scale <- scale * 10; }
+    $while (scale > 0) { r.body.push((48 + (magnitude / scale) % 10) as uint8); scale <- scale / 10; }
+    $ret Ok(true);
+}
+
+$fn: record_flag_field(r: &mut LogRecord, key: str, value: bool) -> Result[bool, LogRecordError] {
+    record_open_field(r, key)?;
+    $var: str word <- "false";
+    $if (value) { word <- "true"; }
+    $var: uint64 i <- 0;
+    $while (i < word.len()) { r.body.push(word.byte_at(i)); i <- i + 1; }
+    $ret Ok(true);
+}
+
+# the finished line including the line feed
+$fn: record_line(r: &LogRecord) -> Result[$list[uint8], LogRecordError] {
+    $if (r.body.len() > RECORD_BYTE_LIMIT) { $ret Err(LogRecordError::ERR_RECORD_LIMIT); }
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < r.body.len()) { out.push(r.body[i]); i <- i + 1; }
+    out.push(125);
+    out.push(10);
+    $ret Ok(out);
+}
+
+$fn: record_limiter(burst: uint64, interval: uint64, now: uint64) -> Result[LogLimiter, LogRecordError] {
+    $if (burst == 0 || interval == 0) { $ret Err(LogRecordError::ERR_RECORD_LIMIT); }
+    $ret Ok(LogLimiter { burst: burst, interval: interval, tokens: burst, stamp: now, suppressed: 0 });
+}
+
+# true when the record may be written; otherwise it is counted in suppressed. A clock that goes backwards refills nothing.
+$fn: record_admit(l: &mut LogLimiter, now: uint64) -> bool {
+    $if (now > l.stamp) {
+        $var: uint64 gained <- (now - l.stamp) / l.interval;
+        $if (gained >= l.burst - l.tokens) { l.tokens <- l.burst; l.stamp <- now; }
+        $else { l.tokens <- l.tokens + gained; l.stamp <- l.stamp + gained * l.interval; }
+    }
+    $if (l.tokens == 0) { l.suppressed <- l.suppressed + 1; $ret false; }
+    l.tokens <- l.tokens - 1;
+    $ret true;
+}

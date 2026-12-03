@@ -1,0 +1,148 @@
+$lang: 6;
+# tables.vtra : numeric tables stored row after row, reshaping, filling missing values (not a number marks a gap),
+# category coding and cross tabulation of coded columns.
+
+$enum: ReshapeError : uint16 {
+    ERR_RESHAPE_SHAPE = 1,
+    ERR_RESHAPE_DUPLICATE = 2,
+    ERR_RESHAPE_LIMIT = 3,
+    ERR_RESHAPE_RANGE = 4,
+    ERR_RESHAPE_CORRUPT = 5,
+    ERR_RESHAPE_STATE = 6
+}
+
+$enum: ReshapeFill : uint8 {
+    Forward = 0,
+    Backward = 1,
+    Linear = 2
+}
+
+$struct: LongRow {
+    uint64 row;
+    uint64 column;
+    float64 value;
+}
+
+$struct: CategoryCoding {
+    $list[int64] levels;
+    $list[uint64] codes;
+}
+
+$fn: reshape_gap() -> float64 {
+    $var: float64 zero <- 0.0;
+    $ret zero / zero;
+}
+
+# one long row for every cell that is not a gap
+$fn: reshape_to_long(cells: &$list[float64], rows: uint64, columns: uint64) -> Result[$list[LongRow], ReshapeError] {
+    $if (columns == 0 || cells.len() % columns != 0 || cells.len() / columns != rows) { $ret Err(ReshapeError::ERR_RESHAPE_SHAPE); }
+    $var: $list[LongRow] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < cells.len()) {
+        $if (cells[i] == cells[i]) { out.push(LongRow { row: i / columns, column: i % columns, value: cells[i] }); }
+        i <- i + 1;
+    }
+    $ret Ok(out);
+}
+
+# cells not named by any long row are gaps; naming a cell twice is an error
+$fn: reshape_to_wide(long_rows: &$list[LongRow], rows: uint64, columns: uint64) -> Result[$list[float64], ReshapeError] {
+    $if (rows == 0 || columns == 0 || rows > 100000000 / columns) { $ret Err(ReshapeError::ERR_RESHAPE_LIMIT); }
+    $var: $list[float64] cells <- [];
+    $var: $list[bool] seen <- [];
+    $var: uint64 i <- 0;
+    $while (i < rows * columns) { cells.push(reshape_gap()); seen.push(false); i <- i + 1; }
+    i <- 0;
+    $while (i < long_rows.len()) {
+        $if (long_rows[i].row >= rows || long_rows[i].column >= columns) { $ret Err(ReshapeError::ERR_RESHAPE_RANGE); }
+        $var: uint64 at <- long_rows[i].row * columns + long_rows[i].column;
+        $if (seen[at]) { $ret Err(ReshapeError::ERR_RESHAPE_DUPLICATE); }
+        seen[at] <- true;
+        cells[at] <- long_rows[i].value;
+        i <- i + 1;
+    }
+    $ret Ok(cells);
+}
+
+# linear filling interpolates by position and leaves gaps at either end
+$fn: reshape_fill_gaps(values: &$list[float64], method: ReshapeFill) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 n <- values.len();
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(values[i]); i <- i + 1; }
+    $match: method {
+        ReshapeFill::Forward => {
+            i <- 1;
+            $while (i < n) { $if (out[i] != out[i]) { out[i] <- out[i - 1]; } i <- i + 1; }
+        },
+        ReshapeFill::Backward => {
+            i <- n;
+            $while (i > 1) { i <- i - 1; $if (out[i - 1] != out[i - 1]) { out[i - 1] <- out[i]; } }
+        },
+        ReshapeFill::Linear => {
+            $var: uint64 left <- n;
+            i <- 0;
+            $while (i < n) {
+                $if (values[i] == values[i]) {
+                    $if (left < n && i > left + 1) {
+                        $var: uint64 k <- left + 1;
+                        $while (k < i) {
+                            out[k] <- values[left] + (values[i] - values[left]) * ((k - left) as float64) / ((i - left) as float64);
+                            k <- k + 1;
+                        }
+                    }
+                    left <- i;
+                }
+                i <- i + 1;
+            }
+        }
+    }
+    $ret out;
+}
+
+$fn: reshape_level_of(levels: &$list[int64], value: int64) -> uint64 {
+    $var: uint64 low <- 0;
+    $var: uint64 high <- levels.len();
+    $while (low < high) {
+        $var: uint64 middle <- low + (high - low) / 2;
+        $if (levels[middle] < value) { low <- middle + 1; } $else { high <- middle; }
+    }
+    $ret low;
+}
+
+# distinct values in ascending order and the zero based level of every input
+$fn: reshape_code_categories(values: &$list[int64], level_limit: uint64) -> Result[CategoryCoding, ReshapeError] {
+    $var: $list[int64] levels <- [];
+    $var: uint64 i <- 0;
+    $while (i < values.len()) {
+        $var: uint64 at <- reshape_level_of(&levels, values[i]);
+        $if (at == levels.len() || levels[at] != values[i]) {
+            $if (levels.len() >= level_limit) { $ret Err(ReshapeError::ERR_RESHAPE_LIMIT); }
+            levels.push(values[i]);
+            $var: uint64 k <- levels.len() - 1;
+            $while (k > at) { levels[k] <- levels[k - 1]; k <- k - 1; }
+            levels[at] <- values[i];
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint64] codes <- [];
+    i <- 0;
+    $while (i < values.len()) { codes.push(reshape_level_of(&levels, values[i])); i <- i + 1; }
+    $ret Ok(CategoryCoding { levels: levels, codes: codes });
+}
+
+# counts of code pairs, row_levels by column_levels, stored row after row
+$fn: reshape_cross_tabulate(first: &$list[uint64], second: &$list[uint64], row_levels: uint64, column_levels: uint64) -> Result[$list[uint64], ReshapeError] {
+    $if (first.len() != second.len()) { $ret Err(ReshapeError::ERR_RESHAPE_SHAPE); }
+    $if (row_levels == 0 || column_levels == 0 || row_levels > 100000000 / column_levels) { $ret Err(ReshapeError::ERR_RESHAPE_LIMIT); }
+    $var: $list[uint64] counts <- [];
+    $var: uint64 i <- 0;
+    $while (i < row_levels * column_levels) { counts.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < first.len()) {
+        $if (first[i] >= row_levels || second[i] >= column_levels) { $ret Err(ReshapeError::ERR_RESHAPE_RANGE); }
+        counts[first[i] * column_levels + second[i]] <- counts[first[i] * column_levels + second[i]] + 1;
+        i <- i + 1;
+    }
+    $ret Ok(counts);
+}

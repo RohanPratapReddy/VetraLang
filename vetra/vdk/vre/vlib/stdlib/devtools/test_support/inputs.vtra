@@ -1,0 +1,99 @@
+$lang: 6;
+# inputs.vtra : repeatable mutation of test inputs and a response recorder. The generator is seeded by the caller so a
+# failing input can be reproduced; it is not suitable for secrets.
+
+$import: ../../../_base/algorithm/core::{AlgoRng};
+
+$enum: TestSupportError : uint16 {
+    ERR_SUPPORT_LIMIT = 1,
+    ERR_SUPPORT_STATE = 2
+}
+
+$struct: RecordedResponse {
+    uint64 status;
+    $list[uint8] headers;
+    $list[uint8] body;
+    bool header_sent;
+}
+
+# applies steps random edits (flip a bit, overwrite, insert, delete, repeat a run, special octet) keeping at most limit bytes
+$fn: mutate_input(seed_bytes: &[uint8], seed: uint64, steps: uint64, limit: uint64) -> Result[$list[uint8], TestSupportError] {
+    $if (seed_bytes.len() > limit || limit == 0 || limit > 16777216 || steps > 10000) { $ret Err(TestSupportError::ERR_SUPPORT_LIMIT); }
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < seed_bytes.len()) { out.push(seed_bytes[i]); i <- i + 1; }
+    $var: $list[uint8] special <- [0, 1, 10, 13, 34, 37, 39, 46, 47, 60, 92, 127, 128, 192, 254, 255];
+    $var: AlgoRng rng <- AlgoRng::new(seed);
+    $var: uint64 s <- 0;
+    $while (s < steps) {
+        $var: uint64 kind <- rng.range_u64(6);
+        $if (out.len() == 0) { kind <- 2; }
+        $if (kind == 0) {
+            $var: uint64 at <- rng.range_u64(out.len());
+            out[at] <- out[at] ^ ((1 << rng.range_u64(8)) as uint8);
+        }
+        $if (kind == 1) { out[rng.range_u64(out.len())] <- (rng.next_u64() & 255) as uint8; }
+        $if (kind == 5) { out[rng.range_u64(out.len())] <- special[rng.range_u64(special.len())]; }
+        $if ((kind == 2 || kind == 4) && out.len() < limit) {
+            $var: uint8 value <- (rng.next_u64() & 255) as uint8;
+            $if (kind == 4) { value <- out[rng.range_u64(out.len())]; }
+            $var: uint64 at <- rng.range_u64(out.len() + 1);
+            out.push(0);
+            i <- out.len() - 1;
+            $while (i > at) { out[i] <- out[i - 1]; i <- i - 1; }
+            out[at] <- value;
+        }
+        $if (kind == 3) {
+            i <- rng.range_u64(out.len());
+            $while (i + 1 < out.len()) { out[i] <- out[i + 1]; i <- i + 1; }
+            out.pop();
+        }
+        s <- s + 1;
+    }
+    $ret Ok(out);
+}
+
+$fn: recorder_new() -> RecordedResponse {
+    $var: $list[uint8] headers <- [];
+    $var: $list[uint8] body <- [];
+    $ret RecordedResponse { status: 200, headers: headers, body: body, header_sent: false };
+}
+
+# header lines may only be added before the status is sent; line breaks inside a name or value are refused
+$fn: recorder_header(r: &mut RecordedResponse, name: &[uint8], value: &[uint8]) -> Result[bool, TestSupportError] {
+    $if (r.header_sent || name.len() == 0 || r.headers.len() + name.len() + value.len() > 65536) { $ret Err(TestSupportError::ERR_SUPPORT_STATE); }
+    $var: uint64 i <- 0;
+    $while (i < name.len()) {
+        $if (name[i] <= 32 || name[i] == 58 || name[i] >= 127) { $ret Err(TestSupportError::ERR_SUPPORT_STATE); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < value.len()) {
+        $if (value[i] == 13 || value[i] == 10 || value[i] == 0) { $ret Err(TestSupportError::ERR_SUPPORT_STATE); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < name.len()) { r.headers.push(name[i]); i <- i + 1; }
+    r.headers.push(58);
+    r.headers.push(32);
+    i <- 0;
+    $while (i < value.len()) { r.headers.push(value[i]); i <- i + 1; }
+    r.headers.push(13);
+    r.headers.push(10);
+    $ret Ok(true);
+}
+
+$fn: recorder_status(r: &mut RecordedResponse, status: uint64) -> Result[bool, TestSupportError] {
+    $if (r.header_sent || status < 100 || status > 999) { $ret Err(TestSupportError::ERR_SUPPORT_STATE); }
+    r.status <- status;
+    r.header_sent <- true;
+    $ret Ok(true);
+}
+
+$fn: recorder_write(r: &mut RecordedResponse, data: &[uint8]) -> Result[bool, TestSupportError] {
+    $if (data.len() > 16777216 || r.body.len() > 16777216 - data.len()) { $ret Err(TestSupportError::ERR_SUPPORT_LIMIT); }
+    r.header_sent <- true;
+    $var: uint64 i <- 0;
+    $while (i < data.len()) { r.body.push(data[i]); i <- i + 1; }
+    $ret Ok(true);
+}

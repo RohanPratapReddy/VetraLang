@@ -1,0 +1,65 @@
+$lang: 6;
+# series_coding.vtra : integer time stamps coded as second differences in zigzag variable length octets. Regular
+# series take one octet per sample. Arithmetic wraps, so every 64 bit sequence round trips.
+
+$import: ./tables::{ReshapeError};
+
+$fn: series_push_varint(out: &mut $list[uint8], value: uint64) -> void {
+    $var: uint64 v <- value;
+    $while (v >= 128) { out.push(((v & 127) | 128) as uint8); v <- v >&s 7; }
+    out.push(v as uint8);
+}
+
+$fn: series_encode_times(times: &$list[uint64]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 previous <- 0;
+    $var: uint64 delta <- 0;
+    series_push_varint(&mut out, times.len());
+    $var: uint64 i <- 0;
+    $while (i < times.len()) {
+        $var: uint64 now <- times[i] -% previous;
+        $var: uint64 second <- now -% delta;
+        $var: uint64 sign <- 0;
+        $if ((second >&s 63) != 0) { sign <- 0xFFFFFFFFFFFFFFFF; }
+        series_push_varint(&mut out, (second << 1) ^ sign);
+        delta <- now;
+        previous <- times[i];
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: series_read_varint(data: &[uint8], at: &mut uint64) -> Result[uint64, ReshapeError] {
+    $var: uint64 value <- 0;
+    $var: uint64 shift <- 0;
+    $while (*at < data.len() && shift < 64) {
+        $var: uint64 octet <- data[*at] as uint64;
+        *at <- *at + 1;
+        $if (shift == 63 && octet > 1) { $ret Err(ReshapeError::ERR_RESHAPE_CORRUPT); }
+        value <- value | ((octet & 127) << shift);
+        $if (octet < 128) { $ret Ok(value); }
+        shift <- shift + 7;
+    }
+    $ret Err(ReshapeError::ERR_RESHAPE_CORRUPT);
+}
+
+$fn: series_decode_times(data: &[uint8], limit: uint64) -> Result[$list[uint64], ReshapeError] {
+    $var: uint64 at <- 0;
+    $var: uint64 count <- series_read_varint(data, &mut at)?;
+    $if (count > limit || count > data.len()) { $ret Err(ReshapeError::ERR_RESHAPE_LIMIT); }
+    $var: $list[uint64] out <- [];
+    $var: uint64 previous <- 0;
+    $var: uint64 delta <- 0;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: uint64 coded <- series_read_varint(data, &mut at)?;
+        $var: uint64 sign <- 0;
+        $if ((coded & 1) != 0) { sign <- 0xFFFFFFFFFFFFFFFF; }
+        delta <- delta +% ((coded >&s 1) ^ sign);
+        previous <- previous +% delta;
+        out.push(previous);
+        i <- i + 1;
+    }
+    $if (at != data.len()) { $ret Err(ReshapeError::ERR_RESHAPE_CORRUPT); }
+    $ret Ok(out);
+}

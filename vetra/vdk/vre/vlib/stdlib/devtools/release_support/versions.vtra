@@ -1,0 +1,149 @@
+$lang: 6;
+# versions.vtra : release versions "major.minor.patch" with an optional pre release tail, and range sets.
+# A range is a space separated list of comparators that must all hold: =V !=V <V <=V >V >=V ^V ~V.
+# A pre release candidate satisfies a range only when some comparator names a pre release of the same release triple.
+
+$enum: ReleaseError : uint16 {
+    ERR_RELEASE_SYNTAX = 1,
+    ERR_RELEASE_RANGE = 2,
+    ERR_RELEASE_UNKNOWN_NAME = 3,
+    ERR_RELEASE_DEPTH = 4
+}
+
+$struct: ReleaseVersion {
+    uint64 major;
+    uint64 minor;
+    uint64 patch;
+    $list[uint8] tail;
+}
+
+$fn: release_number(text: &[uint8], at: &mut uint64, end: uint64) -> Result[uint64, ReleaseError] {
+    $var: uint64 start <- *at;
+    $var: uint64 value <- 0;
+    $while (*at < end && text[*at] >= 48 && text[*at] <= 57) {
+        $if (value > 100000000000000000) { $ret Err(ReleaseError::ERR_RELEASE_RANGE); }
+        value <- value * 10 + ((text[*at] - 48) as uint64);
+        *at <- *at + 1;
+    }
+    $if (*at == start || (*at - start > 1 && text[start] == 48)) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+    $ret Ok(value);
+}
+
+$fn: release_tail_byte(c: uint8) -> bool {
+    $ret (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 46;
+}
+
+# parses text[from:to]; build metadata after '+' is checked and dropped
+$fn: release_parse_span(text: &[uint8], from: uint64, to: uint64) -> Result[ReleaseVersion, ReleaseError] {
+    $var: uint64 at <- from;
+    $var: uint64 major <- release_number(text, &mut at, to)?;
+    $if (at >= to || text[at] != 46) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+    at <- at + 1;
+    $var: uint64 minor <- release_number(text, &mut at, to)?;
+    $if (at >= to || text[at] != 46) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+    at <- at + 1;
+    $var: uint64 patch <- release_number(text, &mut at, to)?;
+    $var: $list[uint8] tail <- [];
+    $if (at < to && text[at] == 45) {
+        at <- at + 1;
+        $while (at < to && text[at] != 43) {
+            $if (!release_tail_byte(text[at])) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+            $if (text[at] == 46 && (tail.len() == 0 || tail[tail.len() - 1] == 46)) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+            tail.push(text[at]);
+            at <- at + 1;
+        }
+        $if (tail.len() == 0 || tail[tail.len() - 1] == 46) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+    }
+    $if (at < to && text[at] == 43) {
+        at <- at + 1;
+        $if (at == to) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+        $while (at < to && release_tail_byte(text[at])) { at <- at + 1; }
+    }
+    $if (at != to) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+    $ret Ok(ReleaseVersion { major: major, minor: minor, patch: patch, tail: tail });
+}
+
+$fn: release_parse(text: &[uint8]) -> Result[ReleaseVersion, ReleaseError] {
+    $ret release_parse_span(text, 0, text.len());
+}
+
+$fn: release_sign(a: uint64, b: uint64) -> int64 {
+    $if (a < b) { $ret -1; }
+    $if (a > b) { $ret 1; }
+    $ret 0;
+}
+
+# precedence of two non empty pre release tails, identifier by identifier
+$fn: release_compare_tails(a: &$list[uint8], b: &$list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $while (i < a.len() && j < b.len()) {
+        $var: uint64 x <- i;
+        $var: uint64 y <- j;
+        $var: bool numeric_a <- true;
+        $var: bool numeric_b <- true;
+        $while (x < a.len() && a[x] != 46) { $if (a[x] < 48 || a[x] > 57) { numeric_a <- false; } x <- x + 1; }
+        $while (y < b.len() && b[y] != 46) { $if (b[y] < 48 || b[y] > 57) { numeric_b <- false; } y <- y + 1; }
+        $if (numeric_a != numeric_b) { $if (numeric_a) { $ret -1; } $ret 1; }
+        $if (numeric_a && x - i != y - j) { $ret release_sign(x - i, y - j); }
+        $var: uint64 k <- 0;
+        $while (i + k < x && j + k < y) {
+            $if (a[i + k] != b[j + k]) { $ret release_sign(a[i + k] as uint64, b[j + k] as uint64); }
+            k <- k + 1;
+        }
+        $if (x - i != y - j) { $ret release_sign(x - i, y - j); }
+        i <- x + 1;
+        j <- y + 1;
+    }
+    $ret release_sign(a.len() + 1 - i, b.len() + 1 - j);
+}
+
+$fn: release_compare(a: &ReleaseVersion, b: &ReleaseVersion) -> int64 {
+    $if (a.major != b.major) { $ret release_sign(a.major, b.major); }
+    $if (a.minor != b.minor) { $ret release_sign(a.minor, b.minor); }
+    $if (a.patch != b.patch) { $ret release_sign(a.patch, b.patch); }
+    $if (a.tail.len() == 0 && b.tail.len() == 0) { $ret 0; }
+    $if (a.tail.len() == 0) { $ret 1; }
+    $if (b.tail.len() == 0) { $ret -1; }
+    $ret release_compare_tails(&a.tail, &b.tail);
+}
+
+$fn: release_satisfies(candidate: &ReleaseVersion, range: &[uint8]) -> Result[bool, ReleaseError] {
+    $var: uint64 at <- 0;
+    $var: uint64 clauses <- 0;
+    $var: bool holds <- true;
+    $var: bool tail_allowed <- candidate.tail.len() == 0;
+    $while (at < range.len()) {
+        $if (range[at] == 32) { at <- at + 1; $continue; }
+        $var: uint64 end <- at;
+        $while (end < range.len() && range[end] != 32) { end <- end + 1; }
+        $var: uint8 op <- range[at];
+        $var: bool also_equal <- false;
+        $var: uint64 from <- at;
+        $if (op == 60 || op == 62 || op == 61 || op == 33 || op == 94 || op == 126) {
+            from <- at + 1;
+            $if (from < end && range[from] == 61 && (op == 60 || op == 62 || op == 33)) { also_equal <- true; from <- from + 1; }
+            $if (op == 33 && !also_equal) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+        } $else {
+            op <- 61;
+        }
+        $var: ReleaseVersion bound <- release_parse_span(range, from, end)?;
+        $var: int64 order <- release_compare(candidate, &bound);
+        $var: bool ok <- false;
+        $if (op == 61) { ok <- order == 0; }
+        $else $if (op == 33) { ok <- order != 0; }
+        $else $if (op == 60) { ok <- order < 0 || (also_equal && order == 0); }
+        $else $if (op == 62) { ok <- order > 0 || (also_equal && order == 0); }
+        $else {
+            ok <- order >= 0 && candidate.major == bound.major;
+            $if (op == 126 || (bound.major == 0 && bound.minor != 0)) { ok <- ok && candidate.minor == bound.minor; }
+            $if (op == 94 && bound.major == 0 && bound.minor == 0) { ok <- ok && candidate.minor == 0 && candidate.patch == bound.patch; }
+        }
+        holds <- holds && ok;
+        $if (bound.tail.len() != 0 && bound.major == candidate.major && bound.minor == candidate.minor && bound.patch == candidate.patch) { tail_allowed <- true; }
+        clauses <- clauses + 1;
+        at <- end;
+    }
+    $if (clauses == 0) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+    $ret Ok(holds && tail_allowed);
+}

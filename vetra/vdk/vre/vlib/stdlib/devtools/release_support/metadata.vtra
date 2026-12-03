@@ -1,0 +1,147 @@
+$lang: 6;
+# metadata.vtra : package metadata written as "Name: value" header lines with indented continuation lines up to the
+# first empty line, condition expressions over named flags, and change detection by content digest.
+
+$import: ./versions::{ReleaseError};
+$import: ../../../_base/crypto/hash/digest/sha256;
+
+$const: uint64 CONDITION_DEPTH_LIMIT <- 64;
+
+$struct: MetadataField {
+    $list[uint8] name;
+    $list[uint8] value;
+}
+
+$struct: ConditionCursor {
+    uint64 at;
+    uint64 depth;
+}
+
+$fn: metadata_parse(text: &[uint8], limit: uint64) -> Result[$list[MetadataField], ReleaseError] {
+    $var: $list[MetadataField] out <- [];
+    $var: uint64 at <- 0;
+    $while (at < text.len()) {
+        $var: uint64 end <- at;
+        $while (end < text.len() && text[end] != 10) { end <- end + 1; }
+        $var: uint64 stop <- end;
+        $if (stop > at && text[stop - 1] == 13) { stop <- stop - 1; }
+        $if (stop == at) { $break; }
+        $if (text[at] == 32 || text[at] == 9) {
+            $if (out.len() == 0) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+            $var: uint64 i <- at;
+            $while (i < stop && (text[i] == 32 || text[i] == 9)) { i <- i + 1; }
+            out[out.len() - 1].value.push(10);
+            $while (i < stop) { out[out.len() - 1].value.push(text[i]); i <- i + 1; }
+        } $else {
+            $var: uint64 colon <- at;
+            $while (colon < stop && text[colon] != 58) {
+                $if (text[colon] <= 32 || text[colon] >= 127) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+                colon <- colon + 1;
+            }
+            $if (colon == at || colon >= stop) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+            $if (out.len() >= limit) { $ret Err(ReleaseError::ERR_RELEASE_RANGE); }
+            $var: $list[uint8] name <- [];
+            $var: $list[uint8] value <- [];
+            $var: uint64 i <- at;
+            $while (i < colon) { name.push(text[i]); i <- i + 1; }
+            i <- colon + 1;
+            $while (i < stop && (text[i] == 32 || text[i] == 9)) { i <- i + 1; }
+            $while (i < stop) { value.push(text[i]); i <- i + 1; }
+            out.push(MetadataField { name: name, value: value });
+        }
+        at <- end + 1;
+    }
+    $ret Ok(out);
+}
+
+$fn: condition_space(text: &[uint8], c: &mut ConditionCursor) -> void {
+    $while (c.at < text.len() && (text[c.at] == 32 || text[c.at] == 9)) { c.at <- c.at + 1; }
+}
+
+$fn: condition_name_byte(b: uint8) -> bool {
+    $ret (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95 || b == 46;
+}
+
+$fn: condition_operator(text: &[uint8], c: &mut ConditionCursor, symbol: uint8) -> bool {
+    condition_space(text, c);
+    $if (c.at + 1 < text.len() && text[c.at] == symbol && text[c.at + 1] == symbol) { c.at <- c.at + 2; $ret true; }
+    $ret false;
+}
+
+$fn: condition_unary(text: &[uint8], c: &mut ConditionCursor, names: &$list[str], values: &$list[bool]) -> Result[bool, ReleaseError] {
+    condition_space(text, c);
+    $if (c.at >= text.len()) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+    $if (c.depth >= CONDITION_DEPTH_LIMIT) { $ret Err(ReleaseError::ERR_RELEASE_DEPTH); }
+    $if (text[c.at] == 33) {
+        c.at <- c.at + 1;
+        c.depth <- c.depth + 1;
+        $var: bool inner <- condition_unary(text, c, names, values)?;
+        c.depth <- c.depth - 1;
+        $ret Ok(!inner);
+    }
+    $if (text[c.at] == 40) {
+        c.at <- c.at + 1;
+        c.depth <- c.depth + 1;
+        $var: bool inner <- condition_any(text, c, names, values)?;
+        c.depth <- c.depth - 1;
+        condition_space(text, c);
+        $if (c.at >= text.len() || text[c.at] != 41) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+        c.at <- c.at + 1;
+        $ret Ok(inner);
+    }
+    $var: uint64 start <- c.at;
+    $while (c.at < text.len() && condition_name_byte(text[c.at])) { c.at <- c.at + 1; }
+    $if (c.at == start) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+    $var: uint64 n <- 0;
+    $while (n < names.len()) {
+        $if (names[n].len() == c.at - start) {
+            $var: uint64 i <- 0;
+            $while (i < names[n].len() && names[n].byte_at(i) == text[start + i]) { i <- i + 1; }
+            $if (i == names[n].len()) { $ret Ok(values[n]); }
+        }
+        n <- n + 1;
+    }
+    $ret Err(ReleaseError::ERR_RELEASE_UNKNOWN_NAME);
+}
+
+$fn: condition_all(text: &[uint8], c: &mut ConditionCursor, names: &$list[str], values: &$list[bool]) -> Result[bool, ReleaseError] {
+    $var: bool result <- condition_unary(text, c, names, values)?;
+    $while (condition_operator(text, c, 38)) {
+        $var: bool right <- condition_unary(text, c, names, values)?;
+        result <- result && right;
+    }
+    $ret Ok(result);
+}
+
+$fn: condition_any(text: &[uint8], c: &mut ConditionCursor, names: &$list[str], values: &$list[bool]) -> Result[bool, ReleaseError] {
+    $var: bool result <- condition_all(text, c, names, values)?;
+    $while (condition_operator(text, c, 124)) {
+        $var: bool right <- condition_all(text, c, names, values)?;
+        result <- result || right;
+    }
+    $ret Ok(result);
+}
+
+# flags combined with ! && || and parentheses. Every name must be listed: an unknown name is an error, never false.
+$fn: condition_evaluate(text: &[uint8], names: &$list[str], values: &$list[bool]) -> Result[bool, ReleaseError] {
+    $if (names.len() != values.len()) { $ret Err(ReleaseError::ERR_RELEASE_RANGE); }
+    $var: ConditionCursor c <- ConditionCursor { at: 0, depth: 0 };
+    $var: bool result <- condition_any(text, &mut c, names, values)?;
+    condition_space(text, &mut c);
+    $if (c.at != text.len()) { $ret Err(ReleaseError::ERR_RELEASE_SYNTAX); }
+    $ret Ok(result);
+}
+
+# true when contents no longer match the digest recorded for them (a wrong sized record counts as changed).
+# This decides rebuilding only; it does not authenticate anything.
+$fn: metadata_input_changed(contents: &[uint8], recorded: &[uint8]) -> bool {
+    $var: Arr[uint8:32] digest;
+    $if (recorded.len() != 32) { $ret true; }
+    hash_sha256_digest(contents, digest[0:32]);
+    $var: uint64 i <- 0;
+    $while (i < 32) {
+        $if (digest[i] != recorded[i]) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}

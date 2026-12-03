@@ -26,7 +26,7 @@ owner = services
 @row: cipher_block_chaining_mode | stdlib/crypto/primitives/cipher/aes | aes_cbc_encrypt | (&[uint8] key, &[uint8] iv, &[uint8] src, &[uint8] out) -> int64 | go:crypto/cipher.NewCBCEncrypter | present | stdlib/crypto/primitives/cipher/aes/modes.vtra | matched by name and non empty body
 @row: counter_mode_stream | stdlib/crypto/primitives/cipher/aes | aes_ctr_xor | (&[uint8] key, &[uint8] iv, &[uint8] src, &[uint8] out) -> int64 | go:crypto/cipher.NewCTR | present | stdlib/crypto/primitives/cipher/aes/modes.vtra | matched by name and non empty body
 @row: disk_tweakable_cipher | stdlib/crypto/primitives/cipher/aes | aes_xts_core | (&[uint8] key, &[uint8] tweak, &[uint8] src, &[uint8] out, uint64 enc) -> int64 | go:golang.org/x/crypto/xts | present | stdlib/crypto/primitives/cipher/aes/modes.vtra | matched by name and non empty body
-@row: key_wrapping |  |  |  | java:javax.crypto.Cipher.WRAP_MODE | missing |  | area crypto
+@row: key_wrapping | stdlib/crypto/primitives/cipher/aes | aes_key_wrap | ($secret &[uint8] kek, $secret &[uint8] data, &[uint8] out) -> int64 | java:javax.crypto.Cipher.WRAP_MODE | written | stdlib/crypto/primitives/cipher/aes/key_wrap.vtra | never compiled
 @row: edwards_signature | stdlib/crypto/primitives/curve | ed25519_sign | (&[uint8] sk, &[uint8] msg, &[uint8] sig) -> int64 | go:crypto/ed25519 | present | stdlib/crypto/primitives/curve/edwards.vtra | matched by name and non empty body
 @row: montgomery_key_agreement | stdlib/crypto/primitives/curve | x25519_clamp | (&[uint8] k) | go:crypto/ecdh.X25519 | present | stdlib/crypto/primitives/curve/montgomery.vtra | matched by name and non empty body
 @row: short_weierstrass_signature |  |  |  | go:crypto/ecdsa;java:java.security.Signature | closed |  | needs reviewed constant time curve arithmetic
@@ -139,18 +139,18 @@ owner = services
 @row: data_frame_sort | stdlib/db/dataframe | df_sort_by | (&DfFrame src, &DfFrame dst, &[uint8] keys, uint64 desc, &[uint64] scratch) -> int64 | r:base.order | present | stdlib/db/dataframe/ops.vtra | matched by name and non empty body
 @row: data_frame_group_aggregate | stdlib/db/dataframe | df_group | (&DfFrame src, &DfFrame dst, &[uint8] key, &[uint8] aggs, &[uint64] scratch) -> int64 | r:stats.aggregate;python:pandas.DataFrame.groupby | present | stdlib/db/dataframe/group.vtra | area db
 @row: data_frame_join | stdlib/db/dataframe | df_join | (&DfFrame l, &DfFrame r, &DfFrame dst, &[uint8] lkey, &[uint8] rkey, uint64 how) -> int64 | r:base.merge | present | stdlib/db/dataframe/join.vtra | matched by name and non empty body
-@row: data_frame_reshape_long_wide |  |  |  | r:stats.reshape;r:tidyr.pivot_longer | missing |  | area db
-@row: data_frame_missing_values | stdlib/db/dataframe | df_dropna | (&DfFrame src, &DfFrame dst, &[uint64] scratch) -> int64 | r:stats.na.omit | partial | stdlib/db/dataframe/ops.vtra | no fill or interpolation
+@row: data_frame_reshape_long_wide | stdlib/db/reshape | reshape_to_wide | (long_rows: &$list[LongRow], rows: uint64, columns: uint64) -> Result[$list[float64], ReshapeError] | r:stats.reshape;r:tidyr.pivot_longer | written | stdlib/db/reshape/tables.vtra | never compiled
+@row: data_frame_missing_values | stdlib/db/reshape | reshape_fill_gaps | (values: &$list[float64], method: ReshapeFill) -> $list[float64] | r:stats.na.omit | written | stdlib/db/reshape/tables.vtra | never compiled
 @row: data_frame_window_rolling | _base/algorithm/ecosystem | polars_rolling_mean_f64 | (xs: &$list[float64], window_size: uint64, min_periods: uint64) -> Result[$list[Option[float64]], AlgoError] | r:zoo.rollmean | present | _base/algorithm/ecosystem/python_systems_algo.vtra | matched by name and non empty body
-@row: categorical_factor_coding | stdlib/ml_dl/machine_learning/base | mlp_label_encode | (&[uint64] classes, uint64 v) -> uint64 | r:base.factor | partial | stdlib/ml_dl/machine_learning/base/preprocessing_features.vtra | no level table
+@row: categorical_factor_coding | stdlib/db/reshape | reshape_code_categories | (values: &$list[int64], level_limit: uint64) -> Result[CategoryCoding, ReshapeError] | r:base.factor | written | stdlib/db/reshape/tables.vtra | never compiled
 @row: binning_cut | stdlib/ml_dl/machine_learning/base | mlp_bin_index | (uint64 x, uint64 lo, uint64 width, uint64 bins) -> uint64 | r:base.cut | present | stdlib/ml_dl/machine_learning/base/preprocessing_features.vtra | area db
-@row: table_cross_tabulation |  |  |  | r:base.table | missing |  | area db
+@row: table_cross_tabulation | stdlib/db/reshape | reshape_cross_tabulate | (first: &$list[uint64], second: &$list[uint64], row_levels: uint64, column_levels: uint64) -> Result[$list[uint64], ReshapeError] | r:base.table | written | stdlib/db/reshape/tables.vtra | never compiled
 @row: time_series_resample | stdlib/db/time_series | tsdb_resample | (&[int64] ts, &[int64] val, int64 step, int64 origin, uint64 agg, &[int64] out_ts, &[int64] out_val, &uint64 n) -> int64 | python:pandas.DataFrame.resample | present | stdlib/db/time_series/series.vtra | matched by name and non empty body
-@row: time_series_compression |  |  |  | python:influxdb | missing |  | area db
+@row: time_series_compression | stdlib/db/reshape | series_encode_times | (times: &$list[uint64]) -> $list[uint8] | python:influxdb | written | stdlib/db/reshape/series_coding.vtra | never compiled
 @row: vector_similarity_index | stdlib/db | vec_search |  | python:faiss | present | stdlib/db/vector_index.vtra | exhaustive search only
 @row: document_store_query | stdlib/db | ns_find |  | python:pymongo | present | stdlib/db/nosql.vtra | area db
 @row: object_relational_mapping | stdlib/db/orm | orm_session_to_container |  | java:jakarta.persistence | present | stdlib/db/orm/session.vtra | session records; see query and migrate parts
-@row: distributed_transaction_commit |  |  |  | java:javax.transaction.xa | missing |  | area db
+@row: distributed_transaction_commit | stdlib/db/reshape | commit_record_vote | (round: &mut CommitRound, participant: uint64, vote: CommitVote) -> Result[CommitDecision, ReshapeError] | java:javax.transaction.xa | written | stdlib/db/reshape/commit_protocol.vtra | never compiled
 @row: ordered_index_tree |  |  |  | c:sqlite3 | handed |  | structures owner
 @row: write_ahead_log | stdlib/file/sqlite_hdf_five_binary/sqlite | bfs_wal_append | (&BfSqWal l, uint64 pno, &[uint8] page, uint64 commit) -> int64 | c:sqlite3_wal | present | stdlib/file/sqlite_hdf_five_binary/sqlite/wal.vtra | matched by name and non empty body
 # area graphics
@@ -227,7 +227,7 @@ owner = services
 @row: activation_functions | stdlib/ml_dl/deep_learning/base | lay_softplus | (float64 x) -> float64 | python:torch.nn.functional | present | stdlib/ml_dl/deep_learning/base/layers.vtra | area ml
 @row: loss_functions | stdlib/ml_dl/deep_learning/base | lay_cross_entropy | (&[float64] logits, uint64 target) -> float64 | python:torch.nn | present | stdlib/ml_dl/deep_learning/base/layers.vtra | matched by name and non empty body
 @row: dense_layer_forward_backward |  |  |  | python:torch.nn.Linear | missing |  | area ml
-@row: reverse_mode_differentiation | stdlib/ml_dl |  |  | python:torch.autograd | partial | stdlib/ml_dl/deep_learning.vtra | tensor autograd paused with adv-math-calc
+@row: reverse_mode_differentiation | stdlib/ml_dl/deep_learning/base/tensors | dlc_backward | (&[int64] ops, &[int64] ia, &[int64] ib, &[float64] val, &[float64] grad, int64 n, int64 root) -> int64 | python:torch.autograd | present | stdlib/ml_dl/deep_learning/base/tensors/reverse.vtra | scalar tape; tensor graphs paused with adv-math-calc
 @row: tokenizer_vocabulary | stdlib |  |  | python:tiktoken | partial | stdlib/ml_dl.vtra | no trainable subword vocabulary checked
 @row: statistical_hypothesis_test | _base/algorithm/ecosystem | commons_t_test_two_sample | (xs: &$list[float64], ys: &$list[float64]) -> Result[CommonsTTestResult, AlgoError] | r:stats.t.test | present | _base/algorithm/ecosystem/java_algo_ecosystem_ext.vtra | lives under a library named folder owned by structures; rename there
 @row: probability_distribution_quantile | stdlib/ml_dl/statistics | stat_quantile | (kind: StatDistribution, probability: float64, first: float64, second: float64) -> Result[float64, AlgoError] | r:stats.qnorm | written | stdlib/ml_dl/statistics/distributions.vtra | never compiled
@@ -239,7 +239,7 @@ owner = services
 @row: approximate_comparison | _base/diag/testing | testing_assert_close | (&TestCtx c, str expr, int64 left, int64 right, uint64 tolerance) -> bool | python:math.isclose;python:pytest.approx | present | _base/diag/testing/assert.vtra | area testing
 @row: test_registry_runner | _base/diag | testing_run |  | go:testing.T;python:unittest.TestRunner | present | _base/diag/testing.vtra | area testing
 @row: benchmark_timing | stdlib/devtools/testing/benchmark | benchmark_isqrt | (uint64 v) -> uint64 | go:testing.B;rust:test::Bencher | present | stdlib/devtools/testing/benchmark/logic.vtra | matched by name and non empty body
-@row: fuzz_input_mutation |  |  |  | go:testing.F | missing |  | area testing
+@row: fuzz_input_mutation | stdlib/devtools/test_support | mutate_input | (seed_bytes: &[uint8], seed: uint64, steps: uint64, limit: uint64) -> Result[$list[uint8], TestSupportError] | go:testing.F | written | stdlib/devtools/test_support/inputs.vtra | never compiled
 @row: property_generation_shrinking | _base/diag/testing | testing_prop_check | [T](uint64 seed, int64 cases, fn(uint64) -> T gen, fn(T) -> bool prop, fn(T) -> T shrink, &T out) -> int64 | python:hypothesis | present | _base/diag/testing/property.vtra | area testing
 @row: mock_call_recording | _base/diag/testing | testing_mock_call | (&TestMock m, fn(int64) -> int64 stub, int64 arg) -> int64 | python:unittest.mock | present | _base/diag/testing/property.vtra | area testing
 @row: snapshot_golden_compare | _base/diag/testing | testing_snapshot_check | (&TestCtx c, str name, &[uint8] actual, &[uint8] stored, bool have_stored, bool accept) -> int64 | javascript:node:assert.snapshot | present | _base/diag/testing/snapshot.vtra | area testing
@@ -247,27 +247,27 @@ owner = services
 @row: text_difference | _base/algorithm/string_algo | myers_diff | (a: &$list[str], b: &$list[str]) -> $list[DiffOp] | python:difflib.unified_diff | present | _base/algorithm/string_algo/alignment_compress.vtra | matched by name and non empty body
 @row: virtual_clock | stdlib/backend/workers/base | bwk_clock_virtual | (&BwkClock c, uint64 start_ms) | go:testing/synctest | present | stdlib/backend/workers/base/clock.vtra | matched by name and non empty body
 @row: temporary_directory_fixture | _base/fs/native | fs_temp_dir | (&FsBackend b, &[uint8] out, &uint64 n) -> int64 | go:testing.T.TempDir | present | _base/fs/native/tree.vtra | matched by name and non empty body
-@row: http_test_recorder |  |  |  | go:net/http/httptest | missing |  | area testing
+@row: http_test_recorder | stdlib/devtools/test_support | recorder_write | (r: &mut RecordedResponse, data: &[uint8]) -> Result[bool, TestSupportError] | go:net/http/httptest | written | stdlib/devtools/test_support/inputs.vtra | never compiled
 # area logging
 @row: level_filtering | _base/diag/logging_lib | log_level_name | (uint64 level) -> str | python:logging;go:log/slog | present | _base/diag/logging_lib/levels.vtra | matched by name and non empty body
-@row: structured_record_fields |  |  |  | go:log/slog.Logger.With | missing |  | area logging
+@row: structured_record_fields | stdlib/devtools/log_records | record_text_field | (r: &mut LogRecord, key: str, value: &[uint8]) -> Result[bool, LogRecordError] | go:log/slog.Logger.With | written | stdlib/devtools/log_records/records.vtra | never compiled
 @row: record_text_format | _base/diag/logging_lib | log_cfg_find_formatter | (&LogCfg c, &[uint8] name) -> int64 | java:java.util.logging.Formatter | present | _base/diag/logging_lib/config.vtra | matched by name and non empty body
-@row: record_json_format |  |  |  | go:log/slog.JSONHandler | missing |  | area logging
+@row: record_json_format | stdlib/devtools/log_records | record_line | (r: &LogRecord) -> Result[$list[uint8], LogRecordError] | go:log/slog.JSONHandler | written | stdlib/devtools/log_records/records.vtra | never compiled
 @row: handler_fan_out | _base/diag/logging_lib | log_cfg_find_handler | (&LogCfg c, &[uint8] name) -> int64 | python:logging.Handler | present | _base/diag/logging_lib/config.vtra | matched by name and non empty body
 @row: file_rotation_policy | _base/diag | _rotate_files | () -> bool | python:logging.handlers.RotatingFileHandler | present | _base/diag/logging_highlight_repl.vtra | matched by name and non empty body
 @row: system_log_message | _base/diag/logging_lib | log_syslog_encode_priority | (uint64 facility, uint64 priority) -> uint64 | c:syslog.h.syslog;go:log/syslog | present | _base/diag/logging_lib/levels.vtra | matched by name and non empty body
-@row: rate_limited_sampling |  |  |  | java:java.util.logging.Filter | missing |  | area logging
+@row: rate_limited_sampling | stdlib/devtools/log_records | record_admit | (l: &mut LogLimiter, now: uint64) -> bool | java:java.util.logging.Filter | written | stdlib/devtools/log_records/records.vtra | never compiled
 @row: secret_redaction | _base/diag/debug | debug_redactor_new | (&Redactor r, uint64 mode) | python:logging.Filter | present | _base/diag/debug/redact.vtra | area logging
 @row: hierarchical_logger_names | _base/diag/logging_lib | log_get_logger | (&LogManager m, &[LogLogger] tbl, &[uint8] name) -> int64 | python:logging.getLogger | present | _base/diag/logging_lib/logger.vtra | area logging
 @row: metrics_counters_histograms | stdlib/backend/workers/observe | bwk_metric_histogram | (&BwkMetrics m, &[uint8] name, &[uint8] help, &[uint8] labels, &[uint64] bounds, &uint64 id) -> int64 | go:expvar;go:runtime/metrics | present | stdlib/backend/workers/observe/metrics.vtra | area logging
 @row: trace_span_context | stdlib/backend/workers/observe | bwk_otel_span_start | (&BwkSpan s, &[uint8] parent_header, &[uint8] name, uint64 now_ns) -> int64 | go:runtime/trace | present | stdlib/backend/workers/observe/span.vtra | matched by name and non empty body
 # area build
 @row: semantic_version_parse_compare | _base/generics/future_typing_annotations | fut_semver_cmp | (uint64 maj_a, uint64 min_a, uint64 pat_a, &[uint8] pre_a, uint64 maj_b, uint64 min_b, uint64 pat_b, &[uint8] pre_b) -> int64 | python:packaging.version;go:go/version | present | _base/generics/future_typing_annotations/gates.vtra | area build
-@row: version_range_satisfaction |  |  |  | javascript:semver.satisfies;rust:semver::VersionReq | missing |  | area build
+@row: version_range_satisfaction | stdlib/devtools/release_support | release_satisfies | (candidate: &ReleaseVersion, range: &[uint8]) -> Result[bool, ReleaseError] | javascript:semver.satisfies;rust:semver::VersionReq | written | stdlib/devtools/release_support/versions.vtra | never compiled
 @row: dependency_resolution_order | _base/algorithm |  |  | python:graphlib.TopologicalSorter | handed | _base/algorithm/graph.vtra | structures owner
-@row: package_metadata_read |  |  |  | python:importlib.metadata | missing |  | area build
-@row: incremental_change_detection |  |  |  | java:javax.tools | missing |  | area build
-@row: build_constraint_expression |  |  |  | go:go/build/constraint | missing |  | area build
+@row: package_metadata_read | stdlib/devtools/release_support | metadata_parse | (text: &[uint8], limit: uint64) -> Result[$list[MetadataField], ReleaseError] | python:importlib.metadata | written | stdlib/devtools/release_support/metadata.vtra | never compiled
+@row: incremental_change_detection | stdlib/devtools/release_support | metadata_input_changed | (contents: &[uint8], recorded: &[uint8]) -> bool | java:javax.tools | written | stdlib/devtools/release_support/metadata.vtra | never compiled
+@row: build_constraint_expression | stdlib/devtools/release_support | condition_evaluate | (text: &[uint8], names: &$list[str], values: &$list[bool]) -> Result[bool, ReleaseError] | go:go/build/constraint | written | stdlib/devtools/release_support/metadata.vtra | never compiled
 @row: source_tokenizer | _base/vetra_lang/lang_services | tokenize_next | (str src, &TokState s) -> int64 | python:tokenize;go:go/scanner | present | _base/vetra_lang/lang_services/tokenize.vtra | matched by name and non empty body
 @row: syntax_tree_walk | stdlib/devtools/source_parsing/syntax_tree | syntax_tree_walk | (uint64 root, uint64 cursor, &uint64 node) -> int64 | python:ast;go:go/ast | closed | stdlib/devtools/source_parsing/syntax_tree/stubs.vtra | needs the compiler front end
 @row: source_formatting | stdlib/devtools/code_quality | code_format_line_fits |  | go:go/format | partial | stdlib/devtools/code_quality/code_format.vtra | rules only, no formatter
