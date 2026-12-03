@@ -38,7 +38,7 @@ $struct:Sha256 {
     uint64 total;
 }
 
-$fn:"hash_sha256_init"(&Sha256 s) {
+$const_time $fn:"hash_sha256_init"(&Sha256 s) {
     s.state[0] <- 0x6a09e667;
     s.state[1] <- 0xbb67ae85;
     s.state[2] <- 0x3c6ef372;
@@ -53,21 +53,21 @@ $fn:"hash_sha256_init"(&Sha256 s) {
 }
 
 # hash_sha256_compress(s, block, at): one 64 byte block of block[at ..]
-$fn:"hash_sha256_compress"(&Sha256 s, &[uint8] block, uint64 at) {
-    $var: Arr[uint32:64] w;
+$const_time $fn:"hash_sha256_compress"(&Sha256 s, $secret &[uint8] block, uint64 at) {
+    $var: $secret Arr[uint32:64] w;
     $var: uint64 t <- 0;
-    $var: uint64 a <- s.state[0] as uint64;
-    $var: uint64 b <- s.state[1] as uint64;
-    $var: uint64 c <- s.state[2] as uint64;
-    $var: uint64 d <- s.state[3] as uint64;
-    $var: uint64 e <- s.state[4] as uint64;
-    $var: uint64 f <- s.state[5] as uint64;
-    $var: uint64 g <- s.state[6] as uint64;
-    $var: uint64 h <- s.state[7] as uint64;
-    $var: uint64 s0 <- 0;
-    $var: uint64 s1 <- 0;
-    $var: uint64 t1 <- 0;
-    $var: uint64 t2 <- 0;
+    $var: $secret uint64 a <- s.state[0] as uint64;
+    $var: $secret uint64 b <- s.state[1] as uint64;
+    $var: $secret uint64 c <- s.state[2] as uint64;
+    $var: $secret uint64 d <- s.state[3] as uint64;
+    $var: $secret uint64 e <- s.state[4] as uint64;
+    $var: $secret uint64 f <- s.state[5] as uint64;
+    $var: $secret uint64 g <- s.state[6] as uint64;
+    $var: $secret uint64 h <- s.state[7] as uint64;
+    $var: $secret uint64 s0 <- 0;
+    $var: $secret uint64 s1 <- 0;
+    $var: $secret uint64 t1 <- 0;
+    $var: $secret uint64 t2 <- 0;
     $while (t < 16) {
         w[t] <- hash_load_be32(block, at + t * 4) as uint32;
         t += 1;
@@ -105,7 +105,7 @@ $fn:"hash_sha256_compress"(&Sha256 s, &[uint8] block, uint64 at) {
     $ret;
 }
 
-$fn:"hash_sha256_update"(&Sha256 s, &[uint8] data) {
+$const_time $fn:"hash_sha256_update"(&Sha256 s, $secret &[uint8] data) {
     $var: uint64 i <- 0;
     $var: uint64 n <- data.len;
     s.total <- s.total + n;
@@ -132,7 +132,7 @@ $fn:"hash_sha256_update"(&Sha256 s, &[uint8] data) {
     $ret;
 }
 
-$fn:"hash_sha256_finish"(&Sha256 s, &[uint8] out) {
+$const_time $fn:"hash_sha256_finish"(&Sha256 s, &[uint8] out) {
     $var: uint64 bits <- s.total * 8;
     $var: uint64 i <- 0;
     $var: Arr[uint8:72] pad;
@@ -148,7 +148,7 @@ $fn:"hash_sha256_finish"(&Sha256 s, &[uint8] out) {
     $ret;
 }
 
-$fn:"hash_sha256_digest"(&[uint8] data, &[uint8] out) {
+$const_time $fn:"hash_sha256_digest"($secret &[uint8] data, &[uint8] out) {
     $var: Sha256 s;
     hash_sha256_init(&s);
     hash_sha256_update(&s, data);

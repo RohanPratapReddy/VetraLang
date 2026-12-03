@@ -24,7 +24,7 @@ $fn:"hash_load_le64"(&[uint8] d, uint64 at) -> uint64 {
     $ret hash_load_le32(d, at) | (hash_load_le32(d, at + 4) <&s 32);
 }
 
-$fn:"hash_load_be32"(&[uint8] d, uint64 at) -> uint64 {
+$const_time $fn:"hash_load_be32"($secret &[uint8] d, uint64 at) -> uint64 {
     $ret ((d[at] as uint64) <&s 24) | ((d[at + 1] as uint64) <&s 16) | ((d[at + 2] as uint64) <&s 8) | (d[at + 3] as uint64);
 }
 
@@ -46,7 +46,7 @@ $fn:"hash_store_le64"(&[uint8] d, uint64 at, uint64 v) {
     $ret;
 }
 
-$fn:"hash_store_be32"(&[uint8] d, uint64 at, uint64 v) {
+$const_time $fn:"hash_store_be32"(&[uint8] d, uint64 at, $secret uint64 v) {
     d[at] <- ((v >&s 24) & 255) as uint8;
     d[at + 1] <- ((v >&s 16) & 255) as uint8;
     d[at + 2] <- ((v >&s 8) & 255) as uint8;
@@ -54,13 +54,13 @@ $fn:"hash_store_be32"(&[uint8] d, uint64 at, uint64 v) {
     $ret;
 }
 
-$fn:"hash_store_be64"(&[uint8] d, uint64 at, uint64 v) {
+$const_time $fn:"hash_store_be64"(&[uint8] d, uint64 at, $secret uint64 v) {
     hash_store_be32(d, at, v >&s 32);
     hash_store_be32(d, at + 4, v);
     $ret;
 }
 
-$fn:"hash_rotl32"(uint64 x, uint64 r) -> uint64 {
+$const_time $fn:"hash_rotl32"($secret uint64 x, uint64 r) -> uint64 {
     $var: uint64 v <- x & 0xFFFFFFFF;
     $if (r == 0) {
         $ret v;
@@ -68,7 +68,7 @@ $fn:"hash_rotl32"(uint64 x, uint64 r) -> uint64 {
     $ret ((v <&s r) | (v >&s (32 - r))) & 0xFFFFFFFF;
 }
 
-$fn:"hash_rotr32"(uint64 x, uint64 r) -> uint64 {
+$const_time $fn:"hash_rotr32"($secret uint64 x, uint64 r) -> uint64 {
     $ret hash_rotl32(x, (32 - (r & 31)) & 31);
 }
 

@@ -10,9 +10,7 @@ $lang: 6;
 $import: ../core/ct;
 $import: ../core/codec;
 $import: ../core/secret;
-$import: ../primitives/hash/alg;
-$import: ../primitives/hash/hmac;
-$import: ../primitives/hash/kdf;
+$import: ../../../_base/crypto/hash/digest/sha256;
 
 $const: int64 ERR_AUTH_MESSAGE <- 7900;
 $const: int64 ERR_AUTH_NONCE <- 7901;
@@ -23,7 +21,7 @@ $const: int64 ERR_AUTH_INPUT <- 7905;
 
 $const: uint64 AUTH_MESSAGE_LIMIT <- 1024;
 
-$fn:"auth_copy"(&[uint8] src, &[uint8] out, &uint64 n) -> bool {
+$const_time $fn:"auth_copy"($secret &[uint8] src, &[uint8] out, &uint64 n) -> bool {
     $var: uint64 i <- 0;
     $if (*n > out.len() || src.len() > out.len() - *n) { $ret false; }
     $while (i < src.len()) { out[*n + i] <- src[i]; i += 1; }
@@ -41,7 +39,111 @@ $fn:"auth_printable"(&[uint8] s, uint64 limit, bool comma) -> bool {
     $ret true;
 }
 
-$fn:"auth_scram_first"(&[uint8] user, &[uint8] nonce, &[uint8] out, &uint64 len) -> int64 {
+# All ones when every byte of the secret is printable ASCII (32 to 126), zero otherwise; no branch depends on a byte. The length is public.
+$const_time $fn:"auth_secret_printable"($secret &[uint8] s) -> uint64 {
+    $var: $secret uint64 good <- 0xFFFFFFFFFFFFFFFF;
+    $var: $secret uint64 c <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        c <- s[i] as uint64;
+        good &= ct_mask_lt(c, 127) & ~ct_mask_lt(c, 32);
+        i += 1;
+    }
+    $ret good;
+}
+
+# the two keyed SHA-256 states of HMAC (RFC 2104) for a secret key
+$const_time $fn:"auth_hmac_keys"($secret &[uint8] key, &Sha256 inner, &Sha256 outer) {
+    $var: $secret Arr[uint8:64] pad;
+    $var: $secret Arr[uint8:32] hashed;
+    $var: uint64 i <- 0;
+    $while (i < 64) { pad[i] <- 0; i += 1; }
+    i <- 0;
+    $if (key.len() > 64) {
+        hash_sha256_digest(key, hashed[0:32]);
+        $while (i < 32) { pad[i] <- hashed[i]; i += 1; }
+    } $else {
+        $while (i < key.len()) { pad[i] <- key[i]; i += 1; }
+    }
+    i <- 0;
+    $while (i < 64) { pad[i] <- pad[i] ^ 0x36; i += 1; }
+    hash_sha256_init(inner);
+    hash_sha256_update(inner, pad[0:64]);
+    i <- 0;
+    $while (i < 64) { pad[i] <- pad[i] ^ 0x36 ^ 0x5c; i += 1; }
+    hash_sha256_init(outer);
+    hash_sha256_update(outer, pad[0:64]);
+    secure_zero_u8(pad[0:64]);
+    secure_zero_u8(hashed[0:32]);
+    $ret;
+}
+
+$const_time $fn:"auth_state_wipe"(&Sha256 s) {
+    secure_zero_u32(s.state[0:8]);
+    secure_zero_u8(s.buffer[0:64]);
+    $ret;
+}
+
+# HMAC-SHA-256 of message under a secret key; out32 receives the 32 byte tag
+$const_time $fn:"auth_hmac_sha256"($secret &[uint8] key, $secret &[uint8] message, &[uint8] out32) {
+    $var: Sha256 inner;
+    $var: Sha256 outer;
+    $var: $secret Arr[uint8:32] half;
+    auth_hmac_keys(key, &inner, &outer);
+    hash_sha256_update(&inner, message);
+    hash_sha256_finish(&inner, half[0:32]);
+    hash_sha256_update(&outer, half[0:32]);
+    hash_sha256_finish(&outer, out32);
+    secure_zero_u8(half[0:32]);
+    auth_state_wipe(&inner);
+    auth_state_wipe(&outer);
+    $ret;
+}
+
+# one block of PBKDF2-HMAC-SHA-256 (RFC 8018 section 5.2): 32 bytes, which is all that SCRAM derives. The salt and the round count are public.
+$const_time $fn:"auth_pbkdf2_sha256"($secret &[uint8] password, &[uint8] salt, uint64 rounds, &[uint8] out32) {
+    $var: Sha256 inner;
+    $var: Sha256 outer;
+    $var: Sha256 first;
+    $var: Sha256 second;
+    $var: $secret Arr[uint8:32] u;
+    $var: $secret Arr[uint8:32] sum;
+    $var: Arr[uint8:4] block;
+    $var: uint64 it <- 1;
+    $var: uint64 j <- 0;
+    block[0] <- 0; block[1] <- 0; block[2] <- 0; block[3] <- 1;
+    auth_hmac_keys(password, &inner, &outer);
+    first <- inner;
+    hash_sha256_update(&first, salt);
+    hash_sha256_update(&first, block[0:4]);
+    hash_sha256_finish(&first, u[0:32]);
+    second <- outer;
+    hash_sha256_update(&second, u[0:32]);
+    hash_sha256_finish(&second, u[0:32]);
+    $while (j < 32) { sum[j] <- u[j]; j += 1; }
+    $while (it < rounds) {
+        first <- inner;
+        hash_sha256_update(&first, u[0:32]);
+        hash_sha256_finish(&first, u[0:32]);
+        second <- outer;
+        hash_sha256_update(&second, u[0:32]);
+        hash_sha256_finish(&second, u[0:32]);
+        j <- 0;
+        $while (j < 32) { sum[j] <- sum[j] ^ u[j]; j += 1; }
+        it += 1;
+    }
+    j <- 0;
+    $while (j < 32) { out32[j] <- sum[j]; j += 1; }
+    secure_zero_u8(u[0:32]);
+    secure_zero_u8(sum[0:32]);
+    auth_state_wipe(&inner);
+    auth_state_wipe(&outer);
+    auth_state_wipe(&first);
+    auth_state_wipe(&second);
+    $ret;
+}
+
+$fn:"auth_scram_first"(&[uint8] user,&[uint8] nonce, &[uint8] out, &uint64 len) -> int64 {
     $var: uint64 n <- 0;
     $var: uint64 i <- 0;
     $var: bool ok <- true;
@@ -72,13 +174,15 @@ $fn:"auth_attribute"(&[uint8] s, &uint64 at, uint8 name, &uint64 a, &uint64 b) -
     $ret e > *a;
 }
 
-$fn:"auth_scram_final"($secret &[uint8] password, &[uint8] first_message, &[uint8] server_first, uint64 minimum_rounds, &[uint8] out, &uint64 len, &[uint8] verifier) -> int64 {
-    $var: Arr[uint8:32] salted;
-    $var: Arr[uint8:32] client_key;
-    $var: Arr[uint8:32] stored_key;
-    $var: Arr[uint8:32] signature;
-    $var: Arr[uint8:32] server_key;
-    $var: Arr[uint8:32] proof;
+$const_time $fn:"auth_scram_final"($secret &[uint8] password, &[uint8] first_message, &[uint8] server_first, uint64 minimum_rounds, &[uint8] out, &uint64 len, &[uint8] verifier) -> int64 {
+    $var: $secret Arr[uint8:32] salted;
+    $var: $secret Arr[uint8:32] client_key;
+    $var: $secret Arr[uint8:32] stored_key;
+    $var: $secret Arr[uint8:32] signature;
+    $var: $secret Arr[uint8:32] server_key;
+    $var: $secret Arr[uint8:32] proof;
+    $var: $secret uint64 valid <- 0;
+    $var: uint64 written <- 0;
     $var: Arr[uint8:128] salt;
     $var: Arr[uint8:4096] joined;
     $var: uint64 at <- 0;
@@ -98,7 +202,9 @@ $fn:"auth_scram_final"($secret &[uint8] password, &[uint8] first_message, &[uint
     $var: uint64 encoded <- 0;
     $var: int64 st <- 0;
     $var: bool ok <- true;
-    $if (verifier.len() != 32 || !auth_printable(password, 1024, true) || !auth_printable(first_message, AUTH_MESSAGE_LIMIT, true) || !auth_printable(server_first, AUTH_MESSAGE_LIMIT, true)) { $ret ERR_AUTH_INPUT; }
+    $if (verifier.len() != 32 || password.len() == 0 || password.len() > 1024 || !auth_printable(first_message, AUTH_MESSAGE_LIMIT, true) || !auth_printable(server_first, AUTH_MESSAGE_LIMIT, true)) { $ret ERR_AUTH_INPUT; }
+    # whether the password is printable stays secret to the end: the work is done either way and the results are masked with it
+    valid <- auth_secret_printable(password);
     $if (first_message.len() < 8 || first_message[0] != 110 || first_message[1] != 44 || first_message[2] != 44) { $ret ERR_AUTH_INPUT; }
     bare <- 3;
     # position of the client nonce inside the first message
@@ -135,30 +241,37 @@ $fn:"auth_scram_final"($secret &[uint8] password, &[uint8] first_message, &[uint
     ok <- ok && auth_copy("c=biws,r=", joined[0:4096], &m);
     ok <- ok && auth_copy(server_first[na:nb], joined[0:4096], &m);
     $if (!ok) { $ret ERR_AUTH_SPACE; }
-    st <- pbkdf2(HashAlg::Sha256, password, salt[0:salt_len], rounds, salted[0:32]);
-    $if (st == 0) { st <- hmac(HashAlg::Sha256, salted[0:32], "Client Key", client_key[0:32]); }
-    $if (st == 0) { st <- hash_oneshot(HashAlg::Sha256, client_key[0:32], stored_key[0:32]); }
-    $if (st == 0) { st <- hmac(HashAlg::Sha256, stored_key[0:32], joined[0:m], signature[0:32]); }
-    $if (st == 0) { st <- hmac(HashAlg::Sha256, salted[0:32], "Server Key", server_key[0:32]); }
-    $if (st == 0) { st <- hmac(HashAlg::Sha256, server_key[0:32], joined[0:m], verifier); }
-    $if (st == 0) {
-        j <- 0;
-        $while (j < 32) { proof[j] <- client_key[j] ^ signature[j]; j += 1; }
-        ok <- auth_copy(joined[final_end:m], out, &n);
-        ok <- ok && auth_copy(",p=", out, &n);
-        $if (!ok || out.len() - n < 44) { st <- ERR_AUTH_SPACE; }
-    }
+    auth_pbkdf2_sha256(password, salt[0:salt_len], rounds, salted[0:32]);
+    auth_hmac_sha256(salted[0:32], "Client Key", client_key[0:32]);
+    hash_sha256_digest(client_key[0:32], stored_key[0:32]);
+    auth_hmac_sha256(stored_key[0:32], joined[0:m], signature[0:32]);
+    auth_hmac_sha256(salted[0:32], "Server Key", server_key[0:32]);
+    auth_hmac_sha256(server_key[0:32], joined[0:m], verifier);
+    j <- 0;
+    $while (j < 32) { proof[j] <- client_key[j] ^ signature[j]; j += 1; }
+    ok <- auth_copy(joined[final_end:m], out, &n);
+    ok <- ok && auth_copy(",p=", out, &n);
+    $if (!ok || out.len() - n < 44) { st <- ERR_AUTH_SPACE; }
     $if (st == 0) {
         st <- ct_base64_encode(proof[0:32], BASE64_ORIGINAL, out[n:out.len()], &encoded);
-        $if (st == 0) { *len <- n + encoded; }
+        $if (st == 0) { written <- n + encoded; }
     }
     secure_zero_u8(salted[0:32]);
     secure_zero_u8(client_key[0:32]);
     secure_zero_u8(stored_key[0:32]);
+    secure_zero_u8(signature[0:32]);
     secure_zero_u8(server_key[0:32]);
     secure_zero_u8(proof[0:32]);
-    $if (st != 0) { secure_zero_u8(verifier); }
-    $ret st;
+    $if (st != 0) {
+        secure_zero_u8(verifier);
+        $ret ct_select(valid, st as uint64, ERR_AUTH_INPUT as uint64) as int64;
+    }
+    j <- 0;
+    $while (j < 32) { verifier[j] <- verifier[j] & ((valid & 255) as uint8); j += 1; }
+    j <- 0;
+    $while (j < written) { out[j] <- out[j] & ((valid & 255) as uint8); j += 1; }
+    *len <- ct_select(valid, written, *len);
+    $ret ct_select(valid, 0, ERR_AUTH_INPUT as uint64) as int64;
 }
 
 $fn:"auth_scram_check_server"(&[uint8] server_final, &[uint8] verifier) -> int64 {
@@ -174,25 +287,27 @@ $fn:"auth_scram_check_server"(&[uint8] server_final, &[uint8] verifier) -> int64
     $ret 0;
 }
 
-$fn:"auth_hash_hex"(&[uint8] data, &[uint8] out_hex) -> int64 {
-    $var: Arr[uint8:32] digest;
+$const_time $fn:"auth_hash_hex"($secret &[uint8] data, &[uint8] out_hex) -> int64 {
+    $var: $secret Arr[uint8:32] digest;
     $var: int64 st <- 0;
-    st <- hash_oneshot(HashAlg::Sha256, data, digest[0:32]);
-    $if (st != 0) { $ret st; }
+    hash_sha256_digest(data, digest[0:32]);
     st <- ct_hex_encode(digest[0:32], out_hex);
     secure_zero_u8(digest[0:32]);
     $ret st;
 }
 
-$fn:"auth_digest_response"(&[uint8] user, &[uint8] realm, $secret &[uint8] password, &[uint8] method, &[uint8] uri, &[uint8] nonce, &[uint8] count_hex, &[uint8] client_nonce, &[uint8] out_hex) -> int64 {
-    $var: Arr[uint8:4096] buf;
-    $var: Arr[uint8:64] first;
+$const_time $fn:"auth_digest_response"(&[uint8] user, &[uint8] realm, $secret &[uint8] password, &[uint8] method, &[uint8] uri, &[uint8] nonce, &[uint8] count_hex, &[uint8] client_nonce, &[uint8] out_hex) -> int64 {
+    $var: $secret Arr[uint8:4096] buf;
+    $var: $secret Arr[uint8:64] first;
     $var: Arr[uint8:64] second;
+    $var: $secret uint64 valid <- 0;
     $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
     $var: int64 st <- 0;
     $var: bool ok <- true;
     $if (out_hex.len() != 64 || count_hex.len() != 8) { $ret ERR_AUTH_INPUT; }
-    $if (!auth_printable(user, 255, true) || !auth_printable(realm, 255, true) || !auth_printable(password, 1024, true) || !auth_printable(method, 32, false) || !auth_printable(uri, 2048, true) || !auth_printable(nonce, 255, true) || !auth_printable(client_nonce, 255, true)) { $ret ERR_AUTH_INPUT; }
+    $if (!auth_printable(user, 255, true) || !auth_printable(realm, 255, true) || password.len() == 0 || password.len() > 1024 || !auth_printable(method, 32, false) || !auth_printable(uri, 2048, true) || !auth_printable(nonce, 255, true) || !auth_printable(client_nonce, 255, true)) { $ret ERR_AUTH_INPUT; }
+    valid <- auth_secret_printable(password);
     ok <- auth_copy(user, buf[0:4096], &n) && auth_copy(":", buf[0:4096], &n) && auth_copy(realm, buf[0:4096], &n) && auth_copy(":", buf[0:4096], &n) && auth_copy(password, buf[0:4096], &n);
     $if (!ok) { secure_zero_u8(buf[0:4096]); $ret ERR_AUTH_SPACE; }
     st <- auth_hash_hex(buf[0:n], first[0:64]);
@@ -209,5 +324,7 @@ $fn:"auth_digest_response"(&[uint8] user, &[uint8] realm, $secret &[uint8] passw
     $if (ok) { st <- auth_hash_hex(buf[0:n], out_hex); } $else { st <- ERR_AUTH_SPACE; }
     secure_zero_u8(buf[0:4096]);
     secure_zero_u8(first[0:64]);
-    $ret st;
+    $if (st != 0) { $ret ct_select(valid, st as uint64, ERR_AUTH_INPUT as uint64) as int64; }
+    $while (i < 64) { out_hex[i] <- out_hex[i] & ((valid & 255) as uint8); i += 1; }
+    $ret ct_select(valid, 0, ERR_AUTH_INPUT as uint64) as int64;
 }
