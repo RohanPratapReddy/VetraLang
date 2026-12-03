@@ -2437,9 +2437,43 @@ $cls: ($name <- "TracebackException") {
     }
 }
 
-# traceback functions (§27)
+# traceback functions (§27): text is written to the process error stream. Frames come from the caller or from the nested module runtime::diagnostic;
+# a unit that cannot capture the running stack answers an empty summary and the printing forms report ERR_DIAG_PLATFORM_UNSUPPORTED.
+$var: $list[str] _LAST_PRINTED_EXCEPTION <- [];
+
+$fn: _err_write_lines(int32 fd, $list[str] lines) -> Result[void, DiagnosticsError] {
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: str s <- lines[i];
+        $var: uint64 done <- 0;
+        $while (done < s.len) {
+            $var: int64 n <- $sys_call(1, fd, (s.ptr + done) as uint64, s.len - done);
+            $if (n == 0 - 4) { $continue; }
+            $if (n <= 0) { $ret Result[void, DiagnosticsError]::Err(DiagnosticsError::ERR_DIAG_WRITE_FAILED); }
+            done += n as uint64;
+        }
+        i += 1;
+    }
+    $ret Result[void, DiagnosticsError]::Ok(void);
+}
+
+$fn: _err_limit_frames($list[FrameSummary] tb, Option[int32] limit) -> $list[FrameSummary] {
+    $var: uint64 first <- 0;
+    $var: uint64 last <- tb.len();
+    $match: limit {
+        Option[int32]::Some(n) => {
+            $if (n >= 0 && (n as uint64) < tb.len()) { last <- n as uint64; }
+            $if (n < 0 && ((0 - n) as uint64) < tb.len()) { first <- tb.len() - ((0 - n) as uint64); }
+        },
+        Option[int32]::None => {}
+    }
+    $var: $list[FrameSummary] out <- [];
+    $while (first < last) { out.push(tb[first]); first += 1; }
+    $ret out;
+}
+
 $fn: extract_tb($list[FrameSummary] tb, Option[int32] limit) -> StackSummary {
-    $ret StackSummary { items: tb };
+    $ret StackSummary { items: _err_limit_frames(tb, limit) };
 }
 $fn: extract_stack(Option[int32] limit) -> StackSummary {
     $ret StackSummary { items: [] };
@@ -2449,22 +2483,20 @@ $fn: format_list($list[FrameSummary] items) -> $list[str] {
     $ret ss.format(false);
 }
 $fn: print_list($list[FrameSummary] items) -> Result[void, DiagnosticsError] {
-    $var: $list[str] _lines <- format_list(items);
-    $ret Result[void, DiagnosticsError]::Ok(void);
+    $ret _err_write_lines(2, format_list(items));
 }
 $fn: format_tb($list[FrameSummary] tb, Option[int32] limit) -> $list[str] {
-    $ret format_list(tb);
+    $ret format_list(_err_limit_frames(tb, limit));
 }
 $fn: print_tb($list[FrameSummary] tb, Option[int32] limit) -> Result[void, DiagnosticsError] {
-    $ret print_list(tb);
+    $ret _err_write_lines(2, format_tb(tb, limit));
 }
 $fn: format_stack(Option[int32] limit) -> $list[str] {
     $var: StackSummary ss <- extract_stack(limit);
     $ret ss.format(false);
 }
 $fn: print_stack(Option[int32] limit) -> Result[void, DiagnosticsError] {
-    $var: $list[str] _lines <- format_stack(limit);
-    $ret Result[void, DiagnosticsError]::Ok(void);
+    $ret Result[void, DiagnosticsError]::Err(DiagnosticsError::ERR_DIAG_PLATFORM_UNSUPPORTED);
 }
 $fn: format_exception_only(AnyError exc, bool show_group) -> $list[str] {
     $ret [exc.type_name + ": " + exc.msg_text + "\n"];
@@ -2483,22 +2515,60 @@ $fn: format_exception(AnyError exc, Option[int32] limit, bool chain) -> $list[st
     }
     $ret out;
 }
+# printing an exception records it, so that format_exc, print_exc and print_last answer the most recent one
 $fn: print_exception(AnyError exc, Option[int32] limit, bool chain) -> Result[void, DiagnosticsError] {
-    $var: $list[str] _lines <- format_exception(exc, limit, chain);
-    $ret Result[void, DiagnosticsError]::Ok(void);
+    _LAST_PRINTED_EXCEPTION <- format_exception(exc, limit, chain);
+    $ret _err_write_lines(2, _LAST_PRINTED_EXCEPTION);
 }
 $fn: format_exc(Option[int32] limit, bool chain) -> str {
-    $ret "None\n";
+    $if (_LAST_PRINTED_EXCEPTION.len() == 0) { $ret "NoneType: None\n"; }
+    $var: str out <- "";
+    $var: uint64 i <- 0;
+    $while (i < _LAST_PRINTED_EXCEPTION.len()) { out <- out + _LAST_PRINTED_EXCEPTION[i]; i += 1; }
+    $ret out;
 }
 $fn: print_exc(Option[int32] limit, bool chain) -> Result[void, DiagnosticsError] {
-    $ret Result[void, DiagnosticsError]::Ok(void);
+    $ret _err_write_lines(2, [format_exc(limit, chain)]);
 }
 $fn: print_last(Option[int32] limit, bool chain) -> Result[void, DiagnosticsError] {
-    $ret Result[void, DiagnosticsError]::Err(DiagnosticsError::ERR_DIAG_NO_LAST_ERROR);
+    $if (_LAST_PRINTED_EXCEPTION.len() == 0) {
+        $ret Result[void, DiagnosticsError]::Err(DiagnosticsError::ERR_DIAG_NO_LAST_ERROR);
+    }
+    $ret _err_write_lines(2, _LAST_PRINTED_EXCEPTION);
 }
 $fn: walk_tb($list[FrameSummary] tb) -> $list[FrameSummary] { $ret tb; }
-$fn: clear_frames($list[FrameSummary] tb) -> void {}
-$fn: source_line(str file, uint32 lineno) -> Option[str] { $ret Option[str]::None; }
+$fn: clear_frames($list[FrameSummary] tb) -> Result[void, DiagnosticsError] {
+    $ret Result[void, DiagnosticsError]::Err(DiagnosticsError::ERR_DIAG_PLATFORM_UNSUPPORTED);
+}
+# source_line(file, lineno): the text of the numbered line (from one) of a file of at most 64 KiB
+$fn: source_line(str file, uint32 lineno) -> Option[str] {
+    $var: Arr[uint8:4096] path;
+    $var: Arr[uint8:65536] text;
+    $if (lineno == 0 || file.len == 0 || file.len >= 4096) { $ret Option[str]::None; }
+    $var: uint64 i <- 0;
+    $while (i < file.len) { path[i] <- file[i]; i += 1; }
+    path[i] <- 0;
+    $var: int64 fd <- $sys_call(2, path.ptr, 0, 0);
+    $if (fd < 0) { $ret Option[str]::None; }
+    $var: uint64 have <- 0;
+    $while (have < 65536) {
+        $var: int64 n <- $sys_call(0, fd, (text.ptr + have) as uint64, 65536 - have);
+        $if (n == 0 - 4) { $continue; }
+        $if (n <= 0) { $break; }
+        have += n as uint64;
+    }
+    $sys_call(3, fd);
+    $var: uint64 at <- 0;
+    $var: uint32 line <- 1;
+    $while (at < have && line < lineno) {
+        $if (text[at] == 10) { line += 1; }
+        at += 1;
+    }
+    $if (line != lineno || at >= have) { $ret Option[str]::None; }
+    $var: uint64 end <- at;
+    $while (end < have && text[end] != 10) { end += 1; }
+    $ret Option[str]::Some(text[at:end].to_string());
+}
 
 # warnings (§9.3, §29)
 $struct: FilterEntry {
@@ -2661,42 +2731,37 @@ $fn: warn_unawaited_routine(uint64 handle_id) -> void {
     );
 }
 
-# faulthandler (§30)
-$var: bool _FAULTHANDLER_ENABLED <- false;
-$var: bool _FAULTHANDLER_WATCHDOG_ACTIVE <- false;
-
+# faulthandler (§30): the signal handlers need a runtime hook that does not exist yet, so installing and dumping report ERR_DIAG_PLATFORM_UNSUPPORTED.
+# The fault injection functions raise the real signal in the calling process. The caller storage model of the handler lives in runtime::diagnostic::faulthandler.
 $fn: enable(int32 fd, bool all_routines, bool c_stack) -> Result[void, DiagnosticsError] {
     $if (fd < 0) { $ret Result[void, DiagnosticsError]::Err(DiagnosticsError::ERR_DIAG_WRITE_FAILED); }
-    _FAULTHANDLER_ENABLED <- true;
-    $ret Result[void, DiagnosticsError]::Ok(void);
+    $ret Result[void, DiagnosticsError]::Err(DiagnosticsError::ERR_DIAG_PLATFORM_UNSUPPORTED);
 }
-$fn: disable() -> bool {
-    $var: bool was <- _FAULTHANDLER_ENABLED;
-    _FAULTHANDLER_ENABLED <- false;
-    $ret was;
+$fn: disable() -> bool { $ret false; }
+$fn: is_enabled() -> bool { $ret false; }
+$fn: dump_traceback(int32 fd, bool all_routines) -> Result[void, DiagnosticsError] {
+    $ret Result[void, DiagnosticsError]::Err(DiagnosticsError::ERR_DIAG_PLATFORM_UNSUPPORTED);
 }
-$fn: is_enabled() -> bool { $ret _FAULTHANDLER_ENABLED; }
-$fn: dump_traceback(int32 fd, bool all_routines) -> void {}
-$fn: dump_native_stack(int32 fd) -> void {}
+$fn: dump_native_stack(int32 fd) -> Result[void, DiagnosticsError] {
+    $ret Result[void, DiagnosticsError]::Err(DiagnosticsError::ERR_DIAG_PLATFORM_UNSUPPORTED);
+}
 $fn: dump_traceback_later(uint64 timeout_ns, bool repeat_flag, int32 fd, bool exit_flag) -> Result[void, DiagnosticsError] {
     $if (timeout_ns == 0) { $ret Result[void, DiagnosticsError]::Err(DiagnosticsError::ERR_DIAG_BAD_TIMEOUT); }
-    _FAULTHANDLER_WATCHDOG_ACTIVE <- true;
-    $ret Result[void, DiagnosticsError]::Ok(void);
+    $ret Result[void, DiagnosticsError]::Err(DiagnosticsError::ERR_DIAG_PLATFORM_UNSUPPORTED);
 }
-$fn: cancel_dump_traceback_later() -> void { _FAULTHANDLER_WATCHDOG_ACTIVE <- false; }
+$fn: cancel_dump_traceback_later() -> void {}
 $fn: register(int32 signum, int32 fd, bool all_routines, bool chain) -> Result[void, DiagnosticsError] {
     $if (signum == 11 || signum == 8 || signum == 6 || signum == 7 || signum == 4) {
         $ret Result[void, DiagnosticsError]::Err(DiagnosticsError::ERR_DIAG_BAD_SIGNAL);
     }
-    $ret Result[void, DiagnosticsError]::Ok(void);
+    $ret Result[void, DiagnosticsError]::Err(DiagnosticsError::ERR_DIAG_PLATFORM_UNSUPPORTED);
 }
-$fn: unregister(int32 signum) -> Result[bool, DiagnosticsError] {
-    $ret Result[bool, DiagnosticsError]::Ok(true);
-}
-$fn: inject_segv() -> void {}
-$fn: inject_abort() -> void {}
-$fn: inject_fpe() -> void {}
-$fn: inject_stack_overflow() -> void {}
+$fn: unregister(int32 signum) -> Result[bool, DiagnosticsError] { $ret Result[bool, DiagnosticsError]::Ok(false); }
+$fn: _err_raise_signal(int64 signum) -> void { $sys_call(62, $sys_call(39), signum); }
+$fn: inject_segv() -> void { _err_raise_signal(11); }
+$fn: inject_abort() -> void { _err_raise_signal(6); }
+$fn: inject_fpe() -> void { _err_raise_signal(8); }
+$fn: inject_stack_overflow() -> void { _err_raise_signal(11); }
 
 # ============================================================================
 # SECTION 11: FORMAL STATE MACHINES ($stmac — §10 & §21)
