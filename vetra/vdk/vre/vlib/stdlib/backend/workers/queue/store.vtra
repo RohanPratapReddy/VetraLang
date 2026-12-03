@@ -45,7 +45,7 @@ $fn:"bwk_queue_compact"(&BwkQueue q) {
     $var: &[uint8] h <- bwk_queue_heap(q);
     $while (i < BWK_Q_SLOTS) {
         $if (q.tasks[i].state != 0) {
-            n <- q.tasks[i].len();
+            n <- q.tasks[i].len;
             bwk_copy(bwk_q_scratch[0:BWK_Q_HEAP], at, h[q.tasks[i].off:q.tasks[i].off + n]);
             q.tasks[i].off <- at; at += n;
         }
@@ -70,7 +70,7 @@ $fn:"bwk_queue_enqueue"(&BwkQueue q, &[uint8] payload, uint64 prio, uint64 max_r
     $if (q.hp + payload.len() > BWK_Q_HEAP) { $ret ERR_WORKERS_TASK_SERIALIZATION_FAILED; }
     bwk_copy(bwk_queue_heap(q), q.hp, payload);
     q.tasks[slot].id <- q.next_id; q.tasks[slot].state <- 1; q.tasks[slot].attempts <- 0; q.tasks[slot].max_retries <- max_retries;
-    q.tasks[slot].visible_ms <- now_ms; q.tasks[slot].prio <- prio; q.tasks[slot].off <- q.hp; q.tasks[slot].len() <- payload.len();
+    q.tasks[slot].visible_ms <- now_ms; q.tasks[slot].prio <- prio; q.tasks[slot].off <- q.hp; q.tasks[slot].len <- payload.len();
     q.tasks[slot].key <- kh; q.tasks[slot].group <- 0; q.tasks[slot].last_err <- 0;
     q.hp += payload.len();
     *id <- q.next_id; q.next_id += 1;
@@ -102,10 +102,10 @@ $fn:"bwk_queue_reserve"(&BwkQueue q, uint64 now_ms, &[uint8] out, &uint64 len, &
         i += 1;
     }
     $if (best == BWK_Q_SLOTS) { $ret 0; }
-    $if (q.tasks[best].len() > out.len()) { $ret ERR_WORKERS_TASK_SERIALIZATION_FAILED; }
-    bwk_copy(out, 0, bwk_queue_heap(q)[q.tasks[best].off:q.tasks[best].off + q.tasks[best].len()]);
+    $if (q.tasks[best].len > out.len()) { $ret ERR_WORKERS_TASK_SERIALIZATION_FAILED; }
+    bwk_copy(out, 0, bwk_queue_heap(q)[q.tasks[best].off:q.tasks[best].off + q.tasks[best].len]);
     q.tasks[best].state <- 2; q.tasks[best].attempts += 1; q.tasks[best].visible_ms <- now_ms + q.visibility_ms;
-    *len <- q.tasks[best].len(); *id <- q.tasks[best].id; *attempt <- q.tasks[best].attempts;
+    *len <- q.tasks[best].len; *id <- q.tasks[best].id; *attempt <- q.tasks[best].attempts;
     $ret 0;
 }
 

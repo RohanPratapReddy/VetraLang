@@ -1,5 +1,5 @@
 $lang: 6;
-# automation.vtra : in-memory device automation (no sockets): transport trait with a mock device, command runner, inventory runner with a task closure, NETCONF session machine, async session future, table cells, float64 retry schedule.
+# automation.vtra : in-memory device automation (no sockets): transport trait with a mock device, command runner, inventory runner with a task closure, NETCONF session machine, stepped session, table cells, float64 retry schedule.
 $import: ./common;
 $import: ./platform;
 $import: ./session;
@@ -77,16 +77,19 @@ $fn:"na_nc_step"(&uint64 state, uint64 event) -> int64 {
     *state <- n; $ret 0;
 }
 
-# async session: wait until the device is usable (latency polls), then run n commands; returns the total output bytes or a negative status
-$struct: NaWaitDevice { &NaMockDevice d; }
-$fn:"poll"(&NaWaitDevice w) -> int64 {
-    $if (w.d.latency == 0) { $ret 1; }
-    w.d.latency <- w.d.latency - 1; $ret 0;
+# stepped session: poll until the device is usable (one latency unit per poll), then run n commands
+$fn:"na_device_poll"(&NaMockDevice d) -> bool {
+    $if (d.latency == 0) { $ret true; }
+    d.latency <- d.latency - 1; $ret false;
 }
-$async $fn:"na_async_session"(&NaMockDevice d, uint64 n) -> int64 {
-    $var: NaWaitDevice w; $var: Arr[uint8:128] out; $var: uint64 i <- 0; $var: uint64 l <- 0; $var: int64 total <- 0; $var: int64 st <- 0;
-    w.d <- d;
-    $await w;
+# total output bytes or a negative status; polls counts the waits; a device still not usable after limit polls gives -ERR_NETAUTO_PROTOCOL_VIOLATION
+$fn:"na_session_run"(&NaMockDevice d, uint64 n, uint64 limit, &uint64 polls) -> int64 {
+    $var: Arr[uint8:128] out; $var: uint64 i <- 0; $var: uint64 l <- 0; $var: int64 total <- 0; $var: int64 st <- 0;
+    *polls <- 0;
+    $while (!na_device_poll(d)) {
+        *polls <- *polls + 1;
+        $if (*polls >= limit) { $ret 0 - ERR_NETAUTO_PROTOCOL_VIOLATION; }
+    }
     $while (i < n) {
         st <- na_run_command[NaMockDevice](d, "cisco_ios", "show clock", out[0:128], &l);
         $if (st != 0) { $ret 0 - st; }

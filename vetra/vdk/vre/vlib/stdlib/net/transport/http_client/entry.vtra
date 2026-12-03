@@ -1,5 +1,5 @@
 $lang: 6;
-# client.vtra : in-memory HTTP client over a transport trait (no sockets): mock transport, retrying execute with a sleep closure, origin pool, async fetch future, HSTS store, WebSocket frames, float64 timing helpers.
+# client.vtra : in-memory HTTP client over a transport trait (no sockets): mock transport, retrying execute with a sleep closure, origin pool, pooled fetch, HSTS store, WebSocket frames, float64 timing helpers.
 $import: ./common;
 $import: ./headers;
 $import: ./message;
@@ -15,7 +15,7 @@ $impl: HcTransport for HcMock {
         self.calls <- self.calls + 1; self.last_len <- req.len();
         $if (self.calls <= self.fail_first) { $ret ERR_HTTP_READ_TIMEOUT; }
         net_hc_copy(out, "HTTP/1.1 ");
-        out[9] <- 48 + (s // 100) % 10; out[10] <- 48 + (s // 10) % 10; out[11] <- 48 + s % 10;
+        out[9] <- (48 + (s // 100) % 10) as uint8; out[10] <- (48 + (s // 10) % 10) as uint8; out[11] <- (48 + s % 10) as uint8;
         net_hc_copy(out[12:out.len()], " X\r\nContent-Length: 2\r\n\r\nok");
         *len <- 12 + 26; $ret 0;
     }
@@ -70,14 +70,10 @@ $fn:"hc_pool_release"(&HcPool p, uint64 slot, bool reusable) -> int64 {
 }
 $fn:"hc_pool_busy"(&HcPool p) -> uint64 { $var: uint64 i <- 0; $var: uint64 n <- 0; $while (i < 4) { $if (p.state[i] == 2) { n += 1; } i += 1; } $ret n; }
 
-$struct: HcWaitSlot { &HcPool p; uint64 key; }
-$fn:"poll"(&HcWaitSlot w) -> int64 { $if (hc_pool_busy(w.p) < 4) { $ret 1; } $ret 0; }
-
-# async fetch: wait for a pool slot, run one GET on the mock, release the connection for reuse, return the status
-$async $fn:"hc_async_fetch"(&HcMock t, &HcPool p, uint64 key, fn(uint64) -> int64 sleep) -> int64 {
-    $var: HcWaitSlot w; $var: uint64 slot <- 0; $var: uint64 at <- 0; $var: HcResponse r; $var: int64 st <- 0;
-    w.p <- p; w.key <- key;
-    $await w;
+# pooled fetch: take a pool slot, run one GET on the mock, release the connection for reuse, return the status
+# (or a negative status: -ERR_HTTP_POOL_TIMEOUT when all four slots are busy)
+$fn:"hc_pooled_fetch"(&HcMock t, &HcPool p, uint64 key, fn(uint64) -> int64 sleep) -> int64 {
+    $var: uint64 slot <- 0; $var: uint64 at <- 0; $var: HcResponse r; $var: int64 st <- 0;
     st <- hc_pool_take(p, key, &slot);
     $if (st != 0) { $ret 0 - st; }
     st <- hc_execute[HcMock](t, HC_GET, "h", "/", 3, sleep, &r, &at);

@@ -75,26 +75,26 @@ $fn:"bfs_serial_len"(uint64 t) -> uint64 {
 $fn:"bfs_row_clear"(&BfSqRow r) { r.n <- 0; r.rowid <- 0; r.hp <- 0; }
 $fn:"bfs_row_put_null"(&BfSqRow r) -> int64 {
     $if (r.n >= 16) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
-    r.kind[r.n] <- BFS_NULL; r.iv[r.n] <- 0; r.off[r.n] <- 0; r.len()[r.n] <- 0; r.n += 1; $ret 0;
+    r.kind[r.n] <- BFS_NULL; r.iv[r.n] <- 0; r.off[r.n] <- 0; r.len[r.n] <- 0; r.n += 1; $ret 0;
 }
 $fn:"bfs_row_put_int"(&BfSqRow r, int64 v) -> int64 {
     $if (r.n >= 16) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
-    r.kind[r.n] <- BFS_INT; r.iv[r.n] <- v; r.off[r.n] <- 0; r.len()[r.n] <- 0; r.n += 1; $ret 0;
+    r.kind[r.n] <- BFS_INT; r.iv[r.n] <- v; r.off[r.n] <- 0; r.len[r.n] <- 0; r.n += 1; $ret 0;
 }
 # a real is carried as the bit pattern of its float64
 $fn:"bfs_row_put_real_bits"(&BfSqRow r, uint64 bits) -> int64 {
     $if (r.n >= 16) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
-    r.kind[r.n] <- BFS_REAL; r.iv[r.n] <- bits as int64; r.off[r.n] <- 0; r.len()[r.n] <- 0; r.n += 1; $ret 0;
+    r.kind[r.n] <- BFS_REAL; r.iv[r.n] <- bits as int64; r.off[r.n] <- 0; r.len[r.n] <- 0; r.n += 1; $ret 0;
 }
 $fn:"bfs_row_put_bytes"(&BfSqRow r, uint64 kind, &[uint8] d) -> int64 {
     $var: uint64 i <- 0;
     $if (r.n >= 16 || r.hp + d.len() > 4096) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
-    r.kind[r.n] <- kind; r.iv[r.n] <- 0; r.off[r.n] <- r.hp; r.len()[r.n] <- d.len();
+    r.kind[r.n] <- kind; r.iv[r.n] <- 0; r.off[r.n] <- r.hp; r.len[r.n] <- d.len();
     $while (i < d.len()) { r.heap[r.hp + i] <- d[i]; i += 1; }
     r.hp += d.len(); r.n += 1;
     $ret 0;
 }
-$fn:"bfs_row_text"(&BfSqRow r, uint64 c) -> &[uint8] { $ret r.heap[r.off[c]:r.off[c] + r.len()[c]]; }
+$fn:"bfs_row_text"(&BfSqRow r, uint64 c) -> &[uint8] { $ret r.heap[r.off[c]:r.off[c] + r.len[c]]; }
 
 # bytes the record of the row takes (header and body); 0 when a size does not fit
 $fn:"bfs_record_size"(&BfSqRow r) -> uint64 {
@@ -111,8 +111,8 @@ $fn:"bfs_serial_for"(&BfSqRow r, uint64 c) -> uint64 {
     $var: int64 v <- r.iv[c];
     $if (r.kind[c] == BFS_NULL) { $ret 0; }
     $if (r.kind[c] == BFS_REAL) { $ret 7; }
-    $if (r.kind[c] == BFS_TEXT) { $ret 13 + 2 * r.len()[c]; }
-    $if (r.kind[c] == BFS_BLOB) { $ret 12 + 2 * r.len()[c]; }
+    $if (r.kind[c] == BFS_TEXT) { $ret 13 + 2 * r.len[c]; }
+    $if (r.kind[c] == BFS_BLOB) { $ret 12 + 2 * r.len[c]; }
     $if (v == 0) { $ret 8; }
     $if (v == 1) { $ret 9; }
     $if (v >= -128 && v <= 127) { $ret 1; }
@@ -152,7 +152,7 @@ $fn:"bfs_record_decode"(&[uint8] p, &BfSqRow r) -> int64 {
         q += u; sz <- bfs_serial_len(t);
         $if (t == 10 || t == 11 || body + sz > p.len()) { $ret ERR_BIN_SQLITE_CORRUPT; }
         $if (r.n >= 16) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
-        r.off[r.n] <- 0; r.len()[r.n] <- 0; r.iv[r.n] <- 0;
+        r.off[r.n] <- 0; r.len[r.n] <- 0; r.iv[r.n] <- 0;
         $if (t == 0) { r.kind[r.n] <- BFS_NULL; }
         $else { $if (t == 7) { r.kind[r.n] <- BFS_REAL; r.iv[r.n] <- bfs_rd(p, body, 8) as int64; }
         $else { $if (t == 8) { r.kind[r.n] <- BFS_INT; r.iv[r.n] <- 0; }
@@ -164,7 +164,7 @@ $fn:"bfs_record_decode"(&[uint8] p, &BfSqRow r) -> int64 {
         } $else {
             $if (r.hp + sz > 4096) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
             $if (t % 2 == 1) { r.kind[r.n] <- BFS_TEXT; } $else { r.kind[r.n] <- BFS_BLOB; }
-            r.off[r.n] <- r.hp; r.len()[r.n] <- sz; k <- 0;
+            r.off[r.n] <- r.hp; r.len[r.n] <- sz; k <- 0;
             $while (k < sz) { r.heap[r.hp + k] <- p[body + k]; k += 1; }
             r.hp += sz;
         } } } } }

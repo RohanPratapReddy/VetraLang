@@ -35,7 +35,7 @@ $fn:"mq_publish"(&MessageQueue q, &[uint8] payload, &uint64 id) -> int64 {
     $var: uint64 i <- 0;
     $if (q.count >= q.msgs.len() || q.used + payload.len() > q.store.len()) { $ret MQ_ERR_FULL; }
     $while (i < payload.len()) { q.store[q.used + i] <- payload[i]; i += 1; }
-    q.msgs[q.count].off <- q.used; q.msgs[q.count].len() <- payload.len(); q.msgs[q.count].state <- MQ_READY; q.msgs[q.count].attempts <- 0; q.msgs[q.count].visible_at <- 0;
+    q.msgs[q.count].off <- q.used; q.msgs[q.count].len <- payload.len(); q.msgs[q.count].state <- MQ_READY; q.msgs[q.count].attempts <- 0; q.msgs[q.count].visible_at <- 0;
     q.used += payload.len(); *id <- q.count; q.count += 1;
     $ret MQ_OK;
 }
@@ -46,10 +46,10 @@ $fn:"mq_receive"(&MessageQueue q, int64 now, &uint64 id, &[uint8] out, &uint64 l
         $if (q.msgs[i].state == MQ_INFLIGHT && now >= q.msgs[i].visible_at) { q.msgs[i].state <- MQ_READY; }
         $if (q.msgs[i].state == MQ_READY && q.msgs[i].attempts >= q.max_attempts) { q.msgs[i].state <- MQ_DEAD; }
         $if (q.msgs[i].state == MQ_READY) {
-            $if (q.msgs[i].len() > out.len()) { $ret MQ_ERR_FULL; }
-            $while (j < q.msgs[i].len()) { out[j] <- q.store[q.msgs[i].off + j]; j += 1; }
+            $if (q.msgs[i].len > out.len()) { $ret MQ_ERR_FULL; }
+            $while (j < q.msgs[i].len) { out[j] <- q.store[q.msgs[i].off + j]; j += 1; }
             q.msgs[i].state <- MQ_INFLIGHT; q.msgs[i].attempts += 1; q.msgs[i].visible_at <- now + q.visibility;
-            *id <- i; *len <- q.msgs[i].len();
+            *id <- i; *len <- q.msgs[i].len;
             $ret MQ_OK;
         }
         i += 1;

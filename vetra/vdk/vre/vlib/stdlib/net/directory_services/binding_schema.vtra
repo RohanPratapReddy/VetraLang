@@ -105,13 +105,13 @@ $fn:"binding_schema_encode"(&ValueLimits lim, &BindingSchemaTable t, uint64 id, 
         v <- vals[k];
         $if (v.kind != t.fields[fi + k].kind) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
         $if (v.kind == BINDING_KIND_TEXT || v.kind == BINDING_KIND_BYTES) {
-            $if (v.off > data.len() || v.len() > data.len() - v.off) { $ret NAMING_ERR_LIMIT; }
-            $if (v.len() < t.fields[fi + k].min || v.len() > t.fields[fi + k].max) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
+            $if (v.off > data.len() || v.len > data.len() - v.off) { $ret NAMING_ERR_LIMIT; }
+            $if (v.len < t.fields[fi + k].min || v.len > t.fields[fi + k].max) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
             $if (v.kind == BINDING_KIND_TEXT) {
-                $if (!naming_text_valid(data[v.off:v.off + v.len()])) { $ret NAMING_ERR_INVALID_TEXT; }
-                value_container_record_put_text(lim, &w, scratch, data[v.off:v.off + v.len()]);
+                $if (!naming_text_valid(data[v.off:v.off + v.len])) { $ret NAMING_ERR_INVALID_TEXT; }
+                value_container_record_put_text(lim, &w, scratch, data[v.off:v.off + v.len]);
             }
-            $else { value_container_record_put_bytes(lim, &w, scratch, data[v.off:v.off + v.len()]); }
+            $else { value_container_record_put_bytes(lim, &w, scratch, data[v.off:v.off + v.len]); }
         }
         $else {
             $if (v.num < t.fields[fi + k].min || v.num > t.fields[fi + k].max) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
@@ -138,7 +138,7 @@ $fn:"binding_schema_decode"(&ValueLimits lim, &BindingSchemaTable t, uint64 id, 
     $if (s != 0) { $ret binding_schema_status(s); }
     $if (ver != t.schemas[si].version) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
     $while (k < n) {
-        out[k].kind <- t.fields[fi + k].kind; out[k].num <- 0; out[k].off <- 0; out[k].len() <- 0;
+        out[k].kind <- t.fields[fi + k].kind; out[k].num <- 0; out[k].off <- 0; out[k].len <- 0;
         $if (t.fields[fi + k].kind == BINDING_KIND_TEXT || t.fields[fi + k].kind == BINDING_KIND_BYTES) {
             $if (used > data.len()) { $ret NAMING_ERR_FULL; }
             $if (t.fields[fi + k].kind == BINDING_KIND_TEXT) { s <- value_container_record_next_text(lim, buf, &rd, data[used:data.len()], &l); }
@@ -146,7 +146,7 @@ $fn:"binding_schema_decode"(&ValueLimits lim, &BindingSchemaTable t, uint64 id, 
             $if (s != 0) { $ret binding_schema_status(s); }
             $if (l < t.fields[fi + k].min || l > t.fields[fi + k].max) { $ret NAMING_ERR_SCHEMA_MISMATCH; }
             $if (t.fields[fi + k].kind == BINDING_KIND_TEXT && !naming_text_valid(data[used:used + l])) { $ret NAMING_ERR_INVALID_TEXT; }
-            out[k].off <- used; out[k].len() <- l; used += l;
+            out[k].off <- used; out[k].len <- l; used += l;
         }
         $else {
             s <- value_container_record_next_uint(lim, buf, &rd, &num);

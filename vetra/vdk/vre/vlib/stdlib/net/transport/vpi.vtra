@@ -7,7 +7,7 @@ $lang: 6;
 #   ip        IPv4 and IPv6 parse and format, classification, CIDR networks, socket addresses
 #   dns       DNS name rules, wire format of queries and responses, record types, reverse names
 #   socket    socket, TLS, QUIC and packet I/O entry points that return ERR_NET_UNSUPPORTED_PLATFORM
-#   loopback  in-memory hub of listeners and connections, handler trait, closure resolver, async client and server, float64 RTT estimator
+#   loopback  in-memory hub of listeners and connections, handler trait, closure resolver, stepped client and server, float64 RTT estimator
 # --- http_client
 #   http_client_common  error band (7230 .. 7259), methods and their properties
 #   http_client_status  status code table of doc section 4.1 (reason phrases and aliases)
@@ -43,8 +43,8 @@ $pub $module: automation;
 $pub $module: browser_scraping;
 $pub $module: container;
 # exports: begin
-$export: { net_dns_validate_signed_record, net_dns_validation_available, net_container_netsocket_encode, net_container_netsocket_decode, net_container_schema_put, net_container_schema_check, net_container_http_request_encode, net_container_http_request_decode, net_container_http_response_encode, net_container_http_response_decode, net_container_dns_rr_encode, net_container_dns_rr_decode, net_container_socket_encode, net_container_socket_decode, net_container_socket_address_encode, net_container_socket_address_decode, net_container_cookie_encode, net_container_cookie_decode, net_container_automation_result_encode, net_container_automation_result_decode, net_container_scrape_page_encode, net_container_scrape_page_decode, NetOut, DnsRr, NetSocket, NetResult, NetPipe, NetHub, NetHandler, NetAddOne, NetDouble, NetWaitPipe,
-    NetWaitAccept, NetRtt, ERR_NET_CONNECTION_REFUSED, ERR_NET_CONNECTION_RESET, ERR_NET_CONNECTION_ABORTED,
+$export: { net_dns_validate_signed_record, net_dns_validation_available, net_container_netsocket_encode, net_container_netsocket_decode, net_container_schema_put, net_container_schema_check, net_container_http_request_encode, net_container_http_request_decode, net_container_http_response_encode, net_container_http_response_decode, net_container_dns_rr_encode, net_container_dns_rr_decode, net_container_socket_encode, net_container_socket_decode, net_container_socket_address_encode, net_container_socket_address_decode, net_container_cookie_encode, net_container_cookie_decode, net_container_automation_result_encode, net_container_automation_result_decode, net_container_scrape_page_encode, net_container_scrape_page_decode, NetOut, DnsRr, NetSocket, NetResult, NetPipe, NetHub, NetHandler, NetAddOne, NetDouble, NetLoopTask, net_loop_task_init, net_loop_client_step,
+    net_loop_server_step, net_loop_exchange, NetRtt, ERR_NET_CONNECTION_REFUSED, ERR_NET_CONNECTION_RESET, ERR_NET_CONNECTION_ABORTED,
     ERR_NET_TIMED_OUT, ERR_NET_ADDR_IN_USE, ERR_NET_ADDR_NOT_AVAILABLE, ERR_NET_WOULD_BLOCK, ERR_NET_HOST_UNREACHABLE,
     ERR_NET_DNS_RESOLVE_FAILED, ERR_NET_PERMISSION_DENIED, ERR_NET_UNEXPECTED_EOF, ERR_NET_ADDR_PARSE,
     ERR_NET_INVALID_ARGUMENT, ERR_NET_MESSAGE_TOO_LONG, ERR_NET_NOT_CONNECTED, ERR_NET_ALREADY_CONNECTED,
@@ -52,7 +52,7 @@ $export: { net_dns_validate_signed_record, net_dns_validation_available, net_con
     ERR_NET_PROTOCOL_ERROR, ERR_NET_ADDR_FAMILY_MISMATCH, ERR_NET_CANCELLED, ERR_NET_INTERFACE_ERROR, ERR_NET_DNS_SERVFAIL,
     ERR_NET_DNS_NXDOMAIN, ERR_NET_DNS_TRUNCATED, ERR_NET_DNS_BAD_RESPONSE, ERR_NET_SOCKET_OPTION, ERR_NET_SHUTDOWN,
     net_error_name, HcUrl, HcHeader, HcHeaders, HcResponse, HcSetCookie, HcCookie, HcJar, RedirectDecision, HcCache,
-    HcTransport, HcMock, HcPool, HcWaitSlot, HcHsts, ERR_HTTP_INVALID_URL, ERR_HTTP_CONNECT_TIMEOUT, ERR_HTTP_READ_TIMEOUT,
+    HcTransport, HcMock, HcPool, hc_pooled_fetch, hc_session_pool_release, HcHsts, ERR_HTTP_INVALID_URL, ERR_HTTP_CONNECT_TIMEOUT, ERR_HTTP_READ_TIMEOUT,
     ERR_HTTP_WRITE_TIMEOUT, ERR_HTTP_POOL_TIMEOUT, ERR_HTTP_TOO_MANY_REDIRECTS, ERR_HTTP_STATUS, ERR_HTTP_TLS_VERIFY,
     ERR_HTTP_PROXY, ERR_HTTP_DECODE, ERR_HTTP_FINGERPRINT_MISMATCH, ERR_HTTP_DNS_FAILED, ERR_HTTP_PROTOCOL,
     ERR_HTTP_BODY_TOO_LARGE, ERR_HTTP_HEADER_TOO_LARGE, ERR_HTTP_UNSUPPORTED_ENCODING, ERR_HTTP_RETRY_EXHAUSTED,
@@ -61,7 +61,7 @@ $export: { net_dns_validate_signed_record, net_dns_validation_available, net_con
     ERR_HTTP_INVALID_HEADER, ERR_HTTP_SSRF_BLOCKED, ERR_HTTP_CACHE, ERR_HTTP_NOT_BUILT, HC_OK, HC_GET, HC_HEAD, HC_POST,
     HC_PUT, HC_DELETE, HC_CONNECT, HC_OPTIONS, HC_TRACE, HC_PATCH, HC_NEED_MORE, HC_MAX_HEADERS, HC_MAX_HEADER_BYTES,
     HC_BODY_NONE, HC_BODY_LENGTH, HC_BODY_CHUNKED, HC_BODY_UNTIL_CLOSE, HC_ABSENT, hc_error_name, hc_connect, hc_send,
-    NaNet, NaTransport, NaMockDevice, NaInventory, NaRunResult, NaWaitDevice, ERR_NETAUTO_AUTH_FAILED,
+    NaNet, NaTransport, NaMockDevice, NaInventory, NaRunResult, na_device_poll, na_session_run, ERR_NETAUTO_AUTH_FAILED,
     ERR_NETAUTO_HOST_KEY_MISMATCH, ERR_NETAUTO_CHANNEL_CLOSED, ERR_NETAUTO_READ_TIMEOUT, ERR_NETAUTO_ENABLE_MODE_FAILED,
     ERR_NETAUTO_COMMIT_FAILED, ERR_NETAUTO_NETCONF_RPC_ERROR, ERR_NETAUTO_SFTP, ERR_NETAUTO_TEXTFSM_PARSE,
     ERR_NETAUTO_KEX_NEGOTIATION_FAILED, ERR_NETAUTO_PROTOCOL_VIOLATION, ERR_NETAUTO_KEY_FORMAT_INVALID,

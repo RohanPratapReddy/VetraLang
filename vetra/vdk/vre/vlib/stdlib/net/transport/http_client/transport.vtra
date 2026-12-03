@@ -10,7 +10,7 @@ $lang: 6;
 #   hc_response_body(&[uint8] raw, uint64 method, &[uint8] body, &uint64 n) -> int64       the decoded body of a response produced by hc_send (chunked bodies are decoded)
 #   hc_close(&HcSession s)
 #   $struct:HcSessionPool { pool sess }, hc_session_pool_init(&HcSessionPool p), hc_pool_acquire(&HcSessionPool p, &[uint8] url, bool block_private, &[uint8] anchors, int64 timeout_ms, &uint64 slot) -> int64,
-#   hc_pool_release(&HcSessionPool p, uint64 slot, bool reusable) -> int64         four connections, keyed by origin; an idle one is reused when its peer has not closed it
+#   hc_session_pool_release(&HcSessionPool p, uint64 slot, bool reusable) -> int64         four connections, keyed by origin; an idle one is reused when its peer has not closed it
 #   hc_websocket_upgrade(&HcSession s, &[uint8] url, int64 timeout_ms) -> int64, hc_websocket_upgrade_with_key(&HcSession s, &[uint8] url, &[uint8] key, int64 timeout_ms) -> int64   RFC 6455 section 4.1 client handshake
 #   Not built: HTTP/2 (hc_h2_open) and HTTP/3 (hc_h3_open): see docs/.vetra/std/net/net/GAPS.md.
 $import: ../../../crypto/secure_transport/session;
@@ -253,7 +253,7 @@ $fn:"hc_pool_acquire"(&HcSessionPool p, &[uint8] url, bool block_private, &[uint
     $ret 0;
 }
 
-$fn:"hc_pool_release"(&HcSessionPool p, uint64 slot, bool reusable) -> int64 {
+$fn:"hc_session_pool_release"(&HcSessionPool p, uint64 slot, bool reusable) -> int64 {
     $if (slot >= 4) { $ret ERR_HTTP_PROTOCOL; }
     $if (!reusable) { hc_close(&p.sess[slot]); }
     $ret hc_pool_release(&p.pool, slot, reusable);
