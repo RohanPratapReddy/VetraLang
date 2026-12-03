@@ -30,7 +30,7 @@ $struct:TopK {
     uint64 used;
 }
 
-$fn:"hash_topk_init"(&TopK t, &[uint64] items, &[uint64] counts, &[uint64] errors, uint64 k) -> int64 {
+$fn:"hash_topk_init"(&mut TopK t, &[uint64] items, &[uint64] counts, &[uint64] errors, uint64 k) -> int64 {
     $if (k == 0 || items.len < k || counts.len < k || errors.len < k) {
         $ret 1;
     }
@@ -53,7 +53,7 @@ $fn:"hash_topk_find"(&TopK t, uint64 item) -> int64 {
     $ret -1;
 }
 
-$fn:"hash_topk_offer"(&TopK t, uint64 item, uint64 weight, &uint64 evicted) -> bool {
+$fn:"hash_topk_offer"(&mut TopK t, uint64 item, uint64 weight, &mut uint64 evicted) -> bool {
     $var: int64 at <- hash_topk_find(t, item);
     $var: uint64 i <- 0;
     $var: uint64 min <- 0;
@@ -81,7 +81,7 @@ $fn:"hash_topk_offer"(&TopK t, uint64 item, uint64 weight, &uint64 evicted) -> b
     $ret true;
 }
 
-$fn:"hash_topk_count"(&TopK t, uint64 item, &uint64 count, &uint64 error) -> bool {
+$fn:"hash_topk_count"(&TopK t, uint64 item, &mut uint64 count, &mut uint64 error) -> bool {
     $var: int64 at <- hash_topk_find(t, item);
     $if (at < 0) {
         $ret false;
@@ -126,11 +126,11 @@ $fn:"hash_topk_top"(&TopK t, uint64 n, &[uint64] items, &[uint64] counts, &[uint
     $ret taken;
 }
 
-$fn:"hash_topk_merge"(&TopK t, &TopK other) {
+$fn:"hash_topk_merge"(&mut TopK t, &TopK other) {
     $var: uint64 i <- 0;
     $var: uint64 ev <- 0;
     $while (i < other.used) {
-        hash_topk_offer(t, other.items[i], other.counts[i], &ev);
+        hash_topk_offer(t, other.items[i], other.counts[i], &mut ev);
         i += 1;
     }
     $ret;
@@ -144,7 +144,7 @@ $struct:MinHash {
 
 $const: uint64 HASH_MINHASH_PRIME <- 0x1FFFFFFFFFFFFFFF;
 
-$fn:"hash_minhash_init"(&MinHash m, &[uint64] storage, uint64 num_perm, uint64 seed) -> int64 {
+$fn:"hash_minhash_init"(&mut MinHash m, &[uint64] storage, uint64 num_perm, uint64 seed) -> int64 {
     $var: uint64 i <- 0;
     $if (num_perm == 0 || storage.len < num_perm) {
         $ret 1;
@@ -168,7 +168,7 @@ $fn:"hash_minhash_mod"(uint64 lo, uint64 hi) -> uint64 {
     $ret r;
 }
 
-$fn:"hash_minhash_update"(&MinHash m, &[uint8] token) {
+$fn:"hash_minhash_update"(&mut MinHash m, &[uint8] token) {
     $var: uint64 h <- hash_xxh3_hash64_seed(token, m.seed) % HASH_MINHASH_PRIME;
     $var: uint64 i <- 0;
     $var: uint64 a <- 0;
@@ -192,7 +192,7 @@ $fn:"hash_minhash_update"(&MinHash m, &[uint8] token) {
     $ret;
 }
 
-$fn:"hash_minhash_matches"(&MinHash a, &MinHash b, &uint64 out) -> int64 {
+$fn:"hash_minhash_matches"(&MinHash a, &MinHash b, &mut uint64 out) -> int64 {
     $var: uint64 i <- 0;
     $var: uint64 n <- 0;
     $if (a.num_perm != b.num_perm || a.seed != b.seed) {
@@ -208,9 +208,9 @@ $fn:"hash_minhash_matches"(&MinHash a, &MinHash b, &uint64 out) -> int64 {
     $ret 0;
 }
 
-$fn:"hash_minhash_jaccard_ppm"(&MinHash a, &MinHash b, &uint64 out) -> int64 {
+$fn:"hash_minhash_jaccard_ppm"(&MinHash a, &MinHash b, &mut uint64 out) -> int64 {
     $var: uint64 n <- 0;
-    $var: int64 rc <- hash_minhash_matches(a, b, &n);
+    $var: int64 rc <- hash_minhash_matches(a, b, &mut n);
     $if (rc != 0) {
         $ret rc;
     }
@@ -218,7 +218,7 @@ $fn:"hash_minhash_jaccard_ppm"(&MinHash a, &MinHash b, &uint64 out) -> int64 {
     $ret 0;
 }
 
-$fn:"hash_minhash_merge"(&MinHash a, &MinHash b) -> int64 {
+$fn:"hash_minhash_merge"(&mut MinHash a, &MinHash b) -> int64 {
     $var: uint64 i <- 0;
     $if (a.num_perm != b.num_perm || a.seed != b.seed) {
         $ret 2;
