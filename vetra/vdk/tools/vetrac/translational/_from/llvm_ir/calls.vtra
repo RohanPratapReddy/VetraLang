@@ -76,6 +76,21 @@ $fn: llf_intrinsic(ptr f, ptr name, int64 len, int64 off, int64 rett) -> int64 {
     # fmuladd leaves fusing to the implementation: the product and the sum are rounded separately here (the fused llvm.fma is refused)
     $if (name_is(name, len, "llvm.fmuladd.f32") || name_is(name, len, "llvm.fmuladd.f64")) { llf_arity(f, n, 3); $ret em_def(f, VO_ADD, rt, em_def(f, VO_MUL, rt, a, b, 0), rd(vals, 16), 0); }
     $if (name_is(name, len, "llvm.sqrt.f32")|| name_is(name, len, "llvm.sqrt.f64")) { llf_arity(f, n, 1); $ret em_def(f, VO_FSQRT, rt, a, 0, 0); }
+    # the ranges of a move may overlap: it goes through a region of its own
+    $if (llf_prefix(name, len, "llvm.memmove.p0.p0.")) {
+        llf_arity(f, n, 4);
+        $if (rd(known, 3 * 16) != 1 || rd(known, 3 * 16 + 8) != 0) { llv_error(l, LE_VOLATILE, "a volatile memory operation, near"); }
+        $var: int64 bytes <- rd(known, 2 * 16 + 8);
+        $if (rd(known, 2 * 16) != 1 || bytes < 0 || bytes > 262144) { trl_report(tl, off, LE_INTRINSIC, "a memory operation whose length is not a small constant:", name, len); }
+        $if (bytes == 0) { $ret 0; }
+        $var: int64 words <- (bytes + 15) / 16 * 2;
+        $var: int64 first <- vir_new_region(em_cx(f), words);
+        $if (first < 0) { trl_report(tl, off, TE_COUNT, "the function needs too many stack slots for", name, len); }
+        $var: int64 keep <- em_def(f, VO_LEASLOT, T_PTR, 0, words, first);
+        em_emit(f, VO_MEMCPY, 0, keep, b, bytes);
+        em_emit(f, VO_MEMCPY, 0, a, keep, bytes);
+        $ret 0;
+    }
     $if (llf_prefix(name, len, "llvm.memcpy.p0.p0.") || llf_prefix(name, len, "llvm.memset.p0.")) {
         llf_arity(f, n, 4);
         $if (rd(known, 3 * 16) != 1 || rd(known, 3 * 16 + 8) != 0) { llv_error(l, LE_VOLATILE, "a volatile memory operation, near"); }
@@ -99,6 +114,26 @@ $fn: llf_intrinsic(ptr f, ptr name, int64 len, int64 off, int64 rett) -> int64 {
 }
 
 # `call`: the cursor is after the word. out_type receives the result type. Returns the result temporary, or 0 when there is no result.
+# a call through a pointer: the type of the function is what the call itself states
+$fn: llf_indirect(ptr f, int64 rett) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $var: ptr l <- llf_l(f);
+    $var: int64 off <- llv_off(l);
+    $var: int64 target <- llf_operand(f, LY_ID_PTR, 0);
+    $var: ptr cx <- em_cx(f);
+    $var: ptr vals <- arena_alloc(cx, MAX_PARAMS * 8);
+    $var: ptr types <- arena_alloc(cx, MAX_PARAMS * 8);
+    $var: ptr known <- arena_alloc(cx, MAX_PARAMS * 16);
+    $var: int64 n <- llf_arguments(f, vals, types, known);
+    $var: int64 rt <- llt_mach(m, rett, off);
+    $var: int64 i <- 0;
+    $while (i < n) { em_emit(f, VO_ARG, llt_mach(m, rd(types, i * 8), off), rd(vals, i * 8), 0, i); i <- i + 1; }
+    $var: int64 d <- em_def(f, VO_CALLI, rt, target, n, 0);
+    llm_attributes(m);
+    $if (llv_is_punct(l, 91)) { llv_error(l, LE_BUNDLE, "an operand bundle, starting at"); }
+    $if (rt == T_VOID) { $ret 0; }
+    $ret d;
+}
 $fn: llf_call(ptr f, ptr out_type) -> int64 {
     $var: ptr m <- llf_m(f);
     $var: ptr l <- llf_l(f);
@@ -114,7 +149,10 @@ $fn: llf_call(ptr f, ptr out_type) -> int64 {
     $var: int64 written_type <- 0;
     $if (llv_is_punct(l, 40)) { llv_skip_group(l); written_type <- 1; }
     $if (llv_is_word(l, "asm")) { llv_error(l, LE_INLINE_ASM, "inline assembly:"); }
-    $if (llv_kind(l) == LK_LOCAL) { llv_error(l, TE_UNSUPPORTED, "an indirect call through"); }
+    $if (llv_kind(l) == LK_LOCAL) {
+        $if (written_type == 1) { llv_error(l, LE_CALL_TYPE, "an indirect call that states its own function type:"); }
+        $ret llf_indirect(f, rett);
+    }
     $if (llv_kind(l) != LK_GLOBAL) { llv_error(l, LE_UNKNOWN, "a callee is expected:"); }
     $var: ptr name <- llv_text(l);
     $var: int64 len <- llv_len(l);

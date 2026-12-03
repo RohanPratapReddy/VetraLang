@@ -1,0 +1,88 @@
+# ============================================================================
+# addresses in the initial values of global variables: the symbol may be defined later, so each one is noted and becomes a data relocation
+# when every symbol is known
+# ============================================================================
+$const: int64 LLV_MAX_ADDRESSES <- 16384;
+# record (40 bytes): 0 place in the data image, 8 name, 16 length, 24 offset into the target, 32 source offset
+$const: int64 LA_REC <- 40;
+
+$fn: llm_note_address(ptr m, int64 at, int64 add) -> void {
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    $var: ptr cx <- rd(rd(m, LM_TL) as ptr, TL_CX) as ptr;
+    $if (llv_kind(l) != LK_GLOBAL) { llv_error(l, LE_CONSTANT, "the address of a global symbol is expected, near"); }
+    $if (rd(m, LM_ADDRESSES) == 0) { wr(m, LM_ADDRESSES, perm_alloc(cx, LLV_MAX_ADDRESSES * LA_REC) as int64); }
+    $var: int64 n <- rd(m, LM_NADDRESSES);
+    $if (n >= LLV_MAX_ADDRESSES) { llv_error(l, TE_COUNT, "too many addresses in global variables, near"); }
+    $var: ptr r <- rd(m, LM_ADDRESSES) as ptr + n * LA_REC;
+    wr(r, 0, at); wr(r, 8, llv_text(l) as int64); wr(r, 16, llv_len(l)); wr(r, 24, add); wr(r, 32, llv_off(l));
+    wr(m, LM_NADDRESSES, n + 1);
+    llm_put(m, at, 0, 8);
+    llv_advance(l);
+}
+# a constant address: null, a symbol, or a getelementptr with constant indices on a symbol
+$fn: llm_address(ptr m, int64 at) -> void {
+    $var: ptr l <- rd(m, LM_LEX) as ptr;
+    $if (llv_eat_word(l, "null")) { $ret; }
+    $if (llv_kind(l) == LK_GLOBAL) { llm_note_address(m, at, 0); $ret; }
+    $if (!llv_eat_word(l, "getelementptr")) { llv_error(l, LE_CONSTANT, "a constant address of this form is not lowered:"); }
+    $loop {
+        $if (llv_eat_word(l, "inbounds") || llv_eat_word(l, "nuw") || llv_eat_word(l, "nusw")) { $continue; }
+        $if (llv_eat_word(l, "inrange")) { llv_skip_group(l); $continue; }
+        $break;
+    }
+    llv_expect_punct(l, 40);
+    $var: int64 off <- llv_off(l);
+    $var: int64 t <- llt_parse(m, 0);
+    llv_expect_punct(l, 44);
+    $if (llt_parse(m, 0) != LY_ID_PTR) { llv_error(l, LE_TYPE, "the base of an address computation is not a pointer, near"); }
+    $var: int64 patch <- rd(m, LM_NADDRESSES);
+    llm_note_address(m, at, 0);
+    $var: int64 add <- 0;
+    $var: int64 level <- 0;
+    $var: int64 cur <- t;
+    $while (llv_eat_punct(l, 44)) {
+        $var: int64 it <- llt_parse(m, 0);
+        $if (!llt_is_int(m, it) || llv_kind(l) != LK_INT) { llv_error(l, LE_CONSTANT, "an index of a constant address must be a constant integer, near"); }
+        $var: int64 k <- llv_integer(m, llt_width(m, it));
+        $if (llt_width(m, it) < 64) { $var: int64 s <- 64 - llt_width(m, it); k <- (k <&s s) >&s s; }
+        $if (k > TRL_MAX_DATA || k < 0 - TRL_MAX_DATA) { llv_error(l, LE_CONSTANT, "an index of a constant address out of range, near"); }
+        $var: ptr r <- llt_rec(m, cur);
+        $if (level > 0 && rd(r, 0) == LY_STRUCT) {
+            $if (k < 0 || k >= rd(r, 32)) { llv_error(l, LE_INVALID, "a member index out of range, near"); }
+            add <- add + llt_member_offset(m, cur, k, off);
+            cur <- rd(rd(r, 24) as ptr, k * 8);
+        } $else {
+            $if (level > 0) {
+                $if (rd(r, 0) != LY_ARRAY) { llv_error(l, LE_INVALID, "an index into a type without elements, near"); }
+                cur <- rd(r, 16);
+            }
+            add <- add + k * llt_size(m, cur, off);
+        }
+        level <- level + 1;
+        $if (level > 64) { llv_error(l, TE_NESTING, "an address computation nested too deeply, near"); }
+    }
+    llv_expect_punct(l, 41);
+    wr(rd(m, LM_ADDRESSES) as ptr + patch * LA_REC, 24, add);
+}
+$fn: llm_relocate(ptr m) -> void {
+    $var: ptr tl <- rd(m, LM_TL) as ptr;
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(m, LM_NADDRESSES)) {
+        $var: ptr a <- rd(m, LM_ADDRESSES) as ptr + i * LA_REC;
+        $var: ptr name <- rd(a, 8) as ptr;
+        $var: int64 len <- rd(a, 16);
+        $var: int64 g <- nt_get(rd(m, LM_GNAMES) as ptr, name, len);
+        $if (g < 0) { trl_report(tl, rd(a, 32), LE_SYMBOL, "an unknown global symbol:", name, len); }
+        $var: ptr r <- llm_global(m, g);
+        $if (rd(r, 0) == GK_DATA) {
+            $var: int64 target <- rd(r, 24) + rd(a, 24);
+            $if (rd(a, 24) < 0 || rd(a, 24) > llt_size(m, rd(r, 32), rd(a, 32)) || target >= rd(cx, Y_GSIZE)) { trl_report(tl, rd(a, 32), LE_CONSTANT, "an address outside the variable:", name, len); }
+            reloc_add(cx, RELOC_GLOBAL + rd(a, 0), RELOC_DATA + target);
+        } $else $if (rd(r, 0) == GK_FN && rd(a, 24) == 0) {
+            wr(fn_rec(cx, rd(r, 24)), 184, 1);
+            reloc_add(cx, RELOC_GLOBAL + rd(a, 0), RELOC_FN + rd(r, 24));
+        } $else { trl_report(tl, rd(a, 32), LE_SYMBOL, "the address of a symbol that this module does not define:", name, len); }
+        i <- i + 1;
+    }
+}

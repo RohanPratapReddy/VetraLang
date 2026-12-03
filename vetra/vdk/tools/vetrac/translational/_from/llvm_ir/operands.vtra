@@ -114,7 +114,12 @@ $fn: llf_global_address(ptr f) -> int64 {
     $if (g < 0) { llv_error(l, LE_SYMBOL, "an unknown global symbol:"); }
     $var: ptr r <- llm_global(m, g);
     $if (rd(r, 0) == GK_EXTERN_DATA) { llv_error(l, LE_SYMBOL, "a variable that this module does not define:"); }
-    $if (rd(r, 0) != GK_DATA) { llv_error(l, TE_UNSUPPORTED, "the address of a function used as a value:"); }
+    $if (rd(r, 0) == GK_FN) {
+        llv_advance(l);
+        wr(fn_rec(em_cx(f), rd(r, 24)), 184, 1);
+        $ret em_def(f, VO_FNADDR, T_PTR, 0, 0, rd(r, 24));
+    }
+    $if (rd(r, 0) != GK_DATA) { llv_error(l, LE_SYMBOL, "the address of a function that this module does not define:"); }
     llv_advance(l);
     $ret em_def(f, VO_GADDR, T_PTR, 0, 0, rd(r, 24));
 }

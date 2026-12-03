@@ -130,10 +130,7 @@ $fn: llm_constant(ptr m, int64 t, int64 at, int64 depth) -> void {
         $ret;
     }
     $if (k == LY_FLOAT || k == LY_DOUBLE) { $var: int64 bits <- llv_float_bits(m, t); llm_put(m, at, bits, llt_size(m, t, llv_off(l))); $ret; }
-    $if (k == LY_PTR) {
-        $if (llv_eat_word(l, "null")) { $ret; }
-        llv_error(l, LE_CONSTANT, "an address stored in a global variable (the data image of a module holds no relocations):");
-    }
+    $if (k == LY_PTR) { llm_address(m, at); $ret; }
     $if (k == LY_ARRAY) {
         llv_expect_punct(l, 91);
         $var: int64 i <- 0;
