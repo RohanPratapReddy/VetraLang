@@ -4571,6 +4571,7 @@ $fn: vm_dma_complete(int64 tenant, int64 inst) -> int64 {
 # ---------------------------------------------------------------------------
 # L1: the ring is full, the pending requests are drained here and the background work is shed for the cooldown
 $fn: vm_fallback_one() -> int64 {
+    vm_fallback_note(1);
     $var: int64 n <- vm_pump(AQ_CAP);
     vm_wr(vm_gate_block(), 24, vm_rd(vm_ctl(), VC_NOW_MS) + 250);
     $ret n;
@@ -4578,6 +4579,7 @@ $fn: vm_fallback_one() -> int64 {
 $fn: vm_shed_active(int64 now) -> bool { $ret now < vm_rd(vm_gate_block(), 24); }
 # L2: the pool of frames for copy on write is empty or a delta faulted: every delta is turned into a standalone object, the shared origins stay as they are
 $fn: vm_fallback_two() -> int64 {
+    vm_fallback_note(2);
     $var: ptr c <- vm_ctl();
     $var: int64 cap <- vm_rd(c, VC_TRANS_CAP);
     $var: int64 i <- 0;
@@ -4594,6 +4596,7 @@ $fn: vm_fallback_two() -> int64 {
 }
 # L3: the shadow of the table could not be finished: the verified active epoch stays and the attempt is dropped
 $fn: vm_fallback_three() -> int64 {
+    vm_fallback_note(3);
     $var: ptr c <- vm_ctl();
     $var: int64 e <- vm_rd(c, VC_GOT_EPOCH);
     vm_fsm_fire(CE_SHADOW_FAILED);
@@ -4601,6 +4604,7 @@ $fn: vm_fallback_three() -> int64 {
 }
 # L4: an accelerator hung or dropped: its tier is frozen for new work and what lives there goes to the host memory (the handles stay the same)
 $fn: vm_fallback_four() -> int64 {
+    vm_fallback_note(4);
     $var: ptr c <- vm_ctl();
     vm_wr(vm_gate_block(), 16, 1);
     $var: int64 cap <- vm_rd(c, VC_TRANS_CAP);
@@ -4619,6 +4623,7 @@ $fn: vm_fallback_four() -> int64 {
 $fn: vm_unfreeze_accelerator() -> void { vm_wr(vm_gate_block(), 16, 0); }
 # L5: a double fault or a machine check: the journal of the epoch is committed (the emergency window of the checkpoint) while allocation is refused; the error is contained
 $fn: vm_fallback_five() -> int64 {
+    vm_fallback_note(5);
     $var: ptr g <- vm_gate_block();
     vm_wr(g, 8, 1);
     $var: int64 r <- 0;
@@ -5423,4 +5428,347 @@ $fn: vm_elision(int64 n_inputs, int64 has_receiver) -> int64 {
     $if (n_inputs == 1) { $ret 0; }
     $if (n_inputs == 0) { $ret 0 - 2; }
     $ret vm_fail(VM_E_ELISION_AMBIGUOUS);
+}
+
+# ---------------------------------------------------------------------------
+# the library facade (memory operations library, Section 5, and the engine surface of Section 17): the names of the documents over the engine. A region is a logical pointer and a
+# length; a record of results is written as words to a buffer of the caller in the order of the fields of the documented structure. No function returns a physical address
+# ---------------------------------------------------------------------------
+$const: int64 FC_A_STAGE <- 768;
+$const: int64 FC_A_ELASTIC <- 776;
+$const: int64 FC_A_HETERO <- 784;
+$const: int64 FC_A_PERF <- 792;
+$const: int64 FC_A_ECC_MODE <- 800;
+$fn: vm_fallback_note(int64 level) -> void { $var: ptr c <- vm_ctl(); $if (level > vm_rd(c, VC_AUX + FC_A_STAGE)) { vm_wr(c, VC_AUX + FC_A_STAGE, level); } }
+$fn: vmem_catastrophic_fallback_status() -> int64 { $ret vm_rd(vm_ctl(), VC_AUX + FC_A_STAGE); }
+$fn: vmem_catastrophic_fallback_clear() -> void { vm_wr(vm_ctl(), VC_AUX + FC_A_STAGE, 0); }
+$fn: vm_region_row(int64 p, int64 len) -> ptr {
+    $var: ptr r <- vm_row_of_ptr(p);
+    $if (r as int64 == 0) { vm_fail(VM_E_ADDR_TRANS_MISS); $ret r; }
+    $if (len < 0 || vm_ptr_offset(p) - vm_rd(r, TR_LOGICAL) + len > vm_rd(r, TR_LEN)) { vm_fail(VM_E_INDEX_BOUNDS); $ret 0 as ptr; }
+    $ret r;
+}
+$fn: vm_bytes_of_count(int64 count, int64 elem) -> int64 {
+    $if (count < 0 || elem <= 0 || (count > 0 && elem > 1099511627776 / count)) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
+    $ret count * elem;
+}
+$fn: vmem_alloc(int64 tenant, int64 count, int64 elem, int64 tier, int64 align) -> int64 {
+    $var: int64 n <- vm_bytes_of_count(count, elem);
+    $if (n < 0) { $ret n; }
+    $ret vm_alloc(tenant, n, tier, align);
+}
+$fn: vmem_alloc_exact(int64 tenant, int64 count, int64 elem, int64 tier, int64 align) -> int64 {
+    $var: int64 n <- vm_bytes_of_count(count, elem);
+    $if (n < 0) { $ret n; }
+    $ret vm_alloc_exact(tenant, n, tier, align);
+}
+$fn: vmem_alloc_async(int64 tenant, int64 count, int64 elem, int64 tier, int64 align) -> int64 {
+    $var: int64 n <- vm_bytes_of_count(count, elem);
+    $if (n < 0) { $ret n; }
+    $ret vm_alloc_async(tenant, n, tier, align);
+}
+$fn: vmem_alloc_secret(int64 tenant, int64 bytes) -> int64 { $ret vm_alloc_secret(tenant, bytes); }
+$fn: vmem_fill_async(int64 tenant, int64 dst, int64 src, int64 n) -> int64 { $ret vm_fill_async(tenant, dst, src, n); }
+$fn: vmem_mlock(int64 tenant, int64 id) -> int64 { $ret vmem_lock(tenant, id); }
+$fn: vmem_set_policy(int64 key, int64 value) -> int64 { $ret vm_ctl_set(key, value); }
+$fn: vmem_tier_of(int64 p) -> int64 { $var: ptr r <- vm_region_row(p, 0); $if (r as int64 == 0) { $ret vm_last_error() * (0 - 1); } $ret vm_rd(r, TR_TIER); }
+$fn: vmem_mode() -> int64 { $ret vm_rd(vm_ctl(), VC_ADDR_MODE); }
+# the region form of migration: the source tier is a checked assertion; without the asynchronous engine the caller waits for the same plan. Returns zero, or the request token
+$fn: vmem_migrate_region(int64 tenant, int64 p, int64 len, int64 from, int64 to, int64 async_dma) -> int64 {
+    $var: ptr r <- vm_region_row(p, len);
+    $if (r as int64 == 0) { $ret 0 - vm_last_error(); }
+    $if (vm_rd(r, TR_TIER) != from) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $if (async_dma != 0) { $ret vm_migrate_async(tenant, vm_rd(r, TR_ID), to); }
+    $ret vmem_migrate(tenant, vm_rd(r, TR_ID), to);
+}
+# a hint of locality zero to three: bytes that live below dram are staged up, the deeper the hint the further ahead
+$fn: vmem_prefetch(int64 tenant, int64 p, int64 len, int64 hint) -> int64 {
+    $var: ptr r <- vm_region_row(p, len);
+    $if (r as int64 == 0 || hint < 0 || hint > 3) { $ret 0; }
+    $if (vm_rd(r, TR_TIER) <= VM_T2_DRAM) { $ret 0; }
+    $ret vm_prefetch(tenant, vm_rd(r, TR_ID), VM_T2_DRAM, hint);
+}
+$fn: vmem_pin_pages(int64 tenant, int64 p, int64 len, int64 prefer_huge) -> int64 {
+    $var: ptr r <- vm_region_row(p, len);
+    $if (r as int64 == 0) { $ret 0 - vm_last_error(); }
+    $if (prefer_huge != 0) { vmem_advise(tenant, vm_rd(r, TR_ID), ADV_HUGE); }
+    $ret vmem_pin(tenant, vm_rd(r, TR_ID));
+}
+$fn: vmem_unpin_pages(int64 tenant, int64 p, int64 len) -> int64 {
+    $var: ptr r <- vm_region_row(p, len);
+    $if (r as int64 == 0) { $ret 0 - vm_last_error(); }
+    $ret vmem_unpin(tenant, vm_rd(r, TR_ID));
+}
+# a transfer between two regions with both of them held in place while it runs
+$fn: vmem_dma_copy(int64 tenant, int64 dst, int64 src, int64 len) -> int64 {
+    $var: ptr rd <- vm_region_row(dst, len);
+    $if (rd as int64 == 0) { $ret 0 - vm_last_error(); }
+    $var: int64 d <- vm_rd(rd, TR_ID);
+    $var: ptr rs <- vm_region_row(src, len);
+    $if (rs as int64 == 0) { $ret 0 - vm_last_error(); }
+    $var: int64 s <- vm_rd(rs, TR_ID);
+    $var: int64 g1 <- vmem_pin(tenant, d);
+    $if (g1 < 0) { $ret g1; }
+    $var: int64 g2 <- vmem_pin(tenant, s);
+    $if (g2 < 0) { vmem_unpin(tenant, d); $ret g2; }
+    $var: int64 r <- vmem_copy(dst, src, len);
+    vmem_unpin(tenant, s); vmem_unpin(tenant, d);
+    $if (r < 0) { $ret r; }
+    $ret len;
+}
+# writes back the lines of a region; with persistence the bytes are made durable before the return
+$fn: vmem_flush_cache(int64 tenant, int64 p, int64 len, int64 persist) -> int64 {
+    $var: ptr r <- vm_region_row(p, len);
+    $if (r as int64 == 0) { $ret 0 - vm_last_error(); }
+    $if (persist != 0) { $ret vmem_sync(tenant, vm_rd(r, TR_ID), 2); }
+    $ret 0;
+}
+$fn: vmem_compact_arena(int64 tier) -> int64 {
+    $if (!vm_tier_present(tier)) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
+    $var: int64 before <- vm_used_extent(tier);
+    vm_compact_tier_impl(tier);
+    $ret vm_max(0, before - vm_used_extent(tier)) * VM_PAGE;
+}
+$fn: vmem_oom_headroom_bytes(int64 tier) -> int64 {
+    $if (!vm_tier_present(tier)) { $ret 0; }
+    $var: ptr d <- vm_tier(tier);
+    $ret vm_max(0, vm_rd(d, TD_BUDGET_PAGES) - vm_rd(d, TD_USED_PAGES)) * VM_PAGE;
+}
+# (tier, top of the used extent, live bytes, dead bytes that can be reclaimed, free bytes above the top, compaction epoch)
+$fn: vmem_stack_snapshot(int64 tier, ptr out) -> int64 {
+    $if (!vm_tier_present(tier)) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
+    $var: ptr d <- vm_tier(tier);
+    $var: int64 top <- vm_used_extent(tier) * VM_PAGE;
+    $var: int64 live <- vm_rd(d, TD_USED_PAGES) * VM_PAGE;
+    vm_wr(out, 0, tier); vm_wr(out, 8, top); vm_wr(out, 16, live); vm_wr(out, 24, vm_max(0, top - live));
+    vm_wr(out, 32, vm_max(0, vm_rd(d, TD_BUDGET_PAGES) * VM_PAGE - top)); vm_wr(out, 40, vm_got_epoch());
+    $ret 0;
+}
+# the frames of finished variables go back after their grace period; returns the bytes that became free
+$fn: vmem_flush_completed_vars(int64 tier, int64 scrub_zero) -> int64 {
+    $if (!vm_tier_present(tier) || scrub_zero == 0) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: int64 before <- vm_rd(vm_tier(tier), TD_USED_PAGES);
+    vm_ebr_advance(); vm_ebr_advance(); vm_ebr_advance();
+    vm_tier_trim(tier);
+    vm_sp_update();
+    $ret vm_max(0, before - vm_rd(vm_tier(tier), TD_USED_PAGES)) * VM_PAGE;
+}
+# compaction with its report: (flushed bytes, moved objects, references of the moved objects, stale references, huge pages gained, headroom after)
+$fn: vmem_compact_contiguous(int64 tier, int64 coalesce_huge, ptr out) -> int64 {
+    $if (!vm_tier_present(tier)) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
+    $var: int64 flushed <- vmem_flush_completed_vars(tier, 1);
+    $var: int64 before <- vm_used_extent(tier) * VM_PAGE;
+    $var: int64 moved <- vm_compact_tier_impl(tier);
+    $if (moved < 0) { $ret moved; }
+    vm_ebr_advance(); vm_ebr_advance(); vm_ebr_advance();
+    $var: int64 gained <- vm_max(0, before - vm_used_extent(tier) * VM_PAGE);
+    $var: int64 huge <- 0;
+    $if (coalesce_huge != 0) { huge <- gained / 2097152; }
+    vm_wr(out, 0, flushed); vm_wr(out, 8, moved); vm_wr(out, 16, moved); vm_wr(out, 24, 0); vm_wr(out, 32, huge); vm_wr(out, 40, vmem_oom_headroom_bytes(tier));
+    $ret 0;
+}
+# the entry of a translation as user code may see it: (handle, logical address, current logical address, length, tier, compute unit, epoch, state)
+$fn: vm_translation_record(ptr r, ptr out) -> void {
+    vm_wr(out, 0, vm_rd(r, TR_ID)); vm_wr(out, 8, vm_rd(r, TR_LOGICAL)); vm_wr(out, 16, vm_rd(r, TR_LOGICAL)); vm_wr(out, 24, vm_rd(r, TR_LEN));
+    vm_wr(out, 32, vm_rd(r, TR_TIER)); vm_wr(out, 40, vm_rd(r, TR_NODE)); vm_wr(out, 48, vm_rd(r, TR_EPOCH));
+    $var: int64 st <- 0;
+    $if (vm_row_has(r, VM_F_FREED)) { st <- 3; } $else $if (vm_row_has(r, VM_F_MIGRATING)) { st <- 1; }
+    vm_wr(out, 56, st);
+}
+$fn: vmem_translate_addr(int64 p, ptr out) -> int64 {
+    $var: ptr r <- vm_region_row(p, 0);
+    $if (r as int64 == 0) { $ret 0 - vm_last_error(); }
+    vm_translation_record(r, out);
+    $ret 0;
+}
+# (slot, referent, site, epoch, unit, mutable, valid)
+$fn: vmem_verify_ref_epoch(int64 slot, int64 epoch, ptr out) -> int64 {
+    $var: int64 c <- vm_ref_check(slot);
+    $if (c < 0) { $ret c; }
+    $var: ptr r <- vm_ref_get(slot);
+    $if (vm_rd(r, RR_EPOCH) != epoch) { $ret vm_fail(VM_E_ILLEGAL_RELOCATED_ACCESS); }
+    vm_wr(out, 0, slot); vm_wr(out, 8, vm_rd(r, RR_REFERENT)); vm_wr(out, 16, vm_rd(r, RR_SITE)); vm_wr(out, 24, epoch);
+    vm_wr(out, 32, vm_rd(r, RR_AFFINITY)); vm_wr(out, 40, vm_rd(r, RR_KIND)); vm_wr(out, 48, 1);
+    $ret 0;
+}
+$fn: vm_elastic_block() -> ptr {
+    $var: ptr c <- vm_ctl();
+    $var: int64 b <- vm_rd(c, VC_AUX + FC_A_ELASTIC);
+    $if (b == 0) {
+        b <- vm_map_chain(4096) as int64;
+        vm_wr(c, VC_AUX + FC_A_ELASTIC, b);
+        $var: ptr e <- vm_p(b);
+        vm_wr(e, 0, 850); vm_wr(e, 8, 850); vm_wr(e, 16, 850); vm_wr(e, 24, 1); vm_wr(e, 32, 1); vm_wr(e, 40, 1);
+    }
+    $ret vm_p(b);
+}
+# watermarks in thousandths; the logical addresses always stay (the policy cannot say otherwise)
+$fn: vmem_set_elastic_policy(int64 keep_invariant, int64 cpu_milli, int64 gpu_milli, int64 mem_milli, int64 compute_spill, int64 storage_spill, int64 never_halt) -> int64 {
+    $if (keep_invariant != 1 || cpu_milli < 1 || cpu_milli > 1000 || gpu_milli < 1 || gpu_milli > 1000 || mem_milli < 1 || mem_milli > 1000) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: ptr e <- vm_elastic_block();
+    vm_wr(e, 0, cpu_milli); vm_wr(e, 8, gpu_milli); vm_wr(e, 16, mem_milli); vm_wr(e, 24, compute_spill & 1); vm_wr(e, 32, storage_spill & 1); vm_wr(e, 40, never_halt & 1);
+    $ret 0;
+}
+# the load of the processors in thousandths: the runnable tasks of the first load average over the processor count
+$fn: vm_cpu_load_milli() -> int64 {
+    $var: ptr buf <- st_tmp(256);
+    $var: int64 n <- vm_read_file_all("/proc/loadavg", buf, 255);
+    $var: int64 v <- 0;
+    $if (n > 0) {
+        $var: int64 i <- 0;
+        $var: int64 frac <- 0 - 1;
+        $while (i < n && (vm_u8(buf + i) == 46 || (vm_u8(buf + i) >= 48 && vm_u8(buf + i) <= 57)) && frac < 3) {
+            $if (vm_u8(buf + i) == 46) { frac <- 0; } $else { v <- v * 10 + vm_u8(buf + i) - 48; $if (frac >= 0) { frac <- frac + 1; } }
+            i <- i + 1;
+        }
+        $if (frac < 0) { frac <- 0; }
+        $while (frac < 3) { v <- v * 10; frac <- frac + 1; }
+    }
+    st_tmp_free(buf, 256);
+    $ret vm_min(1000, v / vm_max(1, vm_rd(vm_cap(), CP_CPU_COUNT)));
+}
+# (kind: 0 nominal, 1 memory, 2 processor, 3 accelerator, 4 both; memory, processor and accelerator load in thousandths)
+$fn: vmem_sample_saturation(ptr out) -> int64 {
+    $var: ptr e <- vm_elastic_block();
+    $var: int64 mem <- vm_tier_pressure_milli(VM_T2_DRAM);
+    $var: int64 cpu <- vm_cpu_load_milli();
+    $var: int64 gpu <- 0;
+    $if (vm_tier_present(VM_T1_VRAM)) { gpu <- vm_tier_pressure_milli(VM_T1_VRAM); }
+    $var: int64 kind <- 0;
+    $var: bool cf <- cpu >= vm_rd(e, 0);
+    $var: bool gf <- gpu >= vm_rd(e, 8);
+    $if (cf && gf) { kind <- 4; } $else $if (mem >= vm_rd(e, 16)) { kind <- 1; } $else $if (cf) { kind <- 2; } $else $if (gf) { kind <- 3; }
+    vm_wr(out, 0, kind); vm_wr(out, 8, mem); vm_wr(out, 16, cpu); vm_wr(out, 24, gpu);
+    $ret kind;
+}
+# routes compute and bytes: a saturated target spills to the other side when the policy permits it; the bytes move when the tier differs and the logical address stays
+# (logical address, source unit, destination unit, source tier, destination tier, trigger, bytes moved, epoch)
+$fn: vmem_route_compute_and_tier(int64 tenant, int64 p, int64 bytes, int64 unit, int64 tier, ptr out) -> int64 {
+    $var: ptr r <- vm_region_row(p, bytes);
+    $if (r as int64 == 0) { $ret 0 - vm_last_error(); }
+    $var: int64 id <- vm_rd(r, TR_ID);
+    $var: int64 st <- vm_rd(r, TR_TIER);
+    $if (!vm_tier_present(tier) || vm_unit_index(unit) < 0) { $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
+    $var: ptr s <- st_tmp(64);
+    $var: int64 kind <- vmem_sample_saturation(s);
+    st_tmp_free(s, 64);
+    $var: int64 du <- unit;
+    $var: ptr e <- vm_elastic_block();
+    $if (vm_rd(e, 24) == 1) {
+        $if (unit == UNIT_GPU && kind == 3) { du <- UNIT_CPU; }
+        $if (unit == UNIT_CPU && kind == 2) { du <- UNIT_GPU; }
+    }
+    $var: int64 moved <- 0;
+    $if (tier != st) {
+        $var: int64 m <- vmem_migrate(tenant, id, tier);
+        $if (m < 0) { $ret m; }
+        moved <- vm_rd(vm_tt_find(id), TR_LEN);
+    }
+    $var: ptr n <- vm_tt_find(id);
+    vm_wr(out, 0, vm_rd(n, TR_LOGICAL)); vm_wr(out, 8, unit); vm_wr(out, 16, du); vm_wr(out, 24, st); vm_wr(out, 32, vm_rd(n, TR_TIER)); vm_wr(out, 40, kind); vm_wr(out, 48, moved); vm_wr(out, 56, vm_rd(n, TR_EPOCH));
+    $ret 0;
+}
+$fn: vmem_enable_hetero_mesh_coexec(int64 cpu, int64 gpu, int64 mpu, int64 barrier_free, int64 cpu_pct, int64 gpu_pct, int64 mpu_pct) -> int64 {
+    $if (barrier_free != 1 || cpu_pct < 0 || gpu_pct < 0 || mpu_pct < 0 || cpu_pct + gpu_pct + mpu_pct != 100) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $if ((cpu == 0 && cpu_pct != 0) || (gpu == 0 && gpu_pct != 0) || (mpu == 0 && mpu_pct != 0)) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: ptr c <- vm_ctl();
+    vm_wr(c, VC_AUX + FC_A_HETERO, (cpu & 1) | ((gpu & 1) <&s 1) | ((mpu & 1) <&s 2) | (cpu_pct <&s 8) | (gpu_pct <&s 16) | (mpu_pct <&s 24));
+    $ret 0;
+}
+$fn: vm_hetero_mesh() -> int64 { $ret vm_rd(vm_ctl(), VC_AUX + FC_A_HETERO); }
+$fn: vmem_cross_fetch_coherent(int64 p, int64 bytes, int64 unit, int64 resident_tier, ptr dst, ptr out) -> int64 {
+    $var: ptr r <- vm_region_row(p, bytes);
+    $if (r as int64 == 0) { $ret 0 - vm_last_error(); }
+    $if (vm_rd(r, TR_TIER) != resident_tier) { $ret vm_fail(VM_E_ILLEGAL_RELOCATED_ACCESS); }
+    $var: int64 n <- vm_cross_fetch(unit, p, bytes, dst, 0);
+    $if (n < 0) { $ret n; }
+    vm_translation_record(vm_row_of_ptr(p), out);
+    $ret 0;
+}
+# health of the offset table, never an offset: (epoch, interval in milliseconds, rotations, sealed, physical addresses refused)
+$fn: vmem_got_rotation_status(ptr out) -> int64 {
+    $var: ptr c <- vm_ctl();
+    vm_wr(out, 0, vm_got_epoch()); vm_wr(out, 8, vm_rd(c, VC_REKEY_INTERVAL)); vm_wr(out, 16, vm_got_epoch() - 1); vm_wr(out, 24, 1); vm_wr(out, 32, 1);
+    $ret 0;
+}
+$fn: vmem_dedup_delta_stats(int64 tier, ptr out) -> int64 { $ret vm_dedup_delta_record(tier, out); }
+$fn: vmem_configure_delta_dedup(int64 exact, int64 delta, int64 ratio_milli) -> int64 { $ret vm_configure_delta_dedup(exact, delta, ratio_milli); }
+# the invariants (no stop of the world, no system call on the fast path) cannot be switched off
+$fn: vmem_set_async_perf_policy(int64 bg_pct, int64 cooldown_us, int64 zero_stw, int64 hw_fastpath, int64 shadow_cow, int64 wal) -> int64 {
+    $if (zero_stw != 1 || hw_fastpath != 1 || bg_pct < 1 || bg_pct > 100 || cooldown_us < 0) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    vm_ctl_set(CK_BG_BW_CAP, bg_pct); vm_ctl_set(CK_ANTI_THRASH, cooldown_us);
+    vm_wr(vm_ctl(), VC_AUX + FC_A_PERF, (shadow_cow & 1) | ((wal & 1) <&s 1));
+    $ret 0;
+}
+# (controller, task namespaces attached, lease held, sharing across tasks enabled, bytes saved by sharing)
+$fn: vmem_host_singleton_status(ptr out) -> int64 {
+    $var: ptr c <- vm_ctl();
+    vm_wr(out, 0, (vm_rd(c, VC_NODE_ID) <&s 32) | vm_rd(c, VC_ARENA_ID)); vm_wr(out, 8, vm_rd(c, VC_AUX + VA_TENANT_COUNT));
+    $var: int64 lease <- 0;
+    $if (vm_running()) { lease <- 1; }
+    vm_wr(out, 16, lease); vm_wr(out, 24, vm_rd(c, VC_AUX + VA_DEDUP_ON));
+    $var: ptr rec <- st_tmp(64);
+    vm_dedup_delta_record(0 - 1, rec);
+    vm_wr(out, 32, vm_rd(rec, 24));
+    st_tmp_free(rec, 64);
+    $ret 0;
+}
+$fn: vmem_configure_async_clones(int64 async_spawn, int64 high_milli, int64 solo_milli, int64 cooldown_ms, int64 warm_min, int64 max_per_host) -> int64 { $ret vm_clone_configure(async_spawn, high_milli, solo_milli, cooldown_ms, warm_min, max_per_host); }
+$fn: vmem_active_clone_counts(ptr out) -> int64 { $ret vm_clone_counts_record(out); }
+# the declared policy of protection and snapshots, as the words of the structure: failover mode, scrub interval, retire threshold, redundant tables, snapshots on, interval, one slot pair,
+# compression, sealing, zone beside the boot area, destroy on a clean end, retention, automatic reaping, portable form. It is applied whole or not at all
+$const: int64 HP_WORDS <- 14;
+$fn: vmem_configure_ecc_and_checkpoint(ptr pol) -> int64 {
+    $var: int64 mode <- vm_rd(pol, 0); $var: int64 scrub <- vm_rd(pol, 8); $var: int64 thr <- vm_rd(pol, 16); $var: int64 iv <- vm_rd(pol, 40);
+    $if (mode < 0 || mode > 2 || scrub < 1 || thr < 1 || iv < 250) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    # redundancy of the control tables, one slot pair, compression, sealing and the portable form are properties of the engine
+    $if (vm_rd(pol, 24) != 1 || vm_rd(pol, 48) != 1 || vm_rd(pol, 56) != 1 || vm_rd(pol, 64) != 1 || vm_rd(pol, 104) != 1) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    vm_wr(vm_ctl(), VC_AUX + FC_A_ECC_MODE, mode);
+    vm_ecc_enable();
+    vm_ctl_set(CK_ECC_SCRUB_INTERVAL, scrub); vm_ctl_set(CK_ECC_RETIRE, thr); vm_ctl_set(CK_CKPT_INTERVAL, iv);
+    vm_ckpt_lifecycle(vm_rd(pol, 80), vm_rd(pol, 88), vm_rd(pol, 96), vm_rd(pol, 32));
+    $ret 0;
+}
+$fn: vmem_ecc_failover_stats(ptr out) -> int64 { $ret vm_ecc_failover_stats_record(out); }
+# the manifest of a snapshot: (task, active slot, logical bytes, stored bytes, verified, expiry in seconds or zero while running)
+$fn: vm_ckpt_manifest(int64 tenant, ptr out) -> int64 {
+    $var: ptr rec <- st_tmp(64);
+    $var: int64 r <- vm_restore_probe(tenant, rec);
+    $if (r < 0) { st_tmp_free(rec, 64); $ret r; }
+    $var: ptr outp <- st_tmp(32);
+    $var: ptr seqp <- st_tmp(32);
+    $var: int64 n <- vm_ckpt_load_slot(tenant, vm_rd(rec, 8), outp, seqp);
+    $if (n < 0) { st_tmp_free(rec, 64); st_tmp_free(outp, 32); st_tmp_free(seqp, 32); $ret n; }
+    $var: ptr s <- vm_p(vm_rd(outp, 0));
+    $var: int64 cnt <- vm_rd(s, 24);
+    $var: int64 pos <- CK_HDR + vm_rd(s, 32) * 16;
+    $var: int64 raw <- 0;
+    $var: int64 i <- 0;
+    $while (i < cnt) { raw <- raw + vm_rd(s + pos, 16); pos <- pos + CK_REC + vm_rd(s + pos, 80); i <- i + 1; }
+    vm_wr(out, 0, tenant); vm_wr(out, 8, vm_rd(rec, 8)); vm_wr(out, 16, raw); vm_wr(out, 24, vm_rd(rec, 16)); vm_wr(out, 32, 1);
+    $var: int64 exp <- 0;
+    $if (vm_rd(rec, 32) >= 0) { exp <- vm_wall_s() + vm_rd(rec, 32); }
+    vm_wr(out, 40, exp);
+    vm_secure_zero(s, n); st_tmp_free(s, n + 16);
+    st_tmp_free(rec, 64); st_tmp_free(outp, 32); st_tmp_free(seqp, 32);
+    $ret 0;
+}
+$fn: vmem_checkpoint(int64 tenant) -> int64 { $ret vm_checkpoint(tenant); }
+$fn: vmem_restore(int64 tenant, int64 target_kind) -> int64 { $if (target_kind < 0 || target_kind > 1) { $ret vm_fail(VM_E_POLICY_INVALID); } $ret vm_restore(tenant); }
+$fn: vmem_restore_probe(int64 tenant, ptr out) -> int64 { $ret vm_restore_probe(tenant, out); }
+$fn: vmem_trigger_hw_checkpoint(int64 tenant, ptr out) -> int64 {
+    $var: int64 s <- vm_checkpoint(tenant);
+    $if (s < 0) { $ret s; }
+    $ret vm_ckpt_manifest(tenant, out);
+}
+$fn: vmem_resume_hw_checkpoint(int64 tenant, int64 target_kind, ptr out) -> int64 {
+    $var: int64 m <- vm_ckpt_manifest(tenant, out);
+    $if (m < 0) { $ret m; }
+    $ret vmem_restore(tenant, target_kind);
+}
+$fn: vmem_qslab_descriptor(int64 slab, ptr out) -> int64 {
+    $var: ptr d <- vm_qslab_find(slab);
+    $if (d as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    vm_mem_copy(out, d, QD_BYTES);
+    $ret 0;
 }
