@@ -9,21 +9,21 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | mvc | minimal systems compiler and executor | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` |
-| vulnerability | vulnerability prevention | `.dmp/.vulnerability`, `.dmp/.oth/.vulnerabilities` | `docs/vulnerability-prevention`, `docs/audit/vulnerability-fixes.md` |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
+| command | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` except `build_compl.sh` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` except `build_compl.sh` | C list |
-| 2 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 3 | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | Y list |
-| 4 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 5 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 7 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 8 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 9 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
+| 1 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 2 | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | Y list |
+| 3 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 4 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 8 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
+| 9 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -114,13 +114,20 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - `--org-anchor`, `--may-certify`, `--chain` are not flags in `docs/cli`.
 - Compiler: a child authority's `name_permit` is not compared with its issuer's in `vc_narrowing` (security, reading only).
 
-### C: `vetra` command line (`docs/cli`, owner 2026-12-03)
+### C: `vetra` command line (running) (`docs/cli`, owner 2026-12-03)
 - Build the whole documented command matrix of `vetra` on the front end in `vcmd/front` (today: `compile`, `seal verify`, `seal inspect`, `keys fingerprint`; every other command refuses).
 - Dispatch to the real tools instead of writing second copies: `compl`, `vfmt`, `vlint`, `vetradoc`, `vtest`, `var`, `vpackage`, `vmake`, `vdigest`, translation, the runtime launcher.
 - `vetra make` and the build system; configuration, flags, exit codes and diagnostics as documented; tests for every command.
 - Debug, execute and checkpoint commands wait on the virtual machine (held item A); signing, decryption and key commands wait on sealing. Each refuses until its backend is real.
 
+### P: vulnerability prevention (`vulnerability-fixes.md`, findings VF-01 to VF-18)
+- Each owning item takes its findings on its next pass; compiler findings VF-02 to VF-06 (borrow checking, memory safety) and VF-08 were sent to the running compiler agent first.
+- VF-07 (key exchange, aliased buffers) and engines findings: engines item. VF-10 (X25519 branches on secrets) and library cryptography: system and service items.
+- VF-01 fixed (aa1b2cd6e), VF-15 partly (eeda89183: a zip limit of zero still means unlimited).
+- Not checked yet: virtual machine, executor, interpreter, debugger, most libraries, naming and network clients, kernels, sealing and curve tools, seed, translation front ends, most engines, lookups, virtualization, most back ends; no fuzzing.
+
 ## For the owner (no agent can settle these)
+- VF-09: `mvc` has no borrow checking, so engines moved to it (including `engines/security`) lose that protection: add a check to `mvc`, or keep security code on `compl`.
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
 - Mathematics: self test case 10, 4,726 placeholder rows, workbook Rules rows 7 and 14 and Expressions row 30007.
 - `docs/platform/vre` page 4 dependency table breaks its own layering rule and its lazy counts disagree; page 5 section 13.1 `engine: { jit: tiered }` contradicts the boolean key.
