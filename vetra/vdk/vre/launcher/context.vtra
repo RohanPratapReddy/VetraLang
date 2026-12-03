@@ -13,6 +13,7 @@ $import: ../policy/caps;
 $import: ../policy/documents;
 $import: ../policy/grants;
 $import: ../profiles/membership;
+$import: ../profiles/sets;
 $import: ../files/confined;
 $import: ./options;
 $import: ./env;
@@ -163,7 +164,11 @@ $fn: vre_load_configuration(&mut VreContext c, &VreHost host) -> int64 {
     st <- vre_flag_layer(c, &mut flags);
     $if (st != VRE_OK) { $ret st; }
     vre_cfg_init(&c.cfg);
-    c.cfg.layer[1] <- vndi_list_str(&system);
+    # the defaults of the distribution profile lie below the system files: the last line of a key wins
+    $var: $list[uint8] below;
+    vre_put_text(&mut below, vndi_str_copy(vre_profile_defaults(c.profile)));
+    vndi_bytes_append(&mut below, &system);
+    c.cfg.layer[1] <- vndi_list_str(&below);
     c.cfg.layer[2] <- vndi_list_str(&user);
     c.cfg.layer[3] <- vndi_list_str(&project);
     c.cfg.layer[5] <- environment;

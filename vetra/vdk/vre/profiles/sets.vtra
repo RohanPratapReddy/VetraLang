@@ -1,0 +1,69 @@
+$lang: 6;
+# sets.vtra : the add-on sets of docs/platform/vre/8 section 1.2, the defaults a distribution profile puts under the system configuration, and the
+# profiles that hold a module (for the note of an import that a profile lacks).
+$import: ../layout/text;
+$import: ../library/shipped;
+$import: ../library/table;
+$import: ./membership;
+$import: ./closure;
+
+# comma list of patterns; a pattern ending in "*" matches stems that start with it; "" for another name
+$fn:"vre_set_patterns"(str name) -> str {
+    $if (name == "numeric") { $ret "math,numerics,simd,linalg-*,matrix-tensor,transforms,signals,control,advmath-*,science-*"; }
+    $if (name == "data") { $ret "dataframe,db,db-*,file-*,compress"; }
+    $if (name == "ml") { $ret "ml,ml-*,dl,dl-*,dataloader-and-tensordata,model-format-and-serialization,quantization-compression"; }
+    $if (name == "secure") { $ret "crypto-*,ssl-tls"; }
+    $if (name == "network") { $ret "net,http-client"; }
+    $if (name == "server-app") { $ret "backend,backend-*"; }
+    $if (name == "graph") { $ret "graphs-*,graph-tree"; }
+    $if (name == "process") { $ret "process,daemon,interrupts"; }
+    $if (name == "device") { $ret "bus,driver,engine,firmware,kernel,devtools-firmware,devtools-sysdev"; }
+    $if (name == "desktop") { $ret "disp,graphics,devtools-gui,backend-desktop"; }
+    $if (name == "tooling") { $ret "devtools-*"; }
+    $ret "";
+}
+$fn:"vre_pattern_matches"(str pattern, str stem) -> bool {
+    $if (pattern.len > 0 && pattern[pattern.len - 1] == '*') { $ret stem.len >= pattern.len - 1 && stem[0:pattern.len - 1] == pattern[0:pattern.len - 1]; }
+    $ret pattern == stem;
+}
+# adds a set and the closure to m; returns the number of modules the patterns named, 0 for an unknown set
+$fn:"vre_set_extend"(str name, &[uint8] m) -> uint64 {
+    $var: str patterns <- vre_set_patterns(name);
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 named <- 0;
+    $var: bool hit <- false;
+    $if (patterns.len == 0) { $ret 0; }
+    $while (i < vre_shipped_count()) {
+        hit <- false;
+        k <- 0;
+        $while (k < vre_count_fields(patterns, 44)) {
+            $if (vre_pattern_matches(vre_field(patterns, k, 44), vre_mod_field(i, 0))) { hit <- true; }
+            k += 1;
+        }
+        $if (hit) { m[i] <- 1; named += 1; }
+        i += 1;
+    }
+    vre_closure(m);
+    $ret named;
+}
+# a bit per profile (bit 0 full to bit 4 embedded) that holds row i
+$fn:"vre_profiles_holding"(uint64 i) -> uint64 {
+    $var: Arr[uint8:256] m;
+    $var: uint64 p <- 0;
+    $var: uint64 bits <- 0;
+    $while (p < 5) {
+        vre_profile_set(p, m[0:256]);
+        $if (m[i] != 0) { bits <- bits | (1 <&s p); }
+        p += 1;
+    }
+    $ret bits;
+}
+# flat configuration a distribution profile sets below the system files (sections 1 and 6.2; the embedded rules of section 10)
+$fn:"vre_profile_defaults"(uint64 pid) -> str {
+    $if (pid == 1) { $ret "crash.include_memory=none\n"; }
+    $if (pid == 2) { $ret "crash.include_memory=none\nnet.offline=true\nstate.read_only_tree=true\nlog.format=json\n"; }
+    $if (pid == 3) { $ret "net.offline=true\n"; }
+    $if (pid == 4) { $ret "engine.jit=false\nengine.mode=bytecode\ncrash.include_memory=none\nmodules.allow_foreign=false\n"; }
+    $ret "";
+}

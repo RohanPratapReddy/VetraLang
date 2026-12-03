@@ -1,0 +1,92 @@
+$lang: 6;
+# runtime.vtra : the part of the hosting API (docs/platform/vre/8 sections 7 to 9) that needs no virtual machine: the runtime handle over the launch
+# sequence, its facts, the host service table, the frozen capability set of an instance and the reload of live keys. Creating an instance, loading
+# and calling need the virtual machine and fail closed with VRE_E_NO_ENGINE.
+$import: ../layout/status;
+$import: ../layout/text;
+$import: ../layout/release;
+$import: ../config/layers;
+$import: ../config/documents;
+$import: ../config/reload;
+$import: ../policy/caps;
+$import: ../policy/documents;
+$import: ../policy/grants;
+$import: ../launcher/context;
+$import: ../launcher/commands;
+$import: ../../vlib/vndi/foundation;
+
+$struct: VreService { str id; uint64 arguments; uint64 results; str class; }
+$struct: VreRuntime { VreContext context; $list[VreService] services; bool frozen; bool live; }
+
+# host.arguments is ignored: the handle is built the way `vre info` is launched, with an explicit home when one is given
+$fn: vre_runtime_create(&mut VreRuntime rt, &VreHost host, str home) -> int64 {
+    $var: VreHost h;
+    h.environment <- host.environment; h.binary <- host.binary; h.system_home <- host.system_home; h.directory <- host.directory;
+    h.superuser <- host.superuser; h.cgroup_memory <- host.cgroup_memory;
+    $var: str arguments <- "info\n";
+    $if (home.len() > 0) {
+        $var: $list[uint8] a;
+        vre_put_text(&mut a, "info\n--runtime-home=");
+        vre_put_text(&mut a, home);
+        a.push(10);
+        arguments <- vndi_list_str(&a);
+    }
+    h.arguments <- arguments;
+    rt.frozen <- false;
+    rt.live <- false;
+    $var: int64 st <- vre_context_open(&mut rt.context, &h);
+    $if (st == VRE_OK) { rt.live <- true; }
+    $ret st;
+}
+
+$fn: vre_runtime_build_id(&VreRuntime rt) -> str {
+    $if (!rt.live) { $ret ""; }
+    $ret vndi_str_copy(rt.context.release.build_id);
+}
+
+$fn: vre_runtime_info(&mut VreRuntime rt, &mut $list[uint8] out) -> int64 {
+    $if (!rt.live) { $ret VRE_E_NOT_INSTALLED; }
+    $ret vre_command_info(&mut rt.context, out);
+}
+
+# host services live under the id prefix "host."; the table is frozen by the first instance
+$fn: vre_host_function_register(&mut VreRuntime rt, str id, uint64 arguments, uint64 results, str class) -> int64 {
+    $if (!rt.live || rt.frozen) { $ret VRE_E_INSTALL_CONFLICT; }
+    $if (!id.starts_with("host.") || id.len() < 6 || arguments > 32 || results > 1 || vre_cap_bit(class) == 0) { $ret VRE_E_BAD_FLAG; }
+    $var: uint64 i <- 0;
+    $while (i < rt.services.len()) { $if (rt.services[i].id == id) { $ret VRE_E_INSTALL_CONFLICT; } i <- i + 1; }
+    $var: VreService s;
+    s.id <- vndi_str_copy(id); s.arguments <- arguments; s.results <- results; s.class <- vndi_str_copy(class);
+    rt.services.push(s);
+    $ret VRE_OK;
+}
+
+# freezes the service table and the capability set an instance would receive, then fails: no arena can be created without the virtual machine
+$fn: vre_instance_create(&mut VreRuntime rt, &VreIdentity who, str sandbox, &mut VreGrantSet granted) -> int64 {
+    $if (!rt.live) { $ret VRE_E_NOT_INSTALLED; }
+    $var: $list[str] none;
+    $var: int64 st <- vre_grants_evaluate(&rt.context.grants, &rt.context.natives, who, sandbox, &none, &none, granted);
+    $if (st != VRE_OK) { $ret st; }
+    rt.frozen <- true;
+    $ret VRE_E_NO_ENGINE;
+}
+
+# a live key takes a restricting value into the command line layer; others are refused
+$fn: vre_runtime_reload(&mut VreRuntime rt, str key, str value) -> int64 {
+    $if (!rt.live) { $ret VRE_E_NOT_INSTALLED; }
+    $var: VreCfgHit hit;
+    $var: int64 st <- vre_cfg_get(&rt.context.cfg, key, false, &hit);
+    $if (st != VRE_OK) { $ret st; }
+    st <- vre_reload_apply(key, hit.value, value);
+    $if (st != VRE_OK) { $ret st; }
+    $var: $list[uint8] layer;
+    vre_put_text(&mut layer, rt.context.cfg.layer[6]);
+    vre_put_text(&mut layer, key);
+    layer.push(61);
+    vre_put_text(&mut layer, value);
+    layer.push(10);
+    rt.context.cfg.layer[6] <- vndi_list_str(&layer);
+    $ret VRE_OK;
+}
+
+$fn: vre_runtime_destroy(&mut VreRuntime rt) -> void { rt.live <- false; rt.frozen <- false; }

@@ -1,0 +1,45 @@
+$lang: 6;
+# report.vtra : what can be said about an installed tree against docs/platform/vre/9 section 1. Requirements one and two (the engine) and five and
+# eight (enforcement and library behaviour) need the virtual machine: they are reported as not checked, so no conformance level can be claimed. The
+# table rules, the tree and the manifest are checked.
+$import: ../layout/status;
+$import: ../library/shipped;
+$import: ../library/table;
+$import: ../library/loading;
+$import: ../profiles/membership;
+$import: ../profiles/closure;
+$import: ../integrity/release_check;
+
+$const: uint64 VRE_NOT_CHECKED <- 0;
+$const: uint64 VRE_HOLDS <- 1;
+$const: uint64 VRE_FAILS <- 2;
+
+# requirement[0] is unused; requirement[n] is requirement n of section 1
+$struct: VreConformance { Arr[uint64:9] requirement; uint64 level_claimed; bool any_level; }
+
+# the rules of the shipped table itself: resolved dependencies, the layer rule, no eager cycle, the profile columns, every profile closed
+$fn:"vre_table_faults"() -> uint64 {
+    $var: Arr[uint8:256] m;
+    $var: uint64 p <- 0;
+    $var: uint64 faults <- vre_mod_unresolved() + vre_mod_layer_violations() + vre_eager_cycle_members();
+    $while (p < 5) {
+        vre_profile_set(p, m[0:256]);
+        faults += vre_profile_matrix_diff(p, m[0:256]) + vre_profile_open_edges(m[0:256]);
+        p += 1;
+    }
+    $ret faults;
+}
+
+# a level may be claimed only when it and every level below hold; level zero is requirements one and two
+$fn: vre_conformance_of(int64 root, str trust, uint64 now, &mut VreConformance out) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 9) { out.requirement[i] <- VRE_NOT_CHECKED; i <- i + 1; }
+    out.any_level <- false;
+    out.level_claimed <- 0;
+    $var: VreCheck check;
+    $var: int64 st <- vre_release_verify(root, trust, false, now, 0, &mut check);
+    $if (check.tree.listed > 0 && check.tree.missing + check.tree.changed + check.tree.extra == 0 && check.build_id_ok) { out.requirement[6] <- VRE_HOLDS; }
+    $else { out.requirement[6] <- VRE_FAILS; }
+    $if (vre_table_faults() != 0 || !check.manifest_ok) { out.requirement[4] <- VRE_FAILS; }
+    $ret st;
+}

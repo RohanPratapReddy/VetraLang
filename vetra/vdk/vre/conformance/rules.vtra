@@ -1,0 +1,33 @@
+$lang: 6;
+# rules.vtra : the compatibility rules of docs/platform/vre/9 section 3 that the launcher rule set of modules/versions does not hold (module digests,
+# experimental names, library edition) and the classification of a change.
+$import: ../layout/text;
+
+# comma list of stem@digest against the runtime list of stem@digest; compatible lists further accepted stem@digest pairs. true when all are held
+$fn:"vre_digests_held"(str wanted, str runtime, str compatible) -> bool {
+    $var: uint64 k <- 0;
+    $var: str item <- "";
+    $while (k < vre_count_fields(wanted, 44)) {
+        item <- vre_field(wanted, k, 44);
+        $if (item.len > 0 && vre_list_has(runtime, item) == false && vre_list_has(compatible, item) == false) { $ret false; }
+        k += 1;
+    }
+    $ret true;
+}
+$fn:"vre_names_provided"(str recorded, str provided) -> bool {
+    $var: uint64 k <- 0;
+    $var: str item <- "";
+    $while (k < vre_count_fields(recorded, 44)) {
+        item <- vre_field(recorded, k, 44);
+        $if (item.len > 0 && vre_list_has(provided, item) == false) { $ret false; }
+        k += 1;
+    }
+    $ret true;
+}
+$fn:"vre_library_edition_runs"(uint64 library, uint64 runtime) -> bool { $ret runtime >= library; }
+# section 3.5: 1 breaking (needs a major version), 0 not breaking, 2 an unknown kind of change
+$fn:"vre_change_breaks"(str kind) -> uint64 {
+    $if (kind == "default_limit_tighter" || kind == "std_item_removed" || kind == "isa_revision_minimum_raised" || kind == "exit_code_meaning" || kind == "sandbox_ceiling_wider") { $ret 1; }
+    $if (kind == "std_module_added" || kind == "std_item_added" || kind == "capability_class_denied_added" || kind == "std_digest_changed_same_behavior") { $ret 0; }
+    $ret 2;
+}
