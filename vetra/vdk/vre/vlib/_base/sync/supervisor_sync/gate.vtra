@@ -1,0 +1,184 @@
+# supervisor_sync/gate.vtra : commit gates (std-ring0-synchronizers-library section 3). A word is the address of 8 naturally aligned bytes.
+# gate_cas_once_word never loops (wait-free, one attempt); gate_update_bounded_word retries at most min(budget, SSYNC_GATE_OPS_MAX) times and then
+# returns ERR_SSYNC_BOUND_EXCEEDED so the caller falls back to the asynchronous path. The update is data (kind, operand), pure by construction.
+# The double-word forms are the guarded wide cell at the end (no 128 bit instruction at this rung); the packed form (32 bit index, 32 bit generation) is provided.
+$import: ./errors;
+
+$const: int64 GATE_UPD_SET <- 0;
+$const: int64 GATE_UPD_ADD <- 1;
+$const: int64 GATE_UPD_OR <- 2;
+$const: int64 GATE_UPD_AND <- 3;
+$const: int64 GATE_UPD_XOR <- 4;
+$const: int64 GATE_UPD_MAX <- 5;
+$const: int64 GATE_UPD_MIN <- 6;
+
+# gate_cas_once_word(word, expected, desired, &observed) -> gate_outcome code (0 committed, 1 lost_race); -SSYNC_E_UNALIGNED as the status code when misaligned
+$fn:"gate_cas_once_word"(&uint8 word, uint64 expected, uint64 desired, &uint64 observed) -> int64 {
+    $if (((word as uint64) & 7) != 0) {
+        *observed <- 0;
+        $ret SSYNC_E_UNALIGNED;
+    }
+    $var: uint64 old <- atomic_compare_exchange_u64(word, expected, desired);
+    *observed <- old;
+    $if (old == expected) {
+        $ret gate_outcome::committed as int64;
+    }
+    $ret gate_outcome::lost_race as int64;
+}
+
+$fn:"gate_apply"(int64 kind, uint64 value, uint64 operand) -> uint64 {
+    $switch (kind) {
+        $case 1: { $ret value + operand; }
+        $case 2: { $ret value | operand; }
+        $case 3: { $ret value & operand; }
+        $case 4: { $ret value ^ operand; }
+        $case 5: { $if (operand > value) { $ret operand; } $ret value; }
+        $case 6: { $if (operand < value) { $ret operand; } $ret value; }
+        else: { $ret operand; }
+    }
+    $ret operand;
+}
+
+# gate_update_bounded_word(word, budget, kind, operand, &result) -> status; *result is the value that was published
+$fn:"gate_update_bounded_word"(&uint8 word, uint64 budget, int64 kind, uint64 operand, &uint64 result) -> int64 {
+    $var: uint64 tries <- 0;
+    $var: uint64 cur <- atomic_load_acquire_u64(word);
+    $var: uint64 want <- 0;
+    $var: uint64 old <- 0;
+    $if (((word as uint64) & 7) != 0) {
+        $ret SSYNC_E_UNALIGNED;
+    }
+    $if (budget > SSYNC_GATE_OPS_MAX) {
+        budget <- SSYNC_GATE_OPS_MAX;
+    }
+    $while (tries < budget) {
+        want <- gate_apply(kind, cur, operand);
+        old <- atomic_compare_exchange_u64(word, cur, want);
+        $if (old == cur) {
+            *result <- want;
+            $ret SSYNC_OK;
+        }
+        cur <- old;
+        tries <- tries + 1;
+    }
+    $ret SSYNC_E_BOUND;
+}
+
+# packed tagged index: the index in the low half, the generation in the high half
+$fn:"tagged_pack"(uint64 index, uint64 generation) -> uint64 {
+    $ret ((generation & 0xFFFFFFFF) <&s 32) | (index & 0xFFFFFFFF);
+}
+$fn:"tagged_index"(uint64 packed) -> uint64 { $ret packed & 0xFFFFFFFF; }
+$fn:"tagged_generation"(uint64 packed) -> uint64 { $ret packed >&s 32; }
+
+# tagged_index_cas_once(word, expected_packed, desired_index, &observed) -> gate_outcome code: committed (generation + 1 published),
+# stale_tag (index matched, generation did not) or lost_race
+$fn:"tagged_index_cas_once"(&uint8 word, uint64 expected, uint64 desired_index, &uint64 observed) -> int64 {
+    $var: uint64 want <- tagged_pack(desired_index, tagged_generation(expected) + 1);
+    $var: uint64 old <- atomic_compare_exchange_u64(word, expected, want);
+    *observed <- old;
+    $if (old == expected) {
+        $ret gate_outcome::committed as int64;
+    }
+    $if (tagged_index(old) == tagged_index(expected)) {
+        $ret gate_outcome::stale_tag as int64;
+    }
+    $ret gate_outcome::lost_race as int64;
+}
+
+# Wide (two word) cell. This rung has no 128 bit compare and swap instruction (compiler_requests.table, docs/std/language-feature-requests.md), so the cell is a
+# guarded record that is atomic for every thread that goes through these functions: guard word at 0 (even: idle, odd: one writer inside; each write section
+# adds 2 to it in total), low word at 8, high word at 16. The writer section is a few instructions and is entered with a bounded number of attempts
+# (GATE_RETRY_MAX * 4); a busy guard answers ERR_SSYNC_BOUND_EXCEEDED (retryable), nothing waits. A thread that dies inside the section leaves the cell busy.
+# expected, desired and observed are 16 byte buffers (low word first). gate_has_double_word() reports the hardware instruction only (false here).
+$const: uint64 WIDE_CELL_BYTES <- 24;
+
+$fn:"gate_has_double_word"() -> bool { $ret false; }
+$fn:"gate_wide_init"(&uint8 word, uint64 lo, uint64 hi) -> int64 {
+    $if (((word as uint64) & 7) != 0) { $ret SSYNC_E_UNALIGNED; }
+    atomic_store_u64(word + 8, lo);
+    atomic_store_u64(word + 16, hi);
+    atomic_store_u64(word, 0);
+    $ret SSYNC_OK;
+}
+$fn:"gate_wide_enter"(&uint8 word) -> int64 {
+    $var: uint64 tries <- 0;
+    $var: uint64 g <- 0;
+    $while (tries < GATE_RETRY_MAX * 4) {
+        g <- atomic_load_acquire_u64(word);
+        $if ((g & 1) == 0 && atomic_compare_exchange_u64(word, g, g + 1) == g) { $ret SSYNC_OK; }
+        cpu_pause();
+        tries <- tries + 1;
+    }
+    $ret SSYNC_E_BOUND;
+}
+$fn:"gate_wide_leave"(&uint8 word) {
+    atomic_fetch_add_u64(word, 1);
+    $ret;
+}
+# consistent snapshot of both words without entering the section (sequence validated, at most SEQ_RETRY_MAX attempts)
+$fn:"gate_wide_load"(&uint8 word, &uint64 lo, &uint64 hi) -> int64 {
+    $var: uint64 tries <- 0;
+    $var: uint64 g1 <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $if (((word as uint64) & 7) != 0) { $ret SSYNC_E_UNALIGNED; }
+    $while (tries < SEQ_RETRY_MAX) {
+        g1 <- atomic_load_acquire_u64(word);
+        $if ((g1 & 1) == 0) {
+            a <- atomic_load_u64(word + 8);
+            b <- atomic_load_u64(word + 16);
+            fence_load();
+            $if (atomic_load_u64(word) == g1) { *lo <- a; *hi <- b; $ret SSYNC_OK; }
+        }
+        cpu_pause();
+        tries <- tries + 1;
+    }
+    $ret SSYNC_E_BOUND;
+}
+# gate_cas_once_wide(word, expected, desired, observed) -> 0 committed, 1 lost_race, ERR_SSYNC_BOUND_EXCEEDED when the guard stayed busy, ERR_SSYNC_UNALIGNED
+$fn:"gate_cas_once_wide"(&uint8 word, &uint8 expected, &uint8 desired, &uint8 observed) -> int64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $var: int64 st <- 0;
+    $if (((word as uint64) & 7) != 0) { $ret SSYNC_E_UNALIGNED; }
+    st <- gate_wide_enter(word);
+    $if (st != SSYNC_OK) { $ret st; }
+    lo <- atomic_load_u64(word + 8);
+    hi <- atomic_load_u64(word + 16);
+    atomic_store_u64(observed, lo);
+    atomic_store_u64(observed + 8, hi);
+    $if (lo == atomic_load_u64(expected) && hi == atomic_load_u64(expected + 8)) {
+        atomic_store_u64(word + 8, atomic_load_u64(desired));
+        atomic_store_u64(word + 16, atomic_load_u64(desired + 8));
+        gate_wide_leave(word);
+        $ret gate_outcome::committed as int64;
+    }
+    gate_wide_leave(word);
+    $ret gate_outcome::lost_race as int64;
+}
+# tagged_cas_once(word, expected, desired_pointer, observed): the cell holds (pointer, generation); expected is a (pointer, generation) pair; a commit stores the desired pointer
+# with generation + 1. Outcomes as the packed form: 0 committed, 1 lost_race, 3 stale_tag (same pointer, other generation).
+$fn:"tagged_cas_once"(&uint8 word, &uint8 expected, uint64 desired_pointer, &uint8 observed) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 g <- 0;
+    $var: uint64 ep <- atomic_load_u64(expected);
+    $var: uint64 eg <- atomic_load_u64(expected + 8);
+    $var: int64 st <- 0;
+    $if (((word as uint64) & 7) != 0) { $ret SSYNC_E_UNALIGNED; }
+    st <- gate_wide_enter(word);
+    $if (st != SSYNC_OK) { $ret st; }
+    p <- atomic_load_u64(word + 8);
+    g <- atomic_load_u64(word + 16);
+    atomic_store_u64(observed, p);
+    atomic_store_u64(observed + 8, g);
+    $if (p == ep && g == eg) {
+        atomic_store_u64(word + 8, desired_pointer);
+        atomic_store_u64(word + 16, g + 1);
+        gate_wide_leave(word);
+        $ret gate_outcome::committed as int64;
+    }
+    gate_wide_leave(word);
+    $if (p == ep) { $ret gate_outcome::stale_tag as int64; }
+    $ret gate_outcome::lost_race as int64;
+}

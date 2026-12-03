@@ -1,0 +1,408 @@
+$lang: 6;
+# sync/base/primitives.vtra : locks, once cells, counting primitives, cancellation and the bounded ring (std-sync-library sections 3.1, 6, 7, 8.1).
+# Every state word is changed with the atomic intrinsics, so the primitives work between threads. Each operation has the non-blocking form (a status or a bool) and the
+# blocking form with a timeout in nanoseconds (0 = wait for ever) that sleeps in the kernel wait queue (futex.vtra) instead of burning the cpu:
+#   SpinLock_lock(l) spins SPIN_LIMIT times and answers ERR_SYNC_WAIT_TIMEOUT when the lock stayed held; SpinLock_lock_wait(l, timeout_ns) waits until it got the lock
+#   RwSpinLock_read_lock_wait / _write_lock_wait, TicketLock_lock_wait, SeqLock_write_exclusive (writers exclude each other), Once_call_once (other threads wait for the winner),
+#   CountingSemaphore_acquire(s, n, timeout_ns), CountDownLatch_wait(l, timeout_ns), Barrier_arrive_and_wait(b, timeout_ns, &index, &released)
+# Items of the ring are uint64 (a pointer fits).
+$import: ./enums;
+$import: ./orders;
+$import: ./futex;
+$import: ./stamped/atomics;
+
+$const: uint64 SPIN_LIMIT <- 1024;
+
+# ---- SpinLock, TicketLock, RwSpinLock ------------------------------------------------------------------------------------------------------
+$struct:SpinLock { bool locked; }
+$fn:"SpinLock_new"() -> SpinLock { $var: SpinLock l; l.locked <- false; $ret l; }
+$fn:"SpinLock_try_lock"(&SpinLock l) -> bool {
+    $ret atomic_exchange_u8(l as &uint8, 1) == 0;
+}
+# SpinLock_lock(l) -> 0, or ERR_SYNC_WAIT_TIMEOUT after SPIN_LIMIT attempts
+$fn:"SpinLock_lock"(&SpinLock l) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < SPIN_LIMIT) {
+        $if (atomic_load_u8(l as &uint8) == 0 && SpinLock_try_lock(l)) { $ret SYNC_OK; }
+        spin_loop_hint();
+        i += 1;
+    }
+    $ret SYNC_E_WAIT_TIMEOUT;
+}
+# SpinLock_lock_wait(l, timeout_ns) -> 0 once the lock is held, ERR_SYNC_WAIT_TIMEOUT when the timeout ran out (0 = no timeout); yields the cpu between spin rounds
+$fn:"SpinLock_lock_wait"(&SpinLock l, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $loop {
+        $if (SpinLock_lock(l) == SYNC_OK) { $ret SYNC_OK; }
+        $if (sync_expired(deadline)) { $ret SYNC_E_WAIT_TIMEOUT; }
+        sync_yield();
+    }
+    $ret SYNC_E_WAIT_TIMEOUT;
+}
+$fn:"SpinLock_unlock"(&SpinLock l) -> int64 {
+    $if (atomic_exchange_u8(l as &uint8, 0) == 0) { $ret SYNC_E_NOT_OWNED; }
+    $ret SYNC_OK;
+}
+
+# TicketLock: next_ticket at offset 0, now_serving at offset 4 (32 bit words)
+$struct:TicketLock { uint32 next_ticket; uint32 now_serving; }
+$fn:"TicketLock_new"() -> TicketLock { $var: TicketLock l; l.next_ticket <- 0; l.now_serving <- 0; $ret l; }
+# TicketLock_try_lock(l, ticket) -> true when the lock was free; the ticket is returned through *ticket
+$fn:"TicketLock_try_lock"(&TicketLock l, &uint64 ticket) -> bool {
+    $var: uint64 serving <- atomic_load_u32((l as &uint8) + 4);
+    $if (atomic_compare_exchange_u32(l as &uint8, serving, (serving + 1) & 0xFFFFFFFF) != serving) { $ret false; }
+    *ticket <- serving;
+    $ret true;
+}
+# TicketLock_take(l) -> the ticket; TicketLock_is_turn(l, ticket) -> whether it is that ticket's turn; FIFO order
+$fn:"TicketLock_take"(&TicketLock l) -> uint64 { $ret atomic_fetch_add_u32(l as &uint8, 1); }
+$fn:"TicketLock_is_turn"(&TicketLock l, uint64 ticket) -> bool { $ret atomic_load_u32((l as &uint8) + 4) == (ticket & 0xFFFFFFFF); }
+# TicketLock_lock_wait(l) -> the ticket once it is this thread's turn (first come, first served), the caller passes it to nothing: unlock serves the next
+$fn:"TicketLock_lock_wait"(&TicketLock l) -> uint64 {
+    $var: uint64 t <- TicketLock_take(l);
+    $var: uint64 spins <- 0;
+    $while (!TicketLock_is_turn(l, t)) {
+        spin_loop_hint();
+        spins += 1;
+        $if (spins >= SPIN_LIMIT) { sync_yield(); spins <- 0; }
+    }
+    $ret t;
+}
+$fn:"TicketLock_unlock"(&TicketLock l) -> int64 {
+    $if (atomic_load_u32((l as &uint8) + 4) == atomic_load_u32(l as &uint8)) { $ret SYNC_E_NOT_OWNED; }
+    atomic_fetch_add_u32((l as &uint8) + 4, 1);
+    $ret SYNC_OK;
+}
+
+# state: bit 31 writer, bit 30 writer waiting, bits 0..29 reader count
+$struct:RwSpinLock { uint32 state; }
+$fn:"RwSpinLock_new"() -> RwSpinLock { $var: RwSpinLock l; l.state <- 0; $ret l; }
+$fn:"RwSpinLock_try_read"(&RwSpinLock l) -> bool {
+    $var: uint64 s <- atomic_load_u32(l as &uint8);
+    $while ((s & 0xC0000000) == 0) {
+        $if (atomic_compare_exchange_u32(l as &uint8, s, s + 1) == s) { $ret true; }
+        s <- atomic_load_u32(l as &uint8);
+    }
+    $ret false;
+}
+$fn:"RwSpinLock_try_write"(&RwSpinLock l) -> bool {
+    $var: uint64 s <- atomic_load_u32(l as &uint8);
+    $if ((s & 0x80000000) != 0 || (s & 0x3FFFFFFF) != 0) { $ret false; }
+    # the writer-waiting bit may be set by an earlier failed writer: it is kept out of the exchange and cleared by taking the lock
+    $ret atomic_compare_exchange_u32(l as &uint8, s, 0x80000000) == s;
+}
+$fn:"RwSpinLock_read_unlock"(&RwSpinLock l) -> int64 {
+    $var: uint64 s <- atomic_load_u32(l as &uint8);
+    $while ((s & 0x3FFFFFFF) != 0) {
+        $if (atomic_compare_exchange_u32(l as &uint8, s, s - 1) == s) { $ret SYNC_OK; }
+        s <- atomic_load_u32(l as &uint8);
+    }
+    $ret SYNC_E_NOT_OWNED;
+}
+$fn:"RwSpinLock_write_unlock"(&RwSpinLock l) -> int64 {
+    $var: uint64 s <- atomic_load_u32(l as &uint8);
+    $while ((s & 0x80000000) != 0) {
+        $if (atomic_compare_exchange_u32(l as &uint8, s, s & 0x40000000) == s) { $ret SYNC_OK; }
+        s <- atomic_load_u32(l as &uint8);
+    }
+    $ret SYNC_E_NOT_OWNED;
+}
+$fn:"RwSpinLock_readers"(&RwSpinLock l) -> uint64 { $ret atomic_load_u32(l as &uint8) & 0x3FFFFFFF; }
+# the blocking forms; a waiting writer raises bit 30 so that new readers queue behind it (no writer starvation)
+$fn:"RwSpinLock_read_lock_wait"(&RwSpinLock l, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $loop {
+        $if (RwSpinLock_try_read(l)) { $ret SYNC_OK; }
+        $if (sync_expired(deadline)) { $ret SYNC_E_WAIT_TIMEOUT; }
+        sync_yield();
+    }
+    $ret SYNC_E_WAIT_TIMEOUT;
+}
+$fn:"RwSpinLock_write_lock_wait"(&RwSpinLock l, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $loop {
+        $if (RwSpinLock_try_write(l)) { $ret SYNC_OK; }
+        atomic_fetch_or_u32(l as &uint8, 0x40000000);
+        $if (sync_expired(deadline)) {
+            $ret SYNC_E_WAIT_TIMEOUT;
+        }
+        sync_yield();
+    }
+    $ret SYNC_E_WAIT_TIMEOUT;
+}
+
+# ---- SeqLock: version odd while a writer is active ------------------------------------------------------------------------------------------
+$struct:SeqLock { uint64 seq_version; uint64 data_slot; }
+$fn:"SeqLock_new"(uint64 initial) -> SeqLock { $var: SeqLock s; s.seq_version <- 0; s.data_slot <- initial; $ret s; }
+# write_begin makes the version odd; a second writer waits until the first one ended (the version is even again), so writers exclude each other
+$fn:"SeqLock_write_begin"(&SeqLock s) {
+    $var: uint64 v <- 0;
+    $loop {
+        v <- atomic_load_u64(s as &uint8);
+        $if ((v & 1) == 0 && atomic_compare_exchange_u64(s as &uint8, v, v + 1) == v) { $break; }
+        spin_loop_hint();
+    }
+    $ret;
+}
+$fn:"SeqLock_write_end"(&SeqLock s) { atomic_fetch_add_u64(s as &uint8, 1); $ret; }
+$fn:"SeqLock_write_exclusive"(&SeqLock s, uint64 v) {
+    SeqLock_write_begin(s);
+    atomic_store_u64((s as &uint8) + 8, v);
+    SeqLock_write_end(s);
+    $ret;
+}
+# SeqLock_try_read(s, max_retries, out) -> 0, or ERR_SYNC_WAIT_TIMEOUT when a writer stays active for max_retries attempts
+$fn:"SeqLock_try_read"(&SeqLock s, uint32 max_retries, &uint64 out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 v1 <- 0;
+    $var: uint64 d <- 0;
+    $while (i <= (max_retries as uint64)) {
+        v1 <- atomic_load_acquire_u64(s as &uint8);
+        $if ((v1 & 1) == 0) {
+            d <- atomic_load_u64((s as &uint8) + 8);
+            fence_load();
+            $if (atomic_load_u64(s as &uint8) == v1) { *out <- d; $ret SYNC_OK; }
+        }
+        spin_loop_hint();
+        i += 1;
+    }
+    $ret SYNC_E_WAIT_TIMEOUT;
+}
+
+# ---- Once: 0 uninit, 1 running, 2 done, 3 poisoned; owner is the thread id of the running initialiser --------------------------------------
+$struct:Once { uint32 state; uint32 owner; }
+$fn:"Once_new"() -> Once { $var: Once o; o.state <- 0; o.owner <- 0; $ret o; }
+# Once_begin(o) -> 0 the caller won and runs the initialiser, 1 already done, ERR_SYNC_ONCE_REENTRANT while the caller itself is running it, ERR_SYNC_POISONED after a failure;
+# a thread that finds another thread running the initialiser sleeps until it finished and then answers 1 or ERR_SYNC_POISONED
+$fn:"Once_begin"(&Once o) -> int64 {
+    $var: uint64 s <- 0;
+    $var: uint64 me <- sync_gettid();
+    $loop {
+        s <- atomic_load_acquire_u32(o as &uint8);
+        $if (s == 2) { $ret 1; }
+        $if (s == 3) { $ret SYNC_E_POISONED; }
+        $if (s == 0) {
+            $if (atomic_compare_exchange_u32(o as &uint8, 0, 1) == 0) {
+                atomic_store_u32((o as &uint8) + 4, me);
+                $ret 0;
+            }
+        } $else {
+            $if (atomic_load_u32((o as &uint8) + 4) == me) { $ret SYNC_E_ONCE_REENTRANT; }
+            sync_futex_wait(o as &uint8, 1, 0);
+        }
+    }
+    $ret SYNC_E_POISONED;
+}
+$fn:"Once_finish"(&Once o, bool ok) {
+    atomic_store_u32((o as &uint8) + 4, 0);
+    $if (ok) { atomic_store_u32(o as &uint8, 2); } $else { atomic_store_u32(o as &uint8, 3); }
+    sync_futex_wake(o as &uint8, 0x7FFFFFFF);
+    $ret;
+}
+$fn:"Once_is_completed"(&Once o) -> bool { $ret atomic_load_acquire_u32(o as &uint8) == 2; }
+$fn:"Once_call_once"(&Once o, $fn() -> bool init) -> int64 {
+    $var: int64 st <- Once_begin(o);
+    $if (st != 0) { $if (st == 1) { $ret SYNC_OK; } $ret st; }
+    Once_finish(o, init());
+    $if (atomic_load_u32(o as &uint8) == 3) { $ret SYNC_E_POISONED; }
+    $ret SYNC_OK;
+}
+
+# ---- CountingSemaphore, CountDownLatch, barrier -------------------------------------------------------------------------------------------
+$struct:CountingSemaphore { uint64 permits; uint64 max_permits; }
+$fn:"CountingSemaphore_new"(uint64 initial, uint64 max_permits, &CountingSemaphore out) -> int64 {
+    $if (initial > max_permits) { $ret SYNC_E_SEM_OVERFLOW; }
+    out.permits <- initial;
+    out.max_permits <- max_permits;
+    $ret SYNC_OK;
+}
+$fn:"CountingSemaphore_try_acquire"(&CountingSemaphore s, uint64 n) -> bool {
+    $var: uint64 p <- atomic_load_u64(s as &uint8);
+    $while (n <= p) {
+        $if (atomic_compare_exchange_u64(s as &uint8, p, p - n) == p) { $ret true; }
+        p <- atomic_load_u64(s as &uint8);
+    }
+    $ret false;
+}
+$fn:"CountingSemaphore_release"(&CountingSemaphore s, uint64 n) -> int64 {
+    $var: uint64 p <- atomic_load_u64(s as &uint8);
+    $while (n <= s.max_permits - p) {
+        $if (atomic_compare_exchange_u64(s as &uint8, p, p + n) == p) {
+            sync_futex_wake(s as &uint8, 0x7FFFFFFF);
+            $ret SYNC_OK;
+        }
+        p <- atomic_load_u64(s as &uint8);
+    }
+    $ret SYNC_E_SEM_OVERFLOW;
+}
+# CountingSemaphore_acquire(s, n, timeout_ns) -> 0 once n permits were taken, ERR_SYNC_WAIT_TIMEOUT when the timeout (0 = none) ran out, ERR_SYNC_SEMAPHORE_OVERFLOW when n exceeds the maximum (never satisfiable)
+$fn:"CountingSemaphore_acquire"(&CountingSemaphore s, uint64 n, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: uint64 p <- 0;
+    $if (n > s.max_permits) { $ret SYNC_E_SEM_OVERFLOW; }
+    $loop {
+        $if (CountingSemaphore_try_acquire(s, n)) { $ret SYNC_OK; }
+        p <- atomic_load_u64(s as &uint8);
+        $if (sync_expired(deadline)) { $ret SYNC_E_WAIT_TIMEOUT; }
+        $if (p < n) { sync_futex_wait(s as &uint8, p & 0xFFFFFFFF, sync_remaining_ns(deadline)); }
+    }
+    $ret SYNC_E_WAIT_TIMEOUT;
+}
+$fn:"CountingSemaphore_available"(&CountingSemaphore s) -> uint64 { $ret atomic_load_u64(s as &uint8); }
+$fn:"CountingSemaphore_drain"(&CountingSemaphore s) -> uint64 { $ret atomic_exchange_u64(s as &uint8, 0); }
+
+$struct:CountDownLatch { uint64 count; }
+$fn:"CountDownLatch_new"(uint64 count) -> CountDownLatch { $var: CountDownLatch l; l.count <- count; $ret l; }
+$fn:"CountDownLatch_count_down"(&CountDownLatch l) {
+    $var: uint64 c <- atomic_load_u64(l as &uint8);
+    $while (c > 0) {
+        $if (atomic_compare_exchange_u64(l as &uint8, c, c - 1) == c) {
+            $if (c == 1) { sync_futex_wake(l as &uint8, 0x7FFFFFFF); }
+            $ret;
+        }
+        c <- atomic_load_u64(l as &uint8);
+    }
+    $ret;
+}
+$fn:"CountDownLatch_is_open"(&CountDownLatch l) -> bool { $ret atomic_load_acquire_u64(l as &uint8) == 0; }
+# CountDownLatch_wait(l, timeout_ns) -> 0 when the count reached zero, ERR_SYNC_WAIT_TIMEOUT otherwise
+$fn:"CountDownLatch_wait"(&CountDownLatch l, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: uint64 c <- 0;
+    $loop {
+        c <- atomic_load_acquire_u64(l as &uint8);
+        $if (c == 0) { $ret SYNC_OK; }
+        $if (sync_expired(deadline)) { $ret SYNC_E_WAIT_TIMEOUT; }
+        sync_futex_wait(l as &uint8, c & 0xFFFFFFFF, sync_remaining_ns(deadline));
+    }
+    $ret SYNC_E_WAIT_TIMEOUT;
+}
+
+$struct:Barrier { uint64 parties; uint64 arrived; uint64 generation; bool broken; }
+$fn:"Barrier_new"(uint64 parties, &Barrier out) -> int64 {
+    $if (parties == 0) { $ret SYNC_E_PARTY_COUNT; }
+    out.parties <- parties; out.arrived <- 0; out.generation <- 0; out.broken <- false;
+    $ret SYNC_OK;
+}
+# Barrier_arrive(b, index, released) -> status: *index is the arrival number (0 first), *released 1 for the last arriver which opens the generation
+$fn:"Barrier_arrive"(&Barrier b, &uint64 index, &uint64 released) -> int64 {
+    $var: uint64 idx <- 0;
+    $if (atomic_load_u8((b as &uint8) + 24) != 0) { $ret SYNC_E_BROKEN_BARRIER; }
+    idx <- atomic_fetch_add_u64((b as &uint8) + 8, 1);
+    *index <- idx;
+    *released <- 0;
+    $if (idx + 1 == atomic_load_u64(b as &uint8)) {
+        # the last arriver: the count starts over before the generation moves, so the next round never sees the old count
+        atomic_store_u64((b as &uint8) + 8, 0);
+        atomic_fetch_add_u64((b as &uint8) + 16, 1);
+        sync_futex_wake((b as &uint8) + 16, 0x7FFFFFFF);
+        *released <- 1;
+    }
+    $ret SYNC_OK;
+}
+# Barrier_arrive_and_wait(b, timeout_ns, index, released) -> status: arrives and sleeps until the last party of the generation arrived (ERR_SYNC_WAIT_TIMEOUT, ERR_SYNC_BROKEN_BARRIER after a reset)
+$fn:"Barrier_arrive_and_wait"(&Barrier b, uint64 timeout_ns, &uint64 index, &uint64 released) -> int64 {
+    $var: uint64 gen <- atomic_load_acquire_u64((b as &uint8) + 16);
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: int64 st <- Barrier_arrive(b, index, released);
+    $if (st != SYNC_OK) { $ret st; }
+    $if (*released == 1) { $ret SYNC_OK; }
+    $loop {
+        $if (atomic_load_u8((b as &uint8) + 24) != 0) { $ret SYNC_E_BROKEN_BARRIER; }
+        $if (atomic_load_acquire_u64((b as &uint8) + 16) != gen) { $ret SYNC_OK; }
+        $if (sync_expired(deadline)) { $ret SYNC_E_WAIT_TIMEOUT; }
+        sync_futex_wait((b as &uint8) + 16, gen & 0xFFFFFFFF, sync_remaining_ns(deadline));
+    }
+    $ret SYNC_OK;
+}
+$fn:"Barrier_arrive_and_drop"(&Barrier b) -> int64 {
+    $var: uint64 p <- atomic_load_u64(b as &uint8);
+    $while (p > 1) {
+        $if (atomic_compare_exchange_u64(b as &uint8, p, p - 1) == p) { $ret SYNC_OK; }
+        p <- atomic_load_u64(b as &uint8);
+    }
+    $ret SYNC_E_PARTY_COUNT;
+}
+$fn:"Barrier_reset"(&Barrier b) {
+    atomic_store_u8((b as &uint8) + 24, 1);
+    atomic_store_u64((b as &uint8) + 8, 0);
+    sync_futex_wake((b as &uint8) + 16, 0x7FFFFFFF);
+    $ret;
+}
+
+# ---- cancellation ------------------------------------------------------------------------------------------------------------------------
+$struct:CancelState { bool cancelled; &CancelState parent; }
+$fn:"CancelSource_new"(&CancelState s) { s.cancelled <- false; s.parent <- 0; $ret; }
+$fn:"CancelSource_cancel"(&CancelState s) { atomic_store_u8(s as &uint8, 1); $ret; }
+$fn:"CancelToken_child"(&CancelState parent, &CancelState child) { child.cancelled <- false; child.parent <- parent; $ret; }
+$fn:"CancelToken_is_cancelled"(&CancelState s) -> bool {
+    $var: &CancelState c <- s;
+    $while (c != 0) { $if (atomic_load_acquire_u8(c as &uint8) != 0) { $ret true; } c <- c.parent; }
+    $ret false;
+}
+$fn:"CancelToken_throw_if_cancelled"(&CancelState s) -> int64 {
+    $if (CancelToken_is_cancelled(s)) { $ret SYNC_E_CANCELLED; }
+    $ret SYNC_OK;
+}
+
+# ---- MpmcRingBuffer (Vyukov sequence stamps) over uint64 items --------------------------------------------------------------------------
+$struct:MpmcRing { &uint8 slots; uint64 capacity; uint64 mask; uint64 head; uint64 tail; }
+# MpmcRing_init(r, storage, requested_capacity) -> status: capacity rounds up to a power of two >= 2 (ERR_SYNC_CAPACITY above 2^31); storage needs 16 * capacity bytes
+$fn:"MpmcRing_capacity_for"(uint64 requested) -> uint64 {
+    $var: uint64 c <- 2;
+    $while (c < requested && c <= 0x80000000) { c <- c * 2; }
+    $ret c;
+}
+$fn:"MpmcRing_init"(&MpmcRing r, &uint8 storage, uint64 requested) -> int64 {
+    $var: uint64 i <- 0;
+    $if (requested == 0 || requested > 0x80000000) { $ret SYNC_E_CAPACITY; }
+    r.capacity <- MpmcRing_capacity_for(requested);
+    r.mask <- r.capacity - 1;
+    r.slots <- storage;
+    r.head <- 0; r.tail <- 0;
+    $while (i < r.capacity) { *((storage + i * 16) as &uint64) <- i; i += 1; }
+    $ret SYNC_OK;
+}
+# push: claim the tail position with a compare-exchange once the cell stamp equals it (the cell is free), write the item, then publish the stamp tail + 1
+$fn:"MpmcRing_push"(&MpmcRing r, uint64 item) -> bool {
+    $var: uint64 pos <- 0;
+    $var: uint64 seq <- 0;
+    $var: &uint8 cell <- 0;
+    pos <- atomic_load_u64((r as &uint8) + 32);
+    $loop {
+        cell <- r.slots + (pos & r.mask) * 16;
+        seq <- atomic_load_acquire_u64(cell);
+        $if (seq == pos) {
+            $if (atomic_compare_exchange_u64((r as &uint8) + 32, pos, pos + 1) == pos) { $break; }
+            pos <- atomic_load_u64((r as &uint8) + 32);
+        } $else {
+            $if (seq < pos) { $ret false; }
+            pos <- atomic_load_u64((r as &uint8) + 32);
+        }
+    }
+    atomic_store_u64(cell + 8, item);
+    atomic_store_release_u64(cell, pos + 1);
+    $ret true;
+}
+$fn:"MpmcRing_pop"(&MpmcRing r, &uint64 out) -> bool {
+    $var: uint64 pos <- 0;
+    $var: uint64 seq <- 0;
+    $var: &uint8 cell <- 0;
+    pos <- atomic_load_u64((r as &uint8) + 24);
+    $loop {
+        cell <- r.slots + (pos & r.mask) * 16;
+        seq <- atomic_load_acquire_u64(cell);
+        $if (seq == pos + 1) {
+            $if (atomic_compare_exchange_u64((r as &uint8) + 24, pos, pos + 1) == pos) { $break; }
+            pos <- atomic_load_u64((r as &uint8) + 24);
+        } $else {
+            $if (seq < pos + 1) { $ret false; }
+            pos <- atomic_load_u64((r as &uint8) + 24);
+        }
+    }
+    *out <- atomic_load_u64(cell + 8);
+    atomic_store_release_u64(cell, pos + r.capacity);
+    $ret true;
+}
+$fn:"MpmcRing_len"(&MpmcRing r) -> uint64 { $ret atomic_load_u64((r as &uint8) + 32) - atomic_load_u64((r as &uint8) + 24); }
+$fn:"MpmcRing_is_empty"(&MpmcRing r) -> bool { $ret MpmcRing_len(r) == 0; }

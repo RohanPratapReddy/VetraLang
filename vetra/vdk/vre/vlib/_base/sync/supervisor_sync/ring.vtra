@@ -1,0 +1,222 @@
+# supervisor_sync/ring.vtra : bounded MPMC ring (Vyukov cell sequence protocol), SPSC ring, mailbox, inbox stack and the packed tagged stack
+# (std-ring0-synchronizers-library section 5). Rings live in caller given storage, 64 byte aligned, no allocation.
+# ring layout (both rings): enqueue position at 0, dequeue position at 64, mask at 128, cells from 192.
+# bounded ring cell: { uint64 seq; uint64 data } (16 bytes); spsc cell: one 8 byte word.
+$import: ./errors;
+$import: ./gate;
+
+$const: uint64 RING_HEADER <- 192;
+
+$fn:"ring_is_power_of_two"(uint64 n) -> bool { $ret n >= 2 && (n & (n - 1)) == 0; }
+$fn:"bounded_ring_bytes"(uint64 capacity) -> uint64 { $ret RING_HEADER + capacity * 16; }
+$fn:"spsc_ring_bytes"(uint64 capacity) -> uint64 { $ret RING_HEADER + capacity * 8; }
+
+# bounded_ring_new(storage, capacity) -> status (ERR_SSYNC_UNALIGNED when the storage is not 64 aligned or the capacity is not a power of two >= 2)
+$fn:"bounded_ring_new"(&uint8 ring, uint64 capacity) -> int64 {
+    $var: uint64 i <- 0;
+    $if (((ring as uint64) & 63) != 0 || !ring_is_power_of_two(capacity)) {
+        $ret SSYNC_E_UNALIGNED;
+    }
+    atomic_store_u64(ring, 0);
+    atomic_store_u64(ring + 64, 0);
+    atomic_store_u64(ring + 128, capacity - 1);
+    $while (i < capacity) {
+        atomic_store_u64(ring + RING_HEADER + i * 16, i);
+        i <- i + 1;
+    }
+    $ret SSYNC_OK;
+}
+
+# bounded_ring_try_push -> ring_status code: ok, ring_full, bound_exceeded (at most RING_RETRY_MAX claim attempts)
+$fn:"bounded_ring_try_push"(&uint8 ring, uint64 value) -> int64 {
+    $var: uint64 mask <- atomic_load_relaxed_u64(ring + 128);
+    $var: uint64 pos <- atomic_load_relaxed_u64(ring);
+    $var: uint64 tries <- 0;
+    $var: &uint8 cell <- ring;
+    $var: uint64 seq <- 0;
+    $var: int64 dif <- 0;
+    $var: uint64 old <- 0;
+    $while (tries < RING_RETRY_MAX) {
+        cell <- ring + RING_HEADER + (pos & mask) * 16;
+        seq <- atomic_load_acquire_u64(cell);
+        dif <- (seq - pos) as int64;
+        $if (dif == 0) {
+            old <- atomic_compare_exchange_u64(ring, pos, pos + 1);
+            $if (old == pos) {
+                atomic_store_relaxed_u64(cell + 8, value);
+                atomic_store_release_u64(cell, pos + 1);
+                $ret ring_status::ok as int64;
+            }
+            pos <- old;
+        } $else {
+            $if (dif < 0) {
+                $ret ring_status::ring_full as int64;
+            }
+            pos <- atomic_load_relaxed_u64(ring);
+        }
+        tries <- tries + 1;
+    }
+    $ret ring_status::bound_exceeded as int64;
+}
+
+# bounded_ring_try_pop(ring, &value) -> ring_status code: ok, ring_empty, slot_not_ready (a producer claimed the cell and has not published), bound_exceeded
+$fn:"bounded_ring_try_pop"(&uint8 ring, &uint64 value) -> int64 {
+    $var: uint64 mask <- atomic_load_relaxed_u64(ring + 128);
+    $var: uint64 pos <- atomic_load_relaxed_u64(ring + 64);
+    $var: uint64 tries <- 0;
+    $var: &uint8 cell <- ring;
+    $var: uint64 seq <- 0;
+    $var: int64 dif <- 0;
+    $var: uint64 old <- 0;
+    $while (tries < RING_RETRY_MAX) {
+        cell <- ring + RING_HEADER + (pos & mask) * 16;
+        seq <- atomic_load_acquire_u64(cell);
+        dif <- (seq - (pos + 1)) as int64;
+        $if (dif == 0) {
+            old <- atomic_compare_exchange_u64(ring + 64, pos, pos + 1);
+            $if (old == pos) {
+                *value <- atomic_load_relaxed_u64(cell + 8);
+                atomic_store_release_u64(cell, pos + mask + 1);
+                $ret ring_status::ok as int64;
+            }
+            pos <- old;
+        } $else {
+            $if (dif < 0) {
+                $if (atomic_load_acquire_u64(ring) != pos) {
+                    $ret ring_status::slot_not_ready as int64;
+                }
+                $ret ring_status::ring_empty as int64;
+            }
+            pos <- atomic_load_relaxed_u64(ring + 64);
+        }
+        tries <- tries + 1;
+    }
+    $ret ring_status::bound_exceeded as int64;
+}
+
+$fn:"bounded_ring_depth_hint"(&uint8 ring) -> uint64 {
+    $var: uint64 head <- atomic_load_u64(ring + 64);
+    $var: uint64 tail <- atomic_load_u64(ring);
+    $if (tail < head) {
+        $ret 0;
+    }
+    $ret tail - head;
+}
+
+# ---- SPSC ring: one producer, one consumer, wait-free; head (consumer) at 0, tail (producer) at 64 ----
+$fn:"spsc_ring_new"(&uint8 ring, uint64 capacity) -> int64 {
+    $if (((ring as uint64) & 63) != 0 || !ring_is_power_of_two(capacity)) {
+        $ret SSYNC_E_UNALIGNED;
+    }
+    atomic_store_u64(ring, 0);
+    atomic_store_u64(ring + 64, 0);
+    atomic_store_u64(ring + 128, capacity - 1);
+    $ret SSYNC_OK;
+}
+$fn:"spsc_ring_push"(&uint8 ring, uint64 value) -> int64 {
+    $var: uint64 mask <- atomic_load_relaxed_u64(ring + 128);
+    $var: uint64 tail <- atomic_load_relaxed_u64(ring + 64);
+    $var: uint64 head <- atomic_load_acquire_u64(ring);
+    $if (tail - head > mask) {
+        $ret ring_status::ring_full as int64;
+    }
+    atomic_store_relaxed_u64(ring + RING_HEADER + (tail & mask) * 8, value);
+    atomic_store_release_u64(ring + 64, tail + 1);
+    $ret ring_status::ok as int64;
+}
+$fn:"spsc_ring_pop"(&uint8 ring, &uint64 value) -> int64 {
+    $var: uint64 mask <- atomic_load_relaxed_u64(ring + 128);
+    $var: uint64 head <- atomic_load_relaxed_u64(ring);
+    $var: uint64 tail <- atomic_load_acquire_u64(ring + 64);
+    $if (head == tail) {
+        $ret ring_status::ring_empty as int64;
+    }
+    *value <- atomic_load_relaxed_u64(ring + RING_HEADER + (head & mask) * 8);
+    atomic_store_release_u64(ring, head + 1);
+    $ret ring_status::ok as int64;
+}
+
+# ---- mailbox: one word, 0 means empty (a message is a non-zero word, typically a pointer to an immutable staged object) ----
+# mailbox_post: one CAS(0 -> message); ERR_SSYNC_RING_FULL when occupied (and for the reserved message 0): the sender falls back to the async path
+$fn:"mailbox_post"(&uint8 slot, uint64 message) -> int64 {
+    $if (message == 0) {
+        $ret SSYNC_E_RING_FULL;
+    }
+    $if (atomic_compare_exchange_u64(slot, 0, message) != 0) {
+        $ret SSYNC_E_RING_FULL;
+    }
+    $ret SSYNC_OK;
+}
+# mailbox_take: one exchange; 0 means nothing was there
+$fn:"mailbox_take"(&uint8 slot) -> uint64 { $ret atomic_exchange_u64(slot, 0); }
+
+# ---- inbox stack: many producers push, one consumer detaches everything; a node is an address whose first word is the next link ----
+$fn:"inbox_push"(&uint8 head, &uint8 node) -> int64 {
+    $var: uint64 tries <- 0;
+    $var: uint64 cur <- atomic_load_relaxed_u64(head);
+    $var: uint64 old <- 0;
+    $while (tries < GATE_RETRY_MAX) {
+        atomic_store_relaxed_u64(node, cur);
+        old <- atomic_compare_exchange_u64(head, cur, node as uint64);
+        $if (old == cur) {
+            $ret SSYNC_OK;
+        }
+        cur <- old;
+        tries <- tries + 1;
+    }
+    $ret SSYNC_E_BOUND;
+}
+# inbox_take_all: wait-free, returns the address of the newest node (0 when empty); the consumer reverses the list privately with inbox_reverse
+$fn:"inbox_take_all"(&uint8 head) -> uint64 { $ret atomic_exchange_u64(head, 0); }
+$fn:"inbox_reverse"(uint64 list) -> uint64 {
+    $var: uint64 prev <- 0;
+    $var: uint64 next <- 0;
+    $while (list != 0) {
+        next <- load_i64(list as &uint8) as uint64;
+        store_i64(list as &uint8, prev as int64);
+        prev <- list;
+        list <- next;
+    }
+    $ret prev;
+}
+
+# ---- tagged stack over a node table (packed index and generation, the 64 bit form of the double-word stack) ----
+# head word: packed {index, generation}; node i is at table + i * stride (stride >= 8) with its next index as a 4 byte word at the node start.
+$const: uint64 TSTACK_NIL <- 0xFFFFFFFF;
+$fn:"tagged_stack_new"(&uint8 head) { atomic_store_u64(head, tagged_pack(TSTACK_NIL, 0)); $ret; }
+$fn:"tagged_stack_push"(&uint8 head, &uint8 table, uint64 stride, uint64 index) -> int64 {
+    $var: uint64 tries <- 0;
+    $var: uint64 cur <- atomic_load_acquire_u64(head);
+    $var: uint64 old <- 0;
+    $while (tries < GATE_RETRY_MAX) {
+        atomic_store_u32(table + index * stride, tagged_index(cur));
+        old <- atomic_compare_exchange_u64(head, cur, tagged_pack(index, tagged_generation(cur) + 1));
+        $if (old == cur) {
+            $ret SSYNC_OK;
+        }
+        cur <- old;
+        tries <- tries + 1;
+    }
+    $ret SSYNC_E_BOUND;
+}
+# tagged_stack_pop -> status: 0 and *index, ERR_SSYNC_RING_EMPTY, or ERR_SSYNC_BOUND_EXCEEDED. Nodes must be type stable memory.
+$fn:"tagged_stack_pop"(&uint8 head, &uint8 table, uint64 stride, &uint64 index) -> int64 {
+    $var: uint64 tries <- 0;
+    $var: uint64 cur <- atomic_load_acquire_u64(head);
+    $var: uint64 old <- 0;
+    $var: uint64 top <- 0;
+    $while (tries < GATE_RETRY_MAX) {
+        top <- tagged_index(cur);
+        $if (top == TSTACK_NIL) {
+            $ret SSYNC_E_RING_EMPTY;
+        }
+        old <- atomic_compare_exchange_u64(head, cur, tagged_pack(atomic_load_u32(table + top * stride), tagged_generation(cur) + 1));
+        $if (old == cur) {
+            *index <- top;
+            $ret SSYNC_OK;
+        }
+        cur <- old;
+        tries <- tries + 1;
+    }
+    $ret SSYNC_E_BOUND;
+}

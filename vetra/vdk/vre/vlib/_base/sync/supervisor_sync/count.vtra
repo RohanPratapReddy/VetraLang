@@ -1,0 +1,77 @@
+# supervisor_sync/count.vtra : counters, dependency counters (joins), generation counters and striped per-CPU counters
+# (std-ring0-synchronizers-library section 4) and per-CPU slot addressing (section 9.2). Every call is one read-modify-write, wait-free.
+$import: ./errors;
+
+# wait_free_counter: one 8 byte word
+$fn:"counter_new"(&uint8 word, uint64 initial) {
+    atomic_store_u64(word, initial);
+    $ret;
+}
+# counter_add returns the PREVIOUS value, so exactly one caller observes the crossing of a threshold for an increment of 1
+$fn:"counter_add"(&uint8 word, uint64 delta) -> uint64 { $ret atomic_fetch_add_u64(word, delta); }
+$fn:"counter_load"(&uint8 word) -> uint64 { $ret atomic_load_u64(word); }
+
+# dep_counter: one 4 byte word of pending arrivals. The owner pre-counts one arrival for itself (pending = n + 1).
+$fn:"dep_new"(&uint8 word, uint64 pending) {
+    atomic_store_u32(word, pending);
+    $ret;
+}
+# dep_arrive(word, &arrival) -> status; *arrival is 1 for exactly one caller (the last arriver). Over-arrival (the word was 0) gives
+# ERR_SSYNC_OVER_ARRIVAL and the word is restored.
+$fn:"dep_arrive"(&uint8 word, &uint64 last) -> int64 {
+    $var: uint64 prev <- atomic_fetch_sub_u32(word, 1);
+    *last <- 0;
+    $if (prev == 0 || prev >= 0x80000000) {
+        atomic_fetch_add_u32(word, 1);
+        $ret SSYNC_E_OVER_ARRIVAL;
+    }
+    $if (prev == 1) {
+        *last <- 1;
+    }
+    $ret SSYNC_OK;
+}
+$fn:"dep_pending"(&uint8 word) -> uint64 { $ret atomic_load_u32(word); }
+# dep_add_pending: bounded CAS, only while at least one arrival is still outstanding
+$fn:"dep_add_pending"(&uint8 word, uint64 more) -> int64 {
+    $var: uint64 tries <- 0;
+    $var: uint64 cur <- atomic_load_u32(word);
+    $var: uint64 old <- 0;
+    $while (tries < GATE_RETRY_MAX) {
+        $if (cur == 0) {
+            $ret SSYNC_E_OVER_ARRIVAL;
+        }
+        old <- atomic_compare_exchange_u32(word, cur, cur + more);
+        $if (old == cur) {
+            $ret SSYNC_OK;
+        }
+        cur <- old;
+        tries <- tries + 1;
+    }
+    $ret SSYNC_E_BOUND;
+}
+
+# generation_counter: bump returns the NEW generation
+$fn:"generation_bump"(&uint8 word) -> uint64 { $ret atomic_fetch_add_u64(word, 1) + 1; }
+$fn:"generation_current"(&uint8 word) -> uint64 { $ret atomic_load_u64(word); }
+
+# per-CPU slots: slot i is at base + i * stride; the stride is a multiple of CACHE_LINE_PAD so no two CPUs share a line
+$fn:"percpu_stride"(uint64 slot_bytes) -> uint64 {
+    $ret ((slot_bytes + CACHE_LINE_PAD - 1) // CACHE_LINE_PAD) * CACHE_LINE_PAD;
+}
+$fn:"percpu_slot"(&uint8 base, uint64 cpu, uint64 stride) -> &uint8 { $ret base + cpu * stride; }
+$fn:"percpu_bytes"(uint64 ncpu, uint64 slot_bytes) -> uint64 { $ret ncpu * percpu_stride(slot_bytes); }
+
+# striped_counter over ncpu line sized slots: add touches the slot of cpu (modulo ncpu), sum is an O(ncpu) racy snapshot
+$fn:"striped_add"(&uint8 base, uint64 ncpu, uint64 cpu, uint64 delta) {
+    atomic_fetch_add_u64(base + (cpu % ncpu) * CACHE_LINE_PAD, delta);
+    $ret;
+}
+$fn:"striped_sum"(&uint8 base, uint64 ncpu) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 total <- 0;
+    $while (i < ncpu) {
+        total <- total + atomic_load_u64(base + i * CACHE_LINE_PAD);
+        i <- i + 1;
+    }
+    $ret total;
+}

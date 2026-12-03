@@ -1,0 +1,143 @@
+# supervisor_sync/arch.vtra : the architecture and ring 0 facilities (std-ring0-synchronizers-library sections 8, 9 and 10) in their user space form on Linux x86_64.
+# Interrupt masking is the signal mask of the calling thread (rt_sigprocmask), the doorbell of a CPU is a futex word with a wake, and the local TLB invalidation of a
+# page is the kernel's own flush that follows narrowing the protection of that page. The privileged instructions themselves (cli, invlpg, ICR writes) need ring 0; the
+# user space forms give the same observable contract: no handler runs inside a critical section, a target is woken exactly by its doorbell, no stale translation of the page stays.
+$import: ./errors;
+
+$fn:"arch_has_double_word_cas"() -> bool { $ret false; }
+$fn:"arch_has_lse"() -> bool { $ret false; }
+$fn:"arch_has_invlpgb"() -> bool { $ret false; }
+
+$const: uint64 SSYNC_SYS_SIGPROCMASK <- 14;
+$const: uint64 SSYNC_SIG_SETMASK <- 2;
+
+# critical_enter(&saved): blocks every blockable signal of this thread and stores the previous mask in saved; nesting works because each exit restores its own saved mask.
+# critical_exit(saved): restores the mask. ERR_SSYNC_NOT_SUPPORTED_ON_TARGET when the kernel refuses the call.
+$fn:"critical_enter"(&uint64 saved) -> int64 {
+    $var: Arr[uint64:1] all;
+    $var: Arr[uint64:1] old;
+    all[0] <- 0xFFFFFFFFFFFFFFFF;
+    old[0] <- 0;
+    $if ($sys_call(SSYNC_SYS_SIGPROCMASK, SSYNC_SIG_SETMASK, &all[0], &old[0], 8) < 0) {
+        *saved <- 0;
+        $ret SSYNC_E_NOT_SUPPORTED;
+    }
+    *saved <- old[0];
+    $ret SSYNC_OK;
+}
+$fn:"critical_exit"(uint64 saved) -> int64 {
+    $var: Arr[uint64:1] m;
+    m[0] <- saved;
+    $if ($sys_call(SSYNC_SYS_SIGPROCMASK, SSYNC_SIG_SETMASK, &m[0], 0, 8) < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
+    $ret SSYNC_OK;
+}
+# the signal mask of this thread (query, nothing is changed)
+$fn:"critical_current_mask"(&uint64 mask) -> int64 {
+    $var: Arr[uint64:1] m;
+    m[0] <- 0;
+    $if ($sys_call(SSYNC_SYS_SIGPROCMASK, SSYNC_SIG_SETMASK, 0, &m[0], 8) < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
+    *mask <- m[0];
+    $ret SSYNC_OK;
+}
+# idle wait instructions (hlt, wfi, wfe, mwait) are never part of a synchronizer: no function exists by design (RS-01)
+
+# doorbells: one 64 byte slot per CPU (up to 64 CPUs); the first four bytes of a slot are a futex word counting the rings.
+$const: uint64 DOORBELL_CPUS <- 64;
+$buf[uint8:4224] doorbell_area;
+
+$fn:"ipi_doorbell_word"(uint64 cpu) -> &uint8 {
+    $ret ((((doorbell_area as uint64) + 63) & ~63) + cpu * 64) as &uint8;
+}
+# ipi_doorbell_write(cpu): rings the doorbell of cpu (counter + 1, then wake one waiter); ERR_SSYNC_IPI_TARGET_OFFLINE for a cpu number beyond the table
+$fn:"ipi_doorbell_write"(uint64 cpu) -> int64 {
+    $var: &uint8 w <- ipi_doorbell_word(0);
+    $if (cpu >= DOORBELL_CPUS) { $ret SSYNC_E_TARGET_OFFLINE; }
+    w <- ipi_doorbell_word(cpu);
+    atomic_fetch_add_u32(w, 1);
+    $if ($sys_call(202, w, 129, 1, 0, 0, 0) < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
+    $ret SSYNC_OK;
+}
+# the number of rings so far
+$fn:"ipi_doorbell_count"(uint64 cpu) -> uint64 {
+    $if (cpu >= DOORBELL_CPUS) { $ret 0; }
+    $ret atomic_load_u32(ipi_doorbell_word(cpu));
+}
+# the target's side: sleeps while the doorbell count equals seen (timeout_ns 0: no timeout); returns the new count through now (a spurious wake returns the same count, the caller re-checks)
+$fn:"ipi_doorbell_wait"(uint64 cpu, uint64 seen, uint64 timeout_ns, &uint64 now) -> int64 {
+    $var: Arr[uint64:2] ts;
+    $var: int64 r <- 0;
+    $if (cpu >= DOORBELL_CPUS) { $ret SSYNC_E_TARGET_OFFLINE; }
+    ts[0] <- timeout_ns // 1000000000;
+    ts[1] <- timeout_ns % 1000000000;
+    $if (timeout_ns == 0) { r <- $sys_call(202, ipi_doorbell_word(cpu), 128, seen, 0, 0, 0); }
+    $else { r <- $sys_call(202, ipi_doorbell_word(cpu), 128, seen, &ts[0], 0, 0); }
+    *now <- atomic_load_u32(ipi_doorbell_word(cpu));
+    $if (r == -110) { $ret SSYNC_E_BOUND; }
+    $ret SSYNC_OK;
+}
+
+# tlb_invalidate_local(address): the page of address in this address space loses every cached translation. The mapping line of /proc/self/maps names the page's protection;
+# the protection is widened (read and write added; read only when a shared mapping refuses write) and set back, and the narrowing makes the kernel flush the page on every CPU that runs
+# this process. The contents of the page never change and no thread loses access during the window (the widened protection includes the real one).
+# ERR_SSYNC_NOT_SUPPORTED_ON_TARGET: the address is not mapped, the mapping table is larger than the scan buffer, or the mapping cannot be widened.
+$buf[uint8:262144] maps_buf;
+$fn:"tlb_hex_digit"(uint8 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret (c as int64) - 48; }
+    $if (c >= 97 && c <= 102) { $ret (c as int64) - 87; }
+    $ret -1;
+}
+# the protection bits (1 read, 2 write, 4 execute) of the mapping that holds address, or -1
+$fn:"tlb_page_protection"(uint64 address) -> int64 {
+    $var: int64 fd <- 0;
+    $var: int64 n <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $var: int64 d <- 0;
+    $var: int64 prot <- -1;
+    $var: Arr[uint8:16] p;
+    p[0] <- 47; p[1] <- 112; p[2] <- 114; p[3] <- 111; p[4] <- 99; p[5] <- 47; p[6] <- 115; p[7] <- 101; p[8] <- 108; p[9] <- 102; p[10] <- 47; p[11] <- 109; p[12] <- 97; p[13] <- 112; p[14] <- 115;
+    p[15] <- 0;
+    fd <- $sys_call(2, &p[0], 0, 0);
+    $if (fd < 0) { $ret -1; }
+    $loop {
+        n <- $sys_call(0, fd, &maps_buf[got], 262144 - got);
+        $if (n <= 0) { $break; }
+        got <- got + (n as uint64);
+        $if (got >= 262144) { $break; }
+    }
+    $sys_call(3, fd);
+    i <- 0;
+    $while (i < got) {
+        lo <- 0;
+        $loop { d <- tlb_hex_digit(maps_buf[i]); $if (d < 0 || i >= got) { $break; } lo <- lo * 16 + (d as uint64); i <- i + 1; }
+        i <- i + 1;
+        hi <- 0;
+        $loop { d <- tlb_hex_digit(maps_buf[i]); $if (d < 0 || i >= got) { $break; } hi <- hi * 16 + (d as uint64); i <- i + 1; }
+        i <- i + 1;
+        $if (address >= lo && address < hi && i + 3 < got) {
+            prot <- 0;
+            $if (maps_buf[i] == 114) { prot <- prot | 1; }
+            $if (maps_buf[i + 1] == 119) { prot <- prot | 2; }
+            $if (maps_buf[i + 2] == 120) { prot <- prot | 4; }
+            $ret prot;
+        }
+        $while (i < got && maps_buf[i] != 10) { i <- i + 1; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+$fn:"tlb_invalidate_local"(uint64 address) -> int64 {
+    $var: uint64 page <- address & ~4095;
+    $var: int64 prot <- 0;
+    $var: uint64 p <- 0;
+    prot <- tlb_page_protection(address);
+    $if (prot < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
+    p <- prot as uint64;
+    $if ($sys_call(10, page, 4096, p | 3) < 0) {
+        $if ($sys_call(10, page, 4096, p | 1) < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
+    }
+    $if ($sys_call(10, page, 4096, p) < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
+    $ret SSYNC_OK;
+}
