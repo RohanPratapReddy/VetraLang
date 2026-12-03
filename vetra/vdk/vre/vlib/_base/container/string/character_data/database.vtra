@@ -158,7 +158,7 @@ $fn: _ucd_decimal(text: &$list[uint8], span: _CharSpan) -> Option[uint64] {
 $fn: _ucd_pack(text: &$list[uint8], span: _CharSpan) -> uint64 {
     $var: uint64 v <- 0;
     $var: uint64 i <- span.start;
-    $while (i < span.end && i < span.start + 8) { v <- (v << 8) | (text[i] as uint64); i <- i + 1; }
+    $while (i < span.end && i < span.start + 8) { v <- (v <&s 8) | (text[i] as uint64); i <- i + 1; }
     $ret v;
 }
 
@@ -233,7 +233,7 @@ $fn: unicode_load_records(db: &mut UnicodeDatabase, text: &$list[uint8]) -> Resu
     $while (i < db.records.len()) {
         $var: CharRecord r <- db.records[i];
         $if (!r.compatibility && r.decomposition_length == 2) {
-            db.compositions.put((db.pool[r.decomposition_at] << 32) | db.pool[r.decomposition_at + 1], r.first);
+            db.compositions.put((db.pool[r.decomposition_at] <&s 32) | db.pool[r.decomposition_at + 1], r.first);
         }
         i <- i + 1;
     }
@@ -244,7 +244,7 @@ $fn: unicode_load_records(db: &mut UnicodeDatabase, text: &$list[uint8]) -> Resu
 $fn: _ucd_store(db: &mut UnicodeDatabase, text: &$list[uint8], span: _CharSpan) -> Option[uint64] {
     $var: uint64 first <- db.pool.len();
     $if (!_ucd_codes(text, span, &mut db.pool)) { $ret Option[uint64]::None; }
-    $ret Option[uint64]::Some((first << 8) | (db.pool.len() - first));
+    $ret Option[uint64]::Some((first <&s 8) | (db.pool.len() - first));
 }
 
 # conditional entries are skipped: they depend on language or context

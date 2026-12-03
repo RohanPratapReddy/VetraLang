@@ -31,24 +31,24 @@ $fn:"num_uniform_fx"(uint64 u) -> int64 { $ret (u >&s 32) as int64; }
 
 $fn:"num_discrete"(uint64 u, &[int64] weights, int64 n, &int64 out) -> int64 {
     $var: int64 total <- 0; $var: int64 i <- 0; $var: int64 r <- 0; $var: int64 acc <- 0;
-    $if (n <= 0 || weights.len() < n) { $ret ADV_E_LENGTH; }
-    $while (i < n) { $if (weights[i] < 0) { $ret ADV_E_ARGUMENT; } total <- total + weights[i]; i <- i + 1; }
+    $if (n <= 0 || weights.len() < (n as uint64)) { $ret ADV_E_LENGTH; }
+    $while (i < n) { $if (weights[i as uint64] < 0) { $ret ADV_E_ARGUMENT; } total <- total + weights[i as uint64]; i <- i + 1; }
     $if (total <= 0) { $ret ADV_E_ARGUMENT; }
     $if (num_uniform_int(u, 0, total - 1, &r) != 0) { $ret ADV_E_INEXACT; }
     i <- 0;
-    $while (i < n) { acc <- acc + weights[i]; $if (r < acc) { *out <- i; $ret ADV_OK; } i <- i + 1; }
+    $while (i < n) { acc <- acc + weights[i as uint64]; $if (r < acc) { *out <- i; $ret ADV_OK; } i <- i + 1; }
     $ret ADV_E_ARGUMENT;
 }
 
 $fn:"num_shuffle_step"(int64 i, uint64 u, &[int64] a) -> int64 {
     $var: int64 j <- (u % ((i + 1) as uint64)) as int64; $var: int64 t <- 0;
-    $if (i < 0 || a.len() <= i) { $ret ADV_E_LENGTH; }
-    t <- a[i]; a[i] <- a[j]; a[j] <- t;
+    $if (i < 0 || a.len() <= (i as uint64)) { $ret ADV_E_LENGTH; }
+    t <- a[i as uint64]; a[i as uint64] <- a[j as uint64]; a[j as uint64] <- t;
     $ret ADV_OK;
 }
 
 $fn:"num_binomial_count"(&[uint64] draws, int64 n, int64 p_num, int64 p_den) -> int64 {
     $var: int64 i <- 0; $var: int64 k <- 0;
-    $while (i < n && i < draws.len()) { $if (num_bernoulli(draws[i], p_num, p_den)) { k <- k + 1; } i <- i + 1; }
+    $while (i < n && (i as uint64) < draws.len()) { $if (num_bernoulli(draws[i as uint64], p_num, p_den)) { k <- k + 1; } i <- i + 1; }
     $ret k;
 }

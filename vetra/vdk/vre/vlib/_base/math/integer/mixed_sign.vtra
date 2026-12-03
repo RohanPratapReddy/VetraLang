@@ -103,13 +103,13 @@ $fn: int_isolate_lowest_bit(x: uint64) -> uint64 { $ret x & (0 - x); }
 
 $fn: int_isolate_highest_bit(x: uint64) -> uint64 {
     $var: uint64 v <- x;
-    v <- v | (v >> 1);
-    v <- v | (v >> 2);
-    v <- v | (v >> 4);
-    v <- v | (v >> 8);
-    v <- v | (v >> 16);
-    v <- v | (v >> 32);
-    $ret v - (v >> 1);
+    v <- v | (v >&s 1);
+    v <- v | (v >&s 2);
+    v <- v | (v >&s 4);
+    v <- v | (v >&s 8);
+    v <- v | (v >&s 16);
+    v <- v | (v >&s 32);
+    $ret v - (v >&s 1);
 }
 
 # the position of the highest set bit, none for zero
@@ -117,7 +117,7 @@ $fn: int_highest_bit_position(x: uint64) -> Option[uint64] {
     $if (x == 0) { $ret Option[uint64]::None; }
     $var: uint64 v <- x;
     $var: uint64 n <- 0;
-    $while (v > 1) { v <- v >> 1; n <- n + 1; }
+    $while (v > 1) { v <- v >&s 1; n <- n + 1; }
     $ret Option[uint64]::Some(n);
 }
 
@@ -132,34 +132,34 @@ $fn: int_checked_divide_exact(a: int64, b: int64) -> Option[int64] {
 
 # shifts that refuse to drop a set bit
 $fn: int_shift_left_exact(a: uint64, bits: uint64) -> Option[uint64] {
-    $if (bits >= 64 || (bits > 0 && (a >> (64 - bits)) != 0)) { $ret Option[uint64]::None; }
-    $ret Option[uint64]::Some(a << bits);
+    $if (bits >= 64 || (bits > 0 && (a >&s (64 - bits)) != 0)) { $ret Option[uint64]::None; }
+    $ret Option[uint64]::Some(a <&s bits);
 }
 
 $fn: int_shift_right_exact(a: uint64, bits: uint64) -> Option[uint64] {
-    $if (bits >= 64 || (bits > 0 && (a << (64 - bits)) != 0)) { $ret Option[uint64]::None; }
-    $ret Option[uint64]::Some(a >> bits);
+    $if (bits >= 64 || (bits > 0 && (a <&s (64 - bits)) != 0)) { $ret Option[uint64]::None; }
+    $ret Option[uint64]::Some(a >&s bits);
 }
 
 # the smallest power of two not below x; zero gives one
 $fn: int_checked_next_power_of_two(x: uint64) -> Option[uint64] {
     $if (x <= 1) { $ret Option[uint64]::Some(1); }
     $if (x > _MS_SIGN) { $ret Option[uint64]::None; }
-    $ret Option[uint64]::Some(int_isolate_highest_bit(x - 1) << 1);
+    $ret Option[uint64]::Some(int_isolate_highest_bit(x - 1) <&s 1);
 }
 
 # the low bits of a word, read as unsigned or as two's complement; widths of sixty four or more keep everything
 $fn: int_truncate_unsigned(x: uint64, bits: uint64) -> uint64 {
     $if (bits >= 64) { $ret x; }
-    $ret x & ((1 << bits) - 1);
+    $ret x & ((1 <&s bits) - 1);
 }
 
 $fn: int_truncate_signed(x: uint64, bits: uint64) -> int64 {
     $if (bits >= 64) { $ret x as int64; }
     $if (bits == 0) { $ret 0; }
     $var: uint64 low <- int_truncate_unsigned(x, bits);
-    $if (((low >> (bits - 1)) & 1) == 0) { $ret low as int64; }
-    $ret (low | (_MS_WORD << bits)) as int64;
+    $if (((low >&s (bits - 1)) & 1) == 0) { $ret low as int64; }
+    $ret (low | (_MS_WORD <&s bits)) as int64;
 }
 
 $struct: WideQuotient { uint64 quotient; uint64 remainder; }
@@ -173,9 +173,9 @@ $fn: int_divide_wide(high: uint64, low: uint64, divisor: uint64) -> Option[WideQ
     $while (i > 0) {
         i <- i - 1;
         # the bit shifted out of the remainder means it already exceeds the divisor
-        $var: bool spill <- (rest >> 63) != 0;
-        rest <- (rest << 1) | ((low >> i) & 1);
-        quotient <- quotient << 1;
+        $var: bool spill <- (rest >&s 63) != 0;
+        rest <- (rest <&s 1) | ((low >&s i) & 1);
+        quotient <- quotient <&s 1;
         $if (spill || rest >= divisor) {
             rest <- rest - divisor;
             quotient <- quotient | 1;
@@ -211,7 +211,7 @@ $fn: int_overflowing_power(base: uint64, exponent: uint64) -> WordOverflow {
             $if (square_over || (square != 0 && out > _MS_WORD / square)) { over <- true; }
             out <- out * square;
         }
-        left <- left >> 1;
+        left <- left >&s 1;
         $if (left > 0) {
             $if (square != 0 && square > _MS_WORD / square) { square_over <- true; }
             square <- square * square;
@@ -223,17 +223,17 @@ $fn: int_overflowing_power(base: uint64, exponent: uint64) -> WordOverflow {
 # shifts of the full width or more give zero
 $fn: int_unbounded_shift_left(a: uint64, bits: uint64) -> uint64 {
     $if (bits >= 64) { $ret 0; }
-    $ret a << bits;
+    $ret a <&s bits;
 }
 
 $fn: int_unbounded_shift_right(a: uint64, bits: uint64) -> uint64 {
     $if (bits >= 64) { $ret 0; }
-    $ret a >> bits;
+    $ret a >&s bits;
 }
 
 # shifts by the amount taken modulo the width
-$fn: int_wrapping_shift_left(a: uint64, bits: uint64) -> uint64 { $ret a << (bits & 63); }
-$fn: int_wrapping_shift_right(a: uint64, bits: uint64) -> uint64 { $ret a >> (bits & 63); }
+$fn: int_wrapping_shift_left(a: uint64, bits: uint64) -> uint64 { $ret a <&s (bits & 63); }
+$fn: int_wrapping_shift_right(a: uint64, bits: uint64) -> uint64 { $ret a >&s (bits & 63); }
 
 # the size of a signed value as an unsigned one, which always fits
 $fn: int_unsigned_size(a: int64) -> uint64 {

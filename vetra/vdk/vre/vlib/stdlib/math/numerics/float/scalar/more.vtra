@@ -347,33 +347,33 @@ $fn:"num_get_random_bits"(&uint64 state, int64 bits) -> uint64 {
     $var: uint64 v <- num_splitmix_next(state); $if (bits == 64) { $ret v; } $ret v >&s (64 - bits as uint64);
 }
 $fn:"num_random_bytes"(&uint64 state, &[uint8] out) -> int64 {
-    $var: int64 i <- 0; $var: uint64 v <- 0;
+    $var: uint64 i <- 0; $var: uint64 v <- 0;
     $while (i < out.len()) { $if (i % 8 == 0) { v <- num_splitmix_next(state); } out[i] <- (v & 255) as uint8; v <- v >&s 8; i <- i + 1; }
     $ret ADV_OK;
 }
 $fn:"num_rand_below"(&uint64 state, int64 n) -> int64 { $var: uint64 lim <- 18446744073709551615 - 18446744073709551615 % (n as uint64); $var: uint64 v <- num_splitmix_next(state); $while (v >= lim) { v <- num_splitmix_next(state); } $ret (v % (n as uint64)) as int64; }
 $fn:"num_shuffle"(&uint64 state, &[int64] a) -> int64 {
-    $var: int64 i <- a.len() - 1;
-    $while (i > 0) { $var: int64 j <- num_rand_below(state, i + 1); $var: int64 t <- a[i]; a[i] <- a[j]; a[j] <- t; i <- i - 1; }
+    $var: int64 i <- (a.len() as int64) - 1;
+    $while (i > 0) { $var: int64 j <- num_rand_below(state, i + 1); $var: int64 t <- a[i as uint64]; a[i as uint64] <- a[j as uint64]; a[j as uint64] <- t; i <- i - 1; }
     $ret ADV_OK;
 }
 $fn:"num_shuffle_partial"(&uint64 state, &[int64] a, int64 k) -> int64 {
-    $if (k < 0 || k > a.len()) { $ret ADV_E_ARGUMENT; }
+    $if (k < 0 || (k as uint64) > a.len()) { $ret ADV_E_ARGUMENT; }
     $var: int64 i <- 0;
-    $while (i < k) { $var: int64 j <- i + num_rand_below(state, a.len() - i); $var: int64 t <- a[i]; a[i] <- a[j]; a[j] <- t; i <- i + 1; }
+    $while (i < k) { $var: int64 j <- i + num_rand_below(state, (a.len() as int64) - i); $var: int64 t <- a[i as uint64]; a[i as uint64] <- a[j as uint64]; a[j as uint64] <- t; i <- i + 1; }
     $ret ADV_OK;
 }
-$fn:"num_choice"(&uint64 state, &[int64] a, &int64 out) -> int64 { $if (a.len() < 1) { $ret ADV_E_LENGTH; } *out <- a[num_rand_below(state, a.len())]; $ret ADV_OK; }
+$fn:"num_choice"(&uint64 state, &[int64] a, &int64 out) -> int64 { $if (a.len() < 1) { $ret ADV_E_LENGTH; } *out <- a[num_rand_below(state, a.len() as int64) as uint64]; $ret ADV_OK; }
 $fn:"num_choices"(&uint64 state, &[int64] a, &[int64] out) -> int64 {
     $if (a.len() < 1) { $ret ADV_E_LENGTH; }
-    $var: int64 i <- 0; $while (i < out.len()) { out[i] <- a[num_rand_below(state, a.len())]; i <- i + 1; } $ret ADV_OK;
+    $var: uint64 i <- 0; $while (i < out.len()) { out[i] <- a[num_rand_below(state, a.len() as int64) as uint64]; i <- i + 1; } $ret ADV_OK;
 }
 # k distinct values from 0 .. n-1 (partial Fisher-Yates over a scratch of at most 256)
 $buf[int64:256] num_pool;
 $fn:"num_sample_without_replacement"(&uint64 state, int64 n, int64 k, &[int64] out) -> int64 {
-    $if (n < 1 || n > 256 || k < 0 || k > n || out.len() < k) { $ret ADV_E_ARGUMENT; }
-    $var: int64 i <- 0; $while (i < n) { num_pool[i] <- i; i <- i + 1; }
-    i <- 0; $while (i < k) { $var: int64 j <- i + num_rand_below(state, n - i); $var: int64 t <- num_pool[i]; num_pool[i] <- num_pool[j]; num_pool[j] <- t; out[i] <- num_pool[i]; i <- i + 1; }
+    $if (n < 1 || n > 256 || k < 0 || k > n || out.len() < (k as uint64)) { $ret ADV_E_ARGUMENT; }
+    $var: int64 i <- 0; $while (i < n) { num_pool[i as uint64] <- i; i <- i + 1; }
+    i <- 0; $while (i < k) { $var: int64 j <- i + num_rand_below(state, n - i); $var: int64 t <- num_pool[i as uint64]; num_pool[i as uint64] <- num_pool[j as uint64]; num_pool[j as uint64] <- t; out[i as uint64] <- num_pool[i as uint64]; i <- i + 1; }
     $ret ADV_OK;
 }
 # uniform point on the unit sphere (Marsaglia): out holds x, y, z

@@ -7,73 +7,73 @@ $import: ../../elementary/int_wide;
 $import: ../../elementary/numtheory;
 
 $fn:"num_va_sum"(&[int64] a, &int64 out) -> int64 {
-    $var: int64 i <- 0; $var: int64 s <- 0;
+    $var: uint64 i <- 0; $var: int64 s <- 0;
     $while (i < a.len()) { $if (math_checked_add_i64(s, a[i], &s) != 0) { $ret ADV_E_OVERFLOW; } i <- i + 1; }
     *out <- s; $ret ADV_OK;
 }
 $fn:"num_va_product"(&[int64] a, &int64 out) -> int64 {
-    $var: int64 i <- 0; $var: int64 s <- 1;
+    $var: uint64 i <- 0; $var: int64 s <- 1;
     $while (i < a.len()) { $if (math_checked_mul_i64(s, a[i], &s) != 0) { $ret ADV_E_OVERFLOW; } i <- i + 1; }
     *out <- s; $ret ADV_OK;
 }
 $fn:"num_va_min"(&[int64] a, &int64 out) -> int64 {
-    $var: int64 i <- 1; $var: int64 m <- 0;
+    $var: uint64 i <- 1; $var: int64 m <- 0;
     $if (a.len() == 0) { $ret ADV_E_ARGUMENT; }
     m <- a[0]; $while (i < a.len()) { $if (a[i] < m) { m <- a[i]; } i <- i + 1; }
     *out <- m; $ret ADV_OK;
 }
 $fn:"num_va_max"(&[int64] a, &int64 out) -> int64 {
-    $var: int64 i <- 1; $var: int64 m <- 0;
+    $var: uint64 i <- 1; $var: int64 m <- 0;
     $if (a.len() == 0) { $ret ADV_E_ARGUMENT; }
     m <- a[0]; $while (i < a.len()) { $if (a[i] > m) { m <- a[i]; } i <- i + 1; }
     *out <- m; $ret ADV_OK;
 }
 $fn:"num_va_shift"(&[int64] a, int64 k, &[int64] out) -> int64 {
-    $var: int64 i <- 0; $var: int64 n <- a.len(); $var: int64 s <- 0;
+    $var: uint64 i <- 0; $var: uint64 n <- a.len(); $var: int64 s <- 0;
     $if (out.len() < n) { $ret ADV_E_LENGTH; }
-    $while (i < n) { s <- i + k; $if (s >= 0 && s < n) { out[i] <- a[s]; } $else { out[i] <- 0; } i <- i + 1; }
+    $while (i < n) { s <- (i as int64) + k; $if (s >= 0 && (s as uint64) < n) { out[i] <- a[s as uint64]; } $else { out[i] <- 0; } i <- i + 1; }
     $ret ADV_OK;
 }
 $fn:"num_va_cshift"(&[int64] a, int64 k, &[int64] out) -> int64 {
-    $var: int64 i <- 0; $var: int64 n <- a.len();
+    $var: uint64 i <- 0; $var: uint64 n <- a.len();
     $if (out.len() < n || n == 0) { $ret ADV_E_LENGTH; }
-    $while (i < n) { out[i] <- a[((i + k) % n + n) % n]; i <- i + 1; }
+    $while (i < n) { out[i] <- a[((((i as int64) + k) % (n as int64) + (n as int64)) % (n as int64)) as uint64]; i <- i + 1; }
     $ret ADV_OK;
 }
 $fn:"num_va_add"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
-    $var: int64 i <- 0;
+    $var: uint64 i <- 0;
     $if (a.len() != b.len() || out.len() < a.len()) { $ret ADV_E_LENGTH; }
     $while (i < a.len()) { $if (math_checked_add_i64(a[i], b[i], &out[i]) != 0) { $ret ADV_E_OVERFLOW; } i <- i + 1; }
     $ret ADV_OK;
 }
 $fn:"num_va_mul"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
-    $var: int64 i <- 0;
+    $var: uint64 i <- 0;
     $if (a.len() != b.len() || out.len() < a.len()) { $ret ADV_E_LENGTH; }
     $while (i < a.len()) { $if (math_checked_mul_i64(a[i], b[i], &out[i]) != 0) { $ret ADV_E_OVERFLOW; } i <- i + 1; }
     $ret ADV_OK;
 }
 $fn:"num_va_scale"(&[int64] a, int64 c, &[int64] out) -> int64 {
-    $var: int64 i <- 0;
+    $var: uint64 i <- 0;
     $if (out.len() < a.len()) { $ret ADV_E_LENGTH; }
     $while (i < a.len()) { $if (math_checked_mul_i64(a[i], c, &out[i]) != 0) { $ret ADV_E_OVERFLOW; } i <- i + 1; }
     $ret ADV_OK;
 }
-$fn:"num_iota"(&[int64] a, int64 start) -> int64 { $var: int64 i <- 0; $while (i < a.len()) { a[i] <- start + i; i <- i + 1; } $ret ADV_OK; }
+$fn:"num_iota"(&[int64] a, int64 start) -> int64 { $var: uint64 i <- 0; $while (i < a.len()) { a[i] <- start + (i as int64); i <- i + 1; } $ret ADV_OK; }
 $fn:"num_partial_sum"(&[int64] a, &[int64] out) -> int64 {
-    $var: int64 i <- 0; $var: int64 s <- 0;
+    $var: uint64 i <- 0; $var: int64 s <- 0;
     $if (out.len() < a.len()) { $ret ADV_E_LENGTH; }
     $while (i < a.len()) { $if (math_checked_add_i64(s, a[i], &s) != 0) { $ret ADV_E_OVERFLOW; } out[i] <- s; i <- i + 1; }
     $ret ADV_OK;
 }
 $fn:"num_adjacent_difference"(&[int64] a, &[int64] out) -> int64 {
-    $var: int64 i <- 1;
+    $var: uint64 i <- 1;
     $if (out.len() < a.len()) { $ret ADV_E_LENGTH; }
     $if (a.len() > 0) { out[0] <- a[0]; }
     $while (i < a.len()) { out[i] <- a[i] - a[i - 1]; i <- i + 1; }
     $ret ADV_OK;
 }
 $fn:"num_inner_product"(&[int64] a, &[int64] b, &int64 out) -> int64 {
-    $var: int64 i <- 0; $var: int64 s <- 0; $var: int64 p <- 0;
+    $var: uint64 i <- 0; $var: int64 s <- 0; $var: int64 p <- 0;
     $if (a.len() != b.len()) { $ret ADV_E_LENGTH; }
     $while (i < a.len()) {
         $if (math_checked_mul_i64(a[i], b[i], &p) != 0 || math_checked_add_i64(s, p, &s) != 0) { $ret ADV_E_OVERFLOW; }
@@ -82,7 +82,7 @@ $fn:"num_inner_product"(&[int64] a, &[int64] b, &int64 out) -> int64 {
     *out <- s; $ret ADV_OK;
 }
 $fn:"num_gcd_all"(&[int64] a, &int64 out) -> int64 {
-    $var: int64 i <- 0; $var: int64 g <- 0;
+    $var: uint64 i <- 0; $var: int64 g <- 0;
     $while (i < a.len()) { g <- math_gcd_i64(g, a[i]); i <- i + 1; }
     *out <- g; $ret ADV_OK;
 }

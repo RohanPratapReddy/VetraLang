@@ -8,7 +8,7 @@ $import: ./variates;
 $fn: random_bits(engine: &mut NumXoshiro, count: uint64) -> Option[uint64] {
     $if (count > 64) { $ret Option[uint64]::None; }
     $if (count == 0) { $ret Option[uint64]::Some(0); }
-    $ret Option[uint64]::Some(num_xoshiro_next(engine) >> (64 - count));
+    $ret Option[uint64]::Some(num_xoshiro_next(engine) >&s (64 - count));
 }
 
 # bytes from a statistical engine; not for secrets
@@ -19,7 +19,7 @@ $fn: random_bytes(engine: &mut NumXoshiro, count: uint64) -> $list[uint8] {
     $while (out.len() < count) {
         $if (left == 0) { word <- num_xoshiro_next(engine); left <- 8; }
         out.push((word & 255) as uint8);
-        word <- word >> 8;
+        word <- word >&s 8;
         left <- left - 1;
     }
     $ret out;

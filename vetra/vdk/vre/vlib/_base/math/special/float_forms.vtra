@@ -33,7 +33,7 @@ $fn: float_integer_power(x: float64, n: int64) -> float64 {
     $while (left > 0) {
         $if ((left & 1) != 0) { out <- out * square; }
         square <- square * square;
-        left <- left >> 1;
+        left <- left >&s 1;
     }
     $if (n < 0) { $ret 1.0 / out; }
     $ret out;
@@ -61,8 +61,8 @@ $fn: float_to_half_bits(x: float64) -> uint16 {
     $var: float64 v <- x;
     $var: &uint64 p <- (&v) as &uint64;
     $var: uint64 bits <- *p;
-    $var: uint64 sign <- (bits >> 48) & 32768;
-    $var: int64 exponent <- ((bits >> 52) & 2047) as int64;
+    $var: uint64 sign <- (bits >&s 48) & 32768;
+    $var: int64 exponent <- ((bits >&s 52) & 2047) as int64;
     $var: uint64 fraction <- bits & 4503599627370495;
     $if (exponent == 2047) {
         $if (fraction != 0) { $ret (sign | 32256) as uint16; }
@@ -80,18 +80,18 @@ $fn: float_to_half_bits(x: float64) -> uint16 {
         drop <- (43 - half) as uint64;
     } $else {
         full <- fraction;
-        base <- (half as uint64) << 10;
+        base <- (half as uint64) <&s 10;
     }
-    $var: uint64 kept <- full >> drop;
-    $var: uint64 rest <- full & ((1 << drop) - 1);
-    $var: uint64 middle <- 1 << (drop - 1);
+    $var: uint64 kept <- full >&s drop;
+    $var: uint64 rest <- full & ((1 <&s drop) - 1);
+    $var: uint64 middle <- 1 <&s (drop - 1);
     $if (rest > middle || (rest == middle && (kept & 1) == 1)) { kept <- kept + 1; }
     $ret (sign | (base + kept)) as uint16;
 }
 
 $fn: float_from_half_bits(bits: uint16) -> float64 {
     $var: uint64 b <- bits as uint64;
-    $var: int64 exponent <- ((b >> 10) & 31) as int64;
+    $var: int64 exponent <- ((b >&s 10) & 31) as int64;
     $var: float64 fraction <- (b & 1023) as float64;
     $var: float64 size <- 0.0;
     $if (exponent == 31) {
@@ -132,5 +132,5 @@ $fn: float_length_three(x: float64, y: float64, z: float64) -> float64 {
     a <- a / top;
     b <- b / top;
     c <- c / top;
-    $ret top * num_sqrt(a * a + b * b + c * c);
+    $ret top * sqrt(a * a + b * b + c * c);
 }

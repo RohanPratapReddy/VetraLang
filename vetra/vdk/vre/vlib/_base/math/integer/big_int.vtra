@@ -45,7 +45,7 @@ $fn: big_zero() -> BigInt {
 $fn: big_from_u64(value: uint64) -> BigInt {
     $var: $list[uint64] out <- [];
     $var: uint64 v <- value;
-    $while (v != 0) { out.push(v & _BIG_MASK); v <- v >> 32; }
+    $while (v != 0) { out.push(v & _BIG_MASK); v <- v >&s 32; }
     $ret BigInt { limbs: out, negative: false };
 }
 
@@ -105,7 +105,7 @@ $fn: _mag_add(a: &$list[uint64], b: &$list[uint64]) -> $list[uint64] {
         $if (i < a.len()) { s <- s + a[i]; }
         $if (i < b.len()) { s <- s + b[i]; }
         out.push(s & _BIG_MASK);
-        carry <- s >> 32;
+        carry <- s >&s 32;
         i <- i + 1;
     }
     $if (carry != 0) { out.push(carry); }
@@ -160,7 +160,7 @@ $fn: _mag_mul(a: &$list[uint64], b: &$list[uint64]) -> $list[uint64] {
         $while (j < b.len()) {
             $var: uint64 cur <- out[i + j] + a[i] * b[j] + carry;
             out[i + j] <- cur & _BIG_MASK;
-            carry <- cur >> 32;
+            carry <- cur >&s 32;
             j <- j + 1;
         }
         out[i + b.len()] <- carry;
@@ -180,9 +180,9 @@ $fn: _mag_shift_left(a: &$list[uint64], bits: uint64) -> $list[uint64] {
     $var: uint64 carry <- 0;
     $var: uint64 i <- 0;
     $while (i < a.len()) {
-        $var: uint64 v <- (a[i] << s) | carry;
+        $var: uint64 v <- (a[i] <&s s) | carry;
         out.push(v & _BIG_MASK);
-        carry <- v >> 32;
+        carry <- v >&s 32;
         i <- i + 1;
     }
     $if (carry != 0) { out.push(carry); }
@@ -195,8 +195,8 @@ $fn: _mag_shift_right(a: &$list[uint64], bits: uint64) -> $list[uint64] {
     $var: uint64 s <- bits % 32;
     $var: uint64 i <- skip;
     $while (i < a.len()) {
-        $var: uint64 v <- a[i] >> s;
-        $if (s != 0 && i + 1 < a.len()) { v <- v | ((a[i + 1] << (32 - s)) & _BIG_MASK); }
+        $var: uint64 v <- a[i] >&s s;
+        $if (s != 0 && i + 1 < a.len()) { v <- v | ((a[i + 1] <&s (32 - s)) & _BIG_MASK); }
         out.push(v);
         i <- i + 1;
     }
@@ -215,7 +215,7 @@ $fn: _mag_any_low_bits(a: &$list[uint64], bits: uint64) -> bool {
         $if (a[i] != 0) { $ret true; }
         i <- i + 1;
     }
-    $if (bits % 32 != 0 && whole < a.len()) { $ret (a[whole] & ((1 << (bits % 32)) - 1)) != 0; }
+    $if (bits % 32 != 0 && whole < a.len()) { $ret (a[whole] & ((1 <&s (bits % 32)) - 1)) != 0; }
     $ret false;
 }
 
@@ -236,7 +236,7 @@ $fn: _mag_div_limb(a: &$list[uint64], d: uint64, quotient: &mut $list[uint64]) -
     i <- a.len();
     $while (i > 0) {
         i <- i - 1;
-        $var: uint64 cur <- (rem << 32) | a[i];
+        $var: uint64 cur <- (rem <&s 32) | a[i];
         quotient[i] <- cur / d;
         rem <- cur % d;
     }
@@ -246,7 +246,7 @@ $fn: _mag_div_limb(a: &$list[uint64], d: uint64, quotient: &mut $list[uint64]) -
 $fn: _big_width(limb: uint64) -> uint64 {
     $var: uint64 v <- limb;
     $var: uint64 n <- 0;
-    $while (v != 0) { v <- v >> 1; n <- n + 1; }
+    $while (v != 0) { v <- v >&s 1; n <- n + 1; }
     $ret n;
 }
 
@@ -263,10 +263,10 @@ $fn: _mag_div_long(a: &$list[uint64], b: &$list[uint64], quotient: &mut $list[ui
     $var: uint64 j <- m + 1;
     $while (j > 0) {
         j <- j - 1;
-        $var: uint64 top <- (u[j + n] << 32) | u[j + n - 1];
+        $var: uint64 top <- (u[j + n] <&s 32) | u[j + n - 1];
         $var: uint64 guess <- top / v[n - 1];
         $var: uint64 rest <- top % v[n - 1];
-        $while (guess >= _BIG_RADIX || guess * v[n - 2] > ((rest << 32) | u[j + n - 2])) {
+        $while (guess >= _BIG_RADIX || guess * v[n - 2] > ((rest <&s 32) | u[j + n - 2])) {
             guess <- guess - 1;
             rest <- rest + v[n - 1];
             $if (rest >= _BIG_RADIX) { $break; }
@@ -276,7 +276,7 @@ $fn: _mag_div_long(a: &$list[uint64], b: &$list[uint64], quotient: &mut $list[ui
         i <- 0;
         $while (i < n) {
             $var: uint64 p <- guess * v[i] + carry;
-            carry <- p >> 32;
+            carry <- p >&s 32;
             $var: uint64 take <- (p & _BIG_MASK) + borrow;
             $if (u[i + j] >= take) {
                 u[i + j] <- u[i + j] - take;
@@ -299,7 +299,7 @@ $fn: _mag_div_long(a: &$list[uint64], b: &$list[uint64], quotient: &mut $list[ui
             $while (i < n) {
                 $var: uint64 s <- u[i + j] + v[i] + back;
                 u[i + j] <- s & _BIG_MASK;
-                back <- s >> 32;
+                back <- s >&s 32;
                 i <- i + 1;
             }
             u[j + n] <- (u[j + n] + back) & _BIG_MASK;
@@ -355,7 +355,7 @@ $fn: big_power(base: &BigInt, exponent: uint64) -> Result[BigInt, BigFault] {
     $var: uint64 e <- exponent;
     $while (e != 0) {
         $if ((e & 1) == 1) { out <- big_multiply(&out, &square); }
-        e <- e >> 1;
+        e <- e >&s 1;
         $if (e != 0) { square <- big_multiply(&square, &square); }
         $if (out.limbs.len() > _BIG_MAX_LIMBS || square.limbs.len() > _BIG_MAX_LIMBS) { $ret Result[BigInt, BigFault]::Err(BigFault::TooLarge); }
     }
@@ -371,7 +371,7 @@ $fn: big_bit_length(a: &BigInt) -> uint64 {
 # a bit of the magnitude
 $fn: big_test_bit(a: &BigInt, index: uint64) -> bool {
     $if (index / 32 >= a.limbs.len()) { $ret false; }
-    $ret ((a.limbs[index / 32] >> (index % 32)) & 1) == 1;
+    $ret ((a.limbs[index / 32] >&s (index % 32)) & 1) == 1;
 }
 
 $fn: big_count_ones(a: &BigInt) -> uint64 {
@@ -391,7 +391,7 @@ $fn: big_trailing_zeros(a: &BigInt) -> uint64 {
         $var: uint64 v <- a.limbs[i];
         $if (v != 0) {
             $var: uint64 n <- 0;
-            $while ((v & 1) == 0) { v <- v >> 1; n <- n + 1; }
+            $while ((v & 1) == 0) { v <- v >&s 1; n <- n + 1; }
             $ret i * 32 + n;
         }
         i <- i + 1;
@@ -525,7 +525,7 @@ $fn: _big_twos(a: &BigInt, width: uint64) -> $list[uint64] {
         $if (a.negative) {
             $var: uint64 s <- (v ^ _BIG_MASK) + carry;
             v <- s & _BIG_MASK;
-            carry <- s >> 32;
+            carry <- s >&s 32;
         }
         out.push(v);
         i <- i + 1;
@@ -556,7 +556,7 @@ $fn: _big_bitwise(a: &BigInt, b: &BigInt, operation: uint64) -> BigInt {
         $while (i < width) {
             $var: uint64 s <- (out[i] ^ _BIG_MASK) + carry;
             out[i] <- s & _BIG_MASK;
-            carry <- s >> 32;
+            carry <- s >&s 32;
             i <- i + 1;
         }
     }
@@ -575,7 +575,7 @@ $fn: big_bit_not(a: &BigInt) -> BigInt {
 $fn: big_to_u64(a: &BigInt) -> Option[uint64] {
     $if (a.negative || a.limbs.len() > 2) { $ret Option[uint64]::None; }
     $var: uint64 v <- 0;
-    $if (a.limbs.len() > 1) { v <- a.limbs[1] << 32; }
+    $if (a.limbs.len() > 1) { v <- a.limbs[1] <&s 32; }
     $if (a.limbs.len() > 0) { v <- v | a.limbs[0]; }
     $ret Option[uint64]::Some(v);
 }
@@ -602,7 +602,7 @@ $fn: big_to_f64(a: &BigInt) -> float64 {
     $if (bits > 55) { drop <- bits - 55; }
     $var: $list[uint64] top <- _mag_shift_right(&a.limbs, drop);
     $var: uint64 v <- 0;
-    $if (top.len() > 1) { v <- top[1] << 32; }
+    $if (top.len() > 1) { v <- top[1] <&s 32; }
     $if (top.len() > 0) { v <- v | top[0]; }
     $if (drop > 0 && _mag_any_low_bits(&a.limbs, drop)) { v <- v | 1; }
     $var: float64 out <- v as float64;
@@ -640,7 +640,7 @@ $fn: big_from_text(text: &$list[uint8], base: uint64) -> Result[BigInt, BigFault
             $while (k < acc.len()) {
                 $var: uint64 cur <- acc[k] * base + carry;
                 acc[k] <- cur & _BIG_MASK;
-                carry <- cur >> 32;
+                carry <- cur >&s 32;
                 k <- k + 1;
             }
             $if (carry != 0) { acc.push(carry); }
@@ -732,7 +732,7 @@ $fn: big_to_bytes(a: &BigInt) -> $list[uint8] {
         $var: uint64 k <- 4;
         $while (k > 0) {
             k <- k - 1;
-            $var: uint8 b <- ((a.limbs[i] >> (k * 8)) & 255) as uint8;
+            $var: uint8 b <- ((a.limbs[i] >&s (k * 8)) & 255) as uint8;
             $if (out.len() > 0 || b != 0) { out.push(b); }
         }
     }
@@ -749,7 +749,7 @@ $fn: big_from_bytes(raw: &$list[uint8]) -> Result[BigInt, BigFault] {
         $if (end > 4) { start <- end - 4; }
         $var: uint64 word <- 0;
         $var: uint64 i <- start;
-        $while (i < end) { word <- (word << 8) | (raw[i] as uint64); i <- i + 1; }
+        $while (i < end) { word <- (word <&s 8) | (raw[i] as uint64); i <- i + 1; }
         limbs.push(word);
         end <- start;
     }

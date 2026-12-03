@@ -64,12 +64,12 @@ $fn: int_checked_remainder(a: int64, b: int64) -> Option[int64] {
 
 $fn: int_checked_shift_left(a: uint64, bits: uint64) -> Option[uint64] {
     $if (bits >= 64) { $ret Option[uint64]::None; }
-    $ret Option[uint64]::Some(a << bits);
+    $ret Option[uint64]::Some(a <&s bits);
 }
 
 $fn: int_checked_shift_right(a: uint64, bits: uint64) -> Option[uint64] {
     $if (bits >= 64) { $ret Option[uint64]::None; }
-    $ret Option[uint64]::Some(a >> bits);
+    $ret Option[uint64]::Some(a >&s bits);
 }
 
 $fn: int_saturating_negate(a: int64) -> int64 {
@@ -116,7 +116,7 @@ $fn: int_overflowing_absolute(a: int64) -> (int64, bool) {
 }
 
 # the shift count is reduced modulo the width; the flag reports that it was reduced
-$fn: int_overflowing_shift_left(a: uint64, bits: uint64) -> (uint64, bool) { $ret (a << (bits & 63), bits >= 64); }
+$fn: int_overflowing_shift_left(a: uint64, bits: uint64) -> (uint64, bool) { $ret (a <&s (bits & 63), bits >= 64); }
 
 # largest k with base to the k not above value
 $fn: int_logarithm(value: uint64, base: uint64) -> Option[uint64] {
@@ -145,14 +145,14 @@ $fn: int_next_multiple(value: uint64, step: uint64) -> Option[uint64] {
 $fn: int_funnel_shift_left(high: uint64, low: uint64, bits: uint64) -> uint64 {
     $var: uint64 s <- bits & 63;
     $if (s == 0) { $ret high; }
-    $ret (high << s) | (low >> (64 - s));
+    $ret (high <&s s) | (low >&s (64 - s));
 }
 
 # lower word of the double word high:low shifted right
 $fn: int_funnel_shift_right(high: uint64, low: uint64, bits: uint64) -> uint64 {
     $var: uint64 s <- bits & 63;
     $if (s == 0) { $ret low; }
-    $ret (low >> s) | (high << (64 - s));
+    $ret (low >&s s) | (high <&s (64 - s));
 }
 
 # product of two polynomials over the field of two elements
@@ -161,9 +161,9 @@ $fn: int_carryless_multiply(a: uint64, b: uint64) -> WordPair {
     $var: uint64 high <- 0;
     $var: uint64 i <- 0;
     $while (i < 64) {
-        $if (((b >> i) & 1) == 1) {
-            low <- low ^ (a << i);
-            $if (i != 0) { high <- high ^ (a >> (64 - i)); }
+        $if (((b >&s i) & 1) == 1) {
+            low <- low ^ (a <&s i);
+            $if (i != 0) { high <- high ^ (a >&s (64 - i)); }
         }
         i <- i + 1;
     }

@@ -11,13 +11,12 @@ $fn: unicode_is_graphic(db: &UnicodeDatabase, code: uint64) -> Result[bool, Unic
     $match: unicode_category(db, code) {
         Result[uint64, UnicodeFault]::Err(f) => { $ret Result[bool, UnicodeFault]::Err(f); },
         Result[uint64, UnicodeFault]::Ok(category) => {
-            $var: uint64 major <- category >> 8;
+            $var: uint64 major <- category >&s 8;
             $var: bool space <- major == 'Z' && (category & 255) == 's';
             $ret Result[bool, UnicodeFault]::Ok(major == 'L' || major == 'M' || major == 'N' || major == 'P' || major == 'S' || space);
         },
     }
 }
-
 
 # the escaped body for one byte, without the surrounding quotes
 $fn: _gq_escape_byte(out: &mut $list[uint8], c: uint8) -> void {
@@ -28,7 +27,7 @@ $fn: _gq_escape_byte(out: &mut $list[uint8], c: uint8) -> void {
     $else $if (c == '\t') { out.push('t'); }
     $else {
         out.push('x');
-        out.push(hex[(c >> 4) as uint64]);
+        out.push(hex[(c >&s 4) as uint64]);
         out.push(hex[(c & 15) as uint64]);
     }
 }

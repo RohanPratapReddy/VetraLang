@@ -68,7 +68,7 @@ $fn: _norm_pair(db: &UnicodeDatabase, a: uint64, b: uint64) -> Option[uint64] {
     $if (a >= _HANGUL_SYLLABLE && a < _HANGUL_SYLLABLE + 11172 && (a - _HANGUL_SYLLABLE) % 28 == 0 && b > _HANGUL_TRAIL && b < _HANGUL_TRAIL + 28) {
         $ret Option[uint64]::Some(a + (b - _HANGUL_TRAIL));
     }
-    $match: db.compositions.get((a << 32) | b) {
+    $match: db.compositions.get((a <&s 32) | b) {
         Option[uint64]::Some(c) => {
             # excluded composites and decompositions that begin with a mark never recompose
             $if (db.exclusions.contains(c) || _norm_class(db, a) != 0 || _norm_class(db, c) != 0) { $ret Option[uint64]::None; }

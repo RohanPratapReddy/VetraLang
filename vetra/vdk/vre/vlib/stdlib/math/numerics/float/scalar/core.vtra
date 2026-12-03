@@ -49,8 +49,9 @@ $fn:"num_roundeven"(float64 x) -> float64 {
 }
 # exact binary long division: ax >= 0, ay > 0 finite. Returns ax mod ay exactly and the low bits of the integer quotient in *qbits.
 $fn:"num_exp_of"(float64 x) -> int64 {
-    $var: float64 v <- x; $var: int64 adj <- 0; $var: &uint64 p <- (&v) as &uint64; $var: uint64 b <- *p;
-    $if (b < 4503599627370496) { v <- v * 4294967296.0 * 4194304.0; adj <- 54; b <- *p; }
+    $var: float64 v <- x; $var: int64 adj <- 0;
+    $if (v >= 0.0 && v < 2.2250738585072014e-308) { v <- v * 4294967296.0 * 4194304.0; adj <- 54; }
+    $var: &uint64 p <- (&v) as &uint64; $var: uint64 b <- *p;
     $ret ((b >&s 52) as int64) - 1023 - adj;
 }
 $fn:"num_fmod_core"(float64 ax, float64 ay, &uint64 qbits) -> float64 {

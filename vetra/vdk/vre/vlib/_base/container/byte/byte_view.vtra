@@ -31,7 +31,7 @@ $fn: byte_view_read(view: &ByteView, at: uint64, width: uint64, order: ByteOrder
     $while (i < width) {
         $var: uint64 k <- i;
         $if (order == ByteOrder::LowFirst) { k <- width - 1 - i; }
-        v <- (v << 8) | (view.bytes[at + k] as uint64);
+        v <- (v <&s 8) | (view.bytes[at + k] as uint64);
         i <- i + 1;
     }
     $ret Result[uint64, ViewFault]::Ok(v);
@@ -43,7 +43,7 @@ $fn: byte_view_read_signed(view: &ByteView, at: uint64, width: uint64, order: By
         Result[uint64, ViewFault]::Err(e) => { $ret Result[int64, ViewFault]::Err(e); },
         Result[uint64, ViewFault]::Ok(v) => {
             $var: uint64 x <- v;
-            $if (width < 8 && ((v >> (width * 8 - 1)) & 1) == 1) { x <- v | (18446744073709551615 << (width * 8)); }
+            $if (width < 8 && ((v >&s (width * 8 - 1)) & 1) == 1) { x <- v | (18446744073709551615 <&s (width * 8)); }
             $ret Result[int64, ViewFault]::Ok(x as int64);
         },
     }
@@ -57,7 +57,7 @@ $fn: byte_view_write(view: &mut ByteView, at: uint64, width: uint64, order: Byte
     $while (i < width) {
         $var: uint64 k <- i;
         $if (order == ByteOrder::HighFirst) { k <- width - 1 - i; }
-        view.bytes[at + k] <- ((value >> (i * 8)) & 255) as uint8;
+        view.bytes[at + k] <- ((value >&s (i * 8)) & 255) as uint8;
         i <- i + 1;
     }
     $ret Result[bool, ViewFault]::Ok(true);

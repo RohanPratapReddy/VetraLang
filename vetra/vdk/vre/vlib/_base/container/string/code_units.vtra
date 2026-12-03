@@ -26,7 +26,7 @@ $fn: utf8_decode_last(raw: &$list[uint8], end: uint64) -> Option[TailScalar] {
     # more than one character in the slice means the last byte was a stray continuation
     $if (length != part.len()) { $ret Option[TailScalar]::None; }
     i <- 1;
-    $while (i < length) { value <- (value << 6) | ((part[i] & 63) as uint32); i <- i + 1; }
+    $while (i < length) { value <- (value <&s 6) | ((part[i] & 63) as uint32); i <- i + 1; }
     $ret Option[TailScalar]::Some(TailScalar { scalar: value, start: start });
 }
 
@@ -49,7 +49,7 @@ $fn: utf16_is_low_half(unit: uint16) -> bool { $ret unit >= 56320 && unit <= 573
 
 $fn: utf16_combine_halves(high: uint16, low: uint16) -> Option[uint32] {
     $if (!utf16_is_high_half(high) || !utf16_is_low_half(low)) { $ret Option[uint32]::None; }
-    $ret Option[uint32]::Some(65536 + ((((high as uint32) - 55296) << 10) | ((low as uint32) - 56320)));
+    $ret Option[uint32]::Some(65536 + ((((high as uint32) - 55296) <&s 10) | ((low as uint32) - 56320)));
 }
 
 # position of the first unpaired half, or None when the text is well formed
@@ -101,7 +101,7 @@ $fn: utf16_units_from_bytes(raw: &$list[uint8], high_first: bool) -> Result[$lis
     $while (i < raw.len()) {
         $var: uint16 first <- raw[i] as uint16;
         $var: uint16 second <- raw[i + 1] as uint16;
-        $if (high_first) { out.push((first << 8) | second); } $else { out.push((second << 8) | first); }
+        $if (high_first) { out.push((first <&s 8) | second); } $else { out.push((second <&s 8) | first); }
         i <- i + 2;
     }
     $if (utf16_first_unpaired(&out).is_some()) { $ret Result[$list[uint16], ByteOrderFault]::Err(ByteOrderFault::Unpaired); }

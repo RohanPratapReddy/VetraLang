@@ -88,7 +88,7 @@ $fn: _ss_feedback(width: uint64) -> uint64 {
 # outside two to twenty four or a seed whose low bits are all zero.
 $fn: source_maximal_sequence(width: uint64, seed: uint64) -> Option[$list[float64]] {
     $if (width < 2 || width > 24) { $ret Option[$list[float64]]::None; }
-    $var: uint64 full <- (1 << width) - 1;
+    $var: uint64 full <- (1 <&s width) - 1;
     $var: uint64 state <- seed & full;
     $if (state == 0) { $ret Option[$list[float64]]::None; }
     $var: uint64 mask <- _ss_feedback(width);
@@ -96,12 +96,12 @@ $fn: source_maximal_sequence(width: uint64, seed: uint64) -> Option[$list[float6
     $var: uint64 i <- 0;
     $while (i < full) {
         $var: float64 v <- -1.0;
-        $if (((state >> (width - 1)) & 1) != 0) { v <- 1.0; }
+        $if (((state >&s (width - 1)) & 1) != 0) { v <- 1.0; }
         out.push(v);
         $var: uint64 tapped <- state & mask;
         $var: uint64 bit <- 0;
-        $while (tapped != 0) { bit <- bit ^ (tapped & 1); tapped <- tapped >> 1; }
-        state <- ((state << 1) | bit) & full;
+        $while (tapped != 0) { bit <- bit ^ (tapped & 1); tapped <- tapped >&s 1; }
+        state <- ((state <&s 1) | bit) & full;
         i <- i + 1;
     }
     $ret Option[$list[float64]]::Some(out);
