@@ -96,6 +96,7 @@ The owner asked for no questions to be put during writing; each choice below is 
 | D-PY-12 | non-constant parameter defaults are supported (evaluated once at definition time) |
 | D-PY-13 | lowering emits 64-bit word runs; section bytes are derived from them and stay the hashed identity |
 | D-PY-14 | the identity of a `0x20`-`0x24` word is classifier plus payload; its header describes one use |
+| D-PY-15 | a library symbol is usable natively only with a behaviour test against CPython |
 
 ## 6. Cross-links
 
