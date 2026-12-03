@@ -2561,7 +2561,7 @@ $fn: vndi_flag_takes_value(str flag) -> bool {
     $ret flag == "--filter" || flag == "--arg" || flag == "--scope" || flag == "--limit" || flag == "--attr" || flag == "--expect" || flag == "--add" || flag == "--replace" || flag == "--remove" || flag == "--deadline" || flag == "--consistency" || flag == "--kind" || flag == "--under" || flag == "--page" || flag == "--schema" || flag == "--from" || flag == "--count";
 }
 
-$fn: vndi_flag_alone(str flag) -> bool { $ret flag == "--link" || flag == "--bindings" || flag == "--dry-run" || flag == "--yes" || flag == "--any"; }
+$fn: vndi_flag_alone(str flag) -> bool { $ret flag == "--link" || flag == "--bindings" || flag == "--dry-run" || flag == "--yes" || flag == "--any" || flag == "--recursive"; }
 
 $fn: vndi_command_parse(&$list[str] words) -> Option[command_line] {
     $if (words.len() > 256) { $ret None; }
@@ -2717,6 +2717,61 @@ $fn: vndi_argument(&command_line c, uint64 index) -> Result[composite_name, nami
     $ret composite_name::parse(c.positional[index]);
 }
 
+# recursive context removal. Everything is listed first, within one mount and a fixed ceiling, and nothing is removed
+# unless the whole listing succeeded; without confirmation the plan is only printed. Links are removed, never followed.
+# Removal runs deepest first, each step authorised and audited like any other, and stops at the first failure.
+$const: uint64 vndi_limit_removal_names <- 1000;
+
+$async $fn: vndi_remove_tree(&context root, &composite_name top, bool confirmed, &operation_options opt) -> Result[command_result, naming_fault] {
+    $var: &mut session_state st <- vndi_state(&root.session);
+    $var: $list[composite_name] found;
+    $var: $list[bool] holds;
+    found.push(top.copy());
+    holds.push(true);
+    $var: uint64 i <- 0;
+    $while (i < found.len()) {
+        $if (holds[i]) {
+            $var: composite_name full <- vndi_join_names(&root.base, &found[i])?;
+            $var: $list[str] points <- vndi_synthetic_children(st, &full);
+            $var: bool mount_point <- points.len() > 0 || full.is_empty();
+            $var: uint64 k <- 0;
+            $while (k < st.mounts.len()) { $if (st.mounts[k].entry.prefix.equals(&full)) { mount_point <- true; } k <- k + 1; }
+            $if (mount_point) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RESERVED_NAME)); }
+            $var: page_request page;
+            $var: bool more <- true;
+            $while (more) {
+                $var: binding_page got <- $await vndi_list_bindings(root, &found[i], &page, opt)?;
+                # a listing that is not whole is no basis for removal
+                $if (got.state == completeness::partial) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+                $var: uint64 r <- 0;
+                $while (r < got.rows.len()) {
+                    $if (found.len() as uint64 >= vndi_limit_removal_names) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+                    $var: composite_name child <- found[i].copy();
+                    child.parts.push(got.rows[r].name.parts[0]);
+                    found.push(child);
+                    holds.push(got.rows[r].binding.kind == value_kind::context_kind);
+                    r <- r + 1;
+                }
+                more <- got.next.is_some();
+                page.after <- got.next;
+            }
+        }
+        i <- i + 1;
+    }
+    $var: command_result out;
+    i <- found.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $if (!confirmed) { out.lines.push("would remove " + found[i].to_log_text()); }
+        $else {
+            $if (holds[i]) { $await vndi_destroy_subcontext(root, &found[i], opt)?; }
+            $else { $var: expectation any_state; $await vndi_unbind(root, &found[i], &any_state, opt)?; }
+            out.lines.push("removed " + found[i].to_log_text());
+        }
+    }
+    $ret Ok(out);
+}
+
 $async $fn: vndi_command_run(&naming_session s, &command_line c, &operation_options opt) -> Result[command_result, naming_fault] {
     vndi_session_alive(s)?;
     $var: &mut session_state st <- vndi_state(s);
@@ -2725,6 +2780,13 @@ $async $fn: vndi_command_run(&naming_session s, &command_line c, &operation_opti
     $var: command_result out;
     $var: str second <- "";
     $if (c.positional.len() > 1) { second <- c.positional[1]; }
+    # a flag that would be silently ignored could mislead: only context removal recurses
+    $if (vndi_flag(c, "--recursive").is_some()) {
+        $if (verb != "rmctx") { $ret Ok(vndi_usage()); }
+        $var: composite_name top <- vndi_argument(c, 1)?;
+        $var: bool confirmed <- vndi_flag(c, "--yes").is_some() && vndi_flag(c, "--dry-run").is_none();
+        $ret $await vndi_remove_tree(&root, &top, confirmed, opt);
+    }
     $if (verb == "mount" && second == "list") { out.lines <- vndi_mount_lines(st); $ret Ok(out); }
     $if (verb == "provider" && second == "list") {
         $var: uint64 i <- 0;
