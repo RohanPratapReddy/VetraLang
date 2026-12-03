@@ -153,6 +153,23 @@ $fn: vndi_envelope_copy(&signed_envelope e) -> signed_envelope {
     $ret r;
 }
 
+# The version of a signed binding is not chosen by the store: it is the sequence of the signed statement and a number
+# taken from its digest. A reader works it out again, so a stored version that was altered fails verification.
+$fn: vndi_signed_version(&$list[uint8] statement) -> Result[binding_version, naming_fault] {
+    $var: pack_reader outer <- vndi_pack_open(statement);
+    $var: pack_reader b <- outer.group()?;
+    $var: str tag <- b.text(64)?;
+    $if (tag != "vndi_record_statement") { $ret Err(vndi_pack_refuse()); }
+    $var: str mount <- b.text(vndi_limit_name_bytes)?;
+    $var: str name <- b.text(vndi_limit_name_bytes)?;
+    $var: uint64 schema <- b.number()?;
+    $var: uint64 schema_version <- b.number()?;
+    $var: $list[uint8] value <- b.blob(64)?;
+    $var: uint64 sequence <- b.number()?;
+    $var: $list[uint8] whole <- vndi_digest(statement);
+    $ret Ok(vndi_version(sequence, vndi_read_u64(&whole, 0) >&s 1));
+}
+
 $struct: provider_entry {
     composite_name name;
     provider_value value;
@@ -1473,6 +1490,7 @@ $fn: vndi_file_apply(&file_connection c, &mutation m, int64 holder) -> Result[mu
             $match (m.record) { Some(r) => { e.value <- vndi_value_of_record(&r); e.envelope <- vndi_envelope_copy(&m.envelope); } None => { } }
         }
         $match (m.attributes) { Some(a) => { a.check()?; e.attributes <- a.copy(); } None => { } }
+        $if (e.value.kind != value_kind::context_kind && e.envelope.statement.len() > 0) { e.version <- vndi_signed_version(&e.envelope.statement)?; }
         out.version <- e.version;
         $var: $list[uint8] packed <- vndi_file_pack(&e);
         $if (e.value.kind == value_kind::context_kind) {
@@ -1504,6 +1522,11 @@ $fn: vndi_file_apply(&file_connection c, &mutation m, int64 holder) -> Result[mu
             $if (m.update.kind == vndi_update_replace_all) { m.update.replacement.check()?; e.attributes <- m.update.replacement.copy(); }
         }
         e.version.generation <- e.version.generation + 1;
+        # a signed binding that changes comes with a new statement, which also gives the new version
+        $if (e.value.kind != value_kind::context_kind && m.envelope.statement.len() > 0) {
+            e.envelope <- vndi_envelope_copy(&m.envelope);
+            e.version <- vndi_signed_version(&e.envelope.statement)?;
+        }
         out.version <- e.version;
         $var: $list[uint8] packed <- vndi_file_pack(&e);
         $if (e.value.kind == value_kind::context_kind) {
@@ -2437,9 +2460,7 @@ $fn: vndi_registry_bind(&mut registry_table t, &registry_caller who, &composite_
     r.envelope <- *envelope;
     r.lease_ns <- vndi_registry_lease(lease_ns)?;
     r.expires_ns <- now_ns + r.lease_ns;
-    t.generation <- t.generation + 1;
-    r.version.generation <- t.generation;
-    r.version.incarnation <- t.generation;
+    r.version <- vndi_signed_version(&r.envelope.statement)?;
     t.rows.push(r);
     $ret Ok(r.version);
 }
@@ -2466,11 +2487,11 @@ $fn: vndi_registry_replace(&mut registry_table t, &registry_caller who, &composi
     $if (!vndi_zone_may_write(who.level, who.program_identity, name)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_PERMISSION_DENIED)); }
     $if (record.encoded.len() > vndi_limit_record_bytes) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
     $if (envelope.statement.len() == 0 || envelope.signature.len() == 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_INTEGRITY_REQUIRED)); }
-    t.generation <- t.generation + 1;
+    $var: binding_version next <- vndi_signed_version(&envelope.statement)?;
     t.rows[i].record <- vndi_record_copy(record);
     t.rows[i].envelope <- *envelope;
     t.rows[i].expires_ns <- now_ns + t.rows[i].lease_ns;
-    t.rows[i].version.generation <- t.generation;
+    t.rows[i].version <- next;
     $ret Ok(t.rows[i].version);
 }
 

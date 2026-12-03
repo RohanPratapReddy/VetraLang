@@ -777,8 +777,11 @@ $fn: vndi_revocation_read(&mut session_state st) -> bool {
     $if (!signed) { $ret false; }
     $match (vndi_revocation_decode(&body)) {
         Ok(next) => {
-            # the list is itself protected against rollback
+            # the list is itself protected against rollback; its high water mark is kept with those of the records, so
+            # an older list is not accepted by a later session either. No mount has an empty identity.
             $if (st.revocation.loaded && next.sequence < st.revocation.sequence) { $ret false; }
+            $var: $list[uint8] mark <- vndi_digest(&body);
+            $match (vndi_trust_accept(st, "", "vndi_revocation_list", next.sequence, &mark)) { Ok(_) => { } Err(_) => { $ret false; } }
             $var: revocation_state fresh <- next;
             fresh.loaded <- true;
             fresh.valid <- true;
@@ -974,22 +977,23 @@ $fn: vndi_link_record(&composite_name target) -> record_value {
 }
 
 # SG1 in its stated order. The record and envelope are the private copy that is later decoded (requirement PI11).
-$fn: vndi_verify_record(&mut session_state st, &mount_entry m, &composite_name name, &record_value record, &signed_envelope envelope) -> Result[provenance, naming_fault] {
-    $ret vndi_verify_signed(st, m, name, record, envelope, false);
+$fn: vndi_verify_record(&mut session_state st, &mount_entry m, &composite_name name, &record_value record, &signed_envelope envelope, binding_version stored) -> Result[provenance, naming_fault] {
+    $ret vndi_verify_signed(st, m, name, record, envelope, false, Some(stored));
 }
 
 # name is the name of the link itself, target the name it points at as the store holds it
-$fn: vndi_verify_link(&mut session_state st, &mount_entry m, &composite_name name, &composite_name target, &signed_envelope envelope) -> Result[provenance, naming_fault] {
+$fn: vndi_verify_link(&mut session_state st, &mount_entry m, &composite_name name, &composite_name target, &signed_envelope envelope, binding_version stored) -> Result[provenance, naming_fault] {
     $var: record_value r <- vndi_link_record(target);
-    $ret vndi_verify_signed(st, m, name, &r, envelope, true);
+    $ret vndi_verify_signed(st, m, name, &r, envelope, true, Some(stored));
 }
 
-$fn: vndi_verify_signed(&mut session_state st, &mount_entry m, &composite_name name, &record_value record, &signed_envelope envelope, bool is_link) -> Result[provenance, naming_fault] {
+# stored is the version the store reports for a binding; a delivery that carries no version has none to compare
+$fn: vndi_verify_signed(&mut session_state st, &mount_entry m, &composite_name name, &record_value record, &signed_envelope envelope, bool is_link, Option[binding_version] stored) -> Result[provenance, naming_fault] {
     $if (record.encoded.len() > vndi_limit_record_bytes || envelope.statement.len() > 4096) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
     $if (envelope.statement.len() == 0 || envelope.signature.len() == 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_INTEGRITY_REQUIRED)); }
     $var: $list[uint8] digest <- vndi_digest(&record.encoded);
     $if (vndi_quarantined(st, &digest, name.to_text(), m.identity)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RECORD_QUARANTINED)); }
-    $var: Result[provenance, naming_fault] verdict <- vndi_verify_statement(st, m, name, record, envelope, &digest, is_link);
+    $var: Result[provenance, naming_fault] verdict <- vndi_verify_statement(st, m, name, record, envelope, &digest, is_link, stored);
     $match (verdict) {
         Ok(p) => { $ret Ok(p); }
         Err(f) => {
@@ -1000,7 +1004,7 @@ $fn: vndi_verify_signed(&mut session_state st, &mount_entry m, &composite_name n
     }
 }
 
-$fn: vndi_verify_statement(&mut session_state st, &mount_entry m, &composite_name name, &record_value record, &signed_envelope envelope, &$list[uint8] digest, bool is_link) -> Result[provenance, naming_fault] {
+$fn: vndi_verify_statement(&mut session_state st, &mount_entry m, &composite_name name, &record_value record, &signed_envelope envelope, &$list[uint8] digest, bool is_link, Option[binding_version] stored) -> Result[provenance, naming_fault] {
     $var: record_statement s <- vndi_statement_decode(&envelope.statement)?;
     $var: Option[uint64] rule <- None;
     $var: uint64 i <- 0;
@@ -1014,6 +1018,13 @@ $fn: vndi_verify_statement(&mut session_state st, &mount_entry m, &composite_nam
     $var: $list[uint8] k <- key.unwrap();
     $if (!vndi_signature_verifies(&k, &envelope.statement, &envelope.signature) || !vndi_bytes_equal(&s.value_digest, digest)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIGNATURE_INVALID)); }
     $if (s.mount_identity != m.identity || s.full_name != name.to_text()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIGNATURE_INVALID)); }
+    $match (stored) {
+        Some(v) => {
+            $var: binding_version signed_version <- vndi_signed_version(&envelope.statement)?;
+            $if (!vndi_version_equal(v, signed_version)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIGNATURE_INVALID)); }
+        }
+        None => { }
+    }
     $var: uint64 now <- st.environment.clock.unix_seconds();
     $if (s.expires_at <= now || s.expires_at < s.issued_at || s.expires_at - s.issued_at > vndi_limit_record_lifetime_seconds) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RECORD_EXPIRED)); }
     vndi_revocation_check(st, s.signer_id, digest)?;
@@ -1028,6 +1039,11 @@ $fn: vndi_verify_statement(&mut session_state st, &mount_entry m, &composite_nam
 
 # builds the envelope of a write on a mount that needs one
 $fn: vndi_sign_record(&mut session_state st, &mount_entry m, &composite_name name, &record_value record) -> Result[signed_envelope, naming_fault] {
+    $ret vndi_sign_until(st, m, name, record, None);
+}
+
+# expires keeps the end of an earlier statement, so signing a binding again never makes it live longer
+$fn: vndi_sign_until(&mut session_state st, &mount_entry m, &composite_name name, &record_value record, Option[uint64] expires) -> Result[signed_envelope, naming_fault] {
     $var: signed_envelope out;
     $var: record_signer signer;
     $match (st.environment.signer) { Some(x) => { signer <- x; } None => { $ret Err(vndi_fail(vndi_error::ERR_VNDI_INTEGRITY_REQUIRED)); } }
@@ -1040,6 +1056,7 @@ $fn: vndi_sign_record(&mut session_state st, &mount_entry m, &composite_name nam
     s.sequence <- st.environment.clock.unix_ns();
     s.issued_at <- st.environment.clock.unix_seconds();
     s.expires_at <- s.issued_at + vndi_default_record_lifetime_seconds;
+    $match (expires) { Some(end) => { s.expires_at <- end; } None => { } }
     s.signer_id <- signer.signer_id;
     out.statement <- vndi_statement_bytes(&s);
     $if (!signer.sign(&out.statement, &mut out.signature) || out.signature.len() != 64) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_INTEGRITY_REQUIRED)); }
@@ -1415,7 +1432,7 @@ $async $fn: vndi_locate(&context c, uint64 mount, &composite_name start, bool fo
             # an unsigned or transplanted link is never followed where records must be signed
             $if (vndi_needs_signature(st.mounts[mount].entry.url.kind)) {
                 $var: composite_name link_name <- current.prefix(a.resolved_components as uint32).unwrap();
-                vndi_verify_link(st, &st.mounts[mount].entry, &link_name, &a.link_target, &a.entry.envelope)?;
+                vndi_verify_link(st, &st.mounts[mount].entry, &link_name, &a.link_target, &a.entry.envelope, a.entry.version)?;
             }
             $var: composite_name rest <- current.suffix(a.resolved_components as uint32).unwrap();
             $var: composite_name next <- vndi_join_names(&a.link_target, &rest)?;
@@ -1480,14 +1497,14 @@ $async $fn: vndi_lookup_inner(&context c, &composite_name name, bool follow_term
     out.origin <- l.origin;
     $if (out.kind == value_kind::record_kind) {
         $if (vndi_needs_signature(st.mounts[r.mount].entry.url.kind)) {
-            out.origin <- vndi_verify_record(st, &st.mounts[r.mount].entry, &l.provider_name, &l.entry.value.record, &l.entry.envelope)?;
+            out.origin <- vndi_verify_record(st, &st.mounts[r.mount].entry, &l.provider_name, &l.entry.value.record, &l.entry.envelope, l.entry.version)?;
         } $else { vndi_record_check(&st.schemas, &l.entry.value.record)?; }
         out.record <- vndi_record_copy(&l.entry.value.record);
     } $else $if (out.kind == value_kind::context_kind) {
         $match (vndi_visible_name(st, r.mount, &l.provider_name)) { Some(v) => { out.child <- Some(vndi_child_context(c, &v)); } None => { } }
     } $else {
         $if (vndi_needs_signature(st.mounts[r.mount].entry.url.kind)) {
-            out.origin <- vndi_verify_link(st, &st.mounts[r.mount].entry, &l.provider_name, &l.entry.value.link, &l.entry.envelope)?;
+            out.origin <- vndi_verify_link(st, &st.mounts[r.mount].entry, &l.provider_name, &l.entry.value.link, &l.entry.envelope, l.entry.version)?;
         }
         out.link <- l.entry.value.link.copy();
     }
@@ -1537,6 +1554,35 @@ $async $fn: vndi_write_site(&context c, &composite_name name, naming_action acti
 }
 
 # every attempted write is recorded before it is sent; a full sink blocks writes; no automatic retry after sending
+# On a mount that needs signatures the version of a record or link comes from its statement, so a change that carries no
+# new value signs the stored one again. What is signed is checked first, and the change is made only against the very
+# version that was read. Contexts carry no statement.
+$async $fn: vndi_sign_again(&context c, &write_site w, &mut mutation m, &call_budget budget) -> Result[bool, naming_fault] {
+    $var: &mut session_state st <- vndi_state(&c.session);
+    $if (!vndi_needs_signature(st.mounts[w.mount].entry.url.kind) || m.envelope.statement.len() > 0) { $ret Ok(false); }
+    $if (m.operation != vndi_mutate_modify && (m.operation != vndi_mutate_rebind || m.record.is_some())) { $ret Ok(false); }
+    $var: Result[provider_answer, naming_fault] got <- $await vndi_read_once(c, w.mount, &w.provider_name, false, budget);
+    $var: provider_answer a;
+    $match (got) {
+        Ok(found) => { a <- found; }
+        Err(f) => { $if (f.code == vndi_error::ERR_VNDI_NAME_NOT_FOUND) { $ret Ok(false); } $ret Err(f); }
+    }
+    $if (a.status == vndi_answer_link || a.entry.value.kind == value_kind::context_kind) { $ret Ok(false); }
+    $var: record_value value;
+    $if (a.entry.value.kind == value_kind::link_kind) {
+        value <- vndi_link_record(&a.entry.value.link);
+        vndi_verify_link(st, &st.mounts[w.mount].entry, &w.provider_name, &a.entry.value.link, &a.entry.envelope, a.entry.version)?;
+    } $else {
+        value <- vndi_record_copy(&a.entry.value.record);
+        vndi_verify_record(st, &st.mounts[w.mount].entry, &w.provider_name, &value, &a.entry.envelope, a.entry.version)?;
+    }
+    m.expect.test(true, a.entry.version)?;
+    m.expect <- expectation::version(a.entry.version);
+    $var: record_statement old <- vndi_statement_decode(&a.entry.envelope.statement)?;
+    m.envelope <- vndi_sign_until(st, &st.mounts[w.mount].entry, &w.provider_name, &value, Some(old.expires_at))?;
+    $ret Ok(true);
+}
+
 $async $fn: vndi_commit(&context c, &write_site w, &mutation given, str operation, &call_budget budget) -> Result[mutation_result, naming_fault] {
     $var: mutation m <- *given;
     $var: &mut session_state st <- vndi_state(&c.session);
@@ -1545,6 +1591,7 @@ $async $fn: vndi_commit(&context c, &write_site w, &mutation given, str operatio
     $var: bool redact <- st.mounts[w.mount].entry.redact_names;
     $if (st.config.audit != audit_mode::off && !vndi_audit(st, &c.session.grant, operation, scheme, authority, &w.provider_name, 0, None, redact)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED)); }
     $await vndi_check_enforced(c, w, &mut m, budget)?;
+    $await vndi_sign_again(c, w, &mut m, budget)?;
     $var: uint64 started <- budget.clock.monotonic_ns();
     $await vndi_enter(st, w.mount, budget)?;
     $var: Result[mutation_result, naming_fault] r <- Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED));
@@ -1784,7 +1831,7 @@ $async $fn: vndi_list_bindings(&context c, &composite_name name, &page_request p
                 $var: composite_name child <- target.copy();
                 child.parts.push(leaf);
                 # data that fails its checks is never returned; the page says that it is partial
-                $match (vndi_verify_record(st, &st.mounts[r.mount].entry, &child, &p.entries[i].value.record, &p.entries[i].envelope)) {
+                $match (vndi_verify_record(st, &st.mounts[r.mount].entry, &child, &p.entries[i].value.record, &p.entries[i].envelope, p.entries[i].version)) {
                     Ok(origin) => { row.binding.origin <- origin; }
                     Err(f) => { shown <- false; out.state <- completeness::partial; out.cause <- Some(f); }
                 }
@@ -1792,7 +1839,7 @@ $async $fn: vndi_list_bindings(&context c, &composite_name name, &page_request p
             $if (p.entries[i].value.kind == value_kind::link_kind && vndi_needs_signature(st.mounts[r.mount].entry.url.kind)) {
                 $var: composite_name holder <- target.copy();
                 holder.parts.push(leaf);
-                $match (vndi_verify_link(st, &st.mounts[r.mount].entry, &holder, &p.entries[i].value.link, &p.entries[i].envelope)) {
+                $match (vndi_verify_link(st, &st.mounts[r.mount].entry, &holder, &p.entries[i].value.link, &p.entries[i].envelope, p.entries[i].version)) {
                     Ok(origin) => { row.binding.origin <- origin; }
                     Err(f) => { shown <- false; out.state <- completeness::partial; out.cause <- Some(f); }
                 }
@@ -1971,13 +2018,14 @@ $async $fn: vndi_run_search(&context c, &composite_name base, &search_request re
             $var: bool secret <- c.session.grant.permits(naming_action::read_secret_action, &t);
             e.attributes <- vndi_select_attributes(&p.entries[i].attributes, &request.controls.pick, &operational, secret);
             $var: bool keep <- true;
-            $if (request.controls.with_value && p.entries[i].value.kind == value_kind::record_kind) {
+            # a signed record is checked whether or not its value was asked for, so its version is not taken on trust
+            $if (p.entries[i].value.kind == value_kind::record_kind) {
                 $if (vndi_needs_signature(st.mounts[r.mount].entry.url.kind)) {
-                    $match (vndi_verify_record(st, &st.mounts[r.mount].entry, &entry_name, &p.entries[i].value.record, &p.entries[i].envelope)) {
-                        Ok(origin) => { e.origin <- origin; e.record <- Some(vndi_record_copy(&p.entries[i].value.record)); }
+                    $match (vndi_verify_record(st, &st.mounts[r.mount].entry, &entry_name, &p.entries[i].value.record, &p.entries[i].envelope, p.entries[i].version)) {
+                        Ok(origin) => { e.origin <- origin; $if (request.controls.with_value) { e.record <- Some(vndi_record_copy(&p.entries[i].value.record)); } }
                         Err(f) => { keep <- false; out.state <- completeness::partial; out.cause <- Some(f); }
                     }
-                } $else { e.record <- Some(vndi_record_copy(&p.entries[i].value.record)); }
+                } $else $if (request.controls.with_value) { e.record <- Some(vndi_record_copy(&p.entries[i].value.record)); }
             }
             $if (keep) { out.entries.push(e); }
         }
@@ -3168,7 +3216,7 @@ $fn: vndi_polled_snapshot(&mut watch w, &composite_name provider_name, &composit
     s.origin <- vndi_unsigned_origin(&st.mounts[w.mount].entry);
     $match (s.record) {
         Some(v) => {
-            $match (vndi_verify_record(st, &st.mounts[w.mount].entry, provider_name, &v, &e.envelope)) {
+            $match (vndi_verify_record(st, &st.mounts[w.mount].entry, provider_name, &v, &e.envelope, e.version)) {
                 Ok(origin) => { s.origin <- origin; }
                 Err(_) => { s.record <- None; }
             }
@@ -3338,7 +3386,7 @@ $fn: vndi_sync_ingest(&context c, &$list[sync_entry] batch, &$list[uint8] resume
         $if (!r.synthetic) {
             $var: naming_target t <- vndi_target_of(st, r.mount, &r.provider_name);
             $if (c.session.grant.permits(naming_action::watch_action, &t)) {
-                $match (vndi_verify_record(st, &st.mounts[r.mount].entry, &r.provider_name, &batch[i].record, &batch[i].envelope)) {
+                $match (vndi_verify_signed(st, &st.mounts[r.mount].entry, &r.provider_name, &batch[i].record, &batch[i].envelope, false, None)) {
                     Ok(origin) => { out.accepted.push(batch[i]); out.origins.push(origin); taken <- true; }
                     Err(_) => { }
                 }
