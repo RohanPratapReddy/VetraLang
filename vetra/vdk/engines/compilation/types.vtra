@@ -10,15 +10,6 @@ $enum: TargetArch : uint8 {
     RiscV64 <- 2
 }
 
-$enum: TokKind : uint8 {
-    Ident <- 0,
-    IntLit <- 1,
-    Op <- 2,
-    LParen <- 3,
-    RParen <- 4,
-    Semi <- 5
-}
-
 $enum: IrOp : uint8 {
     ConstI64 <- 0,
     Add <- 1,
@@ -28,20 +19,22 @@ $enum: IrOp : uint8 {
     Nop <- 5
 }
 
+# Static single assignment over virtual registers: dst for ConstI64, Add, Sub and Mul; lhs and rhs for the three
+# operators; lhs for Ret.
 $struct: IrInstr {
     IrOp   op;
     uint32 dst;
     uint32 lhs;
     uint32 rhs;
     int64  imm;
-    bool   alive;
 }
 
-$struct: LiveInterval {
-    uint32 vreg;
-    uint32 start_pos;
-    uint32 end_pos;
-    int32  phys_reg;
+$enum: CompileError : uint16 {
+    Ok <- 0,
+    MalformedIr <- 7640,
+    UnsupportedTarget <- 7641,
+    SpillUnsupported <- 7642,
+    AllocationFailed <- 7643
 }
 
 $export: $all;

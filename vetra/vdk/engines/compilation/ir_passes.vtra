@@ -1,0 +1,110 @@
+$lang: 6;
+# ============================================================================
+# engines/compilation/ir_passes
+# ============================================================================
+# Verification, constant folding, dead code removal and live ranges for a straight line block that ends in its only
+# Ret. Value lookups scan the block.
+$import: ./types;
+$import: ../../vre/vlib/_base/algorithm/ecosystem/cpp_systems_algo::{ LlvmLiveInterval };
+
+$fn: ir_is_binary(op: IrOp) -> bool { $ret op == IrOp::Add || op == IrOp::Sub || op == IrOp::Mul; }
+
+$fn: ir_defines(op: IrOp) -> bool { $ret op == IrOp::ConstI64 || ir_is_binary(op); }
+
+# Index of the instruction before `before` that defines the value, or `before` when there is none.
+$fn: ir_def_of(code: &$list[IrInstr], vreg: uint32, before: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < before) {
+        $if (ir_defines(code[i].op) && code[i].dst == vreg) { $ret i; }
+        i <- i + 1;
+    }
+    $ret before;
+}
+
+$fn: ir_verify(code: &$list[IrInstr]) -> CompileError {
+    $if (code.len() == 0 || code[code.len() - 1].op != IrOp::Ret) { $ret CompileError::MalformedIr; }
+    $var: uint64 i <- 0;
+    $while (i < code.len()) {
+        $var: IrInstr c <- code[i];
+        $if (c.op == IrOp::Ret && i + 1 != code.len()) { $ret CompileError::MalformedIr; }
+        $if (ir_defines(c.op) && ir_def_of(code, c.dst, i) < i) { $ret CompileError::MalformedIr; }
+        $if ((ir_is_binary(c.op) || c.op == IrOp::Ret) && ir_def_of(code, c.lhs, i) == i) { $ret CompileError::MalformedIr; }
+        $if (ir_is_binary(c.op) && ir_def_of(code, c.rhs, i) == i) { $ret CompileError::MalformedIr; }
+        i <- i + 1;
+    }
+    $ret CompileError::Ok;
+}
+
+# Replaces every operator whose operands are constants by its value (two's complement wrap around). One forward pass
+# folds whole chains. Requires verified code; returns the number of instructions folded.
+$fn: ir_const_fold(code: &mut $list[IrInstr]) -> uint64 {
+    $var: uint64 folded <- 0;
+    $var: uint64 i <- 0;
+    $while (i < code.len()) {
+        $var: IrInstr c <- code[i];
+        $if (ir_is_binary(c.op)) {
+            $var: uint64 a <- ir_def_of(code, c.lhs, i);
+            $var: uint64 b <- ir_def_of(code, c.rhs, i);
+            $if (a < i && b < i && code[a].op == IrOp::ConstI64 && code[b].op == IrOp::ConstI64) {
+                $var: uint64 x <- code[a].imm as uint64;
+                $var: uint64 y <- code[b].imm as uint64;
+                $var: uint64 v <- x + y;
+                $if (c.op == IrOp::Sub) { v <- x - y; }
+                $if (c.op == IrOp::Mul) { v <- x * y; }
+                code[i] <- IrInstr { op: IrOp::ConstI64, dst: c.dst, lhs: 0, rhs: 0, imm: v as int64 };
+                folded <- folded + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret folded;
+}
+
+# Keeps Ret and the instructions its value depends on; Nop and unused definitions are dropped.
+$fn: ir_remove_dead(code: &$list[IrInstr]) -> $list[IrInstr] {
+    $var: $list[bool] live <- [];
+    $var: uint64 i <- 0;
+    $while (i < code.len()) { live.push(code[i].op == IrOp::Ret); i <- i + 1; }
+    $while (i > 0) {
+        i <- i - 1;
+        $if (live[i]) {
+            $var: IrInstr c <- code[i];
+            $if (ir_is_binary(c.op) || c.op == IrOp::Ret) {
+                $var: uint64 a <- ir_def_of(code, c.lhs, i);
+                $if (a < i) { live[a] <- true; }
+            }
+            $if (ir_is_binary(c.op)) {
+                $var: uint64 b <- ir_def_of(code, c.rhs, i);
+                $if (b < i) { live[b] <- true; }
+            }
+        }
+    }
+    $var: $list[IrInstr] out <- [];
+    $while (i < code.len()) {
+        $if (live[i]) { out.push(code[i]); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# One interval per definition, from its instruction to its last use, in instruction order.
+$fn: ir_live_intervals(code: &$list[IrInstr]) -> $list[LlvmLiveInterval] {
+    $var: $list[LlvmLiveInterval] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < code.len()) {
+        $if (ir_defines(code[i].op)) {
+            $var: uint64 last <- i;
+            $var: uint64 j <- i + 1;
+            $while (j < code.len()) {
+                $var: IrInstr u <- code[j];
+                $if (((ir_is_binary(u.op) || u.op == IrOp::Ret) && u.lhs == code[i].dst) || (ir_is_binary(u.op) && u.rhs == code[i].dst)) { last <- j; }
+                j <- j + 1;
+            }
+            out.push(LlvmLiveInterval { vreg: code[i].dst as uint64, start: i, end: last });
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$export: $all;

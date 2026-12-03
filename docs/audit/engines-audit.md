@@ -200,3 +200,7 @@ Everything removed is recoverable from f83282bf (paths there start with `vetra/v
 | `engines/compression/codecs_archive.vtra` | `delta_encode_u8`, `delta_decode_u8`, `plane_split_4`, `plane_unsplit_4` | moved | `block_filter_apply`, `block_filter_undo` (`filters.vtra`) |
 | `engines/compression/codecs_archive.vtra` | `zigzag_encode_i32`, `zigzag_decode_u32` | copy, no caller | `ProtobufWireCodec::zigzag_encode` and the vlib varint helpers |
 | `engines/compression/types.vtra` | `SeekCheckpoint` | for a token coder that does not exist | none |
+| `engines/compilation/ir_codegen.vtra` | `linear_scan_alloc` | assigned `i % num_regs` without reading live ranges | `llvm_linear_scan_regalloc` (`_base/algorithm/ecosystem/cpp_systems_algo.vtra`) over `ir_live_intervals` |
+| `engines/compilation/ir_codegen.vtra` | `opt_const_fold` | folded only an add of the two preceding constants | `ir_const_fold` (`ir_passes.vtra`) |
+| `engines/compilation/ir_codegen.vtra` | `emit_target_ret_opcode` | one opcode per target, no code generation | `compile_block` (`x86_emit.vtra`); other targets refused |
+| `engines/compilation/types.vtra` | `TokKind`, engine `LiveInterval`, `IrInstr.alive` | no lexer; duplicate of `LlvmLiveInterval` | `LlvmLiveInterval` |
