@@ -1,0 +1,156 @@
+# Engines (`vetra/vdk/engines`, `vetra/vdk/lookups`)
+
+Audit by reading of the engines added in commit f83282bf (the recovery point), compared with `vetra/vdk/vre/vlib`. Nothing
+here is verified by compiling. Since the audit started the trees moved from `vdk/vre/{engines,lookups}` to
+`vdk/{engines,lookups}` (commit b6bef3cf); paths and line numbers below are from after the move, before any cleanup.
+
+Classes: real, partial, stub or imitation (returns constants, reports success without doing the work, in-memory stand-in for a
+system effect, toy cryptography), duplicate (same function as another unit).
+
+## Counts before cleanup
+
+| Package | Files | Lines | Overall |
+| :--- | ---: | ---: | :--- |
+| `pipe` | 2 | 2,999 | mostly real; a few imitation entry points |
+| `re` | 2 | 8,901 | mostly real; serial functions named parallel |
+| `security` | 5 | 489 | duplicates, toy AEAD and CSPRNG, imitation attestation |
+| `dsa` | 6 | 432 | duplicates of `_base/algorithm` and `_base/container` |
+| `cache` | 5 | 307 | one unit better than vlib, rest duplicate or imitation |
+| `database` | 6 | 245 | imitation tree and FSM, partial MVCC |
+| `testing` | 5 | 195 | duplicates of `_base/diag` and `_base/crypto` |
+| `compression` | 5 | 194 | classify and plane split real; routes to missing codecs |
+| `distributed` | 3 | 140 | partial Raft; Lamport clock and PN counter real |
+| `swarm_dcompute` | 3 | 131 | header codec real; lease machine partial |
+| `network` | 3 | 110 | lossy timer wheel and filter |
+| `compilation` | 3 | 103 | imitation register allocator |
+| `agent_orch` | 3 | 101 | imitation orchestrator |
+| `system_mesh` | 3 | 91 | duplicate breaker, imitation lifecycle |
+| `agent_graph` | 3 | 85 | imitation superstep machine |
+| `tensor` | 4 | 282 | partial duplicates without shape checks |
+| `math` (with the older grad code) | 258 + 23 | 13,672 + 10,494 | handled separately, see "Math trees" |
+
+`pipe` and `re` predate f83282bf and back `_base/pipe` and `_base/re`. The other packages came with f83282bf.
+
+## Findings
+
+### security
+- `const_time.vtra`: `ct_select_u64`, `ct_eq_u8_list`, `secure_zero_u8` duplicate `ct_select_u64`, `ct_bytes_eq`,
+  `zeroize_bytes` in `_base/crypto/core.vtra:156-180`.
+- `primitives.vtra`: SHA-256, HMAC, HKDF and ChaCha20 duplicate `Sha256Hasher`, `HmacSha256`, `HkdfSha256`
+  (`_base/crypto/crypto_hash_mac_kdf.vtra`) and `ChaCha20Cipher` (`_base/crypto/ciphers_signatures_rng.vtra`).
+- `primitives.vtra:231` `aead_seal`: toy construction (ChaCha20 plus a truncated HMAC under the same key over
+  nonce, aad and ciphertext with no length framing, so bytes can move between aad and ciphertext). Real replacement:
+  `ChaCha20Poly1305Aead`.
+- `primitives.vtra:275` `CsprngState`: SplitMix64 presented as a CSPRNG. Replacement: `ChaCha20Csprng::from_os`.
+- `enclave_kex.vtra:20` `verify_attestation_quote`: accepts any signature of 32 bytes or more. Imitation.
+- `enclave_kex.vtra` `KexFsm`: takes input key material from the caller; no key exchange happens. Partial.
+
+### dsa
+- `containers.vtra`: `DsaSlabPool` (`_base/container/ds/core/core.vtra:352`, which also has generations), `MinHeapI64`
+  (`_base/container/ds/heap`), `FenwickTree` (`ds/tree/range_query.vtra:424`), `DisjointSet`
+  (`ds/graph_sparse/dsu.vtra:15`), `BloomFilter` (`ds/hash/probabilistic.vtra:93`): duplicates.
+- `sort_search.vtra`: `binary_search_i64` (`_base/algorithm/search/search.vtra:479`), `quickselect_i64`
+  (`search/selection.vtra:524`, which reports an out of range k), quicksort (`_base/algorithm/sort`): duplicates.
+- `graph_string.vtra`: `kruskal_mst` (`algorithm/graph/mst_flow_matching.vtra:191`), `kmp_search`
+  (`algorithm/string_algo/matching.vtra:417`, returns every match), `z_algorithm` (`matching.vtra:481`): duplicates.
+  `GraphEdge` duplicates `AlgoEdge`.
+- `fsm.vtra:17` `step_exec`: counts an operation as done without doing one. Imitation.
+
+### cache
+- `general.vtra` `S3FifoCache`: a working S3-FIFO (small, main and ghost queues). `_base/encoding/encoding_ext.vtra:207`
+  declares an `S3FifoCache` that does not implement the policy; the engine one is the better of the two and belongs in
+  vlib. The neighbouring `WTinyLfuCache`, `ArcAdaptiveCache` and `ClockProCache` there are imitations too.
+- `general.vtra` `CountMinSketch`: duplicate of `ds/hash/probabilistic.vtra:457`. The header also claims a
+  `ConsistentHashRing` that is not there (`_base/crypto/non_crypto_hash.vtra:581` has one).
+- `ai_state.vtra` `KvBlockTable`: duplicate of `PagedKvBlockTable` (`_base/encoding/cache_store.vtra:271`); neither
+  copies a shared block on write (`ai_state.vtra:43` only raises the count).
+- `fsm.vtra:17` `transition`: allows any transition. Imitation.
+
+### database
+- `btree_art.vtra:7` `BPlusTree`: a sorted array, no tree. Imitation; real tree: `_base/container/ds/tree/btree.vtra:506`.
+- `buffer_lsm.vtra` `LsmMemTable`: unsorted linear list, no flush or merge. Partial.
+- `query_mvcc.vtra:21` `MvccManager.write`: versions are visible at once, no transaction, no conflict detection. Partial.
+  `vec_sum_gt_f64` is real. `types.vtra` declares `WalRecord` but there is no log.
+- `fsm.vtra:15` `commit`: commits from any state, counts it. Imitation.
+
+### testing
+- `harness.vtra` `TestRunner`: duplicate of `_base/diag/testing_lint.vtra:36` and `_base/diag/testing/runner.vtra:51`.
+- `bench_fuzz.vtra`: `snapshot_fnv64` (`Fnv1a64Hasher`), `fuzz_mutate_bytes` (`_base/diag/diag_ext.vtra:115`),
+  `SplitMix64`, `compute_bench_stats`: duplicates or small helpers.
+- `verify.vtra`: only a coverage bit list; `types.vtra` declares `VerifyVerdict` but nothing verifies.
+
+### compression
+- Real: `classify_block`, `plane_split_4` and `plane_unsplit_4`, delta codecs.
+- `crc32c_bytes` duplicates `Crc32Castagnoli` (`_base/crypto/non_crypto_hash.vtra:490`). Zigzag helpers are copies of
+  several private ones in vlib.
+- `codecs_archive.vtra:9` `route_block`: selects `Neural` and `Zstd`, which this engine does not implement. The choice is
+  harmless data, but nothing can act on it. `BlockDirectory` is an append list.
+
+### compilation
+- `ir_codegen.vtra:25` `linear_scan_alloc`: assigns `i % num_regs` without reading the live ranges, so overlapping values
+  share a register. Imitation.
+- `opt_const_fold`: folds only an add of the two constants just before it. Partial. `emit_target_ret_opcode`: real.
+
+### network
+- `core_net.vtra:23` `TimingWheel.schedule`: one id per slot (a second timer overwrites the first) and long delays wrap.
+  Duplicate in purpose of `HierarchicalTimerWheel` (`_base/time/timers_stopwatch.vtra:109`).
+- `core_net.vtra:51` `CuckooFrontier`: when both slots are taken it silently drops an earlier entry.
+  `CuckooFilter` exists in `ds/hash/probabilistic.vtra:320`.
+- The header claims `ReactorRing`, `SwissConnPool` and `DomArena`; they are absent.
+
+### distributed
+- `RaftNode`: term and vote rules only; the vote check ignores the candidate log, `consensus_crdt.vtra:50`
+  `become_leader` needs no votes, no log replication or commit. Partial.
+- `LamportClock`, `PNCounter`: real, no vlib equivalent (`PNCounter.value` has no merge). The claimed token bucket is absent.
+
+### swarm_dcompute
+- L3 10 byte header codec: real.
+- `fabric_dcompute.vtra:51` `grant`: grants from any state; `accept_commit` accepts a completed lease again. Partial.
+  Compare `sd_fence_check` and `sd_lease_next` in `stdlib/loom/sysdgn/dcompute.vtra`.
+
+### system_mesh
+- `CircuitBreaker`: duplicate of `_base/errors/runtime/resilience.vtra:205` (which has a half open state).
+- `mesh_fleet.vtra:47` `SwarmNodeLifecycleFSM`: unconditional transitions. Imitation. The claimed load balancer is absent.
+
+### agent_graph, agent_orch
+- `rrf_score`: real. `lcel_pregel.vtra:31` `step_bsp`: adds a number and calls it a superstep. Imitation.
+- `orchestrators.vtra:9` `rewoo_assign_waves`: reads past the list when a task depends on a later one. Partial.
+- `CodeActSandbox`: a capability mask test only.
+- `orchestrators.vtra:52` `run_rewoo_cycle`: counts two model calls and reaches Done without calling anything. Imitation.
+
+### tensor
+- `tensor_matmul`, `tensor_elemul`, `tensor_dot`, `tensor_outer`, `tensor_softmax`: no shape checks (`tensor_dot`
+  truncates).
+- `diag_einsum.vtra:38` Jacobi eigensolver: third copy (also `jacobi_eigen_symmetric`,
+  `_base/algorithm/math_nt/linalg_numerical.vtra:632`, and the math engine core).
+- `diag_einsum.vtra:117` `einsum_eval_2d`: returns a 1x1 zero for any equation it does not know. Fake result.
+- `ops.vtra` and `diag_einsum.vtra` use `stdlib/math/core`, listed as imitation in `libraries.md`.
+
+### pipe, re
+- Parsing, layout, the regex engine and the rule tables are real code or data.
+- `re/parser.vtra:2769-2810` `regex_*_parallel` and `pipe/parser.vtra:1906-1930` `fpe_*_parallel`: serial wrappers; the
+  policy argument has no effect.
+- `pipe/parser.vtra:1933` `register_flowchart_parser_pass_hook` returns a handle and registers nothing; `:1942`
+  `on_fork_branch_done` returns an xor of its arguments; `:1946` `flow_fork_rate_tick` returns its input. Imitations.
+
+## Math trees
+
+`vdk/engines/math`, `vdk/lookups`, `vlib/_base/math` and `tools/adv_math_gen` are being fixed by another agent after the move;
+this cleanup does not edit them. Faults in the engines are described in `docs/engines/math-linking-plan/`. Catalog measurements
+taken before the move:
+
+- 2,048 extern declarations (988 distinct link names without an implementation) across `_base/math` `bd.vtra` files; most in
+  functional-approx (89), integral (85), factor-expand (76), series (75).
+- 223,046 text carrier rows (`Text { kind: 7`), 88,252 numeric row functions, 2 NaN wrappers, 550 bare `fs[0](x)` bodies.
+- Out of range dispatch in `t.vtra` (`<slug>_nf`) returns 0.0, a fake value.
+- Per package copies of the same helpers in `ex.vtra`. Sizes: `engines/math` 1.6 MB, `lookups` 59 MB, `_base/math` 62 MB.
+- The generated grad engine stamps `DerivativeVerified` with no check, and its `GradShadowTree` is a second type of that
+  name beside `grad/gst/tr.vtra`.
+
+## Removal table
+
+Everything removed is recoverable from f83282bf (paths there start with `vetra/vdk/vre/`).
+
+| Path (under `vetra/vdk`) | Name | Reason | Replacement |
+| :--- | :--- | :--- | :--- |
+| `engines/math/calculus/grad/vpi.vtra` | `GRAD_ENGINE_NAME` (older value) | name clash when the two facades merged, never read | `GRAD_ENGINE_NAME` in `grad/config.vtra` |
