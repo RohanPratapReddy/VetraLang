@@ -141,11 +141,12 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Debug, execute and checkpoint commands wait on the virtual machine (held item A); signing, decryption and key commands wait on sealing. Each refuses until its backend is real.
 - Dispatcher built (6fa10a9ea): 329 runner checks reported. Open: installation not relocatable; `seal-and-cli.md` outdated statement; policy floor file, manifest profiles, workspaces; no build sandbox.
 
-### P: vulnerability prevention (running; `vulnerability-fixes.md`, findings VF-01 to VF-18)
+### P: vulnerability prevention (second pass ended 2026-12-03; `vulnerability-fixes.md`, findings VF-01 to VF-23)
+- Second pass: statuses brought up to date (VF-09, VF-10, VF-13, VF-14, VF-16 to VF-18); new VF-20 (installation key), VF-21 (`VETRAC_FLAGS`, command line), VF-22 (WebAssembly parameter bound, fixed), VF-23 (naming). `tests/vulnerability/vre/run_install_conf.sh` is superseded by the Vetra `install_conf.vtra` (uncommitted, runtime) and fails the folder check of `testing.yml`. Refused by the permission check: running the compiler regression programs, and compiling and running `tests/vdk/virt/wasm_test.vtra` after VF-22 (virtualization: run it).
 - Each owning item takes its findings on its next pass; compiler findings VF-02 to VF-06 (borrow checking, memory safety) and VF-08 were sent to the running compiler agent first.
 - VF-07 (key exchange, aliased buffers) and engines findings: engines item. VF-10 (X25519 branches on secrets) and library cryptography: system and service items.
-- VF-01 fixed (aa1b2cd6e), VF-15 partly (eeda89183: a zip limit of zero still means unlimited).
-- Not checked yet: virtual machine, executor, interpreter, debugger, most libraries, naming and network clients, kernels, sealing and curve tools, seed, translation front ends, most engines, lookups, virtualization, most back ends; no fuzzing.
+- Open: VF-07 (engines), VF-12, VF-20, VF-21, VF-23, and the open parts of VF-02 to VF-04, VF-10, VF-11, VF-13, VF-17 to VF-19.
+- Not checked yet: virtual machine, executor, interpreter, debugger, most libraries, naming and network clients, kernels, sealing beyond the key tool, curve tools, the rest of the command matrix, cgroup, enclave, sandbox, hypervisor and container configuration code, seed, translation front ends, most engines, lookups, most back ends; no fuzzing.
 
 ## For the owner
 - Sealing: move `vetrac/encrypt` to the full language (needs a review of the library cryptography and a front end build change in `vcmd`), or keep suite 1 in the seed dialect? Until then hybrid suite 2, password protection and the installation key stay out of its reach.

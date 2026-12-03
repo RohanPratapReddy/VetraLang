@@ -12,6 +12,7 @@ $const: uint64 WASM_MAX_TABLE <- 65536;
 $const: uint64 WASM_MAX_IMAGE <- 16777216;
 $const: uint64 WASM_MAX_ENTRIES <- 10000;
 $const: uint64 WASM_MAX_TOTAL_LOCALS <- 1000000;
+$const: uint64 WASM_MAX_PARAMS <- 1000;
 
 $struct: FuncType {
     $list[uint8] params;
@@ -114,6 +115,8 @@ $fn: wasm_entry(m: &mut WasmModule, d: &$list[uint8], c: &mut WasmCursor, id: ui
         $var: uint64 form <- wasm_u8(d, c)?;
         $if (form != 0x60) { $ret Result[bool, WasmFault]::Err(wasm_malformed(c.pos - 1)); }
         $var: $list[uint8] p <- wasm_valtypes(d, c)?;
+        # every function of a type copies its parameters when it is checked, and a few bytes name the same type many times
+        $if (p.len() > WASM_MAX_PARAMS) { $ret Result[bool, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, c.pos)); }
         $var: $list[uint8] r <- wasm_valtypes(d, c)?;
         $if (r.len() > 1) { $ret Result[bool, WasmFault]::Err(wasm_unsupported(c.pos)); }
         m.types.push(FuncType { params: p, results: r });
