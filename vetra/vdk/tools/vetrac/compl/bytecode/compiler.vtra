@@ -3295,6 +3295,7 @@ $fn: parse_type_raw(ptr cx) -> int64 {
         $if (rd(cx, L_KIND) == K_IDENT || rd(cx, L_KIND) == K_DOLLAR) { lex_next(cx); } $else { parse_type(cx); }
         $ret T_PTR;
     }
+    $if (at_word(cx, "$void")) { lex_next(cx); $ret T_VOID; }
     $if (at_word(cx, "$own")) { lex_next(cx); accept_op(cx, op1(58)); $ret parse_type(cx); }
     $if (at_word(cx, "$ref") || at_word(cx, "$mut_ref")) {
         lex_next(cx);
@@ -4501,6 +4502,7 @@ $fn: combine(ptr cx, int64 op) -> void {
     $if (ty_is_enum(cx, t)) {
         $if (!(op == VO_EQ || op == VO_NE)) { p_fail(cx, E_BAD_OPERAND, "enums support only == and !="); $ret; }
     } $else $if (ty_is_aggr(cx, t) || ty_is_ref(cx, t)) {
+        $if ((op == VO_EQ || op == VO_NE) && (ty_is_tagged(cx, t) || ty_is_tuple(cx, t)) && lt == rd(cx, P_T)) { structural_compare(cx, op, t); $ret; }
         p_fail(cx, E_BAD_OPERAND, "this operator does not apply to structs, arrays or references"); $ret;
     } $else $if (t == T_BOOL) {
         $if (!(op == VO_EQ || op == VO_NE)) { p_fail(cx, E_BAD_OPERAND, "bool supports only == and !="); $ret; }
@@ -4681,8 +4683,13 @@ $fn: parse_binary(ptr cx, int64 level) -> void {
         lex_next(cx);
         $var: int64 exact <- 0;
         $if (level == 5 && (op == VO_EQ || op == VO_NE || op == VO_LE || op == VO_GE) && tok_is_op(cx, op1(61)) && rd(cx, L_START) == at + 2) { lex_next(cx); exact <- 1; }
+        # "x == Some(1)": the left side says which enum a bare variant on the right belongs to
+        $var: int64 hint <- 0;
+        $if ((op == VO_EQ || op == VO_NE) && rd(cx, P_T) >= T_USER && ty_is_tagged(cx, rd(cx, P_T))) { hint <- rd(cx, P_T); }
         ps_push(cx);
+        $if (hint != 0) { wr(cx, P_WANT, hint); }
         parse_binary(cx, level + 1);
+        $if (hint != 0) { wr(cx, P_WANT, 0); }
         ps_pop_left(cx);
         wr(cx, V_SRCOFF, at);
         $if (exact == 1) { combine_exact(cx, op); } $else { combine(cx, op); }
@@ -6552,6 +6559,24 @@ $fn: skip_mut(ptr cx) -> void {
     $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "mut")) { lex_next(cx); }
 }
 
+# a pattern may leave out the type: is the name (already consumed) a variant of the matched type, with no "::" after it
+$fn: bare_variant(ptr cx, int64 st, ptr np, int64 nl) -> bool {
+    $if (tok_is_op(cx, op2(58, 58)) || tok_is_op(cx, op1(91))) { $ret false; }
+    $ret ty_enum_find(cx, st, np, nl) >= 0;
+}
+# inside a pattern: "Variant(..)" of the payload type, or the word None, is a nested pattern and not a name to bind
+$fn: nests_bare(ptr cx, int64 st) -> bool {
+    $var: ptr np <- tok_ptr(cx);
+    $var: int64 nl <- tok_len(cx);
+    $if (ty_enum_find(cx, st, np, nl) < 0) { $ret false; }
+    $if (name_is(np, nl, "None")) { $ret true; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool r <- tok_is_op(cx, op1(40));
+    lex_restore(cx, sv);
+    $ret r;
+}
 # one alternative Type::Variant[(names)]: emits the tag test (branch to lbody on a match when more alternatives follow, otherwise
 # to lnext on a mismatch) and collects the pattern variables. Returns false after a diagnostic.
 # a nested pattern Type::Variant(names or nested patterns) for the payload value of type st that lies base bytes after the start of the matched value: the tag of the inner
@@ -6562,15 +6587,18 @@ $fn: parse_nested_pat(ptr cx, int64 st, int64 base, int64 slot, int64 lnext) -> 
     $var: int64 tl <- tok_len(cx);
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
-    $var: int64 tid <- bind_lookup(cx, tp, tl);
-    $if (tid < 0) { tid <- ty_find_named(cx, tp, tl); }
-    $if (!tok_is_op(cx, op2(58, 58))) { diag_emit(cx, E_EXPECTED, at, "Type::Variant"); $ret false; }
-    lex_next(cx);
-    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variant name"); $ret false; }
-    $var: ptr vp <- tok_ptr(cx);
-    $var: int64 vl <- tok_len(cx);
-    $var: int64 vat <- rd(cx, L_START);
-    lex_next(cx);
+    $var: ptr vp <- tp;
+    $var: int64 vl <- tl;
+    $var: int64 vat <- at;
+    $if (!bare_variant(cx, st, tp, tl)) {
+        $if (!tok_is_op(cx, op2(58, 58))) { diag_emit(cx, E_EXPECTED, at, "Type::Variant"); $ret false; }
+        lex_next(cx);
+        $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variant name"); $ret false; }
+        vp <- tok_ptr(cx);
+        vl <- tok_len(cx);
+        vat <- rd(cx, L_START);
+        lex_next(cx);
+    }
     $var: int64 vi <- ty_enum_find(cx, st, vp, vl);
     $if (vi < 0) { diag_emit(cx, E_UNKNOWN_NAME, vat, "enum variant"); $ret false; }
     $var: ptr rec <- ty_rec(cx, st);
@@ -6631,25 +6659,32 @@ $fn: parse_tag_alt(ptr cx, int64 st, int64 slot, int64 lbody, int64 lnext) -> bo
     $var: int64 tl <- tok_len(cx);
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
-    $var: int64 tid <- bind_lookup(cx, tp, tl);
-    $if (tid < 0) { tid <- ty_find_named(cx, tp, tl); }
-    $if (tid >= T_USER && tok_is_op(cx, op1(91)) && rd(ty_rec(cx, tid), 96) == 1) {
-        $var: ptr targs <- arena_alloc(cx, 64);
-        $var: int64 na <- parse_type_args(cx, targs);
-        $if (na < 0) { $ret false; }
-        tid <- ty_instantiate(cx, tid, targs, na, at);
+    $var: int64 bare <- 0;
+    $if (bare_variant(cx, st, tp, tl)) { bare <- 1; }
+    $var: ptr vp <- tp;
+    $var: int64 vl <- tl;
+    $var: int64 vat <- at;
+    $if (bare == 0) {
+        $var: int64 tid <- bind_lookup(cx, tp, tl);
+        $if (tid < 0) { tid <- ty_find_named(cx, tp, tl); }
+        $if (tid >= T_USER && tok_is_op(cx, op1(91)) && rd(ty_rec(cx, tid), 96) == 1) {
+            $var: ptr targs <- arena_alloc(cx, 64);
+            $var: int64 na <- parse_type_args(cx, targs);
+            $if (na < 0) { $ret false; }
+            tid <- ty_instantiate(cx, tid, targs, na, at);
+        }
+        $if (!tok_is_op(cx, op2(58, 58))) { diag_emit(cx, E_EXPECTED, at, "Type::Variant"); $ret false; }
+        lex_next(cx);
+        $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variant name"); $ret false; }
+        vp <- tok_ptr(cx);
+        vl <- tok_len(cx);
+        vat <- rd(cx, L_START);
+        lex_next(cx);
+        $var: int64 same <- 0;
+        $if (tid == st) { same <- 1; }
+        $if (tid >= T_USER && st >= T_USER && rd(ty_rec(cx, st), 96) == 2 && rd(ty_rec(cx, st), 104) == tid) { same <- 1; }
+        $if (same == 0) { diag_emit(cx, E_TYPE_MISMATCH, at, "pattern type differs from the matched value"); $ret false; }
     }
-    $if (!tok_is_op(cx, op2(58, 58))) { diag_emit(cx, E_EXPECTED, at, "Type::Variant"); $ret false; }
-    lex_next(cx);
-    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variant name"); $ret false; }
-    $var: ptr vp <- tok_ptr(cx);
-    $var: int64 vl <- tok_len(cx);
-    $var: int64 vat <- rd(cx, L_START);
-    lex_next(cx);
-    $var: int64 same <- 0;
-    $if (tid == st) { same <- 1; }
-    $if (tid >= T_USER && st >= T_USER && rd(ty_rec(cx, st), 96) == 2 && rd(ty_rec(cx, st), 104) == tid) { same <- 1; }
-    $if (same == 0) { diag_emit(cx, E_TYPE_MISMATCH, at, "pattern type differs from the matched value"); $ret false; }
     $var: ptr rec <- ty_rec(cx, st);
     $var: int64 vi <- ty_enum_find(cx, st, vp, vl);
     $if (vi < 0) { diag_emit(cx, E_UNKNOWN_NAME, vat, "enum variant"); $ret false; }
@@ -6673,6 +6708,7 @@ $fn: parse_tag_alt(ptr cx, int64 st, int64 slot, int64 lbody, int64 lnext) -> bo
                     $var: int64 isnest <- 0;
                     $if (tok_is_op(cx, op2(58, 58))) { isnest <- 1; }
                     lex_restore(cx, psv0);
+                    $if (nests_bare(cx, rd(pf, k * 48 + 16))) { isnest <- 1; }
                     $if (isnest == 1) {
                         $if (!parse_nested_pat(cx, rd(pf, k * 48 + 16), poff + rd(pf, k * 48 + 24), slot, lnext)) { $ret false; }
                         $if (vi < 62) { wr(cx, P_COVER, (rd(cx, P_COVER) | (1 <&s vi)) ^ (1 <&s vi)); }
@@ -6905,6 +6941,9 @@ $fn: stmt_for(ptr cx) -> void {
     # "for (x in e)" and the forms of the specification: "for x in e" and "for x from a to b [step s]"
     $var: int64 paren <- 0;
     $if (tok_is_op(cx, op1(40))) { lex_next(cx); paren <- 1; }
+    # "for ($var: T k in e)" declares the type of the loop variable
+    $var: int64 declared <- 0 - 1;
+    $if (at_word(cx, "$var")) { lex_next(cx); accept_op(cx, op1(58)); declared <- parse_type(cx); }
     $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a loop variable"); sync_stmt(cx); $ret; }
     $var: ptr vn <- tok_ptr(cx);
     $var: int64 vl <- tok_len(cx);
@@ -6948,6 +6987,7 @@ $fn: stmt_for(ptr cx) -> void {
             $else $if (lt == rt) { t <- lt; }
             $else $if (lossless(lt, rt)) { t <- rt; }
             $else $if (lossless(rt, lt)) { t <- lt; }
+            $if (declared >= 0 && ty_is_int(declared)) { t <- declared; }
             $if (!ty_is_int(t)) { diag_emit(cx, E_TYPE_MISMATCH, at, "a range needs integers of one type"); ok <- 0; }
         }
         $if (ok == 1) {
@@ -7862,18 +7902,31 @@ $fn: stmt_panic(ptr cx, int64 kind, ptr dflt, int64 dlen) -> void {
     } $else {
         parse_expr(cx);
         $var: int64 t <- rd(cx, P_T);
-        $var: int64 wt <- T_I64;
-        $if (t != T_ERR && t != T_ILIT && (ty_is_int(t) || t == T_BOOL || ty_is_float(t))) { wt <- t; }
-        $var: int64 av <- 0;
-        $if (t != T_ERR && coerce(cx, wt)) { av <- mat(cx); }
-        expect_op(cx, op1(44), ",");
-        parse_expr(cx);
-        $if (rd(cx, P_T) != T_ERR && coerce(cx, wt)) {
-            $var: int64 bv <- mat(cx);
-            $var: int64 cmpop <- VO_EQ;
-            $if (kind == 3) { cmpop <- VO_NE; }
-            $var: int64 cmp <- vir_def(cx, cmpop | ((wt) <&s 8), T_BOOL, av, bv, 0);
-            vir_emit(cx, VO_BRNZ | ((T_BOOL) <&s 8), 0, cmp, 0, lok);
+        $if (t != T_ERR && t != T_ILIT && (t >= T_USER || t == T_SLIT)) {
+            # values that are no numbers are compared the way "==" compares them
+            ps_push(cx);
+            expect_op(cx, op1(44), ",");
+            parse_expr_want(cx, t);
+            ps_pop_left(cx);
+            wr(cx, V_SRCOFF, at);
+            $var: int64 eqop <- VO_EQ;
+            $if (kind == 3) { eqop <- VO_NE; }
+            combine(cx, eqop);
+            $if (rd(cx, P_T) != T_ERR && coerce(cx, T_BOOL)) { vir_emit(cx, VO_BRNZ | ((T_BOOL) <&s 8), 0, mat(cx), 0, lok); }
+        } $else {
+            $var: int64 wt <- T_I64;
+            $if (t != T_ERR && t != T_ILIT && (ty_is_int(t) || t == T_BOOL || ty_is_float(t))) { wt <- t; }
+            $var: int64 av <- 0;
+            $if (t != T_ERR && coerce(cx, wt)) { av <- mat(cx); }
+            expect_op(cx, op1(44), ",");
+            parse_expr(cx);
+            $if (rd(cx, P_T) != T_ERR && coerce(cx, wt)) {
+                $var: int64 bv <- mat(cx);
+                $var: int64 cmpop <- VO_EQ;
+                $if (kind == 3) { cmpop <- VO_NE; }
+                $var: int64 cmp <- vir_def(cx, cmpop | ((wt) <&s 8), T_BOOL, av, bv, 0);
+                vir_emit(cx, VO_BRNZ | ((T_BOOL) <&s 8), 0, cmp, 0, lok);
+            }
         }
     }
     expect_op(cx, op1(41), ")");
@@ -8386,6 +8439,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
         $if (accept_op(cx, op2(60, 45)) || (owned != 0 && accept_op(cx, op1(61)))) {
             from <- own_whole(cx);
             parse_expr_want(cx, ty);
+            chan_recv_op(cx, ty, at);
             $if (rd(cx, P_T) != T_ERR && coerce(cx, ty)) { vir_emit(cx, VO_MEMCPY, 0, raddr, mat(cx), ty_size_of(cx, ty)); }
         } $else {
             $if (is_const == 1) { diag_emit(cx, E_EXPECTED, at, "an initial value for a constant"); }
@@ -8395,6 +8449,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
         }
     } $else $if (accept_op(cx, op2(60, 45)) || (owned != 0 && accept_op(cx, op1(61)))) {
         parse_expr_want(cx, ty);
+        chan_recv_op(cx, ty, at);
         decl_bslot <- rd(cx, P_BSLOT) - 1; decl_bmut <- rd(cx, P_BMUT);
         $if (ty != T_ERR && rd(cx, P_T) != T_ERR && coerce(cx, ty)) { val <- mat(cx); }
     } $else {
@@ -8455,7 +8510,9 @@ $fn: stmt_assign(ptr cx, ptr np, int64 nl, int64 at) -> void {
         $var: int64 cty <- cap_addr(cx, np, nl);
         $if (cty >= 0) {
             $var: int64 caddr <- rd(cx, C_CAPADDR);
-            $if (cty >= T_USER) { parse_expr_want(cx, cty); } $else { parse_expr(cx); }
+            $if (is_chan_type(cx, cty)) { $if (chan_send_op(cx, cty, caddr, at)) { end_stmt(cx); $ret; } }
+            $else $if (cty >= T_USER) { parse_expr_want(cx, cty); } $else { parse_expr(cx); }
+            chan_recv_op(cx, cty, at);
             $if (rd(cx, P_T) != T_ERR && coerce(cx, cty)) {
                 $if (ty_is_aggr(cx, cty)) { vir_emit(cx, VO_MEMCPY, 0, caddr, mat(cx), ty_size_of(cx, cty)); }
                 $else { vir_emit(cx, VO_STORE | (ty_mach(cx, cty) <&s 8), 0, caddr, mat(cx), 0); }
@@ -8468,7 +8525,14 @@ $fn: stmt_assign(ptr cx, ptr np, int64 nl, int64 at) -> void {
     $if (rd(lr, 32) == 1) { diag_emit(cx, E_CONST_ASSIGN, at, 0); }
     $if (bor_conflict(cx, rd(lr, 24), 1)) { diag_emit(cx, E_BORROW, at, "assignment to a borrowed variable"); }
     $var: int64 from <- own_whole(cx);
-    $if (rd(lr, 16) >= T_USER) { parse_expr_want(cx, rd(lr, 16)); } $else { parse_expr(cx); }
+    $if (is_chan_type(cx, rd(lr, 16))) {
+        # "ch <- v" sends; a channel on the right is an ordinary assignment
+        $var: int64 nsl <- (ty_size_of(cx, rd(lr, 16)) + 7) / 8;
+        $if (nsl < 1) { nsl <- 1; }
+        $var: int64 caddr <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, rd(lr, 24));
+        $if (chan_send_op(cx, rd(lr, 16), caddr, at)) { end_stmt(cx); $ret; }
+    } $else $if (rd(lr, 16) >= T_USER) { parse_expr_want(cx, rd(lr, 16)); } $else { parse_expr(cx); }
+    chan_recv_op(cx, rd(lr, 16), at);
     $var: int64 asg_bslot <- rd(cx, P_BSLOT) - 1;
     $var: int64 asg_bmut <- rd(cx, P_BMUT);
     $var: int64 ty <- rd(lr, 16);
@@ -8765,6 +8829,7 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$defer") || name_is(p, n, "$drop")) { stmt_defer(cx); $ret; }
         $if (name_is(p, n, "$for")) { lex_next(cx); stmt_for(cx); $ret; }
         $if (name_is(p, n, "$switch")) { lex_next(cx); stmt_switch(cx); $ret; }
+        $if (name_is(p, n, "$select")) { stmt_select(cx); $ret; }
         $if (name_is(p, n, "$do")) { stmt_do(cx); $ret; }
         $if (name_is(p, n, "$pass")) { lex_next(cx); end_stmt(cx); $ret; }
         $if (name_is(p, n, "$stm_act")) {

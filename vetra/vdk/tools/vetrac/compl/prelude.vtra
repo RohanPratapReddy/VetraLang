@@ -382,6 +382,68 @@ $fn: task_sleep(s: ptr, ns: uint64) -> void {
         $else { task_idle(until - task_now()); }
     }
 }
+# ---- waiting for several channels ($select)
+$fn: waitq_prune(s: ptr, q: ptr) -> void {
+    $var: Arr[uint64:2] keep;
+    $var: ptr kq <- (&keep) as ptr;
+    $while (task_word(q, 0) != 0) {
+        $var: ptr t <- waitq_pop(s, q);
+        $if (t as uint64 != 0) { waitq_push(s, kq, t); }
+    }
+    task_set(q, 0, keep[0]);
+    task_set(q, 8, keep[1]);
+}
+# is a routine parked on the queue right now (nodes of waits that have ended do not count)
+$fn: waitq_live(q: ptr) -> bool {
+    $var: ptr n <- task_word(q, 0) as ptr;
+    $while (n as uint64 != 0) {
+        $var: ptr t <- task_word(n, 0) as ptr;
+        $if (task_word(t, 128) == task_word(n, 8)) { $ret true; }
+        n <- task_word(n, 16) as ptr;
+    }
+    $ret false;
+}
+# one of the set bits of mask, picked at random; -1 when there is none
+$fn: sel_pick(s: ptr, mask: uint64) -> int64 {
+    $if (mask == 0) { $ret 0 - 1; }
+    $var: uint64 x <- task_word(s, 48);
+    $if (x == 0) { x <- 88172645463325252; }
+    x <- x ^ (x <&s 13);
+    x <- x ^ (x >&s 7);
+    x <- x ^ (x <&s 17);
+    task_set(s, 48, x);
+    $var: uint64 count <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 64) { count <- count + ((mask >&s i) & 1); i <- i + 1; }
+    $var: uint64 skip <- x % count;
+    i <- 0;
+    $while (i < 64) {
+        $if (((mask >&s i) & 1) == 1) {
+            $if (skip == 0) { $ret i as int64; }
+            skip <- skip - 1;
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+# waits until something may have changed, or until the deadline (0: none)
+$fn: sel_wait(s: ptr, until: uint64) -> void {
+    $var: ptr t <- task_current(s);
+    $if (t as uint64 != 0) {
+        $if (until != 0) { task_set(t, 136, until); waitq_push(s, s + 32, t); }
+        task_park(s);
+        $ret;
+    }
+    $if (until == 0) { task_step(s); $ret; }
+    $var: uint64 next <- task_timers(s);
+    $if (task_word(s, 8) != 0) { task_step(s); $ret; }
+    $var: uint64 now <- task_now();
+    $if (now >= until) { $ret; }
+    $var: uint64 span <- until - now;
+    $if (next != 0 && next < span) { span <- next; }
+    task_idle(span);
+}
+
 # "[]": compiled only when a program calls it, so that only programs with routines carry the scheduler's word
 $fn: sleep_ns[](ns: uint64) -> void { task_sleep(task_rt[uint8](), ns); }
 
@@ -465,6 +527,10 @@ $impl: $handle[T] {
         $ret $handle[T]::launch(e as ptr, code, env);
     }
     $fn: pause() -> void { task_yield(task_rt[T]()); }
+    $fn: sel_deadline(ns: uint64) -> uint64 { $ret task_now() + ns + 1; }
+    $fn: sel_expired(until: uint64) -> bool { $ret task_now() >= until || task_cancelled_in(task_rt[T]()); }
+    $fn: sel_choose(mask: uint64) -> int64 { $ret sel_pick(task_rt[T](), mask); }
+    $fn: sel_block(until: uint64) -> void { sel_wait(task_rt[T](), until); }
     $fn: into(code: ptr, env: ptr) -> $handle[T] {
         $var: $fn(ptr, ptr) -> void e <- task_entry_into[T];
         $ret $handle[T]::launch(e as ptr, code, env);
@@ -489,7 +555,8 @@ $impl: $handle[T] {
 $fn: task_cancelled[]() -> bool { $ret task_cancelled_in(task_rt[uint8]()); }
 
 # ---- $chan[T]: a bounded channel between routines; capacity 0 hands each value over directly ------------------------
-# state: 0 capacity, 8 count, 16 head, 24 closed, 32 waiting receivers, 48 waiting senders, 64 values taken, 72 ring slots; the ring starts at 96
+# state: 0 capacity, 8 count, 16 head, 24 closed, 32 waiting receivers, 48 waiting senders, 64 values taken, 72 ring slots,
+# 80 main is waiting to receive (it has no wait node of its own); the ring starts at 96
 $enum: ChannelError { Closed, Full, Empty, Disconnected, Poisoned }
 
 $fn: chan_make(cap: uint64, size: uint64) -> ptr {
@@ -503,7 +570,7 @@ $fn: chan_make(cap: uint64, size: uint64) -> ptr {
 $fn: chan_check(c: ptr) -> void { $if (c as uint64 == 0) { panic("the channel was never created", 29); $unreachable; } }
 $fn: chan_can_send(c: ptr) -> bool {
     $if (task_word(c, 24) == 1 || task_word(c, 8) >= task_word(c, 72)) { $ret false; }
-    $ret task_word(c, 0) != 0 || waitq_waiting(c + 32);
+    $ret task_word(c, 0) != 0 || task_word(c, 80) == 1 || waitq_live(c + 32);
 }
 
 $struct: $chan[T] { ptr st; }
@@ -568,7 +635,9 @@ $impl: $chan[T] {
         $while (task_word(c, 8) == 0) {
             $if (task_word(c, 24) == 1 || task_cancelled_in(s)) { $ret Option[T]::None; }
             waitq_wake_all(s, c + 48);
+            $if (task_current(s) as uint64 == 0) { task_set(c, 80, 1); }
             task_wait(s, c + 32);
+            task_set(c, 80, 0);
         }
         $ret Option[T]::Some($cslf.pull());
     }
@@ -581,10 +650,17 @@ $impl: $chan[T] {
         waitq_wake_all(s, $cslf.st + 48);
     }
     # what $select uses: is an arm ready, receiving or sending
-    $mtd: sel_ready_recv() -> bool { chan_check($cslf.st); $ret task_word($cslf.st, 8) > 0 || task_word($cslf.st, 24) == 1; }
-    $mtd: sel_ready_send() -> bool { chan_check($cslf.st); $ret chan_can_send($cslf.st); }
-    $mtd: sel_watch_recv() -> void { $var: ptr s <- task_rt[T](); $var: ptr t <- task_current(s); $if (t as uint64 != 0) { waitq_push(s, $cslf.st + 32, t); waitq_wake_all(s, $cslf.st + 48); } }
-    $mtd: sel_watch_send() -> void { $var: ptr s <- task_rt[T](); $var: ptr t <- task_current(s); $if (t as uint64 != 0) { waitq_push(s, $cslf.st + 48, t); } }
+    $mtd: sel_ready_recv() -> bool { chan_check($cslf.st); task_set($cslf.st, 80, 0); $ret task_word($cslf.st, 8) > 0 || task_word($cslf.st, 24) == 1 || task_cancelled_in(task_rt[T]()); }
+    # a closed channel is ready too: the send fails with an error
+    $mtd: sel_ready_send() -> bool { chan_check($cslf.st); $ret chan_can_send($cslf.st) || task_word($cslf.st, 24) == 1 || task_cancelled_in(task_rt[T]()); }
+    $mtd: sel_watch_recv() -> void { $var: ptr s <- task_rt[T](); $var: ptr t <- task_current(s); $if (t as uint64 != 0) { waitq_prune(s, $cslf.st + 32); waitq_push(s, $cslf.st + 32, t); } $else { task_set($cslf.st, 80, 1); } waitq_wake_all(s, $cslf.st + 48); }
+    $mtd: sel_watch_send() -> void { $var: ptr s <- task_rt[T](); $var: ptr t <- task_current(s); $if (t as uint64 != 0) { waitq_prune(s, $cslf.st + 48); waitq_push(s, $cslf.st + 48, t); } }
+    $mtd: recv_value() -> T {
+        $match ($cslf.recv()) {
+            Option::Some(v) => { $ret v; }
+            Option::None => { panic("receive from a closed channel", 29); $unreachable; }
+        }
+    }
 }
 
 # counts outstanding work; wait() returns when the count is back at zero. state: 0 count, 8 waiters, 24 the scheduler

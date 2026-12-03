@@ -196,6 +196,15 @@ $fn: parse_await(ptr cx) -> void {
     $if (ht == T_ERR) { $ret; }
     $if (ht == T_VOID || ty_instance_of(cx, ht, "Option") || ty_instance_of(cx, ht, "Result")) { $ret; }
     $if (ty_instance_of(cx, ht, "$handle")) { await_value(cx, ht, at); $ret; }
+    # awaiting a channel receives from it
+    $var: int64 ct <- ht;
+    $if (ty_is_ref(cx, ct) && is_chan_type(cx, ty_pointee(cx, ct))) { $var: int64 rv <- mat(cx); p_set(cx, 2, ty_pointee(cx, ct), rv); ct <- rd(cx, P_T); }
+    $if (is_chan_type(cx, ct)) {
+        $var: ptr regs <- arena_alloc(cx, 16);
+        wr(regs, 0, mat(cx));
+        sel_call(cx, ct, "recv", 4, regs, at);
+        $ret;
+    }
     p_fail(cx, E_BAD_OPERAND, "$await needs a $handle");
 }
 $fn: at_await(ptr cx) -> bool {

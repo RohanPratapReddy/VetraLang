@@ -1,0 +1,398 @@
+# compl: waiting on several channels at once, and the operator forms of sending and receiving.
+#   $select { case v <- in: {..}  case out <- x: {..}  case $timeout(250us): {..}  $default: {..} }
+# Channel and value expressions are evaluated once, in the order written. Then one of the ready arms is picked at random; with none
+# ready "$default" runs, and without it the routine parks on all arms (and the timer) until one becomes ready.
+
+# an arm record of 64 bytes: 0 kind (1 receive, 2 send), 8 channel type, 16 slot of the channel address, 24 label of the body, 32 slot of the value
+$const: int64 SEL_MAX <- 32;
+
+$fn: is_chan_type(ptr cx, int64 t) -> bool { $ret t >= T_USER && ty_instance_of(cx, t, "$chan"); }
+
+# is the name a variable (here or in an enclosing function) that holds a channel
+$fn: names_channel(ptr cx, ptr np, int64 nl) -> bool {
+    $var: int64 li <- loc_find(cx, np, nl);
+    $if (li < 0 && rd(cx, P_LAMDEPTH) >= 1) {
+        li <- rd(cx, Y_LOC_BASE) - 1;
+        $while (li >= 0 && !(rd(loc_rec(cx, li), 8) == nl && mem_eq(rd(loc_rec(cx, li), 0) as ptr, np, nl))) { li <- li - 1; }
+    }
+    $if (li < 0) { $ret false; }
+    $var: int64 t <- rd(loc_rec(cx, li), 16);
+    $if (t >= T_USER && ty_is_ref(cx, t)) { t <- ty_pointee(cx, t); }
+    $ret is_chan_type(cx, t);
+}
+
+# calls the method of that name on the type with the values already in registers; the result is the current value
+$fn: sel_call(ptr cx, int64 t, ptr name, int64 len, ptr regs, int64 at) -> bool {
+    $var: int64 m <- find_method(cx, t, name, len);
+    $if (m < 0) { p_fail(cx, E_UNSUPPORTED, "this operation needs the prelude"); $ret false; }
+    wr(fn_rec(cx, m), 184, 1);
+    wr(cx, V_SRCOFF, at);
+    emit_call(cx, m, regs, at);
+    $ret true;
+}
+# the declared type of the second parameter of a method (the value of "send")
+$fn: sel_value_type(ptr cx, int64 ct) -> int64 {
+    $var: int64 m <- find_method(cx, ct, "send", 4);
+    $if (m < 0) { $ret T_ERR; }
+    $ret fn_ptype(fn_rec(cx, m), 1);
+}
+$fn: sel_keep(ptr cx, int64 ty, int64 v) -> int64 {
+    $var: int64 slot <- vir_new_slot(cx, ty);
+    vir_emit(cx, VO_STLOC | (ty_mach(cx, ty) <&s 8), 0, v, 0, slot);
+    $ret slot;
+}
+$fn: sel_load(ptr cx, int64 ty, int64 slot) -> int64 { $ret vir_def(cx, VO_LDLOC | (ty_mach(cx, ty) <&s 8), ty_mach(cx, ty), 0, 0, slot); }
+# an aggregate result is copied into storage of its own; returns the register with its address
+$fn: sel_copy(ptr cx, int64 ty, int64 src) -> int64 {
+    $var: int64 dst <- new_region_addr(cx, ty);
+    vir_emit(cx, VO_MEMCPY, 0, dst, src, ty_size_of(cx, ty));
+    $ret dst;
+}
+
+# the channel expression of an arm: evaluated into storage of its own; returns the channel type (T_ERR after a diagnostic)
+$fn: sel_channel(ptr cx, ptr arm) -> int64 {
+    $var: int64 at <- rd(cx, L_START);
+    parse_expr(cx);
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR) { $ret T_ERR; }
+    $if (ty_is_ref(cx, t) && is_chan_type(cx, ty_pointee(cx, t))) { $var: int64 rv <- mat(cx); p_set(cx, 2, ty_pointee(cx, t), rv); t <- rd(cx, P_T); }
+    $if (!is_chan_type(cx, t)) { diag_emit(cx, E_TYPE_MISMATCH, at, "an arm of $select needs a channel"); $ret T_ERR; }
+    $var: int64 addr <- sel_copy(cx, t, mat(cx));
+    wr(arm, 8, t);
+    wr(arm, 16, sel_keep(cx, T_PTR, addr));
+    $ret t;
+}
+
+# "$timeout(d)": d is a number of nanoseconds (unit literals count in nanoseconds) or a value with as_nanos(); returns the deadline slot
+$fn: sel_timeout(ptr cx, int64 ht) -> int64 {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $if (!expect_op(cx, op1(40), "(")) { $ret 0 - 1; }
+    parse_expr(cx);
+    expect_op(cx, op1(41), ")");
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR) { $ret 0 - 1; }
+    $if (t >= T_USER) {
+        $var: int64 base <- t;
+        $if (ty_is_ref(cx, base)) { base <- ty_pointee(cx, base); }
+        $var: int64 m <- find_method(cx, base, "as_nanos", 8);
+        $if (m < 0) { diag_emit(cx, E_TYPE_MISMATCH, at, "$timeout needs nanoseconds or a duration"); $ret 0 - 1; }
+        $var: ptr self <- arena_alloc(cx, 16);
+        wr(self, 0, mat(cx));
+        wr(fn_rec(cx, m), 184, 1);
+        emit_call(cx, m, self, at);
+    }
+    $if (!coerce(cx, T_U64)) { $ret 0 - 1; }
+    $var: ptr regs <- arena_alloc(cx, 16);
+    wr(regs, 0, mat(cx));
+    $if (!sel_call(cx, ht, "sel_deadline", 12, regs, at)) { $ret 0 - 1; }
+    $ret sel_keep(cx, T_U64, mat(cx));
+}
+
+# the body of an arm: a block, or one statement
+$fn: sel_body(ptr cx) -> void {
+    $if (!expect_op(cx, op1(58), ":")) { sync_stmt(cx); $ret; }
+    skip_semis(cx);
+    $if (tok_is_op(cx, op1(123))) { parse_block(cx); }
+    $else {
+        $if (rd(cx, P_NBINDS) > 0) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a block after an arm that receives a value"); wr(cx, P_NBINDS, 0); }
+        parse_stmt(cx);
+    }
+}
+
+$fn: stmt_select(ptr cx) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    accept_op(cx, op1(58));
+    skip_semis(cx);
+    $if (!expect_op(cx, op1(123), "{")) { sync_stmt(cx); $ret; }
+    $if (rd(cx, P_PRELUDE) < 0 || ty_find_named(cx, "$handle", 7) < 0) { diag_emit(cx, E_UNSUPPORTED, at, "this operation needs the prelude"); sync_stmt(cx); $ret; }
+    $var: int64 ht <- handle_type(cx, T_BOOL, at);
+    $if (!ty_need(cx, ht, at)) { $ret; }
+    $var: ptr arms <- arena_alloc(cx, SEL_MAX * 64);
+    $var: int64 n <- 0;
+    $var: int64 any <- 0;
+    $var: int64 ldefault <- 0 - 1;
+    $var: int64 ltimeout <- 0 - 1;
+    $var: int64 dslot <- 0 - 1;
+    $var: int64 lend <- vir_new_label(cx);
+    $var: int64 lsetup <- vir_new_label(cx);
+    vir_emit(cx, VO_JMP, 0, 0, 0, lsetup);
+    $loop {
+        skip_semis(cx);
+        $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+        $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
+        $var: int64 aat <- rd(cx, L_START);
+        wr(cx, P_REACH, 1);
+        wr(cx, P_NBINDS, 0);
+        $var: int64 lbody <- vir_new_label(cx);
+        vir_emit(cx, VO_LABEL, 0, 0, 0, lsetup);
+        lsetup <- vir_new_label(cx);
+        $if (kw2(cx, "$default", "default") || kw2(cx, "$else", "else")) {
+            lex_next(cx);
+            $if (ldefault >= 0) { diag_emit(cx, E_DUPLICATE, aat, 0); }
+            ldefault <- lbody;
+            vir_emit(cx, VO_JMP, 0, 0, 0, lsetup);
+            vir_emit(cx, VO_LABEL, 0, 0, 0, lbody);
+            sel_body(cx);
+        } $else $if (kw2(cx, "$case", "case")) {
+            lex_next(cx);
+            $if (at_word(cx, "$timeout")) {
+                $if (ltimeout >= 0) { diag_emit(cx, E_DUPLICATE, aat, "one $timeout in a $select"); }
+                ltimeout <- lbody;
+                dslot <- sel_timeout(cx, ht);
+                vir_emit(cx, VO_JMP, 0, 0, 0, lsetup);
+                vir_emit(cx, VO_LABEL, 0, 0, 0, lbody);
+                sel_body(cx);
+            } $else {
+                $if (n >= SEL_MAX) { diag_emit(cx, E_UNSUPPORTED, aat, "more than 32 arms"); sync_stmt(cx); $break; }
+                $var: ptr arm <- arms + n * 64;
+                wr(arm, 24, lbody);
+                # "name <- channel" receives into a new name; "channel <- value" sends
+                $var: ptr bn <- 0 as ptr;
+                $var: int64 bl <- 0;
+                $if (rd(cx, L_KIND) == K_IDENT && !names_channel(cx, tok_ptr(cx), tok_len(cx))) {
+                    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+                    lex_save(cx, sv);
+                    $var: ptr cand <- tok_ptr(cx);
+                    $var: int64 clen <- tok_len(cx);
+                    lex_next(cx);
+                    $if (tok_is_op(cx, op2(60, 45))) { lex_next(cx); bn <- cand; bl <- clen; } $else { lex_restore(cx, sv); }
+                }
+                $if (bn as int64 != 0) {
+                    $var: int64 ct <- sel_channel(cx, arm);
+                    $if (ct == T_ERR) { sync_stmt(cx); $break; }
+                    wr(arm, 0, 1);
+                    n <- n + 1;
+                    vir_emit(cx, VO_JMP, 0, 0, 0, lsetup);
+                    vir_emit(cx, VO_LABEL, 0, 0, 0, lbody);
+                    $var: ptr regs <- arena_alloc(cx, 16);
+                    wr(regs, 0, sel_load(cx, T_PTR, rd(arm, 16)));
+                    $if (!sel_call(cx, ct, "recv", 4, regs, aat)) { sync_stmt(cx); $break; }
+                    $var: int64 rt <- rd(cx, P_T);
+                    $var: int64 got <- sel_keep(cx, T_PTR, mat(cx));
+                    $if (!name_is(bn, bl, "_")) {
+                        $var: ptr bt <- rd(cx, P_BINDS) as ptr;
+                        wr(bt, 0, bn as int64); wr(bt, 8, bl); wr(bt, 16, rt); wr(bt, 24, 0);
+                        wr(cx, P_NBINDS, 1);
+                        wr(cx, P_SCRSLOT, got);
+                    }
+                    sel_body(cx);
+                } $else {
+                    $var: int64 ct <- sel_channel(cx, arm);
+                    $if (ct == T_ERR) { sync_stmt(cx); $break; }
+                    $if (!expect_op(cx, op2(60, 45), "<-")) { sync_stmt(cx); $break; }
+                    $var: int64 vt <- sel_value_type(cx, ct);
+                    $if (vt == T_ERR) { diag_emit(cx, E_UNSUPPORTED, aat, "this operation needs the prelude"); sync_stmt(cx); $break; }
+                    parse_expr_want(cx, vt);
+                    $if (rd(cx, P_T) == T_ERR || !coerce(cx, vt)) { sync_stmt(cx); $break; }
+                    $var: int64 v <- mat(cx);
+                    $if (ty_is_aggr(cx, vt)) { wr(arm, 32, sel_keep(cx, T_PTR, sel_copy(cx, vt, v))); }
+                    $else { wr(arm, 32, sel_keep(cx, vt, v)); }
+                    wr(arm, 0, 2);
+                    n <- n + 1;
+                    vir_emit(cx, VO_JMP, 0, 0, 0, lsetup);
+                    vir_emit(cx, VO_LABEL, 0, 0, 0, lbody);
+                    $var: ptr regs <- arena_alloc(cx, 16);
+                    wr(regs, 0, sel_load(cx, T_PTR, rd(arm, 16)));
+                    $if (ty_is_aggr(cx, vt)) { wr(regs, 8, sel_load(cx, T_PTR, rd(arm, 32))); }
+                    $else { wr(regs, 8, sel_load(cx, vt, rd(arm, 32))); }
+                    $if (!sel_call(cx, ct, "send", 4, regs, aat)) { sync_stmt(cx); $break; }
+                    sel_body(cx);
+                }
+            }
+        } $else { diag_emit(cx, E_EXPECTED, aat, "case or $default"); sync_stmt(cx); lex_next(cx); $continue; }
+        $if (rd(cx, P_REACH) == 1) { any <- 1; vir_emit(cx, VO_JMP, 0, 0, 0, lend); }
+        accept_op(cx, op1(44));
+    }
+    $if (n == 0 && ldefault < 0 && ltimeout < 0) { diag_emit(cx, E_EXPECTED, at, "an arm in $select"); }
+    vir_emit(cx, VO_LABEL, 0, 0, 0, lsetup);
+    # the poll loop
+    $var: int64 lpoll <- vir_new_label(cx);
+    vir_emit(cx, VO_JMP, 0, 0, 0, lpoll);
+    vir_emit(cx, VO_LABEL, 0, 0, 0, lpoll);
+    $var: int64 mslot <- vir_new_slot(cx, T_U64);
+    vir_emit(cx, VO_STLOC | (T_U64 <&s 8), 0, vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, 0), 0, mslot);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr arm <- arms + i * 64;
+        $var: ptr regs <- arena_alloc(cx, 16);
+        wr(regs, 0, sel_load(cx, T_PTR, rd(arm, 16)));
+        $if (rd(arm, 0) == 1) { sel_call(cx, rd(arm, 8), "sel_ready_recv", 14, regs, at); }
+        $else { sel_call(cx, rd(arm, 8), "sel_ready_send", 14, regs, at); }
+        $if (rd(cx, P_T) != T_ERR) {
+            $var: int64 ready <- mat(cx);
+            $var: int64 lskip <- vir_new_label(cx);
+            vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, ready, 0, lskip);
+            $var: int64 old <- sel_load(cx, T_U64, mslot);
+            $var: int64 bit <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, 1 <&s i);
+            $var: int64 next <- vir_def(cx, VO_OR | (T_U64 <&s 8), T_U64, old, bit, 0);
+            vir_emit(cx, VO_STLOC | (T_U64 <&s 8), 0, next, 0, mslot);
+            vir_emit(cx, VO_JMP, 0, 0, 0, lskip);
+            vir_emit(cx, VO_LABEL, 0, 0, 0, lskip);
+        }
+        i <- i + 1;
+    }
+    $if (n > 0) {
+        $var: ptr regs <- arena_alloc(cx, 16);
+        wr(regs, 0, sel_load(cx, T_U64, mslot));
+        $if (sel_call(cx, ht, "sel_choose", 10, regs, at)) {
+            $var: int64 cslot <- sel_keep(cx, T_I64, mat(cx));
+            i <- 0;
+            $while (i < n) {
+                $var: int64 have <- sel_load(cx, T_I64, cslot);
+                $var: int64 idx <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, i);
+                $var: int64 eq <- vir_def(cx, VO_EQ | (T_I64 <&s 8), T_BOOL, have, idx, 0);
+                vir_emit(cx, VO_BRNZ | (T_BOOL <&s 8), 0, eq, 0, rd(arms + i * 64, 24));
+                $var: int64 lnext <- vir_new_label(cx);
+                vir_emit(cx, VO_JMP, 0, 0, 0, lnext);
+                vir_emit(cx, VO_LABEL, 0, 0, 0, lnext);
+                i <- i + 1;
+            }
+        }
+    }
+    $if (ldefault >= 0) { vir_emit(cx, VO_JMP, 0, 0, 0, ldefault); }
+    $else {
+        $if (dslot >= 0) {
+            $var: ptr regs <- arena_alloc(cx, 16);
+            wr(regs, 0, sel_load(cx, T_U64, dslot));
+            $if (sel_call(cx, ht, "sel_expired", 11, regs, at)) {
+                $var: int64 over <- mat(cx);
+                vir_emit(cx, VO_BRNZ | (T_BOOL <&s 8), 0, over, 0, ltimeout);
+                $var: int64 lnext <- vir_new_label(cx);
+                vir_emit(cx, VO_JMP, 0, 0, 0, lnext);
+                vir_emit(cx, VO_LABEL, 0, 0, 0, lnext);
+            }
+        }
+        # park on every arm: receivers first, so that waking a waiting sender cannot take back a sender's own registration
+        $var: int64 kind <- 1;
+        $while (kind <= 2) {
+            i <- 0;
+            $while (i < n) {
+                $var: ptr arm <- arms + i * 64;
+                $if (rd(arm, 0) == kind) {
+                    $var: ptr regs <- arena_alloc(cx, 16);
+                    wr(regs, 0, sel_load(cx, T_PTR, rd(arm, 16)));
+                    $if (kind == 1) { sel_call(cx, rd(arm, 8), "sel_watch_recv", 14, regs, at); }
+                    $else { sel_call(cx, rd(arm, 8), "sel_watch_send", 14, regs, at); }
+                }
+                i <- i + 1;
+            }
+            kind <- kind + 1;
+        }
+        $var: ptr regs <- arena_alloc(cx, 16);
+        $if (dslot >= 0) { wr(regs, 0, sel_load(cx, T_U64, dslot)); }
+        $else { wr(regs, 0, vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, 0)); }
+        sel_call(cx, ht, "sel_block", 9, regs, at);
+        vir_emit(cx, VO_JMP, 0, 0, 0, lpoll);
+    }
+    vir_emit(cx, VO_LABEL, 0, 0, 0, lend);
+    wr(cx, P_REACH, any);
+}
+
+# "ch <- v": the variable of type ct at the address addr is a channel and the value on the right is not one: send it. true when handled
+$fn: chan_send_op(ptr cx, int64 ct, int64 addr, int64 at) -> bool {
+    $var: int64 vt <- sel_value_type(cx, ct);
+    $if (vt == T_ERR) { $ret false; }
+    parse_expr_want(cx, vt);
+    $if (rd(cx, P_T) == T_ERR || rd(cx, P_T) == ct) { $ret false; }
+    $if (!coerce(cx, vt)) { $ret true; }
+    $var: int64 v <- mat(cx);
+    $if (ty_is_aggr(cx, vt)) { v <- sel_copy(cx, vt, v); }
+    $var: ptr regs <- arena_alloc(cx, 16);
+    wr(regs, 0, addr);
+    wr(regs, 8, v);
+    sel_call(cx, ct, "send", 4, regs, at);
+    $ret true;
+}
+
+# "x <- ch" where x is not a channel: when the current value is a channel, receive from it ("Option[T]" keeps the closed indication,
+# "T" takes the value and panics on a closed channel)
+$fn: chan_recv_op(ptr cx, int64 want, int64 at) -> void {
+    $var: int64 t <- rd(cx, P_T);
+    $if (want == T_ERR || t == want || !is_chan_type(cx, t) || is_chan_type(cx, want)) { $ret; }
+    $var: int64 addr <- sel_copy(cx, t, mat(cx));
+    $var: ptr regs <- arena_alloc(cx, 16);
+    wr(regs, 0, addr);
+    $if (want >= T_USER && ty_instance_of(cx, want, "Option")) { sel_call(cx, t, "recv", 4, regs, at); }
+    $else { sel_call(cx, t, "recv_value", 10, regs, at); }
+}
+
+# ---- "==" and "!=" on tuples and tagged enums (Option, Result): the same shape and equal parts --------------------
+# one part of the two values: loads or addresses it at offset off from the pointers in the two slots and compares it as "==" would
+$fn: part_equal(ptr cx, int64 ft, int64 sa, int64 sb, int64 off, int64 lfail) -> bool {
+    $var: int64 a <- ptr_plus(cx, sel_load(cx, T_PTR, sa), off);
+    $if (ty_is_aggr(cx, ft)) { p_set(cx, 2, ft, a); }
+    $else { p_set(cx, 1, ft, vir_def(cx, VO_LOAD | (ty_mach(cx, ft) <&s 8), ty_mach(cx, ft), a, 0, 0)); }
+    ps_push(cx);
+    $var: int64 b <- ptr_plus(cx, sel_load(cx, T_PTR, sb), off);
+    $if (ty_is_aggr(cx, ft)) { p_set(cx, 2, ft, b); }
+    $else { p_set(cx, 1, ft, vir_def(cx, VO_LOAD | (ty_mach(cx, ft) <&s 8), ty_mach(cx, ft), b, 0, 0)); }
+    ps_pop_left(cx);
+    combine(cx, VO_EQ);
+    $if (rd(cx, P_T) == T_ERR || !coerce(cx, T_BOOL)) { $ret false; }
+    $var: int64 same <- mat(cx);
+    vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, same, 0, lfail);
+    $var: int64 lon <- vir_new_label(cx);
+    vir_emit(cx, VO_JMP, 0, 0, 0, lon);
+    vir_emit(cx, VO_LABEL, 0, 0, 0, lon);
+    $ret true;
+}
+$fn: shape_equal(ptr cx, int64 t, int64 sa, int64 sb, int64 lfail) -> bool {
+    $var: ptr rec <- ty_rec(cx, t);
+    $if (ty_is_tuple(cx, t)) {
+        $var: ptr tfs <- rd(rec, 40) as ptr;
+        $var: int64 j <- 0;
+        $while (j < rd(rec, 48)) {
+            $if (!part_equal(cx, rd(tfs, j * 48 + 16), sa, sb, rd(tfs, j * 48 + 24), lfail)) { $ret false; }
+            j <- j + 1;
+        }
+        $ret true;
+    }
+    $var: int64 tagty <- rd(rec, 40);
+    $if (!part_equal(cx, tagty, sa, sb, 0, lfail)) { $ret false; }
+    $var: int64 ldone <- vir_new_label(cx);
+    $var: int64 i <- 0;
+    $while (i < rd(rec, 56)) {
+        $var: ptr vr <- (rd(rec, 48) + i * 64) as ptr;
+        $var: int64 npf <- rd(vr, 32);
+        $if (npf > 0) {
+            $var: int64 lnext <- vir_new_label(cx);
+            $var: int64 tg <- vir_def(cx, VO_LOAD | (tagty <&s 8), tagty, sel_load(cx, T_PTR, sa), 0, 0);
+            $var: int64 tc <- vir_def(cx, VO_CONST | (tagty <&s 8), tagty, 0, 0, rd(vr, 16));
+            $var: int64 eq <- vir_def(cx, VO_EQ | (tagty <&s 8), T_BOOL, tg, tc, 0);
+            vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, eq, 0, lnext);
+            $var: ptr pf <- rd(vr, 24) as ptr;
+            $var: int64 k <- 0;
+            $while (k < npf) {
+                $if (!part_equal(cx, rd(pf, k * 48 + 16), sa, sb, rd(vr, 40) + rd(pf, k * 48 + 24), lfail)) { $ret false; }
+                k <- k + 1;
+            }
+            vir_emit(cx, VO_JMP, 0, 0, 0, ldone);
+            vir_emit(cx, VO_LABEL, 0, 0, 0, lnext);
+        }
+        i <- i + 1;
+    }
+    vir_emit(cx, VO_JMP, 0, 0, 0, ldone);
+    vir_emit(cx, VO_LABEL, 0, 0, 0, ldone);
+    $ret true;
+}
+# both operands are values of type t (the left one pending, the right one current); the result is a bool
+$fn: structural_compare(ptr cx, int64 op, int64 t) -> void {
+    $var: int64 right <- mat(cx);
+    $var: int64 sb <- sel_keep(cx, T_PTR, right);
+    $var: int64 sa <- sel_keep(cx, T_PTR, rd(cx, P_L_V));
+    $var: int64 res <- vir_new_slot(cx, T_BOOL);
+    $var: int64 yes <- 1;
+    $if (op == VO_NE) { yes <- 0; }
+    $var: int64 lfail <- vir_new_label(cx);
+    $var: int64 lend <- vir_new_label(cx);
+    $if (!shape_equal(cx, t, sa, sb, lfail)) { p_err(cx); $ret; }
+    vir_emit(cx, VO_STLOC | (T_BOOL <&s 8), 0, vir_def(cx, VO_CONST | (T_BOOL <&s 8), T_BOOL, 0, 0, yes), 0, res);
+    vir_emit(cx, VO_JMP, 0, 0, 0, lend);
+    vir_emit(cx, VO_LABEL, 0, 0, 0, lfail);
+    vir_emit(cx, VO_STLOC | (T_BOOL <&s 8), 0, vir_def(cx, VO_CONST | (T_BOOL <&s 8), T_BOOL, 0, 0, 1 - yes), 0, res);
+    vir_emit(cx, VO_JMP, 0, 0, 0, lend);
+    vir_emit(cx, VO_LABEL, 0, 0, 0, lend);
+    p_set(cx, 1, T_BOOL, sel_load(cx, T_BOOL, res));
+}
