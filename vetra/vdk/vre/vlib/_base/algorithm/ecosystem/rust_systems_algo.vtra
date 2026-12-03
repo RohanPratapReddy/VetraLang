@@ -928,8 +928,10 @@ $fn: parry_sat_polygon_overlap_1d(poly_a: &$list[ParryVec2], poly_b: &$list[Parr
         $var: uint64 n_edges <- $if (pass == 0) { poly_a.len() } $else { poly_b.len() };
         $var: uint64 i <- 0;
         $while (i < n_edges) {
-            $var: ParryVec2 p0 <- $if (pass == 0) { poly_a[i] } $else { poly_b[i] };
-            $var: ParryVec2 p1 <- $if (pass == 0) { poly_a[(i + 1) % n_edges] } $else { poly_b[(i + 1) % n_edges] };
+            $var: uint64 nx <- (i + 1) % n_edges;
+            $var: ParryVec2 p0 <- ParryVec2 { x: 0.0, y: 0.0 };
+            $var: ParryVec2 p1 <- ParryVec2 { x: 0.0, y: 0.0 };
+            $if (pass == 0) { p0 <- poly_a[i]; p1 <- poly_a[nx]; } $else { p0 <- poly_b[i]; p1 <- poly_b[nx]; }
             $var: float64 ax_x <- -(p1.y - p0.y);
             $var: float64 ax_y <- p1.x - p0.x;
             $var: float64 norm2 <- ax_x * ax_x + ax_y * ax_y;

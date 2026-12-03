@@ -259,7 +259,8 @@ $fn: _pdc_closest_1d_rec(xs: &$list[float64], lo: uint64, hi: uint64) -> Nearest
     $var: uint64 mid <- lo + ((hi - lo) >&s 1);
     $var: NearestPairIdx best_l <- _pdc_closest_1d_rec(xs, lo, mid);
     $var: NearestPairIdx best_r <- _pdc_closest_1d_rec(xs, mid, hi);
-    $var: NearestPairIdx best <- $if (best_l.distance <= best_r.distance) { best_l } $else { best_r };
+    $var: NearestPairIdx best <- best_r;
+    $if (best_l.distance <= best_r.distance) { best <- best_l; }
     $var: float64 cross <- algo_abs_f64(xs[mid] - xs[mid - 1]);
     $if (cross < best.distance) {
         best <- NearestPairIdx { left_idx: mid - 1, right_idx: mid, distance: cross };

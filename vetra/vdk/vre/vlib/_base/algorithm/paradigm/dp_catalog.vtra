@@ -699,11 +699,11 @@ $fn: next_permutation[T](data: &mut $list[T]) -> bool {
             $var: T tmp <- data[i];
             data[i] <- data[j];
             data[j] <- tmp;
-            _pdp_reverse_range(data, i + 1, n);
+            _pdp_reverse_range[T](data,i + 1, n);
             $ret true;
         }
     }
-    _pdp_reverse_range(data, 0, n);
+    _pdp_reverse_range[T](data,0, n);
     $ret false;
 }
 
@@ -721,11 +721,11 @@ $fn: prev_permutation[T](data: &mut $list[T]) -> bool {
             $var: T tmp <- data[i];
             data[i] <- data[j];
             data[j] <- tmp;
-            _pdp_reverse_range(data, i + 1, n);
+            _pdp_reverse_range[T](data,i + 1, n);
             $ret true;
         }
     }
-    _pdp_reverse_range(data, 0, n);
+    _pdp_reverse_range[T](data,0, n);
     $ret false;
 }
 
@@ -748,7 +748,7 @@ $fn: permutations[T](data: &$list[T]) -> $list[$list[T]] {
         i <- 0;
         $while (i < n) { perm.push(data[idx[i]]); i <- i + 1; }
         out.push(perm);
-        $if (!next_permutation(&mut idx)) { $break; }
+        $if (!next_permutation[uint64](&mut idx)) { $break; }
     }
     $ret out;
 }
@@ -890,10 +890,9 @@ $fn: paradigm_dp_catalog_smoke_test() -> bool {
         Result[uint64, AlgoError]::Ok(_) => {}
     }
     $var: $list[int64] perm_v <- [1, 2, 3];
-    $var: bool np_ok <- next_permutation(&mut perm_v) && (perm_v[1] == 3) && (perm_v[2] == 2)
-        && prev_permutation(&mut perm_v) && (perm_v[1] == 2) && (perm_v[2] == 3);
-    $var: $list[$list[int64]] all_p <- permutations(&[1, 2, 3]);
-    $var: $list[$list[int64]] all_c <- combinations(&[1, 2, 3, 4], 2);
+    $var: bool np_ok <- next_permutation[int64](&mut perm_v) && (perm_v[1] == 3) && (perm_v[2] == 2) && prev_permutation[int64](&mut perm_v) && (perm_v[1] == 2) && (perm_v[2] == 3);
+    $var: $list[$list[int64]] all_p <- permutations[int64](&[1, 2, 3]);
+    $var: $list[$list[int64]] all_c <- combinations[int64](&[1, 2, 3, 4], 2);
     $var: bool gen_ok <- np_ok && (all_p.len() == 6) && (all_c.len() == 6);
 
     $ret lis_ok && ks_ok && (ku == 7) && kb_ok && ss_ok && part_ok && coin_ok && coin_cnt_ok

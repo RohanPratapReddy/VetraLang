@@ -565,7 +565,7 @@ $impl: BPlusTree[K, V, B] {
         $ret Option[V]::None;
     }
 
-    $mtd: _insert_rec(cur: uint64, key: K, val: V, out_prev: &Option[V]) -> _BpSplitRes[K] {
+    $mtd: _insert_rec(cur: uint64, key: K, val: V, out_prev: &mut Option[V]) -> _BpSplitRes[K] {
         $if ($cslf.nodes[cur].is_leaf) {
             $var: uint64 n <- $cslf.nodes[cur].keys.len();
             $var: uint64 i <- 0;
@@ -573,7 +573,7 @@ $impl: BPlusTree[K, V, B] {
                 i <- i + 1;
             }
             $if (i < n && $cslf.nodes[cur].keys[i] == key) {
-                out_prev <- Option[V]::Some($cslf.nodes[cur].vals[i]);
+                *out_prev <- Option[V]::Some($cslf.nodes[cur].vals[i]);
                 $cslf.nodes[cur].vals[i] <- val;
                 $ret _BpSplitRes[K] { did_split: false, sep_key: key, right_idx: DSA_NIL_U64 };
             }
@@ -698,7 +698,7 @@ $impl: BPlusTree[K, V, B] {
 
     $mtd: insert(key: K, val: V) -> Option[V] {
         $var: Option[V] prev <- Option[V]::None;
-        $var: _BpSplitRes[K] res <- $cslf._insert_rec($cslf.root, key, val, &prev);
+        $var: _BpSplitRes[K] res <- $cslf._insert_rec($cslf.root, key, val, &mut prev);
         $if (res.did_split) {
             $var: uint64 nr <- $cslf._alloc_node(false);
             $cslf.nodes[nr].keys.push(res.sep_key);
@@ -1015,14 +1015,14 @@ $impl: BStarTree[K, V, B] {
         $cslf.root <- nr;
     }
 
-    $mtd: _insert_rec(cur: uint64, parent_idx: uint64, pos_in_parent: uint64, key: K, val: V, out_prev: &Option[V]) -> void {
+    $mtd: _insert_rec(cur: uint64, parent_idx: uint64, pos_in_parent: uint64, key: K, val: V, out_prev: &mut Option[V]) -> void {
         $var: uint64 n <- $cslf.nodes[cur].keys.len();
         $var: uint64 i <- 0;
         $while (i < n && key > $cslf.nodes[cur].keys[i]) {
             i <- i + 1;
         }
         $if (i < n && key == $cslf.nodes[cur].keys[i]) {
-            out_prev <- Option[V]::Some($cslf.nodes[cur].vals[i]);
+            *out_prev <- Option[V]::Some($cslf.nodes[cur].vals[i]);
             $cslf.nodes[cur].vals[i] <- val;
             $ret;
         }
@@ -1076,7 +1076,7 @@ $impl: BStarTree[K, V, B] {
 
     $mtd: insert(key: K, val: V) -> Option[V] {
         $var: Option[V] prev <- Option[V]::None;
-        $cslf._insert_rec($cslf.root, DSA_NIL_U64, 0, key, val, &prev);
+        $cslf._insert_rec($cslf.root, DSA_NIL_U64, 0, key, val, &mut prev);
         $if ($cslf.nodes[$cslf.root].keys.len() > $cslf.max_keys) {
             $cslf._split_root();
         }
@@ -1139,14 +1139,14 @@ $impl: TwoThreeTree[K, V] {
         $ret Option[V]::None;
     }
 
-    $mtd: _insert_rec(cur: uint64, key: K, val: V, out_prev: &Option[V]) -> _T23Split[K, V] {
+    $mtd: _insert_rec(cur: uint64, key: K, val: V, out_prev: &mut Option[V]) -> _T23Split[K, V] {
         $var: uint64 n <- $cslf.nodes[cur].keys.len();
         $var: uint64 pos <- 0;
         $while (pos < n && key > $cslf.nodes[cur].keys[pos]) {
             pos <- pos + 1;
         }
         $if (pos < n && key == $cslf.nodes[cur].keys[pos]) {
-            out_prev <- Option[V]::Some($cslf.nodes[cur].vals[pos]);
+            *out_prev <- Option[V]::Some($cslf.nodes[cur].vals[pos]);
             $cslf.nodes[cur].vals[pos] <- val;
             $ret _T23Split[K, V] { did_split: false, mid_k: key, mid_v: val, right_idx: DSA_NIL_U64 };
         }
@@ -1222,7 +1222,7 @@ $impl: TwoThreeTree[K, V] {
 
     $mtd: insert(key: K, val: V) -> Option[V] {
         $var: Option[V] prev <- Option[V]::None;
-        $var: _T23Split[K, V] sp <- $cslf._insert_rec($cslf.root, key, val, &prev);
+        $var: _T23Split[K, V] sp <- $cslf._insert_rec($cslf.root, key, val, &mut prev);
         $if (sp.did_split) {
             $var: uint64 nr <- $cslf._alloc_node(false);
             $cslf.nodes[nr].keys.push(sp.mid_k);

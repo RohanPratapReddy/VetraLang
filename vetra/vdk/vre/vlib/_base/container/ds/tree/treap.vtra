@@ -166,7 +166,7 @@ $impl: Treap[K, V] {
         $cslf.root <- $cslf._insert_node($cslf.root, nw);
     }
 
-    $mtd: _erase_node(cur: uint64, key: K, removed: &bool) -> uint64 {
+    $mtd: _erase_node(cur: uint64, key: K, removed: &mut bool) -> uint64 {
         $if (cur == DSA_NIL_U64) { $ret DSA_NIL_U64; }
         $if (key < $cslf.nodes[cur].key) {
             $cslf.nodes[cur].left <- $cslf._erase_node($cslf.nodes[cur].left, key, removed);
@@ -178,7 +178,7 @@ $impl: Treap[K, V] {
             $cslf._pull(cur);
             $ret cur;
         }
-        removed <- true;
+        *removed <- true;
         $var: uint64 merged <- $cslf._merge_nodes($cslf.nodes[cur].left, $cslf.nodes[cur].right);
         $cslf._free_node(cur);
         $ret merged;
@@ -186,7 +186,7 @@ $impl: Treap[K, V] {
 
     $mtd: erase(key: K) -> bool {
         $var: bool removed <- false;
-        $cslf.root <- $cslf._erase_node($cslf.root, key, &removed);
+        $cslf.root <- $cslf._erase_node($cslf.root, key, &mut removed);
         $ret removed;
     }
 
