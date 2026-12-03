@@ -8,24 +8,26 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 | engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
+| vulnerability | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns |
 
 ## Queued, in order
+Installation key limits and sealing are passed over while they wait on the owner and on the running system libraries pass.
+
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
 | 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 3 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 4 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 7 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 8 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 10 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 11 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 3 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 6 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 10 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 11 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -98,7 +100,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - `ucf_frame_wrap` and `ucf_frame_unwrap` refuse: the frame reader they imported does not exist.
 - Unwritten: proc sandbox section 4; the `docs/non-std/sys` observability and security, distributed storage, streaming and cluster libraries; unmatched names; partial rows. `sys/ipc` and `sys/process_sandbox` have no runtime test; ticket logic unreviewed. The hybrid ML-KEM exchange has a round trip test only (its parts match openssl); FROST has no RFC 9591 vector run.
 
-### X: translation (running; `translational-lowering.md`)
+### X: translation (`translational-lowering.md`)
 - Not started: Go, JavaScript, TypeScript, Python, Ruby (the last four also need a runtime model; `ruby` and `tsc` absent on this host), VBF back to source.
 - C++, Java, Rust (textual MIR of rustc 1.98.1 only) are small subsets; C and LLVM IR still partial; source maps, rest of the C diagnostics, word form decoder.
 - Compiler: pool blob writer fault, foreign records, external imports, word form writer, recovery records for binary inputs.
@@ -151,7 +153,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Debug, execute and checkpoint commands wait on the virtual machine (held item A); signing, decryption and key commands wait on sealing. Each refuses until its backend is real.
 - Dispatcher built (6fa10a9ea): 329 runner checks reported. Open: installation not relocatable; `seal-and-cli.md` outdated statement; policy floor file, manifest profiles, workspaces; no build sandbox.
 
-### P: vulnerability prevention (second pass ended 2026-12-03; `vulnerability-fixes.md`, findings VF-01 to VF-23)
+### P: vulnerability prevention (running; second pass ended 2026-12-03; `vulnerability-fixes.md`, findings VF-01 to VF-23)
 - Second pass: statuses brought up to date (VF-09, VF-10, VF-13, VF-14, VF-16 to VF-18); new VF-20 (installation key), VF-21 (`VETRAC_FLAGS`, command line), VF-22 (WebAssembly parameter bound, fixed), VF-23 (naming). `tests/vulnerability/vre/run_install_conf.sh` is superseded by the Vetra `install_conf.vtra` (uncommitted, runtime) and fails the folder check of `testing.yml`. Refused by the permission check: running the compiler regression programs, and compiling and running `tests/vdk/virt/wasm_test.vtra` after VF-22 (virtualization: run it).
 - Each owning item takes its findings on its next pass; compiler findings VF-02 to VF-06 (borrow checking, memory safety) and VF-08 were sent to the running compiler agent first.
 - VF-07 (key exchange, aliased buffers) and engines findings: engines item. VF-10 (X25519 branches on secrets) and library cryptography: system and service items.
