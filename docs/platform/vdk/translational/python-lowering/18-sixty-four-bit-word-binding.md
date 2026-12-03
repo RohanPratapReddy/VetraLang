@@ -108,7 +108,7 @@ Examples:
 | `0x84_383008_00000000` | function container, entity 0, module slot 0 |
 | `0x84_3A3008_00000001` | exported function, entity 1 |
 | `0x84_283008_00000002` | class |
-| `0x84_983108_00000003` | generator or coroutine (async layout) |
+| `0x84_983108_00000003` | coroutine or asynchronous generator (async layout); a synchronous generator is `0x84_983008_…` |
 | `0x83_CA3318_80000000` | runtime import, dense `FRIT` row 0 |
 | `0x82_863031_00010000` | package slot 1 of a `vm_bridge` payload |
 | `0x02_002000_00000001` | allocate, extent 1 |
