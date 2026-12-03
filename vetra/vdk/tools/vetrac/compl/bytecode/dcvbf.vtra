@@ -1840,12 +1840,12 @@ $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
     $if (treem == 1) {
         $var: int64 tb <- 0;
         $var: int64 tf0 <- 0;
-        $while (tf0 < nf) { tb <- tb + rd(mod_rec(cx, rd(idx, tf0 * 8)), 16); tf0 <- tf0 + 1; }
+        $while (tf0 < nf) { tb <- tb + mod_file_size(cx, rd(idx, tf0 * 8)); tf0 <- tf0 + 1; }
         tr <- tr_new(cx, tb, nf);
         tf0 <- 0;
         $while (tf0 < nf) {
             $var: ptr tm <- mod_rec(cx, rd(idx, tf0 * 8));
-            $var: int64 tsz <- rd(tm, 16);
+            $var: int64 tsz <- mod_file_size(cx, rd(idx, tf0 * 8));
             $var: ptr tsrc <- rd(tm, 8) as ptr;
             $var: int64 tq <- 0;
             $while (tq < tsz) { $if (load_u8(tsrc + tq) == 0) { diag_emit(cx, E_ICE, 0, "a source file holds a NUL byte and cannot be recovered (ERR_DCV_SOURCE_INVALID)"); $ret 1; } tq <- tq + 1; }
@@ -1909,7 +1909,7 @@ $fn: dcv_build(ptr cx, ptr core, ptr plain) -> int64 {
     $while (f < nf) {
         $var: ptr mr <- mod_rec(cx, rd(idx, f * 8));
         $var: ptr src <- rd(mr, 8) as ptr;
-        $var: uint64 sz <- rd(mr, 16) as uint64;
+        $var: uint64 sz <- mod_file_size(cx, rd(idx, f * 8)) as uint64;
         $var: ptr nmp <- dcv_logical_name(cx, rd(mr, 0) as ptr, root);
         bb_put(s2, nmp, str_len(nmp) + 1);
         bwu(rs, sz);
@@ -4080,7 +4080,13 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     $var: ptr forg <- perm_alloc(cx, (nfn0 + 1) * 8);
     $var: ptr forgm <- perm_alloc(cx, (nfn0 + 1) * 8);
     ni <- 0;
-    $while (ni < nfn0) { wr(forg, ni * 8, rd(fn_rec(cx, ni), 216)); wr(forgm, ni * 8, rd(fn_rec(cx, ni), 224)); ni <- ni + 1; }
+    $while (ni < nfn0) {
+        wr(forg, ni * 8, rd(fn_rec(cx, ni), 216)); wr(forgm, ni * 8, rd(fn_rec(cx, ni), 224));
+        # a method of generated text (a derived impl) links to the declaration it came from
+        $var: int64 go <- mod_gen_origin(cx, rd(fmods, ni * 8), rd(fn_rec(cx, ni), 104));
+        $if (go >= 0 && rd(fn_rec(cx, ni), 216) == 0) { wr(forg, ni * 8, go + 1); wr(forgm, ni * 8, rd(fmods, ni * 8)); }
+        ni <- ni + 1;
+    }
     wr(cx, C_FORG, forg as int64); wr(cx, C_FORGM, forgm as int64);
     $if (rd(cx, C_TREE) == 1) { $var: ptr spn <- perm_alloc(cx, (nfn0 + 1) * 8); mem_zero(spn, (nfn0 + 1) * 8); wr(cx, C_SPANS, spn as int64); }
     mem_zero(rd(cx, Y_FN_TABLE) as ptr, MAX_FNS * FN_REC);
@@ -9475,6 +9481,8 @@ $fn: tr_write_rmap(ptr cx, ptr tr, ptr idx, int64 nf) -> ptr {
                 $var: int64 nd <- 0 - 1;
                 $var: int64 sst <- off;
                 $var: int64 sln <- 0;
+                # an offset past the end of the file lies in generated text
+                $if (file >= 0 && off >= mod_file_size(cx, rd(idx, file * 8))) { off <- 0 - 1; sst <- off; }
                 $if (off >= 0 && file >= 0) {
                     nd <- anc_find(anc, file, off);
                     $if (nd >= 0) { sst <- trg(tr, TF_GPS, nd); sln <- trg(tr, TF_GPE, nd) - trg(tr, TF_GPS, nd); }

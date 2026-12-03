@@ -1153,7 +1153,22 @@ $fn: ty_tuple(ptr cx, ptr tys, int64 n) -> int64 {
     wr(rr, 40, fields as int64); wr(rr, 48, n); wr(rr, 8, align_up(off, al)); wr(rr, 16, al); wr(rr, 72, 2); wr(rr, 96, 0); wr(rr, 176, n + 1);
     $ret id;
 }
+# a constant type argument (const generics) is a number above this base: the value is the difference
+$const: int64 CONSTARG_BASE <- 1099511627776;
+$fn: constarg_name(ptr cx, int64 v) -> ptr {
+    $var: ptr b <- arena_alloc(cx, 24);
+    $var: int64 n <- 0;
+    $var: int64 t <- v;
+    $var: int64 digits <- 1;
+    $var: int64 d <- v;
+    $while (d >= 10) { d <- d / 10; digits <- digits + 1; }
+    $var: int64 q <- digits;
+    $while (q > 0) { q <- q - 1; store_u8(b + q, (48 + t % 10) as uint8); t <- t / 10; }
+    store_u8(b + digits, 0);
+    $ret b;
+}
 $fn: ty_display(ptr cx, int64 t) -> ptr {
+    $if (t >= CONSTARG_BASE) { $ret constarg_name(cx, t - CONSTARG_BASE); }
     $if (t < T_USER) { $ret ty_name(t); }
     $var: ptr r <- ty_rec(cx, t);
     $if (rd(r, 24) != 0) {
@@ -1239,7 +1254,7 @@ $const: int64 MAX_FNS <- 65536;
 $const: int64 MAX_CONSTS <- 1048576;
 $const: int64 MAX_LOCALS <- 4096;
 $const: int64 MAX_SLOTS <- 8192;
-$const: int64 FN_REC <- 256;
+$const: int64 FN_REC <- 264;
 $const: int64 MAX_PARAMS <- 24;
 $const: int64 CONST_REC <- 64;
 $const: int64 Y_GSIZE <- 1704;
@@ -1528,7 +1543,21 @@ $fn: cls_derives(ptr cx, int64 from, int64 to) -> bool {
 # ============================================================================
 # compl: the module system. A program is the root file and everything it imports, transitively; each file is a module with its own
 # top-level names. An import makes names of another module visible in the importing module.
-# module record (64 bytes): 0 path ptr, 8 source ptr, 16 size, 24 state (0 new, 1 in progress, 2 done)
+# module record (64 bytes): 0 path ptr, 8 source ptr, 16 size, 24 state (0 new, 1 in progress, 2 done), 32 privilege level, 40 privilege declarations, 48 linked,
+# 56 table of generated text that follows the file in the source buffer, else 0 (0 size of the file, 8 count; per piece: 16 offset in the source, 24 offset of the declaration it came from)
+
+# the size of the file of module m, without the generated text (derived impls) that follows it in the source buffer
+$fn: mod_file_size(ptr cx, int64 m) -> int64 { $var: ptr r <- mod_rec(cx, m); $if (rd(r, 56) != 0) { $ret rd(rd(r, 56) as ptr, 0); } $ret rd(r, 16); }
+# the offset of the declaration that the generated text at offset off of module m came from; -1 when off lies inside the file
+$fn: mod_gen_origin(ptr cx, int64 m, int64 off) -> int64 {
+    $var: ptr r <- mod_rec(cx, m);
+    $if (rd(r, 56) == 0 || off < mod_file_size(cx, m)) { $ret 0 - 1; }
+    $var: ptr t <- rd(r, 56) as ptr;
+    $var: int64 best <- 0 - 1;
+    $var: int64 i <- 0;
+    $while (i < rd(t, 8)) { $if (rd(t, 16 + i * 16) <= off) { best <- rd(t, 24 + i * 16); } i <- i + 1; }
+    $ret best;
+}
 
 $fn: mod_rec(ptr cx, int64 i) -> ptr { $ret (rd(cx, M_TABLE) + i * 64) as ptr; }
 
@@ -3202,6 +3231,15 @@ $fn: parse_type(ptr cx) -> int64 {
         lex_next(cx);
         $var: int64 m <- 0;
         $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "mut")) { lex_next(cx); m <- 1; }
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "dyn")) {
+            # &dyn Trait: a trait object (a reference to a value that implements the trait, with its method table)
+            lex_next(cx);
+            $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a trait name"); $ret T_ERR; }
+            $var: int64 dtr <- ty_find_trait(cx, tok_ptr(cx), tok_len(cx));
+            $if (dtr < 0) { diag_emit(cx, E_UNKNOWN_TYPE, rd(cx, L_START), "trait"); lex_next(cx); $ret T_ERR; }
+            lex_next(cx);
+            $ret ty_dyn(cx, dtr);
+        }
         $var: int64 inner <- parse_type(cx);
         $if (inner == T_ERR) { $ret T_ERR; }
         $ret ty_ref(cx, inner, m);
@@ -3764,10 +3802,142 @@ $fn: lossless(int64 from, int64 to) -> bool {
 }
 
 # implicit conversion of the current result to type want; false after a diagnostic
+# ---- trait objects: "dyn Trait" is a two-word struct {method table pointer at 0, data pointer at 8}; a reference to a value whose type implements the trait converts to it,
+# a method call on it loads the code address from the table and passes the data pointer as the receiver (the table lists the methods of the trait in declaration order)
+$fn: ty_is_dyn(ptr cx, int64 t) -> bool {
+    $if (t < T_USER) { $ret false; }
+    $var: ptr r <- ty_rec(cx, t);
+    $ret rd(r, 0) == TK_STRUCT && rd(r, 32) > 4 && mem_eq(rd(r, 24) as ptr, "dyn ", 4);
+}
+# the methods of a trait in declaration order: names (16 bytes each: pointer, length) and the lexer state at each method (LEX_SAVE_BYTES each); returns the count
+$fn: trait_methods(ptr cx, int64 trait_id, ptr names, ptr states) -> int64 {
+    $var: ptr tr <- ty_rec(cx, trait_id);
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: int64 home <- rd(cx, P_MOD);
+    mod_select(cx, rd(tr, 80));
+    wr(cx, L_POS, rd(tr, 64)); wr(cx, L_DEPTH, 0); wr(cx, L_LASTK, K_SEMI); wr(cx, L_LASTCONT, 0);
+    lex_next(cx);
+    skip_to_brace(cx);
+    $var: int64 nn <- 0;
+    $if (tok_is_op(cx, op1(123))) {
+        lex_next(cx);
+        $var: int64 depth <- 1;
+        $loop {
+            $if (rd(cx, L_KIND) == K_EOF) { $break; }
+            $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+            $if (tok_is_op(cx, op1(125))) { depth <- depth - 1; $if (depth == 0) { $break; } }
+            $if (depth == 1 && (at_word(cx, "$mtd") || at_word(cx, "$fn"))) {
+                $var: int64 mp <- nn * LEX_SAVE_BYTES;
+                lex_save(cx, states + mp);
+                lex_next(cx); accept_op(cx, op1(58));
+                $if (rd(cx, L_KIND) == K_IDENT && nn < 64) {
+                    wr(names, nn * 16, tok_ptr(cx) as int64); wr(names, nn * 16 + 8, tok_len(cx));
+                    nn <- nn + 1;
+                    $var: int64 pd <- 0;
+                    $loop {
+                        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+                        $if (tok_is_op(cx, op1(40))) { pd <- pd + 1; }
+                        $if (tok_is_op(cx, op1(41))) { pd <- pd - 1; }
+                        $if (pd == 0 && tok_is_op(cx, op1(123))) { skip_body(cx); $break; }
+                        $if (pd == 0 && rd(cx, L_KIND) == K_SEMI) { $break; }
+                        lex_next(cx);
+                    }
+                    $continue;
+                }
+            }
+            lex_next(cx);
+        }
+    }
+    mod_select(cx, home);
+    lex_restore(cx, sv);
+    $ret nn;
+}
+# the dyn type of a trait: created once with the signatures of the trait methods registered as methods of it (they have no body: calls go through the table)
+$fn: ty_dyn(ptr cx, int64 trait_id) -> int64 {
+    $var: ptr tr <- ty_rec(cx, trait_id);
+    $var: int64 tl <- rd(tr, 32);
+    $var: ptr nb <- perm_alloc(cx, tl + 8);
+    mem_copy(nb, "dyn ", 4); mem_copy(nb + 4, rd(tr, 24) as ptr, tl);
+    $var: int64 have <- ty_find_named(cx, nb, tl + 4);
+    $if (have >= T_USER) { $ret have; }
+    $var: int64 id <- ty_new(cx, TK_STRUCT, nb, tl + 4);
+    $var: ptr fields <- perm_alloc(cx, 2 * 48 + 8);
+    wr(fields, 0, "vt" as int64); wr(fields, 8, 2); wr(fields, 16, T_PTR); wr(fields, 24, 0); wr(fields, 32, 0); wr(fields, 40, rd(cx, P_MOD));
+    wr(fields, 48, "data" as int64); wr(fields, 56, 4); wr(fields, 64, T_PTR); wr(fields, 72, 8); wr(fields, 80, 0); wr(fields, 88, rd(cx, P_MOD));
+    $var: ptr rr <- ty_rec(cx, id);
+    wr(rr, 40, fields as int64); wr(rr, 48, 2); wr(rr, 8, 16); wr(rr, 16, 8); wr(rr, 72, 2); wr(rr, 96, 0);
+    # register the trait methods as methods of the dyn type
+    $var: ptr names <- arena_alloc(cx, 64 * 16);
+    $var: ptr states <- arena_alloc(cx, 64 * LEX_SAVE_BYTES);
+    $var: int64 nm <- trait_methods(cx, trait_id, names, states);
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: int64 home <- rd(cx, P_MOD);
+    $var: int64 s_impl <- rd(cx, P_IMPL);
+    $var: int64 s_mtd <- rd(cx, P_MTD);
+    $var: int64 s_nb <- rd(cx, G_NB);
+    $var: int64 s_q <- rd(cx, C_QUIET);
+    $var: int64 k <- 0;
+    $while (k < nm) {
+        lex_restore(cx, states + k * LEX_SAVE_BYTES);
+        mod_select(cx, rd(tr, 80));
+        wr(cx, P_MOD, home);
+        wr(cx, P_IMPL, id);
+        bind_push(cx, "Self", 4, id);
+        wr(cx, P_MTD, 1);
+        wr(cx, C_QUIET, 1);
+        $var: int64 is_mtd <- 1;
+        lex_next(cx); accept_op(cx, op1(58));
+        $var: int64 fi <- parse_signature(cx, 1);
+        wr(cx, C_QUIET, s_q);
+        $if (fi >= 0) { wr(fn_rec(cx, fi), 256, k + 1); }
+        wr(cx, G_NB, s_nb);
+        k <- k + 1;
+    }
+    wr(cx, P_IMPL, s_impl); wr(cx, P_MTD, s_mtd); wr(cx, G_NB, s_nb);
+    mod_select(cx, home);
+    lex_restore(cx, sv);
+    $ret id;
+}
+# the method table of the trait for the type t in the string pool; returns its offset, or -1 (after a diagnostic) when t lacks a method
+$fn: dyn_table(ptr cx, int64 trait_id, int64 t) -> int64 {
+    $var: ptr names <- arena_alloc(cx, 64 * 16);
+    $var: ptr states <- arena_alloc(cx, 64 * LEX_SAVE_BYTES);
+    $var: int64 nm <- trait_methods(cx, trait_id, names, states);
+    $var: int64 off <- (rd(cx, Y_STR_LEN) + 15) & -16;
+    $if (off + nm * 8 + 1 > rd(cx, Y_STR_CAP)) { fatal(cx, "string pool exhausted", 20); }
+    mem_zero(rd(cx, Y_STR_BASE) as ptr + off, nm * 8 + 8);
+    wr(cx, Y_STR_LEN, off + nm * 8 + 8);
+    $var: int64 k <- 0;
+    $while (k < nm) {
+        $var: int64 fi <- find_method(cx, t, rd(names, k * 16) as ptr, rd(names, k * 16 + 8));
+        $if (fi < 0) { diag_emit(cx, E_TRAIT_MISSING, rd(cx, L_START), "the type does not implement a method of the trait"); $ret 0 - 1; }
+        wr(fn_rec(cx, fi), 184, 1);
+        reloc_add(cx, off + 8 * k, 8589934592 + fi);
+        k <- k + 1;
+    }
+    $ret off;
+}
 $fn: coerce(ptr cx, int64 want) -> bool {
     $var: int64 t <- rd(cx, P_T);
     $if (t == T_ERR || want == T_ERR) { p_err(cx); $ret true; }
     $if (t == want) { $ret true; }
+    $if (want >= T_USER && t >= T_USER && ty_is_dyn(cx, want) && ty_is_ref(cx, t)) {
+        # a reference to a value converts to the trait object of a trait it implements
+        $var: ptr wrc <- ty_rec(cx, want);
+        $var: int64 dtr <- ty_find_trait(cx, rd(wrc, 24) as ptr + 4, rd(wrc, 32) - 4);
+        $if (dtr < 0) { p_fail(cx, E_UNKNOWN_TYPE, "trait"); $ret false; }
+        $var: int64 tab <- dyn_table(cx, dtr, ty_pointee(cx, t));
+        $if (tab < 0) { p_err(cx); $ret false; }
+        $var: int64 dv <- mat(cx);
+        $var: int64 daddr <- new_region_addr(cx, want);
+        $var: int64 vtp <- vir_def(cx, VO_STRADDR | (T_PTR <&s 8), T_PTR, 0, 0, tab);
+        vir_emit(cx, VO_STORE | (T_PTR <&s 8), 0, daddr, vtp, 0);
+        vir_emit(cx, VO_STORE | (T_PTR <&s 8), 0, ptr_plus(cx, daddr, 8), dv, 0);
+        p_set(cx, 2, want, daddr);
+        $ret true;
+    }
     $if (t == T_SLIT) {
         $if (want == T_PTR) { mat(cx); $ret true; }
         $if (want == str_type(cx) && want >= T_USER) {
@@ -5323,7 +5493,7 @@ $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
     $var: int64 vsl <- rd(cx, P_VSLOT);
     wr(cx, P_VSLOT, 0);
     $var: ptr fr <- fn_rec(cx, fidx);
-    wr(fr, 184, 1);
+    $if (rd(fr, 256) == 0) { wr(fr, 184, 1); }
     priv_check_call(cx, fidx);
     $var: int64 np <- rd(fr, 24);
     $var: int64 sret <- rd(fr, 112);
@@ -5351,6 +5521,13 @@ $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
     $if (vsl > 0) {
         $var: int64 vt0 <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, rd(regs, 0), 0, 0);
         vfp <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, ptr_plus(cx, vt0, 8 * (vsl - 1)), 0, 0);
+    }
+    $if (rd(fr, 256) > 0 && recv != 0) {
+        # a method of a trait object: the table pointer is the first word of the object, the data pointer the second; the data pointer is the receiver
+        $var: int64 dvt <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, rd(regs, 0), 0, 0);
+        vfp <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, ptr_plus(cx, dvt, 8 * (rd(fr, 256) - 1)), 0, 0);
+        wr(regs, 0, vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, ptr_plus(cx, rd(regs, 0), 8), 0, 0));
+        vsl <- 1;
     }
     $var: int64 rty <- rd(fr, 16);
     $var: int64 raddr <- 0;
@@ -5877,6 +6054,9 @@ $fn: parse_primary(ptr cx) -> void {
                 $ret;
             }
         }
+        # a constant parameter of a generic (const N: Type) bound to a number
+        $var: int64 cgb <- bind_lookup(cx, np, nl);
+        $if (cgb >= CONSTARG_BASE) { p_set(cx, 0, T_ILIT, cgb - CONSTARG_BASE); $ret; }
         $var: int64 ci <- const_find(cx, np, nl);
         $if (ci >= 0) {
             $var: ptr cr <- const_rec(cx, ci);
@@ -6758,6 +6938,8 @@ $fn: parse_generic_params(ptr cx, ptr names) -> int64 {
     $var: int64 n <- 0;
     $if (!expect_op(cx, op1(91), "[")) { $ret 0 - 1; }
     $loop {
+        # "const N: Type" declares a constant parameter
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "const")) { lex_next(cx); }
         $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type parameter name"); $ret 0 - 1; }
         $if (n >= 8) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "more than 8 type parameters"); $ret 0 - 1; }
         wr(names, n * 16, tok_ptr(cx) as int64); wr(names, n * 16 + 8, tok_len(cx));
@@ -6785,7 +6967,13 @@ $fn: parse_type_args(ptr cx, ptr out) -> int64 {
     $var: int64 n <- 0;
     $if (!expect_op(cx, op1(91), "[")) { $ret 0 - 1; }
     $loop {
-        $var: int64 t <- parse_type(cx);
+        $var: int64 t <- 0;
+        $if (rd(cx, L_KIND) == K_INT) {
+            # a constant argument for a const generic parameter
+            $var: int64 cv <- const_int(cx);
+            $if (cv < 0) { $ret 0 - 1; }
+            t <- CONSTARG_BASE + cv;
+        } $else { t <- parse_type(cx); }
         $if (n >= 8) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "more than 8 type arguments"); $ret 0 - 1; }
         wr(out, n * 8, t); n <- n + 1;
         $if (t == T_ERR) { $ret 0 - 1; }
@@ -6816,6 +7004,7 @@ $fn: gen_display_name(ptr cx, ptr base, int64 blen, ptr args, int64 nargs) -> pt
 }
 
 $fn: ty_has_var(ptr cx, int64 t) -> bool {
+    $if (t >= CONSTARG_BASE) { $ret false; }
     $if (t < T_USER) { $ret false; }
     $var: ptr r <- ty_rec(cx, t);
     $var: int64 k <- rd(r, 0);
@@ -9296,6 +9485,7 @@ $fn: prescan_sigs(ptr cx) -> void {
             $continue;
         }
         $if (depth == 0 && at_word(cx, "$impl")) { parse_impl(cx, 1); $continue; }
+        $if (depth == 0 && at_word(cx, "$@") && skip_derive(cx)) { $continue; }
         $if (depth == 0 && at_word(cx, "$@")) { decorated_function(cx, 1); $continue; }
         $if (depth == 0 && at_word(cx, "$struct")) { struct_methods(cx, 1); $continue; }
         $if (depth == 0 && at_word(cx, "$cls")) { cls_methods(cx, 1); $continue; }
@@ -9315,6 +9505,7 @@ $fn: parse_top_level(ptr cx) -> void {
         $var: int64 k <- rd(cx, L_KIND);
         $if (k == K_EOF) { $break; }
         $if (!at_word(cx, "$privilege") && !at_word(cx, "$lang")) { wr(cx, P_SEEN_DECL, 1); }
+        $if (at_word(cx, "$@") && skip_derive(cx)) { $continue; }
         $if (at_word(cx, "$@")) { decorated_function(cx, 0); $continue; }
         $if (at_word(cx, "$fn")) { lex_next(cx); accept_op(cx, op1(58)); parse_function(cx); $continue; }
         $if (at_word(cx, "$test")) { stmt_test(cx); $continue; }
@@ -10359,6 +10550,101 @@ $fn: stmac_generate(ptr cx, ptr out) -> int64 {
 }
 
 # every module that declares state machines gets a generated companion module (found before any declaration is read)
+# "$@derive(Clone, PartialEq, ...)" before a struct: consumed here (the impls are generated as source text by derive_generate)
+$fn: skip_derive(ptr cx) -> bool {
+    $var: ptr psv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, psv);
+    lex_next(cx);
+    $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "derive")) {
+        lex_next(cx);
+        $if (tok_is_op(cx, op1(40))) { skip_group(cx); }
+        skip_semis(cx);
+        $ret true;
+    }
+    lex_restore(cx, psv);
+    $ret false;
+}
+$fn: derive_is_prim(ptr p, int64 n) -> bool {
+    $ret name_is(p, n, "int8") || name_is(p, n, "int16") || name_is(p, n, "int32") || name_is(p, n, "int64") || name_is(p, n, "uint8") || name_is(p, n, "uint16") || name_is(p, n, "uint32") || name_is(p, n, "uint64") || name_is(p, n, "bool") || name_is(p, n, "float32") || name_is(p, n, "float64") || name_is(p, n, "ptr") || name_is(p, n, "u8") || name_is(p, n, "u16") || name_is(p, n, "u32") || name_is(p, n, "u64") || name_is(p, n, "i8") || name_is(p, n, "i16") || name_is(p, n, "i32") || name_is(p, n, "i64");
+}
+# at "$@": when the decorator is derive and a struct follows, the impl text is appended to out; returns true when it consumed the declaration
+$fn: derive_generate(ptr cx, ptr out) -> bool {
+    $var: ptr psv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, psv);
+    lex_next(cx);
+    $if (!(rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "derive"))) { lex_restore(cx, psv); lex_next(cx); $ret false; }
+    lex_next(cx);
+    $var: int64 want_clone <- 0;
+    $var: int64 want_eq <- 0;
+    $var: int64 want_default <- 0;
+    $if (tok_is_op(cx, op1(40))) {
+        lex_next(cx);
+        $loop {
+            $if (rd(cx, L_KIND) == K_EOF || tok_is_op(cx, op1(41))) { $break; }
+            $if (rd(cx, L_KIND) == K_IDENT) {
+                $if (name_is(tok_ptr(cx), tok_len(cx), "Clone") || name_is(tok_ptr(cx), tok_len(cx), "Copy")) { want_clone <- 1; }
+                $if (name_is(tok_ptr(cx), tok_len(cx), "PartialEq") || name_is(tok_ptr(cx), tok_len(cx), "Eq")) { want_eq <- 1; }
+                $if (name_is(tok_ptr(cx), tok_len(cx), "Default")) { want_default <- 1; }
+            }
+            lex_next(cx);
+        }
+        lex_next(cx);
+    }
+    skip_semis(cx);
+    $if (!at_word(cx, "$struct")) { $ret true; }
+    lex_next(cx); accept_op(cx, op1(58));
+    $if (rd(cx, L_KIND) != K_IDENT) { $ret true; }
+    $var: ptr nm <- tok_ptr(cx);
+    $var: int64 nl <- tok_len(cx);
+    lex_next(cx);
+    $if (!tok_is_op(cx, op1(123))) { $ret true; }
+    lex_next(cx);
+    # the fields: the last name before ';' or ',' at the top level of the body, the first token of the type decides scalar or not
+    $var: ptr fnames <- arena_alloc(cx, 64 * 16);
+    $var: int64 nf <- 0;
+    $var: int64 depth <- 0;
+    $var: ptr lastn <- 0 as ptr;
+    $var: int64 lastl <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(123)) || tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(40))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(41))) { depth <- depth - 1; }
+        $if (tok_is_op(cx, op1(125))) { $if (depth == 0) { $break; } depth <- depth - 1; }
+        $if (depth == 0 && (rd(cx, L_KIND) == K_SEMI || tok_is_op(cx, op1(44)))) {
+            $if (lastn as int64 != 0 && nf < 64) { wr(fnames, nf * 16, lastn as int64); wr(fnames, nf * 16 + 8, lastl); nf <- nf + 1; }
+            lastn <- 0 as ptr;
+        } $else $if (depth == 0 && rd(cx, L_KIND) == K_IDENT) { lastn <- tok_ptr(cx); lastl <- tok_len(cx); }
+        $else $if (depth == 0 && tok_is_op(cx, op2(60, 45))) { lastn <- lastn; }
+        lex_next(cx);
+    }
+    $if (lastn as int64 != 0 && nf < 64) { wr(fnames, nf * 16, lastn as int64); wr(fnames, nf * 16 + 8, lastl); nf <- nf + 1; }
+    lex_next(cx);
+    tb_str(out, "$impl: "); tb_put(out, nm, nl); tb_str(out, " {\n");
+    $var: int64 i <- 0;
+    $if (want_clone == 1) {
+        tb_str(out, "$mtd: clone() -> "); tb_put(out, nm, nl); tb_str(out, " { $var: "); tb_put(out, nm, nl); tb_str(out, " r;\n");
+        i <- 0;
+        $while (i < nf) { tb_str(out, "r."); tb_put(out, rd(fnames, i * 16) as ptr, rd(fnames, i * 16 + 8)); tb_str(out, " <- $cslf."); tb_put(out, rd(fnames, i * 16) as ptr, rd(fnames, i * 16 + 8)); tb_str(out, ";\n"); i <- i + 1; }
+        tb_str(out, "$ret r; }\n");
+    }
+    $if (want_default == 1) {
+        tb_str(out, "$fn: default() -> "); tb_put(out, nm, nl); tb_str(out, " { $var: "); tb_put(out, nm, nl); tb_str(out, " r; $ret r; }\n");
+    }
+    $if (want_eq == 1) {
+        tb_str(out, "$operator: \"==\"(other: "); tb_put(out, nm, nl); tb_str(out, ") -> bool { $ret true");
+        i <- 0;
+        $while (i < nf) { tb_str(out, " && $cslf."); tb_put(out, rd(fnames, i * 16) as ptr, rd(fnames, i * 16 + 8)); tb_str(out, " == other."); tb_put(out, rd(fnames, i * 16) as ptr, rd(fnames, i * 16 + 8)); i <- i + 1; }
+        tb_str(out, "; }\n");
+        tb_str(out, "$operator: \"!=\"(other: "); tb_put(out, nm, nl); tb_str(out, ") -> bool { $ret false");
+        i <- 0;
+        $while (i < nf) { tb_str(out, " || $cslf."); tb_put(out, rd(fnames, i * 16) as ptr, rd(fnames, i * 16 + 8)); tb_str(out, " != other."); tb_put(out, rd(fnames, i * 16) as ptr, rd(fnames, i * 16 + 8)); i <- i + 1; }
+        tb_str(out, "; }\n");
+    }
+    tb_str(out, "}\n");
+    $ret true;
+}
+
+$const: int64 DERIVE_MAX <- 1024;
 $fn: gen_stmacs(ptr cx) -> void {
     $var: int64 n0 <- rd(cx, M_COUNT);
     $var: int64 m <- 0;
@@ -10368,6 +10654,7 @@ $fn: gen_stmacs(ptr cx) -> void {
             wr(cx, C_QUIET, 1);
             lex_init(cx); lex_next(cx);
             $var: ptr out <- 0 as ptr;
+            $var: ptr dout <- 0 as ptr;
             $var: int64 depth <- 0;
             $loop {
                 $if (rd(cx, L_KIND) == K_EOF) { $break; }
@@ -10376,11 +10663,37 @@ $fn: gen_stmacs(ptr cx) -> void {
                     stmac_generate(cx, out);
                     $continue;
                 }
+                $if (depth == 0 && at_word(cx, "$@")) {
+                    $if (dout as int64 == 0) { dout <- tb_new(cx, 1048576); }
+                    $var: int64 dat <- rd(cx, L_START);
+                    $var: int64 dbeg <- rd(dout, 8);
+                    derive_generate(cx, dout);
+                    $if (rd(dout, 8) > dbeg) {
+                        $var: ptr drec <- mod_rec(cx, m);
+                        $if (rd(drec, 56) == 0) { wr(drec, 56, perm_alloc(cx, 16 + DERIVE_MAX * 16) as int64); wr(rd(drec, 56) as ptr, 0, rd(drec, 16)); wr(rd(drec, 56) as ptr, 8, 0); }
+                        $var: ptr dt <- rd(drec, 56) as ptr;
+                        $if (rd(dt, 8) >= DERIVE_MAX) { fatal(cx, "too many derive declarations in one module", 16); }
+                        wr(dt, 16 + rd(dt, 8) * 16, rd(drec, 16) + 1 + dbeg); wr(dt, 24 + rd(dt, 8) * 16, dat);
+                        wr(dt, 8, rd(dt, 8) + 1);
+                    }
+                    $continue;
+                }
                 $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
                 $if (tok_is_op(cx, op1(125)) && depth > 0) { depth <- depth - 1; }
                 lex_next(cx);
             }
             wr(cx, C_QUIET, 0);
+            $if (dout as int64 != 0 && rd(dout, 8) > 0) {
+                # the derived impls become part of the declaring module: its source gets the generated text after the original text
+                $var: ptr dm <- mod_rec(cx, m);
+                $var: int64 ol <- rd(dm, 16);
+                $var: ptr nsrc <- perm_alloc(cx, ol + rd(dout, 8) + 8);
+                mem_copy(nsrc, rd(dm, 8) as ptr, ol);
+                store_u8(nsrc + ol, 10);
+                mem_copy(nsrc + ol + 1, rd(dout, 0) as ptr, rd(dout, 8));
+                store_u8(nsrc + ol + 1 + rd(dout, 8), 0);
+                wr(dm, 8, nsrc as int64); wr(dm, 16, ol + 1 + rd(dout, 8));
+            }
             $if (out as int64 != 0 && rd(out, 8) > 0) {
                 tb_chr(out, 10); tb_chr(out, 0);
                 $var: int64 gm <- rd(cx, M_COUNT);
