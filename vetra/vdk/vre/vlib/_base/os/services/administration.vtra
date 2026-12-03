@@ -1,0 +1,128 @@
+$lang: 6;
+# administration.vtra : changes to the whole machine. Each needs the matching privilege; 0 or the negated errno.
+#   os_set_host_name(str name), os_set_domain_name(str name)
+#   os_set_clock_ns(uint64 unix_ns)                          the wall clock
+#   os_reboot(uint64 action)                                 OS_REBOOT_RESTART, OS_REBOOT_HALT, OS_REBOOT_POWER_OFF; unwritten data is flushed first
+#   os_swap_on(str path, uint64 flags), os_swap_off(str path)
+#   os_module_load(str path, str parameters), os_module_remove(str name, uint64 flags), os_module_list(&[uint8] out, &uint64 n)      the text of /proc/modules
+#   os_service_control(uint64 action, str unit) -> int64     runs /usr/bin/systemctl with OS_SERVICE_*: the exit status of that program (0 success), -127 when it
+#                                                            could not be run, -4 when a signal ended it, -22 for a unit name with other than letters, digits, @ . _ : - \
+$import: ../../stdio/direct/errors;
+$import: ../../stdio/direct/raw;
+
+$const: uint64 OS_REBOOT_RESTART <- 0x01234567;
+$const: uint64 OS_REBOOT_HALT <- 0xCDEF0123;
+$const: uint64 OS_REBOOT_POWER_OFF <- 0x4321FEDC;
+$const: uint64 OS_SERVICE_START <- 0;
+$const: uint64 OS_SERVICE_STOP <- 1;
+$const: uint64 OS_SERVICE_RESTART <- 2;
+$const: uint64 OS_SERVICE_RELOAD <- 3;
+$const: uint64 OS_SERVICE_ENABLE <- 4;
+$const: uint64 OS_SERVICE_DISABLE <- 5;
+$const: uint64 OS_SERVICE_IS_ACTIVE <- 6;
+
+$fn:"os_set_host_name"(str name) -> int64 { $ret $sys_call(170, name.ptr, name.len); }
+$fn:"os_set_domain_name"(str name) -> int64 { $ret $sys_call(171, name.ptr, name.len); }
+
+$fn:"os_set_clock_ns"(uint64 unix_ns) -> int64 {
+    $var: Arr[uint64:2] ts;
+    ts[0] <- unix_ns // 1000000000; ts[1] <- unix_ns % 1000000000;
+    $ret $sys_call(227, 0, &ts[0]);
+}
+
+$fn:"os_reboot"(uint64 action) -> int64 {
+    $if (action != OS_REBOOT_RESTART && action != OS_REBOOT_HALT && action != OS_REBOOT_POWER_OFF) { $ret -22; }
+    $sys_call(162);
+    $ret $sys_call(169, 0xFEE1DEAD, 672274793, action, 0);
+}
+
+$fn:"os_swap_on"(str path, uint64 flags) -> int64 {
+    $var: Arr[uint8:4096] p;
+    $var: int64 r <- io_cstr(p[0:4096], path);
+    $if (r < 0) { $ret r; }
+    $ret $sys_call(167, &p[0], flags);
+}
+
+$fn:"os_swap_off"(str path) -> int64 {
+    $var: Arr[uint8:4096] p;
+    $var: int64 r <- io_cstr(p[0:4096], path);
+    $if (r < 0) { $ret r; }
+    $ret $sys_call(168, &p[0]);
+}
+
+$fn:"os_module_load"(str path, str parameters) -> int64 {
+    $var: Arr[uint8:1024] args;
+    $var: int64 fd <- 0;
+    $var: int64 r <- io_cstr(args[0:1024], parameters);
+    $if (r < 0) { $ret r; }
+    fd <- io_open(path, IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $if (fd < 0) { $ret fd; }
+    r <- $sys_call(313, fd, &args[0], 0);
+    io_close(fd);
+    $ret r;
+}
+
+$fn:"os_module_remove"(str name, uint64 flags) -> int64 {
+    $var: Arr[uint8:128] p;
+    $var: int64 r <- io_cstr(p[0:128], name);
+    $if (r < 0) { $ret r; }
+    $ret $sys_call(176, &p[0], flags);
+}
+
+$fn:"os_module_list"(&[uint8] out, &uint64 n) -> int64 {
+    $var: int64 fd <- io_open("/proc/modules", IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $var: int64 r <- 0;
+    *n <- 0;
+    $if (fd < 0) { $ret fd; }
+    r <- io_read_to_end(fd, out, n);
+    io_close(fd);
+    $if (r < 0) { $ret r; }
+    $ret 0;
+}
+
+$fn:"os_service_unit_ok"(str unit) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint8 c <- 0;
+    $if (unit.len == 0 || unit.len > 255 || unit[0] == '-') { $ret false; }
+    $while (i < unit.len) {
+        c <- unit[i];
+        $if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '@' || c == '.' || c == '_' || c == ':' || c == '-' || c == 92)) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"os_service_control"(uint64 action, str unit) -> int64 {
+    $var: Arr[uint8:32] program;
+    $var: Arr[uint8:16] verb;
+    $var: Arr[uint8:4] dashes;
+    $var: Arr[uint8:256] name;
+    $var: Arr[uint64:5] argv;
+    $var: Arr[uint64:1] envp;
+    $var: Arr[str:7] verbs <- ["start", "stop", "restart", "reload", "enable", "disable", "is-active"];
+    $var: int64 pid <- 0;
+    $var: int64 status <- 0;
+    $var: int64 r <- 0;
+    $if (action > OS_SERVICE_IS_ACTIVE || !os_service_unit_ok(unit)) { $ret -22; }
+    io_cstr(program[0:32], "/usr/bin/systemctl");
+    io_cstr(verb[0:16], verbs[action]);
+    io_cstr(dashes[0:4], "--");
+    io_cstr(name[0:256], unit);
+    argv[0] <- (&program[0]) as uint64; argv[1] <- (&verb[0]) as uint64; argv[2] <- (&dashes[0]) as uint64; argv[3] <- (&name[0]) as uint64; argv[4] <- 0;
+    envp[0] <- 0;
+    pid <- $sys_call(57);
+    $if (pid < 0) { $ret pid; }
+    $if (pid == 0) {
+        $sys_call(59, &program[0], &argv[0], &envp[0]);
+        $sys_call(231, 127);
+    }
+    $loop {
+        r <- $sys_call(61, pid, &status, 0, 0);
+        $if (r != IO_E_INTR) { $break; }
+    }
+    $if (r < 0) { $ret r; }
+    $if ((status & 127) != 0) { $ret -4; }
+    status <- (status >&s 8) & 255;
+    $if (status == 127) { $ret -127; }
+    $ret status;
+}

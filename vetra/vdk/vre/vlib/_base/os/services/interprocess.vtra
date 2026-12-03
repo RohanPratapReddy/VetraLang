@@ -1,0 +1,183 @@
+$lang: 6;
+# interprocess.vtra : message queues, the older keyed queues, semaphore sets and shared segments, and named counting semaphores. Results or the negated errno.
+#   os_mq_open(str name, uint64 flags, uint64 mode, uint64 max_messages, uint64 message_size) -> descriptor    name without '/'; sizes 0 keep the system defaults
+#   os_mq_send(int64 q, &[uint8] message, uint64 priority, uint64 timeout_ns), os_mq_receive(int64 q, &[uint8] out, &uint32 priority, uint64 timeout_ns) -> length
+#   os_mq_close(int64 q), os_mq_unlink(str name)                                                   timeout 0 waits without limit; -110 when it passes
+#   os_ipc_queue(uint64 key, uint64 flags), os_ipc_queue_send(id, &[uint8] record, flags), os_ipc_queue_receive(id, &[uint8] record, int64 kind, flags) -> length
+#       a record begins with the 8 byte message type (positive), the length counts the bytes after it
+#   os_ipc_semaphores(key, count, flags), os_ipc_semaphore_adjust(id, uint64 index, int64 delta, uint64 flags), os_ipc_semaphore_set(id, index, value), os_ipc_semaphore_value(id, index)
+#   os_ipc_segment(key, uint64 size, flags), os_ipc_segment_attach(id, flags) -> address, os_ipc_segment_detach(uint64 address)
+#   os_ipc_remove_queue(id), os_ipc_remove_semaphores(id), os_ipc_remove_segment(id)
+#   NamedSemaphore_open(&NamedSemaphore s, str name, uint64 initial, bool create) -> 0       shared between processes through a file in /dev/shm
+#   NamedSemaphore_post(&NamedSemaphore s), NamedSemaphore_wait(&NamedSemaphore s, uint64 timeout_ns), NamedSemaphore_try_wait(&NamedSemaphore s) -> bool,
+#   NamedSemaphore_close(&NamedSemaphore s), NamedSemaphore_unlink(str name)
+$import: ../../stdio/direct/errors;
+$import: ../../stdio/direct/raw;
+$import: ../../sync/primitives/base;
+
+$fn:"os_mq_deadline"(uint64 timeout_ns, &[uint64] ts) -> bool {
+    $var: Arr[uint64:2] now;
+    $var: uint64 ns <- 0;
+    $if (timeout_ns == 0) { $ret false; }
+    $sys_call(228, 0, &now[0]);
+    ns <- now[1] + timeout_ns % 1000000000;
+    ts[0] <- now[0] + timeout_ns // 1000000000 + ns // 1000000000;
+    ts[1] <- ns % 1000000000;
+    $ret true;
+}
+
+$fn:"os_mq_open"(str name, uint64 flags, uint64 mode, uint64 max_messages, uint64 message_size) -> int64 {
+    $var: Arr[uint8:256] p;
+    $var: Arr[uint64:8] attr;
+    $var: uint64 i <- 0;
+    $var: int64 r <- io_cstr(p[0:256], name);
+    $if (r < 0) { $ret r; }
+    $while (i < 8) { attr[i] <- 0; i += 1; }
+    attr[1] <- max_messages; attr[2] <- message_size;
+    $if (max_messages == 0 || message_size == 0) { $ret $sys_call(240, &p[0], flags, mode, 0); }
+    $ret $sys_call(240, &p[0], flags, mode, &attr[0]);
+}
+
+$fn:"os_mq_unlink"(str name) -> int64 {
+    $var: Arr[uint8:256] p;
+    $var: int64 r <- io_cstr(p[0:256], name);
+    $if (r < 0) { $ret r; }
+    $ret $sys_call(241, &p[0]);
+}
+
+$fn:"os_mq_send"(int64 q, &[uint8] message, uint64 priority, uint64 timeout_ns) -> int64 {
+    $var: Arr[uint64:2] ts;
+    $if (os_mq_deadline(timeout_ns, ts[0:2])) { $ret $sys_call(242, q, message.ptr, message.len, priority, &ts[0]); }
+    $ret $sys_call(242, q, message.ptr, message.len, priority, 0);
+}
+
+$fn:"os_mq_receive"(int64 q, &[uint8] out, &uint32 priority, uint64 timeout_ns) -> int64 {
+    $var: Arr[uint64:2] ts;
+    $if (os_mq_deadline(timeout_ns, ts[0:2])) { $ret $sys_call(243, q, out.ptr, out.len, priority, &ts[0]); }
+    $ret $sys_call(243, q, out.ptr, out.len, priority, 0);
+}
+
+$fn:"os_mq_close"(int64 q) -> int64 { $ret $sys_call(3, q); }
+
+$fn:"os_ipc_queue"(uint64 key, uint64 flags) -> int64 { $ret $sys_call(68, key, flags); }
+$fn:"os_ipc_queue_send"(int64 id, &[uint8] record, uint64 flags) -> int64 {
+    $if (record.len < 8) { $ret -22; }
+    $ret $sys_call(69, id, record.ptr, record.len - 8, flags);
+}
+$fn:"os_ipc_queue_receive"(int64 id, &[uint8] record, int64 kind, uint64 flags) -> int64 {
+    $if (record.len < 8) { $ret -22; }
+    $ret $sys_call(70, id, record.ptr, record.len - 8, kind, flags);
+}
+$fn:"os_ipc_remove_queue"(int64 id) -> int64 { $ret $sys_call(71, id, 0, 0); }
+
+$fn:"os_ipc_semaphores"(uint64 key, uint64 count, uint64 flags) -> int64 { $ret $sys_call(64, key, count, flags); }
+$fn:"os_ipc_semaphore_adjust"(int64 id, uint64 index, int64 delta, uint64 flags) -> int64 {
+    $var: Arr[uint16:3] op;
+    $if (index > 65535 || delta < -32768 || delta > 32767 || flags > 65535) { $ret -22; }
+    op[0] <- index as uint16; op[1] <- (delta & 0xFFFF) as uint16; op[2] <- flags as uint16;
+    $ret $sys_call(65, id, &op[0], 1);
+}
+$fn:"os_ipc_semaphore_set"(int64 id, uint64 index, uint64 value) -> int64 { $ret $sys_call(66, id, index, 16, value); }
+$fn:"os_ipc_semaphore_value"(int64 id, uint64 index) -> int64 { $ret $sys_call(66, id, index, 12, 0); }
+$fn:"os_ipc_remove_semaphores"(int64 id) -> int64 { $ret $sys_call(66, id, 0, 0, 0); }
+
+$fn:"os_ipc_segment"(uint64 key, uint64 size, uint64 flags) -> int64 { $ret $sys_call(29, key, size, flags); }
+$fn:"os_ipc_segment_attach"(int64 id, uint64 flags) -> int64 { $ret $sys_call(30, id, 0, flags); }
+$fn:"os_ipc_segment_detach"(uint64 address) -> int64 { $ret $sys_call(67, address); }
+$fn:"os_ipc_remove_segment"(int64 id) -> int64 { $ret $sys_call(31, id, 0, 0); }
+
+# the shared file holds the count (32 bits) and a mark
+$struct:NamedSemaphore { uint64 at; }
+
+$fn:"os_semaphore_path"(&[uint8] out, str name) -> int64 {
+    $var: str head <- "/dev/shm/vsem.";
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $if (name.len == 0 || name.len > 200) { $ret -22; }
+    $while (i < head.len) { out[w] <- head[i]; w += 1; i += 1; }
+    i <- 0;
+    $while (i < name.len) { $if (name[i] == '/' || name[i] == 0) { $ret -22; } out[w] <- name[i]; w += 1; i += 1; }
+    $ret w as int64;
+}
+
+# the creator writes the whole record in one write, so a file of full size holds a valid count
+$fn:"NamedSemaphore_open"(&NamedSemaphore s, str name, uint64 initial, bool create) -> int64 {
+    $var: Arr[uint8:256] path;
+    $var: Arr[uint32:2] record;
+    $var: int64 n <- os_semaphore_path(path[0:256], name);
+    $var: int64 fd <- -1;
+    $var: int64 r <- 0;
+    $var: uint64 tries <- 0;
+    s.at <- 0;
+    $if (n < 0) { $ret n; }
+    $if (initial > 0x7FFFFFFF) { $ret -22; }
+    $if (create) {
+        fd <- io_open(path[0:n as uint64], 2 | IO_O_CREAT | 0x80 | IO_O_CLOEXEC, 0x180);
+        $if (fd >= 0) {
+            record[0] <- initial as uint32; record[1] <- 0x53454D31;
+            r <- $sys_call(18, fd, &record[0], 8, 0);
+            $if (r != 8) { io_close(fd); $if (r >= 0) { $ret -28; } $ret r; }
+        } $else $if (fd != -17) { $ret fd; }
+    }
+    $if (fd < 0) {
+        fd <- io_open(path[0:n as uint64], 2 | IO_O_CLOEXEC, 0);
+        $if (fd < 0) { $ret fd; }
+        $while ($sys_call(8, fd, 0, 2) < 8) {
+            $if (tries == 1000) { io_close(fd); $ret -22; }
+            sync_yield(); tries += 1;
+        }
+    }
+    r <- $sys_call(9, 0, 4096, 3, 1, fd, 0);
+    io_close(fd);
+    $if (r < 0) { $ret r; }
+    s.at <- r as uint64;
+    $ret 0;
+}
+
+$fn:"NamedSemaphore_post"(&NamedSemaphore s) -> int64 {
+    $var: &uint8 word <- s.at as &uint8;
+    $if (s.at == 0) { $ret -22; }
+    atomic_fetch_add_u32(word, 1);
+    $ret $sys_call(202, word, 1, 1, 0, 0, 0);
+}
+
+$fn:"NamedSemaphore_try_wait"(&NamedSemaphore s) -> bool {
+    $var: &uint8 word <- s.at as &uint8;
+    $var: uint64 v <- 0;
+    $if (s.at == 0) { $ret false; }
+    $loop {
+        v <- atomic_load_u32(word);
+        $if (v == 0) { $ret false; }
+        $if (atomic_compare_exchange_u32(word, v, v - 1) == v) { $ret true; }
+    }
+    $ret false;
+}
+
+$fn:"NamedSemaphore_wait"(&NamedSemaphore s, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    $var: Arr[uint64:2] ts;
+    $var: uint64 left <- 0;
+    $if (s.at == 0) { $ret -22; }
+    $loop {
+        $if (NamedSemaphore_try_wait(s)) { $ret 0; }
+        $if (sync_expired(deadline)) { $ret -110; }
+        left <- sync_remaining_ns(deadline);
+        $if (left == 0) { $sys_call(202, s.at, 0, 0, 0, 0, 0); }
+        $else { ts[0] <- left // 1000000000; ts[1] <- left % 1000000000; $sys_call(202, s.at, 0, 0, &ts[0], 0, 0); }
+    }
+    $ret 0;
+}
+
+$fn:"NamedSemaphore_close"(&NamedSemaphore s) -> int64 {
+    $var: int64 r <- 0;
+    $if (s.at != 0) { r <- $sys_call(11, s.at, 4096); s.at <- 0; }
+    $ret r;
+}
+
+$fn:"NamedSemaphore_unlink"(str name) -> int64 {
+    $var: Arr[uint8:256] path;
+    $var: int64 n <- os_semaphore_path(path[0:256], name);
+    $if (n < 0) { $ret n; }
+    path[n as uint64] <- 0;
+    $ret $sys_call(87, &path[0]);
+}

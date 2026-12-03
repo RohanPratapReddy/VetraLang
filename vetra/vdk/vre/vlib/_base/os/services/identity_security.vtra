@@ -1,0 +1,129 @@
+$lang: 6;
+# identity_security.vtra : memory figures, group membership, login records, capability sets and system call filtering. 0 (or a count) or the negated errno.
+#   os_memory_info(&MemoryInfo m)                            sizes in bytes, uptime in seconds, load averages scaled by 65536
+#   os_supplementary_groups(&[uint32] out) -> int64          the number of groups written; -22 when out is too small
+#   os_login_record_next(&[uint8] table, &uint64 at, &LoginRecord r) -> bool       walks the 384 byte records of /var/run/utmp or /var/log/wtmp
+#   os_capabilities_get(int64 pid, &CapabilitySets s), os_capabilities_set(&CapabilitySets s)      64 bit masks of the calling thread when set
+#   os_syscall_filter(&[uint64] numbers, bool deny_listed, uint64 refusal_errno) -> int64
+#       installs a filter that cannot be removed. deny_listed true: the listed calls fail with refusal_errno, others run; false: only the listed calls run.
+#       Calls made for another instruction set kill the process. Sets no_new_privs first. At most OS_FILTER_NUMBERS numbers.
+
+$struct:MemoryInfo { uint64 uptime; Arr[uint64:3] load; uint64 total; uint64 free; uint64 shared; uint64 buffers; uint64 swap_total; uint64 swap_free; uint64 processes; uint64 high_total; uint64 high_free; }
+
+$fn:"os_memory_info"(&MemoryInfo m) -> int64 {
+    $var: Arr[uint64:16] raw;
+    $var: uint64 i <- 0;
+    $var: uint64 unit <- 0;
+    $var: int64 r <- 0;
+    $while (i < 16) { raw[i] <- 0; i += 1; }
+    r <- $sys_call(99, &raw[0]);
+    $if (r < 0) { $ret r; }
+    # struct sysinfo: uptime, loads[3], totalram, freeram, sharedram, bufferram, totalswap, freeswap, procs (16 bit), totalhigh, freehigh, mem_unit (32 bit)
+    unit <- raw[13] & 0xFFFFFFFF;
+    $if (unit == 0) { unit <- 1; }
+    m.uptime <- raw[0]; m.load[0] <- raw[1]; m.load[1] <- raw[2]; m.load[2] <- raw[3];
+    m.total <- raw[4] * unit; m.free <- raw[5] * unit; m.shared <- raw[6] * unit; m.buffers <- raw[7] * unit;
+    m.swap_total <- raw[8] * unit; m.swap_free <- raw[9] * unit; m.processes <- raw[10] & 0xFFFF;
+    m.high_total <- raw[11] * unit; m.high_free <- raw[12] * unit;
+    $ret 0;
+}
+
+$fn:"os_supplementary_groups"(&[uint32] out) -> int64 {
+    $var: int64 count <- $sys_call(115, 0, 0);
+    $if (count <= 0) { $ret count; }
+    $if (count as uint64 > out.len) { $ret -22; }
+    $ret $sys_call(115, out.len, out.ptr);
+}
+
+# kind: 7 a user session, 8 an ended session, 2 boot time
+$struct:LoginRecord { uint64 kind; uint64 pid; str line; str user; str host; uint64 seconds; }
+
+$fn:"os_login_word"(&[uint8] t, uint64 at, uint64 width) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- width;
+    $while (i > 0) { i -= 1; v <- (v <&s 8) | (t[at + i] as uint64); }
+    $ret v;
+}
+
+$fn:"os_login_text"(&[uint8] t, uint64 at, uint64 width) -> str {
+    $var: uint64 n <- 0;
+    $while (n < width && t[at + n] != 0) { n += 1; }
+    $ret t[at : at + n];
+}
+
+$fn:"os_login_record_next"(&[uint8] table, &uint64 at, &LoginRecord r) -> bool {
+    $var: uint64 b <- *at;
+    $if (b > table.len || table.len - b < 384) { $ret false; }
+    r.kind <- os_login_word(table, b, 2);
+    r.pid <- os_login_word(table, b + 4, 4);
+    r.line <- os_login_text(table, b + 8, 32);
+    r.user <- os_login_text(table, b + 44, 32);
+    r.host <- os_login_text(table, b + 76, 256);
+    r.seconds <- os_login_word(table, b + 340, 4);
+    *at <- b + 384;
+    $ret true;
+}
+
+$struct:CapabilitySets { uint64 effective; uint64 permitted; uint64 inheritable; }
+
+$fn:"os_capabilities_get"(int64 pid, &CapabilitySets s) -> int64 {
+    $var: Arr[uint32:2] head;
+    $var: Arr[uint32:6] data;
+    $var: int64 r <- 0;
+    head[0] <- 0x20080522; head[1] <- pid as uint32;
+    r <- $sys_call(125, &head[0], &data[0]);
+    $if (r < 0) { $ret r; }
+    s.effective <- (data[0] as uint64) | ((data[3] as uint64) <&s 32);
+    s.permitted <- (data[1] as uint64) | ((data[4] as uint64) <&s 32);
+    s.inheritable <- (data[2] as uint64) | ((data[5] as uint64) <&s 32);
+    $ret 0;
+}
+
+$fn:"os_capabilities_set"(&CapabilitySets s) -> int64 {
+    $var: Arr[uint32:2] head;
+    $var: Arr[uint32:6] data;
+    head[0] <- 0x20080522; head[1] <- 0;
+    data[0] <- (s.effective & 0xFFFFFFFF) as uint32; data[3] <- (s.effective >&s 32) as uint32;
+    data[1] <- (s.permitted & 0xFFFFFFFF) as uint32; data[4] <- (s.permitted >&s 32) as uint32;
+    data[2] <- (s.inheritable & 0xFFFFFFFF) as uint32; data[5] <- (s.inheritable >&s 32) as uint32;
+    $ret $sys_call(126, &head[0], &data[0]);
+}
+
+$const: uint64 OS_FILTER_NUMBERS <- 200;
+
+# one instruction of the kernel packet filter: code, jump if true, jump if false, operand
+$fn:"os_filter_word"(uint64 code, uint64 jt, uint64 jf, uint64 k) -> uint64 { $ret code | (jt <&s 16) | (jf <&s 24) | (k <&s 32); }
+
+$fn:"os_syscall_filter"(&[uint64] numbers, bool deny_listed, uint64 refusal_errno) -> int64 {
+    $var: Arr[uint64:408] code;
+    $var: Arr[uint64:2] program;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 refuse <- 0;
+    $var: uint64 listed <- 0;
+    $var: uint64 other <- 0;
+    $var: int64 r <- 0;
+    $if (numbers.len > OS_FILTER_NUMBERS || refusal_errno == 0 || refusal_errno > 4095) { $ret -22; }
+    refuse <- 0x00050000 | refusal_errno;
+    $if (deny_listed) { listed <- refuse; other <- 0x7FFF0000; } $else { listed <- 0x7FFF0000; other <- refuse; }
+    # load the architecture; anything but x86-64 ends the process; then load the call number; the x32 range ends the process too
+    code[0] <- os_filter_word(0x20, 0, 0, 4);
+    code[1] <- os_filter_word(0x15, 1, 0, 0xC000003E);
+    code[2] <- os_filter_word(0x06, 0, 0, 0x80000000);
+    code[3] <- os_filter_word(0x20, 0, 0, 0);
+    code[4] <- os_filter_word(0x35, 0, 1, 0x40000000);
+    code[5] <- os_filter_word(0x06, 0, 0, 0x80000000);
+    n <- 6;
+    $while (i < numbers.len) {
+        $if (numbers[i] >= 0x40000000) { $ret -22; }
+        code[n] <- os_filter_word(0x15, 0, 1, numbers[i]);
+        code[n + 1] <- os_filter_word(0x06, 0, 0, listed);
+        n += 2; i += 1;
+    }
+    code[n] <- os_filter_word(0x06, 0, 0, other);
+    n += 1;
+    r <- $sys_call(157, 38, 1, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    program[0] <- n; program[1] <- (&code[0]) as uint64;
+    $ret $sys_call(317, 1, 0, &program[0]);
+}

@@ -1,0 +1,102 @@
+$lang: 6;
+# layout.vtra : assembling an image from layers that already exist: the configuration and manifest documents of the open image format.
+#   cont_image_config(str architecture, str system, &[str] diff_ids, &[str] command, &[str] environment, &[uint8] out, &uint64 n) -> int64
+#   cont_image_manifest(str config_digest, uint64 config_size, &[ImageLayer] layers, &[uint8] out, &uint64 n) -> int64
+#       digests are "sha256:..." or "sha512:..." and are computed by the caller over the exact bytes; layers are gzip compressed tar archives
+#   CONT_OK, CONT_ERR_DIGEST, CONT_ERR_SYNTAX (a control byte in a text), CONT_ERR_RANGE (out too small)
+# Running build steps needs a container runtime; none of that happens here.
+$import: ./refs;
+
+$struct:ImageLayer { str digest; uint64 size; }
+
+$struct:ContJson { &[uint8] out; uint64 n; uint64 full; uint64 bad; }
+
+$fn:"cont_json_raw"(&ContJson j, str text) {
+    $var: uint64 i <- 0;
+    $if (text.len > j.out.len - j.n) { j.full <- 1; $ret; }
+    $while (i < text.len) { j.out[j.n] <- text[i]; j.n += 1; i += 1; }
+    $ret;
+}
+
+$fn:"cont_json_text"(&ContJson j, str text) {
+    $var: uint64 i <- 0;
+    cont_json_raw(j, "\"");
+    $while (i < text.len) {
+        $if (text[i] < 32) { j.bad <- 1; $ret; }
+        $if (text[i] == 34 || text[i] == 92) { cont_json_raw(j, "\\"); }
+        cont_json_raw(j, text[i:i + 1]);
+        i += 1;
+    }
+    cont_json_raw(j, "\"");
+    $ret;
+}
+
+$fn:"cont_json_number"(&ContJson j, uint64 v) {
+    $var: Arr[uint8:20] d;
+    $var: uint64 at <- 20;
+    $loop { at -= 1; d[at] <- (48 + v % 10) as uint8; v <- v // 10; $if (v == 0) { $break; } }
+    cont_json_raw(j, d[at:20]);
+    $ret;
+}
+
+$fn:"cont_json_list"(&ContJson j, &[str] items) {
+    $var: uint64 i <- 0;
+    cont_json_raw(j, "[");
+    $while (i < items.len) {
+        $if (i > 0) { cont_json_raw(j, ","); }
+        cont_json_text(j, items[i]);
+        i += 1;
+    }
+    cont_json_raw(j, "]");
+    $ret;
+}
+
+$fn:"cont_json_end"(&ContJson j, &uint64 n) -> int64 {
+    $if (j.bad == 1) { $ret CONT_ERR_SYNTAX; }
+    $if (j.full == 1) { $ret CONT_ERR_RANGE; }
+    *n <- j.n;
+    $ret CONT_OK;
+}
+
+$fn:"cont_image_config"(str architecture, str system, &[str] diff_ids, &[str] command, &[str] environment, &[uint8] out, &uint64 n) -> int64 {
+    $var: ContJson j;
+    $var: uint64 i <- 0;
+    j.out <- out; j.n <- 0; j.full <- 0; j.bad <- 0;
+    *n <- 0;
+    $while (i < diff_ids.len) { $if (!cont_digest_valid(diff_ids[i])) { $ret CONT_ERR_DIGEST; } i += 1; }
+    cont_json_raw(&j, "{\"architecture\":"); cont_json_text(&j, architecture);
+    cont_json_raw(&j, ",\"os\":"); cont_json_text(&j, system);
+    cont_json_raw(&j, ",\"config\":{\"Env\":"); cont_json_list(&j, environment);
+    cont_json_raw(&j, ",\"Cmd\":"); cont_json_list(&j, command);
+    cont_json_raw(&j, "},\"rootfs\":{\"type\":\"layers\",\"diff_ids\":"); cont_json_list(&j, diff_ids);
+    cont_json_raw(&j, "}}");
+    $ret cont_json_end(&j, n);
+}
+
+$fn:"cont_json_descriptor"(&ContJson j, str media, str digest, uint64 size) {
+    cont_json_raw(j, "{\"mediaType\":"); cont_json_text(j, media);
+    cont_json_raw(j, ",\"digest\":"); cont_json_text(j, digest);
+    cont_json_raw(j, ",\"size\":"); cont_json_number(j, size);
+    cont_json_raw(j, "}");
+    $ret;
+}
+
+$fn:"cont_image_manifest"(str config_digest, uint64 config_size, &[ImageLayer] layers, &[uint8] out, &uint64 n) -> int64 {
+    $var: ContJson j;
+    $var: uint64 i <- 0;
+    j.out <- out; j.n <- 0; j.full <- 0; j.bad <- 0;
+    *n <- 0;
+    $if (!cont_digest_valid(config_digest)) { $ret CONT_ERR_DIGEST; }
+    $while (i < layers.len) { $if (!cont_digest_valid(layers[i].digest)) { $ret CONT_ERR_DIGEST; } i += 1; }
+    cont_json_raw(&j, "{\"schemaVersion\":2,\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\",\"config\":");
+    cont_json_descriptor(&j, "application/vnd.oci.image.config.v1+json", config_digest, config_size);
+    cont_json_raw(&j, ",\"layers\":[");
+    i <- 0;
+    $while (i < layers.len) {
+        $if (i > 0) { cont_json_raw(&j, ","); }
+        cont_json_descriptor(&j, "application/vnd.oci.image.layer.v1.tar+gzip", layers[i].digest, layers[i].size);
+        i += 1;
+    }
+    cont_json_raw(&j, "]}");
+    $ret cont_json_end(&j, n);
+}

@@ -1,0 +1,113 @@
+$lang: 6;
+# environment_table.vtra : an environment that can be changed and handed to a new program.
+#   EnvTable_init(&EnvTable t, &[uint8] storage), EnvTable_load(&EnvTable t) -> int64        load reads /proc/self/environ (the environment the process started with)
+#   EnvTable_set(&EnvTable t, str name, str value) -> int64, EnvTable_unset(&EnvTable t, str name) -> bool, EnvTable_clear(&EnvTable t)
+#   EnvTable_get(&EnvTable t, str name, &str value) -> bool, EnvTable_next(&EnvTable t, &uint64 at, &str entry) -> bool
+#   EnvTable_pointers(&EnvTable t, &[uint64] ptrs) -> int64       the null terminated vector for os_sys_exec; valid until the table changes
+# 0, -22 for a name that is empty or holds '=' or NUL (or a value with NUL), -28 when the storage or vector is too small.
+$import: ../../stdio/direct/errors;
+$import: ../../stdio/direct/raw;
+
+# entries name=value, each followed by a NUL
+$struct:EnvTable { &[uint8] store; uint64 used; }
+
+$fn:"EnvTable_init"(&EnvTable t, &[uint8] storage) { t.store <- storage; t.used <- 0; $ret; }
+$fn:"EnvTable_clear"(&EnvTable t) { t.used <- 0; $ret; }
+
+$fn:"EnvTable_load"(&EnvTable t) -> int64 {
+    $var: uint64 n <- 0;
+    $var: int64 fd <- io_open("/proc/self/environ", IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $var: int64 r <- 0;
+    t.used <- 0;
+    $if (fd < 0) { $ret fd; }
+    r <- io_read_to_end(fd, t.store, &n);
+    io_close(fd);
+    $if (r < 0) { $if (r == IO_E_FBIG) { $ret -28; } $ret r; }
+    $if (n > 0 && t.store[n - 1] != 0) { $if (n >= t.store.len) { $ret -28; } t.store[n] <- 0; n += 1; }
+    t.used <- n;
+    $ret 0;
+}
+
+$fn:"EnvTable_next"(&EnvTable t, &uint64 at, &str entry) -> bool {
+    $var: uint64 s <- *at;
+    $var: uint64 e <- s;
+    $if (s >= t.used) { $ret false; }
+    $while (e < t.used && t.store[e] != 0) { e += 1; }
+    *entry <- t.store[s:e];
+    *at <- e + 1;
+    $ret true;
+}
+
+$fn:"env_entry_named"(str entry, str name) -> bool {
+    $var: uint64 i <- 0;
+    $if (entry.len <= name.len || entry[name.len] != '=') { $ret false; }
+    $while (i < name.len) { $if (entry[i] != name[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"EnvTable_get"(&EnvTable t, str name, &str value) -> bool {
+    $var: uint64 at <- 0;
+    $var: str entry;
+    $while (EnvTable_next(t, &at, &entry)) {
+        $if (env_entry_named(entry, name)) { *value <- entry[name.len + 1 : entry.len]; $ret true; }
+    }
+    $ret false;
+}
+
+$fn:"EnvTable_unset"(&EnvTable t, str name) -> bool {
+    $var: uint64 at <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 gone <- 0;
+    $var: str entry;
+    $var: bool found <- false;
+    $loop {
+        start <- at;
+        $if (!EnvTable_next(t, &at, &entry)) { $break; }
+        $if (env_entry_named(entry, name)) {
+            gone <- at - start;
+            i <- at;
+            $while (i < t.used) { t.store[i - gone] <- t.store[i]; i += 1; }
+            t.used -= gone; at <- start; found <- true;
+        }
+    }
+    $ret found;
+}
+
+# value must not point into this table
+$fn:"EnvTable_set"(&EnvTable t, str name, str value) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 old <- 0;
+    $var: str current;
+    $if (name.len == 0) { $ret -22; }
+    $while (i < name.len) { $if (name[i] == '=' || name[i] == 0) { $ret -22; } i += 1; }
+    i <- 0;
+    $while (i < value.len) { $if (value[i] == 0) { $ret -22; } i += 1; }
+    $if (EnvTable_get(t, name, &current)) { old <- name.len + current.len + 2; }
+    $if (name.len + value.len + 2 > t.store.len - t.used + old) { $ret -28; }
+    EnvTable_unset(t, name);
+    i <- 0;
+    $while (i < name.len) { t.store[t.used] <- name[i]; t.used += 1; i += 1; }
+    t.store[t.used] <- '='; t.used += 1;
+    i <- 0;
+    $while (i < value.len) { t.store[t.used] <- value[i]; t.used += 1; i += 1; }
+    t.store[t.used] <- 0; t.used += 1;
+    $ret 0;
+}
+
+$fn:"EnvTable_pointers"(&EnvTable t, &[uint64] ptrs) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 n <- 0;
+    $var: str entry;
+    $loop {
+        start <- at;
+        $if (!EnvTable_next(t, &at, &entry)) { $break; }
+        $if (n + 1 >= ptrs.len) { $ret -28; }
+        ptrs[n] <- (&t.store[start]) as uint64;
+        n += 1;
+    }
+    $if (n >= ptrs.len) { $ret -28; }
+    ptrs[n] <- 0;
+    $ret n as int64;
+}
