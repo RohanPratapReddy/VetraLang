@@ -170,3 +170,9 @@ $fn: f_round(a: float64) -> float64 {
     $if (a < 0.0) { $ret -f_floor(-a + 0.5); }
     $ret f_floor(a + 0.5);
 }
+
+# a double read from or written to memory, and block fills and copies, as the numeric kernels of the first stage spell them
+$fn: load_f64(p: ptr) -> float64 { $ret __bitcast_f64__(load_i64(p)); }
+$fn: store_f64(p: ptr, v: float64) -> void { store_i64(p, f_bits(v)); }
+$fn: mem_fill(p: ptr, v: int64, n: int64) -> void { $var: int64 i <- 0; $while (i < n) { store_u8(p + i, v as uint8); i <- i + 1; } }
+$fn: mem_copy(d: ptr, s: ptr, n: int64) -> void { $var: int64 i <- 0; $while (i < n) { store_u8(d + i, load_u8(s + i)); i <- i + 1; } }

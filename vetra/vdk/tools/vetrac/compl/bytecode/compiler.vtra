@@ -1588,6 +1588,7 @@ $fn: mod_init(ptr cx) -> void {
 $fn: mod_select(ptr cx, int64 i) -> void {
     $var: ptr m <- mod_rec(cx, i);
     wr(cx, C_SRC, rd(m, 8)); wr(cx, C_SRC_END, rd(m, 8) + rd(m, 16)); wr(cx, C_FILE, rd(m, 0)); wr(cx, P_MOD, i);
+    wr(cx, C_DERIVE, rd(m, 56));
 }
 
 # the identity of a module is its canonical path: made absolute with the working directory (PWD of the environment), "." and ".." segments and doubled slashes removed;
@@ -4083,7 +4084,10 @@ $fn: coerce(ptr cx, int64 want) -> bool {
         }
         $if (want == T_BOOL) { p_fail(cx, E_TYPE_MISMATCH, "an integer is not a bool"); $ret false; }
         $if (ty_is_int(want)) {
-            $if (!ty_fits(want, rd(cx, P_V), rd(cx, P_BIG))) { p_fail(cx, E_CONST_RANGE, ty_name(want)); $ret false; }
+            $if (!ty_fits(want, rd(cx, P_V), rd(cx, P_BIG))) {
+                # the first stage dialect takes a literal of 64 bits as its bit pattern
+                $if ((rd(cx, C_FLAGS) & F_SEED) == 0 || ty_bits(want) != 64) { p_fail(cx, E_CONST_RANGE, ty_name(want)); $ret false; }
+            }
             wr(cx, P_T, want); wr(cx, P_BIG, 0); $ret true;
         }
         p_fail(cx, E_TYPE_MISMATCH, ty_name(want)); $ret false;
@@ -4425,6 +4429,11 @@ $fn: float_combine(ptr cx, int64 op) -> void {
         $var: int64 other <- lt;
         $if (lt == T_F32) { other <- rt; }
         $if (other == T_F32 || other == T_FLIT || other == T_ILIT || lossless(other, T_F32)) { ft <- T_F32; }
+    }
+    $if ((rd(cx, C_FLAGS) & F_SEED) != 0) {
+        # the first stage dialect converts an integer operand of float arithmetic
+        $if (ty_is_int(lt) && !lossless(lt, ft)) { swap_lp(cx); $if (!cast_to(cx, ft)) { swap_lp(cx); $ret; } swap_lp(cx); lt <- ft; }
+        $if (ty_is_int(rt) && !lossless(rt, ft)) { $if (!cast_to(cx, ft)) { $ret; } rt <- ft; }
     }
     $if (!(ty_is_float(lt) || lt == T_FLIT || lt == T_ILIT || lossless(lt, ft)) || !(ty_is_float(rt) || rt == T_FLIT || rt == T_ILIT || lossless(rt, ft))) { p_fail(cx, E_TYPE_MISMATCH, "a float does not combine with this operand"); $ret; }
     $if (!(op == VO_ADD || op == VO_SUB || op == VO_MUL || op == VO_DIV || is_cmp_op(op))) { p_fail(cx, E_BAD_OPERAND, "this operator does not apply to floating point"); $ret; }
@@ -5672,17 +5681,24 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     $if (kind == 392) { n <- 1; }
     $if (kind == 393) { n <- 2; wr(types, 0, T_PTR); }
     $if (parse_args(cx, n, types, regs) < 0) { p_err(cx); $ret; }
-    $var: int64 k <- 0;
-    $while (k < n) { vir_emit(cx, VO_ARG | ((T_I64) <&s 8), 0, rd(regs, k * 8), 0, k); k <- k + 1; }
     $var: int64 sysno <- num;
     $if (kind == 309) { sysno <- 9; }
     $if (kind == 360) { sysno <- 60; }
     $if (kind == 391) { sysno <- 91; }
     $if (kind == 392) { sysno <- 201; }
     $if (kind == 393) { sysno <- 83; }
-    $if (kind == 318) { sysno <- 109; }
     $if (kind == 380) { sysno <- 318; }
-    $var: int64 d <- vir_def(cx, VO_SYSCALL | ((T_I64) <&s 8), rt, 0, n, sysno);
+    $var: int64 d <- 0;
+    $if (kind == 309) {
+        # $sys_mmap(length): readable and writable private anonymous memory
+        $var: int64 zero <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0);
+        d <- sys_map(cx, zero, rd(regs, 0), vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 3), 34);
+    }
+    $else $if (kind == 318) {
+        # $sys_mmap_at(address, length, protection): the same at a fixed address
+        d <- sys_map(cx, rd(regs, 0), rd(regs, 8), rd(regs, 16), 50);
+    }
+    $else { d <- sys_emit(cx, regs, n, sysno, rt); }
     $if (kind == 360) { p_set(cx, 1, T_VOID, d); } $else { p_set(cx, 1, T_I64, d); }
 }
 
@@ -6055,24 +6071,29 @@ $fn: parse_seed_word(ptr cx, ptr np, int64 nl, int64 at) -> void {
         p_set(cx, 1, T_I64, vir_def(cx, VO_CAST | (T_I64 <&s 8), T_I64, pa, 0, T_PTR));
         $ret;
     }
-    # call_ptr
+    # call_ptr; call_ptr_double passes doubles and returns one
+    $var: int64 vt <- T_I64;
+    $if (name_is(np, nl, "call_ptr_double")) { vt <- T_F64; }
     $var: ptr regs <- arena_alloc(cx, 256);
+    $var: ptr types <- arena_alloc(cx, 256);
     $var: int64 n <- 0;
     $loop {
         parse_expr(cx);
         $if (rd(cx, P_T) == T_ERR) { skip_group(cx); p_err(cx); $ret; }
-        $var: int64 want <- T_I64;
+        $var: int64 want <- vt;
+        # a double argument travels as a double
+        $if (rd(cx, P_T) == T_F64) { want <- T_F64; }
         $if (n == 0) { want <- T_PTR; }
         $if (!coerce(cx, want)) { skip_group(cx); $ret; }
-        wr(regs, n * 8, mat(cx));
+        wr(regs, n * 8, mat(cx)); wr(types, n * 8, want);
         n <- n + 1;
         $if (n > MAX_PARAMS) { p_fail(cx, E_ARG_COUNT, "too many arguments"); $ret; }
         $if (!accept_op(cx, op1(44))) { $break; }
     }
     $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
     $var: int64 k <- 1;
-    $while (k < n) { vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, rd(regs, k * 8), 0, k - 1); k <- k + 1; }
-    p_set(cx, 1, T_I64, vir_def(cx, VO_CALLI | (T_I64 <&s 8), T_I64, rd(regs, 0), n - 1, 0));
+    $while (k < n) { vir_emit(cx, VO_ARG | (rd(types, k * 8) <&s 8), 0, rd(regs, k * 8), 0, k - 1); k <- k + 1; }
+    p_set(cx, 1, vt, vir_def(cx, VO_CALLI | (vt <&s 8), vt, rd(regs, 0), n - 1, 0));
 }
 
 # the rest of a tuple literal: the first element is parsed, the current token is the comma after it; tw is the wanted tuple type (-1 for none)
@@ -6251,7 +6272,7 @@ $fn: parse_primary(ptr cx) -> void {
             $if (name_is(np, nl, "true")) { tv <- 1; }
             lex_next(cx); p_const(cx, T_BOOL, tv); $ret;
         }
-        $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && (name_is(np, nl, "fn_addr") || name_is(np, nl, "call_ptr") || name_is(np, nl, "addr_of"))) {
+        $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && (name_is(np, nl, "fn_addr") || name_is(np, nl, "call_ptr") || name_is(np, nl, "call_ptr_double") || name_is(np, nl, "addr_of"))) {
             $var: ptr snp <- tok_ptr(cx);
             $var: int64 snl <- tok_len(cx);
             $var: ptr ssv <- arena_alloc(cx, LEX_SAVE_BYTES);
@@ -9552,10 +9573,39 @@ $fn: closure_object(ptr cx, int64 fi, ptr caps, int64 ncaps, int64 byref, int64 
     }
     $ret obj;
 }
+# a system call: it always carries six integer arguments (the unused ones zero), so that a number has one signature in the core form however it is
+# spelled; Linux ignores the registers a call does not use
+$fn: sys_emit(ptr cx, ptr regs, int64 n, int64 sysno, int64 rt) -> int64 {
+    $var: ptr vals <- arena_alloc(cx, 48);
+    $var: int64 k <- 0;
+    $while (k < 6) {
+        $var: int64 v <- 0;
+        $if (k < n) {
+            v <- rd(regs, k * 8);
+            $var: int64 vt <- vir_temp_type(cx, v);
+            $if (vt != T_I64) { v <- vir_def(cx, VO_CAST | (T_I64 <&s 8), T_I64, v, 0, vt); }
+        } $else { v <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0); }
+        wr(vals, k * 8, v);
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < 6) { vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, rd(vals, k * 8), 0, k); k <- k + 1; }
+    $ret vir_def(cx, VO_SYSCALL | (T_I64 <&s 8), rt, 0, 6, sysno);
+}
+# anonymous memory: mmap(address, length, protection, flags, no file)
+$fn: sys_map(ptr cx, int64 addr, int64 len, int64 prot, int64 flags) -> int64 {
+    $var: ptr regs <- arena_alloc(cx, 48);
+    wr(regs, 0, addr); wr(regs, 8, len); wr(regs, 16, prot);
+    wr(regs, 24, vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, flags));
+    wr(regs, 32, vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0 - 1));
+    wr(regs, 40, vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0));
+    $ret sys_emit(cx, regs, 6, 9, T_I64);
+}
 $fn: map_pages(ptr cx, int64 bytes) -> int64 {
     $var: int64 len <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, bytes);
-    vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, len, 0, 0);
-    $var: int64 mm <- vir_def(cx, VO_SYSCALL | (T_I64 <&s 8), T_I64, 0, 1, 9);
+    $var: int64 zero <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0);
+    $var: int64 rw <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 3);
+    $var: int64 mm <- sys_map(cx, zero, len, rw, 34);
     $ret vir_def(cx, VO_CAST | (T_PTR <&s 8), T_PTR, mm, 0, T_I64);
 }
 

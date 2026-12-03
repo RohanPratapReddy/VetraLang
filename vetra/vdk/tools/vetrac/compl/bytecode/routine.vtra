@@ -327,8 +327,7 @@ $fn: stmt_async(ptr cx) -> void {
     end_stmt(cx);
 }
 $fn: sys_sched_yield(ptr cx) -> int64 {
-    vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0), 0, 0);
-    $ret vir_def(cx, VO_SYSCALL | (T_I64 <&s 8), T_I64, 0, 1, 24);
+    $ret sys_emit(cx, arena_alloc(cx, 8), 0, 24, T_I64);
 }
 # __task_cell__() the address of the scheduler's word; __sys_nanosleep__(timespec); __sys_clock_ns__(timespec) reads the monotonic clock; __sched_yield__()
 $fn: task_intrinsic(ptr cx, int64 kind, int64 at) -> void {
@@ -357,17 +356,14 @@ $fn: task_intrinsic(ptr cx, int64 kind, int64 at) -> void {
         $ret;
     }
     $if (cur_level(cx) == 2) { diag_emit(cx, E_PRIV_SYSCALL, at, 0); p_err(cx); $ret; }
-    $var: int64 clock <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 1);
+    $var: ptr sregs <- arena_alloc(cx, 16);
     $if (kind == 1401) {
-        $var: int64 zero <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0);
-        vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, rd(regs, 0), 0, 0);
-        vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, zero, 0, 1);
-        p_set(cx, 1, T_I64, vir_def(cx, VO_SYSCALL | (T_I64 <&s 8), T_I64, 0, 2, 35));
+        wr(sregs, 0, rd(regs, 0)); wr(sregs, 8, vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 0));
+        p_set(cx, 1, T_I64, sys_emit(cx, sregs, 2, 35, T_I64));
         $ret;
     }
-    vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, clock, 0, 0);
-    vir_emit(cx, VO_ARG | (T_I64 <&s 8), 0, rd(regs, 0), 0, 1);
-    p_set(cx, 1, T_I64, vir_def(cx, VO_SYSCALL | (T_I64 <&s 8), T_I64, 0, 2, 228));
+    wr(sregs, 0, vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, 1)); wr(sregs, 8, rd(regs, 0));
+    p_set(cx, 1, T_I64, sys_emit(cx, sregs, 2, 228, T_I64));
 }
 
 # the parameters of an "$async" function become variables of its body at the start, so that closures and spawned expressions inside the body see them
