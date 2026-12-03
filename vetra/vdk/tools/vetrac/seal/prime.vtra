@@ -1,0 +1,120 @@
+$lang: 6;
+# prime.vtra : the prime nearest to a 256 bit number, for the installation key recipe.
+# Numbers are four little endian 64 bit limbs. The test is trial division followed by strong probable prime rounds to fixed small prime bases.
+$import: ../../../vre/vlib/stdlib/crypto/primitives/number;
+
+$const: uint64 SEAL_PRIME_LIMBS <- 4;
+$const: uint64 SEAL_PRIME_TRIAL_BOUND <- 2000;
+$const: uint64 SEAL_PRIME_ROUNDS <- 40;
+$const: uint64 SEAL_PRIME_REACH <- 100000;
+$const: int64 SEAL_PRIME_OK <- 0;
+$const: int64 SEAL_PRIME_EXHAUSTED <- 1;
+
+$fn:"seal_prime_small"(uint64 n) -> bool {
+    $var: uint64 d <- 3;
+    $if (n < 2) { $ret false; }
+    $if (n == 2) { $ret true; }
+    $if ((n & 1) == 0) { $ret false; }
+    $while (d * d <= n) {
+        $if (n % d == 0) { $ret false; }
+        d += 2;
+    }
+    $ret true;
+}
+
+$fn:"seal_prime_fits_word"(&[uint64] n) -> bool { $ret n[1] == 0 && n[2] == 0 && n[3] == 0; }
+
+# the remainder of n by one word
+$fn:"seal_prime_remainder"(&[uint64] n, uint64 d) -> uint64 {
+    $var: Arr[uint64:4] q;
+    $var: Arr[uint64:1] divisor;
+    $var: Arr[uint64:1] rest;
+    divisor[0] <- d;
+    $var: int64 st <- bn_div_rem_vartime(q[0:4], rest[0:1], n, divisor[0:1]);
+    $if (st != 0) { $ret 0; }
+    $ret rest[0];
+}
+
+# out <- n - small (borrow) or n + small (carry)
+$fn:"seal_prime_shift"(&[uint64] out, &[uint64] n, uint64 small, bool down) -> uint64 {
+    $var: Arr[uint64:4] step;
+    bn_set_u64(step[0:4], small);
+    $if (down) { $ret bn_sbb(out, n, step[0:4]); }
+    $ret bn_adc(out, n, step[0:4]);
+}
+
+# one strong probable prime round: n - 1 = odd * 2^twos
+$fn:"seal_prime_round"(&[uint64] n, &[uint64] minus_one, &[uint64] odd, uint64 twos, uint64 base) -> bool {
+    $var: Arr[uint64:4] b;
+    $var: Arr[uint64:4] x;
+    $var: Arr[uint64:4] one;
+    $var: uint64 i <- 1;
+    bn_set_u64(b[0:4], base);
+    bn_set_u64(one[0:4], 1);
+    bn_mod_pow(x[0:4], b[0:4], odd, n);
+    $if (bn_cmp_vartime(x[0:4], one[0:4]) == 0) { $ret true; }
+    $if (bn_cmp_vartime(x[0:4], minus_one) == 0) { $ret true; }
+    $while (i < twos) {
+        bn_mod_mul(x[0:4], x[0:4], x[0:4], n);
+        $if (bn_cmp_vartime(x[0:4], minus_one) == 0) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"seal_prime_test"(&[uint64] n) -> bool {
+    $var: Arr[uint64:4] minus_one;
+    $var: Arr[uint64:4] odd;
+    $var: uint64 d <- 3;
+    $var: uint64 twos <- 0;
+    $var: uint64 rounds <- 0;
+    $var: uint64 base <- 2;
+    $var: uint64 i <- 0;
+    $if (seal_prime_fits_word(n) && n[0] < SEAL_PRIME_TRIAL_BOUND * SEAL_PRIME_TRIAL_BOUND) { $ret seal_prime_small(n[0]); }
+    $if ((n[0] & 1) == 0) { $ret false; }
+    $while (d < SEAL_PRIME_TRIAL_BOUND) {
+        $if (seal_prime_small(d) && seal_prime_remainder(n, d) == 0) { $ret false; }
+        d += 2;
+    }
+    $var: uint64 borrow <- seal_prime_shift(minus_one[0:4], n, 1, true);
+    $if (borrow != 0) { $ret false; }
+    bn_copy(odd[0:4], minus_one[0:4]);
+    $while ((odd[0] & 1) == 0) {
+        i <- 0;
+        $while (i < 3) {
+            odd[i] <- (odd[i] >&s 1) | (odd[i + 1] <&s 63);
+            i += 1;
+        }
+        odd[3] <- odd[3] >&s 1;
+        twos += 1;
+    }
+    $while (rounds < SEAL_PRIME_ROUNDS) {
+        $if (seal_prime_small(base)) {
+            $if (!seal_prime_round(n, minus_one[0:4], odd[0:4], twos, base)) { $ret false; }
+            rounds += 1;
+        }
+        base += 1;
+    }
+    $ret true;
+}
+
+# out <- the prime closest to n; of two equally close ones the smaller
+$fn:"seal_prime_nearest"(&[uint64] out, &[uint64] n) -> int64 {
+    $var: Arr[uint64:4] candidate;
+    $var: uint64 distance <- 0;
+    $var: uint64 over <- 0;
+    $while (distance <= SEAL_PRIME_REACH) {
+        over <- seal_prime_shift(candidate[0:4], n, distance, true);
+        $if (over == 0 && seal_prime_test(candidate[0:4])) {
+            bn_copy(out, candidate[0:4]);
+            $ret SEAL_PRIME_OK;
+        }
+        over <- seal_prime_shift(candidate[0:4], n, distance, false);
+        $if (over == 0 && seal_prime_test(candidate[0:4])) {
+            bn_copy(out, candidate[0:4]);
+            $ret SEAL_PRIME_OK;
+        }
+        distance += 1;
+    }
+    $ret SEAL_PRIME_EXHAUSTED;
+}

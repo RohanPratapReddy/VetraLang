@@ -134,6 +134,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Not checked yet: virtual machine, executor, interpreter, debugger, most libraries, naming and network clients, kernels, sealing and curve tools, seed, translation front ends, most engines, lookups, virtualization, most back ends; no fuzzing.
 
 ## For the owner
+- Installation key (`release-key.yml`, key made at install time, owner choice 2026-12-03): `vdk/tools/vetrac/seal` has the nearest primes and the seed recipe. Blocked on permission: narrow the `primitives` import in `stdlib/crypto/advanced_schemes/lattice_sign/{arith,dsa}.vtra` (denied). Also found: `bn_adc` in `primitives/number/bignum.vtra` traps on carry in the development profile. Workflows not written yet.
 - Tests: clean up `tests/` and commit the Vetra tests (only 6 of 553 `.vtra` files are tracked; tracked Python and shell files fail the `testing.yml` folder check)? (no agent can settle these)
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
 - Mathematics: self test case 10, 4,726 placeholder rows, workbook Rules rows 7 and 14 and Expressions row 30007.

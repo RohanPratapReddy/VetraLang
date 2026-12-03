@@ -1,0 +1,215 @@
+$lang: 6;
+# recipe.vtra : what goes into an installation key and how its 32 byte seed is made.
+#   record  public text: download index, date and time with their parts, time zone, version, a SHA-512 line per installed binary, host facts
+#   digest  SHA-512(record || 64 secret random bytes)
+#   first   the prime nearest the low 256 bits of the digest;  second  the prime nearest the high 256 bits
+#   seed    first 32 bytes of SHA-512(label || digest || first || second || random)
+# Only the record may be published. The digest, the two primes, the random bytes and the seed give the private key away and are wiped.
+# The secrecy of the key rests on the random bytes: everything in the record can be known to others.
+$import: ../../../vre/vlib/stdlib/crypto/primitives/hash;
+$import: ../../../vre/vlib/stdlib/crypto/primitives/number;
+$import: ../../../vre/vlib/stdlib/crypto/core/secret;
+$import: ./prime;
+
+$const: uint64 SEAL_RECORD_CEILING <- 8192;
+$const: uint64 SEAL_RANDOM_BYTES <- 64;
+$const: uint64 SEAL_SEED_BYTES <- 32;
+$const: uint64 SEAL_INDEX_BYTES <- 16;
+$const: int64 SEAL_RECIPE_OK <- 0;
+$const: int64 SEAL_RECIPE_FULL <- 1;
+$const: int64 SEAL_RECIPE_INPUT <- 2;
+$const: int64 SEAL_RECIPE_HASH <- 3;
+$const: int64 SEAL_RECIPE_PRIME <- 4;
+
+# a record being written into a caller's buffer; full is sticky
+$struct:SealRecord { uint64 used; bool full; }
+
+$fn:"seal_record_byte"(&SealRecord r, &[uint8] out, uint8 b) {
+    $if (r.used >= out.len()) {
+        r.full <- true;
+        $ret;
+    }
+    out[r.used] <- b;
+    r.used <- r.used + 1;
+    $ret;
+}
+
+$fn:"seal_record_text"(&SealRecord r, &[uint8] out, str text) {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) {
+        seal_record_byte(r, out, text.byte_at(i) as uint8);
+        i += 1;
+    }
+    $ret;
+}
+
+# a caller supplied value: printable, so that it cannot start a line of its own
+$fn:"seal_record_value"(&SealRecord r, &[uint8] out, str text) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) {
+        $if (text.byte_at(i) < 32 || text.byte_at(i) > 126) { $ret false; }
+        i += 1;
+    }
+    seal_record_text(r, out, text);
+    $ret true;
+}
+
+# an unsigned decimal of at least width digits
+$fn:"seal_record_number"(&SealRecord r, &[uint8] out, uint64 value, uint64 width) {
+    $var: Arr[uint8:24] digits;
+    $var: uint64 v <- value;
+    $var: uint64 n <- 0;
+    $loop {
+        digits[n] <- (48 + v % 10) as uint8;
+        v <- v / 10;
+        n += 1;
+        $if (v == 0 && n >= width) { $break; }
+    }
+    $while (n > 0) {
+        n -= 1;
+        seal_record_byte(r, out, digits[n]);
+    }
+    $ret;
+}
+
+$fn:"seal_hex_digit"(uint64 v) -> uint8 {
+    $if (v < 10) { $ret (48 + v) as uint8; }
+    $ret (87 + v) as uint8;
+}
+
+$fn:"seal_record_hex"(&SealRecord r, &[uint8] out, &[uint8] bytes) {
+    $var: uint64 i <- 0;
+    $while (i < bytes.len()) {
+        seal_record_byte(r, out, seal_hex_digit((bytes[i] as uint64) >&s 4));
+        seal_record_byte(r, out, seal_hex_digit((bytes[i] as uint64) & 15));
+        i += 1;
+    }
+    $ret;
+}
+
+# every field of one instant: epoch nanoseconds seen at an offset of minutes east of Greenwich (given as sign and size)
+$fn:"seal_record_time"(&SealRecord r, &[uint8] out, uint64 epoch_ns, bool west, uint64 offset_minutes, bool summer, str zone) -> int64 {
+    $var: uint64 seconds <- epoch_ns / 1000000000;
+    $var: uint64 nanos <- epoch_ns % 1000000000;
+    $var: uint64 shift <- offset_minutes * 60;
+    $if (offset_minutes > 1080) { $ret SEAL_RECIPE_INPUT; }
+    $if (west) {
+        $if (shift > seconds) { $ret SEAL_RECIPE_INPUT; }
+        seconds <- seconds - shift;
+    } $else {
+        seconds <- seconds + shift;
+    }
+    $var: uint64 days <- seconds / 86400;
+    $var: uint64 rest <- seconds % 86400;
+    # civil date from a day count, years starting on the first of March
+    $var: uint64 z <- days + 719468;
+    $var: uint64 era <- z / 146097;
+    $var: uint64 doe <- z - era * 146097;
+    $var: uint64 yoe <- (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    $var: uint64 year <- yoe + era * 400;
+    $var: uint64 doy <- doe - (365 * yoe + yoe / 4 - yoe / 100);
+    $var: uint64 mp <- (5 * doy + 2) / 153;
+    $var: uint64 day <- doy - (153 * mp + 2) / 5 + 1;
+    $var: uint64 month <- mp + 3;
+    $var: uint64 yearday <- 0;
+    $if (mp >= 10) { month <- mp - 9; year <- year + 1; }
+    $var: uint64 leap <- 0;
+    $if ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0) { leap <- 1; }
+    $if (mp >= 10) { yearday <- doy - 305; } $else { yearday <- doy + 60 + leap; }
+
+    seal_record_text(r, out, "date=");
+    seal_record_number(r, out, month, 2);
+    seal_record_text(r, out, ":");
+    seal_record_number(r, out, day, 2);
+    seal_record_text(r, out, ":");
+    seal_record_number(r, out, year, 4);
+    seal_record_text(r, out, "\ntime=");
+    seal_record_number(r, out, rest / 3600, 2);
+    seal_record_text(r, out, ":");
+    seal_record_number(r, out, (rest % 3600) / 60, 2);
+    seal_record_text(r, out, ":");
+    seal_record_number(r, out, rest % 60, 2);
+    seal_record_text(r, out, "\nsubsecond=");
+    seal_record_number(r, out, nanos / 1000000, 3);
+    seal_record_text(r, out, ":");
+    seal_record_number(r, out, (nanos / 1000) % 1000, 3);
+    seal_record_text(r, out, ":");
+    seal_record_number(r, out, nanos % 1000, 3);
+    seal_record_text(r, out, "\nzone=");
+    $if (!seal_record_value(r, out, zone)) { $ret SEAL_RECIPE_INPUT; }
+    seal_record_text(r, out, "\noffset=");
+    $if (west) { seal_record_text(r, out, "-"); } $else { seal_record_text(r, out, "+"); }
+    seal_record_number(r, out, offset_minutes / 60, 2);
+    seal_record_text(r, out, ":");
+    seal_record_number(r, out, offset_minutes % 60, 2);
+    seal_record_text(r, out, "\nsummer_time=");
+    $if (summer) { seal_record_text(r, out, "1"); } $else { seal_record_text(r, out, "0"); }
+    # Sunday is 0; the first of January 1970 was a Thursday
+    seal_record_text(r, out, "\nweekday=");
+    seal_record_number(r, out, (days + 4) % 7, 1);
+    seal_record_text(r, out, "\nyearday=");
+    seal_record_number(r, out, yearday, 3);
+    seal_record_text(r, out, "\nepoch_ns=");
+    seal_record_number(r, out, epoch_ns, 1);
+    seal_record_text(r, out, "\n");
+    $if (r.full) { $ret SEAL_RECIPE_FULL; }
+    $ret SEAL_RECIPE_OK;
+}
+
+# the prime nearest one 256 bit half of the digest (read big endian), written big endian
+$fn:"seal_recipe_prime"(&[uint8] half, &[uint8] out) -> int64 {
+    $var: Arr[uint64:4] n;
+    $var: Arr[uint64:4] p;
+    $var: int64 st <- bn_from_be(n[0:4], half);
+    $if (st != 0) { $ret SEAL_RECIPE_INPUT; }
+    st <- seal_prime_nearest(p[0:4], n[0:4]);
+    $if (st != 0) { $ret SEAL_RECIPE_PRIME; }
+    bn_to_be(out, p[0:4]);
+    secure_zero_u64(n[0:4]);
+    secure_zero_u64(p[0:4]);
+    $ret SEAL_RECIPE_OK;
+}
+
+# first and second (32 bytes each) and the seed (32 bytes) from a record and SEAL_RANDOM_BYTES secret random bytes
+$fn:"seal_recipe_seed"(&[uint8] record, &[uint8] random, &[uint8] first, &[uint8] second, &[uint8] seed) -> int64 {
+    $var: Arr[uint8:8320] material;
+    $var: Arr[uint8:64] digest;
+    $var: Arr[uint8:64] last;
+    $var: Arr[uint8:256] mix;
+    $var: SealRecord m;
+    $var: uint64 i <- 0;
+    $var: int64 st <- SEAL_RECIPE_OK;
+    $if (record.len() == 0 || record.len() > SEAL_RECORD_CEILING || random.len() != SEAL_RANDOM_BYTES) { $ret SEAL_RECIPE_INPUT; }
+    $if (first.len() != 32 || second.len() != 32 || seed.len() != SEAL_SEED_BYTES) { $ret SEAL_RECIPE_INPUT; }
+    m.used <- 0;
+    m.full <- false;
+    $while (i < record.len()) { seal_record_byte(&m, material[0:8320], record[i]); i += 1; }
+    i <- 0;
+    $while (i < random.len()) { seal_record_byte(&m, material[0:8320], random[i]); i += 1; }
+    $if (hash_oneshot(HashAlg::Sha512, material[0:m.used], digest[0:64]) != 0) { st <- SEAL_RECIPE_HASH; }
+    $if (st == SEAL_RECIPE_OK) { st <- seal_recipe_prime(digest[32:64], first); }
+    $if (st == SEAL_RECIPE_OK) { st <- seal_recipe_prime(digest[0:32], second); }
+    $if (st == SEAL_RECIPE_OK) {
+        m.used <- 0;
+        seal_record_text(&m, mix[0:256], "vetra installation key seed\n");
+        i <- 0;
+        $while (i < 64) { seal_record_byte(&m, mix[0:256], digest[i]); i += 1; }
+        i <- 0;
+        $while (i < 32) { seal_record_byte(&m, mix[0:256], first[i]); i += 1; }
+        i <- 0;
+        $while (i < 32) { seal_record_byte(&m, mix[0:256], second[i]); i += 1; }
+        i <- 0;
+        $while (i < 64) { seal_record_byte(&m, mix[0:256], random[i]); i += 1; }
+        $if (hash_oneshot(HashAlg::Sha512, mix[0:m.used], last[0:64]) != 0) { st <- SEAL_RECIPE_HASH; }
+    }
+    i <- 0;
+    $while (i < SEAL_SEED_BYTES) {
+        $if (st == SEAL_RECIPE_OK) { seed[i] <- last[i]; } $else { seed[i] <- 0; }
+        i += 1;
+    }
+    secure_zero_u8(material[0:8320]);
+    secure_zero_u8(digest[0:64]);
+    secure_zero_u8(last[0:64]);
+    secure_zero_u8(mix[0:256]);
+    $ret st;
+}
