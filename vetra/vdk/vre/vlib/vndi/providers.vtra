@@ -80,8 +80,6 @@ $fn: vndi_describe(uint32 number) -> provider_descriptor {
         d.features.atomic_modify <- true;
         d.features.atomic_rename <- true;
         d.features.authoritative <- true;
-        d.features.watch <- true;
-        d.features.watch_absent <- true;
     } $else $if (number == vndi_provider_dns) {
         d.provider_name <- "dns";
         d.syntax <- dns_syntax();
@@ -92,14 +90,8 @@ $fn: vndi_describe(uint32 number) -> provider_descriptor {
         d.provider_name <- "ldap";
         $if (number == vndi_provider_ldaps) { d.provider_name <- "ldaps"; }
         d.syntax <- distinguished_syntax();
-        d.features.bind <- true;
-        d.features.subcontexts <- true;
-        d.features.rename <- true;
         d.features.attributes <- true;
         d.features.search <- true;
-        d.features.atomic_modify <- true;
-        d.features.controls <- true;
-        d.features.extended <- true;
         d.enumeration <- enumeration_promise::server_defined;
     } $else $if (number == vndi_provider_registry) {
         d.provider_name <- "registry";
@@ -2316,4 +2308,157 @@ $async $fn: vndi_ldap_search(&ldap_connection c, &composite_name base, &search_r
     $var: uint32 size <- request.controls.page.size;
     $if (size == 0) { size <- 256; }
     $ret $await vndi_ldap_page(c, base, request.controls.scope as uint64, &encoded, &wanted, size, after, budget);
+}
+
+# ----------------------------------------------------------------------------
+# service registry, the host's name table (document eleven, section three): zones, ownership, leases and limits. The
+# local socket transport with peer identity does not exist, so the registry url scheme still refuses to connect; a
+# host daemon supplies the owner identity from its channel, never from the request.
+# ----------------------------------------------------------------------------
+
+$const: uint64 vndi_registry_bindings <- 10000;
+$const: uint64 vndi_registry_bindings_per_program <- 1000;
+$const: uint64 vndi_registry_lease_default_ns <- 30000000000;
+$const: uint64 vndi_registry_lease_least_ns <- 5000000000;
+$const: uint64 vndi_registry_lease_most_ns <- 3600000000000;
+
+$struct: registry_row { composite_name name; str owner; record_value record; signed_envelope envelope; uint64 expires_ns; uint64 lease_ns; binding_version version; }
+$struct: registry_table { $list[registry_row] rows; $list[composite_name] expired; uint64 generation; }
+$struct: registry_caller { str program_identity; naming_privilege level; }
+
+# expiry removes the binding and remembers it so that the host can report the removal and the owner can be told
+$fn: vndi_registry_expire(&mut registry_table t, uint64 now_ns) -> uint64 {
+    $var: $list[registry_row] kept;
+    $var: uint64 gone <- 0;
+    $var: uint64 i <- 0;
+    $while (i < t.rows.len()) {
+        $if (t.rows[i].expires_ns <= now_ns) {
+            $if (t.expired.len() as uint64 >= vndi_registry_bindings) { $var: $list[composite_name] none; t.expired <- none; }
+            t.expired.push(t.rows[i].name.copy());
+            gone <- gone + 1;
+        } $else { kept.push(t.rows[i]); }
+        i <- i + 1;
+    }
+    t.rows <- kept;
+    $ret gone;
+}
+
+$fn: vndi_registry_find(&registry_table t, &composite_name name) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < t.rows.len()) { $if (t.rows[i].name.equals(name)) { $ret Some(i); } i <- i + 1; }
+    $ret None;
+}
+
+$fn: vndi_registry_lease(uint64 wanted_ns) -> Result[uint64, naming_fault] {
+    $if (wanted_ns == 0) { $ret Ok(vndi_registry_lease_default_ns); }
+    $if (wanted_ns < vndi_registry_lease_least_ns || wanted_ns > vndi_registry_lease_most_ns) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+    $ret Ok(wanted_ns);
+}
+
+# every binding is a signed record; readers verify the signature themselves
+$fn: vndi_registry_bind(&mut registry_table t, &registry_caller who, &composite_name name, &record_value record, &signed_envelope envelope, uint64 lease_ns, uint64 now_ns) -> Result[binding_version, naming_fault] {
+    $drop vndi_registry_expire(t, now_ns);
+    $if (!vndi_zone_may_write(who.level, who.program_identity, name)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_PERMISSION_DENIED)); }
+    $if (record.encoded.len() > vndi_limit_record_bytes) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
+    $if (envelope.statement.len() == 0 || envelope.signature.len() == 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_INTEGRITY_REQUIRED)); }
+    $if (vndi_registry_find(t, name).is_some()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ALREADY_BOUND)); }
+    $var: uint64 mine <- 0;
+    $var: uint64 i <- 0;
+    $while (i < t.rows.len()) { $if (t.rows[i].owner == who.program_identity) { mine <- mine + 1; } i <- i + 1; }
+    $if (t.rows.len() as uint64 >= vndi_registry_bindings || mine >= vndi_registry_bindings_per_program) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED)); }
+    $var: registry_row r;
+    r.name <- name.copy();
+    r.owner <- who.program_identity;
+    r.record <- vndi_record_copy(record);
+    r.envelope <- *envelope;
+    r.lease_ns <- vndi_registry_lease(lease_ns)?;
+    r.expires_ns <- now_ns + r.lease_ns;
+    t.generation <- t.generation + 1;
+    r.version.generation <- t.generation;
+    r.version.incarnation <- t.generation;
+    t.rows.push(r);
+    $ret Ok(r.version);
+}
+
+# only the owner or an administrator changes a binding
+$fn: vndi_registry_owned(&mut registry_table t, &registry_caller who, &composite_name name, uint64 now_ns) -> Result[uint64, naming_fault] {
+    $drop vndi_registry_expire(t, now_ns);
+    $match (vndi_registry_find(t, name)) {
+        Some(i) => {
+            $if (t.rows[i].owner != who.program_identity && who.level != naming_privilege::administrator_level) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_PERMISSION_DENIED)); }
+            $ret Ok(i);
+        }
+        None => {
+            $var: uint64 k <- 0;
+            $while (k < t.expired.len()) { $if (t.expired[k].equals(name)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_LEASE_EXPIRED)); } k <- k + 1; }
+            $ret Err(vndi_fail(vndi_error::ERR_VNDI_NAME_NOT_FOUND));
+        }
+    }
+}
+
+$fn: vndi_registry_renew(&mut registry_table t, &registry_caller who, &composite_name name, uint64 now_ns) -> Result[bool, naming_fault] {
+    $var: uint64 i <- vndi_registry_owned(t, who, name, now_ns)?;
+    t.rows[i].expires_ns <- now_ns + t.rows[i].lease_ns;
+    $ret Ok(true);
+}
+
+$fn: vndi_registry_unbind(&mut registry_table t, &registry_caller who, &composite_name name, uint64 now_ns) -> Result[bool, naming_fault] {
+    $var: uint64 at <- vndi_registry_owned(t, who, name, now_ns)?;
+    $var: $list[registry_row] kept;
+    $var: uint64 i <- 0;
+    $while (i < t.rows.len()) { $if (i != at) { kept.push(t.rows[i]); } i <- i + 1; }
+    t.rows <- kept;
+    $ret Ok(true);
+}
+
+$fn: vndi_registry_lookup(&mut registry_table t, &composite_name name, uint64 now_ns) -> Result[provider_entry, naming_fault] {
+    $drop vndi_registry_expire(t, now_ns);
+    $match (vndi_registry_find(t, name)) {
+        Some(i) => {
+            $var: provider_entry e;
+            e.name <- name.copy();
+            e.value <- vndi_value_of_record(&t.rows[i].record);
+            e.envelope <- t.rows[i].envelope;
+            e.version <- t.rows[i].version;
+            e.ttl_ns <- t.rows[i].expires_ns - now_ns;
+            $ret Ok(e);
+        }
+        None => { $ret Err(vndi_fail(vndi_error::ERR_VNDI_NAME_NOT_FOUND)); }
+    }
+}
+
+# ----------------------------------------------------------------------------
+# brokered providers: the install time manifest (rules PM1 to PM4). A manifest is a container of tag, identifier,
+# socket path, peer image digest, signer and expiry, followed by that signer's signature. Peer identity of a local
+# channel cannot be established here, so an accepted manifest still opens nothing.
+# ----------------------------------------------------------------------------
+
+$struct: provider_manifest { str manifest_id; str socket_path; $list[uint8] image_digest; str signer_id; uint64 expires_at; }
+
+$fn: vndi_manifest_accept(&naming_policy policy, &$list[uint8] content, uint64 now_seconds) -> Result[provider_manifest, naming_fault] {
+    $var: naming_fault refused <- vndi_fail(vndi_error::ERR_VNDI_PROVIDER_UNTRUSTED);
+    $if (content.len() <= 64 || content.len() > 4096) { $ret Err(refused); }
+    $var: $list[uint8] body <- vndi_bytes_slice(content, 0, content.len() - 64);
+    $var: $list[uint8] signature <- vndi_bytes_slice(content, content.len() - 64, 64);
+    $var: pack_reader outer <- vndi_pack_open(&body);
+    $var: pack_reader b <- outer.group()?;
+    outer.require_finished()?;
+    $var: str tag <- b.text(64)?;
+    $if (tag != "vndi_provider_manifest") { $ret Err(refused); }
+    $var: provider_manifest m;
+    m.manifest_id <- b.text(64)?;
+    m.socket_path <- b.text(108)?;
+    m.image_digest <- b.blob(64)?;
+    m.signer_id <- b.text(64)?;
+    m.expires_at <- b.number()?;
+    b.require_finished()?;
+    $if (m.expires_at <= now_seconds || m.image_digest.len() != 64) { $ret Err(refused); }
+    $var: uint64 i <- 0;
+    $while (i < policy.provider_signers.len()) {
+        $if (policy.provider_signers[i].signer_id == m.signer_id && policy.provider_signers[i].public_key.len() == 32) {
+            $if (vndi_signature_verifies(&policy.provider_signers[i].public_key, &body, &signature)) { $ret Ok(m); }
+        }
+        i <- i + 1;
+    }
+    $ret Err(refused);
 }

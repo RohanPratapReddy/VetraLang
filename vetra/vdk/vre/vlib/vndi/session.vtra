@@ -288,7 +288,10 @@ $impl: naming_config {
     # reading the layers of the virtual machine needs a runtime facility that does not exist yet
     $fn: from_runtime() -> Result[naming_config, naming_fault] { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
     # a closed key catalog; an unknown key refuses the whole file
-    $fn: from_text(str source) -> Result[naming_config, naming_fault] { $ret vndi_config_read(source, &naming_config::empty()); }
+    $fn: from_text(str source) -> Result[naming_config, naming_fault] {
+        $var: naming_config base <- naming_config::empty();
+        $ret vndi_config_read(source, &base);
+    }
     # a higher layer: it may not add mounts, and every ceiling only moves towards the stricter value
     $mtd: layered(str source) -> Result[naming_config, naming_fault] {
         $var: naming_config next <- vndi_config_read(source, $cslf)?;
@@ -2429,4 +2432,324 @@ $fn: vndi_discover_endpoints(&naming_session s, naming_scheme kind, &attribute_s
         None => { }
     }
     $ret Ok(out);
+}
+
+# ----------------------------------------------------------------------------
+# command line surface (document fifteen) as a function from words to lines and an exit code, for the tool image to
+# call with the grant that policy gives it. Text output only. No command takes a password or a token.
+# ----------------------------------------------------------------------------
+
+$struct: command_result { uint8 exit_code; $list[str] lines; }
+$struct: command_line { $list[str] positional; $list[str] flags; $list[str] values; }
+
+$fn: vndi_flag_takes_value(str flag) -> bool {
+    $ret flag == "--filter" || flag == "--arg" || flag == "--scope" || flag == "--limit" || flag == "--attr" || flag == "--expect" || flag == "--add" || flag == "--replace" || flag == "--remove" || flag == "--deadline" || flag == "--consistency" || flag == "--kind" || flag == "--under" || flag == "--page";
+}
+
+$fn: vndi_flag_alone(str flag) -> bool { $ret flag == "--link" || flag == "--bindings" || flag == "--dry-run" || flag == "--yes" || flag == "--any"; }
+
+$fn: vndi_command_parse(&$list[str] words) -> Option[command_line] {
+    $if (words.len() > 256) { $ret None; }
+    $var: command_line c;
+    $var: uint64 i <- 0;
+    $while (i < words.len()) {
+        $var: str w <- words[i];
+        $if (w.len() > 4096) { $ret None; }
+        $if (w.starts_with("--")) {
+            $if (vndi_flag_alone(w)) { c.flags.push(w); c.values.push(""); }
+            $else $if (vndi_flag_takes_value(w) && i + 1 < words.len()) { i <- i + 1; c.flags.push(w); c.values.push(words[i]); }
+            $else { $ret None; }
+        } $else { c.positional.push(w); }
+        i <- i + 1;
+    }
+    $if (c.positional.len() == 0) { $ret None; }
+    $ret Some(c);
+}
+
+$fn: vndi_flag(&command_line c, str flag) -> Option[str] {
+    $var: uint64 i <- 0;
+    $while (i < c.flags.len()) { $if (c.flags[i] == flag) { $ret Some(c.values[i]); } i <- i + 1; }
+    $ret None;
+}
+
+$fn: vndi_usage() -> command_result {
+    $var: command_result r;
+    r.exit_code <- 2;
+    r.lines.push("ERR_CLI_BAD_FLAG");
+    $ret r;
+}
+
+$fn: vndi_failed(&naming_fault f) -> command_result {
+    $var: command_result r;
+    r.exit_code <- vndi_exit_code(f.code);
+    r.lines.push("fault " + (f.code as uint64 as str));
+    $ret r;
+}
+
+$fn: vndi_digest_line(&$list[uint8] bytes) -> str { $var: $list[uint8] d <- vndi_digest(bytes); $ret vndi_hex(&d); }
+
+$fn: vndi_describe_binding(&lookup_result b) -> str {
+    $if (b.kind == value_kind::context_kind) { $ret "context"; }
+    $if (b.kind == value_kind::link_kind) { $ret "link " + b.link.to_log_text(); }
+    $ret "record schema " + (b.record.schema_number as uint64 as str) + " version " + (b.record.schema_version as uint64 as str) + " bytes " + (b.record.encoded.len() as str) + " digest " + vndi_digest_line(&b.record.encoded);
+}
+
+$fn: vndi_attribute_lines(&attribute_set a, &mut $list[str] out) -> void {
+    $var: uint64 i <- 0;
+    $while (i < a.entries.len()) {
+        $var: uint64 k <- 0;
+        $while (k < a.entries[i].values.len()) {
+            out.push(vndi_escape_text(a.entries[i].id, 256) + ": " + vndi_escape_bytes(&a.entries[i].values[k], 1024));
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+}
+
+# modification flags in the order given
+$fn: vndi_command_changes(&command_line c) -> Result[$list[attribute_change], naming_fault] {
+    $var: $list[attribute_change] out;
+    $var: uint64 i <- 0;
+    $while (i < c.flags.len()) {
+        $var: str flag <- c.flags[i];
+        $if (flag == "--add" || flag == "--replace" || flag == "--remove") {
+            $var: str text <- c.values[i];
+            $var: attribute a;
+            $match (vndi_index_of(text, 61, 0)) {
+                Some(at) => {
+                    a.id <- vndi_sub(text, 0, at);
+                    $var: $list[uint8] v <- vndi_bytes_of(vndi_sub(text, at + 1, text.len()));
+                    a.also(&v)?;
+                }
+                None => { a.id <- text; }
+            }
+            $var: attribute_change change;
+            change.value <- a;
+            change.kind <- change_kind::add_change;
+            $if (flag == "--replace") { change.kind <- change_kind::replace_change; }
+            $if (flag == "--remove") { change.kind <- change_kind::remove_change; }
+            out.push(change);
+        }
+        i <- i + 1;
+    }
+    $ret Ok(out);
+}
+
+$fn: vndi_command_options(&command_line c) -> Option[operation_options] {
+    $var: operation_options opt;
+    $var: read_consistency level <- read_consistency::authoritative;
+    $match (vndi_flag(c, "--consistency")) {
+        Some(s) => {
+            $if (s == "cached") { level <- read_consistency::cached; }
+            $else $if (s == "revalidate") { level <- read_consistency::revalidate; }
+            $else $if (s != "authoritative") { $ret None; }
+        }
+        None => { }
+    }
+    opt.consistency <- Some(level);
+    $match (vndi_flag(c, "--deadline")) {
+        Some(s) => { $match (vndi_parse_duration_ns(s)) { Some(v) => { opt.deadline_ns <- Some(v); } None => { $ret None; } } }
+        None => { }
+    }
+    $ret Some(opt);
+}
+
+$fn: vndi_mount_lines(&session_state st) -> $list[str] {
+    $var: $list[str] out;
+    $var: uint64 i <- 0;
+    $while (i < st.mounts.len()) {
+        $var: str mode <- "read_only";
+        $if (st.mounts[i].entry.mode == mount_mode::read_write) { mode <- "read_write"; }
+        out.push(st.mounts[i].entry.prefix.to_log_text() + " " + vndi_scheme_text(st.mounts[i].entry.url.kind) + " " + vndi_escape_text(st.mounts[i].entry.url.authority_text(), 256) + " " + mode);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# explains a decision without contacting anything
+$fn: vndi_policy_check(&naming_session s, str action, &composite_name name) -> Result[str, naming_fault] {
+    $var: &mut session_state st <- vndi_state(s);
+    $var: naming_action a <- naming_action::lookup_action;
+    $if (action == "list") { a <- naming_action::list_action; }
+    $else $if (action == "search") { a <- naming_action::search_action; }
+    $else $if (action == "watch") { a <- naming_action::watch_action; }
+    $else $if (action == "bind") { a <- naming_action::bind_action; }
+    $else $if (action == "modify") { a <- naming_action::modify_action; }
+    $else $if (action == "read_secret") { a <- naming_action::read_secret_action; }
+    $else $if (action == "administer") { a <- naming_action::administer_action; }
+    $else $if (action != "lookup") { $ret Err(vndi_config_fault()); }
+    $var: resolved_name r <- vndi_resolve(st, name)?;
+    $if (r.synthetic) { $ret Ok("synthetic context"); }
+    $var: naming_target t <- vndi_target_of(st, r.mount, &r.provider_name);
+    $if ((a == naming_action::bind_action || a == naming_action::modify_action) && st.mounts[r.mount].entry.mode == mount_mode::read_only) { $ret Ok("deny: read only mount"); }
+    $if (s.grant.permits(a, &t)) { $ret Ok("allow"); }
+    $ret Ok("deny: grant");
+}
+
+$async $fn: vndi_command(&naming_session s, &$list[str] words) -> command_result {
+    $var: Option[command_line] parsed <- vndi_command_parse(words);
+    $if (parsed.is_none()) { $ret vndi_usage(); }
+    $var: command_line c <- parsed.unwrap();
+    $var: Option[operation_options] chosen <- vndi_command_options(&c);
+    $if (chosen.is_none()) { $ret vndi_usage(); }
+    $var: operation_options opt <- chosen.unwrap();
+    $var: Result[command_result, naming_fault] done <- $await vndi_command_run(s, &c, &opt);
+    $match (done) { Ok(r) => { $ret r; } Err(f) => { $ret vndi_failed(&f); } }
+}
+
+$fn: vndi_argument(&command_line c, uint64 index) -> Result[composite_name, naming_fault] {
+    $if (index >= c.positional.len()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_NAME_INVALID)); }
+    $ret composite_name::parse(c.positional[index]);
+}
+
+$async $fn: vndi_command_run(&naming_session s, &command_line c, &operation_options opt) -> Result[command_result, naming_fault] {
+    vndi_session_alive(s)?;
+    $var: &mut session_state st <- vndi_state(s);
+    $var: context root <- s.root();
+    $var: str verb <- c.positional[0];
+    $var: command_result out;
+    $var: str second <- "";
+    $if (c.positional.len() > 1) { second <- c.positional[1]; }
+    $if (verb == "mount" && second == "list") { out.lines <- vndi_mount_lines(st); $ret Ok(out); }
+    $if (verb == "provider" && second == "list") {
+        $var: uint64 i <- 0;
+        $while (i < st.mounts.len()) {
+            $var: provider_descriptor d <- vndi_describe(vndi_provider_number(st.mounts[i].entry.url.kind));
+            out.lines.push(d.provider_name);
+            i <- i + 1;
+        }
+        $ret Ok(out);
+    }
+    $if (verb == "policy" && second == "check") {
+        $if (c.positional.len() != 4) { $ret Ok(vndi_usage()); }
+        $var: composite_name n <- vndi_argument(c, 3)?;
+        out.lines.push(vndi_policy_check(s, c.positional[2], &n)?);
+        $ret Ok(out);
+    }
+    $if (verb == "quarantine" && second == "list") {
+        $var: composite_name whole <- composite_name::empty();
+        $var: naming_target t <- vndi_target(naming_scheme::memory_scheme, "", &whole);
+        s.grant.require(naming_action::administer_action, &t)?;
+        $var: uint64 i <- 0;
+        $while (i < st.quarantine.len()) { out.lines.push(vndi_hex(&st.quarantine[i].digest) + " " + vndi_escape_text(st.quarantine[i].full_name, 256)); i <- i + 1; }
+        $ret Ok(out);
+    }
+    $if (verb == "quarantine" && second == "release") {
+        $if (c.positional.len() != 4) { $ret Ok(vndi_usage()); }
+        $var: composite_name n <- vndi_argument(c, 2)?;
+        $var: Option[$list[uint8]] digest <- vndi_hex_decode(c.positional[3]);
+        $if (digest.is_none()) { $ret Ok(vndi_usage()); }
+        $var: $list[uint8] d <- digest.unwrap();
+        $if (!vndi_quarantine_release(s, &n, &d)?) { out.exit_code <- 1; }
+        $ret Ok(out);
+    }
+    $if (verb == "lookup") {
+        $var: composite_name n <- vndi_argument(c, 1)?;
+        $var: lookup_result found;
+        $if (vndi_flag(c, "--link").is_some()) { found <- $await vndi_lookup_link(&root, &n, opt)?; }
+        $else { found <- $await vndi_lookup(&root, &n, opt)?; }
+        out.lines.push(vndi_describe_binding(&found));
+        $ret Ok(out);
+    }
+    $if (verb == "list") {
+        $var: composite_name n <- vndi_argument(c, 1)?;
+        $var: page_request page;
+        $match (vndi_flag(c, "--limit")) { Some(v) => { $match (vndi_parse_u64(v, 4096)) { Some(x) => { page.size <- x as uint32; } None => { $ret Ok(vndi_usage()); } } } None => { } }
+        $var: binding_page got <- $await vndi_list_bindings(&root, &n, &page, opt)?;
+        $var: uint64 i <- 0;
+        $while (i < got.rows.len()) {
+            $var: str line <- got.rows[i].name.to_log_text();
+            $if (vndi_flag(c, "--bindings").is_some()) { line <- line + " " + vndi_describe_binding(&got.rows[i].binding); }
+            out.lines.push(line);
+            i <- i + 1;
+        }
+        $if (got.state == completeness::partial) { out.exit_code <- 1; out.lines.push("partial"); }
+        $ret Ok(out);
+    }
+    $if (verb == "attrs") {
+        $var: composite_name n <- vndi_argument(c, 1)?;
+        $var: attribute_selection pick;
+        $var: $list[str] wanted;
+        $var: uint64 i <- 0;
+        $while (i < c.flags.len()) { $if (c.flags[i] == "--attr") { wanted.push(c.values[i]); } i <- i + 1; }
+        $if (wanted.len() > 0) { pick <- attribute_selection::named(&wanted); }
+        $var: attribute_set got <- $await vndi_get_attributes(&root, &n, &pick, opt)?;
+        vndi_attribute_lines(&got, &mut out.lines);
+        $ret Ok(out);
+    }
+    $if (verb == "search") {
+        $var: composite_name n <- vndi_argument(c, 1)?;
+        $var: str text <- "(objectClass=*)";
+        $match (vndi_flag(c, "--filter")) { Some(v) => { text <- v; } None => { } }
+        $var: $list[filter_argument] args;
+        $var: uint64 i <- 0;
+        $while (i < c.flags.len()) { $if (c.flags[i] == "--arg") { args.push(filter_argument::text(c.values[i])); } i <- i + 1; }
+        # arguments only ever fill assertion values
+        $var: filter query <- filter::template(text, &args)?;
+        $var: search_controls controls <- search_controls::default();
+        $match (vndi_flag(c, "--scope")) {
+            Some(v) => {
+                $if (v == "object") { controls.scope <- search_scope::object; }
+                $else $if (v == "one") { controls.scope <- search_scope::one_level; }
+                $else $if (v == "subtree") { controls.scope <- search_scope::subtree; }
+                $else { $ret Ok(vndi_usage()); }
+            }
+            None => { }
+        }
+        $var: search_page got <- $await vndi_search(&root, &n, &query, &controls, opt)?;
+        i <- 0;
+        $while (i < got.entries.len()) {
+            out.lines.push("entry " + got.entries[i].name.to_log_text());
+            vndi_attribute_lines(&got.entries[i].attributes, &mut out.lines);
+            i <- i + 1;
+        }
+        $if (got.state == completeness::partial) { out.exit_code <- 1; out.lines.push("partial"); }
+        $ret Ok(out);
+    }
+    $if (verb == "unbind" || verb == "rmctx") {
+        $var: composite_name n <- vndi_argument(c, 1)?;
+        $if (vndi_flag(c, "--dry-run").is_some()) { out.lines.push("would remove " + n.to_log_text()); $ret Ok(out); }
+        $if (verb == "unbind") { $var: expectation any_state; $drop $await vndi_unbind(&root, &n, &any_state, opt)?; }
+        $else { $drop $await vndi_destroy_subcontext(&root, &n, opt)?; }
+        $ret Ok(out);
+    }
+    $if (verb == "mkctx") {
+        $var: composite_name n <- vndi_argument(c, 1)?;
+        $drop $await vndi_create_subcontext(&root, &n, opt)?;
+        $ret Ok(out);
+    }
+    $if (verb == "rename" || verb == "link") {
+        $var: composite_name first <- vndi_argument(c, 1)?;
+        $var: composite_name other <- vndi_argument(c, 2)?;
+        $if (verb == "rename") { $drop $await vndi_rename(&root, &first, &other, opt)?; }
+        $else { $drop $await vndi_bind_link(&root, &first, &other, opt)?; }
+        $ret Ok(out);
+    }
+    $if (verb == "modify") {
+        $var: composite_name n <- vndi_argument(c, 1)?;
+        $var: $list[attribute_change] changes <- vndi_command_changes(c)?;
+        $if (changes.len() == 0) { $ret Ok(vndi_usage()); }
+        $var: expectation any_state;
+        $drop $await vndi_modify_attributes(&root, &n, &changes, &any_state, opt)?;
+        $ret Ok(out);
+    }
+    # an import writes only after an explicit confirmation
+    $if (verb == "import") {
+        $if (c.positional.len() != 2) { $ret Ok(vndi_usage()); }
+        $var: $list[uint8] content <- vndi_read_file(second, vndi_limit_file_bytes)?;
+        $var: Option[str] kind <- vndi_flag(c, "--kind");
+        $var: Option[str] under <- vndi_flag(c, "--under");
+        $if (kind.is_none() || under.is_none()) { $ret Ok(vndi_usage()); }
+        $var: composite_name base <- composite_name::parse(under.unwrap())?;
+        $var: context target <- vndi_child_context(&root, &base);
+        $var: str format <- kind.unwrap();
+        $var: pending_set pending;
+        $if (format == "ldif") { pending <- vndi_parse_ldif(&content)?; }
+        $else { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED)); }
+        $var: bool dry <- vndi_flag(c, "--dry-run").is_some() || vndi_flag(c, "--yes").is_none();
+        $var: import_report report <- $await vndi_import_apply(&target, &pending, dry, opt)?;
+        out.lines.push("planned " + (report.planned as str) + " written " + (report.written as str));
+        $ret Ok(out);
+    }
+    $ret Ok(vndi_usage());
 }
