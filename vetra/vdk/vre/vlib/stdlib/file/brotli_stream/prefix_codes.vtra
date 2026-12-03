@@ -1,0 +1,212 @@
+$lang: 6;
+# prefix_codes.vtra : the bit reader and the prefix codes of the format (RFC 7932 sections 1.5 and 3). A code is kept
+# in canonical form in a region of sixteen counts followed by the symbols in code order. The first count marks a code
+# of one symbol, which uses no bits. Reading past the end of the input or an invalid code sets a flag that stays set;
+# every read then answers zero.
+
+$import: ../../../../_base/encoding/compression/errors;
+
+$const: uint64 BR_CODE_HEADER <- 16;
+$const: uint64 BR_MOST_ALPHABET <- 720;
+
+$struct:BrBits {
+    &[uint8] src;
+    uint64 at;
+    int64 failed;
+}
+
+$fn:"br_fail"(&BrBits b, int64 code) { $if (b.failed == 0) { b.failed <- code; } $ret; }
+
+$fn:"br_bit"(&BrBits b) -> uint64 {
+    $var: uint64 v <- 0;
+    $if (b.failed != 0) { $ret 0; }
+    $if ((b.at >&s 3) >= b.src.len()) { br_fail(b, ERR_COMP_TRUNCATED_STREAM); $ret 0; }
+    v <- ((b.src[b.at >&s 3] as uint64) >&s (b.at & 7)) & 1;
+    b.at += 1;
+    $ret v;
+}
+
+# n bits, at most thirty two, the first read being the lowest
+$fn:"br_bits"(&BrBits b, uint64 n) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) { v <- v | (br_bit(b) <&s i); i += 1; }
+    $ret v;
+}
+
+# skips to the next octet; the skipped bits must be zero
+$fn:"br_align"(&BrBits b) {
+    $while ((b.at & 7) != 0 && b.failed == 0) { $if (br_bit(b) != 0) { br_fail(b, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); } }
+    $ret;
+}
+
+# a number from 1 to 256 (block type and tree counts)
+$fn:"br_count"(&BrBits b) -> uint64 {
+    $var: uint64 n <- 0;
+    $if (br_bit(b) == 0) { $ret 1; }
+    n <- br_bits(b, 3);
+    $ret (1 <&s n) + br_bits(b, n) + 1;
+}
+
+$fn:"br_code_single"(&[uint16] code, uint64 symbol) {
+    $var: uint64 i <- 0;
+    $while (i < BR_CODE_HEADER) { code[i] <- 0; i += 1; }
+    code[0] <- 1;
+    code[BR_CODE_HEADER] <- symbol as uint16;
+    $ret;
+}
+
+# builds the canonical form from a length of 0 to 15 for each symbol; the lengths must describe a complete code
+$fn:"br_code_build"(&[uint16] code, &[uint8] lengths, uint64 size) {
+    $var: Arr[uint64:16] next;
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $while (i < BR_CODE_HEADER) { code[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < size) { $if (lengths[i] != 0) { code[lengths[i] as uint64] <- code[lengths[i] as uint64] + 1; } i += 1; }
+    next[0] <- 0;
+    i <- 1;
+    $while (i < 16) { next[i] <- at; at += code[i] as uint64; i += 1; }
+    i <- 0;
+    $while (i < size) {
+        $if (lengths[i] != 0) {
+            code[BR_CODE_HEADER + next[lengths[i] as uint64]] <- i as uint16;
+            next[lengths[i] as uint64] += 1;
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"br_symbol"(&BrBits b, &[uint16] code) -> uint64 {
+    $var: uint64 value <- 0;
+    $var: uint64 first <- 0;
+    $var: uint64 index <- 0;
+    $var: uint64 count <- 0;
+    $var: uint64 n <- 1;
+    $if (code[0] != 0) { $ret code[BR_CODE_HEADER] as uint64; }
+    $while (n < 16) {
+        value <- value | br_bit(b);
+        count <- code[n] as uint64;
+        $if (value >= first && value - first < count) { $ret code[BR_CODE_HEADER + index + value - first] as uint64; }
+        index += count;
+        first <- (first + count) <&s 1;
+        value <- value <&s 1;
+        n += 1;
+    }
+    br_fail(b, ERR_COMP_CORRUPT_HEADER_OR_MAGIC);
+    $ret 0;
+}
+
+# section 3.4
+$fn:"br_read_simple"(&BrBits b, uint64 size, &[uint16] code, &[uint8] lengths) {
+    $var: Arr[uint64:4] symbols;
+    $var: uint64 n <- br_bits(b, 2) + 1;
+    $var: uint64 width <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 select <- 0;
+    $while (((size - 1) >&s width) != 0) { width += 1; }
+    $while (i < n) {
+        symbols[i] <- br_bits(b, width);
+        $if (symbols[i] >= size) { br_fail(b, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); symbols[i] <- 0; }
+        j <- 0;
+        $while (j < i) { $if (symbols[j] == symbols[i]) { br_fail(b, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); } j += 1; }
+        i += 1;
+    }
+    $if (n == 4) { select <- br_bit(b); }
+    $if (b.failed != 0 || n == 1) { br_code_single(code, symbols[0]); $ret; }
+    i <- 0;
+    $while (i < size) { lengths[i] <- 0; i += 1; }
+    $if (n == 2) { lengths[symbols[0]] <- 1; lengths[symbols[1]] <- 1; }
+    $else $if (n == 3) { lengths[symbols[0]] <- 1; lengths[symbols[1]] <- 2; lengths[symbols[2]] <- 2; }
+    $else $if (select == 0) { lengths[symbols[0]] <- 2; lengths[symbols[1]] <- 2; lengths[symbols[2]] <- 2; lengths[symbols[3]] <- 2; }
+    $else { lengths[symbols[0]] <- 1; lengths[symbols[1]] <- 2; lengths[symbols[2]] <- 3; lengths[symbols[3]] <- 3; }
+    br_code_build(code, lengths, size);
+    $ret;
+}
+
+# one code length of the code length alphabet, in its fixed code
+$fn:"br_length_of_length"(&BrBits b) -> uint64 {
+    $var: uint64 v <- br_bits(b, 2);
+    $if (v == 0) { $ret 0; }
+    $if (v == 1) { $ret 4; }
+    $if (v == 2) { $ret 3; }
+    $if (br_bit(b) == 0) { $ret 2; }
+    $if (br_bit(b) == 0) { $ret 1; }
+    $ret 5;
+}
+
+$static: Arr[uint8:18] br_length_order <- [1, 2, 3, 4, 0, 5, 17, 6, 16, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+
+# section 3.5. clen is a region of thirty four entries.
+$fn:"br_read_complex"(&BrBits b, uint64 skip, uint64 size, &[uint16] code, &[uint16] clen, &[uint8] lengths) {
+    $var: Arr[uint8:18] first;
+    $var: int64 space <- 32;
+    $var: uint64 used <- 0;
+    $var: uint64 only <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 previous <- 8;
+    $var: uint64 repeat <- 0;
+    $var: uint64 repeated <- 0;
+    $var: uint64 wanted <- 0;
+    $var: uint64 extra <- 0;
+    $var: uint64 old <- 0;
+    $var: uint64 more <- 0;
+    $while (i < 18) { first[i] <- 0; i += 1; }
+    i <- skip;
+    $while (i < 18 && space > 0 && b.failed == 0) {
+        v <- br_length_of_length(b);
+        first[br_length_order[i] as uint64] <- v as uint8;
+        $if (v != 0) { space <- space - ((32 >&s v) as int64); used += 1; only <- br_length_order[i] as uint64; }
+        i += 1;
+    }
+    $if (used != 1 && space != 0) { br_fail(b, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); }
+    $if (b.failed != 0) { br_code_single(code, 0); $ret; }
+    $if (used == 1) { br_code_single(clen, only); } $else { br_code_build(clen, first[0:18], 18); }
+    i <- 0;
+    $while (i < size) { lengths[i] <- 0; i += 1; }
+    i <- 0;
+    space <- 32768;
+    $while (i < size && space > 0 && b.failed == 0) {
+        v <- br_symbol(b, clen);
+        $if (v < 16) {
+            repeat <- 0;
+            lengths[i] <- v as uint8;
+            i += 1;
+            $if (v != 0) { previous <- v; space <- space - ((32768 >&s v) as int64); }
+        } $else {
+            extra <- 3;
+            wanted <- 0;
+            $if (v == 16) { extra <- 2; wanted <- previous; }
+            $if (repeated != wanted) { repeat <- 0; repeated <- wanted; }
+            old <- repeat;
+            $if (repeat > 0) { repeat <- (repeat - 2) <&s extra; }
+            repeat += br_bits(b, extra) + 3;
+            more <- repeat - old;
+            $if (more > size - i) { br_fail(b, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); }
+            $else {
+                $while (more > 0) {
+                    lengths[i] <- wanted as uint8;
+                    i += 1;
+                    more -= 1;
+                    $if (wanted != 0) { space <- space - ((32768 >&s wanted) as int64); }
+                }
+            }
+        }
+    }
+    $if (space != 0) { br_fail(b, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); }
+    $if (b.failed != 0) { br_code_single(code, 0); $ret; }
+    br_code_build(code, lengths, size);
+    $ret;
+}
+
+# reads the description of a code over an alphabet of size symbols (2 to 720) into code
+$fn:"br_read_code"(&BrBits b, uint64 size, &[uint16] code, &[uint16] clen, &[uint8] lengths) {
+    $var: uint64 kind <- br_bits(b, 2);
+    $if (size < 2 || size > BR_MOST_ALPHABET) { br_fail(b, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); br_code_single(code, 0); $ret; }
+    $if (kind == 1) { br_read_simple(b, size, code, lengths); $ret; }
+    br_read_complex(b, kind, size, code, clen, lengths);
+    $ret;
+}

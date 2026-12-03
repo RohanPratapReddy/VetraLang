@@ -1,0 +1,160 @@
+$lang: 6;
+# dictionary_words.vtra : words of the static dictionary and their transforms (RFC 7932 section 8, appendices A and B).
+# The dictionary of 122784 octets is data of the format that the caller supplies; it is checked by its length and by
+# the cyclic redundancy value the specification states for it. That value guards against a wrong or damaged file, not
+# against a hostile one: the dictionary must come from a trusted place.
+
+$import: ../../../../_base/encoding/compression/support/checksum;
+
+$const: uint64 BR_DICTIONARY_LENGTH <- 122784;
+$const: uint64 BR_DICTIONARY_CHECK <- 0x5136cb04;
+$const: uint64 BR_TRANSFORMS <- 121;
+$const: uint64 BR_LONGEST_WORD <- 48;
+
+$static: Arr[uint8:25] br_word_bits <- [0, 0, 0, 0, 10, 10, 11, 11, 10, 10, 10, 10, 10, 9, 9, 8, 7, 7, 8, 7, 7, 6, 6, 5, 5];
+
+# prefix, kind and suffix of each transform. Kinds: 0 keep, 1 to 9 drop that many octets at the end, 10 raise the first
+# letter, 11 raise all letters, 12 to 20 drop one to nine octets at the start.
+$static: Arr[uint8:363] br_transform_table <- [
+    49,0,49, 49,0,0, 0,0,0, 49,12,49, 49,10,0, 49,0,47, 0,0,49, 4,0,0,
+    49,0,3, 49,10,49, 49,0,6, 49,13,49, 49,1,49, 1,0,0, 49,0,1, 0,10,0,
+    49,0,7, 49,0,9, 48,0,0, 49,0,8, 49,0,5, 49,0,10, 49,0,11, 49,3,49,
+    49,0,13, 49,0,14, 49,14,49, 49,2,49, 49,0,15, 49,0,16, 0,10,49, 49,0,12,
+    5,0,49, 0,0,1, 49,15,49, 49,0,18, 49,0,17, 49,0,19, 49,0,20, 49,16,49,
+    49,17,49, 47,0,49, 49,4,49, 49,0,22, 49,11,49, 49,0,23, 49,0,24, 49,0,25,
+    49,7,49, 49,1,26, 49,0,27, 49,0,28, 0,0,12, 49,0,29, 49,20,49, 49,18,49,
+    49,6,49, 49,0,21, 49,10,1, 49,8,49, 49,0,31, 49,0,32, 47,0,3, 49,5,49,
+    49,9,49, 0,10,1, 49,10,8, 5,0,21, 49,11,0, 49,10,10, 49,0,30, 0,0,5,
+    35,0,49, 47,0,2, 49,10,17, 49,0,36, 49,0,33, 5,0,0, 49,10,21, 49,10,5,
+    49,0,37, 0,0,30, 49,0,38, 0,11,0, 49,0,39, 0,11,49, 49,0,34, 49,11,8,
+    49,10,12, 0,0,21, 49,0,40, 0,10,12, 49,0,41, 49,0,42, 49,11,17, 49,0,43,
+    0,10,5, 49,11,10, 0,0,34, 49,10,33, 49,0,44, 49,11,5, 45,0,49, 0,0,33,
+    49,10,30, 49,11,30, 49,0,46, 49,11,1, 49,10,34, 0,10,33, 0,11,30, 0,11,1,
+    49,11,33, 49,11,21, 49,11,12, 0,11,5, 49,11,34, 0,11,12, 0,10,30, 0,11,34,
+    0,10,34];
+
+# the prefix and suffix strings; number 45 is the two octets of a no break space and number 49 is empty
+$fn:"br_affix"(uint64 n) -> &[uint8] {
+    $if (n == 0) { $ret " "; }
+    $if (n == 1) { $ret ", "; }
+    $if (n == 2) { $ret " of the "; }
+    $if (n == 3) { $ret " of "; }
+    $if (n == 4) { $ret "s "; }
+    $if (n == 5) { $ret "."; }
+    $if (n == 6) { $ret " and "; }
+    $if (n == 7) { $ret " in "; }
+    $if (n == 8) { $ret "\""; }
+    $if (n == 9) { $ret " to "; }
+    $if (n == 10) { $ret "\">"; }
+    $if (n == 11) { $ret "\n"; }
+    $if (n == 12) { $ret ". "; }
+    $if (n == 13) { $ret "]"; }
+    $if (n == 14) { $ret " for "; }
+    $if (n == 15) { $ret " a "; }
+    $if (n == 16) { $ret " that "; }
+    $if (n == 17) { $ret "'"; }
+    $if (n == 18) { $ret " with "; }
+    $if (n == 19) { $ret " from "; }
+    $if (n == 20) { $ret " by "; }
+    $if (n == 21) { $ret "("; }
+    $if (n == 22) { $ret ". The "; }
+    $if (n == 23) { $ret " on "; }
+    $if (n == 24) { $ret " as "; }
+    $if (n == 25) { $ret " is "; }
+    $if (n == 26) { $ret "ing "; }
+    $if (n == 27) { $ret "\n\t"; }
+    $if (n == 28) { $ret ":"; }
+    $if (n == 29) { $ret "ed "; }
+    $if (n == 30) { $ret "=\""; }
+    $if (n == 31) { $ret " at "; }
+    $if (n == 32) { $ret "ly "; }
+    $if (n == 33) { $ret ","; }
+    $if (n == 34) { $ret "='"; }
+    $if (n == 35) { $ret ".com/"; }
+    $if (n == 36) { $ret ". This "; }
+    $if (n == 37) { $ret " not "; }
+    $if (n == 38) { $ret "er "; }
+    $if (n == 39) { $ret "al "; }
+    $if (n == 40) { $ret "ful "; }
+    $if (n == 41) { $ret "ive "; }
+    $if (n == 42) { $ret "less "; }
+    $if (n == 43) { $ret "est "; }
+    $if (n == 44) { $ret "ize "; }
+    $if (n == 46) { $ret "ous "; }
+    $if (n == 47) { $ret " the "; }
+    $if (n == 48) { $ret "e "; }
+    $ret "";
+}
+
+$fn:"br_dictionary_ok"(&[uint8] dictionary) -> bool {
+    $ret dictionary.len() == BR_DICTIONARY_LENGTH && compress_crc32(0, dictionary) == BR_DICTIONARY_CHECK;
+}
+
+# the position of the words of a length (4 to 24) in the dictionary
+$fn:"br_word_start"(uint64 length) -> uint64 {
+    $var: uint64 i <- 4;
+    $var: uint64 at <- 0;
+    $while (i < length) { at += i <&s (br_word_bits[i] as uint64); i += 1; }
+    $ret at;
+}
+
+$fn:"br_put_affix"(uint64 n, &[uint8] out, &uint64 length) {
+    $var: &[uint8] text <- br_affix(n);
+    $var: uint64 i <- 0;
+    $if (n == 45) { out[*length] <- 0xC2; out[*length + 1] <- 0xA0; *length <- *length + 2; $ret; }
+    $while (i < text.len()) { out[*length] <- text[i]; *length <- *length + 1; i += 1; }
+    $ret;
+}
+
+# raises the letter that starts at word[at] and answers the number of octets it takes
+$fn:"br_raise"(&[uint8] word, uint64 at, uint64 end) -> uint64 {
+    $if (word[at] < 192) {
+        $if (word[at] >= 'a' && word[at] <= 'z') { word[at] <- word[at] ^ 32; }
+        $ret 1;
+    }
+    $if (word[at] < 224) {
+        $if (at + 1 < end) { word[at + 1] <- word[at + 1] ^ 32; }
+        $ret 2;
+    }
+    $if (at + 2 < end) { word[at + 2] <- word[at + 2] ^ 5; }
+    $ret 3;
+}
+
+# writes the transformed word of a length of 4 to 24 into out, which holds at least BR_LONGEST_WORD octets. False when
+# the word or the transform does not exist. The dictionary must have been checked.
+$fn:"br_word"(&[uint8] dictionary, uint64 length, uint64 number, &[uint8] out, &uint64 produced) -> bool {
+    $var: uint64 bits <- 0;
+    $var: uint64 transform <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 skip <- 0;
+    $var: uint64 take <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 begin <- 0;
+    $var: uint64 n <- 0;
+    *produced <- 0;
+    $if (length < 4 || length > 24 || out.len() < BR_LONGEST_WORD) { $ret false; }
+    bits <- br_word_bits[length] as uint64;
+    transform <- number >&s bits;
+    $if (transform >= BR_TRANSFORMS) { $ret false; }
+    at <- br_word_start(length) + (number & ((1 <&s bits) - 1)) * length;
+    kind <- br_transform_table[transform * 3 + 1] as uint64;
+    take <- length;
+    $if (kind >= 1 && kind <= 9) { $if (kind > take) { take <- 0; } $else { take -= kind; } }
+    $if (kind >= 12) {
+        skip <- kind - 11;
+        $if (skip > take) { skip <- take; }
+        take -= skip;
+    }
+    br_put_affix(br_transform_table[transform * 3] as uint64, out, &n);
+    begin <- n;
+    $while (i < take) { out[n] <- dictionary[at + skip + i]; n += 1; i += 1; }
+    $if (kind == 10 && take > 0) { br_raise(out, begin, n); }
+    $if (kind == 11) {
+        i <- begin;
+        $while (i < n) { i += br_raise(out, i, n); }
+    }
+    br_put_affix(br_transform_table[transform * 3 + 2] as uint64, out, &n);
+    *produced <- n;
+    $ret true;
+}

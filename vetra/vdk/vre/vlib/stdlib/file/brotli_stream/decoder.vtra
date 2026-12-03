@@ -1,0 +1,423 @@
+$lang: 6;
+# decoder.vtra : decoder of a complete brotli stream over caller buffers (RFC 7932 sections 4 to 10). The output
+# buffer is the window and the limit: nothing larger than it is produced. work is a region of BR_WORK entries for the
+# prefix codes. Status values are those of CompressError: truncated input, a corrupt stream (including data after its
+# end), a buffer that is too small, a dictionary that is missing or wrong, a large window stream (not supported).
+# Every command must produce output, so the work done is bounded by the sizes of the input and the output buffer.
+
+$import: ../../../../_base/encoding/compression/errors;
+$import: ./prefix_codes;
+$import: ./dictionary_words;
+
+$const: uint64 BR_AT_SWITCH <- 0;
+$const: uint64 BR_SWITCH_SIZE <- 316;
+$const: uint64 BR_AT_COUNTS <- 274;
+$const: uint64 BR_AT_MAP <- 948;
+$const: uint64 BR_AT_LENGTHS <- 1236;
+$const: uint64 BR_AT_LITERAL <- 1270;
+$const: uint64 BR_LITERAL_SIZE <- 272;
+$const: uint64 BR_AT_COMMAND <- 70902;
+$const: uint64 BR_COMMAND_SIZE <- 720;
+$const: uint64 BR_AT_DISTANCE <- 255222;
+$const: uint64 BR_DISTANCE_SIZE <- 536;
+$const: uint64 BR_WORK <- 392438;
+
+# categories
+$const: uint64 BR_LITERALS <- 0;
+$const: uint64 BR_COMMANDS <- 1;
+$const: uint64 BR_DISTANCES <- 2;
+
+$static: Arr[uint32:26] br_count_base <- [1, 5, 9, 13, 17, 25, 33, 41, 49, 65, 81, 97, 113, 145, 177, 209, 241, 305, 369, 497, 753, 1265, 2289, 4337, 8433, 16625];
+$static: Arr[uint8:26] br_count_extra <- [2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 7, 8, 9, 10, 11, 12, 13, 24];
+$static: Arr[uint32:24] br_insert_base <- [0, 1, 2, 3, 4, 5, 6, 8, 10, 14, 18, 26, 34, 50, 66, 98, 130, 194, 322, 578, 1090, 2114, 6210, 22594];
+$static: Arr[uint8:24] br_insert_extra <- [0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 12, 14, 24];
+$static: Arr[uint32:24] br_copy_base <- [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 18, 22, 30, 38, 54, 70, 102, 134, 198, 326, 582, 1094, 2118];
+$static: Arr[uint8:24] br_copy_extra <- [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 24];
+$static: Arr[uint8:11] br_cell_insert <- [0, 0, 0, 0, 8, 8, 0, 16, 8, 16, 16];
+$static: Arr[uint8:11] br_cell_copy <- [0, 8, 0, 8, 0, 8, 16, 0, 16, 8, 16];
+
+# the first context table of the text mode, for octets below 128
+$static: Arr[uint8:128] br_text_first <- [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 4, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    8, 12, 16, 12, 12, 20, 12, 16, 24, 28, 12, 12, 32, 12, 36, 12, 44, 44, 44, 44, 44, 44, 44, 44, 44, 44, 32, 32, 24, 40, 28, 12,
+    12, 48, 52, 52, 52, 48, 52, 52, 52, 48, 52, 52, 52, 52, 52, 48, 52, 52, 52, 52, 52, 48, 52, 52, 52, 52, 52, 24, 12, 28, 12, 12,
+    12, 56, 60, 60, 60, 56, 60, 60, 60, 56, 60, 60, 60, 60, 60, 56, 60, 60, 60, 60, 60, 56, 60, 60, 60, 60, 60, 24, 12, 28, 12, 0];
+
+$struct:BrState {
+    BrBits bits;
+    &[uint8] out;
+    uint64 at;
+    uint64 window;
+    Arr[uint64:4] distances;
+    Arr[uint64:3] types;
+    Arr[uint64:3] current;
+    Arr[uint64:3] previous;
+    Arr[uint64:3] left;
+    uint64 postfix;
+    uint64 direct;
+    uint64 literal_trees;
+    uint64 distance_trees;
+    Arr[uint8:256] modes;
+    Arr[uint8:16384] literal_map;
+    Arr[uint8:1024] distance_map;
+    Arr[uint8:720] lengths;
+}
+
+$fn:"br_text_second"(uint64 v) -> uint64 {
+    $if (v >= 224) { $ret 2; }
+    $if (v >= 127 || v < 33) { $ret 0; }
+    $if (v >= 48 && v <= 57) { $ret 2; }
+    $if (v >= 65 && v <= 90) { $ret 2; }
+    $if (v >= 97 && v <= 122) { $ret 3; }
+    $ret 1;
+}
+
+$fn:"br_signed_class"(uint64 v) -> uint64 {
+    $if (v == 0) { $ret 0; }
+    $if (v < 16) { $ret 1; }
+    $if (v < 64) { $ret 2; }
+    $if (v < 128) { $ret 3; }
+    $if (v < 192) { $ret 4; }
+    $if (v < 240) { $ret 5; }
+    $if (v < 255) { $ret 6; }
+    $ret 7;
+}
+
+# the literal context of the two octets before, in one of the four modes (section 7.1)
+$fn:"br_literal_context"(uint64 mode, uint64 last, uint64 before) -> uint64 {
+    $var: uint64 first <- 0;
+    $if (mode == 0) { $ret last & 63; }
+    $if (mode == 1) { $ret last >&s 2; }
+    $if (mode == 3) { $ret (br_signed_class(last) <&s 3) | br_signed_class(before); }
+    $if (last < 128) { first <- br_text_first[last] as uint64; }
+    $else $if (last < 192) { first <- last & 1; }
+    $else { first <- 2 + (last & 1); }
+    $ret first | br_text_second(before);
+}
+
+# the number of block types of one category and, when more than one, their codes and the first block length
+$fn:"br_read_switching"(&BrState s, uint64 category, &[uint16] work) {
+    $var: uint64 base <- BR_AT_SWITCH + category * BR_SWITCH_SIZE;
+    $var: uint64 n <- br_count(&s.bits);
+    s.types[category] <- n;
+    s.current[category] <- 0;
+    s.previous[category] <- 1;
+    s.left[category] <- 16777216;
+    $if (n < 2) { $ret; }
+    br_read_code(&s.bits, n + 2, work[base:base + BR_AT_COUNTS], work[BR_AT_LENGTHS:BR_AT_LITERAL], s.lengths[0:720]);
+    br_read_code(&s.bits, 26, work[base + BR_AT_COUNTS:base + BR_SWITCH_SIZE], work[BR_AT_LENGTHS:BR_AT_LITERAL], s.lengths[0:720]);
+    s.left[category] <- br_block_length(s, category, work);
+    $ret;
+}
+
+$fn:"br_block_length"(&BrState s, uint64 category, &[uint16] work) -> uint64 {
+    $var: uint64 base <- BR_AT_SWITCH + category * BR_SWITCH_SIZE;
+    $var: uint64 c <- br_symbol(&s.bits, work[base + BR_AT_COUNTS:base + BR_SWITCH_SIZE]);
+    $if (c >= 26) { br_fail(&s.bits, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); $ret 1; }
+    $ret (br_count_base[c] as uint64) + br_bits(&s.bits, br_count_extra[c] as uint64);
+}
+
+# counts one element of a category, switching to the next block when the current one is used up
+$fn:"br_step"(&BrState s, uint64 category, &[uint16] work) {
+    $var: uint64 base <- BR_AT_SWITCH + category * BR_SWITCH_SIZE;
+    $var: uint64 symbol <- 0;
+    $var: uint64 next <- 0;
+    $if (s.left[category] == 0) {
+        $if (s.types[category] < 2) { s.left[category] <- 16777216; }
+        $else {
+            symbol <- br_symbol(&s.bits, work[base:base + BR_AT_COUNTS]);
+            $if (symbol == 0) { next <- s.previous[category]; }
+            $else $if (symbol == 1) { next <- (s.current[category] + 1) % s.types[category]; }
+            $else { next <- symbol - 2; }
+            $if (next >= s.types[category]) { br_fail(&s.bits, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); next <- 0; }
+            s.previous[category] <- s.current[category];
+            s.current[category] <- next;
+            s.left[category] <- br_block_length(s, category, work);
+        }
+    }
+    s.left[category] -= 1;
+    $ret;
+}
+
+# a context map of size entries with values below trees (section 7.3)
+$fn:"br_read_map"(&BrState s, uint64 trees, uint64 size, &[uint8] map, &[uint16] work) {
+    $var: Arr[uint8:256] order;
+    $var: uint64 longest <- 0;
+    $var: uint64 symbol <- 0;
+    $var: uint64 run <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 index <- 0;
+    $var: uint8 value <- 0;
+    $while (i < size) { map[i] <- 0; i += 1; }
+    $if (trees < 2) { $ret; }
+    $if (br_bit(&s.bits) != 0) { longest <- br_bits(&s.bits, 4) + 1; }
+    br_read_code(&s.bits, trees + longest, work[BR_AT_MAP:BR_AT_LENGTHS], work[BR_AT_LENGTHS:BR_AT_LITERAL], s.lengths[0:720]);
+    i <- 0;
+    $while (i < size && s.bits.failed == 0) {
+        symbol <- br_symbol(&s.bits, work[BR_AT_MAP:BR_AT_LENGTHS]);
+        $if (symbol == 0) { i += 1; }
+        $else $if (symbol <= longest) {
+            run <- (1 <&s symbol) + br_bits(&s.bits, symbol);
+            $if (run > size - i) { br_fail(&s.bits, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); }
+            $else { i += run; }
+        } $else {
+            map[i] <- (symbol - longest) as uint8;
+            i += 1;
+        }
+    }
+    $if (br_bit(&s.bits) == 0) { $ret; }
+    # inverse of the move to front transform
+    i <- 0;
+    $while (i < 256) { order[i] <- i as uint8; i += 1; }
+    i <- 0;
+    $while (i < size) {
+        index <- map[i] as uint64;
+        value <- order[index];
+        map[i] <- value;
+        j <- index;
+        $while (j > 0) { order[j] <- order[j - 1]; j -= 1; }
+        order[0] <- value;
+        i += 1;
+    }
+    i <- 0;
+    $while (i < size) { $if ((map[i] as uint64) >= trees) { br_fail(&s.bits, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); map[i] <- 0; } i += 1; }
+    $ret;
+}
+
+# everything between the length of a compressed meta block and its first command
+$fn:"br_read_block_header"(&BrState s, &[uint16] work) {
+    $var: uint64 i <- 0;
+    $var: uint64 alphabet <- 0;
+    br_read_switching(s, BR_LITERALS, work);
+    br_read_switching(s, BR_COMMANDS, work);
+    br_read_switching(s, BR_DISTANCES, work);
+    s.postfix <- br_bits(&s.bits, 2);
+    s.direct <- br_bits(&s.bits, 4) <&s s.postfix;
+    $while (i < s.types[BR_LITERALS]) { s.modes[i] <- br_bits(&s.bits, 2) as uint8; i += 1; }
+    s.literal_trees <- br_count(&s.bits);
+    br_read_map(s, s.literal_trees, 64 * s.types[BR_LITERALS], s.literal_map[0:16384], work);
+    s.distance_trees <- br_count(&s.bits);
+    br_read_map(s, s.distance_trees, 4 * s.types[BR_DISTANCES], s.distance_map[0:1024], work);
+    i <- 0;
+    $while (i < s.literal_trees && s.bits.failed == 0) {
+        br_read_code(&s.bits, 256, work[BR_AT_LITERAL + i * BR_LITERAL_SIZE:BR_AT_LITERAL + (i + 1) * BR_LITERAL_SIZE], work[BR_AT_LENGTHS:BR_AT_LITERAL], s.lengths[0:720]);
+        i += 1;
+    }
+    i <- 0;
+    $while (i < s.types[BR_COMMANDS] && s.bits.failed == 0) {
+        br_read_code(&s.bits, 704, work[BR_AT_COMMAND + i * BR_COMMAND_SIZE:BR_AT_COMMAND + (i + 1) * BR_COMMAND_SIZE], work[BR_AT_LENGTHS:BR_AT_LITERAL], s.lengths[0:720]);
+        i += 1;
+    }
+    alphabet <- 16 + s.direct + (48 <&s s.postfix);
+    i <- 0;
+    $while (i < s.distance_trees && s.bits.failed == 0) {
+        br_read_code(&s.bits, alphabet, work[BR_AT_DISTANCE + i * BR_DISTANCE_SIZE:BR_AT_DISTANCE + (i + 1) * BR_DISTANCE_SIZE], work[BR_AT_LENGTHS:BR_AT_LITERAL], s.lengths[0:720]);
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"br_literals"(&BrState s, uint64 count, &[uint16] work) {
+    $var: uint64 i <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 before <- 0;
+    $var: uint64 type <- 0;
+    $var: uint64 tree <- 0;
+    $var: uint64 context <- 0;
+    $var: uint64 symbol <- 0;
+    $if (s.at >= 1) { last <- s.out[s.at - 1] as uint64; }
+    $if (s.at >= 2) { before <- s.out[s.at - 2] as uint64; }
+    $while (i < count && s.bits.failed == 0) {
+        br_step(s, BR_LITERALS, work);
+        type <- s.current[BR_LITERALS];
+        context <- br_literal_context(s.modes[type] as uint64, last, before);
+        tree <- s.literal_map[type * 64 + context] as uint64;
+        symbol <- br_symbol(&s.bits, work[BR_AT_LITERAL + tree * BR_LITERAL_SIZE:BR_AT_LITERAL + (tree + 1) * BR_LITERAL_SIZE]);
+        s.out[s.at] <- (symbol & 255) as uint8;
+        s.at += 1;
+        before <- last;
+        last <- symbol & 255;
+        i += 1;
+    }
+    $ret;
+}
+
+# the distance of a command that carries a distance code (section 4); *push is false for a repeat of the last distance
+$fn:"br_distance"(&BrState s, uint64 copy, &[uint16] work, &bool push) -> uint64 {
+    $var: uint64 context <- 3;
+    $var: uint64 tree <- 0;
+    $var: uint64 code <- 0;
+    $var: uint64 which <- 0;
+    $var: uint64 base <- 0;
+    $var: uint64 delta <- 0;
+    $var: uint64 width <- 0;
+    $var: uint64 rest <- 0;
+    $var: uint64 half <- 0;
+    $var: uint64 extra <- 0;
+    br_step(s, BR_DISTANCES, work);
+    $if (copy < 5) { context <- copy - 2; }
+    tree <- s.distance_map[s.current[BR_DISTANCES] * 4 + context] as uint64;
+    code <- br_symbol(&s.bits, work[BR_AT_DISTANCE + tree * BR_DISTANCE_SIZE:BR_AT_DISTANCE + (tree + 1) * BR_DISTANCE_SIZE]);
+    *push <- code != 0;
+    $if (code < 4) { $ret s.distances[code]; }
+    $if (code < 16) {
+        which <- 0;
+        rest <- code - 4;
+        $if (code >= 10) { which <- 1; rest <- code - 10; }
+        base <- s.distances[which];
+        delta <- rest // 2 + 1;
+        $if (rest % 2 == 1) { $ret base + delta; }
+        $if (base <= delta) { br_fail(&s.bits, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); $ret 1; }
+        $ret base - delta;
+    }
+    $if (code < 16 + s.direct) { $ret code - 15; }
+    rest <- code - s.direct - 16;
+    width <- 1 + (rest >&s (s.postfix + 1));
+    $if (width > 24) { br_fail(&s.bits, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); $ret 1; }
+    half <- (rest >&s s.postfix) & 1;
+    extra <- br_bits(&s.bits, width);
+    $ret ((((2 + half) <&s width) - 4 + extra) <&s s.postfix) + (rest & ((1 <&s s.postfix) - 1)) + s.direct + 1;
+}
+
+# the copy part of a command: from the window, or a word of the dictionary beyond it. end is the end of the meta block.
+$fn:"br_copy"(&BrState s, uint64 distance, uint64 length, bool push, uint64 end, &[uint8] dictionary) {
+    $var: Arr[uint8:48] word;
+    $var: uint64 reach <- s.window;
+    $var: uint64 produced <- 0;
+    $var: uint64 i <- 0;
+    $if (s.at < reach) { reach <- s.at; }
+    $if (distance <= reach) {
+        $if (length > end - s.at) { br_fail(&s.bits, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); $ret; }
+        $while (i < length) { s.out[s.at] <- s.out[s.at - distance]; s.at += 1; i += 1; }
+        $if (push) {
+            s.distances[3] <- s.distances[2];
+            s.distances[2] <- s.distances[1];
+            s.distances[1] <- s.distances[0];
+            s.distances[0] <- distance;
+        }
+        $ret;
+    }
+    $if (dictionary.len() == 0) { br_fail(&s.bits, ERR_COMP_DICTIONARY_MISMATCH); $ret; }
+    $if (!br_word(dictionary, length, distance - reach - 1, word[0:48], &produced) || produced == 0 || produced > end - s.at) {
+        br_fail(&s.bits, ERR_COMP_CORRUPT_HEADER_OR_MAGIC);
+        $ret;
+    }
+    $while (i < produced) { s.out[s.at] <- word[i]; s.at += 1; i += 1; }
+    $ret;
+}
+
+# the commands of a compressed meta block that ends at position end
+$fn:"br_commands"(&BrState s, uint64 end, &[uint8] dictionary, &[uint16] work) {
+    $var: uint64 symbol <- 0;
+    $var: uint64 cell <- 0;
+    $var: uint64 insert_code <- 0;
+    $var: uint64 copy_code <- 0;
+    $var: uint64 insert <- 0;
+    $var: uint64 copy <- 0;
+    $var: uint64 distance <- 0;
+    $var: uint64 tree <- 0;
+    $var: uint64 started <- 0;
+    $var: bool push <- false;
+    $while (s.at < end && s.bits.failed == 0) {
+        started <- s.at;
+        br_step(s, BR_COMMANDS, work);
+        tree <- s.current[BR_COMMANDS];
+        symbol <- br_symbol(&s.bits, work[BR_AT_COMMAND + tree * BR_COMMAND_SIZE:BR_AT_COMMAND + (tree + 1) * BR_COMMAND_SIZE]);
+        cell <- symbol >&s 6;
+        $if (cell > 10) { br_fail(&s.bits, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); $ret; }
+        insert_code <- (br_cell_insert[cell] as uint64) + ((symbol >&s 3) & 7);
+        copy_code <- (br_cell_copy[cell] as uint64) + (symbol & 7);
+        insert <- (br_insert_base[insert_code] as uint64) + br_bits(&s.bits, br_insert_extra[insert_code] as uint64);
+        copy <- (br_copy_base[copy_code] as uint64) + br_bits(&s.bits, br_copy_extra[copy_code] as uint64);
+        $if (insert > end - s.at) { br_fail(&s.bits, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); $ret; }
+        br_literals(s, insert, work);
+        # the last command of a meta block may stop after its literals
+        $if (s.at < end && s.bits.failed == 0) {
+            push <- false;
+            $if (cell < 2) { distance <- s.distances[0]; }
+            $else { distance <- br_distance(s, copy, work, &push); }
+            $if (s.bits.failed == 0) { br_copy(s, distance, copy, push, end, dictionary); }
+        }
+        $if (s.at == started) { br_fail(&s.bits, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); }
+    }
+    $ret;
+}
+
+$fn:"br_window_bits"(&BrBits b) -> uint64 {
+    $var: uint64 n <- 0;
+    $if (br_bit(b) == 0) { $ret 16; }
+    n <- br_bits(b, 3);
+    $if (n != 0) { $ret 17 + n; }
+    n <- br_bits(b, 3);
+    $if (n == 1) { br_fail(b, ERR_COMP_INVALID_LEVEL_OR_WBITS); $ret 16; }
+    $if (n != 0) { $ret 8 + n; }
+    $ret 17;
+}
+
+# one meta block; true when it was the last
+$fn:"br_meta_block"(&BrState s, &[uint8] dictionary, &[uint16] work) -> bool {
+    $var: bool last <- br_bit(&s.bits) != 0;
+    $var: uint64 nibbles <- 0;
+    $var: uint64 size_octets <- 0;
+    $var: uint64 length <- 0;
+    $var: uint64 i <- 0;
+    $if (last && br_bit(&s.bits) != 0) { $ret true; }
+    nibbles <- br_bits(&s.bits, 2);
+    $if (nibbles == 3) {
+        # an empty block or one that carries data for others, which is passed over
+        $if (br_bit(&s.bits) != 0) { br_fail(&s.bits, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); }
+        size_octets <- br_bits(&s.bits, 2);
+        $if (size_octets != 0) {
+            length <- br_bits(&s.bits, size_octets * 8);
+            $if (size_octets > 1 && (length >&s ((size_octets - 1) * 8)) == 0) { br_fail(&s.bits, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); }
+            length += 1;
+        }
+        br_align(&s.bits);
+        $if (s.bits.failed == 0) {
+            $if (length > s.bits.src.len() - (s.bits.at >&s 3)) { br_fail(&s.bits, ERR_COMP_TRUNCATED_STREAM); }
+            $else { s.bits.at += length * 8; }
+        }
+        $ret last;
+    }
+    nibbles += 4;
+    length <- br_bits(&s.bits, nibbles * 4);
+    $if (nibbles > 4 && (length >&s ((nibbles - 1) * 4)) == 0) { br_fail(&s.bits, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); }
+    length += 1;
+    $if (s.bits.failed != 0) { $ret last; }
+    $if (!last && br_bit(&s.bits) != 0) {
+        br_align(&s.bits);
+        $if (s.bits.failed != 0) { $ret last; }
+        $if (length > s.bits.src.len() - (s.bits.at >&s 3)) { br_fail(&s.bits, ERR_COMP_TRUNCATED_STREAM); $ret last; }
+        $if (length > s.out.len() - s.at) { br_fail(&s.bits, ERR_COMP_DST_BUFFER_TOO_SMALL); $ret last; }
+        $while (i < length) { s.out[s.at] <- s.bits.src[(s.bits.at >&s 3) + i]; s.at += 1; i += 1; }
+        s.bits.at += length * 8;
+        $ret last;
+    }
+    $if (length > s.out.len() - s.at) { br_fail(&s.bits, ERR_COMP_DST_BUFFER_TOO_SMALL); $ret last; }
+    br_read_block_header(s, work);
+    $if (s.bits.failed == 0) { br_commands(s, s.at + length, dictionary, work); }
+    $ret last;
+}
+
+# decodes the whole of src. dictionary is the static dictionary of the format, or empty: a stream that needs it then
+# fails. work has at least BR_WORK entries. *length receives the number of octets written; it is zero on failure.
+$fn:"brotli_decompress"(&[uint8] src, &[uint8] dictionary, &[uint8] out, &[uint16] work, &uint64 length) -> int64 {
+    $var: BrState s;
+    $var: bool last <- false;
+    *length <- 0;
+    $if (work.len() < BR_WORK) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    $if (dictionary.len() != 0 && !br_dictionary_ok(dictionary)) { $ret ERR_COMP_DICTIONARY_MISMATCH; }
+    s.bits.src <- src; s.bits.at <- 0; s.bits.failed <- 0;
+    s.out <- out; s.at <- 0;
+    s.distances[0] <- 4; s.distances[1] <- 11; s.distances[2] <- 15; s.distances[3] <- 16;
+    s.window <- (1 <&s br_window_bits(&s.bits)) - 16;
+    $while (!last && s.bits.failed == 0) { last <- br_meta_block(&s, dictionary, work); }
+    $if (s.bits.failed == 0) {
+        br_align(&s.bits);
+        $if (s.bits.failed == 0 && (s.bits.at >&s 3) != src.len()) { br_fail(&s.bits, ERR_COMP_CORRUPT_HEADER_OR_MAGIC); }
+    }
+    $if (s.bits.failed != 0) { $ret s.bits.failed; }
+    *length <- s.at;
+    $ret 0;
+}
