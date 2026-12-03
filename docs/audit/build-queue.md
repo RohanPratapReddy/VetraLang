@@ -8,26 +8,26 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 | virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
+| key | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` |
 
 ## Queued, in order
-Installation key limits and sealing are passed over while they wait on the owner and on the running system libraries pass.
+Sealing is passed over while it waits on the owner.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
-| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 3 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 5 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 8 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
-| 9 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 10 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 11 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 2 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 7 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 8 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 9 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 11 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -88,7 +88,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Confirmed by the owner (2026-12-03): enclave report data encodes the key length as 8 bytes little endian, nonce at least 16 bytes. Next pass records it in `docs/non-std/virt`.
 - Elsewhere: `sys_quota_path` has no length check (system libraries, sent); tar reader treats a zero limit as unlimited (service libraries); lists inside structures are shared (compiler VF-02).
 
-### K: installation key limits (pass ended 2026-12-03, ac8eae127 3a931da44 8e769fdd3; `installation-key.md`)
+### K: installation key limits (running; pass ended 2026-12-03, ac8eae127 3a931da44 8e769fdd3; `installation-key.md`)
 - `vetra` does not forward the key words: the change in `vdk/tools/vcmd` was denied by the permission check; waits for the owner.
 - Password commands trap in development builds until `argon2_gb` wraps (system libraries); parameters (19 MiB, 2 passes) can rise only with a faster Argon2.
 - Hybrid suite 2 is not wired into `vetrac/encrypt` writer, parser, trust store or commands; hybrid certificates undefined.
@@ -96,6 +96,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Key tests in `tests/vdk/tools/seal_key` are uncommitted, so `release-key.yml` only warns on GitHub.
 
 ### Y: system libraries (pass ended 2026-12-03; resume list at the top of `system.vcf`)
+- Tests cleanup: `tests/vulnerability/crypto/{aead_token_otp,aes_vectors,frost_hybrid_roundtrip,key_conversion}.vtra` were generated with shell tools against the rule; rewrite with the file tools or drop before committing.
 - Writing through `&T`: `vlib` still uses `&T` as output parameters (about 114 functions and 540 call sites in `_base/crypto` and `stdlib/crypto`); only `_base/crypto/hash/structures` filters and sketches are moved to `&mut T`. `&x` is not accepted where `&mut T` is expected, so every call site changes with its function. The rule does not cover slices (a string literal is accepted as `&mut [uint8]`).
 - Fixed: Argon2, BLAKE2b and Poly1305 no longer trap in development builds (Argon2 about twice as fast); challenge response and digest authentication pass the constant time rules; codec decoding wraps; ECDSA P-256 and P-384 verification added (`stdlib/crypto/primitives/curve/nist.vtra`, RFC 6979 and openssl; variable time, public inputs only, no signing); `_base` generics and hw facades check again.
 - Fixed earlier: Ed25519 signing in `_base/crypto` (lost carry), secp256k1 generator and reduction, stdlib Ed25519 field fold and ML-DSA hint use trapping in development builds, AES (core checked `$const_time`; modes, key wrap, CMAC, GCM, XTS match openssl or published vectors), `_base/os/native_ffi/elf.vtra` compiles.
