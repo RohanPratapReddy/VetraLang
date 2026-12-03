@@ -85,7 +85,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 
 ### S: sealing and command line (`seal-and-cli.md`)
 - Key store waits on library Argon2 (`$const_time` in `stdlib/crypto/core/ct.vtra` does not compile); until then signing, decryption, rewrap and `keys init` refuse.
-- Certificate chain check and `trust.yml` reader written but not connected: their tests are untested after a permission denial (owner decides). Stored counters and revocation epochs unwritten.
+- Certificate chain check and `trust.yml` reader written but not connected: their tests were blocked by a permission denial; the owner has since approved writing them (see Next free slot). Stored counters and revocation epochs unwritten.
 - Known answer tests missing: XChaCha20-Poly1305, HChaCha20, HKDF, X25519, certificate vectors, negative vector 11.
 - Rematerialisation and cache, `vetra make`, rest of the command matrix; `vcmd/cli` unaudited and its script writes to `/tmp`.
 - Compiler: a child authority's `name_permit` is not checked against its issuer's; some constraints are matched only for recovery (reading only).
