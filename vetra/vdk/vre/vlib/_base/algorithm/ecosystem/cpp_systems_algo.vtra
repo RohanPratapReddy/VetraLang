@@ -1219,11 +1219,11 @@ $fn: llvm_alias_must_modref(
         $ret LlvmAliasModRefKind::NoAlias;
     }
     $if (base1 == base2) {
-        $var: int128 s1 <- off1 as int128;
-        $var: int128 e1 <- s1 + (size1 as int128);
-        $var: int128 s2 <- off2 as int128;
-        $var: int128 e2 <- s2 + (size2 as int128);
-        $if ((e1 <= s2) || (e2 <= s1)) {
+        # the ranges are disjoint when the distance between their starts covers the lower range; the
+        # wrapping difference read as unsigned is exact because the order of the starts is tested first
+        $var: bool first_below <- (off2 >= off1) && (((off2 -% off1) as uint64) >= size1);
+        $var: bool second_below <- (off1 >= off2) && (((off1 -% off2) as uint64) >= size2);
+        $if (first_below || second_below) {
             $ret LlvmAliasModRefKind::NoAlias;
         }
         $if ((off1 == off2) && (size1 == size2)) {

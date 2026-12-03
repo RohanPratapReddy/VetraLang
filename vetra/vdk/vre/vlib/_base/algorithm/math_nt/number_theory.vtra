@@ -6,6 +6,7 @@ $lang: 6;
 # ============================================================================
 
 $import: ../core;
+$import: ../../math/kernel/modular;
 
 # ============================================================================
 # SECTION 1: INTERNAL HELPERS
@@ -394,7 +395,7 @@ $fn: crt_solve_pair(r1: int64, m1: int64, r2: int64, m2: int64) -> Result[(int64
     $var: int64 lcm_m <- (um1_g * um2) as int64;
     $var: int64 step <- _nt_mul_mod_i64(diff / g, eg.x, m2_g);
     $var: int64 offset <- _nt_mul_mod_i64(step, m1, lcm_m);
-    $var: int64 x <- (((a1 as uint128) + (offset as uint128)) % (lcm_m as uint128)) as int64;
+    $var: int64 x <- mod_add(a1 as uint64, offset as uint64, lcm_m as uint64) as int64;
     $ret Result[(int64, int64), AlgoError]::Ok((x, lcm_m));
 }
 
@@ -432,9 +433,7 @@ $fn: crt_solve_system(rems: &$list[int64], mods: &$list[int64]) -> Result[(int64
 
 $fn: mod_mul_u128_safe(a: uint64, b: uint64, m: uint64) -> uint64 {
     $if (m == 0) { $ret 0; }
-    $var: uint128 prod <- (a as uint128) * (b as uint128);
-    $var: uint128 rem <- prod % (m as uint128);
-    $ret rem as uint64;
+    $ret mod_mul(a, b, m);
 }
 
 $fn: mod_pow_u64(base: uint64, exp: uint64, mod_val: uint64) -> uint64 {
@@ -908,7 +907,7 @@ $fn: matrix_pow_mod(mat: &$list[int64], n: uint64, exp: uint64, mod_val: int64) 
                         $var: uint64 cc <- 0;
                         $while (cc < n) {
                             $var: int64 add <- _nt_mul_mod_i64(a_rk, base[kk * n + cc], mod_val);
-                            prod[rr * n + cc] <- (((prod[rr * n + cc] as uint128) + (add as uint128)) % (mod_val as uint128)) as int64;
+                            prod[rr * n + cc] <- mod_add(prod[rr * n + cc] as uint64, add as uint64, mod_val as uint64) as int64;
                             cc <- cc + 1;
                         }
                     }
@@ -932,7 +931,7 @@ $fn: matrix_pow_mod(mat: &$list[int64], n: uint64, exp: uint64, mod_val: int64) 
                         $var: uint64 cc2 <- 0;
                         $while (cc2 < n) {
                             $var: int64 add2 <- _nt_mul_mod_i64(b_rk, base[kk2 * n + cc2], mod_val);
-                            sq[rr2 * n + cc2] <- (((sq[rr2 * n + cc2] as uint128) + (add2 as uint128)) % (mod_val as uint128)) as int64;
+                            sq[rr2 * n + cc2] <- mod_add(sq[rr2 * n + cc2] as uint64, add2 as uint64, mod_val as uint64) as int64;
                             cc2 <- cc2 + 1;
                         }
                     }

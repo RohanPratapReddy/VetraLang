@@ -7,6 +7,7 @@ $lang: 6;
 # ============================================================================
 
 $import: ../core;
+$import: ../../math/kernel/modular;
 
 # ============================================================================
 # SECTION 1: INTERNAL HELPERS & PRIVATE TREE NODES
@@ -2319,16 +2320,13 @@ $fn: karp_rabin_fingerprint_u64(data: &$list[uint64], base: uint64, mod_prime: u
     $if (mod_prime < 2) {
         $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
-    $var: uint128 h <- 0;
-    $var: uint128 b <- (base % mod_prime) as uint128;
-    $var: uint128 m <- mod_prime as uint128;
+    $var: uint64 h <- 0;
     $var: uint64 i <- 0;
     $while (i < data.len()) {
-        $var: uint128 v <- (data[i] % mod_prime) as uint128;
-        h <- (h * b + v) % m;
+        h <- mod_add(mod_mul(h, base, mod_prime), data[i], mod_prime);
         i <- i + 1;
     }
-    $ret Result[uint64, AlgoError]::Ok(h as uint64);
+    $ret Result[uint64, AlgoError]::Ok(h);
 }
 
 # ============================================================================
@@ -2891,8 +2889,8 @@ $fn: math_nt_randomized_offline_smoke_test() -> bool {
 
     # 5. Randomized algorithms & Offline queries (Mo, PBS, CDQ)
     $var: $list[int64] perm <- [1, 2, 3, 4, 5];
-    fisher_yates_shuffle(&mut perm, &mut rng);
-    $var: $list[int64] rsv <- reservoir_sample(&[10, 20, 30, 40, 50, 60], 3, &mut rng);
+    fisher_yates_shuffle[int64](&mut perm, &mut rng);
+    $var: $list[int64] rsv <- reservoir_sample[int64](&[10, 20, 30, 40, 50, 60], 3, &mut rng);
     $var: bool rand_ok <- perm.len() == 5 && rsv.len() == 3;
     $match: sample_indices(100, 5, &mut rng) {
         Result[$list[uint64], AlgoError]::Err(_) => { rand_ok <- false; },

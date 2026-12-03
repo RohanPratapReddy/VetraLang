@@ -2344,19 +2344,19 @@ $fn: ecosystem_java_algo_ecosystem_ext_smoke_test() -> bool {
         AlgoEdge { u: 0, v: 2, weight: 10.0 }
     ];
     $var: $list[float64] h <- [0.0, 0.0, 0.0];
-    $var: JGraphTPathResult ap <- jgrapht_astar_shortest_path(3, &g, 0, 2, &h)?;
+    $var: JGraphTPathResult ap <- jgrapht_astar_shortest_path(3, &g, 0, 2, &h).unwrap();
     $if (!ap.found || (algo_abs_f64(ap.total_cost - 5.0) > 1.0e-9)) { $ret false; }
-    $var: JGraphTFlowResult fl <- jgrapht_dinic_max_flow(3, &g, 0, 2)?;
+    $var: JGraphTFlowResult fl <- jgrapht_dinic_max_flow(3, &g, 0, 2).unwrap();
     $if (algo_abs_f64(fl.max_flow - 12.0) > 1.0e-9) { $ret false; }
     # 2. Guava Graphs & Math
-    $var: bool cyc <- guava_graphs_has_cycle(3, &g)?;
+    $var: bool cyc <- guava_graphs_has_cycle(3, &g).unwrap();
     $if (cyc) { $ret false; }
-    $var: uint64 binom <- guava_int_math_binomial(6, 2)?;
+    $var: uint64 binom <- guava_int_math_binomial(6, 2).unwrap();
     $if ((binom != 15) || (guava_int_math_gcd(48, 18) != 6) || !guava_int_math_is_prime(97)) { $ret false; }
     # 3. Commons Math / Stats / Text
     $var: $list[float64] v1 <- [1.0, 0.0];
     $var: $list[float64] v2 <- [1.0, 0.0];
-    $var: float64 cs <- commons_cosine_similarity(&v1, &v2)?;
+    $var: float64 cs <- commons_cosine_similarity(&v1, &v2).unwrap();
     $if (algo_abs_f64(cs - 1.0) > 1.0e-9) { $ret false; }
     $if (commons_lcs_len("AGGTAB", "GXTXAYB") != 4) { $ret false; }
     $var: $list[uint8] sdx <- commons_soundex_code("Robert");
