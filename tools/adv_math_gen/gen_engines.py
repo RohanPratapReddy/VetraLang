@@ -541,7 +541,7 @@ def write_str_arr_file(f, name, vals):
 def write_cross_tree_facades(stats):
     domains = ["calculus", "discrete", "math", "transforms"]
 
-    # 1. Engines domain + root + engines/vpi.vtra
+    # 1. Engines domain facades + engines/math/vpi.vtra
     for dom in domains:
         ds = [s for s in stats if s["domain"] == dom]
         with open(os.path.join(ENGINES_MATH_ROOT, dom, "vpi.vtra"), "w") as f:
@@ -557,6 +557,7 @@ def write_cross_tree_facades(stats):
 # engines/math/vpi — Root Math Shadow-Tree Engines Facade (61 engines + core)
 # ============================================================================
 $pub $module: core;
+$pub $module: router;
 $pub $module: calculus;
 $pub $module: discrete;
 $pub $module: math;
@@ -568,20 +569,7 @@ $pub $module: transforms;
         write_str_arr_file(f, "A_eng_math_all_slugs", [s["slug"] for s in stats])
         f.write("$export: $all;\n")
 
-    with open(os.path.join(REPO_ROOT, "vetra/vdk/engines/vpi.vtra"), "w") as f:
-        f.write("""$lang: 6;
-# ============================================================================
-# VETRA ENGINES FACADE (vetra/vdk/engines/vpi.vtra)
-# Implicit compiler/runtime engines available without explicit $import:
-# ============================================================================
-
-$pub $module: pipe;
-$pub $module: re;
-$pub $module: math;
-
-$export: $all;
-# exports: end
-""")
+    # vetra/vdk/engines/vpi.vtra (the root engines facade) is hand maintained and is not written here.
 
     # 2. Lookups domain facades + lookups/vpi.vtra
     for dom in ["calculus", "math", "transforms"]:
