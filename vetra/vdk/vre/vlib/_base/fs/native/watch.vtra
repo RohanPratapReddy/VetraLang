@@ -1,0 +1,96 @@
+$lang: 6;
+# fs/native/watch : file system watching of std-fs-library section 10 over inotify (inotify_init1 294, inotify_add_watch 254, inotify_rm_watch 255).
+# Events are decoded from caller storage. Every function answers a count or 0 on success and the negated errno on failure.
+
+$import: ./errors;
+$import: ../../stdio/direct/errors;
+$import: ../../stdio/direct/raw;
+
+$const: uint64 FS_EVENT_ACCESS <- 0x001;
+$const: uint64 FS_EVENT_MODIFY <- 0x002;
+$const: uint64 FS_EVENT_ATTRIB <- 0x004;
+$const: uint64 FS_EVENT_CLOSE_WRITE <- 0x008;
+$const: uint64 FS_EVENT_CLOSE_NOWRITE <- 0x010;
+$const: uint64 FS_EVENT_OPEN <- 0x020;
+$const: uint64 FS_EVENT_MOVED_FROM <- 0x040;
+$const: uint64 FS_EVENT_MOVED_TO <- 0x080;
+$const: uint64 FS_EVENT_CREATE <- 0x100;
+$const: uint64 FS_EVENT_DELETE <- 0x200;
+$const: uint64 FS_EVENT_DELETE_SELF <- 0x400;
+$const: uint64 FS_EVENT_MOVE_SELF <- 0x800;
+$const: uint64 FS_EVENT_OVERFLOW <- 0x4000;
+$const: uint64 FS_EVENT_IGNORED <- 0x8000;
+$const: uint64 FS_EVENT_IS_DIR <- 0x40000000;
+$const: uint64 FS_EVENT_ALL <- 0xFFF;
+
+$const: uint64 FS_WATCH_ONLY_DIR <- 0x01000000;
+$const: uint64 FS_WATCH_NO_FOLLOW <- 0x02000000;
+$const: uint64 FS_WATCH_ONESHOT <- 0x80000000;
+
+$struct:FsWatcher { int64 fd; uint64 open; uint64 at; uint64 filled; }
+$struct:FsEvent { int64 watch_id; uint64 mask; uint64 cookie; str name; }
+
+# FsWatcher_new(&w, nonblocking)
+$fn:"FsWatcher_new"(&FsWatcher w, bool nonblocking) -> int64 {
+    $var: uint64 flags <- 0x80000;
+    $if (nonblocking) { flags <- flags | 0x800; }
+    $var: int64 fd <- $sys_call(294, flags);
+    w.at <- 0;
+    w.filled <- 0;
+    $if (fd < 0) { w.open <- 0; $ret fd; }
+    w.fd <- fd;
+    w.open <- 1;
+    $ret 0;
+}
+
+# FsWatcher_watch(&w, path, mask) : the watch identifier
+$fn:"FsWatcher_watch"(&FsWatcher w, str path, uint64 mask) -> int64 {
+    $var: Arr[uint8:4096] frame;
+    $if (w.open == 0) { $ret IO_E_BADF; }
+    $var: int64 st <- io_cstr(frame[0:4096], path);
+    $if (st != 0) { $ret st; }
+    $ret $sys_call(254, w.fd, frame.ptr, mask);
+}
+
+$fn:"FsWatcher_unwatch"(&FsWatcher w, int64 watch_id) -> int64 {
+    $if (w.open == 0) { $ret IO_E_BADF; }
+    $ret $sys_call(255, w.fd, watch_id);
+}
+
+$fn:"fs_watch_word"(&[uint8] b, uint64 at) -> uint64 {
+    $ret (b[at] as uint64) | ((b[at + 1] as uint64) <&s 8) | ((b[at + 2] as uint64) <&s 16) | ((b[at + 3] as uint64) <&s 24);
+}
+
+# FsWatcher_next(&w, storage, &event) : 1 with the next event, 0 when a nonblocking watcher has none. storage keeps unread events between calls and must be the same
+# buffer each time (at least 4096 bytes); event.name views it.
+$fn:"FsWatcher_next"(&FsWatcher w, &[uint8] storage, &FsEvent event) -> int64 {
+    $if (w.open == 0) { $ret IO_E_BADF; }
+    $if (storage.len < 4096) { $ret IO_E_INVAL; }
+    $if (w.at >= w.filled) {
+        $var: int64 n <- io_read_retry(w.fd, storage);
+        $if (n == IO_E_AGAIN) { $ret 0; }
+        $if (n <= 0) { $ret n; }
+        w.at <- 0;
+        w.filled <- n as uint64;
+    }
+    $if (w.filled - w.at < 16) { w.at <- w.filled; $ret IO_E_IO; }
+    $var: uint64 id <- fs_watch_word(storage, w.at);
+    $if (id >= 0x80000000) { event.watch_id <- (id as int64) - 0x100000000; } $else { event.watch_id <- id as int64; }
+    event.mask <- fs_watch_word(storage, w.at + 4);
+    event.cookie <- fs_watch_word(storage, w.at + 8);
+    $var: uint64 len <- fs_watch_word(storage, w.at + 12);
+    $if (len > w.filled - w.at - 16) { w.at <- w.filled; $ret IO_E_IO; }
+    $var: uint64 end <- w.at + 16;
+    $while (end < w.at + 16 + len && storage[end] != 0) { end += 1; }
+    event.name <- storage[w.at + 16:end];
+    w.at <- w.at + 16 + len;
+    $ret 1;
+}
+
+$fn:"FsWatcher_close"(&FsWatcher w) -> int64 {
+    $if (w.open == 0) { $ret IO_E_BADF; }
+    w.open <- 0;
+    $ret io_close(w.fd);
+}
+
+$export: $all;

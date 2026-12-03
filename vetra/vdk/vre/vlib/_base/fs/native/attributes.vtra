@@ -1,0 +1,189 @@
+$lang: 6;
+# fs/native/attributes : access checks, extended attributes, identity, file system information and mounts of std-fs-library section 4.
+# Every function answers a count or 0 on success and the negated errno on failure.
+
+$import: ./system_calls;
+$import: ./backend;
+$import: ../../stdio/direct/errors;
+$import: ../../stdio/direct/raw;
+
+$const: uint64 FS_ACCESS_EXISTS <- 0;
+$const: uint64 FS_ACCESS_EXECUTE <- 1;
+$const: uint64 FS_ACCESS_WRITE <- 2;
+$const: uint64 FS_ACCESS_READ <- 4;
+
+$const: uint64 FS_XATTR_ANY <- 0;
+$const: uint64 FS_XATTR_CREATE <- 1;
+$const: uint64 FS_XATTR_REPLACE <- 2;
+
+$fn:"fs_access"(str path, uint64 mode) -> bool { $ret fs_sc_access(path, mode) == 0; }
+
+$fn:"fs_two_paths"(str first, str second, &[uint8] a, &[uint8] b) -> int64 {
+    $var: int64 r <- io_cstr(a, first);
+    $if (r != 0) { $ret r; }
+    $ret io_cstr(b, second);
+}
+
+$fn:"fs_get_xattr"(str path, str name, &[uint8] value, bool follow) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: Arr[uint8:256] na;
+    $var: uint64 nr <- 191;
+    $var: int64 r <- fs_two_paths(path, name, fa[0:4096], na[0:256]);
+    $if (r != 0) { $ret r; }
+    $if (!follow) { nr <- 192; }
+    $ret $sys_call(nr, fa.ptr, na.ptr, value.ptr, value.len);
+}
+
+$fn:"fs_set_xattr"(str path, str name, str value, uint64 flags, bool follow) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: Arr[uint8:256] na;
+    $var: uint64 nr <- 188;
+    $var: int64 r <- fs_two_paths(path, name, fa[0:4096], na[0:256]);
+    $if (r != 0) { $ret r; }
+    $if (!follow) { nr <- 189; }
+    $ret $sys_call(nr, fa.ptr, na.ptr, value.ptr, value.len, flags);
+}
+
+# the names, each followed by a zero byte
+$fn:"fs_list_xattr"(str path, &[uint8] names, bool follow) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: uint64 nr <- 194;
+    $var: int64 r <- io_cstr(fa[0:4096], path);
+    $if (r != 0) { $ret r; }
+    $if (!follow) { nr <- 195; }
+    $ret $sys_call(nr, fa.ptr, names.ptr, names.len);
+}
+
+$fn:"fs_remove_xattr"(str path, str name, bool follow) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: Arr[uint8:256] na;
+    $var: uint64 nr <- 197;
+    $var: int64 r <- fs_two_paths(path, name, fa[0:4096], na[0:256]);
+    $if (r != 0) { $ret r; }
+    $if (!follow) { nr <- 198; }
+    $ret $sys_call(nr, fa.ptr, na.ptr);
+}
+
+$fn:"fs_stat_of"(str path, bool follow, &FsStat st) -> int64 {
+    $var: Arr[uint8:144] raw;
+    $var: int64 r <- fs_sc_stat(path, follow, raw[0:144]);
+    $if (r != 0) { $ret r; }
+    $ret fs_stat_decode(raw[0:144], st);
+}
+
+# same device and inode
+$fn:"fs_same_file"(str first, str second, &bool same) -> int64 {
+    $var: FsStat a;
+    $var: FsStat b;
+    *same <- false;
+    $var: int64 r <- fs_stat_of(first, true, &a);
+    $if (r < 0) { $ret r; }
+    r <- fs_stat_of(second, true, &b);
+    $if (r < 0) { $ret r; }
+    *same <- a.device == b.device && a.inode == b.inode;
+    $ret 0;
+}
+
+$struct:FsInfo {
+    uint64 type_magic;
+    uint64 block_size;
+    uint64 blocks;
+    uint64 blocks_free;
+    uint64 blocks_available;
+    uint64 inodes;
+    uint64 inodes_free;
+    uint64 name_max;
+    uint64 flags;
+}
+
+$fn:"fs_info_word"(&[uint8] b, uint64 index) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 8) { v <- v | ((b[index * 8 + i] as uint64) <&s (i * 8)); i += 1; }
+    $ret v;
+}
+
+$fn:"fs_info"(str path, &FsInfo info) -> int64 {
+    $var: Arr[uint8:120] raw;
+    $var: int64 r <- fs_sc_statfs(path, raw[0:120]);
+    $if (r < 0) { $ret r; }
+    info.type_magic <- fs_info_word(raw[0:120], 0);
+    info.block_size <- fs_info_word(raw[0:120], 1);
+    info.blocks <- fs_info_word(raw[0:120], 2);
+    info.blocks_free <- fs_info_word(raw[0:120], 3);
+    info.blocks_available <- fs_info_word(raw[0:120], 4);
+    info.inodes <- fs_info_word(raw[0:120], 5);
+    info.inodes_free <- fs_info_word(raw[0:120], 6);
+    info.name_max <- fs_info_word(raw[0:120], 8);
+    info.flags <- fs_info_word(raw[0:120], 10);
+    $ret 0;
+}
+
+# disk usage in bytes: total, used and available to the caller
+$fn:"fs_disk_usage"(str path, &uint64 total, &uint64 used, &uint64 available) -> int64 {
+    $var: FsInfo i;
+    $var: int64 r <- fs_info(path, &i);
+    $if (r < 0) { $ret r; }
+    *total <- i.blocks * i.block_size;
+    *used <- (i.blocks - i.blocks_free) * i.block_size;
+    *available <- i.blocks_available * i.block_size;
+    $ret 0;
+}
+
+$struct:MountEntry { str source; str target; str fs_type; str options; }
+
+$fn:"fs_mount_field"(str line, &uint64 at) -> str {
+    $var: uint64 p <- *at;
+    $while (p < line.len && line[p] == 32) { p += 1; }
+    $var: uint64 start <- p;
+    $while (p < line.len && line[p] != 32) { p += 1; }
+    *at <- p;
+    $ret line[start:p];
+}
+
+# fs_mounts_next(table, &at, &entry) : walks the text of /proc/self/mounts read into table; 1 with an entry, 0 at the end. Spaces in names appear as the
+# escape \040 exactly as the kernel writes them.
+$fn:"fs_mounts_next"(str table, &uint64 at, &MountEntry entry) -> int64 {
+    $var: uint64 start <- *at;
+    $if (start >= table.len) { $ret 0; }
+    $var: uint64 end <- start;
+    $while (end < table.len && table[end] != 10) { end += 1; }
+    $var: str line <- table[start:end];
+    $var: uint64 p <- 0;
+    entry.source <- fs_mount_field(line, &p);
+    entry.target <- fs_mount_field(line, &p);
+    entry.fs_type <- fs_mount_field(line, &p);
+    entry.options <- fs_mount_field(line, &p);
+    *at <- end + 1;
+    $ret 1;
+}
+
+$fn:"fs_mounts_read"(&[uint8] storage, &uint64 n) -> int64 {
+    *n <- 0;
+    $var: int64 fd <- io_open("/proc/self/mounts", IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $if (fd < 0) { $ret fd; }
+    $var: int64 r <- io_read_to_end(fd, storage, n);
+    io_close(fd);
+    $ret r;
+}
+
+# a directory is a mount point when its device differs from that of its parent, or when both are the same inode (the root)
+$fn:"fs_is_mount"(str path, &bool mounted) -> int64 {
+    $var: Arr[uint8:4096] parent;
+    $var: FsStat here;
+    $var: FsStat up;
+    $var: uint64 i <- 0;
+    *mounted <- false;
+    $if (path.len == 0 || path.len + 4 >= 4096) { $ret IO_E_INVAL; }
+    $var: int64 r <- fs_stat_of(path, false, &here);
+    $if (r < 0) { $ret r; }
+    $if ((here.mode & 0xF000) != 0x4000) { $ret 0; }
+    $while (i < path.len) { parent[i] <- path[i]; i += 1; }
+    parent[i] <- 47; parent[i + 1] <- 46; parent[i + 2] <- 46;
+    r <- fs_stat_of(parent[0:path.len + 3], true, &up);
+    $if (r < 0) { $ret r; }
+    *mounted <- here.device != up.device || here.inode == up.inode;
+    $ret 0;
+}
+
+$export: $all;

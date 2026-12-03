@@ -1,0 +1,220 @@
+$lang: 6;
+# fs/native/relocate : working directory, executable and home paths, touch, renameat2 variants, data and tree copies, move and command search
+# (std-fs-library sections 5.1 and 7). Every function answers a count or 0 on success and the negated errno on failure.
+
+$import: ./system_calls;
+$import: ./backend;
+$import: ./attributes;
+$import: ../../stdio/direct/errors;
+$import: ../../stdio/direct/raw;
+
+# fs_current_dir(out, &n) : getcwd; n excludes the terminating zero
+$fn:"fs_current_dir"(&[uint8] out, &uint64 n) -> int64 {
+    *n <- 0;
+    $var: int64 r <- $sys_call(79, out.ptr, out.len);
+    $if (r <= 0) { $ret r; }
+    *n <- (r as uint64) - 1;
+    $ret 0;
+}
+
+$fn:"fs_set_current_dir"(str path) -> int64 { $ret fs_sc_one(80, path); }
+
+$fn:"fs_read_link_at"(str path, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    *n <- 0;
+    $var: int64 r <- io_cstr(fa[0:4096], path);
+    $if (r != 0) { $ret r; }
+    r <- $sys_call(89, fa.ptr, out.ptr, out.len);
+    $if (r < 0) { $ret r; }
+    $if ((r as uint64) >= out.len) { $ret IO_E_NAMETOOLONG; }
+    *n <- r as uint64;
+    $ret 0;
+}
+
+$fn:"fs_exe_path"(&[uint8] out, &uint64 n) -> int64 { $ret fs_read_link_at("/proc/self/exe", out, n); }
+
+$fn:"fs_home_dir"(&[uint8] out, &uint64 n) -> int64 { $ret fs_getenv("HOME", out, n); }
+
+# creates the file when absent, else sets both times to now
+$fn:"fs_touch"(str path) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: int64 r <- io_cstr(fa[0:4096], path);
+    $if (r != 0) { $ret r; }
+    r <- $sys_call(280, 0 - 100, fa.ptr, 0, 0);
+    $if (r != IO_E_NOENT) { $ret r; }
+    $var: int64 fd <- io_open(path, IO_O_WRONLY | IO_O_CREAT | IO_O_CLOEXEC, 0x1B6);
+    $if (fd < 0) { $ret fd; }
+    $ret io_close(fd);
+}
+
+$fn:"fs_rename_flags"(str from, str to, uint64 flags) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: Arr[uint8:4096] fb;
+    $var: int64 r <- fs_two_paths(from, to, fa[0:4096], fb[0:4096]);
+    $if (r != 0) { $ret r; }
+    $ret $sys_call(316, 0 - 100, fa.ptr, 0 - 100, fb.ptr, flags);
+}
+
+$fn:"fs_rename_noreplace"(str from, str to) -> int64 { $ret fs_rename_flags(from, to, 1); }
+$fn:"fs_rename_exchange"(str first, str second) -> int64 { $ret fs_rename_flags(first, second, 2); }
+
+# fs_copy_range(src_fd, dst_fd, count, &copied) : copy_file_range with a read and write fallback across file systems
+$fn:"fs_copy_range"(int64 src, int64 dst, uint64 count, &uint64 copied) -> int64 {
+    $var: Arr[uint8:16384] block;
+    *copied <- 0;
+    $var: bool kernel <- true;
+    $while (*copied < count) {
+        $var: uint64 want <- count - *copied;
+        $if (kernel) {
+            $var: int64 k <- $sys_call(326, src, 0, dst, 0, want, 0);
+            $if (k > 0) { *copied <- *copied + (k as uint64); $continue; }
+            $if (k == 0) { $ret 0; }
+            $if (k == IO_E_INTR) { $continue; }
+            $if (k != IO_E_XDEV && k != IO_E_NOSYS && k != IO_E_INVAL) { $ret k; }
+            kernel <- false;
+        }
+        $if (want > 16384) { want <- 16384; }
+        $var: int64 n <- io_read_retry(src, block[0:want]);
+        $if (n < 0) { $ret n; }
+        $if (n == 0) { $ret 0; }
+        $var: int64 w <- io_write_all(dst, block[0:(n as uint64)]);
+        $if (w < 0) { $ret w; }
+        *copied <- *copied + (n as uint64);
+    }
+    $ret 0;
+}
+
+# fs_copy_preserve(src, dst) : data, permission bits and both times of one regular file; the destination is replaced
+$fn:"fs_copy_preserve"(str src, str dst) -> int64 {
+    $var: FsStat st;
+    $var: uint64 copied <- 0;
+    $var: Arr[uint8:32] times;
+    $var: int64 r <- fs_stat_of(src, true, &st);
+    $if (r < 0) { $ret r; }
+    $if ((st.mode & 0xF000) != 0x8000) { $ret IO_E_INVAL; }
+    $var: int64 in <- io_open(src, IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $if (in < 0) { $ret in; }
+    $var: int64 out <- io_open(dst, IO_O_WRONLY | IO_O_CREAT | IO_O_TRUNC | IO_O_CLOEXEC, 0x180);
+    $if (out < 0) { io_close(in); $ret out; }
+    r <- fs_copy_range(in, out, 0x7FFFFFFFFFFF, &copied);
+    $if (r == 0) { r <- $sys_call(91, out, st.mode & 0xFFF); }
+    $if (r == 0) {
+        $var: uint64 i <- 0;
+        $while (i < 8) {
+            times[i] <- (((st.atime_ns / 1000000000) >&s (i * 8)) & 255) as uint8;
+            times[8 + i] <- (((st.atime_ns % 1000000000) >&s (i * 8)) & 255) as uint8;
+            times[16 + i] <- (((st.mtime_ns / 1000000000) >&s (i * 8)) & 255) as uint8;
+            times[24 + i] <- (((st.mtime_ns % 1000000000) >&s (i * 8)) & 255) as uint8;
+            i += 1;
+        }
+        r <- $sys_call(280, out, 0, times.ptr, 0);
+    }
+    io_close(in);
+    $var: int64 c <- io_close(out);
+    $if (r == 0) { r <- c; }
+    $ret r;
+}
+
+$fn:"fs_join_into"(str dir, str name, &[uint8] out) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $if (dir.len + name.len + 2 > out.len) { $ret IO_E_NAMETOOLONG; }
+    $while (i < dir.len) { out[n] <- dir[i]; n += 1; i += 1; }
+    $if (n > 0 && out[n - 1] != 47) { out[n] <- 47; n += 1; }
+    i <- 0;
+    $while (i < name.len) { out[n] <- name[i]; n += 1; i += 1; }
+    $ret n as int64;
+}
+
+# fs_copy_tree(src, dst, depth_limit) : directories, regular files and symbolic links; dst must not exist. Other file kinds answer IO_E_INVAL.
+$fn:"fs_copy_tree"(str src, str dst, uint64 depth_limit) -> int64 {
+    $var: FsStat st;
+    $var: int64 r <- fs_stat_of(src, false, &st);
+    $if (r < 0) { $ret r; }
+    $var: uint64 kind <- st.mode & 0xF000;
+    $if (kind == 0x8000) { $ret fs_copy_preserve(src, dst); }
+    $if (kind == 0xA000) {
+        $var: Arr[uint8:4096] target;
+        $var: Arr[uint8:4096] ta;
+        $var: Arr[uint8:4096] da;
+        $var: uint64 tn <- 0;
+        r <- fs_read_link_at(src, target[0:4096], &tn);
+        $if (r < 0) { $ret r; }
+        r <- fs_two_paths(target[0:tn], dst, ta[0:4096], da[0:4096]);
+        $if (r != 0) { $ret r; }
+        $ret $sys_call(88, ta.ptr, da.ptr);
+    }
+    $if (kind != 0x4000) { $ret IO_E_INVAL; }
+    $if (depth_limit == 0) { $ret IO_E_LOOP; }
+    r <- fs_sc_mkdir(dst, 0x1C0);
+    $if (r < 0) { $ret r; }
+    $var: int64 fd <- io_open(src, IO_O_RDONLY | IO_O_DIRECTORY | IO_O_CLOEXEC, 0);
+    $if (fd < 0) { $ret fd; }
+    $var: Arr[uint8:2048] records;
+    $loop {
+        $var: int64 n <- fs_sc_getdents(fd, records[0:2048]);
+        $if (n <= 0) { r <- n; $break; }
+        $var: uint64 at <- 0;
+        $while (at < (n as uint64) && r >= 0) {
+            $var: uint64 len <- (records[at + 16] as uint64) | ((records[at + 17] as uint64) <&s 8);
+            $var: uint64 e <- at + 19;
+            $while (e < at + len && records[e] != 0) { e += 1; }
+            $var: str name <- records[at + 19:e];
+            at += len;
+            $if (name.len == 1 && name[0] == 46) { $continue; }
+            $if (name.len == 2 && name[0] == 46 && name[1] == 46) { $continue; }
+            $var: Arr[uint8:4096] from;
+            $var: Arr[uint8:4096] to;
+            $var: int64 a <- fs_join_into(src, name, from[0:4096]);
+            $var: int64 b <- fs_join_into(dst, name, to[0:4096]);
+            $if (a < 0 || b < 0) { r <- IO_E_NAMETOOLONG; $continue; }
+            r <- fs_copy_tree(from[0:(a as uint64)], to[0:(b as uint64)], depth_limit - 1);
+        }
+        $if (r < 0) { $break; }
+    }
+    io_close(fd);
+    $if (r < 0) { $ret r; }
+    $ret fs_sc_chmod(dst, st.mode & 0xFFF);
+}
+
+# fs_move(src, dst) : rename, or copy and remove of a single file or link across file systems
+$fn:"fs_move"(str src, str dst) -> int64 {
+    $var: int64 r <- fs_sc_rename(src, dst);
+    $if (r != IO_E_XDEV) { $ret r; }
+    $var: FsStat st;
+    r <- fs_stat_of(src, false, &st);
+    $if (r < 0) { $ret r; }
+    $if ((st.mode & 0xF000) != 0x8000) { $ret IO_E_XDEV; }
+    r <- fs_copy_preserve(src, dst);
+    $if (r < 0) { $ret r; }
+    $ret fs_sc_unlink(src);
+}
+
+# fs_which(command, search_path, out, &n) : the first executable regular file named command in the colon separated search path; a command with a slash is checked itself
+$fn:"fs_which"(str command, str search_path, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 start <- 0;
+    $var: bool direct <- false;
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (command.len == 0) { $ret IO_E_NOENT; }
+    $while (i < command.len) { $if (command[i] == 47) { direct <- true; } i += 1; }
+    $while (start <= search_path.len) {
+        $var: uint64 end <- start;
+        $while (end < search_path.len && search_path[end] != 58) { end += 1; }
+        $var: str dir <- search_path[start:end];
+        $if (direct) { dir <- ""; } $else $if (dir.len == 0) { dir <- "."; }
+        $var: int64 len <- fs_join_into(dir, command, out);
+        $if (len > 0) {
+            $var: FsStat st;
+            $if (fs_stat_of(out[0:(len as uint64)], true, &st) >= 0 && (st.mode & 0xF000) == 0x8000 && fs_access(out[0:(len as uint64)], FS_ACCESS_EXECUTE)) {
+                *n <- len as uint64;
+                $ret 0;
+            }
+        }
+        $if (direct) { $ret IO_E_NOENT; }
+        start <- end + 1;
+    }
+    $ret IO_E_NOENT;
+}
+
+$export: $all;

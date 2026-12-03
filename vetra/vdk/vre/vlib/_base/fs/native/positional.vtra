@@ -1,0 +1,121 @@
+$lang: 6;
+# fs/native/positional : the file method surface of std-fs-library sections 3.2 and 3.3: positional input and output, length, access advice, preallocation,
+# whole file and byte range locks, durability. Every function answers a count or 0 on success and the negated errno on failure.
+
+$import: ./system_calls;
+$import: ../../stdio/direct/errors;
+$import: ../../stdio/direct/stream;
+
+$const: uint64 FS_ADVICE_NORMAL <- 0;
+$const: uint64 FS_ADVICE_RANDOM <- 1;
+$const: uint64 FS_ADVICE_SEQUENTIAL <- 2;
+$const: uint64 FS_ADVICE_WILL_NEED <- 3;
+$const: uint64 FS_ADVICE_DONT_NEED <- 4;
+$const: uint64 FS_ADVICE_NO_REUSE <- 5;
+
+$const: uint64 FS_LOCK_SHARED_RANGE <- 0;
+$const: uint64 FS_LOCK_EXCLUSIVE_RANGE <- 1;
+$const: uint64 FS_LOCK_UNLOCK_RANGE <- 2;
+
+$fn:"File_read_at"(&IoFile f, uint64 offset, &[uint8] dst) -> int64 {
+    $if (f.open == 0) { $ret IO_E_BADF; }
+    $ret fs_sc_pread(f.fd, dst, offset);
+}
+
+$fn:"File_write_at"(&IoFile f, uint64 offset, str data) -> int64 {
+    $if (f.open == 0) { $ret IO_E_BADF; }
+    $ret fs_sc_pwrite(f.fd, data, offset);
+}
+
+$fn:"File_read_exact_at"(&IoFile f, uint64 offset, &[uint8] dst) -> int64 {
+    $var: uint64 got <- 0;
+    $while (got < dst.len) {
+        $var: int64 n <- File_read_at(f, offset + got, dst[got:dst.len]);
+        $if (n == IO_E_INTR) { $continue; }
+        $if (n < 0) { $ret n; }
+        $if (n == 0) { $ret IO_E_UNEXPECTED_EOF; }
+        got += n as uint64;
+    }
+    $ret got as int64;
+}
+
+$fn:"File_write_all_at"(&IoFile f, uint64 offset, str data) -> int64 {
+    $var: uint64 done <- 0;
+    $while (done < data.len) {
+        $var: int64 n <- File_write_at(f, offset + done, data[done:data.len]);
+        $if (n == IO_E_INTR) { $continue; }
+        $if (n < 0) { $ret n; }
+        $if (n == 0) { $ret IO_E_IO; }
+        done += n as uint64;
+    }
+    $ret done as int64;
+}
+
+$fn:"File_set_len"(&IoFile f, uint64 len) -> int64 {
+    $if (f.open == 0) { $ret IO_E_BADF; }
+    $ret fs_sc_ftruncate(f.fd, len);
+}
+
+# fadvise64
+$fn:"File_advise"(&IoFile f, uint64 offset, uint64 len, uint64 advice) -> int64 {
+    $if (f.open == 0) { $ret IO_E_BADF; }
+    $if (advice > 5) { $ret IO_E_INVAL; }
+    $ret $sys_call(221, f.fd, offset, len, advice);
+}
+
+# fallocate; keep_size leaves the reported length unchanged
+$fn:"File_allocate"(&IoFile f, uint64 offset, uint64 len, bool keep_size) -> int64 {
+    $var: uint64 mode <- 0;
+    $if (f.open == 0) { $ret IO_E_BADF; }
+    $if (keep_size) { mode <- 1; }
+    $ret $sys_call(285, f.fd, mode, offset, len);
+}
+
+$fn:"File_sync_range"(&IoFile f, uint64 offset, uint64 len) -> int64 {
+    $if (f.open == 0) { $ret IO_E_BADF; }
+    $ret $sys_call(277, f.fd, offset, len, 7);
+}
+
+# byte range lock owned by the open file description (F_OFD_SETLK 37, F_OFD_SETLKW 38); len zero locks to the end of the file
+$fn:"File_lock_range"(&IoFile f, uint64 kind, uint64 start, uint64 len, bool wait) -> int64 {
+    $var: Arr[uint8:32] rec;
+    $var: uint64 i <- 0;
+    $var: uint64 cmd <- 37;
+    $if (f.open == 0) { $ret IO_E_BADF; }
+    $if (kind > 2) { $ret IO_E_INVAL; }
+    $while (i < 32) { rec[i] <- 0; i += 1; }
+    rec[0] <- kind as uint8;
+    i <- 0;
+    $while (i < 8) {
+        rec[8 + i] <- ((start >&s (i * 8)) & 255) as uint8;
+        rec[16 + i] <- ((len >&s (i * 8)) & 255) as uint8;
+        i += 1;
+    }
+    $if (wait) { cmd <- 38; }
+    $ret $sys_call(72, f.fd, cmd, rec.ptr);
+}
+
+$struct:FileLock { IoFile file; uint64 held; }
+
+# FileLock_acquire(&lock, path, exclusive, wait) : creates the lock file when absent and takes flock on it
+$fn:"FileLock_acquire"(&FileLock l, str path, bool exclusive, bool wait) -> int64 {
+    $var: uint64 op <- 1;
+    l.held <- 0;
+    $var: int64 r <- IoFile_open(&l.file, path, 0x42, 0x1B6);
+    $if (r != 0) { $ret r; }
+    $if (exclusive) { op <- 2; }
+    $if (!wait) { op <- op | 4; }
+    r <- $sys_call(73, l.file.fd, op);
+    $if (r != 0) { IoFile_close(&l.file); $ret r; }
+    l.held <- 1;
+    $ret 0;
+}
+
+$fn:"FileLock_release"(&FileLock l) -> int64 {
+    $if (l.held == 0) { $ret IO_E_BADF; }
+    l.held <- 0;
+    $sys_call(73, l.file.fd, 8);
+    $ret IoFile_close(&l.file);
+}
+
+$export: $all;
