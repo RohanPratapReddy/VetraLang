@@ -2587,6 +2587,8 @@ $const: int64 C_TASKCELL <- 3456;
 $const: int64 C_CHANCAP <- 3464;
 $const: int64 C_PBASE <- 3472;
 $const: int64 C_ASYNCLF <- 3480;
+$const: int64 C_SHAPE <- 3488;
+$const: int64 MS_AT <- 124;
 # not a system call: the machine back end exchanges the first of the two cells of the exception handling
 $const: int64 SYS_EXC_SWAP <- 1000;
 $const: int64 ASYNC_TASK <- 1;      # the declared result of an "$async" function is the value
@@ -3344,6 +3346,7 @@ $fn: parse_type_raw(ptr cx) -> int64 {
     }
     $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_DOLLAR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type"); $ret T_ERR; }
     $if (at_word(cx, "$chan")) { $ret parse_chan_type(cx); }
+    $if (at_dtype_word(cx)) { $ret parse_dtype_type(cx); }
     $if (at_vec_type(cx)) { $ret parse_vec_type(cx); }
     $if (at_word(cx, "$fn")) { $ret parse_fn_type(cx); }
     $if (rd(cx, L_KIND) == K_IDENT && (name_is(tok_ptr(cx), tok_len(cx), "Fn") || name_is(tok_ptr(cx), tok_len(cx), "FnMut") || name_is(tok_ptr(cx), tok_len(cx), "FnOnce")) && bind_lookup(cx, tok_ptr(cx), tok_len(cx)) < 0) {
@@ -4429,6 +4432,11 @@ $fn: op_text(int64 op) -> ptr {
     $if (op == VO_AND) { $ret "&"; }
     $if (op == VO_OR) { $ret "|"; }
     $if (op == VO_XOR) { $ret "^"; }
+    $if (op == MS_AT) { $ret "@"; }
+    $if (op == VO_LT) { $ret "<"; }
+    $if (op == VO_LE) { $ret "<="; }
+    $if (op == VO_GT) { $ret ">"; }
+    $if (op == VO_GE) { $ret ">="; }
     $ret 0 as ptr;
 }
 $fn: combine(ptr cx, int64 op) -> void {
@@ -4452,6 +4460,7 @@ $fn: combine(ptr cx, int64 op) -> void {
             }
         }
     }
+    $if (op == MS_AT) { p_fail(cx, E_BAD_OPERAND, "no matrix product is defined for these values"); $ret; }
     $if (op >= MS_LL) { multi_scale(cx, op); $ret; }
     $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && op == VO_FDIV) { op <- VO_DIV; }
     $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && op == VO_SUB && rt == T_PTR && lt != T_PTR) {
@@ -4601,6 +4610,7 @@ $fn: op_at(ptr cx, int64 level) -> int64 {
         $if (v == op1(47)) { $ret VO_DIV; }
         $if (v == op1(37)) { $ret VO_REM; }
         $if (v == op2(47, 47)) { $ret VO_FDIV; }
+        $if (v == op1(64) && rd(cx, P_T) >= T_USER && ty_is_struct(cx, rd(cx, P_T))) { $ret MS_AT; }
     }
     $ret 0;
 }
@@ -4734,7 +4744,6 @@ $fn: parse_unary(ptr cx) -> void {
     $if (at_await(cx)) { parse_await(cx); $ret; }
     $if (at_word(cx, "$spawn") || tok_is_op(cx, op2(126, 62))) { lex_next(cx); spawn_expr(cx); $ret; }
     $if (at_word(cx, "$routine") || at_word(cx, "$micro_routine") || at_word(cx, "$nano_routine")) { spawn_expr(cx); $ret; }
-    $if (at_word(cx, "$chan")) { parse_chan_expr(cx); $ret; }
     $if (tok_is_op(cx, op1(45))) {
         lex_next(cx); parse_unary(cx);
         $var: int64 t <- rd(cx, P_T);
@@ -5061,6 +5070,7 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "__sys_clock_ns__")) { $ret 1402; }
     $if (name_is(p, n, "__sched_yield__")) { $ret 1403; }
     $if (name_is(p, n, "__exc_chain_swap__")) { $ret 1404; }
+    $if (name_is(p, n, "__hash_value__")) { $ret 1405; }
     $if (name_is(p, n, "__bitcast_f64__")) { $ret 415; }
     $if (name_is(p, n, "__bitcast_i64__")) { $ret 416; }
     $if (name_is(p, n, "__fsqrt64__")) { $ret 417; }
@@ -5502,6 +5512,7 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
         $else { vir_emit(cx, VO_SIMD | (T_U8 <&s 8), 0, 0, sn, oc); p_set(cx, 1, T_VOID, 0); }
         $ret;
     }
+    $if (kind == 1405) { hash_intrinsic(cx, at); $ret; }
     $if (kind >= 1400 && kind <= 1404) { task_intrinsic(cx, kind, at); $ret; }
     $if (kind >= 1300 && kind <= 1303) {
         # 128-bit atomics (lock cmpxchg16b; the pointer must be 16-byte aligned, otherwise the program traps):
@@ -5807,11 +5818,17 @@ $fn: parse_array_lit(ptr cx, int64 w, int64 at) -> void {
         p_set(cx, 2, w, addr);
         $ret;
     }
-    $if (rd(rec, 96) == 2 && rd(rec, 104) >= T_USER && name_is(rd(ty_rec(cx, rd(rec, 104)), 24) as ptr, rd(ty_rec(cx, rd(rec, 104)), 32), "$list")) {
+    $var: bool aslist <- ty_instance_of(cx, w, "$list");
+    $var: int64 push <- 0 - 1;
+    $if (aslist) { push <- find_method(cx, w, "push", 4); }
+    $else $if (ty_is_struct(cx, w)) { push <- find_method(cx, w, "push_literal", 12); }
+    $if (aslist || push >= 0) {
         $var: int64 la <- new_region_addr(cx, w);
         vir_emit(cx, VO_MEMZERO, 0, la, 0, ty_size_of(cx, w));
+        init_object(cx, w, la);
         $var: int64 el <- rd(rd(rec, 112) as ptr, 0);
-        $var: int64 push <- find_method(cx, w, "push", 4);
+        $if (!aslist) { el <- fn_ptype(fn_rec(cx, push), 1); }
+        # (the method that takes one element of the literal)
         $if (push < 0) { skip_group_sq(cx); p_fail(cx, E_UNSUPPORTED, "this list type has no push method"); $ret; }
         wr(fn_rec(cx, push), 184, 1);
         $if (!tok_is_op(cx, op1(93))) {
@@ -5833,6 +5850,48 @@ $fn: parse_array_lit(ptr cx, int64 w, int64 at) -> void {
     }
     skip_group_sq(cx);
     p_fail(cx, E_TYPE_MISMATCH, "a list literal needs an array or list type");
+}
+
+# { key: value, ... } for a wanted map type
+$fn: parse_map_lit(ptr cx, int64 w, int64 at) -> void {
+    lex_next(cx);
+    $if (!ty_need(cx, w, at)) { p_err(cx); $ret; }
+    $var: int64 put <- find_method(cx, w, "put_literal", 11);
+    wr(fn_rec(cx, put), 184, 1);
+    $var: int64 kt <- fn_ptype(fn_rec(cx, put), 1);
+    $var: int64 vt <- fn_ptype(fn_rec(cx, put), 2);
+    $var: int64 la <- new_region_addr(cx, w);
+    vir_emit(cx, VO_MEMZERO, 0, la, 0, ty_size_of(cx, w));
+    init_object(cx, w, la);
+    $loop {
+        skip_semis(cx);
+        $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+        $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
+        $var: ptr pr <- arena_alloc(cx, 32);
+        wr(pr, 0, la);
+        parse_expr_want(cx, kt);
+        $if (rd(cx, P_T) == T_ERR || !coerce(cx, kt)) { p_err(cx); $ret; }
+        $if (ty_is_aggr(cx, kt)) { wr(pr, 8, agg_copy(cx)); } $else { wr(pr, 8, mat(cx)); }
+        $if (!expect_op(cx, op1(58), ":")) { p_err(cx); $ret; }
+        parse_expr_want(cx, vt);
+        $if (rd(cx, P_T) == T_ERR || !coerce(cx, vt)) { p_err(cx); $ret; }
+        $if (ty_is_aggr(cx, vt)) { wr(pr, 16, agg_copy(cx)); } $else { wr(pr, 16, mat(cx)); }
+        emit_call(cx, put, pr, at);
+        accept_op(cx, op1(44));
+    }
+    p_set(cx, 2, w, la);
+}
+
+# "$set[T] name = e;": a declaration that begins with a container type instead of "$var:"
+$fn: at_typed_decl(ptr cx) -> bool {
+    $if (!(at_word(cx, "$set") || at_word(cx, "$dict") || at_word(cx, "$list") || at_word(cx, "$matrix") || at_word(cx, "$vector") || at_word(cx, "$tensor") || at_word(cx, "$cmplx") || at_word(cx, "$frac") || at_word(cx, "$decimal"))) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $if (tok_is_op(cx, op1(91))) { lex_next(cx); skip_group_sq(cx); } $else { skip_group_if(cx); }
+    $var: bool r <- rd(cx, L_KIND) == K_IDENT;
+    lex_restore(cx, sv);
+    $ret r;
 }
 
 # skips to the matching ] (the opening one is already consumed)
@@ -5987,6 +6046,8 @@ $fn: parse_tuple_rest(ptr cx, int64 tw, int64 at) -> void {
 }
 
 $fn: parse_primary(ptr cx) -> void {
+    $if (at_word(cx, "$chan")) { parse_chan_expr(cx); $ret; }
+    $if (at_dtype_word(cx)) { parse_dtype_expr(cx); $ret; }
     $var: int64 k <- rd(cx, L_KIND);
     $var: int64 want <- rd(cx, P_WANT);
     wr(cx, P_WANT, 0);
@@ -6009,6 +6070,7 @@ $fn: parse_primary(ptr cx) -> void {
     $if (k == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "void") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0) { lex_next(cx); p_set(cx, 0, T_VOID, 0); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(91) && want >= T_USER && ty_instance_of(cx, want, "$simd")) { parse_vec_literal(cx, want); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(91)) { parse_array_lit(cx, want, rd(cx, L_START)); $ret; }
+    $if (k == K_OP && rd(cx, L_VAL) == op1(123) && want >= T_USER && ty_is_struct(cx, want) && find_method(cx, want, "put_literal", 11) >= 0) { parse_map_lit(cx, want, rd(cx, L_START)); $ret; }
     $var: int64 at <- rd(cx, L_START);
     wr(cx, V_SRCOFF, at);
     $if (k == K_INT) {
@@ -7012,7 +7074,8 @@ $fn: stmt_for(ptr cx) -> void {
             mode <- 2; t_c <- ct; var_ty <- ty_pointee(cx, ct); count <- rd(ty_rec(cx, ct), 48);
         } $else $if (ok == 1) {
             len_fn <- find_method(cx, ct, "len", 3);
-            idx_fn <- find_method(cx, ct, "index", 5);
+            idx_fn <- find_method(cx, ct, "iter_at", 7);
+            $if (idx_fn < 0) { idx_fn <- find_method(cx, ct, "index", 5); }
             $var: int64 nx_fn <- 0 - 1;
             $if (len_fn < 0 || idx_fn < 0) { nx_fn <- iter_next_fn(cx, ct); }
             $if (nx_fn >= 0) { mode <- 4; t_c <- ct; len_fn <- nx_fn; var_ty <- rd(rd(ty_rec(cx, rd(fn_rec(cx, nx_fn), 16)), 112) as ptr, 0); eslot <- vir_new_slot(cx, T_PTR); }
@@ -8446,6 +8509,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
             vir_emit(cx, VO_MEMZERO, 0, raddr, 0, ty_size_of(cx, ty));
             $if (ty_is_struct(cx, ty)) { init_object(cx, ty, raddr); }
             $if (rd(cx, P_MOD) != rd(cx, P_PRELUDE) && ty_instance_of(cx, ty, "$chan") && chan_create(cx, ty, chan_cap_value(cx, rd(cx, C_CHANCAP)), at)) { vir_emit(cx, VO_MEMCPY, 0, raddr, mat(cx), ty_size_of(cx, ty)); }
+            $if (rd(cx, P_MOD) != rd(cx, P_PRELUDE)) { shaped_default(cx, ty, raddr, at); }
         }
     } $else $if (accept_op(cx, op2(60, 45)) || (owned != 0 && accept_op(cx, op1(61)))) {
         parse_expr_want(cx, ty);
@@ -8819,6 +8883,7 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$own")) { wr(cx, C_OWNDECL, 1); stmt_decl(cx, 0); $ret; }
         $if (name_is(p, n, "$atomic")) { stmt_atomic(cx); $ret; }
         $if (name_is(p, n, "$ref") || name_is(p, n, "$mut_ref")) { wr(cx, C_OWNDECL, 2); stmt_decl(cx, 0); $ret; }
+        $if (at_typed_decl(cx)) { wr(cx, C_OWNDECL, 2); stmt_decl(cx, 0); $ret; }
         $if (name_is(p, n, "$ret")) { stmt_ret(cx); $ret; }
         $if (name_is(p, n, "$if")) { lex_next(cx); stmt_if(cx); $ret; }
         $if (name_is(p, n, "$while")) { lex_next(cx); stmt_while(cx); $ret; }

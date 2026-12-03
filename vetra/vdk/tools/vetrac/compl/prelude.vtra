@@ -553,6 +553,16 @@ $impl: $handle[T] {
     $mtd: cancel() -> void { $if ($cslf.done == 0 && $cslf.task as uint64 != 0) { task_cancel(task_rt[T](), $cslf.task); } }
 }
 $fn: task_cancelled[]() -> bool { $ret task_cancelled_in(task_rt[uint8]()); }
+# entry points for an outer scheduler (a worker of the __pipeline__ executor, an event loop): run one ready routine, ask when
+# the next timer is due
+$fn: routine_step[]() -> bool {
+    $var: ptr s <- task_rt[uint8]();
+    $var: uint64 next <- task_timers(s);
+    $if (task_word(s, 8) == 0) { $ret false; }
+    task_step(s);
+    $ret true;
+}
+$fn: routine_next_timer_ns[]() -> uint64 { $ret task_timers(task_rt[uint8]()); }
 
 # ---- $chan[T]: a bounded channel between routines; capacity 0 hands each value over directly ------------------------
 # state: 0 capacity, 8 count, 16 head, 24 closed, 32 waiting receivers, 48 waiting senders, 64 values taken, 72 ring slots,
@@ -1407,4 +1417,887 @@ $impl: $simd[T, const N: uint64] {
     $operator: "-"(o: $simd[T, N]) -> $simd[T, N] { $var: $simd[T, N] r; $var: uint64 i <- 0; $while (i < N) { r.lanes[i] <- $cslf.lanes[i] - o.lanes[i]; i <- i + 1; } $ret r; }
     $operator: "*"(o: $simd[T, N]) -> $simd[T, N] { $var: $simd[T, N] r; $var: uint64 i <- 0; $while (i < N) { r.lanes[i] <- $cslf.lanes[i] * o.lanes[i]; i <- i + 1; } $ret r; }
     $operator: "/"(o: $simd[T, N]) -> $simd[T, N] { $var: $simd[T, N] r; $var: uint64 i <- 0; $while (i < N) { r.lanes[i] <- $cslf.lanes[i] / o.lanes[i]; i <- i + 1; } $ret r; }
+}
+
+# ---- hashing and the associative collections ------------------------------------------------------------------------
+$struct: $hasher[U] { U unused; }
+$impl: $hasher[U] {
+    # FNV-1a over the bytes, then a mixing step
+    $fn: bytes(acc: uint64, p: ptr, n: uint64) -> uint64 {
+        $var: uint64 h <- acc;
+        $var: uint64 i <- 0;
+        $while (i < n) { h <- wrapping_mul(h ^ (load_u8(p + i) as uint64), 1099511628211); i <- i + 1; }
+        $ret h ^ (h >&s 29);
+    }
+    $fn: text(acc: uint64, p: ptr, n: uint64) -> uint64 {
+        $var: &str s <- p as &str;
+        $ret $hasher[U]::bytes(acc, s.data, s.length);
+    }
+}
+
+# an insertion-ordered map: dense entries and an open-addressed table of entry numbers (0 empty, all ones removed)
+$struct: $dict[K, V] { $list[K] keys_; $list[V] vals_; $list[uint64] hashes_; ptr table_; uint64 slots_; uint64 used_; }
+$const: uint64 DICT_GONE <- 18446744073709551615;
+$impl: $dict[K, V] {
+    $fn: new() -> $dict[K, V] { $var: $dict[K, V] d; $ret d; }
+    $fn: with_capacity(n: uint64) -> $dict[K, V] { $var: $dict[K, V] d; $var: uint64 s <- 16; $while (s < n * 2) { s <- s * 2; } d.rehash(s); $ret d; }
+    $mtd: len() -> uint64 { $ret $cslf.keys_.count; }
+    $mtd: is_empty() -> bool { $ret $cslf.keys_.count == 0; }
+    $mtd: rehash(n: uint64) -> void {
+        $var: int64 r <- $sys_mmap((n * 8) as int64);
+        $if (r < 0) { panic("out of memory", 13); $unreachable; }
+        $if ($cslf.slots_ > 0) { $sys_munmap($cslf.table_, ($cslf.slots_ * 8) as int64); }
+        $cslf.table_ <- r as ptr;
+        $cslf.slots_ <- n;
+        $cslf.used_ <- 0;
+        $var: uint64 e <- 0;
+        $while (e < $cslf.keys_.count) { $cslf.link($cslf.hashes_[e], e); e <- e + 1; }
+    }
+    # records entry e under the hash h
+    $mtd: link(h: uint64, e: uint64) -> void {
+        $var: uint64 mask <- $cslf.slots_ - 1;
+        $var: uint64 i <- h & mask;
+        $loop {
+            $var: uint64 v <- load_i64($cslf.table_ + i * 8) as uint64;
+            $if (v == 0 || v == DICT_GONE) {
+                $if (v == 0) { $cslf.used_ <- $cslf.used_ + 1; }
+                store_i64($cslf.table_ + i * 8, (e + 1) as int64);
+                $ret;
+            }
+            i <- (i + 1) & mask;
+        }
+    }
+    # the table position of the key, or all ones
+    $mtd: probe(k: K) -> uint64 {
+        $if ($cslf.slots_ == 0) { $ret DICT_GONE; }
+        $var: uint64 h <- __hash_value__(k);
+        $var: uint64 mask <- $cslf.slots_ - 1;
+        $var: uint64 i <- h & mask;
+        $loop {
+            $var: uint64 v <- load_i64($cslf.table_ + i * 8) as uint64;
+            $if (v == 0) { $ret DICT_GONE; }
+            $if (v != DICT_GONE && $cslf.hashes_[v - 1] == h) {
+                $var: K other <- $cslf.keys_[v - 1];
+                $if (other == k) { $ret i; }
+            }
+            i <- (i + 1) & mask;
+        }
+    }
+    # the entry number of the key, or -1
+    $mtd: find(k: K) -> int64 {
+        $var: uint64 i <- $cslf.probe(k);
+        $if (i == DICT_GONE) { $ret 0 - 1; }
+        $ret load_i64($cslf.table_ + i * 8) - 1;
+    }
+    $mtd: contains(k: K) -> bool { $ret $cslf.find(k) >= 0; }
+    $mtd: contains_key(k: K) -> bool { $ret $cslf.find(k) >= 0; }
+    $mtd: add_new(k: K, v: V) -> void {
+        $if (($cslf.used_ + 1) * 4 >= $cslf.slots_ * 3) {
+            $var: uint64 n <- 16;
+            $while (n < ($cslf.keys_.count + 1) * 2) { n <- n * 2; }
+            $cslf.rehash(n);
+        }
+        $var: uint64 h <- __hash_value__(k);
+        $cslf.keys_.push(k);
+        $cslf.vals_.push(v);
+        $cslf.hashes_.push(h);
+        $cslf.link(h, $cslf.keys_.count - 1);
+    }
+    # the value that was there before
+    $mtd: insert(k: K, v: V) -> Option[V] {
+        $var: int64 e <- $cslf.find(k);
+        $if (e >= 0) {
+            $var: V old <- $cslf.vals_[e as uint64];
+            $cslf.vals_[e as uint64] <- v;
+            $ret Option[V]::Some(old);
+        }
+        $cslf.add_new(k, v);
+        $ret Option[V]::None;
+    }
+    $mtd: put(k: K, v: V) -> void {
+        $var: int64 e <- $cslf.find(k);
+        $if (e >= 0) { $cslf.vals_[e as uint64] <- v; $ret; }
+        $cslf.add_new(k, v);
+    }
+    $mtd: put_literal(k: K, v: V) -> void { $cslf.put(k, v); }
+    $mtd: get(k: K) -> Option[V] {
+        $var: int64 e <- $cslf.find(k);
+        $if (e < 0) { $ret Option[V]::None; }
+        $ret Option[V]::Some($cslf.vals_[e as uint64]);
+    }
+    $mtd: get_or_default(k: K, d: V) -> V {
+        $var: int64 e <- $cslf.find(k);
+        $if (e < 0) { $ret d; }
+        $ret $cslf.vals_[e as uint64];
+    }
+    $mtd: index(k: K) -> &mut V {
+        $var: int64 e <- $cslf.find(k);
+        $if (e < 0) { panic("the key is not in the dictionary", 32); $unreachable; }
+        $ret $cslf.vals_.index(e as uint64);
+    }
+    # takes entry e out; the last entry moves into its place
+    $mtd: drop_entry(pos: uint64) -> V {
+        $var: uint64 e <- (load_i64($cslf.table_ + pos * 8) - 1) as uint64;
+        $var: V old <- $cslf.vals_[e];
+        store_i64($cslf.table_ + pos * 8, DICT_GONE as int64);
+        $var: uint64 last <- $cslf.keys_.count - 1;
+        $if (e != last) {
+            $var: uint64 mask <- $cslf.slots_ - 1;
+            $var: uint64 i <- $cslf.hashes_[last] & mask;
+            $while (load_i64($cslf.table_ + i * 8) as uint64 != last + 1) { i <- (i + 1) & mask; }
+            store_i64($cslf.table_ + i * 8, (e + 1) as int64);
+            $cslf.keys_[e] <- $cslf.keys_[last];
+            $cslf.vals_[e] <- $cslf.vals_[last];
+            $cslf.hashes_[e] <- $cslf.hashes_[last];
+        }
+        $cslf.keys_.count <- last;
+        $cslf.vals_.count <- last;
+        $cslf.hashes_.count <- last;
+        $ret old;
+    }
+    $mtd: remove(k: K) -> Option[V] {
+        $var: uint64 i <- $cslf.probe(k);
+        $if (i == DICT_GONE) { $ret Option[V]::None; }
+        $ret Option[V]::Some($cslf.drop_entry(i));
+    }
+    $mtd: clear() -> void {
+        $cslf.keys_.count <- 0; $cslf.vals_.count <- 0; $cslf.hashes_.count <- 0;
+        $if ($cslf.slots_ > 0) { $cslf.rehash($cslf.slots_); }
+    }
+    # entries by position, in the order of insertion
+    $mtd: key_at(i: uint64) -> K { $ret $cslf.keys_[i]; }
+    $mtd: value_at(i: uint64) -> V { $ret $cslf.vals_[i]; }
+    $mtd: iter_at(i: uint64) -> &mut K { $ret $cslf.keys_.index(i); }
+    $mtd: keys() -> $list[K] { $var: $list[K] out; $var: uint64 i <- 0; $while (i < $cslf.keys_.count) { out.push($cslf.keys_[i]); i <- i + 1; } $ret out; }
+    $mtd: values() -> $list[V] { $var: $list[V] out; $var: uint64 i <- 0; $while (i < $cslf.vals_.count) { out.push($cslf.vals_[i]); i <- i + 1; } $ret out; }
+}
+
+# a set keeps its members in the order of insertion
+$struct: $set[T] { $dict[T, bool] d_; }
+$impl: $set[T] {
+    $fn: new() -> $set[T] { $var: $set[T] s; $ret s; }
+    $mtd: len() -> uint64 { $ret $cslf.d_.len(); }
+    $mtd: is_empty() -> bool { $ret $cslf.d_.len() == 0; }
+    # true when the member is new
+    $mtd: insert(v: T) -> bool { $if ($cslf.d_.contains(v)) { $ret false; } $cslf.d_.add_new(v, true); $ret true; }
+    $mtd: push_literal(v: T) -> void { $cslf.d_.put(v, true); }
+    $mtd: contains(v: T) -> bool { $ret $cslf.d_.contains(v); }
+    $mtd: remove(v: T) -> bool { $var: uint64 i <- $cslf.d_.probe(v); $if (i == DICT_GONE) { $ret false; } $var: bool gone <- $cslf.d_.drop_entry(i); $ret true; }
+    $mtd: clear() -> void { $cslf.d_.clear(); }
+    $mtd: at(i: uint64) -> T { $ret $cslf.d_.key_at(i); }
+    $mtd: iter_at(i: uint64) -> &mut T { $ret $cslf.d_.iter_at(i); }
+    # the members of this set that "other" contains (want = true) or lacks
+    $mtd: filter_into(other: &$set[T], want: bool, out: &mut $set[T]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.len()) {
+            $var: T v <- $cslf.at(i);
+            $if (other.contains(v) == want) { $var: bool fresh <- out.insert(v); }
+            i <- i + 1;
+        }
+    }
+    $mtd: add_all(other: &mut $set[T]) -> void { $var: uint64 i <- 0; $while (i < $cslf.len()) { $var: bool fresh <- other.insert($cslf.at(i)); i <- i + 1; } }
+    $operator: "&"(o: $set[T]) -> $set[T] { $var: $set[T] r; $cslf.filter_into(&o, true, &mut r); $ret r; }
+    $operator: "-"(o: $set[T]) -> $set[T] { $var: $set[T] r; $cslf.filter_into(&o, false, &mut r); $ret r; }
+    $operator: "|"(o: $set[T]) -> $set[T] { $var: $set[T] r; $cslf.add_all(&mut r); o.add_all(&mut r); $ret r; }
+    $operator: "^"(o: $set[T]) -> $set[T] { $var: $set[T] r; $cslf.filter_into(&o, false, &mut r); o.filter_into($cslf, false, &mut r); $ret r; }
+    $operator: "=="(o: $set[T]) -> bool {
+        $if ($cslf.len() != o.len()) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.len()) { $if (!o.contains($cslf.at(i))) { $ret false; } i <- i + 1; }
+        $ret true;
+    }
+    $operator: "!="(o: $set[T]) -> bool { $ret !($cslf == o); }
+}
+
+# ---- complex numbers ($cmplx), real parts of type T -------------------------------------------------------------------
+$struct: $cmplx[T] { T real; T imag; }
+$impl: $cmplx[T] {
+    $fn: new(re: T, im: T) -> $cmplx[T] { $var: $cmplx[T] c; c.real <- re; c.imag <- im; $ret c; }
+    $fn: zero() -> $cmplx[T] { $var: $cmplx[T] c; $ret c; }
+    $mtd: norm_sq() -> T { $ret $cslf.real * $cslf.real + $cslf.imag * $cslf.imag; }
+    $mtd: mag() -> T { $ret __fsqrt64__($cslf.norm_sq() as float64) as T; }
+    $mtd: conj() -> $cmplx[T] { $var: $cmplx[T] c; c.real <- $cslf.real; c.imag <- (0 as T) - $cslf.imag; $ret c; }
+    $mtd: neg() -> $cmplx[T] { $var: $cmplx[T] c; c.real <- (0 as T) - $cslf.real; c.imag <- (0 as T) - $cslf.imag; $ret c; }
+    $mtd: scale(k: T) -> $cmplx[T] { $var: $cmplx[T] c; c.real <- $cslf.real * k; c.imag <- $cslf.imag * k; $ret c; }
+    $operator: "+"(o: $cmplx[T]) -> $cmplx[T] { $var: $cmplx[T] c; c.real <- $cslf.real + o.real; c.imag <- $cslf.imag + o.imag; $ret c; }
+    $operator: "-"(o: $cmplx[T]) -> $cmplx[T] { $var: $cmplx[T] c; c.real <- $cslf.real - o.real; c.imag <- $cslf.imag - o.imag; $ret c; }
+    $operator: "*"(o: $cmplx[T]) -> $cmplx[T] {
+        $var: $cmplx[T] c;
+        c.real <- $cslf.real * o.real - $cslf.imag * o.imag;
+        c.imag <- $cslf.real * o.imag + $cslf.imag * o.real;
+        $ret c;
+    }
+    $operator: "/"(o: $cmplx[T]) -> $cmplx[T] {
+        $var: T d <- o.norm_sq();
+        $if (d == (0 as T)) { panic("division by a complex zero", 26); $unreachable; }
+        $var: $cmplx[T] c;
+        c.real <- ($cslf.real * o.real + $cslf.imag * o.imag) / d;
+        c.imag <- ($cslf.imag * o.real - $cslf.real * o.imag) / d;
+        $ret c;
+    }
+    $operator: "=="(o: $cmplx[T]) -> bool { $ret $cslf.real == o.real && $cslf.imag == o.imag; }
+    $operator: "!="(o: $cmplx[T]) -> bool { $ret !($cslf == o); }
+}
+
+# ---- exact fractions ($frac): a sign and two unsigned magnitudes, kept in lowest terms ----------------------------------
+$struct: $frac[T] { bool sign; T num; T denom <- 1; }
+$fn: frac_gcd[U](a: uint64, b: uint64) -> uint64 {
+    $var: uint64 x <- a;
+    $var: uint64 y <- b;
+    $while (y != 0) { $var: uint64 t <- x % y; x <- y; y <- t; }
+    $ret x;
+}
+$impl: $frac[T] {
+    $fn: make(sign: bool, num: uint64, denom: uint64) -> $frac[T] {
+        $if (denom == 0) { panic("division by zero in a fraction", 30); $unreachable; }
+        $var: $frac[T] f;
+        $var: uint64 g <- frac_gcd[T](num, denom);
+        f.num <- (num / g) as T;
+        f.denom <- (denom / g) as T;
+        f.sign <- sign && num != 0;
+        $ret f;
+    }
+    $fn: new(sign: bool, num: T, denom: T) -> $frac[T] { $ret $frac[T]::make(sign, num as uint64, denom as uint64); }
+    $fn: of(n: int64, d: int64) -> $frac[T] {
+        $var: uint64 a <- n as uint64;
+        $if (n < 0) { a <- (0 - n) as uint64; }
+        $var: uint64 b <- d as uint64;
+        $if (d < 0) { b <- (0 - d) as uint64; }
+        $ret $frac[T]::make((n < 0) != (d < 0), a, b);
+    }
+    $fn: from_int(n: int64) -> $frac[T] { $ret $frac[T]::of(n, 1); }
+    # a value that was never set is zero
+    $mtd: below() -> uint64 { $if ($cslf.denom as uint64 == 0) { $ret 1; } $ret $cslf.denom as uint64; }
+    $mtd: signed_num() -> int64 { $if ($cslf.sign) { $ret 0 - ($cslf.num as int64); } $ret $cslf.num as int64; }
+    $mtd: is_zero() -> bool { $ret $cslf.num as uint64 == 0; }
+    $mtd: is_integer() -> bool { $ret $cslf.below() == 1; }
+    $mtd: neg() -> $frac[T] { $ret $frac[T]::make(!$cslf.sign, $cslf.num as uint64, $cslf.below()); }
+    $mtd: abs() -> $frac[T] { $ret $frac[T]::make(false, $cslf.num as uint64, $cslf.below()); }
+    $mtd: recip() -> $frac[T] { $ret $frac[T]::make($cslf.sign, $cslf.below(), $cslf.num as uint64); }
+    $mtd: trunc() -> int64 { $ret $cslf.signed_num() / ($cslf.below() as int64); }
+    $mtd: floor() -> int64 { $var: int64 q <- $cslf.trunc(); $if ($cslf.sign && $cslf.num as uint64 % $cslf.below() != 0) { $ret q - 1; } $ret q; }
+    $mtd: ceil() -> int64 { $var: int64 q <- $cslf.trunc(); $if (!$cslf.sign && $cslf.num as uint64 % $cslf.below() != 0) { $ret q + 1; } $ret q; }
+    $mtd: to_float() -> float64 { $ret ($cslf.signed_num() as float64) / ($cslf.below() as float64); }
+    $mtd: add_signed(o: &$frac[T], flip: bool) -> $frac[T] {
+        $var: uint64 g <- frac_gcd[T]($cslf.below(), o.below());
+        $var: int64 l <- $cslf.signed_num() * ((o.below() / g) as int64);
+        $var: int64 r <- o.signed_num() * (($cslf.below() / g) as int64);
+        $if (flip) { r <- 0 - r; }
+        $var: int64 n <- l + r;
+        $var: uint64 d <- $cslf.below() * (o.below() / g);
+        $var: uint64 m <- n as uint64;
+        $if (n < 0) { m <- (0 - n) as uint64; }
+        $ret $frac[T]::make(n < 0, m, d);
+    }
+    $operator: "+"(o: $frac[T]) -> $frac[T] { $ret $cslf.add_signed(&o, false); }
+    $operator: "-"(o: $frac[T]) -> $frac[T] { $ret $cslf.add_signed(&o, true); }
+    $mtd: times(on: uint64, od: uint64, osign: bool) -> $frac[T] {
+        $var: uint64 g <- frac_gcd[T]($cslf.num as uint64, od);
+        $var: uint64 h <- frac_gcd[T](on, $cslf.below());
+        $ret $frac[T]::make($cslf.sign != osign, ($cslf.num as uint64 / g) * (on / h), ($cslf.below() / h) * (od / g));
+    }
+    $operator: "*"(o: $frac[T]) -> $frac[T] { $ret $cslf.times(o.num as uint64, o.below(), o.sign); }
+    $operator: "/"(o: $frac[T]) -> $frac[T] {
+        $if (o.num as uint64 == 0) { panic("division by zero in a fraction", 30); $unreachable; }
+        $ret $cslf.times(o.below(), o.num as uint64, o.sign);
+    }
+    $mtd: cmp(o: $frac[T]) -> int64 { $var: $frac[T] d <- $cslf.add_signed(&o, true); $if (d.is_zero()) { $ret 0; } $if (d.sign) { $ret 0 - 1; } $ret 1; }
+    $operator: "=="(o: $frac[T]) -> bool { $ret $cslf.cmp(o) == 0; }
+    $operator: "!="(o: $frac[T]) -> bool { $ret $cslf.cmp(o) != 0; }
+    $operator: "<"(o: $frac[T]) -> bool { $ret $cslf.cmp(o) < 0; }
+    $operator: "<="(o: $frac[T]) -> bool { $ret $cslf.cmp(o) <= 0; }
+    $operator: ">"(o: $frac[T]) -> bool { $ret $cslf.cmp(o) > 0; }
+    $operator: ">="(o: $frac[T]) -> bool { $ret $cslf.cmp(o) >= 0; }
+    $mtd: to_str() -> str {
+        $var: int64 n <- $cslf.signed_num();
+        $var: uint64 d <- $cslf.below();
+        $if (d == 1) { $ret f"{n}"; }
+        $ret f"{n}/{d}";
+    }
+}
+
+# ---- decimals ($decimal): M digits, the least significant first, times ten to the power exp ------------------------------
+$struct: $decimal[const M: uint64] { bool sign; int64 exp; Arr[uint8:M] digit; }
+$enum: DecimalError { Invalid, TooLong }
+# a working number: digits least significant first
+$struct: DecimalWork[U] { Arr[uint8:264] d; int64 n; int64 exp; bool sign; }
+$fn: dw_trim[U](w: &mut DecimalWork[U]) -> void { $while (w.n > 0 && w.d[(w.n - 1) as uint64] == 0) { w.n <- w.n - 1; } }
+# multiplies by ten to the power k (k >= 0), keeping the value: the exponent drops
+$fn: dw_shift[U](w: &mut DecimalWork[U], k: int64) -> void {
+    $var: int64 i <- w.n - 1;
+    $while (i >= 0) { w.d[(i + k) as uint64] <- w.d[i as uint64]; i <- i - 1; }
+    i <- 0;
+    $while (i < k) { w.d[i as uint64] <- 0; i <- i + 1; }
+    $if (w.n > 0) { w.n <- w.n + k; }
+    w.exp <- w.exp - k;
+}
+# compares magnitudes of two numbers with the same exponent
+$fn: dw_cmp[U](a: &DecimalWork[U], b: &DecimalWork[U]) -> int64 {
+    $if (a.n != b.n) { $if (a.n < b.n) { $ret 0 - 1; } $ret 1; }
+    $var: int64 i <- a.n - 1;
+    $while (i >= 0) {
+        $if (a.d[i as uint64] != b.d[i as uint64]) { $if (a.d[i as uint64] < b.d[i as uint64]) { $ret 0 - 1; } $ret 1; }
+        i <- i - 1;
+    }
+    $ret 0;
+}
+# a <- a + b
+$fn: dw_add[U](a: &mut DecimalWork[U], b: &DecimalWork[U]) -> void {
+    $var: int64 n <- a.n;
+    $if (b.n > n) { n <- b.n; }
+    $var: uint8 carry <- 0;
+    $var: int64 i <- 0;
+    $while (i < n || carry != 0) {
+        $var: uint8 s <- carry;
+        $if (i < a.n) { s <- s + a.d[i as uint64]; }
+        $if (i < b.n) { s <- s + b.d[i as uint64]; }
+        carry <- 0;
+        $if (s >= 10) { s <- s - 10; carry <- 1; }
+        a.d[i as uint64] <- s;
+        i <- i + 1;
+    }
+    a.n <- i;
+}
+# a <- a - b where a >= b
+$fn: dw_sub[U](a: &mut DecimalWork[U], b: &DecimalWork[U]) -> void {
+    $var: uint8 borrow <- 0;
+    $var: int64 i <- 0;
+    $while (i < a.n) {
+        $var: uint8 take <- borrow;
+        $if (i < b.n) { take <- take + b.d[i as uint64]; }
+        $var: uint8 have <- a.d[i as uint64];
+        borrow <- 0;
+        $if (have < take) { have <- have + 10; borrow <- 1; }
+        a.d[i as uint64] <- have - take;
+        i <- i + 1;
+    }
+    dw_trim[U](a);
+}
+$impl: $decimal[const M: uint64] {
+    $mtd: work() -> DecimalWork[bool] {
+        $var: DecimalWork[bool] w;
+        $var: uint64 i <- 0;
+        $while (i < M) { w.d[i] <- $cslf.digit[i]; i <- i + 1; }
+        w.n <- M as int64;
+        dw_trim[bool](&mut w);
+        w.exp <- $cslf.exp;
+        w.sign <- $cslf.sign;
+        $ret w;
+    }
+    # rounds the working number to M digits, ties to even
+    $fn: pack(w: &mut DecimalWork[bool]) -> $decimal[M] {
+        dw_trim[bool](w);
+        $var: int64 drop <- w.n - (M as int64);
+        $if (drop > 0) {
+            $var: uint8 first <- w.d[(drop - 1) as uint64];
+            $var: bool rest <- false;
+            $var: int64 i <- 0;
+            $while (i < drop - 1) { $if (w.d[i as uint64] != 0) { rest <- true; } i <- i + 1; }
+            i <- 0;
+            $while (i + drop < w.n) { w.d[i as uint64] <- w.d[(i + drop) as uint64]; i <- i + 1; }
+            w.n <- w.n - drop;
+            w.exp <- w.exp + drop;
+            $if (first > 5 || (first == 5 && (rest || (w.d[0] & 1) == 1))) {
+                $var: int64 k <- 0;
+                $while (k < w.n && w.d[k as uint64] == 9) { w.d[k as uint64] <- 0; k <- k + 1; }
+                $if (k == w.n) { w.d[k as uint64] <- 1; w.n <- w.n + 1; } $else { w.d[k as uint64] <- w.d[k as uint64] + 1; }
+                $if (w.n > M as int64) {
+                    i <- 0;
+                    $while (i + 1 < w.n) { w.d[i as uint64] <- w.d[(i + 1) as uint64]; i <- i + 1; }
+                    w.n <- w.n - 1;
+                    w.exp <- w.exp + 1;
+                }
+            }
+        }
+        $var: $decimal[M] r;
+        $var: uint64 j <- 0;
+        $while (j < M) { $if ((j as int64) < w.n) { r.digit[j] <- w.d[j]; } j <- j + 1; }
+        r.exp <- w.exp;
+        r.sign <- w.sign && w.n > 0;
+        $ret r;
+    }
+    $fn: zero() -> $decimal[M] { $var: $decimal[M] r; $ret r; }
+    $fn: from_int(v: int64) -> $decimal[M] {
+        $var: DecimalWork[bool] w;
+        $var: uint64 m <- v as uint64;
+        $if (v < 0) { m <- (0 - v) as uint64; w.sign <- true; }
+        $while (m != 0) { w.d[w.n as uint64] <- (m % 10) as uint8; w.n <- w.n + 1; m <- m / 10; }
+        $ret $decimal[M]::pack(&mut w);
+    }
+    # "[-]digits[.digits][e[-]digits]"
+    $fn: parse(s: str) -> Result[$decimal[M], DecimalError] {
+        $var: DecimalWork[bool] w;
+        $var: Arr[uint8:256] text;
+        $var: uint64 n <- 0;
+        $var: uint64 i <- 0;
+        $var: bool point <- false;
+        $var: int64 frac <- 0;
+        $var: bool any <- false;
+        $if (i < s.length && (load_u8(s.data + i) == 45 || load_u8(s.data + i) == 43)) { w.sign <- load_u8(s.data + i) == 45; i <- i + 1; }
+        $while (i < s.length) {
+            $var: uint8 c <- load_u8(s.data + i);
+            $if (c >= 48 && c <= 57) {
+                any <- true;
+                $if (n > 0 || c != 48) { $if (n >= 256) { $ret Result[$decimal[M], DecimalError]::Err(DecimalError::TooLong); } text[n] <- c - 48; n <- n + 1; }
+                $if (point) { frac <- frac + 1; }
+            } $else $if (c == 46 && !point) { point <- true; }
+            $else $if (c != 95) { $break; }
+            i <- i + 1;
+        }
+        $var: int64 e <- 0;
+        $if (any && i < s.length && (load_u8(s.data + i) == 101 || load_u8(s.data + i) == 69)) {
+            i <- i + 1;
+            $var: bool down <- false;
+            $if (i < s.length && (load_u8(s.data + i) == 45 || load_u8(s.data + i) == 43)) { down <- load_u8(s.data + i) == 45; i <- i + 1; }
+            $var: bool seen <- false;
+            $while (i < s.length && load_u8(s.data + i) >= 48 && load_u8(s.data + i) <= 57 && e < 1000000000) { e <- e * 10 + ((load_u8(s.data + i) - 48) as int64); seen <- true; i <- i + 1; }
+            $if (!seen) { any <- false; }
+            $if (down) { e <- 0 - e; }
+        }
+        $if (!any || i != s.length) { $ret Result[$decimal[M], DecimalError]::Err(DecimalError::Invalid); }
+        $var: uint64 k <- 0;
+        $while (k < n) { w.d[k] <- text[n - 1 - k]; k <- k + 1; }
+        w.n <- n as int64;
+        w.exp <- e - frac;
+        $ret Result[$decimal[M], DecimalError]::Ok($decimal[M]::pack(&mut w));
+    }
+    $fn: of(s: str) -> $decimal[M] { $ret $decimal[M]::parse(s).unwrap(); }
+    $mtd: is_zero() -> bool { $var: DecimalWork[bool] w <- $cslf.work(); $ret w.n == 0; }
+    $mtd: neg() -> $decimal[M] { $var: DecimalWork[bool] w <- $cslf.work(); w.sign <- !w.sign; $ret $decimal[M]::pack(&mut w); }
+    $mtd: abs() -> $decimal[M] { $var: DecimalWork[bool] w <- $cslf.work(); w.sign <- false; $ret $decimal[M]::pack(&mut w); }
+    $mtd: sum_with(o: &$decimal[M], flip: bool) -> $decimal[M] {
+        $var: DecimalWork[bool] a <- $cslf.work();
+        $var: DecimalWork[bool] b <- o.work();
+        $if (flip) { b.sign <- !b.sign; }
+        $if (a.n == 0) { $if (a.exp < b.exp && b.n == 0) { b.exp <- a.exp; } $ret $decimal[M]::pack(&mut b); }
+        $if (b.n == 0) { $ret $decimal[M]::pack(&mut a); }
+        # a number far below the other cannot change its M digits: it only decides a tie
+        $if (a.exp + a.n + (M as int64) + 2 < b.exp + b.n) { $ret $decimal[M]::pack(&mut b); }
+        $if (b.exp + b.n + (M as int64) + 2 < a.exp + a.n) { $ret $decimal[M]::pack(&mut a); }
+        $if (a.exp > b.exp) { dw_shift[bool](&mut a, a.exp - b.exp); } $else { dw_shift[bool](&mut b, b.exp - a.exp); }
+        $if (a.sign == b.sign) { dw_add[bool](&mut a, &b); $ret $decimal[M]::pack(&mut a); }
+        $if (dw_cmp[bool](&a, &b) >= 0) { dw_sub[bool](&mut a, &b); $ret $decimal[M]::pack(&mut a); }
+        dw_sub[bool](&mut b, &a);
+        $ret $decimal[M]::pack(&mut b);
+    }
+    $operator: "+"(o: $decimal[M]) -> $decimal[M] { $ret $cslf.sum_with(&o, false); }
+    $operator: "-"(o: $decimal[M]) -> $decimal[M] { $ret $cslf.sum_with(&o, true); }
+    $operator: "*"(o: $decimal[M]) -> $decimal[M] {
+        $var: DecimalWork[bool] a <- $cslf.work();
+        $var: DecimalWork[bool] b <- o.work();
+        $var: DecimalWork[bool] r;
+        r.exp <- a.exp + b.exp;
+        r.sign <- a.sign != b.sign;
+        $var: int64 j <- 0;
+        $while (j < b.n) {
+            $var: uint64 carry <- 0;
+            $var: int64 i <- 0;
+            $while (i < a.n || carry != 0) {
+                $var: uint64 s <- (r.d[(i + j) as uint64] as uint64) + carry;
+                $if (i < a.n) { s <- s + (a.d[i as uint64] as uint64) * (b.d[j as uint64] as uint64); }
+                r.d[(i + j) as uint64] <- (s % 10) as uint8;
+                carry <- s / 10;
+                i <- i + 1;
+            }
+            $if (i + j > r.n) { r.n <- i + j; }
+            j <- j + 1;
+        }
+        $ret $decimal[M]::pack(&mut r);
+    }
+    $operator: "/"(o: $decimal[M]) -> $decimal[M] {
+        $var: DecimalWork[bool] a <- $cslf.work();
+        $var: DecimalWork[bool] b <- o.work();
+        $if (b.n == 0) { panic("decimal division by zero", 24); $unreachable; }
+        $var: DecimalWork[bool] rem;
+        $var: Arr[uint8:264] q;
+        $var: int64 qn <- 0;
+        $var: int64 taken <- 0;
+        $var: int64 extra <- 0;
+        $while (a.n > 0) {
+            $if (taken >= a.n && (rem.n == 0 || qn > M as int64)) { $break; }
+            $var: uint8 next <- 0;
+            $if (taken < a.n) { next <- a.d[(a.n - 1 - taken) as uint64]; } $else { extra <- extra + 1; }
+            taken <- taken + 1;
+            dw_shift[bool](&mut rem, 1);
+            $if (rem.n == 0 && next != 0) { rem.n <- 1; }
+            rem.d[0] <- next;
+            $var: uint8 times <- 0;
+            $while (dw_cmp[bool](&rem, &b) >= 0) { dw_sub[bool](&mut rem, &b); times <- times + 1; }
+            $if (qn > 0 || times != 0) { q[qn as uint64] <- times; qn <- qn + 1; }
+        }
+        # what is left over only matters for the rounding: one more digit says so
+        $if (rem.n != 0) { q[qn as uint64] <- 1; qn <- qn + 1; extra <- extra + 1; }
+        $var: DecimalWork[bool] r;
+        $var: int64 k <- 0;
+        $while (k < qn) { r.d[k as uint64] <- q[(qn - 1 - k) as uint64]; k <- k + 1; }
+        r.n <- qn;
+        r.exp <- a.exp - b.exp - extra;
+        r.sign <- a.sign != b.sign;
+        $ret $decimal[M]::pack(&mut r);
+    }
+    $mtd: cmp(o: $decimal[M]) -> int64 {
+        $var: $decimal[M] d <- $cslf.sum_with(&o, true);
+        $if (d.is_zero()) { $ret 0; }
+        $if (d.sign) { $ret 0 - 1; }
+        $ret 1;
+    }
+    $operator: "=="(o: $decimal[M]) -> bool { $ret $cslf.cmp(o) == 0; }
+    $operator: "!="(o: $decimal[M]) -> bool { $ret $cslf.cmp(o) != 0; }
+    $operator: "<"(o: $decimal[M]) -> bool { $ret $cslf.cmp(o) < 0; }
+    $operator: "<="(o: $decimal[M]) -> bool { $ret $cslf.cmp(o) <= 0; }
+    $operator: ">"(o: $decimal[M]) -> bool { $ret $cslf.cmp(o) > 0; }
+    $operator: ">="(o: $decimal[M]) -> bool { $ret $cslf.cmp(o) >= 0; }
+    # plain notation
+    $mtd: to_str() -> str {
+        $var: DecimalWork[bool] w <- $cslf.work();
+        $var: $list[uint8] out;
+        $if (w.sign) { out.push(45); }
+        $var: int64 whole <- w.n + w.exp;
+        $if (whole <= 0) {
+            out.push(48);
+            $if (w.exp < 0) {
+                out.push(46);
+                $var: int64 z <- whole;
+                $while (z < 0) { out.push(48); z <- z + 1; }
+                $var: int64 i <- w.n - 1;
+                $while (i >= 0) { out.push(48 + w.d[i as uint64]); i <- i - 1; }
+            }
+        } $else {
+            $var: int64 i <- w.n - 1;
+            $var: int64 left <- whole;
+            $while (left > 0 || i >= 0) {
+                $if (left == 0) { out.push(46); }
+                $if (i >= 0) { out.push(48 + w.d[i as uint64]); i <- i - 1; } $else { out.push(48); }
+                left <- left - 1;
+            }
+        }
+        $var: str s;
+        s.data <- out.data;
+        s.length <- out.count;
+        $ret s;
+    }
+}
+
+# ---- tensors ($vector, $matrix, $tensor): a row-major block of elements of type T with up to six axes. A tensor value
+# refers to its block (clone() copies it); every operation builds a new one.
+$struct: $tensor[T] { ptr data; uint64 rank; Arr[uint64:6] dims; uint64 count; }
+$fn: tensor_bits[U](s: uint64) -> float64 {
+    # a pseudo random number in [0, 1) from the state at s
+    $var: uint64 x <- load_i64(s as ptr) as uint64;
+    $if (x == 0) { x <- 2463534242; }
+    x <- x ^ (x <&s 13);
+    x <- x ^ (x >&s 7);
+    x <- x ^ (x <&s 17);
+    store_i64(s as ptr, x as int64);
+    $ret ((x >&s 11) as float64) / 9007199254740992.0;
+}
+$fn: tensor_exp[U](v: float64) -> float64 {
+    $if (v > 709.7) { $ret 1.0 / 0.0; }
+    $if (v < -745.0) { $ret 0.0; }
+    $var: float64 k <- v * 1.4426950408889634;
+    $var: int64 n <- k as int64;
+    $if (v < 0.0) { n <- n - 1; }
+    $var: float64 r <- v - (n as float64) * 0.6931471805599453;
+    $var: float64 term <- 1.0;
+    $var: float64 sum <- 1.0;
+    $var: int64 i <- 1;
+    $while (i < 22) { term <- term * r / (i as float64); sum <- sum + term; i <- i + 1; }
+    $while (n > 0) { sum <- sum * 2.0; n <- n - 1; }
+    $while (n < 0) { sum <- sum * 0.5; n <- n + 1; }
+    $ret sum;
+}
+$fn: tensor_ln[U](v: float64) -> float64 {
+    $var: float64 x <- v;
+    $var: float64 e <- 0.0;
+    $while (x > 1.5) { x <- x * 0.5; e <- e + 1.0; }
+    $while (x < 0.75) { x <- x * 2.0; e <- e - 1.0; }
+    $var: float64 t <- (x - 1.0) / (x + 1.0);
+    $var: float64 t2 <- t * t;
+    $var: float64 sum <- 0.0;
+    $var: float64 p <- t;
+    $var: int64 i <- 1;
+    $while (i < 40) { sum <- sum + p / (i as float64); p <- p * t2; i <- i + 2; }
+    $ret 2.0 * sum + e * 0.6931471805599453;
+}
+# the cosine of 2 pi times u
+$fn: tensor_cos_turns[U](u: float64) -> float64 {
+    $var: float64 t <- u - ((u as int64) as float64);
+    $if (t > 0.5) { t <- 1.0 - t; }
+    $var: float64 x <- t * 6.283185307179586;
+    $var: float64 term <- 1.0;
+    $var: float64 sum <- 1.0;
+    $var: int64 i <- 1;
+    $while (i < 16) { term <- 0.0 - term * x * x / (((2 * i - 1) * (2 * i)) as float64); sum <- sum + term; i <- i + 1; }
+    $ret sum;
+}
+$impl: $tensor[T] {
+    $fn: blank(rank: uint64, dims: &Arr[uint64:6]) -> $tensor[T] {
+        $var: $tensor[T] t;
+        t.rank <- rank;
+        t.count <- 1;
+        $var: uint64 i <- 0;
+        $while (i < 6) { t.dims[i] <- 1; $if (i < rank) { t.dims[i] <- dims[i]; } t.count <- t.count * t.dims[i]; i <- i + 1; }
+        $var: uint64 bytes <- t.count * $sizeof[T];
+        $if (bytes == 0) { bytes <- 8; }
+        $var: int64 r <- $sys_mmap(bytes as int64);
+        $if (r < 0) { panic("out of memory", 13); $unreachable; }
+        t.data <- r as ptr;
+        $ret t;
+    }
+    $fn: make(kind: uint64, rank: uint64, d0: uint64, d1: uint64, d2: uint64, d3: uint64, d4: uint64, d5: uint64) -> $tensor[T] {
+        $var: Arr[uint64:6] dims;
+        dims[0] <- d0; dims[1] <- d1; dims[2] <- d2; dims[3] <- d3; dims[4] <- d4; dims[5] <- d5;
+        $var: $tensor[T] t <- $tensor[T]::blank(rank, &dims);
+        $if (kind == 1) { t.fill(1 as T); }
+        $if (kind >= 2) {
+            $var: Arr[int64:1] state;
+            state[0] <- 88172645463325252 + (t.count as int64);
+            $var: uint64 s <- ((&state) as ptr) as uint64;
+            $var: uint64 i <- 0;
+            $while (i < t.count) {
+                $var: float64 u <- tensor_bits[T](s);
+                $if (kind == 2) { u <- __fsqrt64__(-2.0 * tensor_ln[T](u + 0.0000000000000001)) * tensor_cos_turns[T](tensor_bits[T](s)); }
+                t.put(i, u as T);
+                i <- i + 1;
+            }
+        }
+        $ret t;
+    }
+    $fn: full_of(v: T, rank: uint64, d0: uint64, d1: uint64, d2: uint64, d3: uint64, d4: uint64, d5: uint64) -> $tensor[T] {
+        $var: $tensor[T] t <- $tensor[T]::make(0, rank, d0, d1, d2, d3, d4, d5);
+        t.fill(v);
+        $ret t;
+    }
+    $fn: with_shape(shape: &[uint64]) -> $tensor[T] {
+        $var: Arr[uint64:6] dims;
+        $if (shape.len() > 6) { panic("a tensor has at most 6 axes", 27); $unreachable; }
+        $var: uint64 i <- 0;
+        $while (i < shape.len()) { dims[i] <- shape[i]; i <- i + 1; }
+        $ret $tensor[T]::blank(shape.len(), &dims);
+    }
+    $mtd: len() -> uint64 { $ret $cslf.count; }
+    $mtd: ndim() -> uint64 { $ret $cslf.rank; }
+    $mtd: dim(i: uint64) -> uint64 { $ret $cslf.dims[i]; }
+    $mtd: index(i: uint64) -> &mut T {
+        $if (i >= $cslf.count) { panic("index out of bounds", 19); $unreachable; }
+        $ret ($cslf.data + i * $sizeof[T]) as &mut T;
+    }
+    $mtd: get(i: uint64) -> T { $var: &mut T p <- $cslf.index(i); $ret *p; }
+    $mtd: put(i: uint64, v: T) -> void { $var: &mut T p <- $cslf.index(i); *p <- v; }
+    $mtd: at2(r: uint64, c: uint64) -> &mut T {
+        $if ($cslf.rank != 2 || r >= $cslf.dims[0] || c >= $cslf.dims[1]) { panic("index out of bounds", 19); $unreachable; }
+        $ret $cslf.index(r * $cslf.dims[1] + c);
+    }
+    $mtd: at3(a: uint64, b: uint64, c: uint64) -> &mut T {
+        $if ($cslf.rank != 3 || a >= $cslf.dims[0] || b >= $cslf.dims[1] || c >= $cslf.dims[2]) { panic("index out of bounds", 19); $unreachable; }
+        $ret $cslf.index((a * $cslf.dims[1] + b) * $cslf.dims[2] + c);
+    }
+    $mtd: fill(v: T) -> void { $var: uint64 i <- 0; $while (i < $cslf.count) { $cslf.put(i, v); i <- i + 1; } }
+    $mtd: clone() -> $tensor[T] {
+        $var: $tensor[T] t <- $tensor[T]::blank($cslf.rank, &$cslf.dims);
+        raw_copy(t.data, $cslf.data, $cslf.count * $sizeof[T]);
+        $ret t;
+    }
+    $mtd: reshape2(a: uint64, b: uint64) -> $tensor[T] {
+        $if (a * b != $cslf.count) { panic("the new shape has a different number of elements", 48); $unreachable; }
+        $var: $tensor[T] t <- $cslf.clone();
+        t.rank <- 2; t.dims[0] <- a; t.dims[1] <- b;
+        $var: uint64 i <- 2;
+        $while (i < 6) { t.dims[i] <- 1; i <- i + 1; }
+        $ret t;
+    }
+    # the last two axes exchanged
+    $mtd: transpose() -> $tensor[T] {
+        $if ($cslf.rank < 2) { $ret $cslf.clone(); }
+        $var: Arr[uint64:6] dims <- $cslf.dims;
+        $var: uint64 r <- $cslf.dims[$cslf.rank - 2];
+        $var: uint64 c <- $cslf.dims[$cslf.rank - 1];
+        dims[$cslf.rank - 2] <- c; dims[$cslf.rank - 1] <- r;
+        $var: $tensor[T] t <- $tensor[T]::blank($cslf.rank, &dims);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.count) {
+            $var: uint64 block <- i / (r * c);
+            $var: uint64 inside <- i % (r * c);
+            t.put(block * r * c + (inside % c) * r + inside / c, $cslf.get(i));
+            i <- i + 1;
+        }
+        $ret t;
+    }
+    # the element of this tensor that position i of the broadcast result of shape (rank, dims) reads
+    $mtd: spread(i: uint64, rank: uint64, dims: &Arr[uint64:6]) -> uint64 {
+        $var: uint64 rest <- i;
+        $var: uint64 pos <- 0;
+        $var: uint64 stride <- 1;
+        $var: uint64 k <- 0;
+        $while (k < rank) {
+            $var: uint64 axis <- rank - 1 - k;
+            $var: uint64 here <- rest % dims[axis];
+            rest <- rest / dims[axis];
+            $if (k < $cslf.rank) {
+                $var: uint64 mine <- $cslf.dims[$cslf.rank - 1 - k];
+                $if (mine != 1) { pos <- pos + here * stride; }
+                stride <- stride * mine;
+            }
+            k <- k + 1;
+        }
+        $ret pos;
+    }
+    $mtd: zip(o: &$tensor[T], op: uint8) -> $tensor[T] {
+        $var: uint64 rank <- $cslf.rank;
+        $if (o.rank > rank) { rank <- o.rank; }
+        $var: Arr[uint64:6] dims;
+        $var: uint64 k <- 0;
+        $while (k < rank) {
+            $var: uint64 a <- 1;
+            $var: uint64 b <- 1;
+            $if (k < $cslf.rank) { a <- $cslf.dims[$cslf.rank - 1 - k]; }
+            $if (k < o.rank) { b <- o.dims[o.rank - 1 - k]; }
+            $if (a != b && a != 1 && b != 1) { panic("the shapes do not broadcast", 27); $unreachable; }
+            $if (a == 1) { a <- b; }
+            dims[rank - 1 - k] <- a;
+            k <- k + 1;
+        }
+        $var: $tensor[T] r <- $tensor[T]::blank(rank, &dims);
+        $var: uint64 i <- 0;
+        $while (i < r.count) {
+            $var: T x <- $cslf.get($cslf.spread(i, rank, &dims));
+            $var: T y <- o.get(o.spread(i, rank, &dims));
+            $if (op == 0) { r.put(i, x + y); }
+            $else $if (op == 1) { r.put(i, x - y); }
+            $else $if (op == 2) { r.put(i, x * y); }
+            $else { r.put(i, x / y); }
+            i <- i + 1;
+        }
+        $ret r;
+    }
+    $operator: "+"(o: $tensor[T]) -> $tensor[T] { $ret $cslf.zip(&o, 0); }
+    $operator: "-"(o: $tensor[T]) -> $tensor[T] { $ret $cslf.zip(&o, 1); }
+    $operator: "*"(o: $tensor[T]) -> $tensor[T] { $ret $cslf.zip(&o, 2); }
+    $operator: "/"(o: $tensor[T]) -> $tensor[T] { $ret $cslf.zip(&o, 3); }
+    $mtd: scale(k: T) -> $tensor[T] { $var: $tensor[T] r <- $cslf.clone(); $var: uint64 i <- 0; $while (i < r.count) { r.put(i, r.get(i) * k); i <- i + 1; } $ret r; }
+    $mtd: shift(k: T) -> $tensor[T] { $var: $tensor[T] r <- $cslf.clone(); $var: uint64 i <- 0; $while (i < r.count) { r.put(i, r.get(i) + k); i <- i + 1; } $ret r; }
+    # matrix product over the last two axes; the axes before them broadcast. A vector counts as one row (left) or one column (right).
+    $operator: "@"(o: $tensor[T]) -> $tensor[T] {
+        $if ($cslf.rank == 0 || o.rank == 0) { panic("a matrix product needs vectors or matrices", 42); $unreachable; }
+        $var: uint64 m <- 1;
+        $var: uint64 k <- $cslf.dims[$cslf.rank - 1];
+        $var: uint64 n <- 1;
+        $var: uint64 k2 <- o.dims[0];
+        $if ($cslf.rank >= 2) { m <- $cslf.dims[$cslf.rank - 2]; }
+        $if (o.rank >= 2) { k2 <- o.dims[o.rank - 2]; n <- o.dims[o.rank - 1]; }
+        $if (k != k2) { panic("the shapes of a matrix product do not match", 43); $unreachable; }
+        $var: uint64 la <- 0;
+        $var: uint64 lb <- 0;
+        $if ($cslf.rank > 2) { la <- $cslf.rank - 2; }
+        $if (o.rank > 2) { lb <- o.rank - 2; }
+        $var: uint64 lead <- la;
+        $if (lb > lead) { lead <- lb; }
+        $var: Arr[uint64:6] dims;
+        $var: uint64 blocks <- 1;
+        $var: uint64 j <- 0;
+        $while (j < lead) {
+            $var: uint64 a <- 1;
+            $var: uint64 b <- 1;
+            $if (j < la) { a <- $cslf.dims[la - 1 - j]; }
+            $if (j < lb) { b <- o.dims[lb - 1 - j]; }
+            $if (a != b && a != 1 && b != 1) { panic("the shapes do not broadcast", 27); $unreachable; }
+            $if (a == 1) { a <- b; }
+            dims[lead - 1 - j] <- a;
+            blocks <- blocks * a;
+            j <- j + 1;
+        }
+        $var: uint64 rank <- lead;
+        $if ($cslf.rank >= 2) { dims[rank] <- m; rank <- rank + 1; }
+        $if (o.rank >= 2) { dims[rank] <- n; rank <- rank + 1; }
+        $var: $tensor[T] r <- $tensor[T]::blank(rank, &dims);
+        $var: uint64 block <- 0;
+        $while (block < blocks) {
+            $var: uint64 rest <- block;
+            $var: uint64 pa <- 0;
+            $var: uint64 pb <- 0;
+            $var: uint64 sa <- 1;
+            $var: uint64 sb <- 1;
+            j <- 0;
+            $while (j < lead) {
+                $var: uint64 here <- rest % dims[lead - 1 - j];
+                rest <- rest / dims[lead - 1 - j];
+                $if (j < la) { $var: uint64 mine <- $cslf.dims[la - 1 - j]; $if (mine != 1) { pa <- pa + here * sa; } sa <- sa * mine; }
+                $if (j < lb) { $var: uint64 mine <- o.dims[lb - 1 - j]; $if (mine != 1) { pb <- pb + here * sb; } sb <- sb * mine; }
+                j <- j + 1;
+            }
+            $var: uint64 row <- 0;
+            $while (row < m) {
+                $var: uint64 col <- 0;
+                $while (col < n) {
+                    $var: T sum <- 0 as T;
+                    $var: uint64 i <- 0;
+                    $while (i < k) { sum <- sum + $cslf.get((pa * m + row) * k + i) * o.get((pb * k + i) * n + col); i <- i + 1; }
+                    r.put((block * m + row) * n + col, sum);
+                    col <- col + 1;
+                }
+                row <- row + 1;
+            }
+            block <- block + 1;
+        }
+        $ret r;
+    }
+    $operator: "=="(o: $tensor[T]) -> bool {
+        $if ($cslf.rank != o.rank) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.rank) { $if ($cslf.dims[i] != o.dims[i]) { $ret false; } i <- i + 1; }
+        i <- 0;
+        $while (i < $cslf.count) { $if ($cslf.get(i) != o.get(i)) { $ret false; } i <- i + 1; }
+        $ret true;
+    }
+    $operator: "!="(o: $tensor[T]) -> bool { $ret !($cslf == o); }
+    # reduces one axis (or every axis when axis is -1): kind 0 sum, 1 largest, 2 smallest
+    $mtd: reduce(kind: uint8, axis: int64, keepdims: bool) -> $tensor[T] {
+        $var: uint64 before <- 1;
+        $var: uint64 width <- $cslf.count;
+        $var: uint64 after <- 1;
+        $var: Arr[uint64:6] dims;
+        $var: uint64 rank <- 0;
+        $if (axis >= 0) {
+            $if (axis as uint64 >= $cslf.rank) { panic("no such axis", 12); $unreachable; }
+            $var: uint64 i <- 0;
+            $while (i < $cslf.rank) {
+                $if (i < axis as uint64) { before <- before * $cslf.dims[i]; }
+                $if (i > axis as uint64) { after <- after * $cslf.dims[i]; }
+                $if (i != axis as uint64) { dims[rank] <- $cslf.dims[i]; rank <- rank + 1; }
+                $else $if (keepdims) { dims[rank] <- 1; rank <- rank + 1; }
+                i <- i + 1;
+            }
+            width <- $cslf.dims[axis as uint64];
+        } $else $if (keepdims) {
+            $while (rank < $cslf.rank) { dims[rank] <- 1; rank <- rank + 1; }
+        }
+        $if (width == 0 && kind != 0) { panic("no largest element of an empty axis", 35); $unreachable; }
+        $var: $tensor[T] r <- $tensor[T]::blank(rank, &dims);
+        $var: uint64 b <- 0;
+        $while (b < before) {
+            $var: uint64 a <- 0;
+            $while (a < after) {
+                $var: T acc <- 0 as T;
+                $if (kind != 0) { acc <- $cslf.get((b * width) * after + a); }
+                $var: uint64 w <- 0;
+                $while (w < width) {
+                    $var: T v <- $cslf.get((b * width + w) * after + a);
+                    $if (kind == 0) { acc <- acc + v; }
+                    $else $if (kind == 1) { $if (v > acc) { acc <- v; } }
+                    $else $if (v < acc) { acc <- v; }
+                    w <- w + 1;
+                }
+                r.put(b * after + a, acc);
+                a <- a + 1;
+            }
+            b <- b + 1;
+        }
+        $ret r;
+    }
+    $mtd: sum(axis: int64 = -1, keepdims: bool = false) -> $tensor[T] { $ret $cslf.reduce(0, axis, keepdims); }
+    $mtd: max(axis: int64 = -1, keepdims: bool = false) -> $tensor[T] { $ret $cslf.reduce(1, axis, keepdims); }
+    $mtd: min(axis: int64 = -1, keepdims: bool = false) -> $tensor[T] { $ret $cslf.reduce(2, axis, keepdims); }
+    $mtd: item() -> T { $if ($cslf.count != 1) { panic("item() needs a tensor of one element", 36); $unreachable; } $ret $cslf.get(0); }
+    $mtd: exp() -> $tensor[T] { $var: $tensor[T] r <- $cslf.clone(); $var: uint64 i <- 0; $while (i < r.count) { r.put(i, tensor_exp[T](r.get(i) as float64) as T); i <- i + 1; } $ret r; }
+    $mtd: sqrt() -> $tensor[T] { $var: $tensor[T] r <- $cslf.clone(); $var: uint64 i <- 0; $while (i < r.count) { r.put(i, __fsqrt64__(r.get(i) as float64) as T); i <- i + 1; } $ret r; }
 }

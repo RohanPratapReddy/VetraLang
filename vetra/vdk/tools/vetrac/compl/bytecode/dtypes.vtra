@@ -1,0 +1,193 @@
+# compl: the spellings of the numeric container types of the language, mapped to the generic types of the prelude:
+#   $cmplx, $cmplx(float64)             complex numbers (default float32 parts)
+#   $frac, $frac(uint32)                exact fractions (default uint64)
+#   $decimal, $decimal(8, 40)           decimals of msize digits (default 34; the exponent is an int64)
+#   $vector[T:N], $matrix[T:R,C], $tensor[T, [d, ...]], $tensor[T, rank], $tensor[T]
+# A shape written in a tensor type is noted for the declaration or the "::zeros()" that follows.
+
+# the noted shape: 0 the rank plus one (0: none), 8.. six extents
+$const: int64 SHAPE_MAX <- 6;
+
+$fn: at_dtype_word(ptr cx) -> bool {
+    $if (rd(cx, L_KIND) != K_DOLLAR || rd(cx, P_MOD) == rd(cx, P_PRELUDE)) { $ret false; }
+    $ret at_word(cx, "$cmplx") || at_word(cx, "$frac") || at_word(cx, "$decimal") || at_word(cx, "$vector") || at_word(cx, "$matrix") || at_word(cx, "$tensor");
+}
+$fn: dtype_instance(ptr cx, ptr name, int64 len, int64 arg, int64 at) -> int64 {
+    $var: int64 base <- ty_find_named(cx, name, len);
+    $if (base < 0) { diag_emit(cx, E_UNSUPPORTED, at, "this operation needs the prelude"); $ret T_ERR; }
+    $var: ptr args <- arena_alloc(cx, 8);
+    wr(args, 0, arg);
+    $ret ty_instantiate(cx, base, args, 1, at);
+}
+$fn: shape_note(ptr cx) -> ptr {
+    $if (rd(cx, C_SHAPE) == 0) { wr(cx, C_SHAPE, perm_alloc(cx, 64) as int64); }
+    $ret rd(cx, C_SHAPE) as ptr;
+}
+$fn: shape_add(ptr cx, ptr sh, int64 d, int64 at) -> bool {
+    $var: int64 r <- rd(sh, 0) - 1;
+    $if (r >= SHAPE_MAX) { diag_emit(cx, E_UNSUPPORTED, at, "a tensor has at most 6 axes"); $ret false; }
+    wr(sh, 8 + r * 8, d);
+    wr(sh, 0, r + 2);
+    $ret true;
+}
+# "[T : R, C]" of vectors and matrices, "[T, [d, ...]]" and "[T, rank]" of tensors
+$fn: parse_tensor_type(ptr cx, int64 kind, int64 at) -> int64 {
+    $if (!expect_op(cx, op1(91), "[")) { $ret T_ERR; }
+    $var: int64 elem <- parse_type(cx);
+    $if (elem == T_ERR) { $ret T_ERR; }
+    $var: ptr sh <- shape_note(cx);
+    wr(sh, 0, 0);
+    $if (kind != 3) {
+        $if (!accept_op(cx, op1(58)) && !accept_op(cx, op1(44))) { diag_emit(cx, E_EXPECTED, at, ":"); $ret T_ERR; }
+        wr(sh, 0, 1);
+        $loop {
+            $var: int64 d <- const_int(cx);
+            $if (d < 0 || !shape_add(cx, sh, d, at)) { $ret T_ERR; }
+            $if (!accept_op(cx, op1(44))) { $break; }
+        }
+        $if (rd(sh, 0) != kind + 1) { diag_emit(cx, E_ARG_COUNT, at, "a vector has one extent and a matrix two"); $ret T_ERR; }
+    } $else $if (accept_op(cx, op1(44))) {
+        $if (accept_op(cx, op1(91))) {
+            wr(sh, 0, 1);
+            $while (!tok_is_op(cx, op1(93)) && rd(cx, L_KIND) != K_EOF) {
+                $var: int64 d <- const_int(cx);
+                $if (d < 0 || !shape_add(cx, sh, d, at)) { $ret T_ERR; }
+                $if (!accept_op(cx, op1(44))) { $break; }
+            }
+            $if (!expect_op(cx, op1(93), "]")) { $ret T_ERR; }
+        } $else { $if (const_int(cx) < 0) { $ret T_ERR; } }
+    }
+    $if (!expect_op(cx, op1(93), "]")) { $ret T_ERR; }
+    $ret dtype_instance(cx, "$tensor", 7, elem, at);
+}
+$fn: parse_dtype_type(ptr cx) -> int64 {
+    $var: int64 at <- rd(cx, L_START);
+    $if (at_word(cx, "$vector")) { lex_next(cx); $ret parse_tensor_type(cx, 1, at); }
+    $if (at_word(cx, "$matrix")) { lex_next(cx); $ret parse_tensor_type(cx, 2, at); }
+    $if (at_word(cx, "$tensor")) { lex_next(cx); $ret parse_tensor_type(cx, 3, at); }
+    $var: int64 which <- 0;
+    $if (at_word(cx, "$frac")) { which <- 1; }
+    $if (at_word(cx, "$decimal")) { which <- 2; }
+    lex_next(cx);
+    $var: int64 close <- 0;
+    $if (tok_is_op(cx, op1(91))) { close <- 93; }
+    $else $if (tok_is_op(cx, op1(40)) && dtype_parameter_ahead(cx, which)) { close <- 41; }
+    $var: int64 arg <- T_F32;
+    $if (which == 1) { arg <- T_U64; }
+    $if (which == 2) { arg <- CONSTARG_BASE + 34; }
+    $if (close != 0) {
+        lex_next(cx);
+        $if (which == 2) {
+            $var: int64 first <- const_int(cx);
+            $var: int64 m <- first;
+            $if (accept_op(cx, op1(44))) { m <- const_int(cx); }
+            $if (m < 1 || m > 120) { diag_emit(cx, E_UNSUPPORTED, at, "a decimal has between 1 and 120 digits"); $ret T_ERR; }
+            arg <- CONSTARG_BASE + m;
+        } $else {
+            arg <- parse_type(cx);
+            $if (arg == T_ERR) { $ret T_ERR; }
+        }
+        $if (!expect_op(cx, op1(close), "a closing bracket")) { $ret T_ERR; }
+    }
+    $if (which == 0) { $ret dtype_instance(cx, "$cmplx", 6, arg, at); }
+    $if (which == 1) { $ret dtype_instance(cx, "$frac", 5, arg, at); }
+    $ret dtype_instance(cx, "$decimal", 8, arg, at);
+}
+# at "(": does a type parameter follow ( "$cmplx(float64)" ) rather than the values of a constructor ( "$cmplx(1.0, 2.0)" )
+$fn: dtype_parameter_ahead(ptr cx, int64 which) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool r <- false;
+    $if (which == 2) {
+        $if (rd(cx, L_KIND) == K_INT) {
+            lex_next(cx);
+            $if (accept_op(cx, op1(44)) && rd(cx, L_KIND) == K_INT) { lex_next(cx); }
+            r <- tok_is_op(cx, op1(41));
+        }
+    } $else $if (rd(cx, L_KIND) == K_IDENT && ty_lookup(tok_ptr(cx), tok_len(cx)) >= 0) {
+        lex_next(cx);
+        r <- tok_is_op(cx, op1(41));
+    }
+    lex_restore(cx, sv);
+    $ret r;
+}
+
+# the registers of rank and six extents of the noted shape, from position first of regs
+$fn: shape_args(ptr cx, ptr regs, int64 first, ptr sh) -> void {
+    $var: int64 r <- 0;
+    $if (rd(sh, 0) > 0) { r <- rd(sh, 0) - 1; }
+    wr(regs, first * 8, vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, r));
+    $var: int64 i <- 0;
+    $while (i < SHAPE_MAX) {
+        $var: int64 d <- 1;
+        $if (i < r) { d <- rd(sh, 8 + i * 8); }
+        wr(regs, (first + 1 + i) * 8, vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, d));
+        i <- i + 1;
+    }
+}
+# a tensor of type t with the noted shape, filled according to kind (0 zeros, 1 ones, 2 normal, 3 uniform random)
+$fn: tensor_make(ptr cx, int64 t, ptr sh, int64 kind, int64 at) -> bool {
+    $if (!ty_need(cx, t, at)) { p_err(cx); $ret false; }
+    $var: ptr regs <- arena_alloc(cx, 80);
+    wr(regs, 0, vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, kind));
+    shape_args(cx, regs, 1, sh);
+    $ret sel_call(cx, t, "make", 4, regs, at);
+}
+# a declaration without a value of a type with a noted shape
+$fn: shaped_default(ptr cx, int64 t, int64 raddr, int64 at) -> void {
+    $if (rd(cx, C_SHAPE) == 0 || !ty_instance_of(cx, t, "$tensor") || rd(rd(cx, C_SHAPE) as ptr, 0) == 0) { $ret; }
+    $if (tensor_make(cx, t, rd(cx, C_SHAPE) as ptr, 0, at)) { vir_emit(cx, VO_MEMCPY, 0, raddr, mat(cx), ty_size_of(cx, t)); }
+}
+
+# "$tensor[...]::zeros()" and friends, "$cmplx(a, b)", "$frac::from_int(3)"
+$fn: parse_dtype_expr(ptr cx) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    $var: bool shaped <- at_word(cx, "$vector") || at_word(cx, "$matrix") || at_word(cx, "$tensor");
+    $var: int64 t <- parse_dtype_type(cx);
+    $if (t == T_ERR) { p_err(cx); $ret; }
+    $if (shaped && tok_is_op(cx, op2(58, 58))) {
+        $var: ptr sh <- arena_alloc(cx, 64);
+        mem_copy(sh, shape_note(cx), 64);
+        $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, sv);
+        lex_next(cx);
+        $var: int64 kind <- 0 - 1;
+        $if (rd(cx, L_KIND) == K_IDENT) {
+            $if (name_is(tok_ptr(cx), tok_len(cx), "zeros")) { kind <- 0; }
+            $if (name_is(tok_ptr(cx), tok_len(cx), "ones")) { kind <- 1; }
+            $if (name_is(tok_ptr(cx), tok_len(cx), "randn")) { kind <- 2; }
+            $if (name_is(tok_ptr(cx), tok_len(cx), "rand")) { kind <- 3; }
+        }
+        $if (kind >= 0 && rd(sh, 0) > 0) {
+            lex_next(cx);
+            $if (!expect_op(cx, op1(40), "(") || !expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+            tensor_make(cx, t, sh, kind, at);
+            $ret;
+        }
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "full") && rd(sh, 0) > 0) {
+            lex_next(cx);
+            $if (!ty_need(cx, t, at)) { p_err(cx); $ret; }
+            $var: int64 elem <- rd(rd(ty_rec(cx, t), 112) as ptr, 0);
+            $if (!expect_op(cx, op1(40), "(")) { p_err(cx); $ret; }
+            parse_expr_want(cx, elem);
+            $if (rd(cx, P_T) == T_ERR || !coerce(cx, elem) || !expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+            $var: ptr regs <- arena_alloc(cx, 80);
+            wr(regs, 0, mat(cx));
+            shape_args(cx, regs, 1, sh);
+            sel_call(cx, t, "full_of", 7, regs, at);
+            $ret;
+        }
+        lex_restore(cx, sv);
+    }
+    $if (tok_is_op(cx, op2(58, 58))) { parse_path_tid(cx, t, at); $ret; }
+    $if (tok_is_op(cx, op1(40))) {
+        # a constructor: the arguments go to "new"
+        $if (!ty_need(cx, t, at)) { p_err(cx); $ret; }
+        $var: int64 m <- find_method(cx, t, "new", 3);
+        $if (m < 0) { p_fail(cx, E_UNKNOWN_NAME, "constructor"); $ret; }
+        parse_call(cx, m, at);
+        $ret;
+    }
+    p_fail(cx, E_EXPECTED, "( or :: after the type");
+}

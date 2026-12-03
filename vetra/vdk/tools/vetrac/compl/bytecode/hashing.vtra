@@ -1,0 +1,112 @@
+# compl: hashing a value by what "==" sees of it. "__hash_value__(x)" folds integers byte for byte, text by its bytes, tuples,
+# structs and tagged enums part by part; a type with a "hash64" method uses it.
+
+$fn: hash_helper(ptr cx, int64 at) -> int64 {
+    $var: int64 base <- ty_find_named(cx, "$hasher", 7);
+    $if (base < 0) { diag_emit(cx, E_UNSUPPORTED, at, "this operation needs the prelude"); $ret T_ERR; }
+    $var: ptr args <- arena_alloc(cx, 8);
+    wr(args, 0, T_BOOL);
+    $var: int64 ht <- ty_instantiate(cx, base, args, 1, at);
+    $if (!ty_need(cx, ht, at)) { $ret T_ERR; }
+    $ret ht;
+}
+# acc <- step(acc, address, size)
+$fn: hash_step(ptr cx, int64 ht, ptr name, int64 len, int64 acc, int64 addr, int64 size, int64 at) -> bool {
+    $var: ptr regs <- arena_alloc(cx, 32);
+    wr(regs, 0, sel_load(cx, T_U64, acc));
+    wr(regs, 8, addr);
+    wr(regs, 16, vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, size));
+    $if (!sel_call(cx, ht, name, len, regs, at)) { $ret false; }
+    vir_emit(cx, VO_STLOC | (T_U64 <&s 8), 0, mat(cx), 0, acc);
+    $ret true;
+}
+# folds the value of type t that lies off bytes behind the address in slot base
+$fn: hash_at(ptr cx, int64 ht, int64 t, int64 base, int64 off, int64 acc, int64 at) -> bool {
+    $if (t == str_type(cx)) { $ret hash_step(cx, ht, "text", 4, acc, ptr_plus(cx, sel_load(cx, T_PTR, base), off), 0, at); }
+    $if (ty_is_float(t)) { diag_emit(cx, E_TYPE_MISMATCH, at, "a floating point value cannot be hashed"); $ret false; }
+    $if (t >= T_USER && ty_is_struct(cx, t)) {
+        $var: int64 own <- find_method(cx, t, "hash64", 6);
+        $if (own >= 0) {
+            $var: ptr regs <- arena_alloc(cx, 16);
+            wr(regs, 0, ptr_plus(cx, sel_load(cx, T_PTR, base), off));
+            wr(fn_rec(cx, own), 184, 1);
+            emit_call(cx, own, regs, at);
+            $if (!coerce(cx, T_U64)) { $ret false; }
+            $var: int64 h <- sel_keep(cx, T_U64, mat(cx));
+            $ret hash_step(cx, ht, "bytes", 5, acc, vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, 1, h), 8, at);
+        }
+    }
+    $if (t >= T_USER && (ty_is_struct(cx, t) || ty_is_tuple(cx, t))) {
+        $var: ptr rec <- ty_rec(cx, t);
+        $var: ptr fs <- rd(rec, 40) as ptr;
+        $var: int64 j <- 0;
+        $while (j < rd(rec, 48)) {
+            $if (!hash_at(cx, ht, rd(fs, j * 48 + 16), base, off + rd(fs, j * 48 + 24), acc, at)) { $ret false; }
+            j <- j + 1;
+        }
+        $ret true;
+    }
+    $if (t >= T_USER && ty_is_tagged(cx, t)) {
+        $var: ptr rec <- ty_rec(cx, t);
+        $var: int64 tagty <- rd(rec, 40);
+        $if (!hash_at(cx, ht, tagty, base, off, acc, at)) { $ret false; }
+        $var: int64 i <- 0;
+        $while (i < rd(rec, 56)) {
+            $var: ptr vr <- (rd(rec, 48) + i * 64) as ptr;
+            $var: int64 npf <- rd(vr, 32);
+            $if (npf > 0) {
+                $var: int64 lnext <- vir_new_label(cx);
+                $var: int64 tg <- vir_def(cx, VO_LOAD | (tagty <&s 8), tagty, ptr_plus(cx, sel_load(cx, T_PTR, base), off), 0, 0);
+                $var: int64 tc <- vir_def(cx, VO_CONST | (tagty <&s 8), tagty, 0, 0, rd(vr, 16));
+                $var: int64 eq <- vir_def(cx, VO_EQ | (tagty <&s 8), T_BOOL, tg, tc, 0);
+                vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, eq, 0, lnext);
+                $var: ptr pf <- rd(vr, 24) as ptr;
+                $var: int64 k <- 0;
+                $while (k < npf) {
+                    $if (!hash_at(cx, ht, rd(pf, k * 48 + 16), base, off + rd(vr, 40) + rd(pf, k * 48 + 24), acc, at)) { $ret false; }
+                    k <- k + 1;
+                }
+                vir_emit(cx, VO_JMP, 0, 0, 0, lnext);
+                vir_emit(cx, VO_LABEL, 0, 0, 0, lnext);
+            }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+    $if (t >= T_USER && ty_is_array(cx, t)) {
+        $var: int64 et <- ty_pointee(cx, t);
+        $var: int64 n <- rd(ty_rec(cx, t), 48);
+        $if (n > 256) { diag_emit(cx, E_UNSUPPORTED, at, "hashing an array of more than 256 elements"); $ret false; }
+        $var: int64 i <- 0;
+        $while (i < n) {
+            $if (!hash_at(cx, ht, et, base, off + i * ty_size_of(cx, et), acc, at)) { $ret false; }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+    $ret hash_step(cx, ht, "bytes", 5, acc, ptr_plus(cx, sel_load(cx, T_PTR, base), off), ty_size_of(cx, t), at);
+}
+# at "(" of "__hash_value__(x)"
+$fn: hash_intrinsic(ptr cx, int64 at) -> void {
+    $if (!expect_op(cx, op1(40), "(")) { p_err(cx); $ret; }
+    parse_expr(cx);
+    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR) { $ret; }
+    $if (t == T_ILIT) { $if (!coerce(cx, T_I64)) { $ret; } t <- T_I64; }
+    $if (t == T_SLIT) { t <- str_type(cx); $if (!coerce(cx, t)) { $ret; } }
+    $var: int64 addr <- 0;
+    $if (ty_is_aggr(cx, t)) { addr <- sel_copy(cx, t, mat(cx)); }
+    $else {
+        $var: int64 region <- vir_new_region(cx, 1);
+        addr <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, 1, region);
+        vir_emit(cx, VO_MEMZERO, 0, addr, 0, 8);
+        vir_emit(cx, VO_STORE | (ty_mach(cx, t) <&s 8), 0, addr, mat(cx), 0);
+    }
+    $var: int64 base <- sel_keep(cx, T_PTR, addr);
+    $var: int64 ht <- hash_helper(cx, at);
+    $if (ht == T_ERR) { p_err(cx); $ret; }
+    $var: int64 acc <- sel_keep(cx, T_U64, vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, 1469598103934665603));
+    $if (!hash_at(cx, ht, t, base, 0, acc, at)) { p_err(cx); $ret; }
+    p_set(cx, 1, T_U64, sel_load(cx, T_U64, acc));
+}

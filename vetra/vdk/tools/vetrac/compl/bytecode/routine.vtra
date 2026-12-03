@@ -312,7 +312,8 @@ $fn: stmt_async(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
     $if (!accept_op(cx, op1(61)) && !accept_op(cx, op2(60, 45))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "="); sync_stmt(cx); end_stmt(cx); $ret; }
-    parse_expr(cx);
+    # the expression runs as a task of its own (a handle it returns is waited for inside the task)
+    spawn_expr(cx);
     $var: int64 t <- rd(cx, P_T);
     $if (t == T_ERR) { sync_stmt(cx); end_stmt(cx); $ret; }
     $if (!ty_instance_of(cx, t, "$handle")) { diag_emit(cx, E_TYPE_MISMATCH, at, "$async starts an asynchronous function or a spawned routine"); sync_stmt(cx); end_stmt(cx); $ret; }
