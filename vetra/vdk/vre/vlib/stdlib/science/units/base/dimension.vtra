@@ -1,0 +1,85 @@
+$lang: 6;
+# dimension.vtra : dimension vectors with rational exponents inside a quantity record. The eight exponent numerators are the slots 4..11 (L M T I Th N J D), the common positive denominator is slot 12; the form is normalised (gcd of all eight numerators and the denominator is 1) so equality is slot equality.
+$import: ./errors;
+$import: ./number;
+
+$const: int64 UN_DIM <- 4;
+$const: int64 UN_DD <- 12;
+
+$buf[int64:9] un_dtmp;
+
+$fn:"un_dim_clear"(&[int64] q) { $var: int64 i <- 0; $while (i < 8) { q[4 + i] <- 0; i <- i + 1; } q[12] <- 1; $ret; }
+
+$fn:"un_dim_norm"(&[int64] q) -> int64 {
+    $var: int64 g <- 0; $var: int64 i <- 0;
+    $if (q[12] == 0) { $ret ERR_UNIT_BAD_ARGUMENT; }
+    $if (q[12] < 0) {
+        $if (q[12] == UN_MIN_I64) { $ret ERR_UNIT_OVERFLOW; }
+        q[12] <- 0 - q[12]; i <- 0;
+        $while (i < 8) { $if (q[4 + i] == UN_MIN_I64) { $ret ERR_UNIT_OVERFLOW; } q[4 + i] <- 0 - q[4 + i]; i <- i + 1; }
+    }
+    g <- q[12]; i <- 0;
+    $while (i < 8) { g <- un_gcd(g, q[4 + i]); i <- i + 1; }
+    $if (g > 1) { i <- 0; $while (i < 8) { q[4 + i] <- q[4 + i] // g; i <- i + 1; } q[12] <- q[12] // g; }
+    $ret UN_OK;
+}
+
+$fn:"un_dim_eq"(&[int64] a, &[int64] b) -> bool {
+    $var: int64 i <- 4;
+    $while (i <= 12) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+$fn:"un_dim_is_zero"(&[int64] a) -> bool {
+    $var: int64 i <- 4;
+    $while (i < 12) { $if (a[i] != 0) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# out = a + sign * b (sign 1: product of quantities, -1: quotient)
+$fn:"un_dim_combine"(&[int64] a, &[int64] b, int64 sign, &[int64] out) -> int64 {
+    $var: int64 i <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 dd <- 0;
+    $while (i < 8) {
+        $if (un_mul(a[4 + i], b[12], &x) != 0) { $ret ERR_UNIT_OVERFLOW; }
+        $if (un_mul(b[4 + i], a[12], &y) != 0) { $ret ERR_UNIT_OVERFLOW; }
+        $if (sign < 0) { $if (un_neg(y, &y) != 0) { $ret ERR_UNIT_OVERFLOW; } }
+        $if (un_add(x, y, &x) != 0) { $ret ERR_UNIT_OVERFLOW; }
+        un_dtmp[i] <- x; i <- i + 1;
+    }
+    $if (un_mul(a[12], b[12], &dd) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    un_dtmp[8] <- dd;
+    i <- 0; $while (i < 8) { out[4 + i] <- un_dtmp[i]; i <- i + 1; }
+    out[12] <- un_dtmp[8];
+    $ret un_dim_norm(out);
+}
+
+# out = a * (p / r), r > 0
+$fn:"un_dim_power"(&[int64] a, int64 p, int64 r, &[int64] out) -> int64 {
+    $var: int64 i <- 0; $var: int64 x <- 0; $var: int64 dd <- 0;
+    $if (r <= 0) { $ret ERR_UNIT_BAD_ARGUMENT; }
+    $while (i < 8) { $if (un_mul(a[4 + i], p, &x) != 0) { $ret ERR_UNIT_OVERFLOW; } un_dtmp[i] <- x; i <- i + 1; }
+    $if (un_mul(a[12], r, &dd) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    i <- 0; $while (i < 8) { out[4 + i] <- un_dtmp[i]; i <- i + 1; }
+    out[12] <- dd;
+    $ret un_dim_norm(out);
+}
+
+# the dimension pack of lookup.vtra (byte i = exponent i + 16) for integer exponents in -16..15, else -1
+$fn:"un_dim_pack"(&[int64] a) -> int64 {
+    $var: int64 i <- 0; $var: int64 p <- 0; $var: int64 v <- 0;
+    $if (a[12] != 1) { $ret -1; }
+    $while (i < 8) {
+        v <- a[4 + i] + 16;
+        $if (v < 0 || v > 31) { $ret -1; }
+        p <- p | (v <&s (8 * i));
+        i <- i + 1;
+    }
+    $ret p;
+}
+
+$fn:"un_dim_unpack"(int64 p, &[int64] q) {
+    $var: int64 i <- 0;
+    $while (i < 8) { q[4 + i] <- ((p >&s (8 * i)) & 255) - 16; i <- i + 1; }
+    q[12] <- 1;
+    $ret;
+}

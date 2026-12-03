@@ -1,0 +1,84 @@
+$lang: 6;
+# core.vtra : SI dimensions, exact constants and uncertainty combination of the science library (doc sections 2, 5).
+#   A dimension is seven int64 exponents (m, kg, s, A, K, mol, cd) in a slice of length seven.
+#   scc_dim_mul(&[int64] a, &[int64] b, &[int64] out), scc_dim_div(..), scc_dim_pow(&[int64] a, int64 n, &[int64] out)
+#   scc_dim_eq(&[int64] a, &[int64] b) -> uint64, scc_dim_is_one(&[int64] a) -> uint64
+#   scc_const_mantissa(id) -> uint64, scc_const_exp10(id) -> int64          the exact SI constants as mantissa times ten to the exponent:
+#       SCC_C 0 speed of light, SCC_H 1 Planck, SCC_E 2 elementary charge, SCC_KB 3 Boltzmann, SCC_NA 4 Avogadro
+#   scc_isqrt(n) -> uint64
+#   scc_combine_quadrature(&[uint64] u) -> uint64     root sum of squares of independent standard uncertainties (integer)
+
+$const: int64 ERR_SCC_DIMENSION_MISMATCH <- 12420;
+$const: int64 ERR_SCC_UNKNOWN_CONSTANT <- 12421;
+$const: uint64 SCC_C <- 0;
+$const: uint64 SCC_H <- 1;
+$const: uint64 SCC_E <- 2;
+$const: uint64 SCC_KB <- 3;
+$const: uint64 SCC_NA <- 4;
+
+$fn:"scc_dim_mul"(&[int64] a, &[int64] b, &[int64] out) {
+    $var: uint64 i <- 0;
+    $while (i < 7) { out[i] <- a[i] + b[i]; i += 1; }
+    $ret;
+}
+
+$fn:"scc_dim_div"(&[int64] a, &[int64] b, &[int64] out) {
+    $var: uint64 i <- 0;
+    $while (i < 7) { out[i] <- a[i] - b[i]; i += 1; }
+    $ret;
+}
+
+$fn:"scc_dim_pow"(&[int64] a, int64 n, &[int64] out) {
+    $var: uint64 i <- 0;
+    $while (i < 7) { out[i] <- a[i] * n; i += 1; }
+    $ret;
+}
+
+$fn:"scc_dim_eq"(&[int64] a, &[int64] b) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < 7) { $if (a[i] != b[i]) { $ret 0; } i += 1; }
+    $ret 1;
+}
+
+$fn:"scc_dim_is_one"(&[int64] a) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < 7) { $if (a[i] != 0) { $ret 0; } i += 1; }
+    $ret 1;
+}
+
+$fn:"scc_const_mantissa"(uint64 id) -> uint64 {
+    $if (id == SCC_C) { $ret 299792458; }
+    $if (id == SCC_H) { $ret 662607015; }
+    $if (id == SCC_E) { $ret 1602176634; }
+    $if (id == SCC_KB) { $ret 1380649; }
+    $if (id == SCC_NA) { $ret 602214076; }
+    $ret 0;
+}
+
+$fn:"scc_const_exp10"(uint64 id) -> int64 {
+    $if (id == SCC_C) { $ret 0; }
+    $if (id == SCC_H) { $ret -42; }
+    $if (id == SCC_E) { $ret -28; }
+    $if (id == SCC_KB) { $ret -29; }
+    $if (id == SCC_NA) { $ret 15; }
+    $ret 0;
+}
+
+$fn:"scc_isqrt"(uint64 n) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 4294967296;
+    $var: uint64 mid <- 0;
+    $while (lo + 1 < hi) {
+        mid <- (lo + hi) // 2;
+        $if (mid * mid <= n) { lo <- mid; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+$fn:"scc_combine_quadrature"(&[uint64] u) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $while (i < u.len()) { s += u[i] * u[i]; i += 1; }
+    $ret scc_isqrt(s);
+}
+

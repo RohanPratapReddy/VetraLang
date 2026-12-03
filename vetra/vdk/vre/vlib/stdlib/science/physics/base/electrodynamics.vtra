@@ -1,0 +1,40 @@
+$lang: 6;
+# core.vtra : Yee lattice indexing and stability checks of the electrodynamics library (doc sections 3, 5, 6).
+#   edy_cell(i, j, k, nx, ny) -> uint64                          linear cell index, i fastest
+#   edy_in_grid(i, j, k, nx, ny, nz) -> uint64
+#   edy_neighbor(i, nx, dir) -> uint64                           wrapped (periodic) neighbor, dir 0 minus, 1 plus
+#   edy_courant_ok(dt_as, dx_nm, dims) -> int64                  c dt <= dx / sqrt(dims); dt in attoseconds (below 1e5), dx in nanometres; ERR_EDY_UNSTABLE_TIMESTEP otherwise
+#   edy_points_per_wavelength(wavelength_nm, dx_nm) -> uint64
+
+$const: int64 ERR_EDY_UNSTABLE_TIMESTEP <- 12460;
+$const: int64 ERR_EDY_INVALID_GRID <- 12461;
+
+$fn:"edy_cell"(uint64 i, uint64 j, uint64 k, uint64 nx, uint64 ny) -> uint64 { $ret i + nx * (j + ny * k); }
+
+$fn:"edy_in_grid"(uint64 i, uint64 j, uint64 k, uint64 nx, uint64 ny, uint64 nz) -> uint64 {
+    $if (i < nx && j < ny && k < nz) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"edy_neighbor"(uint64 i, uint64 n, uint64 dir) -> uint64 {
+    $if (n == 0) { $ret 0; }
+    $if (dir == 0) { $ret (i + n - 1) % n; }
+    $ret (i + 1) % n;
+}
+
+$fn:"edy_courant_ok"(uint64 dt_as, uint64 dx_nm, uint64 dims) -> int64 {
+    $var: uint64 inv <- 65536;
+    $var: uint64 lhs <- 0;
+    $if (dims == 0 || dims > 3 || dx_nm == 0) { $ret ERR_EDY_INVALID_GRID; }
+    $if (dims == 2) { inv <- 46341; }
+    $if (dims == 3) { inv <- 37837; }
+    lhs <- ((dt_as * 299792458 // 1000) * 65536) // inv;
+    $if (lhs > dx_nm * 1000000) { $ret ERR_EDY_UNSTABLE_TIMESTEP; }
+    $ret 0;
+}
+
+$fn:"edy_points_per_wavelength"(uint64 wl_nm, uint64 dx_nm) -> uint64 {
+    $if (dx_nm == 0) { $ret 0; }
+    $ret wl_nm // dx_nm;
+}
+

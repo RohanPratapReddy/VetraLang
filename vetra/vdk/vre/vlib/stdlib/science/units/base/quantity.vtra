@@ -1,0 +1,141 @@
+$lang: 6;
+# quantity.vtra : the quantity record (24 int64 slots) and exact value arithmetic on it.
+#   0 vn  1 vd  2 e10  3 e2  4..11 dimension numerators (L M T I Th N J D)  12 dimension denominator  13 kind (0 linear or difference, 1 absolute affine temperature)
+#   14 tpi 15 tl2 16 tl10 (exponents of the irrational tags pi, ln 2, ln 10)  17 flags (unit records: affine kind 0 none 1 offset 2 offset)  18 off_n 19 off_d 20 off_e10 (unit records: the offset to the coherent unit)
+# value = vn / vd * 10^e10 * 2^e2 * pi^tpi * ln2^tl2 * ln10^tl10 in the COHERENT unit (metre, kilogram, second, ampere, kelvin, mole, candela, bit). The value part is normalised (lowest terms, no factor 10 in vn or vd, a factor 2^e2 is absorbed into vn or vd only while the magnitude stays below 2^32, so products keep headroom; printing absorbs the rest when it fits).
+$import: ./errors;
+$import: ./number;
+$import: ./dimension;
+
+$const: int64 UN_Q_LEN <- 24;
+$buf[int64:8] un_sc;
+
+$fn:"un_q_zero"(&[int64] q) {
+    $var: int64 i <- 0;
+    $while (i < 24) { q[i] <- 0; i <- i + 1; }
+    q[1] <- 1; q[12] <- 1;
+    $ret;
+}
+
+$fn:"un_q_copy"(&[int64] a, &[int64] out) { $var: int64 i <- 0; $while (i < 24) { out[i] <- a[i]; i <- i + 1; } $ret; }
+
+$fn:"un_q_norm"(&[int64] q) -> int64 {
+    $var: int64 n <- q[0]; $var: int64 d <- q[1]; $var: int64 e10 <- q[2]; $var: int64 e2 <- q[3];
+    $var: int64 g <- 0; $var: int64 ch <- 1; $var: int64 lim <- 2147483648;
+    $if (d == 0) { $ret ERR_UNIT_DIVIDE_BY_ZERO; }
+    $if (n == 0) { q[0] <- 0; q[1] <- 1; q[2] <- 0; q[3] <- 0; q[14] <- 0; q[15] <- 0; q[16] <- 0; $ret UN_OK; }
+    $if (d < 0) { $if (un_neg(d, &d) != 0 || un_neg(n, &n) != 0) { $ret ERR_UNIT_OVERFLOW; } }
+    $while (ch != 0) {
+        ch <- 0;
+        g <- un_gcd(n, d);
+        $if (g > 1) { n <- n // g; d <- d // g; ch <- 1; }
+        $while (n % 10 == 0) { n <- n // 10; e10 <- e10 + 1; ch <- 1; }
+        $while (d % 10 == 0) { d <- d // 10; e10 <- e10 - 1; ch <- 1; }
+        $while (e2 > 0 && un_abs(n) < lim && n != UN_MIN_I64) { n <- n * 2; e2 <- e2 - 1; ch <- 1; }
+        $while (e2 < 0 && d < lim) { d <- d * 2; e2 <- e2 + 1; ch <- 1; }
+    }
+    q[0] <- n; q[1] <- d; q[2] <- e10; q[3] <- e2;
+    $ret UN_OK;
+}
+
+# plain number n / d * 10^e10 (dimensionless)
+$fn:"un_q_plain"(int64 n, int64 d, int64 e10, &[int64] q) -> int64 {
+    un_q_zero(q); q[0] <- n; q[1] <- d; q[2] <- e10;
+    $ret un_q_norm(q);
+}
+
+# fills un_sc: 0 na, 1 nb, 2 common denominator, 3 e10, 4 e2, 5 tpi, 6 tl2, 7 tl10 ; the two values over one denominator and one pair of exponents
+$fn:"un_val_align"(&[int64] a, &[int64] b) -> int64 {
+    $var: int64 na <- a[0]; $var: int64 nb <- b[0]; $var: int64 e10 <- 0; $var: int64 e2 <- 0; $var: int64 p <- 0; $var: int64 g <- 0; $var: int64 m1 <- 0; $var: int64 m2 <- 0; $var: int64 dn <- 0;
+    $var: int64 tp <- 0; $var: int64 t2 <- 0; $var: int64 t10 <- 0;
+    $if (a[0] == 0 && b[0] == 0) { un_sc[0] <- 0; un_sc[1] <- 0; un_sc[2] <- 1; un_sc[3] <- 0; un_sc[4] <- 0; un_sc[5] <- 0; un_sc[6] <- 0; un_sc[7] <- 0; $ret UN_OK; }
+    $if (a[0] == 0) { tp <- b[14]; t2 <- b[15]; t10 <- b[16]; e10 <- b[2]; e2 <- b[3]; }
+    $else {
+        $if (b[0] == 0) { tp <- a[14]; t2 <- a[15]; t10 <- a[16]; e10 <- a[2]; e2 <- a[3]; }
+        $else {
+            $if (a[14] != b[14] || a[15] != b[15] || a[16] != b[16]) { $ret ERR_UNIT_CONVERSION_NOT_EXACT; }
+            tp <- a[14]; t2 <- a[15]; t10 <- a[16];
+            e10 <- a[2]; $if (b[2] < e10) { e10 <- b[2]; }
+            e2 <- a[3]; $if (b[3] < e2) { e2 <- b[3]; }
+        }
+    }
+    $if (a[0] != 0) {
+        $if (un_pow10(a[2] - e10, &p) != 0 || un_mul(na, p, &na) != 0) { $ret ERR_UNIT_OVERFLOW; }
+        $if (un_pow2(a[3] - e2, &p) != 0 || un_mul(na, p, &na) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    }
+    $if (b[0] != 0) {
+        $if (un_pow10(b[2] - e10, &p) != 0 || un_mul(nb, p, &nb) != 0) { $ret ERR_UNIT_OVERFLOW; }
+        $if (un_pow2(b[3] - e2, &p) != 0 || un_mul(nb, p, &nb) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    }
+    g <- un_gcd(a[1], b[1]);
+    m1 <- b[1] // g; m2 <- a[1] // g;
+    $if (un_mul(na, m1, &na) != 0 || un_mul(nb, m2, &nb) != 0 || un_mul(a[1], m1, &dn) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    un_sc[0] <- na; un_sc[1] <- nb; un_sc[2] <- dn; un_sc[3] <- e10; un_sc[4] <- e2; un_sc[5] <- tp; un_sc[6] <- t2; un_sc[7] <- t10;
+    $ret UN_OK;
+}
+
+# value of out = value of a + value of b (other slots of out untouched)
+$fn:"un_val_add"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
+    $var: int64 n <- 0;
+    $if (un_val_align(a, b) != 0) { $ret un_val_align(a, b); }
+    $if (un_add(un_sc[0], un_sc[1], &n) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    out[0] <- n; out[1] <- un_sc[2]; out[2] <- un_sc[3]; out[3] <- un_sc[4]; out[14] <- un_sc[5]; out[15] <- un_sc[6]; out[16] <- un_sc[7];
+    $ret un_q_norm(out);
+}
+
+$fn:"un_val_sub"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
+    $var: int64 n <- 0; $var: int64 st <- un_val_align(a, b);
+    $if (st != 0) { $ret st; }
+    $if (un_neg(un_sc[1], &n) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    $if (un_add(un_sc[0], n, &n) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    out[0] <- n; out[1] <- un_sc[2]; out[2] <- un_sc[3]; out[3] <- un_sc[4]; out[14] <- un_sc[5]; out[15] <- un_sc[6]; out[16] <- un_sc[7];
+    $ret un_q_norm(out);
+}
+
+# c = -1, 0, 1 for value a <, ==, > value b
+$fn:"un_val_cmp"(&[int64] a, &[int64] b, &int64 c) -> int64 {
+    $var: int64 st <- un_val_align(a, b);
+    $if (st != 0) { $ret st; }
+    *c <- 0;
+    $if (un_sc[0] < un_sc[1]) { *c <- -1; }
+    $if (un_sc[0] > un_sc[1]) { *c <- 1; }
+    $ret UN_OK;
+}
+
+# value of out = a * b (n, d, exponents, tags); aliasing allowed
+$fn:"un_val_mul"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
+    $var: int64 g1 <- un_gcd(a[0], b[1]); $var: int64 g2 <- un_gcd(b[0], a[1]); $var: int64 n <- 0; $var: int64 d <- 0;
+    $if (g1 == 0) { g1 <- 1; }
+    $if (g2 == 0) { g2 <- 1; }
+    $if (un_mul(a[0] // g1, b[0] // g2, &n) != 0 || un_mul(a[1] // g2, b[1] // g1, &d) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    out[2] <- a[2] + b[2]; out[3] <- a[3] + b[3];
+    out[14] <- a[14] + b[14]; out[15] <- a[15] + b[15]; out[16] <- a[16] + b[16];
+    out[0] <- n; out[1] <- d;
+    $ret un_q_norm(out);
+}
+
+# value of out = a / b
+$fn:"un_val_div"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
+    $var: int64 g1 <- 0; $var: int64 g2 <- 0; $var: int64 n <- 0; $var: int64 d <- 0; $var: int64 bn <- b[0]; $var: int64 bd <- b[1];
+    $if (bn == 0) { $ret ERR_UNIT_DIVIDE_BY_ZERO; }
+    $if (bn < 0) { bn <- 0 - bn; bd <- 0 - bd; }
+    g1 <- un_gcd(a[0], bn); g2 <- un_gcd(bd, a[1]);
+    $if (g1 == 0) { g1 <- 1; }
+    $if (g2 == 0) { g2 <- 1; }
+    $if (un_mul(a[0] // g1, bd // g2, &n) != 0 || un_mul(a[1] // g2, bn // g1, &d) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    out[2] <- a[2] - b[2]; out[3] <- a[3] - b[3];
+    out[14] <- a[14] - b[14]; out[15] <- a[15] - b[15]; out[16] <- a[16] - b[16];
+    out[0] <- n; out[1] <- d;
+    $ret un_q_norm(out);
+}
+
+# the value as a pure rational N / D (floor division of the exponents applied); tags must be zero
+$fn:"un_val_ratio"(&[int64] a, &int64 num, &int64 den) -> int64 {
+    $var: int64 n <- a[0]; $var: int64 d <- a[1]; $var: int64 p <- 0;
+    $if (a[0] != 0 && (a[14] != 0 || a[15] != 0 || a[16] != 0)) { $ret ERR_UNIT_CONVERSION_NOT_EXACT; }
+    $if (a[2] >= 0) { $if (un_pow10(a[2], &p) != 0 || un_mul(n, p, &n) != 0) { $ret ERR_UNIT_OVERFLOW; } }
+    $else { $if (un_pow10(0 - a[2], &p) != 0 || un_mul(d, p, &d) != 0) { $ret ERR_UNIT_OVERFLOW; } }
+    $if (a[3] >= 0) { $if (un_pow2(a[3], &p) != 0 || un_mul(n, p, &n) != 0) { $ret ERR_UNIT_OVERFLOW; } }
+    $else { $if (un_pow2(0 - a[3], &p) != 0 || un_mul(d, p, &d) != 0) { $ret ERR_UNIT_OVERFLOW; } }
+    *num <- n; *den <- d; $ret UN_OK;
+}

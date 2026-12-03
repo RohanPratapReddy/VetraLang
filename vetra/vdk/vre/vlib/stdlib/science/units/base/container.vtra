@@ -1,0 +1,190 @@
+$lang: 6;
+# container.vtra : containers of quantities (Vec, Mat, Tn, arrays, tuples) with per-container dimension rules.
+# Layout of a container buffer (int64 slots): a header of 24 slots, then count elements of 24 slots (one quantity record each).
+#   header: 0 count  1 rows  2 cols  4..12 the container dimension (one dimension for every element of a Vec, Mat or Tn)  13 element kind
+# Rules (docs/conventions/units-and-dimensional-analysis.md section 7 and 15.7.5): a Vec, Mat or Tn holds ONE dimension: inserting an element of another dimension is ERR_UNIT_CONTAINER_DIMENSION_MISMATCH; add and sub of containers need equal dimensions and counts; scale by a quantity adds the dimensions; dot adds the dimensions and sums the products; a Mat times a Vec has the dimension sum and the product shape; tuples hold one dimension PER ELEMENT (un_tuple_*).
+$import: ./errors;
+$import: ./number;
+$import: ./dimension;
+$import: ./quantity;
+$import: ./arith;
+
+$const: int64 UN_C_HEAD <- 24;
+$buf[int64:24] un_k1;
+$buf[int64:24] un_k2;
+$buf[int64:24] un_k3;
+
+$fn:"un_c_load"(&[int64] buf, int64 i, &[int64] out) {
+    $var: int64 k <- 0; $var: int64 base <- 24 + 24 * i;
+    $while (k < 24) { out[k] <- buf[base + k]; k <- k + 1; }
+    $ret;
+}
+
+$fn:"un_c_store"(&[int64] buf, int64 i, &[int64] q) {
+    $var: int64 k <- 0; $var: int64 base <- 24 + 24 * i;
+    $while (k < 24) { buf[base + k] <- q[k]; k <- k + 1; }
+    $ret;
+}
+
+# a container of count elements (all zero) of the dimension of dimq; rows * cols must equal count for a Mat (rows = cols = 0 for a Vec or Tn)
+$fn:"un_c_init"(&[int64] buf, int64 count, int64 rows, int64 cols, &[int64] dimq) -> int64 {
+    $var: int64 k <- 0; $var: int64 i <- 0;
+    $if (count < 0 || (24 + 24 * count) > buf.len() as int64) { $ret ERR_UNIT_BUFFER_TOO_SMALL; }
+    $if (rows != 0 || cols != 0) { $if (rows < 1 || cols < 1 || rows * cols != count) { $ret ERR_UNIT_CONTAINER_SHAPE; } }
+    $while (k < 24) { buf[k] <- 0; k <- k + 1; }
+    buf[0] <- count; buf[1] <- rows; buf[2] <- cols;
+    k <- 4; $while (k <= 12) { buf[k] <- dimq[k]; k <- k + 1; }
+    buf[13] <- dimq[13];
+    un_q_zero(un_k1[0:24]);
+    k <- 4; $while (k <= 12) { un_k1[k] <- dimq[k]; k <- k + 1; }
+    un_k1[13] <- dimq[13];
+    $while (i < count) { un_c_store(buf, i, un_k1[0:24]); i <- i + 1; }
+    $ret UN_OK;
+}
+
+$fn:"un_c_put"(&[int64] buf, int64 i, &[int64] q) -> int64 {
+    $if (i < 0 || i >= buf[0]) { $ret ERR_UNIT_BAD_ARGUMENT; }
+    $if (!un_dim_eq(buf, q) || buf[13] != q[13]) { $ret ERR_UNIT_CONTAINER_DIMENSION_MISMATCH; }
+    un_c_store(buf, i, q); $ret UN_OK;
+}
+
+$fn:"un_c_get"(&[int64] buf, int64 i, &[int64] out) -> int64 {
+    $if (i < 0 || i >= buf[0]) { $ret ERR_UNIT_BAD_ARGUMENT; }
+    un_c_load(buf, i, out); $ret UN_OK;
+}
+
+# every element has the dimension of the header (a container filled elementwise from foreign records is checked once)
+$fn:"un_c_check"(&[int64] buf) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < buf[0]) {
+        un_c_load(buf, i, un_k1[0:24]);
+        $if (!un_dim_eq(buf, un_k1[0:24]) || buf[13] != un_k1[13]) { $ret ERR_UNIT_CONTAINER_DIMENSION_MISMATCH; }
+        i <- i + 1;
+    }
+    $ret UN_OK;
+}
+
+$fn:"un_c_zip"(&[int64] a, &[int64] b, &[int64] out, int64 op) -> int64 {
+    $var: int64 i <- 0; $var: int64 st <- 0;
+    $if (a[0] != b[0] || a[1] != b[1] || a[2] != b[2]) { $ret ERR_UNIT_CONTAINER_SHAPE; }
+    $if (op < 2 && !un_dim_eq(a, b)) { $ret ERR_UNIT_CONTAINER_DIMENSION_MISMATCH; }
+    $if ((24 + 24 * a[0]) > out.len() as int64) { $ret ERR_UNIT_BUFFER_TOO_SMALL; }
+    $if (op < 2) { un_q_copy(a, un_k3[0:24]); un_k3[0] <- 0; }
+    $else { un_q_zero(un_k3[0:24]); st <- un_dim_combine(a, b, 1, un_k3[0:24]); $if (st != 0) { $ret st; } }
+    $var: int64 k <- 0;
+    $while (k < 24) { out[k] <- a[k]; k <- k + 1; }
+    $if (op >= 2) { k <- 4; $while (k <= 12) { out[k] <- un_k3[k]; k <- k + 1; } }
+    $while (i < a[0]) {
+        un_c_load(a, i, un_k1[0:24]); un_c_load(b, i, un_k2[0:24]);
+        $if (op == 0) { st <- un_q_add(un_k1[0:24], un_k2[0:24], un_k3[0:24]); }
+        $if (op == 1) { st <- un_q_sub(un_k1[0:24], un_k2[0:24], un_k3[0:24]); }
+        $if (op == 2) { st <- un_q_mul(un_k1[0:24], un_k2[0:24], un_k3[0:24]); }
+        $if (st != 0) { $ret st; }
+        un_c_store(out, i, un_k3[0:24]);
+        i <- i + 1;
+    }
+    $ret UN_OK;
+}
+
+$fn:"un_c_add"(&[int64] a, &[int64] b, &[int64] out) -> int64 { $ret un_c_zip(a, b, out, 0); }
+$fn:"un_c_sub"(&[int64] a, &[int64] b, &[int64] out) -> int64 { $ret un_c_zip(a, b, out, 1); }
+# elementwise product (Hadamard): the container dimension is the sum
+$fn:"un_c_hadamard"(&[int64] a, &[int64] b, &[int64] out) -> int64 { $ret un_c_zip(a, b, out, 2); }
+
+# scale every element by the quantity s (dimension: container + s)
+$fn:"un_c_scale"(&[int64] a, &[int64] s, &[int64] out) -> int64 {
+    $var: int64 i <- 0; $var: int64 st <- 0; $var: int64 k <- 0;
+    $if ((24 + 24 * a[0]) > out.len() as int64) { $ret ERR_UNIT_BUFFER_TOO_SMALL; }
+    $if (a[13] != 0 || s[13] != 0) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
+    un_q_zero(un_k3[0:24]);
+    st <- un_dim_combine(a, s, 1, un_k3[0:24]); $if (st != 0) { $ret st; }
+    $while (k < 24) { out[k] <- a[k]; k <- k + 1; }
+    k <- 4; $while (k <= 12) { out[k] <- un_k3[k]; k <- k + 1; }
+    $while (i < a[0]) {
+        un_c_load(a, i, un_k1[0:24]);
+        st <- un_q_mul(un_k1[0:24], s, un_k2[0:24]); $if (st != 0) { $ret st; }
+        un_c_store(out, i, un_k2[0:24]);
+        i <- i + 1;
+    }
+    $ret UN_OK;
+}
+
+$fn:"un_c_sum"(&[int64] a, &[int64] out) -> int64 {
+    $var: int64 i <- 0; $var: int64 st <- 0; $var: int64 k <- 4;
+    un_q_zero(un_k3[0:24]);
+    $while (k <= 12) { un_k3[k] <- a[k]; k <- k + 1; }
+    un_k3[13] <- 0;
+    $if (a[13] != 0) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
+    $while (i < a[0]) {
+        un_c_load(a, i, un_k1[0:24]);
+        st <- un_q_add(un_k3[0:24], un_k1[0:24], un_k3[0:24]); $if (st != 0) { $ret st; }
+        i <- i + 1;
+    }
+    un_q_copy(un_k3[0:24], out); $ret UN_OK;
+}
+
+$fn:"un_c_dot"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
+    $var: int64 i <- 0; $var: int64 st <- 0; $var: int64 k <- 0;
+    $if (a[0] != b[0]) { $ret ERR_UNIT_CONTAINER_SHAPE; }
+    $if (a[13] != 0 || b[13] != 0) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
+    un_q_zero(un_k3[0:24]);
+    st <- un_dim_combine(a, b, 1, un_k3[0:24]); $if (st != 0) { $ret st; }
+    $while (i < a[0]) {
+        un_c_load(a, i, un_k1[0:24]); un_c_load(b, i, un_k2[0:24]);
+        st <- un_q_mul(un_k1[0:24], un_k2[0:24], un_k1[0:24]); $if (st != 0) { $ret st; }
+        st <- un_q_add(un_k3[0:24], un_k1[0:24], un_k3[0:24]); $if (st != 0) { $ret st; }
+        i <- i + 1;
+    }
+    un_q_copy(un_k3[0:24], out); $ret UN_OK;
+}
+
+# out = m * v : (rows x cols) times (cols); out is a Vec of rows elements
+$fn:"un_c_matvec"(&[int64] m, &[int64] v, &[int64] out) -> int64 {
+    $var: int64 r <- 0; $var: int64 c <- 0; $var: int64 st <- 0; $var: int64 k <- 0;
+    $if (m[1] < 1 || m[2] != v[0]) { $ret ERR_UNIT_CONTAINER_SHAPE; }
+    $if ((24 + 24 * m[1]) > out.len() as int64) { $ret ERR_UNIT_BUFFER_TOO_SMALL; }
+    $if (m[13] != 0 || v[13] != 0) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
+    $while (k < 24) { out[k] <- 0; k <- k + 1; }
+    un_q_zero(un_k3[0:24]);
+    st <- un_dim_combine(m, v, 1, un_k3[0:24]); $if (st != 0) { $ret st; }
+    out[0] <- m[1]; out[1] <- 0; out[2] <- 0; k <- 4; $while (k <= 12) { out[k] <- un_k3[k]; k <- k + 1; }
+    $while (r < m[1]) {
+        un_q_zero(un_k3[0:24]); k <- 4; $while (k <= 12) { un_k3[k] <- out[k]; k <- k + 1; }
+        c <- 0;
+        $while (c < m[2]) {
+            un_c_load(m, r * m[2] + c, un_k1[0:24]); un_c_load(v, c, un_k2[0:24]);
+            st <- un_q_mul(un_k1[0:24], un_k2[0:24], un_k1[0:24]); $if (st != 0) { $ret st; }
+            st <- un_q_add(un_k3[0:24], un_k1[0:24], un_k3[0:24]); $if (st != 0) { $ret st; }
+            c <- c + 1;
+        }
+        un_c_store(out, r, un_k3[0:24]);
+        r <- r + 1;
+    }
+    $ret UN_OK;
+}
+
+# tuples: one dimension per element; a tuple is a plain run of records (no header): record i at slot 24 * i
+$fn:"un_tuple_put"(&[int64] buf, int64 i, &[int64] q) { $var: int64 k <- 0; $while (k < 24) { buf[24 * i + k] <- q[k]; k <- k + 1; } $ret; }
+$fn:"un_tuple_get"(&[int64] buf, int64 i, &[int64] out) { $var: int64 k <- 0; $while (k < 24) { out[k] <- buf[24 * i + k]; k <- k + 1; } $ret; }
+
+$fn:"un_tuple_same_dimensions"(&[int64] a, &[int64] b, int64 count) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < count) {
+        un_tuple_get(a, i, un_k1[0:24]); un_tuple_get(b, i, un_k2[0:24]);
+        $if (!un_dim_eq(un_k1[0:24], un_k2[0:24])) { $ret ERR_UNIT_DIMENSION_MISMATCH; }
+        i <- i + 1;
+    }
+    $ret UN_OK;
+}
+
+# elementwise product of two tuples: each element gets the sum of its own dimensions
+$fn:"un_tuple_mul"(&[int64] a, &[int64] b, int64 count, &[int64] out) -> int64 {
+    $var: int64 i <- 0; $var: int64 st <- 0;
+    $while (i < count) {
+        un_tuple_get(a, i, un_k1[0:24]); un_tuple_get(b, i, un_k2[0:24]);
+        st <- un_q_mul(un_k1[0:24], un_k2[0:24], un_k3[0:24]); $if (st != 0) { $ret st; }
+        un_tuple_put(out, i, un_k3[0:24]);
+        i <- i + 1;
+    }
+    $ret UN_OK;
+}
