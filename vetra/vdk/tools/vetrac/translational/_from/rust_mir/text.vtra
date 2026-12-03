@@ -1,0 +1,198 @@
+# ============================================================================
+# the dump is read line by line; every line is matched in full against the recorded forms and an unknown one is refused
+# ============================================================================
+$const: int64 RE_FORMAT <- 2502;
+$const: int64 RE_TYPE <- 2520;
+$const: int64 RE_CONSTRUCT <- 2524;
+$const: int64 RE_INSTANCE <- 2526;
+$const: int64 RE_LIBRARY <- 2527;
+$const: int64 RU_MAX_INPUT <- 4194304;
+$const: int64 RU_MAX_LINES <- 200000;
+$const: int64 RU_MAX_FUNCTIONS <- 2048;
+$const: int64 RU_MAX_LOCALS <- 4096;
+$const: int64 RU_MAX_BLOCKS <- 4096;
+$const: int64 RU_MAX_CONSTS <- 1024;
+$const: int64 RU_MAX_FIELDS <- 4;
+# types beside the machine types of the container
+$const: int64 RT_NEVER <- 1000;
+$const: int64 RT_TUPLE <- 1001;
+
+# state: 8 text, 16 lines (16 bytes: start, end), 24 line count, 32 current line, 40 cursor, 48 end of line, 56 function names,
+#   64 functions, 72 function count, 80 constant names, 88 constants, 96 constant count, 104 locals, 120 blocks
+$const: int64 RF_TEXT <- 8;
+$const: int64 RF_LINES <- 16;
+$const: int64 RF_NLINES <- 24;
+$const: int64 RF_LINE <- 32;
+$const: int64 RF_AT <- 40;
+$const: int64 RF_END <- 48;
+$const: int64 RF_FNAMES <- 56;
+$const: int64 RF_FNS <- 64;
+$const: int64 RF_NFNS <- 72;
+$const: int64 RF_CNAMES <- 80;
+$const: int64 RF_CONSTS <- 88;
+$const: int64 RF_NCONSTS <- 96;
+$const: int64 RF_LOCALS <- 104;
+$const: int64 RF_BLOCKS <- 120;
+$const: int64 RF_SIZE <- 256;
+
+$fn: ru_tl(ptr f) -> ptr { $ret rd(f, EM_TL) as ptr; }
+$fn: ru_offset(ptr f) -> int64 { $ret rd(f, RF_AT) - rd(f, RF_TEXT); }
+$fn: ru_fail(ptr f, int64 code, ptr msg) -> void { trl_fail(ru_tl(f), ru_offset(f), code, msg); }
+$fn: ru_named(ptr f, int64 code, ptr msg, ptr name, int64 len) -> void { trl_report(ru_tl(f), ru_offset(f), code, msg, name, len); }
+# refuses with the rest of the current line as the name
+$fn: ru_unknown(ptr f, int64 code, ptr msg) -> void {
+    $var: int64 n <- rd(f, RF_END) - rd(f, RF_AT);
+    $if (n > 80) { n <- 80; }
+    ru_named(f, code, msg, rd(f, RF_AT) as ptr, n);
+}
+# splits the text into trimmed lines; empty lines and comment lines are left out
+$fn: ru_split(ptr f, ptr text, int64 len) -> void {
+    $var: ptr cx <- em_cx(f);
+    $var: ptr lines <- perm_alloc(cx, RU_MAX_LINES * 16);
+    wr(f, RF_TEXT, text as int64); wr(f, RF_LINES, lines as int64);
+    $var: int64 n <- 0;
+    $var: int64 i <- 0;
+    $while (i < len) {
+        $var: int64 e <- i;
+        $while (e < len && load_u8(text + e) != 10) { e <- e + 1; }
+        $var: int64 a <- i;
+        $var: int64 b <- e;
+        $while (a < b && load_u8(text + a) == 32) { a <- a + 1; }
+        $while (b > a && (load_u8(text + b - 1) == 32 || load_u8(text + b - 1) == 13)) { b <- b - 1; }
+        $if (a < b && !(b - a >= 2 && mem_eq(text + a, "//", 2))) {
+            $if (n >= RU_MAX_LINES) { trl_fail(ru_tl(f), a, TE_COUNT, "the dump has too many lines"); }
+            wr(lines, n * 16, (text + a) as int64); wr(lines, n * 16 + 8, (text + b) as int64);
+            n <- n + 1;
+        }
+        i <- e + 1;
+    }
+    wr(f, RF_NLINES, n);
+}
+$fn: ru_line(ptr f, int64 i) -> void {
+    $if (i >= rd(f, RF_NLINES)) { ru_fail(f, RE_FORMAT, "the dump ends inside an item"); }
+    wr(f, RF_LINE, i);
+    wr(f, RF_AT, rd(rd(f, RF_LINES) as ptr, i * 16));
+    wr(f, RF_END, rd(rd(f, RF_LINES) as ptr, i * 16 + 8));
+}
+$fn: ru_next(ptr f) -> void { ru_line(f, rd(f, RF_LINE) + 1); }
+$fn: ru_eat(ptr f, ptr lit) -> bool {
+    $var: int64 n <- str_len(lit);
+    $if (rd(f, RF_END) - rd(f, RF_AT) < n || !mem_eq(rd(f, RF_AT) as ptr, lit, n)) { $ret false; }
+    wr(f, RF_AT, rd(f, RF_AT) + n);
+    $ret true;
+}
+$fn: ru_expect(ptr f, ptr lit) -> void { $if (!ru_eat(f, lit)) { ru_unknown(f, RE_FORMAT, "a line outside the recorded grammar, at"); } }
+$fn: ru_done(ptr f) -> void { $if (rd(f, RF_AT) != rd(f, RF_END)) { ru_unknown(f, RE_FORMAT, "unexpected text at the end of a line:"); } }
+$fn: ru_peek(ptr f) -> int64 { $if (rd(f, RF_AT) >= rd(f, RF_END)) { $ret 0; } $ret load_u8(rd(f, RF_AT) as ptr) as int64; }
+$fn: ru_word_byte(int64 c) -> bool { $ret trl_isdigit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95; }
+# a plain identifier; len receives its length, 0 when there is none
+$fn: ru_word(ptr f, ptr len) -> ptr {
+    $var: ptr p <- rd(f, RF_AT) as ptr;
+    $var: int64 n <- 0;
+    $while (rd(f, RF_AT) < rd(f, RF_END) && ru_word_byte(ru_peek(f))) { wr(f, RF_AT, rd(f, RF_AT) + 1); n <- n + 1; }
+    wr(len, 0, n);
+    $ret p;
+}
+# decimal digits as a 64-bit pattern; at least one is wanted
+$fn: ru_digits(ptr f) -> int64 {
+    $if (!trl_isdigit(ru_peek(f))) { ru_unknown(f, RE_FORMAT, "a number is expected at"); }
+    $var: int64 v <- 0;
+    $while (trl_isdigit(ru_peek(f))) { v <- v * 10 + ru_peek(f) - 48; wr(f, RF_AT, rd(f, RF_AT) + 1); }
+    $ret v;
+}
+$fn: ru_scalar_type(ptr p, int64 n) -> int64 {
+    $if (name_is(p, n, "i8")) { $ret T_I8; } $if (name_is(p, n, "i16")) { $ret T_I16; } $if (name_is(p, n, "i32")) { $ret T_I32; }
+    $if (name_is(p, n, "i64") || name_is(p, n, "isize")) { $ret T_I64; }
+    $if (name_is(p, n, "u8")) { $ret T_U8; } $if (name_is(p, n, "u16")) { $ret T_U16; } $if (name_is(p, n, "u32")) { $ret T_U32; }
+    $if (name_is(p, n, "u64") || name_is(p, n, "usize")) { $ret T_U64; }
+    $if (name_is(p, n, "bool")) { $ret T_BOOL; } $if (name_is(p, n, "f32")) { $ret T_F32; } $if (name_is(p, n, "f64")) { $ret T_F64; }
+    $ret 0 - 1;
+}
+# a type: a machine type, the unit type, the never type, or a tuple of machine types (fields receives them: count, then types)
+$fn: ru_type(ptr f, ptr fields) -> int64 {
+    $if (ru_eat(f, "()")) { $ret T_VOID; }
+    $if (ru_eat(f, "!")) { $ret RT_NEVER; }
+    $var: ptr len <- arena_alloc(em_cx(f), 8);
+    $if (ru_eat(f, "(")) {
+        $var: int64 k <- 0;
+        $loop {
+            $var: ptr p <- ru_word(f, len);
+            $var: int64 t <- ru_scalar_type(p, rd(len, 0));
+            $if (t < 0 || fields as int64 == 0 || k >= RU_MAX_FIELDS) { ru_unknown(f, RE_TYPE, "a tuple of this form is not lowered:"); }
+            wr(fields, 8 + k * 8, t); k <- k + 1;
+            $if (!ru_eat(f, ", ")) { $break; }
+        }
+        ru_expect(f, ")");
+        wr(fields, 0, k);
+        $ret RT_TUPLE;
+    }
+    $var: ptr p <- ru_word(f, len);
+    $var: int64 t <- ru_scalar_type(p, rd(len, 0));
+    $if (t < 0) { wr(f, RF_AT, p as int64); ru_unknown(f, RE_TYPE, "a type that is not lowered:"); }
+    $ret t;
+}
+$fn: ru_signed(int64 t) -> bool { $ret t == T_I8 || t == T_I16 || t == T_I32 || t == T_I64; }
+$fn: ru_integer(int64 t) -> bool { $ret ru_signed(t) || t == T_U8 || t == T_U16 || t == T_U32 || t == T_U64; }
+$fn: ru_float(int64 t) -> bool { $ret t == T_F32 || t == T_F64; }
+# the canonical pattern of a value in the width of its type
+$fn: ru_fit(int64 t, int64 v) -> int64 {
+    $var: int64 w <- em_bits(t);
+    $if (w >= 64) { $ret v; }
+    $if (ru_signed(t)) { $ret (v <&s (64 - w)) >&s (64 - w); }
+    $ret v & ((1 <&s w) - 1);
+}
+$fn: ru_minimum(int64 t) -> int64 { $if (!ru_signed(t)) { $ret 0; } $ret ru_fit(t, 1 <&s (em_bits(t) - 1)); }
+$fn: ru_maximum(int64 t) -> int64 { $if (ru_signed(t)) { $ret ru_fit(t, ru_minimum(t) - 1); } $ret ru_fit(t, 0 - 1); }
+# the literal behind `const `: the value pattern is returned, type receives the type
+$fn: ru_literal(ptr f, ptr type) -> int64 {
+    $var: ptr cx <- em_cx(f);
+    $if (ru_eat(f, "true")) { wr(type, 0, T_BOOL); $ret 1; }
+    $if (ru_eat(f, "false")) { wr(type, 0, T_BOOL); $ret 0; }
+    $if (ru_eat(f, "()")) { wr(type, 0, T_VOID); $ret 0; }
+    $if (ru_eat(f, "core::num::<impl ")) {
+        $var: int64 t <- ru_type(f, 0 as ptr);
+        $if (!ru_integer(t)) { ru_unknown(f, RE_CONSTRUCT, "a constant of this form is not lowered:"); }
+        wr(type, 0, t);
+        $if (ru_eat(f, ">::MIN")) { $ret ru_minimum(t); }
+        $if (ru_eat(f, ">::MAX")) { $ret ru_maximum(t); }
+        ru_unknown(f, RE_CONSTRUCT, "a constant of this form is not lowered:");
+    }
+    $var: ptr len <- arena_alloc(cx, 8);
+    $var: bool negative <- ru_eat(f, "-");
+    $if (!trl_isdigit(ru_peek(f))) {
+        $var: ptr p <- ru_word(f, len);
+        $var: int64 n <- rd(len, 0);
+        $if (n == 0 || negative) { ru_unknown(f, RE_CONSTRUCT, "a constant of this form is not lowered:"); }
+        $var: int64 t <- ru_scalar_type(p, n);
+        $if (t >= 0 && ru_integer(t)) {
+            wr(type, 0, t);
+            $if (ru_eat(f, "::MIN")) { $ret ru_minimum(t); }
+            $if (ru_eat(f, "::MAX")) { $ret ru_maximum(t); }
+            ru_unknown(f, RE_CONSTRUCT, "a constant of this form is not lowered:");
+        }
+        $var: int64 c <- nt_get(rd(f, RF_CNAMES) as ptr, p, n);
+        $if (c < 0) { wr(f, RF_AT, p as int64); ru_unknown(f, RE_CONSTRUCT, "a constant that the dump does not define as a literal:"); }
+        wr(type, 0, rd(rd(f, RF_CONSTS) as ptr, c * 16));
+        $ret rd(rd(f, RF_CONSTS) as ptr, c * 16 + 8);
+    }
+    $var: ptr start <- rd(f, RF_AT) as ptr;
+    $var: int64 v <- ru_digits(f);
+    $if (ru_eat(f, "_")) {
+        $var: ptr p <- ru_word(f, len);
+        $var: int64 t <- ru_scalar_type(p, rd(len, 0));
+        $if (t < 0 || !ru_integer(t)) { ru_unknown(f, RE_FORMAT, "a literal with an unknown suffix, at"); }
+        $if (negative) { v <- 0 - v; }
+        wr(type, 0, t);
+        $ret ru_fit(t, v);
+    }
+    $while (trl_isdigit(ru_peek(f)) || ru_peek(f) == 46 || ru_peek(f) == 101 || ru_peek(f) == 69 || ru_peek(f) == 43 || ru_peek(f) == 45) { wr(f, RF_AT, rd(f, RF_AT) + 1); }
+    $var: int64 n <- rd(f, RF_AT) - (start as int64);
+    $var: int64 width <- 0;
+    $if (ru_eat(f, "f64")) { width <- 64; wr(type, 0, T_F64); }
+    $else $if (ru_eat(f, "f32")) { width <- 32; wr(type, 0, T_F32); }
+    $else { ru_unknown(f, RE_FORMAT, "a literal with an unknown suffix, at"); }
+    $if (n > 128) { ru_fail(f, RE_CONSTRUCT, "a floating literal that is too long"); }
+    $var: int64 bits <- dec_to_float_bits(cx, start, n, width);
+    $if (negative) { bits <- bits ^ (1 <&s (width - 1)); }
+    $ret bits;
+}

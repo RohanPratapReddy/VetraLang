@@ -1,0 +1,115 @@
+# ============================================================================
+# the items of the dump: functions and literal constants. Statics, promoted values, constants with bodies and every other item are refused.
+# ============================================================================
+$fn: ru_constant_item(ptr f) -> void {
+    $var: ptr cx <- em_cx(f);
+    $var: ptr len <- arena_alloc(cx, 8);
+    $var: ptr p <- ru_word(f, len);
+    $var: int64 n <- rd(len, 0);
+    $if (n == 0 || !ru_eat(f, ": ")) { ru_unknown(f, RE_CONSTRUCT, "a constant item of this form is not lowered:"); }
+    $var: int64 t <- ru_type(f, 0 as ptr);
+    $if (!ru_eat(f, " = const ")) { ru_unknown(f, RE_CONSTRUCT, "a constant with a body is not lowered:"); }
+    $var: ptr type <- arena_alloc(cx, 8);
+    $var: int64 v <- ru_literal(f, type);
+    ru_expect(f, ";"); ru_done(f);
+    $if (rd(type, 0) != t) { ru_fail(f, RE_FORMAT, "a constant of another type than declared"); }
+    $var: int64 i <- rd(f, RF_NCONSTS);
+    $if (i >= RU_MAX_CONSTS) { ru_fail(f, TE_COUNT, "too many constants"); }
+    wr(rd(f, RF_CONSTS) as ptr, i * 16, t); wr(rd(f, RF_CONSTS) as ptr, i * 16 + 8, v);
+    $if (!nt_put(rd(f, RF_CNAMES) as ptr, p, n, i)) { ru_named(f, RE_FORMAT, "a constant is defined twice:", p, n); }
+    wr(f, RF_NCONSTS, i + 1);
+}
+$fn: ru_header(ptr f) -> void {
+    $var: ptr cx <- em_cx(f);
+    $var: ptr len <- arena_alloc(cx, 8);
+    $var: ptr p <- ru_word(f, len);
+    $var: int64 n <- rd(len, 0);
+    $if (n == 0 || n > 200 || !ru_eat(f, "(")) { wr(f, RF_AT, p as int64); ru_unknown(f, RE_CONSTRUCT, "a function with a path, generics or another form of name is not lowered:"); }
+    $var: ptr types <- perm_alloc(cx, MAX_PARAMS * 8);
+    $var: int64 np <- 0;
+    $if (!ru_eat(f, ")")) {
+        $loop {
+            $if (np >= MAX_PARAMS) { ru_fail(f, TE_COUNT, "a function with too many parameters"); }
+            ru_expect(f, "_");
+            $if (ru_digits(f) != np + 1) { ru_fail(f, RE_FORMAT, "parameters out of order"); }
+            ru_expect(f, ": ");
+            $var: int64 t <- ru_type(f, 0 as ptr);
+            $if (t == T_VOID || t == RT_NEVER) { ru_fail(f, RE_TYPE, "a parameter of the unit or never type"); }
+            wr(types, np * 8, t); np <- np + 1;
+            $if (ru_eat(f, ")")) { $break; }
+            ru_expect(f, ", ");
+        }
+    }
+    ru_expect(f, " -> ");
+    $var: int64 rt <- ru_type(f, 0 as ptr);
+    ru_expect(f, " {"); ru_done(f);
+    $var: int64 i <- rd(f, RF_NFNS);
+    $if (i >= RU_MAX_FUNCTIONS) { ru_fail(f, TE_COUNT, "too many functions"); }
+    $var: ptr r <- ru_function(f, i);
+    wr(r, 0, p as int64); wr(r, 8, n); wr(r, 16, rd(f, RF_LINE)); wr(r, 32, rt); wr(r, 40, np); wr(r, 48, types as int64);
+    $if (!nt_put(rd(f, RF_FNAMES) as ptr, p, n, i)) { ru_named(f, RE_FORMAT, "a function is defined twice:", p, n); }
+    wr(f, RF_NFNS, i + 1);
+}
+# the first pass records the items and passes over the bodies
+$fn: ru_items(ptr f) -> void {
+    $var: int64 i <- 0;
+    $while (i < rd(f, RF_NLINES)) {
+        ru_line(f, i);
+        $if (ru_eat(f, "const ")) { ru_constant_item(f); i <- i + 1; $continue; }
+        $if (!ru_eat(f, "fn ")) { ru_unknown(f, RE_CONSTRUCT, "an item that is not lowered:"); }
+        ru_header(f);
+        $var: int64 depth <- 1;
+        $while (depth > 0) {
+            ru_next(f);
+            $if (rd(f, RF_END) - rd(f, RF_AT) == 1 && ru_peek(f) == 125) { depth <- depth - 1; }
+            $else $if (load_u8((rd(f, RF_END) - 1) as ptr) == 123) { depth <- depth + 1; }
+        }
+        i <- rd(f, RF_LINE) + 1;
+    }
+}
+# lowers the dump; vis_out receives the address of one byte per function. Returns the entry function or -1.
+$fn: ru_lower(ptr tl, ptr vis_out) -> int64 {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: ptr f <- arena_alloc(cx, RF_SIZE);
+    wr(f, EM_TL, tl as int64); wr(f, EM_CX, cx as int64);
+    wr(f, RF_FNAMES, nt_new(cx, RU_MAX_FUNCTIONS * 4) as int64);
+    wr(f, RF_FNS, perm_alloc(cx, RU_MAX_FUNCTIONS * RN_REC) as int64);
+    wr(f, RF_CNAMES, nt_new(cx, RU_MAX_CONSTS * 4) as int64);
+    wr(f, RF_CONSTS, perm_alloc(cx, RU_MAX_CONSTS * 16) as int64);
+    ru_split(f, rd(tl, TL_SRC) as ptr, rd(tl, TL_LEN));
+    ru_items(f);
+    $var: ptr vis <- perm_alloc(cx, TRL_MAX_FUNCTIONS + 8);
+    $var: ptr start <- 0 as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(f, RF_NFNS)) {
+        $var: ptr r <- ru_function(f, i);
+        $var: ptr name <- rd(r, 0) as ptr;
+        $var: int64 n <- rd(r, 8);
+        $var: bool is_main <- name_is(name, n, "main");
+        $if (is_main) { name <- "main.lowered_body"; n <- 17; start <- r; }
+        $var: int64 rt <- rd(r, 32);
+        $if (rt == RT_NEVER) { rt <- T_VOID; }
+        $var: int64 fi <- trl_declare(tl, name, n, name as int64 - rd(f, RF_TEXT), rt, rd(r, 40));
+        wr(r, 24, fi);
+        store_u8(vis + fi, (!is_main) as uint8);
+        $var: int64 k <- 0;
+        $while (k < rd(r, 40)) { trl_param(tl, fi, k, rd(rd(r, 48) as ptr, k * 8)); k <- k + 1; }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < rd(f, RF_NFNS)) { ru_body(f, ru_function(f, i)); i <- i + 1; }
+    $var: int64 entry <- 0 - 1;
+    $if (start as int64 != 0) {
+        $if (rd(start, 40) != 0 || rd(start, 32) != T_VOID) { trl_fail(tl, 0 - 1, TE_UNSUPPORTED, "a program entry function with parameters or a result"); }
+        entry <- trl_declare(tl, "main", 4, 0, T_I64, 2);
+        trl_param(tl, entry, 0, T_I64);
+        trl_param(tl, entry, 1, T_PTR);
+        $var: int64 mark <- trl_body_begin(tl, entry);
+        em_def(f, VO_CALL, T_VOID, 0, 0, rd(start, 24));
+        em_emit(f, VO_RET, T_I64, em_const(f, T_I64, 0), 0, 0);
+        trl_body_end(tl, entry, mark);
+        store_u8(vis + entry, 1);
+    }
+    wr(vis_out, 0, vis as int64);
+    $ret entry;
+}

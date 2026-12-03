@@ -6,7 +6,7 @@
 # ============================================================================
 $fn: trl_usage() -> void {
     out_str(2, "usage: vtra_lower <language> <input> -o <output.vbf> [--words <file>] [--recipient <64 hex digits>] [--tree <tree.json>]\n");
-    out_str(2, "lowered: llvm (textual module), c and cpp (source with --tree), java (one class file)\n");
+    out_str(2, "lowered: llvm (textual module), c and cpp (source with --tree), java (one class file), rust (MIR dump)\n");
 }
 $fn: trl_language(ptr s) -> int64 {
     $var: int64 n <- str_len(s);
@@ -54,11 +54,12 @@ $fn: trl_run(int64 argc, ptr argv) -> int64 {
     wr(tl, TL_PATH, input as int64);
     # only the front ends that exist are routed; every other language is refused here
     $var: bool tree_form <- lang == TG_C || lang == TG_CPP;
-    $if (lang != TG_LLVM && lang != TG_JAVA && !tree_form) { trl_fail_name(tl, 0 - 1, TE_NO_FRONT_END, "there is no lowering for this language yet:", lang_name); }
+    $if (lang != TG_LLVM && lang != TG_JAVA && lang != TG_RUST && !tree_form) { trl_fail_name(tl, 0 - 1, TE_NO_FRONT_END, "there is no lowering for this language yet:", lang_name); }
     $if (tree_form != (tree as int64 != 0)) { trl_usage(); $ret 2; }
     $var: int64 limit <- LLV_MAX_INPUT;
     $var: int64 tool <- TG_TOOL_LLVM_DIS;
     $if (tree_form) { limit <- CF_MAX_SOURCE; tool <- TG_TOOL_CLANG; }
+    $if (lang == TG_RUST) { limit <- RU_MAX_INPUT; tool <- TG_TOOL_RUSTC; }
     $if (lang == TG_JAVA) { limit <- JC_MAX_INPUT; tool <- TG_TOOL_JAVAC; trl_read_binary(tl, input, limit); } $else { trl_read_input(tl, input, limit); }
     trl_register_input(tl);
     # recovery of the compiler records text; a class file is binary
@@ -66,7 +67,7 @@ $fn: trl_run(int64 argc, ptr argv) -> int64 {
     $if (recipient as int64 != 0) { trl_request_recovery(tl, recipient); }
     $var: ptr vis_out <- arena_alloc(cx, 8);
     $var: int64 entry <- 0 - 1;
-    $if (tree_form) { entry <- cf_lower(tl, tree, vis_out); } $else $if (lang == TG_JAVA) { entry <- jv_lower(tl, vis_out); } $else { entry <- llv_lower(tl, vis_out); }
+    $if (tree_form) { entry <- cf_lower(tl, tree, vis_out); } $else $if (lang == TG_RUST) { entry <- ru_lower(tl, vis_out); } $else $if (lang == TG_JAVA) { entry <- jv_lower(tl, vis_out); } $else { entry <- llv_lower(tl, vis_out); }
     trl_finish(tl, entry);
     # the word form is derived before anything is written, so that a refusal leaves no output behind
     $var: ptr word_data <- 0 as ptr;

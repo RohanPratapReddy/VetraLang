@@ -1,0 +1,192 @@
+# ============================================================================
+# places, operands and the value operations of the dump
+# ============================================================================
+# local record (96 bytes): 0 type, 8 slot of a machine value, 16 field count, 24 field types, 56 field slots, 88 declared
+$const: int64 RL_REC <- 96;
+$fn: ru_local(ptr f, int64 n) -> ptr {
+    $if (n < 0 || n >= RU_MAX_LOCALS) { ru_fail(f, TE_COUNT, "a local number above the limit"); }
+    $ret rd(f, RF_LOCALS) as ptr + n * RL_REC;
+}
+$fn: ru_field_type(ptr r, int64 k) -> int64 { $ret rd(r, 24 + k * 8); }
+$fn: ru_field_slot(ptr r, int64 k) -> int64 { $ret rd(r, 56 + k * 8); }
+# a place: `_n` or `(_n.k: T)`; out receives the local record and the field (-1 the whole local)
+$fn: ru_place(ptr f, ptr out) -> void {
+    $var: bool field <- ru_eat(f, "(");
+    ru_expect(f, "_");
+    $var: ptr r <- ru_local(f, ru_digits(f));
+    $if (rd(r, 88) == 0) { ru_fail(f, RE_FORMAT, "a local that is not declared"); }
+    wr(out, 0, r as int64); wr(out, 8, 0 - 1);
+    $if (field) {
+        ru_expect(f, ".");
+        $var: int64 k <- ru_digits(f);
+        ru_expect(f, ": ");
+        $var: int64 t <- ru_type(f, 0 as ptr);
+        ru_expect(f, ")");
+        $if (rd(r, 0) != RT_TUPLE || k < 0 || k >= rd(r, 16) || ru_field_type(r, k) != t) { ru_fail(f, RE_CONSTRUCT, "a field of something that is not a tuple local"); }
+        wr(out, 8, k);
+    }
+}
+# the type of a place that holds one machine value
+$fn: ru_place_type(ptr f, ptr place) -> int64 {
+    $var: ptr r <- rd(place, 0) as ptr;
+    $if (rd(place, 8) >= 0) { $ret ru_field_type(r, rd(place, 8)); }
+    $if (rd(r, 0) == RT_TUPLE || rd(r, 0) == RT_NEVER) { ru_fail(f, RE_CONSTRUCT, "a whole tuple or never value in this position"); }
+    $ret rd(r, 0);
+}
+$fn: ru_store(ptr f, ptr place, int64 t, int64 v) -> void {
+    $var: int64 want <- ru_place_type(f, place);
+    $if (want != t) { ru_fail(f, RE_FORMAT, "a value of another type than its destination"); }
+    $if (t == T_VOID) { $ret; }
+    $var: ptr r <- rd(place, 0) as ptr;
+    $var: int64 s <- rd(r, 8);
+    $if (rd(place, 8) >= 0) { s <- ru_field_slot(r, rd(place, 8)); }
+    em_store_slot(f, t, s, v);
+}
+# an operand with one machine value (or unit); type receives its type
+$fn: ru_operand(ptr f, ptr type) -> int64 {
+    $if (ru_eat(f, "const ")) {
+        $var: int64 v <- ru_literal(f, type);
+        $if (rd(type, 0) == T_VOID) { $ret 0; }
+        $ret em_const(f, rd(type, 0), v);
+    }
+    $if (!ru_eat(f, "copy ") && !ru_eat(f, "move ")) { ru_unknown(f, RE_CONSTRUCT, "an operand of this form is not lowered:"); }
+    $var: ptr place <- arena_alloc(em_cx(f), 16);
+    ru_place(f, place);
+    $var: int64 t <- ru_place_type(f, place);
+    wr(type, 0, t);
+    $if (t == T_VOID) { $ret 0; }
+    $var: ptr r <- rd(place, 0) as ptr;
+    $var: int64 s <- rd(r, 8);
+    $if (rd(place, 8) >= 0) { s <- ru_field_slot(r, rd(place, 8)); }
+    $ret em_load_slot(f, t, s);
+}
+$fn: ru_comparison(ptr p, int64 n) -> int64 {
+    $if (name_is(p, n, "Eq")) { $ret VO_EQ; } $if (name_is(p, n, "Ne")) { $ret VO_NE; } $if (name_is(p, n, "Lt")) { $ret VO_LT; }
+    $if (name_is(p, n, "Le")) { $ret VO_LE; } $if (name_is(p, n, "Gt")) { $ret VO_GT; } $if (name_is(p, n, "Ge")) { $ret VO_GE; }
+    $ret 0;
+}
+# whether a 64-bit operation (0 add, 1 subtract, 2 multiply) with the wrapped result r left the range of the type
+$fn: ru_wide_overflow(ptr f, int64 kind, int64 t, int64 a, int64 b, int64 r) -> int64 {
+    $var: int64 zero <- em_const(f, t, 0);
+    $if (kind == 0) {
+        $if (!ru_signed(t)) { $ret em_cmp(f, VO_LT, t, r, a); }
+        $ret em_cmp(f, VO_LT, t, em_def(f, VO_AND, t, em_def(f, VO_XOR, t, a, r, 0), em_def(f, VO_XOR, t, b, r, 0), 0), zero);
+    }
+    $if (kind == 1) {
+        $if (!ru_signed(t)) { $ret em_cmp(f, VO_LT, t, a, b); }
+        $ret em_cmp(f, VO_LT, t, em_def(f, VO_AND, t, em_def(f, VO_XOR, t, a, b, 0), em_def(f, VO_XOR, t, a, r, 0), 0), em_const(f, t, 0));
+    }
+    # a product overflows when dividing it by one factor does not give the other back; the factors zero and minus one are taken apart
+    $var: int64 s <- em_slot(f, T_BOOL);
+    $var: int64 sa <- em_slot(f, t);
+    $var: int64 sb <- em_slot(f, t);
+    $var: int64 sr <- em_slot(f, t);
+    em_store_slot(f, t, sa, a); em_store_slot(f, t, sb, b); em_store_slot(f, t, sr, r);
+    em_store_slot(f, T_BOOL, s, em_const(f, T_BOOL, 0));
+    $var: int64 done <- em_label(f);
+    $var: int64 plain <- em_label(f);
+    em_branch(f, VO_BRZ, em_cmp(f, VO_NE, t, em_load_slot(f, t, sa), em_const(f, t, 0)), done);
+    $if (ru_signed(t)) {
+        em_branch(f, VO_BRNZ, em_cmp(f, VO_NE, t, em_load_slot(f, t, sa), em_const(f, t, 0 - 1)), plain);
+        em_store_slot(f, T_BOOL, s, em_cmp(f, VO_EQ, t, em_load_slot(f, t, sb), em_const(f, t, ru_minimum(t))));
+        em_jump(f, done);
+    } $else { em_jump(f, plain); }
+    em_place(f, plain);
+    $var: int64 q <- em_def(f, VO_DIV, t, em_load_slot(f, t, sr), em_load_slot(f, t, sa), 0);
+    em_store_slot(f, T_BOOL, s, em_cmp(f, VO_NE, t, q, em_load_slot(f, t, sb)));
+    em_jump(f, done);
+    em_place(f, done);
+    $ret em_load_slot(f, T_BOOL, s);
+}
+# the wrapped result and the overflow flag of add, subtract or multiply, written into the two fields of a tuple local
+$fn: ru_overflowing(ptr f, ptr place, int64 kind, int64 t, int64 a, int64 b) -> void {
+    $var: ptr r <- rd(place, 0) as ptr;
+    $if (rd(place, 8) >= 0 || rd(r, 0) != RT_TUPLE || rd(r, 16) != 2 || ru_field_type(r, 0) != t || ru_field_type(r, 1) != T_BOOL || !ru_integer(t)) { ru_fail(f, RE_FORMAT, "an overflowing operation into another destination"); }
+    $var: int64 op <- VO_ADD;
+    $if (kind == 1) { op <- VO_SUB; }
+    $if (kind == 2) { op <- VO_MUL; }
+    $var: int64 value <- 0;
+    $var: int64 over <- 0;
+    $if (em_bits(t) < 64) {
+        $var: int64 w <- T_U64;
+        $if (ru_signed(t)) { w <- T_I64; }
+        $var: int64 full <- em_def(f, op, w, em_cast(f, w, t, a), em_cast(f, w, t, b), 0);
+        value <- em_cast(f, t, w, full);
+        over <- em_cmp(f, VO_NE, w, em_cast(f, w, t, value), full);
+        em_store_slot(f, t, ru_field_slot(r, 0), value);
+        em_store_slot(f, T_BOOL, ru_field_slot(r, 1), over);
+    } $else {
+        value <- em_def(f, op, t, a, b, 0);
+        em_store_slot(f, t, ru_field_slot(r, 0), value);
+        over <- ru_wide_overflow(f, kind, t, a, b, value);
+        em_store_slot(f, T_BOOL, ru_field_slot(r, 1), over);
+    }
+}
+$fn: ru_binary(ptr f, ptr place, ptr p, int64 n, int64 a, int64 t, int64 b, int64 bt) -> void {
+    $if (name_is(p, n, "Shl") || name_is(p, n, "Shr")) {
+        $if (!ru_integer(t) || !ru_integer(bt)) { ru_fail(f, RE_CONSTRUCT, "a shift of this type"); }
+        # the operation of the dump takes the count modulo the width
+        $var: int64 count <- em_def(f, VO_AND, t, em_cast(f, t, bt, b), em_const(f, t, em_bits(t) - 1), 0);
+        $var: int64 op <- VO_SHL;
+        $if (name_is(p, n, "Shr")) { op <- VO_SHR; }
+        ru_store(f, place, t, em_def(f, op, t, a, count, 0));
+        $ret;
+    }
+    $if (t != bt) { ru_fail(f, RE_FORMAT, "operands of different types"); }
+    $var: int64 cmp <- ru_comparison(p, n);
+    $if (cmp != 0) {
+        $if (t == T_BOOL) { a <- em_cast(f, T_U8, T_BOOL, a); b <- em_cast(f, T_U8, T_BOOL, b); t <- T_U8; }
+        $if (t == T_VOID) { ru_fail(f, RE_CONSTRUCT, "a comparison of unit values"); }
+        ru_store(f, place, T_BOOL, em_cmp(f, cmp, t, a, b));
+        $ret;
+    }
+    $if (name_is(p, n, "AddWithOverflow")) { ru_overflowing(f, place, 0, t, a, b); $ret; }
+    $if (name_is(p, n, "SubWithOverflow")) { ru_overflowing(f, place, 1, t, a, b); $ret; }
+    $if (name_is(p, n, "MulWithOverflow")) { ru_overflowing(f, place, 2, t, a, b); $ret; }
+    $var: int64 op <- 0;
+    $if (name_is(p, n, "BitAnd")) { op <- VO_AND; } $if (name_is(p, n, "BitOr")) { op <- VO_OR; } $if (name_is(p, n, "BitXor")) { op <- VO_XOR; }
+    $if (op != 0) {
+        $if (t == T_BOOL) { ru_store(f, place, t, em_bool_op(f, op, a, b)); $ret; }
+        $if (!ru_integer(t)) { ru_fail(f, RE_CONSTRUCT, "a bit operation of this type"); }
+        ru_store(f, place, t, em_def(f, op, t, a, b, 0));
+        $ret;
+    }
+    $if (name_is(p, n, "Add")) { op <- VO_ADD; } $if (name_is(p, n, "Sub")) { op <- VO_SUB; } $if (name_is(p, n, "Mul")) { op <- VO_MUL; }
+    $if (name_is(p, n, "Div")) { op <- VO_DIV; } $if (name_is(p, n, "Rem")) { op <- VO_REM; }
+    $if (op == 0) { ru_named(f, RE_CONSTRUCT, "an operation of the dump that is not lowered:", p, n); }
+    $if (!ru_integer(t) && !ru_float(t)) { ru_fail(f, RE_CONSTRUCT, "arithmetic of this type"); }
+    $var: int64 mode <- 0;
+    $if (op == VO_REM) { $if (ru_float(t)) { ru_fail(f, RE_CONSTRUCT, "a floating remainder"); } mode <- REM_TRUNC; }
+    $if (op == VO_REM && !ru_signed(t)) { mode <- 0; }
+    ru_store(f, place, t, em_def(f, op, t, a, b, mode));
+}
+$fn: ru_unary(ptr f, ptr place, bool negate, int64 t, int64 a) -> void {
+    $if (negate) {
+        $if (ru_float(t)) { ru_store(f, place, t, em_def(f, VO_NEG, t, a, 0, 0)); $ret; }
+        $if (!ru_signed(t)) { ru_fail(f, RE_CONSTRUCT, "a negation of this type"); }
+        ru_store(f, place, t, em_def(f, VO_SUB, t, em_const(f, t, 0), a, 0));
+        $ret;
+    }
+    $if (t == T_BOOL) { ru_store(f, place, t, em_not(f, a)); $ret; }
+    $if (!ru_integer(t)) { ru_fail(f, RE_CONSTRUCT, "a complement of this type"); }
+    ru_store(f, place, t, em_def(f, VO_XOR, t, a, em_const(f, t, ru_fit(t, 0 - 1)), 0));
+}
+# `operand as T (Kind)`
+$fn: ru_conversion(ptr f, ptr place, int64 from, int64 v) -> void {
+    $var: int64 to <- ru_type(f, 0 as ptr);
+    $if (ru_eat(f, " (IntToInt)")) {
+        $if (!(ru_integer(from) || from == T_BOOL) || !ru_integer(to)) { ru_fail(f, RE_CONSTRUCT, "an integer conversion of these types"); }
+        ru_store(f, place, to, em_cast(f, to, from, v));
+    } $else $if (ru_eat(f, " (IntToFloat)")) {
+        $if (!ru_integer(from) || !ru_float(to)) { ru_fail(f, RE_CONSTRUCT, "a conversion of these types"); }
+        ru_store(f, place, to, em_cast(f, to, from, v));
+    } $else $if (ru_eat(f, " (FloatToInt)")) {
+        $if (!ru_float(from) || !ru_integer(to)) { ru_fail(f, RE_CONSTRUCT, "a conversion of these types"); }
+        $var: int64 signed_form <- 0;
+        $if (ru_signed(to)) { signed_form <- 1; }
+        ru_store(f, place, to, em_to_integer(f, from, to, signed_form, v));
+    } $else $if (ru_eat(f, " (FloatToFloat)")) {
+        $if (!ru_float(from) || !ru_float(to)) { ru_fail(f, RE_CONSTRUCT, "a conversion of these types"); }
+        ru_store(f, place, to, em_cast(f, to, from, v));
+    } $else { ru_unknown(f, RE_CONSTRUCT, "a cast of this kind is not lowered:"); }
+}

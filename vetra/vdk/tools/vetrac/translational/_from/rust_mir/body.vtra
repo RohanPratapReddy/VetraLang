@@ -1,0 +1,335 @@
+# ============================================================================
+# function bodies: the declarations of the locals, then the basic blocks with their statements and terminators
+# ============================================================================
+# function record (64 bytes): 0 name, 8 length, 16 line of the header, 24 function index, 32 result type, 40 parameter count, 48 parameter types
+$const: int64 RN_REC <- 64;
+$fn: ru_function(ptr f, int64 i) -> ptr { $ret rd(f, RF_FNS) as ptr + i * RN_REC; }
+# the label of basic block n; the record keeps label + 1 and whether the block was written
+$fn: ru_block(ptr f) -> int64 {
+    ru_expect(f, "bb");
+    $var: int64 n <- ru_digits(f);
+    $if (n < 0 || n >= RU_MAX_BLOCKS) { ru_fail(f, TE_COUNT, "a block number above the limit"); }
+    $var: ptr c <- rd(f, RF_BLOCKS) as ptr + n * 16;
+    $if (rd(c, 0) == 0) { wr(c, 0, em_label(f) + 1); }
+    $ret rd(c, 0) - 1;
+}
+# the failure of a check that the dump states: the program aborts, as it does when it is built with panics that abort
+$fn: ru_abort(ptr f, ptr message, int64 n) -> void {
+    $var: ptr cx <- em_cx(f);
+    $var: ptr line <- arena_alloc(cx, n + 24);
+    mem_copy(line, "panicked: ", 10); mem_copy(line + 10, message, n); store_u8(line + 10 + n, 10);
+    $var: int64 at <- str_pool_add(cx, line, n + 11);
+    $var: int64 text <- em_cast(f, T_I64, T_PTR, em_def(f, VO_STRADDR, T_PTR, 0, 0, at));
+    jv_syscall(f, 1, em_const(f, T_I64, 2), text, em_const(f, T_I64, n + 11));
+    $var: int64 zero <- em_const(f, T_I64, 0);
+    $var: int64 k <- 0;
+    $while (k < 6) { em_emit(f, VO_ARG, T_I64, zero, 0, k); k <- k + 1; }
+    $var: int64 pid <- em_def(f, VO_SYSCALL, T_I64, 0, 6, 39);
+    jv_syscall(f, 62, pid, em_const(f, T_I64, 6), em_const(f, T_I64, 0));
+    em_emit(f, VO_TRAP, 0, 0, 0, 4);
+}
+$fn: ru_assert(ptr f) -> void {
+    $var: ptr type <- arena_alloc(em_cx(f), 8);
+    $var: bool negated <- ru_eat(f, "!");
+    $var: int64 c <- ru_operand(f, type);
+    $if (rd(type, 0) != T_BOOL) { ru_fail(f, RE_FORMAT, "a check of a value that is not boolean"); }
+    ru_expect(f, ", \"");
+    $var: ptr message <- rd(f, RF_AT) as ptr;
+    $var: int64 n <- 0;
+    $while (ru_peek(f) != 34 && ru_peek(f) != 0) {
+        $if (ru_peek(f) == 92) { wr(f, RF_AT, rd(f, RF_AT) + 1); n <- n + 1; }
+        wr(f, RF_AT, rd(f, RF_AT) + 1); n <- n + 1;
+    }
+    ru_expect(f, "\"");
+    # the values that the message names are skipped up to the targets
+    $while (rd(f, RF_AT) < rd(f, RF_END) && !ru_eat(f, " -> [success: ")) { wr(f, RF_AT, rd(f, RF_AT) + 1); }
+    $var: int64 next <- ru_block(f);
+    $if (!ru_eat(f, ", unwind unreachable];")) { ru_unknown(f, RE_CONSTRUCT, "a check that unwinds is not lowered (the dump must be made with -C panic=abort):"); }
+    $var: int64 failed <- em_label(f);
+    $if (negated) { em_branch(f, VO_BRNZ, c, failed); } $else { em_branch(f, VO_BRZ, c, failed); }
+    em_jump(f, next);
+    em_place(f, failed);
+    ru_abort(f, message, n);
+}
+$fn: ru_switch(ptr f) -> void {
+    $var: ptr type <- arena_alloc(em_cx(f), 8);
+    $var: int64 v <- ru_operand(f, type);
+    $var: int64 t <- rd(type, 0);
+    $if (t == T_BOOL) { v <- em_cast(f, T_U8, T_BOOL, v); t <- T_U8; }
+    $if (!ru_integer(t)) { ru_fail(f, RE_CONSTRUCT, "a switch on this type"); }
+    $var: int64 keep <- em_slot(f, t);
+    em_store_slot(f, t, keep, v);
+    ru_expect(f, ") -> [");
+    $loop {
+        $if (ru_eat(f, "otherwise: ")) { em_jump(f, ru_block(f)); ru_expect(f, "];"); $break; }
+        $var: int64 value <- ru_fit(t, ru_digits(f));
+        ru_expect(f, ": ");
+        $var: int64 hit <- ru_block(f);
+        $var: int64 miss <- em_label(f);
+        em_branch(f, VO_BRNZ, em_cmp(f, VO_EQ, t, em_load_slot(f, t, keep), em_const(f, t, value)), hit);
+        em_jump(f, miss);
+        em_place(f, miss);
+        ru_expect(f, ", ");
+    }
+}
+# `[return: bbN, unwind unreachable];` or, for a call that does not return, `unwind unreachable;`
+$fn: ru_call_targets(ptr f, bool returns) -> void {
+    ru_expect(f, " -> ");
+    $if (returns) {
+        ru_expect(f, "[return: ");
+        $var: int64 next <- ru_block(f);
+        $if (!ru_eat(f, ", unwind unreachable];")) { ru_unknown(f, RE_CONSTRUCT, "a call that unwinds is not lowered:"); }
+        em_jump(f, next);
+    } $else {
+        $if (!ru_eat(f, "unwind unreachable;")) { ru_unknown(f, RE_CONSTRUCT, "a call that unwinds is not lowered:"); }
+        em_emit(f, VO_TRAP, 0, 0, 0, 4);
+    }
+}
+# the arguments up to the closing parenthesis
+$fn: ru_arguments(ptr f, ptr vals, ptr types) -> int64 {
+    $var: int64 n <- 0;
+    $if (ru_eat(f, ")")) { $ret 0; }
+    $loop {
+        $if (n >= MAX_PARAMS) { ru_fail(f, TE_COUNT, "a call with too many arguments"); }
+        wr(vals, n * 8, ru_operand(f, types + n * 8));
+        n <- n + 1;
+        $if (ru_eat(f, ")")) { $ret n; }
+        ru_expect(f, ", ");
+    }
+    $ret n;
+}
+# the integer methods of the core library with a defined machine meaning
+$fn: ru_method(ptr f, ptr place) -> void {
+    $var: ptr cx <- em_cx(f);
+    $var: int64 t <- ru_type(f, 0 as ptr);
+    ru_expect(f, ">::");
+    $var: ptr len <- arena_alloc(cx, 8);
+    $var: ptr p <- ru_word(f, len);
+    $var: int64 n <- rd(len, 0);
+    $var: ptr vals <- arena_alloc(cx, MAX_PARAMS * 8);
+    $var: ptr types <- arena_alloc(cx, MAX_PARAMS * 8);
+    ru_expect(f, "(");
+    $var: int64 na <- ru_arguments(f, vals, types);
+    $var: int64 kind <- 0 - 1;
+    $var: bool flag <- false;
+    $if (name_is(p, n, "wrapping_add")) { kind <- 0; } $if (name_is(p, n, "wrapping_sub")) { kind <- 1; } $if (name_is(p, n, "wrapping_mul")) { kind <- 2; }
+    $if (name_is(p, n, "overflowing_add")) { kind <- 0; flag <- true; } $if (name_is(p, n, "overflowing_sub")) { kind <- 1; flag <- true; } $if (name_is(p, n, "overflowing_mul")) { kind <- 2; flag <- true; }
+    $if (name_is(p, n, "wrapping_neg") && na == 1 && ru_integer(t) && rd(types, 0) == t) { ru_store(f, place, t, em_def(f, VO_SUB, t, em_const(f, t, 0), rd(vals, 0), 0)); ru_call_targets(f, true); $ret; }
+    $if (kind < 0) { ru_named(f, RE_LIBRARY, "a library method that is not mapped:", p, n); }
+    $if (na != 2 || !ru_integer(t) || rd(types, 0) != t || rd(types, 8) != t) { ru_fail(f, RE_FORMAT, "a library method with other arguments"); }
+    $if (flag) { ru_overflowing(f, place, kind, t, rd(vals, 0), rd(vals, 8)); }
+    $else {
+        $var: int64 op <- VO_ADD;
+        $if (kind == 1) { op <- VO_SUB; }
+        $if (kind == 2) { op <- VO_MUL; }
+        ru_store(f, place, t, em_def(f, op, t, rd(vals, 0), rd(vals, 8), 0));
+    }
+    ru_call_targets(f, true);
+}
+$fn: ru_call(ptr f, ptr place) -> void {
+    $var: ptr cx <- em_cx(f);
+    $if (ru_eat(f, "core::num::<impl ")) { ru_method(f, place); $ret; }
+    $var: ptr len <- arena_alloc(cx, 8);
+    $var: ptr p <- ru_word(f, len);
+    $var: int64 n <- rd(len, 0);
+    $if (n == 0 || !ru_eat(f, "(")) { wr(f, RF_AT, p as int64); ru_unknown(f, RE_LIBRARY, "a call of an item that is not mapped:"); }
+    $var: ptr vals <- arena_alloc(cx, MAX_PARAMS * 8);
+    $var: ptr types <- arena_alloc(cx, MAX_PARAMS * 8);
+    $var: int64 na <- ru_arguments(f, vals, types);
+    $var: int64 g <- nt_get(rd(f, RF_FNAMES) as ptr, p, n);
+    $var: ptr r <- rd(place, 0) as ptr;
+    $if (g < 0) {
+        # the dump shortens the path of the one library function of this name that does not return
+        $if (name_is(p, n, "exit") && na == 1 && rd(types, 0) == T_I32 && rd(r, 0) == RT_NEVER) {
+            jv_exit(f, em_cast(f, T_I64, T_I32, rd(vals, 0)));
+            ru_expect(f, " -> unwind unreachable;");
+            $ret;
+        }
+        ru_named(f, RE_INSTANCE, "a call of a function that the dump does not contain:", p, n);
+    }
+    $var: ptr fnr <- ru_function(f, g);
+    $if (na != rd(fnr, 40)) { ru_fail(f, RE_FORMAT, "a call with another number of arguments"); }
+    $var: int64 i <- 0;
+    $while (i < na) { $if (rd(types, i * 8) != rd(rd(fnr, 48) as ptr, i * 8)) { ru_fail(f, RE_FORMAT, "an argument of another type"); } i <- i + 1; }
+    i <- 0;
+    $while (i < na) { em_emit(f, VO_ARG, rd(types, i * 8), rd(vals, i * 8), 0, i); i <- i + 1; }
+    $var: int64 rt <- rd(fnr, 32);
+    $if (rt == RT_NEVER) { em_def(f, VO_CALL, T_VOID, 0, na, rd(fnr, 24)); ru_call_targets(f, false); $ret; }
+    $var: int64 v <- em_def(f, VO_CALL, rt, 0, na, rd(fnr, 24));
+    $if (rd(place, 8) < 0 && rd(r, 0) == RT_TUPLE) { ru_fail(f, RE_CONSTRUCT, "a call with a tuple result"); }
+    ru_store(f, place, rt, v);
+    ru_call_targets(f, true);
+}
+$fn: ru_tuple_value(ptr f, ptr place) -> void {
+    $var: ptr r <- rd(place, 0) as ptr;
+    $if (rd(place, 8) >= 0 || rd(r, 0) != RT_TUPLE) { ru_fail(f, RE_CONSTRUCT, "an aggregate that is not a tuple local"); }
+    $var: ptr type <- arena_alloc(em_cx(f), 8);
+    $var: ptr vals <- arena_alloc(em_cx(f), RU_MAX_FIELDS * 8);
+    $var: int64 k <- 0;
+    $while (k < rd(r, 16)) {
+        $if (k > 0) { ru_expect(f, ", "); }
+        wr(vals, k * 8, ru_operand(f, type));
+        $if (rd(type, 0) != ru_field_type(r, k)) { ru_fail(f, RE_FORMAT, "a tuple member of another type"); }
+        k <- k + 1;
+    }
+    ru_expect(f, ")");
+    k <- 0;
+    $while (k < rd(r, 16)) { em_store_slot(f, ru_field_type(r, k), ru_field_slot(r, k), rd(vals, k * 8)); k <- k + 1; }
+}
+# `place = value;` and the calls
+$fn: ru_assignment(ptr f, bool call) -> bool {
+    $var: ptr cx <- em_cx(f);
+    $var: ptr place <- arena_alloc(cx, 16);
+    ru_place(f, place);
+    ru_expect(f, " = ");
+    $if (call) { ru_call(f, place); $ret true; }
+    $var: ptr type <- arena_alloc(cx, 8);
+    $var: ptr other <- arena_alloc(cx, 8);
+    $var: ptr r <- rd(place, 0) as ptr;
+    $var: int64 c <- ru_peek(f);
+    $if (c == 99 || c == 109) {
+        # a whole tuple is copied member by member
+        $if (rd(place, 8) < 0 && rd(r, 0) == RT_TUPLE) {
+            $if (!ru_eat(f, "copy _") && !ru_eat(f, "move _")) { ru_unknown(f, RE_CONSTRUCT, "a tuple value of this form:"); }
+            $var: ptr s <- ru_local(f, ru_digits(f));
+            ru_expect(f, ";");
+            $if (rd(s, 0) != RT_TUPLE || rd(s, 16) != rd(r, 16)) { ru_fail(f, RE_CONSTRUCT, "a tuple of another shape"); }
+            $var: int64 k <- 0;
+            $while (k < rd(r, 16)) {
+                $if (ru_field_type(s, k) != ru_field_type(r, k)) { ru_fail(f, RE_CONSTRUCT, "a tuple of another shape"); }
+                em_store_slot(f, ru_field_type(r, k), ru_field_slot(r, k), em_load_slot(f, ru_field_type(r, k), ru_field_slot(s, k)));
+                k <- k + 1;
+            }
+            $ret false;
+        }
+        $var: int64 v <- ru_operand(f, type);
+        $if (ru_eat(f, " as ")) { ru_conversion(f, place, rd(type, 0), v); } $else { ru_store(f, place, rd(type, 0), v); }
+        ru_expect(f, ";");
+        $ret false;
+    }
+    $if (ru_eat(f, "(")) { ru_tuple_value(f, place); ru_expect(f, ";"); $ret false; }
+    $var: ptr len <- arena_alloc(cx, 8);
+    $var: ptr p <- ru_word(f, len);
+    $var: int64 n <- rd(len, 0);
+    $if (n == 0 || !ru_eat(f, "(")) { wr(f, RF_AT, p as int64); ru_unknown(f, RE_CONSTRUCT, "a value of this form is not lowered:"); }
+    $var: int64 a <- ru_operand(f, type);
+    $if (name_is(p, n, "Neg") || name_is(p, n, "Not")) { ru_unary(f, place, name_is(p, n, "Neg"), rd(type, 0), a); }
+    $else {
+        ru_expect(f, ", ");
+        $var: int64 b <- ru_operand(f, other);
+        ru_binary(f, place, p, n, a, rd(type, 0), b, rd(other, 0));
+    }
+    ru_expect(f, ");");
+    $ret false;
+}
+$fn: ru_contains_arrow(ptr f) -> bool {
+    $var: ptr p <- rd(f, RF_AT) as ptr;
+    $var: int64 n <- rd(f, RF_END) - rd(f, RF_AT);
+    $ret trl_contains(p, n, " -> [return: ") || trl_contains(p, n, " -> unwind");
+}
+# one line of a block; true when it is the terminator
+$fn: ru_statement(ptr f, int64 result) -> bool {
+    $if (ru_eat(f, "StorageLive(") || ru_eat(f, "StorageDead(") || ru_eat(f, "nop;")) { $ret false; }
+    $if (ru_eat(f, "goto -> ")) { em_jump(f, ru_block(f)); ru_expect(f, ";"); $ret true; }
+    $if (ru_eat(f, "return;")) {
+        $if (result == RT_NEVER) { ru_fail(f, RE_FORMAT, "a return from a function that never returns"); }
+        $if (result == T_VOID) { em_emit(f, VO_RET, T_VOID, 0, 0, 0); }
+        $else { $var: ptr r <- ru_local(f, 0); em_emit(f, VO_RET, result, em_load_slot(f, result, rd(r, 8)), 0, 0); }
+        $ret true;
+    }
+    $if (ru_eat(f, "unreachable;")) { em_emit(f, VO_TRAP, 0, 0, 0, 4); $ret true; }
+    $if (ru_eat(f, "switchInt(")) { ru_switch(f); ru_done(f); $ret true; }
+    $if (ru_eat(f, "assert(")) { ru_assert(f); $ret true; }
+    $if (ru_peek(f) != 95 && ru_peek(f) != 40) { ru_unknown(f, RE_CONSTRUCT, "a statement or terminator that is not lowered:"); }
+    $var: bool call <- ru_contains_arrow(f);
+    $var: bool done <- ru_assignment(f, call);
+    ru_done(f);
+    $ret done;
+}
+$fn: ru_declare_local(ptr f) -> void {
+    ru_eat(f, "mut ");
+    ru_expect(f, "_");
+    $var: ptr r <- ru_local(f, ru_digits(f));
+    ru_expect(f, ": ");
+    $if (rd(r, 88) != 0) { ru_fail(f, RE_FORMAT, "a local that is declared twice"); }
+    wr(r, 88, 1);
+    $var: ptr fields <- arena_alloc(em_cx(f), 8 + RU_MAX_FIELDS * 8);
+    $var: int64 t <- ru_type(f, fields);
+    ru_expect(f, ";"); ru_done(f);
+    wr(r, 0, t);
+    $if (t == RT_TUPLE) {
+        wr(r, 16, rd(fields, 0));
+        $var: int64 k <- 0;
+        $while (k < rd(fields, 0)) {
+            $var: int64 ft <- rd(fields, 8 + k * 8);
+            $var: int64 s <- em_slot(f, ft);
+            wr(r, 24 + k * 8, ft); wr(r, 56 + k * 8, s);
+            em_store_slot(f, ft, s, em_const(f, ft, 0));
+            k <- k + 1;
+        }
+    } $else $if (t != T_VOID && t != RT_NEVER) {
+        wr(r, 8, em_slot(f, t));
+        em_store_slot(f, t, rd(r, 8), em_const(f, t, 0));
+    }
+}
+$fn: ru_body(ptr f, ptr fnr) -> void {
+    $var: ptr cx <- em_cx(f);
+    $var: ptr tl <- ru_tl(f);
+    wr(f, RF_LOCALS, arena_alloc(cx, RU_MAX_LOCALS * RL_REC) as int64);
+    wr(f, RF_BLOCKS, arena_alloc(cx, RU_MAX_BLOCKS * 16) as int64);
+    $var: int64 mark <- trl_body_begin(tl, rd(fnr, 24));
+    # the parameters are the locals from one on and are the first slots
+    $var: int64 i <- 0;
+    $while (i < rd(fnr, 40)) {
+        $var: ptr r <- ru_local(f, i + 1);
+        wr(r, 0, rd(rd(fnr, 48) as ptr, i * 8));
+        wr(r, 8, i);
+        wr(r, 88, 1);
+        i <- i + 1;
+    }
+    ru_line(f, rd(fnr, 16));
+    ru_next(f);
+    $var: int64 scopes <- 0;
+    $loop {
+        $if (ru_eat(f, "debug ")) { }
+        $else $if (ru_eat(f, "scope ")) { scopes <- scopes + 1; }
+        $else $if (scopes > 0 && ru_eat(f, "}")) { scopes <- scopes - 1; }
+        $else $if (ru_eat(f, "let ")) { ru_declare_local(f); }
+        $else { $break; }
+        ru_next(f);
+    }
+    $var: int64 result <- rd(fnr, 32);
+    $if (result != T_VOID && result != RT_NEVER && (rd(ru_local(f, 0), 88) == 0 || rd(ru_local(f, 0), 0) != result)) { ru_fail(f, RE_FORMAT, "the result local does not match the function"); }
+    $var: bool first <- true;
+    $while (!ru_eat(f, "}")) {
+        $var: int64 lab <- ru_block(f);
+        $if (!ru_eat(f, ": {")) { ru_unknown(f, RE_CONSTRUCT, "a block of this kind is not lowered:"); }
+        ru_done(f);
+        # the first block written is the entry
+        $if (first) { em_jump(f, lab); first <- false; }
+        em_place(f, lab);
+        $var: ptr p <- rd(rd(f, RF_LINES) as ptr, rd(f, RF_LINE) * 16) as ptr;
+        $var: ptr number <- p + 2;
+        $var: int64 bn <- 0;
+        $while (trl_isdigit(load_u8(number) as int64)) { bn <- bn * 10 + load_u8(number) as int64 - 48; number <- number + 1; }
+        $var: ptr c <- rd(f, RF_BLOCKS) as ptr + bn * 16;
+        $if (rd(c, 8) != 0) { ru_fail(f, RE_FORMAT, "a block that is written twice"); }
+        wr(c, 8, 1);
+        ru_next(f);
+        $loop {
+            $var: bool done <- ru_statement(f, result);
+            ru_next(f);
+            $if (done) { $break; }
+        }
+        ru_expect(f, "}"); ru_done(f);
+        ru_next(f);
+    }
+    $if (first) { ru_fail(f, RE_FORMAT, "a function without blocks"); }
+    i <- 0;
+    $while (i < RU_MAX_BLOCKS) {
+        $var: ptr c <- rd(f, RF_BLOCKS) as ptr + i * 16;
+        $if (rd(c, 0) != 0 && rd(c, 8) == 0) { ru_fail(f, RE_FORMAT, "a jump to a block that is not written"); }
+        i <- i + 1;
+    }
+    trl_body_end(tl, rd(fnr, 24), mark);
+}
