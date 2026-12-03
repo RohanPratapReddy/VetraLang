@@ -1368,17 +1368,19 @@ $fn: _crycip_sha1_oneshot(data: &$list[uint8]) -> $list[uint8] {
                 f <- b ^ c ^ d;
                 k <- 0xCA62C1D6;
             }
-            $var: uint32 tmp <- crypto_rotl32(a, 5) + f + e + k + w[t];
+            $var: uint32 tmp <- wrapping_add(wrapping_add(crypto_rotl32(a, 5), f), wrapping_add(e, wrapping_add(k, w[t])));
             e <- d; d <- c; c <- crypto_rotl32(b, 30); b <- a; a <- tmp;
             t <- t + 1;
         }
-        h0 <- h0 + a; h1 <- h1 + b; h2 <- h2 + c; h3 <- h3 + d; h4 <- h4 + e;
+        h0 <- wrapping_add(h0, a); h1 <- wrapping_add(h1, b); h2 <- wrapping_add(h2, c); h3 <- wrapping_add(h3, d); h4 <- wrapping_add(h4, e);
+        crypto_wipe_words32(&mut w);
         blk <- blk + 64;
     }
     $var: $list[uint8] out <- [];
     crypto_push32_be(&mut out, h0); crypto_push32_be(&mut out, h1);
     crypto_push32_be(&mut out, h2); crypto_push32_be(&mut out, h3);
     crypto_push32_be(&mut out, h4);
+    zeroize_bytes(&mut pad);
     $ret out;
 }
 
@@ -1399,7 +1401,12 @@ $fn: _crycip_hmac_sha1(key: &$list[uint8], msg: &$list[uint8]) -> $list[uint8] {
     $var: $list[uint8] idig <- _crycip_sha1_oneshot(&ibuf);
     i <- 0;
     $while (i < idig.len()) { obuf.push(idig[i]); i <- i + 1; }
-    $ret _crycip_sha1_oneshot(&obuf);
+    $var: $list[uint8] tag <- _crycip_sha1_oneshot(&obuf);
+    zeroize_bytes(&mut k0);
+    zeroize_bytes(&mut ibuf);
+    zeroize_bytes(&mut obuf);
+    zeroize_bytes(&mut idig);
+    $ret tag;
 }
 
 $struct: HotpGenerator {
@@ -1431,6 +1438,7 @@ $impl: HotpGenerator {
         $var: uint32 mod_div <- 1000000;
         $if ($cslf.digits == 7) { mod_div <- 10000000; }
         $elif ($cslf.digits == 8) { mod_div <- 100000000; }
+        zeroize_bytes(&mut mac);
         $ret bin_code % mod_div;
     }
     $mtd: verify(counter: uint64, candidate: uint32) -> bool {
