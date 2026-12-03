@@ -1,0 +1,188 @@
+$lang: 6;
+# rate_limiting.vtra : keyed admission limits (design document section 5): token bucket (the leaky bucket used as a
+# meter admits exactly the same requests), fixed window and smoothed sliding window. The theoretical arrival time
+# method is offered by workers/lock/rate and _base/errors/runtime/resilience and is not repeated here.
+# The table is a buffer of the caller, a multiple of eight entries, searched in sets of eight by a seeded hash; keys
+# are compared exactly. A full set reuses only an entry whose limit has fully recovered, and refuses otherwise, so a
+# flood of new keys cannot reset the limit of another. Times are milliseconds of a monotonic clock. Not safe for
+# concurrent callers. Distributed leases are not built.
+
+$import: ./errors;
+$import: ./load_balancing;
+
+$const: uint64 RL_TOKEN_BUCKET <- 0;
+$const: uint64 RL_FIXED_WINDOW <- 1;
+$const: uint64 RL_SLIDING_WINDOW <- 2;
+
+$const: uint64 RL_MOST <- 1000000000;
+$const: uint64 RL_MOST_WINDOW <- 86400000;
+$const: uint64 RL_NEVER <- 0xFFFFFFFFFFFFFFFF;
+
+# limit is the burst of a bucket or the requests of a window; per_second refills a bucket; window_ms is the window
+$struct:RlPolicy {
+    uint64 strategy;
+    uint64 limit;
+    uint64 per_second;
+    uint64 window_ms;
+}
+
+# first is the level of a bucket in thousandths or the count of the previous window; second is the current count
+$struct:RlEntry {
+    Arr[uint8:64] key;
+    uint64 length;
+    uint64 live;
+    uint64 first;
+    uint64 second;
+    uint64 stamp;
+}
+
+$struct:RlDecision {
+    bool allowed;
+    uint64 remaining;
+    uint64 retry_after_ms;
+    uint64 reset_after_ms;
+}
+
+$struct:RlLimiter {
+    RlPolicy policy;
+    &[RlEntry] entries;
+    uint64 seed;
+}
+
+# seed comes from a secure source: it decides which keys share a set
+$fn:"rl_init"(&RlLimiter r, &[RlEntry] entries, &RlPolicy p, uint64 seed) -> int64 {
+    $var: uint64 i <- 0;
+    $if (entries.len() < 8 || entries.len() % 8 != 0 || p.strategy > RL_SLIDING_WINDOW || p.limit == 0 || p.limit > RL_MOST) { $ret ERR_EDGE_INVALID_CONFIG; }
+    $if (p.strategy == RL_TOKEN_BUCKET && (p.per_second == 0 || p.per_second > RL_MOST)) { $ret ERR_EDGE_INVALID_CONFIG; }
+    $if (p.strategy != RL_TOKEN_BUCKET && (p.window_ms == 0 || p.window_ms > RL_MOST_WINDOW)) { $ret ERR_EDGE_INVALID_CONFIG; }
+    $while (i < entries.len()) { entries[i].live <- 0; i += 1; }
+    r.policy.strategy <- p.strategy; r.policy.limit <- p.limit; r.policy.per_second <- p.per_second; r.policy.window_ms <- p.window_ms;
+    r.entries <- entries; r.seed <- seed;
+    $ret 0;
+}
+
+# brings the state of an entry up to the time now
+$fn:"rl_advance"(&RlPolicy p, &RlEntry e, uint64 now) {
+    $var: uint64 passed <- 0;
+    $var: uint64 full <- p.limit * 1000;
+    $var: uint64 window <- 0;
+    $if (now <= e.stamp && p.strategy == RL_TOKEN_BUCKET) { $ret; }
+    $if (p.strategy == RL_TOKEN_BUCKET) {
+        passed <- now - e.stamp;
+        $if (passed > full // p.per_second) { e.first <- full; }
+        $else {
+            e.first <- e.first + passed * p.per_second;
+            $if (e.first > full) { e.first <- full; }
+        }
+        e.stamp <- now;
+        $ret;
+    }
+    window <- now - now % p.window_ms;
+    $if (window <= e.stamp) { $ret; }
+    $if (window - e.stamp == p.window_ms) { e.first <- e.second; }
+    $else { e.first <- 0; }
+    e.second <- 0;
+    e.stamp <- window;
+    $ret;
+}
+
+$fn:"rl_recovered"(&RlPolicy p, &RlEntry e, uint64 now) -> bool {
+    $if (p.strategy == RL_TOKEN_BUCKET) {
+        $if (e.first >= p.limit * 1000) { $ret true; }
+        $ret now > e.stamp && now - e.stamp > (p.limit * 1000 - e.first) // p.per_second;
+    }
+    $ret now >= e.stamp && now - e.stamp >= 2 * p.window_ms;
+}
+
+$fn:"rl_fresh"(&RlPolicy p, &RlEntry e, &[uint8] key, uint64 now) {
+    $var: uint64 i <- 0;
+    $while (i < key.len()) { e.key[i] <- key[i]; i += 1; }
+    e.length <- key.len();
+    e.live <- 1;
+    e.second <- 0;
+    $if (p.strategy == RL_TOKEN_BUCKET) { e.first <- p.limit * 1000; e.stamp <- now; }
+    $else { e.first <- 0; e.stamp <- now - now % p.window_ms; }
+    $ret;
+}
+
+$fn:"rl_same_key"(&RlEntry e, &[uint8] key) -> bool {
+    $var: uint64 i <- 0;
+    $if (e.length != key.len()) { $ret false; }
+    $while (i < key.len()) { $if (e.key[i] != key[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# the entry of a key, made when absent; false when the set has no room
+$fn:"rl_entry"(&RlLimiter r, &[uint8] key, uint64 now, &uint64 at) -> bool {
+    $var: uint64 base <- (lb_hash(key, r.seed) % (r.entries.len() // 8)) * 8;
+    $var: uint64 i <- 0;
+    $var: uint64 room <- 8;
+    $while (i < 8) {
+        $if (r.entries[base + i].live != 0 && rl_same_key(&r.entries[base + i], key)) { *at <- base + i; $ret true; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < 8 && room == 8) {
+        $if (r.entries[base + i].live == 0 || rl_recovered(&r.policy, &r.entries[base + i], now)) { room <- i; }
+        i += 1;
+    }
+    $if (room == 8) { $ret false; }
+    rl_fresh(&r.policy, &r.entries[base + room], key, now);
+    *at <- base + room;
+    $ret true;
+}
+
+$fn:"rl_decide_bucket"(&RlPolicy p, &RlEntry e, uint64 cost, &RlDecision d) {
+    $var: uint64 need <- cost * 1000;
+    $if (e.first >= need) { e.first -= need; d.allowed <- true; d.retry_after_ms <- 0; }
+    $else { d.allowed <- false; d.retry_after_ms <- (need - e.first + p.per_second - 1) // p.per_second; }
+    d.remaining <- e.first // 1000;
+    d.reset_after_ms <- (p.limit * 1000 - e.first + p.per_second - 1) // p.per_second;
+    $ret;
+}
+
+$fn:"rl_decide_window"(&RlPolicy p, &RlEntry e, uint64 cost, uint64 now, &RlDecision d) {
+    $var: uint64 elapsed <- 0;
+    $var: uint64 carried <- 0;
+    $var: uint64 used <- 0;
+    $var: uint64 room <- 0;
+    $var: uint64 needed <- 0;
+    $if (now > e.stamp) { elapsed <- now - e.stamp; }
+    $if (elapsed >= p.window_ms) { elapsed <- p.window_ms - 1; }
+    $if (p.strategy == RL_SLIDING_WINDOW) { carried <- (e.first * (p.window_ms - elapsed) + p.window_ms - 1) // p.window_ms; }
+    used <- carried + e.second;
+    d.reset_after_ms <- p.window_ms - elapsed;
+    $if (used + cost <= p.limit) {
+        e.second += cost;
+        d.allowed <- true; d.retry_after_ms <- 0; d.remaining <- p.limit - used - cost;
+        $ret;
+    }
+    d.allowed <- false;
+    d.remaining <- 0;
+    $if (used < p.limit) { d.remaining <- p.limit - used; }
+    d.retry_after_ms <- p.window_ms - elapsed;
+    $if (p.strategy == RL_SLIDING_WINDOW && e.second + cost <= p.limit && e.first != 0) {
+        room <- p.limit - e.second - cost;
+        $if (room < e.first) {
+            needed <- p.window_ms - room * p.window_ms // e.first;
+            $if (needed > elapsed) { d.retry_after_ms <- needed - elapsed; }
+            $else { d.retry_after_ms <- 1; }
+        }
+    }
+    $ret;
+}
+
+# asks to spend cost units for a key of 1 to 64 octets. Zero when admitted, ERR_EDGE_RATE_LIMIT_EXCEEDED when not;
+# a cost above the limit can never be admitted and answers a wait of RL_NEVER.
+$fn:"rl_acquire"(&RlLimiter r, &[uint8] key, uint64 cost, uint64 now, &RlDecision d) -> int64 {
+    $var: uint64 at <- 0;
+    d.allowed <- false; d.remaining <- 0; d.retry_after_ms <- 1000; d.reset_after_ms <- 0;
+    $if (key.len() == 0 || key.len() > 64 || cost == 0) { $ret ERR_EDGE_INVALID_CONFIG; }
+    $if (cost > r.policy.limit) { d.retry_after_ms <- RL_NEVER; $ret ERR_EDGE_RATE_LIMIT_EXCEEDED; }
+    $if (!rl_entry(r, key, now, &at)) { $ret ERR_EDGE_RATE_LIMIT_EXCEEDED; }
+    rl_advance(&r.policy, &r.entries[at], now);
+    $if (r.policy.strategy == RL_TOKEN_BUCKET) { rl_decide_bucket(&r.policy, &r.entries[at], cost, d); }
+    $else { rl_decide_window(&r.policy, &r.entries[at], cost, now, d); }
+    $if (d.allowed) { $ret 0; }
+    $ret ERR_EDGE_RATE_LIMIT_EXCEEDED;
+}

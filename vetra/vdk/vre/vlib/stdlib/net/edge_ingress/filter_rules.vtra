@@ -1,0 +1,210 @@
+$lang: 6;
+# filter_rules.vtra : packet filter rules (design document section 7): checking them and writing them as one table in
+# the rule language of the kernel packet filter, input chain with default drop, preceded by the two connection state
+# rules, in order of priority. Text only: nothing is applied, and applying, tunnels and early drop programs are not
+# supported. No text of a rule is copied into the output unchecked: addresses are parsed and written again, names are
+# restricted to letters, digits, underscore, hyphen and dot. Named sets are not supported.
+
+$import: ./errors;
+$import: ../transport/common;
+$import: ../transport/bytes;
+$import: ../transport/ip;
+
+$const: uint64 FW_ACCEPT <- 0;
+$const: uint64 FW_DROP <- 1;
+$const: uint64 FW_REJECT <- 2;
+$const: uint64 FW_LOG <- 3;
+
+$const: uint64 FW_ANY <- 0;
+$const: uint64 FW_CONTROL <- 1;
+$const: uint64 FW_STREAM <- 6;
+$const: uint64 FW_DATAGRAM <- 17;
+
+$const: uint64 FW_STATE_NEW <- 1;
+$const: uint64 FW_STATE_ESTABLISHED <- 2;
+$const: uint64 FW_STATE_RELATED <- 4;
+$const: uint64 FW_STATE_INVALID <- 8;
+
+$const: uint64 FW_MOST_RULES <- 1024;
+
+# an empty source, destination or interface matches everything; port, protocol, states and per_second of zero too
+$struct:FwRule {
+    uint64 priority;
+    &[uint8] source;
+    &[uint8] destination;
+    uint64 port;
+    uint64 protocol;
+    uint64 action;
+    uint64 states;
+    &[uint8] interface;
+    uint64 per_second;
+}
+
+$struct:FwPrefix {
+    Arr[uint8:16] address;
+    uint64 family;
+    uint64 bits;
+}
+
+# a name that is safe inside the rule text, of 1 to most octets
+$fn:"fw_name_ok"(&[uint8] name, uint64 most) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $if (name.len() == 0 || name.len() > most) { $ret false; }
+    $while (i < name.len()) {
+        c <- name[i] as uint64;
+        $if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || (i > 0 && (c == '-' || c == '.')))) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# the parsed form of a prefix text with its host bits cleared; family zero for an empty text
+$fn:"fw_prefix"(&[uint8] text, &FwPrefix p) -> bool {
+    $var: Arr[uint8:16] raw;
+    $var: uint64 family <- 0;
+    $var: uint64 bits <- 0;
+    $var: uint64 i <- 0;
+    p.family <- 0; p.bits <- 0;
+    $while (i < 16) { p.address[i] <- 0; raw[i] <- 0; i += 1; }
+    $if (text.len() == 0) { $ret true; }
+    $if (text.len() > 64 || net_cidr_parse(text, raw[0:16], &family, &bits) != 0) { $ret false; }
+    net_cidr_network(family, raw[0:16], bits, p.address[0:16]);
+    p.family <- family; p.bits <- bits;
+    $ret true;
+}
+
+$fn:"fw_rule_check"(&FwRule r) -> bool {
+    $var: FwPrefix s;
+    $var: FwPrefix d;
+    $if (r.action > FW_LOG || r.states > 15 || r.port > 65535 || r.per_second > 1000000000 || r.priority > 0xFFFFFFFF) { $ret false; }
+    $if (r.protocol != FW_ANY && r.protocol != FW_CONTROL && r.protocol != FW_STREAM && r.protocol != FW_DATAGRAM) { $ret false; }
+    $if (r.port != 0 && r.protocol != FW_STREAM && r.protocol != FW_DATAGRAM) { $ret false; }
+    $if (r.interface.len() != 0 && !fw_name_ok(r.interface, 15)) { $ret false; }
+    $if (!fw_prefix(r.source, &s) || !fw_prefix(r.destination, &d)) { $ret false; }
+    $ret s.family == 0 || d.family == 0 || s.family == d.family;
+}
+
+$fn:"fw_same_prefix"(&[uint8] a, &[uint8] b) -> bool {
+    $var: FwPrefix x;
+    $var: FwPrefix y;
+    $var: uint64 i <- 0;
+    fw_prefix(a, &x); fw_prefix(b, &y);
+    $if (x.family != y.family || x.bits != y.bits) { $ret false; }
+    $while (i < 16) { $if (x.address[i] != y.address[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# checks every rule; two rules with one priority and one match are a conflict. *priority names the rule at fault.
+$fn:"fw_rules_check"(&[FwRule] rules, &uint64 priority) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $if (rules.len() > FW_MOST_RULES) { $ret ERR_EDGE_INVALID_CONFIG; }
+    $while (i < rules.len()) {
+        $if (!fw_rule_check(&rules[i])) { *priority <- rules[i].priority; $ret ERR_EDGE_INVALID_CONFIG; }
+        j <- 0;
+        $while (j < i) {
+            $if (rules[j].priority == rules[i].priority && rules[j].port == rules[i].port && rules[j].protocol == rules[i].protocol
+                && rules[j].states == rules[i].states && net_eq(rules[j].interface, rules[i].interface)
+                && fw_same_prefix(rules[j].source, rules[i].source) && fw_same_prefix(rules[j].destination, rules[i].destination)) {
+                *priority <- rules[i].priority;
+                $ret ERR_EDGE_FIREWALL_RULE_CONFLICT;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"fw_write_address"(&NetOut w, &[uint8] text, &[uint8] field) {
+    $var: FwPrefix p;
+    $var: Arr[uint8:48] written;
+    $var: uint64 n <- 0;
+    fw_prefix(text, &p);
+    $if (p.family == 0) { $ret; }
+    $if (net_ip_format(p.family, p.address[0:16], written[0:48], &n) != 0) { w.failed <- 1; $ret; }
+    $if (p.family == 4) { net_out_str(w, " ip "); } $else { net_out_str(w, " ip6 "); }
+    net_out_str(w, field);
+    net_out_byte(w, ' ');
+    net_out_str(w, written[0:n]);
+    net_out_byte(w, '/');
+    net_out_dec(w, p.bits);
+    $ret;
+}
+
+$fn:"fw_write_states"(&NetOut w, uint64 states) {
+    $var: bool more <- false;
+    $if (states == 0) { $ret; }
+    net_out_str(w, " ct state ");
+    $if ((states & FW_STATE_NEW) != 0) { net_out_str(w, "new"); more <- true; }
+    $if ((states & FW_STATE_ESTABLISHED) != 0) { $if (more) { net_out_byte(w, ','); } net_out_str(w, "established"); more <- true; }
+    $if ((states & FW_STATE_RELATED) != 0) { $if (more) { net_out_byte(w, ','); } net_out_str(w, "related"); more <- true; }
+    $if ((states & FW_STATE_INVALID) != 0) { $if (more) { net_out_byte(w, ','); } net_out_str(w, "invalid"); }
+    $ret;
+}
+
+$fn:"fw_write_rule"(&NetOut w, &FwRule r) {
+    $var: FwPrefix s;
+    $var: FwPrefix d;
+    $var: uint64 family <- 0;
+    fw_prefix(r.source, &s); fw_prefix(r.destination, &d);
+    family <- s.family | d.family;
+    net_out_str(w, "   ");
+    $if (r.interface.len() != 0) { net_out_str(w, " iifname \""); net_out_str(w, r.interface); net_out_byte(w, '"'); }
+    fw_write_address(w, r.source, "saddr");
+    fw_write_address(w, r.destination, "daddr");
+    $if (r.port != 0) {
+        $if (r.protocol == FW_STREAM) { net_out_str(w, " tcp dport "); } $else { net_out_str(w, " udp dport "); }
+        net_out_dec(w, r.port);
+    } $else $if (r.protocol == FW_STREAM) { net_out_str(w, " meta l4proto tcp"); }
+    $else $if (r.protocol == FW_DATAGRAM) { net_out_str(w, " meta l4proto udp"); }
+    $else $if (r.protocol == FW_CONTROL) {
+        $if (family == 6) { net_out_str(w, " meta l4proto ipv6-icmp"); }
+        $else $if (family == 4) { net_out_str(w, " meta l4proto icmp"); }
+        $else { net_out_str(w, " meta l4proto { icmp, ipv6-icmp }"); }
+    }
+    fw_write_states(w, r.states);
+    $if (r.per_second != 0) { net_out_str(w, " limit rate "); net_out_dec(w, r.per_second); net_out_str(w, "/second"); }
+    $if (r.action == FW_ACCEPT) { net_out_str(w, " accept"); }
+    $else $if (r.action == FW_DROP) { net_out_str(w, " drop"); }
+    $else $if (r.action == FW_REJECT) { net_out_str(w, " reject"); }
+    $else { net_out_str(w, " log"); }
+    net_out_byte(w, '\n');
+    $ret;
+}
+
+# writes the table named table with an input chain. order is scratch of the caller with one entry for each rule.
+# *length receives the number of octets; nothing may be used when a code is returned.
+$fn:"fw_rules_write"(&[uint8] table, &[FwRule] rules, &[uint64] order, &[uint8] out, &uint64 length) -> int64 {
+    $var: NetOut w;
+    $var: uint64 priority <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 held <- 0;
+    $var: int64 status <- fw_rules_check(rules, &priority);
+    *length <- 0;
+    $if (status != 0) { $ret status; }
+    $if (!fw_name_ok(table, 64) || order.len() < rules.len()) { $ret ERR_EDGE_INVALID_CONFIG; }
+    # stable insertion by priority
+    $while (i < rules.len()) {
+        held <- rules[i].priority;
+        j <- i;
+        $while (j > 0 && rules[order[j - 1]].priority > held) { order[j] <- order[j - 1]; j -= 1; }
+        order[j] <- i;
+        i += 1;
+    }
+    net_out_init(&w, out);
+    net_out_str(&w, "table inet ");
+    net_out_str(&w, table);
+    net_out_str(&w, " {\n  chain input {\n    type filter hook input priority 0; policy drop;\n    ct state established,related accept\n    ct state invalid drop\n");
+    i <- 0;
+    $while (i < rules.len()) { fw_write_rule(&w, &rules[order[i]]); i += 1; }
+    net_out_str(&w, "  }\n}\n");
+    $if (net_out_status(&w) != 0) { $ret ERR_EDGE_INVALID_CONFIG; }
+    *length <- w.pos;
+    $ret 0;
+}
+
+# applying rules to the running system is not supported
+$fn:"fw_rules_apply"(&[uint8] text) -> int64 { $ret ERR_EDGE_NOT_SUPPORTED; }

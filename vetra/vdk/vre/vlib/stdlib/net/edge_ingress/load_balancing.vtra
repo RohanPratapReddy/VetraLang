@@ -1,0 +1,304 @@
+$lang: 6;
+# load_balancing.vtra : choosing an upstream target (design document section 3): smooth weighted rotation, fewest
+# active connections, the better of two random choices by requests in flight, weighted random choice, weighted hashing
+# and the consistent lookup table with prime size; passive ejection and active health thresholds (section 3.3).
+# Targets, tables and scratch are buffers of the caller; times are milliseconds of a monotonic clock; random numbers
+# are handed in. Not safe for concurrent callers. A weight of zero drains a target. When fewer than half of the
+# weighted targets are usable, selection ignores health (the panic threshold).
+# Not built: the ring with virtual nodes. Circuit breaking and retry budgets are CircuitBreaker and RetryBudget of
+# _base/errors/runtime/resilience.
+
+$import: ./errors;
+
+$const: uint64 LB_MOST_WEIGHT <- 65535;
+$const: uint64 LB_MOST_TARGETS <- 4096;
+$const: uint64 LB_MOST_TABLE <- 4194304;
+$const: uint32 LB_EMPTY <- 0xFFFFFFFF;
+
+$struct:LbTarget {
+    uint64 identity;
+    uint64 weight;
+    uint64 active;
+    uint64 inflight;
+    bool healthy;
+    int64 current;
+    uint64 passes;
+    uint64 failures;
+    uint64 server_errors;
+    uint64 ejected_until;
+    uint64 ejections;
+}
+
+$struct:LbHealthPolicy {
+    uint64 healthy_threshold;
+    uint64 unhealthy_threshold;
+    uint64 consecutive_errors;
+    uint64 base_ejection_ms;
+    uint64 most_ejected_percent;
+}
+
+# a seeded 64 bit hash of octets, for target names and client keys
+$fn:"lb_hash"(&[uint8] data, uint64 seed) -> uint64 {
+    $var: uint64 h <- 0xcbf29ce484222325 ^ seed;
+    $var: uint64 i <- 0;
+    $while (i < data.len()) { h <- (h ^ (data[i] as uint64)) *% 0x100000001b3; i += 1; }
+    h <- (h ^ (h >&s 33)) *% 0xff51afd7ed558ccd;
+    h <- (h ^ (h >&s 33)) *% 0xc4ceb9fe1a85ec53;
+    $ret h ^ (h >&s 33);
+}
+
+# the hash of a client address: version six clients are keyed by their first 64 bits, so changing the rest of the
+# address does not move them
+$fn:"lb_address_hash"(uint64 family, &[uint8] address, uint64 seed) -> uint64 {
+    $var: uint64 n <- 4;
+    $if (family == 6) { n <- 8; }
+    $if (address.len() < n) { n <- address.len(); }
+    $ret lb_hash(address[0:n], seed ^ family);
+}
+
+# identity is the hash of the name of the target
+$fn:"lb_target_init"(&LbTarget t, uint64 identity, uint64 weight) -> int64 {
+    $if (weight > LB_MOST_WEIGHT) { $ret ERR_EDGE_INVALID_CONFIG; }
+    t.identity <- identity; t.weight <- weight; t.active <- 0; t.inflight <- 0; t.healthy <- true; t.current <- 0;
+    t.passes <- 0; t.failures <- 0; t.server_errors <- 0; t.ejected_until <- 0; t.ejections <- 0;
+    $ret 0;
+}
+
+$fn:"lb_health_policy_default"(&LbHealthPolicy p) {
+    p.healthy_threshold <- 2; p.unhealthy_threshold <- 3; p.consecutive_errors <- 5; p.base_ejection_ms <- 30000; p.most_ejected_percent <- 50;
+    $ret;
+}
+
+$fn:"lb_is_sound"(&LbTarget t, uint64 now) -> bool { $ret t.healthy && now >= t.ejected_until; }
+
+$fn:"lb_panic"(&[LbTarget] targets, uint64 now) -> bool {
+    $var: uint64 weighted <- 0;
+    $var: uint64 sound <- 0;
+    $var: uint64 i <- 0;
+    $while (i < targets.len()) {
+        $if (targets[i].weight != 0) { weighted += 1; $if (lb_is_sound(&targets[i], now)) { sound += 1; } }
+        i += 1;
+    }
+    $ret sound * 2 < weighted;
+}
+
+$fn:"lb_may_pick"(&LbTarget t, uint64 now, bool everyone) -> bool { $ret t.weight != 0 && (everyone || lb_is_sound(t, now)); }
+
+# the sum of the weights and the number of the targets that may be picked
+$fn:"lb_totals"(&[LbTarget] targets, uint64 now, bool everyone, &uint64 weight, &uint64 count) {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 n <- 0;
+    $while (i < targets.len()) {
+        $if (lb_may_pick(&targets[i], now, everyone)) { w += targets[i].weight; n += 1; }
+        i += 1;
+    }
+    *weight <- w; *count <- n;
+    $ret;
+}
+
+# smooth weighted rotation
+$fn:"lb_pick_rotation"(&[LbTarget] targets, uint64 now, &uint64 chosen) -> int64 {
+    $var: bool everyone <- false;
+    $var: uint64 total <- 0;
+    $var: uint64 count <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 best <- 0;
+    $var: bool found <- false;
+    $if (targets.len() > LB_MOST_TARGETS) { $ret ERR_EDGE_INVALID_CONFIG; }
+    everyone <- lb_panic(targets, now);
+    lb_totals(targets, now, everyone, &total, &count);
+    $if (count == 0) { $ret ERR_EDGE_NO_HEALTHY_UPSTREAMS; }
+    $while (i < targets.len()) {
+        $if (lb_may_pick(&targets[i], now, everyone)) {
+            targets[i].current <- targets[i].current + (targets[i].weight as int64);
+            $if (!found || targets[i].current > targets[best].current) { best <- i; found <- true; }
+        }
+        i += 1;
+    }
+    targets[best].current <- targets[best].current - (total as int64);
+    *chosen <- best;
+    $ret 0;
+}
+
+# the target with the fewest active connections for its weight
+$fn:"lb_pick_fewest_connections"(&[LbTarget] targets, uint64 now, &uint64 chosen) -> int64 {
+    $var: bool everyone <- lb_panic(targets, now);
+    $var: uint64 i <- 0;
+    $var: uint64 best <- 0;
+    $var: bool found <- false;
+    $while (i < targets.len()) {
+        $if (lb_may_pick(&targets[i], now, everyone)) {
+            $if (!found || (targets[i].active & 0xFFFFFFFF) * targets[best].weight < (targets[best].active & 0xFFFFFFFF) * targets[i].weight) { best <- i; found <- true; }
+        }
+        i += 1;
+    }
+    $if (!found) { $ret ERR_EDGE_NO_HEALTHY_UPSTREAMS; }
+    *chosen <- best;
+    $ret 0;
+}
+
+# the index of the nth target that may be picked
+$fn:"lb_nth"(&[LbTarget] targets, uint64 now, bool everyone, uint64 n) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 seen <- 0;
+    $while (i < targets.len()) {
+        $if (lb_may_pick(&targets[i], now, everyone)) { $if (seen == n) { $ret i; } seen += 1; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# the one of two different random targets with fewer requests in flight
+$fn:"lb_pick_two_choices"(&[LbTarget] targets, uint64 random, uint64 now, &uint64 chosen) -> int64 {
+    $var: bool everyone <- lb_panic(targets, now);
+    $var: uint64 total <- 0;
+    $var: uint64 count <- 0;
+    $var: uint64 first <- 0;
+    $var: uint64 second <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    lb_totals(targets, now, everyone, &total, &count);
+    $if (count == 0) { $ret ERR_EDGE_NO_HEALTHY_UPSTREAMS; }
+    first <- (random & 0xFFFFFFFF) % count;
+    a <- lb_nth(targets, now, everyone, first);
+    *chosen <- a;
+    $if (count == 1) { $ret 0; }
+    second <- (random >&s 32) % (count - 1);
+    $if (second >= first) { second += 1; }
+    b <- lb_nth(targets, now, everyone, second);
+    $if (targets[b].inflight < targets[a].inflight) { *chosen <- b; }
+    $ret 0;
+}
+
+# weighted by a number: a random one gives weighted random choice, a hash of a client or key gives affinity
+$fn:"lb_pick_weighted"(&[LbTarget] targets, uint64 number, uint64 now, &uint64 chosen) -> int64 {
+    $var: bool everyone <- lb_panic(targets, now);
+    $var: uint64 total <- 0;
+    $var: uint64 count <- 0;
+    $var: uint64 rest <- 0;
+    $var: uint64 i <- 0;
+    lb_totals(targets, now, everyone, &total, &count);
+    $if (count == 0) { $ret ERR_EDGE_NO_HEALTHY_UPSTREAMS; }
+    rest <- number % total;
+    $while (i < targets.len()) {
+        $if (lb_may_pick(&targets[i], now, everyone)) {
+            $if (rest < targets[i].weight) { *chosen <- i; $ret 0; }
+            rest -= targets[i].weight;
+        }
+        i += 1;
+    }
+    $ret ERR_EDGE_NO_HEALTHY_UPSTREAMS;
+}
+
+$fn:"lb_is_prime"(uint64 n) -> bool {
+    $var: uint64 d <- 3;
+    $if (n < 2) { $ret false; }
+    $if (n % 2 == 0) { $ret n == 2; }
+    $while (d * d <= n) { $if (n % d == 0) { $ret false; } d += 2; }
+    $ret true;
+}
+
+# fills the lookup table (section 3.2). The length of table is a prime, ideally a hundred times the number of targets;
+# next holds one counter for each target. A target takes as many turns each round as its weight.
+$fn:"lb_table_build"(&[LbTarget] targets, &[uint32] table, &[uint64] next, uint64 now) -> int64 {
+    $var: uint64 size <- table.len();
+    $var: bool everyone <- false;
+    $var: uint64 total <- 0;
+    $var: uint64 count <- 0;
+    $var: uint64 filled <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 turn <- 0;
+    $var: uint64 offset <- 0;
+    $var: uint64 skip <- 0;
+    $var: uint64 at <- 0;
+    $if (size < 2 || size > LB_MOST_TABLE || targets.len() > LB_MOST_TARGETS || next.len() < targets.len() || !lb_is_prime(size)) { $ret ERR_EDGE_INVALID_CONFIG; }
+    everyone <- lb_panic(targets, now);
+    lb_totals(targets, now, everyone, &total, &count);
+    $if (count == 0) { $ret ERR_EDGE_NO_HEALTHY_UPSTREAMS; }
+    $while (i < size) { table[i] <- LB_EMPTY; i += 1; }
+    i <- 0;
+    $while (i < targets.len()) { next[i] <- 0; i += 1; }
+    $while (filled < size) {
+        i <- 0;
+        $while (i < targets.len() && filled < size) {
+            $if (lb_may_pick(&targets[i], now, everyone)) {
+                offset <- targets[i].identity % size;
+                skip <- lb_second_hash(targets[i].identity) % (size - 1) + 1;
+                turn <- 0;
+                $while (turn < targets[i].weight && filled < size) {
+                    at <- (offset + next[i] * skip) % size;
+                    $while (table[at] != LB_EMPTY) { next[i] += 1; at <- (offset + next[i] * skip) % size; }
+                    table[at] <- i as uint32;
+                    next[i] += 1;
+                    filled += 1;
+                    turn += 1;
+                }
+            }
+            i += 1;
+        }
+    }
+    $ret 0;
+}
+
+$fn:"lb_second_hash"(uint64 v) -> uint64 {
+    $var: uint64 h <- (v ^ 0x9e3779b97f4a7c15) *% 0xbf58476d1ce4e5b9;
+    h <- (h ^ (h >&s 31)) *% 0x94d049bb133111eb;
+    $ret h ^ (h >&s 29);
+}
+
+# the target of a key; an unsound target is passed over by walking the table, which needs no rebuild
+$fn:"lb_table_pick"(&[uint32] table, &[LbTarget] targets, uint64 hash, uint64 now, &uint64 chosen) -> int64 {
+    $var: bool everyone <- lb_panic(targets, now);
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 t <- 0;
+    $if (table.len() == 0) { $ret ERR_EDGE_INVALID_CONFIG; }
+    at <- hash % table.len();
+    $while (i < table.len()) {
+        t <- table[at] as uint64;
+        $if (t < targets.len() && lb_may_pick(&targets[t], now, everyone)) { *chosen <- t; $ret 0; }
+        at <- (at + 1) % table.len();
+        i += 1;
+    }
+    $ret ERR_EDGE_NO_HEALTHY_UPSTREAMS;
+}
+
+$fn:"lb_begin_request"(&LbTarget t) { t.inflight += 1; t.active += 1; $ret; }
+
+$fn:"lb_end_request"(&LbTarget t) {
+    $if (t.inflight > 0) { t.inflight -= 1; }
+    $if (t.active > 0) { t.active -= 1; }
+    $ret;
+}
+
+# the outcome of an active probe
+$fn:"lb_report_probe"(&LbTarget t, &LbHealthPolicy p, bool passed) {
+    $if (passed) {
+        t.failures <- 0;
+        t.passes += 1;
+        $if (t.passes >= p.healthy_threshold) { t.healthy <- true; }
+    } $else {
+        t.passes <- 0;
+        t.failures += 1;
+        $if (t.failures >= p.unhealthy_threshold) { t.healthy <- false; }
+    }
+    $ret;
+}
+
+# the status of an answered request. A run of server errors ejects the target for a time that grows with every
+# ejection, unless too large a share of the targets is ejected already. Answers true when the target was ejected.
+$fn:"lb_report_status"(&[LbTarget] targets, uint64 index, uint64 status, &LbHealthPolicy p, uint64 now) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 out <- 0;
+    $if (index >= targets.len()) { $ret false; }
+    $if (status < 500 || status > 599) { targets[index].server_errors <- 0; $ret false; }
+    targets[index].server_errors += 1;
+    $if (targets[index].server_errors < p.consecutive_errors || now < targets[index].ejected_until) { $ret false; }
+    $while (i < targets.len()) { $if (now < targets[i].ejected_until) { out += 1; } i += 1; }
+    $if (p.most_ejected_percent > 100 || (out + 1) * 100 > targets.len() * p.most_ejected_percent) { $ret false; }
+    $if (targets[index].ejections < 64) { targets[index].ejections += 1; }
+    targets[index].ejected_until <- now + p.base_ejection_ms * targets[index].ejections;
+    targets[index].server_errors <- 0;
+    $ret true;
+}
