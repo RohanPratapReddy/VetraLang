@@ -1,0 +1,112 @@
+$lang: 6;
+# Combinators on optional and fallible values beyond those of the generic programming package.
+
+$fn: optional_map_or[T, U](value: Option[T], fallback: U, change: Fn(T) -> U) -> U {
+    $match: value {
+        Option[T]::Some(v) => { $ret change(v); },
+        Option[T]::None => { $ret fallback; },
+    }
+}
+
+$fn: optional_and_then[T, U](value: Option[T], next: Fn(T) -> Option[U]) -> Option[U] {
+    $match: value {
+        Option[T]::Some(v) => { $ret next(v); },
+        Option[T]::None => { $ret Option[U]::None; },
+    }
+}
+
+$fn: optional_or_else[T](value: Option[T], make: Fn() -> Option[T]) -> Option[T] {
+    $match: value {
+        Option[T]::Some(v) => { $ret Option[T]::Some(v); },
+        Option[T]::None => { $ret make(); },
+    }
+}
+
+$fn: optional_value_or_else[T](value: Option[T], make: Fn() -> T) -> T {
+    $match: value {
+        Option[T]::Some(v) => { $ret v; },
+        Option[T]::None => { $ret make(); },
+    }
+}
+
+$fn: optional_ok_or[T, E](value: Option[T], fault: E) -> Result[T, E] {
+    $match: value {
+        Option[T]::Some(v) => { $ret Result[T, E]::Ok(v); },
+        Option[T]::None => { $ret Result[T, E]::Err(fault); },
+    }
+}
+
+$fn: optional_is_some_and[T](value: Option[T], pred: Fn(T) -> bool) -> bool {
+    $match: value {
+        Option[T]::Some(v) => { $ret pred(v); },
+        Option[T]::None => { $ret false; },
+    }
+}
+
+$fn: optional_is_none_or[T](value: Option[T], pred: Fn(T) -> bool) -> bool {
+    $match: value {
+        Option[T]::Some(v) => { $ret pred(v); },
+        Option[T]::None => { $ret true; },
+    }
+}
+
+$fn: optional_zip[A, B](a: Option[A], b: Option[B]) -> Option[(A, B)] {
+    $match: a {
+        Option[A]::None => { $ret Option[(A, B)]::None; },
+        Option[A]::Some(x) => {
+            $match: b {
+                Option[B]::Some(y) => { $ret Option[(A, B)]::Some((x, y)); },
+                Option[B]::None => { $ret Option[(A, B)]::None; },
+            }
+        },
+    }
+}
+
+$fn: optional_flatten[T](value: Option[Option[T]]) -> Option[T] {
+    $match: value {
+        Option[Option[T]]::Some(inner) => { $ret inner; },
+        Option[Option[T]]::None => { $ret Option[T]::None; },
+    }
+}
+
+$fn: fallible_map_error[T, E, F](value: Result[T, E], change: Fn(E) -> F) -> Result[T, F] {
+    $match: value {
+        Result[T, E]::Ok(v) => { $ret Result[T, F]::Ok(v); },
+        Result[T, E]::Err(e) => { $ret Result[T, F]::Err(change(e)); },
+    }
+}
+
+$fn: fallible_or_else[T, E, F](value: Result[T, E], recover: Fn(E) -> Result[T, F]) -> Result[T, F] {
+    $match: value {
+        Result[T, E]::Ok(v) => { $ret Result[T, F]::Ok(v); },
+        Result[T, E]::Err(e) => { $ret recover(e); },
+    }
+}
+
+$fn: fallible_value_or_else[T, E](value: Result[T, E], recover: Fn(E) -> T) -> T {
+    $match: value {
+        Result[T, E]::Ok(v) => { $ret v; },
+        Result[T, E]::Err(e) => { $ret recover(e); },
+    }
+}
+
+$fn: fallible_value[T, E](value: Result[T, E]) -> Option[T] {
+    $match: value {
+        Result[T, E]::Ok(v) => { $ret Option[T]::Some(v); },
+        Result[T, E]::Err(e) => { $ret Option[T]::None; },
+    }
+}
+
+$fn: fallible_fault[T, E](value: Result[T, E]) -> Option[E] {
+    $match: value {
+        Result[T, E]::Ok(v) => { $ret Option[E]::None; },
+        Result[T, E]::Err(e) => { $ret Option[E]::Some(e); },
+    }
+}
+
+$fn: fallible_flatten[T, E](value: Result[Result[T, E], E]) -> Result[T, E] {
+    $match: value {
+        Result[Result[T, E], E]::Ok(inner) => { $ret inner; },
+        Result[Result[T, E], E]::Err(e) => { $ret Result[T, E]::Err(e); },
+    }
+}
