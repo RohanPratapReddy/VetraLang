@@ -1226,12 +1226,13 @@ $fn: _crycip_secp_mul(a: &$list[uint64], b: &$list[uint64]) -> $list[uint64] {
         $while (j < 16) { t[i + j] <- t[i + j] + (a[i] * b[j]); j <- j + 1; }
         i <- i + 1;
     }
-    i <- 0;
-    $while (i < 15) {
+    # from the top down: folding limb 30 adds to limb 16, which still has to be folded itself
+    i <- 15;
+    $while (i > 0) {
+        i <- i - 1;
         $var: uint64 hi <- t[i + 16];
         t[i] <- t[i] + (977 * hi);
         t[i + 2] <- t[i + 2] + hi;
-        i <- i + 1;
     }
     $var: $list[uint64] o <- _crycip_gf_zero();
     i <- 0;
@@ -1246,6 +1247,7 @@ $fn: _crycip_secp_pack(n: &$list[uint64]) -> $list[uint8] {
     $var: $list[uint64] t <- [];
     $var: uint64 i <- 0;
     $while (i < 16) { t.push(n[i]); i <- i + 1; }
+    _crycip_secp_carry(&mut t);
     _crycip_secp_carry(&mut t);
     _crycip_secp_carry(&mut t);
     $var: $list[uint64] m <- _crycip_gf_zero();
@@ -1282,8 +1284,9 @@ $struct: Secp256k1Point {
 $impl: Secp256k1Point {
     $fn: generator() -> Secp256k1Point {
         $ret Secp256k1Point {
-            x: [0x16F8,0x1798,0x59F2,0x815B,0x2DCE,0x28D9,0x029B,0xFCD7,0x070B,0x55A0,0x6295,0xCE87,0x0B07,0x029B,0xF9DC,0x79BE],
-            y: [0xD4B8,0xFB10,0x47D0,0x8FFB,0x6855,0x4199,0x17B4,0xDA8A,0x0E11,0x08A8,0x5DA4,0xFE19,0x26A3,0xC465,0xEE5A,0x483A],
+            # 16 bit limbs, least significant first (SEC 2 section 2.4.1)
+            x: [0x1798,0x16F8,0x815B,0x59F2,0x28D9,0x2DCE,0xFCDB,0x029B,0x0B07,0xCE87,0x6295,0x55A0,0xBBAC,0xF9DC,0x667E,0x79BE],
+            y: [0xD4B8,0xFB10,0xD08F,0x9C47,0x5419,0xA685,0xB448,0xFD17,0x08A8,0x0E11,0xFBFC,0x5DA4,0xC465,0x26A3,0xDA77,0x483A],
             z: _crycip_gf_one(),
             infinity: false
         };
