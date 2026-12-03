@@ -522,7 +522,7 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
             ebytes3(cx, 0x48, 0x8B, 0x08); ebytes3(cx, 0x48, 0x89, 0x10); ebytes3(cx, 0x48, 0x89, 0xC8);
             st_d(cx, dst); $ret;
         }
-        $if (imm == 109) {
+        $if (imm == 109 && b == 3) {
             # mmap at a fixed address: rdi address, rsi length, rdx protection; anonymous private fixed
             $var: int64 mk <- 0;
             $while (mk < 3) { mov_load(cx, arg_reg(mk), temp_off(cx, rd(args, mk * 8))); mk <- mk + 1; }
@@ -533,7 +533,7 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
             ebytes2(cx, 0x0F, 0x05);
             st_d(cx, dst); $ret;
         }
-        $if (imm == 9) {
+        $if (imm == 9 && b == 1) {
             mov_load(cx, 6, temp_off(cx, rd(args, 0)));
             ebytes2(cx, 0x31, 0xFF);
             eb(cx, 0xBA); e32(cx, 3);
@@ -542,7 +542,8 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
             ebytes3(cx, 0x45, 0x31, 0xC9);
         } $else {
             $var: int64 k2 <- 0;
-            $while (k2 < b) { mov_load(cx, arg_reg(k2), temp_off(cx, rd(args, k2 * 8))); k2 <- k2 + 1; }
+            # the system call convention takes the fourth argument in r10 (rcx is overwritten by the instruction)
+            $while (k2 < b) { $var: int64 sr <- arg_reg(k2); $if (k2 == 3) { sr <- 10; } mov_load(cx, sr, temp_off(cx, rd(args, k2 * 8))); k2 <- k2 + 1; }
         }
         ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, imm);
         ebytes2(cx, 0x0F, 0x05);

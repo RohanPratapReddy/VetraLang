@@ -1269,7 +1269,7 @@ $const: int64 Y_STR_CAP <- 1344;
 $const: int64 MAX_FNS <- 65536;
 $const: int64 MAX_CONSTS <- 1048576;
 $const: int64 MAX_LOCALS <- 4096;
-$const: int64 MAX_SLOTS <- 8192;
+$const: int64 MAX_SLOTS <- 65536;
 $const: int64 FN_REC <- 272;
 $const: int64 MAX_PARAMS <- 24;
 $const: int64 CONST_REC <- 64;
@@ -5020,6 +5020,7 @@ $fn: parse_member(ptr cx) -> void {
         p_const(cx, T_U64, rd(ty_rec(cx, t), 48));
         $ret;
     }
+    $if (!tok_is_op(cx, op1(40)) && view_member(cx, t, addr, np, nl, at)) { $ret; }
     $if (tok_is_op(cx, op1(40)) && ty_kind(cx, t) >= TK_STRUCT && t >= T_USER && !(ty_is_struct(cx, t) && ty_field_find(cx, t, np, nl) >= 0)) {
         $var: int64 mfi <- find_method(cx, t, np, nl);
         $if (mfi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "method"); skip_group(cx); p_err(cx); $ret; }
@@ -5135,6 +5136,7 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "__sched_yield__")) { $ret 1403; }
     $if (name_is(p, n, "__exc_chain_swap__")) { $ret 1404; }
     $if (name_is(p, n, "__hash_value__")) { $ret 1405; }
+    $if (name_is(p, n, "$sys_call")) { $ret 1406; }
     $if (name_is(p, n, "__bitcast_f64__")) { $ret 415; }
     $if (name_is(p, n, "__bitcast_i64__")) { $ret 416; }
     $if (name_is(p, n, "__fsqrt64__")) { $ret 417; }
@@ -5577,6 +5579,7 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
         $ret;
     }
     $if (kind == 1405) { hash_intrinsic(cx, at); $ret; }
+    $if (kind == 1406) { raw_syscall(cx, at); $ret; }
     $if (kind >= 1400 && kind <= 1404) { task_intrinsic(cx, kind, at); $ret; }
     $if (kind >= 1300 && kind <= 1303) {
         # 128-bit atomics (lock cmpxchg16b; the pointer must be 16-byte aligned, otherwise the program traps):

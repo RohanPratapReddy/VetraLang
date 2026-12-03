@@ -245,6 +245,7 @@ $fn: sm_copy_token(ptr cx, ptr sm, ptr t, int64 mode, int64 prevk) -> void {
             $if (((c0 >= 97 && c0 <= 122) || c0 == 95) && st_find(rd(sm, SM_GLOBALS) as ptr, p, l) < 0 && prim_type_name(p, l) == 0) {
                 $var: int64 id <- in_id(rd(sm, SM_INPUTS) as ptr, p, l);
                 $if (id >= 0) {
+                    $if (prevk == 2) { wr(rd(sm, SM_INPUTS) as ptr, 8 + id * 24 + 16, 0); }
                     # a name compared with something else than true or false is a number
                     $if (rd(cx, L_KIND) == K_OP && !tok_is_op(cx, op1(41)) && !tok_is_op(cx, op2(38, 38)) && !tok_is_op(cx, op2(124, 124)) && !tok_is_op(cx, op1(44))) {
                         $var: ptr s2 <- arena_alloc(cx, LEX_SAVE_BYTES);
@@ -291,9 +292,14 @@ $fn: sm_copy_value(ptr cx, ptr sm, ptr t, int64 mode) -> void {
         $if (tok_is_op(cx, op1(125)) || tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(93))) { d <- d - 1; }
         $var: int64 nk <- 0;
         $if (tok_is_op(cx, op1(46)) || tok_is_op(cx, op2(58, 58))) { nk <- 1; }
+        $else $if (sm_numeric_op(cx)) { nk <- 2; }
         sm_copy_token(cx, sm, t, mode, prevk);
         prevk <- nk;
     }
+}
+# an ordering or arithmetic operator: the name after it is a number
+$fn: sm_numeric_op(ptr cx) -> bool {
+    $ret tok_is_op(cx, op1(60)) || tok_is_op(cx, op1(62)) || tok_is_op(cx, op2(60, 61)) || tok_is_op(cx, op2(62, 61)) || tok_is_op(cx, op1(43)) || tok_is_op(cx, op1(45)) || tok_is_op(cx, op1(42)) || tok_is_op(cx, op1(47)) || tok_is_op(cx, op1(37));
 }
 
 # ---- collection of the names ----------------------------------------------------------------------------------------------------------------

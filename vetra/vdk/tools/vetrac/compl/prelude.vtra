@@ -101,6 +101,11 @@ $impl: $list[T] {
 $struct: str { ptr data; uint64 length; uint64 capacity; uint8 encoding; }
 
 $impl: str {
+    $mtd: to_string() -> str { $ret str_concat(*$cslf, ""); }
+    $mtd: index(i: uint64) -> &uint8 {
+        $if (i >= $cslf.length) { panic("string index out of bounds", 26); $unreachable; }
+        $ret (($cslf.data as uint64) + i) as ptr as &uint8;
+    }
     $mtd: len() -> uint64 { $ret $cslf.length; }
     $mtd: is_empty() -> bool { $ret $cslf.length == 0; }
     $mtd: as_ptr() -> ptr { $ret $cslf.data; }
@@ -1091,6 +1096,14 @@ $fn: fmt_float32(v: float32, flags: int64, width: int64, prec: int64) -> str { $
 $struct: $slice[T] { ptr data; uint64 count; }
 
 $impl: $slice[T] {
+    # the bytes of a slice of uint8 as a new string
+    $mtd: to_string() -> str {
+        $if ($sizeof[T] != 1) { panic("to_string needs a slice of bytes", 32); $unreachable; }
+        $var: str r <- str_alloc($cslf.count);
+        raw_copy(r.data, $cslf.data, $cslf.count);
+        r.length <- $cslf.count;
+        $ret r;
+    }
     $mtd: len() -> uint64 { $ret $cslf.count; }
     $mtd: is_empty() -> bool { $ret $cslf.count == 0; }
     $mtd: as_ptr() -> ptr { $ret $cslf.data; }

@@ -219,3 +219,31 @@ $fn: variadic_pack(ptr cx, int64 st, ptr vals, int64 nv) -> int64 {
     slice_value(cx, st, base, vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, nv));
     $ret mat(cx);
 }
+
+# the read-only members "len" and "ptr" without a call: of an array (its length and the address of its first element), of str, a slice or a list.
+# true when the member was taken here
+$fn: view_member(ptr cx, int64 t, int64 addr, ptr np, int64 nl, int64 at) -> bool {
+    $var: bool len <- name_is(np, nl, "len");
+    $if (!len && !name_is(np, nl, "ptr")) { $ret false; }
+    $if (ty_is_array(cx, t)) {
+        $if (len) { p_const(cx, T_U64, rd(ty_rec(cx, t), 48)); }
+        $else { p_set(cx, 1, T_PTR, addr); }
+        $ret true;
+    }
+    $if (!ty_is_struct(cx, t) || t < T_USER || ty_field_find(cx, t, np, nl) >= 0) { $ret false; }
+    $var: ptr other <- "data";
+    $var: int64 on <- 4;
+    $if (name_is(rd(ty_rec(cx, t), 24) as ptr, rd(ty_rec(cx, t), 32), "str")) {
+        $if (len) { other <- "length"; on <- 6; }
+    } $else $if (ty_is_slice(cx, t) || ty_instance_of(cx, t, "$list")) {
+        $if (len) { other <- "count"; on <- 5; }
+    } $else {
+        $ret false;
+    }
+    $var: int64 fi <- ty_field_find(cx, t, other, on);
+    $if (fi < 0) { $ret false; }
+    $var: ptr fr <- (rd(ty_rec(cx, t), 40) + fi * 48) as ptr;
+    wr(cx, V_SRCOFF, at);
+    set_at_address(cx, ptr_plus(cx, addr, rd(fr, 24)), rd(fr, 16));
+    $ret true;
+}
