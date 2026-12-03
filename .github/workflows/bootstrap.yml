@@ -99,15 +99,28 @@ jobs:
             echo "::warning title=mvc not tested::tests/vdk/tools/mvc is not committed; only the bootstrap checks ran"
           fi
 
+      # the tool that makes each installation's own key; no key is made or packaged here
+      - name: Build the installation key tool
+        env:
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          version=${TAG#toolchain-}
+          echo "${version%-*}" > "$VETRA_ROOT/VERSION"
+          cd "$VETRA_ROOT/vetra/vdk/tools/vetrac/seal"
+          "$VETRA_ROOT/bin/compl" --prelude="$VETRA_ROOT/vetra/vdk/tools/vetrac/compl/prelude.vtra" --profile=release program.vtra -o "$VETRA_ROOT/bin/vetra_key"
+
       - name: Package
         env:
           TAG: ${{ steps.ver.outputs.tag }}
         run: |
+          found=$(find "$VETRA_ROOT" \( -name '*.private' -o -path '*/vetrac/seal/key' \) -print)
+          text=$(grep -rIl -x -e '-----BEGIN VETRA PRIVATE KEY-----' "$VETRA_ROOT" || true)
+          if [ -n "$found$text" ]; then echo "::error title=key material in the package::$found $text"; exit 1; fi
           mkdir -p out
           name="vetra-toolchain-${TAG#toolchain-}-x86_64-linux.tar.gz"
           tar -C /opt --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner -cf - \
-            vetra/LICENSE vetra/NOTICE vetra/bin/compl vetra/bin/mvc \
-            vetra/vetra/vdk/tools/vcmd/build_compl.sh vetra/vetra/vdk/tools/vfmt \
+            vetra/LICENSE vetra/NOTICE vetra/VERSION vetra/bin/compl vetra/bin/mvc vetra/bin/vetra_key \
+            vetra/vetra/vdk/tools/vcmd/build_compl.sh vetra/vetra/vdk/tools/vfmt vetra/vetra/vdk/tools/vetrac/seal \
             vetra/vetra/vdk/tools/vetrac/compl vetra/vetra/vdk/tools/vetrac/mvc vetra/vetra/vdk/tools/vetrac/seed \
             | gzip -n > "out/$name"
           cp "$VETRA_ROOT/bin/compl" out/compl-x86_64-linux
@@ -147,5 +160,6 @@ jobs:
             'Both were bootstrapped from the assembly seed and rebuild themselves byte for byte.' \
             '' \
             'Install: sha256sum -c SHA256SUMS, then sudo tar -C /opt -xzf vetra-toolchain-*.tar.gz (the binaries expect /opt/vetra).' \
+            'No key is shipped: make your installation key with sudo /opt/vetra/bin/vetra_key init.' \
             'Pre-release: not a complete or security reviewed toolchain; see docs/audit in the repository.' > notes.md
           gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md --prerelease

@@ -1,0 +1,277 @@
+$lang: 6;
+# host.vtra : files, clock, time zone and the marks of the environment an installation key belongs to (Linux system calls).
+$import: ../../../vre/vlib/stdlib/crypto/primitives/hash;
+$import: ./recipe;
+
+$const: uint64 SEAL_PATH_CEILING <- 4096;
+$const: uint64 SEAL_ZONE_CEILING <- 16384;
+
+# a zero terminated path made of two parts
+$fn:"seal_path"(&[uint8] out, str folder, str name) -> bool {
+    $var: SealRecord r;
+    r.used <- 0;
+    r.full <- false;
+    seal_record_text(&r, out, folder);
+    $if (name.len() > 0) {
+        seal_record_text(&r, out, "/");
+        seal_record_text(&r, out, name);
+    }
+    seal_record_byte(&r, out, 0);
+    $ret !r.full;
+}
+
+$fn:"seal_open_read"(&[uint8] path) -> int64 { $ret $sys_call(2, path.ptr, 524288, 0); }
+
+# a new file that did not exist: never follows a link, never keeps old content
+$fn:"seal_open_new"(&[uint8] path, uint64 mode) -> int64 { $ret $sys_call(2, path.ptr, 1 | 64 | 128 | 131072 | 524288, mode); }
+
+$fn:"seal_close"(int64 fd) {
+    $var: int64 r <- $sys_call(3, fd, 0, 0);
+    $ret;
+}
+
+$fn:"seal_remove"(&[uint8] path) -> int64 { $ret $sys_call(87, path.ptr, 0, 0); }
+$fn:"seal_rename"(&[uint8] from, &[uint8] to) -> int64 { $ret $sys_call(82, from.ptr, to.ptr, 0); }
+$fn:"seal_make_folder"(&[uint8] path, uint64 mode) -> int64 { $ret $sys_call(83, path.ptr, mode, 0); }
+
+# reads a whole file of at most out.len() - 1 bytes; the length, or -1 when it is absent, unreadable or longer
+$fn:"seal_load"(&[uint8] path, &[uint8] out) -> int64 {
+    $var: int64 fd <- seal_open_read(path);
+    $var: uint64 used <- 0;
+    $var: int64 n <- 0;
+    $if (fd < 0) { $ret -1; }
+    $while (used < out.len()) {
+        n <- $sys_call(0, fd, out.ptr + used, out.len() - used);
+        $if (n == -4) { $continue; }
+        $if (n <= 0) { $break; }
+        used += n as uint64;
+    }
+    seal_close(fd);
+    $if (n < 0 || used == out.len()) { $ret -1; }
+    $ret used as int64;
+}
+
+# writes a new file in one step: a temporary file, flushed, then renamed over the name
+$fn:"seal_store"(str folder, str name, &[uint8] content, uint64 mode) -> bool {
+    $var: Arr[uint8:4096] target;
+    $var: Arr[uint8:4096] draft;
+    $var: Arr[uint8:300] draft_name;
+    $var: SealRecord r;
+    $var: uint64 done <- 0;
+    $var: int64 n <- 0;
+    r.used <- 0;
+    r.full <- false;
+    seal_record_text(&r, draft_name[0:300], name);
+    seal_record_text(&r, draft_name[0:300], ".new");
+    $if (r.full) { $ret false; }
+    $if (!seal_path(target[0:4096], folder, name)) { $ret false; }
+    $var: SealRecord d;
+    d.used <- 0;
+    d.full <- false;
+    seal_record_text(&d, draft[0:4096], folder);
+    seal_record_text(&d, draft[0:4096], "/");
+    $var: uint64 i <- 0;
+    $while (i < r.used) { seal_record_byte(&d, draft[0:4096], draft_name[i]); i += 1; }
+    seal_record_byte(&d, draft[0:4096], 0);
+    $if (d.full) { $ret false; }
+    n <- seal_remove(draft[0:4096]);
+    $var: int64 fd <- seal_open_new(draft[0:4096], mode);
+    $if (fd < 0) { $ret false; }
+    $while (done < content.len()) {
+        n <- $sys_call(1, fd, content.ptr + done, content.len() - done);
+        $if (n == -4) { $continue; }
+        $if (n <= 0) { $break; }
+        done += n as uint64;
+    }
+    # the mode asked for, whatever the process mask is
+    n <- $sys_call(91, fd, mode, 0);
+    $var: int64 flushed <- $sys_call(74, fd, 0, 0);
+    seal_close(fd);
+    $if (done != content.len() || n != 0 || flushed != 0 || seal_rename(draft[0:4096], target[0:4096]) != 0) {
+        n <- seal_remove(draft[0:4096]);
+        $ret false;
+    }
+    $ret true;
+}
+
+# SHA-512 of a whole file read in pieces
+$fn:"seal_file_digest"(&[uint8] path, &[uint8] digest) -> bool {
+    $var: Arr[uint8:65536] block;
+    $var: HashCtx ctx;
+    $var: int64 fd <- seal_open_read(path);
+    $var: int64 n <- 0;
+    $if (fd < 0) { $ret false; }
+    $if (hash_ctx_init(&ctx, HashAlg::Sha512) != 0) { seal_close(fd); $ret false; }
+    $loop {
+        n <- $sys_call(0, fd, (&block) as ptr, 65536);
+        $if (n == -4) { $continue; }
+        $if (n <= 0) { $break; }
+        hash_ctx_update(&ctx, block[0:n as uint64]);
+    }
+    seal_close(fd);
+    $if (n < 0) { $ret false; }
+    hash_ctx_final(&ctx, digest);
+    $ret true;
+}
+
+$fn:"seal_clock_ns"() -> uint64 {
+    $var: Arr[int64:2] ts;
+    $var: int64 r <- $sys_call(228, 0, (&ts) as ptr, 0);
+    $if (r != 0) { $ret 0; }
+    $ret (ts[0] * 1000000000 + ts[1]) as uint64;
+}
+
+$fn:"seal_big"(&[uint8] data, uint64 at, uint64 width) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < width) { v <- (v <&s 8) | (data[at + i] as uint64); i += 1; }
+    $ret v;
+}
+
+# the offset in force at a moment, read from a time zone file (the last transition at or before it); the abbreviation goes to zone
+$struct:SealZone { bool west; uint64 minutes; bool summer; uint64 name_length; }
+
+# the offset in force at a moment from the bytes of a time zone file (RFC 8536). Version 2 and later files are read from their second
+# part (64 bit moments). After the last transition listed, its offset is taken; the rule text at the end of the file is not read.
+$fn:"seal_zone_parse"(&[uint8] data, uint64 seconds, &[uint8] zone, &SealZone z) -> bool {
+    $var: uint64 head <- 0;
+    $var: uint64 width <- 4;
+    $var: uint64 universal <- 0;
+    $var: uint64 standard <- 0;
+    $var: uint64 leaps <- 0;
+    $var: uint64 times <- 0;
+    $var: uint64 types <- 0;
+    $var: uint64 letters <- 0;
+    $var: uint64 pass <- 0;
+    $loop {
+        $if (head + 44 > data.len()) { $ret false; }
+        $if (seal_big(data, head, 4) != 0x545A6966) { $ret false; }
+        universal <- seal_big(data, head + 20, 4);
+        standard <- seal_big(data, head + 24, 4);
+        leaps <- seal_big(data, head + 28, 4);
+        times <- seal_big(data, head + 32, 4);
+        types <- seal_big(data, head + 36, 4);
+        letters <- seal_big(data, head + 40, 4);
+        $if (universal > 4096 || standard > 4096 || leaps > 4096 || times > 4096 || types > 256 || types == 0 || letters > 4096) { $ret false; }
+        $if (pass == 1 || data[4] < 50) { $break; }
+        head <- 44 + times * 5 + types * 6 + letters + leaps * 8 + standard + universal;
+        width <- 8;
+        pass <- 1;
+    }
+    $var: uint64 at <- head + 44;
+    $var: uint64 order <- at + times * width;
+    $var: uint64 table <- order + times;
+    $var: uint64 names <- table + types * 6;
+    $if (names + letters > data.len()) { $ret false; }
+    $var: uint64 chosen <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 moment <- 0;
+    $while (i < times) {
+        moment <- seal_big(data, at + i * width, width);
+        # moments before 1970 have the top bit set and are all in the past
+        $if ((moment >&s (width * 8 - 1)) != 0 || moment <= seconds) { chosen <- data[order + i] as uint64; }
+        i += 1;
+    }
+    $if (chosen >= types) { $ret false; }
+    $var: uint64 raw <- seal_big(data, table + chosen * 6, 4);
+    z.west <- raw >= 2147483648;
+    $if (z.west) { z.minutes <- (4294967296 - raw) / 60; } $else { z.minutes <- raw / 60; }
+    z.summer <- data[table + chosen * 6 + 4] != 0;
+    i <- data[table + chosen * 6 + 5] as uint64;
+    z.name_length <- 0;
+    $while (i < letters && z.name_length < zone.len() && data[names + i] != 0) {
+        zone[z.name_length] <- data[names + i];
+        z.name_length <- z.name_length + 1;
+        i += 1;
+    }
+    $ret true;
+}
+
+# the local zone of this system at a moment
+$fn:"seal_zone_read"(uint64 seconds, &[uint8] zone, &SealZone z) -> bool {
+    $var: Arr[uint8:4096] path;
+    $var: Arr[uint8:16384] data;
+    $if (!seal_path(path[0:4096], "/etc/localtime", "")) { $ret false; }
+    $var: int64 got <- seal_load(path[0:4096], data[0:16384]);
+    $if (got < 44) { $ret false; }
+    $ret seal_zone_parse(data[0:got as uint64], seconds, zone, z);
+}
+
+# the first line of a small file, appended as name=value; nothing is appended when the file cannot be read
+$fn:"seal_mark_file"(&SealRecord r, &[uint8] out, str name, str file) {
+    $var: Arr[uint8:4096] path;
+    $var: Arr[uint8:256] data;
+    $var: uint64 i <- 0;
+    $if (!seal_path(path[0:4096], file, "")) { $ret; }
+    $var: int64 n <- seal_load(path[0:4096], data[0:256]);
+    $if (n <= 0) { $ret; }
+    seal_record_text(r, out, name);
+    seal_record_text(r, out, "=");
+    $while (i < (n as uint64) && data[i] >= 32 && data[i] <= 126) { seal_record_byte(r, out, data[i]); i += 1; }
+    seal_record_text(r, out, "\n");
+    $ret;
+}
+
+$fn:"seal_exists"(str file) -> bool {
+    $var: Arr[uint8:4096] path;
+    $var: Arr[uint8:144] state;
+    $if (!seal_path(path[0:4096], file, "")) { $ret false; }
+    $ret $sys_call(4, (&path) as ptr, (&state) as ptr, 0) == 0;
+}
+
+# one field of the system identification (65 bytes each: system, host, release, version, machine)
+$fn:"seal_system_field"(&SealRecord r, &[uint8] out, str name, uint64 field) {
+    $var: Arr[uint8:400] data;
+    $var: uint64 i <- field * 65;
+    $if ($sys_call(63, (&data) as ptr, 0, 0) != 0) { $ret; }
+    seal_record_text(r, out, name);
+    seal_record_text(r, out, "=");
+    $while (i < field * 65 + 64 && data[i] >= 32 && data[i] <= 126) { seal_record_byte(r, out, data[i]); i += 1; }
+    seal_record_text(r, out, "\n");
+    $ret;
+}
+
+$fn:"seal_little"(&[uint8] data, uint64 at, uint64 width) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- width;
+    $while (i > 0) { i -= 1; v <- (v <&s 8) | (data[at + i] as uint64); }
+    $ret v;
+}
+
+# the identity of a folder: its file number and, where the file system keeps one, its creation time
+$fn:"seal_mark_folder"(&SealRecord r, &[uint8] out, str folder) -> bool {
+    $var: Arr[uint8:4096] path;
+    $var: Arr[uint8:256] state;
+    $if (!seal_path(path[0:4096], folder, "")) { $ret false; }
+    # statx(current folder, path, follow links, file number and creation time)
+    $if ($sys_call(332, -100, (&path) as ptr, 0, 0x900, (&state) as ptr) != 0) { $ret false; }
+    seal_record_text(r, out, "folder=");
+    seal_record_number(r, out, seal_little(state[0:256], 32, 8), 1);
+    seal_record_text(r, out, "\n");
+    $if ((seal_little(state[0:256], 0, 4) & 0x800) != 0) {
+        seal_record_text(r, out, "created=");
+        seal_record_number(r, out, seal_little(state[0:256], 80, 8), 1);
+        seal_record_text(r, out, ".");
+        seal_record_number(r, out, seal_little(state[0:256], 88, 4), 9);
+        seal_record_text(r, out, "\n");
+    }
+    $ret true;
+}
+
+# The environment of a key folder, as a SHA-512: the machine identity, the maker and model of the (virtual) hardware, the file number and
+# creation time of the folder itself (a copy is another folder) and, inside a container that announces itself, the host name. Only marks
+# every user can read are taken, so that the answer does not depend on who asks; device numbers are left out because they can change at a
+# restart. An exact clone or snapshot of a whole disk keeps all of these.
+$fn:"seal_environment"(str folder, &[uint8] digest) -> bool {
+    $var: Arr[uint8:2048] marks;
+    $var: SealRecord r;
+    r.used <- 0;
+    r.full <- false;
+    seal_mark_file(&r, marks[0:2048], "machine", "/etc/machine-id");
+    seal_mark_file(&r, marks[0:2048], "maker", "/sys/class/dmi/id/sys_vendor");
+    seal_mark_file(&r, marks[0:2048], "model", "/sys/class/dmi/id/product_name");
+    $if (!seal_mark_folder(&r, marks[0:2048], folder)) { $ret false; }
+    $if (seal_exists("/.dockerenv") || seal_exists("/run/.containerenv")) { seal_system_field(&r, marks[0:2048], "host", 1); }
+    $if (r.full) { $ret false; }
+    $ret hash_oneshot(HashAlg::Sha512, marks[0:r.used], digest) == 0;
+}

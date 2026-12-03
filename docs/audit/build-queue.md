@@ -140,7 +140,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 
 ## For the owner
 - Runtime: confirm the release signature label "vetra-seal/v1/release" (zero byte, SHA-256 of `release.sums`), chosen by the agent for VF-18.
-- Installation key (`release-key.yml`, key made at install time, owner choice 2026-12-03): `vdk/tools/vetrac/seal` has the nearest primes and the seed recipe. Blocked on permission: narrow the `primitives` import in `stdlib/crypto/advanced_schemes/lattice_sign/{arith,dsa}.vtra` (denied). Also found: `bn_adc` in `primitives/number/bignum.vtra` traps on carry in the development profile. Workflows not written yet.
+- Installation key (owner choice 2026-12-03: made at install time): built (`vetra_key`, `release-key.yml`, wired into `release.yml` and `bootstrap.yml`; the two library edits were approved and are committed). Open, see `installation-key.md`: development builds trap in `pq_mldsa_verify` (system libraries); an exact whole disk clone is not detected (`strip` or `renew`); private file has no password; sealing still uses Ed25519; `vetra` does not forward `vetra_key`; the workflows have not run on GitHub.
 - Tests: clean up `tests/` and commit the Vetra tests (only 6 of 553 `.vtra` files are tracked; tracked Python and shell files fail the `testing.yml` folder check)? (no agent can settle these)
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
 - Mathematics: self test case 10, 4,726 placeholder rows, workbook Rules rows 7 and 14 and Expressions row 30007.

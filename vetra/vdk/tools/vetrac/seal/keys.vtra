@@ -1,0 +1,330 @@
+$lang: 6;
+# keys.vtra : the two key files of an installation (ML-DSA-87, FIPS 204) and signatures over files.
+#   install_key.public    shareable: others verify what this installation signed
+#   install_key.private   mode 0600, never shared: the 32 byte seed and the environment the key belongs to
+#   record.txt            the public record the key was made from
+# A key is used only in the environment it was made in: elsewhere (a copy, an image, another machine or container) it is removed and a
+# new one is made before anything is signed. The earlier public file is kept under the name of its identifier.
+$import: ../../../vre/vlib/stdlib/crypto/primitives/hash;
+$import: ../../../vre/vlib/stdlib/crypto/primitives/number;
+$import: ../../../vre/vlib/stdlib/crypto/core/secret;
+$import: ../../../vre/vlib/stdlib/crypto/advanced_schemes/lattice_sign;
+$import: ./recipe;
+$import: ./host;
+
+$const: uint64 SEAL_LEVEL <- 2;
+$const: uint64 SEAL_PUBLIC_BYTES <- 2592;
+$const: uint64 SEAL_SECRET_BYTES <- 4896;
+$const: uint64 SEAL_SIGNATURE_BYTES <- 4627;
+$const: int64 SEAL_KEY_OK <- 0;
+$const: int64 SEAL_KEY_ABSENT <- 1;
+$const: int64 SEAL_KEY_ELSEWHERE <- 2;
+$const: int64 SEAL_KEY_DAMAGED <- 3;
+$const: int64 SEAL_KEY_FILE <- 4;
+$const: int64 SEAL_KEY_MADE <- 5;
+$const: int64 SEAL_KEY_ENTROPY <- 6;
+$const: int64 SEAL_KEY_FOREIGN <- 7;
+$const: int64 SEAL_KEY_REFUSED <- 8;
+
+$fn:"seal_nibble"(uint8 c) -> uint64 {
+    $if (c >= 48 && c <= 57) { $ret (c - 48) as uint64; }
+    $if (c >= 97 && c <= 102) { $ret (c - 87) as uint64; }
+    $ret 16;
+}
+
+# the value of the line "name=<hex>" must be exactly out.len() bytes
+$fn:"seal_field"(&[uint8] text, str name, &[uint8] out) -> bool {
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 high <- 0;
+    $var: uint64 low <- 0;
+    $var: bool match <- false;
+    $while (at < text.len()) {
+        i <- 0;
+        $while (i < name.len() && at + i < text.len() && (text[at + i] as uint64) == (name.byte_at(i) as uint64)) { i += 1; }
+        match <- i == name.len() && at + i < text.len() && text[at + i] == 61;
+        $if (match) { $break; }
+        $while (at < text.len() && text[at] != 10) { at += 1; }
+        at += 1;
+    }
+    $if (!match) { $ret false; }
+    at <- at + name.len() + 1;
+    $if (at + out.len() * 2 >= text.len()) { $ret false; }
+    i <- 0;
+    $while (i < out.len()) {
+        high <- seal_nibble(text[at + i * 2]);
+        low <- seal_nibble(text[at + i * 2 + 1]);
+        $if (high > 15 || low > 15) { $ret false; }
+        out[i] <- (high * 16 + low) as uint8;
+        i += 1;
+    }
+    $ret text[at + out.len() * 2] == 10;
+}
+
+$fn:"seal_field_line"(&SealRecord r, &[uint8] out, str name, &[uint8] value) {
+    seal_record_text(r, out, name);
+    seal_record_text(r, out, "=");
+    seal_record_hex(r, out, value);
+    seal_record_text(r, out, "\n");
+    $ret;
+}
+
+$fn:"seal_key_id"(&[uint8] public_key, &[uint8] id) -> bool {
+    $var: Arr[uint8:64] digest;
+    $var: uint64 i <- 0;
+    $if (hash_oneshot(HashAlg::Sha512, public_key, digest[0:64]) != 0) { $ret false; }
+    $while (i < 32) { id[i] <- digest[i]; i += 1; }
+    $ret true;
+}
+
+$fn:"seal_public_store"(str folder, str name, &[uint8] public_key, &[uint8] id) -> bool {
+    $var: Arr[uint8:6000] text;
+    $var: SealRecord r;
+    r.used <- 0;
+    r.full <- false;
+    seal_record_text(&r, text[0:6000], "-----BEGIN VETRA PUBLIC KEY-----\nalgorithm=ML-DSA-87\n");
+    seal_field_line(&r, text[0:6000], "key_id", id);
+    seal_field_line(&r, text[0:6000], "public", public_key);
+    seal_record_text(&r, text[0:6000], "-----END VETRA PUBLIC KEY-----\n");
+    $ret !r.full && seal_store(folder, name, text[0:r.used], 420);
+}
+
+# a public key file and its identifier, which must be the digest of the key
+$fn:"seal_public_load"(&[uint8] path, &[uint8] public_key, &[uint8] id) -> bool {
+    $var: Arr[uint8:8192] text;
+    $var: Arr[uint8:32] stated;
+    $var: uint64 i <- 0;
+    $var: int64 n <- seal_load(path, text[0:8192]);
+    $if (n <= 0) { $ret false; }
+    $if (!seal_field(text[0:n as uint64], "public", public_key) || !seal_field(text[0:n as uint64], "key_id", stated[0:32])) { $ret false; }
+    $if (!seal_key_id(public_key, id)) { $ret false; }
+    $while (i < 32) { $if (id[i] != stated[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# reads the private file and checks that it belongs here
+$fn:"seal_key_load"(str folder, &[uint8] seed) -> int64 {
+    $var: Arr[uint8:4096] path;
+    $var: Arr[uint8:1024] text;
+    $var: Arr[uint8:64] stored;
+    $var: Arr[uint8:64] present;
+    $var: uint64 i <- 0;
+    $var: int64 st <- SEAL_KEY_OK;
+    $if (!seal_path(path[0:4096], folder, "install_key.private")) { $ret SEAL_KEY_FILE; }
+    $if (!seal_exists_path(path[0:4096])) { $ret SEAL_KEY_ABSENT; }
+    $var: int64 n <- seal_load(path[0:4096], text[0:1024]);
+    $if (n <= 0) { $ret SEAL_KEY_FILE; }
+    $if (!seal_field(text[0:n as uint64], "environment", stored[0:64]) || !seal_field(text[0:n as uint64], "seed", seed)) { st <- SEAL_KEY_DAMAGED; }
+    $if (st == SEAL_KEY_OK && !seal_environment(folder, present[0:64])) { st <- SEAL_KEY_FILE; }
+    $if (st == SEAL_KEY_OK) {
+        $while (i < 64) { $if (stored[i] != present[i]) { st <- SEAL_KEY_ELSEWHERE; } i += 1; }
+    }
+    $if (st != SEAL_KEY_OK) { secure_zero_u8(seed); }
+    secure_zero_u8(text[0:1024]);
+    $ret st;
+}
+
+$fn:"seal_exists_path"(&[uint8] path) -> bool {
+    $var: Arr[uint8:144] state;
+    $ret $sys_call(6, path.ptr, (&state) as ptr, 0) == 0;
+}
+
+# removes the private file and keeps the public one under the first eight bytes of its identifier
+$fn:"seal_key_retire"(str folder) -> bool {
+    $var: Arr[uint8:4096] path;
+    $var: Arr[uint8:4096] old;
+    $var: Arr[uint8:2592] public_key;
+    $var: Arr[uint8:32] id;
+    $var: SealRecord r;
+    $var: int64 n <- 0;
+    $var: uint64 i <- 0;
+    $if (!seal_path(path[0:4096], folder, "install_key.private")) { $ret false; }
+    $if (seal_exists_path(path[0:4096]) && seal_remove(path[0:4096]) != 0) { $ret false; }
+    $if (!seal_path(path[0:4096], folder, "install_key.public")) { $ret false; }
+    $if (!seal_public_load(path[0:4096], public_key[0:2592], id[0:32])) { $ret true; }
+    r.used <- 0;
+    r.full <- false;
+    seal_record_text(&r, old[0:4096], folder);
+    seal_record_text(&r, old[0:4096], "/retired_");
+    seal_record_hex(&r, old[0:4096], id[0:8]);
+    seal_record_text(&r, old[0:4096], ".public");
+    seal_record_byte(&r, old[0:4096], 0);
+    $if (r.full) { $ret false; }
+    $ret seal_rename(path[0:4096], old[0:4096]) == 0;
+}
+
+# the record of a new key: download index, instant, version, the SHA-512 of every installed program, the system
+$fn:"seal_record_build"(str root, str version, &[uint8] index, &[uint8] out, &SealRecord r) -> bool {
+    $var: Arr[uint8:4096] path;
+    $var: Arr[uint8:64] digest;
+    $var: Arr[uint8:16] zone;
+    $var: Arr[uint8:512] instant;
+    $var: SealZone z;
+    $var: uint64 i <- 0;
+    $var: uint64 now <- seal_clock_ns();
+    $var: str name <- "";
+    $var: str file <- "";
+    r.used <- 0;
+    r.full <- false;
+    $if (now == 0) { $ret false; }
+    z.west <- false;
+    z.minutes <- 0;
+    z.summer <- false;
+    z.name_length <- 0;
+    $var: bool zoned <- seal_zone_read(now / 1000000000, zone[0:16], &z);
+    $if (!zoned) { z.minutes <- 0; z.west <- false; z.summer <- false; z.name_length <- 0; }
+    seal_record_text(r, out, "record=vetra installation key\ndownload_idx=");
+    seal_record_hex(r, out, index);
+    seal_record_text(r, out, "\n");
+    $var: SealRecord t;
+    t.used <- 0;
+    t.full <- false;
+    $var: str zone_name <- "UTC";
+    $if (z.name_length > 0) {
+        zone_name.data <- (&zone) as ptr; zone_name.length <- z.name_length; zone_name.capacity <- 0;
+    }
+    $if (seal_record_time(&t, instant[0:512], now, z.west, z.minutes, z.summer, zone_name) != SEAL_RECIPE_OK) { $ret false; }
+    $while (i < t.used) { seal_record_byte(r, out, instant[i]); i += 1; }
+    seal_record_text(r, out, "version=");
+    $if (!seal_record_value(r, out, version)) { $ret false; }
+    seal_record_text(r, out, "\n");
+    i <- 0;
+    $while (i < 6) {
+        name <- "compl"; file <- "bin/compl";
+        $if (i == 1) { name <- "mvc"; file <- "bin/mvc"; }
+        $if (i == 2) { name <- "vetra"; file <- "bin/vetra"; }
+        $if (i == 3) { name <- "vtra_lower"; file <- "bin/vtra_lower"; }
+        $if (i == 4) { name <- "vre_launcher"; file <- "bin/vre_launcher"; }
+        $if (i == 5) { name <- "vetra_key"; file <- "bin/vetra_key"; }
+        $if (seal_path(path[0:4096], root, file) && seal_file_digest(path[0:4096], digest[0:64])) {
+            seal_record_text(r, out, "binary=");
+            seal_record_text(r, out, name);
+            seal_record_text(r, out, " sha512=");
+            seal_record_hex(r, out, digest[0:64]);
+            seal_record_text(r, out, "\n");
+        }
+        i += 1;
+    }
+    seal_system_field(r, out, "system", 0);
+    seal_system_field(r, out, "system_release", 2);
+    seal_system_field(r, out, "machine", 4);
+    $ret !r.full;
+}
+
+# makes a new key in folder (which must hold no private file); id receives its identifier
+$fn:"seal_key_create"(str root, str folder, str version, &[uint8] index, &[uint8] id) -> int64 {
+    $var: Arr[uint8:8192] record;
+    $var: Arr[uint8:64] random;
+    $var: Arr[uint8:32] first;
+    $var: Arr[uint8:32] second;
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:2592] public_key;
+    $var: Arr[uint8:4896] secret_key;
+    $var: Arr[uint8:64] environment;
+    $var: Arr[uint8:1024] text;
+    $var: SealRecord r;
+    $var: SealRecord p;
+    $var: int64 st <- SEAL_KEY_OK;
+    $if (!seal_record_build(root, version, index, record[0:8192], &r)) { $ret SEAL_KEY_FILE; }
+    $if (rng_os_fill(random[0:64]) != 0) { $ret SEAL_KEY_ENTROPY; }
+    $if (seal_recipe_seed(record[0:r.used], random[0:64], first[0:32], second[0:32], seed[0:32]) != SEAL_RECIPE_OK) { st <- SEAL_KEY_REFUSED; }
+    $if (st == SEAL_KEY_OK && pq_mldsa_keygen(SEAL_LEVEL, seed[0:32], public_key[0:2592], secret_key[0:4896]) != 0) { st <- SEAL_KEY_REFUSED; }
+    $if (st == SEAL_KEY_OK && !seal_key_id(public_key[0:2592], id)) { st <- SEAL_KEY_REFUSED; }
+    $if (st == SEAL_KEY_OK && !seal_environment(folder, environment[0:64])) { st <- SEAL_KEY_FILE; }
+    p.used <- 0;
+    p.full <- false;
+    $if (st == SEAL_KEY_OK) {
+        seal_record_text(&p, text[0:1024], "-----BEGIN VETRA PRIVATE KEY-----\nalgorithm=ML-DSA-87\n");
+        seal_field_line(&p, text[0:1024], "key_id", id);
+        seal_field_line(&p, text[0:1024], "environment", environment[0:64]);
+        seal_field_line(&p, text[0:1024], "seed", seed[0:32]);
+        seal_record_text(&p, text[0:1024], "-----END VETRA PRIVATE KEY-----\n");
+        $if (p.full || !seal_public_store(folder, "install_key.public", public_key[0:2592], id)) { st <- SEAL_KEY_FILE; }
+    }
+    $if (st == SEAL_KEY_OK && !seal_store(folder, "record.txt", record[0:r.used], 420)) { st <- SEAL_KEY_FILE; }
+    $if (st == SEAL_KEY_OK && !seal_store(folder, "install_key.private", text[0:p.used], 384)) { st <- SEAL_KEY_FILE; }
+    secure_zero_u8(random[0:64]);
+    secure_zero_u8(first[0:32]);
+    secure_zero_u8(second[0:32]);
+    secure_zero_u8(seed[0:32]);
+    secure_zero_u8(secret_key[0:4896]);
+    secure_zero_u8(text[0:1024]);
+    $ret st;
+}
+
+# the bytes that are signed for a file: a label and the SHA-512 of the file
+$fn:"seal_signed_message"(&[uint8] digest, &[uint8] message) -> uint64 {
+    $var: SealRecord r;
+    $var: uint64 i <- 0;
+    r.used <- 0;
+    r.full <- false;
+    seal_record_text(&r, message, "vetra file signature\n");
+    $while (i < digest.len()) { seal_record_byte(&r, message, digest[i]); i += 1; }
+    $ret r.used;
+}
+
+$fn:"seal_context"(&[uint8] out) -> uint64 {
+    $var: SealRecord r;
+    r.used <- 0;
+    r.full <- false;
+    seal_record_text(&r, out, "vetra-seal/v1/file");
+    $ret r.used;
+}
+
+# signs file with the key whose seed is given, into the file signature
+$fn:"seal_sign_file"(&[uint8] seed, &[uint8] file, str folder, str name) -> int64 {
+    $var: Arr[uint8:2592] public_key;
+    $var: Arr[uint8:4896] secret_key;
+    $var: Arr[uint8:4627] signature;
+    $var: Arr[uint8:32] id;
+    $var: Arr[uint8:32] hedge;
+    $var: Arr[uint8:64] digest;
+    $var: Arr[uint8:128] message;
+    $var: Arr[uint8:32] context;
+    $var: Arr[uint8:10000] text;
+    $var: SealRecord r;
+    $var: int64 st <- SEAL_KEY_OK;
+    $if (!seal_file_digest(file, digest[0:64])) { $ret SEAL_KEY_FILE; }
+    $var: uint64 size <- seal_signed_message(digest[0:64], message[0:128]);
+    $var: uint64 label <- seal_context(context[0:32]);
+    $if (rng_os_fill(hedge[0:32]) != 0) { $ret SEAL_KEY_ENTROPY; }
+    $if (pq_mldsa_keygen(SEAL_LEVEL, seed, public_key[0:2592], secret_key[0:4896]) != 0) { st <- SEAL_KEY_REFUSED; }
+    $if (st == SEAL_KEY_OK && pq_mldsa_sign(SEAL_LEVEL, secret_key[0:4896], message[0:size], context[0:label], hedge[0:32], signature[0:4627]) != 0) { st <- SEAL_KEY_REFUSED; }
+    # a signature is released only after it verifies
+    $if (st == SEAL_KEY_OK && pq_mldsa_verify(SEAL_LEVEL, public_key[0:2592], message[0:size], context[0:label], signature[0:4627]) != 0) { st <- SEAL_KEY_REFUSED; }
+    $if (st == SEAL_KEY_OK && !seal_key_id(public_key[0:2592], id[0:32])) { st <- SEAL_KEY_REFUSED; }
+    secure_zero_u8(secret_key[0:4896]);
+    secure_zero_u8(hedge[0:32]);
+    $if (st != SEAL_KEY_OK) { $ret st; }
+    r.used <- 0;
+    r.full <- false;
+    seal_record_text(&r, text[0:10000], "-----BEGIN VETRA SIGNATURE-----\nalgorithm=ML-DSA-87\n");
+    seal_field_line(&r, text[0:10000], "key_id", id[0:32]);
+    seal_field_line(&r, text[0:10000], "file_sha512", digest[0:64]);
+    seal_field_line(&r, text[0:10000], "signature", signature[0:4627]);
+    seal_record_text(&r, text[0:10000], "-----END VETRA SIGNATURE-----\n");
+    $if (r.full || !seal_store(folder, name, text[0:r.used], 420)) { $ret SEAL_KEY_FILE; }
+    $ret SEAL_KEY_OK;
+}
+
+# whether signature_file is a signature of file by the key in public_file; id receives the signer's identifier
+$fn:"seal_verify_file"(&[uint8] file, &[uint8] public_file, &[uint8] signature_file, &[uint8] id) -> int64 {
+    $var: Arr[uint8:2592] public_key;
+    $var: Arr[uint8:4627] signature;
+    $var: Arr[uint8:32] stated;
+    $var: Arr[uint8:64] digest;
+    $var: Arr[uint8:128] message;
+    $var: Arr[uint8:32] context;
+    $var: Arr[uint8:12000] text;
+    $var: uint64 i <- 0;
+    $if (!seal_public_load(public_file, public_key[0:2592], id)) { $ret SEAL_KEY_DAMAGED; }
+    $var: int64 n <- seal_load(signature_file, text[0:12000]);
+    $if (n <= 0) { $ret SEAL_KEY_FILE; }
+    $if (!seal_field(text[0:n as uint64], "key_id", stated[0:32]) || !seal_field(text[0:n as uint64], "signature", signature[0:4627])) { $ret SEAL_KEY_DAMAGED; }
+    $while (i < 32) { $if (stated[i] != id[i]) { $ret SEAL_KEY_FOREIGN; } i += 1; }
+    $if (!seal_file_digest(file, digest[0:64])) { $ret SEAL_KEY_FILE; }
+    $var: uint64 size <- seal_signed_message(digest[0:64], message[0:128]);
+    $var: uint64 label <- seal_context(context[0:32]);
+    $if (pq_mldsa_verify(SEAL_LEVEL, public_key[0:2592], message[0:size], context[0:label], signature[0:4627]) != 0) { $ret SEAL_KEY_REFUSED; }
+    $ret SEAL_KEY_OK;
+}
