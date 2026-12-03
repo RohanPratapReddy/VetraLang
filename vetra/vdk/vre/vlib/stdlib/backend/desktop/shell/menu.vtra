@@ -165,7 +165,7 @@ $fn:"bdsk_menu_set"(&BdskMenu m, &[BdskMenuItem] items, bool mac) -> int64 {
                 $if ((p as uint64) >= i) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
                 depth += 1;
                 $if (depth > 4) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
-                p <- items[p].parent;
+                p <- items[p as uint64].parent;
             }
             $if (items[i].parent < -1) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
             $if (items[i].accel.len() > 0) {
@@ -193,14 +193,13 @@ $fn:"bdsk_menu_click"(&BdskMenu m, &[uint8] id, &uint64 checked) -> int64 {
     $var: uint64 i <- 0;
     $if (at < 0) { $ret ERR_DESKTOP_COMMAND_NOT_FOUND; }
     $while (i < m.count) { $if (m.items[i].parent == at) { $ret ERR_DESKTOP_CAPABILITY_DENIED; } i += 1; }
-    $if (m.items[at].enabled == 0) { $ret ERR_DESKTOP_CAPABILITY_DENIED; }
-    *checked <- m.items[at].checked;
+    $if (m.items[at as uint64].enabled == 0) { $ret ERR_DESKTOP_CAPABILITY_DENIED; }
+    *checked <- m.items[at as uint64].checked;
     $ret 0;
 }
 
 $fn:"bdsk_png_size"(&[uint8] png, &uint64 w, &uint64 h) -> bool {
-    $var: &[uint8] sig <- "\x89PNG\r\n\x1a\n";
-    $if (png.len() < 33 || !bdsk_eq(png[0:8], sig)) { $ret false; }
+    $if (png.len() < 33 || png[0] != 0x89 || !bdsk_eq(png[1:8], "PNG\r\n\x1a\n")) { $ret false; }
     $if (png[8] != 0 || png[9] != 0 || png[10] != 0 || png[11] != 13 || png[12] != 'I' || png[13] != 'H' || png[14] != 'D' || png[15] != 'R') { $ret false; }
     *w <- ((png[16] as uint64) <&s 24) | ((png[17] as uint64) <&s 16) | ((png[18] as uint64) <&s 8) | (png[19] as uint64);
     *h <- ((png[20] as uint64) <&s 24) | ((png[21] as uint64) <&s 16) | ((png[22] as uint64) <&s 8) | (png[23] as uint64);

@@ -1,0 +1,47 @@
+$lang: 6;
+# sampling.vtra : the sampling runner. The caller gives the workload and the clock through a trait, so nothing here
+# reads the machine's time. One sample is the time of iterations calls divided by iterations, in nanoseconds.
+#   benchmark_sample[H: BenchmarkTarget](&H target, uint64 warmup, uint64 samples, uint64 iterations, &[uint64] out) -> int64
+#       warmup calls first, then 1 to 64 samples; out takes the thirteen figures of benchmark_stats
+#       ERR_BENCHMARK_BENCHMARK_BAD_SAMPLE_COUNT for no iterations or too many calls, ERR_BENCHMARK_BENCHMARK_BAD_METRIC
+#       for a clock that runs backwards; a status other than 0 from the workload stops the run and is returned
+
+$import: ./errors;
+$import: ./logic;
+
+$const: uint64 BENCHMARK_CALL_LIMIT <- 1000000000;
+
+$pub $trait: BenchmarkTarget {
+    $mtd: run_once() -> int64;
+    $mtd: now_nanoseconds() -> uint64;
+}
+
+$pub $fn: benchmark_sample[H: BenchmarkTarget](target: &H, warmup: uint64, samples: uint64, iterations: uint64, out: &[uint64]) -> int64 {
+    $if (samples < 1 || samples > 64) { $ret ERR_BENCHMARK_BENCHMARK_BAD_SAMPLE_COUNT; }
+    $if (iterations == 0 || iterations > BENCHMARK_CALL_LIMIT / samples || warmup > BENCHMARK_CALL_LIMIT) { $ret ERR_BENCHMARK_BENCHMARK_BAD_SAMPLE_COUNT; }
+    $var: uint64 i <- 0;
+    $var: int64 status <- 0;
+    $while (i < warmup) {
+        status <- target.run_once();
+        $if (status != 0) { $ret status; }
+        i += 1;
+    }
+    $var: Arr[uint64:64] taken;
+    $var: uint64 sample <- 0;
+    $while (sample < samples) {
+        $var: uint64 begin <- target.now_nanoseconds();
+        i <- 0;
+        $while (i < iterations) {
+            status <- target.run_once();
+            $if (status != 0) { $ret status; }
+            i += 1;
+        }
+        $var: uint64 end <- target.now_nanoseconds();
+        $if (end < begin) { $ret ERR_BENCHMARK_BENCHMARK_BAD_METRIC; }
+        taken[sample] <- (end - begin) / iterations;
+        sample += 1;
+    }
+    $ret benchmark_stats(taken[0:64], samples, out);
+}
+
+$export: $all;

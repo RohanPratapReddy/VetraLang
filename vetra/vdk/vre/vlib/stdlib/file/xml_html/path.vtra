@@ -1,0 +1,217 @@
+$lang: 6;
+# path.vtra : a small path language over the element tree. A path is a list of steps, each led by "/" (a child) or
+# "//" (any descendant); the first step may omit the single "/". A step is a name or "*", optionally followed by one
+# predicate: [3] (the third child of its parent that passes the name test, counted from one), [@name] (the attribute
+# is present) or [@name='value'] (with ' or "). Names and values compare octet for octet. There are no functions,
+# axes by name, text or attribute results, unions or expressions, and a position cannot follow "//".
+#   xml_path_compile(&XPath p, &[uint8] text) -> int64                 0, ERR_XML_HTML_PATH
+#   xml_path_select(&XDoc d, &XPath p, uint64 root, &[uint64] out, &uint64 count) -> int64
+#         the matching elements below root, in document order, each once; ERR_XML_HTML_SIZE_LIMIT when out is too
+#         small, ERR_XML_HTML_TREE_DEPTH_EXCEEDED beyond 256 levels. One pass, work proportional to nodes times steps
+#         (an attribute predicate also walks the attributes of the node).
+
+$import: ./common;
+$import: ./write;
+
+$const: int64 ERR_XML_HTML_PATH <- 8653;
+$const: uint64 XML_PATH_STEPS <- 16;
+$const: uint64 XML_PATH_TEXT <- 1024;
+$const: uint64 XML_PATH_DEPTH <- 256;
+$const: uint64 XML_PATH_ANY <- 0;
+$const: uint64 XML_PATH_POSITION <- 1;
+$const: uint64 XML_PATH_PRESENT <- 2;
+$const: uint64 XML_PATH_EQUAL <- 3;
+
+$pub $struct: XPathStep {
+    bool deep;
+    bool wildcard;
+    uint64 name_at;
+    uint64 name_length;
+    uint64 test;
+    uint64 position;
+    uint64 key_at;
+    uint64 key_length;
+    uint64 value_at;
+    uint64 value_length;
+}
+
+# The compiled path keeps its own copy of the text.
+$pub $struct: XPath {
+    Arr[uint8:1024] text;
+    Arr[XPathStep:16] steps;
+    uint64 count;
+}
+
+$fn: _xml_path_name_octet(c: uint8) -> bool {
+    $ret c > ' ' && c != '/' && c != '[' && c != ']' && c != '@' && c != '=' && c != '\'' && c != '"' && c != '*';
+}
+
+$fn: _xml_path_name_end(p: &XPath, at: uint64, size: uint64) -> uint64 {
+    $var: uint64 i <- at;
+    $while (i < size && _xml_path_name_octet(p.text[i])) { i += 1; }
+    $ret i;
+}
+
+$pub $fn: xml_path_compile(p: &XPath, text: &[uint8]) -> int64 {
+    p.count <- 0;
+    $var: uint64 size <- text.len();
+    $if (size == 0 || size > XML_PATH_TEXT) { $ret ERR_XML_HTML_PATH; }
+    $var: uint64 i <- 0;
+    $while (i < size) { p.text[i] <- text[i]; i += 1; }
+    i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < size) {
+        $if (n >= XML_PATH_STEPS) { $ret ERR_XML_HTML_PATH; }
+        $var: bool deep <- false;
+        $if (p.text[i] == '/') {
+            i += 1;
+            $if (i < size && p.text[i] == '/') { deep <- true; i += 1; }
+        } $elif (n > 0) {
+            $ret ERR_XML_HTML_PATH;
+        }
+        $var: uint64 name <- i;
+        $var: bool wildcard <- i < size && p.text[i] == '*';
+        $if (wildcard) { i += 1; } $else { i <- _xml_path_name_end(p, i, size); }
+        $if (i == name) { $ret ERR_XML_HTML_PATH; }
+        $var: uint64 name_length <- i - name;
+        $var: uint64 test <- XML_PATH_ANY;
+        $var: uint64 position <- 0;
+        $var: uint64 key <- 0;
+        $var: uint64 key_length <- 0;
+        $var: uint64 value <- 0;
+        $var: uint64 value_length <- 0;
+        $if (i < size && p.text[i] == '[') {
+            i += 1;
+            $if (i < size && p.text[i] == '@') {
+                i += 1;
+                key <- i;
+                i <- _xml_path_name_end(p, i, size);
+                key_length <- i - key;
+                $if (key_length == 0) { $ret ERR_XML_HTML_PATH; }
+                test <- XML_PATH_PRESENT;
+                $if (i < size && p.text[i] == '=') {
+                    i += 1;
+                    $if (i >= size || (p.text[i] != '\'' && p.text[i] != '"')) { $ret ERR_XML_HTML_PATH; }
+                    $var: uint8 quote <- p.text[i];
+                    i += 1;
+                    value <- i;
+                    $while (i < size && p.text[i] != quote) { i += 1; }
+                    $if (i >= size) { $ret ERR_XML_HTML_PATH; }
+                    value_length <- i - value;
+                    i += 1;
+                    test <- XML_PATH_EQUAL;
+                }
+            } $else {
+                $while (i < size && p.text[i] >= '0' && p.text[i] <= '9') {
+                    $if (position > 100000000) { $ret ERR_XML_HTML_PATH; }
+                    position <- position * 10 + (p.text[i] - '0') as uint64;
+                    i += 1;
+                }
+                $if (position == 0 || deep) { $ret ERR_XML_HTML_PATH; }
+                test <- XML_PATH_POSITION;
+            }
+            $if (i >= size || p.text[i] != ']') { $ret ERR_XML_HTML_PATH; }
+            i += 1;
+        }
+        p.steps[n].deep <- deep;
+        p.steps[n].wildcard <- wildcard;
+        p.steps[n].name_at <- name;
+        p.steps[n].name_length <- name_length;
+        p.steps[n].test <- test;
+        p.steps[n].position <- position;
+        p.steps[n].key_at <- key;
+        p.steps[n].key_length <- key_length;
+        p.steps[n].value_at <- value;
+        p.steps[n].value_length <- value_length;
+        n += 1;
+    }
+    p.count <- n;
+    $ret XML_OK;
+}
+
+$fn: _xml_path_same(a: &[uint8], p: &XPath, at: uint64, length: uint64) -> bool {
+    $if (a.len() != length) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        $if (a[i] != p.text[at + i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn: _xml_path_named(d: &XDoc, p: &XPath, step: uint64, node: uint64) -> bool {
+    $if (p.steps[step].wildcard) { $ret true; }
+    $ret _xml_path_same(xml_name(d, node), p, p.steps[step].name_at, p.steps[step].name_length);
+}
+
+$fn: _xml_path_attribute(d: &XDoc, p: &XPath, step: uint64, node: uint64) -> bool {
+    $var: uint64 key <- p.steps[step].key_at;
+    $var: uint64 a <- xml_attr(d, node, p.text[key:key + p.steps[step].key_length]);
+    $if (a == 0) { $ret false; }
+    $if (p.steps[step].test == XML_PATH_PRESENT) { $ret true; }
+    $ret _xml_path_same(xml_attr_value(d, a), p, p.steps[step].value_at, p.steps[step].value_length);
+}
+
+$pub $fn: xml_path_select(d: &XDoc, p: &XPath, root: uint64, out: &[uint64], count: &uint64) -> int64 {
+    *count <- 0;
+    $if (p.count == 0 || p.count > XML_PATH_STEPS || root == 0 || root >= d.count) { $ret ERR_XML_HTML_PATH; }
+    # per depth: bit i of here says the first i steps end at the open node of that depth, above is the union over it
+    # and its ancestors up to root; seen counts the children of that node that passed the name test of a step
+    $var: Arr[uint64:257] here;
+    $var: Arr[uint64:257] above;
+    $var: Arr[uint32:4112] seen;
+    $var: uint64 k <- 0;
+    $while (k < XML_PATH_STEPS) { seen[k] <- 0; k += 1; }
+    here[0] <- 1;
+    above[0] <- 1;
+    $var: uint64 depth <- 0;
+    $var: uint64 node <- d.nodes[root].first;
+    $var: uint64 final <- 1 <&s p.count;
+    $while (node != 0) {
+        $var: uint64 mask <- 0;
+        $if (d.nodes[node].kind == XML_ELEMENT) {
+            $var: uint64 step <- 0;
+            $while (step < p.count) {
+                $if (_xml_path_named(d, p, step, node)) {
+                    $var: uint64 slot <- depth * XML_PATH_STEPS + step;
+                    seen[slot] <- seen[slot] + 1;
+                    $var: uint64 from <- here[depth];
+                    $if (p.steps[step].deep) { from <- above[depth]; }
+                    $if (((from >&s step) & 1) != 0) {
+                        $var: bool passes <- true;
+                        $if (p.steps[step].test == XML_PATH_POSITION) {
+                            passes <- seen[slot] as uint64 == p.steps[step].position;
+                        } $elif (p.steps[step].test != XML_PATH_ANY) {
+                            passes <- _xml_path_attribute(d, p, step, node);
+                        }
+                        $if (passes) { mask <- mask | (1 <&s (step + 1)); }
+                    }
+                }
+                step += 1;
+            }
+            $if ((mask & final) != 0) {
+                $if (*count >= out.len()) { $ret ERR_XML_HTML_SIZE_LIMIT; }
+                out[*count] <- node;
+                *count <- *count + 1;
+            }
+        }
+        $if (d.nodes[node].first != 0) {
+            depth += 1;
+            $if (depth > XML_PATH_DEPTH) { $ret ERR_XML_HTML_TREE_DEPTH_EXCEEDED; }
+            here[depth] <- mask;
+            above[depth] <- above[depth - 1] | mask;
+            k <- 0;
+            $while (k < XML_PATH_STEPS) { seen[depth * XML_PATH_STEPS + k] <- 0; k += 1; }
+            node <- d.nodes[node].first;
+        } $else {
+            $while (node != 0 && d.nodes[node].next == 0) {
+                node <- d.nodes[node].parent;
+                $if (node == root || node == 0) { node <- 0; } $else { depth -= 1; }
+            }
+            $if (node != 0) { node <- d.nodes[node].next; }
+        }
+    }
+    $ret XML_OK;
+}
+
+$export: $all;

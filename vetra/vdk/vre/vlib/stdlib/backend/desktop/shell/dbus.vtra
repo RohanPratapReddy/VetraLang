@@ -19,9 +19,9 @@ $struct:BdskDb {
     uint64 err;
 }
 
-$fn:"bdsk_db_init"(&BdskDb w, &[uint8] buf) { w.buf <- buf; w.len() <- 0; w.err <- 0; $ret; }
-$fn:"bdsk_db_byte"(&BdskDb w, uint64 b) { $if (w.len() < w.buf.len()) { w.buf[w.len()] <- b as uint8; w.len() += 1; } $else { w.err <- 1; } $ret; }
-$fn:"bdsk_db_pad"(&BdskDb w, uint64 a) { $while (w.len() % a != 0 && w.err == 0) { bdsk_db_byte(w, 0); } $ret; }
+$fn:"bdsk_db_init"(&BdskDb w, &[uint8] buf) { w.buf <- buf; w.len <- 0; w.err <- 0; $ret; }
+$fn:"bdsk_db_byte"(&BdskDb w, uint64 b) { $if (w.len < w.buf.len()) { w.buf[w.len] <- b as uint8; w.len += 1; } $else { w.err <- 1; } $ret; }
+$fn:"bdsk_db_pad"(&BdskDb w, uint64 a) { $while (w.len % a != 0 && w.err == 0) { bdsk_db_byte(w, 0); } $ret; }
 $fn:"bdsk_db_u32"(&BdskDb w, uint64 v) {
     bdsk_db_pad(w, 4);
     bdsk_db_byte(w, v & 255); bdsk_db_byte(w, (v >&s 8) & 255); bdsk_db_byte(w, (v >&s 16) & 255); bdsk_db_byte(w, (v >&s 24) & 255);
@@ -44,13 +44,13 @@ $fn:"bdsk_db_sig"(&BdskDb w, &[uint8] s) {
 }
 $fn:"bdsk_db_arr_begin"(&BdskDb w, uint64 elem_align, &uint64 lenpos, &uint64 start) {
     bdsk_db_u32(w, 0);
-    *lenpos <- w.len() - 4;
+    *lenpos <- w.len - 4;
     bdsk_db_pad(w, elem_align);
-    *start <- w.len();
+    *start <- w.len;
     $ret;
 }
 $fn:"bdsk_db_arr_end"(&BdskDb w, uint64 lenpos, uint64 start) {
-    $var: uint64 n <- w.len() - start;
+    $var: uint64 n <- w.len - start;
     $if (w.err == 0) {
         w.buf[lenpos] <- (n & 255) as uint8; w.buf[lenpos + 1] <- ((n >&s 8) & 255) as uint8;
         w.buf[lenpos + 2] <- ((n >&s 16) & 255) as uint8; w.buf[lenpos + 3] <- ((n >&s 24) & 255) as uint8;
@@ -113,7 +113,7 @@ $fn:"bdsk_dbus_method_call"(&[uint8] out, &uint64 n, uint64 serial, &[uint8] des
     i <- 0;
     $while (i < body.len()) { bdsk_db_byte(&w, body[i] as uint64); i += 1; }
     $if (w.err != 0) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
-    *n <- w.len();
+    *n <- w.len;
     $ret 0;
 }
 
@@ -134,5 +134,5 @@ $fn:"bdsk_notification_show"(&[uint8] title, &[uint8] body, &[uint8] icon, &[uin
     bdsk_db_arr_end(&w, lp, st);
     bdsk_db_i32(&w, -1);
     $if (w.err != 0) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
-    $ret bdsk_dbus_method_call(out, n, serial, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", "susssasa{sv}i", b[0:w.len()]);
+    $ret bdsk_dbus_method_call(out, n, serial, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", "susssasa{sv}i", b[0:w.len]);
 }

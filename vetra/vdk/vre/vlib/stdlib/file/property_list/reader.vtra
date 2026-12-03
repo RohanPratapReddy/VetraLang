@@ -1,0 +1,224 @@
+$lang: 6;
+# reader.vtra : the XML text form of a property list, over a tree the caller parsed with xml_parse in strict mode
+# (no entity of a document type is ever read there). plist_check validates the whole shape once; the accessors are
+# for a tree that passed it. Values: dictionary, array, string, integer, real, boolean, date, data. Real, date and
+# data are given as their text only. No writer, no binary form.
+#   plist_check(&XDoc d, &uint64 value) -> int64        0 and the node of the top value, else ERR_PLIST_SHAPE
+#   plist_kind(&XDoc d, uint64 node) -> uint64          PLIST_*; PLIST_NONE for anything else
+#   plist_lookup(&XDoc d, uint64 dictionary, &[uint8] key) -> uint64     the value; 0 when the key is absent or repeated
+#   plist_item(&XDoc d, uint64 array, uint64 index) -> uint64            0 past the end
+#   plist_integer(&XDoc d, uint64 node, &int64 value) -> bool            decimal with an optional sign, in range
+#   plist_boolean(&XDoc d, uint64 node, &bool value) -> bool
+#   the text of a string, key, real, date or data: xml_text_content(d, node, out)
+
+$import: ../xml_html/common;
+$import: ../xml_html/write;
+
+$const: int64 ERR_PLIST_SHAPE <- 8654;
+$const: uint64 PLIST_NONE <- 0;
+$const: uint64 PLIST_DICTIONARY <- 1;
+$const: uint64 PLIST_ARRAY <- 2;
+$const: uint64 PLIST_STRING <- 3;
+$const: uint64 PLIST_INTEGER <- 4;
+$const: uint64 PLIST_REAL <- 5;
+$const: uint64 PLIST_BOOLEAN <- 6;
+$const: uint64 PLIST_DATE <- 7;
+$const: uint64 PLIST_DATA <- 8;
+
+$fn: _plist_is(text: &[uint8], word: str) -> bool {
+    $if (text.len() != word.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < text.len()) {
+        $if (text[i] != word[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$pub $fn: plist_kind(d: &XDoc, node: uint64) -> uint64 {
+    $if (node == 0 || node >= d.count || d.nodes[node].kind != XML_ELEMENT) { $ret PLIST_NONE; }
+    $var: &[uint8] name <- xml_name(d, node);
+    $if (_plist_is(name, "dict")) { $ret PLIST_DICTIONARY; }
+    $if (_plist_is(name, "array")) { $ret PLIST_ARRAY; }
+    $if (_plist_is(name, "string")) { $ret PLIST_STRING; }
+    $if (_plist_is(name, "integer")) { $ret PLIST_INTEGER; }
+    $if (_plist_is(name, "real")) { $ret PLIST_REAL; }
+    $if (_plist_is(name, "true") || _plist_is(name, "false")) { $ret PLIST_BOOLEAN; }
+    $if (_plist_is(name, "date")) { $ret PLIST_DATE; }
+    $if (_plist_is(name, "data")) { $ret PLIST_DATA; }
+    $ret PLIST_NONE;
+}
+
+$fn: _plist_blank(text: &[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) {
+        $if (text[i] != ' ' && text[i] != '\t' && text[i] != '\r' && text[i] != '\n') { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn: _plist_key(d: &XDoc, node: uint64) -> bool {
+    $ret d.nodes[node].kind == XML_ELEMENT && _plist_is(xml_name(d, node), "key");
+}
+
+# The next element child at or after node; failed is set by text that is not white space.
+$fn: _plist_element(d: &XDoc, node: uint64, failed: &bool) -> uint64 {
+    $var: uint64 c <- node;
+    $while (c != 0 && d.nodes[c].kind != XML_ELEMENT) {
+        $if (d.nodes[c].kind == XML_CDATA || (d.nodes[c].kind == XML_TEXT && !_plist_blank(xml_text_of(d, c)))) { *failed <- true; }
+        c <- d.nodes[c].next;
+    }
+    $ret c;
+}
+
+# A value or a key without element content.
+$fn: _plist_leaf(d: &XDoc, node: uint64) -> bool {
+    $var: uint64 c <- d.nodes[node].first;
+    $while (c != 0) {
+        $if (d.nodes[c].kind == XML_ELEMENT) { $ret false; }
+        c <- d.nodes[c].next;
+    }
+    $ret true;
+}
+
+# One element: its own shape. The walk of plist_check visits every element once.
+$fn: _plist_shape(d: &XDoc, node: uint64) -> bool {
+    $if (_plist_key(d, node)) { $ret _plist_kind_of_parent(d, node) == PLIST_DICTIONARY && _plist_leaf(d, node); }
+    $var: uint64 kind <- plist_kind(d, node);
+    $if (kind == PLIST_NONE) { $ret false; }
+    $if (kind != PLIST_DICTIONARY && kind != PLIST_ARRAY) {
+        $if (!_plist_leaf(d, node)) { $ret false; }
+        $ret kind != PLIST_BOOLEAN || d.nodes[node].first == 0;
+    }
+    $var: bool failed <- false;
+    $var: uint64 c <- _plist_element(d, d.nodes[node].first, &failed);
+    $while (c != 0) {
+        $if (kind == PLIST_DICTIONARY) {
+            $if (!_plist_key(d, c)) { $ret false; }
+            c <- _plist_element(d, d.nodes[c].next, &failed);
+            $if (c == 0 || _plist_key(d, c)) { $ret false; }
+        } $elif (_plist_key(d, c)) {
+            $ret false;
+        }
+        c <- _plist_element(d, d.nodes[c].next, &failed);
+    }
+    $ret !failed;
+}
+
+$fn: _plist_kind_of_parent(d: &XDoc, node: uint64) -> uint64 {
+    $ret plist_kind(d, d.nodes[node].parent);
+}
+
+$pub $fn: plist_check(d: &XDoc, value: &uint64) -> int64 {
+    *value <- 0;
+    $if (d.count < 2) { $ret ERR_PLIST_SHAPE; }
+    $var: bool failed <- false;
+    $var: uint64 top <- d.nodes[d.root].first;
+    $while (top != 0 && d.nodes[top].kind != XML_ELEMENT) { top <- d.nodes[top].next; }
+    $if (top == 0 || !_plist_is(xml_name(d, top), "plist")) { $ret ERR_PLIST_SHAPE; }
+    $var: uint64 first <- _plist_element(d, d.nodes[top].first, &failed);
+    $if (first == 0 || plist_kind(d, first) == PLIST_NONE) { $ret ERR_PLIST_SHAPE; }
+    $if (_plist_element(d, d.nodes[first].next, &failed) != 0 || failed) { $ret ERR_PLIST_SHAPE; }
+    $var: uint64 node <- first;
+    $while (node != 0) {
+        $if (d.nodes[node].kind == XML_ELEMENT && !_plist_shape(d, node)) { $ret ERR_PLIST_SHAPE; }
+        $if (d.nodes[node].first != 0) {
+            node <- d.nodes[node].first;
+        } $else {
+            $while (node != 0 && node != first && d.nodes[node].next == 0) { node <- d.nodes[node].parent; }
+            $if (node == first) { node <- 0; }
+            $elif (node != 0) { node <- d.nodes[node].next; }
+        }
+    }
+    *value <- first;
+    $ret XML_OK;
+}
+
+$fn: _plist_text_is(d: &XDoc, node: uint64, key: &[uint8]) -> bool {
+    $var: uint64 at <- 0;
+    $var: uint64 c <- d.nodes[node].first;
+    $while (c != 0) {
+        $if (d.nodes[c].kind == XML_TEXT || d.nodes[c].kind == XML_CDATA) {
+            $var: &[uint8] text <- xml_text_of(d, c);
+            $if (text.len() > key.len() - at) { $ret false; }
+            $var: uint64 i <- 0;
+            $while (i < text.len()) {
+                $if (text[i] != key[at + i]) { $ret false; }
+                i += 1;
+            }
+            at += text.len();
+        }
+        c <- d.nodes[c].next;
+    }
+    $ret at == key.len();
+}
+
+$pub $fn: plist_lookup(d: &XDoc, dictionary: uint64, key: &[uint8]) -> uint64 {
+    $if (plist_kind(d, dictionary) != PLIST_DICTIONARY) { $ret 0; }
+    $var: bool failed <- false;
+    $var: uint64 found <- 0;
+    $var: uint64 c <- _plist_element(d, d.nodes[dictionary].first, &failed);
+    $while (c != 0) {
+        $var: uint64 value <- _plist_element(d, d.nodes[c].next, &failed);
+        $if (value == 0) { $ret 0; }
+        $if (_plist_text_is(d, c, key)) {
+            $if (found != 0) { $ret 0; }
+            found <- value;
+        }
+        c <- _plist_element(d, d.nodes[value].next, &failed);
+    }
+    $ret found;
+}
+
+$pub $fn: plist_item(d: &XDoc, array: uint64, index: uint64) -> uint64 {
+    $if (plist_kind(d, array) != PLIST_ARRAY) { $ret 0; }
+    $var: bool failed <- false;
+    $var: uint64 at <- 0;
+    $var: uint64 c <- _plist_element(d, d.nodes[array].first, &failed);
+    $while (c != 0 && at < index) {
+        c <- _plist_element(d, d.nodes[c].next, &failed);
+        at += 1;
+    }
+    $ret c;
+}
+
+$pub $fn: plist_integer(d: &XDoc, node: uint64, value: &int64) -> bool {
+    *value <- 0;
+    $if (plist_kind(d, node) != PLIST_INTEGER) { $ret false; }
+    $var: Arr[uint8:64] text;
+    $var: int64 length <- xml_text_content(d, node, text[0:64]);
+    $if (length < 0) { $ret false; }
+    $var: uint64 i <- 0;
+    $var: uint64 end <- length as uint64;
+    $while (i < end && (text[i] == ' ' || text[i] == '\n' || text[i] == '\t' || text[i] == '\r')) { i += 1; }
+    $while (end > i && (text[end - 1] == ' ' || text[end - 1] == '\n' || text[end - 1] == '\t' || text[end - 1] == '\r')) { end -= 1; }
+    $var: bool negative <- i < end && text[i] == '-';
+    $if (i < end && (text[i] == '-' || text[i] == '+')) { i += 1; }
+    $if (i >= end) { $ret false; }
+    # gathered below zero, where the range reaches one further
+    $var: int64 total <- 0;
+    $var: int64 least <- -9223372036854775807 - 1;
+    $while (i < end) {
+        $if (text[i] < '0' || text[i] > '9') { $ret false; }
+        $var: int64 digit <- (text[i] - '0') as int64;
+        $if (total < (least + digit) / 10) { $ret false; }
+        total <- total * 10 - digit;
+        i += 1;
+    }
+    $if (!negative) {
+        $if (total == least) { $ret false; }
+        total <- 0 - total;
+    }
+    *value <- total;
+    $ret true;
+}
+
+$pub $fn: plist_boolean(d: &XDoc, node: uint64, value: &bool) -> bool {
+    *value <- false;
+    $if (plist_kind(d, node) != PLIST_BOOLEAN) { $ret false; }
+    *value <- _plist_is(xml_name(d, node), "true");
+    $ret true;
+}
+
+$export: $all;

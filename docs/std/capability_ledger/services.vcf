@@ -12,13 +12,13 @@
 # 0. docs/non-std/net: address_translation_engine and edge_ingress_library, what their rows still note as missing.
 # 1. brotli_codec: the decoder is built; the encoder, decoding in pieces and the large window extension are missing.
 # 2. network_authentication_ticket: stays missing until key distribution protocol support exists.
-# 3. Handed by the system owner, not yet built: property_list_codec (text form first), columnar_array_format, xml_tree_query (path language over xml_find_all), xml_transform, encoders for binary_document_codec, offset_table_buffer_codec builder, the sampling runner for benchmark_timing.
-# 4. Small rows still missing: console_grouping_and_tables, classified_system_message, logging_configuration_file.
+# 3. Handed by the system owner, not yet built: columnar_array_format, xml_transform, encoders for binary_document_codec, offset_table_buffer_codec builder; the missing parts of property_list_codec and xml_tree_query.
+# 4. Small rows still missing: logging_configuration_file.
 # 5. Larger missing rows: relational_catalog_metadata, relational_date_time_values, naming_directory_service, key_store_container, message_encryption_packets, signed_archive_verification, distributed_log_client, remote_procedure_streaming, datagram_multiplexed_transport, markup_document_view, styled_text_document_model, input_event_dispatch, list_selection_view_model, widget_decoration_painting, software_instrument_synthesis, embedded_ordered_key_store, disconnected_row_set, pluggable_login_flow, request_trace_hooks, web_authoring_extensions, documentation_example_testing, foreign_value_marshalling.
 # 6. Design rows (design_*): partial means only that some declared names are defined somewhere; each needs its bodies read and its missing names written. None was audited.
 # 7. Partial curated rows: see their notes.
 # 8. The source accounting groups many names by whole unit; refine catch-all groups (window widgets, key encodings, socket operations, client request flow) into finer capabilities before building from them.
-# 9. Whole stdlib check, one file at a time with --lib --check (before the fixes of this round): 898 accepted, 413 refused. Many refusals are crypto/core/ct.vtra annotations (compiler owner); others are implicit narrowing in math/linalg, linalg_float, matrix_tensor and numerics, and import cycles at some facades.
+# 9. Whole stdlib check without crypto, one file at a time with --lib --check: 939 accepted, 293 refused. First errors by file refused: db/core/value.vtra 36, net/transport/loopback.vtra 29, crypto/primitives/cipher/aes/key_wrap.vtra 19 (crypto owner), loom common files 36, ml_dl float_ops 14, math/numerics transform core 11, science/units dimension 10, parquet thrift_compact 9, math/linalg intmat 8, sqlite common 8.
 # 10. The former imitation units graphs/core, graphs/rule_tree_containers and ml_dl/deep_learning_layers_autograd are removed; ml_dl/core keeps only error bands (recount the design rows that name it); math/calculus_diffeq_symbolic now holds fixed step kernels under method names.
 # Not owned here: _base/math files still use MATH_HUGE_F64 as a stand in for infinity and may expect the former out of range answers of stdlib/math/core.
 
@@ -26,11 +26,11 @@
 format = VCF/1
 owner = services
 rows = 979
-status_built = 3
+status_built = 6
 status_closed = 26
 status_excluded = 7
 status_handed = 86
-status_missing = 186
+status_missing = 183
 status_partial = 357
 status_present = 213
 status_written = 101
@@ -268,7 +268,7 @@ status_written = 101
 @row: assertion_equality | _base/diag/testing | testing_assert_eq_int | (&TestCtx c, str expr, int64 left, int64 right) -> bool | c:assert.h;python:unittest.TestCase.assertEqual | present | _base/diag/testing/assert.vtra | area testing
 @row: approximate_comparison | _base/diag/testing | testing_assert_close | (&TestCtx c, str expr, int64 left, int64 right, uint64 tolerance) -> bool | python:math.isclose;python:pytest.approx | present | _base/diag/testing/assert.vtra | area testing
 @row: test_registry_runner | _base/diag/testing | testing_run | (&TestRunner t) -> uint64 | go:testing.T;python:unittest.TestRunner | present | _base/diag/testing/runner.vtra | body read
-@row: benchmark_timing | stdlib/devtools/testing/benchmark | benchmark_stats | (&[uint64] samples, uint64 n, &[uint64] out) -> int64 | go:testing.B;rust:test::Bencher | partial | stdlib/devtools/testing/benchmark/logic.vtra | statistics over samples; sampling runner missing (handed by the system owner)
+@row: benchmark_timing | stdlib/devtools/testing/benchmark | benchmark_stats | (&[uint64] samples, uint64 n, &[uint64] out) -> int64 | go:testing.B;rust:test::Bencher | built | stdlib/devtools/testing/benchmark/sampling.vtra | benchmark_sample runs a caller workload against a caller clock, statistics by benchmark_stats; tests/vdk/stdlib/console_sampling_test.vtra passes; files, comparison and plugins still refuse (stubs.vtra)
 @row: fuzz_input_mutation | stdlib/devtools/test_support | mutate_input | (seed_bytes: &[uint8], seed: uint64, steps: uint64, limit: uint64) -> Result[$list[uint8], TestSupportError] | go:testing.F | written | stdlib/devtools/test_support/inputs.vtra | never compiled
 @row: property_generation_shrinking | _base/diag/testing | testing_prop_check | [T](uint64 seed, int64 cases, fn(uint64) -> T gen, fn(T) -> bool prop, fn(T) -> T shrink, &T out) -> int64 | python:hypothesis | present | _base/diag/testing/property.vtra | area testing
 @row: mock_call_recording | _base/diag/testing | testing_mock_call | (&TestMock m, fn(int64) -> int64 stub, int64 arg) -> int64 | python:unittest.mock | present | _base/diag/testing/property.vtra | area testing
@@ -411,11 +411,11 @@ status_written = 101
 # area crypto
 @row: certificate_automation_protocol | stdlib/backend/service/server | bke_acme_jws | (&BkeAcme a, &[uint8] url, &[uint8] payload, bool use_jwk, &[uint8] out, &uint64 len) -> int64 | go:golang.org/x/crypto/acme.ALPNProto;go:golang.org/x/crypto/acme.Client.Accept;go:golang.org/x/crypto/acme/autocert.Manager.Cache;go:golang.org/x/crypto/acme.Directory.AuthzURL | partial | stdlib/backend/service/server/acme.vtra | account keys, signing, challenges; order flow not audited
 # area logging
-@row: classified_system_message |  |  |  | c:fmtmsg.h.MM_APPL | missing |  | area logging
+@row: classified_system_message | stdlib/devtools/console_output | console_classified | (&[uint8] label, uint64 severity, &[uint8] text, &[uint8] action, &[uint8] tag, &[uint8] out, &uint64 length) -> bool | c:fmtmsg.h.MM_APPL | built | stdlib/devtools/console_output/grouping.vtra | formats into caller memory; sending it to a console or the system log is the caller's; tests/vdk/stdlib/console_sampling_test.vtra passes
 # area graphics
 @row: clipboard_transfer |  |  |  | java:java.awt.Toolkit.getSystemClipboard | closed |  | needs a window system
 # area logging
-@row: console_grouping_and_tables |  |  |  | javascript:console.[Symbol.counts];javascript:node:console.[Symbol.counts];javascript:console.Console.prototype.count;javascript:node:console.Console.prototype.count | missing |  | area logging
+@row: console_grouping_and_tables |  |  |  | javascript:console.[Symbol.counts];javascript:node:console.[Symbol.counts];javascript:console.Console.prototype.count;javascript:node:console.Console.prototype.count | built | stdlib/devtools/console_output/grouping.vtra | group indentation and named counters; tables are terminal_render_table_render of devtools/terminal_ui (not tested here); tests/vdk/stdlib/console_sampling_test.vtra passes
 # area graphics
 @row: constructive_area_geometry | stdlib/graphics_flow/graphics | gfx_csg_union | (float64 a, float64 b) -> float64 | java:java.awt.geom.Area | partial | stdlib/graphics_flow/graphics/raster.vtra | distance field combination only; no polygon boolean operations
 # area net
@@ -512,10 +512,10 @@ status_written = 101
 @row: binary_document_codec | stdlib/file/external_store_formats | es_bson_read | (&[uint8] b, &uint64 total) -> int64 | python:bson | partial | stdlib/file/external_store_formats/models.vtra | handed by the system owner; reading only
 @row: row_record_codec | stdlib/file/external_store_formats | es_avro_write | (int64 v, &[uint8] out) -> uint64 | java:org.apache.avro | partial | stdlib/file/external_store_formats/models.vtra | handed by the system owner; subset
 @row: offset_table_buffer_codec | stdlib/file/external_store_formats | es_flatbuffers_verify | (&[uint8] b, &[uint8] ident) -> int64 | cpp:flatbuffers | partial | stdlib/file/external_store_formats/models.vtra | handed by the system owner; verification only
-@row: property_list_codec |  |  |  | python:plistlib | missing |  | handed by the system owner
+@row: property_list_codec | stdlib/file/property_list | plist_check | (&XDoc d, &uint64 value) -> int64 | python:plistlib | partial | stdlib/file/property_list/reader.vtra | reading the XML text form, tests/vdk/stdlib/xml_path_property_list_test.vtra passes; missing: writer, binary form, values of real, date and data (given as text)
 @row: json_schema_validation | stdlib/file/json_jsonl | json_schema_validate | (&SerDoc d, &SerDoc schema, &uint64 where) -> int64 | python:jsonschema | written | stdlib/file/json_jsonl/schema.vtra | never compiled; stated keyword set, others fail closed; no references or patterns
 @row: json_pointer_patch | stdlib/file/json_jsonl | json_patch_apply | (&SerDoc d, &SerDoc patch, &[SerNode] restore, &uint64 failed) -> int64 | python:jsonpatch | written | stdlib/file/json_jsonl/patch.vtra | never compiled
-@row: xml_tree_query | stdlib/file/xml_html | xml_find_all | (&XDoc d, uint64 root, fn(&XDoc, uint64) -> bool pred, &[uint64] out) -> uint64 | java:javax.xml.xpath | partial | stdlib/file/xml_html/walk.vtra | handed by the system owner; no path language
+@row: xml_tree_query | stdlib/file/xml_html | xml_path_select | (&XDoc d, &XPath p, uint64 root, &[uint64] out, &uint64 count) -> int64 | java:javax.xml.xpath | partial | stdlib/file/xml_html/path.vtra | a small path language (child, descendant, any name, one position or attribute predicate), tests/vdk/stdlib/xml_path_property_list_test.vtra passes; missing: functions, other axes, text and attribute results, unions
 @row: xml_transform |  |  |  | java:javax.xml.transform | missing |  | handed by the system owner; no stylesheet language engine
 @row: binary_struct_packing | stdlib/file/sqlite_hdf_five_binary | bf_struct_pack | (&[uint8] fmt, &[int64] vals, &[uint8] out) -> uint64 | python:struct;go:encoding/binary | present | stdlib/file/sqlite_hdf_five_binary/models.vtra | handed by the system owner; integer and size codes only
 @row: persistent_key_value_file | stdlib/file/sqlite_hdf_five_binary | bf_dbm_open | (&KvFile s, str path, &[uint8] image, bool create) -> int64 | python:shelve;python:dbm | written | stdlib/file/sqlite_hdf_five_binary/key_value_file.vtra | never compiled

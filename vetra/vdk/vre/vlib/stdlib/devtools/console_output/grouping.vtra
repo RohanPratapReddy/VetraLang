@@ -1,0 +1,172 @@
+$lang: 6;
+# grouping.vtra : indented groups and named counters for text written to a console, and the classified system message
+# ("label: severity: text", then "TO FIX: action tag"). Everything goes into caller memory. Text from outside cannot
+# drive the terminal: control octets other than tab and line feed are written as '?', and a classified message refuses
+# them. Tables are rendered by terminal_render_table_render of terminal_ui.
+#   console_init(&ConsoleState c), console_group_begin(&c) -> bool, console_group_end(&c) -> bool    at most 16 deep
+#   console_write(&c, &[uint8] text, &[uint8] out, &uint64 at) -> bool     appends every line of text at *at, indented
+#   console_count(&c, &[uint8] label, &uint64 value) -> bool               one more for the label (32 labels of 64 octets)
+#   console_count_reset(&c, &[uint8] label) -> bool                        false for a label never counted
+#   console_classified(&[uint8] label, uint64 severity, &[uint8] text, &[uint8] action, &[uint8] tag, &[uint8] out, &uint64 length) -> bool
+#         severity CONSOLE_HALT .. CONSOLE_INFORMATION, or CONSOLE_UNSTATED; empty parts are left out
+
+$const: uint64 CONSOLE_DEPTH <- 16;
+$const: uint64 CONSOLE_LABELS <- 32;
+$const: uint64 CONSOLE_LABEL_LENGTH <- 64;
+$const: uint64 CONSOLE_UNSTATED <- 0;
+$const: uint64 CONSOLE_HALT <- 1;
+$const: uint64 CONSOLE_ERROR <- 2;
+$const: uint64 CONSOLE_WARNING <- 3;
+$const: uint64 CONSOLE_INFORMATION <- 4;
+
+$pub $struct: ConsoleState {
+    uint64 depth;
+    uint64 used;
+    Arr[uint8:2048] labels;
+    Arr[uint64:32] lengths;
+    Arr[uint64:32] counts;
+}
+
+$pub $fn: console_init(c: &ConsoleState) {
+    c.depth <- 0;
+    c.used <- 0;
+    $ret;
+}
+
+$pub $fn: console_group_begin(c: &ConsoleState) -> bool {
+    $if (c.depth >= CONSOLE_DEPTH) { $ret false; }
+    c.depth += 1;
+    $ret true;
+}
+
+$pub $fn: console_group_end(c: &ConsoleState) -> bool {
+    $if (c.depth == 0) { $ret false; }
+    c.depth -= 1;
+    $ret true;
+}
+
+$fn: _console_put(out: &[uint8], at: &uint64, c: uint8) -> bool {
+    $if (*at >= out.len()) { $ret false; }
+    out[*at] <- c;
+    *at <- *at + 1;
+    $ret true;
+}
+
+$fn: _console_text(out: &[uint8], at: &uint64, text: &[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) {
+        $if (!_console_put(out, at, text[i])) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# Is the octet at i the start of, or itself, a control character?
+$fn: _console_control(text: &[uint8], i: uint64) -> bool {
+    $var: uint8 c <- text[i];
+    $if ((c < 32 && c != 9 && c != 10) || c == 127) { $ret true; }
+    $ret c == 0xC2 && i + 1 < text.len() && text[i + 1] >= 0x80 && text[i + 1] < 0xA0;
+}
+
+# *at moves only when the whole text fits.
+$pub $fn: console_write(c: &ConsoleState, text: &[uint8], out: &[uint8], at: &uint64) -> bool {
+    $var: uint64 n <- *at;
+    $var: bool fresh <- true;
+    $var: uint64 i <- 0;
+    $while (i < text.len()) {
+        $if (fresh) {
+            $var: uint64 k <- 0;
+            $while (k < c.depth * 2) {
+                $if (!_console_put(out, &n, ' ')) { $ret false; }
+                k += 1;
+            }
+        }
+        $var: uint8 octet <- text[i];
+        $if (_console_control(text, i)) { octet <- '?'; }
+        $if (!_console_put(out, &n, octet)) { $ret false; }
+        fresh <- text[i] == 10;
+        i += 1;
+    }
+    $if (!fresh && !_console_put(out, &n, 10)) { $ret false; }
+    *at <- n;
+    $ret true;
+}
+
+# The slot of the label, or the number of labels in use.
+$fn: _console_find(c: &ConsoleState, label: &[uint8]) -> uint64 {
+    $var: uint64 s <- 0;
+    $while (s < c.used) {
+        $if (c.lengths[s] == label.len()) {
+            $var: uint64 i <- 0;
+            $while (i < label.len() && c.labels[s * CONSOLE_LABEL_LENGTH + i] == label[i]) { i += 1; }
+            $if (i == label.len()) { $ret s; }
+        }
+        s += 1;
+    }
+    $ret c.used;
+}
+
+$pub $fn: console_count(c: &ConsoleState, label: &[uint8], value: &uint64) -> bool {
+    *value <- 0;
+    $if (label.len() > CONSOLE_LABEL_LENGTH) { $ret false; }
+    $var: uint64 s <- _console_find(c, label);
+    $if (s == c.used) {
+        $if (s >= CONSOLE_LABELS) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < label.len()) { c.labels[s * CONSOLE_LABEL_LENGTH + i] <- label[i]; i += 1; }
+        c.lengths[s] <- label.len();
+        c.counts[s] <- 0;
+        c.used += 1;
+    }
+    c.counts[s] <- c.counts[s] + 1;
+    *value <- c.counts[s];
+    $ret true;
+}
+
+$pub $fn: console_count_reset(c: &ConsoleState, label: &[uint8]) -> bool {
+    $var: uint64 s <- _console_find(c, label);
+    $if (s == c.used) { $ret false; }
+    c.counts[s] <- 0;
+    $ret true;
+}
+
+# A field of a classified message is one line without control characters, tabs included.
+$fn: _console_field(text: &[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) {
+        $if (text[i] == 9 || text[i] == 10 || _console_control(text, i)) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn: _console_severity(severity: uint64) -> str {
+    $if (severity == CONSOLE_HALT) { $ret "HALT: "; }
+    $if (severity == CONSOLE_ERROR) { $ret "ERROR: "; }
+    $if (severity == CONSOLE_WARNING) { $ret "WARNING: "; }
+    $if (severity == CONSOLE_INFORMATION) { $ret "INFO: "; }
+    $ret "";
+}
+
+$pub $fn: console_classified(label: &[uint8], severity: uint64, text: &[uint8], action: &[uint8], tag: &[uint8], out: &[uint8], length: &uint64) -> bool {
+    *length <- 0;
+    $if (severity > CONSOLE_INFORMATION) { $ret false; }
+    $if (!_console_field(label) || !_console_field(text) || !_console_field(action) || !_console_field(tag)) { $ret false; }
+    $var: uint64 n <- 0;
+    $var: bool fits <- true;
+    $if (label.len() > 0) { fits <- _console_text(out, &n, label) && _console_text(out, &n, ": "); }
+    fits <- fits && _console_text(out, &n, _console_severity(severity)) && _console_text(out, &n, text) && _console_put(out, &n, 10);
+    $if (action.len() > 0 || tag.len() > 0) {
+        $if (action.len() > 0) { fits <- fits && _console_text(out, &n, "TO FIX: ") && _console_text(out, &n, action); }
+        $if (tag.len() > 0) {
+            $if (action.len() > 0) { fits <- fits && _console_text(out, &n, "  "); }
+            fits <- fits && _console_text(out, &n, tag);
+        }
+        fits <- fits && _console_put(out, &n, 10);
+    }
+    $if (!fits) { $ret false; }
+    *length <- n;
+    $ret true;
+}
+
+$export: $all;

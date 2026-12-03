@@ -56,7 +56,7 @@ $fn:"bfs_hole_find"(&BfsHoles h, uint64 slot) -> int64 {
 
 $fn:"bfs_hole_add"(&BfsHoles h, uint64 slot) -> int64 {
     $if (h.count >= 16 || bfs_hole_find(h, slot) >= 0) { $ret ERR_FULLSTACK_ROUTE_CONFLICT; }
-    h.slot[h.count] <- slot; h.state[h.count] <- 0; h.off[h.count] <- 0; h.len()[h.count] <- 0; h.order[h.count] <- 0;
+    h.slot[h.count] <- slot; h.state[h.count] <- 0; h.off[h.count] <- 0; h.len[h.count] <- 0; h.order[h.count] <- 0;
     h.count += 1;
     $ret 0;
 }
@@ -86,7 +86,7 @@ $fn:"bfs_suspense_resolve"(&BfsHoles h, uint64 slot, &[uint8] payload, uint64 el
     st <- bfs_rsc_flight_encode(slot, "J", payload, row, n);
     $if (st != 0) { $ret st; }
     $while (i < payload.len()) { h.store[h.used + i] <- payload[i]; i += 1; }
-    h.off[k as uint64] <- h.used; h.len()[k as uint64] <- payload.len(); h.used += payload.len();
+    h.off[k as uint64] <- h.used; h.len[k as uint64] <- payload.len(); h.used += payload.len();
     h.seq += 1; h.order[k as uint64] <- h.seq; h.state[k as uint64] <- 1;
     $ret 0;
 }
@@ -111,7 +111,7 @@ $fn:"bfs_ssr_stream"(&[uint8] shell, &BfsHoles h, &[uint8] out, &uint64 n) -> in
         $if (pick != 99) {
             s <- 0;
             ok <- bfs_put(sc[0:3072], &s, "<template id=\"S:") && bfs_put_hex(sc[0:3072], &s, h.slot[pick]) && bfs_put(sc[0:3072], &s, "\">")
-                && bfs_put_html(sc[0:3072], &s, h.store[h.off[pick]:h.off[pick] + h.len()[pick]]) && bfs_put(sc[0:3072], &s, "</template><script>$RC(\"B:") && bfs_put_hex(sc[0:3072], &s, h.slot[pick])
+                && bfs_put_html(sc[0:3072], &s, h.store[h.off[pick]:h.off[pick] + h.len[pick]]) && bfs_put(sc[0:3072], &s, "</template><script>$RC(\"B:") && bfs_put_hex(sc[0:3072], &s, h.slot[pick])
                 && bfs_put(sc[0:3072], &s, "\",\"S:") && bfs_put_hex(sc[0:3072], &s, h.slot[pick]) && bfs_put(sc[0:3072], &s, "\")</script>");
             ok <- ok && bfs_chunk(sc[0:s], out, &o);
         }
