@@ -4305,6 +4305,8 @@ Test `r_dataframe_column_schema_lookup`: `df[["price"]]` on a data.frame whose F
 
 Base version: a blocks-and-procs subset of Ruby 3.3. Methods and blocks with statically known receivers, Integer/Float arithmetic with Ruby's floor semantics, Arrays, Hashes and Strings of known element types and the Enumerable core lower to L1/L2 VBF. Open classes, `method_missing`, runtime-name sends and `eval` are REFUSED; residual code is L3 sealed_payload run by the pinned Ruby VM through `pay.run` (section 21, section 23). The provider is `ruby`, which is not installed on the dev host. The id `ruby` is PENDING CONVENTION R15-POLY-01. Ruby carries no static types: types come from the Vetra-side signature (`$in`/`$out`, FTYP) and from local inference, so an export without them is refused.
 
+End-to-end lowering of Ruby to VBF and DCVBF (design, add-only; the base subset below stays normative): [`../platform/vdk/translational/ruby-lowering/0-index.md`](../platform/vdk/translational/ruby-lowering/0-index.md).
+
 ### 26.14.1 Base subset
 
 | Construct | Level | Note |

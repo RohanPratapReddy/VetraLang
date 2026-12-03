@@ -103,7 +103,7 @@ payload    = (sub-domain << 16) | VBF opcode        (0x000 .. 0x1F4)
 record ids = (sub-domain << 16) | 0x2000 .. 0x20FF  (DCVBF row records, Section 11.7)
 ```
 
-Collision check (2026-12-03): the registry (`words.vcf`), the `.vcf` table and the spreadsheet use `0x20` sub-domains `0x0000` to `0x0003` only; the sibling sets propose `0x0104` (Java) and `0x0C00` (Python). Nothing is allocated. The mirror is a property of VBF, not of a language: the recommendation is one shared sub-domain for all translators, obtained by renumbering the sets (question JSQ-10).
+Collision check (2026-12-03): the registry (`words.vcf`), the `.vcf` table and the spreadsheet use `0x20` sub-domains `0x0000` to `0x0003` only; the sibling sets propose `0x0101` and `0x0102` (C, C++), `0x0104` (Java) and `0x010C` (Python), all of the form `0x0100 + lang_id`. Nothing is allocated. The mirror is a property of VBF, not of a language: the recommendation is one shared sub-domain for all translators, obtained by renumbering the sets (question JSQ-10).
 
 ## Type fields (existing dtype payloads)
 
