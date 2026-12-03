@@ -1,0 +1,81 @@
+$lang: 6;
+# container.vtra : container adapters of concurrency (docs/conventions/unified-value-container-format.md section 15): task message and future result records of the coordination and future parts
+# Each record is one sequential struct: schema name text, version uint 1, then the fields in the order of the parameters. Statuses are ERR_VALUE_CONTAINER_*.
+# The scratch `body` buffer is the caller's; seal and encrypt the result with the envelope of std/crypto (seal_value, encrypt_value) before it leaves the process.
+$import: ../../encoding/value_container/base/errors;
+$import: ../../encoding/value_container/base/format/limits;
+$import: ../../encoding/value_container/base/records/record;
+
+$fn:"concurrency_container_schema_put"(&ValueLimits lim, &RecordWriter w, &[uint8] body, &[uint8] name) {
+    value_container_record_put_text(lim, w, body, name);
+    value_container_record_put_uint(lim, w, body, 1);
+    $ret;
+}
+
+$fn:"concurrency_container_schema_check"(&ValueLimits lim, &[uint8] buf, &RecordReader rd, &[uint8] name) -> int64 {
+    $var: Arr[uint8:48] got;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 s <- value_container_record_next_text(lim, buf, rd, got[0:48], &len);
+    $if (s != 0) { $ret s; }
+    $if (len != name.len) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $while (i < len) {
+        $if (got[i] != name[i]) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+        i += 1;
+    }
+    s <- value_container_record_next_uint(lim, buf, rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    $ret VALUE_CONTAINER_OK;
+}
+
+$fn:"concurrency_container_task_message_encode"(&ValueLimits lim, uint64 task, uint64 kind, &[uint8] payload, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    concurrency_container_schema_put(lim, &w, body, "task_message");
+    value_container_record_put_uint(lim, &w, body, task);
+    value_container_record_put_uint(lim, &w, body, kind);
+    value_container_record_put_bytes(lim, &w, body, payload);
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"concurrency_container_task_message_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 task, &uint64 kind, &[uint8] payload, &uint64 payload_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- concurrency_container_schema_check(lim, buf, &rd, "task_message");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, task);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, kind);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, payload, payload_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"concurrency_container_future_result_encode"(&ValueLimits lim, uint64 task, int64 status, &[uint8] value, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    concurrency_container_schema_put(lim, &w, body, "future_result");
+    value_container_record_put_uint(lim, &w, body, task);
+    value_container_record_put_int(lim, &w, body, status);
+    value_container_record_put_bytes(lim, &w, body, value);
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"concurrency_container_future_result_decode"(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 task, &int64 status, &[uint8] value, &uint64 value_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: int64 s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- concurrency_container_schema_check(lim, buf, &rd, "future_result");
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_uint(lim, buf, &rd, task);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_int(lim, buf, &rd, status);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, value, value_len);
+    $if (s != 0) { $ret s; }
+    $ret value_container_record_close(&rd);
+}

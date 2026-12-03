@@ -1,0 +1,78 @@
+$lang: 6;
+# context.vtra : Python contextvars over int64 variable ids and int64 values in a caller buffer (doc 2.2). A ContextVar is its id (name and default
+# live with the caller); the "current context" is the Context passed explicitly.
+# Statuses: 0 ok, 1 = ERR_CTXVAR_FULL, 2 = ERR_CTXVAR_LOOKUP (LookupError: no value and no default), 3 = ERR_CTXVAR_TOKEN_USED (RuntimeError),
+# 4 = ERR_CTXVAR_TOKEN_FOREIGN (ValueError: token from another context).
+$const: int64 CTXVAR_OK <- 0;
+$const: int64 CTXVAR_ERR_FULL <- 1;
+$const: int64 CTXVAR_ERR_LOOKUP <- 2;
+$const: int64 CTXVAR_ERR_TOKEN_USED <- 3;
+$const: int64 CTXVAR_ERR_TOKEN_FOREIGN <- 4;
+$struct:Context {
+    &[int64] ids;
+    &[int64] vals;
+    uint64 n;
+    uint64 serial;
+}
+$struct:Token {
+    int64 var;
+    int64 old_value;
+    bool old_missing;
+    bool used;
+    uint64 serial;
+}
+$static: uint64 ctx_next_serial <- 1;
+$fn:"ctx_init"(&Context c, &[int64] ids, &[int64] vals) -> int64 {
+    $if (vals.len < ids.len) { $ret CTXVAR_ERR_FULL; }
+    c.ids <- ids; c.vals <- vals; c.n <- 0; c.serial <- ctx_next_serial; ctx_next_serial += 1;
+    $ret CTXVAR_OK;
+}
+$fn:"ctx_len"(&Context c) -> uint64 { $ret c.n; }
+$fn:"ctx_find"(&Context c, int64 var) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < c.n) { $if (c.ids[i] == var) { $ret i; } i += 1; }
+    $ret c.n;
+}
+$fn:"ctx_contains"(&Context c, int64 var) -> bool { $ret ctx_find(c, var) < c.n; }
+$fn:"ctx_key_at"(&Context c, uint64 i) -> int64 { $if (i >= c.n) { $ret 0; } $ret c.ids[i]; }
+$fn:"ctx_value_at"(&Context c, uint64 i) -> int64 { $if (i >= c.n) { $ret 0; } $ret c.vals[i]; }
+# ContextVar.get(default): has_default false mirrors a call without default and without ContextVar default
+$fn:"ctx_get"(&Context c, int64 var, bool has_default, int64 default, &int64 out) -> int64 {
+    $var: uint64 i <- ctx_find(c, var);
+    $if (i < c.n) { *out <- c.vals[i]; $ret CTXVAR_OK; }
+    $if (has_default) { *out <- default; $ret CTXVAR_OK; }
+    $ret CTXVAR_ERR_LOOKUP;
+}
+# ContextVar.set(value) -> Token
+$fn:"ctx_set"(&Context c, int64 var, int64 value, &Token tok) -> int64 {
+    $var: uint64 i <- ctx_find(c, var);
+    tok.var <- var; tok.serial <- c.serial; tok.used <- false;
+    $if (i < c.n) { tok.old_value <- c.vals[i]; tok.old_missing <- false; c.vals[i] <- value; $ret CTXVAR_OK; }
+    $if (c.n >= c.ids.len) { $ret CTXVAR_ERR_FULL; }
+    tok.old_value <- 0; tok.old_missing <- true;
+    c.ids[c.n] <- var; c.vals[c.n] <- value; c.n += 1;
+    $ret CTXVAR_OK;
+}
+# ContextVar.reset(token): restores the old value or removes the variable (Token.MISSING)
+$fn:"ctx_reset"(&Context c, &Token tok) -> int64 {
+    $var: uint64 i <- 0;
+    $if (tok.used) { $ret CTXVAR_ERR_TOKEN_USED; }
+    $if (tok.serial != c.serial) { $ret CTXVAR_ERR_TOKEN_FOREIGN; }
+    i <- ctx_find(c, tok.var);
+    tok.used <- true;
+    $if (i >= c.n) { $ret CTXVAR_OK; }
+    $if (!tok.old_missing) { c.vals[i] <- tok.old_value; $ret CTXVAR_OK; }
+    $while (i + 1 < c.n) { c.ids[i] <- c.ids[i + 1]; c.vals[i] <- c.vals[i + 1]; i += 1; }
+    c.n -= 1;
+    $ret CTXVAR_OK;
+}
+$fn:"ctx_token_old_value"(&Token tok) -> int64 { $ret tok.old_value; }
+$fn:"ctx_token_was_missing"(&Token tok) -> bool { $ret tok.old_missing; }
+# copy_context() / Context.copy(): an independent snapshot with a new identity
+$fn:"ctx_copy"(&Context src, &Context dst) -> int64 {
+    $var: uint64 i <- 0;
+    $if (dst.ids.len < src.n) { $ret CTXVAR_ERR_FULL; }
+    $while (i < src.n) { dst.ids[i] <- src.ids[i]; dst.vals[i] <- src.vals[i]; i += 1; }
+    dst.n <- src.n; dst.serial <- ctx_next_serial; ctx_next_serial += 1;
+    $ret CTXVAR_OK;
+}
