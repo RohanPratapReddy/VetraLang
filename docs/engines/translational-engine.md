@@ -3940,6 +3940,8 @@ $fn:"call_add"() -> int32 {
 
 Base version: a CPython 3.12+ subset. Typed functions, locals with inferable types, numeric loops, lists/dicts/sets/tuples of known element types, comprehensions, generators as state machines and dunders per section 4.3 lower to L1/L2 VBF. Dynamic constructs are REFUSED or kept as an L3 sealed_payload that CPython runs by index (section 21, section 23). `python` is an existing registry language; this section narrows what the base accepts, the descriptor forms of sections 3.1 and 3.4 stay valid.
 
+End-to-end lowering of Python to VBF and DCVBF in the 64-bit word format (design, add-only; the base subset below stays normative, and the points where the design refines it are listed there): [`../platform/vdk/translational/python-lowering/0-index.md`](../platform/vdk/translational/python-lowering/0-index.md).
+
 ### 26.12.1 Base subset
 
 | Construct | Level | Note |

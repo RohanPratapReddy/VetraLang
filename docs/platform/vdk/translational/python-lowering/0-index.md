@@ -98,6 +98,17 @@ The owner asked for no questions to be put during writing; each choice below is 
 | D-PY-14 | the identity of a `0x20`-`0x24` word is classifier plus payload; its header describes one use |
 | D-PY-15 | a library symbol is usable natively only with a behaviour test against CPython |
 
-## 6. Cross-links
+## 6. Points where this design refines or differs from TE Section 26.12
+
+| TE | TE says | This set | Where |
+| :--- | :--- | :--- | :--- |
+| 26.12.2 | provider `python3` on a pinned path; minimum 3.12.0 | looked up in the workspace `.venv`; surface 3.15, minimum unchanged | doc 1 |
+| 26.12.3 | a non-constant default is refused | supported, evaluated once at definition | doc 2 |
+| 26.12.4 | runtime import names without numbers | proposed `rt_id` numbering and further names | doc 13 |
+| 26.12.9 | a host test prints `2**70` from the subset | needs a wide type or traps | doc 16 |
+
+Where TE and this set differ and the owner has not decided, TE stays normative.
+
+## 7. Cross-links
 
 [`../../../vbf/3-container-header-and-section-table.md`](../../../vbf/3-container-header-and-section-table.md) Section 10 · TE Sections 1.3 to 1.5, 3, 4.3, 5, 6, 7, 13, 21 to 25, 26.12, 28 · [`../../../vbf/6-operation-set.md`](../../../vbf/6-operation-set.md) · [`../../../vbf/32-polyglot-sections-and-foreign-lowering.md`](../../../vbf/32-polyglot-sections-and-foreign-lowering.md) · [`../../../vbf/33-polyglot-worked-example.md`](../../../vbf/33-polyglot-worked-example.md) · [`../../../dcvbf/24-foreign-recovery-records.md`](../../../dcvbf/24-foreign-recovery-records.md) · [`../../../../engines/memory-safety.md`](../../../../engines/memory-safety.md) · [`../../../../engines/tensor-engine.md`](../../../../engines/tensor-engine.md) · [`../../../../conventions/imports-and-exports.md`](../../../../conventions/imports-and-exports.md) Section 3
