@@ -9,21 +9,21 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | mvc | minimal systems compiler and executor | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` |
-| command | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` except `build_compl.sh` |
 | system | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
+| translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 2 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 3 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 4 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 5 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 6 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
-| 7 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 8 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 9 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 1 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 2 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 3 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 5 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
+| 6 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 7 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 8 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 9 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -81,7 +81,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - `ucf_frame_wrap` and `ucf_frame_unwrap` refuse: the frame reader they imported does not exist.
 - Unwritten: proc sandbox section 4; the `docs/non-std/sys` observability and security, distributed storage, streaming and cluster libraries; unmatched names; partial rows. `sys/ipc` and `sys/process_sandbox` have no runtime test; ticket logic unreviewed.
 
-### X: translation (`translational-lowering.md`)
+### X: translation (running; `translational-lowering.md`)
 - Not started: Go, JavaScript, TypeScript, Python, Ruby (the last four also need a runtime model; `ruby` and `tsc` absent on this host), VBF back to source.
 - C++, Java, Rust (textual MIR of rustc 1.98.1 only) are small subsets; C and LLVM IR still partial; source maps, rest of the C diagnostics, word form decoder.
 - Compiler: pool blob writer fault, foreign records, external imports, word form writer, recovery records for binary inputs.
@@ -118,11 +118,12 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - `--org-anchor`, `--may-certify`, `--chain` are not flags in `docs/cli`.
 - Compiler: a child authority's `name_permit` is not compared with its issuer's in `vc_narrowing` (security, reading only).
 
-### C: `vetra` command line (running) (`docs/cli`, owner 2026-12-03)
+### C: `vetra` command line (resume list in `command-line.md`) (`docs/cli`, owner 2026-12-03)
 - Build the whole documented command matrix of `vetra` on the front end in `vcmd/front` (today: `compile`, `seal verify`, `seal inspect`, `keys fingerprint`; every other command refuses).
 - Dispatch to the real tools instead of writing second copies: `compl`, `vfmt`, `vlint`, `vetradoc`, `vtest`, `var`, `vpackage`, `vmake`, `vdigest`, translation, the runtime launcher.
 - `vetra make` and the build system; configuration, flags, exit codes and diagnostics as documented; tests for every command.
 - Debug, execute and checkpoint commands wait on the virtual machine (held item A); signing, decryption and key commands wait on sealing. Each refuses until its backend is real.
+- Dispatcher built (6fa10a9ea): 329 runner checks reported. Open: stand-alone `vpackage` still reads `VETRA_VERIFIER` (VF-14); installation not relocatable; `seal-and-cli.md` outdated statement; policy floor file, manifest profiles, workspaces; no build sandbox.
 
 ### P: vulnerability prevention (`vulnerability-fixes.md`, findings VF-01 to VF-18)
 - Each owning item takes its findings on its next pass; compiler findings VF-02 to VF-06 (borrow checking, memory safety) and VF-08 were sent to the running compiler agent first.
