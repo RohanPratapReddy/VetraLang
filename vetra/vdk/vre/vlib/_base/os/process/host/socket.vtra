@@ -124,27 +124,31 @@ $fn:"host_uds_pair"(uint64 kind, &[int64] fds) -> int64 {
     fds[0] <- proc_host_get_u32(raw[0:8], 0) as int64; fds[1] <- proc_host_get_u32(raw[0:8], 4) as int64;
     $ret 0;
 }
-# sendmsg of payload with passed_fd (< 0: none) as one SCM_RIGHTS descriptor: the byte count
-$fn:"unix_domain_socket_send_with_fd"(int64 sock, &[uint8] payload, int64 passed_fd) -> int64 {
+# sendmsg of payload with up to 16 descriptors in one SCM_RIGHTS message; flags are added to MSG_NOSIGNAL. The byte count, or the negated errno of the kernel.
+$fn:"unix_domain_socket_send_with_fds"(int64 sock, &[uint8] payload, &[int64] fds, uint64 count, uint64 flags) -> int64 {
     $var: Arr[uint8:64] hdr;
     $var: Arr[uint8:16] iov;
-    $var: Arr[uint8:32] ctl;
+    $var: Arr[uint8:96] ctl;
     $var: uint64 i <- 0;
     $var: int64 r <- 0;
+    $if (count > 16 || count > fds.len) { $ret 0 - 22; }
     $while (i < 64) { hdr[i] <- 0; i += 1; }
-    $while (i < 96) { ctl[i - 64] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 96) { ctl[i] <- 0; i += 1; }
     proc_host_put_u64(iov[0:16], 0, payload.ptr as uint64); proc_host_put_u64(iov[0:16], 8, payload.len);
     proc_host_put_u64(hdr[0:64], 16, &iov[0] as uint64); proc_host_put_u64(hdr[0:64], 24, 1);
-    $if (passed_fd >= 0) {
-        proc_host_put_u64(ctl[0:32], 0, 20); proc_host_put_u32(ctl[0:32], 8, 1); proc_host_put_u32(ctl[0:32], 12, 1); proc_host_put_u32(ctl[0:32], 16, passed_fd as uint64);
-        proc_host_put_u64(hdr[0:64], 32, &ctl[0] as uint64); proc_host_put_u64(hdr[0:64], 40, 24);
+    $if (count > 0) {
+        proc_host_put_u64(ctl[0:96], 0, 16 + count * 4); proc_host_put_u32(ctl[0:96], 8, 1); proc_host_put_u32(ctl[0:96], 12, 1);
+        i <- 0;
+        $while (i < count) { proc_host_put_u32(ctl[0:96], 16 + i * 4, fds[i] as uint64); i += 1; }
+        proc_host_put_u64(hdr[0:64], 32, &ctl[0] as uint64); proc_host_put_u64(hdr[0:64], 40, (16 + count * 4 + 7) & 0xFFFFFFFFFFFFFFF8);
     }
-    $loop { r <- $sys_call(PROC_NR_SENDMSG, sock, &hdr[0], PROC_MSG_NOSIGNAL); $if (r == 0 - 4) { $continue; } $break; }
-    $if (r == 0 - 9 || r == 0 - 88) { $ret 0 - ERR_PROC_FD_PASS_FAILED; }
-    $ret proc_host_status(r);
+    $loop { r <- $sys_call(PROC_NR_SENDMSG, sock, &hdr[0], PROC_MSG_NOSIGNAL | flags); $if (r == 0 - 4) { $continue; } $break; }
+    $ret r;
 }
-# recvmsg into buf; the received descriptor (close-on-exec) in `fd`, -1 when none; a truncated control message is ERR_PROC_FD_PASS_FAILED. The byte count (0 at end of stream)
-$fn:"unix_domain_socket_recv_with_fd"(int64 sock, &[uint8] buf, &int64 fd) -> int64 {
+# recvmsg into buf with every received descriptor close-on-exec: the first fds.len of them (16 at most) are stored, any further one is closed and reported as truncation.
+# message_flags holds MSG_TRUNC (0x20) and MSG_CTRUNC (8). The byte count (0 at end of stream), or the negated errno of the kernel.
+$fn:"unix_domain_socket_recv_with_fds"(int64 sock, &[uint8] buf, &[int64] fds, &uint64 count, &uint64 message_flags, uint64 flags) -> int64 {
     $var: Arr[uint8:64] hdr;
     $var: Arr[uint8:16] iov;
     $var: Arr[uint8:256] ctl;
@@ -153,21 +157,60 @@ $fn:"unix_domain_socket_recv_with_fd"(int64 sock, &[uint8] buf, &int64 fd) -> in
     $var: uint64 clen <- 0;
     $var: uint64 at <- 0;
     $var: uint64 cl <- 0;
-    *fd <- -1;
+    $var: uint64 n <- 0;
+    $var: int64 got <- 0;
+    $var: bool dropped <- false;
+    *count <- 0;
+    *message_flags <- 0;
     $while (i < 64) { hdr[i] <- 0; i += 1; }
     proc_host_put_u64(iov[0:16], 0, buf.ptr as uint64); proc_host_put_u64(iov[0:16], 8, buf.len);
     proc_host_put_u64(hdr[0:64], 16, &iov[0] as uint64); proc_host_put_u64(hdr[0:64], 24, 1);
     proc_host_put_u64(hdr[0:64], 32, &ctl[0] as uint64); proc_host_put_u64(hdr[0:64], 40, 256);
-    $loop { r <- $sys_call(PROC_NR_RECVMSG, sock, &hdr[0], 0x40000000); $if (r == 0 - 4) { $continue; } $break; }
-    $if (r < 0) { $ret proc_host_status(r); }
+    $loop { r <- $sys_call(PROC_NR_RECVMSG, sock, &hdr[0], 0x40000000 | flags); $if (r == 0 - 4) { $continue; } $break; }
+    $if (r < 0) { $ret r; }
     clen <- proc_host_get_u64(hdr[0:64], 40);
-    $if ((proc_host_get_u32(hdr[0:64], 48) & 8) != 0) { $ret 0 - ERR_PROC_FD_PASS_FAILED; }
+    *message_flags <- proc_host_get_u32(hdr[0:64], 48);
     $while (at + 16 <= clen) {
         cl <- proc_host_get_u64(ctl[0:256], at);
-        $if (cl < 16) { $break; }
-        $if (proc_host_get_u32(ctl[0:256], at + 8) == 1 && proc_host_get_u32(ctl[0:256], at + 12) == 1 && cl >= 20) { *fd <- proc_host_get_u32(ctl[0:256], at + 16) as int64; }
+        $if (cl < 16 || cl > clen - at) { $break; }
+        $if (proc_host_get_u32(ctl[0:256], at + 8) == 1 && proc_host_get_u32(ctl[0:256], at + 12) == 1) {
+            i <- 0;
+            $while (16 + i * 4 + 4 <= cl) {
+                got <- proc_host_get_u32(ctl[0:256], at + 16 + i * 4) as int64;
+                $if (n < fds.len && n < 16) { fds[n] <- got; n += 1; } $else { os_sys_close(got); dropped <- true; }
+                i += 1;
+            }
+        }
         at += (cl + 7) & 0xFFFFFFFFFFFFFFF8;
     }
+    $if (dropped) { *message_flags <- *message_flags | 8; }
+    *count <- n;
+    $ret r;
+}
+# sendmsg of payload with passed_fd (< 0: none) as one SCM_RIGHTS descriptor: the byte count
+$fn:"unix_domain_socket_send_with_fd"(int64 sock, &[uint8] payload, int64 passed_fd) -> int64 {
+    $var: Arr[int64:1] one;
+    $var: uint64 n <- 0;
+    $var: int64 r <- 0;
+    $if (passed_fd >= 0) { one[0] <- passed_fd; n <- 1; }
+    r <- unix_domain_socket_send_with_fds(sock, payload, one[0:1], n, 0);
+    $if (r == 0 - 9 || r == 0 - 88) { $ret 0 - ERR_PROC_FD_PASS_FAILED; }
+    $ret proc_host_status(r);
+}
+# recvmsg into buf; the received descriptor (close-on-exec) in `fd`, -1 when none; more than one descriptor or a truncated control message is ERR_PROC_FD_PASS_FAILED
+# and nothing is kept. The byte count (0 at end of stream)
+$fn:"unix_domain_socket_recv_with_fd"(int64 sock, &[uint8] buf, &int64 fd) -> int64 {
+    $var: Arr[int64:1] one;
+    $var: uint64 n <- 0;
+    $var: uint64 mf <- 0;
+    $var: int64 r <- unix_domain_socket_recv_with_fds(sock, buf, one[0:1], &n, &mf, 0);
+    *fd <- -1;
+    $if (r < 0) { $ret proc_host_status(r); }
+    $if ((mf & 8) != 0) {
+        $if (n > 0) { os_sys_close(one[0]); }
+        $ret 0 - ERR_PROC_FD_PASS_FAILED;
+    }
+    $if (n > 0) { *fd <- one[0]; }
     $ret r;
 }
 # SO_PEERCRED of a connected socket

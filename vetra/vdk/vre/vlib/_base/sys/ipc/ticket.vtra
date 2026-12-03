@@ -1,0 +1,429 @@
+$lang: 6;
+# ticket.vtra : kernel peer credentials and signed capability tickets (sections 3 and 3.1).
+# The signed bytes are "VETRA-IPC-TICKET-v1", u32 key id, then the claims: ticket id, granted instance (u16 lengths), u16 operation count, the operations (u16 lengths),
+# u64 not before, u64 expiry, u64 nonce, u32 uses. A ticket on the wire is: u32 key id, the claims in the same form, the 64 byte Ed25519 signature.
+# TicketValidator_verify_for_peer applies, in order: signature, validity window (with clock skew), revocation, binding to the authenticated peer ("uid:<n>" or the
+# instance name the caller registered for that peer), operation (exact, or a prefix ending in "*"), replay count. A full replay table or revocation set fails closed.
+$import: ./errors;
+$import: ./wire;
+$import: ../../os/process/host/base;
+$import: ../../os/process/host/socket;
+$import: ../../os/services;
+$import: ../../sync/primitives/base/mutex;
+$import: ../../../stdlib/crypto/primitives/curve/edwards;
+
+$const: str IPC_TICKET_DOMAIN <- "VETRA-IPC-TICKET-v1";
+$const: uint64 IPC_TICKET_MAX_BYTES <- 4096;
+$const: uint64 IPC_TICKET_KEYS <- 8;
+$const: uint64 IPC_REVOKED_SLOTS <- 256;
+$const: uint64 IPC_REPLAY_SLOTS <- 4096;
+$const: uint64 IPC_ID_MAX <- 64;
+
+$struct:PeerCredentials {
+    uint32 pid;
+    uint32 uid;
+    uint32 gid;
+}
+
+$struct:PeerIdentity {
+    PeerCredentials creds;
+    int64 pidfd;
+    Arr[uint8:256] security_label;
+    uint64 security_label_len;
+    Arr[uint32:64] supplementary_gids;
+    uint64 supplementary_count;
+}
+
+$struct:TicketClaims {
+    &[uint8] ticket_id;
+    &[uint8] granted_to_instance;
+    &[uint8] permitted_operations;
+    uint64 operation_count;
+    uint64 not_before_timestamp;
+    uint64 expires_at_timestamp;
+    uint64 nonce;
+    uint32 key_id;
+    uint32 uses_remaining;
+}
+
+$struct:CapabilityTicket {
+    TicketClaims claims;
+    Arr[uint8:64] cryptographic_signature;
+}
+
+$struct:TicketIssuer {
+    Arr[uint8:64] secret;
+    Arr[uint8:32] public_bytes;
+    uint32 key_id;
+}
+
+$struct:TicketKey { uint32 key_id; uint32 used; Arr[uint8:32] public_bytes; }
+$struct:TicketRevocation { uint64 until; uint64 len; Arr[uint8:64] id; }
+$struct:TicketReplay { uint64 expires; uint64 nonce; uint32 key_id; uint32 uses; }
+
+# declare it $static: (about 150 KiB)
+$struct:TicketValidator {
+    Mutex lock;
+    uint64 clock_skew_secs;
+    Arr[TicketKey:8] keys;
+    Arr[TicketRevocation:256] revoked;
+    Arr[TicketReplay:4096] replay;
+}
+
+# ---- peer credentials ---------------------------------------------------------------------------------------------------------------------
+
+$fn:"PeerCredentialValidator_get_peer_credentials"(int64 socket_fd, &PeerCredentials out) -> int64 {
+    $var: uint64 pid <- 0;
+    $var: uint64 uid <- 0;
+    $var: uint64 gid <- 0;
+    $if (unix_domain_socket_peer_credentials(socket_fd, &pid, &uid, &gid) < 0) { $ret IPC_E_PEER_CRED_DENIED; }
+    out.pid <- pid as uint32;
+    out.uid <- uid as uint32;
+    out.gid <- gid as uint32;
+    $ret 0;
+}
+
+# the "Groups:" line of /proc/<pid>/status
+$fn:"ipc_read_groups"(uint64 pid, &PeerIdentity peer) {
+    $var: Arr[uint8:64] path;
+    $var: Arr[uint8:8192] text;
+    $var: str head <- "/proc/";
+    $var: str tail <- "/status";
+    $var: str key <- "Groups:";
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 v <- 0;
+    $var: int64 got <- 0;
+    n <- ipc_copy(path[0:64], 0, head);
+    n <- proc_host_put_dec(path[0:64], n, pid);
+    n <- ipc_copy(path[0:64], n, tail);
+    got <- proc_host_read_file(path[0:n], text[0:8192]);
+    $if (got <= 0) { $ret; }
+    $while (i + key.len < got as uint64) {
+        $if ((i == 0 || text[i - 1] == 10) && ipc_bytes_equal(text[i:i + key.len], key)) { $break; }
+        i += 1;
+    }
+    $if (i + key.len >= got as uint64) { $ret; }
+    i += key.len;
+    $while (i < got as uint64 && text[i] != 10 && k < 64) {
+        $if (text[i] >= 48 && text[i] <= 57) {
+            v <- proc_host_get_dec(text[0:got as uint64], i, &end);
+            peer.supplementary_gids[k] <- v as uint32;
+            k += 1;
+            i <- end;
+        } $else { i += 1; }
+    }
+    peer.supplementary_count <- k;
+    $ret;
+}
+
+# credentials plus, when the kernel offers them, a process descriptor (SO_PEERPIDFD) and the security label (SO_PEERSEC). The descriptor belongs to the caller.
+$fn:"PeerCredentialValidator_get_peer_identity"(int64 socket_fd, &PeerIdentity out) -> int64 {
+    $var: Arr[uint8:4] word;
+    $var: Arr[uint8:4] len;
+    $var: int64 r <- PeerCredentialValidator_get_peer_credentials(socket_fd, &out.creds);
+    $var: uint64 n <- 0;
+    out.pidfd <- 0 - 1;
+    out.security_label_len <- 0;
+    out.supplementary_count <- 0;
+    $if (r < 0) { $ret r; }
+    ipc_put_u32(len[0:4], 0, 4);
+    r <- $sys_call(55, socket_fd, 1, 77, &word[0], &len[0]);
+    $if (r == 0) { out.pidfd <- ipc_get_u32(word[0:4], 0) as int64; }
+    ipc_put_u32(len[0:4], 0, 256);
+    r <- $sys_call(55, socket_fd, 1, 31, &out.security_label[0], &len[0]);
+    $if (r == 0) {
+        n <- ipc_get_u32(len[0:4], 0);
+        $if (n > 256) { n <- 256; }
+        $while (n > 0 && out.security_label[n - 1] == 0) { n -= 1; }
+        out.security_label_len <- n;
+    }
+    ipc_read_groups(out.creds.pid as uint64, out);
+    $ret 0;
+}
+
+# ---- canonical claims ---------------------------------------------------------------------------------------------------------------------
+
+# key id and claims; the length written
+$fn:"ipc_claims_encode"(&TicketClaims claims, &[uint8] out) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 need <- 38 + claims.ticket_id.len + claims.granted_to_instance.len + claims.permitted_operations.len;
+    $var: uint64 q <- 0;
+    $var: uint64 i <- 0;
+    $if (claims.ticket_id.len == 0 || claims.ticket_id.len > IPC_ID_MAX || claims.granted_to_instance.len > 255 || claims.operation_count > 256 || need > out.len) { $ret IPC_E_INVALID_CONFIG; }
+    $while (i < claims.operation_count) {
+        $if (q + 2 > claims.permitted_operations.len) { $ret IPC_E_INVALID_CONFIG; }
+        q <- q + 2 + ipc_get_u16(claims.permitted_operations, q);
+        i += 1;
+    }
+    $if (q != claims.permitted_operations.len) { $ret IPC_E_INVALID_CONFIG; }
+    ipc_put_u32(out, 0, claims.key_id as uint64);
+    ipc_put_u16(out, 4, claims.ticket_id.len);
+    p <- ipc_copy(out, 6, claims.ticket_id);
+    ipc_put_u16(out, p, claims.granted_to_instance.len);
+    p <- ipc_copy(out, p + 2, claims.granted_to_instance);
+    ipc_put_u16(out, p, claims.operation_count);
+    p <- ipc_copy(out, p + 2, claims.permitted_operations);
+    ipc_put_u64(out, p, claims.not_before_timestamp);
+    ipc_put_u64(out, p + 8, claims.expires_at_timestamp);
+    ipc_put_u64(out, p + 16, claims.nonce);
+    ipc_put_u32(out, p + 24, claims.uses_remaining as uint64);
+    $ret (p + 28) as int64;
+}
+
+# the length consumed; the claim fields are views into in
+$fn:"ipc_claims_decode"(&[uint8] in, &TicketClaims claims) -> int64 {
+    $var: uint64 p <- 6;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 from <- 0;
+    $if (in.len < 6) { $ret IPC_E_INVALID_CONFIG; }
+    claims.key_id <- ipc_get_u32(in, 0) as uint32;
+    n <- ipc_get_u16(in, 4);
+    $if (n == 0 || n > IPC_ID_MAX || p + n + 2 > in.len) { $ret IPC_E_INVALID_CONFIG; }
+    claims.ticket_id <- in[p:p + n];
+    p += n;
+    n <- ipc_get_u16(in, p);
+    p += 2;
+    $if (n > 255 || p + n + 2 > in.len) { $ret IPC_E_INVALID_CONFIG; }
+    claims.granted_to_instance <- in[p:p + n];
+    p += n;
+    claims.operation_count <- ipc_get_u16(in, p);
+    p += 2;
+    $if (claims.operation_count > 256) { $ret IPC_E_INVALID_CONFIG; }
+    from <- p;
+    $while (i < claims.operation_count) {
+        $if (p + 2 > in.len) { $ret IPC_E_INVALID_CONFIG; }
+        n <- ipc_get_u16(in, p);
+        $if (n > in.len - p - 2) { $ret IPC_E_INVALID_CONFIG; }
+        p <- p + 2 + n;
+        i += 1;
+    }
+    claims.permitted_operations <- in[from:p];
+    $if (p + 28 > in.len) { $ret IPC_E_INVALID_CONFIG; }
+    claims.not_before_timestamp <- ipc_get_u64(in, p);
+    claims.expires_at_timestamp <- ipc_get_u64(in, p + 8);
+    claims.nonce <- ipc_get_u64(in, p + 16);
+    claims.uses_remaining <- ipc_get_u32(in, p + 24) as uint32;
+    $ret (p + 28) as int64;
+}
+
+# domain separated message; the length
+$fn:"ipc_ticket_message"(&TicketClaims claims, &[uint8] out) -> int64 {
+    $var: uint64 p <- ipc_copy(out, 0, IPC_TICKET_DOMAIN);
+    $var: int64 n <- ipc_claims_encode(claims, out[p:out.len]);
+    $if (n < 0) { $ret n; }
+    $ret p as int64 + n;
+}
+
+$fn:"ipc_ticket_encode"(&CapabilityTicket ticket, &[uint8] out) -> int64 {
+    $var: int64 n <- ipc_claims_encode(&ticket.claims, out);
+    $var: uint64 i <- 0;
+    $if (n < 0) { $ret n; }
+    $if (n as uint64 + 64 > out.len) { $ret IPC_E_FRAME_TOO_LARGE; }
+    $while (i < 64) { out[n as uint64 + i] <- ticket.cryptographic_signature[i]; i += 1; }
+    $ret n + 64;
+}
+
+$fn:"ipc_ticket_decode"(&[uint8] in, &CapabilityTicket ticket) -> int64 {
+    $var: int64 n <- ipc_claims_decode(in, &ticket.claims);
+    $var: uint64 i <- 0;
+    $if (n < 0) { $ret n; }
+    $if (n as uint64 + 64 > in.len) { $ret IPC_E_TICKET_SIGNATURE_INVALID; }
+    $while (i < 64) { ticket.cryptographic_signature[i] <- in[n as uint64 + i]; i += 1; }
+    $ret n + 64;
+}
+
+# ---- issuer -------------------------------------------------------------------------------------------------------------------------------
+
+$fn:"TicketIssuer_new"(&[uint8] ed25519_seed, uint32 key_id, &TicketIssuer issuer) -> int64 {
+    issuer.key_id <- key_id;
+    $if (ed25519_keypair(ed25519_seed, issuer.secret[0:64], issuer.public_bytes[0:32]) != 0) { $ret IPC_E_INVALID_CONFIG; }
+    $ret 0;
+}
+
+# signs the claims under the issuer's key id; the ticket's views are those of the claims
+$fn:"TicketIssuer_issue"(&TicketIssuer issuer, &TicketClaims claims, &CapabilityTicket out) -> int64 {
+    $var: Arr[uint8:4096] message;
+    $var: int64 n <- 0;
+    out.claims <- *claims;
+    out.claims.key_id <- issuer.key_id;
+    n <- ipc_ticket_message(&out.claims, message[0:4096]);
+    $if (n < 0) { $ret n; }
+    $if (ed25519_sign(issuer.secret[0:64], message[0:n as uint64], out.cryptographic_signature[0:64]) != 0) { $ret IPC_E_TICKET_SIGNATURE_INVALID; }
+    $ret 0;
+}
+
+$fn:"TicketIssuer_public_key"(&TicketIssuer issuer, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $if (out.len < 32) { $ret IPC_E_INVALID_CONFIG; }
+    $while (i < 32) { out[i] <- issuer.public_bytes[i]; i += 1; }
+    $ret 32;
+}
+
+$fn:"TicketIssuer_destroy"(&TicketIssuer issuer) {
+    $var: uint64 i <- 0;
+    $while (i < 64) { issuer.secret[i] <- 0; i += 1; }
+    $ret;
+}
+
+# ---- validator ----------------------------------------------------------------------------------------------------------------------------
+
+$fn:"TicketValidator_init"(&TicketValidator v, uint64 clock_skew_ms) {
+    $var: uint64 i <- 0;
+    v.lock <- Mutex_new();
+    v.clock_skew_secs <- (clock_skew_ms + 999) // 1000;
+    $while (i < IPC_TICKET_KEYS) { v.keys[i].used <- 0; i += 1; }
+    i <- 0;
+    $while (i < IPC_REVOKED_SLOTS) { v.revoked[i].len <- 0; i += 1; }
+    i <- 0;
+    $while (i < IPC_REPLAY_SLOTS) { v.replay[i].expires <- 0; i += 1; }
+    $ret;
+}
+
+# installs or replaces the issuer public key of key_id
+$fn:"TicketValidator_add_key"(&TicketValidator v, uint32 key_id, &[uint8] public_bytes) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 slot <- IPC_TICKET_KEYS;
+    $var: uint64 k <- 0;
+    $if (public_bytes.len != 32 || !ed25519_pk_is_valid(public_bytes)) { $ret IPC_E_INVALID_CONFIG; }
+    Mutex_lock(&v.lock);
+    $while (i < IPC_TICKET_KEYS) {
+        $if (v.keys[i].used != 0 && v.keys[i].key_id == key_id) { slot <- i; $break; }
+        $if (v.keys[i].used == 0 && slot == IPC_TICKET_KEYS) { slot <- i; }
+        i += 1;
+    }
+    $if (slot == IPC_TICKET_KEYS) { Mutex_unlock(&v.lock); $ret IPC_E_INVALID_CONFIG; }
+    v.keys[slot].key_id <- key_id;
+    v.keys[slot].used <- 1;
+    $while (k < 32) { v.keys[slot].public_bytes[k] <- public_bytes[k]; k += 1; }
+    Mutex_unlock(&v.lock);
+    $ret 0;
+}
+
+$fn:"ipc_revoked_matches"(&TicketRevocation r, &[uint8] id) -> bool {
+    $if (r.len == 0 || r.len != id.len) { $ret false; }
+    $ret ipc_bytes_equal(r.id[0:r.len], id);
+}
+
+# revokes ticket_id until the given wall clock second; now_secs frees the entries that have run out
+$fn:"TicketValidator_revoke"(&TicketValidator v, &[uint8] ticket_id, uint64 until_timestamp, uint64 now_secs) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 slot <- IPC_REVOKED_SLOTS;
+    $var: uint64 k <- 0;
+    $if (ticket_id.len == 0 || ticket_id.len > IPC_ID_MAX) { $ret IPC_E_INVALID_CONFIG; }
+    Mutex_lock(&v.lock);
+    $while (i < IPC_REVOKED_SLOTS) {
+        $if (ipc_revoked_matches(&v.revoked[i], ticket_id)) { slot <- i; $break; }
+        $if ((v.revoked[i].len == 0 || v.revoked[i].until <= now_secs) && slot == IPC_REVOKED_SLOTS) { slot <- i; }
+        i += 1;
+    }
+    $if (slot == IPC_REVOKED_SLOTS) { Mutex_unlock(&v.lock); $ret IPC_E_BACKPRESSURE_FULL; }
+    v.revoked[slot].until <- until_timestamp;
+    v.revoked[slot].len <- ticket_id.len;
+    $while (k < ticket_id.len) { v.revoked[slot].id[k] <- ticket_id[k]; k += 1; }
+    Mutex_unlock(&v.lock);
+    $ret 0;
+}
+
+$fn:"ipc_operation_permitted"(&TicketClaims claims, &[uint8] op) -> bool {
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < claims.operation_count) {
+        n <- ipc_get_u16(claims.permitted_operations, p);
+        p += 2;
+        $if (n > 0 && claims.permitted_operations[p + n - 1] == '*') {
+            $if (op.len >= n - 1 && ipc_bytes_equal(op[0:n - 1], claims.permitted_operations[p:p + n - 1])) { $ret true; }
+        } $else {
+            $if (ipc_bytes_equal(op, claims.permitted_operations[p:p + n])) { $ret true; }
+        }
+        p += n;
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"ipc_binding_matches"(&TicketClaims claims, &PeerIdentity peer, &[uint8] instance_name) -> bool {
+    $var: Arr[uint8:32] want;
+    $var: str prefix <- "uid:";
+    $var: uint64 n <- 0;
+    $if (instance_name.len > 0 && ipc_bytes_equal(claims.granted_to_instance, instance_name)) { $ret true; }
+    n <- ipc_copy(want[0:32], 0, prefix);
+    n <- proc_host_put_dec(want[0:32], n, peer.creds.uid as uint64);
+    $ret ipc_bytes_equal(claims.granted_to_instance, want[0:n]);
+}
+
+# counts one use of a bounded ticket; false when it is used up or the window has no room
+$fn:"ipc_replay_admit"(&TicketValidator v, &TicketClaims claims, uint64 now_secs) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 free_slot <- IPC_REPLAY_SLOTS;
+    $while (i < IPC_REPLAY_SLOTS) {
+        $if (v.replay[i].expires > now_secs) {
+            $if (v.replay[i].key_id == claims.key_id && v.replay[i].nonce == claims.nonce) {
+                $if (v.replay[i].uses >= claims.uses_remaining) { $ret false; }
+                v.replay[i].uses <- v.replay[i].uses + 1;
+                $ret true;
+            }
+        } $else {
+            $if (free_slot == IPC_REPLAY_SLOTS) { free_slot <- i; }
+        }
+        i += 1;
+    }
+    $if (free_slot == IPC_REPLAY_SLOTS) { $ret false; }
+    v.replay[free_slot].expires <- claims.expires_at_timestamp + v.clock_skew_secs;
+    v.replay[free_slot].key_id <- claims.key_id;
+    v.replay[free_slot].nonce <- claims.nonce;
+    v.replay[free_slot].uses <- 1;
+    $ret true;
+}
+
+# TicketValidator_verify_for_peer(v, ticket, operation, peer, instance_name, now_secs) -> 0 and one use consumed, else the first failing rule of the policy
+$fn:"TicketValidator_verify_for_peer"(&TicketValidator v, &CapabilityTicket ticket, &[uint8] requested_op, &PeerIdentity peer, &[uint8] instance_name, uint64 now_secs) -> int64 {
+    $var: Arr[uint8:4096] message;
+    $var: Arr[uint8:32] key;
+    $var: int64 n <- ipc_ticket_message(&ticket.claims, message[0:4096]);
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: bool found <- false;
+    $var: bool admitted <- true;
+    $if (n < 0) { $ret IPC_E_TICKET_SIGNATURE_INVALID; }
+    Mutex_lock(&v.lock);
+    $while (i < IPC_TICKET_KEYS) {
+        $if (v.keys[i].used != 0 && v.keys[i].key_id == ticket.claims.key_id) {
+            $while (k < 32) { key[k] <- v.keys[i].public_bytes[k]; k += 1; }
+            found <- true;
+            $break;
+        }
+        i += 1;
+    }
+    Mutex_unlock(&v.lock);
+    $if (!found || ed25519_verify(key[0:32], message[0:n as uint64], ticket.cryptographic_signature[0:64]) != 0) { $ret IPC_E_TICKET_SIGNATURE_INVALID; }
+    $if (now_secs + v.clock_skew_secs < ticket.claims.not_before_timestamp || now_secs >= ticket.claims.expires_at_timestamp + v.clock_skew_secs) { $ret IPC_E_TICKET_EXPIRED; }
+    Mutex_lock(&v.lock);
+    i <- 0;
+    $while (i < IPC_REVOKED_SLOTS) {
+        $if (v.revoked[i].until > now_secs && ipc_revoked_matches(&v.revoked[i], ticket.claims.ticket_id)) { Mutex_unlock(&v.lock); $ret IPC_E_TICKET_REVOKED; }
+        i += 1;
+    }
+    Mutex_unlock(&v.lock);
+    $if (!ipc_binding_matches(&ticket.claims, peer, instance_name)) { $ret IPC_E_PEER_CRED_DENIED; }
+    $if (!ipc_operation_permitted(&ticket.claims, requested_op)) { $ret IPC_E_TICKET_OPERATION_DENIED; }
+    $if (ticket.claims.uses_remaining != 0) {
+        Mutex_lock(&v.lock);
+        admitted <- ipc_replay_admit(v, &ticket.claims, now_secs);
+        Mutex_unlock(&v.lock);
+        $if (!admitted) { $ret IPC_E_TICKET_REVOKED; }
+    }
+    $ret 0;
+}
+
+# wall clock seconds, 0 when the clock cannot be read (a ticket then fails the validity window)
+$fn:"ipc_now_secs"() -> uint64 {
+    $var: uint64 s <- 0;
+    $var: uint64 n <- 0;
+    $if (os_sys_clock_gettime(0, &s, &n) < 0) { $ret 0; }
+    $ret s;
+}

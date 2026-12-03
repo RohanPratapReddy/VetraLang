@@ -1,0 +1,42 @@
+$lang: 6;
+# fsm.vtra : ipc_frame_exchange_fsm (section 8), one instance per connection, as state and event ids with a transition function. A fault is terminal.
+$import: ./errors;
+
+$const: uint64 IPC_STATE_IDLE <- 0;
+$const: uint64 IPC_STATE_FRAMING <- 1;
+$const: uint64 IPC_STATE_PEERCRED_AUTHENTICATING <- 2;
+$const: uint64 IPC_STATE_DISPATCHING <- 3;
+$const: uint64 IPC_STATE_FAULT <- 4;
+$const: uint64 IPC_STATE_BACKPRESSURE_THROTTLED <- 5;
+
+$const: uint64 IPC_EVENT_BYTES_AVAILABLE <- 0;
+$const: uint64 IPC_EVENT_CHECKSUM_VALID <- 1;
+$const: uint64 IPC_EVENT_CHECKSUM_INVALID <- 2;
+$const: uint64 IPC_EVENT_AUTH_PASSED <- 3;
+$const: uint64 IPC_EVENT_AUTH_FAILED <- 4;
+$const: uint64 IPC_EVENT_LANE_SATURATED <- 5;
+$const: uint64 IPC_EVENT_LANE_DRAINED <- 6;
+$const: uint64 IPC_EVENT_RESPONSE_SENT <- 7;
+
+$fn:"ipc_frame_exchange_fsm_name"(uint64 state) -> str {
+    $if (state == IPC_STATE_IDLE) { $ret "IPC_IDLE"; }
+    $if (state == IPC_STATE_FRAMING) { $ret "IPC_FRAMING"; }
+    $if (state == IPC_STATE_PEERCRED_AUTHENTICATING) { $ret "PEERCRED_AUTHENTICATING"; }
+    $if (state == IPC_STATE_DISPATCHING) { $ret "DISPATCHING_OPERATION"; }
+    $if (state == IPC_STATE_FAULT) { $ret "IPC_FAULT"; }
+    $if (state == IPC_STATE_BACKPRESSURE_THROTTLED) { $ret "BACKPRESSURE_THROTTLED"; }
+    $ret "";
+}
+
+# the next state, or IPC_E_INVALID_CONFIG when the document has no such transition
+$fn:"ipc_frame_exchange_fsm_step"(uint64 state, uint64 event) -> int64 {
+    $if (state == IPC_STATE_IDLE && event == IPC_EVENT_BYTES_AVAILABLE) { $ret IPC_STATE_FRAMING as int64; }
+    $if (state == IPC_STATE_FRAMING && event == IPC_EVENT_CHECKSUM_VALID) { $ret IPC_STATE_PEERCRED_AUTHENTICATING as int64; }
+    $if (state == IPC_STATE_FRAMING && event == IPC_EVENT_CHECKSUM_INVALID) { $ret IPC_STATE_FAULT as int64; }
+    $if (state == IPC_STATE_PEERCRED_AUTHENTICATING && event == IPC_EVENT_AUTH_PASSED) { $ret IPC_STATE_DISPATCHING as int64; }
+    $if (state == IPC_STATE_PEERCRED_AUTHENTICATING && event == IPC_EVENT_AUTH_FAILED) { $ret IPC_STATE_FAULT as int64; }
+    $if (state == IPC_STATE_DISPATCHING && event == IPC_EVENT_LANE_SATURATED) { $ret IPC_STATE_BACKPRESSURE_THROTTLED as int64; }
+    $if (state == IPC_STATE_BACKPRESSURE_THROTTLED && event == IPC_EVENT_LANE_DRAINED) { $ret IPC_STATE_DISPATCHING as int64; }
+    $if (state == IPC_STATE_DISPATCHING && event == IPC_EVENT_RESPONSE_SENT) { $ret IPC_STATE_IDLE as int64; }
+    $ret IPC_E_INVALID_CONFIG;
+}

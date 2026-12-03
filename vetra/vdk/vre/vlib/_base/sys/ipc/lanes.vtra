@@ -1,0 +1,605 @@
+$lang: 6;
+# lanes.vtra : the multi lane broker (section 4). A lane is a unix socket in the broker's directory (or in the abstract namespace). Calls block with deadlines; one
+# thread serves one connection at a time and a connection carries one request at a time. The caller owns connections and buffers. A handler is
+# $fn(&uint8 context, &ControlRequest, &ControlResponse, &[uint8] response_buffer) -> int64; a negative result answers status 500 (a panicking handler ends the
+# process: nothing contains it). Peers are accepted when their uid is listed in allowed_uids, or equals the broker's uid when the list is empty. Lanes that require
+# tickets check one ticket per request against the validator. Any framing, authentication or ticket failure answers a status frame and faults the connection.
+$import: ./errors;
+$import: ./wire;
+$import: ./fsm;
+$import: ./ticket;
+$import: ./transport;
+$import: ../../os/services;
+$import: ../../os/process/host/base;
+$import: ../../os/process/host/socket;
+$import: ../../sync/primitives/base/futex;
+
+$const: uint64 IPC_LANES <- 16;
+$const: uint64 IPC_HANDLERS <- 64;
+$const: uint64 IPC_ALLOWED_UIDS <- 32;
+$const: uint64 IPC_MAX_LANE_FRAME <- 1073741824;
+
+$enum: LaneRole : uint8 { Daemon = 0, Backend = 1, Worker = 2, Broker = 3 }
+$enum: SocketKind : uint8 { Stream = 0, SeqPacket = 1, Datagram = 2 }
+
+$struct:LaneConfig {
+    &[uint8] name;
+    uint8 role;
+    uint8 kind;
+    uint32 mode;
+    int64 owner_uid;
+    int64 owner_gid;
+    bool abstract_namespace;
+    uint32 listen_backlog;
+    uint32 max_frame_bytes;
+    uint32 max_inflight_requests;
+    bool require_ticket;
+    bool accept_fds;
+    &[uint32] allowed_uids;
+}
+
+$struct:LaneStats {
+    uint64 frames_in;
+    uint64 frames_out;
+    uint64 bytes_in;
+    uint64 bytes_out;
+    uint64 crc_errors;
+    uint64 auth_denied;
+    uint64 backpressure_events;
+    uint32 connections;
+    uint32 inflight;
+}
+
+$struct:IpcLane {
+    uint64 used;
+    Arr[uint8:64] name;
+    uint64 name_len;
+    Arr[uint8:108] path;
+    uint64 path_len;
+    int64 fd;
+    int64 lock_fd;
+    uint8 kind;
+    bool abstract_namespace;
+    bool require_ticket;
+    bool accept_fds;
+    uint64 max_frame;
+    Arr[uint32:32] allowed;
+    uint64 allowed_count;
+    LaneStats stats;
+}
+
+$struct:IpcHandler {
+    uint64 used;
+    Arr[uint8:96] name;
+    uint64 name_len;
+    $fn(&uint8, &ControlRequest, &ControlResponse, &[uint8]) -> int64 run;
+    &uint8 context;
+}
+
+$struct:MultiLaneIpcBroker {
+    Arr[uint8:100] directory;
+    uint64 directory_len;
+    Arr[IpcLane:16] lanes;
+    Arr[IpcHandler:64] handlers;
+    &TicketValidator validator;
+    bool has_validator;
+}
+
+# buffers of one exchange: frame holds one wire frame, message a reassembled body, response the reply under construction, scratch a decompressed body
+$struct:IpcExchange {
+    &[uint8] frame;
+    &[uint8] message;
+    &[uint8] response;
+    &[uint8] scratch;
+}
+
+$fn:"LaneConfig_default"(&LaneConfig cfg, &[uint8] name, uint8 role) {
+    cfg.name <- name;
+    cfg.role <- role;
+    cfg.kind <- SocketKind::SeqPacket as uint8;
+    cfg.mode <- 0x1B0;
+    cfg.owner_uid <- 0 - 1;
+    cfg.owner_gid <- 0 - 1;
+    cfg.abstract_namespace <- false;
+    cfg.listen_backlog <- 128;
+    cfg.max_frame_bytes <- IPC_DEFAULT_MAX_FRAME as uint32;
+    cfg.max_inflight_requests <- 256;
+    cfg.require_ticket <- role == LaneRole::Daemon as uint8;
+    cfg.accept_fds <- false;
+    cfg.allowed_uids <- cfg.allowed_uids[0:0];
+    $ret;
+}
+
+# creates the directory (0750) when absent; it must be a directory owned by this user and not writable by others
+$fn:"MultiLaneIpcBroker_new"(&MultiLaneIpcBroker b, &[uint8] socket_directory) -> int64 {
+    $var: Arr[uint8:108] path0;
+    $var: StatResult st;
+    $var: uint64 i <- 0;
+    b.has_validator <- false;
+    $while (i < IPC_LANES) { b.lanes[i].used <- 0; i += 1; }
+    i <- 0;
+    $while (i < IPC_HANDLERS) { b.handlers[i].used <- 0; i += 1; }
+    $if (socket_directory.len == 0 || socket_directory.len > 99 || proc_host_cstr(socket_directory, path0[0:108]) < 0) { $ret IPC_E_INVALID_CONFIG; }
+    i <- 0;
+    $while (i < socket_directory.len) { b.directory[i] <- socket_directory[i]; i += 1; }
+    b.directory_len <- socket_directory.len;
+    os_sys_mkdir(path0[0:108], 0x1E8);
+    $if (os_sys_stat(path0[0:108], &st) < 0 || (st.st_mode & 0xF000) != 0x4000 || st.st_uid != os_sys_geteuid() as uint64 || (st.st_mode & 2) != 0) { $ret IPC_E_INVALID_CONFIG; }
+    $ret 0;
+}
+
+$fn:"MultiLaneIpcBroker_set_validator"(&MultiLaneIpcBroker b, &TicketValidator v) {
+    b.validator <- v;
+    b.has_validator <- true;
+    $ret;
+}
+
+$fn:"ipc_lane_find"(&MultiLaneIpcBroker b, &[uint8] name) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < IPC_LANES) {
+        $if (b.lanes[i].used != 0 && ipc_bytes_equal(b.lanes[i].name[0:b.lanes[i].name_len], name)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+
+# <directory>/<lane>; a lane name is 1..64 bytes without '/' or NUL. The length.
+$fn:"ipc_lane_path"(&MultiLaneIpcBroker b, &[uint8] name, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 p <- 0;
+    $if (name.len == 0 || name.len > 64 || b.directory_len + 1 + name.len > 107) { $ret IPC_E_INVALID_CONFIG; }
+    $while (i < name.len) {
+        $if (name[i] == '/' || name[i] == 0) { $ret IPC_E_INVALID_CONFIG; }
+        i += 1;
+    }
+    p <- ipc_copy(out, 0, b.directory[0:b.directory_len]);
+    out[p] <- '/';
+    $ret ipc_copy(out, p + 1, name) as int64;
+}
+
+$fn:"ipc_socket_type"(uint8 kind) -> uint64 {
+    $if (kind == SocketKind::Stream as uint8) { $ret 1; }
+    $if (kind == SocketKind::SeqPacket as uint8) { $ret 5; }
+    $ret 2;
+}
+
+$fn:"ipc_kind_transport"(uint8 kind) -> uint64 {
+    $if (kind == SocketKind::Stream as uint8) { $ret IPC_KIND_STREAM; }
+    $if (kind == SocketKind::SeqPacket as uint8) { $ret IPC_KIND_SEQPACKET; }
+    $ret IPC_KIND_DATAGRAM;
+}
+
+# connect with the socket type of the kind: the descriptor, or the negated errno
+$fn:"ipc_connect_path"(&[uint8] path, bool abstract_namespace, uint8 kind) -> int64 {
+    $var: Arr[uint8:112] sa;
+    $var: int64 len <- proc_host_sockaddr(path, abstract_namespace, sa[0:112]);
+    $var: int64 fd <- 0;
+    $var: int64 r <- 0;
+    $if (len < 0) { $ret 0 - 22; }
+    fd <- os_sys_socket(1, ipc_socket_type(kind) | 0x80000, 0);
+    $if (fd < 0) { $ret fd; }
+    $loop { r <- os_sys_connect(fd, &sa[0], len as uint64); $if (r != 0 - 4) { $break; } }
+    $if (r < 0) { os_sys_close(fd); $ret r; }
+    $ret fd;
+}
+
+# binds the listening socket of a filesystem lane. A lock file serializes rebinding; a path whose listener answers is in use, a dead one is removed.
+$fn:"ipc_lane_listen_path"(&IpcLane lane, &LaneConfig cfg) -> int64 {
+    $var: Arr[uint8:116] lock_path;
+    $var: Arr[uint8:108] path0;
+    $var: Arr[uint8:112] sa;
+    $var: str suffix <- ".lock";
+    $var: uint64 n <- 0;
+    $var: int64 len <- 0;
+    $var: int64 fd <- 0;
+    $var: int64 probe <- 0;
+    $var: int64 r <- 0;
+    $var: int64 old <- 0;
+    n <- ipc_copy(lock_path[0:116], 0, lane.path[0:lane.path_len]);
+    n <- ipc_copy(lock_path[0:116], n, suffix);
+    lock_path[n] <- 0;
+    lane.lock_fd <- os_sys_open(lock_path[0:116], 0x80042, 0x180);
+    $if (lane.lock_fd < 0 || os_sys_flock(lane.lock_fd, 6) < 0) { $ret IPC_E_SOCKET_PATH_IN_USE; }
+    proc_host_cstr(lane.path[0:lane.path_len], path0[0:108]);
+    probe <- ipc_connect_path(lane.path[0:lane.path_len], false, cfg.kind);
+    $if (probe >= 0) { os_sys_close(probe); $ret IPC_E_SOCKET_PATH_IN_USE; }
+    $if (probe == 0 - 111) { os_sys_unlink(path0[0:108]); } $else $if (probe != 0 - 2) { $ret IPC_E_SOCKET_PATH_IN_USE; }
+    len <- proc_host_sockaddr(lane.path[0:lane.path_len], false, sa[0:112]);
+    $if (len < 0) { $ret IPC_E_INVALID_CONFIG; }
+    fd <- os_sys_socket(1, ipc_socket_type(cfg.kind) | 0x80000, 0);
+    $if (fd < 0) { $ret IPC_E_NOT_SUPPORTED; }
+    old <- os_sys_umask(0x7F);
+    r <- os_sys_bind(fd, &sa[0], len as uint64);
+    os_sys_umask(old as uint64);
+    $if (r < 0) { os_sys_close(fd); $ret IPC_E_SOCKET_PATH_IN_USE; }
+    $if (os_sys_chmod(path0[0:108], cfg.mode as uint64) < 0 || ((cfg.owner_uid >= 0 || cfg.owner_gid >= 0) && os_sys_chown(path0[0:108], cfg.owner_uid, cfg.owner_gid) < 0) || os_sys_listen(fd, cfg.listen_backlog as uint64) < 0) {
+        os_sys_close(fd);
+        os_sys_unlink(path0[0:108]);
+        $ret IPC_E_INVALID_CONFIG;
+    }
+    lane.fd <- fd;
+    $ret 0;
+}
+
+$fn:"MultiLaneIpcBroker_bind_lane_with"(&MultiLaneIpcBroker b, &LaneConfig cfg) -> int64 {
+    $var: uint64 slot <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 n <- 0;
+    $var: int64 st <- 0;
+    $var: int64 fd <- 0;
+    $var: Arr[uint8:112] sa;
+    $if (cfg.kind == SocketKind::Datagram as uint8) { $ret IPC_E_NOT_SUPPORTED; }
+    $if (cfg.max_frame_bytes < 1024 || cfg.max_frame_bytes as uint64 > IPC_MAX_LANE_FRAME || cfg.allowed_uids.len > IPC_ALLOWED_UIDS) { $ret IPC_E_INVALID_CONFIG; }
+    # an abstract name has no file permissions: peers must be restricted some other way
+    $if (cfg.abstract_namespace && cfg.allowed_uids.len == 0 && !cfg.require_ticket) { $ret IPC_E_INVALID_CONFIG; }
+    $if (cfg.require_ticket && !b.has_validator) { $ret IPC_E_INVALID_CONFIG; }
+    $if (ipc_lane_find(b, cfg.name) >= 0) { $ret IPC_E_SOCKET_PATH_IN_USE; }
+    $while (slot < IPC_LANES && b.lanes[slot].used != 0) { slot += 1; }
+    $if (slot == IPC_LANES) { $ret IPC_E_INVALID_CONFIG; }
+    $var: &IpcLane lane <- &b.lanes[slot];
+    n <- ipc_lane_path(b, cfg.name, lane.path[0:108]);
+    $if (n < 0) { $ret n; }
+    lane.path_len <- n as uint64;
+    lane.name_len <- ipc_copy(lane.name[0:64], 0, cfg.name);
+    lane.fd <- 0 - 1;
+    lane.lock_fd <- 0 - 1;
+    lane.kind <- cfg.kind;
+    lane.abstract_namespace <- cfg.abstract_namespace;
+    lane.require_ticket <- cfg.require_ticket;
+    lane.accept_fds <- cfg.accept_fds;
+    lane.max_frame <- cfg.max_frame_bytes as uint64;
+    $while (i < cfg.allowed_uids.len) { lane.allowed[i] <- cfg.allowed_uids[i]; i += 1; }
+    lane.allowed_count <- cfg.allowed_uids.len;
+    lane.stats.frames_in <- 0; lane.stats.frames_out <- 0; lane.stats.bytes_in <- 0; lane.stats.bytes_out <- 0;
+    lane.stats.crc_errors <- 0; lane.stats.auth_denied <- 0; lane.stats.backpressure_events <- 0; lane.stats.connections <- 0; lane.stats.inflight <- 0;
+    $if (cfg.abstract_namespace) {
+        n <- proc_host_sockaddr(lane.path[0:lane.path_len], true, sa[0:112]);
+        $if (n < 0) { $ret IPC_E_INVALID_CONFIG; }
+        fd <- os_sys_socket(1, ipc_socket_type(cfg.kind) | 0x80000, 0);
+        $if (fd < 0) { $ret IPC_E_NOT_SUPPORTED; }
+        $if (os_sys_bind(fd, &sa[0], n as uint64) < 0 || os_sys_listen(fd, cfg.listen_backlog as uint64) < 0) { os_sys_close(fd); $ret IPC_E_SOCKET_PATH_IN_USE; }
+        lane.fd <- fd;
+    } $else {
+        st <- ipc_lane_listen_path(lane, cfg);
+        $if (st < 0) {
+            $if (lane.lock_fd >= 0) { os_sys_close(lane.lock_fd); }
+            $ret st;
+        }
+    }
+    lane.used <- 1;
+    $ret 0;
+}
+
+$fn:"MultiLaneIpcBroker_bind_lane"(&MultiLaneIpcBroker b, &[uint8] name) -> int64 {
+    $var: LaneConfig cfg;
+    LaneConfig_default(&cfg, name, LaneRole::Worker as uint8);
+    $ret MultiLaneIpcBroker_bind_lane_with(b, &cfg);
+}
+
+$fn:"MultiLaneIpcBroker_unbind_lane"(&MultiLaneIpcBroker b, &[uint8] name) -> int64 {
+    $var: int64 i <- ipc_lane_find(b, name);
+    $var: Arr[uint8:108] path0;
+    $if (i < 0) { $ret IPC_E_LANE_NOT_BOUND; }
+    $var: &IpcLane lane <- &b.lanes[i as uint64];
+    os_sys_close(lane.fd);
+    $if (!lane.abstract_namespace) {
+        proc_host_cstr(lane.path[0:lane.path_len], path0[0:108]);
+        os_sys_unlink(path0[0:108]);
+        os_sys_close(lane.lock_fd);
+    }
+    lane.used <- 0;
+    $ret 0;
+}
+
+$fn:"MultiLaneIpcBroker_lane_stats"(&MultiLaneIpcBroker b, &[uint8] name, &LaneStats out) -> bool {
+    $var: int64 i <- ipc_lane_find(b, name);
+    $if (i < 0) { $ret false; }
+    *out <- b.lanes[i as uint64].stats;
+    $ret true;
+}
+
+$fn:"MultiLaneIpcBroker_register_handler"(&MultiLaneIpcBroker b, &[uint8] operation, $fn(&uint8, &ControlRequest, &ControlResponse, &[uint8]) -> int64 run, &uint8 context) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 slot <- IPC_HANDLERS;
+    $if (operation.len == 0 || operation.len > 96) { $ret IPC_E_INVALID_CONFIG; }
+    $while (i < IPC_HANDLERS) {
+        $if (b.handlers[i].used != 0 && ipc_bytes_equal(b.handlers[i].name[0:b.handlers[i].name_len], operation)) { slot <- i; $break; }
+        $if (b.handlers[i].used == 0 && slot == IPC_HANDLERS) { slot <- i; }
+        i += 1;
+    }
+    $if (slot == IPC_HANDLERS) { $ret IPC_E_BACKPRESSURE_FULL; }
+    b.handlers[slot].name_len <- ipc_copy(b.handlers[slot].name[0:96], 0, operation);
+    b.handlers[slot].run <- run;
+    b.handlers[slot].context <- context;
+    b.handlers[slot].used <- 1;
+    $ret 0;
+}
+
+$fn:"ipc_uid_allowed"(&IpcLane lane, uint32 uid) -> bool {
+    $var: uint64 i <- 0;
+    $if (lane.allowed_count == 0) { $ret uid as int64 == os_sys_geteuid(); }
+    $while (i < lane.allowed_count) {
+        $if (lane.allowed[i] == uid) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"ipc_peer_release"(&PeerIdentity peer) {
+    $if (peer.pidfd >= 0) { os_sys_close(peer.pidfd); }
+    peer.pidfd <- 0 - 1;
+    $ret;
+}
+
+# waits up to timeout_ms (0 = no limit) for a connection and authenticates the peer. rx is the reassembly buffer of a stream lane.
+$fn:"MultiLaneIpcBroker_accept"(&MultiLaneIpcBroker b, &[uint8] lane_name, &[uint8] rx, uint32 timeout_ms, &IpcConnection c, &PeerIdentity peer) -> int64 {
+    $var: int64 i <- ipc_lane_find(b, lane_name);
+    $var: int64 fd <- 0;
+    $var: int64 r <- 0;
+    $if (i < 0) { $ret IPC_E_LANE_NOT_BOUND; }
+    $var: &IpcLane lane <- &b.lanes[i as uint64];
+    r <- ipc_wait(lane.fd, 1, sync_deadline(timeout_ms as uint64 * 1000000));
+    $if (r < 0) { $ret r; }
+    fd <- unix_domain_socket_accept(lane.fd);
+    $if (fd < 0) { $ret IPC_E_PEER_GONE; }
+    r <- PeerCredentialValidator_get_peer_identity(fd, peer);
+    $if (r < 0) { os_sys_close(fd); $ret r; }
+    $if (!ipc_uid_allowed(lane, peer.creds.uid)) {
+        lane.stats.auth_denied <- lane.stats.auth_denied + 1;
+        ipc_peer_release(peer);
+        os_sys_close(fd);
+        $ret IPC_E_PEER_CRED_DENIED;
+    }
+    r <- ipc_connection_init(c, fd, ipc_kind_transport(lane.kind), rx, lane.max_frame);
+    $if (r < 0) { ipc_peer_release(peer); os_sys_close(fd); $ret r; }
+    lane.stats.connections <- lane.stats.connections + 1;
+    $ret 0;
+}
+
+$fn:"ipc_send_reply"(&IpcLane lane, &IpcConnection c, &FrameExt request_ext, uint32 sequence, &ControlResponse reply, &IpcExchange x, uint64 deadline) -> int64 {
+    $var: FrameExt ext;
+    $var: Arr[int64:1] none;
+    $var: int64 n <- ipc_response_body_encode(reply, x.scratch);
+    $var: int64 r <- 0;
+    $if (n < 0) { $ret n; }
+    ext.frame_type <- FrameType::Response as uint8;
+    ext.flags <- 0;
+    ext.stream_id <- request_ext.stream_id;
+    ext.deadline_ms <- 0;
+    r <- ipc_send_message(c, &ext, sequence, x.scratch[0:n as uint64], IPC_DEFAULT_FRAGMENT, none[0:0], 0, x.frame, deadline);
+    $if (r == 0) {
+        lane.stats.frames_out <- lane.stats.frames_out + 1;
+        lane.stats.bytes_out <- lane.stats.bytes_out + n as uint64;
+    }
+    $ret r;
+}
+
+$fn:"ipc_reply_status"(&IpcLane lane, &IpcConnection c, &FrameExt request_ext, uint32 sequence, int64 code, str text, &IpcExchange x, uint64 deadline) -> int64 {
+    $var: ControlResponse reply;
+    reply.status_code <- code;
+    reply.status_message <- text;
+    reply.payload <- x.response[0:0];
+    $ret ipc_send_reply(lane, c, request_ext, sequence, &reply, x, deadline);
+}
+
+# answers a failed request, then faults the connection and reports the failure
+$fn:"ipc_reject"(&IpcLane lane, &IpcConnection c, &FrameExt ext, uint32 sequence, int64 status, &IpcExchange x, uint64 deadline) -> int64 {
+    ipc_reply_status(lane, c, ext, sequence, sys_ipc_error_status(status), sys_ipc_error_message(status), x, deadline);
+    c.state <- IPC_STATE_FAULT;
+    $ret status;
+}
+
+# splits the ticket prefix off a request body and checks it for the operation; the offset of the request body
+$fn:"ipc_check_ticket"(&MultiLaneIpcBroker b, &[uint8] body, &PeerIdentity peer, &uint64 body_at) -> int64 {
+    $var: CapabilityTicket ticket;
+    $var: ControlRequest request;
+    $var: uint64 n <- 0;
+    $var: int64 r <- 0;
+    $var: &TicketValidator v <- b.validator;
+    $if (body.len < 2) { $ret IPC_E_TICKET_SIGNATURE_INVALID; }
+    n <- ipc_get_u16(body, 0);
+    $if (2 + n > body.len || ipc_ticket_decode(body[2:2 + n], &ticket) != n as int64) { $ret IPC_E_TICKET_SIGNATURE_INVALID; }
+    r <- ipc_request_body_decode(body[2 + n:body.len], &request);
+    $if (r < 0) { $ret r; }
+    r <- TicketValidator_verify_for_peer(v, &ticket, request.operation, peer, request.operation[0:0], ipc_now_secs());
+    $if (r < 0) { $ret r; }
+    *body_at <- 2 + n;
+    $ret 0;
+}
+
+# serves one frame of an accepted connection: Ping is answered with Pong, Cancel and Pong are ignored, Request and Event reach the handler of their operation.
+# Returns the frame type handled, or the failure. timeout_ms 0 waits without limit.
+$fn:"MultiLaneIpcBroker_serve_one"(&MultiLaneIpcBroker b, &[uint8] lane_name, &IpcConnection c, &PeerIdentity peer, &IpcExchange x, uint32 timeout_ms) -> int64 {
+    $var: int64 li <- ipc_lane_find(b, lane_name);
+    $var: uint64 deadline <- sync_deadline(timeout_ms as uint64 * 1000000);
+    $var: uint64 limit <- 0;
+    $var: FrameHeader header;
+    $var: FrameExt ext;
+    $var: FrameExt pong;
+    $var: Arr[int64:16] fds;
+    $var: uint64 nfds <- 0;
+    $var: int64 n <- 0;
+    $var: int64 r <- 0;
+    $var: int64 m <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $var: ControlRequest request;
+    $var: ControlResponse reply;
+    $var: &[uint8] body;
+    $if (li < 0) { $ret IPC_E_LANE_NOT_BOUND; }
+    $var: &IpcLane lane <- &b.lanes[li as uint64];
+    n <- ipc_receive_message(c, x.frame, x.message, &header, &ext, fds[0:16], &nfds, deadline);
+    $if (n < 0) {
+        $if (n == IPC_E_CHECKSUM_MISMATCH) { lane.stats.crc_errors <- lane.stats.crc_errors + 1; }
+        $ret n;
+    }
+    # no handler receives descriptors: they are refused on every lane that does not accept them and closed after dispatch otherwise
+    $if (nfds > 0) {
+        ipc_close_fds(fds[0:16], nfds);
+        $if (!lane.accept_fds) { $ret ipc_reject(lane, c, &ext, header.sequence_number, IPC_E_FD_PASSING_REJECTED, x, deadline); }
+    }
+    lane.stats.frames_in <- lane.stats.frames_in + 1;
+    lane.stats.bytes_in <- lane.stats.bytes_in + n as uint64;
+    $if (ext.frame_type == FrameType::Ping as uint8) {
+        pong.frame_type <- FrameType::Pong as uint8;
+        pong.flags <- 0;
+        pong.stream_id <- ext.stream_id;
+        pong.deadline_ms <- 0;
+        r <- ipc_send_message(c, &pong, header.sequence_number, x.message[0:0], IPC_DEFAULT_FRAGMENT, fds[0:0], 0, x.frame, deadline);
+        $if (r < 0) { $ret r; }
+        $ret ext.frame_type as int64;
+    }
+    $if (ext.frame_type != FrameType::Request as uint8 && ext.frame_type != FrameType::Event as uint8) { $ret ext.frame_type as int64; }
+    body <- x.message[0:n as uint64];
+    $if (((ext.flags as uint64) & FRAME_FLAG_COMPRESSED) != 0) {
+        m <- ipc_payload_decompress(body, x.scratch.len, x.scratch);
+        $if (m < 0 || m as uint64 > x.message.len) { $ret ipc_reject(lane, c, &ext, header.sequence_number, IPC_E_FRAME_TOO_LARGE, x, deadline); }
+        $while (i < m as uint64) { x.message[i] <- x.scratch[i]; i += 1; }
+        body <- x.message[0:m as uint64];
+    }
+    $if (((ext.flags as uint64) & FRAME_FLAG_TICKET) != 0) {
+        $if (!b.has_validator) { $ret ipc_reject(lane, c, &ext, header.sequence_number, IPC_E_TICKET_SIGNATURE_INVALID, x, deadline); }
+        r <- ipc_check_ticket(b, body, peer, &at);
+        $if (r < 0) {
+            lane.stats.auth_denied <- lane.stats.auth_denied + 1;
+            $ret ipc_reject(lane, c, &ext, header.sequence_number, r, x, deadline);
+        }
+        body <- body[at:body.len];
+    } $else $if (lane.require_ticket) {
+        lane.stats.auth_denied <- lane.stats.auth_denied + 1;
+        $ret ipc_reject(lane, c, &ext, header.sequence_number, IPC_E_TICKET_OPERATION_DENIED, x, deadline);
+    }
+    r <- ipc_request_body_decode(body, &request);
+    $if (r < 0) { $ret ipc_reject(lane, c, &ext, header.sequence_number, r, x, deadline); }
+    i <- 0;
+    $while (i < IPC_HANDLERS) {
+        $if (b.handlers[i].used != 0 && ipc_bytes_equal(b.handlers[i].name[0:b.handlers[i].name_len], request.operation)) { $break; }
+        i += 1;
+    }
+    $if (i == IPC_HANDLERS) {
+        $if (ext.frame_type == FrameType::Request as uint8) {
+            r <- ipc_reply_status(lane, c, &ext, header.sequence_number, 404, "no handler for the operation", x, deadline);
+            $if (r < 0) { $ret r; }
+        }
+        $ret ext.frame_type as int64;
+    }
+    reply.status_code <- 200;
+    reply.status_message <- x.response[0:0];
+    reply.payload <- x.response[0:0];
+    limit <- sync_deadline(ext.deadline_ms as uint64 * 1000000);
+    lane.stats.inflight <- 1;
+    r <- b.handlers[i].run(b.handlers[i].context, &request, &reply, x.response);
+    lane.stats.inflight <- 0;
+    $if (ext.frame_type == FrameType::Event as uint8) { $ret ext.frame_type as int64; }
+    $if (r < 0) { r <- ipc_reply_status(lane, c, &ext, header.sequence_number, 500, "handler failed", x, deadline); }
+    $else $if (sync_expired(limit)) { r <- ipc_reply_status(lane, c, &ext, header.sequence_number, 504, "deadline exceeded", x, deadline); }
+    $else { r <- ipc_send_reply(lane, c, &ext, header.sequence_number, &reply, x, deadline); }
+    $if (r < 0) { $ret r; }
+    $ret ext.frame_type as int64;
+}
+
+# ---- client side --------------------------------------------------------------------------------------------------------------------------
+
+$fn:"MultiLaneIpcBroker_connect"(&MultiLaneIpcBroker b, &[uint8] lane_name, uint8 kind, bool abstract_namespace, &[uint8] rx, &IpcConnection c) -> int64 {
+    $var: Arr[uint8:108] path;
+    $var: int64 n <- ipc_lane_path(b, lane_name, path[0:108]);
+    $var: int64 fd <- 0;
+    $if (n < 0) { $ret n; }
+    fd <- ipc_connect_path(path[0:n as uint64], abstract_namespace, kind);
+    $if (fd == 0 - 111 || fd == 0 - 2) { $ret IPC_E_LANE_NOT_BOUND; }
+    $if (fd < 0) { $ret IPC_E_PEER_GONE; }
+    $ret ipc_connection_init(c, fd, ipc_kind_transport(kind), rx, IPC_DEFAULT_MAX_FRAME);
+}
+
+# builds the body of a request in x.scratch: the optional ticket prefix, then the request; the length
+$fn:"ipc_build_request"(&ControlRequest request, &CapabilityTicket ticket, bool has_ticket, &IpcExchange x) -> int64 {
+    $var: uint64 at <- 0;
+    $var: int64 n <- 0;
+    $if (has_ticket) {
+        $if (x.scratch.len < 2) { $ret IPC_E_FRAME_TOO_LARGE; }
+        n <- ipc_ticket_encode(ticket, x.scratch[2:x.scratch.len]);
+        $if (n < 0 || n > 0xFFFF) { $ret IPC_E_INVALID_CONFIG; }
+        ipc_put_u16(x.scratch, 0, n as uint64);
+        at <- 2 + n as uint64;
+    }
+    n <- ipc_request_body_encode(request, x.scratch[at:x.scratch.len]);
+    $if (n < 0) { $ret n; }
+    $ret at as int64 + n;
+}
+
+$fn:"ipc_send_control"(&IpcConnection c, uint8 frame_type, uint16 stream_id, uint32 sequence, &IpcExchange x, uint64 deadline) -> int64 {
+    $var: FrameExt ext;
+    $var: Arr[int64:1] none;
+    ext.frame_type <- frame_type;
+    ext.flags <- 0;
+    ext.stream_id <- stream_id;
+    ext.deadline_ms <- 0;
+    $ret ipc_send_message(c, &ext, sequence, x.message[0:0], IPC_DEFAULT_FRAGMENT, none[0:0], 0, x.frame, deadline);
+}
+
+# sends a request and waits for its response (response views point into x.message). On expiry a Cancel frame follows and the call reports the deadline.
+$fn:"MultiLaneIpcBroker_send_request_with"(&IpcConnection c, &ControlRequest request, uint32 deadline_ms, &CapabilityTicket ticket, bool has_ticket, &IpcExchange x, &ControlResponse response) -> int64 {
+    $var: uint64 deadline <- sync_deadline(deadline_ms as uint64 * 1000000);
+    $var: FrameExt ext;
+    $var: FrameHeader header;
+    $var: FrameExt got;
+    $var: Arr[int64:16] fds;
+    $var: uint64 nfds <- 0;
+    $var: uint32 sequence <- c.next_sequence as uint32;
+    $var: int64 n <- ipc_build_request(request, ticket, has_ticket, x);
+    $var: int64 r <- 0;
+    $if (n < 0) { $ret n; }
+    c.next_sequence <- (c.next_sequence + 1) & 0xFFFFFFFF;
+    ext.frame_type <- FrameType::Request as uint8;
+    ext.flags <- 0;
+    $if (has_ticket) { ext.flags <- FRAME_FLAG_TICKET as uint8; }
+    ext.stream_id <- 1;
+    ext.deadline_ms <- deadline_ms;
+    r <- ipc_send_message(c, &ext, sequence, x.scratch[0:n as uint64], IPC_DEFAULT_FRAGMENT, fds[0:0], 0, x.frame, deadline);
+    $if (r < 0) { $ret r; }
+    $loop {
+        n <- ipc_receive_message(c, x.frame, x.message, &header, &got, fds[0:16], &nfds, deadline);
+        $if (n < 0) { $break; }
+        ipc_close_fds(fds[0:16], nfds);
+        # a late response of a cancelled request carries an older sequence number and is dropped
+        $if (got.frame_type == FrameType::Response as uint8 && header.sequence_number == sequence) { $ret ipc_response_body_decode(x.message[0:n as uint64], response); }
+    }
+    $if (n == IPC_E_DEADLINE_EXCEEDED) { ipc_send_control(c, FrameType::Cancel as uint8, 1, sequence, x, sync_deadline(100000000)); }
+    $ret n;
+}
+
+# one way notification: returns when the kernel has taken the frame
+$fn:"MultiLaneIpcBroker_send_event"(&IpcConnection c, &ControlRequest event, uint32 timeout_ms, &IpcExchange x) -> int64 {
+    $var: FrameExt ext;
+    $var: Arr[int64:1] none;
+    $var: int64 n <- ipc_request_body_encode(event, x.scratch);
+    $var: uint32 sequence <- c.next_sequence as uint32;
+    $if (n < 0) { $ret n; }
+    c.next_sequence <- (c.next_sequence + 1) & 0xFFFFFFFF;
+    ext.frame_type <- FrameType::Event as uint8;
+    ext.flags <- 0;
+    ext.stream_id <- 1;
+    ext.deadline_ms <- 0;
+    $ret ipc_send_message(c, &ext, sequence, x.scratch[0:n as uint64], IPC_DEFAULT_FRAGMENT, none[0:0], 0, x.frame, sync_deadline(timeout_ms as uint64 * 1000000));
+}
+
+# keepalive probe: 0 when the peer answered in time
+$fn:"ipc_connection_ping"(&IpcConnection c, &IpcExchange x, uint32 timeout_ms) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ms as uint64 * 1000000);
+    $var: FrameHeader header;
+    $var: FrameExt ext;
+    $var: Arr[int64:16] fds;
+    $var: uint64 nfds <- 0;
+    $var: uint32 sequence <- c.next_sequence as uint32;
+    $var: int64 r <- 0;
+    c.next_sequence <- (c.next_sequence + 1) & 0xFFFFFFFF;
+    r <- ipc_send_control(c, FrameType::Ping as uint8, 0, sequence, x, deadline);
+    $if (r < 0) { $ret r; }
+    $loop {
+        r <- ipc_receive_message(c, x.frame, x.message, &header, &ext, fds[0:16], &nfds, deadline);
+        $if (r < 0) { $ret r; }
+        ipc_close_fds(fds[0:16], nfds);
+        $if (ext.frame_type == FrameType::Pong as uint8 && header.sequence_number == sequence) { $break; }
+    }
+    $ret 0;
+}

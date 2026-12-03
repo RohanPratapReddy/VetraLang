@@ -1,0 +1,319 @@
+$lang: 6;
+# ring.vtra : the shared memory ring lane (section 5.1): a sealed memfd mapped by both peers, a 4 KiB header page and a data area of records
+# [len u32 | 16 byte frame header | payload | pad to slot_align]. head (producer reservation) and tail (consumer) are monotonic byte counters on their own cache lines.
+# A record is published by a release store of its length word; the top bit marks a skip record (aborted lease or the unused end before a wrap). The consumer zeroes a
+# record before it advances tail, so an unpublished record always reads length 0. One consumer; one producer, or many when multi_producer is set (a claim is then one
+# compare and swap). The eventfd doorbell is written only while the consumer says it is waiting. Every value read from the mapping is bounds checked.
+$import: ./errors;
+$import: ./wire;
+$import: ../../os/services;
+$import: ../../sync/primitives/base/word_ops;
+$import: ../../sync/primitives/base/futex;
+$import: ../../stdio/selectors;
+
+$const: uint64 IPC_RING_PAGE <- 4096;
+$const: uint64 IPC_RING_MIN <- 65536;
+$const: uint64 IPC_RING_MAX <- 1073741824;
+$const: uint64 IPC_RING_MAGIC <- 0x31474E5243504956;
+$const: uint64 IPC_RING_SKIP <- 0x80000000;
+$const: uint64 IPC_RING_AT_HEAD <- 0;
+$const: uint64 IPC_RING_AT_TAIL <- 64;
+$const: uint64 IPC_RING_AT_GENERATION <- 128;
+$const: uint64 IPC_RING_AT_WAITING <- 192;
+$const: uint64 IPC_RING_AT_MAGIC <- 256;
+$const: uint64 IPC_RING_AT_CAPACITY <- 264;
+$const: uint64 IPC_RING_AT_ALIGN <- 272;
+$const: uint64 IPC_RING_AT_MULTI <- 280;
+
+$struct:ShmRingConfig {
+    &[uint8] name;
+    uint64 capacity_bytes;
+    bool multi_producer;
+    bool huge_pages;
+    uint32 slot_align;
+}
+
+$struct:ShmLease {
+    uint64 offset;
+    uint64 length;
+    uint32 generation;
+}
+
+$struct:ShmRing {
+    int64 memfd;
+    int64 doorbell;
+    &[uint8] map;
+    uint64 capacity;
+    uint64 slot_align;
+    uint64 multi;
+    uint64 open;
+}
+
+$fn:"ipc_ring_word"(&ShmRing r, uint64 at) -> &uint8 { $ret &r.map[at]; }
+
+$fn:"ipc_ring_span"(&ShmRing r, uint64 length) -> uint64 {
+    $ret ((4 + IPC_HEADER_BYTES + length + r.slot_align - 1) // r.slot_align) * r.slot_align;
+}
+
+$fn:"ipc_ring_clear"(&ShmRing r) {
+    r.memfd <- 0 - 1;
+    r.doorbell <- 0 - 1;
+    r.capacity <- 0;
+    r.open <- 0;
+    $ret;
+}
+
+$fn:"ShmRing_close"(&ShmRing r) {
+    $if (r.open != 0) { $sys_call(11, r.map.ptr, r.map.len); }
+    $if (r.memfd >= 0) { os_sys_close(r.memfd); }
+    $if (r.doorbell >= 0) { os_sys_close(r.doorbell); }
+    ipc_ring_clear(r);
+    $ret;
+}
+
+$fn:"ipc_ring_map"(&ShmRing r, int64 fd, uint64 total, bool huge) -> int64 {
+    $var: uint64 flags <- 1;
+    $var: int64 base <- 0;
+    $if (huge) { flags <- flags | 0x40000; }
+    base <- os_sys_mmap(total, 3, flags, fd, 0);
+    $if (base < 0 && base > 0 - 4096) { $ret IPC_E_NOT_SUPPORTED; }
+    r.map <- $slice(base as ptr, total);
+    r.open <- 1;
+    $ret 0;
+}
+
+# creates the sealed memfd and the doorbell, both close on exec. The ring owns both descriptors; send them to the peer with descriptor passing.
+$fn:"ShmRing_create"(&ShmRingConfig cfg, &ShmRing r) -> int64 {
+    $var: Arr[uint8:250] name;
+    $var: uint64 align <- cfg.slot_align as uint64;
+    $var: uint64 total <- 0;
+    $var: uint64 flags <- 3;
+    $var: int64 fd <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    ipc_ring_clear(r);
+    $if (align == 0) { align <- 64; }
+    $if (cfg.capacity_bytes < IPC_RING_MIN || cfg.capacity_bytes > IPC_RING_MAX || (cfg.capacity_bytes & (cfg.capacity_bytes - 1)) != 0) { $ret IPC_E_INVALID_CONFIG; }
+    $if (align < 8 || align > 4096 || (align & (align - 1)) != 0 || cfg.name.len == 0 || cfg.name.len > 249) { $ret IPC_E_INVALID_CONFIG; }
+    $while (i < cfg.name.len) { name[i] <- cfg.name[i]; i += 1; }
+    name[i] <- 0;
+    total <- IPC_RING_PAGE + cfg.capacity_bytes;
+    $if (cfg.huge_pages) {
+        flags <- flags | 4;
+        total <- ((total + 0x1FFFFF) // 0x200000) * 0x200000;
+    }
+    fd <- os_sys_memfd_create(name[0:250], flags);
+    $if (fd < 0) { $ret IPC_E_NOT_SUPPORTED; }
+    r.memfd <- fd;
+    $if (os_sys_ftruncate(fd, total) < 0 || $sys_call(72, fd, 1033, 7) < 0) { ShmRing_close(r); $ret IPC_E_SHM_SEAL_FAILED; }
+    st <- ipc_ring_map(r, fd, total, cfg.huge_pages);
+    $if (st < 0) { ShmRing_close(r); $ret st; }
+    r.doorbell <- os_sys_eventfd(0, 0x80800);
+    $if (r.doorbell < 0) { ShmRing_close(r); $ret IPC_E_NOT_SUPPORTED; }
+    r.capacity <- cfg.capacity_bytes;
+    r.slot_align <- align;
+    r.multi <- 0;
+    $if (cfg.multi_producer) { r.multi <- 1; }
+    atomic_store_u64(ipc_ring_word(r, IPC_RING_AT_CAPACITY), r.capacity);
+    atomic_store_u64(ipc_ring_word(r, IPC_RING_AT_ALIGN), align);
+    atomic_store_u64(ipc_ring_word(r, IPC_RING_AT_MULTI), r.multi);
+    atomic_store_u64(ipc_ring_word(r, IPC_RING_AT_GENERATION), 1);
+    atomic_store_release_u64(ipc_ring_word(r, IPC_RING_AT_MAGIC), IPC_RING_MAGIC);
+    $ret 0;
+}
+
+# attaches to a ring received from a peer. The memfd must be sealed against shrinking and growing, else a peer could fault this mapping. Both descriptors are owned
+# by the ring on success and stay with the caller on failure.
+$fn:"ShmRing_attach"(int64 memfd, int64 doorbell, &ShmRing r) -> int64 {
+    $var: int64 seals <- $sys_call(72, memfd, 1034, 0);
+    $var: int64 total <- 0;
+    $var: uint64 cap <- 0;
+    $var: uint64 align <- 0;
+    $var: int64 st <- 0;
+    ipc_ring_clear(r);
+    $if (seals < 0 || ((seals as uint64) & 6) != 6) { $ret IPC_E_SHM_SEAL_FAILED; }
+    total <- $sys_call(8, memfd, 0, 2);
+    $if (total < (IPC_RING_PAGE + IPC_RING_MIN) as int64) { $ret IPC_E_INVALID_CONFIG; }
+    st <- ipc_ring_map(r, memfd, total as uint64, false);
+    $if (st < 0) { $ret st; }
+    cap <- atomic_load_u64(ipc_ring_word(r, IPC_RING_AT_CAPACITY));
+    align <- atomic_load_u64(ipc_ring_word(r, IPC_RING_AT_ALIGN));
+    $if (atomic_load_acquire_u64(ipc_ring_word(r, IPC_RING_AT_MAGIC)) != IPC_RING_MAGIC || cap < IPC_RING_MIN || cap > IPC_RING_MAX || (cap & (cap - 1)) != 0 || IPC_RING_PAGE + cap > total as uint64 || align < 8 || align > 4096 || (align & (align - 1)) != 0) {
+        ShmRing_close(r);
+        $ret IPC_E_INVALID_CONFIG;
+    }
+    r.capacity <- cap;
+    r.slot_align <- align;
+    r.multi <- atomic_load_u64(ipc_ring_word(r, IPC_RING_AT_MULTI)) & 1;
+    r.memfd <- memfd;
+    r.doorbell <- doorbell;
+    $ret 0;
+}
+
+$fn:"ShmRing_fd"(&ShmRing r) -> int64 { $ret r.memfd; }
+
+$fn:"ShmRing_doorbell"(&ShmRing r) -> int64 { $ret r.doorbell; }
+
+# reserves room for a payload of `length` bytes: false when the ring is full or the record can never fit. Never blocks.
+$fn:"ShmRing_claim"(&ShmRing r, uint32 length, &ShmLease lease) -> bool {
+    $var: uint64 need <- 0;
+    $var: uint64 head <- 0;
+    $var: uint64 tail <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 total <- 0;
+    $if (r.open == 0 || length as uint64 > r.capacity) { $ret false; }
+    need <- ipc_ring_span(r, length as uint64);
+    $if (need > r.capacity) { $ret false; }
+    $loop {
+        head <- atomic_load_u64(ipc_ring_word(r, IPC_RING_AT_HEAD));
+        tail <- atomic_load_acquire_u64(ipc_ring_word(r, IPC_RING_AT_TAIL));
+        off <- head & (r.capacity - 1);
+        end <- r.capacity - off;
+        total <- need;
+        $if (end < need) { total <- end + need; }
+        $if (head - tail > r.capacity || total > r.capacity - (head - tail)) { $ret false; }
+        $if (r.multi == 0) {
+            atomic_store_release_u64(ipc_ring_word(r, IPC_RING_AT_HEAD), head + total);
+            $break;
+        }
+        $if (atomic_compare_exchange_u64(ipc_ring_word(r, IPC_RING_AT_HEAD), head, head + total) == head) { $break; }
+    }
+    $if (end < need) {
+        atomic_store_release_u32(ipc_ring_word(r, IPC_RING_PAGE + off), IPC_RING_SKIP | (end - 4));
+        off <- 0;
+    }
+    lease.offset <- off;
+    lease.length <- length as uint64;
+    lease.generation <- atomic_load_u64(ipc_ring_word(r, IPC_RING_AT_GENERATION)) as uint32;
+    $ret true;
+}
+
+# the payload bytes of a lease, to be filled before ShmRing_commit
+$fn:"ShmRing_lease_view"(&ShmRing r, &ShmLease lease) -> &[uint8] {
+    $var: uint64 from <- IPC_RING_PAGE + lease.offset + 4 + IPC_HEADER_BYTES;
+    $ret r.map[from:from + lease.length];
+}
+
+$fn:"ipc_ring_signal"(&ShmRing r) {
+    $var: Arr[uint8:8] one;
+    __atomic_fence__();
+    $if (atomic_load_u64(ipc_ring_word(r, IPC_RING_AT_WAITING)) == 0 || r.doorbell < 0) { $ret; }
+    ipc_put_u64(one[0:8], 0, 1);
+    os_sys_write(r.doorbell, one[0:8]);
+    $ret;
+}
+
+# publishes a filled lease: the frame header takes its sequence number and version from `header`; magic, length and checksum are set here
+$fn:"ShmRing_commit"(&ShmRing r, &ShmLease lease, &FrameHeader header) {
+    $var: uint64 at <- IPC_RING_PAGE + lease.offset;
+    $var: uint64 end <- at + 4 + IPC_HEADER_BYTES + lease.length;
+    $var: &[uint8] frame <- r.map[at + 4:end];
+    $var: uint64 crc <- 0;
+    ipc_put_u16(frame, 0, IPC_MAGIC);
+    ipc_put_u16(frame, 2, IPC_VERSION_BASE);
+    ipc_put_u32(frame, 4, lease.length);
+    ipc_put_u32(frame, 8, header.sequence_number as uint64);
+    crc <- ipc_frame_checksum(frame, 0, lease.length);
+    ipc_put_u32(frame, 12, crc);
+    atomic_store_release_u32(ipc_ring_word(r, at), IPC_HEADER_BYTES + lease.length);
+    ipc_ring_signal(r);
+    $ret;
+}
+
+$fn:"ShmRing_abort"(&ShmRing r, &ShmLease lease) {
+    atomic_store_release_u32(ipc_ring_word(r, IPC_RING_PAGE + lease.offset), IPC_RING_SKIP | (ipc_ring_span(r, lease.length) - 4));
+    ipc_ring_signal(r);
+    $ret;
+}
+
+# zeroes the record at tail and gives its bytes back to the producers
+$fn:"ipc_ring_advance"(&ShmRing r, uint64 tail, uint64 span) {
+    $var: uint64 at <- IPC_RING_PAGE + (tail & (r.capacity - 1));
+    $var: uint64 i <- 0;
+    $while (i < span) { r.map[at + i] <- 0; i += 1; }
+    atomic_store_release_u64(ipc_ring_word(r, IPC_RING_AT_TAIL), tail + span);
+    $ret;
+}
+
+# ShmRing_peek(r, &at, &length) -> 1 with the frame (header and payload) at ShmRing_view(r, at, length), 0 when nothing is published,
+# IPC_E_CHECKSUM_MISMATCH when the producer wrote an impossible record (the ring is then unusable). The view is borrowed until ShmRing_release.
+$fn:"ShmRing_peek"(&ShmRing r, &uint64 at, &uint64 length) -> int64 {
+    $var: uint64 tail <- 0;
+    $var: uint64 head <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 word <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 span <- 0;
+    $if (r.open == 0) { $ret IPC_E_PEER_GONE; }
+    $loop {
+        tail <- atomic_load_u64(ipc_ring_word(r, IPC_RING_AT_TAIL));
+        head <- atomic_load_acquire_u64(ipc_ring_word(r, IPC_RING_AT_HEAD));
+        $if (head == tail) { $ret 0; }
+        $if (head - tail > r.capacity || (tail & (r.slot_align - 1)) != 0) { $ret IPC_E_CHECKSUM_MISMATCH; }
+        off <- tail & (r.capacity - 1);
+        word <- atomic_load_acquire_u32(ipc_ring_word(r, IPC_RING_PAGE + off));
+        $if (word == 0) { $ret 0; }
+        n <- word & 0x7FFFFFFF;
+        span <- ((4 + n + r.slot_align - 1) // r.slot_align) * r.slot_align;
+        $if (span > r.capacity - off || span > head - tail) { $ret IPC_E_CHECKSUM_MISMATCH; }
+        $if ((word & IPC_RING_SKIP) == 0) { $break; }
+        ipc_ring_advance(r, tail, span);
+    }
+    $if (n < IPC_HEADER_BYTES) { $ret IPC_E_CHECKSUM_MISMATCH; }
+    *at <- IPC_RING_PAGE + off + 4;
+    *length <- n;
+    $ret 1;
+}
+
+$fn:"ShmRing_view"(&ShmRing r, uint64 at, uint64 length) -> &[uint8] { $ret r.map[at:at + length]; }
+
+# copies the next frame out and verifies the copy (an untrusted peer can change bytes in place): the frame length, 0 when empty. The record is not released.
+$fn:"ShmRing_copy_out"(&ShmRing r, &[uint8] out, &FrameHeader header) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 body <- 0;
+    $var: FrameExt ext;
+    $var: int64 st <- ShmRing_peek(r, &at, &n);
+    $if (st <= 0) { $ret st; }
+    $if (n > out.len) { $ret IPC_E_FRAME_TOO_LARGE; }
+    $while (i < n) { out[i] <- r.map[at + i]; i += 1; }
+    st <- WireCodec_check_frame(out[0:n], r.capacity, header, &ext, &body);
+    $if (st < 0) { $ret st; }
+    $if (st != n as int64) { $ret IPC_E_CHECKSUM_MISMATCH; }
+    $ret st;
+}
+
+# releases the record last returned by ShmRing_peek
+$fn:"ShmRing_release"(&ShmRing r) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- ShmRing_peek(r, &at, &n);
+    $if (st <= 0) { $ret st; }
+    ipc_ring_advance(r, atomic_load_u64(ipc_ring_word(r, IPC_RING_AT_TAIL)), ((4 + n + r.slot_align - 1) // r.slot_align) * r.slot_align);
+    $ret 0;
+}
+
+# blocks until a record is readable or timeout_ms passes (0 waits forever): 0, IPC_E_DEADLINE_EXCEEDED or the peek error
+$fn:"ShmRing_wait_readable"(&ShmRing r, uint32 timeout_ms) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ms as uint64 * 1000000);
+    $var: uint64 at <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $var: int64 wait_ms <- 0;
+    $var: Arr[uint8:8] drain;
+    $loop {
+        atomic_store_u64(ipc_ring_word(r, IPC_RING_AT_WAITING), 1);
+        __atomic_fence__();
+        st <- ShmRing_peek(r, &at, &n);
+        $if (st != 0 || sync_expired(deadline)) { $break; }
+        wait_ms <- 0 - 1;
+        $if (deadline != 0) { wait_ms <- ((sync_remaining_ns(deadline) + 999999) // 1000000) as int64; }
+        $if (poll_one(r.doorbell, 1, wait_ms) > 0) { os_sys_read(r.doorbell, drain[0:8]); }
+    }
+    atomic_store_u64(ipc_ring_word(r, IPC_RING_AT_WAITING), 0);
+    $if (st > 0) { $ret 0; }
+    $if (st == 0) { $ret IPC_E_DEADLINE_EXCEEDED; }
+    $ret st;
+}

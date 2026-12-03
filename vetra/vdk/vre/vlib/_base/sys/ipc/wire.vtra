@@ -1,0 +1,354 @@
+$lang: 6;
+# wire.vtra : binary framing of the IPC library (sections 2 and 2.1). A frame is a 16 byte header, an 8 byte extension when the protocol version is 0x0101 or later, and
+# the payload; every integer is little endian. The checksum is CRC32-C over header bytes 0..12, the extension and the payload. Validation order, all before any payload
+# byte is copied: 16 bytes present, magic, version major, payload length within the limit, whole frame present, checksum.
+# A request body is: operation, target group (both with a u16 length), u16 header count, the key and value pairs (u16 lengths), then the payload. A response body is:
+# i32 status, status message (u16 length), then the payload. Decoded fields are views into the caller's frame buffer.
+$import: ./errors;
+$import: ../../crypto/hash/checksum/crc;
+$import: ../../encoding/compression/block/lz_four;
+
+$const: uint64 IPC_MAGIC <- 0x5349;
+$const: uint64 IPC_VERSION_BASE <- 0x0100;
+$const: uint64 IPC_VERSION_EXT <- 0x0101;
+$const: uint64 IPC_HEADER_BYTES <- 16;
+$const: uint64 IPC_EXT_BYTES <- 8;
+$const: uint64 IPC_DEFAULT_MAX_FRAME <- 16777216;
+$const: uint64 IPC_DEFAULT_FRAGMENT <- 262144;
+$const: uint64 IPC_DEFAULT_MAX_MESSAGE <- 67108864;
+$const: uint64 IPC_COMPRESS_MIN <- 512;
+
+$enum: FrameType : uint8 { Request = 1, Response = 2, Event = 3, Cancel = 4, Ping = 5, Pong = 6, Credit = 7, Reset = 8, Goaway = 9 }
+
+$const: uint64 FRAME_FLAG_MORE <- 0x01;
+$const: uint64 FRAME_FLAG_FDS <- 0x02;
+$const: uint64 FRAME_FLAG_COMPRESSED <- 0x04;
+$const: uint64 FRAME_FLAG_TICKET <- 0x08;
+
+$struct:FrameHeader {
+    uint16 magic_bytes;
+    uint16 protocol_version;
+    uint32 payload_length;
+    uint32 sequence_number;
+    uint32 crc32c_checksum;
+}
+
+$struct:FrameExt {
+    uint8 frame_type;
+    uint8 flags;
+    uint16 stream_id;
+    uint32 deadline_ms;
+}
+
+$struct:ControlRequest {
+    &[uint8] operation;
+    &[uint8] target_group;
+    &[uint8] headers;
+    uint64 header_count;
+    &[uint8] payload;
+}
+
+$struct:ControlResponse {
+    int64 status_code;
+    &[uint8] status_message;
+    &[uint8] payload;
+}
+
+$fn:"ipc_put_u16"(&[uint8] b, uint64 at, uint64 v) {
+    b[at] <- (v & 0xFF) as uint8;
+    b[at + 1] <- ((v >&s 8) & 0xFF) as uint8;
+    $ret;
+}
+
+$fn:"ipc_put_u32"(&[uint8] b, uint64 at, uint64 v) {
+    ipc_put_u16(b, at, v & 0xFFFF);
+    ipc_put_u16(b, at + 2, (v >&s 16) & 0xFFFF);
+    $ret;
+}
+
+$fn:"ipc_put_u64"(&[uint8] b, uint64 at, uint64 v) {
+    ipc_put_u32(b, at, v & 0xFFFFFFFF);
+    ipc_put_u32(b, at + 4, (v >&s 32) & 0xFFFFFFFF);
+    $ret;
+}
+
+$fn:"ipc_get_u16"(&[uint8] b, uint64 at) -> uint64 { $ret (b[at] as uint64) | ((b[at + 1] as uint64) <&s 8); }
+
+$fn:"ipc_get_u32"(&[uint8] b, uint64 at) -> uint64 { $ret ipc_get_u16(b, at) | (ipc_get_u16(b, at + 2) <&s 16); }
+
+$fn:"ipc_get_u64"(&[uint8] b, uint64 at) -> uint64 { $ret ipc_get_u32(b, at) | (ipc_get_u32(b, at + 4) <&s 32); }
+
+$fn:"ipc_copy"(&[uint8] dst, uint64 at, &[uint8] src) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < src.len) { dst[at + i] <- src[i]; i += 1; }
+    $ret at + src.len;
+}
+
+$fn:"ipc_bytes_equal"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) {
+        $if (a[i] != b[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# WireCodec_crc32c(bytes, seed) : CRC32-C continued from seed (0 starts a new checksum)
+$fn:"WireCodec_crc32c"(&[uint8] bytes, uint64 seed) -> uint64 {
+    $ret hash_crc_crc32c_update(seed, bytes);
+}
+
+$fn:"ipc_frame_checksum"(&[uint8] frame, uint64 ext_bytes, uint64 payload) -> uint64 {
+    $var: uint64 c <- WireCodec_crc32c(frame[0:12], 0);
+    $ret WireCodec_crc32c(frame[16:16 + ext_bytes + payload], c);
+}
+
+# writes header, extension (version 0x0101) and checksum around a payload already placed at out[16 + ext_bytes ..]; the frame length
+$fn:"ipc_frame_seal"(&[uint8] out, uint64 version, uint32 sequence, &FrameExt ext, uint64 payload) -> uint64 {
+    $var: uint64 eb <- 0;
+    ipc_put_u16(out, 0, IPC_MAGIC);
+    ipc_put_u16(out, 2, version);
+    ipc_put_u32(out, 4, payload);
+    ipc_put_u32(out, 8, sequence as uint64);
+    $if (version >= IPC_VERSION_EXT) {
+        eb <- IPC_EXT_BYTES;
+        out[16] <- ext.frame_type;
+        out[17] <- ext.flags;
+        ipc_put_u16(out, 18, ext.stream_id as uint64);
+        ipc_put_u32(out, 20, ext.deadline_ms as uint64);
+    }
+    ipc_put_u32(out, 12, ipc_frame_checksum(out, eb, payload));
+    $ret IPC_HEADER_BYTES + eb + payload;
+}
+
+# WireCodec_encode_ext(type, flags, stream, deadline_ms, sequence, body, out) -> the bytes written of a version 0x0101 frame
+$fn:"WireCodec_encode_ext"(uint8 frame_type, uint8 flags, uint16 stream_id, uint32 deadline_ms, uint32 sequence, &[uint8] body, &[uint8] out) -> int64 {
+    $var: FrameExt ext;
+    $if (body.len > 0xFFFFFFFF || out.len < IPC_HEADER_BYTES + IPC_EXT_BYTES || body.len > out.len - IPC_HEADER_BYTES - IPC_EXT_BYTES) { $ret IPC_E_FRAME_TOO_LARGE; }
+    ext.frame_type <- frame_type;
+    ext.flags <- flags;
+    ext.stream_id <- stream_id;
+    ext.deadline_ms <- deadline_ms;
+    ipc_copy(out, IPC_HEADER_BYTES + IPC_EXT_BYTES, body);
+    $ret ipc_frame_seal(out, IPC_VERSION_EXT, sequence, &ext, body.len) as int64;
+}
+
+# WireCodec_peek_header(buffer, max_frame, &header) : needs 16 bytes; checks magic, version major and the claimed length only. On IPC_E_PROTOCOL_MISMATCH and
+# IPC_E_FRAME_TOO_LARGE the header holds the offending version and length.
+$fn:"WireCodec_peek_header"(&[uint8] buffer, uint64 max_frame, &FrameHeader header) -> int64 {
+    $if (buffer.len < IPC_HEADER_BYTES) { $ret 0; }
+    header.magic_bytes <- ipc_get_u16(buffer, 0) as uint16;
+    header.protocol_version <- ipc_get_u16(buffer, 2) as uint16;
+    header.payload_length <- ipc_get_u32(buffer, 4) as uint32;
+    header.sequence_number <- ipc_get_u32(buffer, 8) as uint32;
+    header.crc32c_checksum <- ipc_get_u32(buffer, 12) as uint32;
+    $if (header.magic_bytes as uint64 != IPC_MAGIC) { $ret IPC_E_INVALID_MAGIC; }
+    $if ((header.protocol_version as uint64) >&s 8 != 1) { $ret IPC_E_PROTOCOL_MISMATCH; }
+    $if (header.payload_length as uint64 > max_frame) { $ret IPC_E_FRAME_TOO_LARGE; }
+    $ret IPC_HEADER_BYTES as int64;
+}
+
+# WireCodec_check_frame(buffer, max_frame, &header, &ext, &body_at) -> the whole frame length when a valid frame starts the buffer, 0 when more bytes are needed,
+# else the error. ext is zero (a request) for a version 0x0100 frame.
+$fn:"WireCodec_check_frame"(&[uint8] buffer, uint64 max_frame, &FrameHeader header, &FrameExt ext, &uint64 body_at) -> int64 {
+    $var: int64 r <- WireCodec_peek_header(buffer, max_frame, header);
+    $var: uint64 eb <- 0;
+    $var: uint64 total <- 0;
+    $if (r <= 0) { $ret r; }
+    $if (header.protocol_version as uint64 >= IPC_VERSION_EXT) { eb <- IPC_EXT_BYTES; }
+    total <- IPC_HEADER_BYTES + eb + header.payload_length as uint64;
+    $if (buffer.len < total) { $ret 0; }
+    $if (ipc_frame_checksum(buffer, eb, header.payload_length as uint64) != header.crc32c_checksum as uint64) { $ret IPC_E_CHECKSUM_MISMATCH; }
+    ext.frame_type <- FrameType::Request as uint8;
+    ext.flags <- 0;
+    ext.stream_id <- 0;
+    ext.deadline_ms <- 0;
+    $if (eb != 0) {
+        ext.frame_type <- buffer[16];
+        ext.flags <- buffer[17];
+        ext.stream_id <- ipc_get_u16(buffer, 18) as uint16;
+        ext.deadline_ms <- ipc_get_u32(buffer, 20) as uint32;
+    }
+    *body_at <- IPC_HEADER_BYTES + eb;
+    $ret total as int64;
+}
+
+# appends one key and value pair to a header block; at and count advance
+$fn:"ipc_headers_append"(&[uint8] block, &uint64 at, &uint64 count, &[uint8] key, &[uint8] value) -> int64 {
+    $var: uint64 p <- *at;
+    $if (key.len > 0xFFFF || value.len > 0xFFFF || *count >= 0xFFFF || p + 4 + key.len + value.len > block.len) { $ret IPC_E_FRAME_TOO_LARGE; }
+    ipc_put_u16(block, p, key.len);
+    p <- ipc_copy(block, p + 2, key);
+    ipc_put_u16(block, p, value.len);
+    p <- ipc_copy(block, p + 2, value);
+    *at <- p;
+    *count <- *count + 1;
+    $ret 0;
+}
+
+# the end of `count` pairs starting at block[from], or IPC_E_INVALID_CONFIG when they run past the block
+$fn:"ipc_headers_span"(&[uint8] block, uint64 from, uint64 count) -> int64 {
+    $var: uint64 p <- from;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < count * 2) {
+        $if (p + 2 > block.len) { $ret IPC_E_INVALID_CONFIG; }
+        n <- ipc_get_u16(block, p);
+        $if (n > block.len - p - 2) { $ret IPC_E_INVALID_CONFIG; }
+        p <- p + 2 + n;
+        i += 1;
+    }
+    $ret p as int64;
+}
+
+# finds the first value of key: true with its place inside the block
+$fn:"ipc_headers_find"(&[uint8] block, uint64 count, &[uint8] key, &uint64 value_at, &uint64 value_len) -> bool {
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 kl <- 0;
+    $var: uint64 vl <- 0;
+    $while (i < count) {
+        $if (p + 2 > block.len) { $ret false; }
+        kl <- ipc_get_u16(block, p);
+        $if (p + 4 + kl > block.len) { $ret false; }
+        vl <- ipc_get_u16(block, p + 2 + kl);
+        $if (p + 4 + kl + vl > block.len) { $ret false; }
+        $if (ipc_bytes_equal(block[p + 2:p + 2 + kl], key)) {
+            *value_at <- p + 4 + kl;
+            *value_len <- vl;
+            $ret true;
+        }
+        p <- p + 4 + kl + vl;
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"ipc_request_body_encode"(&ControlRequest request, &[uint8] out) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 need <- 6 + request.operation.len + request.target_group.len + request.headers.len + request.payload.len;
+    $if (request.operation.len > 0xFFFF || request.target_group.len > 0xFFFF || request.header_count > 0xFFFF || need > out.len) { $ret IPC_E_FRAME_TOO_LARGE; }
+    $if (ipc_headers_span(request.headers, 0, request.header_count) != request.headers.len as int64) { $ret IPC_E_INVALID_CONFIG; }
+    ipc_put_u16(out, 0, request.operation.len);
+    p <- ipc_copy(out, 2, request.operation);
+    ipc_put_u16(out, p, request.target_group.len);
+    p <- ipc_copy(out, p + 2, request.target_group);
+    ipc_put_u16(out, p, request.header_count);
+    p <- ipc_copy(out, p + 2, request.headers);
+    p <- ipc_copy(out, p, request.payload);
+    $ret p as int64;
+}
+
+$fn:"ipc_request_body_decode"(&[uint8] body, &ControlRequest request) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 end <- 0;
+    $if (body.len < 6) { $ret IPC_E_INVALID_CONFIG; }
+    n <- ipc_get_u16(body, 0);
+    $if (2 + n + 4 > body.len) { $ret IPC_E_INVALID_CONFIG; }
+    request.operation <- body[2:2 + n];
+    p <- 2 + n;
+    n <- ipc_get_u16(body, p);
+    $if (p + 2 + n + 2 > body.len) { $ret IPC_E_INVALID_CONFIG; }
+    request.target_group <- body[p + 2:p + 2 + n];
+    p <- p + 2 + n;
+    request.header_count <- ipc_get_u16(body, p);
+    p += 2;
+    end <- ipc_headers_span(body, p, request.header_count);
+    $if (end < 0) { $ret end; }
+    request.headers <- body[p:end as uint64];
+    request.payload <- body[end as uint64:body.len];
+    $ret 0;
+}
+
+$fn:"ipc_response_body_encode"(&ControlResponse response, &[uint8] out) -> int64 {
+    $var: uint64 p <- 0;
+    $if (response.status_message.len > 0xFFFF || 6 + response.status_message.len + response.payload.len > out.len) { $ret IPC_E_FRAME_TOO_LARGE; }
+    ipc_put_u32(out, 0, (response.status_code as uint64) & 0xFFFFFFFF);
+    ipc_put_u16(out, 4, response.status_message.len);
+    p <- ipc_copy(out, 6, response.status_message);
+    p <- ipc_copy(out, p, response.payload);
+    $ret p as int64;
+}
+
+$fn:"ipc_response_body_decode"(&[uint8] body, &ControlResponse response) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 code <- 0;
+    $if (body.len < 6) { $ret IPC_E_INVALID_CONFIG; }
+    code <- ipc_get_u32(body, 0);
+    $if (code >= 0x80000000) { response.status_code <- (code as int64) - 0x100000000; } $else { response.status_code <- code as int64; }
+    n <- ipc_get_u16(body, 4);
+    $if (6 + n > body.len) { $ret IPC_E_INVALID_CONFIG; }
+    response.status_message <- body[6:6 + n];
+    response.payload <- body[6 + n:body.len];
+    $ret 0;
+}
+
+# WireCodec_encode_frame(request, sequence, out) -> the bytes of a version 0x0100 request frame
+$fn:"WireCodec_encode_frame"(&ControlRequest request, uint32 sequence, &[uint8] out) -> int64 {
+    $var: FrameExt ext;
+    $var: int64 n <- 0;
+    $if (out.len < IPC_HEADER_BYTES) { $ret IPC_E_FRAME_TOO_LARGE; }
+    n <- ipc_request_body_encode(request, out[IPC_HEADER_BYTES:out.len]);
+    $if (n < 0) { $ret n; }
+    $ret ipc_frame_seal(out, IPC_VERSION_BASE, sequence, &ext, n as uint64) as int64;
+}
+
+$fn:"WireCodec_encode_response"(&ControlResponse response, uint32 sequence, &[uint8] out) -> int64 {
+    $var: FrameExt ext;
+    $var: int64 n <- 0;
+    $if (out.len < IPC_HEADER_BYTES) { $ret IPC_E_FRAME_TOO_LARGE; }
+    n <- ipc_response_body_encode(response, out[IPC_HEADER_BYTES:out.len]);
+    $if (n < 0) { $ret n; }
+    $ret ipc_frame_seal(out, IPC_VERSION_BASE, sequence, &ext, n as uint64) as int64;
+}
+
+# WireCodec_decode_frame(buffer, max_frame, &request) -> the frame length; a short buffer is IPC_E_CHECKSUM_MISMATCH (the frame cannot be verified)
+$fn:"WireCodec_decode_frame"(&[uint8] buffer, uint64 max_frame, &ControlRequest request) -> int64 {
+    $var: FrameHeader header;
+    $var: FrameExt ext;
+    $var: uint64 at <- 0;
+    $var: int64 total <- WireCodec_check_frame(buffer, max_frame, &header, &ext, &at);
+    $var: int64 r <- 0;
+    $if (total == 0) { $ret IPC_E_CHECKSUM_MISMATCH; }
+    $if (total < 0) { $ret total; }
+    r <- ipc_request_body_decode(buffer[at:total as uint64], request);
+    $if (r < 0) { $ret r; }
+    $ret total;
+}
+
+$fn:"WireCodec_decode_response"(&[uint8] buffer, uint64 max_frame, &ControlResponse response) -> int64 {
+    $var: FrameHeader header;
+    $var: FrameExt ext;
+    $var: uint64 at <- 0;
+    $var: int64 total <- WireCodec_check_frame(buffer, max_frame, &header, &ext, &at);
+    $var: int64 r <- 0;
+    $if (total == 0) { $ret IPC_E_CHECKSUM_MISMATCH; }
+    $if (total < 0) { $ret total; }
+    r <- ipc_response_body_decode(buffer[at:total as uint64], response);
+    $if (r < 0) { $ret r; }
+    $ret total;
+}
+
+# compressed payload form: u32 decompressed size, then one LZ4 block. Returns the length written to out, or 0 when the body is under 512 bytes or does not shrink
+# (send it uncompressed). out needs at least 4 + compress_lz4_bound(body.len) bytes.
+$fn:"ipc_payload_compress"(&CompLz4 workspace, &[uint8] body, &[uint8] out) -> uint64 {
+    $var: uint64 n <- 0;
+    $if (body.len < IPC_COMPRESS_MIN || body.len > 0xFFFFFFFF || out.len < 4 + compress_lz4_bound(body.len)) { $ret 0; }
+    $if (compress_lz4_compress(workspace, body, out[4:out.len], 1, &n) != 0) { $ret 0; }
+    $if (n + 4 >= body.len) { $ret 0; }
+    ipc_put_u32(out, 0, body.len);
+    $ret n + 4;
+}
+
+# the decompressed length of a compressed payload; the claimed size is bounded by max_frame and out before decoding
+$fn:"ipc_payload_decompress"(&[uint8] body, uint64 max_frame, &[uint8] out) -> int64 {
+    $var: uint64 want <- 0;
+    $var: uint64 n <- 0;
+    $if (body.len < 5) { $ret IPC_E_INVALID_CONFIG; }
+    want <- ipc_get_u32(body, 0);
+    $if (want > max_frame || want > out.len) { $ret IPC_E_FRAME_TOO_LARGE; }
+    $if (compress_lz4_decompress(body[4:body.len], out[0:want], want, &n) != 0 || n != want) { $ret IPC_E_CHECKSUM_MISMATCH; }
+    $ret n as int64;
+}

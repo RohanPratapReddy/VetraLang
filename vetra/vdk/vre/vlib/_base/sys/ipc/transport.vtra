@@ -1,0 +1,312 @@
+$lang: 6;
+# transport.vtra : frames over unix domain and loopback stream sockets with descriptor passing (sections 5 and 7), credit flow control and fragmentation (section 6).
+# All calls block until done or until the deadline (0 = none, see sync_deadline). A connection that saw a framing, checksum or descriptor error is faulted and refuses
+# further use. Frames with FRAME_FLAG_FDS carry at most 16 descriptors, sent with the first byte; received descriptors that no frame claims are closed.
+$import: ./errors;
+$import: ./wire;
+$import: ./fsm;
+$import: ../../os/services;
+$import: ../../os/process/host/socket;
+$import: ../../sync/primitives/base/futex;
+$import: ../../stdio/selectors;
+
+$const: uint64 IPC_KIND_STREAM <- 0;
+$const: uint64 IPC_KIND_SEQPACKET <- 1;
+$const: uint64 IPC_KIND_DATAGRAM <- 2;
+$const: uint64 IPC_MAX_FDS <- 16;
+$const: uint64 IPC_INITIAL_WINDOW_BYTES <- 1048576;
+$const: uint64 IPC_INITIAL_WINDOW_FRAMES <- 256;
+
+# rx is the reassembly buffer of a stream connection (at least one whole frame); message kinds do not use it
+$struct:IpcConnection {
+    int64 fd;
+    uint64 kind;
+    uint64 max_frame;
+    uint64 next_sequence;
+    uint64 state;
+    &[uint8] rx;
+    uint64 rx_len;
+    Arr[int64:16] pending_fds;
+    uint64 pending_count;
+}
+
+$struct:IpcCredit {
+    uint64 window_bytes;
+    uint64 window_frames;
+    uint64 send_bytes;
+    uint64 send_frames;
+    uint64 consumed_bytes;
+    uint64 consumed_frames;
+}
+
+$fn:"ipc_connection_init"(&IpcConnection c, int64 fd, uint64 kind, &[uint8] rx, uint64 max_frame) -> int64 {
+    c.fd <- fd;
+    c.kind <- kind;
+    c.max_frame <- max_frame;
+    c.next_sequence <- 1;
+    c.state <- IPC_STATE_IDLE;
+    c.rx <- rx;
+    c.rx_len <- 0;
+    c.pending_count <- 0;
+    $if (fd < 0 || kind > IPC_KIND_DATAGRAM || max_frame == 0 || (kind == IPC_KIND_STREAM && rx.len < IPC_HEADER_BYTES + IPC_EXT_BYTES)) { c.state <- IPC_STATE_FAULT; $ret IPC_E_INVALID_CONFIG; }
+    $ret 0;
+}
+
+$fn:"ipc_close_fds"(&[int64] fds, uint64 count) {
+    $var: uint64 i <- 0;
+    $while (i < count) { os_sys_close(fds[i]); i += 1; }
+    $ret;
+}
+
+$fn:"ipc_connection_close"(&IpcConnection c) {
+    ipc_close_fds(c.pending_fds[0:16], c.pending_count);
+    c.pending_count <- 0;
+    $if (c.fd >= 0) { os_sys_close(c.fd); }
+    c.fd <- 0 - 1;
+    c.state <- IPC_STATE_FAULT;
+    $ret;
+}
+
+$fn:"ipc_connection_fault"(&IpcConnection c, int64 status) -> int64 {
+    c.state <- IPC_STATE_FAULT;
+    $ret status;
+}
+
+# waits for poll events until the deadline
+$fn:"ipc_wait"(int64 fd, uint64 events, uint64 deadline) -> int64 {
+    $var: int64 ms <- 0;
+    $var: int64 r <- 0;
+    $loop {
+        ms <- 0 - 1;
+        $if (deadline != 0) {
+            $if (sync_expired(deadline)) { $ret IPC_E_DEADLINE_EXCEEDED; }
+            ms <- ((sync_remaining_ns(deadline) + 999999) // 1000000) as int64;
+        }
+        r <- poll_one(fd, events, ms);
+        $if (r > 0) { $ret 0; }
+        $if (r < 0 && r != 0 - 4) { $ret IPC_E_PEER_GONE; }
+    }
+    $ret 0;
+}
+
+$fn:"ipc_connection_send"(&IpcConnection c, &[uint8] frame, &[int64] fds, uint64 fd_count, uint64 deadline) -> int64 {
+    $var: uint64 done <- 0;
+    $var: uint64 count <- fd_count;
+    $var: int64 r <- 0;
+    $var: int64 w <- 0;
+    $if (c.state == IPC_STATE_FAULT) { $ret IPC_E_PEER_GONE; }
+    $if (fd_count > IPC_MAX_FDS) { $ret IPC_E_FD_PASSING_REJECTED; }
+    $while (done < frame.len) {
+        w <- ipc_wait(c.fd, 4, deadline);
+        $if (w < 0) {
+            # a frame cut in the middle of a stream cannot be resumed
+            $if (done > 0) { c.state <- IPC_STATE_FAULT; }
+            $ret w;
+        }
+        r <- unix_domain_socket_send_with_fds(c.fd, frame[done:frame.len], fds, count, 0x40);
+        $if (r == 0 - 11) { $continue; }
+        $if (r == 0 - 90) { $ret IPC_E_FRAME_TOO_LARGE; }
+        $if (r == 0 - 9 || r == 0 - 22) { $ret ipc_connection_fault(c, IPC_E_FD_PASSING_REJECTED); }
+        $if (r < 0) { $ret ipc_connection_fault(c, IPC_E_PEER_GONE); }
+        done <- done + r as uint64;
+        count <- 0;
+    }
+    $ret 0;
+}
+
+# hands the pending descriptors to a frame flagged FRAME_FLAG_FDS
+$fn:"ipc_take_fds"(&IpcConnection c, &FrameExt ext, &[int64] fds, &uint64 count) -> int64 {
+    $var: uint64 i <- 0;
+    *count <- 0;
+    $if (((ext.flags as uint64) & FRAME_FLAG_FDS) == 0) {
+        # a message socket delivers a frame and its descriptors together: unannounced ones are refused
+        $if (c.kind != IPC_KIND_STREAM && c.pending_count > 0) {
+            ipc_close_fds(c.pending_fds[0:16], c.pending_count);
+            c.pending_count <- 0;
+            $ret ipc_connection_fault(c, IPC_E_FD_PASSING_REJECTED);
+        }
+        $ret 0;
+    }
+    $if (c.pending_count > fds.len) {
+        ipc_close_fds(c.pending_fds[0:16], c.pending_count);
+        c.pending_count <- 0;
+        $ret ipc_connection_fault(c, IPC_E_FD_PASSING_REJECTED);
+    }
+    $while (i < c.pending_count) { fds[i] <- c.pending_fds[i]; i += 1; }
+    *count <- c.pending_count;
+    c.pending_count <- 0;
+    $ret 0;
+}
+
+# one recvmsg into dst; stores descriptors as pending. The byte count.
+$fn:"ipc_receive_raw"(&IpcConnection c, &[uint8] dst, uint64 deadline) -> int64 {
+    $var: Arr[int64:16] got;
+    $var: uint64 n <- 0;
+    $var: uint64 mf <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 r <- 0;
+    $var: int64 w <- 0;
+    $loop {
+        w <- ipc_wait(c.fd, 1, deadline);
+        $if (w < 0) { $ret w; }
+        r <- unix_domain_socket_recv_with_fds(c.fd, dst, got[0:16], &n, &mf, 0x40);
+        $if (r != 0 - 11) { $break; }
+    }
+    $if (r < 0) { $ret ipc_connection_fault(c, IPC_E_PEER_GONE); }
+    $if ((mf & 8) != 0 || c.pending_count + n > IPC_MAX_FDS) {
+        ipc_close_fds(got[0:16], n);
+        $ret ipc_connection_fault(c, IPC_E_FD_PASSING_REJECTED);
+    }
+    $while (i < n) { c.pending_fds[c.pending_count] <- got[i]; c.pending_count += 1; i += 1; }
+    $if ((mf & 0x20) != 0) { $ret ipc_connection_fault(c, IPC_E_FRAME_TOO_LARGE); }
+    $if (r == 0) { $ret ipc_connection_fault(c, IPC_E_PEER_GONE); }
+    $ret r;
+}
+
+# ipc_connection_receive(c, out, &header, &ext, &body_at, fds, &fd_count, deadline) -> the length of one verified frame copied to out. The caller owns the returned
+# descriptors.
+$fn:"ipc_connection_receive"(&IpcConnection c, &[uint8] out, &FrameHeader header, &FrameExt ext, &uint64 body_at, &[int64] fds, &uint64 fd_count, uint64 deadline) -> int64 {
+    $var: int64 total <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 left <- 0;
+    *fd_count <- 0;
+    $if (c.state == IPC_STATE_FAULT) { $ret IPC_E_PEER_GONE; }
+    $if (c.kind != IPC_KIND_STREAM) {
+        r <- ipc_receive_raw(c, out, deadline);
+        $if (r < 0) { $ret r; }
+        total <- WireCodec_check_frame(out[0:r as uint64], c.max_frame, header, ext, body_at);
+        $if (total < 0) { $ret ipc_connection_fault(c, total); }
+        $if (total != r) { $ret ipc_connection_fault(c, IPC_E_CHECKSUM_MISMATCH); }
+    } $else {
+        $loop {
+            total <- WireCodec_check_frame(c.rx[0:c.rx_len], c.max_frame, header, ext, body_at);
+            $if (total < 0) { $ret ipc_connection_fault(c, total); }
+            $if (total > 0) { $break; }
+            $if (c.rx_len == c.rx.len) { $ret ipc_connection_fault(c, IPC_E_FRAME_TOO_LARGE); }
+            r <- ipc_receive_raw(c, c.rx[c.rx_len:c.rx.len], deadline);
+            $if (r < 0) { $ret r; }
+            c.rx_len <- c.rx_len + r as uint64;
+        }
+        $if (total as uint64 > out.len) { $ret ipc_connection_fault(c, IPC_E_FRAME_TOO_LARGE); }
+        $while (i < total as uint64) { out[i] <- c.rx[i]; i += 1; }
+        left <- c.rx_len - total as uint64;
+        i <- 0;
+        $while (i < left) { c.rx[i] <- c.rx[total as uint64 + i]; i += 1; }
+        c.rx_len <- left;
+    }
+    r <- ipc_take_fds(c, ext, fds, fd_count);
+    $if (r < 0) { $ret r; }
+    $ret total;
+}
+
+# ---- credits (section 6) ------------------------------------------------------------------------------------------------------------------
+
+$fn:"ipc_credit_init"(&IpcCredit k, uint64 window_bytes, uint64 window_frames) {
+    k.window_bytes <- window_bytes;
+    k.window_frames <- window_frames;
+    k.send_bytes <- window_bytes;
+    k.send_frames <- window_frames;
+    k.consumed_bytes <- 0;
+    k.consumed_frames <- 0;
+    $ret;
+}
+
+# false when the peer has not granted room for one more frame of this size
+$fn:"ipc_credit_take"(&IpcCredit k, uint64 bytes) -> bool {
+    $if (k.send_frames == 0 || bytes > k.send_bytes) { $ret false; }
+    k.send_bytes <- k.send_bytes - bytes;
+    k.send_frames <- k.send_frames - 1;
+    $ret true;
+}
+
+# applies a Credit frame of the peer; the grant never raises the window above its initial size
+$fn:"ipc_credit_grant"(&IpcCredit k, uint64 bytes, uint64 frames) {
+    $if (bytes > k.window_bytes - k.send_bytes) { k.send_bytes <- k.window_bytes; } $else { k.send_bytes <- k.send_bytes + bytes; }
+    $if (frames > k.window_frames - k.send_frames) { k.send_frames <- k.window_frames; } $else { k.send_frames <- k.send_frames + frames; }
+    $ret;
+}
+
+# records a consumed incoming frame; true when half a window is due, with the grant to send
+$fn:"ipc_credit_consume"(&IpcCredit k, uint64 bytes, &uint64 grant_bytes, &uint64 grant_frames) -> bool {
+    k.consumed_bytes <- k.consumed_bytes + bytes;
+    k.consumed_frames <- k.consumed_frames + 1;
+    $if (k.consumed_bytes < k.window_bytes // 2 && k.consumed_frames < k.window_frames // 2) { $ret false; }
+    *grant_bytes <- k.consumed_bytes;
+    *grant_frames <- k.consumed_frames;
+    k.consumed_bytes <- 0;
+    k.consumed_frames <- 0;
+    $ret true;
+}
+
+# ---- messages -----------------------------------------------------------------------------------------------------------------------------
+
+# sends one logical message as version 0x0101 frames of at most `fragment` payload bytes; frame_buf holds one frame. Descriptors travel with the first fragment.
+$fn:"ipc_send_message"(&IpcConnection c, &FrameExt ext, uint32 sequence, &[uint8] body, uint64 fragment, &[int64] fds, uint64 fd_count, &[uint8] frame_buf, uint64 deadline) -> int64 {
+    $var: uint64 done <- 0;
+    $var: uint64 take <- 0;
+    $var: uint64 flags <- 0;
+    $var: uint64 count <- fd_count;
+    $var: int64 n <- 0;
+    $var: int64 r <- 0;
+    $if (fragment == 0 || fragment > c.max_frame) { fragment <- c.max_frame; }
+    $loop {
+        take <- body.len - done;
+        flags <- (ext.flags as uint64) & (0xFF ^ (FRAME_FLAG_MORE | FRAME_FLAG_FDS));
+        $if (take > fragment) { take <- fragment; flags <- flags | FRAME_FLAG_MORE; }
+        $if (count > 0) { flags <- flags | FRAME_FLAG_FDS; }
+        n <- WireCodec_encode_ext(ext.frame_type, flags as uint8, ext.stream_id, ext.deadline_ms, sequence, body[done:done + take], frame_buf);
+        $if (n < 0) { $ret n; }
+        r <- ipc_connection_send(c, frame_buf[0:n as uint64], fds, count, deadline);
+        $if (r < 0) { $ret r; }
+        count <- 0;
+        done += take;
+        $if (done >= body.len) { $break; }
+    }
+    $ret 0;
+}
+
+# receives one logical message into message: its length. The connection carries one message at a time, so a fragment of another stream while one is open resets it.
+# header and ext are those of the first fragment.
+$fn:"ipc_receive_message"(&IpcConnection c, &[uint8] frame_buf, &[uint8] message, &FrameHeader header, &FrameExt ext, &[int64] fds, &uint64 fd_count, uint64 deadline) -> int64 {
+    $var: FrameHeader h;
+    $var: FrameExt e;
+    $var: Arr[int64:16] got;
+    $var: uint64 n <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 used <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 count <- 0;
+    $var: bool first <- true;
+    $var: int64 total <- 0;
+    *fd_count <- 0;
+    $loop {
+        total <- ipc_connection_receive(c, frame_buf, &h, &e, &at, got[0:16], &n, deadline);
+        $if (total < 0) {
+            ipc_close_fds(fds, count);
+            $ret total;
+        }
+        $if (first) {
+            *header <- h;
+            *ext <- e;
+        } $else $if (e.stream_id != ext.stream_id || e.frame_type != ext.frame_type) {
+            ipc_close_fds(got[0:16], n);
+            ipc_close_fds(fds, count);
+            $ret ipc_connection_fault(c, IPC_E_STREAM_RESET);
+        }
+        $if (count + n > fds.len || h.payload_length as uint64 > message.len - used) {
+            ipc_close_fds(got[0:16], n);
+            ipc_close_fds(fds, count);
+            $ret ipc_connection_fault(c, IPC_E_FRAME_TOO_LARGE);
+        }
+        i <- 0;
+        $while (i < n) { fds[count] <- got[i]; count += 1; i += 1; }
+        i <- 0;
+        $while (i < h.payload_length as uint64) { message[used + i] <- frame_buf[at + i]; i += 1; }
+        used <- used + h.payload_length as uint64;
+        first <- false;
+        $if (((e.flags as uint64) & FRAME_FLAG_MORE) == 0) { $break; }
+    }
+    *fd_count <- count;
+    $ret used as int64;
+}

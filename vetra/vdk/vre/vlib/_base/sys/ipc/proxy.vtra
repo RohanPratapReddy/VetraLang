@@ -1,0 +1,154 @@
+$lang: 6;
+# proxy.vtra : the routing proxy of section 4: an ingress path mapped to a loopback TCP address, with an in flight limit and a byte watermark. A route that reaches a
+# limit is throttled (BACKPRESSURE_THROTTLED) and admits again once its queued bytes fall to half the watermark. forward connects to the target, sends the request and
+# waits for the response; the caller's ingress loop stops reading while forward reports IPC_E_BACKPRESSURE_FULL.
+$import: ./errors;
+$import: ./wire;
+$import: ./transport;
+$import: ./ticket;
+$import: ./lanes;
+$import: ../../sync/primitives/base/mutex;
+$import: ../../vetra_net/sockets;
+
+$const: uint64 IPC_ROUTES <- 16;
+
+$struct:IpcProxyRoute {
+    &[uint8] ingress_uds_path;
+    &[uint8] target_loopback_addr;
+    uint32 max_inflight_frames;
+    uint32 high_watermark_bytes;
+}
+
+$struct:IpcRouteState {
+    Arr[uint8:108] ingress;
+    uint64 ingress_len;
+    uint64 host;
+    uint64 port;
+    uint64 max_inflight;
+    uint64 watermark;
+    uint64 inflight;
+    uint64 queued;
+    uint64 throttled;
+    uint64 backpressure_events;
+}
+
+$struct:IpcRoutingProxy {
+    Mutex lock;
+    Arr[IpcRouteState:16] routes;
+    uint64 count;
+}
+
+$fn:"IpcRoutingProxy_new"(&IpcRoutingProxy p) {
+    p.lock <- Mutex_new();
+    p.count <- 0;
+    $ret;
+}
+
+# "127.a.b.c:port"; false for anything outside the loopback network
+$fn:"ipc_parse_loopback"(&[uint8] text, &uint64 host, &uint64 port) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 part <- 0;
+    $var: uint64 value <- 0;
+    $var: uint64 digits <- 0;
+    $var: uint64 h <- 0;
+    $var: uint8 want <- 0;
+    $while (part < 5) {
+        value <- 0;
+        digits <- 0;
+        $while (i < text.len && text[i] >= 48 && text[i] <= 57 && digits < 6) {
+            value <- value * 10 + (text[i] - 48) as uint64;
+            i += 1;
+            digits += 1;
+        }
+        $if (digits == 0) { $ret false; }
+        $if (part == 4) { $break; }
+        $if (value > 255 || (part == 0 && value != 127)) { $ret false; }
+        h <- (h <&s 8) | value;
+        want <- '.';
+        $if (part == 3) { want <- ':'; }
+        $if (i >= text.len || text[i] != want) { $ret false; }
+        i += 1;
+        part += 1;
+    }
+    $if (i != text.len || value == 0 || value > 65535) { $ret false; }
+    *host <- h;
+    *port <- value;
+    $ret true;
+}
+
+# the route index. A duplicate ingress path, a non loopback target, or a watermark below one maximum frame is IPC_E_INVALID_CONFIG.
+$fn:"IpcRoutingProxy_add_route"(&IpcRoutingProxy p, &IpcProxyRoute route) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 host <- 0;
+    $var: uint64 port <- 0;
+    $if (route.ingress_uds_path.len == 0 || route.ingress_uds_path.len > 107 || route.max_inflight_frames == 0 || route.high_watermark_bytes as uint64 < IPC_DEFAULT_MAX_FRAME) { $ret IPC_E_INVALID_CONFIG; }
+    $if (!ipc_parse_loopback(route.target_loopback_addr, &host, &port)) { $ret IPC_E_INVALID_CONFIG; }
+    $while (i < p.count) {
+        $if (ipc_bytes_equal(p.routes[i].ingress[0:p.routes[i].ingress_len], route.ingress_uds_path)) { $ret IPC_E_INVALID_CONFIG; }
+        i += 1;
+    }
+    $if (p.count == IPC_ROUTES) { $ret IPC_E_INVALID_CONFIG; }
+    $var: &IpcRouteState s <- &p.routes[p.count];
+    s.ingress_len <- ipc_copy(s.ingress[0:108], 0, route.ingress_uds_path);
+    s.host <- host;
+    s.port <- port;
+    s.max_inflight <- route.max_inflight_frames as uint64;
+    s.watermark <- route.high_watermark_bytes as uint64;
+    s.inflight <- 0;
+    s.queued <- 0;
+    s.throttled <- 0;
+    s.backpressure_events <- 0;
+    p.count += 1;
+    $ret p.count as int64 - 1;
+}
+
+# admits one frame of `bytes`; false puts or keeps the route throttled
+$fn:"ipc_route_admit"(&IpcRoutingProxy p, uint64 index, uint64 bytes) -> bool {
+    $var: bool ok <- false;
+    $var: &IpcRouteState s <- &p.routes[index];
+    Mutex_lock(&p.lock);
+    $if (s.throttled != 0 && s.inflight < s.max_inflight && s.queued <= s.watermark // 2) { s.throttled <- 0; }
+    $if (s.throttled == 0) {
+        $if (s.inflight < s.max_inflight && s.queued + bytes <= s.watermark) {
+            s.inflight <- s.inflight + 1;
+            s.queued <- s.queued + bytes;
+            ok <- true;
+        } $else {
+            s.throttled <- 1;
+            s.backpressure_events <- s.backpressure_events + 1;
+        }
+    }
+    Mutex_unlock(&p.lock);
+    $ret ok;
+}
+
+$fn:"ipc_route_done"(&IpcRoutingProxy p, uint64 index, uint64 bytes) {
+    Mutex_lock(&p.lock);
+    p.routes[index].inflight <- p.routes[index].inflight - 1;
+    p.routes[index].queued <- p.routes[index].queued - bytes;
+    Mutex_unlock(&p.lock);
+    $ret;
+}
+
+$fn:"IpcRoutingProxy_forward_with_backpressure"(&IpcRoutingProxy p, uint64 index, &ControlRequest request, uint32 deadline_ms, &[uint8] rx, &IpcExchange x, &ControlResponse response) -> int64 {
+    $var: IpcConnection c;
+    $var: SocketAddress address;
+    $var: CapabilityTicket none;
+    $var: uint64 bytes <- request.operation.len + request.target_group.len + request.headers.len + request.payload.len;
+    $var: int64 fd <- 0;
+    $var: int64 r <- 0;
+    $if (index >= p.count) { $ret IPC_E_LANE_NOT_BOUND; }
+    $if (!ipc_route_admit(p, index, bytes)) { $ret IPC_E_BACKPRESSURE_FULL; }
+    fd <- net_socket(2, 1);
+    $if (fd < 0) { ipc_route_done(p, index, bytes); $ret IPC_E_NOT_SUPPORTED; }
+    $if (SocketAddress_v4(&address, p.routes[index].host, p.routes[index].port) != 0 || net_connect(fd, &address) < 0) {
+        net_close(fd);
+        ipc_route_done(p, index, bytes);
+        $ret IPC_E_LANE_NOT_BOUND;
+    }
+    r <- ipc_connection_init(&c, fd, IPC_KIND_STREAM, rx, IPC_DEFAULT_MAX_FRAME);
+    $if (r == 0) { r <- MultiLaneIpcBroker_send_request_with(&c, request, deadline_ms, &none, false, x, response); }
+    ipc_connection_close(&c);
+    ipc_route_done(p, index, bytes);
+    $ret r;
+}

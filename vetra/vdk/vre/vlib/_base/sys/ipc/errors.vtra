@@ -1,0 +1,82 @@
+$lang: 6;
+# errors.vtra : the error band E10720..E10739 of the multi lane IPC library (docs/non-std/sys/lib-sys-ipc-library.md section 11) with messages and wire status.
+# Functions answer 0 or a positive count on success and 0 - code on failure; the detail of a failure (peer version, uid, claimed length, reset reason) is returned
+# through the out parameters named by each function.
+
+@error_band("E10720..E10739")
+$enum: SysIpcError : uint16 {
+    ERR_SYS_IPC_INVALID_MAGIC = 10720,
+    ERR_SYS_IPC_PROTOCOL_MISMATCH = 10721,
+    ERR_SYS_IPC_CHECKSUM_MISMATCH = 10722,
+    ERR_SYS_IPC_FRAME_TOO_LARGE = 10723,
+    ERR_SYS_IPC_PEER_CRED_DENIED = 10724,
+    ERR_SYS_IPC_TICKET_EXPIRED = 10725,
+    ERR_SYS_IPC_TICKET_SIGNATURE_INVALID = 10726,
+    ERR_SYS_IPC_BACKPRESSURE_FULL = 10727,
+    ERR_SYS_IPC_LANE_NOT_BOUND = 10728,
+    ERR_SYS_IPC_TICKET_REVOKED = 10729,
+    ERR_SYS_IPC_TICKET_OPERATION_DENIED = 10730,
+    ERR_SYS_IPC_SOCKET_PATH_IN_USE = 10731,
+    ERR_SYS_IPC_FD_PASSING_REJECTED = 10732,
+    ERR_SYS_IPC_DEADLINE_EXCEEDED = 10733,
+    ERR_SYS_IPC_STREAM_RESET = 10734,
+    ERR_SYS_IPC_SHM_SEAL_FAILED = 10735,
+    ERR_SYS_IPC_PEER_GONE = 10736,
+    ERR_SYS_IPC_NOT_SUPPORTED = 10737,
+    ERR_SYS_IPC_INVALID_CONFIG = 10738,
+    ERR_SYS_IPC_CANCELLED = 10739
+}
+
+$const: int64 IPC_E_INVALID_MAGIC <- 0 - 10720;
+$const: int64 IPC_E_PROTOCOL_MISMATCH <- 0 - 10721;
+$const: int64 IPC_E_CHECKSUM_MISMATCH <- 0 - 10722;
+$const: int64 IPC_E_FRAME_TOO_LARGE <- 0 - 10723;
+$const: int64 IPC_E_PEER_CRED_DENIED <- 0 - 10724;
+$const: int64 IPC_E_TICKET_EXPIRED <- 0 - 10725;
+$const: int64 IPC_E_TICKET_SIGNATURE_INVALID <- 0 - 10726;
+$const: int64 IPC_E_BACKPRESSURE_FULL <- 0 - 10727;
+$const: int64 IPC_E_LANE_NOT_BOUND <- 0 - 10728;
+$const: int64 IPC_E_TICKET_REVOKED <- 0 - 10729;
+$const: int64 IPC_E_TICKET_OPERATION_DENIED <- 0 - 10730;
+$const: int64 IPC_E_SOCKET_PATH_IN_USE <- 0 - 10731;
+$const: int64 IPC_E_FD_PASSING_REJECTED <- 0 - 10732;
+$const: int64 IPC_E_DEADLINE_EXCEEDED <- 0 - 10733;
+$const: int64 IPC_E_STREAM_RESET <- 0 - 10734;
+$const: int64 IPC_E_SHM_SEAL_FAILED <- 0 - 10735;
+$const: int64 IPC_E_PEER_GONE <- 0 - 10736;
+$const: int64 IPC_E_NOT_SUPPORTED <- 0 - 10737;
+$const: int64 IPC_E_INVALID_CONFIG <- 0 - 10738;
+$const: int64 IPC_E_CANCELLED <- 0 - 10739;
+
+$fn:"sys_ipc_error_message"(int64 status) -> str {
+    $if (status == IPC_E_INVALID_MAGIC) { $ret "frame magic bytes are not 0x5349"; }
+    $if (status == IPC_E_PROTOCOL_MISMATCH) { $ret "peer speaks a different protocol major version"; }
+    $if (status == IPC_E_CHECKSUM_MISMATCH) { $ret "frame checksum mismatch"; }
+    $if (status == IPC_E_FRAME_TOO_LARGE) { $ret "frame is larger than the lane accepts"; }
+    $if (status == IPC_E_PEER_CRED_DENIED) { $ret "peer credentials are not authorized"; }
+    $if (status == IPC_E_TICKET_EXPIRED) { $ret "capability ticket is outside its validity window"; }
+    $if (status == IPC_E_TICKET_SIGNATURE_INVALID) { $ret "capability ticket signature is invalid"; }
+    $if (status == IPC_E_BACKPRESSURE_FULL) { $ret "route is at its in flight limit"; }
+    $if (status == IPC_E_LANE_NOT_BOUND) { $ret "no listener for the lane"; }
+    $if (status == IPC_E_TICKET_REVOKED) { $ret "capability ticket is revoked or used up"; }
+    $if (status == IPC_E_TICKET_OPERATION_DENIED) { $ret "operation is not permitted by the ticket"; }
+    $if (status == IPC_E_SOCKET_PATH_IN_USE) { $ret "a live listener already holds the socket path"; }
+    $if (status == IPC_E_FD_PASSING_REJECTED) { $ret "descriptors were rejected"; }
+    $if (status == IPC_E_DEADLINE_EXCEEDED) { $ret "request deadline expired"; }
+    $if (status == IPC_E_STREAM_RESET) { $ret "peer reset the stream"; }
+    $if (status == IPC_E_SHM_SEAL_FAILED) { $ret "shared memory is not sealed against resizing"; }
+    $if (status == IPC_E_PEER_GONE) { $ret "peer is gone"; }
+    $if (status == IPC_E_NOT_SUPPORTED) { $ret "transport or feature is not available"; }
+    $if (status == IPC_E_INVALID_CONFIG) { $ret "invalid configuration"; }
+    $if (status == IPC_E_CANCELLED) { $ret "request was cancelled"; }
+    $ret "unknown ipc status";
+}
+
+# the status carried on the wire: authentication family 403, deadline 504, frame too large 413, other client errors 400, transport faults 500
+$fn:"sys_ipc_error_status"(int64 status) -> int64 {
+    $if (status == IPC_E_PEER_CRED_DENIED || status == IPC_E_TICKET_EXPIRED || status == IPC_E_TICKET_SIGNATURE_INVALID || status == IPC_E_TICKET_REVOKED || status == IPC_E_TICKET_OPERATION_DENIED) { $ret 403; }
+    $if (status == IPC_E_DEADLINE_EXCEEDED) { $ret 504; }
+    $if (status == IPC_E_FRAME_TOO_LARGE) { $ret 413; }
+    $if (status == IPC_E_INVALID_MAGIC || status == IPC_E_PROTOCOL_MISMATCH || status == IPC_E_CHECKSUM_MISMATCH || status == IPC_E_FD_PASSING_REJECTED || status == IPC_E_INVALID_CONFIG) { $ret 400; }
+    $ret 500;
+}
