@@ -185,7 +185,7 @@ $fn:"driver_host_mmap_low"(uint64 len) -> int64 { $ret $sys_call(DRIVER_HOST_NR_
 # the physical address of a mapped page: /proc/self/pagemap entry (bit 63 present, bits 0 to 54 page frame number; the kernel shows 0 frame numbers without CAP_SYS_ADMIN).
 # Touches the page first so that it is resident. Answers 0 and the physical address, or the negated errno, or 0 - 14 (EFAULT) when the frame number is hidden or the page absent.
 $fn:"driver_host_virt_to_phys"(uint64 vaddr, &uint64 phys) -> int64 {
-    $var: int64 fd <- driver_host_open("/proc/self/pagemap", DRIVER_HOST_O_RDONLY); $var: Arr[uint8:8] e; $var: int64 n <- 0; $var: uint64 ent <- 0; $var: uint64 pfn <- 0; $var: &uint8 touch <- vaddr as &uint8; $var: uint64 sink <- *touch as uint64;
+    $var: int64 fd <- driver_host_open("/proc/self/pagemap", DRIVER_HOST_O_RDONLY); $var: Arr[uint8:8] e; $var: int64 n <- 0; $var: uint64 ent <- 0; $var: uint64 pfn <- 0; $var: uint64 sink <- load_u8(vaddr as ptr) as uint64;
     $if (fd < 0) { $ret fd; }
     n <- driver_host_pread(fd, (vaddr // 4096) * 8, e[0:8]);
     driver_host_close(fd);

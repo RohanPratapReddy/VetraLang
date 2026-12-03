@@ -14,13 +14,13 @@ $const: uint64 DRIVER_IRQ_HANDLED <- 1;
 $const: uint64 DRIVER_IRQ_WAKE_BOTTOM_HALF <- 2;
 
 $fn:"driver_field_mask"(uint64 lsb, uint64 width) -> uint64 {
-    $if (width >= 64) { $ret 0 - 1; }
+    $if (width >= 64) { $ret 0xFFFFFFFFFFFFFFFF; }
     $ret ((1 <&s width) - 1) <&s lsb;
 }
 $fn:"driver_field_get"(uint64 reg, uint64 lsb, uint64 width) -> uint64 { $ret (reg & driver_field_mask(lsb, width)) >&s lsb; }
 $fn:"driver_field_set"(uint64 reg, uint64 lsb, uint64 width, uint64 value) -> uint64 {
     $var: uint64 m <- driver_field_mask(lsb, width);
-    $ret (reg & (m ^ (0 - 1))) | ((value <&s lsb) & m);
+    $ret (reg & (m ^ 0xFFFFFFFFFFFFFFFF)) | ((value <&s lsb) & m);
 }
 # effect of a CPU write on a register of the given access type: the new register value (old value is the hardware state)
 $fn:"driver_reg_apply_write"(uint64 access, uint64 old, uint64 written) -> uint64 {
@@ -28,8 +28,8 @@ $fn:"driver_reg_apply_write"(uint64 access, uint64 old, uint64 written) -> uint6
         $case 0: { $ret old; }
         $case 1: { $ret written; }
         $case 2: { $ret written; }
-        $case 3: { $ret old & (written ^ (0 - 1)); }
-        $case 6: { $ret old & (written ^ (0 - 1)); }
+        $case 3: { $ret old & (written ^ 0xFFFFFFFFFFFFFFFF); }
+        $case 6: { $ret old & (written ^ 0xFFFFFFFFFFFFFFFF); }
         $case 4: { $ret old | written; }
         else: { $ret old; }
     }
@@ -81,7 +81,7 @@ $fn:"driver_ring_used"(uint64 head, uint64 tail) -> uint64 { $ret head - tail; }
 $fn:"driver_ring_full"(uint64 head, uint64 tail, uint64 size) -> bool { $ret head - tail >= size; }
 $fn:"driver_ring_empty"(uint64 head, uint64 tail) -> bool { $ret head == tail; }
 $fn:"driver_ring_slot"(uint64 counter, uint64 size) -> uint64 { $ret counter & (size - 1); }
-$fn:"driver_align_up"(uint64 v, uint64 align) -> uint64 { $ret (v + align - 1) & ((align - 1) ^ (0 - 1)); }
-$fn:"driver_align_down"(uint64 v, uint64 align) -> uint64 { $ret v & ((align - 1) ^ (0 - 1)); }
+$fn:"driver_align_up"(uint64 v, uint64 align) -> uint64 { $ret (v + align - 1) & ((align - 1) ^ 0xFFFFFFFFFFFFFFFF); }
+$fn:"driver_align_down"(uint64 v, uint64 align) -> uint64 { $ret v & ((align - 1) ^ 0xFFFFFFFFFFFFFFFF); }
 # compact ISR vector: class mask in the high 4 bits of the 24 bit value, id in the low 20
 $fn:"driver_isr_vector"(uint64 class_mask, uint64 id) -> uint64 { $ret ((class_mask & 0xF) <&s 20) | (id & 0xFFFFF); }

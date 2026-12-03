@@ -52,16 +52,16 @@ $fn:"mmio_window_check"(&MmioWindow w, uint64 off, uint64 width) -> int64 {
     $ret driver_mmio_check(off, width, w.size);
 }
 $fn:"mmio_window_load"(uint64 addr, uint64 width) -> uint64 {
-    $if (width == 1) { $var: &uint8 p1 <- addr as &uint8; $ret *p1 as uint64; }
-    $if (width == 2) { $var: &uint16 p2 <- addr as &uint16; $ret *p2 as uint64; }
-    $if (width == 4) { $var: &uint32 p4 <- addr as &uint32; $ret *p4 as uint64; }
-    $var: &uint64 p8 <- addr as &uint64; $ret *p8;
+    $if (width == 1) { $ret load_u8(addr as ptr) as uint64; }
+    $if (width == 2) { $ret load_u16(addr as ptr) as uint64; }
+    $if (width == 4) { $ret load_u32(addr as ptr) as uint64; }
+    $ret load_i64(addr as ptr) as uint64;
 }
 $fn:"mmio_window_store"(uint64 addr, uint64 width, uint64 v) -> int64 {
-    $if (width == 1) { $var: &uint8 p1 <- addr as &uint8; *p1 <- (v & 0xFF) as uint8; $ret 0; }
-    $if (width == 2) { $var: &uint16 p2 <- addr as &uint16; *p2 <- (v & 0xFFFF) as uint16; $ret 0; }
-    $if (width == 4) { $var: &uint32 p4 <- addr as &uint32; *p4 <- (v & 0xFFFFFFFF) as uint32; $ret 0; }
-    $var: &uint64 p8 <- addr as &uint64; *p8 <- v; $ret 0;
+    $if (width == 1) { store_u8(addr as ptr, (v & 0xFF) as uint8); $ret 0; }
+    $if (width == 2) { store_u16(addr as ptr, (v & 0xFFFF) as uint16); $ret 0; }
+    $if (width == 4) { store_u32(addr as ptr, (v & 0xFFFFFFFF) as uint32); $ret 0; }
+    store_i64(addr as ptr, v as int64); $ret 0;
 }
 $fn:"mmio_window_read"(&MmioWindow w, uint64 off, uint64 width, &uint64 v) -> int64 {
     $var: int64 e <- mmio_window_check(w, off, width);
