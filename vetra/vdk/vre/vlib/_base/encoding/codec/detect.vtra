@@ -1,0 +1,35 @@
+$lang: 6;
+# detect.vtra : a guess at the charset of bytes that carry no label.
+#   enc_detect_charset(&[uint8] bytes, &uint64 confidence) -> uint64        a charset id; confidence 0 .. 100
+#       a byte order mark decides (100). Then: only bytes below 0x80 without NUL is ASCII (100); NUL bytes gathered on one side of the byte pairs is UTF-16 (70);
+#       well formed UTF-8 is UTF-8 (95); anything else is taken as windows-1252 (20). No language statistics, so single byte charsets are not told apart.
+$import: ./unicode;
+$import: ./codec;
+
+$fn:"enc_detect_charset"(&[uint8] bytes, &uint64 confidence) -> uint64 {
+    $var: uint64 bom <- 0;
+    $var: int64 found <- enc_detect_bom(bytes, &bom);
+    $var: uint64 i <- 0;
+    $var: uint64 even <- 0;
+    $var: uint64 odd <- 0;
+    $var: uint64 high <- 0;
+    $var: uint64 pairs <- bytes.len // 2;
+    $var: int64 id <- 0;
+    $if (found >= 0) { *confidence <- 100; $ret found as uint64; }
+    $while (i < bytes.len) {
+        $if (bytes[i] == 0) { $if (i % 2 == 0) { even += 1; } $else { odd += 1; } }
+        $if (bytes[i] >= 0x80) { high += 1; }
+        i += 1;
+    }
+    $if (even == 0 && odd == 0 && high == 0) { *confidence <- 100; $ret ENC_CS_ASCII; }
+    $if (bytes.len % 2 == 0 && pairs > 1) {
+        # text of the Latin range in 16 bit units has a zero in most high bytes and almost none in the low ones
+        $if (odd * 10 >= pairs * 4 && even * 20 <= pairs) { *confidence <- 70; $ret ENC_CS_UTF16_LE; }
+        $if (even * 10 >= pairs * 4 && odd * 20 <= pairs) { *confidence <- 70; $ret ENC_CS_UTF16_BE; }
+    }
+    $if (even == 0 && odd == 0 && enc_utf8_validate(bytes)) { *confidence <- 95; $ret ENC_CS_UTF8; }
+    id <- enc_charset_lookup("windows-1252");
+    *confidence <- 20;
+    $if (id < 0) { *confidence <- 0; $ret ENC_CS_ASCII; }
+    $ret id as uint64;
+}

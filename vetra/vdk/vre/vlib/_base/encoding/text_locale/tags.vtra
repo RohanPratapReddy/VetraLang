@@ -1,0 +1,107 @@
+$lang: 6;
+# tags.vtra : language tags (language, script, region, variants) and digit grouping.
+#   loc_parse_tag(&[uint8] tag, &LanguageTag t) -> 0 or -22        subtags joined by '-' or '_'; a POSIX ".charset" or "@modifier" tail is ignored; extensions and private use are refused
+#   loc_format_tag(&LanguageTag t, &[uint8] out) -> length or -28   canonical case: language lower, script capitalised, region upper, variants lower, joined by '-'
+#   loc_format_grouped(int64 v, str separator, uint64 first, uint64 further, &[uint8] out) -> length or -28
+#       first digits form the lowest group, further digits each group above (3, 3 for thousands; 3, 2 for the Indian grouping); first 0 writes no separator
+# The registry of subtags is not consulted: only the form is checked.
+
+$struct:LanguageTag { Arr[uint8:8] language; uint64 language_len; Arr[uint8:4] script; uint64 script_len; Arr[uint8:3] region; uint64 region_len; Arr[uint8:32] variants; uint64 variants_len; }
+
+$fn:"loc_tag_alpha"(&[uint8] s) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z'))) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"loc_tag_digits"(&[uint8] s) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (s[i] < '0' || s[i] > '9') { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"loc_tag_alnum"(&[uint8] s) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z') || (s[i] >= '0' && s[i] <= '9'))) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"loc_tag_lower"(uint8 c) -> uint8 { $if (c >= 'A' && c <= 'Z') { $ret c + 32; } $ret c; }
+$fn:"loc_tag_upper"(uint8 c) -> uint8 { $if (c >= 'a' && c <= 'z') { $ret c - 32; } $ret c; }
+
+$fn:"loc_parse_tag"(&[uint8] tag, &LanguageTag t) -> int64 {
+    $var: uint64 end <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 stage <- 0;
+    t.language_len <- 0; t.script_len <- 0; t.region_len <- 0; t.variants_len <- 0;
+    $while (end < tag.len && tag[end] != '.' && tag[end] != '@') { end += 1; }
+    $if (end == 0) { $ret -22; }
+    $while (s <= end) {
+        e <- s;
+        $while (e < end && tag[e] != '-' && tag[e] != '_') { e += 1; }
+        n <- e - s;
+        $if (n == 0 || n > 8 || !loc_tag_alnum(tag[s:e])) { $ret -22; }
+        i <- 0;
+        $if (stage == 0) {
+            $if (n < 2 || !loc_tag_alpha(tag[s:e])) { $ret -22; }
+            $while (i < n) { t.language[i] <- loc_tag_lower(tag[s + i]); i += 1; }
+            t.language_len <- n; stage <- 1;
+        } $else $if (stage == 1 && n == 4 && loc_tag_alpha(tag[s:e])) {
+            $while (i < n) { t.script[i] <- loc_tag_lower(tag[s + i]); i += 1; }
+            t.script[0] <- loc_tag_upper(t.script[0]);
+            t.script_len <- 4; stage <- 2;
+        } $else $if (stage < 3 && ((n == 2 && loc_tag_alpha(tag[s:e])) || (n == 3 && loc_tag_digits(tag[s:e])))) {
+            $while (i < n) { t.region[i] <- loc_tag_upper(tag[s + i]); i += 1; }
+            t.region_len <- n; stage <- 3;
+        } $else $if (n >= 5 || (n == 4 && tag[s] >= '0' && tag[s] <= '9')) {
+            $if (t.variants_len + n + 1 > 32) { $ret -22; }
+            $if (t.variants_len > 0) { t.variants[t.variants_len] <- '-'; t.variants_len += 1; }
+            $while (i < n) { t.variants[t.variants_len] <- loc_tag_lower(tag[s + i]); t.variants_len += 1; i += 1; }
+            stage <- 3;
+        } $else { $ret -22; }
+        s <- e + 1;
+    }
+    $ret 0;
+}
+
+$fn:"loc_tag_join"(&[uint8] part, &[uint8] out, &uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $if (part.len == 0) { $ret true; }
+    $if (*n > 0) { $if (*n >= out.len) { $ret false; } out[*n] <- '-'; *n += 1; }
+    $if (part.len > out.len - *n) { $ret false; }
+    $while (i < part.len) { out[*n] <- part[i]; *n += 1; i += 1; }
+    $ret true;
+}
+
+$fn:"loc_format_tag"(&LanguageTag t, &[uint8] out) -> int64 {
+    $var: uint64 n <- 0;
+    $if (!loc_tag_join(t.language[0:t.language_len], out, &n) || !loc_tag_join(t.script[0:t.script_len], out, &n) || !loc_tag_join(t.region[0:t.region_len], out, &n) || !loc_tag_join(t.variants[0:t.variants_len], out, &n)) { $ret -28; }
+    $ret n as int64;
+}
+
+$fn:"loc_format_grouped"(int64 v, str separator, uint64 first, uint64 further, &[uint8] out) -> int64 {
+    $var: Arr[uint8:20] d;
+    $var: uint64 a <- v as uint64;
+    $var: uint64 count <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: bool cut <- false;
+    $if (v < 0) { a <- 0 - a; }
+    $loop { d[count] <- ('0' + a % 10) as uint8; count += 1; a <- a // 10; $if (a == 0) { $break; } }
+    $if (v < 0) { $if (out.len == 0) { $ret -28; } out[0] <- '-'; n <- 1; }
+    i <- count;
+    $while (i > 0) {
+        i -= 1;
+        $if (n >= out.len) { $ret -28; }
+        out[n] <- d[i]; n += 1;
+        # i digits remain below this one
+        cut <- first > 0 && i >= first && (i == first || (further > 0 && (i - first) % further == 0));
+        $if (cut) {
+            $if (separator.len > out.len - n) { $ret -28; }
+            k <- 0;
+            $while (k < separator.len) { out[n] <- separator[k]; n += 1; k += 1; }
+        }
+    }
+    $ret n as int64;
+}

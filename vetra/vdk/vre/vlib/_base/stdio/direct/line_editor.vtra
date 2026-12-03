@@ -1,0 +1,178 @@
+$lang: 6;
+# line_editor.vtra : editing one line of input with the keys of key_decode, with history.
+#   LineEditor_init(&LineEditor e, &InputHistory history), LineEditor_text(&LineEditor e) -> str, LineEditor_cursor(&LineEditor e) -> uint64 (bytes)
+#   LineEditor_apply(&LineEditor e, &KeyPress key) -> uint64         LINE_EDITING, LINE_ACCEPTED, LINE_CANCELLED (control c), LINE_END_OF_INPUT (control d on an empty line)
+#   LineEditor_render(&LineEditor e, str prompt, &[uint8] out) -> uint64      the bytes that redraw the line and place the cursor, 0 when out is too small
+#   tty_edit_line(int64 fd, str prompt, &InputHistory history, &[uint8] out, &uint64 n) -> int64     raw mode, edit, restore: 0 accepted (and added to the history),
+#       IO_E_INTR cancelled, IO_E_UNEXPECTED_EOF end of input, IO_E_NOBUFS the line does not fit out, or the failure of the terminal
+# Keys: arrows, home, end, delete, backspace, control a e b f k u w d c, up and down for the history. Each code point is taken to fill one column.
+$import: ./errors;
+$import: ./raw;
+$import: ./terminal;
+$import: ./screen;
+
+$const: uint64 LINE_EDITING <- 0;
+$const: uint64 LINE_ACCEPTED <- 1;
+$const: uint64 LINE_CANCELLED <- 2;
+$const: uint64 LINE_END_OF_INPUT <- 3;
+$const: uint64 LINE_BYTES <- 512;
+
+$struct:LineEditor { Arr[uint8:512] text; uint64 len; uint64 cursor; uint64 back; &InputHistory history; }
+
+$fn:"LineEditor_init"(&LineEditor e, &InputHistory history) { e.len <- 0; e.cursor <- 0; e.back <- 0; e.history <- history; $ret; }
+$fn:"LineEditor_text"(&LineEditor e) -> str { $ret e.text[0:e.len]; }
+$fn:"LineEditor_cursor"(&LineEditor e) -> uint64 { $ret e.cursor; }
+
+$fn:"line_before"(&LineEditor e, uint64 at) -> uint64 {
+    $if (at == 0) { $ret 0; }
+    at -= 1;
+    $while (at > 0 && (e.text[at] & 0xC0) == 0x80) { at -= 1; }
+    $ret at;
+}
+$fn:"line_after"(&LineEditor e, uint64 at) -> uint64 {
+    $if (at >= e.len) { $ret e.len; }
+    at += 1;
+    $while (at < e.len && (e.text[at] & 0xC0) == 0x80) { at += 1; }
+    $ret at;
+}
+
+$fn:"line_delete"(&LineEditor e, uint64 from, uint64 to) {
+    $var: uint64 i <- to;
+    $var: uint64 gone <- to - from;
+    $while (i < e.len) { e.text[i - gone] <- e.text[i]; i += 1; }
+    e.len -= gone; e.cursor <- from;
+    $ret;
+}
+
+$fn:"line_insert"(&LineEditor e, uint64 cp) {
+    $var: Arr[uint8:4] bytes;
+    $var: uint64 n <- screen_put_code(bytes[0:4], 0, cp);
+    $var: uint64 i <- 0;
+    $if (e.len + n > LINE_BYTES) { $ret; }
+    i <- e.len;
+    $while (i > e.cursor) { i -= 1; e.text[i + n] <- e.text[i]; }
+    i <- 0;
+    $while (i < n) { e.text[e.cursor + i] <- bytes[i]; i += 1; }
+    e.len += n; e.cursor += n;
+    $ret;
+}
+
+# back 0 is the line being typed; moving through the history replaces it
+$fn:"line_recall"(&LineEditor e, uint64 back) {
+    $var: str old;
+    $var: uint64 i <- 0;
+    $if (back == 0) { e.len <- 0; e.cursor <- 0; e.back <- 0; $ret; }
+    $if (!InputHistory_get(e.history, back - 1, &old)) { $ret; }
+    $while (i < old.len && i < LINE_BYTES) { e.text[i] <- old[i]; i += 1; }
+    e.len <- i; e.cursor <- i; e.back <- back;
+    $ret;
+}
+
+$fn:"LineEditor_apply"(&LineEditor e, &KeyPress key) -> uint64 {
+    $var: uint64 at <- 0;
+    $var: bool control <- (key.modifiers & KEY_MOD_CONTROL) != 0;
+    $if (key.kind == KEY_ENTER) { $ret LINE_ACCEPTED; }
+    $if (key.kind == KEY_BACKSPACE) { $if (e.cursor > 0) { line_delete(e, line_before(e, e.cursor), e.cursor); } $ret LINE_EDITING; }
+    $if (key.kind == KEY_DELETE) { $if (e.cursor < e.len) { line_delete(e, e.cursor, line_after(e, e.cursor)); } $ret LINE_EDITING; }
+    $if (key.kind == KEY_LEFT) { e.cursor <- line_before(e, e.cursor); $ret LINE_EDITING; }
+    $if (key.kind == KEY_RIGHT) { e.cursor <- line_after(e, e.cursor); $ret LINE_EDITING; }
+    $if (key.kind == KEY_HOME) { e.cursor <- 0; $ret LINE_EDITING; }
+    $if (key.kind == KEY_END) { e.cursor <- e.len; $ret LINE_EDITING; }
+    $if (key.kind == KEY_UP) { line_recall(e, e.back + 1); $ret LINE_EDITING; }
+    $if (key.kind == KEY_DOWN) { $if (e.back > 0) { line_recall(e, e.back - 1); } $ret LINE_EDITING; }
+    $if (key.kind != KEY_CHARACTER) { $ret LINE_EDITING; }
+    $if (!control) {
+        $if (key.modifiers == 0 && key.code >= 32) { line_insert(e, key.code); }
+        $ret LINE_EDITING;
+    }
+    $if (key.code == 'c') { $ret LINE_CANCELLED; }
+    $if (key.code == 'd') {
+        $if (e.len == 0) { $ret LINE_END_OF_INPUT; }
+        $if (e.cursor < e.len) { line_delete(e, e.cursor, line_after(e, e.cursor)); }
+    }
+    $if (key.code == 'a') { e.cursor <- 0; }
+    $if (key.code == 'e') { e.cursor <- e.len; }
+    $if (key.code == 'b') { e.cursor <- line_before(e, e.cursor); }
+    $if (key.code == 'f') { e.cursor <- line_after(e, e.cursor); }
+    $if (key.code == 'k') { e.len <- e.cursor; }
+    $if (key.code == 'u') { line_delete(e, 0, e.cursor); }
+    $if (key.code == 'w') {
+        at <- e.cursor;
+        $while (at > 0 && e.text[at - 1] == ' ') { at -= 1; }
+        $while (at > 0 && e.text[at - 1] != ' ') { at -= 1; }
+        line_delete(e, at, e.cursor);
+    }
+    $ret LINE_EDITING;
+}
+
+$fn:"line_put"(&[uint8] out, &uint64 n, str text) -> bool {
+    $var: uint64 i <- 0;
+    $if (text.len > out.len - *n) { $ret false; }
+    $while (i < text.len) { out[*n] <- text[i]; *n += 1; i += 1; }
+    $ret true;
+}
+
+$fn:"LineEditor_render"(&LineEditor e, str prompt, &[uint8] out) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 at <- e.cursor;
+    $var: uint64 behind <- 0;
+    $var: uint64 moved <- 0;
+    # return to the first column, redraw, clear the rest of the line
+    $if (!line_put(out, &n, "\r") || !line_put(out, &n, prompt) || !line_put(out, &n, e.text[0:e.len])) { $ret 0; }
+    $if (out.len - n < 3) { $ret 0; }
+    out[n] <- 27; out[n + 1] <- '['; out[n + 2] <- 'K'; n += 3;
+    $while (at < e.len) { at <- line_after(e, at); behind += 1; }
+    $if (behind > 0) {
+        moved <- ansi_cursor_back(out[n:out.len], behind);
+        $if (moved == 0) { $ret 0; }
+        n += moved;
+    }
+    $ret n;
+}
+
+$fn:"tty_edit_line"(int64 fd, str prompt, &InputHistory history, &[uint8] out, &uint64 n) -> int64 {
+    $var: LineEditor e;
+    $var: KeyPress key;
+    $var: Arr[uint8:36] saved;
+    $var: Arr[uint8:64] pending;
+    $var: Arr[uint8:2048] frame;
+    $var: uint64 have <- 0;
+    $var: uint64 used <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 drawn <- 0;
+    $var: uint64 outcome <- LINE_EDITING;
+    $var: int64 got <- 0;
+    $var: int64 st <- tty_raw_enter(fd, saved[0:36]);
+    *n <- 0;
+    $if (st < 0) { $ret st; }
+    LineEditor_init(&e, history);
+    $while (outcome == LINE_EDITING) {
+        drawn <- LineEditor_render(&e, prompt, frame[0:2048]);
+        $if (drawn > 0) { st <- io_write_all(fd, frame[0:drawn]); $if (st < 0) { $break; } }
+        $if (have == 64) { have <- 0; }
+        got <- io_read(fd, pending[have:64]);
+        $if (got == IO_E_INTR) { $continue; }
+        $if (got <= 0) { st <- got; $if (got == 0) { st <- IO_E_UNEXPECTED_EOF; } $break; }
+        have += got as uint64;
+        $while (outcome == LINE_EDITING) {
+            used <- key_decode(pending[0:have], &key);
+            $if (used == 0) { $break; }
+            i <- used;
+            $while (i < have) { pending[i - used] <- pending[i]; i += 1; }
+            have -= used;
+            outcome <- LineEditor_apply(&e, &key);
+        }
+        st <- 0;
+    }
+    io_write_all(fd, "\r\n");
+    tty_raw_leave(fd, saved[0:36]);
+    $if (st < 0) { $ret st; }
+    $if (outcome == LINE_CANCELLED) { $ret IO_E_INTR; }
+    $if (outcome == LINE_END_OF_INPUT) { $ret IO_E_UNEXPECTED_EOF; }
+    $if (e.len > out.len) { $ret IO_E_NOBUFS; }
+    i <- 0;
+    $while (i < e.len) { out[i] <- e.text[i]; i += 1; }
+    *n <- e.len;
+    InputHistory_add(history, e.text[0:e.len]);
+    $ret 0;
+}
