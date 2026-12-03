@@ -9,21 +9,22 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
-| runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
+| engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
+| key | installation key and release workflows | `docs/platform/seal` | `vdk/tools/vetrac/seal`, `.github/workflows` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 2 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 3 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 5 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
-| 6 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 7 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 8 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 9 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 10 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 1 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 2 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 4 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
+| 5 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 6 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 8 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 10 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
 | 11 | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
 
 ## Held until the compiler is complete
@@ -96,12 +97,13 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - TOML, YAML, zstd and Ed25519 library units unverified here, so those work-arounds remain.
 - Pass 2 (5ff4dc20b): VF-14 fixed in `vpackage`; VF-13 scopes and opt-in signed index added. Open: unchecked without an index key, no snapshot expiry, `vetra pkg` does not forward `snapshot/yank/unyank/search/info`; old Python checks under `tests/` need porting to Vetra.
 
-### R: runtime environment (running; `runtime-environment.md`)
+### R: runtime environment (`runtime-environment.md`)
 - Waits on the virtual machine: run and dry run, image and `.vlib` verification, boot image, instances, agent interface, conformance levels, non-Vetra hosting and value marshalling.
 - Waits on sealing: rematerialisation, sealed input, `.vsig` signatures, revocation feed lists, seal policy floor and ceiling.
 - Not built: package manager forms, Windows `.zip`, add-on and bundle artifacts, `current` link, registry index anchors, executable memory probe, archives over 64 MiB unpacked, two old test families.
 - Library faults: zstandard traps computing a frame content checksum (system or service libraries); `$std::errors` as a package does not compile (`_base/errors/runtime/core.vtra`).
 - Error registry cannot be assembled: `E_BUDGET_EXCEEDED` and `E_SHRINK_BLOCKED` have two numbers each; three codes have two names; scan peaks near 3.7 GB; generated tables differ from conventions 8.16.
+- Pass of 2026-12-03 (VF-18 fixed, `$drop` repairs): first compile and commit `vre/distribution/artifacts.vtra` with the changed `archive.vtra`, `vpi.vtra` and its test (never compiled); rerun the 17 tests on the newer compiler; update `runtime-environment.md`; mark VF-18 fixed in `vulnerability-fixes.md`.
 
 ### L: service libraries (resume list at the top of `services.vcf`)
 - At the last whole check, taken before most fixes, 413 `stdlib` files were refused (898 accepted); not re-run.
