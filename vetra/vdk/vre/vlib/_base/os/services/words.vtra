@@ -1,0 +1,109 @@
+$lang: 6;
+# words.vtra : splitting a line into words the way a command shell does, with variables and the home directory put in.
+#   os_word_expand(&[uint8] line, &[uint8] env, &[uint8] out, &uint64 used, &uint64 count) -> int64
+#       env holds one name=value per line. Words are written one after the other, each followed by a NUL byte.
+#       Single quotes keep everything, double quotes expand $name and ${name} without splitting, outside quotes the value of a variable is split at blanks;
+#       a backslash takes the next byte as it is; a ~ that starts a word and is followed by / or the end of the word is the value of HOME; an unset variable is empty.
+#       0, -22 for an unclosed quote or brace, -28 when out is too small, -38 for command substitution and arithmetic, which are never run.
+#       File name patterns are left as written.
+$import: ./path;
+
+$struct:WordSink { &[uint8] out; uint64 w; uint64 count; uint64 open; }
+
+$fn:"os_word_byte"(&WordSink s, uint8 c) -> bool {
+    $if (s.w + 1 >= s.out.len) { $ret false; }
+    s.out[s.w] <- c; s.w += 1; s.open <- 1;
+    $ret true;
+}
+
+$fn:"os_word_end"(&WordSink s) -> bool {
+    $if (s.open == 0) { $ret true; }
+    $if (s.w >= s.out.len) { $ret false; }
+    s.out[s.w] <- 0; s.w += 1; s.count += 1; s.open <- 0;
+    $ret true;
+}
+
+# at points behind the $; the value is written, split into words when split is true
+$fn:"os_word_variable"(&[uint8] line, &uint64 at, &[uint8] env, &WordSink s, bool split) -> int64 {
+    $var: uint64 i <- *at;
+    $var: uint64 start <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 vs <- 0;
+    $var: uint64 vl <- 0;
+    $var: uint64 k <- 0;
+    $var: bool brace <- false;
+    $var: uint8 c <- 0;
+    $if (i < line.len && line[i] == '(') { $ret -38; }
+    $if (i < line.len && line[i] == '{') { brace <- true; i += 1; }
+    start <- i;
+    $while (i < line.len && os_is_name_char(line[i] as uint64)) { i += 1; }
+    end <- i;
+    $if (brace) {
+        $if (i >= line.len || line[i] != '}' || end == start) { $ret -22; }
+        i += 1;
+    }
+    *at <- i;
+    $if (end == start) { $if (!os_word_byte(s, '$')) { $ret -28; } $ret 0; }
+    $if (!os_env_lookup(env, line[start:end], &vs, &vl)) { $ret 0; }
+    $while (k < vl) {
+        c <- env[vs + k];
+        $if (split && (c == ' ' || c == 9 || c == 10)) { $if (!os_word_end(s)) { $ret -28; } }
+        $else $if (!os_word_byte(s, c)) { $ret -28; }
+        k += 1;
+    }
+    $ret 0;
+}
+
+$fn:"os_word_expand"(&[uint8] line, &[uint8] env, &[uint8] out, &uint64 used, &uint64 count) -> int64 {
+    $var: WordSink s;
+    $var: uint64 i <- 0;
+    $var: uint64 quote <- 0;
+    $var: uint64 vs <- 0;
+    $var: uint64 vl <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 st <- 0;
+    $var: uint8 c <- 0;
+    $var: Arr[uint8:4] home_name;
+    home_name[0] <- 'H'; home_name[1] <- 'O'; home_name[2] <- 'M'; home_name[3] <- 'E';
+    *used <- 0; *count <- 0;
+    s.out <- out; s.w <- 0; s.count <- 0; s.open <- 0;
+    $while (i < line.len) {
+        c <- line[i];
+        i += 1;
+        $if (quote == 39) {
+            $if (c == 39) { quote <- 0; } $else $if (!os_word_byte(&s, c)) { $ret -28; }
+            $continue;
+        }
+        $if (c == '`') { $ret -38; }
+        $if (c == '$') {
+            st <- os_word_variable(line, &i, env, &s, quote == 0);
+            $if (st != 0) { $ret st; }
+            $continue;
+        }
+        $if (c == 92) {
+            $if (i >= line.len) { $ret -22; }
+            # inside double quotes only these four lose the backslash
+            $if (quote == 34 && line[i] != '$' && line[i] != '`' && line[i] != 34 && line[i] != 92) { $if (!os_word_byte(&s, c)) { $ret -28; } $continue; }
+            $if (!os_word_byte(&s, line[i])) { $ret -28; }
+            i += 1;
+            $continue;
+        }
+        $if (quote == 34) {
+            $if (c == 34) { quote <- 0; } $else $if (!os_word_byte(&s, c)) { $ret -28; }
+            $continue;
+        }
+        $if (c == 39 || c == 34) { quote <- c as uint64; s.open <- 1; $continue; }
+        $if (c == ' ' || c == 9 || c == 10 || c == 13) { $if (!os_word_end(&s)) { $ret -28; } $continue; }
+        $if (c == '~' && s.open == 0 && (i >= line.len || line[i] == '/' || line[i] == ' ' || line[i] == 9 || line[i] == 10) && os_env_lookup(env, home_name[0:4], &vs, &vl)) {
+            k <- 0;
+            $while (k < vl) { $if (!os_word_byte(&s, env[vs + k])) { $ret -28; } k += 1; }
+            s.open <- 1;
+            $continue;
+        }
+        $if (!os_word_byte(&s, c)) { $ret -28; }
+    }
+    $if (quote != 0) { $ret -22; }
+    $if (!os_word_end(&s)) { $ret -28; }
+    *used <- s.w; *count <- s.count;
+    $ret 0;
+}

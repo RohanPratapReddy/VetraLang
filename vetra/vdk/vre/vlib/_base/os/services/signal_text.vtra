@@ -1,0 +1,37 @@
+$lang: 6;
+# signal_text.vtra : the names and descriptions of the signals of the x86-64 kernel.
+#   os_signal_name(uint64 number) -> str              "SIGHUP" .. "SIGSYS", "SIGRT" for 32 .. 64, "" for any other number
+#   os_signal_description(uint64 number) -> str       a short phrase, "" for an unknown number
+#   os_signal_number(str name) -> int64               the number of a name with or without the SIG prefix, -1 when unknown (the real time range has no single number)
+
+$fn:"os_signal_name"(uint64 number) -> str {
+    $var: Arr[str:31] names <- ["SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE", "SIGKILL", "SIGUSR1", "SIGSEGV", "SIGUSR2", "SIGPIPE", "SIGALRM", "SIGTERM", "SIGSTKFLT", "SIGCHLD", "SIGCONT", "SIGSTOP", "SIGTSTP", "SIGTTIN", "SIGTTOU", "SIGURG", "SIGXCPU", "SIGXFSZ", "SIGVTALRM", "SIGPROF", "SIGWINCH", "SIGIO", "SIGPWR", "SIGSYS"];
+    $if (number >= 1 && number <= 31) { $ret names[number - 1]; }
+    $if (number >= 32 && number <= 64) { $ret "SIGRT"; }
+    $ret "";
+}
+
+$fn:"os_signal_description"(uint64 number) -> str {
+    $var: Arr[str:31] text <- ["hang up", "interrupt", "quit", "illegal instruction", "trace trap", "aborted", "bus error", "arithmetic exception", "killed", "user signal 1", "invalid memory reference", "user signal 2", "write to a pipe nobody reads", "alarm clock", "terminated", "coprocessor stack fault", "child status changed", "continued", "stopped", "stopped from the terminal", "background read from the terminal", "background write to the terminal", "urgent data on a socket", "processor time limit exceeded", "file size limit exceeded", "virtual timer expired", "profiling timer expired", "window size changed", "input or output possible", "power failure", "bad system call"];
+    $if (number >= 1 && number <= 31) { $ret text[number - 1]; }
+    $if (number >= 32 && number <= 64) { $ret "real time signal"; }
+    $ret "";
+}
+
+$fn:"os_signal_number"(str name) -> int64 {
+    $var: uint64 n <- 1;
+    $var: uint64 i <- 0;
+    $var: uint64 skip <- 3;
+    $var: str full;
+    $if (name.len >= 3 && name[0] == 'S' && name[1] == 'I' && name[2] == 'G') { skip <- 0; }
+    $while (n <= 31) {
+        full <- os_signal_name(n);
+        $if (full.len == name.len + skip) {
+            i <- 0;
+            $while (i < name.len && full[skip + i] == name[i]) { i += 1; }
+            $if (i == name.len) { $ret n as int64; }
+        }
+        n += 1;
+    }
+    $ret -1;
+}

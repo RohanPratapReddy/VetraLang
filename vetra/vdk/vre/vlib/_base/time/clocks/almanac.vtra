@@ -1,0 +1,210 @@
+$lang: 6;
+# almanac.vtra : processor time, day numbers, other civil calendars, leap seconds, month layout as text and reading durations.
+#   time_process_cpu_ns(&uint64 ns) -> int64, time_thread_cpu_ns(&uint64 ns) -> int64           TIME_E_CLOCK_UNAVAILABLE when the kernel refuses
+#   Date_julian_day_number(&Date d) -> int64, Date_from_julian_day_number(int64 jdn, &Date out) -> int64      the day number that begins at noon of d
+#   time_julian_calendar_from_days(int64 unix_days, &Date out), time_julian_calendar_to_days(&Date d) -> int64          the Julian calendar, proleptic
+#   time_islamic_from_days(int64 unix_days, &Date out) -> int64, time_islamic_to_days(&Date d) -> int64      the tabular (arithmetic, 30 year cycle) lunar calendar;
+#       observed months can differ by a day or two
+#   time_era_year(&Date d, uint64 calendar, &int64 year, &str era) -> int64      TIME_ERA_BUDDHIST, TIME_ERA_MINGUO, TIME_ERA_JAPANESE (from 1873-01-01)
+#   time_leap_offset(int64 unix_seconds) -> int64               atomic minus civil time in seconds (10 from 1972 on, 0 before); the table ends with 2017-01-01
+#   time_unix_to_atomic(int64 unix_seconds) -> int64
+#   time_month_text(int64 year, uint64 month, uint64 first_weekday, &[uint8] out, &uint64 n) -> int64      title, weekday heads and weeks; first_weekday 1 Monday .. 7 Sunday
+#   time_parse_human_duration(str text, &TimeDuration out) -> int64     numbers with units d h m s ms us ns, blanks optional, a fraction allowed: "1h 30m", "1.5s"
+$import: ../../vetra_util/utilities/chrono;
+$import: ./errors;
+$import: ./duration;
+$import: ./calendar;
+
+$fn:"time_cpu_clock"(uint64 clock, &uint64 ns) -> int64 {
+    $var: Arr[uint64:2] ts;
+    $if ($sys_call(228, clock, &ts[0]) < 0) { $ret TIME_E_CLOCK_UNAVAILABLE; }
+    *ns <- ts[0] * 1000000000 + ts[1];
+    $ret 0;
+}
+$fn:"time_process_cpu_ns"(&uint64 ns) -> int64 { $ret time_cpu_clock(2, ns); }
+$fn:"time_thread_cpu_ns"(&uint64 ns) -> int64 { $ret time_cpu_clock(3, ns); }
+
+# 1970-01-01 has day number 2440588
+$fn:"Date_julian_day_number"(&Date d) -> int64 { $ret Date_to_unix_days(d) + 2440588; }
+$fn:"Date_from_julian_day_number"(int64 jdn, &Date out) -> int64 { $ret Date_from_unix_days(jdn - 2440588, out); }
+
+$fn:"almanac_floor_div"(int64 a, int64 b) -> int64 {
+    $if (a >= 0) { $ret a // b; }
+    $ret 0 - ((b - 1 - a) // b);
+}
+
+$fn:"time_julian_calendar_to_days"(&Date d) -> int64 {
+    $var: int64 a <- (14 - d.month as int64) // 12;
+    $var: int64 y <- d.year + 4800 - a;
+    $var: int64 m <- d.month as int64 + 12 * a - 3;
+    $ret d.day as int64 + (153 * m + 2) // 5 + 365 * y + almanac_floor_div(y, 4) - 32083 - 2440588;
+}
+
+$fn:"time_julian_calendar_from_days"(int64 unix_days, &Date out) {
+    $var: int64 c <- unix_days + 2440588 + 32082;
+    $var: int64 d <- almanac_floor_div(4 * c + 3, 1461);
+    $var: int64 e <- c - almanac_floor_div(1461 * d, 4);
+    $var: int64 m <- (5 * e + 2) // 153;
+    out.day <- (e - (153 * m + 2) // 5 + 1) as uint64;
+    out.month <- (m + 3 - 12 * (m // 10)) as uint64;
+    out.year <- d - 4800 + m // 10;
+    $ret;
+}
+
+# day number of the first day of the first month of year 1: 1948440
+$fn:"time_islamic_to_days"(&Date d) -> int64 {
+    $var: int64 m <- d.month as int64;
+    $ret d.day as int64 + (59 * (m - 1) + 1) // 2 + (d.year - 1) * 354 + almanac_floor_div(3 + 11 * d.year, 30) + 1948439 - 2440588;
+}
+
+$fn:"time_islamic_from_days"(int64 unix_days, &Date out) -> int64 {
+    $var: Date probe;
+    $var: int64 since <- unix_days + 2440588 - 1948440;
+    $var: int64 y <- 0;
+    $var: uint64 m <- 12;
+    $if (since < -1000000000 || since > 1000000000) { $ret TIME_E_RANGE; }
+    y <- almanac_floor_div(30 * since + 10646, 10631);
+    probe.year <- y; probe.day <- 1;
+    $while (m > 1) {
+        probe.month <- m;
+        $if (time_islamic_to_days(&probe) <= unix_days) { $break; }
+        m -= 1;
+    }
+    probe.month <- m;
+    out.year <- y; out.month <- m; out.day <- (unix_days - time_islamic_to_days(&probe) + 1) as uint64;
+    $ret 0;
+}
+
+$const: uint64 TIME_ERA_BUDDHIST <- 0;
+$const: uint64 TIME_ERA_MINGUO <- 1;
+$const: uint64 TIME_ERA_JAPANESE <- 2;
+
+$fn:"time_era_year"(&Date d, uint64 calendar, &int64 year, &str era) -> int64 {
+    $var: int64 key <- d.year * 10000 + (d.month * 100 + d.day) as int64;
+    $if (calendar == TIME_ERA_BUDDHIST) { *year <- d.year + 543; *era <- "BE"; $ret 0; }
+    $if (calendar == TIME_ERA_MINGUO) {
+        $if (d.year >= 1912) { *year <- d.year - 1911; *era <- "Minguo"; } $else { *year <- 1912 - d.year; *era <- "Before Minguo"; }
+        $ret 0;
+    }
+    $if (calendar != TIME_ERA_JAPANESE || key < 18730101) { $ret TIME_E_RANGE; }
+    $if (key >= 20190501) { *year <- d.year - 2018; *era <- "Reiwa"; }
+    $else $if (key >= 19890108) { *year <- d.year - 1988; *era <- "Heisei"; }
+    $else $if (key >= 19261225) { *year <- d.year - 1925; *era <- "Showa"; }
+    $else $if (key >= 19120730) { *year <- d.year - 1911; *era <- "Taisho"; }
+    $else { *year <- d.year - 1867; *era <- "Meiji"; }
+    $ret 0;
+}
+
+# each entry is year * 100 + month of the day from whose start the offset is 11 + its position
+$fn:"time_leap_offset"(int64 unix_seconds) -> int64 {
+    $var: Arr[uint64:27] at <- [197207, 197301, 197401, 197501, 197601, 197701, 197801, 197901, 198001, 198107, 198207, 198307, 198507, 198801, 199001, 199101, 199207, 199307, 199407, 199601, 199707, 199901, 200601, 200901, 201207, 201507, 201701];
+    $var: uint64 i <- 27;
+    $while (i > 0) {
+        i -= 1;
+        $if (unix_seconds >= util_days_from_civil((at[i] // 100) as int64, at[i] % 100, 1) * 86400) { $ret 11 + i as int64; }
+    }
+    $if (unix_seconds >= util_days_from_civil(1972, 1, 1) * 86400) { $ret 10; }
+    $ret 0;
+}
+
+$fn:"time_unix_to_atomic"(int64 unix_seconds) -> int64 { $ret unix_seconds + time_leap_offset(unix_seconds); }
+
+$fn:"almanac_put"(&[uint8] out, &uint64 n, str text) -> bool {
+    $var: uint64 i <- 0;
+    $if (*n + text.len > out.len) { $ret false; }
+    $while (i < text.len) { out[*n] <- text[i]; *n += 1; i += 1; }
+    $ret true;
+}
+
+$fn:"almanac_number"(&[uint8] out, &uint64 n, int64 v, uint64 width) -> bool {
+    $var: Arr[uint8:24] d;
+    $var: uint64 count <- 0;
+    $var: uint64 u <- v as uint64;
+    $if (v < 0) { $if (!almanac_put(out, n, "-")) { $ret false; } u <- (0 - v) as uint64; }
+    $loop { d[count] <- ('0' + u % 10) as uint8; count += 1; u <- u // 10; $if (u == 0) { $break; } }
+    $while (width > count) { $if (!almanac_put(out, n, " ")) { $ret false; } width -= 1; }
+    $while (count > 0) { count -= 1; $if (*n >= out.len) { $ret false; } out[*n] <- d[count]; *n += 1; }
+    $ret true;
+}
+
+$fn:"time_month_text"(int64 year, uint64 month, uint64 first_weekday, &[uint8] out, &uint64 n) -> int64 {
+    $var: Date first;
+    $var: uint64 days <- 0;
+    $var: uint64 column <- 0;
+    $var: uint64 day <- 1;
+    $var: uint64 i <- 0;
+    $var: str name;
+    $var: bool ok <- true;
+    *n <- 0;
+    $if (first_weekday < 1 || first_weekday > 7) { $ret TIME_E_RANGE; }
+    $if (Date_from_ymd(year, month, 1, &first) != 0) { $ret TIME_E_RANGE; }
+    days <- util_days_in_month(year, month);
+    ok <- almanac_put(out, n, Month_name(month)) && almanac_put(out, n, " ") && almanac_number(out, n, year, 0) && almanac_put(out, n, "\n");
+    $while (i < 7 && ok) {
+        name <- Weekday_short_name((first_weekday - 1 + i) % 7 + 1);
+        $if (i > 0) { ok <- almanac_put(out, n, " "); }
+        ok <- ok && almanac_put(out, n, name[0:2]);
+        i += 1;
+    }
+    ok <- ok && almanac_put(out, n, "\n");
+    column <- (Date_weekday(&first) + 7 - first_weekday) % 7;
+    i <- 0;
+    $while (i < column && ok) { ok <- almanac_put(out, n, "   "); i += 1; }
+    $while (day <= days && ok) {
+        ok <- almanac_number(out, n, day as int64, 2);
+        column <- (column + 1) % 7;
+        $if (column == 0 || day == days) { ok <- ok && almanac_put(out, n, "\n"); }
+        $else { ok <- ok && almanac_put(out, n, " "); }
+        day += 1;
+    }
+    $if (!ok) { $ret TIME_E_RANGE; }
+    $ret 0;
+}
+
+# TIME_E_PARSE for text that is not a duration, TIME_E_OVERFLOW past 2^63 nanoseconds
+$fn:"time_parse_human_duration"(str text, &TimeDuration out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 whole <- 0;
+    $var: uint64 frac <- 0;
+    $var: uint64 scale <- 1;
+    $var: uint64 unit <- 0;
+    $var: uint64 parts <- 0;
+    $var: uint64 digits <- 0;
+    $var: uint64 add <- 0;
+    $var: uint64 limit <- 0x7FFFFFFFFFFFFFFF;
+    $loop {
+        $while (i < text.len && text[i] == ' ') { i += 1; }
+        $if (i >= text.len) { $break; }
+        whole <- 0; frac <- 0; scale <- 1; digits <- 0;
+        $while (i < text.len && text[i] >= '0' && text[i] <= '9') {
+            $if (whole > limit // 10 - 1) { $ret TIME_E_OVERFLOW; }
+            whole <- whole * 10 + (text[i] - '0') as uint64; i += 1; digits += 1;
+        }
+        $if (i < text.len && text[i] == '.') {
+            i += 1;
+            $while (i < text.len && text[i] >= '0' && text[i] <= '9') {
+                $if (scale < 1000000000) { frac <- frac * 10 + (text[i] - '0') as uint64; scale <- scale * 10; }
+                i += 1; digits += 1;
+            }
+        }
+        $if (digits == 0 || i >= text.len) { $ret TIME_E_PARSE; }
+        $if (text[i] == 'd') { unit <- 86400000000000; i += 1; }
+        $else $if (text[i] == 'h') { unit <- 3600000000000; i += 1; }
+        $else $if (text[i] == 'm' && i + 1 < text.len && text[i + 1] == 's') { unit <- 1000000; i += 2; }
+        $else $if (text[i] == 'm') { unit <- 60000000000; i += 1; }
+        $else $if (text[i] == 's') { unit <- 1000000000; i += 1; }
+        $else $if (text[i] == 'u' && i + 1 < text.len && text[i + 1] == 's') { unit <- 1000; i += 2; }
+        $else $if (text[i] == 'n' && i + 1 < text.len && text[i + 1] == 's') { unit <- 1; i += 2; }
+        $else { $ret TIME_E_PARSE; }
+        $if (whole > limit // unit) { $ret TIME_E_OVERFLOW; }
+        add <- whole * unit;
+        # the fraction of a unit, exact when the unit divides by the scale
+        $if (unit >= scale) { add <- add + frac * (unit // scale); } $else { add <- add + frac * unit // scale; }
+        $if (add > limit - total) { $ret TIME_E_OVERFLOW; }
+        total += add; parts += 1;
+    }
+    $if (parts == 0) { $ret TIME_E_PARSE; }
+    out.secs <- total // 1000000000; out.nanos <- total % 1000000000;
+    $ret 0;
+}
