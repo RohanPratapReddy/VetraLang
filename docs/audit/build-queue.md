@@ -15,14 +15,14 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 2 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 3 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
-| 4 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 5 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 8 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 1 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 2 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 4 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
+| 5 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 6 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 8 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
 | 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
 
 ## Held until the compiler is complete
@@ -75,6 +75,8 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Elsewhere: `sys_quota_path` has no length check (system libraries, sent); tar reader treats a zero limit as unlimited (service libraries); lists inside structures are shared (compiler VF-02).
 
 ### Y: system libraries (resume list at the top of `system.vcf`)
+- High, first: `Ed25519Signer.sign` in `_base/crypto/ciphers_signatures_rng.vtra` makes wrong signatures (35 of 40 differed from openssl, 27 failed the strict verifier; reported by the runtime pass). Verification not implicated.
+- `bn_adc` in `stdlib/crypto/primitives/number/bignum.vtra` traps on carry in the development profile (owner permission question open).
 - `stdlib/crypto` fails only the constant time rules (`primitives/cipher/aes/key_wrap.vtra`, `authentication/challenge_response.vtra`: the AES core is not `$const_time`); this also stops `_base/ucf` (which needs `$cls` `$build` too) and `_base` encoding and vetra_net.
 - `_base` facades still failing: algorithm, concurrency, container, diag, generics, hw, mem, os, pipe, re, stdio, sync, sys, time, uda, vetra_lang (references against 0, numbers cast to references, `&uint8` arithmetic, narrowing, missing engine imports).
 - Files failing: `_base/os/native_ffi/elf.vtra`.
@@ -134,6 +136,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Not checked yet: virtual machine, executor, interpreter, debugger, most libraries, naming and network clients, kernels, sealing and curve tools, seed, translation front ends, most engines, lookups, virtualization, most back ends; no fuzzing.
 
 ## For the owner
+- Runtime: confirm the release signature label "vetra-seal/v1/release" (zero byte, SHA-256 of `release.sums`), chosen by the agent for VF-18.
 - Installation key (`release-key.yml`, key made at install time, owner choice 2026-12-03): `vdk/tools/vetrac/seal` has the nearest primes and the seed recipe. Blocked on permission: narrow the `primitives` import in `stdlib/crypto/advanced_schemes/lattice_sign/{arith,dsa}.vtra` (denied). Also found: `bn_adc` in `primitives/number/bignum.vtra` traps on carry in the development profile. Workflows not written yet.
 - Tests: clean up `tests/` and commit the Vetra tests (only 6 of 553 `.vtra` files are tracked; tracked Python and shell files fail the `testing.yml` folder check)? (no agent can settle these)
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
