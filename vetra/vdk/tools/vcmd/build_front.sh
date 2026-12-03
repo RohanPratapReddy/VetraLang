@@ -86,7 +86,7 @@ optional() {
         echo "build_front.sh: $name was NOT built (log: $work/$name.log)" >&2
     fi
 }
-optional vtra_lower sh "$tools/vetrac/translational/_from/build_lowering.sh" "$libexec/vtra_lower" "$compl_bin"
+optional vtra_lower env TMPDIR="$work" COMPL_SOURCE="$compl_src" sh "$tools/vetrac/translational/_from/build_lowering.sh" "$libexec/vtra_lower" "$compl_bin"
 optional vre "$compl_bin" "$tools/../vre/launcher/program.vtra" -o "$libexec/vre"
 optional mvc env MVC_STAGE=first TMPDIR="$work" sh "$tools/vetrac/mvc/build_mvc.sh" "$libexec/mvc" "$compl_bin"
 

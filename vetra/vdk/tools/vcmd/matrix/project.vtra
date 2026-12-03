@@ -182,8 +182,49 @@ $struct: Pkg {
     uint64 frozen_lock;
 }
 
+# search, info and yank work on a folder registry and need no package: the words of the command line become those of vpackage. A listing
+# verifies nothing, and withdrawing a version signs nothing.
+$fn: registry_words(c: &mut Ctx, sub: str, words: &$list[str], undo: bool, registries: &$list[str], full: &mut $list[str]) -> int64 {
+    $if (words.len() != 1 || words[0].length == 0 || words[0].starts_with("-")) {
+        $ret bad_flag(c, "vetra pkg " + sub + " takes one name");
+    }
+    $if (registries.len() == 0) {
+        $ret bad_flag(c, "vetra pkg " + sub + " needs --registry=<folder>");
+    }
+    $var: str word <- words[0];
+    $var: int64 at <- word.find("@");
+    $if (sub == "search") {
+        full.push("search");
+        full.push(word);
+    } $elif (sub == "info") {
+        $if (at >= 0) {
+            $ret bad_flag(c, "pkg info lists every version of a name; <name>@<version> is not built");
+        }
+        full.push("info");
+        full.push(word);
+    } $else {
+        $if (at <= 0 || at as uint64 + 1 >= word.length) {
+            $ret bad_flag(c, "pkg yank takes <name>@<version>");
+        }
+        $if (undo) {
+            full.push("unyank");
+        } $else {
+            full.push("yank");
+        }
+        full.push(word.slice(0, at as uint64));
+        full.push(word.slice(at as uint64 + 1, word.length));
+    }
+    $var: uint64 i <- 0;
+    $while (i < registries.len()) {
+        full.push(registries[i]);
+        i <- i + 1;
+    }
+    $ret ST_OK;
+}
+
 $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: str sub <- "";
+    $var: bool undo <- false;
     $var: str key <- "";
     $var: str signature <- "";
     $var: str trust <- "";
@@ -228,6 +269,8 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         }
         $if (a == "--dry-run") {
             dry <- true;
+        } $elif (a == "--undo") {
+            undo <- true;
         } $elif (a == "--frozen-lockfile") {
             frozen_lock <- true;
         } $elif (a == "--strict-hashes") {
@@ -264,8 +307,26 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $if (sub.length == 0) {
         $ret bad_flag(c, "pkg needs a subcommand");
     }
-    $if (sub == "add" || sub == "remove" || sub == "update" || sub == "audit" || sub == "search" || sub == "info" || sub == "why" || sub == "outdated" || sub == "vendor" || sub == "fetch" || sub == "yank" || sub == "owner" || sub == "login" || sub == "logout" || sub == "cache" || sub == "facades") {
+    $if (sub == "add" || sub == "remove" || sub == "update" || sub == "audit" || sub == "why" || sub == "outdated" || sub == "vendor" || sub == "fetch" || sub == "owner" || sub == "login" || sub == "logout" || sub == "cache" || sub == "facades") {
         $ret not_built(c, "vetra pkg " + sub);
+    }
+    $if (undo && sub != "yank") {
+        $ret bad_flag(c, "--undo belongs to pkg yank");
+    }
+    $if (sub == "search" || sub == "info" || sub == "yank") {
+        $if (dry || frozen_lock || key.length > 0 || signature.length > 0 || trust.length > 0 || format.length > 0) {
+            $ret bad_flag(c, "vetra pkg " + sub + " takes a name and --registry=<folder> only");
+        }
+        $var: $list[str] listing <- [];
+        status <- registry_words(c, sub, &words, undo, &pass, &mut listing);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+        # the listing is the output of the command
+        $if (c.json == 0) {
+            c.passthrough <- 1;
+        }
+        $ret run_tool(c, "vpackage", &listing, c.json == 1);
     }
     $if (!(sub == "sync" || sub == "tree" || sub == "verify" || sub == "publish")) {
         $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vetra pkg " + sub + suggestion(sub, "add remove update sync publish tree audit search info why outdated verify vendor fetch"));
@@ -348,7 +409,7 @@ $fn: removable(c: &mut Ctx, base: str, relative: str) -> int64 {
         }
         i <- i + 1;
     }
-    $if (depth == 0 || h_stat(h_join(at, "registrar.pkg.yml")).kind != H_MISSING || h_stat(h_join(at, "pkg.lock")).kind != H_MISSING || h_stat(h_join(at, ".git")).kind != H_MISSING || h_stat(h_join(at, "src")).kind != H_MISSING) {
+    $if (depth == 0 || h_stat(h_join(at, "registrar.pkg.yml")).kind != H_MISSING || h_stat(h_join(at, "pkg.lock")).kind != H_MISSING || h_stat(h_join(at, "pkg.seen")).kind != H_MISSING || h_stat(h_join(at, ".git")).kind != H_MISSING || h_stat(h_join(at, "src")).kind != H_MISSING) {
         $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", relative + ": this folder holds a package or repository and is not removed");
     }
     $ret ST_OK;

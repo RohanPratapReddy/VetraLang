@@ -575,11 +575,44 @@ $fn: unit_new() -> Unit {
     $ret Unit { inputs: inputs, pass: pass, output: "", emit: "", vbf: "", from: "", level: "", check: 0, library: 0, deterministic: 0, all: 0 };
 }
 
+# the words that VETRAC_FLAGS may add: none of them removes a check, reads another source, replaces the prelude, widens trust or changes
+# a protection scope
+$fn: environment_word(w: str) -> bool {
+    $if (w == "-O0" || w == "-O1" || w == "-O2" || w == "-O3" || w == "--lto=off" || w == "--profile=dev") {
+        $ret true;
+    }
+    $ret w == "--check" || w == "--deterministic" || w == "--poison" || w == "--stats" || w == "--ssa" || w == "--dump-tokens" || w == "--bypass=refuse";
+}
+
+# an environment can be set by something the caller never sees: any other word is refused and has to stand on the command line (VF-21)
+$fn: environment_flags(c: &mut Ctx, text: str, out: &mut $list[str]) -> int64 {
+    $var: $list[str] words <- [];
+    $if (!flag_words(text, &mut words)) {
+        $ret bad_flag(c, "VETRAC_FLAGS: an unterminated quote");
+    }
+    $var: uint64 i <- 0;
+    $while (i < words.len()) {
+        $var: str w <- words[i];
+        $if (w == "-C" && i + 1 < words.len() && (words[i + 1] == "lto=off" || words[i + 1].starts_with("opt-level="))) {
+            out.push(w);
+            out.push(words[i + 1]);
+            i <- i + 2;
+            $continue;
+        }
+        $if (!environment_word(w)) {
+            $ret bad_flag(c, "VETRAC_FLAGS: " + w + " is accepted from the command line only");
+        }
+        out.push(w);
+        i <- i + 1;
+    }
+    $ret ST_OK;
+}
+
 $fn: compile_command(c: &mut Ctx, args: &$list[str], mode: uint64) -> int64 {
     $var: $list[str] full <- [];
-    $var: str extra <- ctx_env(c, "VETRAC_FLAGS");
-    $if (extra.length > 0 && !flag_words(extra, &mut full)) {
-        $ret bad_flag(c, "VETRAC_FLAGS: an unterminated quote");
+    $var: int64 status <- environment_flags(c, ctx_env(c, "VETRAC_FLAGS"), &mut full);
+    $if (status != ST_OK) {
+        $ret status;
     }
     $var: uint64 i <- 0;
     $while (i < args.len()) {
@@ -587,7 +620,7 @@ $fn: compile_command(c: &mut Ctx, args: &$list[str], mode: uint64) -> int64 {
         i <- i + 1;
     }
     $var: Unit u <- unit_new();
-    $var: int64 status <- parse_unit(c, &full, mode, &mut u);
+    status <- parse_unit(c, &full, mode, &mut u);
     $if (status != ST_OK) {
         $ret status;
     }
