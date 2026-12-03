@@ -1,0 +1,48 @@
+$lang: 6;
+# ============================================================================
+# engines/security/bytes
+# ============================================================================
+# Byte list helpers of this package. Assigning a list, or returning one held in a field, gives a second name of the
+# same storage; wherever a key or a transcript changes hands it goes through sec_copy.
+$import: ./types;
+
+$fn: sec_append(out: &mut $list[uint8], src: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < src.len()) { out.push(src[i]); i <- i + 1; }
+}
+
+$fn: sec_copy(src: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    sec_append(&mut out, src);
+    $ret out;
+}
+
+$fn: sec_append_u64(out: &mut $list[uint8], n: uint64) -> void {
+    $var: uint32 b <- 0;
+    $while (b < 8) {
+        out.push(((n >&s (b * 8)) & 255) as uint8);
+        b <- b + 1;
+    }
+}
+
+# length, then the bytes of the text
+$fn: sec_append_framed_text(out: &mut $list[uint8], text: str) -> void {
+    sec_append_u64(out, text.length);
+    $var: uint64 i <- 0;
+    $while (i < text.length) { out.push(text.byte_at(i) as uint8); i <- i + 1; }
+}
+
+# looks at every byte, whatever the earlier ones were
+$fn: sec_all_zero(b: &$list[uint8]) -> bool {
+    $var: uint8 any <- 0;
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { any <- any | b[i]; i <- i + 1; }
+    $ret any == 0;
+}
+
+$fn: sec_other_role(role: KexRole) -> KexRole {
+    $if (role == KexRole::Initiator) { $ret KexRole::Responder; }
+    $ret KexRole::Initiator;
+}
+
+$export: $all;

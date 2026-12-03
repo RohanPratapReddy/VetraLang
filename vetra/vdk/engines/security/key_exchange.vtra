@@ -5,10 +5,19 @@ $lang: 6;
 # X25519 key exchange with HKDF-SHA256 key derivation and mutual key confirmation. The exchange on its own does not
 # authenticate the peer: the caller must authenticate the public keys (signature, pinned key or certificate), for
 # example by putting the authenticated identities into `context`.
+#
+# Key buffers are never shared: every list that comes in is copied, every list that goes out is a copy, and the session
+# key leaves only as the private copy of a CryptoSession (open_session), after which the exchange is wiped.
 $import: ./types;
+$import: ./bytes;
+$import: ./session;
 $import: ../../vre/vlib/_base/crypto/vpi::{ ct_bytes_eq, zeroize_bytes, HkdfSha256, HmacSha256, X25519KeyExchange, ChaCha20Csprng, MathRngError, DhEccError, HashKdfError };
 
 $const: uint64 KEX_KEY_BYTES <- 32;
+# the transcript opens with the protocol name and its revision, so keys of another protocol or revision differ
+$const: str KEX_PROTOCOL_LABEL <- "vetra kex x25519 hkdf sha256";
+$const: str KEX_BINDING_LABEL <- "vetra kex attestation binding";
+$const: uint8 KEX_PROTOCOL_REVISION <- 1;
 
 $struct: KexSession {
     KexState     state;
@@ -21,14 +30,17 @@ $struct: KexSession {
     $list[uint8] session_key;
 }
 
-# 32 bytes from the operating system entropy pool through the ChaCha20 generator.
+# 32 bytes from the operating system entropy pool through the ChaCha20 generator, whose key is wiped afterwards.
 $fn: kex_fresh_scalar() -> Result[$list[uint8], SecurityEngineError] {
     $match: ChaCha20Csprng::from_os() {
         Result[ChaCha20Csprng, MathRngError]::Ok(rng) => {
             $var: ChaCha20Csprng g <- rng;
             $match: g.next_bytes(KEX_KEY_BYTES) {
-                Result[$list[uint8], MathRngError]::Ok(bytes) => { $ret Result[$list[uint8], SecurityEngineError]::Ok(bytes); },
-                Result[$list[uint8], MathRngError]::Err(_) => {}
+                Result[$list[uint8], MathRngError]::Ok(bytes) => {
+                    zeroize_bytes(&mut g.key32);
+                    $ret Result[$list[uint8], SecurityEngineError]::Ok(bytes);
+                },
+                Result[$list[uint8], MathRngError]::Err(_) => { zeroize_bytes(&mut g.key32); }
             }
         },
         Result[ChaCha20Csprng, MathRngError]::Err(_) => {}
@@ -36,29 +48,20 @@ $fn: kex_fresh_scalar() -> Result[$list[uint8], SecurityEngineError] {
     $ret Result[$list[uint8], SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_ENTROPY_UNAVAILABLE);
 }
 
-$fn: kex_append(out: &mut $list[uint8], src: &$list[uint8]) -> void {
-    $var: uint64 i <- 0;
-    $while (i < src.len()) { out.push(src[i]); i <- i + 1; }
-}
-
 # Length framed append, so that no byte can move between two neighbouring transcript fields.
 $fn: kex_append_framed(out: &mut $list[uint8], src: &$list[uint8]) -> void {
-    $var: uint64 n <- src.len();
-    $var: uint32 b <- 0;
-    $while (b < 8) {
-        out.push(((n >&s (b * 8)) & 255) as uint8);
-        b <- b + 1;
-    }
-    kex_append(out, src);
+    sec_append_u64(out, src.len());
+    sec_append(out, src);
 }
 
 $impl: KexSession {
-    $fn: new(role: KexRole, secret_scalar: $list[uint8], epoch: uint64) -> Result[KexSession, SecurityEngineError] {
-        $if (secret_scalar.len() != KEX_KEY_BYTES) {
+    # The scalar is copied; the caller keeps, and should wipe, its own buffer.
+    $fn: new(role: KexRole, secret_scalar: &$list[uint8], epoch: uint64) -> Result[KexSession, SecurityEngineError] {
+        $if (secret_scalar.len() != KEX_KEY_BYTES || sec_all_zero(secret_scalar)) {
             $ret Result[KexSession, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_BAD_KEY);
         }
         $ret Result[KexSession, SecurityEngineError]::Ok(KexSession {
-            state: KexState::Init, role: role, epoch: epoch, secret_scalar: secret_scalar,
+            state: KexState::Init, role: role, epoch: epoch, secret_scalar: sec_copy(secret_scalar),
             local_public: [], transcript: [], confirm_key: [], session_key: []
         });
     }
@@ -81,14 +84,16 @@ $impl: KexSession {
             $ret Result[$list[uint8], SecurityEngineError]::Err($cslf.fault(SecurityEngineError::ERR_SECENG_BAD_TRANSITION));
         }
         $match: X25519KeyExchange::from_secret(&$cslf.secret_scalar) {
-            Result[X25519KeyExchange, DhEccError]::Ok(kx) => {
+            Result[X25519KeyExchange, DhEccError]::Ok(made) => {
+                $var: X25519KeyExchange kx <- made;
                 $match: kx.public_key() {
                     Result[$list[uint8], DhEccError]::Ok(pk) => {
-                        $cslf.local_public <- pk;
+                        zeroize_bytes(&mut kx.secret_key);
+                        $cslf.local_public <- sec_copy(&pk);
                         $cslf.state <- KexState::HelloSent;
                         $ret Result[$list[uint8], SecurityEngineError]::Ok(pk);
                     },
-                    Result[$list[uint8], DhEccError]::Err(_) => {}
+                    Result[$list[uint8], DhEccError]::Err(_) => { zeroize_bytes(&mut kx.secret_key); }
                 }
             },
             Result[X25519KeyExchange, DhEccError]::Err(_) => {}
@@ -97,29 +102,32 @@ $impl: KexSession {
     }
 
     # Computes the shared secret and derives the confirmation key and the session key. An all zero shared secret
-    # (a low order peer point) is refused.
+    # (a low order peer point) is refused. Both sides must pass the same salt, context and epoch.
     $mtd: derive(peer_public: &$list[uint8], salt: &$list[uint8], context: &$list[uint8]) -> Result[void, SecurityEngineError] {
         $if ($cslf.state != KexState::HelloSent) {
             $ret Result[void, SecurityEngineError]::Err($cslf.fault(SecurityEngineError::ERR_SECENG_BAD_TRANSITION));
         }
         $var: $list[uint8] shared <- [];
         $match: X25519KeyExchange::from_secret(&$cslf.secret_scalar) {
-            Result[X25519KeyExchange, DhEccError]::Ok(kx) => {
+            Result[X25519KeyExchange, DhEccError]::Ok(made) => {
+                $var: X25519KeyExchange kx <- made;
                 $match: kx.diffie_hellman(peer_public) {
-                    Result[$list[uint8], DhEccError]::Ok(s) => { shared <- s; },
+                    Result[$list[uint8], DhEccError]::Ok(s) => { sec_append(&mut shared, &s); zeroize_bytes(&mut s); },
                     Result[$list[uint8], DhEccError]::Err(_) => {}
                 }
+                zeroize_bytes(&mut kx.secret_key);
             },
             Result[X25519KeyExchange, DhEccError]::Err(_) => {}
         }
-        $var: uint8 any <- 0;
-        $var: uint64 i <- 0;
-        $while (i < shared.len()) { any <- any | shared[i]; i <- i + 1; }
-        $if (shared.len() != KEX_KEY_BYTES || any == 0) {
+        $if (shared.len() != KEX_KEY_BYTES || sec_all_zero(&shared)) {
+            zeroize_bytes(&mut shared);
             $ret Result[void, SecurityEngineError]::Err($cslf.fault(SecurityEngineError::ERR_SECENG_BAD_KEY));
         }
-        # transcript: initiator public key, responder public key, context
+        # transcript: protocol label, revision, epoch, initiator public key, responder public key, context
         $var: $list[uint8] t <- [];
+        sec_append_framed_text(&mut t, KEX_PROTOCOL_LABEL);
+        t.push(KEX_PROTOCOL_REVISION);
+        sec_append_u64(&mut t, $cslf.epoch);
         $if ($cslf.role == KexRole::Initiator) {
             kex_append_framed(&mut t, &$cslf.local_public);
             kex_append_framed(&mut t, peer_public);
@@ -128,24 +136,30 @@ $impl: KexSession {
             kex_append_framed(&mut t, &$cslf.local_public);
         }
         kex_append_framed(&mut t, context);
-        $var: $list[uint8] okm <- [];
+        $var: $list[uint8] ck <- [];
+        $var: $list[uint8] sk <- [];
         $match: HkdfSha256::derive(salt, &shared, &t, 2 * KEX_KEY_BYTES) {
-            Result[$list[uint8], HashKdfError]::Ok(o) => { okm <- o; },
+            Result[$list[uint8], HashKdfError]::Ok(okm) => {
+                $if (okm.len() == 2 * KEX_KEY_BYTES) {
+                    $var: uint64 i <- 0;
+                    $while (i < KEX_KEY_BYTES) { ck.push(okm[i]); sk.push(okm[KEX_KEY_BYTES + i]); i <- i + 1; }
+                }
+                zeroize_bytes(&mut okm);
+            },
             Result[$list[uint8], HashKdfError]::Err(_) => {}
         }
         zeroize_bytes(&mut shared);
-        $if (okm.len() != 2 * KEX_KEY_BYTES) {
+        $if (ck.len() != KEX_KEY_BYTES || sk.len() != KEX_KEY_BYTES) {
+            zeroize_bytes(&mut ck);
+            zeroize_bytes(&mut sk);
             $ret Result[void, SecurityEngineError]::Err($cslf.fault(SecurityEngineError::ERR_SECENG_BAD_KEY));
         }
-        $var: $list[uint8] ck <- [];
-        $var: $list[uint8] sk <- [];
-        i <- 0;
-        $while (i < KEX_KEY_BYTES) { ck.push(okm[i]); sk.push(okm[KEX_KEY_BYTES + i]); i <- i + 1; }
-        zeroize_bytes(&mut okm);
         zeroize_bytes(&mut $cslf.secret_scalar);
-        $cslf.confirm_key <- ck;
-        $cslf.session_key <- sk;
-        $cslf.transcript <- t;
+        $cslf.confirm_key <- sec_copy(&ck);
+        $cslf.session_key <- sec_copy(&sk);
+        zeroize_bytes(&mut ck);
+        zeroize_bytes(&mut sk);
+        $cslf.transcript <- sec_copy(&t);
         $cslf.state <- KexState::KeyDerived;
         $ret Result[void, SecurityEngineError]::Ok(void);
     }
@@ -153,7 +167,7 @@ $impl: KexSession {
     $mtd: tag_for(role: KexRole) -> $list[uint8] {
         $var: $list[uint8] m <- [];
         m.push(role as uint8);
-        kex_append(&mut m, &$cslf.transcript);
+        sec_append(&mut m, &$cslf.transcript);
         $ret HmacSha256::compute(&$cslf.confirm_key, &m);
     }
 
@@ -165,26 +179,41 @@ $impl: KexSession {
         $ret Result[$list[uint8], SecurityEngineError]::Ok($cslf.tag_for($cslf.role));
     }
 
-    # Verifies the peer's tag in constant time; only then is the session established.
+    # Verifies the peer's tag in constant time; only then is the exchange established.
     $mtd: establish(peer_tag: &$list[uint8]) -> Result[void, SecurityEngineError] {
         $if ($cslf.state != KexState::KeyDerived) {
             $ret Result[void, SecurityEngineError]::Err($cslf.fault(SecurityEngineError::ERR_SECENG_BAD_TRANSITION));
         }
-        $var: KexRole other <- KexRole::Initiator;
-        $if ($cslf.role == KexRole::Initiator) { other <- KexRole::Responder; }
+        $var: KexRole other <- sec_other_role($cslf.role);
         $var: $list[uint8] want <- $cslf.tag_for(other);
-        $if (!ct_bytes_eq(&want, peer_tag)) {
+        $var: bool same <- ct_bytes_eq(&want, peer_tag);
+        zeroize_bytes(&mut want);
+        $if (!same) {
             $ret Result[void, SecurityEngineError]::Err($cslf.fault(SecurityEngineError::ERR_SECENG_CONFIRM_MISMATCH));
         }
         $cslf.state <- KexState::Established;
         $ret Result[void, SecurityEngineError]::Ok(void);
     }
 
-    $mtd: key() -> Result[$list[uint8], SecurityEngineError] {
+    # The one way the session key leaves an established exchange: the new session gets its own copy and the exchange
+    # is wiped, so it can give out nothing a second time.
+    $mtd: open_session(max_invocations: uint64) -> Result[CryptoSession, SecurityEngineError] {
         $if ($cslf.state != KexState::Established) {
-            $ret Result[$list[uint8], SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_BAD_TRANSITION);
+            $ret Result[CryptoSession, SecurityEngineError]::Err(SecurityEngineError::ERR_SECENG_BAD_TRANSITION);
         }
-        $ret Result[$list[uint8], SecurityEngineError]::Ok($cslf.session_key);
+        $var: $list[uint8] m <- [];
+        sec_append_framed_text(&mut m, KEX_BINDING_LABEL);
+        sec_append(&mut m, &$cslf.transcript);
+        $var: $list[uint8] binding <- HmacSha256::compute(&$cslf.session_key, &m);
+        $var: CryptoSession s <- CryptoSession::new(max_invocations);
+        $match: s.authenticate_exchange(&$cslf.session_key, $cslf.role, &binding) {
+            Result[void, SecurityEngineError]::Ok(_) => {},
+            Result[void, SecurityEngineError]::Err(e) => {
+                $ret Result[CryptoSession, SecurityEngineError]::Err($cslf.fault(e));
+            }
+        }
+        $cslf.zeroize();
+        $ret Result[CryptoSession, SecurityEngineError]::Ok(s);
     }
 
     $mtd: zeroize() -> void {
