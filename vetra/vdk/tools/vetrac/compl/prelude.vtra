@@ -542,10 +542,25 @@ $impl: $handle[T] {
     }
     $mtd: is_ready() -> bool { $ret $cslf.done == 1 || ($cslf.task as uint64 != 0 && task_is_done($cslf.task)); }
     $mtd: is_done() -> bool { $ret $cslf.is_ready(); }
+    # for sync regions: wait without taking the result (the task, so that a join scope can report an error nobody took); the task of a pending or failed routine
+    $mtd: sync_settle() -> ptr {
+        $if ($cslf.done == 1 || $cslf.task as uint64 == 0) { $ret 0 as ptr; }
+        # a cancellation of the waiter is passed on to the routine it waits for
+        $var: ptr s <- task_rt[T]();
+        $var: bool sent <- false;
+        $while (!task_is_done($cslf.task)) {
+            $if (!sent && task_cancelled_in(s)) { task_cancel(s, $cslf.task); sent <- true; $continue; }
+            task_wait(s, $cslf.task + 88);
+        }
+        $ret $cslf.task;
+    }
+    $mtd: sync_task() -> ptr { $if ($cslf.done == 1) { $ret 0 as ptr; } $ret $cslf.task; }
+    $fn: sel_first(mask: uint64) -> int64 { $ret sel_lowest(mask); }
     $mtd: take() -> T {
         $if ($cslf.done == 1) { $ret $cslf.value; }
         $if ($cslf.task as uint64 == 0) { panic("awaited a handle that never resolves", 36); $unreachable; }
         task_join(task_rt[T](), $cslf.task);
+        task_set($cslf.task, 152, 1);
         $if (task_word($cslf.task, 104) == 1) {
             $var: int64 kind <- task_word($cslf.task, 112) as int64;
             $var: int64 payload <- task_word($cslf.task, 120) as int64;
@@ -568,6 +583,99 @@ $fn: routine_step[]() -> bool {
     $ret true;
 }
 $fn: routine_next_timer_ns[]() -> uint64 { $ret task_timers(task_rt[uint8]()); }
+
+# ---- sync regions: the join scope of one activation of a region (docs/conventions/sync-regions.md) ------------------------------------------
+$fn: sel_lowest(mask: uint64) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 64) { $if (((mask >&s i) & 1) == 1) { $ret i as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+# tasks: the routines to join; flags: 1 collect all errors, 2 fence at entry and exit
+# generic only so that its members are compiled when a program has a region that needs them
+$struct: SyncScope[T] { ptr tasks; uint64 count; uint64 cap; uint64 flags; }
+$impl: SyncScope[T] {
+    $mtd: enter(flags: uint64) -> void {
+        $cslf.tasks <- 0 as ptr; $cslf.count <- 0; $cslf.cap <- 0; $cslf.flags <- flags;
+        $if ((flags & 2) != 0) { __atomic_fence__(); }
+    }
+    $mtd: add(t: ptr) -> void {
+        $if (t as uint64 == 0) { $ret; }
+        $if ($cslf.count == $cslf.cap) {
+            $var: uint64 n <- $cslf.cap * 2;
+            $if (n == 0) { n <- 512; }
+            $var: ptr m <- task_alloc(n * 8);
+            $if ($cslf.cap != 0) { raw_copy(m, $cslf.tasks, $cslf.cap * 8); $sys_munmap($cslf.tasks, ($cslf.cap * 8) as int64); }
+            $cslf.tasks <- m; $cslf.cap <- n;
+        }
+        task_set($cslf.tasks + $cslf.count * 8, 0, t as uint64);
+        $cslf.count <- $cslf.count + 1;
+    }
+    $mtd: task_at(i: uint64) -> ptr { $ret task_word($cslf.tasks + i * 8, 0) as ptr; }
+    $mtd: cancel_all() -> void {
+        $var: ptr s <- task_rt[uint8]();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.count) { task_cancel(s, $cslf.task_at(i)); i <- i + 1; }
+    }
+    # the first task in spawn order that failed and whose error nobody took
+    $mtd: failed() -> ptr {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.count) {
+            $var: ptr t <- $cslf.task_at(i);
+            $if (task_is_done(t) && task_word(t, 104) == 1 && task_word(t, 152) == 0) { $ret t; }
+            i <- i + 1;
+        }
+        $ret 0 as ptr;
+    }
+    # waits until every child is done; with fail fast the first failure cancels the others. Returns the task whose error the region raises
+    $mtd: wait_all(unwinding: bool) -> ptr {
+        $var: ptr s <- task_rt[uint8]();
+        $var: bool fast <- ($cslf.flags & 1) == 0;
+        $var: bool cancelled <- false;
+        $var: ptr first <- 0 as ptr;
+        $if (unwinding && fast) { $cslf.cancel_all(); cancelled <- true; }
+        $loop {
+            $if (fast && first as uint64 == 0) { first <- $cslf.failed(); }
+            $if (!cancelled && ((fast && first as uint64 != 0) || task_cancelled_in(s))) { $cslf.cancel_all(); cancelled <- true; }
+            $var: bool pending <- false;
+            $var: uint64 i <- 0;
+            $while (i < $cslf.count) { $if (!task_is_done($cslf.task_at(i))) { pending <- true; } i <- i + 1; }
+            $if (!pending) { $break; }
+            $var: ptr me <- task_current(s);
+            $if (me as uint64 == 0) { task_step(s); $continue; }
+            i <- 0;
+            $while (i < $cslf.count) {
+                $var: ptr t <- $cslf.task_at(i);
+                $if (!task_is_done(t)) { waitq_push(s, t + 88, me); }
+                i <- i + 1;
+            }
+            task_park(s);
+        }
+        $if (!fast) { first <- $cslf.failed(); }
+        $ret first;
+    }
+    $mtd: close() -> void {
+        $if ($cslf.cap != 0) { $sys_munmap($cslf.tasks, ($cslf.cap * 8) as int64); }
+        $cslf.count <- 0; $cslf.cap <- 0;
+        $if (($cslf.flags & 2) != 0) { __atomic_fence__(); }
+    }
+    # the normal way out of a region: join, then raise the failure
+    $mtd: leave() -> void {
+        $var: ptr first <- 0 as ptr;
+        $if ($cslf.count != 0) { first <- $cslf.wait_all(false); }
+        $cslf.close();
+        $if (first as uint64 != 0) {
+            task_set(first, 152, 1);
+            $var: int64 kind <- task_word(first, 112) as int64;
+            $var: int64 payload <- task_word(first, 120) as int64;
+            $throw kind, payload;
+        }
+    }
+    # the way out while an error passes: the children are cancelled or waited for, the original error goes on
+    $mtd: abandon() -> void {
+        $if ($cslf.count != 0) { $var: ptr first <- $cslf.wait_all(true); }
+        $cslf.close();
+    }
+}
 
 # ---- $chan[T]: a bounded channel between routines; capacity 0 hands each value over directly ------------------------
 # state: 0 capacity, 8 count, 16 head, 24 closed, 32 waiting receivers, 48 waiting senders, 64 values taken, 72 ring slots,

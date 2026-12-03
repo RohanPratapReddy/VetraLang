@@ -5,6 +5,7 @@
 # The workbook and this file are checked against each other (.dmp/.seed/.tools/vcf_sync.py); changes are add-only. Known intentional
 # difference: the dunder registry row of classifier 0x03 and [dunder_registry] (108 entries) are newer than the workbook (70 entries).
 # Also newer than the workbook: sheet [sheet.bare_metal_bypass] (188 words, classifier 0x20 sub-domain 0x0004) and [error_registry.bare_metal_bypass].
+# Also newer than the workbook: sheet [sheet.sync_regions] (166 rows, classifier 0x20 sub-domain 0x0005) and [error_registry.sync_regions].
 # ============================================================================
 
 [meta]
@@ -15,8 +16,8 @@ vbf_version = 2.2
 dcvbf_version = 2.2
 word_bits = 64
 msb_byte = 7
-total_sheets = 23
-total_opcodes = 5193
+total_sheets = 24
+total_opcodes = 5359
 
 [header_classifiers]
 # @row: classifier_hex | dec_id | space_class | consolidated_domain_or_scope | payload_width | sub_domains_and_entries | framing_and_notes
@@ -47,6 +48,7 @@ total_opcodes = 5193
 @row: 0x20 | 0x0002 | Containers | 4B (fixed) | 192 | 0x00020000–0x000200BF | 0x20000000_000200A0 ($piecewise)
 @row: 0x20 | 0x0003 | Lang, OOP, Modules & FSM | 4B (fixed) | 320 | 0x00030000–0x0003013F | 0x20000000_00030000 ($struct)
 @row: 0x20 | 0x0004 | Bare Metal Bypass | 4B (fixed) | 188 | 0x00040000–0x0004070F | 0x20000000_00040001 ($bare_open)
+@row: 0x20 | 0x0005 | Sync Regions | 4B (fixed) | 166 | 0x00050000–0x00058000 | 0x20000000_00050001 ($syncr_open)
 @row: 0x21 | — (D_32) | Dtypes & Passing ABI | 4B (fixed) | 156 | 0x00000000–0xD0000005 | 0x21000000_60002000 (float32)
 @row: 0x22 | 0x0000 | Formatting & Escapes | 4B (fixed) | 128 | 0x00000000–0x0000007F | 0x22000000_00000000
 @row: 0x22 | 0x0001 | IO & Streaming | 4B (fixed) | 128 | 0x00010000–0x0001007F | 0x22000000_00010000
@@ -251,8 +253,10 @@ total_opcodes = 5193
 @row: Scientific Formulas & Laws | 0x0000 – 0x014F | 336 |  |  | 
 @row: Fixed Constants | 0x0000 – 0x00CF | 208 |  |  | 
 @row: Bare Metal Bypass | 0x040000 – 0x0407FF | 188 |  |  | 
+@row: Sync Regions | 0x050000 – 0x05BFFF | 166 |  |  | 
 @row: Total Bytecodes | All 14 Sheets | 5005 |  |  | 
 @row: Total With Bare Metal Bypass | All 15 Sheets | 5193 |  |  | 
+@row: Total With Sync Regions | All 16 Sheets | 5359 |  |  | 
 @row: Sheet 5 Added Categories (Linear Algebra) | Opcode Range (2-Byte) | Count |  |  | 
 @row: Adv Decompositions & Canonical | 0x00D0 – 0x00DF | 16 |  |  | 
 @row: Eigenvalue & Krylov Solvers | 0x00E0 – 0x00EF | 16 |  |  | 
@@ -5725,6 +5729,179 @@ kind = opcode
 @row: 0x2000000000040712 | 0x20 | 0x0004 | 0x0712 |  |  |  | Bare Lowering Operations | $bare_op_asm | op asm |  |  |  | target assembly block
 @row: 0x2000000000040713 | 0x20 | 0x0004 | 0x0713 |  |  |  | Bare Lowering Operations | $bare_op_escape | op escape |  |  |  | raw value leaves a region
 
+[sheet.sync_regions]
+sheet_name = Sync Regions
+msb = 0x20
+sub = 0x0005
+kind = opcode
+# @row: word64 | msb | sub | code | arity | ret | flags | category | operand | symbol | d8 | d16 | d32 | description
+@row: 0x2000000000050000 | 0x20 | 0x0005 | 0x0000 |  |  |  | Sync Forms & Records | $syncr_tag | # <SYNC::...> |  |  |  | any sync tag (class word)
+@row: 0x2000000000050001 | 0x20 | 0x0005 | 0x0001 |  |  |  | Sync Forms & Records | $syncr_open | # <SYNC::S> |  |  |  | block form opening tag
+@row: 0x2000000000050002 | 0x20 | 0x0005 | 0x0002 |  |  |  | Sync Forms & Records | $syncr_close | # </SYNC::S> |  |  |  | block form closing tag
+@row: 0x2000000000050003 | 0x20 | 0x0005 | 0x0003 |  |  |  | Sync Forms & Records | $syncr_line | # <[SYNC]::S> |  |  |  | line form, to the end of the source file
+@row: 0x2000000000050004 | 0x20 | 0x0005 | 0x0004 |  |  |  | Sync Forms & Records | $syncr_eof_end | (end of file) |  |  |  | implicit end of a line form region
+@row: 0x2000000000050005 | 0x20 | 0x0005 | 0x0005 |  |  |  | Sync Forms & Records | $syncr_region | region |  |  |  | region row of section SYNC
+@row: 0x2000000000050006 | 0x20 | 0x0005 | 0x0006 |  |  |  | Sync Forms & Records | $syncr_fn | sync function |  |  |  | function declared inside a region
+@row: 0x2000000000050007 | 0x20 | 0x0005 | 0x0007 |  |  |  | Sync Forms & Records | $syncr_enter | region entry |  |  |  | region entry boundary
+@row: 0x2000000000050008 | 0x20 | 0x0005 | 0x0008 |  |  |  | Sync Forms & Records | $syncr_leave | region exit |  |  |  | region exit boundary, one per exit edge
+@row: 0x2000000000050009 | 0x20 | 0x0005 | 0x0009 |  |  |  | Sync Forms & Records | $syncr_section | section 23 |  |  |  | section need word of section SYNC
+@row: 0x200000000005000A | 0x20 | 0x0005 | 0x000A |  |  |  | Sync Forms & Records | $syncr_feature | feature bit 21 |  |  |  | required feature bit SYNC
+@row: 0x2000000000050010 | 0x20 | 0x0005 | 0x0010 |  |  |  | Sync Gate & Policy | $syncr_gate_honor | --sync=honor |  |  |  | default: honour tags of the root package
+@row: 0x2000000000050011 | 0x20 | 0x0005 | 0x0011 |  |  |  | Sync Gate & Policy | $syncr_gate_report | --sync=report |  |  |  | list every region, then fail
+@row: 0x2000000000050012 | 0x20 | 0x0005 | 0x0012 |  |  |  | Sync Gate & Policy | $syncr_gate_check | --sync=check |  |  |  | analyse regions, emit nothing
+@row: 0x2000000000050013 | 0x20 | 0x0005 | 0x0013 |  |  |  | Sync Gate & Policy | $syncr_gate_refuse | --sync=refuse |  |  |  | any tag is an error
+@row: 0x2000000000050014 | 0x20 | 0x0005 | 0x0014 |  |  |  | Sync Gate & Policy | $syncr_ceil_task | --sync-max-wait=task |  |  |  | default ceiling of the wait scope
+@row: 0x2000000000050015 | 0x20 | 0x0005 | 0x0015 |  |  |  | Sync Gate & Policy | $syncr_ceil_worker | --sync-max-wait=worker |  |  |  | ceiling admits held workers
+@row: 0x2000000000050016 | 0x20 | 0x0005 | 0x0016 |  |  |  | Sync Gate & Policy | $syncr_ceil_process | --sync-max-wait=process |  |  |  | ceiling admits a stopped process
+@row: 0x2000000000050017 | 0x20 | 0x0005 | 0x0017 |  |  |  | Sync Gate & Policy | $syncr_manifest | sync.vcf |  |  |  | manifest of permitted files
+@row: 0x2000000000050018 | 0x20 | 0x0005 | 0x0018 |  |  |  | Sync Gate & Policy | $syncr_manifest_entry | manifest row |  |  |  | one permitted file with its hash and ceilings
+@row: 0x2000000000050019 | 0x20 | 0x0005 | 0x0019 |  |  |  | Sync Gate & Policy | $syncr_audit_record | audit row |  |  |  | one reported region of a build
+@row: 0x200000000005001A | 0x20 | 0x0005 | 0x001A |  |  |  | Sync Gate & Policy | $syncr_load_ceil | --sync-load-max= |  |  |  | loader ceiling of the wait scope
+@row: 0x200000000005001B | 0x20 | 0x0005 | 0x001B |  |  |  | Sync Gate & Policy | $syncr_not_built | reject |  |  |  | compiler without sync code generation rejects the tag
+@row: 0x2000000000050100 | 0x20 | 0x0005 | 0x0100 |  |  |  | Sync Selector Axes | $syncr_axis_kernels | $kernels: |  |  |  | selector axis kernels
+@row: 0x2000000000050101 | 0x20 | 0x0005 | 0x0101 |  |  |  | Sync Selector Axes | $syncr_axis_wait | $wait: |  |  |  | selector axis wait
+@row: 0x2000000000050102 | 0x20 | 0x0005 | 0x0102 |  |  |  | Sync Selector Axes | $syncr_axis_yield | $yield: |  |  |  | selector axis yield
+@row: 0x2000000000050103 | 0x20 | 0x0005 | 0x0103 |  |  |  | Sync Selector Axes | $syncr_axis_poll | $poll: |  |  |  | selector axis poll
+@row: 0x2000000000050104 | 0x20 | 0x0005 | 0x0104 |  |  |  | Sync Selector Axes | $syncr_axis_depth | $depth: |  |  |  | selector axis depth
+@row: 0x2000000000050105 | 0x20 | 0x0005 | 0x0105 |  |  |  | Sync Selector Axes | $syncr_axis_spawn | $spawn: |  |  |  | selector axis spawn
+@row: 0x2000000000050106 | 0x20 | 0x0005 | 0x0106 |  |  |  | Sync Selector Axes | $syncr_axis_chan | $chan: |  |  |  | selector axis chan
+@row: 0x2000000000050107 | 0x20 | 0x0005 | 0x0107 |  |  |  | Sync Selector Axes | $syncr_axis_select | $select: |  |  |  | selector axis select
+@row: 0x2000000000050108 | 0x20 | 0x0005 | 0x0108 |  |  |  | Sync Selector Axes | $syncr_axis_order | $order: |  |  |  | selector axis order
+@row: 0x2000000000050109 | 0x20 | 0x0005 | 0x0109 |  |  |  | Sync Selector Axes | $syncr_axis_io | $io: |  |  |  | selector axis io
+@row: 0x200000000005010A | 0x20 | 0x0005 | 0x010A |  |  |  | Sync Selector Axes | $syncr_axis_device | $device: |  |  |  | selector axis device
+@row: 0x200000000005010B | 0x20 | 0x0005 | 0x010B |  |  |  | Sync Selector Axes | $syncr_axis_preempt | $preempt: |  |  |  | selector axis preempt
+@row: 0x200000000005010C | 0x20 | 0x0005 | 0x010C |  |  |  | Sync Selector Axes | $syncr_axis_cancel | $cancel: |  |  |  | selector axis cancel
+@row: 0x200000000005010D | 0x20 | 0x0005 | 0x010D |  |  |  | Sync Selector Axes | $syncr_axis_errors | $errors: |  |  |  | selector axis errors
+@row: 0x200000000005010E | 0x20 | 0x0005 | 0x010E |  |  |  | Sync Selector Axes | $syncr_axis_timeout | $timeout: |  |  |  | selector axis timeout
+@row: 0x200000000005010F | 0x20 | 0x0005 | 0x010F |  |  |  | Sync Selector Axes | $syncr_axis_target | $target: |  |  |  | selector axis target
+@row: 0x2000000000050110 | 0x20 | 0x0005 | 0x0110 |  |  |  | Sync Selector Axes | $syncr_axis_host | $host: |  |  |  | selector axis host
+@row: 0x2000000000050200 | 0x20 | 0x0005 | 0x0200 |  |  |  | Sync Kernel Selectors | $syncr_k_all | $kernels:$all |  |  |  | every kernel completes its work inside the region
+@row: 0x2000000000050201 | 0x20 | 0x0005 | 0x0201 |  |  |  | Sync Kernel Selectors | $syncr_k_none | $kernels:$none |  |  |  | no kernel; language level synchrony only
+@row: 0x2000000000050210 | 0x20 | 0x0005 | 0x0210 |  |  |  | Sync Kernel Selectors | $syncr_k_comp | $kernels:$comp |  |  |  | kernel selector comp; kernel_mask bit 0
+@row: 0x2000000000050211 | 0x20 | 0x0005 | 0x0211 |  |  |  | Sync Kernel Selectors | $syncr_k_exec | $kernels:$exec |  |  |  | kernel selector exec; kernel_mask bit 1
+@row: 0x2000000000050212 | 0x20 | 0x0005 | 0x0212 |  |  |  | Sync Kernel Selectors | $syncr_k_tc | $kernels:$tc |  |  |  | kernel selector tc; kernel_mask bit 2
+@row: 0x2000000000050213 | 0x20 | 0x0005 | 0x0213 |  |  |  | Sync Kernel Selectors | $syncr_k_hw | $kernels:$hw |  |  |  | kernel selector hw; kernel_mask bit 3
+@row: 0x2000000000050214 | 0x20 | 0x0005 | 0x0214 |  |  |  | Sync Kernel Selectors | $syncr_k_vm | $kernels:$vm |  |  |  | kernel selector vm; kernel_mask bit 4
+@row: 0x2000000000050215 | 0x20 | 0x0005 | 0x0215 |  |  |  | Sync Kernel Selectors | $syncr_k_dbg | $kernels:$dbg |  |  |  | kernel selector dbg; kernel_mask bit 5
+@row: 0x2000000000050216 | 0x20 | 0x0005 | 0x0216 |  |  |  | Sync Kernel Selectors | $syncr_k_vmem | $kernels:$vmem |  |  |  | kernel selector vmem; kernel_mask bit 6
+@row: 0x2000000000050217 | 0x20 | 0x0005 | 0x0217 |  |  |  | Sync Kernel Selectors | $syncr_k_autograd | $kernels:$autograd |  |  |  | kernel selector autograd; kernel_mask bit 7
+@row: 0x2000000000050218 | 0x20 | 0x0005 | 0x0218 |  |  |  | Sync Kernel Selectors | $syncr_k_nete | $kernels:$nete |  |  |  | kernel selector nete; kernel_mask bit 8
+@row: 0x2000000000050219 | 0x20 | 0x0005 | 0x0219 |  |  |  | Sync Kernel Selectors | $syncr_k_dbe | $kernels:$dbe |  |  |  | kernel selector dbe; kernel_mask bit 9
+@row: 0x200000000005021A | 0x20 | 0x0005 | 0x021A |  |  |  | Sync Kernel Selectors | $syncr_k_mk | $kernels:$mk |  |  |  | kernel selector mk; kernel_mask bit 10
+@row: 0x200000000005021B | 0x20 | 0x0005 | 0x021B |  |  |  | Sync Kernel Selectors | $syncr_k_agce | $kernels:$agce |  |  |  | kernel selector agce; kernel_mask bit 11
+@row: 0x200000000005021C | 0x20 | 0x0005 | 0x021C |  |  |  | Sync Kernel Selectors | $syncr_k_cachee | $kernels:$cachee |  |  |  | kernel selector cachee; kernel_mask bit 12
+@row: 0x200000000005021D | 0x20 | 0x0005 | 0x021D |  |  |  | Sync Kernel Selectors | $syncr_k_dsae | $kernels:$dsae |  |  |  | kernel selector dsae; kernel_mask bit 13
+@row: 0x200000000005021E | 0x20 | 0x0005 | 0x021E |  |  |  | Sync Kernel Selectors | $syncr_k_maoe | $kernels:$maoe |  |  |  | kernel selector maoe; kernel_mask bit 14
+@row: 0x200000000005021F | 0x20 | 0x0005 | 0x021F |  |  |  | Sync Kernel Selectors | $syncr_k_mesh | $kernels:$mesh |  |  |  | kernel selector mesh; kernel_mask bit 15
+@row: 0x2000000000050220 | 0x20 | 0x0005 | 0x0220 |  |  |  | Sync Kernel Selectors | $syncr_k_pipeline | $kernels:$pipeline |  |  |  | kernel selector pipeline; kernel_mask bit 16
+@row: 0x2000000000050221 | 0x20 | 0x0005 | 0x0221 |  |  |  | Sync Kernel Selectors | $syncr_k_vctrl | $kernels:$vctrl |  |  |  | kernel selector vctrl; kernel_mask bit 17
+@row: 0x2000000000050222 | 0x20 | 0x0005 | 0x0222 |  |  |  | Sync Kernel Selectors | $syncr_k_vetragot | $kernels:$vetragot |  |  |  | kernel selector vetragot; kernel_mask bit 18
+@row: 0x2000000000050223 | 0x20 | 0x0005 | 0x0223 |  |  |  | Sync Kernel Selectors | $syncr_k_vmmu | $kernels:$vmmu |  |  |  | kernel selector vmmu; kernel_mask bit 19
+@row: 0x2000000000050224 | 0x20 | 0x0005 | 0x0224 |  |  |  | Sync Kernel Selectors | $syncr_k_exec_sched | $kernels:$exec_sched |  |  |  | kernel selector exec_sched; kernel_mask bit 20
+@row: 0x2000000000050225 | 0x20 | 0x0005 | 0x0225 |  |  |  | Sync Kernel Selectors | $syncr_k_exec_steal | $kernels:$exec_steal |  |  |  | kernel selector exec_steal; kernel_mask bit 21
+@row: 0x2000000000050226 | 0x20 | 0x0005 | 0x0226 |  |  |  | Sync Kernel Selectors | $syncr_k_stackpointer | $kernels:$stackpointer |  |  |  | kernel selector stackpointer; kernel_mask bit 22
+@row: 0x2000000000050227 | 0x20 | 0x0005 | 0x0227 |  |  |  | Sync Kernel Selectors | $syncr_k_addr_trans_table | $kernels:$addr_trans_table |  |  |  | kernel selector addr_trans_table; kernel_mask bit 23
+@row: 0x2000000000050228 | 0x20 | 0x0005 | 0x0228 |  |  |  | Sync Kernel Selectors | $syncr_k_addr_ref_table | $kernels:$addr_ref_table |  |  |  | kernel selector addr_ref_table; kernel_mask bit 24
+@row: 0x2000000000050230 | 0x20 | 0x0005 | 0x0230 |  |  |  | Sync Kernel Selectors | $syncr_k_vmem_core | $kernels:$vmem_core |  |  |  | kernel selector vmem_core; kernel_mask bit 25
+@row: 0x2000000000050231 | 0x20 | 0x0005 | 0x0231 |  |  |  | Sync Kernel Selectors | $syncr_k_vmem_store | $kernels:$vmem_store |  |  |  | kernel selector vmem_store; kernel_mask bit 26
+@row: 0x2000000000050232 | 0x20 | 0x0005 | 0x0232 |  |  |  | Sync Kernel Selectors | $syncr_k_vmem_resilience | $kernels:$vmem_resilience |  |  |  | kernel selector vmem_resilience; kernel_mask bit 27
+@row: 0x2000000000050233 | 0x20 | 0x0005 | 0x0233 |  |  |  | Sync Kernel Selectors | $syncr_k_vmem_engine | $kernels:$vmem_engine |  |  |  | kernel selector vmem_engine; kernel_mask bit 28
+@row: 0x2000000000050234 | 0x20 | 0x0005 | 0x0234 |  |  |  | Sync Kernel Selectors | $syncr_k_vmem_bridge | $kernels:$vmem_bridge |  |  |  | kernel selector vmem_bridge; kernel_mask bit 29
+@row: 0x2000000000050300 | 0x20 | 0x0005 | 0x0300 |  |  |  | Sync Wait Values | $syncr_wait_task | $wait:$task |  |  |  | the calling routine parks; its worker runs other routines; default
+@row: 0x2000000000050301 | 0x20 | 0x0005 | 0x0301 |  |  |  | Sync Wait Values | $syncr_wait_worker | $wait:$worker |  |  |  | the routine keeps its worker; the carrier thread waits; wait field 2
+@row: 0x2000000000050302 | 0x20 | 0x0005 | 0x0302 |  |  |  | Sync Wait Values | $syncr_wait_process | $wait:$process |  |  |  | every unrelated routine of the process is quiesced; wait field 3
+@row: 0x2000000000050308 | 0x20 | 0x0005 | 0x0308 |  |  |  | Sync Yield Values | $syncr_yield_allow | $yield:$allow |  |  |  | cooperative yields allowed; default
+@row: 0x2000000000050309 | 0x20 | 0x0005 | 0x0309 |  |  |  | Sync Yield Values | $syncr_yield_forbid | $yield:$forbid |  |  |  | no yield; no unrelated routine runs on the worker; axis_mask bit 0
+@row: 0x2000000000050310 | 0x20 | 0x0005 | 0x0310 |  |  |  | Sync Poll Values | $syncr_poll_park | $poll:$park |  |  |  | a held worker sleeps in the operating system; default
+@row: 0x2000000000050311 | 0x20 | 0x0005 | 0x0311 |  |  |  | Sync Poll Values | $syncr_poll_spin | $poll:$spin |  |  |  | a held worker spins; axis_mask bit 1
+@row: 0x2000000000050318 | 0x20 | 0x0005 | 0x0318 |  |  |  | Sync Depth Values | $syncr_depth_lexical | $depth:$lexical |  |  |  | completion rules cover the statements of the region; default
+@row: 0x2000000000050319 | 0x20 | 0x0005 | 0x0319 |  |  |  | Sync Depth Values | $syncr_depth_dynamic | $depth:$dynamic |  |  |  | completion rules also cover callees on the same routine; axis_mask bit 2
+@row: 0x2000000000050320 | 0x20 | 0x0005 | 0x0320 |  |  |  | Sync Spawn Values | $syncr_spawn_join | $spawn:$join |  |  |  | spawned routines run concurrently and are joined at region exit; default
+@row: 0x2000000000050321 | 0x20 | 0x0005 | 0x0321 |  |  |  | Sync Spawn Values | $syncr_spawn_inline | $spawn:$inline |  |  |  | a spawned routine runs to completion at the spawn point; axis_mask bit 3
+@row: 0x2000000000050322 | 0x20 | 0x0005 | 0x0322 |  |  |  | Sync Spawn Values | $syncr_spawn_detach | $spawn:$detach |  |  |  | spawned routines may outlive the region; axis_mask bit 4
+@row: 0x2000000000050328 | 0x20 | 0x0005 | 0x0328 |  |  |  | Sync Chan Values | $syncr_chan_wait | $chan:$wait |  |  |  | ordinary channel semantics under the wait scope; default
+@row: 0x2000000000050329 | 0x20 | 0x0005 | 0x0329 |  |  |  | Sync Chan Values | $syncr_chan_handoff | $chan:$handoff |  |  |  | a send completes only when a receiver has taken the value; axis_mask bit 5
+@row: 0x2000000000050330 | 0x20 | 0x0005 | 0x0330 |  |  |  | Sync Select Values | $syncr_select_fair | $select:$fair |  |  |  | random choice among ready arms; default
+@row: 0x2000000000050331 | 0x20 | 0x0005 | 0x0331 |  |  |  | Sync Select Values | $syncr_select_ordered | $select:$ordered |  |  |  | first ready arm in source order; axis_mask bit 6
+@row: 0x2000000000050338 | 0x20 | 0x0005 | 0x0338 |  |  |  | Sync Order Values | $syncr_order_program | $order:$program |  |  |  | completion edges order the region in program order; default
+@row: 0x2000000000050339 | 0x20 | 0x0005 | 0x0339 |  |  |  | Sync Order Values | $syncr_order_seqcst | $order:$seqcst |  |  |  | atomics and fences written in the region are sequentially consistent; axis_mask bit 7
+@row: 0x200000000005033A | 0x20 | 0x0005 | 0x033A |  |  |  | Sync Order Values | $syncr_order_fenced | $order:$fenced |  |  |  | system fence at region entry and exit; axis_mask bit 8
+@row: 0x2000000000050340 | 0x20 | 0x0005 | 0x0340 |  |  |  | Sync Io Values | $syncr_io_complete | $io:$complete |  |  |  | input and output completed before the next statement; default
+@row: 0x2000000000050341 | 0x20 | 0x0005 | 0x0341 |  |  |  | Sync Io Values | $syncr_io_durable | $io:$durable |  |  |  | writes are durable before the next statement; axis_mask bit 9
+@row: 0x2000000000050348 | 0x20 | 0x0005 | 0x0348 |  |  |  | Sync Device Values | $syncr_device_each | $device:$each |  |  |  | every device command completes before the next statement; default
+@row: 0x2000000000050349 | 0x20 | 0x0005 | 0x0349 |  |  |  | Sync Device Values | $syncr_device_exit | $device:$exit |  |  |  | device commands complete at region exit or first host read; axis_mask bit 10
+@row: 0x2000000000050350 | 0x20 | 0x0005 | 0x0350 |  |  |  | Sync Preempt Values | $syncr_preempt_allow | $preempt:$allow |  |  |  | timer preemption stays; default
+@row: 0x2000000000050351 | 0x20 | 0x0005 | 0x0351 |  |  |  | Sync Preempt Values | $syncr_preempt_defer | $preempt:$defer |  |  |  | no timer preemption of the routine inside the region; axis_mask bit 11
+@row: 0x2000000000050358 | 0x20 | 0x0005 | 0x0358 |  |  |  | Sync Cancel Values | $syncr_cancel_deliver | $cancel:$deliver |  |  |  | cancellation observed at waits; default
+@row: 0x2000000000050359 | 0x20 | 0x0005 | 0x0359 |  |  |  | Sync Cancel Values | $syncr_cancel_defer | $cancel:$defer |  |  |  | cancellation delivered at region exit; axis_mask bit 12
+@row: 0x2000000000050360 | 0x20 | 0x0005 | 0x0360 |  |  |  | Sync Errors Values | $syncr_errors_fail_fast | $errors:$fail_fast |  |  |  | first child failure cancels the siblings; default
+@row: 0x2000000000050361 | 0x20 | 0x0005 | 0x0361 |  |  |  | Sync Errors Values | $syncr_errors_collect_all | $errors:$collect_all |  |  |  | all children run to completion; axis_mask bit 13
+@row: 0x2000000000050368 | 0x20 | 0x0005 | 0x0368 |  |  |  | Sync Timeout Values | $syncr_timeout_default | $timeout:$default |  |  |  | default budget of the wait scope; default
+@row: 0x2000000000050369 | 0x20 | 0x0005 | 0x0369 |  |  |  | Sync Timeout Values | $syncr_timeout_none | $timeout:$none |  |  |  | no budget; task wait scope only; timeout field 0
+@row: 0x2000000000050400 | 0x20 | 0x0005 | 0x0400 |  |  |  | Sync Targets | $syncr_t_build | $target:$build |  |  |  | the target of the build
+@row: 0x2000000000050401 | 0x20 | 0x0005 | 0x0401 |  |  |  | Sync Targets | $syncr_t_cpu | $target:$cpu |  |  |  | any CPU target
+@row: 0x2000000000050402 | 0x20 | 0x0005 | 0x0402 |  |  |  | Sync Targets | $syncr_t_gpu | $target:$gpu |  |  |  | any GPU target
+@row: 0x2000000000050403 | 0x20 | 0x0005 | 0x0403 |  |  |  | Sync Targets | $syncr_t_accel | $target:$accel |  |  |  | any other accelerator
+@row: 0x2000000000050411 | 0x20 | 0x0005 | 0x0411 |  |  |  | Sync Targets | $syncr_t_x86_64 | $target:$x86_64 |  |  |  | x86-64
+@row: 0x2000000000050412 | 0x20 | 0x0005 | 0x0412 |  |  |  | Sync Targets | $syncr_t_aarch64 | $target:$aarch64 |  |  |  | AArch64
+@row: 0x2000000000050413 | 0x20 | 0x0005 | 0x0413 |  |  |  | Sync Targets | $syncr_t_riscv64 | $target:$riscv64 |  |  |  | RISC-V 64
+@row: 0x2000000000050414 | 0x20 | 0x0005 | 0x0414 |  |  |  | Sync Targets | $syncr_t_wasm64 | $target:$wasm64 |  |  |  | Wasm64
+@row: 0x2000000000050415 | 0x20 | 0x0005 | 0x0415 |  |  |  | Sync Targets | $syncr_t_ptx | $target:$ptx |  |  |  | NVIDIA PTX
+@row: 0x2000000000050416 | 0x20 | 0x0005 | 0x0416 |  |  |  | Sync Targets | $syncr_t_rocm | $target:$rocm |  |  |  | AMD CDNA and RDNA
+@row: 0x2000000000050417 | 0x20 | 0x0005 | 0x0417 |  |  |  | Sync Targets | $syncr_t_xe | $target:$xe |  |  |  | Intel Xe and SPIR-V
+@row: 0x2000000000050418 | 0x20 | 0x0005 | 0x0418 |  |  |  | Sync Targets | $syncr_t_metal | $target:$metal |  |  |  | Apple Metal
+@row: 0x2000000000050419 | 0x20 | 0x0005 | 0x0419 |  |  |  | Sync Targets | $syncr_t_tpu | $target:$tpu |  |  |  | TPU
+@row: 0x200000000005041A | 0x20 | 0x0005 | 0x041A |  |  |  | Sync Targets | $syncr_t_npu | $target:$npu |  |  |  | closed neural engines
+@row: 0x2000000000050500 | 0x20 | 0x0005 | 0x0500 |  |  |  | Sync Hosting Levels | $syncr_h_any | $host:$any |  |  |  | level computed from the constructs used
+@row: 0x2000000000050501 | 0x20 | 0x0005 | 0x0501 |  |  |  | Sync Hosting Levels | $syncr_h_hosted | $host:$hosted |  |  |  | H0 user process
+@row: 0x2000000000050502 | 0x20 | 0x0005 | 0x0502 |  |  |  | Sync Hosting Levels | $syncr_h_driver | $host:$driver |  |  |  | H1 user process with device grants
+@row: 0x2000000000050503 | 0x20 | 0x0005 | 0x0503 |  |  |  | Sync Hosting Levels | $syncr_h_ring0 | $host:$ring0 |  |  |  | H2 supervisor mode
+@row: 0x2000000000050504 | 0x20 | 0x0005 | 0x0504 |  |  |  | Sync Hosting Levels | $syncr_h_image | $host:$image |  |  |  | H3 bare metal image
+@row: 0x2000000000050505 | 0x20 | 0x0005 | 0x0505 |  |  |  | Sync Hosting Levels | $syncr_h_firmware | $host:$firmware |  |  |  | H4 firmware or machine mode
+@row: 0x2000000000050506 | 0x20 | 0x0005 | 0x0506 |  |  |  | Sync Hosting Levels | $syncr_h_device | $host:$device |  |  |  | D0 device kernel
+@row: 0x2000000000050600 | 0x20 | 0x0005 | 0x0600 |  |  |  | Sync Types | $syncr_ty_region_record | type region_record |  |  |  | region row of section SYNC
+@row: 0x2000000000050601 | 0x20 | 0x0005 | 0x0601 |  |  |  | Sync Types | $syncr_ty_scope | type scope |  |  |  | join scope of one region activation
+@row: 0x2000000000050602 | 0x20 | 0x0005 | 0x0602 |  |  |  | Sync Types | $syncr_ty_budget | type budget |  |  |  | remaining time of a region in nanoseconds
+@row: 0x2000000000050603 | 0x20 | 0x0005 | 0x0603 |  |  |  | Sync Types | $syncr_ty_wait_scope | type wait_scope |  |  |  | wait scope value 1 to 3
+@row: 0x2000000000050604 | 0x20 | 0x0005 | 0x0604 |  |  |  | Sync Types | $syncr_ty_effect | type effect |  |  |  | wait effect of a function
+@row: 0x2000000000050605 | 0x20 | 0x0005 | 0x0605 |  |  |  | Sync Types | $syncr_ty_mask | type mask |  |  |  | 64 bit selector mask
+@row: 0x2000000000050606 | 0x20 | 0x0005 | 0x0606 |  |  |  | Sync Types | $syncr_ty_deadlock_report | type deadlock_report |  |  |  | reported wait-for cycle
+@row: 0x2000000000050607 | 0x20 | 0x0005 | 0x0607 |  |  |  | Sync Types | $syncr_ty_manifest_hash | type manifest_hash |  |  |  | 32 byte manifest digest
+@row: 0x2000000000050608 | 0x20 | 0x0005 | 0x0608 |  |  |  | Sync Types | $syncr_ty_device_fence | type device_fence |  |  |  | outstanding device completion
+@row: 0x2000000000050609 | 0x20 | 0x0005 | 0x0609 |  |  |  | Sync Types | $syncr_ty_quarantine | type quarantine |  |  |  | buffers held because completion is unconfirmed
+@row: 0x2000000000050700 | 0x20 | 0x0005 | 0x0700 |  |  |  | Sync Lowering Operations | $syncr_op_scope_enter | op scope_enter |  |  |  | open the join scope and start the budget
+@row: 0x2000000000050701 | 0x20 | 0x0005 | 0x0701 |  |  |  | Sync Lowering Operations | $syncr_op_scope_spawn | op scope_spawn |  |  |  | spawn into the join scope
+@row: 0x2000000000050702 | 0x20 | 0x0005 | 0x0702 |  |  |  | Sync Lowering Operations | $syncr_op_scope_join | op scope_join |  |  |  | join every child at an exit edge
+@row: 0x2000000000050703 | 0x20 | 0x0005 | 0x0703 |  |  |  | Sync Lowering Operations | $syncr_op_await | op await |  |  |  | inserted completion wait for an issued operation
+@row: 0x2000000000050704 | 0x20 | 0x0005 | 0x0704 |  |  |  | Sync Lowering Operations | $syncr_op_inline_run | op inline_run |  |  |  | run a spawned routine to completion at the spawn point
+@row: 0x2000000000050705 | 0x20 | 0x0005 | 0x0705 |  |  |  | Sync Lowering Operations | $syncr_op_handoff_send | op handoff_send |  |  |  | channel send that waits for the receiver
+@row: 0x2000000000050706 | 0x20 | 0x0005 | 0x0706 |  |  |  | Sync Lowering Operations | $syncr_op_select_ordered | op select_ordered |  |  |  | select in source order
+@row: 0x2000000000050707 | 0x20 | 0x0005 | 0x0707 |  |  |  | Sync Lowering Operations | $syncr_op_device_wait | op device_wait |  |  |  | wait for a device completion fence
+@row: 0x2000000000050708 | 0x20 | 0x0005 | 0x0708 |  |  |  | Sync Lowering Operations | $syncr_op_durable_wait | op durable_wait |  |  |  | wait for a durability barrier
+@row: 0x2000000000050709 | 0x20 | 0x0005 | 0x0709 |  |  |  | Sync Lowering Operations | $syncr_op_hold_worker | op hold_worker |  |  |  | keep the worker and hand its run queue to a spare carrier
+@row: 0x200000000005070A | 0x20 | 0x0005 | 0x070A |  |  |  | Sync Lowering Operations | $syncr_op_release_worker | op release_worker |  |  |  | return the held worker
+@row: 0x200000000005070B | 0x20 | 0x0005 | 0x070B |  |  |  | Sync Lowering Operations | $syncr_op_stop_process | op stop_process |  |  |  | quiesce unrelated routines
+@row: 0x200000000005070C | 0x20 | 0x0005 | 0x070C |  |  |  | Sync Lowering Operations | $syncr_op_resume_process | op resume_process |  |  |  | resume quiesced routines
+@row: 0x200000000005070D | 0x20 | 0x0005 | 0x070D |  |  |  | Sync Lowering Operations | $syncr_op_preempt_off | op preempt_off |  |  |  | defer timer preemption
+@row: 0x200000000005070E | 0x20 | 0x0005 | 0x070E |  |  |  | Sync Lowering Operations | $syncr_op_preempt_on | op preempt_on |  |  |  | restore timer preemption
+@row: 0x200000000005070F | 0x20 | 0x0005 | 0x070F |  |  |  | Sync Lowering Operations | $syncr_op_cancel_defer | op cancel_defer |  |  |  | hold cancellation
+@row: 0x2000000000050710 | 0x20 | 0x0005 | 0x0710 |  |  |  | Sync Lowering Operations | $syncr_op_cancel_deliver | op cancel_deliver |  |  |  | deliver held cancellation
+@row: 0x2000000000050711 | 0x20 | 0x0005 | 0x0711 |  |  |  | Sync Lowering Operations | $syncr_op_timeout_check | op timeout_check |  |  |  | test the budget
+@row: 0x2000000000050712 | 0x20 | 0x0005 | 0x0712 |  |  |  | Sync Lowering Operations | $syncr_op_fence_enter | op fence_enter |  |  |  | system acquire fence at entry
+@row: 0x2000000000050713 | 0x20 | 0x0005 | 0x0713 |  |  |  | Sync Lowering Operations | $syncr_op_fence_exit | op fence_exit |  |  |  | system release fence at exit
+@row: 0x2000000000050714 | 0x20 | 0x0005 | 0x0714 |  |  |  | Sync Lowering Operations | $syncr_op_boost | op boost |  |  |  | priority inheritance to the waiter lane
+@row: 0x2000000000050715 | 0x20 | 0x0005 | 0x0715 |  |  |  | Sync Lowering Operations | $syncr_op_deadlock_check | op deadlock_check |  |  |  | wait-for cycle search
+@row: 0x2000000000050716 | 0x20 | 0x0005 | 0x0716 |  |  |  | Sync Lowering Operations | $syncr_op_mode_set | op mode_set |  |  |  | set the routine mode word for dynamic depth
+@row: 0x2000000000050717 | 0x20 | 0x0005 | 0x0717 |  |  |  | Sync Lowering Operations | $syncr_op_mode_restore | op mode_restore |  |  |  | restore the routine mode word
+@row: 0x2000000000050718 | 0x20 | 0x0005 | 0x0718 |  |  |  | Sync Lowering Operations | $syncr_op_cleanup | op cleanup |  |  |  | exit sequence of a failed region
+@row: 0x2000000000050780 | 0x20 | 0x0005 | 0x0780 |  |  |  | Sync Events | $syncr_ev_timeout | event timeout |  |  |  | budget expired
+@row: 0x2000000000050781 | 0x20 | 0x0005 | 0x0781 |  |  |  | Sync Events | $syncr_ev_cancel | event cancel |  |  |  | cancellation delivered
+@row: 0x2000000000050782 | 0x20 | 0x0005 | 0x0782 |  |  |  | Sync Events | $syncr_ev_deadlock | event deadlock |  |  |  | cycle found, victim chosen
+@row: 0x2000000000050783 | 0x20 | 0x0005 | 0x0783 |  |  |  | Sync Events | $syncr_ev_stalled | event stalled |  |  |  | watchdog report
+@row: 0x2000000000050784 | 0x20 | 0x0005 | 0x0784 |  |  |  | Sync Events | $syncr_ev_quarantine | event quarantine |  |  |  | buffers quarantined
+@row: 0x2000000000050785 | 0x20 | 0x0005 | 0x0785 |  |  |  | Sync Events | $syncr_ev_report | event report |  |  |  | build or run report line
+@row: 0x2000000000058000 | 0x20 | 0x0005 | 0x8000 |  |  |  | Sync Durations | $syncr_timeout_<magnitude><unit> | $timeout:<duration> |  |  |  | rule row of the range 0x8000..0xBFFF: code = 0x8000 + (unit << 12) + magnitude, unit 0 ns, 1 us, 2 ms, 3 s, magnitude 1..4095
+
 [error_registry.bare_metal_bypass]
 # slot E1-2400..E1-2439 of namespace 1 (enum BareError); the word is 0x00000001_00000000 + number
 # @row: word64 | code | name | description
@@ -5754,6 +5931,42 @@ kind = opcode
 @row: 0x0000000100000977 | E1-2423 | ERR_BARE_LOAD_DENIED | loader policy refuses the module
 @row: 0x0000000100000978 | E1-2424 | ERR_BARE_RECOVERY_MISMATCH | recovered tags differ from section BARE
 @row: 0x0000000100000979 | E1-2425 | ERR_BARE_PORTABLE_ASM | assembly block cannot be written into portable VBF
+
+[error_registry.sync_regions]
+# slot E1-2440..E1-2479 of namespace 1 (enum SyncRegionError); the word is 0x00000001_00000000 + number; 2472..2479 are reserved
+# @row: word64 | code | name | description
+@row: 0x0000000100000988 | E1-2440 | ERR_SYNCR_TAG_MALFORMED | a comment looks like a sync tag and does not match the grammar
+@row: 0x0000000100000989 | E1-2441 | ERR_SYNCR_TAG_LOOKALIKE | non-ASCII, confusable or bidirectional characters in or around a tag
+@row: 0x000000010000098A | E1-2442 | ERR_SYNCR_TAG_POSITION | tag not alone on its line, inside a group, or line form not at module level
+@row: 0x000000010000098B | E1-2443 | ERR_SYNCR_TAG_UNCLOSED | block form opened and not closed in the same block
+@row: 0x000000010000098C | E1-2444 | ERR_SYNCR_TAG_STRAY_CLOSE | closing tag with nothing open, or a closing tag for a line form
+@row: 0x000000010000098D | E1-2445 | ERR_SYNCR_TAG_MISMATCH | closing selector text differs, wrong order, or crossing a brace or a bypass region
+@row: 0x000000010000098E | E1-2446 | ERR_SYNCR_SELECTOR_UNKNOWN | unknown axis, value or duration
+@row: 0x000000010000098F | E1-2447 | ERR_SYNCR_SELECTOR_CONFLICT | duplicate or contradictory selectors, or an inner region that weakens an outer one
+@row: 0x0000000100000990 | E1-2448 | ERR_SYNCR_NEST_LIMIT | more than 8 nested regions
+@row: 0x0000000100000991 | E1-2449 | ERR_SYNCR_NOT_IMPLEMENTED | this compiler cannot generate the synchrony the tag asks for
+@row: 0x0000000100000992 | E1-2450 | ERR_SYNCR_REFUSED | a valid tag while the gate is refuse or report
+@row: 0x0000000100000993 | E1-2451 | ERR_SYNCR_UNTRUSTED_ORIGIN | tag in translated, generated, evaluated or macro produced text
+@row: 0x0000000100000994 | E1-2452 | ERR_SYNCR_NOT_LISTED | tag in a dependency file that the root manifest does not list
+@row: 0x0000000100000995 | E1-2453 | ERR_SYNCR_MANIFEST_INVALID | manifest malformed, hash mismatch, ceiling exceeded or expired
+@row: 0x0000000100000996 | E1-2454 | ERR_SYNCR_WAIT_CEILING | wait scope or hold above --sync-max-wait
+@row: 0x0000000100000997 | E1-2455 | ERR_SYNCR_CONTEXT_FORBIDDEN | a region that may wait in a context that may not wait
+@row: 0x0000000100000998 | E1-2456 | ERR_SYNCR_RING0_LIMIT | unbounded or over-long wait in ring0 or interrupt code
+@row: 0x0000000100000999 | E1-2457 | ERR_SYNCR_FORBIDDEN_CONSTRUCT | construct not allowed under the effective selectors
+@row: 0x000000010000099A | E1-2458 | ERR_SYNCR_BYPASS_CONFLICT | sync and bypass selectors that contradict each other
+@row: 0x000000010000099B | E1-2459 | ERR_SYNCR_TARGET_MISMATCH | $target selector does not include the build target
+@row: 0x000000010000099C | E1-2460 | ERR_SYNCR_TARGET_UNSUPPORTED | the target cannot provide the requested synchrony
+@row: 0x000000010000099D | E1-2461 | ERR_SYNCR_LEVEL_UNSUPPORTED | the hosting level cannot provide the requested synchrony
+@row: 0x000000010000099E | E1-2462 | ERR_SYNCR_TIMEOUT_INVALID | budget out of range, or $none where a finite budget is required
+@row: 0x000000010000099F | E1-2463 | ERR_SYNCR_VERIFY | section SYNC or feature bit 21 inconsistent
+@row: 0x00000001000009A0 | E1-2464 | ERR_SYNCR_LOAD_DENIED | loader ceiling below the module wait scope
+@row: 0x00000001000009A1 | E1-2465 | ERR_SYNCR_RECOVERY_MISMATCH | recovered tags differ from section SYNC
+@row: 0x00000001000009A2 | E1-2466 | ERR_SYNCR_TIMEOUT | the budget of a region expired
+@row: 0x00000001000009A3 | E1-2467 | ERR_SYNCR_DEADLOCK | a wait-for cycle that includes a region
+@row: 0x00000001000009A4 | E1-2468 | ERR_SYNCR_FROZEN_DEPENDENCY | a process region waits on a routine it has quiesced
+@row: 0x00000001000009A5 | E1-2469 | ERR_SYNCR_NO_CARRIER | no spare carrier is available to hold a worker
+@row: 0x00000001000009A6 | E1-2470 | ERR_SYNCR_STALLED | the watchdog found a region that neither completes nor honours cancellation
+@row: 0x00000001000009A7 | E1-2471 | ERR_SYNCR_UNCONFIRMED | device or input/output completion could not be confirmed; buffers quarantined
 
 [dunder_registry]
 # 108 Phase-0 __xxx__ dunders (71 core + 37 extended engine) across 16 domain banks 0x0..0xF; MSB 0x03 canonical words

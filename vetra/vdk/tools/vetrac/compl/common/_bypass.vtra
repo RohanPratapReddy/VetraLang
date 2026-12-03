@@ -89,9 +89,12 @@ $const: int64 BC_CLOSE <- 2;
 $const: int64 BC_LINE <- 3;
 $const: int64 BC_MALFORMED <- 4;
 $const: int64 BC_LOOKALIKE <- 5;
-$const: int64 BC_SYNC <- 6;
+$const: int64 BC_SYNC_OPEN <- 6;
 $const: int64 BC_SYNC_MALFORMED <- 7;
 $const: int64 BC_SYNC_LOOKALIKE <- 8;
+$const: int64 BC_SYNC_CLOSE <- 9;
+$const: int64 BC_SYNC_LINE <- 10;
+$const: int64 BC_SYNC_LINECLOSE <- 11;
 
 $fn: bare_state(ptr cx) -> ptr {
     $if (rd(cx, C_BARE) == 0) {
@@ -196,7 +199,7 @@ $fn: bare_shape(ptr p, int64 n, bool sync) -> bool {
         $var: bool timeout <- sync && name_is(p + s, i - s, "timeout");
         $if (sync && !sync_axis_known(p + s, i - s)) { $ret false; }
         i <- i + 1;
-        $if (timeout) {
+        $if (timeout && i < n && load_u8(p + i) != 36 && load_u8(p + i) != 91) {
             $var: int64 d <- i;
             $while (i < n && bare_is_word(load_u8(p + i))) { i <- i + 1; }
             $if (i == d) { $ret false; }
@@ -256,7 +259,12 @@ $fn: bare_classify(ptr cx, ptr p, int64 n, ptr sel) -> int64 {
     $if (i >= n || load_u8(p + i) != 60) { $ret BC_PROSE; }
     $var: int64 ex <- bare_exact(p, n, "BYPASS", false, sel);
     $if (ex != 0) { $ret ex; }
-    $if (bare_exact(p, n, "SYNC", true, sel) != 0) { $ret BC_SYNC; }
+    $var: int64 se <- bare_exact(p, n, "SYNC", true, sel);
+    $if (se == BC_OPEN) { $ret BC_SYNC_OPEN; }
+    $if (se == BC_CLOSE) { $ret BC_SYNC_CLOSE; }
+    $if (se == BC_LINE) { $ret BC_SYNC_LINE; }
+    # the line form has no closing tag
+    $if (n >= 12 && mem_eq(p, "# </[SYNC]::", 12)) { $ret BC_SYNC_LINECLOSE; }
     # the bracket word, normalized
     $var: ptr w <- arena_alloc(cx, 80);
     $var: int64 wn <- 0;
@@ -276,7 +284,8 @@ $fn: bare_classify(ptr cx, ptr p, int64 n, ptr sel) -> int64 {
     $var: bool sy <- name_is(w, wn, "sync") || ((bare_contains(w, wn, "sync") || bare_near(w, wn, "sync")) && bare_contains(p + i, e - i, "::$"));
     $var: bool by <- by_word || bare_contains(p + i, e - i, "$kernels");
     $if (sy && !by_word) { $if (high) { $ret BC_SYNC_LOOKALIKE; } $ret BC_SYNC_MALFORMED; }
-    $if (high) { $ret BC_LOOKALIKE; }
+    # a word with other than ASCII bytes is reported under the nearer family
+    $if (high) { $if (!by_word && wn >= 2 && load_u8(w) == 115 && load_u8(w + 1) == 121) { $ret BC_SYNC_LOOKALIKE; } $ret BC_LOOKALIKE; }
     $if (by) { $ret BC_MALFORMED; }
     $ret BC_PROSE;
 }
@@ -570,13 +579,14 @@ $fn: bare_module(ptr cx, int64 m) -> void {
             $var: int64 h <- bare_hidden(src, lex_size(cx));
             $if (h >= 0) {
                 $var: int64 code <- E_BARE_TAG_LOOKALIKE;
-                $if (cls >= BC_SYNC) { code <- E_SYNC_TAG_LOOKALIKE; }
+                $if (cls >= BC_SYNC_OPEN) { code <- E_SYNC_TAG_LOOKALIKE; }
                 bare_error(cx, code, h, "hidden or direction changing character in a file with a tag");
             }
         }
         $if (cls == BC_MALFORMED) { bare_error(cx, E_BARE_TAG_MALFORMED, pos, text); $continue; }
         $if (cls == BC_LOOKALIKE) { bare_error(cx, E_BARE_TAG_LOOKALIKE, pos, text); $continue; }
-        $if (cls == BC_SYNC) { bare_error(cx, E_SYNC_NOT_IMPLEMENTED, pos, text); $continue; }
+        # exact sync tags are paired by common/_sync.vtra
+        $if (cls == BC_SYNC_OPEN || cls >= BC_SYNC_CLOSE) { $continue; }
         $if (cls == BC_SYNC_MALFORMED) { bare_error(cx, E_SYNC_TAG_MALFORMED, pos, text); $continue; }
         $if (cls == BC_SYNC_LOOKALIKE) { bare_error(cx, E_SYNC_TAG_LOOKALIKE, pos, text); $continue; }
         $if (!bare_alone(src, pos)) { bare_error(cx, E_BARE_TAG_POSITION, pos, "a tag stands alone on its line"); $continue; }

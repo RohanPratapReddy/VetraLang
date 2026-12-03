@@ -301,6 +301,8 @@ $const: int64 E_IMPORT_CYCLE <- 11127;
 # the bypass tags: state block (common/_bypass.vtra) and the switch that makes the lexer hand every comment to the classifier
 $const: int64 C_BARE <- 3496;
 $const: int64 C_BARESCAN <- 3504;
+# the sync tags: state block (common/_sync.vtra)
+$const: int64 C_SYNC <- 3512;
 # bare metal bypass tag (E1-2400..E1-2425) and the sync tags that share its recognition (E1-2440.., not generated yet)
 $const: int64 E_BARE_TAG_MALFORMED <- 12400;
 $const: int64 E_BARE_TAG_LOOKALIKE <- 12401;
@@ -331,6 +333,24 @@ $const: int64 E_BARE_PORTABLE_ASM <- 12425;
 $const: int64 E_SYNC_TAG_MALFORMED <- 12440;
 $const: int64 E_SYNC_TAG_LOOKALIKE <- 12441;
 $const: int64 E_SYNC_NOT_IMPLEMENTED <- 12449;
+$const: int64 E_SYNC_TAG_POSITION <- 12442;
+$const: int64 E_SYNC_TAG_UNCLOSED <- 12443;
+$const: int64 E_SYNC_TAG_STRAY_CLOSE <- 12444;
+$const: int64 E_SYNC_TAG_MISMATCH <- 12445;
+$const: int64 E_SYNC_SELECTOR_UNKNOWN <- 12446;
+$const: int64 E_SYNC_SELECTOR_CONFLICT <- 12447;
+$const: int64 E_SYNC_NEST_LIMIT <- 12448;
+$const: int64 E_SYNC_REFUSED <- 12450;
+$const: int64 E_SYNC_UNTRUSTED_ORIGIN <- 12451;
+$const: int64 E_SYNC_NOT_LISTED <- 12452;
+$const: int64 E_SYNC_MANIFEST_INVALID <- 12453;
+$const: int64 E_SYNC_WAIT_CEILING <- 12454;
+$const: int64 E_SYNC_CONTEXT_FORBIDDEN <- 12455;
+$const: int64 E_SYNC_BYPASS_CONFLICT <- 12458;
+$const: int64 E_SYNC_TARGET_MISMATCH <- 12459;
+$const: int64 E_SYNC_LEVEL_UNSUPPORTED <- 12461;
+$const: int64 E_SYNC_TIMEOUT_INVALID <- 12462;
+$const: int64 E_SYNC_VERIFY <- 12463;
 $const: int64 E_FILE_LARGE <- 11128;
 $const: int64 E_NESTING <- 11129;
 $const: int64 E_UNKNOWN_NAME <- 11200;
@@ -460,7 +480,25 @@ $fn: diag_text(int64 code) -> ptr {
         12425 => { $ret "assembly block cannot be written into portable VBF"; }
         12440 => { $ret "a comment looks like a sync tag and does not match its grammar"; }
         12441 => { $ret "non-ASCII, confusable or bidirectional characters in or around a sync tag"; }
+        12442 => { $ret "a sync tag is not alone on its line between statements"; }
+        12443 => { $ret "a sync region is not closed in the block that opens it"; }
+        12444 => { $ret "a closing sync tag has nothing to close"; }
+        12445 => { $ret "a closing sync tag does not match, or regions cross"; }
+        12446 => { $ret "unknown sync axis, value or duration"; }
+        12447 => { $ret "duplicate or contradictory sync selectors, or an inner region that weakens an outer one"; }
+        12448 => { $ret "more than 8 nested sync regions"; }
         12449 => { $ret "this compiler cannot generate the synchrony the tag asks for"; }
+        12450 => { $ret "a sync tag while the sync gate refuses"; }
+        12451 => { $ret "a sync tag in text of an untrusted origin"; }
+        12452 => { $ret "a sync tag in a dependency file that the root manifest does not list"; }
+        12453 => { $ret "the sync manifest is invalid for this file"; }
+        12454 => { $ret "the wait scope of the region is above --sync-max-wait"; }
+        12455 => { $ret "a region that may wait stands where nothing may wait"; }
+        12458 => { $ret "sync and bypass selectors contradict each other"; }
+        12459 => { $ret "the $target selector does not include the build target"; }
+        12461 => { $ret "the hosting level cannot provide the requested synchrony"; }
+        12462 => { $ret "the budget of the region is not allowed"; }
+        12463 => { $ret "section SYNC and feature bit 21 are inconsistent"; }
         _ => { $ret "unknown diagnostic"; }
     }
     $ret "unknown diagnostic";

@@ -4948,6 +4948,7 @@ $fn: parse_call_indirect(ptr cx) -> void {
     $if (sret == 1) { dt <- T_PTR; }
     $var: int64 d <- vir_def(cx, VO_CALLI | (dt <&s 8), dt, fp, total + sret, 0);
     $if (sret == 1) { p_set(cx, 2, rty, raddr); } $else { p_set(cx, 1, rty, d); }
+    sy_after_call(cx, 0 - 1, at);
 }
 
 $fn: parse_postfix(ptr cx) -> void {
@@ -5768,6 +5769,9 @@ $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
         d <- vir_def(cx, VO_CALLI | (dt <&s 8), dt, vfp, np + sret, 0);
     } $else { d <- vir_def(cx, VO_CALL | (dt <&s 8), dt, 0, np + sret, fidx); }
     $if (sret == 1) { p_set(cx, 2, rty, raddr); } $else { p_set(cx, 1, rty, d); }
+    $var: int64 sf <- fidx;
+    $if (vslot >= 0) { sf <- 0 - 1; }
+    sy_after_call(cx, sf, at);
 }
 
 # ---- primaries ---------------------------------------------------------------------------------------
@@ -6977,6 +6981,7 @@ $fn: emit_call(ptr cx, int64 fidx, ptr regs, int64 at) -> void {
     $if (sret == 1) { dt <- T_PTR; }
     $var: int64 d <- vir_def(cx, VO_CALL | ((dt) <&s 8), dt, 0, np + sret, fidx);
     $if (sret == 1) { p_set(cx, 2, rty, raddr); } $else { p_set(cx, 1, rty, d); }
+    sy_after_call(cx, fidx, at);
 }
 
 # x[i] on a struct that has an index method: the method returns a reference to the element
@@ -7713,8 +7718,9 @@ $fn: parse_block(ptr cx) -> void {
     $var: int64 dmark <- rd(cx, C_NDFR);
     $loop {
         skip_semis(cx);
-        $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+        $if (tok_is_op(cx, op1(125))) { sy_block_end(cx); lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
+        sy_boundary(cx);
         parse_stmt(cx);
     }
     $if (rd(cx, C_NDFR) > dmark) { dfr_block_end(cx, dmark); }
@@ -7974,8 +7980,10 @@ $fn: stmt_switch(ptr cx) -> void {
             skip_semis(cx);
             $if (tok_is_op(cx, op1(125)) || rd(cx, L_KIND) == K_EOF) { $break; }
             $if (kw2(cx, "$case", "case") || kw2(cx, "$else", "else") || kw2(cx, "$default", "default")) { $break; }
+            sy_boundary(cx);
             parse_stmt(cx);
         }
+        sy_block_end(cx);
         $if (rd(cx, P_REACH) == 1) { vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lend); any <- 1; }
         loc_pop_to(cx, depth);
         wr(cx, P_DEPTH, depth);
@@ -8163,7 +8171,7 @@ $fn: dfr_rec(ptr cx, int64 i) -> ptr {
 $fn: dfr_push(ptr cx, int64 sv, int64 lpad) -> void {
     $var: int64 n <- rd(cx, C_NDFR);
     $if (n >= DFR_MAX) { diag_emit(cx, E_NESTING, rd(cx, L_START), "$defer or $try regions"); $sys_exit(1); }
-    wr(dfr_rec(cx, n), 0, sv); wr(dfr_rec(cx, n), 8, lpad); wr(dfr_rec(cx, n), 16, 0);
+    wr(dfr_rec(cx, n), 0, sv); wr(dfr_rec(cx, n), 8, lpad); wr(dfr_rec(cx, n), 16, 0); wr(dfr_rec(cx, n), 40, 0);
     wr(cx, C_NDFR, n + 1);
 }
 # the action of an entry: the statement of a $defer, or the call of the drop method of an object (entry fields 16: function index plus one, 24: region, 32: slots)
@@ -8232,7 +8240,11 @@ $fn: dfr_block_end(ptr cx, int64 mark) -> void {
         $var: int64 ps <- vir_new_slot(cx, T_I64);
         vir_emit(cx, VO_STLOC | ((T_I64) <&s 8), 0, kind, 0, ks);
         vir_emit(cx, VO_STLOC | ((T_I64) <&s 8), 0, pv, 0, ps);
+        # an entry with a second method (the scope of a sync region) takes it while an exception passes
+        $var: int64 normal <- rd(e, 16);
+        $if (rd(e, 40) != 0) { wr(e, 16, rd(e, 40)); }
         dfr_run(cx, e);
+        wr(e, 16, normal);
         $var: int64 pv2 <- vir_def(cx, VO_LDLOC | (T_I64 <&s 8), T_I64, 0, 0, ps);
         $var: int64 ga2 <- vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, pay);
         vir_emit(cx, VO_STORE | (T_I64 <&s 8), 0, ga2, pv2, 0);

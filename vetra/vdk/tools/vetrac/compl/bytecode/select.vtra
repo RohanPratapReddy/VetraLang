@@ -236,7 +236,10 @@ $fn: stmt_select(ptr cx) -> void {
     $if (n > 0) {
         $var: ptr regs <- arena_alloc(cx, 16);
         wr(regs, 0, sel_load(cx, T_U64, mslot));
-        $if (sel_call(cx, ht, "sel_choose", 10, regs, at)) {
+        $var: ptr pick <- "sel_choose" as ptr;
+        $var: int64 pickn <- 10;
+        $if (sy_ordered(cx, at)) { pick <- "sel_first" as ptr; pickn <- 9; }
+        $if (sel_call(cx, ht, pick, pickn, regs, at)) {
             $var: int64 cslot <- sel_keep(cx, T_I64, mat(cx));
             i <- 0;
             $while (i < n) {

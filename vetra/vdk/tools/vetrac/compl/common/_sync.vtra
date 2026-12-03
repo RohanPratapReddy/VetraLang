@@ -1,0 +1,779 @@
+# compl: the sync tag. A sync tag is a comment that makes part of a source file run synchronously:
+#
+#     # <SYNC::$kernels:$all>                           block form, opens a region
+#     # </SYNC::$kernels:$all>                          closes it, with the same selector text byte for byte
+#     # <[SYNC]::$spawn:$inline>                        line form, to the end of the source file
+#
+# Language rules: docs/conventions/sync-regions.md. The words of the tag are registered in bytecode/vbf/registry/words.vcf (classifier 0x20,
+# sub-domain 0x0005); the diagnostics are E1-2440 to E1-2471. Recognition is shared with the bypass family (common/_bypass.vtra: bare_classify and
+# bare_comment collect the findings of both); this part pairs the sync findings, resolves the selectors, applies the build ceiling and generates
+# the synchrony.
+#
+# Generated at wait scope "task" in hosted x86-64 builds:
+#   - every call of an $async function made by a statement of a region is complete before the next statement
+#   - $spawn:$join (default): children started in the region run concurrently and are joined on every exit edge, with $errors:$fail_fast (default)
+#     or $errors:$collect_all; $spawn:$inline waits at the spawn point; $spawn:$detach leaves them
+#   - $select:$ordered, $order:$seqcst (atomics are sequentially consistent already) and $order:$fenced (a full fence at entry and exit)
+#   - kernel selectors: a program built by this compiler has no kernel that works in the background, so there is nothing a selector would wait for
+# Everything else is refused with E1-2449: a region is never compiled as ordinary asynchronous code.
+
+# ---- gate, ceiling, state -----------------------------------------------------------------------------
+$const: int64 SG_HONOR <- 0;
+$const: int64 SG_REPORT <- 1;
+$const: int64 SG_CHECK <- 2;
+$const: int64 SG_REFUSE <- 3;
+
+$const: int64 SW_TASK <- 1;
+$const: int64 SW_WORKER <- 2;
+$const: int64 SW_PROCESS <- 3;
+
+# state block (cell C_SYNC)
+$const: int64 SS_GATE <- 0;
+$const: int64 SS_CEIL <- 8;
+$const: int64 SS_MANIFEST <- 16;
+$const: int64 SS_REPORT <- 24;
+$const: int64 SS_NREG <- 32;
+$const: int64 SS_REGS <- 40;
+$const: int64 SS_NACT <- 48;
+$const: int64 SS_ACTS <- 56;
+$const: int64 SS_MAIN <- 64;
+
+# a region. The single valued axes are kept as ranks (0 weakest) of their effective value
+$const: int64 SR_MOD <- 0;
+$const: int64 SR_START <- 8;
+$const: int64 SR_END <- 16;
+$const: int64 SR_FIRST <- 24;
+$const: int64 SR_LAST <- 32;
+$const: int64 SR_FORM <- 40;
+$const: int64 SR_SEL <- 48;
+$const: int64 SR_SELLEN <- 56;
+$const: int64 SR_BLOCK <- 64;
+$const: int64 SR_KMASK <- 72;
+$const: int64 SR_TMASK <- 80;
+$const: int64 SR_HOST <- 88;
+$const: int64 SR_TIMEOUT <- 96;
+$const: int64 SR_SPARE <- 104;
+$const: int64 SR_SEEN <- 112;
+$const: int64 SR_NONE <- 120;
+$const: int64 SR_AXES <- 128;
+$const: int64 SR_RANKS <- 136;
+$const: int64 SR_BYTES <- 280;
+$const: int64 SYNC_MAX_REGIONS <- 512;
+$const: int64 SYNC_NEST_LIMIT <- 8;
+
+# axis numbers (the order of the registry axis words)
+$const: int64 SA_KERNELS <- 0;
+$const: int64 SA_WAIT <- 1;
+$const: int64 SA_YIELD <- 2;
+$const: int64 SA_POLL <- 3;
+$const: int64 SA_DEPTH <- 4;
+$const: int64 SA_SPAWN <- 5;
+$const: int64 SA_CHAN <- 6;
+$const: int64 SA_SELECT <- 7;
+$const: int64 SA_ORDER <- 8;
+$const: int64 SA_IO <- 9;
+$const: int64 SA_DEVICE <- 10;
+$const: int64 SA_PREEMPT <- 11;
+$const: int64 SA_CANCEL <- 12;
+$const: int64 SA_ERRORS <- 13;
+$const: int64 SA_TIMEOUT <- 14;
+$const: int64 SA_TARGET <- 15;
+$const: int64 SA_HOST <- 16;
+# the order axis has two independent additions: bit 1 seqcst, bit 2 fenced
+$const: int64 SO_SEQCST <- 2;
+$const: int64 SO_FENCED <- 4;
+
+# an active region of the function being compiled: the region, the function, the block depth, the entry of the defer stack plus one, the scope slots
+$const: int64 SX_REG <- 0;
+$const: int64 SX_FN <- 8;
+$const: int64 SX_DEPTH <- 16;
+$const: int64 SX_DFR <- 24;
+$const: int64 SX_SLOT <- 32;
+$const: int64 SX_BYTES <- 40;
+$const: int64 SYNC_MAX_ACTS <- 64;
+
+$fn: sy_state(ptr cx) -> ptr {
+    $if (rd(cx, C_SYNC) == 0) {
+        $var: ptr s <- perm_alloc(cx, 80);
+        wr(s, SS_CEIL, SW_TASK);
+        wr(s, SS_REGS, perm_alloc(cx, SYNC_MAX_REGIONS * SR_BYTES) as int64);
+        wr(s, SS_ACTS, perm_alloc(cx, SYNC_MAX_ACTS * SX_BYTES) as int64);
+        wr(cx, C_SYNC, s as int64);
+    }
+    $ret rd(cx, C_SYNC) as ptr;
+}
+$fn: sy_region(ptr cx, int64 i) -> ptr { $ret (rd(sy_state(cx), SS_REGS) + i * SR_BYTES) as ptr; }
+$fn: sy_rank(ptr r, int64 a) -> int64 { $ret rd(r, SR_RANKS + a * 8); }
+
+# ---- command line -------------------------------------------------------------------------------------
+$fn: sy_gate_name(int64 g) -> ptr {
+    $if (g == SG_REPORT) { $ret "report"; } $if (g == SG_CHECK) { $ret "check"; } $if (g == SG_REFUSE) { $ret "refuse"; }
+    $ret "honor";
+}
+$fn: sy_wait_name(int64 w) -> ptr {
+    $if (w == SW_WORKER) { $ret "worker"; } $if (w == SW_PROCESS) { $ret "process"; }
+    $ret "task";
+}
+# a command line argument of the sync gate: 0 not one of them, 1 taken, 2 a bad value (the message is printed)
+$fn: sy_option(ptr cx, ptr arg) -> int64 {
+    $var: int64 n <- str_len(arg);
+    $if (n >= 7 && mem_eq(arg, "--sync=", 7)) {
+        $var: int64 g <- SG_HONOR;
+        $while (g <= SG_REFUSE) {
+            $if (name_is(arg + 7, n - 7, sy_gate_name(g))) { wr(sy_state(cx), SS_GATE, g); $ret 1; }
+            g <- g + 1;
+        }
+        out_str(2, "compl: --sync takes honor, report, check or refuse\n"); $ret 2;
+    }
+    $if (n >= 16 && mem_eq(arg, "--sync-max-wait=", 16)) {
+        $var: int64 w <- SW_TASK;
+        $while (w <= SW_PROCESS) {
+            $if (name_is(arg + 16, n - 16, sy_wait_name(w))) { wr(sy_state(cx), SS_CEIL, w); $ret 1; }
+            w <- w + 1;
+        }
+        out_str(2, "compl: --sync-max-wait takes task, worker or process\n"); $ret 2;
+    }
+    $if (n > 16 && mem_eq(arg, "--sync-manifest=", 16)) { wr(sy_state(cx), SS_MANIFEST, (arg + 16) as int64); $ret 1; }
+    $if (n > 14 && mem_eq(arg, "--sync-report=", 14)) { wr(sy_state(cx), SS_REPORT, (arg + 14) as int64); $ret 1; }
+    $ret 0;
+}
+
+# ---- selectors ----------------------------------------------------------------------------------------
+$fn: sy_axis_name(int64 a) -> ptr {
+    $if (a == 0) { $ret "kernels"; } $if (a == 1) { $ret "wait"; } $if (a == 2) { $ret "yield"; } $if (a == 3) { $ret "poll"; }
+    $if (a == 4) { $ret "depth"; } $if (a == 5) { $ret "spawn"; } $if (a == 6) { $ret "chan"; } $if (a == 7) { $ret "select"; }
+    $if (a == 8) { $ret "order"; } $if (a == 9) { $ret "io"; } $if (a == 10) { $ret "device"; } $if (a == 11) { $ret "preempt"; }
+    $if (a == 12) { $ret "cancel"; } $if (a == 13) { $ret "errors"; } $if (a == 14) { $ret "timeout"; } $if (a == 15) { $ret "target"; }
+    $if (a == 16) { $ret "host"; }
+    $ret 0 as ptr;
+}
+# the values of a single valued axis in registry order (the first is the default), by index; the index is the rank except for spawn
+$fn: sy_value_name(int64 a, int64 i) -> ptr {
+    $if (a == 1) { $if (i == 0) { $ret "task"; } $if (i == 1) { $ret "worker"; } $if (i == 2) { $ret "process"; } }
+    $if (a == 2) { $if (i == 0) { $ret "allow"; } $if (i == 1) { $ret "forbid"; } }
+    $if (a == 3) { $if (i == 0) { $ret "park"; } $if (i == 1) { $ret "spin"; } }
+    $if (a == 4) { $if (i == 0) { $ret "lexical"; } $if (i == 1) { $ret "dynamic"; } }
+    $if (a == 5) { $if (i == 0) { $ret "join"; } $if (i == 1) { $ret "inline"; } $if (i == 2) { $ret "detach"; } }
+    $if (a == 6) { $if (i == 0) { $ret "wait"; } $if (i == 1) { $ret "handoff"; } }
+    $if (a == 7) { $if (i == 0) { $ret "fair"; } $if (i == 1) { $ret "ordered"; } }
+    $if (a == 8) { $if (i == 0) { $ret "program"; } $if (i == 1) { $ret "seqcst"; } $if (i == 2) { $ret "fenced"; } }
+    $if (a == 9) { $if (i == 0) { $ret "complete"; } $if (i == 1) { $ret "durable"; } }
+    $if (a == 10) { $if (i == 0) { $ret "each"; } $if (i == 1) { $ret "exit"; } }
+    $if (a == 11) { $if (i == 0) { $ret "allow"; } $if (i == 1) { $ret "defer"; } }
+    $if (a == 12) { $if (i == 0) { $ret "deliver"; } $if (i == 1) { $ret "defer"; } }
+    $if (a == 13) { $if (i == 0) { $ret "fail_fast"; } $if (i == 1) { $ret "collect_all"; } }
+    $ret 0 as ptr;
+}
+# strength of value index i of axis a: spawn orders detach < join < inline
+$fn: sy_strength(int64 a, int64 i) -> int64 {
+    $if (a == SA_SPAWN) { $if (i == 0) { $ret 1; } $if (i == 1) { $ret 2; } $ret 0; }
+    $ret i;
+}
+$fn: sy_fail(ptr cx, int64 code, int64 pos, ptr detail) -> void { bare_error(cx, code, pos, detail); }
+
+# a duration "<1..4095><ns|us|ms|s>" in nanoseconds; -1 not a duration, -2 out of range
+$fn: sy_duration(ptr p, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 v <- 0;
+    $while (i < n && load_u8(p + i) >= 48 && load_u8(p + i) <= 57) { v <- v * 10 + load_u8(p + i) - 48; $if (v > 1000000000) { $ret 0 - 2; } i <- i + 1; }
+    $if (i == 0 || load_u8(p) == 48) { $ret 0 - 1; }
+    $var: int64 unit <- 0;
+    $if (name_is(p + i, n - i, "ns")) { unit <- 1; }
+    $else $if (name_is(p + i, n - i, "us")) { unit <- 1000; }
+    $else $if (name_is(p + i, n - i, "ms")) { unit <- 1000000; }
+    $else $if (name_is(p + i, n - i, "s")) { unit <- 1000000000; }
+    $else { $ret 0 - 1; }
+    $if (v > 4095) { $ret 0 - 2; }
+    $ret v * unit;
+}
+# one value of axis a into region r: 0, or the diagnostic code
+$fn: sy_apply(ptr r, int64 a, ptr v, int64 n, bool nested) -> int64 {
+    $if (a == SA_KERNELS) {
+        $if (name_is(v, n, "all")) { wr(r, SR_KMASK, 0x3FFFFFFF); $ret 0; }
+        $if (name_is(v, n, "none")) { wr(r, SR_NONE, 1); $ret 0; }
+        $var: int64 b <- 0;
+        $while (b < 30) {
+            $if (name_is(v, n, bare_kernel_name(b))) { wr(r, SR_KMASK, rd(r, SR_KMASK) | (1 <&s b)); $ret 0; }
+            b <- b + 1;
+        }
+        $ret E_SYNC_SELECTOR_UNKNOWN;
+    }
+    $if (a == SA_TARGET) {
+        $var: int64 t <- 0;
+        $while (t <= 26) {
+            $var: ptr tn <- bare_target_name(t);
+            $if (tn as int64 != 0 && name_is(v, n, tn)) { wr(r, SR_TMASK, rd(r, SR_TMASK) | (1 <&s t)); $ret 0; }
+            t <- t + 1;
+        }
+        $ret E_SYNC_SELECTOR_UNKNOWN;
+    }
+    $if (a == SA_HOST) {
+        $var: int64 h <- 0;
+        $while (h <= 6) { $if (name_is(v, n, bare_host_name(h))) { $if (h > rd(r, SR_HOST)) { wr(r, SR_HOST, h); } $ret 0; } h <- h + 1; }
+        $ret E_SYNC_SELECTOR_UNKNOWN;
+    }
+    $if (a == SA_TIMEOUT) {
+        $if (name_is(v, n, "default")) { $ret 0; }
+        $if (name_is(v, n, "none")) { wr(r, SR_TIMEOUT, 0 - 1); $ret 0; }
+        $var: int64 d <- sy_duration(v, n);
+        $if (d == 0 - 1) { $if (n > 0 && load_u8(v) == 48) { $ret E_SYNC_TAG_MALFORMED; } $ret E_SYNC_SELECTOR_UNKNOWN; }
+        $if (d < 0) { $ret E_SYNC_TIMEOUT_INVALID; }
+        $if (rd(r, SR_TIMEOUT) <= 0 || d < rd(r, SR_TIMEOUT)) { wr(r, SR_TIMEOUT, d); }
+        $ret 0;
+    }
+    $var: int64 i <- 0;
+    $while (sy_value_name(a, i) as int64 != 0) {
+        $if (name_is(v, n, sy_value_name(a, i))) {
+            $if (a == SA_ORDER) {
+                $if (i > 0) { wr(r, SR_RANKS + a * 8, rd(r, SR_RANKS + a * 8) | (1 <&s i)); }
+                $ret 0;
+            }
+            $var: int64 s <- sy_strength(a, i);
+            # an inner region only strengthens
+            $if (nested && a != SA_POLL && a != SA_ERRORS && s < sy_rank(r, a)) { $ret E_SYNC_SELECTOR_CONFLICT; }
+            wr(r, SR_RANKS + a * 8, s);
+            $ret 0;
+        }
+        i <- i + 1;
+    }
+    $ret E_SYNC_SELECTOR_UNKNOWN;
+}
+# parses the selector text (shape already checked) into the region record r, which already holds the effective values of the enclosing region;
+# 0, or the diagnostic code with the offending text in bad
+$fn: sy_selectors(ptr cx, ptr p, int64 n, ptr r, ptr bad, bool nested) -> int64 {
+    $var: int64 i <- 0;
+    $var: bool wait_written <- false;
+    $var: bool raises <- false;
+    $while (i < n) {
+        i <- i + 1;
+        $var: int64 s <- i;
+        $while (i < n && load_u8(p + i) != 58) { i <- i + 1; }
+        $var: int64 a <- 0;
+        $while (a <= SA_HOST && !name_is(p + s, i - s, sy_axis_name(a))) { a <- a + 1; }
+        $if (a > SA_HOST) { wr(bad, 0, bare_detail(cx, p + s, i - s) as int64); $ret E_SYNC_SELECTOR_UNKNOWN; }
+        $if ((rd(r, SR_AXES) & (1 <&s a)) != 0) { wr(bad, 0, "the same axis twice" as int64); $ret E_SYNC_SELECTOR_CONFLICT; }
+        wr(r, SR_AXES, rd(r, SR_AXES) | (1 <&s a));
+        i <- i + 1;
+        $var: bool list <- load_u8(p + i) == 91;
+        $if (list) {
+            $if (a != SA_KERNELS && a != SA_ORDER && a != SA_TARGET) { wr(bad, 0, "this axis takes one value" as int64); $ret E_SYNC_SELECTOR_CONFLICT; }
+            i <- i + 1;
+        }
+        $var: int64 count <- 0;
+        $var: bool special <- false;
+        $var: ptr seen <- arena_alloc(cx, 64 * 16);
+        $loop {
+            $if (i < n && load_u8(p + i) == 36) { i <- i + 1; }
+            $var: int64 v <- i;
+            $while (i < n && bare_is_word(load_u8(p + i))) { i <- i + 1; }
+            $var: int64 k <- 0;
+            $while (k < count) {
+                $if (rd(seen, k * 16 + 8) == i - v && mem_eq(rd(seen, k * 16) as ptr, p + v, i - v)) { wr(bad, 0, "the same value twice" as int64); $ret E_SYNC_SELECTOR_CONFLICT; }
+                k <- k + 1;
+            }
+            $if (count < 64) { wr(seen, count * 16, (p + v) as int64); wr(seen, count * 16 + 8, i - v); count <- count + 1; }
+            $if ((a == SA_KERNELS && (name_is(p + v, i - v, "all") || name_is(p + v, i - v, "none"))) || (a == SA_ORDER && name_is(p + v, i - v, "program"))) { special <- true; }
+            $var: int64 e <- sy_apply(r, a, p + v, i - v, nested);
+            $if (e != 0) { wr(bad, 0, bare_detail(cx, p + v, i - v) as int64); $ret e; }
+            $if (a == SA_WAIT) { wait_written <- true; }
+            $if (a == SA_YIELD && name_is(p + v, i - v, "forbid")) { raises <- true; }
+            $if (a == SA_POLL && name_is(p + v, i - v, "spin")) { raises <- true; }
+            $if (!list) { $break; }
+            $if (i < n && load_u8(p + i) == 44) { i <- i + 1; $if (i < n && load_u8(p + i) == 32) { i <- i + 1; } $continue; }
+            i <- i + 1;
+            $break;
+        }
+        $if (special && count > 1) { wr(bad, 0, "$all, $none and $program stand alone" as int64); $ret E_SYNC_SELECTOR_CONFLICT; }
+        i <- i + 2;
+    }
+    $if (raises) {
+        # forbid and spin need a held worker
+        $if (wait_written && sy_rank(r, SA_WAIT) == 0) { wr(bad, 0, "$yield:$forbid and $poll:$spin contradict $wait:$task" as int64); $ret E_SYNC_SELECTOR_CONFLICT; }
+        $if (sy_rank(r, SA_WAIT) < 1) { wr(r, SR_RANKS + SA_WAIT * 8, 1); }
+    }
+    $ret 0;
+}
+
+# ---- pairing ------------------------------------------------------------------------------------------
+$fn: sy_new_region(ptr cx) -> ptr {
+    $var: ptr s <- sy_state(cx);
+    $var: int64 n <- rd(s, SS_NREG);
+    $if (n >= SYNC_MAX_REGIONS) { fatal(cx, "too many sync regions", 21); }
+    wr(s, SS_NREG, n + 1);
+    $ret sy_region(cx, n);
+}
+# pairs the sync findings of module m into regions; every defect is reported
+$fn: sy_module(ptr cx, int64 m) -> void {
+    $var: ptr s <- bare_state(cx);
+    $var: ptr open <- arena_alloc(cx, BARE_MAX_FINDS * 8);
+    $var: int64 nopen <- 0;
+    $var: ptr line <- 0 as ptr;
+    mod_select(cx, m);
+    $var: ptr src <- lex_src(cx);
+    $var: int64 k <- 0;
+    $while (k < rd(s, BS_NFIND)) {
+        $var: ptr f <- (rd(s, BS_FINDS) + k * BF_BYTES) as ptr;
+        k <- k + 1;
+        $if (rd(f, BF_MOD) != m) { $continue; }
+        $var: int64 pos <- rd(f, BF_POS);
+        $var: ptr p <- src + pos;
+        $var: int64 n <- rd(f, BF_END) - pos;
+        $var: ptr sel <- arena_alloc(cx, 16);
+        $var: int64 cls <- bare_classify(cx, p, n, sel);
+        $if (cls != BC_SYNC_OPEN && cls != BC_SYNC_CLOSE && cls != BC_SYNC_LINE && cls != BC_SYNC_LINECLOSE) { $continue; }
+        $var: ptr text <- bare_detail(cx, p, n);
+        $if (cls == BC_SYNC_LINECLOSE) { sy_fail(cx, E_SYNC_TAG_STRAY_CLOSE, pos, "the line form has no closing tag"); $continue; }
+        $if (!bare_alone(src, pos)) { sy_fail(cx, E_SYNC_TAG_POSITION, pos, "a tag stands alone on its line"); $continue; }
+        $if ((rd(f, BF_FLAGS) & BFF_GROUP) != 0 || (rd(f, BF_FLAGS) & BFF_COMPLETE) == 0) { sy_fail(cx, E_SYNC_TAG_POSITION, pos, "a tag stands between statements"); $continue; }
+        $var: int64 so <- rd(sel, 0);
+        $var: int64 sl <- rd(sel, 8);
+        $if (cls == BC_SYNC_CLOSE) {
+            $if (nopen == 0) { sy_fail(cx, E_SYNC_TAG_STRAY_CLOSE, pos, text); $continue; }
+            $var: ptr o <- rd(open, (nopen - 1) * 8) as ptr;
+            $if (rd(o, SR_SELLEN) != sl || !mem_eq(rd(o, SR_SEL) as ptr, p + so, sl)) { sy_fail(cx, E_SYNC_TAG_MISMATCH, pos, "the closing tag does not repeat the selectors of the open region"); $continue; }
+            $if (rd(o, SR_BLOCK) != rd(f, BF_BLOCK)) { sy_fail(cx, E_SYNC_TAG_MISMATCH, pos, "the region crosses a brace"); nopen <- nopen - 1; $continue; }
+            wr(o, SR_END, pos); wr(o, SR_LAST, diag_line(cx, pos));
+            nopen <- nopen - 1;
+            $continue;
+        }
+        $if (cls == BC_SYNC_LINE && rd(f, BF_DEPTH) != 0) { sy_fail(cx, E_SYNC_TAG_POSITION, pos, "the line form stands between module level declarations"); $continue; }
+        $var: ptr r <- sy_new_region(cx);
+        # the effective values of the enclosing region are inherited
+        $var: ptr outer <- line;
+        $if (nopen > 0) { outer <- rd(open, (nopen - 1) * 8) as ptr; }
+        $if (outer as int64 != 0) { mem_copy(r, outer, SR_BYTES); }
+        $else { wr(r, SR_RANKS + SA_SPAWN * 8, 1); }
+        wr(r, SR_AXES, 0); wr(r, SR_SEEN, 0); wr(r, SR_NONE, 0);
+        wr(r, SR_MOD, m); wr(r, SR_START, pos); wr(r, SR_END, lex_size(cx)); wr(r, SR_FIRST, diag_line(cx, pos));
+        wr(r, SR_LAST, diag_line(cx, lex_size(cx) - 1)); wr(r, SR_SEL, (p + so) as int64); wr(r, SR_SELLEN, sl); wr(r, SR_BLOCK, rd(f, BF_BLOCK));
+        $var: int64 host0 <- rd(r, SR_HOST);
+        $var: int64 target0 <- rd(r, SR_TMASK);
+        wr(r, SR_TMASK, 0);
+        $var: ptr bad <- arena_alloc(cx, 8);
+        $var: int64 e <- sy_selectors(cx, p + so, sl, r, bad, outer as int64 != 0);
+        $if (e != 0) { sy_fail(cx, e, pos, rd(bad, 0) as ptr); }
+        $if (rd(r, SR_TMASK) == 0) { wr(r, SR_TMASK, target0); }
+        $else $if (target0 != 0 && (target0 & rd(r, SR_TMASK)) == 0) { sy_fail(cx, E_SYNC_TARGET_MISMATCH, pos, "nested regions share no target"); }
+        $if (host0 > rd(r, SR_HOST)) { wr(r, SR_HOST, host0); }
+        $if (cls == BC_SYNC_LINE) {
+            wr(r, SR_FORM, BFORM_LINE);
+            $if (line as int64 != 0) { out_str(2, "compl: warning: sync_line_form: a second line form tag adds selectors\n"); }
+            line <- r;
+        } $else {
+            wr(r, SR_FORM, BFORM_BLOCK);
+            $if (nopen >= SYNC_NEST_LIMIT) { sy_fail(cx, E_SYNC_NEST_LIMIT, pos, text); }
+            wr(open, nopen * 8, r as int64); nopen <- nopen + 1;
+        }
+    }
+    $while (nopen > 0) {
+        nopen <- nopen - 1;
+        $var: ptr o3 <- rd(open, nopen * 8) as ptr;
+        sy_fail(cx, E_SYNC_TAG_UNCLOSED, rd(o3, SR_START), "the region is not closed in its block");
+    }
+}
+
+# ---- the checks of a region against the build ---------------------------------------------------------
+# a file outside the directory of the main source file belongs to a dependency: it needs a row of the root manifest with its hash and ceilings
+$fn: sy_check_origin(ptr cx, ptr r, ptr man, int64 mlen) -> void {
+    mod_select(cx, rd(r, SR_MOD));
+    $var: int64 pos <- rd(r, SR_START);
+    $var: ptr file <- path_canon(cx, rd(mod_rec(cx, rd(r, SR_MOD)), 0) as ptr);
+    $var: ptr base <- rd(sy_state(cx), SS_MANIFEST) as ptr;
+    $if (base as int64 == 0) { base <- rd(sy_state(cx), SS_MAIN) as ptr; }
+    $var: ptr bp <- path_canon(cx, base);
+    $var: int64 dl <- str_len(bp);
+    $while (dl > 0 && load_u8(bp + dl - 1) != 47) { dl <- dl - 1; }
+    $var: int64 fl <- str_len(file);
+    $var: bool inside <- fl > dl && mem_eq(file, bp, dl);
+    $if (man as int64 == 0) {
+        $if (!inside) { sy_fail(cx, E_SYNC_NOT_LISTED, pos, "a file outside the root package needs --sync-manifest"); }
+        $ret;
+    }
+    $if (!inside) { sy_fail(cx, E_SYNC_UNTRUSTED_ORIGIN, pos, "the file is outside the root package of the manifest"); $ret; }
+    $var: ptr rel <- file + dl;
+    $var: int64 rl <- fl - dl;
+    $var: ptr cols <- arena_alloc(cx, 160);
+    $var: int64 i <- 0;
+    $var: bool found <- false;
+    $while (i < mlen) {
+        $var: int64 s0 <- i;
+        $while (i < mlen && load_u8(man + i) != 10) { i <- i + 1; }
+        $var: int64 ll <- i - s0;
+        i <- i + 1;
+        $if (ll < 6 || !mem_eq(man + s0, "@row: ", 6)) { $continue; }
+        $var: int64 nc <- bare_row(man + s0 + 6, ll - 6, cols);
+        $if (nc < 8 || nc > 9) { sy_fail(cx, E_SYNC_MANIFEST_INVALID, pos, "a manifest row needs path, sha256, origin, forms, kernel_mask, axis_mask, max_wait, reason, expires"); $ret; }
+        $if (rd(cols, 8) != rl || !mem_eq(rd(cols, 0) as ptr, rel, rl)) { $continue; }
+        $if (found) { sy_fail(cx, E_SYNC_MANIFEST_INVALID, pos, "the file is listed twice"); $ret; }
+        found <- true;
+        $var: ptr want <- bare_sha_hex(cx, lex_src(cx), lex_size(cx));
+        $if (rd(cols, 24) != 64 || !mem_eq(rd(cols, 16) as ptr, want, 64)) { sy_fail(cx, E_SYNC_MANIFEST_INVALID, pos, "the sha256 of the file differs from the manifest"); }
+        $var: ptr fm <- rd(cols, 48) as ptr;
+        $var: int64 fml <- rd(cols, 56);
+        $var: ptr form <- "block";
+        $if (rd(r, SR_FORM) == BFORM_LINE) { form <- "line"; }
+        $if (!(name_is(fm, fml, "both") || bare_listed(fm, fml, form))) { sy_fail(cx, E_SYNC_MANIFEST_INVALID, pos, "the manifest does not allow this form"); }
+        $var: int64 km <- bare_mask(rd(cols, 64) as ptr, rd(cols, 72));
+        $var: int64 am <- bare_mask(rd(cols, 80) as ptr, rd(cols, 88));
+        $if (km < 0 || am < 0) { sy_fail(cx, E_SYNC_MANIFEST_INVALID, pos, "a mask is 0x followed by hex digits"); $ret; }
+        $if ((rd(r, SR_KMASK) & ~km) != 0 || (sy_axis_mask(r) & ~am) != 0) { sy_fail(cx, E_SYNC_MANIFEST_INVALID, pos, "the selectors exceed the ceiling of the manifest"); }
+        $var: ptr mw <- rd(cols, 96) as ptr;
+        $var: int64 mwl <- rd(cols, 104);
+        $var: int64 w <- SW_TASK;
+        $while (w <= SW_PROCESS && !name_is(mw, mwl, sy_wait_name(w))) { w <- w + 1; }
+        $if (w > SW_PROCESS || sy_rank(r, SA_WAIT) + 1 > w) { sy_fail(cx, E_SYNC_MANIFEST_INVALID, pos, "the wait scope exceeds the ceiling of the manifest"); }
+        $if (rd(cols, 120) == 0) { sy_fail(cx, E_SYNC_MANIFEST_INVALID, pos, "a manifest row states a reason"); }
+        $if (nc == 9 && rd(cols, 136) != 0) {
+            $var: int64 ex <- bare_date(rd(cols, 128) as ptr, rd(cols, 136));
+            $if (ex < 0) { sy_fail(cx, E_SYNC_MANIFEST_INVALID, pos, "expires is a date YYYY-MM-DD or empty"); }
+            $else $if (ex < bare_today()) { sy_fail(cx, E_SYNC_MANIFEST_INVALID, pos, "the manifest row has expired"); }
+        }
+    }
+    $if (!found && !inside) { sy_fail(cx, E_SYNC_NOT_LISTED, pos, rel); }
+}
+# the axis mask of the container design: the non default values
+$fn: sy_axis_mask(ptr r) -> int64 {
+    $var: int64 m <- 0;
+    $if (sy_rank(r, SA_YIELD) == 1) { m <- m | 1; }
+    $if (sy_rank(r, SA_POLL) == 1) { m <- m | 2; }
+    $if (sy_rank(r, SA_DEPTH) == 1) { m <- m | 4; }
+    $if (sy_rank(r, SA_SPAWN) == 2) { m <- m | 8; }
+    $if (sy_spawn_detach(r)) { m <- m | 16; }
+    $if (sy_rank(r, SA_CHAN) == 1) { m <- m | 32; }
+    $if (sy_rank(r, SA_SELECT) == 1) { m <- m | 64; }
+    $if ((sy_rank(r, SA_ORDER) & SO_SEQCST) != 0) { m <- m | 128; }
+    $if ((sy_rank(r, SA_ORDER) & SO_FENCED) != 0) { m <- m | 256; }
+    $if (sy_rank(r, SA_IO) == 1) { m <- m | 512; }
+    $if (sy_rank(r, SA_DEVICE) == 1) { m <- m | 1024; }
+    $if (sy_rank(r, SA_PREEMPT) == 1) { m <- m | 2048; }
+    $if (sy_rank(r, SA_CANCEL) == 1) { m <- m | 4096; }
+    $if (sy_rank(r, SA_ERRORS) == 1) { m <- m | 8192; }
+    $ret m;
+}
+# spawn: the rank holds the strength (0 detach, 1 join, 2 inline)
+$fn: sy_spawn_detach(ptr r) -> bool { $ret sy_rank(r, SA_SPAWN) == 0; }
+$fn: sy_spawn_inline(ptr r) -> bool { $ret sy_rank(r, SA_SPAWN) == 2; }
+$fn: sy_spawn_join(ptr r) -> bool { $ret sy_rank(r, SA_SPAWN) == 1; }
+$fn: sy_check_build(ptr cx, ptr r) -> void {
+    mod_select(cx, rd(r, SR_MOD));
+    $var: int64 pos <- rd(r, SR_START);
+    $var: int64 wait <- sy_rank(r, SA_WAIT) + 1;
+    $var: int64 t <- rd(r, SR_TMASK);
+    $if (t != 0 && (t & (1 | (1 <&s 1) | (1 <&s 17))) == 0) { sy_fail(cx, E_SYNC_TARGET_MISMATCH, pos, "the build target is x86_64"); }
+    $if (rd(r, SR_HOST) > 1) { sy_fail(cx, E_SYNC_LEVEL_UNSUPPORTED, pos, bare_host_name(rd(r, SR_HOST))); }
+    $if (wait > rd(sy_state(cx), SS_CEIL)) { sy_fail(cx, E_SYNC_WAIT_CEILING, pos, "enable with --sync-max-wait"); $ret; }
+    $if (wait > SW_TASK && rd(r, SR_TIMEOUT) < 0) { sy_fail(cx, E_SYNC_TIMEOUT_INVALID, pos, "a held wait scope needs a finite budget"); }
+    $if (wait == SW_PROCESS && rd(r, SR_TIMEOUT) > 1000000000) { sy_fail(cx, E_SYNC_TIMEOUT_INVALID, pos, "a process region lasts at most one second"); }
+    $var: ptr what <- 0 as ptr;
+    $if (wait > SW_TASK) { what <- "held workers and stopped processes have no runtime"; }
+    $else $if (sy_rank(r, SA_DEPTH) == 1) { what <- "$depth:$dynamic"; }
+    $else $if (sy_rank(r, SA_CHAN) == 1) { what <- "$chan:$handoff"; }
+    $else $if (sy_rank(r, SA_IO) == 1) { what <- "$io:$durable"; }
+    $else $if (sy_rank(r, SA_DEVICE) == 1) { what <- "$device:$exit"; }
+    $else $if (sy_rank(r, SA_PREEMPT) == 1) { what <- "$preempt:$defer"; }
+    $else $if (sy_rank(r, SA_CANCEL) == 1) { what <- "$cancel:$defer"; }
+    $else $if (rd(r, SR_TIMEOUT) > 0) { what <- "budgets are not generated"; }
+    $if (what as int64 != 0) { sy_fail(cx, E_SYNC_NOT_IMPLEMENTED, pos, what); }
+    $var: ptr p <- lex_src(cx) + rd(r, SR_START);
+    $var: int64 n <- rd(r, SR_END) - rd(r, SR_START);
+    $if (bare_contains(p, n, "$nano_routine") || bare_contains(p, n, "$pico_routine") || bare_contains(p, n, "$intr") || bare_contains(p, n, "@noyield")) { sy_fail(cx, E_SYNC_CONTEXT_FORBIDDEN, pos, "this context may not wait"); }
+    $if (bare_contains(p, n, "$yld")) { sy_fail(cx, E_SYNC_NOT_IMPLEMENTED, pos, "a region around $yld"); }
+}
+# the block regions of the two families nest properly, and a kernel is not named by both
+$fn: sy_check_bypass(ptr cx, ptr r) -> void {
+    $if (rd(cx, C_BARE) == 0) { $ret; }
+    $var: ptr s <- rd(cx, C_BARE) as ptr;
+    $var: int64 k <- 0;
+    $while (k < rd(s, BS_NREG)) {
+        $var: ptr b <- (rd(s, BS_REGS) + k * BR_BYTES) as ptr;
+        k <- k + 1;
+        $if (rd(b, BR_MOD) != rd(r, SR_MOD)) { $continue; }
+        $var: int64 a0 <- rd(r, SR_START);
+        $var: int64 a1 <- rd(r, SR_END);
+        $var: int64 b0 <- rd(b, BR_START);
+        $var: int64 b1 <- rd(b, BR_END);
+        $if (a1 < b0 || b1 < a0) { $continue; }
+        mod_select(cx, rd(r, SR_MOD));
+        $if (rd(r, SR_FORM) == BFORM_BLOCK && rd(b, BR_FORM) == BFORM_BLOCK && ((a0 < b0 && a1 < b1) || (b0 < a0 && b1 < a1))) { sy_fail(cx, E_SYNC_TAG_MISMATCH, a0, "block regions of the two families cross"); }
+        $if (rd(r, SR_KMASK) != 0x3FFFFFFF && rd(b, BR_KMASK) != 0x3FFFFFFF && (rd(r, SR_KMASK) & rd(b, BR_KMASK)) != 0) { sy_fail(cx, E_SYNC_BYPASS_CONFLICT, a0, "the same kernel is bypassed and synchronised"); }
+    }
+}
+$fn: sy_report_line(ptr cx, ptr r) -> void {
+    mod_select(cx, rd(r, SR_MOD));
+    out_str(2, "sync "); out_str(2, rd(cx, C_FILE) as ptr); out_str(2, ":"); out_dec(cx, 2, rd(r, SR_FIRST)); out_str(2, ".."); out_dec(cx, 2, rd(r, SR_LAST));
+    $if (rd(r, SR_FORM) == BFORM_LINE) { out_str(2, " form=line"); } $else { out_str(2, " form=block"); }
+    out_str(2, " kernels="); out_hex(cx, 2, rd(r, SR_KMASK)); out_str(2, " axes="); out_hex(cx, 2, sy_axis_mask(r));
+    out_str(2, " wait="); out_str(2, sy_wait_name(sy_rank(r, SA_WAIT) + 1)); out_str(2, " timeout=");
+    $if (rd(r, SR_TIMEOUT) > 0) { out_dec(cx, 2, rd(r, SR_TIMEOUT)); out_str(2, "ns"); } $else { out_str(2, "none"); }
+    out_str(2, " effect=may_park target=build gate="); out_str(2, sy_gate_name(rd(sy_state(cx), SS_GATE))); out_str(2, "\n");
+}
+# is there a sync finding at all
+$fn: sy_present(ptr cx) -> bool { $ret rd(cx, C_SYNC) != 0 && rd(rd(cx, C_SYNC) as ptr, SS_NREG) > 0; }
+# after every module is read and the bypass tags are paired: pair the sync tags, apply the gate. An error stops the build.
+$fn: sync_resolve(ptr cx, int64 root) -> void {
+    $if (rd(cx, C_BARE) == 0) { $ret; }
+    $var: int64 home <- rd(cx, P_MOD);
+    $var: int64 m <- 0;
+    $while (m < rd(cx, M_COUNT)) { sy_module(cx, m); m <- m + 1; }
+    $if (!sy_present(cx)) { mod_select(cx, home); $ret; }
+    wr(sy_state(cx), SS_MAIN, rd(mod_rec(cx, root), 0));
+    $var: ptr s <- sy_state(cx);
+    $var: int64 n <- rd(s, SS_NREG);
+    $var: int64 gate <- rd(s, SS_GATE);
+    $var: ptr man <- 0 as ptr;
+    $var: int64 mlen <- 0;
+    $if (rd(s, SS_MANIFEST) != 0) {
+        man <- read_file(cx, rd(s, SS_MANIFEST) as ptr);
+        mlen <- rd(cx, C_TMP_LEN);
+    }
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $var: ptr r <- sy_region(cx, k);
+        k <- k + 1;
+        sy_report_line(cx, r);
+        mod_select(cx, rd(r, SR_MOD));
+        $var: int64 pos <- rd(r, SR_START);
+        $if (gate == SG_REFUSE || gate == SG_REPORT) { sy_fail(cx, E_SYNC_REFUSED, pos, sy_gate_name(gate)); $continue; }
+        $if (rd(s, SS_MANIFEST) != 0 && man as int64 == 0) { sy_fail(cx, E_SYNC_MANIFEST_INVALID, pos, "cannot read the manifest"); $continue; }
+        sy_check_origin(cx, r, man, mlen);
+        sy_check_build(cx, r);
+        sy_check_bypass(cx, r);
+        $if (rd(cx, C_EMIT_VBF) != 0 || rd(cx, C_DCV) == 1 || (rd(cx, C_FLAGS) & F_LIB) != 0) { mod_select(cx, rd(r, SR_MOD)); sy_fail(cx, E_SYNC_NOT_IMPLEMENTED, pos, "containers of a module with a sync region are not written"); }
+    }
+    # check analyses and emits nothing
+    $if (gate == SG_CHECK) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_CHECK); wr(cx, C_EMIT_VBF, 0); }
+    mod_select(cx, home);
+}
+
+# ---- lowering -----------------------------------------------------------------------------------------
+# the innermost region of the current module that holds source offset at; 0 when there is none
+$fn: sy_at(ptr cx, int64 at) -> ptr {
+    $if (!sy_present(cx)) { $ret 0 as ptr; }
+    $var: ptr s <- sy_state(cx);
+    $var: int64 m <- rd(cx, P_MOD);
+    $var: ptr best <- 0 as ptr;
+    $var: int64 k <- 0;
+    $while (k < rd(s, SS_NREG)) {
+        $var: ptr r <- sy_region(cx, k);
+        $if (rd(r, SR_MOD) == m && at > rd(r, SR_START) && at < rd(r, SR_END) && (best as int64 == 0 || rd(r, SR_START) > rd(best, SR_START))) { best <- r; }
+        k <- k + 1;
+    }
+    $ret best;
+}
+$fn: sy_act(ptr cx, int64 i) -> ptr { $ret (rd(sy_state(cx), SS_ACTS) + i * SX_BYTES) as ptr; }
+$fn: sy_is_active(ptr cx, ptr r) -> bool {
+    $var: int64 k <- rd(sy_state(cx), SS_NACT) - 1;
+    $while (k >= 0) {
+        $var: ptr x <- sy_act(cx, k);
+        $if (rd(x, SX_REG) == r as int64 && rd(x, SX_FN) == rd(cx, V_FN)) { $ret true; }
+        k <- k - 1;
+    }
+    $ret false;
+}
+# the active join scope of the function being compiled that belongs to the region at hand; 0 when there is none
+$fn: sy_scope(ptr cx) -> ptr {
+    $var: int64 k <- rd(sy_state(cx), SS_NACT) - 1;
+    $while (k >= 0) {
+        $var: ptr x <- sy_act(cx, k);
+        $if (rd(x, SX_FN) != rd(cx, V_FN)) { $ret 0 as ptr; }
+        $if (rd(x, SX_DFR) != 0) { $ret x; }
+        k <- k - 1;
+    }
+    $ret 0 as ptr;
+}
+$fn: sy_method(ptr cx, ptr name, int64 len, int64 at) -> int64 {
+    $var: int64 g <- ty_find_named(cx, "SyncScope", 9);
+    $if (g < 0) { $ret 0 - 1; }
+    $var: ptr args <- arena_alloc(cx, 8);
+    wr(args, 0, T_U8);
+    $var: int64 t <- ty_instantiate(cx, g, args, 1, at);
+    $if (!ty_need(cx, t, at)) { $ret 0 - 1; }
+    $var: int64 m <- find_method(cx, t, name, len);
+    $if (m >= 0) { wr(fn_rec(cx, m), 184, 1); }
+    $ret m;
+}
+$fn: sy_scope_addr(ptr cx, int64 slot) -> int64 { $ret vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, 4, slot); }
+# region r begins here: a scope when it joins or fences, left through an entry of the defer stack so that every exit edge passes it
+$fn: sy_enter(ptr cx, ptr r) -> void {
+    $var: ptr s <- sy_state(cx);
+    $var: int64 n <- rd(s, SS_NACT);
+    $if (n >= SYNC_MAX_ACTS) { fatal(cx, "sync regions nest too deeply", 28); }
+    $var: ptr x <- sy_act(cx, n);
+    wr(x, SX_REG, r as int64); wr(x, SX_FN, rd(cx, V_FN)); wr(x, SX_DEPTH, rd(cx, P_DEPTH)); wr(x, SX_DFR, 0); wr(x, SX_SLOT, 0);
+    wr(s, SS_NACT, n + 1);
+    wr(r, SR_SEEN, 1);
+    $var: int64 fenced <- sy_rank(r, SA_ORDER) & SO_FENCED;
+    $if (!sy_spawn_join(r) && fenced == 0) { $ret; }
+    $var: int64 at <- rd(r, SR_START);
+    $var: int64 enter <- sy_method(cx, "enter", 5, at);
+    $var: int64 leave <- sy_method(cx, "leave", 5, at);
+    $var: int64 abort <- sy_method(cx, "abandon", 7, at);
+    $if (enter < 0 || leave < 0 || abort < 0) { sy_fail(cx, E_SYNC_NOT_IMPLEMENTED, at, "a region needs the prelude"); $ret; }
+    wr(cx, C_EXC, 1);
+    exc_payload(cx);
+    $var: int64 slot <- vir_new_region(cx, 4);
+    $var: int64 flags <- 0;
+    $if (sy_rank(r, SA_ERRORS) == 1) { flags <- 1; }
+    $if (fenced != 0) { flags <- flags | 2; }
+    $var: int64 addr <- sy_scope_addr(cx, slot);
+    $var: int64 fv <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, flags);
+    vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, addr, 0, 0);
+    vir_emit(cx, VO_ARG | (T_U64 <&s 8), 0, fv, 0, 1);
+    wr(fn_rec(cx, enter), 184, 1);
+    vir_def(cx, VO_CALL | (T_VOID <&s 8), T_VOID, 0, 2, enter);
+    $var: int64 lpad <- vir_new_label(cx);
+    vir_emit(cx, VO_TRY | ((0) <&s 8), 0, 0, 0, lpad);
+    dfr_push(cx, 0, lpad);
+    $var: ptr e <- dfr_rec(cx, rd(cx, C_NDFR) - 1);
+    wr(e, 16, leave + 1); wr(e, 24, slot); wr(e, 32, 4); wr(e, 40, abort + 1);
+    wr(fn_rec(cx, abort), 184, 1);
+    wr(x, SX_DFR, rd(cx, C_NDFR));
+    wr(x, SX_SLOT, slot);
+}
+# the innermost active region ends here
+$fn: sy_leave(ptr cx) -> void {
+    $var: ptr s <- sy_state(cx);
+    $var: int64 n <- rd(s, SS_NACT) - 1;
+    $var: ptr x <- sy_act(cx, n);
+    wr(s, SS_NACT, n);
+    $var: int64 d <- rd(x, SX_DFR);
+    $if (d == 0) { $ret; }
+    $if (rd(cx, C_NDFR) != d) {
+        sy_fail(cx, E_SYNC_NOT_IMPLEMENTED, rd(rd(x, SX_REG) as ptr, SR_START), "a $defer or an object with a drop method inside a region that joins");
+        $ret;
+    }
+    dfr_block_end(cx, d - 1);
+}
+# called before each statement of a statement list: regions that ended are left, regions that begin before this token are entered
+$fn: sy_boundary(ptr cx) -> void {
+    $if (!sy_present(cx) || rd(cx, C_ERRORS) != 0) { $ret; }
+    $var: ptr s <- sy_state(cx);
+    $var: int64 at <- rd(cx, L_START);
+    $while (rd(s, SS_NACT) > 0) {
+        $var: ptr x <- sy_act(cx, rd(s, SS_NACT) - 1);
+        $var: ptr r <- rd(x, SX_REG) as ptr;
+        $if (rd(x, SX_FN) != rd(cx, V_FN) || rd(x, SX_DEPTH) != rd(cx, P_DEPTH) || at <= rd(r, SR_END)) { $break; }
+        sy_leave(cx);
+    }
+    # outermost first
+    $loop {
+        $var: ptr pick <- 0 as ptr;
+        $var: int64 k <- 0;
+        $while (k < rd(s, SS_NREG)) {
+            $var: ptr r2 <- sy_region(cx, k);
+            $if (rd(r2, SR_MOD) == rd(cx, P_MOD) && at > rd(r2, SR_START) && at < rd(r2, SR_END) && !sy_is_active(cx, r2) && (pick as int64 == 0 || rd(r2, SR_START) < rd(pick, SR_START))) { pick <- r2; }
+            k <- k + 1;
+        }
+        $if (pick as int64 == 0) { $break; }
+        sy_enter(cx, pick);
+    }
+}
+# the statement list at the current depth ends: the regions it entered end with it
+$fn: sy_block_end(ptr cx) -> void {
+    $if (!sy_present(cx)) { $ret; }
+    $var: ptr s <- sy_state(cx);
+    $while (rd(s, SS_NACT) > 0) {
+        $var: ptr x <- sy_act(cx, rd(s, SS_NACT) - 1);
+        $if (rd(x, SX_FN) != rd(cx, V_FN) || rd(x, SX_DEPTH) != rd(cx, P_DEPTH)) { $break; }
+        sy_leave(cx);
+    }
+}
+# the handle that is the current value: wait for its task (inline), or hand its task to the join scope; the value stays current
+$fn: sy_handle(ptr cx, int64 at, bool wait, ptr scope) -> void {
+    $var: int64 ht <- rd(cx, P_T);
+    $var: int64 addr <- rd(cx, P_V);
+    $var: ptr name <- "sync_task";
+    $var: int64 len <- 9;
+    $if (wait) { name <- "sync_settle"; len <- 11; }
+    $var: int64 m <- find_method(cx, ht, name, len);
+    $if (m < 0 || rd(cx, P_K) != 2) { sy_fail(cx, E_SYNC_NOT_IMPLEMENTED, at, "this handle cannot be waited for"); $ret; }
+    $var: ptr regs <- arena_alloc(cx, 32);
+    wr(regs, 0, addr);
+    wr(fn_rec(cx, m), 184, 1);
+    emit_call(cx, m, regs, at);
+    $if (scope as int64 != 0) {
+        $var: int64 task <- mat(cx);
+        $var: int64 add <- sy_method(cx, "add", 3, at);
+        $if (add >= 0) {
+            vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, sy_scope_addr(cx, rd(scope, SX_SLOT)), 0, 0);
+            vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, task, 0, 1);
+            wr(fn_rec(cx, add), 184, 1);
+            vir_def(cx, VO_CALL | (T_VOID <&s 8), T_VOID, 0, 2, add);
+        }
+    }
+    p_set(cx, 2, ht, addr);
+}
+# after a call at source offset at that left a handle: a call of an asynchronous function (or one through a value, which may be one) made inside a
+# region is complete before the program goes on
+$fn: sy_after_call(ptr cx, int64 fidx, int64 at) -> void {
+    $if (!sy_present(cx) || rd(cx, C_ERRORS) != 0) { $ret; }
+    $var: ptr r <- sy_at(cx, at);
+    $if (r as int64 == 0 || rd(cx, P_T) == T_ERR || !ty_instance_of(cx, rd(cx, P_T), "$handle")) { $ret; }
+    $if (fidx >= 0 && rd(fn_rec(cx, fidx), 264) == 0) { $ret; }
+    $var: ptr scope <- 0 as ptr;
+    $if (sy_spawn_join(r)) { scope <- sy_scope(cx); }
+    sy_handle(cx, at, true, scope);
+}
+# after "$spawn" or "~>" at source offset at: the current value is the handle of the new routine
+$fn: sy_after_spawn(ptr cx, int64 at) -> void {
+    $if (!sy_present(cx) || rd(cx, C_ERRORS) != 0) { $ret; }
+    $var: ptr r <- sy_at(cx, at);
+    $if (r as int64 == 0 || sy_spawn_detach(r)) { $ret; }
+    $if (sy_spawn_inline(r)) { sy_handle(cx, at, true, 0 as ptr); $ret; }
+    $var: ptr scope <- sy_scope(cx);
+    $if (scope as int64 == 0) { sy_fail(cx, E_SYNC_NOT_IMPLEMENTED, at, "a spawn inside a spawned body of a region that joins"); $ret; }
+    sy_handle(cx, at, false, scope);
+}
+# does a $select at source offset at take the first ready arm in source order
+$fn: sy_ordered(ptr cx, int64 at) -> bool {
+    $var: ptr r <- sy_at(cx, at);
+    $ret r as int64 != 0 && sy_rank(r, SA_SELECT) == 1;
+}
+# after the program is compiled: a region that no statement list entered would have no effect, so it is an error
+$fn: sync_verify(ptr cx) -> void {
+    $if (!sy_present(cx) || rd(cx, C_ERRORS) != 0) { $ret; }
+    $var: ptr s <- sy_state(cx);
+    $var: int64 k <- 0;
+    $while (k < rd(s, SS_NREG)) {
+        $var: ptr r <- sy_region(cx, k);
+        k <- k + 1;
+        $if (rd(r, SR_SEEN) == 0) { mod_select(cx, rd(r, SR_MOD)); sy_fail(cx, E_SYNC_NOT_IMPLEMENTED, rd(r, SR_START), "no statement of the region is generated here"); }
+    }
+}
+
+# ---- audit record -------------------------------------------------------------------------------------
+# writes "<artifact>.sync-report.vcf" (or --sync-report) after the artifact: gate, ceiling, hash and one row per region
+$fn: sync_audit(ptr cx) -> bool {
+    $if (!sy_present(cx)) { $ret true; }
+    $var: ptr s <- sy_state(cx);
+    $var: ptr out <- rd(cx, C_OUT_PATH) as ptr;
+    $var: ptr path <- rd(s, SS_REPORT) as ptr;
+    $if (path as int64 == 0) {
+        $var: int64 ol <- str_len(out);
+        path <- arena_alloc(cx, ol + 24);
+        mem_copy(path, out, ol); mem_copy(path + ol, ".sync-report.vcf", 17);
+    }
+    $var: ptr b <- perm_alloc(cx, 1048576);
+    $var: ptr at <- arena_alloc(cx, 8);
+    bare_puts(b, at, "[meta]\nformat = VCF/1\ntable = sync_report\ngate = honor\ntarget = x86_64\nceiling = ");
+    bare_puts(b, at, sy_wait_name(rd(s, SS_CEIL)));
+    $var: ptr art <- read_file(cx, out);
+    $if (art as int64 == 0) { $ret false; }
+    bare_puts(b, at, "\nartifact_sha256 = "); bare_put(b, at, bare_sha_hex(cx, art, rd(cx, C_TMP_LEN)), 64);
+    bare_puts(b, at, "\n\n[regions]\n# @row: path | sha256 | first_line | last_line | form | kernel_mask | axis_mask | wait\n");
+    $var: int64 k <- 0;
+    $while (k < rd(s, SS_NREG)) {
+        $var: ptr r <- sy_region(cx, k);
+        mod_select(cx, rd(r, SR_MOD));
+        bare_puts(b, at, "@row: "); bare_puts(b, at, rd(cx, C_FILE) as ptr);
+        bare_puts(b, at, " | "); bare_put(b, at, bare_sha_hex(cx, lex_src(cx), lex_size(cx)), 64);
+        bare_puts(b, at, " | "); bare_put_num(b, at, rd(r, SR_FIRST), 10);
+        bare_puts(b, at, " | "); bare_put_num(b, at, rd(r, SR_LAST), 10);
+        $if (rd(r, SR_FORM) == BFORM_LINE) { bare_puts(b, at, " | line | 0x"); } $else { bare_puts(b, at, " | block | 0x"); }
+        bare_put_num(b, at, rd(r, SR_KMASK), 16);
+        bare_puts(b, at, " | 0x"); bare_put_num(b, at, sy_axis_mask(r), 16);
+        bare_puts(b, at, " | "); bare_puts(b, at, sy_wait_name(sy_rank(r, SA_WAIT) + 1)); bare_puts(b, at, "\n");
+        k <- k + 1;
+    }
+    $ret write_file(cx, path, b, rd(at, 0));
+}
