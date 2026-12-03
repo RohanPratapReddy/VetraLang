@@ -7264,13 +7264,44 @@ $fn: vc_match_recovery(ptr cx, ptr vc, ptr vv) -> int64 {
     }
     $ret 0;
 }
+# every item of the string list (u16 count, then u8 length and bytes of each) of ln bytes starts with an item of the permitting list of pn bytes
+$fn: vc_list_covered(ptr permit, int64 pn, ptr list, int64 ln) -> bool {
+    $if (ln < 2) { $ret false; }
+    $var: int64 cnt <- vc_u16(list);
+    $var: int64 p <- 2;
+    $var: int64 i <- 0;
+    $while (i < cnt) {
+        $if (p >= ln) { $ret false; }
+        $var: int64 l <- load_u8(list + p);
+        $if (p + 1 + l > ln || !vc_str_list_has(permit, pn, list + p + 1, l, 1)) { $ret false; }
+        p <- p + 1 + l;
+        i <- i + 1;
+    }
+    $ret true;
+}
+# what a certificate authority states about names and products holds for every certificate below it, directly or through others: its name permits cover
+# their subject names and whatever names they permit themselves, and their product prefixes stay inside its own. A certificate below without a list of its own
+# inherits (docs/platform/seal/12 Section 4).
+$fn: vc_under(ptr cx, ptr lower, ptr above) -> int64 {
+    $var: ptr lp <- arena_alloc(cx, 32);
+    $var: ptr names <- vc_constraint(above, 2, lp);
+    $if (names as int64 != 0) {
+        $if (!vc_str_list_has(names, load_i64(lp), rd(lower, 48) as ptr, rd(lower, 56), 1)) { $ret vc_err(cx, VCE_CHAIN, "name_permit of a certificate authority does not cover the subject name of a certificate below it"); }
+        $var: ptr own <- vc_constraint(lower, 2, lp + 8);
+        $if (own as int64 != 0 && !vc_list_covered(names, load_i64(lp), own, load_i64(lp + 8))) { $ret vc_err(cx, VCE_CHAIN, "name_permit of a certificate widens that of a certificate authority above it"); }
+    }
+    $var: ptr products <- vc_constraint(above, 1, lp);
+    $if (products as int64 != 0) {
+        $var: ptr stated <- vc_constraint(lower, 1, lp + 8);
+        $if (stated as int64 != 0 && !vc_list_covered(products, load_i64(lp), stated, load_i64(lp + 8))) { $ret vc_err(cx, VCE_CHAIN, "product_prefixes of a certificate widens that of a certificate authority above it"); }
+    }
+    $ret 0;
+}
 # the child constraints do not widen the issuer's: hashes covered, tier not above, scopes a subset, validity nested
 $fn: vc_narrowing(ptr cx, ptr child, ptr issuer) -> int64 {
     $var: ptr lp <- arena_alloc(cx, 32);
     $if ((rd(child, 104) & ~128 & ~rd(issuer, 104)) != 0) { $ret vc_err(cx, VCE_CHAIN, "a child holds a scope its issuer does not"); }
     $if (rd(child, 88) < rd(issuer, 88) || rd(child, 96) > rd(issuer, 96)) { $ret vc_err(cx, VCE_CHAIN, "validity is not nested in the issuer's"); }
-    $var: ptr np <- vc_constraint(issuer, 2, lp);
-    $if (np as int64 != 0 && !vc_str_list_has(np, load_i64(lp), rd(child, 48) as ptr, rd(child, 56), 1)) { $ret vc_err(cx, VCE_CHAIN, "name_permit of the issuer does not cover the subject name"); }
     $if ((rd(child, 104) & 128) != 0 && rd(issuer, 112) != 255 && rd(child, 112) >= rd(issuer, 112)) { $ret vc_err(cx, VCE_CHAIN, "path_len of a child certificate authority is not smaller than the issuer's"); }
     $var: ptr ih <- vc_constraint(issuer, 5, lp);
     $var: ptr ch <- vc_constraint(child, 5, lp + 8);
@@ -7570,6 +7601,8 @@ $fn: vc_validate(ptr cx, ptr vv, ptr leaf_bytes, int64 leaf_len) -> int64 {
         $var: int64 below <- i - 1;
         $if (rd(ca, 112) != 255 && below > rd(ca, 112)) { $ret vc_err(cx, VCE_CHAIN, "path_len is exceeded"); }
         $if (vc_narrowing(cx, ch, ca) != 0) { $ret VCE_CHAIN; }
+        $var: int64 low <- 0;
+        $while (low < i) { $if (vc_under(cx, rd(path, low * 8) as ptr, ca) != 0) { $ret VCE_CHAIN; } low <- low + 1; }
         i <- i + 1;
     }
     $var: int64 rv <- vc_revocation(cx, vv, path, np);

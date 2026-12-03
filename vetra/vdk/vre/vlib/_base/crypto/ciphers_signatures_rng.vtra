@@ -962,7 +962,8 @@ $fn: _crycip_ed_d2() -> $list[uint64] {
 $fn: _crycip_ed_base() -> _CrycipEdPoint {
     $var: $list[uint64] bx <- [0xD51A,0x8F25,0x2D60,0xC956,0xA7B2,0x9525,0xC760,0x692C,0xDC5C,0xFDD6,0xE231,0xC0A4,0x53FE,0xCD6E,0x36D3,0x2169];
     $var: $list[uint64] by <- [0x6658,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666,0x6666];
-    $ret _CrycipEdPoint { x: bx, y: by, z: _crycip_gf_one(), t: _crycip_gf_mul(&bx, &by) };
+    $var: $list[uint64] bt <- _crycip_gf_mul(&bx, &by);
+    $ret _CrycipEdPoint { x: bx, y: by, z: _crycip_gf_one(), t: bt };
 }
 
 $fn: _crycip_ed_add(p: &_CrycipEdPoint, q: &_CrycipEdPoint) -> _CrycipEdPoint {
@@ -1297,7 +1298,7 @@ $impl: Secp256k1Point {
         };
     }
     $mtd: double_point() -> Secp256k1Point {
-        $if ($cslf.infinity) { $ret *$cslf; }
+        $if ($cslf.infinity) { $ret Secp256k1Point { x: $cslf.x.clone(), y: $cslf.y.clone(), z: $cslf.z.clone(), infinity: true }; }
         $var: $list[uint64] s <- _crycip_secp_mul(&_crycip_secp_add(&$cslf.x, &$cslf.x), &_crycip_secp_mul(&$cslf.y, &$cslf.y));
         $var: $list[uint64] xx <- _crycip_secp_mul(&$cslf.x, &$cslf.x);
         $var: $list[uint64] m <- _crycip_secp_add(&xx, &_crycip_secp_add(&xx, &xx));
@@ -1490,7 +1491,8 @@ $impl: ChaCha20Csprng {
         $var: uint64 i <- 0;
         $while (i < 32) { seed.push(raw[i]); i <- i + 1; }
         secure_zero(raw.ptr, 32);
-        $var: Result[ChaCha20Csprng, MathRngError] made <- ChaCha20Csprng::from_seed(seed);
+        # built here from the local seed so that the same bytes can be wiped afterwards (passing the list to from_seed would give it away)
+        $var: Result[ChaCha20Csprng, MathRngError] made <- Result[ChaCha20Csprng, MathRngError]::Ok(ChaCha20Csprng { key32: crypto_list_copy(&seed), nonce12: [0,0,0,0,0,0,0,0,0,0,0,1], counter: 0, bytes_generated: 0 });
         zeroize_bytes(&mut seed);
         $ret made;
     }

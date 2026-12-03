@@ -54,8 +54,19 @@ $fn: own_event(ptr cx, int64 kind, int64 li, int64 at) -> void {
 # ---- rules for program sources: containers move, borrowed values stay -----------------------------------------------------------------
 # The rules below hold for program sources. The toolchain tree that holds the prelude, the prelude and seed-dialect builds are trusted (see
 # trust_root_set).
+$fn: mod_in(ptr cx, int64 m, ptr part, int64 pl) -> bool {
+    $if (m < 0 || m >= rd(cx, M_COUNT) || rd(cx, C_MCAN) == 0) { $ret false; }
+    $var: ptr p <- rd(rd(cx, C_MCAN) as ptr, m * 8) as ptr;
+    $if (p as int64 == 0) { $ret false; }
+    $var: int64 n <- str_len(p);
+    $var: int64 i <- 0;
+    $while (i + pl <= n) { $if (mem_eq(p + i, part, pl)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# the ownership rules for containers hold for program sources and, although they lie in the toolchain tree, for the cryptographic libraries (a second name
+# for the storage of a list made key material change under its owner)
 $fn: own_strict(ptr cx) -> bool {
-    $ret rd(cx, P_MOD) != rd(cx, P_PRELUDE) && (rd(cx, C_FLAGS) & F_SEED) == 0 && !mod_trusted(cx, rd(cx, P_MOD));
+    $ret rd(cx, P_MOD) != rd(cx, P_PRELUDE) && (rd(cx, C_FLAGS) & F_SEED) == 0 && (!mod_trusted(cx, rd(cx, P_MOD)) || mod_in(cx, rd(cx, P_MOD), "/vlib/stdlib/crypto/", 20) || mod_in(cx, rd(cx, P_MOD), "/vlib/_base/crypto/", 19));
 }
 # a container that owns growable storage: a second name for it would see that storage released by growth through the first
 $fn: own_is_container(ptr cx, int64 t) -> bool { $ret own_holds_container(cx, t, 0); }
@@ -141,7 +152,49 @@ $fn: own_mutation_check(ptr cx, int64 base, int64 t, ptr np, int64 nl, int64 at)
         || name_is(np, nl, "truncate") || name_is(np, nl, "extend") || name_is(np, nl, "append") || name_is(np, nl, "resize") || name_is(np, nl, "reserve")
         || name_is(np, nl, "drain") || name_is(np, nl, "swap_remove") || name_is(np, nl, "retain") || name_is(np, nl, "grow") || name_is(np, nl, "release"))) { $ret; }
     $if (bor_conflict(cx, base - 1, 1)) { diag_emit(cx, E_BORROW, at, "a container cannot grow or shrink while a reference into it is held (E0502)"); }
+    $if (own_slot_shared(cx, base - 1)) { own_shared_diag(cx, at); }
 }
+# ---- writing through a shared reference ----------------------------------------------------------------------------------------------------------------------
+# "&T" gives reading only: no assignment to what it refers to, no growth of a container reached through it, no "&mut" of a part of it and no passing it
+# where "&mut" is taken. The check follows the variable the place is rooted at; a shared reference held in a field, and what the methods of a user type
+# do with their receiver, are not followed. It holds for program sources only: the libraries of the toolchain tree still write output parameters declared "&T".
+$fn: own_shared_rule(ptr cx) -> bool { $ret own_strict(cx) && !mod_trusted(cx, rd(cx, P_MOD)); }
+$fn: own_slot_shared(ptr cx, int64 slot) -> bool {
+    $if (!own_shared_rule(cx)) { $ret false; }
+    $var: int64 i <- rd(cx, Y_LOC_COUNT) - 1;
+    $while (i >= rd(cx, Y_LOC_BASE)) {
+        $if (rd(loc_rec(cx, i), 24) == slot) {
+            $var: int64 t <- rd(loc_rec(cx, i), 16);
+            $ret t >= T_USER && ty_is_ref(cx, t) && rd(ty_rec(cx, t), 48) == 0;
+        }
+        i <- i - 1;
+    }
+    $ret false;
+}
+# does the expression that starts here name a part of ("part") or exactly (not "part") a variable that is a shared reference
+$fn: own_shared_root(ptr cx, bool part) -> bool {
+    $if (!own_shared_rule(cx)) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: bool inner <- false;
+    $while (tok_is_op(cx, op1(42)) || tok_is_op(cx, op1(40))) { $if (tok_is_op(cx, op1(42))) { inner <- true; } lex_next(cx); }
+    $var: bool r <- false;
+    $if (rd(cx, L_KIND) == K_IDENT) {
+        $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+        lex_next(cx);
+        $if (li >= 0) {
+            $var: int64 t <- rd(loc_rec(cx, li), 16);
+            $if (t >= T_USER && ty_is_ref(cx, t) && rd(ty_rec(cx, t), 48) == 0) {
+                $if (part) { r <- inner || tok_is_op(cx, op1(46)) || tok_is_op(cx, op1(91)); }
+                $else { r <- !inner && (tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41))); }
+            }
+        }
+    }
+    lex_restore(cx, sv);
+    $ret r;
+}
+$fn: own_shared_diag(ptr cx, int64 at) -> void { diag_emit(cx, E_BORROW, at, "nothing may be changed through a shared reference; take &mut (E0596)"); }
+
 # "r <- &x": x must live as long as r
 $fn: own_outlive_check(ptr cx, int64 reflocal, int64 borrowed_slot, int64 at) -> void {
     $if (borrowed_slot < 0 || !own_strict(cx)) { $ret; }

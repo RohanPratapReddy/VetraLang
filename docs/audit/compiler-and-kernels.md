@@ -52,6 +52,12 @@
 | Container size overflow (VF-08) | fixed | channel, list, dictionary and tensor sizes stop the program in both profiles |
 | Moving a borrowed value, two `&mut` of one variable, second names of containers, growth under element references, outliving references (VF-05, VF-02, VF-03) | fixed for program sources | containers move; `.clone()`; open: references handed out by methods, detached routines, toolchain sources |
 | Lists are not released (VF-19) | partly | `release()` added; automatic release pending |
+| Class constructors `$build`, `Type.$build()` (used by `_base/ucf`, `_base/uda`) | fixed | `lang/cls_build`; `_base/ucf` compiles. Generic classes with `$build` and a bare `$ret;` in one are refused. `uda` and `re` stop at missing library modules |
+| Container ownership rules in the cryptographic libraries | fixed | 10 second names in `_base/crypto` found and corrected, the BLAKE3 round function trapped in the dev profile; `tests/vulnerability/crypto/base_list_ownership.vtra` |
+| Writing through a shared reference (E0596) | fixed for program sources | `lang/err_shared_*`; not followed through reference fields or user methods; the libraries declare output parameters `&T` and are not held to it |
+| `$impl: Trait for` a scalar type, methods on scalar values, inference through `&K` and `&[T]`, trait functions called by name in generic code | fixed | `lang/trait_scalar`; `concept_traits` compiles. No built in `Hash`: containers calling `key.hash()` need a library trait with impls |
+| Certificate name and product constraints down a chain (VF-11) | fixed | `vc_check.py` (68 checks) |
+| `authentication/challenge_response.vtra` constant time refusals | pending (library) | a secret password reaches PBKDF2, HMAC and SHA-256, which are not `$const_time`, and a printable check branches on it |
 
 Library causes fixed: float members `to_bits()`, `is_nan()`, `is_infinite()`, `is_finite()`, `abs()`; text and byte slices convert both ways (one type in the level one B rules); `$await call()?` waits before it tries; `&function`; `$slice(pointer, count)`; `$buf[T:n]` types; `$fence(...)`; the wrapping operators `+% -% *%` and their compound forms; arguments of the numbered system call builtins take any integer.
 

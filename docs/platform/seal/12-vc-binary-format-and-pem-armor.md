@@ -86,6 +86,8 @@ The value of tag `000B` is a sequence of **entries** `etag(u8) | elen(u16) | eva
 
 Rules: an empty list (count 0) matches nothing; an absent entry means no restriction on that dimension; `recovery_*` entries are meaningful only with scope `source-recovery`; `enc_key` must be a non-zero, non-small-order X25519 value; `k` at least 2 and at most `n`, `n` at most 16. Exact matching semantics: [`13-vc-scopes-constraints-and-extensions.md`](13-vc-scopes-constraints-and-extensions.md) Section 3.
 
+Chain rule (add-only): what a certificate authority states with `name_permit` and `product_prefixes` holds for every certificate below it, directly or through others. Their subject names must be covered by its `name_permit`, the lists they state themselves must stay inside its lists, and one that states no list inherits.
+
 # 5. Canonical Rules and Limits
 
 | Rule | Check |

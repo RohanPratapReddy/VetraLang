@@ -233,7 +233,7 @@ $impl: Sha512Hasher {
         }
     }
     $mtd: finalize() -> $list[uint8] {
-        $ret _cryhk_sha512_finish_iv($cslf.h, &$cslf.buf, $cslf.total_bytes, 8);
+        $ret _cryhk_sha512_finish_iv($cslf.h.clone(), &$cslf.buf, $cslf.total_bytes, 8);
     }
     $fn: oneshot(data: &$list[uint8]) -> $list[uint8] {
         $var: Sha512Hasher h <- Sha512Hasher::new();
@@ -272,7 +272,7 @@ $impl: Sha384Hasher {
         }
     }
     $mtd: finalize() -> $list[uint8] {
-        $ret _cryhk_sha512_finish_iv($cslf.h, &$cslf.buf, $cslf.total_bytes, 6);
+        $ret _cryhk_sha512_finish_iv($cslf.h.clone(), &$cslf.buf, $cslf.total_bytes, 6);
     }
     $fn: oneshot(data: &$list[uint8]) -> $list[uint8] {
         $var: Sha384Hasher h <- Sha384Hasher::new();
@@ -546,13 +546,13 @@ $impl: Blake2bHasher {
 }
 
 $fn: _cryhk_b3_g(s: &mut $list[uint32], a: uint64, b: uint64, c: uint64, d: uint64, mx: uint32, my: uint32) -> void {
-    s[a] <- s[a] + s[b] + mx;
+    s[a] <- wrapping_add(wrapping_add(s[a], s[b]), mx);
     s[d] <- crypto_rotr32(s[d] ^ s[a], 16);
-    s[c] <- s[c] + s[d];
+    s[c] <- wrapping_add(s[c], s[d]);
     s[b] <- crypto_rotr32(s[b] ^ s[c], 12);
-    s[a] <- s[a] + s[b] + my;
+    s[a] <- wrapping_add(wrapping_add(s[a], s[b]), my);
     s[d] <- crypto_rotr32(s[d] ^ s[a], 8);
-    s[c] <- s[c] + s[d];
+    s[c] <- wrapping_add(s[c], s[d]);
     s[b] <- crypto_rotr32(s[b] ^ s[c], 7);
 }
 
@@ -692,8 +692,8 @@ $impl: Blake3Hasher {
                 $var: uint32 fl <- $cslf.base_flags;
                 $if (bi == 0) { fl <- fl | 1; }
                 $if (bi + 1 == n_blks) {
-                    root_cv <- cv;
-                    root_blk <- blk;
+                    root_cv <- cv.clone();
+                    root_blk <- blk.clone();
                     root_blk_len <- blk.len() as uint32;
                     root_flags <- fl | 2 | 8;
                     $break;
@@ -729,10 +729,10 @@ $impl: Blake3Hasher {
                     next_cvs.push(pcv);
                     j <- j + 2;
                 }
-                $if (j < cvs.len()) { next_cvs.push(cvs[j]); }
+                $if (j < cvs.len()) { next_cvs.push(cvs[j].clone()); }
                 cvs <- next_cvs;
             }
-            root_cv <- $cslf.key_words;
+            root_cv <- $cslf.key_words.clone();
             $var: uint64 w <- 0;
             $while (w < 8) { crypto_push32_le(&mut root_blk, cvs[0][w]); w <- w + 1; }
             w <- 0;
@@ -1213,7 +1213,7 @@ $impl: CryptoMerkleTree {
     $fn: _compute_range_root(leaf_hashes: &$list[$list[uint8]], lo: uint64, hi: uint64) -> $list[uint8] {
         $var: uint64 n <- hi - lo;
         $if (n == 0) { $ret Sha256Hasher::oneshot(&[]); }
-        $if (n == 1) { $ret leaf_hashes[lo]; }
+        $if (n == 1) { $ret leaf_hashes[lo].clone(); }
         $var: uint64 k <- 1;
         $while ((k * 2) < n) { k <- k * 2; }
         $var: $list[uint8] l <- CryptoMerkleTree::_compute_range_root(leaf_hashes, lo, lo + k);
@@ -1231,7 +1231,7 @@ $impl: CryptoMerkleTree {
         $ret CryptoMerkleTree { leaves: lh, cached_root: rt };
     }
     $mtd: root_hash() -> $list[uint8] {
-        $ret $cslf.cached_root;
+        $ret $cslf.cached_root.clone();
     }
     $fn: _prove_range(leaf_hashes: &$list[$list[uint8]], lo: uint64, hi: uint64, target: uint64, proof: &mut $list[_CryhkMerkleSibling]) -> void {
         $var: uint64 n <- hi - lo;
