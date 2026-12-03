@@ -1,0 +1,20 @@
+$lang: 6;
+# host.vtra : operations of the document that need a hypervisor, VFIO or huge page pools of the host. None is implemented; each refuses.
+$import: ./errors;
+$import: ./iommu;
+
+$fn: virt_memory_register_slot_with_hypervisor(slot_id: uint32) -> Result[bool, MemFault] {
+    $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_NOT_SUPPORTED, slot_id as uint64));
+}
+
+$fn: virt_memory_allocate_hugepages(page_size: uint64, count: uint64) -> Result[uint64, MemFault] {
+    $ret Result[uint64, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_NOT_SUPPORTED, page_size * count));
+}
+
+$fn: virt_memory_assign_device(device: &PciBdf) -> Result[bool, MemFault] {
+    $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_IOMMU_NOT_AVAILABLE, PciBdf_requester_id(device) as uint64));
+}
+
+$fn: virt_memory_shootdown(vcpu_id: uint32) -> Result[bool, MemFault] {
+    $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_NOT_SUPPORTED, vcpu_id as uint64));
+}

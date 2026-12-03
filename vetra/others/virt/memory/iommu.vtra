@@ -1,0 +1,91 @@
+$lang: 6;
+# iommu.vtra : PCI addresses ("dddd:bb:dd.f") and the bookkeeping of one DMA domain (IOVA ranges). Programming an IOMMU needs VFIO (see host).
+$import: ./errors;
+$import: ../common/text;
+
+$struct: PciBdf {
+    uint16 domain;
+    uint8 bus;
+    uint8 device;
+    uint8 function;
+}
+
+$struct: DmaMapping {
+    uint64 iova;
+    uint64 hpa;
+    uint64 size;
+    bool writable;
+}
+
+$struct: DmaDomain {
+    $list[DmaMapping] mappings;
+}
+
+$fn: pci_bad(s: str) -> Result[PciBdf, MemFault] {
+    $ret Result[PciBdf, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_INVALID_PCI_BDF, s.length));
+}
+
+$fn: PciBdf_parse(s: str) -> Result[PciBdf, MemFault] {
+    $if (s.length != 12 || s.byte_at(4) != 58 || s.byte_at(7) != 58 || s.byte_at(10) != 46) { $ret pci_bad(s); }
+    $var: Option[uint64] d <- virt_parse_hex(s.slice(0, 4));
+    $var: Option[uint64] b <- virt_parse_hex(s.slice(5, 7));
+    $var: Option[uint64] v <- virt_parse_hex(s.slice(8, 10));
+    $var: Option[uint64] f <- virt_parse_hex(s.slice(11, 12));
+    $if (d.is_none() || b.is_none() || v.is_none() || f.is_none() || v.unwrap() > 31 || f.unwrap() > 7) { $ret pci_bad(s); }
+    $ret Result[PciBdf, MemFault]::Ok(PciBdf {
+        domain: d.unwrap() as uint16, bus: b.unwrap() as uint8, device: v.unwrap() as uint8, function: f.unwrap() as uint8
+    });
+}
+
+# the requester id of the bus, device and function
+$fn: PciBdf_requester_id(b: &PciBdf) -> uint16 {
+    $ret ((b.bus as uint16) <&s 8) | ((b.device as uint16) <&s 3) | (b.function as uint16);
+}
+
+$fn: DmaDomain_new() -> DmaDomain {
+    $ret DmaDomain { mappings: [] };
+}
+
+# true when added, false when the identical mapping exists
+$fn: DmaDomain_map(d: &mut DmaDomain, m: DmaMapping) -> Result[bool, MemFault] {
+    $if (m.size == 0 || m.size % 4096 != 0 || m.iova % 4096 != 0 || m.hpa % 4096 != 0 || m.size > 0xFFFFFFFFFFFFFFFF - m.iova) {
+        $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_UNALIGNED_ADDRESS, m.iova));
+    }
+    $var: uint64 i <- 0;
+    $while (i < d.mappings.len()) {
+        $var: DmaMapping o <- d.mappings[i];
+        $if (m.iova < o.iova + o.size && o.iova < m.iova + m.size) {
+            $if (o.iova == m.iova && o.hpa == m.hpa && o.size == m.size && o.writable == m.writable) { $ret Result[bool, MemFault]::Ok(false); }
+            $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_DMA_MAPPING_CONFLICT, m.iova));
+        }
+        i <- i + 1;
+    }
+    d.mappings.push(m);
+    $ret Result[bool, MemFault]::Ok(true);
+}
+
+$fn: DmaDomain_translate(d: &DmaDomain, iova: uint64, write: bool) -> Result[uint64, MemFault] {
+    $var: uint64 i <- 0;
+    $while (i < d.mappings.len()) {
+        $var: DmaMapping m <- d.mappings[i];
+        $if (iova >= m.iova && iova - m.iova < m.size) {
+            $if (write && !m.writable) { $ret Result[uint64, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_PERMISSION_FAULT, iova)); }
+            $ret Result[uint64, MemFault]::Ok(m.hpa + (iova - m.iova));
+        }
+        i <- i + 1;
+    }
+    $ret Result[uint64, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_PAGE_NOT_MAPPED, iova));
+}
+
+$fn: DmaDomain_unmap(d: &mut DmaDomain, iova: uint64) -> Result[bool, MemFault] {
+    $var: uint64 i <- 0;
+    $while (i < d.mappings.len()) {
+        $if (d.mappings[i].iova == iova) {
+            d.mappings[i] <- d.mappings[d.mappings.len() - 1];
+            d.mappings.pop();
+            $ret Result[bool, MemFault]::Ok(true);
+        }
+        i <- i + 1;
+    }
+    $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_PAGE_NOT_MAPPED, iova));
+}

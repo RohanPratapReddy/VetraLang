@@ -1,0 +1,177 @@
+$lang: 6;
+# slat.vtra : a four level second level page table with the Intel EPT entry encoding, built and walked in software. Table nodes live in a list; a non leaf entry
+# holds the node index in the address field. Loading it into a processor needs a hypervisor and is not done here (see host).
+$import: ./errors;
+$import: ../common/bytes;
+
+$const: uint64 EPT_READ <- 1;
+$const: uint64 EPT_WRITE <- 2;
+$const: uint64 EPT_EXECUTE <- 4;
+$const: uint64 EPT_PERM_MASK <- 7;
+$const: uint64 EPT_MEMTYPE_SHIFT <- 3;
+$const: uint64 EPT_MEMTYPE_UC <- 0;
+$const: uint64 EPT_MEMTYPE_WB <- 6;
+$const: uint64 EPT_LARGE <- 128;
+$const: uint64 EPT_ACCESSED <- 256;
+$const: uint64 EPT_DIRTY <- 512;
+$const: uint64 EPT_ADDR_MASK <- 0x000FFFFFFFFFF000;
+
+$const: uint64 EPT_PAGE_4K <- 4096;
+$const: uint64 EPT_PAGE_2M <- 2097152;
+$const: uint64 EPT_PAGE_1G <- 1073741824;
+
+$struct: EptTable {
+    $list[uint64] entries;
+}
+
+$struct: ExtendedPageTable {
+    $list[EptTable] nodes;
+    uint64 mapped_bytes;
+}
+
+$struct: EptTranslation {
+    uint64 hpa;
+    uint64 page_size;
+    uint64 perms;
+    uint64 memtype;
+}
+
+$fn: ept_empty_table() -> EptTable {
+    $var: $list[uint64] e <- [];
+    $var: uint64 i <- 0;
+    $while (i < 512) { e.push(0); i <- i + 1; }
+    $ret EptTable { entries: e };
+}
+
+$fn: ExtendedPageTable_new() -> ExtendedPageTable {
+    $var: ExtendedPageTable t <- ExtendedPageTable { nodes: [], mapped_bytes: 0 };
+    t.nodes.push(ept_empty_table());
+    $ret t;
+}
+
+# the shift of the address bits decoded at a level (4 down to 1)
+$fn: ept_shift(level: uint64) -> uint64 {
+    $ret 12 + (level - 1) * 9;
+}
+
+$fn: ept_level_of(page_size: uint64) -> uint64 {
+    $if (page_size == EPT_PAGE_4K) { $ret 1; }
+    $if (page_size == EPT_PAGE_2M) { $ret 2; }
+    $if (page_size == EPT_PAGE_1G) { $ret 3; }
+    $ret 0;
+}
+
+# an entry the processor would reject: write without read, a reserved memory type, or a large bit at the top level
+$fn: ept_entry_misconfigured(entry: uint64, level: uint64, leaf: bool) -> bool {
+    $if ((entry & EPT_PERM_MASK) == 0) { $ret false; }
+    $if ((entry & EPT_WRITE) != 0 && (entry & EPT_READ) == 0) { $ret true; }
+    $if (level == 4 && (entry & EPT_LARGE) != 0) { $ret true; }
+    $if (leaf) {
+        $var: uint64 mt <- (entry >&s EPT_MEMTYPE_SHIFT) & 7;
+        $if (mt == 2 || mt == 3 || mt == 7) { $ret true; }
+    }
+    $ret false;
+}
+
+$fn: ept_fail(code: VirtMemoryError, at: uint64) -> Result[bool, MemFault] {
+    $ret Result[bool, MemFault]::Err(mem_fault(code, at));
+}
+
+$fn: ExtendedPageTable_map(t: &mut ExtendedPageTable, gpa: uint64, hpa: uint64, page_size: uint64, perms: uint64, memtype: uint64) -> Result[bool, MemFault] {
+    $var: uint64 leaf_level <- ept_level_of(page_size);
+    $if (leaf_level == 0) { $ret ept_fail(VirtMemoryError::ERR_VIRT_MEMORY_INVALID_CONFIG, page_size); }
+    $if (gpa % page_size != 0) { $ret ept_fail(VirtMemoryError::ERR_VIRT_MEMORY_UNALIGNED_ADDRESS, gpa); }
+    $if (hpa % page_size != 0 || (hpa & EPT_ADDR_MASK) != hpa) { $ret ept_fail(VirtMemoryError::ERR_VIRT_MEMORY_UNALIGNED_ADDRESS, hpa); }
+    $if (gpa >= (1 as uint64) <&s 48) { $ret ept_fail(VirtMemoryError::ERR_VIRT_MEMORY_GUEST_PHYSICAL_OUT_OF_RANGE, gpa); }
+    $if (perms == 0 || perms > 7) { $ret ept_fail(VirtMemoryError::ERR_VIRT_MEMORY_INVALID_CONFIG, perms); }
+    $var: uint64 leaf <- hpa | perms | (memtype <&s EPT_MEMTYPE_SHIFT);
+    $if (leaf_level > 1) { leaf <- leaf | EPT_LARGE; }
+    $if (memtype > 7 || ept_entry_misconfigured(leaf, leaf_level, true)) { $ret ept_fail(VirtMemoryError::ERR_VIRT_MEMORY_EPT_MISCONFIGURATION, gpa); }
+    $var: uint64 node <- 0;
+    $var: uint64 level <- 4;
+    $while (level > leaf_level) {
+        $var: uint64 slot <- (gpa >&s ept_shift(level)) & 511;
+        $var: uint64 e <- t.nodes[node].entries[slot];
+        $if ((e & EPT_PERM_MASK) == 0) {
+            t.nodes.push(ept_empty_table());
+            $var: uint64 child <- t.nodes.len() - 1;
+            t.nodes[node].entries[slot] <- (child <&s 12) | EPT_PERM_MASK;
+            node <- child;
+        } $else {
+            $if ((e & EPT_LARGE) != 0) { $ret ept_fail(VirtMemoryError::ERR_VIRT_MEMORY_PAGE_ALREADY_MAPPED, gpa); }
+            node <- (e & EPT_ADDR_MASK) >&s 12;
+        }
+        level <- level - 1;
+    }
+    $var: uint64 at <- (gpa >&s ept_shift(leaf_level)) & 511;
+    $var: uint64 old <- t.nodes[node].entries[at];
+    $if ((old & EPT_PERM_MASK) != 0) {
+        $if ((old & ~(EPT_ACCESSED | EPT_DIRTY)) == leaf) { $ret Result[bool, MemFault]::Ok(false); }
+        $ret ept_fail(VirtMemoryError::ERR_VIRT_MEMORY_PAGE_ALREADY_MAPPED, gpa);
+    }
+    t.nodes[node].entries[at] <- leaf;
+    t.mapped_bytes <- t.mapped_bytes + page_size;
+    $ret Result[bool, MemFault]::Ok(true);
+}
+
+$struct: EptLeaf {
+    uint64 node;
+    uint64 index;
+    uint64 level;
+}
+
+$fn: ept_find(t: &ExtendedPageTable, gpa: uint64) -> Result[EptLeaf, MemFault] {
+    $if (gpa >= (1 as uint64) <&s 48) { $ret Result[EptLeaf, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_GUEST_PHYSICAL_OUT_OF_RANGE, gpa)); }
+    $var: uint64 node <- 0;
+    $var: uint64 level <- 4;
+    $while (level >= 1) {
+        $var: uint64 slot <- (gpa >&s ept_shift(level)) & 511;
+        $var: uint64 e <- t.nodes[node].entries[slot];
+        $if ((e & EPT_PERM_MASK) == 0) { $break; }
+        $var: bool leaf <- level == 1 || (e & EPT_LARGE) != 0;
+        $if (ept_entry_misconfigured(e, level, leaf)) { $ret Result[EptLeaf, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_EPT_MISCONFIGURATION, gpa)); }
+        $if (leaf) { $ret Result[EptLeaf, MemFault]::Ok(EptLeaf { node: node, index: slot, level: level }); }
+        node <- (e & EPT_ADDR_MASK) >&s 12;
+        level <- level - 1;
+    }
+    $ret Result[EptLeaf, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_PAGE_NOT_MAPPED, gpa));
+}
+
+$fn: ExtendedPageTable_translate(t: &ExtendedPageTable, gpa: uint64) -> Result[EptTranslation, MemFault] {
+    $var: EptLeaf l <- ept_find(t, gpa)?;
+    $var: uint64 e <- t.nodes[l.node].entries[l.index];
+    $var: uint64 size <- (1 as uint64) <&s ept_shift(l.level);
+    $ret Result[EptTranslation, MemFault]::Ok(EptTranslation {
+        hpa: (e & EPT_ADDR_MASK) + (gpa & (size - 1)), page_size: size, perms: e & EPT_PERM_MASK, memtype: (e >&s EPT_MEMTYPE_SHIFT) & 7
+    });
+}
+
+# a software access: checks the permission and sets the accessed and dirty bits as the processor would
+$fn: ExtendedPageTable_access(t: &mut ExtendedPageTable, gpa: uint64, want: uint64) -> Result[uint64, MemFault] {
+    $var: EptLeaf l <- ept_find(t, gpa)?;
+    $var: uint64 e <- t.nodes[l.node].entries[l.index];
+    $if ((e & want) != want) { $ret Result[uint64, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_PERMISSION_FAULT, gpa)); }
+    $var: uint64 flags <- EPT_ACCESSED;
+    $if ((want & EPT_WRITE) != 0) { flags <- flags | EPT_DIRTY; }
+    t.nodes[l.node].entries[l.index] <- e | flags;
+    $var: uint64 size <- (1 as uint64) <&s ept_shift(l.level);
+    $ret Result[uint64, MemFault]::Ok((e & EPT_ADDR_MASK) + (gpa & (size - 1)));
+}
+
+$fn: ExtendedPageTable_protect(t: &mut ExtendedPageTable, gpa: uint64, perms: uint64) -> Result[bool, MemFault] {
+    $var: EptLeaf l <- ept_find(t, gpa)?;
+    $var: uint64 e <- (t.nodes[l.node].entries[l.index] & ~EPT_PERM_MASK) | perms;
+    $if (perms == 0 || perms > 7 || ept_entry_misconfigured(e, l.level, true)) { $ret ept_fail(VirtMemoryError::ERR_VIRT_MEMORY_EPT_MISCONFIGURATION, gpa); }
+    t.nodes[l.node].entries[l.index] <- e;
+    $ret Result[bool, MemFault]::Ok(true);
+}
+
+# removes the leaf that maps gpa; gpa must be the first address of that leaf. Table nodes are kept for reuse.
+$fn: ExtendedPageTable_unmap(t: &mut ExtendedPageTable, gpa: uint64) -> Result[uint64, MemFault] {
+    $var: EptLeaf l <- ept_find(t, gpa)?;
+    $var: uint64 size <- (1 as uint64) <&s ept_shift(l.level);
+    $if (gpa % size != 0) { $ret Result[uint64, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_UNALIGNED_ADDRESS, gpa)); }
+    t.nodes[l.node].entries[l.index] <- 0;
+    t.mapped_bytes <- t.mapped_bytes - size;
+    $ret Result[uint64, MemFault]::Ok(size);
+}

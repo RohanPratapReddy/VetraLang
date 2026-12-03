@@ -1,0 +1,65 @@
+$lang: 6;
+# balloon.vtra : balloon accounting of one guest. Page frame numbers are always 4 KiB units. Reclaiming the host pages needs the monitor and is not done here.
+$import: ./errors;
+
+$struct: MemoryBalloonController {
+    uint64 guest_pages;
+    uint64 minimum_pages;
+    uint64 target_pages;
+    $list[uint64] inflated;
+}
+
+# sizes in bytes; the minimum is what the guest always keeps
+$fn: MemoryBalloonController_new(ram_bytes: uint64, minimum_bytes: uint64) -> Result[MemoryBalloonController, MemFault] {
+    $if (ram_bytes == 0 || ram_bytes % 4096 != 0 || minimum_bytes % 4096 != 0 || minimum_bytes > ram_bytes) {
+        $ret Result[MemoryBalloonController, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_INVALID_CONFIG, ram_bytes));
+    }
+    $ret Result[MemoryBalloonController, MemFault]::Ok(MemoryBalloonController {
+        guest_pages: ram_bytes // 4096, minimum_pages: minimum_bytes // 4096, target_pages: 0, inflated: []
+    });
+}
+
+# the number of bytes the guest should have after ballooning
+$fn: MemoryBalloonController_set_target(b: &mut MemoryBalloonController, guest_bytes: uint64) -> Result[uint64, MemFault] {
+    $if (guest_bytes % 4096 != 0 || guest_bytes // 4096 > b.guest_pages || guest_bytes // 4096 < b.minimum_pages) {
+        $ret Result[uint64, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_BALLOON_TARGET_INVALID, guest_bytes));
+    }
+    b.target_pages <- b.guest_pages - guest_bytes // 4096;
+    $ret Result[uint64, MemFault]::Ok(b.target_pages);
+}
+
+$fn: balloon_find(b: &MemoryBalloonController, pfn: uint64) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < b.inflated.len()) {
+        $if (b.inflated[i] == pfn) { $ret Option[uint64]::Some(i); }
+        i <- i + 1;
+    }
+    $ret Option[uint64]::None;
+}
+
+# the guest gave a page up; a frame outside the guest, a frame given twice or going below the minimum is refused
+$fn: MemoryBalloonController_inflate(b: &mut MemoryBalloonController, pfn: uint64) -> Result[bool, MemFault] {
+    $if (pfn >= b.guest_pages) { $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_GUEST_PHYSICAL_OUT_OF_RANGE, pfn)); }
+    $if (balloon_find(b, pfn).is_some()) { $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_PAGE_NOT_MAPPED, pfn)); }
+    $if (b.guest_pages - b.inflated.len() <= b.minimum_pages) {
+        $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_BALLOON_TARGET_INVALID, pfn));
+    }
+    b.inflated.push(pfn);
+    $ret Result[bool, MemFault]::Ok(true);
+}
+
+$fn: MemoryBalloonController_deflate(b: &mut MemoryBalloonController, pfn: uint64) -> Result[bool, MemFault] {
+    $match: balloon_find(b, pfn) {
+        Option::Some(i) => {
+            b.inflated[i] <- b.inflated[b.inflated.len() - 1];
+            b.inflated.pop();
+            $ret Result[bool, MemFault]::Ok(true);
+        }
+        Option::None => { }
+    }
+    $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_PAGE_ALREADY_MAPPED, pfn));
+}
+
+$fn: MemoryBalloonController_actual_bytes(b: &MemoryBalloonController) -> uint64 {
+    $ret (b.guest_pages - b.inflated.len()) * 4096;
+}

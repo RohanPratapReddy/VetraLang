@@ -1,0 +1,76 @@
+$lang: 6;
+# text.vtra : strict parsing of the one line and many line texts the virtualization libraries read.
+
+# unsigned decimal, digits only, no overflow
+$fn: virt_parse_u64(s: str) -> Option[uint64] {
+    $if (s.length == 0 || s.length > 20) { $ret Option[uint64]::None; }
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (c < 48 || c > 57) { $ret Option[uint64]::None; }
+        $var: uint64 d <- (c - 48) as uint64;
+        $if (v > 1844674407370955161 || (v == 1844674407370955161 && d > 5)) { $ret Option[uint64]::None; }
+        v <- v * 10 + d;
+        i <- i + 1;
+    }
+    $ret Option[uint64]::Some(v);
+}
+
+# lower or upper case hexadecimal without prefix, at most 16 digits
+$fn: virt_parse_hex(s: str) -> Option[uint64] {
+    $if (s.length == 0 || s.length > 16) { $ret Option[uint64]::None; }
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 c <- s.byte_at(i);
+        $var: uint64 d <- 16;
+        $if (c >= 48 && c <= 57) { d <- (c - 48) as uint64; }
+        $if (c >= 97 && c <= 102) { d <- (c - 87) as uint64; }
+        $if (c >= 65 && c <= 70) { d <- (c - 55) as uint64; }
+        $if (d == 16) { $ret Option[uint64]::None; }
+        v <- (v <&s 4) | d;
+        i <- i + 1;
+    }
+    $ret Option[uint64]::Some(v);
+}
+
+# the parts of s between sep bytes; empty parts are kept
+$fn: virt_split(s: str, sep: uint8) -> $list[str] {
+    $var: $list[str] parts <- [];
+    $var: uint64 from <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $if (s.byte_at(i) == sep) { parts.push(s.slice(from, i)); from <- i + 1; }
+        i <- i + 1;
+    }
+    parts.push(s.slice(from, s.length));
+    $ret parts;
+}
+
+# the non empty words of a line, separated by spaces or tabs
+$fn: virt_words(s: str) -> $list[str] {
+    $var: $list[str] parts <- [];
+    $var: uint64 from <- 0;
+    $var: uint64 i <- 0;
+    $while (i <= s.length) {
+        $if (i == s.length || s.byte_at(i) == 32 || s.byte_at(i) == 9) {
+            $if (i > from) { parts.push(s.slice(from, i)); }
+            from <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret parts;
+}
+
+# the non empty lines of a text
+$fn: virt_lines(s: str) -> $list[str] {
+    $var: $list[str] out <- [];
+    $var: $list[str] raw <- virt_split(s, 10);
+    $var: uint64 i <- 0;
+    $while (i < raw.len()) {
+        $if (raw[i].length != 0) { out.push(raw[i]); }
+        i <- i + 1;
+    }
+    $ret out;
+}

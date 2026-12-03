@@ -1,0 +1,67 @@
+$lang: 6;
+# bytes.vtra : little endian fields over byte lists. Every access is range checked by the caller with virt_fits (an unchecked index traps).
+
+$fn: virt_fits(len: uint64, at: uint64, n: uint64) -> bool {
+    $ret n <= len && at <= len - n;
+}
+
+$fn: virt_zeros(n: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(0); i <- i + 1; }
+    $ret out;
+}
+
+# the little endian value of n (1 to 8) bytes at `at`
+$fn: virt_get_le(data: &$list[uint8], at: uint64, n: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- n;
+    $while (i > 0) { i <- i - 1; v <- (v <&s 8) | (data[at + i] as uint64); }
+    $ret v;
+}
+
+$fn: virt_set_le(data: &mut $list[uint8], at: uint64, n: uint64, v: uint64) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 rest <- v;
+    $while (i < n) {
+        data[at + i] <- (rest & 255) as uint8;
+        rest <- rest >&s 8;
+        i <- i + 1;
+    }
+}
+
+$fn: virt_push_le(out: &mut $list[uint8], n: uint64, v: uint64) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 rest <- v;
+    $while (i < n) {
+        out.push((rest & 255) as uint8);
+        rest <- rest >&s 8;
+        i <- i + 1;
+    }
+}
+
+$fn: virt_slice_copy(data: &$list[uint8], at: uint64, n: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(data[at + i]); i <- i + 1; }
+    $ret out;
+}
+
+$fn: virt_bytes_equal(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $var: uint8 d <- 0;
+    $while (i < a.len()) { d <- d | (a[i] ^ b[i]); i <- i + 1; }
+    $ret d == 0;
+}
+
+$fn: virt_popcount(v: uint64) -> uint64 {
+    $var: uint64 x <- v;
+    $var: uint64 n <- 0;
+    $while (x != 0) { x <- x & (x - 1); n <- n + 1; }
+    $ret n;
+}
+
+$fn: virt_is_power_of_two(v: uint64) -> bool {
+    $ret v != 0 && (v & (v - 1)) == 0;
+}

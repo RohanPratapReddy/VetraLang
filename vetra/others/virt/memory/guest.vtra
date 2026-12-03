@@ -1,0 +1,163 @@
+$lang: 6;
+# guest.vtra : the guest physical address space. Slots are 4 KiB aligned, never overlap and are kept sorted. A slot owns its backing bytes, so a map is usable
+# without a hypervisor; host_addr is bookkeeping for a monitor that registers real memory (not done here).
+$import: ./errors;
+$import: ../common/bytes;
+
+$const: uint64 GUEST_PAGE_SIZE <- 4096;
+
+$struct: MemSlot {
+    uint32 slot_id;
+    uint64 guest_phys_start;
+    uint64 size;
+    uint64 host_addr;
+    bool read_only;
+}
+
+$struct: GuestRegion {
+    MemSlot slot;
+    $list[uint8] data;
+}
+
+$struct: GuestMemoryMap {
+    $list[GuestRegion] regions;
+    uint32 max_guest_phys_bits;
+}
+
+# a place inside a map: region index and offset
+$struct: GuestSpan {
+    uint64 region;
+    uint64 offset;
+}
+
+$fn: GuestMemoryMap_new() -> GuestMemoryMap {
+    $ret GuestMemoryMap { regions: [], max_guest_phys_bits: 48 };
+}
+
+# index of the first region whose start is above gpa
+$fn: guest_upper(map: &GuestMemoryMap, gpa: uint64) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- map.regions.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + (hi - lo) // 2;
+        $if (map.regions[mid].slot.guest_phys_start <= gpa) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+$fn: guest_check_slot(map: &GuestMemoryMap, s: &MemSlot, skip_id: uint64) -> Result[bool, MemFault] {
+    $if (s.guest_phys_start % GUEST_PAGE_SIZE != 0) { $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_UNALIGNED_ADDRESS, s.guest_phys_start)); }
+    $if (s.size == 0 || s.size % GUEST_PAGE_SIZE != 0) { $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_UNALIGNED_ADDRESS, s.size)); }
+    $if (s.host_addr % GUEST_PAGE_SIZE != 0) { $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_UNALIGNED_ADDRESS, s.host_addr)); }
+    $var: uint64 limit <- (1 as uint64) <&s (map.max_guest_phys_bits as uint64);
+    $if (s.guest_phys_start >= limit || s.size > limit - s.guest_phys_start) {
+        $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_GUEST_PHYSICAL_OUT_OF_RANGE, s.guest_phys_start));
+    }
+    $var: uint64 i <- 0;
+    $while (i < map.regions.len()) {
+        $var: MemSlot o <- map.regions[i].slot;
+        $if (o.slot_id as uint64 != skip_id) {
+            $if (o.slot_id == s.slot_id || (s.guest_phys_start < o.guest_phys_start + o.size && o.guest_phys_start < s.guest_phys_start + s.size)) {
+                $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_MEMSLOT_OVERLAP, o.slot_id as uint64));
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Result[bool, MemFault]::Ok(true);
+}
+
+$fn: guest_insert(map: &mut GuestMemoryMap, region: GuestRegion) -> void {
+    $var: uint64 at <- guest_upper(map, region.slot.guest_phys_start);
+    map.regions.push(region);
+    $var: uint64 i <- map.regions.len() - 1;
+    $while (i > at) { map.regions[i] <- map.regions[i - 1]; i <- i - 1; }
+    map.regions[at] <- region;
+}
+
+# registers a slot with zeroed backing bytes
+$fn: GuestMemoryMap_add_slot(map: &mut GuestMemoryMap, s: MemSlot) -> Result[bool, MemFault] {
+    guest_check_slot(map, &s, 0xFFFFFFFFFFFFFFFF)?;
+    guest_insert(map, GuestRegion { slot: s, data: virt_zeros(s.size) });
+    $ret Result[bool, MemFault]::Ok(true);
+}
+
+$fn: guest_index_of(map: &GuestMemoryMap, slot_id: uint32) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < map.regions.len()) {
+        $if (map.regions[i].slot.slot_id == slot_id) { $ret Option[uint64]::Some(i); }
+        i <- i + 1;
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: guest_take(map: &mut GuestMemoryMap, index: uint64) -> GuestRegion {
+    $var: GuestRegion taken <- map.regions[index];
+    $var: uint64 i <- index;
+    $while (i + 1 < map.regions.len()) { map.regions[i] <- map.regions[i + 1]; i <- i + 1; }
+    map.regions.pop();
+    $ret taken;
+}
+
+$fn: GuestMemoryMap_remove_slot(map: &mut GuestMemoryMap, slot_id: uint32) -> Result[bool, MemFault] {
+    $match: guest_index_of(map, slot_id) {
+        Option::Some(i) => { guest_take(map, i); $ret Result[bool, MemFault]::Ok(true); }
+        Option::None => { }
+    }
+    $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_INVALID_CONFIG, slot_id as uint64));
+}
+
+$fn: GuestMemoryMap_move_slot(map: &mut GuestMemoryMap, slot_id: uint32, new_start: uint64) -> Result[bool, MemFault] {
+    $match: guest_index_of(map, slot_id) {
+        Option::Some(i) => {
+            $var: MemSlot s <- map.regions[i].slot;
+            s.guest_phys_start <- new_start;
+            guest_check_slot(map, &s, slot_id as uint64)?;
+            $var: GuestRegion r <- guest_take(map, i);
+            r.slot.guest_phys_start <- new_start;
+            guest_insert(map, r);
+            $ret Result[bool, MemFault]::Ok(true);
+        }
+        Option::None => { }
+    }
+    $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_INVALID_CONFIG, slot_id as uint64));
+}
+
+# the whole range [gpa, gpa + len) inside one slot; write is refused on a read only slot
+$fn: GuestMemoryMap_span(map: &GuestMemoryMap, gpa: uint64, len: uint64, write: bool) -> Result[GuestSpan, MemFault] {
+    $var: uint64 up <- guest_upper(map, gpa);
+    $if (up == 0) { $ret Result[GuestSpan, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_GUEST_PHYSICAL_OUT_OF_RANGE, gpa)); }
+    $var: MemSlot s <- map.regions[up - 1].slot;
+    $var: uint64 off <- gpa - s.guest_phys_start;
+    $if (off >= s.size || len > s.size - off) { $ret Result[GuestSpan, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_GUEST_PHYSICAL_OUT_OF_RANGE, gpa)); }
+    $if (write && s.read_only) { $ret Result[GuestSpan, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_PERMISSION_FAULT, gpa)); }
+    $ret Result[GuestSpan, MemFault]::Ok(GuestSpan { region: up - 1, offset: off });
+}
+
+$fn: GuestMemoryMap_gpa_to_hva(map: &GuestMemoryMap, gpa: uint64) -> Result[uint64, MemFault] {
+    $var: GuestSpan p <- GuestMemoryMap_span(map, gpa, 1, false)?;
+    $ret Result[uint64, MemFault]::Ok(map.regions[p.region].slot.host_addr + p.offset);
+}
+
+# little endian read of 1 to 8 bytes
+$fn: GuestMemoryMap_read(map: &GuestMemoryMap, gpa: uint64, n: uint64) -> Result[uint64, MemFault] {
+    $var: GuestSpan p <- GuestMemoryMap_span(map, gpa, n, false)?;
+    $ret Result[uint64, MemFault]::Ok(virt_get_le(&map.regions[p.region].data, p.offset, n));
+}
+
+$fn: GuestMemoryMap_write(map: &mut GuestMemoryMap, gpa: uint64, n: uint64, value: uint64) -> Result[bool, MemFault] {
+    $var: GuestSpan p <- GuestMemoryMap_span(map, gpa, n, true)?;
+    virt_set_le(&mut map.regions[p.region].data, p.offset, n, value);
+    $ret Result[bool, MemFault]::Ok(true);
+}
+
+$fn: GuestMemoryMap_read_bytes(map: &GuestMemoryMap, gpa: uint64, len: uint64) -> Result[$list[uint8], MemFault] {
+    $var: GuestSpan p <- GuestMemoryMap_span(map, gpa, len, false)?;
+    $ret Result[$list[uint8], MemFault]::Ok(virt_slice_copy(&map.regions[p.region].data, p.offset, len));
+}
+
+$fn: GuestMemoryMap_write_bytes(map: &mut GuestMemoryMap, gpa: uint64, bytes: &$list[uint8]) -> Result[bool, MemFault] {
+    $var: GuestSpan p <- GuestMemoryMap_span(map, gpa, bytes.len(), true)?;
+    $var: uint64 i <- 0;
+    $while (i < bytes.len()) { map.regions[p.region].data[p.offset + i] <- bytes[i]; i <- i + 1; }
+    $ret Result[bool, MemFault]::Ok(true);
+}

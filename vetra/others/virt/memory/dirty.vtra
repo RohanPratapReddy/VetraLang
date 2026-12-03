@@ -1,0 +1,63 @@
+$lang: 6;
+# dirty.vtra : one bit per 4 KiB page of a slot. Marking is done by whoever observes the write (device emulation, a software page walk); hardware dirty logging
+# needs a hypervisor (see host).
+$import: ./errors;
+$import: ../common/bytes;
+
+$struct: DirtyBitmap {
+    uint32 slot_id;
+    uint64 page_count;
+    $list[uint64] words;
+}
+
+$fn: DirtyBitmap_new(slot_id: uint32, page_count: uint64) -> DirtyBitmap {
+    $var: $list[uint64] w <- [];
+    $var: uint64 i <- 0;
+    $while (i < (page_count + 63) // 64) { w.push(0); i <- i + 1; }
+    $ret DirtyBitmap { slot_id: slot_id, page_count: page_count, words: w };
+}
+
+$fn: dirty_check(bm: &DirtyBitmap, first: uint64, count: uint64) -> Result[bool, MemFault] {
+    $if (first > bm.page_count || count > bm.page_count - first) {
+        $var: uint64 bad <- first;
+        $if (first < bm.page_count) { bad <- bm.page_count; }
+        $ret Result[bool, MemFault]::Err(mem_fault(VirtMemoryError::ERR_VIRT_MEMORY_INVALID_DIRTY_BITMAP_RANGE, bad));
+    }
+    $ret Result[bool, MemFault]::Ok(true);
+}
+
+$fn: DirtyBitmap_mark(bm: &mut DirtyBitmap, first: uint64, count: uint64) -> Result[bool, MemFault] {
+    dirty_check(bm, first, count)?;
+    $var: uint64 p <- first;
+    $while (p < first + count) {
+        bm.words[p // 64] <- bm.words[p // 64] | ((1 as uint64) <&s (p % 64));
+        p <- p + 1;
+    }
+    $ret Result[bool, MemFault]::Ok(true);
+}
+
+$fn: DirtyBitmap_test(bm: &DirtyBitmap, page: uint64) -> bool {
+    $if (page >= bm.page_count) { $ret false; }
+    $ret (bm.words[page // 64] & ((1 as uint64) <&s (page % 64))) != 0;
+}
+
+# fetch and clear: the result holds the dirty bits of [first, first + count) at the same page numbers
+$fn: DirtyBitmap_harvest(bm: &mut DirtyBitmap, first: uint64, count: uint64) -> Result[DirtyBitmap, MemFault] {
+    dirty_check(bm, first, count)?;
+    $var: DirtyBitmap out <- DirtyBitmap_new(bm.slot_id, bm.page_count);
+    $var: uint64 p <- first;
+    $while (p < first + count) {
+        $var: uint64 bit <- (1 as uint64) <&s (p % 64);
+        out.words[p // 64] <- out.words[p // 64] | (bm.words[p // 64] & bit);
+        bm.words[p // 64] <- bm.words[p // 64] & ~bit;
+        p <- p + 1;
+    }
+    $ret Result[DirtyBitmap, MemFault]::Ok(out);
+}
+
+$fn: DirtyBitmap_count(bm: &DirtyBitmap) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < bm.words.len()) { n <- n + virt_popcount(bm.words[i]); i <- i + 1; }
+    $ret n;
+}
