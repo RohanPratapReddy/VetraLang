@@ -8350,7 +8350,7 @@ $fn: tr_compound(ptr p, int64 n) -> bool {
         || name_is(p, n, "^=") || name_is(p, n, "<<=") || name_is(p, n, ">>=") || name_is(p, n, "//=") || name_is(p, n, "**=");
 }
 $fn: tr_known_op(ptr tr, ptr p, int64 n) -> bool {
-    $ret cw_code(tr, p, n) != 0 || tr_compound(p, n) || name_is(p, n, "::");
+    $ret cw_code(tr, p, n) != 0 || tr_compound(p, n) || name_is(p, n, "::") || name_is(p, n, "...") || name_is(p, n, "..=");
 }
 # the length of the operator token at pos: the longest run that the registry (or a compound assignment) knows, else one byte
 $fn: tr_op_len(ptr tr, ptr src, int64 size, int64 pos) -> int64 {
@@ -9979,6 +9979,7 @@ $fn: cl_leaf(ptr cl, int64 n, int64 prev, int64 next) -> void {
         $if (len == 1 && load_u8(tp) == 46) { trs(tr, TF_CODE, n, 0x840A); $ret; }
         $if (len == 1 && load_u8(tp) == 58) { trs(tr, TF_CODE, n, 0x8408); $ret; }
         $if (len == 2 && load_u8(tp) == 58 && load_u8(tp + 1) == 58) { trs(tr, TF_CODE, n, 0x8409); $ret; }
+        $if (len == 3 && name_is(tp, len, "...")) { trs(tr, TF_CODE, n, 0x840C); $ret; }
         cl_fail(cl, n); $ret;
     }
     cl_word(cl, n, prev, next, tp, len);
@@ -10092,7 +10093,7 @@ $fn: tr_kind1(ptr cx, ptr tr, int64 code, int64 parent, int64 nch) -> int64 {
     $if (code == 0x8202 || code == 0x8204 || code == 0x8205 || code == 0x8206) { $ret TR_STR; }
     $if (code == 0x8203) { $ret TR_CHR; }
     $if (code == 0x8407 || code == 0x840B || code == 0x840D || code == 0x840E) { $ret TR_OTHER; }
-    $if (code == 0x8408 || code == 0x8409 || code == 0x840A) { $ret TR_OP; }
+    $if (code == 0x8408 || code == 0x8409 || code == 0x840A || code == 0x840C) { $ret TR_OP; }
     $if (code == 0x8208 || code == 0x840F || (code >= 0x8300 && code <= 0x830E)) { $ret TR_WORD; }
     $if ((code < 0x8000 || code >= 0x9000) && trg(tr, TF_CWR, code) >= 0) {
         $if ((code >&s 12) == 7) { $ret TR_OP; }
@@ -10208,6 +10209,7 @@ $fn: tr_texts1(ptr cx, ptr tr, ptr nmv, int64 nrn) -> int64 {
                     $else $if (code == 0x8408) { sp <- ":"; sl <- 1; }
                     $else $if (code == 0x8409) { sp <- "::"; sl <- 2; }
                     $else $if (code == 0x840A) { sp <- "."; sl <- 1; }
+                    $else $if (code == 0x840C) { sp <- "..."; sl <- 3; }
                     $else { $ret tr_bad(cx, "RAST: a code without a spelling"); }
                     $if (at >= 0) { $ret tr_bad(cx, "RAST: a spelling on a code that fixes it"); }
                     trs(tr, TF_ATXT, i, tr_text_add(cx, tr, sp, sl));

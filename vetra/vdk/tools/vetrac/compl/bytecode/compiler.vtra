@@ -5198,6 +5198,7 @@ $fn: fn_pname_find(ptr fr, int64 askip, int64 n, ptr name, int64 len) -> int64 {
     }
     $ret 0 - 1;
 }
+$const: int64 VARIADIC_MAX <- 128;
 $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
     $var: ptr afr <- rd(cx, P_ARGFN) as ptr;
     $var: int64 askip <- rd(cx, P_ARGSKIP);
@@ -5207,6 +5208,11 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
     $var: int64 bad <- 0;
     $var: int64 mask <- 0;
     $var: int64 named <- 0;
+    $var: int64 vi <- 0 - 1;
+    $if (afr as int64 != 0 && n > 0 && fn_pdef(afr, askip + n - 1) == 1) { vi <- n - 1; }
+    $var: ptr vals <- arena_alloc(cx, VARIADIC_MAX * 8);
+    $var: int64 nv <- 0;
+    $var: int64 spread <- 0;
     $if (!expect_op(cx, op1(40), "(")) { $ret 0 - 1; }
     $if (!tok_is_op(cx, op1(41))) {
         $loop {
@@ -5217,10 +5223,22 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
                 $var: ptr pnp <- tok_ptr(cx);
                 $var: int64 pnl <- tok_len(cx);
                 lex_next(cx);
-                $if (tok_is_op(cx, op1(58))) {
+                $if (tok_is_op(cx, op1(58)) || tok_is_op(cx, op2(60, 45))) {
                     $var: int64 pi <- fn_pname_find(afr, askip, n, pnp, pnl);
                     $if (pi >= 0) { lex_next(cx); slot <- pi; named <- 1; } $else { lex_restore(cx, nsv); }
                 } $else { lex_restore(cx, nsv); }
+            }
+            $if (vi >= 0 && slot == i && (i >= vi || named == 1)) {
+                $var: ptr sq <- arena_alloc(cx, 16);
+                $var: int64 vk <- variadic_arg(cx, rd(types, vi * 8), vals, nv, sq);
+                $if (vk == 1) { nv <- nv + 1; }
+                $if (vk == 2) {
+                    $if (spread == 1 || nv > 0) { p_fail(cx, E_ARG_COUNT, "a spread sequence is the only variadic argument"); bad <- 1; }
+                    wr(out, vi * 8, rd(sq, 0)); spread <- 1; mask <- mask | (1 <&s vi);
+                }
+                $if (vk == 0) { bad <- 1; }
+                $if (!accept_op(cx, op1(44))) { $break; }
+                $continue;
             }
             $if (slot < n) { parse_expr_want(cx, rd(types, slot * 8)); } $else { parse_expr(cx); }
             $if (slot < n) {
@@ -5235,6 +5253,7 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
     }
     $if (!expect_op(cx, op1(41), ")")) { $ret 0 - 1; }
     $if (i > n) { diag_emit(cx, E_ARG_COUNT, rd(cx, L_START), 0); $ret 0 - 1; }
+    $if (vi >= 0 && (mask & (1 <&s vi)) == 0) { wr(out, vi * 8, variadic_pack(cx, rd(types, vi * 8), vals, nv)); mask <- mask | (1 <&s vi); }
     $var: int64 miss <- 0;
     $var: int64 kk <- 0;
     $while (kk < n) {
@@ -7209,6 +7228,7 @@ $fn: infer_targs(ptr cx, int64 tf, ptr targs) -> int64 {
         $var: int64 k <- 0;
         $loop {
             $if (tok_is_op(cx, op1(41)) || rd(cx, L_KIND) == K_EOF) { $break; }
+            $if (tok_is_op(cx, op3(46, 46, 46))) { lex_next(cx); }
             $var: ptr first <- tok_ptr(cx);
             $var: int64 flen <- tok_len(cx);
             $var: ptr last <- first;
@@ -8887,10 +8907,16 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
                 $if (!accept_op(cx, op1(44))) { $break; }
                 $continue;
             }
+            $var: bool variadic <- tok_is_op(cx, op3(46, 46, 46));
+            $if (variadic) { lex_next(cx); }
             $if (!parse_field_type_name(cx, tmp)) { $break; }
             $var: int64 ty <- rd(tmp, 0);
             $var: int64 pblob <- 0;
-            $if (tok_is_op(cx, op1(61))) {
+            $if (variadic) {
+                ty <- ty_slice(cx, ty, rd(cx, L_START));
+                pblob <- 1;
+                $if (tok_is_op(cx, op1(44))) { diag_emit(cx, E_BAD_STATEMENT, rd(cx, L_START), "a variadic parameter is the last one"); }
+            } $else $if (tok_is_op(cx, op1(61)) || tok_is_op(cx, op2(60, 45))) {
                 lex_next(cx);
                 $var: ptr bb <- perm_alloc(cx, LEX_SAVE_BYTES);
                 lex_save(cx, bb);

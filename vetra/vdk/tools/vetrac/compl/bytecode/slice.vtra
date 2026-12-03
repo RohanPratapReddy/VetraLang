@@ -169,3 +169,52 @@ $fn: coerce_slice(ptr cx, int64 want) -> bool {
     $ret true;
 }
 
+# ---- variadic parameters: "...T name" collects the remaining arguments into a slice; "*value" passes a whole array, list or slice --------------
+
+
+# one argument for a variadic parameter of slice type st: either an element, kept in vals, or "*sequence"; returns 1 for an element, 2 for a sequence (its value in out), 0 after a diagnostic
+$fn: variadic_arg(ptr cx, int64 st, ptr vals, int64 nv, ptr out) -> int64 {
+    $var: int64 elem <- ty_first_arg(cx, st);
+    $if (tok_is_op(cx, op1(42))) {
+        $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, sv);
+        lex_next(cx);
+        parse_unary(cx);
+        $var: int64 t <- rd(cx, P_T);
+        $if (t == T_ERR) { $ret 0; }
+        $var: int64 inner <- t;
+        $if (ty_is_ref(cx, t)) { inner <- ty_pointee(cx, t); }
+        $if (ty_is_slice(cx, inner) || ty_is_array(cx, inner) || ty_instance_of(cx, inner, "$list")) {
+            $if (ty_is_slice(cx, inner) && ty_is_ref(cx, t)) { $var: int64 rv <- mat(cx); set_at_address(cx, rv, inner); }
+            $if (!coerce(cx, st)) { $ret 0; }
+            wr(out, 0, agg_copy(cx));
+            $ret 2;
+        }
+        # "*reference" as an ordinary value
+        lex_restore(cx, sv);
+    }
+    parse_expr_want(cx, elem);
+    $if (rd(cx, P_T) == T_ERR || !coerce(cx, elem)) { $ret 0; }
+    $if (nv >= VARIADIC_MAX) { p_fail(cx, E_ARG_COUNT, "too many variadic arguments"); $ret 0; }
+    $if (ty_is_aggr(cx, elem)) { wr(vals, nv * 8, agg_copy(cx)); } $else { wr(vals, nv * 8, mat(cx)); }
+    $ret 1;
+}
+
+# the collected elements as a slice in a region of the caller's frame; returns the register with its address
+$fn: variadic_pack(ptr cx, int64 st, ptr vals, int64 nv) -> int64 {
+    $var: int64 elem <- ty_first_arg(cx, st);
+    $var: int64 es <- ty_size_of(cx, elem);
+    $var: int64 nsl <- (es * nv + 7) / 8;
+    $if (nsl < 1) { nsl <- 1; }
+    $var: int64 slot <- vir_new_region(cx, nsl);
+    $var: int64 base <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, slot);
+    $var: int64 k <- 0;
+    $while (k < nv) {
+        $var: int64 at <- ptr_plus(cx, base, k * es);
+        $if (ty_is_aggr(cx, elem)) { vir_emit(cx, VO_MEMCPY, 0, at, rd(vals, k * 8), es); }
+        $else { vir_emit(cx, VO_STORE | (ty_mach(cx, elem) <&s 8), 0, at, rd(vals, k * 8), 0); }
+        k <- k + 1;
+    }
+    slice_value(cx, st, base, vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, nv));
+    $ret mat(cx);
+}
