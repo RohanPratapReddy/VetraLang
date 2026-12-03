@@ -1,0 +1,97 @@
+# ============================================================================
+# the output text and the fixed support functions of every emitted unit
+# ============================================================================
+$const: int64 CS_MAX_OUTPUT <- 100663296;
+# state: 0 translation block, 8 compiler context, 16 text, 24 length, 32 function index, 40 argument temporaries
+$const: int64 CS_TL <- 0;
+$const: int64 CS_CX <- 8;
+$const: int64 CS_OUT <- 16;
+$const: int64 CS_LEN <- 24;
+$const: int64 CS_FN <- 32;
+$const: int64 CS_ARGS <- 40;
+$const: int64 CS_SIZE <- 64;
+
+$fn: cs_tl(ptr e) -> ptr { $ret rd(e, CS_TL) as ptr; }
+$fn: cs_cx(ptr e) -> ptr { $ret rd(e, CS_CX) as ptr; }
+$fn: cs_refuse(ptr e, ptr msg) -> void { trl_fail(cs_tl(e), 0 - 1, TE_UNSUPPORTED, msg); }
+$fn: cs_invalid(ptr e, ptr msg) -> void { trl_fail(cs_tl(e), 0 - 1, TE_INVALID, msg); }
+$fn: cs_put(ptr e, ptr s, int64 n) -> void {
+    $if (rd(e, CS_LEN) + n > CS_MAX_OUTPUT) { trl_fail(cs_tl(e), 0 - 1, TE_COUNT, "the emitted source is above the size limit"); }
+    mem_copy(rd(e, CS_OUT) as ptr + rd(e, CS_LEN), s, n);
+    wr(e, CS_LEN, rd(e, CS_LEN) + n);
+}
+$fn: cs_s(ptr e, ptr s) -> void { cs_put(e, s, str_len(s)); }
+$fn: cs_line(ptr e, ptr s) -> void { cs_s(e, s); cs_put(e, "\n", 1); }
+# a number below 2 to the power 63, in decimal
+$fn: cs_n(ptr e, int64 v) -> void {
+    $var: ptr b <- arena_alloc(cs_cx(e), 32);
+    $var: int64 k <- 31;
+    $loop {
+        store_u8(b + k, (48 + v % 10) as uint8);
+        v <- v / 10;
+        k <- k - 1;
+        $if (v == 0) { $break; }
+    }
+    cs_put(e, b + k + 1, 31 - k);
+}
+# a 64-bit pattern as a constant
+$fn: cs_hex(ptr e, int64 v) -> void {
+    $var: ptr b <- arena_alloc(cs_cx(e), 24);
+    store_u8(b, 48); store_u8(b + 1, 120);
+    $var: int64 i <- 0;
+    $while (i < 16) {
+        $var: int64 d <- (v >&s (60 - i * 4)) & 15;
+        $var: int64 c <- 48 + d;
+        $if (d > 9) { c <- 87 + d; }
+        store_u8(b + 2 + i, c as uint8);
+        i <- i + 1;
+    }
+    cs_put(e, b, 18);
+    cs_s(e, "ULL");
+}
+# text, a number, text
+$fn: cs_sn(ptr e, ptr a, int64 v, ptr b) -> void { cs_s(e, a); cs_n(e, v); cs_s(e, b); }
+
+# The support functions state the meaning of the operations whose C operators differ or are undefined. They mirror the back end: traps end
+# the process with status 132 plus the kind (overflow 1, division by zero 2, no match 3, unreachable 4, bounds 5).
+$fn: cs_prelude(ptr e) -> void {
+    cs_line(e, "/* emitted from a VBF module; x86-64 Linux; build with -ffp-contract=off */");
+    cs_line(e, "#include <stdint.h>");
+    cs_line(e, "typedef uint64_t u;");
+    cs_line(e, "static inline u vx_sys(u n, u a, u b, u c, u d, u e, u f) { register u r10 __asm__(\"r10\") = d; register u r8 __asm__(\"r8\") = e; register u r9 __asm__(\"r9\") = f; u r; __asm__ volatile(\"syscall\" : \"=a\"(r) : \"a\"(n), \"D\"(a), \"S\"(b), \"d\"(c), \"r\"(r10), \"r\"(r8), \"r\"(r9) : \"rcx\", \"r11\", \"memory\"); return r; }");
+    cs_line(e, "static _Noreturn void vx_exit(u status) { vx_sys(231, status, 0, 0, 0, 0, 0); __builtin_trap(); }");
+    cs_line(e, "static _Noreturn void vx_trap(int kind) { vx_exit(132 + kind); }");
+    cs_line(e, "static inline u vx_norm(u v, int w, int s) { if (w >= 64) return v; u m = (1ULL << w) - 1; v &= m; if (s && (v >> (w - 1)) != 0) v |= ~m; return v; }");
+    cs_line(e, "static inline u vx_fit(u r, int w, int s) { if (vx_norm(r, w, s) != r) vx_trap(1); return r; }");
+    cs_line(e, "static inline u vx_checked(int op, u a, u b, int w, int s) { u r; int o = 0; if (s) { int64_t x; if (op == 0) o = __builtin_add_overflow((int64_t)a, (int64_t)b, &x); else if (op == 1) o = __builtin_sub_overflow((int64_t)a, (int64_t)b, &x); else o = __builtin_mul_overflow((int64_t)a, (int64_t)b, &x); r = (u)x; } else { if (op == 0) o = __builtin_add_overflow(a, b, &r); else if (op == 1) o = __builtin_sub_overflow(a, b, &r); else o = __builtin_mul_overflow(a, b, &r); } if (w >= 64) { if (o) vx_trap(1); return r; } return vx_fit(r, w, s); }");
+    cs_line(e, "/* op: 0 divide, 1 remainder, 2 floor divide. mode of the remainder: 2 truncating, else floor */");
+    cs_line(e, "static inline u vx_divide(int op, u a, u b, int w, int s, int mode) { if (b == 0) vx_trap(2); if (!s) return op == 1 ? a % b : a / b; if (b == ~0ULL) { if (op == 1) { if (mode == 2) { u n = 0 - a; if (w >= 64) { if (a == 0x8000000000000000ULL) vx_trap(1); } else vx_fit(n, w, s); } return 0; } u n = 0 - a; if (mode == 1) { if (w >= 64) { if (a == 0x8000000000000000ULL) vx_trap(1); return n; } return vx_fit(n, w, s); } return vx_norm(n, w, s); } int64_t x = (int64_t)a, y = (int64_t)b, q = x / y, r = x % y; if (op == 0) return (u)q; if (op == 2) { if (r != 0 && ((r ^ y) < 0)) q--; return (u)q; } if (mode != 2 && r != 0 && ((r ^ y) < 0)) r += y; return (u)r; }");
+    cs_line(e, "static inline u vx_shl(u a, u n, int w, int s) { return n >= (u)w ? 0 : vx_norm(a << n, w, s); }");
+    cs_line(e, "static inline u vx_shr(u a, u n, int w, int s) { if (s) return (u)((int64_t)a >> (n >= (u)w ? (u)(w - 1) : n)); return n >= (u)w ? 0 : a >> n; }");
+    cs_line(e, "static inline u vx_rot(u a, u n, int w, int s, int right) { u m = w >= 64 ? ~0ULL : (1ULL << w) - 1; u k = n & (u)(w - 1); u v = a & m; if (k != 0) v = right ? (v >> k) | (v << (w - k)) : (v << k) | (v >> (w - k)); return vx_norm(v, w, s); }");
+    cs_line(e, "static inline double vx_d(u v) { double d; __builtin_memcpy(&d, &v, 8); return d; }");
+    cs_line(e, "static inline float vx_f(u v) { uint32_t w = (uint32_t)v; float f; __builtin_memcpy(&f, &w, 4); return f; }");
+    cs_line(e, "static inline u vx_pd(double d) { u v; __builtin_memcpy(&v, &d, 8); return v; }");
+    cs_line(e, "static inline u vx_pf(float f) { uint32_t w; __builtin_memcpy(&w, &f, 4); return w; }");
+    cs_line(e, "/* the conversion of the processor: truncation, and the lowest value for everything outside the range */");
+    cs_line(e, "static inline int64_t vx_cvt(double x) { if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) return INT64_MIN; return (int64_t)x; }");
+    cs_line(e, "static inline u vx_sat(double x, int w, int s) { if (x != x) return 0; if (!s) { if (x <= 0) return 0; if (w < 64) { u r = (u)vx_cvt(x), m = (1ULL << w) - 1; return r > m ? m : r; } if (x >= 18446744073709551616.0) return ~0ULL; if (x < 9223372036854775808.0) return (u)vx_cvt(x); return (u)vx_cvt(x - 9223372036854775808.0) ^ 0x8000000000000000ULL; } int64_t r = vx_cvt(x); if (r == INT64_MIN && !(x <= 0)) r = INT64_MAX; if (w < 64) { int64_t hi = (int64_t)((1ULL << (w - 1)) - 1), lo = -hi - 1; if (r > hi) r = hi; if (r < lo) r = lo; } return (u)r; }");
+    cs_line(e, "static inline u vx_toint(double x, int w, int s) { if (!s && w >= 64) { if (x != x || x <= -1.0 || x >= 18446744073709551616.0) vx_trap(1); return vx_sat(x, w, s); } int64_t r = vx_cvt(x); if (w >= 64) { if (r == INT64_MIN) vx_trap(1); return (u)r; } return vx_fit((u)r, w, s); }");
+    # every access of the module happens: the optimiser must not remove or reason about one, also one through an address that faults
+    cs_line(e, "typedef uint8_t vx_a1 __attribute__((may_alias));");
+    cs_line(e, "typedef uint16_t vx_a2 __attribute__((may_alias, aligned(1)));");
+    cs_line(e, "typedef uint32_t vx_a4 __attribute__((may_alias, aligned(1)));");
+    cs_line(e, "typedef uint64_t vx_a8 __attribute__((may_alias, aligned(1)));");
+    cs_line(e, "static inline u vx_load1(u a) { return *(volatile vx_a1 *)a; }");
+    cs_line(e, "static inline u vx_load2(u a) { return *(volatile vx_a2 *)a; }");
+    cs_line(e, "static inline u vx_load4(u a) { return *(volatile vx_a4 *)a; }");
+    cs_line(e, "static inline u vx_load8(u a) { return *(volatile vx_a8 *)a; }");
+    cs_line(e, "static inline void vx_store1(u a, u v) { *(volatile vx_a1 *)a = (uint8_t)v; }");
+    cs_line(e, "static inline void vx_store2(u a, u v) { *(volatile vx_a2 *)a = (uint16_t)v; }");
+    cs_line(e, "static inline void vx_store4(u a, u v) { *(volatile vx_a4 *)a = (uint32_t)v; }");
+    cs_line(e, "static inline void vx_store8(u a, u v) { *(volatile vx_a8 *)a = v; }");
+    cs_line(e, "static inline float vx_rootf(float x) { float r; __asm__(\"sqrtss %1, %0\" : \"=x\"(r) : \"x\"(x)); return r; }");
+    cs_line(e, "static inline double vx_root(double x) { double r; __asm__(\"sqrtsd %1, %0\" : \"=x\"(r) : \"x\"(x)); return r; }");
+    cs_line(e, "static inline void vx_copy(u d, u s, u n) { volatile unsigned char *x = (void *)d; const volatile unsigned char *y = (void *)s; for (u i = 0; i < n; i++) x[i] = y[i]; }");
+    cs_line(e, "static inline void vx_zero(u d, u n) { volatile unsigned char *x = (void *)d; for (u i = 0; i < n; i++) x[i] = 0; }");
+}

@@ -70,8 +70,9 @@ $pub $fn: translate_foreign_to_vbf(req: ForeignLoweringRequest) -> ForeignLoweri
     $ret ForeignLoweringResult { ok: false, cause: ERR_TRL_LOWERING_PROGRAM_REQUIRED, program_language: lowering_program_language(req.lang) };
 }
 
-# bytecode to source is not started for any language
+# bytecode to source: refused here in every case, with the cause; C has an emitter in the lowering program
 $pub $fn: translate_vbf_to_foreign(lang: uint8) -> ForeignLoweringResult {
+    $if (lang == (ForeignLanguageId::LangC as uint8)) { $ret ForeignLoweringResult { ok: false, cause: ERR_TRL_LOWERING_PROGRAM_REQUIRED, program_language: "c" }; }
     $ret ForeignLoweringResult { ok: false, cause: ERR_TRL_LANGUAGE_NOT_LOWERED, program_language: "" };
 }
 
@@ -79,7 +80,7 @@ $pub $fn: translational_smoke_test() -> bool {
     $var: ForeignLoweringResult known <- translate_foreign_to_vbf(ForeignLoweringRequest { lang: 33, source_text: "x" });
     $var: ForeignLoweringResult unknown <- translate_foreign_to_vbf(ForeignLoweringRequest { lang: 6, source_text: "package main" });
     $var: ForeignLoweringResult back <- translate_vbf_to_foreign(1);
-    $if (known.ok || unknown.ok || back.ok) { $ret false; }
+    $if (known.ok || unknown.ok || back.ok || back.cause != ERR_TRL_LOWERING_PROGRAM_REQUIRED) { $ret false; }
     $if (known.cause != ERR_TRL_LOWERING_PROGRAM_REQUIRED || unknown.cause != ERR_TRL_LANGUAGE_NOT_LOWERED) { $ret false; }
     $ret (foreign_unit_word(33, 52, false) >&s 56) == 0x04;
 }

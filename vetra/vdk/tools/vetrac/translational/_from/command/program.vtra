@@ -7,6 +7,7 @@
 $fn: trl_usage() -> void {
     out_str(2, "usage: vtra_lower <language> <input> -o <output.vbf> [--words <file>] [--recipient <64 hex digits>] [--tree <tree.json>]\n");
     out_str(2, "lowered: llvm (textual module), c and cpp (source with --tree), java (one class file), rust (MIR dump)\n");
+    out_str(2, "reverse: vtra_lower emit-c <module.vbf> -o <unit.c>\n");
 }
 $fn: trl_language(ptr s) -> int64 {
     $var: int64 n <- str_len(s);
@@ -16,8 +17,21 @@ $fn: trl_language(ptr s) -> int64 {
     $if (name_is(s, n, "python")) { $ret TG_PYTHON; } $if (name_is(s, n, "ruby")) { $ret TG_RUBY; } $if (name_is(s, n, "rust")) { $ret TG_RUST; }
     $ret 0;
 }
+# `emit-c <module.vbf> -o <unit.c>`: the reverse direction
+$fn: trl_emit_c(int64 argc, ptr argv) -> int64 {
+    $if (argc != 5 || !name_is(load_i64(argv + 24) as ptr, str_len(load_i64(argv + 24) as ptr), "-o")) { trl_usage(); $ret 2; }
+    $var: ptr tl <- $sys_mmap(TL_SIZE) as ptr;
+    trl_compiler_new(tl);
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    trl_read_binary(tl, load_i64(argv + 16) as ptr, CS_MAX_INPUT);
+    $var: ptr n <- arena_alloc(cx, 8);
+    $var: ptr text <- cs_emit(tl, n);
+    trl_write(tl, load_i64(argv + 32) as ptr, text, rd(n, 0));
+    $ret 0;
+}
 $fn: trl_run(int64 argc, ptr argv) -> int64 {
     $if (argc < 3) { trl_usage(); $ret 2; }
+    $if (name_is(load_i64(argv + 8) as ptr, str_len(load_i64(argv + 8) as ptr), "emit-c")) { $ret trl_emit_c(argc, argv); }
     $var: ptr tl <- $sys_mmap(TL_SIZE) as ptr;
     trl_compiler_new(tl);
     $var: ptr cx <- rd(tl, TL_CX) as ptr;

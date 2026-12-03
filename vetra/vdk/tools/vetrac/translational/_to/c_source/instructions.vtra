@@ -1,0 +1,240 @@
+# ============================================================================
+# one operation of the intermediate form as a C statement. Temporaries are t[n], slots lie in s so that slot k is s[room - 1 - k] and a region
+# of slots is ascending memory. An operation without a rule here is refused by name.
+# ============================================================================
+$fn: cs_t(ptr e, int64 n) -> void { cs_sn(e, "t[", n, "]"); }
+$fn: cs_def(ptr e, int64 dst) -> void { cs_s(e, "  "); cs_t(e, dst); cs_s(e, " = "); }
+# `, width, signed`
+$fn: cs_shape(ptr e, int64 ty) -> void {
+    $var: int64 s <- 0;
+    $if (ty_is_signed(ty)) { s <- 1; }
+    cs_sn(e, ", ", ty_bits(ty), "");
+    cs_sn(e, ", ", s, "");
+}
+# the value normalised to the type: the opening, then the expression, then cs_close
+$fn: cs_open(ptr e, int64 ty) -> void { $if (ty != T_PTR && ty_bits(ty) < 64) { cs_s(e, "vx_norm("); } }
+$fn: cs_close(ptr e, int64 ty) -> void { $if (ty != T_PTR && ty_bits(ty) < 64) { cs_shape(e, ty); cs_s(e, ")"); } cs_line(e, ";"); }
+$fn: cs_infix(int64 op) -> ptr {
+    $if (op == VO_ADD) { $ret " + "; } $if (op == VO_SUB) { $ret " - "; } $if (op == VO_MUL) { $ret " * "; } $if (op == VO_DIV) { $ret " / "; }
+    $if (op == VO_AND) { $ret " & "; } $if (op == VO_OR) { $ret " | "; } $if (op == VO_XOR) { $ret " ^ "; }
+    $if (op == VO_EQ) { $ret " == "; } $if (op == VO_NE) { $ret " != "; } $if (op == VO_LT) { $ret " < "; } $if (op == VO_LE) { $ret " <= "; }
+    $if (op == VO_GT) { $ret " > "; } $if (op == VO_GE) { $ret " >= "; }
+    $ret " ? ";
+}
+$fn: cs_floating(ptr e, int64 ty, int64 t) -> void { $if (ty == T_F32) { cs_s(e, "vx_f("); } $else { cs_s(e, "vx_d("); } cs_t(e, t); cs_s(e, ")"); }
+# the fourteen ordered and unordered predicates, by their number in the core; 0 stands for the one of the operator
+$fn: cs_float_compare(ptr e, int64 op, int64 ty, int64 pr, int64 a, int64 b) -> void {
+    $if (pr == 0) {
+        pr <- 1;
+        $if (op == VO_NE) { pr <- 14; } $else $if (op == VO_LT) { pr <- 4; } $else $if (op == VO_LE) { pr <- 5; } $else $if (op == VO_GT) { pr <- 2; } $else $if (op == VO_GE) { pr <- 3; }
+    }
+    $if (pr < 1 || pr > 14) { cs_invalid(e, "a floating comparison with an unknown predicate"); }
+    # 1 to 5 are ordered equal, greater, greater or equal, less, less or equal; 6 ordered unequal; 7 ordered; 8 unordered; 9 to 14 the unordered forms
+    cs_s(e, "(u)(");
+    $if (pr == 7 || pr == 8) {
+        $if (pr == 7) { cs_s(e, "!"); }
+        cs_s(e, "__builtin_isunordered(");
+        cs_floating(e, ty, a); cs_s(e, ", "); cs_floating(e, ty, b); cs_line(e, "));");
+        $ret;
+    }
+    $var: bool unordered <- pr >= 9;
+    $var: int64 k <- pr;
+    $if (unordered) { k <- pr - 8; }
+    $var: ptr sign <- " == ";
+    $if (k == 2) { sign <- " > "; } $if (k == 3) { sign <- " >= "; } $if (k == 4) { sign <- " < "; } $if (k == 5) { sign <- " <= "; }
+    $if (pr == 6 || pr == 14) { sign <- " != "; }
+    $if (unordered) { cs_s(e, "__builtin_isunordered("); cs_floating(e, ty, a); cs_s(e, ", "); cs_floating(e, ty, b); cs_s(e, ") || "); }
+    $else $if (pr == 6) { cs_s(e, "!__builtin_isunordered("); cs_floating(e, ty, a); cs_s(e, ", "); cs_floating(e, ty, b); cs_s(e, ") && "); }
+    cs_floating(e, ty, a); cs_s(e, sign); cs_floating(e, ty, b); cs_line(e, ");");
+}
+$fn: cs_conversion(ptr e, int64 ty, int64 dst, int64 a, int64 imm) -> void {
+    $var: int64 sty <- ty_mach(cs_cx(e), imm & (CAST_SAT - 1));
+    cs_def(e, dst);
+    $if (ty_is_float(ty) && ty_is_float(sty)) {
+        $if (ty == T_F32) { cs_s(e, "vx_pf((float)"); } $else { cs_s(e, "vx_pd((double)"); }
+        cs_floating(e, sty, a); cs_line(e, ");");
+    } $else $if (ty_is_float(ty)) {
+        $if (ty == T_F32) { cs_s(e, "vx_pf((float)"); } $else { cs_s(e, "vx_pd((double)"); }
+        $if (sty != T_U64) { cs_s(e, "(int64_t)"); }
+        cs_t(e, a); cs_line(e, ");");
+    } $else $if (ty_is_float(sty)) {
+        $if (imm >= CAST_SAT) { cs_s(e, "vx_sat("); } $else { cs_s(e, "vx_toint("); }
+        cs_floating(e, sty, a); cs_shape(e, ty); cs_line(e, ");");
+    } $else { cs_open(e, ty); cs_t(e, a); cs_close(e, ty); }
+}
+$fn: cs_arguments(ptr e, int64 count) -> void {
+    $if (count < 0 || count > MAX_PARAMS) { cs_invalid(e, "a call with too many arguments"); }
+    $var: int64 k <- 0;
+    $while (k < count) {
+        $if (k > 0) { cs_s(e, ", "); }
+        cs_t(e, rd(rd(e, CS_ARGS) as ptr, k * 8));
+        k <- k + 1;
+    }
+}
+# calls that would act on the C runtime underneath, or that continue on another stack, are refused
+$fn: cs_system_call(ptr e, int64 dst, int64 count, int64 number) -> void {
+    $var: ptr args <- rd(e, CS_ARGS) as ptr;
+    $if (number == 56 || number == 57 || number == 58 || number == 435 || number == 15 || number == 158 || number == 12) { cs_refuse(e, "a system call that creates a process or thread, or changes state that the C runtime owns"); }
+    $if (number == SYS_EXC_SWAP || number < 0 || number > 1023) { cs_refuse(e, "a runtime service without a C form (exception state)"); }
+    $if (count < 0 || count > 6) { cs_invalid(e, "a system call with too many arguments"); }
+    cs_def(e, dst);
+    $if (number == 9 && count == 1) { cs_s(e, "vx_sys(9, 0, "); cs_t(e, rd(args, 0)); cs_line(e, ", 3, 0x22, ~0ULL, 0);"); $ret; }
+    $if (number == 109 && count == 3) {
+        cs_s(e, "vx_sys(9, "); cs_t(e, rd(args, 0)); cs_s(e, ", "); cs_t(e, rd(args, 8)); cs_s(e, ", "); cs_t(e, rd(args, 16)); cs_line(e, ", 0x32, ~0ULL, 0);");
+        $ret;
+    }
+    cs_sn(e, "vx_sys(", number, "");
+    $var: int64 k <- 0;
+    $while (k < 6) { cs_s(e, ", "); $if (k < count) { cs_t(e, rd(args, k * 8)); } $else { cs_s(e, "0"); } k <- k + 1; }
+    cs_line(e, ");");
+}
+$fn: cs_label(ptr e, int64 n) -> void { cs_sn(e, "L", n, ""); }
+$fn: cs_instruction(ptr e, ptr r, int64 slots, int64 room) -> void {
+    $var: ptr cx <- cs_cx(e);
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 dst <- rd(r, 16);
+    $var: int64 a <- rd(r, 24);
+    $var: int64 b <- rd(r, 32);
+    $var: int64 imm <- rd(r, 40);
+    $if (op == VO_CONST) { cs_def(e, dst); cs_hex(e, imm); cs_line(e, ";"); $ret; }
+    $if (op == VO_COPY) { cs_def(e, dst); cs_t(e, a); cs_line(e, ";"); $ret; }
+    $if (op == VO_LDLOC || op == VO_STLOC) {
+        $if (imm < 0 || imm >= slots) { cs_invalid(e, "a slot out of range"); }
+        $if (op == VO_LDLOC) { cs_def(e, dst); cs_sn(e, "s[", room - 1 - imm, "];"); cs_line(e, ""); }
+        $else { cs_sn(e, "  s[", room - 1 - imm, "] = "); cs_t(e, a); cs_line(e, ";"); }
+        $ret;
+    }
+    $if (op >= VO_EQ && op <= VO_GE) {
+        cs_def(e, dst);
+        $if (ty_is_float(ty)) { cs_float_compare(e, op, ty, imm, a, b); $ret; }
+        cs_s(e, "(u)(");
+        $if (ty_is_signed(ty)) { cs_s(e, "(int64_t)"); cs_t(e, a); cs_s(e, cs_infix(op)); cs_s(e, "(int64_t)"); cs_t(e, b); }
+        $else { cs_t(e, a); cs_s(e, cs_infix(op)); cs_t(e, b); }
+        cs_line(e, ");");
+        $ret;
+    }
+    $if (ty_is_float(ty) && ((op >= VO_ADD && op <= VO_DIV) || op == VO_NEG)) {
+        cs_def(e, dst);
+        $if (op == VO_NEG) { cs_t(e, a); $if (ty == T_F32) { cs_line(e, " ^ 0x80000000ULL;"); } $else { cs_line(e, " ^ 0x8000000000000000ULL;"); } $ret; }
+        $if (op == VO_REM) { cs_invalid(e, "a floating remainder"); }
+        $if (ty == T_F32) { cs_s(e, "vx_pf("); } $else { cs_s(e, "vx_pd("); }
+        cs_floating(e, ty, a); cs_s(e, cs_infix(op)); cs_floating(e, ty, b); cs_line(e, ");");
+        $ret;
+    }
+    $if (op == VO_CAST) { cs_conversion(e, ty, dst, a, imm); $ret; }
+    $if (op == VO_ADD || op == VO_SUB || op == VO_MUL) {
+        cs_def(e, dst);
+        $if (imm == 1) {
+            cs_sn(e, "vx_checked(", op - VO_ADD, ", "); cs_t(e, a); cs_s(e, ", "); cs_t(e, b); cs_shape(e, ty); cs_line(e, ");");
+            $ret;
+        }
+        cs_open(e, ty); cs_t(e, a); cs_s(e, cs_infix(op)); cs_t(e, b); cs_close(e, ty);
+        $ret;
+    }
+    $if (op == VO_AND || op == VO_OR || op == VO_XOR) { cs_def(e, dst); cs_t(e, a); cs_s(e, cs_infix(op)); cs_t(e, b); cs_line(e, ";"); $ret; }
+    $if (op == VO_DIV || op == VO_REM || op == VO_FDIV) {
+        $var: int64 kind <- 0;
+        $if (op == VO_REM) { kind <- 1; }
+        $if (op == VO_FDIV) { kind <- 2; }
+        cs_def(e, dst); cs_sn(e, "vx_divide(", kind, ", "); cs_t(e, a); cs_s(e, ", "); cs_t(e, b); cs_shape(e, ty);
+        $var: int64 mode <- 0;
+        $if (imm == 1) { mode <- 1; }
+        $if (imm == REM_TRUNC) { mode <- 2; }
+        cs_sn(e, ", ", mode, ");"); cs_line(e, "");
+        $ret;
+    }
+    $if (op == VO_SHL || op == VO_SHR) {
+        cs_def(e, dst); $if (op == VO_SHL) { cs_s(e, "vx_shl("); } $else { cs_s(e, "vx_shr("); }
+        cs_t(e, a); cs_s(e, ", "); cs_t(e, b); cs_shape(e, ty); cs_line(e, ");");
+        $ret;
+    }
+    $if (op == VO_ROL || op == VO_ROR) {
+        cs_def(e, dst); cs_s(e, "vx_rot("); cs_t(e, a); cs_s(e, ", "); cs_t(e, b); cs_shape(e, ty);
+        $if (op == VO_ROR) { cs_line(e, ", 1);"); } $else { cs_line(e, ", 0);"); }
+        $ret;
+    }
+    $if (op == VO_NEG || op == VO_NOT) {
+        cs_def(e, dst); cs_open(e, ty);
+        $if (op == VO_NEG) { cs_s(e, "0 - "); } $else { cs_s(e, "~"); }
+        cs_t(e, a); cs_close(e, ty);
+        $ret;
+    }
+    $if (op == VO_LNOT) { cs_def(e, dst); cs_t(e, a); cs_line(e, " ^ 1;"); $ret; }
+    $if (op == VO_BITCAST) { cs_def(e, dst); cs_open(e, ty); cs_t(e, a); cs_close(e, ty); $ret; }
+    $if (op == VO_LOAD) {
+        $var: int64 w <- ty_bits(ty) / 8;
+        cs_def(e, dst);
+        $var: bool extend <- ty_is_signed(ty) && w < 8;
+        $if (extend) { cs_s(e, "vx_norm("); }
+        cs_sn(e, "vx_load", w, "("); cs_t(e, a); cs_s(e, ")");
+        $if (extend) { cs_shape(e, ty); cs_s(e, ")"); }
+        cs_line(e, ";");
+        $ret;
+    }
+    $if (op == VO_STORE) { cs_sn(e, "  vx_store", ty_bits(ty) / 8, "("); cs_t(e, a); cs_s(e, ", "); cs_t(e, b); cs_line(e, ");"); $ret; }
+    $if (op == VO_ARG) {
+        $if (imm < 0 || imm >= MAX_PARAMS) { cs_invalid(e, "an argument position out of range"); }
+        wr(rd(e, CS_ARGS) as ptr, imm * 8, a);
+        $ret;
+    }
+    $if (op == VO_CALL) {
+        $if (imm < 0 || imm >= rd(cx, Y_FN_COUNT)) { cs_invalid(e, "a call of an unknown function"); }
+        $var: ptr fr <- fn_rec(cx, imm);
+        $if (rd(fr, 24) + rd(fr, 112) != b) { cs_invalid(e, "a call with another number of arguments than its function"); }
+        cs_def(e, dst); cs_sn(e, "f", imm, "("); cs_arguments(e, b); cs_line(e, ");");
+        $ret;
+    }
+    $if (op == VO_CALLI) {
+        cs_def(e, dst); cs_s(e, "((u (*)(");
+        $var: int64 k <- 0;
+        $if (b == 0) { cs_s(e, "void"); }
+        $while (k < b) { $if (k > 0) { cs_s(e, ", "); } cs_s(e, "u"); k <- k + 1; }
+        cs_s(e, "))"); cs_t(e, a); cs_s(e, ")("); cs_arguments(e, b); cs_line(e, ");");
+        $ret;
+    }
+    $if (op == VO_FNADDR) {
+        $if (imm < 0 || imm >= rd(cx, Y_FN_COUNT)) { cs_invalid(e, "the address of an unknown function"); }
+        cs_def(e, dst); cs_sn(e, "(u)&f", imm, ";"); cs_line(e, "");
+        $ret;
+    }
+    $if (op == VO_STRADDR) {
+        $if (imm < 0 || imm > rd(cx, Y_STR_LEN)) { cs_invalid(e, "a pool address out of range"); }
+        cs_def(e, dst); cs_sn(e, "(u)(vx_pool + ", imm, ");"); cs_line(e, "");
+        $ret;
+    }
+    $if (op == VO_GADDR) {
+        $if (imm < 0 || imm > rd(cx, Y_GSIZE)) { cs_invalid(e, "a data address out of range"); }
+        cs_def(e, dst); cs_sn(e, "(u)(vx_data + ", imm, ");"); cs_line(e, "");
+        $ret;
+    }
+    $if (op == VO_SYSCALL) { cs_system_call(e, dst, b, imm); $ret; }
+    $if (op == VO_RET) { cs_s(e, "  return "); $if (a != 0) { cs_t(e, a); } $else { cs_s(e, "0"); } cs_line(e, ";"); $ret; }
+    $if (op == VO_LABEL) { cs_label(e, imm); cs_line(e, ":;"); $ret; }
+    $if (op == VO_JMP) { cs_s(e, "  goto "); cs_label(e, imm); cs_line(e, ";"); $ret; }
+    $if (op == VO_BRZ || op == VO_BRNZ) {
+        cs_s(e, "  if (");
+        $if (op == VO_BRZ) { cs_s(e, "!"); }
+        cs_t(e, a); cs_s(e, ") goto "); cs_label(e, imm); cs_line(e, ";");
+        $ret;
+    }
+    $if (op == VO_TRAP) { cs_sn(e, "  vx_trap(", imm, ");"); cs_line(e, ""); $ret; }
+    $if (op == VO_LEASLOT) {
+        $if (imm < 0 || b < 1 || imm + b > slots) { cs_invalid(e, "a region of slots out of range"); }
+        cs_def(e, dst); cs_sn(e, "(u)&s[", room - imm - b, "];"); cs_line(e, "");
+        $ret;
+    }
+    $if (op == VO_MEMCPY) { cs_s(e, "  vx_copy("); cs_t(e, a); cs_s(e, ", "); cs_t(e, b); cs_sn(e, ", ", imm, ");"); cs_line(e, ""); $ret; }
+    $if (op == VO_MEMZERO) { cs_s(e, "  vx_zero("); cs_t(e, a); cs_sn(e, ", ", imm, ");"); cs_line(e, ""); $ret; }
+    $if (op == VO_FSQRT) {
+        cs_def(e, dst);
+        $if (imm == 1) { cs_t(e, a); $if (ty == T_F32) { cs_line(e, " & 0x7FFFFFFFULL;"); } $else { cs_line(e, " & 0x7FFFFFFFFFFFFFFFULL;"); } $ret; }
+        $if (ty == T_F32) { cs_s(e, "vx_pf(vx_rootf("); } $else { cs_s(e, "vx_pd(vx_root("); }
+        cs_floating(e, ty, a); cs_line(e, "));");
+        $ret;
+    }
+    $if (op == VO_ATOMIC) { cs_refuse(e, "an atomic operation has no rule in the C emitter yet"); }
+    $if (op == VO_SIMD || op == VO_SIMDMASK) { cs_refuse(e, "a vector operation has no rule in the C emitter yet"); }
+    $if (op == VO_TRY || op == VO_TRYEND || op == VO_THROW || op == VO_CATCH || op == VO_LAND || op == VO_JUMPREC) { cs_refuse(e, "exception handling has no rule in the C emitter yet"); }
+    cs_refuse(e, "an operation of the intermediate form has no rule in the C emitter");
+}

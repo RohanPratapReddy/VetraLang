@@ -13,7 +13,7 @@ Lowering of the languages designed under [`docs/platform/vdk/translational`](../
 | `_from/rust_mir` | Rust front end over the textual MIR dump, subset below |
 | `_from/command` | the program `vtra_lower <language> <input> -o <out.vbf> [--words <file>] [--recipient <hex>] [--tree <tree.json>]` (`--tree` for C and C++) |
 | `core.vtra`, `vpi.vtra` | fail closed router library: it never reports success; the earlier imitation (success for any non empty input, one word, its own language numbering) is removed |
-| `_to` (VBF to source) | not started |
+| `_to/c_source` | reverse direction: a verified container to one C translation unit (`vtra_lower emit-c <module.vbf> -o <unit.c>`), subset below |
 
 Build: `translational/_from/build_lowering.sh <output> [compiler]`. The program is the compiler sources, with the compiler's entry function renamed in a scratch copy, followed by the `_from` modules. Nothing under `compl` was edited. The front end writes no container byte itself: it builds the compiler's intermediate form and calls `vir_verify`, `vbf_add_function`, `vbf_finish` and `core_verify` (safe and canonical). An output is written only after both verifier levels pass.
 
@@ -120,6 +120,18 @@ Limits: input 8 MiB (4 MiB with recovery), 2097152 tokens, 4096 functions, 16384
 
 Known differences from the LLVM set: no distinction between unknown and unsupported intrinsics; no source map from LLVM debug locations; the foreign sections are not written; a refused construct stops at the first one.
 
+## VBF to C (reverse direction)
+
+The container is verified by the compiler's core verifier, every function is brought back to the intermediate form by the compiler's own step (`lw_function`), and each operation is written as C that has the meaning the x86-64 back end gives it: values are 64-bit patterns, traps end with the same status, division, shifts, floating comparisons and conversions go through stated support functions. The unit is for x86-64 Linux (system calls are written inline) and is built with `-ffp-contract=off`.
+
+| Construct | State |
+| :--- | :--- |
+| Integer, floating, memory, branch, call (direct and through pointers) and system call operations; pool, data image and their relocations; the program entry | emitted |
+| Containers without the portable core sections | refused |
+| Atomics, vector operations, exception handling (which `defer`, drops and routines of the compiler use) | refused by name |
+| Foreign functions and assembly bodies; system calls that create a process or thread or change state of the C runtime | refused by name |
+| Other target languages; structured control flow, names, DCVBF aided forms and the emission tables of engine Part 25 | not started: the output is `goto` code over numbered temporaries |
+
 ## Output forms
 
 * **VBF**: portable core sections (a module without a core form is refused).
@@ -137,6 +149,7 @@ Compiler used: a private copy of the stable build, which compiled the compiler s
 | `run_lowering_tests.sh` | 49 passed, 6 refused by name | LLVM IR at `-O0`, `-Os`, `-O3` from the C samples plus one hand written module, refused modules, refused languages. The six: odd integer widths (`jumps` at `-Os`, `-O3`), `memcpy` of variable length (`memory_builtins`, three levels), `byval` (`structure_values` at `-O0`) |
 | `run_java_tests.sh` | 17 passed | three classes against the installed `java`, recovery refused, ten refused sources, 300 damaged class files without a crash |
 | `run_rust_tests.sh` | 17 passed | four programs against the native build (two of them abort on a failed check), recovery byte for byte, eight refused sources, 300 damaged dumps without a crash |
+| `run_emit_tests.sh` | 390 passed, 17 refused by name | the emitted C of every accepted C, C++, Java and Rust sample and of the compiler's language programs (`tests/vetrac/compl/lang`), built with clang at `-O0` and, below 400 kB of C, at `-O2`, against the back end on the same module (status and standard output); 200 damaged modules without a crash. Refused: exception handling (12), atomics (2), containers without core sections (2), foreign code (1) |
 
 The router library was compiled with the same compiler and its smoke test returned true.
 
@@ -149,14 +162,14 @@ Damaged inputs that were still accepted were not judged for meaning.
 | Matter | State |
 | :--- | :--- |
 | Data relocations, saturating conversions, truncating remainder, library options | landed and used |
-| Fault: when the data image holds relocations and no instruction names a pool string, the writer still adds a pool blob and the canonical verifier rejects the module ("a data blob is not referenced") | open; the front ends work around it with a private function that names the pool (`trl_pool_anchor`) |
+| Pool blob written although nothing names it | fixed in the compiler; the work-around of the front ends is removed |
 | Foreign records, external imports, writer of the word form | pending |
 | Recovery records for binary inputs (class files) | not offered |
 
 ## Resume list
 
 1. Go (Vetra reader and checker), JavaScript and TypeScript (Vetra reader and runtime model), Python (provider and runtime model), Ruby (reader; no toolchain here): all refused by the program today.
-2. `_to` (VBF to source): not started. The compiler's container reader and its lowering from the core form back to the intermediate form (`core_verify`, `lw_function`) are the starting point.
+2. VBF to source: C only. Open: atomics, exception handling, vectors, foreign functions in the C emitter; other targets; structured output; the emission tables of engine Part 25.
 3. Rust: structures and tuples across calls, arrays with bounds checks, references, enumerations and `match` on them; generics need either substitution or the exporter of the full profile.
 4. Java: arrays, objects and fields, virtual calls, exceptions, strings; a collector decision comes first.
 5. C and C++: methods, constructors and destructors, base classes, templates (the tree holds instantiations), variadic functions, `new` and `delete`; the rest of the C diagnostics band; source maps; external calls after the compiler writes foreign imports.

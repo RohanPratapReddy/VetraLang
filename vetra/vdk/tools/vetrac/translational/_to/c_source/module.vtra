@@ -1,0 +1,244 @@
+# ============================================================================
+# the container: it is verified, its tables are set up as the back end sets them up (the same steps as `core_backend` of the compiler, which
+# does them in front of its machine code), and every function is brought to the intermediate form and written out
+# ============================================================================
+$const: int64 CS_MAX_INPUT <- 8388608;
+
+# builds the function table, the pool, the data image and its relocations; returns the import map and sets the entry
+$fn: cs_tables(ptr e, ptr vx) -> ptr {
+    $var: ptr cx <- cs_cx(e);
+    $var: int64 nrows <- rd(vx, 16);
+    $var: int64 nimp <- rd(vx, 40);
+    $var: int64 nglob <- rd(vx, 240);
+    $if (nglob > 1) { cs_refuse(e, "a module with more than one global data image"); }
+    nrows <- nrows - nglob;
+    $var: ptr nat <- arena_alloc(cx, nrows * 8 + 8);
+    $var: int64 r <- 0;
+    $var: int64 nloc <- 0;
+    $while (r < nrows) {
+        $if (r >= nimp) { wr(nat, r * 8, nloc); nloc <- nloc + 1; } $else { wr(nat, r * 8, 0); }
+        r <- r + 1;
+    }
+    $if (nimp > 0) {
+        wr(cx, B_RPOS, rd(vx, 168)); wr(cx, B_REND, rd(vx, 168) + rd(vx, 176)); wr(cx, B_RERR, 0);
+        $var: int64 nmod <- br_uleb(cx, 5) as int64;
+        $var: int64 row <- 0;
+        $var: int64 m <- 0;
+        $while (m < nmod) {
+            br_byte(cx);
+            $var: int64 ns <- get_le(rd(cx, B_RPOS) as ptr, 4);
+            wr(cx, B_RPOS, rd(cx, B_RPOS) + 4);
+            $var: int64 nu <- br_uleb(cx, 5) as int64;
+            $var: int64 ord <- 0 - 1;
+            $var: int64 q <- 0;
+            $while (q < nu) {
+                $var: int64 dv <- br_uleb(cx, 5) as int64;
+                $if (ord < 0) { ord <- dv; } $else { ord <- ord + dv + 1; }
+                $if (row >= nimp) { cs_invalid(e, "more imported services than import rows"); }
+                wr(nat, row * 8, (ns - 1) * 1024 + ord);
+                row <- row + 1; q <- q + 1;
+            }
+            m <- m + 1;
+        }
+    }
+    mem_zero(rd(cx, Y_FN_TABLE) as ptr, MAX_FNS * FN_REC);
+    wr(cx, Y_FN_COUNT, nloc);
+    $var: int64 f <- 0;
+    r <- nimp;
+    $while (r < nrows) {
+        $var: ptr ft <- (rd(vx, 8) + rd(rd(vx, 32) as ptr, r * 8) * VC_REC) as ptr;
+        $var: ptr fr <- fn_rec(cx, f);
+        wr(fr, 16, T_VOID); wr(fr, 24, rd(ft, 24)); wr(fr, 112, 0); wr(fr, 32, 2);
+        $var: int64 rk <- cv_tkey(vx, rd(ft, 8));
+        $if (!cv_is(rk, CK_VOID)) { wr(fr, 16, lw_pm(rk)); }
+        $if (lw_isreg(rk)) { wr(fr, 112, 1); }
+        $var: int64 k <- 0;
+        $while (k < rd(ft, 24)) { fn_set_ptype(cx, fr, k, lw_pm(cv_tkey(vx, rd(rd(ft, 32) as ptr, k * 8)))); k <- k + 1; }
+        f <- f + 1; r <- r + 1;
+    }
+    wr(cx, Y_STR_BASE, 0); wr(cx, Y_STR_LEN, 0);
+    wr(cx, Y_GSIZE, 0); wr(cx, Y_GINIT, 0); wr(cx, Y_NRELOC, 0);
+    $var: int64 pblob <- 0 - 1;
+    $var: int64 kq <- 0;
+    $while (kq < rd(vx, 48)) {
+        $if (rd(rd(vx, 208) as ptr, kq * 8) == 2) {
+            $if (pblob >= 0 && pblob != rd(rd(vx, 56) as ptr, kq * 8)) { cs_refuse(e, "data addresses into more than one blob"); }
+            pblob <- rd(rd(vx, 56) as ptr, kq * 8);
+        }
+        kq <- kq + 1;
+    }
+    $var: int64 gblob <- 0 - 1;
+    $if (nglob == 1 && rd(vx, 232) == 1) { gblob <- rd(rd(vx, 56) as ptr, (rd(vx, 224) - 1) * 8); }
+    $if (gblob >= 0 && rd(rd(vx, 200) as ptr, gblob * 8) > 0) {
+        $var: ptr grel <- rd(rd(vx, 192) as ptr, gblob * 8) as ptr;
+        $var: int64 gq <- 0;
+        $while (gq < rd(rd(vx, 200) as ptr, gblob * 8)) {
+            $var: int64 gk <- rd(grel, gq * 32 + 8);
+            $var: int64 ga <- rd(grel, gq * 32 + 16);
+            $var: int64 gb <- rd(grel, gq * 32 + 24);
+            $var: int64 where <- RELOC_GLOBAL + rd(grel, gq * 32);
+            $if (gk != 0) { reloc_add(cx, where, RELOC_FN + (ga - nimp)); }
+            $else $if (ga == gblob) { reloc_add(cx, where, RELOC_DATA + gb); }
+            $else {
+                $if (pblob < 0) { pblob <- ga; }
+                $if (ga != pblob) { cs_refuse(e, "a global that holds addresses of a second pool"); }
+                reloc_add(cx, where, gb);
+            }
+            gq <- gq + 1;
+        }
+    }
+    $if (pblob >= 0) {
+        wr(cx, Y_STR_BASE, rd(rd(vx, 184) as ptr, pblob * 8)); wr(cx, Y_STR_LEN, rd(rd(vx, 80) as ptr, pblob * 8));
+        $var: ptr rel0 <- rd(rd(vx, 192) as ptr, pblob * 8) as ptr;
+        $var: int64 rq <- 0;
+        $while (rq < rd(rd(vx, 200) as ptr, pblob * 8)) {
+            $var: int64 rtk <- rd(rel0, rq * 32 + 8);
+            $var: int64 rta <- rd(rel0, rq * 32 + 16);
+            $var: int64 rtb <- rd(rel0, rq * 32 + 24);
+            $if (rtk == 0) {
+                $if (rta != pblob) { cs_refuse(e, "a relocation to a blob other than the pool"); }
+                reloc_add(cx, rd(rel0, rq * 32), rtb);
+            } $else { reloc_add(cx, rd(rel0, rq * 32), RELOC_FN + (rta - nimp)); }
+            rq <- rq + 1;
+        }
+    }
+    $if (nglob == 1) {
+        $var: ptr gty <- (rd(vx, 8) + rd(rd(vx, 32) as ptr, nrows * 8) * VC_REC) as ptr;
+        $if (rd(gty, 0) != 6) { cs_invalid(e, "the data image is not an array of bytes"); }
+        wr(cx, Y_GSIZE, rd(gty, 16));
+        $if (rd(vx, 232) == 1) {
+            $var: int64 gic <- rd(vx, 224) - 1;
+            wr(cx, Y_GINIT, rd(rd(vx, 80) as ptr, rd(rd(vx, 56) as ptr, gic * 8) * 8));
+            wr(cx, Y_GDATA, rd(rd(vx, 184) as ptr, rd(rd(vx, 56) as ptr, gic * 8) * 8));
+        }
+    }
+    $if (rd(cx, Y_GINIT) > rd(cx, Y_GSIZE)) { cs_invalid(e, "more initial bytes than the data image holds"); }
+    $if (ext_next(cx, 0) >= 0) { cs_refuse(e, "foreign functions or assembly bodies have no rule in the C emitter yet"); }
+    wr(cx, B_ENTRY, rd(vx, 144) - nimp);
+    $ret nat;
+}
+# a byte array with its initial bytes
+$fn: cs_array(ptr e, ptr name, int64 size, ptr data, int64 init) -> void {
+    $var: int64 room <- size;
+    $if (room == 0) { room <- 1; }
+    cs_s(e, "static _Alignas(16) unsigned char "); cs_s(e, name); cs_sn(e, "[", room, "]");
+    $var: int64 n <- init;
+    $while (n > 0 && load_u8(data + n - 1) as int64 == 0) { n <- n - 1; }
+    $if (n > 0) {
+        cs_line(e, " = {");
+        $var: int64 i <- 0;
+        $while (i < n) {
+            cs_n(e, load_u8(data + i) as int64); cs_s(e, ",");
+            i <- i + 1;
+            $if (i % 32 == 0) { cs_line(e, ""); }
+        }
+        cs_s(e, "}");
+    }
+    cs_line(e, ";");
+}
+$fn: cs_relocations(ptr e) -> void {
+    $var: ptr cx <- cs_cx(e);
+    cs_line(e, "static void vx_relocate(void) {");
+    $var: int64 i <- 0;
+    $while (i < rd(cx, Y_NRELOC)) {
+        $var: int64 at <- rd(rd(cx, Y_RELOC) as ptr, i * 16);
+        $var: int64 target <- rd(rd(cx, Y_RELOC) as ptr, i * 16 + 8);
+        $var: bool in_data <- at >= RELOC_GLOBAL;
+        $var: ptr place <- "  vx_store8((u)(vx_pool + ";
+        $var: int64 limit <- rd(cx, Y_STR_LEN);
+        $if (in_data) { at <- at - RELOC_GLOBAL; place <- "  vx_store8((u)(vx_data + "; limit <- rd(cx, Y_GSIZE); }
+        $if (at < 0 || at + 8 > limit) { cs_invalid(e, "a relocation out of range"); }
+        cs_s(e, place); cs_n(e, at); cs_s(e, "), ");
+        $if (in_data && target >= RELOC_DATA) {
+            $if (target - RELOC_DATA > rd(cx, Y_GSIZE)) { cs_invalid(e, "a relocation target out of range"); }
+            cs_sn(e, "(u)(vx_data + ", target - RELOC_DATA, "));");
+        } $else $if (target >= RELOC_FN) {
+            $if (target - RELOC_FN >= rd(cx, Y_FN_COUNT)) { cs_invalid(e, "a relocation to an unknown function"); }
+            cs_sn(e, "(u)&f", target - RELOC_FN, ");");
+        } $else {
+            $if (target < 0 || target > rd(cx, Y_STR_LEN)) { cs_invalid(e, "a relocation target out of range"); }
+            cs_sn(e, "(u)(vx_pool + ", target, "));");
+        }
+        cs_line(e, "");
+        i <- i + 1;
+    }
+    cs_line(e, "}");
+}
+$fn: cs_signature(ptr e, int64 f) -> void {
+    $var: ptr fr <- fn_rec(cs_cx(e), f);
+    $var: int64 np <- rd(fr, 24) + rd(fr, 112);
+    cs_sn(e, "static u f", f, "(");
+    $if (np == 0) { cs_s(e, "void"); }
+    $var: int64 k <- 0;
+    $while (k < np) { $if (k > 0) { cs_s(e, ", "); } cs_sn(e, "u a", k, ""); k <- k + 1; }
+    cs_s(e, ")");
+}
+$fn: cs_function(ptr e, int64 f) -> void {
+    $var: ptr cx <- cs_cx(e);
+    $var: ptr fr <- fn_rec(cx, f);
+    $var: int64 np <- rd(fr, 24) + rd(fr, 112);
+    $var: int64 slots <- rd(cx, V_NSLOT);
+    $if (np > slots) { cs_invalid(e, "a function with fewer slots than parameters"); }
+    cs_signature(e, f); cs_line(e, " {");
+    cs_sn(e, "  u t[", rd(cx, V_NTEMP) + 1, "] = {0};"); cs_line(e, "");
+    # an even count in an array aligned to 16 gives every region of slots the alignment it has in the frame of the back end
+    $var: int64 room <- (slots + 2) & (0 - 2);
+    cs_sn(e, "  _Alignas(16) u s[", room, "] = {0};"); cs_line(e, "");
+    cs_line(e, "  (void)t; (void)s;");
+    $var: int64 k <- 0;
+    $while (k < np) { cs_sn(e, "  s[", room - 1 - k, "] = "); cs_sn(e, "a", k, ";"); cs_line(e, ""); k <- k + 1; }
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 i <- 0;
+    $while (i < n) { cs_instruction(e, vir_rec(cx, i), slots, room); i <- i + 1; }
+    cs_line(e, "  return 0;");
+    cs_line(e, "}");
+}
+$fn: cs_main(ptr e) -> void {
+    $var: ptr cx <- cs_cx(e);
+    $var: int64 mi <- rd(cx, B_ENTRY) - 1;
+    $if (mi < 0) { cs_line(e, "/* a library module: no entry */"); $ret; }
+    $if (mi >= rd(cx, Y_FN_COUNT)) { cs_invalid(e, "an entry that is not a function"); }
+    $var: ptr mr <- fn_rec(cx, mi);
+    $if (rd(mr, 24) != 2 || fn_ptype(mr, 0) != T_I64 || fn_ptype(mr, 1) != T_PTR || rd(mr, 16) != T_I64) { cs_invalid(e, "an entry of another signature than main(int64, ptr) -> int64"); }
+    cs_line(e, "int main(int argc, char **argv) {");
+    cs_line(e, "  vx_relocate();");
+    cs_sn(e, "  vx_exit(f", mi, "((u)argc, (u)argv));"); cs_line(e, "");
+    cs_line(e, "}");
+}
+# emits the container in the input buffer as one C unit
+$fn: cs_emit(ptr tl, ptr out_len) -> ptr {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: ptr e <- arena_alloc(cx, CS_SIZE);
+    wr(e, CS_TL, tl as int64); wr(e, CS_CX, cx as int64);
+    wr(e, CS_OUT, perm_alloc(cx, CS_MAX_OUTPUT + 16) as int64);
+    wr(e, CS_ARGS, arena_alloc(cx, MAX_PARAMS * 8) as int64);
+    $if (!vbf_has_flow(cx, rd(tl, TL_SRC) as ptr, rd(tl, TL_LEN))) { cs_refuse(e, "only containers with the portable core sections are emitted"); }
+    $if (core_verify(cx, rd(tl, TL_SRC) as ptr, rd(tl, TL_LEN), 0) != 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "the container does not pass the verifier"); }
+    $var: ptr vx <- rd(cx, Y_VX) as ptr;
+    $var: ptr nat <- cs_tables(e, vx);
+    $var: int64 nimp <- rd(vx, 40);
+    $var: int64 nloc <- rd(cx, Y_FN_COUNT);
+    cs_prelude(e);
+    cs_array(e, "vx_pool", rd(cx, Y_STR_LEN), rd(cx, Y_STR_BASE) as ptr, rd(cx, Y_STR_LEN));
+    cs_array(e, "vx_data", rd(cx, Y_GSIZE), rd(cx, Y_GDATA) as ptr, rd(cx, Y_GINIT));
+    $var: int64 f <- 0;
+    $while (f < nloc) { cs_signature(e, f); cs_line(e, ";"); f <- f + 1; }
+    cs_relocations(e);
+    wr(cx, B_RPOS, rd(vx, 128)); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
+    f <- 0;
+    $while (f < nloc) {
+        $var: int64 bl <- br_uleb(cx, 5) as int64;
+        $var: ptr bp <- rd(cx, B_RPOS) as ptr;
+        $var: int64 after <- rd(cx, B_RPOS) + bl;
+        $var: int64 mark <- lw_function(cx, vx, nat, nimp + f, bp, bl);
+        $if (mark < 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "a function body of the container cannot be read"); }
+        cs_function(e, f);
+        vir_end(cx, mark);
+        wr(cx, B_RPOS, after); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
+        f <- f + 1;
+    }
+    cs_main(e);
+    $if (rd(cx, C_ERRORS) > 0) { trl_fail(tl, 0 - 1, TE_VERIFY, "the module could not be read"); }
+    wr(out_len, 0, rd(e, CS_LEN));
+    $ret rd(e, CS_OUT) as ptr;
+}

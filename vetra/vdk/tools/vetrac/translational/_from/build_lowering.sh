@@ -23,7 +23,7 @@ modules() {
     if [ -d "$1/$name" ]; then modules "$1/$name"; else printf '%s\n' "$1/$name.vtra"; fi
   done
 }
-modules "$HERE" | while read -r f; do
+{ modules "$HERE"; modules "$HERE/../_to"; } | while read -r f; do
   cat "$f" >> "$W/program.vtra"; printf '\n' >> "$W/program.vtra"
 done
 printf '$fn: prelude_path() -> ptr { $ret "%s/prelude.vtra"; }\n' "$SRC" >> "$W/program.vtra"
