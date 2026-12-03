@@ -1,0 +1,100 @@
+$lang: 6;
+# interactive_shell/history.vtra : the readline history (doc 5) over caller storage: a byte store plus an entry table.
+#   ShHEnt { off, len }, ShHistory { store, used, count, max_len (negative: unlimited), auto }
+#   sh_hist_init(&ShHistory, &[uint8] store), sh_hist_add(&ShHistory, &[ShHEnt], &[uint8] line) -> status (SH_E_HISTORY_IO when full), sh_hist_get(&ShHistory, &[ShHEnt], index one based) -> &[uint8] (empty when out of range)
+#   sh_hist_remove(&ShHistory, &[ShHEnt], pos zero based) -> status SH_E_BAD_INDEX, sh_hist_replace(&ShHistory, &[ShHEnt], pos, line) -> status, sh_hist_clear(&ShHistory)
+#   sh_hist_set_length(&ShHistory, &[ShHEnt], n) trims the oldest entries, sh_hist_length(&ShHistory) -> int64, sh_hist_current_length(&ShHistory) -> uint64
+#   sh_hist_write(&ShHistory, &[ShHEnt], &DebugTx) writes one entry per line, sh_hist_read(&ShHistory, &[ShHEnt], &[uint8] text) -> status loads those lines (existing entries kept)
+$import: ./errors;
+$import: ../debug/textout;
+
+$struct:ShHEnt {
+    uint64 off;
+    uint64 len;
+}
+
+$struct:ShHistory {
+    &[uint8] store;
+    uint64 used;
+    uint64 count;
+    int64 max_len;
+    bool auto;
+}
+
+$fn:"sh_hist_init"(&ShHistory h, &[uint8] store) { h.store <- store; h.used <- 0; h.count <- 0; h.max_len <- 0 - 1; h.auto <- true; $ret; }
+
+$fn:"sh_hist_clear"(&ShHistory h) { h.used <- 0; h.count <- 0; $ret; }
+
+$fn:"sh_hist_current_length"(&ShHistory h) -> uint64 { $ret h.count; }
+$fn:"sh_hist_length"(&ShHistory h) -> int64 { $ret h.max_len; }
+
+$fn:"sh_hist_get"(&ShHistory h, &[ShHEnt] e, uint64 index) -> &[uint8] {
+    $if (index == 0 || index > h.count) { $ret h.store[0:0]; }
+    $ret h.store[e[index - 1].off:e[index - 1].off + e[index - 1].len];
+}
+
+$fn:"sh_hist_remove"(&ShHistory h, &[ShHEnt] e, uint64 pos) -> int64 {
+    $var: uint64 i <- pos;
+    $var: uint64 off <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 k <- 0;
+    $if (pos >= h.count) { $ret SH_E_BAD_INDEX; }
+    off <- e[pos].off;
+    len <- e[pos].len;
+    k <- off;
+    $while (k + len < h.used) { h.store[k] <- h.store[k + len]; k += 1; }
+    h.used -= len;
+    $while (i + 1 < h.count) { e[i].off <- e[i + 1].off - len; e[i].len <- e[i + 1].len; i += 1; }
+    h.count -= 1;
+    $ret 0;
+}
+
+$fn:"sh_hist_trim"(&ShHistory h, &[ShHEnt] e) {
+    $if (h.max_len < 0) { $ret; }
+    $while (h.count > h.max_len as uint64) { sh_hist_remove(h, e, 0); }
+    $ret;
+}
+
+$fn:"sh_hist_add"(&ShHistory h, &[ShHEnt] e, &[uint8] line) -> int64 {
+    $var: uint64 i <- 0;
+    $if (h.count >= e.len || h.used + line.len > h.store.len) { $ret SH_E_HISTORY_IO; }
+    $while (i < line.len) { h.store[h.used + i] <- line[i]; i += 1; }
+    e[h.count].off <- h.used;
+    e[h.count].len <- line.len;
+    h.used += line.len;
+    h.count += 1;
+    sh_hist_trim(h, e);
+    $ret 0;
+}
+
+$fn:"sh_hist_replace"(&ShHistory h, &[ShHEnt] e, uint64 pos, &[uint8] line) -> int64 {
+    $var: ShHEnt keep;
+    $if (pos >= h.count) { $ret SH_E_BAD_INDEX; }
+    $var: int64 st <- sh_hist_remove(h, e, pos);
+    $if (st != 0) { $ret st; }
+    $ret sh_hist_add(h, e, line);
+}
+
+$fn:"sh_hist_set_length"(&ShHistory h, &[ShHEnt] e, int64 n) { h.max_len <- n; sh_hist_trim(h, e); $ret; }
+
+$fn:"sh_hist_write"(&ShHistory h, &[ShHEnt] e, &DebugTx tx) {
+    $var: uint64 i <- 0;
+    $while (i < h.count) { debug_tx_bytes(tx, h.store[e[i].off:e[i].off + e[i].len]); debug_tx_nl(tx); i += 1; }
+    $ret;
+}
+
+$fn:"sh_hist_read"(&ShHistory h, &[ShHEnt] e, &[uint8] text) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $while (i <= text.len) {
+        $if (i == text.len || text[i] == '\n') {
+            $if (i > s) {
+                $var: int64 st <- sh_hist_add(h, e, text[s:i]);
+                $if (st != 0) { $ret st; }
+            }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}

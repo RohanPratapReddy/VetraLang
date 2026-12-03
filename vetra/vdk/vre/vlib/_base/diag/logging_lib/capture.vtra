@@ -1,0 +1,40 @@
+$lang: 6;
+# logging_lib/capture.vtra : captureWarnings (doc 3): while capture is on, a warning is not written to its stream; it becomes the message of a WARNING record on the logger
+# "py.warnings" (the doc names it vetra.warnings) whose text is warnings.formatwarning.
+#   LogCapture { on }, log_capture_warnings(&LogCapture, bool capture) -> status    switching is idempotent; 0
+#   log_capture_logger_name() -> str   "py.warnings"
+#   log_capture_text(&DebugTx, filename, lineno, category_name, message, &[uint8] source_line)   "file:line: Category: message\n" and "  source\n" when source is not empty
+#   log_capture_route(&LogCapture, &LogManager, &[LogLogger] tbl, &[uint8] filename, lineno, category_name, message, source_line, &DebugTx text, &uint64 logger_index) -> bool
+#       false when capture is off; otherwise writes the record text, finds or creates the logger and returns true (the caller dispatches a level 30 record with that text)
+$import: ./errors;
+$import: ./levels;
+$import: ./logger;
+$import: ../debug/textout;
+
+$struct:LogCapture {
+    bool on;
+}
+
+$fn:"log_capture_warnings"(&LogCapture c, bool capture) -> int64 { c.on <- capture; $ret 0; }
+$fn:"log_capture_logger_name"() -> str { $ret "py.warnings"; }
+
+$fn:"log_capture_text"(&DebugTx tx, &[uint8] filename, uint64 lineno, &[uint8] category_name, &[uint8] message, &[uint8] source_line) {
+    $var: uint64 s <- 0;
+    $var: uint64 e <- source_line.len;
+    debug_tx_bytes(tx, filename); debug_tx_byte(tx, ':'); debug_tx_uint(tx, lineno); debug_tx_text(tx, ": ");
+    debug_tx_bytes(tx, category_name); debug_tx_text(tx, ": "); debug_tx_bytes(tx, message); debug_tx_nl(tx);
+    $while (s < e && (source_line[s] == ' ' || source_line[s] == '\t')) { s += 1; }
+    $while (e > s && (source_line[e - 1] == ' ' || source_line[e - 1] == '\t' || source_line[e - 1] == '\n')) { e -= 1; }
+    $if (e > s) { debug_tx_text(tx, "  "); debug_tx_bytes(tx, source_line[s:e]); debug_tx_nl(tx); }
+    $ret;
+}
+
+$fn:"log_capture_route"(&LogCapture c, &LogManager m, &[LogLogger] tbl, &[uint8] filename, uint64 lineno, &[uint8] category_name, &[uint8] message, &[uint8] source_line, &DebugTx text, &uint64 logger_index) -> bool {
+    $var: int64 idx <- 0;
+    $if (!c.on) { $ret false; }
+    idx <- log_get_logger(m, tbl, log_capture_logger_name());
+    $if (idx < 0) { $ret false; }
+    *logger_index <- idx as uint64;
+    log_capture_text(text, filename, lineno, category_name, message, source_line);
+    $ret true;
+}

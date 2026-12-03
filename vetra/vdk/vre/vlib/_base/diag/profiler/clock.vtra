@@ -1,0 +1,66 @@
+$lang: 6;
+# profiler/clock.vtra : the integer nanosecond clock of the profilers (std-profiler-library sections 1.3, 13; std-profiling-and-inspection-library section 3).
+# ProfClock is a value of two fields, the state pointer and a function that returns nanoseconds, so measurements are tested with a scripted clock.
+#   prof_clock_native(&ProfClock)       CLOCK_MONOTONIC through the raw clock_gettime system call (the time module only reads /proc at 10 ms resolution)
+#   prof_clock_native_id(&ProfClock, id) any clock id (0 realtime, 1 monotonic, 2 process cpu, 3 thread cpu, 4 monotonic raw)
+#   prof_clock_script(&ProfClock, &ScriptClock s, start_ns, step_ns)   deterministic: every read returns the current value and then adds the step
+#   prof_now(&ProfClock) -> uint64
+$struct:ProfClock {
+    ptr ctx;
+    $fn(ptr) -> uint64 now;
+}
+
+$struct:ScriptClock {
+    uint64 at;
+    uint64 step;
+}
+
+$struct:NativeClock {
+    uint64 id;
+}
+
+$static: NativeClock prof_native_default;
+
+$fn:"prof_native_read"(ptr ctx) -> uint64 {
+    $var: Arr[uint64:2] ts;
+    $var: int64 r <- 0;
+    $var: uint64 id <- (ctx as &NativeClock).id;
+    ts[0] <- 0;
+    ts[1] <- 0;
+    r <- $sys_call(228, id, &ts[0]);
+    $if (r < 0) { $ret 0; }
+    $ret ts[0] * 1000000000 + ts[1];
+}
+
+$fn:"prof_clock_native_id"(&ProfClock c, &NativeClock n, uint64 id) {
+    n.id <- id;
+    c.ctx <- n as ptr;
+    c.now <- &prof_native_read;
+    $ret;
+}
+
+$fn:"prof_clock_native"(&ProfClock c) {
+    prof_native_default.id <- 1;
+    c.ctx <- &prof_native_default as ptr;
+    c.now <- &prof_native_read;
+    $ret;
+}
+
+$fn:"prof_script_read"(ptr ctx) -> uint64 {
+    $var: &ScriptClock s <- ctx as &ScriptClock;
+    $var: uint64 v <- s.at;
+    s.at <- s.at + s.step;
+    $ret v;
+}
+
+$fn:"prof_clock_script"(&ProfClock c, &ScriptClock s, uint64 start_ns, uint64 step_ns) {
+    s.at <- start_ns;
+    s.step <- step_ns;
+    c.ctx <- s as ptr;
+    c.now <- &prof_script_read;
+    $ret;
+}
+
+$fn:"prof_now"(&ProfClock c) -> uint64 {
+    $ret c.now(c.ctx);
+}

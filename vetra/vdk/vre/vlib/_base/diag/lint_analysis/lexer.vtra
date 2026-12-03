@@ -1,0 +1,457 @@
+$lang: 6;
+# lexer.vtra : the tolerant token API for tools (doc section 2.2), written from the lexical rules of the language (spec primitive section 2 and the lexical rows of
+# the language levels), not by calling the compiler. It never fails: a stray byte, an unterminated string or comment, a malformed number or an unknown $-keyword
+# becomes an Invalid token with an error code, and the next token starts after it. The stream is lossless: with trivia on, the lengths of all tokens sum to the text length.
+#   $struct:LintToken { kind flags start len line aux err }     start, len: bytes; line: 1 based, LF only; aux: the compiler token number of a keyword or operator
+#   kinds   LTK_EOF 0, LTK_IDENT 1, LTK_INT 2, LTK_STRING 3, LTK_FLOAT 4, LTK_CHAR 5, LTK_PATH 6, LTK_KEYWORD 16 (including true, false, as, in), LTK_SYSCALL 32,
+#           LTK_OPERATOR 64, LTK_COMMENT 200, LTK_WHITESPACE 202, LTK_NEWLINE 203, LTK_INVALID 250 (trivia kinds only with trivia on)
+#   flags   LTF_FIRST 1 (first token on its line), LTF_SPACE 2 (space or comment before), LTF_BYTES 4 (b"..."), LTF_CSTR 8 (c"..."), LTF_BLOCK 16 (block comment)
+#   errors  LTE_NONE 0, LTE_UNTERMINATED_STRING 1, LTE_UNTERMINATED_COMMENT 2, LTE_STRAY_BYTE 3, LTE_MALFORMED_NUMBER 4, LTE_UNKNOWN_KEYWORD 5,
+#           LTE_NON_ASCII 6 (E0816), LTE_IDENT_TOO_LONG 7 (E0817, over 255), LTE_BAD_ESCAPE 8, LTE_LONE_SLASH 9, LTE_LONE_EQUALS 10, LTE_BAD_PATH 11
+#   lint_lex(&[uint8] src, &[LintToken] out, bool trivia, &uint64 count) -> int64    0; 1 when out is full (the stream is cut; count tokens are valid)
+#   lint_kw_id(&[uint8] text) -> uint64      the compiler token number of a word ($-keywords with the dollar, true, false, as, in), 0 for none
+#   lint_line_col(&[uint8] src, uint64 offset, &uint64 line, &uint64 col)    1 based line (LF) and column counted in scalar values
+#   lint_is_trivia(uint64 kind) -> bool, lint_kind_name(uint64 kind) -> str
+
+$const: uint64 LTK_EOF <- 0;
+$const: uint64 LTK_IDENT <- 1;
+$const: uint64 LTK_INT <- 2;
+$const: uint64 LTK_STRING <- 3;
+$const: uint64 LTK_FLOAT <- 4;
+$const: uint64 LTK_CHAR <- 5;
+$const: uint64 LTK_PATH <- 6;
+$const: uint64 LTK_KEYWORD <- 16;
+$const: uint64 LTK_SYSCALL <- 32;
+$const: uint64 LTK_OPERATOR <- 64;
+$const: uint64 LTK_COMMENT <- 200;
+$const: uint64 LTK_WHITESPACE <- 202;
+$const: uint64 LTK_NEWLINE <- 203;
+$const: uint64 LTK_INVALID <- 250;
+
+$const: uint64 LTF_FIRST <- 1;
+$const: uint64 LTF_SPACE <- 2;
+$const: uint64 LTF_BYTES <- 4;
+$const: uint64 LTF_CSTR <- 8;
+$const: uint64 LTF_BLOCK <- 16;
+
+$const: uint64 LTE_NONE <- 0;
+$const: uint64 LTE_UNTERMINATED_STRING <- 1;
+$const: uint64 LTE_UNTERMINATED_COMMENT <- 2;
+$const: uint64 LTE_STRAY_BYTE <- 3;
+$const: uint64 LTE_MALFORMED_NUMBER <- 4;
+$const: uint64 LTE_UNKNOWN_KEYWORD <- 5;
+$const: uint64 LTE_NON_ASCII <- 6;
+$const: uint64 LTE_IDENT_TOO_LONG <- 7;
+$const: uint64 LTE_BAD_ESCAPE <- 8;
+$const: uint64 LTE_LONE_SLASH <- 9;
+$const: uint64 LTE_LONE_EQUALS <- 10;
+$const: uint64 LTE_BAD_PATH <- 11;
+
+# compiler token numbers used by tools (constants.tbl of the bootstrap compiler)
+$const: uint64 LTN_KW_FN <- 17;
+$const: uint64 LTN_KW_VAR <- 18;
+$const: uint64 LTN_KW_BUF <- 19;
+$const: uint64 LTN_KW_STRUCT <- 16;
+$const: uint64 LTN_KW_IMPORT <- 129;
+$const: uint64 LTN_KW_CONST <- 131;
+$const: uint64 LTN_KW_ENUM <- 143;
+$const: uint64 LTN_OP_ASSIGN <- 84;
+$const: uint64 LTN_OP_LPAREN <- 86;
+$const: uint64 LTN_OP_RPAREN <- 87;
+$const: uint64 LTN_OP_LBRACE <- 88;
+$const: uint64 LTN_OP_RBRACE <- 89;
+$const: uint64 LTN_OP_LBRACK <- 90;
+$const: uint64 LTN_OP_RBRACK <- 91;
+$const: uint64 LTN_OP_COMMA <- 92;
+$const: uint64 LTN_OP_SEMI <- 93;
+$const: uint64 LTN_OP_COLON <- 94;
+
+$struct:LintToken {
+    uint64 kind;
+    uint64 flags;
+    uint64 start;
+    uint64 len;
+    uint64 line;
+    uint64 aux;
+    uint64 err;
+}
+
+$fn:"lint_is_trivia"(uint64 kind) -> bool {
+    $ret kind == LTK_COMMENT || kind == LTK_WHITESPACE || kind == LTK_NEWLINE;
+}
+
+$fn:"lint_kind_name"(uint64 kind) -> str {
+    $switch (kind) {
+        $case 0: { $ret "eof"; }
+        $case 1: { $ret "identifier"; }
+        $case 2: { $ret "integer"; }
+        $case 3: { $ret "string"; }
+        $case 4: { $ret "float"; }
+        $case 5: { $ret "char"; }
+        $case 6: { $ret "path"; }
+        $case 16: { $ret "keyword"; }
+        $case 32: { $ret "syscall"; }
+        $case 64: { $ret "operator"; }
+        $case 200: { $ret "comment"; }
+        $case 202: { $ret "whitespace"; }
+        $case 203: { $ret "newline"; }
+        $case 250: { $ret "invalid"; }
+        else: { }
+    }
+    $ret "";
+}
+
+$fn:"lint_text_is"(&[uint8] text, str lit) -> bool {
+    $var: uint64 i <- 0;
+    $if (text.len != lit.len) { $ret false; }
+    $while (i < text.len) {
+        $if (text[i] != lit[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"lint_kw_id"(&[uint8] t) -> uint64 {
+    $if (t.len < 2) { $ret 0; }
+    $if (t[0] == '$') {
+        $if (lint_text_is(t, "$struct")) { $ret 16; }
+        $if (lint_text_is(t, "$fn")) { $ret 17; }
+        $if (lint_text_is(t, "$var")) { $ret 18; }
+        $if (lint_text_is(t, "$buf")) { $ret 19; }
+        $if (lint_text_is(t, "$if")) { $ret 20; }
+        $if (lint_text_is(t, "$else")) { $ret 21; }
+        $if (lint_text_is(t, "$while")) { $ret 22; }
+        $if (lint_text_is(t, "$break")) { $ret 23; }
+        $if (lint_text_is(t, "$continue")) { $ret 24; }
+        $if (lint_text_is(t, "$ret")) { $ret 25; }
+        $if (lint_text_is(t, "$sys_open")) { $ret 32; }
+        $if (lint_text_is(t, "$sys_read")) { $ret 33; }
+        $if (lint_text_is(t, "$sys_write")) { $ret 34; }
+        $if (lint_text_is(t, "$sys_close")) { $ret 35; }
+        $if (lint_text_is(t, "$sys_mmap")) { $ret 36; }
+        $if (lint_text_is(t, "$sys_exit")) { $ret 37; }
+        $if (lint_text_is(t, "$lang")) { $ret 128; }
+        $if (lint_text_is(t, "$import")) { $ret 129; }
+        $if (lint_text_is(t, "$export")) { $ret 130; }
+        $if (lint_text_is(t, "$const")) { $ret 131; }
+        $if (lint_text_is(t, "$sizeof")) { $ret 132; }
+        $if (lint_text_is(t, "$alignof")) { $ret 133; }
+        $if (lint_text_is(t, "$loop")) { $ret 134; }
+        $if (lint_text_is(t, "$for")) { $ret 135; }
+        $if (lint_text_is(t, "$switch")) { $ret 136; }
+        $if (lint_text_is(t, "$case")) { $ret 137; }
+        $if (lint_text_is(t, "$slice")) { $ret 138; }
+        $if (lint_text_is(t, "$panic")) { $ret 139; }
+        $if (lint_text_is(t, "$assert")) { $ret 140; }
+        $if (lint_text_is(t, "$unreachable")) { $ret 141; }
+        $if (lint_text_is(t, "$static")) { $ret 142; }
+        $if (lint_text_is(t, "$enum")) { $ret 143; }
+        $if (lint_text_is(t, "$match")) { $ret 144; }
+        $if (lint_text_is(t, "$sys_call")) { $ret 145; }
+        $if (lint_text_is(t, "$all")) { $ret 151; }
+        $ret 0;
+    }
+    $if (lint_text_is(t, "true")) { $ret 26; }
+    $if (lint_text_is(t, "false")) { $ret 27; }
+    $if (lint_text_is(t, "as")) { $ret 149; }
+    $if (lint_text_is(t, "in")) { $ret 150; }
+    $ret 0;
+}
+
+$fn:"lint_is_idstart"(uint64 c) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+$fn:"lint_is_idchar"(uint64 c) -> bool {
+    $ret lint_is_idstart(c) || (c >= '0' && c <= '9');
+}
+
+$fn:"lint_is_hex"(uint64 c) -> bool {
+    $ret (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+# operator at `at`: returns the compiler token number and sets *len; 0 when the byte starts no operator
+$fn:"lint_op"(&[uint8] s, uint64 at, &uint64 len) -> uint64 {
+    $var: uint64 c <- s[at] as uint64;
+    $var: uint64 d <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 f <- 0;
+    $if (at + 1 < s.len) { d <- s[at + 1] as uint64; }
+    $if (at + 2 < s.len) { e <- s[at + 2] as uint64; }
+    $if (at + 3 < s.len) { f <- s[at + 3] as uint64; }
+    *len <- 1;
+    $if (c == '<' && d == '&' && e == 's') {
+        *len <- 3;
+        $if (f == '=') { *len <- 4; $ret 174; }
+        $ret 73;
+    }
+    $if (c == '>' && d == '&' && e == 's') {
+        *len <- 3;
+        $if (f == '=') { *len <- 4; $ret 175; }
+        $ret 74;
+    }
+    $if (c == '.' && d == '.' && e == '=') { *len <- 3; $ret 161; }
+    $if (c == '/' && d == '/' && e == '=') { *len <- 3; $ret 169; }
+    $if (c == '<' && d == '-') { *len <- 2; $ret 84; }
+    $if (c == '-' && d == '>') { *len <- 2; $ret 85; }
+    $if (c == '<' && d == '=') { *len <- 2; $ret 78; }
+    $if (c == '>' && d == '=') { *len <- 2; $ret 80; }
+    $if (c == '=' && d == '=') { *len <- 2; $ret 75; }
+    $if (c == '=' && d == '>') { *len <- 2; $ret 163; }
+    $if (c == '!' && d == '=') { *len <- 2; $ret 76; }
+    $if (c == '&' && d == '&') { *len <- 2; $ret 81; }
+    $if (c == '|' && d == '|') { *len <- 2; $ret 82; }
+    $if (c == '/' && d == '/') { *len <- 2; $ret 67; }
+    $if (c == '.' && d == '.') { *len <- 2; $ret 160; }
+    $if (c == ':' && d == ':') { *len <- 2; $ret 162; }
+    $if (d == '=') {
+        $if (c == '+') { *len <- 2; $ret 166; }
+        $if (c == '-') { *len <- 2; $ret 167; }
+        $if (c == '*') { *len <- 2; $ret 168; }
+        $if (c == '%') { *len <- 2; $ret 170; }
+        $if (c == '&') { *len <- 2; $ret 171; }
+        $if (c == '|') { *len <- 2; $ret 172; }
+        $if (c == '^') { *len <- 2; $ret 173; }
+    }
+    $switch (c) {
+        $case '+': { $ret 64; }
+        $case '-': { $ret 65; }
+        $case '*': { $ret 66; }
+        $case '%': { $ret 68; }
+        $case '&': { $ret 69; }
+        $case '|': { $ret 70; }
+        $case '^': { $ret 71; }
+        $case '~': { $ret 72; }
+        $case '<': { $ret 77; }
+        $case '>': { $ret 79; }
+        $case '!': { $ret 83; }
+        $case '(': { $ret 86; }
+        $case ')': { $ret 87; }
+        $case '{': { $ret 88; }
+        $case '}': { $ret 89; }
+        $case '[': { $ret 90; }
+        $case ']': { $ret 91; }
+        $case ',': { $ret 92; }
+        $case ';': { $ret 93; }
+        $case ':': { $ret 94; }
+        $case '.': { $ret 95; }
+        $case '@': { $ret 164; }
+        else: { }
+    }
+    $ret 0;
+}
+
+# integer literal at `at` (a digit): returns the end offset and sets *kind (LTK_INT, LTK_FLOAT or LTK_INVALID) and *err
+$fn:"lint_number"(&[uint8] s, uint64 at, &uint64 kind, &uint64 err) -> uint64 {
+    $var: uint64 i <- at;
+    $var: uint64 digits <- 0;
+    $var: uint64 prev_us <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 base <- 10;
+    $var: uint64 c <- 0;
+    $var: uint64 run <- 0;
+    *kind <- LTK_INT;
+    *err <- 0;
+    $if (s[i] == '0' && i + 1 < s.len && (s[i + 1] == 'x' || s[i + 1] == 'b')) {
+        base <- 16;
+        $if (s[i + 1] == 'b') { base <- 2; }
+        i += 2;
+    }
+    $while (i < s.len) {
+        c <- s[i] as uint64;
+        $if (c == '_') {
+            $if (digits == 0 || prev_us == 1) { bad <- 1; }
+            prev_us <- 1;
+        } $else $if ((base == 10 && c >= '0' && c <= '9') || (base == 16 && lint_is_hex(c)) || (base == 2 && (c == '0' || c == '1'))) {
+            digits += 1;
+            prev_us <- 0;
+        } $else { $break; }
+        i += 1;
+    }
+    $if (digits == 0 || prev_us == 1) { bad <- 1; }
+    $if (i < s.len && base == 10 && s[i] == '.' && i + 1 < s.len && s[i + 1] >= '0' && s[i + 1] <= '9' && bad == 0) {
+        i += 1;
+        $while (i < s.len && ((s[i] >= '0' && s[i] <= '9') || s[i] == '_')) { i += 1; }
+        *kind <- LTK_FLOAT;
+    }
+    run <- i;
+    $while (run < s.len && lint_is_idchar(s[run] as uint64)) { run += 1; }
+    $if (run > i) {
+        $if (*kind == LTK_INT && bad == 0) {
+            $if (!(lint_text_is(s[i:run], "u8") || lint_text_is(s[i:run], "i8") || lint_text_is(s[i:run], "u16") || lint_text_is(s[i:run], "i16")
+                || lint_text_is(s[i:run], "u32") || lint_text_is(s[i:run], "i32") || lint_text_is(s[i:run], "u64") || lint_text_is(s[i:run], "i64")
+                || lint_text_is(s[i:run], "usize") || lint_text_is(s[i:run], "isize"))) { bad <- 1; }
+        } $else { bad <- 1; }
+        i <- run;
+    }
+    $if (bad != 0) { *kind <- LTK_INVALID; *err <- LTE_MALFORMED_NUMBER; }
+    $ret i;
+}
+
+# quoted literal starting at the quote `at` with quote byte q: returns the end offset (after the closing quote, or the end of the line when unterminated)
+$fn:"lint_quoted"(&[uint8] s, uint64 at, uint64 q, &uint64 err) -> uint64 {
+    $var: uint64 i <- at + 1;
+    $var: uint64 c <- 0;
+    *err <- 0;
+    $while (i < s.len) {
+        c <- s[i] as uint64;
+        $if (c == q) { $ret i + 1; }
+        $if (c == 10) { *err <- LTE_UNTERMINATED_STRING; $ret i; }
+        $if (c == '\\') {
+            $if (i + 1 < s.len && s[i + 1] != 10) { i += 1; } $else { *err <- LTE_UNTERMINATED_STRING; $ret i + 1; }
+        }
+        i += 1;
+    }
+    *err <- LTE_UNTERMINATED_STRING;
+    $ret i;
+}
+
+$fn:"lint_lex"(&[uint8] src, &[LintToken] out, bool trivia, &uint64 count) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 line <- 1;
+    $var: uint64 first <- 1;
+    $var: uint64 space <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 flags <- 0;
+    $var: uint64 aux <- 0;
+    $var: uint64 err <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 olen <- 0;
+    $var: uint64 prev_kw <- 0;
+    $var: uint64 tline <- 0;
+    $while (i <= src.len) {
+        $if (n >= out.len) { *count <- n; $ret 1; }
+        kind <- 0; flags <- 0; aux <- 0; err <- 0; end <- i; tline <- line;
+        $if (i == src.len) {
+            kind <- LTK_EOF;
+        } $else {
+            c <- src[i] as uint64;
+            $if (c == 10) {
+                kind <- LTK_NEWLINE; end <- i + 1; line += 1;
+            } $else $if (c == ' ' || c == 9 || c == 13) {
+                kind <- LTK_WHITESPACE; end <- i + 1;
+                $while (end < src.len && (src[end] == ' ' || src[end] == 9 || src[end] == 13)) { end += 1; }
+            } $else $if (c == '#') {
+                kind <- LTK_COMMENT; end <- i + 1;
+                $while (end < src.len && src[end] != 10) { end += 1; }
+            } $else $if (c == '/' && i + 1 < src.len && src[i + 1] == '?') {
+                kind <- LTK_COMMENT; flags <- LTF_BLOCK; end <- i + 2; err <- LTE_UNTERMINATED_COMMENT;
+                $while (end < src.len) {
+                    $if (src[end] == '?' && end + 1 < src.len && src[end + 1] == '/') { end += 2; err <- 0; $break; }
+                    $if (src[end] == 10) { line += 1; }
+                    end += 1;
+                }
+            } $else $if (lint_is_idstart(c)) {
+                end <- i + 1;
+                $while (end < src.len && lint_is_idchar(src[end] as uint64)) { end += 1; }
+                $if ((c == 'b' || c == 'c') && end == i + 1 && end < src.len && src[end] == '"') {
+                    kind <- LTK_STRING; flags <- LTF_BYTES;
+                    $if (c == 'c') { flags <- LTF_CSTR; }
+                    end <- lint_quoted(src, end, '"', &err);
+                } $else {
+                    kind <- LTK_IDENT;
+                    aux <- lint_kw_id(src[i:end]);
+                    $if (aux != 0) { kind <- LTK_KEYWORD; }
+                    $if (end - i > 255) { err <- LTE_IDENT_TOO_LONG; }
+                    $if (end < src.len && src[end] >= 0x80) {
+                        err <- LTE_NON_ASCII;
+                        $while (end < src.len && src[end] >= 0x80) { end += 1; }
+                    }
+                }
+            } $else $if (c == '$') {
+                end <- i + 1;
+                $while (end < src.len && lint_is_idchar(src[end] as uint64)) { end += 1; }
+                aux <- lint_kw_id(src[i:end]);
+                kind <- LTK_KEYWORD;
+                $if (aux >= 32 && aux <= 37) { kind <- LTK_SYSCALL; }
+                $if (aux == 0) { kind <- LTK_INVALID; err <- LTE_UNKNOWN_KEYWORD; }
+            } $else $if (c >= '0' && c <= '9') {
+                end <- lint_number(src, i, &kind, &err);
+            } $else $if (c == '"' || c == 39) {
+                kind <- LTK_STRING;
+                $if (c == 39) { kind <- LTK_CHAR; }
+                end <- lint_quoted(src, i, c, &err);
+            } $else $if (c == '/' && !(i + 1 < src.len && (src[i + 1] == '/'))) {
+                kind <- LTK_INVALID; err <- LTE_LONE_SLASH; end <- i + 1;
+            } $else $if (c == '=' && !(i + 1 < src.len && (src[i + 1] == '=' || src[i + 1] == '>'))) {
+                kind <- LTK_INVALID; err <- LTE_LONE_EQUALS; end <- i + 1;
+            } $else {
+                aux <- lint_op(src, i, &olen);
+                $if (aux != 0) { kind <- LTK_OPERATOR; end <- i + olen; }
+                $else {
+                    kind <- LTK_INVALID; err <- LTE_STRAY_BYTE; end <- i + 1;
+                    $if (c >= 0x80) { $while (end < src.len && src[end] >= 0x80 && src[end] < 0xC0) { end += 1; } }
+                }
+            }
+            $if (kind == LTK_STRING || kind == LTK_CHAR) { $if (err != 0) { kind <- LTK_INVALID; } }
+        }
+        $if (lint_is_trivia(kind)) {
+            $if (kind != LTK_NEWLINE) { space <- 1; }
+            $if (trivia) {
+                out[n].kind <- kind; out[n].flags <- flags; out[n].start <- i; out[n].len <- end - i;
+                out[n].line <- tline; out[n].aux <- 0; out[n].err <- err;
+                n += 1;
+            }
+            $if (kind == LTK_NEWLINE) { first <- 1; space <- 0; }
+        } $else {
+            $if (first == 1) { flags <- flags | LTF_FIRST; }
+            $if (space == 1) { flags <- flags | LTF_SPACE; }
+            out[n].kind <- kind; out[n].flags <- flags; out[n].start <- i; out[n].len <- end - i;
+            out[n].line <- tline; out[n].aux <- aux; out[n].err <- err;
+            n += 1;
+            first <- 0; space <- 0;
+            # the path after the pair $import and a colon: bytes up to the next semicolon, trimmed
+            $if (kind == LTK_OPERATOR && aux == LTN_OP_COLON && prev_kw == LTN_KW_IMPORT && n < out.len) {
+                j <- end;
+                $while (j < src.len && src[j] != ';' && src[j] != 10) { j += 1; }
+                $if (j < src.len && src[j] == ';') {
+                    $var: uint64 a <- end;
+                    $var: uint64 b <- j;
+                    $while (a < b && (src[a] == ' ' || src[a] == 9)) { a += 1; }
+                    $while (b > a && (src[b - 1] == ' ' || src[b - 1] == 9)) { b -= 1; }
+                    $if (b > a) {
+                        $if (a > end) {
+                            $if (trivia) { out[n].kind <- LTK_WHITESPACE; out[n].flags <- 0; out[n].start <- end; out[n].len <- a - end; out[n].line <- line; out[n].aux <- 0; out[n].err <- 0; n += 1; }
+                        }
+                        $if (n < out.len) {
+                            out[n].kind <- LTK_PATH; out[n].flags <- 0; out[n].start <- a; out[n].len <- b - a; out[n].line <- line; out[n].aux <- 0; out[n].err <- 0;
+                            n += 1;
+                            $if (b < j && trivia && n < out.len) { out[n].kind <- LTK_WHITESPACE; out[n].flags <- 0; out[n].start <- b; out[n].len <- j - b; out[n].line <- line; out[n].aux <- 0; out[n].err <- 0; n += 1; }
+                            end <- j;
+                        }
+                    }
+                }
+            }
+            prev_kw <- 0;
+            $if (kind == LTK_KEYWORD || kind == LTK_SYSCALL) { prev_kw <- aux; }
+        }
+        $if (kind == LTK_EOF) { $break; }
+        i <- end;
+    }
+    *count <- n;
+    $ret 0;
+}
+
+$fn:"lint_line_col"(&[uint8] src, uint64 offset, &uint64 line, &uint64 col) {
+    $var: uint64 i <- 0;
+    $var: uint64 l <- 1;
+    $var: uint64 ls <- 0;
+    $var: uint64 cl <- 1;
+    $var: uint64 stop <- offset;
+    $if (stop > src.len) { stop <- src.len; }
+    $while (i < stop) {
+        $if (src[i] == 10) { l += 1; ls <- i + 1; }
+        i += 1;
+    }
+    i <- ls;
+    $while (i < stop) {
+        $if (src[i] < 0x80 || src[i] >= 0xC0) { cl += 1; }
+        i += 1;
+    }
+    *line <- l;
+    *col <- cl;
+    $ret;
+}

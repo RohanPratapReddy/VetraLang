@@ -1,0 +1,42 @@
+$lang: 6;
+# logging_lib/config_checks.vtra : the pure checks around the configuration and handler classes (doc 3, 5, 6).
+#   log_basic_config_check(has_filename, has_stream, has_handlers, force) -> status (conflict: LOG_E_BASIC_CONFIG_CONFLICT)
+#   log_dict_config_version(version) -> status (LOG_E_CONFIG_BAD_VERSION unless one), log_extra_key_check(&[uint8] key) -> status (reserved record attributes clash)
+#   log_set_logger_class_check(derives_logger) -> status
+$import: ./errors;
+$import: ./levels;
+
+$fn:"log_basic_config_check"(bool has_filename, bool has_stream, bool has_handlers, bool force) -> int64 {
+    $if (has_handlers && (has_filename || has_stream)) { $ret LOG_E_BASIC_CONFIG_CONFLICT; }
+    $if (has_filename && has_stream) { $ret LOG_E_BASIC_CONFIG_CONFLICT; }
+    $ret 0;
+}
+
+$fn:"log_dict_config_version"(int64 version) -> int64 {
+    $if (version != 1) { $ret LOG_E_CONFIG_BAD_VERSION; }
+    $ret 0;
+}
+
+$fn:"log_extra_key_check"(&[uint8] key) -> int64 {
+    $if (log_eq(key, "message") || log_eq(key, "asctime") || log_eq(key, "name") || log_eq(key, "msg") || log_eq(key, "args") || log_eq(key, "levelname") || log_eq(key, "levelno") || log_eq(key, "pathname") || log_eq(key, "filename") || log_eq(key, "module") || log_eq(key, "lineno") || log_eq(key, "funcName") || log_eq(key, "created") || log_eq(key, "msecs") || log_eq(key, "process") || log_eq(key, "thread")) { $ret LOG_E_EXTRA_KEY_CLASH; }
+    $ret 0;
+}
+
+$fn:"log_set_logger_class_check"(bool derives_logger) -> int64 {
+    $if (!derives_logger) { $ret LOG_E_BAD_LOGGER_CLASS; }
+    $ret 0;
+}
+
+
+# NTEventLogHandler (doc 6): the event log is a Windows facility. log_nt_event_check(is_windows) -> status (LOG_E_PLATFORM_UNSUPPORTED elsewhere),
+# log_nt_event_type(level) -> the event type of ReportEvent for a record level: error and above 1 (EVENTLOG_ERROR_TYPE), warning 2, everything lower 4 (EVENTLOG_INFORMATION_TYPE)
+$fn:"log_nt_event_check"(bool is_windows) -> int64 {
+    $if (!is_windows) { $ret LOG_E_PLATFORM_UNSUPPORTED; }
+    $ret 0;
+}
+
+$fn:"log_nt_event_type"(uint64 level) -> uint64 {
+    $if (level >= 40) { $ret 1; }
+    $if (level >= 30) { $ret 2; }
+    $ret 4;
+}

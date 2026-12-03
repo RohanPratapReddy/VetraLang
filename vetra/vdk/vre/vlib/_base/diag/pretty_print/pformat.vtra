@@ -1,0 +1,67 @@
+$lang: 6;
+# Layout as Python: when the flat text fits the width it is one line; otherwise each item on its own line aligned after "[" (compact: items fill lines up to the width). A depth of one is the list itself.
+$import: ./buffer;
+$import: ./options;
+$fn:"pretty_flat_len"(&[int64] items, &PrettyOptions o) -> uint64 {
+    $var: uint64 n <- 2;
+    $var: uint64 i <- 0;
+    $while (i < items.len) {
+        n += pp_int_text_len(items[i], o.underscore_numbers);
+        $if (i + 1 < items.len) { n += 2; }
+        i += 1;
+    }
+    $ret n;
+}
+# writes the text into out; out_len receives the length. A too small buffer gives PRETTY_ERR_WRITE_FAILED (out_len holds the needed size)
+$fn:"pformat_ints"(&[int64] items, &PrettyOptions o, &[uint8] out, &uint64 out_len) -> int64 {
+    $var: int64 s <- pretty_options_validate(o);
+    $if (s != 0) { $ret s; }
+    $var: uint64 p <- pp_put_str(out, 0, "[");
+    $var: uint64 i <- 0;
+    $var: uint64 col <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 pad <- o.indent;
+    $if (pad > 0) { pad <- o.indent - 1; }
+    $if (pretty_flat_len(items, o) <= o.width) {
+        $while (i < items.len) {
+            p <- pp_put_int(out, p, items[i], o.underscore_numbers);
+            $if (i + 1 < items.len) { p <- pp_put_str(out, p, ", "); }
+            i += 1;
+        }
+    } $else {
+        p <- pp_put_spaces(out, p, pad);
+        col <- 1 + pad;
+        $while (i < items.len) {
+            w <- pp_int_text_len(items[i], o.underscore_numbers);
+            $if (i > 0) {
+                $if (o.compact && col + 1 + w + 1 <= o.width) {
+                    p <- pp_put_str(out, p, " ");
+                    col += 1;
+                } $else {
+                    p <- pp_put_str(out, p, "\n");
+                    p <- pp_put_spaces(out, p, 1 + pad);
+                    col <- 1 + pad;
+                }
+            }
+            p <- pp_put_int(out, p, items[i], o.underscore_numbers);
+            col += w;
+            $if (i + 1 < items.len) { p <- pp_put_str(out, p, ","); col += 1; }
+            i += 1;
+        }
+    }
+    p <- pp_put_str(out, p, "]");
+    *out_len <- p;
+    $if (p > out.len) { $ret PRETTY_ERR_WRITE_FAILED; }
+    $ret PRETTY_OK;
+}
+# a list nested deeper than the depth limit shows as [...]
+$fn:"pformat_ints_at_level"(&[int64] items, &PrettyOptions o, uint64 level, &[uint8] out, &uint64 out_len) -> int64 {
+    $if (o.has_depth && level > o.depth) {
+        *out_len <- pp_put_str(out, 0, "[...]");
+        $ret PRETTY_OK;
+    }
+    $ret pformat_ints(items, o, out, out_len);
+}
+# readable: a list of integers always round trips; recursion cannot occur in a flat list
+$fn:"pretty_is_readable_ints"(&[int64] items) -> bool { $ret true; }
+$fn:"pretty_is_recursive_ints"(&[int64] items) -> bool { $ret false; }

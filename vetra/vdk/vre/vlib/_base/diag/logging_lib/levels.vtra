@@ -1,0 +1,156 @@
+$lang: 6;
+# logging_lib/levels.vtra : module constants (doc 2), level names, identifier check, syslog tables.
+#   LEVEL_* uint32 values, log_level_name(level) -> str ("" when unknown), log_level_value(&[uint8] name) -> level or -1, log_level_write(tx, level) ("Level N" for unknown)
+#   log_valid_ident(&[uint8]) -> bool,  log_syslog_encode_priority(facility, priority) -> (facility * 8 + priority), log_syslog_map_priority(level) -> LOG_* priority
+#   log_syslog_facility_value(&[uint8] name) / log_syslog_priority_value(name) -> number or -1,  LOG_DEFAULT_*_PORT, SYSLOG_*_PORT
+$import: ./errors;
+$import: ../debug/textout;
+
+$const: uint32 LEVEL_CRITICAL <- 50;
+$const: uint32 LEVEL_FATAL <- 50;
+$const: uint32 LEVEL_ERROR <- 40;
+$const: uint32 LEVEL_WARNING <- 30;
+$const: uint32 LEVEL_WARN <- 30;
+$const: uint32 LEVEL_INFO <- 20;
+$const: uint32 LEVEL_DEBUG <- 10;
+$const: uint32 LEVEL_NOTSET <- 0;
+$const: uint16 DEFAULT_TCP_LOGGING_PORT <- 9020;
+$const: uint16 DEFAULT_UDP_LOGGING_PORT <- 9021;
+$const: uint16 DEFAULT_HTTP_LOGGING_PORT <- 9022;
+$const: uint16 DEFAULT_SOAP_LOGGING_PORT <- 9023;
+$const: uint16 SYSLOG_UDP_PORT <- 514;
+$const: uint16 SYSLOG_TCP_PORT <- 514;
+$const: uint16 DEFAULT_LOGGING_CONFIG_PORT <- 9030;
+
+$const: uint8 LOG_EMERG <- 0;
+$const: uint8 LOG_ALERT <- 1;
+$const: uint8 LOG_CRIT <- 2;
+$const: uint8 LOG_ERR <- 3;
+$const: uint8 LOG_WARNING <- 4;
+$const: uint8 LOG_NOTICE <- 5;
+$const: uint8 LOG_INFO <- 6;
+$const: uint8 LOG_DEBUG <- 7;
+$const: uint8 LOG_KERN <- 0;
+$const: uint8 LOG_USER <- 1;
+$const: uint8 LOG_MAIL <- 2;
+$const: uint8 LOG_DAEMON <- 3;
+$const: uint8 LOG_AUTH <- 4;
+$const: uint8 LOG_SYSLOG <- 5;
+$const: uint8 LOG_LPR <- 6;
+$const: uint8 LOG_NEWS <- 7;
+$const: uint8 LOG_UUCP <- 8;
+$const: uint8 LOG_CRON <- 9;
+$const: uint8 LOG_AUTHPRIV <- 10;
+$const: uint8 LOG_FTP <- 11;
+$const: uint8 LOG_NTP <- 12;
+$const: uint8 LOG_SECURITY <- 13;
+$const: uint8 LOG_CONSOLE <- 14;
+$const: uint8 LOG_SOLCRON <- 15;
+$const: uint8 LOG_LOCAL0 <- 16;
+$const: uint8 LOG_LOCAL1 <- 17;
+$const: uint8 LOG_LOCAL2 <- 18;
+$const: uint8 LOG_LOCAL3 <- 19;
+$const: uint8 LOG_LOCAL4 <- 20;
+$const: uint8 LOG_LOCAL5 <- 21;
+$const: uint8 LOG_LOCAL6 <- 22;
+$const: uint8 LOG_LOCAL7 <- 23;
+
+$fn:"log_eq"(&[uint8] a, str b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"log_level_name"(uint64 level) -> str {
+    $if (level == 50) { $ret "CRITICAL"; }
+    $if (level == 40) { $ret "ERROR"; }
+    $if (level == 30) { $ret "WARNING"; }
+    $if (level == 20) { $ret "INFO"; }
+    $if (level == 10) { $ret "DEBUG"; }
+    $if (level == 0) { $ret "NOTSET"; }
+    $ret "";
+}
+
+$fn:"log_level_write"(&DebugTx tx, uint64 level) {
+    $var: str n <- log_level_name(level);
+    $if (n.len > 0) { debug_tx_text(tx, n); $ret; }
+    debug_tx_text(tx, "Level ");
+    debug_tx_uint(tx, level);
+    $ret;
+}
+
+$fn:"log_level_value"(&[uint8] name) -> int64 {
+    $if (log_eq(name, "CRITICAL") || log_eq(name, "FATAL")) { $ret 50; }
+    $if (log_eq(name, "ERROR")) { $ret 40; }
+    $if (log_eq(name, "WARNING") || log_eq(name, "WARN")) { $ret 30; }
+    $if (log_eq(name, "INFO")) { $ret 20; }
+    $if (log_eq(name, "DEBUG")) { $ret 10; }
+    $if (log_eq(name, "NOTSET")) { $ret 0; }
+    $ret 0 - 1;
+}
+
+$fn:"log_valid_ident"(&[uint8] s) -> bool {
+    $var: uint64 i <- 0;
+    $if (s.len == 0) { $ret false; }
+    $while (i < s.len) {
+        $var: uint64 c <- s[i] as uint64;
+        $var: bool ok <- (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (i > 0 && c >= '0' && c <= '9');
+        $if (!ok) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"log_syslog_encode_priority"(uint64 facility, uint64 priority) -> uint64 { $ret facility * 8 + priority; }
+
+$fn:"log_syslog_map_priority"(uint64 level) -> uint64 {
+    $if (level >= 50) { $ret 2; }
+    $if (level >= 40) { $ret 3; }
+    $if (level >= 30) { $ret 4; }
+    $if (level >= 20) { $ret 6; }
+    $ret 7;
+}
+
+$fn:"log_syslog_priority_value"(&[uint8] n) -> int64 {
+    $if (log_eq(n, "emerg") || log_eq(n, "panic")) { $ret 0; }
+    $if (log_eq(n, "alert")) { $ret 1; }
+    $if (log_eq(n, "crit") || log_eq(n, "critical")) { $ret 2; }
+    $if (log_eq(n, "err") || log_eq(n, "error")) { $ret 3; }
+    $if (log_eq(n, "warning") || log_eq(n, "warn")) { $ret 4; }
+    $if (log_eq(n, "notice")) { $ret 5; }
+    $if (log_eq(n, "info")) { $ret 6; }
+    $if (log_eq(n, "debug")) { $ret 7; }
+    $ret 0 - 1;
+}
+
+$fn:"log_syslog_facility_value"(&[uint8] n) -> int64 {
+    $if (log_eq(n, "kern")) { $ret 0; }
+    $if (log_eq(n, "user")) { $ret 1; }
+    $if (log_eq(n, "mail")) { $ret 2; }
+    $if (log_eq(n, "daemon")) { $ret 3; }
+    $if (log_eq(n, "auth")) { $ret 4; }
+    $if (log_eq(n, "syslog")) { $ret 5; }
+    $if (log_eq(n, "lpr")) { $ret 6; }
+    $if (log_eq(n, "news")) { $ret 7; }
+    $if (log_eq(n, "uucp")) { $ret 8; }
+    $if (log_eq(n, "cron")) { $ret 9; }
+    $if (log_eq(n, "authpriv")) { $ret 10; }
+    $if (log_eq(n, "ftp")) { $ret 11; }
+    $if (log_eq(n, "ntp")) { $ret 12; }
+    $if (log_eq(n, "security")) { $ret 13; }
+    $if (log_eq(n, "console")) { $ret 14; }
+    $if (log_eq(n, "solcron") || log_eq(n, "solaris-cron")) { $ret 15; }
+    $if (log_eq(n, "local0")) { $ret 16; }
+    $if (log_eq(n, "local1")) { $ret 17; }
+    $if (log_eq(n, "local2")) { $ret 18; }
+    $if (log_eq(n, "local3")) { $ret 19; }
+    $if (log_eq(n, "local4")) { $ret 20; }
+    $if (log_eq(n, "local5")) { $ret 21; }
+    $if (log_eq(n, "local6")) { $ret 22; }
+    $if (log_eq(n, "local7")) { $ret 23; }
+    $ret 0 - 1;
+}
+
+$fn:"log_basic_format"() -> str { $ret "%(levelname)s:%(name)s:%(message)s"; }
+$fn:"log_library_version"() -> str { $ret "one"; }

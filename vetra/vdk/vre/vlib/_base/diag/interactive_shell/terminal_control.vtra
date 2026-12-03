@@ -1,0 +1,43 @@
+$lang: 6;
+# interactive_shell/terminal_control.vtra : raw terminal mode for the line editor and the redisplay of the edit line (doc 5).
+#   sh_raw_enter(int64 fd, &[uint8] saved) -> status   saved holds 36 bytes; SH_E_NO_TTY when fd is not a terminal (termios through ioctl); applies raw mode and flushes pending input
+#   sh_raw_leave(int64 fd, &[uint8] saved) -> status   restores the saved terminal settings exactly
+#   sh_redisplay_text(&DebugTx, &[uint8] prompt, &ShEditor)   CR, prompt, line buffer, erase to end of line (ESC [ K), CR and cursor forward to prompt width plus cursor column
+#   sh_redisplay(int64 fd, &[uint8] prompt, &ShEditor) -> status   the same text written to fd (SH_E_HISTORY_IO when the write fails)
+$import: ./errors;
+$import: ./editor;
+$import: ../debug/textout;
+$import: ../../stdio/direct;
+
+$buf[uint8:4096] sh_redisplay_buf;
+
+$fn:"sh_raw_enter"(int64 fd, &[uint8] saved) -> int64 {
+    $if (saved.len < 36) { $ret SH_E_BAD_INDEX; }
+    $if (tty_raw_enter(fd, saved) < 0) { $ret SH_E_NO_TTY; }
+    $ret 0;
+}
+
+$fn:"sh_raw_leave"(int64 fd, &[uint8] saved) -> int64 {
+    $if (saved.len < 36) { $ret SH_E_BAD_INDEX; }
+    $if (tty_raw_leave(fd, saved) < 0) { $ret SH_E_NO_TTY; }
+    $ret 0;
+}
+
+$fn:"sh_redisplay_text"(&DebugTx tx, &[uint8] prompt, &ShEditor e) {
+    $var: uint64 col <- prompt.len + e.cursor;
+    debug_tx_byte(tx, 13);
+    debug_tx_bytes(tx, prompt);
+    debug_tx_bytes(tx, e.buf[0:e.len]);
+    debug_tx_byte(tx, 27); debug_tx_text(tx, "[K");
+    debug_tx_byte(tx, 13);
+    $if (col > 0) { debug_tx_byte(tx, 27); debug_tx_byte(tx, '['); debug_tx_uint(tx, col); debug_tx_byte(tx, 'C'); }
+    $ret;
+}
+
+$fn:"sh_redisplay"(int64 fd, &[uint8] prompt, &ShEditor e) -> int64 {
+    $var: DebugTx tx;
+    debug_tx_init(&tx, sh_redisplay_buf[0:4096]);
+    sh_redisplay_text(&tx, prompt, e);
+    $if (!debug_tx_ok(&tx) || io_write_all(fd, debug_tx_view(&tx)) < 0) { $ret SH_E_HISTORY_IO; }
+    $ret 0;
+}

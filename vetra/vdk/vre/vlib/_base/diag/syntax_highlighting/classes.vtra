@@ -1,0 +1,189 @@
+$lang: 6;
+# classes.vtra : the closed token classes and layer one (lexical) classification of Vetra text (doc sections 2.1, 3, 4.1, 4.2), over the tolerant lexer of lint_analysis.
+#   classes  HL_PLAIN 0, HL_KEYWORD 1, HL_KEYWORD_DECL 2, HL_KEYWORD_CONTROL 3, HL_ATTRIBUTE 4, HL_DECORATOR 5, HL_TYPE_NAME 6, HL_FUNCTION 7, HL_PARAMETER 8, HL_PROPERTY 9,
+#            HL_CONSTANT 10, HL_NUMBER 11, HL_STRING 12, HL_STRING_ESCAPE 13, HL_COMMENT 14, HL_DOC_COMMENT 15, HL_OPERATOR 16, HL_PUNCTUATION 17, HL_ENGINE_DUNDER 18,
+#            HL_STATE 19, HL_TIER 20, HL_INVALID 21; HL_CLASS_COUNT 22
+#   $struct:HlSpan { start len class flags }     flags: HLF_DECLARATION 1 for a declared name
+#   hl_class_name(uint64 c) -> str               the colour key (`keyword_decl`; `identifier` for the plain class)
+#   hl_spans(&[uint8] src, &[LintToken] toks, uint64 ntok, &[HlSpan] out, &uint64 count) -> int64
+#         spans in document order that cover the whole text when the tokens come from a lossless lex (trivia on); string and char literals are split into string and
+#         escape pieces; 0, or 1 when out is full. Heuristics are the local ones of 4.2: names after $fn: and $struct: and $enum:, primitive type words, SCREAMING
+#         names, dunders, `@name`. Not built: docstrings, f-strings, scopes, the layer two merge
+
+$import: ../lint_analysis/lexer;
+
+$const: uint64 HL_PLAIN <- 0;
+$const: uint64 HL_KEYWORD <- 1;
+$const: uint64 HL_KEYWORD_DECL <- 2;
+$const: uint64 HL_KEYWORD_CONTROL <- 3;
+$const: uint64 HL_ATTRIBUTE <- 4;
+$const: uint64 HL_DECORATOR <- 5;
+$const: uint64 HL_TYPE_NAME <- 6;
+$const: uint64 HL_FUNCTION <- 7;
+$const: uint64 HL_PARAMETER <- 8;
+$const: uint64 HL_PROPERTY <- 9;
+$const: uint64 HL_CONSTANT <- 10;
+$const: uint64 HL_NUMBER <- 11;
+$const: uint64 HL_STRING <- 12;
+$const: uint64 HL_STRING_ESCAPE <- 13;
+$const: uint64 HL_COMMENT <- 14;
+$const: uint64 HL_DOC_COMMENT <- 15;
+$const: uint64 HL_OPERATOR <- 16;
+$const: uint64 HL_PUNCTUATION <- 17;
+$const: uint64 HL_ENGINE_DUNDER <- 18;
+$const: uint64 HL_STATE <- 19;
+$const: uint64 HL_TIER <- 20;
+$const: uint64 HL_INVALID <- 21;
+$const: uint64 HL_CLASS_COUNT <- 22;
+$const: uint64 HLF_DECLARATION <- 1;
+
+$struct:HlSpan {
+    uint64 start;
+    uint64 len;
+    uint64 class;
+    uint64 flags;
+}
+
+$fn:"hl_class_name"(uint64 c) -> str {
+    $switch (c) {
+        $case 0: { $ret "identifier"; }
+        $case 1: { $ret "keyword"; }
+        $case 2: { $ret "keyword_decl"; }
+        $case 3: { $ret "keyword_control"; }
+        $case 4: { $ret "attribute"; }
+        $case 5: { $ret "decorator"; }
+        $case 6: { $ret "type_name"; }
+        $case 7: { $ret "function"; }
+        $case 8: { $ret "parameter"; }
+        $case 9: { $ret "property"; }
+        $case 10: { $ret "constant"; }
+        $case 11: { $ret "number"; }
+        $case 12: { $ret "string"; }
+        $case 13: { $ret "string_escape"; }
+        $case 14: { $ret "comment"; }
+        $case 15: { $ret "doc_comment"; }
+        $case 16: { $ret "operator"; }
+        $case 17: { $ret "punctuation"; }
+        $case 18: { $ret "engine_dunder"; }
+        $case 19: { $ret "state"; }
+        $case 20: { $ret "tier"; }
+        $case 21: { $ret "invalid"; }
+        else: { }
+    }
+    $ret "";
+}
+
+$fn:"hl_keyword_class"(uint64 id) -> uint64 {
+    $if (id == 16 || id == 17 || id == 18 || id == 19 || id == 128 || id == 129 || id == 130 || id == 131 || id == 142 || id == 143) { $ret HL_KEYWORD_DECL; }
+    $if ((id >= 20 && id <= 25) || (id >= 134 && id <= 137) || id == 139 || id == 140 || id == 141 || id == 144) { $ret HL_KEYWORD_CONTROL; }
+    $if (id == 26 || id == 27) { $ret HL_CONSTANT; }
+    $ret HL_KEYWORD;
+}
+
+$fn:"hl_is_primitive"(&[uint8] w) -> bool {
+    $ret lint_text_is(w, "int8") || lint_text_is(w, "int16") || lint_text_is(w, "int32") || lint_text_is(w, "int64") || lint_text_is(w, "uint8")
+        || lint_text_is(w, "uint16") || lint_text_is(w, "uint32") || lint_text_is(w, "uint64") || lint_text_is(w, "bool") || lint_text_is(w, "ptr")
+        || lint_text_is(w, "void") || lint_text_is(w, "str") || lint_text_is(w, "Arr");
+}
+
+$fn:"hl_is_screaming_word"(&[uint8] w) -> bool {
+    $var: uint64 i <- 0;
+    $var: bool letter <- false;
+    $while (i < w.len) {
+        $if (w[i] >= 'a' && w[i] <= 'z') { $ret false; }
+        $if (w[i] >= 'A' && w[i] <= 'Z') { letter <- true; }
+        i += 1;
+    }
+    $ret letter && w.len > 1;
+}
+
+$fn:"hl_add"(&[HlSpan] out, &uint64 n, uint64 start, uint64 len, uint64 class, uint64 flags) -> bool {
+    $if (len == 0) { $ret true; }
+    $if (*n >= out.len) { $ret false; }
+    out[*n].start <- start;
+    out[*n].len <- len;
+    out[*n].class <- class;
+    out[*n].flags <- flags;
+    *n <- *n + 1;
+    $ret true;
+}
+
+# a literal split into string and escape pieces
+$fn:"hl_add_literal"(&[uint8] src, &[HlSpan] out, &uint64 n, uint64 start, uint64 len) -> bool {
+    $var: uint64 i <- start;
+    $var: uint64 piece <- start;
+    $var: uint64 stop <- start + len;
+    $var: uint64 e <- 0;
+    $while (i < stop) {
+        $if (src[i] == '\\' && i + 1 < stop) {
+            e <- 2;
+            $if (src[i + 1] == 'x') { e <- 4; }
+            $if (src[i + 1] == 'u' && i + 2 < stop && src[i + 2] == '{') {
+                e <- 3;
+                $while (i + e < stop && src[i + e - 1] != '}') { e += 1; }
+            }
+            $if (i + e > stop) { e <- stop - i; }
+            $if (!hl_add(out, n, piece, i - piece, HL_STRING, 0)) { $ret false; }
+            $if (!hl_add(out, n, i, e, HL_STRING_ESCAPE, 0)) { $ret false; }
+            i <- i + e;
+            piece <- i;
+        } $else { i += 1; }
+    }
+    $ret hl_add(out, n, piece, stop - piece, HL_STRING, 0);
+}
+
+$fn:"hl_spans"(&[uint8] src, &[LintToken] toks, uint64 ntok, &[HlSpan] out, &uint64 count) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 class <- 0;
+    $var: uint64 flags <- 0;
+    $var: uint64 last_kw <- 0;
+    $var: uint64 last_op <- 0;
+    $var: uint64 prev_end <- 0;
+    $var: bool at_attr <- false;
+    $var: &[uint8] w <- src[0:0];
+    $while (i < ntok) {
+        k <- toks[i].kind;
+        class <- HL_PLAIN;
+        flags <- 0;
+        w <- src[toks[i].start:toks[i].start + toks[i].len];
+        $if (k == LTK_KEYWORD || k == LTK_SYSCALL) { class <- hl_keyword_class(toks[i].aux); }
+        $else $if (k == LTK_IDENT) {
+            $if (at_attr && toks[i].start == prev_end) { class <- HL_ATTRIBUTE; }
+            $else $if (hl_is_primitive(w)) { class <- HL_TYPE_NAME; }
+            $else $if (w.len >= 5 && w[0] == '_' && w[1] == '_' && w[w.len - 1] == '_' && w[w.len - 2] == '_') { class <- HL_ENGINE_DUNDER; }
+            $else $if (hl_is_screaming_word(w)) { class <- HL_CONSTANT; }
+            $else $if (last_op == LTN_OP_COLON && (last_kw == LTN_KW_STRUCT || last_kw == LTN_KW_ENUM)) { class <- HL_TYPE_NAME; flags <- HLF_DECLARATION; }
+        }
+        $else $if (k == LTK_INT || k == LTK_FLOAT) { class <- HL_NUMBER; }
+        $else $if (k == LTK_PATH) { class <- HL_STRING; }
+        $else $if (k == LTK_COMMENT) { class <- HL_COMMENT; }
+        $else $if (k == LTK_INVALID) { class <- HL_INVALID; }
+        $else $if (k == LTK_OPERATOR) {
+            $if ((toks[i].aux >= 86 && toks[i].aux <= 95) || toks[i].aux == 162) { class <- HL_PUNCTUATION; }
+            $else $if (toks[i].aux == 164) { class <- HL_ATTRIBUTE; }
+            $else { class <- HL_OPERATOR; }
+        }
+        $else $if (k == LTK_STRING || k == LTK_CHAR) {
+            class <- HL_STRING;
+            $if (k == LTK_STRING && last_op == LTN_OP_COLON && last_kw == LTN_KW_FN) { class <- HL_FUNCTION; flags <- HLF_DECLARATION; }
+        }
+        $if ((k == LTK_STRING || k == LTK_CHAR) && class == HL_STRING) {
+            $if (!hl_add_literal(src, out, &n, toks[i].start, toks[i].len)) { *count <- n; $ret 1; }
+        } $else {
+            $if (!hl_add(out, &n, toks[i].start, toks[i].len, class, flags)) { *count <- n; $ret 1; }
+        }
+        at_attr <- k == LTK_OPERATOR && toks[i].aux == 164;
+        prev_end <- toks[i].start + toks[i].len;
+        $if (!lint_is_trivia(k)) {
+            $if (k == LTK_KEYWORD || k == LTK_SYSCALL) { last_kw <- toks[i].aux; last_op <- 0; }
+            $else $if (k == LTK_OPERATOR) { last_op <- toks[i].aux; }
+            $else { last_kw <- 0; last_op <- 0; }
+            $if (k == LTK_OPERATOR && toks[i].aux != LTN_OP_COLON) { last_kw <- 0; }
+        }
+        i += 1;
+    }
+    *count <- n;
+    $ret 0;
+}

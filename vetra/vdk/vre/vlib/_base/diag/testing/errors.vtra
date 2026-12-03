@@ -1,0 +1,98 @@
+$lang: 6;
+# testing/errors.vtra : TestingLibError (std-testing-library section 21, band E14550..E14569), TestOutcome (6.3), kinds, markers, the item lifecycle (state machine) and fixture scopes (5.1).
+# Statuses: 0 success, otherwise the registered code. The two engine codes the library raises itself are ERR_TEST_DUPLICATE_NAME (9203) and ERR_TEST_SNAPSHOT_MISSING (9211).
+$enum: TestingLibError : uint16 {
+    ERR_TESTING_FIXTURE_CYCLE = 14550,
+    ERR_TESTING_FIXTURE_SCOPE_VIOLATION = 14551,
+    ERR_TESTING_FIXTURE_SETUP_FAILED = 14552,
+    ERR_TESTING_FIXTURE_TEARDOWN_FAILED = 14553,
+    ERR_TESTING_CASES_EMPTY = 14554,
+    ERR_TESTING_TAG_UNDECLARED = 14555,
+    ERR_TESTING_SELECT_SYNTAX = 14556,
+    ERR_TESTING_XFAIL_STRICT_PASSED = 14557,
+    ERR_TESTING_SEAM_UNDECLARED = 14558,
+    ERR_TESTING_PATCH_CONFLICT = 14559,
+    ERR_TESTING_PROP_HEALTH_CHECK = 14560,
+    ERR_TESTING_PROP_DB_CORRUPT = 14561,
+    ERR_TESTING_STATEFUL_NO_RULE = 14562,
+    ERR_TESTING_INLINE_SNAPSHOT_REWRITE = 14563,
+    ERR_TESTING_COVERAGE_MERGE_MISMATCH = 14564,
+    ERR_TESTING_MUTATION_BASELINE_RED = 14565,
+    ERR_TESTING_DOCTEST_DIRECTIVE = 14566,
+    ERR_TESTING_REPORT_SINK = 14567
+}
+
+$const: int64 TESTING_OK <- 0;
+$const: int64 TESTING_E_FIXTURE_CYCLE <- TestingLibError::ERR_TESTING_FIXTURE_CYCLE as int64;
+$const: int64 TESTING_E_FIXTURE_SCOPE <- TestingLibError::ERR_TESTING_FIXTURE_SCOPE_VIOLATION as int64;
+$const: int64 TESTING_E_SETUP_FAILED <- TestingLibError::ERR_TESTING_FIXTURE_SETUP_FAILED as int64;
+$const: int64 TESTING_E_TEARDOWN_FAILED <- TestingLibError::ERR_TESTING_FIXTURE_TEARDOWN_FAILED as int64;
+$const: int64 TESTING_E_CASES_EMPTY <- TestingLibError::ERR_TESTING_CASES_EMPTY as int64;
+$const: int64 TESTING_E_TAG_UNDECLARED <- TestingLibError::ERR_TESTING_TAG_UNDECLARED as int64;
+$const: int64 TESTING_E_SELECT_SYNTAX <- TestingLibError::ERR_TESTING_SELECT_SYNTAX as int64;
+$const: int64 TESTING_E_XFAIL_STRICT <- TestingLibError::ERR_TESTING_XFAIL_STRICT_PASSED as int64;
+$const: int64 TESTING_E_SINK <- TestingLibError::ERR_TESTING_REPORT_SINK as int64;
+$const: int64 TESTING_E_DUPLICATE_NAME <- 9203;
+$const: int64 TESTING_E_SNAPSHOT_MISSING <- 9211;
+# a full table (items, tags, fixtures, arena) is reported with the report sink code of the band: there is no capacity code
+$const: int64 TESTING_E_CAPACITY <- TestingLibError::ERR_TESTING_REPORT_SINK as int64;
+
+$const: uint64 OUT_PASSED <- 0;
+$const: uint64 OUT_FAILED <- 1;
+$const: uint64 OUT_ERROR <- 2;
+$const: uint64 OUT_SKIPPED <- 3;
+$const: uint64 OUT_IGNORED <- 4;
+$const: uint64 OUT_XFAILED <- 5;
+$const: uint64 OUT_XPASSED <- 6;
+$const: uint64 OUT_TIMED_OUT <- 7;
+$const: uint64 OUT_FLAKY <- 8;
+$const: uint64 OUT_PANICKED <- 9;
+$const: uint64 OUT_NONE <- 255;
+
+$const: uint64 KIND_TEST <- 0;
+$const: uint64 KIND_BENCH <- 1;
+$const: uint64 KIND_FUZZ <- 2;
+$const: uint64 KIND_KAT <- 3;
+$const: uint64 KIND_VERIFY <- 4;
+$const: uint64 KIND_CONCURRENT <- 5;
+
+$const: uint64 MARK_SKIP <- 1;
+$const: uint64 MARK_XFAIL <- 2;
+$const: uint64 MARK_XFAIL_STRICT <- 4;
+$const: uint64 MARK_IGNORE <- 8;
+
+$const: uint64 SCOPE_TEST <- 0;
+$const: uint64 SCOPE_MODULE <- 1;
+$const: uint64 SCOPE_PACKAGE <- 2;
+$const: uint64 SCOPE_SESSION <- 3;
+
+# the lifecycle of one item and its events; testing_state_next returns the next state or ST_INVALID
+$const: uint64 ST_DISCOVERED <- 0;
+$const: uint64 ST_SELECTED <- 1;
+$const: uint64 ST_SETTING_UP <- 2;
+$const: uint64 ST_RUNNING <- 3;
+$const: uint64 ST_TEARING_DOWN <- 4;
+$const: uint64 ST_FINISHED <- 5;
+$const: uint64 ST_REPORTED <- 6;
+$const: uint64 ST_INVALID <- 99;
+$const: uint64 EV_SELECT <- 0;
+$const: uint64 EV_SETUP_BEGIN <- 1;
+$const: uint64 EV_SETUP_OK <- 2;
+$const: uint64 EV_SETUP_FAIL <- 3;
+$const: uint64 EV_BODY_DONE <- 4;
+$const: uint64 EV_TEARDOWN_DONE <- 5;
+$const: uint64 EV_REPORT <- 6;
+$const: uint64 EV_SKIP <- 7;
+
+$fn:"testing_state_next"(uint64 state, uint64 event) -> uint64 {
+    $if (state == ST_DISCOVERED && event == EV_SELECT) { $ret ST_SELECTED; }
+    $if (state == ST_DISCOVERED && event == EV_SKIP) { $ret ST_FINISHED; }
+    $if (state == ST_SELECTED && event == EV_SETUP_BEGIN) { $ret ST_SETTING_UP; }
+    $if (state == ST_SELECTED && event == EV_SKIP) { $ret ST_FINISHED; }
+    $if (state == ST_SETTING_UP && event == EV_SETUP_OK) { $ret ST_RUNNING; }
+    $if (state == ST_SETTING_UP && event == EV_SETUP_FAIL) { $ret ST_TEARING_DOWN; }
+    $if (state == ST_RUNNING && event == EV_BODY_DONE) { $ret ST_TEARING_DOWN; }
+    $if (state == ST_TEARING_DOWN && event == EV_TEARDOWN_DONE) { $ret ST_FINISHED; }
+    $if (state == ST_FINISHED && event == EV_REPORT) { $ret ST_REPORTED; }
+    $ret ST_INVALID;
+}

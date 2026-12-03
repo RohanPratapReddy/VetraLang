@@ -1,0 +1,184 @@
+$lang: 6;
+# testing/registry.vtra : the test registry (std-testing-library sections 2, 3, 6.1, 6.2): explicit registration tables over caller storage instead of attributes. The body of an item is a function
+# pointer `$fn(&TestCtx) -> int64` (0 normal, anything else is a panic with that code). Ids are "<module>::<name>", copied into the registry arena.
+#   TestItem { name_off, name_len, mod_off, mod_len, mod_ord, kind, flags, tags, body, nfx, fx[4], case_index, param, skip_reason, last_outcome, state }
+#   TestRegistry { items, n, arena, nbytes, tags (&[str]), ntags, nmods }, testing_registry_new(&R, items, arena, tag_names)
+#   testing_tag_declare(&R, str tag) -> status (bit index = declaration order, at most 64), testing_tag_mask(&R, str tag, &uint64 mask) -> status (ERR_TESTING_TAG_UNDECLARED)
+#   testing_register(&R, str module, str name, kind, body, &uint64 idx) -> status (duplicate id: 9203), testing_register_cases(&R, str module, str base, kind, body, &[str] ids, &[int64] params, n, &uint64 first) -> status
+#   (ids may have fewer entries than params: the missing ones are case_<index>; zero rows is ERR_TESTING_CASES_EMPTY; the id of a row is base[id]; the param of a row reaches the body as ctx.param)
+#   testing_item_tags(&R, idx, mask), testing_item_mark(&R, idx, flags, str reason), testing_item_needs(&R, idx, fixture) -> status (at most 4), testing_item_id(&R, idx, &DebugTx)
+#   testing_item_name(&R, idx) -> &[uint8], testing_item_module(&R, idx) -> &[uint8], testing_bytes_eq(&[uint8], &[uint8]) -> bool
+$import: ../debug/textout;
+$import: ./errors;
+$import: ./assert;
+
+$struct:TestItem {
+    uint64 name_off;
+    uint64 name_len;
+    uint64 mod_off;
+    uint64 mod_len;
+    uint64 mod_ord;
+    uint64 kind;
+    uint64 flags;
+    uint64 tags;
+    $fn(&TestCtx) -> int64 body;
+    uint64 nfx;
+    Arr[uint64:4] fx;
+    uint64 case_index;
+    int64 param;
+    str skip_reason;
+    uint64 last_outcome;
+    uint64 state;
+}
+
+$struct:TestRegistry {
+    &[TestItem] items;
+    uint64 n;
+    &[uint8] arena;
+    uint64 nbytes;
+    &[str] tags;
+    uint64 ntags;
+    uint64 nmods;
+}
+
+$fn:"testing_registry_new"(&TestRegistry r, &[TestItem] items, &[uint8] arena, &[str] tag_names) {
+    r.items <- items;
+    r.n <- 0;
+    r.arena <- arena;
+    r.nbytes <- 0;
+    r.tags <- tag_names;
+    r.ntags <- 0;
+    r.nmods <- 0;
+    $ret;
+}
+
+$fn:"testing_bytes_eq"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"testing_item_name"(&TestRegistry r, uint64 i) -> &[uint8] {
+    $ret r.arena[r.items[i].name_off:r.items[i].name_off + r.items[i].name_len];
+}
+
+$fn:"testing_item_module"(&TestRegistry r, uint64 i) -> &[uint8] {
+    $ret r.arena[r.items[i].mod_off:r.items[i].mod_off + r.items[i].mod_len];
+}
+
+$fn:"testing_item_id"(&TestRegistry r, uint64 i, &DebugTx o) {
+    debug_tx_bytes(o, testing_item_module(r, i));
+    debug_tx_text(o, "::");
+    debug_tx_bytes(o, testing_item_name(r, i));
+    $ret;
+}
+
+$fn:"testing_tag_declare"(&TestRegistry r, str tag) -> int64 {
+    $if (r.ntags >= 64 || r.ntags >= r.tags.len) { $ret TESTING_E_CAPACITY; }
+    r.tags[r.ntags] <- tag;
+    r.ntags += 1;
+    $ret TESTING_OK;
+}
+
+$fn:"testing_tag_mask"(&TestRegistry r, str tag, &uint64 mask) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < r.ntags) {
+        $if (testing_bytes_eq(r.tags[i], tag)) { *mask <- 1 <&s i; $ret TESTING_OK; }
+        i += 1;
+    }
+    $ret TESTING_E_TAG_UNDECLARED;
+}
+
+# copy bytes into the arena, returns the offset or the arena size + 1 when full
+$fn:"testing_arena_put"(&TestRegistry r, &[uint8] s) -> uint64 {
+    $var: uint64 at <- r.nbytes;
+    $var: uint64 i <- 0;
+    $if (at + s.len > r.arena.len) { $ret r.arena.len + 1; }
+    $while (i < s.len) { r.arena[at + i] <- s[i]; i += 1; }
+    r.nbytes += s.len;
+    $ret at;
+}
+
+$fn:"testing_register_named"(&TestRegistry r, str module, &[uint8] name, uint64 kind, $fn(&TestCtx) -> int64 body, uint64 case_index, int64 param, &uint64 idx) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 mo <- 0;
+    $var: uint64 no <- 0;
+    $var: uint64 ord <- 0;
+    $var: bool found <- false;
+    $if (r.n >= r.items.len) { $ret TESTING_E_CAPACITY; }
+    $while (i < r.n) {
+        $if (testing_bytes_eq(testing_item_module(r, i), module) && testing_bytes_eq(testing_item_name(r, i), name)) { $ret TESTING_E_DUPLICATE_NAME; }
+        $if (testing_bytes_eq(testing_item_module(r, i), module)) { ord <- r.items[i].mod_ord; found <- true; }
+        i += 1;
+    }
+    $if (!found) { ord <- r.nmods; r.nmods += 1; }
+    mo <- testing_arena_put(r, module);
+    $if (mo > r.arena.len) { $ret TESTING_E_CAPACITY; }
+    no <- testing_arena_put(r, name);
+    $if (no > r.arena.len) { $ret TESTING_E_CAPACITY; }
+    i <- r.n;
+    r.items[i].name_off <- no;
+    r.items[i].name_len <- name.len;
+    r.items[i].mod_off <- mo;
+    r.items[i].mod_len <- module.len;
+    r.items[i].mod_ord <- ord;
+    r.items[i].kind <- kind;
+    r.items[i].flags <- 0;
+    r.items[i].tags <- 0;
+    r.items[i].body <- body;
+    r.items[i].nfx <- 0;
+    r.items[i].case_index <- case_index;
+    r.items[i].param <- param;
+    r.items[i].skip_reason <- "";
+    r.items[i].last_outcome <- OUT_NONE;
+    r.items[i].state <- ST_DISCOVERED;
+    r.n += 1;
+    *idx <- i;
+    $ret TESTING_OK;
+}
+
+$fn:"testing_register"(&TestRegistry r, str module, str name, uint64 kind, $fn(&TestCtx) -> int64 body, &uint64 idx) -> int64 {
+    $ret testing_register_named(r, module, name, kind, body, 0, 0, idx);
+}
+
+$static: Arr[uint8:96] testing_case_name;
+
+$fn:"testing_register_cases"(&TestRegistry r, str module, str base, uint64 kind, $fn(&TestCtx) -> int64 body, &[str] ids, &[int64] params, uint64 n, &uint64 first) -> int64 {
+    $var: uint64 k <- 0;
+    $var: DebugTx w;
+    $var: int64 st <- 0;
+    $var: uint64 idx <- 0;
+    $if (n == 0 || params.len < n) { $ret TESTING_E_CASES_EMPTY; }
+    $while (k < n) {
+        debug_tx_init(&w, testing_case_name[0:96]);
+        debug_tx_text(&w, base);
+        debug_tx_byte(&w, '[');
+        $if (k < ids.len) { debug_tx_text(&w, ids[k]); } $else { debug_tx_text(&w, "case_"); debug_tx_uint(&w, k); }
+        debug_tx_byte(&w, ']');
+        $if (!debug_tx_ok(&w)) { $ret TESTING_E_CAPACITY; }
+        st <- testing_register_named(r, module, debug_tx_view(&w), kind, body, k, params[k], &idx);
+        $if (st != 0) { $ret st; }
+        $if (k == 0) { *first <- idx; }
+        k += 1;
+    }
+    $ret TESTING_OK;
+}
+
+$fn:"testing_item_tags"(&TestRegistry r, uint64 i, uint64 mask) {
+    r.items[i].tags <- mask;
+    $ret;
+}
+
+$fn:"testing_item_mark"(&TestRegistry r, uint64 i, uint64 flags, str reason) {
+    r.items[i].flags <- flags;
+    r.items[i].skip_reason <- reason;
+    $ret;
+}
+
+$fn:"testing_item_needs"(&TestRegistry r, uint64 i, uint64 fixture) -> int64 {
+    $if (r.items[i].nfx >= 4) { $ret TESTING_E_CAPACITY; }
+    r.items[i].fx[r.items[i].nfx] <- fixture;
+    r.items[i].nfx += 1;
+    $ret TESTING_OK;
+}

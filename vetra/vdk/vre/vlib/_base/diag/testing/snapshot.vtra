@@ -1,0 +1,59 @@
+$lang: 6;
+# testing/snapshot.vtra : snapshot and golden comparison (std-testing-library section 10) over in memory text: the stored text comes from the caller (file reading is the fs module's).
+#   testing_snapshot_path(&TestRegistry, idx, str name, &DebugTx) writes "<module>/<test>@<name>.snap"
+#   testing_snapshot_normalize(&[uint8] text) -> length without trailing spaces on every line and without trailing blank lines (comparison ignores them, the file keeps what was stored)
+#   testing_snapshot_check(&TestCtx, str name, &[uint8] actual, &[uint8] stored, bool have_stored, bool accept) -> status:
+#     match 0; stored absent and accept false: ERR_TEST_SNAPSHOT_MISSING (9211), failure recorded; stored absent or different with accept true: status 1 (the caller writes `actual`);
+#     different: failure with a line diff, status 2
+$import: ../debug/textout;
+$import: ./errors;
+$import: ./assert;
+$import: ./registry;
+
+$fn:"testing_snapshot_path"(&TestRegistry r, uint64 idx, str name, &DebugTx o) {
+    debug_tx_bytes(o, testing_item_module(r, idx));
+    debug_tx_byte(o, '/');
+    debug_tx_bytes(o, testing_item_name(r, idx));
+    debug_tx_byte(o, '@');
+    debug_tx_text(o, name);
+    debug_tx_text(o, ".snap");
+    $ret;
+}
+
+# the normalized form is written into out; returns its length
+$fn:"testing_snapshot_normalize"(&[uint8] text, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 keep <- 0;
+    $while (i < text.len) {
+        $if (text[i] == 10) {
+            $while (n > keep && out[n - 1] == 32) { n -= 1; }
+            out[n] <- 10;
+            n += 1;
+            keep <- n;
+        } $else { out[n] <- text[i]; n += 1; }
+        i += 1;
+    }
+    $while (n > 0 && (out[n - 1] == 10 || out[n - 1] == 32)) { n -= 1; }
+    $ret n;
+}
+
+$static: Arr[uint8:2048] testing_snap_a;
+$static: Arr[uint8:2048] testing_snap_b;
+
+$fn:"testing_snapshot_check"(&TestCtx c, str name, &[uint8] actual, &[uint8] stored, bool have_stored, bool accept) -> int64 {
+    $var: uint64 na <- 0;
+    $var: uint64 nb <- 0;
+    $if (!have_stored) {
+        $if (accept) { $ret 1; }
+        testing_fail(c, "snapshot missing");
+        $ret TESTING_E_SNAPSHOT_MISSING;
+    }
+    $if (actual.len > 2048 || stored.len > 2048) { testing_fail(c, "snapshot too large to compare"); $ret TESTING_E_CAPACITY; }
+    na <- testing_snapshot_normalize(actual, testing_snap_a[0:2048]);
+    nb <- testing_snapshot_normalize(stored, testing_snap_b[0:2048]);
+    $if (testing_bytes_eq(testing_snap_a[0:na], testing_snap_b[0:nb])) { $ret 0; }
+    $if (accept) { $ret 1; }
+    testing_assert_eq_text(c, name, testing_snap_b[0:nb], testing_snap_a[0:na]);
+    $ret 2;
+}

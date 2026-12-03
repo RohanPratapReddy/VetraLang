@@ -1,0 +1,36 @@
+$lang: 6;
+# property.vtra : property testing and mocking (doc 8, 9) over generics and closures. The case generator is a closure from a 64 bit random word to a value; the property returns true when it holds; the shrinker returns a simpler value (the same value when none).
+# Statuses: 0 property held for all cases, 1 failed (the shrunk counterexample is in *out).
+$fn:"testing_prop_mix"(uint64 z0) -> uint64 {
+    $var: uint64 z <- z0 + 0x9E3779B97F4A7C15;
+    z <- (z ^ (z >&s 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >&s 31);
+}
+$fn:"testing_prop_check"[T](uint64 seed, int64 cases, fn(uint64) -> T gen, fn(T) -> bool prop, fn(T) -> T shrink, &T out) -> int64 {
+    $var: int64 i <- 0; $var: uint64 s <- seed; $var: T v <- gen(0); $var: T w <- v; $var: int64 round <- 0;
+    $while (i < cases) {
+        s <- testing_prop_mix(s);
+        v <- gen(s);
+        $if (!prop(v)) {
+            round <- 0;
+            $while (round < 4096) {
+                w <- shrink(v);
+                $if (prop(w)) { $break; }
+                v <- w; round += 1;
+            }
+            *out <- v;
+            $ret 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+# call recorder: stub answers, the mock counts calls and keeps the last argument
+$struct: TestMock { int64 calls; int64 last_arg; int64 last_result; }
+$fn:"testing_mock_new"(&TestMock m) { m.calls <- 0; m.last_arg <- 0; m.last_result <- 0; $ret; }
+$fn:"testing_mock_call"(&TestMock m, fn(int64) -> int64 stub, int64 arg) -> int64 {
+    m.calls += 1; m.last_arg <- arg; m.last_result <- stub(arg);
+    $ret m.last_result;
+}
+$fn:"testing_mock_verify_times"(&TestMock m, int64 n) -> bool { $ret m.calls == n; }

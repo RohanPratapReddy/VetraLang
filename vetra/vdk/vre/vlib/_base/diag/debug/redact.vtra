@@ -1,0 +1,158 @@
+$lang: 6;
+# debug/redact.vtra : the redaction engine (std-debug-library section 12) over text and names. Rules: ByType (exact type path), ByName (case insensitive glob with * and ?),
+# ByValue (the built-in token shapes: JWT, AWS access key id, GitHub token, PEM private key), ByRegion (exact tier name). Fails closed: text that cannot be classified is never copied.
+#   Redactor { mode, nrules, rule_kind[16], rule_pat[16], placeholder, hits by kind }, debug_redactor_new(&Redactor, mode), debug_redactor_add(&Redactor, kind, str pattern) -> status
+#   debug_redact_glob(str pat, str text) -> bool, debug_redact_secret_name(&Redactor, str name) -> bool, debug_redact_secret_type(&Redactor, str type_path) -> bool
+#   debug_redact_value_shape(str text) -> bool, debug_redact_value(&Redactor, &DebugTx, str name, str type_path, str text) -> bool (true when replaced by the placeholder)
+#   debug_redact_text(&Redactor, str text, &DebugTx out) -> count of token spans replaced
+$import: ./errors;
+$import: ./textout;
+
+$const: uint64 REDACT_OFF <- 0;
+$const: uint64 REDACT_STANDARD <- 1;
+$const: uint64 REDACT_STRICT <- 2;
+$const: uint64 REDACT_BY_TYPE <- 0;
+$const: uint64 REDACT_BY_NAME <- 1;
+$const: uint64 REDACT_BY_VALUE <- 2;
+$const: uint64 REDACT_BY_REGION <- 3;
+$const: uint64 REDACT_MAX_RULES <- 16;
+
+$struct:Redactor {
+    uint64 mode;
+    uint64 nrules;
+    Arr[uint64:16] kind;
+    Arr[str:16] pat;
+    str placeholder;
+    Arr[uint64:4] hits;
+}
+
+$fn:"debug_redactor_new"(&Redactor r, uint64 mode) {
+    $var: uint64 i <- 0;
+    r.mode <- mode;
+    r.nrules <- 0;
+    r.placeholder <- "<redacted>";
+    $while (i < 4) { r.hits[i] <- 0; i += 1; }
+    $ret;
+}
+
+$fn:"debug_redactor_add"(&Redactor r, uint64 kind, str pattern) -> int64 {
+    $if (pattern.len == 0 || kind > 3 || r.nrules >= REDACT_MAX_RULES) { $ret DEBUG_E_RULE_INVALID; }
+    r.kind[r.nrules] <- kind;
+    r.pat[r.nrules] <- pattern;
+    r.nrules += 1;
+    $ret DEBUG_OK;
+}
+
+$fn:"debug_redact_lower"(uint64 c) -> uint64 {
+    $if (c >= 'A' && c <= 'Z') { $ret c + 32; }
+    $ret c;
+}
+
+# glob: * any run (including empty), ? one byte; case insensitive; iterative with one backtrack point
+$fn:"debug_redact_glob"(str pat, str text) -> bool {
+    $var: uint64 p <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 star <- pat.len + 1;
+    $var: uint64 mark <- 0;
+    $while (t < text.len) {
+        $if (p < pat.len && pat[p] == '*') { star <- p; mark <- t; p += 1; $continue; }
+        $if (p < pat.len && (pat[p] == '?' || debug_redact_lower(pat[p] as uint64) == debug_redact_lower(text[t] as uint64))) { p += 1; t += 1; $continue; }
+        $if (star <= pat.len) { p <- star + 1; mark += 1; t <- mark; $continue; }
+        $ret false;
+    }
+    $while (p < pat.len && pat[p] == '*') { p += 1; }
+    $ret p == pat.len;
+}
+
+$fn:"debug_redact_rule_hit"(&Redactor r, uint64 kind, str key) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < r.nrules) {
+        $if (r.kind[i] == kind) {
+            $if (kind == REDACT_BY_NAME) { $if (debug_redact_glob(r.pat[i], key)) { $ret true; } }
+            $else { $if (r.pat[i].len == key.len && debug_redact_glob(r.pat[i], key)) { $ret true; } }
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"debug_redact_secret_name"(&Redactor r, str name) -> bool {
+    $if (debug_redact_glob("*password*", name) || debug_redact_glob("*passwd*", name) || debug_redact_glob("*token*", name) || debug_redact_glob("*secret*", name)
+        || debug_redact_glob("*api_key*", name) || debug_redact_glob("authorization", name) || debug_redact_glob("cookie", name)) { $ret true; }
+    $ret debug_redact_rule_hit(r, REDACT_BY_NAME, name);
+}
+
+$fn:"debug_redact_secret_type"(&Redactor r, str type_path) -> bool {
+    $if (debug_redact_glob("*SecretKey", type_path) || debug_redact_glob("Zeroizing*", type_path) || debug_redact_glob("$secret*", type_path)) { $ret true; }
+    $ret debug_redact_rule_hit(r, REDACT_BY_TYPE, type_path);
+}
+
+$fn:"debug_redact_is_b64url"(uint64 c) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+}
+
+# length of the token shape starting at text[at], 0 when none
+$fn:"debug_redact_token_at"(str text, uint64 at) -> uint64 {
+    $var: uint64 i <- at;
+    $var: uint64 segs <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $if (at + 20 <= text.len && text[at] == 'A' && text[at + 1] == 'K' && text[at + 2] == 'I' && text[at + 3] == 'A') {
+        k <- 4;
+        $while (k < 20 && ((text[at + k] >= 'A' && text[at + k] <= 'Z') || (text[at + k] >= '0' && text[at + k] <= '9'))) { k += 1; }
+        $if (k == 20) { $ret 20; }
+    }
+    $if (at + 40 <= text.len && text[at] == 'g' && text[at + 1] == 'h' && text[at + 2] == 'p' && text[at + 3] == '_') {
+        k <- 4;
+        $while (k < 40 && debug_redact_is_b64url(text[at + k] as uint64) && text[at + k] != '-') { k += 1; }
+        $if (k == 40) { $ret 40; }
+    }
+    $if (at + 11 <= text.len && text[at] == '-' && text[at + 1] == '-' && text[at + 2] == '-' && text[at + 3] == '-' && text[at + 4] == '-' && text[at + 5] == 'B' && text[at + 6] == 'E') {
+        # "-----BEGIN ... PRIVATE KEY-----": the token runs to the end of the text
+        $ret text.len - at;
+    }
+    # JWT: three base64url segments of length >= 4 separated by dots, the first starting with "eyJ"
+    $if (at + 3 <= text.len && text[at] == 'e' && text[at + 1] == 'y' && text[at + 2] == 'J') {
+        $while (i < text.len) {
+            n <- 0;
+            $while (i < text.len && debug_redact_is_b64url(text[i] as uint64)) { i += 1; n += 1; }
+            $if (n < 4) { $ret 0; }
+            segs += 1;
+            $if (segs == 3) { $ret i - at; }
+            $if (i < text.len && text[i] == '.') { i += 1; } $else { $ret 0; }
+        }
+    }
+    $ret 0;
+}
+
+$fn:"debug_redact_value_shape"(str text) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < text.len) {
+        $if (debug_redact_token_at(text, i) > 0) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+
+# debug_redact_value: renders `text` for the variable `name` of type `type_path` into out, or the placeholder; true when replaced.
+# Strict mode replaces every value of an unknown type (type_path empty); a secret never leaves in part (no length hint).
+$fn:"debug_redact_value"(&Redactor r, &DebugTx out, str name, str type_path, str text) -> bool {
+    $if (debug_redact_secret_type(r, type_path)) { r.hits[0] += 1; debug_tx_text(out, r.placeholder); $ret true; }
+    $if (debug_redact_secret_name(r, name)) { r.hits[1] += 1; debug_tx_text(out, r.placeholder); $ret true; }
+    $if (debug_redact_value_shape(text)) { r.hits[2] += 1; debug_tx_text(out, r.placeholder); $ret true; }
+    $if (r.mode == REDACT_STRICT && type_path.len == 0) { debug_tx_text(out, "<unprintable>"); $ret true; }
+    debug_tx_text(out, text);
+    $ret false;
+}
+
+$fn:"debug_redact_text"(&Redactor r, str text, &DebugTx out) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 len <- 0;
+    $while (i < text.len) {
+        len <- debug_redact_token_at(text, i);
+        $if (len > 0) { debug_tx_text(out, r.placeholder); r.hits[2] += 1; n += 1; i += len; }
+        $else { debug_tx_byte(out, text[i] as uint64); i += 1; }
+    }
+    $ret n;
+}

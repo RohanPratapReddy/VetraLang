@@ -1,0 +1,55 @@
+$lang: 6;
+# logging_lib/watched.vtra : WatchedFileHandler (doc 6): reopen the log file when the file at the path is no longer the file the descriptor holds (device or inode changed, or the path is gone).
+#   LogWatched { fd, dev, ino, path (text, at most 511 bytes), path_len }
+#   log_watched_open(&LogWatched, &[uint8] path) -> status   opens for append and create, records device and inode (LOG_E_TRANSPORT when the open fails or the path is too long)
+#   log_watched_changed(&LogWatched) -> bool   true when the path now names another file or no file
+#   log_watched_reopen(&LogWatched) -> status   reopen_if_needed: when changed, close and open again; 0 either way
+#   log_watched_close(&LogWatched) -> status
+$import: ./errors;
+$import: ../../os/services;
+$import: ../../stdio/direct;
+
+$struct:LogWatched {
+    int64 fd;
+    uint64 dev;
+    uint64 ino;
+    uint64 path_len;
+    Arr[uint8:512] path;
+}
+
+$fn:"log_watched_open"(&LogWatched w, &[uint8] path) -> int64 {
+    $var: uint64 i <- 0;
+    $var: StatResult st;
+    $var: int64 fd <- 0;
+    $if (path.len == 0 || path.len > 511) { $ret LOG_E_TRANSPORT; }
+    $while (i < path.len) { w.path[i] <- path[i]; i += 1; }
+    w.path[i] <- 0;
+    w.path_len <- path.len;
+    fd <- os_sys_open(w.path[0:path.len + 1], 0x441, 0x1B6);
+    $if (fd < 0) { w.fd <- 0 - 1; $ret LOG_E_TRANSPORT; }
+    $if (os_sys_fstat(fd, &st) < 0) { os_sys_close(fd); w.fd <- 0 - 1; $ret LOG_E_TRANSPORT; }
+    w.fd <- fd; w.dev <- st.st_dev; w.ino <- st.st_ino;
+    $ret 0;
+}
+
+$fn:"log_watched_changed"(&LogWatched w) -> bool {
+    $var: StatResult st;
+    $if (os_sys_stat(w.path[0:w.path_len + 1], &st) < 0) { $ret true; }
+    $ret st.st_dev != w.dev || st.st_ino != w.ino;
+}
+
+$fn:"log_watched_close"(&LogWatched w) -> int64 {
+    $var: int64 r <- 0;
+    $if (w.fd >= 0) { r <- os_sys_close(w.fd); w.fd <- 0 - 1; }
+    $if (r < 0) { $ret LOG_E_TRANSPORT; }
+    $ret 0;
+}
+
+$fn:"log_watched_reopen"(&LogWatched w) -> int64 {
+    $var: Arr[uint8:512] keep;
+    $var: uint64 i <- 0;
+    $if (!log_watched_changed(w)) { $ret 0; }
+    $while (i < w.path_len) { keep[i] <- w.path[i]; i += 1; }
+    log_watched_close(w);
+    $ret log_watched_open(w, keep[0:w.path_len]);
+}

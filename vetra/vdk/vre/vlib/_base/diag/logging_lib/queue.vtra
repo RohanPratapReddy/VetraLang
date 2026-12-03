@@ -1,0 +1,95 @@
+$lang: 6;
+# logging_lib/queue.vtra : QueueHandler and QueueListener (doc 6) over a bounded ring of formatted records in caller storage.
+#   LogQueue { store, head, used, count, capacity (entry slots) }, log_queue_init(&LogQueue, &[uint8] store, &[LogQEnt] ents)
+#   LogQEnt { off, len, level }, log_queue_enqueue(&LogQueue, &[LogQEnt] ents, &[uint8] data, level) -> status   LOG_E_QUEUE_FULL when no slot or no room (QueueHandler.enqueue is put_nowait)
+#   log_queue_dequeue(&LogQueue, &[LogQEnt] ents, &[uint8] out, &uint64 n, &uint64 level) -> status  the oldest record (LOG_E_QUEUE_FULL reused: none is LOG_E_LISTENER_STATE) ; 0 and n
+#   LogListener { running, respect_handler_level, handled, handler }  handler is $fn(&[uint8] data, uint64 level, uint64 handler_level) -> int64
+#   log_queue_listener_start(&LogListener) -> status   LOG_E_LISTENER_STATE when running;  log_queue_listener_stop(&LogListener, &LogQueue, &[LogQEnt], &[uint8] scratch) -> status
+#       stop delivers every queued record first (the sentinel that ends the worker), then marks it not running; LOG_E_LISTENER_STATE when not running
+#   log_queue_listener_pump(&LogListener, &LogQueue, &[LogQEnt], &[uint8] scratch, handler_level) -> number delivered   delivers every queued record in order; with
+#       respect_handler_level a record below handler_level is skipped
+$import: ./errors;
+
+$struct:LogQEnt {
+    uint64 off;
+    uint64 len;
+    uint64 level;
+}
+
+$struct:LogQueue {
+    &[uint8] store;
+    uint64 head;
+    uint64 used;
+    uint64 count;
+    uint64 first;
+}
+
+$struct:LogListener {
+    bool running;
+    bool respect_handler_level;
+    uint64 handled;
+    $fn(&[uint8], uint64, uint64) -> int64 handler;
+}
+
+$fn:"log_queue_init"(&LogQueue q, &[uint8] store) { q.store <- store; q.head <- 0; q.used <- 0; q.count <- 0; q.first <- 0; $ret; }
+
+# ents is a ring of record descriptors; the byte store is a ring too
+$fn:"log_queue_enqueue"(&LogQueue q, &[LogQEnt] ents, &[uint8] data, uint64 level) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 slot <- 0;
+    $var: uint64 at <- 0;
+    $if (q.count >= ents.len || q.used + data.len > q.store.len) { $ret LOG_E_QUEUE_FULL; }
+    at <- (q.head + q.used) % q.store.len;
+    $while (i < data.len) { q.store[(at + i) % q.store.len] <- data[i]; i += 1; }
+    slot <- (q.first + q.count) % ents.len;
+    ents[slot].off <- at; ents[slot].len <- data.len; ents[slot].level <- level;
+    q.used += data.len;
+    q.count += 1;
+    $ret 0;
+}
+
+$fn:"log_queue_dequeue"(&LogQueue q, &[LogQEnt] ents, &[uint8] out, &uint64 n, &uint64 level) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 len <- 0;
+    *n <- 0;
+    $if (q.count == 0) { $ret LOG_E_LISTENER_STATE; }
+    len <- ents[q.first].len;
+    $if (len > out.len) { $ret LOG_E_QUEUE_FULL; }
+    $while (i < len) { out[i] <- q.store[(ents[q.first].off + i) % q.store.len]; i += 1; }
+    *n <- len;
+    *level <- ents[q.first].level;
+    q.head <- (q.head + len) % q.store.len;
+    q.used -= len;
+    q.first <- (q.first + 1) % ents.len;
+    q.count -= 1;
+    $ret 0;
+}
+
+$fn:"log_queue_listener_start"(&LogListener l) -> int64 {
+    $if (l.running) { $ret LOG_E_LISTENER_STATE; }
+    l.running <- true;
+    l.handled <- 0;
+    $ret 0;
+}
+
+$fn:"log_queue_listener_pump"(&LogListener l, &LogQueue q, &[LogQEnt] ents, &[uint8] scratch, uint64 handler_level) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 level <- 0;
+    $var: uint64 done <- 0;
+    $while (q.count > 0) {
+        $if (log_queue_dequeue(q, ents, scratch, &n, &level) != 0) { $break; }
+        $if (!l.respect_handler_level || level >= handler_level) {
+            l.handler(scratch[0:n], level, handler_level);
+            l.handled += 1;
+            done += 1;
+        }
+    }
+    $ret done;
+}
+
+$fn:"log_queue_listener_stop"(&LogListener l, &LogQueue q, &[LogQEnt] ents, &[uint8] scratch) -> int64 {
+    $if (!l.running) { $ret LOG_E_LISTENER_STATE; }
+    log_queue_listener_pump(l, q, ents, scratch, 0);
+    l.running <- false;
+    $ret 0;
+}

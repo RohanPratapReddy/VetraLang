@@ -1,0 +1,213 @@
+$lang: 6;
+# profiler/export.vtra : text and byte writers of the trace formats (std-profiling-and-inspection-library section 8): folded stacks, speedscope JSON (sampled), Chrome trace event JSON, and the
+#   prof_export_folded(&SampleSet, &DebugTx)             "a;b;c 17" per distinct stack; ';' and newline inside a frame name become ':' and ' '
+#   prof_export_speedscope(&SampleSet, str name, &DebugTx)   frames, one sampled profile in nanoseconds; samples are the distinct stacks, weights their summed weights
+#   prof_export_chrome(&ProfSession, &DebugTx)           spans as complete events ("X", microseconds with three decimals), counters as "C" events at the end of the session
+#   prof_export_pprof(&SampleSet, &DebugTx)              profile.proto: string table (index zero empty), sample type "samples"/"nanoseconds", function, location, sample (leaf first)
+$import: ../debug/textout;
+$import: ./errors;
+$import: ./spans;
+$import: ./sampler;
+
+$fn:"prof_frame_clean"(&DebugTx o, &SampleSet s, uint64 id) {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $while (i < s.frames[id].len) {
+        c <- s.names[s.frames[id].off + i] as uint64;
+        $if (c == ';') { c <- ':'; }
+        $if (c == 10) { c <- 32; }
+        debug_tx_byte(o, c);
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"prof_export_folded"(&SampleSet s, &DebugTx o) {
+    $var: uint64 n <- prof_ss_fold(s);
+    $var: uint64 k <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 smp <- 0;
+    $while (k < n) {
+        smp <- s.rep[k];
+        d <- 0;
+        $while (d < s.samples[smp].depth) {
+            $if (d > 0) { debug_tx_byte(o, ';'); }
+            prof_frame_clean(o, s, s.pool[s.samples[smp].first + d]);
+            d += 1;
+        }
+        debug_tx_byte(o, 32);
+        debug_tx_uint(o, s.agg[k]);
+        debug_tx_nl(o);
+        k += 1;
+    }
+    $ret;
+}
+
+$fn:"prof_export_speedscope"(&SampleSet s, str name, &DebugTx o) {
+    $var: uint64 n <- prof_ss_fold(s);
+    $var: uint64 k <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 smp <- 0;
+    $var: uint64 i <- 0;
+    debug_tx_text(o, "{\"$schema\":\"https://www.speedscope.app/file-format-schema.json\",\"shared\":{\"frames\":[");
+    $while (i < s.nframes) {
+        $if (i > 0) { debug_tx_byte(o, ','); }
+        debug_tx_text(o, "{\"name\":");
+        debug_tx_json_text(o, s.names[s.frames[i].off:s.frames[i].off + s.frames[i].len]);
+        debug_tx_byte(o, '}');
+        i += 1;
+    }
+    debug_tx_text(o, "]},\"profiles\":[{\"type\":\"sampled\",\"name\":");
+    debug_tx_json_text(o, name);
+    debug_tx_text(o, ",\"unit\":\"nanoseconds\",\"startValue\":0,\"endValue\":");
+    debug_tx_uint(o, s.total_weight);
+    debug_tx_text(o, ",\"samples\":[");
+    $while (k < n) {
+        smp <- s.rep[k];
+        $if (k > 0) { debug_tx_byte(o, ','); }
+        debug_tx_byte(o, '[');
+        d <- 0;
+        $while (d < s.samples[smp].depth) {
+            $if (d > 0) { debug_tx_byte(o, ','); }
+            debug_tx_uint(o, s.pool[s.samples[smp].first + d]);
+            d += 1;
+        }
+        debug_tx_byte(o, ']');
+        k += 1;
+    }
+    debug_tx_text(o, "],\"weights\":[");
+    k <- 0;
+    $while (k < n) {
+        $if (k > 0) { debug_tx_byte(o, ','); }
+        debug_tx_uint(o, s.agg[k]);
+        k += 1;
+    }
+    debug_tx_text(o, "]}]}");
+    $ret;
+}
+
+# microseconds with three decimals from nanoseconds
+$fn:"prof_tx_micros"(&DebugTx o, uint64 ns) {
+    debug_tx_uint(o, ns // 1000);
+    debug_tx_byte(o, '.');
+    debug_tx_pad_uint(o, ns % 1000, 3);
+    $ret;
+}
+
+$fn:"prof_export_chrome"(&ProfSession p, &DebugTx o) {
+    $var: uint64 i <- 0;
+    $var: uint64 last <- 0;
+    $var: bool first <- true;
+    debug_tx_text(o, "{\"traceEvents\":[");
+    $while (i < p.nspans) {
+        $if (!first) { debug_tx_byte(o, ','); }
+        first <- false;
+        debug_tx_text(o, "{\"name\":");
+        debug_tx_json_text(o, p.spans[i].name);
+        debug_tx_text(o, ",\"cat\":\"span\",\"ph\":\"X\",\"ts\":");
+        prof_tx_micros(o, p.spans[i].start_ns);
+        debug_tx_text(o, ",\"dur\":");
+        prof_tx_micros(o, p.spans[i].end_ns - p.spans[i].start_ns);
+        debug_tx_text(o, ",\"pid\":1,\"tid\":1}");
+        $if (p.spans[i].end_ns > last) { last <- p.spans[i].end_ns; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < p.ncounters) {
+        $if (!first) { debug_tx_byte(o, ','); }
+        first <- false;
+        debug_tx_text(o, "{\"name\":");
+        debug_tx_json_text(o, p.counters[i].name);
+        debug_tx_text(o, ",\"cat\":\"counter\",\"ph\":\"C\",\"ts\":");
+        prof_tx_micros(o, last);
+        debug_tx_text(o, ",\"pid\":1,\"tid\":1,\"args\":{\"value\":");
+        debug_tx_uint(o, p.counters[i].value);
+        debug_tx_text(o, "}}");
+        i += 1;
+    }
+    debug_tx_text(o, "],\"displayTimeUnit\":\"ns\"}");
+    $ret;
+}
+
+# protobuf writers: a varint, and a length delimited field whose length is computed by a dry run on an empty writer
+$fn:"prof_pb_varint"(&DebugTx o, uint64 v) {
+    $while (v >= 128) { debug_tx_byte(o, (v & 127) | 128); v <- v >&s 7; }
+    debug_tx_byte(o, v);
+    $ret;
+}
+
+$fn:"prof_pb_varint_len"(uint64 v) -> uint64 {
+    $var: uint64 n <- 1;
+    $while (v >= 128) { v <- v >&s 7; n += 1; }
+    $ret n;
+}
+
+$fn:"prof_pb_field_uint"(&DebugTx o, uint64 field, uint64 v) {
+    prof_pb_varint(o, field * 8);
+    prof_pb_varint(o, v);
+    $ret;
+}
+
+$fn:"prof_pb_field_head"(&DebugTx o, uint64 field, uint64 len) {
+    prof_pb_varint(o, field * 8 + 2);
+    prof_pb_varint(o, len);
+    $ret;
+}
+
+$fn:"prof_export_pprof"(&SampleSet s, &DebugTx o) {
+    $var: uint64 n <- prof_ss_fold(s);
+    $var: uint64 k <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 smp <- 0;
+    $var: uint64 inner <- 0;
+    $var: uint64 plen <- 0;
+    # string table ids: 0 "", 1 "samples", 2 "nanoseconds", 3.. the frame names; function id and location id are frame id + 1
+    # sample_type { type = 1, unit = 2 }
+    prof_pb_field_head(o, 1, 4);
+    prof_pb_field_uint(o, 1, 1);
+    prof_pb_field_uint(o, 2, 2);
+    $while (k < n) {
+        smp <- s.rep[k];
+        plen <- 0;
+        d <- 0;
+        $while (d < s.samples[smp].depth) { plen += prof_pb_varint_len(s.pool[s.samples[smp].first + d] + 1); d += 1; }
+        inner <- 1 + prof_pb_varint_len(plen) + plen + 1 + 1 + prof_pb_varint_len(s.agg[k]);
+        prof_pb_field_head(o, 2, inner);
+        prof_pb_field_head(o, 1, plen);
+        d <- s.samples[smp].depth;
+        $while (d > 0) { d -= 1; prof_pb_varint(o, s.pool[s.samples[smp].first + d] + 1); }
+        prof_pb_field_head(o, 2, prof_pb_varint_len(s.agg[k]));
+        prof_pb_varint(o, s.agg[k]);
+        k += 1;
+    }
+    i <- 0;
+    $while (i < s.nframes) {
+        # location { id = 1, line = 4 { function_id = 1 } }
+        prof_pb_field_head(o, 4, 2 + 2 + prof_pb_varint_len(i + 1) * 2);
+        prof_pb_field_uint(o, 1, i + 1);
+        prof_pb_field_head(o, 4, 1 + prof_pb_varint_len(i + 1));
+        prof_pb_field_uint(o, 1, i + 1);
+        i += 1;
+    }
+    i <- 0;
+    $while (i < s.nframes) {
+        # function { id = 1, name = 2 (string index) }
+        prof_pb_field_head(o, 5, 2 + prof_pb_varint_len(i + 1) + prof_pb_varint_len(i + 3));
+        prof_pb_field_uint(o, 1, i + 1);
+        prof_pb_field_uint(o, 2, i + 3);
+        i += 1;
+    }
+    prof_pb_field_head(o, 6, 0);
+    prof_pb_field_head(o, 6, 7);
+    debug_tx_text(o, "samples");
+    prof_pb_field_head(o, 6, 11);
+    debug_tx_text(o, "nanoseconds");
+    i <- 0;
+    $while (i < s.nframes) {
+        prof_pb_field_head(o, 6, s.frames[i].len);
+        debug_tx_bytes(o, s.names[s.frames[i].off:s.frames[i].off + s.frames[i].len]);
+        i += 1;
+    }
+    $ret;
+}
