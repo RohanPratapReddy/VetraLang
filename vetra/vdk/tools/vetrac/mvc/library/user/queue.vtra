@@ -1,0 +1,30 @@
+$lang: 6;
+# mvc user library: a first in, first out queue of elements of one size in bytes, kept in a ring that grows
+$import: memory;
+$struct: Queue { ptr data; int64 first; int64 length; int64 capacity; int64 width; }
+$fn: queue_init(*Queue q, int64 width) -> void { q.data <- 0 as ptr; q.first <- 0; q.length <- 0; q.capacity <- 0; q.width <- width; }
+$fn: queue_free(*Queue q) -> void { memory_release(q.data); queue_init(q, q.width); }
+$fn: queue_slot(*Queue q, int64 k) -> ptr { $ret q.data + ((q.first + k) % q.capacity) * q.width; }
+$fn: queue_put(*Queue q, ptr element) -> bool {
+    $if (q.length == q.capacity) {
+        $var: int64 grown <- q.capacity * 2 + 8;
+        $var: ptr data <- memory_allocate(grown * q.width);
+        $if (data as int64 == 0) { $ret false; }
+        $var: int64 i <- 0;
+        $while (i < q.length) { bytes_copy(data + i * q.width, queue_slot(q, i), q.width); i += 1; }
+        memory_release(q.data);
+        q.data <- data;
+        q.first <- 0;
+        q.capacity <- grown;
+    }
+    bytes_copy(queue_slot(q, q.length), element, q.width);
+    q.length += 1;
+    $ret true;
+}
+$fn: queue_take(*Queue q, ptr into) -> bool {
+    $if (q.length == 0) { $ret false; }
+    bytes_copy(into, queue_slot(q, 0), q.width);
+    q.first <- (q.first + 1) % q.capacity;
+    q.length -= 1;
+    $ret true;
+}

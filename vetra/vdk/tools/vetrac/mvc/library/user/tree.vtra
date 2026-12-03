@@ -1,0 +1,114 @@
+$lang: 6;
+# mvc user library: an ordered map from uint64 keys to values of one size in bytes, as a height balanced tree
+$import: memory;
+$struct: Branch { *Branch left; *Branch right; uint64 key; int64 height; }
+$struct: Tree { *Branch root; int64 length; int64 width; }
+$fn: tree_init(*Tree t, int64 width) -> void { t.root <- 0 as *Branch; t.length <- 0; t.width <- width; }
+$fn: branch_value(*Branch b) -> ptr { $ret (b as ptr) + $sizeof(Branch) as int64; }
+$fn: branch_height(*Branch b) -> int64 { $if (b as int64 == 0) { $ret 0; } $ret b.height; }
+$fn: branch_update(*Branch b) -> void {
+    $var: int64 l <- branch_height(b.left);
+    $var: int64 r <- branch_height(b.right);
+    $if (l > r) { b.height <- l + 1; } $else { b.height <- r + 1; }
+}
+$fn: rotate_right(*Branch b) -> *Branch {
+    $var: *Branch top <- b.left;
+    b.left <- top.right;
+    top.right <- b;
+    branch_update(b);
+    branch_update(top);
+    $ret top;
+}
+$fn: rotate_left(*Branch b) -> *Branch {
+    $var: *Branch top <- b.right;
+    b.right <- top.left;
+    top.left <- b;
+    branch_update(b);
+    branch_update(top);
+    $ret top;
+}
+$fn: branch_balance(*Branch b) -> *Branch {
+    branch_update(b);
+    $var: int64 lean <- branch_height(b.left) - branch_height(b.right);
+    $if (lean > 1) {
+        $if (branch_height(b.left.left) < branch_height(b.left.right)) { b.left <- rotate_left(b.left); }
+        $ret rotate_right(b);
+    }
+    $if (lean < -1) {
+        $if (branch_height(b.right.right) < branch_height(b.right.left)) { b.right <- rotate_right(b.right); }
+        $ret rotate_left(b);
+    }
+    $ret b;
+}
+$fn: tree_get(*Tree t, uint64 key) -> ptr {
+    $var: *Branch b <- t.root;
+    $while (b as int64 != 0) {
+        $if (key == b.key) { $ret branch_value(b); }
+        $if (key < b.key) { b <- b.left; } $else { b <- b.right; }
+    }
+    $ret 0 as ptr;
+}
+$fn: branch_put(*Tree t, *Branch b, uint64 key, ptr value, *bool done) -> *Branch {
+    $if (b as int64 == 0) {
+        $var: *Branch fresh <- memory_allocate($sizeof(Branch) as int64 + t.width) as *Branch;
+        $if (fresh as int64 == 0) { *done <- false; $ret fresh; }
+        fresh.left <- 0 as *Branch;
+        fresh.right <- 0 as *Branch;
+        fresh.key <- key;
+        fresh.height <- 1;
+        bytes_copy(branch_value(fresh), value, t.width);
+        t.length += 1;
+        $ret fresh;
+    }
+    $if (key == b.key) { bytes_copy(branch_value(b), value, t.width); $ret b; }
+    $if (key < b.key) { b.left <- branch_put(t, b.left, key, value, done); }
+    $else { b.right <- branch_put(t, b.right, key, value, done); }
+    $ret branch_balance(b);
+}
+$fn: tree_put(*Tree t, uint64 key, ptr value) -> bool {
+    $var: bool done <- true;
+    t.root <- branch_put(t, t.root, key, value, &done);
+    $ret done;
+}
+# unlinks the smallest branch below b into *taken and answers the balanced rest
+$fn: branch_take_least(*Branch b, * *Branch taken) -> *Branch {
+    $if (b.left as int64 == 0) { *taken <- b; $ret b.right; }
+    b.left <- branch_take_least(b.left, taken);
+    $ret branch_balance(b);
+}
+$fn: branch_remove(*Tree t, *Branch b, uint64 key) -> *Branch {
+    $if (b as int64 == 0) { $ret b; }
+    $if (key < b.key) { b.left <- branch_remove(t, b.left, key); }
+    $else $if (key > b.key) { b.right <- branch_remove(t, b.right, key); }
+    $else {
+        $var: *Branch left <- b.left;
+        $var: *Branch right <- b.right;
+        memory_release(b as ptr);
+        t.length -= 1;
+        $if (right as int64 == 0) { $ret left; }
+        $var: *Branch least <- 0 as *Branch;
+        $var: *Branch rest <- branch_take_least(right, &least);
+        least.left <- left;
+        least.right <- rest;
+        $ret branch_balance(least);
+    }
+    $ret branch_balance(b);
+}
+$fn: tree_remove(*Tree t, uint64 key) -> void { t.root <- branch_remove(t, t.root, key); }
+# the least key that is not below from: true and *key, or false when there is none
+$fn: tree_next(*Tree t, uint64 from, *uint64 key) -> bool {
+    $var: *Branch b <- t.root;
+    $var: bool found <- false;
+    $while (b as int64 != 0) {
+        $if (b.key >= from) { *key <- b.key; found <- true; b <- b.left; }
+        $else { b <- b.right; }
+    }
+    $ret found;
+}
+$fn: branch_free(*Branch b) -> void {
+    $if (b as int64 == 0) { $ret; }
+    branch_free(b.left);
+    branch_free(b.right);
+    memory_release(b as ptr);
+}
+$fn: tree_free(*Tree t) -> void { branch_free(t.root); tree_init(t, t.width); }

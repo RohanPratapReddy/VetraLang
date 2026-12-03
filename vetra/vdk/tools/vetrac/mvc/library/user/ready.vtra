@@ -1,0 +1,32 @@
+$lang: 6;
+# mvc user library: asynchronous input and output by readiness. A set of handles is watched; waiting answers those that can be read or
+# written without blocking. There are no language level asynchronous functions.
+$import: system;
+$const: uint32 READY_READ <- 1;
+$const: uint32 READY_WRITE <- 4;
+$const: uint32 READY_ERROR <- 8;
+$const: uint32 READY_CLOSED <- 16;
+@repr(packed)
+$struct: Event { uint32 events; uint64 data; }
+$fn: ready_open() -> int64 { $ret $sys_call(291, 0); }
+$fn: ready_control(int64 set, int64 operation, int64 handle, uint32 events) -> int64 {
+    $var: Event e;
+    e.events <- events;
+    e.data <- handle as uint64;
+    $ret $sys_call(233, set, operation, handle, &e);
+}
+$fn: ready_add(int64 set, int64 handle, uint32 events) -> int64 { $ret ready_control(set, 1, handle, events); }
+$fn: ready_change(int64 set, int64 handle, uint32 events) -> int64 { $ret ready_control(set, 3, handle, events); }
+$fn: ready_drop(int64 set, int64 handle) -> int64 { $ret ready_control(set, 2, handle, 0); }
+# fills at most limit events; milliseconds below zero waits without end
+$fn: ready_wait(int64 set, *Event events, int64 limit, int64 milliseconds) -> int64 {
+    $loop {
+        $var: int64 n <- $sys_call(232, set, events, limit, milliseconds);
+        $if (n != -ERROR_INTERRUPTED) { $ret n; }
+    }
+}
+$fn: ready_unblocked(int64 handle) -> int64 {
+    $var: int64 flags <- $sys_call(72, handle, 3, 0);
+    $if (failed(flags)) { $ret flags; }
+    $ret $sys_call(72, handle, 4, flags | 2048);
+}

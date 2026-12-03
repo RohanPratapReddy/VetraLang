@@ -1,0 +1,47 @@
+$lang: 6;
+# mvc user library: error codes. A call of the operating system answers a value below zero, the negated code, when it fails.
+$const: int64 ERROR_NOT_PERMITTED <- 1;
+$const: int64 ERROR_NOT_FOUND <- 2;
+$const: int64 ERROR_INTERRUPTED <- 4;
+$const: int64 ERROR_INPUT_OUTPUT <- 5;
+$const: int64 ERROR_BAD_HANDLE <- 9;
+$const: int64 ERROR_NO_CHILD <- 10;
+$const: int64 ERROR_AGAIN <- 11;
+$const: int64 ERROR_NO_MEMORY <- 12;
+$const: int64 ERROR_ACCESS <- 13;
+$const: int64 ERROR_FAULT <- 14;
+$const: int64 ERROR_BUSY <- 16;
+$const: int64 ERROR_EXISTS <- 17;
+$const: int64 ERROR_NOT_DIRECTORY <- 20;
+$const: int64 ERROR_IS_DIRECTORY <- 21;
+$const: int64 ERROR_INVALID <- 22;
+$const: int64 ERROR_NO_SPACE <- 28;
+$const: int64 ERROR_BROKEN_PIPE <- 32;
+$const: int64 ERROR_RANGE <- 34;
+
+$fn: failed(int64 result) -> bool { $ret result < 0 && result > -4096; }
+$fn: error_code(int64 result) -> int64 { $if (failed(result)) { $ret -result; } $ret 0; }
+$fn: error_name(int64 code) -> ptr {
+    $match code {
+        0 => { $ret "no error"; }
+        ERROR_NOT_PERMITTED => { $ret "not permitted"; }
+        ERROR_NOT_FOUND => { $ret "not found"; }
+        ERROR_INTERRUPTED => { $ret "interrupted"; }
+        ERROR_INPUT_OUTPUT => { $ret "input or output error"; }
+        ERROR_BAD_HANDLE => { $ret "bad handle"; }
+        ERROR_NO_CHILD => { $ret "no child process"; }
+        ERROR_AGAIN => { $ret "try again"; }
+        ERROR_NO_MEMORY => { $ret "out of memory"; }
+        ERROR_ACCESS => { $ret "access refused"; }
+        ERROR_FAULT => { $ret "bad address"; }
+        ERROR_BUSY => { $ret "busy"; }
+        ERROR_EXISTS => { $ret "already exists"; }
+        ERROR_NOT_DIRECTORY => { $ret "not a directory"; }
+        ERROR_IS_DIRECTORY => { $ret "is a directory"; }
+        ERROR_INVALID => { $ret "invalid argument"; }
+        ERROR_NO_SPACE => { $ret "no space left"; }
+        ERROR_BROKEN_PIPE => { $ret "broken pipe"; }
+        ERROR_RANGE => { $ret "out of range"; }
+        _ => { $ret "unknown error"; }
+    }
+}

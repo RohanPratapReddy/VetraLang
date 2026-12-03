@@ -1,0 +1,56 @@
+$lang: 6;
+# mvc user library: threads of the operating system. The new thread runs entry(argument) on a stack of its own with an unreadable page below
+# it; thread_join waits for it and releases the stack.
+$import: system;
+$import: lock;
+$const: int64 THREAD_STACK <- 1048576;
+$struct: Thread { int32 id; ptr stack; }
+
+# the child has no frame to return into, so it is started by hand: it takes entry and argument from its new stack, calls and exits
+$fn: start_thread(ptr top, *int32 id, $fn(ptr) entry, ptr argument) -> int64 {
+    $var: int64 result <- 0;
+    $unsafe {
+        $asm: ($target <- "x86_64", $in <- (0x350F00, top, id, entry as ptr, argument), $out <- result, $clobber <- ("rcx", "r11")) {
+            mov r9, rcx
+            sub rsi, 16
+            mov [rsi], r9
+            mov [rsi + 8], r8
+            mov r10, rdx
+            xor r8d, r8d
+            mov eax, 56
+            syscall
+            test rax, rax
+            jnz mvc_thread_started
+            xor ebp, ebp
+            pop rax
+            pop rdi
+            call rax
+            xor edi, edi
+            mov eax, 60
+            syscall
+            ud2
+        mvc_thread_started:
+        }
+    }
+    $ret result;
+}
+$fn: thread_start(*Thread t, $fn(ptr) entry, ptr argument) -> int64 {
+    $var: int64 base <- $sys_mmap(THREAD_STACK);
+    $if (failed(base)) { $ret base; }
+    $sys_mprotect(base as ptr, 4096, 0);
+    t.stack <- base as ptr;
+    t.id <- 0;
+    $var: int64 r <- start_thread((base + THREAD_STACK) as ptr, &t.id, entry, argument);
+    $if (failed(r)) { $sys_call(11, base, THREAD_STACK); $ret r; }
+    $ret 0;
+}
+$fn: thread_join(*Thread t) -> void {
+    $loop {
+        $var: int32 id <- atomic_load(&t.id, MemoryOrder::Acquire);
+        $if (id == 0) { $break; }
+        # the operating system clears the word and wakes the waiters when the thread has gone
+        $sys_call(202, &t.id, 0, id, 0, 0, 0);
+    }
+    $sys_call(11, t.stack, THREAD_STACK);
+}
+$fn: thread_yield() -> void { $sys_call(24); }

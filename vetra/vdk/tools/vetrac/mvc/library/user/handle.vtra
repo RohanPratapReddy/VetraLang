@@ -1,0 +1,40 @@
+$lang: 6;
+# mvc user library: handles of files and streams. Every function answers what the operating system answers: a count or a handle, below zero
+# with the negated error code.
+$import: bytes;
+$import: system;
+$const: int64 INPUT <- 0;
+$const: int64 OUTPUT <- 1;
+$const: int64 ERRORS <- 2;
+$const: int64 OPEN_READ <- 0;
+$const: int64 OPEN_WRITE <- 0x241;
+$const: int64 OPEN_APPEND <- 0x441;
+$const: int64 OPEN_BOTH <- 0x42;
+$const: int64 SEEK_START <- 0;
+$const: int64 SEEK_HERE <- 1;
+$const: int64 SEEK_END <- 2;
+
+$fn: handle_open(ptr path, int64 mode) -> int64 { $ret $sys_open(path, mode, 420); }
+$fn: handle_close(int64 handle) -> int64 { $ret $sys_close(handle); }
+$fn: handle_read(int64 handle, ptr into, int64 n) -> int64 {
+    $loop {
+        $var: int64 got <- $sys_read(handle, into, n);
+        $if (got != -ERROR_INTERRUPTED) { $ret got; }
+    }
+}
+# writes all n bytes; the count written, or the negated code of the first error
+$fn: handle_write(int64 handle, ptr from, int64 n) -> int64 {
+    $var: int64 done <- 0;
+    $while (done < n) {
+        $var: int64 w <- $sys_write(handle, from + done, n - done);
+        $if (w == -ERROR_INTERRUPTED) { $continue; }
+        $if (w < 0) { $ret w; }
+        $if (w == 0) { $break; }
+        done += w;
+    }
+    $ret done;
+}
+$fn: handle_seek(int64 handle, int64 offset, int64 from) -> int64 { $ret $sys_call(8, handle, offset, from); }
+$fn: file_remove(ptr path) -> int64 { $ret $sys_call(87, path); }
+$fn: folder_create(ptr path) -> int64 { $ret $sys_mkdir(path, 493); }
+$fn: folder_remove(ptr path) -> int64 { $ret $sys_call(84, path); }

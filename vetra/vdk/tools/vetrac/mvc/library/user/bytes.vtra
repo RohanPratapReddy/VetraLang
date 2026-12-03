@@ -1,0 +1,24 @@
+$lang: 6;
+# mvc user library: plain operations on memory and zero ended text
+$fn: bytes_copy(ptr target, ptr source, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(target + i, load_u8(source + i)); i += 1; }
+}
+$fn: bytes_fill(ptr target, uint8 value, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(target + i, value); i += 1; }
+}
+$fn: bytes_equal(ptr a, ptr b, int64 n) -> bool {
+    $var: int64 i <- 0;
+    $while (i < n) { $if (load_u8(a + i) != load_u8(b + i)) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn: text_length(ptr s) -> int64 {
+    $var: int64 n <- 0;
+    $while (load_u8(s + n) != 0) { n += 1; }
+    $ret n;
+}
+$fn: text_equal(ptr a, ptr b) -> bool {
+    $var: int64 n <- text_length(a);
+    $ret n == text_length(b) && bytes_equal(a, b, n);
+}

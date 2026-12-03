@@ -1,0 +1,49 @@
+$lang: 6;
+# mvc user library: standard input, output and error
+$import: handle;
+$fn: print(ptr text) -> void { handle_write(OUTPUT, text, text_length(text)); }
+$fn: print_line(ptr text) -> void { print(text); print("\n"); }
+$fn: print_error(ptr text) -> void { handle_write(ERRORS, text, text_length(text)); }
+# writes the digits of value in a base from 2 to 16 into the 72 bytes at room and answers where they start
+$fn: format_unsigned(uint64 value, uint64 base, ptr room) -> ptr {
+    $var: ptr digits <- "0123456789abcdef";
+    $var: int64 at_digit <- 71;
+    store_u8(room + at_digit, 0);
+    $var: uint64 v <- value;
+    $loop {
+        at_digit -= 1;
+        store_u8(room + at_digit, load_u8(digits + (v % base) as int64));
+        v <- v // base;
+        $if (v == 0) { $break; }
+    }
+    $ret room + at_digit;
+}
+$fn: print_unsigned(uint64 value) -> void {
+    $var: Arr[uint8:72] room;
+    print(format_unsigned(value, 10, &room[0]));
+}
+$fn: print_hex(uint64 value) -> void {
+    $var: Arr[uint8:72] room;
+    print(format_unsigned(value, 16, &room[0]));
+}
+$fn: print_integer(int64 value) -> void {
+    $if (value >= 0) { print_unsigned(value as uint64); $ret; }
+    print("-");
+    print_unsigned((0 -% value) as uint64);
+}
+# one line of standard input without its newline, at most capacity - 1 bytes; the length, or -1 when the input has ended
+$fn: read_line(ptr into, int64 capacity) -> int64 {
+    $var: int64 n <- 0;
+    $var: uint8 one <- 0;
+    $loop {
+        $var: int64 got <- handle_read(INPUT, &one, 1);
+        $if (got <= 0) {
+            $if (n == 0) { $ret -1; }
+            $break;
+        }
+        $if (one == 10) { $break; }
+        $if (n < capacity - 1) { store_u8(into + n, one); n += 1; }
+    }
+    store_u8(into + n, 0);
+    $ret n;
+}

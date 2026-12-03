@@ -1,0 +1,107 @@
+$lang: 6;
+# mvc user library: a hash table from keys of one size in bytes to values of one size in bytes, with chains
+$import: memory;
+$struct: Entry { *Entry next; uint64 hash; }
+$struct: Table { ptr chains; int64 slots; int64 length; int64 key_width; int64 value_width; }
+$fn: table_init(*Table t, int64 key_width, int64 value_width) -> void {
+    t.chains <- 0 as ptr;
+    t.slots <- 0;
+    t.length <- 0;
+    t.key_width <- key_width;
+    t.value_width <- value_width;
+}
+$fn: table_hash(ptr key, int64 n) -> uint64 {
+    $var: uint64 h <- 14695981039346656037;
+    $var: int64 i <- 0;
+    $while (i < n) { h <- (h ^ (load_u8(key + i) as uint64)) *% 1099511628211; i += 1; }
+    $ret h;
+}
+$fn: table_chain(*Table t, uint64 hash) -> * *Entry { $ret (t.chains + ((hash % (t.slots as uint64)) as int64) * 8) as * *Entry; }
+$fn: entry_key(*Entry e) -> ptr { $ret (e as ptr) + $sizeof(Entry) as int64; }
+$fn: entry_value(*Table t, *Entry e) -> ptr { $ret entry_key(e) + ((t.key_width + 15) & -16); }
+$fn: table_find(*Table t, ptr key) -> *Entry {
+    $if (t.slots == 0) { $ret 0 as *Entry; }
+    $var: uint64 h <- table_hash(key, t.key_width);
+    $var: *Entry e <- *table_chain(t, h);
+    $while (e as int64 != 0) {
+        $if (e.hash == h && bytes_equal(entry_key(e), key, t.key_width)) { $break; }
+        e <- e.next;
+    }
+    $ret e;
+}
+# the value stored for key, or null
+$fn: table_get(*Table t, ptr key) -> ptr {
+    $var: *Entry e <- table_find(t, key);
+    $if (e as int64 == 0) { $ret 0 as ptr; }
+    $ret entry_value(t, e);
+}
+$fn: table_grow(*Table t) -> bool {
+    $var: int64 slots <- t.slots * 2 + 16;
+    $var: ptr chains <- memory_allocate(slots * 8);
+    $if (chains as int64 == 0) { $ret false; }
+    bytes_fill(chains, 0, slots * 8);
+    $var: ptr old <- t.chains;
+    $var: int64 had <- t.slots;
+    t.chains <- chains;
+    t.slots <- slots;
+    $var: int64 i <- 0;
+    $while (i < had) {
+        $var: *Entry e <- load_u64(old + i * 8) as *Entry;
+        $while (e as int64 != 0) {
+            $var: *Entry next <- e.next;
+            $var: * *Entry head <- table_chain(t, e.hash);
+            e.next <- *head;
+            *head <- e;
+            e <- next;
+        }
+        i += 1;
+    }
+    memory_release(old);
+    $ret true;
+}
+$fn: table_put(*Table t, ptr key, ptr value) -> bool {
+    $var: *Entry e <- table_find(t, key);
+    $if (e as int64 == 0) {
+        $if (t.length >= t.slots && !table_grow(t)) { $ret false; }
+        e <- memory_allocate($sizeof(Entry) as int64 + ((t.key_width + 15) & -16) + t.value_width) as *Entry;
+        $if (e as int64 == 0) { $ret false; }
+        e.hash <- table_hash(key, t.key_width);
+        bytes_copy(entry_key(e), key, t.key_width);
+        $var: * *Entry head <- table_chain(t, e.hash);
+        e.next <- *head;
+        *head <- e;
+        t.length += 1;
+    }
+    bytes_copy(entry_value(t, e), value, t.value_width);
+    $ret true;
+}
+$fn: table_remove(*Table t, ptr key) -> bool {
+    $if (t.slots == 0) { $ret false; }
+    $var: uint64 h <- table_hash(key, t.key_width);
+    $var: * *Entry link <- table_chain(t, h);
+    $while ((*link) as int64 != 0) {
+        $var: *Entry e <- *link;
+        $if (e.hash == h && bytes_equal(entry_key(e), key, t.key_width)) {
+            *link <- e.next;
+            memory_release(e as ptr);
+            t.length -= 1;
+            $ret true;
+        }
+        link <- &e.next;
+    }
+    $ret false;
+}
+$fn: table_free(*Table t) -> void {
+    $var: int64 i <- 0;
+    $while (i < t.slots) {
+        $var: *Entry e <- load_u64(t.chains + i * 8) as *Entry;
+        $while (e as int64 != 0) {
+            $var: *Entry next <- e.next;
+            memory_release(e as ptr);
+            e <- next;
+        }
+        i += 1;
+    }
+    memory_release(t.chains);
+    table_init(t, t.key_width, t.value_width);
+}

@@ -559,10 +559,15 @@ $fn: parse_match(ptr cx, ptr ps, ptr at) -> ptr {
     wr(n, N_B, rd(cell, 0));
     $ret n;
 }
+# whether the token lies in a file of the mvc library, which may hold the few instructions its hosted parts cannot do without
+$fn: in_library(ptr cx, ptr at) -> bool {
+    $var: ptr root <- join_text(cx, normal_path(cx, rdp(cx, X_LIBRARY)), "/");
+    $ret starts_with(rdp(rdp(at, TK_FILE), F_PATH), root);
+}
 # $asm: ($target <- "x86_64", $in <- (a, b), $out <- c, $clobber <- ("rbx")) { instructions }
 $fn: parse_asm(ptr cx, ptr ps, ptr at) -> ptr {
     $var: ptr n <- node(cx, ps, NS_ASM, at);
-    $if (rd(cx, X_PROFILE) == PROFILE_USER) { fail(cx, at, "profile_refused", "inline assembly is not part of the user profile"); }
+    $if (rd(cx, X_PROFILE) == PROFILE_USER && !in_library(cx, at)) { fail(cx, at, "profile_refused", "inline assembly is not part of the user profile"); }
     accept(ps, 58);
     $var: int64 here <- 1;
     $var: int64 saved <- 0;

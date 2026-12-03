@@ -1,0 +1,20 @@
+$lang: 6;
+# mvc user library: processes
+$import: system;
+$fn: process_fork() -> int64 { $ret $sys_call(57); }
+$fn: process_identity() -> int64 { $ret $sys_call(39); }
+# replaces the program of this process; returns only when that fails
+$fn: process_execute(ptr path, ptr arguments, ptr environment) -> int64 { $ret $sys_call(59, path, arguments, environment); }
+$fn: process_leave(int64 status) -> void { $sys_exit(status); }
+# waits for the child: its exit status, 128 and the signal number when a signal ended it, or the negated error code
+$fn: process_wait(int64 child) -> int64 {
+    $var: int64 status <- 0;
+    $loop {
+        $var: int64 r <- $sys_call(61, child, &status, 0, 0);
+        $if (r == -ERROR_INTERRUPTED) { $continue; }
+        $if (r < 0) { $ret r; }
+        $break;
+    }
+    $if ((status & 127) != 0) { $ret 128 + (status & 127); }
+    $ret (status >&s 8) & 255;
+}

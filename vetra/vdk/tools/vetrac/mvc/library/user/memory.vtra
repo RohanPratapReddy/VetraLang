@@ -1,0 +1,84 @@
+$lang: 6;
+# mvc user library: dynamic memory. Blocks of 32 bytes to 32 KiB come from lists of equal sizes carved out of mapped regions; larger blocks
+# are mapped on their own. A header of 16 bytes before every block remembers which. Safe to call from several threads.
+$import: bytes;
+$import: system;
+$import: lock;
+$const: int64 CLASSES <- 11;
+$const: int64 REGION_BYTES <- 1048576;
+$struct: Header { int64 kind; int64 size; }
+$var: Mutex heap_lock;
+$var: Arr[ptr:CLASSES] heap_free;
+$var: ptr heap_next;
+$var: int64 heap_left;
+
+$fn: class_bytes(int64 k) -> int64 { $ret 32 <&s k; }
+$fn: class_of(int64 n) -> int64 {
+    $var: int64 k <- 0;
+    $while (k < CLASSES && class_bytes(k) < n) { k += 1; }
+    $ret k;
+}
+$fn: map_memory(int64 n) -> ptr {
+    $var: int64 r <- $sys_mmap(n);
+    $if (failed(r)) { $ret 0 as ptr; }
+    $ret r as ptr;
+}
+# a block of at least n bytes aligned to 16, or null when there is no memory
+$fn: memory_allocate(int64 n) -> ptr {
+    $if (n < 0 || n > 0x10000000000) { $ret 0 as ptr; }
+    $var: int64 k <- class_of(n);
+    $if (k == CLASSES) {
+        $var: ptr large <- map_memory(n + 16);
+        $if (large as int64 == 0) { $ret large; }
+        $var: *Header h <- large as *Header;
+        h.kind <- CLASSES;
+        h.size <- n;
+        $ret large + 16;
+    }
+    mutex_lock(&heap_lock);
+    $var: ptr block <- heap_free[k];
+    $if (block as int64 != 0) { heap_free[k] <- load_u64(block + 16) as ptr; }
+    $else {
+        $var: int64 need <- class_bytes(k) + 16;
+        $if (heap_left < need) {
+            heap_next <- map_memory(REGION_BYTES);
+            heap_left <- REGION_BYTES;
+            $if (heap_next as int64 == 0) { heap_left <- 0; }
+        }
+        $if (heap_left >= need) {
+            block <- heap_next;
+            heap_next <- heap_next + need;
+            heap_left -= need;
+        }
+    }
+    mutex_unlock(&heap_lock);
+    $if (block as int64 == 0) { $ret block; }
+    $var: *Header h <- block as *Header;
+    h.kind <- k;
+    h.size <- n;
+    $ret block + 16;
+}
+$fn: memory_release(ptr p) -> void {
+    $if (p as int64 == 0) { $ret; }
+    $var: ptr block <- p - 16;
+    $var: *Header h <- block as *Header;
+    $var: int64 k <- h.kind;
+    $if (k == CLASSES) { $sys_call(11, block, h.size + 16); $ret; }
+    mutex_lock(&heap_lock);
+    store_u64(p, heap_free[k] as uint64);
+    heap_free[k] <- block;
+    mutex_unlock(&heap_lock);
+}
+# a block of n bytes holding the contents of p; p is released unless the answer is null
+$fn: memory_resize(ptr p, int64 n) -> ptr {
+    $if (p as int64 == 0) { $ret memory_allocate(n); }
+    $var: *Header h <- (p - 16) as *Header;
+    $if (h.kind < CLASSES && n >= 0 && n <= class_bytes(h.kind)) { h.size <- n; $ret p; }
+    $var: ptr fresh <- memory_allocate(n);
+    $if (fresh as int64 == 0) { $ret fresh; }
+    $var: int64 keep <- h.size;
+    $if (n < keep) { keep <- n; }
+    bytes_copy(fresh, p, keep);
+    memory_release(p);
+    $ret fresh;
+}

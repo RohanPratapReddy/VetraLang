@@ -1,0 +1,34 @@
+$lang: 6;
+# mvc user library: a dynamic array of elements of one size in bytes
+$import: memory;
+$struct: Array { ptr data; int64 length; int64 capacity; int64 width; }
+$fn: array_init(*Array a, int64 width) -> void { a.data <- 0 as ptr; a.length <- 0; a.capacity <- 0; a.width <- width; }
+$fn: array_free(*Array a) -> void { memory_release(a.data); array_init(a, a.width); }
+$fn: array_reserve(*Array a, int64 capacity) -> bool {
+    $if (capacity <= a.capacity) { $ret true; }
+    $var: int64 grown <- a.capacity * 2;
+    $if (grown < 8) { grown <- 8; }
+    $if (grown < capacity) { grown <- capacity; }
+    $var: ptr data <- memory_resize(a.data, grown * a.width);
+    $if (data as int64 == 0) { $ret false; }
+    a.data <- data;
+    a.capacity <- grown;
+    $ret true;
+}
+# the element at index, or null when there is none
+$fn: array_at(*Array a, int64 index) -> ptr {
+    $if (index < 0 || index >= a.length) { $ret 0 as ptr; }
+    $ret a.data + index * a.width;
+}
+$fn: array_push(*Array a, ptr element) -> bool {
+    $if (!array_reserve(a, a.length + 1)) { $ret false; }
+    bytes_copy(a.data + a.length * a.width, element, a.width);
+    a.length += 1;
+    $ret true;
+}
+$fn: array_pop(*Array a, ptr into) -> bool {
+    $if (a.length == 0) { $ret false; }
+    a.length -= 1;
+    bytes_copy(into, a.data + a.length * a.width, a.width);
+    $ret true;
+}
