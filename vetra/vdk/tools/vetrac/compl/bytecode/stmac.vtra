@@ -19,6 +19,8 @@
 $const: int64 SM_STATES <- 0;
 $const: int64 SM_NAMES <- 8;
 $const: int64 SM_INPUTS <- 16;
+# in the list of inputs: after 64 records of 24 bytes, the name of the enum type of each input (0 length: bool or int64)
+$const: int64 SM_IN_ENUM <- 1544;
 $const: int64 SM_BLOCK <- 24;
 $const: int64 SM_GLOBALS <- 32;
 $const: int64 SM_DECL <- 40;
@@ -186,6 +188,28 @@ $fn: sm_duration(ptr cx) -> int64 {
 }
 
 # ---- the text of expressions and bodies -----------------------------------------------------------------------------------------------------
+# at a name that follows "==" or "!=": when it is written Enum::Variant the input compared with it has the type of the enum
+$fn: sm_enum_input(ptr cx, ptr inputs, int64 id) -> void {
+    $if (rd(cx, L_KIND) != K_IDENT) { $ret; }
+    $var: ptr p <- tok_ptr(cx);
+    $var: int64 l <- tok_len(cx);
+    $var: ptr s <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, s);
+    lex_next(cx);
+    $if (tok_is_op(cx, op2(58, 58))) {
+        lex_next(cx);
+        $if (rd(cx, L_KIND) == K_IDENT) {
+            # a variant has a lower case letter in its name, a constant of a type does not
+            $var: int64 i <- 0;
+            $while (i < tok_len(cx)) {
+                $var: int64 c <- load_u8(tok_ptr(cx) + i);
+                $if (c >= 97 && c <= 122) { wr(inputs, SM_IN_ENUM + id * 16, p as int64); wr(inputs, SM_IN_ENUM + id * 16 + 8, l); $break; }
+                i <- i + 1;
+            }
+        }
+    }
+    lex_restore(cx, s);
+}
 # copies the token at the lexer into t, naming the members of the machine through $cslf. mode 1: the free names of a short-form guard become inputs
 $fn: sm_copy_token(ptr cx, ptr sm, ptr t, int64 mode, int64 prevk) -> void {
     $if (rd(cx, L_KIND) == K_SEMI) { tb_str(t, "; "); lex_next(cx); $ret; }
@@ -253,6 +277,7 @@ $fn: sm_copy_token(ptr cx, ptr sm, ptr t, int64 mode, int64 prevk) -> void {
                         lex_next(cx);
                         accept_op(cx, op1(61));
                         $if (!(rd(cx, L_KIND) == K_IDENT && (name_is(tok_ptr(cx), tok_len(cx), "true") || name_is(tok_ptr(cx), tok_len(cx), "false")))) { wr(rd(sm, SM_INPUTS) as ptr, 8 + id * 24 + 16, 0); }
+                        sm_enum_input(cx, rd(sm, SM_INPUTS) as ptr, id);
                         lex_restore(cx, s2);
                     }
                 }
@@ -292,7 +317,8 @@ $fn: sm_copy_value(ptr cx, ptr sm, ptr t, int64 mode) -> void {
         $if (tok_is_op(cx, op1(125)) || tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(93))) { d <- d - 1; }
         $var: int64 nk <- 0;
         $if (tok_is_op(cx, op1(46)) || tok_is_op(cx, op2(58, 58))) { nk <- 1; }
-        $else $if (sm_numeric_op(cx)) { nk <- 2; }
+        # a name compared with a name is a number on both sides (true and false are not names here)
+        $else $if (sm_numeric_op(cx) || tok_is_op(cx, op2(61, 61)) || tok_is_op(cx, op2(33, 61))) { nk <- 2; }
         sm_copy_token(cx, sm, t, mode, prevk);
         prevk <- nk;
     }
@@ -940,7 +966,7 @@ $fn: sm_new(ptr cx) -> ptr {
     $var: ptr sm <- arena_alloc(cx, SM_BYTES);
     wr(sm, SM_STATES, arena_alloc(cx, 8 + SM_STATECAP * 16) as int64);
     wr(sm, SM_NAMES, arena_alloc(cx, 8 + SM_NAMECAP * 32) as int64);
-    wr(sm, SM_INPUTS, arena_alloc(cx, 8 + 64 * 24) as int64);
+    wr(sm, SM_INPUTS, arena_alloc(cx, SM_IN_ENUM + 64 * 16) as int64);
     wr(sm, SM_GLOBALS, arena_alloc(cx, 8 + SM_STATECAP * 16) as int64);
     wr(sm, SM_DECL, tb_new(cx, 65536) as int64);
     wr(sm, SM_METH, tb_new(cx, 65536) as int64);
@@ -1007,7 +1033,8 @@ $fn: sm_write(ptr cx, ptr sm, ptr out, ptr nm, int64 nl) -> void {
     tb_buf(out, rd(sm, SM_VARS) as ptr);
     $var: int64 ii <- 0;
     $while (ii < rd(inputs, 0)) {
-        $if (rd(inputs, 8 + ii * 24 + 16) == 1) { tb_str(out, " bool "); } $else { tb_str(out, " int64 "); }
+        $if (rd(inputs, SM_IN_ENUM + ii * 16 + 8) != 0) { tb_str(out, " "); tb_put(out, rd(inputs, SM_IN_ENUM + ii * 16) as ptr, rd(inputs, SM_IN_ENUM + ii * 16 + 8)); tb_str(out, " "); }
+        $else $if (rd(inputs, 8 + ii * 24 + 16) == 1) { tb_str(out, " bool "); } $else { tb_str(out, " int64 "); }
         tb_put(out, rd(inputs, 8 + ii * 24) as ptr, rd(inputs, 8 + ii * 24 + 8)); tb_str(out, ";");
         ii <- ii + 1;
     }
