@@ -1,0 +1,419 @@
+$lang: 6;
+# mvc: source files, names, diagnostics and the lexer. A file is turned into a token array in one pass; comments are given to the tag classifier.
+
+# file record: path, data, length
+$const: int64 F_PATH <- 0;
+$const: int64 F_DATA <- 8;
+$const: int64 F_LEN <- 16;
+$const: int64 F_BYTES <- 24;
+
+# token record: kind, file, offset, length, value, flags
+$const: int64 TK_KIND <- 0;
+$const: int64 TK_FILE <- 8;
+$const: int64 TK_OFF <- 16;
+$const: int64 TK_LEN <- 24;
+$const: int64 TK_VAL <- 32;
+$const: int64 TK_FLAGS <- 40;
+$const: int64 TK_BYTES <- 48;
+
+$const: int64 T_EOF <- 0;
+$const: int64 T_IDENT <- 1;
+$const: int64 T_WORD <- 2;
+$const: int64 T_INT <- 3;
+$const: int64 T_STR <- 4;
+$const: int64 T_PUNCT <- 5;
+$const: int64 T_TAG <- 6;
+$const: int64 T_FLOAT <- 7;
+
+# punctuation codes: a single character is its own code
+$const: int64 OP_ASSIGN <- 128;
+$const: int64 OP_ARROW <- 129;
+$const: int64 OP_EQ <- 130;
+$const: int64 OP_NE <- 131;
+$const: int64 OP_LE <- 132;
+$const: int64 OP_GE <- 133;
+$const: int64 OP_ANDAND <- 134;
+$const: int64 OP_OROR <- 135;
+$const: int64 OP_SHL <- 136;
+$const: int64 OP_SHR <- 137;
+$const: int64 OP_FDIV <- 140;
+$const: int64 OP_ARM <- 142;
+$const: int64 OP_PATH <- 143;
+$const: int64 OP_WADD <- 150;
+$const: int64 OP_WSUB <- 151;
+$const: int64 OP_WMUL <- 152;
+# a compound assignment is OP_COMPOUND + the code of its operator
+$const: int64 OP_COMPOUND <- 1000;
+
+# names: every identifier and $word is interned to a number
+$const: int64 X_SYM_TABLE <- 256;
+$const: int64 X_SYMS <- 264;
+$const: int64 SYM_SLOTS <- 131072;
+$const: int64 SYM_MAX <- 65536;
+$const: int64 SY_PTR <- 0;
+$const: int64 SY_LEN <- 8;
+$const: int64 SY_BYTES <- 16;
+
+$fn: sym_init(ptr cx) -> void {
+    wrp(cx, X_SYM_TABLE, alloc(cx, SYM_SLOTS * 8));
+    wrp(cx, X_SYMS, list_new(cx));
+    # slot 0 is "no name"
+    list_push(cx, rdp(cx, X_SYMS), 0);
+}
+$fn: sym_intern(ptr cx, ptr s, int64 n) -> int64 {
+    $var: int64 h <- 2166136261;
+    $var: int64 i <- 0;
+    $while (i < n) { h <- ((h ^ byte_at(s, i)) * 16777619) & 0xFFFFFFFF; i <- i + 1; }
+    $var: ptr table <- rdp(cx, X_SYM_TABLE);
+    $var: ptr syms <- rdp(cx, X_SYMS);
+    $var: int64 slot <- h & (SYM_SLOTS - 1);
+    $loop {
+        $var: int64 id <- rd(table, slot * 8);
+        $if (id == 0) { $break; }
+        $var: ptr r <- list_get(syms, id) as ptr;
+        $if (rd(r, SY_LEN) == n && mem_eq(rdp(r, SY_PTR), s, n)) { $ret id; }
+        slot <- (slot + 1) & (SYM_SLOTS - 1);
+    }
+    $var: int64 nid <- list_len(syms);
+    $if (nid >= SYM_MAX) { die("too many different names"); }
+    $var: ptr rec <- alloc(cx, SY_BYTES);
+    wrp(rec, SY_PTR, copy_text(cx, s, n));
+    wr(rec, SY_LEN, n);
+    list_push(cx, syms, rec as int64);
+    wr(table, slot * 8, nid);
+    $ret nid;
+}
+$fn: sym_of(ptr cx, ptr text) -> int64 { $ret sym_intern(cx, text, str_len(text)); }
+$fn: sym_text(ptr cx, int64 id) -> ptr {
+    $var: ptr r <- list_get(rdp(cx, X_SYMS), id) as ptr;
+    $ret rdp(r, SY_PTR);
+}
+
+# diagnostics: path:line:column: error[name]: text. The first error ends the build.
+$fn: diag_where(ptr cx, ptr tok) -> void {
+    $var: ptr f <- rdp(tok, TK_FILE);
+    $var: ptr data <- rdp(f, F_DATA);
+    $var: int64 off <- rd(tok, TK_OFF);
+    $var: int64 line <- 1;
+    $var: int64 col <- 1;
+    $var: int64 i <- 0;
+    $while (i < off) {
+        $if (byte_at(data, i) == 10) { line <- line + 1; col <- 1; } $else { col <- col + 1; }
+        i <- i + 1;
+    }
+    $var: ptr b <- buf_new(cx, 256);
+    buf_str(cx, b, rdp(f, F_PATH));
+    buf_byte(cx, b, 58);
+    buf_dec(cx, b, line);
+    buf_byte(cx, b, 58);
+    buf_dec(cx, b, col);
+    buf_str(cx, b, ": ");
+    $sys_write(2, buf_data(b), buf_len(b));
+}
+$fn: diag_report(ptr cx, ptr tok, ptr level, ptr name, ptr detail) -> void {
+    $if (tok as int64 != 0) { diag_where(cx, tok); } $else { put_str(2, "mvc: "); }
+    put_str(2, level);
+    put_str(2, "[");
+    put_str(2, name);
+    put_str(2, "]: ");
+    put_str(2, detail);
+    put_str(2, "\n");
+}
+$fn: fail(ptr cx, ptr tok, ptr name, ptr detail) -> void {
+    diag_report(cx, tok, "error", name, detail);
+    $sys_exit(1);
+}
+$fn: fail_name(ptr cx, ptr tok, ptr name, ptr detail, int64 sym) -> void {
+    $var: ptr b <- buf_new(cx, 256);
+    buf_str(cx, b, detail);
+    buf_str(cx, b, ": ");
+    buf_str(cx, b, sym_text(cx, sym));
+    buf_byte(cx, b, 0);
+    fail(cx, tok, name, buf_data(b));
+}
+
+$fn: is_letter(int64 c) -> bool { $ret (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95; }
+$fn: is_digit(int64 c) -> bool { $ret c >= 48 && c <= 57; }
+$fn: is_name_char(int64 c) -> bool { $ret is_letter(c) || is_digit(c); }
+$fn: digit_value(int64 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $if (c >= 97 && c <= 122) { $ret c - 87; }
+    $if (c >= 65 && c <= 90) { $ret c - 55; }
+    $ret 99;
+}
+
+# the lexer state: file, position, token array
+$const: int64 LX_FILE <- 0;
+$const: int64 LX_POS <- 8;
+$const: int64 LX_TOKENS <- 16;
+$const: int64 LX_COUNT <- 24;
+$const: int64 LX_LINE_HAS_TOKEN <- 32;
+$const: int64 LX_BYTES <- 40;
+
+$fn: lex_add(ptr lx, int64 kind, int64 off, int64 len, int64 val, int64 flags) -> void {
+    $var: ptr t <- rdp(lx, LX_TOKENS) + rd(lx, LX_COUNT) * TK_BYTES;
+    wr(t, TK_KIND, kind);
+    wr(t, TK_FILE, rd(lx, LX_FILE));
+    wr(t, TK_OFF, off);
+    wr(t, TK_LEN, len);
+    wr(t, TK_VAL, val);
+    wr(t, TK_FLAGS, flags);
+    wr(lx, LX_COUNT, rd(lx, LX_COUNT) + 1);
+}
+# a token record that points at a position, for diagnostics found while lexing
+$fn: lex_mark(ptr cx, ptr lx, int64 off) -> ptr {
+    $var: ptr t <- alloc(cx, TK_BYTES);
+    wr(t, TK_FILE, rd(lx, LX_FILE));
+    wr(t, TK_OFF, off);
+    $ret t;
+}
+$fn: lex_fail(ptr cx, ptr lx, int64 off, ptr name, ptr detail) -> void { fail(cx, lex_mark(cx, lx, off), name, detail); }
+
+# one escape after a backslash at position p; the value is returned and the new position stored in the lexer
+$fn: lex_escape(ptr cx, ptr lx, ptr s, int64 p) -> int64 {
+    $var: int64 c <- byte_at(s, p);
+    $var: int64 v <- 0 - 1;
+    $if (c == 110) { v <- 10; }
+    $else $if (c == 116) { v <- 9; }
+    $else $if (c == 114) { v <- 13; }
+    $else $if (c == 48) { v <- 0; }
+    $else $if (c == 92) { v <- 92; }
+    $else $if (c == 34) { v <- 34; }
+    $else $if (c == 39) { v <- 39; }
+    $else $if (c == 120) {
+        $var: int64 h <- digit_value(byte_at(s, p + 1));
+        $if (h > 15) { lex_fail(cx, lx, p, "invalid_escape", "\\x takes two hexadecimal digits"); }
+        $var: int64 l <- digit_value(byte_at(s, p + 2));
+        $if (l > 15) { lex_fail(cx, lx, p, "invalid_escape", "\\x takes two hexadecimal digits"); }
+        wr(lx, LX_POS, p + 3);
+        $ret h * 16 + l;
+    }
+    $if (v < 0) { lex_fail(cx, lx, p, "invalid_escape", "unknown escape sequence"); }
+    wr(lx, LX_POS, p + 1);
+    $ret v;
+}
+
+$fn: lex_string(ptr cx, ptr lx, ptr s, int64 n, int64 start) -> void {
+    $var: ptr b <- buf_new(cx, 32);
+    $var: int64 p <- start + 1;
+    $loop {
+        $if (p >= n) { lex_fail(cx, lx, start, "unterminated_string", "unterminated string literal"); }
+        $var: int64 c <- byte_at(s, p);
+        $if (c == 34) { p <- p + 1; $break; }
+        $if (c == 10) { lex_fail(cx, lx, p, "unterminated_string", "line break inside a string literal"); }
+        $if (c == 92) { c <- lex_escape(cx, lx, s, p + 1); p <- rd(lx, LX_POS); } $else { p <- p + 1; }
+        buf_byte(cx, b, c);
+    }
+    $var: int64 len <- buf_len(b);
+    buf_byte(cx, b, 0);
+    lex_add(lx, T_STR, start, p - start, buf_data(b) as int64, len);
+    wr(lx, LX_POS, p);
+}
+
+# the end of a decimal floating literal starting at start (digits with a fraction, an exponent or both), 0 when it is an integer
+$fn: float_end(ptr s, int64 start) -> int64 {
+    $var: int64 p <- start;
+    $var: bool floating <- false;
+    $while (is_digit(byte_at(s, p)) || byte_at(s, p) == 95) { p <- p + 1; }
+    $if (byte_at(s, p) == 46 && is_digit(byte_at(s, p + 1))) {
+        floating <- true;
+        p <- p + 1;
+        $while (is_digit(byte_at(s, p)) || byte_at(s, p) == 95) { p <- p + 1; }
+    }
+    $if (byte_at(s, p) == 101 || byte_at(s, p) == 69) {
+        $var: int64 q <- p + 1;
+        $if (byte_at(s, q) == 43 || byte_at(s, q) == 45) { q <- q + 1; }
+        $if (is_digit(byte_at(s, q))) {
+            floating <- true;
+            p <- q;
+            $while (is_digit(byte_at(s, p)) || byte_at(s, p) == 95) { p <- p + 1; }
+        }
+    }
+    $if (!floating) { $ret 0; }
+    $ret p;
+}
+# integer literals; the value is the 64 bit pattern, the flag says that it is 2^63 or more. A floating literal keeps its text.
+$fn: lex_number(ptr cx, ptr lx, ptr s, int64 start) -> void {
+    $var: int64 end <- float_end(s, start);
+    $if (end != 0) {
+        $if (is_name_char(byte_at(s, end))) { lex_fail(cx, lx, start, "malformed_number", "numeric suffixes are not part of mvc"); }
+        lex_add(lx, T_FLOAT, start, end - start, copy_text(cx, s + start, end - start) as int64, end - start);
+        wr(lx, LX_POS, end);
+        $ret;
+    }
+    $var: int64 p <- start;
+    $var: int64 base <- 10;
+    $if (byte_at(s, p) == 48) {
+        $var: int64 k <- byte_at(s, p + 1);
+        $if (k == 120 || k == 88) { base <- 16; p <- p + 2; }
+        $else $if (k == 98) { base <- 2; p <- p + 2; }
+        $else $if (k == 111) { base <- 8; p <- p + 2; }
+    }
+    $var: int64 hi <- 0;
+    $var: int64 lo <- 0;
+    $var: int64 digits <- 0;
+    $loop {
+        $var: int64 c <- byte_at(s, p);
+        $if (c == 95) { p <- p + 1; $continue; }
+        $var: int64 d <- digit_value(c);
+        $if (d >= base) { $break; }
+        lo <- lo * base + d;
+        hi <- hi * base + (lo >&s 32);
+        lo <- lo & 0xFFFFFFFF;
+        $if (hi > 0xFFFFFFFF) { lex_fail(cx, lx, start, "literal_out_of_range", "integer literal does not fit 64 bits"); }
+        digits <- digits + 1;
+        p <- p + 1;
+    }
+    $if (digits == 0) { lex_fail(cx, lx, start, "malformed_number", "malformed numeric literal"); }
+    $if (is_name_char(byte_at(s, p))) { lex_fail(cx, lx, start, "malformed_number", "numeric suffixes are not part of mvc"); }
+    $if (byte_at(s, p) == 46 && is_digit(byte_at(s, p + 1))) { lex_fail(cx, lx, start, "malformed_number", "floating literals are decimal"); }
+    $var: int64 big <- 0;
+    $if (hi >= 0x80000000) { big <- 1; }
+    lex_add(lx, T_INT, start, p - start, (hi <&s 32) | lo, big);
+    wr(lx, LX_POS, p);
+}
+
+$fn: lex_char(ptr cx, ptr lx, ptr s, int64 start) -> void {
+    $var: int64 p <- start + 1;
+    $var: int64 c <- byte_at(s, p);
+    $if (c == 39 || c == 10 || c == 0) { lex_fail(cx, lx, start, "bad_character_literal", "a character literal holds exactly one byte"); }
+    $if (c == 92) { c <- lex_escape(cx, lx, s, p + 1); p <- rd(lx, LX_POS); } $else { p <- p + 1; }
+    $if (byte_at(s, p) != 39 || c > 127) { lex_fail(cx, lx, start, "bad_character_literal", "a character literal holds exactly one ASCII byte"); }
+    lex_add(lx, T_INT, start, p + 1 - start, c, 0);
+    wr(lx, LX_POS, p + 1);
+}
+
+$fn: punct(ptr lx, ptr s, int64 start, int64 len, int64 code) -> void {
+    lex_add(lx, T_PUNCT, start, len, code, 0);
+    wr(lx, LX_POS, start + len);
+}
+
+$fn: lex_punct(ptr cx, ptr lx, ptr s, int64 p) -> void {
+    $var: int64 c <- byte_at(s, p);
+    $var: int64 d <- byte_at(s, p + 1);
+    $var: int64 e <- 0;
+    $if (d != 0) { e <- byte_at(s, p + 2); }
+    $var: int64 f <- 0;
+    $if (e != 0) { f <- byte_at(s, p + 3); }
+    $if (c == 60) {
+        $if (d == 45) { punct(lx, s, p, 2, OP_ASSIGN); $ret; }
+        $if (d == 38 && e == 115) { $if (f == 61) { punct(lx, s, p, 4, OP_COMPOUND + OP_SHL); } $else { punct(lx, s, p, 3, OP_SHL); } $ret; }
+        $if (d == 61) { punct(lx, s, p, 2, OP_LE); $ret; }
+        $if (d == 60 || d == 38) { lex_fail(cx, lx, p, "unsupported_construct", "this operator is not part of mvc (shifts are <&s and >&s)"); }
+    }
+    $if (c == 62) {
+        $if (d == 38 && e == 115) { $if (f == 61) { punct(lx, s, p, 4, OP_COMPOUND + OP_SHR); } $else { punct(lx, s, p, 3, OP_SHR); } $ret; }
+        $if (d == 61) { punct(lx, s, p, 2, OP_GE); $ret; }
+        $if (d == 38) { lex_fail(cx, lx, p, "unsupported_construct", "rotation is not part of mvc"); }
+    }
+    $if (c == 43) {
+        $if (d == 37) { punct(lx, s, p, 2, OP_WADD); $ret; }
+        $if (d == 61) { punct(lx, s, p, 2, OP_COMPOUND + 43); $ret; }
+        $if (d == 43) { lex_fail(cx, lx, p, "unsupported_construct", "++ is not part of mvc"); }
+    }
+    $if (c == 45) {
+        $if (d == 62) { punct(lx, s, p, 2, OP_ARROW); $ret; }
+        $if (d == 37) { punct(lx, s, p, 2, OP_WSUB); $ret; }
+        $if (d == 61) { punct(lx, s, p, 2, OP_COMPOUND + 45); $ret; }
+    }
+    $if (c == 42) {
+        $if (d == 37) { punct(lx, s, p, 2, OP_WMUL); $ret; }
+        $if (d == 61) { punct(lx, s, p, 2, OP_COMPOUND + 42); $ret; }
+        $if (d == 42) { lex_fail(cx, lx, p, "unsupported_construct", "** is not part of mvc"); }
+    }
+    $if (c == 47) {
+        $if (d == 47) { $if (e == 61) { punct(lx, s, p, 3, OP_COMPOUND + OP_FDIV); } $else { punct(lx, s, p, 2, OP_FDIV); } $ret; }
+        $if (d == 61) { punct(lx, s, p, 2, OP_COMPOUND + 47); $ret; }
+    }
+    $if (c == 37 && d == 61) { punct(lx, s, p, 2, OP_COMPOUND + 37); $ret; }
+    $if (c == 61) {
+        $if (d == 61) { punct(lx, s, p, 2, OP_EQ); $ret; }
+        $if (d == 62) { punct(lx, s, p, 2, OP_ARM); $ret; }
+    }
+    $if (c == 33 && d == 61) { punct(lx, s, p, 2, OP_NE); $ret; }
+    $if (c == 38) {
+        $if (d == 38) { punct(lx, s, p, 2, OP_ANDAND); $ret; }
+        $if (d == 61) { punct(lx, s, p, 2, OP_COMPOUND + 38); $ret; }
+    }
+    $if (c == 124) {
+        $if (d == 124) { punct(lx, s, p, 2, OP_OROR); $ret; }
+        $if (d == 61) { punct(lx, s, p, 2, OP_COMPOUND + 124); $ret; }
+    }
+    $if (c == 94 && d == 61) { punct(lx, s, p, 2, OP_COMPOUND + 94); $ret; }
+    $if (c == 58 && d == 58) { punct(lx, s, p, 2, OP_PATH); $ret; }
+    # ( ) { } [ ] ; , : . + - * / % & | ^ ~ ! < > = @ ?
+    $if (c == 40 || c == 41 || c == 123 || c == 125 || c == 91 || c == 93 || c == 59 || c == 44 || c == 58 || c == 46 || c == 43 || c == 45 || c == 42 || c == 47 || c == 37 || c == 38 || c == 124 || c == 94 || c == 126 || c == 33 || c == 60 || c == 62 || c == 61 || c == 64) { punct(lx, s, p, 1, c); $ret; }
+    lex_fail(cx, lx, p, "unknown_character", "this character is not part of the language");
+}
+
+# the body of "$asm: (...) {" is not tokenized: it is one string token that ends before the brace closing the first one
+$fn: lex_raw_block(ptr cx, ptr lx, ptr s, int64 n, int64 open) -> void {
+    $var: int64 p <- open + 1;
+    $var: int64 depth <- 1;
+    $while (p < n) {
+        $var: int64 c <- byte_at(s, p);
+        $if (c == 123) { depth <- depth + 1; }
+        $if (c == 125) { depth <- depth - 1; $if (depth == 0) { $break; } }
+        p <- p + 1;
+    }
+    $if (p >= n) { lex_fail(cx, lx, open, "unterminated_assembly", "the assembly block is not closed"); }
+    $var: int64 len <- p - open - 1;
+    lex_add(lx, T_STR, open, len + 2, copy_text(cx, s + open + 1, len) as int64, len);
+    wr(lx, LX_POS, p + 1);
+}
+
+# 0: outside an assembly head; 1: "$asm" seen; the head ends at the brace that follows the parentheses
+$fn: lex_file(ptr cx, ptr file) -> ptr {
+    $var: ptr s <- rdp(file, F_DATA);
+    $var: int64 n <- rd(file, F_LEN);
+    $var: ptr lx <- alloc(cx, LX_BYTES);
+    wrp(lx, LX_FILE, file);
+    wrp(lx, LX_TOKENS, alloc(cx, (n + 2) * TK_BYTES));
+    $var: int64 asm_head <- 0;
+    $var: int64 asm_depth <- 0;
+    $loop {
+        $var: int64 p <- rd(lx, LX_POS);
+        $if (p >= n) { $break; }
+        $var: int64 c <- byte_at(s, p);
+        $if (c == 10) { wr(lx, LX_LINE_HAS_TOKEN, 0); wr(lx, LX_POS, p + 1); $continue; }
+        $if (c == 32 || c == 9 || c == 13) { wr(lx, LX_POS, p + 1); $continue; }
+        $if (c == 35) {
+            $var: int64 e <- p;
+            $while (e < n && byte_at(s, e) != 10) { e <- e + 1; }
+            tag_classify(cx, lx, s, p, e);
+            wr(lx, LX_POS, e);
+            $continue;
+        }
+        $if (c == 47 && byte_at(s, p + 1) == 63) {
+            $var: int64 q <- p + 2;
+            $while (q + 1 < n && !(byte_at(s, q) == 63 && byte_at(s, q + 1) == 47)) { q <- q + 1; }
+            $if (q + 1 >= n) { lex_fail(cx, lx, p, "unterminated_comment", "unterminated block comment"); }
+            wr(lx, LX_POS, q + 2);
+            $continue;
+        }
+        wr(lx, LX_LINE_HAS_TOKEN, 1);
+        $if (c == 34) { lex_string(cx, lx, s, n, p); $continue; }
+        $if (c == 39) { lex_char(cx, lx, s, p); $continue; }
+        $if (is_digit(c)) { lex_number(cx, lx, s, p); $continue; }
+        $if (is_letter(c) || (c == 36 && (is_letter(byte_at(s, p + 1)) || byte_at(s, p + 1) == 64))) {
+            $var: int64 q <- p + 1;
+            $while (q < n && is_name_char(byte_at(s, q))) { q <- q + 1; }
+            $if (c == 36 && byte_at(s, p + 1) == 64) { q <- p + 2; }
+            $var: int64 kind <- T_IDENT;
+            $if (c == 36) { kind <- T_WORD; }
+            $var: int64 sym <- sym_intern(cx, s + p, q - p);
+            lex_add(lx, kind, p, q - p, sym, 0);
+            wr(lx, LX_POS, q);
+            $if (kind == T_WORD && mem_eq(s + p, "$asm", 4) && q - p == 4) { asm_head <- 1; asm_depth <- 0; }
+            $continue;
+        }
+        $if (asm_head == 1) {
+            $if (c == 40) { asm_depth <- asm_depth + 1; }
+            $if (c == 41) { asm_depth <- asm_depth - 1; }
+            $if (c == 123 && asm_depth == 0) { asm_head <- 0; lex_raw_block(cx, lx, s, n, p); $continue; }
+        }
+        lex_punct(cx, lx, s, p);
+    }
+    lex_add(lx, T_EOF, n, 0, 0, 0);
+    $ret rdp(lx, LX_TOKENS);
+}

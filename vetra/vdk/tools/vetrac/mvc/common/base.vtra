@@ -1,0 +1,230 @@
+$lang: 6;
+# mvc: memory, growable buffers, text, files, processes and diagnostics.
+# Written in the small dialect of the compl core: every function takes the context block cx (a zeroed mapped region) where it needs state.
+# This text is valid under strict typing, so compl builds it and mvc builds it without --seed-dialect.
+
+$const: int64 CONTEXT_BYTES <- 131072;
+$const: int64 ARENA_BYTES <- 2147483648;
+
+# context slots: arena and command line
+$const: int64 X_ARENA_NEXT <- 0;
+$const: int64 X_ARENA_END <- 8;
+$const: int64 X_ENVP <- 16;
+$const: int64 X_SEED <- 24;
+$const: int64 X_PROFILE <- 32;
+$const: int64 X_CHECKS <- 40;
+$const: int64 X_TARGET <- 48;
+$const: int64 X_BYPASS_GATE <- 56;
+$const: int64 X_SYNC_GATE <- 64;
+$const: int64 X_LIBRARY <- 72;
+
+$const: int64 PROFILE_FIRMWARE <- 1;
+$const: int64 PROFILE_KERNEL <- 2;
+$const: int64 PROFILE_USER <- 3;
+
+$const: int64 TARGET_X86_64 <- 1;
+$const: int64 TARGET_ARM64 <- 2;
+$const: int64 TARGET_RISCV64 <- 3;
+
+$fn: rd(ptr p, int64 off) -> int64 { $ret load_i64(p + off); }
+$fn: wr(ptr p, int64 off, int64 v) -> void { store_i64(p + off, v); }
+$fn: rdp(ptr p, int64 off) -> ptr { $ret load_i64(p + off) as ptr; }
+$fn: wrp(ptr p, int64 off, ptr v) -> void { store_i64(p + off, v as int64); }
+$fn: byte_at(ptr p, int64 off) -> int64 { $var: int64 b <- load_u8(p + off); $ret b; }
+$fn: byte_put(ptr p, int64 off, int64 v) -> void { store_u8(p + off, (v & 255) as uint8); }
+
+$fn: str_len(ptr s) -> int64 {
+    $var: int64 n <- 0;
+    $while (byte_at(s, n) != 0) { n <- n + 1; }
+    $ret n;
+}
+$fn: mem_eq(ptr a, ptr b, int64 n) -> bool {
+    $var: int64 i <- 0;
+    $while (i < n) { $if (byte_at(a, i) != byte_at(b, i)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: mem_copy(ptr dst, ptr src, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(dst + i, load_u8(src + i)); i <- i + 1; }
+}
+$fn: str_eq(ptr a, ptr b) -> bool {
+    $var: int64 n <- str_len(a);
+    $if (n != str_len(b)) { $ret false; }
+    $ret mem_eq(a, b, n);
+}
+$fn: starts_with(ptr s, ptr prefix) -> bool {
+    $var: int64 i <- 0;
+    $while (byte_at(prefix, i) != 0) { $if (byte_at(s, i) != byte_at(prefix, i)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+$fn: put_str(int64 fd, ptr s) -> void { $sys_write(fd, s, str_len(s)); }
+
+$fn: die(ptr msg) -> void {
+    put_str(2, "mvc: ");
+    put_str(2, msg);
+    put_str(2, "\n");
+    $sys_exit(2);
+}
+
+$fn: arena_init(ptr cx) -> void {
+    $var: int64 b <- $sys_mmap(ARENA_BYTES);
+    $if (b < 0) { die("cannot map the arena"); }
+    wr(cx, X_ARENA_NEXT, b);
+    wr(cx, X_ARENA_END, b + ARENA_BYTES);
+}
+# zeroed, 16 byte aligned; nothing is released
+$fn: alloc(ptr cx, int64 n) -> ptr {
+    $var: int64 a <- (rd(cx, X_ARENA_NEXT) + 15) & -16;
+    $var: int64 e <- a + n;
+    $if (n < 0 || e > rd(cx, X_ARENA_END)) { die("out of memory"); }
+    wr(cx, X_ARENA_NEXT, e);
+    $ret a as ptr;
+}
+$fn: copy_text(ptr cx, ptr s, int64 n) -> ptr {
+    $var: ptr d <- alloc(cx, n + 1);
+    mem_copy(d, s, n);
+    $ret d;
+}
+
+# a growable buffer: data, length, capacity
+$const: int64 B_DATA <- 0;
+$const: int64 B_LEN <- 8;
+$const: int64 B_CAP <- 16;
+
+$fn: buf_new(ptr cx, int64 cap) -> ptr {
+    $var: ptr b <- alloc(cx, 24);
+    wrp(b, B_DATA, alloc(cx, cap));
+    wr(b, B_CAP, cap);
+    $ret b;
+}
+$fn: buf_len(ptr b) -> int64 { $ret rd(b, B_LEN); }
+$fn: buf_data(ptr b) -> ptr { $ret rdp(b, B_DATA); }
+$fn: buf_reserve(ptr cx, ptr b, int64 extra) -> void {
+    $var: int64 need <- rd(b, B_LEN) + extra;
+    $if (need <= rd(b, B_CAP)) { $ret; }
+    $var: int64 cap <- rd(b, B_CAP) * 2;
+    $while (cap < need) { cap <- cap * 2; }
+    $var: ptr d <- alloc(cx, cap);
+    mem_copy(d, rdp(b, B_DATA), rd(b, B_LEN));
+    wrp(b, B_DATA, d);
+    wr(b, B_CAP, cap);
+}
+$fn: buf_byte(ptr cx, ptr b, int64 c) -> void {
+    buf_reserve(cx, b, 1);
+    byte_put(rdp(b, B_DATA), rd(b, B_LEN), c);
+    wr(b, B_LEN, rd(b, B_LEN) + 1);
+}
+$fn: buf_bytes(ptr cx, ptr b, ptr s, int64 n) -> void {
+    buf_reserve(cx, b, n);
+    mem_copy(rdp(b, B_DATA) + rd(b, B_LEN), s, n);
+    wr(b, B_LEN, rd(b, B_LEN) + n);
+}
+$fn: buf_str(ptr cx, ptr b, ptr s) -> void { buf_bytes(cx, b, s, str_len(s)); }
+# decimal; the digits are taken from the negative value so that the smallest integer prints
+$fn: buf_dec(ptr cx, ptr b, int64 v) -> void {
+    $var: ptr t <- alloc(cx, 32);
+    $var: int64 k <- 32;
+    $var: int64 x <- v;
+    $if (x > 0) { x <- 0 - x; }
+    $loop {
+        k <- k - 1;
+        # the floored remainder is 0..9: bring it to the range -9..0 before dividing, so that nothing leaves the 64 bit range
+        $var: int64 r <- x % 10;
+        $if (r > 0) { r <- r - 10; }
+        byte_put(t, k, 48 - r);
+        x <- (x - r) // 10;
+        $if (x == 0) { $break; }
+    }
+    $if (v < 0) { k <- k - 1; byte_put(t, k, 45); }
+    buf_bytes(cx, b, t + k, 32 - k);
+}
+
+# a list of 64 bit words kept in a buffer
+$fn: list_new(ptr cx) -> ptr { $ret buf_new(cx, 64); }
+$fn: list_len(ptr l) -> int64 { $ret rd(l, B_LEN) // 8; }
+$fn: list_push(ptr cx, ptr l, int64 v) -> void {
+    buf_reserve(cx, l, 8);
+    wr(rdp(l, B_DATA), rd(l, B_LEN), v);
+    wr(l, B_LEN, rd(l, B_LEN) + 8);
+}
+$fn: list_get(ptr l, int64 i) -> int64 { $ret rd(rdp(l, B_DATA), i * 8); }
+$fn: list_set(ptr l, int64 i, int64 v) -> void { wr(rdp(l, B_DATA), i * 8, v); }
+$fn: list_cut(ptr l, int64 n) -> void { wr(l, B_LEN, n * 8); }
+
+# the whole file as a buffer with a zero byte behind it; the null pointer when it cannot be read
+$fn: read_file(ptr cx, ptr path) -> ptr {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { $ret 0 as ptr; }
+    $var: ptr b <- buf_new(cx, 65536);
+    $loop {
+        buf_reserve(cx, b, 65536);
+        $var: int64 got <- $sys_read(fd, buf_data(b) + buf_len(b), rd(b, B_CAP) - buf_len(b) - 1);
+        $if (got < 0) { $sys_close(fd); $ret 0 as ptr; }
+        $if (got == 0) { $break; }
+        wr(b, B_LEN, buf_len(b) + got);
+    }
+    $sys_close(fd);
+    buf_reserve(cx, b, 1);
+    byte_put(buf_data(b), buf_len(b), 0);
+    $ret b;
+}
+$fn: write_file(ptr path, ptr data, int64 n) -> bool {
+    $var: int64 fd <- $sys_open(path, 0x241, 420);
+    $if (fd < 0) { $ret false; }
+    $var: int64 done <- 0;
+    $while (done < n) {
+        $var: int64 w <- $sys_write(fd, data + done, n - done);
+        $if (w <= 0) { $sys_close(fd); $ret false; }
+        done <- done + w;
+    }
+    $sys_close(fd);
+    $ret true;
+}
+
+$fn: join_text(ptr cx, ptr a, ptr b) -> ptr {
+    $var: ptr t <- buf_new(cx, 256);
+    buf_str(cx, t, a);
+    buf_str(cx, t, b);
+    buf_byte(cx, t, 0);
+    $ret buf_data(t);
+}
+# the directory part of a path, with its closing slash; empty when there is none
+$fn: dir_of(ptr cx, ptr path) -> ptr {
+    $var: int64 n <- str_len(path);
+    $while (n > 0 && byte_at(path, n - 1) != 47) { n <- n - 1; }
+    $ret copy_text(cx, path, n);
+}
+$fn: environment(ptr cx, ptr name) -> ptr {
+    $var: ptr envp <- rdp(cx, X_ENVP);
+    $var: int64 n <- str_len(name);
+    $var: int64 i <- 0;
+    $loop {
+        $var: ptr e <- rdp(envp, i * 8);
+        $if (e as int64 == 0) { $break; }
+        $if (starts_with(e, name) && byte_at(e, n) == 61) { $ret e + n + 1; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+
+# runs a program and waits for it; argv is a list of text pointers. Returns the exit status, 128 + signal after a signal, -1 when it cannot start.
+$fn: run_program(ptr cx, ptr argv) -> int64 {
+    list_push(cx, argv, 0);
+    $var: int64 pid <- $sys_call(57);
+    $if (pid < 0) { $ret 0 - 1; }
+    $if (pid == 0) {
+        $sys_call(59, list_get(argv, 0), buf_data(argv), rdp(cx, X_ENVP));
+        put_str(2, "mvc: cannot execute ");
+        put_str(2, list_get(argv, 0) as ptr);
+        put_str(2, "\n");
+        $sys_exit(127);
+    }
+    list_cut(argv, list_len(argv) - 1);
+    $var: ptr status <- alloc(cx, 16);
+    $var: int64 w <- $sys_call(61, pid, status, 0, 0);
+    $if (w < 0) { $ret 0 - 1; }
+    $var: int64 s <- rd(status, 0);
+    $if ((s & 127) != 0) { $ret 128 + (s & 127); }
+    $ret (s >&s 8) & 255;
+}

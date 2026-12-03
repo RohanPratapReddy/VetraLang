@@ -1,0 +1,802 @@
+$lang: 6;
+# mvc, x86_64: instruction selection. Every instruction loads its operands from the frame, computes in rax, rcx and rdx and stores the result.
+# Narrow integers are kept extended to 64 bits, signed or unsigned as their type says. Text is AT&T syntax, so a symbol named like a register
+# stays a symbol.
+
+# the function being written: record, index (for labels), bytes of the aligned local variables, frame bytes, parameter locations, arguments
+# collected for the next call
+$const: int64 XF_FN <- 0;
+$const: int64 XF_INDEX <- 8;
+$const: int64 XF_LOCALS <- 16;
+$const: int64 XF_FRAME <- 24;
+$const: int64 XF_PARAMS <- 32;
+$const: int64 XF_ARGUMENTS <- 40;
+$const: int64 XF_INTERRUPT <- 48;
+$const: int64 XF_BYTES <- 56;
+
+# a location of the calling convention: kind and number (register index or byte offset on the stack)
+$const: int64 LOC_GENERAL <- 1;
+$const: int64 LOC_VECTOR <- 2;
+$const: int64 LOC_STACK <- 3;
+$const: int64 LOC_UNIT <- 0x100000000;
+
+$fn: size_of_width(int64 w) -> int64 { $ret w & 255; }
+$fn: signed_width(int64 w) -> bool { $ret (w & W_SIGNED) != 0; }
+$fn: float_width(int64 w) -> bool { $ret (w & W_FLOAT) != 0; }
+$fn: wide_width(int64 w) -> bool { $ret float_width(w) && size_of_width(w) == 16; }
+
+$fn: x_slot_offset(ptr xf, int64 t) -> int64 { $ret rd(xf, XF_LOCALS) + 8 * (t + 1); }
+# writes the operand naming temporary t
+$fn: x_slot(ptr cx, ptr xf, int64 t) -> void {
+    out_byte(cx, 45);
+    out_number(cx, x_slot_offset(xf, t));
+    out_text(cx, "(%rbp)");
+}
+# "    op slot, reg"
+$fn: x_from(ptr cx, ptr xf, ptr op, int64 t, ptr reg) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    x_slot(cx, xf, t);
+    $if (byte_at(reg, 0) != 0) { out_text(cx, ", "); out_text(cx, reg); }
+    out_byte(cx, 10);
+}
+# "    op reg, slot"
+$fn: x_to(ptr cx, ptr xf, ptr op, ptr reg, int64 t) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_text(cx, reg);
+    out_text(cx, ", ");
+    x_slot(cx, xf, t);
+    out_byte(cx, 10);
+}
+$fn: x_get(ptr cx, ptr xf, int64 t, ptr reg) -> void { x_from(cx, xf, "movq", t, reg); }
+$fn: x_put(ptr cx, ptr xf, ptr reg, int64 t) -> void { x_to(cx, xf, "movq", reg, t); }
+$fn: x_constant(ptr cx, int64 v, ptr reg64) -> void {
+    $if (v >= 0 - 2147483648 && v <= 2147483647) { out_text(cx, "    movq $"); }
+    $else { out_text(cx, "    movabsq $"); }
+    out_number(cx, v);
+    out_text(cx, ", ");
+    out_line(cx, reg64);
+}
+$fn: x_local_label(ptr cx, ptr xf, ptr kind, int64 n) -> void {
+    out_text(cx, ".L");
+    out_text(cx, kind);
+    out_number(cx, rd(xf, XF_INDEX));
+    out_byte(cx, 95);
+    out_number(cx, n);
+}
+$fn: x_branch(ptr cx, ptr op, int64 label) -> void { out_with(cx, op, label, ""); }
+# a jump to the trap of a kind: conditional jumps go to a shared block of the file
+$fn: x_trap_if(ptr cx, ptr op, int64 kind) -> void {
+    use_trap(cx, kind);
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_with(cx, " .Ltrap", kind, "");
+}
+# truncates rax to the width and extends it again, into the named register pair (rax or rdx)
+$fn: x_extend(ptr cx, int64 w, bool into_rdx) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $if (n >= 8) { $if (into_rdx) { out_line(cx, "    movq %rax, %rdx"); } $ret; }
+    $if (n == 4) {
+        $if (s) { $if (into_rdx) { out_line(cx, "    movslq %eax, %rdx"); } $else { out_line(cx, "    movslq %eax, %rax"); } }
+        $else { $if (into_rdx) { out_line(cx, "    movl %eax, %edx"); } $else { out_line(cx, "    movl %eax, %eax"); } }
+        $ret;
+    }
+    out_text(cx, "    ");
+    $if (n == 1) { $if (s) { out_text(cx, "movsbq %al, "); } $else { out_text(cx, "movzbl %al, "); } }
+    $else { $if (s) { out_text(cx, "movswq %ax, "); } $else { out_text(cx, "movzwl %ax, "); } }
+    $if (into_rdx) { $if (s) { out_line(cx, "%rdx"); } $else { out_line(cx, "%edx"); } }
+    $else { $if (s) { out_line(cx, "%rax"); } $else { out_line(cx, "%eax"); } }
+}
+# rax <- the value of width w at (%rax)
+$fn: x_load_memory(ptr cx, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $if (n == 8) { out_line(cx, "    movq (%rax), %rax"); }
+    $else $if (n == 4) { $if (s) { out_line(cx, "    movslq (%rax), %rax"); } $else { out_line(cx, "    movl (%rax), %eax"); } }
+    $else $if (n == 2) { $if (s) { out_line(cx, "    movswq (%rax), %rax"); } $else { out_line(cx, "    movzwl (%rax), %eax"); } }
+    $else { $if (s) { out_line(cx, "    movsbq (%rax), %rax"); } $else { out_line(cx, "    movzbl (%rax), %eax"); } }
+}
+$fn: accumulator_name(int64 n) -> ptr { $if (n == 1) { $ret "%al"; } $if (n == 2) { $ret "%ax"; } $if (n == 4) { $ret "%eax"; } $ret "%rax"; }
+$fn: count_name(int64 n) -> ptr { $if (n == 1) { $ret "%cl"; } $if (n == 2) { $ret "%cx"; } $if (n == 4) { $ret "%ecx"; } $ret "%rcx"; }
+$fn: suffix_of(int64 n) -> ptr { $if (n == 1) { $ret "b"; } $if (n == 2) { $ret "w"; } $if (n == 4) { $ret "l"; } $ret "q"; }
+# "    mov<suffix> <source>, <target>"
+$fn: x_move(ptr cx, int64 n, ptr source, ptr target) -> void {
+    out_text(cx, "    mov");
+    out_text(cx, suffix_of(n));
+    out_byte(cx, 32);
+    out_text(cx, source);
+    out_text(cx, ", ");
+    out_line(cx, target);
+}
+# the 10 bytes of an extended value from the address in %rax into the temporary pair d
+$fn: x_wide_load(ptr cx, ptr xf, int64 d) -> void {
+    out_line(cx, "    movq (%rax), %rcx");
+    x_put(cx, xf, "%rcx", d + 1);
+    out_line(cx, "    movzwq 8(%rax), %rcx");
+    x_put(cx, xf, "%rcx", d);
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+$fn: x_divide(ptr cx, ptr xf, int64 op, int64 w) -> void {
+    $var: bool remainder <- op == B_REMAINDER || op == B_FLOOR_REMAINDER;
+    $var: bool floored <- op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER;
+    $if ((w & W_CHECK_DIVIDE) != 0) {
+        out_line(cx, "    testq %rcx, %rcx");
+        x_trap_if(cx, "jz", TRAP_DIVIDE);
+    }
+    $if (!signed_width(w)) {
+        out_line(cx, "    xorl %edx, %edx");
+        out_line(cx, "    divq %rcx");
+        $if (remainder) { out_line(cx, "    movq %rdx, %rax"); }
+        $ret;
+    }
+    # division by -1 is a negation: the processor faults on the smallest value
+    out_line(cx, "    cmpq $-1, %rcx");
+    out_line(cx, "    jne 2f");
+    $if (remainder) { out_line(cx, "    xorl %eax, %eax"); }
+    $else {
+        out_line(cx, "    negq %rax");
+        $if ((w & W_CHECK_OVERFLOW) != 0 && size_of_width(w) == 8) { x_trap_if(cx, "jo", TRAP_OVERFLOW); }
+    }
+    out_line(cx, "    jmp 4f");
+    out_line(cx, "2:");
+    out_line(cx, "    cqto");
+    out_line(cx, "    idivq %rcx");
+    $if (floored) {
+        # a remainder whose sign differs from the divisor's moves the quotient down by one
+        out_line(cx, "    testq %rdx, %rdx");
+        out_line(cx, "    jz 3f");
+        out_line(cx, "    movq %rdx, %rsi");
+        out_line(cx, "    xorq %rcx, %rsi");
+        out_line(cx, "    jns 3f");
+        out_line(cx, "    decq %rax");
+        out_line(cx, "    addq %rcx, %rdx");
+        out_line(cx, "3:");
+    }
+    $if (remainder) { out_line(cx, "    movq %rdx, %rax"); }
+    out_line(cx, "4:");
+}
+$fn: x_binary(ptr cx, ptr xf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    x_get(cx, xf, a, "%rax");
+    x_get(cx, xf, b, "%rcx");
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD || op == B_SUB) {
+        $if (op == B_ADD) { out_line(cx, "    addq %rcx, %rax"); } $else { out_line(cx, "    subq %rcx, %rax"); }
+        $if (check && n == 8) { $if (s) { x_trap_if(cx, "jo", TRAP_OVERFLOW); } $else { x_trap_if(cx, "jc", TRAP_OVERFLOW); } }
+        arithmetic <- true;
+    } $else $if (op == B_MUL) {
+        $if (n == 8 && !s && check) {
+            out_line(cx, "    mulq %rcx");
+            x_trap_if(cx, "jc", TRAP_OVERFLOW);
+        } $else {
+            out_line(cx, "    imulq %rcx, %rax");
+            $if (check && n == 8) { x_trap_if(cx, "jo", TRAP_OVERFLOW); }
+        }
+        arithmetic <- true;
+    } $else $if (op == B_DIVIDE || op == B_REMAINDER || op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) {
+        x_divide(cx, xf, op, w);
+        arithmetic <- true;
+    } $else $if (op == B_AND) { out_line(cx, "    andq %rcx, %rax"); }
+    $else $if (op == B_OR) { out_line(cx, "    orq %rcx, %rax"); }
+    $else $if (op == B_XOR) { out_line(cx, "    xorq %rcx, %rax"); }
+    $else {
+        $if ((w & W_CHECK_SHIFT) != 0) {
+            out_with(cx, "    cmpq $", n * 8, ", %rcx");
+            x_trap_if(cx, "jae", TRAP_SHIFT);
+        } $else { out_with(cx, "    andl $", n * 8 - 1, ", %ecx"); }
+        $if (op == B_SHL) { out_line(cx, "    shlq %cl, %rax"); }
+        $else $if (s) { out_line(cx, "    sarq %cl, %rax"); }
+        $else { out_line(cx, "    shrq %cl, %rax"); }
+    }
+    $if (n < 8) {
+        $if (arithmetic && check) {
+            x_extend(cx, w, true);
+            out_line(cx, "    cmpq %rax, %rdx");
+            x_trap_if(cx, "jne", TRAP_OVERFLOW);
+        }
+        x_extend(cx, w, false);
+    }
+    x_put(cx, xf, "%rax", d);
+}
+$fn: condition_code(int64 c, bool s) -> ptr {
+    $if (c == C_EQ) { $ret "e"; }
+    $if (c == C_NE) { $ret "ne"; }
+    $if (c == C_LT) { $if (s) { $ret "l"; } $ret "b"; }
+    $if (c == C_LE) { $if (s) { $ret "le"; } $ret "be"; }
+    $if (c == C_GT) { $if (s) { $ret "g"; } $ret "a"; }
+    $if (s) { $ret "ge"; }
+    $ret "ae";
+}
+$fn: x_boolean(ptr cx, ptr xf, ptr code, int64 d) -> void {
+    out_named(cx, "    set", code, " %al");
+    out_line(cx, "    movzbl %al, %eax");
+    x_put(cx, xf, "%rax", d);
+}
+
+# ---- floating ---------------------------------------------------------------------------------------------------------------------------
+$fn: x_float_binary(ptr cx, ptr xf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: ptr name <- "add";
+    $if (op == B_SUB) { name <- "sub"; }
+    $if (op == B_MUL) { name <- "mul"; }
+    $if (op == B_DIVIDE) { name <- "div"; }
+    $if (wide_width(w)) {
+        x_from(cx, xf, "fldt", b + 1, "");
+        x_from(cx, xf, "fldt", a + 1, "");
+        out_named(cx, "    f", name, " %st(1), %st");
+        x_from(cx, xf, "fstpt", d + 1, "");
+        out_line(cx, "    fstp %st(0)");
+        $ret;
+    }
+    $if (size_of_width(w) == 4) {
+        x_from(cx, xf, "movss", a, "%xmm0");
+        out_text(cx, "    ");
+        out_text(cx, name);
+        out_text(cx, "ss ");
+        x_slot(cx, xf, b);
+        out_line(cx, ", %xmm0");
+        out_line(cx, "    movd %xmm0, %eax");
+    } $else {
+        x_from(cx, xf, "movsd", a, "%xmm0");
+        out_text(cx, "    ");
+        out_text(cx, name);
+        out_text(cx, "sd ");
+        x_slot(cx, xf, b);
+        out_line(cx, ", %xmm0");
+        out_line(cx, "    movq %xmm0, %rax");
+    }
+    x_put(cx, xf, "%rax", d);
+}
+# comparisons are false when an operand is not a number, except "!="; less is tested as the opposite greater
+$fn: x_float_compare(ptr cx, ptr xf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: int64 first <- a;
+    $var: int64 second <- b;
+    $if (c == C_LT || c == C_LE) { first <- b; second <- a; }
+    $if (wide_width(w)) {
+        x_from(cx, xf, "fldt", second + 1, "");
+        x_from(cx, xf, "fldt", first + 1, "");
+        out_line(cx, "    fucomip %st(1), %st");
+        out_line(cx, "    fstp %st(0)");
+    } $else $if (size_of_width(w) == 4) {
+        x_from(cx, xf, "movss", first, "%xmm0");
+        x_from(cx, xf, "ucomiss", second, "%xmm0");
+    } $else {
+        x_from(cx, xf, "movsd", first, "%xmm0");
+        x_from(cx, xf, "ucomisd", second, "%xmm0");
+    }
+    $if (c == C_EQ) {
+        out_line(cx, "    sete %al");
+        out_line(cx, "    setnp %cl");
+        out_line(cx, "    andb %cl, %al");
+    } $else $if (c == C_NE) {
+        out_line(cx, "    setne %al");
+        out_line(cx, "    setp %cl");
+        out_line(cx, "    orb %cl, %al");
+    } $else $if (c == C_LT || c == C_GT) { out_line(cx, "    seta %al"); }
+    $else { out_line(cx, "    setae %al"); }
+    out_line(cx, "    movzbl %al, %eax");
+    x_put(cx, xf, "%rax", d);
+}
+# rax (64 bits, signed or unsigned as given) converted to a float or double pattern in rax
+$fn: x_integer_to_vector(ptr cx, bool unsigned_value, int64 size) -> void {
+    $var: ptr kind <- "sd";
+    $if (size == 4) { kind <- "ss"; }
+    $if (unsigned_value) {
+        out_line(cx, "    testq %rax, %rax");
+        out_line(cx, "    js 2f");
+    }
+    out_named(cx, "    cvtsi2", kind, "q %rax, %xmm0");
+    $if (unsigned_value) {
+        # the top bit is set: halve, keeping the lost bit so that rounding is right, and double the result
+        out_line(cx, "    jmp 3f");
+        out_line(cx, "2:");
+        out_line(cx, "    movq %rax, %rcx");
+        out_line(cx, "    shrq $1, %rcx");
+        out_line(cx, "    andl $1, %eax");
+        out_line(cx, "    orq %rax, %rcx");
+        out_named(cx, "    cvtsi2", kind, "q %rcx, %xmm0");
+        out_text(cx, "    add");
+        out_text(cx, kind);
+        out_line(cx, " %xmm0, %xmm0");
+        out_line(cx, "3:");
+    }
+    $if (size == 4) { out_line(cx, "    movd %xmm0, %eax"); }
+    $else { out_line(cx, "    movq %xmm0, %rax"); }
+}
+# the 64 bit pattern of a double constant in a vector register
+$fn: x_double_constant(ptr cx, int64 pattern, ptr reg) -> void {
+    x_constant(cx, pattern, "%rcx");
+    out_named(cx, "    movq %rcx, ", reg, "");
+}
+# the narrowing of the converted 64 bit integer in rax to the target width, trapping when it changes the value
+$fn: x_narrow_checked(ptr cx, int64 w) -> void {
+    $if (size_of_width(w) == 8) { $ret; }
+    $if ((w & W_CHECK_OVERFLOW) != 0) {
+        x_extend(cx, w, true);
+        out_line(cx, "    cmpq %rax, %rdx");
+        x_trap_if(cx, "jne", TRAP_CONVERSION);
+    }
+    x_extend(cx, w, false);
+}
+# truncation of the double in xmm0 to the integer width w, result in rax
+$fn: x_vector_to_integer(ptr cx, int64 w) -> void {
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $if (size_of_width(w) == 8 && !signed_width(w)) {
+        # 0x43E0000000000000 is 2 to the 63
+        x_double_constant(cx, 0x43E0000000000000, "%xmm1");
+        out_line(cx, "    comisd %xmm1, %xmm0");
+        out_line(cx, "    jae 2f");
+        out_line(cx, "    cvttsd2siq %xmm0, %rax");
+        $if (check) { out_line(cx, "    testq %rax, %rax"); x_trap_if(cx, "js", TRAP_CONVERSION); }
+        out_line(cx, "    jmp 3f");
+        out_line(cx, "2:");
+        out_line(cx, "    subsd %xmm1, %xmm0");
+        out_line(cx, "    cvttsd2siq %xmm0, %rax");
+        $if (check) { out_line(cx, "    testq %rax, %rax"); x_trap_if(cx, "js", TRAP_CONVERSION); }
+        out_line(cx, "    btcq $63, %rax");
+        out_line(cx, "3:");
+        $ret;
+    }
+    out_line(cx, "    cvttsd2siq %xmm0, %rax");
+    $if (size_of_width(w) == 8 && check) {
+        # the processor answers the smallest integer for everything that does not fit
+        out_line(cx, "    movabsq $0x8000000000000000, %rcx");
+        out_line(cx, "    cmpq %rcx, %rax");
+        out_line(cx, "    jne 3f");
+        x_double_constant(cx, SMALLEST | 0x43E0000000000000, "%xmm1");
+        out_line(cx, "    ucomisd %xmm1, %xmm0");
+        x_trap_if(cx, "jp", TRAP_CONVERSION);
+        x_trap_if(cx, "jne", TRAP_CONVERSION);
+        out_line(cx, "3:");
+    }
+    x_narrow_checked(cx, w);
+}
+# truncation of the extended value in temporary a to the integer width w, result in rax
+$fn: x_wide_to_integer(ptr cx, ptr xf, int64 a, int64 w) -> void {
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $var: bool unsigned_long <- size_of_width(w) == 8 && !signed_width(w);
+    out_line(cx, "    subq $16, %rsp");
+    x_from(cx, xf, "fldt", a + 1, "");
+    out_line(cx, "    xorl %esi, %esi");
+    $if (unsigned_long) {
+        # 0x5F000000 is 2 to the 63 in single precision
+        out_line(cx, "    movl $0x5F000000, (%rsp)");
+        out_line(cx, "    flds (%rsp)");
+        out_line(cx, "    fxch %st(1)");
+        out_line(cx, "    fucomi %st(1), %st");
+        out_line(cx, "    jb 2f");
+        out_line(cx, "    fsub %st(1), %st");
+        out_line(cx, "    movl $1, %esi");
+        out_line(cx, "2:");
+        out_line(cx, "    fstp %st(1)");
+    }
+    # the rounding control is set to truncation around the store
+    out_line(cx, "    fnstcw (%rsp)");
+    out_line(cx, "    movzwl (%rsp), %eax");
+    out_line(cx, "    orl $0x0C00, %eax");
+    out_line(cx, "    movw %ax, 2(%rsp)");
+    out_line(cx, "    fldcw 2(%rsp)");
+    out_line(cx, "    fistpll 8(%rsp)");
+    out_line(cx, "    fldcw (%rsp)");
+    out_line(cx, "    movq 8(%rsp), %rax");
+    out_line(cx, "    addq $16, %rsp");
+    $if (unsigned_long) {
+        $if (check) { out_line(cx, "    testq %rax, %rax"); x_trap_if(cx, "js", TRAP_CONVERSION); }
+        out_line(cx, "    shlq $63, %rsi");
+        out_line(cx, "    xorq %rsi, %rax");
+        $ret;
+    }
+    $if (size_of_width(w) == 8 && check) {
+        out_line(cx, "    movabsq $0x8000000000000000, %rcx");
+        out_line(cx, "    cmpq %rcx, %rax");
+        out_line(cx, "    jne 3f");
+        out_line(cx, "    subq $16, %rsp");
+        out_line(cx, "    movl $0xDF000000, (%rsp)");
+        out_line(cx, "    flds (%rsp)");
+        out_line(cx, "    addq $16, %rsp");
+        x_from(cx, xf, "fldt", a + 1, "");
+        out_line(cx, "    fucomip %st(1), %st");
+        out_line(cx, "    fstp %st(0)");
+        x_trap_if(cx, "jp", TRAP_CONVERSION);
+        x_trap_if(cx, "jne", TRAP_CONVERSION);
+        out_line(cx, "3:");
+    }
+    x_narrow_checked(cx, w);
+}
+$fn: x_float_convert(ptr cx, ptr xf, int64 d, int64 a, int64 from, int64 w) -> void {
+    $var: int64 fs <- size_of_width(from);
+    $var: int64 ts <- size_of_width(w);
+    $if (!float_width(from)) {
+        $var: bool unsigned_value <- !signed_width(from) && fs == 8;
+        $if (ts == 16) {
+            x_from(cx, xf, "fildll", a, "");
+            $if (unsigned_value) {
+                # a set top bit was read as negative: add 2 to the 64 (0x5F800000 in single precision)
+                x_get(cx, xf, a, "%rax");
+                out_line(cx, "    testq %rax, %rax");
+                out_line(cx, "    jns 2f");
+                out_line(cx, "    pushq $0x5F800000");
+                out_line(cx, "    fadds (%rsp)");
+                out_line(cx, "    addq $8, %rsp");
+                out_line(cx, "2:");
+            }
+            x_from(cx, xf, "fstpt", d + 1, "");
+            $ret;
+        }
+        x_get(cx, xf, a, "%rax");
+        x_integer_to_vector(cx, unsigned_value, ts);
+        x_put(cx, xf, "%rax", d);
+        $ret;
+    }
+    $if (!float_width(w)) {
+        $if (fs == 16) { x_wide_to_integer(cx, xf, a, w); }
+        $else {
+            $if (fs == 4) { x_from(cx, xf, "cvtss2sd", a, "%xmm0"); }
+            $else { x_from(cx, xf, "movsd", a, "%xmm0"); }
+            x_vector_to_integer(cx, w);
+        }
+        x_put(cx, xf, "%rax", d);
+        $ret;
+    }
+    $if (ts == 16) {
+        $if (fs == 4) { x_from(cx, xf, "flds", a, ""); }
+        $else { x_from(cx, xf, "fldl", a, ""); }
+        x_from(cx, xf, "fstpt", d + 1, "");
+        $ret;
+    }
+    $if (fs == 16) {
+        x_from(cx, xf, "fldt", a + 1, "");
+        x_to(cx, xf, "movq", "$0", d);
+        $if (ts == 4) { x_from(cx, xf, "fstps", d, ""); }
+        $else { x_from(cx, xf, "fstpl", d, ""); }
+        $ret;
+    }
+    $if (fs == 4) {
+        x_from(cx, xf, "cvtss2sd", a, "%xmm0");
+        out_line(cx, "    movq %xmm0, %rax");
+    } $else {
+        x_from(cx, xf, "cvtsd2ss", a, "%xmm0");
+        out_line(cx, "    movd %xmm0, %eax");
+    }
+    x_put(cx, xf, "%rax", d);
+}
+$fn: x_float_negate(ptr cx, ptr xf, int64 d, int64 a, int64 w) -> void {
+    $if (wide_width(w)) {
+        x_get(cx, xf, a + 1, "%rax");
+        x_put(cx, xf, "%rax", d + 1);
+        x_get(cx, xf, a, "%rax");
+        out_line(cx, "    xorq $0x8000, %rax");
+        x_put(cx, xf, "%rax", d);
+        $ret;
+    }
+    x_get(cx, xf, a, "%rax");
+    $if (size_of_width(w) == 4) { out_line(cx, "    btcl $31, %eax"); }
+    $else { out_line(cx, "    btcq $63, %rax"); }
+    x_put(cx, xf, "%rax", d);
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+$fn: general_register(int64 k) -> ptr {
+    $if (k == 0) { $ret "%rdi"; }
+    $if (k == 1) { $ret "%rsi"; }
+    $if (k == 2) { $ret "%rdx"; }
+    $if (k == 3) { $ret "%rcx"; }
+    $if (k == 4) { $ret "%r8"; }
+    $ret "%r9";
+}
+$fn: system_register(int64 k) -> ptr {
+    $if (k == 0) { $ret "%rax"; }
+    $if (k == 1) { $ret "%rdi"; }
+    $if (k == 2) { $ret "%rsi"; }
+    $if (k == 3) { $ret "%rdx"; }
+    $if (k == 4) { $ret "%r10"; }
+    $if (k == 5) { $ret "%r8"; }
+    $ret "%r9";
+}
+$fn: vector_register(ptr cx, int64 k) -> ptr {
+    $var: ptr b <- buf_new(cx, 16);
+    buf_str(cx, b, "%xmm");
+    buf_dec(cx, b, k);
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+# the System V places of values with the given width words: six integer registers, eight vector registers, the rest on the stack; the
+# extended format always goes on the stack, aligned to 16. out receives the stack bytes.
+$fn: x_locations(ptr cx, ptr widths, ptr out) -> ptr {
+    $var: ptr r <- list_new(cx);
+    $var: int64 general <- 0;
+    $var: int64 vector <- 0;
+    $var: int64 stack <- 0;
+    $var: int64 i <- 0;
+    $while (i < list_len(widths)) {
+        $var: int64 w <- list_get(widths, i);
+        $var: int64 place <- 0;
+        $if (wide_width(w)) {
+            stack <- round_up(stack, 16);
+            place <- LOC_STACK * LOC_UNIT + stack;
+            stack <- stack + 16;
+        } $else $if (float_width(w) && vector < 8) {
+            place <- LOC_VECTOR * LOC_UNIT + vector;
+            vector <- vector + 1;
+        } $else $if (!float_width(w) && general < 6) {
+            place <- LOC_GENERAL * LOC_UNIT + general;
+            general <- general + 1;
+        } $else {
+            place <- LOC_STACK * LOC_UNIT + stack;
+            stack <- stack + 8;
+        }
+        list_push(cx, r, place);
+        i <- i + 1;
+    }
+    wr(out, 0, round_up(stack, 16));
+    $ret r;
+}
+# collected arguments are pairs (temporary, width word)
+$fn: x_call(ptr cx, ptr xf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(xf, XF_ARGUMENTS);
+    $var: ptr widths <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) { list_push(cx, widths, list_get(args, i + 1)); i <- i + 2; }
+    $var: ptr out <- alloc(cx, 8);
+    $var: ptr places <- x_locations(cx, widths, out);
+    $var: int64 stack <- rd(out, 0);
+    $if (stack != 0) { out_with(cx, "    subq $", stack, ", %rsp"); }
+    i <- 0;
+    $while (i < list_len(places)) {
+        $var: int64 place <- list_get(places, i);
+        $if (place // LOC_UNIT == LOC_STACK) {
+            $var: int64 off <- place % LOC_UNIT;
+            $var: int64 t <- list_get(args, i * 2);
+            $if (wide_width(list_get(widths, i))) {
+                x_get(cx, xf, t + 1, "%rax");
+                out_with(cx, "    movq %rax, ", off, "(%rsp)");
+                x_get(cx, xf, t, "%rax");
+                out_with(cx, "    movq %rax, ", off + 8, "(%rsp)");
+            } $else {
+                x_get(cx, xf, t, "%rax");
+                out_with(cx, "    movq %rax, ", off, "(%rsp)");
+            }
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < list_len(places)) {
+        $var: int64 place <- list_get(places, i);
+        $var: int64 kind <- place // LOC_UNIT;
+        $if (kind == LOC_GENERAL) { x_get(cx, xf, list_get(args, i * 2), general_register(place % LOC_UNIT)); }
+        $if (kind == LOC_VECTOR) { x_from(cx, xf, "movq", list_get(args, i * 2), vector_register(cx, place % LOC_UNIT)); }
+        i <- i + 1;
+    }
+    $if (name as int64 != 0) { out_named(cx, "    call ", name, ""); }
+    $else {
+        x_get(cx, xf, target, "%r11");
+        out_line(cx, "    call *%r11");
+    }
+    $if (stack != 0) { out_with(cx, "    addq $", stack, ", %rsp"); }
+    list_cut(args, 0);
+    $if (d < 0) { $ret; }
+    $if (wide_width(w)) { x_from(cx, xf, "fstpt", d + 1, ""); }
+    $else $if (float_width(w)) { x_to(cx, xf, "movq", "%xmm0", d); }
+    $else { x_put(cx, xf, "%rax", d); }
+}
+$fn: x_system_call(ptr cx, ptr xf, int64 d) -> void {
+    $var: ptr args <- rdp(xf, XF_ARGUMENTS);
+    $var: int64 i <- 0;
+    $while (i * 2 < list_len(args)) {
+        x_get(cx, xf, list_get(args, i * 2), system_register(i));
+        i <- i + 1;
+    }
+    out_line(cx, "    syscall");
+    list_cut(args, 0);
+    x_put(cx, xf, "%rax", d);
+}
+# stores parameter number k into its local variable at offset; only rax is used, so no parameter register is lost
+$fn: x_parameter(ptr cx, ptr xf, int64 offset, int64 k, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (rd(xf, XF_INTERRUPT) != 0) {
+        # the pushed registers lie between rbp and what the processor pushed
+        $if (k == 0) { out_line(cx, "    leaq 88(%rbp), %rax"); }
+        $else { out_line(cx, "    movq 80(%rbp), %rax"); }
+        out_with(cx, "    movq %rax, -", offset, "(%rbp)");
+        $ret;
+    }
+    $var: int64 place <- list_get(rdp(xf, XF_PARAMS), k);
+    $var: int64 kind <- place // LOC_UNIT;
+    $var: int64 number <- place % LOC_UNIT;
+    $if (wide_width(w)) {
+        out_with(cx, "    movq ", 16 + number, "(%rbp), %rax");
+        out_with(cx, "    movq %rax, -", offset, "(%rbp)");
+        out_with(cx, "    movzwl ", 24 + number, "(%rbp), %eax");
+        out_with(cx, "    movw %ax, -", offset - 8, "(%rbp)");
+        $ret;
+    }
+    $if (kind == LOC_GENERAL) { out_named(cx, "    movq ", general_register(number), ", %rax"); }
+    $else $if (kind == LOC_VECTOR) { out_named(cx, "    movq ", vector_register(cx, number), ", %rax"); }
+    $else { out_with(cx, "    movq ", 16 + number, "(%rbp), %rax"); }
+    out_text(cx, "    mov");
+    out_text(cx, suffix_of(n));
+    out_byte(cx, 32);
+    out_text(cx, accumulator_name(n));
+    out_with(cx, ", -", offset, "(%rbp)");
+}
+
+# ---- inline assembly --------------------------------------------------------------------------------------------------------------------
+$fn: x_assembly_block(ptr cx, ptr record) -> void {
+    out_line(cx, "    .intel_syntax noprefix");
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+    out_line(cx, "    .att_syntax prefix");
+}
+$fn: x_assembly(ptr cx, ptr xf, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(inputs)) { x_get(cx, xf, list_get(inputs, i), general_register(i)); i <- i + 1; }
+    x_assembly_block(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        x_get(cx, xf, rd(record, AS_OUT), "%rcx");
+        $var: int64 n <- size_of_width(rd(record, AS_OUT_WIDTH));
+        x_move(cx, n, accumulator_name(n), "(%rcx)");
+    }
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+$fn: x_instruction(ptr cx, ptr xf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $var: int64 n <- size_of_width(w);
+    $if (rd(xf, XF_INTERRUPT) != 0 && (op >= IR_FLOAT_BINARY || (float_width(w) && op != IR_LOAD && op != IR_STORE))) { die("mvc: floating operations are refused inside an @interrupt handler (its vector registers are not saved)"); }
+    $if (op == IR_CONST) {
+        x_constant(cx, a, "%rax");
+        x_put(cx, xf, "%rax", d);
+    } $else $if (op == IR_LOCAL) {
+        out_with(cx, "    leaq -", a, "(%rbp), %rax");
+        x_put(cx, xf, "%rax", d);
+    } $else $if (op == IR_SYMBOL) {
+        out_named(cx, "    leaq ", a as ptr, "(%rip), %rax");
+        x_put(cx, xf, "%rax", d);
+    } $else $if (op == IR_STRING) {
+        out_with(cx, "    leaq .Lstr", a, "(%rip), %rax");
+        x_put(cx, xf, "%rax", d);
+    } $else $if (op == IR_LOAD) {
+        x_get(cx, xf, a, "%rax");
+        $if (wide_width(w)) { x_wide_load(cx, xf, d); }
+        $else { x_load_memory(cx, w); x_put(cx, xf, "%rax", d); }
+    } $else $if (op == IR_STORE) {
+        x_get(cx, xf, a, "%rax");
+        $if (wide_width(w)) {
+            x_get(cx, xf, b + 1, "%rcx");
+            out_line(cx, "    movq %rcx, (%rax)");
+            x_get(cx, xf, b, "%rcx");
+            out_line(cx, "    movw %cx, 8(%rax)");
+        } $else {
+            x_get(cx, xf, b, "%rcx");
+            x_move(cx, n, count_name(n), "(%rax)");
+        }
+    } $else $if (op == IR_COPY) {
+        x_get(cx, xf, a, "%rdi");
+        x_get(cx, xf, b, "%rsi");
+        x_constant(cx, c, "%rcx");
+        out_line(cx, "    cld");
+        out_line(cx, "    rep movsb");
+    } $else $if (op == IR_ZERO) {
+        x_get(cx, xf, a, "%rdi");
+        x_constant(cx, c, "%rcx");
+        out_line(cx, "    xorl %eax, %eax");
+        out_line(cx, "    cld");
+        out_line(cx, "    rep stosb");
+    } $else $if (op == IR_BINARY) { x_binary(cx, xf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) {
+        x_get(cx, xf, a, "%rax");
+        x_from(cx, xf, "cmpq", b, "%rax");
+        x_boolean(cx, xf, condition_code(c, signed_width(w)), d);
+    } $else $if (op == IR_NOT) {
+        x_get(cx, xf, a, "%rax");
+        out_line(cx, "    testq %rax, %rax");
+        x_boolean(cx, xf, "e", d);
+    } $else $if (op == IR_INVERT) {
+        x_get(cx, xf, a, "%rax");
+        out_line(cx, "    notq %rax");
+        x_extend(cx, w, false);
+        x_put(cx, xf, "%rax", d);
+    } $else $if (op == IR_NEGATE) {
+        x_get(cx, xf, a, "%rax");
+        out_line(cx, "    negq %rax");
+        $if ((w & W_CHECK_OVERFLOW) != 0) {
+            $if (n == 8) { x_trap_if(cx, "jo", TRAP_OVERFLOW); }
+            $else {
+                x_extend(cx, w, true);
+                out_line(cx, "    cmpq %rax, %rdx");
+                x_trap_if(cx, "jne", TRAP_OVERFLOW);
+            }
+        }
+        x_extend(cx, w, false);
+        x_put(cx, xf, "%rax", d);
+    } $else $if (op == IR_EXTEND) {
+        x_get(cx, xf, a, "%rax");
+        x_extend(cx, w, false);
+        x_put(cx, xf, "%rax", d);
+    } $else $if (op == IR_LABEL) {
+        x_local_label(cx, xf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) {
+        out_text(cx, "    jmp ");
+        x_local_label(cx, xf, "b", c);
+        out_byte(cx, 10);
+    } $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        x_from(cx, xf, "cmpq $0,", a, "");
+        $if (op == IR_JUMP_ZERO) { out_text(cx, "    je "); } $else { out_text(cx, "    jne "); }
+        x_local_label(cx, xf, "b", c);
+        out_byte(cx, 10);
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(xf, XF_ARGUMENTS), a);
+        list_push(cx, rdp(xf, XF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { x_call(cx, xf, d, a as ptr, b, w); }
+    $else $if (op == IR_SYSCALL) { x_system_call(cx, xf, d); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) {
+            $if (wide_width(w)) { x_from(cx, xf, "fldt", a + 1, ""); }
+            $else $if (float_width(w)) { x_from(cx, xf, "movq", a, "%xmm0"); }
+            $else { x_get(cx, xf, a, "%rax"); }
+        }
+        out_text(cx, "    jmp ");
+        x_local_label(cx, xf, "r", 0);
+        out_byte(cx, 10);
+    } $else $if (op == IR_PARAMETER) { x_parameter(cx, xf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) {
+        x_get(cx, xf, a, "%rax");
+        x_load_memory(cx, w);
+        x_put(cx, xf, "%rax", d);
+    } $else $if (op == IR_ATOMIC_STORE) {
+        x_get(cx, xf, a, "%rax");
+        x_get(cx, xf, b, "%rcx");
+        # a sequentially consistent store is an exchange; every other store has release order already
+        $if (c == MO_SEQCST) { out_text(cx, "    xchg"); out_text(cx, suffix_of(n)); out_byte(cx, 32); out_text(cx, count_name(n)); out_line(cx, ", (%rax)"); }
+        $else { x_move(cx, n, count_name(n), "(%rax)"); }
+    } $else $if (op == IR_ATOMIC_EXCHANGE_IF) {
+        x_get(cx, xf, a, "%rdi");
+        x_get(cx, xf, b, "%rax");
+        x_get(cx, xf, c, "%rcx");
+        out_text(cx, "    lock cmpxchg");
+        out_text(cx, suffix_of(n));
+        out_byte(cx, 32);
+        out_text(cx, count_name(n));
+        out_line(cx, ", (%rdi)");
+        x_extend(cx, w, false);
+        x_put(cx, xf, "%rax", d);
+    } $else $if (op == IR_ATOMIC_ADD) {
+        x_get(cx, xf, a, "%rdi");
+        x_get(cx, xf, b, "%rax");
+        out_text(cx, "    lock xadd");
+        out_text(cx, suffix_of(n));
+        out_byte(cx, 32);
+        out_text(cx, accumulator_name(n));
+        out_line(cx, ", (%rdi)");
+        x_extend(cx, w, false);
+        x_put(cx, xf, "%rax", d);
+    } $else $if (op == IR_FENCE) {
+        $if (c == MO_SEQCST) { out_line(cx, "    mfence"); }
+    } $else $if (op == IR_BOUNDS) {
+        x_get(cx, xf, a, "%rax");
+        x_constant(cx, c, "%rcx");
+        out_line(cx, "    cmpq %rcx, %rax");
+        x_trap_if(cx, "jae", TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { x_assembly(cx, xf, a as ptr); }
+    $else $if (op == IR_TRAP) {
+        use_trap(cx, c);
+        out_with(cx, "    jmp .Ltrap", c, "");
+    } $else $if (op == IR_FLOAT_BINARY) { x_float_binary(cx, xf, d, a, b, c, w); }
+    $else $if (op == IR_FLOAT_COMPARE) { x_float_compare(cx, xf, d, a, b, c, w); }
+    $else $if (op == IR_FLOAT_CONVERT) { x_float_convert(cx, xf, d, a, b, w); }
+    $else $if (op == IR_FLOAT_NEGATE) { x_float_negate(cx, xf, d, a, w); }
+    $else { die("mvc: unknown instruction"); }
+}

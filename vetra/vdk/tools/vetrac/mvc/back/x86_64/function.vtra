@@ -1,0 +1,234 @@
+$lang: 6;
+# mvc, x86_64: functions, the program entry, trap blocks and the whole assembly text.
+
+$fn: x_section(ptr cx, ptr name, ptr attrs) -> void {
+    $var: int64 bits <- attribute_bits(attrs);
+    $var: ptr flags <- "ax";
+    $if ((bits & ATTR_USED) != 0) { flags <- "axR"; }
+    $if ((bits & ATTR_SECTION) != 0) {
+        out_text(cx, "    .section ");
+        out_text(cx, rdp(attrs, AT_SECTION));
+        out_named(cx, ",\"", flags, "\",%progbits");
+    } $else $if ((bits & ATTR_USED) != 0) {
+        out_text(cx, "    .section .text.");
+        out_text(cx, name);
+        out_named(cx, ",\"", flags, "\",%progbits");
+    } $else { out_line(cx, "    .text"); }
+}
+$fn: x_saved_register(int64 k) -> ptr {
+    $if (k == 0) { $ret "%rbx"; }
+    $if (k == 1) { $ret "%r12"; }
+    $if (k == 2) { $ret "%r13"; }
+    $if (k == 3) { $ret "%r14"; }
+    $ret "%r15";
+}
+# saves (or restores) the preserved registers the assembly blocks of a function name as clobbered
+$fn: x_saved(ptr cx, ptr xf, int64 saved, bool restore) -> void {
+    $var: int64 base <- rd(xf, XF_LOCALS) + 8 * rd(rdp(xf, XF_FN), IF_TEMPS);
+    $var: int64 k <- 0;
+    $var: int64 n <- 0;
+    $while (k < 5) {
+        $if ((saved & (1 <&s k)) != 0) {
+            n <- n + 1;
+            $if (restore) {
+                out_text(cx, "    movq -");
+                out_number(cx, base + 8 * n);
+                out_named(cx, "(%rbp), ", x_saved_register(k), "");
+            } $else {
+                out_text(cx, "    movq ");
+                out_text(cx, x_saved_register(k));
+                out_with(cx, ", -", base + 8 * n, "(%rbp)");
+            }
+        }
+        k <- k + 1;
+    }
+}
+$fn: x_interrupt_register(int64 k) -> ptr {
+    $if (k == 0 || k == 9) { $ret "%rax"; }
+    $if (k == 1) { $ret "%rcx"; }
+    $if (k == 2) { $ret "%rdx"; }
+    $if (k == 3) { $ret "%rsi"; }
+    $if (k == 4) { $ret "%rdi"; }
+    $if (k == 5) { $ret "%r8"; }
+    $if (k == 6) { $ret "%r9"; }
+    $if (k == 7) { $ret "%r10"; }
+    $ret "%r11";
+}
+# the parameter width words of a function, in order
+$fn: parameter_widths(ptr cx, ptr f) -> ptr {
+    $var: ptr widths <- list_new(cx);
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $if (rd(i, IR_OP) == IR_PARAMETER) { list_push(cx, widths, rd(i, IR_W)); }
+        off <- off + IR_BYTES;
+    }
+    $ret widths;
+}
+$fn: x_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    x_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl ";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
+    out_named(cx, binding, name, "");
+    out_line(cx, "    .p2align 4");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    $var: ptr code <- rdp(f, IF_CODE);
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { x_assembly_block(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else {
+        $var: ptr xf <- alloc(cx, XF_BYTES);
+        wrp(xf, XF_FN, f);
+        wr(xf, XF_INDEX, index);
+        wr(xf, XF_LOCALS, round_up(rd(f, IF_LOCALS), 16));
+        wr(xf, XF_FRAME, round_up(rd(xf, XF_LOCALS) + 8 * rd(f, IF_TEMPS) + 40, 16));
+        $var: ptr out <- alloc(cx, 8);
+        wrp(xf, XF_PARAMS, x_locations(cx, parameter_widths(cx, f), out));
+        wrp(xf, XF_ARGUMENTS, list_new(cx));
+        $var: bool interrupt <- (bits & ATTR_INTERRUPT) != 0;
+        # an interrupt entry saves every register the code can change; the count keeps the stack aligned with and without an error code
+        $var: int64 pushes <- 10;
+        $if (rd(f, IF_ERRORCODE) != 0) { pushes <- 9; }
+        $if (interrupt) {
+            wr(xf, XF_INTERRUPT, 1);
+            $if (pushes == 9) {
+                $var: int64 k <- 0;
+                $while (k < 9) { out_named(cx, "    pushq ", x_interrupt_register(k), ""); k <- k + 1; }
+            } $else {
+                $var: int64 k <- 0;
+                $while (k < 10) { out_named(cx, "    pushq ", x_interrupt_register(k), ""); k <- k + 1; }
+            }
+        }
+        out_line(cx, "    pushq %rbp");
+        out_line(cx, "    movq %rsp, %rbp");
+        out_with(cx, "    subq $", rd(xf, XF_FRAME), ", %rsp");
+        x_saved(cx, xf, rd(f, IF_SAVED), false);
+        $if (interrupt) { out_line(cx, "    cld"); }
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            x_instruction(cx, xf, buf_data(code) + off);
+            off <- off + IR_BYTES;
+        }
+        x_local_label(cx, xf, "r", 0);
+        out_line(cx, ":");
+        x_saved(cx, xf, rd(f, IF_SAVED), true);
+        out_line(cx, "    movq %rbp, %rsp");
+        out_line(cx, "    popq %rbp");
+        $if (interrupt) {
+            # 80 and 72 bytes were pushed: the frame pointer parameter is computed from the same layout
+            $var: int64 k <- pushes - 1;
+            $while (k >= 0) { out_named(cx, "    popq ", x_interrupt_register(k), ""); k <- k - 1; }
+            $if (rd(f, IF_ERRORCODE) != 0) { out_line(cx, "    addq $8, %rsp"); }
+            out_line(cx, "    iretq");
+        } $else { out_line(cx, "    ret"); }
+    }
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+$fn: find_function(ptr cx, ptr name) -> ptr {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) {
+        $var: ptr f <- list_get(fs, i) as ptr;
+        $if (str_eq(rdp(f, IF_NAME), name)) { $ret f; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+# a hosted program starts here: argc and argv come from the stack, the result of main is the exit status
+$fn: x_entry(ptr cx) -> void {
+    $if (rd(cx, X_PROFILE) != PROFILE_USER) { $ret; }
+    $if (find_function(cx, "main") as int64 == 0 || find_function(cx, "_start") as int64 != 0) { $ret; }
+    $var: ptr t <- rdp(global_find(cx, sym_of(cx, "main")), G_TYPE);
+    out_line(cx, "    .text");
+    out_line(cx, "    .globl _start");
+    out_line(cx, "    .type _start,%function");
+    out_line(cx, "_start:");
+    out_line(cx, "    xorl %ebp, %ebp");
+    out_line(cx, "    movq (%rsp), %rdi");
+    out_line(cx, "    leaq 8(%rsp), %rsi");
+    out_line(cx, "    andq $-16, %rsp");
+    out_line(cx, "    call main");
+    $if (ty_kind(rdp(t, TY_RETURN)) == K_VOID) { out_line(cx, "    xorl %edi, %edi"); }
+    $else { out_line(cx, "    movq %rax, %rdi"); }
+    out_line(cx, "    movl $231, %eax");
+    out_line(cx, "    syscall");
+    out_line(cx, "    ud2");
+    out_line(cx, "    .size _start, .-_start");
+}
+$fn: x_message(ptr cx, ptr label, int64 n, ptr text) -> void {
+    out_line(cx, "    .section .rodata");
+    out_with(cx, label, n, ":");
+    out_bytes(cx, text, str_len(text));
+    out_line(cx, "    .text");
+}
+$fn: x_print_and_leave(ptr cx, ptr label, int64 n, int64 len) -> void {
+    out_text(cx, "    leaq ");
+    out_text(cx, label);
+    out_number(cx, n);
+    out_line(cx, "(%rip), %rsi");
+    out_with(cx, "    movq $", len, ", %rdx");
+    out_line(cx, "    jmp .Ltrap_leave");
+}
+# the shared trap blocks, and a loud definition for every function the seed dialect leaves undefined. A hosted program prints the reason
+# and exits with status 101; a freestanding one executes an undefined instruction.
+$fn: x_traps(ptr cx) -> void {
+    $var: bool hosted <- rd(cx, X_PROFILE) == PROFILE_USER;
+    $var: ptr undefined <- rdp(cx, X_UNDEFINED);
+    $var: bool any <- false;
+    $var: int64 kind <- 1;
+    $while (kind <= TRAP_CONVERSION) {
+        $if (trap_used(cx, kind)) {
+            any <- true;
+            $if (hosted) { x_message(cx, ".Ltrapmsg", kind, trap_message(kind)); }
+            out_line(cx, "    .text");
+            out_with(cx, ".Ltrap", kind, ":");
+            $if (hosted) { x_print_and_leave(cx, ".Ltrapmsg", kind, str_len(trap_message(kind))); }
+            $else { out_line(cx, "    ud2"); }
+        }
+        kind <- kind + 1;
+    }
+    $var: int64 i <- 0;
+    $while (i < list_len(undefined)) {
+        $var: ptr name <- sym_text(cx, list_get(undefined, i));
+        $var: ptr text <- undefined_message(cx, name);
+        $if (hosted) { x_message(cx, ".Lmissing", i, text); }
+        out_line(cx, "    .text");
+        out_named(cx, "    .weak ", name, "");
+        out_named(cx, "", name, ":");
+        $if (hosted) { x_print_and_leave(cx, ".Lmissing", i, str_len(text)); any <- true; }
+        $else { out_line(cx, "    ud2"); }
+        i <- i + 1;
+    }
+    $if (hosted && any) {
+        out_line(cx, ".Ltrap_leave:");
+        out_line(cx, "    movl $2, %edi");
+        out_line(cx, "    movl $1, %eax");
+        out_line(cx, "    syscall");
+        out_line(cx, "    movl $101, %edi");
+        out_line(cx, "    movl $231, %eax");
+        out_line(cx, "    syscall");
+        out_line(cx, "    ud2");
+    }
+}
+$fn: x86_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { x_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    x_entry(cx);
+    x_traps(cx);
+    out_data(cx, ".quad");
+    out_strings(cx);
+    out_weak_declarations(cx);
+    out_line(cx, "    .section .note.GNU-stack,\"\",%progbits");
+}

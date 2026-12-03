@@ -1,0 +1,136 @@
+$lang: 6;
+# mvc: what the back ends share: the text being written, static data, strings and the messages of traps.
+
+$const: int64 X_OUT <- 424;
+$const: int64 X_TRAPS <- 432;
+
+$fn: out_text(ptr cx, ptr s) -> void { buf_str(cx, rdp(cx, X_OUT), s); }
+$fn: out_number(ptr cx, int64 v) -> void { buf_dec(cx, rdp(cx, X_OUT), v); }
+$fn: out_byte(ptr cx, int64 c) -> void { buf_byte(cx, rdp(cx, X_OUT), c); }
+$fn: out_line(ptr cx, ptr s) -> void { out_text(cx, s); out_byte(cx, 10); }
+# a line made of text, a number and more text
+$fn: out_with(ptr cx, ptr before, int64 v, ptr after) -> void { out_text(cx, before); out_number(cx, v); out_line(cx, after); }
+$fn: out_named(ptr cx, ptr before, ptr name, ptr after) -> void { out_text(cx, before); out_text(cx, name); out_line(cx, after); }
+$fn: attribute_bits(ptr attrs) -> int64 { $if (attrs as int64 == 0) { $ret 0; } $ret rd(attrs, AT_BITS); }
+
+$fn: out_bytes(ptr cx, ptr bytes, int64 len) -> void {
+    $var: int64 i <- 0;
+    $while (i < len) {
+        $if (i % 16 == 0) { out_text(cx, "    .byte "); }
+        $else { out_byte(cx, 44); }
+        out_number(cx, byte_at(bytes, i));
+        i <- i + 1;
+        $if (i % 16 == 0 || i == len) { out_byte(cx, 10); }
+    }
+}
+$fn: out_strings(ptr cx) -> void {
+    $var: ptr s <- rdp(cx, X_STRINGS);
+    $if (list_len(s) == 0) { $ret; }
+    out_line(cx, "    .section .rodata");
+    $var: int64 i <- 0;
+    $while (i < list_len(s) // 2) {
+        out_with(cx, ".Lstr", i, ":");
+        out_bytes(cx, list_get(s, i * 2) as ptr, list_get(s, i * 2 + 1));
+        out_line(cx, "    .byte 0");
+        i <- i + 1;
+    }
+}
+# the binary alignment exponent of an alignment that is a power of two
+$fn: power_of(int64 a) -> int64 {
+    $var: int64 p <- 0;
+    $while ((1 <&s p) < a) { p <- p + 1; }
+    $ret p;
+}
+# directive that holds an address: ".quad" or ".xword"
+$fn: out_data_record(ptr cx, ptr d, ptr address_word) -> void {
+    $var: ptr attrs <- rdp(d, DT_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    $var: ptr name <- rdp(d, DT_NAME);
+    $var: ptr addresses <- rdp(d, DT_ADDRESSES);
+    $var: bool constant_data <- rd(d, DT_CONSTANT) != 0;
+    $var: bool zero <- rd(d, DT_BYTES) == 0 && list_len(addresses) == 0;
+    $var: ptr flags <- "aw";
+    $if (constant_data) { flags <- "a"; }
+    $if ((bits & ATTR_USED) != 0) { flags <- "awR"; $if (constant_data) { flags <- "aR"; } }
+    $if ((bits & ATTR_SECTION) != 0) {
+        out_text(cx, "    .section ");
+        out_text(cx, rdp(attrs, AT_SECTION));
+        out_named(cx, ",\"", flags, "\",%progbits");
+    } $else $if ((bits & ATTR_USED) != 0) {
+        $var: ptr base <- ".data.";
+        $if (constant_data) { base <- ".rodata."; }
+        out_text(cx, "    .section ");
+        out_text(cx, base);
+        out_text(cx, name);
+        out_named(cx, ",\"", flags, "\",%progbits");
+    } $else $if (constant_data) { out_line(cx, "    .section .rodata"); }
+    $else $if (zero) { out_line(cx, "    .section .bss"); }
+    $else { out_line(cx, "    .section .data"); }
+    $var: ptr binding <- "    .globl ";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
+    out_named(cx, binding, name, "");
+    out_with(cx, "    .p2align ", power_of(rd(d, DT_ALIGN)), "");
+    out_named(cx, "    .type ", name, ",%object");
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_with(cx, ",", rd(d, DT_SIZE), "");
+    out_named(cx, "", name, ":");
+    $var: int64 size <- rd(d, DT_SIZE);
+    $if (zero) { out_with(cx, "    .zero ", size, ""); $ret; }
+    $var: ptr bytes <- data_bytes(cx, d);
+    $var: int64 at_byte <- 0;
+    $var: int64 i <- 0;
+    $while (i <= list_len(addresses)) {
+        $var: int64 until <- size;
+        $var: ptr a <- 0 as ptr;
+        $if (i < list_len(addresses)) { a <- list_get(addresses, i) as ptr; until <- rd(a, DA_OFFSET); }
+        # trailing zeros are written as one directive
+        $var: int64 last <- until;
+        $while (last > at_byte && byte_at(bytes, last - 1) == 0) { last <- last - 1; }
+        $if (last > at_byte) { out_bytes(cx, bytes + at_byte, last - at_byte); }
+        $if (until > last) { out_with(cx, "    .zero ", until - last, ""); }
+        $if (a as int64 != 0) {
+            out_text(cx, "    ");
+            out_text(cx, address_word);
+            out_byte(cx, 32);
+            $if (rd(a, DA_KIND) == 1) { out_line(cx, rd(a, DA_VALUE) as ptr); }
+            $else { out_with(cx, ".Lstr", rd(a, DA_VALUE), ""); }
+            at_byte <- until + 8;
+        }
+        i <- i + 1;
+    }
+}
+$fn: out_data(ptr cx, ptr address_word) -> void {
+    $var: ptr list <- rdp(cx, X_DATA);
+    $var: int64 i <- 0;
+    $while (i < list_len(list)) { out_data_record(cx, list_get(list, i) as ptr, address_word); i <- i + 1; }
+}
+# declarations without a body that are weak keep that binding in the object file
+$fn: out_weak_declarations(ptr cx) -> void {
+    $var: ptr decls <- rdp(cx, X_DECLS);
+    $var: int64 i <- 0;
+    $while (i < list_len(decls)) {
+        $var: ptr d <- list_get(decls, i) as ptr;
+        $if (rd(d, N_KIND) == ND_FN && rd(d, N_D) == 0 && (attribute_bits(rdp(d, N_ATTR)) & ATTR_WEAK) != 0) { out_named(cx, "    .weak ", sym_text(cx, rd(d, N_A)), ""); }
+        i <- i + 1;
+    }
+}
+$fn: trap_message(int64 kind) -> ptr {
+    $if (kind == TRAP_BOUNDS) { $ret "mvc trap: index out of bounds\n"; }
+    $if (kind == TRAP_OVERFLOW) { $ret "mvc trap: integer overflow\n"; }
+    $if (kind == TRAP_DIVIDE) { $ret "mvc trap: division by zero\n"; }
+    $if (kind == TRAP_SHIFT) { $ret "mvc trap: shift count out of range\n"; }
+    $if (kind == TRAP_CONVERSION) { $ret "mvc trap: floating value out of the range of the integer type\n"; }
+    $ret "mvc trap: unreachable code reached\n";
+}
+$fn: use_trap(ptr cx, int64 kind) -> void { wr(cx, X_TRAPS, rd(cx, X_TRAPS) | (1 <&s kind)); }
+$fn: trap_used(ptr cx, int64 kind) -> bool { $ret (rd(cx, X_TRAPS) & (1 <&s kind)) != 0; }
+# a message naming the missing function
+$fn: undefined_message(ptr cx, ptr name) -> ptr {
+    $var: ptr b <- buf_new(cx, 128);
+    buf_str(cx, b, "mvc trap: call of the undefined function ");
+    buf_str(cx, b, name);
+    buf_byte(cx, b, 10);
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}

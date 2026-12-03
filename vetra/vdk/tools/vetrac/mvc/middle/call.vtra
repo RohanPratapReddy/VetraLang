@@ -1,0 +1,345 @@
+$lang: 6;
+# mvc: calls and the built in words: memory access, volatile access, atomics, fences and system calls.
+
+$const: int64 X_UNDEFINED <- 376;
+
+$fn: argument_count(ptr item) -> int64 {
+    $var: int64 n <- 0;
+    $while (item as int64 != 0) { n <- n + 1; item <- rdp(item, N_NEXT); }
+    $ret n;
+}
+$fn: argument(ptr call, int64 k) -> ptr {
+    $var: ptr item <- rdp(call, N_B);
+    $while (k > 0) { item <- rdp(item, N_NEXT); k <- k - 1; }
+    $ret rdp(item, N_A);
+}
+$fn: need_arguments(ptr cx, ptr call, int64 want) -> void {
+    $if (argument_count(rdp(call, N_B)) != want) { fail(cx, rdp(call, N_TOK), "argument_count", "wrong number of arguments"); }
+}
+# argument k converted to type t, as a temporary
+$fn: argument_as(ptr cx, ptr call, int64 k, ptr t) -> int64 {
+    $var: ptr a <- argument(call, k);
+    $var: ptr at <- rdp(a, N_TOK);
+    $ret load_value(cx, at, convert(cx, at, lower(cx, a, t), t));
+}
+# argument k as a machine word: integers, pointers and bools
+$fn: argument_word(ptr cx, ptr call, int64 k) -> int64 {
+    $var: ptr a <- argument(call, k);
+    $var: ptr at <- rdp(a, N_TOK);
+    $var: ptr v <- lower(cx, a, 0 as ptr);
+    $if (floating_kind(type_of(v))) { fail_types(cx, at, "type_mismatch", "an integer or pointer is needed here", type_of(v), 0 as ptr); }
+    $ret load_value(cx, at, cast(cx, at, v, t_i64(cx)));
+}
+# the arguments are machine words unless widths names a width word for each
+$fn: emit_arguments_as(ptr cx, ptr at, ptr temps, ptr widths) -> void {
+    $var: int64 i <- 0;
+    $while (i < list_len(temps)) {
+        $var: int64 w <- 8;
+        $if (widths as int64 != 0) { w <- list_get(widths, i); }
+        ir_emit(cx, at, IR_ARGUMENT, 0, list_get(temps, i), 0, i, w);
+        i <- i + 1;
+    }
+}
+$fn: emit_arguments(ptr cx, ptr at, ptr temps) -> void { emit_arguments_as(cx, at, temps, 0 as ptr); }
+# fnt: the function type; name: the symbol of a direct call, null for a call through the temporary target
+$fn: call_of(ptr cx, ptr n, ptr fnt, ptr name, int64 target, bool extend) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr params <- rdp(fnt, TY_PARAMS);
+    need_arguments(cx, n, list_len(params));
+    $var: ptr temps <- list_new(cx);
+    $var: ptr widths <- list_new(cx);
+    $var: int64 k <- 0;
+    $while (k < list_len(params)) {
+        $var: ptr p <- list_get(params, k) as ptr;
+        list_push(cx, temps, argument_as(cx, n, k, p));
+        $var: int64 w <- 8;
+        $if (ty_is_float(p)) { w <- width_of(p); }
+        list_push(cx, widths, w);
+        k <- k + 1;
+    }
+    emit_arguments_as(cx, at, temps, widths);
+    $var: ptr r <- rdp(fnt, TY_RETURN);
+    $if (ty_kind(r) == K_VOID) {
+        ir_emit(cx, at, IR_CALL, 0 - 1, name as int64, target, list_len(params), 8);
+        $ret value(cx, V_NONE, r, 0);
+    }
+    $var: int64 d <- 0;
+    $if (ty_is_wide(r)) { d <- ir_wide(cx, at); }
+    $else { d <- ir_temp(cx, at); }
+    $var: int64 w <- 8;
+    $if (ty_is_float(r)) { w <- width_of(r); }
+    ir_emit(cx, at, IR_CALL, d, name as int64, target, list_len(params), w);
+    # a function compiled elsewhere may leave the upper bits of a narrow result undefined
+    $if (extend && !ty_is_float(r) && ty_size(r) < 8) { d <- ir_value(cx, at, IR_EXTEND, d, 0, 0, width_of(r)); }
+    $ret temporary(cx, r, d);
+}
+$fn: call_indirect(ptr cx, ptr n, ptr v) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr t <- type_of(v);
+    $if (ty_kind(t) != K_FN) { fail_types(cx, at, "not_callable", "this is not a function", t, 0 as ptr); }
+    $var: int64 target <- load_value(cx, at, v);
+    $ret call_of(cx, n, t, 0 as ptr, target, true);
+}
+$fn: lower_call(ptr cx, ptr n) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr callee <- rdp(n, N_A);
+    $if (rd(callee, N_KIND) == NE_NAME) {
+        $var: int64 sym <- rd(callee, N_A);
+        $if (local_find(cx, sym) as int64 == 0) {
+            $var: ptr g <- global_find(cx, sym);
+            $if (g as int64 != 0 && rd(g, G_KIND) == GK_FN) {
+                resolve_signature(cx, g);
+                $var: ptr decl <- rdp(g, G_DECL);
+                $var: bool extern <- (rd(decl, N_FLAGS) & FL_EXTERN) != 0;
+                $if ((rd(decl, N_FLAGS) & (FL_EXTERN | FL_UNSAFE)) != 0 && rd(cx, X_UNSAFE) == 0) { fail_name(cx, at, "unsafe_required", "an $extern or $unsafe function is called inside $unsafe only", sym); }
+                $var: ptr attrs <- rdp(decl, N_ATTR);
+                $if (attrs as int64 != 0 && (rd(attrs, AT_BITS) & ATTR_INTERRUPT) != 0) { fail_name(cx, at, "not_callable", "an interrupt handler is entered by the hardware, not called", sym); }
+                $ret call_of(cx, n, rdp(g, G_TYPE), sym_text(cx, sym), 0, extern);
+            }
+            $if (g as int64 == 0) { $ret builtin(cx, n, sym); }
+        }
+    }
+    $if (rd(callee, N_KIND) == NE_PATH) { fail(cx, at, "unsupported_construct", "associated functions and methods are not part of mvc"); }
+    $ret call_indirect(cx, n, lower(cx, callee, 0 as ptr));
+}
+
+# ---- system calls -----------------------------------------------------------------------------------------------------------------------
+$fn: system_allowed(ptr cx, ptr at) -> void {
+    $if (rd(cx, X_PROFILE) != PROFILE_USER) { fail(cx, at, "profile_refused", "operating system calls are not part of the firmware and kernel profiles"); }
+}
+# the temporaries in list (the first is the call number) become one system call
+$fn: system_emit(ptr cx, ptr at, ptr temps) -> ptr {
+    emit_arguments(cx, at, temps);
+    $ret temporary(cx, t_i64(cx), ir_value(cx, at, IR_SYSCALL, 0, 0, list_len(temps), 8));
+}
+$fn: system_plain(ptr cx, ptr n, int64 number, int64 count) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    need_arguments(cx, n, count);
+    $var: ptr temps <- list_new(cx);
+    list_push(cx, temps, 0);
+    $var: int64 k <- 0;
+    $while (k < count) { list_push(cx, temps, argument_word(cx, n, k)); k <- k + 1; }
+    list_set(temps, 0, ir_constant(cx, at, number));
+    $ret system_emit(cx, at, temps);
+}
+# mmap(address, length, protection, flags, -1, 0)
+$fn: system_map(ptr cx, ptr at, int64 address, int64 length, int64 protection, int64 flags) -> ptr {
+    $var: ptr temps <- list_new(cx);
+    list_push(cx, temps, ir_constant(cx, at, 9));
+    list_push(cx, temps, address);
+    list_push(cx, temps, length);
+    list_push(cx, temps, protection);
+    list_push(cx, temps, ir_constant(cx, at, flags));
+    list_push(cx, temps, ir_constant(cx, at, 0 - 1));
+    list_push(cx, temps, ir_constant(cx, at, 0));
+    $ret system_emit(cx, at, temps);
+}
+$fn: system_word(ptr cx, ptr n, ptr name) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    system_allowed(cx, at);
+    $if (str_eq(name, "$sys_call")) {
+        $var: int64 count <- argument_count(rdp(n, N_B));
+        $if (count < 1 || count > 7) { fail(cx, at, "argument_count", "$sys_call takes a number and at most six arguments"); }
+        $var: ptr temps <- list_new(cx);
+        $var: int64 k <- 0;
+        $while (k < count) { list_push(cx, temps, argument_word(cx, n, k)); k <- k + 1; }
+        $ret system_emit(cx, at, temps);
+    }
+    # the named calls use the Linux x86_64 numbers
+    $if (rd(cx, X_TARGET) != TARGET_X86_64) { fail(cx, at, "unsupported_target", "the named system calls are built for x86_64 only (use $sys_call with the number of the target)"); }
+    $if (str_eq(name, "$sys_read")) { $ret system_plain(cx, n, 0, 3); }
+    $if (str_eq(name, "$sys_write")) { $ret system_plain(cx, n, 1, 3); }
+    $if (str_eq(name, "$sys_open")) { $ret system_plain(cx, n, 2, 3); }
+    $if (str_eq(name, "$sys_close")) { $ret system_plain(cx, n, 3, 1); }
+    $if (str_eq(name, "$sys_mprotect")) { $ret system_plain(cx, n, 10, 3); }
+    $if (str_eq(name, "$sys_mkdir")) { $ret system_plain(cx, n, 83, 2); }
+    $if (str_eq(name, "$sys_fchmod")) { $ret system_plain(cx, n, 91, 2); }
+    $if (str_eq(name, "$sys_time")) { $ret system_plain(cx, n, 201, 1); }
+    $if (str_eq(name, "$sys_getrandom")) { $ret system_plain(cx, n, 318, 3); }
+    $if (str_eq(name, "$sys_exit")) {
+        system_plain(cx, n, 231, 1);
+        ir_emit(cx, at, IR_TRAP, 0, 0, 0, TRAP_UNDEFINED, 0);
+        $ret value(cx, V_NONE, t_void(cx), 0);
+    }
+    $if (str_eq(name, "$sys_mmap")) {
+        need_arguments(cx, n, 1);
+        $var: int64 length <- argument_word(cx, n, 0);
+        $ret system_map(cx, at, ir_constant(cx, at, 0), length, ir_constant(cx, at, 3), 34);
+    }
+    $if (str_eq(name, "$sys_mmap_at")) {
+        need_arguments(cx, n, 3);
+        $var: int64 address <- argument_word(cx, n, 0);
+        $var: int64 length <- argument_word(cx, n, 1);
+        $ret system_map(cx, at, address, length, argument_word(cx, n, 2), 50);
+    }
+    fail(cx, at, "unsupported_construct", "this system call word is not part of mvc (use $sys_call)");
+    $ret value(cx, V_NONE, t_void(cx), 0);
+}
+
+# ---- memory, volatile and atomic words --------------------------------------------------------------------------------------------------
+$fn: load_word(ptr cx, ptr n, ptr t) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    need_arguments(cx, n, 1);
+    $var: int64 a <- argument_as(cx, n, 0, t_ptr(cx));
+    $ret temporary(cx, t, ir_value(cx, at, IR_LOAD, a, 0, 0, width_of(t)));
+}
+$fn: store_word(ptr cx, ptr n, ptr t) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    need_arguments(cx, n, 2);
+    $var: int64 a <- argument_as(cx, n, 0, t_ptr(cx));
+    $var: int64 b <- argument_as(cx, n, 1, t);
+    ir_emit(cx, at, IR_STORE, 0, a, b, 0, width_of(t));
+    $ret value(cx, V_NONE, t_void(cx), 0);
+}
+# the first argument: a typed pointer to a scalar; its value goes to out, its element type is returned
+$fn: scalar_pointer(ptr cx, ptr n, ptr out) -> ptr {
+    $var: ptr a <- argument(n, 0);
+    $var: ptr at <- rdp(a, N_TOK);
+    $var: ptr v <- lower(cx, a, 0 as ptr);
+    $var: ptr t <- type_of(v);
+    $if (ty_kind(t) != K_PTR || rd(t, TY_ELEM) == 0 || !ty_is_scalar(ty_elem(t))) { fail_types(cx, at, "type_mismatch", "a typed pointer to an integer, pointer, bool or enum is needed", t, 0 as ptr); }
+    wr(out, 0, load_value(cx, at, v));
+    $if (ty_is_wide(ty_elem(t))) { fail_types(cx, at, "type_mismatch", "float80 has no single volatile or atomic access", t, 0 as ptr); }
+    $ret ty_elem(t);
+}
+$fn: memory_order(ptr cx, ptr a) -> int64 {
+    $var: ptr at <- rdp(a, N_TOK);
+    $if (rd(a, N_KIND) == NE_PATH && str_eq(sym_text(cx, rd(a, N_A)), "MemoryOrder")) {
+        $var: ptr w <- sym_text(cx, rd(a, N_B));
+        $if (str_eq(w, "Relaxed")) { $ret MO_RELAXED; }
+        $if (str_eq(w, "Acquire")) { $ret MO_ACQUIRE; }
+        $if (str_eq(w, "Release")) { $ret MO_RELEASE; }
+        $if (str_eq(w, "AcqRel")) { $ret MO_ACQREL; }
+        $if (str_eq(w, "SeqCst")) { $ret MO_SEQCST; }
+    }
+    fail(cx, at, "bad_memory_order", "a memory order is MemoryOrder::Relaxed, Acquire, Release, AcqRel or SeqCst");
+    $ret 0;
+}
+$fn: concurrency_allowed(ptr cx, ptr at) -> void {
+    $if (rd(cx, X_PROFILE) == PROFILE_FIRMWARE) { fail(cx, at, "profile_refused", "atomics and memory barriers are not part of the firmware profile"); }
+}
+$fn: volatile_allowed(ptr cx, ptr at) -> void {
+    $if (rd(cx, X_PROFILE) == PROFILE_USER) { fail(cx, at, "profile_refused", "volatile access is not part of the user profile"); }
+}
+$fn: atomic_word(ptr cx, ptr n, ptr name) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    concurrency_allowed(cx, at);
+    $var: int64 count <- 3;
+    $var: int64 op <- IR_ATOMIC_STORE;
+    $if (str_eq(name, "atomic_load")) { count <- 2; op <- IR_ATOMIC_LOAD; }
+    $if (str_eq(name, "atomic_fetch_add")) { op <- IR_ATOMIC_ADD; }
+    $if (str_eq(name, "atomic_compare_exchange")) { count <- 4; op <- IR_ATOMIC_EXCHANGE_IF; }
+    need_arguments(cx, n, count);
+    $var: ptr out <- alloc(cx, 8);
+    $var: ptr t <- scalar_pointer(cx, n, out);
+    $var: int64 a <- rd(out, 0);
+    $if (ty_is_float(t)) { fail_types(cx, at, "type_mismatch", "atomics work on integers, pointers, bools and enums", t, 0 as ptr); }
+    $var: int64 order <- memory_order(cx, argument(n, count - 1));
+    $if (op == IR_ATOMIC_LOAD) {
+        $if (order == MO_RELEASE || order == MO_ACQREL) { fail(cx, at, "bad_memory_order", "a load cannot have release order"); }
+        $ret temporary(cx, t, ir_value(cx, at, IR_ATOMIC_LOAD, a, 0, order, width_of(t)));
+    }
+    $var: int64 b <- argument_as(cx, n, 1, t);
+    $if (op == IR_ATOMIC_STORE) {
+        $if (order == MO_ACQUIRE || order == MO_ACQREL) { fail(cx, at, "bad_memory_order", "a store cannot have acquire order"); }
+        ir_emit(cx, at, IR_ATOMIC_STORE, 0, a, b, order, width_of(t));
+        $ret value(cx, V_NONE, t_void(cx), 0);
+    }
+    $if (op == IR_ATOMIC_ADD) {
+        $if (!ty_is_int(t)) { fail_types(cx, at, "type_mismatch", "fetch and add needs an integer", t, 0 as ptr); }
+        $ret temporary(cx, t, ir_value(cx, at, IR_ATOMIC_ADD, a, b, order, width_of(t)));
+    }
+    $var: int64 c <- argument_as(cx, n, 2, t);
+    $ret temporary(cx, t, ir_value(cx, at, IR_ATOMIC_EXCHANGE_IF, a, b, c, width_of(t)));
+}
+
+# the seed dialect words: function addresses, variable addresses and calls through an integer
+$fn: seed_word(ptr cx, ptr n, ptr name) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $if (str_eq(name, "fn_addr")) {
+        need_arguments(cx, n, 1);
+        $var: ptr a <- argument(n, 0);
+        $if (rd(a, N_KIND) != NE_NAME) { fail(cx, at, "unknown_name", "fn_addr takes a function name"); }
+        $var: ptr g <- global_find(cx, rd(a, N_A));
+        $if (g as int64 == 0 || rd(g, G_KIND) != GK_FN) { fail_name(cx, at, "unknown_name", "unknown function", rd(a, N_A)); }
+        $ret temporary(cx, t_i64(cx), symbol_address(cx, at, rd(a, N_A)));
+    }
+    $if (str_eq(name, "addr_of")) {
+        need_arguments(cx, n, 1);
+        $var: ptr v <- lower(cx, argument(n, 0), 0 as ptr);
+        $if (mode_of(v) != V_ADDRESS) { fail(cx, at, "not_addressable", "addr_of needs a variable"); }
+        $ret temporary(cx, t_i64(cx), rd(v, VL_V));
+    }
+    $var: int64 count <- argument_count(rdp(n, N_B));
+    $if (count < 1) { fail(cx, at, "argument_count", "call_ptr takes an address"); }
+    $var: int64 target <- argument_word(cx, n, 0);
+    $var: ptr temps <- list_new(cx);
+    $var: int64 k <- 1;
+    $while (k < count) { list_push(cx, temps, argument_word(cx, n, k)); k <- k + 1; }
+    emit_arguments(cx, at, temps);
+    $ret temporary(cx, t_i64(cx), ir_value(cx, at, IR_CALL, 0, target, list_len(temps), 8));
+}
+
+# a call of a function the first stage dialect leaves undefined: a warning now, and a program that stops with its name if the call runs
+$fn: undefined_call(ptr cx, ptr n, int64 sym) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr u <- rdp(cx, X_UNDEFINED);
+    $var: bool known <- false;
+    $var: int64 i <- 0;
+    $while (i < list_len(u)) { $if (list_get(u, i) == sym) { known <- true; } i <- i + 1; }
+    $if (!known) {
+        list_push(cx, u, sym);
+        diag_report(cx, at, "warning", "undefined_function", sym_text(cx, sym));
+    }
+    $var: int64 count <- argument_count(rdp(n, N_B));
+    $var: ptr temps <- list_new(cx);
+    $var: int64 k <- 0;
+    $while (k < count) { list_push(cx, temps, argument_word(cx, n, k)); k <- k + 1; }
+    emit_arguments(cx, at, temps);
+    $ret temporary(cx, t_i64(cx), ir_value(cx, at, IR_CALL, sym_text(cx, sym) as int64, 0, count, 8));
+}
+
+$fn: builtin(ptr cx, ptr n, int64 sym) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr name <- sym_text(cx, sym);
+    $if (starts_with(name, "$sys_")) { $ret system_word(cx, n, name); }
+    $if (str_eq(name, "$fence") || str_eq(name, "$compiler_fence")) {
+        concurrency_allowed(cx, at);
+        need_arguments(cx, n, 1);
+        $var: int64 order <- memory_order(cx, argument(n, 0));
+        $if (str_eq(name, "$compiler_fence")) { order <- MO_RELAXED; }
+        ir_emit(cx, at, IR_FENCE, 0, 0, 0, order, 8);
+        $ret value(cx, V_NONE, t_void(cx), 0);
+    }
+    $if (str_eq(name, "load_u8")) { $ret load_word(cx, n, t_u8(cx)); }
+    $if (str_eq(name, "load_u16")) { $ret load_word(cx, n, rdp(cx, X_TU16)); }
+    $if (str_eq(name, "load_u32")) { $ret load_word(cx, n, rdp(cx, X_TU32)); }
+    $if (str_eq(name, "load_u64")) { $ret load_word(cx, n, t_u64(cx)); }
+    $if (str_eq(name, "load_i64")) { $ret load_word(cx, n, t_i64(cx)); }
+    $if (str_eq(name, "store_u8")) { $ret store_word(cx, n, t_u8(cx)); }
+    $if (str_eq(name, "store_u16")) { $ret store_word(cx, n, rdp(cx, X_TU16)); }
+    $if (str_eq(name, "store_u32")) { $ret store_word(cx, n, rdp(cx, X_TU32)); }
+    $if (str_eq(name, "store_u64")) { $ret store_word(cx, n, t_u64(cx)); }
+    $if (str_eq(name, "store_i64")) { $ret store_word(cx, n, t_i64(cx)); }
+    $if (str_eq(name, "read_volatile")) {
+        volatile_allowed(cx, at);
+        need_arguments(cx, n, 1);
+        $var: ptr out <- alloc(cx, 8);
+        $var: ptr t <- scalar_pointer(cx, n, out);
+        $ret temporary(cx, t, ir_value(cx, at, IR_LOAD, rd(out, 0), 0, 0, width_of(t) + W_VOLATILE));
+    }
+    $if (str_eq(name, "write_volatile")) {
+        volatile_allowed(cx, at);
+        need_arguments(cx, n, 2);
+        $var: ptr out <- alloc(cx, 8);
+        $var: ptr t <- scalar_pointer(cx, n, out);
+        $var: int64 b <- argument_as(cx, n, 1, t);
+        ir_emit(cx, at, IR_STORE, 0, rd(out, 0), b, 0, width_of(t) + W_VOLATILE);
+        $ret value(cx, V_NONE, t_void(cx), 0);
+    }
+    $if (str_eq(name, "atomic_load") || str_eq(name, "atomic_store") || str_eq(name, "atomic_fetch_add") || str_eq(name, "atomic_compare_exchange")) { $ret atomic_word(cx, n, name); }
+    $if (seed(cx) && (str_eq(name, "fn_addr") || str_eq(name, "addr_of") || str_eq(name, "call_ptr"))) { $ret seed_word(cx, n, name); }
+    $if (seed(cx) && !starts_with(name, "$")) { $ret undefined_call(cx, n, sym); }
+    fail_name(cx, at, "unknown_name", "unknown function", sym);
+    $ret value(cx, V_NONE, t_void(cx), 0);
+}

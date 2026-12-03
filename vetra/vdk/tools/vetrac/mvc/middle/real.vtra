@@ -1,0 +1,140 @@
+$lang: 6;
+# mvc: lowering of floating values. A floating value is held as its IEEE bit pattern; mvc computes nothing itself, so only literals (and
+# integer constants) are compile time floating constants and every operation runs on the target.
+#
+# Constants: a floating literal keeps its text (value: text, literal flag: length, union flag: negated) until a type is known. A typed
+# floating constant holds its bit pattern (the 80 bit format: value is the low word, literal flag the high word).
+
+$fn: float_literal(ptr cx, ptr n) -> ptr { $ret constant(cx, rdp(cx, X_TFLIT), rd(n, N_A), rd(n, N_B)); }
+$fn: floating_kind(ptr t) -> bool { $ret ty_is_float(t) || ty_is_float_literal(t); }
+
+# a constant of the floating type want from decimal text
+$fn: float_constant(ptr cx, ptr at, ptr text, int64 len, int64 negative, ptr want) -> ptr {
+    $var: ptr out <- alloc(cx, 16);
+    $if (!float_encode(cx, text, len, negative, ty_size(want), out)) { fail_types(cx, at, "constant_out_of_range", "the floating constant does not fit the type", want, 0 as ptr); }
+    $ret constant(cx, want, rd(out, 0), rd(out, 8));
+}
+# a floating constant made from an integer constant, rounded to nearest
+$fn: float_of_integer(ptr cx, ptr at, ptr v, ptr want) -> ptr {
+    $var: ptr t <- type_of(v);
+    $var: int64 n <- rd(v, VL_V);
+    $var: int64 negative <- 0;
+    $var: bool signed_value <- false;
+    $if (ty_is_literal(t)) { signed_value <- rd(v, VL_BIG) == 0; }
+    $else { signed_value <- ty_signed(t); }
+    $if (signed_value && n < 0) { negative <- 1; n <- 0 -% n; }
+    $var: ptr digits <- alloc(cx, 32);
+    $var: int64 at_digit <- 31;
+    $loop {
+        $var: int64 q <- unsigned_divide(n, 10);
+        at_digit <- at_digit - 1;
+        byte_put(digits, at_digit, 48 + (n -% q *% 10));
+        n <- q;
+        $if (n == 0) { $break; }
+    }
+    $ret float_constant(cx, at, digits + at_digit, 31 - at_digit, negative, want);
+}
+# a conversion that runs on the target, to or from a floating type
+$fn: float_runtime(ptr cx, ptr at, ptr v, ptr want) -> ptr {
+    $var: ptr t <- type_of(v);
+    $var: int64 a <- load_value(cx, at, v);
+    $var: int64 d <- 0;
+    $if (ty_is_wide(want)) { d <- ir_wide(cx, at); }
+    $else { d <- ir_temp(cx, at); }
+    $var: int64 w <- width_of(want);
+    $if (rd(cx, X_CHECKS) != 0 && (rd(cx, X_DROPS) & DROP_OVERFLOW) == 0) { w <- w + W_CHECK_OVERFLOW; }
+    ir_emit(cx, at, IR_FLOAT_CONVERT, d, a, width_of(t), 0, w);
+    $ret temporary(cx, want, d);
+}
+# the implicit conversions in which a floating type takes part
+$fn: float_convert(ptr cx, ptr at, ptr v, ptr want) -> ptr {
+    $var: ptr t <- type_of(v);
+    $if (ty_is_float(want)) {
+        $if (ty_is_float_literal(t)) { $ret float_constant(cx, at, rd(v, VL_V) as ptr, rd(v, VL_BIG), rd(v, VL_UNION), want); }
+        $if (ty_is_literal(t)) { $ret float_of_integer(cx, at, v, want); }
+        $if (lossless(t, want)) {
+            $if (ty_is_int(t) && mode_of(v) == V_CONST) { $ret float_of_integer(cx, at, v, want); }
+            $ret float_runtime(cx, at, v, want);
+        }
+        $if (ty_is_float(t) || ty_is_int(t)) { fail_types(cx, at, "implicit_narrowing", "this conversion may lose precision; use an explicit cast", t, want); }
+    }
+    fail_types(cx, at, "type_mismatch", "type mismatch", t, want);
+    $ret v;
+}
+# explicit casts in which a floating type takes part
+$fn: float_cast(ptr cx, ptr at, ptr v, ptr want) -> ptr {
+    $var: ptr t <- type_of(v);
+    $if (ty_is_float(want)) {
+        $if (ty_is_float_literal(t)) { $ret float_convert(cx, at, v, want); }
+        $if (ty_is_literal(t) || (ty_is_int(t) && mode_of(v) == V_CONST)) { $ret float_of_integer(cx, at, v, want); }
+        $if (ty_is_int(t)) { $ret float_runtime(cx, at, v, want); }
+        $if (ty_is_float(t)) {
+            $if (ty_equal(t, want)) { $ret v; }
+            $ret float_runtime(cx, at, v, want);
+        }
+    } $else $if (ty_is_int(want)) {
+        $if (ty_is_float_literal(t)) { $ret float_runtime(cx, at, float_convert(cx, at, v, t_f64(cx)), want); }
+        $ret float_runtime(cx, at, v, want);
+    }
+    fail_types(cx, at, "invalid_cast", "this conversion is not possible", t, want);
+    $ret v;
+}
+$fn: float_common(ptr cx, ptr at, ptr lt, ptr rt) -> ptr {
+    $if (ty_is_float(lt) && ty_is_float(rt)) { $if (ty_size(lt) >= ty_size(rt)) { $ret lt; } $ret rt; }
+    $var: ptr f <- lt;
+    $var: ptr o <- rt;
+    $if (!floating_kind(lt) || (ty_is_float(rt) && !ty_is_float(lt))) { f <- rt; o <- lt; }
+    $if (ty_is_float(f)) {
+        $if (ty_is_float_literal(o) || ty_is_literal(o) || (ty_is_int(o) && lossless(o, f))) { $ret f; }
+    } $else {
+        $if (ty_is_float_literal(o) || ty_is_literal(o)) { $ret t_f64(cx); }
+    }
+    fail_types(cx, at, "type_mismatch", "these types do not combine; use an explicit cast", lt, rt);
+    $ret lt;
+}
+$fn: float_binary(ptr cx, ptr at, int64 op, ptr left, ptr right) -> ptr {
+    $var: ptr t <- float_common(cx, at, type_of(left), type_of(right));
+    $var: int64 cond <- comparison_of(op);
+    $var: int64 bin <- 0;
+    $if (cond == 0) {
+        $if (op == 43) { bin <- B_ADD; }
+        $else $if (op == 45) { bin <- B_SUB; }
+        $else $if (op == 42) { bin <- B_MUL; }
+        $else $if (op == 47) { bin <- B_DIVIDE; }
+        $else { fail_types(cx, at, "bad_operand", "floating values support + - * / and comparisons", t, 0 as ptr); }
+    }
+    left <- float_convert_same(cx, at, left, t);
+    right <- float_convert_same(cx, at, right, t);
+    $var: int64 a <- load_value(cx, at, left);
+    $var: int64 b <- load_value(cx, at, right);
+    $if (cond != 0) { $ret temporary(cx, t_bool(cx), ir_value(cx, at, IR_FLOAT_COMPARE, a, b, cond, width_of(t))); }
+    $var: int64 d <- 0;
+    $if (ty_is_wide(t)) { d <- ir_wide(cx, at); }
+    $else { d <- ir_temp(cx, at); }
+    ir_emit(cx, at, IR_FLOAT_BINARY, d, a, b, bin, width_of(t));
+    $ret temporary(cx, t, d);
+}
+$fn: float_convert_same(ptr cx, ptr at, ptr v, ptr t) -> ptr {
+    $if (ty_equal(type_of(v), t)) { $ret v; }
+    $ret float_convert(cx, at, v, t);
+}
+$fn: float_negate(ptr cx, ptr at, ptr v) -> ptr {
+    $var: ptr t <- type_of(v);
+    $if (ty_is_float_literal(t)) {
+        $var: ptr r <- constant(cx, t, rd(v, VL_V), rd(v, VL_BIG));
+        wr(r, VL_UNION, 1 - rd(v, VL_UNION));
+        $ret r;
+    }
+    $if (mode_of(v) == V_CONST) {
+        $if (ty_is_wide(t)) { $ret constant(cx, t, rd(v, VL_V), rd(v, VL_BIG) ^ 0x8000); }
+        $var: int64 top <- 0x80000000;
+        $if (ty_size(t) == 8) { top <- SMALLEST; }
+        $ret constant(cx, t, rd(v, VL_V) ^ top, 0);
+    }
+    $var: int64 a <- load_value(cx, at, v);
+    $var: int64 d <- 0;
+    $if (ty_is_wide(t)) { d <- ir_wide(cx, at); }
+    $else { d <- ir_temp(cx, at); }
+    ir_emit(cx, at, IR_FLOAT_NEGATE, d, a, 0, 0, width_of(t));
+    $ret temporary(cx, t, d);
+}

@@ -1,0 +1,469 @@
+$lang: 6;
+# mvc: types, layout, the module level names and the conversion rules.
+
+# type record
+$const: int64 TY_KIND <- 0;
+$const: int64 TY_SIZE <- 8;
+$const: int64 TY_ALIGN <- 16;
+$const: int64 TY_SIGNED <- 24;
+$const: int64 TY_ELEM <- 32;
+$const: int64 TY_COUNT <- 40;
+$const: int64 TY_FIELDS <- 48;
+$const: int64 TY_NAME <- 56;
+$const: int64 TY_PARAMS <- 64;
+$const: int64 TY_RETURN <- 72;
+$const: int64 TY_STATE <- 80;
+$const: int64 TY_DECL <- 88;
+$const: int64 TY_POINTER <- 96;
+$const: int64 TY_BYTES <- 104;
+
+$const: int64 K_VOID <- 1;
+$const: int64 K_INT <- 2;
+$const: int64 K_BOOL <- 3;
+$const: int64 K_PTR <- 4;
+$const: int64 K_ARRAY <- 5;
+$const: int64 K_STRUCT <- 6;
+$const: int64 K_UNION <- 7;
+$const: int64 K_ENUM <- 8;
+$const: int64 K_FN <- 9;
+$const: int64 K_LITERAL <- 10;
+$const: int64 K_FLOAT <- 11;
+$const: int64 K_FLOAT_LITERAL <- 12;
+
+$const: int64 FD_SYM <- 0;
+$const: int64 FD_TYPE <- 8;
+$const: int64 FD_OFFSET <- 16;
+$const: int64 FD_BYTES <- 24;
+
+# module level name: kind, declaration, state, type, value, literal flag, the type is known (functions, variables)
+$const: int64 G_KIND <- 0;
+$const: int64 G_DECL <- 8;
+$const: int64 G_STATE <- 16;
+$const: int64 G_TYPE <- 24;
+$const: int64 G_VALUE <- 32;
+$const: int64 G_BIG <- 40;
+$const: int64 G_LABEL <- 48;
+$const: int64 G_BYTES <- 56;
+
+$const: int64 GK_FN <- 1;
+$const: int64 GK_VAR <- 2;
+$const: int64 GK_CONST <- 3;
+$const: int64 GK_TYPE <- 4;
+
+# context slots of the basic types and the name table
+$const: int64 X_GLOBALS <- 104;
+$const: int64 X_TVOID <- 112;
+$const: int64 X_TBOOL <- 120;
+$const: int64 X_TPTR <- 128;
+$const: int64 X_TLIT <- 136;
+$const: int64 X_TI8 <- 144;
+$const: int64 X_TI16 <- 152;
+$const: int64 X_TI32 <- 160;
+$const: int64 X_TI64 <- 168;
+$const: int64 X_TU8 <- 176;
+$const: int64 X_TU16 <- 184;
+$const: int64 X_TU32 <- 192;
+$const: int64 X_TU64 <- 200;
+$const: int64 X_TF32 <- 384;
+$const: int64 X_TF64 <- 392;
+$const: int64 X_TLONGDOUBLE <- 400;
+$const: int64 X_TFLIT <- 408;
+$const: int64 X_TCHAR <- 416;
+
+$fn: ty_new(ptr cx, int64 kind, int64 size, int64 align) -> ptr {
+    $var: ptr t <- alloc(cx, TY_BYTES);
+    wr(t, TY_KIND, kind);
+    wr(t, TY_SIZE, size);
+    wr(t, TY_ALIGN, align);
+    $ret t;
+}
+$fn: ty_kind(ptr t) -> int64 { $ret rd(t, TY_KIND); }
+$fn: ty_size(ptr t) -> int64 { $ret rd(t, TY_SIZE); }
+$fn: ty_align(ptr t) -> int64 { $ret rd(t, TY_ALIGN); }
+$fn: ty_signed(ptr t) -> bool {
+    $if (ty_kind(t) == K_ENUM) { $ret rd(rdp(t, TY_ELEM), TY_SIGNED) != 0; }
+    $ret rd(t, TY_SIGNED) != 0;
+}
+$fn: ty_elem(ptr t) -> ptr { $ret rdp(t, TY_ELEM); }
+$fn: ty_is_int(ptr t) -> bool { $ret ty_kind(t) == K_INT; }
+$fn: ty_is_literal(ptr t) -> bool { $ret ty_kind(t) == K_LITERAL; }
+$fn: ty_is_pointer(ptr t) -> bool { $ret ty_kind(t) == K_PTR || ty_kind(t) == K_FN; }
+$fn: ty_is_aggregate(ptr t) -> bool { $ret ty_kind(t) == K_STRUCT || ty_kind(t) == K_UNION || ty_kind(t) == K_ARRAY; }
+$fn: ty_is_scalar(ptr t) -> bool {
+    $var: int64 k <- ty_kind(t);
+    $ret k == K_INT || k == K_BOOL || k == K_PTR || k == K_FN || k == K_ENUM || k == K_FLOAT;
+}
+$fn: ty_is_float(ptr t) -> bool { $ret ty_kind(t) == K_FLOAT; }
+$fn: ty_is_float_literal(ptr t) -> bool { $ret ty_kind(t) == K_FLOAT_LITERAL; }
+# the 80 bit extended format of x86_64: it takes two temporaries and travels in memory
+$fn: ty_is_wide(ptr t) -> bool { $ret ty_kind(t) == K_FLOAT && ty_size(t) == 16; }
+$fn: t_f32(ptr cx) -> ptr { $ret rdp(cx, X_TF32); }
+$fn: t_f64(ptr cx) -> ptr { $ret rdp(cx, X_TF64); }
+$fn: t_void(ptr cx) -> ptr { $ret rdp(cx, X_TVOID); }
+$fn: t_bool(ptr cx) -> ptr { $ret rdp(cx, X_TBOOL); }
+$fn: t_ptr(ptr cx) -> ptr { $ret rdp(cx, X_TPTR); }
+$fn: t_literal(ptr cx) -> ptr { $ret rdp(cx, X_TLIT); }
+$fn: t_i64(ptr cx) -> ptr { $ret rdp(cx, X_TI64); }
+$fn: t_u64(ptr cx) -> ptr { $ret rdp(cx, X_TU64); }
+$fn: t_u8(ptr cx) -> ptr { $ret rdp(cx, X_TU8); }
+
+# a typed pointer to elem; one record per element type
+$fn: ty_pointer_to(ptr cx, ptr elem) -> ptr {
+    $var: ptr c <- rdp(elem, TY_POINTER);
+    $if (c as int64 != 0) { $ret c; }
+    $var: ptr t <- ty_new(cx, K_PTR, 8, 8);
+    wrp(t, TY_ELEM, elem);
+    wrp(elem, TY_POINTER, t);
+    $ret t;
+}
+$fn: ty_equal(ptr a, ptr b) -> bool {
+    $if (a == b) { $ret true; }
+    $if (ty_kind(a) != ty_kind(b)) { $ret false; }
+    $if (ty_kind(a) == K_INT) { $ret rd(a, TY_SIZE) == rd(b, TY_SIZE) && rd(a, TY_SIGNED) == rd(b, TY_SIGNED); }
+    $if (ty_kind(a) == K_FLOAT) { $ret rd(a, TY_SIZE) == rd(b, TY_SIZE); }
+    $if (ty_kind(a) == K_PTR) {
+        $if (rd(a, TY_ELEM) == 0 || rd(b, TY_ELEM) == 0) { $ret rd(a, TY_ELEM) == rd(b, TY_ELEM); }
+        $ret ty_equal(ty_elem(a), ty_elem(b));
+    }
+    $if (ty_kind(a) == K_ARRAY) { $ret rd(a, TY_COUNT) == rd(b, TY_COUNT) && ty_equal(ty_elem(a), ty_elem(b)); }
+    $if (ty_kind(a) == K_FN) {
+        $var: ptr pa <- rdp(a, TY_PARAMS);
+        $var: ptr pb <- rdp(b, TY_PARAMS);
+        $if (list_len(pa) != list_len(pb) || !ty_equal(rdp(a, TY_RETURN), rdp(b, TY_RETURN))) { $ret false; }
+        $var: int64 i <- 0;
+        $while (i < list_len(pa)) { $if (!ty_equal(list_get(pa, i) as ptr, list_get(pb, i) as ptr)) { $ret false; } i <- i + 1; }
+        $ret true;
+    }
+    $ret false;
+}
+$fn: ty_describe(ptr cx, ptr b, ptr t) -> void {
+    $var: int64 k <- ty_kind(t);
+    $if (k == K_VOID) { buf_str(cx, b, "void"); }
+    $else $if (k == K_BOOL) { buf_str(cx, b, "bool"); }
+    $else $if (k == K_LITERAL) { buf_str(cx, b, "integer literal"); }
+    $else $if (k == K_INT) { $if (rd(t, TY_SIGNED) != 0) { buf_str(cx, b, "int"); } $else { buf_str(cx, b, "uint"); } buf_dec(cx, b, ty_size(t) * 8); }
+    $else $if (k == K_FLOAT_LITERAL) { buf_str(cx, b, "floating literal"); }
+    $else $if (k == K_FLOAT) { $if (ty_size(t) == 4) { buf_str(cx, b, "float32"); } $else $if (ty_size(t) == 8) { buf_str(cx, b, "float64"); } $else { buf_str(cx, b, "float80"); } }
+    $else $if (k == K_PTR) { $if (rd(t, TY_ELEM) == 0) { buf_str(cx, b, "ptr"); } $else { buf_str(cx, b, "*"); ty_describe(cx, b, ty_elem(t)); } }
+    $else $if (k == K_ARRAY) { buf_str(cx, b, "Arr["); ty_describe(cx, b, ty_elem(t)); buf_str(cx, b, ":"); buf_dec(cx, b, rd(t, TY_COUNT)); buf_str(cx, b, "]"); }
+    $else $if (k == K_FN) { buf_str(cx, b, "function pointer"); }
+    $else { buf_str(cx, b, sym_text(cx, rd(t, TY_NAME))); }
+}
+$fn: fail_types(ptr cx, ptr at, ptr name, ptr detail, ptr have, ptr want) -> void {
+    $var: ptr b <- buf_new(cx, 256);
+    buf_str(cx, b, detail);
+    buf_str(cx, b, " (");
+    ty_describe(cx, b, have);
+    $if (want as int64 != 0) { buf_str(cx, b, " and "); ty_describe(cx, b, want); }
+    buf_str(cx, b, ")");
+    buf_byte(cx, b, 0);
+    fail(cx, at, name, buf_data(b));
+}
+
+# ---- module level names -----------------------------------------------------------------------------------------------------------------
+$fn: global_find(ptr cx, int64 sym) -> ptr { $ret rdp(rdp(cx, X_GLOBALS), sym * 8); }
+$fn: global_add(ptr cx, ptr at, int64 sym, int64 kind, ptr decl) -> ptr {
+    $if (global_find(cx, sym) as int64 != 0) { fail_name(cx, at, "duplicate_definition", "this name is already defined", sym); }
+    $var: ptr g <- alloc(cx, G_BYTES);
+    wr(g, G_KIND, kind);
+    wrp(g, G_DECL, decl);
+    wrp(rdp(cx, X_GLOBALS), sym * 8, g);
+    $ret g;
+}
+$fn: basic_type(ptr cx, ptr name, ptr t) -> void {
+    $var: ptr g <- global_add(cx, 0 as ptr, sym_of(cx, name), GK_TYPE, 0 as ptr);
+    wrp(g, G_TYPE, t);
+    wr(g, G_STATE, 2);
+}
+$fn: integer_type(ptr cx, int64 slot, int64 size, int64 sg, ptr name) -> void {
+    $var: ptr t <- ty_new(cx, K_INT, size, size);
+    wr(t, TY_SIGNED, sg);
+    wrp(cx, slot, t);
+    basic_type(cx, name, t);
+}
+$fn: types_init(ptr cx) -> void {
+    wrp(cx, X_GLOBALS, alloc(cx, SYM_MAX * 8));
+    wrp(cx, X_TVOID, ty_new(cx, K_VOID, 0, 1));
+    wrp(cx, X_TBOOL, ty_new(cx, K_BOOL, 1, 1));
+    wrp(cx, X_TPTR, ty_new(cx, K_PTR, 8, 8));
+    wrp(cx, X_TLIT, ty_new(cx, K_LITERAL, 8, 8));
+    # the basic types, under the sized names of the dtype reference and its short forms; other aliases and C names are refused
+    integer_type(cx, X_TI8, 1, 1, "int8");
+    integer_type(cx, X_TI16, 2, 1, "int16");
+    integer_type(cx, X_TI32, 4, 1, "int32");
+    integer_type(cx, X_TI64, 8, 1, "int64");
+    integer_type(cx, X_TU8, 1, 0, "uint8");
+    integer_type(cx, X_TU16, 2, 0, "uint16");
+    integer_type(cx, X_TU32, 4, 0, "uint32");
+    integer_type(cx, X_TU64, 8, 0, "uint64");
+    basic_type(cx, "i8", rdp(cx, X_TI8));
+    basic_type(cx, "i16", rdp(cx, X_TI16));
+    basic_type(cx, "i32", rdp(cx, X_TI32));
+    basic_type(cx, "i64", t_i64(cx));
+    basic_type(cx, "u8", t_u8(cx));
+    basic_type(cx, "u16", rdp(cx, X_TU16));
+    basic_type(cx, "u32", rdp(cx, X_TU32));
+    basic_type(cx, "u64", t_u64(cx));
+    basic_type(cx, "usize", t_u64(cx));
+    basic_type(cx, "isize", t_i64(cx));
+    # char8 is a UTF-8 code unit: one unsigned byte on every target
+    integer_type(cx, X_TCHAR, 1, 0, "char8");
+    $var: ptr f32 <- ty_new(cx, K_FLOAT, 4, 4);
+    $var: ptr f64 <- ty_new(cx, K_FLOAT, 8, 8);
+    wrp(cx, X_TF32, f32);
+    wrp(cx, X_TF64, f64);
+    wrp(cx, X_TFLIT, ty_new(cx, K_FLOAT_LITERAL, 8, 8));
+    basic_type(cx, "float32", f32);
+    basic_type(cx, "float64", f64);
+    basic_type(cx, "f32", f32);
+    basic_type(cx, "f64", f64);
+    $if (rd(cx, X_TARGET) == TARGET_X86_64) {
+        wrp(cx, X_TLONGDOUBLE, ty_new(cx, K_FLOAT, 16, 16));
+        basic_type(cx, "float80", rdp(cx, X_TLONGDOUBLE));
+    }
+    basic_type(cx, "bool", t_bool(cx));
+    basic_type(cx, "ptr", t_ptr(cx));
+    basic_type(cx, "void", t_void(cx));
+}
+
+# ---- type expressions and layout ------------------------------------------------------------------------------------------------------
+$fn: resolve_type(ptr cx, ptr n) -> ptr {
+    $var: int64 k <- rd(n, N_KIND);
+    $var: ptr at <- rdp(n, N_TOK);
+    $if (k == NT_PTR) { $ret ty_pointer_to(cx, resolve_type_shallow(cx, rdp(n, N_A))); }
+    $if (k == NT_ARRAY) {
+        $var: ptr elem <- resolve_type(cx, rdp(n, N_A));
+        $var: int64 count <- constant_integer(cx, rdp(n, N_B));
+        $if (ty_size(elem) == 0) { fail(cx, at, "bad_array", "an array of this element type has no size"); }
+        $if (count < 1 || count > 268435456 || ty_size(elem) > 268435456 // count) { fail(cx, at, "bad_array", "the array length is not between 1 and the size limit"); }
+        $var: ptr t <- ty_new(cx, K_ARRAY, count * ty_size(elem), ty_align(elem));
+        wrp(t, TY_ELEM, elem);
+        wr(t, TY_COUNT, count);
+        $ret t;
+    }
+    $if (k == NT_FN) {
+        $var: ptr t <- ty_new(cx, K_FN, 8, 8);
+        $var: ptr params <- list_new(cx);
+        $var: ptr item <- rdp(n, N_B);
+        $while (item as int64 != 0) {
+            $var: ptr p <- resolve_type_shallow(cx, rdp(item, N_A));
+            list_push(cx, params, p as int64);
+            item <- rdp(item, N_NEXT);
+        }
+        wrp(t, TY_PARAMS, params);
+        wrp(t, TY_RETURN, t_void(cx));
+        $if (rd(n, N_C) != 0) { wrp(t, TY_RETURN, resolve_type_shallow(cx, rdp(n, N_C))); }
+        $ret t;
+    }
+    $var: ptr t <- resolve_type_shallow(cx, n);
+    $if (ty_kind(t) == K_STRUCT || ty_kind(t) == K_UNION) { layout(cx, at, t); }
+    $ret t;
+}
+# the sized name that replaces a C name or an alias, or null
+$fn: replacement_of(ptr cx, ptr w) -> ptr {
+    $if (str_eq(w, "char")) { $ret "char8 (signed char is int8, unsigned char is uint8)"; }
+    $if (str_eq(w, "signed")) { $ret "int8, int16, int32 or int64"; }
+    $if (str_eq(w, "unsigned")) { $ret "uint8, uint16, uint32 or uint64"; }
+    $if (str_eq(w, "short")) { $ret "int16"; }
+    $if (str_eq(w, "int")) { $ret "int32"; }
+    $if (str_eq(w, "long")) { $ret "int64"; }
+    $if (str_eq(w, "uint")) { $ret "uint32"; }
+    $if (str_eq(w, "ulong")) { $ret "uint64"; }
+    $if (str_eq(w, "float")) { $ret "float32"; }
+    $if (str_eq(w, "double")) { $ret "float64"; }
+    $if (str_eq(w, "long_double") || str_eq(w, "f80")) {
+        $if (rd(cx, X_TARGET) == TARGET_X86_64) { $ret "float80"; }
+        $ret "float64 (the 128 bit long double of this target is not generated)";
+    }
+    $ret 0 as ptr;
+}
+$fn: refuse_type_name(ptr cx, ptr at, int64 sym) -> void {
+    $var: ptr w <- sym_text(cx, sym);
+    $var: ptr r <- replacement_of(cx, w);
+    $if (r as int64 != 0) {
+        $var: ptr b <- buf_new(cx, 128);
+        buf_str(cx, b, w);
+        buf_str(cx, b, " is not a type name of mvc; write ");
+        buf_str(cx, b, r);
+        buf_byte(cx, b, 0);
+        fail(cx, at, "unsupported_type", buf_data(b));
+    }
+    $if (str_eq(w, "float80")) { fail_name(cx, at, "unsupported_type", "the 80 bit format is the long double of x86_64 only", sym); }
+    $if (str_eq(w, "float128") || str_eq(w, "f128")) { fail_name(cx, at, "unsupported_type", "the 128 bit floating format is not generated by mvc on any target", sym); }
+    $if (foreign_scalar(w)) { fail_name(cx, at, "unsupported_type", "mvc has the basic types only; this type is not part of it", sym); }
+    fail_name(cx, at, "unknown_type", "unknown type", sym);
+}
+# the other scalar, tensor and container types of Vetra, refused by name
+$fn: foreign_scalar(ptr w) -> bool {
+    $if (word_in(w, str_len(w), "str byte char16 char32 list dict set tuple tensor buf vec mat queue deque cmplx decimal frac bf16 simd never auto any")) { $ret true; }
+    $if (starts_with(w, "cmplx") || starts_with(w, "_BitInt") || starts_with(w, "decimal")) { $ret true; }
+    $var: int64 p <- 0;
+    $if (starts_with(w, "uint")) { p <- 4; }
+    $else $if (starts_with(w, "int")) { p <- 3; }
+    $else $if (starts_with(w, "float")) { p <- 5; }
+    $else $if (starts_with(w, "u") || starts_with(w, "i") || starts_with(w, "f")) { p <- 1; }
+    $else { $ret false; }
+    $ret is_digit(byte_at(w, p));
+}
+# like resolve_type, but a structure named here need not be laid out yet (it is only pointed at)
+$fn: resolve_type_shallow(ptr cx, ptr n) -> ptr {
+    $if (rd(n, N_KIND) != NT_NAME) { $ret resolve_type(cx, n); }
+    $var: int64 sym <- rd(n, N_A);
+    $var: ptr g <- global_find(cx, sym);
+    $if (g as int64 == 0) { refuse_type_name(cx, rdp(n, N_TOK), sym); }
+    $if (rd(g, G_KIND) != GK_TYPE) { fail_name(cx, rdp(n, N_TOK), "unknown_type", "this name is not a type", sym); }
+    $if (rd(g, G_STATE) != 2 && rd(rdp(g, G_DECL), N_KIND) == ND_ENUM) { resolve_enum(cx, g); }
+    $ret rdp(g, G_TYPE);
+}
+$fn: round_up(int64 v, int64 a) -> int64 { $ret (v + a - 1) & (0 - a); }
+$fn: attribute_alignment(ptr cx, ptr attrs) -> int64 {
+    $if (attrs as int64 == 0 || (rd(attrs, AT_BITS) & ATTR_ALIGN) == 0) { $ret 0; }
+    $var: int64 a <- constant_integer(cx, rdp(attrs, AT_ALIGN));
+    $if (a < 1 || a > 4096 || (a & (a - 1)) != 0) { fail(cx, rdp(attrs, AT_TOKEN), "bad_alignment", "an alignment is a power of two from 1 to 4096"); }
+    $ret a;
+}
+# fields keep their declared order; padding is the C rule, and a packed structure has none
+$fn: layout(ptr cx, ptr at, ptr t) -> void {
+    $if (rd(t, TY_STATE) == 2) { $ret; }
+    $if (rd(t, TY_STATE) == 1) { fail_name(cx, at, "recursive_type", "a type cannot contain itself", rd(t, TY_NAME)); }
+    wr(t, TY_STATE, 1);
+    $var: ptr decl <- rdp(t, TY_DECL);
+    $var: ptr attrs <- rdp(decl, N_ATTR);
+    $var: bool packed <- attrs as int64 != 0 && (rd(attrs, AT_BITS) & ATTR_PACKED) != 0;
+    $var: ptr fields <- list_new(cx);
+    $var: int64 offset <- 0;
+    $var: int64 size <- 0;
+    $var: int64 align <- 1;
+    $var: ptr f <- rdp(decl, N_B);
+    $while (f as int64 != 0) {
+        $var: ptr ft <- resolve_type(cx, rdp(f, N_B));
+        $if (ty_size(ft) == 0) { fail(cx, rdp(f, N_TOK), "bad_field", "a field of this type has no size"); }
+        $var: int64 a <- ty_align(ft);
+        $if (packed) { a <- 1; }
+        $var: int64 forced <- attribute_alignment(cx, rdp(f, N_ATTR));
+        $if (forced > a) { a <- forced; }
+        $var: int64 i <- 0;
+        $while (i < list_len(fields)) {
+            $if (rd(list_get(fields, i) as ptr, FD_SYM) == rd(f, N_A)) { fail_name(cx, rdp(f, N_TOK), "duplicate_definition", "this field is already defined", rd(f, N_A)); }
+            i <- i + 1;
+        }
+        $var: ptr fd <- alloc(cx, FD_BYTES);
+        wr(fd, FD_SYM, rd(f, N_A));
+        wrp(fd, FD_TYPE, ft);
+        $if (ty_kind(t) == K_UNION) {
+            $if (ty_size(ft) > size) { size <- ty_size(ft); }
+        } $else {
+            offset <- round_up(offset, a);
+            wr(fd, FD_OFFSET, offset);
+            offset <- offset + ty_size(ft);
+            size <- offset;
+        }
+        $if (a > align) { align <- a; }
+        $if (size > 268435456) { fail(cx, at, "bad_field", "the type is too large"); }
+        list_push(cx, fields, fd as int64);
+        f <- rdp(f, N_NEXT);
+    }
+    $var: int64 forced <- attribute_alignment(cx, attrs);
+    $if (forced > align) { align <- forced; }
+    wrp(t, TY_FIELDS, fields);
+    wr(t, TY_ALIGN, align);
+    wr(t, TY_SIZE, round_up(size, align));
+    wr(t, TY_STATE, 2);
+}
+$fn: find_field(ptr t, int64 sym) -> ptr {
+    $var: ptr fields <- rdp(t, TY_FIELDS);
+    $var: int64 i <- 0;
+    $while (i < list_len(fields)) {
+        $var: ptr fd <- list_get(fields, i) as ptr;
+        $if (rd(fd, FD_SYM) == sym) { $ret fd; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+
+# an enum: its variants are constants of the enum type, stored as pairs (name, value)
+$fn: resolve_enum(ptr cx, ptr g) -> void {
+    $var: ptr decl <- rdp(g, G_DECL);
+    $var: ptr t <- rdp(g, G_TYPE);
+    $if (rd(g, G_STATE) == 1) { fail_name(cx, rdp(decl, N_TOK), "constant_cycle", "this enum depends on itself", rd(decl, N_A)); }
+    wr(g, G_STATE, 1);
+    $var: ptr base <- 0 as ptr;
+    $if (rd(decl, N_B) != 0) {
+        base <- resolve_type(cx, rdp(decl, N_B));
+        $if (!ty_is_int(base)) { fail(cx, rdp(decl, N_TOK), "bad_enum", "the underlying type of an enum is an integer type"); }
+    }
+    $var: ptr variants <- list_new(cx);
+    $var: int64 next <- 0;
+    $var: int64 largest <- 0;
+    $var: bool negative <- false;
+    $var: ptr v <- rdp(decl, N_C);
+    $while (v as int64 != 0) {
+        $if (rd(v, N_C) != 0) { next <- constant_integer(cx, rdp(v, N_C)); }
+        $var: int64 i <- 0;
+        $while (i < list_len(variants)) {
+            $if (list_get(variants, i) == rd(v, N_A)) { fail_name(cx, rdp(v, N_TOK), "duplicate_definition", "this variant is already defined", rd(v, N_A)); }
+            i <- i + 2;
+        }
+        $if (next < 0) { negative <- true; }
+        $if (next > largest) { largest <- next; }
+        $if (base as int64 != 0 && !fits(base, next, 0)) { fail(cx, rdp(v, N_TOK), "constant_out_of_range", "the value does not fit the underlying type"); }
+        list_push(cx, variants, rd(v, N_A));
+        list_push(cx, variants, next);
+        next <- next +% 1;
+        v <- rdp(v, N_NEXT);
+    }
+    $if (base as int64 == 0) {
+        $if (negative) { base <- t_i64(cx); }
+        $else $if (largest <= 255) { base <- t_u8(cx); }
+        $else $if (largest <= 65535) { base <- rdp(cx, X_TU16); }
+        $else $if (largest <= 4294967295) { base <- rdp(cx, X_TU32); }
+        $else { base <- t_u64(cx); }
+    }
+    wrp(t, TY_ELEM, base);
+    wr(t, TY_SIZE, ty_size(base));
+    wr(t, TY_ALIGN, ty_align(base));
+    wrp(t, TY_FIELDS, variants);
+    wr(g, G_STATE, 2);
+}
+
+# ---- literals ---------------------------------------------------------------------------------------------------------------------------
+# unsigned comparison of two 64 bit patterns
+$fn: below(int64 a, int64 b) -> bool { $ret (a as uint64) < (b as uint64); }
+# whether the literal (v, big: 2^63 or more) is a value of the integer or enum type t
+$fn: fits(ptr t, int64 v, int64 big) -> bool {
+    $var: int64 n <- ty_size(t);
+    $if (ty_signed(t)) {
+        $if (big != 0) { $ret false; }
+        $if (n == 8) { $ret true; }
+        $var: int64 h <- 1 <&s (n * 8 - 1);
+        $ret v >= 0 - h && v < h;
+    }
+    $if (big != 0) { $ret n == 8; }
+    $if (v < 0) { $ret false; }
+    $if (n == 8) { $ret true; }
+    $ret v < (1 <&s (n * 8));
+}
+# the canonical 64 bit pattern of v as a value of t: truncated, then sign or zero extended
+$fn: normalise(ptr t, int64 v) -> int64 {
+    $var: int64 n <- ty_size(t);
+    $if (ty_kind(t) == K_BOOL) { $if (v != 0) { $ret 1; } $ret 0; }
+    $if (n >= 8 || n == 0) { $ret v; }
+    $var: int64 s <- 64 - n * 8;
+    $if (ty_signed(t)) { $ret (v <&s s) >&s s; }
+    $ret v & ((1 <&s (n * 8)) - 1);
+}
+# every value of the arithmetic type a is a value of the arithmetic type b
+$fn: lossless(ptr a, ptr b) -> bool {
+    $if (ty_is_float(b)) {
+        $if (ty_is_float(a)) { $ret ty_size(a) <= ty_size(b); }
+        $if (!ty_is_int(a)) { $ret false; }
+        # 24, 53 and 64 bits of precision
+        $if (ty_size(b) == 4) { $ret ty_size(a) <= 2; }
+        $if (ty_size(b) == 8) { $ret ty_size(a) <= 4; }
+        $ret true;
+    }
+    $if (!ty_is_int(a) || !ty_is_int(b)) { $ret false; }
+    $if (ty_signed(a) == ty_signed(b)) { $ret ty_size(a) <= ty_size(b); }
+    $if (!ty_signed(a) && ty_signed(b)) { $ret ty_size(a) < ty_size(b); }
+    $ret false;
+}

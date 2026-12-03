@@ -1,0 +1,308 @@
+$lang: 6;
+# mvc: recognition of the two semantically active comments, the bypass tag and the sync tag (docs/conventions: bare-metal-bypass.md and
+# sync-regions.md). Recognition fails closed: a comment that looks like a tag and does not match its grammar is an error.
+# mvc has two guards a bypass region can drop (bounds and overflow; the division and shift checks have their own selectors). mvc code is always
+# synchronous, so a sync region holds by construction and generates nothing.
+
+# tag record: family, form, selector text, its length, mask of dropped checks
+$const: int64 TG_FAMILY <- 0;
+$const: int64 TG_FORM <- 8;
+$const: int64 TG_TEXT <- 16;
+$const: int64 TG_LEN <- 24;
+$const: int64 TG_MASK <- 32;
+$const: int64 TG_BYTES <- 40;
+
+$const: int64 FAMILY_BYPASS <- 1;
+$const: int64 FAMILY_SYNC <- 2;
+$const: int64 FORM_OPEN <- 1;
+$const: int64 FORM_CLOSE <- 2;
+$const: int64 FORM_LINE <- 3;
+
+$const: int64 DROP_BOUNDS <- 1;
+$const: int64 DROP_OVERFLOW <- 2;
+$const: int64 DROP_DIVIDE <- 4;
+$const: int64 DROP_SHIFT <- 8;
+$const: int64 DROP_ALL <- 15;
+
+# whether the word of length n is one of the blank separated words of list
+$fn: word_in(ptr s, int64 n, ptr list) -> bool {
+    $var: int64 i <- 0;
+    $loop {
+        $while (byte_at(list, i) == 32) { i <- i + 1; }
+        $if (byte_at(list, i) == 0) { $break; }
+        $var: int64 e <- i;
+        $while (byte_at(list, e) != 0 && byte_at(list, e) != 32) { e <- e + 1; }
+        $if (e - i == n && mem_eq(list + i, s, n)) { $ret true; }
+        i <- e;
+    }
+    $ret false;
+}
+
+$fn: bypass_values(ptr axis, int64 n) -> ptr {
+    $if (word_in(axis, n, "kernels")) { $ret "all none comp exec tc hw vm dbg vmem autograd nete dbe mk agce cachee dsae maoe mesh pipeline vctrl vetragot vmmu exec_sched exec_steal stackpointer addr_trans_table addr_ref_table vmem_core vmem_store vmem_resilience vmem_engine vmem_bridge"; }
+    $if (word_in(axis, n, "checks")) { $ret "all bounds div0 overflow shift align null init type assert stack unreachable"; }
+    $if (word_in(axis, n, "borrow")) { $ret "all move alias lifetime send_sync"; }
+    $if (word_in(axis, n, "addr")) { $ret "all raw phys identity mmu_off guard wx pkey"; }
+    $if (word_in(axis, n, "mem")) { $ret "all dram reg mmio pio dma rodata gpu_global gpu_shared gpu_local gpu_const gpu_param gpu_sreg gds host_pinned tpu_sram"; }
+    $if (word_in(axis, n, "order")) { $ret "program relaxed fenced"; }
+    $if (word_in(axis, n, "intr")) { $ret "all mask handler"; }
+    $if (word_in(axis, n, "priv")) { $ret "all sysreg inst asm"; }
+    $if (word_in(axis, n, "sched")) { $ret "all preempt hazard"; }
+    $if (word_in(axis, n, "mm")) { $ret "all gc drop zeroize"; }
+    $if (word_in(axis, n, "errors")) { $ret "all unwind trap"; }
+    $if (word_in(axis, n, "secret")) { $ret "expose"; }
+    $if (word_in(axis, n, "target")) { $ret "build cpu gpu accel x86_64 aarch64 riscv64 wasm64 ptx rocm xe metal tpu npu"; }
+    $if (word_in(axis, n, "host")) { $ret "any hosted driver ring0 image firmware device device_phys"; }
+    $ret 0 as ptr;
+}
+$fn: sync_values(ptr axis, int64 n) -> ptr {
+    $if (word_in(axis, n, "kernels")) { $ret "all none comp exec tc hw vm dbg vmem autograd nete dbe mk agce cachee dsae maoe mesh pipeline vctrl vetragot vmmu exec_sched exec_steal stackpointer addr_trans_table addr_ref_table vmem_core vmem_store vmem_resilience vmem_engine vmem_bridge"; }
+    $if (word_in(axis, n, "wait")) { $ret "task worker process"; }
+    $if (word_in(axis, n, "yield")) { $ret "allow forbid"; }
+    $if (word_in(axis, n, "poll")) { $ret "park spin"; }
+    $if (word_in(axis, n, "depth")) { $ret "lexical dynamic"; }
+    $if (word_in(axis, n, "spawn")) { $ret "join inline detach"; }
+    $if (word_in(axis, n, "chan")) { $ret "wait handoff"; }
+    $if (word_in(axis, n, "select")) { $ret "fair ordered"; }
+    $if (word_in(axis, n, "order")) { $ret "program seqcst fenced"; }
+    $if (word_in(axis, n, "io")) { $ret "complete durable"; }
+    $if (word_in(axis, n, "device")) { $ret "each exit"; }
+    $if (word_in(axis, n, "preempt")) { $ret "allow defer"; }
+    $if (word_in(axis, n, "cancel")) { $ret "deliver defer"; }
+    $if (word_in(axis, n, "errors")) { $ret "fail_fast collect_all"; }
+    $if (word_in(axis, n, "target")) { $ret "build cpu gpu accel x86_64 aarch64 riscv64 wasm64 ptx rocm xe metal tpu npu"; }
+    $if (word_in(axis, n, "host")) { $ret "any hosted driver ring0 image firmware device"; }
+    $ret 0 as ptr;
+}
+$fn: is_duration(ptr s, int64 n) -> bool {
+    $var: int64 i <- 0;
+    $var: int64 v <- 0;
+    $while (i < n && is_digit(byte_at(s, i)) && v <= 4095) { v <- v * 10 + byte_at(s, i) - 48; i <- i + 1; }
+    $if (i == 0 || byte_at(s, 0) == 48 || v > 4095) { $ret false; }
+    $ret word_in(s + i, n - i, "ns us ms s");
+}
+
+# the checks a bypass selector drops
+$fn: drop_mask(ptr axis, int64 an, ptr val, int64 vn) -> int64 {
+    $if (word_in(axis, an, "kernels") && word_in(val, vn, "all")) { $ret DROP_ALL; }
+    $if (!word_in(axis, an, "checks")) { $ret 0; }
+    $if (word_in(val, vn, "all")) { $ret DROP_ALL; }
+    $if (word_in(val, vn, "bounds")) { $ret DROP_BOUNDS; }
+    $if (word_in(val, vn, "overflow")) { $ret DROP_OVERFLOW; }
+    $if (word_in(val, vn, "div0")) { $ret DROP_DIVIDE; }
+    $if (word_in(val, vn, "shift")) { $ret DROP_SHIFT; }
+    $ret 0;
+}
+
+# the build target must be in the list of a $target selector; the level of the profile must reach a $host selector
+$fn: selector_fits(ptr cx, ptr tok, int64 family, ptr axis, int64 an, ptr val, int64 vn) -> int64 {
+    $if (word_in(axis, an, "target")) {
+        $if (word_in(val, vn, "build cpu")) { $ret 1; }
+        $var: int64 t <- rd(cx, X_TARGET);
+        $if (t == TARGET_X86_64 && word_in(val, vn, "x86_64")) { $ret 1; }
+        $if (t == TARGET_ARM64 && word_in(val, vn, "aarch64")) { $ret 1; }
+        $if (t == TARGET_RISCV64 && word_in(val, vn, "riscv64")) { $ret 1; }
+        $ret 0;
+    }
+    $if (word_in(axis, an, "host") && !word_in(val, vn, "any hosted")) {
+        $if (rd(cx, X_PROFILE) == PROFILE_KERNEL && word_in(val, vn, "driver ring0")) { $ret 1; }
+        $if (family == FAMILY_BYPASS) { fail(cx, tok, "E1-2412", "the $host selector is above the build level"); }
+        fail(cx, tok, "E1-2461", "the hosting level cannot provide the requested synchrony");
+    }
+    $ret 1;
+}
+
+# parses "selectors>" at p; returns the position of ">" or -1 when the grammar does not match. The mask of dropped checks goes to out.
+$fn: tag_selectors(ptr cx, ptr tok, int64 family, ptr s, int64 p, int64 e, ptr out) -> int64 {
+    $var: int64 mask <- 0;
+    $var: ptr seen <- list_new(cx);
+    $var: bool unknown <- false;
+    $var: bool duplicate <- false;
+    $var: bool contradiction <- false;
+    $var: int64 target_seen <- 0;
+    $var: int64 target_ok <- 0;
+    $loop {
+        $if (p >= e || byte_at(s, p) != 36) { $ret 0 - 1; }
+        $var: int64 a <- p + 1;
+        p <- a;
+        $while (p < e && is_name_char(byte_at(s, p))) { p <- p + 1; }
+        $var: int64 an <- p - a;
+        $if (an == 0 || p >= e || byte_at(s, p) != 58) { $ret 0 - 1; }
+        p <- p + 1;
+        $var: ptr axis <- s + a;
+        $var: ptr values <- bypass_values(axis, an);
+        $if (family == FAMILY_SYNC) { values <- sync_values(axis, an); }
+        $var: int64 k <- 0;
+        $while (k < list_len(seen)) {
+            $var: int64 off <- list_get(seen, k);
+            $var: int64 m <- 0;
+            $while (is_name_char(byte_at(s, off + m))) { m <- m + 1; }
+            $if (m == an && mem_eq(s + off, axis, an)) { duplicate <- true; }
+            k <- k + 1;
+        }
+        list_push(cx, seen, a);
+        $if (family == FAMILY_SYNC && word_in(axis, an, "timeout") && p < e && byte_at(s, p) != 36) {
+            $var: int64 d <- p;
+            $while (p < e && is_name_char(byte_at(s, p))) { p <- p + 1; }
+            $if (!is_duration(s + d, p - d)) { fail(cx, tok, "E1-2446", "unknown sync axis, value or duration"); }
+        } $else {
+            $if (family == FAMILY_SYNC && word_in(axis, an, "timeout")) { values <- "default none"; }
+            $var: bool list <- p < e && byte_at(s, p) == 91;
+            $if (list) { p <- p + 1; }
+            $var: int64 count <- 0;
+            $var: bool whole <- false;
+            $var: int64 first <- p;
+            $loop {
+                $if (p >= e || byte_at(s, p) != 36) { $ret 0 - 1; }
+                $var: int64 v <- p + 1;
+                p <- v;
+                $while (p < e && is_name_char(byte_at(s, p))) { p <- p + 1; }
+                $var: int64 vn <- p - v;
+                $if (vn == 0) { $ret 0 - 1; }
+                $if (values as int64 == 0 || !word_in(s + v, vn, values)) { unknown <- true; }
+                $else {
+                    $if (family == FAMILY_BYPASS) { mask <- mask | drop_mask(axis, an, s + v, vn); }
+                    $if (word_in(axis, an, "target")) { target_seen <- 1; target_ok <- target_ok | selector_fits(cx, tok, family, axis, an, s + v, vn); }
+                    $else { selector_fits(cx, tok, family, axis, an, s + v, vn); }
+                }
+                $if (word_in(axis, an, "kernels") && word_in(s + v, vn, "all none")) { whole <- true; }
+                # the same value twice in one list
+                $var: int64 q <- first;
+                $while (q < v - 1) {
+                    $if (byte_at(s, q) == 36 && mem_eq(s + q + 1, s + v, vn) && !is_name_char(byte_at(s, q + 1 + vn))) { duplicate <- true; }
+                    q <- q + 1;
+                }
+                count <- count + 1;
+                $if (!list) { $break; }
+                $if (p < e && byte_at(s, p) == 44) { p <- p + 1; $if (p < e && byte_at(s, p) == 32) { p <- p + 1; } $continue; }
+                $if (p < e && byte_at(s, p) == 93) { p <- p + 1; $break; }
+                $ret 0 - 1;
+            }
+            $if (whole && count > 1) { contradiction <- true; }
+        }
+        $if (p + 1 < e && byte_at(s, p) == 58 && byte_at(s, p + 1) == 58) { p <- p + 2; $continue; }
+        $break;
+    }
+    $if (p >= e || byte_at(s, p) != 62) { $ret 0 - 1; }
+    $if (p + 1 < e && byte_at(s, p + 1) != 32 && byte_at(s, p + 1) != 13) { $ret 0 - 1; }
+    $if (unknown) {
+        $if (family == FAMILY_BYPASS) { fail(cx, tok, "E1-2406", "unknown axis or value"); }
+        fail(cx, tok, "E1-2446", "unknown sync axis, value or duration");
+    }
+    $if (duplicate || contradiction) {
+        $if (family == FAMILY_BYPASS) { fail(cx, tok, "E1-2407", "duplicate, redundant or contradictory selectors"); }
+        fail(cx, tok, "E1-2447", "duplicate or contradictory sync selectors");
+    }
+    $if (target_seen == 1 && target_ok == 0) {
+        $if (family == FAMILY_BYPASS) { fail(cx, tok, "E1-2413", "the $target selector does not include the build target"); }
+        fail(cx, tok, "E1-2459", "the $target selector does not include the build target");
+    }
+    wr(out, 0, mask);
+    $ret p;
+}
+
+# whether a and b differ by at most one insertion, deletion, substitution or transposition
+$fn: one_edit(ptr a, int64 n, ptr b, int64 m) -> bool {
+    $if (n - m > 1 || m - n > 1) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < n && i < m && byte_at(a, i) == byte_at(b, i)) { i <- i + 1; }
+    $if (i == n && i == m) { $ret true; }
+    $if (n == m) {
+        $if (mem_eq(a + i + 1, b + i + 1, n - i - 1)) { $ret true; }
+        $if (i + 1 < n && byte_at(a, i) == byte_at(b, i + 1) && byte_at(a, i + 1) == byte_at(b, i)) { $ret mem_eq(a + i + 2, b + i + 2, n - i - 2); }
+        $ret false;
+    }
+    $if (n > m) { $ret mem_eq(a + i + 1, b + i, m - i); }
+    $ret mem_eq(a + i, b + i + 1, n - i);
+}
+$fn: text_contains(ptr s, int64 n, ptr w) -> bool {
+    $var: int64 m <- str_len(w);
+    $var: int64 i <- 0;
+    $while (i + m <= n) { $if (mem_eq(s + i, w, m)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# bidirectional and zero width control characters in UTF-8
+$fn: has_control_characters(ptr file) -> bool {
+    $var: ptr s <- rdp(file, F_DATA);
+    $var: int64 n <- rd(file, F_LEN);
+    $var: int64 i <- 0;
+    $while (i + 2 < n) {
+        $if (byte_at(s, i) == 0xE2) {
+            $var: int64 b <- byte_at(s, i + 1);
+            $var: int64 c <- byte_at(s, i + 2);
+            $if (b == 0x80 && ((c >= 0x8B && c <= 0x8F) || (c >= 0xAA && c <= 0xAE))) { $ret true; }
+            $if (b == 0x81 && c >= 0xA6 && c <= 0xA9) { $ret true; }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# one "#" comment from p to e. A tag becomes a token; a near miss is refused.
+$fn: tag_classify(ptr cx, ptr lx, ptr s, int64 p, int64 e) -> void {
+    $var: int64 q <- p;
+    $while (q < e && byte_at(s, q) == 35) { q <- q + 1; }
+    $while (q < e && (byte_at(s, q) == 32 || byte_at(s, q) == 9)) { q <- q + 1; }
+    $if (q >= e || byte_at(s, q) != 60) { $ret; }
+    $var: ptr tok <- lex_mark(cx, lx, p);
+    # the exact grammar: "# <" or "# </" or "# <[" with the family word and "]::"
+    $var: int64 family <- 0;
+    $var: int64 form <- 0;
+    $var: int64 sel <- 0;
+    $if (q == p + 2 && byte_at(s, p + 1) == 32) {
+        $var: int64 f <- 1;
+        $while (f <= 2) {
+            $var: ptr o <- "# <BYPASS::";
+            $var: ptr c <- "# </BYPASS::";
+            $var: ptr l <- "# <[BYPASS]::";
+            $if (f == FAMILY_SYNC) { o <- "# <SYNC::"; c <- "# </SYNC::"; l <- "# <[SYNC]::"; }
+            $if (p + str_len(o) <= e && mem_eq(s + p, o, str_len(o))) { family <- f; form <- FORM_OPEN; sel <- p + str_len(o); }
+            $if (p + str_len(c) <= e && mem_eq(s + p, c, str_len(c))) { family <- f; form <- FORM_CLOSE; sel <- p + str_len(c); }
+            $if (p + str_len(l) <= e && mem_eq(s + p, l, str_len(l))) { family <- f; form <- FORM_LINE; sel <- p + str_len(l); }
+            f <- f + 1;
+        }
+    }
+    $if (family != 0) {
+        $var: ptr out <- alloc(cx, 8);
+        $var: int64 end <- tag_selectors(cx, tok, family, s, sel, e, out);
+        $if (end >= 0) {
+            $if (rd(lx, LX_LINE_HAS_TOKEN) != 0) {
+                $if (family == FAMILY_BYPASS) { fail(cx, tok, "E1-2402", "a bypass tag is alone on its line"); }
+                fail(cx, tok, "E1-2442", "a sync tag is alone on its line between statements");
+            }
+            $var: ptr g <- alloc(cx, TG_BYTES);
+            wr(g, TG_FAMILY, family);
+            wr(g, TG_FORM, form);
+            wr(g, TG_TEXT, (s + sel) as int64);
+            wr(g, TG_LEN, end - sel);
+            wr(g, TG_MASK, rd(out, 0));
+            lex_add(lx, T_TAG, p, e - p, g as int64, 0);
+            $ret;
+        }
+    }
+    # a candidate: the bracket word, normalised
+    $var: ptr word <- buf_new(cx, 64);
+    $var: int64 r <- q + 1;
+    $var: bool foreign <- false;
+    $while (r < e && byte_at(s, r) != 62 && !(byte_at(s, r) == 58 && byte_at(s, r + 1) == 58)) {
+        $var: int64 c <- byte_at(s, r);
+        $if (c > 127) { foreign <- true; }
+        $if (c >= 65 && c <= 90) { c <- c + 32; }
+        $if (c != 32 && c != 9 && c != 47 && c != 91 && c != 93 && c != 95 && c != 45) { buf_byte(cx, word, c); }
+        r <- r + 1;
+    }
+    $var: ptr w <- buf_data(word);
+    $var: int64 n <- buf_len(word);
+    $var: ptr rest <- s + q;
+    $var: int64 rn <- e - q;
+    $var: bool arrows <- text_contains(rest, rn, "::$");
+    $var: bool sync <- (n == 4 && mem_eq(w, "sync", 4)) || (arrows && (text_contains(w, n, "sync") || one_edit(w, n, "sync", 4)));
+    $var: bool bypass <- text_contains(w, n, "bypass") || one_edit(w, n, "bypass", 6) || (!sync && text_contains(rest, rn, "$kernels"));
+    $if (!sync && !bypass) { $ret; }
+    $if (foreign || has_control_characters(rdp(lx, LX_FILE))) {
+        $if (bypass) { fail(cx, tok, "E1-2401", "non-ASCII, confusable or bidirectional characters in or around a tag"); }
+        fail(cx, tok, "E1-2441", "non-ASCII, confusable or bidirectional characters in or around a sync tag");
+    }
+    $if (bypass) { fail(cx, tok, "E1-2400", "a comment looks like a bypass tag and does not match the grammar"); }
+    fail(cx, tok, "E1-2440", "a comment looks like a sync tag and does not match its grammar");
+}

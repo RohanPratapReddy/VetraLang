@@ -1,0 +1,609 @@
+$lang: 6;
+# mvc: typed lowering of expressions. Strict typing by default; --seed-dialect adds the relaxed conversions the compl core is written with.
+
+# a value: mode, type, constant or temporary, literal flag (2^63 or more), reached through a union
+$const: int64 VL_MODE <- 0;
+$const: int64 VL_TYPE <- 8;
+$const: int64 VL_V <- 16;
+$const: int64 VL_BIG <- 24;
+$const: int64 VL_UNION <- 32;
+$const: int64 VL_BYTES <- 40;
+$const: int64 V_CONST <- 1;
+$const: int64 V_TEMP <- 2;
+$const: int64 V_ADDRESS <- 3;
+$const: int64 V_NONE <- 4;
+
+# context slots of the function being lowered
+$const: int64 X_SCOPE <- 320;
+$const: int64 X_BLOCK <- 328;
+$const: int64 X_LOCALS_NEXT <- 336;
+$const: int64 X_DROPS <- 344;
+$const: int64 X_UNSAFE <- 352;
+$const: int64 X_RETURN <- 360;
+$const: int64 X_LOOPS <- 368;
+
+# local name: name, type, frame offset, kind (1: constant), value, literal flag
+$const: int64 LC_SYM <- 0;
+$const: int64 LC_TYPE <- 8;
+$const: int64 LC_OFFSET <- 16;
+$const: int64 LC_CONST <- 24;
+$const: int64 LC_VALUE <- 32;
+$const: int64 LC_BIG <- 40;
+$const: int64 LC_BYTES <- 48;
+
+$const: int64 SMALLEST <- 0 - 9223372036854775807 - 1;
+
+$fn: value(ptr cx, int64 mode, ptr t, int64 v) -> ptr {
+    $var: ptr r <- alloc(cx, VL_BYTES);
+    wr(r, VL_MODE, mode);
+    wrp(r, VL_TYPE, t);
+    wr(r, VL_V, v);
+    $ret r;
+}
+$fn: constant(ptr cx, ptr t, int64 v, int64 big) -> ptr {
+    $var: ptr r <- value(cx, V_CONST, t, v);
+    wr(r, VL_BIG, big);
+    $ret r;
+}
+$fn: temporary(ptr cx, ptr t, int64 d) -> ptr { $ret value(cx, V_TEMP, t, d); }
+$fn: type_of(ptr v) -> ptr { $ret rdp(v, VL_TYPE); }
+$fn: mode_of(ptr v) -> int64 { $ret rd(v, VL_MODE); }
+$fn: seed(ptr cx) -> bool { $ret rd(cx, X_SEED) != 0; }
+
+# the width word of a scalar type
+$fn: width_of(ptr t) -> int64 {
+    $var: int64 w <- ty_size(t);
+    $if (ty_kind(t) == K_LITERAL) { $ret 8 + W_SIGNED; }
+    $if (ty_kind(t) == K_FLOAT) { $ret w + W_FLOAT; }
+    $if ((ty_kind(t) == K_INT || ty_kind(t) == K_ENUM) && ty_signed(t)) { w <- w + W_SIGNED; }
+    $ret w;
+}
+$fn: checks(ptr cx) -> int64 {
+    $var: int64 drops <- rd(cx, X_DROPS);
+    $var: int64 w <- 0;
+    $if (rd(cx, X_CHECKS) != 0 && (drops & DROP_OVERFLOW) == 0) { w <- w + W_CHECK_OVERFLOW; }
+    $if (rd(cx, X_CHECKS) != 0 && (drops & DROP_SHIFT) == 0) { w <- w + W_CHECK_SHIFT; }
+    $if ((drops & DROP_DIVIDE) == 0) { w <- w + W_CHECK_DIVIDE; }
+    $ret w;
+}
+
+$fn: load_value(ptr cx, ptr at, ptr v) -> int64 {
+    $var: ptr t <- type_of(v);
+    $var: int64 m <- mode_of(v);
+    $if (m == V_NONE) { fail(cx, at, "no_value", "this expression has no value"); }
+    $if (ty_is_aggregate(t)) { fail(cx, at, "aggregate_value", "structures, unions and arrays are not copied by value (pass a pointer)"); }
+    $if (m == V_CONST) {
+        # a floating literal with nothing to type it is a double, as in C
+        $if (ty_is_float_literal(t)) { v <- float_convert(cx, at, v, t_f64(cx)); t <- type_of(v); }
+        $if (ty_is_wide(t)) {
+            $var: int64 d <- ir_wide(cx, at);
+            ir_emit(cx, at, IR_CONST, d + 1, rd(v, VL_V), 0, 0, 8);
+            ir_emit(cx, at, IR_CONST, d, rd(v, VL_BIG), 0, 0, 8);
+            $ret d;
+        }
+        $ret ir_constant(cx, at, rd(v, VL_V));
+    }
+    $if (m == V_TEMP) { $ret rd(v, VL_V); }
+    $if (rd(v, VL_UNION) != 0 && rd(cx, X_UNSAFE) == 0) { fail(cx, at, "unsafe_required", "reading a union field needs $unsafe"); }
+    $if (ty_is_wide(t)) {
+        $var: int64 d <- ir_wide(cx, at);
+        ir_emit(cx, at, IR_LOAD, d, rd(v, VL_V), 0, 0, width_of(t));
+        $ret d;
+    }
+    $ret ir_value(cx, at, IR_LOAD, rd(v, VL_V), 0, 0, width_of(t));
+}
+# a scalar held in a variable is read now, before anything evaluated later can change it
+$fn: settle(ptr cx, ptr at, ptr v) -> ptr {
+    $if (mode_of(v) != V_ADDRESS || ty_is_aggregate(type_of(v))) { $ret v; }
+    $ret temporary(cx, type_of(v), load_value(cx, at, v));
+}
+$fn: add_offset(ptr cx, ptr at, int64 base, int64 offset) -> int64 {
+    $if (offset == 0) { $ret base; }
+    $ret ir_value(cx, at, IR_BINARY, base, ir_constant(cx, at, offset), B_ADD, 8);
+}
+
+# a value of type t from the value v of another type, bit pattern truncated or extended
+$fn: retype(ptr cx, ptr at, ptr v, ptr t) -> ptr {
+    $if (mode_of(v) == V_CONST) { $ret constant(cx, t, normalise(t, rd(v, VL_V)), 0); }
+    $var: int64 d <- load_value(cx, at, v);
+    $var: ptr from <- type_of(v);
+    $if (ty_size(t) < 8 && !(ty_is_int(from) && lossless(from, t)) && !(ty_kind(from) == K_BOOL)) { d <- ir_value(cx, at, IR_EXTEND, d, 0, 0, width_of(t)); }
+    $ret temporary(cx, t, d);
+}
+$fn: is_word_like(ptr t) -> bool { $ret ty_is_int(t) || ty_is_pointer(t); }
+
+# the implicit conversions
+$fn: convert(ptr cx, ptr at, ptr v, ptr want) -> ptr {
+    $var: ptr t <- type_of(v);
+    $if (mode_of(v) == V_NONE) { fail(cx, at, "no_value", "this expression has no value"); }
+    $if (ty_equal(t, want)) { $ret v; }
+    $if (floating_kind(t) || floating_kind(want)) { $ret float_convert(cx, at, v, want); }
+    $if (ty_is_literal(t)) {
+        $var: int64 n <- rd(v, VL_V);
+        $var: int64 big <- rd(v, VL_BIG);
+        $if (ty_is_int(want)) {
+            $if (!fits(want, n, big) && !(seed(cx) && ty_size(want) == 8)) { fail_types(cx, at, "constant_out_of_range", "the constant does not fit the type", t, want); }
+            $ret constant(cx, want, normalise(want, n), 0);
+        }
+        $if (ty_is_pointer(want)) {
+            $if ((n != 0 || big != 0) && !seed(cx)) { fail_types(cx, at, "type_mismatch", "only 0 converts to a pointer", t, want); }
+            $ret constant(cx, want, n, 0);
+        }
+        fail_types(cx, at, "type_mismatch", "a literal does not convert to this type", t, want);
+    }
+    # a typed pointer or a function pointer is accepted where an untyped one is wanted
+    $if (ty_kind(want) == K_PTR && rd(want, TY_ELEM) == 0 && ty_kind(t) == K_PTR) { $ret retype(cx, at, v, want); }
+    $if (lossless(t, want)) { $ret retype(cx, at, v, want); }
+    $if (seed(cx) && is_word_like(t) && is_word_like(want)) { $ret retype(cx, at, v, want); }
+    $if (ty_is_int(t) && ty_is_int(want)) { fail_types(cx, at, "implicit_narrowing", "implicit narrowing conversion; use an explicit cast", t, want); }
+    fail_types(cx, at, "type_mismatch", "type mismatch", t, want);
+    $ret v;
+}
+$fn: cast(ptr cx, ptr at, ptr v, ptr want) -> ptr {
+    $var: ptr t <- type_of(v);
+    $var: int64 from <- ty_kind(t);
+    $var: int64 to <- ty_kind(want);
+    $var: bool ok <- false;
+    $if (floating_kind(t) || floating_kind(want)) { $ret float_cast(cx, at, v, want); }
+    $if (to == K_INT) { ok <- from == K_INT || from == K_BOOL || from == K_ENUM || from == K_PTR || from == K_FN || from == K_LITERAL; }
+    $if (to == K_PTR || to == K_FN) { ok <- from == K_INT || from == K_PTR || from == K_FN || from == K_LITERAL; }
+    $if (to == K_ENUM) { ok <- from == K_INT || from == K_LITERAL || ty_equal(t, want); }
+    $if (to == K_BOOL) { ok <- from == K_BOOL; }
+    $if (!ok) { fail_types(cx, at, "invalid_cast", "this conversion is not possible", t, want); }
+    $if (mode_of(v) == V_CONST) { $ret constant(cx, want, normalise(want, rd(v, VL_V)), 0); }
+    $ret retype(cx, at, v, want);
+}
+
+# ---- constant folding -------------------------------------------------------------------------------------------------------------------
+$fn: unsigned_divide(int64 a, int64 b) -> int64 { $ret ((a as uint64) // (b as uint64)) as int64; }
+$fn: unsigned_remainder(int64 a, int64 b) -> int64 { $ret ((a as uint64) % (b as uint64)) as int64; }
+$fn: unsigned_shift(int64 a, int64 n) -> int64 { $ret ((a as uint64) >&s n) as int64; }
+$fn: condition_holds(int64 c, bool less, bool equal) -> bool {
+    $if (c == C_EQ) { $ret equal; }
+    $if (c == C_NE) { $ret !equal; }
+    $if (c == C_LT) { $ret less; }
+    $if (c == C_LE) { $ret less || equal; }
+    $if (c == C_GT) { $ret !less && !equal; }
+    $ret !less;
+}
+# a operation b in the type t (a literal type means unbounded within 64 bits)
+$fn: fold(ptr cx, ptr at, int64 op, ptr t, ptr left, ptr right) -> ptr {
+    $var: int64 a <- rd(left, VL_V);
+    $var: int64 b <- rd(right, VL_V);
+    $var: bool literal <- ty_is_literal(t);
+    $var: bool unsign <- !literal && !ty_signed(t);
+    $if (literal) { unsign <- rd(left, VL_BIG) != 0 || rd(right, VL_BIG) != 0; }
+    $if (literal && unsign && ((rd(left, VL_BIG) == 0 && a < 0) || (rd(right, VL_BIG) == 0 && b < 0))) { fail(cx, at, "constant_out_of_range", "a negative and a very large literal do not combine"); }
+    $var: int64 r <- 0;
+    $var: bool over <- false;
+    $if (op == B_ADD) {
+        r <- a +% b;
+        $if (unsign) { over <- below(r, a); } $else { over <- ((a ^ r) & (b ^ r)) < 0; }
+    } $else $if (op == B_SUB) {
+        r <- a -% b;
+        $if (unsign) { over <- below(a, b); } $else { over <- ((a ^ b) & (a ^ r)) < 0; }
+        $if (literal && unsign && over) { fail(cx, at, "constant_out_of_range", "the result of this subtraction is negative"); }
+    } $else $if (op == B_MUL) {
+        r <- a *% b;
+        $if (a != 0 && b != 0) {
+            $if (unsign) { over <- unsigned_divide(r, a) != b; }
+            $else $if ((a == 0 - 1 && b == SMALLEST) || (b == 0 - 1 && a == SMALLEST)) { over <- true; }
+            $else $if (b != 0 - 1) { over <- r // b != a; }
+        }
+    } $else $if (op == B_DIVIDE || op == B_REMAINDER || op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) {
+        $if (b == 0) { fail(cx, at, "division_by_zero", "division by a constant zero"); }
+        $var: int64 q <- 0;
+        $var: int64 m <- 0;
+        $if (unsign) {
+            q <- unsigned_divide(a, b);
+            m <- unsigned_remainder(a, b);
+        } $else $if (b == 0 - 1) {
+            over <- a == SMALLEST;
+            q <- 0 -% a;
+        } $else {
+            q <- a // b;
+            m <- a % b;
+            $if ((op == B_DIVIDE || op == B_REMAINDER) && m != 0 && ((a < 0) != (b < 0))) { q <- q + 1; m <- m - b; }
+        }
+        r <- q;
+        $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) { r <- m; over <- false; }
+    } $else $if (op == B_AND) { r <- a & b; }
+    $else $if (op == B_OR) { r <- a | b; }
+    $else $if (op == B_XOR) { r <- a ^ b; }
+    $else {
+        $var: int64 bits <- 64;
+        $if (!literal) { bits <- ty_size(t) * 8; }
+        $if (b < 0 || b >= bits) { fail(cx, at, "constant_out_of_range", "the shift count is not below the width"); }
+        $if (op == B_SHL) {
+            r <- a <&s b;
+            $if (literal) { $if (unsign || a >= 0) { over <- unsigned_shift(r, b) != a; } $else { over <- (r >&s b) != a; } }
+            $if (literal && !unsign && a >= 0 && r < 0) { unsign <- true; }
+        } $else {
+            $if (unsign) { r <- unsigned_shift(a, b); } $else { r <- a >&s b; }
+        }
+    }
+    $if (literal) {
+        $if (over) { fail(cx, at, "constant_out_of_range", "the constant does not fit 64 bits"); }
+        $var: int64 big <- 0;
+        $if (unsign && r < 0) { big <- 1; }
+        $ret constant(cx, t, r, big);
+    }
+    $if (op == B_SHL) { $ret constant(cx, t, normalise(t, r), 0); }
+    $if (!seed(cx) && (over || normalise(t, r) != r)) { fail(cx, at, "constant_out_of_range", "the constant overflows its type"); }
+    $ret constant(cx, t, normalise(t, r), 0);
+}
+
+# ---- binary operators -------------------------------------------------------------------------------------------------------------------
+$fn: operator_of(ptr cx, ptr at, int64 op) -> int64 {
+    $if (op == 43 || op == OP_WADD) { $ret B_ADD; }
+    $if (op == 45 || op == OP_WSUB) { $ret B_SUB; }
+    $if (op == 42 || op == OP_WMUL) { $ret B_MUL; }
+    $if (op == 47) {
+        $if (!seed(cx)) { fail(cx, at, "unsupported_construct", "/ is floating division; integer division is //"); }
+        $ret B_DIVIDE;
+    }
+    $if (op == OP_FDIV) { $if (seed(cx)) { $ret B_DIVIDE; } $ret B_FLOOR_DIVIDE; }
+    $if (op == 37) { $if (seed(cx)) { $ret B_REMAINDER; } $ret B_FLOOR_REMAINDER; }
+    $if (op == 38) { $ret B_AND; }
+    $if (op == 124) { $ret B_OR; }
+    $if (op == 94) { $ret B_XOR; }
+    $if (op == OP_SHL) { $ret B_SHL; }
+    $if (op == OP_SHR) { $ret B_SHR; }
+    fail(cx, at, "unsupported_construct", "this operator is not part of mvc");
+    $ret 0;
+}
+$fn: comparison_of(int64 op) -> int64 {
+    $if (op == OP_EQ) { $ret C_EQ; }
+    $if (op == OP_NE) { $ret C_NE; }
+    $if (op == 60) { $ret C_LT; }
+    $if (op == OP_LE) { $ret C_LE; }
+    $if (op == 62) { $ret C_GT; }
+    $if (op == OP_GE) { $ret C_GE; }
+    $ret 0;
+}
+$fn: element_size(ptr cx, ptr at, ptr t) -> int64 {
+    $if (rd(t, TY_ELEM) == 0) { $ret 1; }
+    $var: ptr e <- ty_elem(t);
+    $if (ty_kind(e) == K_STRUCT || ty_kind(e) == K_UNION) { layout(cx, at, e); }
+    $if (ty_size(e) == 0) { fail(cx, at, "type_mismatch", "pointer arithmetic needs an element with a size"); }
+    $ret ty_size(e);
+}
+$fn: scaled(ptr cx, ptr at, ptr n, int64 size) -> int64 {
+    $var: ptr t <- type_of(n);
+    $if (ty_is_literal(t)) { t <- t_i64(cx); n <- convert(cx, at, n, t); }
+    $if (!ty_is_int(t)) { fail_types(cx, at, "type_mismatch", "an integer is needed here", t, 0 as ptr); }
+    $if (mode_of(n) == V_CONST) { $ret ir_constant(cx, at, rd(n, VL_V) *% size); }
+    $var: int64 d <- load_value(cx, at, n);
+    $if (size == 1) { $ret d; }
+    $ret ir_value(cx, at, IR_BINARY, d, ir_constant(cx, at, size), B_MUL, 8);
+}
+$fn: pointer_arithmetic(ptr cx, ptr at, int64 op, ptr left, ptr right) -> ptr {
+    $var: ptr lt <- type_of(left);
+    $var: ptr rt <- type_of(right);
+    $var: int64 bin <- operator_of(cx, at, op);
+    $if (ty_kind(lt) == K_PTR && ty_kind(rt) == K_PTR) {
+        $if (bin != B_SUB || !(ty_equal(lt, rt) || seed(cx))) { fail_types(cx, at, "type_mismatch", "these pointers do not combine", lt, rt); }
+        $var: int64 size <- element_size(cx, at, lt);
+        $var: int64 a <- load_value(cx, at, left);
+        $var: int64 d <- ir_value(cx, at, IR_BINARY, a, load_value(cx, at, right), B_SUB, 8);
+        $if (size > 1) { d <- ir_value(cx, at, IR_BINARY, d, ir_constant(cx, at, size), B_DIVIDE, 8 + W_SIGNED); }
+        $ret temporary(cx, t_i64(cx), d);
+    }
+    $if (ty_kind(lt) == K_PTR) {
+        $var: int64 a <- load_value(cx, at, left);
+        $var: int64 b <- scaled(cx, at, right, element_size(cx, at, lt));
+        $ret temporary(cx, lt, ir_value(cx, at, IR_BINARY, a, b, bin, 8));
+    }
+    $if (bin == B_SUB) {
+        $if (!seed(cx)) { fail_types(cx, at, "type_mismatch", "a pointer cannot be subtracted from an integer", lt, rt); }
+        $ret binary(cx, at, op, left, cast(cx, at, right, t_i64(cx)));
+    }
+    $var: int64 a <- scaled(cx, at, left, element_size(cx, at, rt));
+    $ret temporary(cx, rt, ir_value(cx, at, IR_BINARY, a, load_value(cx, at, right), bin, 8));
+}
+$fn: shift(ptr cx, ptr at, int64 op, ptr left, ptr right) -> ptr {
+    $var: ptr lt <- type_of(left);
+    $var: ptr rt <- type_of(right);
+    $if (!(ty_is_int(lt) || ty_is_literal(lt)) || !(ty_is_int(rt) || ty_is_literal(rt))) { fail_types(cx, at, "bad_operand", "a shift needs integers", lt, rt); }
+    $var: int64 bin <- operator_of(cx, at, op);
+    $if (mode_of(left) == V_CONST && mode_of(right) == V_CONST) { $ret fold(cx, at, bin, lt, left, right); }
+    $if (ty_is_literal(rt)) {
+        $if (rd(right, VL_V) < 0) { fail(cx, at, "constant_out_of_range", "negative shift count"); }
+        right <- convert(cx, at, right, rdp(cx, X_TU32));
+    }
+    # a literal shifted by a typed count takes the type of the count
+    $if (ty_is_literal(lt)) { lt <- type_of(right); left <- convert(cx, at, left, lt); }
+    $var: int64 a <- load_value(cx, at, left);
+    $var: int64 b <- load_value(cx, at, right);
+    $ret temporary(cx, lt, ir_value(cx, at, IR_BINARY, a, b, bin, width_of(lt) + checks(cx)));
+}
+$fn: binary(ptr cx, ptr at, int64 op, ptr left, ptr right) -> ptr {
+    $var: ptr lt <- type_of(left);
+    $var: ptr rt <- type_of(right);
+    $if (mode_of(left) == V_NONE || mode_of(right) == V_NONE) { fail(cx, at, "no_value", "this expression has no value"); }
+    $if (op == OP_SHL || op == OP_SHR) { $ret shift(cx, at, op, left, right); }
+    $if (floating_kind(lt) || floating_kind(rt)) { $ret float_binary(cx, at, op, left, right); }
+    $var: int64 cond <- comparison_of(op);
+    $if (cond == 0 && (op == 43 || op == 45 || op == OP_WADD || op == OP_WSUB) && (ty_kind(lt) == K_PTR || ty_kind(rt) == K_PTR)) { $ret pointer_arithmetic(cx, at, op, left, right); }
+    # the common type
+    $var: ptr t <- lt;
+    $if (ty_is_literal(lt)) { t <- rt; }
+    $else $if (ty_is_literal(rt) || ty_equal(lt, rt)) { t <- lt; }
+    $else $if (ty_is_pointer(lt) && ty_is_pointer(rt) && ((ty_kind(lt) == K_PTR && rd(lt, TY_ELEM) == 0) || (ty_kind(rt) == K_PTR && rd(rt, TY_ELEM) == 0))) { t <- t_ptr(cx); }
+    $else $if (lossless(lt, rt)) { t <- rt; }
+    $else $if (lossless(rt, lt)) { t <- lt; }
+    $else $if (seed(cx) && is_word_like(lt) && is_word_like(rt)) { t <- t_i64(cx); }
+    $else {
+        $if (ty_is_int(lt) && ty_is_int(rt)) { fail_types(cx, at, "implicit_narrowing", "operand types differ; use an explicit cast", lt, rt); }
+        fail_types(cx, at, "type_mismatch", "operand types differ", lt, rt);
+    }
+    $var: int64 k <- ty_kind(t);
+    $var: int64 bin <- 0;
+    $if (cond == 0) { bin <- operator_of(cx, at, op); }
+    $var: bool bitwise <- bin == B_AND || bin == B_OR || bin == B_XOR;
+    $if (ty_is_aggregate(t)) { fail_types(cx, at, "bad_operand", "this operator does not apply to structures, unions or arrays", t, 0 as ptr); }
+    $if (k == K_BOOL && !(cond == C_EQ || cond == C_NE)) { fail(cx, at, "bad_operand", "bool supports only == and != (and && || !)"); }
+    $if (k == K_ENUM && cond == 0 && !bitwise) { fail(cx, at, "bad_operand", "enums support comparison and the bit operators"); }
+    $if ((k == K_PTR || k == K_FN) && cond == 0) { fail_types(cx, at, "bad_operand", "this operator does not apply to pointers", t, 0 as ptr); }
+    $if (!ty_is_literal(t)) {
+        left <- convert(cx, at, left, t);
+        right <- convert(cx, at, right, t);
+    }
+    $if (mode_of(left) == V_CONST && mode_of(right) == V_CONST) {
+        $if (cond == 0) { $ret fold(cx, at, bin, t, left, right); }
+        $var: int64 a <- rd(left, VL_V);
+        $var: int64 b <- rd(right, VL_V);
+        $var: bool less <- a < b;
+        $if (ty_is_literal(t)) {
+            $if (rd(left, VL_BIG) != rd(right, VL_BIG)) { less <- rd(right, VL_BIG) != 0; }
+            $else $if (rd(left, VL_BIG) != 0) { less <- below(a, b); }
+        } $else $if (!(ty_is_int(t) || k == K_ENUM) || !ty_signed(t)) { less <- below(a, b); }
+        $var: bool equal <- a == b && rd(left, VL_BIG) == rd(right, VL_BIG);
+        $var: int64 truth <- 0;
+        $if (condition_holds(cond, less, equal)) { truth <- 1; }
+        $ret constant(cx, t_bool(cx), truth, 0);
+    }
+    $var: int64 a <- load_value(cx, at, left);
+    $var: int64 b <- load_value(cx, at, right);
+    $if (cond != 0) {
+        $var: int64 w <- 8;
+        $if ((ty_is_int(t) || k == K_ENUM) && ty_signed(t)) { w <- 8 + W_SIGNED; }
+        $ret temporary(cx, t_bool(cx), ir_value(cx, at, IR_COMPARE, a, b, cond, w));
+    }
+    $var: int64 w <- width_of(t) + checks(cx);
+    $if (op == OP_WADD || op == OP_WSUB || op == OP_WMUL) { w <- w & ~W_CHECK_OVERFLOW; }
+    $ret temporary(cx, t, ir_value(cx, at, IR_BINARY, a, b, bin, w));
+}
+
+# a condition as a temporary holding 0 or 1
+$fn: truth_of(ptr cx, ptr at, ptr v) -> ptr {
+    $var: ptr t <- type_of(v);
+    $if (ty_kind(t) == K_BOOL) { $ret v; }
+    $if (!seed(cx) || !(is_word_like(t) || ty_is_literal(t))) { fail_types(cx, at, "type_mismatch", "a bool is needed here", t, 0 as ptr); }
+    $if (mode_of(v) == V_CONST) { $var: int64 n <- 0; $if (rd(v, VL_V) != 0) { n <- 1; } $ret constant(cx, t_bool(cx), n, 0); }
+    $var: int64 a <- load_value(cx, at, v);
+    $ret temporary(cx, t_bool(cx), ir_value(cx, at, IR_COMPARE, a, ir_constant(cx, at, 0), C_NE, 8));
+}
+$fn: lower_condition(ptr cx, ptr n) -> ptr { $ret truth_of(cx, rdp(n, N_TOK), lower(cx, n, 0 as ptr)); }
+$fn: logical(ptr cx, ptr n) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: bool and <- rd(n, N_C) == OP_ANDAND;
+    $var: ptr left <- lower_condition(cx, rdp(n, N_A));
+    $if (mode_of(left) == V_CONST && rd(cx, X_NOEMIT) != 0) {
+        $var: ptr right <- lower_condition(cx, rdp(n, N_B));
+        $var: bool l <- rd(left, VL_V) != 0;
+        $var: bool r <- rd(right, VL_V) != 0;
+        $var: int64 x <- 0;
+        $if ((and && l && r) || (!and && (l || r))) { x <- 1; }
+        $ret constant(cx, t_bool(cx), x, 0);
+    }
+    $var: int64 result <- ir_temp(cx, at);
+    ir_emit(cx, at, IR_EXTEND, result, load_value(cx, at, left), 0, 0, 8);
+    $var: int64 end <- ir_label(cx);
+    $var: int64 jump <- IR_JUMP_NOT_ZERO;
+    $if (and) { jump <- IR_JUMP_ZERO; }
+    ir_emit(cx, at, jump, 0, result, 0, end, 0);
+    $var: ptr right <- lower_condition(cx, rdp(n, N_B));
+    ir_emit(cx, at, IR_EXTEND, result, load_value(cx, at, right), 0, 0, 8);
+    ir_mark(cx, at, end);
+    $ret temporary(cx, t_bool(cx), result);
+}
+
+$fn: unary(ptr cx, ptr n, ptr want) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: int64 op <- rd(n, N_C);
+    $if (op == 38) {
+        $var: ptr v <- lower(cx, rdp(n, N_A), 0 as ptr);
+        $if (mode_of(v) != V_ADDRESS) { fail(cx, at, "not_addressable", "& needs a variable, a field or an element"); }
+        $ret temporary(cx, ty_pointer_to(cx, type_of(v)), rd(v, VL_V));
+    }
+    $var: ptr v <- lower(cx, rdp(n, N_A), want);
+    $var: ptr t <- type_of(v);
+    $if (op == 42) {
+        $if (ty_kind(t) != K_PTR || rd(t, TY_ELEM) == 0) { fail_types(cx, at, "bad_operand", "only a typed pointer can be dereferenced (cast with as *type)", t, 0 as ptr); }
+        $var: ptr e <- ty_elem(t);
+        $if (ty_kind(e) == K_STRUCT || ty_kind(e) == K_UNION) { layout(cx, at, e); }
+        $if (ty_size(e) == 0) { fail_types(cx, at, "bad_operand", "this pointer has nothing to read", t, 0 as ptr); }
+        $ret value(cx, V_ADDRESS, e, load_value(cx, at, v));
+    }
+    $if (op == 33) {
+        v <- truth_of(cx, at, v);
+        $if (mode_of(v) == V_CONST) { $ret constant(cx, t_bool(cx), 1 - rd(v, VL_V), 0); }
+        $ret temporary(cx, t_bool(cx), ir_value(cx, at, IR_NOT, load_value(cx, at, v), 0, 0, 8));
+    }
+    $if (op == 126) {
+        $if (ty_is_literal(t)) {
+            # the complement of a literal stays a literal; of a very large one it is not negative
+            $var: int64 x <- ~rd(v, VL_V);
+            $ret constant(cx, t, x, 0);
+        }
+        $if (!ty_is_int(t) && ty_kind(t) != K_ENUM) { fail_types(cx, at, "bad_operand", "~ needs an integer", t, 0 as ptr); }
+        $if (mode_of(v) == V_CONST) { $ret constant(cx, t, normalise(t, ~rd(v, VL_V)), 0); }
+        $ret temporary(cx, t, ir_value(cx, at, IR_INVERT, load_value(cx, at, v), 0, 0, width_of(t)));
+    }
+    $if (floating_kind(t)) { $ret float_negate(cx, at, v); }
+    $if (ty_is_literal(t)) {
+        $var: int64 x <- rd(v, VL_V);
+        $if (rd(v, VL_BIG) != 0 && x != SMALLEST) { fail(cx, at, "constant_out_of_range", "the negated literal does not fit 64 bits"); }
+        $if (rd(v, VL_BIG) == 0 && x == SMALLEST) { fail(cx, at, "constant_out_of_range", "the negated literal does not fit 64 bits"); }
+        $ret constant(cx, t, 0 -% x, 0);
+    }
+    $if (!ty_is_int(t) || (!ty_signed(t) && !seed(cx))) { fail_types(cx, at, "bad_operand", "unary minus needs a signed integer", t, 0 as ptr); }
+    $if (mode_of(v) == V_CONST) { $ret fold(cx, at, B_SUB, t, constant(cx, t, 0, 0), v); }
+    $var: int64 w <- width_of(t);
+    $if (ty_signed(t)) { w <- w + checks(cx); }
+    $ret temporary(cx, t, ir_value(cx, at, IR_NEGATE, load_value(cx, at, v), 0, 0, w));
+}
+
+# ---- names, fields and elements ---------------------------------------------------------------------------------------------------------
+$fn: local_find(ptr cx, int64 sym) -> ptr {
+    $var: ptr s <- rdp(cx, X_SCOPE);
+    $var: int64 i <- list_len(s) - 1;
+    $while (i >= 0) {
+        $var: ptr l <- list_get(s, i) as ptr;
+        $if (rd(l, LC_SYM) == sym) { $ret l; }
+        i <- i - 1;
+    }
+    $ret 0 as ptr;
+}
+$fn: symbol_address(ptr cx, ptr at, int64 sym) -> int64 { $ret ir_value(cx, at, IR_SYMBOL, sym_text(cx, sym) as int64, 0, 0, 8); }
+$fn: lower_name(ptr cx, ptr n) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: int64 sym <- rd(n, N_A);
+    $var: ptr l <- local_find(cx, sym);
+    $if (l as int64 != 0) {
+        $if (rd(l, LC_CONST) != 0) { $ret constant(cx, rdp(l, LC_TYPE), rd(l, LC_VALUE), rd(l, LC_BIG)); }
+        $ret value(cx, V_ADDRESS, rdp(l, LC_TYPE), ir_value(cx, at, IR_LOCAL, rd(l, LC_OFFSET), 0, 0, 8));
+    }
+    $var: ptr g <- global_find(cx, sym);
+    $if (g as int64 == 0) { fail_name(cx, at, "unknown_name", "unknown name", sym); }
+    $var: int64 k <- rd(g, G_KIND);
+    $if (k == GK_CONST) {
+        resolve_constant(cx, g);
+        $ret constant(cx, rdp(g, G_TYPE), rd(g, G_VALUE), rd(g, G_BIG));
+    }
+    $if (k == GK_VAR) {
+        resolve_global(cx, g);
+        $ret value(cx, V_ADDRESS, rdp(g, G_TYPE), symbol_address(cx, at, sym));
+    }
+    $if (k == GK_FN) {
+        resolve_signature(cx, g);
+        $ret temporary(cx, rdp(g, G_TYPE), symbol_address(cx, at, sym));
+    }
+    fail_name(cx, at, "unknown_name", "a type is not a value", sym);
+    $ret 0 as ptr;
+}
+$fn: enum_variant(ptr cx, ptr n) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr g <- global_find(cx, rd(n, N_A));
+    $if (g as int64 == 0 || rd(g, G_KIND) != GK_TYPE || ty_kind(rdp(g, G_TYPE)) != K_ENUM) { fail_name(cx, at, "unsupported_construct", "paths name enum variants only; this is not an enum", rd(n, N_A)); }
+    $if (rd(g, G_STATE) != 2) { resolve_enum(cx, g); }
+    $var: ptr t <- rdp(g, G_TYPE);
+    $var: ptr variants <- rdp(t, TY_FIELDS);
+    $var: int64 i <- 0;
+    $while (i < list_len(variants)) {
+        $if (list_get(variants, i) == rd(n, N_B)) { $ret constant(cx, t, list_get(variants, i + 1), 0); }
+        i <- i + 2;
+    }
+    fail_name(cx, at, "unknown_name", "the enum has no such variant", rd(n, N_B));
+    $ret 0 as ptr;
+}
+$fn: lower_field(ptr cx, ptr n) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr v <- lower(cx, rdp(n, N_A), 0 as ptr);
+    $var: ptr t <- type_of(v);
+    $var: int64 base <- 0;
+    $var: int64 through <- rd(v, VL_UNION);
+    $if (ty_kind(t) == K_PTR && rd(t, TY_ELEM) != 0 && (ty_kind(ty_elem(t)) == K_STRUCT || ty_kind(ty_elem(t)) == K_UNION)) {
+        base <- load_value(cx, at, v);
+        t <- ty_elem(t);
+        layout(cx, at, t);
+        through <- 0;
+    } $else {
+        $if (!(ty_kind(t) == K_STRUCT || ty_kind(t) == K_UNION)) { fail_types(cx, at, "unknown_field", "only structures and unions have fields (mvc has no methods)", t, 0 as ptr); }
+        $if (mode_of(v) != V_ADDRESS) { fail(cx, at, "not_addressable", "this value has no address"); }
+        base <- rd(v, VL_V);
+    }
+    $var: ptr fd <- find_field(t, rd(n, N_B));
+    $if (fd as int64 == 0) { fail_name(cx, at, "unknown_field", "unknown field", rd(n, N_B)); }
+    $if (ty_kind(t) == K_UNION) { through <- 1; }
+    $var: ptr r <- value(cx, V_ADDRESS, rdp(fd, FD_TYPE), add_offset(cx, at, base, rd(fd, FD_OFFSET)));
+    wr(r, VL_UNION, through);
+    $ret r;
+}
+$fn: lower_index(ptr cx, ptr n) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr v <- lower(cx, rdp(n, N_A), 0 as ptr);
+    $var: ptr t <- type_of(v);
+    $if (ty_kind(t) == K_ARRAY) {
+        $if (mode_of(v) != V_ADDRESS) { fail(cx, at, "not_addressable", "this array has no address"); }
+        $var: ptr e <- ty_elem(t);
+        $var: int64 base <- rd(v, VL_V);
+        $var: ptr i <- settle(cx, at, lower(cx, rdp(n, N_B), 0 as ptr));
+        $var: int64 d <- 0;
+        $if (mode_of(i) == V_CONST) {
+            $if (rd(i, VL_BIG) != 0 || below(rd(i, VL_V), rd(t, TY_COUNT)) == false) { fail(cx, at, "index_out_of_range", "the constant index is outside the array"); }
+            d <- add_offset(cx, at, base, rd(i, VL_V) * ty_size(e));
+        } $else {
+            $if (!ty_is_int(type_of(i))) { fail_types(cx, at, "type_mismatch", "an index is an integer", type_of(i), 0 as ptr); }
+            $var: int64 x <- load_value(cx, at, i);
+            $if (rd(cx, X_CHECKS) != 0 && (rd(cx, X_DROPS) & DROP_BOUNDS) == 0) { ir_emit(cx, at, IR_BOUNDS, 0, x, 0, rd(t, TY_COUNT), 8); }
+            $if (ty_size(e) > 1) { x <- ir_value(cx, at, IR_BINARY, x, ir_constant(cx, at, ty_size(e)), B_MUL, 8); }
+            d <- ir_value(cx, at, IR_BINARY, base, x, B_ADD, 8);
+        }
+        $var: ptr r <- value(cx, V_ADDRESS, e, d);
+        wr(r, VL_UNION, rd(v, VL_UNION));
+        $ret r;
+    }
+    $if (ty_kind(t) == K_PTR && rd(t, TY_ELEM) != 0) {
+        $var: int64 size <- element_size(cx, at, t);
+        $var: int64 base <- load_value(cx, at, v);
+        $var: int64 x <- scaled(cx, at, lower(cx, rdp(n, N_B), 0 as ptr), size);
+        $ret value(cx, V_ADDRESS, ty_elem(t), ir_value(cx, at, IR_BINARY, base, x, B_ADD, 8));
+    }
+    fail_types(cx, at, "bad_operand", "only arrays and typed pointers are indexed", t, 0 as ptr);
+    $ret v;
+}
+
+$fn: lower(ptr cx, ptr n, ptr want) -> ptr {
+    $var: int64 k <- rd(n, N_KIND);
+    $var: ptr at <- rdp(n, N_TOK);
+    $if (k == NE_INT) { $ret constant(cx, t_literal(cx), rd(n, N_A), rd(n, N_B)); }
+    $if (k == NE_BOOL) { $ret constant(cx, t_bool(cx), rd(n, N_A), 0); }
+    $if (k == NE_FLOAT) { $ret float_literal(cx, n); }
+    $if (k == NE_STR) {
+        $var: int64 s <- add_string(cx, rdp(n, N_A), rd(n, N_B));
+        $ret temporary(cx, t_ptr(cx), ir_value(cx, at, IR_STRING, s, 0, 0, 8));
+    }
+    $if (k == NE_NAME) { $ret lower_name(cx, n); }
+    $if (k == NE_PATH) { $ret enum_variant(cx, n); }
+    $if (k == NE_SIZEOF || k == NE_ALIGNOF) {
+        $var: ptr t <- resolve_type(cx, rdp(n, N_B));
+        $if (k == NE_SIZEOF) { $ret constant(cx, t_literal(cx), ty_size(t), 0); }
+        $ret constant(cx, t_literal(cx), ty_align(t), 0);
+    }
+    $if (k == NE_OFFSETOF) {
+        $var: ptr t <- resolve_type(cx, rdp(n, N_B));
+        $if (!(ty_kind(t) == K_STRUCT || ty_kind(t) == K_UNION)) { fail_types(cx, at, "type_mismatch", "offset_of takes a structure or union", t, 0 as ptr); }
+        $var: ptr fd <- find_field(t, rd(n, N_A));
+        $if (fd as int64 == 0) { fail_name(cx, at, "unknown_field", "unknown field", rd(n, N_A)); }
+        $ret constant(cx, t_literal(cx), rd(fd, FD_OFFSET), 0);
+    }
+    $if (k == NE_CAST) {
+        $var: ptr t <- resolve_type(cx, rdp(n, N_B));
+        $ret cast(cx, at, lower(cx, rdp(n, N_A), t), t);
+    }
+    $if (k == NE_UNARY) { $ret unary(cx, n, want); }
+    $if (k == NE_BINARY) {
+        $var: int64 op <- rd(n, N_C);
+        $if (op == OP_ANDAND || op == OP_OROR) { $ret logical(cx, n); }
+        $var: ptr left <- settle(cx, at, lower(cx, rdp(n, N_A), 0 as ptr));
+        $var: ptr right <- settle(cx, at, lower(cx, rdp(n, N_B), 0 as ptr));
+        $ret binary(cx, at, op, left, right);
+    }
+    $if (k == NE_FIELD) { $ret lower_field(cx, n); }
+    $if (k == NE_INDEX) { $ret lower_index(cx, n); }
+    $if (k == NE_CALL) { $ret lower_call(cx, n); }
+    fail(cx, at, "unsupported_construct", "an array literal is only an initial value");
+    $ret 0 as ptr;
+}

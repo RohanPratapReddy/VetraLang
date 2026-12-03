@@ -1,0 +1,427 @@
+$lang: 6;
+# mvc: lowering of statements. Temporaries are reused from one statement to the next; local variables live in the frame and their space is
+# reused when their block ends. Each lowering function answers whether control can never pass beyond the statement.
+
+# a loop being lowered: the label of the next round, the label after it, whether a break leaves it
+$const: int64 LP_NEXT <- 0;
+$const: int64 LP_END <- 8;
+$const: int64 LP_BROKEN <- 16;
+$const: int64 LP_BYTES <- 24;
+
+# an inline assembly block: text, length, input temporaries, output address temporary (-1: none), output width, saved registers
+$const: int64 AS_BODY <- 0;
+$const: int64 AS_LEN <- 8;
+$const: int64 AS_INPUTS <- 16;
+$const: int64 AS_OUT <- 24;
+$const: int64 AS_OUT_WIDTH <- 32;
+$const: int64 AS_SAVED <- 40;
+$const: int64 AS_BYTES <- 48;
+
+# frame space for size bytes: the offset below the frame pointer
+$fn: frame_space(ptr cx, ptr at, int64 size, int64 align) -> int64 {
+    $var: int64 a <- align;
+    $if (a < 1) { a <- 1; }
+    $if (a > 16) { fail(cx, at, "bad_alignment", "a local variable cannot be aligned beyond 16 bytes"); }
+    $var: int64 next <- round_up(rd(cx, X_LOCALS_NEXT) + size, a);
+    $if (next > 1048576) { fail(cx, at, "frame_too_large", "the local variables of a function take at most 1 MiB"); }
+    wr(cx, X_LOCALS_NEXT, next);
+    $var: ptr f <- rdp(cx, X_FN);
+    $if (next > rd(f, IF_LOCALS)) { wr(f, IF_LOCALS, next); }
+    $ret next;
+}
+$fn: local_add(ptr cx, ptr at, int64 sym, ptr t) -> ptr {
+    $var: ptr s <- rdp(cx, X_SCOPE);
+    $var: int64 i <- rd(cx, X_BLOCK);
+    $while (i < list_len(s)) {
+        $if (rd(list_get(s, i) as ptr, LC_SYM) == sym && !seed(cx)) { fail_name(cx, at, "duplicate_definition", "this name is already defined in this block", sym); }
+        i <- i + 1;
+    }
+    $var: ptr l <- alloc(cx, LC_BYTES);
+    wr(l, LC_SYM, sym);
+    wrp(l, LC_TYPE, t);
+    list_push(cx, s, l as int64);
+    $ret l;
+}
+$fn: local_address(ptr cx, ptr at, int64 offset) -> int64 { $ret ir_value(cx, at, IR_LOCAL, offset, 0, 0, 8); }
+
+# ---- initial values and assignment ------------------------------------------------------------------------------------------------------
+$fn: store_scalar(ptr cx, ptr at, int64 address, ptr t, ptr v) -> void {
+    $var: int64 d <- load_value(cx, at, convert(cx, at, v, t));
+    ir_emit(cx, at, IR_STORE, 0, address, d, 0, width_of(t));
+}
+$fn: zero_constant(ptr v) -> bool { $ret mode_of(v) == V_CONST && !floating_kind(type_of(v)) && rd(v, VL_V) == 0; }
+$fn: item_count(ptr item) -> int64 { $ret argument_count(item); }
+# writes the initial value n (an expression or an array literal) to the object of type t at the address in a temporary
+$fn: store_value(ptr cx, ptr at, int64 address, ptr t, ptr n) -> void {
+    $var: int64 k <- rd(n, N_KIND);
+    $if (ty_kind(t) != K_ARRAY) {
+        $if (ty_is_aggregate(t)) { fail(cx, at, "aggregate_value", "a structure or union is filled field by field"); }
+        store_scalar(cx, at, address, t, settle(cx, at, lower(cx, n, t)));
+        $ret;
+    }
+    $var: ptr e <- ty_elem(t);
+    $var: int64 count <- rd(t, TY_COUNT);
+    $if (k == NE_LIST) {
+        $if (item_count(rdp(n, N_A)) != count) { fail(cx, rdp(n, N_TOK), "bad_initialiser", "the list does not have one value for every element"); }
+        $var: ptr item <- rdp(n, N_A);
+        $var: int64 i <- 0;
+        $while (item as int64 != 0) {
+            $var: int64 mark <- rd(cx, X_TEMP);
+            store_value(cx, at, add_offset(cx, at, address, i * ty_size(e)), e, rdp(item, N_A));
+            wr(cx, X_TEMP, mark);
+            item <- rdp(item, N_NEXT);
+            i <- i + 1;
+        }
+        $ret;
+    }
+    $if (k != NE_REPEAT) { fail(cx, rdp(n, N_TOK), "aggregate_value", "an array is filled from a list or [value; count]"); }
+    $if (constant_integer(cx, rdp(n, N_B)) != count) { fail(cx, rdp(n, N_TOK), "bad_initialiser", "the repeat count differs from the array length"); }
+    $var: ptr one <- rdp(n, N_A);
+    $if (ty_kind(e) == K_ARRAY) {
+        $var: int64 i <- 0;
+        $while (i < count) {
+            $var: int64 mark <- rd(cx, X_TEMP);
+            store_value(cx, at, add_offset(cx, at, address, i * ty_size(e)), e, one);
+            wr(cx, X_TEMP, mark);
+            $if (i >= 255) { fail(cx, at, "bad_initialiser", "a repeated array of arrays is limited to 256 rows"); }
+            i <- i + 1;
+        }
+        $ret;
+    }
+    $if (ty_is_aggregate(e)) { fail(cx, at, "aggregate_value", "a structure or union is filled field by field"); }
+    $var: ptr v <- convert(cx, at, settle(cx, at, lower(cx, one, e)), e);
+    $if (zero_constant(v)) { ir_emit(cx, at, IR_ZERO, 0, address, 0, ty_size(t), 8); $ret; }
+    $var: int64 d <- load_value(cx, at, v);
+    $var: int64 index <- frame_space(cx, at, 8, 8);
+    $var: int64 slot <- local_address(cx, at, index);
+    ir_emit(cx, at, IR_STORE, 0, slot, ir_constant(cx, at, 0), 0, 8);
+    $var: int64 top <- ir_label(cx);
+    ir_mark(cx, at, top);
+    $var: int64 i <- ir_value(cx, at, IR_LOAD, slot, 0, 0, 8);
+    $var: int64 offset <- ir_value(cx, at, IR_BINARY, i, ir_constant(cx, at, ty_size(e)), B_MUL, 8);
+    ir_emit(cx, at, IR_STORE, 0, ir_value(cx, at, IR_BINARY, address, offset, B_ADD, 8), d, 0, width_of(e));
+    $var: int64 next <- ir_value(cx, at, IR_BINARY, i, ir_constant(cx, at, 1), B_ADD, 8);
+    ir_emit(cx, at, IR_STORE, 0, slot, next, 0, 8);
+    $var: int64 more <- ir_value(cx, at, IR_COMPARE, next, ir_constant(cx, at, count), C_LT, 8);
+    ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, more, 0, top, 0);
+}
+# the type of a binding written without one
+$fn: inferred_type(ptr cx, ptr at, ptr v) -> ptr {
+    $var: ptr t <- type_of(v);
+    $if (mode_of(v) == V_NONE) { fail(cx, at, "no_value", "this expression has no value"); }
+    $if (ty_is_literal(t)) { $if (rd(v, VL_BIG) != 0) { $ret t_u64(cx); } $ret t_i64(cx); }
+    $if (ty_is_float_literal(t)) { $ret t_f64(cx); }
+    $if (ty_is_aggregate(t)) { fail(cx, at, "aggregate_value", "structures, unions and arrays are not copied by value (pass a pointer)"); }
+    $ret t;
+}
+$fn: lower_variable(ptr cx, ptr n) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: int64 sym <- rd(n, N_A);
+    $var: ptr init <- rdp(n, N_C);
+    $if (rd(n, N_B) == 0) {
+        $var: ptr v <- settle(cx, at, lower(cx, init, 0 as ptr));
+        $var: ptr t <- inferred_type(cx, at, v);
+        $var: int64 d <- load_value(cx, at, convert(cx, at, v, t));
+        $var: ptr l <- local_add(cx, at, sym, t);
+        wr(l, LC_OFFSET, frame_space(cx, at, ty_size(t), ty_align(t)));
+        ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, rd(l, LC_OFFSET)), d, 0, width_of(t));
+        $ret;
+    }
+    $var: ptr t <- resolve_type(cx, rdp(n, N_B));
+    $if (ty_size(t) == 0) { fail(cx, at, "bad_variable", "a variable of this type has no size"); }
+    $var: int64 offset <- frame_space(cx, at, ty_size(t), ty_align(t));
+    # the initial value is lowered before the name exists, so it can refer to an outer variable of the same name
+    $if (ty_is_aggregate(t)) {
+        $if (init as int64 == 0) { ir_emit(cx, at, IR_ZERO, 0, local_address(cx, at, offset), 0, ty_size(t), 8); }
+        $else { store_value(cx, at, local_address(cx, at, offset), t, init); }
+    } $else {
+        $var: ptr v <- constant(cx, t, 0, 0);
+        $if (init as int64 != 0) { v <- convert(cx, at, settle(cx, at, lower(cx, init, t)), t); }
+        $var: int64 d <- load_value(cx, at, v);
+        ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, offset), d, 0, width_of(t));
+    }
+    $var: ptr l <- local_add(cx, at, sym, t);
+    wr(l, LC_OFFSET, offset);
+}
+$fn: lower_local_constant(ptr cx, ptr n) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr t <- 0 as ptr;
+    $if (rd(n, N_B) != 0) { t <- resolve_type(cx, rdp(n, N_B)); }
+    $if (t as int64 != 0 && ty_is_aggregate(t)) { fail(cx, at, "constant_required", "a constant array is declared at module level"); }
+    $var: ptr v <- constant_value(cx, rdp(n, N_C), t);
+    $var: ptr l <- local_add(cx, at, rd(n, N_A), type_of(v));
+    wr(l, LC_CONST, 1);
+    wr(l, LC_VALUE, rd(v, VL_V));
+    wr(l, LC_BIG, rd(v, VL_BIG));
+}
+# the name an assignment target starts from, when it is a module level constant
+$fn: constant_target(ptr cx, ptr n) -> bool {
+    $while (rd(n, N_KIND) == NE_INDEX || rd(n, N_KIND) == NE_FIELD) { n <- rdp(n, N_A); }
+    $if (rd(n, N_KIND) != NE_NAME) { $ret false; }
+    $var: ptr l <- local_find(cx, rd(n, N_A));
+    $if (l as int64 != 0) { $ret rd(l, LC_CONST) != 0; }
+    $var: ptr g <- global_find(cx, rd(n, N_A));
+    $if (g as int64 == 0) { $ret false; }
+    $ret rd(g, G_KIND) == GK_CONST || (rd(g, G_KIND) == GK_VAR && rd(rdp(g, G_DECL), N_KIND) == ND_CONST);
+}
+$fn: lower_assignment(ptr cx, ptr n) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
+    $if (constant_target(cx, rdp(n, N_A))) { fail(cx, at, "assign_to_constant", "a constant cannot be assigned"); }
+    $var: ptr target <- lower(cx, rdp(n, N_A), 0 as ptr);
+    $if (mode_of(target) != V_ADDRESS) { fail(cx, at, "not_assignable", "this cannot be assigned"); }
+    $var: ptr t <- type_of(target);
+    $var: int64 address <- rd(target, VL_V);
+    $var: int64 op <- rd(n, N_C);
+    $if (op == 0) {
+        store_value(cx, at, address, t, rdp(n, N_B));
+        $ret;
+    }
+    $if (ty_is_aggregate(t)) { fail_types(cx, at, "bad_operand", "this operator does not apply to structures, unions or arrays", t, 0 as ptr); }
+    # the old value is read first; reading it does not count as reading a union through another field
+    wr(target, VL_UNION, 0);
+    $var: ptr old <- settle(cx, at, target);
+    $var: ptr right <- settle(cx, at, lower(cx, rdp(n, N_B), 0 as ptr));
+    store_scalar(cx, at, address, t, binary(cx, at, op, old, right));
+}
+
+# ---- control flow -----------------------------------------------------------------------------------------------------------------------
+$fn: lower_block(ptr cx, ptr n) -> bool {
+    $var: int64 names <- list_len(rdp(cx, X_SCOPE));
+    $var: int64 block <- rd(cx, X_BLOCK);
+    $var: int64 space <- rd(cx, X_LOCALS_NEXT);
+    wr(cx, X_BLOCK, names);
+    $var: bool ends <- false;
+    $var: ptr s <- rdp(n, N_A);
+    $while (s as int64 != 0) {
+        $if (lower_statement(cx, s)) { ends <- true; }
+        s <- rdp(s, N_NEXT);
+    }
+    list_cut(rdp(cx, X_SCOPE), names);
+    wr(cx, X_BLOCK, block);
+    wr(cx, X_LOCALS_NEXT, space);
+    $ret ends;
+}
+# a statement that is the whole body of a branch: it has a scope of its own
+$fn: lower_branch(ptr cx, ptr n) -> bool {
+    $if (rd(n, N_KIND) == NS_BLOCK) { $ret lower_block(cx, n); }
+    $var: int64 names <- list_len(rdp(cx, X_SCOPE));
+    $var: int64 block <- rd(cx, X_BLOCK);
+    $var: int64 space <- rd(cx, X_LOCALS_NEXT);
+    wr(cx, X_BLOCK, names);
+    $var: bool ends <- lower_statement(cx, n);
+    list_cut(rdp(cx, X_SCOPE), names);
+    wr(cx, X_BLOCK, block);
+    wr(cx, X_LOCALS_NEXT, space);
+    $ret ends;
+}
+$fn: jump_unless(ptr cx, ptr n, int64 label) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr c <- lower_condition(cx, n);
+    ir_emit(cx, at, IR_JUMP_ZERO, 0, load_value(cx, at, c), 0, label, 0);
+}
+$fn: lower_if(ptr cx, ptr n) -> bool {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: int64 other <- ir_label(cx);
+    jump_unless(cx, rdp(n, N_A), other);
+    $var: bool first <- lower_branch(cx, rdp(n, N_B));
+    $if (rd(n, N_C) == 0) { ir_mark(cx, at, other); $ret false; }
+    $var: int64 end <- ir_label(cx);
+    $if (!first) { ir_jump(cx, at, end); }
+    ir_mark(cx, at, other);
+    $var: bool second <- lower_branch(cx, rdp(n, N_C));
+    ir_mark(cx, at, end);
+    $ret first && second;
+}
+# a loop; condition is null for $loop
+$fn: lower_loop(ptr cx, ptr n, ptr condition) -> bool {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr loop <- alloc(cx, LP_BYTES);
+    wr(loop, LP_NEXT, ir_label(cx));
+    wr(loop, LP_END, ir_label(cx));
+    ir_mark(cx, at, rd(loop, LP_NEXT));
+    $var: bool forever <- true;
+    $if (condition as int64 != 0) {
+        $var: ptr c <- lower_condition(cx, condition);
+        forever <- mode_of(c) == V_CONST && rd(c, VL_V) != 0;
+        $if (!forever) { ir_emit(cx, at, IR_JUMP_ZERO, 0, load_value(cx, at, c), 0, rd(loop, LP_END), 0); }
+    }
+    $var: ptr loops <- rdp(cx, X_LOOPS);
+    list_push(cx, loops, loop as int64);
+    lower_branch(cx, rdp(n, N_B));
+    list_cut(loops, list_len(loops) - 1);
+    ir_jump(cx, at, rd(loop, LP_NEXT));
+    ir_mark(cx, at, rd(loop, LP_END));
+    $ret forever && rd(loop, LP_BROKEN) == 0;
+}
+$fn: lower_jump(ptr cx, ptr n, bool leave_loop) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr loops <- rdp(cx, X_LOOPS);
+    $if (list_len(loops) == 0) { fail(cx, at, "outside_loop", "$break and $continue belong inside a loop"); }
+    $var: ptr loop <- list_get(loops, list_len(loops) - 1) as ptr;
+    $if (leave_loop) { wr(loop, LP_BROKEN, 1); ir_jump(cx, at, rd(loop, LP_END)); }
+    $else { ir_jump(cx, at, rd(loop, LP_NEXT)); }
+}
+$fn: lower_return(ptr cx, ptr n) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr t <- rdp(cx, X_RETURN);
+    $if (ty_kind(t) == K_VOID) {
+        $if (rd(n, N_A) != 0) { fail(cx, at, "type_mismatch", "this function returns nothing"); }
+        ir_emit(cx, at, IR_RETURN, 0, 0 - 1, 0, 0, 8);
+        $ret;
+    }
+    $if (rd(n, N_A) == 0) { fail(cx, at, "missing_value", "this function returns a value"); }
+    $var: ptr v <- convert(cx, at, settle(cx, at, lower(cx, rdp(n, N_A), t)), t);
+    $var: int64 w <- 8;
+    $if (ty_is_float(t)) { w <- width_of(t); }
+    ir_emit(cx, at, IR_RETURN, 0, load_value(cx, at, v), 0, 0, w);
+}
+
+# ---- match ------------------------------------------------------------------------------------------------------------------------------
+$fn: covered(ptr seen, int64 v) -> bool {
+    $var: int64 i <- 0;
+    $while (i < list_len(seen)) { $if (list_get(seen, i) == v) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# whether the patterns seen name every value of t
+$fn: exhaustive(ptr t, ptr seen) -> bool {
+    $if (ty_kind(t) == K_BOOL) { $ret covered(seen, 0) && covered(seen, 1); }
+    $if (ty_kind(t) != K_ENUM) { $ret false; }
+    $var: ptr variants <- rdp(t, TY_FIELDS);
+    $var: int64 i <- 0;
+    $while (i < list_len(variants)) { $if (!covered(seen, list_get(variants, i + 1))) { $ret false; } i <- i + 2; }
+    $ret true;
+}
+$fn: lower_match(ptr cx, ptr n) -> bool {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr v <- settle(cx, at, lower(cx, rdp(n, N_A), 0 as ptr));
+    $var: ptr t <- type_of(v);
+    $if (ty_is_literal(t)) { t <- t_i64(cx); v <- convert(cx, at, v, t); }
+    $var: int64 k <- ty_kind(t);
+    $if (!(k == K_INT || k == K_BOOL || k == K_ENUM)) { fail_types(cx, at, "type_mismatch", "$match takes an integer, a bool or an enum", t, 0 as ptr); }
+    $var: int64 space <- rd(cx, X_LOCALS_NEXT);
+    $var: int64 held <- frame_space(cx, at, 8, 8);
+    $var: int64 subject <- load_value(cx, at, v);
+    ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, held), subject, 0, 8);
+    $var: ptr seen <- list_new(cx);
+    $var: int64 end <- ir_label(cx);
+    $var: bool wildcard <- false;
+    $var: bool ends <- true;
+    $var: ptr arm <- rdp(n, N_B);
+    $while (arm as int64 != 0) {
+        $var: ptr here <- rdp(arm, N_TOK);
+        $if (wildcard) { fail(cx, here, "unreachable_arm", "no arm can follow _"); }
+        $var: int64 body <- ir_label(cx);
+        $var: int64 next <- ir_label(cx);
+        wr(cx, X_TEMP, 0);
+        $if ((rd(arm, N_FLAGS) & FL_WILDCARD) != 0) { wildcard <- true; }
+        $else {
+            $var: ptr item <- rdp(arm, N_A);
+            $while (item as int64 != 0) {
+                $var: ptr p <- constant_value(cx, rdp(item, N_A), t);
+                $var: int64 pv <- rd(p, VL_V);
+                $if (covered(seen, pv)) { fail(cx, rdp(item, N_TOK), "duplicate_pattern", "this value is already matched"); }
+                list_push(cx, seen, pv);
+                $var: int64 s <- ir_value(cx, here, IR_LOAD, local_address(cx, here, held), 0, 0, 8);
+                $var: int64 same <- ir_value(cx, here, IR_COMPARE, s, ir_constant(cx, here, pv), C_EQ, 8);
+                ir_emit(cx, here, IR_JUMP_NOT_ZERO, 0, same, 0, body, 0);
+                item <- rdp(item, N_NEXT);
+            }
+            ir_jump(cx, here, next);
+        }
+        ir_mark(cx, here, body);
+        $if (!lower_branch(cx, rdp(arm, N_B))) { ends <- false; ir_jump(cx, here, end); }
+        ir_mark(cx, here, next);
+        arm <- rdp(arm, N_NEXT);
+    }
+    $if (!wildcard) {
+        $if (exhaustive(t, seen)) {
+            # a value outside the named ones can only be forged by a cast
+            ir_emit(cx, at, IR_TRAP, 0, 0, 0, TRAP_UNDEFINED, 0);
+        } $else {
+            $if (k == K_ENUM) { fail(cx, at, "non_exhaustive_match", "not every variant is matched and there is no _ arm"); }
+            $if (!seed(cx)) { fail(cx, at, "non_exhaustive_match", "this $match needs a _ arm"); }
+            ends <- false;
+        }
+    }
+    ir_mark(cx, at, end);
+    wr(cx, X_LOCALS_NEXT, space);
+    $ret ends;
+}
+
+# ---- inline assembly --------------------------------------------------------------------------------------------------------------------
+$fn: lower_assembly(ptr cx, ptr n) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
+    # a block written for another target is not part of this build
+    $if ((rd(n, N_FLAGS) & 1) == 0) { $ret; }
+    $if (rd(cx, X_UNSAFE) == 0) { fail(cx, at, "unsafe_required", "$asm needs $unsafe"); }
+    $var: ptr r <- alloc(cx, AS_BYTES);
+    wr(r, AS_BODY, rd(n, N_C));
+    wr(r, AS_LEN, rd(n, N_D));
+    $var: ptr inputs <- list_new(cx);
+    $var: ptr item <- rdp(n, N_A);
+    $while (item as int64 != 0) {
+        $var: ptr e <- rdp(item, N_A);
+        $var: ptr v <- lower(cx, e, 0 as ptr);
+        $if (floating_kind(type_of(v))) { fail_types(cx, rdp(e, N_TOK), "type_mismatch", "assembly inputs are integers or pointers", type_of(v), 0 as ptr); }
+        list_push(cx, inputs, load_value(cx, rdp(e, N_TOK), cast(cx, rdp(e, N_TOK), v, t_i64(cx))));
+        item <- rdp(item, N_NEXT);
+    }
+    wrp(r, AS_INPUTS, inputs);
+    wr(r, AS_OUT, 0 - 1);
+    $if (rd(n, N_B) != 0) {
+        $var: ptr out <- rdp(n, N_B);
+        $if (constant_target(cx, out)) { fail(cx, at, "assign_to_constant", "a constant cannot be assigned"); }
+        $var: ptr v <- lower(cx, out, 0 as ptr);
+        $var: ptr t <- type_of(v);
+        $if (mode_of(v) != V_ADDRESS) { fail(cx, at, "not_assignable", "$out needs a variable"); }
+        $if (!ty_is_scalar(t) || ty_is_float(t)) { fail_types(cx, at, "type_mismatch", "an assembly output is an integer, a pointer, a bool or an enum", t, 0 as ptr); }
+        wr(r, AS_OUT, rd(v, VL_V));
+        wr(r, AS_OUT_WIDTH, width_of(t));
+    }
+    $var: int64 saved <- rd(n, N_FLAGS) >&s 1;
+    wr(r, AS_SAVED, saved);
+    $var: ptr f <- rdp(cx, X_FN);
+    wr(f, IF_SAVED, rd(f, IF_SAVED) | saved);
+    ir_emit(cx, at, IR_ASSEMBLY, 0, r as int64, 0, 0, 8);
+}
+
+$fn: leaves_program(ptr cx, ptr e) -> bool {
+    $if (rd(e, N_KIND) != NE_CALL) { $ret false; }
+    $var: ptr c <- rdp(e, N_A);
+    $if (rd(c, N_KIND) != NE_NAME) { $ret false; }
+    $ret str_eq(sym_text(cx, rd(c, N_A)), "$sys_exit");
+}
+$fn: lower_statement(ptr cx, ptr n) -> bool {
+    $var: int64 k <- rd(n, N_KIND);
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: int64 drops <- rd(cx, X_DROPS);
+    wr(cx, X_DROPS, rd(n, N_DROPS));
+    wr(cx, X_TEMP, 0);
+    $var: bool ends <- false;
+    $if (k == NS_BLOCK) { ends <- lower_block(cx, n); }
+    $else $if (k == ND_VAR) { lower_variable(cx, n); }
+    $else $if (k == ND_CONST) { lower_local_constant(cx, n); }
+    $else $if (k == NS_ASSIGN) { lower_assignment(cx, n); }
+    $else $if (k == NS_EXPR) {
+        $var: ptr e <- rdp(n, N_A);
+        $if (rd(e, N_KIND) != NE_CALL && !seed(cx)) { fail(cx, at, "no_effect", "this expression does nothing"); }
+        lower(cx, e, 0 as ptr);
+        ends <- leaves_program(cx, e);
+    }
+    $else $if (k == NS_IF) { ends <- lower_if(cx, n); }
+    $else $if (k == NS_WHILE) { ends <- lower_loop(cx, n, rdp(n, N_A)); }
+    $else $if (k == NS_LOOP) { ends <- lower_loop(cx, n, 0 as ptr); }
+    $else $if (k == NS_BREAK) { lower_jump(cx, n, true); }
+    $else $if (k == NS_CONTINUE) { lower_jump(cx, n, false); }
+    $else $if (k == NS_RET) { lower_return(cx, n); ends <- true; }
+    $else $if (k == NS_MATCH) { ends <- lower_match(cx, n); }
+    $else $if (k == NS_UNSAFE) {
+        wr(cx, X_UNSAFE, rd(cx, X_UNSAFE) + 1);
+        ends <- lower_branch(cx, rdp(n, N_B));
+        wr(cx, X_UNSAFE, rd(cx, X_UNSAFE) - 1);
+    }
+    $else $if (k == NS_ASM) { lower_assembly(cx, n); }
+    $else { fail(cx, at, "unsupported_construct", "this statement is not part of mvc"); }
+    wr(cx, X_DROPS, drops);
+    $ret ends;
+}

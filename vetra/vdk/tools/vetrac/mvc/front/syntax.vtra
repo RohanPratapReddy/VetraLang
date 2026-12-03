@@ -1,0 +1,1006 @@
+$lang: 6;
+# mvc: the parser. Source text becomes a tree of nodes; declarations of all modules are collected into one list in the order of loading.
+
+# node: kind, token, four operands, next sibling, flags, attributes, dropped checks
+$const: int64 N_KIND <- 0;
+$const: int64 N_TOK <- 8;
+$const: int64 N_A <- 16;
+$const: int64 N_B <- 24;
+$const: int64 N_C <- 32;
+$const: int64 N_D <- 40;
+$const: int64 N_NEXT <- 48;
+$const: int64 N_FLAGS <- 56;
+$const: int64 N_ATTR <- 64;
+$const: int64 N_DROPS <- 72;
+$const: int64 N_BYTES <- 80;
+
+# declarations
+$const: int64 ND_FN <- 1;
+$const: int64 ND_VAR <- 2;
+$const: int64 ND_CONST <- 3;
+$const: int64 ND_STRUCT <- 4;
+$const: int64 ND_UNION <- 5;
+$const: int64 ND_ENUM <- 6;
+$const: int64 ND_PARAM <- 7;
+$const: int64 ND_VARIANT <- 8;
+# types
+$const: int64 NT_NAME <- 10;
+$const: int64 NT_PTR <- 11;
+$const: int64 NT_ARRAY <- 12;
+$const: int64 NT_FN <- 13;
+$const: int64 NT_ITEM <- 14;
+# statements
+$const: int64 NS_BLOCK <- 20;
+$const: int64 NS_ASSIGN <- 21;
+$const: int64 NS_EXPR <- 22;
+$const: int64 NS_IF <- 23;
+$const: int64 NS_WHILE <- 24;
+$const: int64 NS_LOOP <- 25;
+$const: int64 NS_BREAK <- 26;
+$const: int64 NS_CONTINUE <- 27;
+$const: int64 NS_RET <- 28;
+$const: int64 NS_MATCH <- 29;
+$const: int64 NS_ARM <- 30;
+$const: int64 NS_ASM <- 31;
+$const: int64 NS_UNSAFE <- 32;
+# expressions
+$const: int64 NE_INT <- 40;
+$const: int64 NE_STR <- 41;
+$const: int64 NE_BOOL <- 42;
+$const: int64 NE_NAME <- 43;
+$const: int64 NE_PATH <- 44;
+$const: int64 NE_CALL <- 45;
+$const: int64 NE_INDEX <- 46;
+$const: int64 NE_FIELD <- 47;
+$const: int64 NE_UNARY <- 48;
+$const: int64 NE_BINARY <- 49;
+$const: int64 NE_CAST <- 50;
+$const: int64 NE_SIZEOF <- 51;
+$const: int64 NE_ALIGNOF <- 52;
+$const: int64 NE_OFFSETOF <- 53;
+$const: int64 NE_LIST <- 54;
+$const: int64 NE_REPEAT <- 55;
+$const: int64 NE_ITEM <- 56;
+$const: int64 NE_FLOAT <- 57;
+
+# flags of declarations
+$const: int64 FL_EXTERN <- 1;
+$const: int64 FL_UNSAFE <- 2;
+$const: int64 FL_WILDCARD <- 4;
+
+# attributes of a declaration
+$const: int64 AT_BITS <- 0;
+$const: int64 AT_ALIGN <- 8;
+$const: int64 AT_SECTION <- 16;
+$const: int64 AT_TOKEN <- 24;
+$const: int64 AT_BYTES <- 32;
+$const: int64 ATTR_PACKED <- 1;
+$const: int64 ATTR_REPR_C <- 2;
+$const: int64 ATTR_ALIGN <- 4;
+$const: int64 ATTR_SECTION <- 8;
+$const: int64 ATTR_NAKED <- 16;
+$const: int64 ATTR_INTERRUPT <- 32;
+$const: int64 ATTR_USED <- 64;
+$const: int64 ATTR_WEAK <- 128;
+
+# assembly block: input list, output expression, body text, length; flags: the block is for the build target; clobbered saved registers
+$const: int64 MAX_REGIONS <- 8;
+
+# parser state
+$const: int64 PS_TOK <- 0;
+$const: int64 PS_DROPS <- 8;
+$const: int64 PS_LINE <- 16;
+$const: int64 PS_DEPTH <- 24;
+$const: int64 PS_COUNT <- 32;
+$const: int64 PS_NEST <- 40;
+$const: int64 PS_REGIONS <- 48;
+# a region: family, selector text, length, drops before it, brace depth, token
+$const: int64 RG_BYTES <- 48;
+$const: int64 PS_BYTES <- 880;
+
+# program: the declarations in order, the loaded files
+$const: int64 X_DECLS <- 88;
+$const: int64 X_LOADED <- 96;
+
+$fn: tok(ptr ps) -> ptr { $ret rdp(ps, PS_TOK); }
+$fn: tok_kind(ptr ps) -> int64 { $ret rd(tok(ps), TK_KIND); }
+$fn: tok_val(ptr ps) -> int64 { $ret rd(tok(ps), TK_VAL); }
+$fn: advance(ptr ps) -> ptr {
+    $var: ptr t <- tok(ps);
+    $if (rd(t, TK_KIND) != T_EOF) { wrp(ps, PS_TOK, t + TK_BYTES); }
+    $ret t;
+}
+$fn: at_punct(ptr ps, int64 code) -> bool { $ret tok_kind(ps) == T_PUNCT && tok_val(ps) == code; }
+$fn: accept(ptr ps, int64 code) -> bool {
+    $if (!at_punct(ps, code)) { $ret false; }
+    advance(ps);
+    $ret true;
+}
+$fn: expect(ptr cx, ptr ps, int64 code, ptr what) -> ptr {
+    $if (!at_punct(ps, code)) {
+        $if (tok_kind(ps) == T_TAG) { tag_misplaced(cx, ps); }
+        fail(cx, tok(ps), "expected_token", what);
+    }
+    $ret advance(ps);
+}
+$fn: tag_misplaced(ptr cx, ptr ps) -> void {
+    $var: ptr g <- tok_val(ps) as ptr;
+    $if (rd(g, TG_FAMILY) == FAMILY_BYPASS) { fail(cx, tok(ps), "E1-2402", "a bypass tag stands between statements or declarations"); }
+    fail(cx, tok(ps), "E1-2442", "a sync tag stands between statements or declarations");
+}
+$fn: at_word(ptr cx, ptr ps, ptr word) -> bool {
+    $var: int64 k <- tok_kind(ps);
+    $if (k != T_WORD && k != T_IDENT) { $ret false; }
+    $ret str_eq(sym_text(cx, tok_val(ps)), word);
+}
+$fn: accept_word(ptr cx, ptr ps, ptr word) -> bool {
+    $if (!at_word(cx, ps, word)) { $ret false; }
+    advance(ps);
+    $ret true;
+}
+$fn: expect_name(ptr cx, ptr ps) -> int64 {
+    $if (tok_kind(ps) != T_IDENT) { fail(cx, tok(ps), "expected_name", "a name is expected here"); }
+    $var: int64 s <- tok_val(ps);
+    advance(ps);
+    $ret s;
+}
+$fn: node(ptr cx, ptr ps, int64 kind, ptr at) -> ptr {
+    $var: ptr n <- alloc(cx, N_BYTES);
+    wr(n, N_KIND, kind);
+    wrp(n, N_TOK, at);
+    wr(n, N_DROPS, rd(ps, PS_DROPS));
+    $ret n;
+}
+# lists through N_NEXT: head and tail are kept by the caller in a two word cell
+$fn: chain(ptr cell, ptr n) -> void {
+    $if (rd(cell, 0) == 0) { wrp(cell, 0, n); } $else { wrp(rdp(cell, 8), N_NEXT, n); }
+    wrp(cell, 8, n);
+}
+$fn: enter(ptr cx, ptr ps) -> void {
+    wr(ps, PS_NEST, rd(ps, PS_NEST) + 1);
+    $if (rd(ps, PS_NEST) > 400) { fail(cx, tok(ps), "nesting_too_deep", "nesting too deep"); }
+}
+$fn: leave(ptr ps) -> void { wr(ps, PS_NEST, rd(ps, PS_NEST) - 1); }
+
+# words of constructs the requirements do not list
+$fn: refuse_word(ptr cx, ptr ps) -> void {
+    $var: ptr w <- sym_text(cx, tok_val(ps));
+    fail_name(cx, tok(ps), "unsupported_construct", "this construct is not part of mvc", tok_val(ps));
+}
+
+# ---- tags -------------------------------------------------------------------------------------------------------------------------------
+$fn: region_fail(ptr cx, ptr at, int64 family, ptr bcode, ptr scode, ptr detail) -> void {
+    $if (family == FAMILY_BYPASS) { fail(cx, at, bcode, detail); }
+    fail(cx, at, scode, detail);
+}
+$fn: parse_tag(ptr cx, ptr ps) -> void {
+    $var: ptr at <- advance(ps);
+    $var: ptr g <- rd(at, TK_VAL) as ptr;
+    $var: int64 family <- rd(g, TG_FAMILY);
+    $var: int64 form <- rd(g, TG_FORM);
+    $if (rd(cx, X_PROFILE) == PROFILE_FIRMWARE) { fail(cx, at, "profile_refused", "bypass and sync tags are not part of the firmware profile"); }
+    $if (family == FAMILY_BYPASS && rd(cx, X_BYPASS_GATE) == 0) { fail(cx, at, "E1-2409", "a valid tag while the bypass gate refuses (permit it with --bypass=permit)"); }
+    $if (family == FAMILY_SYNC && rd(cx, X_SYNC_GATE) == 0) { fail(cx, at, "E1-2450", "a sync tag while the sync gate refuses"); }
+    $var: int64 n <- rd(ps, PS_COUNT);
+    $if (form == FORM_LINE) {
+        $if (rd(ps, PS_DEPTH) != 0) { region_fail(cx, at, family, "E1-2402", "E1-2442", "the line form stands between declarations of a module only"); }
+        wr(ps, PS_LINE, rd(ps, PS_LINE) | rd(g, TG_MASK));
+        wr(ps, PS_DROPS, rd(ps, PS_DROPS) | rd(g, TG_MASK));
+        $ret;
+    }
+    $if (form == FORM_OPEN) {
+        $if (n >= MAX_REGIONS) { region_fail(cx, at, family, "E1-2408", "E1-2448", "more than 8 nested regions"); }
+        $var: ptr r <- ps + PS_REGIONS + n * RG_BYTES;
+        wr(r, 0, family);
+        wr(r, 8, rd(g, TG_TEXT));
+        wr(r, 16, rd(g, TG_LEN));
+        wr(r, 24, rd(ps, PS_DROPS));
+        wr(r, 32, rd(ps, PS_DEPTH));
+        wrp(r, 40, at);
+        wr(ps, PS_COUNT, n + 1);
+        wr(ps, PS_DROPS, rd(ps, PS_DROPS) | rd(g, TG_MASK));
+        $ret;
+    }
+    $if (n == 0) { region_fail(cx, at, family, "E1-2404", "E1-2444", "a closing tag with nothing open"); }
+    $var: ptr r <- ps + PS_REGIONS + (n - 1) * RG_BYTES;
+    $if (rd(r, 0) != family || rd(r, 16) != rd(g, TG_LEN) || !mem_eq(rdp(r, 8), rdp(g, TG_TEXT), rd(g, TG_LEN)) || rd(r, 32) != rd(ps, PS_DEPTH)) {
+        region_fail(cx, at, family, "E1-2405", "E1-2445", "a closing tag does not match, or regions cross");
+    }
+    wr(ps, PS_COUNT, n - 1);
+    wr(ps, PS_DROPS, rd(r, 24) | rd(ps, PS_LINE));
+}
+# at the end of a block or file every region opened inside it is closed
+$fn: regions_closed(ptr cx, ptr ps) -> void {
+    $var: int64 n <- rd(ps, PS_COUNT);
+    $if (n == 0) { $ret; }
+    $var: ptr r <- ps + PS_REGIONS + (n - 1) * RG_BYTES;
+    $if (rd(r, 32) >= rd(ps, PS_DEPTH)) { region_fail(cx, rdp(r, 40), rd(r, 0), "E1-2403", "E1-2443", "a region is not closed in the block that opens it"); }
+}
+
+# ---- types ------------------------------------------------------------------------------------------------------------------------------
+$fn: parse_type(ptr cx, ptr ps) -> ptr {
+    $var: ptr at <- tok(ps);
+    enter(cx, ps);
+    $var: ptr n <- 0 as ptr;
+    $if (accept(ps, 42)) {
+        $if (at_word(cx, ps, "mut") || at_word(cx, ps, "const")) { advance(ps); }
+        n <- node(cx, ps, NT_PTR, at);
+        wrp(n, N_A, parse_type(cx, ps));
+    } $else $if (at_word(cx, ps, "$fn")) {
+        advance(ps);
+        n <- node(cx, ps, NT_FN, at);
+        expect(cx, ps, 40, "( of a function pointer type");
+        $var: ptr cell <- alloc(cx, 16);
+        $while (!at_punct(ps, 41)) {
+            $var: ptr item <- node(cx, ps, NT_ITEM, tok(ps));
+            wrp(item, N_A, parse_type(cx, ps));
+            chain(cell, item);
+            $if (!accept(ps, 44)) { $break; }
+        }
+        expect(cx, ps, 41, ") of a function pointer type");
+        wr(n, N_B, rd(cell, 0));
+        $if (accept(ps, OP_ARROW)) { wrp(n, N_C, parse_type(cx, ps)); }
+    } $else $if (at_word(cx, ps, "Arr")) {
+        advance(ps);
+        n <- node(cx, ps, NT_ARRAY, at);
+        expect(cx, ps, 91, "[ of Arr[type:count]");
+        wrp(n, N_A, parse_type(cx, ps));
+        expect(cx, ps, 58, ": of Arr[type:count]");
+        wrp(n, N_B, parse_expr(cx, ps));
+        expect(cx, ps, 93, "] of Arr[type:count]");
+    } $else $if (tok_kind(ps) == T_IDENT) {
+        n <- node(cx, ps, NT_NAME, at);
+        wr(n, N_A, tok_val(ps));
+        advance(ps);
+        $if (at_punct(ps, 91) || at_punct(ps, 60)) { fail(cx, tok(ps), "unsupported_construct", "generic types are not part of mvc (arrays are Arr[type:count])"); }
+    } $else $if (tok_kind(ps) == T_WORD) {
+        refuse_word(cx, ps);
+    } $else {
+        fail(cx, at, "expected_type", "a type is expected here");
+    }
+    leave(ps);
+    $ret n;
+}
+
+# ---- expressions ------------------------------------------------------------------------------------------------------------------------
+$fn: precedence(int64 op) -> int64 {
+    $if (op == OP_OROR) { $ret 1; }
+    $if (op == OP_ANDAND) { $ret 2; }
+    $if (op == 124) { $ret 3; }
+    $if (op == 94) { $ret 4; }
+    $if (op == 38) { $ret 5; }
+    $if (op == OP_EQ || op == OP_NE) { $ret 6; }
+    $if (op == 60 || op == 62 || op == OP_LE || op == OP_GE) { $ret 7; }
+    $if (op == OP_SHL || op == OP_SHR) { $ret 8; }
+    $if (op == 43 || op == 45 || op == OP_WADD || op == OP_WSUB) { $ret 9; }
+    $if (op == 42 || op == 47 || op == 37 || op == OP_FDIV || op == OP_WMUL) { $ret 10; }
+    $ret 0;
+}
+$fn: parse_expr(ptr cx, ptr ps) -> ptr { $ret parse_binary(cx, ps, 1); }
+$fn: parse_binary(ptr cx, ptr ps, int64 least) -> ptr {
+    enter(cx, ps);
+    $var: ptr left <- parse_cast(cx, ps);
+    $var: int64 chained <- 0;
+    $loop {
+        $if (tok_kind(ps) != T_PUNCT) { $break; }
+        $var: int64 op <- tok_val(ps);
+        $var: int64 p <- precedence(op);
+        $if (p == 0 || p < least) { $break; }
+        $var: ptr at <- advance(ps);
+        $var: ptr n <- node(cx, ps, NE_BINARY, at);
+        wrp(n, N_A, left);
+        wrp(n, N_B, parse_binary(cx, ps, p + 1));
+        wr(n, N_C, op);
+        left <- n;
+        # a long chain of one level builds a deep left spine
+        chained <- chained + 1;
+        $if (chained > 2000) { fail(cx, at, "nesting_too_deep", "expression too long"); }
+    }
+    $if (at_punct(ps, 63)) { fail(cx, tok(ps), "unsupported_construct", "the ternary and ? operators are not part of mvc"); }
+    leave(ps);
+    $ret left;
+}
+$fn: parse_cast(ptr cx, ptr ps) -> ptr {
+    $var: ptr v <- parse_unary(cx, ps);
+    $while (at_word(cx, ps, "as")) {
+        $var: ptr at <- advance(ps);
+        $var: ptr n <- node(cx, ps, NE_CAST, at);
+        wrp(n, N_A, v);
+        wrp(n, N_B, parse_type(cx, ps));
+        v <- n;
+    }
+    $ret v;
+}
+$fn: parse_unary(ptr cx, ptr ps) -> ptr {
+    $if (tok_kind(ps) == T_PUNCT) {
+        $var: int64 op <- tok_val(ps);
+        $if (op == 45 || op == 126 || op == 33 || op == 42 || op == 38) {
+            enter(cx, ps);
+            $var: ptr at <- advance(ps);
+            $var: ptr n <- node(cx, ps, NE_UNARY, at);
+            wr(n, N_C, op);
+            wrp(n, N_A, parse_unary(cx, ps));
+            leave(ps);
+            $ret n;
+        }
+    }
+    $ret parse_postfix(cx, ps);
+}
+# arguments up to ")" as a chain of items
+$fn: parse_arguments(ptr cx, ptr ps) -> ptr {
+    $var: ptr cell <- alloc(cx, 16);
+    $while (!at_punct(ps, 41)) {
+        $var: ptr item <- node(cx, ps, NE_ITEM, tok(ps));
+        wrp(item, N_A, parse_expr(cx, ps));
+        chain(cell, item);
+        $if (!accept(ps, 44)) { $break; }
+    }
+    expect(cx, ps, 41, ") after the arguments");
+    $ret rdp(cell, 0);
+}
+$fn: parse_postfix(ptr cx, ptr ps) -> ptr {
+    $var: ptr v <- parse_primary(cx, ps);
+    $loop {
+        $var: ptr at <- tok(ps);
+        $if (accept(ps, 40)) {
+            $var: ptr n <- node(cx, ps, NE_CALL, at);
+            wrp(n, N_A, v);
+            wrp(n, N_B, parse_arguments(cx, ps));
+            v <- n;
+        } $else $if (accept(ps, 91)) {
+            $var: ptr n <- node(cx, ps, NE_INDEX, at);
+            wrp(n, N_A, v);
+            wrp(n, N_B, parse_expr(cx, ps));
+            expect(cx, ps, 93, "] after the index");
+            v <- n;
+        } $else $if (accept(ps, 46)) {
+            $var: ptr n <- node(cx, ps, NE_FIELD, at);
+            wrp(n, N_A, v);
+            wr(n, N_B, expect_name(cx, ps));
+            v <- n;
+        } $else { $break; }
+    }
+    $ret v;
+}
+$fn: parse_primary(ptr cx, ptr ps) -> ptr {
+    $var: ptr at <- tok(ps);
+    $var: int64 k <- tok_kind(ps);
+    $if (k == T_FLOAT) {
+        $var: ptr n <- node(cx, ps, NE_FLOAT, at);
+        wr(n, N_A, tok_val(ps));
+        wr(n, N_B, rd(at, TK_FLAGS));
+        advance(ps);
+        $ret n;
+    }
+    $if (k == T_INT) {
+        $var: ptr n <- node(cx, ps, NE_INT, at);
+        wr(n, N_A, tok_val(ps));
+        wr(n, N_B, rd(at, TK_FLAGS));
+        advance(ps);
+        $ret n;
+    }
+    $if (k == T_STR) {
+        $var: ptr n <- node(cx, ps, NE_STR, at);
+        wr(n, N_A, tok_val(ps));
+        wr(n, N_B, rd(at, TK_FLAGS));
+        advance(ps);
+        $ret n;
+    }
+    $if (accept(ps, 40)) {
+        $var: ptr v <- parse_expr(cx, ps);
+        expect(cx, ps, 41, ")");
+        $ret v;
+    }
+    $if (accept(ps, 91)) {
+        $var: ptr cell <- alloc(cx, 16);
+        $while (!at_punct(ps, 93)) {
+            $var: ptr item <- node(cx, ps, NE_ITEM, tok(ps));
+            wrp(item, N_A, parse_expr(cx, ps));
+            chain(cell, item);
+            $if (accept(ps, 59)) {
+                $if (rd(cell, 0) != rd(cell, 8)) { fail(cx, at, "expected_token", "[value; count] takes one value"); }
+                $var: ptr r <- node(cx, ps, NE_REPEAT, at);
+                wr(r, N_A, rd(item, N_A));
+                wrp(r, N_B, parse_expr(cx, ps));
+                expect(cx, ps, 93, "]");
+                $ret r;
+            }
+            $if (!accept(ps, 44)) { $break; }
+        }
+        expect(cx, ps, 93, "]");
+        $var: ptr n <- node(cx, ps, NE_LIST, at);
+        wr(n, N_A, rd(cell, 0));
+        $ret n;
+    }
+    $if (k == T_WORD) {
+        $if (at_word(cx, ps, "$sizeof") || at_word(cx, ps, "$alignof")) {
+            $var: int64 kind <- NE_SIZEOF;
+            $if (at_word(cx, ps, "$alignof")) { kind <- NE_ALIGNOF; }
+            advance(ps);
+            $var: ptr n <- node(cx, ps, kind, at);
+            expect(cx, ps, 40, "(");
+            wrp(n, N_B, parse_type(cx, ps));
+            expect(cx, ps, 41, ")");
+            $ret n;
+        }
+        $var: ptr w <- sym_text(cx, tok_val(ps));
+        $if (!starts_with(w, "$sys_") && !str_eq(w, "$fence") && !str_eq(w, "$compiler_fence")) { refuse_word(cx, ps); }
+        $var: ptr n <- node(cx, ps, NE_NAME, at);
+        wr(n, N_A, tok_val(ps));
+        advance(ps);
+        $ret n;
+    }
+    $if (k == T_IDENT) {
+        $if (at_word(cx, ps, "true") || at_word(cx, ps, "false")) {
+            $var: ptr n <- node(cx, ps, NE_BOOL, at);
+            $if (at_word(cx, ps, "true")) { wr(n, N_A, 1); }
+            advance(ps);
+            $ret n;
+        }
+        $if (at_word(cx, ps, "offset_of")) {
+            advance(ps);
+            $var: ptr n <- node(cx, ps, NE_OFFSETOF, at);
+            expect(cx, ps, 40, "(");
+            wrp(n, N_B, parse_type(cx, ps));
+            expect(cx, ps, 44, ", before the field name");
+            wr(n, N_A, expect_name(cx, ps));
+            expect(cx, ps, 41, ")");
+            $ret n;
+        }
+        $var: int64 s <- tok_val(ps);
+        advance(ps);
+        $if (accept(ps, OP_PATH)) {
+            $var: ptr n <- node(cx, ps, NE_PATH, at);
+            wr(n, N_A, s);
+            wr(n, N_B, expect_name(cx, ps));
+            $ret n;
+        }
+        $if (tok_kind(ps) == T_STR && rd(tok(ps), TK_OFF) == rd(at, TK_OFF) + rd(at, TK_LEN)) { fail(cx, at, "unsupported_construct", "prefixed and formatted strings are not part of mvc"); }
+        $var: ptr n <- node(cx, ps, NE_NAME, at);
+        wr(n, N_A, s);
+        $ret n;
+    }
+    $if (k == T_TAG) { tag_misplaced(cx, ps); }
+    fail(cx, at, "expected_expression", "an expression is expected here");
+    $ret 0 as ptr;
+}
+
+# ---- statements -------------------------------------------------------------------------------------------------------------------------
+$fn: end_statement(ptr cx, ptr ps) -> void {
+    $if (accept(ps, 59)) { $ret; }
+    $if (at_punct(ps, 125)) { $ret; }
+    fail(cx, tok(ps), "expected_token", "; after the statement");
+}
+# "$var:" or "$const:" after the keyword: optional type, name, optional initial value
+$fn: parse_binding(ptr cx, ptr ps, int64 kind, ptr at) -> ptr {
+    expect(cx, ps, 58, ": after $var or $const");
+    $var: ptr n <- node(cx, ps, kind, at);
+    $var: bool untyped <- false;
+    $if (tok_kind(ps) == T_IDENT) {
+        $var: ptr nx <- tok(ps) + TK_BYTES;
+        $if (rd(nx, TK_KIND) == T_PUNCT && (rd(nx, TK_VAL) == OP_ASSIGN || rd(nx, TK_VAL) == 59)) { untyped <- true; }
+    }
+    $if (!untyped) { wrp(n, N_B, parse_type(cx, ps)); }
+    wr(n, N_A, expect_name(cx, ps));
+    $if (accept(ps, OP_ASSIGN)) { wrp(n, N_C, parse_expr(cx, ps)); }
+    $else $if (at_punct(ps, 61)) { fail(cx, tok(ps), "expected_token", "a binding is written with <-"); }
+    $if (kind == ND_CONST && rd(n, N_C) == 0) { fail(cx, at, "missing_value", "a constant needs a value"); }
+    $if (untyped && rd(n, N_C) == 0) { fail(cx, at, "missing_type", "a variable without a value needs a type"); }
+    $ret n;
+}
+$fn: parse_block(ptr cx, ptr ps) -> ptr {
+    $var: ptr at <- expect(cx, ps, 123, "{");
+    enter(cx, ps);
+    $var: ptr n <- node(cx, ps, NS_BLOCK, at);
+    $var: ptr cell <- alloc(cx, 16);
+    wr(ps, PS_DEPTH, rd(ps, PS_DEPTH) + 1);
+    $loop {
+        $if (at_punct(ps, 125)) { $break; }
+        $if (tok_kind(ps) == T_EOF) { fail(cx, at, "expected_token", "this block is not closed"); }
+        $if (tok_kind(ps) == T_TAG) { parse_tag(cx, ps); $continue; }
+        $if (accept(ps, 59)) { $continue; }
+        chain(cell, parse_statement(cx, ps));
+    }
+    regions_closed(cx, ps);
+    wr(ps, PS_DEPTH, rd(ps, PS_DEPTH) - 1);
+    advance(ps);
+    wr(n, N_A, rd(cell, 0));
+    leave(ps);
+    $ret n;
+}
+$fn: parse_if(ptr cx, ptr ps, ptr at) -> ptr {
+    $var: ptr n <- node(cx, ps, NS_IF, at);
+    enter(cx, ps);
+    wrp(n, N_A, parse_expr(cx, ps));
+    wrp(n, N_B, parse_block(cx, ps));
+    $if (at_word(cx, ps, "$elif")) {
+        $var: ptr e <- advance(ps);
+        wrp(n, N_C, parse_if(cx, ps, e));
+    } $else $if (accept_word(cx, ps, "$else")) {
+        $if (at_word(cx, ps, "$if")) {
+            $var: ptr e <- advance(ps);
+            wrp(n, N_C, parse_if(cx, ps, e));
+        } $else { wrp(n, N_C, parse_block(cx, ps)); }
+    }
+    leave(ps);
+    $ret n;
+}
+$fn: parse_match(ptr cx, ptr ps, ptr at) -> ptr {
+    $var: ptr n <- node(cx, ps, NS_MATCH, at);
+    accept(ps, 58);
+    wrp(n, N_A, parse_expr(cx, ps));
+    expect(cx, ps, 123, "{ of $match");
+    wr(ps, PS_DEPTH, rd(ps, PS_DEPTH) + 1);
+    $var: ptr cell <- alloc(cx, 16);
+    $while (!at_punct(ps, 125)) {
+        $if (tok_kind(ps) == T_TAG) { parse_tag(cx, ps); $continue; }
+        $var: ptr arm <- node(cx, ps, NS_ARM, tok(ps));
+        $if (accept_word(cx, ps, "_")) { wr(arm, N_FLAGS, FL_WILDCARD); }
+        $else {
+            $var: ptr pats <- alloc(cx, 16);
+            $loop {
+                $var: ptr item <- node(cx, ps, NE_ITEM, tok(ps));
+                # a pattern binds tighter than "|", which separates alternatives
+                wrp(item, N_A, parse_binary(cx, ps, 4));
+                chain(pats, item);
+                $if (!accept(ps, 124)) { $break; }
+            }
+            wr(arm, N_A, rd(pats, 0));
+        }
+        expect(cx, ps, OP_ARM, "=> after the pattern");
+        wrp(arm, N_B, parse_statement(cx, ps));
+        accept(ps, 44);
+        chain(cell, arm);
+        $if (tok_kind(ps) == T_EOF) { fail(cx, at, "expected_token", "this $match is not closed"); }
+    }
+    regions_closed(cx, ps);
+    wr(ps, PS_DEPTH, rd(ps, PS_DEPTH) - 1);
+    advance(ps);
+    wr(n, N_B, rd(cell, 0));
+    $ret n;
+}
+# $asm: ($target <- "x86_64", $in <- (a, b), $out <- c, $clobber <- ("rbx")) { instructions }
+$fn: parse_asm(ptr cx, ptr ps, ptr at) -> ptr {
+    $var: ptr n <- node(cx, ps, NS_ASM, at);
+    $if (rd(cx, X_PROFILE) == PROFILE_USER) { fail(cx, at, "profile_refused", "inline assembly is not part of the user profile"); }
+    accept(ps, 58);
+    $var: int64 here <- 1;
+    $var: int64 saved <- 0;
+    $var: ptr inputs <- alloc(cx, 16);
+    $var: int64 count <- 0;
+    $if (accept(ps, 40)) {
+        $while (!at_punct(ps, 41)) {
+            $var: ptr key <- tok(ps);
+            $if (tok_kind(ps) != T_WORD) { fail(cx, key, "bad_assembly", "$target, $in, $out or $clobber is expected"); }
+            $var: ptr w <- sym_text(cx, tok_val(ps));
+            advance(ps);
+            $if (!accept(ps, OP_ASSIGN) && !accept(ps, 58)) { fail(cx, tok(ps), "expected_token", "<- after the assembly key"); }
+            $if (str_eq(w, "$target")) {
+                $if (tok_kind(ps) != T_STR) { fail(cx, tok(ps), "bad_assembly", "$target takes a text"); }
+                $var: ptr t <- tok_val(ps) as ptr;
+                $var: int64 target <- 0;
+                $if (str_eq(t, "x86_64")) { target <- TARGET_X86_64; }
+                $else $if (str_eq(t, "aarch64") || str_eq(t, "arm64")) { target <- TARGET_ARM64; }
+                $else $if (str_eq(t, "riscv64")) { target <- TARGET_RISCV64; }
+                $else { fail(cx, tok(ps), "bad_assembly", "unknown assembly target"); }
+                $if (target != rd(cx, X_TARGET)) { here <- 0; }
+                advance(ps);
+            } $else $if (str_eq(w, "$in")) {
+                $var: bool paren <- accept(ps, 40);
+                $loop {
+                    $var: ptr item <- node(cx, ps, NE_ITEM, tok(ps));
+                    wrp(item, N_A, parse_expr(cx, ps));
+                    chain(inputs, item);
+                    count <- count + 1;
+                    $if (!paren || !accept(ps, 44)) { $break; }
+                }
+                $if (paren) { expect(cx, ps, 41, ") after $in"); }
+                $if (count > 6) { fail(cx, key, "bad_assembly", "at most six inputs"); }
+            } $else $if (str_eq(w, "$out")) {
+                wrp(n, N_B, parse_expr(cx, ps));
+            } $else $if (str_eq(w, "$clobber")) {
+                $var: bool paren <- accept(ps, 40);
+                $loop {
+                    $if (tok_kind(ps) != T_STR) { fail(cx, tok(ps), "bad_assembly", "$clobber takes register names as texts"); }
+                    saved <- saved | saved_register_bit(cx, tok(ps), tok_val(ps) as ptr);
+                    advance(ps);
+                    $if (!paren || !accept(ps, 44)) { $break; }
+                }
+                $if (paren) { expect(cx, ps, 41, ") after $clobber"); }
+            } $else { fail(cx, key, "bad_assembly", "$target, $in, $out or $clobber is expected"); }
+            $if (!accept(ps, 44)) { $break; }
+        }
+        expect(cx, ps, 41, ") of the assembly head");
+    }
+    $if (tok_kind(ps) != T_STR || byte_at(rdp(rdp(tok(ps), TK_FILE), F_DATA), rd(tok(ps), TK_OFF)) != 123) { fail(cx, tok(ps), "expected_token", "{ of the assembly body"); }
+    wr(n, N_C, tok_val(ps));
+    wr(n, N_D, rd(tok(ps), TK_FLAGS));
+    advance(ps);
+    wr(n, N_A, rd(inputs, 0));
+    wr(n, N_FLAGS, here + saved * 2);
+    $ret n;
+}
+# the registers a called function must preserve: a clobber list that names one makes the block save and restore it. Other names need
+# nothing, because mvc keeps no value in a register across statements.
+$fn: saved_register_bit(ptr cx, ptr at, ptr r) -> int64 {
+    $var: int64 t <- rd(cx, X_TARGET);
+    $if (t == TARGET_X86_64) {
+        $if (str_eq(r, "rbx")) { $ret 1; }
+        $if (str_eq(r, "r12")) { $ret 2; }
+        $if (str_eq(r, "r13")) { $ret 4; }
+        $if (str_eq(r, "r14")) { $ret 8; }
+        $if (str_eq(r, "r15")) { $ret 16; }
+        $if (str_eq(r, "rsp") || str_eq(r, "rbp")) { fail(cx, at, "bad_assembly", "the stack and frame pointers cannot be clobbered"); }
+        $ret 0;
+    }
+    $if (starts_with(r, "x19") || starts_with(r, "x2") || starts_with(r, "s")) { fail(cx, at, "bad_assembly", "clobbering preserved registers is supported on x86_64 only"); }
+    $ret 0;
+}
+$fn: parse_statement(ptr cx, ptr ps) -> ptr {
+    $var: ptr at <- tok(ps);
+    $if (at_punct(ps, 123)) { $ret parse_block(cx, ps); }
+    $if (tok_kind(ps) == T_WORD) {
+        $if (accept_word(cx, ps, "$var")) { $var: ptr n <- parse_binding(cx, ps, ND_VAR, at); end_statement(cx, ps); $ret n; }
+        $if (accept_word(cx, ps, "$const")) { $var: ptr n <- parse_binding(cx, ps, ND_CONST, at); end_statement(cx, ps); $ret n; }
+        $if (accept_word(cx, ps, "$if")) { $ret parse_if(cx, ps, at); }
+        $if (accept_word(cx, ps, "$while")) {
+            $var: ptr n <- node(cx, ps, NS_WHILE, at);
+            wrp(n, N_A, parse_expr(cx, ps));
+            wrp(n, N_B, parse_block(cx, ps));
+            $ret n;
+        }
+        $if (accept_word(cx, ps, "$loop")) {
+            $var: ptr n <- node(cx, ps, NS_LOOP, at);
+            wrp(n, N_B, parse_block(cx, ps));
+            $ret n;
+        }
+        $if (accept_word(cx, ps, "$break")) { $var: ptr n <- node(cx, ps, NS_BREAK, at); end_statement(cx, ps); $ret n; }
+        $if (accept_word(cx, ps, "$continue")) { $var: ptr n <- node(cx, ps, NS_CONTINUE, at); end_statement(cx, ps); $ret n; }
+        $if (accept_word(cx, ps, "$ret")) {
+            $var: ptr n <- node(cx, ps, NS_RET, at);
+            $if (!at_punct(ps, 59) && !at_punct(ps, 125)) { wrp(n, N_A, parse_expr(cx, ps)); }
+            end_statement(cx, ps);
+            $ret n;
+        }
+        $if (accept_word(cx, ps, "$match")) { $ret parse_match(cx, ps, at); }
+        $if (accept_word(cx, ps, "$unsafe")) {
+            $var: ptr n <- node(cx, ps, NS_UNSAFE, at);
+            wrp(n, N_B, parse_block(cx, ps));
+            $ret n;
+        }
+        $if (accept_word(cx, ps, "$asm")) { $var: ptr n <- parse_asm(cx, ps, at); accept(ps, 59); $ret n; }
+    }
+    $var: ptr e <- parse_expr(cx, ps);
+    $var: ptr n <- node(cx, ps, NS_EXPR, at);
+    $if (tok_kind(ps) == T_PUNCT && (tok_val(ps) == OP_ASSIGN || tok_val(ps) >= OP_COMPOUND)) {
+        wr(n, N_KIND, NS_ASSIGN);
+        $var: int64 op <- tok_val(ps);
+        wrp(n, N_TOK, advance(ps));
+        $if (op >= OP_COMPOUND) { wr(n, N_C, op - OP_COMPOUND); }
+        wrp(n, N_B, parse_expr(cx, ps));
+    } $else $if (at_punct(ps, 61)) {
+        fail(cx, tok(ps), "expected_token", "assignment is written with <-");
+    }
+    wrp(n, N_A, e);
+    end_statement(cx, ps);
+    $ret n;
+}
+
+# ---- declarations -----------------------------------------------------------------------------------------------------------------------
+$fn: parse_attributes(ptr cx, ptr ps) -> ptr {
+    $var: ptr a <- 0 as ptr;
+    $loop {
+        $var: ptr at <- tok(ps);
+        $if (accept(ps, 64) || accept_word(cx, ps, "$@")) {
+            $if (a as int64 == 0) { a <- alloc(cx, AT_BYTES); wrp(a, AT_TOKEN, at); }
+            $if (tok_kind(ps) != T_IDENT) { fail(cx, tok(ps), "expected_name", "an attribute name is expected"); }
+            $var: ptr w <- sym_text(cx, tok_val(ps));
+            $var: ptr name <- advance(ps);
+            $if (str_eq(w, "repr")) {
+                expect(cx, ps, 40, "(");
+                $loop {
+                    $if (accept_word(cx, ps, "C")) { wr(a, AT_BITS, rd(a, AT_BITS) | ATTR_REPR_C); }
+                    $else $if (accept_word(cx, ps, "packed")) { wr(a, AT_BITS, rd(a, AT_BITS) | ATTR_PACKED); }
+                    $else $if (at_word(cx, ps, "align")) {
+                        advance(ps);
+                        expect(cx, ps, 40, "(");
+                        wr(a, AT_BITS, rd(a, AT_BITS) | ATTR_ALIGN);
+                        wrp(a, AT_ALIGN, parse_expr(cx, ps));
+                        expect(cx, ps, 41, ")");
+                    } $else { fail(cx, tok(ps), "unknown_attribute", "@repr takes C, packed or align(N)"); }
+                    $if (!accept(ps, 44)) { $break; }
+                }
+                expect(cx, ps, 41, ")");
+            } $else $if (str_eq(w, "align")) {
+                expect(cx, ps, 40, "(");
+                wr(a, AT_BITS, rd(a, AT_BITS) | ATTR_ALIGN);
+                wrp(a, AT_ALIGN, parse_expr(cx, ps));
+                expect(cx, ps, 41, ")");
+            } $else $if (str_eq(w, "section")) {
+                expect(cx, ps, 40, "(");
+                $if (tok_kind(ps) != T_STR) { fail(cx, tok(ps), "bad_attribute", "@section takes a text"); }
+                $var: ptr sn <- tok_val(ps) as ptr;
+                $var: int64 i <- 0;
+                $while (i < rd(tok(ps), TK_FLAGS)) {
+                    $var: int64 c <- byte_at(sn, i);
+                    $if (!is_name_char(c) && c != 46) { fail(cx, tok(ps), "bad_attribute", "a section name holds letters, digits, _ and ."); }
+                    i <- i + 1;
+                }
+                $if (i == 0) { fail(cx, tok(ps), "bad_attribute", "empty section name"); }
+                wr(a, AT_BITS, rd(a, AT_BITS) | ATTR_SECTION);
+                wrp(a, AT_SECTION, sn);
+                advance(ps);
+                expect(cx, ps, 41, ")");
+            } $else $if (str_eq(w, "naked")) { wr(a, AT_BITS, rd(a, AT_BITS) | ATTR_NAKED); }
+            $else $if (str_eq(w, "interrupt")) { wr(a, AT_BITS, rd(a, AT_BITS) | ATTR_INTERRUPT); }
+            $else $if (str_eq(w, "used")) { wr(a, AT_BITS, rd(a, AT_BITS) | ATTR_USED); }
+            $else $if (str_eq(w, "weak")) { wr(a, AT_BITS, rd(a, AT_BITS) | ATTR_WEAK); }
+            $else { fail(cx, name, "unsupported_construct", "this attribute is not part of mvc"); }
+        } $else { $break; }
+    }
+    $if (a as int64 != 0 && rd(cx, X_PROFILE) == PROFILE_USER && (rd(a, AT_BITS) & (ATTR_NAKED | ATTR_INTERRUPT | ATTR_SECTION)) != 0) {
+        fail(cx, rdp(a, AT_TOKEN), "profile_refused", "sections, naked functions and interrupt handlers are not part of the user profile");
+    }
+    $ret a;
+}
+$fn: add_declaration(ptr cx, ptr n) -> void { list_push(cx, rdp(cx, X_DECLS), n as int64); }
+
+$fn: parse_function(ptr cx, ptr ps, ptr attrs, int64 flags, ptr at) -> void {
+    expect(cx, ps, 58, ": after $fn");
+    $var: ptr n <- node(cx, ps, ND_FN, at);
+    wr(n, N_FLAGS, flags);
+    wrp(n, N_ATTR, attrs);
+    $if (tok_kind(ps) == T_STR) {
+        wr(n, N_A, sym_intern(cx, tok_val(ps) as ptr, rd(tok(ps), TK_FLAGS)));
+        wrp(n, N_TOK, advance(ps));
+    } $else {
+        wrp(n, N_TOK, tok(ps));
+        wr(n, N_A, expect_name(cx, ps));
+    }
+    $if (at_punct(ps, 91) || at_punct(ps, 60)) { fail(cx, tok(ps), "unsupported_construct", "generic functions are not part of mvc"); }
+    expect(cx, ps, 40, "( of the parameter list");
+    $var: ptr cell <- alloc(cx, 16);
+    $while (!at_punct(ps, 41)) {
+        $var: ptr p <- node(cx, ps, ND_PARAM, tok(ps));
+        $var: ptr nx <- tok(ps) + TK_BYTES;
+        $if (tok_kind(ps) == T_IDENT && rd(nx, TK_KIND) == T_PUNCT && rd(nx, TK_VAL) == 58) {
+            wr(p, N_A, expect_name(cx, ps));
+            advance(ps);
+            wrp(p, N_B, parse_type(cx, ps));
+        } $else {
+            wrp(p, N_B, parse_type(cx, ps));
+            wrp(p, N_TOK, tok(ps));
+            wr(p, N_A, expect_name(cx, ps));
+        }
+        $if (at_punct(ps, OP_ASSIGN)) { fail(cx, tok(ps), "unsupported_construct", "default arguments are not part of mvc"); }
+        chain(cell, p);
+        $if (!accept(ps, 44)) { $break; }
+    }
+    expect(cx, ps, 41, ") of the parameter list");
+    wr(n, N_B, rd(cell, 0));
+    $if (accept(ps, OP_ARROW)) { wrp(n, N_C, parse_type(cx, ps)); }
+    $if (at_punct(ps, 123)) {
+        wrp(n, N_D, parse_block(cx, ps));
+    } $else {
+        $if ((flags & FL_EXTERN) == 0) { fail(cx, tok(ps), "expected_token", "{ of the function body"); }
+        end_statement(cx, ps);
+    }
+    add_declaration(cx, n);
+}
+$fn: parse_aggregate(ptr cx, ptr ps, int64 kind, ptr attrs, ptr at) -> void {
+    expect(cx, ps, 58, ": after $struct or $union");
+    $var: ptr n <- node(cx, ps, kind, at);
+    wrp(n, N_ATTR, attrs);
+    wrp(n, N_TOK, tok(ps));
+    wr(n, N_A, expect_name(cx, ps));
+    $if (at_punct(ps, 40) || at_punct(ps, 91)) { fail(cx, tok(ps), "unsupported_construct", "generic structures are not part of mvc"); }
+    expect(cx, ps, 123, "{");
+    $var: ptr cell <- alloc(cx, 16);
+    $while (!at_punct(ps, 125)) {
+        $var: ptr fa <- parse_attributes(cx, ps);
+        $if (tok_kind(ps) == T_WORD && !at_word(cx, ps, "$fn")) { refuse_word(cx, ps); }
+        $var: ptr f <- node(cx, ps, ND_PARAM, tok(ps));
+        wrp(f, N_ATTR, fa);
+        wrp(f, N_B, parse_type(cx, ps));
+        wrp(f, N_TOK, tok(ps));
+        wr(f, N_A, expect_name(cx, ps));
+        expect(cx, ps, 59, "; after the field");
+        chain(cell, f);
+    }
+    advance(ps);
+    accept(ps, 59);
+    wr(n, N_B, rd(cell, 0));
+    add_declaration(cx, n);
+}
+$fn: parse_enum(ptr cx, ptr ps, ptr at) -> void {
+    expect(cx, ps, 58, ": after $enum");
+    $var: ptr n <- node(cx, ps, ND_ENUM, at);
+    wrp(n, N_TOK, tok(ps));
+    wr(n, N_A, expect_name(cx, ps));
+    $if (accept(ps, 58)) { wrp(n, N_B, parse_type(cx, ps)); }
+    expect(cx, ps, 123, "{ of $enum");
+    $var: ptr cell <- alloc(cx, 16);
+    $while (!at_punct(ps, 125)) {
+        $var: ptr v <- node(cx, ps, ND_VARIANT, tok(ps));
+        wr(v, N_A, expect_name(cx, ps));
+        $if (at_punct(ps, 40) || at_punct(ps, 123)) { fail(cx, tok(ps), "unsupported_construct", "enum variants with payloads are not part of mvc (use a $union with a tag)"); }
+        $if (accept(ps, 61) || accept(ps, OP_ASSIGN)) { wrp(v, N_C, parse_expr(cx, ps)); }
+        chain(cell, v);
+        $if (!accept(ps, 44)) { $break; }
+    }
+    expect(cx, ps, 125, "} of $enum");
+    accept(ps, 59);
+    $if (rd(cell, 0) == 0) { fail(cx, at, "empty_enum", "an enum needs a variant"); }
+    wr(n, N_C, rd(cell, 0));
+    add_declaration(cx, n);
+}
+$fn: parse_declaration(ptr cx, ptr ps) -> void {
+    $var: ptr attrs <- parse_attributes(cx, ps);
+    $var: ptr at <- tok(ps);
+    $var: int64 flags <- 0;
+    $if (accept_word(cx, ps, "$unsafe")) { flags <- FL_UNSAFE; }
+    $if (accept_word(cx, ps, "$fn")) { parse_function(cx, ps, attrs, flags, at); $ret; }
+    $if (flags != 0) { fail(cx, at, "expected_token", "$unsafe at module level is followed by $fn"); }
+    $if (accept_word(cx, ps, "$extern")) {
+        accept(ps, 58);
+        $if (tok_kind(ps) != T_STR || !str_eq(tok_val(ps) as ptr, "C")) { fail(cx, tok(ps), "unsupported_abi", "the only foreign calling convention is \"C\""); }
+        advance(ps);
+        $if (accept(ps, 123)) {
+            $while (!at_punct(ps, 125)) {
+                $var: ptr a <- parse_attributes(cx, ps);
+                $var: ptr f <- tok(ps);
+                $if (!accept_word(cx, ps, "$fn")) { fail(cx, f, "unsupported_construct", "an $extern block holds functions"); }
+                parse_function(cx, ps, a, FL_EXTERN, f);
+            }
+            advance(ps);
+        } $else {
+            $var: ptr f <- tok(ps);
+            $if (!accept_word(cx, ps, "$fn")) { fail(cx, f, "unsupported_construct", "$extern is followed by a function"); }
+            parse_function(cx, ps, attrs, FL_EXTERN, f);
+        }
+        $ret;
+    }
+    $if (accept_word(cx, ps, "$var")) {
+        $var: ptr n <- parse_binding(cx, ps, ND_VAR, at);
+        wrp(n, N_ATTR, attrs);
+        end_statement(cx, ps);
+        add_declaration(cx, n);
+        $ret;
+    }
+    $if (accept_word(cx, ps, "$const")) {
+        $var: ptr n <- parse_binding(cx, ps, ND_CONST, at);
+        end_statement(cx, ps);
+        add_declaration(cx, n);
+        $ret;
+    }
+    $if (accept_word(cx, ps, "$struct")) { parse_aggregate(cx, ps, ND_STRUCT, attrs, at); $ret; }
+    $if (accept_word(cx, ps, "$union")) { parse_aggregate(cx, ps, ND_UNION, attrs, at); $ret; }
+    $if (accept_word(cx, ps, "$enum")) { parse_enum(cx, ps, at); $ret; }
+    $if (tok_kind(ps) == T_WORD) { refuse_word(cx, ps); }
+    fail(cx, at, "expected_declaration", "a declaration is expected here");
+}
+
+# ---- modules ----------------------------------------------------------------------------------------------------------------------------
+# the text between "$module:" or "$import:" and ";"
+$fn: module_text(ptr cx, ptr ps, int64 import_form) -> ptr {
+    expect(cx, ps, 58, ": after $module or $import");
+    $var: ptr first <- tok(ps);
+    $while (!at_punct(ps, 59)) {
+        $if (tok_kind(ps) == T_EOF) { fail(cx, first, "expected_token", "; after the module path"); }
+        advance(ps);
+    }
+    $var: ptr last <- advance(ps);
+    $var: ptr data <- rdp(rdp(first, TK_FILE), F_DATA);
+    $var: ptr b <- buf_new(cx, 64);
+    $var: int64 i <- rd(first, TK_OFF);
+    $while (i < rd(last, TK_OFF)) {
+        $var: int64 c <- byte_at(data, i);
+        $if (c == 58 && byte_at(data, i + 1) == 58) { buf_byte(cx, b, 47); i <- i + 2; $continue; }
+        $if (c == 36 || c == 123 || c == 42) { fail(cx, first, "unsupported_construct", "this import form is not part of mvc"); }
+        $if (c != 32) { buf_byte(cx, b, c); }
+        i <- i + 1;
+    }
+    $if (buf_len(b) == 0) { fail(cx, first, "expected_name", "a module path is expected"); }
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+$fn: file_exists(ptr path) -> bool {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { $ret false; }
+    $sys_close(fd);
+    $ret true;
+}
+# a module named in a file: beside that file as path.vtra, path/vpi.vtra or the path itself; an import is also looked up in the library
+$fn: module_path(ptr cx, ptr at, ptr from, ptr name, int64 library) -> ptr {
+    $var: ptr base <- dir_of(cx, from);
+    $var: int64 round <- 0;
+    $while (round <= library) {
+        $if (round == 1) { base <- join_text(cx, rdp(cx, X_LIBRARY), "/"); }
+        $var: ptr stem <- join_text(cx, base, name);
+        $var: int64 n <- str_len(name);
+        $if (n > 5 && str_eq(name + n - 5, ".vtra")) {
+            $if (file_exists(stem)) { $ret stem; }
+        } $else {
+            $var: ptr one <- join_text(cx, stem, ".vtra");
+            $if (file_exists(one)) { $ret one; }
+            $var: ptr facade <- join_text(cx, stem, "/vpi.vtra");
+            $if (file_exists(facade)) { $ret facade; }
+        }
+        round <- round + 1;
+    }
+    fail(cx, at, "cannot_read_module", name);
+    $ret name;
+}
+# removes "./" and "dir/../" so that one file has one identity
+$fn: normal_path(ptr cx, ptr path) -> ptr {
+    $var: ptr b <- buf_new(cx, 256);
+    $var: ptr starts <- list_new(cx);
+    $var: int64 i <- 0;
+    $if (byte_at(path, 0) == 47) { buf_byte(cx, b, 47); i <- 1; }
+    $while (byte_at(path, i) != 0) {
+        $var: int64 e <- i;
+        $while (byte_at(path, e) != 0 && byte_at(path, e) != 47) { e <- e + 1; }
+        $var: int64 n <- e - i;
+        $var: bool skip <- n == 0 || (n == 1 && byte_at(path, i) == 46);
+        $if (n == 2 && byte_at(path, i) == 46 && byte_at(path, i + 1) == 46 && list_len(starts) > 0) {
+            wr(b, B_LEN, list_get(starts, list_len(starts) - 1));
+            list_cut(starts, list_len(starts) - 1);
+            skip <- true;
+        }
+        $if (!skip) {
+            $if (!(n == 2 && byte_at(path, i) == 46 && byte_at(path, i + 1) == 46)) { list_push(cx, starts, buf_len(b)); }
+            buf_bytes(cx, b, path + i, n);
+            $if (byte_at(path, e) == 47) { buf_byte(cx, b, 47); }
+        }
+        i <- e;
+        $if (byte_at(path, i) == 47) { i <- i + 1; }
+    }
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+$fn: load_module(ptr cx, ptr at, ptr path) -> void {
+    $var: ptr p <- normal_path(cx, path);
+    $var: ptr loaded <- rdp(cx, X_LOADED);
+    $var: int64 i <- 0;
+    $while (i < list_len(loaded)) {
+        $if (str_eq(list_get(loaded, i) as ptr, p)) { $ret; }
+        i <- i + 1;
+    }
+    list_push(cx, loaded, p as int64);
+    $if (list_len(loaded) > 512) { fail(cx, at, "too_many_modules", "more than 512 modules"); }
+    $var: ptr data <- read_file(cx, p);
+    $if (data as int64 == 0) { fail(cx, at, "cannot_read_module", p); }
+    $if (buf_len(data) > 16777216) { fail(cx, at, "source_too_large", p); }
+    $var: ptr file <- alloc(cx, F_BYTES);
+    wrp(file, F_PATH, p);
+    wrp(file, F_DATA, buf_data(data));
+    wr(file, F_LEN, buf_len(data));
+    parse_file(cx, file);
+}
+$fn: parse_file(ptr cx, ptr file) -> void {
+    $var: ptr ps <- alloc(cx, PS_BYTES);
+    wrp(ps, PS_TOK, lex_file(cx, file));
+    $loop {
+        $if (tok_kind(ps) == T_EOF) { $break; }
+        $if (tok_kind(ps) == T_TAG) { parse_tag(cx, ps); $continue; }
+        $if (accept(ps, 59)) { $continue; }
+        $if (accept_word(cx, ps, "$lang")) {
+            $while (tok_kind(ps) != T_EOF && !accept(ps, 59)) { advance(ps); }
+            $continue;
+        }
+        $var: ptr at <- tok(ps);
+        $if (accept_word(cx, ps, "$module")) {
+            $var: ptr name <- module_text(cx, ps, 0);
+            load_module(cx, at, module_path(cx, at, rdp(file, F_PATH), name, 0));
+            $continue;
+        }
+        $if (accept_word(cx, ps, "$import")) {
+            $var: ptr name <- module_text(cx, ps, 1);
+            load_module(cx, at, module_path(cx, at, rdp(file, F_PATH), name, 1));
+            $continue;
+        }
+        parse_declaration(cx, ps);
+    }
+    wr(ps, PS_DEPTH, 0);
+    regions_closed(cx, ps);
+}

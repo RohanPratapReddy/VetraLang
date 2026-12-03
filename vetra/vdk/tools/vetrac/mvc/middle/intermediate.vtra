@@ -1,0 +1,163 @@
+$lang: 6;
+# mvc: the intermediate form. A function is a list of instructions on temporaries; every temporary and every local variable lives in the
+# frame. A back end loads the operands of one instruction, computes and stores the result, so no value is held in a register between
+# instructions: volatile and atomic accesses are never reordered or removed.
+
+# instruction: operation, result temporary, three operands, width word
+$const: int64 IR_OP <- 0;
+$const: int64 IR_D <- 8;
+$const: int64 IR_A <- 16;
+$const: int64 IR_B <- 24;
+$const: int64 IR_C <- 32;
+$const: int64 IR_W <- 40;
+$const: int64 IR_BYTES <- 48;
+
+$const: int64 IR_CONST <- 1;
+$const: int64 IR_LOCAL <- 2;
+$const: int64 IR_SYMBOL <- 3;
+$const: int64 IR_STRING <- 4;
+$const: int64 IR_LOAD <- 5;
+$const: int64 IR_STORE <- 6;
+$const: int64 IR_COPY <- 7;
+$const: int64 IR_ZERO <- 8;
+$const: int64 IR_BINARY <- 9;
+$const: int64 IR_COMPARE <- 10;
+$const: int64 IR_NOT <- 11;
+$const: int64 IR_INVERT <- 12;
+$const: int64 IR_NEGATE <- 13;
+$const: int64 IR_EXTEND <- 14;
+$const: int64 IR_LABEL <- 15;
+$const: int64 IR_JUMP <- 16;
+$const: int64 IR_JUMP_ZERO <- 17;
+$const: int64 IR_JUMP_NOT_ZERO <- 18;
+$const: int64 IR_ARGUMENT <- 19;
+$const: int64 IR_CALL <- 20;
+$const: int64 IR_SYSCALL <- 21;
+$const: int64 IR_RETURN <- 22;
+$const: int64 IR_PARAMETER <- 23;
+$const: int64 IR_ATOMIC_LOAD <- 24;
+$const: int64 IR_ATOMIC_STORE <- 25;
+$const: int64 IR_ATOMIC_EXCHANGE_IF <- 26;
+$const: int64 IR_ATOMIC_ADD <- 27;
+$const: int64 IR_FENCE <- 28;
+$const: int64 IR_BOUNDS <- 29;
+$const: int64 IR_ASSEMBLY <- 30;
+$const: int64 IR_TRAP <- 31;
+$const: int64 IR_FLOAT_BINARY <- 33;
+$const: int64 IR_FLOAT_COMPARE <- 34;
+$const: int64 IR_FLOAT_CONVERT <- 35;
+$const: int64 IR_FLOAT_NEGATE <- 36;
+
+# width word: size in bytes, signedness, requested checks
+$const: int64 W_SIGNED <- 256;
+$const: int64 W_CHECK_OVERFLOW <- 512;
+$const: int64 W_CHECK_DIVIDE <- 1024;
+$const: int64 W_CHECK_SHIFT <- 2048;
+$const: int64 W_VOLATILE <- 4096;
+$const: int64 W_FLOAT <- 8192;
+
+# operators of IR_BINARY
+$const: int64 B_ADD <- 1;
+$const: int64 B_SUB <- 2;
+$const: int64 B_MUL <- 3;
+$const: int64 B_DIVIDE <- 4;
+$const: int64 B_REMAINDER <- 5;
+$const: int64 B_FLOOR_DIVIDE <- 6;
+$const: int64 B_FLOOR_REMAINDER <- 7;
+$const: int64 B_AND <- 8;
+$const: int64 B_OR <- 9;
+$const: int64 B_XOR <- 10;
+$const: int64 B_SHL <- 11;
+$const: int64 B_SHR <- 12;
+
+# conditions of IR_COMPARE
+$const: int64 C_EQ <- 1;
+$const: int64 C_NE <- 2;
+$const: int64 C_LT <- 3;
+$const: int64 C_LE <- 4;
+$const: int64 C_GT <- 5;
+$const: int64 C_GE <- 6;
+
+# memory orders, in the order of MemoryOrder
+$const: int64 MO_RELAXED <- 0;
+$const: int64 MO_ACQUIRE <- 2;
+$const: int64 MO_RELEASE <- 3;
+$const: int64 MO_ACQREL <- 4;
+$const: int64 MO_SEQCST <- 5;
+
+$const: int64 TRAP_BOUNDS <- 1;
+$const: int64 TRAP_OVERFLOW <- 2;
+$const: int64 TRAP_DIVIDE <- 3;
+$const: int64 TRAP_SHIFT <- 4;
+$const: int64 TRAP_UNDEFINED <- 5;
+$const: int64 TRAP_CONVERSION <- 6;
+
+# a compiled function
+$const: int64 IF_NAME <- 0;
+$const: int64 IF_CODE <- 8;
+$const: int64 IF_TEMPS <- 16;
+$const: int64 IF_LOCALS <- 24;
+$const: int64 IF_ATTR <- 32;
+$const: int64 IF_SAVED <- 40;
+$const: int64 IF_ERRORCODE <- 48;
+$const: int64 IF_BYTES <- 56;
+
+# context slots of the output program
+$const: int64 X_FUNCTIONS <- 208;
+$const: int64 X_STRINGS <- 216;
+$const: int64 X_DATA <- 224;
+$const: int64 X_FN <- 232;
+$const: int64 X_TEMP <- 240;
+$const: int64 X_LABELS <- 248;
+$const: int64 X_NOEMIT <- 312;
+
+$const: int64 MAX_TEMPS <- 200000;
+
+# appends an instruction to the current function; outside a function the expression had to be a constant
+$fn: ir_emit(ptr cx, ptr at, int64 op, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $if (rd(cx, X_NOEMIT) != 0) { fail(cx, at, "constant_required", "this expression is not a compile time constant"); }
+    $var: ptr code <- rdp(rdp(cx, X_FN), IF_CODE);
+    buf_reserve(cx, code, IR_BYTES);
+    $var: ptr i <- buf_data(code) + buf_len(code);
+    wr(i, IR_OP, op);
+    wr(i, IR_D, d);
+    wr(i, IR_A, a);
+    wr(i, IR_B, b);
+    wr(i, IR_C, c);
+    wr(i, IR_W, w);
+    wr(code, B_LEN, buf_len(code) + IR_BYTES);
+}
+$fn: ir_temp(ptr cx, ptr at) -> int64 {
+    $if (rd(cx, X_NOEMIT) != 0) { fail(cx, at, "constant_required", "this expression is not a compile time constant"); }
+    $var: int64 t <- rd(cx, X_TEMP);
+    wr(cx, X_TEMP, t + 1);
+    $var: ptr f <- rdp(cx, X_FN);
+    $if (t + 1 > rd(f, IF_TEMPS)) { wr(f, IF_TEMPS, t + 1); }
+    $if (t >= MAX_TEMPS) { fail(cx, at, "expression_too_large", "too many temporaries in one statement"); }
+    $ret t;
+}
+$fn: ir_label(ptr cx) -> int64 {
+    wr(cx, X_LABELS, rd(cx, X_LABELS) + 1);
+    $ret rd(cx, X_LABELS);
+}
+# instructions with a result return its temporary
+$fn: ir_value(ptr cx, ptr at, int64 op, int64 a, int64 b, int64 c, int64 w) -> int64 {
+    $var: int64 d <- ir_temp(cx, at);
+    ir_emit(cx, at, op, d, a, b, c, w);
+    $ret d;
+}
+$fn: ir_constant(ptr cx, ptr at, int64 v) -> int64 { $ret ir_value(cx, at, IR_CONST, v, 0, 0, 8); }
+$fn: ir_mark(ptr cx, ptr at, int64 label) -> void { ir_emit(cx, at, IR_LABEL, 0, 0, 0, label, 0); }
+$fn: ir_jump(ptr cx, ptr at, int64 label) -> void { ir_emit(cx, at, IR_JUMP, 0, 0, 0, label, 0); }
+$fn: add_string(ptr cx, ptr bytes, int64 len) -> int64 {
+    $var: ptr s <- rdp(cx, X_STRINGS);
+    list_push(cx, s, bytes as int64);
+    list_push(cx, s, len);
+    $ret list_len(s) // 2 - 1;
+}
+# two temporaries that hold one 80 bit extended value; the value starts at the slot of the second
+$fn: ir_wide(ptr cx, ptr at) -> int64 {
+    $var: int64 d <- ir_temp(cx, at);
+    ir_temp(cx, at);
+    $ret d;
+}

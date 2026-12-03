@@ -1,0 +1,106 @@
+$lang: 6;
+# mvc: from a lowered program to assembly text, and the external assembler and linker that make ELF files of it. mvc has neither of its own.
+
+# what the command line asked for
+$const: int64 CF_INPUT <- 0;
+$const: int64 CF_OUTPUT <- 8;
+$const: int64 CF_KIND <- 16;
+$const: int64 CF_SCRIPT <- 24;
+$const: int64 CF_ENTRY <- 32;
+$const: int64 CF_ASSEMBLER <- 40;
+$const: int64 CF_LINKER <- 48;
+$const: int64 CF_CLANG <- 56;
+$const: int64 CF_OBJECTS <- 64;
+$const: int64 CF_ARGUMENTS <- 72;
+$const: int64 CF_BYTES <- 80;
+$const: int64 OUTPUT_ASSEMBLY <- 1;
+$const: int64 OUTPUT_OBJECT <- 2;
+$const: int64 OUTPUT_PROGRAM <- 3;
+
+$fn: emit_assembly(ptr cx) -> ptr {
+    wrp(cx, X_OUT, buf_new(cx, 1048576));
+    $if (rd(cx, X_TARGET) != TARGET_X86_64) { die("this build of mvc has no back end for the requested target"); }
+    x86_emit(cx);
+    $ret rdp(cx, X_OUT);
+}
+$fn: remove_file(ptr path) -> void { $sys_call(87, path); }
+$fn: command_list(ptr cx, ptr program) -> ptr {
+    $var: ptr l <- list_new(cx);
+    list_push(cx, l, program as int64);
+    $ret l;
+}
+$fn: add_word(ptr cx, ptr l, ptr w) -> void { list_push(cx, l, w as int64); }
+$fn: run_tool(ptr cx, ptr argv, ptr what) -> bool {
+    $var: int64 status <- run_program(cx, argv);
+    $if (status == 0) { $ret true; }
+    put_str(2, "mvc: ");
+    put_str(2, what);
+    put_str(2, " failed: ");
+    put_str(2, list_get(argv, 0) as ptr);
+    put_str(2, "\n");
+    $ret false;
+}
+$fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
+    $var: int64 target <- rd(cx, X_TARGET);
+    $if (target == TARGET_X86_64) {
+        $var: ptr l <- command_list(cx, rdp(cf, CF_ASSEMBLER));
+        add_word(cx, l, "--64");
+        add_word(cx, l, "-o");
+        add_word(cx, l, object);
+        add_word(cx, l, source);
+        $ret run_tool(cx, l, "assembling");
+    }
+    $var: ptr l <- command_list(cx, rdp(cf, CF_CLANG));
+    $if (target == TARGET_ARM64) { add_word(cx, l, "--target=aarch64-unknown-none-elf"); }
+    $else {
+        add_word(cx, l, "--target=riscv64-unknown-elf");
+        add_word(cx, l, "-march=rv64gc");
+        add_word(cx, l, "-mabi=lp64d");
+    }
+    add_word(cx, l, "-c");
+    add_word(cx, l, "-o");
+    add_word(cx, l, object);
+    add_word(cx, l, source);
+    $ret run_tool(cx, l, "assembling");
+}
+$fn: link_program(ptr cx, ptr cf, ptr object, ptr output) -> bool {
+    $if (rd(cf, CF_LINKER) == 0) { die("there is no linker for this target on this host; give one with --ld=PATH or build an object with -c"); }
+    $var: ptr l <- command_list(cx, rdp(cf, CF_LINKER));
+    add_word(cx, l, "-static");
+    add_word(cx, l, "--build-id=none");
+    $if (rd(cf, CF_SCRIPT) != 0) {
+        add_word(cx, l, "-T");
+        add_word(cx, l, rdp(cf, CF_SCRIPT));
+    }
+    $if (rd(cf, CF_ENTRY) != 0) {
+        add_word(cx, l, "-e");
+        add_word(cx, l, rdp(cf, CF_ENTRY));
+    }
+    add_word(cx, l, "-o");
+    add_word(cx, l, output);
+    add_word(cx, l, object);
+    $var: ptr more <- rdp(cf, CF_OBJECTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(more)) { add_word(cx, l, list_get(more, i) as ptr); i <- i + 1; }
+    $ret run_tool(cx, l, "linking");
+}
+# writes the requested file; intermediate files lie next to it and are removed
+$fn: produce(ptr cx, ptr cf, ptr text) -> bool {
+    $var: ptr output <- rdp(cf, CF_OUTPUT);
+    $var: int64 kind <- rd(cf, CF_KIND);
+    $if (kind == OUTPUT_ASSEMBLY) {
+        $if (!write_file(output, buf_data(text), buf_len(text))) { die("cannot write the output file"); }
+        $ret true;
+    }
+    $var: ptr source <- join_text(cx, output, ".mvc.s");
+    $if (!write_file(source, buf_data(text), buf_len(text))) { die("cannot write next to the output file"); }
+    $var: ptr object <- output;
+    $if (kind == OUTPUT_PROGRAM) { object <- join_text(cx, output, ".mvc.o"); }
+    $var: bool done <- assemble(cx, cf, source, object);
+    remove_file(source);
+    $if (!done) { $ret false; }
+    $if (kind != OUTPUT_PROGRAM) { $ret true; }
+    done <- link_program(cx, cf, object, output);
+    remove_file(object);
+    $ret done;
+}

@@ -1,0 +1,169 @@
+$lang: 6;
+# mvc: decimal floating literals to IEEE 754 bit patterns. mvc itself computes no floating values: a literal is converted with integer
+# arithmetic on long numbers, rounded to nearest with ties to even, for every format a target has.
+
+# a long number: 640 limbs of 32 bits, least significant first, each in a word
+$const: int64 LIMBS <- 640;
+$const: int64 LIMB_MASK <- 0xFFFFFFFF;
+
+$fn: long_new(ptr cx) -> ptr { $ret alloc(cx, LIMBS * 8); }
+$fn: long_copy(ptr d, ptr s) -> void { $var: int64 i <- 0; $while (i < LIMBS) { wr(d, i * 8, rd(s, i * 8)); i <- i + 1; } }
+# a * m + add, for m and add below 2^31
+$fn: long_scale(ptr a, int64 m, int64 add) -> void {
+    $var: int64 i <- 0;
+    $var: int64 carry <- add;
+    $while (i < LIMBS) {
+        $var: int64 v <- rd(a, i * 8) * m + carry;
+        wr(a, i * 8, v & LIMB_MASK);
+        carry <- v >&s 32;
+        i <- i + 1;
+    }
+    $if (carry != 0) { die("floating literal needs too many bits"); }
+}
+$fn: long_bits(ptr a) -> int64 {
+    $var: int64 i <- LIMBS - 1;
+    $while (i >= 0 && rd(a, i * 8) == 0) { i <- i - 1; }
+    $if (i < 0) { $ret 0; }
+    $var: int64 v <- rd(a, i * 8);
+    $var: int64 n <- 0;
+    $while (v != 0) { v <- v >&s 1; n <- n + 1; }
+    $ret i * 32 + n;
+}
+$fn: long_bit(ptr a, int64 k) -> int64 {
+    $if (k < 0 || k >= LIMBS * 32) { $ret 0; }
+    $ret (rd(a, (k >&s 5) * 8) >&s (k & 31)) & 1;
+}
+$fn: long_set_bit(ptr a, int64 k) -> void { wr(a, (k >&s 5) * 8, rd(a, (k >&s 5) * 8) | (1 <&s (k & 31))); }
+# d <- s shifted left by k bits
+$fn: long_shift_left(ptr d, ptr s, int64 k) -> void {
+    $var: int64 words <- k >&s 5;
+    $var: int64 r <- k & 31;
+    $var: int64 i <- LIMBS - 1;
+    $while (i >= 0) {
+        $var: int64 v <- 0;
+        $if (i - words >= 0) { v <- (rd(s, (i - words) * 8) <&s r) & LIMB_MASK; }
+        $if (r != 0 && i - words - 1 >= 0) { v <- v | (rd(s, (i - words - 1) * 8) >&s (32 - r)); }
+        wr(d, i * 8, v);
+        i <- i - 1;
+    }
+}
+$fn: long_compare(ptr a, ptr b) -> int64 {
+    $var: int64 i <- LIMBS - 1;
+    $while (i >= 0) {
+        $var: int64 x <- rd(a, i * 8);
+        $var: int64 y <- rd(b, i * 8);
+        $if (x < y) { $ret 0 - 1; }
+        $if (x > y) { $ret 1; }
+        i <- i - 1;
+    }
+    $ret 0;
+}
+$fn: long_subtract(ptr a, ptr b) -> void {
+    $var: int64 i <- 0;
+    $var: int64 borrow <- 0;
+    $while (i < LIMBS) {
+        $var: int64 v <- rd(a, i * 8) - rd(b, i * 8) - borrow;
+        borrow <- 0;
+        $if (v < 0) { v <- v + 0x100000000; borrow <- 1; }
+        wr(a, i * 8, v);
+        i <- i + 1;
+    }
+}
+
+# converts "digits[.digits][e[+-]digits]" to a format with p bits of precision (the leading one included) and ebits of exponent. out receives
+# the low and high word of the pattern; false when the value is too large for the format.
+$fn: float_encode(ptr cx, ptr text, int64 len, int64 negative, int64 size, ptr out) -> bool {
+    $var: int64 p <- 53;
+    $var: int64 ebits <- 11;
+    $if (size == 4) { p <- 24; ebits <- 8; }
+    $if (size == 16) { p <- 64; ebits <- 15; }
+    $var: ptr num <- long_new(cx);
+    $var: int64 i <- 0;
+    $var: int64 exponent <- 0;
+    $var: int64 digits <- 0;
+    $var: bool fraction <- false;
+    $while (i < len) {
+        $var: int64 c <- byte_at(text, i);
+        $if (c == 101 || c == 69) { $break; }
+        $if (c == 46) { fraction <- true; }
+        $else $if (c != 95) {
+            $if (digits > 0 || c != 48) { digits <- digits + 1; }
+            $if (digits > 120) { $ret false; }
+            long_scale(num, 10, c - 48);
+            $if (fraction) { exponent <- exponent - 1; }
+        }
+        i <- i + 1;
+    }
+    $if (i < len) {
+        i <- i + 1;
+        $var: int64 sign <- 1;
+        $if (byte_at(text, i) == 43) { i <- i + 1; }
+        $else $if (byte_at(text, i) == 45) { sign <- 0 - 1; i <- i + 1; }
+        $var: int64 e <- 0;
+        $while (i < len) { $if (byte_at(text, i) != 95 && e < 100000) { e <- e * 10 + byte_at(text, i) - 48; } i <- i + 1; }
+        exponent <- exponent + sign * e;
+    }
+    wr(out, 0, 0);
+    wr(out, 8, 0);
+    $var: int64 bias <- (1 <&s (ebits - 1)) - 1;
+    $var: int64 biased <- 0;
+    $var: ptr m <- long_new(cx);
+    # a value far below the smallest of every format is a zero, far above the largest does not fit
+    $if (long_bits(num) != 0 && exponent + digits > 4940) { $ret false; }
+    $if (long_bits(num) != 0 && exponent + digits > 0 - 4975) {
+        $var: ptr den <- long_new(cx);
+        wr(den, 0, 1);
+        $var: int64 k <- 0;
+        $while (k < exponent) { long_scale(num, 10, 0); k <- k + 1; }
+        k <- 0;
+        $while (k < 0 - exponent) { long_scale(den, 10, 0); k <- k + 1; }
+        $var: int64 s <- p + 2 - (long_bits(num) - long_bits(den));
+        $var: ptr tmp <- long_new(cx);
+        $if (s > 0) { long_shift_left(tmp, num, s); long_copy(num, tmp); }
+        $else { long_shift_left(tmp, den, 0 - s); long_copy(den, tmp); }
+        # bring the quotient into [2^(p+1), 2^(p+2))
+        long_shift_left(tmp, den, p + 2);
+        $if (long_compare(num, tmp) >= 0) { long_shift_left(tmp, den, 1); long_copy(den, tmp); s <- s - 1; }
+        long_shift_left(tmp, den, p + 1);
+        $if (long_compare(num, tmp) < 0) { long_shift_left(tmp, num, 1); long_copy(num, tmp); s <- s + 1; }
+        $var: ptr q <- long_new(cx);
+        k <- p + 1;
+        $while (k >= 0) {
+            long_shift_left(tmp, den, k);
+            $if (long_compare(num, tmp) >= 0) { long_subtract(num, tmp); long_set_bit(q, k); }
+            k <- k - 1;
+        }
+        $var: int64 e <- p + 1 - s;
+        $var: int64 drop <- 2;
+        $var: bool tiny <- e < 1 - bias;
+        $if (tiny) { drop <- drop + (1 - bias - e); }
+        $if (drop <= p + 3) {
+            $var: bool sticky <- long_bits(num) != 0;
+            k <- 0;
+            $while (k < drop - 1) { $if (long_bit(q, k) != 0) { sticky <- true; } k <- k + 1; }
+            k <- 0;
+            $while (k < p + 2) { $if (long_bit(q, k + drop) != 0) { long_set_bit(m, k); } k <- k + 1; }
+            $if (long_bit(q, drop - 1) != 0 && (sticky || long_bit(m, 0) != 0)) { long_scale(m, 1, 1); }
+        }
+        $if (long_bits(m) > p) {
+            # rounding carried into a new bit: the mantissa is a power of two
+            wr(m, (p >&s 5) * 8, rd(m, (p >&s 5) * 8) & ~(1 <&s (p & 31)));
+            long_set_bit(m, p - 1);
+            e <- e + 1;
+        }
+        $if (tiny) { $if (long_bit(m, p - 1) != 0) { biased <- 1; } }
+        $else { biased <- e + bias; }
+        $if (long_bits(m) == 0) { biased <- 0; }
+        $if (biased >= (1 <&s ebits) - 1) { $ret false; }
+    }
+    $var: int64 lo <- rd(m, 0) | (rd(m, 8) <&s 32);
+    $if (size == 4) {
+        wr(out, 0, (negative <&s 31) | (biased <&s 23) | (lo & 0x7FFFFF));
+    } $else $if (size == 8) {
+        wr(out, 0, (negative <&s 63) | (biased <&s 52) | (lo & 0xFFFFFFFFFFFFF));
+    } $else {
+        wr(out, 0, lo);
+        wr(out, 8, (negative <&s 15) | biased);
+    }
+    $ret true;
+}

@@ -1,0 +1,371 @@
+$lang: 6;
+# mvc: module level names, constant expressions, static data and the lowering of whole functions.
+
+# static data: name, size, alignment, initial bytes (0: all zero), addresses to fill in, attributes, constant, name is local to the file
+$const: int64 DT_NAME <- 0;
+$const: int64 DT_SIZE <- 8;
+$const: int64 DT_ALIGN <- 16;
+$const: int64 DT_BYTES <- 24;
+$const: int64 DT_ADDRESSES <- 32;
+$const: int64 DT_ATTR <- 40;
+$const: int64 DT_CONSTANT <- 48;
+$const: int64 DT_RECORD <- 56;
+# an address in static data: offset, kind (1: symbol name, 2: string number), value
+$const: int64 DA_OFFSET <- 0;
+$const: int64 DA_KIND <- 8;
+$const: int64 DA_VALUE <- 16;
+$const: int64 DA_BYTES <- 24;
+
+# ---- constant expressions ---------------------------------------------------------------------------------------------------------------
+# the value of a compile time constant expression, converted to t when t is not null
+$fn: constant_value(ptr cx, ptr n, ptr t) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: int64 noemit <- rd(cx, X_NOEMIT);
+    wr(cx, X_NOEMIT, noemit + 1);
+    $var: ptr v <- lower(cx, n, t);
+    $if (t as int64 != 0) { v <- convert(cx, at, v, t); }
+    wr(cx, X_NOEMIT, noemit);
+    $if (mode_of(v) != V_CONST) { fail(cx, at, "constant_required", "this expression is not a compile time constant"); }
+    $ret v;
+}
+$fn: constant_integer(ptr cx, ptr n) -> int64 {
+    $var: ptr v <- constant_value(cx, n, 0 as ptr);
+    $var: ptr t <- type_of(v);
+    $var: int64 k <- ty_kind(t);
+    $if (!(k == K_LITERAL || k == K_INT || k == K_ENUM)) { fail_types(cx, rdp(n, N_TOK), "type_mismatch", "an integer constant is needed", t, 0 as ptr); }
+    $if (k == K_LITERAL && rd(v, VL_BIG) != 0) { fail(cx, rdp(n, N_TOK), "constant_out_of_range", "this constant is too large here"); }
+    $ret rd(v, VL_V);
+}
+# module level declarations are evaluated outside whatever function is being lowered when they are first needed
+$fn: enter_module(ptr cx, ptr decl) -> ptr {
+    $var: ptr held <- alloc(cx, 32);
+    wr(held, 0, rd(cx, X_SCOPE));
+    wr(held, 8, rd(cx, X_DROPS));
+    wr(held, 16, rd(cx, X_UNSAFE));
+    wr(held, 24, rd(cx, X_BLOCK));
+    wrp(cx, X_SCOPE, list_new(cx));
+    wr(cx, X_DROPS, rd(decl, N_DROPS));
+    wr(cx, X_UNSAFE, 0);
+    wr(cx, X_BLOCK, 0);
+    $ret held;
+}
+$fn: leave_module(ptr cx, ptr held) -> void {
+    wr(cx, X_SCOPE, rd(held, 0));
+    wr(cx, X_DROPS, rd(held, 8));
+    wr(cx, X_UNSAFE, rd(held, 16));
+    wr(cx, X_BLOCK, rd(held, 24));
+}
+$fn: begin_resolving(ptr cx, ptr g) -> bool {
+    $if (rd(g, G_STATE) == 2) { $ret false; }
+    $var: ptr decl <- rdp(g, G_DECL);
+    $if (rd(g, G_STATE) == 1) { fail_name(cx, rdp(decl, N_TOK), "constant_cycle", "this declaration depends on itself", rd(decl, N_A)); }
+    wr(g, G_STATE, 1);
+    $ret true;
+}
+$fn: resolve_constant(ptr cx, ptr g) -> void {
+    $if (!begin_resolving(cx, g)) { $ret; }
+    $var: ptr decl <- rdp(g, G_DECL);
+    $var: ptr held <- enter_module(cx, decl);
+    $var: ptr t <- 0 as ptr;
+    $if (rd(decl, N_B) != 0) { t <- resolve_type(cx, rdp(decl, N_B)); }
+    $var: ptr v <- constant_value(cx, rdp(decl, N_C), t);
+    $if (ty_is_float_literal(type_of(v))) { v <- float_convert(cx, rdp(decl, N_TOK), v, t_f64(cx)); }
+    wrp(g, G_TYPE, type_of(v));
+    wr(g, G_VALUE, rd(v, VL_V));
+    wr(g, G_BIG, rd(v, VL_BIG));
+    leave_module(cx, held);
+    wr(g, G_STATE, 2);
+}
+
+# ---- static data ------------------------------------------------------------------------------------------------------------------------
+$fn: data_bytes(ptr cx, ptr d) -> ptr {
+    $if (rd(d, DT_BYTES) == 0) { wrp(d, DT_BYTES, alloc(cx, rd(d, DT_SIZE))); }
+    $ret rdp(d, DT_BYTES);
+}
+$fn: data_address(ptr cx, ptr d, int64 offset, int64 kind, int64 v) -> void {
+    $var: ptr a <- alloc(cx, DA_BYTES);
+    wr(a, DA_OFFSET, offset);
+    wr(a, DA_KIND, kind);
+    wr(a, DA_VALUE, v);
+    list_push(cx, rdp(d, DT_ADDRESSES), a as int64);
+}
+$fn: data_put(ptr cx, ptr d, int64 offset, int64 size, int64 low, int64 high) -> void {
+    $if (low == 0 && high == 0) { $ret; }
+    $var: ptr b <- data_bytes(cx, d);
+    $var: int64 i <- 0;
+    $while (i < size) {
+        $var: int64 word <- low;
+        $if (i >= 8) { word <- high; }
+        byte_put(b, offset + i, (word >&s ((i % 8) * 8)) & 255);
+        i <- i + 1;
+    }
+}
+# the global a name expression refers to, or null
+$fn: named_global(ptr cx, ptr n, int64 kind) -> ptr {
+    $if (rd(n, N_KIND) != NE_NAME) { $ret 0 as ptr; }
+    $var: ptr g <- global_find(cx, rd(n, N_A));
+    $if (g as int64 == 0 || rd(g, G_KIND) != kind) { $ret 0 as ptr; }
+    $ret g;
+}
+$fn: address_fits(ptr cx, ptr at, ptr t, ptr have) -> void {
+    $if (ty_kind(t) == K_PTR && rd(t, TY_ELEM) == 0) { $ret; }
+    $if (ty_equal(t, have)) { $ret; }
+    $if (seed(cx) && ty_is_int(t) && ty_size(t) == 8) { $ret; }
+    fail_types(cx, at, "type_mismatch", "this address does not have the declared type", have, t);
+}
+# writes the initial value n of an object of type t at an offset of the static data d
+$fn: data_value(ptr cx, ptr d, int64 offset, ptr t, ptr n) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: int64 k <- rd(n, N_KIND);
+    $if (ty_kind(t) == K_ARRAY) {
+        $var: ptr e <- ty_elem(t);
+        $var: int64 count <- rd(t, TY_COUNT);
+        $if (k == NE_LIST) {
+            $if (item_count(rdp(n, N_A)) != count) { fail(cx, at, "bad_initialiser", "the list does not have one value for every element"); }
+            $var: ptr item <- rdp(n, N_A);
+            $var: int64 i <- 0;
+            $while (item as int64 != 0) {
+                data_value(cx, d, offset + i * ty_size(e), e, rdp(item, N_A));
+                item <- rdp(item, N_NEXT);
+                i <- i + 1;
+            }
+            $ret;
+        }
+        $if (k != NE_REPEAT) { fail(cx, at, "aggregate_value", "an array is filled from a list or [value; count]"); }
+        $if (constant_integer(cx, rdp(n, N_B)) != count) { fail(cx, at, "bad_initialiser", "the repeat count differs from the array length"); }
+        $var: ptr one <- rdp(n, N_A);
+        $if (ty_is_scalar(e) && rd(one, N_KIND) == NE_INT && rd(one, N_A) == 0) { $ret; }
+        $if (count > 1048576) { fail(cx, at, "bad_initialiser", "a repeated non zero initial value is limited to 1048576 elements"); }
+        $var: int64 i <- 0;
+        $while (i < count) { data_value(cx, d, offset + i * ty_size(e), e, one); i <- i + 1; }
+        $ret;
+    }
+    $if (ty_is_aggregate(t)) { fail(cx, at, "aggregate_value", "a structure or union starts as zero and is filled field by field"); }
+    $if (k == NE_STR) {
+        address_fits(cx, at, t, t_ptr(cx));
+        data_address(cx, d, offset, 2, add_string(cx, rdp(n, N_A), rd(n, N_B)));
+        $ret;
+    }
+    $var: ptr f <- named_global(cx, n, GK_FN);
+    $if (f as int64 != 0) {
+        resolve_signature(cx, f);
+        address_fits(cx, at, t, rdp(f, G_TYPE));
+        data_address(cx, d, offset, 1, sym_text(cx, rd(n, N_A)) as int64);
+        $ret;
+    }
+    $if (k == NE_UNARY && rd(n, N_C) == 38) {
+        $var: ptr operand <- rdp(n, N_A);
+        $var: ptr v <- named_global(cx, operand, GK_VAR);
+        $if (v as int64 == 0) { fail(cx, at, "constant_required", "a static address names a module level variable or function"); }
+        resolve_global(cx, v);
+        address_fits(cx, at, t, ty_pointer_to(cx, rdp(v, G_TYPE)));
+        data_address(cx, d, offset, 1, sym_text(cx, rd(operand, N_A)) as int64);
+        $ret;
+    }
+    $var: ptr v <- constant_value(cx, n, t);
+    $var: int64 high <- 0;
+    $if (ty_is_wide(t)) { high <- rd(v, VL_BIG); }
+    data_put(cx, d, offset, ty_size(t), rd(v, VL_V), high);
+}
+# the type of a module level variable or constant array; its data is produced by emit_global
+$fn: resolve_global(ptr cx, ptr g) -> void {
+    $if (!begin_resolving(cx, g)) { $ret; }
+    $var: ptr decl <- rdp(g, G_DECL);
+    $var: ptr held <- enter_module(cx, decl);
+    $var: ptr t <- 0 as ptr;
+    $if (rd(decl, N_B) != 0) { t <- resolve_type(cx, rdp(decl, N_B)); }
+    $else {
+        $var: ptr init <- rdp(decl, N_C);
+        $if (rd(init, N_KIND) == NE_STR) { t <- t_ptr(cx); }
+        $else { t <- inferred_type(cx, rdp(decl, N_TOK), constant_value(cx, init, 0 as ptr)); }
+    }
+    $if (ty_size(t) == 0) { fail(cx, rdp(decl, N_TOK), "bad_variable", "a variable of this type has no size"); }
+    wrp(g, G_TYPE, t);
+    leave_module(cx, held);
+    wr(g, G_STATE, 2);
+}
+$fn: emit_global(ptr cx, ptr g) -> void {
+    resolve_global(cx, g);
+    $var: ptr decl <- rdp(g, G_DECL);
+    $if ((rd(decl, N_FLAGS) & FL_EXTERN) != 0) {
+        $if (rd(decl, N_C) != 0) { fail(cx, rdp(decl, N_TOK), "bad_variable", "an $extern variable is defined elsewhere and has no initial value"); }
+        $ret;
+    }
+    $var: ptr t <- rdp(g, G_TYPE);
+    $var: ptr d <- alloc(cx, DT_RECORD);
+    wrp(d, DT_NAME, sym_text(cx, rd(decl, N_A)));
+    wr(d, DT_SIZE, ty_size(t));
+    $var: ptr held <- enter_module(cx, decl);
+    $var: int64 align <- ty_align(t);
+    $var: int64 forced <- attribute_alignment(cx, rdp(decl, N_ATTR));
+    $if (forced > align) { align <- forced; }
+    wr(d, DT_ALIGN, align);
+    wrp(d, DT_ADDRESSES, list_new(cx));
+    wrp(d, DT_ATTR, rdp(decl, N_ATTR));
+    $if (rd(decl, N_KIND) == ND_CONST) { wr(d, DT_CONSTANT, 1); }
+    $if (rd(decl, N_C) != 0) { data_value(cx, d, 0, t, rdp(decl, N_C)); }
+    leave_module(cx, held);
+    list_push(cx, rdp(cx, X_DATA), d as int64);
+}
+
+# ---- functions --------------------------------------------------------------------------------------------------------------------------
+$fn: resolve_signature(ptr cx, ptr g) -> void {
+    $if (!begin_resolving(cx, g)) { $ret; }
+    $var: ptr decl <- rdp(g, G_DECL);
+    $var: ptr held <- enter_module(cx, decl);
+    $var: ptr t <- ty_new(cx, K_FN, 8, 8);
+    $var: ptr params <- list_new(cx);
+    $var: ptr p <- rdp(decl, N_B);
+    $while (p as int64 != 0) {
+        $var: ptr pt <- resolve_type(cx, rdp(p, N_B));
+        $if (ty_is_aggregate(pt)) { fail(cx, rdp(p, N_TOK), "aggregate_value", "a structure, union or array is passed as a pointer"); }
+        $if (ty_size(pt) == 0) { fail(cx, rdp(p, N_TOK), "bad_variable", "a parameter of this type has no size"); }
+        list_push(cx, params, pt as int64);
+        p <- rdp(p, N_NEXT);
+    }
+    wrp(t, TY_PARAMS, params);
+    wrp(t, TY_RETURN, t_void(cx));
+    $if (rd(decl, N_C) != 0) {
+        $var: ptr r <- resolve_type(cx, rdp(decl, N_C));
+        $if (ty_is_aggregate(r)) { fail(cx, rdp(decl, N_TOK), "aggregate_value", "a structure, union or array is returned through a pointer"); }
+        wrp(t, TY_RETURN, r);
+    }
+    wrp(g, G_TYPE, t);
+    leave_module(cx, held);
+    wr(g, G_STATE, 2);
+}
+$fn: check_main(ptr cx, ptr at, ptr t) -> void {
+    $var: ptr params <- rdp(t, TY_PARAMS);
+    $var: ptr r <- rdp(t, TY_RETURN);
+    $var: bool good <- ty_is_int(r) || ty_kind(r) == K_VOID;
+    $if (list_len(params) == 2) {
+        $var: ptr a <- list_get(params, 0) as ptr;
+        $var: ptr b <- list_get(params, 1) as ptr;
+        good <- good && ty_is_int(a) && ty_kind(b) == K_PTR;
+    } $else $if (list_len(params) != 0) { good <- false; }
+    $if (!good) { fail(cx, at, "bad_main", "main takes nothing or (int64 argc, ptr argv) and returns an integer or nothing"); }
+}
+$fn: lower_function(ptr cx, ptr g) -> void {
+    resolve_signature(cx, g);
+    $var: ptr decl <- rdp(g, G_DECL);
+    $var: ptr at <- rdp(decl, N_TOK);
+    $var: ptr t <- rdp(g, G_TYPE);
+    $var: ptr attrs <- rdp(decl, N_ATTR);
+    $var: int64 bits <- 0;
+    $if (attrs as int64 != 0) { bits <- rd(attrs, AT_BITS); }
+    $if (rd(decl, N_D) == 0) {
+        $if ((rd(decl, N_FLAGS) & FL_EXTERN) == 0) { fail(cx, at, "missing_body", "a function without a body is declared $extern"); }
+        $ret;
+    }
+    $var: ptr name <- sym_text(cx, rd(decl, N_A));
+    $if (str_eq(name, "main") && rd(cx, X_PROFILE) == PROFILE_USER) { check_main(cx, at, t); }
+    $var: ptr f <- alloc(cx, IF_BYTES);
+    wrp(f, IF_NAME, name);
+    wrp(f, IF_CODE, buf_new(cx, 4096));
+    wrp(f, IF_ATTR, attrs);
+    wrp(cx, X_FN, f);
+    wr(cx, X_TEMP, 0);
+    wrp(cx, X_SCOPE, list_new(cx));
+    wr(cx, X_BLOCK, 0);
+    wr(cx, X_LOCALS_NEXT, 0);
+    wr(cx, X_UNSAFE, 0);
+    $if ((rd(decl, N_FLAGS) & FL_UNSAFE) != 0) { wr(cx, X_UNSAFE, 1); }
+    wr(cx, X_DROPS, rd(decl, N_DROPS));
+    wrp(cx, X_RETURN, rdp(t, TY_RETURN));
+    wrp(cx, X_LOOPS, list_new(cx));
+    $var: ptr params <- rdp(t, TY_PARAMS);
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: ptr s <- rdp(rdp(decl, N_D), N_A);
+        $while (s as int64 != 0) {
+            $if (rd(s, N_KIND) != NS_ASM || rd(s, N_A) != 0 || rd(s, N_B) != 0) { fail(cx, rdp(s, N_TOK), "bad_naked", "a @naked function holds only $asm blocks without $in and $out"); }
+            # the block is the whole function: its safety is the function's own
+            wr(cx, X_UNSAFE, 1);
+            lower_assembly(cx, s);
+            s <- rdp(s, N_NEXT);
+        }
+        list_push(cx, rdp(cx, X_FUNCTIONS), f as int64);
+        $ret;
+    }
+    $if ((bits & ATTR_INTERRUPT) != 0) {
+        $var: int64 n <- list_len(params);
+        $if (ty_kind(rdp(t, TY_RETURN)) != K_VOID || n > 2 || (n >= 1 && ty_kind(list_get(params, 0) as ptr) != K_PTR)) { fail(cx, at, "bad_interrupt", "an interrupt handler returns nothing and takes nothing, (frame) or (frame, error_code)"); }
+        $if (n == 2) {
+            $var: ptr code <- list_get(params, 1) as ptr;
+            $if (!ty_is_int(code) || ty_size(code) != 8 || rd(cx, X_TARGET) != TARGET_X86_64) { fail(cx, at, "bad_interrupt", "the error code is a 64 bit integer and exists on x86_64 only"); }
+            wr(f, IF_ERRORCODE, 1);
+        }
+    }
+    $var: ptr p <- rdp(decl, N_B);
+    $var: int64 k <- 0;
+    $while (p as int64 != 0) {
+        $var: ptr pt <- list_get(params, k) as ptr;
+        $var: ptr l <- local_add(cx, rdp(p, N_TOK), rd(p, N_A), pt);
+        wr(l, LC_OFFSET, frame_space(cx, rdp(p, N_TOK), ty_size(pt), ty_align(pt)));
+        ir_emit(cx, rdp(p, N_TOK), IR_PARAMETER, 0, rd(l, LC_OFFSET), 0, k, width_of(pt));
+        p <- rdp(p, N_NEXT);
+        k <- k + 1;
+    }
+    $var: bool ends <- lower_block(cx, rdp(decl, N_D));
+    $if (!ends) {
+        $if (ty_kind(rdp(t, TY_RETURN)) != K_VOID) { fail_name(cx, at, "missing_return", "control can reach the end of this function without a value", rd(decl, N_A)); }
+        wr(cx, X_TEMP, 0);
+        ir_emit(cx, at, IR_RETURN, 0, 0 - 1, 0, 0, 8);
+    }
+    list_push(cx, rdp(cx, X_FUNCTIONS), f as int64);
+}
+
+# ---- the program ------------------------------------------------------------------------------------------------------------------------
+$fn: declare(ptr cx, ptr decl) -> void {
+    $var: int64 k <- rd(decl, N_KIND);
+    $var: ptr at <- rdp(decl, N_TOK);
+    $var: int64 sym <- rd(decl, N_A);
+    $if (k == ND_FN) { global_add(cx, at, sym, GK_FN, decl); }
+    $else $if (k == ND_VAR) { global_add(cx, at, sym, GK_VAR, decl); }
+    $else $if (k == ND_CONST) {
+        # a constant array is read only static data
+        $if (rd(decl, N_B) != 0 && rd(rdp(decl, N_B), N_KIND) == NT_ARRAY) { global_add(cx, at, sym, GK_VAR, decl); }
+        $else { global_add(cx, at, sym, GK_CONST, decl); }
+    } $else {
+        $var: ptr g <- global_add(cx, at, sym, GK_TYPE, decl);
+        $var: int64 kind <- K_ENUM;
+        $if (k == ND_STRUCT) { kind <- K_STRUCT; }
+        $if (k == ND_UNION) { kind <- K_UNION; }
+        $var: ptr t <- ty_new(cx, kind, 0, 1);
+        wr(t, TY_NAME, sym);
+        wrp(t, TY_DECL, decl);
+        wrp(g, G_TYPE, t);
+        $if (k != ND_ENUM) { wr(g, G_STATE, 2); }
+    }
+}
+$fn: program_init(ptr cx) -> void {
+    wrp(cx, X_FUNCTIONS, list_new(cx));
+    wrp(cx, X_STRINGS, list_new(cx));
+    wrp(cx, X_DATA, list_new(cx));
+    wrp(cx, X_SCOPE, list_new(cx));
+    wrp(cx, X_UNDEFINED, list_new(cx));
+}
+# declares every name of the loaded modules, checks every declaration and lowers every function, in the order of the source
+$fn: lower_program(ptr cx) -> void {
+    $var: ptr decls <- rdp(cx, X_DECLS);
+    $var: int64 i <- 0;
+    $while (i < list_len(decls)) { declare(cx, list_get(decls, i) as ptr); i <- i + 1; }
+    i <- 0;
+    $while (i < list_len(decls)) {
+        $var: ptr decl <- list_get(decls, i) as ptr;
+        $var: ptr g <- global_find(cx, rd(decl, N_A));
+        $var: int64 k <- rd(g, G_KIND);
+        $if (k == GK_TYPE) {
+            $if (rd(decl, N_KIND) == ND_ENUM) { $if (rd(g, G_STATE) != 2) { resolve_enum(cx, g); } }
+            $else { layout(cx, rdp(decl, N_TOK), rdp(g, G_TYPE)); }
+        } $else $if (k == GK_CONST) { resolve_constant(cx, g); }
+        $else $if (k == GK_VAR) { emit_global(cx, g); }
+        $else { resolve_signature(cx, g); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < list_len(decls)) {
+        $var: ptr decl <- list_get(decls, i) as ptr;
+        $if (rd(decl, N_KIND) == ND_FN) { lower_function(cx, global_find(cx, rd(decl, N_A))); }
+        i <- i + 1;
+    }
+}
