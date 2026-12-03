@@ -1874,9 +1874,15 @@ $fn: import_finish(ptr cx, int64 m, int64 dest, int64 glob, ptr listbuf, int64 n
     }
 }
 
+$fn: is_facade_path(ptr p) -> bool {
+    $var: int64 n <- str_len(p);
+    $ret n >= 9 && mem_eq(p + (n - 9), "/vpi.vtra", 9);
+}
+
 # finds the imports of module m (and, recursively, of what it imports); fills the dependency order
 $fn: discover(ptr cx, int64 m) -> void {
     $var: ptr rec <- mod_rec(cx, m);
+    $var: bool facade <- is_facade_path(rd(rec, 0) as ptr);
     wr(rec, 24, 1);
     mod_select(cx, m);
     wr(cx, C_QUIET, 1);
@@ -1888,6 +1894,8 @@ $fn: discover(ptr cx, int64 m) -> void {
     $loop {
         $if (rd(cx, L_KIND) == K_EOF) { $break; }
         $if (depth == 0 && (at_word(cx, "$import") || at_word(cx, "$use"))) { process_import(cx, m); skip_semis(cx); $continue; }
+        # the children of a package facade: what it declares with "$module: name;" is reachable through it
+        $if (depth == 0 && facade && at_word(cx, "$module")) { process_import(cx, m); skip_semis(cx); $continue; }
         $if (depth == 0 && at_word(cx, "$pub")) {
             # "$pub $module: name;" in a package facade: the names of the submodule are visible through the facade
             $var: ptr psv <- arena_alloc(cx, LEX_SAVE_BYTES);
@@ -4873,10 +4881,13 @@ $fn: call_helper(ptr cx, ptr name, int64 nlen, ptr regs, int64 at) -> bool {
     $ret true;
 }
 
+# text, or a slice of bytes (the same value in the level one rules) next to text
+$fn: is_textual(ptr cx, int64 t) -> bool { $ret is_strish(cx, t) || (t >= T_USER && ty_is_slice(cx, t) && ty_first_arg(cx, t) == T_U8); }
+
 # + on text concatenates; == and != compare content; anything else is refused
 $fn: str_operator(ptr cx, int64 op) -> void {
     $var: int64 st <- str_type(cx);
-    $if (!is_strish(cx, rd(cx, P_L_T)) || !is_strish(cx, rd(cx, P_T))) { p_fail(cx, E_TYPE_MISMATCH, "text combines only with text"); $ret; }
+    $if (!is_textual(cx, rd(cx, P_L_T)) || !is_textual(cx, rd(cx, P_T))) { p_fail(cx, E_TYPE_MISMATCH, "text combines only with text"); $ret; }
     $if (op != VO_ADD && !is_cmp_op(op)) { p_fail(cx, E_BAD_OPERAND, "text supports only +, == and the comparisons"); $ret; }
     $var: int64 at <- rd(cx, V_SRCOFF);
     $if (!coerce(cx, st)) { $ret; }
