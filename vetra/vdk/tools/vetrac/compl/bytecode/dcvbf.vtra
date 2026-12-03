@@ -8369,6 +8369,8 @@ $fn: tr_op_len(ptr tr, ptr src, int64 size, int64 pos) -> int64 {
                 j <- j + 1;
             }
             $if (ok == 1 && (load_u8(src + pos + l - 1) == 115 || load_u8(src + pos + l - 1) == 114) && pos + l < size && is_idchar(load_u8(src + pos + l))) { ok <- 0; }
+            # the exact comparisons are two tokens for the lexer and the formatter: "==" "="
+            $if (ok == 1 && l == 3 && load_u8(src + pos + 1) == 61 && load_u8(src + pos + 2) == 61 && (load_u8(src + pos) == 61 || load_u8(src + pos) == 33 || load_u8(src + pos) == 60 || load_u8(src + pos) == 62)) { ok <- 0; }
             $if (ok == 1 && tr_known_op(tr, src + pos, l)) { $ret l; }
         }
         l <- l - 1;

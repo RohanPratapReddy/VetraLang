@@ -22,6 +22,11 @@ $const: int64 OFF_CODE_BUF     <- 0x1E00000;
 $const: int64 OFF_DFN_TAB      <- 0x3800000;
 $const: int64 OFF_DFN_SCRATCH  <- 0x3860000;
 $const: int64 OFF_BIGNUM       <- 0x3A00000;
+# tables that grow with the size of the program: function names (80 bytes each), call patches and string patches (16 bytes each), function addresses
+$const: int64 OFF_FN_NAMES     <- 0x3B00000;
+$const: int64 OFF_CALL_PATCH   <- 0x3C80000;
+$const: int64 OFF_STR_PATCH    <- 0x3E80000;
+$const: int64 OFF_FN_ADDR      <- 0x3F80000;
 
 $enum: OutMode : uint8 {
     Elf64   = 0,
@@ -647,7 +652,7 @@ $fn: check_fn_addrs(ptr st) -> void {
     $var: int64 i <- 0;
     $while (i < n) {
         $var: int64 uid <- load_i64(st + OFF_DFN_SCRATCH + 0x100 + i * 8);
-        $if (load_i64(st + 0x10000 + (uid - 1) * 80 + 72) == 0) { die_msg(st, "[ERR_BOOT_004] unknown function\n", 32); }
+        $if (load_i64(st + OFF_FN_NAMES + (uid - 1) * 80 + 72) == 0) { die_msg(st, "[ERR_BOOT_004] unknown function\n", 32); }
         i <- i + 1;
     }
 }
@@ -833,10 +838,10 @@ $fn: find_or_add_fn(ptr st, ptr name) -> int64 {
     $var: int64 cnt <- sg(st, 88);
     $var: int64 i <- 0;
     $while (i < cnt) {
-        $if (str_eq(st + 0x10000 + i * 80, name) == 1) { $ret i + 1; }
+        $if (str_eq(st + OFF_FN_NAMES + i * 80, name) == 1) { $ret i + 1; }
         i <- i + 1;
     }
-    $var: ptr p <- st + 0x10000 + cnt * 80;
+    $var: ptr p <- st + OFF_FN_NAMES + cnt * 80;
     str_copy(p, name);
     store_i64(p + 64, cnt + 1);
     ss(st, 88, cnt + 1);
@@ -1798,7 +1803,7 @@ $fn: parse_fn_vbf(ptr st, int64 is_mtd, ptr cls_name) -> void {
         uid <- find_or_add_fn(st, tmp_buf(st));
         vbf_push(st, (0x84 <&s 56) | (0x300000 <&s 32) | uid);
     }
-    store_i64(st + 0x10000 + (uid - 1) * 80 + 72, 1);
+    store_i64(st + OFF_FN_NAMES + (uid - 1) * 80 + 72, 1);
     ss(st, 336, 0);
     $if (is_mtd == 0) { ss(st, 336, dfn_find(st, tmp_buf(st)) & 1); }
     vbf_begin_scope(st, ScopeKind::Container as int64, uid);
@@ -3225,8 +3230,8 @@ $fn: lower_vbf_to_x86(ptr st) -> void {
     emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x74); emit_u8(st, 0x24); emit_u8(st, 0x08);
     emit_u8(st, 0xE8);
     $var: int64 cpc <- sg(st, 136);
-    store_i64(st + 0x40000 + cpc * 16, sg(st, 72));
-    store_i64(st + 0x40000 + cpc * 16 + 8, sg(st, 280));
+    store_i64(st + OFF_CALL_PATCH + cpc * 16, sg(st, 72));
+    store_i64(st + OFF_CALL_PATCH + cpc * 16 + 8, sg(st, 280));
     ss(st, 136, cpc + 1);
     emit_u32(st, 0);
     emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC7);
@@ -3249,7 +3254,7 @@ $fn: lower_vbf_to_x86(ptr st) -> void {
         $if (msb == 0x84) {
             $var: int64 ckind <- (sub >&s 20) & 0xF;
             $if (ckind == 3 || ckind == 4) {
-                store_i64(st + 0xD0000 + pay * 8, sg(st, 72));
+                store_i64(st + OFF_FN_ADDR + pay * 8, sg(st, 72));
                 emit_u8(st, 0x55); emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xE5);
                 emit_u8(st, 0x48); emit_u8(st, 0x81); emit_u8(st, 0xEC);
                 fpatch <- sg(st, 72); emit_u32(st, 0);
@@ -3302,8 +3307,8 @@ $fn: lower_vbf_to_x86(ptr st) -> void {
         } $else $if (vop == 3) {
             emit_u8(st, 0x48); emit_u8(st, 0xB8);
             $var: int64 spc <- sg(st, 152);
-            store_i64(st + 0x98000 + spc * 16, sg(st, 72));
-            store_i64(st + 0x98000 + spc * 16 + 8, pay);
+            store_i64(st + OFF_STR_PATCH + spc * 16, sg(st, 72));
+            store_i64(st + OFF_STR_PATCH + spc * 16 + 8, pay);
             ss(st, 152, spc + 1);
             emit_u64(st, 0);
         } $else $if (vop == 4) {
@@ -3349,16 +3354,16 @@ $fn: lower_vbf_to_x86(ptr st) -> void {
             $while (j > nstk) { j <- j - 1; emit_pop_arg(st, j - nstk); }
             emit_u8(st, 0xE8);
             $var: int64 cp_i <- sg(st, 136);
-            store_i64(st + 0x40000 + cp_i * 16, sg(st, 72));
-            store_i64(st + 0x40000 + cp_i * 16 + 8, uid);
+            store_i64(st + OFF_CALL_PATCH + cp_i * 16, sg(st, 72));
+            store_i64(st + OFF_CALL_PATCH + cp_i * 16 + 8, uid);
             ss(st, 136, cp_i + 1);
             emit_u32(st, 0);
             $if (nstk > 0) { emit_u8(st, 0x48); emit_u8(st, 0x81); emit_u8(st, 0xC4); emit_u32(st, nstk * 8); }
         } $else $if (vop == 30) {
             emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x05);
             $var: int64 fa_i <- sg(st, 136);
-            store_i64(st + 0x40000 + fa_i * 16, sg(st, 72));
-            store_i64(st + 0x40000 + fa_i * 16 + 8, pay);
+            store_i64(st + OFF_CALL_PATCH + fa_i * 16, sg(st, 72));
+            store_i64(st + OFF_CALL_PATCH + fa_i * 16 + 8, pay);
             ss(st, 136, fa_i + 1);
             emit_u32(st, 0);
         } $else $if (vop == 31) {
@@ -3392,8 +3397,8 @@ $fn: lower_vbf_to_x86(ptr st) -> void {
     $var: int64 cpc_end <- sg(st, 136);
     $var: int64 k <- 0;
     $while (k < cpc_end) {
-        $var: ptr cp <- st + 0x40000 + k * 16;
-        $var: int64 tgt <- load_i64(st + 0xD0000 + load_i64(cp + 8) * 8);
+        $var: ptr cp <- st + OFF_CALL_PATCH + k * 16;
+        $var: int64 tgt <- load_i64(st + OFF_FN_ADDR + load_i64(cp + 8) * 8);
         patch_rel32(st, load_i64(cp + 0), tgt);
         k <- k + 1;
     }
@@ -3401,7 +3406,7 @@ $fn: lower_vbf_to_x86(ptr st) -> void {
     $var: int64 cpos <- sg(st, 72);
     k <- 0;
     $while (k < spc) {
-        $var: ptr sp <- st + 0x98000 + k * 16;
+        $var: ptr sp <- st + OFF_STR_PATCH + k * 16;
         store_i64(st + OFF_CODE_BUF + load_i64(sp + 0), 0x400078 + cpos + load_i64(sp + 8));
         k <- k + 1;
     }

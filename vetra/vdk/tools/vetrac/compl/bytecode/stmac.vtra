@@ -1,0 +1,1233 @@
+# ============================================================================
+# state machines
+# ============================================================================
+# A $stmac block becomes an ordinary struct with an impl, written as source text into a module of its own that the declaring module imports (and that
+# imports the declaring module, so states and actions resolve there). Both layouts of the conventions are read: the short form ($init / $current_state,
+# $states, $transition in either spelling, "$a -> $b : action") and the block form ($state:: $struct:, $stdef, $stvar, $stmtd, $stev, $stinit, $stend,
+# $sthooks, $stgph, $sterr).
+#
+#   $struct: M { uint32 current_state; uint32 prev_state; uint64 state_age; ... machine variables, event payloads, guard inputs, state records }
+#   $impl: M { init() state() is_in(id) done() clock() trigger() step() dispatch(event) tick(ns) pause() resume() hlt() restart() reset()
+#              one method per named event }
+#
+# State numbers follow the first appearance, the initial state first. A step takes the first transition in declaration order whose source is the
+# current state, whose event matches and whose guard holds: exit hook of the source, transition hooks and body, commit, entry hook of the target.
+# Free names in a guard of the short form (a lowercase name that is not called and is not a global) are inputs: fields of the machine, bool when
+# only used as a truth value, int64 otherwise. Durations are nanoseconds.
+
+# machine under generation (record SM_BYTES): offsets
+$const: int64 SM_STATES <- 0;
+$const: int64 SM_NAMES <- 8;
+$const: int64 SM_INPUTS <- 16;
+$const: int64 SM_BLOCK <- 24;
+$const: int64 SM_GLOBALS <- 32;
+$const: int64 SM_DECL <- 40;
+$const: int64 SM_METH <- 48;
+$const: int64 SM_TRANS <- 56;
+$const: int64 SM_EXIT <- 64;
+$const: int64 SM_ONTR <- 72;
+$const: int64 SM_ENTER <- 80;
+$const: int64 SM_STAY <- 88;
+$const: int64 SM_TIMEOUT <- 96;
+$const: int64 SM_INVALID <- 104;
+$const: int64 SM_EVMETH <- 112;
+$const: int64 SM_VARS <- 120;
+$const: int64 SM_PROB <- 128;
+$const: int64 SM_USED <- 136;
+$const: int64 SM_END <- 144;
+$const: int64 SM_NEXTEV <- 152;
+$const: int64 SM_FIELDSOF <- 160;
+$const: int64 SM_BYTES <- 192;
+# kinds of a name of the machine
+$const: int64 SN_VAR <- 1;
+$const: int64 SN_PAYLOAD <- 2;
+$const: int64 SN_METHOD <- 4;
+$const: int64 SN_EVENT <- 5;
+$const: int64 SM_NAMECAP <- 600;
+$const: int64 SM_STATECAP <- 120;
+
+# a growing text buffer: 0 base, 8 length, 16 capacity
+$fn: tb_new(ptr cx, int64 cap) -> ptr {
+    $var: ptr t <- arena_alloc(cx, 32);
+    wr(t, 0, perm_alloc(cx, cap) as int64); wr(t, 8, 0); wr(t, 16, cap);
+    $ret t;
+}
+$fn: tb_put(ptr t, ptr s, int64 n) -> void {
+    $if (rd(t, 8) + n + 2 > rd(t, 16)) { $ret; }
+    mem_copy(rd(t, 0) as ptr + rd(t, 8), s, n);
+    wr(t, 8, rd(t, 8) + n);
+}
+$fn: tb_str(ptr t, ptr s) -> void { tb_put(t, s, str_len(s)); }
+$fn: tb_chr(ptr t, int64 c) -> void {
+    $if (rd(t, 8) + 3 > rd(t, 16)) { $ret; }
+    store_u8(rd(t, 0) as ptr + rd(t, 8), c as uint8);
+    wr(t, 8, rd(t, 8) + 1);
+}
+$fn: tb_int(ptr t, int64 v) -> void {
+    $if (v >= 10) { tb_int(t, v / 10); }
+    tb_chr(t, 48 + v % 10);
+}
+$fn: tb_buf(ptr t, ptr from) -> void { tb_put(t, rd(from, 0) as ptr, rd(from, 8)); }
+# the current token's text and a space (a statement end becomes a semicolon)
+$fn: tb_tok(ptr cx, ptr t) -> void {
+    $if (rd(cx, L_KIND) == K_SEMI) { tb_str(t, "; "); $ret; }
+    tb_put(t, tok_ptr(cx), tok_len(cx));
+    tb_chr(t, 32);
+}
+
+# state table: 0 count, then (name pointer, length) pairs
+$fn: st_find(ptr tab, ptr name, int64 len) -> int64 {
+    $var: int64 n <- rd(tab, 0);
+    $var: int64 i <- 0;
+    $while (i < n) { $if (rd(tab, 8 + i * 16 + 8) == len && mem_eq(rd(tab, 8 + i * 16) as ptr, name, len)) { $ret i; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: st_id(ptr tab, ptr name, int64 len) -> int64 {
+    $var: int64 f <- st_find(tab, name, len);
+    $if (f >= 0) { $ret f; }
+    $var: int64 n <- rd(tab, 0);
+    $if (n >= SM_STATECAP) { $ret 0 - 1; }
+    wr(tab, 8 + n * 16, name as int64); wr(tab, 8 + n * 16 + 8, len); wr(tab, 0, n + 1);
+    $ret n;
+}
+# names of the machine: 0 count, then 32-byte entries (name, length, kind, value)
+$fn: sn_find(ptr sm, ptr name, int64 len) -> ptr {
+    $var: ptr t <- rd(sm, SM_NAMES) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(t, 0)) { $if (rd(t, 16 + i * 32) == len && mem_eq(rd(t, 8 + i * 32) as ptr, name, len)) { $ret t + 8 + i * 32; } i <- i + 1; }
+    $ret 0 as ptr;
+}
+$fn: sn_add(ptr sm, ptr name, int64 len, int64 kind, int64 val) -> ptr {
+    $var: ptr e <- sn_find(sm, name, len);
+    $if (e as int64 != 0) { $ret e; }
+    $var: ptr t <- rd(sm, SM_NAMES) as ptr;
+    $var: int64 n <- rd(t, 0);
+    $if (n >= SM_NAMECAP) { $ret t + 8; }
+    wr(t, 8 + n * 32, name as int64); wr(t, 16 + n * 32, len); wr(t, 24 + n * 32, kind); wr(t, 32 + n * 32, val); wr(t, 0, n + 1);
+    $ret t + 8 + n * 32;
+}
+# input table: 0 count, then (name, length, 1 while every use looks like a truth value) triples
+$fn: in_id(ptr tab, ptr name, int64 len) -> int64 {
+    $var: int64 n <- rd(tab, 0);
+    $var: int64 i <- 0;
+    $while (i < n) { $if (rd(tab, 8 + i * 24 + 8) == len && mem_eq(rd(tab, 8 + i * 24) as ptr, name, len)) { $ret i; } i <- i + 1; }
+    $if (n >= 60) { $ret 0 - 1; }
+    wr(tab, 8 + n * 24, name as int64); wr(tab, 8 + n * 24 + 8, len); wr(tab, 8 + n * 24 + 16, 1); wr(tab, 0, n + 1);
+    $ret n;
+}
+$fn: sm_bit(ptr bits, int64 i) -> bool { $ret i >= 0 && load_u8(bits + i) != 0; }
+$fn: sm_set_bit(ptr bits, int64 i) -> void { $if (i >= 0) { store_u8(bits + i, 1); } }
+
+$fn: tok_word(ptr cx) -> bool { $ret rd(cx, L_KIND) == K_IDENT || rd(cx, L_KIND) == K_DOLLAR; }
+# the name written by the current token: a word or a string
+$fn: sm_name_ptr(ptr cx) -> ptr {
+    $if (rd(cx, L_KIND) == K_STR) { $ret perm_copy(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX)); }
+    $ret perm_copy(cx, tok_ptr(cx), tok_len(cx));
+}
+$fn: sm_name_len(ptr cx) -> int64 {
+    $if (rd(cx, L_KIND) == K_STR) { $ret rd(cx, L_SFX); }
+    $ret tok_len(cx);
+}
+$fn: sm_colons(ptr cx) -> void { $while (accept_op(cx, op1(58)) || accept_op(cx, op2(58, 58))) { } }
+# "[$struct :] [&] $name" -> the state number, -1 when there is no name here
+$fn: sm_state_read(ptr cx, ptr sm) -> int64 {
+    accept_op(cx, op1(38));
+    $if (at_word(cx, "$struct")) { lex_next(cx); sm_colons(cx); }
+    accept_op(cx, op1(38));
+    $if (!tok_word(cx) && rd(cx, L_KIND) != K_STR) { $ret 0 - 1; }
+    $var: int64 id <- st_id(rd(sm, SM_STATES) as ptr, sm_name_ptr(cx), sm_name_len(cx));
+    lex_next(cx);
+    $ret id;
+}
+# skips a balanced group that starts at the current opening bracket
+$fn: sm_skip_block(ptr cx) -> void {
+    $var: int64 d <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(123)) || tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(91))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(125)) || tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(93))) { d <- d - 1; }
+        lex_next(cx);
+        $if (d <= 0) { $break; }
+    }
+}
+# skips tokens up to a ',' ')' or '}' of this level, or a statement end
+$fn: sm_skip_value(ptr cx) -> void {
+    $var: int64 d <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (d == 0 && (tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(125)) || rd(cx, L_KIND) == K_SEMI)) { $break; }
+        $if (tok_is_op(cx, op1(123)) || tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(91))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(125)) || tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(93))) { d <- d - 1; }
+        lex_next(cx);
+    }
+}
+
+# the number of the event named at the current token (a word, a string or an integer value); words and strings get a method of their own
+$fn: sm_event(ptr cx, ptr sm) -> int64 {
+    $if (rd(cx, L_KIND) == K_INT) { $var: int64 v <- 4294967296 + rd(cx, L_VAL); lex_next(cx); $ret v; }
+    $if (!tok_word(cx) && rd(cx, L_KIND) != K_STR) { $ret 0; }
+    $var: ptr np <- sm_name_ptr(cx);
+    $var: int64 nl <- sm_name_len(cx);
+    lex_next(cx);
+    $if (name_is(np, nl, "clock") || name_is(np, nl, "$clock")) { $ret 1; }
+    $if (name_is(np, nl, "trigger") || name_is(np, nl, "$trigger")) { $ret 2; }
+    $var: ptr e <- sn_find(sm, np, nl);
+    $if (e as int64 != 0 && rd(e, 16) == SN_EVENT) { $ret rd(e, 24); }
+    $var: int64 code <- rd(sm, SM_NEXTEV);
+    wr(sm, SM_NEXTEV, code + 1);
+    $if (e as int64 == 0) { sn_add(sm, np, nl, SN_EVENT, code); }
+    $ret code;
+}
+# a duration in nanoseconds written as one literal
+$fn: sm_duration(ptr cx) -> int64 {
+    $var: int64 v <- 0;
+    $if (rd(cx, L_KIND) == K_INT) { v <- rd(cx, L_VAL); lex_next(cx); }
+    $ret v;
+}
+
+# ---- the text of expressions and bodies -----------------------------------------------------------------------------------------------------
+# copies the token at the lexer into t, naming the members of the machine through $cslf. mode 1: the free names of a short-form guard become inputs
+$fn: sm_copy_token(ptr cx, ptr sm, ptr t, int64 mode, int64 prevk) -> void {
+    $if (rd(cx, L_KIND) == K_SEMI) { tb_str(t, "; "); lex_next(cx); $ret; }
+    $var: ptr p <- tok_ptr(cx);
+    $var: int64 l <- tok_len(cx);
+    $var: ptr states <- rd(sm, SM_STATES) as ptr;
+    $if (rd(cx, L_KIND) == K_OP && (rd(cx, L_VAL) == op2(61, 61) || rd(cx, L_VAL) == op2(33, 61))) {
+        tb_put(t, p, l); tb_chr(t, 32);
+        lex_next(cx);
+        accept_op(cx, op1(61));
+        $ret;
+    }
+    $if (rd(cx, L_KIND) == K_OP && rd(cx, L_VAL) == op1(38)) {
+        # "&$state" names the state
+        $var: ptr s0 <- arena_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, s0);
+        lex_next(cx);
+        $if (rd(cx, L_KIND) == K_DOLLAR && st_find(states, tok_ptr(cx), tok_len(cx)) >= 0) { $ret; }
+        lex_restore(cx, s0);
+        tb_tok(cx, t); lex_next(cx); $ret;
+    }
+    $if (!tok_word(cx)) { tb_tok(cx, t); lex_next(cx); $ret; }
+    $var: int64 kind <- rd(cx, L_KIND);
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool called <- tok_is_op(cx, op1(40));
+    $var: bool dotted <- tok_is_op(cx, op1(46));
+    $var: bool pathed <- tok_is_op(cx, op2(58, 58));
+    $if (prevk == 1) { tb_put(t, p, l); tb_chr(t, 32); $ret; }
+    $if (kind == K_DOLLAR) {
+        $if (name_is(p, l, "$current_state")) { tb_str(t, "$cslf.current_state "); $ret; }
+        $if (name_is(p, l, "$prev_state")) { tb_str(t, "$cslf.prev_state "); $ret; }
+        $if (name_is(p, l, "$state_age")) { tb_str(t, "$cslf.state_age "); $ret; }
+        $if (name_is(p, l, "$trigger") && called) {
+            lex_next(cx);
+            $if (tok_word(cx) || rd(cx, L_KIND) == K_STR) {
+                tb_str(t, "$cslf."); tb_put(t, sm_name_ptr(cx), sm_name_len(cx));
+                lex_next(cx);
+                $if (tok_is_op(cx, op1(40))) { $while (rd(cx, L_KIND) != K_EOF && !tok_is_op(cx, op1(41))) { tb_tok(cx, t); lex_next(cx); } tb_str(t, ") "); lex_next(cx); }
+                $else { tb_str(t, "() "); }
+                accept_op(cx, op1(41));
+            }
+            $ret;
+        }
+    }
+    $if (!pathed) {
+        $var: int64 sid <- st_find(states, p, l);
+        $if (sid >= 0) {
+            $if (dotted) { sm_set_bit(rd(sm, SM_USED) as ptr, sid); tb_str(t, "$cslf.sd_"); tb_int(t, sid); tb_chr(t, 32); $ret; }
+            $if (kind == K_DOLLAR) { tb_int(t, sid); tb_chr(t, 32); $ret; }
+        }
+        $var: ptr e <- sn_find(sm, p, l);
+        $if (e as int64 != 0 && (rd(e, 16) == SN_VAR || rd(e, 16) == SN_PAYLOAD || (rd(e, 16) == SN_METHOD && called))) { tb_str(t, "$cslf."); tb_put(t, p, l); tb_chr(t, 32); $ret; }
+        $if (mode == 1 && kind == K_IDENT && !called && !dotted && !name_is(p, l, "true") && !name_is(p, l, "false") && !name_is(p, l, "as")) {
+            $var: int64 c0 <- load_u8(p);
+            $if (((c0 >= 97 && c0 <= 122) || c0 == 95) && st_find(rd(sm, SM_GLOBALS) as ptr, p, l) < 0 && prim_type_name(p, l) == 0) {
+                $var: int64 id <- in_id(rd(sm, SM_INPUTS) as ptr, p, l);
+                $if (id >= 0) {
+                    # a name compared with something else than true or false is a number
+                    $if (rd(cx, L_KIND) == K_OP && !tok_is_op(cx, op1(41)) && !tok_is_op(cx, op2(38, 38)) && !tok_is_op(cx, op2(124, 124)) && !tok_is_op(cx, op1(44))) {
+                        $var: ptr s2 <- arena_alloc(cx, LEX_SAVE_BYTES);
+                        lex_save(cx, s2);
+                        lex_next(cx);
+                        accept_op(cx, op1(61));
+                        $if (!(rd(cx, L_KIND) == K_IDENT && (name_is(tok_ptr(cx), tok_len(cx), "true") || name_is(tok_ptr(cx), tok_len(cx), "false")))) { wr(rd(sm, SM_INPUTS) as ptr, 8 + id * 24 + 16, 0); }
+                        lex_restore(cx, s2);
+                    }
+                }
+                tb_str(t, "$cslf."); tb_put(t, p, l); tb_chr(t, 32); $ret;
+            }
+        }
+    }
+    tb_put(t, p, l);
+    $if (!pathed) { tb_chr(t, 32); }
+}
+$fn: prim_type_name(ptr p, int64 n) -> int64 { $if (derive_is_prim(p, n)) { $ret 1; } $ret 0; }
+# the tokens of a block "{ ... }" into t, without the outer braces
+$fn: sm_copy_body(ptr cx, ptr sm, ptr t) -> void {
+    $if (!tok_is_op(cx, op1(123))) { $ret; }
+    lex_next(cx);
+    $var: int64 d <- 1;
+    $var: int64 prevk <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(123))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(125))) { d <- d - 1; $if (d == 0) { lex_next(cx); $break; } }
+        $var: int64 nk <- 0;
+        $if (tok_is_op(cx, op1(46)) || tok_is_op(cx, op2(58, 58))) { nk <- 1; }
+        sm_copy_token(cx, sm, t, 0, prevk);
+        prevk <- nk;
+    }
+    tb_str(t, "; ");
+}
+# the tokens of a value up to ',' ')' ';' or the end of the line at this level, into t
+$fn: sm_copy_value(ptr cx, ptr sm, ptr t, int64 mode) -> void {
+    $var: int64 d <- 0;
+    $var: int64 prevk <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (d == 0 && (tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(125)) || rd(cx, L_KIND) == K_SEMI)) { $break; }
+        $if (tok_is_op(cx, op1(123)) || tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(91))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(125)) || tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(93))) { d <- d - 1; }
+        $var: int64 nk <- 0;
+        $if (tok_is_op(cx, op1(46)) || tok_is_op(cx, op2(58, 58))) { nk <- 1; }
+        sm_copy_token(cx, sm, t, mode, prevk);
+        prevk <- nk;
+    }
+}
+
+# ---- collection of the names ----------------------------------------------------------------------------------------------------------------
+# the fields of a state record or of $stvar at the current '{': "type name;" lines. kind > 0 records the names in the machine. The text goes to t with
+# "=" read as "<-"
+$fn: sm_fields(ptr cx, ptr sm, ptr t, int64 kind) -> void {
+    $if (!tok_is_op(cx, op1(123))) { $ret; }
+    lex_next(cx);
+    $var: int64 d <- 0;
+    $var: ptr lastp <- 0 as ptr;
+    $var: int64 lastl <- 0;
+    $var: int64 named <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (d == 0 && tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+        $if (d == 0 && (rd(cx, L_KIND) == K_SEMI || tok_is_op(cx, op1(44)))) {
+            $if (kind > 0 && named == 0 && lastp as int64 != 0) { sn_add(sm, lastp, lastl, kind, 0); }
+            $if (lastp as int64 != 0 || named == 1) { tb_str(t, "; "); }
+            named <- 0; lastp <- 0 as ptr;
+            lex_next(cx); $continue;
+        }
+        $if (d == 0 && (tok_is_op(cx, op1(61)) || tok_is_op(cx, op2(60, 45)))) {
+            $if (kind > 0 && named == 0 && lastp as int64 != 0) { sn_add(sm, lastp, lastl, kind, 0); }
+            named <- 1;
+            tb_str(t, "<- ");
+            lex_next(cx); $continue;
+        }
+        $if (tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(40))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(41))) { d <- d - 1; }
+        $if (d == 0 && tok_word(cx) && named == 0) {
+            $if (name_is(tok_ptr(cx), tok_len(cx), "$field")) { lex_next(cx); sm_colons(cx); $continue; }
+            lastp <- perm_copy(cx, tok_ptr(cx), tok_len(cx)); lastl <- tok_len(cx);
+        }
+        tb_tok(cx, t);
+        lex_next(cx);
+    }
+    $if (lastp as int64 != 0 || named == 1) { $if (kind > 0 && named == 0 && lastp as int64 != 0) { sn_add(sm, lastp, lastl, kind, 0); } tb_str(t, "; "); }
+}
+# "$state:: $struct: { $a { fields } $b { fields } }": the records become structs of the generated module
+$fn: sm_state_records(ptr cx, ptr sm) -> void {
+    sm_colons(cx);
+    $if (at_word(cx, "$struct")) { lex_next(cx); sm_colons(cx); }
+    $if (!tok_is_op(cx, op1(123))) { $ret; }
+    lex_next(cx);
+    $loop {
+        skip_semis(cx);
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+        $if (at_word(cx, "$struct")) { lex_next(cx); sm_colons(cx); $continue; }
+        $if (!tok_word(cx)) { lex_next(cx); $continue; }
+        $var: ptr np <- perm_copy(cx, tok_ptr(cx), tok_len(cx));
+        $var: int64 nl <- tok_len(cx);
+        lex_next(cx);
+        skip_semis(cx);
+        $if (!tok_is_op(cx, op1(123))) { $continue; }
+        st_id(rd(sm, SM_STATES) as ptr, np, nl);
+        $var: ptr d <- rd(sm, SM_DECL) as ptr;
+        tb_str(d, "$struct: "); tb_put(d, np, nl); tb_str(d, " { ");
+        $var: int64 before <- rd(d, 8);
+        sm_fields(cx, sm, d, 0);
+        $if (rd(d, 8) == before) { tb_str(d, "uint8 unit; "); }
+        tb_str(d, "}\n");
+        st_set_declared(sm, st_find(rd(sm, SM_STATES) as ptr, np, nl));
+    }
+}
+$fn: st_set_declared(ptr sm, int64 id) -> void { sm_set_bit(rd(sm, SM_FIELDSOF) as ptr, id); }
+# "$stdef: { $n = 3; $a, $b, $c }" or "$stdef: "name" { $on: "event" -> "target"; }"
+$fn: sm_stdef(ptr cx, ptr sm) -> void {
+    sm_colons(cx);
+    $if (rd(cx, L_KIND) == K_STR) {
+        $var: int64 from <- st_id(rd(sm, SM_STATES) as ptr, sm_name_ptr(cx), sm_name_len(cx));
+        lex_next(cx);
+        skip_semis(cx);
+        $if (!tok_is_op(cx, op1(123))) { $ret; }
+        lex_next(cx);
+        $loop {
+            skip_semis(cx);
+            $if (rd(cx, L_KIND) == K_EOF) { $break; }
+            $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+            $if (at_word(cx, "$on")) {
+                lex_next(cx); sm_colons(cx);
+                $var: int64 ev <- sm_event(cx, sm);
+                $var: ptr g <- tb_new(cx, 4096);
+                $if (accept_op(cx, op2(45, 62))) {
+                    $var: int64 to <- sm_state_read(cx, sm);
+                    $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "if")) { lex_next(cx); sm_copy_value(cx, sm, g, 0); }
+                    sm_transition(cx, sm, from, to, ev, g, 0 as ptr, 0 - 1);
+                }
+                sm_skip_value(cx);
+                $continue;
+            }
+            lex_next(cx);
+        }
+        $ret;
+    }
+    $if (!tok_is_op(cx, op1(123))) { $ret; }
+    lex_next(cx);
+    $var: int64 d <- 1;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(123))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(125))) { d <- d - 1; $if (d == 0) { lex_next(cx); $break; } }
+        $if (rd(cx, L_KIND) == K_DOLLAR && !name_is(tok_ptr(cx), tok_len(cx), "$n")) { st_id(rd(sm, SM_STATES) as ptr, perm_copy(cx, tok_ptr(cx), tok_len(cx)), tok_len(cx)); }
+        $if (at_word(cx, "$n")) { $while (rd(cx, L_KIND) != K_EOF && rd(cx, L_KIND) != K_SEMI && !tok_is_op(cx, op1(125))) { lex_next(cx); } $continue; }
+        lex_next(cx);
+    }
+}
+# "$stmtd: { $mtd: name(..) -> T { .. } }": pass 0 records the method names, pass 1 writes the methods
+$fn: sm_methods(ptr cx, ptr sm, int64 pass) -> void {
+    sm_colons(cx);
+    $if (!tok_is_op(cx, op1(123))) { $ret; }
+    lex_next(cx);
+    $loop {
+        skip_semis(cx);
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+        $if (at_word(cx, "$mtd") || at_word(cx, "$fn") || at_word(cx, "$method")) {
+            lex_next(cx); sm_colons(cx);
+            $var: ptr t <- rd(sm, SM_METH) as ptr;
+            $if (pass == 0 && (tok_word(cx) || rd(cx, L_KIND) == K_STR)) { sn_add(sm, sm_name_ptr(cx), sm_name_len(cx), SN_METHOD, 0); }
+            $if (pass == 1) {
+                tb_str(t, "$mtd: "); tb_put(t, sm_name_ptr(cx), sm_name_len(cx)); tb_chr(t, 32);
+            }
+            lex_next(cx);
+            # parameters and return type up to the body: parameters written "type name" or "name: type" are kept as written
+            $var: int64 pd <- 0;
+            $loop {
+                $if (rd(cx, L_KIND) == K_EOF) { $break; }
+                $if (pd == 0 && (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_SEMI)) { $break; }
+                $if (tok_is_op(cx, op1(40))) { pd <- pd + 1; }
+                $if (tok_is_op(cx, op1(41))) { pd <- pd - 1; }
+                $if (pass == 1) { tb_tok(cx, t); }
+                lex_next(cx);
+            }
+            $if (tok_is_op(cx, op1(123))) {
+                $if (pass == 1) { tb_str(t, "{ "); sm_copy_body(cx, sm, t); tb_str(t, "}\n"); } $else { sm_skip_block(cx); }
+            } $else $if (pass == 1) { tb_str(t, "{ }\n"); }
+            $continue;
+        }
+        lex_next(cx);
+    }
+}
+# "$stev: { ev_a; ev_b(x: u32, y: bool); }"
+$fn: sm_events(ptr cx, ptr sm) -> void {
+    sm_colons(cx);
+    $if (!tok_is_op(cx, op1(123))) { $ret; }
+    lex_next(cx);
+    $loop {
+        skip_semis(cx);
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+        $if (!tok_word(cx)) { lex_next(cx); $continue; }
+        $var: ptr np <- perm_copy(cx, tok_ptr(cx), tok_len(cx));
+        $var: int64 nl <- tok_len(cx);
+        lex_next(cx);
+        $var: int64 code <- rd(sm, SM_NEXTEV);
+        wr(sm, SM_NEXTEV, code + 1);
+        $var: ptr ent <- sn_add(sm, np, nl, SN_EVENT, code);
+        $var: ptr m <- rd(sm, SM_EVMETH) as ptr;
+        $var: ptr params <- tb_new(cx, 2048);
+        $var: ptr stores <- tb_new(cx, 2048);
+        $if (tok_is_op(cx, op1(40))) {
+            lex_next(cx);
+            $var: int64 np2 <- 0;
+            $loop {
+                skip_semis(cx);
+                $if (rd(cx, L_KIND) == K_EOF) { $break; }
+                $if (tok_is_op(cx, op1(41))) { lex_next(cx); $break; }
+                $if (!tok_word(cx)) { lex_next(cx); $continue; }
+                $var: ptr pp <- perm_copy(cx, tok_ptr(cx), tok_len(cx));
+                $var: int64 pl <- tok_len(cx);
+                lex_next(cx);
+                $var: ptr ty <- tb_new(cx, 256);
+                $if (accept_op(cx, op1(58))) {
+                    $var: int64 d <- 0;
+                    $loop {
+                        $if (rd(cx, L_KIND) == K_EOF || (d == 0 && (tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41))))) { $break; }
+                        $if (tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(40))) { d <- d + 1; }
+                        $if (tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(41))) { d <- d - 1; }
+                        # a payload of type $state names a target state by number
+                        $if (at_word(cx, "$state")) { tb_str(ty, "uint32 "); } $else { tb_tok(cx, ty); }
+                        lex_next(cx);
+                    }
+                } $else {
+                    # "type name"
+                    tb_put(ty, pp, pl); tb_chr(ty, 32);
+                    pp <- perm_copy(cx, tok_ptr(cx), tok_len(cx)); pl <- tok_len(cx);
+                    lex_next(cx);
+                }
+                accept_op(cx, op1(44));
+                $if (np2 > 0) { tb_str(params, ", "); }
+                tb_put(params, pp, pl); tb_str(params, ": "); tb_buf(params, ty);
+                $if (sn_find(sm, pp, pl) as int64 == 0) {
+                    sn_add(sm, pp, pl, SN_PAYLOAD, 0);
+                    $var: ptr v <- rd(sm, SM_VARS) as ptr;
+                    tb_buf(v, ty); tb_put(v, pp, pl); tb_str(v, "; ");
+                }
+                tb_str(stores, "$cslf."); tb_put(stores, pp, pl); tb_str(stores, " <- "); tb_put(stores, pp, pl); tb_str(stores, "; ");
+                np2 <- np2 + 1;
+            }
+        }
+        tb_str(m, "$mtd: "); tb_put(m, np, nl); tb_str(m, "("); tb_buf(m, params); tb_str(m, ") -> bool { "); tb_buf(m, stores);
+        tb_str(m, "$ret $cslf.dispatch("); tb_int(m, code); tb_str(m, "); }\n");
+        wr(ent, 24, code);
+        # the method is written
+        sm_set_bit(rd(sm, SM_END) as ptr + 128, code - 16);
+    }
+}
+
+# ---- transitions ----------------------------------------------------------------------------------------------------------------------------
+# one transition: from (-1 any), to (-1 the state named by the payload "target", -2 the previous state, -3 internal), event (-1 none, 1 clock,
+# 2 trigger, named, value; -4 a timeout), guard text, body text, timeout in nanoseconds
+$fn: sm_transition(ptr cx, ptr sm, int64 from, int64 to, int64 ev, ptr guard, ptr body, int64 after) -> void {
+    $var: ptr t <- rd(sm, SM_TRANS) as ptr;
+    tb_str(t, "$if (");
+    $if (from >= 0) { tb_str(t, "$cslf.current_state == "); tb_int(t, from); } $else { tb_str(t, "true"); }
+    $if (after >= 0) {
+        $if (ev == 0 - 4) { tb_str(t, " && event == 3"); }
+        tb_str(t, " && $cslf.state_age >= "); tb_int(t, after);
+    }
+    $if (ev == 1) { tb_str(t, " && event <= 1"); }
+    $else $if (ev == 2) { tb_str(t, " && (event == 0 || event == 2)"); }
+    $else $if (ev >= 16) { tb_str(t, " && event == "); tb_int(t, ev); }
+    $else $if (after < 0) { tb_str(t, " && event <= 2"); }
+    $if (guard as int64 != 0 && rd(guard, 8) > 0) { tb_str(t, " && ("); tb_buf(t, guard); tb_str(t, ")"); }
+    tb_str(t, ") { ");
+    $if (to == 0 - 3) {
+        $if (body as int64 != 0) { tb_buf(t, body); }
+        tb_str(t, "$ret true; }\n");
+        $ret;
+    }
+    tb_str(t, "$var: uint32 stm_from <- $cslf.current_state; $var: uint32 stm_to <- ");
+    $if (to == 0 - 1) { tb_str(t, "$cslf.target"); } $else $if (to == 0 - 2) { tb_str(t, "$cslf.prev_state"); } $else { tb_int(t, to); }
+    tb_str(t, "; ");
+    $if (to == 0 - 1) { tb_str(t, "$if (stm_to >= "); tb_int(t, rd(rd(sm, SM_STATES) as ptr, 0)); tb_str(t, ") { $cslf.stm_invalid(); $ret false; } "); }
+    tb_str(t, "$cslf.stm_leave(stm_from, stm_to); ");
+    $if (body as int64 != 0) { tb_buf(t, body); }
+    tb_str(t, "$cslf.stm_commit(stm_from, stm_to); $ret true; }\n");
+}
+# "( from: A, to: B, on: ev, if: g, out: e, prob: p, eval: {..} )" or "( $from <- &$a, $to <- &$b, $guard <- (g), $event <- e ) [{..}]"
+$fn: sm_transition_group(ptr cx, ptr sm) -> void {
+    sm_colons(cx);
+    $if (!accept_op(cx, op1(40))) { $ret; }
+    $var: int64 from <- 0 - 1;
+    $var: int64 to <- 0 - 3;
+    $var: int64 ev <- 0 - 1;
+    $var: int64 after <- 0 - 1;
+    $var: ptr guard <- tb_new(cx, 16384);
+    $var: ptr body <- tb_new(cx, 65536);
+    $var: ptr prob <- tb_new(cx, 4096);
+    $loop {
+        skip_semis(cx);
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(41))) { lex_next(cx); $break; }
+        $if (!tok_word(cx)) { lex_next(cx); $continue; }
+        $var: ptr kp <- tok_ptr(cx);
+        $var: int64 kl <- tok_len(cx);
+        $var: int64 classic <- 0;
+        $if (rd(cx, L_KIND) == K_DOLLAR) { classic <- 1; kp <- kp + 1; kl <- kl - 1; }
+        lex_next(cx);
+        $if (!accept_op(cx, op2(60, 45))) { sm_colons(cx); }
+        $if (name_is(kp, kl, "from")) { from <- sm_state_read(cx, sm); }
+        $else $if (name_is(kp, kl, "to")) { to <- sm_state_read(cx, sm); }
+        $else $if (name_is(kp, kl, "on") || name_is(kp, kl, "event")) { ev <- sm_event(cx, sm); }
+        $else $if (name_is(kp, kl, "after")) { after <- sm_duration(cx); }
+        $else $if (name_is(kp, kl, "if") || name_is(kp, kl, "guard")) {
+            $var: int64 m <- 1;
+            $if (rd(sm, SM_BLOCK) == 1) { m <- 0; }
+            sm_copy_value(cx, sm, guard, m);
+        }
+        $else $if (name_is(kp, kl, "out") || name_is(kp, kl, "output")) {
+            $var: ptr o <- tb_new(cx, 4096);
+            sm_copy_value(cx, sm, o, 0);
+            tb_buf(body, o); tb_str(body, "; ");
+        }
+        $else $if (name_is(kp, kl, "prob")) { sm_copy_value(cx, sm, prob, 0); }
+        $else $if (name_is(kp, kl, "eval")) { sm_copy_body(cx, sm, body); }
+        $else { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "this transition key"); }
+        sm_skip_value(cx);
+        accept_op(cx, op1(44));
+    }
+    skip_semis_soft(cx);
+    $if (tok_is_op(cx, op1(123))) { sm_copy_body(cx, sm, body); }
+    $if (rd(prob, 8) > 0) {
+        # a probability row: collected per source state and drawn once per clock
+        $var: ptr pr <- rd(sm, SM_PROB) as ptr;
+        $var: int64 n <- rd(pr, 0);
+        $if (n < 256) {
+            wr(pr, 8 + n * 32, from); wr(pr, 16 + n * 32, to); wr(pr, 24 + n * 32, prob as int64); wr(pr, 32 + n * 32, body as int64);
+            wr(pr, 0, n + 1);
+        }
+        $ret;
+    }
+    $if (after >= 0 && ev < 0) { ev <- 0 - 4; }
+    sm_transition(cx, sm, from, to, ev, guard, body, after);
+}
+$fn: skip_semis_soft(ptr cx) -> void {
+    $var: ptr s <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, s);
+    skip_semis(cx);
+    $if (!tok_is_op(cx, op1(123))) { lex_restore(cx, s); }
+}
+# an end of a graph edge: -1 any
+$fn: sm_edge_end(ptr cx, ptr sm, int64 is_target) -> int64 {
+    $if (accept_op(cx, op1(42))) { $ret 0 - 1; }
+    $if (rd(cx, L_KIND) == K_IDENT && (name_is(tok_ptr(cx), tok_len(cx), "any") || name_is(tok_ptr(cx), tok_len(cx), "Any"))) {
+        lex_next(cx);
+        $if (accept_op(cx, op1(58))) { accept_op(cx, op1(42)); }
+        $ret 0 - 1;
+    }
+    $if (at_word(cx, "$prev_state")) { lex_next(cx); $ret 0 - 2; }
+    $ret sm_state_read(cx, sm);
+}
+# "$stgph: { $a -> $b [on ev[(target: $state)]] [after d] [if (g) | else] [{ body }]; }"
+$fn: sm_graph(ptr cx, ptr sm) -> void {
+    sm_colons(cx);
+    $if (!tok_is_op(cx, op1(123))) { $ret; }
+    lex_next(cx);
+    $loop {
+        skip_semis(cx);
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+        $var: int64 from <- sm_edge_end(cx, sm, 0);
+        $if (!accept_op(cx, op2(45, 62))) { lex_next(cx); $continue; }
+        $var: int64 to <- sm_edge_end(cx, sm, 1);
+        $var: int64 ev <- 0 - 1;
+        $var: int64 after <- 0 - 1;
+        $var: ptr guard <- tb_new(cx, 16384);
+        $var: ptr body <- tb_new(cx, 16384);
+        $loop {
+            $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF || tok_is_op(cx, op1(125))) { $break; }
+            $if (tok_is_op(cx, op1(123))) { sm_copy_body(cx, sm, body); $continue; }
+            $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "on")) {
+                lex_next(cx);
+                ev <- sm_event(cx, sm);
+                $if (tok_is_op(cx, op1(40))) { sm_skip_block(cx); }
+                $continue;
+            }
+            $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "after")) { lex_next(cx); after <- sm_duration(cx); $continue; }
+            $if (kw2(cx, "$if", "if")) {
+                lex_next(cx);
+                $if (tok_is_op(cx, op1(40))) {
+                    $var: int64 d <- 0;
+                    $var: int64 prevk <- 0;
+                    $loop {
+                        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+                        $if (tok_is_op(cx, op1(40))) { d <- d + 1; }
+                        $if (tok_is_op(cx, op1(41))) { d <- d - 1; }
+                        $var: int64 nk <- 0;
+                        $if (tok_is_op(cx, op1(46)) || tok_is_op(cx, op2(58, 58))) { nk <- 1; }
+                        sm_copy_token(cx, sm, guard, 0, prevk);
+                        prevk <- nk;
+                        $if (d == 0) { $break; }
+                    }
+                }
+                $continue;
+            }
+            # "else": taken when no earlier edge of the same source and event was
+            lex_next(cx);
+        }
+        $if (to == 0 - 1) { sm_need_target(sm); }
+        $if (after >= 0 && ev < 0) { ev <- 0 - 4; }
+        sm_transition(cx, sm, from, to, ev, guard, body, after);
+    }
+}
+$fn: sm_need_target(ptr sm) -> void {
+    $if (sn_find(sm, "target", 6) as int64 == 0) {
+        sn_add(sm, "target", 6, SN_PAYLOAD, 0);
+        tb_str(rd(sm, SM_VARS) as ptr, "uint32 target; ");
+    }
+}
+# "$sthooks: { $on_enter($s) {..} $on_stay($s) {..} $on_exit($s) {..} $on_transition($a -> $b) {..} $on_timeout($s, 500ms) {..} }"
+$fn: sm_hooks(ptr cx, ptr sm) -> void {
+    sm_colons(cx);
+    $if (!tok_is_op(cx, op1(123))) { $ret; }
+    lex_next(cx);
+    $loop {
+        skip_semis(cx);
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+        $var: int64 which <- 0 - 1;
+        $if (at_word(cx, "$on_enter")) { which <- SM_ENTER; }
+        $if (at_word(cx, "$on_exit")) { which <- SM_EXIT; }
+        $if (at_word(cx, "$on_stay")) { which <- SM_STAY; }
+        $if (at_word(cx, "$on_transition")) { which <- SM_ONTR; }
+        $if (at_word(cx, "$on_timeout")) { which <- SM_TIMEOUT; }
+        $if (which < 0) { lex_next(cx); $continue; }
+        lex_next(cx);
+        $var: int64 a <- 0 - 1;
+        $var: int64 b <- 0 - 1;
+        $var: int64 dur <- 0;
+        $if (accept_op(cx, op1(40))) {
+            a <- sm_edge_end(cx, sm, 0);
+            $if (accept_op(cx, op2(45, 62))) { b <- sm_edge_end(cx, sm, 1); }
+            $if (accept_op(cx, op1(44))) { dur <- sm_duration(cx); }
+            $while (rd(cx, L_KIND) != K_EOF && !tok_is_op(cx, op1(41))) { lex_next(cx); }
+            lex_next(cx);
+        }
+        skip_semis(cx);
+        $var: ptr t <- rd(sm, which) as ptr;
+        tb_str(t, "$if (true");
+        $if (which == SM_ONTR) {
+            $if (a >= 0) { tb_str(t, " && stm_from == "); tb_int(t, a); }
+            $if (b >= 0) { tb_str(t, " && stm_to == "); tb_int(t, b); }
+        } $else $if (a >= 0) { tb_str(t, " && stm_at == "); tb_int(t, a); }
+        $if (which == SM_TIMEOUT) { tb_str(t, " && stm_old < "); tb_int(t, dur); tb_str(t, " && $cslf.state_age >= "); tb_int(t, dur); }
+        tb_str(t, ") { ");
+        sm_copy_body(cx, sm, t);
+        tb_str(t, "}\n");
+    }
+}
+# "$sterr: { on_invalid_event: fallback -> $s; | ignore | throw(CODE) | { statements; ignore; } on_hook_panic: ... }"
+$fn: sm_errors(ptr cx, ptr sm) -> void {
+    sm_colons(cx);
+    $if (!tok_is_op(cx, op1(123))) { $ret; }
+    lex_next(cx);
+    $loop {
+        skip_semis(cx);
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+        $var: bool inv <- rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "on_invalid_event");
+        lex_next(cx);
+        sm_colons(cx);
+        $var: ptr t <- tb_new(cx, 8192);
+        $if (tok_is_op(cx, op1(123))) {
+            lex_next(cx);
+            $var: int64 d <- 1;
+            $var: int64 prevk <- 0;
+            $loop {
+                $if (rd(cx, L_KIND) == K_EOF) { $break; }
+                $if (tok_is_op(cx, op1(123))) { d <- d + 1; }
+                $if (tok_is_op(cx, op1(125))) { d <- d - 1; $if (d == 0) { lex_next(cx); $break; } }
+                $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "ignore")) { lex_next(cx); $continue; }
+                $var: int64 nk <- 0;
+                $if (tok_is_op(cx, op1(46))) { nk <- 1; }
+                sm_copy_token(cx, sm, t, 0, prevk);
+                prevk <- nk;
+            }
+            tb_str(t, "; ");
+        } $else $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "fallback")) {
+            lex_next(cx);
+            accept_op(cx, op2(45, 62));
+            $var: int64 s <- sm_state_read(cx, sm);
+            $if (s >= 0) { tb_str(t, "$cslf.prev_state <- $cslf.current_state; $cslf.current_state <- "); tb_int(t, s); tb_str(t, "; $cslf.state_age <- 0; "); }
+        } $else $if ((rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "throw")) || at_word(cx, "$throw")) {
+            tb_str(t, "$panic(\"invalid event for the current state\"); ");
+        }
+        $if (inv) { tb_buf(rd(sm, SM_INVALID) as ptr, t); }
+        sm_skip_value(cx);
+    }
+}
+
+# the names declared with $var and $const at the top level of the current module
+$fn: sm_globals(ptr cx, ptr tab) -> void {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_init(cx); lex_next(cx);
+    $var: int64 depth <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (depth == 0 && (at_word(cx, "$var") || at_word(cx, "$const") || at_word(cx, "$atomic"))) {
+            lex_next(cx);
+            $var: ptr lp <- 0 as ptr;
+            $var: int64 ll <- 0;
+            $var: int64 d <- 0;
+            $loop {
+                $if (rd(cx, L_KIND) == K_EOF || (d == 0 && (rd(cx, L_KIND) == K_SEMI || tok_is_op(cx, op2(60, 45)) || tok_is_op(cx, op1(61))))) { $break; }
+                $if (tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(40))) { d <- d + 1; }
+                $if (tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(41))) { d <- d - 1; }
+                $if (d == 0 && tok_word(cx)) { lp <- tok_ptr(cx); ll <- tok_len(cx); }
+                lex_next(cx);
+            }
+            $if (lp as int64 != 0) { st_id(tab, perm_copy(cx, lp, ll), ll); }
+            $continue;
+        }
+        $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(125)) && depth > 0) { depth <- depth - 1; }
+        lex_next(cx);
+    }
+    lex_restore(cx, sv);
+}
+
+# one walk over the members of the machine whose opening brace was consumed. pass 0 finds the initial state, pass 1 collects states and names,
+# pass 2 writes the text. Returns with the closing brace consumed
+$fn: sm_members(ptr cx, ptr sm, int64 pass) -> void {
+    $var: ptr states <- rd(sm, SM_STATES) as ptr;
+    $loop {
+        skip_semis(cx);
+        $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (at_word(cx, "$current_state") || at_word(cx, "$init") || at_word(cx, "$stinit")) {
+            lex_next(cx); sm_colons(cx); accept_op(cx, op2(60, 45));
+            sm_state_read(cx, sm);
+            $if (pass == 0) { $break; }
+            $continue;
+        }
+        $if (pass == 0) {
+            $if (tok_is_op(cx, op1(123)) || tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(91))) { sm_skip_block(cx); } $else { lex_next(cx); }
+            $continue;
+        }
+        $if (at_word(cx, "$stend")) {
+            lex_next(cx); sm_colons(cx);
+            $loop {
+                $var: int64 s <- sm_state_read(cx, sm);
+                sm_set_bit(rd(sm, SM_END) as ptr, s);
+                $if (!accept_op(cx, op1(44))) { $break; }
+            }
+            $continue;
+        }
+        $if (at_word(cx, "$states")) {
+            lex_next(cx); sm_colons(cx);
+            $if (accept_op(cx, op1(91))) {
+                $loop {
+                    skip_semis(cx);
+                    $if (rd(cx, L_KIND) == K_EOF || accept_op(cx, op1(93))) { $break; }
+                    $if (sm_state_read(cx, sm) < 0) { lex_next(cx); }
+                    accept_op(cx, op1(44));
+                }
+            }
+            $continue;
+        }
+        $if (at_word(cx, "$state")) { lex_next(cx); $if (pass == 1) { sm_state_records(cx, sm); } $else { sm_colons(cx); $if (at_word(cx, "$struct")) { lex_next(cx); sm_colons(cx); } sm_skip_block(cx); } $continue; }
+        $if (at_word(cx, "$stdef")) {
+            lex_next(cx);
+            $if (pass == 1) { sm_stdef_pass(cx, sm, 0); } $else { sm_stdef_pass(cx, sm, 1); }
+            $continue;
+        }
+        $if (at_word(cx, "$stvar")) {
+            lex_next(cx); sm_colons(cx);
+            $if (pass == 1) { sm_fields(cx, sm, rd(sm, SM_VARS) as ptr, SN_VAR); } $else { sm_skip_block(cx); }
+            $continue;
+        }
+        $if (at_word(cx, "$stmtd")) { lex_next(cx); sm_methods(cx, sm, pass - 1); $continue; }
+        $if (at_word(cx, "$stev")) { lex_next(cx); $if (pass == 1) { sm_events(cx, sm); } $else { sm_colons(cx); sm_skip_block(cx); } $continue; }
+        $if (at_word(cx, "$sthooks")) { lex_next(cx); $if (pass == 2) { sm_hooks(cx, sm); } $else { sm_colons(cx); sm_skip_block(cx); } $continue; }
+        $if (at_word(cx, "$sterr")) { lex_next(cx); $if (pass == 2) { sm_errors(cx, sm); } $else { sm_colons(cx); sm_skip_block(cx); } $continue; }
+        $if (at_word(cx, "$stgph")) { lex_next(cx); $if (pass == 2) { sm_graph(cx, sm); } $else { sm_graph_states(cx, sm); } $continue; }
+        $if (at_word(cx, "$transition")) {
+            lex_next(cx);
+            $if (pass == 2) { sm_transition_group(cx, sm); } $else { sm_group_states(cx, sm); }
+            $continue;
+        }
+        $if (rd(cx, L_KIND) == K_DOLLAR) {
+            # $state -> $state : action ( args ) ;
+            $var: ptr fp <- perm_copy(cx, tok_ptr(cx), tok_len(cx));
+            $var: int64 fl <- tok_len(cx);
+            lex_next(cx);
+            $if (!accept_op(cx, op2(45, 62))) { $continue; }
+            $var: int64 fr <- st_id(states, fp, fl);
+            $var: int64 tt <- sm_state_read(cx, sm);
+            $var: ptr body <- tb_new(cx, 4096);
+            $if (accept_op(cx, op1(58))) {
+                # an action that no function or method defines is an event symbol of the machine: the transition happens and nothing is called
+                $if (rd(cx, L_KIND) == K_IDENT) { tb_str(body, "$stm_act "); }
+                $loop {
+                    $if (rd(cx, L_KIND) == K_EOF || rd(cx, L_KIND) == K_SEMI || tok_is_op(cx, op1(125))) { $break; }
+                    tb_tok(cx, body);
+                    lex_next(cx);
+                }
+                tb_str(body, "; ");
+            }
+            $if (pass == 2) { sm_transition(cx, sm, fr, tt, 0 - 1, 0 as ptr, body, 0 - 1); }
+            $continue;
+        }
+        lex_next(cx);
+    }
+}
+# the states named by a $transition group (first collection)
+$fn: sm_group_states(ptr cx, ptr sm) -> void {
+    sm_colons(cx);
+    $if (!accept_op(cx, op1(40))) { $ret; }
+    $loop {
+        skip_semis(cx);
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(41))) { lex_next(cx); $break; }
+        $if (!tok_word(cx)) { lex_next(cx); $continue; }
+        $var: ptr kp <- tok_ptr(cx);
+        $var: int64 kl <- tok_len(cx);
+        $if (rd(cx, L_KIND) == K_DOLLAR) { kp <- kp + 1; kl <- kl - 1; }
+        lex_next(cx);
+        $if (!accept_op(cx, op2(60, 45))) { sm_colons(cx); }
+        $if (name_is(kp, kl, "from") || name_is(kp, kl, "to")) { sm_state_read(cx, sm); }
+        sm_skip_value(cx);
+        accept_op(cx, op1(44));
+    }
+    skip_semis_soft(cx);
+    $if (tok_is_op(cx, op1(123))) { sm_skip_block(cx); }
+}
+$fn: sm_graph_states(ptr cx, ptr sm) -> void {
+    sm_colons(cx);
+    $if (!tok_is_op(cx, op1(123))) { $ret; }
+    lex_next(cx);
+    $var: int64 d <- 1;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(123))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(125))) { d <- d - 1; $if (d == 0) { lex_next(cx); $break; } }
+        $if (d == 1 && tok_is_op(cx, op2(45, 62))) {
+            lex_next(cx);
+            $if (rd(cx, L_KIND) == K_DOLLAR && !at_word(cx, "$prev_state")) { st_id(rd(sm, SM_STATES) as ptr, perm_copy(cx, tok_ptr(cx), tok_len(cx)), tok_len(cx)); }
+            $continue;
+        }
+        lex_next(cx);
+    }
+}
+# $stdef in pass 1 (skip 0) collects states and, for the string form, nothing else; in pass 2 (skip 1) the string form writes its transitions
+$fn: sm_stdef_pass(ptr cx, ptr sm, int64 second) -> void {
+    sm_colons(cx);
+    $if (rd(cx, L_KIND) == K_STR) {
+        $if (second == 1) { sm_stdef(cx, sm); $ret; }
+        st_id(rd(sm, SM_STATES) as ptr, sm_name_ptr(cx), sm_name_len(cx));
+        lex_next(cx);
+        skip_semis(cx);
+        $if (tok_is_op(cx, op1(123))) { sm_skip_block(cx); }
+        $ret;
+    }
+    $if (second == 0) { sm_stdef(cx, sm); } $else { sm_skip_block(cx); }
+}
+
+# is the block that starts at the current '{' written in the block layout?
+$fn: sm_is_block_layout(ptr cx) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: int64 d <- 0;
+    $var: bool r <- false;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(123))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(125))) { d <- d - 1; $if (d <= 0) { $break; } }
+        $if (d == 1 && (at_word(cx, "$stgph") || at_word(cx, "$state") || at_word(cx, "$stdef") || at_word(cx, "$stev") || at_word(cx, "$stvar"))) { r <- true; $break; }
+        lex_next(cx);
+    }
+    lex_restore(cx, sv);
+    $ret r;
+}
+
+$fn: sm_new(ptr cx) -> ptr {
+    $var: ptr sm <- arena_alloc(cx, SM_BYTES);
+    wr(sm, SM_STATES, arena_alloc(cx, 8 + SM_STATECAP * 16) as int64);
+    wr(sm, SM_NAMES, arena_alloc(cx, 8 + SM_NAMECAP * 32) as int64);
+    wr(sm, SM_INPUTS, arena_alloc(cx, 8 + 64 * 24) as int64);
+    wr(sm, SM_GLOBALS, arena_alloc(cx, 8 + SM_STATECAP * 16) as int64);
+    wr(sm, SM_DECL, tb_new(cx, 65536) as int64);
+    wr(sm, SM_METH, tb_new(cx, 65536) as int64);
+    wr(sm, SM_TRANS, tb_new(cx, 262144) as int64);
+    wr(sm, SM_EXIT, tb_new(cx, 32768) as int64);
+    wr(sm, SM_ONTR, tb_new(cx, 32768) as int64);
+    wr(sm, SM_ENTER, tb_new(cx, 32768) as int64);
+    wr(sm, SM_STAY, tb_new(cx, 32768) as int64);
+    wr(sm, SM_TIMEOUT, tb_new(cx, 32768) as int64);
+    wr(sm, SM_INVALID, tb_new(cx, 8192) as int64);
+    wr(sm, SM_EVMETH, tb_new(cx, 65536) as int64);
+    wr(sm, SM_VARS, tb_new(cx, 32768) as int64);
+    wr(sm, SM_PROB, arena_alloc(cx, 8 + 256 * 32) as int64);
+    wr(sm, SM_USED, arena_alloc(cx, SM_STATECAP + 8) as int64);
+    wr(sm, SM_END, arena_alloc(cx, 128 + 640) as int64);
+    wr(sm, SM_FIELDSOF, arena_alloc(cx, SM_STATECAP + 8) as int64);
+    wr(sm, SM_NEXTEV, 16);
+    $ret sm;
+}
+
+# a method the machine always has, unless the machine declares the name itself
+$fn: sm_default(ptr sm, ptr out, ptr name, ptr text) -> void {
+    $if (sn_find(sm, name, str_len(name)) as int64 != 0) { $ret; }
+    tb_str(out, text);
+}
+$fn: sm_hook_method(ptr out, ptr head, ptr body) -> void {
+    tb_str(out, head); tb_str(out, " -> void {\n"); tb_buf(out, body); tb_str(out, "}\n");
+}
+# the probability rows: one draw per clock for the current state
+$fn: sm_prob_rows(ptr sm, ptr out) -> void {
+    $var: ptr pr <- rd(sm, SM_PROB) as ptr;
+    $var: int64 n <- rd(pr, 0);
+    $var: int64 s <- 0;
+    $while (s < rd(rd(sm, SM_STATES) as ptr, 0)) {
+        $var: int64 last <- 0 - 1;
+        $var: int64 i <- 0;
+        $while (i < n) { $if (rd(pr, 8 + i * 32) == s) { last <- i; } i <- i + 1; }
+        $if (last >= 0) {
+            tb_str(out, "$if ($cslf.current_state == "); tb_int(out, s); tb_str(out, " && event <= 1) { $var: float64 stm_r <- $cslf.stm_draw(); $var: float64 stm_acc <- 0.0;\n");
+            i <- 0;
+            $while (i <= last) {
+                $if (rd(pr, 8 + i * 32) == s) {
+                    tb_str(out, "stm_acc <- stm_acc + (("); tb_buf(out, rd(pr, 24 + i * 32) as ptr); tb_str(out, ") as float64);\n$if (");
+                    $if (i == last) { tb_str(out, "true"); } $else { tb_str(out, "stm_r < stm_acc"); }
+                    tb_str(out, ") { $cslf.stm_leave("); tb_int(out, s); tb_str(out, ", "); tb_int(out, rd(pr, 16 + i * 32)); tb_str(out, "); ");
+                    tb_buf(out, rd(pr, 32 + i * 32) as ptr);
+                    tb_str(out, "$cslf.stm_commit("); tb_int(out, s); tb_str(out, ", "); tb_int(out, rd(pr, 16 + i * 32)); tb_str(out, "); $ret true; }\n");
+                }
+                i <- i + 1;
+            }
+            tb_str(out, "}\n");
+        }
+        s <- s + 1;
+    }
+}
+
+$fn: sm_write(ptr cx, ptr sm, ptr out, ptr nm, int64 nl) -> void {
+    $var: ptr states <- rd(sm, SM_STATES) as ptr;
+    $var: ptr inputs <- rd(sm, SM_INPUTS) as ptr;
+    $var: int64 prob <- rd(rd(sm, SM_PROB) as ptr, 0);
+    tb_buf(out, rd(sm, SM_DECL) as ptr);
+    tb_str(out, "$struct: "); tb_put(out, nm, nl); tb_str(out, " { uint32 current_state; uint32 prev_state; uint64 state_age; bool halted; bool paused; uint64 transitions; uint64 dropped_count; ");
+    $if (prob > 0) { tb_str(out, "uint64 rng; "); }
+    tb_buf(out, rd(sm, SM_VARS) as ptr);
+    $var: int64 ii <- 0;
+    $while (ii < rd(inputs, 0)) {
+        $if (rd(inputs, 8 + ii * 24 + 16) == 1) { tb_str(out, " bool "); } $else { tb_str(out, " int64 "); }
+        tb_put(out, rd(inputs, 8 + ii * 24) as ptr, rd(inputs, 8 + ii * 24 + 8)); tb_str(out, ";");
+        ii <- ii + 1;
+    }
+    $var: int64 s <- 0;
+    $while (s < rd(states, 0)) {
+        $if (sm_bit(rd(sm, SM_USED) as ptr, s)) { tb_str(out, " "); tb_put(out, rd(states, 8 + s * 16) as ptr, rd(states, 16 + s * 16)); tb_str(out, " sd_"); tb_int(out, s); tb_str(out, ";"); }
+        s <- s + 1;
+    }
+    tb_str(out, " }\n$impl: "); tb_put(out, nm, nl); tb_str(out, " {\n");
+    # init: the initial state is number zero, so a zeroed machine is already in it
+    tb_str(out, "$mtd: init() -> void { $cslf.current_state <- 0; $cslf.prev_state <- 0; $cslf.state_age <- 0; $cslf.halted <- false; $cslf.paused <- false; $cslf.transitions <- 0; $cslf.dropped_count <- 0; ");
+    $if (prob > 0) { tb_str(out, "$cslf.rng <- 0x9E3779B97F4A7C15; "); }
+    s <- 0;
+    $while (s < rd(states, 0)) {
+        $if (sm_bit(rd(sm, SM_USED) as ptr, s)) { tb_str(out, "$var: "); tb_put(out, rd(states, 8 + s * 16) as ptr, rd(states, 16 + s * 16)); tb_str(out, " init_"); tb_int(out, s); tb_str(out, "; $cslf.sd_"); tb_int(out, s); tb_str(out, " <- init_"); tb_int(out, s); tb_str(out, "; "); }
+        s <- s + 1;
+    }
+    tb_str(out, "}\n");
+    tb_buf(out, rd(sm, SM_METH) as ptr);
+    sm_default(sm, out, "state", "$mtd: state() -> uint32 { $ret $cslf.current_state; }\n");
+    sm_default(sm, out, "is_in", "$mtd: is_in(id: uint32) -> bool { $ret $cslf.current_state == id; }\n");
+    sm_default(sm, out, "done", "$mtd: done() -> bool { $ret $cslf.halted; }\n");
+    sm_default(sm, out, "pause", "$mtd: pause() -> void { $cslf.paused <- true; }\n");
+    sm_default(sm, out, "resume", "$mtd: resume() -> void { $cslf.paused <- false; }\n");
+    sm_default(sm, out, "hlt", "$mtd: hlt() -> void { $cslf.halted <- true; }\n");
+    sm_default(sm, out, "start", "$mtd: start() -> void { $cslf.halted <- false; $cslf.paused <- false; }\n");
+    sm_default(sm, out, "restart", "$mtd: restart() -> void { $cslf.init(); }\n");
+    sm_default(sm, out, "reset", "$mtd: reset() -> void { $cslf.init(); }\n");
+    sm_default(sm, out, "clock", "$mtd: clock() -> bool { $ret $cslf.dispatch(1); }\n");
+    sm_default(sm, out, "trigger", "$mtd: trigger() -> bool { $ret $cslf.dispatch(2); }\n");
+    sm_default(sm, out, "send", "$mtd: send(event: uint64) -> bool { $ret $cslf.dispatch(event); }\n");
+    sm_default(sm, out, "value", "$mtd: value(v: uint64) -> bool { $ret $cslf.dispatch(4294967296 + v); }\n");
+    sm_default(sm, out, "step", "$mtd: step() -> bool { $var: bool moved <- $cslf.dispatch(0); $if (!moved) { $cslf.stm_stay(); } $ret moved; }\n");
+    sm_default(sm, out, "tick", "$mtd: tick(ns: uint64) -> bool { $var: uint64 stm_old <- $cslf.state_age; $cslf.state_age <- stm_old + ns; $cslf.stm_timeouts($cslf.current_state, stm_old); $cslf.stm_stay(); $ret $cslf.dispatch(3); }\n");
+    tb_str(out, "$mtd: stm_stay() -> void { $var: uint32 stm_at <- $cslf.current_state;\n"); tb_buf(out, rd(sm, SM_STAY) as ptr); tb_str(out, "}\n");
+    sm_hook_method(out, "$mtd: stm_exit_hook(stm_at: uint32)", rd(sm, SM_EXIT) as ptr);
+    sm_hook_method(out, "$mtd: stm_enter_hook(stm_at: uint32)", rd(sm, SM_ENTER) as ptr);
+    sm_hook_method(out, "$mtd: stm_transition_hook(stm_from: uint32, stm_to: uint32)", rd(sm, SM_ONTR) as ptr);
+    tb_str(out, "$mtd: stm_timeouts(stm_at: uint32, stm_old: uint64) -> void {\n"); tb_buf(out, rd(sm, SM_TIMEOUT) as ptr); tb_str(out, "}\n");
+    tb_str(out, "$mtd: stm_leave(stm_from: uint32, stm_to: uint32) -> void { $if (stm_from != stm_to) { $cslf.stm_exit_hook(stm_from); } $cslf.stm_transition_hook(stm_from, stm_to); }\n");
+    tb_str(out, "$mtd: stm_commit(stm_from: uint32, stm_to: uint32) -> void { $cslf.prev_state <- stm_from; $cslf.current_state <- stm_to; $cslf.state_age <- 0; $cslf.transitions <- $cslf.transitions + 1;");
+    tb_str(out, " $if (stm_from != stm_to) { $cslf.stm_enter_hook(stm_to); }");
+    s <- 0;
+    $while (s < rd(states, 0)) {
+        $if (sm_bit(rd(sm, SM_END) as ptr, s)) { tb_str(out, " $if (stm_to == "); tb_int(out, s); tb_str(out, ") { $cslf.halted <- true; }"); }
+        s <- s + 1;
+    }
+    tb_str(out, " }\n");
+    tb_str(out, "$mtd: stm_invalid() -> void { $cslf.dropped_count <- $cslf.dropped_count + 1; "); tb_buf(out, rd(sm, SM_INVALID) as ptr); tb_str(out, "}\n");
+    $if (prob > 0) { tb_str(out, "$mtd: stm_draw() -> float64 { $var: uint64 x <- $cslf.rng; x <- x ^ (x <&s 13); x <- x ^ (x >&s 7); x <- x ^ (x <&s 17); $cslf.rng <- x; $ret ((x >&s 11) as int64) as float64 / 9007199254740992.0; }\n"); }
+    # one method per event that $stev did not already write
+    $var: ptr nt <- rd(sm, SM_NAMES) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(nt, 0)) {
+        $if (rd(nt, 24 + i * 32) == SN_EVENT && !sm_bit(rd(sm, SM_END) as ptr + 128, rd(nt, 32 + i * 32) - 16)) {
+            tb_str(out, "$mtd: "); tb_put(out, rd(nt, 8 + i * 32) as ptr, rd(nt, 16 + i * 32)); tb_str(out, "() -> bool { $ret $cslf.dispatch("); tb_int(out, rd(nt, 32 + i * 32)); tb_str(out, "); }\n");
+        }
+        i <- i + 1;
+    }
+    tb_buf(out, rd(sm, SM_EVMETH) as ptr);
+    tb_str(out, "$mtd: dispatch(event: uint64) -> bool {\n$if ($cslf.halted || $cslf.paused) { $ret false; }\n");
+    sm_prob_rows(sm, out);
+    tb_buf(out, rd(sm, SM_TRANS) as ptr);
+    tb_str(out, "$if (event >= 16) { $cslf.stm_invalid(); }\n$ret false;\n}\n}\n");
+}
+
+# the block at the current $stmac token: appends the generated source to out and returns 1, or skips the block and returns 0
+$fn: stmac_generate(ptr cx, ptr out) -> int64 {
+    $var: int64 at0 <- rd(cx, L_START);
+    lex_next(cx); sm_colons(cx);
+    $var: ptr nm <- 0 as ptr;
+    $var: int64 nl <- 0;
+    $if (rd(cx, L_KIND) == K_IDENT || rd(cx, L_KIND) == K_STR) { nm <- sm_name_ptr(cx); nl <- sm_name_len(cx); lex_next(cx); }
+    $else $if (tok_is_op(cx, op1(40))) {
+        lex_next(cx);
+        $loop {
+            skip_semis(cx);
+            $if (tok_is_op(cx, op1(41))) { lex_next(cx); $break; }
+            $if (rd(cx, L_KIND) == K_EOF) { $ret 0; }
+            $if (at_word(cx, "$name")) {
+                lex_next(cx); lex_next(cx);
+                $if (rd(cx, L_KIND) == K_STR) { nm <- sm_name_ptr(cx); nl <- sm_name_len(cx); }
+            }
+            lex_next(cx);
+        }
+    }
+    skip_semis(cx);
+    $if (nl > 0 && tok_is_op(cx, op1(123))) {
+        # the table of the machines: name, module and offset of the `$stmac` keyword, for the expansion links of the source map
+        $if (rd(cx, C_STMT) == 0) { wr(cx, C_STMT, perm_alloc(cx, 32 * 1024) as int64); }
+        $if (rd(cx, C_NSTMT) < 1024) {
+            $var: ptr se <- (rd(cx, C_STMT) + rd(cx, C_NSTMT) * 32) as ptr;
+            wr(se, 0, nm as int64); wr(se, 8, nl); wr(se, 16, rd(cx, P_MOD)); wr(se, 24, at0);
+            wr(cx, C_NSTMT, rd(cx, C_NSTMT) + 1);
+        }
+    }
+    $if (nl == 0 || !tok_is_op(cx, op1(123))) { $loop { $if (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $if (tok_is_op(cx, op1(123))) { skip_body(cx); } $ret 0; }
+    $var: ptr sm <- sm_new(cx);
+    $if (sm_is_block_layout(cx)) { wr(sm, SM_BLOCK, 1); }
+    sm_globals(cx, rd(sm, SM_GLOBALS) as ptr);
+    lex_next(cx);
+    $var: ptr body <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, body);
+    sm_members(cx, sm, 0);
+    lex_restore(cx, body);
+    sm_members(cx, sm, 1);
+    lex_restore(cx, body);
+    sm_members(cx, sm, 2);
+    sm_write(cx, sm, out, nm, nl);
+    $ret 1;
+}
+
+# ---- checks of the declaring module ---------------------------------------------------------------------------------------------------------
+# a state referenced by the short form must be a struct (one struct per state)
+$fn: stmac_state_ref(ptr cx) -> bool {
+    $var: int64 at <- rd(cx, L_START);
+    $if (!accept_op(cx, op1(38))) { diag_emit(cx, E_EXPECTED, at, "&$state_name"); $ret false; }
+    $ret stmac_state_name(cx);
+}
+# a state written as a name, optionally "$struct:name": it must be a struct
+$fn: stmac_state_name(ptr cx) -> bool {
+    accept_op(cx, op1(38));
+    $if (at_word(cx, "$struct")) { lex_next(cx); sm_colons(cx); }
+    $if (rd(cx, L_KIND) != K_DOLLAR && rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a state struct name"); sync_stmt(cx); $ret false; }
+    $var: int64 t <- ty_find_named(cx, tok_ptr(cx), tok_len(cx));
+    $var: int64 ok <- 1;
+    $if (t < T_USER || !ty_is_struct(cx, t)) { diag_emit(cx, E_UNKNOWN_TYPE, rd(cx, L_START), "a state must be a struct"); ok <- 0; }
+    lex_next(cx);
+    $ret ok == 1;
+}
+$fn: decl_stmac(ptr cx) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx); sm_colons(cx);
+    $var: int64 named <- 0;
+    $if (rd(cx, L_KIND) == K_STR || rd(cx, L_KIND) == K_IDENT) { named <- 1; lex_next(cx); }
+    $else $if (tok_is_op(cx, op1(40))) {
+        lex_next(cx);
+        $loop {
+            skip_semis(cx);
+            $if (tok_is_op(cx, op1(41))) { lex_next(cx); $break; }
+            $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), ")"); $ret; }
+            $if (rd(cx, L_KIND) == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$name")) { named <- 1; }
+            lex_next(cx);
+        }
+    }
+    $if (named == 0) { diag_emit(cx, E_EXPECTED, at, "a state machine name"); sync_stmt(cx); $ret; }
+    skip_semis(cx);
+    $if (!tok_is_op(cx, op1(123))) { expect_op(cx, op1(123), "{"); sync_stmt(cx); $ret; }
+    # the block layout declares its states itself
+    $if (sm_is_block_layout(cx)) { skip_body(cx); $ret; }
+    lex_next(cx);
+    $var: int64 have_init <- 0;
+    $loop {
+        skip_semis(cx);
+        $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+        $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $ret; }
+        $var: int64 mat0 <- rd(cx, L_START);
+        $if (at_word(cx, "$current_state") || at_word(cx, "$init") || at_word(cx, "$stinit")) {
+            $var: bool ref <- at_word(cx, "$current_state");
+            lex_next(cx); sm_colons(cx);
+            $if (ref) { stmac_state_ref(cx); } $else { stmac_state_name(cx); }
+            have_init <- have_init + 1;
+            skip_semis(cx);
+            $continue;
+        }
+        $if (at_word(cx, "$states") || at_word(cx, "$stend")) {
+            lex_next(cx); sm_colons(cx);
+            $var: bool br <- accept_op(cx, op1(91));
+            $loop {
+                $if (br) { skip_semis(cx); }
+                $if (br && accept_op(cx, op1(93))) { $break; }
+                $if (!stmac_state_name(cx)) { $break; }
+                $if (!accept_op(cx, op1(44)) && !br) { $break; }
+            }
+            skip_semis(cx);
+            $continue;
+        }
+        $if (at_word(cx, "$sthooks") || at_word(cx, "$stmtd") || at_word(cx, "$sterr")) {
+            lex_next(cx); sm_colons(cx);
+            sm_skip_block(cx);
+            $continue;
+        }
+        $if (rd(cx, L_KIND) == K_DOLLAR && !at_word(cx, "$transition")) {
+            # $state_from -> $state_to : action ( ... ) ;
+            $if (stmac_state_name(cx)) {
+                $if (!expect_op(cx, op2(45, 62), "->")) { sync_stmt(cx); $continue; }
+                stmac_state_name(cx);
+                $if (accept_op(cx, op1(58))) {
+                    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "the action function"); sync_stmt(cx); $continue; }
+                    lex_next(cx);
+                    $if (tok_is_op(cx, op1(40))) { skip_group(cx); }
+                }
+                skip_semis(cx);
+            }
+            $continue;
+        }
+        $if (at_word(cx, "$transition")) {
+            lex_next(cx); sm_colons(cx);
+            $if (!expect_op(cx, op1(40), "(")) { sync_stmt(cx); $continue; }
+            $var: int64 hf <- 0;
+            $var: int64 ht <- 0;
+            $var: int64 classic <- 0;
+            $loop {
+                skip_semis(cx);
+                $if (tok_is_op(cx, op1(41))) { lex_next(cx); $break; }
+                $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), ")"); $ret; }
+                $if (!tok_word(cx)) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "$from, $to or $guard"); sync_stmt(cx); $break; }
+                $var: ptr kp <- tok_ptr(cx);
+                $var: int64 kl <- tok_len(cx);
+                $if (rd(cx, L_KIND) == K_DOLLAR) { classic <- 1; kp <- kp + 1; kl <- kl - 1; }
+                lex_next(cx);
+                $if (!accept_op(cx, op2(60, 45))) { $if (!expect_op(cx, op1(58), "<- or :")) { $break; } }
+                $if (name_is(kp, kl, "from")) { $var: bool o <- false; $if (classic == 1) { o <- stmac_state_ref(cx); } $else { o <- stmac_state_name(cx); } $if (o) { hf <- hf + 1; } }
+                $else $if (name_is(kp, kl, "to")) { $var: bool o2 <- false; $if (classic == 1) { o2 <- stmac_state_ref(cx); } $else { o2 <- stmac_state_name(cx); } $if (o2) { ht <- ht + 1; } }
+                $else $if (name_is(kp, kl, "guard") || name_is(kp, kl, "event") || name_is(kp, kl, "after") || name_is(kp, kl, "if") || name_is(kp, kl, "on") || name_is(kp, kl, "out") || name_is(kp, kl, "output") || name_is(kp, kl, "prob") || name_is(kp, kl, "eval")) { sm_skip_value(cx); }
+                $else { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "this transition key"); lex_next(cx); }
+                accept_op(cx, op1(44));
+            }
+            # an edge without a target is an internal action of the short form
+            $if (hf != 1 || (classic == 1 && ht != 1)) { diag_emit(cx, E_EXPECTED, mat0, "a transition needs one $from and one $to"); }
+            skip_semis(cx);
+            $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
+            $continue;
+        }
+        diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "this state machine member");
+        sync_stmt(cx); lex_next(cx);
+    }
+    $if (have_init != 1) { diag_emit(cx, E_EXPECTED, at, "exactly one initial state"); }
+}
