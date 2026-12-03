@@ -3155,6 +3155,8 @@ $fn:"sum_sq_go"(int32 n) -> int64 {
 
 Base version: an ES2023 subset executed through node (V8) as provider. A statically typeable subset (typed locals, numeric loops, typed arrays, arrays and Maps of known element types, plain classes with a fixed shape) lowers to L1/L2 VBF. Everything else is REFUSED or kept as an L3 sealed_payload (section 21, section 23). The id `js` is PENDING CONVENTION R15-POLY-01 (registry rule of section 24).
 
+End-to-end lowering of JavaScript to VBF and DCVBF (design, add-only; the base subset below stays normative): [`../platform/vdk/translational/javascript-and-typescript-lowering/0-index.md`](../platform/vdk/translational/javascript-and-typescript-lowering/0-index.md).
+
 ### 26.7.1 Base subset
 
 | Construct | Level | Note |
@@ -3336,6 +3338,8 @@ Test `js_regexp_requires_payload_mode`: a `RegExp` literal under `native_transpi
 ## 26.8 TypeScript (`$lang: "ts"`, lang_id 8)
 
 Base version: type erasure to the JavaScript subset of section 26.7 plus the declared types, which are fed into FTYP (the foreign type section of the PGLM/FTYP family, doc 32). The provider is `tsc`, which is not installed on the dev host; the erased JavaScript is then lowered exactly as a `js` block. TypeScript types are a compile-time contract only: the lowering trusts a declared type only where the checker proved it and re-checks it at every marshaling boundary. The id `ts` is PENDING CONVENTION R15-POLY-01.
+
+End-to-end lowering of TypeScript to VBF and DCVBF (design, add-only): [`../platform/vdk/translational/javascript-and-typescript-lowering/6-typescript.md`](../platform/vdk/translational/javascript-and-typescript-lowering/6-typescript.md).
 
 ### 26.8.1 Base subset
 
