@@ -1,0 +1,239 @@
+$lang: 6;
+# hypothesis.vtra : significance tests: one way analysis of variance, rank variance test, proportion tests, exact two by two
+# contingency test, two sample distribution test and adjustment of probabilities for multiple comparisons.
+
+$import: ../../../_base/algorithm/core::{AlgoError, algo_abs_f64, algo_min_f64, algo_max_f64};
+$import: ../../../_base/algorithm/ecosystem/go_algo_ecosystem::{gonum_floats_argsort};
+$import: ../machine_learning/base/unsupervised_manifold::{mlu_ln, mlu_exp};
+$import: ./distributions::{stat_normal_cdf, stat_chi_squared_cdf, stat_variance_ratio_cdf};
+
+$struct: StatTestResult {
+    float64 statistic;
+    float64 p_value;
+    float64 freedom_one;
+    float64 freedom_two;
+}
+
+$enum: StatAdjustment : uint8 {
+    FamilyBonferroni = 0,
+    FamilyHolm = 1,
+    FalseDiscovery = 2
+}
+
+# values holds the groups one after the other; sizes gives the length of each group
+$fn: stat_one_way_variance_test(values: &$list[float64], sizes: &$list[uint64]) -> Result[StatTestResult, AlgoError] {
+    $var: uint64 groups <- sizes.len();
+    $var: uint64 total <- 0;
+    $var: uint64 g <- 0;
+    $while (g < groups) {
+        $if (sizes[g] == 0) { $ret Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+        total <- total + sizes[g];
+        g <- g + 1;
+    }
+    $if (groups < 2 || total != values.len() || total <= groups) { $ret Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+    $var: float64 grand <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < total) { grand <- grand + values[i]; i <- i + 1; }
+    grand <- grand / (total as float64);
+    $var: float64 between <- 0.0;
+    $var: float64 within <- 0.0;
+    $var: uint64 start <- 0;
+    g <- 0;
+    $while (g < groups) {
+        $var: float64 mean <- 0.0;
+        i <- start;
+        $while (i < start + sizes[g]) { mean <- mean + values[i]; i <- i + 1; }
+        mean <- mean / (sizes[g] as float64);
+        between <- between + (sizes[g] as float64) * (mean - grand) * (mean - grand);
+        i <- start;
+        $while (i < start + sizes[g]) { within <- within + (values[i] - mean) * (values[i] - mean); i <- i + 1; }
+        start <- start + sizes[g];
+        g <- g + 1;
+    }
+    $if (!(within > 0.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: float64 one <- (groups - 1) as float64;
+    $var: float64 two <- (total - groups) as float64;
+    $var: float64 ratio <- (between / one) / (within / two);
+    $var: float64 below <- stat_variance_ratio_cdf(ratio, one, two)?;
+    $ret Ok(StatTestResult { statistic: ratio, p_value: 1.0 - below, freedom_one: one, freedom_two: two });
+}
+
+# ranks starting at one; equal values share the mean of their ranks. ties receives the sum of t*t*t - t over tied runs.
+$fn: stat_average_ranks(values: &$list[float64], ties: &mut float64) -> $list[float64] {
+    $var: $list[uint64] order <- gonum_floats_argsort(values);
+    $var: $list[float64] ranks <- [];
+    $var: uint64 i <- 0;
+    $while (i < values.len()) { ranks.push(0.0); i <- i + 1; }
+    *ties <- 0.0;
+    i <- 0;
+    $while (i < values.len()) {
+        $var: uint64 j <- i + 1;
+        $while (j < values.len() && values[order[j]] == values[order[i]]) { j <- j + 1; }
+        $var: float64 shared <- 0.5 * ((i + 1 + j) as float64);
+        $var: uint64 k <- i;
+        $while (k < j) { ranks[order[k]] <- shared; k <- k + 1; }
+        $var: float64 run <- (j - i) as float64;
+        *ties <- *ties + run * run * run - run;
+        i <- j;
+    }
+    $ret ranks;
+}
+
+$fn: stat_rank_variance_test(values: &$list[float64], sizes: &$list[uint64]) -> Result[StatTestResult, AlgoError] {
+    $var: uint64 total <- values.len();
+    $var: uint64 covered <- 0;
+    $var: uint64 g <- 0;
+    $while (g < sizes.len()) {
+        $if (sizes[g] == 0) { $ret Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+        covered <- covered + sizes[g];
+        g <- g + 1;
+    }
+    $if (sizes.len() < 2 || covered != total) { $ret Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+    $var: float64 ties <- 0.0;
+    $var: $list[float64] ranks <- stat_average_ranks(values, &mut ties);
+    $var: float64 n <- total as float64;
+    $var: float64 sum <- 0.0;
+    $var: uint64 start <- 0;
+    g <- 0;
+    $while (g < sizes.len()) {
+        $var: float64 group_sum <- 0.0;
+        $var: uint64 i <- start;
+        $while (i < start + sizes[g]) { group_sum <- group_sum + ranks[i]; i <- i + 1; }
+        sum <- sum + group_sum * group_sum / (sizes[g] as float64);
+        start <- start + sizes[g];
+        g <- g + 1;
+    }
+    $var: float64 correction <- 1.0 - ties / (n * n * n - n);
+    $if (!(correction > 0.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: float64 h <- (12.0 / (n * (n + 1.0)) * sum - 3.0 * (n + 1.0)) / correction;
+    $var: float64 freedom <- (sizes.len() - 1) as float64;
+    $var: float64 below <- stat_chi_squared_cdf(h, freedom)?;
+    $ret Ok(StatTestResult { statistic: h, p_value: 1.0 - below, freedom_one: freedom, freedom_two: 0.0 });
+}
+
+# two sided normal approximation test that the success proportion equals expected
+$fn: stat_proportion_test(successes: uint64, trials: uint64, expected: float64) -> Result[StatTestResult, AlgoError] {
+    $if (trials == 0 || successes > trials || !(expected > 0.0 && expected < 1.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: float64 n <- trials as float64;
+    $var: float64 observed <- (successes as float64) / n;
+    $var: float64 z <- (observed - expected) / sqrt(expected * (1.0 - expected) / n);
+    $var: float64 tail <- stat_normal_cdf(-algo_abs_f64(z))?;
+    $ret Ok(StatTestResult { statistic: z, p_value: algo_min_f64(1.0, 2.0 * tail), freedom_one: 0.0, freedom_two: 0.0 });
+}
+
+$fn: stat_log_factorial_table(limit: uint64) -> $list[float64] {
+    $var: $list[float64] table <- [];
+    table.push(0.0);
+    $var: uint64 i <- 1;
+    $while (i <= limit) { table.push(table[i - 1] + mlu_ln(i as float64)); i <- i + 1; }
+    $ret table;
+}
+
+# two sided exact test that the success proportion equals expected: sums every outcome no more likely than the observed one
+$fn: stat_exact_proportion_test(successes: uint64, trials: uint64, expected: float64) -> Result[float64, AlgoError] {
+    $if (trials == 0 || trials > 1000000 || successes > trials || !(expected > 0.0 && expected < 1.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: $list[float64] fact <- stat_log_factorial_table(trials);
+    $var: float64 hit <- mlu_ln(expected);
+    $var: float64 miss <- mlu_ln(1.0 - expected);
+    $var: float64 seen <- mlu_exp(fact[trials] - fact[successes] - fact[trials - successes] + (successes as float64) * hit + ((trials - successes) as float64) * miss);
+    $var: float64 total <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k <= trials) {
+        $var: float64 mass <- mlu_exp(fact[trials] - fact[k] - fact[trials - k] + (k as float64) * hit + ((trials - k) as float64) * miss);
+        $if (mass <= seen * 1.0000001) { total <- total + mass; }
+        k <- k + 1;
+    }
+    $ret Ok(algo_min_f64(1.0, total));
+}
+
+# two sided exact test of independence for the table with rows (a b) and (c d)
+$fn: stat_exact_contingency_test(a: uint64, b: uint64, c: uint64, d: uint64) -> Result[float64, AlgoError] {
+    $if (a > 1000000 || b > 1000000 || c > 1000000 || d > 1000000) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: uint64 row_one <- a + b;
+    $var: uint64 row_two <- c + d;
+    $var: uint64 column <- a + c;
+    $var: uint64 total <- row_one + row_two;
+    $if (total == 0) { $ret Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $var: $list[float64] fact <- stat_log_factorial_table(total);
+    $var: float64 fixed <- fact[row_one] + fact[row_two] + fact[column] + fact[total - column] - fact[total];
+    $var: float64 seen <- mlu_exp(fixed - fact[a] - fact[b] - fact[c] - fact[d]);
+    $var: uint64 low <- 0;
+    $if (column > row_two) { low <- column - row_two; }
+    $var: uint64 high <- row_one;
+    $if (column < high) { high <- column; }
+    $var: float64 sum <- 0.0;
+    $var: uint64 x <- low;
+    $while (x <= high) {
+        $var: float64 mass <- mlu_exp(fixed - fact[x] - fact[row_one - x] - fact[column - x] - fact[row_two - (column - x)]);
+        $if (mass <= seen * 1.0000001) { sum <- sum + mass; }
+        x <- x + 1;
+    }
+    $ret Ok(algo_min_f64(1.0, sum));
+}
+
+# two sample distribution test: largest gap between the empirical distributions, with the asymptotic probability
+$fn: stat_two_sample_distribution_test(xs: &$list[float64], ys: &$list[float64]) -> Result[StatTestResult, AlgoError] {
+    $if (xs.len() == 0 || ys.len() == 0) { $ret Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $var: $list[uint64] ox <- gonum_floats_argsort(xs);
+    $var: $list[uint64] oy <- gonum_floats_argsort(ys);
+    $var: float64 nx <- xs.len() as float64;
+    $var: float64 ny <- ys.len() as float64;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: float64 gap <- 0.0;
+    $while (i < xs.len() && j < ys.len()) {
+        $var: float64 at <- algo_min_f64(xs[ox[i]], ys[oy[j]]);
+        $while (i < xs.len() && xs[ox[i]] <= at) { i <- i + 1; }
+        $while (j < ys.len() && ys[oy[j]] <= at) { j <- j + 1; }
+        gap <- algo_max_f64(gap, algo_abs_f64((i as float64) / nx - (j as float64) / ny));
+    }
+    $var: float64 effective <- sqrt(nx * ny / (nx + ny));
+    $var: float64 lambda <- (effective + 0.12 + 0.11 / effective) * gap;
+    $var: float64 p <- 1.0;
+    $if (lambda > 0.2) {
+        $var: float64 sum <- 0.0;
+        $var: float64 sign <- 1.0;
+        $var: uint64 k <- 1;
+        $while (k <= 100) {
+            $var: float64 kf <- k as float64;
+            sum <- sum + sign * mlu_exp(-2.0 * kf * kf * lambda * lambda);
+            sign <- -sign;
+            k <- k + 1;
+        }
+        p <- algo_max_f64(0.0, algo_min_f64(1.0, 2.0 * sum));
+    }
+    $ret Ok(StatTestResult { statistic: gap, p_value: p, freedom_one: nx, freedom_two: ny });
+}
+
+# adjusted probabilities in the order of the input
+$fn: stat_adjust_probabilities(values: &$list[float64], method: StatAdjustment) -> Result[$list[float64], AlgoError] {
+    $var: uint64 n <- values.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (!(values[i] >= 0.0 && values[i] <= 1.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+        i <- i + 1;
+    }
+    $var: $list[uint64] order <- gonum_floats_argsort(values);
+    $var: $list[float64] out <- [];
+    i <- 0;
+    $while (i < n) { out.push(algo_min_f64(1.0, values[i] * (n as float64))); i <- i + 1; }
+    $if (method == StatAdjustment::FamilyHolm) {
+        $var: float64 running <- 0.0;
+        i <- 0;
+        $while (i < n) {
+            running <- algo_max_f64(running, algo_min_f64(1.0, values[order[i]] * ((n - i) as float64)));
+            out[order[i]] <- running;
+            i <- i + 1;
+        }
+    }
+    $if (method == StatAdjustment::FalseDiscovery) {
+        $var: float64 running <- 1.0;
+        i <- n;
+        $while (i > 0) {
+            i <- i - 1;
+            running <- algo_min_f64(running, values[order[i]] * (n as float64) / ((i + 1) as float64));
+            out[order[i]] <- running;
+        }
+    }
+    $ret Ok(out);
+}

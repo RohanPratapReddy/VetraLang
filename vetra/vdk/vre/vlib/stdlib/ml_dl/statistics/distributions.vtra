@@ -1,0 +1,95 @@
+$lang: 6;
+# distributions.vtra : cumulative probabilities and quantiles of the normal, chi squared, gamma, beta, Student and variance ratio distributions.
+# The regularized incomplete gamma and beta functions come from the base library.
+
+$import: ../../../_base/algorithm/core::{AlgoError};
+$import: ../../../_base/algorithm/ecosystem/java_systems_algo::{colt_incomplete_gamma_lower, colt_beta_cf};
+
+$enum: StatDistribution : uint8 {
+    Normal = 0,
+    ChiSquared = 1,
+    Gamma = 2,
+    Beta = 3,
+    Student = 4,
+    VarianceRatio = 5
+}
+
+$fn: stat_bad_argument() -> Result[float64, AlgoError] {
+    $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+}
+
+$fn: stat_normal_cdf(x: float64) -> Result[float64, AlgoError] {
+    $if (x != x) { $ret stat_bad_argument(); }
+    $if (x > 40.0) { $ret Result[float64, AlgoError]::Ok(1.0); }
+    $if (x < -40.0) { $ret Result[float64, AlgoError]::Ok(0.0); }
+    $var: float64 half <- colt_incomplete_gamma_lower(0.5, 0.5 * x * x)?;
+    $if (x < 0.0) { $ret Result[float64, AlgoError]::Ok(0.5 * (1.0 - half)); }
+    $ret Result[float64, AlgoError]::Ok(0.5 * (1.0 + half));
+}
+
+$fn: stat_gamma_cdf(x: float64, shape: float64, scale: float64) -> Result[float64, AlgoError] {
+    $if (shape <= 0.0 || scale <= 0.0 || x != x) { $ret stat_bad_argument(); }
+    $if (x <= 0.0) { $ret Result[float64, AlgoError]::Ok(0.0); }
+    $ret colt_incomplete_gamma_lower(shape, x / scale);
+}
+
+$fn: stat_chi_squared_cdf(x: float64, freedom: float64) -> Result[float64, AlgoError] {
+    $ret stat_gamma_cdf(x, 0.5 * freedom, 2.0);
+}
+
+$fn: stat_beta_cdf(x: float64, a: float64, b: float64) -> Result[float64, AlgoError] {
+    $if (a <= 0.0 || b <= 0.0 || x != x) { $ret stat_bad_argument(); }
+    $if (x <= 0.0) { $ret Result[float64, AlgoError]::Ok(0.0); }
+    $if (x >= 1.0) { $ret Result[float64, AlgoError]::Ok(1.0); }
+    $ret colt_beta_cf(a, b, x);
+}
+
+$fn: stat_student_cdf(t: float64, freedom: float64) -> Result[float64, AlgoError] {
+    $if (freedom <= 0.0 || t != t) { $ret stat_bad_argument(); }
+    $var: float64 outside <- stat_beta_cdf(freedom / (freedom + t * t), 0.5 * freedom, 0.5)?;
+    $if (t > 0.0) { $ret Result[float64, AlgoError]::Ok(1.0 - 0.5 * outside); }
+    $ret Result[float64, AlgoError]::Ok(0.5 * outside);
+}
+
+$fn: stat_variance_ratio_cdf(value: float64, freedom_one: float64, freedom_two: float64) -> Result[float64, AlgoError] {
+    $if (freedom_one <= 0.0 || freedom_two <= 0.0 || value != value) { $ret stat_bad_argument(); }
+    $if (value <= 0.0) { $ret Result[float64, AlgoError]::Ok(0.0); }
+    $var: float64 scaled <- freedom_one * value;
+    $ret stat_beta_cdf(scaled / (scaled + freedom_two), 0.5 * freedom_one, 0.5 * freedom_two);
+}
+
+# cumulative probability by kind; first and second are the shape parameters the kind needs (unused ones are ignored)
+$fn: stat_cdf(kind: StatDistribution, x: float64, first: float64, second: float64) -> Result[float64, AlgoError] {
+    $match: kind {
+        StatDistribution::Normal => { $ret stat_normal_cdf(x); },
+        StatDistribution::ChiSquared => { $ret stat_chi_squared_cdf(x, first); },
+        StatDistribution::Gamma => { $ret stat_gamma_cdf(x, first, second); },
+        StatDistribution::Beta => { $ret stat_beta_cdf(x, first, second); },
+        StatDistribution::Student => { $ret stat_student_cdf(x, first); },
+        StatDistribution::VarianceRatio => { $ret stat_variance_ratio_cdf(x, first, second); }
+    }
+}
+
+# inverse of stat_cdf by bracketing and bisection; probability must lie strictly between zero and one
+$fn: stat_quantile(kind: StatDistribution, probability: float64, first: float64, second: float64) -> Result[float64, AlgoError] {
+    $if (!(probability > 0.0 && probability < 1.0)) { $ret stat_bad_argument(); }
+    $var: float64 low <- 0.0;
+    $var: float64 high <- 1.0;
+    $var: bool unbounded_below <- kind == StatDistribution::Normal || kind == StatDistribution::Student;
+    $if (unbounded_below) { low <- -1.0; }
+    $if (kind != StatDistribution::Beta) {
+        $var: uint32 grow <- 0;
+        $while (grow < 1000 && stat_cdf(kind, high, first, second)? < probability) { high <- high * 2.0; grow <- grow + 1; }
+        $if (unbounded_below) {
+            grow <- 0;
+            $while (grow < 1000 && stat_cdf(kind, low, first, second)? > probability) { low <- low * 2.0; grow <- grow + 1; }
+        }
+    }
+    $var: uint32 step <- 0;
+    $while (step < 200) {
+        $var: float64 middle <- 0.5 * (low + high);
+        $if (stat_cdf(kind, middle, first, second)? < probability) { low <- middle; } $else { high <- middle; }
+        step <- step + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(0.5 * (low + high));
+}

@@ -1,0 +1,153 @@
+$lang: 6;
+# clustering.vtra : clustering from a square distance table of count by count entries stored row after row:
+# agglomerative merging with single, complete or average linkage, and clustering around representative members.
+
+$import: ../../../_base/algorithm/core::{AlgoError, ALGO_INF_F64};
+
+$enum: StatLinkage : uint8 {
+    Single = 0,
+    Complete = 1,
+    Average = 2
+}
+
+$struct: StatMerge {
+    uint64 left;
+    uint64 right;
+    float64 distance;
+    uint64 size;
+}
+
+$struct: StatMedoidResult {
+    $list[uint64] medoids;
+    $list[uint64] labels;
+    float64 cost;
+}
+
+# leaves are numbered 0 .. count-1; the merge at step s creates cluster count + s
+$fn: stat_hierarchical_cluster(distances: &$list[float64], count: uint64, linkage: StatLinkage) -> Result[$list[StatMerge], AlgoError] {
+    $if (count < 2 || count > 100000 || distances.len() != count * count) { $ret Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+    $var: $list[float64] work <- [];
+    $var: $list[uint64] sizes <- [];
+    $var: $list[uint64] names <- [];
+    $var: uint64 i <- 0;
+    $while (i < count * count) { work.push(distances[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < count) { sizes.push(1); names.push(i); i <- i + 1; }
+    $var: $list[StatMerge] merges <- [];
+    $var: uint64 step <- 0;
+    $while (step + 1 < count) {
+        $var: float64 best <- ALGO_INF_F64;
+        $var: uint64 a <- count;
+        $var: uint64 b <- count;
+        i <- 0;
+        $while (i < count) {
+            $var: uint64 j <- i + 1;
+            $while (j < count) {
+                $if (sizes[i] > 0 && sizes[j] > 0 && work[i * count + j] < best) { best <- work[i * count + j]; a <- i; b <- j; }
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        $if (a == count) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+        i <- 0;
+        $while (i < count) {
+            $if (sizes[i] > 0 && i != a && i != b) {
+                $var: float64 first <- work[a * count + i];
+                $var: float64 second <- work[b * count + i];
+                $var: float64 joined <- first;
+                $match: linkage {
+                    StatLinkage::Single => { $if (second < joined) { joined <- second; } },
+                    StatLinkage::Complete => { $if (second > joined) { joined <- second; } },
+                    StatLinkage::Average => { joined <- (first * (sizes[a] as float64) + second * (sizes[b] as float64)) / ((sizes[a] + sizes[b]) as float64); }
+                }
+                work[a * count + i] <- joined;
+                work[i * count + a] <- joined;
+            }
+            i <- i + 1;
+        }
+        sizes[a] <- sizes[a] + sizes[b];
+        sizes[b] <- 0;
+        merges.push(StatMerge { left: names[a], right: names[b], distance: best, size: sizes[a] });
+        names[a] <- count + step;
+        step <- step + 1;
+    }
+    $ret Ok(merges);
+}
+
+$fn: stat_medoid_cost(distances: &$list[float64], count: uint64, medoids: &$list[uint64]) -> float64 {
+    $var: float64 cost <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: float64 near <- ALGO_INF_F64;
+        $var: uint64 m <- 0;
+        $while (m < medoids.len()) {
+            $if (distances[i * count + medoids[m]] < near) { near <- distances[i * count + medoids[m]]; }
+            m <- m + 1;
+        }
+        cost <- cost + near;
+        i <- i + 1;
+    }
+    $ret cost;
+}
+
+# greedy choice of representatives followed by swaps while the total distance falls
+$fn: stat_medoid_cluster(distances: &$list[float64], count: uint64, clusters: uint64) -> Result[StatMedoidResult, AlgoError] {
+    $if (clusters == 0 || clusters > count || count > 100000 || distances.len() != count * count) { $ret Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+    $var: $list[uint64] medoids <- [];
+    $var: $list[bool] chosen <- [];
+    $var: uint64 i <- 0;
+    $while (i < count) { chosen.push(false); i <- i + 1; }
+    $var: float64 cost <- ALGO_INF_F64;
+    $while (medoids.len() < clusters) {
+        $var: uint64 pick <- count;
+        $var: float64 pick_cost <- ALGO_INF_F64;
+        medoids.push(0);
+        i <- 0;
+        $while (i < count) {
+            $if (!chosen[i]) {
+                medoids[medoids.len() - 1] <- i;
+                $var: float64 trial <- stat_medoid_cost(distances, count, &medoids);
+                $if (trial < pick_cost) { pick_cost <- trial; pick <- i; }
+            }
+            i <- i + 1;
+        }
+        $if (pick == count) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+        medoids[medoids.len() - 1] <- pick;
+        chosen[pick] <- true;
+        cost <- pick_cost;
+    }
+    $var: bool improved <- true;
+    $var: uint32 rounds <- 0;
+    $while (improved && rounds < 1000) {
+        improved <- false;
+        $var: uint64 m <- 0;
+        $while (m < clusters) {
+            i <- 0;
+            $while (i < count) {
+                $if (!chosen[i]) {
+                    $var: uint64 old <- medoids[m];
+                    medoids[m] <- i;
+                    $var: float64 trial <- stat_medoid_cost(distances, count, &medoids);
+                    $if (trial < cost - 1.0e-12) { cost <- trial; chosen[old] <- false; chosen[i] <- true; improved <- true; }
+                    $else { medoids[m] <- old; }
+                }
+                i <- i + 1;
+            }
+            m <- m + 1;
+        }
+        rounds <- rounds + 1;
+    }
+    $var: $list[uint64] labels <- [];
+    i <- 0;
+    $while (i < count) {
+        $var: uint64 label <- 0;
+        $var: uint64 m <- 1;
+        $while (m < clusters) {
+            $if (distances[i * count + medoids[m]] < distances[i * count + medoids[label]]) { label <- m; }
+            m <- m + 1;
+        }
+        labels.push(label);
+        i <- i + 1;
+    }
+    $ret Ok(StatMedoidResult { medoids: medoids, labels: labels, cost: cost });
+}

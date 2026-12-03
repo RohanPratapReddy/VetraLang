@@ -1,0 +1,151 @@
+$lang: 6;
+# regression.vtra : one predictor line fit with inference, one predictor count regression, and locally weighted smoothing.
+
+$import: ../../../_base/algorithm/core::{AlgoError, algo_abs_f64, algo_min_f64};
+$import: ../../../_base/algorithm/ecosystem/go_algo_ecosystem::{gonum_floats_argsort};
+$import: ../machine_learning/base/unsupervised_manifold::{mlu_ln, mlu_exp};
+$import: ./distributions::{stat_student_cdf};
+
+$struct: StatLineSummary {
+    float64 intercept;
+    float64 slope;
+    float64 intercept_error;
+    float64 slope_error;
+    float64 t_value;
+    float64 p_value;
+    float64 determination;
+}
+
+$struct: StatCountFit {
+    float64 intercept;
+    float64 slope;
+    uint32 steps;
+}
+
+$fn: stat_line_summary(xs: &$list[float64], ys: &$list[float64]) -> Result[StatLineSummary, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (n != ys.len() || n < 3) { $ret Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+    $var: float64 nf <- n as float64;
+    $var: float64 mx <- 0.0;
+    $var: float64 my <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) { mx <- mx + xs[i]; my <- my + ys[i]; i <- i + 1; }
+    mx <- mx / nf;
+    my <- my / nf;
+    $var: float64 sxx <- 0.0;
+    $var: float64 sxy <- 0.0;
+    $var: float64 syy <- 0.0;
+    i <- 0;
+    $while (i < n) {
+        sxx <- sxx + (xs[i] - mx) * (xs[i] - mx);
+        sxy <- sxy + (xs[i] - mx) * (ys[i] - my);
+        syy <- syy + (ys[i] - my) * (ys[i] - my);
+        i <- i + 1;
+    }
+    $if (!(sxx > 0.0) || !(syy > 0.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: float64 slope <- sxy / sxx;
+    $var: float64 intercept <- my - slope * mx;
+    $var: float64 residual <- syy - slope * sxy;
+    $if (residual < 0.0) { residual <- 0.0; }
+    $var: float64 variance <- residual / (nf - 2.0);
+    $var: float64 slope_error <- sqrt(variance / sxx);
+    $var: float64 intercept_error <- sqrt(variance * (1.0 / nf + mx * mx / sxx));
+    $var: float64 t <- 0.0;
+    $var: float64 p <- 0.0;
+    $if (slope_error > 0.0) {
+        t <- slope / slope_error;
+        $var: float64 below <- stat_student_cdf(-algo_abs_f64(t), nf - 2.0)?;
+        p <- algo_min_f64(1.0, 2.0 * below);
+    }
+    $ret Ok(StatLineSummary { intercept: intercept, slope: slope, intercept_error: intercept_error, slope_error: slope_error,
+        t_value: t, p_value: p, determination: 1.0 - residual / syy });
+}
+
+# log linear model of counts, fitted by Newton steps; fails when the steps do not settle
+$fn: stat_count_regression(xs: &$list[float64], counts: &$list[float64]) -> Result[StatCountFit, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (n != counts.len() || n < 2) { $ret Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+    $var: float64 total <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (!(counts[i] >= 0.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+        total <- total + counts[i];
+        i <- i + 1;
+    }
+    $if (!(total > 0.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: float64 a <- mlu_ln(total / (n as float64));
+    $var: float64 b <- 0.0;
+    $var: uint32 step <- 0;
+    $while (step < 100) {
+        $var: float64 ga <- 0.0;
+        $var: float64 gb <- 0.0;
+        $var: float64 haa <- 0.0;
+        $var: float64 hab <- 0.0;
+        $var: float64 hbb <- 0.0;
+        i <- 0;
+        $while (i < n) {
+            $var: float64 mean <- mlu_exp(a + b * xs[i]);
+            ga <- ga + counts[i] - mean;
+            gb <- gb + (counts[i] - mean) * xs[i];
+            haa <- haa + mean;
+            hab <- hab + mean * xs[i];
+            hbb <- hbb + mean * xs[i] * xs[i];
+            i <- i + 1;
+        }
+        $var: float64 det <- haa * hbb - hab * hab;
+        $if (!(algo_abs_f64(det) > 1.0e-300)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+        $var: float64 da <- (hbb * ga - hab * gb) / det;
+        $var: float64 db <- (haa * gb - hab * ga) / det;
+        a <- a + da;
+        b <- b + db;
+        step <- step + 1;
+        $if (algo_abs_f64(da) + algo_abs_f64(db) < 1.0e-10) { $ret Ok(StatCountFit { intercept: a, slope: b, steps: step }); }
+    }
+    $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+}
+
+# locally weighted linear smoothing with tricube weights over the nearest share of the points; result is in input order
+$fn: stat_local_smooth(xs: &$list[float64], ys: &$list[float64], share: float64) -> Result[$list[float64], AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (n != ys.len() || n < 3) { $ret Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+    $if (!(share > 0.0 && share <= 1.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: uint64 window <- (share * (n as float64) + 0.5) as uint64;
+    $if (window < 2) { window <- 2; }
+    $if (window > n) { window <- n; }
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: $list[float64] gaps <- [];
+        $var: uint64 j <- 0;
+        $while (j < n) { gaps.push(algo_abs_f64(xs[j] - xs[i])); j <- j + 1; }
+        $var: $list[uint64] order <- gonum_floats_argsort(&gaps);
+        $var: float64 reach <- gaps[order[window - 1]] * 1.000001;
+        $var: float64 sw <- 0.0;
+        $var: float64 swx <- 0.0;
+        $var: float64 swy <- 0.0;
+        $var: float64 swxx <- 0.0;
+        $var: float64 swxy <- 0.0;
+        j <- 0;
+        $while (j < window) {
+            $var: uint64 k <- order[j];
+            $var: float64 weight <- 1.0;
+            $if (reach > 0.0) {
+                $var: float64 u <- gaps[k] / reach;
+                $var: float64 c <- 1.0 - u * u * u;
+                weight <- c * c * c;
+            }
+            $var: float64 dx <- xs[k] - xs[i];
+            sw <- sw + weight;
+            swx <- swx + weight * dx;
+            swy <- swy + weight * ys[k];
+            swxx <- swxx + weight * dx * dx;
+            swxy <- swxy + weight * dx * ys[k];
+            j <- j + 1;
+        }
+        $var: float64 det <- sw * swxx - swx * swx;
+        $if (algo_abs_f64(det) > 1.0e-12 * sw * swxx && det != 0.0) { out.push((swxx * swy - swx * swxy) / det); }
+        $else { out.push(swy / sw); }
+        i <- i + 1;
+    }
+    $ret Ok(out);
+}

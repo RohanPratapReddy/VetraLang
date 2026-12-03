@@ -1,0 +1,88 @@
+$lang: 6;
+# association.vtra : frequent item sets and rules. A transaction is a bit mask over at most 64 items.
+
+$import: ../../../_base/algorithm/core::{AlgoError};
+
+$struct: StatItemSet {
+    uint64 items;
+    uint64 support;
+}
+
+$struct: StatRule {
+    uint64 given;
+    uint64 implied;
+    float64 confidence;
+    uint64 support;
+}
+
+$fn: stat_item_support(transactions: &$list[uint64], items: uint64) -> uint64 {
+    $var: uint64 hits <- 0;
+    $var: uint64 i <- 0;
+    $while (i < transactions.len()) {
+        $if ((transactions[i] & items) == items) { hits <- hits + 1; }
+        i <- i + 1;
+    }
+    $ret hits;
+}
+
+# every item set contained in at least minimum transactions; fails rather than truncating when more than limit sets qualify
+$fn: stat_frequent_item_sets(transactions: &$list[uint64], minimum: uint64, limit: uint64) -> Result[$list[StatItemSet], AlgoError] {
+    $if (minimum == 0) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: $list[StatItemSet] found <- [];
+    $var: $list[uint64] singles <- [];
+    $var: uint64 bit <- 0;
+    $while (bit < 64) {
+        $var: uint64 mask <- 1 << bit;
+        $var: uint64 support <- stat_item_support(transactions, mask);
+        $if (support >= minimum) {
+            $if (found.len() >= limit) { $ret Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS); }
+            singles.push(mask);
+            found.push(StatItemSet { items: mask, support: support });
+        }
+        bit <- bit + 1;
+    }
+    $var: uint64 next <- 0;
+    $while (next < found.len()) {
+        $var: uint64 base <- found[next].items;
+        $var: uint64 s <- 0;
+        $while (s < singles.len()) {
+            # extend only with items above every item of base, so each set is produced once
+            $if (singles[s] > base) {
+                $var: uint64 grown <- base | singles[s];
+                $var: uint64 support <- stat_item_support(transactions, grown);
+                $if (support >= minimum) {
+                    $if (found.len() >= limit) { $ret Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS); }
+                    found.push(StatItemSet { items: grown, support: support });
+                }
+            }
+            s <- s + 1;
+        }
+        next <- next + 1;
+    }
+    $ret Ok(found);
+}
+
+# rules with one implied item
+$fn: stat_association_rules(transactions: &$list[uint64], sets: &$list[StatItemSet], threshold: float64) -> Result[$list[StatRule], AlgoError] {
+    $if (!(threshold >= 0.0 && threshold <= 1.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: $list[StatRule] rules <- [];
+    $var: uint64 i <- 0;
+    $while (i < sets.len()) {
+        $var: uint64 items <- sets[i].items;
+        $var: uint64 bit <- 0;
+        $while (bit < 64) {
+            $var: uint64 mask <- 1 << bit;
+            $if ((items & mask) != 0 && items != mask) {
+                $var: uint64 given <- items ^ mask;
+                $var: uint64 base <- stat_item_support(transactions, given);
+                $if (base > 0) {
+                    $var: float64 confidence <- (sets[i].support as float64) / (base as float64);
+                    $if (confidence >= threshold) { rules.push(StatRule { given: given, implied: mask, confidence: confidence, support: sets[i].support }); }
+                }
+            }
+            bit <- bit + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Ok(rules);
+}

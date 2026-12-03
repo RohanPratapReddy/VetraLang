@@ -1,0 +1,164 @@
+$lang: 6;
+# resampling.vtra : empirical distribution, bootstrap intervals, permutation test, index splits and additive seasonal decomposition.
+# Random draws come from the base library generator seeded by the caller; it is repeatable and not for secrets.
+
+$import: ../../../_base/algorithm/core::{AlgoError, AlgoRng, algo_abs_f64};
+$import: ../../../_base/algorithm/ecosystem/go_algo_ecosystem::{gonum_floats_argsort};
+
+$struct: StatInterval {
+    float64 estimate;
+    float64 low;
+    float64 high;
+}
+
+$struct: StatIndexSplit {
+    $list[uint64] train;
+    $list[uint64] held_out;
+}
+
+$struct: StatSeasonalParts {
+    $list[float64] trend;
+    $list[float64] seasonal;
+    $list[float64] remainder;
+    uint64 first_valid;
+    uint64 end_valid;
+}
+
+# fraction of the sample that is less than or equal to x
+$fn: stat_empirical_cdf(sample: &$list[float64], x: float64) -> Result[float64, AlgoError] {
+    $if (sample.len() == 0) { $ret Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $var: uint64 below <- 0;
+    $var: uint64 i <- 0;
+    $while (i < sample.len()) {
+        $if (sample[i] <= x) { below <- below + 1; }
+        i <- i + 1;
+    }
+    $ret Ok((below as float64) / (sample.len() as float64));
+}
+
+$fn: stat_mean_value(sample: &$list[float64]) -> float64 {
+    $var: float64 sum <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < sample.len()) { sum <- sum + sample[i]; i <- i + 1; }
+    $ret sum / (sample.len() as float64);
+}
+
+# percentile bootstrap interval of the mean; level is the coverage, for example 0.95
+$fn: stat_bootstrap_mean_interval(sample: &$list[float64], rounds: uint64, level: float64, seed: uint64) -> Result[StatInterval, AlgoError] {
+    $if (sample.len() == 0) { $ret Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $if (rounds < 2 || rounds > 10000000 || !(level > 0.0 && level < 1.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: AlgoRng rng <- AlgoRng::new(seed);
+    $var: $list[float64] means <- [];
+    $var: uint64 r <- 0;
+    $while (r < rounds) {
+        $var: float64 sum <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < sample.len()) { sum <- sum + sample[rng.range_u64(sample.len())]; i <- i + 1; }
+        means.push(sum / (sample.len() as float64));
+        r <- r + 1;
+    }
+    $var: $list[uint64] order <- gonum_floats_argsort(&means);
+    $var: float64 tail <- 0.5 * (1.0 - level);
+    $var: uint64 low <- (tail * ((rounds - 1) as float64)) as uint64;
+    $var: uint64 high <- rounds - 1 - low;
+    $ret Ok(StatInterval { estimate: stat_mean_value(sample), low: means[order[low]], high: means[order[high]] });
+}
+
+# two sided permutation probability for the difference of means
+$fn: stat_permutation_mean_test(xs: &$list[float64], ys: &$list[float64], rounds: uint64, seed: uint64) -> Result[float64, AlgoError] {
+    $if (xs.len() == 0 || ys.len() == 0) { $ret Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $if (rounds == 0 || rounds > 10000000) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: $list[float64] pool <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { pool.push(xs[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < ys.len()) { pool.push(ys[i]); i <- i + 1; }
+    $var: float64 observed <- algo_abs_f64(stat_mean_value(xs) - stat_mean_value(ys));
+    $var: float64 total <- stat_mean_value(&pool) * (pool.len() as float64);
+    $var: AlgoRng rng <- AlgoRng::new(seed);
+    $var: uint64 extreme <- 0;
+    $var: uint64 r <- 0;
+    $while (r < rounds) {
+        $var: float64 first <- 0.0;
+        i <- 0;
+        $while (i < xs.len()) {
+            $var: uint64 j <- i + rng.range_u64(pool.len() - i);
+            $var: float64 held <- pool[i];
+            pool[i] <- pool[j];
+            pool[j] <- held;
+            first <- first + pool[i];
+            i <- i + 1;
+        }
+        $var: float64 gap <- algo_abs_f64(first / (xs.len() as float64) - (total - first) / (ys.len() as float64));
+        $if (gap >= observed - 1.0e-12) { extreme <- extreme + 1; }
+        r <- r + 1;
+    }
+    $ret Ok(((extreme + 1) as float64) / ((rounds + 1) as float64));
+}
+
+# shuffled row numbers split into a training part and a held out part of held_count rows
+$fn: stat_train_test_indices(count: uint64, held_count: uint64, seed: uint64) -> Result[StatIndexSplit, AlgoError] {
+    $if (count == 0 || held_count == 0 || held_count >= count) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: $list[uint64] order <- [];
+    $var: uint64 i <- 0;
+    $while (i < count) { order.push(i); i <- i + 1; }
+    $var: AlgoRng rng <- AlgoRng::new(seed);
+    i <- 0;
+    $while (i + 1 < count) {
+        $var: uint64 j <- i + rng.range_u64(count - i);
+        $var: uint64 held <- order[i];
+        order[i] <- order[j];
+        order[j] <- held;
+        i <- i + 1;
+    }
+    $var: $list[uint64] train <- [];
+    $var: $list[uint64] test <- [];
+    i <- 0;
+    $while (i < count) {
+        $if (i < held_count) { test.push(order[i]); } $else { train.push(order[i]); }
+        i <- i + 1;
+    }
+    $ret Ok(StatIndexSplit { train: train, held_out: test });
+}
+
+# classical additive decomposition by centred moving average; entries outside first_valid .. end_valid have zero trend and remainder
+$fn: stat_seasonal_decompose(series: &$list[float64], period: uint64) -> Result[StatSeasonalParts, AlgoError] {
+    $var: uint64 n <- series.len();
+    $if (period < 2 || n < 2 * period) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: uint64 half <- period / 2;
+    $var: $list[float64] trend <- [];
+    $var: $list[float64] seasonal <- [];
+    $var: $list[float64] remainder <- [];
+    $var: $list[float64] sums <- [];
+    $var: $list[float64] counts <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { trend.push(0.0); seasonal.push(0.0); remainder.push(0.0); i <- i + 1; }
+    i <- 0;
+    $while (i < period) { sums.push(0.0); counts.push(0.0); i <- i + 1; }
+    i <- half;
+    $while (i + half < n) {
+        $var: float64 sum <- 0.0;
+        $var: uint64 k <- i - half;
+        $while (k <= i + half) { sum <- sum + series[k]; k <- k + 1; }
+        $if (period % 2 == 0) { sum <- sum - 0.5 * (series[i - half] + series[i + half]); }
+        trend[i] <- sum / (period as float64);
+        sums[i % period] <- sums[i % period] + series[i] - trend[i];
+        counts[i % period] <- counts[i % period] + 1.0;
+        i <- i + 1;
+    }
+    $var: float64 centre <- 0.0;
+    i <- 0;
+    $while (i < period) {
+        $if (counts[i] > 0.0) { sums[i] <- sums[i] / counts[i]; }
+        centre <- centre + sums[i];
+        i <- i + 1;
+    }
+    centre <- centre / (period as float64);
+    i <- 0;
+    $while (i < n) {
+        seasonal[i] <- sums[i % period] - centre;
+        $if (i >= half && i + half < n) { remainder[i] <- series[i] - trend[i] - seasonal[i]; }
+        i <- i + 1;
+    }
+    $ret Ok(StatSeasonalParts { trend: trend, seasonal: seasonal, remainder: remainder, first_valid: half, end_valid: n - half });
+}
