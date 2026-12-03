@@ -9,23 +9,23 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
-| mvc | `mvc` ARM64 and RISC-V back ends, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` |
 | engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
+| system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
-| 3 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 4 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 8 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 9 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 10 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 11 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 1 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
+| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 3 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 4 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 7 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 8 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 10 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 11 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -88,7 +88,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Container cases in `release-key.yml` never run; virtual machine and WSL steps untried; exact clones that keep every mark stay undetected.
 - Key tests in `tests/vdk/tools/seal_key` are uncommitted, so `release-key.yml` only warns on GitHub.
 
-### Y: system libraries (resume list at the top of `system.vcf`)
+### Y: system libraries (running; resume list at the top of `system.vcf`)
 - From the compiler pass (32856fc56): `authentication/challenge_response.vtra` has 24 constant time errors (PBKDF2, HMAC, SHA-256 must be `$const_time`, printable check branch free); writing through `&T` is now refused in program sources only, `vlib` uses `&T` as output parameters (100+ errors in crypto) and should move to `&mut T`; `uda` and `re` fail on missing modules and an import cycle.
 - `argon2_gb` in `stdlib/crypto/primitives/hash/argon_kdf.vtra` needs wrapping add and multiply (development builds trap); Argon2 is slow (about 5 s at 19 MiB, 2 passes).
 - Fixed: Ed25519 signing in `_base/crypto` (lost carry), secp256k1 generator and reduction, stdlib Ed25519 field fold and ML-DSA hint use trapping in development builds, AES (core now checked `$const_time`; modes, key wrap, CMAC, GCM, XTS match openssl or published vectors), `_base/os/native_ffi/elf.vtra` compiles.
@@ -158,6 +158,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Not checked yet: virtual machine, executor, interpreter, debugger, most libraries, naming and network clients, kernels, sealing beyond the key tool, curve tools, the rest of the command matrix, cgroup, enclave, sandbox, hypervisor and container configuration code, seed, translation front ends, most engines, lookups, most back ends; no fuzzing.
 
 ## For the owner
+- `mvc` ARM64 and RISC-V back ends (a29781b59) have never run: there is no emulator on this host and nothing was installed. Run them on your machines or the GitHub runner, or allow installing user mode `qemu` here (not recommended on this virtual server).
 - `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do.
 - Naming: attributes and contexts are not signed (the design signs records only), so a store writer can alter or add them unnoticed. Sign them too?
 - WebAssembly: the VF-22 fix has not been run against the existing tests; running `tests/vdk/virt/wasm_test.vtra` was refused by the permission check. The compiler regression programs in `tests/vetrac/compl/lang` were likewise refused for the vulnerability pass. Run them, or allow it.
