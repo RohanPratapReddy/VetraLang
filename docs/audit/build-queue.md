@@ -8,20 +8,20 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| system | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base`, listed faults elsewhere in `vlib` |
 | translation | lowering of other languages | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 | runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
+| tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 2 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 5 | engines | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 7 | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` | S list |
+| 1 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 2 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 4 | engines | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 6 | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` | S list |
+| 7 | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | Y list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -38,16 +38,10 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Bypass code generation beyond bounds, overflow and containers; SYNC containers, worker and process waits, budgets, other modes, effect lints.
 - ARM64, RISC-V, Windows, macOS and BSD back ends; optimisation levels 1 to 3.
 - Library compile across the whole tree; documentation code blocks; the six old numeric kernels as libraries.
-- Module level `$static` (blocks library SHA-256 and SHA-512, the checksum unit, the runtime signature path).
+- Constant time and secret annotations and intrinsics, `$cls` `$build` (block library cryptography); module level `$static` is now accepted.
 - Certificate verification: revocation and anchor scope reported enforced; check a child authority's `name_permit` against its issuer's (security).
 - One system call number with two argument lists (`E1-1302 $throw`); derived `==` error location; `fabric.vtra` `PipelineKernel`.
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
-
-### System libraries and library faults (running)
-- `hash_sha256_finish` traps with 56 to 63 bytes buffered; `vrg_fnv` multiply overflow; `vrg_find_name` does not compare the name.
-- Do not compile: native fs, `QuotaController` (`_base/sys/process_sandbox/quota.vtra`), `stdio/direct/raw.vtra`, TOML and YAML readers, `crypto_hash_mac_kdf.vtra`, `os_entropy.vtra`, `ucf.vtra`, `stdlib/crypto`, `_base/crypto`.
-- `_base/vpi.vtra` lacks `$pub $module: math;`.
-- Unwritten: most of the `docs/non-std/sys` cluster, message streaming, observability and security, distributed storage libraries; unmatched names in the system and core documents; ticket logic in `_base/sys/{ipc,process_sandbox}` unreviewed.
 
 ### Translation (running; resume list in `translational-lowering.md`)
 - C beyond the subset (library calls, `goto`, function pointers, structure parameters and the rest).
@@ -59,7 +53,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Native library signatures, anchors, revocation feeds; non-Vetra hosting and value marshalling; old tests not ported.
 - Remove the local work-arounds once the library faults are fixed. Anything needing the virtual machine waits for A.
 
-### T: development tools (`development-tools.md`)
+### T: development tools (running; `development-tools.md`)
 - Assembler, linker, image tools; build system and `.vtramk`.
 - Package add, remove, update, yank, audit, search, login, network registries; benchmarks, fuzzing, doctests, coverage, test attributes.
 - HTML documents, typed lints, autofix, the front dispatcher, `vetrap`.
@@ -87,6 +81,13 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - WASI, imports, floats and compiler tiers; further virtio devices and PCI; hypervisor records and back ends; container devices, networking, hooks, layer extraction; enclave cryptography; error message helpers.
 - `docs/non-std/net` edge library has no implementation; NAT partial.
 - No host changes: nothing needing privileges or hardware is run on this machine.
+
+### Y: system libraries (resume list at the top of `system.vcf`)
+- Blocked on the compiler: `$const_time`, `$secret`, `$declassify`, the `ct_*` and `secure_zero` intrinsics, `$cls` `$build`; they stop `stdlib/crypto`, `_base/ucf`, `_base` encoding and vetra_net, `sys/ipc`.
+- `_base` facades still failing: algorithm, concurrency, container, diag, errors, generics, hw, mem, os, pipe, re, stdio, streams, sync, sys, time, uda, vetra_lang, vetra_util (references against 0, `&uint8` arithmetic, missing engine imports).
+- Files failing: `stdlib/db/core/sink.vtra`, `stdlib/backend/fullstack/server/head.vtra`, `_base/os/native_ffi/elf.vtra`, `_base/sync/primitives/waiting/counters.vtra`.
+- `ucf_frame_wrap` and `ucf_frame_unwrap` refuse: the frame reader they imported does not exist.
+- Unwritten: proc sandbox section 4; the `docs/non-std/sys` observability and security, distributed storage, streaming and cluster libraries; unmatched names; partial rows. `sys/ipc` and `sys/process_sandbox` have no runtime test; ticket logic unreviewed.
 
 ### S: sealing and command line (`seal-and-cli.md`)
 - Key store waits on library Argon2 (`$const_time` in `stdlib/crypto/core/ct.vtra` does not compile); until then signing, decryption, rewrap and `keys init` refuse.
