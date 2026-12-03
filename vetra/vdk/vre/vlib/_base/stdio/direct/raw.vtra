@@ -1,0 +1,167 @@
+$lang: 6;
+# io/raw.vtra : the freestanding bottom layers L0 to L2 of std-io-library section 9 over the intrinsics $sys_open, $sys_read, $sys_write, $sys_close, $sys_mmap.
+#
+#   L0  io_open / io_close / io_read / io_write : one kernel call, no retry (a result is a count or the negated errno)
+#   L1  io_read_some / io_write_some            : like L0, kept apart so the two names of the document exist
+#   L2  io_write_all, io_read_exact, io_read_to_end, io_skip : retry EINTR (0 - 4), loop on short counts, WriteZero (0 - 5) on a stuck writer, calls above
+#       0x7FFFF000 bytes split into chunks (doc 9.3)
+#   io_cstr(&[uint8] dst, str path) -> int64    copy a path into dst with a terminating NUL: 0, IO_E_NAMETOOLONG when dst is too small, IO_E_INVAL on an interior NUL
+#   io_open(str path, uint64 flags, uint64 mode) -> int64   openat(AT_FDCWD, ...) with the path copied to a 4096 byte NUL terminated frame (PATH_MAX)
+#   IO_O_* open flags (Linux generic values), IO_STDIN IO_STDOUT IO_STDERR, IO_CHUNK_MAX, IO_PATH_MAX
+
+$import: ./errors;
+
+$const: uint64 IO_O_RDONLY <- 0;
+$const: uint64 IO_O_WRONLY <- 1;
+$const: uint64 IO_O_RDWR <- 2;
+$const: uint64 IO_O_CREAT <- 0x40;
+$const: uint64 IO_O_EXCL <- 0x80;
+$const: uint64 IO_O_TRUNC <- 0x200;
+$const: uint64 IO_O_APPEND <- 0x400;
+$const: uint64 IO_O_NONBLOCK <- 0x800;
+$const: uint64 IO_O_DSYNC <- 0x1000;
+$const: uint64 IO_O_DIRECTORY <- 0x10000;
+$const: uint64 IO_O_NOFOLLOW <- 0x20000;
+$const: uint64 IO_O_CLOEXEC <- 0x80000;
+$const: uint64 IO_O_SYNC <- 0x101000;
+$const: int64 IO_STDIN <- 0;
+$const: int64 IO_STDOUT <- 1;
+$const: int64 IO_STDERR <- 2;
+$const: uint64 IO_CHUNK_MAX <- 0x7FFFF000;
+$const: uint64 IO_PATH_MAX <- 4096;
+
+$fn:"io_cstr"(&[uint8] dst, str path) -> int64 {
+    $var: uint64 i <- 0;
+    $if (path.len + 1 > dst.len) {
+        $ret IO_E_NAMETOOLONG;
+    }
+    $while (i < path.len) {
+        $if (path[i] == 0) {
+            $ret IO_E_INVAL;
+        }
+        dst[i] <- path[i];
+        i += 1;
+    }
+    dst[i] <- 0;
+    $ret 0;
+}
+
+$fn:"io_open"(str path, uint64 flags, uint64 mode) -> int64 {
+    $var: Arr[uint8:4096] frame;
+    $var: int64 st <- io_cstr(frame[0:4096], path);
+    $if (st != 0) {
+        $ret st;
+    }
+    $ret $sys_open(frame.ptr, flags, mode);
+}
+
+$fn:"io_close"(int64 fd) -> int64 {
+    $ret $sys_close(fd);
+}
+
+$fn:"io_read"(int64 fd, &[uint8] dst) -> int64 {
+    $if (dst.len == 0) {
+        $ret 0;
+    }
+    $var: uint64 n <- dst.len;
+    $if (n > IO_CHUNK_MAX) { n <- IO_CHUNK_MAX; }
+    $ret $sys_read(fd, dst.ptr, n);
+}
+
+$fn:"io_write"(int64 fd, str data) -> int64 {
+    $if (data.len == 0) {
+        $ret 0;
+    }
+    $var: uint64 n <- data.len;
+    $if (n > IO_CHUNK_MAX) { n <- IO_CHUNK_MAX; }
+    $ret $sys_write(fd, data.ptr, n);
+}
+
+$fn:"io_read_some"(int64 fd, &[uint8] dst) -> int64 {
+    $ret io_read(fd, dst);
+}
+
+$fn:"io_write_some"(int64 fd, str data) -> int64 {
+    $ret io_write(fd, data);
+}
+
+# io_write_all(fd, data) -> data.len, or the first failure (IO_E_WRITE_ZERO when the kernel accepts nothing)
+$fn:"io_write_all"(int64 fd, str data) -> int64 {
+    $var: uint64 done <- 0;
+    $var: int64 n <- 0;
+    $while (done < data.len) {
+        n <- io_write(fd, data[done:data.len]);
+        $if (n == IO_E_INTR) { $continue; }
+        $if (n < 0) { $ret n; }
+        $if (n == 0) { $ret IO_E_WRITE_ZERO; }
+        done += n as uint64;
+    }
+    $ret data.len as int64;
+}
+
+# io_read_retry(fd, dst) -> the count of one read, EINTR retried
+$fn:"io_read_retry"(int64 fd, &[uint8] dst) -> int64 {
+    $var: int64 n <- 0;
+    $loop {
+        n <- io_read(fd, dst);
+        $if (n != IO_E_INTR) { $ret n; }
+    }
+    $ret 0;
+}
+
+# io_read_exact(fd, dst) -> dst.len, IO_E_UNEXPECTED_EOF when the input ends first, or the first failure
+$fn:"io_read_exact"(int64 fd, &[uint8] dst) -> int64 {
+    $var: uint64 got <- 0;
+    $var: int64 n <- 0;
+    $while (got < dst.len) {
+        n <- io_read_retry(fd, dst[got:dst.len]);
+        $if (n < 0) { $ret n; }
+        $if (n == 0) { $ret IO_E_UNEXPECTED_EOF; }
+        got += n as uint64;
+    }
+    $ret dst.len as int64;
+}
+
+# io_read_to_end(fd, dst, &got) -> 0 and *got = the bytes read; IO_E_FBIG (0 - 27) when input remains after dst is full (the seed rule of 9.3; one byte is consumed by the probe)
+$fn:"io_read_to_end"(int64 fd, &[uint8] dst, &uint64 got) -> int64 {
+    $var: uint64 have <- 0;
+    $var: int64 n <- 0;
+    $var: Arr[uint8:1] probe;
+    $while (have < dst.len) {
+        n <- io_read_retry(fd, dst[have:dst.len]);
+        $if (n < 0) { *got <- have; $ret n; }
+        $if (n == 0) { *got <- have; $ret 0; }
+        have += n as uint64;
+    }
+    *got <- have;
+    n <- io_read_retry(fd, probe[0:1]);
+    $if (n < 0) { $ret n; }
+    $if (n > 0) { $ret IO_E_FBIG; }
+    $ret 0;
+}
+
+# io_skip(fd, count, &skipped) -> 0 or a failure: reads and discards up to count bytes; *skipped is the number actually passed (less at EOF)
+$fn:"io_skip"(int64 fd, uint64 count, &uint64 skipped) -> int64 {
+    $var: Arr[uint8:512] junk;
+    $var: uint64 left <- count;
+    $var: uint64 want <- 0;
+    $var: int64 n <- 0;
+    *skipped <- 0;
+    $while (left > 0) {
+        want <- left;
+        $if (want > 512) { want <- 512; }
+        n <- io_read_retry(fd, junk[0:want]);
+        $if (n < 0) { $ret n; }
+        $if (n == 0) { $ret 0; }
+        left -= n as uint64;
+        *skipped <- count - left;
+    }
+    $ret 0;
+}
+
+$fn:"io_alloc"(uint64 len) -> int64 {
+    $if (len == 0) {
+        $ret IO_E_INVAL;
+    }
+    $ret $sys_mmap(len);
+}

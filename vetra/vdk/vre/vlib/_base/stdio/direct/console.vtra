@@ -1,0 +1,388 @@
+$lang: 6;
+# io/console.vtra : the console of doc section 2: the global stdin, stdout and stderr streams with buffering modes, the print family, the prompt and line
+# readers, the printf family over the typed argument pack of strings_format (doc 2.3, 8.8, 9), and the terminal queries.
+#
+# stdout is LineBuffered (64 KiB) on a terminal and BlockBuffered otherwise (chosen at the first use through ioctl TCGETS, doc 9.3; io_set_buffer_mode picks the mode explicitly) and stderr Unbuffered.
+# Reading stdin while it is tied flushes stdout first (doc 8.2). Nothing is flushed at process end: a program that
+#   io_print(str s) -> int64, io_println(str s) -> int64, io_eprint(str s) -> int64, io_eprintln(str s) -> int64, io_print_u64(uint64 v) -> int64, io_print_i64(int64 v) -> int64
+#   io_puts(str s) -> int64 (adds the line feed), io_putchar(uint64 byte) -> int64, io_write_stream(int64 fd, str data) -> int64
+#   io_flush() -> int64 (stdout), io_flush_stream(int64 fd) -> int64, io_flush_all() -> int64
+#   io_set_buffer_mode(int64 fd, BufferMode mode, uint64 cap) -> int64 (cap 0 keeps the default size), io_buffer_mode(int64 fd) -> BufferMode, io_pending(int64 fd) -> uint64
+#   io_tie_stdin_to_stdout(bool enable), io_is_tty(int64 fd) -> bool (ioctl TCGETS), io_terminal_size(&uint64 cols, &uint64 rows) -> int64 and io_terminal_size_fd(fd, ...) (TIOCGWINSZ, IO_E_NOTTY off a terminal)
+#   io_read_line(&[uint8] out, &uint64 n) -> int64            reads up to and including the line feed; *n = 0 at end of input; IO_E_NOBUFS when out fills first
+#   io_read_until_delim(uint8 delim, &[uint8] out, &uint64 n) -> int64, io_read_all_stdin(&[uint8] out, &uint64 n) -> int64 (0, or IO_E_FBIG)
+#   io_input(str prompt, &[uint8] out, &uint64 n) -> int64    flushes stdout, prints the prompt, reads a line, strips \n or \r\n
+#   io_stdin_read(&[uint8] dst) -> int64                       one buffered read of stdin
+#   io_printf(str format, &[FmtArg] args) -> int64, io_eprintf(...), io_dprintf(int64 fd, str format, &[FmtArg] args) -> int64   bytes written, or a negative status
+#   io_print_format(str format, &[FmtArg] args) -> int64       the {} mini-language of strings_format (fmt_format)
+#   io_snprintf(&[uint8] out, str format, &[FmtArg] args) -> int64   the would-be length (C snprintf)
+#   io_stdin_file(&IoFile f), io_stdout_file(&IoFile f), io_stderr_file(&IoFile f)   IoFile views of the three descriptors; Reader_of_stdin(&Reader), Writer_of_stdout(&Writer), Writer_of_stderr(&Writer)
+
+$import: ./errors;
+$import: ./raw;
+$import: ./stream;
+$import: ../../encoding/strings_format/printf;
+$import: ../../encoding/strings_format/braceformat;
+$import: ../../encoding/strings_format/charconv;
+
+$buf[uint8:65536] io_out_buf;
+$buf[uint8:4096] io_err_buf;
+$buf[uint8:4096] io_in_buf;
+$buf[uint8:65536] io_fmt_buf;
+$static: uint64 io_out_len <- 0;
+$static: uint64 io_out_cap <- 65536;
+$static: uint64 io_out_mode <- 2;
+$static: bool io_out_auto <- true;
+$static: uint64 io_err_len <- 0;
+$static: uint64 io_err_cap <- 4096;
+$static: uint64 io_err_mode <- 0;
+$static: uint64 io_in_pos <- 0;
+$static: uint64 io_in_len <- 0;
+$static: uint64 io_tied <- 1;
+$static: int64 io_out_fail <- 0;
+$static: int64 io_err_fail <- 0;
+
+# io_flush_stream: the buffered bytes of fd 1 or fd 2 go to the descriptor; the first failure is kept (sticky) and reported by every later flush of that stream
+$fn:"io_flush_stream"(int64 fd) -> int64 {
+    $var: int64 st <- 0;
+    $if (fd == 1) {
+        $if (io_out_len > 0) {
+            st <- io_write_all(1, io_out_buf[0:io_out_len]);
+            io_out_len <- 0;
+            $if (st < 0 && io_out_fail == 0) { io_out_fail <- st; }
+        }
+        $ret io_out_fail;
+    }
+    $if (fd == 2) {
+        $if (io_err_len > 0) {
+            st <- io_write_all(2, io_err_buf[0:io_err_len]);
+            io_err_len <- 0;
+            $if (st < 0 && io_err_fail == 0) { io_err_fail <- st; }
+        }
+        $ret io_err_fail;
+    }
+    $ret 0;
+}
+
+$fn:"io_flush"() -> int64 {
+    $ret io_flush_stream(1);
+}
+
+$fn:"io_flush_all"() -> int64 {
+    $var: int64 a <- io_flush_stream(1);
+    $var: int64 b <- io_flush_stream(2);
+    $if (a < 0) { $ret a; }
+    $ret b;
+}
+
+$fn:"io_pending"(int64 fd) -> uint64 {
+    $if (fd == 1) { $ret io_out_len; }
+    $if (fd == 2) { $ret io_err_len; }
+    $ret 0;
+}
+
+$fn:"io_has_newline"(str data) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < data.len) {
+        $if (data[i] == 10) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+
+# io_write_stream(fd, data) -> data.len or a failure; fds other than 1 and 2 are written directly
+# the document's default of stdout: LineBuffered on a terminal, BlockBuffered otherwise, chosen once at the first use unless io_set_buffer_mode picked a mode
+$fn:"io_auto_mode"() {
+    $if (io_out_auto) {
+        io_out_auto <- false;
+        $if (io_is_tty(1)) { io_out_mode <- 1; }
+    }
+    $ret;
+}
+
+$fn:"io_write_stream"(int64 fd, str data) -> int64 {
+    io_auto_mode();
+    $var: uint64 mode <- 0;
+    $var: uint64 cap <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (fd != 1 && fd != 2) {
+        $ret io_write_all(fd, data);
+    }
+    $if (fd == 1) { mode <- io_out_mode; cap <- io_out_cap; len <- io_out_len; } $else { mode <- io_err_mode; cap <- io_err_cap; len <- io_err_len; }
+    $if (mode == 0 || data.len > cap) {
+        st <- io_flush_stream(fd);
+        $if (st < 0) { $ret st; }
+        st <- io_write_all(fd, data);
+        $if (st < 0) {
+            $if (fd == 1 && io_out_fail == 0) { io_out_fail <- st; }
+            $if (fd == 2 && io_err_fail == 0) { io_err_fail <- st; }
+            $ret st;
+        }
+        $ret data.len as int64;
+    }
+    $if (len + data.len > cap) {
+        st <- io_flush_stream(fd);
+        $if (st < 0) { $ret st; }
+        $if (fd == 1) { len <- io_out_len; } $else { len <- io_err_len; }
+    }
+    $if (fd == 1) {
+        $while (i < data.len) { io_out_buf[len + i] <- data[i]; i += 1; }
+        io_out_len <- len + data.len;
+    } $else {
+        $while (i < data.len) { io_err_buf[len + i] <- data[i]; i += 1; }
+        io_err_len <- len + data.len;
+    }
+    $if (mode == 1 && io_has_newline(data)) {
+        st <- io_flush_stream(fd);
+        $if (st < 0) { $ret st; }
+    }
+    $ret data.len as int64;
+}
+
+$fn:"io_print"(str s) -> int64 { $ret io_write_stream(1, s); }
+$fn:"io_eprint"(str s) -> int64 { $ret io_write_stream(2, s); }
+
+$fn:"io_println"(str s) -> int64 {
+    $var: int64 st <- io_write_stream(1, s);
+    $if (st < 0) { $ret st; }
+    $ret io_write_stream(1, "\n") + st;
+}
+
+$fn:"io_eprintln"(str s) -> int64 {
+    $var: int64 st <- io_write_stream(2, s);
+    $if (st < 0) { $ret st; }
+    $ret io_write_stream(2, "\n") + st;
+}
+
+$fn:"io_puts"(str s) -> int64 { $ret io_println(s); }
+
+$fn:"io_putchar"(uint64 byte) -> int64 {
+    $var: Arr[uint8:1] one;
+    one[0] <- byte as uint8;
+    $ret io_write_stream(1, one[0:1]);
+}
+
+$fn:"io_print_u64"(uint64 v) -> int64 {
+    $var: Arr[uint8:24] digits;
+    $var: ToCharsResult r;
+    cc_to_chars_u64(v, 10, digits[0:24], &r);
+    $ret io_write_stream(1, digits[0:r.written]);
+}
+
+$fn:"io_print_i64"(int64 v) -> int64 {
+    $var: Arr[uint8:24] digits;
+    $var: ToCharsResult r;
+    cc_to_chars_i64(v, 10, digits[0:24], &r);
+    $ret io_write_stream(1, digits[0:r.written]);
+}
+
+$fn:"io_set_buffer_mode"(int64 fd, BufferMode mode, uint64 cap) -> int64 {
+    $var: int64 st <- 0;
+    $if (fd != 1 && fd != 2) { $ret IO_E_INVAL; }
+    $if (mode as uint64 > 2) { $ret IO_E_INVAL; }
+    st <- io_flush_stream(fd);
+    $if (st < 0) { $ret st; }
+    $if (fd == 1) {
+        $if (cap > 0 && cap <= 65536) { io_out_cap <- cap; } $else { io_out_cap <- 65536; }
+        io_out_mode <- mode as uint64;
+        io_out_auto <- false;
+    } $else {
+        $if (cap > 0 && cap <= 4096) { io_err_cap <- cap; } $else { io_err_cap <- 4096; }
+        io_err_mode <- mode as uint64;
+    }
+    $ret 0;
+}
+
+$fn:"io_buffer_mode"(int64 fd) -> BufferMode {
+    io_auto_mode();
+    $var: uint64 m <- io_out_mode;
+    $if (fd == 2) { m <- io_err_mode; }
+    $switch (m) {
+        $case 0: { $ret BufferMode::Unbuffered; }
+        $case 1: { $ret BufferMode::LineBuffered; }
+        else: { }
+    }
+    $ret BufferMode::BlockBuffered;
+}
+
+$fn:"io_tie_stdin_to_stdout"(bool enable) {
+    $if (enable) { io_tied <- 1; } $else { io_tied <- 0; }
+    $ret;
+}
+
+# terminal queries through ioctl (TCGETS 0x5401, TIOCGWINSZ 0x5413): a descriptor is a terminal when TCGETS succeeds (ENOTTY and EBADF: not)
+$const: uint64 IO_IOCTL_TCGETS <- 0x5401;
+$const: uint64 IO_IOCTL_TIOCGWINSZ <- 0x5413;
+$fn:"io_is_tty"(int64 fd) -> bool {
+    $var: Arr[uint8:64] t;
+    $ret $sys_call(16, fd, IO_IOCTL_TCGETS, t.ptr) == 0;
+}
+
+# io_terminal_size_fd(fd, &cols, &rows): the window size of a terminal descriptor (struct winsize: rows, cols, xpixel, ypixel as four u16); IO_E_NOTTY when fd is not one
+$fn:"io_terminal_size_fd"(int64 fd, &uint64 cols, &uint64 rows) -> int64 {
+    $var: Arr[uint8:8] w;
+    $var: int64 r <- $sys_call(16, fd, IO_IOCTL_TIOCGWINSZ, w.ptr);
+    *cols <- 0;
+    *rows <- 0;
+    $if (r < 0) { $ret r; }
+    *rows <- (w[0] as uint64) | ((w[1] as uint64) <&s 8);
+    *cols <- (w[2] as uint64) | ((w[3] as uint64) <&s 8);
+    $ret 0;
+}
+
+# io_terminal_size(&cols, &rows): the size of the terminal of stdout, else stdin, else stderr; IO_E_NOTTY when none of them is one (no fallback to 80 by 24 here: that is the caller's policy)
+$fn:"io_terminal_size"(&uint64 cols, &uint64 rows) -> int64 {
+    $var: int64 r <- io_terminal_size_fd(1, cols, rows);
+    $if (r == 0) { $ret 0; }
+    $if (io_terminal_size_fd(0, cols, rows) == 0) { $ret 0; }
+    $if (io_terminal_size_fd(2, cols, rows) == 0) { $ret 0; }
+    $ret IO_E_NOTTY;
+}
+
+$fn:"io_stdin_fill"() -> int64 {
+    $var: int64 n <- 0;
+    $if (io_tied == 1) { io_flush_stream(1); }
+    n <- io_read_retry(0, io_in_buf[0:4096]);
+    $if (n < 0) { $ret n; }
+    io_in_pos <- 0;
+    io_in_len <- n as uint64;
+    $ret n;
+}
+
+$fn:"io_stdin_read"(&[uint8] dst) -> int64 {
+    $var: int64 n <- 0;
+    $var: uint64 take <- 0;
+    $var: uint64 i <- 0;
+    $if (dst.len == 0) { $ret 0; }
+    $if (io_in_pos >= io_in_len) {
+        n <- io_stdin_fill();
+        $if (n <= 0) { $ret n; }
+    }
+    take <- io_in_len - io_in_pos;
+    $if (take > dst.len) { take <- dst.len; }
+    $while (i < take) { dst[i] <- io_in_buf[io_in_pos + i]; i += 1; }
+    io_in_pos += take;
+    $ret take as int64;
+}
+
+$fn:"io_read_until_delim"(uint8 delim, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 have <- 0;
+    $var: int64 st <- 0;
+    $var: uint8 b <- 0;
+    *n <- 0;
+    $loop {
+        $if (io_in_pos >= io_in_len) {
+            st <- io_stdin_fill();
+            $if (st < 0) { *n <- have; $ret st; }
+            $if (st == 0) { *n <- have; $ret 0; }
+        }
+        $if (have >= out.len) { *n <- have; $ret IO_E_NOBUFS; }
+        b <- io_in_buf[io_in_pos];
+        io_in_pos += 1;
+        out[have] <- b;
+        have += 1;
+        $if (b == delim) { *n <- have; $ret 0; }
+    }
+    $ret 0;
+}
+
+$fn:"io_read_line"(&[uint8] out, &uint64 n) -> int64 {
+    $ret io_read_until_delim(10, out, n);
+}
+
+$fn:"io_read_all_stdin"(&[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 have <- 0;
+    $var: int64 st <- 0;
+    $var: Arr[uint8:1] probe;
+    $loop {
+        $if (have >= out.len) { $break; }
+        st <- io_stdin_read(out[have:out.len]);
+        $if (st < 0) { *n <- have; $ret st; }
+        $if (st == 0) { *n <- have; $ret 0; }
+        have += st as uint64;
+    }
+    *n <- have;
+    st <- io_stdin_read(probe[0:1]);
+    $if (st < 0) { $ret st; }
+    $if (st > 0) { $ret IO_E_FBIG; }
+    $ret 0;
+}
+
+$fn:"io_input"(str prompt, &[uint8] out, &uint64 n) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 len <- 0;
+    io_flush_stream(1);
+    $if (prompt.len > 0) {
+        st <- io_write_stream(1, prompt);
+        $if (st < 0) { $ret st; }
+        st <- io_flush_stream(1);
+        $if (st < 0) { $ret st; }
+    }
+    st <- io_read_line(out, &len);
+    $if (st < 0) { *n <- len; $ret st; }
+    $if (len > 0 && out[len - 1] == 10) {
+        len -= 1;
+        $if (len > 0 && out[len - 1] == 13) { len -= 1; }
+    }
+    *n <- len;
+    $ret 0;
+}
+
+$fn:"io_dprintf"(int64 fd, str format, &[FmtArg] args) -> int64 {
+    $var: uint64 trunc <- 0;
+    $var: int64 n <- fmt_printf(format, args, io_fmt_buf[0:65536], &trunc);
+    $if (n < 0) { $ret n; }
+    $if (trunc == 1) { $ret IO_E_FBIG; }
+    $ret io_write_stream(fd, io_fmt_buf[0:n as uint64]);
+}
+
+$fn:"io_printf"(str format, &[FmtArg] args) -> int64 { $ret io_dprintf(1, format, args); }
+$fn:"io_eprintf"(str format, &[FmtArg] args) -> int64 { $ret io_dprintf(2, format, args); }
+
+$fn:"io_print_format"(str format, &[FmtArg] args) -> int64 {
+    $var: uint64 trunc <- 0;
+    $var: int64 n <- fmt_format(format, args, io_fmt_buf[0:65536], &trunc);
+    $if (n < 0) { $ret n; }
+    $if (trunc == 1) { $ret IO_E_FBIG; }
+    $ret io_write_stream(1, io_fmt_buf[0:n as uint64]);
+}
+
+$fn:"io_snprintf"(&[uint8] out, str format, &[FmtArg] args) -> int64 {
+    $var: uint64 trunc <- 0;
+    $ret fmt_printf(format, args, out, &trunc);
+}
+
+$fn:"io_stdin_file"(&IoFile f) { IoFile_from_fd(f, 0, IO_O_RDONLY); $ret; }
+$fn:"io_stdout_file"(&IoFile f) { IoFile_from_fd(f, 1, IO_O_WRONLY); $ret; }
+$fn:"io_stderr_file"(&IoFile f) { IoFile_from_fd(f, 2, IO_O_WRONLY); $ret; }
+
+$fn:"io_stdin_hook"(ptr ctx, &[uint8] dst) -> int64 { $ret io_stdin_read(dst); }
+$fn:"io_stdout_hook"(ptr ctx, str data) -> int64 {
+    $var: int64 st <- io_write_stream(1, data);
+    $ret st;
+}
+$fn:"io_stderr_hook"(ptr ctx, str data) -> int64 { $ret io_write_stream(2, data); }
+$fn:"io_stdout_flush_hook"(ptr ctx) -> int64 { $ret io_flush_stream(1); }
+$fn:"io_stderr_flush_hook"(ptr ctx) -> int64 { $ret io_flush_stream(2); }
+
+$fn:"Reader_of_stdin"(&Reader out) {
+    out.ctx <- 0 as ptr;
+    out.read <- &io_stdin_hook;
+    $ret;
+}
+
+$fn:"Writer_of_stdout"(&Writer out) {
+    out.ctx <- 0 as ptr;
+    out.write <- &io_stdout_hook;
+    out.flush <- &io_stdout_flush_hook;
+    $ret;
+}
+
+$fn:"Writer_of_stderr"(&Writer out) {
+    out.ctx <- 0 as ptr;
+    out.write <- &io_stderr_hook;
+    out.flush <- &io_stderr_flush_hook;
+    $ret;
+}

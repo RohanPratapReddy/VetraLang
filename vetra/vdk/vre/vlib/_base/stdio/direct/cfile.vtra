@@ -1,0 +1,370 @@
+$lang: 6;
+# io/cfile.vtra : the C <stdio.h> FILE surface of doc section 6.1 over IoFile with one 4096 byte buffer used either for reading or for writing (as glibc does).
+#
+# Status convention: every function returns int64 (0 or a count on success, the negated errno on failure); results go through out parameters. The sticky flags of C
+# are feof (CFile_feof) and ferror (CFile_ferror); a read that returns 0 bytes sets the first, a failed system call the second; CFile_clearerr resets both.
+#   $enum CFileMode (errors.vtra), CFile_flags(CFileMode mode) -> uint64 : the openat flags of the table in section 8.8 (0x000 0x241 0x441 0x002 0x242 0x442)
+#   CFile_fopen(&CFile f, str path, CFileMode mode) -> int64, CFile_fopen_exclusive(&CFile f, str path, bool update) -> int64 ("wx" and "w+x": the flags plus O_EXCL)
+#   CFile_fdopen(&CFile f, int64 fd, CFileMode mode) -> int64, CFile_fclose(&CFile f) -> int64 (flushes, then closes), CFile_fileno(&CFile f) -> int64
+#   CFile_fread(&CFile f, &[uint8] dst, uint64 size, uint64 nmemb, &uint64 items) -> int64, CFile_fwrite(&CFile f, str src, uint64 size, uint64 nmemb, &uint64 items) -> int64
+#   CFile_fgetc(&CFile f, &int64 c) -> int64 (c is the byte, or -1 at the end), CFile_fputc(&CFile f, uint64 byte) -> int64, CFile_ungetc(&CFile f, uint64 byte) -> int64 (one byte)
+#   CFile_fgets(&CFile f, &[uint8] dst, &uint64 n) -> int64 (reads at most dst.len - 1 bytes up to and including the line feed, adds a NUL; *n counts the bytes before it)
+#   CFile_fputs(&CFile f, str s) -> int64, CFile_fflush(&CFile f) -> int64
+#   CFile_fseek(&CFile f, int64 off, uint64 whence) -> int64, CFile_ftell(&CFile f, &uint64 pos) -> int64, CFile_rewind(&CFile f) -> int64, CFile_fgetpos(&CFile f, &FilePos p),
+#   CFile_fsetpos(&CFile f, &FilePos p) -> int64
+#   CFile_feof(&CFile f) -> bool, CFile_ferror(&CFile f) -> bool, CFile_clearerr(&CFile f), CFile_setvbuf(&CFile f, BufferMode mode, uint64 size) -> int64
+#   CFile_tmpfile(&CFile f, str dir) -> int64   an anonymous file (O_TMPFILE) in dir, reopened through /proc/self/fd for seeking; the kernel deletes it at close
+
+$import: ./errors;
+$import: ./raw;
+$import: ./stream;
+
+$struct:FilePos {
+    uint64 offset;
+    uint64 shift_state;
+}
+
+$struct:CFile {
+    IoFile file;
+    Arr[uint8:4096] buf;
+    uint64 rpos;
+    uint64 rlen;
+    uint64 wlen;
+    uint64 eof;
+    uint64 err;
+    uint64 unget_has;
+    uint64 unget_byte;
+    uint64 bufmode;
+    uint64 bufcap;
+    uint64 append;
+}
+
+$fn:"CFile_flags"(CFileMode mode) -> uint64 {
+    $switch (mode as uint64) {
+        $case 0: { $ret 0; }
+        $case 1: { $ret 0x241; }
+        $case 2: { $ret 0x441; }
+        $case 3: { $ret 2; }
+        $case 4: { $ret 0x242; }
+        $case 5: { $ret 0x442; }
+        else: { }
+    }
+    $ret 0;
+}
+
+$fn:"CFile_init"(&CFile f) {
+    f.rpos <- 0;
+    f.rlen <- 0;
+    f.wlen <- 0;
+    f.eof <- 0;
+    f.err <- 0;
+    f.unget_has <- 0;
+    f.unget_byte <- 0;
+    f.bufmode <- 2;
+    f.bufcap <- 4096;
+    f.append <- 0;
+    $ret;
+}
+
+$fn:"CFile_fopen_flags"(&CFile f, str path, uint64 flags) -> int64 {
+    $var: int64 st <- IoFile_open(&f.file, path, flags, 0x1b6);
+    CFile_init(f);
+    $if ((flags & IO_O_APPEND) != 0) { f.append <- 1; }
+    $ret st;
+}
+
+$fn:"CFile_fopen"(&CFile f, str path, CFileMode mode) -> int64 {
+    $ret CFile_fopen_flags(f, path, CFile_flags(mode));
+}
+
+$fn:"CFile_fopen_exclusive"(&CFile f, str path, bool update) -> int64 {
+    $if (update) { $ret CFile_fopen_flags(f, path, 0x242 | IO_O_EXCL); }
+    $ret CFile_fopen_flags(f, path, 0x241 | IO_O_EXCL);
+}
+
+$fn:"CFile_fdopen"(&CFile f, int64 fd, CFileMode mode) -> int64 {
+    IoFile_from_fd(&f.file, fd, CFile_flags(mode) & 3);
+    CFile_init(f);
+    $ret 0;
+}
+
+$fn:"CFile_fileno"(&CFile f) -> int64 { $ret IoFile_fileno(&f.file); }
+$fn:"CFile_feof"(&CFile f) -> bool { $ret f.eof == 1; }
+$fn:"CFile_ferror"(&CFile f) -> bool { $ret f.err == 1; }
+$fn:"CFile_clearerr"(&CFile f) { f.eof <- 0; f.err <- 0; $ret; }
+
+$fn:"CFile_fflush"(&CFile f) -> int64 {
+    $var: int64 st <- 0;
+    $if (f.wlen > 0) {
+        st <- IoFile_write_all(&f.file, f.buf[0:f.wlen]);
+        f.wlen <- 0;
+        $if (st < 0) { f.err <- 1; $ret st; }
+    }
+    $ret 0;
+}
+
+# the logical position: what the program has consumed or produced, not what the descriptor has moved past
+$fn:"CFile_logical"(&CFile f) -> uint64 {
+    $var: uint64 p <- f.file.pos;
+    $if (f.wlen > 0) { $ret p + f.wlen; }
+    p -= f.rlen - f.rpos;
+    $if (f.unget_has == 1 && p > 0) { p -= 1; }
+    $ret p;
+}
+
+# CFile_to_read: leave write mode (flush); CFile_to_write: leave read mode (move the descriptor back to the logical position and drop the read buffer)
+$fn:"CFile_to_read"(&CFile f) -> int64 {
+    $ret CFile_fflush(f);
+}
+
+$fn:"CFile_to_write"(&CFile f) -> int64 {
+    $var: uint64 logical <- 0;
+    $var: uint64 got <- 0;
+    $var: int64 st <- 0;
+    $if (f.rlen > 0 || f.unget_has == 1) {
+        logical <- CFile_logical(f);
+        f.rpos <- 0;
+        f.rlen <- 0;
+        f.unget_has <- 0;
+        $if (f.append == 0) {
+            st <- IoFile_seek(&f.file, logical as int64, 0, &got);
+            $if (st < 0) { f.err <- 1; $ret st; }
+        }
+    }
+    $ret 0;
+}
+
+$fn:"CFile_fill"(&CFile f) -> int64 {
+    $var: int64 n <- 0;
+    $loop {
+        n <- IoFile_read(&f.file, f.buf[0:4096]);
+        $if (n != IO_E_INTR) { $break; }
+    }
+    f.rpos <- 0;
+    f.rlen <- 0;
+    $if (n < 0) { f.err <- 1; $ret n; }
+    $if (n == 0) { f.eof <- 1; $ret 0; }
+    f.rlen <- n as uint64;
+    $ret n;
+}
+
+$fn:"CFile_getbyte"(&CFile f, &int64 c) -> int64 {
+    $var: int64 st <- 0;
+    $if (f.unget_has == 1) {
+        f.unget_has <- 0;
+        *c <- f.unget_byte as int64;
+        $ret 0;
+    }
+    st <- CFile_to_read(f);
+    $if (st < 0) { $ret st; }
+    $if (f.rpos >= f.rlen) {
+        st <- CFile_fill(f);
+        $if (st < 0) { $ret st; }
+        $if (st == 0) { *c <- -1; $ret 0; }
+    }
+    *c <- f.buf[f.rpos] as int64;
+    f.rpos += 1;
+    $ret 0;
+}
+
+$fn:"CFile_fgetc"(&CFile f, &int64 c) -> int64 {
+    $ret CFile_getbyte(f, c);
+}
+
+$fn:"CFile_ungetc"(&CFile f, uint64 byte) -> int64 {
+    $if (f.unget_has == 1) { $ret IO_E_INVAL; }
+    f.unget_has <- 1;
+    f.unget_byte <- byte & 255;
+    f.eof <- 0;
+    $ret 0;
+}
+
+$fn:"CFile_fread"(&CFile f, &[uint8] dst, uint64 size, uint64 nmemb, &uint64 items) -> int64 {
+    $var: uint64 total <- size * nmemb;
+    $var: uint64 got <- 0;
+    $var: int64 c <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 take <- 0;
+    $var: uint64 i <- 0;
+    *items <- 0;
+    $if (size == 0 || nmemb == 0) { $ret 0; }
+    $if (total > dst.len) { $ret IO_E_INVAL; }
+    $while (got < total) {
+        $if (f.unget_has == 1) {
+            st <- CFile_getbyte(f, &c);
+            dst[got] <- c as uint8;
+            got += 1;
+            $continue;
+        }
+        st <- CFile_to_read(f);
+        $if (st < 0) { $break; }
+        $if (f.rpos >= f.rlen) {
+            st <- CFile_fill(f);
+            $if (st <= 0) { $break; }
+        }
+        take <- f.rlen - f.rpos;
+        $if (take > total - got) { take <- total - got; }
+        i <- 0;
+        $while (i < take) { dst[got + i] <- f.buf[f.rpos + i]; i += 1; }
+        f.rpos += take;
+        got += take;
+    }
+    *items <- got // size;
+    $if (st < 0) { $ret st; }
+    $ret 0;
+}
+
+$fn:"CFile_fgets"(&CFile f, &[uint8] dst, &uint64 n) -> int64 {
+    $var: uint64 have <- 0;
+    $var: int64 c <- 0;
+    $var: int64 st <- 0;
+    *n <- 0;
+    $if (dst.len == 0) { $ret IO_E_INVAL; }
+    $while (have + 1 < dst.len) {
+        st <- CFile_getbyte(f, &c);
+        $if (st < 0) { $break; }
+        $if (c < 0) { $break; }
+        dst[have] <- c as uint8;
+        have += 1;
+        $if (c == 10) { $break; }
+    }
+    dst[have] <- 0;
+    *n <- have;
+    $if (st < 0) { $ret st; }
+    $ret 0;
+}
+
+$fn:"CFile_write_bytes"(&CFile f, str src) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 last <- 0;
+    $var: str rest <- src;
+    st <- CFile_to_write(f);
+    $if (st < 0) { $ret st; }
+    $if (f.bufmode == 0 || src.len >= f.bufcap) {
+        st <- CFile_fflush(f);
+        $if (st < 0) { $ret st; }
+        st <- IoFile_write_all(&f.file, src);
+        $if (st < 0) { f.err <- 1; $ret st; }
+        $ret 0;
+    }
+    $if (f.bufmode == 1) {
+        # a line buffered stream sends everything up to the last line feed through and keeps the tail (glibc)
+        $while (i < src.len) {
+            $if (src[i] == 10) { last <- i + 1; }
+            i += 1;
+        }
+        $if (last > 0) {
+            st <- CFile_fflush(f);
+            $if (st < 0) { $ret st; }
+            st <- IoFile_write_all(&f.file, src[0:last]);
+            $if (st < 0) { f.err <- 1; $ret st; }
+            rest <- src[last:src.len];
+        }
+    }
+    $if (f.wlen + rest.len > f.bufcap) {
+        st <- CFile_fflush(f);
+        $if (st < 0) { $ret st; }
+    }
+    i <- 0;
+    $while (i < rest.len) {
+        f.buf[f.wlen + i] <- rest[i];
+        i += 1;
+    }
+    f.wlen += rest.len;
+    $ret 0;
+}
+
+$fn:"CFile_fwrite"(&CFile f, str src, uint64 size, uint64 nmemb, &uint64 items) -> int64 {
+    $var: uint64 total <- size * nmemb;
+    $var: int64 st <- 0;
+    *items <- 0;
+    $if (size == 0 || nmemb == 0) { $ret 0; }
+    $if (total > src.len) { $ret IO_E_INVAL; }
+    st <- CFile_write_bytes(f, src[0:total]);
+    $if (st < 0) { $ret st; }
+    *items <- nmemb;
+    $ret 0;
+}
+
+$fn:"CFile_fputc"(&CFile f, uint64 byte) -> int64 {
+    $var: Arr[uint8:1] one;
+    one[0] <- byte as uint8;
+    $ret CFile_write_bytes(f, one[0:1]);
+}
+
+$fn:"CFile_fputs"(&CFile f, str s) -> int64 {
+    $ret CFile_write_bytes(f, s);
+}
+
+$fn:"CFile_ftell"(&CFile f, &uint64 pos) -> int64 {
+    $if (f.file.open == 0) { $ret IO_E_BADF; }
+    *pos <- CFile_logical(f);
+    $ret 0;
+}
+
+$fn:"CFile_fseek"(&CFile f, int64 off, uint64 whence) -> int64 {
+    $var: int64 st <- CFile_fflush(f);
+    $var: uint64 logical <- 0;
+    $var: uint64 got <- 0;
+    $var: int64 target <- off;
+    $if (st < 0) { $ret st; }
+    $if (f.file.open == 0) { $ret IO_E_BADF; }
+    logical <- CFile_logical(f);
+    $if (whence == 1) { target <- (logical as int64) + off; whence <- 0; }
+    f.rpos <- 0;
+    f.rlen <- 0;
+    f.unget_has <- 0;
+    f.eof <- 0;
+    st <- IoFile_seek(&f.file, target, whence, &got);
+    $if (st < 0) { $ret st; }
+    $ret 0;
+}
+
+$fn:"CFile_rewind"(&CFile f) -> int64 {
+    $var: int64 st <- CFile_fseek(f, 0, 0);
+    f.err <- 0;
+    $ret st;
+}
+
+$fn:"CFile_fgetpos"(&CFile f, &FilePos p) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: int64 st <- CFile_ftell(f, &pos);
+    $if (st < 0) { $ret st; }
+    p.offset <- pos;
+    p.shift_state <- 0;
+    $ret 0;
+}
+
+$fn:"CFile_fsetpos"(&CFile f, &FilePos p) -> int64 {
+    $ret CFile_fseek(f, p.offset as int64, 0);
+}
+
+$fn:"CFile_setvbuf"(&CFile f, BufferMode mode, uint64 size) -> int64 {
+    $var: int64 st <- CFile_fflush(f);
+    $if (st < 0) { $ret st; }
+    $if (mode as uint64 > 2) { $ret IO_E_INVAL; }
+    f.bufmode <- mode as uint64;
+    $if (size > 0 && size <= 4096) { f.bufcap <- size; } $else { f.bufcap <- 4096; }
+    $ret 0;
+}
+
+$fn:"CFile_fclose"(&CFile f) -> int64 {
+    $var: int64 st <- CFile_fflush(f);
+    $var: int64 cl <- 0;
+    $if (f.file.open == 0) { $ret IO_E_BADF; }
+    cl <- IoFile_close(&f.file);
+    $if (st < 0) { $ret st; }
+    $ret cl;
+}
+
+# CFile_tmpfile: O_TMPFILE | O_RDWR in dir (the kernel needs a file system that supports it; others answer IO_E_NOSYS or EOPNOTSUPP); the descriptor is reopened by
+# /proc/self/fd/N so that a backward seek can find the inode again (IoFile_seek keeps the path in step)
+$fn:"CFile_tmpfile"(&CFile f, str dir) -> int64 {
+    $var: int64 fd <- io_open(dir, 0x410002 | IO_O_CLOEXEC, 0x180);
+    $if (fd < 0) { $ret fd; }
+    IoFile_from_fd(&f.file, fd, IO_O_RDWR);
+    IoFile_set_fd_path(&f.file);
+    CFile_init(f);
+    $ret 0;
+}
