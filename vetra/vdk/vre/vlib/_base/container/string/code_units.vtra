@@ -81,3 +81,29 @@ $fn: utf16_repair(units: &$list[uint16]) -> $list[uint16] {
     }
     $ret out;
 }
+
+# the length announced by the first byte of a character, or zero for a byte that cannot start one
+$fn: utf8_sequence_length(lead: uint8) -> uint64 {
+    $if (lead < 128) { $ret 1; }
+    $if (lead >= 194 && lead < 224) { $ret 2; }
+    $if (lead >= 224 && lead < 240) { $ret 3; }
+    $if (lead >= 240 && lead < 245) { $ret 4; }
+    $ret 0;
+}
+
+$enum: ByteOrderFault { OddLength, Unpaired }
+
+# sixteen bit text stored as bytes, high byte first or low byte first; unpaired halves are a fault
+$fn: utf16_units_from_bytes(raw: &$list[uint8], high_first: bool) -> Result[$list[uint16], ByteOrderFault] {
+    $if (raw.len() % 2 != 0) { $ret Result[$list[uint16], ByteOrderFault]::Err(ByteOrderFault::OddLength); }
+    $var: $list[uint16] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < raw.len()) {
+        $var: uint16 first <- raw[i] as uint16;
+        $var: uint16 second <- raw[i + 1] as uint16;
+        $if (high_first) { out.push((first << 8) | second); } $else { out.push((second << 8) | first); }
+        i <- i + 2;
+    }
+    $if (utf16_first_unpaired(&out).is_some()) { $ret Result[$list[uint16], ByteOrderFault]::Err(ByteOrderFault::Unpaired); }
+    $ret Result[$list[uint16], ByteOrderFault]::Ok(out);
+}

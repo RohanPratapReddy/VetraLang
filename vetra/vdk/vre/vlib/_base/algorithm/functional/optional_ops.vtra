@@ -110,3 +110,31 @@ $fn: fallible_flatten[T, E](value: Result[Result[T, E], E]) -> Result[T, E] {
         Result[Result[T, E], E]::Err(e) => { $ret Result[T, E]::Err(e); },
     }
 }
+
+# true only for a success whose value passes the test
+$fn: fallible_is_value_and[T, E](value: Result[T, E], test: Fn(T) -> bool) -> bool {
+    $match: value {
+        Result[T, E]::Ok(v) => { $ret test(v); },
+        Result[T, E]::Err(e) => { $ret false; },
+    }
+}
+
+# true only for a failure whose fault passes the test
+$fn: fallible_is_fault_and[T, E](value: Result[T, E], test: Fn(E) -> bool) -> bool {
+    $match: value {
+        Result[T, E]::Ok(v) => { $ret false; },
+        Result[T, E]::Err(e) => { $ret test(e); },
+    }
+}
+
+# moves the value out and leaves nothing when it passes the test
+$fn: optional_take_if[T](slot: &mut Option[T], test: Fn(T) -> bool) -> Option[T] {
+    $var: Option[T] held <- *slot;
+    $match: held {
+        Option[T]::Some(v) => {
+            $if (test(v)) { *slot <- Option[T]::None; $ret Option[T]::Some(v); }
+            $ret Option[T]::None;
+        },
+        Option[T]::None => { $ret Option[T]::None; },
+    }
+}

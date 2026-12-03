@@ -661,3 +661,30 @@ $fn: text_dedent(s: &VetraStr) -> VetraStr {
 }
 
 $export: $all;
+
+# collapses blank runs to single spaces and, when the result is wider than width, keeps the leading whole words
+# that fit together with the placeholder; a width too small even for the placeholder gives None
+$fn: text_shorten(s: &VetraStr, width: uint64, placeholder: &VetraStr) -> Option[VetraStr] {
+    $var: $list[VetraStr] words <- text_fields_by(s, $lambda(uint32 c) -> bool: char32_is_whitespace(c));
+    $var: $list[uint32] whole <- [];
+    $var: $list[uint64] ends <- [];
+    $var: uint64 w <- 0;
+    $while (w < words.len()) {
+        $if (w > 0) { whole.push(32); }
+        $var: $list[uint32] word <- words[w].chars();
+        _text_push_all(&mut whole, &word);
+        ends.push(whole.len());
+        w <- w + 1;
+    }
+    $if (whole.len() <= width) { $ret Option[VetraStr]::Some(text_from_scalars(&whole)); }
+    $var: $list[uint32] tail <- placeholder.chars();
+    $if (tail.len() > width) { $ret Option[VetraStr]::None; }
+    $var: uint64 keep <- 0;
+    $var: uint64 i <- 0;
+    $while (i < ends.len() && ends[i] + tail.len() <= width) { keep <- ends[i]; i <- i + 1; }
+    $var: $list[uint32] out <- [];
+    i <- 0;
+    $while (i < keep) { out.push(whole[i]); i <- i + 1; }
+    _text_push_all(&mut out, &tail);
+    $ret Option[VetraStr]::Some(text_from_scalars(&out));
+}
