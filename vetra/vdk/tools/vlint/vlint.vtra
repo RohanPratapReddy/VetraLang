@@ -1,0 +1,371 @@
+$lang: 6;
+# ============================================================================
+# vlint: the static lints of docs/platform/vdk/9 Section 4 that can be decided on the units of a source without types.
+#   vlint [--deny-warnings] [--allow=<rule>] [--warn=<rule>] [--deny=<rule>] [--forbid=<rule>] [--message-format=short|json]
+#         [--list-rules] [--explain=<rule>] <file or folder>...
+# Exit: 0, 1 a file that cannot be scanned, 2 usage, 9 a denied lint fired. --fix is not built: the tool never writes.
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+$import: ../tool_support/source_units::*;
+$import: ../vfmt/format::*;
+
+$const: uint64 LV_ALLOW <- 0;
+$const: uint64 LV_WARN <- 1;
+$const: uint64 LV_DENY <- 2;
+$const: uint64 LV_FORBID <- 3;
+
+$const: uint64 RL_LEGACY <- 0;
+$const: uint64 RL_UNREACHABLE <- 1;
+$const: uint64 RL_UNUSED <- 2;
+$const: uint64 RL_NAMING <- 3;
+$const: uint64 RL_COUNT <- 4;
+
+$struct: Lint {
+    $list[uint64] level;
+    uint64 json;
+    uint64 warnings;
+    uint64 denied;
+    uint64 broken;
+}
+
+$fn: rule_name(r: uint64) -> str {
+    $if (r == RL_LEGACY) {
+        $ret "E0811";
+    }
+    $if (r == RL_UNREACHABLE) {
+        $ret "L_UNREACHABLE_CODE";
+    }
+    $if (r == RL_UNUSED) {
+        $ret "L_UNUSED_VAR";
+    }
+    $ret "L_NAMING";
+}
+$fn: rule_text(r: uint64) -> str {
+    $if (r == RL_LEGACY) {
+        $ret "a legacy spelling of a statement (ret, yld, yield, $return); write $ret or $yield";
+    }
+    $if (r == RL_UNREACHABLE) {
+        $ret "a statement follows $ret, $break or $continue in the same block and can never run";
+    }
+    $if (r == RL_UNUSED) {
+        $ret "a $var of a block whose name is not used again in that block; start the name with _ to keep it";
+    }
+    $ret "a function or variable name with upper case letters; names are snake_case";
+}
+$fn: rule_find(name: str) -> int64 {
+    $var: uint64 r <- 0;
+    $while (r < RL_COUNT) {
+        $if (rule_name(r) == name) {
+            $ret r as int64;
+        }
+        r <- r + 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn: report(l: &mut Lint, s: &Source, unit: int64, rule: uint64, message: str) -> void {
+    $var: uint64 level <- l.level[rule];
+    $if (level == LV_ALLOW) {
+        $ret;
+    }
+    $var: str severity <- "warning";
+    $if (level >= LV_DENY) {
+        severity <- "error";
+        l.denied <- l.denied + 1;
+    } $else {
+        l.warnings <- l.warnings + 1;
+    }
+    $var: str line <- str_from_i64(s.line_of[unit as uint64]);
+    $var: str column <- str_from_i64(s.column_of[unit as uint64]);
+    $if (l.json == 1) {
+        h_out("{\"code\":\"" + rule_name(rule) + "\",\"severity\":\"" + severity + "\",\"message\":\"" + message + "\",\"file\":\"" + s.path + "\",\"line\":" + line + ",\"col\":" + column + "}\n");
+    } $else {
+        h_out(s.path + ":" + line + ":" + column + ": " + severity + "[" + rule_name(rule) + "]: " + message + "\n");
+    }
+}
+
+# a unit starts a statement when a block opens, closes or a statement ended just before it
+$fn: starts_statement(f: &mut VfFmt, i: int64) -> bool {
+    $var: int64 p <- su_previous(f, i);
+    $ret p < 0 || su_is(f, p, "{") || su_is(f, p, "}") || su_is(f, p, ";");
+}
+
+$fn: check_legacy(l: &mut Lint, f: &mut VfFmt, s: &Source, i: int64) -> void {
+    $if (su_is(f, i, "$return")) {
+        report(l, s, i, RL_LEGACY, "$return is a legacy spelling of $ret");
+        $ret;
+    }
+    $if (!(su_is(f, i, "ret") || su_is(f, i, "yld") || su_is(f, i, "yield")) || !starts_statement(f, i)) {
+        $ret;
+    }
+    $var: int64 n <- su_next(f, i);
+    $if (su_is(f, n, "<-") || su_is(f, n, ".") || su_is(f, n, "(") || su_is(f, n, "[") || su_is(f, n, "::")) {
+        $ret;
+    }
+    report(l, s, i, RL_LEGACY, su_text(f, i) + " is a legacy spelling");
+}
+
+$fn: check_unreachable(l: &mut Lint, f: &mut VfFmt, s: &Source, i: int64) -> void {
+    $if (!(su_is(f, i, "$ret") || su_is(f, i, "$break") || su_is(f, i, "$continue")) || !starts_statement(f, i)) {
+        $ret;
+    }
+    $var: int64 j <- su_next(f, i);
+    $while (j < su_count(f)) {
+        $if (su_kind(f, j) == VF_K_OPEN) {
+            j <- su_next(f, su_mate(f, j));
+            $continue;
+        }
+        $if (su_kind(f, j) == VF_K_CLOSE) {
+            $ret;
+        }
+        $if (su_is(f, j, ";")) {
+            $break;
+        }
+        j <- su_next(f, j);
+    }
+    $var: int64 after <- su_next(f, j);
+    $while (after < su_count(f) && su_is(f, after, ";")) {
+        after <- su_next(f, after);
+    }
+    $if (after < su_count(f) && su_kind(f, after) != VF_K_CLOSE && su_previous(f, i) >= 0) {
+        report(l, s, after, RL_UNREACHABLE, "unreachable after " + su_text(f, i));
+    }
+}
+
+# the closing brace of the innermost block around a unit, or -1 at the top level
+$fn: enclosing_end(f: &mut VfFmt, i: int64) -> int64 {
+    $var: int64 j <- i - 1;
+    $while (j >= 0) {
+        $if (su_kind(f, j) == VF_K_CLOSE) {
+            j <- su_mate(f, j) - 1;
+            $continue;
+        }
+        $if (su_kind(f, j) == VF_K_OPEN) {
+            $if (su_is(f, j, "{")) {
+                $ret su_mate(f, j);
+            }
+        }
+        j <- j - 1;
+    }
+    $ret 0 - 1;
+}
+$fn: check_variable(l: &mut Lint, f: &mut VfFmt, s: &Source, i: int64) -> void {
+    $if (!su_is(f, i, "$var") || !starts_statement(f, i)) {
+        $ret;
+    }
+    $var: int64 name <- declared_name(f, i);
+    $if (name < 0) {
+        $ret;
+    }
+    $var: str text <- su_text(f, name);
+    $if (text.byte_at(0) == 95 || text.byte_at(0) == 36) {
+        $ret;
+    }
+    $var: int64 end <- enclosing_end(f, i);
+    $if (end < 0) {
+        $ret;
+    }
+    $var: int64 j <- name + 1;
+    $while (j < end) {
+        $if (su_kind(f, j) == VF_K_WORD && su_is(f, j, text)) {
+            $ret;
+        }
+        # a name inside an interpolated string counts as used
+        $if (su_kind(f, j) == VF_K_STR && f.src[f.start[j as uint64] as uint64] == 102 && su_text(f, j).contains(text)) {
+            $ret;
+        }
+        j <- j + 1;
+    }
+    report(l, s, name, RL_UNUSED, "the variable " + text + " is never used");
+}
+$fn: check_naming(l: &mut Lint, f: &mut VfFmt, s: &Source, i: int64) -> void {
+    $var: int64 name <- 0 - 1;
+    $if (su_is(f, i, "$var")) {
+        name <- declared_name(f, i);
+    }
+    $if (su_is(f, i, "$fn") && su_is(f, su_next(f, i), ":")) {
+        name <- su_next(f, su_next(f, i));
+    }
+    $if (name < 0 || name >= su_count(f)) {
+        $ret;
+    }
+    $var: str t <- su_bare(f, name);
+    $var: bool upper <- false;
+    $var: bool lower <- false;
+    $var: uint64 k <- 0;
+    $while (k < t.length) {
+        $var: uint8 c <- t.byte_at(k);
+        upper <- upper || (c >= 65 && c <= 90);
+        lower <- lower || (c >= 97 && c <= 122);
+        k <- k + 1;
+    }
+    # a name in capitals only is a constant like name and passes
+    $if (upper && lower) {
+        report(l, s, name, RL_NAMING, "the name " + t + " is not snake_case");
+    }
+}
+
+$fn: lint_file(l: &mut Lint, path: str) -> void {
+    $var: VfFmt f <- vf_new([], 0);
+    $var: $list[int64] a <- [];
+    $var: $list[int64] b <- [];
+    $var: Source s <- Source { path: path, line_of: a, column_of: b };
+    $var: str fault <- su_open(path, &mut f, &mut s);
+    $if (fault.length > 0) {
+        h_err(path + ": error: " + fault + "\n");
+        l.broken <- l.broken + 1;
+        $ret;
+    }
+    $var: int64 i <- 0;
+    $while (i < su_count(&mut f)) {
+        $if (su_kind(&mut f, i) == VF_K_WORD) {
+            check_legacy(l, &mut f, &s, i);
+            check_unreachable(l, &mut f, &s, i);
+            check_variable(l, &mut f, &s, i);
+            check_naming(l, &mut f, &s, i);
+        }
+        i <- i + 1;
+    }
+}
+
+# lints one file in a child; the counts come back through the shared page
+$fn: lint_apart(l: &mut Lint, path: str, page: ptr) -> void {
+    $var: int64 child <- h_fork();
+    $if (child == 0) {
+        lint_file(l, path);
+        store_i64(page, l.warnings as int64);
+        store_i64(page + 8, l.denied as int64);
+        store_i64(page + 16, l.broken as int64);
+        $sys_exit(0);
+    }
+    $if (h_wait(child) != 0) {
+        h_err(path + ": error: the file could not be processed\n");
+        l.broken <- l.broken + 1;
+        $ret;
+    }
+    l.warnings <- load_i64(page) as uint64;
+    l.denied <- load_i64(page + 8) as uint64;
+    l.broken <- load_i64(page + 16) as uint64;
+}
+
+$fn: usage(why: str) -> int64 {
+    $if (why.length > 0) {
+        h_err("vlint: " + why + "\n");
+    }
+    h_err("usage: vlint [--deny-warnings] [--allow|--warn|--deny|--forbid=<rule>] [--message-format=short|json] [--list-rules] [--explain=<rule>] <file or folder>...\n");
+    $ret 2;
+}
+# a level given on the command line; forbid cannot be lowered again
+$fn: set_level(l: &mut Lint, name: str, level: uint64) -> bool {
+    $var: bool all <- name == "warnings";
+    $var: int64 one <- rule_find(name);
+    $if (!all && one < 0) {
+        $ret false;
+    }
+    $var: uint64 r <- 0;
+    $while (r < RL_COUNT) {
+        $if ((all || r as int64 == one) && l.level[r] != LV_FORBID && !(all && l.level[r] == LV_ALLOW)) {
+            l.level[r] <- level;
+        }
+        r <- r + 1;
+    }
+    $ret true;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] args <- h_args(argc, argv);
+    $var: $list[uint64] levels <- [LV_WARN, LV_WARN, LV_WARN, LV_WARN];
+    $var: Lint l <- Lint { level: levels, json: 0, warnings: 0, denied: 0, broken: 0 };
+    $var: $list[str] inputs <- [];
+    $var: bool deny_all <- false;
+    $var: uint64 i <- 1;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        i <- i + 1;
+        $if (!a.starts_with("--")) {
+            inputs.push(a);
+            $continue;
+        }
+        $if (a == "--list-rules") {
+            $var: uint64 r <- 0;
+            $while (r < RL_COUNT) {
+                h_out(rule_name(r) + "  " + rule_text(r) + "\n");
+                r <- r + 1;
+            }
+            $ret 0;
+        }
+        $var: int64 eq <- a.find("=");
+        $var: str key <- a;
+        $var: str value <- "";
+        $if (eq >= 0) {
+            key <- a.slice(0, eq as uint64);
+            value <- a.slice(eq as uint64 + 1, a.length);
+        }
+        $var: bool ok <- true;
+        $if (key == "--deny-warnings") {
+            deny_all <- true;
+        } $elif (key == "--allow") {
+            ok <- set_level(&mut l, value, LV_ALLOW);
+        } $elif (key == "--warn") {
+            ok <- set_level(&mut l, value, LV_WARN);
+        } $elif (key == "--deny") {
+            ok <- set_level(&mut l, value, LV_DENY);
+        } $elif (key == "--forbid") {
+            ok <- set_level(&mut l, value, LV_FORBID);
+        } $elif (key == "--explain") {
+            $var: int64 r <- rule_find(value);
+            $if (r < 0) {
+                $ret usage("unknown rule " + value);
+            }
+            h_out(value + ": " + rule_text(r as uint64) + "\n");
+            $ret 0;
+        } $elif (key == "--message-format" && (value == "short" || value == "json")) {
+            $if (value == "json") {
+                l.json <- 1;
+            }
+        } $else {
+            ok <- false;
+        }
+        $if (!ok) {
+            $ret usage("unknown option or rule: " + a);
+        }
+    }
+    $if (deny_all) {
+        set_level(&mut l, "warnings", LV_DENY);
+    }
+    $if (inputs.len() == 0) {
+        $ret usage("no input");
+    }
+    $var: $list[str] files <- [];
+    i <- 0;
+    $while (i < inputs.len()) {
+        $if (!su_sources(inputs[i], 0, &mut files)) {
+            $ret usage("cannot read " + inputs[i]);
+        }
+        i <- i + 1;
+    }
+    $var: ptr page <- h_shared_page();
+    i <- 0;
+    $while (i < files.len()) {
+        lint_apart(&mut l, files[i], page);
+        i <- i + 1;
+    }
+    $if (l.json == 1) {
+        $var: str code <- "0";
+        $if (l.denied > 0) {
+            code <- "9";
+        }
+        $if (l.broken > 0) {
+            code <- "1";
+        }
+        h_out("{\"event\":\"summary\",\"errors\":" + str_from_u64(l.denied + l.broken) + ",\"warnings\":" + str_from_u64(l.warnings) + ",\"exit\":" + code + "}\n");
+    }
+    $if (l.broken > 0) {
+        $ret 1;
+    }
+    $if (l.denied > 0) {
+        $ret 9;
+    }
+    $ret 0;
+}

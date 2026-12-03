@@ -366,6 +366,36 @@ $fn: h_pid() -> int64 {
     $ret $sys_call(39);
 }
 
+# ---- work in a child process ---------------------------------------------------------------------------
+# The tools that walk many sources do each one in a child, so that the memory of one source is returned before the next is read.
+# h_shared_page: 4096 bytes that parent and child both see; h_fork: 0 in the child; h_wait: the exit status, 128+signal, or -1
+$fn: h_shared_page() -> ptr {
+    $var: int64 at <- $sys_call(9, 0, 4096, 3, 33, 0 - 1, 0);
+    $if (at <= 0) {
+        $sys_exit(70);
+    }
+    $ret at as ptr;
+}
+$fn: h_fork() -> int64 {
+    $ret $sys_call(57);
+}
+$fn: h_wait(child: int64) -> int64 {
+    $if (child < 0) {
+        $ret 0 - 1;
+    }
+    $var: int64 word <- $sys_mmap(4096);
+    $var: int64 got <- $sys_call(61, child, word as ptr, 0, 0);
+    $var: int64 status <- load_u32(word as ptr) as int64;
+    $sys_munmap(word as ptr, 4096);
+    $if (got != child) {
+        $ret 0 - 1;
+    }
+    $if ((status & 127) != 0) {
+        $ret 128 + (status & 127);
+    }
+    $ret (status >&s 8) & 255;
+}
+
 # ---- processes -----------------------------------------------------------------------------------------------
 # runs a program by its path (no search, no shell, an empty environment); capture names a new file that receives the standard output and the
 # standard error when it is not empty. seconds bounds the run (0: no bound). The result is the exit status, 128 + the signal, or -1.
@@ -400,20 +430,7 @@ $fn: h_run(args: &$list[str], capture: str, seconds: int64) -> int64 {
     $if (fd >= 0) {
         $sys_close(fd);
     }
-    $if (child < 0) {
-        $ret 0 - 1;
-    }
-    $var: int64 word <- $sys_mmap(4096);
-    $var: int64 got <- $sys_call(61, child, word as ptr, 0, 0);
-    $var: int64 status <- load_u32(word as ptr) as int64;
-    $sys_munmap(word as ptr, 4096);
-    $if (got != child) {
-        $ret 0 - 1;
-    }
-    $if ((status & 127) != 0) {
-        $ret 128 + (status & 127);
-    }
-    $ret (status >&s 8) & 255;
+    $ret h_wait(child);
 }
 
 # ---- hexadecimal ---------------------------------------------------------------------------------------------

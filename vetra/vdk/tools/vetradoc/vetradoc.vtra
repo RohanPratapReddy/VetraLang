@@ -1,0 +1,399 @@
+$lang: 6;
+# ============================================================================
+# vetradoc: the declarations of sources with the comments and doc strings that precede them (docs/platform/vdk/9 Section 7).
+#   vetradoc [--format=md|json] [--document-private-items] [--output=<new file>] <file or folder>...
+# Names that start with _ are private. Doctests (--test) and HTML are not built and are refused.
+# Exit: 0, 1 a file that cannot be scanned, 2 usage.
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+$import: ../tool_support/source_units::*;
+$import: ../vfmt/format::*;
+
+$struct: Item {
+    str file;
+    str kind;
+    str name;
+    str signature;
+    str doc;
+    int64 line;
+}
+
+$fn: item_kind(f: &mut VfFmt, i: int64) -> str {
+    $if (su_is(f, i, "$fn")) {
+        $ret "function";
+    }
+    $if (su_is(f, i, "$mtd") || su_is(f, i, "$method")) {
+        $ret "method";
+    }
+    $if (su_is(f, i, "$struct")) {
+        $ret "struct";
+    }
+    $if (su_is(f, i, "$enum")) {
+        $ret "enum";
+    }
+    $if (su_is(f, i, "$trait")) {
+        $ret "trait";
+    }
+    $if (su_is(f, i, "$const")) {
+        $ret "constant";
+    }
+    $ret "";
+}
+
+$fn: strip_comment(t: str) -> str {
+    $var: str s <- t;
+    $if (s.starts_with("/?") && s.length >= 4) {
+        s <- s.slice(2, s.length - 2);
+    } $elif (s.starts_with("#")) {
+        s <- s.slice(1, s.length);
+    }
+    $if (s.starts_with(" ")) {
+        s <- s.slice(1, s.length);
+    }
+    $ret s;
+}
+# a line that only rules off a section
+$fn: is_rule(t: str) -> bool {
+    # a section heading drawn as a ruled line
+    $if (t.starts_with("----") || t.starts_with("====")) {
+        $ret true;
+    }
+    $var: uint64 i <- 0;
+    $while (i < t.length) {
+        $var: uint8 c <- t.byte_at(i);
+        $if (!(c == 61 || c == 45 || c == 32 || c == 35)) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret t.length > 3;
+}
+# the comments that end on the lines directly above unit i
+$fn: comments_above(f: &mut VfFmt, s: &Source, i: int64) -> str {
+    $var: int64 first <- i;
+    $var: int64 line <- s.line_of[i as uint64];
+    $while (first > 0 && su_kind(f, first - 1) == VF_K_CMT) {
+        $var: int64 c <- first - 1;
+        # a comment that shares its line with code before it belongs to that code
+        $if (c > 0 && s.line_of[(c - 1) as uint64] == s.line_of[c as uint64] && su_kind(f, c - 1) != VF_K_CMT) {
+            $break;
+        }
+        $var: int64 last <- s.line_of[c as uint64];
+        $var: str t <- su_text(f, c);
+        $var: uint64 k <- 0;
+        $while (k < t.length) {
+            $if (t.byte_at(k) == 10) {
+                last <- last + 1;
+            }
+            k <- k + 1;
+        }
+        $if (last < line - 1) {
+            $break;
+        }
+        line <- s.line_of[c as uint64];
+        first <- c;
+    }
+    $var: str doc <- "";
+    $var: int64 j <- first;
+    $while (j < i) {
+        $var: str t <- strip_comment(su_text(f, j));
+        $if (!is_rule(t)) {
+            doc <- doc + t + "\n";
+        }
+        j <- j + 1;
+    }
+    $ret doc;
+}
+$fn: doc_string(f: &mut VfFmt, brace: int64) -> str {
+    $var: int64 n <- su_next(f, brace);
+    $if (su_kind(f, n) != VF_K_STR) {
+        $ret "";
+    }
+    $var: str t <- su_text(f, n);
+    $if (t.length >= 6 && (t.starts_with("'''") || t.starts_with("\"\"\""))) {
+        $ret t.slice(3, t.length - 3) + "\n";
+    }
+    $ret "";
+}
+
+# the first unit of the declaration whose keyword is at i: modifiers and attributes before it on the same line belong to it
+$fn: head_unit(f: &mut VfFmt, s: &Source, i: int64) -> int64 {
+    $var: int64 h <- i;
+    $while (h > 0 && su_kind(f, h - 1) != VF_K_CMT) {
+        $var: int64 p <- h - 1;
+        $if (su_is(f, p, ";") || su_is(f, p, "{") || su_is(f, p, "}")) {
+            $break;
+        }
+        $if (su_kind(f, p) == VF_K_CLOSE) {
+            h <- su_mate(f, p);
+            $continue;
+        }
+        h <- p;
+    }
+    $ret h;
+}
+
+$fn: collect(f: &mut VfFmt, s: &Source, from: int64, to: int64, owner: str, private: bool, items: &mut $list[Item]) -> void {
+    $var: int64 i <- from;
+    $while (i < to) {
+        $if (su_kind(f, i) == VF_K_OPEN) {
+            i <- su_mate(f, i) + 1;
+            $continue;
+        }
+        $var: bool container <- su_is(f, i, "$impl") || su_is(f, i, "$cls");
+        $var: str kind <- item_kind(f, i);
+        $if (su_kind(f, i) != VF_K_WORD || (!container && kind.length == 0) || !su_is(f, su_next(f, i), ":")) {
+            i <- i + 1;
+            $continue;
+        }
+        $var: int64 name <- su_next(f, su_next(f, i));
+        # a constant is written "type NAME" or "NAME: type"
+        $if (kind == "constant") {
+            $var: int64 declared <- declared_name(f, i);
+            $if (declared >= 0) {
+                name <- declared;
+            }
+        }
+        # the end of the head: the body brace, or the semicolon
+        $var: int64 j <- name;
+        $while (j < to && !su_is(f, j, "{") && !su_is(f, j, ";")) {
+            $if (su_kind(f, j) == VF_K_OPEN) {
+                j <- su_mate(f, j) + 1;
+                $continue;
+            }
+            j <- j + 1;
+        }
+        $if (name >= to || j >= to) {
+            $ret;
+        }
+        $var: str bare <- su_bare(f, name);
+        $if (container) {
+            $if (su_is(f, j, "{")) {
+                collect(f, s, j + 1, su_mate(f, j), bare + "::", private, items);
+                i <- su_mate(f, j) + 1;
+                $continue;
+            }
+            i <- j + 1;
+            $continue;
+        }
+        $var: int64 head <- head_unit(f, s, i);
+        $var: int64 stop <- f.start[j as uint64];
+        $var: int64 resume <- j + 1;
+        $var: str doc <- comments_above(f, s, head);
+        $if (su_is(f, j, "{")) {
+            resume <- su_mate(f, j) + 1;
+            $if (kind == "struct" || kind == "enum" || kind == "trait") {
+                stop <- f.stop[su_mate(f, j) as uint64];
+            } $else {
+                doc <- doc + doc_string(f, j);
+            }
+        }
+        $if (private || !(bare.length > 0 && bare.byte_at(0) == 95)) {
+            $var: str signature <- h_str_range(&f.src, f.start[head as uint64] as uint64, stop as uint64);
+            $while (signature.length > 0 && (signature.byte_at(signature.length - 1) == 32 || signature.byte_at(signature.length - 1) == 10)) {
+                signature <- signature.slice(0, signature.length - 1);
+            }
+            items.push(Item { file: s.path, kind: kind, name: owner + bare, signature: signature, doc: doc, line: s.line_of[i as uint64] });
+        }
+        i <- resume;
+    }
+}
+
+$fn: module_doc(f: &mut VfFmt, s: &Source) -> str {
+    $var: int64 i <- 0;
+    $if (su_is(f, 0, "$lang")) {
+        $while (i < su_count(f) && !su_is(f, i, ";")) {
+            i <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $var: str doc <- "";
+    $var: int64 line <- 0;
+    $while (i < su_count(f) && su_kind(f, i) == VF_K_CMT) {
+        $if (line > 0 && s.line_of[i as uint64] > line + 1) {
+            $break;
+        }
+        line <- s.line_of[i as uint64];
+        $var: str t <- strip_comment(su_text(f, i));
+        $if (!is_rule(t)) {
+            doc <- doc + t + "\n";
+        }
+        i <- i + 1;
+    }
+    $ret doc;
+}
+
+$fn: json_text(s: str) -> str {
+    $var: $list[uint8] out <- [34];
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (c == 34 || c == 92) {
+            out.push(92);
+            out.push(c);
+        } $elif (c == 10) {
+            out.push(92);
+            out.push(110);
+        } $elif (c < 32) {
+            h_push_str(&mut out, "\\u00");
+            $var: $list[uint8] one <- [c];
+            h_push_str(&mut out, h_hex(one.data, 1));
+        } $else {
+            out.push(c);
+        }
+        i <- i + 1;
+    }
+    out.push(34);
+    $ret h_str_range(&out, 0, out.len());
+}
+# the longest run of backquotes of a text decides the length of its fence
+$fn: fence(s: str) -> str {
+    $var: str f <- "```";
+    $while (s.contains(f)) {
+        f <- f + "`";
+    }
+    $ret f;
+}
+
+$fn: usage(why: str) -> int64 {
+    $if (why.length > 0) {
+        h_err("vetradoc: " + why + "\n");
+    }
+    h_err("usage: vetradoc [--format=md|json] [--document-private-items] [--output=<new file>] <file or folder>...\n");
+    $ret 2;
+}
+
+# the module of one file, written to fd; first is false when a module stands before it in a JSON list; true when the file could be read
+$fn: document_file(path: str, json: bool, private: bool, first: bool, fd: int64) -> bool {
+    $var: VfFmt f <- vf_new([], 0);
+    $var: $list[int64] a <- [];
+    $var: $list[int64] b <- [];
+    $var: Source s <- Source { path: path, line_of: a, column_of: b };
+    $var: str fault <- su_open(path, &mut f, &mut s);
+    $if (fault.length > 0) {
+        h_err(path + ": error: " + fault + "\n");
+        $ret false;
+    }
+    $var: $list[Item] items <- [];
+    collect(&mut f, &s, 0, su_count(&mut f), "", private, &mut items);
+    $var: str head <- module_doc(&mut f, &s);
+    $var: $list[uint8] out <- [];
+    $var: uint64 k <- 0;
+    $if (json) {
+        $if (!first) {
+            h_push_str(&mut out, ",");
+        }
+        h_push_str(&mut out, "\n{\"file\":" + json_text(path) + ",\"doc\":" + json_text(head) + ",\"items\":[");
+        $while (k < items.len()) {
+            $var: Item t <- items[k];
+            $if (k > 0) {
+                h_push_str(&mut out, ",");
+            }
+            h_push_str(&mut out, "\n {\"id\":" + json_text(path + "#" + t.name) + ",\"kind\":" + json_text(t.kind) + ",\"name\":" + json_text(t.name) + ",\"line\":" + str_from_i64(t.line) + ",\"signature\":" + json_text(t.signature) + ",\"doc\":" + json_text(t.doc) + "}");
+            k <- k + 1;
+        }
+        h_push_str(&mut out, "]}");
+    } $else {
+        h_push_str(&mut out, "# " + path + "\n\n");
+        $if (head.length > 0) {
+            h_push_str(&mut out, head + "\n");
+        }
+        $while (k < items.len()) {
+            $var: Item t <- items[k];
+            $var: str bar <- fence(t.signature);
+            h_push_str(&mut out, "## " + t.kind + " `" + t.name + "`\n\n" + bar + "vetra\n" + t.signature + "\n" + bar + "\n\n");
+            $if (t.doc.length > 0) {
+                h_push_str(&mut out, t.doc + "\n");
+            }
+            k <- k + 1;
+        }
+    }
+    $ret h_write_fd(fd, out.data, out.len());
+}
+
+$fn: emit(fd: int64, text: str) -> bool {
+    $ret h_write_fd(fd, text.data, text.length);
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] args <- h_args(argc, argv);
+    $var: $list[str] inputs <- [];
+    $var: bool json <- false;
+    $var: bool private <- false;
+    $var: str output <- "";
+    $var: uint64 i <- 1;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        i <- i + 1;
+        $if (a == "--format=json") {
+            json <- true;
+        } $elif (a == "--format=md") {
+            json <- false;
+        } $elif (a == "--document-private-items") {
+            private <- true;
+        } $elif (a.starts_with("--output=")) {
+            output <- a.slice(9, a.length);
+        } $elif (a == "--test") {
+            $ret usage("doctests are not built");
+        } $elif (a.starts_with("-")) {
+            $ret usage("unknown or unbuilt option " + a);
+        } $else {
+            inputs.push(a);
+        }
+    }
+    $if (inputs.len() == 0) {
+        $ret usage("no input");
+    }
+    $var: $list[str] files <- [];
+    i <- 0;
+    $while (i < inputs.len()) {
+        $if (!su_sources(inputs[i], 0, &mut files)) {
+            $ret usage("cannot read " + inputs[i]);
+        }
+        i <- i + 1;
+    }
+    $var: int64 fd <- 1;
+    $if (output.length > 0) {
+        $var: $list[uint8] nothing <- [];
+        $if (!h_write_new(output, nothing.data, 0, 420)) {
+            h_err("vetradoc: cannot create " + output + " (it must not exist)\n");
+            $ret 1;
+        }
+        # O_WRONLY, O_APPEND, O_NOFOLLOW
+        fd <- $sys_open(h_cstr(output), 132097, 0);
+        $if (fd < 0) {
+            $ret 1;
+        }
+    }
+    $var: bool written <- true;
+    $if (json) {
+        written <- emit(fd, "{\"format_version\":1,\"modules\":[");
+    }
+    $var: bool broken <- false;
+    $var: uint64 modules <- 0;
+    i <- 0;
+    $while (i < files.len()) {
+        # each file in a child, so that its memory is returned
+        $var: int64 child <- h_fork();
+        $if (child == 0) {
+            $if (document_file(files[i], json, private, modules == 0, fd)) {
+                $sys_exit(0);
+            }
+            $sys_exit(1);
+        }
+        $if (h_wait(child) == 0) {
+            modules <- modules + 1;
+        } $else {
+            broken <- true;
+        }
+        i <- i + 1;
+    }
+    $if (json) {
+        written <- emit(fd, "]}\n") && written;
+    }
+    $if (broken || !written) {
+        $ret 1;
+    }
+    $ret 0;
+}

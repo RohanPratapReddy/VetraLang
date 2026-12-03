@@ -1,0 +1,384 @@
+$lang: 6;
+# ============================================================================
+# vtest: runs the $test blocks of sources (docs/platform/vdk/8), each test in a program of its own: the compiler's --test build of a copy of
+# the source in which the other tests and main are blanked, line numbers unchanged, relative imports made absolute.
+#   vtest --compiler=<path> [--list] [--exact] [--skip=<text>] [--timeout=<seconds>] [--fail-fast] [--fail-if-empty] [--nocapture]
+#         [--scratch=<folder>] <file or folder>... [filter]
+# Exit: 0, 1 a source that does not compile or cannot be read, 2 usage, 4 a failed or timed out test.
+# Benchmarks, fuzzing, doctests, coverage and sanitizers are not built.
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+$import: ../tool_support/source_units::*;
+$import: ../vfmt/format::*;
+
+$struct: Run {
+    str compiler;
+    str scratch;
+    str filter;
+    $list[str] skips;
+    int64 seconds;
+    uint64 list;
+    uint64 exact;
+    uint64 fail_fast;
+    uint64 show;
+    uint64 found;
+    uint64 passed;
+    uint64 failed;
+    uint64 broken;
+    uint64 left_out;
+}
+
+$struct: Case {
+    str name;
+    int64 first;
+    int64 last;
+}
+
+# whether an attribute (@name or $@name, with or without arguments) stands before the unit; test attributes are not built
+$fn: has_attribute(f: &mut VfFmt, i: int64) -> bool {
+    $var: int64 j <- su_previous(f, i);
+    $if (j >= 0 && su_is(f, j, ")")) {
+        j <- su_previous(f, su_mate(f, j));
+    }
+    $var: int64 back <- 0;
+    $while (j >= 0 && back < 3) {
+        $var: str t <- su_text(f, j);
+        $if (t.starts_with("@") || t.starts_with("$@")) {
+            $ret true;
+        }
+        $if (t == ";" || t == "}" || t == "{") {
+            $ret false;
+        }
+        j <- su_previous(f, j);
+        back <- back + 1;
+    }
+    $ret false;
+}
+
+# the ranges of units of the top level tests and of main
+$fn: find_cases(f: &mut VfFmt, cases: &mut $list[Case], mains: &mut $list[Case]) -> void {
+    $var: int64 i <- 0;
+    $while (i < su_count(f)) {
+        $if (su_kind(f, i) == VF_K_OPEN) {
+            i <- su_mate(f, i) + 1;
+            $continue;
+        }
+        $var: bool test <- su_is(f, i, "$test");
+        $var: bool main_fn <- su_is(f, i, "$fn") && su_bare(f, su_next(f, su_next(f, i))) == "main";
+        $if ((test || main_fn) && su_is(f, su_next(f, i), ":")) {
+            $var: int64 name <- su_next(f, su_next(f, i));
+            $var: int64 j <- name;
+            $while (j < su_count(f) && !su_is(f, j, "{") && !su_is(f, j, ";")) {
+                $if (su_kind(f, j) == VF_K_OPEN) {
+                    j <- su_mate(f, j) + 1;
+                    $continue;
+                }
+                j <- j + 1;
+            }
+            $if (j < su_count(f) && su_is(f, j, "{")) {
+                $var: Case c <- Case { name: su_bare(f, name), first: i, last: su_mate(f, j) };
+                $if (test) {
+                    cases.push(c);
+                } $else {
+                    mains.push(c);
+                }
+                i <- su_mate(f, j) + 1;
+                $continue;
+            }
+        }
+        i <- i + 1;
+    }
+}
+
+$fn: blank(text: &mut $list[uint8], f: &mut VfFmt, c: Case) -> void {
+    $var: int64 k <- f.start[c.first as uint64];
+    $while (k < f.stop[c.last as uint64]) {
+        $if (text[k as uint64] != 10) {
+            text[k as uint64] <- 32;
+        }
+        k <- k + 1;
+    }
+}
+
+# the source with only test number keep, no main, and relative imports prefixed by the folder of the source
+$fn: variant(f: &mut VfFmt, folder: str, cases: &$list[Case], mains: &$list[Case], keep: uint64) -> $list[uint8] {
+    $var: $list[uint8] text <- [];
+    $var: uint64 i <- 0;
+    $while (i < f.src.len()) {
+        text.push(f.src[i]);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < cases.len()) {
+        $if (i != keep) {
+            blank(&mut text, f, cases[i]);
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < mains.len()) {
+        blank(&mut text, f, mains[i]);
+        i <- i + 1;
+    }
+    $var: $list[int64] marks <- [];
+    $var: int64 u <- 0;
+    $while (u < su_count(f)) {
+        $if ((su_is(f, u, "$import") || su_is(f, u, "$module")) && su_is(f, su_next(f, u), ":")) {
+            $var: int64 p <- su_next(f, su_next(f, u));
+            $if (p < su_count(f) && su_text(f, p).starts_with(".")) {
+                marks.push(f.start[p as uint64]);
+            }
+        }
+        u <- u + 1;
+    }
+    $var: $list[uint8] out <- [];
+    $var: uint64 next <- 0;
+    i <- 0;
+    $while (i < text.len()) {
+        $if (next < marks.len() && marks[next] == i as int64) {
+            h_push_str(&mut out, folder + "/");
+            next <- next + 1;
+        }
+        out.push(text[i]);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: working_folder() -> str {
+    $var: int64 buf <- $sys_mmap(8192);
+    $if ($sys_call(79, buf as ptr, 8192) <= 0) {
+        $ret ".";
+    }
+    $ret h_str(buf as ptr);
+}
+$fn: absolute(path: str) -> str {
+    $if (path.starts_with("/")) {
+        $ret path;
+    }
+    $ret h_join(working_folder(), path);
+}
+
+$fn: selected(r: &Run, name: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < r.skips.len()) {
+        $if (name.contains(r.skips[i])) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $if (r.filter.length == 0) {
+        $ret true;
+    }
+    $if (r.exact == 1) {
+        $ret name == r.filter;
+    }
+    $ret name.contains(r.filter);
+}
+
+$fn: show_log(path: str) -> void {
+    $var: $list[uint8] log <- [];
+    $if (h_read_file(path, 1048576, &mut log) == H_READ_OK) {
+        h_out_bytes(&log);
+    }
+}
+
+# builds and runs one test; the counts of r are updated
+$fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, keep: uint64, cases: &$list[Case], mains: &$list[Case]) -> void {
+    $var: str stem <- h_join(r.scratch, "case_" + str_from_i64(h_pid()) + "_" + str_from_u64(serial) + "_" + str_from_u64(keep));
+    $var: $list[uint8] text <- variant(f, h_parent(absolute(path)), cases, mains, keep);
+    h_unlink(stem + ".vtra");
+    h_unlink(stem + ".bin");
+    $if (!h_write_new(stem + ".vtra", text.data, text.len(), 420)) {
+        h_err("vtest: cannot write into " + r.scratch + "\n");
+        r.broken <- r.broken + 1;
+        $ret;
+    }
+    h_unlink(stem + ".build");
+    $var: $list[str] build <- [r.compiler, "--test", stem + ".vtra", "-o", stem + ".bin"];
+    $var: int64 status <- h_run(&build, stem + ".build", 600);
+    $var: bool stop <- false;
+    $if (status != 0) {
+        h_out("error " + path + ": " + name + " (the compiler ended with " + str_from_i64(status) + ")\n");
+        show_log(stem + ".build");
+        r.broken <- r.broken + 1;
+        stop <- true;
+    } $else {
+        h_unlink(stem + ".log");
+        $var: $list[str] program <- [stem + ".bin"];
+        $var: int64 result <- h_run(&program, stem + ".log", r.seconds);
+        $if (result == 0) {
+            h_out("ok    " + path + ": " + name + "\n");
+            r.passed <- r.passed + 1;
+            $if (r.show == 1) {
+                show_log(stem + ".log");
+            }
+        } $else {
+            $var: str how <- "exit " + str_from_i64(result);
+            $if (result == 142) {
+                how <- "timed out";
+            }
+            h_out("FAIL  " + path + ": " + name + " (" + how + ")\n");
+            show_log(stem + ".log");
+            r.failed <- r.failed + 1;
+            stop <- r.fail_fast == 1;
+        }
+    }
+    h_unlink(stem + ".vtra");
+    h_unlink(stem + ".bin");
+    h_unlink(stem + ".build");
+    h_unlink(stem + ".log");
+}
+# one test in a child, so that its memory is returned; the counts come back through the shared page
+$fn: run_apart(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, keep: uint64, cases: &$list[Case], mains: &$list[Case], page: ptr) -> void {
+    $var: int64 child <- h_fork();
+    $if (child == 0) {
+        run_case(r, f, path, name, serial, keep, cases, mains);
+        store_i64(page, r.passed as int64);
+        store_i64(page + 8, r.failed as int64);
+        store_i64(page + 16, r.broken as int64);
+        $sys_exit(0);
+    }
+    $if (h_wait(child) != 0) {
+        h_out("error " + path + ": " + name + " (the test could not be run)\n");
+        r.broken <- r.broken + 1;
+        $ret;
+    }
+    r.passed <- load_i64(page) as uint64;
+    r.failed <- load_i64(page + 8) as uint64;
+    r.broken <- load_i64(page + 16) as uint64;
+}
+
+$fn: run_file(r: &mut Run, path: str, serial: uint64, page: ptr) -> void {
+    $var: VfFmt f <- vf_new([], 0);
+    $var: $list[int64] a <- [];
+    $var: $list[int64] b <- [];
+    $var: Source s <- Source { path: path, line_of: a, column_of: b };
+    $var: str fault <- su_open(path, &mut f, &mut s);
+    $if (fault.length > 0) {
+        h_err(path + ": error: " + fault + "\n");
+        r.broken <- r.broken + 1;
+        $ret;
+    }
+    $var: $list[Case] cases <- [];
+    $var: $list[Case] mains <- [];
+    find_cases(&mut f, &mut cases, &mut mains);
+    $var: uint64 i <- 0;
+    $while (i < cases.len()) {
+        $var: str name <- cases[i].name;
+        $var: uint64 keep <- i;
+        i <- i + 1;
+        $if (!selected(r, name)) {
+            r.left_out <- r.left_out + 1;
+            $continue;
+        }
+        r.found <- r.found + 1;
+        $if (r.list == 0 && has_attribute(&mut f, cases[keep].first)) {
+            h_out("error " + path + ": " + name + " (attributes of tests are not built; the test was not run)\n");
+            r.broken <- r.broken + 1;
+            $continue;
+        }
+        $var: uint64 broken <- r.broken;
+        $var: uint64 failed <- r.failed;
+        $if (r.list == 1) {
+            h_out(path + ": " + name + "\n");
+            $continue;
+        }
+        run_apart(r, &mut f, path, name, serial, keep, &cases, &mains, page);
+        $if (r.broken > broken || (r.fail_fast == 1 && r.failed > failed)) {
+            $ret;
+        }
+    }
+}
+
+$fn: usage(why: str) -> int64 {
+    $if (why.length > 0) {
+        h_err("vtest: " + why + "\n");
+    }
+    h_err("usage: vtest --compiler=<path> [--list] [--exact] [--skip=<text>] [--timeout=<s>] [--fail-fast] [--fail-if-empty] [--nocapture] [--scratch=<folder>] <file or folder>... [filter]\n");
+    $ret 2;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] args <- h_args(argc, argv);
+    $var: $list[str] skips <- [];
+    $var: Run r <- Run { compiler: h_env(argc, argv, "VETRA_COMPILER"), scratch: "target/test", filter: "", skips: skips, seconds: 60, list: 0, exact: 0, fail_fast: 0, show: 0, found: 0, passed: 0, failed: 0, broken: 0, left_out: 0 };
+    $var: bool need_one <- false;
+    $var: $list[str] inputs <- [];
+    $var: uint64 i <- 1;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        i <- i + 1;
+        $if (a.starts_with("--compiler=")) {
+            r.compiler <- a.slice(11, a.length);
+        } $elif (a.starts_with("--scratch=")) {
+            r.scratch <- a.slice(10, a.length);
+        } $elif (a.starts_with("--skip=") && a.length > 7) {
+            r.skips.push(a.slice(7, a.length));
+        } $elif (a.starts_with("--timeout=")) {
+            r.seconds <- h_parse_count(a.slice(10, a.length));
+            $if (r.seconds <= 0) {
+                $ret usage("--timeout takes a count of seconds");
+            }
+        } $elif (a == "--list") {
+            r.list <- 1;
+        } $elif (a == "--exact") {
+            r.exact <- 1;
+        } $elif (a == "--fail-fast") {
+            r.fail_fast <- 1;
+        } $elif (a == "--nocapture") {
+            r.show <- 1;
+        } $elif (a == "--fail-if-empty") {
+            need_one <- true;
+        } $elif (a.starts_with("-")) {
+            $ret usage("unknown or unbuilt option " + a);
+        } $elif (h_stat(a).kind == H_FILE || h_stat(a).kind == H_DIR) {
+            inputs.push(a);
+        } $else {
+            $if (r.filter.length > 0 || a.ends_with(".vtra") || a.contains("/")) {
+                $ret usage("no such file, or a second filter: " + a);
+            }
+            r.filter <- a;
+        }
+    }
+    $if (inputs.len() == 0) {
+        $ret usage("no input");
+    }
+    $if (r.list == 0) {
+        $if (r.compiler.length == 0) {
+            $ret usage("name the compiler with --compiler= or VETRA_COMPILER");
+        }
+        r.scratch <- absolute(r.scratch);
+        $if (!h_mkdir_all(r.scratch)) {
+            $ret usage("cannot make the scratch folder " + r.scratch);
+        }
+    }
+    $var: $list[str] files <- [];
+    i <- 0;
+    $while (i < inputs.len()) {
+        $if (!su_sources(inputs[i], 0, &mut files)) {
+            $ret usage("cannot read " + inputs[i]);
+        }
+        i <- i + 1;
+    }
+    $var: ptr page <- h_shared_page();
+    i <- 0;
+    $while (i < files.len()) {
+        run_file(&mut r, files[i], i, page);
+        i <- i + 1;
+        $if (r.fail_fast == 1 && r.failed > 0) {
+            $break;
+        }
+    }
+    $if (r.list == 0) {
+        h_out(str_from_u64(r.passed) + " passed, " + str_from_u64(r.failed) + " failed, " + str_from_u64(r.broken) + " not built, " + str_from_u64(r.left_out) + " filtered out\n");
+    }
+    $if (r.broken > 0) {
+        $ret 1;
+    }
+    $if (r.failed > 0 || (need_one && r.found == 0)) {
+        $ret 4;
+    }
+    $ret 0;
+}

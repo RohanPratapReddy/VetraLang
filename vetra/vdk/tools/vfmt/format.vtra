@@ -1288,6 +1288,34 @@ $fn: vf_cont_col(level: int64, opens: int64) -> int64 {
     $ret level * 4 + 4;
 }
 
+# ---- file paths in imports -------------------------------------------------------------------------------
+# `$import: ../a/b::*;` and `$module: ./c;` name a file. The units of such a path stay joined as written, because the path is read as written;
+# the table of 6.3 would pull them apart. first is the first unit of the path (-1 when the statement names no file), end the unit after it.
+$fn: vf_file_path(f: &mut VfFmt, fw: int64, e: int64, end: &mut int64) -> int64 {
+    *end <- 0;
+    $if (!(vf_word_is(f, fw, "import") || vf_word_is(f, fw, "module") || vf_word_is(f, fw, "reexport"))) {
+        $ret 0 - 1;
+    }
+    $var: int64 colon <- vf_next_nc(f, fw + 1, e);
+    $if (colon < 0 || f.kind[colon as uint64] != VF_K_COLON) {
+        $ret 0 - 1;
+    }
+    $var: int64 first <- vf_next_nc(f, colon + 1, e);
+    $if (first < 0) {
+        $ret 0 - 1;
+    }
+    $var: int64 lead <- vf_ufirst(f, first);
+    $if (!(lead == 46 || lead == 47)) {
+        $ret 0 - 1;
+    }
+    $var: int64 j <- first + 1;
+    $while (j < e && f.start[j as uint64] == f.stop[(j - 1) as uint64] && f.kind[j as uint64] != VF_K_CMT && f.kind[j as uint64] != VF_K_SEMI && vf_ufirst(f, j) != 123) {
+        j <- j + 1;
+    }
+    *end <- j;
+    $ret first;
+}
+
 # prints the statement of the units [a, e) at the indent of level; the output is at the start of a line; semi_after is the unit that is followed by the
 # separator semi_ch (or -1)
 $fn: vf_print_stmt(f: &mut VfFmt, a: int64, e: int64, level: int64, semi_after: int64, semi_ch: int64) -> void {
@@ -1304,6 +1332,8 @@ $fn: vf_print_stmt(f: &mut VfFmt, a: int64, e: int64, level: int64, semi_after: 
     $var: bool force_space <- false;
     $var: int64 stmt_col <- level * 4;
     $var: bool hdrcolon_ok <- vf_word_is(f, fw, "enum") || vf_word_is(f, fw, "class") || vf_word_is(f, fw, "cls");
+    $var: int64 path_end <- 0;
+    $var: int64 path_first <- vf_file_path(f, fw, e, &mut path_end);
     $var: bool namelist <- vf_word_is(f, fw, "import") || vf_word_is(f, fw, "export") || vf_word_is(f, fw, "reexport");
     $var: int64 j <- a;
     $while (j < e) {
@@ -1415,6 +1445,9 @@ $fn: vf_print_stmt(f: &mut VfFmt, a: int64, e: int64, level: int64, semi_after: 
                 sp <- vf_space_between(f, prev, prevc, j, cl, prevbrace, rbrace, inbr);
                 $if (force_space) {
                     sp <- true;
+                }
+                $if (path_first >= 0 && j >= path_first && j < path_end) {
+                    sp <- j == path_first;
                 }
             }
             $if (prev < 0 && f.bol == 0) {

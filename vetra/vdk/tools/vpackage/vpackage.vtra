@@ -13,13 +13,13 @@ $lang: 6;
 # Built with --profile=release (see tool_support/digest.vtra).
 # ============================================================================
 
-$import: ../tool_support/host_io::*;
 $import: ../tool_support/digest::*;
+$import: ../tool_support/host_io::*;
 $import: ../var/archive::*;
-$import: ./version::*;
 $import: ./manifest::*;
 $import: ./registry::*;
 $import: ./resolve::*;
+$import: ./version::*;
 
 $struct: Options {
     str project;
@@ -67,30 +67,30 @@ $fn: vp_options(args: &$list[str], o: &mut Options) -> str {
         i <- i + 1;
         $if (vp_value(a, "--project=", &mut v)) {
             o.project <- v;
-        } $else $if (vp_value(a, "--cache=", &mut v)) {
+        } $elif (vp_value(a, "--cache=", &mut v)) {
             o.cache <- v;
-        } $else $if (vp_value(a, "--trust=", &mut v)) {
+        } $elif (vp_value(a, "--trust=", &mut v)) {
             o.trust <- v;
-        } $else $if (vp_value(a, "--verifier=", &mut v)) {
+        } $elif (vp_value(a, "--verifier=", &mut v)) {
             o.verifier <- v;
-        } $else $if (vp_value(a, "--name=", &mut v)) {
+        } $elif (vp_value(a, "--name=", &mut v)) {
             o.name <- v;
-        } $else $if (vp_value(a, "--key=", &mut v)) {
+        } $elif (vp_value(a, "--key=", &mut v)) {
             o.key <- v;
-        } $else $if (vp_value(a, "--signature=", &mut v)) {
+        } $elif (vp_value(a, "--signature=", &mut v)) {
             o.signature <- v;
-        } $else $if (vp_value(a, "--registry=", &mut v)) {
+        } $elif (vp_value(a, "--registry=", &mut v)) {
             o.registries.push(v);
-        } $else $if (a == "--locked" || a == "--frozen" || a == "--frozen-lockfile") {
+        } $elif (a == "--locked" || a == "--frozen" || a == "--frozen-lockfile") {
             o.locked <- 1;
-        } $else $if (a == "--offline") {
+        } $elif (a == "--offline") {
             # nothing here ever uses a network
             $continue;
-        } $else $if (a == "--lib") {
+        } $elif (a == "--lib") {
             o.library <- 1;
-        } $else $if (a == "--publish") {
+        } $elif (a == "--publish") {
             o.publishing <- 1;
-        } $else $if (a.starts_with("-")) {
+        } $elif (a.starts_with("-")) {
             $ret "unknown option " + a;
         } $else {
             o.words.push(a);
@@ -463,13 +463,13 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         $if (fault.length == 0) {
             h_out(m.name + " " + m.version + ", " + str_from_u64(m.dependencies.len()) + " dependencies\n");
         }
-    } $else $if (command == "sync") {
+    } $elif (command == "sync") {
         fault <- vp_sync(&o);
-    } $else $if (command == "tree") {
+    } $elif (command == "tree") {
         fault <- vp_tree(&o);
-    } $else $if (command == "verify") {
+    } $elif (command == "verify") {
         fault <- vp_verify(&o);
-    } $else $if (command == "publish") {
+    } $elif (command == "publish") {
         fault <- vp_publish(&o);
     } $else {
         $ret vp_usage("the command " + command + " is not built");

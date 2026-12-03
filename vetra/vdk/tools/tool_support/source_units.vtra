@@ -1,0 +1,168 @@
+$lang: 6;
+# ============================================================================
+# source_units: a Vetra source as the units of the formatter's scanner (words, strings, operators, brackets, comments) with their lines.
+# The lint, documentation and test tools read sources through this; there is one scanner, the one of vfmt.
+# ============================================================================
+
+$import: ../vfmt/format::*;
+$import: ./host_io::*;
+
+$const: uint64 SU_MAX_SOURCE <- 8388608;
+
+$struct: Source {
+    str path;
+    $list[int64] line_of;
+    $list[int64] column_of;
+}
+
+# scans a source text; "" or the reason of the refusal
+$fn: su_open(path: str, f: &mut VfFmt, s: &mut Source) -> str {
+    $var: $list[uint8] text <- [];
+    $if (h_read_file(path, SU_MAX_SOURCE, &mut text) != H_READ_OK) {
+        $ret "cannot read the file (missing, not a regular file or over 8 MiB)";
+    }
+    *f <- vf_new(text, 0);
+    $if (!vf_scan(f)) {
+        $ret "E0812: an unterminated string or block comment";
+    }
+    $if (!vf_match_pairs(f)) {
+        $ret "brackets do not pair";
+    }
+    $var: $list[int64] lines <- [];
+    $var: $list[int64] columns <- [];
+    $var: int64 line <- 1;
+    $var: int64 begin <- 0;
+    $var: int64 at <- 0;
+    $var: uint64 i <- 0;
+    $while (i < f.kind.len()) {
+        $while (at < f.start[i]) {
+            $if (f.src[at as uint64] == 10) {
+                line <- line + 1;
+                begin <- at + 1;
+            }
+            at <- at + 1;
+        }
+        lines.push(line);
+        columns.push(f.start[i] - begin + 1);
+        i <- i + 1;
+    }
+    *s <- Source { path: path, line_of: lines, column_of: columns };
+    $ret "";
+}
+$fn: su_count(f: &mut VfFmt) -> int64 {
+    $ret f.kind.len() as int64;
+}
+$fn: su_kind(f: &mut VfFmt, i: int64) -> int64 {
+    $if (i < 0 || i >= su_count(f)) {
+        $ret 0;
+    }
+    $ret f.kind[i as uint64];
+}
+$fn: su_text(f: &mut VfFmt, i: int64) -> str {
+    $if (i < 0 || i >= su_count(f)) {
+        $ret "";
+    }
+    $ret h_str_range(&f.src, f.start[i as uint64] as uint64, f.stop[i as uint64] as uint64);
+}
+$fn: su_is(f: &mut VfFmt, i: int64, text: str) -> bool {
+    $if (i < 0 || i >= su_count(f)) {
+        $ret false;
+    }
+    $var: int64 from <- f.start[i as uint64];
+    $if ((f.stop[i as uint64] - from) as uint64 != text.length) {
+        $ret false;
+    }
+    $var: uint64 k <- 0;
+    $while (k < text.length) {
+        $if (f.src[from as uint64 + k] != text.byte_at(k)) {
+            $ret false;
+        }
+        k <- k + 1;
+    }
+    $ret true;
+}
+$fn: su_mate(f: &mut VfFmt, i: int64) -> int64 {
+    $ret f.mate[i as uint64];
+}
+# the next unit after i that is no comment (the count when there is none)
+$fn: su_next(f: &mut VfFmt, i: int64) -> int64 {
+    $var: int64 j <- i + 1;
+    $while (j < su_count(f) && su_kind(f, j) == VF_K_CMT) {
+        j <- j + 1;
+    }
+    $ret j;
+}
+$fn: su_previous(f: &mut VfFmt, i: int64) -> int64 {
+    $var: int64 j <- i - 1;
+    $while (j >= 0 && su_kind(f, j) == VF_K_CMT) {
+        j <- j - 1;
+    }
+    $ret j;
+}
+# the text of a string unit without its quotes; a word as it is
+$fn: su_bare(f: &mut VfFmt, i: int64) -> str {
+    $var: str t <- su_text(f, i);
+    $if (t.length >= 2 && t.byte_at(0) == 34 && t.byte_at(t.length - 1) == 34) {
+        $ret t.slice(1, t.length - 1);
+    }
+    $ret t;
+}
+
+# the unit that names what a "$var:" or "$const:" declares, or -1
+$fn: declared_name(f: &mut VfFmt, i: int64) -> int64 {
+    $var: int64 colon <- su_next(f, i);
+    $if (!su_is(f, colon, ":")) {
+        $ret 0 - 1;
+    }
+    $var: int64 j <- su_next(f, colon);
+    $var: int64 last <- 0 - 1;
+    $while (j < su_count(f)) {
+        $if (su_is(f, j, "<-") || su_is(f, j, "=") || su_is(f, j, ";")) {
+            $ret last;
+        }
+        $if (su_is(f, j, ":")) {
+            $ret last;
+        }
+        $if (su_kind(f, j) == VF_K_OPEN) {
+            j <- su_next(f, su_mate(f, j));
+            $continue;
+        }
+        $if (su_kind(f, j) == VF_K_CLOSE) {
+            $ret last;
+        }
+        last <- 0 - 1;
+        $if (su_kind(f, j) == VF_K_WORD) {
+            last <- j;
+        }
+        j <- su_next(f, j);
+    }
+    $ret last;
+}
+$export: $all;
+# appends the path itself, or every .vtra file below a folder in the order of the names (links are not followed); false when it cannot be read
+$fn: su_sources(path: str, depth: int64, files: &mut $list[str]) -> bool {
+    $var: HostStat st <- h_stat(path);
+    $if (st.kind == H_FILE) {
+        files.push(path);
+        $ret true;
+    }
+    $if (st.kind != H_DIR || depth > 32) {
+        $ret false;
+    }
+    $var: $list[str] names <- [];
+    $if (!h_list_dir(path, 100000, &mut names)) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str child <- h_join(path, names[i]);
+        $var: HostStat c <- h_stat(child);
+        $if ((c.kind == H_DIR && !names[i].starts_with(".")) || (c.kind == H_FILE && names[i].ends_with(".vtra"))) {
+            $if (!su_sources(child, depth + 1, files)) {
+                $ret false;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
