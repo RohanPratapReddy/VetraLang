@@ -1,0 +1,29 @@
+$lang: 6;
+# host.vtra : container awareness (docs/platform/vre/6 and 8): the limits of the control group the launcher runs in, read from the text of its files.
+#   memory.max   "max" (no limit) or bytes
+#   cpu.max      "<quota> <period>" or "max <period>"; the processor count is the quota divided by the period, rounded up
+# A text of another shape reads as unknown, and the caller keeps its own default.
+$import: ../layout/text;
+
+$fn:"vre_trim_line"(str s) -> str {
+    $var: uint64 n <- 0;
+    $while (n < s.len && s[n] != 10) { n += 1; }
+    $ret s[0:n];
+}
+$fn:"vre_cgroup_memory"(str text, &uint64 bytes) -> bool {
+    $var: str s <- vre_trim_line(text);
+    *bytes <- 0;
+    $if (s == "max") { $ret true; }
+    $ret vre_u64(s, bytes);
+}
+$fn:"vre_cgroup_processors"(str text, uint64 online) -> uint64 {
+    $var: str s <- vre_trim_line(text);
+    $var: uint64 quota <- 0;
+    $var: uint64 period <- 0;
+    $var: uint64 n <- 0;
+    $if (vre_count_fields(s, 32) != 2 || vre_u64(vre_field(s, 0, 32), &quota) == false || vre_u64(vre_field(s, 1, 32), &period) == false || period == 0) { $ret online; }
+    n <- (quota + period - 1) // period;
+    $if (n == 0) { n <- 1; }
+    $if (online != 0 && n > online) { n <- online; }
+    $ret n;
+}

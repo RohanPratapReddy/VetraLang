@@ -1,0 +1,107 @@
+$lang: 6;
+# documents.vtra : a configuration file (vre.yml, limits.yml, logging.yml, modules.yml, a user or project layer) read with the strict yaml reader of
+# the library and turned into the flat layer text that layers and validate take: section.key=value, a list joined by commas, "+key=value" for a
+# mapping key written "+key" (append). Anything outside that shape is refused.
+$import: ../layout/status;
+$import: ./validate;
+$import: ../layout/text;
+$import: ../../vlib/vndi/foundation;
+
+$const: uint64 VRE_CONFIG_DEPTH <- 4;
+
+$fn: vre_put_text(&mut $list[uint8] out, str s) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { out.push(s.byte_at(i)); i <- i + 1; }
+}
+
+$fn: vre_value_ok(str s, bool item) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        $if (s.byte_at(i) == 10 || s.byte_at(i) == 13 || s.byte_at(i) == 0) { $ret false; }
+        $if (item && s.byte_at(i) == 44) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: vre_key_ok(str s) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 first <- 0;
+    $if (s.len() == 0) { $ret false; }
+    $if (s.byte_at(0) == 43) { first <- 1; }
+    $if (first >= s.len()) { $ret false; }
+    i <- first;
+    $while (i < s.len()) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: vre_flatten_node(&yaml_document d, uint64 node, str prefix, bool append, uint64 depth, &mut $list[uint8] out) -> bool {
+    $if (depth > VRE_CONFIG_DEPTH) { $ret false; }
+    $var: uint64 i <- 0;
+    $if (d.nodes[node].kind == yaml_kind::mapping) {
+        $while (i < d.nodes[node].keys.len()) {
+            $var: str key <- d.nodes[node].keys[i];
+            $if (!vre_key_ok(key)) { $ret false; }
+            $var: bool add <- append;
+            $if (key.byte_at(0) == 43) {
+                $if (append) { $ret false; }
+                add <- true;
+                key <- vndi_sub(key, 1, key.len());
+            }
+            $var: $list[uint8] name;
+            vre_put_text(&mut name, prefix);
+            $if (prefix.len() > 0) { name.push(46); }
+            vre_put_text(&mut name, key);
+            $if (!vre_flatten_node(d, d.nodes[node].items[i], vndi_list_str(&name), add, depth + 1, out)) { $ret false; }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+    $if (prefix.len() == 0) { $ret false; }
+    $if (append) { out.push(43); }
+    vre_put_text(out, prefix);
+    out.push(61);
+    $if (d.nodes[node].kind == yaml_kind::scalar) {
+        $if (!vre_value_ok(d.nodes[node].content, false)) { $ret false; }
+        vre_put_text(out, d.nodes[node].content);
+    } $else {
+        $while (i < d.nodes[node].items.len()) {
+            $var: uint64 item <- d.nodes[node].items[i];
+            $if (d.nodes[item].kind != yaml_kind::scalar || !vre_value_ok(d.nodes[item].content, true)) { $ret false; }
+            $if (i > 0) { out.push(44); }
+            vre_put_text(out, d.nodes[item].content);
+            i <- i + 1;
+        }
+    }
+    out.push(10);
+    $ret true;
+}
+
+$fn: vre_config_flatten(&$list[uint8] source, &mut $list[uint8] out) -> int64 {
+    $match (vndi_yaml_parse(source)) {
+        Ok(d) => {
+            $if (d.nodes[d.root].kind != yaml_kind::mapping) { $ret VRE_E_CONFIG_BAD_VALUE; }
+            $var: $list[uint8] flat;
+            $if (!vre_flatten_node(&d, d.root, "", false, 0, &mut flat)) { $ret VRE_E_CONFIG_BAD_VALUE; }
+            *out <- flat;
+            $ret VRE_OK;
+        }
+        Err(_) => { $ret VRE_E_CONFIG_BAD_VALUE; }
+    }
+}
+
+# reads, flattens and validates one layer; unknown counts the keys the catalog does not hold (they warn)
+$fn: vre_config_layer(&$list[uint8] source, &mut str out, &uint64 unknown) -> int64 {
+    $var: $list[uint8] flat;
+    $var: int64 st <- vre_config_flatten(source, &mut flat);
+    $if (st != VRE_OK) { $ret st; }
+    $var: str text <- vndi_list_str(&flat);
+    st <- vre_cfg_check_text(text, unknown);
+    $if (st != VRE_OK) { $ret st; }
+    *out <- text;
+    $ret VRE_OK;
+}

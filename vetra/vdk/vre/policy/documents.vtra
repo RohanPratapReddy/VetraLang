@@ -1,0 +1,270 @@
+$lang: 6;
+# documents.vtra : the policy files of conf/policy read with the strict yaml reader of the library (docs/platform/vre/6 sections 6 and 7).
+#   trust.yml          -> the flat trust text of policy/trust, with signer.<id>.public_key=<base64>; versions 1 and 2
+#   capabilities.yml   -> VreGrantTable
+#   natives.yml        -> VreNativeList
+# A malformed policy file is refused as a whole; nothing is defaulted around it.
+$import: ../layout/status;
+$import: ../layout/text;
+$import: ../../vlib/vndi/foundation;
+
+$struct: VreProgramEntry { str kind; str value; str profile; $list[str] grants; $list[str] denies; }
+$struct: VreGrantTable { str default_profile; $list[VreProgramEntry] programs; $list[str] denies; }
+$struct: VreNativeList { $list[str] services; $list[str] classes; bool deny_unlisted; bool require_signed; }
+
+$fn: vre_field_text(&yaml_document d, uint64 node, str key, &mut str out) -> bool {
+    $var: Option[uint64] m <- vndi_yaml_member(d, node, key);
+    $if (m.is_none() || d.nodes[m.unwrap()].kind != yaml_kind::scalar) { $ret false; }
+    *out <- d.nodes[m.unwrap()].content;
+    $ret out.len() > 0;
+}
+
+$fn: vre_scalar_list(&yaml_document d, uint64 node, str key, &mut $list[str] out) -> bool {
+    $var: Option[uint64] m <- vndi_yaml_member(d, node, key);
+    $if (m.is_none()) { $ret true; }
+    $var: uint64 s <- m.unwrap();
+    $if (d.nodes[s].kind != yaml_kind::sequence) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < d.nodes[s].items.len()) {
+        $var: uint64 item <- d.nodes[s].items[i];
+        $if (d.nodes[item].kind != yaml_kind::scalar || d.nodes[item].content.len() == 0) { $ret false; }
+        out.push(d.nodes[item].content);
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# the mapping items of a sequence member (absent is empty)
+$fn: vre_mapping_items(&yaml_document d, uint64 node, str key, &mut $list[uint64] out) -> bool {
+    $var: Option[uint64] m <- vndi_yaml_member(d, node, key);
+    $if (m.is_none()) { $ret true; }
+    $var: uint64 s <- m.unwrap();
+    $if (d.nodes[s].kind != yaml_kind::sequence) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < d.nodes[s].items.len()) {
+        $if (d.nodes[d.nodes[s].items[i]].kind != yaml_kind::mapping) { $ret false; }
+        out.push(d.nodes[s].items[i]);
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: vre_closed(&yaml_document d, uint64 node, str allowed) -> bool {
+    $var: $list[str] names <- vndi_split(allowed, 32);
+    $var: uint64 i <- 0;
+    $while (i < d.nodes[node].keys.len()) {
+        $if (!vndi_strings_contain(&names, d.nodes[node].keys[i])) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# "YYYY-MM-DDTHH:MM:SSZ" or "YYYY-MM-DD" as seconds since the epoch
+$fn: vre_instant(str s, &mut uint64 out) -> bool {
+    $if (s.len() != 10 && s.len() != 20) { $ret false; }
+    $var: Arr[uint64:6] part;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i < s.len()) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (i == 4 || i == 7) { $if (c != 45) { $ret false; } k <- k + 1; }
+        $else $if (i == 10) { $if (c != 84) { $ret false; } k <- k + 1; }
+        $else $if (i == 13 || i == 16) { $if (c != 58) { $ret false; } k <- k + 1; }
+        $else $if (i == 19) { $if (c != 90) { $ret false; } }
+        $else { $if (c < 48 || c > 57) { $ret false; } part[k] <- part[k] * 10 + (c - 48) as uint64; }
+        i <- i + 1;
+    }
+    $var: uint64 year <- part[0];
+    $var: uint64 month <- part[1];
+    $if (year < 1970 || month < 1 || month > 12 || part[2] < 1 || part[2] > 31 || part[3] > 23 || part[4] > 59 || part[5] > 60) { $ret false; }
+    # days from the civil date, counted from the first of march so that the leap day ends the year
+    $if (month <= 2) { year <- year - 1; month <- month + 12; }
+    $var: uint64 era <- year // 400;
+    $var: uint64 yoe <- year - era * 400;
+    $var: uint64 doy <- (153 * (month - 3) + 2) // 5 + part[2] - 1;
+    $var: uint64 doe <- yoe * 365 + yoe // 4 - yoe // 100 + doy;
+    $var: uint64 days <- era * 146097 + doe - 719468;
+    *out <- days * 86400 + part[3] * 3600 + part[4] * 60 + part[5];
+    $ret true;
+}
+
+$fn: vre_id_ok(str s) -> bool {
+    $var: uint64 i <- 0;
+    $if (s.len() == 0 || s.len() > 128) { $ret false; }
+    $while (i < s.len()) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (c <= 32 || c == 46 || c == 61 || c == 35 || c == 44) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: vre_flat_put(&mut $list[uint8] out, str a, str b, str c, str value) -> void {
+    $var: $list[str] parts;
+    parts.push(a); parts.push(b); parts.push(c); parts.push("="); parts.push(value);
+    $var: uint64 p <- 0;
+    $while (p < parts.len()) {
+        $var: uint64 i <- 0;
+        $while (i < parts[p].len()) { out.push(parts[p].byte_at(i)); i <- i + 1; }
+        p <- p + 1;
+    }
+    out.push(10);
+}
+
+$fn: vre_trust_signer(&yaml_document d, uint64 node, uint64 version, &mut $list[uint8] out) -> bool {
+    $var: str id <- "";
+    $var: str algorithm <- "";
+    $var: str key <- "";
+    $var: str text <- "";
+    $var: uint64 instant <- 0;
+    $if (!vre_closed(d, node, "id algorithm public_key key_id scope not_before not_after max_release_counter certified_by")) { $ret false; }
+    $if (!vre_field_text(d, node, "id", &mut id) || !vre_id_ok(id)) { $ret false; }
+    $if (!vre_field_text(d, node, "algorithm", &mut algorithm) || algorithm != "ed25519") { $ret false; }
+    $if (!vre_field_text(d, node, "public_key", &mut key)) { $ret false; }
+    $var: Option[$list[uint8]] raw <- vndi_base_sixty_four_decode(key, 32);
+    $if (raw.is_none() || raw.unwrap().len() != 32) { $ret false; }
+    $var: $list[str] scopes;
+    $if (!vre_scalar_list(d, node, "scope", &mut scopes) || scopes.len() == 0) { $ret false; }
+    $var: $list[uint8] joined;
+    $var: uint64 i <- 0;
+    $while (i < scopes.len()) {
+        $var: str s <- scopes[i];
+        $if (s != "image" && s != "native" && s != "seal-sign") { $ret false; }
+        $if (i > 0) { joined.push(44); }
+        $var: uint64 k <- 0;
+        $while (k < s.len()) { joined.push(s.byte_at(k)); k <- k + 1; }
+        i <- i + 1;
+    }
+    vre_flat_put(out, "signer.", id, ".scope", vndi_list_str(&joined));
+    vre_flat_put(out, "signer.", id, ".public_key", key);
+    $if (vndi_yaml_member(d, node, "not_before").is_some()) {
+        $if (version != 2 || !vre_field_text(d, node, "not_before", &mut text) || !vre_instant(text, &mut instant)) { $ret false; }
+        vre_flat_put(out, "signer.", id, ".from", str_from_u64(instant));
+    }
+    $if (vndi_yaml_member(d, node, "not_after").is_some()) {
+        $if (version != 2 || !vre_field_text(d, node, "not_after", &mut text) || !vre_instant(text, &mut instant)) { $ret false; }
+        vre_flat_put(out, "signer.", id, ".until", str_from_u64(instant));
+    }
+    $if (vndi_yaml_member(d, node, "max_release_counter").is_some()) {
+        $if (version != 2 || !vre_field_text(d, node, "max_release_counter", &mut text) || vndi_parse_u64(text, 4294967295).is_none()) { $ret false; }
+        vre_flat_put(out, "signer.", id, ".rollback_mark", text);
+    }
+    $ret true;
+}
+
+$fn: vre_trust_document(&$list[uint8] source, &mut str out) -> int64 {
+    $match (vndi_yaml_parse(source)) {
+        Ok(d) => {
+            $var: uint64 root <- d.root;
+            $var: str version <- "";
+            $if (d.nodes[root].kind != yaml_kind::mapping || !vre_closed(&d, root, "version local signers recipients organizations revoked anchors")) { $ret VRE_E_TRUST; }
+            $if (!vre_field_text(&d, root, "version", &mut version) || (version != "1" && version != "2")) { $ret VRE_E_TRUST; }
+            $var: uint64 v <- 1;
+            $if (version == "2") { v <- 2; }
+            $var: $list[uint8] flat;
+            vre_flat_put(&mut flat, "version", "", "", version);
+            $var: $list[uint64] signers;
+            $if (!vre_mapping_items(&d, root, "signers", &mut signers)) { $ret VRE_E_TRUST; }
+            $var: uint64 i <- 0;
+            $while (i < signers.len()) { $if (!vre_trust_signer(&d, signers[i], v, &mut flat)) { $ret VRE_E_TRUST; } i <- i + 1; }
+            $var: $list[uint64] revoked;
+            $if (!vre_mapping_items(&d, root, "revoked", &mut revoked)) { $ret VRE_E_TRUST; }
+            i <- 0;
+            $while (i < revoked.len()) {
+                $var: str id <- "";
+                $var: str reason <- "";
+                $if (!vre_field_text(&d, revoked[i], "id", &mut id) || !vre_id_ok(id)) { $ret VRE_E_TRUST; }
+                $if (!vre_field_text(&d, revoked[i], "reason", &mut reason)) { reason <- "revoked"; }
+                vre_flat_put(&mut flat, "revoked.", id, "", reason);
+                i <- i + 1;
+            }
+            *out <- vndi_list_str(&flat);
+            $ret VRE_OK;
+        }
+        Err(_) => { $ret VRE_E_TRUST; }
+    }
+}
+
+$fn: vre_program_entry(&yaml_document d, uint64 node, &mut VreProgramEntry out) -> bool {
+    $if (!vre_closed(d, node, "match profile grant deny")) { $ret false; }
+    $var: Option[uint64] m <- vndi_yaml_member(d, node, "match");
+    $if (m.is_none() || d.nodes[m.unwrap()].kind != yaml_kind::mapping || d.nodes[m.unwrap()].keys.len() != 1) { $ret false; }
+    $var: str kind <- d.nodes[m.unwrap()].keys[0];
+    $if (kind != "content_sha256" && kind != "signer" && kind != "path") { $ret false; }
+    out.kind <- kind;
+    $var: str value <- "";
+    $if (!vre_field_text(d, m.unwrap(), kind, &mut value)) { $ret false; }
+    out.value <- value;
+    $var: str profile <- "";
+    $if (vndi_yaml_member(d, node, "profile").is_some() && !vre_field_text(d, node, "profile", &mut profile)) { $ret false; }
+    out.profile <- profile;
+    $var: $list[str] grants;
+    $var: $list[str] denies;
+    $if (!vre_scalar_list(d, node, "grant", &mut grants) || !vre_scalar_list(d, node, "deny", &mut denies)) { $ret false; }
+    out.grants <- grants;
+    out.denies <- denies;
+    $ret true;
+}
+
+$fn: vre_grant_document(&$list[uint8] source, &mut VreGrantTable out) -> int64 {
+    $match (vndi_yaml_parse(source)) {
+        Ok(d) => {
+            $var: uint64 root <- d.root;
+            $var: str version <- "";
+            $if (d.nodes[root].kind != yaml_kind::mapping || !vre_closed(&d, root, "version default_profile programs deny")) { $ret VRE_E_SANDBOX; }
+            $if (!vre_field_text(&d, root, "version", &mut version) || version != "1") { $ret VRE_E_SANDBOX; }
+            $var: str profile <- "";
+            $if (!vre_field_text(&d, root, "default_profile", &mut profile)) { $ret VRE_E_SANDBOX; }
+            out.default_profile <- profile;
+            $var: $list[uint64] programs;
+            $if (!vre_mapping_items(&d, root, "programs", &mut programs)) { $ret VRE_E_SANDBOX; }
+            $var: uint64 i <- 0;
+            $while (i < programs.len()) {
+                $var: VreProgramEntry e;
+                $if (!vre_program_entry(&d, programs[i], &mut e)) { $ret VRE_E_SANDBOX; }
+                out.programs.push(e);
+                i <- i + 1;
+            }
+            $var: $list[str] denies;
+            $if (!vre_scalar_list(&d, root, "deny", &mut denies)) { $ret VRE_E_SANDBOX; }
+            out.denies <- denies;
+            $ret VRE_OK;
+        }
+        Err(_) => { $ret VRE_E_SANDBOX; }
+    }
+}
+
+$fn: vre_native_document(&$list[uint8] source, &mut VreNativeList out) -> int64 {
+    $match (vndi_yaml_parse(source)) {
+        Ok(d) => {
+            $var: uint64 root <- d.root;
+            $var: str version <- "";
+            $if (d.nodes[root].kind != yaml_kind::mapping || !vre_closed(&d, root, "version allow deny_unlisted require_signed")) { $ret VRE_E_SANDBOX; }
+            $if (!vre_field_text(&d, root, "version", &mut version) || version != "1") { $ret VRE_E_SANDBOX; }
+            $var: $list[uint64] rows;
+            $if (!vre_mapping_items(&d, root, "allow", &mut rows)) { $ret VRE_E_SANDBOX; }
+            $var: uint64 i <- 0;
+            $while (i < rows.len()) {
+                $var: str service <- "";
+                $var: str class <- "";
+                $if (!vre_field_text(&d, rows[i], "service", &mut service) || !vre_field_text(&d, rows[i], "class", &mut class)) { $ret VRE_E_SANDBOX; }
+                out.services.push(service);
+                out.classes.push(class);
+                i <- i + 1;
+            }
+            out.deny_unlisted <- true;
+            out.require_signed <- true;
+            $var: str flag <- "";
+            $if (vndi_yaml_member(&d, root, "deny_unlisted").is_some()) {
+                $if (!vre_field_text(&d, root, "deny_unlisted", &mut flag) || (flag != "true" && flag != "false")) { $ret VRE_E_SANDBOX; }
+                out.deny_unlisted <- flag == "true";
+            }
+            $if (vndi_yaml_member(&d, root, "require_signed").is_some()) {
+                $if (!vre_field_text(&d, root, "require_signed", &mut flag) || (flag != "true" && flag != "false")) { $ret VRE_E_SANDBOX; }
+                out.require_signed <- flag == "true";
+            }
+            $ret VRE_OK;
+        }
+        Err(_) => { $ret VRE_E_SANDBOX; }
+    }
+}

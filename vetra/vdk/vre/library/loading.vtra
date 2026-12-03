@@ -1,0 +1,116 @@
+$lang: 6;
+# loading.vtra : loading modes, the boot closure, the hard cycle rule and the native fallback classes (docs/platform/vre/4 sections 2, 3 and 8).
+$import: ./shipped;
+$import: ./table;
+$import: ../layout/text;
+
+$const: uint64 VRE_FALLBACK_NOT_NATIVE <- 0;
+$const: uint64 VRE_FALLBACK_REFERENCE <- 1;     # a bytecode reference implementation runs
+$const: uint64 VRE_FALLBACK_SOME_CODECS <- 2;   # codecs with a reference run, engines fail to bind
+$const: uint64 VRE_FALLBACK_NONE <- 3;          # binding fails
+
+$fn:"vre_mode_count"(str mode) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < vre_shipped_count()) { $if (vre_mod_field(i, 3) == mode) { n += 1; } i += 1; }
+    $ret n;
+}
+$fn:"vre_layer_count"(str layer) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < vre_shipped_count()) { $if (vre_mod_field(i, 2) == layer) { n += 1; } i += 1; }
+    $ret n;
+}
+# the boot closure: the eager modules and everything they depend on; *promoted counts the members that are not eager themselves
+$fn:"vre_boot_closure"(&[uint8] m, &uint64 promoted) -> uint64 {
+    $var: bool changed <- true;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 total <- 0;
+    $var: int64 j <- 0;
+    $var: str d <- "";
+    *promoted <- 0;
+    $while (i < vre_shipped_count()) {
+        m[i] <- 0;
+        $if (vre_mod_field(i, 3) == "eager") { m[i] <- 1; }
+        i += 1;
+    }
+    $while (changed) {
+        changed <- false;
+        i <- 0;
+        $while (i < vre_shipped_count()) {
+            $if (m[i] != 0) {
+                d <- vre_mod_field(i, 6);
+                k <- 0;
+                $while (k < vre_count_fields(d, 44)) {
+                    j <- vre_mod_index(vre_field(d, k, 44));
+                    $if (j >= 0 && m[j as uint64] == 0) { m[j as uint64] <- 1; changed <- true; *promoted += 1; }
+                    k += 1;
+                }
+            }
+            i += 1;
+        }
+    }
+    i <- 0;
+    $while (i < vre_shipped_count()) { $if (m[i] != 0) { total += 1; } i += 1; }
+    $ret total;
+}
+# the number of modules that sit on or behind an eager dependency cycle: eager modules are removed while all their eager dependencies are gone
+$fn:"vre_eager_cycle_members"() -> uint64 {
+    $var: Arr[uint8:256] left;
+    $var: bool changed <- true;
+    $var: bool free <- true;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 j <- 0;
+    $var: str d <- "";
+    $while (i < vre_shipped_count()) {
+        left[i] <- 0;
+        $if (vre_mod_field(i, 3) == "eager") { left[i] <- 1; }
+        i += 1;
+    }
+    $while (changed) {
+        changed <- false;
+        i <- 0;
+        $while (i < vre_shipped_count()) {
+            $if (left[i] != 0) {
+                d <- vre_mod_field(i, 6);
+                free <- true;
+                k <- 0;
+                $while (k < vre_count_fields(d, 44)) {
+                    j <- vre_mod_index(vre_field(d, k, 44));
+                    $if (j >= 0 && left[j as uint64] != 0) { free <- false; }
+                    k += 1;
+                }
+                $if (free) { left[i] <- 0; changed <- true; }
+            }
+            i += 1;
+        }
+    }
+    i <- 0;
+    $while (i < vre_shipped_count()) { $if (left[i] != 0) { n += 1; } i += 1; }
+    $ret n;
+}
+$fn:"vre_native_fallback"(uint64 i) -> uint64 {
+    $var: str s <- vre_mod_field(i, 0);
+    $var: str family <- vre_mod_field(i, 1);
+    $if (vre_mod_field(i, 4) != "1") { $ret VRE_FALLBACK_NOT_NATIVE; }
+    $if (family == "crypto" || family == "net" || family == "graphics-flow" || family == "systems") {
+        $if (s == "simd") { $ret VRE_FALLBACK_REFERENCE; }
+        $ret VRE_FALLBACK_NONE;
+    }
+    $if (family == "math" || s == "matrix-tensor" || s == "simd") { $ret VRE_FALLBACK_REFERENCE; }
+    $if (s == "compress" || s == "file-media-formats" || s == "file-sqlite-hdf5-binary") { $ret VRE_FALLBACK_SOME_CODECS; }
+    $ret VRE_FALLBACK_NONE;
+}
+# may an operator force the module to another loading mode (section 2.2 rule 1)
+$fn:"vre_loading_force_ok"(uint64 i, str mode, bool rebuild_boot) -> bool {
+    $var: str now <- vre_mod_field(i, 3);
+    $if (mode != "eager" && mode != "lazy" && mode != "native") { $ret false; }
+    $if (mode == now) { $ret true; }
+    $if (now == "native") { $ret vre_native_fallback(i) == VRE_FALLBACK_REFERENCE; }
+    $if (mode == "native") { $ret false; }
+    $if (now == "eager" || mode == "eager") { $ret rebuild_boot; }
+    $ret true;
+}

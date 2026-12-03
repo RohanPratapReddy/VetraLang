@@ -1,0 +1,164 @@
+$lang: 6;
+# sums.vtra : the release.sums list of an installed tree (docs/platform/vre/1 section 9).
+#   one line per file: 64 lower case hexadecimal digits, two spaces, the path below the runtime home; lines in ascending byte order of the path
+#   not listed: release.sums, release.sums.sig and everything under var/
+#   conf/ files are operator configuration: a differing or added file there is counted, not a failure
+#   the build id is "sha256:" and the digest of the list without the line of the file "release" (that file records the build id)
+$import: ../layout/status;
+$import: ../files/confined;
+$import: ./digest;
+$import: ../../vlib/vndi/foundation;
+
+$const: uint64 VRE_FILE_CEILING <- 268435456;
+$const: uint64 VRE_SUMS_CEILING <- 8388608;
+
+$struct: VreSumsList { $list[str] paths; $list[str] digests; }
+
+$struct: VreTreeReport {
+    uint64 listed;
+    uint64 missing;
+    uint64 changed;
+    uint64 extra;
+    uint64 conf_modified;
+    uint64 conf_added;
+    str first;
+}
+
+$fn: vre_sums_unlisted(str rel) -> bool {
+    $ret rel == "release.sums" || rel == "release.sums.sig" || rel.starts_with("var/");
+}
+
+$fn: vre_sums_parse(&$list[uint8] source, &mut VreSumsList out) -> bool {
+    $var: uint64 i <- 0;
+    $var: str previous <- "";
+    $while (i < source.len()) {
+        $var: $list[uint8] line;
+        $while (i < source.len() && source[i] != 10) { line.push(source[i]); i <- i + 1; }
+        $if (i >= source.len()) { $ret false; }
+        i <- i + 1;
+        $var: str t <- vndi_list_str(&line);
+        $if (t.len() < 67 || t.byte_at(64) != 32 || t.byte_at(65) != 32) { $ret false; }
+        $var: uint64 k <- 0;
+        $while (k < 64) {
+            $var: uint8 c <- t.byte_at(k);
+            $if (!((c >= 48 && c <= 57) || (c >= 97 && c <= 102))) { $ret false; }
+            k <- k + 1;
+        }
+        $var: str path <- vndi_sub(t, 66, t.len());
+        $if (!vre_rel_ok(path) || vre_sums_unlisted(path)) { $ret false; }
+        $if (previous.len() > 0 && !vre_str_before(previous, path)) { $ret false; }
+        previous <- path;
+        out.paths.push(path);
+        out.digests.push(vndi_sub(t, 0, 64));
+    }
+    $ret out.paths.len() > 0;
+}
+
+$fn: vre_sums_find(&VreSumsList s, str path) -> Option[uint64] {
+    $var: uint64 low <- 0;
+    $var: uint64 high <- s.paths.len();
+    $while (low < high) {
+        $var: uint64 middle <- (low + high) // 2;
+        $if (s.paths[middle] == path) { $ret Some(middle); }
+        $if (vre_str_before(s.paths[middle], path)) { low <- middle + 1; } $else { high <- middle; }
+    }
+    $ret None;
+}
+
+$fn: vre_text_sorted(&$list[str] a) -> $list[str] {
+    $var: $list[str] out;
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $var: $list[str] next;
+        $var: bool placed <- false;
+        $var: uint64 j <- 0;
+        $while (j < out.len()) {
+            $if (!placed && vre_str_before(a[i], out[j])) { next.push(a[i]); placed <- true; }
+            next.push(out[j]);
+            j <- j + 1;
+        }
+        $if (!placed) { next.push(a[i]); }
+        out <- next;
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: vre_line_push(&mut $list[uint8] out, str digest, str path) -> void {
+    $var: uint64 i <- 0;
+    $while (i < digest.len()) { out.push(digest.byte_at(i)); i <- i + 1; }
+    out.push(32);
+    out.push(32);
+    i <- 0;
+    $while (i < path.len()) { out.push(path.byte_at(i)); i <- i + 1; }
+    out.push(10);
+}
+
+# the list of a tree as it is now; false on an unreadable file or a link in the tree
+$fn: vre_sums_build(int64 root, &mut $list[uint8] out) -> bool {
+    $var: $list[str] found;
+    $if (!vre_at_walk(root, "", 0, &mut found)) { $ret false; }
+    $var: $list[str] files <- vre_text_sorted(&found);
+    $var: $list[uint8] list;
+    $var: uint64 i <- 0;
+    $while (i < files.len()) {
+        $if (!vre_sums_unlisted(files[i])) {
+            $var: $list[uint8] content;
+            $if (!vre_at_load(root, files[i], VRE_FILE_CEILING, &mut content)) { $ret false; }
+            vre_line_push(&mut list, vre_digest_hex(&content), files[i]);
+        }
+        i <- i + 1;
+    }
+    *out <- list;
+    $ret true;
+}
+
+$fn: vre_build_id(&VreSumsList s) -> str {
+    $var: $list[uint8] kept;
+    $var: uint64 i <- 0;
+    $while (i < s.paths.len()) {
+        $if (s.paths[i] != "release") { vre_line_push(&mut kept, s.digests[i], s.paths[i]); }
+        i <- i + 1;
+    }
+    $ret vre_text_join("sha256:", vre_digest_hex(&kept));
+}
+
+$fn: vre_report_note(&mut VreTreeReport r, str path) -> void { $if (r.first.len() == 0) { r.first <- path; } }
+
+# compares a tree with its parsed list; VRE_OK only when nothing outside conf/ is missing, changed or added
+$fn: vre_tree_compare(int64 root, &VreSumsList s, &mut VreTreeReport r) -> int64 {
+    r.listed <- s.paths.len();
+    r.first <- "";
+    $var: uint64 i <- 0;
+    $while (i < s.paths.len()) {
+        $var: bool configuration <- s.paths[i].starts_with("conf/");
+        $var: $list[uint8] content;
+        $if (vre_at_kind(root, s.paths[i]) != VRE_KIND_FILE || !vre_at_load(root, s.paths[i], VRE_FILE_CEILING, &mut content)) {
+            r.missing <- r.missing + 1;
+            vre_report_note(r, s.paths[i]);
+        } $else $if (vre_digest_hex(&content) != s.digests[i]) {
+            $if (configuration) { r.conf_modified <- r.conf_modified + 1; }
+            $else { r.changed <- r.changed + 1; vre_report_note(r, s.paths[i]); }
+        }
+        i <- i + 1;
+    }
+    $var: $list[str] files;
+    $if (!vre_at_walk(root, "", 0, &mut files)) { $ret VRE_E_VERIFY_REJECT; }
+    i <- 0;
+    $while (i < files.len()) {
+        $if (!vre_sums_unlisted(files[i]) && vre_sums_find(s, files[i]).is_none()) {
+            $if (files[i].starts_with("conf/")) { r.conf_added <- r.conf_added + 1; }
+            $else { r.extra <- r.extra + 1; vre_report_note(r, files[i]); }
+        }
+        i <- i + 1;
+    }
+    $if (r.missing + r.changed + r.extra > 0) { $ret VRE_E_VERIFY_REJECT; }
+    $ret VRE_OK;
+}
+
+$fn: vre_tree_verify(int64 root, &mut VreSumsList s, &mut VreTreeReport r) -> int64 {
+    $var: $list[uint8] source;
+    $if (!vre_at_load(root, "release.sums", VRE_SUMS_CEILING, &mut source)) { $ret VRE_E_VERIFY_REJECT; }
+    $if (!vre_sums_parse(&source, s)) { $ret VRE_E_VERIFY_REJECT; }
+    $ret vre_tree_compare(root, s, r);
+}

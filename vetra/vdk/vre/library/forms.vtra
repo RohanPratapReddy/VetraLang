@@ -1,0 +1,94 @@
+$lang: 6;
+# forms.vtra : the accepted spellings of a shipped module (docs/platform/vre/4 section 9): the namespaces of the table, the stem form $std::<stem>,
+# the file kinds $std:$file:<kind> and the aliases of the runtime alias table. An alias binds to the canonical module.
+$import: ./shipped;
+$import: ./table;
+$import: ../layout/text;
+
+$const: uint64 VRE_FORM_NONE <- 0;
+$const: uint64 VRE_FORM_STEM <- 1;
+$const: uint64 VRE_FORM_NAMESPACE <- 2;
+$const: uint64 VRE_FORM_ALIAS <- 3;
+$const: uint64 VRE_FORM_FILE_KIND <- 4;
+
+$fn:"vre_file_kind_stem"(str kind) -> str {
+    $if (kind == "archive") { $ret "file-archive-bundle"; }
+    $if (kind == "csv") { $ret "file-csv-tsv"; }
+    $if (kind == "excel") { $ret "file-excel"; }
+    $if (kind == "stores") { $ret "file-external-store-formats"; }
+    $if (kind == "json") { $ret "file-json-jsonl"; }
+    $if (kind == "media") { $ret "file-media-formats"; }
+    $if (kind == "columnar") { $ret "file-parquet-arrow"; }
+    $if (kind == "office") { $ret "file-pdf-docx"; }
+    $if (kind == "binaryfmt") { $ret "file-sqlite-hdf5-binary"; }
+    $if (kind == "textdoc") { $ret "file-text-markdown"; }
+    $if (kind == "markup") { $ret "file-xml-html"; }
+    $if (kind == "config") { $ret "file-yaml-toml-ini"; }
+    $ret "";
+}
+$fn:"vre_alias_stem"(str name) -> str {
+    $if (name == "$std::re") { $ret "regex"; }
+    $if (name == "$std::pandas") { $ret "dataframe"; }
+    $if (name == "$std::networkx" || name == "$std::igraph" || name == "$std::graphs") { $ret "graph-tree"; }
+    $if (name == "$std::numpy" || name == "$std::torch") { $ret "matrix-tensor"; }
+    $if (name == "$std::sklearn") { $ret "ml"; }
+    $if (name == "$std::tf" || name == "$std::keras") { $ret "dl"; }
+    $if (name == "$std::requests" || name == "$std::httpx" || name == "$std::urllib") { $ret "http-client"; }
+    $if (name == "$std::playwright" || name == "$std::selenium") { $ret "browser-scraping"; }
+    $ret "";
+}
+# the number of the first namespace segments of a that name equals (all of a, followed by the end or "::"), 0 otherwise
+$fn:"vre_space_covers"(str space, str name) -> uint64 {
+    $if (name.len < space.len || name[0:space.len] != space) { $ret 0; }
+    $if (name.len == space.len) { $ret space.len; }
+    $if (name.len > space.len + 2 && name[space.len] == ':' && name[space.len + 1] == ':') { $ret space.len; }
+    $ret 0;
+}
+# does item k of the namespace column cover name; an item without "$std::" is a sibling of the first one. Returns the covered length
+$fn:"vre_space_item"(str spaces, uint64 k, str name) -> uint64 {
+    $var: str first <- vre_field(spaces, 0, 44);
+    $var: str item <- vre_field(spaces, k, 44);
+    $var: uint64 cut <- first.len;
+    $if (item.len == 0) { $ret 0; }
+    $if (item.len > 6 && item[0:6] == "$std::") { $ret vre_space_covers(item, name); }
+    $while (cut > 2 && !(first[cut - 1] == ':' && first[cut - 2] == ':')) { cut -= 1; }
+    $if (name.len < cut + item.len || name[0:cut] != first[0:cut] || name[cut:cut + item.len] != item) { $ret 0; }
+    $if (name.len == cut + item.len) { $ret name.len; }
+    $if (name.len > cut + item.len + 2 && name[cut + item.len] == ':' && name[cut + item.len + 1] == ':') { $ret cut + item.len; }
+    $ret 0;
+}
+# the table index of a spelling and which form matched; -1 when no shipped module has the name. The longest namespace wins.
+$fn:"vre_std_lookup"(str name, &uint64 form) -> int64 {
+    $var: str s <- "";
+    $var: int64 j <- -1;
+    $var: uint64 best <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 0;
+    $var: str spaces <- "";
+    *form <- VRE_FORM_NONE;
+    $if (name.len > 11 && name[0:11] == "$std:$file:") {
+        s <- vre_file_kind_stem(name[11:name.len]);
+        $if (s.len == 0) { $ret -1; }
+        *form <- VRE_FORM_FILE_KIND;
+        $ret vre_mod_index(s);
+    }
+    s <- vre_alias_stem(name);
+    $if (s.len > 0) { *form <- VRE_FORM_ALIAS; $ret vre_mod_index(s); }
+    $while (i < vre_shipped_count()) {
+        spaces <- vre_mod_field(i, 8);
+        k <- 0;
+        $while (k < vre_count_fields(spaces, 44)) {
+            n <- vre_space_item(spaces, k, name);
+            $if (n > best) { best <- n; j <- i as int64; }
+            k += 1;
+        }
+        i += 1;
+    }
+    $if (j >= 0) { *form <- VRE_FORM_NAMESPACE; $ret j; }
+    $if (name.len > 6 && name[0:6] == "$std::") {
+        j <- vre_mod_index(name[6:name.len]);
+        $if (j >= 0) { *form <- VRE_FORM_STEM; }
+    }
+    $ret j;
+}

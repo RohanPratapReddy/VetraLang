@@ -1,0 +1,38 @@
+$lang: 6;
+# units.vtra : size and duration values of the configuration files.
+#   size      digits with an optional K, M, G or T suffix (powers of 1024), an optional trailing B or iB is accepted
+#   duration  digits with ms, s, m, h or d
+$import: ../layout/text;
+
+$fn:"vre_size_parse"(str s, &uint64 out) -> bool {
+    $var: uint64 n <- s.len;
+    $var: uint64 mul <- 1;
+    $var: uint64 v <- 0;
+    $var: bool has_b <- false;
+    $var: bool has_i <- false;
+    $if (n > 1 && s[n - 1] == 'B') { n -= 1; has_b <- true; }
+    $if (has_b && n > 1 && s[n - 1] == 'i') { n -= 1; has_i <- true; }
+    $if (n > 1 && s[n - 1] == 'K') { mul <- 1024; n -= 1; }
+    $else { $if (n > 1 && s[n - 1] == 'M') { mul <- 1048576; n -= 1; }
+    $else { $if (n > 1 && s[n - 1] == 'G') { mul <- 1073741824; n -= 1; }
+    $else { $if (n > 1 && s[n - 1] == 'T') { mul <- 1099511627776; n -= 1; } } } }
+    $if (vre_u64(s[0:n], &v) == false) { $ret false; }
+    $if (has_i && mul == 1) { $ret false; }
+    $if (v > 18446744073709551615 // mul) { $ret false; }
+    *out <- v * mul;
+    $ret true;
+}
+$fn:"vre_dur_parse"(str s, &uint64 ms) -> bool {
+    $var: uint64 n <- s.len;
+    $var: uint64 mul <- 0;
+    $var: uint64 v <- 0;
+    $if (n > 2 && s[n - 2:n] == "ms") { mul <- 1; n -= 2; }
+    $else { $if (n > 1 && s[n - 1] == 's') { mul <- 1000; n -= 1; }
+    $else { $if (n > 1 && s[n - 1] == 'm') { mul <- 60000; n -= 1; }
+    $else { $if (n > 1 && s[n - 1] == 'h') { mul <- 3600000; n -= 1; }
+    $else { $if (n > 1 && s[n - 1] == 'd') { mul <- 86400000; n -= 1; } } } } }
+    $if (mul == 0 || vre_u64(s[0:n], &v) == false) { $ret false; }
+    $if (v > 18446744073709551615 // mul) { $ret false; }
+    *ms <- v * mul;
+    $ret true;
+}

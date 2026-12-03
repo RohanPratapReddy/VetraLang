@@ -1,0 +1,245 @@
+$lang: 6;
+# confined.vtra : host file access of the runtime over the vndi host call gate. Every access below a root is walked one component at a time with
+# symbolic links refused, so a relative path cannot leave the root. Writes go to a temporary file, are flushed and renamed over the target.
+#   vre_file_load(path, ceiling, &out)        one regular file named by the operator
+#   vre_dir_open(path) -> descriptor          the root of every vre_at_* call; close with vre_dir_close
+#   vre_rel_ok(rel)                           relative, no empty, "." or ".." component
+#   vre_at_kind(root, rel)                    0 absent, 1 file, 2 directory, 3 anything else (links included)
+#   vre_at_load, vre_at_store, vre_at_mkdirs, vre_at_unlink, vre_at_move, vre_at_list (sorted names), vre_at_walk (every file below, sorted by directory)
+$import: ../../vlib/vndi/foundation;
+
+$const: uint64 VRE_KIND_ABSENT <- 0;
+$const: uint64 VRE_KIND_FILE <- 1;
+$const: uint64 VRE_KIND_DIR <- 2;
+$const: uint64 VRE_KIND_OTHER <- 3;
+$const: uint64 VRE_TREE_DEPTH <- 32;
+$const: uint64 VRE_TREE_ENTRIES <- 65536;
+
+$fn: vre_text_join(str a, str b) -> str {
+    $var: $list[uint8] out;
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { out.push(a.byte_at(i)); i <- i + 1; }
+    i <- 0;
+    $while (i < b.len()) { out.push(b.byte_at(i)); i <- i + 1; }
+    $ret vndi_list_str(&out);
+}
+
+# byte order of two texts
+$fn: vre_str_before(str a, str b) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < a.len() && i < b.len()) {
+        $if (a.byte_at(i) != b.byte_at(i)) { $ret a.byte_at(i) < b.byte_at(i); }
+        i <- i + 1;
+    }
+    $ret a.len() < b.len();
+}
+
+$fn: vre_rel_ok(str rel) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $if (rel.len() == 0 || rel.len() > 4096) { $ret false; }
+    $while (i <= rel.len()) {
+        $if (i == rel.len() || rel.byte_at(i) == 47) {
+            $var: uint64 n <- i - start;
+            $if (n == 0 || n > 255) { $ret false; }
+            $if (rel.byte_at(start) == 46 && (n == 1 || (n == 2 && rel.byte_at(start + 1) == 46))) { $ret false; }
+            start <- i + 1;
+        } $else $if (rel.byte_at(i) == 0 || rel.byte_at(i) == 10) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: vre_file_load(str path, uint64 ceiling, &mut $list[uint8] out) -> bool {
+    $match (vndi_read_file(path, ceiling)) {
+        Ok(b) => { *out <- b; $ret true; }
+        Err(_) => { $ret false; }
+    }
+}
+
+$fn: vre_dir_open(str path) -> int64 {
+    $ret vndi_open_at(vndi_at_working_directory, path, vndi_open_directory | vndi_open_nofollow, 0);
+}
+$fn: vre_dir_close(int64 d) -> void { vndi_close_descriptor(d); }
+
+# opens the directory that holds the last component of rel; the result must be closed by the caller. leaf receives the last component.
+$fn: vre_at_holder(int64 root, str rel, &mut str leaf) -> int64 {
+    $if (!vre_rel_ok(rel)) { $ret vndi_errno_inval; }
+    $var: int64 d <- vndi_open_at(root, ".", vndi_open_directory | vndi_open_nofollow, 0);
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $while (i < rel.len() && d >= 0) {
+        $if (rel.byte_at(i) == 47) {
+            $var: int64 next <- vndi_open_at(d, vndi_sub(rel, start, i), vndi_open_directory | vndi_open_nofollow, 0);
+            vndi_close_descriptor(d);
+            d <- next;
+            start <- i + 1;
+        }
+        i <- i + 1;
+    }
+    *leaf <- vndi_sub(rel, start, rel.len());
+    $ret d;
+}
+
+$fn: vre_at_open(int64 root, str rel, int64 flags, int64 mode) -> int64 {
+    $var: str leaf <- "";
+    $var: int64 d <- vre_at_holder(root, rel, &mut leaf);
+    $if (d < 0) { $ret d; }
+    $var: int64 f <- vndi_open_at(d, leaf, flags | vndi_open_nofollow, mode);
+    vndi_close_descriptor(d);
+    $ret f;
+}
+
+$fn: vre_at_kind(int64 root, str rel) -> uint64 {
+    $var: int64 f <- vre_at_open(root, rel, vndi_open_path_only, 0);
+    $if (f < 0) { $ret VRE_KIND_ABSENT; }
+    $var: Option[vndi_file_state] s <- vndi_descriptor_state(f);
+    vndi_close_descriptor(f);
+    $if (s.is_none()) { $ret VRE_KIND_OTHER; }
+    $var: uint64 t <- s.unwrap().mode & vndi_mode_type_mask;
+    $if (t == vndi_mode_regular) { $ret VRE_KIND_FILE; }
+    $if (t == vndi_mode_directory) { $ret VRE_KIND_DIR; }
+    $ret VRE_KIND_OTHER;
+}
+
+$fn: vre_at_load(int64 root, str rel, uint64 ceiling, &mut $list[uint8] out) -> bool {
+    $if (vre_at_kind(root, rel) != VRE_KIND_FILE) { $ret false; }
+    $var: int64 f <- vre_at_open(root, rel, vndi_open_read | vndi_open_nonblock, 0);
+    $if (f < 0) { $ret false; }
+    $match (vndi_read_descriptor(f, ceiling)) {
+        Ok(b) => { vndi_close_descriptor(f); *out <- b; $ret true; }
+        Err(_) => { vndi_close_descriptor(f); $ret false; }
+    }
+}
+
+$fn: vre_call_name(int64 number, int64 directory, str leaf, int64 third) -> int64 {
+    $var: ptr c <- vndi_c_text(leaf);
+    $if (c as uint64 == 0) { $ret vndi_errno_inval; }
+    $var: int64 r <- vndi_os_call(number, directory, c as int64, third, 0, 0);
+    vndi_c_release(c, leaf.len());
+    $ret r;
+}
+
+# creates every missing directory of rel (mode 0o755); true when rel is a directory afterwards
+$fn: vre_at_mkdirs(int64 root, str rel) -> bool {
+    $if (!vre_rel_ok(rel)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i <= rel.len()) {
+        $if (i == rel.len() || rel.byte_at(i) == 47) {
+            $var: str leaf <- "";
+            $var: int64 d <- vre_at_holder(root, vndi_sub(rel, 0, i), &mut leaf);
+            $if (d < 0) { $ret false; }
+            $var: int64 r <- vre_call_name(vndi_os_mkdirat, d, leaf, 493);
+            vndi_close_descriptor(d);
+            $if (r != 0 && r != vndi_errno_exist) { $ret false; }
+        }
+        i <- i + 1;
+    }
+    $ret vre_at_kind(root, rel) == VRE_KIND_DIR;
+}
+
+$fn: vre_at_unlink(int64 root, str rel, bool directory) -> bool {
+    $var: str leaf <- "";
+    $var: int64 d <- vre_at_holder(root, rel, &mut leaf);
+    $if (d < 0) { $ret false; }
+    $var: int64 how <- 0;
+    $if (directory) { how <- 512; }
+    $var: int64 r <- vre_call_name(vndi_os_unlinkat, d, leaf, how);
+    vndi_close_descriptor(d);
+    $ret r == 0;
+}
+
+# atomic rename inside one root, followed by a flush of both holding directories
+$fn: vre_at_move(int64 root, str from, str to) -> bool {
+    $var: str a <- "";
+    $var: str b <- "";
+    $var: int64 from_dir <- vre_at_holder(root, from, &mut a);
+    $if (from_dir < 0) { $ret false; }
+    $var: int64 to_dir <- vre_at_holder(root, to, &mut b);
+    $if (to_dir < 0) { vndi_close_descriptor(from_dir); $ret false; }
+    $var: ptr ca <- vndi_c_text(a);
+    $var: ptr cb <- vndi_c_text(b);
+    $var: int64 r <- vndi_errno_inval;
+    $if (ca as uint64 != 0 && cb as uint64 != 0) { r <- vndi_os_call(vndi_os_renameat, from_dir, ca as int64, to_dir, cb as int64, 0); }
+    vndi_c_release(ca, a.len());
+    vndi_c_release(cb, b.len());
+    $var: bool ok <- r == 0;
+    $if (ok) { ok <- vndi_os_call(vndi_os_fsync, to_dir, 0, 0, 0, 0) == 0 && vndi_os_call(vndi_os_fsync, from_dir, 0, 0, 0, 0) == 0; }
+    vndi_close_descriptor(from_dir);
+    vndi_close_descriptor(to_dir);
+    $ret ok;
+}
+
+$fn: vre_at_store(int64 root, str rel, &$list[uint8] content, int64 mode) -> bool {
+    $var: str temporary <- vre_text_join(rel, ".pending");
+    $drop vre_at_unlink(root, temporary, false);
+    $var: int64 f <- vre_at_open(root, temporary, vndi_open_write | vndi_open_create | vndi_open_exclusive, mode);
+    $if (f < 0) { $ret false; }
+    $var: bool ok <- vndi_write_descriptor(f, content) && vndi_os_call(vndi_os_fsync, f, 0, 0, 0, 0) == 0;
+    vndi_close_descriptor(f);
+    $if (ok) { ok <- vre_at_move(root, temporary, rel); }
+    $if (!ok) { $drop vre_at_unlink(root, temporary, false); }
+    $ret ok;
+}
+
+# the sorted names of the directory rel ("." is the root itself)
+$fn: vre_at_list(int64 root, str rel, &mut $list[str] out) -> bool {
+    $var: int64 d <- vndi_errno_inval;
+    $if (rel == ".") { d <- vndi_open_at(root, ".", vndi_open_directory | vndi_open_nofollow, 0); }
+    $else { d <- vre_at_open(root, rel, vndi_open_directory, 0); }
+    $if (d < 0) { $ret false; }
+    $var: $list[str] names;
+    $var: Arr[uint8:4096] buffer;
+    $var: bool ok <- true;
+    $while (ok) {
+        $var: int64 got <- vndi_os_call(vndi_os_getdents, d, (&buffer) as ptr as int64, 4096, 0, 0);
+        $if (got < 0) { ok <- false; $break; }
+        $if (got == 0) { $break; }
+        $var: uint64 at <- 0;
+        $while (ok && at + 19 < got as uint64) {
+            $var: uint64 length <- buffer[at + 16] as uint64 + (buffer[at + 17] as uint64) * 256;
+            $if (length < 20 || at + length > got as uint64) { ok <- false; $break; }
+            $var: $list[uint8] raw;
+            $var: uint64 k <- at + 19;
+            $while (k < at + length && buffer[k] != 0) { raw.push(buffer[k]); k <- k + 1; }
+            $var: str name <- vndi_list_str(&raw);
+            $if (name != "." && name != "..") {
+                $var: $list[str] next;
+                $var: bool placed <- false;
+                $var: uint64 j <- 0;
+                $while (j < names.len()) {
+                    $if (!placed && vre_str_before(name, names[j])) { next.push(name); placed <- true; }
+                    next.push(names[j]);
+                    j <- j + 1;
+                }
+                $if (!placed) { next.push(name); }
+                names <- next;
+                $if (names.len() > VRE_TREE_ENTRIES) { ok <- false; }
+            }
+            at <- at + length;
+        }
+    }
+    vndi_close_descriptor(d);
+    *out <- names;
+    $ret ok;
+}
+
+# every regular file below prefix ("" is the root); false when the tree holds a link or another non regular entry or is too deep
+$fn: vre_at_walk(int64 root, str prefix, uint64 depth, &mut $list[str] out) -> bool {
+    $if (depth > VRE_TREE_DEPTH) { $ret false; }
+    $var: $list[str] names;
+    $var: str here <- ".";
+    $if (prefix.len() > 0) { here <- prefix; }
+    $if (!vre_at_list(root, here, &mut names)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str rel <- names[i];
+        $if (prefix.len() > 0) { rel <- vre_text_join(vre_text_join(prefix, "/"), names[i]); }
+        $var: uint64 kind <- vre_at_kind(root, rel);
+        $if (kind == VRE_KIND_FILE) { out.push(rel); $if (out.len() > VRE_TREE_ENTRIES) { $ret false; } }
+        $else $if (kind == VRE_KIND_DIR) { $if (!vre_at_walk(root, rel, depth + 1, out)) { $ret false; } }
+        $else { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}

@@ -1,0 +1,64 @@
+$lang: 6;
+# status.vtra : the status ids of the runtime library and their launcher exit codes. Registry names are kept as comments; ids are local to the library.
+$const: int64 VRE_OK <- 0;
+$const: int64 VRE_E_BAD_FLAG <- 1;
+$const: int64 VRE_E_BINARY_INVALID <- 2;
+$const: int64 VRE_E_TARGET_AMBIGUOUS <- 3;
+$const: int64 VRE_E_CWD_INVALID <- 4;
+$const: int64 VRE_E_MODULE_NOT_FOUND <- 5;
+$const: int64 VRE_E_STRICT_DEVICE <- 6;
+$const: int64 VRE_E_STRICT_CKPT_ZONE <- 7;
+$const: int64 VRE_E_STRICT_ECC <- 8;
+$const: int64 VRE_E_OFFLINE_MISS <- 9;
+$const: int64 VRE_E_REGISTRY_SIGNATURE <- 10;
+$const: int64 VRE_E_CONFIG_UNKNOWN_KEY <- 11;
+$const: int64 VRE_E_CONFIG_BAD_VALUE <- 12;
+$const: int64 VRE_E_CONFIG_CEILING <- 13;
+$const: int64 VRE_E_VERIFY_REJECT <- 14;
+$const: int64 VRE_E_IMAGE_UNREADABLE <- 15;
+$const: int64 VRE_E_IMAGE_LOAD <- 16;
+$const: int64 VRE_E_TIMEOUT <- 17;
+$const: int64 VRE_E_SANDBOX <- 18;
+$const: int64 VRE_E_VMEM_TRAP <- 19;
+$const: int64 VRE_E_CKPT_INTEGRITY <- 20;
+$const: int64 VRE_E_NO_HOME <- 21;
+$const: int64 VRE_E_RELEASE_INVALID <- 22;
+$const: int64 VRE_E_TC_QOS <- 23;
+$const: int64 VRE_E_CKPT_TTL <- 24;
+$const: int64 VRE_E_CKPT_INTERVAL <- 25;
+$const: int64 VRE_E_CLONES <- 26;
+$const: int64 VRE_E_PROFILE_MISSING <- 27;
+$const: int64 VRE_E_INSTALL_CONFLICT <- 28;
+$const: int64 VRE_E_NOT_INSTALLED <- 29;
+$const: int64 VRE_E_SUPERUSER <- 30;
+$const: int64 VRE_E_TRUST <- 31;
+$const: int64 VRE_E_INTERNAL <- 32;
+$const: int64 VRE_E_NO_RUNTIME_MATCH <- 33;
+$const: int64 VRE_E_CLOSURE <- 34;
+# the exit status of the launcher for a status id (the table of the launcher document, mapping of failures to exits)
+$fn:"vre_exit_of"(int64 st) -> uint64 {
+    $if (st == 0) { $ret 0; }
+    $if (st == VRE_E_MODULE_NOT_FOUND || st == VRE_E_STRICT_DEVICE || st == VRE_E_SANDBOX || st == VRE_E_PROFILE_MISSING) { $ret 1; }
+    $if (st == VRE_E_STRICT_CKPT_ZONE || st == VRE_E_STRICT_ECC || st == VRE_E_VMEM_TRAP) { $ret 5; }
+    $if (st == VRE_E_CKPT_INTEGRITY) { $ret 6; }
+    $if (st == VRE_E_OFFLINE_MISS || st == VRE_E_REGISTRY_SIGNATURE) { $ret 8; }
+    $if (st == VRE_E_VERIFY_REJECT) { $ret 65; }
+    $if (st == VRE_E_IMAGE_UNREADABLE) { $ret 66; }
+    $if (st == VRE_E_IMAGE_LOAD) { $ret 67; }
+    $if (st == VRE_E_TIMEOUT) { $ret 124; }
+    $if (st == VRE_E_INTERNAL || st == VRE_E_CLOSURE) { $ret 1; }
+    $ret 2;
+}
+# several failures: the smallest class wins, except that the exits 5 and 6 always win
+$fn:"vre_exit_pick"(uint64 a, uint64 b) -> uint64 {
+    $if (a == 0) { $ret b; }
+    $if (b == 0) { $ret a; }
+    $if (a == 5 || a == 6) { $ret a; }
+    $if (b == 5 || b == 6) { $ret b; }
+    $if (a < b) { $ret a; }
+    $ret b;
+}
+# a signal ends the program: 128 plus the signal number
+$fn:"vre_exit_signal"(uint64 signo) -> uint64 {
+    $ret 128 + signo;
+}

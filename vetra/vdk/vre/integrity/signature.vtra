@@ -1,0 +1,37 @@
+$lang: 6;
+# signature.vtra : the detached release signature (docs/platform/vre/7 section 10): Ed25519 pure, strict verification by the library verifier
+# (vndi_signature_verifies), over the SHA-256 digest of release.sums; the file release.sums.sig holds the 64 signature bytes.
+# The signer must be an entry of the trust policy of the installing system with scope image, never one carried by the tree under check.
+# trust text (flat, see policy/documents): signer.<id>.public_key=<base64 of 32 bytes> beside the keys of policy/trust.
+# Sealed containers and library signature files (.vsig) are not read here: they are refused by the callers.
+$import: ../layout/status;
+$import: ../layout/text;
+$import: ../policy/trust;
+$import: ./digest;
+$import: ../../vlib/vndi/foundation;
+
+# VRE_OK when one signer that may sign images at time `now` with release counter `counter` verifies; anything else is VRE_E_TRUST
+$fn: vre_release_signature_check(str trust, &$list[uint8] sums, &$list[uint8] signature, uint64 now, uint64 counter, &mut str signer) -> int64 {
+    $if (signature.len() != 64 || sums.len() == 0) { $ret VRE_E_TRUST; }
+    $var: $list[uint8] message <- vre_digest_bytes(sums);
+    $var: $list[str] lines <- vndi_split(trust, 10);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: str line <- lines[i];
+        $var: int64 found <- line.find(".public_key=");
+        $if (line.starts_with("signer.") && found > 7) {
+            $var: uint64 at <- found as uint64;
+            $var: str id <- vndi_sub(line, 7, at);
+            $var: uint64 why <- 0;
+            $if (vre_trust_check(trust, id, "image", now, counter, &why) == VRE_OK) {
+                $var: Option[$list[uint8]] key <- vndi_base_sixty_four_decode(vndi_sub(line, at + 12, line.len()), 32);
+                $if (key.is_some()) {
+                    $var: $list[uint8] public_key <- key.unwrap();
+                    $if (vndi_signature_verifies(&public_key, &message, signature)) { *signer <- id; $ret VRE_OK; }
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret VRE_E_TRUST;
+}

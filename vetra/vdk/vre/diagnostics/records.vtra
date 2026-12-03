@@ -1,0 +1,99 @@
+$lang: 6;
+# records.vtra : the runtime log (docs/platform/vre/6 section 9): levels, component filter, JSON line records and redaction.
+$import: ../../vlib/vndi/foundation;
+$import: ../config/documents;
+
+# error 0, warn 1, info 2, debug 3, trace 4; -1 for another word
+$fn: vre_level_rank(str s) -> int64 {
+    $if (s == "error") { $ret 0; }
+    $if (s == "warn") { $ret 1; }
+    $if (s == "info") { $ret 2; }
+    $if (s == "debug") { $ret 3; }
+    $if (s == "trace") { $ret 4; }
+    $ret -1;
+}
+
+# is a record of this level and component written, under the base level and a filter "component=level,..." (the longest matching component wins;
+# "off" silences it). An audit event is written at warn whatever the filter says.
+$fn: vre_log_enabled(str level, str component, str base, str filter, bool audit) -> bool {
+    $var: int64 want <- vre_level_rank(level);
+    $var: int64 limit <- vre_level_rank(base);
+    $if (want < 0) { $ret false; }
+    $if (audit && want <= 1) { $ret true; }
+    $var: $list[str] rules <- vndi_split(filter, 44);
+    $var: uint64 best <- 0;
+    $var: uint64 i <- 0;
+    $while (i < rules.len()) {
+        $var: int64 eq <- rules[i].find("=");
+        $if (eq > 0 && eq as uint64 > best && component.starts_with(vndi_sub(rules[i], 0, eq as uint64))) {
+            $var: str value <- vndi_sub(rules[i], eq as uint64 + 1, rules[i].len());
+            best <- eq as uint64;
+            $if (value == "off") { limit <- -1; } $else { limit <- vre_level_rank(value); }
+        }
+        i <- i + 1;
+    }
+    $ret want <= limit;
+}
+
+$fn: vre_json_text(&mut $list[uint8] out, str s) -> void {
+    $var: uint64 i <- 0;
+    out.push(34);
+    $while (i < s.len()) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (c == 34 || c == 92) { out.push(92); out.push(c); }
+        $else $if (c == 10) { out.push(92); out.push(110); }
+        $else $if (c < 32) { vre_put_text(out, "\\u00"); out.push(vndi_hex_digit(c >&s 4)); out.push(vndi_hex_digit(c & 15)); }
+        $else { out.push(c); }
+        i <- i + 1;
+    }
+    out.push(34);
+}
+
+# a field is redacted when its name holds one of the redacted words, whatever the case
+$fn: vre_redacted(str name, str words) -> bool {
+    $var: $list[str] list <- vndi_split(words, 44);
+    $var: str low <- vndi_lower_str(name);
+    $var: uint64 i <- 0;
+    $while (i < list.len()) {
+        $if (list[i].len() > 0 && low.contains(vndi_lower_str(list[i]))) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: vre_json_member(&mut $list[uint8] out, str name, str value) -> void {
+    $if (out.len() > 1) { out.push(44); }
+    vre_json_text(out, name);
+    out.push(58);
+    vre_json_text(out, value);
+}
+
+# the fields are texts "name=value"; one that has no "=" is dropped. words is the value of log.redact; token, key and password are always redacted
+$fn: vre_json_fields(&mut $list[uint8] out, &$list[str] fields, str words) -> void {
+    $var: uint64 i <- 0;
+    $while (i < fields.len()) {
+        $var: int64 eq <- fields[i].find("=");
+        $if (eq > 0) {
+            $var: str name <- vndi_sub(fields[i], 0, eq as uint64);
+            $var: str value <- vndi_sub(fields[i], eq as uint64 + 1, fields[i].len());
+            $if (vre_redacted(name, "token,key,password,secret") || vre_redacted(name, words)) { value <- "<redacted>"; }
+            vre_json_member(out, name, value);
+        }
+        i <- i + 1;
+    }
+}
+
+# one JSON line; no wall clock (the sink adds it)
+$fn: vre_log_record(str level, str component, str run, uint64 monotonic_ns, str message, &$list[str] fields, str words) -> str {
+    $var: $list[uint8] out;
+    out.push(123);
+    vre_json_member(&mut out, "level", level);
+    vre_json_member(&mut out, "component", component);
+    vre_json_member(&mut out, "run", run);
+    vre_json_member(&mut out, "t_ns", str_from_u64(monotonic_ns));
+    vre_json_member(&mut out, "msg", message);
+    vre_json_fields(&mut out, fields, words);
+    out.push(125);
+    out.push(10);
+    $ret vndi_list_str(&out);
+}

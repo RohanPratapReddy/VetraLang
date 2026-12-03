@@ -1,0 +1,116 @@
+$lang: 6;
+# text.vtra : line, field, flat key=value and version helpers over explicit byte slices (no allocation). A text is a str; a line ends at a line feed.
+#   vre_line(text, pos, &next) -> str      the line that starts at pos, without its line feed; next is the start of the following line
+#   vre_field(row, idx, sep) -> str        the idx-th field of a row (empty when absent)
+#   vre_list_has(list, item) -> bool       item is one of the comma separated items
+#   vre_u64(s, &out) -> bool               decimal digits only
+#   vre_kv(text, key) / vre_kv_has         flat key=value lines, comment lines start with a hash, the last line of a key wins
+#   VreVer, vre_ver_parse, vre_ver_cmp     major.minor.patch with an optional pre-release tail ignored for order
+$fn:"vre_line"(str text, uint64 pos, &uint64 next) -> str {
+    $var: uint64 i <- pos;
+    $while (i < text.len && text[i] != 10) { i += 1; }
+    *next <- i + 1;
+    $ret text[pos:i];
+}
+$fn:"vre_field"(str row, uint64 idx, uint8 sep) -> str {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 k <- 0;
+    $while (i <= row.len) {
+        $if (i == row.len || row[i] == sep) {
+            $if (k == idx) { $ret row[start:i]; }
+            k += 1;
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret row[0:0];
+}
+$fn:"vre_count_fields"(str row, uint8 sep) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 1;
+    $if (row.len == 0) { $ret 0; }
+    $while (i < row.len) { $if (row[i] == sep) { n += 1; } i += 1; }
+    $ret n;
+}
+$fn:"vre_list_has"(str list, str item) -> bool {
+    $var: uint64 n <- vre_count_fields(list, 44);
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $if (vre_field(list, k, 44) == item) { $ret true; }
+        k += 1;
+    }
+    $ret false;
+}
+$fn:"vre_u64"(str s, &uint64 out) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 acc <- 0;
+    $if (s.len == 0 || s.len > 19) { $ret false; }
+    $while (i < s.len) {
+        $if (s[i] < 48 || s[i] > 57) { $ret false; }
+        acc <- acc * 10 + ((s[i] as uint64) - 48);
+        i += 1;
+    }
+    *out <- acc;
+    $ret true;
+}
+$fn:"vre_kv_has"(str text, str key) -> bool {
+    $var: uint64 pos <- 0;
+    $var: uint64 nx <- 0;
+    $var: str ln <- text[0:0];
+    $while (pos < text.len) {
+        ln <- vre_line(text, pos, &nx);
+        pos <- nx;
+        $if (ln.len > key.len && ln[0] != 35 && ln[key.len] == 61 && ln[0:key.len] == key) { $ret true; }
+    }
+    $ret false;
+}
+$fn:"vre_kv"(str text, str key) -> str {
+    $var: uint64 pos <- 0;
+    $var: uint64 nx <- 0;
+    $var: str ln <- text[0:0];
+    $var: str res <- text[0:0];
+    $while (pos < text.len) {
+        ln <- vre_line(text, pos, &nx);
+        pos <- nx;
+        $if (ln.len > key.len && ln[0] != 35 && ln[key.len] == 61 && ln[0:key.len] == key) { res <- ln[key.len + 1:ln.len]; }
+    }
+    $ret res;
+}
+$struct: VreVer {
+    uint64 major;
+    uint64 minor;
+    uint64 patch;
+}
+# "1.2.3" or "1.2" or "1" (missing parts are zero); a tail after a hyphen is dropped
+$fn:"vre_ver_parse"(str s, &VreVer v) -> bool {
+    $var: uint64 cut <- 0;
+    $var: str core <- s;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 c <- 0;
+    $while (cut < s.len && s[cut] != 45) { cut += 1; }
+    core <- s[0:cut];
+    $if (vre_u64(vre_field(core, 0, 46), &a) == false) { $ret false; }
+    $if (vre_count_fields(core, 46) > 1 && vre_u64(vre_field(core, 1, 46), &b) == false) { $ret false; }
+    $if (vre_count_fields(core, 46) > 2 && vre_u64(vre_field(core, 2, 46), &c) == false) { $ret false; }
+    $if (vre_count_fields(core, 46) > 3) { $ret false; }
+    v.major <- a; v.minor <- b; v.patch <- c;
+    $ret true;
+}
+$fn:"vre_ver_cmp"(&VreVer a, &VreVer b) -> int64 {
+    $if (a.major < b.major) { $ret -1; }
+    $if (a.major > b.major) { $ret 1; }
+    $if (a.minor < b.minor) { $ret -1; }
+    $if (a.minor > b.minor) { $ret 1; }
+    $if (a.patch < b.patch) { $ret -1; }
+    $if (a.patch > b.patch) { $ret 1; }
+    $ret 0;
+}
+# a text view of the first n bytes of a buffer; the buffer must outlive the view
+$fn:"vre_view"(&[uint8] b, uint64 n) -> str {
+    $var: str t <- "";
+    t.data <- b.ptr;
+    t.length <- n;
+    $ret t;
+}

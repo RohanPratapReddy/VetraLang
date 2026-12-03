@@ -1,0 +1,107 @@
+$lang: 6;
+# layers.vtra : the seven configuration layers (0 built-in defaults of the catalog, 1 system, 2 user, 3 project, 4 package profiles, 5 environment, 6 flags),
+# precedence, the policy ceiling and list appends.
+# Rules: the highest layer that holds a key wins; for a key with a ceiling the layers 2 to 6 may only restrict it relative to layer 1 (or the default),
+# unless layer 1 says policy.allow_override=true; a refused relaxation is skipped and counted (a failure under strict). A line "+key=v" appends to a list.
+$import: ../layout/status;
+$import: ../layout/text;
+$import: ./units;
+$import: ./catalog;
+$import: ./validate;
+
+$struct: VreCfg {
+    Arr[str:8] layer;
+}
+$struct: VreCfgHit {
+    str value;
+    uint64 layer;
+    uint64 refused;
+}
+$fn:"vre_cfg_init"(&VreCfg c) {
+    $var: uint64 i <- 0;
+    $while (i < 8) { c.layer[i] <- ""; i += 1; }
+    $ret;
+}
+# the strictness rank of a value for a ceiling key: bool false 0 true 1, enum index, number
+$fn:"vre_cfg_rank"(str type, str value) -> uint64 {
+    $var: uint64 n <- 0;
+    $if (type == "bool") {
+        $if (value == "true") { $ret 1; }
+        $ret 0;
+    }
+    $if (type.len > 5 && type[0:5] == "enum:") {
+        $var: int64 e <- vre_enum_index(type, value);
+        $if (e < 0) { $ret 0; }
+        $ret e as uint64;
+    }
+    vre_u64(value, &n);
+    $ret n;
+}
+# is `value` at least as strict as `ceiling` for the key row
+$fn:"vre_cfg_not_relaxing"(str row, str value, str ceiling) -> bool {
+    $var: str dir <- vre_field(row, 3, 124);
+    $var: str type <- vre_field(row, 1, 124);
+    $var: uint64 v <- vre_cfg_rank(type, value);
+    $var: uint64 c <- vre_cfg_rank(type, ceiling);
+    $if (dir == "hi") { $ret v >= c; }
+    $ret v <= c;
+}
+$fn:"vre_cfg_get"(&VreCfg cfg, str key, bool strict, &VreCfgHit hit) -> int64 {
+    $var: int64 ci <- vre_cat_index(key);
+    $var: str row <- "";
+    $var: str ceiling <- "";
+    $var: bool override <- false;
+    $var: uint64 l <- 6;
+    $var: str v <- "";
+    $if (ci < 0) { $ret VRE_E_CONFIG_UNKNOWN_KEY; }
+    row <- vre_cat_row(ci as uint64);
+    hit.value <- vre_field(row, 2, 124);
+    hit.layer <- 0;
+    hit.refused <- 0;
+    ceiling <- hit.value;
+    $if (vre_kv_has(cfg.layer[1], key)) { ceiling <- vre_kv(cfg.layer[1], key); }
+    override <- vre_kv(cfg.layer[1], "policy.allow_override") == "true";
+    $while (l >= 1) {
+        $if (vre_kv_has(cfg.layer[l], key)) {
+            v <- vre_kv(cfg.layer[l], key);
+            $if (vre_field(row, 3, 124) != "-" && l >= 2 && override == false && vre_cfg_not_relaxing(row, v, ceiling) == false) {
+                hit.refused += 1;
+                $if (strict) { $ret VRE_E_CONFIG_CEILING; }
+            } $else {
+                hit.value <- v;
+                hit.layer <- l;
+                $ret VRE_OK;
+            }
+        }
+        l -= 1;
+    }
+    $ret VRE_OK;
+}
+# the list of a key: layers 0 to 6 lowest first; "key=a,b" replaces the list, "+key=c" appends; the result is written to out, its length is returned
+$fn:"vre_cfg_list"(&VreCfg cfg, str key, &[uint8] out) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 l <- 1;
+    $var: uint64 pos <- 0;
+    $var: uint64 nx <- 0;
+    $var: uint64 i <- 0;
+    $var: str ln <- "";
+    $var: str val <- "";
+    $var: bool app <- false;
+    $while (l < 7) {
+        pos <- 0;
+        $while (pos < cfg.layer[l].len) {
+            ln <- vre_line(cfg.layer[l], pos, &nx);
+            pos <- nx;
+            app <- false;
+            $if (ln.len > key.len + 2 && ln[0] == '+' && ln[key.len + 1] == '=' && ln[1:key.len + 1] == key) { app <- true; val <- ln[key.len + 2:ln.len]; }
+            $if (ln.len > key.len + 1 && ln[0] != '+' && ln[key.len] == '=' && ln[0:key.len] == key) { n <- 0; val <- ln[key.len + 1:ln.len]; app <- true; }
+            $if (app && val.len > 0) {
+                $if (n > 0) { out[n] <- ','; n += 1; }
+                i <- 0;
+                $while (i < val.len) { out[n] <- val[i]; n += 1; i += 1; }
+            }
+        }
+        l += 1;
+    }
+    $ret n;
+}

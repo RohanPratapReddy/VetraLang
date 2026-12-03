@@ -1,0 +1,284 @@
+$lang: 6;
+# options.vtra : the launcher command line (docs/platform/vre/2 sections 2 and 3). The command line is one text, one argument per line.
+# Flags are described by a spec list; every flag has a slot (its position in the list). Kinds: v one value, r repeatable value, b boolean.
+# A flag given twice is a bad flag (except repeatable ones); unknown flags are never ignored; "--" ends flag parsing.
+$import: ../layout/status;
+$import: ../layout/text;
+$import: ../config/units;
+
+$const: uint64 VRE_MODE_NONE <- 0;
+$const: uint64 VRE_MODE_RUN <- 1;
+$const: uint64 VRE_MODE_INFO <- 2;
+$const: uint64 VRE_MODE_VERIFY <- 3;
+$const: uint64 VRE_MODE_LIST_MODULES <- 4;
+$const: uint64 VRE_MODE_CHECK_POLICY <- 5;
+$const: uint64 VRE_MODE_CONFIG <- 6;
+$const: uint64 VRE_MODE_VERSION <- 7;
+$const: uint64 VRE_MODE_HELP <- 8;
+
+$struct: VreArgs {
+    uint64 mode;
+    uint64 seen;
+    uint64 verbosity;
+    uint64 quiet;
+    str text;
+    str target;
+    str app_args;
+    Arr[str:48] val;
+    Arr[uint64:48] cnt;
+}
+$fn:"vre_flag_count"() -> uint64 { $ret 44; }
+# name:kind
+$fn:"vre_flag_row"(uint64 i) -> str {
+    $if (i == 0) { $ret "runtime-home:v"; }
+    $if (i == 1) { $ret "module-path:v"; }
+    $if (i == 2) { $ret "sandbox:v"; }
+    $if (i == 3) { $ret "policy:v"; }
+    $if (i == 4) { $ret "mode:v"; }
+    $if (i == 5) { $ret "jit:v"; }
+    $if (i == 6) { $ret "verify:v"; }
+    $if (i == 7) { $ret "log:v"; }
+    $if (i == 8) { $ret "crash-dir:v"; }
+    $if (i == 9) { $ret "threads:v"; }
+    $if (i == 10) { $ret "vmem-tier:v"; }
+    $if (i == 11) { $ret "color:v"; }
+    $if (i == 12) { $ret "cwd:v"; }
+    $if (i == 13) { $ret "profile:v"; }
+    $if (i == 14) { $ret "env-file:v"; }
+    $if (i == 15) { $ret "timeout:v"; }
+    $if (i == 16) { $ret "kill-after:v"; }
+    $if (i == 17) { $ret "vmem-limit:v"; }
+    $if (i == 18) { $ret "tier-budget:v"; }
+    $if (i == 19) { $ret "clones:v"; }
+    $if (i == 20) { $ret "coexec:v"; }
+    $if (i == 21) { $ret "ecc:v"; }
+    $if (i == 22) { $ret "tc-qos:v"; }
+    $if (i == 23) { $ret "ckpt-interval:v"; }
+    $if (i == 24) { $ret "ckpt-ttl:v"; }
+    $if (i == 25) { $ret "ckpt-quota:v"; }
+    $if (i == 26) { $ret "bin:v"; }
+    $if (i == 27) { $ret "module:v"; }
+    $if (i == 28) { $ret "message-format:v"; }
+    $if (i == 29) { $ret "add-library:r"; }
+    $if (i == 30) { $ret "limit:r"; }
+    $if (i == 31) { $ret "grant:r"; }
+    $if (i == 32) { $ret "deny:r"; }
+    $if (i == 33) { $ret "config:r"; }
+    $if (i == 34) { $ret "env:r"; }
+    $if (i == 35) { $ret "json:b"; }
+    $if (i == 36) { $ret "sarif:b"; }
+    $if (i == 37) { $ret "offline:b"; }
+    $if (i == 38) { $ret "strict:b"; }
+    $if (i == 39) { $ret "dry-run:b"; }
+    $if (i == 40) { $ret "print-config:b"; }
+    $if (i == 41) { $ret "no-boot-image:b"; }
+    $if (i == 42) { $ret "clear-env:b"; }
+    $if (i == 43) { $ret "time:b"; }
+    $ret "";
+}
+# the slot of a flag name, or -1
+$fn:"vre_flag_slot"(str name) -> int64 {
+    $var: uint64 i <- 0;
+    $var: str r <- "";
+    $while (i < vre_flag_count()) {
+        r <- vre_flag_row(i);
+        $if (r.len == name.len + 2 && r[0:name.len] == name) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+$fn:"vre_flag_kind"(uint64 slot) -> uint8 {
+    $var: str r <- vre_flag_row(slot);
+    $ret r[r.len - 1];
+}
+# the value of the flag (empty when absent) and whether it was given
+$fn:"vre_arg"(&VreArgs a, str name) -> str {
+    $var: int64 s <- vre_flag_slot(name);
+    $if (s < 0) { $ret a.text[0:0]; }
+    $ret a.val[s as uint64];
+}
+$fn:"vre_arg_given"(&VreArgs a, str name) -> bool {
+    $var: int64 s <- vre_flag_slot(name);
+    $if (s < 0) { $ret false; }
+    $ret (a.seen & (1 <&s (s as uint64))) != 0;
+}
+# the n-th value (0 based) of a repeatable flag, found again in the command line text
+$fn:"vre_arg_nth"(&VreArgs a, str name, uint64 n) -> str {
+    $var: uint64 pos <- 0;
+    $var: uint64 nx <- 0;
+    $var: uint64 k <- 0;
+    $var: str t <- "";
+    $var: str ln <- "";
+    $while (pos < a.text.len) {
+        ln <- vre_line(a.text, pos, &nx);
+        pos <- nx;
+        $if (ln.len == name.len + 2 && ln[0:2] == "--" && ln[2:ln.len] == name) {
+            $if (k == n) { $ret vre_line(a.text, pos, &nx); }
+            k += 1;
+        }
+        $if (ln.len > name.len + 3 && ln[0:2] == "--" && ln[2:name.len + 2] == name && ln[name.len + 2] == '=') {
+            $if (k == n) { $ret ln[name.len + 3:ln.len]; }
+            k += 1;
+        }
+    }
+    $ret a.text[0:0];
+}
+# validation of one value of a flag (also used for the environment variables of the same name)
+$fn:"vre_flag_check"(str name, str v) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 q <- 0;
+    $if (name == "threads") {
+        $if (v == "auto") { $ret VRE_OK; }
+        $if (vre_u64(v, &n) == false || n == 0) { $ret VRE_E_BAD_FLAG; }
+        $ret VRE_OK;
+    }
+    $if (name == "vmem-tier") {
+        $if (v == "auto" || v == "0" || v == "1" || v == "2" || v == "3" || v == "4" || v == "5") { $ret VRE_OK; }
+        $ret VRE_E_BAD_FLAG;
+    }
+    $if (name == "mode") {
+        $if (v == "ast" || v == "bytecode" || v == "baseline" || v == "tiered") { $ret VRE_OK; }
+        $ret VRE_E_BAD_FLAG;
+    }
+    $if (name == "jit") {
+        $if (v == "on" || v == "off") { $ret VRE_OK; }
+        $ret VRE_E_BAD_FLAG;
+    }
+    $if (name == "verify") {
+        $if (v == "always" || v == "cached" || v == "off") { $ret VRE_OK; }
+        $ret VRE_E_BAD_FLAG;
+    }
+    $if (name == "color") {
+        $if (v == "auto" || v == "always" || v == "never") { $ret VRE_OK; }
+        $ret VRE_E_BAD_FLAG;
+    }
+    $if (name == "timeout" || name == "kill-after" || name == "ckpt-interval" || name == "ckpt-ttl") {
+        $if (vre_dur_parse(v, &n) == false) { $ret VRE_E_BAD_FLAG; }
+        $if (name == "ckpt-ttl" && (n < 1800000 || n > 604800000)) { $ret VRE_E_CKPT_TTL; }
+        $if (name == "ckpt-interval" && n < 250) { $ret VRE_E_CKPT_INTERVAL; }
+        $ret VRE_OK;
+    }
+    $if (name == "clones") {
+        $if (vre_u64(v, &n) == false || n < 1 || n > 1024) { $ret VRE_E_CLONES; }
+        $ret VRE_OK;
+    }
+    $if (name == "tc-qos") {
+        $if (vre_count_fields(v, 58) != 3) { $ret VRE_E_TC_QOS; }
+        $if (vre_u64(vre_field(v, 0, 58), &n) == false || vre_u64(vre_field(v, 1, 58), &q) == false) { $ret VRE_E_TC_QOS; }
+        n <- n + q;
+        $if (vre_u64(vre_field(v, 2, 58), &q) == false || n + q != 100) { $ret VRE_E_TC_QOS; }
+        $ret VRE_OK;
+    }
+    $if (name == "limit" || name == "config" || name == "env") {
+        $if (vre_count_fields(v, 61) < 2 || vre_field(v, 0, 61).len == 0) { $ret VRE_E_BAD_FLAG; }
+        $ret VRE_OK;
+    }
+    $if (name == "vmem-limit" || name == "ckpt-quota") {
+        $if (vre_size_parse(v, &n) == false) { $ret VRE_E_BAD_FLAG; }
+        $ret VRE_OK;
+    }
+    $if (v.len == 0) { $ret VRE_E_BAD_FLAG; }
+    $ret VRE_OK;
+}
+$fn:"vre_args_init"(&VreArgs a, str text) {
+    $var: uint64 i <- 0;
+    a.mode <- 0; a.seen <- 0; a.verbosity <- 0; a.quiet <- 0;
+    a.text <- text; a.target <- text[0:0]; a.app_args <- text[0:0];
+    $while (i < 48) { a.val[i] <- text[0:0]; a.cnt[i] <- 0; i += 1; }
+    $ret;
+}
+# one token of the command line: returns the status; `pos` is the start of the next token; a value flag consumes the next token unless given as --name=value
+$fn:"vre_parse"(&VreArgs a) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 nx <- 0;
+    $var: str t <- "";
+    $var: str name <- "";
+    $var: str v <- "";
+    $var: int64 slot <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 eq <- 0;
+    $var: uint64 bit <- 0;
+    $var: uint8 kind <- 0;
+    a.mode <- VRE_MODE_NONE;
+    $while (pos < a.text.len) {
+        t <- vre_line(a.text, pos, &nx);
+        pos <- nx;
+        $if (a.mode == VRE_MODE_NONE) {
+            $if (t == "run") { a.mode <- VRE_MODE_RUN; }
+            $else { $if (t == "info") { a.mode <- VRE_MODE_INFO; }
+            $else { $if (t == "verify") { a.mode <- VRE_MODE_VERIFY; }
+            $else { $if (t == "list-modules") { a.mode <- VRE_MODE_LIST_MODULES; }
+            $else { $if (t == "check-policy") { a.mode <- VRE_MODE_CHECK_POLICY; }
+            $else { $if (t == "config") { a.mode <- VRE_MODE_CONFIG; }
+            $else { $if (t == "--version" || t == "-V") { $ret VRE_OK + vre_mode_only(a, VRE_MODE_VERSION); }
+            $else { $if (t == "--help" || t == "-h") { $ret VRE_OK + vre_mode_only(a, VRE_MODE_HELP); }
+            $else { $ret VRE_E_BAD_FLAG; } } } } } } } }
+        } $else {
+            $if (t == "--") {
+                $if (pos < a.text.len) { a.app_args <- a.text[pos:a.text.len]; }
+                $ret VRE_OK;
+            }
+            $if (t == "-q") { a.quiet <- 1; }
+            $else { $if (t == "-v") { a.verbosity += 1; }
+            $else { $if (t == "-vv") { a.verbosity += 2; }
+            $else { $if (t.len > 2 && t[0] == '-' && t[1] == '-') {
+                name <- t[2:t.len];
+                eq <- 0;
+                $while (eq < name.len && name[eq] != '=') { eq += 1; }
+                $if (eq < name.len) { v <- name[eq + 1:name.len]; name <- name[0:eq]; eq <- 1; } $else { eq <- 0; }
+                slot <- vre_flag_slot(name);
+                $if (slot < 0) { $ret VRE_E_BAD_FLAG; }
+                kind <- vre_flag_kind(slot as uint64);
+                bit <- 1 <&s (slot as uint64);
+                $if (kind == 'b') {
+                    $if (eq == 1) { $ret VRE_E_BAD_FLAG; }
+                    v <- "true";
+                } $else {
+                    $if (eq == 0) {
+                        $if (pos >= a.text.len) { $ret VRE_E_BAD_FLAG; }
+                        v <- vre_line(a.text, pos, &nx);
+                        pos <- nx;
+                    }
+                    st <- vre_flag_check(name, v);
+                    $if (st != 0) { $ret st; }
+                }
+                $if (kind != 'r' && (a.seen & bit) != 0) { $ret VRE_E_BAD_FLAG; }
+                $if ((a.seen & bit) == 0) { a.val[slot as uint64] <- v; }
+                a.seen <- a.seen | bit;
+                a.cnt[slot as uint64] += 1;
+                v <- "";
+            } $else { $if (t == "-j" || t == "-C") {
+                $if (pos >= a.text.len) { $ret VRE_E_BAD_FLAG; }
+                v <- vre_line(a.text, pos, &nx);
+                pos <- nx;
+                name <- "threads";
+                $if (t == "-C") { name <- "cwd"; }
+                st <- vre_flag_check(name, v);
+                $if (st != 0) { $ret st; }
+                slot <- vre_flag_slot(name);
+                $if ((a.seen & (1 <&s (slot as uint64))) != 0) { $ret VRE_E_BAD_FLAG; }
+                a.val[slot as uint64] <- v;
+                a.seen <- a.seen | (1 <&s (slot as uint64));
+                v <- "";
+            } $else {
+                $if (a.target.len > 0 || a.mode != VRE_MODE_RUN) { $ret VRE_E_BAD_FLAG; }
+                a.target <- t;
+            } } } } }
+        }
+    }
+    $if (a.mode == VRE_MODE_NONE) { $ret VRE_E_BAD_FLAG; }
+    $if (a.mode == VRE_MODE_RUN) {
+        $var: uint64 n <- 0;
+        $if (a.target.len > 0) { n += 1; }
+        $if (vre_arg_given(a, "bin")) { n += 1; }
+        $if (vre_arg_given(a, "module")) { n += 1; }
+        $if (n == 0) { $ret VRE_E_BAD_FLAG; }
+        $if (n > 1) { $ret VRE_E_TARGET_AMBIGUOUS; }
+        $if (a.target.len > 5 && a.target[a.target.len - 5:a.target.len] == ".vtra") { $ret VRE_E_BINARY_INVALID; }
+    }
+    $ret VRE_OK;
+}
+$fn:"vre_mode_only"(&VreArgs a, uint64 m) -> int64 {
+    a.mode <- m;
+    $ret 0;
+}

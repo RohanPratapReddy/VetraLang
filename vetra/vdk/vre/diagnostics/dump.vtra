@@ -1,0 +1,112 @@
+$lang: 6;
+# dump.vtra : the crash dump directory (docs/platform/vre/6 section 8): owner only permissions, an INCOMPLETE marker while it is written, a structure
+# check and the bound crash.keep. The texts of the trap, the guest stack and the module states come from the virtual machine; this part writes them.
+# The name of a dump is <run id>-<yyyymmddThhmmss>; its age is the stamp.
+$import: ../files/confined;
+$import: ./records;
+$import: ../../vlib/vndi/foundation;
+
+$struct: VreDump { str run; str stamp; $list[str] summary; str trap; str stack; str modules; }
+
+$fn: vre_stamp_ok(str s) -> bool {
+    $var: uint64 i <- 0;
+    $if (s.len() != 15) { $ret false; }
+    $while (i < 15) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (i == 8) { $if (c != 84) { $ret false; } }
+        $else $if (c < 48 || c > 57) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: vre_run_id_ok(str s) -> bool {
+    $var: uint64 i <- 0;
+    $if (s.len() == 0 || s.len() > 64) { $ret false; }
+    $while (i < s.len()) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (!((c >= 48 && c <= 57) || (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 45 || c == 95)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: vre_dump_part(int64 root, str name, str leaf, str content) -> bool {
+    $var: $list[uint8] bytes <- vndi_bytes_of(content);
+    $ret vre_at_store(root, vre_text_join(vre_text_join(name, "/"), leaf), &bytes, 384);
+}
+
+# writes the dump below the crash directory; words is log.redact. name receives the directory name
+$fn: vre_dump_write(int64 root, &VreDump d, str words, &mut str name) -> bool {
+    $if (!vre_run_id_ok(d.run) || !vre_stamp_ok(d.stamp)) { $ret false; }
+    $var: str n <- vre_text_join(vre_text_join(d.run, "-"), d.stamp);
+    *name <- n;
+    $if (vre_call_name(vndi_os_mkdirat, root, n, 448) != 0) { $ret false; }
+    $if (!vre_dump_part(root, n, "INCOMPLETE", "")) { $ret false; }
+    $var: $list[uint8] json;
+    json.push(123);
+    vre_json_member(&mut json, "run", d.run);
+    vre_json_fields(&mut json, &d.summary, words);
+    json.push(125);
+    json.push(10);
+    $if (!vre_dump_part(root, n, "summary.json", vndi_list_str(&json))) { $ret false; }
+    $if (!vre_dump_part(root, n, "trap.txt", d.trap) || !vre_dump_part(root, n, "stack.txt", d.stack) || !vre_dump_part(root, n, "modules.txt", d.modules)) { $ret false; }
+    $ret vre_at_unlink(root, vre_text_join(n, "/INCOMPLETE"), false);
+}
+
+$fn: vre_dump_complete(int64 root, str name) -> bool {
+    $var: $list[str] need;
+    need.push("/summary.json"); need.push("/trap.txt"); need.push("/stack.txt"); need.push("/modules.txt");
+    $var: uint64 i <- 0;
+    $while (i < need.len()) {
+        $if (vre_at_kind(root, vre_text_join(name, need[i])) != VRE_KIND_FILE) { $ret false; }
+        i <- i + 1;
+    }
+    $ret vre_at_kind(root, vre_text_join(name, "/INCOMPLETE")) == VRE_KIND_ABSENT;
+}
+
+$fn: vre_dump_remove(int64 root, str name) -> bool {
+    $var: $list[str] files;
+    $if (!vre_at_list(root, name, &mut files)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < files.len()) {
+        $if (!vre_at_unlink(root, vre_text_join(vre_text_join(name, "/"), files[i]), false)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret vre_at_unlink(root, name, true);
+}
+
+$fn: vre_dump_stamp(str name) -> str {
+    $ret vndi_sub(name, name.len() - 15, name.len());
+}
+
+# keeps the newest `keep` dumps; directories of another shape are not touched. removed receives the count
+$fn: vre_dump_prune(int64 root, uint64 keep, &uint64 removed) -> bool {
+    $var: $list[str] all;
+    *removed <- 0;
+    $if (!vre_at_list(root, ".", &mut all)) { $ret false; }
+    $var: $list[str] dumps;
+    $var: uint64 i <- 0;
+    $while (i < all.len()) {
+        $if (all[i].len() > 16 && vre_stamp_ok(vre_dump_stamp(all[i])) && vre_at_kind(root, all[i]) == VRE_KIND_DIR) { dumps.push(all[i]); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < dumps.len()) {
+        # the number of dumps that are newer than this one
+        $var: uint64 newer <- 0;
+        $var: uint64 j <- 0;
+        $var: str mine <- vre_dump_stamp(dumps[i]);
+        $while (j < dumps.len()) {
+            $var: str other <- vre_dump_stamp(dumps[j]);
+            $if (vre_str_before(mine, other) || (mine == other && j > i)) { newer <- newer + 1; }
+            j <- j + 1;
+        }
+        $if (newer >= keep) {
+            $if (!vre_dump_remove(root, dumps[i])) { $ret false; }
+            *removed <- *removed + 1;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}

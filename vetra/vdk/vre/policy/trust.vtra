@@ -1,0 +1,76 @@
+$lang: 6;
+# trust.vtra : trust.yml version 2 in flat form and the signer check (docs/platform/vre/6 section 6.2).
+#   version=2
+#   signer.<id>.scope=image,native,seal-sign   signer.<id>.from=<unix>   signer.<id>.until=<unix>   signer.<id>.rollback_mark=<counter>
+#   revoked.<id>=<reason>
+# vre_trust_check: 0 when the signer may sign `scope` at time `now` with release counter `counter`; else VRE_E_TRUST and *why: 1 unknown signer,
+# 2 revoked, 3 scope not granted, 4 outside the validity window, 5 below the rollback mark, 6 unsupported version.
+$import: ../layout/status;
+$import: ../layout/text;
+
+# does the line start with a + b + c followed by an equal sign; the value after it goes to *val
+$fn:"vre_line_is"(str ln, str a, str b, str c, &str val) -> bool {
+    $var: uint64 n <- a.len + b.len + c.len;
+    $if (ln.len <= n || ln[n] != '=') { $ret false; }
+    $if (ln[0:a.len] != a || ln[a.len:a.len + b.len] != b || ln[a.len + b.len:n] != c) { $ret false; }
+    *val <- ln[n + 1:ln.len];
+    $ret true;
+}
+# the value of the line a + b + c (the last one wins); *found tells whether it exists
+$fn:"vre_kv_cat"(str text, str a, str b, str c, &uint64 found) -> str {
+    $var: uint64 pos <- 0;
+    $var: uint64 nx <- 0;
+    $var: str ln <- "";
+    $var: str res <- "";
+    $var: str tmp <- "";
+    *found <- 0;
+    $while (pos < text.len) {
+        ln <- vre_line(text, pos, &nx);
+        pos <- nx;
+        $if (vre_line_is(ln, a, b, c, &res)) { *found <- 1; }
+    }
+    $if (*found == 0) { $ret text[0:0]; }
+    pos <- 0;
+    $while (pos < text.len) {
+        ln <- vre_line(text, pos, &nx);
+        pos <- nx;
+        $if (vre_line_is(ln, a, b, c, &tmp)) { res <- tmp; }
+    }
+    $ret res;
+}
+$fn:"vre_trust_version"(str trust) -> uint64 {
+    $var: uint64 v <- 0;
+    $if (vre_u64(vre_kv(trust, "version"), &v) == false) { $ret 0; }
+    $ret v;
+}
+$fn:"vre_trust_num"(str trust, str id, str post, uint64 dflt) -> uint64 {
+    $var: uint64 f <- 0;
+    $var: uint64 v <- 0;
+    $var: str s <- vre_kv_cat(trust, "signer.", id, post, &f);
+    $if (f != 0 && vre_u64(s, &v)) { $ret v; }
+    $ret dflt;
+}
+$fn:"vre_trust_check"(str trust, str id, str scope, uint64 now, uint64 counter, &uint64 why) -> int64 {
+    $var: uint64 ver <- vre_trust_version(trust);
+    $var: uint64 f <- 0;
+    $var: str sc <- "";
+    $var: str rv <- "";
+    $var: uint64 from <- 0;
+    $var: uint64 until <- 0;
+    $var: uint64 mark <- 0;
+    $if (ver != 1 && ver != 2) { *why <- 6; $ret VRE_E_TRUST; }
+    rv <- vre_kv_cat(trust, "revoked.", id, "", &f);
+    $if (f != 0) { *why <- 2; $ret VRE_E_TRUST; }
+    sc <- vre_kv_cat(trust, "signer.", id, ".scope", &f);
+    $if (f == 0) { *why <- 1; $ret VRE_E_TRUST; }
+    $if (vre_list_has(sc, scope) == false) { *why <- 3; $ret VRE_E_TRUST; }
+    $if (ver == 2) {
+        from <- vre_trust_num(trust, id, ".from", 0);
+        until <- vre_trust_num(trust, id, ".until", 0);
+        mark <- vre_trust_num(trust, id, ".rollback_mark", 0);
+        $if (now < from || (until != 0 && now > until)) { *why <- 4; $ret VRE_E_TRUST; }
+        $if (counter < mark) { *why <- 5; $ret VRE_E_TRUST; }
+    }
+    *why <- 0;
+    $ret VRE_OK;
+}

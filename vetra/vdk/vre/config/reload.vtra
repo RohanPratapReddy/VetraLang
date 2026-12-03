@@ -1,0 +1,39 @@
+$lang: 6;
+# reload.vtra : what a reload of a running host process may change (docs/platform/vre/5 section 11). A live key takes a restricting value; the limits
+# of the live class may only be lowered. Everything else keeps the value read at launch.
+$import: ../layout/status;
+$import: ../layout/text;
+$import: ./units;
+
+$const: uint64 VRE_RELOAD_START_ONLY <- 0;
+$const: uint64 VRE_RELOAD_LIVE <- 1;
+$const: uint64 VRE_RELOAD_PER_LOAD <- 2;
+$const: uint64 VRE_RELOAD_POLICY <- 3;
+
+$fn:"vre_starts_with"(str s, str p) -> bool { $ret s.len >= p.len && s[0:p.len] == p; }
+
+# keys of no live class are start only
+$fn:"vre_reload_class"(str key) -> uint64 {
+    $if (key == "log.level" || key == "log.filter" || vre_starts_with(key, "diag.") || vre_starts_with(key, "crash.") || key == "limits.output" || key == "limits.wall") { $ret VRE_RELOAD_LIVE; }
+    $if (vre_starts_with(key, "modules.") || vre_starts_with(key, "loading.")) { $ret VRE_RELOAD_PER_LOAD; }
+    $if (vre_starts_with(key, "policy.")) { $ret VRE_RELOAD_POLICY; }
+    $ret VRE_RELOAD_START_ONLY;
+}
+# VRE_OK when the reload applies `after` in place of `before` ("" is unlimited for the two limits)
+$fn:"vre_reload_apply"(str key, str before, str after) -> int64 {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $if (vre_reload_class(key) != VRE_RELOAD_LIVE) { $ret VRE_E_CONFIG_CEILING; }
+    $if (key != "limits.output" && key != "limits.wall") { $ret VRE_OK; }
+    $if (after.len == 0 || after == "-") { $ret VRE_E_CONFIG_CEILING; }
+    $if (key == "limits.wall") {
+        $if (vre_dur_parse(after, &b) == false) { $ret VRE_E_CONFIG_BAD_VALUE; }
+        $if (before.len > 0 && before != "-" && vre_dur_parse(before, &a) == false) { $ret VRE_E_CONFIG_BAD_VALUE; }
+    } $else {
+        $if (vre_size_parse(after, &b) == false) { $ret VRE_E_CONFIG_BAD_VALUE; }
+        $if (before.len > 0 && before != "-" && vre_size_parse(before, &a) == false) { $ret VRE_E_CONFIG_BAD_VALUE; }
+    }
+    $if (b == 0 && a != 0) { $ret VRE_E_CONFIG_CEILING; }
+    $if (a != 0 && b > a) { $ret VRE_E_CONFIG_CEILING; }
+    $ret VRE_OK;
+}

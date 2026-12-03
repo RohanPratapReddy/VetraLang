@@ -1,0 +1,63 @@
+$lang: 6;
+# table.vtra : lookups over the generated table of shipped libraries (layout/shipped). Row fields: 0 stem, 1 family, 2 layer, 3 loading, 4 native,
+# 5 capabilities, 6 dependencies, 7 mask (listed, full, server, container, slim, embedded).
+$import: ../layout/text;
+$import: ./shipped;
+
+$fn:"vre_mod_field"(uint64 i, uint64 f) -> str {
+    $ret vre_field(vre_shipped_row(i), f, 124);
+}
+# the index of a stem, or -1
+$fn:"vre_mod_index"(str stem) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < vre_shipped_count()) {
+        $if (vre_mod_field(i, 0) == stem) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+$fn:"vre_layer_rank"(str layer) -> uint64 {
+    $if (layer == "core") { $ret 0; }
+    $if (layer == "alloc") { $ret 1; }
+    $ret 2;
+}
+# dependencies that name no row of the table ("none" is the empty list)
+$fn:"vre_mod_unresolved"() -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 bad <- 0;
+    $var: str d <- "";
+    $while (i < vre_shipped_count()) {
+        d <- vre_mod_field(i, 6);
+        n <- vre_count_fields(d, 44);
+        k <- 0;
+        $while (k < n) {
+            $if (vre_field(d, k, 44) != "none" && vre_mod_index(vre_field(d, k, 44)) < 0) { bad += 1; }
+            k += 1;
+        }
+        i += 1;
+    }
+    $ret bad;
+}
+# the layer rule: a module depends only on modules of its own layer or a lower one
+$fn:"vre_mod_layer_violations"() -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 bad <- 0;
+    $var: int64 j <- 0;
+    $var: str d <- "";
+    $while (i < vre_shipped_count()) {
+        d <- vre_mod_field(i, 6);
+        n <- vre_count_fields(d, 44);
+        k <- 0;
+        $while (k < n) {
+            j <- vre_mod_index(vre_field(d, k, 44));
+            $if (j >= 0 && vre_layer_rank(vre_mod_field(j as uint64, 2)) > vre_layer_rank(vre_mod_field(i, 2))) { bad += 1; }
+            k += 1;
+        }
+        i += 1;
+    }
+    $ret bad;
+}

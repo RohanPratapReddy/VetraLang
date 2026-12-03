@@ -1,0 +1,30 @@
+$lang: 6;
+# digest.vtra : SHA-256 of runtime files through the library implementation ($std::crypto::hash::digest::sha256); no second hash is written here.
+$import: $std::crypto::hash::digest::sha256;
+$import: ../../vlib/vndi/foundation;
+
+$fn: vre_digest_bytes(&$list[uint8] data) -> $list[uint8] {
+    $var: Sha256 state;
+    hash_sha256_init(&state);
+    $var: Arr[uint8:4096] chunk;
+    $var: uint64 done <- 0;
+    $while (done < data.len()) {
+        $var: uint64 n <- data.len() - done;
+        $if (n > 4096) { n <- 4096; }
+        $var: uint64 i <- 0;
+        $while (i < n) { chunk[i] <- data[done + i]; i <- i + 1; }
+        hash_sha256_update(&state, chunk[0:n]);
+        done <- done + n;
+    }
+    $var: Arr[uint8:32] raw;
+    hash_sha256_finish(&state, raw[0:32]);
+    $var: $list[uint8] out;
+    $var: uint64 k <- 0;
+    $while (k < 32) { out.push(raw[k]); k <- k + 1; }
+    $ret out;
+}
+
+$fn: vre_digest_hex(&$list[uint8] data) -> str {
+    $var: $list[uint8] d <- vre_digest_bytes(data);
+    $ret vndi_hex(&d);
+}

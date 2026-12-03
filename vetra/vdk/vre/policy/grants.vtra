@@ -1,0 +1,166 @@
+$lang: 6;
+# grants.vtra : capability strings class[:action[:target]], program identity, the sandbox profiles and the evaluation order of
+# docs/platform/vre/6 sections 6.1, 6.5 and 7. The result is a fixed grant set; a request is allowed only when a grant covers it, no denial covers it,
+# its class lies below the profile ceiling and, for host services, below the native allow list.
+$import: ../layout/status;
+$import: ../layout/text;
+$import: ./caps;
+$import: ./documents;
+$import: ../../vlib/vndi/foundation;
+
+$struct: VreIdentity { str content_sha256; str signer; str path; }
+$struct: VreGrantSet { str profile; uint64 ceiling; $list[str] grants; $list[str] denies; uint64 clipped; }
+$struct: VreSandbox { uint64 ceiling; bool foreign; uint64 jit_tier; bool blind_constants; uint64 max_memory_mb; uint64 timeout_ms; uint64 max_frames; }
+
+# the built in profiles; false for another name. Zero means "as the limits file says"
+$fn: vre_sandbox_profile(str name, &mut VreSandbox out) -> bool {
+    out.foreign <- false; out.blind_constants <- false; out.jit_tier <- 3; out.max_memory_mb <- 0; out.timeout_ms <- 0; out.max_frames <- 0;
+    $if (name == "$strict") { out.ceiling <- 0; out.jit_tier <- 2; out.blind_constants <- true; out.max_memory_mb <- 512; out.timeout_ms <- 1000; out.max_frames <- 1000000; $ret true; }
+    # fs, env, net
+    $if (name == "$default") { out.ceiling <- 1 | 1024 | 2; $ret true; }
+    # everything but dev
+    $if (name == "$open") { out.ceiling <- 2047 & ~64; out.foreign <- true; $ret true; }
+    $if (name == "$device") { out.ceiling <- 1 | 1024 | 2 | 64; out.jit_tier <- 1; out.max_memory_mb <- 512; out.timeout_ms <- 1000; out.max_frames <- 1000000; $ret true; }
+    $ret false;
+}
+
+$fn: vre_capability_class(str c) -> uint64 {
+    $var: int64 colon <- c.find(":");
+    $var: str head <- c;
+    $if (colon >= 0) { head <- vndi_sub(c, 0, colon as uint64); }
+    $ret vre_cap_bit(head);
+}
+
+$fn: vre_target_covers(str granted, str asked) -> bool {
+    $if (granted == asked) { $ret true; }
+    # a path covers what lies below it
+    $if (granted.len() > 0 && granted.byte_at(0) == 47) {
+        $if (asked.len() <= granted.len() || !asked.starts_with(granted)) { $ret false; }
+        $ret granted.byte_at(granted.len() - 1) == 47 || asked.byte_at(granted.len()) == 47;
+    }
+    # "*.name:port" covers any host below the name with that port
+    $if (granted.starts_with("*.")) {
+        $var: str suffix <- vndi_sub(granted, 1, granted.len());
+        $if (asked.len() <= suffix.len()) { $ret false; }
+        $ret vndi_sub(asked, asked.len() - suffix.len(), asked.len()) == suffix;
+    }
+    $ret false;
+}
+
+# a path component ".." in a request is never covered
+$fn: vre_request_clean(str c) -> bool {
+    $ret !(c.contains("/../") || (c.len() >= 3 && vndi_sub(c, c.len() - 3, c.len()) == "/.."));
+}
+
+$fn: vre_capability_covers(str granted, str asked) -> bool {
+    $if (granted == asked) { $ret true; }
+    $var: int64 g <- granted.find(":");
+    $if (g < 0) { $ret asked.len() > granted.len() && asked.starts_with(granted) && asked.byte_at(granted.len()) == 58; }
+    $var: int64 a <- asked.find(":");
+    $if (a != g || vndi_sub(asked, 0, a as uint64) != vndi_sub(granted, 0, g as uint64)) { $ret false; }
+    $var: str rest <- vndi_sub(granted, g as uint64 + 1, granted.len());
+    $var: str want <- vndi_sub(asked, a as uint64 + 1, asked.len());
+    $var: int64 g2 <- rest.find(":");
+    $if (g2 < 0) { $ret want == rest || (want.len() > rest.len() && want.starts_with(rest) && want.byte_at(rest.len()) == 58); }
+    $var: int64 a2 <- want.find(":");
+    $if (a2 != g2 || vndi_sub(want, 0, a2 as uint64) != vndi_sub(rest, 0, g2 as uint64)) { $ret false; }
+    $ret vre_target_covers(vndi_sub(rest, g2 as uint64 + 1, rest.len()), vndi_sub(want, a2 as uint64 + 1, want.len()));
+}
+
+# "*" stands for any bytes inside one path component
+$fn: vre_glob(str pattern, uint64 p, str text, uint64 t, uint64 depth) -> bool {
+    $while (p < pattern.len()) {
+        $if (pattern.byte_at(p) == 42) {
+            $if (depth > 8) { $ret false; }
+            $var: uint64 k <- t;
+            $while (true) {
+                $if (vre_glob(pattern, p + 1, text, k, depth + 1)) { $ret true; }
+                $if (k >= text.len() || text.byte_at(k) == 47) { $ret false; }
+                k <- k + 1;
+            }
+        }
+        $if (t >= text.len() || text.byte_at(t) != pattern.byte_at(p)) { $ret false; }
+        p <- p + 1;
+        t <- t + 1;
+    }
+    $ret t == text.len();
+}
+
+$fn: vre_entry_matches(&VreProgramEntry e, &VreIdentity id) -> bool {
+    $if (e.kind == "content_sha256") { $ret id.content_sha256.len() > 0 && e.value == id.content_sha256; }
+    $if (e.kind == "signer") { $ret id.signer.len() > 0 && e.value == id.signer; }
+    $ret id.path.len() > 0 && vre_glob(e.value, 0, id.path, 0, 0);
+}
+
+# the class bits a native allow list leaves open
+$fn: vre_native_classes(&VreNativeList n) -> uint64 {
+    $var: uint64 bits <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n.classes.len()) { bits <- bits | vre_cap_bit(n.classes[i]); i <- i + 1; }
+    $if (!n.deny_unlisted) { bits <- 2047; }
+    $ret bits;
+}
+
+# is the service bound at all
+$fn: vre_native_bound(&VreNativeList n, str service) -> bool {
+    $if (!n.deny_unlisted) { $ret true; }
+    $ret vndi_strings_contain(&n.services, service);
+}
+
+# steps one to seven: select the entry, take the profile ceiling, clip the grants, collect the denials, intersect with the native classes, apply the
+# command line (a grant of the command line stays below the same ceiling; a sandbox of the command line may only narrow it), freeze
+$fn: vre_grants_evaluate(&VreGrantTable table, &VreNativeList natives, &VreIdentity id, str run_sandbox, &$list[str] run_grants, &$list[str] run_denies, &mut VreGrantSet out) -> int64 {
+    $var: str profile <- table.default_profile;
+    $var: $list[str] asked;
+    $var: $list[str] denies <- vndi_strings_copy(&table.denies);
+    $var: uint64 i <- 0;
+    $while (i < table.programs.len()) {
+        $if (vre_entry_matches(&table.programs[i], id)) {
+            $if (table.programs[i].profile.len() > 0) { profile <- table.programs[i].profile; }
+            asked <- vndi_strings_copy(&table.programs[i].grants);
+            $var: uint64 d <- 0;
+            $while (d < table.programs[i].denies.len()) { denies.push(table.programs[i].denies[d]); d <- d + 1; }
+            $break;
+        }
+        i <- i + 1;
+    }
+    $var: VreSandbox box;
+    $if (!vre_sandbox_profile(profile, &mut box)) { $ret VRE_E_SANDBOX; }
+    $var: uint64 ceiling <- box.ceiling;
+    $if (run_sandbox.len() > 0) {
+        $var: VreSandbox narrow;
+        $if (!vre_sandbox_profile(run_sandbox, &mut narrow)) { $ret VRE_E_SANDBOX; }
+        ceiling <- ceiling & narrow.ceiling;
+        $if (run_sandbox == "$strict") { profile <- run_sandbox; }
+    }
+    ceiling <- ceiling & vre_native_classes(natives);
+    i <- 0;
+    $while (i < run_grants.len()) { asked.push(run_grants[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < run_denies.len()) { denies.push(run_denies[i]); i <- i + 1; }
+    $var: $list[str] kept;
+    $var: uint64 clipped <- 0;
+    i <- 0;
+    $while (i < asked.len()) {
+        $var: uint64 bit <- vre_capability_class(asked[i]);
+        $if (bit == 0) { $ret VRE_E_SANDBOX; }
+        $if ((bit & ceiling) != 0) { kept.push(asked[i]); } $else { clipped <- clipped + 1; }
+        i <- i + 1;
+    }
+    out.profile <- profile;
+    out.ceiling <- ceiling;
+    out.grants <- kept;
+    out.denies <- denies;
+    out.clipped <- clipped;
+    $ret VRE_OK;
+}
+
+$fn: vre_grant_allows(&VreGrantSet s, str request) -> bool {
+    $var: uint64 bit <- vre_capability_class(request);
+    $if (bit == 0 || (bit & s.ceiling) == 0 || !vre_request_clean(request)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < s.denies.len()) { $if (vre_capability_covers(s.denies[i], request)) { $ret false; } i <- i + 1; }
+    i <- 0;
+    $while (i < s.grants.len()) { $if (vre_capability_covers(s.grants[i], request)) { $ret true; } i <- i + 1; }
+    $ret false;
+}

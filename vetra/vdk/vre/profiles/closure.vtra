@@ -1,0 +1,102 @@
+$lang: 6;
+# closure.vtra : dependency closure over the shipped table, the closure rule of a profile, the link check of an image and the boot set.
+$import: ../layout/text;
+$import: ../library/shipped;
+$import: ../library/table;
+$import: ./membership;
+
+# the closure of the flagged roots in place; returns the member count
+$fn:"vre_closure"(&[uint8] m) -> uint64 {
+    $var: bool changed <- true;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: str d <- "";
+    $var: int64 j <- 0;
+    $while (changed) {
+        changed <- false;
+        i <- 0;
+        $while (i < vre_shipped_count()) {
+            $if (m[i] != 0) {
+                d <- vre_mod_field(i, 6);
+                k <- 0;
+                $while (k < vre_count_fields(d, 44)) {
+                    j <- vre_mod_index(vre_field(d, k, 44));
+                    $if (j >= 0 && m[j as uint64] == 0) { m[j as uint64] <- 1; changed <- true; }
+                    k += 1;
+                }
+            }
+            i += 1;
+        }
+    }
+    $ret vre_set_count(m);
+}
+# members whose dependencies are not all members (the rule: every profile is dependency closed)
+$fn:"vre_profile_open_edges"(&[uint8] m) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 bad <- 0;
+    $var: str d <- "";
+    $var: int64 j <- 0;
+    $while (i < vre_shipped_count()) {
+        $if (m[i] != 0) {
+            d <- vre_mod_field(i, 6);
+            k <- 0;
+            $while (k < vre_count_fields(d, 44)) {
+                j <- vre_mod_index(vre_field(d, k, 44));
+                $if (j >= 0 && m[j as uint64] == 0) { bad += 1; }
+                k += 1;
+            }
+        }
+        i += 1;
+    }
+    $ret bad;
+}
+# the std imports of an image (comma list of stems) against a profile: the number of modules of the closure that the profile lacks
+# (the check of an image against a profile; the first missing stem is the lowest row index flagged in `missing`)
+$fn:"vre_check_profile"(str imports, &[uint8] profile, &[uint8] missing) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 bad <- 0;
+    vre_set_clear(missing);
+    vre_set_add_list(missing, imports);
+    vre_closure(missing);
+    $while (i < vre_shipped_count()) {
+        $if (missing[i] != 0 && profile[i] == 0) { bad += 1; } $else { missing[i] <- 0; }
+        i += 1;
+    }
+    $ret bad;
+}
+# the boot set of a member set: the eager members
+$fn:"vre_boot_set"(&[uint8] m, &[uint8] eager) -> uint64 {
+    $var: uint64 i <- 0;
+    vre_set_clear(eager);
+    $while (i < vre_shipped_count()) {
+        $if (m[i] != 0 && vre_mod_field(i, 3) == "eager") { eager[i] <- 1; }
+        i += 1;
+    }
+    $ret vre_set_count(eager);
+}
+# the runtime manifest of an installed tree in flat form (lines modules.<stem>.family=<family>) against a member set:
+# 0 when it lists exactly the members with their families, else the status of the first problem (not a member, family differs, count differs)
+$fn:"vre_manifest_check"(str manifest, &[uint8] m) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 nx <- 0;
+    $var: uint64 n <- 0;
+    $var: str ln <- "";
+    $var: str key <- "";
+    $var: int64 j <- 0;
+    $while (pos < manifest.len) {
+        ln <- vre_line(manifest, pos, &nx);
+        pos <- nx;
+        $if (ln.len > 8 && ln[0:8] == "modules.") {
+            key <- vre_field(ln, 0, 61);
+            $if (key.len > 7 && key[key.len - 7:key.len] == ".family") {
+                j <- vre_mod_index(key[8:key.len - 7]);
+                $if (j < 0 || m[j as uint64] == 0) { $ret 27; }
+                $if (vre_field(ln, 1, 61) != vre_mod_field(j as uint64, 1)) { $ret 22; }
+                n += 1;
+            }
+        }
+    }
+    $if (n != vre_set_count(m)) { $ret 27; }
+    $ret 0;
+}
