@@ -113,7 +113,7 @@ formatting, containers, tensors, 16 bit floats, closures, async.
 
 `_base/pipe`, `_base/re` and the math self test import the engines (`engines-importers.md`), so a rewritten engine should also build with compl.
 
-Probed on 2026-12-03 with one small program per form against compl built by the seed route from commit `a1fae0e9a`.
+Probed on 2026-12-03 with one small program per form against compl built by the seed route from commit `73e6f2883`.
 
 | Form mvc accepts | compl | What a file that must build with both does |
 | :--- | :--- | :--- |
@@ -126,7 +126,6 @@ Probed on 2026-12-03 with one small program per form against compl built by the 
 | `float80` | refused | `float64` |
 | `[value; count]` | refused | write the list, or fill in a loop |
 | `<&s=` and the other compound shift | refused | `x <- x <&s n` |
-| `fn main()` without parameters | refused | `main(int64 argc, ptr argv)` |
 | `$import: user`, `core`, `kernel` | refused (the libraries are mvc's) | none |
 | `$asm` with AT&T instructions | refused (compl assembles its own instruction set) | keep in files only mvc builds |
 | `--profile=firmware` or `kernel` | no such option | |
@@ -138,20 +137,20 @@ The first row is a fault of compl worth fixing: a layout silently differs.
 
 ## Verification
 
-On 2026-12-03, x86-64 Linux, with mvc built by itself.
+On 2026-12-03, x86-64 Linux, with mvc built by itself. Final commit with the borrow check: `73e6f2883`.
 
 | Check | Result |
 | :--- | :--- |
-| `bootstrap.sh` from a `git archive` of commit `a1fae0e9a` | chain from the assembly seed run twice (60 s, 63 s, 75 MB) and chain through a published compl (5.8 s): identical binaries |
+| `bootstrap.sh` from a `git archive` of commit `73e6f2883` (also run at `a1fae0e9a`) | chain from the assembly seed run twice (about 60 s, 83 MB) and chain through a published compl (6 s): identical binaries |
 | first stage and self built mvc | emit identical assembly |
 | mvc builds the compl core (4.3 s, 208 MB), which builds full compl | that compiler rebuilds itself byte for byte and is identical to the seed route of the same commit |
-| compl's test layer on both | 272 pass, 15 fail, the same list (the tests are untracked working files, partly ahead of the committed compl) |
-| `run_tests.sh` (run, refuse, compare, link) | 197 passed, 0 failed |
-| `differential.py`, checks on | 1500 programs, 72,000 compared calls, 0 differences from clang (calls where both sides give a NaN are not compared) |
-| `differential.py`, checks off | 200 programs, 9,600 calls, 0 differences |
+| compl's test layer on both | 287 pass, 0 fail with either (at the earlier commit, with older compl: 272 and 15, the same list) |
+| `run_tests.sh` (run, refuse, compare, link) | 255 passed, 0 failed |
+| `differential.py`, checks on | 1500 programs, 72,000 compared calls, and 300 more (14,400) with the final compiler: 0 differences from clang (calls where both sides give a NaN are not compared) |
+| `differential.py`, checks off | 200 programs (9,600 calls), and 150 more (7,200) after the shift rule changed: 0 differences |
 | `traps.py` | 23,533 cases, 0 failed |
-| `fuzz.py` | seed 7: 1500 cases, 0 failed; seed 1234: 5000 cases (260 accepted, 4740 refused), 0 failed |
-| `subset.sh` (compl's test programs) | 206 runnable, 46 built by both (6 in the relaxed dialect), 45 agree; `shifts` differs by design: mvc traps on a shift by the width or more while checks are on |
+| `fuzz.py` | seed 7: 1500 cases, 0 failed; seed 1234: 5000 cases (260 accepted, 4740 refused), 0 failed; borrow check seeds only, seed 5: 2500 cases, 0 failed |
+| `subset.sh` (compl's test programs) | 208 runnable, 51 built by both (6 in the relaxed dialect), 50 agree; `shifts` differs by design: mvc traps on a shift by the width or more while checks are on |
 
 Faults found by the tests and fixed, each with a test: `$extern` variables were not parsed; wrapping operators on typed constants reported
 "constant overflows"; a failed assembler or linker left a partial output; enum variants separated by `;` were refused; `--sync=honor` was not the
