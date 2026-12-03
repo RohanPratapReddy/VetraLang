@@ -2,6 +2,8 @@ $lang: 6;
 # Small floating point operations: exact integer range, clamping by size, positive difference, whole powers and
 # the neighbouring single and half precision values.
 $import: ../../../stdlib/math/numerics/float/scalar/core;
+$import: ../../../stdlib/math/core;
+$import: ./special;
 
 $const: float64 _FF_EXACT <- 9007199254740991.0;
 
@@ -102,4 +104,33 @@ $fn: float_from_half_bits(bits: uint16) -> float64 {
     }
     $if (b >= 32768) { $ret 0.0 - size; }
     $ret size;
+}
+
+$const: float64 _FF_LN_TWO <- 0.6931471805599453;
+$const: float64 _FF_LN_TEN <- 2.302585092994046;
+$const: float64 _FF_PI <- 3.141592653589793;
+
+$fn: float_two_power_minus_one(x: float64) -> float64 { $ret special_exp_minus_one(x * _FF_LN_TWO); }
+$fn: float_ten_power_minus_one(x: float64) -> float64 { $ret special_exp_minus_one(x * _FF_LN_TEN); }
+$fn: float_log_two_one_plus(x: float64) -> float64 { $ret special_log_one_plus(x) / _FF_LN_TWO; }
+$fn: float_log_ten_one_plus(x: float64) -> float64 { $ret special_log_one_plus(x) / _FF_LN_TEN; }
+
+# the angle of the point in half turns
+$fn: float_angle_in_half_turns(y: float64, x: float64) -> float64 { $ret math_atan2_f64(y, x) / _FF_PI; }
+
+# the length of a three component vector, scaled by the largest component so that squares do not overflow
+$fn: float_length_three(x: float64, y: float64, z: float64) -> float64 {
+    $var: float64 a <- fabs(x);
+    $var: float64 b <- fabs(y);
+    $var: float64 c <- fabs(z);
+    $var: float64 top <- a;
+    $if (b > top) { top <- b; }
+    $if (c > top) { top <- c; }
+    $if (a > 1.7976931348623157e308 || b > 1.7976931348623157e308 || c > 1.7976931348623157e308) { $ret 1.0 / 0.0; }
+    $if (x != x || y != y || z != z) { $ret num_f_nan(); }
+    $if (top == 0.0) { $ret 0.0; }
+    a <- a / top;
+    b <- b / top;
+    c <- c / top;
+    $ret top * num_sqrt(a * a + b * b + c * c);
 }
