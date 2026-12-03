@@ -137,12 +137,10 @@ $impl: HankEngine {
         $ret num_inv_laplace_checked(F, t, abscissa, tol);
     }
 
-    $mtd: solve_inv_laplace_talbot(F: $fn(Complex64) -> Complex64, t: float64, m: uint64) -> float64 {
-        $ret num_inv_laplace_talbot(F, t, m);
-    }
-
-    $mtd: solve_inv_laplace_stehfest(F: $fn(float64) -> float64, t: float64) -> float64 {
-        $ret num_inv_laplace_stehfest(F, t);
+    # Real axis samples only; converged = false means undetermined. The unguarded contour
+    # and Stehfest kernels are in core and are not offered as engine answers.
+    $mtd: solve_inv_laplace_stehfest(F: $fn(float64) -> float64, t: float64, tol: float64) -> QuadResult {
+        $ret num_inv_laplace_stehfest_checked(F, t, tol);
     }
 
     $mtd: solve_fourier_filon(f: $fn(float64) -> float64, w: float64, conv: TransformConv, a: float64, b: float64, n_panels: uint64) -> Complex64 {
