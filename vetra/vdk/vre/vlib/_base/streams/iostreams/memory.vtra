@@ -1,0 +1,111 @@
+$lang: 6;
+# memory.vtra : streams over caller storage (doc 3.2 string streams, 3.3 span streams), built on the io Cursor.
+#   $struct:OSpanStream { cur w os }          OSpanStream_new(&OSpanStream s, &[uint8] storage)       fixed capacity, no allocation
+#   OSpanStream_os(&OSpanStream s) -> &OStream               the output stream to insert into (the record must not move after _new)
+#   OSpanStream_str(&OSpanStream s) -> str                   the bytes written; OSpanStream_clear_contents(s) empties it
+#   A write that does not fit writes nothing and sets BadBit | FailBit, status 0 - ERR_STRM_BUFFER_OVERFLOW (checked by OSpanStream_write, which is the guarded form of OStream_write)
+#   $struct:IStringStream { cur r is }       IStringStream_new(&IStringStream s, str text, &[uint8] copy_storage, &[uint8] buffer)    reads a copy of text
+#   IStringStream_is(&IStringStream s) -> &IStream
+#   $struct:StringStream { cur w r os is }   StringStream_new(&StringStream s, &[uint8] storage, &[uint8] buffer)     one buffer for output and input (BytesIO)
+#   StringStream_os(&StringStream s) -> &OStream, StringStream_is(&StringStream s) -> &IStream, StringStream_str(&StringStream s) -> str
+#   (input reads the bytes written so far from the start; StringStream_rewind(s) restarts reading and clears the input state)
+
+$import: ../../stdio/direct;
+$import: ./state;
+$import: ./ostream;
+$import: ./istream;
+
+$struct:OSpanStream {
+    Cursor cur;
+    Writer w;
+    OStream os;
+}
+
+$fn:"OSpanStream_new"(&OSpanStream s, &[uint8] storage) {
+    Cursor_new(&s.cur, storage, 0, true);
+    Writer_of_cursor(&s.cur, &s.w);
+    OStream_new(&s.os, &s.w);
+    $ret;
+}
+
+$fn:"OSpanStream_os"(&OSpanStream s) -> &OStream { $ret &s.os; }
+$fn:"OSpanStream_str"(&OSpanStream s) -> str { $ret Cursor_getvalue(&s.cur); }
+
+$fn:"OSpanStream_clear_contents"(&OSpanStream s) {
+    Cursor_truncate(&s.cur, 0);
+    Cursor_set_position(&s.cur, 0);
+    OStream_clear(&s.os);
+    $ret;
+}
+
+$fn:"OSpanStream_write"(&OSpanStream s, str data) -> int64 {
+    $if (data.len > s.cur.data.len - Cursor_position(&s.cur)) {
+        ios_setstate(&s.os.ios, STRM_BADBIT | STRM_FAILBIT);
+        $ret strm_err(ERR_STRM_BUFFER_OVERFLOW);
+    }
+    $ret OStream_write(&s.os, data);
+}
+
+$struct:IStringStream {
+    Cursor cur;
+    Reader r;
+    IStream is;
+}
+
+$fn:"IStringStream_new"(&IStringStream s, str text, &[uint8] copy_storage, &[uint8] buffer) -> int64 {
+    $var: uint64 i <- 0;
+    $if (text.len > copy_storage.len) { $ret strm_err(ERR_STRM_BUFFER_OVERFLOW); }
+    $while (i < text.len) { copy_storage[i] <- text[i]; i += 1; }
+    Cursor_new(&s.cur, copy_storage, text.len, false);
+    Reader_of_cursor(&s.cur, &s.r);
+    IStream_new(&s.is, &s.r, buffer);
+    $ret 0;
+}
+
+$fn:"IStringStream_is"(&IStringStream s) -> &IStream { $ret &s.is; }
+
+$struct:StringStream {
+    Cursor cur;
+    Writer w;
+    Reader r;
+    OStream os;
+    IStream is;
+    uint64 rpos;
+}
+
+$fn:"strm_ss_read"(ptr ctx, &[uint8] dst) -> int64 {
+    $var: &StringStream s <- ctx as &StringStream;
+    $var: uint64 take <- 0;
+    $var: uint64 i <- 0;
+    $if (s.rpos >= s.cur.len) { $ret 0; }
+    take <- s.cur.len - s.rpos;
+    $if (take > dst.len) { take <- dst.len; }
+    $while (i < take) { dst[i] <- s.cur.data[s.rpos + i]; i += 1; }
+    s.rpos += take;
+    $ret take as int64;
+}
+
+# input and output share the storage with separate positions: writes go to the end of the cursor, reads from the read position
+$fn:"StringStream_new"(&StringStream s, &[uint8] storage, &[uint8] buffer) {
+    Cursor_new(&s.cur, storage, 0, true);
+    Writer_of_cursor(&s.cur, &s.w);
+    s.r.ctx <- s as ptr;
+    s.r.read <- &strm_ss_read;
+    OStream_new(&s.os, &s.w);
+    IStream_new(&s.is, &s.r, buffer);
+    s.rpos <- 0;
+    $ret;
+}
+
+$fn:"StringStream_os"(&StringStream s) -> &OStream { $ret &s.os; }
+$fn:"StringStream_is"(&StringStream s) -> &IStream { $ret &s.is; }
+$fn:"StringStream_str"(&StringStream s) -> str { $ret Cursor_getvalue(&s.cur); }
+
+$fn:"StringStream_rewind"(&StringStream s) {
+    s.rpos <- 0;
+    s.is.pos <- 0;
+    s.is.len <- 0;
+    s.is.consumed <- 0;
+    IStream_clear(&s.is);
+    $ret;
+}

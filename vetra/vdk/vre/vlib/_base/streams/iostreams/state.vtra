@@ -1,0 +1,97 @@
+$lang: 6;
+# state.vtra : stream state bits, open modes, seek directions, format flags, the format state of a stream and the StreamError codes (doc 2.1, 10.1, 10.2).
+# Status convention of the module: an int64 that is 0 or a count on success and 0 - code (the negated StreamError code) on failure.
+#   $struct:IosBase { state flags width precision fill }          default flags DEC | RIGHT | SKIPWS, width 0, precision 6, fill ' '
+#   ios_init(&IosBase b)
+#   ios_good, ios_eof, ios_fail (true for FailBit or BadBit), ios_bad (&IosBase) -> bool;  ios_rdstate(&IosBase) -> uint64
+#   ios_clear(&IosBase b, uint64 state), ios_setstate(&IosBase b, uint64 bits)
+#   ios_setf(&IosBase b, uint64 flags, uint64 mask) -> uint64      clears mask first and returns the old flags; ios_setf_all(b, flags) only ORs
+#   ios_unsetf(&IosBase b, uint64 flags)
+
+$const: uint64 STRM_GOODBIT <- 0;
+$const: uint64 STRM_BADBIT <- 1;
+$const: uint64 STRM_EOFBIT <- 2;
+$const: uint64 STRM_FAILBIT <- 4;
+
+$const: uint64 STRM_MODE_IN <- 1;
+$const: uint64 STRM_MODE_OUT <- 2;
+$const: uint64 STRM_MODE_BINARY <- 4;
+$const: uint64 STRM_MODE_AT_END <- 8;
+$const: uint64 STRM_MODE_APP <- 16;
+$const: uint64 STRM_MODE_TRUNC <- 32;
+$const: uint64 STRM_MODE_NO_REPLACE <- 64;
+
+$const: uint64 STRM_SEEK_BEG <- 0;
+$const: uint64 STRM_SEEK_CUR <- 1;
+$const: uint64 STRM_SEEK_END <- 2;
+
+$const: uint64 STRM_FMT_DEC <- 0x0001;
+$const: uint64 STRM_FMT_OCT <- 0x0002;
+$const: uint64 STRM_FMT_HEX <- 0x0004;
+$const: uint64 STRM_FMT_LEFT <- 0x0008;
+$const: uint64 STRM_FMT_RIGHT <- 0x0010;
+$const: uint64 STRM_FMT_INTERNAL <- 0x0020;
+$const: uint64 STRM_FMT_FIXED <- 0x0040;
+$const: uint64 STRM_FMT_SCIENTIFIC <- 0x0080;
+$const: uint64 STRM_FMT_BOOL_ALPHA <- 0x0100;
+$const: uint64 STRM_FMT_SHOW_BASE <- 0x0200;
+$const: uint64 STRM_FMT_SHOW_POINT <- 0x0400;
+$const: uint64 STRM_FMT_SHOW_POS <- 0x0800;
+$const: uint64 STRM_FMT_SKIP_WS <- 0x1000;
+$const: uint64 STRM_FMT_UPPERCASE <- 0x2000;
+$const: uint64 STRM_FMT_UNIT_BUF <- 0x4000;
+$const: uint64 STRM_FMT_BASE_FIELD <- 0x0007;
+$const: uint64 STRM_FMT_ADJUST_FIELD <- 0x0038;
+$const: uint64 STRM_FMT_FLOAT_FIELD <- 0x00C0;
+
+$const: uint64 ERR_STRM_FILE_OPEN_FAILED <- 14220;
+$const: uint64 ERR_STRM_STREAM_FAIL_OR_EOF <- 14221;
+$const: uint64 ERR_STRM_STREAM_BAD_IO <- 14222;
+$const: uint64 ERR_STRM_INVALID_SEEK_DIR <- 14223;
+$const: uint64 ERR_STRM_SYNCSTREAM_EMIT_FAILED <- 14224;
+$const: uint64 ERR_STRM_INVALID_FORMAT_STRING <- 14225;
+$const: uint64 ERR_STRM_WOULD_BLOCK <- 14226;
+$const: uint64 ERR_STRM_FORMAT_PARSE <- 14227;
+$const: uint64 ERR_STRM_BUFFER_OVERFLOW <- 14228;
+$const: uint64 ERR_STRM_ENCODING <- 14229;
+
+$struct:IosBase {
+    uint64 state;
+    uint64 flags;
+    uint64 width;
+    uint64 precision;
+    uint64 fill;
+}
+
+$fn:"strm_err"(uint64 code) -> int64 { $ret 0 - (code as int64); }
+
+$fn:"ios_init"(&IosBase b) {
+    b.state <- 0;
+    b.flags <- STRM_FMT_DEC | STRM_FMT_RIGHT | STRM_FMT_SKIP_WS;
+    b.width <- 0;
+    b.precision <- 6;
+    b.fill <- 32;
+    $ret;
+}
+
+$fn:"ios_rdstate"(&IosBase b) -> uint64 { $ret b.state; }
+$fn:"ios_good"(&IosBase b) -> bool { $ret b.state == 0; }
+$fn:"ios_eof"(&IosBase b) -> bool { $ret (b.state & STRM_EOFBIT) != 0; }
+$fn:"ios_fail"(&IosBase b) -> bool { $ret (b.state & (STRM_FAILBIT | STRM_BADBIT)) != 0; }
+$fn:"ios_bad"(&IosBase b) -> bool { $ret (b.state & STRM_BADBIT) != 0; }
+$fn:"ios_clear"(&IosBase b, uint64 state) { b.state <- state; $ret; }
+$fn:"ios_setstate"(&IosBase b, uint64 bits) { b.state <- b.state | bits; $ret; }
+
+$fn:"ios_setf"(&IosBase b, uint64 flags, uint64 mask) -> uint64 {
+    $var: uint64 old <- b.flags;
+    b.flags <- (b.flags & ~mask) | (flags & mask);
+    $ret old;
+}
+
+$fn:"ios_setf_all"(&IosBase b, uint64 flags) -> uint64 {
+    $var: uint64 old <- b.flags;
+    b.flags <- b.flags | flags;
+    $ret old;
+}
+
+$fn:"ios_unsetf"(&IosBase b, uint64 flags) { b.flags <- b.flags & ~flags; $ret; }

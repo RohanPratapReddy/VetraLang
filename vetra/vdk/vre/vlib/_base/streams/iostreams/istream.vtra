@@ -1,0 +1,347 @@
+$lang: 6;
+# istream.vtra : buffered, formatted input over an io Reader (doc 2.2 istream, 4.1, 8.2, 8.3, 10.1) in the concrete form of this language level.
+#   $struct:IStream { r buf pos len ios gcount consumed }          the buffer is storage that the caller provides (at least 1 byte; 64 or more is sensible)
+#   IStream_new(&IStream s, &Reader r, &[uint8] storage)
+#   IStream_peek(&IStream s) -> int64          the next byte (0..255) without consuming it; -1 at the end (EofBit); 0 - code on failure
+#   IStream_get(&IStream s, &uint64 byte) -> int64      1 and the byte, 0 at the end (EofBit | FailBit), 0 - code on failure
+#   IStream_unget(&IStream s) -> int64         back one byte of the buffer (0), else FailBit and 0 - ERR_STRM_STREAM_FAIL_OR_EOF
+#   IStream_read(&IStream s, &[uint8] dst) -> int64      bytes read (gcount); fewer than dst.len sets EofBit | FailBit
+#   IStream_getline(&IStream s, &[uint8] out, uint64 delim, &uint64 n) -> int64    0 and n = line length without the delimiter, which is consumed;
+#                                              the end before any byte: EofBit | FailBit and 0 - ERR_STRM_STREAM_FAIL_OR_EOF; out full: FailBit and 0 - ERR_STRM_BUFFER_OVERFLOW
+#   IStream_ignore(&IStream s, uint64 n, int64 delim) -> int64         discards up to n bytes or through delim (delim -1: no delimiter); returns the count
+#   Extraction (doc 8.3; skips white space when SKIP_WS is set; the base is the BASE_FIELD of the format state; failure is FailBit and 0 - ERR_STRM_FORMAT_PARSE
+#   with the value untouched, overflow likewise): IStream_extract_u64(s, &uint64 v), IStream_extract_i64(s, &int64 v), IStream_extract_char(s, &uint64 byte),
+#   IStream_extract_bool(s, &uint64 v) (0 / 1, or true / false under BOOL_ALPHA), IStream_extract_word(s, &[uint8] dst, &uint64 n)
+#   State: IStream_good eof fail bad (s), IStream_clear(s), IStream_gcount(s) -> uint64, IStream_tellg(s) -> uint64 (bytes consumed), IStream_skipws(s)
+#   Reader_of_istream(&IStream s, &Reader out)         the stream as a Reader again (the buffered bytes first)
+
+$import: ../../stdio/direct;
+$import: ./state;
+
+$struct:IStream {
+    Reader r;
+    &[uint8] buf;
+    uint64 pos;
+    uint64 len;
+    IosBase ios;
+    uint64 gcount;
+    uint64 consumed;
+}
+
+$fn:"IStream_new"(&IStream s, &Reader r, &[uint8] storage) {
+    s.r <- *r;
+    s.buf <- storage;
+    s.pos <- 0;
+    s.len <- 0;
+    ios_init(&s.ios);
+    s.gcount <- 0;
+    s.consumed <- 0;
+    $ret;
+}
+
+$fn:"IStream_good"(&IStream s) -> bool { $ret ios_good(&s.ios); }
+$fn:"IStream_eof"(&IStream s) -> bool { $ret ios_eof(&s.ios); }
+$fn:"IStream_fail"(&IStream s) -> bool { $ret ios_fail(&s.ios); }
+$fn:"IStream_bad"(&IStream s) -> bool { $ret ios_bad(&s.ios); }
+$fn:"IStream_clear"(&IStream s) { ios_clear(&s.ios, 0); $ret; }
+$fn:"IStream_gcount"(&IStream s) -> uint64 { $ret s.gcount; }
+$fn:"IStream_tellg"(&IStream s) -> uint64 { $ret s.consumed; }
+
+# make at least one byte available: 1, 0 at the end of input, or 0 - code
+$fn:"strm_fill"(&IStream s) -> int64 {
+    $var: int64 n <- 0;
+    $if (s.pos < s.len) { $ret 1; }
+    $if (ios_bad(&s.ios)) { $ret strm_err(ERR_STRM_STREAM_BAD_IO); }
+    s.pos <- 0;
+    s.len <- 0;
+    $while (true) {
+        n <- Reader_read(&s.r, s.buf);
+        $if (n == IO_E_INTR) { $continue; }
+        $break;
+    }
+    $if (n == IO_E_AGAIN) { $ret strm_err(ERR_STRM_WOULD_BLOCK); }
+    $if (n < 0) { ios_setstate(&s.ios, STRM_BADBIT); $ret strm_err(ERR_STRM_STREAM_BAD_IO); }
+    $if (n == 0) { $ret 0; }
+    s.len <- n as uint64;
+    $ret 1;
+}
+
+$fn:"IStream_peek"(&IStream s) -> int64 {
+    $var: int64 r <- strm_fill(s);
+    $if (r < 0) { $ret r; }
+    $if (r == 0) { ios_setstate(&s.ios, STRM_EOFBIT); $ret -1; }
+    $ret s.buf[s.pos] as int64;
+}
+
+$fn:"IStream_get"(&IStream s, &uint64 byte) -> int64 {
+    $var: int64 r <- 0;
+    s.gcount <- 0;
+    $if (ios_fail(&s.ios)) { $ret strm_err(ERR_STRM_STREAM_FAIL_OR_EOF); }
+    r <- strm_fill(s);
+    $if (r < 0) { $ret r; }
+    $if (r == 0) { ios_setstate(&s.ios, STRM_EOFBIT | STRM_FAILBIT); $ret 0; }
+    *byte <- s.buf[s.pos] as uint64;
+    s.pos += 1;
+    s.consumed += 1;
+    s.gcount <- 1;
+    $ret 1;
+}
+
+$fn:"IStream_unget"(&IStream s) -> int64 {
+    $if (s.pos == 0 || s.consumed == 0) { ios_setstate(&s.ios, STRM_FAILBIT); $ret strm_err(ERR_STRM_STREAM_FAIL_OR_EOF); }
+    s.pos -= 1;
+    s.consumed -= 1;
+    s.ios.state <- s.ios.state & ~STRM_EOFBIT;
+    $ret 0;
+}
+
+$fn:"IStream_read"(&IStream s, &[uint8] dst) -> int64 {
+    $var: uint64 got <- 0;
+    $var: uint64 take <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 r <- 0;
+    s.gcount <- 0;
+    $if (ios_fail(&s.ios)) { $ret strm_err(ERR_STRM_STREAM_FAIL_OR_EOF); }
+    $while (got < dst.len) {
+        r <- strm_fill(s);
+        $if (r < 0) { s.gcount <- got; $ret r; }
+        $if (r == 0) { ios_setstate(&s.ios, STRM_EOFBIT | STRM_FAILBIT); $break; }
+        take <- s.len - s.pos;
+        $if (take > dst.len - got) { take <- dst.len - got; }
+        i <- 0;
+        $while (i < take) { dst[got + i] <- s.buf[s.pos + i]; i += 1; }
+        s.pos += take;
+        s.consumed += take;
+        got += take;
+    }
+    s.gcount <- got;
+    $ret got as int64;
+}
+
+$fn:"IStream_getline"(&IStream s, &[uint8] out, uint64 delim, &uint64 n) -> int64 {
+    $var: uint64 c <- 0;
+    $var: uint64 count <- 0;
+    $var: int64 r <- 0;
+    s.gcount <- 0;
+    $if (ios_fail(&s.ios)) { $ret strm_err(ERR_STRM_STREAM_FAIL_OR_EOF); }
+    $while (true) {
+        r <- strm_fill(s);
+        $if (r < 0) { *n <- count; $ret r; }
+        $if (r == 0) {
+            *n <- count;
+            $if (s.gcount == 0) { ios_setstate(&s.ios, STRM_EOFBIT | STRM_FAILBIT); $ret strm_err(ERR_STRM_STREAM_FAIL_OR_EOF); }
+            ios_setstate(&s.ios, STRM_EOFBIT);
+            $ret 0;
+        }
+        c <- s.buf[s.pos] as uint64;
+        s.pos += 1;
+        s.consumed += 1;
+        s.gcount += 1;
+        $if (c == delim) { *n <- count; $ret 0; }
+        $if (count >= out.len) {
+            ios_setstate(&s.ios, STRM_FAILBIT);
+            *n <- count;
+            $ret strm_err(ERR_STRM_BUFFER_OVERFLOW);
+        }
+        out[count] <- c as uint8;
+        count += 1;
+    }
+    $ret 0;
+}
+
+$fn:"IStream_ignore"(&IStream s, uint64 n, int64 delim) -> int64 {
+    $var: uint64 done <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 c <- 0;
+    s.gcount <- 0;
+    $while (done < n) {
+        r <- strm_fill(s);
+        $if (r < 0) { $ret r; }
+        $if (r == 0) { ios_setstate(&s.ios, STRM_EOFBIT); $break; }
+        c <- s.buf[s.pos] as uint64;
+        s.pos += 1;
+        s.consumed += 1;
+        done += 1;
+        $if (delim >= 0 && c == (delim as uint64)) { $break; }
+    }
+    s.gcount <- done;
+    $ret done as int64;
+}
+
+$fn:"strm_is_ws"(uint64 c) -> bool { $ret c == 32 || (c >= 9 && c <= 13); }
+
+$fn:"IStream_skipws"(&IStream s) -> int64 {
+    $var: int64 r <- 0;
+    $while (true) {
+        r <- strm_fill(s);
+        $if (r < 0) { $ret r; }
+        $if (r == 0) { $ret 0; }
+        $if (!strm_is_ws(s.buf[s.pos] as uint64)) { $ret 1; }
+        s.pos += 1;
+        s.consumed += 1;
+    }
+    $ret 0;
+}
+
+$fn:"strm_fail_parse"(&IStream s) -> int64 {
+    ios_setstate(&s.ios, STRM_FAILBIT);
+    $ret strm_err(ERR_STRM_FORMAT_PARSE);
+}
+
+$fn:"strm_digit_value"(uint64 c) -> uint64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $if (c >= 97 && c <= 122) { $ret c - 87; }
+    $if (c >= 65 && c <= 90) { $ret c - 55; }
+    $ret 99;
+}
+
+# the magnitude of an unsigned number at the cursor in the stream base; sets *neg when a minus sign was read and signed_value
+$fn:"strm_extract_mag"(&IStream s, bool signed_value, &uint64 out, &uint64 neg) -> int64 {
+    $var: uint64 base <- 10;
+    $var: uint64 bf <- s.ios.flags & STRM_FMT_BASE_FIELD;
+    $var: uint64 v <- 0;
+    $var: uint64 digits <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 c <- 0;
+    $var: int64 r <- 0;
+    $var: int64 pk <- 0;
+    $if (ios_fail(&s.ios)) { $ret strm_err(ERR_STRM_STREAM_FAIL_OR_EOF); }
+    $if ((s.ios.flags & STRM_FMT_SKIP_WS) != 0) { r <- IStream_skipws(s); $if (r < 0) { $ret r; } }
+    $if (bf == STRM_FMT_HEX) { base <- 16; }
+    $else $if (bf == STRM_FMT_OCT) { base <- 8; }
+    *neg <- 0;
+    pk <- IStream_peek(s);
+    $if (pk < 0) { ios_setstate(&s.ios, STRM_FAILBIT); $ret strm_err(ERR_STRM_STREAM_FAIL_OR_EOF); }
+    $if (pk == 45 || pk == 43) {
+        $if (pk == 45 && !signed_value) { $ret strm_fail_parse(s); }
+        *neg <- 0;
+        $if (pk == 45) { *neg <- 1; }
+        IStream_get(s, &c);
+    }
+    $if (base == 16) {
+        pk <- IStream_peek(s);
+        $if (pk == 48) {
+            IStream_get(s, &c);
+            digits <- 1;
+            pk <- IStream_peek(s);
+            $if (pk == 120 || pk == 88) { IStream_get(s, &c); digits <- 0; }
+        }
+    }
+    $while (true) {
+        pk <- IStream_peek(s);
+        $if (pk < 0) { $break; }
+        d <- strm_digit_value(pk as uint64);
+        $if (d >= base) { $break; }
+        $if (v > (0xFFFFFFFFFFFFFFFF - d) // base) { $ret strm_fail_parse(s); }
+        v <- v * base + d;
+        digits += 1;
+        IStream_get(s, &c);
+    }
+    s.ios.state <- s.ios.state & ~STRM_EOFBIT;
+    $if (digits == 0) { $ret strm_fail_parse(s); }
+    *out <- v;
+    $ret 0;
+}
+
+$fn:"IStream_extract_u64"(&IStream s, &uint64 v) -> int64 {
+    $var: uint64 m <- 0;
+    $var: uint64 neg <- 0;
+    $var: int64 r <- strm_extract_mag(s, false, &m, &neg);
+    $if (r < 0) { $ret r; }
+    *v <- m;
+    $ret 0;
+}
+
+$fn:"IStream_extract_i64"(&IStream s, &int64 v) -> int64 {
+    $var: uint64 m <- 0;
+    $var: uint64 neg <- 0;
+    $var: int64 r <- strm_extract_mag(s, true, &m, &neg);
+    $if (r < 0) { $ret r; }
+    $if (neg == 1) {
+        $if (m > 0x8000000000000000) { $ret strm_fail_parse(s); }
+        *v <- (0 - m) as int64;
+    } $else {
+        $if (m > 0x7FFFFFFFFFFFFFFF) { $ret strm_fail_parse(s); }
+        *v <- m as int64;
+    }
+    $ret 0;
+}
+
+$fn:"IStream_extract_char"(&IStream s, &uint64 byte) -> int64 {
+    $var: int64 r <- 0;
+    $if ((s.ios.flags & STRM_FMT_SKIP_WS) != 0) { r <- IStream_skipws(s); $if (r < 0) { $ret r; } }
+    r <- IStream_get(s, byte);
+    $if (r < 0) { $ret r; }
+    $if (r == 0) { $ret strm_err(ERR_STRM_STREAM_FAIL_OR_EOF); }
+    $ret 0;
+}
+
+$fn:"strm_match_word"(&IStream s, str word) -> bool {
+    $var: uint64 i <- 0;
+    $var: int64 pk <- 0;
+    $var: uint64 c <- 0;
+    $while (i < word.len) {
+        pk <- IStream_peek(s);
+        $if (pk != (word[i] as int64)) { $ret false; }
+        IStream_get(s, &c);
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"IStream_extract_bool"(&IStream s, &uint64 v) -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 pk <- 0;
+    $if ((s.ios.flags & STRM_FMT_BOOL_ALPHA) == 0) {
+        r <- IStream_extract_u64(s, v);
+        $if (r < 0) { $ret r; }
+        $if (*v > 1) { $ret strm_fail_parse(s); }
+        $ret 0;
+    }
+    $if ((s.ios.flags & STRM_FMT_SKIP_WS) != 0) { r <- IStream_skipws(s); $if (r < 0) { $ret r; } }
+    pk <- IStream_peek(s);
+    $if (pk == 116 && strm_match_word(s, "true")) { *v <- 1; s.ios.state <- s.ios.state & ~STRM_EOFBIT; $ret 0; }
+    $if (pk == 102 && strm_match_word(s, "false")) { *v <- 0; s.ios.state <- s.ios.state & ~STRM_EOFBIT; $ret 0; }
+    $ret strm_fail_parse(s);
+}
+
+$fn:"IStream_extract_word"(&IStream s, &[uint8] dst, &uint64 n) -> int64 {
+    $var: uint64 count <- 0;
+    $var: int64 r <- 0;
+    $var: int64 pk <- 0;
+    $var: uint64 c <- 0;
+    $if (ios_fail(&s.ios)) { $ret strm_err(ERR_STRM_STREAM_FAIL_OR_EOF); }
+    $if ((s.ios.flags & STRM_FMT_SKIP_WS) != 0) { r <- IStream_skipws(s); $if (r < 0) { $ret r; } }
+    $while (true) {
+        pk <- IStream_peek(s);
+        $if (pk < 0 || strm_is_ws(pk as uint64)) { $break; }
+        $if (count >= dst.len) { *n <- count; ios_setstate(&s.ios, STRM_FAILBIT); $ret strm_err(ERR_STRM_BUFFER_OVERFLOW); }
+        IStream_get(s, &c);
+        dst[count] <- c as uint8;
+        count += 1;
+    }
+    *n <- count;
+    $if (count == 0) { ios_setstate(&s.ios, STRM_FAILBIT | STRM_EOFBIT); $ret strm_err(ERR_STRM_STREAM_FAIL_OR_EOF); }
+    s.ios.state <- s.ios.state & ~STRM_EOFBIT;
+    $ret 0;
+}
+
+$fn:"strm_istream_hook"(ptr ctx, &[uint8] dst) -> int64 {
+    $var: &IStream s <- ctx as &IStream;
+    $var: int64 r <- strm_fill(s);
+    $var: uint64 take <- 0;
+    $var: uint64 i <- 0;
+    $if (r <= 0) { $ret r; }
+    take <- s.len - s.pos;
+    $if (take > dst.len) { take <- dst.len; }
+    $while (i < take) { dst[i] <- s.buf[s.pos + i]; i += 1; }
+    s.pos += take;
+    s.consumed += take;
+    $ret take as int64;
+}
+
+$fn:"Reader_of_istream"(&IStream s, &Reader out) {
+    out.ctx <- s as ptr;
+    out.read <- &strm_istream_hook;
+    $ret;
+}

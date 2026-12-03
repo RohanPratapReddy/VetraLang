@@ -1,0 +1,228 @@
+$lang: 6;
+# ostream.vtra : formatted output over an io Writer (doc 2.2 ostream, 4 manipulators, 4.1 formatting rules, 5.2 print) in the concrete form of this language level.
+#   $struct:OStream { w ios written }
+#   OStream_new(&OStream o, &Writer w)
+#   Unformatted: OStream_write(&OStream o, str s) -> int64, OStream_put(&OStream o, uint64 byte) -> int64, OStream_flush(&OStream o) -> int64
+#   Formatted (width, fill, adjust field apply; width resets to 0 after each):
+#     OStream_insert_str(o, str s), OStream_insert_char(o, uint64 scalar), OStream_insert_u64(o, uint64 v), OStream_insert_i64(o, int64 v),
+#     OStream_insert_bool(o, bool b), OStream_insert_ptr(o, uint64 address)           each -> 0 or 0 - ERR_STRM_STREAM_BAD_IO
+#   Manipulators (doc 4): OStream_dec hex oct left right internal boolalpha noboolalpha showbase noshowbase showpos noshowpos uppercase nouppercase unitbuf nounitbuf (o);
+#     OStream_setw(o, n), OStream_setfill(o, scalar), OStream_setprecision(o, n), OStream_setbase(o, 8 | 10 | 16 else 10), OStream_endl(o) -> int64, OStream_ends(o) -> int64
+#   State: OStream_good, OStream_fail, OStream_bad, OStream_clear(o), OStream_tellp(o) -> uint64 (bytes accepted)
+#   print: strm_print(&OStream o, str s) -> int64, strm_println(o, s) -> int64          (no formatting state; the format machinery of strings_format builds s)
+# Integers follow doc 4.1: hex and octal print the 64 bit two's complement pattern of a signed value, decimal prints the sign; showbase adds 0 (octal, non zero)
+
+$import: ../../stdio/direct;
+$import: ../../encoding/codec/unicode;
+$import: ./state;
+
+$struct:OStream {
+    Writer w;
+    IosBase ios;
+    uint64 written;
+}
+
+$fn:"OStream_new"(&OStream o, &Writer w) {
+    o.w <- *w;
+    ios_init(&o.ios);
+    o.written <- 0;
+    $ret;
+}
+
+$fn:"OStream_good"(&OStream o) -> bool { $ret ios_good(&o.ios); }
+$fn:"OStream_fail"(&OStream o) -> bool { $ret ios_fail(&o.ios); }
+$fn:"OStream_bad"(&OStream o) -> bool { $ret ios_bad(&o.ios); }
+$fn:"OStream_clear"(&OStream o) { ios_clear(&o.ios, 0); $ret; }
+$fn:"OStream_tellp"(&OStream o) -> uint64 { $ret o.written; }
+
+$fn:"OStream_flush"(&OStream o) -> int64 {
+    $if (ios_bad(&o.ios)) { $ret strm_err(ERR_STRM_STREAM_BAD_IO); }
+    $if (Writer_flush(&o.w) < 0) {
+        ios_setstate(&o.ios, STRM_BADBIT);
+        $ret strm_err(ERR_STRM_STREAM_BAD_IO);
+    }
+    $ret 0;
+}
+
+$fn:"OStream_write"(&OStream o, str s) -> int64 {
+    $if (ios_bad(&o.ios)) { $ret strm_err(ERR_STRM_STREAM_BAD_IO); }
+    $if (s.len == 0) { $ret 0; }
+    $if (Writer_write_all(&o.w, s) < 0) {
+        ios_setstate(&o.ios, STRM_BADBIT | STRM_FAILBIT);
+        $ret strm_err(ERR_STRM_STREAM_BAD_IO);
+    }
+    o.written += s.len;
+    $if ((o.ios.flags & STRM_FMT_UNIT_BUF) != 0) { $ret OStream_flush(o); }
+    $ret 0;
+}
+
+$fn:"OStream_put"(&OStream o, uint64 byte) -> int64 {
+    $var: Arr[uint8:1] b;
+    b[0] <- byte as uint8;
+    $ret OStream_write(o, b[0:1]);
+}
+
+# padding: the fill scalar repeated n times
+$fn:"strm_pad"(&OStream o, uint64 n) -> int64 {
+    $var: Arr[uint8:4] enc;
+    $var: uint64 len <- enc_utf8_encode(o.ios.fill, enc[0:4], 0);
+    $var: int64 r <- 0;
+    $if (len == 0) { len <- 1; enc[0] <- 32; }
+    $while (n > 0) {
+        r <- OStream_write(o, enc[0:len]);
+        $if (r < 0) { $ret r; }
+        n -= 1;
+    }
+    $ret 0;
+}
+
+# one field: prefix (sign, base prefix) and body of `chars` display scalars, padded to the width by the adjust field
+$fn:"strm_field"(&OStream o, str prefix, str body, uint64 chars) -> int64 {
+    $var: uint64 total <- prefix.len + chars;
+    $var: uint64 pad <- 0;
+    $var: uint64 adj <- o.ios.flags & STRM_FMT_ADJUST_FIELD;
+    $var: int64 r <- 0;
+    $if (o.ios.width > total) { pad <- o.ios.width - total; }
+    o.ios.width <- 0;
+    $if (adj == STRM_FMT_LEFT) {
+        r <- OStream_write(o, prefix); $if (r < 0) { $ret r; }
+        r <- OStream_write(o, body); $if (r < 0) { $ret r; }
+        $ret strm_pad(o, pad);
+    }
+    $if (adj == STRM_FMT_INTERNAL) {
+        r <- OStream_write(o, prefix); $if (r < 0) { $ret r; }
+        r <- strm_pad(o, pad); $if (r < 0) { $ret r; }
+        $ret OStream_write(o, body);
+    }
+    r <- strm_pad(o, pad); $if (r < 0) { $ret r; }
+    r <- OStream_write(o, prefix); $if (r < 0) { $ret r; }
+    $ret OStream_write(o, body);
+}
+
+$fn:"strm_scalar_count"(str s) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < s.len) {
+        $if ((s[i] & 0xC0) != 0x80) { n += 1; }
+        i += 1;
+    }
+    $ret n;
+}
+
+$fn:"OStream_insert_str"(&OStream o, str s) -> int64 {
+    $var: uint64 adj <- o.ios.flags & STRM_FMT_ADJUST_FIELD;
+    $if (adj == STRM_FMT_INTERNAL) { o.ios.flags <- (o.ios.flags & ~STRM_FMT_ADJUST_FIELD) | STRM_FMT_RIGHT; }
+    $ret strm_field(o, "", s, strm_scalar_count(s));
+}
+
+$fn:"OStream_insert_char"(&OStream o, uint64 scalar) -> int64 {
+    $var: Arr[uint8:4] enc;
+    $var: uint64 len <- enc_utf8_encode(scalar, enc[0:4], 0);
+    $if (len == 0) { ios_setstate(&o.ios, STRM_FAILBIT); $ret strm_err(ERR_STRM_ENCODING); }
+    $ret OStream_insert_str(o, enc[0:len]);
+}
+
+$fn:"OStream_insert_bool"(&OStream o, bool b) -> int64 {
+    $if ((o.ios.flags & STRM_FMT_BOOL_ALPHA) != 0) {
+        $if (b) { $ret OStream_insert_str(o, "true"); }
+        $ret OStream_insert_str(o, "false");
+    }
+    $if (b) { $ret OStream_insert_u64(o, 1); }
+    $ret OStream_insert_u64(o, 0);
+}
+
+# digits of v in base into the end of buf; returns the start index
+$fn:"strm_digits"(uint64 v, uint64 base, bool upper, &[uint8] buf) -> uint64 {
+    $var: uint64 at <- buf.len;
+    $var: uint64 d <- 0;
+    $if (v == 0) { at -= 1; buf[at] <- 48; $ret at; }
+    $while (v > 0) {
+        d <- v % base;
+        v <- v // base;
+        at -= 1;
+        $if (d < 10) { buf[at] <- (48 + d) as uint8; }
+        $else $if (upper) { buf[at] <- (55 + d) as uint8; }
+        $else { buf[at] <- (87 + d) as uint8; }
+    }
+    $ret at;
+}
+
+$fn:"strm_insert_num"(&OStream o, uint64 v, bool negative, bool signed_value) -> int64 {
+    $var: Arr[uint8:72] buf;
+    $var: Arr[uint8:4] pre;
+    $var: uint64 base <- 10;
+    $var: uint64 plen <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 bf <- o.ios.flags & STRM_FMT_BASE_FIELD;
+    $var: bool upper <- (o.ios.flags & STRM_FMT_UPPERCASE) != 0;
+    $if (bf == STRM_FMT_HEX) { base <- 16; }
+    $else $if (bf == STRM_FMT_OCT) { base <- 8; }
+    $if (base == 10 && signed_value) {
+        $if (negative) { pre[0] <- 45; plen <- 1; v <- 0 - v; }
+        $else $if ((o.ios.flags & STRM_FMT_SHOW_POS) != 0) { pre[0] <- 43; plen <- 1; }
+    }
+    $if (base == 10 && !signed_value && (o.ios.flags & STRM_FMT_SHOW_POS) != 0) { pre[0] <- 43; plen <- 1; }
+    $if ((o.ios.flags & STRM_FMT_SHOW_BASE) != 0 && v != 0) {
+        $if (base == 16) {
+            pre[plen] <- 48; pre[plen + 1] <- 120;
+            $if (upper) { pre[plen + 1] <- 88; }
+            plen += 2;
+        }
+    }
+    at <- strm_digits(v, base, upper, buf[0:72]);
+    # octal: the leading 0 of showbase belongs to the digits (internal padding goes before it, as in C++)
+    $if ((o.ios.flags & STRM_FMT_SHOW_BASE) != 0 && v != 0 && base == 8) { at -= 1; buf[at] <- 48; }
+    $ret strm_field(o, pre[0:plen], buf[at:72], 72 - at);
+}
+
+$fn:"OStream_insert_u64"(&OStream o, uint64 v) -> int64 { $ret strm_insert_num(o, v, false, false); }
+$fn:"OStream_insert_i64"(&OStream o, int64 v) -> int64 { $ret strm_insert_num(o, v as uint64, v < 0, true); }
+
+$fn:"OStream_insert_ptr"(&OStream o, uint64 address) -> int64 {
+    $var: Arr[uint8:72] buf;
+    $var: uint64 at <- strm_digits(address, 16, false, buf[0:72]);
+    $ret strm_field(o, "0x", buf[at:72], 72 - at);
+}
+
+$fn:"OStream_dec"(&OStream o) { ios_setf(&o.ios, STRM_FMT_DEC, STRM_FMT_BASE_FIELD); $ret; }
+$fn:"OStream_hex"(&OStream o) { ios_setf(&o.ios, STRM_FMT_HEX, STRM_FMT_BASE_FIELD); $ret; }
+$fn:"OStream_oct"(&OStream o) { ios_setf(&o.ios, STRM_FMT_OCT, STRM_FMT_BASE_FIELD); $ret; }
+$fn:"OStream_left"(&OStream o) { ios_setf(&o.ios, STRM_FMT_LEFT, STRM_FMT_ADJUST_FIELD); $ret; }
+$fn:"OStream_right"(&OStream o) { ios_setf(&o.ios, STRM_FMT_RIGHT, STRM_FMT_ADJUST_FIELD); $ret; }
+$fn:"OStream_internal"(&OStream o) { ios_setf(&o.ios, STRM_FMT_INTERNAL, STRM_FMT_ADJUST_FIELD); $ret; }
+$fn:"OStream_boolalpha"(&OStream o) { ios_setf_all(&o.ios, STRM_FMT_BOOL_ALPHA); $ret; }
+$fn:"OStream_noboolalpha"(&OStream o) { ios_unsetf(&o.ios, STRM_FMT_BOOL_ALPHA); $ret; }
+$fn:"OStream_showbase"(&OStream o) { ios_setf_all(&o.ios, STRM_FMT_SHOW_BASE); $ret; }
+$fn:"OStream_noshowbase"(&OStream o) { ios_unsetf(&o.ios, STRM_FMT_SHOW_BASE); $ret; }
+$fn:"OStream_showpos"(&OStream o) { ios_setf_all(&o.ios, STRM_FMT_SHOW_POS); $ret; }
+$fn:"OStream_noshowpos"(&OStream o) { ios_unsetf(&o.ios, STRM_FMT_SHOW_POS); $ret; }
+$fn:"OStream_uppercase"(&OStream o) { ios_setf_all(&o.ios, STRM_FMT_UPPERCASE); $ret; }
+$fn:"OStream_nouppercase"(&OStream o) { ios_unsetf(&o.ios, STRM_FMT_UPPERCASE); $ret; }
+$fn:"OStream_unitbuf"(&OStream o) { ios_setf_all(&o.ios, STRM_FMT_UNIT_BUF); $ret; }
+$fn:"OStream_nounitbuf"(&OStream o) { ios_unsetf(&o.ios, STRM_FMT_UNIT_BUF); $ret; }
+$fn:"OStream_setw"(&OStream o, uint64 n) { o.ios.width <- n; $ret; }
+$fn:"OStream_setfill"(&OStream o, uint64 scalar) { o.ios.fill <- scalar; $ret; }
+$fn:"OStream_setprecision"(&OStream o, uint64 n) { o.ios.precision <- n; $ret; }
+
+$fn:"OStream_setbase"(&OStream o, uint64 base) {
+    $if (base == 16) { OStream_hex(o); $ret; }
+    $if (base == 8) { OStream_oct(o); $ret; }
+    OStream_dec(o);
+    $ret;
+}
+
+$fn:"OStream_endl"(&OStream o) -> int64 {
+    $var: int64 r <- OStream_put(o, 10);
+    $if (r < 0) { $ret r; }
+    $ret OStream_flush(o);
+}
+
+$fn:"OStream_ends"(&OStream o) -> int64 { $ret OStream_put(o, 0); }
+
+$fn:"strm_print"(&OStream o, str s) -> int64 { $ret OStream_write(o, s); }
+
+$fn:"strm_println"(&OStream o, str s) -> int64 {
+    $var: int64 r <- OStream_write(o, s);
+    $if (r < 0) { $ret r; }
+    $ret OStream_put(o, 10);
+}
