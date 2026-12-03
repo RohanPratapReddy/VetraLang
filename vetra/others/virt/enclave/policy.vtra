@@ -1,0 +1,117 @@
+$lang: 6;
+# policy.vtra : checks that need no key: claims against a policy, launch and page rules, the sealed envelope header and the state machine of section 3.
+$import: ./errors;
+$import: ./evidence;
+$import: ../common/bytes;
+
+# min_tcb is compared byte by byte (a TCB version is a vector of component versions)
+$struct: AttestationPolicy {
+    $list[$list[uint8]] allowed_measurements;
+    $list[$list[uint8]] allowed_signers;
+    uint64 min_tcb;
+    uint64 min_isv_svn;
+    bool allow_debug;
+    bool allow_any_measurement;
+}
+
+$struct: EnclaveInitConfig {
+    uint8 platform;
+    uint64 base_virtual_address;
+    uint64 size_bytes;
+    uint32 max_threads;
+    bool enable_debug_mode;
+}
+
+$struct: SealedDataEnvelope {
+    uint16 key_policy;
+    $list[uint8] iv_nonce;
+    uint32 ciphertext_bytes;
+    $list[uint8] auth_tag;
+    $list[uint8] key_id;
+    uint16 isv_svn;
+    uint8 format_version;
+}
+
+$fn: enclave_listed(list: &$list[$list[uint8]], v: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < list.len()) {
+        $var: $list[uint8] e <- list[i];
+        $if (virt_bytes_equal(&e, v)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: enclave_tcb_at_least(have: uint64, need: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < 8) {
+        $if (((have >&s (8 * i)) & 0xFF) < ((need >&s (8 * i)) & 0xFF)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: enclave_reject(code: EnclaveError) -> Result[bool, EnclaveFault] {
+    $ret Result[bool, EnclaveFault]::Err(enclave_fault(code, 0));
+}
+
+# whether the claims of a quote satisfy the policy. Ok says nothing about authenticity: the quote may be forged until a signature chain has been verified,
+# which this library does not do. An empty measurement list refuses everything unless allow_any_measurement is set. challenge is the 64 bytes the verifier
+# expects in report_data.
+$fn: enclave_check_claims(q: &AttestationQuote, p: &AttestationPolicy, challenge: &$list[uint8]) -> Result[bool, EnclaveFault] {
+    $var: EnclaveMeasurement m <- q.measurement;
+    $var: $list[uint8] digest <- m.measurement_digest;
+    $var: $list[uint8] signer <- m.signer_digest;
+    $var: $list[uint8] data <- q.report_data;
+    $if (q.debug && !p.allow_debug) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_DEBUG_ENCLAVE_REJECTED); }
+    $if (challenge.len() != 64 || !virt_bytes_equal(&data, challenge)) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_REPORT_DATA_MISMATCH); }
+    $if (p.allowed_measurements.len() == 0 && !p.allow_any_measurement) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_MEASUREMENT_MISMATCH); }
+    $if (p.allowed_measurements.len() != 0 && !enclave_listed(&p.allowed_measurements, &digest)) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_MEASUREMENT_MISMATCH); }
+    $if (p.allowed_signers.len() != 0 && !enclave_listed(&p.allowed_signers, &signer)) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_MEASUREMENT_MISMATCH); }
+    $if (q.isv_svn < p.min_isv_svn || !enclave_tcb_at_least(q.tcb_svn, p.min_tcb)) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_TCB_OUT_OF_DATE); }
+    $ret Result[bool, EnclaveFault]::Ok(true);
+}
+
+# size is a power of two of at least two pages and the base is aligned to it (the SGX range rule, applied to every platform here)
+$fn: EnclaveInitConfig_validate(c: &EnclaveInitConfig) -> Result[bool, EnclaveFault] {
+    $var: uint64 platform <- c.platform as uint64;
+    $if (platform < PLATFORM_INTEL_SGX || platform > 5) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_TEE_NOT_SUPPORTED); }
+    $if (c.size_bytes < 8192 || !virt_is_power_of_two(c.size_bytes) || c.base_virtual_address % c.size_bytes != 0 || c.max_threads == 0) {
+        $ret enclave_reject(EnclaveError::ERR_ENCLAVE_POLICY_VIOLATION);
+    }
+    $ret Result[bool, EnclaveFault]::Ok(true);
+}
+
+# page_type 0 regular, 1 thread control, 2 version array, 3 control structure; permissions bit 0 read, 1 write, 2 execute. Writable without readable is not a
+# valid combination, and only regular pages carry permissions.
+$fn: enclave_check_page(c: &EnclaveInitConfig, linear: uint64, page_type: uint64, perms: uint64) -> Result[bool, EnclaveFault] {
+    $if ((linear & 0xFFF) != 0 || linear < c.base_virtual_address || linear - c.base_virtual_address >= c.size_bytes) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_PAGE_ERROR); }
+    $if (page_type > 3 || perms > 7 || ((perms & 2) != 0 && (perms & 1) == 0) || (page_type != 0 && perms != 0)) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_PAGE_ERROR); }
+    $ret Result[bool, EnclaveFault]::Ok(true);
+}
+
+# header rules before any attempt to open a blob: format, lengths, and no blob sealed by a newer security version than the opener's
+$fn: SealedDataEnvelope_check(e: &SealedDataEnvelope, ciphertext_length: uint64, current_svn: uint64) -> Result[bool, EnclaveFault] {
+    $if (e.format_version != 1 || e.key_policy > 1 || e.iv_nonce.len() != 12 || e.auth_tag.len() != 16 || e.key_id.len() != 32 || e.ciphertext_bytes as uint64 != ciphertext_length) {
+        $ret enclave_reject(EnclaveError::ERR_ENCLAVE_SEAL_AUTH_TAG_INVALID);
+    }
+    $if (e.isv_svn as uint64 > current_svn) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_ROLLBACK_DETECTED); }
+    $ret Result[bool, EnclaveFault]::Ok(true);
+}
+
+# ---- lifecycle ----------------------------------------------------------------------------------------------
+$enum: EnclaveState : uint8 { Unallocated = 0, PagesLoaded = 1, MeasurementLocked = 2, AttestationVerified = 3, SecureRunning = 4, Destroyed = 5 }
+$enum: EnclaveSignal : uint8 {
+    PagesAdded = 0, Finalized = 1, EvidenceAccepted = 2, SecretsReleased = 3, DestroyRequested = 4, AttestationRejected = 5, LoadFailed = 6
+}
+
+$fn: enclave_state_next(s: EnclaveState, e: EnclaveSignal) -> Option[EnclaveState] {
+    $if (s == EnclaveState::Unallocated && e == EnclaveSignal::PagesAdded) { $ret Option[EnclaveState]::Some(EnclaveState::PagesLoaded); }
+    $if (s == EnclaveState::PagesLoaded && e == EnclaveSignal::Finalized) { $ret Option[EnclaveState]::Some(EnclaveState::MeasurementLocked); }
+    $if (s == EnclaveState::MeasurementLocked && e == EnclaveSignal::EvidenceAccepted) { $ret Option[EnclaveState]::Some(EnclaveState::AttestationVerified); }
+    $if (s == EnclaveState::AttestationVerified && e == EnclaveSignal::SecretsReleased) { $ret Option[EnclaveState]::Some(EnclaveState::SecureRunning); }
+    $if ((s == EnclaveState::SecureRunning || s == EnclaveState::AttestationVerified) && e == EnclaveSignal::DestroyRequested) { $ret Option[EnclaveState]::Some(EnclaveState::Destroyed); }
+    $if (s == EnclaveState::MeasurementLocked && (e == EnclaveSignal::DestroyRequested || e == EnclaveSignal::AttestationRejected)) { $ret Option[EnclaveState]::Some(EnclaveState::Destroyed); }
+    $if (s == EnclaveState::PagesLoaded && (e == EnclaveSignal::DestroyRequested || e == EnclaveSignal::LoadFailed)) { $ret Option[EnclaveState]::Some(EnclaveState::Destroyed); }
+    $ret Option[EnclaveState]::None;
+}

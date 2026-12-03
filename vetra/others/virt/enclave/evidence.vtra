@@ -1,0 +1,92 @@
+$lang: 6;
+# evidence.vtra : the evidence structures of three platforms as claims. A parsed quote is unauthenticated input: its signature bytes are carried, not checked.
+$import: ./errors;
+$import: ../common/bytes;
+
+$const: uint64 PLATFORM_INTEL_SGX <- 1;
+$const: uint64 PLATFORM_INTEL_TDX <- 2;
+$const: uint64 PLATFORM_AMD_SEV_SNP <- 3;
+$const: uint64 ENCLAVE_QUOTE_HEADER_BYTES <- 48;
+$const: uint64 SGX_REPORT_BODY_BYTES <- 384;
+$const: uint64 TDX_REPORT_BODY_BYTES <- 584;
+$const: uint64 SNP_REPORT_BYTES <- 1184;
+
+# digests of 32 bytes (SGX) are kept at their own length
+$struct: EnclaveMeasurement {
+    uint8 platform_type;
+    $list[uint8] measurement_digest;
+    $list[uint8] signer_digest;
+    $list[$list[uint8]] runtime_registers;
+}
+
+# version is the quote or report version, isv_svn the SGX ISVSVN or SNP guest SVN, tcb_svn the SNP reported TCB (0 where the platform reports a vector)
+$struct: AttestationQuote {
+    uint64 version;
+    EnclaveMeasurement measurement;
+    $list[uint8] report_data;
+    $list[uint8] signature;
+    $list[uint8] signed_bytes;
+    uint64 isv_prod_id;
+    uint64 isv_svn;
+    uint64 tcb_svn;
+    bool debug;
+}
+
+$fn: enclave_bad_quote(at: uint64) -> Result[AttestationQuote, EnclaveFault] {
+    $ret Result[AttestationQuote, EnclaveFault]::Err(enclave_fault(EnclaveError::ERR_ENCLAVE_QUOTE_SIGNATURE_INVALID, at));
+}
+
+# the part shared by the two Intel layouts: header, report body, a 32 bit signature length and exactly that many bytes
+$fn: enclave_intel_envelope(raw: &$list[uint8], body: uint64) -> Option[$list[uint8]] {
+    $var: uint64 end <- ENCLAVE_QUOTE_HEADER_BYTES + body;
+    $if (raw.len() < end + 4) { $ret Option[$list[uint8]]::None; }
+    $var: uint64 n <- virt_get_le(raw, end, 4);
+    $if (n == 0 || n != raw.len() - end - 4) { $ret Option[$list[uint8]]::None; }
+    $ret Option[$list[uint8]]::Some(virt_slice_copy(raw, end + 4, n));
+}
+
+$fn: enclave_parse_sgx_quote(raw: &$list[uint8]) -> Result[AttestationQuote, EnclaveFault] {
+    $var: Option[$list[uint8]] sig <- enclave_intel_envelope(raw, SGX_REPORT_BODY_BYTES);
+    $if (sig.is_none()) { $ret enclave_bad_quote(raw.len()); }
+    $var: uint64 version <- virt_get_le(raw, 0, 2);
+    $if (version != 3 || virt_get_le(raw, 4, 4) != 0) { $ret enclave_bad_quote(0); }
+    $var: uint64 b <- ENCLAVE_QUOTE_HEADER_BYTES;
+    $var: EnclaveMeasurement m <- EnclaveMeasurement { platform_type: PLATFORM_INTEL_SGX as uint8, measurement_digest: virt_slice_copy(raw, b + 64, 32),
+                                                       signer_digest: virt_slice_copy(raw, b + 128, 32), runtime_registers: [] };
+    $ret Result[AttestationQuote, EnclaveFault]::Ok(AttestationQuote {
+        version: version, measurement: m, report_data: virt_slice_copy(raw, b + 320, 64), signature: sig.unwrap(),
+        signed_bytes: virt_slice_copy(raw, 0, b + SGX_REPORT_BODY_BYTES), isv_prod_id: virt_get_le(raw, b + 256, 2), isv_svn: virt_get_le(raw, b + 258, 2),
+        tcb_svn: 0, debug: (virt_get_le(raw, b + 48, 1) & 2) != 0
+    });
+}
+
+$fn: enclave_parse_tdx_quote(raw: &$list[uint8]) -> Result[AttestationQuote, EnclaveFault] {
+    $var: Option[$list[uint8]] sig <- enclave_intel_envelope(raw, TDX_REPORT_BODY_BYTES);
+    $if (sig.is_none()) { $ret enclave_bad_quote(raw.len()); }
+    $var: uint64 version <- virt_get_le(raw, 0, 2);
+    $if (version != 4 || virt_get_le(raw, 4, 4) != 0x81) { $ret enclave_bad_quote(0); }
+    $var: uint64 b <- ENCLAVE_QUOTE_HEADER_BYTES;
+    $var: $list[$list[uint8]] registers <- [];
+    $var: uint64 i <- 0;
+    $while (i < 4) { registers.push(virt_slice_copy(raw, b + 328 + 48 * i, 48)); i <- i + 1; }
+    $var: EnclaveMeasurement m <- EnclaveMeasurement { platform_type: PLATFORM_INTEL_TDX as uint8, measurement_digest: virt_slice_copy(raw, b + 136, 48),
+                                                       signer_digest: virt_slice_copy(raw, b + 64, 48), runtime_registers: registers };
+    $ret Result[AttestationQuote, EnclaveFault]::Ok(AttestationQuote {
+        version: version, measurement: m, report_data: virt_slice_copy(raw, b + 520, 64), signature: sig.unwrap(),
+        signed_bytes: virt_slice_copy(raw, 0, b + TDX_REPORT_BODY_BYTES), isv_prod_id: 0, isv_svn: 0, tcb_svn: 0, debug: (virt_get_le(raw, b + 120, 1) & 1) != 0
+    });
+}
+
+# the signer digest is the author key digest; the debug bit is bit 19 of the guest policy
+$fn: enclave_parse_snp_report(raw: &$list[uint8]) -> Result[AttestationQuote, EnclaveFault] {
+    $if (raw.len() != SNP_REPORT_BYTES) { $ret enclave_bad_quote(raw.len()); }
+    $var: uint64 version <- virt_get_le(raw, 0, 4);
+    $if (version < 2 || version > 5 || virt_get_le(raw, 0x34, 4) != 1) { $ret enclave_bad_quote(0); }
+    $var: EnclaveMeasurement m <- EnclaveMeasurement { platform_type: PLATFORM_AMD_SEV_SNP as uint8, measurement_digest: virt_slice_copy(raw, 0x90, 48),
+                                                       signer_digest: virt_slice_copy(raw, 0x110, 48), runtime_registers: [] };
+    $ret Result[AttestationQuote, EnclaveFault]::Ok(AttestationQuote {
+        version: version, measurement: m, report_data: virt_slice_copy(raw, 0x50, 64), signature: virt_slice_copy(raw, 0x2A0, 512),
+        signed_bytes: virt_slice_copy(raw, 0, 0x2A0), isv_prod_id: 0, isv_svn: virt_get_le(raw, 4, 4), tcb_svn: virt_get_le(raw, 0x180, 8),
+        debug: (virt_get_le(raw, 8, 8) & 0x80000) != 0
+    });
+}

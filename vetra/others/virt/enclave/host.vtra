@@ -1,0 +1,23 @@
+$lang: 6;
+# host.vtra : operations that need trusted execution hardware, or cryptography and vendor collateral that are not wired up. All refuse. In particular evidence
+# is never reported verified, even when its claims satisfy the policy.
+$import: ./errors;
+$import: ./evidence;
+$import: ./policy;
+
+$fn: enclave_refusal(code: EnclaveError) -> Result[bool, EnclaveFault] {
+    $ret Result[bool, EnclaveFault]::Err(enclave_fault(code, 0));
+}
+
+$fn: AttestationClient_verify_evidence(q: &AttestationQuote, p: &AttestationPolicy, challenge: &$list[uint8]) -> Result[bool, EnclaveFault] {
+    enclave_check_claims(q, p, challenge)?;
+    $ret enclave_refusal(EnclaveError::ERR_ENCLAVE_COLLATERAL_UNAVAILABLE);
+}
+$fn: ConfidentialEnclaveManager_create(c: &EnclaveInitConfig) -> Result[bool, EnclaveFault] {
+    EnclaveInitConfig_validate(c)?;
+    $ret enclave_refusal(EnclaveError::ERR_ENCLAVE_TEE_NOT_SUPPORTED);
+}
+$fn: AttestationClient_generate_quote() -> Result[bool, EnclaveFault] { $ret enclave_refusal(EnclaveError::ERR_ENCLAVE_DEVICE_UNAVAILABLE); }
+$fn: SealingKeyEngine_seal() -> Result[bool, EnclaveFault] { $ret enclave_refusal(EnclaveError::ERR_ENCLAVE_TEE_NOT_SUPPORTED); }
+$fn: SealingKeyEngine_unseal() -> Result[bool, EnclaveFault] { $ret enclave_refusal(EnclaveError::ERR_ENCLAVE_TEE_NOT_SUPPORTED); }
+$fn: SecretReleaseClient_request_secret() -> Result[bool, EnclaveFault] { $ret enclave_refusal(EnclaveError::ERR_ENCLAVE_COLLATERAL_UNAVAILABLE); }
