@@ -1,43 +1,101 @@
 # Build queue (started 2026-12-03)
 
-Everything under `docs/` that describes something to build, with its owner. Rule for slots: at most four agents at once; when one finishes, the next queued item starts.
+Everything under `docs/` that describes something to build, with its owner, and everything known to be failing or unbuilt.
+Rule for slots (owner, 2026-12-03): keep four agents working at all times, never more. When one finishes, record what it left open here and start the next queued item. The queue is a rotation: a finished pass goes to the end of the queue while anything in its item is still failing or unbuilt. This replaces the earlier pause on second rounds.
 Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and records, not build items of their own.
 
 ## Running
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
+| system | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base`, listed faults elsewhere in `vlib` |
+| translation | lowering of other languages | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
+| sealing | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` |
 
 ## Queued, in order
-| Order | Item | Design | Code | Note |
+| Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | bootstrap | `docs/vetra` | `vdk/tools/vetrac/seed` | after the compiler |
-| 2 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | second pass done, far from done; waits behind items not yet started |
-| 3 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | second pass done, far from done |
-| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | second pass done: 111 written, 32 partial, 1 absent; needs compiling |
-| 5 | structures | `structures.vcf`, `docs/std/math` outside adv-math-calc (11 documents largely unbuilt) | `vlib/_base/{algorithm,container,math}` | second pass done |
-| 6 | translation | C beyond the subset, C++, Rust, Go, Java, JavaScript, TypeScript, Python, Ruby, `_to` | `vdk/tools/vetrac/translational` | llvm and C subset done; resume list in `docs/audit/translational-lowering.md` |
-| 7 | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt}` | verify and inspect done; resume list in `docs/audit/seal-and-cli.md` |
-| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | archive, package, lint, doc, test tools done; resume list in `docs/audit/development-tools.md` |
-| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` | parts without the virtual machine done; resume list in `docs/audit/runtime-environment.md` |
-| 10 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | pure logic subset done; resume list in `docs/audit/virtualization.md` |
+| 1 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 2 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 3 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 5 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 6 | engines | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | A | debugger and executor | `docs/platform/vvm` pages 1 to 15 and 36 to 39, `docs/cli/vetra-debug-execute-and-checkpoint-cli.md`, `docs/engines/{debug,execution,interpreter}-engine.md` | `vdk/vre/vvm`, `vdk/tools/vdb` |
 | B | rest of the virtual machine | `docs/platform/vvm` compression, compute and memory, model pages | `vdk/vre/vvm` |
+| C | bootstrap | `docs/vetra` | `vdk/tools/vetrac/seed` |
 
-Held item A overlaps the engines item on `docs/engines/{debug,execution,interpreter}-engine.md`: the engines item covers `vdk/engines` only, not the virtual machine.
+A starts first when the compiler is complete. The engines item covers `vdk/engines` only, not the virtual machine.
 
-## Follow ups found by finished items
-- Fixed `vlib/stdlib/math/core` range and sign faults (4cc31d2b); reviewed: `MATH_HUGE_F64` stands for infinity in 187 `calculus/grad` and 12 catalog places, and 18 catalog sites now give not-a-number at a singular point; fix through `tools/adv_math_gen`.
-- Math: see `docs/engines/math-linking-plan/10-fix-status.md` (self test case 10 fails; roadmap algorithms not built).
-- Engines: package gaps are listed in `docs/audit/engines-audit.md`; the design documents are still largely unbuilt (queue again after the other items). Older `vlib` imitations in `docs/audit/libraries.md` were not worked through. The new key exchange in `engines/security` needs a security review.
-- `vlib/_base/vpi.vtra` lacks `$pub $module: math;` (system libraries item).
-- Do not run `vfmt --write` over the repository: 8 of 238 formatter property checks fail (listed in `docs/audit/development-tools.md`).
-- Library faults blocking tools (system libraries item): top level `$static` unsupported (library SHA-256, SHA-512, checksum unit); type errors in the TOML and YAML readers, `crypto_hash_mac_kdf.vtra`, `os_entropy.vtra`.
-- Second rounds are not started automatically until the owner has compiled locally or says to.
-- Library faults found by the runtime item (system and service items): `hash_sha256_finish` traps when 56 to 63 bytes are buffered; `vrg_fnv` traps on multiply overflow; `vrg_find_name` returns the first hash match without comparing the name; native fs, the vndi providers and facade and `ucf.vtra` do not compile.
-- Design faults for the owner: `docs/platform/vre` page 4 dependency table breaks its own layering rule; its lazy counts disagree; page 5 section 13.1 `engine: { jit: tiered }` contradicts the boolean key.
-- `docs/non-std/net` edge and `docs/non-std/sys` cluster, streaming, observability and distributed storage libraries: no implementation found. `QuotaController` and `stdio/direct/raw.vtra` do not compile (system libraries item).
+## Open work
+
+### Compiler (running; running table in `compiler-and-kernels.md`)
+- Bypass code generation beyond bounds, overflow and containers; SYNC containers, worker and process waits, budgets, other modes, effect lints.
+- ARM64, RISC-V, Windows, macOS and BSD back ends; optimisation levels 1 to 3.
+- Library compile across the whole tree; documentation code blocks; the six old numeric kernels as libraries.
+- Module level `$static` (blocks library SHA-256 and SHA-512, the checksum unit, the runtime signature path).
+- Certificate verification does not enforce revocation and may not check that the anchor may certify (security, first).
+- One system call number with two argument lists (`E1-1302 $throw`); derived `==` error location; `fabric.vtra` `PipelineKernel`.
+- Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
+
+### System libraries and library faults (running)
+- `hash_sha256_finish` traps with 56 to 63 bytes buffered; `vrg_fnv` multiply overflow; `vrg_find_name` does not compare the name.
+- Do not compile: native fs, `QuotaController` (`_base/sys/process_sandbox/quota.vtra`), `stdio/direct/raw.vtra`, TOML and YAML readers, `crypto_hash_mac_kdf.vtra`, `os_entropy.vtra`, `ucf.vtra`, `stdlib/crypto`, `_base/crypto`.
+- `_base/vpi.vtra` lacks `$pub $module: math;`.
+- Unwritten: most of the `docs/non-std/sys` cluster, message streaming, observability and security, distributed storage libraries; unmatched names in the system and core documents; ticket logic in `_base/sys/{ipc,process_sandbox}` unreviewed.
+
+### Translation (running; resume list in `translational-lowering.md`)
+- C beyond the subset (library calls, `goto`, function pointers, structure parameters and the rest).
+- C++, Rust, Go, Java, JavaScript, TypeScript, Python, Ruby; VBF back to source.
+
+### Sealing and command line (running; resume list in `seal-and-cli.md`)
+- Key store, then signing and decryption; `trust.yml` and stored counters; certificate chains; rematerialisation; move to library cryptography.
+- Build system and most of the command matrix; `vetrac/ec` does not compile; `vcmd/cli` unread and its script writes to `/tmp`.
+- Known answer tests not run: AEAD, HChaCha20, HKDF, X25519, negative vector 11, certificate vectors.
+
+### R: runtime environment (`runtime-environment.md`)
+- Registry writer, dump, document tables, extract and assign; rematerialisation, sealed input, seal policy.
+- Distribution archives, package manager forms, `current` link, scope uninstall; host availability table and probes.
+- Native library signatures, anchors, revocation feeds; non-Vetra hosting and value marshalling; old tests not ported.
+- Remove the local work-arounds once the library faults are fixed. Anything needing the virtual machine waits for A.
+
+### T: development tools (`development-tools.md`)
+- Assembler, linker, image tools; build system and `.vtramk`.
+- Package add, remove, update, yank, audit, search, login, network registries; benchmarks, fuzzing, doctests, coverage, test attributes.
+- HTML documents, typed lints, autofix, the front dispatcher, `vetrap`.
+- 8 of 238 formatter property checks fail: do not run `vfmt --write` over the repository.
+
+### L: service libraries (`services.vcf` resume list)
+- 185 rows missing and 360 partial at the last count; Brotli not started.
+- Older imitations listed in `libraries.md`.
+
+### N: naming and directory (`.dmp/.audit/build-vndi-progress.md`)
+- 32 rows partial, 1 absent; providers and facade do not compile; TLS dependent features refused.
+- Ed25519 and SHA-512 not independently reviewed.
+
+### M: structures and mathematics (`structures.vcf`)
+- 11 `docs/std/math` documents largely unbuilt (2,110 of 3,033 declared names unmatched); 78 core names missing; unreviewed per-name rows.
+- `MATH_HUGE_F64` used as infinity in 187 `calculus/grad` and 12 catalog places; 18 catalog sites give not-a-number at a singular point (fix in `tools/adv_math_gen`).
+- Math engines: self test case 10 fails; repeated and complex poles and many planned algorithms unbuilt (`docs/engines/math-linking-plan/10-fix-status.md`).
+- Never modify `derivatives.xlsx`; add no workbooks or sheets.
+
+### E: engines (`engines-audit.md`)
+- Networking and TLS, database SQL and storage, parts of Raft, neural compression, parallel execution, most compiler targets.
+- Key exchange in `engines/security` needs a security review.
+
+### V: virtualization (`virtualization.md`)
+- WASI, imports, floats and compiler tiers; further virtio devices and PCI; hypervisor records and back ends; container devices, networking, hooks, layer extraction; enclave cryptography; error message helpers.
+- `docs/non-std/net` edge library has no implementation; NAT partial.
+- No host changes: nothing needing privileges or hardware is run on this machine.
+
+## For the owner (no agent can settle these)
+- Compile the libraries on the 64 GB machine (`tools/local_compile`).
+- Mathematics: self test case 10, 4,726 placeholder rows, workbook Rules rows 7 and 14 and Expressions row 30007.
+- `docs/platform/vre` page 4 dependency table breaks its own layering rule and its lazy counts disagree; page 5 section 13.1 `engine: { jit: tiered }` contradicts the boolean key.
+- Open decisions in `next-steps.md`.
+- Review of uncommitted `docs/std/ledger` edits and uncommitted tests.
