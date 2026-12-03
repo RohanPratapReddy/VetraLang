@@ -400,13 +400,25 @@ $fn: h_wait(child: int64) -> int64 {
 # runs a program by its path (no search, no shell, an empty environment); capture names a new file that receives the standard output and the
 # standard error when it is not empty. seconds bounds the run (0: no bound). The result is the exit status, 128 + the signal, or -1.
 $fn: h_run(args: &$list[str], capture: str, seconds: int64) -> int64 {
-    $var: int64 block <- $sys_mmap(((args.len() + 2) * 8) as int64);
+    $var: $list[str] none <- [];
+    $ret h_run_env(args, &none, capture, seconds);
+}
+# the same with the environment given as NAME=value texts
+$fn: h_run_env(args: &$list[str], env: &$list[str], capture: str, seconds: int64) -> int64 {
+    $var: int64 block <- $sys_mmap(((args.len() + env.len() + 2) * 8) as int64);
     $var: uint64 i <- 0;
     $while (i < args.len()) {
         store_i64((block as ptr) + i * 8, h_cstr(args[i]) as int64);
         i <- i + 1;
     }
     store_i64((block as ptr) + args.len() * 8, 0);
+    $var: ptr environment <- (block as ptr) + (args.len() + 1) * 8;
+    i <- 0;
+    $while (i < env.len()) {
+        store_i64(environment + i * 8, h_cstr(env[i]) as int64);
+        i <- i + 1;
+    }
+    store_i64(environment + env.len() * 8, 0);
     $var: ptr program <- h_cstr(args[0]);
     $var: int64 fd <- 0 - 1;
     $if (capture.length > 0) {
@@ -424,7 +436,7 @@ $fn: h_run(args: &$list[str], capture: str, seconds: int64) -> int64 {
         $if (seconds > 0) {
             $sys_call(37, seconds);
         }
-        $sys_call(59, program, block as ptr, (block as ptr) + args.len() * 8);
+        $sys_call(59, program, block as ptr, environment);
         $sys_exit(127);
     }
     $if (fd >= 0) {

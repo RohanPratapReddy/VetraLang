@@ -1,0 +1,955 @@
+$lang: 6;
+# ============================================================================
+# graph: the rules of a build file as an acyclic graph, rule keys over contents, and the run of the rules (Section 2.7 and 2.10).
+# A rule is run without a shell, with an environment of the declared names only, one rule at a time. Its outputs are written to temporary
+# siblings and renamed when every one exists. Nothing here keeps a rule away from the network or from other files.
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+$import: ../tool_support/digest::*;
+$import: ./read::*;
+
+$const: uint64 MK_MAX_NODES <- 20000;
+$const: uint64 MK_MAX_INPUT <- 67108864;
+
+$const: uint64 ND_SOURCE <- 0;
+$const: uint64 ND_RULE <- 1;
+
+$struct: Node {
+    str name;
+    uint64 kind;
+    uint64 phony;
+    int64 rule;
+    str stem;
+    $list[uint64] needs;
+    $list[uint64] first;
+    $list[str] globbed;
+    $list[str] outputs;
+    uint64 state;
+    uint64 changed;
+    uint64 failed;
+}
+
+$struct: Graph {
+    $list[Node] nodes;
+    $list[uint64] order;
+    $list[str] stack;
+}
+
+$struct: Options {
+    $list[Setting] given;
+    $list[str] host;
+    uint64 always;
+    uint64 dry;
+    uint64 question;
+    uint64 keep;
+    uint64 silent;
+    uint64 explain;
+}
+
+$fn: gr_new() -> Graph {
+    $var: $list[Node] nodes <- [];
+    $var: $list[uint64] order <- [];
+    $var: $list[str] stack <- [];
+    $ret Graph { nodes: nodes, order: order, stack: stack };
+}
+
+# ---- variables and templates -----------------------------------------------------------------------------
+$fn: mk_builtin(b: &Build, name: str, out: &mut Value) -> bool {
+    $var: str control <- "";
+    $var: str fallback <- "";
+    $if (name == "ARCH" || name == "__mk_arch__") {
+        control <- "__mk_arch__";
+        fallback <- "x86_64";
+    } $elif (name == "PROFILE" || name == "__mk_prof__") {
+        control <- "__mk_prof__";
+        fallback <- "$dev";
+    } $elif (name == "__mk_artifact_dir__") {
+        control <- name;
+        fallback <- "build";
+    } $else {
+        $ret false;
+    }
+    $var: int64 at <- mk_find(&b.phase, control);
+    $if (at >= 0) {
+        *out <- mk_text_value("text", b.phase[at as uint64].value.text);
+    } $else {
+        *out <- mk_text_value("text", fallback);
+    }
+    $ret true;
+}
+
+# the value of a variable: the command line, then $mk_var, then the Phase-0 values and the built in names
+$fn: mk_lookup(b: &Build, o: &Options, name: str, depth: uint64, out: &mut Value) -> str {
+    $if (depth > 16) {
+        $ret "ERR_MK_020: the variable " + name + " refers to itself";
+    }
+    $var: int64 at <- mk_find(&o.given, name);
+    $if (at >= 0) {
+        *out <- o.given[at as uint64].value;
+        $ret "";
+    }
+    at <- mk_find(&b.vars, name);
+    $if (at >= 0) {
+        $var: Value v <- b.vars[at as uint64].value;
+        $if (v.kind == "name") {
+            $ret mk_lookup(b, o, v.text, depth + 1, out);
+        }
+        $if (v.kind == "format") {
+            $var: str filled <- "";
+            $var: $list[str] none <- [];
+            $var: str fault <- mk_fill(b, o, v.text, &none, &none, "", depth + 1, &mut filled);
+            *out <- mk_text_value("text", filled);
+            $ret fault;
+        }
+        *out <- v;
+        $ret "";
+    }
+    $if (mk_builtin(b, name, out)) {
+        $ret "";
+    }
+    $ret "ERR_MK_020: unknown variable " + name;
+}
+
+# the items that a placeholder stands for
+$fn: mk_placeholder(b: &Build, o: &Options, key: str, inputs: &$list[str], outputs: &$list[str], stem: str, depth: uint64, items: &mut $list[str]) -> str {
+    $if (key.starts_with("$mk_in") || key.starts_with("$mk_out")) {
+        $var: bool into <- key.starts_with("$mk_in");
+        $var: str head <- "$mk_out";
+        $if (into) {
+            head <- "$mk_in";
+        }
+        $var: str rest <- key.slice(head.length, key.length);
+        $var: $list[str] all <- [];
+        $var: uint64 i <- 0;
+        $if (into) {
+            $while (i < inputs.len()) {
+                all.push(inputs[i]);
+                i <- i + 1;
+            }
+        } $else {
+            $while (i < outputs.len()) {
+                all.push(outputs[i]);
+                i <- i + 1;
+            }
+        }
+        $if (rest.length == 0) {
+            i <- 0;
+            $while (i < all.len()) {
+                items.push(all[i]);
+                i <- i + 1;
+            }
+            $ret "";
+        }
+        $if (rest.length > 2 && rest.byte_at(0) == 91 && rest.byte_at(rest.length - 1) == 93) {
+            $var: int64 n <- h_parse_count(rest.slice(1, rest.length - 1));
+            $if (n >= 0 && (n as uint64) < all.len()) {
+                items.push(all[n as uint64]);
+                $ret "";
+            }
+        }
+        $ret "ERR_MK_020: {" + key + "} names nothing";
+    }
+    $if (key == "$mk_stem") {
+        items.push(stem);
+        $ret "";
+    }
+    $if (key == "$mk_dir") {
+        $if (outputs.len() == 0) {
+            $ret "ERR_MK_020: {$mk_dir} needs an output";
+        }
+        items.push(h_parent(outputs[0]));
+        $ret "";
+    }
+    $var: Value v <- mk_text_value("", "");
+    $var: str fault <- mk_lookup(b, o, key, depth + 1, &mut v);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $if (v.kind == "list") {
+        $var: uint64 i <- 0;
+        $while (i < v.items.len()) {
+            items.push(v.items[i]);
+            i <- i + 1;
+        }
+    } $else {
+        items.push(v.text);
+    }
+    $ret "";
+}
+
+# an f-string template filled in: {name} is replaced, {{ and }} are braces
+$fn: mk_fill(b: &Build, o: &Options, template: str, inputs: &$list[str], outputs: &$list[str], stem: str, depth: uint64, out: &mut str) -> str {
+    $var: str s <- "";
+    $var: uint64 i <- 0;
+    $var: uint64 plain <- 0;
+    $while (i < template.length) {
+        $var: uint8 c <- template.byte_at(i);
+        $if (c != 123 && c != 125) {
+            i <- i + 1;
+            $continue;
+        }
+        s <- s + template.slice(plain, i);
+        $if (i + 1 < template.length && template.byte_at(i + 1) == c) {
+            s <- s + template.slice(i, i + 1);
+            i <- i + 2;
+            plain <- i;
+            $continue;
+        }
+        $if (c == 125) {
+            $ret "ERR_MK_020: a lone } in " + template;
+        }
+        $var: uint64 j <- i + 1;
+        $while (j < template.length && template.byte_at(j) != 125) {
+            j <- j + 1;
+        }
+        $if (j >= template.length) {
+            $ret "ERR_MK_020: an open { in " + template;
+        }
+        $var: $list[str] items <- [];
+        $var: str fault <- mk_placeholder(b, o, template.slice(i + 1, j), inputs, outputs, stem, depth, &mut items);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        s <- s + h_join_words(&items);
+        i <- j + 1;
+        plain <- i;
+    }
+    *out <- s + template.slice(plain, template.length);
+    $ret "";
+}
+$fn: h_join_words(items: &$list[str]) -> str {
+    $var: str s <- "";
+    $var: uint64 i <- 0;
+    $while (i < items.len()) {
+        $if (i > 0) {
+            s <- s + " ";
+        }
+        s <- s + items[i];
+        i <- i + 1;
+    }
+    $ret s;
+}
+
+# a command as its words: the template is cut at spaces first and every word is filled in on its own, so that a value or a file name never
+# becomes two words or a quote. A word that is one list placeholder becomes one word for each item.
+$fn: mk_words(b: &Build, o: &Options, command: str, formatted: uint64, inputs: &$list[str], outputs: &$list[str], stem: str, words: &mut $list[str]) -> str {
+    $var: $list[str] raw <- [];
+    $var: $list[uint8] word <- [];
+    $var: bool started <- false;
+    $var: uint8 quote <- 0;
+    $var: uint64 depth <- 0;
+    $var: uint64 i <- 0;
+    $while (i < command.length) {
+        $var: uint8 c <- command.byte_at(i);
+        i <- i + 1;
+        $if (quote != 0 && c == quote && depth == 0) {
+            quote <- 0;
+            $continue;
+        }
+        $if (quote == 0 && depth == 0 && (c == 34 || c == 39)) {
+            quote <- c;
+            started <- true;
+            $continue;
+        }
+        $if (formatted == 1 && c == 123) {
+            depth <- depth + 1;
+        }
+        $if (formatted == 1 && c == 125 && depth > 0) {
+            depth <- depth - 1;
+        }
+        $if (quote == 0 && depth == 0 && (c == 32 || c == 9 || c == 10)) {
+            $if (started) {
+                raw.push(h_str_range(&word, 0, word.len()));
+                $var: $list[uint8] empty <- [];
+                word <- empty;
+                started <- false;
+            }
+            $continue;
+        }
+        word.push(c);
+        started <- true;
+    }
+    $if (quote != 0) {
+        $ret "ERR_MK_020: an open quote in " + command;
+    }
+    $if (started) {
+        raw.push(h_str_range(&word, 0, word.len()));
+    }
+    i <- 0;
+    $while (i < raw.len()) {
+        $var: str w <- raw[i];
+        i <- i + 1;
+        $if (formatted == 0) {
+            words.push(w);
+            $continue;
+        }
+        $if (w.length > 2 && w.byte_at(0) == 123 && w.byte_at(w.length - 1) == 125 && w.byte_at(1) != 123 && w.slice(1, w.length - 1).find("{") < 0 && w.slice(1, w.length - 1).find("}") < 0) {
+            $var: str fault <- mk_placeholder(b, o, w.slice(1, w.length - 1), inputs, outputs, stem, 0, words);
+            $if (fault.length > 0) {
+                $ret fault;
+            }
+            $continue;
+        }
+        $var: str filled <- "";
+        $var: str fault <- mk_fill(b, o, w, inputs, outputs, stem, 0, &mut filled);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        words.push(filled);
+    }
+    $if (words.len() == 0) {
+        $ret "ERR_MK_020: an empty command";
+    }
+    $ret "";
+}
+
+# ---- files -------------------------------------------------------------------------------------------------
+$fn: mk_wild(pattern: str, name: str) -> bool {
+    $var: uint64 p <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 star <- 0 - 1;
+    $var: uint64 mark <- 0;
+    $while (n < name.length) {
+        $if (p < pattern.length && pattern.byte_at(p) == 42) {
+            star <- p as int64;
+            mark <- n;
+            p <- p + 1;
+        } $elif (p < pattern.length && pattern.byte_at(p) == name.byte_at(n)) {
+            p <- p + 1;
+            n <- n + 1;
+        } $elif (star >= 0) {
+            p <- star as uint64 + 1;
+            mark <- mark + 1;
+            n <- mark;
+        } $else {
+            $ret false;
+        }
+    }
+    $while (p < pattern.length && pattern.byte_at(p) == 42) {
+        p <- p + 1;
+    }
+    $ret p == pattern.length;
+}
+$fn: mk_walk(folder: str, parts: &$list[str], at: uint64, depth: uint64, found: &mut $list[str]) -> bool {
+    $if (depth > 32 || found.len() > MK_MAX_NODES) {
+        $ret false;
+    }
+    $var: str part <- parts[at];
+    $var: bool last <- at + 1 == parts.len();
+    $var: bool recurse <- part == "**";
+    $if (recurse && !last && !mk_walk(folder, parts, at + 1, depth, found)) {
+        $ret false;
+    }
+    $var: str listing <- folder;
+    $if (listing.length == 0) {
+        listing <- ".";
+    }
+    $if (h_stat(listing).kind != H_DIR) {
+        $ret true;
+    }
+    $var: $list[str] names <- [];
+    $if (!h_list_dir(listing, 100000, &mut names)) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str name <- names[i];
+        i <- i + 1;
+        $if (name.starts_with(".")) {
+            $continue;
+        }
+        $var: str child <- name;
+        $if (folder.length > 0) {
+            child <- folder + "/" + name;
+        }
+        $var: int64 kind <- h_stat(child).kind;
+        $if (recurse) {
+            $if (kind == H_DIR && !mk_walk(child, parts, at, depth + 1, found)) {
+                $ret false;
+            }
+            $if (last && kind == H_FILE && !mk_has(found, child)) {
+                found.push(child);
+            }
+        } $elif (mk_wild(part, name)) {
+            $if (last) {
+                $if (kind == H_FILE && !mk_has(found, child)) {
+                    found.push(child);
+                }
+            } $elif (kind == H_DIR && !mk_walk(child, parts, at + 1, depth + 1, found)) {
+                $ret false;
+            }
+        }
+    }
+    $ret true;
+}
+
+# ---- the graph -----------------------------------------------------------------------------------------------
+$fn: mk_stem_of(pattern: str, name: str, stem: &mut str) -> bool {
+    $var: $list[str] parts <- h_split(pattern, 37);
+    $if (name.length <= parts[0].length + parts[1].length || !name.starts_with(parts[0]) || !name.ends_with(parts[1])) {
+        $ret false;
+    }
+    *stem <- name.slice(parts[0].length, name.length - parts[1].length);
+    $ret true;
+}
+$fn: mk_substitute(text: str, stem: str) -> str {
+    $var: int64 at <- text.find("%");
+    $if (at < 0) {
+        $ret text;
+    }
+    $ret text.slice(0, at as uint64) + stem + text.slice(at as uint64 + 1, text.length);
+}
+
+# the rule that makes a name: a target of that name or output first, else the most specific pattern
+$fn: mk_rule_for(b: &Build, name: str, rule: &mut int64, stem: &mut str) -> str {
+    *rule <- 0 - 1;
+    $var: uint64 i <- 0;
+    $while (i < b.rules.len()) {
+        $var: Rule r <- b.rules[i];
+        $if (r.pattern == 0 && (r.name == name || mk_has(&r.outputs, name))) {
+            $if (*rule >= 0) {
+                $ret "ERR_MK_017: two targets make " + name;
+            }
+            *rule <- i as int64;
+        }
+        i <- i + 1;
+    }
+    $if (*rule >= 0) {
+        $ret "";
+    }
+    $var: uint64 best <- 0;
+    $var: uint64 ties <- 0;
+    i <- 0;
+    $while (i < b.rules.len()) {
+        $var: Rule r <- b.rules[i];
+        $var: str part <- "";
+        $if (r.pattern == 1 && mk_stem_of(r.name, name, &mut part)) {
+            $var: uint64 weight <- r.name.length;
+            $if (*rule < 0 || weight > best) {
+                *rule <- i as int64;
+                *stem <- part;
+                best <- weight;
+                ties <- 0;
+            } $elif (weight == best) {
+                ties <- ties + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $if (ties > 0) {
+        $ret "ERR_MK_005: two patterns are equally specific for " + name;
+    }
+    $ret "";
+}
+
+$fn: gr_add(g: &mut Graph, name: str, kind: uint64) -> uint64 {
+    $var: $list[uint64] needs <- [];
+    $var: $list[uint64] first <- [];
+    $var: $list[str] globbed <- [];
+    $var: $list[str] outputs <- [];
+    g.nodes.push(Node { name: name, kind: kind, phony: 0, rule: 0 - 1, stem: "", needs: needs, first: first, globbed: globbed, outputs: outputs, state: 1, changed: 0, failed: 0 });
+    $ret g.nodes.len() - 1;
+}
+
+# adds the node of a name and everything it needs; the postorder is the order of the run
+$fn: gr_need(b: &Build, g: &mut Graph, name: str, out: &mut uint64) -> str {
+    $var: uint64 i <- 0;
+    $while (i < g.nodes.len()) {
+        $var: Node n <- g.nodes[i];
+        $if (n.name == name || mk_has(&n.outputs, name)) {
+            $if (n.state == 1) {
+                $var: str path <- "";
+                $var: uint64 k <- 0;
+                $while (k < g.stack.len()) {
+                    path <- path + g.stack[k] + " -> ";
+                    k <- k + 1;
+                }
+                $ret "ERR_CLI_DEPENDS_CYCLE: " + path + name;
+            }
+            *out <- i;
+            $ret "";
+        }
+        i <- i + 1;
+    }
+    $if (g.nodes.len() >= MK_MAX_NODES || g.stack.len() > 200) {
+        $ret "ERR_MK_018: the graph is too large or too deep";
+    }
+    $var: int64 rule <- 0 - 1;
+    $var: str stem <- "";
+    $var: str fault <- mk_rule_for(b, name, &mut rule, &mut stem);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: bool phony <- mk_has(&b.phony, name);
+    $if (rule < 0 && !phony) {
+        $if (h_stat(name).kind != H_FILE) {
+            $ret "ERR_CLI_BUILD_FILE_MISSING: no rule makes " + name + " and there is no such file";
+        }
+        *out <- gr_add(g, name, ND_SOURCE);
+        g.nodes[*out].state <- 2;
+        $ret "";
+    }
+    $var: uint64 at <- gr_add(g, name, ND_RULE);
+    $var: $list[str] depends <- [];
+    $var: $list[str] order_only <- [];
+    $var: $list[str] outputs <- [];
+    $if (rule >= 0) {
+        $var: Rule r <- b.rules[rule as uint64];
+        i <- 0;
+        $while (i < r.depends.len()) {
+            depends.push(mk_substitute(r.depends[i], stem));
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < r.order_only.len()) {
+            order_only.push(mk_substitute(r.order_only[i], stem));
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < r.outputs.len()) {
+            outputs.push(mk_substitute(r.outputs[i], stem));
+            i <- i + 1;
+        }
+    }
+    $if (phony && outputs.len() > 0) {
+        $ret "ERR_MK_026: the phony name " + name + " is declared to make files";
+    }
+    $if (!phony && outputs.len() == 0) {
+        outputs.push(name);
+    }
+    $var: Node n <- g.nodes[at];
+    n.rule <- rule;
+    n.stem <- stem;
+    $if (phony) {
+        n.phony <- 1;
+    }
+    i <- 0;
+    $while (i < outputs.len()) {
+        n.outputs.push(outputs[i]);
+        i <- i + 1;
+    }
+    g.nodes[at] <- n;
+    g.stack.push(name);
+    $var: uint64 total <- depends.len() + order_only.len();
+    i <- 0;
+    $while (i < total) {
+        $var: bool ordered <- i >= depends.len();
+        $var: str dep <- "";
+        $if (ordered) {
+            dep <- order_only[i - depends.len()];
+        } $else {
+            dep <- depends[i];
+        }
+        i <- i + 1;
+        $if (dep.find("*") >= 0) {
+            $var: $list[str] parts <- h_split(dep, 47);
+            $var: $list[str] found <- [];
+            $if (!mk_walk("", &parts, 0, 0, &mut found)) {
+                $ret "ERR_MK_018: the pattern " + dep + " matches too much or a folder cannot be read";
+            }
+            h_sort(&mut found);
+            $var: uint64 k <- 0;
+            $while (k < found.len() && !ordered) {
+                g.nodes[at].globbed.push(found[k]);
+                k <- k + 1;
+            }
+            $continue;
+        }
+        $var: uint64 child <- 0;
+        fault <- gr_need(b, g, dep, &mut child);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        $if (ordered) {
+            g.nodes[at].first.push(child);
+        } $else {
+            g.nodes[at].needs.push(child);
+        }
+    }
+    g.stack.pop();
+    g.nodes[at].state <- 2;
+    g.order.push(at);
+    *out <- at;
+    $ret "";
+}
+
+# ---- the journal ---------------------------------------------------------------------------------------------
+$fn: gr_artifacts(b: &Build) -> str {
+    $var: Value v <- mk_text_value("", "");
+    mk_builtin(b, "__mk_artifact_dir__", &mut v);
+    $ret mk_trim(v.text);
+}
+$fn: gr_journal(b: &Build) -> str {
+    $ret gr_artifacts(b) + "/.vtramk/journal.vjrn";
+}
+# the last record of a target: key and output digests, or "" when there is none
+$fn: gr_recorded(lines: &$list[str], name: str) -> str {
+    $var: uint64 i <- lines.len();
+    $var: str head <- name + "\t";
+    $while (i > 0) {
+        i <- i - 1;
+        $if (lines[i].starts_with(head)) {
+            $ret lines[i].slice(head.length, lines[i].length);
+        }
+    }
+    $ret "";
+}
+$fn: gr_record(b: &Build, line: str) -> bool {
+    $if (!h_mkdir_all(gr_artifacts(b) + "/.vtramk")) {
+        $ret false;
+    }
+    # O_WRONLY, O_CREAT, O_APPEND, O_NOFOLLOW
+    $var: int64 fd <- $sys_open(h_cstr(gr_journal(b)), 132161, 420);
+    $if (fd < 0) {
+        $ret false;
+    }
+    $var: str text <- line + "\n";
+    $var: bool ok <- h_write_fd(fd, text.data, text.length);
+    $sys_close(fd);
+    $ret ok;
+}
+
+$fn: gr_file_digest(path: str, out: &mut str) -> bool {
+    $var: $list[uint8] bytes <- [];
+    $if (h_read_file(path, MK_MAX_INPUT, &mut bytes) != H_READ_OK) {
+        $ret false;
+    }
+    *out <- digest_sha256(&bytes);
+    $ret true;
+}
+
+# the digests of the outputs joined by commas, or "" when one is missing or no regular file
+$fn: gr_output_digests(outputs: &$list[str]) -> str {
+    $var: str all <- "";
+    $var: uint64 i <- 0;
+    $while (i < outputs.len()) {
+        $var: str d <- "";
+        $if (!gr_file_digest(outputs[i], &mut d)) {
+            $ret "";
+        }
+        all <- all + d + ",";
+        i <- i + 1;
+    }
+    $ret all;
+}
+
+$fn: gr_inputs(g: &Graph, at: uint64, inputs: &mut $list[str]) -> void {
+    $var: Node n <- g.nodes[at];
+    $var: uint64 i <- 0;
+    $while (i < n.needs.len()) {
+        $var: Node c <- g.nodes[n.needs[i]];
+        $if (c.kind == ND_SOURCE) {
+            $if (!mk_has(inputs, c.name)) {
+                inputs.push(c.name);
+            }
+        } $else {
+            $var: uint64 k <- 0;
+            $while (k < c.outputs.len()) {
+                $if (!mk_has(inputs, c.outputs[k])) {
+                    inputs.push(c.outputs[k]);
+                }
+                k <- k + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n.globbed.len()) {
+        $if (!mk_has(inputs, n.globbed[i])) {
+            inputs.push(n.globbed[i]);
+        }
+        i <- i + 1;
+    }
+}
+
+# the environment of the rules: the allowed names of the host, then the declared values
+$fn: gr_environment(b: &Build, o: &Options, env: &mut $list[str]) -> void {
+    env.push("PATH=/usr/bin:/bin");
+    $var: uint64 i <- 0;
+    $while (i < o.host.len()) {
+        env.push(o.host[i]);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < b.environment.len()) {
+        env.push(b.environment[i].name + "=" + b.environment[i].value.text);
+        i <- i + 1;
+    }
+}
+
+# the program of a command: a path as written, else /usr/bin or /bin
+$fn: gr_program(name: str) -> str {
+    $if (name.find("/") >= 0) {
+        $ret name;
+    }
+    $if (h_stat("/usr/bin/" + name).kind != H_MISSING) {
+        $ret "/usr/bin/" + name;
+    }
+    $if (h_stat("/bin/" + name).kind != H_MISSING) {
+        $ret "/bin/" + name;
+    }
+    $ret "";
+}
+
+$fn: gr_expand(b: &Build, o: &Options, n: &Node, inputs: &$list[str], outputs: &$list[str], lines: &mut $list[$list[str]]) -> str {
+    $if (n.rule < 0) {
+        $ret "";
+    }
+    $var: Rule r <- b.rules[n.rule as uint64];
+    $var: uint64 i <- 0;
+    $while (i < r.commands.len()) {
+        $var: $list[str] words <- [];
+        $var: str fault <- mk_words(b, o, r.commands[i], r.formatted[i], inputs, outputs, n.stem, &mut words);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        lines.push(words);
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+$fn: gr_key(b: &Build, o: &Options, lines: &$list[$list[str]], inputs: &$list[str], key: &mut str) -> str {
+    $var: $list[uint8] text <- [];
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: uint64 k <- 0;
+        h_push_str(&mut text, "command");
+        $while (k < lines[i].len()) {
+            h_push_str(&mut text, " " + str_from_u64(lines[i][k].length) + ":" + lines[i][k]);
+            k <- k + 1;
+        }
+        h_push_str(&mut text, "\n");
+        i <- i + 1;
+    }
+    $var: $list[str] controls <- ["ARCH", "PROFILE"];
+    i <- 0;
+    $while (i < controls.len()) {
+        $var: Value v <- mk_text_value("", "");
+        mk_builtin(b, controls[i], &mut v);
+        h_push_str(&mut text, controls[i] + " " + v.text + "\n");
+        i <- i + 1;
+    }
+    $var: $list[str] env <- [];
+    gr_environment(b, o, &mut env);
+    i <- 0;
+    $while (i < env.len()) {
+        h_push_str(&mut text, "environment " + str_from_u64(env[i].length) + ":" + env[i] + "\n");
+        i <- i + 1;
+    }
+    $var: $list[str] sorted <- [];
+    i <- 0;
+    $while (i < inputs.len()) {
+        sorted.push(inputs[i]);
+        i <- i + 1;
+    }
+    h_sort(&mut sorted);
+    i <- 0;
+    $while (i < sorted.len()) {
+        $var: str d <- "";
+        $if (!gr_file_digest(sorted[i], &mut d)) {
+            $ret "ERR_MK_018: the input " + sorted[i] + " cannot be read (missing, no regular file or over 64 MiB)";
+        }
+        h_push_str(&mut text, "input " + str_from_u64(sorted[i].length) + ":" + sorted[i] + " " + d + "\n");
+        i <- i + 1;
+    }
+    *key <- digest_sha256(&text);
+    $ret "";
+}
+
+$fn: gr_show(words: &$list[str]) -> void {
+    h_out(h_join_words(words) + "\n");
+}
+
+# runs the commands of a node with the outputs replaced by temporary siblings, then renames them
+$fn: gr_execute(b: &Build, o: &Options, n: &Node, inputs: &$list[str]) -> str {
+    $var: $list[str] temporary <- [];
+    $var: str mark <- ".tmp." + str_from_i64(h_pid());
+    $var: uint64 i <- 0;
+    $while (i < n.outputs.len()) {
+        $if (!h_mkdir_all(h_parent(n.outputs[i]))) {
+            $ret "ERR_CLI_OUTPUT_PATH_INVALID: cannot make the folder of " + n.outputs[i];
+        }
+        temporary.push(n.outputs[i] + mark);
+        h_unlink(n.outputs[i] + mark);
+        i <- i + 1;
+    }
+    $var: $list[$list[str]] lines <- [];
+    $var: str fault <- gr_expand(b, o, n, inputs, &temporary, &mut lines);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: $list[str] env <- [];
+    gr_environment(b, o, &mut env);
+    i <- 0;
+    $while (fault.length == 0 && i < lines.len()) {
+        $var: $list[str] words <- lines[i];
+        i <- i + 1;
+        $if (o.silent == 0) {
+            gr_show(&words);
+        }
+        $var: str program <- gr_program(words[0]);
+        $if (program.length == 0) {
+            fault <- "ERR_MK_021: no program " + words[0] + " in /usr/bin or /bin; give a path";
+            $break;
+        }
+        words[0] <- program;
+        $var: int64 status <- h_run_env(&words, &env, "", 0);
+        $if (status >= 128) {
+            fault <- "ERR_CLI_RULE_SIGNALED: " + n.name + ": " + h_join_words(&words) + " ended by signal " + str_from_i64(status - 128);
+        } $elif (status != 0) {
+            fault <- "ERR_CLI_RULE_FAILED: " + n.name + ": " + h_join_words(&words) + " ended with " + str_from_i64(status);
+        }
+    }
+    $if (fault.length == 0 && n.phony == 0 && lines.len() > 0) {
+        i <- 0;
+        $while (i < temporary.len()) {
+            $if (h_stat(temporary[i]).kind != H_FILE) {
+                fault <- "ERR_MK_018: " + n.name + ": the rule did not write {$mk_out[" + str_from_u64(i) + "]} for " + n.outputs[i];
+            }
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (fault.length == 0 && i < temporary.len()) {
+            $if (!h_rename(temporary[i], n.outputs[i])) {
+                fault <- "ERR_CLI_OUTPUT_PATH_INVALID: cannot rename the output " + n.outputs[i];
+            }
+            i <- i + 1;
+        }
+    }
+    i <- 0;
+    $while (i < temporary.len()) {
+        h_unlink(temporary[i]);
+        i <- i + 1;
+    }
+    $ret fault;
+}
+
+$struct: Tally {
+    uint64 ran;
+    uint64 fresh;
+    uint64 stale;
+    uint64 failed;
+}
+
+# decides and runs one node; "" or a fault that stops the run
+$fn: gr_node(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$list[str], t: &mut Tally) -> str {
+    $var: Node n <- g.nodes[at];
+    $var: uint64 i <- 0;
+    $var: bool pending <- false;
+    $while (i < n.needs.len() + n.first.len()) {
+        $var: uint64 child <- 0;
+        $if (i < n.needs.len()) {
+            child <- n.needs[i];
+        } $else {
+            child <- n.first[i - n.needs.len()];
+        }
+        $if (g.nodes[child].failed == 1) {
+            g.nodes[at].failed <- 1;
+            $ret "";
+        }
+        pending <- pending || (i < n.needs.len() && g.nodes[child].changed == 1 && g.nodes[child].phony == 0);
+        i <- i + 1;
+    }
+    $var: $list[str] inputs <- [];
+    gr_inputs(g, at, &mut inputs);
+    $var: $list[$list[str]] lines <- [];
+    $var: str fault <- gr_expand(b, o, &n, &inputs, &n.outputs, &mut lines);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: str reason <- "";
+    $var: str key <- "";
+    # a run that writes nothing cannot hash the outputs that an earlier rule would first write
+    $var: bool unwritten <- (o.dry == 1 || o.question == 1) && pending;
+    $if (n.phony == 1) {
+        $if (lines.len() == 0) {
+            $ret "";
+        }
+        reason <- "phony";
+    } $elif (lines.len() == 0) {
+        $ret "ERR_MK_018: the target " + n.name + " has no command that makes it";
+    } $elif (unwritten) {
+        reason <- "input-changed";
+    } $else {
+        fault <- gr_key(b, o, &lines, &inputs, &mut key);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        $var: str old <- gr_recorded(journal, n.name);
+        $var: str now <- gr_output_digests(&n.outputs);
+        $if (o.always == 1) {
+            reason <- "forced";
+        } $elif (now.length == 0) {
+            reason <- "output-missing";
+        } $elif (!old.starts_with(key + "\t")) {
+            reason <- "input-changed";
+        } $elif (!(old == key + "\t" + now)) {
+            reason <- "output-changed";
+        }
+    }
+    $if (reason.length == 0) {
+        t.fresh <- t.fresh + 1;
+        $ret "";
+    }
+    g.nodes[at].changed <- 1;
+    $if (n.phony == 0) {
+        t.stale <- t.stale + 1;
+    }
+    $if (o.question == 1) {
+        $ret "";
+    }
+    $if (o.explain == 1) {
+        h_out("# " + n.name + ": " + reason + "\n");
+    }
+    $if (o.dry == 1) {
+        i <- 0;
+        $while (i < lines.len()) {
+            gr_show(&lines[i]);
+            i <- i + 1;
+        }
+        $ret "";
+    }
+    fault <- gr_execute(b, o, &n, &inputs);
+    $if (fault.length > 0) {
+        g.nodes[at].failed <- 1;
+        t.failed <- t.failed + 1;
+        $if (o.keep == 1) {
+            h_err("vmake: " + fault + "\n");
+            $ret "";
+        }
+        $ret fault;
+    }
+    t.ran <- t.ran + 1;
+    $if (n.phony == 0) {
+        $var: str made <- gr_output_digests(&n.outputs);
+        $if (made.length == 0 || !gr_record(b, n.name + "\t" + key + "\t" + made)) {
+            $ret "ERR_CLI_OUTPUT_PATH_INVALID: cannot record " + n.name;
+        }
+    }
+    $ret "";
+}
+
+$fn: gr_run(b: &Build, o: &Options, g: &mut Graph, t: &mut Tally) -> str {
+    $var: $list[str] journal <- [];
+    $var: str path <- gr_journal(b);
+    $if (h_stat(path).kind != H_MISSING) {
+        $var: $list[uint8] text <- [];
+        $if (h_read_file(path, MK_MAX_INPUT, &mut text) != H_READ_OK) {
+            $ret "ERR_CLI_OUTPUT_PATH_INVALID: cannot read " + path;
+        }
+        journal <- h_split(h_str_range(&text, 0, text.len()), 10);
+    }
+    $var: uint64 i <- 0;
+    $while (i < g.order.len()) {
+        $var: str fault <- gr_node(b, o, g, g.order[i], &journal, t);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+$export: $all;

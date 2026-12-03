@@ -6,10 +6,6 @@ compiler=$1
 out=$2
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p -- "$out"
-# the tools that link the digest need the release profile (see digest.vtra)
-for tool in var vpackage; do
-    "$compiler" --profile=release "$root/$tool/$tool.vtra" -o "$out/$tool"
-done
-for tool in vfmt vlint vetradoc vtest; do
+for tool in var vpackage vfmt vlint vetradoc vtest vmake vdigest; do
     "$compiler" "$root/$tool/$tool.vtra" -o "$out/$tool"
 done

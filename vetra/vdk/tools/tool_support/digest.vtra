@@ -1,25 +1,39 @@
 $lang: 6;
 # ============================================================================
-# digest: SHA-256 of a byte list. The hash is the compiler's (compl/common/base.vtra), nothing cryptographic is written here.
-# The compiler's sources are written for wrapping arithmetic, so a program that imports this file is built with --profile=release.
+# digest: SHA-256 of bytes as hexadecimal text. The hash is the library's (vre/vlib), nothing cryptographic is written here.
 # ============================================================================
 
-$import: ../vetrac/compl/common/base::*;
+$import: ../../vre/vlib/_base/crypto/hash/digest/sha256::*;
 $import: ./host_io::*;
 
 # the SHA-256 of the n bytes at p as 64 lowercase hexadecimal digits
 $fn: digest_sha256_at(p: ptr, n: uint64) -> str {
-    # a context block with only the persistent area of the compiler's allocator set; the hash state needs 400 bytes of it
-    $var: int64 cx <- $sys_mmap(8192);
-    wr(cx as ptr, C_PERM_NEXT, cx + 4096);
-    wr(cx as ptr, C_PERM_END, cx + 8192);
-    $var: ptr state <- sha_new(cx as ptr);
-    sha_update(state, p, n);
-    $var: ptr out <- (cx as ptr) + 2048;
-    sha_final(state, out);
-    $var: str text <- h_hex(out, 32);
-    $sys_munmap(cx as ptr, 8192);
-    $ret text;
+    $var: Sha256 state;
+    hash_sha256_init(&state);
+    $var: Arr[uint8:4096] chunk;
+    $var: uint64 done <- 0;
+    $while (done < n) {
+        $var: uint64 k <- n - done;
+        $if (k > 4096) {
+            k <- 4096;
+        }
+        $var: uint64 i <- 0;
+        $while (i < k) {
+            chunk[i] <- load_u8(p + done + i);
+            i <- i + 1;
+        }
+        hash_sha256_update(&state, chunk[0:k]);
+        done <- done + k;
+    }
+    $var: Arr[uint8:32] out;
+    hash_sha256_finish(&state, out[0:32]);
+    $var: $list[uint8] bytes <- [];
+    $var: uint64 i <- 0;
+    $while (i < 32) {
+        bytes.push(out[i]);
+        i <- i + 1;
+    }
+    $ret h_hex(bytes.data, 32);
 }
 $fn: digest_sha256(data: &$list[uint8]) -> str {
     $ret digest_sha256_at(data.data, data.len());

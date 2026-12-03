@@ -1,0 +1,278 @@
+$lang: 6;
+# ============================================================================
+# vmake: the command line of the build driver (vetra make).
+#   vmake [TARGET...] [KEY=VALUE...] [-f <file.vtramk>] [-C <folder>] [-j <n|auto>] [-B] [-n] [-q] [-k] [-s] [--explain-rebuild]
+#         [--clean] [--dump-dag=dot|json] [--sandbox=off]
+# Rules run one at a time whatever -j says. There is no sandbox: --sandbox=on and strict are refused.
+# Exit: 0, 1 a rule failed, a cycle, or -q found work, 2 usage, 3 no usable build file.
+# Built with --profile=release (see tool_support/digest.vtra).
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+$import: ./read::*;
+$import: ./graph::*;
+
+$struct: Command {
+    str file;
+    str folder;
+    str dump;
+    $list[str] targets;
+    $list[str] given;
+    uint64 clean;
+}
+
+$fn: usage(why: str) -> int64 {
+    $if (why.length > 0) {
+        h_err("vmake: " + why + "\n");
+    }
+    h_err("usage: vmake [TARGET...] [KEY=VALUE...] [-f F.vtramk] [-C DIR] [-j N|auto] [-B] [-n] [-q] [-k] [-s] [--explain-rebuild] [--clean] [--dump-dag=dot|json] [--sandbox=off]\n");
+    $ret 2;
+}
+$fn: fail(fault: str) -> int64 {
+    h_err("vmake: " + fault + "\n");
+    $if (fault.starts_with("ERR_CLI_RULE") || fault.starts_with("ERR_CLI_DEPENDS") || fault.starts_with("ERR_CLI_OUTPUT") || fault.starts_with("ERR_MK_018") || fault.starts_with("ERR_MK_021")) {
+        $ret 1;
+    }
+    $ret 3;
+}
+
+# the build file of the folder: build.vtramk, VetraMakefile.vtramk, or the only *.vtramk
+$fn: discover(out: &mut str) -> str {
+    $if (h_stat("build.vtramk").kind == H_FILE) {
+        *out <- "build.vtramk";
+        $ret "";
+    }
+    $if (h_stat("VetraMakefile.vtramk").kind == H_FILE) {
+        *out <- "VetraMakefile.vtramk";
+        $ret "";
+    }
+    $var: $list[str] names <- [];
+    $var: uint64 count <- 0;
+    $if (h_list_dir(".", 100000, &mut names)) {
+        $var: uint64 i <- 0;
+        $while (i < names.len()) {
+            $if (names[i].ends_with(".vtramk")) {
+                *out <- names[i];
+                count <- count + 1;
+            }
+            i <- i + 1;
+        }
+    }
+    $if (count != 1) {
+        $ret "ERR_CLI_BUILD_FILE_MISSING: no build.vtramk, VetraMakefile.vtramk or single *.vtramk here";
+    }
+    $ret "";
+}
+
+# the values of the command line: only declared variables, of the declared type
+$fn: overrides(b: &Build, c: &Command, o: &mut Options) -> str {
+    $var: uint64 i <- 0;
+    $while (i < c.given.len()) {
+        $var: str pair <- c.given[i];
+        i <- i + 1;
+        $var: uint64 eq <- pair.find("=") as uint64;
+        $var: str name <- pair.slice(0, eq);
+        $var: str text <- pair.slice(eq + 1, pair.length);
+        $var: int64 at <- mk_find(&b.vars, name);
+        $if (at < 0) {
+            $ret "ERR_MK_020: the build file declares no variable " + name;
+        }
+        $var: str kind <- b.vars[at as uint64].value.kind;
+        $if ((kind == "number" && h_parse_count(text) < 0) || (kind == "flag" && !(text == "true" || text == "false")) || kind == "list") {
+            $ret "ERR_MK_020: " + name + " cannot take the value " + text;
+        }
+        $if (kind == "number" || kind == "flag") {
+            mk_set(&mut o.given, name, mk_text_value(kind, text));
+        } $else {
+            mk_set(&mut o.given, name, mk_text_value("text", text));
+        }
+    }
+    $ret "";
+}
+
+$fn: dump(g: &Graph, form: str) -> void {
+    $var: bool json <- form == "json";
+    $if (json) {
+        h_out("{\"edges\":[");
+    } $else {
+        h_out("digraph build {\n");
+    }
+    $var: uint64 count <- 0;
+    $var: uint64 i <- 0;
+    $while (i < g.order.len()) {
+        $var: Node n <- g.nodes[g.order[i]];
+        i <- i + 1;
+        $var: $list[str] inputs <- [];
+        gr_inputs(g, g.order[i - 1], &mut inputs);
+        $var: uint64 k <- 0;
+        $while (k < inputs.len()) {
+            $if (json) {
+                $if (count > 0) {
+                    h_out(",");
+                }
+                h_out("[" + quoted(n.name) + "," + quoted(inputs[k]) + "]");
+            } $else {
+                h_out("  " + quoted(n.name) + " -> " + quoted(inputs[k]) + ";\n");
+            }
+            count <- count + 1;
+            k <- k + 1;
+        }
+    }
+    $if (json) {
+        h_out("]}\n");
+    } $else {
+        h_out("}\n");
+    }
+}
+$fn: quoted(s: str) -> str {
+    $var: $list[uint8] out <- [34];
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (c == 34 || c == 92) {
+            out.push(92);
+        }
+        out.push(c);
+        i <- i + 1;
+    }
+    out.push(34);
+    $ret h_str_range(&out, 0, out.len());
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] args <- h_args(argc, argv);
+    $var: $list[str] targets <- [];
+    $var: $list[str] pairs <- [];
+    $var: Command c <- Command { file: "", folder: "", dump: "", targets: targets, given: pairs, clean: 0 };
+    $var: $list[Setting] given <- [];
+    $var: $list[str] host <- [];
+    $var: Options o <- Options { given: given, host: host, always: 0, dry: 0, question: 0, keep: 0, silent: 0, explain: 0 };
+    $var: uint64 i <- 1;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        i <- i + 1;
+        $if (a == "-f" || a == "-C" || a == "-j") {
+            $if (i >= args.len()) {
+                $ret usage(a + " needs a value");
+            }
+            $var: str v <- args[i];
+            i <- i + 1;
+            $if (a == "-f") {
+                c.file <- v;
+            } $elif (a == "-C") {
+                c.folder <- v;
+            } $elif (!(v == "auto" || h_parse_count(v) > 0)) {
+                $ret usage("ERR_MK_023: -j takes a positive count or auto");
+            }
+        } $elif (a == "-B") {
+            o.always <- 1;
+        } $elif (a == "-n") {
+            o.dry <- 1;
+        } $elif (a == "-q") {
+            o.question <- 1;
+        } $elif (a == "-k") {
+            o.keep <- 1;
+        } $elif (a == "-s") {
+            o.silent <- 1;
+        } $elif (a == "--explain-rebuild") {
+            o.explain <- 1;
+        } $elif (a == "--clean") {
+            c.clean <- 1;
+        } $elif (a == "--dump-dag=dot" || a == "--dump-dag=json") {
+            c.dump <- a.slice(11, a.length);
+        } $elif (a == "--sandbox=off") {
+            $continue;
+        } $elif (a.starts_with("-")) {
+            $ret usage("unknown or unbuilt option " + a);
+        } $elif (a.find("=") > 0) {
+            c.given.push(a);
+        } $else {
+            c.targets.push(a);
+        }
+    }
+    $if (c.folder.length > 0 && $sys_call(80, h_cstr(c.folder)) != 0) {
+        $ret fail("ERR_CLI_BUILD_FILE_MISSING: cannot enter " + c.folder);
+    }
+    $var: str fault <- "";
+    $if (c.file.length == 0) {
+        fault <- discover(&mut c.file);
+    } $elif (!c.file.ends_with(".vtramk")) {
+        fault <- "ERR_CLI_BUILD_FILE_MISSING: a build file ends in .vtramk";
+    }
+    $var: Build b <- mk_new();
+    $if (fault.length == 0) {
+        fault <- mk_load(c.file, &mut b, 0);
+    }
+    $if (fault.length == 0) {
+        fault <- overrides(&b, &c, &mut o);
+    }
+    $if (fault.length > 0) {
+        $ret fail(fault);
+    }
+    i <- 0;
+    $while (i < b.allow.len()) {
+        $var: str value <- h_env(argc, argv, b.allow[i]);
+        $if (value.length > 0) {
+            o.host.push(b.allow[i] + "=" + value);
+        }
+        i <- i + 1;
+    }
+    $if (c.clean == 1) {
+        i <- 0;
+        $while (i < b.cleanup.len()) {
+            $if (o.dry == 1) {
+                h_out("remove " + b.cleanup[i] + "\n");
+            } $elif (h_stat(b.cleanup[i]).kind == H_DIR && !h_remove_tree(b.cleanup[i], 0)) {
+                $ret fail("ERR_CLI_RULE_FAILED: cannot remove " + b.cleanup[i]);
+            }
+            i <- i + 1;
+        }
+        $var: str state <- gr_artifacts(&b) + "/.vtramk";
+        $if (o.dry == 0 && h_stat(state).kind == H_DIR && !h_remove_tree(state, 0)) {
+            $ret fail("ERR_CLI_RULE_FAILED: cannot remove " + state);
+        }
+        $ret 0;
+    }
+    $if (c.targets.len() == 0) {
+        $var: int64 at <- mk_find(&b.phase, "__mk_default_target__");
+        $if (at >= 0) {
+            c.targets.push(b.phase[at as uint64].value.text);
+        } $elif (b.rules.len() > 0 && b.rules[0].pattern == 0) {
+            c.targets.push(b.rules[0].name);
+        } $else {
+            $ret fail("ERR_CLI_BUILD_FILE_MISSING: name a target; the build file declares no default");
+        }
+    }
+    $var: Graph g <- gr_new();
+    i <- 0;
+    $while (i < c.targets.len()) {
+        $var: uint64 node <- 0;
+        fault <- gr_need(&b, &mut g, mk_trim(c.targets[i]), &mut node);
+        $if (fault.length > 0) {
+            $ret fail(fault);
+        }
+        i <- i + 1;
+    }
+    $if (c.dump.length > 0) {
+        dump(&g, c.dump);
+        $ret 0;
+    }
+    $var: Tally t <- Tally { ran: 0, fresh: 0, stale: 0, failed: 0 };
+    fault <- gr_run(&b, &o, &mut g, &mut t);
+    $if (fault.length > 0) {
+        $ret fail(fault);
+    }
+    $if (o.question == 1) {
+        $if (t.stale > 0) {
+            $ret 1;
+        }
+        $ret 0;
+    }
+    $if (o.silent == 0 && o.dry == 0) {
+        h_out("vmake: " + str_from_u64(t.ran) + " rules run, " + str_from_u64(t.fresh) + " up to date, " + str_from_u64(t.failed) + " failed\n");
+    }
+    $if (t.failed > 0) {
+        $ret 1;
+    }
+    $ret 0;
+}

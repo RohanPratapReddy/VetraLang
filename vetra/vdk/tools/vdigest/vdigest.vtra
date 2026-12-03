@@ -1,0 +1,153 @@
+$lang: 6;
+# ============================================================================
+# vdigest: digests of artifacts, their digest files and byte comparison (docs/platform/vdk/4-assembler-linker-and-image-tools.md Sections 4 and 10).
+#   vdigest sha256 FILE...            "<digest>  <file>" for each
+#   vdigest crc32c FILE...            the same with the Castagnoli checksum as 8 hexadecimal digits
+#   vdigest record FILE               writes FILE.sha256 (a new file, or an unchanged one)
+#   vdigest check FILE [DIGEST]       compares FILE with DIGEST or with FILE.sha256
+#   vdigest compare FILE FILE         byte comparison
+# A digest file says that bytes are unchanged, not who made them: it is no signature.
+# Exit: 0, 1 a file cannot be read or written, 2 usage, 7 a mismatch.
+# ============================================================================
+
+$import: ../../vre/vlib/_base/crypto/hash/checksum/crc::*;
+$import: ../tool_support/host_io::*;
+$import: ../tool_support/digest::*;
+
+$const: uint64 DG_MAX_FILE <- 268435456;
+
+$fn: usage() -> int64 {
+    h_err("usage: vdigest sha256|crc32c FILE... | record FILE | check FILE [DIGEST] | compare FILE FILE\n");
+    $ret 2;
+}
+
+$fn: load(path: str, bytes: &mut $list[uint8]) -> bool {
+    $if (h_read_file(path, DG_MAX_FILE, bytes) != H_READ_OK) {
+        h_err("vdigest: cannot read " + path + " (missing, no regular file or over 256 MiB)\n");
+        $ret false;
+    }
+    $ret true;
+}
+
+$fn: checksum_text(bytes: &$list[uint8]) -> str {
+    $var: uint64 value <- hash_crc_crc32c(bytes[0:bytes.len()]);
+    $var: $list[uint8] four <- [];
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        four.push(((value >&s (24 - 8 * i)) & 255) as uint8);
+        i <- i + 1;
+    }
+    $ret h_hex(four.data, 4);
+}
+
+$fn: base_name(path: str) -> str {
+    $var: uint64 i <- path.length;
+    $while (i > 0 && path.byte_at(i - 1) != 47) {
+        i <- i - 1;
+    }
+    $ret path.slice(i, path.length);
+}
+
+# the digest that FILE.sha256 holds for FILE: one line "<digest>  <name>" and nothing else
+$fn: recorded(path: str, out: &mut str) -> bool {
+    $var: $list[uint8] bytes <- [];
+    $if (h_read_file(path + ".sha256", 8192, &mut bytes) != H_READ_OK || bytes.len() < 67) {
+        $ret false;
+    }
+    $var: str text <- h_str_range(&bytes, 0, bytes.len());
+    $var: str digest <- text.slice(0, 64);
+    $if (!h_is_hex(digest, 64) || !(text == digest + "  " + base_name(path) + "\n")) {
+        $ret false;
+    }
+    *out <- digest;
+    $ret true;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] args <- h_args(argc, argv);
+    $if (args.len() < 3) {
+        $ret usage();
+    }
+    $var: str command <- args[1];
+    $if (command == "sha256" || command == "crc32c") {
+        $var: uint64 i <- 2;
+        $var: int64 status <- 0;
+        $while (i < args.len()) {
+            $var: $list[uint8] bytes <- [];
+            $if (load(args[i], &mut bytes)) {
+                $if (command == "sha256") {
+                    h_out(digest_sha256(&bytes) + "  " + args[i] + "\n");
+                } $else {
+                    h_out(checksum_text(&bytes) + "  " + args[i] + "\n");
+                }
+            } $else {
+                status <- 1;
+            }
+            i <- i + 1;
+        }
+        $ret status;
+    }
+    $var: $list[uint8] bytes <- [];
+    $if (command == "record" && args.len() == 3) {
+        $if (!load(args[2], &mut bytes)) {
+            $ret 1;
+        }
+        $var: str digest <- digest_sha256(&bytes);
+        $var: str line <- digest + "  " + base_name(args[2]) + "\n";
+        $if (h_stat(args[2] + ".sha256").kind != H_MISSING) {
+            $var: str old <- "";
+            $if (recorded(args[2], &mut old) && digest_same(old, digest)) {
+                $ret 0;
+            }
+            h_err("vdigest: " + args[2] + ".sha256 holds something else; remove it first\n");
+            $ret 7;
+        }
+        $var: $list[uint8] out <- [];
+        h_push_str(&mut out, line);
+        $if (!h_write_new(args[2] + ".sha256", out.data, out.len(), 420)) {
+            h_err("vdigest: cannot write " + args[2] + ".sha256\n");
+            $ret 1;
+        }
+        $ret 0;
+    }
+    $if (command == "check" && (args.len() == 3 || args.len() == 4)) {
+        $var: str expected <- "";
+        $if (args.len() == 4) {
+            expected <- args[3];
+            $if (expected.starts_with("sha256:")) {
+                expected <- expected.slice(7, expected.length);
+            }
+            $if (!h_is_hex(expected, 64)) {
+                h_err("vdigest: a digest is 64 lowercase hexadecimal digits\n");
+                $ret 2;
+            }
+        } $elif (!recorded(args[2], &mut expected)) {
+            h_err("vdigest: no usable " + args[2] + ".sha256\n");
+            $ret 7;
+        }
+        $if (!load(args[2], &mut bytes)) {
+            $ret 1;
+        }
+        $if (!digest_same(digest_sha256(&bytes), expected)) {
+            h_err("vdigest: " + args[2] + " does not have the expected digest\n");
+            $ret 7;
+        }
+        $ret 0;
+    }
+    $if (command == "compare" && args.len() == 4) {
+        $var: $list[uint8] other <- [];
+        $if (!load(args[2], &mut bytes) || !load(args[3], &mut other)) {
+            $ret 1;
+        }
+        $var: uint64 i <- 0;
+        $while (i < bytes.len() && i < other.len() && bytes[i] == other[i]) {
+            i <- i + 1;
+        }
+        $if (i == bytes.len() && i == other.len()) {
+            $ret 0;
+        }
+        h_err("vdigest: the files differ at byte " + str_from_u64(i) + " (sizes " + str_from_u64(bytes.len()) + " and " + str_from_u64(other.len()) + ")\n");
+        $ret 7;
+    }
+    $ret usage();
+}
