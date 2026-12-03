@@ -1,0 +1,969 @@
+$lang: 6;
+# fs/path.vtra : the pure path functions of std-fs-library section 5 (PathBuf lexical operations, components, platform rules) over str with output buffers.
+# No function touches the file system. A path is a str of bytes; the style argument is PATH_POSIX (0) or PATH_WINDOWS (1) (the PathStyle enum of the document).
+# Rules (doc 5.2): POSIX separator '/'; Windows accepts '\' and '/' on input and emits '\'; Windows prefixes are the drive `C:`, UNC `\\server\share`, the verbatim
+# forms `\\?\C:`, `\\?\UNC\server\share`, `\\?\name` and the device namespace `\\.\name`; a Windows path is absolute when it has a root and a prefix (`C:foo` and `\foo`
+# are not absolute); verbatim components are never normalised; Windows comparison (starts_with, ends_with, equality helpers) ignores ASCII case.
+# Components follow the Rust model: Prefix, RootDir (the physical separator), CurDir (only as the first component of a relative path), ParentDir, Normal; empty
+# components and inner `.` vanish.
+#
+#   $struct:PathInfo { kind, prefix_len, has_physical_root, has_root }    Path_parse(str p, uint64 style, &PathInfo info)
+#   $struct:PathComp { kind, start, len }                                  kinds PCOMP_PREFIX 0, PCOMP_ROOT 1, PCOMP_CUR 2, PCOMP_PARENT 3, PCOMP_NORMAL 4
+#   Path_components(str p, uint64 style, &[PathComp] out, &uint64 count) -> int64     0, or IO_E_NOBUFS when out is too small
+#   Path_is_absolute(str p, uint64 style) -> bool, Path_has_root(str p, uint64 style) -> bool, Path_prefix_kind(str p, uint64 style) -> uint64
+#   Path_parent(str p, uint64 style, &str out) -> bool, Path_file_name(...) -> bool, Path_stem(...) -> bool, Path_extension(...) -> bool    (found; out is a view of p)
+#   Path_suffixes(str p, uint64 style, &[str] out, &uint64 count) -> int64       Python PurePath.suffixes (".tar", ".gz")
+#   Path_join(str base, str seg, uint64 style, &[uint8] out, &uint64 n) -> int64   0, or IO_E_NAMETOOLONG; an absolute segment replaces, Windows rooted and prefixed segments follow Win32
+#   Path_normalize(str p, uint64 style, &[uint8] out, &uint64 n) -> int64       lexically_normal: no `.`, no inner `..`, one separator, no trailing separator, "." for empty
+#   Path_with_name, Path_with_stem, Path_with_suffix (leading dot rule of Python), Path_with_extension (Rust set_extension): (str p, str piece, uint64 style, &[uint8] out, &uint64 n) -> int64
+#   Path_starts_with(str p, str base, uint64 style) -> bool, Path_ends_with(str p, str tail, uint64 style) -> bool, Path_is_relative_to(...) the same as starts_with
+#   Path_strip_prefix(str p, str base, uint64 style, &str rest) -> int64        0, or IO_E_INVAL when base is not a prefix
+#   Path_lexically_relative(str p, str base, uint64 style, &[uint8] out, &uint64 n) -> int64   n = 0 when there is no relative path; "." for equal paths
+#   Path_lexically_proximate(...) the relative path, or p itself when none exists
+#   Path_as_posix(str p, uint64 style, &[uint8] out, &uint64 n) -> int64         separators become '/'
+#   Path_is_reserved_name(str p, uint64 style) -> bool                           CON PRN AUX NUL COM1-9 LPT1-9 with any extension (Windows style only)
+#   Path_validate(str p, uint64 style) -> int64                                  FS_E_INVALID_PATH_ENCODING (interior NUL), IO_E_NAMETOOLONG (component above 255 bytes, POSIX path above 4095), or 0
+#   Path_extended_length(str p, &[uint8] out, &uint64 n) -> int64                the \\?\ form of an absolute Windows path of 248 or more bytes (shorter paths are copied)
+#   Path_as_uri(str p, uint64 style, &[uint8] out, &uint64 n) -> int64            file:// URI (IO_E_INVAL for a relative path), Path_from_uri(str uri, uint64 style, &[uint8] out, &uint64 n) -> int64
+#   fs_fnmatch(str pattern, str name) -> bool                                     the glob matcher of doc 6 (* ? [set] [!set] \escape) over one name
+#   fs_glob_match(str pattern, str path) -> bool                                  component wise match with ** matching any number of components
+
+$import: ./errors;
+$import: ../../encoding/strings_format/view;
+
+$const: uint64 PATH_POSIX <- 0;
+$const: uint64 PATH_WINDOWS <- 1;
+$const: uint64 PREFIX_NONE <- 0;
+$const: uint64 PREFIX_VERBATIM <- 1;
+$const: uint64 PREFIX_VERBATIM_UNC <- 2;
+$const: uint64 PREFIX_VERBATIM_DISK <- 3;
+$const: uint64 PREFIX_DEVICE_NS <- 4;
+$const: uint64 PREFIX_UNC <- 5;
+$const: uint64 PREFIX_DISK <- 6;
+$const: uint64 PCOMP_PREFIX <- 0;
+$const: uint64 PCOMP_ROOT <- 1;
+$const: uint64 PCOMP_CUR <- 2;
+$const: uint64 PCOMP_PARENT <- 3;
+$const: uint64 PCOMP_NORMAL <- 4;
+$const: uint64 PATH_MAX_COMPONENTS <- 256;
+
+$enum: PathStyle : uint8 { Posix = 0, Windows = 1 }
+$enum: Component : uint8 { Prefix = 0, RootDir = 1, CurDir = 2, ParentDir = 3, Normal = 4 }
+
+$struct:PathInfo {
+    uint64 kind;
+    uint64 prefix_len;
+    uint64 has_physical_root;
+    uint64 has_root;
+}
+
+$struct:PathComp {
+    uint64 kind;
+    uint64 start;
+    uint64 len;
+}
+
+$struct:PathOut {
+    &[uint8] buf;
+    uint64 w;
+    uint64 over;
+}
+
+$fn:"po_init"(&PathOut o, &[uint8] buf) {
+    o.buf <- buf;
+    o.w <- 0;
+    o.over <- 0;
+    $ret;
+}
+
+$fn:"po_byte"(&PathOut o, uint64 b) {
+    $if (o.w < o.buf.len) { o.buf[o.w] <- b as uint8; } $else { o.over <- 1; }
+    o.w += 1;
+    $ret;
+}
+
+$fn:"po_text"(&PathOut o, str s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { po_byte(o, s[i] as uint64); i += 1; }
+    $ret;
+}
+
+$fn:"po_finish"(&PathOut o, &uint64 n) -> int64 {
+    *n <- o.w;
+    $if (o.over == 1) { $ret IO_E_NAMETOOLONG; }
+    $ret 0;
+}
+
+$fn:"fs_is_sep"(uint64 c, uint64 style) -> bool {
+    $if (c == '/') { $ret true; }
+    $ret style == PATH_WINDOWS && c == '\\';
+}
+
+$fn:"fs_is_alpha"(uint64 c) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+# fs_comp_end(p, from, style) -> the index of the first separator at or after from (or p.len)
+$fn:"fs_comp_end"(str p, uint64 from, uint64 style) -> uint64 {
+    $var: uint64 i <- from;
+    $while (i < p.len && !fs_is_sep(p[i] as uint64, style)) { i += 1; }
+    $ret i;
+}
+
+$fn:"Path_parse"(str p, uint64 style, &PathInfo info) {
+    $var: uint64 n <- p.len;
+    $var: uint64 at <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 e2 <- 0;
+    $var: str rest;
+    info.kind <- 0;
+    info.prefix_len <- 0;
+    info.has_physical_root <- 0;
+    info.has_root <- 0;
+    $if (style == PATH_WINDOWS) {
+        $if (n >= 4 && p[0] == '\\' && p[1] == '\\' && p[2] == '?' && p[3] == '\\') {
+            rest <- p[4:n];
+            e <- fs_comp_end(p, 4, style);
+            info.kind <- PREFIX_VERBATIM;
+            info.prefix_len <- e;
+            $if (rest.len >= 2 && fs_is_alpha(rest[0] as uint64) && rest[1] == ':' && (rest.len == 2 || fs_is_sep(rest[2] as uint64, style))) {
+                info.kind <- PREFIX_VERBATIM_DISK;
+                info.prefix_len <- 6;
+            }
+            $if (rest.len >= 4 && sv_eq_ignore_ascii_case(rest[0:3], "UNC") && fs_is_sep(rest[3] as uint64, style) && fs_comp_end(p, 8, style) > 8) {
+                e <- fs_comp_end(p, 8, style);
+                e2 <- e;
+                $if (e < n) { e2 <- fs_comp_end(p, e + 1, style); }
+                info.kind <- PREFIX_VERBATIM_UNC;
+                info.prefix_len <- e2;
+            }
+        } $else {
+            $if (n >= 4 && p[0] == '\\' && p[1] == '\\' && p[2] == '.' && p[3] == '\\') {
+                info.kind <- PREFIX_DEVICE_NS;
+                info.prefix_len <- fs_comp_end(p, 4, style);
+            } $else {
+                $if (n >= 3 && fs_is_sep(p[0] as uint64, style) && fs_is_sep(p[1] as uint64, style) && !fs_is_sep(p[2] as uint64, style)) {
+                    e <- fs_comp_end(p, 2, style);
+                    e2 <- e;
+                    $if (e < n) { e2 <- fs_comp_end(p, e + 1, style); }
+                    info.kind <- PREFIX_UNC;
+                    info.prefix_len <- e2;
+                } $else {
+                    $if (n >= 2 && fs_is_alpha(p[0] as uint64) && p[1] == ':') {
+                        info.kind <- PREFIX_DISK;
+                        info.prefix_len <- 2;
+                    }
+                }
+            }
+        }
+    }
+    $if (info.prefix_len < n && fs_is_sep(p[info.prefix_len] as uint64, style)) { info.has_physical_root <- 1; }
+    $if (info.has_physical_root == 1 || (info.kind != PREFIX_NONE && info.kind != PREFIX_DISK)) { info.has_root <- 1; }
+    $ret;
+}
+
+$fn:"fs_verbatim"(uint64 kind) -> bool {
+    $ret kind == PREFIX_VERBATIM || kind == PREFIX_VERBATIM_UNC || kind == PREFIX_VERBATIM_DISK;
+}
+
+$fn:"Path_components"(str p, uint64 style, &[PathComp] out, &uint64 count) -> int64 {
+    $var: PathInfo info;
+    $var: uint64 k <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 kind <- 0;
+    $var: bool verb <- false;
+    Path_parse(p, style, &info);
+    verb <- fs_verbatim(info.kind);
+    *count <- 0;
+    $if (info.kind != PREFIX_NONE) {
+        $if (k >= out.len) { $ret IO_E_NOBUFS; }
+        out[k].kind <- PCOMP_PREFIX; out[k].start <- 0; out[k].len <- info.prefix_len;
+        k += 1;
+    }
+    pos <- info.prefix_len;
+    $if (info.has_physical_root == 1) {
+        $if (k >= out.len) { $ret IO_E_NOBUFS; }
+        out[k].kind <- PCOMP_ROOT; out[k].start <- pos; out[k].len <- 1;
+        k += 1;
+        pos += 1;
+    }
+    $if (info.has_root == 0) {
+        e <- fs_comp_end(p, pos, style);
+        $if (e == pos + 1 && p[pos] == '.') {
+            $if (k >= out.len) { $ret IO_E_NOBUFS; }
+            out[k].kind <- PCOMP_CUR; out[k].start <- pos; out[k].len <- 1;
+            k += 1;
+            pos <- e;
+        }
+    }
+    $while (pos < p.len) {
+        $if (fs_is_sep(p[pos] as uint64, style)) { pos += 1; $continue; }
+        e <- fs_comp_end(p, pos, style);
+        kind <- PCOMP_NORMAL;
+        $if (e - pos == 1 && p[pos] == '.') {
+            $if (verb) { kind <- PCOMP_CUR; } $else { kind <- 99; }
+        }
+        $if (e - pos == 2 && p[pos] == '.' && p[pos + 1] == '.') { kind <- PCOMP_PARENT; }
+        $if (kind != 99) {
+            $if (k >= out.len) { $ret IO_E_NOBUFS; }
+            out[k].kind <- kind; out[k].start <- pos; out[k].len <- e - pos;
+            k += 1;
+        }
+        pos <- e;
+    }
+    *count <- k;
+    $ret 0;
+}
+
+$fn:"Path_is_absolute"(str p, uint64 style) -> bool {
+    $var: PathInfo info;
+    Path_parse(p, style, &info);
+    $if (style == PATH_WINDOWS) { $ret info.has_root == 1 && info.kind != PREFIX_NONE; }
+    $ret info.has_physical_root == 1;
+}
+
+$fn:"Path_has_root"(str p, uint64 style) -> bool {
+    $var: PathInfo info;
+    Path_parse(p, style, &info);
+    $ret info.has_root == 1;
+}
+
+$fn:"Path_prefix_kind"(str p, uint64 style) -> uint64 {
+    $var: PathInfo info;
+    Path_parse(p, style, &info);
+    $ret info.kind;
+}
+
+$fn:"Path_parent"(str p, uint64 style, &str out) -> bool {
+    $var: Arr[PathComp:256] comps;
+    $var: uint64 n <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 end <- 0;
+    $if (Path_components(p, style, comps[0:256], &n) < 0 || n == 0) { $ret false; }
+    last <- comps[n - 1].kind;
+    $if (last == PCOMP_PREFIX || last == PCOMP_ROOT) { $ret false; }
+    $if (n == 1) { *out <- p[0:0]; $ret true; }
+    end <- comps[n - 2].start + comps[n - 2].len;
+    *out <- p[0:end];
+    $ret true;
+}
+
+$fn:"Path_file_name"(str p, uint64 style, &str out) -> bool {
+    $var: Arr[PathComp:256] comps;
+    $var: uint64 n <- 0;
+    $if (Path_components(p, style, comps[0:256], &n) < 0 || n == 0) { $ret false; }
+    $if (comps[n - 1].kind != PCOMP_NORMAL) { $ret false; }
+    *out <- p[comps[n - 1].start:comps[n - 1].start + comps[n - 1].len];
+    $ret true;
+}
+
+# fs_split_dot(name, &stem, &ext, &has_ext): Rust rsplit_file_at_dot: ".." has neither; ".bashrc" is all stem; "foo." has the empty extension
+$fn:"fs_split_dot"(str name, &str stem, &str ext, &uint64 has_ext) {
+    $var: uint64 i <- name.len;
+    *has_ext <- 0;
+    *stem <- name;
+    *ext <- name[0:0];
+    $if (name.len == 2 && name[0] == '.' && name[1] == '.') { $ret; }
+    $while (i > 0) {
+        i -= 1;
+        $if (name[i] == '.') {
+            $if (i == 0) { $ret; }
+            *stem <- name[0:i];
+            *ext <- name[i + 1:name.len];
+            *has_ext <- 1;
+            $ret;
+        }
+    }
+    $ret;
+}
+
+$fn:"Path_stem"(str p, uint64 style, &str out) -> bool {
+    $var: str name;
+    $var: str ext;
+    $var: uint64 has <- 0;
+    $if (!Path_file_name(p, style, &name)) { $ret false; }
+    fs_split_dot(name, out, &ext, &has);
+    $ret true;
+}
+
+$fn:"Path_extension"(str p, uint64 style, &str out) -> bool {
+    $var: str name;
+    $var: str stem;
+    $var: uint64 has <- 0;
+    $if (!Path_file_name(p, style, &name)) { $ret false; }
+    fs_split_dot(name, &stem, out, &has);
+    $ret has == 1;
+}
+
+$fn:"Path_suffixes"(str p, uint64 style, &[str] out, &uint64 count) -> int64 {
+    $var: str name;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 k <- 0;
+    *count <- 0;
+    $if (!Path_file_name(p, style, &name)) { $ret 0; }
+    $if (name[name.len - 1] == '.') { $ret 0; }
+    $while (i < name.len && name[i] == '.') { i += 1; }
+    $while (i < name.len) {
+        $if (name[i] == '.') {
+            j <- i + 1;
+            $while (j < name.len && name[j] != '.') { j += 1; }
+            $if (k >= out.len) { $ret IO_E_NOBUFS; }
+            out[k] <- name[i:j];
+            k += 1;
+        }
+        i += 1;
+    }
+    *count <- k;
+    $ret 0;
+}
+
+# fs_text_eq: equality of two path pieces under the rules of the style (Windows: ASCII case insensitive, '/' equals '\')
+$fn:"fs_text_eq"(str a, str b, uint64 style) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 x <- 0;
+    $var: uint64 y <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) {
+        x <- a[i] as uint64;
+        y <- b[i] as uint64;
+        $if (style == PATH_WINDOWS) {
+            $if (x == '/') { x <- '\\'; }
+            $if (y == '/') { y <- '\\'; }
+            $if (x >= 'A' && x <= 'Z') { x += 32; }
+            $if (y >= 'A' && y <= 'Z') { y += 32; }
+        }
+        $if (x != y) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"fs_comp_text"(str p, &PathComp c) -> str {
+    $ret p[c.start:c.start + c.len];
+}
+
+# fs_comp_eq(p, a, q, b, style): two components are equal when their kinds and texts are (a root equals a root whatever its character)
+$fn:"fs_comp_eq"(str p, &PathComp a, str q, &PathComp b, uint64 style) -> bool {
+    $if (a.kind != b.kind) { $ret false; }
+    $if (a.kind == PCOMP_ROOT) { $ret true; }
+    $ret fs_text_eq(fs_comp_text(p, a), fs_comp_text(q, b), style);
+}
+
+$fn:"Path_starts_with"(str p, str base, uint64 style) -> bool {
+    $var: Arr[PathComp:256] pc;
+    $var: Arr[PathComp:256] bc;
+    $var: uint64 pn <- 0;
+    $var: uint64 bn <- 0;
+    $var: uint64 i <- 0;
+    $if (Path_components(p, style, pc[0:256], &pn) < 0 || Path_components(base, style, bc[0:256], &bn) < 0) { $ret false; }
+    $if (bn > pn) { $ret false; }
+    $while (i < bn) {
+        $if (!fs_comp_eq(p, &pc[i], base, &bc[i], style)) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"Path_is_relative_to"(str p, str base, uint64 style) -> bool {
+    $ret Path_starts_with(p, base, style);
+}
+
+$fn:"Path_ends_with"(str p, str tail, uint64 style) -> bool {
+    $var: Arr[PathComp:256] pc;
+    $var: Arr[PathComp:256] tc;
+    $var: uint64 pn <- 0;
+    $var: uint64 tn <- 0;
+    $var: uint64 i <- 0;
+    $if (Path_components(p, style, pc[0:256], &pn) < 0 || Path_components(tail, style, tc[0:256], &tn) < 0) { $ret false; }
+    $if (tn == 0 || tn > pn) { $ret false; }
+    $while (i < tn) {
+        $if (!fs_comp_eq(p, &pc[pn - tn + i], tail, &tc[i], style)) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"Path_strip_prefix"(str p, str base, uint64 style, &str rest) -> int64 {
+    $var: Arr[PathComp:256] pc;
+    $var: Arr[PathComp:256] bc;
+    $var: uint64 pn <- 0;
+    $var: uint64 bn <- 0;
+    $var: uint64 i <- 0;
+    $if (Path_components(p, style, pc[0:256], &pn) < 0 || Path_components(base, style, bc[0:256], &bn) < 0) { $ret IO_E_INVAL; }
+    $if (bn > pn) { $ret IO_E_INVAL; }
+    $while (i < bn) {
+        $if (!fs_comp_eq(p, &pc[i], base, &bc[i], style)) { $ret IO_E_INVAL; }
+        i += 1;
+    }
+    $if (bn == pn) { *rest <- p[0:0]; $ret 0; }
+    *rest <- p[pc[bn].start:pc[pn - 1].start + pc[pn - 1].len];
+    $ret 0;
+}
+
+$fn:"fs_sep_byte"(uint64 style) -> uint64 {
+    $if (style == PATH_WINDOWS) { $ret '\\'; }
+    $ret '/';
+}
+
+# fs_put_prefix(&PathOut o, str text, uint64 style): the prefix with every separator in the style's own character
+$fn:"fs_put_prefix"(&PathOut o, str text, uint64 style) {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $while (i < text.len) {
+        c <- text[i] as uint64;
+        $if (style == PATH_WINDOWS && c == '/') { c <- '\\'; }
+        po_byte(o, c);
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"Path_join"(str base, str seg, uint64 style, &[uint8] out, &uint64 n) -> int64 {
+    $var: PathOut o;
+    $var: PathInfo bi;
+    $var: PathInfo si;
+    $var: Arr[PathComp:256] bc;
+    $var: Arr[PathComp:256] sc;
+    $var: Arr[uint64:256] stack;
+    $var: uint64 bn <- 0;
+    $var: uint64 sn <- 0;
+    $var: uint64 sp <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 sep <- fs_sep_byte(style);
+    $var: bool replace <- false;
+    $var: str restseg;
+    po_init(&o, out);
+    Path_parse(base, style, &bi);
+    Path_parse(seg, style, &si);
+    $if (style == PATH_POSIX) {
+        $if (si.has_physical_root == 1 || base.len == 0) {
+            po_text(&o, seg);
+            $ret po_finish(&o, n);
+        }
+        po_text(&o, base);
+        $if (base[base.len - 1] != '/') { po_byte(&o, '/'); }
+        po_text(&o, seg);
+        $ret po_finish(&o, n);
+    }
+    # Windows
+    $if (seg.len == 0) {
+        po_text(&o, base);
+        $if (base.len > 0 && !fs_is_sep(base[base.len - 1] as uint64, style) && !(bi.kind == PREFIX_DISK && base.len == 2)) { po_byte(&o, sep); }
+        $ret po_finish(&o, n);
+    }
+    $if (si.kind != PREFIX_NONE) {
+        replace <- true;
+        $if (si.kind == PREFIX_DISK && si.has_physical_root == 0 && bi.kind == PREFIX_DISK && fs_text_eq(seg[0:2], base[0:2], style)) {
+            # same drive, drive relative segment: append what follows the drive
+            restseg <- seg[2:seg.len];
+            po_text(&o, base);
+            $if (base.len > 2 && !fs_is_sep(base[base.len - 1] as uint64, style) && restseg.len > 0) { po_byte(&o, sep); }
+            po_text(&o, restseg);
+            $ret po_finish(&o, n);
+        }
+    } $else {
+        $if (si.has_physical_root == 1) {
+            # rooted segment without a prefix keeps the prefix of base
+            $if (bi.kind != PREFIX_NONE) {
+                po_text(&o, base[0:bi.prefix_len]);
+            }
+            po_text(&o, seg);
+            $ret po_finish(&o, n);
+        }
+    }
+    $if (replace) {
+        po_text(&o, seg);
+        $ret po_finish(&o, n);
+    }
+    $if (fs_verbatim(bi.kind) && seg.len > 0) {
+        # a verbatim base: the components of seg are applied one by one, `.` and `..` removed
+        $if (Path_components(base, style, bc[0:256], &bn) < 0 || Path_components(seg, style, sc[0:256], &sn) < 0) { $ret IO_E_NAMETOOLONG; }
+        i <- 0;
+        $while (i < bn) {
+            $if (bc[i].kind == PCOMP_NORMAL || bc[i].kind == PCOMP_PARENT || bc[i].kind == PCOMP_CUR) { stack[sp] <- i; sp += 1; }
+            i += 1;
+        }
+        i <- 0;
+        $while (i < sn) {
+            $if (sc[i].kind == PCOMP_NORMAL) {
+                $if (sp >= 256) { $ret IO_E_NAMETOOLONG; }
+                stack[sp] <- 1000 + i;
+                sp += 1;
+            }
+            $if (sc[i].kind == PCOMP_PARENT && sp > 0 && stack[sp - 1] < 1000 && bc[stack[sp - 1]].kind == PCOMP_NORMAL) { sp -= 1; }
+            $if (sc[i].kind == PCOMP_PARENT && sp > 0 && stack[sp - 1] >= 1000) { sp -= 1; }
+            i += 1;
+        }
+        po_text(&o, base[0:bi.prefix_len]);
+        $if (bi.has_physical_root == 1) { po_byte(&o, sep); }
+        i <- 0;
+        $while (i < sp) {
+            $if (i > 0) { po_byte(&o, sep); }
+            $if (stack[i] < 1000) { po_text(&o, fs_comp_text(base, &bc[stack[i]])); } $else { po_text(&o, fs_comp_text(seg, &sc[stack[i] - 1000])); }
+            i += 1;
+        }
+        $ret po_finish(&o, n);
+    }
+    po_text(&o, base);
+    $if (base.len > 0 && !fs_is_sep(base[base.len - 1] as uint64, style) && !(bi.kind == PREFIX_DISK && base.len == 2)) { po_byte(&o, sep); }
+    po_text(&o, seg);
+    $ret po_finish(&o, n);
+}
+
+$fn:"Path_normalize"(str p, uint64 style, &[uint8] out, &uint64 n) -> int64 {
+    $var: PathOut o;
+    $var: PathInfo info;
+    $var: Arr[PathComp:256] comps;
+    $var: Arr[uint64:256] stack;
+    $var: uint64 cn <- 0;
+    $var: uint64 sp <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 sep <- fs_sep_byte(style);
+    po_init(&o, out);
+    Path_parse(p, style, &info);
+    $if (fs_verbatim(info.kind)) {
+        po_text(&o, p);
+        $ret po_finish(&o, n);
+    }
+    $if (Path_components(p, style, comps[0:256], &cn) < 0) { $ret IO_E_NAMETOOLONG; }
+    $while (i < cn) {
+        $if (comps[i].kind == PCOMP_NORMAL) { stack[sp] <- i; sp += 1; }
+        $if (comps[i].kind == PCOMP_PARENT) {
+            $if (sp > 0 && comps[stack[sp - 1]].kind == PCOMP_NORMAL) {
+                sp -= 1;
+            } $else {
+                $if (info.has_root == 0) { stack[sp] <- i; sp += 1; }
+            }
+        }
+        i += 1;
+    }
+    $if (info.kind != PREFIX_NONE) { fs_put_prefix(&o, p[0:info.prefix_len], style); }
+    $if (info.has_root == 1) { po_byte(&o, sep); }
+    i <- 0;
+    $while (i < sp) {
+        $if (i > 0) { po_byte(&o, sep); }
+        po_text(&o, fs_comp_text(p, &comps[stack[i]]));
+        i += 1;
+    }
+    $if (sp == 0 && info.has_root == 0 && info.kind == PREFIX_NONE) { po_byte(&o, '.'); }
+    $ret po_finish(&o, n);
+}
+
+$fn:"Path_with_name"(str p, str name, uint64 style, &[uint8] out, &uint64 n) -> int64 {
+    $var: PathOut o;
+    $var: str parent;
+    $var: str cur;
+    $var: uint64 i <- 0;
+    po_init(&o, out);
+    $if (name.len == 0 || name.len > 255) { $ret IO_E_INVAL; }
+    $while (i < name.len) {
+        $if (fs_is_sep(name[i] as uint64, style) || name[i] == 0) { $ret IO_E_INVAL; }
+        i += 1;
+    }
+    $if (!Path_file_name(p, style, &cur)) { $ret IO_E_INVAL; }
+    $if (Path_parent(p, style, &parent)) {
+        po_text(&o, parent);
+        $if (parent.len > 0 && !fs_is_sep(parent[parent.len - 1] as uint64, style)) { po_byte(&o, fs_sep_byte(style)); }
+    }
+    po_text(&o, name);
+    $ret po_finish(&o, n);
+}
+
+$fn:"Path_with_stem"(str p, str stem, uint64 style, &[uint8] out, &uint64 n) -> int64 {
+    $var: PathOut o;
+    $var: str cur;
+    $var: str cstem;
+    $var: str cext;
+    $var: uint64 has <- 0;
+    $var: Arr[uint8:512] name;
+    $var: uint64 w <- 0;
+    $var: uint64 i <- 0;
+    $if (!Path_file_name(p, style, &cur)) { $ret IO_E_INVAL; }
+    fs_split_dot(cur, &cstem, &cext, &has);
+    $if (stem.len + cext.len + 1 > 512) { $ret IO_E_NAMETOOLONG; }
+    $while (i < stem.len) { name[w] <- stem[i]; w += 1; i += 1; }
+    $if (has == 1) {
+        name[w] <- '.';
+        w += 1;
+        i <- 0;
+        $while (i < cext.len) { name[w] <- cext[i]; w += 1; i += 1; }
+    }
+    $ret Path_with_name(p, name[0:w], style, out, n);
+}
+
+# Path_with_extension (Rust set_extension): ext without the dot, empty ext removes the extension; a path without a file name is IO_E_INVAL
+$fn:"Path_with_extension"(str p, str ext, uint64 style, &[uint8] out, &uint64 n) -> int64 {
+    $var: str cur;
+    $var: str cstem;
+    $var: str cext;
+    $var: uint64 has <- 0;
+    $var: Arr[uint8:512] name;
+    $var: uint64 w <- 0;
+    $var: uint64 i <- 0;
+    $if (!Path_file_name(p, style, &cur)) { $ret IO_E_INVAL; }
+    fs_split_dot(cur, &cstem, &cext, &has);
+    $if (cstem.len + ext.len + 1 > 512) { $ret IO_E_NAMETOOLONG; }
+    $while (i < cstem.len) { name[w] <- cstem[i]; w += 1; i += 1; }
+    $if (ext.len > 0) {
+        name[w] <- '.';
+        w += 1;
+        i <- 0;
+        $while (i < ext.len) { name[w] <- ext[i]; w += 1; i += 1; }
+    }
+    $ret Path_with_name(p, name[0:w], style, out, n);
+}
+
+# Path_with_suffix (Python with_suffix): the suffix must be empty or start with '.' and have more than the dot; it replaces the last suffix
+$fn:"Path_with_suffix"(str p, str suffix, uint64 style, &[uint8] out, &uint64 n) -> int64 {
+    $if (suffix.len == 1 || (suffix.len > 1 && suffix[0] != '.')) { $ret IO_E_INVAL; }
+    $if (suffix.len == 0) { $ret Path_with_extension(p, suffix, style, out, n); }
+    $ret Path_with_extension(p, suffix[1:suffix.len], style, out, n);
+}
+
+$fn:"Path_as_posix"(str p, uint64 style, &[uint8] out, &uint64 n) -> int64 {
+    $var: PathOut o;
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    po_init(&o, out);
+    $while (i < p.len) {
+        c <- p[i] as uint64;
+        $if (style == PATH_WINDOWS && c == '\\') { c <- '/'; }
+        po_byte(&o, c);
+        i += 1;
+    }
+    $ret po_finish(&o, n);
+}
+
+$fn:"Path_lexically_relative"(str p, str base, uint64 style, &[uint8] out, &uint64 n) -> int64 {
+    $var: PathOut o;
+    $var: Arr[uint8:4096] pn;
+    $var: Arr[uint8:4096] bn;
+    $var: uint64 pl <- 0;
+    $var: uint64 bl <- 0;
+    $var: PathInfo pi;
+    $var: PathInfo bi;
+    $var: Arr[PathComp:256] pc;
+    $var: Arr[PathComp:256] bc;
+    $var: uint64 pcn <- 0;
+    $var: uint64 bcn <- 0;
+    $var: str ps;
+    $var: str bs;
+    $var: uint64 i <- 0;
+    $var: uint64 common <- 0;
+    $var: uint64 first <- 1;
+    $var: uint64 sep <- fs_sep_byte(style);
+    po_init(&o, out);
+    *n <- 0;
+    $if (Path_normalize(p, style, pn[0:4096], &pl) < 0 || Path_normalize(base, style, bn[0:4096], &bl) < 0) { $ret IO_E_NAMETOOLONG; }
+    ps <- pn[0:pl];
+    bs <- bn[0:bl];
+    Path_parse(ps, style, &pi);
+    Path_parse(bs, style, &bi);
+    $if (pi.kind != bi.kind || (pi.kind != PREFIX_NONE && !fs_text_eq(ps[0:pi.prefix_len], bs[0:bi.prefix_len], style))) { $ret 0; }
+    $if ((pi.has_root == 1) != (bi.has_root == 1)) { $ret 0; }
+    $if (Path_components(ps, style, pc[0:256], &pcn) < 0 || Path_components(bs, style, bc[0:256], &bcn) < 0) { $ret IO_E_NAMETOOLONG; }
+    # skip the prefix and root components
+    $var: uint64 pskip <- 0;
+    $var: uint64 bskip <- 0;
+    $while (pskip < pcn && (pc[pskip].kind == PCOMP_PREFIX || pc[pskip].kind == PCOMP_ROOT)) { pskip += 1; }
+    $while (bskip < bcn && (bc[bskip].kind == PCOMP_PREFIX || bc[bskip].kind == PCOMP_ROOT)) { bskip += 1; }
+    $while (pskip + common < pcn && bskip + common < bcn && fs_comp_eq(ps, &pc[pskip + common], bs, &bc[bskip + common], style)) { common += 1; }
+    # a leftover `..` in the base cannot be undone
+    i <- bskip + common;
+    $while (i < bcn) {
+        $if (bc[i].kind == PCOMP_PARENT) { $ret 0; }
+        i += 1;
+    }
+    i <- bskip + common;
+    $while (i < bcn) {
+        $if (bc[i].kind == PCOMP_NORMAL) {
+            $if (first == 0) { po_byte(&o, sep); }
+            po_text(&o, "..");
+            first <- 0;
+        }
+        i += 1;
+    }
+    i <- pskip + common;
+    $while (i < pcn) {
+        $if (first == 0) { po_byte(&o, sep); }
+        po_text(&o, fs_comp_text(ps, &pc[i]));
+        first <- 0;
+        i += 1;
+    }
+    $if (first == 1) { po_byte(&o, '.'); }
+    $ret po_finish(&o, n);
+}
+
+$fn:"Path_lexically_proximate"(str p, str base, uint64 style, &[uint8] out, &uint64 n) -> int64 {
+    $var: int64 st <- Path_lexically_relative(p, base, style, out, n);
+    $var: PathOut o;
+    $if (st < 0) { $ret st; }
+    $if (*n > 0) { $ret 0; }
+    po_init(&o, out);
+    po_text(&o, p);
+    $ret po_finish(&o, n);
+}
+
+$fn:"Path_is_reserved_name"(str p, uint64 style) -> bool {
+    $var: str name;
+    $var: uint64 e <- 0;
+    $var: str stem;
+    $var: uint64 d <- 0;
+    $if (style != PATH_WINDOWS) { $ret false; }
+    $if (!Path_file_name(p, style, &name)) { $ret false; }
+    $while (e < name.len && name[e] != '.') { e += 1; }
+    stem <- name[0:e];
+    $while (stem.len > 0 && stem[stem.len - 1] == ' ') { stem <- stem[0:stem.len - 1]; }
+    $if (stem.len == 3) {
+        $if (sv_eq_ignore_ascii_case(stem, "CON") || sv_eq_ignore_ascii_case(stem, "PRN") || sv_eq_ignore_ascii_case(stem, "AUX") || sv_eq_ignore_ascii_case(stem, "NUL")) { $ret true; }
+    }
+    $if (stem.len == 4) {
+        d <- stem[3] as uint64;
+        $if (d >= '1' && d <= '9') {
+            $if (sv_eq_ignore_ascii_case(stem[0:3], "COM") || sv_eq_ignore_ascii_case(stem[0:3], "LPT")) { $ret true; }
+        }
+    }
+    $ret false;
+}
+
+$fn:"Path_validate"(str p, uint64 style) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 run <- 0;
+    $while (i < p.len) {
+        $if (p[i] == 0) { $ret FS_E_INVALID_PATH_ENCODING; }
+        $if (fs_is_sep(p[i] as uint64, style)) { run <- 0; } $else {
+            run += 1;
+            $if (run > 255) { $ret IO_E_NAMETOOLONG; }
+        }
+        i += 1;
+    }
+    $if (style == PATH_POSIX && p.len > 4095) { $ret IO_E_NAMETOOLONG; }
+    $ret 0;
+}
+
+$fn:"Path_extended_length"(str p, &[uint8] out, &uint64 n) -> int64 {
+    $var: PathOut o;
+    $var: PathInfo info;
+    $var: Arr[uint8:4096] norm;
+    $var: uint64 nl <- 0;
+    $var: uint64 i <- 0;
+    po_init(&o, out);
+    Path_parse(p, PATH_WINDOWS, &info);
+    $if (p.len < 248 || !Path_is_absolute(p, PATH_WINDOWS) || fs_verbatim(info.kind) || info.kind == PREFIX_DEVICE_NS) {
+        po_text(&o, p);
+        $ret po_finish(&o, n);
+    }
+    $if (Path_normalize(p, PATH_WINDOWS, norm[0:4096], &nl) < 0) { $ret IO_E_NAMETOOLONG; }
+    $if (info.kind == PREFIX_UNC) {
+        po_text(&o, "\\\\?\\UNC\\");
+        i <- 2;
+    } $else {
+        po_text(&o, "\\\\?\\");
+    }
+    $while (i < nl) { po_byte(&o, norm[i] as uint64); i += 1; }
+    $ret po_finish(&o, n);
+}
+
+$fn:"fs_hexdigit"(uint64 v) -> uint64 {
+    $if (v < 10) { $ret '0' + v; }
+    $ret 'A' + v - 10;
+}
+
+# the bytes that stay as they are in the path part of a file URI: unreserved characters and the separators
+$fn:"fs_uri_keep"(uint64 c) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~' || c == '/';
+}
+
+$fn:"fs_uri_put"(&PathOut o, str s) {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $while (i < s.len) {
+        c <- s[i] as uint64;
+        $if (fs_uri_keep(c)) { po_byte(o, c); } $else {
+            po_byte(o, '%');
+            po_byte(o, fs_hexdigit(c >&s 4));
+            po_byte(o, fs_hexdigit(c & 15));
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"Path_as_uri"(str p, uint64 style, &[uint8] out, &uint64 n) -> int64 {
+    $var: PathOut o;
+    $var: PathInfo info;
+    $var: Arr[uint8:4096] norm;
+    $var: uint64 nl <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    po_init(&o, out);
+    $if (!Path_is_absolute(p, style)) { $ret IO_E_INVAL; }
+    $if (style == PATH_POSIX) {
+        po_text(&o, "file://");
+        fs_uri_put(&o, p);
+        $ret po_finish(&o, n);
+    }
+    Path_parse(p, style, &info);
+    $if (Path_as_posix(p, style, norm[0:4096], &nl) < 0) { $ret IO_E_NAMETOOLONG; }
+    $if (info.kind == PREFIX_DISK) {
+        po_text(&o, "file:///");
+        po_byte(&o, norm[0] as uint64);
+        po_byte(&o, ':');
+        fs_uri_put(&o, norm[2:nl]);
+        $ret po_finish(&o, n);
+    }
+    $if (info.kind == PREFIX_UNC) {
+        po_text(&o, "file:");
+        i <- 0;
+        $while (i < nl) {
+            c <- norm[i] as uint64;
+            $if (fs_uri_keep(c)) { po_byte(&o, c); } $else { fs_uri_put(&o, norm[i:i + 1]); }
+            i += 1;
+        }
+        $ret po_finish(&o, n);
+    }
+    $ret IO_E_INVAL;
+}
+
+$fn:"fs_hexval"(uint64 c) -> uint64 {
+    $if (c >= '0' && c <= '9') { $ret c - '0'; }
+    $if (c >= 'a' && c <= 'f') { $ret c - 'a' + 10; }
+    $if (c >= 'A' && c <= 'F') { $ret c - 'A' + 10; }
+    $ret 16;
+}
+
+$fn:"Path_from_uri"(str uri, uint64 style, &[uint8] out, &uint64 n) -> int64 {
+    $var: PathOut o;
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    $var: uint64 start <- 0;
+    $var: str body;
+    po_init(&o, out);
+    $if (!sv_starts_with(uri, "file://")) { $ret IO_E_INVAL; }
+    start <- 7;
+    $if (style == PATH_WINDOWS && uri.len >= 11 && uri[7] == '/' && fs_is_alpha(uri[8] as uint64) && uri[9] == ':') { start <- 8; }
+    $if (style == PATH_POSIX && uri.len > 7 && uri[7] != '/') { $ret IO_E_INVAL; }
+    body <- uri[start:uri.len];
+    i <- 0;
+    $while (i < body.len) {
+        c <- body[i] as uint64;
+        $if (c == '%') {
+            $if (i + 2 >= body.len) { $ret IO_E_INVAL; }
+            hi <- fs_hexval(body[i + 1] as uint64);
+            lo <- fs_hexval(body[i + 2] as uint64);
+            $if (hi > 15 || lo > 15) { $ret IO_E_INVAL; }
+            c <- hi * 16 + lo;
+            i += 2;
+        }
+        $if (style == PATH_WINDOWS && c == '/') { c <- '\\'; }
+        po_byte(&o, c);
+        i += 1;
+    }
+    $ret po_finish(&o, n);
+}
+
+# fs_fnmatch(pattern, name): * matches any run (not the separator is NOT special here: use fs_glob_match for paths), ? one byte, [abc] [a-z] [!abc] [^abc] sets, \x escape
+$fn:"fs_class_match"(str pat, uint64 at, uint64 c, &uint64 end) -> int64 {
+    $var: uint64 i <- at + 1;
+    $var: bool neg <- false;
+    $var: bool hit <- false;
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 first <- 1;
+    $if (i < pat.len && (pat[i] == '!' || pat[i] == '^')) { neg <- true; i += 1; }
+    $loop {
+        $if (i >= pat.len) { $ret -1; }
+        $if (pat[i] == ']' && first == 0) { $break; }
+        first <- 0;
+        lo <- pat[i] as uint64;
+        hi <- lo;
+        $if (i + 2 < pat.len && pat[i + 1] == '-' && pat[i + 2] != ']') {
+            hi <- pat[i + 2] as uint64;
+            i += 2;
+        }
+        $if (c >= lo && c <= hi) { hit <- true; }
+        i += 1;
+    }
+    *end <- i + 1;
+    $if (hit != neg) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"fs_fnmatch_at"(str pat, uint64 pi, str name, uint64 ni) -> bool {
+    $var: uint64 end <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 c <- 0;
+    $loop {
+        $if (pi >= pat.len) { $ret ni == name.len; }
+        c <- pat[pi] as uint64;
+        $if (c == '*') {
+            $while (pi < pat.len && pat[pi] == '*') { pi += 1; }
+            $if (pi >= pat.len) { $ret true; }
+            $while (ni <= name.len) {
+                $if (fs_fnmatch_at(pat, pi, name, ni)) { $ret true; }
+                ni += 1;
+            }
+            $ret false;
+        }
+        $if (ni >= name.len) { $ret false; }
+        $if (c == '?') { pi += 1; ni += 1; $continue; }
+        $if (c == '[') {
+            r <- fs_class_match(pat, pi, name[ni] as uint64, &end);
+            $if (r < 0) {
+                $if (name[ni] != '[') { $ret false; }
+                pi += 1; ni += 1; $continue;
+            }
+            $if (r == 0) { $ret false; }
+            pi <- end; ni += 1; $continue;
+        }
+        $if (c == '\\' && pi + 1 < pat.len) { pi += 1; c <- pat[pi] as uint64; }
+        $if (name[ni] != c) { $ret false; }
+        pi += 1;
+        ni += 1;
+    }
+    $ret false;
+}
+
+$fn:"fs_fnmatch"(str pattern, str name) -> bool {
+    $ret fs_fnmatch_at(pattern, 0, name, 0);
+}
+
+# fs_glob_match: the pattern and the path are split at '/'; `**` matches zero or more whole components, every other component is matched by fs_fnmatch
+$fn:"fs_glob_rec"(str pat, uint64 pi, str path, uint64 qi) -> bool {
+    $var: uint64 pe <- 0;
+    $var: uint64 qe <- 0;
+    $var: str pc;
+    $var: str qc;
+    $loop {
+        $while (pi < pat.len && pat[pi] == '/') { pi += 1; }
+        $while (qi < path.len && path[qi] == '/') { qi += 1; }
+        $if (pi >= pat.len) { $ret qi >= path.len; }
+        pe <- pi;
+        $while (pe < pat.len && pat[pe] != '/') { pe += 1; }
+        pc <- pat[pi:pe];
+        $if (pc.len == 2 && pc[0] == '*' && pc[1] == '*') {
+            $if (fs_glob_rec(pat, pe, path, qi)) { $ret true; }
+            $if (qi >= path.len) { $ret false; }
+            qe <- qi;
+            $while (qe < path.len && path[qe] != '/') { qe += 1; }
+            qi <- qe;
+            $continue;
+        }
+        $if (qi >= path.len) { $ret false; }
+        qe <- qi;
+        $while (qe < path.len && path[qe] != '/') { qe += 1; }
+        qc <- path[qi:qe];
+        $if (!fs_fnmatch(pc, qc)) { $ret false; }
+        pi <- pe;
+        qi <- qe;
+    }
+    $ret false;
+}
+
+$fn:"fs_glob_match"(str pattern, str path) -> bool {
+    $ret fs_glob_rec(pattern, 0, path, 0);
+}

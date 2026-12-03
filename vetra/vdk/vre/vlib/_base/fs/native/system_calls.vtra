@@ -1,0 +1,174 @@
+$lang: 6;
+# fs/system_calls.vtra : the raw Linux x86-64 file system calls of the native backend, one wrapper per call over the $sys_call intrinsic (kernel ABI numbers, results are a count or
+# the negated errno, see man 2 for each call). Paths are copied to a NUL terminated frame first (io_cstr).
+#   fs_sc_mkdir(path, mode), fs_sc_rmdir(path), fs_sc_unlink(path), fs_sc_rename(from, to)
+#   fs_sc_stat(path, follow, &[uint8] st144)   stat or lstat into the 144 byte struct stat
+#   fs_sc_getdents(fd, &[uint8] buf)           getdents64 bytes
+#   fs_sc_utimes(path, atime_ns, mtime_ns, follow)   utimensat; FS_TIME_OMIT leaves a time unchanged
+#   fs_sc_chown(path, uid, gid, follow)        chown or lchown; FS_ID_KEEP (uint32 max) leaves an id unchanged
+#   fs_sc_statfs(path, &[uint8] buf120)        the 120 byte struct statfs
+#   fs_sc_realpath(path, &[uint8] out, &uint64 n)   open O_PATH and readlink of /proc/self/fd/N
+#   fs_sc_fsync_dir(path)                      open O_DIRECTORY and fsync
+#   fs_sc_umask() -> uint64, fs_sc_chmod(path, mode)
+#   fs_sc_ftruncate(fd, len), fs_sc_fdatasync(fd), fs_sc_pread(fd, &[uint8], off), fs_sc_pwrite(fd, str, off), fs_sc_access(path, mode)
+$import: ../../stdio/direct/errors;
+$import: ../../stdio/direct/raw;
+
+$const: uint64 FS_SC_NR_PREAD <- 17;
+$const: uint64 FS_SC_NR_PWRITE <- 18;
+$const: uint64 FS_SC_NR_ACCESS <- 21;
+$const: uint64 FS_SC_NR_FSYNC <- 74;
+$const: uint64 FS_SC_NR_FDATASYNC <- 75;
+$const: uint64 FS_SC_NR_FTRUNCATE <- 77;
+$const: uint64 FS_SC_NR_STAT <- 4;
+$const: uint64 FS_SC_NR_LSTAT <- 6;
+$const: uint64 FS_SC_NR_RENAME <- 82;
+$const: uint64 FS_SC_NR_MKDIR <- 83;
+$const: uint64 FS_SC_NR_RMDIR <- 84;
+$const: uint64 FS_SC_NR_UNLINK <- 87;
+$const: uint64 FS_SC_NR_READLINK <- 89;
+$const: uint64 FS_SC_NR_CHOWN <- 92;
+$const: uint64 FS_SC_NR_LCHOWN <- 94;
+$const: uint64 FS_SC_NR_STATFS <- 137;
+$const: uint64 FS_SC_NR_GETDENTS_WIDE <- 217;
+$const: uint64 FS_SC_NR_UTIMENSAT <- 280;
+$const: uint64 FS_SC_NR_UMASK <- 95;
+$const: uint64 FS_SC_NR_GETCWD <- 79;
+$const: uint64 FS_SC_NR_CHDIR <- 80;
+$const: uint64 FS_O_PATH <- 0x200000;
+$const: uint64 FS_AT_FDCWD <- 0xFFFFFFFFFFFFFF9C;
+$const: uint64 FS_AT_SYMLINK_NOFOLLOW <- 0x100;
+$const: uint64 FS_TIME_OMIT <- 0xFFFFFFFFFFFFFFFF;
+$const: uint64 FS_ID_KEEP <- 0xFFFFFFFF;
+$const: uint64 FS_UTIME_OMIT_NSEC <- 0x3FFFFFFE;
+
+$fn:"fs_sc_one"(uint64 nr, str path) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: int64 r <- io_cstr(fa[0:4096], path);
+    $if (r != 0) { $ret r; }
+    $ret $sys_call(nr, fa.ptr);
+}
+
+$fn:"fs_sc_mkdir"(str path, uint64 mode) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: int64 r <- io_cstr(fa[0:4096], path);
+    $if (r != 0) { $ret r; }
+    $ret $sys_call(FS_SC_NR_MKDIR, fa.ptr, mode);
+}
+
+$fn:"fs_sc_rmdir"(str path) -> int64 { $ret fs_sc_one(FS_SC_NR_RMDIR, path); }
+$fn:"fs_sc_unlink"(str path) -> int64 { $ret fs_sc_one(FS_SC_NR_UNLINK, path); }
+
+$fn:"fs_sc_rename"(str from, str to) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: Arr[uint8:4096] fb;
+    $var: int64 r <- io_cstr(fa[0:4096], from);
+    $if (r != 0) { $ret r; }
+    r <- io_cstr(fb[0:4096], to);
+    $if (r != 0) { $ret r; }
+    $ret $sys_call(FS_SC_NR_RENAME, fa.ptr, fb.ptr);
+}
+
+$fn:"fs_sc_stat"(str path, bool follow, &[uint8] st) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: int64 r <- io_cstr(fa[0:4096], path);
+    $if (r != 0) { $ret r; }
+    $if (st.len < 144) { $ret IO_E_INVAL; }
+    $if (follow) { $ret $sys_call(FS_SC_NR_STAT, fa.ptr, st.ptr); }
+    $ret $sys_call(FS_SC_NR_LSTAT, fa.ptr, st.ptr);
+}
+
+$fn:"fs_sc_getdents"(int64 fd, &[uint8] buf) -> int64 { $ret $sys_call(FS_SC_NR_GETDENTS_WIDE, fd, buf.ptr, buf.len); }
+
+$fn:"fs_sc_utimes"(str path, uint64 atime_ns, uint64 mtime_ns, bool follow) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: Arr[uint64:4] ts;
+    $var: uint64 flags <- 0;
+    $var: int64 r <- io_cstr(fa[0:4096], path);
+    $if (r != 0) { $ret r; }
+    $if (atime_ns == FS_TIME_OMIT) { ts[0] <- 0; ts[1] <- FS_UTIME_OMIT_NSEC; } $else { ts[0] <- atime_ns // 1000000000; ts[1] <- atime_ns % 1000000000; }
+    $if (mtime_ns == FS_TIME_OMIT) { ts[2] <- 0; ts[3] <- FS_UTIME_OMIT_NSEC; } $else { ts[2] <- mtime_ns // 1000000000; ts[3] <- mtime_ns % 1000000000; }
+    $if (!follow) { flags <- FS_AT_SYMLINK_NOFOLLOW; }
+    $ret $sys_call(FS_SC_NR_UTIMENSAT, FS_AT_FDCWD, fa.ptr, &ts[0], flags);
+}
+
+$fn:"fs_sc_chown"(str path, uint64 uid, uint64 gid, bool follow) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: int64 r <- io_cstr(fa[0:4096], path);
+    $if (r != 0) { $ret r; }
+    $if (follow) { $ret $sys_call(FS_SC_NR_CHOWN, fa.ptr, uid, gid); }
+    $ret $sys_call(FS_SC_NR_LCHOWN, fa.ptr, uid, gid);
+}
+
+$fn:"fs_sc_statfs"(str path, &[uint8] buf) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: int64 r <- io_cstr(fa[0:4096], path);
+    $if (r != 0) { $ret r; }
+    $if (buf.len < 120) { $ret IO_E_INVAL; }
+    $ret $sys_call(FS_SC_NR_STATFS, fa.ptr, buf.ptr);
+}
+
+$fn:"fs_sc_realpath"(str path, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:64] link;
+    $var: int64 fd <- io_open(path, FS_O_PATH | IO_O_CLOEXEC, 0);
+    $var: uint64 v <- 0;
+    $var: uint64 digits <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 i <- 0;
+    $var: Arr[uint8:20] rev;
+    $var: str head <- "/proc/self/fd/";
+    $var: int64 r <- 0;
+    *n <- 0;
+    $if (fd < 0) { $ret fd; }
+    $while (i < head.len) { link[w] <- head[i]; w += 1; i += 1; }
+    v <- fd as uint64;
+    $loop {
+        rev[digits] <- ('0' as uint64 + v % 10) as uint8;
+        digits += 1;
+        v <- v // 10;
+        $if (v == 0) { $break; }
+    }
+    $while (digits > 0) { digits -= 1; link[w] <- rev[digits]; w += 1; }
+    link[w] <- 0;
+    r <- $sys_call(FS_SC_NR_READLINK, link.ptr, out.ptr, out.len);
+    io_close(fd);
+    $if (r < 0) { $ret r; }
+    $if (r as uint64 >= out.len) { $ret IO_E_NAMETOOLONG; }
+    *n <- r as uint64;
+    $ret 0;
+}
+
+$fn:"fs_sc_fsync_dir"(str path) -> int64 {
+    $var: int64 fd <- io_open(path, IO_O_RDONLY | IO_O_DIRECTORY | IO_O_CLOEXEC, 0);
+    $var: int64 r <- 0;
+    $if (fd < 0) { $ret fd; }
+    r <- $sys_call(FS_SC_NR_FSYNC, fd);
+    io_close(fd);
+    $ret r;
+}
+
+$fn:"fs_sc_ftruncate"(int64 fd, uint64 len) -> int64 { $ret $sys_call(FS_SC_NR_FTRUNCATE, fd, len); }
+$fn:"fs_sc_fdatasync"(int64 fd) -> int64 { $ret $sys_call(FS_SC_NR_FDATASYNC, fd); }
+$fn:"fs_sc_pread"(int64 fd, &[uint8] buf, uint64 off) -> int64 { $ret $sys_call(FS_SC_NR_PREAD, fd, buf.ptr, buf.len, off); }
+$fn:"fs_sc_pwrite"(int64 fd, str data, uint64 off) -> int64 { $ret $sys_call(FS_SC_NR_PWRITE, fd, data.ptr, data.len, off); }
+$fn:"fs_sc_access"(str path, uint64 mode) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: int64 r <- io_cstr(fa[0:4096], path);
+    $if (r != 0) { $ret r; }
+    $ret $sys_call(FS_SC_NR_ACCESS, fa.ptr, mode);
+}
+
+# umask(2) cannot be read without setting it: set 0, then restore the old value (the process wide mask is never left changed)
+$fn:"fs_sc_umask"() -> uint64 {
+    $var: int64 old <- $sys_call(FS_SC_NR_UMASK, 0);
+    $sys_call(FS_SC_NR_UMASK, old);
+    $ret old as uint64;
+}
+
+# fs_sc_chmod(path, mode): chmod(2)
+$fn:"fs_sc_chmod"(str path, uint64 mode) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: int64 r <- io_cstr(fa[0:4096], path);
+    $if (r != 0) { $ret r; }
+    $ret $sys_call(90, fa.ptr, mode);
+}
