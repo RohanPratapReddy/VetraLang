@@ -4,7 +4,8 @@ $lang: 6;
 # This text is valid under strict typing, so compl builds it and mvc builds it without --seed-dialect.
 
 $const: int64 CONTEXT_BYTES <- 131072;
-$const: int64 ARENA_BYTES <- 2147483648;
+# address space reserved for the arena; pages are taken from the machine only when they are touched
+$const: int64 ARENA_BYTES <- 17179869184;
 
 # context slots: arena and command line
 $const: int64 X_ARENA_NEXT <- 0;
@@ -67,8 +68,10 @@ $fn: die(ptr msg) -> void {
     $sys_exit(2);
 }
 
+# zeroed memory of its own, without a reservation of swap (flags: private, anonymous, no reserve)
+$fn: reserve_memory(int64 n) -> int64 { $ret $sys_call(9, 0, n, 3, 0x4022, 0 - 1, 0); }
 $fn: arena_init(ptr cx) -> void {
-    $var: int64 b <- $sys_mmap(ARENA_BYTES);
+    $var: int64 b <- reserve_memory(ARENA_BYTES);
     $if (b < 0) { die("cannot map the arena"); }
     wr(cx, X_ARENA_NEXT, b);
     wr(cx, X_ARENA_END, b + ARENA_BYTES);

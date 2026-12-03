@@ -48,8 +48,8 @@ $const: int64 OP_COMPOUND <- 1000;
 # names: every identifier and $word is interned to a number
 $const: int64 X_SYM_TABLE <- 256;
 $const: int64 X_SYMS <- 264;
-$const: int64 SYM_SLOTS <- 131072;
-$const: int64 SYM_MAX <- 65536;
+$const: int64 SYM_SLOTS <- 4194304;
+$const: int64 SYM_MAX <- 2097152;
 $const: int64 SY_PTR <- 0;
 $const: int64 SY_LEN <- 8;
 $const: int64 SY_BYTES <- 16;
@@ -368,7 +368,10 @@ $fn: lex_file(ptr cx, ptr file) -> ptr {
     $var: int64 n <- rd(file, F_LEN);
     $var: ptr lx <- alloc(cx, LX_BYTES);
     wrp(lx, LX_FILE, file);
-    wrp(lx, LX_TOKENS, alloc(cx, (n + 2) * TK_BYTES));
+    # room for a token per byte: only the pages the tokens reach are ever touched
+    $var: int64 room <- reserve_memory((n + 2) * TK_BYTES);
+    $if (room < 0) { die("cannot map room for the tokens"); }
+    wrp(lx, LX_TOKENS, room as ptr);
     $var: int64 asm_head <- 0;
     $var: int64 asm_depth <- 0;
     $loop {

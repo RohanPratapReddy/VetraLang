@@ -826,7 +826,7 @@ $fn: parse_enum(ptr cx, ptr ps, ptr at) -> void {
         $if (at_punct(ps, 40) || at_punct(ps, 123)) { fail(cx, tok(ps), "unsupported_construct", "enum variants with payloads are not part of mvc (use a $union with a tag)"); }
         $if (accept(ps, 61) || accept(ps, OP_ASSIGN)) { wrp(v, N_C, parse_expr(cx, ps)); }
         chain(cell, v);
-        $if (!accept(ps, 44)) { $break; }
+        $if (!accept(ps, 44) && !accept(ps, 59)) { $break; }
     }
     expect(cx, ps, 125, "} of $enum");
     accept(ps, 59);
@@ -967,10 +967,10 @@ $fn: load_module(ptr cx, ptr at, ptr path) -> void {
         i <- i + 1;
     }
     list_push(cx, loaded, p as int64);
-    $if (list_len(loaded) > 512) { fail(cx, at, "too_many_modules", "more than 512 modules"); }
+    $if (list_len(loaded) > 16384) { fail(cx, at, "too_many_modules", "more than 16384 modules"); }
     $var: ptr data <- read_file(cx, p);
     $if (data as int64 == 0) { fail(cx, at, "cannot_read_module", p); }
-    $if (buf_len(data) > 16777216) { fail(cx, at, "source_too_large", p); }
+    $if (buf_len(data) > 268435456) { fail(cx, at, "source_too_large", p); }
     $var: ptr file <- alloc(cx, F_BYTES);
     wrp(file, F_PATH, p);
     wrp(file, F_DATA, buf_data(data));
