@@ -33,5 +33,5 @@ VCF/1 text: `[meta]`, `[capabilities]`, rows `@row: a | b | c`, a backslash writ
 3. Function based snake_case names; no names of other languages or libraries, no digits or phase words used as version markers.
 4. Nested modules with `vpi.vtra` facades.
 5. No imitation bodies. What cannot be done fails closed and is recorded as `closed`.
-6. Use only constructs the current compiler accepts (see `docs/audit/notes/compiler-status.md`); no `$sys_call`.
+6. Use only constructs the current compiler accepts (see `docs/audit/notes/compiler-status.md`); `$sys_call` only with a constant call number.
 7. Work derived from `docs/adv-math-calc` stays out.
