@@ -1,0 +1,169 @@
+$lang: 6;
+# vetra_net/sockets : stream, datagram and local sockets over the kernel calls (socket 41, connect 42, accept4 288, sendto 44, recvfrom 45, shutdown 48,
+# bind 49, listen 50, getsockname 51, getpeername 52, setsockopt 54, getsockopt 55). A descriptor, a count or 0 on success and the negated errno on failure.
+
+$import: ../stdio/byte_words;
+$import: ../stdio/direct/errors;
+$import: ../stdio/direct/raw;
+
+$const: uint64 NET_FAMILY_LOCAL <- 1;
+$const: uint64 NET_FAMILY_V4 <- 2;
+$const: uint64 NET_FAMILY_V6 <- 10;
+$const: uint64 NET_TYPE_STREAM <- 1;
+$const: uint64 NET_TYPE_DATAGRAM <- 2;
+$const: uint64 NET_NONBLOCK <- 0x800;
+$const: uint64 NET_CLOEXEC <- 0x80000;
+$const: uint64 NET_LEVEL_SOCKET <- 1;
+$const: uint64 NET_LEVEL_TCP <- 6;
+$const: uint64 NET_OPT_REUSEADDR <- 2;
+$const: uint64 NET_OPT_ERROR <- 4;
+$const: uint64 NET_OPT_BROADCAST <- 6;
+$const: uint64 NET_OPT_SNDBUF <- 7;
+$const: uint64 NET_OPT_RCVBUF <- 8;
+$const: uint64 NET_OPT_KEEPALIVE <- 9;
+$const: uint64 NET_OPT_REUSEPORT <- 15;
+$const: uint64 NET_OPT_TCP_NODELAY <- 1;
+$const: uint64 NET_SHUTDOWN_READ <- 0;
+$const: uint64 NET_SHUTDOWN_WRITE <- 1;
+$const: uint64 NET_SHUTDOWN_BOTH <- 2;
+$const: uint64 NET_MSG_NOSIGNAL <- 0x4000;
+
+# a socket address in the kernel layout; len is the number of meaningful bytes
+$struct:SocketAddress { Arr[uint8:112] raw; uint64 len; }
+
+$fn:"SocketAddress_clear"(&SocketAddress a) {
+    $var: uint64 i <- 0;
+    $while (i < 112) { a.raw[i] <- 0; i += 1; }
+    a.len <- 0;
+    $ret;
+}
+
+# SocketAddress_v4(&a, host, port) : host as the 32 bit value of the dotted form (127.0.0.1 is 0x7F000001)
+$fn:"SocketAddress_v4"(&SocketAddress a, uint64 host, uint64 port) -> int64 {
+    SocketAddress_clear(a);
+    $if (host > 0xFFFFFFFF || port > 65535) { $ret IO_E_INVAL; }
+    a.raw[0] <- 2;
+    a.raw[2] <- (port >&s 8) as uint8;
+    a.raw[3] <- (port & 255) as uint8;
+    a.raw[4] <- (host >&s 24) as uint8;
+    a.raw[5] <- ((host >&s 16) & 255) as uint8;
+    a.raw[6] <- ((host >&s 8) & 255) as uint8;
+    a.raw[7] <- (host & 255) as uint8;
+    a.len <- 16;
+    $ret 0;
+}
+
+# SocketAddress_v6(&a, sixteen address bytes, port, scope)
+$fn:"SocketAddress_v6"(&SocketAddress a, str host, uint64 port, uint64 scope) -> int64 {
+    SocketAddress_clear(a);
+    $if (host.len != 16 || port > 65535) { $ret IO_E_INVAL; }
+    a.raw[0] <- 10;
+    a.raw[2] <- (port >&s 8) as uint8;
+    a.raw[3] <- (port & 255) as uint8;
+    $var: uint64 i <- 0;
+    $while (i < 16) { a.raw[8 + i] <- host[i]; i += 1; }
+    io_store_u32(a.raw[0:112], 24, scope);
+    a.len <- 28;
+    $ret 0;
+}
+
+$fn:"SocketAddress_local"(&SocketAddress a, str path) -> int64 {
+    SocketAddress_clear(a);
+    $if (path.len == 0 || path.len > 107) { $ret IO_E_NAMETOOLONG; }
+    a.raw[0] <- 1;
+    $var: uint64 i <- 0;
+    $while (i < path.len) { a.raw[2 + i] <- path[i]; i += 1; }
+    a.len <- 3 + path.len;
+    $ret 0;
+}
+
+$fn:"SocketAddress_family"(&SocketAddress a) -> uint64 { $ret a.raw[0] as uint64; }
+
+$fn:"SocketAddress_port"(&SocketAddress a) -> uint64 {
+    $ret ((a.raw[2] as uint64) <&s 8) | (a.raw[3] as uint64);
+}
+
+$fn:"net_socket"(uint64 family, uint64 kind) -> int64 { $ret $sys_call(41, family, kind | NET_CLOEXEC, 0); }
+$fn:"net_bind"(int64 fd, &SocketAddress a) -> int64 { $ret $sys_call(49, fd, a.raw.ptr, a.len); }
+$fn:"net_listen"(int64 fd, uint64 backlog) -> int64 { $ret $sys_call(50, fd, backlog); }
+$fn:"net_connect"(int64 fd, &SocketAddress a) -> int64 { $ret $sys_call(42, fd, a.raw.ptr, a.len); }
+
+# the new descriptor; peer receives the address of the other side
+$fn:"net_accept"(int64 fd, &SocketAddress peer, uint64 flags) -> int64 {
+    $var: Arr[uint8:4] n;
+    SocketAddress_clear(peer);
+    io_store_u32(n[0:4], 0, 112);
+    $var: int64 r <- $sys_call(288, fd, peer.raw.ptr, n.ptr, flags | NET_CLOEXEC);
+    $if (r >= 0) { peer.len <- io_load_u32(n[0:4], 0); }
+    $ret r;
+}
+
+$fn:"net_name_call"(uint64 nr, int64 fd, &SocketAddress a) -> int64 {
+    $var: Arr[uint8:4] n;
+    SocketAddress_clear(a);
+    io_store_u32(n[0:4], 0, 112);
+    $var: int64 r <- $sys_call(nr, fd, a.raw.ptr, n.ptr);
+    $if (r >= 0) { a.len <- io_load_u32(n[0:4], 0); }
+    $ret r;
+}
+
+$fn:"net_local_address"(int64 fd, &SocketAddress a) -> int64 { $ret net_name_call(51, fd, a); }
+$fn:"net_peer_address"(int64 fd, &SocketAddress a) -> int64 { $ret net_name_call(52, fd, a); }
+
+# a closed peer answers IO_E_PIPE without raising a signal
+$fn:"net_send"(int64 fd, str data) -> int64 { $ret $sys_call(44, fd, data.ptr, data.len, NET_MSG_NOSIGNAL, 0, 0); }
+$fn:"net_receive"(int64 fd, &[uint8] dst) -> int64 { $ret $sys_call(45, fd, dst.ptr, dst.len, 0, 0, 0); }
+
+$fn:"net_send_all"(int64 fd, str data) -> int64 {
+    $var: uint64 done <- 0;
+    $while (done < data.len) {
+        $var: int64 n <- net_send(fd, data[done:data.len]);
+        $if (n == IO_E_INTR) { $continue; }
+        $if (n < 0) { $ret n; }
+        $if (n == 0) { $ret IO_E_IO; }
+        done += n as uint64;
+    }
+    $ret done as int64;
+}
+
+$fn:"net_send_to"(int64 fd, str data, &SocketAddress a) -> int64 { $ret $sys_call(44, fd, data.ptr, data.len, NET_MSG_NOSIGNAL, a.raw.ptr, a.len); }
+
+$fn:"net_receive_from"(int64 fd, &[uint8] dst, &SocketAddress peer) -> int64 {
+    $var: Arr[uint8:4] n;
+    SocketAddress_clear(peer);
+    io_store_u32(n[0:4], 0, 112);
+    $var: int64 r <- $sys_call(45, fd, dst.ptr, dst.len, 0, peer.raw.ptr, n.ptr);
+    $if (r >= 0) { peer.len <- io_load_u32(n[0:4], 0); }
+    $ret r;
+}
+
+$fn:"net_set_option"(int64 fd, uint64 level, uint64 name, uint64 value) -> int64 {
+    $var: Arr[uint8:4] v;
+    io_store_u32(v[0:4], 0, value);
+    $ret $sys_call(54, fd, level, name, v.ptr, 4);
+}
+
+$fn:"net_get_option"(int64 fd, uint64 level, uint64 name, &uint64 value) -> int64 {
+    $var: Arr[uint8:4] v;
+    $var: Arr[uint8:4] n;
+    *value <- 0;
+    io_store_u32(n[0:4], 0, 4);
+    $var: int64 r <- $sys_call(55, fd, level, name, v.ptr, n.ptr);
+    $if (r >= 0) { *value <- io_load_u32(v[0:4], 0); }
+    $ret r;
+}
+
+$fn:"net_shutdown"(int64 fd, uint64 how) -> int64 { $ret $sys_call(48, fd, how); }
+$fn:"net_close"(int64 fd) -> int64 { $ret io_close(fd); }
+
+# a connected pair of local sockets (socketpair 53)
+$fn:"net_socket_pair"(uint64 kind, &int64 first, &int64 second) -> int64 {
+    $var: Arr[uint8:8] fds;
+    $var: int64 r <- $sys_call(53, NET_FAMILY_LOCAL, kind | NET_CLOEXEC, 0, fds.ptr);
+    $if (r < 0) { $ret r; }
+    *first <- io_load_u32(fds[0:8], 0) as int64;
+    *second <- io_load_u32(fds[0:8], 4) as int64;
+    $ret 0;
+}
+
+$export: $all;
