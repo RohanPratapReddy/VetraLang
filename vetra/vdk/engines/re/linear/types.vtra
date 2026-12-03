@@ -1,0 +1,69 @@
+$lang: 6;
+# Linear time regex engine: sizes, statuses and the caller owned structures. Nothing is allocated; the caller declares
+# one RxlProgram per compiled pattern and one RxlScratch per running search.
+
+$const: int64 RXL_PROGRAM_MAX <- 512;
+$const: int64 RXL_GROUP_MAX <- 10;
+$const: int64 RXL_SLOT_MAX <- 20;
+$const: int64 RXL_CLASS_MAX <- 64;
+$const: int64 RXL_NODE_MAX <- 1024;
+$const: int64 RXL_DEPTH_MAX <- 64;
+$const: int64 RXL_REPEAT_MAX <- 255;
+$const: int64 RXL_EMIT_BUDGET <- 20000;
+$const: int64 RXL_PATTERN_MAX <- 4096;
+
+$const: uint32 RXL_FOLD_CASE <- 1;
+$const: uint32 RXL_DOT_ALL <- 2;
+$const: uint32 RXL_ANCHORED <- 4;
+
+# failures carry the codes of the regex engine error band
+$enum: RxlStatus : int32 {
+    Ok <- 0,
+    Unsupported <- 9290,
+    NestLimit <- 9292,
+    SizeLimit <- 9293,
+    Syntax <- 9299,
+    QuantifierOverflow <- 929000010
+}
+
+$enum: RxlOp : int32 {
+    Byte <- 1,
+    Any <- 2,
+    Class <- 3,
+    Split <- 4,
+    Jump <- 5,
+    Save <- 6,
+    Start <- 7,
+    End <- 8,
+    Word <- 9,
+    NotWord <- 10,
+    Found <- 11
+}
+
+# x is the byte, the class, the slot, the newline permission or the preferred target; y is the other target
+$struct: RxlProgram {
+    int64 length;
+    int64 groups;
+    int64 classes;
+    uint32 flags;
+    int64 error_at;
+    Arr[int32:512] op;
+    Arr[int64:512] x;
+    Arr[int64:512] y;
+    Arr[uint64:256] bits;
+}
+
+# two thread lists of up to RXL_PROGRAM_MAX threads, each thread with RXL_SLOT_MAX capture positions
+$struct: RxlScratch {
+    Arr[int64:1024] pc;
+    Arr[int64:20480] slots;
+    Arr[int64:1024] mark;
+    Arr[int64:2] count;
+    Arr[int64:20] work;
+    int64 generation;
+}
+
+$struct: RxlMatch {
+    int64 groups;
+    Arr[int64:20] slot;
+}

@@ -68,6 +68,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Run as a rotation of passes: after each pass the item returns to the queue until nothing in it is open.
 - Pass order: gap report and lookup generators; `pipe` and `re` with their importers; math with its lookups; the other engines; the large unbuilt designs.
 - Unbuilt designs: networking and TLS, database SQL and storage, parts of Raft, neural compression, parallel execution, most compiler targets; key exchange in `engines/security` needs a security review.
+- Pass state: gap report written; lookup generators changed and lookups regenerated, built by both compilers. `pipe` and `re` pass partly done: new backend `engines/re/linear`; `engines/pipe`, the old `re` surface and the four `_base` importers still do not compile. Next: the rest of that pass, or math.
 
 ### V: virtualization (`virtualization.md`)
 - Real cgroup hierarchies, kernel seccomp loading, KVM, enclaves untested; evidence parsers never checked against real quotes; quote verification and sealing unbuilt.

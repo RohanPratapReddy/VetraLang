@@ -1,0 +1,137 @@
+$lang: 6;
+# Syntax tree to the instruction program of the thread machine.
+$import: ./types;
+$import: ./parse;
+
+$struct: RxlEmit {
+    int64 visits;
+    int32 status;
+}
+
+$fn: rxl_put(e: &mut RxlEmit, p: &mut RxlProgram, op: RxlOp, x: int64, y: int64) -> int64 {
+    $if (p.length >= RXL_PROGRAM_MAX) {
+        $if (e.status == 0) { e.status <- RxlStatus::SizeLimit as int32; }
+        $ret 0;
+    }
+    $var: int64 at <- p.length;
+    p.length <- at + 1;
+    p.op[at] <- op as int32;
+    p.x[at] <- x;
+    p.y[at] <- y;
+    $ret at;
+}
+
+# sets the two targets of a split: the body is preferred when greedy, the way out otherwise
+$fn: rxl_aim(p: &mut RxlProgram, at: int64, body: int64, out: int64, greedy: int32) -> void {
+    $if (greedy != 0) { p.x[at] <- body; p.y[at] <- out; }
+    $else { p.x[at] <- out; p.y[at] <- body; }
+}
+
+$fn: rxl_emit(e: &mut RxlEmit, t: &RxlTree, p: &mut RxlProgram, n: int64) -> void {
+    # empty repeated bodies emit nothing, so the visits are counted as well as the instructions
+    e.visits <- e.visits + 1;
+    $if (e.visits > RXL_EMIT_BUDGET) {
+        $if (e.status == 0) { e.status <- RxlStatus::SizeLimit as int32; }
+    }
+    $if (e.status != 0) { $ret; }
+    $var: int32 kind <- t.kind[n];
+    $if (kind == RxlNode::Byte as int32) { rxl_put(e, p, RxlOp::Byte, t.low[n], 0); }
+    $else $if (kind == RxlNode::Any as int32) {
+        $var: int64 newline <- 0;
+        $if ((p.flags & RXL_DOT_ALL) != 0) { newline <- 1; }
+        rxl_put(e, p, RxlOp::Any, newline, 0);
+    }
+    $else $if (kind == RxlNode::Class as int32) { rxl_put(e, p, RxlOp::Class, t.low[n], 0); }
+    $else $if (kind == RxlNode::Start as int32) { rxl_put(e, p, RxlOp::Start, 0, 0); }
+    $else $if (kind == RxlNode::End as int32) { rxl_put(e, p, RxlOp::End, 0, 0); }
+    $else $if (kind == RxlNode::Word as int32) { rxl_put(e, p, RxlOp::Word, 0, 0); }
+    $else $if (kind == RxlNode::NotWord as int32) { rxl_put(e, p, RxlOp::NotWord, 0, 0); }
+    $else $if (kind == RxlNode::Concat as int32) {
+        rxl_emit(e, t, p, t.left[n]);
+        rxl_emit(e, t, p, t.right[n]);
+    }
+    $else $if (kind == RxlNode::Either as int32) {
+        $var: int64 split <- rxl_put(e, p, RxlOp::Split, 0, 0);
+        rxl_emit(e, t, p, t.left[n]);
+        $var: int64 jump <- rxl_put(e, p, RxlOp::Jump, 0, 0);
+        $var: int64 second <- p.length;
+        rxl_emit(e, t, p, t.right[n]);
+        $if (e.status != 0) { $ret; }
+        rxl_aim(p, split, split + 1, second, 1);
+        p.x[jump] <- p.length;
+    }
+    $else $if (kind == RxlNode::Group as int32) {
+        rxl_put(e, p, RxlOp::Save, 2 * t.low[n] + 2, 0);
+        rxl_emit(e, t, p, t.left[n]);
+        rxl_put(e, p, RxlOp::Save, 2 * t.low[n] + 3, 0);
+    }
+    $else $if (kind == RxlNode::Repeat as int32) {
+        $var: int64 i <- 0;
+        $while (i < t.low[n] && e.status == 0) {
+            rxl_emit(e, t, p, t.left[n]);
+            i <- i + 1;
+        }
+        $if (t.high[n] < 0) {
+            $var: int64 loop <- rxl_put(e, p, RxlOp::Split, 0, 0);
+            rxl_emit(e, t, p, t.left[n]);
+            rxl_put(e, p, RxlOp::Jump, loop, 0);
+            $if (e.status != 0) { $ret; }
+            $var: int64 out <- p.length;
+            rxl_aim(p, loop, loop + 1, out, t.greedy[n]);
+        } $else {
+            # the splits wait for the end of the whole repeat; until then y links each to the one before
+            $var: int64 last <- -1;
+            i <- t.low[n];
+            $while (i < t.high[n] && e.status == 0) {
+                $var: int64 split <- rxl_put(e, p, RxlOp::Split, 0, last);
+                last <- split;
+                rxl_emit(e, t, p, t.left[n]);
+                i <- i + 1;
+            }
+            $if (e.status != 0) { $ret; }
+            $while (last >= 0) {
+                $var: int64 before <- p.y[last];
+                $var: int64 end <- p.length;
+                rxl_aim(p, last, last + 1, end, t.greedy[n]);
+                last <- before;
+            }
+        }
+    }
+}
+
+# compiles length bytes at pattern; on failure the program matches nothing and error_at is the pattern position
+$fn: rxl_compile(pattern: ptr, length: int64, flags: uint32, p: &mut RxlProgram) -> int32 {
+    p.length <- 0;
+    p.groups <- 0;
+    p.classes <- 0;
+    p.flags <- flags;
+    p.error_at <- 0;
+    $if (length < 0 || length > RXL_PATTERN_MAX) { $ret RxlStatus::SizeLimit as int32; }
+    $if ((flags & 4294967288) != 0) { $ret RxlStatus::Unsupported as int32; }
+    $var: RxlTree t;
+    t.pattern <- pattern;
+    t.length <- length;
+    t.at <- 0;
+    t.nodes <- 0;
+    t.depth <- 0;
+    t.status <- 0;
+    $var: int64 root <- rxl_either(&mut t, p);
+    $if (t.status == 0 && t.at < t.length) { rxl_fail(&mut t, RxlStatus::Syntax); }
+    $if (t.status != 0) {
+        p.error_at <- t.at;
+        $ret t.status;
+    }
+    $var: RxlEmit e;
+    e.visits <- 0;
+    e.status <- 0;
+    rxl_put(&mut e, p, RxlOp::Save, 0, 0);
+    rxl_emit(&mut e, &t, p, root);
+    rxl_put(&mut e, p, RxlOp::Save, 1, 0);
+    rxl_put(&mut e, p, RxlOp::Found, 0, 0);
+    $if (e.status != 0) {
+        p.length <- 0;
+        p.error_at <- length;
+        $ret e.status;
+    }
+    $ret 0;
+}

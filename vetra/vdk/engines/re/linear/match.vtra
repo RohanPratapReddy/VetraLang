@@ -1,0 +1,169 @@
+$lang: 6;
+# The thread machine: all alternatives advance together, one byte at a time, in priority order, so that a search takes
+# time in proportion to program length times text length and never backtracks. The first match is the leftmost one,
+# chosen among those at one start the way a backtracking engine would choose it.
+$import: ./types;
+$import: ./parse;
+
+$struct: RxlText {
+    ptr data;
+    int64 length;
+}
+
+# the byte at a position, or -1 outside the text; the one raw read of the subject
+$fn: rxl_byte(s: &RxlText, at: int64) -> int64 {
+    $if (at < 0 || at >= s.length) { $ret -1; }
+    $var: int64 c <- 0;
+    $unsafe { c <- load_u8(s.data + at) as int64; }
+    $ret c;
+}
+
+$fn: rxl_boundary(s: &RxlText, at: int64) -> bool {
+    $var: int64 before <- rxl_byte(s, at - 1);
+    $var: int64 here <- rxl_byte(s, at);
+    $var: bool left <- before >= 0 && rxl_is_word(before);
+    $var: bool right <- here >= 0 && rxl_is_word(here);
+    $ret left != right;
+}
+
+# follows the instructions that read nothing and files the waiting threads in priority order; the captures of the
+# thread being followed are in w.work and are restored on the way back. Depth is bounded by the program length.
+$fn: rxl_follow(p: &RxlProgram, s: &RxlText, w: &mut RxlScratch, list: int64, pc: int64, at: int64) -> void {
+    $var: int64 key <- list * RXL_PROGRAM_MAX + pc;
+    $if (w.mark[key] == w.generation) { $ret; }
+    w.mark[key] <- w.generation;
+    $var: int32 op <- p.op[pc];
+    $if (op == RxlOp::Jump as int32) { rxl_follow(p, s, w, list, p.x[pc], at); }
+    $else $if (op == RxlOp::Split as int32) {
+        rxl_follow(p, s, w, list, p.x[pc], at);
+        rxl_follow(p, s, w, list, p.y[pc], at);
+    }
+    $else $if (op == RxlOp::Save as int32) {
+        $var: int64 slot <- p.x[pc];
+        $var: int64 old <- w.work[slot];
+        w.work[slot] <- at;
+        rxl_follow(p, s, w, list, pc + 1, at);
+        w.work[slot] <- old;
+    }
+    $else $if (op == RxlOp::Start as int32) {
+        $if (at == 0) { rxl_follow(p, s, w, list, pc + 1, at); }
+    }
+    $else $if (op == RxlOp::End as int32) {
+        $if (at == s.length) { rxl_follow(p, s, w, list, pc + 1, at); }
+    }
+    $else $if (op == RxlOp::Word as int32) {
+        $if (rxl_boundary(s, at)) { rxl_follow(p, s, w, list, pc + 1, at); }
+    }
+    $else $if (op == RxlOp::NotWord as int32) {
+        $if (!rxl_boundary(s, at)) { rxl_follow(p, s, w, list, pc + 1, at); }
+    }
+    $else {
+        $var: int64 n <- w.count[list];
+        w.pc[list * RXL_PROGRAM_MAX + n] <- pc;
+        $var: int64 base <- (list * RXL_PROGRAM_MAX + n) * RXL_SLOT_MAX;
+        $var: int64 i <- 0;
+        $while (i < RXL_SLOT_MAX) {
+            w.slots[base + i] <- w.work[i];
+            i <- i + 1;
+        }
+        w.count[list] <- n + 1;
+    }
+}
+
+# searches data[start..length); 1 found (m filled), 0 none, a negative number for a program or start that cannot be run
+$fn: rxl_search(p: &RxlProgram, data: ptr, length: int64, start: int64, w: &mut RxlScratch, m: &mut RxlMatch) -> int32 {
+    m.groups <- 0;
+    $if (p.length <= 0 || length < 0 || start < 0 || start > length) { $ret -1; }
+    $var: RxlText s;
+    s.data <- data;
+    s.length <- length;
+    $var: int64 i <- 0;
+    $while (i < 2 * RXL_PROGRAM_MAX) {
+        w.mark[i] <- 0;
+        i <- i + 1;
+    }
+    $var: int64 current <- 0;
+    w.count[0] <- 0;
+    w.count[1] <- 0;
+    w.generation <- 1;
+    $var: int64 generation_here <- 1;
+    $var: int32 found <- 0;
+    $var: int64 at <- start;
+    $while (at <= length) {
+        $if (found == 0 && (at == start || (p.flags & RXL_ANCHORED) == 0)) {
+            # a new attempt starts here with the lowest priority
+            w.generation <- generation_here;
+            i <- 0;
+            $while (i < RXL_SLOT_MAX) {
+                w.work[i] <- -1;
+                i <- i + 1;
+            }
+            rxl_follow(p, &s, w, current, 0, at);
+        }
+        $if (w.count[current] == 0) {
+            $if (found != 0 || (p.flags & RXL_ANCHORED) != 0) { $break; }
+            at <- at + 1;
+            generation_here <- generation_here + 1;
+            $continue;
+        }
+        $var: int64 next <- 1 - current;
+        w.count[next] <- 0;
+        generation_here <- generation_here + 1;
+        w.generation <- generation_here;
+        $var: int64 c <- rxl_byte(&s, at);
+        $var: int64 n <- 0;
+        $while (n < w.count[current]) {
+            $var: int64 key <- current * RXL_PROGRAM_MAX + n;
+            $var: int64 pc <- w.pc[key];
+            $var: int64 base <- key * RXL_SLOT_MAX;
+            $var: int32 op <- p.op[pc];
+            $if (op == RxlOp::Found as int32) {
+                i <- 0;
+                $while (i < RXL_SLOT_MAX) {
+                    m.slot[i] <- w.slots[base + i];
+                    i <- i + 1;
+                }
+                m.groups <- p.groups;
+                found <- 1;
+                # the threads after this one have lower priority
+                $break;
+            }
+            $var: bool takes <- false;
+            $if (c >= 0) {
+                $if (op == RxlOp::Byte as int32) { takes <- c == p.x[pc]; }
+                $else $if (op == RxlOp::Any as int32) { takes <- c != 10 || p.x[pc] != 0; }
+                $else $if (op == RxlOp::Class as int32) { takes <- rxl_class_has(p, p.x[pc], c); }
+            }
+            $if (takes) {
+                i <- 0;
+                $while (i < RXL_SLOT_MAX) {
+                    w.work[i] <- w.slots[base + i];
+                    i <- i + 1;
+                }
+                rxl_follow(p, &s, w, next, pc + 1, at + 1);
+            }
+            n <- n + 1;
+        }
+        w.count[current] <- 0;
+        current <- next;
+        at <- at + 1;
+    }
+    $ret found;
+}
+
+# group zero is the whole match; -1 for a group that took no part or does not exist
+$fn: rxl_group_start(m: &RxlMatch, group: int64) -> int64 {
+    $if (group < 0 || group > m.groups || group > RXL_GROUP_MAX - 1) { $ret -1; }
+    $ret m.slot[2 * group];
+}
+
+$fn: rxl_group_end(m: &RxlMatch, group: int64) -> int64 {
+    $if (group < 0 || group > m.groups || group > RXL_GROUP_MAX - 1) { $ret -1; }
+    $ret m.slot[2 * group + 1];
+}
+
+# where the search for the following match starts: after this one, one byte further after an empty one
+$fn: rxl_next_start(m: &RxlMatch) -> int64 {
+    $if (m.slot[1] > m.slot[0]) { $ret m.slot[1]; }
+    $ret m.slot[1] + 1;
+}

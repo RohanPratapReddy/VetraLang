@@ -1,0 +1,350 @@
+$lang: 6;
+# Pattern bytes to a syntax tree held in arrays. Whatever the engine cannot run in linear time or does not implement
+# (back references, look around, named groups, inline flags, possessive and atomic forms, non ASCII class members,
+# POSIX classes) is refused, never approximated.
+$import: ./types;
+
+$enum: RxlNode : int32 {
+    Empty <- 0,
+    Byte <- 1,
+    Any <- 2,
+    Class <- 3,
+    Start <- 4,
+    End <- 5,
+    Word <- 6,
+    NotWord <- 7,
+    Concat <- 8,
+    Either <- 9,
+    Group <- 10,
+    Repeat <- 11
+}
+
+$struct: RxlTree {
+    ptr pattern;
+    int64 length;
+    int64 at;
+    int64 nodes;
+    int64 depth;
+    int32 status;
+    Arr[int32:1024] kind;
+    Arr[int64:1024] left;
+    Arr[int64:1024] right;
+    Arr[int64:1024] low;
+    Arr[int64:1024] high;
+    Arr[int32:1024] greedy;
+}
+
+# the byte at a position, or -1 past the end; the one raw read of the pattern
+$fn: rxl_peek(t: &RxlTree, skip: int64) -> int64 {
+    $var: int64 i <- t.at + skip;
+    $if (i < 0 || i >= t.length) { $ret -1; }
+    $var: int64 c <- 0;
+    $unsafe { c <- load_u8(t.pattern + i) as int64; }
+    $ret c;
+}
+
+$fn: rxl_fail(t: &mut RxlTree, status: RxlStatus) -> int64 {
+    $if (t.status == 0) { t.status <- status as int32; }
+    $ret 0;
+}
+
+$fn: rxl_node(t: &mut RxlTree, kind: RxlNode, left: int64, right: int64) -> int64 {
+    $if (t.nodes >= RXL_NODE_MAX) { $ret rxl_fail(t, RxlStatus::SizeLimit); }
+    $var: int64 n <- t.nodes;
+    t.nodes <- n + 1;
+    t.kind[n] <- kind as int32;
+    t.left[n] <- left;
+    t.right[n] <- right;
+    t.low[n] <- 0;
+    t.high[n] <- 0;
+    t.greedy[n] <- 1;
+    $ret n;
+}
+
+$fn: rxl_class_bit(p: &mut RxlProgram, cls: int64, byte: int64) -> void {
+    $var: int64 word <- cls * 4 + byte // 64;
+    p.bits[word] <- p.bits[word] | ((1 as uint64) <&s ((byte % 64) as uint64));
+}
+
+$fn: rxl_class_has(p: &RxlProgram, cls: int64, byte: int64) -> bool {
+    $var: int64 word <- cls * 4 + byte // 64;
+    $ret (p.bits[word] & ((1 as uint64) <&s ((byte % 64) as uint64))) != 0;
+}
+
+$fn: rxl_class_new(t: &mut RxlTree, p: &mut RxlProgram) -> int64 {
+    $if (p.classes >= RXL_CLASS_MAX) { $ret rxl_fail(t, RxlStatus::SizeLimit); }
+    $var: int64 cls <- p.classes;
+    p.classes <- cls + 1;
+    $var: int64 w <- 0;
+    $while (w < 4) {
+        p.bits[cls * 4 + w] <- 0;
+        w <- w + 1;
+    }
+    $ret cls;
+}
+
+$fn: rxl_class_range(p: &mut RxlProgram, cls: int64, low: int64, high: int64) -> void {
+    $var: int64 c <- low;
+    $while (c <= high) {
+        rxl_class_bit(p, cls, c);
+        c <- c + 1;
+    }
+}
+
+$fn: rxl_is_letter(c: int64) -> bool { $ret (c >= 'a' as int64 && c <= 'z' as int64) || (c >= 'A' as int64 && c <= 'Z' as int64); }
+$fn: rxl_is_digit(c: int64) -> bool { $ret c >= '0' as int64 && c <= '9' as int64; }
+$fn: rxl_is_word(c: int64) -> bool { $ret rxl_is_letter(c) || rxl_is_digit(c) || c == '_' as int64; }
+$fn: rxl_is_space(c: int64) -> bool { $ret c == 32 || (c >= 9 && c <= 13); }
+
+$fn: rxl_class_fold(p: &mut RxlProgram, cls: int64) -> void {
+    $var: int64 c <- 'a' as int64;
+    $while (c <= 'z' as int64) {
+        $if (rxl_class_has(p, cls, c) || rxl_class_has(p, cls, c - 32)) {
+            rxl_class_bit(p, cls, c);
+            rxl_class_bit(p, cls, c - 32);
+        }
+        c <- c + 1;
+    }
+}
+
+# adds a shorthand set (d w s, upper case for the complement) to a class
+$fn: rxl_class_short(p: &mut RxlProgram, cls: int64, letter: int64) -> void {
+    $var: bool complement <- letter >= 'A' as int64 && letter <= 'Z' as int64;
+    $var: int64 base <- letter;
+    $if (complement) { base <- letter + 32; }
+    $var: int64 c <- 0;
+    $while (c < 256) {
+        $var: bool inside <- false;
+        $if (base == 'd' as int64) { inside <- rxl_is_digit(c); }
+        $if (base == 'w' as int64) { inside <- rxl_is_word(c); }
+        $if (base == 's' as int64) { inside <- rxl_is_space(c); }
+        $if (inside != complement) { rxl_class_bit(p, cls, c); }
+        c <- c + 1;
+    }
+}
+
+$fn: rxl_is_short(c: int64) -> bool {
+    $ret c == 'd' as int64 || c == 'D' as int64 || c == 'w' as int64 || c == 'W' as int64 || c == 's' as int64 || c == 'S' as int64;
+}
+
+# the byte an escape stands for, -1 when the escape is not a single byte this engine knows
+$fn: rxl_escape_byte(c: int64) -> int64 {
+    $if (c == 'n' as int64) { $ret 10; }
+    $if (c == 'r' as int64) { $ret 13; }
+    $if (c == 't' as int64) { $ret 9; }
+    $if (c == 'f' as int64) { $ret 12; }
+    $if (c == 'v' as int64) { $ret 11; }
+    $if (c > 32 && c < 127 && !rxl_is_letter(c) && !rxl_is_digit(c)) { $ret c; }
+    $ret -1;
+}
+
+# one member of a bracket expression: a byte, or -2 after a shorthand set was added, or -1 on failure
+$fn: rxl_class_member(t: &mut RxlTree, p: &mut RxlProgram, cls: int64) -> int64 {
+    $var: int64 c <- rxl_peek(t, 0);
+    $if (c < 0) { rxl_fail(t, RxlStatus::Syntax); $ret -1; }
+    $if (c >= 128) { rxl_fail(t, RxlStatus::Unsupported); $ret -1; }
+    $if (c == '[' as int64) {
+        $var: int64 n <- rxl_peek(t, 1);
+        $if (n == ':' as int64 || n == '=' as int64 || n == '.' as int64) { rxl_fail(t, RxlStatus::Unsupported); $ret -1; }
+    }
+    t.at <- t.at + 1;
+    $if (c != 92) { $ret c; }
+    $var: int64 e <- rxl_peek(t, 0);
+    t.at <- t.at + 1;
+    $if (rxl_is_short(e)) { rxl_class_short(p, cls, e); $ret -2; }
+    $var: int64 b <- rxl_escape_byte(e);
+    $if (b < 0) { rxl_fail(t, RxlStatus::Unsupported); }
+    $ret b;
+}
+
+# after the opening bracket
+$fn: rxl_bracket(t: &mut RxlTree, p: &mut RxlProgram) -> int64 {
+    $var: int64 cls <- rxl_class_new(t, p);
+    $if (t.status != 0) { $ret 0; }
+    $var: bool negate <- false;
+    $if (rxl_peek(t, 0) == '^' as int64) { negate <- true; t.at <- t.at + 1; }
+    $var: bool first <- true;
+    $while (t.status == 0) {
+        $var: int64 c <- rxl_peek(t, 0);
+        $if (c < 0) { $ret rxl_fail(t, RxlStatus::Syntax); }
+        $if (c == ']' as int64 && !first) { $break; }
+        first <- false;
+        $var: int64 low <- rxl_class_member(t, p, cls);
+        $if (t.status != 0) { $ret 0; }
+        $if (rxl_peek(t, 0) == '-' as int64 && rxl_peek(t, 1) != ']' as int64 && rxl_peek(t, 1) >= 0) {
+            t.at <- t.at + 1;
+            $var: int64 high <- rxl_class_member(t, p, cls);
+            $if (t.status != 0) { $ret 0; }
+            $if (low < 0 || high < 0 || high < low) { $ret rxl_fail(t, RxlStatus::Syntax); }
+            rxl_class_range(p, cls, low, high);
+        } $else {
+            $if (low >= 0) { rxl_class_bit(p, cls, low); }
+        }
+    }
+    t.at <- t.at + 1;
+    $if ((p.flags & RXL_FOLD_CASE) != 0) { rxl_class_fold(p, cls); }
+    $if (negate) {
+        $var: int64 w <- 0;
+        $while (w < 4) {
+            p.bits[cls * 4 + w] <- p.bits[cls * 4 + w] ^ 18446744073709551615;
+            w <- w + 1;
+        }
+    }
+    $var: int64 n <- rxl_node(t, RxlNode::Class, 0, 0);
+    $if (t.status == 0) { t.low[n] <- cls; }
+    $ret n;
+}
+
+$fn: rxl_literal(t: &mut RxlTree, p: &mut RxlProgram, byte: int64) -> int64 {
+    $if ((p.flags & RXL_FOLD_CASE) != 0 && rxl_is_letter(byte)) {
+        $var: int64 cls <- rxl_class_new(t, p);
+        $if (t.status != 0) { $ret 0; }
+        rxl_class_bit(p, cls, byte);
+        rxl_class_fold(p, cls);
+        $var: int64 k <- rxl_node(t, RxlNode::Class, 0, 0);
+        $if (t.status == 0) { t.low[k] <- cls; }
+        $ret k;
+    }
+    $var: int64 n <- rxl_node(t, RxlNode::Byte, 0, 0);
+    $if (t.status == 0) { t.low[n] <- byte; }
+    $ret n;
+}
+
+# after the backslash, outside brackets
+$fn: rxl_escape(t: &mut RxlTree, p: &mut RxlProgram) -> int64 {
+    $var: int64 e <- rxl_peek(t, 0);
+    $if (e < 0) { $ret rxl_fail(t, RxlStatus::Syntax); }
+    t.at <- t.at + 1;
+    $if (e == 'b' as int64) { $ret rxl_node(t, RxlNode::Word, 0, 0); }
+    $if (e == 'B' as int64) { $ret rxl_node(t, RxlNode::NotWord, 0, 0); }
+    $if (rxl_is_short(e)) {
+        $var: int64 cls <- rxl_class_new(t, p);
+        $if (t.status != 0) { $ret 0; }
+        rxl_class_short(p, cls, e);
+        $var: int64 n <- rxl_node(t, RxlNode::Class, 0, 0);
+        $if (t.status == 0) { t.low[n] <- cls; }
+        $ret n;
+    }
+    $var: int64 b <- rxl_escape_byte(e);
+    $if (b < 0) { $ret rxl_fail(t, RxlStatus::Unsupported); }
+    $ret rxl_literal(t, p, b);
+}
+
+# a decimal repeat bound, -1 when no digit stands here
+$fn: rxl_number(t: &mut RxlTree) -> int64 {
+    $var: int64 value <- -1;
+    $while (rxl_is_digit(rxl_peek(t, 0))) {
+        $if (value < 0) { value <- 0; }
+        value <- value * 10 + (rxl_peek(t, 0) - '0' as int64);
+        t.at <- t.at + 1;
+        $if (value > RXL_REPEAT_MAX) { rxl_fail(t, RxlStatus::QuantifierOverflow); $ret -1; }
+    }
+    $ret value;
+}
+
+$fn: rxl_quantifier(t: &mut RxlTree, atom: int64) -> int64 {
+    $var: int64 c <- rxl_peek(t, 0);
+    $var: int64 low <- 0;
+    $var: int64 high <- -1;
+    $if (c == '*' as int64) { t.at <- t.at + 1; }
+    $else $if (c == '+' as int64) { low <- 1; t.at <- t.at + 1; }
+    $else $if (c == '?' as int64) { high <- 1; t.at <- t.at + 1; }
+    $else $if (c == '{' as int64) {
+        t.at <- t.at + 1;
+        low <- rxl_number(t);
+        $if (low < 0) { $ret rxl_fail(t, RxlStatus::Syntax); }
+        high <- low;
+        $if (rxl_peek(t, 0) == ',' as int64) {
+            t.at <- t.at + 1;
+            high <- rxl_number(t);
+        }
+        $if (t.status != 0) { $ret 0; }
+        $if (rxl_peek(t, 0) != '}' as int64 || (high >= 0 && high < low)) { $ret rxl_fail(t, RxlStatus::Syntax); }
+        t.at <- t.at + 1;
+    }
+    $else { $ret atom; }
+    $var: int64 n <- rxl_node(t, RxlNode::Repeat, atom, 0);
+    $if (t.status != 0) { $ret 0; }
+    t.low[n] <- low;
+    t.high[n] <- high;
+    $var: int64 after <- rxl_peek(t, 0);
+    $if (after == '?' as int64) { t.greedy[n] <- 0; t.at <- t.at + 1; }
+    $else $if (after == '+' as int64) { $ret rxl_fail(t, RxlStatus::Unsupported); }
+    after <- rxl_peek(t, 0);
+    $if (after == '*' as int64 || after == '+' as int64 || after == '?' as int64 || after == '{' as int64) {
+        $ret rxl_fail(t, RxlStatus::Syntax);
+    }
+    $ret n;
+}
+
+# alternation of concatenations; recursion through groups only, bounded by RXL_DEPTH_MAX
+$fn: rxl_either(t: &mut RxlTree, p: &mut RxlProgram) -> int64 {
+    $var: int64 whole <- -1;
+    $var: int64 run <- -1;
+    $while (t.status == 0) {
+        $var: int64 c <- rxl_peek(t, 0);
+        $if (c < 0 || c == ')' as int64) { $break; }
+        $if (c == '|' as int64) {
+            t.at <- t.at + 1;
+            $if (run < 0) { run <- rxl_node(t, RxlNode::Empty, 0, 0); }
+            $if (whole < 0) { whole <- run; }
+            $else { whole <- rxl_node(t, RxlNode::Either, whole, run); }
+            run <- -1;
+            $continue;
+        }
+        $var: int64 atom <- 0;
+        t.at <- t.at + 1;
+        $if (c == '(' as int64) {
+            $var: int64 group <- -1;
+            $if (rxl_peek(t, 0) == '?' as int64) {
+                $if (rxl_peek(t, 1) != ':' as int64) { $ret rxl_fail(t, RxlStatus::Unsupported); }
+                t.at <- t.at + 2;
+            } $else {
+                # group zero is the whole match, so one fewer is left for the pattern
+                $if (p.groups >= RXL_GROUP_MAX - 1) { $ret rxl_fail(t, RxlStatus::SizeLimit); }
+                group <- p.groups;
+                p.groups <- group + 1;
+            }
+            $if (t.depth >= RXL_DEPTH_MAX) { $ret rxl_fail(t, RxlStatus::NestLimit); }
+            t.depth <- t.depth + 1;
+            $var: int64 inner <- rxl_either(t, p);
+            t.depth <- t.depth - 1;
+            $if (t.status != 0) { $ret 0; }
+            $if (rxl_peek(t, 0) != ')' as int64) { $ret rxl_fail(t, RxlStatus::Syntax); }
+            t.at <- t.at + 1;
+            atom <- inner;
+            $if (group >= 0) {
+                atom <- rxl_node(t, RxlNode::Group, inner, 0);
+                $if (t.status == 0) { t.low[atom] <- group; }
+            }
+        }
+        $else $if (c == '[' as int64) { atom <- rxl_bracket(t, p); }
+        $else $if (c == 92) { atom <- rxl_escape(t, p); }
+        $else $if (c == '.' as int64) { atom <- rxl_node(t, RxlNode::Any, 0, 0); }
+        $else $if (c == '^' as int64) { atom <- rxl_node(t, RxlNode::Start, 0, 0); }
+        $else $if (c == '$' as int64) { atom <- rxl_node(t, RxlNode::End, 0, 0); }
+        $else $if (c == '*' as int64 || c == '+' as int64 || c == '?' as int64 || c == '{' as int64) {
+            $ret rxl_fail(t, RxlStatus::Syntax);
+        }
+        $else {
+            # a character of several bytes is one atom, so that a quantifier covers all of it
+            atom <- rxl_literal(t, p, c);
+            $if (c >= 192) {
+                $while (t.status == 0 && rxl_peek(t, 0) >= 128 && rxl_peek(t, 0) < 192) {
+                    $var: int64 follow <- rxl_peek(t, 0);
+                    $var: int64 next <- rxl_literal(t, p, follow);
+                    t.at <- t.at + 1;
+                    atom <- rxl_node(t, RxlNode::Concat, atom, next);
+                }
+            }
+        }
+        $if (t.status != 0) { $ret 0; }
+        atom <- rxl_quantifier(t, atom);
+        $if (t.status != 0) { $ret 0; }
+        $if (run < 0) { run <- atom; }
+        $else { run <- rxl_node(t, RxlNode::Concat, run, atom); }
+    }
+    $if (run < 0) { run <- rxl_node(t, RxlNode::Empty, 0, 0); }
+    $if (whole < 0) { $ret run; }
+    $ret rxl_node(t, RxlNode::Either, whole, run);
+}

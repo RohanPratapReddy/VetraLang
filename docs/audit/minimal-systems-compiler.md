@@ -140,6 +140,20 @@ compile under compl (unknown `$stdlib` modules, then `$pl`, `$cls` and parse err
 self test compiled only after one `str` parameter was changed to `ptr`; its program then stops at load with
 `undefined symbol: gs_abs_2` (an extern of the generated derivative kernels).
 
+After the lookups and regex pass:
+
+* `lookups` build with both compilers (`tests/vdk/lookups/mvc/lookup_tables.vtra`, not committed). The three rows above that name
+  `lookups` are closed for it. `calculus/grad` is regenerated from its own tables, and its accessors no longer read past the arrays.
+* Cost of the large tables: `mvc` needs about 2.6 GB and 30 s for the derivative catalog with one small package (31 MB of source) and
+  1.7 GB for the other 60 packages (22 MB); `compl` needs under 300 MB and about 110 s for the first. Memory per source byte in `mvc` is
+  worth an owner's look.
+* `engines/re/linear` is a new backend both build. Writing it met these `mvc` rules, which code shared with `compl` must follow: shifts are
+  `<&s` and `>&s`; integer division is `//`; a structure lent with `&mut` cannot be named again in the same argument list, not even to pass a
+  copy of a field; two fields of one structure cannot be lent at the same time, so they become separate variables.
+* Not rewritten: `engines/pipe` (all of it), the old surface of `engines/re`, the math engines (`str`), the other engines.
+* Math engines still use `str`. The ones tried with the new lookups compile under `compl` (`ntt`, `ode`, `integral`);
+  `calculus/grad/cn.vtra` fails on `str` methods that `compl` does not know.
+
 ### mvc forms compl rejects
 
 `_base/pipe`, `_base/re` and the math self test import the engines (`engines-importers.md`), so a rewritten engine should also build with compl.
