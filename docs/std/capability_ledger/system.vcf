@@ -253,10 +253,10 @@ column_names = capability | package | name | signature | sources | status | file
 @row: signal_send | _base/errors | raise_signal | (SignalKind kind) -> Result[void, ErrorsLibError] | c:signal.raise | present | _base/errors/errors.vtra | 
 @row: signal_block_mask | _base/errors | block_signals | ($list[SignalKind] kinds) -> SignalMaskGuard | c:signal.sigprocmask | present | _base/errors/errors.vtra | 
 @row: signal_wait | _base/hw/interrupts/hostsig | host_signalfd_read | (int64 fd, &uint64 sig) -> int64 | c:signal.sigwait | present | _base/hw/interrupts/hostsig/signals.vtra | 
-@row: signal_names | errors | signal_name |  | python:signal.strsignal | missing |  | 
+@row: signal_names | _base/os/services | os_signal_name | (uint64 number) -> str | python:signal.strsignal | written | _base/os/services/signal_text.vtra | 
 @row: signal_alternate_stack | _base/errors | install_alt_stack | (uint64 bytes) -> Result[void, SystemError] | c:signal.sigaltstack | present | _base/errors/errors.vtra | 
 @row: interval_timer | _base/os/process/host | alarm | (uint64 seconds) -> int64 | c:sys/time.setitimer | partial | _base/os/process/host/signals.vtra | alarm only, no interval timer
-@row: nonlocal_jump | errors | setjmp |  | c:setjmp.setjmp | missing |  | 
+@row: nonlocal_jump | errors | setjmp |  | c:setjmp.setjmp | excluded |  | language control flow; no jump buffer in the compiler, failures travel as statuses
 # area threads
 @row: thread_spawn | _base/concurrency/execution | conc_thread_spawn | (&ConcThread t, $fn(uint64) -> int64 entry, uint64 arg, uint64 stack_bytes) -> int64 | c:pthread.pthread_create, rust:std::thread.spawn | present | _base/concurrency/execution/threads.vtra | 
 @row: thread_join | _base/concurrency/execution | conc_thread_join | (&ConcThread t, uint64 timeout_ns, &int64 result) -> int64 | c:pthread.pthread_join | present | _base/concurrency/execution/threads.vtra | 
@@ -386,9 +386,9 @@ column_names = capability | package | name | signature | sources | status | file
 # area time
 @row: monotonic_clock | _base/time/clocks | Instant_now | (&TimeBackend b) -> Instant | rust:std::time::Instant, c:time.CLOCK_MONOTONIC | present | _base/time/clocks/clock.vtra | 
 @row: wall_clock | _base/time/clocks | SystemTime_now | (&TimeBackend b, &SystemTime t) -> int64 | rust:std::time::SystemTime, go:time.Now | present | _base/time/clocks/clock.vtra | 
-@row: cpu_time_clock | time | process_time |  | c:time.clock, python:time.process_time | missing |  | 
+@row: cpu_time_clock | _base/time/clocks | time_process_cpu_ns | (&uint64 ns) -> int64 | c:time.clock, python:time.process_time | written | _base/time/clocks/almanac.vtra | 
 @row: duration_arithmetic | _base/time/clocks | TimeDuration_checked_add | (&TimeDuration a, &TimeDuration b, &TimeDuration out) -> int64 | rust:core::time::Duration, go:time.Duration | present | _base/time/clocks/duration.vtra | 
-@row: duration_text | _base/time/clocks | time_format_human_duration | (&TimeDuration d, &[uint8] out, &uint64 n) -> int64 | go:time.Duration.String, go:time.ParseDuration | partial | _base/time/clocks/format.vtra | formatting only, no duration parser besides the ISO form
+@row: duration_text | _base/time/clocks | time_parse_human_duration | (str text, &TimeDuration out) -> int64 | go:time.Duration.String, go:time.ParseDuration | written | _base/time/clocks/parse.vtra | 
 @row: sleep_until | _base/time/clocks | time_sleep_until | (&TimeBackend b, &Instant deadline) -> int64 | rust:std::thread.sleep, c:time.clock_nanosleep | present | _base/time/clocks/clock.vtra | 
 @row: stopwatch | _base/time/clocks | Stopwatch_start | (&TimeBackend b, &Stopwatch s) | python:timeit, java:java.time | present | _base/time/clocks/clock.vtra | 
 @row: periodic_ticker | _base/time/clocks | Interval_tick | (&TimeBackend b, &Interval i, &Instant out) -> int64 | go:time.Ticker | present | _base/time/clocks/clock.vtra | 
@@ -407,13 +407,13 @@ column_names = capability | package | name | signature | sources | status | file
 @row: iso_week | _base/time/clocks | Date_iso_week | (&Date d, &int64 iso_year, &uint64 week) | python:datetime.date.isocalendar | present | _base/time/clocks/calendar.vtra | 
 @row: weekday_and_year_day | _base/time/clocks | Date_weekday | (&Date d) -> uint64 | python:calendar.weekday | present | _base/time/clocks/calendar.vtra | 
 @row: leap_year | _base/time | time_is_leap_year | (year: int32) -> bool | python:calendar.isleap | present | _base/time/chrono_calendar.vtra | 
-@row: month_calendar_text | _base/time | MonthCalendar |  | python:calendar.TextCalendar | partial | _base/time/chrono_calendar.vtra | month model, check text layout
+@row: month_calendar_text | _base/time/clocks | time_month_text | (int64 year, uint64 month, uint64 first_weekday, &[uint8] out, &uint64 n) -> int64 | python:calendar.TextCalendar | written | _base/time/clocks/almanac.vtra | 
 @row: date_format | _base/time/clocks | time_format_datetime | (&OffsetDateTime dt, str pattern, &[uint8] out, &uint64 n) -> int64 | c:time.strftime | present | _base/time/clocks/format.vtra | 
 @row: date_parse | _base/time/clocks | time_parse_datetime | (str text, str pattern, &OffsetDateTime out) -> int64 | c:time.strptime, python:dateutil.parser | present | _base/time/clocks/parse.vtra | 
 @row: iso_8601_text | _base/time/clocks | time_parse_rfc3339 | (str text, &OffsetDateTime out) -> int64 | python:datetime.datetime.fromisoformat | present | _base/time/clocks/parse.vtra | 
-@row: alternate_calendars | time | HijriDate |  | java:java.time.chrono | missing |  | 
-@row: leap_seconds | time | leap_seconds |  | cpp:chrono.utc_clock | missing |  | 
-@row: julian_day_number | time | julian_day |  | python:datetime.date.toordinal | missing |  | 
+@row: alternate_calendars | _base/time/clocks | time_islamic_from_days | (int64 unix_days, &Date out) -> int64 | java:java.time.chrono | written | _base/time/clocks/almanac.vtra | Julian, tabular Islamic and era year calendars; no observed or astronomical lunar calendars
+@row: leap_seconds | _base/time/clocks | time_leap_offset | (int64 unix_seconds) -> int64 | cpp:chrono.utc_clock | written | _base/time/clocks/almanac.vtra | table to 2017
+@row: julian_day_number | _base/time/clocks | Date_julian_day_number | (&Date d) -> int64 | python:datetime.date.toordinal | written | _base/time/clocks/almanac.vtra | 
 @row: benchmark_timing | time | timeit |  | python:timeit, go:testing.B | handed |  | testing owner
 # area errors
 @row: error_value_chain | _base/errors/runtime | ErrorChain_new | (&ErrorChain c, &ErrorValue start) | go:errors.Wrap, rust:core::error::Error | present | _base/errors/runtime/core.vtra | 
@@ -443,14 +443,14 @@ column_names = capability | package | name | signature | sources | status | file
 @row: regex_split | _base/re/regex | regex_split_init | (&RegexSplit st, uint64 max_split) | python:re.split | present | _base/re/regex/api.vtra | 
 @row: regex_escape | _base/re/regex | regex_escape | (str raw, &[uint8] out) -> int64 | python:re.escape | present | _base/re/regex/api.vtra | 
 @row: regex_capture_groups | _base/re | re_match_from_captures | (cs: &CaptureSet, group_names: &$list[str], line_no: uint64) -> Match | python:re.Match.group | present | _base/re/re.vtra | 
-@row: regex_named_groups | re | Match_groupdict |  | python:re.Match.groupdict | missing |  | 
-@row: regex_multi_pattern | re | RegexSet |  | rust:regex::RegexSet | missing |  | 
-@row: regex_bytes_mode | re | re_bytes |  | rust:regex::bytes | missing |  | 
-@row: regex_literal_prefix | re | literal_prefix |  | go:regexp.Regexp.LiteralPrefix | missing |  | 
+@row: regex_named_groups | _base/re/regex | regex_group_index | (&RegexProg p, str name) -> int64 | python:re.Match.groupdict | present | _base/re/regex/parse.vtra | 
+@row: regex_multi_pattern | re | PatternSet |  | rust:regex::RegexSet | present |  | class of re/re.vtra; tests patterns one by one
+@row: regex_bytes_mode | _base/re/regex | regex_compile | (&RegexProg p, str pattern, uint64 flags) -> int64 | rust:regex::bytes | present | _base/re/regex/parse.vtra | RE_FLAG_BYTES
+@row: regex_literal_prefix | re | Pattern |  | go:regexp.Regexp.LiteralPrefix | present |  | literal_prefix attribute
 @row: regex_syntax_tree | _base/re/regex | re_parse_class | (&RegexProg p, uint64 fl) -> int64 | go:regexp/syntax, python:sre_parse | present | _base/re/regex/parse.vtra | 
 @row: regex_posix_semantics | _base/re/regex | re_parse_posix | (&RegexProg p, uint64 fl) -> int64 | c:regex.h, go:regexp.CompilePOSIX | partial | _base/re/regex/parse.vtra | posix classes, no leftmost longest mode
 @row: glob_pattern_match | _base/fs | fnmatch_pattern | (name_bytes: $list[uint8], pat_bytes: $list[uint8], case_sensitive: bool) -> bool | c:fnmatch.fnmatch | present | _base/fs/path_glob.vtra | 
-@row: shell_word_expansion | re | word_expand |  | c:wordexp.wordexp | missing |  | 
+@row: shell_word_expansion | _base/os/services | os_word_expand | (&[uint8] line, &[uint8] env, &[uint8] out, &uint64 used, &uint64 count) -> int64 | c:wordexp.wordexp | written | _base/os/services/words.vtra | command substitution is refused; file name patterns stay as written
 # area encoding
 @row: base64_codec | _base/encoding/codec | enc_b64_encode | (&[uint8] data, bool url_safe, &[uint8] out, &EncError e) -> int64 | python:base64, go:encoding/base64 | present | _base/encoding/codec/baseenc.vtra | 
 @row: base32_codec | _base/encoding/codec | enc_b32_encode | (&[uint8] data, bool hex, &[uint8] out, &EncError e) -> int64 | go:encoding/base32 | present | _base/encoding/codec/baseenc.vtra | 
