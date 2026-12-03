@@ -1,0 +1,152 @@
+$lang: 6;
+# ============================================================================
+# Generic ordering entry points: keyed sorting, gap insertion sort, keyed
+# radix sort, narrow numeric sorts, top selection and order statistics.
+# ============================================================================
+$import: ../core/core;
+$import: ../../container/ds/linear/list_ops;
+$import: ../../container/ds/linear/list_query;
+$import: ../../container/ds/heap/list_heap;
+
+$fn: sort_by_key[T, K](data: &mut $list[T], key: Fn(T) -> K) -> void { list_sort_by_key[T, K](data, key); }
+$fn: sort_by_cached_key[T, K](data: &mut $list[T], key: Fn(T) -> K) -> void { list_sort_by_cached_key[T, K](data, key); }
+
+# gap sequence: fixed small gaps, then growth by nine quarters
+$fn: shellsort[T](data: &mut $list[T]) -> void {
+    $var: $list[uint64] gaps <- $list[uint64]::new();
+    gaps.push(1); gaps.push(4); gaps.push(10); gaps.push(23); gaps.push(57); gaps.push(132); gaps.push(301); gaps.push(701); gaps.push(1750);
+    $var: uint64 g <- 3937;
+    $while (g < data.len()) { gaps.push(g); g <- g * 9 / 4; }
+    $var: uint64 k <- gaps.len();
+    $while (k > 0) {
+        k <- k - 1;
+        $var: uint64 gap <- gaps[k];
+        $var: uint64 i <- gap;
+        $while (i < data.len()) {
+            $var: T v <- data[i];
+            $var: uint64 j <- i;
+            $while (j >= gap && v < data[j - gap]) { data[j] <- data[j - gap]; j <- j - gap; }
+            data[j] <- v;
+            i <- i + 1;
+        }
+    }
+}
+# stable byte-wise radix sort by an unsigned key evaluated once per item
+$fn: radix_sort_by_key[T](data: &mut $list[T], key: Fn(T) -> uint64) -> void {
+    $var: uint64 n <- data.len();
+    $if (n < 2) { $ret; }
+    $var: $list[uint64] keys <- $list[uint64]::new();
+    $var: $list[uint64] order <- $list[uint64]::new();
+    $var: $list[uint64] next <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) { keys.push(key(data[i])); order.push(i); next.push(0); i <- i + 1; }
+    $var: uint64 shift <- 0;
+    $while (shift < 64) {
+        $var: $list[uint64] count <- $list[uint64]::new();
+        i <- 0;
+        $while (i < 257) { count.push(0); i <- i + 1; }
+        i <- 0;
+        $while (i < n) { $var: uint64 b <- (keys[order[i]] >&s shift) & 255; count[b + 1] <- count[b + 1] + 1; i <- i + 1; }
+        i <- 1;
+        $while (i < 257) { count[i] <- count[i] + count[i - 1]; i <- i + 1; }
+        i <- 0;
+        $while (i < n) {
+            $var: uint64 b <- (keys[order[i]] >&s shift) & 255;
+            next[count[b]] <- order[i];
+            count[b] <- count[b] + 1;
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < n) { order[i] <- next[i]; i <- i + 1; }
+        shift <- shift + 8;
+    }
+    $var: $list[T] copy <- list_duplicate[T](data);
+    i <- 0;
+    $while (i < n) { data[i] <- copy[order[i]]; i <- i + 1; }
+}
+# scalar implementations; no vector kernel is selected yet. Not-a-number values go last.
+$fn: simd_sort_f32(data: &mut $list[float32]) -> void {
+    list_sort_by[float32](data, $lambda(a: float32, b: float32) -> bool: a < b || (b != b && a == a));
+}
+$fn: simd_sort_i32(data: &mut $list[int32]) -> void { shellsort[int32](data); }
+
+$fn: is_sorted[T](data: &$list[T]) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < data.len()) { $if (data[i] < data[i - 1]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# the greatest k items, largest first, using a heap of size k
+$fn: top_k[T](data: &$list[T], k: uint64) -> $list[T] {
+    $var: Fn(T, T) -> bool smaller <- $lambda(a: T, b: T) -> bool: a < b;
+    $var: $list[T] kept <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < data.len()) {
+        $if (kept.len() < k) { list_heap_push[T](&mut kept, data[i], smaller); }
+        $else $if (k > 0) { list_heap_push_pop[T](&mut kept, data[i], smaller); }
+        i <- i + 1;
+    }
+    $var: $list[T] out <- $list[T]::new();
+    $while (kept.len() > 0) { out.push(list_heap_pop[T](&mut kept, smaller).unwrap()); }
+    list_reverse[T](&mut out);
+    $ret out;
+}
+$fn: quickselect[T](data: &mut $list[T], k: uint64) -> Result[T, AlgoError] {
+    $if (k >= data.len()) { $ret Result[T, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS); }
+    $var: Result[T, ListFault] r <- list_select_nth_by[T](data, k, $lambda(a: T, b: T) -> bool: a < b);
+    $match: r { Result::Ok(v) => { $ret Result[T, AlgoError]::Ok(v); } Result::Err(e) => { $ret Result[T, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS); } }
+}
+$fn: _median_pivot[T](data: &mut $list[T], lo: uint64, hi: uint64) -> T {
+    $if (hi - lo <= 5) {
+        $var: uint64 i <- lo + 1;
+        $while (i < hi) {
+            $var: uint64 j <- i;
+            $while (j > lo && data[j] < data[j - 1]) { list_exchange[T](data, j, j - 1); j <- j - 1; }
+            i <- i + 1;
+        }
+        $ret data[lo + (hi - lo) / 2];
+    }
+    $var: $list[T] medians <- $list[T]::new();
+    $var: uint64 s <- lo;
+    $while (s < hi) {
+        $var: uint64 e <- s + 5;
+        $if (e > hi) { e <- hi; }
+        medians.push(_median_pivot[T](data, s, e));
+        s <- e;
+    }
+    $var: uint64 half <- medians.len() / 2;
+    $ret _select_worst_case[T](&mut medians, 0, medians.len(), half);
+}
+$fn: _select_worst_case[T](data: &mut $list[T], from: uint64, to: uint64, k: uint64) -> T {
+    $var: uint64 lo <- from;
+    $var: uint64 hi <- to;
+    $while (hi - lo > 5) {
+        $var: T pivot <- _median_pivot[T](data, lo, hi);
+        $var: uint64 below <- lo;
+        $var: uint64 i <- lo;
+        $var: uint64 above <- hi;
+        $while (i < above) {
+            $if (data[i] < pivot) { list_exchange[T](data, i, below); below <- below + 1; i <- i + 1; }
+            $else $if (pivot < data[i]) { above <- above - 1; list_exchange[T](data, i, above); }
+            $else { i <- i + 1; }
+        }
+        $if (k < below) { hi <- below; }
+        $else $if (k >= above) { lo <- above; }
+        $else { $ret data[k]; }
+    }
+    $var: uint64 i <- lo + 1;
+    $while (i < hi) {
+        $var: uint64 j <- i;
+        $while (j > lo && data[j] < data[j - 1]) { list_exchange[T](data, j, j - 1); j <- j - 1; }
+        i <- i + 1;
+    }
+    $ret data[k];
+}
+# linear time in the worst case through medians of groups of five
+$fn: select_deterministic[T](data: &mut $list[T], k: uint64) -> Result[T, AlgoError] {
+    $if (k >= data.len()) { $ret Result[T, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS); }
+    $ret Result[T, AlgoError]::Ok(_select_worst_case[T](data, 0, data.len(), k));
+}
+# the probe is negative below the target, zero on it and positive above it
+$fn: binary_search_by[T](data: &$list[T], probe: Fn(T) -> int64) -> Result[uint64, uint64] { $ret list_search_by[T](data, probe); }
+
+$export: $all;

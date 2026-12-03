@@ -1,0 +1,739 @@
+$lang: 6;
+# ============================================================================
+# Adjacency-list graph used for routing: shortest paths, traversals,
+# structural decomposition, spanning forests and bipartite matching.
+# Weights are float64. Vertices are numbered in insertion order.
+# ============================================================================
+$import: ../core/core;
+$import: ../../container/ds/linear/list_ops;
+$import: ../../container/ds/heap/list_heap;
+
+$const: float64 _RG_FAR <- 1.7976931348623157e308;
+
+$struct: Edge[V] {
+    V source;
+    V target;
+    float64 weight;
+}
+$struct: PathResult[V] {
+    bool found;
+    float64 total_cost;
+    $list[V] path_nodes;
+    uint64 nodes_explored;
+}
+$struct: ComponentLabels {
+    uint64 count;
+    $list[uint64] label_of;
+}
+$struct: CsrGraph {
+    $list[uint64] row_offsets;
+    $list[uint32] targets;
+    $list[float64] weights;
+}
+$struct: _RgArc {
+    uint64 to;
+    float64 weight;
+}
+$struct: Graph[V] {
+    $list[V] vertices;
+    $dict[V, uint64] ids;
+    $list[$list[_RgArc]] out;
+    uint64 arcs;
+}
+
+$fn: _rg_finite(w: float64) -> bool { $ret w == w; }
+$fn: _rg_filled_f(n: uint64, v: float64) -> $list[float64] { $var: $list[float64] o <- $list[float64]::new(); $var: uint64 i <- 0; $while (i < n) { o.push(v); i <- i + 1; } $ret o; }
+$fn: _rg_filled_u(n: uint64, v: uint64) -> $list[uint64] { $var: $list[uint64] o <- $list[uint64]::new(); $var: uint64 i <- 0; $while (i < n) { o.push(v); i <- i + 1; } $ret o; }
+$fn: _rg_root(parent: &mut $list[uint64], x: uint64) -> uint64 {
+    $var: uint64 i <- x;
+    $while (parent[i] != i) { parent[i] <- parent[parent[i]]; i <- parent[i]; }
+    $ret i;
+}
+
+$impl: Graph[V] {
+    $fn: new() -> Graph[V] { $ret Graph[V] { vertices: $list[V]::new(), ids: $dict[V, uint64]::new(), out: $list[$list[_RgArc]]::new(), arcs: 0 }; }
+    # the hints are accepted for interface parity; storage grows on demand
+    $fn: with_capacity(vertex_hint: uint64, edge_hint: uint64) -> Graph[V] { $ret Graph[V]::new(); }
+    $mtd: node_count() -> uint64 { $ret $cslf.vertices.len(); }
+    $mtd: edge_count() -> uint64 { $ret $cslf.arcs; }
+    $mtd: _intern(node: V) -> uint64 {
+        $match: $cslf.ids.get(node) {
+            Option::Some(i) => { $ret i; }
+            _ => {
+                $var: uint64 i <- $cslf.vertices.len();
+                $cslf.vertices.push(node);
+                $cslf.ids.put(node, i);
+                $cslf.out.push($list[_RgArc]::new());
+                $ret i;
+            }
+        }
+    }
+    $mtd: add_node(node: V) -> void { $cslf._intern(node); }
+    $mtd: add_edge(src: V, dst: V, weight: float64) -> Result[bool, AlgoError] {
+        $if (!_rg_finite(weight)) { $ret Result[bool, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+        $var: uint64 a <- $cslf._intern(src);
+        $var: uint64 b <- $cslf._intern(dst);
+        $cslf.out[a].push(_RgArc { to: b, weight: weight });
+        $cslf.arcs <- $cslf.arcs + 1;
+        $ret Result[bool, AlgoError]::Ok(true);
+    }
+    $mtd: add_undirected_edge(a: V, b: V, weight: float64) -> Result[bool, AlgoError] {
+        $var: Result[bool, AlgoError] r <- $cslf.add_edge(a, b, weight);
+        $if (r.is_err()) { $ret r; }
+        $ret $cslf.add_edge(b, a, weight);
+    }
+    # removes the first matching arc
+    $mtd: remove_edge(src: V, dst: V) -> bool {
+        $match: $cslf.ids.get(src) {
+            Option::Some(a) => {
+                $match: $cslf.ids.get(dst) {
+                    Option::Some(b) => {
+                        $var: uint64 i <- 0;
+                        $while (i < $cslf.out[a].len()) {
+                            $if ($cslf.out[a][i].to == b) {
+                                list_remove_at[_RgArc](&mut $cslf.out[a], i);
+                                $cslf.arcs <- $cslf.arcs - 1;
+                                $ret true;
+                            }
+                            i <- i + 1;
+                        }
+                        $ret false;
+                    }
+                    _ => { $ret false; }
+                }
+            }
+            _ => { $ret false; }
+        }
+    }
+    $mtd: _has_negative() -> bool {
+        $var: uint64 u <- 0;
+        $while (u < $cslf.out.len()) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.out[u].len()) { $if ($cslf.out[u][i].weight < 0.0) { $ret true; } i <- i + 1; }
+            u <- u + 1;
+        }
+        $ret false;
+    }
+    # best-first search with an optional estimate; goal equal to the vertex count means all targets
+    $mtd: _search(start: uint64, goal: uint64, estimate: Fn(V, V) -> float64, guided: bool, dist: &mut $list[float64], prev: &mut $list[uint64]) -> uint64 {
+        $var: Fn(V, V) -> float64 guess <- estimate;
+        $var: uint64 n <- $cslf.vertices.len();
+        $var: Fn((float64, float64, uint64), (float64, float64, uint64)) -> bool sooner <- $lambda(a: (float64, float64, uint64), b: (float64, float64, uint64)) -> bool: a.0 < b.0;
+        $var: $list[(float64, float64, uint64)] queue <- $list[(float64, float64, uint64)]::new();
+        dist[start] <- 0.0;
+        queue.push((0.0, 0.0, start));
+        $var: uint64 explored <- 0;
+        $while (queue.len() > 0) {
+            $var: (float64, float64, uint64) top <- list_heap_pop[(float64, float64, uint64)](&mut queue, sooner).unwrap();
+            $var: uint64 u <- top.2;
+            $if (top.1 <= dist[u]) {
+                explored <- explored + 1;
+                $if (u == goal) { $break; }
+                $var: uint64 i <- 0;
+                $while (i < $cslf.out[u].len()) {
+                    $var: uint64 v <- $cslf.out[u][i].to;
+                    $var: float64 d <- dist[u] + $cslf.out[u][i].weight;
+                    $if (d < dist[v]) {
+                        dist[v] <- d;
+                        prev[v] <- u;
+                        $var: float64 h <- 0.0;
+                        $if (guided && goal < n) { h <- guess($cslf.vertices[v], $cslf.vertices[goal]); }
+                        list_heap_push[(float64, float64, uint64)](&mut queue, (d + h, d, v), sooner);
+                    }
+                    i <- i + 1;
+                }
+            }
+        }
+        $ret explored;
+    }
+    $mtd: _path(start: uint64, goal: uint64, dist: &$list[float64], prev: &$list[uint64], explored: uint64) -> PathResult[V] {
+        $var: $list[V] nodes <- $list[V]::new();
+        $if (dist[goal] == _RG_FAR) { $ret PathResult[V] { found: false, total_cost: 0.0, path_nodes: nodes, nodes_explored: explored }; }
+        $var: uint64 at <- goal;
+        nodes.push($cslf.vertices[at]);
+        $while (at != start) { at <- prev[at]; nodes.push($cslf.vertices[at]); }
+        list_reverse[V](&mut nodes);
+        $ret PathResult[V] { found: true, total_cost: dist[goal], path_nodes: nodes, nodes_explored: explored };
+    }
+    $mtd: _guided(start: V, goal: V, estimate: Fn(V, V) -> float64, guided: bool) -> Result[PathResult[V], AlgoError] {
+        $if ($cslf._has_negative()) { $ret Result[PathResult[V], AlgoError]::Err(AlgoError::ERR_ALGO_NEGATIVE_EDGE_WEIGHT); }
+        $var: Option[uint64] s <- $cslf.ids.get(start);
+        $var: Option[uint64] t <- $cslf.ids.get(goal);
+        $if (s.is_none() || t.is_none()) { $ret Result[PathResult[V], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+        $var: $list[float64] dist <- _rg_filled_f($cslf.node_count(), _RG_FAR);
+        $var: $list[uint64] prev <- _rg_filled_u($cslf.node_count(), 0);
+        $var: uint64 explored <- $cslf._search(s.unwrap(), t.unwrap(), estimate, guided, &mut dist, &mut prev);
+        $ret Result[PathResult[V], AlgoError]::Ok($cslf._path(s.unwrap(), t.unwrap(), &dist, &prev, explored));
+    }
+    $mtd: dijkstra(start: V, goal: V) -> Result[PathResult[V], AlgoError] {
+        $ret $cslf._guided(start, goal, $lambda(a: V, b: V) -> float64: 0.0, false);
+    }
+    # the estimate must never exceed the remaining cost
+    $mtd: a_star(start: V, goal: V, estimate: Fn(V, V) -> float64) -> Result[PathResult[V], AlgoError] { $ret $cslf._guided(start, goal, estimate, true); }
+    # one relaxation step of a frontier in a two-sided search
+    $mtd: _expand(arcs: &$list[$list[_RgArc]], queue: &mut $list[(float64, uint64)], dist: &mut $list[float64], prev: &mut $list[uint64], other: &$list[float64], best: &mut float64, meet: &mut uint64) -> bool {
+        $var: Fn((float64, uint64), (float64, uint64)) -> bool sooner <- $lambda(a: (float64, uint64), b: (float64, uint64)) -> bool: a.0 < b.0;
+        $var: (float64, uint64) top <- list_heap_pop[(float64, uint64)](queue, sooner).unwrap();
+        $var: uint64 u <- top.1;
+        $if (top.0 > dist[u]) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < arcs[u].len()) {
+            $var: uint64 v <- arcs[u][i].to;
+            $var: float64 d <- dist[u] + arcs[u][i].weight;
+            $if (d < dist[v]) { dist[v] <- d; prev[v] <- u; list_heap_push[(float64, uint64)](queue, (d, v), sooner); }
+            $if (other[v] < _RG_FAR && dist[v] + other[v] < *best) { *best <- dist[v] + other[v]; *meet <- v; }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+    $mtd: _reversed_arcs() -> $list[$list[_RgArc]] {
+        $var: $list[$list[_RgArc]] back <- $list[$list[_RgArc]]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.node_count()) { back.push($list[_RgArc]::new()); i <- i + 1; }
+        $var: uint64 u <- 0;
+        $while (u < $cslf.node_count()) {
+            i <- 0;
+            $while (i < $cslf.out[u].len()) { back[$cslf.out[u][i].to].push(_RgArc { to: u, weight: $cslf.out[u][i].weight }); i <- i + 1; }
+            u <- u + 1;
+        }
+        $ret back;
+    }
+    $mtd: bidirectional_dijkstra(start: V, goal: V) -> Result[PathResult[V], AlgoError] {
+        $if ($cslf._has_negative()) { $ret Result[PathResult[V], AlgoError]::Err(AlgoError::ERR_ALGO_NEGATIVE_EDGE_WEIGHT); }
+        $var: Option[uint64] s <- $cslf.ids.get(start);
+        $var: Option[uint64] t <- $cslf.ids.get(goal);
+        $if (s.is_none() || t.is_none()) { $ret Result[PathResult[V], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+        $var: uint64 n <- $cslf.node_count();
+        $var: uint64 a <- s.unwrap();
+        $var: uint64 b <- t.unwrap();
+        $var: $list[$list[_RgArc]] back <- $cslf._reversed_arcs();
+        $var: $list[float64] df <- _rg_filled_f(n, _RG_FAR);
+        $var: $list[float64] db <- _rg_filled_f(n, _RG_FAR);
+        $var: $list[uint64] pf <- _rg_filled_u(n, 0);
+        $var: $list[uint64] pb <- _rg_filled_u(n, 0);
+        $var: $list[(float64, uint64)] qf <- $list[(float64, uint64)]::new();
+        $var: $list[(float64, uint64)] qb <- $list[(float64, uint64)]::new();
+        df[a] <- 0.0;
+        db[b] <- 0.0;
+        qf.push((0.0, a));
+        qb.push((0.0, b));
+        $var: float64 best <- _RG_FAR;
+        $var: uint64 meet <- n;
+        $if (a == b) { best <- 0.0; meet <- a; }
+        $var: uint64 explored <- 0;
+        $while (qf.len() > 0 && qb.len() > 0) {
+            $var: (float64, uint64) x <- qf[0];
+            $var: (float64, uint64) y <- qb[0];
+            $if (x.0 + y.0 >= best) { $break; }
+            $var: bool did <- false;
+            $if (x.0 <= y.0) { did <- $cslf._expand(&$cslf.out, &mut qf, &mut df, &mut pf, &db, &mut best, &mut meet); }
+            $else { did <- $cslf._expand(&back, &mut qb, &mut db, &mut pb, &df, &mut best, &mut meet); }
+            $if (did) { explored <- explored + 1; }
+        }
+        $var: $list[V] nodes <- $list[V]::new();
+        $if (meet == n) { $ret Result[PathResult[V], AlgoError]::Ok(PathResult[V] { found: false, total_cost: 0.0, path_nodes: nodes, nodes_explored: explored }); }
+        $var: uint64 at <- meet;
+        nodes.push($cslf.vertices[at]);
+        $while (at != a) { at <- pf[at]; nodes.push($cslf.vertices[at]); }
+        list_reverse[V](&mut nodes);
+        at <- meet;
+        $while (at != b) { at <- pb[at]; nodes.push($cslf.vertices[at]); }
+        $ret Result[PathResult[V], AlgoError]::Ok(PathResult[V] { found: true, total_cost: best, path_nodes: nodes, nodes_explored: explored });
+    }
+    # distances of every reachable vertex
+    $mtd: _as_dict(dist: &$list[float64]) -> $dict[V, float64] {
+        $var: $dict[V, float64] o <- $dict[V, float64]::new();
+        $var: uint64 i <- 0;
+        $while (i < dist.len()) { $if (dist[i] < _RG_FAR) { o.put($cslf.vertices[i], dist[i]); } i <- i + 1; }
+        $ret o;
+    }
+    $mtd: dijkstra_all(start: V) -> Result[$dict[V, float64], AlgoError] {
+        $if ($cslf._has_negative()) { $ret Result[$dict[V, float64], AlgoError]::Err(AlgoError::ERR_ALGO_NEGATIVE_EDGE_WEIGHT); }
+        $var: Option[uint64] s <- $cslf.ids.get(start);
+        $if (s.is_none()) { $ret Result[$dict[V, float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+        $var: $list[float64] dist <- _rg_filled_f($cslf.node_count(), _RG_FAR);
+        $var: $list[uint64] prev <- _rg_filled_u($cslf.node_count(), 0);
+        $cslf._search(s.unwrap(), $cslf.node_count(), $lambda(a: V, b: V) -> float64: 0.0, false, &mut dist, &mut prev);
+        $ret Result[$dict[V, float64], AlgoError]::Ok($cslf._as_dict(&dist));
+    }
+    # relaxes until stable; false when a negative cycle is reachable
+    $mtd: _relax_all(dist: &mut $list[float64]) -> bool {
+        $var: uint64 round <- 0;
+        $while (round <= $cslf.node_count()) {
+            $var: bool changed <- false;
+            $var: uint64 u <- 0;
+            $while (u < $cslf.node_count()) {
+                $if (dist[u] < _RG_FAR) {
+                    $var: uint64 i <- 0;
+                    $while (i < $cslf.out[u].len()) {
+                        $var: float64 d <- dist[u] + $cslf.out[u][i].weight;
+                        $if (d < dist[$cslf.out[u][i].to]) { dist[$cslf.out[u][i].to] <- d; changed <- true; }
+                        i <- i + 1;
+                    }
+                }
+                u <- u + 1;
+            }
+            $if (!changed) { $ret true; }
+            round <- round + 1;
+        }
+        $ret false;
+    }
+    $mtd: bellman_ford(start: V) -> Result[$dict[V, float64], AlgoError] {
+        $var: Option[uint64] s <- $cslf.ids.get(start);
+        $if (s.is_none()) { $ret Result[$dict[V, float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+        $var: $list[float64] dist <- _rg_filled_f($cslf.node_count(), _RG_FAR);
+        dist[s.unwrap()] <- 0.0;
+        $if (!$cslf._relax_all(&mut dist)) { $ret Result[$dict[V, float64], AlgoError]::Err(AlgoError::ERR_ALGO_NEGATIVE_CYCLE); }
+        $ret Result[$dict[V, float64], AlgoError]::Ok($cslf._as_dict(&dist));
+    }
+    $mtd: floyd_warshall() -> Result[$dict[(V, V), float64], AlgoError] {
+        $var: uint64 n <- $cslf.node_count();
+        $var: $list[float64] d <- _rg_filled_f(n * n, _RG_FAR);
+        $var: uint64 u <- 0;
+        $while (u < n) {
+            d[u * n + u] <- 0.0;
+            $var: uint64 i <- 0;
+            $while (i < $cslf.out[u].len()) {
+                $var: uint64 v <- $cslf.out[u][i].to;
+                $if ($cslf.out[u][i].weight < d[u * n + v]) { d[u * n + v] <- $cslf.out[u][i].weight; }
+                i <- i + 1;
+            }
+            u <- u + 1;
+        }
+        $var: uint64 k <- 0;
+        $while (k < n) {
+            u <- 0;
+            $while (u < n) {
+                $var: uint64 v <- 0;
+                $while (v < n) {
+                    $if (d[u * n + k] < _RG_FAR && d[k * n + v] < _RG_FAR && d[u * n + k] + d[k * n + v] < d[u * n + v]) { d[u * n + v] <- d[u * n + k] + d[k * n + v]; }
+                    v <- v + 1;
+                }
+                $if (d[u * n + u] < 0.0) { $ret Result[$dict[(V, V), float64], AlgoError]::Err(AlgoError::ERR_ALGO_NEGATIVE_CYCLE); }
+                u <- u + 1;
+            }
+            k <- k + 1;
+        }
+        $var: $dict[(V, V), float64] o <- $dict[(V, V), float64]::new();
+        u <- 0;
+        $while (u < n * n) { $if (d[u] < _RG_FAR) { o.put(($cslf.vertices[u / n], $cslf.vertices[u % n]), d[u]); } u <- u + 1; }
+        $ret Result[$dict[(V, V), float64], AlgoError]::Ok(o);
+    }
+    # reweights with potentials from a virtual source, then runs one search per vertex
+    $mtd: johnson() -> Result[$dict[(V, V), float64], AlgoError] {
+        $var: uint64 n <- $cslf.node_count();
+        $var: $list[float64] h <- _rg_filled_f(n, 0.0);
+        $if (!$cslf._relax_all(&mut h)) { $ret Result[$dict[(V, V), float64], AlgoError]::Err(AlgoError::ERR_ALGO_NEGATIVE_CYCLE); }
+        $var: Graph[V] w <- Graph[V]::new();
+        $var: uint64 u <- 0;
+        $while (u < n) { w.add_node($cslf.vertices[u]); u <- u + 1; }
+        u <- 0;
+        $while (u < n) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.out[u].len()) {
+                $var: uint64 v <- $cslf.out[u][i].to;
+                $var: float64 c <- $cslf.out[u][i].weight + h[u] - h[v];
+                $if (c < 0.0) { c <- 0.0; }
+                w.add_edge($cslf.vertices[u], $cslf.vertices[v], c);
+                i <- i + 1;
+            }
+            u <- u + 1;
+        }
+        $var: $dict[(V, V), float64] o <- $dict[(V, V), float64]::new();
+        u <- 0;
+        $while (u < n) {
+            $var: $list[float64] dist <- _rg_filled_f(n, _RG_FAR);
+            $var: $list[uint64] prev <- _rg_filled_u(n, 0);
+            w._search(u, n, $lambda(a: V, b: V) -> float64: 0.0, false, &mut dist, &mut prev);
+            $var: uint64 v <- 0;
+            $while (v < n) { $if (dist[v] < _RG_FAR) { o.put(($cslf.vertices[u], $cslf.vertices[v]), dist[v] - h[u] + h[v]); } v <- v + 1; }
+            u <- u + 1;
+        }
+        $ret Result[$dict[(V, V), float64], AlgoError]::Ok(o);
+    }
+    # visits in breadth order until the visitor returns false
+    $mtd: bfs(start: V, visit: Fn(V) -> bool) -> void {
+        $var: Option[uint64] s <- $cslf.ids.get(start);
+        $if (s.is_none()) { $ret; }
+        $var: $list[uint64] seen <- _rg_filled_u($cslf.node_count(), 0);
+        $var: $list[uint64] queue <- $list[uint64]::new();
+        queue.push(s.unwrap());
+        seen[s.unwrap()] <- 1;
+        $var: uint64 head <- 0;
+        $while (head < queue.len()) {
+            $var: uint64 u <- queue[head];
+            head <- head + 1;
+            $if (!visit($cslf.vertices[u])) { $ret; }
+            $var: uint64 i <- 0;
+            $while (i < $cslf.out[u].len()) {
+                $var: uint64 v <- $cslf.out[u][i].to;
+                $if (seen[v] == 0) { seen[v] <- 1; queue.push(v); }
+                i <- i + 1;
+            }
+        }
+    }
+    # preorder in adjacency order until the visitor returns false
+    $mtd: dfs(start: V, visit: Fn(V) -> bool) -> void {
+        $var: Option[uint64] s <- $cslf.ids.get(start);
+        $if (s.is_none()) { $ret; }
+        $var: $list[uint64] seen <- _rg_filled_u($cslf.node_count(), 0);
+        $var: $list[uint64] stack <- $list[uint64]::new();
+        stack.push(s.unwrap());
+        $while (stack.len() > 0) {
+            $var: uint64 u <- stack.pop().unwrap();
+            $if (seen[u] == 0) {
+                seen[u] <- 1;
+                $if (!visit($cslf.vertices[u])) { $ret; }
+                $var: uint64 i <- $cslf.out[u].len();
+                $while (i > 0) { i <- i - 1; $if (seen[$cslf.out[u][i].to] == 0) { stack.push($cslf.out[u][i].to); } }
+            }
+        }
+    }
+    # components in reverse topological order
+    $mtd: tarjan_scc() -> $list[$list[V]] {
+        $var: uint64 n <- $cslf.node_count();
+        $var: $list[uint64] order <- _rg_filled_u(n, 0);
+        $var: $list[uint64] low <- _rg_filled_u(n, 0);
+        $var: $list[uint64] on <- _rg_filled_u(n, 0);
+        $var: $list[uint64] next <- _rg_filled_u(n, 0);
+        $var: $list[uint64] stack <- $list[uint64]::new();
+        $var: $list[uint64] calls <- $list[uint64]::new();
+        $var: $list[$list[V]] out_sets <- $list[$list[V]]::new();
+        $var: uint64 clock <- 0;
+        $var: uint64 r <- 0;
+        $while (r < n) {
+            $if (order[r] == 0) { calls.push(r); }
+            $while (calls.len() > 0) {
+                $var: uint64 u <- calls[calls.len() - 1];
+                $if (order[u] == 0) { clock <- clock + 1; order[u] <- clock; low[u] <- clock; stack.push(u); on[u] <- 1; }
+                $if (next[u] < $cslf.out[u].len()) {
+                    $var: uint64 v <- $cslf.out[u][next[u]].to;
+                    next[u] <- next[u] + 1;
+                    $if (order[v] == 0) { calls.push(v); }
+                    $else $if (on[v] == 1 && order[v] < low[u]) { low[u] <- order[v]; }
+                } $else {
+                    calls.pop();
+                    $if (calls.len() > 0) { $var: uint64 p <- calls[calls.len() - 1]; $if (low[u] < low[p]) { low[p] <- low[u]; } }
+                    $if (low[u] == order[u]) {
+                        $var: $list[V] comp <- $list[V]::new();
+                        $loop {
+                            $var: uint64 x <- stack.pop().unwrap();
+                            on[x] <- 0;
+                            comp.push($cslf.vertices[x]);
+                            $if (x == u) { $break; }
+                        }
+                        out_sets.push(comp);
+                    }
+                }
+            }
+            r <- r + 1;
+        }
+        $ret out_sets;
+    }
+    $mtd: connected_components() -> ComponentLabels {
+        $var: uint64 n <- $cslf.node_count();
+        $var: $list[uint64] parent <- $list[uint64]::new();
+        $var: uint64 i <- 0;
+        $while (i < n) { parent.push(i); i <- i + 1; }
+        $var: uint64 u <- 0;
+        $while (u < n) {
+            i <- 0;
+            $while (i < $cslf.out[u].len()) {
+                $var: uint64 a <- _rg_root(&mut parent, u);
+                $var: uint64 b <- _rg_root(&mut parent, $cslf.out[u][i].to);
+                $if (a != b) { parent[b] <- a; }
+                i <- i + 1;
+            }
+            u <- u + 1;
+        }
+        $var: $list[uint64] name <- _rg_filled_u(n, 0);
+        $var: $list[uint64] label <- $list[uint64]::new();
+        $var: uint64 count <- 0;
+        i <- 0;
+        $while (i < n) {
+            $var: uint64 root <- _rg_root(&mut parent, i);
+            $if (name[root] == 0) { count <- count + 1; name[root] <- count; }
+            label.push(name[root] - 1);
+            i <- i + 1;
+        }
+        $ret ComponentLabels { count: count, label_of: label };
+    }
+    # undirected view with one entry per edge end; edge identifiers pair the two ends
+    $mtd: _undirected(ends: &mut $list[$list[(uint64, uint64)]], pairs: &mut $list[(uint64, uint64)]) -> void {
+        $var: uint64 n <- $cslf.node_count();
+        $var: uint64 i <- 0;
+        $while (i < n) { ends.push($list[(uint64, uint64)]::new()); i <- i + 1; }
+        $var: $set[(uint64, uint64)] known <- $set[(uint64, uint64)]::new();
+        $var: uint64 u <- 0;
+        $while (u < n) {
+            i <- 0;
+            $while (i < $cslf.out[u].len()) {
+                $var: uint64 v <- $cslf.out[u][i].to;
+                $var: uint64 a <- u;
+                $var: uint64 b <- v;
+                $if (b < a) { a <- v; b <- u; }
+                $if (a != b && !known.contains((a, b))) {
+                    known.insert((a, b));
+                    $var: uint64 id <- pairs.len();
+                    pairs.push((a, b));
+                    ends[a].push((b, id));
+                    ends[b].push((a, id));
+                }
+                i <- i + 1;
+            }
+            u <- u + 1;
+        }
+    }
+    # low-link walk shared by bridges and cut vertices
+    $mtd: _low_link(cut_edges: &mut $list[(V, V)], cut_nodes: &mut $list[V]) -> void {
+        $var: uint64 n <- $cslf.node_count();
+        $var: $list[$list[(uint64, uint64)]] ends <- $list[$list[(uint64, uint64)]]::new();
+        $var: $list[(uint64, uint64)] pairs <- $list[(uint64, uint64)]::new();
+        $cslf._undirected(&mut ends, &mut pairs);
+        $var: $list[uint64] order <- _rg_filled_u(n, 0);
+        $var: $list[uint64] low <- _rg_filled_u(n, 0);
+        $var: $list[uint64] next <- _rg_filled_u(n, 0);
+        $var: $list[uint64] via <- _rg_filled_u(n, pairs.len());
+        $var: $list[uint64] parent <- _rg_filled_u(n, n);
+        $var: $list[uint64] cut <- _rg_filled_u(n, 0);
+        $var: uint64 clock <- 0;
+        $var: uint64 r <- 0;
+        $while (r < n) {
+            $if (order[r] == 0) {
+                $var: uint64 root_children <- 0;
+                $var: $list[uint64] calls <- $list[uint64]::new();
+                calls.push(r);
+                clock <- clock + 1;
+                order[r] <- clock;
+                low[r] <- clock;
+                $while (calls.len() > 0) {
+                    $var: uint64 u <- calls[calls.len() - 1];
+                    $if (next[u] < ends[u].len()) {
+                        $var: (uint64, uint64) e <- ends[u][next[u]];
+                        next[u] <- next[u] + 1;
+                        $if (e.1 != via[u]) {
+                            $if (order[e.0] == 0) {
+                                clock <- clock + 1;
+                                order[e.0] <- clock;
+                                low[e.0] <- clock;
+                                via[e.0] <- e.1;
+                                parent[e.0] <- u;
+                                $if (u == r) { root_children <- root_children + 1; }
+                                calls.push(e.0);
+                            } $else $if (order[e.0] < low[u]) { low[u] <- order[e.0]; }
+                        }
+                    } $else {
+                        calls.pop();
+                        $var: uint64 p <- parent[u];
+                        $if (p < n) {
+                            $if (low[u] < low[p]) { low[p] <- low[u]; }
+                            $if (low[u] > order[p]) { cut_edges.push(($cslf.vertices[p], $cslf.vertices[u])); }
+                            $if (p != r && low[u] >= order[p]) { cut[p] <- 1; }
+                        }
+                    }
+                }
+                $if (root_children > 1) { cut[r] <- 1; }
+            }
+            r <- r + 1;
+        }
+        r <- 0;
+        $while (r < n) { $if (cut[r] == 1) { cut_nodes.push($cslf.vertices[r]); } r <- r + 1; }
+    }
+    $mtd: bridges() -> $list[(V, V)] {
+        $var: $list[(V, V)] e <- $list[(V, V)]::new();
+        $var: $list[V] c <- $list[V]::new();
+        $cslf._low_link(&mut e, &mut c);
+        $ret e;
+    }
+    $mtd: articulation_points() -> $list[V] {
+        $var: $list[(V, V)] e <- $list[(V, V)]::new();
+        $var: $list[V] c <- $list[V]::new();
+        $cslf._low_link(&mut e, &mut c);
+        $ret c;
+    }
+    $mtd: topological_sort() -> Result[$list[V], AlgoError] {
+        $var: uint64 n <- $cslf.node_count();
+        $var: $list[uint64] indeg <- _rg_filled_u(n, 0);
+        $var: uint64 u <- 0;
+        $while (u < n) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.out[u].len()) { indeg[$cslf.out[u][i].to] <- indeg[$cslf.out[u][i].to] + 1; i <- i + 1; }
+            u <- u + 1;
+        }
+        $var: $list[uint64] queue <- $list[uint64]::new();
+        u <- 0;
+        $while (u < n) { $if (indeg[u] == 0) { queue.push(u); } u <- u + 1; }
+        $var: $list[V] o <- $list[V]::new();
+        $var: uint64 head <- 0;
+        $while (head < queue.len()) {
+            u <- queue[head];
+            head <- head + 1;
+            o.push($cslf.vertices[u]);
+            $var: uint64 i <- 0;
+            $while (i < $cslf.out[u].len()) {
+                $var: uint64 v <- $cslf.out[u][i].to;
+                indeg[v] <- indeg[v] - 1;
+                $if (indeg[v] == 0) { queue.push(v); }
+                i <- i + 1;
+            }
+        }
+        $if (o.len() != n) { $ret Result[$list[V], AlgoError]::Err(AlgoError::ERR_ALGO_GRAPH_HAS_CYCLE); }
+        $ret Result[$list[V], AlgoError]::Ok(o);
+    }
+    # two colour classes of the undirected view, or none when an odd cycle exists
+    $mtd: _colouring(colour: &mut $list[uint64]) -> bool {
+        $var: $list[$list[(uint64, uint64)]] ends <- $list[$list[(uint64, uint64)]]::new();
+        $var: $list[(uint64, uint64)] pairs <- $list[(uint64, uint64)]::new();
+        $cslf._undirected(&mut ends, &mut pairs);
+        $var: uint64 u <- 0;
+        $while (u < $cslf.node_count()) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.out[u].len()) { $if ($cslf.out[u][i].to == u) { $ret false; } i <- i + 1; }
+            u <- u + 1;
+        }
+        $var: uint64 r <- 0;
+        $while (r < $cslf.node_count()) {
+            $if (colour[r] == 0) {
+                colour[r] <- 1;
+                $var: $list[uint64] queue <- $list[uint64]::new();
+                queue.push(r);
+                $var: uint64 head <- 0;
+                $while (head < queue.len()) {
+                    u <- queue[head];
+                    head <- head + 1;
+                    $var: uint64 i <- 0;
+                    $while (i < ends[u].len()) {
+                        $var: (uint64, uint64) e <- ends[u][i];
+                        $if (colour[e.0] == 0) { colour[e.0] <- 3 - colour[u]; queue.push(e.0); }
+                        $else $if (colour[e.0] == colour[u]) { $ret false; }
+                        i <- i + 1;
+                    }
+                }
+            }
+            r <- r + 1;
+        }
+        $ret true;
+    }
+    $mtd: is_bipartite() -> Option[($list[V], $list[V])] {
+        $var: $list[uint64] colour <- _rg_filled_u($cslf.node_count(), 0);
+        $if (!$cslf._colouring(&mut colour)) { $ret Option[($list[V], $list[V])]::None; }
+        $var: $list[V] a <- $list[V]::new();
+        $var: $list[V] b <- $list[V]::new();
+        $var: uint64 i <- 0;
+        $while (i < colour.len()) { $if (colour[i] == 1) { a.push($cslf.vertices[i]); } $else { b.push($cslf.vertices[i]); } i <- i + 1; }
+        $ret Option[($list[V], $list[V])]::Some((a, b));
+    }
+    # minimum spanning forest of the undirected view
+    $mtd: kruskal_mst() -> Result[$list[Edge[V]], AlgoError] {
+        $var: $list[(float64, uint64, uint64)] all <- $list[(float64, uint64, uint64)]::new();
+        $var: uint64 u <- 0;
+        $while (u < $cslf.node_count()) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.out[u].len()) { all.push(($cslf.out[u][i].weight, u, $cslf.out[u][i].to)); i <- i + 1; }
+            u <- u + 1;
+        }
+        list_sort_by[(float64, uint64, uint64)](&mut all, $lambda(a: (float64, uint64, uint64), b: (float64, uint64, uint64)) -> bool: a.0 < b.0);
+        $var: $list[uint64] parent <- $list[uint64]::new();
+        u <- 0;
+        $while (u < $cslf.node_count()) { parent.push(u); u <- u + 1; }
+        $var: $list[Edge[V]] o <- $list[Edge[V]]::new();
+        u <- 0;
+        $while (u < all.len()) {
+            $var: (float64, uint64, uint64) e <- all[u];
+            $var: uint64 a <- _rg_root(&mut parent, e.1);
+            $var: uint64 b <- _rg_root(&mut parent, e.2);
+            $if (a != b) { parent[b] <- a; o.push(Edge[V] { source: $cslf.vertices[e.1], target: $cslf.vertices[e.2], weight: e.0 }); }
+            u <- u + 1;
+        }
+        $ret Result[$list[Edge[V]], AlgoError]::Ok(o);
+    }
+    # spanning tree of the component that holds the root, following arcs
+    $mtd: prim_mst(root: V) -> Result[$list[Edge[V]], AlgoError] {
+        $var: Option[uint64] s <- $cslf.ids.get(root);
+        $if (s.is_none()) { $ret Result[$list[Edge[V]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+        $var: Fn((float64, uint64, uint64), (float64, uint64, uint64)) -> bool sooner <- $lambda(a: (float64, uint64, uint64), b: (float64, uint64, uint64)) -> bool: a.0 < b.0;
+        $var: $list[uint64] done <- _rg_filled_u($cslf.node_count(), 0);
+        $var: $list[(float64, uint64, uint64)] queue <- $list[(float64, uint64, uint64)]::new();
+        $var: $list[Edge[V]] o <- $list[Edge[V]]::new();
+        $var: uint64 u <- s.unwrap();
+        $loop {
+            done[u] <- 1;
+            $var: uint64 i <- 0;
+            $while (i < $cslf.out[u].len()) { list_heap_push[(float64, uint64, uint64)](&mut queue, ($cslf.out[u][i].weight, u, $cslf.out[u][i].to), sooner); i <- i + 1; }
+            $var: bool grew <- false;
+            $while (!grew && queue.len() > 0) {
+                $var: (float64, uint64, uint64) e <- list_heap_pop[(float64, uint64, uint64)](&mut queue, sooner).unwrap();
+                $if (done[e.2] == 0) { o.push(Edge[V] { source: $cslf.vertices[e.1], target: $cslf.vertices[e.2], weight: e.0 }); u <- e.2; grew <- true; }
+            }
+            $if (!grew) { $break; }
+        }
+        $ret Result[$list[Edge[V]], AlgoError]::Ok(o);
+    }
+    $mtd: _augment(u: uint64, ends: &$list[$list[(uint64, uint64)]], mate: &mut $list[uint64], layer: &mut $list[uint64]) -> bool {
+        $var: uint64 n <- $cslf.node_count();
+        $var: uint64 i <- 0;
+        $while (i < ends[u].len()) {
+            $var: (uint64, uint64) e <- ends[u][i];
+            $var: uint64 w <- mate[e.0];
+            $var: bool ok <- w == n;
+            $if (!ok && layer[w] == layer[u] + 1) { ok <- $cslf._augment(w, ends, mate, layer); }
+            $if (ok) { mate[u] <- e.0; mate[e.0] <- u; $ret true; }
+            i <- i + 1;
+        }
+        layer[u] <- n + 1;
+        $ret false;
+    }
+    # size of a maximum matching; zero for a graph that is not bipartite
+    $mtd: hopcroft_karp() -> uint64 {
+        $var: uint64 n <- $cslf.node_count();
+        $var: $list[uint64] colour <- _rg_filled_u(n, 0);
+        $if (!$cslf._colouring(&mut colour)) { $ret 0; }
+        $var: $list[$list[(uint64, uint64)]] ends <- $list[$list[(uint64, uint64)]]::new();
+        $var: $list[(uint64, uint64)] pairs <- $list[(uint64, uint64)]::new();
+        $cslf._undirected(&mut ends, &mut pairs);
+        $var: $list[uint64] mate <- _rg_filled_u(n, n);
+        $var: uint64 size <- 0;
+        $loop {
+            $var: $list[uint64] layer <- _rg_filled_u(n, n + 1);
+            $var: $list[uint64] queue <- $list[uint64]::new();
+            $var: uint64 u <- 0;
+            $while (u < n) { $if (colour[u] == 1 && mate[u] == n) { layer[u] <- 0; queue.push(u); } u <- u + 1; }
+            $var: bool reach <- false;
+            $var: uint64 head <- 0;
+            $while (head < queue.len()) {
+                u <- queue[head];
+                head <- head + 1;
+                $var: uint64 i <- 0;
+                $while (i < ends[u].len()) {
+                    $var: (uint64, uint64) e <- ends[u][i];
+                    $var: uint64 w <- mate[e.0];
+                    $if (w == n) { reach <- true; }
+                    $else $if (layer[w] == n + 1) { layer[w] <- layer[u] + 1; queue.push(w); }
+                    i <- i + 1;
+                }
+            }
+            $if (!reach) { $break; }
+            u <- 0;
+            $while (u < n) {
+                $if (colour[u] == 1 && mate[u] == n && layer[u] == 0 && $cslf._augment(u, &ends, &mut mate, &mut layer)) { size <- size + 1; }
+                u <- u + 1;
+            }
+        }
+        $ret size;
+    }
+    # immutable compressed row snapshot
+    $mtd: to_csr() -> CsrGraph {
+        $var: CsrGraph c <- CsrGraph { row_offsets: $list[uint64]::new(), targets: $list[uint32]::new(), weights: $list[float64]::new() };
+        $var: uint64 u <- 0;
+        c.row_offsets.push(0);
+        $while (u < $cslf.node_count()) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.out[u].len()) { c.targets.push($cslf.out[u][i].to as uint32); c.weights.push($cslf.out[u][i].weight); i <- i + 1; }
+            c.row_offsets.push(c.targets.len());
+            u <- u + 1;
+        }
+        $ret c;
+    }
+}
+
+$export: $all;

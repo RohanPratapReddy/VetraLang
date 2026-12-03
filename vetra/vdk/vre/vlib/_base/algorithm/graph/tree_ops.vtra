@@ -1,0 +1,505 @@
+$lang: 6;
+# ============================================================================
+# Algorithms on rooted ordered trees and on trees given as routing graphs.
+# ============================================================================
+$import: ../core/core;
+$import: ./routing_graph;
+$import: ../../container/ds/linear/list_ops;
+
+# an ordered tree stored in an arena; node zero is the root once one exists
+$struct: RoseTree[T] {
+    $list[T] values;
+    $list[$list[uint64]] children;
+}
+$impl: RoseTree[T] {
+    $fn: new(root_value: T) -> RoseTree[T] {
+        $var: RoseTree[T] t <- RoseTree[T] { values: $list[T]::new(), children: $list[$list[uint64]]::new() };
+        t.values.push(root_value);
+        t.children.push($list[uint64]::new());
+        $ret t;
+    }
+    $mtd: len() -> uint64 { $ret $cslf.values.len(); }
+    $mtd: add_child(parent: uint64, value: T) -> uint64 {
+        $var: uint64 id <- $cslf.values.len();
+        $cslf.values.push(value);
+        $cslf.children.push($list[uint64]::new());
+        $cslf.children[parent].push(id);
+        $ret id;
+    }
+}
+$fn: _preorder_ids[T](tree: &RoseTree[T]) -> $list[uint64] {
+    $var: $list[uint64] out <- $list[uint64]::new();
+    $var: $list[uint64] stack <- $list[uint64]::new();
+    $if (tree.values.len() > 0) { stack.push(0); }
+    $while (stack.len() > 0) {
+        $var: uint64 u <- stack.pop().unwrap();
+        out.push(u);
+        $var: uint64 i <- tree.children[u].len();
+        $while (i > 0) { i <- i - 1; stack.push(tree.children[u][i]); }
+    }
+    $ret out;
+}
+$fn: preorder_traversal[T](tree: &RoseTree[T]) -> $list[T] {
+    $var: $list[uint64] ids <- _preorder_ids[T](tree);
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 i <- 0;
+    $while (i < ids.len()) { out.push(tree.values[ids[i]]); i <- i + 1; }
+    $ret out;
+}
+$fn: postorder_traversal[T](tree: &RoseTree[T]) -> $list[T] {
+    # reverse of a preorder that visits children from the last to the first
+    $var: $list[uint64] ids <- $list[uint64]::new();
+    $var: $list[uint64] stack <- $list[uint64]::new();
+    $if (tree.values.len() > 0) { stack.push(0); }
+    $while (stack.len() > 0) {
+        $var: uint64 u <- stack.pop().unwrap();
+        ids.push(u);
+        $var: uint64 i <- 0;
+        $while (i < tree.children[u].len()) { stack.push(tree.children[u][i]); i <- i + 1; }
+    }
+    $var: $list[T] out <- $list[T]::new();
+    $var: uint64 k <- ids.len();
+    $while (k > 0) { k <- k - 1; out.push(tree.values[ids[k]]); }
+    $ret out;
+}
+$fn: levelorder_bfs[T](tree: &RoseTree[T]) -> $list[$list[T]] {
+    $var: $list[$list[T]] out <- $list[$list[T]]::new();
+    $var: $list[uint64] level <- $list[uint64]::new();
+    $if (tree.values.len() > 0) { level.push(0); }
+    $while (level.len() > 0) {
+        $var: $list[T] row <- $list[T]::new();
+        $var: $list[uint64] below <- $list[uint64]::new();
+        $var: uint64 i <- 0;
+        $while (i < level.len()) {
+            row.push(tree.values[level[i]]);
+            $var: uint64 j <- 0;
+            $while (j < tree.children[level[i]].len()) { below.push(tree.children[level[i]][j]); j <- j + 1; }
+            i <- i + 1;
+        }
+        out.push(row);
+        level <- below;
+    }
+    $ret out;
+}
+$struct: EulerTour {
+    $list[uint32] tin;
+    $list[uint32] tout;
+    $list[uint32] flat_order;
+}
+# a node covers flat_order from its entry time to just before its exit time
+$fn: euler_tour_flatten[T](tree: &RoseTree[T]) -> EulerTour {
+    $var: $list[uint64] ids <- _preorder_ids[T](tree);
+    $var: uint64 n <- tree.values.len();
+    $var: $list[uint32] tin <- $list[uint32]::new();
+    $var: $list[uint32] tout <- $list[uint32]::new();
+    $var: $list[uint32] flat <- $list[uint32]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) { tin.push(0); tout.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < ids.len()) { tin[ids[i]] <- i as uint32; flat.push(ids[i] as uint32); i <- i + 1; }
+    i <- ids.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $var: uint64 u <- ids[i];
+        $var: uint64 c <- tree.children[u].len();
+        $if (c == 0) { tout[u] <- tin[u] + 1; } $else { tout[u] <- tout[tree.children[u][c - 1]]; }
+    }
+    $ret EulerTour { tin: tin, tout: tout, flat_order: flat };
+}
+# canonical code of an unlabelled rooted tree: children codes numbered through a shared table
+$fn: _shape_code[T](tree: &RoseTree[T], table: &mut $list[$list[uint64]]) -> uint64 {
+    $var: $list[uint64] ids <- _preorder_ids[T](tree);
+    $var: $list[uint64] code <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < tree.values.len()) { code.push(0); i <- i + 1; }
+    i <- ids.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $var: uint64 u <- ids[i];
+        $var: $list[uint64] kids <- $list[uint64]::new();
+        $var: uint64 j <- 0;
+        $while (j < tree.children[u].len()) { kids.push(code[tree.children[u][j]]); j <- j + 1; }
+        list_sort_by[uint64](&mut kids, $lambda(a: uint64, b: uint64) -> bool: a < b);
+        $var: uint64 found <- table.len();
+        $var: uint64 t <- 0;
+        $while (t < table.len() && found == table.len()) {
+            $if (table[t].len() == kids.len()) {
+                $var: bool same <- true;
+                j <- 0;
+                $while (j < kids.len()) { $if (table[t][j] != kids[j]) { same <- false; } j <- j + 1; }
+                $if (same) { found <- t; }
+            }
+            t <- t + 1;
+        }
+        $if (found == table.len()) { table.push(kids); }
+        code[u] <- found;
+    }
+    $ret code[0];
+}
+$fn: ahu_tree_isomorphism[T](a: &RoseTree[T], b: &RoseTree[T]) -> bool {
+    $if (a.values.len() != b.values.len()) { $ret false; }
+    $if (a.values.len() == 0) { $ret true; }
+    $var: $list[$list[uint64]] table <- $list[$list[uint64]]::new();
+    $var: uint64 x <- _shape_code[T](a, &mut table);
+    $var: uint64 y <- _shape_code[T](b, &mut table);
+    $ret x == y;
+}
+$fn: _hash_mix(x: uint64) -> uint64 {
+    $var: uint64 z <- x +% 0x9E3779B97F4A7C15;
+    z <- (z ^ (z >&s 30)) *% 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) *% 0x94D049BB133111EB;
+    $ret z ^ (z >&s 31);
+}
+# order-independent over siblings, sensitive to labels and shape
+$fn: canonical_tree_hash(tree: &RoseTree[uint32]) -> uint64 {
+    $var: $list[uint64] ids <- _preorder_ids[uint32](tree);
+    $var: $list[uint64] h <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < tree.values.len()) { h.push(0); i <- i + 1; }
+    i <- ids.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $var: uint64 u <- ids[i];
+        $var: $list[uint64] kids <- $list[uint64]::new();
+        $var: uint64 j <- 0;
+        $while (j < tree.children[u].len()) { kids.push(h[tree.children[u][j]]); j <- j + 1; }
+        list_sort_by[uint64](&mut kids, $lambda(a: uint64, b: uint64) -> bool: a < b);
+        $var: uint64 acc <- _hash_mix(tree.values[u] as uint64);
+        j <- 0;
+        $while (j < kids.len()) { acc <- _hash_mix(acc ^ kids[j]); j <- j + 1; }
+        h[u] <- _hash_mix(acc +% kids.len());
+    }
+    $if (tree.values.len() == 0) { $ret 0; }
+    $ret h[0];
+}
+
+# ---------------------------------------------------------------- trees as graphs
+# breadth order from a vertex with parents and weighted distances
+$struct: _TreeScan {
+    $list[uint64] order;
+    $list[uint64] parent;
+    $list[uint64] depth;
+    $list[float64] distance;
+}
+$fn: _tree_scan(tree: &Graph[uint32], start: uint64) -> _TreeScan {
+    $var: uint64 n <- tree.node_count();
+    $var: _TreeScan s <- _TreeScan { order: $list[uint64]::new(), parent: $list[uint64]::new(), depth: $list[uint64]::new(), distance: $list[float64]::new() };
+    $var: uint64 i <- 0;
+    $while (i < n) { s.parent.push(n); s.depth.push(0); s.distance.push(0.0); i <- i + 1; }
+    s.parent[start] <- start;
+    s.order.push(start);
+    $var: uint64 head <- 0;
+    $while (head < s.order.len()) {
+        $var: uint64 u <- s.order[head];
+        head <- head + 1;
+        i <- 0;
+        $while (i < tree.out[u].len()) {
+            $var: uint64 v <- tree.out[u][i].to;
+            $if (s.parent[v] == n) {
+                s.parent[v] <- u;
+                s.depth[v] <- s.depth[u] + 1;
+                s.distance[v] <- s.distance[u] + tree.out[u][i].weight;
+                s.order.push(v);
+            }
+            i <- i + 1;
+        }
+    }
+    $ret s;
+}
+$fn: _tree_farthest(s: &_TreeScan) -> uint64 {
+    $var: uint64 best <- s.order[0];
+    $var: uint64 i <- 1;
+    $while (i < s.order.len()) { $if (s.distance[s.order[i]] > s.distance[best]) { best <- s.order[i]; } i <- i + 1; }
+    $ret best;
+}
+$struct: TreeDiameter {
+    float64 length;
+    uint32 end_u;
+    uint32 end_v;
+}
+# two sweeps; edges must be present in both directions with non-negative weights
+$fn: tree_diameter(tree: &Graph[uint32]) -> Result[TreeDiameter, AlgoError] {
+    $if (tree.node_count() == 0) { $ret Result[TreeDiameter, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $var: _TreeScan first <- _tree_scan(tree, 0);
+    $var: uint64 a <- _tree_farthest(&first);
+    $var: _TreeScan second <- _tree_scan(tree, a);
+    $var: uint64 b <- _tree_farthest(&second);
+    $ret Result[TreeDiameter, AlgoError]::Ok(TreeDiameter { length: second.distance[b], end_u: tree.vertices[a], end_v: tree.vertices[b] });
+}
+# one or two middle vertices, found by peeling leaves
+$fn: tree_centers(tree: &Graph[uint32]) -> $list[uint32] {
+    $var: uint64 n <- tree.node_count();
+    $var: $list[uint64] degree <- $list[uint64]::new();
+    $var: $list[uint64] layer <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) { degree.push(tree.out[i].len()); $if (tree.out[i].len() <= 1) { layer.push(i); } i <- i + 1; }
+    $var: uint64 left <- n;
+    $while (left > 2 && layer.len() > 0) {
+        left <- left - layer.len();
+        $var: $list[uint64] next <- $list[uint64]::new();
+        i <- 0;
+        $while (i < layer.len()) {
+            $var: uint64 u <- layer[i];
+            $var: uint64 j <- 0;
+            $while (j < tree.out[u].len()) {
+                $var: uint64 v <- tree.out[u][j].to;
+                $if (degree[v] > 1) { degree[v] <- degree[v] - 1; $if (degree[v] == 1) { next.push(v); } }
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        layer <- next;
+    }
+    $var: $list[uint32] out <- $list[uint32]::new();
+    i <- 0;
+    $while (i < layer.len()) { out.push(tree.vertices[layer[i]]); i <- i + 1; }
+    $ret out;
+}
+
+$struct: TreeLcaTable {
+    uint32 root;
+    uint32 max_log2;
+    $list[uint32] depth;
+    $list[uint32] up_flat;
+    $list[uint32] labels;
+    $dict[uint32, uint64] ids;
+}
+$fn: binary_lifting_lca_build(tree: &Graph[uint32], root: uint32) -> Result[TreeLcaTable, AlgoError] {
+    $var: Option[uint64] r <- tree.ids.get(root);
+    $if (r.is_none()) { $ret Result[TreeLcaTable, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: uint64 n <- tree.node_count();
+    $var: _TreeScan s <- _tree_scan(tree, r.unwrap());
+    $if (s.order.len() != n) { $ret Result[TreeLcaTable, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: uint64 levels <- 1;
+    $var: uint64 reach <- 2;
+    $while (reach < n) { reach <- reach * 2; levels <- levels + 1; }
+    $var: TreeLcaTable t <- TreeLcaTable { root: root, max_log2: levels as uint32, depth: $list[uint32]::new(), up_flat: $list[uint32]::new(), labels: $list[uint32]::new(), ids: $dict[uint32, uint64]::new() };
+    $var: uint64 u <- 0;
+    $while (u < n) {
+        t.depth.push(s.depth[u] as uint32);
+        t.labels.push(tree.vertices[u]);
+        t.ids.put(tree.vertices[u], u);
+        $var: uint64 k <- 0;
+        $while (k < levels) { t.up_flat.push(s.parent[u] as uint32); k <- k + 1; }
+        u <- u + 1;
+    }
+    $var: uint64 k <- 1;
+    $while (k < levels) {
+        u <- 0;
+        $while (u < n) {
+            $var: uint64 mid <- t.up_flat[u * levels + k - 1] as uint64;
+            t.up_flat[u * levels + k] <- t.up_flat[mid * levels + k - 1];
+            u <- u + 1;
+        }
+        k <- k + 1;
+    }
+    $ret Result[TreeLcaTable, AlgoError]::Ok(t);
+}
+$fn: binary_lifting_lca_query(table: &TreeLcaTable, u: uint32, v: uint32) -> Result[uint32, AlgoError] {
+    $var: Option[uint64] x <- table.ids.get(u);
+    $var: Option[uint64] y <- table.ids.get(v);
+    $if (x.is_none() || y.is_none()) { $ret Result[uint32, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: uint64 a <- x.unwrap();
+    $var: uint64 b <- y.unwrap();
+    $var: uint64 levels <- table.max_log2 as uint64;
+    $if (table.depth[a] < table.depth[b]) { $var: uint64 t <- a; a <- b; b <- t; }
+    $var: uint64 gap <- (table.depth[a] - table.depth[b]) as uint64;
+    $var: uint64 k <- 0;
+    $while (gap > 0) {
+        $if ((gap & 1) == 1) { a <- table.up_flat[a * levels + k] as uint64; }
+        gap <- gap >&s 1;
+        k <- k + 1;
+    }
+    $if (a != b) {
+        k <- levels;
+        $while (k > 0) {
+            k <- k - 1;
+            $if (table.up_flat[a * levels + k] != table.up_flat[b * levels + k]) {
+                a <- table.up_flat[a * levels + k] as uint64;
+                b <- table.up_flat[b * levels + k] as uint64;
+            }
+        }
+        a <- table.up_flat[a * levels] as uint64;
+    }
+    $ret Result[uint32, AlgoError]::Ok(table.labels[a]);
+}
+# answers all queries after one depth-first pass with a disjoint-set forest
+$fn: tarjan_offline_lca(tree: &Graph[uint32], root: uint32, queries: &$list[(uint32, uint32)]) -> Result[$list[uint32], AlgoError] {
+    $var: Option[uint64] r <- tree.ids.get(root);
+    $if (r.is_none()) { $ret Result[$list[uint32], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: uint64 n <- tree.node_count();
+    $var: $list[$list[(uint64, uint64)]] asked <- $list[$list[(uint64, uint64)]]::new();
+    $var: $list[uint64] set_of <- $list[uint64]::new();
+    $var: $list[uint64] anchor <- $list[uint64]::new();
+    $var: $list[uint64] state <- $list[uint64]::new();
+    $var: $list[uint64] next <- $list[uint64]::new();
+    $var: $list[uint64] above <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) { asked.push($list[(uint64, uint64)]::new()); set_of.push(i); anchor.push(i); state.push(0); next.push(0); above.push(n); i <- i + 1; }
+    $var: $list[uint32] answer <- $list[uint32]::new();
+    i <- 0;
+    $while (i < queries.len()) {
+        $var: (uint32, uint32) q <- queries[i];
+        $var: Option[uint64] a <- tree.ids.get(q.0);
+        $var: Option[uint64] b <- tree.ids.get(q.1);
+        $if (a.is_none() || b.is_none()) { $ret Result[$list[uint32], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+        asked[a.unwrap()].push((b.unwrap(), i));
+        asked[b.unwrap()].push((a.unwrap(), i));
+        answer.push(root);
+        i <- i + 1;
+    }
+    $var: $list[uint64] calls <- $list[uint64]::new();
+    calls.push(r.unwrap());
+    state[r.unwrap()] <- 1;
+    $while (calls.len() > 0) {
+        $var: uint64 u <- calls[calls.len() - 1];
+        $if (next[u] < tree.out[u].len()) {
+            $var: uint64 v <- tree.out[u][next[u]].to;
+            next[u] <- next[u] + 1;
+            $if (state[v] == 0) { state[v] <- 1; above[v] <- u; calls.push(v); }
+        } $else {
+            calls.pop();
+            state[u] <- 2;
+            i <- 0;
+            $while (i < asked[u].len()) {
+                $var: (uint64, uint64) q <- asked[u][i];
+                $if (state[q.0] == 2) {
+                    $var: uint64 x <- q.0;
+                    $while (set_of[x] != x) { set_of[x] <- set_of[set_of[x]]; x <- set_of[x]; }
+                    answer[q.1] <- tree.vertices[anchor[x]];
+                }
+                i <- i + 1;
+            }
+            $var: uint64 p <- above[u];
+            $if (p < n) {
+                $var: uint64 x <- u;
+                $while (set_of[x] != x) { x <- set_of[x]; }
+                $var: uint64 y <- p;
+                $while (set_of[y] != y) { y <- set_of[y]; }
+                set_of[x] <- y;
+                anchor[y] <- p;
+            }
+        }
+    }
+    $ret Result[$list[uint32], AlgoError]::Ok(answer);
+}
+# range minimum over the visiting walk with a sparse table
+$fn: euler_rmq_lca_query(tree: &Graph[uint32], root: uint32, queries: &$list[(uint32, uint32)]) -> Result[$list[uint32], AlgoError] {
+    $var: Option[uint64] r <- tree.ids.get(root);
+    $if (r.is_none()) { $ret Result[$list[uint32], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: uint64 n <- tree.node_count();
+    $var: $list[uint64] first <- $list[uint64]::new();
+    $var: $list[uint64] next <- $list[uint64]::new();
+    $var: $list[uint64] depth <- $list[uint64]::new();
+    $var: $list[uint64] seen <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) { first.push(0); next.push(0); depth.push(0); seen.push(0); i <- i + 1; }
+    $var: $list[uint64] walk <- $list[uint64]::new();
+    $var: $list[uint64] calls <- $list[uint64]::new();
+    calls.push(r.unwrap());
+    seen[r.unwrap()] <- 1;
+    walk.push(r.unwrap());
+    $while (calls.len() > 0) {
+        $var: uint64 u <- calls[calls.len() - 1];
+        $if (next[u] < tree.out[u].len()) {
+            $var: uint64 v <- tree.out[u][next[u]].to;
+            next[u] <- next[u] + 1;
+            $if (seen[v] == 0) { seen[v] <- 1; depth[v] <- depth[u] + 1; first[v] <- walk.len(); walk.push(v); calls.push(v); }
+        } $else {
+            calls.pop();
+            $if (calls.len() > 0) { walk.push(calls[calls.len() - 1]); }
+        }
+    }
+    $var: $list[$list[uint64]] table <- $list[$list[uint64]]::new();
+    table.push(walk);
+    $var: uint64 span <- 2;
+    $while (span <= table[0].len()) {
+        $var: uint64 k <- table.len() - 1;
+        $var: $list[uint64] row <- $list[uint64]::new();
+        i <- 0;
+        $while (i + span <= table[0].len()) {
+            $var: uint64 a <- table[k][i];
+            $var: uint64 b <- table[k][i + span / 2];
+            $if (depth[b] < depth[a]) { row.push(b); } $else { row.push(a); }
+            i <- i + 1;
+        }
+        table.push(row);
+        span <- span * 2;
+    }
+    $var: $list[uint32] answer <- $list[uint32]::new();
+    i <- 0;
+    $while (i < queries.len()) {
+        $var: (uint32, uint32) q <- queries[i];
+        $var: Option[uint64] a <- tree.ids.get(q.0);
+        $var: Option[uint64] b <- tree.ids.get(q.1);
+        $if (a.is_none() || b.is_none()) { $ret Result[$list[uint32], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+        $var: uint64 lo <- first[a.unwrap()];
+        $var: uint64 hi <- first[b.unwrap()];
+        $if (hi < lo) { $var: uint64 t <- lo; lo <- hi; hi <- t; }
+        $var: uint64 level <- 0;
+        $var: uint64 width <- 1;
+        $while (width * 2 <= hi - lo + 1) { width <- width * 2; level <- level + 1; }
+        $var: uint64 x <- table[level][lo];
+        $var: uint64 y <- table[level][hi + 1 - width];
+        $if (depth[y] < depth[x]) { x <- y; }
+        answer.push(tree.vertices[x]);
+        i <- i + 1;
+    }
+    $ret Result[$list[uint32], AlgoError]::Ok(answer);
+}
+# number of spanning trees of the undirected view modulo a prime, from a cofactor of the Laplacian
+$fn: kirchhoff_spanning_tree_count(g: &Graph[uint32], prime: uint64) -> Result[uint64, AlgoError] {
+    $if (prime < 2 || prime > 4294967291) { $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: uint64 n <- g.node_count();
+    $if (n == 0) { $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $if (n == 1) { $ret Result[uint64, AlgoError]::Ok(1); }
+    $var: uint64 m <- n - 1;
+    $var: $list[uint64] a <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < m * m) { a.push(0); i <- i + 1; }
+    # arcs listed in both directions count one undirected edge per pair of arcs
+    $var: uint64 u <- 0;
+    $while (u < n) {
+        i <- 0;
+        $while (i < g.out[u].len()) {
+            $var: uint64 v <- g.out[u][i].to;
+            $if (u != v && u < m) {
+                a[u * m + u] <- (a[u * m + u] + 1) % prime;
+                $if (v < m) { a[u * m + v] <- (a[u * m + v] + prime - 1) % prime; }
+            }
+            i <- i + 1;
+        }
+        u <- u + 1;
+    }
+    $var: uint64 det <- 1;
+    $var: uint64 col <- 0;
+    $while (col < m) {
+        $var: uint64 p <- col;
+        $while (p < m && a[p * m + col] == 0) { p <- p + 1; }
+        $if (p == m) { $ret Result[uint64, AlgoError]::Ok(0); }
+        $if (p != col) {
+            i <- 0;
+            $while (i < m) { list_exchange[uint64](&mut a, p * m + i, col * m + i); i <- i + 1; }
+            det <- (prime - det) % prime;
+        }
+        det <- (det * a[col * m + col]) % prime;
+        # inverse by exponentiation
+        $var: uint64 inv <- 1;
+        $var: uint64 base <- a[col * m + col];
+        $var: uint64 e <- prime - 2;
+        $while (e > 0) { $if ((e & 1) == 1) { inv <- (inv * base) % prime; } base <- (base * base) % prime; e <- e >&s 1; }
+        $var: uint64 row <- col + 1;
+        $while (row < m) {
+            $var: uint64 f <- (a[row * m + col] * inv) % prime;
+            $if (f != 0) {
+                i <- col;
+                $while (i < m) { a[row * m + i] <- (a[row * m + i] + prime - (f * a[col * m + i]) % prime) % prime; i <- i + 1; }
+            }
+            row <- row + 1;
+        }
+        col <- col + 1;
+    }
+    $ret Result[uint64, AlgoError]::Ok(det);
+}
+
+$export: $all;
