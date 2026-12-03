@@ -24,7 +24,7 @@ State of the libraries designed in `docs/non-std/virt`. Code: `vetra/others/virt
 Across packages: the documents' classes are structs with `Type_method` functions, asynchronous operations are plain calls, error payloads are a fault struct beside the documented code, and the `*_error_message` and `*_error_is_retryable` functions are mostly not written. Several documented records are narrower here than in the document.
 
 ## Vulnerability prevention
-`vulnerability-fixes.md` assigns no numbered finding to this area and lists virtualization as not looked at. The packages were read against the rules `VP-ALL-01` to `VP-ALL-07` (a self review, not independent; no fuzzing beyond the WebAssembly truncation and byte change tests). Found and fixed, each with a test in `tests/vdk/virt`:
+`vulnerability-fixes.md` assigns no numbered finding to this area and lists virtualization as not looked at. The packages were read against the rules `VP-ALL-01` to `VP-ALL-07` (a self review, not independent; no fuzzing beyond the WebAssembly truncation and byte change tests). Found and fixed, with tests in `tests/vdk/virt` that pass on the fixed code (they were not run against the old code; the order of copying in block requests and the zero byte refusal for hostnames have no test of their own):
 
 | Fault | Fix |
 | :--- | :--- |
