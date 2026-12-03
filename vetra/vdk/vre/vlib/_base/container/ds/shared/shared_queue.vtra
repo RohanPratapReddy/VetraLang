@@ -1,0 +1,137 @@
+$lang: 6;
+# Bounded first-in first-out and priority queues for producers and consumers on several threads.
+# Waiting operations yield the processor until room or an item appears, the queue closes or the time runs out.
+$import: ./shared_map;
+$import: ../adaptor/ring_deque;
+$import: ../heap/list_heap;
+$import: ../../../sync/primitives/base/primitives;
+$import: ../../../sync/primitives/base/futex;
+
+$enum: QueueFault { Full, Empty, Closed, TimedOut }
+
+$struct: SharedQueue[T] {
+    SpinLock guard;
+    RingDeque[T] items;
+    uint64 limit;
+    bool closed;
+}
+
+$impl: SharedQueue[T] {
+    # a limit of zero means unbounded
+    $fn: new(limit: uint64) -> SharedQueue[T] {
+        $ret SharedQueue[T] { guard: SpinLock_new(), items: RingDeque[T]::new(), limit: limit, closed: false };
+    }
+    $mtd: len() -> uint64 {
+        shared_enter(&$cslf.guard);
+        $var: uint64 n <- $cslf.items.len();
+        SpinLock_unlock(&$cslf.guard);
+        $ret n;
+    }
+    $mtd: try_push(value: T) -> Result[bool, QueueFault] {
+        shared_enter(&$cslf.guard);
+        $if ($cslf.closed) { SpinLock_unlock(&$cslf.guard); $ret Result[bool, QueueFault]::Err(QueueFault::Closed); }
+        $if ($cslf.limit != 0 && $cslf.items.len() >= $cslf.limit) { SpinLock_unlock(&$cslf.guard); $ret Result[bool, QueueFault]::Err(QueueFault::Full); }
+        $cslf.items.push_back(value);
+        SpinLock_unlock(&$cslf.guard);
+        $ret Result[bool, QueueFault]::Ok(true);
+    }
+    # a closed queue still hands out the items it holds
+    $mtd: try_pop() -> Result[T, QueueFault] {
+        shared_enter(&$cslf.guard);
+        $var: bool shut <- $cslf.closed;
+        $var: Option[T] taken <- $cslf.items.pop_front();
+        SpinLock_unlock(&$cslf.guard);
+        $match: taken {
+            Option[T]::Some(v) => { $ret Result[T, QueueFault]::Ok(v); },
+            Option[T]::None => {
+                $if (shut) { $ret Result[T, QueueFault]::Err(QueueFault::Closed); }
+                $ret Result[T, QueueFault]::Err(QueueFault::Empty);
+            },
+        }
+    }
+    $mtd: push_wait(value: T, timeout_ns: uint64) -> Result[bool, QueueFault] {
+        $var: uint64 deadline <- sync_deadline(timeout_ns);
+        $loop {
+            $match: $cslf.try_push(value) {
+                Result[bool, QueueFault]::Ok(done) => { $ret Result[bool, QueueFault]::Ok(done); },
+                Result[bool, QueueFault]::Err(e) => { $if (e != QueueFault::Full) { $ret Result[bool, QueueFault]::Err(e); } },
+            }
+            $if (sync_expired(deadline)) { $break; }
+            sync_yield();
+        }
+        $ret Result[bool, QueueFault]::Err(QueueFault::TimedOut);
+    }
+    $mtd: pop_wait(timeout_ns: uint64) -> Result[T, QueueFault] {
+        $var: uint64 deadline <- sync_deadline(timeout_ns);
+        $loop {
+            $match: $cslf.try_pop() {
+                Result[T, QueueFault]::Ok(v) => { $ret Result[T, QueueFault]::Ok(v); },
+                Result[T, QueueFault]::Err(e) => { $if (e != QueueFault::Empty) { $ret Result[T, QueueFault]::Err(e); } },
+            }
+            $if (sync_expired(deadline)) { $break; }
+            sync_yield();
+        }
+        $ret Result[T, QueueFault]::Err(QueueFault::TimedOut);
+    }
+    $mtd: close() -> void {
+        shared_enter(&$cslf.guard);
+        $cslf.closed <- true;
+        SpinLock_unlock(&$cslf.guard);
+    }
+}
+
+$struct: SharedPriorityQueue[T] {
+    SpinLock guard;
+    PriorityList[T] items;
+    bool closed;
+}
+
+$impl: SharedPriorityQueue[T] {
+    # first(a, b) is true when a must leave before b
+    $fn: new(first: Fn(T, T) -> bool) -> SharedPriorityQueue[T] {
+        $ret SharedPriorityQueue[T] { guard: SpinLock_new(), items: PriorityList[T]::new(first), closed: false };
+    }
+    $mtd: len() -> uint64 {
+        shared_enter(&$cslf.guard);
+        $var: uint64 n <- $cslf.items.len();
+        SpinLock_unlock(&$cslf.guard);
+        $ret n;
+    }
+    $mtd: push(value: T) -> Result[bool, QueueFault] {
+        shared_enter(&$cslf.guard);
+        $if ($cslf.closed) { SpinLock_unlock(&$cslf.guard); $ret Result[bool, QueueFault]::Err(QueueFault::Closed); }
+        $cslf.items.push(value);
+        SpinLock_unlock(&$cslf.guard);
+        $ret Result[bool, QueueFault]::Ok(true);
+    }
+    $mtd: try_pop() -> Result[T, QueueFault] {
+        shared_enter(&$cslf.guard);
+        $var: bool shut <- $cslf.closed;
+        $var: Option[T] taken <- $cslf.items.pop();
+        SpinLock_unlock(&$cslf.guard);
+        $match: taken {
+            Option[T]::Some(v) => { $ret Result[T, QueueFault]::Ok(v); },
+            Option[T]::None => {
+                $if (shut) { $ret Result[T, QueueFault]::Err(QueueFault::Closed); }
+                $ret Result[T, QueueFault]::Err(QueueFault::Empty);
+            },
+        }
+    }
+    $mtd: pop_wait(timeout_ns: uint64) -> Result[T, QueueFault] {
+        $var: uint64 deadline <- sync_deadline(timeout_ns);
+        $loop {
+            $match: $cslf.try_pop() {
+                Result[T, QueueFault]::Ok(v) => { $ret Result[T, QueueFault]::Ok(v); },
+                Result[T, QueueFault]::Err(e) => { $if (e != QueueFault::Empty) { $ret Result[T, QueueFault]::Err(e); } },
+            }
+            $if (sync_expired(deadline)) { $break; }
+            sync_yield();
+        }
+        $ret Result[T, QueueFault]::Err(QueueFault::TimedOut);
+    }
+    $mtd: close() -> void {
+        shared_enter(&$cslf.guard);
+        $cslf.closed <- true;
+        SpinLock_unlock(&$cslf.guard);
+    }
+}

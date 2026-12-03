@@ -1,0 +1,159 @@
+$lang: 6;
+# Containers that several threads may use at once. Each holds one spin lock; every operation takes it, so each
+# operation is atomic by itself and a sequence of operations is not. Functions passed in run while the lock is
+# held and must not use the same container.
+$import: ../assoc_flat/index_map;
+$import: ../linear/list_ops;
+$import: ../../../sync/primitives/base/primitives;
+$import: ../../../sync/primitives/base/futex;
+
+$fn: shared_enter(guard: &SpinLock) -> void {
+    $while (!SpinLock_try_lock(guard)) { sync_yield(); }
+}
+
+$struct: SharedMap[K, V] {
+    SpinLock guard;
+    IndexedMap[K, V] table;
+}
+
+$impl: SharedMap[K, V] {
+    $fn: new() -> SharedMap[K, V] { $ret SharedMap[K, V] { guard: SpinLock_new(), table: IndexedMap[K, V]::new() }; }
+
+    $mtd: len() -> uint64 {
+        shared_enter(&$cslf.guard);
+        $var: uint64 n <- $cslf.table.len();
+        SpinLock_unlock(&$cslf.guard);
+        $ret n;
+    }
+    $mtd: get(key: K) -> Option[V] {
+        shared_enter(&$cslf.guard);
+        $var: Option[V] found <- $cslf.table.get(key);
+        SpinLock_unlock(&$cslf.guard);
+        $ret found;
+    }
+    $mtd: contains_key(key: K) -> bool {
+        shared_enter(&$cslf.guard);
+        $var: bool found <- $cslf.table.contains_key(key);
+        SpinLock_unlock(&$cslf.guard);
+        $ret found;
+    }
+    # returns the value replaced
+    $mtd: insert(key: K, value: V) -> Option[V] {
+        shared_enter(&$cslf.guard);
+        $var: (uint64, Option[V]) done <- $cslf.table.insert(key, value);
+        SpinLock_unlock(&$cslf.guard);
+        $ret done.1;
+    }
+    $mtd: insert_if_absent(key: K, value: V) -> bool {
+        shared_enter(&$cslf.guard);
+        $var: bool absent <- !$cslf.table.contains_key(key);
+        $if (absent) { $cslf.table.insert(key, value); }
+        SpinLock_unlock(&$cslf.guard);
+        $ret absent;
+    }
+    $mtd: get_or_insert_with(key: K, make: Fn() -> V) -> V {
+        shared_enter(&$cslf.guard);
+        $var: V value <- $cslf.table.get_or_insert_with(key, make);
+        SpinLock_unlock(&$cslf.guard);
+        $ret value;
+    }
+    $mtd: modify(key: K, change: Fn(V) -> V) -> bool {
+        shared_enter(&$cslf.guard);
+        $var: bool done <- $cslf.table.modify(key, change);
+        SpinLock_unlock(&$cslf.guard);
+        $ret done;
+    }
+    $mtd: remove(key: K) -> Option[V] {
+        shared_enter(&$cslf.guard);
+        $var: Option[V] old <- $cslf.table.swap_remove(key);
+        SpinLock_unlock(&$cslf.guard);
+        $ret old;
+    }
+    $mtd: clear() -> void {
+        shared_enter(&$cslf.guard);
+        $cslf.table.clear();
+        SpinLock_unlock(&$cslf.guard);
+    }
+    # the keys present at one instant
+    $mtd: keys_snapshot() -> $list[K] {
+        shared_enter(&$cslf.guard);
+        $var: $list[K] out <- list_duplicate[K](&$cslf.table.keys);
+        SpinLock_unlock(&$cslf.guard);
+        $ret out;
+    }
+}
+
+$struct: SharedSet[T] {
+    SharedMap[T, bool] map;
+}
+
+$impl: SharedSet[T] {
+    $fn: new() -> SharedSet[T] { $ret SharedSet[T] { map: SharedMap[T, bool]::new() }; }
+    $mtd: len() -> uint64 { $ret $cslf.map.len(); }
+    # true when the value was not already present
+    $mtd: add(value: T) -> bool { $ret $cslf.map.insert_if_absent(value, true); }
+    $mtd: contains(value: T) -> bool { $ret $cslf.map.contains_key(value); }
+    $mtd: remove(value: T) -> bool { $ret $cslf.map.remove(value).is_some(); }
+    $mtd: clear() -> void { $cslf.map.clear(); }
+    $mtd: snapshot() -> $list[T] { $ret $cslf.map.keys_snapshot(); }
+}
+
+# a list whose readers work on private copies, so that iteration never sees a later change
+$struct: SnapshotList[T] {
+    SpinLock guard;
+    $list[T] items;
+}
+
+$impl: SnapshotList[T] {
+    $fn: new() -> SnapshotList[T] { $ret SnapshotList[T] { guard: SpinLock_new(), items: $list[T]::new() }; }
+    $mtd: len() -> uint64 {
+        shared_enter(&$cslf.guard);
+        $var: uint64 n <- $cslf.items.len();
+        SpinLock_unlock(&$cslf.guard);
+        $ret n;
+    }
+    $mtd: snapshot() -> $list[T] {
+        shared_enter(&$cslf.guard);
+        $var: $list[T] out <- list_duplicate[T](&$cslf.items);
+        SpinLock_unlock(&$cslf.guard);
+        $ret out;
+    }
+    $mtd: get(index: uint64) -> Option[T] {
+        shared_enter(&$cslf.guard);
+        $var: Option[T] found <- list_get[T](&$cslf.items, index);
+        SpinLock_unlock(&$cslf.guard);
+        $ret found;
+    }
+    $mtd: push(value: T) -> void {
+        shared_enter(&$cslf.guard);
+        $cslf.items.push(value);
+        SpinLock_unlock(&$cslf.guard);
+    }
+    $mtd: add_if_absent(value: T) -> bool {
+        shared_enter(&$cslf.guard);
+        $var: uint64 i <- 0;
+        $var: bool found <- false;
+        $while (i < $cslf.items.len() && !found) { found <- $cslf.items[i] == value; i <- i + 1; }
+        $if (!found) { $cslf.items.push(value); }
+        SpinLock_unlock(&$cslf.guard);
+        $ret !found;
+    }
+    $mtd: set(index: uint64, value: T) -> bool {
+        shared_enter(&$cslf.guard);
+        $var: bool inside <- index < $cslf.items.len();
+        $if (inside) { $cslf.items[index] <- value; }
+        SpinLock_unlock(&$cslf.guard);
+        $ret inside;
+    }
+    $mtd: remove_at(index: uint64) -> bool {
+        shared_enter(&$cslf.guard);
+        $var: bool inside <- index < $cslf.items.len();
+        $if (inside) {
+            $var: uint64 i <- index;
+            $while (i + 1 < $cslf.items.len()) { $cslf.items[i] <- $cslf.items[i + 1]; i <- i + 1; }
+            $cslf.items.pop();
+        }
+        SpinLock_unlock(&$cslf.guard);
+        $ret inside;
+    }
+}
