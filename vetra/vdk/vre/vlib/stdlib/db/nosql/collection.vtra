@@ -132,7 +132,7 @@ $fn:"ns_insert"(&NsColl c, &[uint8] json, &uint64 id) -> int64 {
         i <- c.next_id; c.next_id += 1;
         $var: Arr[uint8:24] tmp;
         $var: uint64 n <- 0;
-        $while (i > 0) { tmp[n] <- ('0' + i % 10) as uint8; i //= 10; n += 1; }
+        $while (i > 0) { tmp[n] <- ('0' + i % 10) as uint8; i <- i // 10; n += 1; }
         $while (n > 0) { n -= 1; nb_byte(&w, tmp[n] as uint64); }
         $if (empty == 0) { nb_byte(&w, ','); }
         nb_str(&w, json[start:json.len()]);
@@ -319,7 +319,7 @@ $fn:"nb_dec"(&NsBuf w, int64 v) {
     $var: uint64 r <- 0;
     $if (v < 0) { nb_byte(w, '-'); r <- (0 - v) as uint64; } $else { r <- v as uint64; }
     $if (r == 0) { nb_byte(w, '0'); $ret; }
-    $while (r > 0) { tmp[n] <- ('0' + r % 10) as uint8; r //= 10; n += 1; }
+    $while (r > 0) { tmp[n] <- ('0' + r % 10) as uint8; r <- r // 10; n += 1; }
     $while (n > 0) { n -= 1; nb_byte(w, tmp[n] as uint64); }
     $ret;
 }

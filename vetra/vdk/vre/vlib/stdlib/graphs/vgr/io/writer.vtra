@@ -74,7 +74,7 @@ $fn:"vgr_write"(&VgrView v, &VgrMem mm, &[uint64] pool, uint64 topo_codec, uint6
             l <- vgr_put_u32s(o, pos, pool, mm.o_par, n) - pos;
         }
         $if (l == 0) { $ret ERR_VGR_ARGUMENT; }
-        v.len()[i] <- l;
+        v.len[i] <- l;
         v.check[i] <- vgr_fnv(o, pos, l);
         pos <- pos + l;
         i += 1;
@@ -92,7 +92,7 @@ $fn:"vgr_write"(&VgrView v, &VgrMem mm, &[uint64] pool, uint64 topo_codec, uint6
         $while (i < cnt) {
             tp <- 96 + i * 16;
             vgr_zero(o, tp, 16);
-            vgr_put32(o, tp, v.tag[i]); vgr_put32(o, tp + 4, v.len()[i]); vgr_put32(o, tp + 8, v.check[i]); o[tp + 12] <- v.codec[i] as uint8;
+            vgr_put32(o, tp, v.tag[i]); vgr_put32(o, tp + 4, v.len[i]); vgr_put32(o, tp + 8, v.check[i]); o[tp + 12] <- v.codec[i] as uint8;
             i += 1;
         }
         *outlen <- pos;
@@ -103,7 +103,7 @@ $fn:"vgr_write"(&VgrView v, &VgrMem mm, &[uint64] pool, uint64 topo_codec, uint6
         i <- 0;
         $while (i < cnt) {
             tp <- ts + i * 16;
-            vgr_put32(o, tp, v.tag[i]); vgr_put32(o, tp + 4, v.len()[i]); vgr_put32(o, tp + 8, v.check[i]); o[tp + 12] <- v.codec[i] as uint8;
+            vgr_put32(o, tp, v.tag[i]); vgr_put32(o, tp + 4, v.len[i]); vgr_put32(o, tp + 8, v.check[i]); o[tp + 12] <- v.codec[i] as uint8;
             i += 1;
         }
         tp <- ts + 16 * cnt;

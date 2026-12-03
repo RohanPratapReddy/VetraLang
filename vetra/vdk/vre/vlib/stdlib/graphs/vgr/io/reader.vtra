@@ -45,14 +45,14 @@ $fn:"vgr_open_view"(&[uint8] f, &VgrView v, &VgrMem mm) -> int64 {
     i <- 0; $while (i < cnt) { $if (exp[i] != v.tag[i]) { $ret ERR_VGR_SECTION_TABLE; } i += 1; }
     ix <- vgr_find(v, VGR_TAG_SCHM);
     $if (ix >= 0) {
-        r <- vgr_schema_read(f, v.off[ix as uint64], v.len()[ix as uint64], v);
+        r <- vgr_schema_read(f, v.off[ix as uint64], v.len[ix as uint64], v);
         $if (r != 0) { $ret r; }
     } $else { r <- vgr_schema_layout(v); }
     $if ((v.node_fields > 0) != ((flags & VGR_F_NODE_SCHEMA) != 0)) { $ret ERR_VGR_BAD_FLAGS; }
     $if ((v.edge_mode != 0) != ((flags & VGR_F_EDGE_SCHEMA) != 0)) { $ret ERR_VGR_BAD_FLAGS; }
     $if ((v.edge_mode != 0) != ((flags & VGR_F_WEIGHTED) != 0)) { $ret ERR_VGR_BAD_FLAGS; }
     ix <- vgr_find(v, VGR_TAG_ORDR);
-    levels <- vgr_order_levels(f, v.off[ix as uint64], v.len()[ix as uint64]);
+    levels <- vgr_order_levels(f, v.off[ix as uint64], v.len[ix as uint64]);
     $if (levels == VGR_ALL || levels > v.n + 1) { $ret ERR_VGR_ORDER; }
     vgr_mem_layout(mm, v.n, v.m, levels, v.node_fields, v.pcols);
     $ret VGR_OK;
@@ -63,17 +63,17 @@ $fn:"vgr_load"(&[uint8] f, &VgrView v, &VgrMem mm, &[uint64] pool, &[uint64] scr
     $var: int64 ix <- 0;
     $if ((pool.len() as uint64) < mm.total || (scratch.len() as uint64) < 3 * mm.n + 16) { $ret ERR_VGR_CAPACITY; }
     ix <- vgr_find(v, VGR_TAG_ORDR);
-    r <- vgr_order_read(f, v.off[ix as uint64], v.len()[ix as uint64], v, mm, pool, scratch);
+    r <- vgr_order_read(f, v.off[ix as uint64], v.len[ix as uint64], v, mm, pool, scratch);
     $if (r != 0) { $ret r; }
     ix <- vgr_find(v, VGR_TAG_TOPO);
-    r <- vgr_topo_read(f, v.off[ix as uint64], v.len()[ix as uint64], v, mm, pool, scratch);
+    r <- vgr_topo_read(f, v.off[ix as uint64], v.len[ix as uint64], v, mm, pool, scratch);
     $if (r != 0) { $ret r; }
     ix <- vgr_find(v, VGR_TAG_NODE);
-    r <- vgr_nodes_read(f, v.off[ix as uint64], v.len()[ix as uint64], v, mm, pool, mm.n);
+    r <- vgr_nodes_read(f, v.off[ix as uint64], v.len[ix as uint64], v, mm, pool, mm.n);
     $if (r != 0) { $ret r; }
     ix <- vgr_find(v, VGR_TAG_EDGE);
     $if (ix >= 0) {
-        r <- vgr_edges_read(f, v.off[ix as uint64], v.len()[ix as uint64], v, mm, pool);
+        r <- vgr_edges_read(f, v.off[ix as uint64], v.len[ix as uint64], v, mm, pool);
         $if (r != 0) { $ret r; }
     } $else {
         pool[mm.o_off] <- 0;

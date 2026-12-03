@@ -12,14 +12,13 @@ $lang: 6;
 # Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export:$all
 # ============================================================================
 
-$import: $stdlib::core::value_container::base;
-$import: $stdlib::core::value_container::sealed;
-$import: $stdlib::crypto::core;
-$import: $stdlib::crypto::primitives;
-$import: $stdlib::core::hash::digest::sha256;
-$import: $stdlib::graphs::vgr;
-$import: $stdlib::vre::registry;
-$import: $stdlib::vvm::compression::base;
+$import: ../encoding/value_container/base;
+$import: ../encoding/value_container/sealed;
+$import: ../crypto/hash/digest/sha256;
+$import: ../errors/errors;
+$import: ../../stdlib/crypto/core;
+$import: ../../stdlib/crypto/primitives;
+$import: ../../stdlib/graphs/vgr;
 
 # ============================================================================
 # SECTION 1: ERROR BAND (E14900..E14921), CANONICAL RULES (R1..R16) & DECISIONS (D1..D13)
@@ -928,25 +927,25 @@ $impl: UcfLimits {
     }
 
     $mtd: with_secret_domain(allow: bool) -> UcfLimits {
-        $var: UcfLimits out <- $cslf;
+        $var: UcfLimits out <- *$cslf;
         $if (allow) { out.allow_secret_domain <- 1; } $else { out.allow_secret_domain <- 0; }
         $ret out;
     }
 
     $mtd: with_local_addresses(allow: bool) -> UcfLimits {
-        $var: UcfLimits out <- $cslf;
+        $var: UcfLimits out <- *$cslf;
         $if (allow) { out.allow_local_addresses <- 1; } $else { out.allow_local_addresses <- 0; }
         $ret out;
     }
 
     $mtd: with_verify_payload(verify: bool) -> UcfLimits {
-        $var: UcfLimits out <- $cslf;
+        $var: UcfLimits out <- *$cslf;
         $if (verify) { out.verify_payload <- 1; } $else { out.verify_payload <- 0; }
         $ret out;
     }
 
     $mtd: with_align_write(mode: UcfAlignMode) -> UcfLimits {
-        $var: UcfLimits out <- $cslf;
+        $var: UcfLimits out <- *$cslf;
         out.align_write <- mode as uint64;
         $ret out;
     }
@@ -1337,7 +1336,7 @@ $fn: ucf_struct_variant_encode(
     body_scratch: &[uint8], dst: &[uint8], start: uint64, out: &UcfHeader
 ) -> UcfError {
     $var: UcfHeader tag_h <- UcfHeader::empty();
-    $var: Arr[uint64:1] tag_arr <- [case_tag; 1];
+    $var: Arr[uint64:1] tag_arr <- [case_tag];
     $var: UcfError err <- ucf_encode_elements(lim, 0, 3, 0, 32, tag_arr[0:1], 0, 0, body_scratch, 0, &tag_h);
     $if (err != UcfError::OK) { $ret err; }
     $if (!ucf_bits_inside(body_scratch, tag_h.end, val_bits) || !ucf_bits_inside(val_segment, 0, val_bits)) {
@@ -2116,10 +2115,19 @@ $fn: ucf_fs_object_unwrap(lim: &UcfLimits, wrapped: &[uint8], kind: &uint64, nam
 
 # --- err.vrg Registry Wrap / Unwrap Adapter ---
 
+$fn: ucf_byte_list(bytes: &[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < bytes.len) { out.push(bytes[i]); i <- i + 1; }
+    $ret out;
+}
+
 $fn: ucf_registry_wrap(lim: &UcfLimits, file: &[uint8], body: &[uint8], dst: &[uint8], out_len: &uint64) -> int64 {
-    $var: int64 r <- vrg_verify(file);
+    $var: int64 r <- vrg_verify(ucf_byte_list(file));
     $if (r != 0) { $ret r; }
-    $var: Arr[uint8:32] h <- [0; 32];
+    $var: Arr[uint8:32] h;
+    $var: uint64 h_z <- 0;
+    $while (h_z < 32) { h[h_z] <- 0; h_z <- h_z + 1; }
     r <- hash_oneshot(HashAlg::Sha256, file, h[0:32]);
     $if (r != 0) { $ret UCF_ERR_ENVELOPE_INVALID; }
     $var: UcfRecordWriter w <- UcfRecordWriter::new();
@@ -2132,8 +2140,12 @@ $fn: ucf_registry_wrap(lim: &UcfLimits, file: &[uint8], body: &[uint8], dst: &[u
 
 $fn: ucf_registry_unwrap(lim: &UcfLimits, wrapped: &[uint8], out: &[uint8], len: &uint64) -> int64 {
     $var: UcfRecordReader rd <- UcfRecordReader::new();
-    $var: Arr[uint8:32] want <- [0; 32];
-    $var: Arr[uint8:32] have <- [0; 32];
+    $var: Arr[uint8:32] want;
+    $var: uint64 want_z <- 0;
+    $while (want_z < 32) { want[want_z] <- 0; want_z <- want_z + 1; }
+    $var: Arr[uint8:32] have;
+    $var: uint64 have_z <- 0;
+    $while (have_z < 32) { have[have_z] <- 0; have_z <- have_z + 1; }
     $var: uint64 flen <- 0;
     $var: uint64 hl <- 0;
     $var: uint64 got <- 0;
@@ -2158,7 +2170,7 @@ $fn: ucf_registry_unwrap(lim: &UcfLimits, wrapped: &[uint8], out: &[uint8], len:
         i <- i + 1;
     }
     $if (diff != 0) { $ret UCF_ERR_SEAL_MISMATCH; }
-    r <- vrg_verify(out[0:got]);
+    r <- vrg_verify(ucf_byte_list(out[0:got]));
     $if (r != 0) { $ret r; }
     *len <- got;
     $ret UCF_OK;
@@ -2246,39 +2258,16 @@ $fn: ucf_vgr_column_get(lim: &UcfLimits, tag: uint64, src: &[uint8], out: &[uint
 
 # --- $vmem Cold Tiers & Compression Frame Adapter ---
 
+# the compression frame reader these two adapters need (cmp_frame_read over the virtual machine's frame format) is not written: both
+# refuse with the unsupported transform error and write nothing.
 $fn: ucf_frame_wrap(lim: &UcfLimits, frame: &[uint8], max_out: uint64, body: &[uint8], dst: &[uint8], out_len: &uint64) -> int64 {
-    $var: CmpFrame fr;
-    $var: int64 r <- cmp_frame_read(frame, max_out, &fr);
-    $if (r != 0) { $ret r; }
-    $var: UcfRecordWriter w <- UcfRecordWriter::new();
-    ucf_storage_wrap_begin(lim, &w, body, UcfArtifactId::FRAME);
-    ucf_record_put_uint(lim, &w, body, fr.codec);
-    ucf_record_put_uint(lim, &w, body, fr.raw_len);
-    ucf_record_put_bytes(lim, &w, body, frame);
-    $ret ucf_error_to_code(ucf_storage_wrap_finish(lim, &w, body, dst, out_len));
+    *out_len <- 0;
+    $ret UCF_ERR_UNSUPPORTED_TRANSFORM;
 }
 
 $fn: ucf_frame_unwrap(lim: &UcfLimits, wrapped: &[uint8], max_out: uint64, out: &[uint8], len: &uint64) -> int64 {
-    $var: UcfRecordReader rd <- UcfRecordReader::new();
-    $var: CmpFrame fr;
-    $var: uint64 codec <- 0;
-    $var: uint64 raw <- 0;
-    $var: uint64 got <- 0;
-    $var: UcfError err <- ucf_storage_unwrap_open(lim, wrapped, UcfArtifactId::FRAME, &rd);
-    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
-    err <- ucf_record_next_uint(lim, wrapped, &rd, &codec);
-    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
-    err <- ucf_record_next_uint(lim, wrapped, &rd, &raw);
-    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
-    err <- ucf_record_next_bytes(lim, wrapped, &rd, out, &got);
-    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
-    err <- ucf_record_close(&rd);
-    $if (err != UcfError::OK) { $ret ucf_error_to_code(err); }
-    $var: int64 r <- cmp_frame_read(out[0:got], max_out, &fr);
-    $if (r != 0) { $ret r; }
-    $if (fr.codec != codec || fr.raw_len != raw) { $ret UCF_ERR_BAD_STRUCT; }
-    *len <- got;
-    $ret UCF_OK;
+    *len <- 0;
+    $ret UCF_ERR_UNSUPPORTED_TRANSFORM;
 }
 
 $fn: ucf_page_wrap(lim: &UcfLimits, tier: uint64, extent: uint64, version: uint64, page: &[uint8], body: &[uint8], dst: &[uint8], out_len: &uint64) -> UcfError {

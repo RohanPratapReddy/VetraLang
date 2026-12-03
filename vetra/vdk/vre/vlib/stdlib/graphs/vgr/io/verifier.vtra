@@ -39,7 +39,7 @@ $fn:"vgr_verify"(&[uint8] f, &VgrView v, &VgrMem mm, &[uint64] pool, &[uint64] s
     i <- 0;
     $while (i < v.count) {
         $if (v.codec[i] != 0) { $ret ERR_VGR_UNSUPPORTED; }
-        $if (vgr_fnv(f, v.off[i], v.len()[i]) != v.check[i]) { $ret ERR_VGR_SECTION_CHECK; }
+        $if (vgr_fnv(f, v.off[i], v.len[i]) != v.check[i]) { $ret ERR_VGR_SECTION_CHECK; }
         i += 1;
     }
     vgr_hashes(f, v, hc[0:32], hf[0:32]);
@@ -144,14 +144,14 @@ $fn:"vgr_verify"(&[uint8] f, &VgrView v, &VgrMem mm, &[uint64] pool, &[uint64] s
     ix <- vgr_find(v, VGR_TAG_INDX);
     $if (ix >= 0) {
         p <- v.off[ix as uint64];
-        $if (v.len()[ix as uint64] != vgr_align8(8 + n * 4) || vgr_get32(f, p) != n || vgr_get32(f, p + 4) != 0) { $ret ERR_VGR_INDEX; }
+        $if (v.len[ix as uint64] != vgr_align8(8 + n * 4) || vgr_get32(f, p) != n || vgr_get32(f, p + 4) != 0) { $ret ERR_VGR_INDEX; }
         i <- 0;
         $while (i < n) { $if (vgr_get32(f, p + 8 + i * 4) != pool[mm.o_pos + i]) { $ret ERR_VGR_INDEX; } i += 1; }
     }
     ix <- vgr_find(v, VGR_TAG_PARN);
     $if (ix >= 0) {
         p <- v.off[ix as uint64];
-        $if (v.len()[ix as uint64] != vgr_align8(n * 4)) { $ret ERR_VGR_INDEX; }
+        $if (v.len[ix as uint64] != vgr_align8(n * 4)) { $ret ERR_VGR_INDEX; }
         i <- 0;
         $while (i < n) { $if (vgr_get32(f, p + i * 4) != pool[mm.o_par + i]) { $ret ERR_VGR_INDEX; } i += 1; }
     }

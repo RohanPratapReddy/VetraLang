@@ -133,21 +133,21 @@ $fn:"vgr_view_open"(&[uint8] f, &VgrView v) -> int64 {
     i <- 0;
     $while (i < cnt) {
         v.tag[i] <- vgr_get32(f, tb + i * 16);
-        v.len()[i] <- vgr_get32(f, tb + i * 16 + 4);
+        v.len[i] <- vgr_get32(f, tb + i * 16 + 4);
         v.check[i] <- vgr_get32(f, tb + i * 16 + 8);
         v.codec[i] <- f[tb + i * 16 + 12] as uint64;
         $if (f[tb + i * 16 + 13] != 0 || f[tb + i * 16 + 14] != 0 || f[tb + i * 16 + 15] != 0) { $ret ERR_VGR_RESERVED_NONZERO; }
         v.off[i] <- pos;
-        $if (pos + v.len()[i] > f.len()) { $ret ERR_VGR_TRUNCATED; }
-        pos <- vgr_align8(pos + v.len()[i]);
+        $if (pos + v.len[i] > f.len()) { $ret ERR_VGR_TRUNCATED; }
+        pos <- vgr_align8(pos + v.len[i]);
         i += 1;
     }
     $if (v.streaming == 0) {
         $if (vgr_align8(tb + cnt * 16) + 0 > f.len()) { $ret ERR_VGR_TRUNCATED; }
-        $if (cnt > 0 && v.off[cnt - 1] + v.len()[cnt - 1] != f.len()) { $ret ERR_VGR_TRAILING_BYTES; }
+        $if (cnt > 0 && v.off[cnt - 1] + v.len[cnt - 1] != f.len()) { $ret ERR_VGR_TRAILING_BYTES; }
         $if (cnt == 0 && f.len() != 96) { $ret ERR_VGR_TRAILING_BYTES; }
     } $else {
-        $if (cnt > 0 && v.off[cnt - 1] + v.len()[cnt - 1] > end) { $ret ERR_VGR_TRAILER; }
+        $if (cnt > 0 && v.off[cnt - 1] + v.len[cnt - 1] > end) { $ret ERR_VGR_TRAILER; }
         $if (cnt == 0 && end != 96) { $ret ERR_VGR_TRAILER; }
     }
     $ret VGR_OK;
@@ -161,10 +161,10 @@ $fn:"vgr_leaf"(&[uint8] f, &VgrView v, uint64 i, &[uint8] out, uint64 at) {
     $var: uint64 k <- 0;
     pre[0] <- 0x56; pre[1] <- 0x47; pre[2] <- 0x52; pre[3] <- 0x6C; pre[4] <- 0x65; pre[5] <- 0x61; pre[6] <- 0x66; pre[7] <- 0;
     pre[8] <- (v.tag[i] & 255) as uint8; pre[9] <- ((v.tag[i] >&s 8) & 255) as uint8; pre[10] <- ((v.tag[i] >&s 16) & 255) as uint8; pre[11] <- ((v.tag[i] >&s 24) & 255) as uint8;
-    pre[12] <- (v.len()[i] & 255) as uint8; pre[13] <- ((v.len()[i] >&s 8) & 255) as uint8; pre[14] <- ((v.len()[i] >&s 16) & 255) as uint8; pre[15] <- ((v.len()[i] >&s 24) & 255) as uint8;
+    pre[12] <- (v.len[i] & 255) as uint8; pre[13] <- ((v.len[i] >&s 8) & 255) as uint8; pre[14] <- ((v.len[i] >&s 16) & 255) as uint8; pre[15] <- ((v.len[i] >&s 24) & 255) as uint8;
     hash_sha256_init(&s);
     hash_sha256_update(&s, pre[0:16]);
-    hash_sha256_update(&s, f[v.off[i]:v.off[i] + v.len()[i]]);
+    hash_sha256_update(&s, f[v.off[i]:v.off[i] + v.len[i]]);
     hash_sha256_finish(&s, dg[0:32]);
     k <- 0;
     $while (k < 32) { out[at + k] <- dg[k]; k += 1; }
