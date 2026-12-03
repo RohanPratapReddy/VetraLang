@@ -1,0 +1,83 @@
+$lang: 6;
+# Working with encoded code units: the last character of a byte sequence, character counts and the repair of
+# unpaired halves in sixteen bit text.
+$import: ./string;
+
+$struct: TailScalar {
+    uint32 scalar;
+    uint64 start;
+}
+
+# the character that ends just before position end; None when there is none or the bytes there are not valid
+$fn: utf8_decode_last(raw: &$list[uint8], end: uint64) -> Option[TailScalar] {
+    $if (end == 0 || end > raw.len()) { $ret Option[TailScalar]::None; }
+    $var: uint64 start <- end - 1;
+    $while (start > 0 && end - start < 4 && raw[start] >= 128 && raw[start] < 192) { start <- start - 1; }
+    $var: $list[uint8] part <- [];
+    $var: uint64 i <- start;
+    $while (i < end) { part.push(raw[i]); i <- i + 1; }
+    $if (utf8_validate(part).is_err()) { $ret Option[TailScalar]::None; }
+    $var: uint8 lead <- part[0];
+    $var: uint32 value <- lead as uint32;
+    $var: uint64 length <- 1;
+    $if (lead >= 240) { value <- (lead & 7) as uint32; length <- 4; }
+    $else $if (lead >= 224) { value <- (lead & 15) as uint32; length <- 3; }
+    $else $if (lead >= 192) { value <- (lead & 31) as uint32; length <- 2; }
+    # more than one character in the slice means the last byte was a stray continuation
+    $if (length != part.len()) { $ret Option[TailScalar]::None; }
+    i <- 1;
+    $while (i < length) { value <- (value << 6) | ((part[i] & 63) as uint32); i <- i + 1; }
+    $ret Option[TailScalar]::Some(TailScalar { scalar: value, start: start });
+}
+
+# the number of characters, or None for invalid bytes
+$fn: utf8_scalar_count(raw: &$list[uint8]) -> Option[uint64] {
+    $var: $list[uint8] copy <- [];
+    $var: uint64 count <- 0;
+    $var: uint64 i <- 0;
+    $while (i < raw.len()) {
+        copy.push(raw[i]);
+        $if (raw[i] < 128 || raw[i] >= 192) { count <- count + 1; }
+        i <- i + 1;
+    }
+    $if (utf8_validate(copy).is_err()) { $ret Option[uint64]::None; }
+    $ret Option[uint64]::Some(count);
+}
+
+$fn: utf16_is_high_half(unit: uint16) -> bool { $ret unit >= 55296 && unit <= 56319; }
+$fn: utf16_is_low_half(unit: uint16) -> bool { $ret unit >= 56320 && unit <= 57343; }
+
+$fn: utf16_combine_halves(high: uint16, low: uint16) -> Option[uint32] {
+    $if (!utf16_is_high_half(high) || !utf16_is_low_half(low)) { $ret Option[uint32]::None; }
+    $ret Option[uint32]::Some(65536 + ((((high as uint32) - 55296) << 10) | ((low as uint32) - 56320)));
+}
+
+# position of the first unpaired half, or None when the text is well formed
+$fn: utf16_first_unpaired(units: &$list[uint16]) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < units.len()) {
+        $if (utf16_is_high_half(units[i]) && i + 1 < units.len() && utf16_is_low_half(units[i + 1])) { i <- i + 2; }
+        $else {
+            $if (utf16_is_high_half(units[i]) || utf16_is_low_half(units[i])) { $ret Option[uint64]::Some(i); }
+            i <- i + 1;
+        }
+    }
+    $ret Option[uint64]::None;
+}
+
+# unpaired halves become the replacement character
+$fn: utf16_repair(units: &$list[uint16]) -> $list[uint16] {
+    $var: $list[uint16] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < units.len()) {
+        $if (utf16_is_high_half(units[i]) && i + 1 < units.len() && utf16_is_low_half(units[i + 1])) {
+            out.push(units[i]);
+            out.push(units[i + 1]);
+            i <- i + 2;
+        } $else {
+            $if (utf16_is_high_half(units[i]) || utf16_is_low_half(units[i])) { out.push(65533); } $else { out.push(units[i]); }
+            i <- i + 1;
+        }
+    }
+    $ret out;
+}
