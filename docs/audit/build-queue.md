@@ -8,20 +8,20 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| translation | lowering of other languages | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 | runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
 | tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
+| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 2 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 4 | engines | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 6 | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` | S list |
-| 7 | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | Y list |
+| 1 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 2 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 3 | engines | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 5 | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` | S list |
+| 6 | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | Y list |
+| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -43,10 +43,6 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - One system call number with two argument lists (`E1-1302 $throw`); derived `==` error location; `fabric.vtra` `PipelineKernel`.
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
 
-### Translation (running; resume list in `translational-lowering.md`)
-- C beyond the subset (library calls, `goto`, function pointers, structure parameters and the rest).
-- C++, Rust, Go, Java, JavaScript, TypeScript, Python, Ruby; VBF back to source.
-
 ### R: runtime environment (running; `runtime-environment.md`)
 - Registry writer, dump, document tables, extract and assign; rematerialisation, sealed input, seal policy.
 - Distribution archives, package manager forms, `current` link, scope uninstall; host availability table and probes.
@@ -59,7 +55,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - HTML documents, typed lints, autofix, the front dispatcher, `vetrap`.
 - 8 of 238 formatter property checks fail: do not run `vfmt --write` over the repository.
 
-### L: service libraries (`services.vcf` resume list)
+### L: service libraries (running; `services.vcf` resume list)
 - 185 rows missing and 360 partial at the last count; Brotli not started.
 - Older imitations listed in `libraries.md`.
 
@@ -95,6 +91,11 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Known answer tests missing: XChaCha20-Poly1305, HChaCha20, HKDF, X25519, certificate vectors, negative vector 11.
 - Rematerialisation and cache, `vetra make`, rest of the command matrix; `vcmd/cli` unaudited and its script writes to `/tmp`.
 - Compiler: a child authority's `name_permit` is not checked against its issuer's; some constraints are matched only for recovery (reading only).
+
+### X: translation (`translational-lowering.md`)
+- Not started: Go, JavaScript, TypeScript, Python, Ruby (the last four also need a runtime model; `ruby` and `tsc` absent on this host), VBF back to source.
+- C++, Java, Rust (textual MIR of rustc 1.98.1 only) are small subsets; C and LLVM IR still partial; source maps, rest of the C diagnostics, word form decoder.
+- Compiler: pool blob writer fault, foreign records, external imports, word form writer, recovery records for binary inputs.
 
 ## For the owner (no agent can settle these)
 - Sealing: whether to allow the new certificate and trust tests that the permission classifier denied.
