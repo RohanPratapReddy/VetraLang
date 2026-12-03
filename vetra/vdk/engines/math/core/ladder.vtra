@@ -36,7 +36,7 @@ $fn: eng_hash64(s: str, seed: uint64) -> uint64 {
     $var: uint64 h <- 14695981039346656037 ^ seed;
     $var: uint64 i <- 0;
     $while (i < s.length) {
-        h <- (h ^ (s.byte_at(i) as uint64)) * 1099511628211;
+        h <- (h ^ (s.byte_at(i) as uint64)) *% 1099511628211;
         i <- i + 1;
     }
     $ret h;
@@ -106,11 +106,21 @@ $fn: eng_ipow(base: float64, n: int64) -> float64 {
     $ret r;
 }
 
+# whether the bytes of part stand in s from position at; compared here because the str methods for this trap at run time
+$fn: eng_text_at(s: str, at: uint64, part: str) -> bool {
+    $if (at > s.length || part.length > s.length - at) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < part.length) {
+        $if (s.byte_at(at + i) != part.byte_at(i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
 # True for catalog cells that name a derivative without giving it, such as d/dx[name(x)].
 $fn: eng_is_placeholder_text(s: str) -> bool {
     $if (s.length < 9) { $ret false; }
-    $if (!s.starts_with("d/dx[")) { $ret false; }
-    $ret s.ends_with("(x)]");
+    $ret eng_text_at(s, 0, "d/dx[") && eng_text_at(s, s.length - 4, "(x)]");
 }
 
 $export: $all;

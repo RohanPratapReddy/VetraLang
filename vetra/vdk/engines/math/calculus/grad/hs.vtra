@@ -10,18 +10,18 @@ $const: uint64 GH_PRIME <- 1099511628211;
 
 # tag: 1 rule expression, 2 expression-sheet expression, 3 head name, 4 canonical symbol name. Spaces are ignored.
 $fn: grad_hash(tag: uint8, s: str) -> uint64 {
-    $var: uint64 h <- (GH_BASIS ^ (tag as uint64)) * GH_PRIME;
+    $var: uint64 h <- (GH_BASIS ^ (tag as uint64)) *% GH_PRIME;
     $var: uint64 i <- 0;
-    $while (i < s.len()) {
+    $while (i < s.length) {
         $var: uint8 b <- s.byte_at(i);
-        $if (b != 32) { h <- (h ^ (b as uint64)) * GH_PRIME; }
+        $if (b != 32) { h <- (h ^ (b as uint64)) *% GH_PRIME; }
         i <- i + 1;
     }
     $if (h == 0) { $ret 1; }
     $ret h;
 }
 
-$fn: grad_h2(k: uint64, seed: uint64) -> uint64 { $ret (k >&s 32) ^ ((k >&s 17) * seed); }
+$fn: grad_h2(k: uint64, seed: uint64) -> uint64 { $ret (k >&s 32) ^ ((k >&s 17) *% seed); }
 
 # expression-key table -> row gid (rule id, or 0x80000000 | expression id); 0 = absent
 $fn: grad_ek_find(k: uint64) -> uint32 {

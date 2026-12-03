@@ -531,9 +531,9 @@ $impl: GstAsyncService {
     $mtd: plan(arena: &AstArena, def_id: uint64, wrt: &$list[uint32], mode: uint8, opt: PlanOptions) -> Result[GradPlan, GstFault] {
         $var: Result[bool, GstFault] ad <- $cslf.admit();
         $match: ad { Result[bool, GstFault]::Err(e) => { $ret Result[GradPlan, GstFault]::Err(e); }, Result[bool, GstFault]::Ok(_) => {} }
-        $var: uint64 key <- (def_id * 0x9E3779B97F4A7C15) ^ (opt.mode as uint64) ^ $cslf.tree.sha;
+        $var: uint64 key <- (def_id *% 0x9E3779B97F4A7C15) ^ (opt.mode as uint64) ^ $cslf.tree.sha;
         $var: uint64 w <- 0;
-        $while (w < wrt.len()) { key <- (key ^ (wrt[w] as uint64)) * 1099511628211; w <- w + 1; }
+        $while (w < wrt.len()) { key <- (key ^ (wrt[w] as uint64)) *% 1099511628211; w <- w + 1; }
         $var: uint64 i <- 0;
         $while (i < $cslf.plans.len()) {
             $if ($cslf.plans[i].def_id == def_id && $cslf.plans[i].stale == 0 && $cslf.plans[i].plan_hash == key) {
