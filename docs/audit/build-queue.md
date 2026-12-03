@@ -7,7 +7,6 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| virtualization | virtualization libraries | `docs/non-std/virt` | library packages as the documents name them; no host changes |
 
 ## Queued, in order
 | Order | Item | Design | Code | Note |
@@ -21,6 +20,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | 7 | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt}` | verify and inspect done; resume list in `docs/audit/seal-and-cli.md` |
 | 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | archive, package, lint, doc, test tools done; resume list in `docs/audit/development-tools.md` |
 | 9 | runtime environment | `docs/platform/vre` | `vdk/vre` | parts without the virtual machine done; resume list in `docs/audit/runtime-environment.md` |
+| 10 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | pure logic subset done; resume list in `docs/audit/virtualization.md` |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -40,3 +40,4 @@ Held item A overlaps the engines item on `docs/engines/{debug,execution,interpre
 - Second rounds are not started automatically until the owner has compiled locally or says to.
 - Library faults found by the runtime item (system and service items): `hash_sha256_finish` traps when 56 to 63 bytes are buffered; `vrg_fnv` traps on multiply overflow; `vrg_find_name` returns the first hash match without comparing the name; native fs, the vndi providers and facade and `ucf.vtra` do not compile.
 - Design faults for the owner: `docs/platform/vre` page 4 dependency table breaks its own layering rule; its lazy counts disagree; page 5 section 13.1 `engine: { jit: tiered }` contradicts the boolean key.
+- `docs/non-std/net` edge and `docs/non-std/sys` cluster, streaming, observability and distributed storage libraries: no implementation found. `QuotaController` and `stdio/direct/raw.vtra` do not compile (system libraries item).
