@@ -1,0 +1,62 @@
+$lang: 6;
+# dense.vtra : fully connected layer on single samples: output = weights times input plus bias, weights stored row
+# after row (outputs rows of inputs values).
+
+$enum: LearningError : uint16 {
+    ERR_LEARNING_SHAPE = 1,
+    ERR_LEARNING_ARGUMENT = 2
+}
+
+$struct: DenseLayer {
+    uint64 inputs;
+    uint64 outputs;
+    $list[float64] weights;
+    $list[float64] bias;
+}
+
+$fn: dense_check(layer: &DenseLayer) -> Result[bool, LearningError] {
+    $if (layer.inputs == 0 || layer.outputs == 0 || layer.weights.len() != layer.inputs * layer.outputs || layer.bias.len() != layer.outputs) { $ret Err(LearningError::ERR_LEARNING_SHAPE); }
+    $ret Ok(true);
+}
+
+$fn: dense_forward(layer: &DenseLayer, input: &$list[float64]) -> Result[$list[float64], LearningError] {
+    dense_check(layer)?;
+    $if (input.len() != layer.inputs) { $ret Err(LearningError::ERR_LEARNING_SHAPE); }
+    $var: $list[float64] out <- [];
+    $var: uint64 r <- 0;
+    $while (r < layer.outputs) {
+        $var: float64 sum <- layer.bias[r];
+        $var: uint64 c <- 0;
+        $while (c < layer.inputs) { sum <- sum + layer.weights[r * layer.inputs + c] * input[c]; c <- c + 1; }
+        out.push(sum);
+        r <- r + 1;
+    }
+    $ret Ok(out);
+}
+
+# given the gradient of the loss by each output, applies one descent step and returns the gradient by each input
+$fn: dense_backward_step(layer: &mut DenseLayer, input: &$list[float64], output_gradient: &$list[float64], rate: float64) -> Result[$list[float64], LearningError] {
+    dense_check(layer)?;
+    $if (input.len() != layer.inputs || output_gradient.len() != layer.outputs) { $ret Err(LearningError::ERR_LEARNING_SHAPE); }
+    $if (!(rate >= 0.0 && rate < 1.0e6)) { $ret Err(LearningError::ERR_LEARNING_ARGUMENT); }
+    $var: $list[float64] back <- [];
+    $var: uint64 c <- 0;
+    $while (c < layer.inputs) {
+        $var: float64 sum <- 0.0;
+        $var: uint64 r <- 0;
+        $while (r < layer.outputs) { sum <- sum + layer.weights[r * layer.inputs + c] * output_gradient[r]; r <- r + 1; }
+        back.push(sum);
+        c <- c + 1;
+    }
+    $var: uint64 r <- 0;
+    $while (r < layer.outputs) {
+        c <- 0;
+        $while (c < layer.inputs) {
+            layer.weights[r * layer.inputs + c] <- layer.weights[r * layer.inputs + c] - rate * output_gradient[r] * input[c];
+            c <- c + 1;
+        }
+        layer.bias[r] <- layer.bias[r] - rate * output_gradient[r];
+        r <- r + 1;
+    }
+    $ret Ok(back);
+}

@@ -1,0 +1,94 @@
+$lang: 6;
+# subwords.vtra : vocabulary of merged byte pairs. Identifiers below 256 are single bytes; merge number i defines
+# identifier 256 + i. Encoding applies the merges in the order they were learned.
+
+$import: ./dense::{LearningError};
+
+$const: uint64 SUBWORD_INPUT_LIMIT <- 1048576;
+
+$struct: SubwordMerge {
+    uint32 left;
+    uint32 right;
+}
+
+$fn: subword_symbols(text: &[uint8]) -> $list[uint32] {
+    $var: $list[uint32] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < text.len()) { out.push(text[i] as uint32); i <- i + 1; }
+    $ret out;
+}
+
+# replaces non overlapping occurrences of the pair from the left
+$fn: subword_apply(symbols: &$list[uint32], merge: SubwordMerge, replacement: uint32) -> $list[uint32] {
+    $var: $list[uint32] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < symbols.len()) {
+        $if (i + 1 < symbols.len() && symbols[i] == merge.left && symbols[i + 1] == merge.right) { out.push(replacement); i <- i + 2; }
+        $else { out.push(symbols[i]); i <- i + 1; }
+    }
+    $ret out;
+}
+
+# learns up to merges pairs, stopping when no pair occurs twice; ties go to the numerically smallest pair
+$fn: subword_train(text: &[uint8], merges: uint64) -> Result[$list[SubwordMerge], LearningError] {
+    $if (text.len() > SUBWORD_INPUT_LIMIT || merges > 65536) { $ret Err(LearningError::ERR_LEARNING_ARGUMENT); }
+    $var: $list[uint32] symbols <- subword_symbols(text);
+    $var: $list[SubwordMerge] out <- [];
+    $while (out.len() < merges) {
+        $var: $dict[uint64, uint64] counts <- $dict[uint64, uint64]::new();
+        $var: uint64 best <- 0;
+        $var: uint64 best_count <- 1;
+        $var: uint64 i <- 0;
+        $while (i + 1 < symbols.len()) {
+            $var: uint64 key <- ((symbols[i] as uint64) << 32) | (symbols[i + 1] as uint64);
+            $var: uint64 seen <- 1;
+            $match: counts.get(key) {
+                Some(n) => { seen <- n + 1; },
+                None => { }
+            }
+            counts.insert(key, seen);
+            $if (seen > best_count || (seen == best_count && best_count > 1 && key < best)) { best <- key; best_count <- seen; }
+            i <- i + 1;
+        }
+        $if (best_count < 2) { $break; }
+        $var: SubwordMerge merge <- SubwordMerge { left: (best >&s 32) as uint32, right: (best & 0xFFFFFFFF) as uint32 };
+        symbols <- subword_apply(&symbols, merge, (256 + out.len()) as uint32);
+        out.push(merge);
+    }
+    $ret Ok(out);
+}
+
+$fn: subword_encode(text: &[uint8], merges: &$list[SubwordMerge]) -> Result[$list[uint32], LearningError] {
+    $if (text.len() > SUBWORD_INPUT_LIMIT) { $ret Err(LearningError::ERR_LEARNING_ARGUMENT); }
+    $var: $list[uint32] symbols <- subword_symbols(text);
+    $var: uint64 m <- 0;
+    $while (m < merges.len()) {
+        symbols <- subword_apply(&symbols, merges[m], (256 + m) as uint32);
+        m <- m + 1;
+    }
+    $ret Ok(symbols);
+}
+
+$fn: subword_decode(identifiers: &$list[uint32], merges: &$list[SubwordMerge], limit: uint64) -> Result[$list[uint8], LearningError] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < identifiers.len()) {
+        $var: $list[uint32] stack <- [identifiers[i]];
+        $while (stack.len() > 0) {
+            $var: uint32 id <- stack[stack.len() - 1];
+            stack.pop();
+            $if (id < 256) {
+                $if (out.len() >= limit) { $ret Err(LearningError::ERR_LEARNING_ARGUMENT); }
+                out.push(id as uint8);
+            } $else {
+                $var: uint64 at <- (id - 256) as uint64;
+                # a merge may only refer to identifiers defined before it
+                $if (at >= merges.len() || merges[at].left >= id || merges[at].right >= id) { $ret Err(LearningError::ERR_LEARNING_SHAPE); }
+                stack.push(merges[at].right);
+                stack.push(merges[at].left);
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Ok(out);
+}

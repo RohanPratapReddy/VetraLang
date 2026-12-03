@@ -1,0 +1,217 @@
+$lang: 6;
+# multivariate.vtra : classical scaling of a distance table, autoregression with forecasting, minimization without
+# derivatives in several dimensions and sample size for comparing two means.
+
+$import: ../../../_base/algorithm/core::{AlgoError, algo_abs_f64, ALGO_INF_F64};
+$import: ../../../_base/algorithm/math_nt/linalg_numerical::{jacobi_eigen_symmetric, LinAlgEigenResult};
+$import: ../../../_base/algorithm/ecosystem/go_algo_ecosystem::{gonum_floats_argsort};
+$import: ./distributions::{stat_quantile, StatDistribution};
+
+$struct: StatAutoregression {
+    $list[float64] weights;
+    float64 mean;
+    float64 noise_variance;
+}
+
+$struct: StatMinimum {
+    $list[float64] point;
+    float64 value;
+    uint32 steps;
+    bool converged;
+}
+
+# coordinates (count rows of dimensions values) whose distances approximate the count by count table
+$fn: stat_classical_scaling(distances: &$list[float64], count: uint64, dimensions: uint64) -> Result[$list[float64], AlgoError] {
+    $if (count < 2 || count > 4096 || distances.len() != count * count || dimensions == 0 || dimensions > count) { $ret Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+    $var: $list[float64] row_mean <- [];
+    $var: float64 grand <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: float64 sum <- 0.0;
+        $var: uint64 j <- 0;
+        $while (j < count) { sum <- sum + distances[i * count + j] * distances[i * count + j]; j <- j + 1; }
+        row_mean.push(sum / (count as float64));
+        grand <- grand + sum;
+        i <- i + 1;
+    }
+    grand <- grand / ((count * count) as float64);
+    $var: $list[float64] centred <- [];
+    i <- 0;
+    $while (i < count) {
+        $var: uint64 j <- 0;
+        $while (j < count) {
+            centred.push(-0.5 * (distances[i * count + j] * distances[i * count + j] - row_mean[i] - row_mean[j] + grand));
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $var: LinAlgEigenResult eigen <- jacobi_eigen_symmetric(&centred, count, 100, 1.0e-10)?;
+    $if (!eigen.converged) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: $list[float64] out <- [];
+    i <- 0;
+    $while (i < count) {
+        $var: uint64 d <- 0;
+        $while (d < dimensions) {
+            $var: float64 value <- eigen.eigenvalues[d];
+            $if (value > 0.0) { out.push(eigen.eigenvectors[i * count + d] * sqrt(value)); } $else { out.push(0.0); }
+            d <- d + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Ok(out);
+}
+
+# autoregression of the given order fitted from the sample autocovariances by the Levinson and Durbin recursion
+$fn: stat_autoregression_fit(series: &$list[float64], order: uint64) -> Result[StatAutoregression, AlgoError] {
+    $var: uint64 n <- series.len();
+    $if (order == 0 || order > 1024 || n <= order + 1) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: float64 mean <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) { mean <- mean + series[i]; i <- i + 1; }
+    mean <- mean / (n as float64);
+    $var: $list[float64] lagged <- [];
+    $var: uint64 lag <- 0;
+    $while (lag <= order) {
+        $var: float64 sum <- 0.0;
+        i <- lag;
+        $while (i < n) { sum <- sum + (series[i] - mean) * (series[i - lag] - mean); i <- i + 1; }
+        lagged.push(sum / (n as float64));
+        lag <- lag + 1;
+    }
+    $if (!(lagged[0] > 0.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: $list[float64] weights <- [];
+    $var: float64 error <- lagged[0];
+    $var: uint64 k <- 1;
+    $while (k <= order) {
+        $var: float64 top <- lagged[k];
+        i <- 0;
+        $while (i + 1 < k) { top <- top - weights[i] * lagged[k - 1 - i]; i <- i + 1; }
+        $if (!(error > 0.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+        $var: float64 reflection <- top / error;
+        $var: $list[float64] next <- [];
+        i <- 0;
+        $while (i + 1 < k) { next.push(weights[i] - reflection * weights[k - 2 - i]); i <- i + 1; }
+        next.push(reflection);
+        weights <- next;
+        error <- error * (1.0 - reflection * reflection);
+        k <- k + 1;
+    }
+    $ret Ok(StatAutoregression { weights: weights, mean: mean, noise_variance: error });
+}
+
+$fn: stat_autoregression_forecast(model: &StatAutoregression, series: &$list[float64], horizon: uint64) -> Result[$list[float64], AlgoError] {
+    $var: uint64 order <- model.weights.len();
+    $if (series.len() < order || horizon > 1000000) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: $list[float64] recent <- [];
+    $var: uint64 i <- series.len() - order;
+    $while (i < series.len()) { recent.push(series[i] - model.mean); i <- i + 1; }
+    $var: $list[float64] out <- [];
+    $var: uint64 h <- 0;
+    $while (h < horizon) {
+        $var: float64 value <- 0.0;
+        i <- 0;
+        $while (i < order) { value <- value + model.weights[i] * recent[recent.len() - 1 - i]; i <- i + 1; }
+        recent.push(value);
+        out.push(value + model.mean);
+        h <- h + 1;
+    }
+    $ret Ok(out);
+}
+
+# simplex search of Nelder and Mead; converged reports whether the spread of values fell below tolerance
+$fn: stat_minimize(f: $fn(&$list[float64]) -> float64, start: &$list[float64], step: float64, tolerance: float64, limit: uint32) -> Result[StatMinimum, AlgoError] {
+    $var: uint64 n <- start.len();
+    $if (n == 0 || n > 256 || !(step > 0.0) || !(tolerance > 0.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: $list[$list[float64]] points <- [];
+    $var: $list[float64] values <- [];
+    $var: uint64 p <- 0;
+    $while (p <= n) {
+        $var: $list[float64] x <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $if (i + 1 == p) { x.push(start[i] + step); } $else { x.push(start[i]); }
+            i <- i + 1;
+        }
+        $var: float64 value <- f(&x);
+        $if (value != value) { value <- ALGO_INF_F64; }
+        values.push(value);
+        points.push(x);
+        p <- p + 1;
+    }
+    $var: uint32 steps <- 0;
+    $var: bool converged <- false;
+    $var: uint64 best <- 0;
+    $while (true) {
+        $var: $list[uint64] order <- gonum_floats_argsort(&values);
+        best <- order[0];
+        $var: uint64 worst <- order[n];
+        $var: uint64 second <- order[n - 1];
+        $if (values[worst] - values[best] <= tolerance) {
+            $var: float64 size <- 0.0;
+            $var: uint64 i <- 0;
+            $while (i < n) { size <- size + algo_abs_f64(points[worst][i] - points[best][i]); i <- i + 1; }
+            $if (size <= sqrt(tolerance)) { converged <- true; $break; }
+        }
+        $if (steps >= limit) { $break; }
+        steps <- steps + 1;
+        $var: $list[float64] centre <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $var: float64 sum <- 0.0;
+            p <- 0;
+            $while (p <= n) { $if (p != worst) { sum <- sum + points[p][i]; } p <- p + 1; }
+            centre.push(sum / (n as float64));
+            i <- i + 1;
+        }
+        $var: $list[float64] mirrored <- stat_along(&centre, &points[worst], -1.0);
+        $var: float64 at_mirror <- f(&mirrored);
+        $if (at_mirror < values[best]) {
+            $var: $list[float64] further <- stat_along(&centre, &points[worst], -2.0);
+            $var: float64 at_further <- f(&further);
+            $if (at_further < at_mirror) { points[worst] <- further; values[worst] <- at_further; }
+            $else { points[worst] <- mirrored; values[worst] <- at_mirror; }
+            $continue;
+        }
+        $if (at_mirror < values[second]) { points[worst] <- mirrored; values[worst] <- at_mirror; $continue; }
+        $var: float64 side <- 0.5;
+        $if (at_mirror < values[worst]) { side <- -0.5; }
+        $var: $list[float64] inner <- stat_along(&centre, &points[worst], side);
+        $var: float64 at_inner <- f(&inner);
+        $if (at_inner < values[worst] && !(at_inner > at_mirror)) { points[worst] <- inner; values[worst] <- at_inner; $continue; }
+        p <- 0;
+        $while (p <= n) {
+            $if (p != best) {
+                $var: $list[float64] shrunk <- stat_along(&points[best], &points[p], 0.5);
+                $var: float64 value <- f(&shrunk);
+                $if (value != value) { value <- ALGO_INF_F64; }
+                values[p] <- value;
+                points[p] <- shrunk;
+            }
+            p <- p + 1;
+        }
+    }
+    $var: $list[float64] point <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { point.push(points[best][i]); i <- i + 1; }
+    $ret Ok(StatMinimum { point: point, value: values[best], steps: steps, converged: converged });
+}
+
+$fn: stat_along(from: &$list[float64], to: &$list[float64], share: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < from.len()) { out.push(from[i] + share * (to[i] - from[i])); i <- i + 1; }
+    $ret out;
+}
+
+# observations needed in each of two groups to detect a mean difference (two sided, normal approximation)
+$fn: stat_sample_size_two_means(difference: float64, deviation: float64, significance: float64, power: float64) -> Result[uint64, AlgoError] {
+    $if (!(difference != 0.0) || !(deviation > 0.0) || !(significance > 0.0 && significance < 1.0) || !(power > 0.0 && power < 1.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: float64 a <- stat_quantile(StatDistribution::Normal, 1.0 - 0.5 * significance, 0.0, 0.0)?;
+    $var: float64 b <- stat_quantile(StatDistribution::Normal, power, 0.0, 0.0)?;
+    $var: float64 ratio <- (a + b) * deviation / difference;
+    $var: float64 need <- 2.0 * ratio * ratio;
+    $if (!(need < 1.0e15)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: uint64 whole <- need as uint64;
+    $if ((whole as float64) < need) { whole <- whole + 1; }
+    $ret Ok(whole);
+}
