@@ -5,7 +5,7 @@ $lang: 6;
 #         ERR_ARCHIVE_CORRUPT_HEADER (no end record, bad central directory), _UNSUPPORTED_FEATURE (zip64, several disks), _ENTRY_LIMIT_EXCEEDED
 #   arc_zip_next(&ZipReader z, &[uint8] namebuf, &ArcEntry e) -> int64
 #         0: the next entry of the central directory (checked against its local header); 1: none left; _ENCRYPTED_ENTRY, _UNSUPPORTED_CODEC (not 0 or 8),
-#         _HEADER_MISMATCH (local header missing or other name length), _TRUNCATED_ARCHIVE (data outside the file), _ZIP_SLIP_ATTEMPT, _NAME_ENCODING_INVALID,
+#         _HEADER_MISMATCH (local header missing or other name), _SYMLINK_REJECTED, _DEVICE_ENTRY_REJECTED, _TRUNCATED_ARCHIVE (data outside the file), _ZIP_SLIP_ATTEMPT, _NAME_ENCODING_INVALID,
 #         _ZIP_BOMB_EXCEEDED (size over max_total in sum or over max_ratio times csize)
 #   arc_zip_extract(&ZipReader z, &ArcEntry e, &[uint8] dst, &uint64 len) -> int64     the bytes of the entry into dst, verified against size and CRC-32;
 #         _ZIP_BOMB_EXCEEDED when dst is smaller than the size, _CRC_MISMATCH, _CORRUPT_HEADER for a damaged deflate stream
@@ -98,7 +98,16 @@ $fn:"arc_zip_next"(&ZipReader z, &[uint8] namebuf, &ArcEntry e) -> int64 {
     $if (st != 0) { $ret st; }
     $if (loc + 30 > s.len() || arc_le32(s, loc) != 0x04034B50) { $ret ERR_ARCHIVE_HEADER_MISMATCH; }
     lnl <- arc_le16(s, loc + 26); lxl <- arc_le16(s, loc + 28);
-    $if (lnl != rawnl) { $ret ERR_ARCHIVE_HEADER_MISMATCH; }
+    $if (lnl != rawnl || rawnl > s.len() - loc - 30) { $ret ERR_ARCHIVE_HEADER_MISMATCH; }
+    i <- 0;
+    $while (i < rawnl) {
+        $if (s[loc + 30 + i] != s[c + 46 + i]) { $ret ERR_ARCHIVE_HEADER_MISMATCH; }
+        i += 1;
+    }
+    # the file type of a Unix mode in the external attributes (zero when the writer recorded none): links and special files are refused
+    $var: uint64 kind <- (arc_le32(s, c + 38) >&s 16) & 0xF000;
+    $if (kind == 0xA000) { $ret ERR_ARCHIVE_SYMLINK_REJECTED; }
+    $if (kind != 0 && kind != 0x8000 && kind != 0x4000) { $ret ERR_ARCHIVE_DEVICE_ENTRY_REJECTED; }
     doff <- loc + 30 + lnl + lxl;
     $if (doff > s.len() || csize > s.len() - doff) { $ret ERR_ARCHIVE_TRUNCATED_ARCHIVE; }
     $if (z.max_ratio != 0 && usize > csize * z.max_ratio + 64) { $ret ERR_ARCHIVE_ZIP_BOMB_EXCEEDED; }
