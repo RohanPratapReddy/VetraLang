@@ -194,19 +194,27 @@ $fn: vre_stage(int64 source, int64 scope, str staged, &VreSumsList list, &uint64
     $ret true;
 }
 
+# a tree that is about to be installed must equal its list everywhere: the allowance for operator edits under conf/ belongs to installed homes only,
+# and a source that differs there carries configuration that nobody signed
+$fn: vre_source_verify(int64 root, &VreInstallRequest q, &mut VreCheck check) -> int64 {
+    $var: int64 st <- vre_release_verify(root, q.trust, !q.allow_unsigned, q.now, q.counter, &mut *check);
+    $if (st == VRE_OK && check.tree.conf_modified != 0) { $ret VRE_E_VERIFY_REJECT; }
+    $ret st;
+}
+
 # the staged copy is checked again: what was verified is what gets installed
 $fn: vre_staged_check(int64 scope, str staged, &VreInstallRequest q) -> int64 {
     $var: int64 d <- vre_at_open(scope, staged, vndi_open_directory, 0);
     $if (d < 0) { $ret VRE_E_INTERNAL; }
     $var: VreCheck check;
-    $var: int64 st <- vre_release_verify(d, q.trust, !q.allow_unsigned, q.now, q.counter, &mut check);
+    $var: int64 st <- vre_source_verify(d, q, &mut check);
     vre_dir_close(d);
     $ret st;
 }
 
 $fn: vre_install_into(int64 source, int64 scope, str scope_path, &VreInstallRequest q, &mut VreInstallResult out) -> int64 {
     $var: VreCheck check;
-    $var: int64 st <- vre_release_verify(source, q.trust, !q.allow_unsigned, q.now, q.counter, &mut check);
+    $var: int64 st <- vre_source_verify(source, q, &mut check);
     $if (st != VRE_OK) { $ret st; }
     $var: $list[uint8] release;
     $if (!vre_at_load(source, "release", 65536, &mut release)) { $ret VRE_E_RELEASE_INVALID; }
