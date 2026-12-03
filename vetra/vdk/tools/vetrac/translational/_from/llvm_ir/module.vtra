@@ -60,7 +60,16 @@ $fn: llm_attributes(ptr m) -> void {
             $if (llv_is_punct(l, 40)) { llv_skip_group(l); }
             $continue;
         }
-        $if (name_is(p, n, "byval") || name_is(p, n, "byref") || name_is(p, n, "preallocated") || name_is(p, n, "inalloca")) { llv_error(l, LE_ABI, "an argument passed by copy:"); }
+        # an argument passed by copy: the type is kept for the caller, which makes the copy
+        $if (name_is(p, n, "byval")) {
+            llv_advance(l);
+            llv_expect_punct(l, 40);
+            $var: int64 copied <- llt_parse(m, 0);
+            llv_expect_punct(l, 41);
+            wr(m, LM_BYVAL, copied + 1);
+            $continue;
+        }
+        $if (name_is(p, n, "byref") || name_is(p, n, "preallocated") || name_is(p, n, "inalloca")) { llv_error(l, LE_ABI, "an argument passed in a form without a lowering:"); }
         $if (name_is(p, n, "swiftself") || name_is(p, n, "swifterror") || name_is(p, n, "swiftasync") || name_is(p, n, "nest") || name_is(p, n, "elementtype") || name_is(p, n, "naked") || name_is(p, n, "strictfp") || name_is(p, n, "returns_twice") || name_is(p, n, "presplitcoroutine")) { llv_error(l, LE_ATTRIBUTE, "an attribute that changes behaviour:"); }
         $ret;
     }
@@ -234,17 +243,20 @@ $fn: llm_function(ptr m, bool definition) -> void {
     llv_expect_punct(l, 40);
     $var: ptr types <- arena_alloc(cx, 64 * 8);
     $var: ptr names <- arena_alloc(cx, 64 * 8);
+    $var: ptr copies <- arena_alloc(cx, 64 * 8);
     $var: int64 np <- 0;
     $var: int64 variadic <- 0;
     $if (!llv_eat_punct(l, 41)) {
         $loop {
             $if (llv_kind(l) == LK_ELLIPSIS) { llv_advance(l); variadic <- 1; llv_expect_punct(l, 41); $break; }
+            wr(m, LM_BYVAL, 0);
             $if (llv_is_word(l, "metadata")) { llv_advance(l); wr(types, np * 8, 0 - 1); }
             $else {
                 wr(types, np * 8, llt_parse(m, 0));
                 $if (definition) { llm_attributes(m); } $else { llm_declared_attributes(m); }
             }
             wr(names, np * 8, 0 - 1);
+            wr(copies, np * 8, rd(m, LM_BYVAL));
             $if (llv_kind(l) == LK_LOCAL) { wr(names, np * 8, rd(l, LL_POS)); llv_advance(l); }
             np <- np + 1;
             $if (np >= 60) { trl_report(tl, off, TE_COUNT, "too many parameters on", name, len); }
@@ -256,9 +268,10 @@ $fn: llm_function(ptr m, bool definition) -> void {
     $if (definition) { kind <- GK_FN; }
     $var: ptr r <- llm_new_global(m, kind, name, len, off);
     wr(r, 32, ret_t); wr(r, 48, np); wr(r, 56, 1 - local); wr(r, 72, variadic);
-    $var: ptr kt <- perm_alloc(cx, np * 8 + 8);
+    # the parameter types, then for each parameter its `byval` type plus one (0: passed as it is)
+    $var: ptr kt <- perm_alloc(cx, np * 16 + 8);
     $var: ptr kn <- perm_alloc(cx, np * 8 + 8);
-    mem_copy(kt, types, np * 8); mem_copy(kn, names, np * 8);
+    mem_copy(kt, types, np * 8); mem_copy(kt + np * 8, copies, np * 8); mem_copy(kn, names, np * 8);
     wr(r, 64, kt as int64); wr(r, 80, kn as int64);
     $if (!definition) { llv_skip_line(l, rd(llv_tok(l, 0 - 1), 24)); $ret; }
     $if (variadic == 1) { trl_report(tl, off, TE_UNSUPPORTED, "a variadic function definition:", name, len); }

@@ -5,8 +5,91 @@ $const: int64 LLV_MAX_FILL <- 256;
 
 $fn: llf_prefix(ptr p, int64 n, ptr lit) -> bool { $var: int64 k <- str_len(lit); $ret n >= k && mem_eq(p, lit, k); }
 
-# reads `(type attributes operand, ...)`; temporaries go to vals, types to types, a constant integer operand also to known (else known flag 0). Returns the count.
-$fn: llf_arguments(ptr f, ptr vals, ptr types, ptr known) -> int64 {
+# the copy that a `byval` argument stands for: a region of the caller's frame that receives the bytes of the object
+$fn: llf_copy_of(ptr f, int64 t, int64 source, int64 off) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $var: ptr tl <- rd(m, LM_TL) as ptr;
+    $var: int64 bytes <- llt_size(m, t, off);
+    $if (bytes == 0) { $ret source; }
+    $if (bytes > 262144) { trl_fail(tl, off, TE_COUNT, "an object passed by copy above 262144 bytes"); }
+    $var: int64 words <- (bytes + 15) / 16 * 2;
+    $var: int64 first <- vir_new_region(em_cx(f), words);
+    $if (first < 0) { trl_fail(tl, off, TE_COUNT, "the function needs too many stack slots for an argument passed by copy"); }
+    $var: int64 copy <- em_def(f, VO_LEASLOT, T_PTR, 0, words, first);
+    em_emit(f, VO_MEMCPY, 0, copy, source, bytes);
+    $ret copy;
+}
+
+$const: int64 LLF_COPY <- 0;
+$const: int64 LLF_FILL <- 1;
+$const: int64 LLF_MOVE <- 2;
+# one byte of a block operation, at the index held in the slot
+$fn: llf_byte(ptr f, int64 form, int64 to, int64 from, int64 index) -> void {
+    $var: int64 at <- em_load_slot(f, T_I64, index);
+    $var: int64 v <- 0;
+    $if (form == LLF_FILL) { v <- em_load_slot(f, T_U8, from); }
+    $else { v <- em_def(f, VO_LOAD, T_U8, em_offset(f, em_load_slot(f, T_PTR, from), at), 0, 0); }
+    em_emit(f, VO_STORE, T_U8, em_offset(f, em_load_slot(f, T_PTR, to), em_load_slot(f, T_I64, index)), v, 0);
+}
+# a loop over count bytes, upwards or downwards
+$fn: llf_walk(ptr f, int64 form, int64 to, int64 from, int64 count, bool down, int64 done) -> void {
+    $var: int64 index <- em_slot(f, T_I64);
+    $if (down) { em_store_slot(f, T_I64, index, em_load_slot(f, T_I64, count)); }
+    $else { em_store_slot(f, T_I64, index, em_const(f, T_I64, 0)); }
+    $var: int64 top <- em_label(f);
+    em_jump(f, top);
+    em_place(f, top);
+    $var: int64 more <- 0;
+    $if (down) { more <- em_cmp(f, VO_NE, T_I64, em_load_slot(f, T_I64, index), em_const(f, T_I64, 0)); }
+    $else {
+        $var: int64 here <- em_cast(f, T_U64, T_I64, em_load_slot(f, T_I64, index));
+        more <- em_cmp(f, VO_LT, T_U64, here, em_cast(f, T_U64, T_I64, em_load_slot(f, T_I64, count)));
+    }
+    em_branch(f, VO_BRZ, more, done);
+    $if (down) {
+        em_store_slot(f, T_I64, index, em_def(f, VO_SUB, T_I64, em_load_slot(f, T_I64, index), em_const(f, T_I64, 1), 0));
+        llf_byte(f, form, to, from, index);
+    } $else {
+        llf_byte(f, form, to, from, index);
+        em_store_slot(f, T_I64, index, em_def(f, VO_ADD, T_I64, em_load_slot(f, T_I64, index), em_const(f, T_I64, 1), 0));
+    }
+    em_jump(f, top);
+}
+# a block operation whose length is only known when it runs, or too large to write out: source is the other pointer, or the byte of a fill;
+# length is an i64. A move whose destination lies above its source runs downwards, so that overlapping ranges are read before they are written.
+$fn: llf_block_loop(ptr f, int64 form, int64 dest, int64 source, int64 length) -> void {
+    $var: int64 to <- em_slot(f, T_PTR);
+    em_store_slot(f, T_PTR, to, dest);
+    $var: int64 held <- T_PTR;
+    $if (form == LLF_FILL) { held <- T_U8; source <- em_cast(f, T_U8, T_I8, source); }
+    $var: int64 from <- em_slot(f, held);
+    em_store_slot(f, held, from, source);
+    $var: int64 count <- em_slot(f, T_I64);
+    em_store_slot(f, T_I64, count, length);
+    $var: int64 done <- em_label(f);
+    $if (form == LLF_MOVE) {
+        $var: int64 below <- em_label(f);
+        $var: int64 d <- em_cast(f, T_U64, T_PTR, em_load_slot(f, T_PTR, to));
+        $var: int64 s <- em_cast(f, T_U64, T_PTR, em_load_slot(f, T_PTR, from));
+        $var: int64 above <- em_cmp(f, VO_GT, T_U64, d, s);
+        em_branch(f, VO_BRZ, above, below);
+        llf_walk(f, form, to, from, count, true, done);
+        em_place(f, below);
+    }
+    llf_walk(f, form, to, from, count, false, done);
+    em_place(f, done);
+}
+# the length operand of a block operation as an i64; a narrower one is unsigned
+$fn: llf_length(ptr f, int64 value, int64 t, int64 off) -> int64 {
+    $var: int64 ty <- llt_mach(llf_m(f), t, off);
+    $if (ty == T_I64) { $ret value; }
+    $if (ty != T_I32) { trl_fail(rd(llf_m(f), LM_TL) as ptr, off, TE_UNSUPPORTED, "a block length that is neither 32 nor 64 bits wide"); }
+    $ret em_cast(f, T_I64, T_U32, em_cast(f, T_U32, T_I32, value));
+}
+
+# reads `(type attributes operand, ...)`; temporaries go to vals, types to types, a constant integer operand also to known (else known flag 0),
+# the `byval` type plus one to copies (0: none), and the temporary of such an argument is the pointer to its copy. Returns the count.
+$fn: llf_arguments(ptr f, ptr vals, ptr types, ptr known, ptr copies) -> int64 {
     $var: ptr m <- llf_m(f);
     $var: ptr l <- llf_l(f);
     llv_expect_punct(l, 40);
@@ -16,12 +99,21 @@ $fn: llf_arguments(ptr f, ptr vals, ptr types, ptr known) -> int64 {
         $if (n >= MAX_PARAMS) { llv_error(l, TE_COUNT, "more arguments than a call may have, near"); }
         $if (llv_is_word(l, "metadata")) { llv_error(l, TE_UNSUPPORTED, "a metadata argument:"); }
         $var: int64 t <- llt_parse(m, 0);
+        wr(m, LM_BYVAL, 0);
         llm_attributes(m);
+        $var: int64 copied <- rd(m, LM_BYVAL);
+        $var: int64 here <- llv_off(l);
+        wr(copies, n * 8, copied);
         wr(known, n * 16, 0);
         $if (llv_kind(l) == LK_INT) { wr(known, n * 16, 1); $var: int64 save <- rd(l, LL_POS); wr(known, n * 16 + 8, llv_integer(m, 64)); wr(l, LL_POS, save); }
         $if (llv_is_word(l, "false")) { wr(known, n * 16, 1); wr(known, n * 16 + 8, 0); }
         $if (llv_is_word(l, "true")) { wr(known, n * 16, 1); wr(known, n * 16 + 8, 1); }
-        wr(vals, n * 8, llf_operand(f, t, 0));
+        $var: int64 value <- llf_operand(f, t, 0);
+        $if (copied != 0) {
+            $if (llt_mach(m, t, here) != T_PTR) { llv_error(l, LE_ABI, "a copy of an argument that is not a pointer, near"); }
+            value <- llf_copy_of(f, copied - 1, value, here);
+        }
+        wr(vals, n * 8, value);
         wr(types, n * 8, t);
         n <- n + 1;
         $if (llv_eat_punct(l, 41)) { $break; }
@@ -45,7 +137,8 @@ $fn: llf_intrinsic(ptr f, ptr name, int64 len, int64 off, int64 rett) -> int64 {
     $var: ptr vals <- arena_alloc(cx, MAX_PARAMS * 8);
     $var: ptr types <- arena_alloc(cx, MAX_PARAMS * 8);
     $var: ptr known <- arena_alloc(cx, MAX_PARAMS * 16);
-    $var: int64 n <- llf_arguments(f, vals, types, known);
+    $var: ptr copies <- arena_alloc(cx, MAX_PARAMS * 8);
+    $var: int64 n <- llf_arguments(f, vals, types, known, copies);
     $var: int64 rt <- llt_mach(m, rett, off);
     $var: int64 a <- 0;
     $var: int64 b <- 0;
@@ -81,7 +174,10 @@ $fn: llf_intrinsic(ptr f, ptr name, int64 len, int64 off, int64 rett) -> int64 {
         llf_arity(f, n, 4);
         $if (rd(known, 3 * 16) != 1 || rd(known, 3 * 16 + 8) != 0) { llv_error(l, LE_VOLATILE, "a volatile memory operation, near"); }
         $var: int64 bytes <- rd(known, 2 * 16 + 8);
-        $if (rd(known, 2 * 16) != 1 || bytes < 0 || bytes > 262144) { trl_report(tl, off, LE_INTRINSIC, "a memory operation whose length is not a small constant:", name, len); }
+        $if (rd(known, 2 * 16) != 1 || bytes < 0 || bytes > 262144) {
+            llf_block_loop(f, LLF_MOVE, a, b, llf_length(f, rd(vals, 16), rd(types, 16), off));
+            $ret 0;
+        }
         $if (bytes == 0) { $ret 0; }
         $var: int64 words <- (bytes + 15) / 16 * 2;
         $var: int64 first <- vir_new_region(em_cx(f), words);
@@ -95,10 +191,14 @@ $fn: llf_intrinsic(ptr f, ptr name, int64 len, int64 off, int64 rett) -> int64 {
         llf_arity(f, n, 4);
         $if (rd(known, 3 * 16) != 1 || rd(known, 3 * 16 + 8) != 0) { llv_error(l, LE_VOLATILE, "a volatile memory operation, near"); }
         $var: int64 bytes <- rd(known, 2 * 16 + 8);
-        $if (rd(known, 2 * 16) != 1 || bytes < 0 || bytes > LLV_MAX_OBJECT) { trl_report(tl, off, LE_INTRINSIC, "a memory operation whose length is not a small constant:", name, len); }
-        $if (llf_prefix(name, len, "llvm.memcpy.")) { $if (bytes > 0) { em_emit(f, VO_MEMCPY, 0, a, b, bytes); } $ret 0; }
-        $if (rd(known, 16) == 1 && rd(known, 24) == 0) { $if (bytes > 0) { em_emit(f, VO_MEMZERO, 0, a, 0, bytes); } $ret 0; }
-        $if (bytes > LLV_MAX_FILL) { trl_report(tl, off, LE_INTRINSIC, "a fill with a value other than zero above 256 bytes:", name, len); }
+        $var: bool sized <- rd(known, 2 * 16) == 1 && bytes >= 0 && bytes <= LLV_MAX_OBJECT;
+        $if (llf_prefix(name, len, "llvm.memcpy.")) {
+            $if (!sized) { llf_block_loop(f, LLF_COPY, a, b, llf_length(f, rd(vals, 16), rd(types, 16), off)); }
+            $else $if (bytes > 0) { em_emit(f, VO_MEMCPY, 0, a, b, bytes); }
+            $ret 0;
+        }
+        $if (sized && rd(known, 16) == 1 && rd(known, 24) == 0) { $if (bytes > 0) { em_emit(f, VO_MEMZERO, 0, a, 0, bytes); } $ret 0; }
+        $if (!sized || bytes > LLV_MAX_FILL) { llf_block_loop(f, LLF_FILL, a, b, llf_length(f, rd(vals, 16), rd(types, 16), off)); $ret 0; }
         $var: int64 byte <- em_cast(f, T_U8, T_I8, b);
         $var: int64 i <- 0;
         $while (i < bytes) {
@@ -124,7 +224,8 @@ $fn: llf_indirect(ptr f, int64 rett) -> int64 {
     $var: ptr vals <- arena_alloc(cx, MAX_PARAMS * 8);
     $var: ptr types <- arena_alloc(cx, MAX_PARAMS * 8);
     $var: ptr known <- arena_alloc(cx, MAX_PARAMS * 16);
-    $var: int64 n <- llf_arguments(f, vals, types, known);
+    $var: ptr copies <- arena_alloc(cx, MAX_PARAMS * 8);
+    $var: int64 n <- llf_arguments(f, vals, types, known, copies);
     $var: int64 rt <- llt_mach(m, rett, off);
     $var: int64 i <- 0;
     $while (i < n) { em_emit(f, VO_ARG, llt_mach(m, rd(types, i * 8), off), rd(vals, i * 8), 0, i); i <- i + 1; }
@@ -170,12 +271,17 @@ $fn: llf_call(ptr f, ptr out_type) -> int64 {
         $var: ptr vals <- arena_alloc(cx, MAX_PARAMS * 8);
         $var: ptr types <- arena_alloc(cx, MAX_PARAMS * 8);
         $var: ptr known <- arena_alloc(cx, MAX_PARAMS * 16);
-        $var: int64 n <- llf_arguments(f, vals, types, known);
+        $var: ptr copies <- arena_alloc(cx, MAX_PARAMS * 8);
+        $var: int64 n <- llf_arguments(f, vals, types, known, copies);
         $var: int64 rt <- llt_mach(m, rett, off);
         $if (n != rd(r, 48) || rt != llt_mach(m, rd(r, 32), off)) { trl_report(tl, off, LE_CALL_TYPE, "a call that does not match the definition of", name, len); }
         $var: int64 i <- 0;
         $while (i < n) {
             $if (llt_mach(m, rd(types, i * 8), off) != llt_mach(m, rd(rd(r, 64) as ptr, i * 8), off)) { trl_report(tl, off, LE_CALL_TYPE, "an argument that does not match the definition of", name, len); }
+            # the call and the definition agree on which arguments are copies, and on their size
+            $var: int64 here <- rd(copies, i * 8);
+            $var: int64 there <- rd(rd(r, 64) as ptr, (n + i) * 8);
+            $if ((here == 0) != (there == 0) || (here != 0 && llt_size(m, here - 1, off) != llt_size(m, there - 1, off))) { trl_report(tl, off, LE_ABI, "a call whose copied arguments differ from the definition of", name, len); }
             i <- i + 1;
         }
         i <- 0;

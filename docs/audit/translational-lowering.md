@@ -110,9 +110,10 @@ The input is the textual MIR that `rustc` prints with `-C panic=abort`; the comp
 | `getelementptr`, also as a constant expression; constant `ptrtoint`, `inttoptr`, `bitcast` | supported; other constant expressions refused |
 | `br`, `switch` (up to 1024 cases), `ret`, `unreachable`, `phi`, `select`, `freeze` | supported; unreachable blocks omitted |
 | `invoke`, `landingpad`, `resume`, funclets, `indirectbr`, `callbr`, `va_arg`, `cmpxchg`, `atomicrmw`, `fence`, `addrspacecast` | refused |
-| Intrinsics: `lifetime.*`, `dbg.*`, `assume`, `donothing`, noalias scope (dropped); `expect*`, `smax smin umax umin abs`, `sqrt` f32/f64, `fmuladd` f32/f64 (not fused), `memcpy` and `memmove` with constant length, `memset` with constant length (non zero byte up to 256) | supported |
+| Intrinsics: `lifetime.*`, `dbg.*`, `assume`, `donothing`, noalias scope (dropped); `expect*`, `smax smin umax umin abs`, `sqrt` f32/f64, `fmuladd` f32/f64 (not fused), `memcpy`, `memmove` and `memset` with any 32 or 64 bit length (a short constant length is written out or uses the block operation of the intermediate form, every other one is a byte loop; a move runs downwards when the destination lies above the source) | supported; volatile refused |
 | Every other intrinsic, `llvm.trap` and `llvm.fma` included | refused |
-| Parameter and function attributes | closed list of ignorable ones; `byval` and relatives, `strictfp`, `naked`, `returns_twice`, unknown ones refused |
+| `byval` arguments | supported: the caller copies the object (up to 262144 bytes) into its frame; a direct call must agree with the definition; `byref`, `preallocated`, `inalloca` refused |
+| Parameter and function attributes | closed list of ignorable ones; `strictfp`, `naked`, `returns_twice`, unknown ones refused |
 | Metadata, debug records, attribute group bodies | passed over without validation (only the behaviour changing words are looked for in groups) |
 | Bitcode | refused; `llvm_ir/provide_module.sh` prints it first |
 
@@ -140,16 +141,17 @@ The container is verified by the compiler's core verifier, every function is bro
 
 ## What was checked
 
-Compiler used: a private copy of the stable build, which compiled the compiler sources of `HEAD` and then the lowering program. Every accepted sample is lowered, the container verified (canonical), run through the compiler's back end, and its exit status compared with the native build by the installed toolchain. Tests are untracked, under `tests/vetrac/translational`.
+Compiler used: a private copy of the stable build, which compiled the compiler sources of `HEAD` and then the lowering program. The tests are Vetra programs in [`tests/vdk/tools/translational`](../../tests/vdk/tools/translational/) (not committed), run by `.github/workflows/testing.yml` against `$VETRA_ROOT/bin/vtra_lower`; they were run here with the same steps, in the release profile (`.prof` files). The folder `fixtures` holds the samples, the output of the installed providers (clang syntax trees and modules, class files, MIR dumps) and the exit status of the native builds, recorded on this machine: the tests need no foreign toolchain except `clang` for the emitted C, and they do not exercise the provider scripts or compare with a native toolchain anew. The earlier shell runners are replaced.
 
-| Script | Result | Content |
+| Tests | Result | Content |
 | :--- | :--- | :--- |
-| `run_c_tests.sh` | 39 passed | C differential against clang, recovery, refused sources, damaged and foreign trees |
-| `run_cpp_tests.sh` | 13 passed | two C++ samples against clang++, eleven refused sources |
-| `run_lowering_tests.sh` | 49 passed, 6 refused by name | LLVM IR at `-O0`, `-Os`, `-O3` from the C samples plus one hand written module, refused modules, refused languages. The six: odd integer widths (`jumps` at `-Os`, `-O3`), `memcpy` of variable length (`memory_builtins`, three levels), `byval` (`structure_values` at `-O0`) |
-| `run_java_tests.sh` | 17 passed | three classes against the installed `java`, recovery refused, ten refused sources, 300 damaged class files without a crash |
-| `run_rust_tests.sh` | 17 passed | four programs against the native build (two of them abort on a failed check), recovery byte for byte, eight refused sources, 300 damaged dumps without a crash |
-| `run_emit_tests.sh` | 390 passed, 17 refused by name | the emitted C of every accepted C, C++, Java and Rust sample and of the compiler's language programs (`tests/vetrac/compl/lang`), built with clang at `-O0` and, below 400 kB of C, at `-O2`, against the back end on the same module (status and standard output); 200 damaged modules without a crash. Refused: exception handling (12), atomics (2), containers without core sections (2), foreign code (1) |
+| `c_accepted`, `c_refused` | 14 and 25 checks passed | C samples: status as native, recovery byte for byte; refused sources, damaged and foreign trees |
+| `cpp_accepted`, `cpp_refused` | 2 and 11 passed | two C++ samples, eleven refused sources |
+| `llvm_accepted`, `llvm_refused` | 34 and 26 passed | modules at `-O0`, `-Os`, `-O3` from the C samples plus one hand written module, recovery, refused languages; refused modules. Three modules are expected refusals (`name.refusal`): odd integer widths (`jumps` at `-Os`, `-O3`), an aggregate value (`structure_values` at `-O0`) |
+| `java_accepted`, `java_refused` | 6 and 11 passed | three classes against the recorded behaviour of `java`, recovery refused; ten refused classes, 300 damaged class files without a crash |
+| `rust_accepted`, `rust_refused` | 8 and 9 passed | four programs (two abort on a failed check), recovery; eight refused dumps, 300 damaged dumps without a crash |
+| `emit_samples` | 33 passed | emitted C of the accepted C, C++, Java and Rust samples at `-O0` and `-O2` against the back end; 200 damaged modules without a crash |
+| `emit_programs_*` (six files) | 364 passed; refusals by name are printed and not counted as failures | the same over the compiler's language programs (`tests/vetrac/compl/lang`); `-O2` only below 400 kB of C |
 
 The router library was compiled with the same compiler and its smoke test returned true.
 
@@ -173,6 +175,6 @@ Damaged inputs that were still accepted were not judged for meaning.
 3. Rust: structures and tuples across calls, arrays with bounds checks, references, enumerations and `match` on them; generics need either substitution or the exporter of the full profile.
 4. Java: arrays, objects and fields, virtual calls, exceptions, strings; a collector decision comes first.
 5. C and C++: methods, constructors and destructors, base classes, templates (the tree holds instantiations), variadic functions, `new` and `delete`; the rest of the C diagnostics band; source maps; external calls after the compiler writes foreign imports.
-6. LLVM IR: `byval`, other integer widths, variable length memory intrinsics, `llvm.trap`, aggregate values, atomics, source maps.
+6. LLVM IR: other integer widths, `llvm.trap`, aggregate values, atomics, source maps.
 7. Word form: section, type, constant, data and entity words; a decoder that rebuilds the byte form and compares.
 8. Registry rows and compiler changes: Sections 8 and 9 of the scheme page.
