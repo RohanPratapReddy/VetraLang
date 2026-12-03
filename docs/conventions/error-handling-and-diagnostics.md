@@ -2077,3 +2077,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 
 Reasoning (registry Sections 8.1, 8.5.5, 8.5.6): the engines block `E9700`-`E9899` is full (`TranslateError` `E9880..E9899` has 18 of 20 used and keeps its band; its mirror `E1-988000000..E1-988000019` is declared for future variants), the classic space `E15000`-`E18999` stays reserved for core-std growth, and a new enum may not widen a full band, so the new enum takes the first free 100-aligned block of the namespace `1` range `E1-1`..`E1-99999`. Verifier failures of the new VBF sections use `ERR_INTERP_BYTECODE_VERIFY` (`E9467`) with a `PolyglotError` cause; DCVBF failures reuse `DcvbfError` entries.
 
+
+## ADDENDUM (add-only): PROPOSED SLOT `E1-2400`..`E1-2439` (`BareError`, PENDING)
+
+Diagnostics of the bare metal bypass tag; codes `E1-2400`..`E1-2425` listed in [`bare-metal-bypass.md`](bare-metal-bypass.md) Section 12, 64-bit words in [`../platform/vbf/35-bare-metal-bypass-lowering.md`](../platform/vbf/35-bare-metal-bypass-lowering.md) Section 7.4. Status DESIGN: no registry rows yet.

@@ -490,3 +490,10 @@ Summarized here; the full table is in [`vvm/1-architecture-and-goals.md`](vvm/1-
 ## ADDENDUM (add-only): UNIFIED COMPUTE AND MEMORY SET
 
 [`vvm/30-unified-compute-and-memory-backend-targets.md`](vvm/30-unified-compute-and-memory-backend-targets.md) (target matrix, lowering, formats) · [`vvm/31-unified-compute-and-memory-model.md`](vvm/31-unified-compute-and-memory-model.md) (one `$vmem` plane) · [`vvm/32-unified-compute-and-memory-scheduler.md`](vvm/32-unified-compute-and-memory-scheduler.md) (`__vctrl__` decisions, `__pipeline__` mechanism, `__vetragot__` residency) · [`vvm/33-unified-compute-and-memory-command-routing.md`](vvm/33-unified-compute-and-memory-command-routing.md) (packets, queues, state machines, security, errors `E9900..E9979`, PENDING) · [`vvm/34-unified-compute-and-memory-worked-example.md`](vvm/34-unified-compute-and-memory-worked-example.md) · [`vvm/35-unified-compute-and-memory-gaps.md`](vvm/35-unified-compute-and-memory-gaps.md).
+
+
+---
+
+## ADDENDUM (add-only): BARE METAL BYPASS (DESIGN)
+
+[`../conventions/bare-metal-bypass.md`](../conventions/bare-metal-bypass.md) language rules · [`vdk/22-bare-metal-bypass-compilation.md`](vdk/22-bare-metal-bypass-compilation.md) compilation · [`vbf/35-bare-metal-bypass-lowering.md`](vbf/35-bare-metal-bypass-lowering.md) VBF lowering and 64-bit words · [`dcvbf/27-bare-metal-bypass-recovery.md`](dcvbf/27-bare-metal-bypass-recovery.md) DCVBF lowering and recovery. PENDING `R22-BARE-01`.

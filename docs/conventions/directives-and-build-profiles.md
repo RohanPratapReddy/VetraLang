@@ -1100,3 +1100,7 @@ $fuzz: "varint_roundtrip_and_garbage"(max_len: 16) { |Slice[uint8] data|
     }
 }
 ```
+
+## ADDENDUM (add-only): BARE METAL BYPASS (DESIGN)
+
+Build gate `--bypass=refuse|report|check|shadow|permit` (default `refuse`), level and manifest flags; `$hardened` refuses. No directive, profile or `@cfg` enables it: [`bare-metal-bypass.md`](bare-metal-bypass.md) Section 11, [`../platform/vdk/22-bare-metal-bypass-compilation.md`](../platform/vdk/22-bare-metal-bypass-compilation.md).
