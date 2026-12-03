@@ -1,0 +1,104 @@
+$lang: 6;
+# ============================================================================
+# engines/database/page
+# ============================================================================
+# Slotted page of design document Section 8.1: 32 byte header, 4 byte slots growing up, records growing down, CRC32C
+# over the page with the checksum field zeroed. Overflow chains, compaction and encryption are not implemented.
+$import: ./types;
+$import: ../../vre/vlib/_base/crypto/core::{ crypto_load32_le, crypto_load64_le };
+$import: ../../vre/vlib/_base/crypto/non_crypto_hash::{ Crc32Castagnoli };
+
+$const: uint32 PAGE_MAGIC <- 0x56444250;
+$const: uint64 PAGE_HEADER_BYTES <- 32;
+$const: uint64 PAGE_SLOT_BYTES <- 4;
+
+$struct: SlottedPage {
+    $list[uint8] bytes;
+}
+
+$impl: SlottedPage {
+    $mtd: put_le(at: uint64, n: uint64, v: uint64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < n) { $cslf.bytes[at + i] <- ((v >&s (8 * i)) & 0xFF) as uint8; i <- i + 1; }
+    }
+
+    $mtd: get16(at: uint64) -> uint64 { $ret ($cslf.bytes[at] as uint64) | (($cslf.bytes[at + 1] as uint64) <&s 8); }
+
+    # Sizes of 4, 8, 16 or 32 KiB; a 64 KiB page would not fit the 16 bit free end field.
+    $fn: new(size: uint64, page_id: uint64, page_type: uint8) -> Result[SlottedPage, DbError] {
+        $if (size != 4096 && size != 8192 && size != 16384 && size != 32768) { $ret Result[SlottedPage, DbError]::Err(DbError::InvalidArgument); }
+        $var: SlottedPage p <- SlottedPage { bytes: [] };
+        $var: uint64 i <- 0;
+        $while (i < size) { p.bytes.push(0); i <- i + 1; }
+        p.put_le(0, 4, PAGE_MAGIC as uint64);
+        p.put_le(4, 2, 1);
+        p.bytes[6] <- page_type;
+        p.put_le(8, 8, page_id);
+        p.put_le(30, 2, size);
+        $ret Result[SlottedPage, DbError]::Ok(p);
+    }
+
+    $mtd: slot_count() -> uint64 { $ret $cslf.get16(28); }
+
+    $mtd: free_bytes() -> uint64 { $ret $cslf.get16(30) - (PAGE_HEADER_BYTES + $cslf.slot_count() * PAGE_SLOT_BYTES); }
+
+    $mtd: insert(record: &$list[uint8]) -> Result[uint64, DbError] {
+        $var: uint64 n <- record.len();
+        $if (n == 0 || n > $cslf.bytes.len() / 4) { $ret Result[uint64, DbError]::Err(DbError::InvalidArgument); }
+        $if (n + PAGE_SLOT_BYTES > $cslf.free_bytes()) { $ret Result[uint64, DbError]::Err(DbError::PageFull); }
+        $var: uint64 slot <- $cslf.slot_count();
+        $var: uint64 off <- $cslf.get16(30) - n;
+        $var: uint64 i <- 0;
+        $while (i < n) { $cslf.bytes[off + i] <- record[i]; i <- i + 1; }
+        $cslf.put_le(PAGE_HEADER_BYTES + slot * PAGE_SLOT_BYTES, 2, off);
+        $cslf.put_le(PAGE_HEADER_BYTES + slot * PAGE_SLOT_BYTES + 2, 2, n);
+        $cslf.put_le(28, 2, slot + 1);
+        $cslf.put_le(30, 2, off);
+        $ret Result[uint64, DbError]::Ok(slot);
+    }
+
+    $mtd: read(slot: uint64) -> Result[$list[uint8], DbError] {
+        $if (slot >= $cslf.slot_count()) { $ret Result[$list[uint8], DbError]::Err(DbError::KeyNotFound); }
+        $var: uint64 off <- $cslf.get16(PAGE_HEADER_BYTES + slot * PAGE_SLOT_BYTES);
+        $var: uint64 n <- $cslf.get16(PAGE_HEADER_BYTES + slot * PAGE_SLOT_BYTES + 2);
+        $if (off == 0) { $ret Result[$list[uint8], DbError]::Err(DbError::KeyNotFound); }
+        $if (off < PAGE_HEADER_BYTES || off + n > $cslf.bytes.len()) { $ret Result[$list[uint8], DbError]::Err(DbError::PageCorrupt); }
+        $var: $list[uint8] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) { out.push($cslf.bytes[off + i]); i <- i + 1; }
+        $ret Result[$list[uint8], DbError]::Ok(out);
+    }
+
+    # Tombstones the slot; its bytes are not reclaimed.
+    $mtd: remove(slot: uint64) -> DbError {
+        $if (slot >= $cslf.slot_count() || $cslf.get16(PAGE_HEADER_BYTES + slot * PAGE_SLOT_BYTES) == 0) { $ret DbError::KeyNotFound; }
+        $cslf.put_le(PAGE_HEADER_BYTES + slot * PAGE_SLOT_BYTES, 2, 0);
+        $ret DbError::Ok;
+    }
+
+    $mtd: checksum() -> uint32 {
+        $var: $list[uint8] copy <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.bytes.len()) {
+            $if (i >= 24 && i < 28) { copy.push(0); } $else { copy.push($cslf.bytes[i]); }
+            i <- i + 1;
+        }
+        $ret Crc32Castagnoli::compute(&copy);
+    }
+
+    $mtd: seal(page_lsn: uint64) -> void {
+        $cslf.put_le(16, 8, page_lsn);
+        $cslf.put_le(24, 4, $cslf.checksum() as uint64);
+    }
+
+    # Check of a page read back from storage: size, magic, page id and checksum.
+    $mtd: verify(expected_page_id: uint64) -> DbError {
+        $if ($cslf.bytes.len() < 4096) { $ret DbError::PageCorrupt; }
+        $if (crypto_load32_le(&$cslf.bytes, 0) != PAGE_MAGIC) { $ret DbError::PageCorrupt; }
+        $if (crypto_load64_le(&$cslf.bytes, 8) != expected_page_id) { $ret DbError::PageCorrupt; }
+        $if (crypto_load32_le(&$cslf.bytes, 24) != $cslf.checksum()) { $ret DbError::PageCorrupt; }
+        $ret DbError::Ok;
+    }
+}
+
+$export: $all;

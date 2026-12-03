@@ -9,7 +9,11 @@ $enum: DbError : uint16 {
     KeyNotFound <- 8560,
     TxnConflict <- 8561,
     WalCorrupt <- 8562,
-    CycleInUow <- 8563
+    TxnNotActive <- 8564,
+    PageCorrupt <- 8565,
+    PageFull <- 8566,
+    InvalidArgument <- 8567,
+    SnapshotTooOld <- 8568
 }
 
 $enum: TxnState : uint8 {
@@ -18,26 +22,36 @@ $enum: TxnState : uint8 {
     Aborted <- 2
 }
 
-$enum: WalOp : uint8 {
-    Put <- 0,
-    Delete <- 1,
-    Commit <- 2
+# Serializable here validates the point reads of a writing transaction at commit; it is not the marker based
+# serializable snapshot isolation of the design document, and there are no range reads to protect.
+$enum: Isolation : uint8 {
+    ReadCommitted <- 0,
+    Snapshot <- 1,
+    Serializable <- 2
+}
+
+$enum: WalRecordType : uint8 {
+    Insert <- 1,
+    Update <- 2,
+    Delete <- 3,
+    BtreeSplit <- 4,
+    FullPageImage <- 5,
+    Commit <- 6,
+    Abort <- 7,
+    Prepare <- 8,
+    CheckpointBegin <- 9,
+    CheckpointEnd <- 10,
+    Compensation <- 11
 }
 
 $struct: WalRecord {
-    uint64 lsn;
-    uint64 txn_id;
-    WalOp  op;
-    int64  key;
-    int64  val;
-    uint32 crc;
-}
-
-$struct: MvccVersion {
-    int64  key;
-    int64  val;
-    uint64 begin_ts;
-    uint64 end_ts;
+    WalRecordType rec_type;
+    uint8         flags;
+    uint64        txid;
+    uint64        lsn;
+    uint64        prev_lsn;
+    uint64        page_id;
+    $list[uint8]  payload;
 }
 
 $export: $all;

@@ -1,0 +1,236 @@
+$lang: 6;
+# ============================================================================
+# engines/database/mvcc
+# ============================================================================
+# Versioned key value rows with transactions (design document Section 9). A version is visible to a snapshot S when
+# begin_ts <= S < end_ts. Writes stay private until commit; the first committer of a key wins. Commit writes the
+# changes and a commit record to the log before applying them, and recover rebuilds the store from the committed
+# transactions of a log. Single threaded.
+$import: ./types;
+$import: ./wal;
+$import: ../../vre/vlib/_base/crypto/core::{ crypto_load64_le };
+$import: ../../vre/vlib/_base/container/ds/tree/btree::{ BPlusTree };
+
+$const: uint64 MVCC_LIVE <- 18446744073709551615;
+
+$struct: RowVersion {
+    int64  val;
+    uint64 begin_ts;
+    uint64 end_ts;
+    bool   deleted;
+    uint64 older;          # index of the previous version of the key, MVCC_LIVE when none
+}
+
+$struct: TxnWrite {
+    int64 key;
+    int64 val;
+    bool  deleted;
+}
+
+$struct: Txn {
+    uint64          id;
+    TxnState        state;
+    Isolation       level;
+    uint64          snapshot_ts;
+    $list[int64]    reads;
+    $list[TxnWrite] writes;
+}
+
+$impl: Txn {
+    $mtd: find_write(key: int64) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.writes.len()) {
+            $if ($cslf.writes[i].key == key) { $ret i; }
+            i <- i + 1;
+        }
+        $ret $cslf.writes.len();
+    }
+
+    $mtd: buffer(key: int64, val: int64, deleted: bool) -> DbError {
+        $if ($cslf.state != TxnState::Active) { $ret DbError::TxnNotActive; }
+        $var: uint64 at <- $cslf.find_write(key);
+        $if (at < $cslf.writes.len()) { $cslf.writes[at] <- TxnWrite { key: key, val: val, deleted: deleted }; }
+        $else { $cslf.writes.push(TxnWrite { key: key, val: val, deleted: deleted }); }
+        $ret DbError::Ok;
+    }
+
+    $mtd: put(key: int64, val: int64) -> DbError { $ret $cslf.buffer(key, val, false); }
+    $mtd: delete(key: int64) -> DbError { $ret $cslf.buffer(key, 0, true); }
+}
+
+$struct: MvccStore {
+    BPlusTree[int64, uint64, uint8] heads;     # key -> newest version
+    $list[RowVersion]               versions;
+    uint64                          clock;     # timestamp of the last commit
+    uint64                          next_txid;
+}
+
+$impl: MvccStore {
+    $fn: new() -> MvccStore {
+        $ret MvccStore { heads: BPlusTree[int64, uint64, uint8]::new(32), versions: [], clock: 0, next_txid: 1 };
+    }
+
+    $mtd: begin(level: Isolation) -> Txn {
+        $var: uint64 id <- $cslf.next_txid;
+        $cslf.next_txid <- id + 1;
+        $ret Txn { id: id, state: TxnState::Active, level: level, snapshot_ts: $cslf.clock, reads: [], writes: [] };
+    }
+
+    $mtd: head_of(key: int64) -> uint64 {
+        $match: $cslf.heads.find(key) {
+            Option[uint64]::Some(h) => { $ret h; },
+            Option[uint64]::None => { $ret MVCC_LIVE; }
+        }
+    }
+
+    $mtd: read_at(key: int64, snap: uint64) -> Option[int64] {
+        $var: uint64 v <- $cslf.head_of(key);
+        $while (v != MVCC_LIVE) {
+            $var: RowVersion r <- $cslf.versions[v];
+            $if (r.begin_ts <= snap && snap < r.end_ts) {
+                $if (r.deleted) { $ret Option[int64]::None; }
+                $ret Option[int64]::Some(r.val);
+            }
+            v <- r.older;
+        }
+        $ret Option[int64]::None;
+    }
+
+    # The transaction's own writes first; read committed sees the latest commit, the other levels their snapshot.
+    # A transaction that is no longer active reads nothing.
+    $mtd: read(t: &mut Txn, key: int64) -> Option[int64] {
+        $if (t.state != TxnState::Active) { $ret Option[int64]::None; }
+        $var: uint64 at <- t.find_write(key);
+        $if (at < t.writes.len()) {
+            $if (t.writes[at].deleted) { $ret Option[int64]::None; }
+            $ret Option[int64]::Some(t.writes[at].val);
+        }
+        $if (t.level == Isolation::Serializable) { t.reads.push(key); }
+        $if (t.level == Isolation::ReadCommitted) { $ret $cslf.read_at(key, $cslf.clock); }
+        $ret $cslf.read_at(key, t.snapshot_ts);
+    }
+
+    $mtd: changed_since(key: int64, snap: uint64) -> bool {
+        $var: uint64 h <- $cslf.head_of(key);
+        $if (h == MVCC_LIVE) { $ret false; }
+        $ret $cslf.versions[h].begin_ts > snap;
+    }
+
+    $mtd: apply(w: TxnWrite, ts: uint64) -> void {
+        $var: uint64 older <- $cslf.head_of(w.key);
+        $if (older != MVCC_LIVE) { $cslf.versions[older].end_ts <- ts; }
+        $var: uint64 at <- $cslf.versions.len();
+        $cslf.versions.push(RowVersion { val: w.val, begin_ts: ts, end_ts: MVCC_LIVE, deleted: w.deleted, older: older });
+        $cslf.heads.insert(w.key, at);
+    }
+
+    $mtd: abort(t: &mut Txn) -> DbError {
+        $if (t.state != TxnState::Active) { $ret DbError::TxnNotActive; }
+        t.state <- TxnState::Aborted;
+        t.writes <- [];
+        $ret DbError::Ok;
+    }
+
+    # Returns the log position after the commit record; the commit is durable once the log is durable up to there. A
+    # conflicting transaction is aborted. A read only transaction writes nothing and returns the current log end.
+    $mtd: commit(t: &mut Txn, log: &mut WalLog) -> Result[uint64, DbError] {
+        $if (t.state != TxnState::Active) { $ret Result[uint64, DbError]::Err(DbError::TxnNotActive); }
+        $if (t.writes.len() == 0) { t.state <- TxnState::Committed; $ret Result[uint64, DbError]::Ok(log.end_lsn()); }
+        $var: bool conflict <- false;
+        $var: uint64 i <- 0;
+        $if (t.level != Isolation::ReadCommitted) {
+            $while (i < t.writes.len()) {
+                $if ($cslf.changed_since(t.writes[i].key, t.snapshot_ts)) { conflict <- true; }
+                i <- i + 1;
+            }
+        }
+        i <- 0;
+        $while (i < t.reads.len()) {
+            $if ($cslf.changed_since(t.reads[i], t.snapshot_ts)) { conflict <- true; }
+            i <- i + 1;
+        }
+        $if (conflict) {
+            t.state <- TxnState::Aborted;
+            t.writes <- [];
+            $ret Result[uint64, DbError]::Err(DbError::TxnConflict);
+        }
+        $var: uint64 prev <- WAL_NO_LSN;
+        i <- 0;
+        $while (i < t.writes.len()) {
+            $var: TxnWrite w <- t.writes[i];
+            $var: $list[uint8] p <- [];
+            wal_push64(&mut p, w.key as uint64);
+            $var: WalRecordType kind <- WalRecordType::Delete;
+            $if (!w.deleted) { kind <- WalRecordType::Update; wal_push64(&mut p, w.val as uint64); }
+            prev <- log.append(WalRecord { rec_type: kind, flags: 0, txid: t.id, lsn: 0, prev_lsn: prev, page_id: 0, payload: p });
+            i <- i + 1;
+        }
+        $var: uint64 ts <- $cslf.clock + 1;
+        $var: $list[uint8] cp <- [];
+        wal_push64(&mut cp, ts);
+        log.append(WalRecord { rec_type: WalRecordType::Commit, flags: WAL_FLAG_LAST, txid: t.id, lsn: 0, prev_lsn: prev, page_id: 0, payload: cp });
+        i <- 0;
+        $while (i < t.writes.len()) { $cslf.apply(t.writes[i], ts); i <- i + 1; }
+        $cslf.clock <- ts;
+        t.state <- TxnState::Committed;
+        $ret Result[uint64, DbError]::Ok(log.end_lsn());
+    }
+
+    # Redo of the transactions whose commit record lies in the readable prefix of the log, in commit order. Changes
+    # without a commit record are ignored.
+    $fn: recover(log: &$list[uint8]) -> Result[MvccStore, DbError] {
+        $var: WalScan s <- wal_scan(log);
+        $var: MvccStore db <- MvccStore::new();
+        $var: uint64 c <- 0;
+        $while (c < s.records.len()) {
+            $var: WalRecord done <- s.records[c];
+            $if (done.txid >= db.next_txid) { db.next_txid <- done.txid + 1; }
+            $if (done.rec_type == WalRecordType::Commit) {
+                $if (done.payload.len() != 8) { $ret Result[MvccStore, DbError]::Err(DbError::WalCorrupt); }
+                $var: uint64 ts <- crypto_load64_le(&done.payload, 0);
+                $if (ts <= db.clock) { $ret Result[MvccStore, DbError]::Err(DbError::WalCorrupt); }
+                # walk the transaction's records backwards along prev_lsn
+                $var: uint64 want <- done.prev_lsn;
+                $var: uint64 i <- c;
+                $while (want != WAL_NO_LSN && i > 0) {
+                    i <- i - 1;
+                    $var: WalRecord r <- s.records[i];
+                    $if (r.lsn == want) {
+                        $var: bool del <- r.rec_type == WalRecordType::Delete;
+                        $var: uint64 need <- 16;
+                        $if (del) { need <- 8; }
+                        $if (r.txid != done.txid || r.payload.len() != need) { $ret Result[MvccStore, DbError]::Err(DbError::WalCorrupt); }
+                        $var: int64 val <- 0;
+                        $if (!del) { val <- crypto_load64_le(&r.payload, 8) as int64; }
+                        db.apply(TxnWrite { key: crypto_load64_le(&r.payload, 0) as int64, val: val, deleted: del }, ts);
+                        want <- r.prev_lsn;
+                    }
+                }
+                $if (want != WAL_NO_LSN) { $ret Result[MvccStore, DbError]::Err(DbError::WalCorrupt); }
+                db.clock <- ts;
+            }
+            c <- c + 1;
+        }
+        $ret Result[MvccStore, DbError]::Ok(db);
+    }
+
+    # Cuts from every chain the versions that no snapshot at or after min_snapshot can see, and returns how many were
+    # cut. The entries stay in the version list, unreachable.
+    $mtd: prune(keys: &$list[int64], min_snapshot: uint64) -> uint64 {
+        $var: uint64 cut <- 0;
+        $var: uint64 k <- 0;
+        $while (k < keys.len()) {
+            $var: uint64 v <- $cslf.head_of(keys[k]);
+            $while (v != MVCC_LIVE && $cslf.versions[v].begin_ts > min_snapshot) { v <- $cslf.versions[v].older; }
+            $if (v != MVCC_LIVE) {
+                $var: uint64 dead <- $cslf.versions[v].older;
+                $cslf.versions[v].older <- MVCC_LIVE;
+                $while (dead != MVCC_LIVE) { cut <- cut + 1; dead <- $cslf.versions[dead].older; }
+            }
+            k <- k + 1;
+        }
+        $ret cut;
+    }
+}
+
+$export: $all;

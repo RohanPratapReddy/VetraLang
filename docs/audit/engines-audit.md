@@ -188,3 +188,9 @@ Everything removed is recoverable from f83282bf (paths there start with `vetra/v
 | `engines/network/core_net.vtra` | `TimingWheel` | lost timers (one id per slot) and wrapped long delays | `HierarchicalTimerWheel` in `_base/time/timers_stopwatch.vtra`, rewritten as a cascading wheel (it was a linear list) |
 | `engines/network/core_net.vtra` | `CuckooFrontier` | silently overwrote earlier entries | `CrawlFrontier` over `CuckooFilter` (`_base/container/ds/hash/probabilistic.vtra`) |
 | `engines/network/types.vtra` | `EventKind`, `ReactorEvent`, `DomNode24` | declared for a reactor and DOM arena that do not exist | none (reactor and DOM arena are missing) |
+| `engines/database/btree_art.vtra` | `BPlusTree` | sorted array named a B+ tree; duplicate name | `BPlusTree` in `_base/container/ds/tree/btree.vtra` |
+| `engines/database/buffer_lsm.vtra` | `LsmMemTable` | linear list with no tables, flush or compaction | versioned rows in `mvcc.vtra` (the LSM store is missing) |
+| `engines/database/fsm.vtra` | `DbEngineFSM` | commit set a flag and counted without any transaction | `MvccStore.commit` (`mvcc.vtra`) |
+| `engines/database/query_mvcc.vtra` | `MvccManager` | no transactions, conflicts or visibility of uncommitted writes | `MvccStore`, `Txn` (`mvcc.vtra`) |
+| `engines/database/query_mvcc.vtra` | `vec_sum_gt_f64` | plain loop unrelated to the engine, no caller | none |
+| `engines/database/types.vtra` | `WalOp`, old `WalRecord`, `MvccVersion` | record with a checksum field nothing computed | `WalRecord` in the documented layout, `RowVersion` |
