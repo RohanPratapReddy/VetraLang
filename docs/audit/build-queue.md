@@ -32,8 +32,8 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 
 A starts first when the compiler is complete. The engines item covers `vdk/engines` only, not the virtual machine.
 
-## Waiting for owner review
-- Minimal systems compiler and executor (`vdk/tools/vetrac/mvc`): plan in `.dmp/.compl/mvc_plan.md`. When approved it takes the next free slot, ahead of the queue.
+## Next free slot
+- Minimal systems compiler and executor (`vdk/tools/vetrac/mvc`): plan `.dmp/.compl/mvc_plan.md`, approved by the owner 2026-12-03 with its recommendations. Starts ahead of the queue; the runtime environment agent was told to wrap up to free its slot.
 
 ## Open work
 
