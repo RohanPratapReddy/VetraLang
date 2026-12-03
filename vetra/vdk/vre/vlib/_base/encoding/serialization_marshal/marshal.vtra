@@ -1,0 +1,145 @@
+$lang: 6;
+# marshal.vtra : the compact binary marshal form of the value tree (doc sections 2.2 and 4). Layout: the bytes "VMAR", a version byte 1, the payload, the CRC-32 of
+# the payload as four little endian bytes. Payload value: a tag byte (the node kind), then SER_INT a zigzag varint, SER_UINT a varint, SER_FLOAT eight bytes little
+# endian, SER_STR, SER_BYTES and SER_NUMTEXT a varint length and the bytes, SER_ARRAY and SER_MAP a varint count (pairs for a map) and the children. The decoder
+# checks magic, version, checksum, minimal varints (SER_ERR_CANONICAL), the depth and every count against the bytes left, and rejects trailing bytes.
+#   ser_marshal_encode(&SerDoc d, &[uint8] out, &SerError e) -> int64    the length written; SER_ERR_LIMIT when out is too small
+#   ser_marshal_decode(&SerDoc d, &[uint8] src, &SerError e) -> int64    0 and d.root set; -1 with e filled
+
+$import: ../codec/failures;
+$import: ../codec/binary;
+$import: ../../crypto/hash/checksum/crc;
+$import: ./tree;
+$import: ./json_form;
+
+$fn:"ser_mar_varint"(&SerOut w, uint64 v) {
+    $if (enc_pb_varint_len(v) > w.out.len - w.pos) { w.failed <- SER_ERR_LIMIT; $ret; }
+    w.pos <- w.pos + enc_pb_encode_varint(v, w.out[w.pos:w.out.len]);
+    $ret;
+}
+
+$fn:"ser_mar_put_node"(&SerDoc d, uint64 n, uint64 depth, &SerOut w) {
+    $var: uint64 k <- d.nodes[n].kind;
+    $var: uint64 c <- d.nodes[n].first;
+    $var: uint64 a <- d.nodes[n].a;
+    $var: uint64 i <- 0;
+    $if (w.failed != 0) { $ret; }
+    $if (depth > d.maxdepth) { w.failed <- SER_ERR_DEPTH; $ret; }
+    ser_out_put(w, k);
+    $if (k == SER_INT) { ser_mar_varint(w, enc_pb_zigzag64(a as int64)); }
+    $else $if (k == SER_UINT) { ser_mar_varint(w, a); }
+    $else $if (k == SER_FLOAT) {
+        $while (i < 8) { ser_out_put(w, (a >&s (8 * i)) & 255); i += 1; }
+    }
+    $else $if (k == SER_STR || k == SER_BYTES || k == SER_NUMTEXT) {
+        ser_mar_varint(w, d.nodes[n].b);
+        ser_out_raw(w, ser_text(d, n));
+    }
+    $else $if (k == SER_ARRAY || k == SER_MAP) {
+        ser_mar_varint(w, a);
+        $while (c != 0) {
+            ser_mar_put_node(d, c, depth + 1, w);
+            c <- d.nodes[c].next;
+        }
+    }
+    $ret;
+}
+
+$fn:"ser_marshal_encode"(&SerDoc d, &[uint8] out, &SerError e) -> int64 {
+    $var: SerOut w;
+    $var: uint64 crc <- 0;
+    $var: uint64 i <- 0;
+    w.out <- out;
+    w.pos <- 0;
+    w.failed <- 0;
+    ser_out_raw(&w, "VMAR");
+    ser_out_put(&w, 1);
+    ser_mar_put_node(d, d.root, 1, &w);
+    $if (w.failed != 0) { $ret ser_fail(e, w.failed, w.pos); }
+    crc <- hash_crc_crc32(out[5:w.pos]);
+    $while (i < 4) { ser_out_put(&w, (crc >&s (8 * i)) & 255); i += 1; }
+    $if (w.failed != 0) { $ret ser_fail(e, w.failed, w.pos); }
+    $ret w.pos as int64;
+}
+
+$fn:"ser_mar_varint_read"(&[uint8] src, uint64 end, &uint64 pos, &uint64 v, &SerError e) -> int64 {
+    $var: EncError x;
+    $var: uint64 start <- *pos;
+    $if (enc_pb_decode_varint(src[0:end], pos, v, &x) < 0) { $ret ser_fail(e, SER_ERR_MALFORMED, start); }
+    $if (!enc_pb_is_minimal(src, start, *pos)) { $ret ser_fail(e, SER_ERR_CANONICAL, start); }
+    $ret 0;
+}
+
+$fn:"ser_mar_build"(&SerDoc d, &[uint8] src, uint64 end, &uint64 pos, uint64 depth, &SerError e) -> uint64 {
+    $var: uint64 at <- *pos;
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 total <- 0;
+    $if (depth > d.maxdepth) { ser_fail(e, SER_ERR_DEPTH, at); $ret 0; }
+    $if (at >= end) { ser_fail(e, SER_ERR_MALFORMED, at); $ret 0; }
+    k <- src[at] as uint64;
+    *pos <- at + 1;
+    $if (k == SER_NULL || k == SER_TRUE || k == SER_FALSE) { n <- ser_new(d, k, 0, 0); }
+    $else $if (k == SER_INT || k == SER_UINT) {
+        $if (ser_mar_varint_read(src, end, pos, &v, e) < 0) { $ret 0; }
+        $if (k == SER_INT) { v <- enc_pb_unzigzag64(v) as uint64; }
+        n <- ser_new(d, k, v, 0);
+    }
+    $else $if (k == SER_FLOAT) {
+        $if (end - *pos < 8) { ser_fail(e, SER_ERR_MALFORMED, *pos); $ret 0; }
+        $while (i < 8) { v <- v | (src[*pos + i] as uint64 <&s (8 * i)); i += 1; }
+        *pos <- *pos + 8;
+        n <- ser_new(d, SER_FLOAT, v, 0);
+    }
+    $else $if (k == SER_STR || k == SER_BYTES || k == SER_NUMTEXT) {
+        $if (ser_mar_varint_read(src, end, pos, &v, e) < 0) { $ret 0; }
+        $if (v > end - *pos) { ser_fail(e, SER_ERR_LIMIT, *pos); $ret 0; }
+        v <- v + *pos;
+        n <- ser_stash(d, src[*pos:v]);
+        $if (n == SER_NO_OFFSET) { ser_fail(e, SER_ERR_LIMIT, *pos); $ret 0; }
+        c <- ser_new(d, k, n, v - *pos);
+        *pos <- v;
+        $if (c == 0) { ser_fail(e, SER_ERR_LIMIT, at); }
+        $ret c;
+    }
+    $else $if (k == SER_ARRAY || k == SER_MAP) {
+        $if (ser_mar_varint_read(src, end, pos, &v, e) < 0) { $ret 0; }
+        total <- v;
+        $if (k == SER_MAP) { total <- v * 2; }
+        $if (v > end || total > end - *pos) { ser_fail(e, SER_ERR_LIMIT, at); $ret 0; }
+        n <- ser_new(d, k, v, 0);
+        $if (n == 0) { ser_fail(e, SER_ERR_LIMIT, at); $ret 0; }
+        $while (i < total) {
+            c <- ser_mar_build(d, src, end, pos, depth + 1, e);
+            $if (c == 0) { $ret 0; }
+            last <- ser_attach(d, n, last, c);
+            i += 1;
+        }
+        $ret n;
+    }
+    $else { ser_fail(e, SER_ERR_MALFORMED, at); $ret 0; }
+    $if (n == 0) { ser_fail(e, SER_ERR_LIMIT, at); }
+    $ret n;
+}
+
+$fn:"ser_marshal_decode"(&SerDoc d, &[uint8] src, &SerError e) -> int64 {
+    $var: uint64 end <- 0;
+    $var: uint64 pos <- 5;
+    $var: uint64 crc <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $if (src.len < 10) { $ret ser_fail(e, SER_ERR_BAD_MAGIC, 0); }
+    $if (src[0] != 'V' || src[1] != 'M' || src[2] != 'A' || src[3] != 'R' || src[4] != 1) { $ret ser_fail(e, SER_ERR_BAD_MAGIC, 0); }
+    end <- src.len - 4;
+    $while (i < 4) { crc <- crc | (src[end + i] as uint64 <&s (8 * i)); i += 1; }
+    $if (hash_crc_crc32(src[5:end]) != crc) { $ret ser_fail(e, SER_ERR_INTEGRITY, end); }
+    n <- ser_mar_build(d, src, end, &pos, 1, e);
+    $if (n == 0) { $ret -1; }
+    $if (pos != end) { $ret ser_fail(e, SER_ERR_TRAILING, pos); }
+    d.root <- n;
+    $ret 0;
+}

@@ -1,0 +1,165 @@
+$lang: 6;
+# uuid_generate.vtra : the uuid generators (doc 2.2). The *_from forms take the clock reading and random parts from the caller (deterministic); the forms without a suffix read the wall clock and the operating system entropy source (getrandom) and keep process state for monotonic ordering.
+# Version five uses sha1 of hash_kdf (import root cr).
+$import: ./uuid_model;
+$import: ./uuid_md5;
+$import: ../../crypto/hash/bytes;
+$import: ../../../stdlib/crypto/primitives/hash/sha1;
+$import: ../../os/services;
+$buf[uint8:1024] uuid_name_buf;
+# version three: md5 of the namespace bytes followed by the name (names up to 1008 bytes)
+$fn:"uuid_v_md"(&Uuid ns, &[uint8] name, &Uuid out) -> int64 {
+    $if (name.len > 1008) { $ret UUID_ERR_BAD_LENGTH; }
+    $var: Md5Ctx c;
+    $var: Arr[uint8:16] nb;
+    $var: Arr[uint8:16] dg;
+    uuid_to_bytes(ns, nb[0:16]);
+    md5_init(&c);
+    md5_update(&c, nb[0:16]);
+    md5_update(&c, name);
+    md5_finish(&c, dg[0:16]);
+    $var: Uuid raw <- uuid_nil();
+    uuid_from_bytes(dg[0:16], &raw);
+    $ret uuid_with_version(&raw, 3, out);
+}
+# version five: the first sixteen bytes of sha1 of the namespace bytes and the name
+$fn:"uuid_v_sha"(&Uuid ns, &[uint8] name, &Uuid out) -> int64 {
+    $if (name.len > 1008) { $ret UUID_ERR_BAD_LENGTH; }
+    $var: Arr[uint8:20] dg;
+    $var: Uuid raw <- uuid_nil();
+    $var: uint64 i <- 0;
+    uuid_to_bytes(ns, uuid_name_buf[0:16]);
+    $while (i < name.len) { uuid_name_buf[16 + i] <- name[i]; i += 1; }
+    sha1_digest(uuid_name_buf[0:16 + name.len], dg[0:20]);
+    uuid_from_bytes(dg[0:16], &raw);
+    $ret uuid_with_version(&raw, 5, out);
+}
+# version four from sixteen random bytes supplied by the caller
+$fn:"uuid_v_random_from"(&[uint8] rnd, &Uuid out) -> int64 {
+    $var: Uuid raw <- uuid_nil();
+    $var: int64 s <- uuid_from_bytes(rnd, &raw);
+    $if (s != 0) { $ret s; }
+    $ret uuid_with_version(&raw, 4, out);
+}
+# version one: ts is the count of 100 ns intervals since 1582-10-15 (60 bits), clock_seq 14 bits, node 48 bits
+$fn:"uuid_v_time_from"(uint64 ts, uint64 clock_seq, uint64 node, &Uuid out) -> int64 {
+    $if (ts >= (1 <&s 60) || clock_seq >= (1 <&s 14) || node > 0xFFFFFFFFFFFF) { $ret UUID_ERR_FIELD_RANGE; }
+    out.hi <- ((ts & 0xFFFFFFFF) <&s 32) | (((ts >&s 32) & 0xFFFF) <&s 16) | 0x1000 | ((ts >&s 48) & 0xFFF);
+    out.lo <- 0x8000000000000000 | (clock_seq <&s 48) | node; out.safe <- UUID_SAFE_UNKNOWN;
+    $ret UUID_OK;
+}
+# version six: the same fields with the time most significant first
+$fn:"uuid_v_time_ordered_from"(uint64 ts, uint64 clock_seq, uint64 node, &Uuid out) -> int64 {
+    $if (ts >= (1 <&s 60) || clock_seq >= (1 <&s 14) || node > 0xFFFFFFFFFFFF) { $ret UUID_ERR_FIELD_RANGE; }
+    out.hi <- ((ts >&s 12) <&s 16) | 0x6000 | (ts & 0xFFF);
+    out.lo <- 0x8000000000000000 | (clock_seq <&s 48) | node; out.safe <- UUID_SAFE_UNKNOWN;
+    $ret UUID_OK;
+}
+# version seven: 48 bit unix milliseconds, 12 bit rand_a, 62 bit rand_b
+$fn:"uuid_v_unix_ordered_from"(uint64 unix_ms, uint64 rand_a, uint64 rand_b, &Uuid out) -> int64 {
+    $if (unix_ms >= (1 <&s 48)) { $ret UUID_ERR_FIELD_RANGE; }
+    out.hi <- (unix_ms <&s 16) | 0x7000 | (rand_a & 0xFFF);
+    out.lo <- 0x8000000000000000 | (rand_b & 0x3FFFFFFFFFFFFFFF); out.safe <- UUID_SAFE_UNKNOWN;
+    $ret UUID_OK;
+}
+# version eight: custom fields of 48, 12 and 62 bits (higher bits are dropped)
+$fn:"uuid_v_custom"(uint64 a, uint64 b, uint64 c) -> Uuid {
+    $ret Uuid { hi: ((a & 0xFFFFFFFFFFFF) <&s 16) | 0x8000 | (b & 0xFFF), lo: 0x8000000000000000 | (c & 0x3FFFFFFFFFFFFFFF), safe: UUID_SAFE_UNKNOWN };
+}
+# ---- the generators that read the clock and the entropy source of the operating system ----
+# State of the process (kept in uuid_gen_state): [0] node ready, [1] node, [2] last version one timestamp, [3] clock sequence, [4] last unix millisecond of version seven, [5] its counter, [6] clock sequence ready.
+$buf[uint64:8] uuid_gen_state;
+$const: uint64 UUID_GREGORIAN_OFFSET <- 0x01B21DD213814000;
+# fill buf with random bytes from the operating system (getrandom, retried on interruption and short reads); UUID_ERR_ENTROPY_UNAVAILABLE when the source fails
+$fn:"uuid_random_fill"(&[uint8] buf) -> int64 {
+    $var: uint64 done <- 0; $var: int64 r <- 0;
+    $while (done < buf.len) {
+        r <- os_sys_getrandom(buf[done:buf.len], 0);
+        $if (r == 0 - 4) { r <- 0; }
+        $else $if (r <= 0) { $ret UUID_ERR_ENTROPY_UNAVAILABLE; }
+        done <- done + (r as uint64);
+    }
+    $ret UUID_OK;
+}
+$fn:"uuid_random_word"(&uint64 out) -> int64 {
+    $var: Arr[uint8:8] b; $var: int64 s <- uuid_random_fill(b[0:8]);
+    $if (s != 0) { $ret s; }
+    *out <- hash_load_be64(b[0:8], 0);
+    $ret UUID_OK;
+}
+# wall clock (realtime) as seconds and nanoseconds since the unix epoch
+$fn:"uuid_clock_now"(&uint64 sec, &uint64 nsec) -> int64 {
+    $if (os_sys_clock_gettime(0, sec, nsec) < 0) { $ret UUID_ERR_CLOCK_UNAVAILABLE; }
+    $ret UUID_OK;
+}
+# the node of this process: a random 48 bit value with the multicast bit set (RFC 9562, section 6.10: the form to use when no hardware address is wanted), drawn once
+$fn:"uuid_node_checked"(&uint64 out) -> int64 {
+    $var: uint64 w <- 0; $var: int64 s <- 0;
+    $if (uuid_gen_state[0] == 0) {
+        s <- uuid_random_word(&w);
+        $if (s != 0) { $ret s; }
+        uuid_gen_state[1] <- (w & 0xFFFFFFFFFFFF) | 0x010000000000; uuid_gen_state[0] <- 1;
+    }
+    *out <- uuid_gen_state[1];
+    $ret UUID_OK;
+}
+$fn:"uuid_get_node"() -> uint64 { $var: uint64 n <- 0; $if (uuid_node_checked(&n) != 0) { $ret 0x010000000000; } $ret n; }
+# version one timestamp (100 ns intervals since 1582-10-15) and clock sequence, made strictly increasing: a clock that stands still advances one interval, a clock that goes back changes the clock sequence
+$fn:"uuid_time_state"(&uint64 ts, &uint64 seq) -> int64 {
+    $var: uint64 sec <- 0; $var: uint64 ns <- 0; $var: uint64 w <- 0; $var: int64 s <- uuid_clock_now(&sec, &ns);
+    $if (s != 0) { $ret s; }
+    $if (uuid_gen_state[6] == 0) {
+        s <- uuid_random_word(&w);
+        $if (s != 0) { $ret s; }
+        uuid_gen_state[3] <- w & 0x3FFF; uuid_gen_state[6] <- 1;
+    }
+    $var: uint64 now <- sec * 10000000 + ns // 100 + UUID_GREGORIAN_OFFSET;
+    $if (now < uuid_gen_state[2]) { uuid_gen_state[3] <- (uuid_gen_state[3] + 1) & 0x3FFF; }
+    $else $if (now == uuid_gen_state[2]) { now <- now + 1; }
+    $if (now >= (1 <&s 60)) { $ret UUID_ERR_CLOCK_UNAVAILABLE; }
+    uuid_gen_state[2] <- now;
+    *ts <- now; *seq <- uuid_gen_state[3];
+    $ret UUID_OK;
+}
+# version four: 122 random bits from the operating system
+$fn:"uuid_v_random"(&Uuid out) -> int64 {
+    $var: Arr[uint8:16] b; $var: int64 s <- uuid_random_fill(b[0:16]);
+    $if (s != 0) { $ret s; }
+    $ret uuid_v_random_from(b[0:16], out);
+}
+# version one from the wall clock, the process clock sequence and node
+$fn:"uuid_v_time"(&Uuid out) -> int64 {
+    $var: uint64 ts <- 0; $var: uint64 seq <- 0; $var: uint64 node <- 0; $var: int64 s <- uuid_time_state(&ts, &seq);
+    $if (s != 0) { $ret s; }
+    s <- uuid_node_checked(&node);
+    $if (s != 0) { $ret s; }
+    s <- uuid_v_time_from(ts, seq, node, out);
+    out.safe <- UUID_SAFE_UNSAFE;
+    $ret s;
+}
+# version six: the same fields with the time most significant first (sorts by creation time)
+$fn:"uuid_v_time_ordered"(&Uuid out) -> int64 {
+    $var: uint64 ts <- 0; $var: uint64 seq <- 0; $var: uint64 node <- 0; $var: int64 s <- uuid_time_state(&ts, &seq);
+    $if (s != 0) { $ret s; }
+    s <- uuid_node_checked(&node);
+    $if (s != 0) { $ret s; }
+    s <- uuid_v_time_ordered_from(ts, seq, node, out);
+    out.safe <- UUID_SAFE_UNSAFE;
+    $ret s;
+}
+# version seven: unix milliseconds, a 12 bit counter (RFC 9562 method one: seeded at random for a new millisecond, incremented inside one, a full counter borrows the next millisecond; a clock that goes back keeps the last millisecond) and 62 random bits, so a process creates strictly increasing values
+$fn:"uuid_v_unix_ordered"(&Uuid out) -> int64 {
+    $var: uint64 sec <- 0; $var: uint64 ns <- 0; $var: uint64 w <- 0; $var: uint64 rb <- 0; $var: int64 s <- uuid_clock_now(&sec, &ns);
+    $if (s != 0) { $ret s; }
+    s <- uuid_random_word(&w);
+    $if (s != 0) { $ret s; }
+    s <- uuid_random_word(&rb);
+    $if (s != 0) { $ret s; }
+    $var: uint64 ms <- sec * 1000 + ns // 1000000;
+    $if (ms > uuid_gen_state[4]) { uuid_gen_state[4] <- ms; uuid_gen_state[5] <- w & 0x7FF; }
+    $else {
+        uuid_gen_state[5] <- uuid_gen_state[5] + 1;
+        $if (uuid_gen_state[5] > 0xFFF) { uuid_gen_state[5] <- 0; uuid_gen_state[4] <- uuid_gen_state[4] + 1; }
+    }
+    $ret uuid_v_unix_ordered_from(uuid_gen_state[4], uuid_gen_state[5], rb, out);
+}

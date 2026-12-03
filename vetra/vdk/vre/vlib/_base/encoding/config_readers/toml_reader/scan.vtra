@@ -1,0 +1,98 @@
+$lang: 6;
+# scan.vtra : the cursor of the TOML reader over d.src: peeking, blanks, comments, newlines (LF and CRLF; a lone carriage return is a control character), the
+# UTF-8 check of the whole text and the line and column of a failure.
+#   tm_cur(d) -> int64            the byte at the cursor, or -1 at the end;  tm_peek(d, k) the byte k further on
+#   tm_fail(d, status) -> int64   records the line and column of the cursor in d.err_line and d.err_col and returns the status
+#   tm_skip_blanks(d)             spaces and tabs
+#   tm_comment(d) -> int64        a comment at the cursor (up to, not including, the line end); a control character in it is a syntax error
+#   tm_newline(d) -> bool         consumes LF or CRLF
+#   tm_skip_space_lines(d) -> int64   blanks, comments and line ends (inside arrays)
+#   tm_utf8_check(&[uint8] s, &uint64 bad) -> bool
+$import: ./errors;
+$import: ./tree;
+
+$fn:"tm_cur"(&TomlDoc d) -> int64 {
+    $if (d.pos >= d.src.len) { $ret -1; }
+    $ret d.src[d.pos] as int64;
+}
+
+$fn:"tm_peek"(&TomlDoc d, uint64 k) -> int64 {
+    $if (d.pos + k >= d.src.len) { $ret -1; }
+    $ret d.src[d.pos + k] as int64;
+}
+
+$fn:"tm_fail"(&TomlDoc d, int64 status) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 line <- 1;
+    $var: uint64 start <- 0;
+    $var: uint64 p <- d.pos;
+    $if (p > d.src.len) { p <- d.src.len; }
+    $while (i < p) {
+        $if (d.src[i] == 10) { line += 1; start <- i + 1; }
+        i += 1;
+    }
+    d.err_line <- line;
+    d.err_col <- p - start + 1;
+    $ret status;
+}
+
+$fn:"tm_skip_blanks"(&TomlDoc d) {
+    $while (d.pos < d.src.len && (d.src[d.pos] == 32 || d.src[d.pos] == 9)) { d.pos += 1; }
+    $ret;
+}
+
+$fn:"tm_is_control"(int64 c) -> bool { $ret (c < 32 && c != 9) || c == 127; }
+
+$fn:"tm_comment"(&TomlDoc d) -> int64 {
+    $if (tm_cur(d) != '#') { $ret TOML_READER_OK; }
+    $while (d.pos < d.src.len && d.src[d.pos] != 10) {
+        $if (d.src[d.pos] == 13 && d.pos + 1 < d.src.len && d.src[d.pos + 1] == 10) { $break; }
+        $if (tm_is_control(d.src[d.pos] as int64)) { $ret tm_fail(d, TOML_READER_ERR_SYNTAX); }
+        d.pos += 1;
+    }
+    $ret TOML_READER_OK;
+}
+
+$fn:"tm_newline"(&TomlDoc d) -> bool {
+    $if (tm_cur(d) == 10) { d.pos += 1; $ret true; }
+    $if (tm_cur(d) == 13 && tm_peek(d, 1) == 10) { d.pos += 2; $ret true; }
+    $ret false;
+}
+
+$fn:"tm_skip_space_lines"(&TomlDoc d) -> int64 {
+    $var: int64 st <- 0;
+    $while (true) {
+        tm_skip_blanks(d);
+        $if (tm_cur(d) == '#') { st <- tm_comment(d); $if (st != 0) { $ret st; } }
+        $if (!tm_newline(d)) { $break; }
+    }
+    $ret TOML_READER_OK;
+}
+
+# strict UTF-8: no overlong forms, no surrogates, nothing above U+10FFFF; bad is the offset of the first bad byte
+$fn:"tm_utf8_check"(&[uint8] s, &uint64 bad) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $while (i < s.len) {
+        c <- s[i] as uint64;
+        $if (c < 128) { i += 1; $continue; }
+        $if (c >= 194 && c <= 223) { n <- 1; v <- c & 31; }
+        $else { $if (c >= 224 && c <= 239) { n <- 2; v <- c & 15; }
+        $else { $if (c >= 240 && c <= 244) { n <- 3; v <- c & 7; }
+        $else { *bad <- i; $ret false; } } }
+        $if (i + n >= s.len) { *bad <- i; $ret false; }
+        k <- 1;
+        $while (k <= n) {
+            $if ((s[i + k] & 192) != 128) { *bad <- i; $ret false; }
+            v <- (v <&s 6) | ((s[i + k] & 63) as uint64);
+            k += 1;
+        }
+        $if (n == 2 && (v < 2048 || (v >= 55296 && v <= 57343))) { *bad <- i; $ret false; }
+        $if (n == 3 && (v < 65536 || v > 1114111)) { *bad <- i; $ret false; }
+        i += n + 1;
+    }
+    $ret true;
+}

@@ -1,0 +1,148 @@
+$lang: 6;
+# strings.vtra : TOML strings and keys. tm_string decodes the string at the cursor into dst: basic "..." with the escapes \b \t \n \f \r \" \\ \uXXXX \UXXXXXXXX (a
+# value that is not a Unicode scalar value is TOML_READER_ERR_RANGE), literal '...', and the multi-line forms """...""" (a newline right after the opener is dropped, a
+# backslash at the end of a line removes the white space up to the next text, up to two quotes may precede the closer) and '''...''' . CRLF inside a multi-line string reads as LF.
+# A control character other than tab (and the line ends of the multi-line forms) is a syntax error. tm_key reads one key part (bare, basic or literal) into dst.
+#   tm_string(d, &[uint8] dst, &uint64 n) -> int64      the length goes to n; TOML_READER_ERR_TOO_LARGE when dst is full
+#   tm_key(d, &[uint8] dst, &uint64 n) -> int64         a key part; an empty bare key is a syntax error
+$import: ./errors;
+$import: ./tree;
+$import: ./scan;
+
+$fn:"tm_put"(&[uint8] dst, &uint64 n, uint64 b) -> bool {
+    $if (*n >= dst.len) { $ret false; }
+    dst[*n] <- b as uint8;
+    *n += 1;
+    $ret true;
+}
+
+$fn:"tm_put_utf8"(&[uint8] dst, &uint64 n, uint64 cp) -> bool {
+    $if (cp < 128) { $ret tm_put(dst, n, cp); }
+    $if (cp < 2048) { $ret tm_put(dst, n, 192 | (cp >&s 6)) && tm_put(dst, n, 128 | (cp & 63)); }
+    $if (cp < 65536) { $ret tm_put(dst, n, 224 | (cp >&s 12)) && tm_put(dst, n, 128 | ((cp >&s 6) & 63)) && tm_put(dst, n, 128 | (cp & 63)); }
+    $ret tm_put(dst, n, 240 | (cp >&s 18)) && tm_put(dst, n, 128 | ((cp >&s 12) & 63)) && tm_put(dst, n, 128 | ((cp >&s 6) & 63)) && tm_put(dst, n, 128 | (cp & 63));
+}
+
+$fn:"tm_hex_digit"(int64 c) -> int64 {
+    $if (c >= '0' && c <= '9') { $ret c - '0'; }
+    $if (c >= 'a' && c <= 'f') { $ret c - 'a' + 10; }
+    $if (c >= 'A' && c <= 'F') { $ret c - 'A' + 10; }
+    $ret -1;
+}
+
+# the escape after a backslash (the cursor is on the character after it)
+$fn:"tm_escape"(&TomlDoc d, &[uint8] dst, &uint64 n) -> int64 {
+    $var: int64 c <- tm_cur(d);
+    $var: uint64 digits <- 0;
+    $var: uint64 cp <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 h <- 0;
+    $var: bool ok <- true;
+    d.pos += 1;
+    $if (c == 'b') { ok <- tm_put(dst, n, 8); }
+    $else { $if (c == 't') { ok <- tm_put(dst, n, 9); }
+    $else { $if (c == 'n') { ok <- tm_put(dst, n, 10); }
+    $else { $if (c == 'f') { ok <- tm_put(dst, n, 12); }
+    $else { $if (c == 'r') { ok <- tm_put(dst, n, 13); }
+    $else { $if (c == '"') { ok <- tm_put(dst, n, 34); }
+    $else { $if (c == 92) { ok <- tm_put(dst, n, 92); }
+    $else {
+        $if (c == 'u' || c == 'U') {
+            digits <- 4; $if (c == 'U') { digits <- 8; }
+            i <- 0; cp <- 0;
+            $while (i < digits) {
+                h <- tm_hex_digit(tm_cur(d));
+                $if (h < 0) { $ret tm_fail(d, TOML_READER_ERR_SYNTAX); }
+                cp <- cp * 16 + (h as uint64);
+                d.pos += 1; i += 1;
+            }
+            $if (cp > 1114111 || (cp >= 55296 && cp <= 57343)) { $ret tm_fail(d, TOML_READER_ERR_RANGE); }
+            ok <- tm_put_utf8(dst, n, cp);
+        } $else {
+            $ret tm_fail(d, TOML_READER_ERR_SYNTAX);
+        }
+    } } } } } } }
+    $if (!ok) { $ret tm_fail(d, TOML_READER_ERR_TOO_LARGE); }
+    $ret TOML_READER_OK;
+}
+
+# after a line ending backslash: drop blanks and line ends up to the next text
+$fn:"tm_line_continuation"(&TomlDoc d) -> bool {
+    $var: uint64 save <- d.pos;
+    $var: bool seen <- false;
+    $while (d.pos < d.src.len && (d.src[d.pos] == 32 || d.src[d.pos] == 9)) { d.pos += 1; }
+    $if (!tm_newline(d)) { d.pos <- save; $ret false; }
+    seen <- true;
+    $while (d.pos < d.src.len && (d.src[d.pos] == 32 || d.src[d.pos] == 9 || d.src[d.pos] == 10 || (d.src[d.pos] == 13 && d.pos + 1 < d.src.len && d.src[d.pos + 1] == 10))) {
+        $if (d.src[d.pos] == 13) { d.pos += 2; } $else { d.pos += 1; }
+    }
+    $ret seen;
+}
+
+$fn:"tm_string"(&TomlDoc d, &[uint8] dst, &uint64 n) -> int64 {
+    $var: int64 q <- tm_cur(d);
+    $var: bool multi <- false;
+    $var: bool basic <- q == '"';
+    $var: int64 c <- 0;
+    $var: uint64 quotes <- 0;
+    $var: int64 st <- 0;
+    *n <- 0;
+    $if (tm_peek(d, 1) == q && tm_peek(d, 2) == q) {
+        multi <- true; d.pos += 3;
+        $if (tm_cur(d) == 10) { d.pos += 1; } $else { $if (tm_cur(d) == 13 && tm_peek(d, 1) == 10) { d.pos += 2; } }
+    } $else { d.pos += 1; }
+    $while (true) {
+        c <- tm_cur(d);
+        $if (c < 0) { $ret tm_fail(d, TOML_READER_ERR_SYNTAX); }
+        $if (c == q) {
+            $if (!multi) { d.pos += 1; $ret TOML_READER_OK; }
+            quotes <- 0;
+            $while (tm_peek(d, quotes) == q) { quotes += 1; }
+            $if (quotes < 3) {
+                $while (quotes > 0) { $if (!tm_put(dst, n, q as uint64)) { $ret tm_fail(d, TOML_READER_ERR_TOO_LARGE); } d.pos += 1; quotes -= 1; }
+                $continue;
+            }
+            $if (quotes > 5) { d.pos += 5; $ret tm_fail(d, TOML_READER_ERR_SYNTAX); }
+            d.pos += quotes;
+            quotes -= 3;
+            $while (quotes > 0) { $if (!tm_put(dst, n, q as uint64)) { $ret tm_fail(d, TOML_READER_ERR_TOO_LARGE); } quotes -= 1; }
+            $ret TOML_READER_OK;
+        }
+        $if (basic && c == 92) {
+            d.pos += 1;
+            $if (multi && tm_line_continuation(d)) { $continue; }
+            st <- tm_escape(d, dst, n);
+            $if (st != 0) { $ret st; }
+            $continue;
+        }
+        $if (c == 10 || (c == 13 && tm_peek(d, 1) == 10)) {
+            $if (!multi) { $ret tm_fail(d, TOML_READER_ERR_SYNTAX); }
+            tm_newline(d);
+            $if (!tm_put(dst, n, 10)) { $ret tm_fail(d, TOML_READER_ERR_TOO_LARGE); }
+            $continue;
+        }
+        $if (tm_is_control(c)) { $ret tm_fail(d, TOML_READER_ERR_SYNTAX); }
+        $if (!tm_put(dst, n, c as uint64)) { $ret tm_fail(d, TOML_READER_ERR_TOO_LARGE); }
+        d.pos += 1;
+    }
+    $ret TOML_READER_OK;
+}
+
+$fn:"tm_bare_char"(int64 c) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+
+$fn:"tm_key"(&TomlDoc d, &[uint8] dst, &uint64 n) -> int64 {
+    $var: int64 c <- tm_cur(d);
+    *n <- 0;
+    $if (c == '"' || c == 39) {
+        $if (tm_peek(d, 1) == c && tm_peek(d, 2) == c) { $ret tm_fail(d, TOML_READER_ERR_SYNTAX); }
+        $ret tm_string(d, dst, n);
+    }
+    $while (tm_bare_char(tm_cur(d))) {
+        $if (!tm_put(dst, n, tm_cur(d) as uint64)) { $ret tm_fail(d, TOML_READER_ERR_TOO_LARGE); }
+        d.pos += 1;
+    }
+    $if (*n == 0) { $ret tm_fail(d, TOML_READER_ERR_SYNTAX); }
+    $ret TOML_READER_OK;
+}

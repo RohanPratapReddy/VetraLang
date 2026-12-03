@@ -1,0 +1,357 @@
+$lang: 6;
+# hexcodec.vtra : hexadecimal text, hexdump, the checksums of HexCodec (doc section 4.2) and quoted-printable and uuencode.
+# Return convention as in baseenc: a count (0 or more) or -1 with *e filled.
+#
+#   enc_hex_encode(&[uint8] data, bool upper, &[uint8] out, &EncError e) -> int64        two digits per byte
+#   enc_hex_decode(&[uint8] s, &[uint8] out, &EncError e) -> int64                       either case; odd length or a non-hex byte is ENC_ERR_INVALID_BASE_N
+#   enc_hexdump(&[uint8] data, uint64 width, &[uint8] out, &EncError e) -> int64         the layout of `xxd -g1 -c <width>`: offset, hex columns, ASCII gutter; width 1..256
+#   enc_hexdump_len(uint64 n, uint64 width) -> uint64
+#   enc_crc32(&[uint8] data, uint64 value) -> uint64     CRC-32 of data continued from a finalized value (0 starts); delegates to hash::crc
+#   enc_crc_hqx(&[uint8] data, uint64 init) -> uint64    CRC-16/XMODEM continued from init (binascii.crc_hqx)
+#   enc_qp_encode(&[uint8] data, bool quotetabs, &[uint8] out, &EncError e) -> int64     quoted-printable (RFC 2045): bytes outside 33..126 and '=' as =XX in
+#         uppercase hex, white space at the end of a line as =20 or =09, lines of at most 76 columns with soft breaks "=\n"; line feeds are kept
+#   enc_qp_decode(&[uint8] data, &[uint8] out, &EncError e) -> int64     soft breaks removed, =XX decoded (either case); a bad escape is ENC_ERR_INVALID_BASE_N
+#   enc_uu_encode(&[uint8] data, &[uint8] out, &EncError e) -> int64     binascii.b2a_uu applied to blocks of 45 bytes, each followed by a line feed
+#   enc_uu_decode(&[uint8] s, &[uint8] out, &EncError e) -> int64        lines of the same form (space and ` both mean zero)
+
+$import: ./failures;
+$import: ../../crypto/hash/checksum/crc;
+
+$fn:"enc_hex_encode"(&[uint8] data, bool upper, &[uint8] out, &EncError e) -> int64 {
+    $var: str digits <- "0123456789abcdef";
+    $var: uint64 i <- 0;
+    $var: uint64 d <- 0;
+    $if (data.len * 2 > out.len) {
+        $ret enc_fail(e, ENC_ERR_OUTPUT_BUFFER_TOO_SMALL, 0);
+    }
+    $while (i < data.len) {
+        d <- digits[(data[i] as uint64) >&s 4] as uint64;
+        $if (upper && d >= 'a') { d <- d - 32; }
+        out[i * 2] <- d as uint8;
+        d <- digits[(data[i] as uint64) & 15] as uint64;
+        $if (upper && d >= 'a') { d <- d - 32; }
+        out[i * 2 + 1] <- d as uint8;
+        i += 1;
+    }
+    $ret (data.len * 2) as int64;
+}
+
+$fn:"enc_hex_value"(uint64 c) -> uint64 {
+    $if (c >= '0' && c <= '9') { $ret c - '0'; }
+    $if (c >= 'a' && c <= 'f') { $ret c - 'a' + 10; }
+    $if (c >= 'A' && c <= 'F') { $ret c - 'A' + 10; }
+    $ret 16;
+}
+
+$fn:"enc_hex_decode"(&[uint8] s, &[uint8] out, &EncError e) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    $if (s.len % 2 != 0) {
+        $ret enc_fail(e, ENC_ERR_INVALID_BASE_N, s.len);
+    }
+    $if (s.len // 2 > out.len) {
+        $ret enc_fail(e, ENC_ERR_OUTPUT_BUFFER_TOO_SMALL, 0);
+    }
+    $while (i < s.len) {
+        hi <- enc_hex_value(s[i] as uint64);
+        lo <- enc_hex_value(s[i + 1] as uint64);
+        $if (hi == 16) {
+            $ret enc_fail(e, ENC_ERR_INVALID_BASE_N, i);
+        }
+        $if (lo == 16) {
+            $ret enc_fail(e, ENC_ERR_INVALID_BASE_N, i + 1);
+        }
+        out[i // 2] <- ((hi <&s 4) | lo) as uint8;
+        i += 2;
+    }
+    $ret (s.len // 2) as int64;
+}
+
+# one hexdump line is 8 digits, ':', 3 bytes per column, 2 spaces, the gutter and a line feed
+$fn:"enc_hexdump_len"(uint64 n, uint64 width) -> uint64 {
+    $var: uint64 lines <- (n + width - 1) // width;
+    $var: uint64 full <- n // width;
+    $var: uint64 last <- n - full * width;
+    $var: uint64 total <- full * (9 + width * 3 + 2 + width + 1);
+    $if (last > 0) {
+        total <- total + 9 + width * 3 + 2 + last + 1;
+    }
+    $ret total;
+}
+
+$fn:"enc_hexdump"(&[uint8] data, uint64 width, &[uint8] out, &EncError e) -> int64 {
+    $var: str digits <- "0123456789abcdef";
+    $var: uint64 at <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 n <- data.len;
+    $var: uint64 b <- 0;
+    $var: uint64 line <- 0;
+    $var: uint64 take <- 0;
+    $if (width < 1 || width > 256) {
+        $ret enc_fail(e, ENC_ERR_LIMIT_EXCEEDED, 0);
+    }
+    $if (enc_hexdump_len(n, width) > out.len) {
+        $ret enc_fail(e, ENC_ERR_OUTPUT_BUFFER_TOO_SMALL, 0);
+    }
+    $while (at < n) {
+        take <- n - at;
+        $if (take > width) { take <- width; }
+        line <- at;
+        k <- 8;
+        $while (k > 0) {
+            k -= 1;
+            out[w + k] <- digits[(line >&s ((7 - k) * 4)) & 15];
+        }
+        w <- w + 8;
+        out[w] <- ':' as uint8;
+        w += 1;
+        k <- 0;
+        $while (k < width) {
+            out[w] <- ' ' as uint8;
+            $if (k < take) {
+                b <- data[at + k] as uint64;
+                out[w + 1] <- digits[b >&s 4];
+                out[w + 2] <- digits[b & 15];
+            } $else {
+                out[w + 1] <- ' ' as uint8;
+                out[w + 2] <- ' ' as uint8;
+            }
+            w <- w + 3;
+            k += 1;
+        }
+        out[w] <- ' ' as uint8;
+        out[w + 1] <- ' ' as uint8;
+        w <- w + 2;
+        k <- 0;
+        $while (k < take) {
+            b <- data[at + k] as uint64;
+            $if (b >= 0x20 && b <= 0x7E) {
+                out[w] <- b as uint8;
+            } $else {
+                out[w] <- '.' as uint8;
+            }
+            w += 1;
+            k += 1;
+        }
+        out[w] <- 10;
+        w += 1;
+        at <- at + take;
+    }
+    $ret w as int64;
+}
+
+$fn:"enc_crc32"(&[uint8] data, uint64 value) -> uint64 {
+    $ret hash_crc_crc32_update(value, data);
+}
+
+$fn:"enc_crc_hqx"(&[uint8] data, uint64 init) -> uint64 {
+    $ret hash_crc_crc16_hqx(data, init);
+}
+
+# quoted-printable: enc_qp_emit(out, w, token, n, col, e) is inlined below; a token is one source byte or its escape (1 or 3 bytes)
+$fn:"enc_qp_encode"(&[uint8] data, bool quotetabs, &[uint8] out, &EncError e) -> int64 {
+    $var: str digits <- "0123456789ABCDEF";
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 col <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 esc <- 0;
+    $var: uint64 tlen <- 0;
+    $var: uint64 trailing <- 0;
+    $var: uint64 j <- 0;
+    $while (i < data.len) {
+        c <- data[i] as uint64;
+        $if (c == 10) {
+            $if (w + 1 > out.len) {
+                $ret enc_fail(e, ENC_ERR_OUTPUT_BUFFER_TOO_SMALL, i);
+            }
+            out[w] <- 10;
+            w += 1;
+            col <- 0;
+        } $else {
+            esc <- 0;
+            $if (c == '=' || c < 0x20 || c > 0x7E) {
+                esc <- 1;
+            }
+            $if ((c == ' ' || c == 9) && quotetabs) {
+                esc <- 1;
+            }
+            trailing <- 0;
+            $if (c == ' ' || c == 9) {
+                $if (i + 1 >= data.len || data[i + 1] == 10) {
+                    trailing <- 1;
+                }
+            }
+            $if (trailing == 1) {
+                esc <- 1;
+            }
+            tlen <- 1;
+            $if (esc == 1) {
+                tlen <- 3;
+            }
+            $if (col + tlen > 75 && !(i + 1 < data.len && data[i + 1] == 10 && col + tlen <= 76) && !(i + 1 >= data.len && col + tlen <= 76)) {
+                $if (w + 2 > out.len) {
+                    $ret enc_fail(e, ENC_ERR_OUTPUT_BUFFER_TOO_SMALL, i);
+                }
+                out[w] <- '=' as uint8;
+                out[w + 1] <- 10;
+                w <- w + 2;
+                col <- 0;
+            }
+            $if (w + tlen > out.len) {
+                $ret enc_fail(e, ENC_ERR_OUTPUT_BUFFER_TOO_SMALL, i);
+            }
+            $if (esc == 1) {
+                out[w] <- '=' as uint8;
+                out[w + 1] <- digits[c >&s 4];
+                out[w + 2] <- digits[c & 15];
+            } $else {
+                out[w] <- c as uint8;
+            }
+            w <- w + tlen;
+            col <- col + tlen;
+        }
+        i += 1;
+    }
+    $ret w as int64;
+}
+
+$fn:"enc_qp_decode"(&[uint8] data, &[uint8] out, &EncError e) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    $while (i < data.len) {
+        $if (data[i] == '=') {
+            $if (i + 1 < data.len && data[i + 1] == 10) {
+                i <- i + 2;
+            } $else $if (i + 2 < data.len && data[i + 1] == 13 && data[i + 2] == 10) {
+                i <- i + 3;
+            } $else {
+                $if (i + 2 >= data.len) {
+                    $ret enc_fail(e, ENC_ERR_INVALID_BASE_N, i);
+                }
+                hi <- enc_hex_value(data[i + 1] as uint64);
+                lo <- enc_hex_value(data[i + 2] as uint64);
+                $if (hi == 16 || lo == 16) {
+                    $ret enc_fail(e, ENC_ERR_INVALID_BASE_N, i);
+                }
+                $if (w >= out.len) {
+                    $ret enc_fail(e, ENC_ERR_OUTPUT_BUFFER_TOO_SMALL, i);
+                }
+                out[w] <- ((hi <&s 4) | lo) as uint8;
+                w += 1;
+                i <- i + 3;
+            }
+        } $else {
+            $if (w >= out.len) {
+                $ret enc_fail(e, ENC_ERR_OUTPUT_BUFFER_TOO_SMALL, i);
+            }
+            out[w] <- data[i];
+            w += 1;
+            i += 1;
+        }
+    }
+    $ret w as int64;
+}
+
+$fn:"enc_uu_char"(uint64 v) -> uint8 {
+    $ret (32 + (v & 63)) as uint8;
+}
+
+$fn:"enc_uu_encode"(&[uint8] data, &[uint8] out, &EncError e) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 take <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 lines <- (data.len + 44) // 45;
+    $var: uint64 total <- 0;
+    total <- ((data.len + 2) // 3) * 4 + lines * 2;
+    $if (total > out.len) {
+        $ret enc_fail(e, ENC_ERR_OUTPUT_BUFFER_TOO_SMALL, 0);
+    }
+    $while (at < data.len) {
+        take <- data.len - at;
+        $if (take > 45) { take <- 45; }
+        out[w] <- enc_uu_char(take);
+        w += 1;
+        k <- 0;
+        $while (k < take) {
+            v <- (data[at + k] as uint64) <&s 16;
+            $if (k + 1 < take) { v <- v | ((data[at + k + 1] as uint64) <&s 8); }
+            $if (k + 2 < take) { v <- v | (data[at + k + 2] as uint64); }
+            out[w] <- enc_uu_char(v >&s 18);
+            out[w + 1] <- enc_uu_char(v >&s 12);
+            out[w + 2] <- enc_uu_char(v >&s 6);
+            out[w + 3] <- enc_uu_char(v);
+            w <- w + 4;
+            k <- k + 3;
+        }
+        out[w] <- 10;
+        w += 1;
+        at <- at + take;
+    }
+    $ret w as int64;
+}
+
+$fn:"enc_uu_value"(uint64 c) -> uint64 {
+    $if (c == '`') { $ret 0; }
+    $if (c >= 32 && c <= 96) { $ret c - 32; }
+    $ret 64;
+}
+
+$fn:"enc_uu_decode"(&[uint8] s, &[uint8] out, &EncError e) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 want <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 a <- 0;
+    $while (i < s.len) {
+        $if (s[i] == 10) {
+            i += 1;
+        } $else {
+            want <- enc_uu_value(s[i] as uint64);
+            $if (want == 64 || want > 45) {
+                $ret enc_fail(e, ENC_ERR_INVALID_BASE_N, i);
+            }
+            i += 1;
+            got <- 0;
+            $while (got < want) {
+                v <- 0;
+                k <- 0;
+                $while (k < 4) {
+                    a <- 0;
+                    $if (i < s.len && s[i] != 10) {
+                        a <- enc_uu_value(s[i] as uint64);
+                        $if (a == 64) {
+                            $ret enc_fail(e, ENC_ERR_INVALID_BASE_N, i);
+                        }
+                        i += 1;
+                    }
+                    v <- (v <&s 6) | a;
+                    k += 1;
+                }
+                d <- 0;
+                $while (d < 3 && got < want) {
+                    $if (w >= out.len) {
+                        $ret enc_fail(e, ENC_ERR_OUTPUT_BUFFER_TOO_SMALL, i);
+                    }
+                    out[w] <- ((v >&s (16 - d * 8)) & 255) as uint8;
+                    w += 1;
+                    got += 1;
+                    d += 1;
+                }
+            }
+            $while (i < s.len && s[i] != 10) {
+                i += 1;
+            }
+        }
+    }
+    $ret w as int64;
+}

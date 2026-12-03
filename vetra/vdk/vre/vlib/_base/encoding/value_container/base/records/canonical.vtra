@@ -1,0 +1,129 @@
+$lang: 6;
+# canonical.vtra : the canonical encoders and the whole buffer checks of the unified value container (document sections 8 and 10).
+# Canonical means exactly one valid byte string per value in a given profile: minimal count width, the mode forced by N, zero padding and reserved bits,
+# canonical NaN, reduced fractions, shortest form text, sorted map keys, forced chunk sizes. The decoder rejects every deviation, so
+# decode accepted <=> the bytes are the canonical encoding of what was decoded; the encoders below build only canonical bytes and verify them before returning.
+#
+#   value_container_encode_elements(&ValueLimits lim, uint64 domain, uint64 subtype, uint64 flags, uint64 n, &[uint64] values, uint64 planar, uint64 dim,
+#       &[uint8] dst, uint64 start, &ContainerHeader out) -> status             K = values.len elements of N <= 64 bits (each value holds the N bit pattern, right aligned)
+#   value_container_encode_payload(&ValueLimits lim, uint64 domain, uint64 subtype, uint64 flags, uint64 n, uint64 count, uint64 planar, uint64 dim,
+#       &[uint8] payload, &[uint8] dst, uint64 start, &ContainerHeader out) -> status        payload: count * N bits already in the profile bit order (any N)
+#   value_container_encode_chunked(&ValueLimits lim, uint64 domain, uint64 subtype, uint64 flags, uint64 n, uint64 count, &[uint8] payload,
+#       &[uint8] dst, uint64 start, &uint64 end) -> status        one logical value as one segment, or as the canonical chunk chain when it exceeds chunk_limit_bits
+#   value_container_encode_end(&ValueLimits lim, &[uint8] dst, uint64 start, &uint64 end) -> status      the end marker
+#   value_container_decode_value(&[uint8] b, uint64 start, &ValueLimits lim, &ContainerHeader h, &uint64 end) -> status    one single segment value, fully verified
+#   value_container_canonical_check(&[uint8] b, &ValueLimits lim, uint64 marker) -> status
+#       the whole buffer: values one after the other; marker 1 = they end with the end marker and nothing follows, marker 0 = exactly one value and nothing follows
+#       (in the packed layout the unused bits of the last byte are zero and the buffer is the shortest one that holds the bits)
+$import: ../errors;
+$import: ../format/bitstream;
+$import: ../format/limits;
+$import: ../format/count;
+$import: ../format/header;
+$import: ../format/element;
+$import: ../values/struct;
+
+$fn:"value_container_encode_payload"(&ValueLimits lim, uint64 domain, uint64 subtype, uint64 flags, uint64 n, uint64 count, uint64 planar, uint64 dim, &[uint8] payload, &[uint8] dst, uint64 start, &ContainerHeader out) -> int64 {
+    $var: int64 r <- VALUE_CONTAINER_OK;
+    out.kind <- 0; out.start <- start; out.planar <- planar; out.dim <- dim; out.sealed <- 0; out.encrypted <- 0; out.compressed <- 0; out.continued <- 0;
+    out.count <- count; out.domain <- domain; out.subtype <- subtype; out.flags <- flags; out.elem_bits <- n;
+    r <- value_container_header_encode(lim, out, dst);
+    $if (r != 0) { $ret r; }
+    $if (payload.len * 8 < out.payload_bits) { $ret ERR_VALUE_CONTAINER_DESTINATION_TOO_SMALL; }
+    value_container_bits_copy(payload, 0, dst, out.data_start, out.payload_bits);
+    $ret value_container_verify_segment(dst, start, lim, 0, out);
+}
+
+$fn:"value_container_encode_elements"(&ValueLimits lim, uint64 domain, uint64 subtype, uint64 flags, uint64 n, &[uint64] values, uint64 planar, uint64 dim, &[uint8] dst, uint64 start, &ContainerHeader out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 r <- VALUE_CONTAINER_OK;
+    $if (n > 64) { $ret ERR_VALUE_CONTAINER_UNSUPPORTED_WIDTH; }
+    out.kind <- 0; out.start <- start; out.planar <- planar; out.dim <- dim; out.sealed <- 0; out.encrypted <- 0; out.compressed <- 0; out.continued <- 0;
+    out.count <- values.len; out.domain <- domain; out.subtype <- subtype; out.flags <- flags; out.elem_bits <- n;
+    r <- value_container_header_encode(lim, out, dst);
+    $if (r != 0) { $ret r; }
+    i <- 0;
+    $while (i < values.len) {
+        value_container_element_put(dst, out, i, values[i]);
+        i += 1;
+    }
+    $ret value_container_verify_segment(dst, start, lim, 0, out);
+}
+
+$fn:"value_container_encode_chunked"(&ValueLimits lim, uint64 domain, uint64 subtype, uint64 flags, uint64 n, uint64 count, &[uint8] payload, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: ContainerHeader h;
+    $var: uint64 cap <- 0;
+    $var: uint64 left <- count;
+    $var: uint64 done <- 0;
+    $var: uint64 pos <- start;
+    $var: uint64 take <- 0;
+    $var: int64 r <- VALUE_CONTAINER_OK;
+    $if (domain >= 5 && domain <= 7) { $ret ERR_VALUE_CONTAINER_CHUNK_VIOLATION; }
+    $if (n == 0 || n > lim.chunk_limit_bits) { $ret ERR_VALUE_CONTAINER_CHUNK_VIOLATION; }
+    $if (count > VALUE_CONTAINER_ALL_ONES // n) { $ret ERR_VALUE_CONTAINER_SIZE_OVERFLOW; }
+    $if (payload.len * 8 < count * n) { $ret ERR_VALUE_CONTAINER_TRUNCATED_INPUT; }
+    cap <- lim.chunk_limit_bits // n;
+    $while (left > cap) {
+        h.kind <- 0; h.start <- pos; h.planar <- 0; h.dim <- 0; h.sealed <- 0; h.encrypted <- 0; h.compressed <- 0; h.continued <- 1;
+        h.count <- cap; h.domain <- domain; h.subtype <- subtype; h.flags <- flags; h.elem_bits <- n;
+        r <- value_container_header_encode(lim, &h, dst);
+        $if (r != 0) { $ret r; }
+        value_container_bits_copy(payload, done * n, dst, h.data_start, cap * n);
+        done += cap;
+        left -= cap;
+        pos <- h.end;
+    }
+    take <- left;
+    h.kind <- 0; h.start <- pos; h.planar <- 0; h.dim <- 0; h.sealed <- 0; h.encrypted <- 0; h.compressed <- 0; h.continued <- 0;
+    h.count <- take; h.domain <- domain; h.subtype <- subtype; h.flags <- flags; h.elem_bits <- n;
+    r <- value_container_header_encode(lim, &h, dst);
+    $if (r != 0) { $ret r; }
+    value_container_bits_copy(payload, done * n, dst, h.data_start, take * n);
+    pos <- h.end;
+    r <- value_container_verify_value(dst, start, lim, 0, end);
+    $if (r != 0) { $ret r; }
+    $if (*end != pos) { $ret ERR_VALUE_CONTAINER_CHUNK_VIOLATION; }
+    $ret VALUE_CONTAINER_OK;
+}
+
+$fn:"value_container_encode_end"(&ValueLimits lim, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $ret value_container_end_encode(lim, start, dst, end);
+}
+
+$fn:"value_container_decode_value"(&[uint8] b, uint64 start, &ValueLimits lim, &ContainerHeader h, &uint64 end) -> int64 {
+    $var: int64 r <- value_container_verify_value(b, start, lim, 0, end);
+    $if (r != 0) { $ret r; }
+    $ret value_container_header_decode(b, start, lim, h);
+}
+
+$fn:"value_container_canonical_check"(&[uint8] b, &ValueLimits lim, uint64 marker) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 total <- b.len * 8;
+    $var: uint64 end <- 0;
+    $var: uint64 tail <- 0;
+    $var: ContainerHeader h;
+    $var: int64 r <- VALUE_CONTAINER_OK;
+    $if (total == 0) { $ret ERR_VALUE_CONTAINER_TRUNCATED_INPUT; }
+    $var: uint64 more <- 1;
+    $while (more != 0) {
+        $if (marker != 0) {
+            r <- value_container_header_decode(b, pos, lim, &h);
+            $if (r != 0) { $ret r; }
+            $if (h.kind != 0) {
+                pos <- h.end;
+                more <- 0;
+            }
+        }
+        $if (more != 0) {
+            r <- value_container_verify_value(b, pos, lim, 0, &end);
+            $if (r != 0) { $ret r; }
+            pos <- end;
+            $if (marker == 0) { more <- 0; }
+        }
+    }
+    $if (pos > total) { $ret ERR_VALUE_CONTAINER_TRUNCATED_INPUT; }
+    tail <- (pos + 7) & 0xFFFFFFFFFFFFFFF8;
+    $if (tail > total || tail != total) { $ret ERR_VALUE_CONTAINER_TRAILING_DATA; }
+    $if (!value_container_bits_zero(b, pos, tail - pos)) { $ret ERR_VALUE_CONTAINER_NON_CANONICAL_ENCODING; }
+    $ret VALUE_CONTAINER_OK;
+}

@@ -1,0 +1,63 @@
+$lang: 6;
+# element.vtra : reading and writing the elements of a payload (document section 6).
+# The payload is K elements of N bits, back to back from h.data_start. An element is an N bit pattern. Byte order of a pattern in the stream:
+#   little flag set and N a multiple of 8 : the N / 8 bytes in little endian order (so a mapped file can be read by a little endian machine in place)
+#   every other case                      : most significant bit first, bit after bit
+# (the little flag therefore never changes the layout of a bool, a nibble or a seven bit character array)
+#
+#   value_container_pattern_reversed(little, n) -> bool       true when the pattern is stored as little endian bytes
+#   value_container_pattern_get(&[uint8] b, uint64 estart, uint64 n, uint64 little, uint64 off, uint64 w) -> uint64
+#         the field of w bits (1 to 64) that starts off bits below the most significant bit of the n bit pattern at bit estart
+#   value_container_element_get(&[uint8] b, &ContainerHeader h, uint64 i) -> uint64      the whole element when N <= 64 (right aligned)
+#   value_container_element_put(&[uint8] b, &ContainerHeader h, uint64 i, uint64 v)
+#   value_container_element_start(&ContainerHeader h, uint64 i) -> uint64
+$import: ./bitstream;
+$import: ./header;
+
+$fn:"value_container_pattern_reversed"(uint64 little, uint64 n) -> bool {
+    $ret little != 0 && n >= 8 && (n & 7) == 0;
+}
+
+$fn:"value_container_element_start"(&ContainerHeader h, uint64 i) -> uint64 {
+    $ret h.data_start + i * h.elem_bits;
+}
+
+$fn:"value_container_pattern_get"(&[uint8] b, uint64 estart, uint64 n, uint64 little, uint64 off, uint64 w) -> uint64 {
+    $var: uint64 u <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 byte <- 0;
+    $if (w == 0 || w > 64 || off + w > n) { $ret 0; }
+    $if (!value_container_pattern_reversed(little, n)) { $ret value_container_bits_get(b, estart + off, w); }
+    $if (n <= 64) {
+        u <- value_container_load_le(b, estart >&s 3, n >&s 3);
+        $ret (u >&s (n - off - w)) & value_container_bits_mask(w);
+    }
+    j <- 0;
+    $while (j < w) {
+        idx <- off + j;
+        byte <- (n >&s 3) - 1 - (idx >&s 3);
+        v <- (v <&s 1) | (((b[(estart >&s 3) + byte] as uint64) >&s (7 - (idx & 7))) & 1);
+        j += 1;
+    }
+    $ret v;
+}
+
+$fn:"value_container_element_get"(&[uint8] b, &ContainerHeader h, uint64 i) -> uint64 {
+    $var: uint64 n <- h.elem_bits;
+    $if (n == 0 || n > 64) { $ret 0; }
+    $ret value_container_pattern_get(b, value_container_element_start(h, i), n, h.little, 0, n);
+}
+
+$fn:"value_container_element_put"(&[uint8] b, &ContainerHeader h, uint64 i, uint64 v) {
+    $var: uint64 n <- h.elem_bits;
+    $var: uint64 at <- value_container_element_start(h, i);
+    $if (n == 0 || n > 64) { $ret; }
+    $if (value_container_pattern_reversed(h.little, n)) {
+        value_container_store_le(b, at >&s 3, n >&s 3, v);
+        $ret;
+    }
+    value_container_bits_put(b, at, n, v);
+    $ret;
+}

@@ -1,0 +1,272 @@
+$lang: 6;
+# ini_parser.vtra : the INI style reader and writer (default dialect) over caller buffers (doc 2.2). Strict mode, delimiters '=' and ':',
+# full line comments '#' and ';', option names lower cased (ASCII), the DEFAULT section as fallback, indented continuation lines joined with a line feed.
+# Subset: blank lines end a continuation; no interpolation; no inline comments; no allow_no_value. Names and values live in `store`; one entry
+# is seven words in `ent`: kind (0 section, 1 option), section name offset and length, key offset and length, value offset and length.
+# Statuses: 0 ok, 1 = ERR_CFG_FULL, 2 = ERR_CFG_MISSING_SECTION_HEADER, 3 = ERR_CFG_DUPLICATE_SECTION, 4 = ERR_CFG_DUPLICATE_OPTION, 5 = ERR_CFG_PARSING,
+# 6 = ERR_CFG_NO_SECTION, 7 = ERR_CFG_NO_OPTION, 8 = ERR_CFG_VALUE.
+$const: int64 CFG_OK <- 0;
+$const: int64 CFG_ERR_FULL <- 1;
+$const: int64 CFG_ERR_MISSING_SECTION_HEADER <- 2;
+$const: int64 CFG_ERR_DUPLICATE_SECTION <- 3;
+$const: int64 CFG_ERR_DUPLICATE_OPTION <- 4;
+$const: int64 CFG_ERR_PARSING <- 5;
+$const: int64 CFG_ERR_NO_SECTION <- 6;
+$const: int64 CFG_ERR_NO_OPTION <- 7;
+$const: int64 CFG_ERR_VALUE <- 8;
+$struct:ConfigParser {
+    &[uint8] store;
+    &[uint64] ent;
+    uint64 used;
+    uint64 nent;
+}
+$fn:"cfg_init"(&ConfigParser c, &[uint8] store, &[uint64] ent) {
+    c.store <- store; c.ent <- ent; c.used <- 0; c.nent <- 0;
+    $ret;
+}
+$fn:"cfg_lower"(uint8 b) -> uint8 { $if (b >= 65 && b <= 90) { $ret b + 32; } $ret b; }
+$fn:"cfg_is_space"(uint8 b) -> bool { $ret b == 32 || b == 9 || b == 13 || b == 10; }
+# compares a range of the store with a text; ci folds ASCII case on both sides
+$fn:"cfg_eq"(&ConfigParser c, uint64 off, uint64 len, &[uint8] t, bool ci) -> bool {
+    $var: uint64 i <- 0; $var: uint8 x <- 0; $var: uint8 y <- 0;
+    $if (len != t.len) { $ret false; }
+    $while (i < len) {
+        x <- c.store[off + i]; y <- t[i];
+        $if (ci) { x <- cfg_lower(x); y <- cfg_lower(y); }
+        $if (x != y) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+$fn:"cfg_put"(&ConfigParser c, &[uint8] t, bool lower, &uint64 off) -> int64 {
+    $var: uint64 i <- 0;
+    $if (c.used + t.len > c.store.len) { $ret CFG_ERR_FULL; }
+    *off <- c.used;
+    $while (i < t.len) { $if (lower) { c.store[c.used + i] <- cfg_lower(t[i]); } $if (!lower) { c.store[c.used + i] <- t[i]; } i += 1; }
+    c.used += t.len;
+    $ret CFG_OK;
+}
+# index of the section entry, or nent
+$fn:"cfg_find_section"(&ConfigParser c, &[uint8] name) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < c.nent) { $if (c.ent[7 * i] == 0 && cfg_eq(c, c.ent[7 * i + 1], c.ent[7 * i + 2], name, false)) { $ret i; } i += 1; }
+    $ret c.nent;
+}
+$fn:"cfg_find_option"(&ConfigParser c, &[uint8] section, &[uint8] key) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < c.nent) {
+        $if (c.ent[7 * i] == 1 && cfg_eq(c, c.ent[7 * i + 1], c.ent[7 * i + 2], section, false) && cfg_eq(c, c.ent[7 * i + 3], c.ent[7 * i + 4], key, true)) { $ret i; }
+        i += 1;
+    }
+    $ret c.nent;
+}
+$fn:"cfg_has_section"(&ConfigParser c, &[uint8] name) -> bool { $ret cfg_find_section(c, name) < c.nent; }
+$fn:"cfg_new_entry"(&ConfigParser c) -> int64 {
+    $if (7 * (c.nent + 1) > c.ent.len) { $ret CFG_ERR_FULL; }
+    $ret CFG_OK;
+}
+# add_section(name): ERR_CFG_DUPLICATE_SECTION when present (the name DEFAULT is the defaults section and is also accepted once)
+$fn:"cfg_add_section"(&ConfigParser c, &[uint8] name) -> int64 {
+    $var: uint64 off <- 0; $var: int64 st <- 0; $var: uint64 k <- c.nent;
+    $if (cfg_find_section(c, name) < c.nent) { $ret CFG_ERR_DUPLICATE_SECTION; }
+    st <- cfg_new_entry(c); $if (st != 0) { $ret st; }
+    st <- cfg_put(c, name, false, &off); $if (st != 0) { $ret st; }
+    c.ent[7 * k] <- 0; c.ent[7 * k + 1] <- off; c.ent[7 * k + 2] <- name.len; c.ent[7 * k + 3] <- 0; c.ent[7 * k + 4] <- 0; c.ent[7 * k + 5] <- 0; c.ent[7 * k + 6] <- 0;
+    c.nent += 1;
+    $ret CFG_OK;
+}
+# set(section, option, value): replaces an existing value (the old bytes stay in the store) or adds the option
+$fn:"cfg_set"(&ConfigParser c, &[uint8] section, &[uint8] key, &[uint8] value) -> int64 {
+    $var: uint64 s <- cfg_find_section(c, section); $var: uint64 o <- 0; $var: uint64 koff <- 0; $var: uint64 voff <- 0; $var: int64 st <- 0; $var: uint64 k <- c.nent;
+    $if (s >= c.nent) { $ret CFG_ERR_NO_SECTION; }
+    o <- cfg_find_option(c, section, key);
+    $if (o < c.nent) {
+        st <- cfg_put(c, value, false, &voff); $if (st != 0) { $ret st; }
+        c.ent[7 * o + 5] <- voff; c.ent[7 * o + 6] <- value.len; $ret CFG_OK;
+    }
+    st <- cfg_new_entry(c); $if (st != 0) { $ret st; }
+    st <- cfg_put(c, key, true, &koff); $if (st != 0) { $ret st; }
+    st <- cfg_put(c, value, false, &voff); $if (st != 0) { $ret st; }
+    c.ent[7 * k] <- 1; c.ent[7 * k + 1] <- c.ent[7 * s + 1]; c.ent[7 * k + 2] <- c.ent[7 * s + 2];
+    c.ent[7 * k + 3] <- koff; c.ent[7 * k + 4] <- key.len; c.ent[7 * k + 5] <- voff; c.ent[7 * k + 6] <- value.len;
+    c.nent += 1;
+    $ret CFG_OK;
+}
+$fn:"cfg_has_option"(&ConfigParser c, &[uint8] section, &[uint8] key) -> bool {
+    $if (cfg_find_option(c, section, key) < c.nent) { $ret true; }
+    $if (cfg_find_section(c, section) >= c.nent) { $ret false; }
+    $ret cfg_find_option(c, "DEFAULT", key) < c.nent;
+}
+# get(section, option): copies the value into out; the length goes to out_len. Falls back to DEFAULT.
+$fn:"cfg_get"(&ConfigParser c, &[uint8] section, &[uint8] key, &[uint8] out, &uint64 out_len) -> int64 {
+    $var: uint64 o <- cfg_find_option(c, section, key); $var: uint64 i <- 0; $var: uint64 off <- 0; $var: uint64 n <- 0;
+    $if (cfg_find_section(c, section) >= c.nent && !cfg_eq_default(section)) { $ret CFG_ERR_NO_SECTION; }
+    $if (o >= c.nent) { o <- cfg_find_option(c, "DEFAULT", key); }
+    $if (o >= c.nent) { $ret CFG_ERR_NO_OPTION; }
+    off <- c.ent[7 * o + 5]; n <- c.ent[7 * o + 6];
+    $if (n > out.len) { $ret CFG_ERR_FULL; }
+    $while (i < n) { out[i] <- c.store[off + i]; i += 1; }
+    *out_len <- n;
+    $ret CFG_OK;
+}
+$fn:"cfg_eq_default"(&[uint8] s) -> bool {
+    $ret s.len == 7 && s[0] == 68 && s[1] == 69 && s[2] == 70 && s[3] == 65 && s[4] == 85 && s[5] == 76 && s[6] == 84;
+}
+# getint: decimal with optional sign
+$fn:"cfg_getint"(&ConfigParser c, &[uint8] section, &[uint8] key, &int64 out) -> int64 {
+    $var: Arr[uint8:64] b; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: int64 v <- 0; $var: bool neg <- false; $var: int64 st <- 0;
+    st <- cfg_get(c, section, key, b[0:64], &n); $if (st != 0) { $ret st; }
+    $if (n > 0 && (b[0] == 45 || b[0] == 43)) { neg <- b[0] == 45; i <- 1; }
+    $if (i >= n) { $ret CFG_ERR_VALUE; }
+    $while (i < n) {
+        $if (b[i] < 48 || b[i] > 57) { $ret CFG_ERR_VALUE; }
+        v <- v * 10 + (b[i] as int64 - 48); i += 1;
+    }
+    $if (neg) { v <- 0 - v; }
+    *out <- v;
+    $ret CFG_OK;
+}
+# getboolean: 1 yes true on, 0 no false off (any case)
+$fn:"cfg_getboolean"(&ConfigParser c, &[uint8] section, &[uint8] key, &bool out) -> int64 {
+    $var: Arr[uint8:16] b; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: int64 st <- 0;
+    st <- cfg_get(c, section, key, b[0:16], &n);
+    $if (st == CFG_ERR_FULL) { $ret CFG_ERR_VALUE; }
+    $if (st != 0) { $ret st; }
+    $while (i < n) { b[i] <- cfg_lower(b[i]); i += 1; }
+    $if (n == 1 && b[0] == 49) { *out <- true; $ret CFG_OK; }
+    $if (n == 1 && b[0] == 48) { *out <- false; $ret CFG_OK; }
+    $if (n == 3 && b[0] == 121 && b[1] == 101 && b[2] == 115) { *out <- true; $ret CFG_OK; }
+    $if (n == 4 && b[0] == 116 && b[1] == 114 && b[2] == 117 && b[3] == 101) { *out <- true; $ret CFG_OK; }
+    $if (n == 2 && b[0] == 111 && b[1] == 110) { *out <- true; $ret CFG_OK; }
+    $if (n == 2 && b[0] == 110 && b[1] == 111) { *out <- false; $ret CFG_OK; }
+    $if (n == 5 && b[0] == 102 && b[1] == 97 && b[2] == 108 && b[3] == 115 && b[4] == 101) { *out <- false; $ret CFG_OK; }
+    $if (n == 3 && b[0] == 111 && b[1] == 102 && b[2] == 102) { *out <- false; $ret CFG_OK; }
+    $ret CFG_ERR_VALUE;
+}
+# sections() excluding DEFAULT, in order
+$fn:"cfg_section_count"(&ConfigParser c) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < c.nent) { $if (c.ent[7 * i] == 0 && !cfg_is_default_at(c, i)) { n += 1; } i += 1; }
+    $ret n;
+}
+$fn:"cfg_is_default_at"(&ConfigParser c, uint64 i) -> bool { $ret cfg_eq(c, c.ent[7 * i + 1], c.ent[7 * i + 2], "DEFAULT", false); }
+# copies the name of the k-th section; returns its length, or 0 when k is out of range
+$fn:"cfg_section_at"(&ConfigParser c, uint64 k, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint64 j <- 0; $var: uint64 off <- 0; $var: uint64 len <- 0;
+    $while (i < c.nent) {
+        $if (c.ent[7 * i] == 0 && !cfg_is_default_at(c, i)) {
+            $if (n == k) {
+                off <- c.ent[7 * i + 1]; len <- c.ent[7 * i + 2];
+                $if (len > out.len) { $ret 0; }
+                $while (j < len) { out[j] <- c.store[off + j]; j += 1; }
+                $ret len;
+            }
+            n += 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+# options of one section only (no DEFAULT merge)
+$fn:"cfg_option_count"(&ConfigParser c, &[uint8] section) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < c.nent) { $if (c.ent[7 * i] == 1 && cfg_eq(c, c.ent[7 * i + 1], c.ent[7 * i + 2], section, false)) { n += 1; } i += 1; }
+    $ret n;
+}
+$fn:"cfg_option_at"(&ConfigParser c, &[uint8] section, uint64 k, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint64 j <- 0; $var: uint64 off <- 0; $var: uint64 len <- 0;
+    $while (i < c.nent) {
+        $if (c.ent[7 * i] == 1 && cfg_eq(c, c.ent[7 * i + 1], c.ent[7 * i + 2], section, false)) {
+            $if (n == k) {
+                off <- c.ent[7 * i + 3]; len <- c.ent[7 * i + 4];
+                $if (len > out.len) { $ret 0; }
+                $while (j < len) { out[j] <- c.store[off + j]; j += 1; }
+                $ret len;
+            }
+            n += 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"cfg_drop_entry"(&ConfigParser c, uint64 at) {
+    $var: uint64 i <- at; $var: uint64 f <- 0;
+    $while (i + 1 < c.nent) { f <- 0; $while (f < 7) { c.ent[7 * i + f] <- c.ent[7 * (i + 1) + f]; f += 1; } i += 1; }
+    c.nent -= 1;
+    $ret;
+}
+$fn:"cfg_remove_option"(&ConfigParser c, &[uint8] section, &[uint8] key) -> int64 {
+    $var: uint64 o <- 0;
+    $if (cfg_find_section(c, section) >= c.nent) { $ret CFG_ERR_NO_SECTION; }
+    o <- cfg_find_option(c, section, key);
+    $if (o >= c.nent) { $ret CFG_ERR_NO_OPTION; }
+    cfg_drop_entry(c, o);
+    $ret CFG_OK;
+}
+$fn:"cfg_remove_section"(&ConfigParser c, &[uint8] section) -> int64 {
+    $var: uint64 i <- 0;
+    $if (cfg_find_section(c, section) >= c.nent) { $ret CFG_ERR_NO_SECTION; }
+    $while (i < c.nent) {
+        $if (cfg_eq(c, c.ent[7 * i + 1], c.ent[7 * i + 2], section, false)) { cfg_drop_entry(c, i); }
+        $if (i < c.nent && !cfg_eq(c, c.ent[7 * i + 1], c.ent[7 * i + 2], section, false)) { i += 1; }
+    }
+    $ret CFG_OK;
+}
+# --- read_string -----------------------------------------------------------------------------------------------------------------------
+# joins continuation lines: appends "\n" plus the stripped text to the value of entry `at` (which must be the last stored bytes)
+$fn:"cfg_append_value"(&ConfigParser c, uint64 at, &[uint8] line) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 end <- c.ent[7 * at + 5] + c.ent[7 * at + 6];
+    $if (end != c.used) { $ret CFG_ERR_FULL; }
+    $if (c.used + 1 + line.len > c.store.len) { $ret CFG_ERR_FULL; }
+    c.store[c.used] <- 10; c.used += 1;
+    $while (i < line.len) { c.store[c.used + i] <- line[i]; i += 1; }
+    c.used += line.len; c.ent[7 * at + 6] <- c.ent[7 * at + 6] + 1 + line.len;
+    $ret CFG_OK;
+}
+# read_string(text): parses the whole text; on an error the status is returned and the line number (1 based) is in *err_line
+$fn:"cfg_read_string"(&ConfigParser c, &[uint8] text, &uint64 err_line) -> int64 {
+    $var: uint64 pos <- 0; $var: uint64 ls <- 0; $var: uint64 le <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 ln <- 0; $var: uint64 d <- 0;
+    $var: int64 st <- 0; $var: uint64 cur <- 0; $var: bool have_sec <- false; $var: uint64 lastopt <- 0; $var: bool in_opt <- false; $var: uint64 koff <- 0; $var: uint64 voff <- 0;
+    $var: uint64 k <- 0; $var: uint64 secname_off <- 0; $var: uint64 secname_len <- 0; $var: bool indent <- false; $var: uint64 e2 <- 0;
+    *err_line <- 0;
+    $while (pos <= text.len && pos < text.len) {
+        ln += 1; ls <- pos; le <- pos;
+        $while (le < text.len && text[le] != 10) { le += 1; }
+        pos <- le + 1;
+        a <- ls; b <- le;
+        $while (a < b && cfg_is_space(text[a])) { a += 1; }
+        $while (b > a && cfg_is_space(text[b - 1])) { b -= 1; }
+        indent <- a > ls;
+        $if (a == b) { in_opt <- false; }
+        $if (a < b && text[a] != 35 && text[a] != 59) {
+            $if (indent && in_opt) {
+                st <- cfg_append_value(c, lastopt, text[a:b]);
+                $if (st != 0) { *err_line <- ln; $ret st; }
+            }
+            $if (!(indent && in_opt)) {
+                in_opt <- false;
+                $if (text[a] == 91) {
+                    e2 <- b; $while (e2 > a && text[e2 - 1] != 93) { e2 -= 1; }
+                    $if (e2 <= a + 1) { *err_line <- ln; $ret CFG_ERR_PARSING; }
+                    st <- cfg_add_section(c, text[a + 1:e2 - 1]);
+                    $if (st != 0) { *err_line <- ln; $ret st; }
+                    cur <- c.nent - 1; have_sec <- true;
+                }
+                $if (text[a] != 91) {
+                    $if (!have_sec) { *err_line <- ln; $ret CFG_ERR_MISSING_SECTION_HEADER; }
+                    d <- a; $while (d < b && text[d] != 61 && text[d] != 58) { d += 1; }
+                    $if (d >= b) { *err_line <- ln; $ret CFG_ERR_PARSING; }
+                    e2 <- d; $while (e2 > a && cfg_is_space(text[e2 - 1])) { e2 -= 1; }
+                    $if (e2 == a) { *err_line <- ln; $ret CFG_ERR_PARSING; }
+                    k <- d + 1; $while (k < b && cfg_is_space(text[k])) { k += 1; }
+                    secname_off <- c.ent[7 * cur + 1]; secname_len <- c.ent[7 * cur + 2];
+                    $if (cfg_find_option(c, c.store[secname_off:secname_off + secname_len], text[a:e2]) < c.nent) { *err_line <- ln; $ret CFG_ERR_DUPLICATE_OPTION; }
+                    st <- cfg_set(c, c.store[secname_off:secname_off + secname_len], text[a:e2], text[k:b]);
+                    $if (st != 0) { *err_line <- ln; $ret st; }
+                    lastopt <- c.nent - 1; in_opt <- true;
+                }
+            }
+        }
+    }
+    $ret CFG_OK;
+}

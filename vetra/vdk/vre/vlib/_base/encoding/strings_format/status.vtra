@@ -1,0 +1,64 @@
+$lang: 6;
+# status.vtra : the StrError taxonomy of the strings and format module (doc section 8.2) in the concrete form of this language level.
+#
+#   STR_OK 0 and STR_ERR_001 .. STR_ERR_012 (13321 .. 13332), the members of StrError: INDEX_OUT_OF_BOUNDS, BUFFER_TOO_SMALL, INVALID_BASE,
+#   PARSE_OVERFLOW_OR_SYNTAX, INVALID_UTF8_BOUNDARY, FORMAT_SPEC_INVALID, ALLOCATION_FAILED, INVALID_UTF8, NUL_IN_CSTRING,
+#   FORMAT_ARG_COUNT_MISMATCH, FORMAT_ARG_TYPE_MISMATCH, SCAN_MATCH_FAILURE
+#   str_error_name(uint64 code) -> str       "INDEX_OUT_OF_BOUNDS" and so on, "" for a code outside 13321..13332
+#   str_error_trigger(uint64 code) -> str    the trigger column of the table of section 8.2
+#   STR_NPOS (0xFFFFFFFFFFFFFFFF), the `npos` of the document
+# Convention: a function that can fail returns an int64 status: 0 or a count on success, the negated code (0 - code) on failure; the functions of
+# charconv and floatconv report through the result records ToCharsResult and FromCharsResult exactly as the document specifies.
+
+$const: uint64 STR_NPOS <- 0xFFFFFFFFFFFFFFFF;
+$const: uint64 STR_OK <- 0;
+$const: uint64 STR_ERR_001 <- 13321;
+$const: uint64 STR_ERR_002 <- 13322;
+$const: uint64 STR_ERR_003 <- 13323;
+$const: uint64 STR_ERR_004 <- 13324;
+$const: uint64 STR_ERR_005 <- 13325;
+$const: uint64 STR_ERR_006 <- 13326;
+$const: uint64 STR_ERR_007 <- 13327;
+$const: uint64 STR_ERR_008 <- 13328;
+$const: uint64 STR_ERR_009 <- 13329;
+$const: uint64 STR_ERR_010 <- 13330;
+$const: uint64 STR_ERR_011 <- 13331;
+$const: uint64 STR_ERR_012 <- 13332;
+
+$fn:"str_error_name"(uint64 code) -> str {
+    $switch (code) {
+        $case 13321: { $ret "INDEX_OUT_OF_BOUNDS"; }
+        $case 13322: { $ret "BUFFER_TOO_SMALL"; }
+        $case 13323: { $ret "INVALID_BASE"; }
+        $case 13324: { $ret "PARSE_OVERFLOW_OR_SYNTAX"; }
+        $case 13325: { $ret "INVALID_UTF8_BOUNDARY"; }
+        $case 13326: { $ret "FORMAT_SPEC_INVALID"; }
+        $case 13327: { $ret "ALLOCATION_FAILED"; }
+        $case 13328: { $ret "INVALID_UTF8"; }
+        $case 13329: { $ret "NUL_IN_CSTRING"; }
+        $case 13330: { $ret "FORMAT_ARG_COUNT_MISMATCH"; }
+        $case 13331: { $ret "FORMAT_ARG_TYPE_MISMATCH"; }
+        $case 13332: { $ret "SCAN_MATCH_FAILURE"; }
+        else: { }
+    }
+    $ret "";
+}
+
+$fn:"str_error_trigger"(uint64 code) -> str {
+    $switch (code) {
+        $case 13321: { $ret "StringView.at, substr(pos > len), String.at"; }
+        $case 13322: { $ret "to_chars_*, format_to_n (flag), snprintf"; }
+        $case 13323: { $ret "base < 2 or > 36"; }
+        $case 13324: { $ret "from_chars_*, stoi, parse, sscan"; }
+        $case 13325: { $ret "slice, insert or erase splitting a scalar"; }
+        $case 13326: { $ret "malformed placeholder, %n in printf"; }
+        $case 13327: { $ret "growth beyond available memory or 2^63 - 1"; }
+        $case 13328: { $ret "String::from_utf8 on bad bytes"; }
+        $case 13329: { $ret "c_str() or to_cstr on a string containing a NUL"; }
+        $case 13330: { $ret "vformat with too few arguments"; }
+        $case 13331: { $ret "vformat with a mistyped argument"; }
+        $case 13332: { $ret "sscan before the first assignment"; }
+        else: { }
+    }
+    $ret "";
+}

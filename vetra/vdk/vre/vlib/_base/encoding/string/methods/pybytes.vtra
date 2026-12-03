@@ -1,0 +1,62 @@
+$lang: 6;
+# pybytes.vtra : the bytes methods that have no str counterpart (doc 5.1): bytes.hex with a separator, bytes.fromhex. Everything else in doc 5.1 (find, count, split, strip,
+# translate, join, startswith, ...) is the str method of pystr.vtra and view.vtra, because a `str` and a byte slice are the same type here.
+#   sm_bytes_hex(str data, str sep, int64 bytes_per_sep, &[uint8] out) -> int64      lower case; sep (one byte) between groups; bytes_per_sep > 0 counts groups from the right,
+#                                                                                   < 0 from the left, 0 or an empty sep: no separator; 0 - 13322 when out is too small
+#   sm_bytes_fromhex(str text, &[uint8] out) -> int64      white space is skipped between byte pairs (not inside one); 0 - 13324 on a bad digit or an odd digit count; the count written
+
+$import: ../../strings_format/status;
+
+$fn:"sm_bytes_hex"(str data, str sep, int64 bytes_per_sep, &[uint8] out) -> int64 {
+    $var: str digits <- "0123456789abcdef";
+    $var: uint64 g <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 offset <- 0;
+    $if (bytes_per_sep > 0) { g <- bytes_per_sep as uint64; } $else { g <- (0 - bytes_per_sep) as uint64; }
+    $if (sep.len == 0) { g <- 0; }
+    $while (i < data.len) {
+        $if (g > 0 && i > 0) {
+            $if (bytes_per_sep > 0) { offset <- data.len - i; } $else { offset <- i; }
+            $if (offset % g == 0) {
+                $if (w >= out.len) { $ret 0 - (STR_ERR_002 as int64); }
+                out[w] <- sep[0];
+                w += 1;
+            }
+        }
+        $if (w + 2 > out.len) { $ret 0 - (STR_ERR_002 as int64); }
+        b <- data[i] as uint64;
+        out[w] <- digits[b >&s 4];
+        out[w + 1] <- digits[b & 15];
+        w += 2;
+        i += 1;
+    }
+    $ret w as int64;
+}
+
+$fn:"sm_hex_digit"(uint64 c) -> uint64 {
+    $if (c >= '0' && c <= '9') { $ret c - 48; }
+    $if (c >= 'a' && c <= 'f') { $ret c - 87; }
+    $if (c >= 'A' && c <= 'F') { $ret c - 55; }
+    $ret 99;
+}
+
+$fn:"sm_bytes_fromhex"(str text, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- 0;
+    $while (i < text.len) {
+        $if (text[i] == 32 || (text[i] >= 9 && text[i] <= 13)) { i += 1; $continue; }
+        hi <- sm_hex_digit(text[i] as uint64);
+        $if (hi > 15 || i + 1 >= text.len) { $ret 0 - (STR_ERR_004 as int64); }
+        lo <- sm_hex_digit(text[i + 1] as uint64);
+        $if (lo > 15) { $ret 0 - (STR_ERR_004 as int64); }
+        $if (w >= out.len) { $ret 0 - (STR_ERR_002 as int64); }
+        out[w] <- (hi * 16 + lo) as uint8;
+        w += 1;
+        i += 2;
+    }
+    $ret w as int64;
+}

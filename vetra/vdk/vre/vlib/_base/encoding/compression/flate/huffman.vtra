@@ -1,0 +1,251 @@
+$lang: 6;
+# huffman.vtra : canonical Huffman codes shared by the DEFLATE, bzip2 and zstd parts.
+#
+# Decoder (canonical, counts and sorted symbols; code lengths 1..15):
+#   $struct:CompHuff { count[16] symbol[320] }
+#   compress_huff_build(&CompHuff h, &[uint8] lengths, uint64 n) -> int64
+#         0 complete code; > 0 incomplete (the number of unused code space units); < 0 over subscribed (the tables are still filled in the canonical order,
+#         which is what the bzip2 decoder relies on). Symbols with length 0 are unused.
+#   compress_huff_decode_lsb(&CompBits b, &CompHuff h) -> int64     symbol, or -1 when no code matches (bits packed first bit most significant, read from an LSB stream)
+#   compress_huff_decode_msb(&CompBitsMsb b, &CompHuff h) -> int64
+# Encoder side:
+#   compress_huff_lengths(&[uint64] freq, uint64 n, uint64 maxlen, &[uint8] lens)
+#         length limited code lengths from frequencies (optimal Huffman, then the length limit is enforced by the JPEG counting rule);
+#         symbols with frequency 0 get length 0; a single used symbol gets length 1; maxlen at most 15 (bzip2 uses 17 through the wide variant maxlen <= 20)
+#   compress_huff_codes(&[uint8] lens, uint64 n, &[uint32] codes)   canonical codes (MSB-first values) of the lengths
+#   compress_reverse_bits(uint64 v, uint64 n) -> uint64
+
+$import: ./bitio;
+
+$struct:CompHuff {
+    Arr[uint16:24] count;
+    Arr[uint16:320] symbol;
+}
+
+$fn:"compress_huff_build"(&CompHuff h, &[uint8] lengths, uint64 n) -> int64 {
+    $var: Arr[uint16:24] offs;
+    $var: uint64 i <- 0;
+    $var: int64 left <- 1;
+    $var: uint64 len <- 0;
+    $while (i < 24) { h.count[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < n) {
+        h.count[lengths[i] as uint64] <- h.count[lengths[i] as uint64] + 1;
+        i += 1;
+    }
+    $if ((h.count[0] as uint64) == n) {
+        $ret 0;
+    }
+    len <- 1;
+    $while (len < 24) {
+        left <- left * 2;
+        left <- left - (h.count[len] as int64);
+        len += 1;
+    }
+    offs[1] <- 0;
+    len <- 1;
+    $while (len < 23) {
+        offs[len + 1] <- offs[len] + h.count[len];
+        len += 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        $if (lengths[i] != 0) {
+            h.symbol[offs[lengths[i] as uint64] as uint64] <- i as uint16;
+            offs[lengths[i] as uint64] <- offs[lengths[i] as uint64] + 1;
+        }
+        i += 1;
+    }
+    $ret left;
+}
+
+$fn:"compress_huff_decode_lsb"(&CompBits b, &CompHuff h) -> int64 {
+    $var: uint64 code <- 0;
+    $var: uint64 first <- 0;
+    $var: uint64 index <- 0;
+    $var: uint64 len <- 1;
+    $var: uint64 count <- 0;
+    $var: uint64 bits <- 0;
+    compress_bits_need(b, 20);
+    bits <- b.buf;
+    $while (len <= 15) {
+        code <- code | (bits & 1);
+        bits <- bits >&s 1;
+        count <- h.count[len] as uint64;
+        $if (code < first + count) {
+            compress_bits_drop(b, len);
+            $ret h.symbol[index + (code - first)] as int64;
+        }
+        index += count;
+        first += count;
+        first <- first <&s 1;
+        code <- code <&s 1;
+        len += 1;
+    }
+    $ret -1;
+}
+
+$fn:"compress_huff_decode_msb"(&CompBitsMsb b, &CompHuff h) -> int64 {
+    $var: uint64 code <- 0;
+    $var: uint64 first <- 0;
+    $var: uint64 index <- 0;
+    $var: uint64 len <- 1;
+    $var: uint64 count <- 0;
+    $while (len <= 20) {
+        code <- code | compress_msb_get(b, 1);
+        count <- h.count[len] as uint64;
+        $if (code < first + count) {
+            $ret h.symbol[index + (code - first)] as int64;
+        }
+        index += count;
+        first += count;
+        first <- first <&s 1;
+        code <- code <&s 1;
+        len += 1;
+    }
+    $ret -1;
+}
+
+$fn:"compress_reverse_bits"(uint64 v, uint64 n) -> uint64 {
+    $var: uint64 r <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 x <- v;
+    $while (i < n) {
+        r <- (r <&s 1) | (x & 1);
+        x <- x >&s 1;
+        i += 1;
+    }
+    $ret r;
+}
+
+$fn:"compress_huff_codes"(&[uint8] lens, uint64 n, &[uint32] codes) {
+    $var: Arr[uint32:24] next;
+    $var: Arr[uint32:24] cnt;
+    $var: uint64 i <- 0;
+    $var: uint64 code <- 0;
+    $var: uint64 len <- 1;
+    $while (i < 24) { cnt[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < n) { cnt[lens[i] as uint64] <- cnt[lens[i] as uint64] + 1; i += 1; }
+    cnt[0] <- 0;
+    $while (len < 24) {
+        code <- (code + (cnt[len - 1] as uint64)) <&s 1;
+        next[len] <- code as uint32;
+        len += 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        len <- lens[i] as uint64;
+        $if (len != 0) {
+            codes[i] <- next[len];
+            next[len] <- next[len] + 1;
+        } $else {
+            codes[i] <- 0;
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+# Optimal code lengths. Nodes: leaves 0..m-1 in ascending weight order, internal nodes appended; two queue merge.
+$fn:"compress_huff_lengths"(&[uint64] freq, uint64 n, uint64 maxlen, &[uint8] lens) {
+    $var: Arr[uint16:320] order;
+    $var: Arr[uint64:640] w;
+    $var: Arr[uint16:640] parent;
+    $var: Arr[uint16:640] depth;
+    $var: Arr[uint32:48] bl;
+    $var: uint64 m <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 q1 <- 0;
+    $var: uint64 q2 <- 0;
+    $var: uint64 nodes <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 bb <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 maxd <- 0;
+    $var: uint64 pos <- 0;
+    i <- 0;
+    $while (i < n) {
+        lens[i] <- 0;
+        $if (freq[i] != 0) {
+            order[m] <- i as uint16;
+            m += 1;
+        }
+        i += 1;
+    }
+    $if (m == 0) { $ret; }
+    $if (m == 1) {
+        lens[order[0] as uint64] <- 1;
+        $ret;
+    }
+    # insertion sort of the used symbols by (frequency, symbol)
+    i <- 1;
+    $while (i < m) {
+        t <- order[i] as uint64;
+        j <- i;
+        $while (j > 0 && freq[order[j - 1] as uint64] > freq[t]) {
+            order[j] <- order[j - 1];
+            j -= 1;
+        }
+        order[j] <- t as uint16;
+        i += 1;
+    }
+    i <- 0;
+    $while (i < m) { w[i] <- freq[order[i] as uint64]; i += 1; }
+    nodes <- m;
+    q1 <- 0;
+    q2 <- m;
+    $while (nodes < 2 * m - 1) {
+        # pick the two smallest among leaves q1.. (below m) and internal nodes q2.. (below nodes)
+        $if (q1 < m && (q2 >= nodes || w[q1] <= w[q2])) { a <- q1; q1 += 1; } $else { a <- q2; q2 += 1; }
+        $if (q1 < m && (q2 >= nodes || w[q1] <= w[q2])) { bb <- q1; q1 += 1; } $else { bb <- q2; q2 += 1; }
+        w[nodes] <- w[a] + w[bb];
+        parent[a] <- nodes as uint16;
+        parent[bb] <- nodes as uint16;
+        nodes += 1;
+    }
+    depth[nodes - 1] <- 0;
+    i <- nodes - 1;
+    $while (i > 0) {
+        i -= 1;
+        depth[i] <- depth[parent[i] as uint64] + 1;
+    }
+    i <- 0;
+    $while (i < 48) { bl[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < m) {
+        d <- depth[i] as uint64;
+        $if (d > 47) { d <- 47; }
+        bl[d] <- bl[d] + 1;
+        $if (d > maxd) { maxd <- d; }
+        i += 1;
+    }
+    # enforce the limit (JPEG Annex K.3 rule)
+    i <- maxd;
+    $while (i > maxlen) {
+        $while (bl[i] > 0) {
+            j <- i - 2;
+            $while (bl[j] == 0) { j -= 1; }
+            bl[i] <- bl[i] - 2;
+            bl[i - 1] <- bl[i - 1] + 1;
+            bl[j + 1] <- bl[j + 1] + 2;
+            bl[j] <- bl[j] - 1;
+        }
+        i -= 1;
+    }
+    # the leaves are in ascending frequency order: the most frequent (the last) get the shortest lengths
+    pos <- m;
+    d <- 1;
+    $while (d <= maxlen) {
+        j <- bl[d] as uint64;
+        $while (j > 0) {
+            pos -= 1;
+            lens[order[pos] as uint64] <- d as uint8;
+            j -= 1;
+        }
+        d += 1;
+    }
+    $ret;
+}

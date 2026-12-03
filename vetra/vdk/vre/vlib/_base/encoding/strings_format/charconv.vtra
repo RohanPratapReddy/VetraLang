@@ -1,0 +1,286 @@
+$lang: 6;
+# charconv.vtra : locale free integer conversion of doc sections 4 and 4.1 (`to_chars_int`, `from_chars_int`) and the checked `stoi` family of 4.1.1.
+# The results are records, as the document specifies; nothing raises and nothing allocates.
+#
+#   $struct:ToCharsResult { written ok error_code }     written: bytes produced (the document's next_ptr - first); on a too small buffer ok is 0 and
+#                                                       written is out.len (next_ptr == last); error_code is 0, 13322 (ERR_STR_002) or 13323 (ERR_STR_003)
+#   $struct:FromCharsResult { consumed ok error_code }  consumed: the length of the matched prefix (next_ptr - first); error_code 0, 13324 (ERR_STR_004) or 13323
+#   cc_to_chars_u64(uint64 value, uint64 base, &[uint8] out, &ToCharsResult r)       base 2..36, lowercase digits, no prefix, no padding
+#   cc_to_chars_i64(int64 value, uint64 base, &[uint8] out, &ToCharsResult r)        a leading '-' for a negative value (INT64_MIN included)
+#   cc_from_chars_int(str text, uint64 base, uint64 bits, bool is_signed, &uint64 out, &FromCharsResult r)
+#         bits 8, 16, 32 or 64; an optional '-' for signed targets only; no '+', no white space, no 0x prefix, no '_'; digits of the base in either case;
+#         no digits: error_code 13324, consumed 0, out untouched; overflow: 13324, consumed past the digits, out untouched; a signed result is returned
+#         sign extended to 64 bits in *out (read it as int64)
+#   cc_from_chars_u64(str text, uint64 base, &uint64 out, &FromCharsResult r), cc_from_chars_i64(str text, uint64 base, &int64 out, &FromCharsResult r)
+#   cc_stoi(str s, uint64 base, &int64 out) -> int64, cc_stoll(...), cc_stoul(str s, uint64 base, &uint64 out) -> int64, cc_stoull(...)
+#         skip leading ASCII white space, accept an optional sign (+ or -; unsigned results reject '-' unless the value is zero), for base 0 detect 0x and a
+#         leading 0 (octal), for base 16 accept an optional 0x; the whole input must be consumed. Status: 0, or 0 - 13324 / 0 - 13323; stoi checks the 32 bit range
+#   cc_stoi_prefix(str s, uint64 base, &int64 out, &uint64 consumed) -> int64    the prefix form: stops at the first byte that is not part of the number
+#   cc_stoul_prefix(...)
+#   cc_digit_value(uint64 c) -> uint64                      0..35 for 0-9, a-z, A-Z; 36 otherwise
+
+$import: ./status;
+
+$struct:ToCharsResult {
+    uint64 written;
+    uint64 ok;
+    uint64 error_code;
+}
+
+$struct:FromCharsResult {
+    uint64 consumed;
+    uint64 ok;
+    uint64 error_code;
+}
+
+$fn:"cc_digit_value"(uint64 c) -> uint64 {
+    $if (c >= '0' && c <= '9') { $ret c - '0'; }
+    $if (c >= 'a' && c <= 'z') { $ret c - 'a' + 10; }
+    $if (c >= 'A' && c <= 'Z') { $ret c - 'A' + 10; }
+    $ret 36;
+}
+
+$fn:"cc_to_chars_u64"(uint64 value, uint64 base, &[uint8] out, &ToCharsResult r) {
+    $var: Arr[uint8:64] tmp;
+    $var: uint64 n <- 0;
+    $var: uint64 v <- value;
+    $var: uint64 d <- 0;
+    $var: uint64 i <- 0;
+    r.written <- 0;
+    r.ok <- 0;
+    $if (base < 2 || base > 36) {
+        r.error_code <- 13323;
+        $ret;
+    }
+    $while (true) {
+        d <- v % base;
+        v <- v // base;
+        $if (d < 10) { tmp[n] <- ('0' + d) as uint8; } $else { tmp[n] <- ('a' + d - 10) as uint8; }
+        n += 1;
+        $if (v == 0) {
+            $break;
+        }
+    }
+    $if (n > out.len) {
+        r.written <- out.len;
+        r.error_code <- 13322;
+        $ret;
+    }
+    $while (i < n) {
+        out[i] <- tmp[n - 1 - i];
+        i += 1;
+    }
+    r.written <- n;
+    r.ok <- 1;
+    r.error_code <- 0;
+    $ret;
+}
+
+$fn:"cc_to_chars_i64"(int64 value, uint64 base, &[uint8] out, &ToCharsResult r) {
+    $var: Arr[uint8:72] tmp;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: ToCharsResult inner;
+    $if (value >= 0) {
+        cc_to_chars_u64(value as uint64, base, out, r);
+        $ret;
+    }
+    $if (base < 2 || base > 36) {
+        r.written <- 0; r.ok <- 0; r.error_code <- 13323;
+        $ret;
+    }
+    cc_to_chars_u64(0 - (value as uint64), base, tmp[0:72], &inner);
+    n <- inner.written;
+    $if (n + 1 > out.len) {
+        r.written <- out.len; r.ok <- 0; r.error_code <- 13322;
+        $ret;
+    }
+    out[0] <- '-' as uint8;
+    $while (i < n) {
+        out[1 + i] <- tmp[i];
+        i += 1;
+    }
+    r.written <- n + 1;
+    r.ok <- 1;
+    r.error_code <- 0;
+    $ret;
+}
+
+$fn:"cc_from_chars_int"(str text, uint64 base, uint64 bits, bool is_signed, &uint64 out, &FromCharsResult r) {
+    $var: uint64 i <- 0;
+    $var: uint64 neg <- 0;
+    $var: uint64 digits <- 0;
+    $var: uint64 mag <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 overflow <- 0;
+    $var: uint64 limit <- 0;
+    $var: uint64 start <- 0;
+    r.consumed <- 0;
+    r.ok <- 0;
+    r.error_code <- 0;
+    $if (base < 2 || base > 36) {
+        r.error_code <- 13323;
+        $ret;
+    }
+    $if (is_signed && text.len > 0 && text[0] == '-') {
+        neg <- 1;
+        i <- 1;
+    }
+    start <- i;
+    # the largest magnitude of the target: 2^(bits-1) - 1 (+ 1 when negative) for signed, 2^bits - 1 for unsigned
+    $if (is_signed) {
+        limit <- (1 <&s (bits - 1)) - 1 + neg;
+    } $else $if (bits == 64) {
+        limit <- 0xFFFFFFFFFFFFFFFF;
+    } $else {
+        limit <- (1 <&s bits) - 1;
+    }
+    $while (i < text.len) {
+        d <- cc_digit_value(text[i] as uint64);
+        $if (d >= base) {
+            $break;
+        }
+        $if (overflow == 0) {
+            $if (mag > (limit - d) // base) {
+                overflow <- 1;
+            } $else {
+                mag <- mag * base + d;
+            }
+        }
+        digits += 1;
+        i += 1;
+    }
+    $if (digits == 0) {
+        r.error_code <- 13324;
+        $ret;
+    }
+    r.consumed <- i;
+    $if (overflow == 1) {
+        r.error_code <- 13324;
+        $ret;
+    }
+    $if (neg == 1) {
+        *out <- 0 - mag;
+    } $else {
+        *out <- mag;
+    }
+    r.ok <- 1;
+    $ret;
+}
+
+$fn:"cc_from_chars_u64"(str text, uint64 base, &uint64 out, &FromCharsResult r) {
+    cc_from_chars_int(text, base, 64, false, out, r);
+    $ret;
+}
+
+$fn:"cc_from_chars_i64"(str text, uint64 base, &int64 out, &FromCharsResult r) {
+    $var: uint64 raw <- 0;
+    cc_from_chars_int(text, base, 64, true, &raw, r);
+    $if (r.ok == 1) {
+        *out <- raw as int64;
+    }
+    $ret;
+}
+
+# cc_sto_core(s, base, is_signed, bits, &raw, &consumed, whole) -> status
+$fn:"cc_sto_core"(str s, uint64 base, bool is_signed, uint64 bits, &uint64 raw, &uint64 consumed, bool whole) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 neg <- 0;
+    $var: uint64 b <- base;
+    $var: uint64 v <- 0;
+    $var: FromCharsResult r;
+    $var: uint64 digits_at <- 0;
+    $var: str rest <- "";
+    $if (base == 1 || base > 36) {
+        $ret 0 - 13323;
+    }
+    $while (i < s.len && (s[i] == ' ' || (s[i] >= 9 && s[i] <= 13))) {
+        i += 1;
+    }
+    $if (i < s.len && (s[i] == '+' || s[i] == '-')) {
+        $if (s[i] == '-') {
+            neg <- 1;
+        }
+        i += 1;
+    }
+    $if ((b == 0 || b == 16) && i + 1 < s.len && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X') && i + 2 < s.len && cc_digit_value(s[i + 2] as uint64) < 16) {
+        b <- 16;
+        i <- i + 2;
+    } $else $if (b == 0) {
+        $if (i < s.len && s[i] == '0') { b <- 8; } $else { b <- 10; }
+    }
+    digits_at <- i;
+    rest <- s[i:s.len];
+    cc_from_chars_int(rest, b, 64, false, &v, &r);
+    $if (r.ok == 0) {
+        $ret 0 - 13324;
+    }
+    $if (whole && r.consumed != rest.len) {
+        $ret 0 - 13324;
+    }
+    $if (is_signed) {
+        $if (neg == 1) {
+            $if (v > (1 <&s (bits - 1))) {
+                $ret 0 - 13324;
+            }
+            *raw <- 0 - v;
+        } $else {
+            $if (v > (1 <&s (bits - 1)) - 1) {
+                $ret 0 - 13324;
+            }
+            *raw <- v;
+        }
+    } $else {
+        $if (neg == 1 && v != 0) {
+            $ret 0 - 13324;
+        }
+        $if (bits < 64 && v > (1 <&s bits) - 1) {
+            $ret 0 - 13324;
+        }
+        *raw <- v;
+    }
+    *consumed <- digits_at + r.consumed;
+    $ret 0;
+}
+
+$fn:"cc_stoll"(str s, uint64 base, &int64 out) -> int64 {
+    $var: uint64 raw <- 0;
+    $var: uint64 used <- 0;
+    $var: int64 st <- cc_sto_core(s, base, true, 64, &raw, &used, true);
+    $if (st == 0) {
+        *out <- raw as int64;
+    }
+    $ret st;
+}
+
+$fn:"cc_stoi"(str s, uint64 base, &int64 out) -> int64 {
+    $var: uint64 raw <- 0;
+    $var: uint64 used <- 0;
+    $var: int64 st <- cc_sto_core(s, base, true, 32, &raw, &used, true);
+    $if (st == 0) {
+        *out <- raw as int64;
+    }
+    $ret st;
+}
+
+$fn:"cc_stoul"(str s, uint64 base, &uint64 out) -> int64 {
+    $var: uint64 used <- 0;
+    $ret cc_sto_core(s, base, false, 64, out, &used, true);
+}
+
+$fn:"cc_stoull"(str s, uint64 base, &uint64 out) -> int64 {
+    $ret cc_stoul(s, base, out);
+}
+
+$fn:"cc_stoi_prefix"(str s, uint64 base, &int64 out, &uint64 consumed) -> int64 {
+    $var: uint64 raw <- 0;
+    $var: int64 st <- cc_sto_core(s, base, true, 32, &raw, consumed, false);
+    $if (st == 0) {
+        *out <- raw as int64;
+    }
+    $ret st;
+}
+
+$fn:"cc_stoul_prefix"(str s, uint64 base, &uint64 out, &uint64 consumed) -> int64 {
+    $ret cc_sto_core(s, base, false, 64, out, consumed, false);
+}

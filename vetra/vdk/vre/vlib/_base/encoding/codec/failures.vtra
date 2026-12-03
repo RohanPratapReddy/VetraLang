@@ -1,0 +1,96 @@
+$lang: 6;
+# failures.vtra : the error taxonomy of the encoding module (doc section 11.3) in the concrete form of this language level: the registered
+# kinds as constants, the error record with its position, and the message and identifier text of every kind.
+#
+#   ENC_ERR_NONE (0) and ENC_ERR_<NAME> (14000 .. 14013), the members of EncodingErrorKind (names as in the document without the prefix ERR_ENC_)
+#   $struct:EncError { kind code offset line column }       kind and code are the registry number (equal), offset in bytes, line and column 1 based or 0
+#   enc_error_clear(&EncError e)
+#   enc_error_set(&EncError e, uint64 kind, uint64 offset)   records a kind at a byte offset (line and column 0)
+#   enc_error_message(uint64 kind) -> str                    the trigger text of the table of section 11.3 ("" for an unknown kind)
+#   enc_error_id(uint64 kind, &[uint8] out) -> uint64        writes "E" and the decimal number (6 bytes), returns 6; 0 for an unknown kind
+# Convention of the whole module: a function that can fail returns int64, a count (0 or more) on success and -1 on failure with the record
+# filled when the caller passed one; functions that cannot fail return their value directly.
+
+$const: uint64 ENC_ERR_NONE <- 0;
+$const: uint64 ENC_ERR_JSON_SYNTAX_ERROR <- 14000;
+$const: uint64 ENC_ERR_JSON_INVALID_ESCAPE_OR_SURROGATE <- 14001;
+$const: uint64 ENC_ERR_JSON_DEPTH_EXCEEDED <- 14002;
+$const: uint64 ENC_ERR_INVALID_UTF8_SEQUENCE <- 14003;
+$const: uint64 ENC_ERR_VARINT_OVERFLOW_OR_TRUNCATED <- 14004;
+$const: uint64 ENC_ERR_INVALID_BASE_N <- 14005;
+$const: uint64 ENC_ERR_TYPE_MISMATCH <- 14006;
+$const: uint64 ENC_ERR_UNKNOWN_CHARSET <- 14007;
+$const: uint64 ENC_ERR_INCOMPLETE_MULTIBYTE_EOF <- 14008;
+$const: uint64 ENC_ERR_OUTPUT_BUFFER_TOO_SMALL <- 14009;
+$const: uint64 ENC_ERR_PROTO_WIRE_ERROR <- 14010;
+$const: uint64 ENC_ERR_UNREPRESENTABLE_CHAR <- 14011;
+$const: uint64 ENC_ERR_NUMBER_OUT_OF_RANGE <- 14012;
+$const: uint64 ENC_ERR_LIMIT_EXCEEDED <- 14013;
+
+$struct:EncError {
+    uint64 kind;
+    uint64 code;
+    uint64 offset;
+    uint64 line;
+    uint64 column;
+}
+
+$fn:"enc_error_clear"(&EncError e) {
+    e.kind <- 0;
+    e.code <- 0;
+    e.offset <- 0;
+    e.line <- 0;
+    e.column <- 0;
+    $ret;
+}
+
+$fn:"enc_error_set"(&EncError e, uint64 kind, uint64 offset) {
+    e.kind <- kind;
+    e.code <- kind;
+    e.offset <- offset;
+    e.line <- 0;
+    e.column <- 0;
+    $ret;
+}
+
+$fn:"enc_error_message"(uint64 kind) -> str {
+    $switch (kind) {
+        $case 14000: { $ret "malformed token, unclosed string, array or object, trailing garbage, or duplicate key"; }
+        $case 14001: { $ret "invalid \\u escape or unpaired UTF-16 surrogate"; }
+        $case 14002: { $ret "nesting depth exceeded the configured limit"; }
+        $case 14003: { $ret "truncated multi-byte sequence, overlong encoding, surrogate, or code point above U+10FFFF"; }
+        $case 14004: { $ret "varint exceeds 10 bytes or hits end of input"; }
+        $case 14005: { $ret "non-alphabet character or invalid length or padding"; }
+        $case 14006: { $ret "tag does not match the target type"; }
+        $case 14007: { $ret "unsupported encoding name"; }
+        $case 14008: { $ret "input ends in the middle of a code point"; }
+        $case 14009: { $ret "destination buffer cannot hold the encoded output"; }
+        $case 14010: { $ret "bad wire type or tag, length-delimited overrun, or field number 0"; }
+        $case 14011: { $ret "character the charset cannot represent"; }
+        $case 14012: { $ret "number out of range"; }
+        $case 14013: { $ret "limit exceeded"; }
+        else: { }
+    }
+    $ret "";
+}
+
+$fn:"enc_error_id"(uint64 kind, &[uint8] out) -> uint64 {
+    $var: uint64 v <- kind;
+    $var: uint64 i <- 5;
+    $if (kind < 14000 || kind > 14013) {
+        $ret 0;
+    }
+    out[0] <- 'E' as uint8;
+    $while (i >= 1) {
+        out[i] <- ('0' + (v % 10)) as uint8;
+        v <- v // 10;
+        i -= 1;
+    }
+    $ret 6;
+}
+
+# enc_fail(e, kind, offset) -> -1: records the failure and gives the failure result of the module convention
+$fn:"enc_fail"(&EncError e, uint64 kind, uint64 offset) -> int64 {
+    enc_error_set(e, kind, offset);
+    $ret -1;
+}

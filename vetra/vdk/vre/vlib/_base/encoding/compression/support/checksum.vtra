@@ -1,0 +1,304 @@
+$lang: 6;
+# checksum.vtra : the integrity checksums of the compress module (doc section 4), self contained table implementations.
+#   compress_crc32(uint64 prev, &[uint8] d) -> uint64          IEEE 802.3, reflected 0xEDB88320; prev is a finished value (0 starts)
+#   compress_crc32c(uint64 prev, &[uint8] d) -> uint64         Castagnoli, reflected 0x82F63B78
+#   compress_crc64(uint64 prev, &[uint8] d) -> uint64          ECMA-182 reflected 0xC96C5795D7870F42 (the xz check)
+#   compress_adler32(uint64 prev, &[uint8] d) -> uint64        RFC 1950; prev starts at 1
+#   compress_bzcrc_update(uint64 reg, &[uint8] d) -> uint64    bzip2 CRC (MSB first, 0x04C11DB7) on the raw register (init 0xFFFFFFFF; finish with ^ 0xFFFFFFFF)
+#   compress_xxh32(uint64 seed, &[uint8] d) -> uint64          xxHash32, one shot
+#   compress_xxh64(uint64 seed, &[uint8] d) -> uint64          xxHash64, one shot
+#   compress_crc32_combine(a, b, len_b) / compress_adler32_combine(a, b, len_b)
+# Tables are built on first use into module statics; every function is pure over its arguments after that.
+$static: Arr[uint32:256] compress_t_crc32;
+$static: Arr[uint32:256] compress_t_crc32c;
+$static: Arr[uint64:256] compress_t_crc64;
+$static: Arr[uint32:256] compress_t_bz;
+$static: bool compress_t_ready;
+
+$fn:"compress_tables_init"() {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 f <- 0;
+    $if (compress_t_ready) { $ret; }
+    $while (i < 256) {
+        c <- i; d <- i; e <- i; f <- i <&s 24;
+        j <- 0;
+        $while (j < 8) {
+            $if ((c & 1) != 0) { c <- (c >&s 1) ^ 0xEDB88320; } $else { c <- c >&s 1; }
+            $if ((d & 1) != 0) { d <- (d >&s 1) ^ 0x82F63B78; } $else { d <- d >&s 1; }
+            $if ((e & 1) != 0) { e <- (e >&s 1) ^ 0xC96C5795D7870F42; } $else { e <- e >&s 1; }
+            $if ((f & 0x80000000) != 0) { f <- ((f <&s 1) ^ 0x04C11DB7) & 0xFFFFFFFF; } $else { f <- (f <&s 1) & 0xFFFFFFFF; }
+            j += 1;
+        }
+        compress_t_crc32[i] <- c as uint32;
+        compress_t_crc32c[i] <- d as uint32;
+        compress_t_crc64[i] <- e;
+        compress_t_bz[i] <- f as uint32;
+        i += 1;
+    }
+    compress_t_ready <- true;
+    $ret;
+}
+
+$fn:"compress_crc32"(uint64 prev, &[uint8] d) -> uint64 {
+    $var: uint64 r <- prev ^ 0xFFFFFFFF;
+    compress_tables_init();
+    $for (x in d) {
+        r <- (compress_t_crc32[(r ^ (x as uint64)) & 255] as uint64) ^ (r >&s 8);
+    }
+    $ret r ^ 0xFFFFFFFF;
+}
+
+$fn:"compress_crc32c"(uint64 prev, &[uint8] d) -> uint64 {
+    $var: uint64 r <- prev ^ 0xFFFFFFFF;
+    compress_tables_init();
+    $for (x in d) {
+        r <- (compress_t_crc32c[(r ^ (x as uint64)) & 255] as uint64) ^ (r >&s 8);
+    }
+    $ret r ^ 0xFFFFFFFF;
+}
+
+$fn:"compress_crc64"(uint64 prev, &[uint8] d) -> uint64 {
+    $var: uint64 r <- prev ^ 0xFFFFFFFFFFFFFFFF;
+    compress_tables_init();
+    $for (x in d) {
+        r <- compress_t_crc64[(r ^ (x as uint64)) & 255] ^ (r >&s 8);
+    }
+    $ret r ^ 0xFFFFFFFFFFFFFFFF;
+}
+
+$fn:"compress_adler32"(uint64 prev, &[uint8] d) -> uint64 {
+    $var: uint64 a <- prev & 0xFFFF;
+    $var: uint64 b <- (prev >&s 16) & 0xFFFF;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- d.len;
+    $var: uint64 k <- 0;
+    $while (i < n) {
+        k <- n - i;
+        $if (k > 5552) { k <- 5552; }
+        k += i;
+        $while (i < k) {
+            a += d[i] as uint64;
+            b += a;
+            i += 1;
+        }
+        a <- a % 65521;
+        b <- b % 65521;
+    }
+    $ret (b <&s 16) | a;
+}
+
+$fn:"compress_bzcrc_update"(uint64 reg, &[uint8] d) -> uint64 {
+    $var: uint64 r <- reg;
+    compress_tables_init();
+    $for (x in d) {
+        r <- ((r <&s 8) & 0xFFFFFFFF) ^ (compress_t_bz[((r >&s 24) ^ (x as uint64)) & 255] as uint64);
+    }
+    $ret r;
+}
+
+# GF(2) helpers of the combine functions (zlib's method: apply the operator of one zero byte len_b times by squaring)
+$fn:"compress_gf2_times"(&[uint64] mat, uint64 vec) -> uint64 {
+    $var: uint64 sum <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 v <- vec;
+    $while (v != 0) {
+        $if ((v & 1) != 0) { sum <- sum ^ mat[i]; }
+        v <- v >&s 1;
+        i += 1;
+    }
+    $ret sum;
+}
+
+$fn:"compress_gf2_square"(&[uint64] sq, &[uint64] mat) {
+    $var: uint64 n <- 0;
+    $while (n < 32) {
+        sq[n] <- compress_gf2_times(mat, mat[n]);
+        n += 1;
+    }
+    $ret;
+}
+
+$fn:"compress_crc32_combine"(uint64 crc1, uint64 crc2, uint64 len2) -> uint64 {
+    $var: Arr[uint64:32] even;
+    $var: Arr[uint64:32] odd;
+    $var: uint64 row <- 1;
+    $var: uint64 n <- 0;
+    $var: uint64 c1 <- crc1;
+    $var: uint64 l <- len2;
+    $if (len2 == 0) { $ret crc1; }
+    odd[0] <- 0xEDB88320;
+    $while (n < 31) {
+        odd[n + 1] <- row;
+        row <- row <&s 1;
+        n += 1;
+    }
+    compress_gf2_square(even[0:32], odd[0:32]);
+    compress_gf2_square(odd[0:32], even[0:32]);
+    $while (true) {
+        compress_gf2_square(even[0:32], odd[0:32]);
+        $if ((l & 1) != 0) { c1 <- compress_gf2_times(even[0:32], c1); }
+        l <- l >&s 1;
+        $if (l == 0) { $break; }
+        compress_gf2_square(odd[0:32], even[0:32]);
+        $if ((l & 1) != 0) { c1 <- compress_gf2_times(odd[0:32], c1); }
+        l <- l >&s 1;
+        $if (l == 0) { $break; }
+    }
+    $ret c1 ^ crc2;
+}
+
+$fn:"compress_adler32_combine"(uint64 adler1, uint64 adler2, uint64 len2) -> uint64 {
+    $var: uint64 rem <- len2 % 65521;
+    $var: uint64 sum1 <- adler1 & 0xFFFF;
+    $var: uint64 sum2 <- (rem * sum1) % 65521;
+    sum1 <- sum1 + (adler2 & 0xFFFF) + 65521 - 1;
+    sum2 <- sum2 + ((adler1 >&s 16) & 0xFFFF) + ((adler2 >&s 16) & 0xFFFF) + 65521 - rem;
+    $if (sum1 >= 65521) { sum1 -= 65521; }
+    $if (sum1 >= 65521) { sum1 -= 65521; }
+    $if (sum2 >= 131042) { sum2 -= 131042; }
+    $if (sum2 >= 65521) { sum2 -= 65521; }
+    $ret sum1 | (sum2 <&s 16);
+}
+
+$const: uint64 COMP_XXH_P32_1 <- 0x9E3779B1;
+$const: uint64 COMP_XXH_P32_2 <- 0x85EBCA77;
+$const: uint64 COMP_XXH_P32_3 <- 0xC2B2AE3D;
+$const: uint64 COMP_XXH_P32_4 <- 0x27D4EB2F;
+$const: uint64 COMP_XXH_P32_5 <- 0x165667B1;
+$const: uint64 COMP_XXH_P64_1 <- 0x9E3779B185EBCA87;
+$const: uint64 COMP_XXH_P64_2 <- 0xC2B2AE3D27D4EB4F;
+$const: uint64 COMP_XXH_P64_3 <- 0x165667B19E3779F9;
+$const: uint64 COMP_XXH_P64_4 <- 0x85EBCA77C2B2AE63;
+$const: uint64 COMP_XXH_P64_5 <- 0x27D4EB2F165667C5;
+
+$fn:"compress_le32"(&[uint8] d, uint64 at) -> uint64 {
+    $ret (d[at] as uint64) | ((d[at + 1] as uint64) <&s 8) | ((d[at + 2] as uint64) <&s 16) | ((d[at + 3] as uint64) <&s 24);
+}
+
+$fn:"compress_le64"(&[uint8] d, uint64 at) -> uint64 {
+    $ret compress_le32(d, at) | (compress_le32(d, at + 4) <&s 32);
+}
+
+$fn:"compress_rotl32"(uint64 x, uint64 r) -> uint64 {
+    $ret ((x <&s r) | (x >&s (32 - r))) & 0xFFFFFFFF;
+}
+
+$fn:"compress_rotl64"(uint64 x, uint64 r) -> uint64 {
+    $ret (x <&s r) | (x >&s (64 - r));
+}
+
+$fn:"compress_xxh32_round"(uint64 acc, uint64 inp) -> uint64 {
+    $var: uint64 a <- (acc + inp * COMP_XXH_P32_2) & 0xFFFFFFFF;
+    a <- compress_rotl32(a, 13);
+    $ret (a * COMP_XXH_P32_1) & 0xFFFFFFFF;
+}
+
+$fn:"compress_xxh32"(uint64 seed, &[uint8] d) -> uint64 {
+    $var: uint64 n <- d.len;
+    $var: uint64 p <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 v1 <- 0;
+    $var: uint64 v2 <- 0;
+    $var: uint64 v3 <- 0;
+    $var: uint64 v4 <- 0;
+    $if (n >= 16) {
+        v1 <- (seed + COMP_XXH_P32_1 + COMP_XXH_P32_2) & 0xFFFFFFFF;
+        v2 <- (seed + COMP_XXH_P32_2) & 0xFFFFFFFF;
+        v3 <- seed & 0xFFFFFFFF;
+        v4 <- (seed - COMP_XXH_P32_1) & 0xFFFFFFFF;
+        $while (p + 16 <= n) {
+            v1 <- compress_xxh32_round(v1, compress_le32(d, p));
+            v2 <- compress_xxh32_round(v2, compress_le32(d, p + 4));
+            v3 <- compress_xxh32_round(v3, compress_le32(d, p + 8));
+            v4 <- compress_xxh32_round(v4, compress_le32(d, p + 12));
+            p += 16;
+        }
+        h <- (compress_rotl32(v1, 1) + compress_rotl32(v2, 7) + compress_rotl32(v3, 12) + compress_rotl32(v4, 18)) & 0xFFFFFFFF;
+    } $else {
+        h <- (seed + COMP_XXH_P32_5) & 0xFFFFFFFF;
+    }
+    h <- (h + n) & 0xFFFFFFFF;
+    $while (p + 4 <= n) {
+        h <- (h + compress_le32(d, p) * COMP_XXH_P32_3) & 0xFFFFFFFF;
+        h <- (compress_rotl32(h, 17) * COMP_XXH_P32_4) & 0xFFFFFFFF;
+        p += 4;
+    }
+    $while (p < n) {
+        h <- (h + (d[p] as uint64) * COMP_XXH_P32_5) & 0xFFFFFFFF;
+        h <- (compress_rotl32(h, 11) * COMP_XXH_P32_1) & 0xFFFFFFFF;
+        p += 1;
+    }
+    h <- h ^ (h >&s 15);
+    h <- (h * COMP_XXH_P32_2) & 0xFFFFFFFF;
+    h <- h ^ (h >&s 13);
+    h <- (h * COMP_XXH_P32_3) & 0xFFFFFFFF;
+    h <- h ^ (h >&s 16);
+    $ret h;
+}
+
+$fn:"compress_xxh64_round"(uint64 acc, uint64 inp) -> uint64 {
+    $var: uint64 a <- acc + inp * COMP_XXH_P64_2;
+    a <- compress_rotl64(a, 31);
+    $ret a * COMP_XXH_P64_1;
+}
+
+$fn:"compress_xxh64_merge"(uint64 acc, uint64 v) -> uint64 {
+    $var: uint64 a <- acc ^ compress_xxh64_round(0, v);
+    $ret a * COMP_XXH_P64_1 + COMP_XXH_P64_4;
+}
+
+$fn:"compress_xxh64"(uint64 seed, &[uint8] d) -> uint64 {
+    $var: uint64 n <- d.len;
+    $var: uint64 p <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 v1 <- 0;
+    $var: uint64 v2 <- 0;
+    $var: uint64 v3 <- 0;
+    $var: uint64 v4 <- 0;
+    $if (n >= 32) {
+        v1 <- seed + COMP_XXH_P64_1 + COMP_XXH_P64_2;
+        v2 <- seed + COMP_XXH_P64_2;
+        v3 <- seed;
+        v4 <- seed - COMP_XXH_P64_1;
+        $while (p + 32 <= n) {
+            v1 <- compress_xxh64_round(v1, compress_le64(d, p));
+            v2 <- compress_xxh64_round(v2, compress_le64(d, p + 8));
+            v3 <- compress_xxh64_round(v3, compress_le64(d, p + 16));
+            v4 <- compress_xxh64_round(v4, compress_le64(d, p + 24));
+            p += 32;
+        }
+        h <- compress_rotl64(v1, 1) + compress_rotl64(v2, 7) + compress_rotl64(v3, 12) + compress_rotl64(v4, 18);
+        h <- compress_xxh64_merge(h, v1);
+        h <- compress_xxh64_merge(h, v2);
+        h <- compress_xxh64_merge(h, v3);
+        h <- compress_xxh64_merge(h, v4);
+    } $else {
+        h <- seed + COMP_XXH_P64_5;
+    }
+    h <- h + n;
+    $while (p + 8 <= n) {
+        h <- h ^ compress_xxh64_round(0, compress_le64(d, p));
+        h <- compress_rotl64(h, 27) * COMP_XXH_P64_1 + COMP_XXH_P64_4;
+        p += 8;
+    }
+    $if (p + 4 <= n) {
+        h <- h ^ (compress_le32(d, p) * COMP_XXH_P64_1);
+        h <- compress_rotl64(h, 23) * COMP_XXH_P64_2 + COMP_XXH_P64_3;
+        p += 4;
+    }
+    $while (p < n) {
+        h <- h ^ ((d[p] as uint64) * COMP_XXH_P64_5);
+        h <- compress_rotl64(h, 11) * COMP_XXH_P64_1;
+        p += 1;
+    }
+    h <- h ^ (h >&s 33);
+    h <- h * COMP_XXH_P64_2;
+    h <- h ^ (h >&s 29);
+    h <- h * COMP_XXH_P64_3;
+    h <- h ^ (h >&s 32);
+    $ret h;
+}

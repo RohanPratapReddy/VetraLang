@@ -1,0 +1,557 @@
+$lang: 6;
+# braceformat.vtra : the `{}` format mini-language of doc section 5 (`format`, `format_to_n`, `formatted_size`) over the typed argument pack of printf.vtra.
+# Replacement fields: {} {0} {:spec} {0:spec}; `{{` and `}}` are literal braces. spec = [[fill]align][sign][#][0][width][grouping][.precision][type]
+# with fill any scalar value, align one of < > ^ =, sign one of + - space, width and precision decimal or N$ (the value of argument N, an integer),
+# grouping , or _ (groups of three digits; four for the b o x X types), type one of
+#   integers: d (default) b o x X c      floats: e E f F g G a A (default: the shortest round trip form, as to_chars)      strings: s (default) ?
+#   chars: c (default) d      bools: s (default: true or false) d      `?` writes a string with escape_debug in double quotes.
+# Numbers align right by default and strings left; ^ puts the extra fill unit on the right; the 0 flag without an align pads with zeros after the sign
+# and prefix; widths and precisions count scalar values of UTF-8 text. A field index used together with automatic numbering is an error.
+#   fmt_format(str format, &[FmtArg] args, &[uint8] out, &uint64 truncated) -> int64
+#         the length of the complete output (the would-be length when out is too short, then *truncated is 1 and out holds a scalar boundary prefix);
+#         failure: 0 - 13326 malformed field or spec (ERR_STR_006), 0 - 13330 argument index out of range (ERR_STR_010), 0 - 13331 a type letter that does not
+#         fit the argument (ERR_STR_011)
+#   fmt_formatted_size(str format, &[FmtArg] args) -> int64          the same count with no output; or the failure result
+
+$import: ./status;
+$import: ./printf;
+$import: ./floatconv;
+$import: ./view;
+$import: ../codec/unicode;
+
+$struct:BfSpec {
+    uint64 fill;
+    uint64 align;
+    uint64 sign;
+    uint64 alt;
+    uint64 zero;
+    uint64 width;
+    int64 width_arg;
+    uint64 group;
+    int64 prec;
+    int64 prec_arg;
+    uint64 conv;
+    uint64 explicit_align;
+    uint64 explicit_fill;
+}
+
+$fn:"bf_is_align"(uint64 c) -> bool {
+    $ret c == '<' || c == '>' || c == '^' || c == '=';
+}
+
+# bf_number(text, at, &value, &end) -> bool: reads decimal digits
+$fn:"bf_number"(str t, uint64 at, &uint64 value, &uint64 end) -> bool {
+    $var: uint64 i <- at;
+    $var: uint64 v <- 0;
+    $while (i < t.len && t[i] >= '0' && t[i] <= '9') {
+        v <- v * 10 + (t[i] as uint64 - '0');
+        $if (v > 1000000) {
+            $ret false;
+        }
+        i += 1;
+    }
+    $if (i == at) {
+        $ret false;
+    }
+    *value <- v;
+    *end <- i;
+    $ret true;
+}
+
+$fn:"bf_known_type"(uint64 c) -> bool {
+    $ret c == 'd' || c == 'b' || c == 'o' || c == 'x' || c == 'X' || c == 'c' || c == 'e' || c == 'E' || c == 'f' || c == 'F'
+        || c == 'g' || c == 'G' || c == 'a' || c == 'A' || c == 's' || c == '?';
+}
+
+$fn:"bf_parse_spec"(str t, &BfSpec sp) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 cp <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 cp2 <- 0;
+    $var: uint64 len2 <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 end <- 0;
+    sp.fill <- ' '; sp.align <- 0; sp.sign <- '-'; sp.alt <- 0; sp.zero <- 0; sp.width <- 0; sp.width_arg <- -1; sp.group <- 0; sp.prec <- -1;
+    sp.prec_arg <- -1; sp.conv <- 0; sp.explicit_align <- 0; sp.explicit_fill <- 0;
+    $if (t.len == 0) {
+        $ret 0;
+    }
+    enc_utf8_next(t, 0, &cp, &len);
+    $if (len < t.len) {
+        enc_utf8_next(t, len, &cp2, &len2);
+        $if (bf_is_align(cp2)) {
+            sp.fill <- cp;
+            sp.explicit_fill <- 1;
+            sp.align <- cp2;
+            sp.explicit_align <- 1;
+            i <- len + len2;
+        }
+    }
+    $if (i == 0 && bf_is_align(cp)) {
+        sp.align <- cp;
+        sp.explicit_align <- 1;
+        i <- len;
+    }
+    $if (i < t.len && (t[i] == '+' || t[i] == '-' || t[i] == ' ')) {
+        sp.sign <- t[i] as uint64;
+        i += 1;
+    }
+    $if (i < t.len && t[i] == '#') {
+        sp.alt <- 1;
+        i += 1;
+    }
+    $if (i < t.len && t[i] == '0') {
+        sp.zero <- 1;
+        i += 1;
+    }
+    $if (bf_number(t, i, &v, &end)) {
+        $if (end < t.len && t[end] == '$') {
+            sp.width_arg <- v as int64;
+            i <- end + 1;
+        } $else {
+            sp.width <- v;
+            i <- end;
+        }
+    }
+    $if (i < t.len && (t[i] == ',' || t[i] == '_')) {
+        sp.group <- t[i] as uint64;
+        i += 1;
+    }
+    $if (i < t.len && t[i] == '.') {
+        i += 1;
+        $if (!bf_number(t, i, &v, &end)) {
+            $ret 0 - 13326;
+        }
+        $if (end < t.len && t[end] == '$') {
+            sp.prec_arg <- v as int64;
+            i <- end + 1;
+        } $else {
+            sp.prec <- v as int64;
+            i <- end;
+        }
+    }
+    $if (i < t.len) {
+        sp.conv <- t[i] as uint64;
+        i += 1;
+        $if (!bf_known_type(sp.conv)) {
+            $ret 0 - 13326;
+        }
+    }
+    $if (i != t.len) {
+        $ret 0 - 13326;
+    }
+    $ret 0;
+}
+
+# bf_group(body, nb, every, sepbyte, out) -> the length of the digits with a separator inserted every `every` digits from the right
+$fn:"bf_group"(&[uint8] body, uint64 nb, uint64 every, uint64 sep, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $while (i < nb) {
+        $if (i > 0 && (nb - i) % every == 0) {
+            out[w] <- sep as uint8;
+            w += 1;
+        }
+        out[w] <- body[i];
+        w += 1;
+        i += 1;
+    }
+    $ret w;
+}
+
+# bf_emit(sink, sp, sign, prefix, body, nb, numeric): pads the field to the width with the fill rules of the mini-language
+$fn:"bf_emit"(&FmtSink s, &BfSpec sp, str sign, str prefix, &[uint8] body, uint64 nb, uint64 chars, bool numeric) {
+    $var: uint64 total <- sign.len + prefix.len + chars;
+    $var: uint64 pad <- 0;
+    $var: uint64 left <- 0;
+    $var: uint64 right <- 0;
+    $var: uint64 align <- sp.align;
+    $var: uint64 fill <- sp.fill;
+    $var: uint64 i <- 0;
+    $if (sp.width > total) {
+        pad <- sp.width - total;
+    }
+    $if (sp.zero == 1 && numeric) {
+        $if (sp.explicit_align == 0) {
+            align <- '=';
+        }
+        $if (sp.explicit_fill == 0) {
+            fill <- '0';
+        }
+    }
+    $if (align == 0) {
+        $if (numeric) { align <- '>'; } $else { align <- '<'; }
+    }
+    $if (align == '<') { right <- pad; }
+    $else $if (align == '>') { left <- pad; }
+    $else $if (align == '^') { left <- pad // 2; right <- pad - left; }
+    $if (align == '=') {
+        fmt_sink_text(s, sign);
+        fmt_sink_text(s, prefix);
+        fmt_sink_scalar(s, fill, pad);
+    } $else {
+        fmt_sink_scalar(s, fill, left);
+        fmt_sink_text(s, sign);
+        fmt_sink_text(s, prefix);
+    }
+    $while (i < nb) {
+        fmt_sink_put(s, body[i] as uint64);
+        i += 1;
+    }
+    fmt_sink_scalar(s, fill, right);
+    $ret;
+}
+
+# bf_zero_group(sp) -> true when the zero flag asks for zero fill that continues the digit groups (the width is reached with leading zeros, separators included)
+$fn:"bf_zero_group"(&BfSpec sp) -> bool {
+    $ret sp.group != 0 && sp.zero == 1 && sp.explicit_fill == 0 && (sp.explicit_align == 0 || sp.align == '=');
+}
+
+# bf_emit_zero_group(sink, sp, sign, prefix, digits, nd, every, tail, nt): the zero filled, grouped form of a number: the integer digits get as many leading
+# zeros as needed for the grouped text to reach the width (the least digit count whose grouped length is at least the room left after the sign, the
+# prefix and the tail), like Python format with the 0 flag and a grouping option
+$fn:"bf_emit_zero_group"(&FmtSink s, &BfSpec sp, str sign, str prefix, &[uint8] digits, uint64 nd, uint64 every, &[uint8] tail, uint64 nt) {
+    $var: uint64 room <- 0;
+    $var: uint64 n <- nd;
+    $var: uint64 i <- 0;
+    $var: uint64 lead <- 0;
+    $if (sp.width > sign.len + prefix.len + nt) { room <- sp.width - sign.len - prefix.len - nt; }
+    $while (n + (n - 1) // every < room) { n += 1; }
+    lead <- n - nd;
+    fmt_sink_text(s, sign);
+    fmt_sink_text(s, prefix);
+    $while (i < n) {
+        $if (i > 0 && (n - i) % every == 0) { fmt_sink_put(s, sp.group); }
+        $if (i < lead) { fmt_sink_put(s, '0'); } $else { fmt_sink_put(s, digits[i - lead] as uint64); }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < nt) { fmt_sink_put(s, tail[i] as uint64); i += 1; }
+    $ret;
+}
+
+$fn:"bf_sign"(&BfSpec sp, bool negative) -> str {
+    $if (negative) { $ret "-"; }
+    $if (sp.sign == '+') { $ret "+"; }
+    $if (sp.sign == ' ') { $ret " "; }
+    $ret "";
+}
+
+$fn:"bf_int_arg"(&[FmtArg] args, int64 idx, &uint64 value) -> bool {
+    $if (idx < 0 || idx as uint64 >= args.len) {
+        $ret false;
+    }
+    $if (args[idx as uint64].kind != FMT_INT && args[idx as uint64].kind != FMT_UINT) {
+        $ret false;
+    }
+    *value <- args[idx as uint64].num;
+    $ret true;
+}
+
+$fn:"bf_render_int"(&FmtSink s, &BfSpec sp, &FmtArg a) -> int64 {
+    $var: Arr[uint8:80] digits;
+    $var: Arr[uint8:120] grouped;
+    $var: uint64 conv <- sp.conv;
+    $var: uint64 base <- 10;
+    $var: uint64 up <- 0;
+    $var: uint64 mag <- a.num;
+    $var: uint64 negative <- 0;
+    $var: uint64 nd <- 0;
+    $var: str prefix <- "";
+    $var: uint64 every <- 3;
+    $var: Arr[uint8:4] tmp;
+    $if (conv == 'c') {
+        $if (a.num > 0x10FFFF) {
+            $ret 0 - 13331;
+        }
+        nd <- enc_utf8_encode(a.num, tmp[0:4], 0);
+        $if (nd == 0) {
+            $ret 0 - 13331;
+        }
+        bf_emit(s, sp, "", "", tmp[0:4], nd, 1, false);
+        $ret 0;
+    }
+    $if (conv != 0 && conv != 'd' && conv != 'x' && conv != 'X' && conv != 'o' && conv != 'b') {
+        $ret 0 - 13331;
+    }
+    $if (a.kind == FMT_INT && (mag >&s 63) == 1) {
+        mag <- 0 - mag;
+        negative <- 1;
+    }
+    $if (conv == 'x' || conv == 'X') { base <- 16; every <- 4; }
+    $if (conv == 'X') { up <- 1; }
+    $if (conv == 'o') { base <- 8; every <- 4; }
+    $if (conv == 'b') { base <- 2; every <- 4; }
+    nd <- fmt_digits(mag, base, up, digits[0:80]);
+    $if (sp.alt == 1) {
+        $if (conv == 'x') { prefix <- "0x"; }
+        $if (conv == 'X') { prefix <- "0X"; }
+        $if (conv == 'o') { prefix <- "0o"; }
+        $if (conv == 'b') { prefix <- "0b"; }
+    }
+    $if (bf_zero_group(sp) && nd > 0) {
+        bf_emit_zero_group(s, sp, bf_sign(sp, negative == 1), prefix, digits[0:80], nd, every, digits[0:0], 0);
+    } $else $if (sp.group != 0) {
+        nd <- bf_group(digits[0:80], nd, every, sp.group, grouped[0:120]);
+        bf_emit(s, sp, bf_sign(sp, negative == 1), prefix, grouped[0:120], nd, nd, true);
+    } $else {
+        bf_emit(s, sp, bf_sign(sp, negative == 1), prefix, digits[0:80], nd, nd, true);
+    }
+    $ret 0;
+}
+
+$fn:"bf_render_float"(&FmtSink s, &BfSpec sp, &FmtArg a, uint64 width) -> int64 {
+    $var: Arr[uint8:1200] body;
+    $var: Arr[uint8:1300] grouped;
+    $var: uint64 n <- 0;
+    $var: uint64 skip <- 0;
+    $var: uint64 conv <- sp.conv;
+    $var: int64 prec <- sp.prec;
+    $var: uint64 neg <- 0;
+    $var: uint64 ip <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $if (conv != 0 && conv != 'e' && conv != 'E' && conv != 'f' && conv != 'F' && conv != 'g' && conv != 'G' && conv != 'a' && conv != 'A') {
+        $ret 0 - 13331;
+    }
+    $if (prec > 500) {
+        $ret 0 - 13326;
+    }
+    $if (conv == 0) {
+        $if (prec < 0) {
+            n <- fc_format_core(a.num, width, 'g', -1, sp.alt == 1, 0, true, body[0:1200]);
+        } $else {
+            $if (prec == 0) { prec <- 1; }
+            n <- fc_format_float(a.num, width, 'g', prec, sp.alt == 1, body[0:1200]);
+        }
+    } $else {
+        n <- fc_format_float(a.num, width, conv, prec, sp.alt == 1, body[0:1200]);
+    }
+    $if (n > 0 && body[0] == '-') {
+        neg <- 1;
+        skip <- 1;
+    }
+    $if (bf_zero_group(sp)) {
+        ip <- skip;
+        $while (ip < n && body[ip] >= '0' && body[ip] <= '9') { ip += 1; }
+        $if (ip > skip) {
+            bf_emit_zero_group(s, sp, bf_sign(sp, neg == 1), "", body[skip:ip], ip - skip, 3, body[ip:n], n - ip);
+            $ret 0;
+        }
+    }
+    $if (sp.group != 0) {
+        # group the integer digits before the first '.', 'e' or 'p'
+        ip <- skip;
+        $while (ip < n && body[ip] >= '0' && body[ip] <= '9') { ip += 1; }
+        $if (ip - skip > 3) {
+            w <- bf_group(body[skip:ip], ip - skip, 3, sp.group, grouped[0:1300]);
+            k <- ip;
+            i <- 0;
+            $while (k < n) { grouped[w + i] <- body[k]; i += 1; k += 1; }
+            bf_emit(s, sp, bf_sign(sp, neg == 1), "", grouped[0:1300], w + i, w + i, true);
+            $ret 0;
+        }
+    }
+    bf_emit(s, sp, bf_sign(sp, neg == 1), "", body[skip:n], n - skip, n - skip, true);
+    $ret 0;
+}
+
+$fn:"bf_render_text"(&FmtSink s, &BfSpec sp, str text, bool debug) -> int64 {
+    $var: Arr[uint8:1200] esc;
+    $var: uint64 cut <- text.len;
+    $var: uint64 chars <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 cp <- 0;
+    $var: uint64 len <- 0;
+    $var: int64 n <- 0;
+    $var: uint64 count <- 0;
+    $if (debug) {
+        n <- sv_escape_debug(text, esc[0:1190]);
+        $if (n < 0) {
+            $ret 0 - 13326;
+        }
+        esc[n as uint64 + 0] <- '"' as uint8;
+        # shift to make room for the leading quote
+        $var: uint64 k <- n as uint64 + 1;
+        $while (k > 0) {
+            k -= 1;
+            esc[k + 1] <- esc[k];
+        }
+        esc[0] <- '"' as uint8;
+        count <- enc_utf8_char_count(esc[0:n as uint64 + 2]);
+        bf_emit(s, sp, "", "", esc[0:n as uint64 + 2], n as uint64 + 2, count, false);
+        $ret 0;
+    }
+    $if (sp.prec >= 0) {
+        # the precision counts scalar values
+        at <- 0;
+        count <- 0;
+        $while (at < text.len && count < sp.prec as uint64) {
+            enc_utf8_next(text, at, &cp, &len);
+            at <- at + len;
+            count += 1;
+        }
+        cut <- at;
+    }
+    chars <- enc_utf8_char_count(text[0:cut]);
+    bf_emit(s, sp, "", "", text[0:cut], cut, chars, false);
+    $ret 0;
+}
+
+$fn:"bf_render"(&FmtSink s, &BfSpec sp, &FmtArg a) -> int64 {
+    $var: Arr[uint8:4] tmp;
+    $var: uint64 n <- 0;
+    $var: FmtArg conv_arg;
+    $if (a.kind == FMT_INT || a.kind == FMT_UINT) {
+        $if (sp.conv == 'e' || sp.conv == 'E' || sp.conv == 'f' || sp.conv == 'F' || sp.conv == 'g' || sp.conv == 'G' || sp.conv == 'a' || sp.conv == 'A' || sp.conv == 's' || sp.conv == '?') {
+            $ret 0 - 13331;
+        }
+        $ret bf_render_int(s, sp, a);
+    }
+    $if (a.kind == FMT_STR) {
+        $if (sp.conv == 0 || sp.conv == 's') { $ret bf_render_text(s, sp, a.text, false); }
+        $if (sp.conv == '?') { $ret bf_render_text(s, sp, a.text, true); }
+        $ret 0 - 13331;
+    }
+    $if (a.kind == FMT_CHAR) {
+        $if (sp.conv == 0 || sp.conv == 'c' || sp.conv == 's') {
+            n <- enc_utf8_encode(a.num, tmp[0:4], 0);
+            $if (n == 0) { $ret 0 - 13331; }
+            bf_emit(s, sp, "", "", tmp[0:4], n, 1, false);
+            $ret 0;
+        }
+        $if (sp.conv == 'd' || sp.conv == 'x' || sp.conv == 'X' || sp.conv == 'o' || sp.conv == 'b') {
+            conv_arg <- fmt_arg_uint(a.num);
+            $ret bf_render_int(s, sp, &conv_arg);
+        }
+        $ret 0 - 13331;
+    }
+    $if (a.kind == FMT_BOOL) {
+        $if (sp.conv == 0 || sp.conv == 's') {
+            $if (a.num == 1) { $ret bf_render_text(s, sp, "true", false); }
+            $ret bf_render_text(s, sp, "false", false);
+        }
+        $if (sp.conv == 'd') {
+            conv_arg <- fmt_arg_uint(a.num);
+            $ret bf_render_int(s, sp, &conv_arg);
+        }
+        $ret 0 - 13331;
+    }
+    $if (a.kind == FMT_F64) {
+        $ret bf_render_float(s, sp, a, 64);
+    }
+    $if (a.kind == FMT_F32) {
+        $ret bf_render_float(s, sp, a, 32);
+    }
+    $if (a.kind == FMT_PTR) {
+        conv_arg <- fmt_arg_uint(a.num);
+        $if (sp.conv == 0) { sp.conv <- 'x'; sp.alt <- 1; }
+        $ret bf_render_int(s, sp, &conv_arg);
+    }
+    $ret 0 - 13331;
+}
+
+$fn:"fmt_format"(str format, &[FmtArg] args, &[uint8] out, &uint64 truncated) -> int64 {
+    $var: FmtSink s;
+    $var: BfSpec sp;
+    $var: uint64 i <- 0;
+    $var: uint64 next <- 0;
+    $var: uint64 manual <- 0;
+    $var: uint64 automatic <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 close <- 0;
+    $var: uint64 depth <- 0;
+    $var: uint64 c <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 wv <- 0;
+    s.out <- out;
+    s.w <- 0;
+    *truncated <- 0;
+    $while (i < format.len) {
+        c <- format[i] as uint64;
+        $if (c == '{') {
+            $if (i + 1 < format.len && format[i + 1] == '{') {
+                fmt_sink_put(&s, '{' as uint64);
+                i <- i + 2;
+            } $else {
+                close <- i + 1;
+                $while (close < format.len && format[close] != '}') {
+                    close += 1;
+                }
+                $if (close >= format.len) {
+                    fmt_sink_finish(&s, truncated);
+                    $ret 0 - 13326;
+                }
+                # the field is format[i + 1 .. close]: [index][:spec]
+                idx <- 0;
+                end <- i + 1;
+                $if (bf_number(format, end, &idx, &end)) {
+                    $if (automatic == 1) { fmt_sink_finish(&s, truncated); $ret 0 - 13326; }
+                    manual <- 1;
+                } $else {
+                    $if (manual == 1) { fmt_sink_finish(&s, truncated); $ret 0 - 13326; }
+                    automatic <- 1;
+                    idx <- next;
+                    next += 1;
+                }
+                $if (end < close && format[end] != ':') {
+                    fmt_sink_finish(&s, truncated);
+                    $ret 0 - 13326;
+                }
+                $if (idx >= args.len) {
+                    fmt_sink_finish(&s, truncated);
+                    $ret 0 - 13330;
+                }
+                $if (end < close) {
+                    st <- bf_parse_spec(format[end + 1:close], &sp);
+                } $else {
+                    st <- bf_parse_spec(format[close:close], &sp);
+                }
+                $if (st != 0) {
+                    fmt_sink_finish(&s, truncated);
+                    $ret st;
+                }
+                $if (sp.width_arg >= 0) {
+                    $if (!bf_int_arg(args, sp.width_arg, &wv)) {
+                        fmt_sink_finish(&s, truncated);
+                        $ret 0 - 13330;
+                    }
+                    sp.width <- wv;
+                }
+                $if (sp.prec_arg >= 0) {
+                    $if (!bf_int_arg(args, sp.prec_arg, &wv)) {
+                        fmt_sink_finish(&s, truncated);
+                        $ret 0 - 13330;
+                    }
+                    sp.prec <- wv as int64;
+                }
+                st <- bf_render(&s, &sp, &args[idx]);
+                $if (st != 0) {
+                    fmt_sink_finish(&s, truncated);
+                    $ret st;
+                }
+                i <- close + 1;
+            }
+        } $else $if (c == '}') {
+            $if (i + 1 < format.len && format[i + 1] == '}') {
+                fmt_sink_put(&s, '}' as uint64);
+                i <- i + 2;
+            } $else {
+                fmt_sink_finish(&s, truncated);
+                $ret 0 - 13326;
+            }
+        } $else {
+            fmt_sink_put(&s, c);
+            i += 1;
+        }
+    }
+    $ret fmt_sink_finish(&s, truncated) as int64;
+}
+
+$fn:"fmt_formatted_size"(str format, &[FmtArg] args) -> int64 {
+    $var: Arr[uint8:1] none;
+    $var: uint64 trunc <- 0;
+    $ret fmt_format(format, args, none[0:0], &trunc);
+}

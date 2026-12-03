@@ -1,0 +1,776 @@
+$lang: 6;
+# floatconv.vtra : exact floating point text conversion of doc sections 4 and 4.1 (`to_chars_float`, `from_chars_float`) for binary64 and binary32 values
+# given as bit patterns (the language level has no float type). Everything is exact integer arithmetic on decimal big numbers, so every rounding is the
+# specified one: fixed, scientific and %g formats with a precision round the exact value half to even like the C library; the shortest form is the
+# shortest digit string that reads back to the same bit pattern (closest candidate of that length); parsing is correctly rounded to nearest even
+# (binary search over the ordered bit patterns against exact decimal expansions), subnormals included.
+#
+#   FC_GENERAL 0, FC_SCIENTIFIC 1, FC_FIXED 2, FC_HEX 4          the CharsFormat values of the document
+#   fc_to_chars_float(uint64 bits, uint64 width, uint64 fmt, int64 precision, &[uint8] out, &ToCharsResult r)
+#         width 64 or 32 (the low 32 bits of bits are a binary32); precision -1: the shortest form (General picks the shorter of fixed and scientific, fixed on a
+#         tie, like C++ std::to_chars); precision >= 0: printf %g, %e, %f, %a digits (hex without the 0x prefix); NaN gives "nan" ("-nan" with the sign bit),
+#         infinities "inf" and "-inf", negative zero "-0"; r as in charconv (written, ok, error_code 13322 when out is too short; precision above 500 is 13323... see below)
+#   fc_format_float(uint64 bits, uint64 width, uint64 conv, int64 precision, bool alt, &[uint8] out) -> uint64
+#         the printf engine entry: conv one of e E f F g G a A, precision -1 meaning 6 (a: shortest), alt is the '#' flag; writes the text with its '-' sign
+#         into out (at least 1100 bytes), returns the length; inf and nan are lowercase for e f g a and uppercase for the capital conversions
+#   fc_from_chars_float(str text, uint64 width, uint64 fmt, &uint64 bits, &FromCharsResult r)
+#         optional '-', digits, '.', exponent; inf, infinity, nan, nan(payload) in any case; fmt FC_HEX reads hexadecimal digits with a binary exponent (no 0x);
+#         syntax errors and out of range values (overflow, and a nonzero value that rounds to zero) are error_code 13324 with *bits unchanged
+#   fc_is_nan(uint64 bits, uint64 width) -> bool, fc_is_inf(...), fc_is_negative(...)
+#   fc_decode(uint64 bits, uint64 width, &uint64 mant, &int64 exp2) -> uint64      value = mant * 2^exp2; the result is 0 finite, 1 infinity, 2 nan
+#   fc_shortest(uint64 bits, uint64 width, &[uint8] digits, &uint64 count, &int64 pt)  digits d1 d2 .. (no trailing zero) with value = 0.d1d2.. * 10^pt
+
+$import: ./status;
+$import: ./charconv;
+
+$const: uint64 FC_GENERAL <- 0;
+$const: uint64 FC_SCIENTIFIC <- 1;
+$const: uint64 FC_FIXED <- 2;
+$const: uint64 FC_HEX <- 4;
+$const: uint64 FC_DIGITS_MAX <- 800;
+$const: uint64 FC_LIMBS <- 100;
+
+$struct:Big {
+    Arr[uint32:100] w;
+    uint64 n;
+}
+
+$fn:"fc_big_set"(&Big b, uint64 v) {
+    $var: uint64 x <- v;
+    b.n <- 0;
+    $while (x > 0) {
+        b.w[b.n] <- (x % 1000000000) as uint32;
+        x <- x // 1000000000;
+        b.n <- b.n + 1;
+    }
+    $ret;
+}
+
+# fc_big_mul(b, m): m below 2^32
+$fn:"fc_big_mul"(&Big b, uint64 m) {
+    $var: uint64 carry <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $while (i < b.n) {
+        t <- (b.w[i] as uint64) * m + carry;
+        b.w[i] <- (t % 1000000000) as uint32;
+        carry <- t // 1000000000;
+        i += 1;
+    }
+    $while (carry > 0) {
+        b.w[b.n] <- (carry % 1000000000) as uint32;
+        carry <- carry // 1000000000;
+        b.n <- b.n + 1;
+    }
+    $ret;
+}
+
+$fn:"fc_big_mul_pow2"(&Big b, uint64 k) {
+    $var: uint64 left <- k;
+    $while (left >= 30) {
+        fc_big_mul(b, 1073741824);
+        left <- left - 30;
+    }
+    $if (left > 0) {
+        fc_big_mul(b, 1 <&s left);
+    }
+    $ret;
+}
+
+$fn:"fc_big_mul_pow5"(&Big b, uint64 k) {
+    $var: uint64 left <- k;
+    $while (left >= 13) {
+        fc_big_mul(b, 1220703125);
+        left <- left - 13;
+    }
+    $var: uint64 p <- 1;
+    $while (left > 0) {
+        p <- p * 5;
+        left -= 1;
+    }
+    $if (p > 1) {
+        fc_big_mul(b, p);
+    }
+    $ret;
+}
+
+# fc_big_digits(b, out) -> the decimal digits of b, most significant first, without leading zeros (0 digits for zero)
+$fn:"fc_big_digits"(&Big b, &[uint8] out) -> uint64 {
+    $var: uint64 w <- 0;
+    $var: uint64 i <- b.n;
+    $var: uint64 limb <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 started <- 0;
+    $var: uint64 d <- 0;
+    $while (i > 0) {
+        i -= 1;
+        limb <- b.w[i] as uint64;
+        k <- 9;
+        $var: uint64 div <- 100000000;
+        $while (k > 0) {
+            d <- (limb // div) % 10;
+            $if (started == 1 || d != 0) {
+                out[w] <- ('0' + d) as uint8;
+                w += 1;
+                started <- 1;
+            }
+            div <- div // 10;
+            k -= 1;
+        }
+    }
+    $ret w;
+}
+
+$fn:"fc_is_nan"(uint64 bits, uint64 width) -> bool {
+    $if (width == 32) {
+        $ret ((bits >&s 23) & 0xFF) == 0xFF && (bits & 0x7FFFFF) != 0;
+    }
+    $ret ((bits >&s 52) & 0x7FF) == 0x7FF && (bits & 0xFFFFFFFFFFFFF) != 0;
+}
+
+$fn:"fc_is_inf"(uint64 bits, uint64 width) -> bool {
+    $if (width == 32) {
+        $ret ((bits >&s 23) & 0xFF) == 0xFF && (bits & 0x7FFFFF) == 0;
+    }
+    $ret ((bits >&s 52) & 0x7FF) == 0x7FF && (bits & 0xFFFFFFFFFFFFF) == 0;
+}
+
+$fn:"fc_is_negative"(uint64 bits, uint64 width) -> bool {
+    $if (width == 32) {
+        $ret ((bits >&s 31) & 1) == 1;
+    }
+    $ret (bits >&s 63) == 1;
+}
+
+$fn:"fc_decode"(uint64 bits, uint64 width, &uint64 mant, &int64 exp2) -> uint64 {
+    $var: uint64 e <- 0;
+    $var: uint64 f <- 0;
+    $if (fc_is_nan(bits, width)) {
+        *mant <- 0; *exp2 <- 0;
+        $ret 2;
+    }
+    $if (fc_is_inf(bits, width)) {
+        *mant <- 0; *exp2 <- 0;
+        $ret 1;
+    }
+    $if (width == 32) {
+        e <- (bits >&s 23) & 0xFF;
+        f <- bits & 0x7FFFFF;
+        $if (e == 0) {
+            *mant <- f;
+            *exp2 <- -149;
+        } $else {
+            *mant <- f | 0x800000;
+            *exp2 <- (e as int64) - 150;
+        }
+        $ret 0;
+    }
+    e <- (bits >&s 52) & 0x7FF;
+    f <- bits & 0xFFFFFFFFFFFFF;
+    $if (e == 0) {
+        *mant <- f;
+        *exp2 <- -1074;
+    } $else {
+        *mant <- f | 0x10000000000000;
+        *exp2 <- (e as int64) - 1075;
+    }
+    $ret 0;
+}
+
+# fc_exact(m, e, digits, &count, &pt): m * 2^e = 0.d1d2.. * 10^pt, trailing zeros removed; count 0 for zero
+$fn:"fc_exact"(uint64 m, int64 e, &[uint8] digits, &uint64 count, &int64 pt) {
+    $var: Big b;
+    $var: uint64 n <- 0;
+    $if (m == 0) {
+        *count <- 0;
+        *pt <- 0;
+        $ret;
+    }
+    fc_big_set(&b, m);
+    $if (e >= 0) {
+        fc_big_mul_pow2(&b, e as uint64);
+        n <- fc_big_digits(&b, digits);
+        *pt <- n as int64;
+    } $else {
+        fc_big_mul_pow5(&b, (0 - e) as uint64);
+        n <- fc_big_digits(&b, digits);
+        *pt <- (n as int64) + e;
+    }
+    $while (n > 0 && digits[n - 1] == '0') {
+        n -= 1;
+    }
+    *count <- n;
+    $ret;
+}
+
+# fc_cmp_dec(a, na, pta, b, nb, ptb) -> -1, 0, 1 for 0.a * 10^pta against 0.b * 10^ptb (both positive, no leading zero digit)
+$fn:"fc_cmp_dec"(&[uint8] a, uint64 na, int64 pta, &[uint8] b, uint64 nb, int64 ptb) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- na;
+    $var: uint64 x <- 0;
+    $var: uint64 y <- 0;
+    $if (na == 0 && nb == 0) {
+        $ret 0;
+    }
+    $if (na == 0) {
+        $ret -1;
+    }
+    $if (nb == 0) {
+        $ret 1;
+    }
+    $if (pta < ptb) {
+        $ret -1;
+    }
+    $if (pta > ptb) {
+        $ret 1;
+    }
+    $if (nb > n) {
+        n <- nb;
+    }
+    $while (i < n) {
+        x <- 0;
+        y <- 0;
+        $if (i < na) { x <- a[i] as uint64; }
+        $if (i < nb) { y <- b[i] as uint64; }
+        $if (x < y) { $ret -1; }
+        $if (x > y) { $ret 1; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# fc_round(d, nd, keep, out, &outn, &pt): rounds 0.d * 10^pt to `keep` leading digits, half to even on the exact value. For keep >= 1 outn is keep (zero
+# padded, a carry out of the top digit gives 1 followed by zeros and pt + 1). keep == 0 gives outn 1 with the digit 1 (pt + 1) when the value is above half
+# a unit of the position or is exactly half and rounds to even upward (never, since the digit before is 0), else outn 0. keep < 0 gives outn 0.
+$fn:"fc_round"(&[uint8] d, uint64 nd, int64 keep, &[uint8] out, &uint64 outn, &int64 pt) {
+    $var: uint64 i <- 0;
+    $var: uint64 up <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 next <- 0;
+    $var: uint64 tail <- 0;
+    $var: uint64 prev <- 0;
+    $var: uint64 j <- 0;
+    $if (nd == 0 || keep < 0) {
+        *outn <- 0;
+        $ret;
+    }
+    k <- keep as uint64;
+    $if (k >= nd) {
+        i <- 0;
+        $while (i < k) {
+            $if (i < nd) { out[i] <- d[i]; } $else { out[i] <- '0' as uint8; }
+            i += 1;
+        }
+        *outn <- k;
+        $ret;
+    }
+    next <- d[k] as uint64 - '0';
+    tail <- 0;
+    j <- k + 1;
+    $while (j < nd) {
+        $if (d[j] != '0') { tail <- 1; }
+        j += 1;
+    }
+    prev <- 0;
+    $if (k > 0) { prev <- (d[k - 1] as uint64 - '0') & 1; }
+    $if (next > 5 || (next == 5 && (tail == 1 || prev == 1))) {
+        up <- 1;
+    }
+    $if (k == 0) {
+        $if (up == 1) {
+            out[0] <- '1' as uint8;
+            *outn <- 1;
+            *pt <- *pt + 1;
+        } $else {
+            *outn <- 0;
+        }
+        $ret;
+    }
+    i <- 0;
+    $while (i < k) {
+        out[i] <- d[i];
+        i += 1;
+    }
+    $if (up == 1) {
+        i <- k;
+        $while (i > 0) {
+            i -= 1;
+            $if (out[i] == '9') {
+                out[i] <- '0' as uint8;
+            } $else {
+                out[i] <- out[i] + 1;
+                $break;
+            }
+        }
+        $if (i == 0 && out[0] == '0') {
+            out[0] <- '1' as uint8;
+            *pt <- *pt + 1;
+        }
+    }
+    *outn <- k;
+    $ret;
+}
+
+$fn:"fc_shortest"(uint64 bits, uint64 width, &[uint8] digits, &uint64 count, &int64 pt) {
+    $var: Arr[uint8:800] v;
+    $var: Arr[uint8:800] lo;
+    $var: Arr[uint8:800] hi;
+    $var: Arr[uint8:24] cand;
+    $var: uint64 m <- 0;
+    $var: int64 e <- 0;
+    $var: uint64 nv <- 0;
+    $var: uint64 nl <- 0;
+    $var: uint64 nh <- 0;
+    $var: int64 ptv <- 0;
+    $var: int64 ptl <- 0;
+    $var: int64 pth <- 0;
+    $var: uint64 p <- 1;
+    $var: uint64 nc <- 0;
+    $var: int64 ptc <- 0;
+    $var: uint64 even <- 0;
+    $var: int64 c1 <- 0;
+    $var: int64 c2 <- 0;
+    $var: uint64 hidden <- 0;
+    $var: int64 emin <- 0;
+    $var: uint64 ok <- 0;
+    $var: uint64 maxp <- 17;
+    fc_decode(bits, width, &m, &e);
+    $if (m == 0) {
+        *count <- 0;
+        *pt <- 0;
+        $ret;
+    }
+    $if (width == 32) {
+        hidden <- 0x800000;
+        emin <- -149;
+        maxp <- 9;
+    } $else {
+        hidden <- 0x10000000000000;
+        emin <- -1074;
+    }
+    $if ((m & 1) == 0) { even <- 1; }
+    fc_exact(m, e, v[0:800], &nv, &ptv);
+    $if (m == hidden && e > emin) {
+        fc_exact(4 * m - 1, e - 2, lo[0:800], &nl, &ptl);
+    } $else {
+        fc_exact(2 * m - 1, e - 1, lo[0:800], &nl, &ptl);
+    }
+    fc_exact(2 * m + 1, e - 1, hi[0:800], &nh, &pth);
+    $while (p <= maxp) {
+        ptc <- ptv;
+        fc_round(v[0:800], nv, p as int64, cand[0:24], &nc, &ptc);
+        c1 <- fc_cmp_dec(cand[0:24], nc, ptc, lo[0:800], nl, ptl);
+        c2 <- fc_cmp_dec(cand[0:24], nc, ptc, hi[0:800], nh, pth);
+        ok <- 0;
+        $if (even == 1) {
+            $if (c1 >= 0 && c2 <= 0) { ok <- 1; }
+        } $else {
+            $if (c1 > 0 && c2 < 0) { ok <- 1; }
+        }
+        $if (ok == 1 || p == maxp) {
+            $while (nc > 1 && cand[nc - 1] == '0') {
+                nc -= 1;
+            }
+            p <- 0;
+            $while (p < nc) {
+                digits[p] <- cand[p];
+                p += 1;
+            }
+            *count <- nc;
+            *pt <- ptc;
+            $ret;
+        }
+        p += 1;
+    }
+    *count <- 0;
+    *pt <- 0;
+    $ret;
+}
+
+# ---- text assembly. A Txt is a cursor over the caller's output buffer.
+$struct:FcOut {
+    &[uint8] buf;
+    uint64 w;
+}
+
+$fn:"fc_put"(&FcOut o, uint64 c) {
+    o.buf[o.w] <- c as uint8;
+    o.w <- o.w + 1;
+    $ret;
+}
+
+$fn:"fc_put_str"(&FcOut o, str s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len) {
+        fc_put(o, s[i] as uint64);
+        i += 1;
+    }
+    $ret;
+}
+
+# fc_put_exp(o, x, upper): e, sign and at least two exponent digits
+$fn:"fc_put_exp"(&FcOut o, int64 x, uint64 upper) {
+    $var: uint64 mag <- 0;
+    $var: uint64 div <- 1;
+    $if (upper == 1) { fc_put(o, 'E' as uint64); } $else { fc_put(o, 'e' as uint64); }
+    $if (x < 0) {
+        fc_put(o, '-' as uint64);
+        mag <- (0 - x) as uint64;
+    } $else {
+        fc_put(o, '+' as uint64);
+        mag <- x as uint64;
+    }
+    $if (mag < 10) {
+        fc_put(o, '0' as uint64);
+    }
+    $while (mag // div >= 10) {
+        div <- div * 10;
+    }
+    $while (div > 0) {
+        fc_put(o, '0' + (mag // div) % 10);
+        div <- div // 10;
+    }
+    $ret;
+}
+
+# fc_emit_fixed(o, r, nr, pt, prec, alt): r holds nr digits of 0.r * 10^pt already rounded for the precision
+$fn:"fc_emit_fixed"(&FcOut o, &[uint8] r, uint64 nr, int64 pt, uint64 prec, bool alt) {
+    $var: int64 i <- 0;
+    $var: int64 idx <- 0;
+    $if (pt <= 0 || nr == 0) {
+        fc_put(o, '0' as uint64);
+    } $else {
+        i <- 0;
+        $while (i < pt) {
+            $if (i < nr as int64) { fc_put(o, r[i as uint64] as uint64); } $else { fc_put(o, '0' as uint64); }
+            i += 1;
+        }
+    }
+    $if (prec > 0 || alt) {
+        fc_put(o, '.' as uint64);
+    }
+    i <- 0;
+    $while (i < prec as int64) {
+        idx <- pt + i;
+        $if (nr == 0 || idx < 0 || idx >= nr as int64) { fc_put(o, '0' as uint64); } $else { fc_put(o, r[idx as uint64] as uint64); }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"fc_emit_sci"(&FcOut o, &[uint8] r, uint64 nr, int64 pt, uint64 prec, bool alt, uint64 upper) {
+    $var: uint64 i <- 1;
+    $var: int64 x <- 0;
+    $if (nr == 0) {
+        fc_put(o, '0' as uint64);
+        x <- 0;
+    } $else {
+        fc_put(o, r[0] as uint64);
+        x <- pt - 1;
+    }
+    $if (prec > 0 || alt) {
+        fc_put(o, '.' as uint64);
+    }
+    $while (i <= prec) {
+        $if (i < nr) { fc_put(o, r[i] as uint64); } $else { fc_put(o, '0' as uint64); }
+        i += 1;
+    }
+    fc_put_exp(o, x, upper);
+    $ret;
+}
+
+$fn:"fc_hex_digit"(uint64 v, uint64 upper) -> uint64 {
+    $if (v < 10) { $ret '0' + v; }
+    $if (upper == 1) { $ret 'A' + v - 10; }
+    $ret 'a' + v - 10;
+}
+
+# fc_emit_hex(o, bits, width, prec, alt, upper): the glibc %a form without the 0x prefix; prec -1 shortest exact; a rounding carry makes the leading digit 2, as glibc does (0x2p-4 for 0.1 at precision 0)
+$fn:"fc_emit_hex"(&FcOut o, uint64 bits, uint64 width, int64 prec, bool alt, uint64 upper) {
+    $var: uint64 m <- 0;
+    $var: int64 e <- 0;
+    $var: uint64 frac <- 0;
+    $var: uint64 lead <- 0;
+    $var: uint64 fbits <- 52;
+    $var: int64 x <- 0;
+    $var: uint64 nd <- 13;
+    $var: uint64 i <- 0;
+    $var: uint64 shift <- 0;
+    $var: uint64 rem <- 0;
+    $var: uint64 half <- 0;
+    $var: uint64 sub <- 0;
+    fc_decode(bits, width, &m, &e);
+    $if (width == 32) {
+        # widen to the binary64 layout (exact)
+        $if (m == 0) { frac <- 0; lead <- 0; x <- 0; }
+        $else $if (m >= 0x800000) { lead <- 1; frac <- (m & 0x7FFFFF) <&s 29; x <- e + 23; }
+        $else {
+            lead <- 0;
+            x <- -126;
+            frac <- (m & 0x7FFFFF) <&s 29;
+            sub <- 1;
+        }
+    } $else {
+        $if (m == 0) { frac <- 0; lead <- 0; x <- 0; }
+        $else $if (m >= 0x10000000000000) { lead <- 1; frac <- m & 0xFFFFFFFFFFFFF; x <- e + 52; }
+        $else { lead <- 0; x <- -1022; frac <- m & 0xFFFFFFFFFFFFF; sub <- 1; }
+    }
+    $if (m == 0) {
+        lead <- 0;
+    }
+    $if (prec < 0) {
+        nd <- 13;
+        $while (nd > 0 && ((frac >&s ((13 - nd) * 4)) & 15) == 0) {
+            nd -= 1;
+        }
+    } $else $if (prec as uint64 < 13) {
+        nd <- prec as uint64;
+        shift <- (13 - nd) * 4;
+        rem <- frac & ((1 <&s shift) - 1);
+        half <- 1 <&s (shift - 1);
+        frac <- frac >&s shift;
+        $if (rem > half || (rem == half && ((frac & 1) == 1 || (nd == 0 && lead == 1)))) {
+            frac <- frac + 1;
+            $if (frac >= (1 <&s (nd * 4))) {
+                frac <- 0;
+                lead <- lead + 1;
+            }
+        }
+        frac <- frac <&s shift;
+    } $else {
+        nd <- prec as uint64;
+    }
+    fc_put(o, '0' + lead);
+    $if (nd > 0 || alt) {
+        fc_put(o, '.' as uint64);
+    }
+    i <- 0;
+    $while (i < nd) {
+        $if (i < 13) { fc_put(o, fc_hex_digit((frac >&s ((12 - i) * 4)) & 15, upper)); } $else { fc_put(o, '0' as uint64); }
+        i += 1;
+    }
+    $if (upper == 1) { fc_put(o, 'P' as uint64); } $else { fc_put(o, 'p' as uint64); }
+    $if (x < 0) { fc_put(o, '-' as uint64); x <- 0 - x; } $else { fc_put(o, '+' as uint64); }
+    $var: uint64 div <- 1;
+    $while ((x as uint64) // div >= 10) {
+        div <- div * 10;
+    }
+    $while (div > 0) {
+        fc_put(o, '0' + ((x as uint64) // div) % 10);
+        div <- div // 10;
+    }
+    $ret;
+}
+
+$fn:"fc_special"(&FcOut o, uint64 bits, uint64 width, uint64 upper) -> bool {
+    $if (fc_is_nan(bits, width)) {
+        $if (fc_is_negative(bits, width)) { fc_put(o, '-' as uint64); }
+        $if (upper == 1) { fc_put_str(o, "NAN"); } $else { fc_put_str(o, "nan"); }
+        $ret true;
+    }
+    $if (fc_is_inf(bits, width)) {
+        $if (fc_is_negative(bits, width)) { fc_put(o, '-' as uint64); }
+        $if (upper == 1) { fc_put_str(o, "INF"); } $else { fc_put_str(o, "inf"); }
+        $ret true;
+    }
+    $ret false;
+}
+
+# fc_format_core(bits, width, kind, prec, alt, upper, shortest, out) -> length. kind 'f' 'e' 'g' 'a'. shortest: precision ignored, shortest digits.
+$fn:"fc_format_core"(uint64 bits, uint64 width, uint64 kind, int64 prec, bool alt, uint64 upper, bool shortest, &[uint8] out) -> uint64 {
+    $var: uint64 prefix <- (upper >&s 1) & 1;
+    $var: FcOut o;
+    $var: Arr[uint8:800] d;
+    $var: Arr[uint8:900] r;
+    $var: uint64 m <- 0;
+    $var: int64 e <- 0;
+    $var: uint64 nd <- 0;
+    $var: int64 pt <- 0;
+    $var: uint64 nr <- 0;
+    $var: int64 keep <- 0;
+    $var: uint64 p <- 0;
+    $var: int64 x <- 0;
+    $var: uint64 digs <- 0;
+    $var: uint64 fixedlen <- 0;
+    $var: uint64 scilen <- 0;
+    $var: uint64 usefixed <- 0;
+    $var: uint64 neg <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 z <- 0;
+    upper <- upper & 1;
+    o.buf <- out;
+    o.w <- 0;
+    $if (fc_special(&o, bits, width, upper)) {
+        $ret o.w;
+    }
+    $if (fc_is_negative(bits, width)) {
+        fc_put(&o, '-' as uint64);
+    }
+    $if (kind == 'a') {
+        $if (prefix == 1) {
+            fc_put(&o, '0' as uint64);
+            $if (upper == 1) { fc_put(&o, 'X' as uint64); } $else { fc_put(&o, 'x' as uint64); }
+        }
+        fc_emit_hex(&o, bits, width, prec, alt, upper);
+        $ret o.w;
+    }
+    fc_decode(bits, width, &m, &e);
+    $if (shortest) {
+        fc_shortest(bits, width, d[0:800], &nd, &pt);
+        $if (nd == 0) {
+            pt <- 1;
+        }
+        # the digits are already minimal: build both layouts and pick as C++ to_chars does
+        $if (kind == 'f') {
+            fc_emit_fixed(&o, d[0:800], nd, pt, fc_frac_digits(nd, pt), false);
+            $ret o.w;
+        }
+        $if (kind == 'e') {
+            fc_emit_sci(&o, d[0:800], nd, pt, fc_sci_digits(nd), false, upper);
+            $ret o.w;
+        }
+        # general: measure both
+        fixedlen <- fc_fixed_len(nd, pt);
+        scilen <- fc_sci_len(nd, pt);
+        $if (nd == 0) {
+            fixedlen <- 1;
+            scilen <- 5;
+        }
+        $if (fixedlen <= scilen) {
+            fc_emit_fixed(&o, d[0:800], nd, pt, fc_frac_digits(nd, pt), false);
+        } $else {
+            fc_emit_sci(&o, d[0:800], nd, pt, fc_sci_digits(nd), false, upper);
+        }
+        $ret o.w;
+    }
+    $if (prec < 0) {
+        prec <- 6;
+    }
+    p <- prec as uint64;
+    fc_exact(m, e, d[0:800], &nd, &pt);
+    $if (kind == 'f') {
+        keep <- pt + (p as int64);
+        $if (nd == 0) { keep <- -1; }
+        fc_round(d[0:800], nd, keep, r[0:900], &nr, &pt);
+        fc_emit_fixed(&o, r[0:900], nr, pt, p, alt);
+        $ret o.w;
+    }
+    $if (kind == 'e') {
+        fc_round(d[0:800], nd, (p + 1) as int64, r[0:900], &nr, &pt);
+        fc_emit_sci(&o, r[0:900], nr, pt, p, alt, upper);
+        $ret o.w;
+    }
+    # 'g'
+    $if (p == 0) {
+        p <- 1;
+    }
+    fc_round(d[0:800], nd, p as int64, r[0:900], &nr, &pt);
+    x <- pt - 1;
+    $if (nr == 0) {
+        x <- 0;
+    }
+    $if (x < -4 || x >= (p as int64)) {
+        digs <- p - 1;
+        $if (!alt) {
+            nr <- fc_strip(r[0:900], nr);
+            digs <- 0;
+            $if (nr > 1) { digs <- nr - 1; }
+        }
+        fc_emit_sci(&o, r[0:900], nr, pt, digs, alt, upper);
+    } $else {
+        digs <- ((p as int64) - 1 - x) as uint64;
+        $if (!alt) {
+            nr <- fc_strip(r[0:900], nr);
+            digs <- 0;
+            $if (pt >= 0 && nr as int64 > pt) { digs <- (nr as int64 - pt) as uint64; }
+            $if (pt < 0 && nr > 0) { digs <- ((0 - pt) as uint64) + nr; }
+        }
+        fc_emit_fixed(&o, r[0:900], nr, pt, digs, alt);
+    }
+    $ret o.w;
+}
+
+$fn:"fc_strip"(&[uint8] r, uint64 nr) -> uint64 {
+    $var: uint64 n <- nr;
+    $while (n > 0 && r[n - 1] == '0') {
+        n -= 1;
+    }
+    $ret n;
+}
+
+# the number of fractional digits of the shortest fixed layout of 0.d * 10^pt with nd digits
+$fn:"fc_frac_digits"(uint64 nd, int64 pt) -> uint64 {
+    $if (nd == 0) { $ret 0; }
+    $if (pt >= nd as int64) { $ret 0; }
+    $ret ((nd as int64) - pt) as uint64;
+}
+
+$fn:"fc_sci_digits"(uint64 nd) -> uint64 {
+    $if (nd <= 1) { $ret 0; }
+    $ret nd - 1;
+}
+
+$fn:"fc_fixed_len"(uint64 nd, int64 pt) -> uint64 {
+    $var: uint64 intlen <- 1;
+    $var: uint64 fr <- fc_frac_digits(nd, pt);
+    $if (pt > 0) { intlen <- pt as uint64; }
+    $if (fr == 0) { $ret intlen; }
+    $ret intlen + 1 + fr;
+}
+
+$fn:"fc_sci_len"(uint64 nd, int64 pt) -> uint64 {
+    $var: int64 x <- pt - 1;
+    $var: uint64 expd <- 2;
+    $var: uint64 mag <- 0;
+    $if (x < 0) { mag <- (0 - x) as uint64; } $else { mag <- x as uint64; }
+    $if (mag >= 100) { expd <- 3; }
+    $if (nd <= 1) { $ret 1 + 2 + expd; }
+    $ret nd + 1 + 2 + expd;
+}
+
+$fn:"fc_format_float"(uint64 bits, uint64 width, uint64 conv, int64 precision, bool alt, &[uint8] out) -> uint64 {
+    $var: uint64 upper <- 0;
+    $var: uint64 kind <- conv;
+    $if (conv == 'E' || conv == 'F' || conv == 'G' || conv == 'A') {
+        upper <- 1;
+        kind <- conv + 32;
+    }
+    $if (kind == 'a') {
+        $ret fc_format_core(bits, width, 'a', precision, alt, upper | 2, false, out);
+    }
+    $ret fc_format_core(bits, width, kind, precision, alt, upper, false, out);
+}
+
+$fn:"fc_to_chars_float"(uint64 bits, uint64 width, uint64 fmt, int64 precision, &[uint8] out, &ToCharsResult r) {
+    $var: Arr[uint8:1200] tmp;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 kind <- 'g';
+    r.written <- 0;
+    r.ok <- 0;
+    $if (precision > 500 || (fmt != FC_GENERAL && fmt != FC_SCIENTIFIC && fmt != FC_FIXED && fmt != FC_HEX)) {
+        r.error_code <- 13323;
+        $ret;
+    }
+    $if (fmt == FC_SCIENTIFIC) { kind <- 'e'; }
+    $if (fmt == FC_FIXED) { kind <- 'f'; }
+    $if (fmt == FC_HEX) { kind <- 'a'; }
+    $if (precision < 0) {
+        n <- fc_format_core(bits, width, kind, -1, false, 0, kind != 'a', tmp[0:1200]);
+    } $else {
+        n <- fc_format_core(bits, width, kind, precision, false, 0, false, tmp[0:1200]);
+    }
+    $if (n > out.len) {
+        r.written <- out.len;
+        r.error_code <- 13322;
+        $ret;
+    }
+    $while (i < n) {
+        out[i] <- tmp[i];
+        i += 1;
+    }
+    r.written <- n;
+    r.ok <- 1;
+    r.error_code <- 0;
+    $ret;
+}

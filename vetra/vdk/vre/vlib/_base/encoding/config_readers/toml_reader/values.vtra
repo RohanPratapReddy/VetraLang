@@ -1,0 +1,135 @@
+$lang: 6;
+# values.vtra : TOML values: strings, booleans, numbers, date and time kinds, arrays (mixed types, comments and line ends inside, a trailing comma) and inline
+# tables (one line, dotted keys inside, no trailing comma). Arrays and inline tables are immutable once written (TF_FROZEN): no later header or dotted key may extend them.
+#   tm_value(d, node) -> int64     parses the value at the cursor into the (already created) node; arrays and inline tables nest at most TOML_DEPTH_MAX deep
+$import: ./errors;
+$import: ./tree;
+$import: ./scan;
+$import: ./strings;
+$import: ./numbers;
+$import: ./datetime;
+$import: ./keys;
+
+$fn:"tm_bool"(&TomlDoc d, uint64 node) -> int64 {
+    $var: uint64 end <- tm_token_end(d);
+    $var: &[uint8] tok <- d.src[d.pos:end];
+    $if (tok.len == 4 && tok[0] == 't' && tok[1] == 'r' && tok[2] == 'u' && tok[3] == 'e') {
+        d.nodes[node].kind <- TOML_BOOLEAN; d.nodes[node].ival <- 1; d.pos <- end; $ret TOML_READER_OK;
+    }
+    $if (tok.len == 5 && tok[0] == 'f' && tok[1] == 'a' && tok[2] == 'l' && tok[3] == 's' && tok[4] == 'e') {
+        d.nodes[node].kind <- TOML_BOOLEAN; d.nodes[node].ival <- 0; d.pos <- end; $ret TOML_READER_OK;
+    }
+    $ret tm_fail(d, TOML_READER_ERR_SYNTAX);
+}
+
+$fn:"tm_string_value"(&TomlDoc d, uint64 node) -> int64 {
+    $var: uint64 n <- 0;
+    $var: int64 st <- tm_string(d, d.pool[d.pool_used:TOML_POOL_MAX], &n);
+    $if (st != 0) { $ret st; }
+    d.nodes[node].kind <- TOML_STRING;
+    d.nodes[node].str_off <- d.pool_used; d.nodes[node].str_len <- n;
+    d.pool_used += n;
+    $ret TOML_READER_OK;
+}
+
+$fn:"tm_array"(&TomlDoc d, uint64 node) -> int64 {
+    $var: uint64 el <- 0;
+    $var: int64 st <- 0;
+    $var: int64 c <- 0;
+    d.nodes[node].kind <- TOML_ARRAY;
+    d.pos += 1;
+    $while (true) {
+        st <- tm_skip_space_lines(d);
+        $if (st != 0) { $ret st; }
+        c <- tm_cur(d);
+        $if (c < 0) { $ret tm_fail(d, TOML_READER_ERR_SYNTAX); }
+        $if (c == ']') { d.pos += 1; $break; }
+        el <- toml_new(d, TOML_STRING, node, "");
+        $if (el == TOML_NONE) { $ret tm_fail(d, TOML_READER_ERR_TOO_LARGE); }
+        st <- tm_value(d, el);
+        $if (st != 0) { $ret st; }
+        $if ((d.nodes[el].kind == TOML_ARRAY || d.nodes[el].kind == TOML_TABLE)) { d.nodes[el].flags <- d.nodes[el].flags | TF_FROZEN; }
+        st <- tm_skip_space_lines(d);
+        $if (st != 0) { $ret st; }
+        c <- tm_cur(d);
+        $if (c == ',') { d.pos += 1; $continue; }
+        $if (c == ']') { d.pos += 1; $break; }
+        $ret tm_fail(d, TOML_READER_ERR_SYNTAX);
+    }
+    $ret TOML_READER_OK;
+}
+
+# the table that receives the key path of an inline table entry: missing parts are created as plain tables, an existing part must be a mutable table
+$fn:"tm_inline_target"(&TomlDoc d, uint64 table, uint64 parts, &uint64 target) -> int64 {
+    $var: uint64 t <- table;
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $while (i + 1 < parts) {
+        c <- toml_child(d, t, tm_part(d, i));
+        $if (c == TOML_NONE) {
+            c <- toml_new(d, TOML_TABLE, t, tm_part(d, i));
+            $if (c == TOML_NONE) { $ret tm_fail(d, TOML_READER_ERR_TOO_LARGE); }
+        } $else {
+            $if (d.nodes[c].kind != TOML_TABLE) { $ret tm_fail(d, TOML_READER_ERR_DUPLICATE); }
+            $if (toml_frozen(d, c)) { $ret tm_fail(d, TOML_READER_ERR_DUPLICATE); }
+        }
+        t <- c; i += 1;
+    }
+    *target <- t;
+    $ret TOML_READER_OK;
+}
+
+$fn:"tm_inline_table"(&TomlDoc d, uint64 node) -> int64 {
+    $var: uint64 parts <- 0;
+    $var: uint64 target <- 0;
+    $var: uint64 el <- 0;
+    $var: int64 st <- 0;
+    $var: int64 c <- 0;
+    d.nodes[node].kind <- TOML_TABLE;
+    d.nodes[node].flags <- d.nodes[node].flags | TF_INLINE;
+    d.pos += 1;
+    tm_skip_blanks(d);
+    $if (tm_cur(d) == '}') { d.pos += 1; $ret TOML_READER_OK; }
+    $while (true) {
+        st <- tm_key_path(d, &parts);
+        $if (st != 0) { $ret st; }
+        $if (tm_cur(d) != '=') { $ret tm_fail(d, TOML_READER_ERR_SYNTAX); }
+        d.pos += 1;
+        tm_skip_blanks(d);
+        st <- tm_inline_target(d, node, parts, &target);
+        $if (st != 0) { $ret st; }
+        $if (toml_child(d, target, tm_part(d, parts - 1)) != TOML_NONE) { $ret tm_fail(d, TOML_READER_ERR_DUPLICATE); }
+        el <- toml_new(d, TOML_STRING, target, tm_part(d, parts - 1));
+        $if (el == TOML_NONE) { $ret tm_fail(d, TOML_READER_ERR_TOO_LARGE); }
+        st <- tm_value(d, el);
+        $if (st != 0) { $ret st; }
+        $if (d.nodes[el].kind == TOML_ARRAY || d.nodes[el].kind == TOML_TABLE) { d.nodes[el].flags <- d.nodes[el].flags | TF_FROZEN; }
+        tm_skip_blanks(d);
+        c <- tm_cur(d);
+        $if (c == '}') { d.pos += 1; $break; }
+        $if (c != ',') { $ret tm_fail(d, TOML_READER_ERR_SYNTAX); }
+        d.pos += 1;
+        tm_skip_blanks(d);
+    }
+    $ret TOML_READER_OK;
+}
+
+$fn:"tm_value"(&TomlDoc d, uint64 node) -> int64 {
+    $var: int64 c <- tm_cur(d);
+    $var: int64 st <- 0;
+    $if (c < 0) { $ret tm_fail(d, TOML_READER_ERR_SYNTAX); }
+    $if (c == '"' || c == 39) { $ret tm_string_value(d, node); }
+    $if (c == 't' || c == 'f') { $ret tm_bool(d, node); }
+    $if (c == '[' || c == '{') {
+        $if (d.depth >= TOML_DEPTH_MAX) { $ret tm_fail(d, TOML_READER_ERR_NESTING); }
+        d.depth += 1;
+        $if (c == '[') { st <- tm_array(d, node); } $else { st <- tm_inline_table(d, node); }
+        d.depth -= 1;
+        $ret st;
+    }
+    $if ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == 'i' || c == 'n') {
+        $if (tm_datetime_ahead(d)) { $ret tm_datetime(d, node); }
+        $ret tm_number(d, node);
+    }
+    $ret tm_fail(d, TOML_READER_ERR_SYNTAX);
+}

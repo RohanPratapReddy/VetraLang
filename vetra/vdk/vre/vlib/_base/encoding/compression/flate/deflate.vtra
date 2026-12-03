@@ -1,0 +1,472 @@
+$lang: 6;
+# deflate.vtra : RFC 1951 DEFLATE encoder (hash chain LZ77, lazy matching, stored/fixed/dynamic block choice), deterministic.
+#
+#   $struct:CompDeflate                        the encoder workspace (about 330 KiB: hash heads, chains, symbol buffers); declare it `$static:` or in a caller arena
+#   compress_deflate_bound(uint64 n) -> uint64              n + (n >> 12) + (n >> 14) + (n >> 25) + 13, the zlib bound; the raw stream never exceeds it
+#   compress_deflate_raw(&CompDeflate ws, &[uint8] src, &[uint8] dst, int64 level, uint64 strategy, &uint64 out_len) -> int64
+#         level 0..9 or -1 (= 6), anything else is ERR_COMP_INVALID_LEVEL_OR_WBITS; strategy COMP_DEFLATE_DEFAULT..COMP_DEFLATE_FIXED;
+#         ERR_COMP_DST_BUFFER_TOO_SMALL when dst cannot hold the stream
+# Levels: 0 stored blocks; 1..3 greedy parsing; 4..9 lazy parsing; chain depth, nice length and lazy limit follow the zlib table.
+# Strategies: Default, Filtered (no matches shorter than 4), HuffmanOnly (literals only), Rle (distance 1 matches), Fixed (fixed Huffman blocks only).
+# Blocks hold at most 16383 symbols and 60000 source bytes; each block takes the smallest of stored, fixed and dynamic.
+$import: ../errors;
+$import: ./bitio;
+$import: ./huffman;
+$import: ./inflate;
+
+$const: uint64 COMP_DEFLATE_DEFAULT <- 0;
+$const: uint64 COMP_DEFLATE_FILTERED <- 1;
+$const: uint64 COMP_DEFLATE_HUFFMAN_ONLY <- 2;
+$const: uint64 COMP_DEFLATE_RLE <- 3;
+$const: uint64 COMP_DEFLATE_FIXED <- 4;
+$const: uint64 COMP_DEFLATE_SYMS <- 16383;
+
+$struct:CompDeflate {
+    Arr[uint32:32768] head;
+    Arr[uint32:32768] prev;
+    Arr[uint16:16384] sl;
+    Arr[uint16:16384] sd;
+    uint64 mlen;
+    uint64 mdist;
+    Arr[uint8:512] dcode;
+    Arr[uint8:256] lcode;
+    Arr[uint64:288] lfreq;
+    Arr[uint64:32] dfreq;
+    Arr[uint8:320] lens;
+    Arr[uint8:288] llen;
+    Arr[uint8:32] dlen;
+    Arr[uint32:288] lcodes;
+    Arr[uint32:32] dcodes;
+    Arr[uint8:19] cllen;
+    Arr[uint32:19] clcodes;
+    Arr[uint64:19] clfreq;
+    Arr[uint8:340] tok;
+    Arr[uint8:340] tokx;
+    bool ready;
+}
+
+$fn:"compress_deflate_bound"(uint64 n) -> uint64 {
+    $ret n + (n >&s 12) + (n >&s 14) + (n >&s 25) + 13;
+}
+
+$fn:"compress_deflate_tables"(&CompDeflate ws) {
+    $var: uint64 c <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 lo <- 0;
+    $if (ws.ready) { $ret; }
+    c <- 0;
+    $while (c < 29) {
+        lo <- compress_len_base[c] as uint64;
+        e <- compress_len_extra[c] as uint64;
+        v <- 0;
+        $while (v < (1 <&s e)) {
+            $if (lo + v - 3 < 256) { ws.lcode[lo + v - 3] <- c as uint8; }
+            v += 1;
+        }
+        c += 1;
+    }
+    ws.lcode[255] <- 28;
+    c <- 0;
+    $while (c < 30) {
+        lo <- compress_dist_base[c] as uint64;
+        e <- compress_dist_extra[c] as uint64;
+        v <- 0;
+        $while (v < (1 <&s e)) {
+            $if (lo + v <= 256) {
+                ws.dcode[lo + v - 1] <- c as uint8;
+            } $else {
+                ws.dcode[256 + ((lo + v - 1) >&s 7)] <- c as uint8;
+            }
+            v += 1;
+        }
+        c += 1;
+    }
+    ws.ready <- true;
+    $ret;
+}
+
+$fn:"compress_deflate_dcode"(&CompDeflate ws, uint64 dist) -> uint64 {
+    $if (dist <= 256) { $ret ws.dcode[dist - 1] as uint64; }
+    $ret ws.dcode[256 + ((dist - 1) >&s 7)] as uint64;
+}
+
+$fn:"compress_deflate_hash"(&[uint8] s, uint64 i) -> uint64 {
+    $var: uint64 v <- (s[i] as uint64) | ((s[i + 1] as uint64) <&s 8) | ((s[i + 2] as uint64) <&s 16);
+    $ret ((v * 0x9E3779B1) >&s 16) & 0x7FFF;
+}
+
+# longest match at i against earlier positions: sets ws.mlen (0 when none or below the minimum) and ws.mdist
+$fn:"compress_deflate_find"(&CompDeflate ws, &[uint8] s, uint64 i, uint64 maxchain, uint64 nice, uint64 minlen) {
+    $var: uint64 n <- s.len;
+    $var: uint64 maxl <- n - i;
+    $var: uint64 cand <- 0;
+    $var: uint64 best <- 0;
+    $var: uint64 bestd <- 0;
+    $var: uint64 chain <- maxchain;
+    $var: uint64 k <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 nx <- 0;
+    ws.mlen <- 0;
+    ws.mdist <- 0;
+    $if (maxl > 258) { maxl <- 258; }
+    $if (i + 3 > n || maxl < 3) { $ret; }
+    cand <- ws.head[compress_deflate_hash(s, i)] as uint64;
+    $while (cand != 0 && chain > 0) {
+        cand -= 1;
+        $if (cand >= i) { $break; }
+        d <- i - cand;
+        $if (d > 32768) { $break; }
+        $if (best == 0 || s[cand + best] == s[i + best]) {
+            k <- 0;
+            $while (k < maxl && s[cand + k] == s[i + k]) { k += 1; }
+            $if (k > best) {
+                best <- k;
+                bestd <- d;
+                $if (k >= nice || k >= maxl) { $break; }
+            }
+        }
+        nx <- ws.prev[cand & 32767] as uint64;
+        $if (nx != 0 && nx - 1 >= cand) { $break; }
+        cand <- nx;
+        chain -= 1;
+    }
+    $if (best >= minlen && best >= 3) {
+        $if (!(best == 3 && bestd > 4096)) {
+            ws.mlen <- best;
+            ws.mdist <- bestd;
+        }
+    }
+    $ret;
+}
+
+$fn:"compress_deflate_insert"(&CompDeflate ws, &[uint8] s, uint64 i) {
+    $var: uint64 h <- 0;
+    $if (i + 3 > s.len) { $ret; }
+    h <- compress_deflate_hash(s, i);
+    ws.prev[i & 32767] <- ws.head[h];
+    ws.head[h] <- (i + 1) as uint32;
+    $ret;
+}
+
+# run length parser of strategy Rle: the match is the run of s[i-1]
+$fn:"compress_deflate_find_rle"(&CompDeflate ws, &[uint8] s, uint64 i) {
+    $var: uint64 k <- 0;
+    $var: uint64 maxl <- s.len - i;
+    ws.mlen <- 0;
+    ws.mdist <- 0;
+    $if (i == 0) { $ret; }
+    $if (maxl > 258) { maxl <- 258; }
+    $while (k < maxl && s[i + k] == s[i - 1]) { k += 1; }
+    $if (k >= 3) {
+        ws.mlen <- k;
+        ws.mdist <- 1;
+    }
+    $ret;
+}
+
+# tokens of the code length alphabet for lens[0 .. total]; returns the token count, tok holds symbol, tokx the extra value
+$fn:"compress_deflate_tokens"(&CompDeflate ws, uint64 total) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 nt <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 run <- 0;
+    $var: uint64 v <- 0;
+    $while (i < total) {
+        v <- ws.lens[i] as uint64;
+        j <- i;
+        $while (j < total && (ws.lens[j] as uint64) == v) { j += 1; }
+        run <- j - i;
+        i <- j;
+        $if (v == 0) {
+            $while (run >= 11) {
+                j <- run;
+                $if (j > 138) { j <- 138; }
+                ws.tok[nt] <- 18; ws.tokx[nt] <- (j - 11) as uint8; nt += 1;
+                run -= j;
+            }
+            $if (run >= 3) {
+                ws.tok[nt] <- 17; ws.tokx[nt] <- (run - 3) as uint8; nt += 1;
+                run <- 0;
+            }
+            $while (run > 0) { ws.tok[nt] <- 0; ws.tokx[nt] <- 0; nt += 1; run -= 1; }
+        } $else {
+            ws.tok[nt] <- v as uint8; ws.tokx[nt] <- 0; nt += 1;
+            run -= 1;
+            $while (run >= 3) {
+                j <- run;
+                $if (j > 6) { j <- 6; }
+                ws.tok[nt] <- 16; ws.tokx[nt] <- (j - 3) as uint8; nt += 1;
+                run -= j;
+            }
+            $while (run > 0) { ws.tok[nt] <- v as uint8; ws.tokx[nt] <- 0; nt += 1; run -= 1; }
+        }
+    }
+    $ret nt;
+}
+
+# writes one block built from the symbols sl/sd[0 .. nsym] covering s[bs .. be]
+$fn:"compress_deflate_block"(&CompDeflate ws, &CompBitOut w, &[uint8] s, uint64 bs, uint64 be, uint64 nsym, uint64 final, uint64 fixed_only) {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 nlit <- 286;
+    $var: uint64 ndist <- 30;
+    $var: uint64 nt <- 0;
+    $var: uint64 ncl <- 19;
+    $var: uint64 dynbits <- 0;
+    $var: uint64 fixbits <- 0;
+    $var: uint64 stobits <- 0;
+    $var: uint64 extra <- 0;
+    $var: uint64 sym <- 0;
+    $var: uint64 dc <- 0;
+    $var: uint64 used <- 0;
+    $var: uint64 rawn <- be - bs;
+    $var: uint64 dlens_fixed <- 0;
+    i <- 0;
+    $while (i < 288) { ws.lfreq[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 32) { ws.dfreq[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < nsym) {
+        $if (ws.sd[i] == 0) {
+            ws.lfreq[ws.sl[i] as uint64] <- ws.lfreq[ws.sl[i] as uint64] + 1;
+        } $else {
+            sym <- ws.lcode[(ws.sl[i] as uint64) - 3] as uint64;
+            ws.lfreq[257 + sym] <- ws.lfreq[257 + sym] + 1;
+            extra += compress_len_extra[sym] as uint64;
+            dc <- compress_deflate_dcode(ws, ws.sd[i] as uint64);
+            ws.dfreq[dc] <- ws.dfreq[dc] + 1;
+            extra += compress_dist_extra[dc] as uint64;
+        }
+        i += 1;
+    }
+    ws.lfreq[256] <- 1;
+    # fixed cost
+    i <- 0;
+    $while (i < 286) {
+        $if (i < 144) { fixbits += ws.lfreq[i] * 8; } $else $if (i < 256) { fixbits += ws.lfreq[i] * 9; } $else $if (i < 280) { fixbits += ws.lfreq[i] * 7; } $else { fixbits += ws.lfreq[i] * 8; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < 30) { fixbits += ws.dfreq[i] * 5; i += 1; }
+    fixbits += extra + 3;
+    # dynamic cost
+    used <- 0;
+    i <- 0;
+    $while (i < 30) { $if (ws.dfreq[i] != 0) { used += 1; } i += 1; }
+    $if (used < 2) {
+        $if (ws.dfreq[0] == 0) { ws.dfreq[0] <- 1; } $else { ws.dfreq[1] <- 1; }
+    }
+    compress_huff_lengths(ws.lfreq[0:288], 286, 15, ws.llen[0:288]);
+    compress_huff_lengths(ws.dfreq[0:32], 30, 15, ws.dlen[0:32]);
+    $while (nlit > 257 && ws.llen[nlit - 1] == 0) { nlit -= 1; }
+    $while (ndist > 1 && ws.dlen[ndist - 1] == 0) { ndist -= 1; }
+    i <- 0;
+    $while (i < nlit) { ws.lens[i] <- ws.llen[i]; i += 1; }
+    i <- 0;
+    $while (i < ndist) { ws.lens[nlit + i] <- ws.dlen[i]; i += 1; }
+    nt <- compress_deflate_tokens(ws, nlit + ndist);
+    i <- 0;
+    $while (i < 19) { ws.clfreq[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < nt) { ws.clfreq[ws.tok[i] as uint64] <- ws.clfreq[ws.tok[i] as uint64] + 1; i += 1; }
+    compress_huff_lengths(ws.clfreq[0:19], 19, 7, ws.cllen[0:19]);
+    ncl <- 19;
+    $while (ncl > 4 && ws.cllen[compress_clen_order[ncl - 1] as uint64] == 0) { ncl -= 1; }
+    dynbits <- 3 + 14 + 3 * ncl + extra;
+    i <- 0;
+    $while (i < nt) {
+        dynbits += ws.cllen[ws.tok[i] as uint64] as uint64;
+        $if (ws.tok[i] == 16) { dynbits += 2; } $else $if (ws.tok[i] == 17) { dynbits += 3; } $else $if (ws.tok[i] == 18) { dynbits += 7; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < nlit) { dynbits += ws.lfreq[i] * (ws.llen[i] as uint64); i += 1; }
+    i <- 0;
+    $while (i < ndist) { dynbits += ws.dfreq[i] * (ws.dlen[i] as uint64); i += 1; }
+    # stored cost (rawn below 65536 by construction)
+    stobits <- 3 + ((8 - ((w.cnt + 3) % 8)) % 8) + 32 + 8 * rawn;
+    $if (fixed_only == 0 && stobits <= fixbits && stobits <= dynbits) {
+        compress_bitout_put(w, final, 1);
+        compress_bitout_put(w, 0, 2);
+        compress_bitout_align(w);
+        compress_bitout_put(w, rawn, 16);
+        compress_bitout_put(w, rawn ^ 0xFFFF, 16);
+        compress_bitout_bytes(w, s[bs:be]);
+        $ret;
+    }
+    $if (fixed_only != 0 || fixbits <= dynbits) {
+        compress_fixed_lengths(ws);
+        compress_bitout_put(w, final, 1);
+        compress_bitout_put(w, 1, 2);
+    } $else {
+        compress_bitout_put(w, final, 1);
+        compress_bitout_put(w, 2, 2);
+        compress_bitout_put(w, (nlit - 257) as uint64, 5);
+        compress_bitout_put(w, (ndist - 1) as uint64, 5);
+        compress_bitout_put(w, (ncl - 4) as uint64, 4);
+        i <- 0;
+        $while (i < ncl) { compress_bitout_put(w, ws.cllen[compress_clen_order[i] as uint64] as uint64, 3); i += 1; }
+        compress_huff_codes(ws.cllen[0:19], 19, ws.clcodes[0:19]);
+        i <- 0;
+        $while (i < nt) {
+            sym <- ws.tok[i] as uint64;
+            compress_bitout_put(w, compress_reverse_bits(ws.clcodes[sym] as uint64, ws.cllen[sym] as uint64), ws.cllen[sym] as uint64);
+            $if (sym == 16) { compress_bitout_put(w, ws.tokx[i] as uint64, 2); }
+            $if (sym == 17) { compress_bitout_put(w, ws.tokx[i] as uint64, 3); }
+            $if (sym == 18) { compress_bitout_put(w, ws.tokx[i] as uint64, 7); }
+            i += 1;
+        }
+        i <- 0;
+        $while (i < 288) { $if (i >= nlit) { ws.llen[i] <- 0; } i += 1; }
+        i <- 0;
+        $while (i < 32) { $if (i >= ndist) { ws.dlen[i] <- 0; } i += 1; }
+    }
+    compress_huff_codes(ws.llen[0:288], 288, ws.lcodes[0:288]);
+    compress_huff_codes(ws.dlen[0:32], 32, ws.dcodes[0:32]);
+    i <- 0;
+    $while (i < nsym) {
+        $if (ws.sd[i] == 0) {
+            sym <- ws.sl[i] as uint64;
+            compress_bitout_put(w, compress_reverse_bits(ws.lcodes[sym] as uint64, ws.llen[sym] as uint64), ws.llen[sym] as uint64);
+        } $else {
+            sym <- ws.lcode[(ws.sl[i] as uint64) - 3] as uint64;
+            compress_bitout_put(w, compress_reverse_bits(ws.lcodes[257 + sym] as uint64, ws.llen[257 + sym] as uint64), ws.llen[257 + sym] as uint64);
+            compress_bitout_put(w, ((ws.sl[i] as uint64) - (compress_len_base[sym] as uint64)), compress_len_extra[sym] as uint64);
+            dc <- compress_deflate_dcode(ws, ws.sd[i] as uint64);
+            compress_bitout_put(w, compress_reverse_bits(ws.dcodes[dc] as uint64, ws.dlen[dc] as uint64), ws.dlen[dc] as uint64);
+            compress_bitout_put(w, ((ws.sd[i] as uint64) - (compress_dist_base[dc] as uint64)), compress_dist_extra[dc] as uint64);
+        }
+        i += 1;
+    }
+    compress_bitout_put(w, compress_reverse_bits(ws.lcodes[256] as uint64, ws.llen[256] as uint64), ws.llen[256] as uint64);
+    $ret;
+}
+
+# fills llen, dlen with the fixed code lengths
+$fn:"compress_fixed_lengths"(&CompDeflate ws) {
+    $var: uint64 i <- 0;
+    $while (i < 288) {
+        $if (i < 144) { ws.llen[i] <- 8; } $else $if (i < 256) { ws.llen[i] <- 9; } $else $if (i < 280) { ws.llen[i] <- 7; } $else { ws.llen[i] <- 8; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < 32) { ws.dlen[i] <- 5; i += 1; }
+    $ret;
+}
+
+$fn:"compress_deflate_raw"(&CompDeflate ws, &[uint8] src, &[uint8] dst, int64 level, uint64 strategy, &uint64 out_len) -> int64 {
+    $var: CompBitOut w;
+    $var: uint64 lv <- 0;
+    $var: uint64 n <- src.len;
+    $var: uint64 i <- 0;
+    $var: uint64 nsym <- 0;
+    $var: uint64 bs <- 0;
+    $var: uint64 maxchain <- 0;
+    $var: uint64 nice <- 0;
+    $var: uint64 lazy <- 0;
+    $var: uint64 good <- 0;
+    $var: uint64 minlen <- 3;
+    $var: uint64 curl <- 0;
+    $var: uint64 curd <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 chunk <- 0;
+    $var: bool greedy <- false;
+    $var: uint64 fo <- 0;
+    $if (level < -1 || level > 9) { $ret ERR_COMP_INVALID_LEVEL_OR_WBITS; }
+    $if (strategy > 4) { $ret ERR_COMP_INVALID_LEVEL_OR_WBITS; }
+    $if (level == -1) { lv <- 6; } $else { lv <- level as uint64; }
+    compress_deflate_tables(ws);
+    compress_bitout_init(&w, dst, 0);
+    *out_len <- 0;
+    $if (lv == 0) {
+        $if (n == 0) {
+            compress_bitout_put(&w, 1, 1);
+            compress_bitout_put(&w, 0, 2);
+            compress_bitout_align(&w);
+            compress_bitout_put(&w, 0, 16);
+            compress_bitout_put(&w, 0xFFFF, 16);
+        }
+        $while (i < n) {
+            chunk <- n - i;
+            $if (chunk > 65535) { chunk <- 65535; }
+            compress_bitout_put(&w, ((i + chunk) == n) as uint64, 1);
+            compress_bitout_put(&w, 0, 2);
+            compress_bitout_align(&w);
+            compress_bitout_put(&w, chunk, 16);
+            compress_bitout_put(&w, chunk ^ 0xFFFF, 16);
+            compress_bitout_bytes(&w, src[i:i + chunk]);
+            i += chunk;
+        }
+        compress_bitout_align(&w);
+        $if (w.over != 0) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+        *out_len <- w.pos;
+        $ret 0;
+    }
+    $if (lv == 1) { maxchain <- 4; nice <- 8; lazy <- 4; good <- 4; greedy <- true; }
+    $if (lv == 2) { maxchain <- 8; nice <- 16; lazy <- 5; good <- 4; greedy <- true; }
+    $if (lv == 3) { maxchain <- 32; nice <- 32; lazy <- 6; good <- 4; greedy <- true; }
+    $if (lv == 4) { maxchain <- 16; nice <- 16; lazy <- 4; good <- 4; }
+    $if (lv == 5) { maxchain <- 32; nice <- 32; lazy <- 16; good <- 8; }
+    $if (lv == 6) { maxchain <- 128; nice <- 128; lazy <- 16; good <- 8; }
+    $if (lv == 7) { maxchain <- 256; nice <- 128; lazy <- 32; good <- 8; }
+    $if (lv == 8) { maxchain <- 1024; nice <- 258; lazy <- 128; good <- 32; }
+    $if (lv == 9) { maxchain <- 4096; nice <- 258; lazy <- 258; good <- 32; }
+    $if (strategy == COMP_DEFLATE_FILTERED) { minlen <- 4; }
+    $if (strategy == COMP_DEFLATE_FIXED) { fo <- 1; }
+    i <- 0;
+    $while (i < 32768) { ws.head[i] <- 0; ws.prev[i] <- 0; i += 1; }
+    i <- 0;
+    bs <- 0;
+    nsym <- 0;
+    $while (i < n) {
+        $if (strategy == COMP_DEFLATE_HUFFMAN_ONLY) {
+            ws.mlen <- 0;
+        } $else $if (strategy == COMP_DEFLATE_RLE) {
+            compress_deflate_find_rle(ws, src, i);
+        } $else {
+            compress_deflate_find(ws, src, i, maxchain, nice, minlen);
+        }
+        curl <- ws.mlen;
+        curd <- ws.mdist;
+        $if (curl >= 3 && !greedy && curl < lazy && strategy != COMP_DEFLATE_RLE && i + 1 < n) {
+            compress_deflate_insert(ws, src, i);
+            compress_deflate_find(ws, src, i + 1, maxchain, nice, minlen);
+            $if (ws.mlen > curl) {
+                curl <- 0;
+            }
+            # the position i was inserted already; skip a second insert below
+            $if (curl != 0) {
+                # emit the match at i, positions i+1 .. i+curl-1 still need insertion
+                ws.sl[nsym] <- curl as uint16; ws.sd[nsym] <- curd as uint16; nsym += 1;
+                k <- 1;
+                $while (k < curl) { compress_deflate_insert(ws, src, i + k); k += 1; }
+                i += curl;
+            } $else {
+                ws.sl[nsym] <- src[i] as uint16; ws.sd[nsym] <- 0; nsym += 1;
+                i += 1;
+            }
+        } $else {
+            $if (curl >= 3) {
+                ws.sl[nsym] <- curl as uint16; ws.sd[nsym] <- curd as uint16; nsym += 1;
+                k <- 0;
+                $while (k < curl) { compress_deflate_insert(ws, src, i + k); k += 1; }
+                i += curl;
+            } $else {
+                ws.sl[nsym] <- src[i] as uint16; ws.sd[nsym] <- 0; nsym += 1;
+                compress_deflate_insert(ws, src, i);
+                i += 1;
+            }
+        }
+        $if (nsym >= COMP_DEFLATE_SYMS || i - bs >= 60000) {
+            compress_deflate_block(ws, &w, src, bs, i, nsym, 0, fo);
+            bs <- i;
+            nsym <- 0;
+        }
+    }
+    compress_deflate_block(ws, &w, src, bs, n, nsym, 1, fo);
+    compress_bitout_align(&w);
+    $if (w.over != 0) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    *out_len <- w.pos;
+    $ret 0;
+}

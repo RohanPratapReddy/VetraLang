@@ -1,0 +1,166 @@
+$lang: 6;
+# json_form.vtra : JSON text to and from the value tree (doc section 5.1), over the scanner and escaper of encoding/json.
+#   ser_json_parse(&SerDoc d, &[uint8] src, &SerError e) -> int64      0 and d.root set; -1 with e filled (depth, limit, malformed). Numbers that are
+#                                                                      integers in range become SER_INT, every other number is kept as SER_NUMTEXT
+#   ser_json_write(&SerDoc d, &[uint8] out, &SerError e) -> int64      the length written; SER_BYTES and SER_FLOAT have no JSON form (SER_ERR_UNSUPPORTED),
+#                                                                      SER_NUMTEXT is written verbatim, a too small out is SER_ERR_LIMIT
+#   $struct:SerOut { out pos failed }   the byte sink shared by every writer of the module; ser_out_put, ser_out_raw, ser_out_dec (decimal of a signed or unsigned value)
+
+$import: ../codec/failures;
+$import: ../codec/json;
+$import: ./tree;
+
+$struct:SerOut {
+    &[uint8] out;
+    uint64 pos;
+    uint64 failed;
+}
+
+$fn:"ser_out_put"(&SerOut w, uint64 b) {
+    $if (w.pos < w.out.len) { w.out[w.pos] <- b as uint8; w.pos += 1; } $else { w.failed <- SER_ERR_LIMIT; }
+    $ret;
+}
+
+$fn:"ser_out_raw"(&SerOut w, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { ser_out_put(w, s[i] as uint64); i += 1; }
+    $ret;
+}
+
+$fn:"ser_out_dec"(&SerOut w, uint64 v, bool negative) {
+    $var: Arr[uint8:24] t;
+    $var: uint64 n <- 0;
+    $var: uint64 u <- v;
+    $if (negative) { u <- 0 - v; ser_out_put(w, '-'); }
+    $if (u == 0) { ser_out_put(w, '0'); $ret; }
+    $while (u > 0) { t[n] <- ('0' + u % 10) as uint8; u <- u // 10; n += 1; }
+    $while (n > 0) { n -= 1; ser_out_put(w, t[n] as uint64); }
+    $ret;
+}
+
+$fn:"ser_json_error"(&EncError x, &SerError e) -> int64 {
+    $var: uint64 k <- SER_ERR_MALFORMED;
+    $if (x.kind == ENC_ERR_JSON_DEPTH_EXCEEDED) { k <- SER_ERR_DEPTH; }
+    $if (x.kind == ENC_ERR_OUTPUT_BUFFER_TOO_SMALL || x.kind == ENC_ERR_LIMIT_EXCEEDED) { k <- SER_ERR_LIMIT; }
+    $ret ser_fail(e, k, x.offset);
+}
+
+# builds the node of the event already read into ev; 0 with e filled on failure
+$fn:"ser_json_build"(&SerDoc d, &JsonScanner s, &JsonEvent ev, &SerError e) -> uint64 {
+    $var: EncError x;
+    $var: uint64 k <- ev.kind;
+    $var: uint64 n <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 off <- 0;
+    $var: int64 len <- 0;
+    $var: int64 iv <- 0;
+    $var: uint64 cnt <- 0;
+    $if (k == JSON_NULL) { n <- ser_new(d, SER_NULL, 0, 0); }
+    $else $if (k == JSON_TRUE) { n <- ser_new(d, SER_TRUE, 0, 0); }
+    $else $if (k == JSON_FALSE) { n <- ser_new(d, SER_FALSE, 0, 0); }
+    $else $if (k == JSON_STRING || k == JSON_KEY) {
+        len <- enc_json_unescape(s.src[ev.start:ev.start + ev.len], d.arena[d.apos:d.arena.len], &x);
+        $if (len < 0) { ser_json_error(&x, e); $ret 0; }
+        n <- ser_new(d, SER_STR, d.apos, len as uint64);
+        d.apos <- d.apos + len as uint64;
+    }
+    $else $if (k == JSON_NUMBER) {
+        $if (enc_json_number_i64(s.src[ev.start:ev.start + ev.len], &iv) == 0) {
+            n <- ser_new(d, SER_INT, iv as uint64, 0);
+        } $else {
+            off <- ser_stash(d, s.src[ev.start:ev.start + ev.len]);
+            $if (off == SER_NO_OFFSET) { ser_fail(e, SER_ERR_LIMIT, ev.start); $ret 0; }
+            n <- ser_new(d, SER_NUMTEXT, off, ev.len);
+        }
+    }
+    $else {
+        $var: bool arr <- k == JSON_BEGIN_ARRAY;
+        $if (arr) { n <- ser_new(d, SER_ARRAY, 0, 0); } $else { n <- ser_new(d, SER_MAP, 0, 0); }
+        $if (n == 0) { ser_fail(e, SER_ERR_LIMIT, s.pos); $ret 0; }
+        $while (true) {
+            $if (enc_json_next(s, ev, &x) < 0) { ser_json_error(&x, e); $ret 0; }
+            $if (ev.kind == JSON_END_ARRAY || ev.kind == JSON_END_OBJECT) {
+                $if (!arr) { d.nodes[n].a <- cnt // 2; } $else { d.nodes[n].a <- cnt; }
+                $ret n;
+            }
+            c <- ser_json_build(d, s, ev, e);
+            $if (c == 0) { $ret 0; }
+            last <- ser_attach(d, n, last, c);
+            cnt += 1;
+            $if (!arr && cnt % 2 == 1) {
+                $if (enc_json_next(s, ev, &x) < 0) { ser_json_error(&x, e); $ret 0; }
+                c <- ser_json_build(d, s, ev, e);
+                $if (c == 0) { $ret 0; }
+                last <- ser_attach(d, n, last, c);
+                cnt += 1;
+            }
+        }
+    }
+    $if (n == 0) { ser_fail(e, SER_ERR_LIMIT, s.pos); }
+    $ret n;
+}
+
+$fn:"ser_json_parse"(&SerDoc d, &[uint8] src, &SerError e) -> int64 {
+    $var: JsonScanner s;
+    $var: JsonEvent ev;
+    $var: EncError x;
+    $var: uint64 n <- 0;
+    enc_json_init(&s, src, d.maxdepth);
+    $if (enc_json_next(&s, &ev, &x) <= 0) { $ret ser_json_error(&x, e); }
+    n <- ser_json_build(d, &s, &ev, e);
+    $if (n == 0) { $ret -1; }
+    $if (enc_json_next(&s, &ev, &x) != 0) { $ret ser_json_error(&x, e); }
+    d.root <- n;
+    $ret 0;
+}
+
+$fn:"ser_json_put_node"(&SerDoc d, uint64 n, uint64 depth, &SerOut w, &SerError e) {
+    $var: uint64 k <- d.nodes[n].kind;
+    $var: uint64 c <- 0;
+    $var: uint64 i <- 0;
+    $var: EncError x;
+    $var: int64 len <- 0;
+    $if (w.failed != 0) { $ret; }
+    $if (depth > d.maxdepth) { w.failed <- SER_ERR_DEPTH; $ret; }
+    $if (k == SER_NULL) { ser_out_raw(w, "null"); }
+    $else $if (k == SER_TRUE) { ser_out_raw(w, "true"); }
+    $else $if (k == SER_FALSE) { ser_out_raw(w, "false"); }
+    $else $if (k == SER_INT) { ser_out_dec(w, d.nodes[n].a, (d.nodes[n].a as int64) < 0); }
+    $else $if (k == SER_UINT) { ser_out_dec(w, d.nodes[n].a, false); }
+    $else $if (k == SER_NUMTEXT) { ser_out_raw(w, ser_text(d, n)); }
+    $else $if (k == SER_STR) {
+        ser_out_put(w, '"');
+        $if (w.failed == 0) {
+            len <- enc_json_escape(ser_text(d, n), false, w.out[w.pos:w.out.len], &x);
+            $if (len < 0) { w.failed <- SER_ERR_MALFORMED; $ret; }
+            w.pos <- w.pos + len as uint64;
+        }
+        ser_out_put(w, '"');
+    }
+    $else $if (k == SER_ARRAY || k == SER_MAP) {
+        $if (k == SER_MAP) { ser_out_put(w, '{'); } $else { ser_out_put(w, '['); }
+        c <- d.nodes[n].first;
+        $while (c != 0 && w.failed == 0) {
+            $if (i > 0) {
+                $if (k == SER_MAP && i % 2 == 1) { ser_out_put(w, ':'); } $else { ser_out_put(w, ','); }
+            }
+            ser_json_put_node(d, c, depth + 1, w, e);
+            i += 1;
+            c <- d.nodes[c].next;
+        }
+        $if (k == SER_MAP) { ser_out_put(w, '}'); } $else { ser_out_put(w, ']'); }
+    }
+    $else { w.failed <- SER_ERR_UNSUPPORTED; }
+    $ret;
+}
+
+$fn:"ser_json_write"(&SerDoc d, &[uint8] out, &SerError e) -> int64 {
+    $var: SerOut w;
+    w.out <- out;
+    w.pos <- 0;
+    w.failed <- 0;
+    ser_json_put_node(d, d.root, 1, &w, e);
+    $if (w.failed != 0) { $ret ser_fail(e, w.failed, w.pos); }
+    $ret w.pos as int64;
+}
