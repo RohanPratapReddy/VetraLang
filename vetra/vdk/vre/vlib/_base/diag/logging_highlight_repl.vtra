@@ -122,16 +122,70 @@ $impl: RotatingFileHandler {
         $ret $cslf.max_bytes > 0 && ($cslf.current_bytes + next_bytes) > $cslf.max_bytes;
     }
 
+    # copies base_filename into a terminated frame, adding ".k" when k is not zero; false when it does not fit
+    $fn: _frame_path(name: str, k: uint32, out: &[uint8]) -> bool {
+        $if (name.len() == 0 || name.len() + 12 >= out.len) { $ret false; }
+        $var: uint64 n <- 0;
+        $while (n < name.len()) { out[n] <- name[n]; n <- n + 1; }
+        $if (k > 0) {
+            out[n] <- 46; n <- n + 1;
+            $var: uint32 d <- 1;
+            $while (k / d >= 10) { d <- d * 10; }
+            $while (d > 0) { out[n] <- (48 + (k / d) % 10) as uint8; n <- n + 1; d <- d / 10; }
+        }
+        out[n] <- 0;
+        $ret true;
+    }
+
+    # renames name.k to name.(k+1) from the highest backup down, then name to name.1
+    $mtd: _rotate_files() -> bool {
+        $var: Arr[uint8:4096] src;
+        $var: Arr[uint8:4096] dst;
+        $var: uint32 k <- $cslf.backup_count;
+        $if (k == 0) { $ret true; }
+        $while (k > 0) {
+            $if (!RotatingFileHandler::_frame_path($cslf.base_filename, k - 1, src[0:4096])) { $ret false; }
+            $if (!RotatingFileHandler::_frame_path($cslf.base_filename, k, dst[0:4096])) { $ret false; }
+            $var: int64 r <- $sys_call(82, src.ptr, dst.ptr);
+            $if (r < 0 && r != 0 - 2) { $ret false; }
+            k <- k - 1;
+        }
+        $ret true;
+    }
+
     $mtd: emit(rec: LogRecord) -> Result[uint64, LoggingError] {
         $if ($cslf.closed) {
             $ret Result[uint64, LoggingError]::Err(LoggingError::ERR_LOG_HANDLER_CLOSED);
         }
-        $var: str line <- rec.format_line();
-        $var: uint64 sz <- line.len() + 1;
+        $var: str line <- rec.format_line() + "\n";
+        $var: uint64 sz <- line.len();
         $if ($cslf.should_rollover(sz)) {
+            $if (!$cslf._rotate_files()) {
+                $ret Result[uint64, LoggingError]::Err(LoggingError::ERR_LOG_ROTATE_FAILED);
+            }
             $cslf.current_bytes <- 0;
             $cslf.rollovers <- $cslf.rollovers + 1;
         }
+        $var: Arr[uint8:4096] path;
+        $if (!RotatingFileHandler::_frame_path($cslf.base_filename, 0, path[0:4096])) {
+            $ret Result[uint64, LoggingError]::Err(LoggingError::ERR_LOG_TRANSPORT);
+        }
+        # append and create; truncate when the rollover keeps no backup
+        $var: uint64 flags <- 0x441;
+        $if ($cslf.current_bytes == 0 && $cslf.rollovers > 0 && $cslf.backup_count == 0) { flags <- flags | 0x200; }
+        $var: int64 fd <- $sys_call(2, path.ptr, flags, 0x1A4);
+        $if (fd < 0) { $ret Result[uint64, LoggingError]::Err(LoggingError::ERR_LOG_TRANSPORT); }
+        $var: uint64 done <- 0;
+        $while (done < sz) {
+            $var: int64 n <- $sys_call(1, fd, (line.ptr + done) as uint64, sz - done);
+            $if (n == 0 - 4) { $continue; }
+            $if (n <= 0) {
+                $sys_call(3, fd);
+                $ret Result[uint64, LoggingError]::Err(LoggingError::ERR_LOG_TRANSPORT);
+            }
+            done <- done + (n as uint64);
+        }
+        $sys_call(3, fd);
         $cslf.current_bytes <- $cslf.current_bytes + sz;
         $ret Result[uint64, LoggingError]::Ok(sz);
     }
