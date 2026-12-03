@@ -91,7 +91,7 @@ $fn:"vfio_device_open"(&VfioDev v, &[uint8] bdf, uint64 bdf_len) -> int64 {
     v.group <- gfd;
     driver_host_put_u32(st[0:16], 0, 8); driver_host_put_u32(st[0:16], 4, 0);
     $if (driver_host_ioctl(gfd, VFIO_GROUP_GET_STATUS, st.ptr as uint64) < 0 || (driver_host_get_u32(st[0:16], 4) & VFIO_GROUP_FLAGS_VIABLE) == 0) { vfio_device_close(v); $ret ERR_DRIVER_NOT_SUPPORTED; }
-    $if (driver_host_ioctl(gfd, VFIO_GROUP_SET_CONTAINER, &v.container as uint64) < 0) { vfio_device_close(v); $ret ERR_DRIVER_ALREADY_BOUND; }
+    $if (driver_host_ioctl(gfd, VFIO_GROUP_SET_CONTAINER, (&v.container) as uint64) < 0) { vfio_device_close(v); $ret ERR_DRIVER_ALREADY_BOUND; }
     v.iommu_type <- VFIO_TYPE1V2_IOMMU;
     $if (driver_host_ioctl(v.container, VFIO_SET_IOMMU, VFIO_TYPE1V2_IOMMU) < 0) {
         v.iommu_type <- VFIO_TYPE1_IOMMU;

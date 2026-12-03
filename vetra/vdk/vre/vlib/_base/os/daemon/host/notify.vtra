@@ -53,7 +53,7 @@ $fn:"daemon_host_send"(&HostNotifier n, &[uint8] payload, &[int64] fds, uint64 c
     $if (payload.len > 4096 || count > 253) { $ret 0 - ERR_DAEMON_NOTIFY_SEND_FAILED; }
     $while (i < 64) { hdr[i] <- 0; i += 1; }
     proc_host_put_u64(iov[0:16], 0, payload.ptr as uint64); proc_host_put_u64(iov[0:16], 8, payload.len);
-    proc_host_put_u64(hdr[0:64], 16, &iov[0] as uint64); proc_host_put_u64(hdr[0:64], 24, 1);
+    proc_host_put_u64(hdr[0:64], 16, (&iov[0]) as uint64); proc_host_put_u64(hdr[0:64], 24, 1);
     $if (count > 0) {
         clen <- 16 + count * 4;
         i <- 0;
@@ -61,7 +61,7 @@ $fn:"daemon_host_send"(&HostNotifier n, &[uint8] payload, &[int64] fds, uint64 c
         proc_host_put_u64(ctl[0:1056], 0, clen); proc_host_put_u32(ctl[0:1056], 8, 1); proc_host_put_u32(ctl[0:1056], 12, 1);
         i <- 0;
         $while (i < count) { proc_host_put_u32(ctl[0:1056], 16 + i * 4, fds[i] as uint64); i += 1; }
-        proc_host_put_u64(hdr[0:64], 32, &ctl[0] as uint64); proc_host_put_u64(hdr[0:64], 40, (clen + 7) & 0xFFFFFFFFFFFFFFF8);
+        proc_host_put_u64(hdr[0:64], 32, (&ctl[0]) as uint64); proc_host_put_u64(hdr[0:64], 40, (clen + 7) & 0xFFFFFFFFFFFFFFF8);
     }
     $loop { r <- $sys_call(46, n.fd, &hdr[0], 0x4000); $if (r == 0 - 4) { $continue; } $break; }
     $if (r < 0) { $ret 0 - ERR_DAEMON_NOTIFY_SEND_FAILED; }

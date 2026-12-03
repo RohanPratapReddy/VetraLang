@@ -31,7 +31,7 @@ $fn:"StripedCounter_sum"(&StripedCounter c) -> uint64 {
 $fn:"Wide_load"(ptr p, &uint64 lo, &uint64 hi) -> int64 {
     $var: Arr[uint64:2] pair;
     $if ((p as uint64) % 16 != 0) { $ret SYNC_E_UNSUPPORTED_WIDTH; }
-    __atomic_load128__(p, &pair[0] as ptr);
+    __atomic_load128__(p, (&pair[0]) as ptr);
     *lo <- pair[0]; *hi <- pair[1];
     $ret SYNC_OK;
 }
@@ -45,7 +45,7 @@ $fn:"Wide_store"(ptr p, uint64 lo, uint64 hi) -> int64 {
 $fn:"Wide_compare_exchange"(ptr p, &uint64 lo, &uint64 hi, uint64 new_lo, uint64 new_hi, &bool done) -> int64 {
     $var: Arr[uint64:2] found;
     $if ((p as uint64) % 16 != 0) { $ret SYNC_E_UNSUPPORTED_WIDTH; }
-    *done <- __atomic_cas128_old__(p, *lo, *hi, new_lo, new_hi, &found[0] as ptr);
+    *done <- __atomic_cas128_old__(p, *lo, *hi, new_lo, new_hi, (&found[0]) as ptr);
     *lo <- found[0]; *hi <- found[1];
     $ret SYNC_OK;
 }

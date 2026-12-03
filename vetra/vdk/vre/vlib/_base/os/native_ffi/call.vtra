@@ -64,7 +64,7 @@ $fn:"ffi_read_file"(str path, &uint64 mem, &uint64 len) -> int64 {
     fd <- $sys_call(2, &ffi_path_buf[0], 0, 0);
     $if (fd < 0) { $ret 0 - 14700; }
     $if ($sys_call(5, fd, &ffi_stat_buf[0]) < 0) { $sys_call(3, fd); $ret 0 - 14700; }
-    size <- load_i64(&ffi_stat_buf[0] as uint64 + 48);
+    size <- load_i64((&ffi_stat_buf[0]) as uint64 + 48);
     $if (size <= 0 || size > 0x10000000) { $sys_call(3, fd); $ret 0 - 14701; }
     m <- $sys_call(9, 0, ((size as uint64) + 4095) // 4096 * 4096, 3, 0x22, -1, 0);
     $if (m < 0 && m > -4096) { $sys_call(3, fd); $ret 0 - 14701; }

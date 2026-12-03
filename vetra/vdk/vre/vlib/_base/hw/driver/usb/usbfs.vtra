@@ -118,16 +118,16 @@ $fn:"usb_device_claim_interface"(int64 fd, uint64 number, bool detach) -> int64 
         driver_host_put_u32(dc[0:264], 0, number);
         $ret usb_errno_status(driver_host_ioctl(fd, USBFS_DISCONNECT_CLAIM, dc.ptr as uint64));
     }
-    $ret usb_errno_status(driver_host_ioctl(fd, USBFS_CLAIMINTERFACE, &num as uint64));
+    $ret usb_errno_status(driver_host_ioctl(fd, USBFS_CLAIMINTERFACE, (&num) as uint64));
 }
-$fn:"usb_interface_release"(int64 fd, uint64 number) -> int64 { $var: uint32 num <- number as uint32; $ret usb_errno_status(driver_host_ioctl(fd, USBFS_RELEASEINTERFACE, &num as uint64)); }
-$fn:"usb_device_set_configuration"(int64 fd, uint64 value) -> int64 { $var: uint32 num <- value as uint32; $ret usb_errno_status(driver_host_ioctl(fd, USBFS_SETCONFIGURATION, &num as uint64)); }
+$fn:"usb_interface_release"(int64 fd, uint64 number) -> int64 { $var: uint32 num <- number as uint32; $ret usb_errno_status(driver_host_ioctl(fd, USBFS_RELEASEINTERFACE, (&num) as uint64)); }
+$fn:"usb_device_set_configuration"(int64 fd, uint64 value) -> int64 { $var: uint32 num <- value as uint32; $ret usb_errno_status(driver_host_ioctl(fd, USBFS_SETCONFIGURATION, (&num) as uint64)); }
 $fn:"usb_interface_set_alt_setting"(int64 fd, uint64 number, uint64 alt) -> int64 {
     $var: Arr[uint8:8] s; driver_host_put_u32(s[0:8], 0, number); driver_host_put_u32(s[0:8], 4, alt);
     $ret usb_errno_status(driver_host_ioctl(fd, USBFS_SETINTERFACE, s.ptr as uint64));
 }
 $fn:"usb_device_reset"(int64 fd) -> int64 { $ret usb_errno_status(driver_host_ioctl(fd, USBFS_RESET, 0)); }
-$fn:"usb_device_clear_halt"(int64 fd, uint64 endpoint) -> int64 { $var: uint32 num <- endpoint as uint32; $ret usb_errno_status(driver_host_ioctl(fd, USBFS_CLEAR_HALT, &num as uint64)); }
+$fn:"usb_device_clear_halt"(int64 fd, uint64 endpoint) -> int64 { $var: uint32 num <- endpoint as uint32; $ret usb_errno_status(driver_host_ioctl(fd, USBFS_CLEAR_HALT, (&num) as uint64)); }
 # the bulk ioctl serves interrupt endpoints too (the kernel selects the pipe type from the endpoint)
 $fn:"usb_interface_bulk_transfer"(int64 fd, uint64 endpoint, &[uint8] data, uint64 timeout_ms, &uint64 done) -> int64 {
     $var: Arr[uint8:24] c; $var: int64 r <- 0;
@@ -147,7 +147,7 @@ $fn:"usb_interface_submit_async"(int64 fd, uint64 kind, uint64 endpoint, &[uint8
 # wait true blocks until an URB completes; the completed URB must be the one in `urb` (else ERR_DRIVER_USB_TRANSFER); an empty queue without waiting answers ERR_DRIVER_USB_BUSY
 $fn:"usb_interface_reap_async"(int64 fd, &[uint8] urb, bool wait, &uint64 done, &int64 urb_status) -> int64 {
     $var: uint64 got <- 0; $var: int64 r <- 0;
-    $if (wait) { r <- driver_host_ioctl(fd, USBFS_REAPURB, &got as uint64); } $else { r <- driver_host_ioctl(fd, USBFS_REAPURBNDELAY, &got as uint64); }
+    $if (wait) { r <- driver_host_ioctl(fd, USBFS_REAPURB, (&got) as uint64); } $else { r <- driver_host_ioctl(fd, USBFS_REAPURBNDELAY, (&got) as uint64); }
     $if (r < 0) { $if (r == 0 - 11) { $ret ERR_DRIVER_USB_BUSY; } $ret usb_errno_status(r); }
     $if (got != urb.ptr as uint64) { $ret ERR_DRIVER_USB_TRANSFER; }
     *done <- driver_host_get_u32(urb, 28); *urb_status <- (driver_host_get_u32(urb, 4) as uint32) as int32 as int64;

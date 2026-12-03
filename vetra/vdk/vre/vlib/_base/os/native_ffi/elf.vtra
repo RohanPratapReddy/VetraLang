@@ -57,7 +57,7 @@ $fn:"ffi_host_register"(str name, uint64 addr) -> int64 {
     $if (name.len > 127 || elf_host_count >= ELF_MAX_HOST) { $ret ELF_FULL; }
     # re-registering a name replaces its address
     $while (i < elf_host_count) {
-        $if (elf_name_is((&elf_host_names[0] as uint64) + i * 128, name)) { elf_host_addr[i] <- addr; $ret 0; }
+        $if (elf_name_is(((&elf_host_names[0]) as uint64) + i * 128, name)) { elf_host_addr[i] <- addr; $ret 0; }
         i += 1;
     }
     i <- 0;
@@ -388,13 +388,13 @@ $fn:"ffi_elf_symbol"(uint64 handle, str name, &uint64 addr) -> int64 {
     $while (i < name.len) { buf[i] <- name[i]; i += 1; }
     buf[name.len] <- 0;
     $if (handle == 1) {
-        $if (elf_host_lookup(&buf[0] as uint64, &a)) { *addr <- a; $ret 0; }
+        $if (elf_host_lookup((&buf[0]) as uint64, &a)) { *addr <- a; $ret 0; }
         $ret ELF_NO_SYMBOL;
     }
     $if (handle < ELF_HANDLE_BASE || handle >= ELF_HANDLE_BASE + ELF_MAX_LIBS) { $ret ELF_FAIL; }
     k <- handle - ELF_HANDLE_BASE;
     $if (elf_libs[k].used == 0) { $ret ELF_FAIL; }
-    a <- elf_lib_find(k, &buf[0] as uint64);
+    a <- elf_lib_find(k, (&buf[0]) as uint64);
     $if (a == 0) { $ret ELF_NO_SYMBOL; }
     *addr <- a;
     $ret 0;
