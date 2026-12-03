@@ -1,0 +1,103 @@
+$lang: 6;
+# ask.vtra : reading a password: from the controlling terminal without echo, or, for unattended use, from a file that only its owner can
+# read. A password is never taken from the command line or the environment.
+$import: ../../../vre/vlib/stdlib/crypto/core/secret;
+$import: ./recipe;
+$import: ./host;
+$import: ./lock;
+
+$const: int64 SEAL_ASK_NONE <- -1;
+
+$fn:"seal_ask_say"(int64 fd, str text) {
+    $var: int64 n <- $sys_call(1, fd, text.as_ptr(), text.len(), 0, 0);
+    $ret;
+}
+
+# the first line of data[0..n) into out; the length, or SEAL_ASK_NONE when it is longer than a password may be
+$fn:"seal_ask_line"(&[uint8] data, uint64 n, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < n && data[i] != 10 && data[i] != 13) {
+        $if (i >= SEAL_LOCK_LONGEST || i >= out.len() || data[i] == 3) { $ret SEAL_ASK_NONE; }
+        out[i] <- data[i];
+        i += 1;
+    }
+    $ret i as int64;
+}
+
+# the password in a file whose permissions give nothing to group and others
+$fn:"seal_ask_file"(str file, &[uint8] out) -> int64 {
+    $var: Arr[uint8:4096] path;
+    $var: Arr[uint8:144] state;
+    $var: Arr[uint8:512] data;
+    $if (!seal_path(path[0:4096], file, "")) { $ret SEAL_ASK_NONE; }
+    $if ($sys_call(4, (&path) as ptr, (&state) as ptr, 0, 0, 0) != 0) { $ret SEAL_ASK_NONE; }
+    # a regular file (type 8) with no group or other permission
+    $var: uint64 mode <- seal_little(state[0:144], 24, 4);
+    $if ((mode & 0xF000) != 0x8000 || (mode & 63) != 0) { $ret SEAL_ASK_NONE; }
+    $var: int64 n <- seal_load(path[0:4096], data[0:512]);
+    $if (n <= 0) { $ret SEAL_ASK_NONE; }
+    $var: int64 length <- seal_ask_line(data[0:512], n as uint64, out);
+    secure_zero_u8(data[0:512]);
+    $ret length;
+}
+
+# one line typed at the controlling terminal with echo off
+$fn:"seal_ask_terminal"(str prompt, &[uint8] out) -> int64 {
+    $var: Arr[uint8:16] name;
+    $var: Arr[uint8:64] saved;
+    $var: Arr[uint8:64] quiet;
+    $var: Arr[uint8:512] data;
+    $var: uint64 i <- 0;
+    $var: int64 n <- 0;
+    $var: int64 r <- 0;
+    $var: int64 length <- SEAL_ASK_NONE;
+    $if (!seal_path(name[0:16], "/dev/tty", "")) { $ret SEAL_ASK_NONE; }
+    $var: int64 fd <- $sys_call(2, (&name) as ptr, 2 | 524288, 0, 0, 0);
+    $if (fd < 0) { $ret SEAL_ASK_NONE; }
+    # TCGETS and TCSETS; the local modes are the fourth word: echo (8) and signal keys (1) are switched off, so an interrupt cannot leave
+    # the terminal silent
+    $if ($sys_call(16, fd, 0x5401, (&saved) as ptr, 0, 0) == 0) {
+        $while (i < 64) { quiet[i] <- saved[i]; i += 1; }
+        quiet[12] <- quiet[12] & 246;
+        $if ($sys_call(16, fd, 0x5402, (&quiet) as ptr, 0, 0) == 0) {
+            seal_ask_say(fd, prompt);
+            n <- $sys_call(0, fd, (&data) as ptr, 512, 0, 0);
+            r <- $sys_call(16, fd, 0x5402, (&saved) as ptr, 0, 0);
+            seal_ask_say(fd, "\n");
+            $if (n > 0) { length <- seal_ask_line(data[0:512], n as uint64, out); }
+        }
+    }
+    secure_zero_u8(data[0:512]);
+    seal_close(fd);
+    $ret length;
+}
+
+# the password that opens a key: from file when one is named, else typed once
+$fn:"seal_ask_password"(str file, &[uint8] out) -> int64 {
+    $if (file.len() > 0) { $ret seal_ask_file(file, out); }
+    $ret seal_ask_terminal("password of the installation key: ", out);
+}
+
+# a password to protect a key with: long enough, and typed twice when it is typed
+$fn:"seal_ask_new"(str file, &[uint8] out) -> int64 {
+    $var: Arr[uint8:256] again;
+    $var: uint64 i <- 0;
+    $var: int64 length <- 0;
+    $var: int64 second <- 0;
+    $if (file.len() > 0) {
+        length <- seal_ask_file(file, out);
+    } $else {
+        length <- seal_ask_terminal("new password for the installation key: ", out);
+        $if (length >= SEAL_LOCK_SHORTEST as int64) {
+            second <- seal_ask_terminal("the same password again: ", again[0:256]);
+            $if (second != length) { length <- SEAL_ASK_NONE; }
+            $while (length > 0 && i < length as uint64) {
+                $if (again[i] != out[i]) { length <- SEAL_ASK_NONE; }
+                i += 1;
+            }
+            secure_zero_u8(again[0:256]);
+        }
+    }
+    $if (length < SEAL_LOCK_SHORTEST as int64) { $ret SEAL_ASK_NONE; }
+    $ret length;
+}

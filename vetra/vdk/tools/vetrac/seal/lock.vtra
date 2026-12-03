@@ -1,0 +1,78 @@
+$lang: 6;
+# lock.vtra : the password on a private key file: Argon2id (RFC 9106) makes a key from the password, XChaCha20-Poly1305 encrypts the seed.
+# Before every use the library's Argon2id is run on the published test vector of RFC 9106 section 5.3; if it does not give the published tag
+# nothing is derived (fail closed). The parameters are fixed here and are not read from a file.
+$import: ../../../vre/vlib/stdlib/crypto/primitives/hash;
+$import: ../../../vre/vlib/stdlib/crypto/primitives/cipher;
+$import: ../../../vre/vlib/stdlib/crypto/core/secret;
+$import: ./recipe;
+
+# the floor of the library's policy (19 MiB, 2 passes, 1 lane); larger values wait for a faster Argon2
+$const: uint64 SEAL_LOCK_MEMORY <- 19456;
+$const: uint64 SEAL_LOCK_PASSES <- 2;
+$const: uint64 SEAL_LOCK_LANES <- 1;
+$const: uint64 SEAL_LOCK_SHORTEST <- 8;
+$const: uint64 SEAL_LOCK_LONGEST <- 256;
+
+$fn:"seal_lock_fill"(&[uint8] out, uint8 value) {
+    $var: uint64 i <- 0;
+    $while (i < out.len()) { out[i] <- value; i += 1; }
+    $ret;
+}
+
+# RFC 9106 section 5.3: Argon2id, 32 KiB, 3 passes, 4 lanes
+$fn:"seal_lock_check"() -> bool {
+    $var: Arr[uint8:32] password;
+    $var: Arr[uint8:16] salt;
+    $var: Arr[uint8:8] secret;
+    $var: Arr[uint8:12] data;
+    $var: Arr[uint8:32] tag;
+    $var: Arr[uint8:65] shown;
+    $var: Arr[uint64:4096] work;
+    $var: SealRecord r;
+    $var: uint64 i <- 0;
+    $var: str want <- "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659";
+    seal_lock_fill(password[0:32], 1);
+    seal_lock_fill(salt[0:16], 2);
+    seal_lock_fill(secret[0:8], 3);
+    seal_lock_fill(data[0:12], 4);
+    $if (argon2_derive(Argon2Variant::Argon2id, password[0:32], salt[0:16], secret[0:8], data[0:12], 32, 3, 4, tag[0:32], work[0:4096]) != 0) { $ret false; }
+    r.used <- 0;
+    r.full <- false;
+    seal_record_hex(&r, shown[0:65], tag[0:32]);
+    $if (r.full || r.used != want.len()) { $ret false; }
+    $while (i < r.used) { $if (shown[i] != want.byte_at(i) as uint8) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# key (32 bytes) from a password and a salt, with the fixed parameters; 19 MiB of working memory, wiped and returned
+$fn:"seal_lock_derive"(&[uint8] password, &[uint8] salt, &[uint8] key) -> bool {
+    $var: Arr[uint8:1] none;
+    $var: $slice[uint64] work;
+    $var: uint64 bytes <- SEAL_LOCK_MEMORY * 1024;
+    $var: int64 at <- 0;
+    $var: int64 st <- 0;
+    $var: int64 gone <- 0;
+    $if (!seal_lock_check()) { $ret false; }
+    at <- $sys_mmap(bytes) as int64;
+    $if (at <= 0 && at > -4096) { $ret false; }
+    $unsafe { work.data <- at as ptr; }
+    work.count <- bytes // 8;
+    st <- argon2_derive(Argon2Variant::Argon2id, password, salt, none[0:0], none[0:0], SEAL_LOCK_MEMORY, SEAL_LOCK_PASSES, SEAL_LOCK_LANES, key, work);
+    gone <- $sys_call(11, at, bytes, 0, 0, 0);
+    $ret st == 0;
+}
+
+# encrypts (or with open, decrypts and checks) the 32 byte seed; bound is authenticated with it
+$fn:"seal_lock_seed"(&[uint8] password, &[uint8] salt, &[uint8] nonce, &[uint8] bound, &[uint8] seed, &[uint8] sealed, &[uint8] tag, bool open) -> bool {
+    $var: Arr[uint8:32] key;
+    $var: int64 st <- 0;
+    $if (!seal_lock_derive(password, salt, key[0:32])) { $ret false; }
+    $if (open) {
+        st <- xchacha_poly_open(key[0:32], nonce, bound, sealed, tag, seed);
+    } $else {
+        st <- xchacha_poly_seal(key[0:32], nonce, bound, seed, sealed, tag);
+    }
+    secure_zero_u8(key[0:32]);
+    $ret st == 0;
+}

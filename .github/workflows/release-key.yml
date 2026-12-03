@@ -48,7 +48,7 @@ jobs:
           export TMPDIR="$RUNNER_TEMP/compl"; mkdir -p "$TMPDIR"
           sh "$VETRA_ROOT/vetra/vdk/tools/vcmd/build_compl.sh" "$VETRA_ROOT/bin/compl"
 
-      # release profile: the development profile still traps inside the library's signature check
+      # release profile, as release.yml builds it
       - name: Build the key tool
         run: |
           cd "$VETRA_ROOT/vetra/vdk/tools/vetrac/seal"
@@ -110,6 +110,17 @@ jobs:
             echo "::notice title=not cross checked::this openssl has no ML-DSA-87"
           fi
 
+          # a password on the private key, given from a file for unattended use
+          (umask 077; head -c 24 /dev/urandom | base64 > password; echo 'not that password' > other)
+          expect 0 "$tool" protect --root="$work/one" --password-file=password
+          if grep -q '^seed=' $folder/install_key.private; then echo "the seed is still readable"; exit 1; fi
+          expect 0 "$tool" status --root="$work/one"
+          expect 9 setsid -w "$tool" sign library.vtra --root="$work/one"
+          expect 10 "$tool" sign library.vtra --root="$work/one" --password-file=other
+          expect 0 "$tool" sign library.vtra --root="$work/one" --password-file=password
+          expect 0 "$tool" verify library.vtra --public=shared.public
+          expect 0 "$tool" unprotect --root="$work/one" --password-file=password
+
           # a copy of an installation never signs with the key it was copied with
           cp -a one two
           expect 2 "$tool" status --root="$work/two"
@@ -125,6 +136,58 @@ jobs:
           expect 0 "$tool" strip --root="$work/two"
           expect 1 "$tool" status --root="$work/two"
           if find two -name '*.private' | grep -q .; then echo "a private key is left after strip"; exit 1; fi
+
+      # containers made on this runner and removed again; each case is a way an installation reaches another system
+      - name: Distribution through containers
+        run: |
+          base=ubuntu:24.04
+          made=vetra-key-check:made-$GITHUB_RUN_ID
+          clean=vetra-key-check:clean-$GITHUB_RUN_ID
+          work=$(mktemp -d "$RUNNER_TEMP/box.XXXXXX")
+          cleanup() {
+            docker rm -f first second third >/dev/null 2>&1 || true
+            docker volume rm vetra-keys >/dev/null 2>&1 || true
+            docker rmi "$made" "$clean" >/dev/null 2>&1 || true
+            rm -rf "$work"
+          }
+          trap cleanup EXIT
+          mkdir -p "$work/root/bin"
+          cp "$VETRA_ROOT/bin/compl" "$VETRA_ROOT/bin/vetra_key" "$work/root/bin/"
+          echo check > "$work/root/VERSION"
+          expect() { want=$1; shift; got=0; "$@" || got=$?; [ "$got" = "$want" ] || { echo "exit $got, wanted $want: $*"; exit 1; }; }
+          key() { box=$1; shift; docker exec "$box" /opt/vetra/bin/vetra_key "$@" --root=/opt/vetra; }
+          identifier() { key "$1" public | sed -n 's/^key_id=//p'; }
+
+          docker pull -q "$base"
+          docker create --name first "$base" sleep 3600
+          docker cp "$work/root" first:/opt/vetra
+          docker start first
+          expect 1 key first status
+          expect 0 key first init
+          original=$(identifier first)
+          docker restart -t 1 first
+          expect 0 key first status
+
+          # an image made from a container that holds a key
+          docker commit first "$made"
+          docker run -d --name second "$made" sleep 3600
+          expect 2 key second status
+          expect 0 key second init
+          test "$(identifier second)" != "$original"
+          expect 0 key first status
+
+          # one key folder in a volume, seen by two containers
+          docker volume create vetra-keys
+          boxed() { docker run --rm -v "$work/root:/opt/vetra:ro" -v vetra-keys:/keys "$base" /opt/vetra/bin/vetra_key "$@" --root=/opt/vetra --keys=/keys; }
+          expect 0 boxed init
+          expect 2 boxed status
+
+          # an image made after strip carries no private key
+          expect 0 key first strip
+          docker commit first "$clean"
+          docker run -d --name third "$clean" sleep 3600
+          expect 1 key third status
+          if docker exec third find /opt/vetra -name '*.private' | grep -q .; then echo "a private key is in the stripped image"; exit 1; fi
 
       - name: The install root holds no key
         run: |
