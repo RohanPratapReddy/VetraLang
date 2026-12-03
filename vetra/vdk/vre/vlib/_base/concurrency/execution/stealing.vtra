@@ -1,0 +1,149 @@
+$lang: 6;
+# stealing.vtra : a thread pool in which every worker has its own queue and takes work from the others when its own is empty.
+#   StealPool_new(&StealPool p, uint64 workers, uint64 stack_bytes) -> int64        workers 1 .. STEAL_WORKERS
+#   StealPool_submit(&StealPool p, $fn(uint64) -> int64 task, uint64 arg) -> int64   CONC_E_EXECUTOR_REJECTED when every queue is full
+#   StealPool_wait_idle(&StealPool p, uint64 timeout_ns) -> int64
+#   StealPool_shutdown(&StealPool p) -> int64            runs what is queued, then joins the workers
+#   StealPool_stolen(&StealPool p) -> uint64             tasks run by a worker other than the one they were queued at
+# A worker takes its own newest task first and another worker's oldest. Every queue has its own lock; no lock free deque.
+$import: ./errors;
+$import: ./threads;
+$import: ./exec;
+$import: ../../sync/primitives/base;
+
+$const: uint64 STEAL_WORKERS <- 16;
+$const: uint64 STEAL_QUEUE <- 256;
+
+$struct:StealWorker { Mutex lock; Arr[ConcTask:256] ring; uint64 head; uint64 tail; uint64 index; uint64 pool; ConcThread thread; }
+# pending: queued and not yet claimed; outstanding: submitted and not yet finished
+$struct:StealPool { Mutex lock; Condvar available; Condvar idle; uint64 pending; uint64 outstanding; uint64 stop; uint64 count; uint64 next; uint64 stolen; Arr[StealWorker:16] workers; }
+
+$fn:"steal_push"(&StealWorker w, $fn(uint64) -> int64 task, uint64 arg) -> bool {
+    $var: bool ok <- false;
+    Mutex_lock(&w.lock);
+    $if (w.tail - w.head < STEAL_QUEUE) {
+        w.ring[w.tail % STEAL_QUEUE].run <- task; w.ring[w.tail % STEAL_QUEUE].arg <- arg;
+        w.tail += 1; ok <- true;
+    }
+    Mutex_unlock(&w.lock);
+    $ret ok;
+}
+
+$fn:"steal_take"(&StealWorker w, bool newest, &ConcTask out) -> bool {
+    $var: uint64 at <- 0;
+    $var: bool ok <- false;
+    Mutex_lock(&w.lock);
+    $if (w.tail != w.head) {
+        $if (newest) { w.tail -= 1; at <- w.tail % STEAL_QUEUE; } $else { at <- w.head % STEAL_QUEUE; w.head += 1; }
+        out.run <- w.ring[at].run; out.arg <- w.ring[at].arg; ok <- true;
+    }
+    Mutex_unlock(&w.lock);
+    $ret ok;
+}
+
+$fn:"StealPool_worker"(uint64 record) -> int64 {
+    $var: &StealWorker w <- record as &StealWorker;
+    $var: &StealPool p <- w.pool as &StealPool;
+    $var: ConcTask task;
+    $var: uint64 i <- 0;
+    $var: bool got <- false;
+    $loop {
+        Mutex_lock(&p.lock);
+        $while (p.pending == 0 && p.stop == 0) { Condvar_wait(&p.available, &p.lock, 0); }
+        $if (p.pending == 0) { Mutex_unlock(&p.lock); $break; }
+        p.pending -= 1;
+        Mutex_unlock(&p.lock);
+        # at least as many tasks are queued as there are claims, so the search ends
+        got <- steal_take(w, true, &task);
+        $while (!got) {
+            i <- 1;
+            $while (i < p.count && !got) {
+                got <- steal_take(&p.workers[(w.index + i) % p.count], false, &task);
+                $if (got) { Mutex_lock(&p.lock); p.stolen += 1; Mutex_unlock(&p.lock); }
+                i += 1;
+            }
+            $if (!got) { got <- steal_take(w, true, &task); }
+            $if (!got) { sync_yield(); }
+        }
+        task.run(task.arg);
+        Mutex_lock(&p.lock);
+        p.outstanding -= 1;
+        $if (p.outstanding == 0) { Condvar_notify_all(&p.idle); }
+        Mutex_unlock(&p.lock);
+    }
+    $ret 0;
+}
+
+$fn:"StealPool_shutdown"(&StealPool p) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 result <- 0;
+    $var: int64 st <- CONC_OK;
+    $var: int64 r <- 0;
+    Mutex_lock(&p.lock);
+    p.stop <- 1;
+    Condvar_notify_all(&p.available);
+    Mutex_unlock(&p.lock);
+    $while (i < p.count) {
+        r <- conc_thread_join(&p.workers[i].thread, 0, &result);
+        $if (r != CONC_OK) { st <- r; }
+        i += 1;
+    }
+    p.count <- 0;
+    $ret st;
+}
+
+$fn:"StealPool_new"(&StealPool p, uint64 workers, uint64 stack_bytes) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 started <- 0;
+    $var: int64 st <- CONC_OK;
+    $if (workers == 0 || workers > STEAL_WORKERS) { $ret CONC_E_INVALID_ARGUMENT; }
+    p.lock <- Mutex_new(); p.available <- Condvar_new(); p.idle <- Condvar_new();
+    p.pending <- 0; p.outstanding <- 0; p.stop <- 0; p.next <- 0; p.stolen <- 0;
+    # every queue is ready before the first worker looks at the others
+    $while (i < workers) {
+        p.workers[i].lock <- Mutex_new(); p.workers[i].head <- 0; p.workers[i].tail <- 0; p.workers[i].index <- i; p.workers[i].pool <- p as uint64;
+        i += 1;
+    }
+    p.count <- workers;
+    $while (started < workers) {
+        st <- conc_thread_spawn(&p.workers[started].thread, &StealPool_worker, (&p.workers[started]) as uint64, stack_bytes);
+        $if (st != CONC_OK) { p.count <- started; StealPool_shutdown(p); $ret st; }
+        started += 1;
+    }
+    $ret CONC_OK;
+}
+
+$fn:"StealPool_submit"(&StealPool p, $fn(uint64) -> int64 task, uint64 arg) -> int64 {
+    $var: uint64 i <- 0;
+    $if (task == 0) { $ret CONC_E_INVALID_ARGUMENT; }
+    Mutex_lock(&p.lock);
+    $if (p.stop != 0 || p.count == 0) { Mutex_unlock(&p.lock); $ret CONC_E_EXECUTOR_SHUTDOWN; }
+    $while (i < p.count) {
+        $if (steal_push(&p.workers[(p.next + i) % p.count], task, arg)) {
+            p.next += 1; p.pending += 1; p.outstanding += 1;
+            Condvar_notify_one(&p.available);
+            Mutex_unlock(&p.lock);
+            $ret CONC_OK;
+        }
+        i += 1;
+    }
+    Mutex_unlock(&p.lock);
+    $ret CONC_E_EXECUTOR_REJECTED;
+}
+
+$fn:"StealPool_wait_idle"(&StealPool p, uint64 timeout_ns) -> int64 {
+    $var: uint64 deadline <- sync_deadline(timeout_ns);
+    Mutex_lock(&p.lock);
+    $while (p.outstanding != 0) {
+        $if (sync_expired(deadline)) { Mutex_unlock(&p.lock); $ret CONC_E_OPERATION_TIMED_OUT; }
+        Condvar_wait(&p.idle, &p.lock, sync_remaining_ns(deadline));
+    }
+    Mutex_unlock(&p.lock);
+    $ret CONC_OK;
+}
+
+$fn:"StealPool_stolen"(&StealPool p) -> uint64 {
+    $var: uint64 n <- 0;
+    Mutex_lock(&p.lock); n <- p.stolen; Mutex_unlock(&p.lock);
+    $ret n;
+}

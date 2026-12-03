@@ -1,0 +1,104 @@
+$lang: 6;
+# descriptors.vtra : counters and timers that are read like files, the interval timers of the process and the login name. 0 (or a descriptor) or the negated errno.
+#   EventCounter_new(&EventCounter c, uint64 initial, bool semaphore, bool nonblocking), EventCounter_add(&EventCounter c, uint64 n), EventCounter_take(&EventCounter c, &uint64 n)
+#       take returns the whole count and resets it, or 1 in semaphore mode; it waits while the count is zero (-11 when nonblocking)
+#   TimerDescriptor_new(&TimerDescriptor t, uint64 clock, bool nonblocking), TimerDescriptor_arm(&TimerDescriptor t, uint64 first_ns, uint64 interval_ns), TimerDescriptor_disarm,
+#   TimerDescriptor_expirations(&TimerDescriptor t, &uint64 n) (waits for the first), TimerDescriptor_remaining_ns(&TimerDescriptor t, &uint64 ns)
+#   EventCounter_close, TimerDescriptor_close
+#   os_interval_timer_set(uint64 which, uint64 first_ns, uint64 interval_ns), os_interval_timer_get(which, &uint64 left_ns, &uint64 interval_ns)
+#       OS_TIMER_REAL, OS_TIMER_VIRTUAL, OS_TIMER_PROFILE: expiry raises a signal; times are kept in microseconds, a non zero time under one is rounded up; first_ns 0 stops the timer
+$const: uint64 OS_CLOCK_REALTIME_TIMER <- 0;
+$const: uint64 OS_CLOCK_MONOTONIC_TIMER <- 1;
+$const: uint64 OS_TIMER_REAL <- 0;
+$const: uint64 OS_TIMER_VIRTUAL <- 1;
+$const: uint64 OS_TIMER_PROFILE <- 2;
+
+$struct:EventCounter { int64 fd; }
+$struct:TimerDescriptor { int64 fd; }
+
+$fn:"EventCounter_new"(&EventCounter c, uint64 initial, bool semaphore, bool nonblocking) -> int64 {
+    $var: uint64 flags <- 0x80000;
+    $if (semaphore) { flags <- flags | 1; }
+    $if (nonblocking) { flags <- flags | 0x800; }
+    c.fd <- -1;
+    $if (initial > 0xFFFFFFFF) { $ret -22; }
+    c.fd <- $sys_call(290, initial, flags);
+    $if (c.fd < 0) { $ret c.fd; }
+    $ret 0;
+}
+
+$fn:"EventCounter_add"(&EventCounter c, uint64 n) -> int64 {
+    $var: Arr[uint64:1] v;
+    $var: int64 r <- 0;
+    v[0] <- n;
+    r <- $sys_call(1, c.fd, &v[0], 8);
+    $if (r < 0) { $ret r; }
+    $ret 0;
+}
+
+$fn:"os_read_count"(int64 fd, &uint64 n) -> int64 {
+    $var: Arr[uint64:1] v;
+    $var: int64 r <- 0;
+    $loop { r <- $sys_call(0, fd, &v[0], 8); $if (r != -4) { $break; } }
+    $if (r < 0) { $ret r; }
+    $if (r != 8) { $ret -5; }
+    *n <- v[0];
+    $ret 0;
+}
+
+$fn:"EventCounter_take"(&EventCounter c, &uint64 n) -> int64 { $ret os_read_count(c.fd, n); }
+$fn:"EventCounter_close"(&EventCounter c) { $if (c.fd >= 0) { $sys_call(3, c.fd); c.fd <- -1; } $ret; }
+
+$fn:"TimerDescriptor_new"(&TimerDescriptor t, uint64 clock, bool nonblocking) -> int64 {
+    $var: uint64 flags <- 0x80000;
+    $if (nonblocking) { flags <- flags | 0x800; }
+    t.fd <- $sys_call(283, clock, flags);
+    $if (t.fd < 0) { $ret t.fd; }
+    $ret 0;
+}
+
+# the kernel record: interval seconds and nanoseconds, then the time to the first expiry
+$fn:"TimerDescriptor_arm"(&TimerDescriptor t, uint64 first_ns, uint64 interval_ns) -> int64 {
+    $var: Arr[uint64:4] spec;
+    $if (first_ns == 0) { $ret -22; }
+    spec[0] <- interval_ns // 1000000000; spec[1] <- interval_ns % 1000000000;
+    spec[2] <- first_ns // 1000000000; spec[3] <- first_ns % 1000000000;
+    $ret $sys_call(286, t.fd, 0, &spec[0], 0);
+}
+
+$fn:"TimerDescriptor_disarm"(&TimerDescriptor t) -> int64 {
+    $var: Arr[uint64:4] spec;
+    spec[0] <- 0; spec[1] <- 0; spec[2] <- 0; spec[3] <- 0;
+    $ret $sys_call(286, t.fd, 0, &spec[0], 0);
+}
+
+$fn:"TimerDescriptor_remaining_ns"(&TimerDescriptor t, &uint64 ns) -> int64 {
+    $var: Arr[uint64:4] spec;
+    $var: int64 r <- $sys_call(287, t.fd, &spec[0]);
+    $if (r < 0) { $ret r; }
+    *ns <- spec[2] * 1000000000 + spec[3];
+    $ret 0;
+}
+
+$fn:"TimerDescriptor_expirations"(&TimerDescriptor t, &uint64 n) -> int64 { $ret os_read_count(t.fd, n); }
+$fn:"TimerDescriptor_close"(&TimerDescriptor t) { $if (t.fd >= 0) { $sys_call(3, t.fd); t.fd <- -1; } $ret; }
+
+$fn:"os_interval_timer_set"(uint64 which, uint64 first_ns, uint64 interval_ns) -> int64 {
+    $var: Arr[uint64:4] spec;
+    $var: uint64 first <- first_ns // 1000;
+    $var: uint64 every <- interval_ns // 1000;
+    $if (first_ns % 1000 != 0) { first += 1; }
+    $if (interval_ns % 1000 != 0) { every += 1; }
+    spec[0] <- every // 1000000; spec[1] <- every % 1000000;
+    spec[2] <- first // 1000000; spec[3] <- first % 1000000;
+    $ret $sys_call(38, which, &spec[0], 0);
+}
+
+$fn:"os_interval_timer_get"(uint64 which, &uint64 left_ns, &uint64 interval_ns) -> int64 {
+    $var: Arr[uint64:4] spec;
+    $var: int64 r <- $sys_call(36, which, &spec[0]);
+    $if (r < 0) { $ret r; }
+    *interval_ns <- spec[0] * 1000000000 + spec[1] * 1000;
+    *left_ns <- spec[2] * 1000000000 + spec[3] * 1000;
+    $ret 0;
+}

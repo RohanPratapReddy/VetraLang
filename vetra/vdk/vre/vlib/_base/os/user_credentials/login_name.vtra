@@ -1,0 +1,24 @@
+$lang: 6;
+# login_name.vtra : the name of the user this session logged in as, or failing that of the real user id, looked up in /etc/passwd.
+#   cred_login_name(&[uint8] out) -> int64      the length; a negated errno when the file cannot be read, minus CRED_E_NO_USER when it has no such user
+# Users known only to a network directory are not found.
+$import: ./errors;
+$import: ./getpass;
+$import: ../../stdio/direct/errors;
+$import: ../../stdio/direct/raw;
+$import: ../services/sys_paths;
+
+$fn:"cred_login_name"(&[uint8] out) -> int64 {
+    $var: Arr[uint8:65536] table;
+    $var: uint64 n <- 0;
+    $var: int64 uid <- os_sys_getlogin_uid();
+    $var: int64 fd <- 0;
+    $var: int64 r <- 0;
+    $if (uid < 0) { uid <- $sys_call(102); }
+    fd <- io_open("/etc/passwd", IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $if (fd < 0) { $ret fd; }
+    r <- io_read_to_end(fd, table[0:65536], &n);
+    io_close(fd);
+    $if (r < 0) { $ret r; }
+    $ret cred_passwd_name(table[0:n], uid as uint64, out);
+}

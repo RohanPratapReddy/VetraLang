@@ -134,4 +134,21 @@ $fn:"os_siginfo_half"(&[uint8] b, uint64 at) -> uint64 {
 $fn:"os_sys_unshare"(uint64 flags) -> int64 { $ret $sys_call(OS_NR_UNSHARE, flags); }
 $fn:"os_sys_setns"(int64 fd, uint64 nstype) -> int64 { $ret $sys_call(OS_NR_SETNS, fd, nstype); }
 $fn:"os_sys_abort"() -> int64 { $ret os_sys_kill(os_sys_getpid(), 6); }
-$fn:"os_sys_page_size"() -> uint64 { $ret 4096; }
+# the page size the kernel handed the process (auxiliary vector entry 6), 0 when /proc/self/auxv cannot be read
+$fn:"os_sys_page_size"() -> uint64 {
+    $var: Arr[uint8:16] path;
+    $var: Arr[uint64:2] entry;
+    $var: str text <- "/proc/self/auxv";
+    $var: uint64 i <- 0;
+    $var: uint64 size <- 0;
+    $var: int64 fd <- 0;
+    $while (i < text.len) { path[i] <- text[i]; i += 1; }
+    path[i] <- 0;
+    fd <- $sys_call(2, &path[0], 0x80000, 0);
+    $if (fd < 0) { $ret 0; }
+    $while ($sys_call(0, fd, &entry[0], 16) == 16 && entry[0] != 0) {
+        $if (entry[0] == 6) { size <- entry[1]; $break; }
+    }
+    $sys_call(3, fd);
+    $ret size;
+}
