@@ -1,0 +1,65 @@
+$lang: 6;
+# components.vtra : pure cores of the classic components (components library sections 2 to 7): token bucket, three layer rate limiter, load balancer picks, bounded queue, sharding, retry backoff.
+$import: ./errors;
+$import: ./hash;
+# bucket state at offset o: [tokens, last_s, capacity, refill_per_sec] (float64)
+$fn:"sd_bucket_init"(&[float64] b, uint64 o, float64 capacity, float64 refill) { b[o] <- capacity; b[o + 1] <- 0.0; b[o + 2] <- capacity; b[o + 3] <- refill; $ret; }
+$fn:"sd_bucket_take"(&[float64] b, uint64 o, float64 now_s, float64 cost) -> int64 {
+    $var: float64 t <- b[o] + (now_s - b[o + 1]) * b[o + 3];
+    $if (t > b[o + 2]) { t <- b[o + 2]; }
+    b[o + 1] <- now_s;
+    $if (t < cost) { b[o] <- t; $ret ERR_RATE_LIMITED; }
+    b[o] <- t - cost; $ret SD_OK;
+}
+# three layers (edge, tenant, route) at offsets 0, 4, 8: every layer must admit
+$fn:"sd_rate3_take"(&[float64] bk, float64 now_s) -> int64 {
+    $var: uint64 i <- 0; $var: int64 st <- 0;
+    $while (i < 3) { st <- sd_bucket_take(bk, i * 4, now_s, 1.0); $if (st != SD_OK) { $ret st; } i += 1; }
+    $ret SD_OK;
+}
+# power of two choices: index with the smaller load among two hashed candidates
+$fn:"sd_p2c_pick"(uint64 key, &[uint64] load) -> uint64 {
+    $var: uint64 a <- sd_mix(key) % load.len(); $var: uint64 b <- sd_mix(key + 1) % load.len();
+    $if (load[b] < load[a]) { $ret b; }
+    $ret a;
+}
+# smooth weighted round robin: cur is the running state, w the weights; returns the chosen index
+$fn:"sd_wrr_pick"(&[int64] cur, &[int64] w) -> uint64 {
+    $var: uint64 i <- 0; $var: int64 total <- 0; $var: uint64 best <- 0;
+    $while (i < w.len()) { cur[i] <- cur[i] + w[i]; total <- total + w[i]; $if (cur[i] > cur[best]) { best <- i; } i += 1; }
+    cur[best] <- cur[best] - total;
+    $ret best;
+}
+$fn:"sd_least_loaded"(&[uint64] load) -> uint64 {
+    $var: uint64 i <- 1; $var: uint64 best <- 0;
+    $while (i < load.len()) { $if (load[i] < load[best]) { best <- i; } i += 1; }
+    $ret best;
+}
+# bounded FIFO over caller words: [head, count] then items
+$fn:"sd_queue_push"(&[uint64] q, uint64 v) -> int64 {
+    $var: uint64 cap <- q.len() - 2;
+    $if (q[1] >= cap) { $ret ERR_SD_BAD_ARGUMENT; }
+    q[2 + (q[0] + q[1]) % cap] <- v; q[1] <- q[1] + 1; $ret SD_OK;
+}
+$fn:"sd_queue_pop"(&[uint64] q, &uint64 out) -> int64 {
+    $var: uint64 cap <- q.len() - 2;
+    $if (q[1] == 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    *out <- q[2 + q[0]]; q[0] <- (q[0] + 1) % cap; q[1] <- q[1] - 1; $ret SD_OK;
+}
+$fn:"sd_shard_of"(uint64 key, uint64 shards) -> uint64 { $ret sd_jump_hash(key, shards); }
+# exponential backoff in milliseconds with a cap
+$fn:"sd_backoff_ms"(uint64 attempt, uint64 base_ms, uint64 cap_ms) -> uint64 {
+    $var: uint64 d <- base_ms; $var: uint64 i <- 0;
+    $while (i < attempt && d < cap_ms) { d <- d * 2; i += 1; }
+    $if (d > cap_ms) { $ret cap_ms; }
+    $ret d;
+}
+# quorum size of n voters
+$fn:"sd_quorum"(uint64 n) -> uint64 { $ret n // 2 + 1; }
+# autoscaling target replicas: ceil(current * load / target)
+$fn:"sd_scale_target"(uint64 current, float64 load, float64 target) -> uint64 {
+    $var: float64 r <- (current as float64) * load / target; $var: uint64 n <- r as uint64;
+    $if ((n as float64) < r) { n += 1; }
+    $if (n == 0) { n <- 1; }
+    $ret n;
+}

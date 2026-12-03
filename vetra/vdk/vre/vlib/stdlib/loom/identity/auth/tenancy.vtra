@@ -1,0 +1,45 @@
+$lang: 6;
+# tenancy.vtra : Tenancy-hierarchy / Organization-tree & Scope-inheritance Engine (docs/std/loom, section 5.5): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_TNC_FAULT.
+# Functions: loom_tnc_fsm_next(st, ev) -> next state or -1; loom_tnc_symbol_count(); loom_tnc_symbol(i); one stub per documented method.
+$import: ../../errors/codes;
+$const: int64 LOOM_TNC_ORGNODETIER_ROOTORGANIZATION <- 0;
+$const: int64 LOOM_TNC_ORGNODETIER_DOMAINUNIT <- 1;
+$const: int64 LOOM_TNC_ORGNODETIER_SUBUNIT <- 2;
+$const: int64 LOOM_TNC_ORGNODETIER_WORKSPACEPROJECT <- 3;
+$const: int64 LOOM_TNC_TENANTLIFECYCLESTATUS_PROVISIONING <- 0;
+$const: int64 LOOM_TNC_TENANTLIFECYCLESTATUS_ACTIVE <- 1;
+$const: int64 LOOM_TNC_TENANTLIFECYCLESTATUS_SUSPENDEDBILLING <- 2;
+$const: int64 LOOM_TNC_TENANTLIFECYCLESTATUS_SUSPENDEDABUSE <- 3;
+$const: int64 LOOM_TNC_TENANTLIFECYCLESTATUS_ARCHIVING <- 4;
+$const: int64 LOOM_TNC_ST_PROVISIONING <- 0;
+$const: int64 LOOM_TNC_ST_ACTIVE <- 1;
+$const: int64 LOOM_TNC_ST_SUSPENDED <- 2;
+$const: int64 LOOM_TNC_ST_REPARENTING <- 3;
+$const: int64 LOOM_TNC_ST_ARCHIVING <- 4;
+$const: int64 LOOM_TNC_EV_BASELINE_APPLIED <- 0;
+$const: int64 LOOM_TNC_EV_HOLD_TRIGGERED <- 1;
+$const: int64 LOOM_TNC_EV_HOLD_LIFTED <- 2;
+$const: int64 LOOM_TNC_EV_CLOSURE_REBUILT <- 3;
+$const: int64 LOOM_TNC_EV_DELETED <- 4;
+$fn:"loom_tnc_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_TNC_ST_PROVISIONING && ev == LOOM_TNC_EV_BASELINE_APPLIED) { $ret LOOM_TNC_ST_ACTIVE; }
+    $if (st == LOOM_TNC_ST_ACTIVE && ev == LOOM_TNC_EV_HOLD_TRIGGERED) { $ret LOOM_TNC_ST_SUSPENDED; }
+    $if (st == LOOM_TNC_ST_SUSPENDED && ev == LOOM_TNC_EV_HOLD_LIFTED) { $ret LOOM_TNC_ST_ACTIVE; }
+    $if (st == LOOM_TNC_ST_REPARENTING && ev == LOOM_TNC_EV_CLOSURE_REBUILT) { $ret LOOM_TNC_ST_ACTIVE; }
+    $if (st == LOOM_TNC_ST_ARCHIVING && ev == LOOM_TNC_EV_DELETED) { $ret LOOM_TNC_ST_PROVISIONING; }
+    $ret -1;
+}
+$fn:"loom_tnc_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_tnc_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_tnc_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomTenancyHierarchyEngineConfig"; }
+    $if (i == 1) { $ret "LoomTenancyHierarchyEngineTicket"; }
+    $if (i == 2) { $ret "LoomTenancyHierarchyEngineTelemetry"; }
+    $if (i == 3) { $ret "TenancyHierarchyEngineExtension"; }
+    $if (i == 4) { $ret "LoomTenancyHierarchyEngine"; }
+    $ret "";
+}
+$fn:"loom_tnc_on_reparent_subtree"() -> int64 { $ret ERR_LOOM_TNC_FAULT; }
+$fn:"loom_tnc_bust_hierarchy_projections"() -> int64 { $ret ERR_LOOM_TNC_FAULT; }
+$fn:"loom_tnc_create_tenant_node"() -> int64 { $ret ERR_LOOM_TNC_FAULT; }
+$fn:"loom_tnc_suspend_subtree_cascade"() -> int64 { $ret ERR_LOOM_TNC_FAULT; }

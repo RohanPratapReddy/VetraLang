@@ -1,0 +1,48 @@
+$lang: 6;
+# coherence.vtra : Polyglot-persistence / Cross-engine-coherence & Cdc-projection Coordinator (docs/std/loom, section 8.5): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_COH_FAULT.
+# Functions: loom_coh_fsm_next(st, ev) -> next state or -1; loom_coh_symbol_count(); loom_coh_symbol(i); one stub per documented method.
+$import: ../../errors/codes;
+$const: int64 LOOM_COH_COHERENCEENGINETIER_AUTHORITATIVESQLPRIMARY <- 0;
+$const: int64 LOOM_COH_COHERENCEENGINETIER_VOLATILEKEYVALUECACHE <- 1;
+$const: int64 LOOM_COH_COHERENCEENGINETIER_ASYNCDOCUMENTPROJECTION <- 2;
+$const: int64 LOOM_COH_COHERENCEENGINETIER_CDCANALYTICSSTORE <- 3;
+$const: int64 LOOM_COH_PERSISTENCEENGINEKIND_POSTGRESPATRONI <- 0;
+$const: int64 LOOM_COH_PERSISTENCEENGINEKIND_VALKEYCLUSTER <- 1;
+$const: int64 LOOM_COH_PERSISTENCEENGINEKIND_MONGODOCUMENT <- 2;
+$const: int64 LOOM_COH_PERSISTENCEENGINEKIND_CLICKHOUSEOLAP <- 3;
+$const: int64 LOOM_COH_PERSISTENCEENGINEKIND_YUGABYTESQL <- 4;
+$const: int64 LOOM_COH_ST_ALIGNED <- 0;
+$const: int64 LOOM_COH_ST_BUSTING_CACHE <- 1;
+$const: int64 LOOM_COH_ST_LAG_DEGRADED <- 2;
+$const: int64 LOOM_COH_ST_REBUILDING_PROJECTION <- 3;
+$const: int64 LOOM_COH_ST_INVARIANT_FROZEN <- 4;
+$const: int64 LOOM_COH_EV_COMMIT_FLUSHED <- 0;
+$const: int64 LOOM_COH_EV_PROJECTING_ASYNC <- 1;
+$const: int64 LOOM_COH_EV_CAUGHT_UP <- 2;
+$const: int64 LOOM_COH_EV_PROJECTION_CLEAN <- 3;
+$const: int64 LOOM_COH_EV_RECONCILED <- 4;
+$fn:"loom_coh_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_COH_ST_ALIGNED && ev == LOOM_COH_EV_COMMIT_FLUSHED) { $ret LOOM_COH_ST_BUSTING_CACHE; }
+    $if (st == LOOM_COH_ST_BUSTING_CACHE && ev == LOOM_COH_EV_PROJECTING_ASYNC) { $ret LOOM_COH_ST_ALIGNED; }
+    $if (st == LOOM_COH_ST_LAG_DEGRADED && ev == LOOM_COH_EV_CAUGHT_UP) { $ret LOOM_COH_ST_ALIGNED; }
+    $if (st == LOOM_COH_ST_REBUILDING_PROJECTION && ev == LOOM_COH_EV_PROJECTION_CLEAN) { $ret LOOM_COH_ST_ALIGNED; }
+    $if (st == LOOM_COH_ST_INVARIANT_FROZEN && ev == LOOM_COH_EV_RECONCILED) { $ret LOOM_COH_ST_ALIGNED; }
+    $ret -1;
+}
+$fn:"loom_coh_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_coh_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_coh_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomPolyglotCoherenceCoordConfig"; }
+    $if (i == 1) { $ret "LoomPolyglotCoherenceCoordTicket"; }
+    $if (i == 2) { $ret "LoomPolyglotCoherenceCoordTelemetry"; }
+    $if (i == 3) { $ret "PolyglotCoherenceCoordExtension"; }
+    $if (i == 4) { $ret "LoomPolyglotCoherenceCoord"; }
+    $ret "";
+}
+$fn:"loom_coh_on_post_commit_bust"() -> int64 { $ret ERR_LOOM_COH_FAULT; }
+$fn:"loom_coh_on_async_project"() -> int64 { $ret ERR_LOOM_COH_FAULT; }
+$fn:"loom_coh_on_rebuild_from_truth"() -> int64 { $ret ERR_LOOM_COH_FAULT; }
+$fn:"loom_coh_provision_polyglot_stack"() -> int64 { $ret ERR_LOOM_COH_FAULT; }
+$fn:"loom_coh_commit_truth_and_ordered_bust"() -> int64 { $ret ERR_LOOM_COH_FAULT; }
+$fn:"loom_coh_run_cross_engine_invariants"() -> int64 { $ret ERR_LOOM_COH_FAULT; }
+$fn:"loom_coh_deprovision_reverse_dag"() -> int64 { $ret ERR_LOOM_COH_FAULT; }

@@ -1,58 +1,35 @@
 $lang: 6;
-# ============================================================================
-# PACKAGE FACADE (vetra/lib/_base/loom/vpi.vtra)
-# Spec: docs/std/{backend,crypto,db,devtools,file,graphics-flow,graphs,loom,math,ml-dl,net,science}/std-*-library.md; docs/adv-math-calc/ (23 rule-tree containers + GST)
-# ============================================================================
-
-$pub $module: core;
-$pub $module: fabric_exec_channels_mem;
-$pub $module: consensus_net_id_build_obs;
-$pub $module: sysdgn_mesh_dcompute;
-$pub $module: loom_polyglot;
-
-$const: str BASE_LOOM_PKG_NAME <- "std_base_loom";
-$const: uint32 BASE_LOOM_REEXPORT_COUNT <- 63;
-
-# --- Exhaustive Selective Import from ./core (17 public symbols) ---
-$import: ./core::{
-    LOOM_ABI_VERSION, LOOM_DEFAULT_HEARTBEAT_MS, LOOM_DEFAULT_ELECTION_MS,
-    LOOM_MAX_CLUSTER_NODES, LOOM_RING_SLOTS_DEFAULT, LOOM_MAGLEV_TABLE_PRIME, LoomError,
-    HlcHybridLogicalClock, LoomQosClass, LoomNodeDescriptor, LoomQosPolicy, LoomClusterLink,
-    LoomLeaseToken, loom_hlc_compare, loom_error_in_band, loom_quorum_majority,
-    loom_core_smoke_test
-};
-
-# --- Exhaustive Selective Import from ./fabric_exec_channels_mem (9 public symbols) ---
-$import: ./fabric_exec_channels_mem::{
-    LoomClusterBlueprintTopology, LoomDistributedActorSupervisor, LoomCreditDataflowPipeline,
-    LoomChandyLamportSnapshot, LoomRdmaShmRingChannel, LoomExactlyOncePubSubBroker,
-    LoomPgasDistributedMemory, LoomReedSolomonErasureStore,
-    loom_fabric_exec_channels_mem_smoke_test
-};
-
-# --- Exhaustive Selective Import from ./consensus_net_id_build_obs (12 public symbols) ---
-$import: ./consensus_net_id_build_obs::{
-    LoomRaftJointConsensus, LoomMultiPaxosCoordinator, LoomPbftThreePhaseEngine,
-    LoomFencingLeaseManager, LoomSwimGossipDetector, LoomCrdtOrSetLwwState,
-    LoomSpiffeSvidRotator, LoomMaglevMeshRouter, LoomRbeActionCache, LoomCanaryRolloutGovernor,
-    LoomHdrLatencyNemesisSim, loom_consensus_net_id_build_obs_smoke_test
-};
-
-# --- Exhaustive Selective Import from ./sysdgn_mesh_dcompute (11 public symbols) ---
-$import: ./sysdgn_mesh_dcompute::{
-    SysdgnL4L7LoadBalancer, SysdgnRateLimitApiGateway, SysdgnCdnEdgeHierarchy,
-    SysdgnConsistentHashDbRouter, SysdgnEventSourcingCqrs, SysdgnWorkerAuctionDaemon,
-    SysdgnSparkStageDagScheduler, SysdgnRingAllReduceCoordinator, SysdgnMeshCircuitBreaker,
-    SysdgnServiceMeshRetryPolicy, loom_sysdgn_mesh_dcompute_smoke_test
-};
-
-# --- Exhaustive Selective Import from ./loom_polyglot (14 public symbols) ---
-$import: ./loom_polyglot::{
-    GoKubeReconcileLoop, GoEtcdRaftWal, RustOpenRaftLogState, JavaFlinkWatermarkBarrier,
-    JavaZookeeperWatchTree, CppSeastarReactorShard, PyRayObjectStoreRef, ErlangOtpSupervisorTree,
-    GoConsulServiceCatalog, RustTonicInterceptor, JavaKafkaPartitionReplica,
-    JavaAkkaClusterCoordinator, LoomMultiClusterFederation, loom_loom_polyglot_smoke_test
-};
-
-$export: $all;
+# vpi.vtra : the std loom package: every part is a child package with its own vpi.vtra.
+$pub $module: architecture;
+$pub $module: blueprints;
+$pub $module: build_deploy;
+$pub $module: channels;
+$pub $module: compilers;
+$pub $module: consensus;
+$pub $module: errors;
+$pub $module: execution;
+$pub $module: identity;
+$pub $module: memory;
+$pub $module: messaging;
+$pub $module: networking;
+$pub $module: observability;
+$pub $module: pipelines;
+$pub $module: storage;
+$pub $module: testing;
+$pub $module: reference_tables;
+$pub $module: sysdgn;
+# exports: begin
+$export: { LoomDeadline, LoomCancelToken, LoomSpanId, LOOM_VERSION_MAJOR, LoomBpGate, LoomBuildDeployPart, LoomDeployerPart,
+    LoomBuildFactoryPart, LoomModelFloorPart, loom_chn_fsm_next, loom_chn_fsm_error, loom_chn_symbol_count, loom_chn_symbol,
+    LoomCompilersPart, LoomConfigPart, LoomSimPart, LoomPluginPart, loom_clk_fsm_next, loom_clk_fsm_error, loom_clk_symbol_count,
+    loom_clk_symbol, ERR_LOOM_INVALID_CONFIG, ERR_LOOM_DEADLINE_EXCEEDED, ERR_LOOM_CANCELLED, ERR_LOOM_BACKPRESSURE_FULL,
+    loom_wrk_fsm_next, loom_wrk_fsm_error, loom_wrk_symbol_count, loom_wrk_symbol, loom_exp_eq, loom_export_total,
+    loom_export_kind_count, loom_export_kind_name, loom_sec_fsm_next, loom_sec_fsm_error, loom_sec_symbol_count, loom_sec_symbol,
+    loom_alc_fsm_next, loom_alc_fsm_error, loom_alc_symbol_count, loom_alc_symbol, loom_hwb_fsm_next, loom_hwb_fsm_error,
+    loom_hwb_symbol_count, loom_hwb_symbol, loom_mig_count, loom_mig_lang_count, loom_mig_abstraction, loom_mig_equiv,
+    loom_gkp_fsm_next, loom_gkp_fsm_error, loom_gkp_symbol_count, loom_gkp_symbol, LoomObservabilityPart, LoomTelemetryPart,
+    LoomMeterPart, LoomAuditorPart, loom_own_eq, loom_own_count, loom_own_module, loom_own_class, loom_dag_fsm_next,
+    loom_dag_fsm_error, loom_dag_symbol_count, loom_dag_symbol, loom_sto_fsm_next, loom_sto_fsm_error, loom_sto_symbol_count,
+    loom_sto_symbol, loom_test_stale_writer, loom_test_idempotency, loom_test_latch, loom_test_fsm_total, ERR_RATE_LIMITED,
+    ERR_RUN_ORPHAN, ERR_CROSS_TENANT, ERR_FENCED_EPOCH };
 # exports: end

@@ -1,0 +1,43 @@
+$lang: 6;
+# controller.vtra : Controller (docs/std/loom, section 1.4): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_CTL_FAULT.
+# Functions: loom_ctl_fsm_next(st, ev) -> next state or -1; loom_ctl_symbol_count(); loom_ctl_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_CTL_CONTROLLAWKIND_THRESHOLDHYSTERESIS <- 0;
+$const: int64 LOOM_CTL_CONTROLLAWKIND_PIDFEEDBACK <- 1;
+$const: int64 LOOM_CTL_CONTROLLAWKIND_CONSTRAINEDMPC <- 2;
+$const: int64 LOOM_CTL_CONTROLLAWKIND_DECLARATIVERECONCILE <- 3;
+$const: int64 LOOM_CTL_CONTROLLERDEGRADEMODE_CLOSEDLOOP <- 0;
+$const: int64 LOOM_CTL_CONTROLLERDEGRADEMODE_DRYRUNSHADOW <- 1;
+$const: int64 LOOM_CTL_CONTROLLERDEGRADEMODE_SAFEHOLDOPENLOOP <- 2;
+$const: int64 LOOM_CTL_CONTROLLERDEGRADEMODE_FROZENINVARIANT <- 3;
+$const: int64 LOOM_CTL_ST_CALIBRATING <- 0;
+$const: int64 LOOM_CTL_ST_RECONCILING <- 1;
+$const: int64 LOOM_CTL_ST_FROZEN <- 2;
+$const: int64 LOOM_CTL_ST_DEGRADED_HOLD <- 3;
+$const: int64 LOOM_CTL_ST_STOPPED <- 4;
+$const: int64 LOOM_CTL_EV_BASELINE_LOCKED <- 0;
+$const: int64 LOOM_CTL_EV_INVARIANT_VIOLATED <- 1;
+$const: int64 LOOM_CTL_EV_INVARIANT_CLEARED <- 2;
+$const: int64 LOOM_CTL_EV_SENSORS_RESTORED <- 3;
+$const: int64 LOOM_CTL_EV_RESTARTED <- 4;
+$fn:"loom_ctl_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_CTL_ST_CALIBRATING && ev == LOOM_CTL_EV_BASELINE_LOCKED) { $ret LOOM_CTL_ST_RECONCILING; }
+    $if (st == LOOM_CTL_ST_RECONCILING && ev == LOOM_CTL_EV_INVARIANT_VIOLATED) { $ret LOOM_CTL_ST_FROZEN; }
+    $if (st == LOOM_CTL_ST_FROZEN && ev == LOOM_CTL_EV_INVARIANT_CLEARED) { $ret LOOM_CTL_ST_RECONCILING; }
+    $if (st == LOOM_CTL_ST_DEGRADED_HOLD && ev == LOOM_CTL_EV_SENSORS_RESTORED) { $ret LOOM_CTL_ST_RECONCILING; }
+    $if (st == LOOM_CTL_ST_STOPPED && ev == LOOM_CTL_EV_RESTARTED) { $ret LOOM_CTL_ST_CALIBRATING; }
+    $ret -1;
+}
+$fn:"loom_ctl_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_ctl_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_ctl_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomControllerConfig"; }
+    $if (i == 1) { $ret "LoomControllerTicket"; }
+    $if (i == 2) { $ret "LoomControllerTelemetry"; }
+    $if (i == 3) { $ret "ControllerExtension"; }
+    $if (i == 4) { $ret "LoomController"; }
+    $ret "";
+}
+$fn:"loom_ctl_apply_actuation"() -> int64 { $ret ERR_LOOM_CTL_FAULT; }
+$fn:"loom_ctl_run_reconcile_tick"() -> int64 { $ret ERR_LOOM_CTL_FAULT; }
+$fn:"loom_ctl_execute_patch_wave"() -> int64 { $ret ERR_LOOM_CTL_FAULT; }

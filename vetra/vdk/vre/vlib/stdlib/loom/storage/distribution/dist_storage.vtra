@@ -1,0 +1,46 @@
+$lang: 6;
+# dist_storage.vtra : Distributed-storage / Object-block-nvmeof & Placement-group Engine (docs/std/loom, section 8.7): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_DST_FAULT.
+# Functions: loom_dst_fsm_next(st, ev) -> next state or -1; loom_dst_symbol_count(); loom_dst_symbol(i); one stub per documented method.
+$import: ../../errors/codes;
+$const: int64 LOOM_DST_STORAGEDATACLASS_RBDBLOCKVOLUME <- 1;
+$const: int64 LOOM_DST_STORAGEDATACLASS_NVMEOFTARGET <- 2;
+$const: int64 LOOM_DST_STORAGEDATACLASS_CONSISTENTDURABLEKV <- 3;
+$const: int64 LOOM_DST_VOLUMEFENCESTATE_AVAILABLE <- 0;
+$const: int64 LOOM_DST_VOLUMEFENCESTATE_ATTACHEDFENCED <- 1;
+$const: int64 LOOM_DST_VOLUMEFENCESTATE_SUSPENDEDRESIZING <- 2;
+$const: int64 LOOM_DST_VOLUMEFENCESTATE_DELETEDRECLAIMED <- 3;
+$const: int64 LOOM_DST_ST_HEALTHY_PGS <- 0;
+$const: int64 LOOM_DST_ST_REPAIRING_REPLICAS <- 1;
+$const: int64 LOOM_DST_ST_VOL_FENCING <- 2;
+$const: int64 LOOM_DST_ST_TENANT_DELETES_PAUSED <- 3;
+$const: int64 LOOM_DST_ST_NODE_DRAINING <- 4;
+$const: int64 LOOM_DST_EV_PG_DEGRADED <- 0;
+$const: int64 LOOM_DST_EV_CLEAN_ACTIVE <- 1;
+$const: int64 LOOM_DST_EV_ZOMBIE_FENCED <- 2;
+$const: int64 LOOM_DST_EV_ADMIN_CLEARED <- 3;
+$const: int64 LOOM_DST_EV_OSD_EMPTIED <- 4;
+$fn:"loom_dst_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_DST_ST_HEALTHY_PGS && ev == LOOM_DST_EV_PG_DEGRADED) { $ret LOOM_DST_ST_REPAIRING_REPLICAS; }
+    $if (st == LOOM_DST_ST_REPAIRING_REPLICAS && ev == LOOM_DST_EV_CLEAN_ACTIVE) { $ret LOOM_DST_ST_HEALTHY_PGS; }
+    $if (st == LOOM_DST_ST_VOL_FENCING && ev == LOOM_DST_EV_ZOMBIE_FENCED) { $ret LOOM_DST_ST_HEALTHY_PGS; }
+    $if (st == LOOM_DST_ST_TENANT_DELETES_PAUSED && ev == LOOM_DST_EV_ADMIN_CLEARED) { $ret LOOM_DST_ST_HEALTHY_PGS; }
+    $if (st == LOOM_DST_ST_NODE_DRAINING && ev == LOOM_DST_EV_OSD_EMPTIED) { $ret LOOM_DST_ST_HEALTHY_PGS; }
+    $ret -1;
+}
+$fn:"loom_dst_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_dst_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_dst_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomDistributedClusterStorageConfig"; }
+    $if (i == 1) { $ret "LoomDistributedClusterStorageTicket"; }
+    $if (i == 2) { $ret "LoomDistributedClusterStorageTelemetry"; }
+    $if (i == 3) { $ret "DistributedClusterStorageExtension"; }
+    $if (i == 4) { $ret "LoomDistributedClusterStorage"; }
+    $ret "";
+}
+$fn:"loom_dst_on_put_object_cas"() -> int64 { $ret ERR_LOOM_DST_FAULT; }
+$fn:"loom_dst_on_attach_block_fenced"() -> int64 { $ret ERR_LOOM_DST_FAULT; }
+$fn:"loom_dst_on_export_cdc_reindex_snap"() -> int64 { $ret ERR_LOOM_DST_FAULT; }
+$fn:"loom_dst_upsert_bucket_worm_spec"() -> int64 { $ret ERR_LOOM_DST_FAULT; }
+$fn:"loom_dst_batch_atomic_kv"() -> int64 { $ret ERR_LOOM_DST_FAULT; }
+$fn:"loom_dst_repair_degraded_pg_replica"() -> int64 { $ret ERR_LOOM_DST_FAULT; }
+$fn:"loom_dst_enable_cdc_source_table"() -> int64 { $ret ERR_LOOM_DST_FAULT; }

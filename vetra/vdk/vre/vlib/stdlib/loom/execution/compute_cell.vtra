@@ -1,0 +1,45 @@
+$lang: 6;
+# compute_cell.vtra : Distributed-compute-cell / Three-mode-coordinator / Gang-scheduler & Accelerator-fabric Engine (docs/std/loom, section 1.11): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_CELL_FAULT.
+# Functions: loom_cell_fsm_next(st, ev) -> next state or -1; loom_cell_symbol_count(); loom_cell_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_CELL_CELLCOORDMODE_ISOLATEDSTANDALONE <- 0;
+$const: int64 LOOM_CELL_CELLCOORDMODE_CENTRALIZEDLEADERRAFT <- 1;
+$const: int64 LOOM_CELL_CELLCOORDMODE_DECENTRALIZEDQUORUMSWIM <- 2;
+$const: int64 LOOM_CELL_ACCELERATORSHAREMODE_EXCLUSIVEWHOLE <- 0;
+$const: int64 LOOM_CELL_ACCELERATORSHAREMODE_MIGSPATIAL <- 1;
+$const: int64 LOOM_CELL_ACCELERATORSHAREMODE_TIMESLICED <- 2;
+$const: int64 LOOM_CELL_ACCELERATORSHAREMODE_QUARANTINED <- 3;
+$const: int64 LOOM_CELL_ST_ISOLATED <- 0;
+$const: int64 LOOM_CELL_ST_FORMING_QUORUM <- 1;
+$const: int64 LOOM_CELL_ST_SERVING_CELL <- 2;
+$const: int64 LOOM_CELL_ST_DEGRADED_RELEVEL <- 3;
+$const: int64 LOOM_CELL_ST_HANDING_OFF <- 4;
+$const: int64 LOOM_CELL_EV_CELL_JOINED <- 0;
+$const: int64 LOOM_CELL_EV_QUORUM_LOCKED <- 1;
+$const: int64 LOOM_CELL_EV_ECC_OR_CORDONED <- 2;
+$const: int64 LOOM_CELL_EV_DEVICE_HEALTHY <- 3;
+$const: int64 LOOM_CELL_EV_HANDOFF_COMMITTED <- 4;
+$fn:"loom_cell_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_CELL_ST_ISOLATED && ev == LOOM_CELL_EV_CELL_JOINED) { $ret LOOM_CELL_ST_FORMING_QUORUM; }
+    $if (st == LOOM_CELL_ST_FORMING_QUORUM && ev == LOOM_CELL_EV_QUORUM_LOCKED) { $ret LOOM_CELL_ST_SERVING_CELL; }
+    $if (st == LOOM_CELL_ST_SERVING_CELL && ev == LOOM_CELL_EV_ECC_OR_CORDONED) { $ret LOOM_CELL_ST_DEGRADED_RELEVEL; }
+    $if (st == LOOM_CELL_ST_DEGRADED_RELEVEL && ev == LOOM_CELL_EV_DEVICE_HEALTHY) { $ret LOOM_CELL_ST_SERVING_CELL; }
+    $if (st == LOOM_CELL_ST_HANDING_OFF && ev == LOOM_CELL_EV_HANDOFF_COMMITTED) { $ret LOOM_CELL_ST_SERVING_CELL; }
+    $ret -1;
+}
+$fn:"loom_cell_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_cell_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_cell_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomDistributedComputeCellConfig"; }
+    $if (i == 1) { $ret "LoomDistributedComputeCellTicket"; }
+    $if (i == 2) { $ret "LoomDistributedComputeCellTelemetry"; }
+    $if (i == 3) { $ret "DistributedComputeCellExtension"; }
+    $if (i == 4) { $ret "LoomDistributedComputeCell"; }
+    $ret "";
+}
+$fn:"loom_cell_on_dcompute_transition"() -> int64 { $ret ERR_LOOM_CELL_FAULT; }
+$fn:"loom_cell_on_ecc_xid_fault"() -> int64 { $ret ERR_LOOM_CELL_FAULT; }
+$fn:"loom_cell_setup_collective_fabric"() -> int64 { $ret ERR_LOOM_CELL_FAULT; }
+$fn:"loom_cell_admit_gang_gather"() -> int64 { $ret ERR_LOOM_CELL_FAULT; }
+$fn:"loom_cell_cordon_and_handoff_task"() -> int64 { $ret ERR_LOOM_CELL_FAULT; }
+$fn:"loom_cell_step_down_coordinator"() -> int64 { $ret ERR_LOOM_CELL_FAULT; }

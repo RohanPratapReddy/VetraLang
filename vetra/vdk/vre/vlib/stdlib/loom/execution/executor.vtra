@@ -1,0 +1,45 @@
+$lang: 6;
+# executor.vtra : Executor / Runtime (docs/std/loom, section 1.7): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_EXE_FAULT.
+# Functions: loom_exe_fsm_next(st, ev) -> next state or -1; loom_exe_symbol_count(); loom_exe_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_EXE_RUNTIMETHREADINGMODEL_THREADPERCORE <- 0;
+$const: int64 LOOM_EXE_RUNTIMETHREADINGMODEL_MULTITHREADWORKSTEAL <- 1;
+$const: int64 LOOM_EXE_RUNTIMETHREADINGMODEL_POLYGLOTFOURLANE <- 2;
+$const: int64 LOOM_EXE_RUNTIMETHREADINGMODEL_HYBRIDSYNCASYNC <- 3;
+$const: int64 LOOM_EXE_EXPOSURELEVEL_EXPOSENONE <- 0;
+$const: int64 LOOM_EXE_EXPOSURELEVEL_EXPOSEINTERNAL <- 1;
+$const: int64 LOOM_EXE_EXPOSURELEVEL_EXPOSEPUBLIC <- 2;
+$const: int64 LOOM_EXE_EXPOSURELEVEL_KILLSWITCHED <- 3;
+$const: int64 LOOM_EXE_ST_BOOTING <- 0;
+$const: int64 LOOM_EXE_ST_RUNNING <- 1;
+$const: int64 LOOM_EXE_ST_KILL_SWITCHED <- 2;
+$const: int64 LOOM_EXE_ST_DRAINING <- 3;
+$const: int64 LOOM_EXE_ST_STOPPED <- 4;
+$const: int64 LOOM_EXE_EV_RUNTIME_READY <- 0;
+$const: int64 LOOM_EXE_EV_KILL_SWITCH_FIRED <- 1;
+$const: int64 LOOM_EXE_EV_EXPOSURE_RESTORED <- 2;
+$const: int64 LOOM_EXE_EV_ALL_DRAINED <- 3;
+$const: int64 LOOM_EXE_EV_RESTARTED <- 4;
+$fn:"loom_exe_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_EXE_ST_BOOTING && ev == LOOM_EXE_EV_RUNTIME_READY) { $ret LOOM_EXE_ST_RUNNING; }
+    $if (st == LOOM_EXE_ST_RUNNING && ev == LOOM_EXE_EV_KILL_SWITCH_FIRED) { $ret LOOM_EXE_ST_KILL_SWITCHED; }
+    $if (st == LOOM_EXE_ST_KILL_SWITCHED && ev == LOOM_EXE_EV_EXPOSURE_RESTORED) { $ret LOOM_EXE_ST_RUNNING; }
+    $if (st == LOOM_EXE_ST_DRAINING && ev == LOOM_EXE_EV_ALL_DRAINED) { $ret LOOM_EXE_ST_STOPPED; }
+    $if (st == LOOM_EXE_ST_STOPPED && ev == LOOM_EXE_EV_RESTARTED) { $ret LOOM_EXE_ST_BOOTING; }
+    $ret -1;
+}
+$fn:"loom_exe_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_exe_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_exe_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomExecutorConfig"; }
+    $if (i == 1) { $ret "LoomExecutorTicket"; }
+    $if (i == 2) { $ret "LoomExecutorTelemetry"; }
+    $if (i == 3) { $ret "ExecutorExtension"; }
+    $if (i == 4) { $ret "LoomExecutor"; }
+    $ret "";
+}
+$fn:"loom_exe_on_spawn_hook"() -> int64 { $ret ERR_LOOM_EXE_FAULT; }
+$fn:"loom_exe_on_panic_isolate"() -> int64 { $ret ERR_LOOM_EXE_FAULT; }
+$fn:"loom_exe_bridge_polyglot_lane"() -> int64 { $ret ERR_LOOM_EXE_FAULT; }
+$fn:"loom_exe_engage_exposure_killswitch"() -> int64 { $ret ERR_LOOM_EXE_FAULT; }
+$fn:"loom_exe_drain_and_detect_leaks"() -> int64 { $ret ERR_LOOM_EXE_FAULT; }

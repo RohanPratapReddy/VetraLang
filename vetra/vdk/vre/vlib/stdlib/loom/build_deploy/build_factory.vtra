@@ -1,0 +1,64 @@
+$lang: 6;
+# build_factory.vtra : Build-factory / Hermetic-sandbox / Supply-chain & Artifact-admission Engine (doc section 11.2): archetype data, typed FSM, method table, config check, part trait impl.
+$import: ../errors;
+$import: ./common;
+
+$fn:"loom_build_factory_error"() -> int64 { $ret ERR_LOOM_BLD_FAULT; }
+$fn:"loom_build_factory_pillars"() -> uint64 { $ret 12; }
+$fn:"loom_build_factory_tier"() -> uint64 { $ret 5; }
+$fn:"loom_build_factory_send"() -> bool { $ret true; }
+$fn:"loom_build_factory_sync"() -> bool { $ret true; }
+$fn:"loom_build_factory_fsm_name"() -> &[uint8] { $ret "loom_bld_fsm"; }
+$fn:"loom_build_factory_state_count"() -> uint64 { $ret 5; }
+$fn:"loom_build_factory_state_name"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "state_bld_warm_pool_ready"; }
+    $if (i == 1) { $ret "state_bld_building_hermetic"; }
+    $if (i == 2) { $ret "state_bld_scanning_admitting"; }
+    $if (i == 3) { $ret "state_bld_published_p"; }
+    $if (i == 4) { $ret "state_bld_quarantined_revoked"; }
+    $ret "";
+}
+$fn:"loom_build_factory_state_index"(&[uint8] name) -> int64 {
+    $if (loom_str_eq(name, "state_bld_warm_pool_ready")) { $ret 0; }
+    $if (loom_str_eq(name, "state_bld_building_hermetic")) { $ret 1; }
+    $if (loom_str_eq(name, "state_bld_scanning_admitting")) { $ret 2; }
+    $if (loom_str_eq(name, "state_bld_published_p")) { $ret 3; }
+    $if (loom_str_eq(name, "state_bld_quarantined_revoked")) { $ret 4; }
+    $ret 0 - 1;
+}
+$fn:"loom_build_factory_transition_count"() -> uint64 { $ret 5; }
+# one event from a state: sets *to, else the registered invalid transition error
+$fn:"loom_build_factory_step"(uint64 from, &[uint8] event, &uint64 to) -> int64 {
+    $if (from == 0 && loom_str_eq(event, "build_dequeued")) { *to <- 1; $ret 0; }
+    $if (from == 1 && loom_str_eq(event, "build_finished")) { *to <- 2; $ret 0; }
+    $if (from == 2 && loom_str_eq(event, "admitted_signed")) { *to <- 3; $ret 0; }
+    $if (from == 3 && loom_str_eq(event, "cve_zero_day_hit")) { *to <- 4; $ret 0; }
+    $if (from == 4 && loom_str_eq(event, "gc_reclaimed")) { *to <- 0; $ret 0; }
+    $ret ERR_LOOM_FSM_INVALID_TRANSITION;
+}
+$fn:"loom_build_factory_method_count"() -> uint64 { $ret 5; }
+$fn:"loom_build_factory_method_name"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "new"; }
+    $if (i == 1) { $ret "refill_or_drain_warm_vm_pool"; }
+    $if (i == 2) { $ret "two_step_push_and_admit"; }
+    $if (i == 3) { $ret "rescan_stored_and_quarantine"; }
+    $if (i == 4) { $ret "telemetry"; }
+    $ret "";
+}
+$fn:"loom_build_factory_method_async"(uint64 i) -> bool {
+    $if (i == 1) { $ret true; }
+    $if (i == 2) { $ret true; }
+    $if (i == 3) { $ret true; }
+    $ret false;
+}
+# typed configuration bound of the engine config: permits and deadline must be positive
+$fn:"loom_build_factory_validate"(uint64 max_inflight_permits, uint64 default_deadline_ms) -> int64 {
+    $if (max_inflight_permits == 0 || default_deadline_ms == 0) { $ret ERR_LOOM_INVALID_CONFIG; }
+    $ret 0;
+}
+
+$struct: LoomBuildFactoryPart { uint64 epoch; }
+$impl: LoomBuildDeployPart for LoomBuildFactoryPart {
+    $fn:"part_name"(&LoomBuildFactoryPart self) -> &[uint8] { $ret "build_factory"; }
+    $fn:"part_error"(&LoomBuildFactoryPart self) -> int64 { $ret ERR_LOOM_BLD_FAULT; }
+}

@@ -1,0 +1,44 @@
+$lang: 6;
+# oracle.vtra : Oracle / External-truth / Quorum-aggregator & Verifiable-randomness Bridge (docs/std/loom, section 9.2): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_ORC_FAULT.
+# Functions: loom_orc_fsm_next(st, ev) -> next state or -1; loom_orc_symbol_count(); loom_orc_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_ORC_ORACLEAGGREGATIONMATH_MEDIAN <- 0;
+$const: int64 LOOM_ORC_ORACLEAGGREGATIONMATH_TRIMMEDMEAN <- 1;
+$const: int64 LOOM_ORC_ORACLEAGGREGATIONMATH_WEIGHTEDQUORUMMODE <- 2;
+$const: int64 LOOM_ORC_ORACLEAGGREGATIONMATH_MINMAXBOUNDED <- 3;
+$const: int64 LOOM_ORC_ORACLESIGNATURESCHEME_MULTISIGMOFN <- 0;
+$const: int64 LOOM_ORC_ORACLESIGNATURESCHEME_FROSTTHRESHOLDSCHNORR <- 1;
+$const: int64 LOOM_ORC_ORACLESIGNATURESCHEME_DRANDVRFBEACON <- 2;
+$const: int64 LOOM_ORC_ST_IDLE_SCHEDULED <- 0;
+$const: int64 LOOM_ORC_ST_OBSERVING_SOURCES <- 1;
+$const: int64 LOOM_ORC_ST_COLLECTING_QUORUM <- 2;
+$const: int64 LOOM_ORC_ST_CIRCUIT_BROKEN_HALT <- 3;
+$const: int64 LOOM_ORC_ST_PUBLISHED <- 4;
+$const: int64 LOOM_ORC_EV_REFRESH_TICK <- 0;
+$const: int64 LOOM_ORC_EV_PROPOSAL_FORMED <- 1;
+$const: int64 LOOM_ORC_EV_QUORUM_SIGNED <- 2;
+$const: int64 LOOM_ORC_EV_DEVIATION_CLEARED <- 3;
+$const: int64 LOOM_ORC_EV_NEXT_TICK <- 4;
+$fn:"loom_orc_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_ORC_ST_IDLE_SCHEDULED && ev == LOOM_ORC_EV_REFRESH_TICK) { $ret LOOM_ORC_ST_OBSERVING_SOURCES; }
+    $if (st == LOOM_ORC_ST_OBSERVING_SOURCES && ev == LOOM_ORC_EV_PROPOSAL_FORMED) { $ret LOOM_ORC_ST_COLLECTING_QUORUM; }
+    $if (st == LOOM_ORC_ST_COLLECTING_QUORUM && ev == LOOM_ORC_EV_QUORUM_SIGNED) { $ret LOOM_ORC_ST_PUBLISHED; }
+    $if (st == LOOM_ORC_ST_CIRCUIT_BROKEN_HALT && ev == LOOM_ORC_EV_DEVIATION_CLEARED) { $ret LOOM_ORC_ST_IDLE_SCHEDULED; }
+    $if (st == LOOM_ORC_ST_PUBLISHED && ev == LOOM_ORC_EV_NEXT_TICK) { $ret LOOM_ORC_ST_IDLE_SCHEDULED; }
+    $ret -1;
+}
+$fn:"loom_orc_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_orc_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_orc_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomOracleQuorumBridgeConfig"; }
+    $if (i == 1) { $ret "LoomOracleQuorumBridgeTicket"; }
+    $if (i == 2) { $ret "LoomOracleQuorumBridgeTelemetry"; }
+    $if (i == 3) { $ret "OracleQuorumBridgeExtension"; }
+    $if (i == 4) { $ret "LoomOracleQuorumBridge"; }
+    $ret "";
+}
+$fn:"loom_orc_participate_member_round"() -> int64 { $ret ERR_LOOM_ORC_FAULT; }
+$fn:"loom_orc_define_feed_declarative"() -> int64 { $ret ERR_LOOM_ORC_FAULT; }
+$fn:"loom_orc_drive_two_round_oracle_round"() -> int64 { $ret ERR_LOOM_ORC_FAULT; }
+$fn:"loom_orc_read_verified_drand_round"() -> int64 { $ret ERR_LOOM_ORC_FAULT; }
+$fn:"loom_orc_subscribe_fact_stream"() -> int64 { $ret ERR_LOOM_ORC_FAULT; }

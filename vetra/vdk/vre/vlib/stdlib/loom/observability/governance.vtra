@@ -1,0 +1,66 @@
+$lang: 6;
+# governance.vtra : Resource-governance / Quota-hierarchy / Landing-zone & Iac-lifecycle Manager (doc section 12.6): archetype data, typed FSM, method table, config check, part trait impl.
+$import: ../errors;
+$import: ./common;
+
+$fn:"loom_governance_error"() -> int64 { $ret ERR_LOOM_GOV_FAULT; }
+$fn:"loom_governance_pillars"() -> uint64 { $ret 12; }
+$fn:"loom_governance_tier"() -> uint64 { $ret 5; }
+$fn:"loom_governance_send"() -> bool { $ret true; }
+$fn:"loom_governance_sync"() -> bool { $ret true; }
+$fn:"loom_governance_fsm_name"() -> &[uint8] { $ret "loom_gov_fsm"; }
+$fn:"loom_governance_state_count"() -> uint64 { $ret 5; }
+$fn:"loom_governance_state_name"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "state_gov_compliant_active"; }
+    $if (i == 1) { $ret "state_gov_drifted_flagged"; }
+    $if (i == 2) { $ret "state_gov_pending_quota_raise"; }
+    $if (i == 3) { $ret "state_gov_locked_protected"; }
+    $if (i == 4) { $ret "state_gov_retiring_lifecycle"; }
+    $ret "";
+}
+$fn:"loom_governance_state_index"(&[uint8] name) -> int64 {
+    $if (loom_str_eq(name, "state_gov_compliant_active")) { $ret 0; }
+    $if (loom_str_eq(name, "state_gov_drifted_flagged")) { $ret 1; }
+    $if (loom_str_eq(name, "state_gov_pending_quota_raise")) { $ret 2; }
+    $if (loom_str_eq(name, "state_gov_locked_protected")) { $ret 3; }
+    $if (loom_str_eq(name, "state_gov_retiring_lifecycle")) { $ret 4; }
+    $ret 0 - 1;
+}
+$fn:"loom_governance_transition_count"() -> uint64 { $ret 5; }
+# one event from a state: sets *to, else the registered invalid transition error
+$fn:"loom_governance_step"(uint64 from, &[uint8] event, &uint64 to) -> int64 {
+    $if (from == 0 && loom_str_eq(event, "drift_or_non_tag")) { *to <- 1; $ret 0; }
+    $if (from == 1 && loom_str_eq(event, "reconciled")) { *to <- 0; $ret 0; }
+    $if (from == 2 && loom_str_eq(event, "approver_signed")) { *to <- 0; $ret 0; }
+    $if (from == 3 && loom_str_eq(event, "dual_unlocked")) { *to <- 0; $ret 0; }
+    $if (from == 4 && loom_str_eq(event, "decommissioned")) { *to <- 0; $ret 0; }
+    $ret ERR_LOOM_FSM_INVALID_TRANSITION;
+}
+$fn:"loom_governance_method_count"() -> uint64 { $ret 6; }
+$fn:"loom_governance_method_name"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "new"; }
+    $if (i == 1) { $ret "provision_landing_zone"; }
+    $if (i == 2) { $ret "apply_or_deprovision_iac_stack"; }
+    $if (i == 3) { $ret "request_or_approve_quota_raise"; }
+    $if (i == 4) { $ret "lock_or_share_across_scopes"; }
+    $if (i == 5) { $ret "telemetry"; }
+    $ret "";
+}
+$fn:"loom_governance_method_async"(uint64 i) -> bool {
+    $if (i == 1) { $ret true; }
+    $if (i == 2) { $ret true; }
+    $if (i == 3) { $ret true; }
+    $if (i == 4) { $ret true; }
+    $ret false;
+}
+# typed configuration bound of the engine config: permits and deadline must be positive
+$fn:"loom_governance_validate"(uint64 max_inflight_permits, uint64 default_deadline_ms) -> int64 {
+    $if (max_inflight_permits == 0 || default_deadline_ms == 0) { $ret ERR_LOOM_INVALID_CONFIG; }
+    $ret 0;
+}
+
+$struct: LoomGovernancePart { uint64 epoch; }
+$impl: LoomObservabilityPart for LoomGovernancePart {
+    $fn:"part_name"(&LoomGovernancePart self) -> &[uint8] { $ret "governance"; }
+    $fn:"part_error"(&LoomGovernancePart self) -> int64 { $ret ERR_LOOM_GOV_FAULT; }
+}

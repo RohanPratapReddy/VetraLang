@@ -1,0 +1,45 @@
+$lang: 6;
+# edge_ingress.vtra : Edge-ingress / Xds-envoy / Waf & Api-gateway Engine (docs/std/loom, section 6.15): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_EDGE_FAULT.
+# Functions: loom_edge_fsm_next(st, ev) -> next state or -1; loom_edge_symbol_count(); loom_edge_symbol(i); one stub per documented method.
+$import: ../../errors/codes;
+$const: int64 LOOM_EDGE_WAFINSPECTIONMODE_OFFOBSERVING <- 0;
+$const: int64 LOOM_EDGE_WAFINSPECTIONMODE_DETECTIONALERTONLY <- 1;
+$const: int64 LOOM_EDGE_WAFINSPECTIONMODE_BLOCKINGSTRICTCRS <- 2;
+$const: int64 LOOM_EDGE_EDGEEXPOSUREROUTESTATE_DRAFT <- 0;
+$const: int64 LOOM_EDGE_EDGEEXPOSUREROUTESTATE_ACMEPENDING <- 1;
+$const: int64 LOOM_EDGE_EDGEEXPOSUREROUTESTATE_SERVINGLIVE <- 2;
+$const: int64 LOOM_EDGE_EDGEEXPOSUREROUTESTATE_URGENTWITHDRAWN <- 3;
+$const: int64 LOOM_EDGE_ST_CONFIGURING <- 0;
+$const: int64 LOOM_EDGE_ST_SERVING_INGRESS <- 1;
+$const: int64 LOOM_EDGE_ST_BLOCKING_EDGE <- 2;
+$const: int64 LOOM_EDGE_ST_WITHDRAWING_ROUTE <- 3;
+$const: int64 LOOM_EDGE_ST_DRAINING_GATEWAY <- 4;
+$const: int64 LOOM_EDGE_EV_ENVOY_ACKED <- 0;
+$const: int64 LOOM_EDGE_EV_WAF_OR_CIDR_TRIGGER <- 1;
+$const: int64 LOOM_EDGE_EV_STEADY <- 2;
+$const: int64 LOOM_EDGE_EV_WITHDRAWN <- 3;
+$const: int64 LOOM_EDGE_EV_DRAINED <- 4;
+$fn:"loom_edge_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_EDGE_ST_CONFIGURING && ev == LOOM_EDGE_EV_ENVOY_ACKED) { $ret LOOM_EDGE_ST_SERVING_INGRESS; }
+    $if (st == LOOM_EDGE_ST_SERVING_INGRESS && ev == LOOM_EDGE_EV_WAF_OR_CIDR_TRIGGER) { $ret LOOM_EDGE_ST_BLOCKING_EDGE; }
+    $if (st == LOOM_EDGE_ST_BLOCKING_EDGE && ev == LOOM_EDGE_EV_STEADY) { $ret LOOM_EDGE_ST_SERVING_INGRESS; }
+    $if (st == LOOM_EDGE_ST_WITHDRAWING_ROUTE && ev == LOOM_EDGE_EV_WITHDRAWN) { $ret LOOM_EDGE_ST_SERVING_INGRESS; }
+    $if (st == LOOM_EDGE_ST_DRAINING_GATEWAY && ev == LOOM_EDGE_EV_DRAINED) { $ret LOOM_EDGE_ST_CONFIGURING; }
+    $ret -1;
+}
+$fn:"loom_edge_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_edge_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_edge_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomEdgeIngressXdsGatewayConfig"; }
+    $if (i == 1) { $ret "LoomEdgeIngressXdsGatewayTicket"; }
+    $if (i == 2) { $ret "LoomEdgeIngressXdsGatewayTelemetry"; }
+    $if (i == 3) { $ret "EdgeIngressXdsGatewayExtension"; }
+    $if (i == 4) { $ret "LoomEdgeIngressXdsGateway"; }
+    $ret "";
+}
+$fn:"loom_edge_evaluate_waf_crs"() -> int64 { $ret ERR_LOOM_EDGE_FAULT; }
+$fn:"loom_edge_withdraw_node_routes_urgent"() -> int64 { $ret ERR_LOOM_EDGE_FAULT; }
+$fn:"loom_edge_sync_route_snapshot_delta"() -> int64 { $ret ERR_LOOM_EDGE_FAULT; }
+$fn:"loom_edge_layout_wildcard_acme_tls"() -> int64 { $ret ERR_LOOM_EDGE_FAULT; }
+$fn:"loom_edge_enforce_api_product_gateway"() -> int64 { $ret ERR_LOOM_EDGE_FAULT; }
+$fn:"loom_edge_propagate_edge_pop_cidr_block"() -> int64 { $ret ERR_LOOM_EDGE_FAULT; }

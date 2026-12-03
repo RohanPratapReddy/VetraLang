@@ -1,0 +1,34 @@
+$lang: 6;
+# tiers.vtra : execution classes and vmem tiers of doc section 0.3.
+#   loom_class_name(c), loom_class_may_block(c) -> bool, loom_class_tier(c) -> tier id, loom_tier_name(t)
+$const: int64 LOOM_CLASS_COMPUTE <- 0;
+$const: int64 LOOM_CLASS_ASYNC <- 1;
+$const: int64 LOOM_CLASS_SYNC_GATE <- 2;
+$const: int64 LOOM_CLASS_OFFLOAD <- 3;
+$const: int64 LOOM_TIER_ZERO_CACHE <- 0;
+$const: int64 LOOM_TIER_ONE_HBM <- 1;
+$const: int64 LOOM_TIER_TWO_DRAM <- 2;
+$const: int64 LOOM_TIER_FOUR_NVME <- 4;
+$const: int64 LOOM_TIER_FIVE_STORAGE <- 5;
+$fn:"loom_class_name"(int64 c) -> &[uint8] {
+    $if (c == LOOM_CLASS_COMPUTE) { $ret "COMPUTE"; }
+    $if (c == LOOM_CLASS_ASYNC) { $ret "ASYNC"; }
+    $if (c == LOOM_CLASS_SYNC_GATE) { $ret "SYNC-GATE"; }
+    $if (c == LOOM_CLASS_OFFLOAD) { $ret "OFFLOAD"; }
+    $ret "";
+}
+$fn:"loom_class_may_block"(int64 c) -> bool { $ret c == LOOM_CLASS_OFFLOAD; }
+$fn:"loom_class_tier"(int64 c) -> int64 {
+    $if (c == LOOM_CLASS_COMPUTE) { $ret LOOM_TIER_ZERO_CACHE; }
+    $if (c == LOOM_CLASS_ASYNC) { $ret LOOM_TIER_TWO_DRAM; }
+    $if (c == LOOM_CLASS_SYNC_GATE) { $ret LOOM_TIER_ONE_HBM; }
+    $ret LOOM_TIER_FOUR_NVME;
+}
+$fn:"loom_tier_name"(int64 t) -> &[uint8] {
+    $if (t == 0) { $ret "tier0_cache"; }
+    $if (t == 1) { $ret "tier1_hbm"; }
+    $if (t == 2) { $ret "tier2_dram"; }
+    $if (t == 4) { $ret "tier4_nvme"; }
+    $if (t == 5) { $ret "tier5_storage"; }
+    $ret "";
+}

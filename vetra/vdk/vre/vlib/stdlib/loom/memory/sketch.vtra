@@ -1,0 +1,40 @@
+$lang: 6;
+# sketch.vtra : Concurrent-collection & Probabilistic-sketch Suite (docs/std/loom, section 4.6): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_SKT_FAULT.
+# Functions: loom_skt_fsm_next(st, ev) -> next state or -1; loom_skt_symbol_count(); loom_skt_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_SKT_CONCURRENTMAPKIND_SHARDEDDASHMAP <- 0;
+$const: int64 LOOM_SKT_CONCURRENTMAPKIND_WAITFREELEFTRIGHT <- 1;
+$const: int64 LOOM_SKT_CONCURRENTMAPKIND_CONCURRENTSKIPLIST <- 2;
+$const: int64 LOOM_SKT_CONCURRENTMAPKIND_LOCKFREEARTTREE <- 3;
+$const: int64 LOOM_SKT_PROBABILISTICSKETCHKIND_CUCKOOFILTER <- 0;
+$const: int64 LOOM_SKT_PROBABILISTICSKETCHKIND_HYPERLOGLOG <- 1;
+$const: int64 LOOM_SKT_PROBABILISTICSKETCHKIND_COUNTMINHEAVYHITTER <- 2;
+$const: int64 LOOM_SKT_PROBABILISTICSKETCHKIND_TDDDSQUANTILE <- 3;
+$const: int64 LOOM_SKT_ST_ACTIVE <- 0;
+$const: int64 LOOM_SKT_ST_INCREMENTAL_REHASH <- 1;
+$const: int64 LOOM_SKT_ST_SKETCH_CAPPED <- 2;
+$const: int64 LOOM_SKT_ST_SNAPSHOT_FROZEN <- 3;
+$const: int64 LOOM_SKT_ST_COMPACTED <- 4;
+$const: int64 LOOM_SKT_EV_RESIZE_THRESHOLD <- 0;
+$const: int64 LOOM_SKT_EV_REHASH_FINISHED <- 1;
+$const: int64 LOOM_SKT_EV_WINDOW_ROTATED <- 2;
+$const: int64 LOOM_SKT_EV_READER_RELEASED <- 3;
+$const: int64 LOOM_SKT_EV_APPENDED <- 4;
+$fn:"loom_skt_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_SKT_ST_ACTIVE && ev == LOOM_SKT_EV_RESIZE_THRESHOLD) { $ret LOOM_SKT_ST_INCREMENTAL_REHASH; }
+    $if (st == LOOM_SKT_ST_INCREMENTAL_REHASH && ev == LOOM_SKT_EV_REHASH_FINISHED) { $ret LOOM_SKT_ST_ACTIVE; }
+    $if (st == LOOM_SKT_ST_SKETCH_CAPPED && ev == LOOM_SKT_EV_WINDOW_ROTATED) { $ret LOOM_SKT_ST_ACTIVE; }
+    $if (st == LOOM_SKT_ST_SNAPSHOT_FROZEN && ev == LOOM_SKT_EV_READER_RELEASED) { $ret LOOM_SKT_ST_ACTIVE; }
+    $if (st == LOOM_SKT_ST_COMPACTED && ev == LOOM_SKT_EV_APPENDED) { $ret LOOM_SKT_ST_ACTIVE; }
+    $ret -1;
+}
+$fn:"loom_skt_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_skt_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_skt_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomConcurrentSketchSuiteConfig"; }
+    $if (i == 1) { $ret "LoomConcurrentSketchSuiteTicket"; }
+    $if (i == 2) { $ret "LoomConcurrentSketchSuiteTelemetry"; }
+    $if (i == 3) { $ret "ConcurrentSketchSuiteExtension"; }
+    $if (i == 4) { $ret "LoomConcurrentSketchSuite"; }
+    $ret "";
+}

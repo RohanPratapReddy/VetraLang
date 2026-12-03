@@ -1,0 +1,46 @@
+$lang: 6;
+# consensus.vtra : Consensus / Replication / Membership Engine (docs/std/loom, section 7.2): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_CON_FAULT.
+# Functions: loom_con_fsm_next(st, ev) -> next state or -1; loom_con_symbol_count(); loom_con_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_CON_REPLICATIONALGORITHM_RAFTLOGSTRONG <- 0;
+$const: int64 LOOM_CON_REPLICATIONALGORITHM_PAXOSMULTI <- 1;
+$const: int64 LOOM_CON_REPLICATIONALGORITHM_CRDTEVENTUAL <- 2;
+$const: int64 LOOM_CON_REPLICATIONALGORITHM_HYBRIDSWARMQUORUM <- 3;
+$const: int64 LOOM_CON_READCONSISTENCYMODE_LINEARIZABLEREADINDEX <- 0;
+$const: int64 LOOM_CON_READCONSISTENCYMODE_LEASEBOUNDEDREAD <- 1;
+$const: int64 LOOM_CON_READCONSISTENCYMODE_FOLLOWERSEQUENTIAL <- 2;
+$const: int64 LOOM_CON_READCONSISTENCYMODE_STALEBOUNDED <- 3;
+$const: int64 LOOM_CON_ST_FOLLOWER <- 0;
+$const: int64 LOOM_CON_ST_PRE_VOTE <- 1;
+$const: int64 LOOM_CON_ST_CANDIDATE <- 2;
+$const: int64 LOOM_CON_ST_LEADER <- 3;
+$const: int64 LOOM_CON_ST_RECONFIGURING_JOINT <- 4;
+$const: int64 LOOM_CON_EV_ELECTION_TIMEOUT <- 0;
+$const: int64 LOOM_CON_EV_QUORUM_REACHABLE <- 1;
+$const: int64 LOOM_CON_EV_MAJORITY_GRANTED <- 2;
+$const: int64 LOOM_CON_EV_QUORUM_LOST_OR_HIGHER_TERM <- 3;
+$const: int64 LOOM_CON_EV_NEW_CONFIG_COMMITTED <- 4;
+$fn:"loom_con_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_CON_ST_FOLLOWER && ev == LOOM_CON_EV_ELECTION_TIMEOUT) { $ret LOOM_CON_ST_PRE_VOTE; }
+    $if (st == LOOM_CON_ST_PRE_VOTE && ev == LOOM_CON_EV_QUORUM_REACHABLE) { $ret LOOM_CON_ST_CANDIDATE; }
+    $if (st == LOOM_CON_ST_CANDIDATE && ev == LOOM_CON_EV_MAJORITY_GRANTED) { $ret LOOM_CON_ST_LEADER; }
+    $if (st == LOOM_CON_ST_LEADER && ev == LOOM_CON_EV_QUORUM_LOST_OR_HIGHER_TERM) { $ret LOOM_CON_ST_FOLLOWER; }
+    $if (st == LOOM_CON_ST_RECONFIGURING_JOINT && ev == LOOM_CON_EV_NEW_CONFIG_COMMITTED) { $ret LOOM_CON_ST_LEADER; }
+    $ret -1;
+}
+$fn:"loom_con_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_con_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_con_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomConsensusMembershipConfig"; }
+    $if (i == 1) { $ret "LoomConsensusMembershipTicket"; }
+    $if (i == 2) { $ret "LoomConsensusMembershipTelemetry"; }
+    $if (i == 3) { $ret "ConsensusMembershipExtension"; }
+    $if (i == 4) { $ret "LoomConsensusMembership"; }
+    $ret "";
+}
+$fn:"loom_con_on_fsync_probe_on_boot"() -> int64 { $ret ERR_LOOM_CON_FAULT; }
+$fn:"loom_con_on_install_tuf_map"() -> int64 { $ret ERR_LOOM_CON_FAULT; }
+$fn:"loom_con_propose_fenced_command"() -> int64 { $ret ERR_LOOM_CON_FAULT; }
+$fn:"loom_con_execute_joint_consensus_reconfig"() -> int64 { $ret ERR_LOOM_CON_FAULT; }
+$fn:"loom_con_linearizable_read_index"() -> int64 { $ret ERR_LOOM_CON_FAULT; }
+$fn:"loom_con_handle_autonomous_quorum_fallback"() -> int64 { $ret ERR_LOOM_CON_FAULT; }

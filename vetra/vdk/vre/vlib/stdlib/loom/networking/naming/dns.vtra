@@ -1,0 +1,44 @@
+$lang: 6;
+# dns.vtra : Dns / Name-steering / Anycast & Challenge Responder (docs/std/loom, section 6.7): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_DNS_FAULT.
+# Functions: loom_dns_fsm_next(st, ev) -> next state or -1; loom_dns_symbol_count(); loom_dns_symbol(i); one stub per documented method.
+$import: ../../errors/codes;
+$const: int64 LOOM_DNS_DNSSTEERINGFILTERKIND_HARDRESIDENCY <- 0;
+$const: int64 LOOM_DNS_DNSSTEERINGFILTERKIND_HARDQUARANTINE <- 1;
+$const: int64 LOOM_DNS_DNSSTEERINGFILTERKIND_SOFTGEORTT <- 2;
+$const: int64 LOOM_DNS_DNSSTEERINGFILTERKIND_SOFTPOPCAPACITY <- 3;
+$const: int64 LOOM_DNS_DNSSECROLLOVERROUND_UNSIGNED <- 0;
+$const: int64 LOOM_DNS_DNSSECROLLOVERROUND_PREPUBLISHNEWZSK <- 1;
+$const: int64 LOOM_DNS_DNSSECROLLOVERROUND_DOUBLESIGNEDOVERLAP <- 2;
+$const: int64 LOOM_DNS_DNSSECROLLOVERROUND_RETIREDOLDZSK <- 3;
+$const: int64 LOOM_DNS_ST_LOADING_LKG <- 0;
+$const: int64 LOOM_DNS_ST_SERVING_HOT <- 1;
+$const: int64 LOOM_DNS_ST_COMPILING_ZONE <- 2;
+$const: int64 LOOM_DNS_ST_ROLLING_ZSK <- 3;
+$const: int64 LOOM_DNS_ST_DRAINING_ANYCAST <- 4;
+$const: int64 LOOM_DNS_EV_SNAPSHOT_SWAPPED <- 0;
+$const: int64 LOOM_DNS_EV_POLICY_APPLY <- 1;
+$const: int64 LOOM_DNS_EV_ARC_SWAPPED <- 2;
+$const: int64 LOOM_DNS_EV_OLD_ZSK_DROPPED <- 3;
+$const: int64 LOOM_DNS_EV_REPLICA_STOPPED <- 4;
+$fn:"loom_dns_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_DNS_ST_LOADING_LKG && ev == LOOM_DNS_EV_SNAPSHOT_SWAPPED) { $ret LOOM_DNS_ST_SERVING_HOT; }
+    $if (st == LOOM_DNS_ST_SERVING_HOT && ev == LOOM_DNS_EV_POLICY_APPLY) { $ret LOOM_DNS_ST_COMPILING_ZONE; }
+    $if (st == LOOM_DNS_ST_COMPILING_ZONE && ev == LOOM_DNS_EV_ARC_SWAPPED) { $ret LOOM_DNS_ST_SERVING_HOT; }
+    $if (st == LOOM_DNS_ST_ROLLING_ZSK && ev == LOOM_DNS_EV_OLD_ZSK_DROPPED) { $ret LOOM_DNS_ST_SERVING_HOT; }
+    $if (st == LOOM_DNS_ST_DRAINING_ANYCAST && ev == LOOM_DNS_EV_REPLICA_STOPPED) { $ret LOOM_DNS_ST_LOADING_LKG; }
+    $ret -1;
+}
+$fn:"loom_dns_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_dns_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_dns_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomAuthorityDnsSteeringConfig"; }
+    $if (i == 1) { $ret "LoomAuthorityDnsSteeringTicket"; }
+    $if (i == 2) { $ret "LoomAuthorityDnsSteeringTelemetry"; }
+    $if (i == 3) { $ret "AuthorityDnsSteeringExtension"; }
+    $if (i == 4) { $ret "LoomAuthorityDnsSteering"; }
+    $ret "";
+}
+$fn:"loom_dns_run_ddns_journal_dry_or_live"() -> int64 { $ret ERR_LOOM_DNS_FAULT; }
+$fn:"loom_dns_publish_or_clear_acme_dns"() -> int64 { $ret ERR_LOOM_DNS_FAULT; }
+$fn:"loom_dns_rollover_dnssec_bundle"() -> int64 { $ret ERR_LOOM_DNS_FAULT; }
+$fn:"loom_dns_drain_anycast_replica"() -> int64 { $ret ERR_LOOM_DNS_FAULT; }

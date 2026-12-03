@@ -1,0 +1,44 @@
+$lang: 6;
+# collective.vtra : Collective / Data-parallel / Simd Engine (docs/std/loom, section 2.7): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_COL_FAULT.
+# Functions: loom_col_fsm_next(st, ev) -> next state or -1; loom_col_symbol_count(); loom_col_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_COL_COLLECTIVETOPOLOGYALG_RING <- 0;
+$const: int64 LOOM_COL_COLLECTIVETOPOLOGYALG_TREEBRUCK <- 1;
+$const: int64 LOOM_COL_COLLECTIVETOPOLOGYALG_RABENSEIFNER <- 2;
+$const: int64 LOOM_COL_COLLECTIVETOPOLOGYALG_HIERARCHICALNVLINKRDMA <- 3;
+$const: int64 LOOM_COL_FLOATINGASSOCIATIVITYMODE_FASTNONASSOCIATIVE <- 0;
+$const: int64 LOOM_COL_FLOATINGASSOCIATIVITYMODE_REPRODUCIBLEBITEXACT <- 1;
+$const: int64 LOOM_COL_FLOATINGASSOCIATIVITYMODE_COMPENSATEDKAHAN <- 2;
+$const: int64 LOOM_COL_ST_FORMING <- 0;
+$const: int64 LOOM_COL_ST_ACTIVE_RING <- 1;
+$const: int64 LOOM_COL_ST_CHECKPOINTING <- 2;
+$const: int64 LOOM_COL_ST_DEGRADED_STRAGGLER <- 3;
+$const: int64 LOOM_COL_ST_TORN_DOWN <- 4;
+$const: int64 LOOM_COL_EV_BARRIER_REACHED <- 0;
+$const: int64 LOOM_COL_EV_QUIESCE_CALLED <- 1;
+$const: int64 LOOM_COL_EV_MANIFEST_SEALED <- 2;
+$const: int64 LOOM_COL_EV_RING_HEALED <- 3;
+$const: int64 LOOM_COL_EV_RE_FORMED <- 4;
+$fn:"loom_col_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_COL_ST_FORMING && ev == LOOM_COL_EV_BARRIER_REACHED) { $ret LOOM_COL_ST_ACTIVE_RING; }
+    $if (st == LOOM_COL_ST_ACTIVE_RING && ev == LOOM_COL_EV_QUIESCE_CALLED) { $ret LOOM_COL_ST_CHECKPOINTING; }
+    $if (st == LOOM_COL_ST_CHECKPOINTING && ev == LOOM_COL_EV_MANIFEST_SEALED) { $ret LOOM_COL_ST_ACTIVE_RING; }
+    $if (st == LOOM_COL_ST_DEGRADED_STRAGGLER && ev == LOOM_COL_EV_RING_HEALED) { $ret LOOM_COL_ST_ACTIVE_RING; }
+    $if (st == LOOM_COL_ST_TORN_DOWN && ev == LOOM_COL_EV_RE_FORMED) { $ret LOOM_COL_ST_FORMING; }
+    $ret -1;
+}
+$fn:"loom_col_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_col_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_col_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomCollectiveSimdEngineConfig"; }
+    $if (i == 1) { $ret "LoomCollectiveSimdEngineTicket"; }
+    $if (i == 2) { $ret "LoomCollectiveSimdEngineTelemetry"; }
+    $if (i == 3) { $ret "CollectiveSimdEngineExtension"; }
+    $if (i == 4) { $ret "LoomCollectiveSimdEngine"; }
+    $ret "";
+}
+$fn:"loom_col_on_rank_quiesce"() -> int64 { $ret ERR_LOOM_COL_FAULT; }
+$fn:"loom_col_on_straggler_replace"() -> int64 { $ret ERR_LOOM_COL_FAULT; }
+$fn:"loom_col_all_reduce_reproducible"() -> int64 { $ret ERR_LOOM_COL_FAULT; }
+$fn:"loom_col_criu_barrier_quiesce"() -> int64 { $ret ERR_LOOM_COL_FAULT; }
+$fn:"loom_col_elastic_rank_handoff"() -> int64 { $ret ERR_LOOM_COL_FAULT; }

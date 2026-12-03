@@ -1,0 +1,45 @@
+$lang: 6;
+# mesh_sidecar.vtra : Wireguard / Encrypted-overlay / Netlink & Nftables Mesh-agent Sidecar (docs/std/loom, section 6.17): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_MSH_FAULT.
+# Functions: loom_msh_fsm_next(st, ev) -> next state or -1; loom_msh_symbol_count(); loom_msh_symbol(i); one stub per documented method.
+$import: ../../errors/codes;
+$const: int64 LOOM_MSH_OVERLAYPATHSTATE_DIRECTUDPMESH <- 0;
+$const: int64 LOOM_MSH_OVERLAYPATHSTATE_RELAYFALLBACKTUNNEL <- 1;
+$const: int64 LOOM_MSH_OVERLAYPATHSTATE_LASTKNOWNGOODHOLDOVER <- 2;
+$const: int64 LOOM_MSH_OVERLAYPATHSTATE_DECOMMISSIONEDWIPED <- 3;
+$const: int64 LOOM_MSH_SIDECARLOCALDNSACTION_SERVEINTERNALSPLITZONE <- 0;
+$const: int64 LOOM_MSH_SIDECARLOCALDNSACTION_FORWARDAPPROVEDEGRESS <- 1;
+$const: int64 LOOM_MSH_SIDECARLOCALDNSACTION_DENYEXTERNAL <- 2;
+$const: int64 LOOM_MSH_ST_UNENROLLED <- 0;
+$const: int64 LOOM_MSH_ST_MESH_CONNECTED <- 1;
+$const: int64 LOOM_MSH_ST_LKG_HOLDOVER <- 2;
+$const: int64 LOOM_MSH_ST_ROAMING_RELAY <- 3;
+$const: int64 LOOM_MSH_ST_DECOMMISSIONING <- 4;
+$const: int64 LOOM_MSH_EV_ATTESTED_ENROLLED <- 0;
+$const: int64 LOOM_MSH_EV_CTRL_UNREACHABLE <- 1;
+$const: int64 LOOM_MSH_EV_ORCHESTRATOR_RESTORED <- 2;
+$const: int64 LOOM_MSH_EV_DIRECT_HOLE_PUNCHED <- 3;
+$const: int64 LOOM_MSH_EV_EXITED_CLEAN <- 4;
+$fn:"loom_msh_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_MSH_ST_UNENROLLED && ev == LOOM_MSH_EV_ATTESTED_ENROLLED) { $ret LOOM_MSH_ST_MESH_CONNECTED; }
+    $if (st == LOOM_MSH_ST_MESH_CONNECTED && ev == LOOM_MSH_EV_CTRL_UNREACHABLE) { $ret LOOM_MSH_ST_LKG_HOLDOVER; }
+    $if (st == LOOM_MSH_ST_LKG_HOLDOVER && ev == LOOM_MSH_EV_ORCHESTRATOR_RESTORED) { $ret LOOM_MSH_ST_MESH_CONNECTED; }
+    $if (st == LOOM_MSH_ST_ROAMING_RELAY && ev == LOOM_MSH_EV_DIRECT_HOLE_PUNCHED) { $ret LOOM_MSH_ST_MESH_CONNECTED; }
+    $if (st == LOOM_MSH_ST_DECOMMISSIONING && ev == LOOM_MSH_EV_EXITED_CLEAN) { $ret LOOM_MSH_ST_UNENROLLED; }
+    $ret -1;
+}
+$fn:"loom_msh_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_msh_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_msh_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomWireGuardMeshSidecarConfig"; }
+    $if (i == 1) { $ret "LoomWireGuardMeshSidecarTicket"; }
+    $if (i == 2) { $ret "LoomWireGuardMeshSidecarTelemetry"; }
+    $if (i == 3) { $ret "WireGuardMeshSidecarExtension"; }
+    $if (i == 4) { $ret "LoomWireGuardMeshSidecar"; }
+    $ret "";
+}
+$fn:"loom_msh_program_wg_peer_netlink"() -> int64 { $ret ERR_LOOM_MSH_FAULT; }
+$fn:"loom_msh_swap_atomic_nft_allowlist"() -> int64 { $ret ERR_LOOM_MSH_FAULT; }
+$fn:"loom_msh_renew_leaf_cert_loop"() -> int64 { $ret ERR_LOOM_MSH_FAULT; }
+$fn:"loom_msh_enroll_via_tpm_and_map"() -> int64 { $ret ERR_LOOM_MSH_FAULT; }
+$fn:"loom_msh_roam_direct_vs_relay"() -> int64 { $ret ERR_LOOM_MSH_FAULT; }
+$fn:"loom_msh_decommission_and_scrub_node"() -> int64 { $ret ERR_LOOM_MSH_FAULT; }

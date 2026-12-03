@@ -1,0 +1,63 @@
+$lang: 6;
+# trap.vtra : Trap / Interrupt / Signal / Unwind Dispatcher (doc section 10.6): archetype data, typed FSM, method table, config check, part trait impl.
+$import: ../../errors;
+$import: ../config/common;
+
+$fn:"loom_trap_error"() -> int64 { $ret ERR_LOOM_TRP_FAULT; }
+$fn:"loom_trap_pillars"() -> uint64 { $ret 12; }
+$fn:"loom_trap_tier"() -> uint64 { $ret 0; }
+$fn:"loom_trap_send"() -> bool { $ret true; }
+$fn:"loom_trap_sync"() -> bool { $ret true; }
+$fn:"loom_trap_fsm_name"() -> &[uint8] { $ret "loom_trp_fsm"; }
+$fn:"loom_trap_state_count"() -> uint64 { $ret 5; }
+$fn:"loom_trap_state_name"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "state_trp_masked_armed"; }
+    $if (i == 1) { $ret "state_trp_top_half_fast"; }
+    $if (i == 2) { $ret "state_trp_handling_recovery"; }
+    $if (i == 3) { $ret "state_trp_rolling_back_deadman"; }
+    $if (i == 4) { $ret "state_trp_unwinding_panic"; }
+    $ret "";
+}
+$fn:"loom_trap_state_index"(&[uint8] name) -> int64 {
+    $if (loom_str_eq(name, "state_trp_masked_armed")) { $ret 0; }
+    $if (loom_str_eq(name, "state_trp_top_half_fast")) { $ret 1; }
+    $if (loom_str_eq(name, "state_trp_handling_recovery")) { $ret 2; }
+    $if (loom_str_eq(name, "state_trp_rolling_back_deadman")) { $ret 3; }
+    $if (loom_str_eq(name, "state_trp_unwinding_panic")) { $ret 4; }
+    $ret 0 - 1;
+}
+$fn:"loom_trap_transition_count"() -> uint64 { $ret 5; }
+# one event from a state: sets *to, else the registered invalid transition error
+$fn:"loom_trap_step"(uint64 from, &[uint8] event, &uint64 to) -> int64 {
+    $if (from == 0 && loom_str_eq(event, "trap_triggered")) { *to <- 1; $ret 0; }
+    $if (from == 1 && loom_str_eq(event, "deferred_to_runtime")) { *to <- 2; $ret 0; }
+    $if (from == 2 && loom_str_eq(event, "recovered_typed_err")) { *to <- 0; $ret 0; }
+    $if (from == 3 && loom_str_eq(event, "connectivity_restored")) { *to <- 0; $ret 0; }
+    $if (from == 4 && loom_str_eq(event, "aborted_clean")) { *to <- 0; $ret 0; }
+    $ret ERR_LOOM_FSM_INVALID_TRANSITION;
+}
+$fn:"loom_trap_method_count"() -> uint64 { $ret 6; }
+$fn:"loom_trap_method_name"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "new"; }
+    $if (i == 1) { $ret "translate_sandbox_fault_to_err"; }
+    $if (i == 2) { $ret "arm_sigaltstack_and_redzone"; }
+    $if (i == 3) { $ret "arm_deadman_rollback_timer"; }
+    $if (i == 4) { $ret "capture_crash_minidump"; }
+    $if (i == 5) { $ret "telemetry"; }
+    $ret "";
+}
+$fn:"loom_trap_method_async"(uint64 i) -> bool {
+    $if (i == 3) { $ret true; }
+    $ret false;
+}
+# typed configuration bound of the engine config: permits and deadline must be positive
+$fn:"loom_trap_validate"(uint64 max_inflight_permits, uint64 default_deadline_ms) -> int64 {
+    $if (max_inflight_permits == 0 || default_deadline_ms == 0) { $ret ERR_LOOM_INVALID_CONFIG; }
+    $ret 0;
+}
+
+$struct: LoomTrapPart { uint64 epoch; }
+$impl: LoomCompilersPart for LoomTrapPart {
+    $fn:"part_name"(&LoomTrapPart self) -> &[uint8] { $ret "trap"; }
+    $fn:"part_error"(&LoomTrapPart self) -> int64 { $ret ERR_LOOM_TRP_FAULT; }
+}

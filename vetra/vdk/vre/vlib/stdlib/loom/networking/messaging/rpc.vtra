@@ -1,0 +1,44 @@
+$lang: 6;
+# rpc.vtra : Rpc / Ipc / Service-contract Layer (docs/std/loom, section 6.5): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_RPC_FAULT.
+# Functions: loom_rpc_fsm_next(st, ev) -> next state or -1; loom_rpc_symbol_count(); loom_rpc_symbol(i); one stub per documented method.
+$import: ../../errors/codes;
+$const: int64 LOOM_RPC_RPCCALLPATTERN_UNARYREQUESTREPLY <- 0;
+$const: int64 LOOM_RPC_RPCCALLPATTERN_SERVERSTREAMING <- 1;
+$const: int64 LOOM_RPC_RPCCALLPATTERN_CLIENTSTREAMING <- 2;
+$const: int64 LOOM_RPC_RPCCALLPATTERN_BIDIRECTIONALSTREAM <- 3;
+$const: int64 LOOM_RPC_RPCCALLPATTERN_ONEWAYFIREFORGET <- 4;
+$const: int64 LOOM_RPC_LOCALIPCBYPASSMODE_MANDATORYKERNELHUB <- 0;
+$const: int64 LOOM_RPC_LOCALIPCBYPASSMODE_SHMRINGCOLOCATED <- 1;
+$const: int64 LOOM_RPC_LOCALIPCBYPASSMODE_TCPMTLSREMOTE <- 2;
+$const: int64 LOOM_RPC_ST_READY <- 0;
+$const: int64 LOOM_RPC_ST_IN_CALL <- 1;
+$const: int64 LOOM_RPC_ST_CANCELLING <- 2;
+$const: int64 LOOM_RPC_ST_GOAWAY_DRAINING <- 3;
+$const: int64 LOOM_RPC_ST_REJECTED_AUTHZ <- 4;
+$const: int64 LOOM_RPC_EV_CALL_STARTED <- 0;
+$const: int64 LOOM_RPC_EV_CANCEL_OR_TIMEOUT <- 1;
+$const: int64 LOOM_RPC_EV_CLEANED <- 2;
+$const: int64 LOOM_RPC_EV_SUBCHANNELS_CLOSED <- 3;
+$const: int64 LOOM_RPC_EV_LOGGED <- 4;
+$fn:"loom_rpc_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_RPC_ST_READY && ev == LOOM_RPC_EV_CALL_STARTED) { $ret LOOM_RPC_ST_IN_CALL; }
+    $if (st == LOOM_RPC_ST_IN_CALL && ev == LOOM_RPC_EV_CANCEL_OR_TIMEOUT) { $ret LOOM_RPC_ST_CANCELLING; }
+    $if (st == LOOM_RPC_ST_CANCELLING && ev == LOOM_RPC_EV_CLEANED) { $ret LOOM_RPC_ST_READY; }
+    $if (st == LOOM_RPC_ST_GOAWAY_DRAINING && ev == LOOM_RPC_EV_SUBCHANNELS_CLOSED) { $ret LOOM_RPC_ST_READY; }
+    $if (st == LOOM_RPC_ST_REJECTED_AUTHZ && ev == LOOM_RPC_EV_LOGGED) { $ret LOOM_RPC_ST_READY; }
+    $ret -1;
+}
+$fn:"loom_rpc_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_rpc_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_rpc_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomRpcIpcContractLayerConfig"; }
+    $if (i == 1) { $ret "LoomRpcIpcContractLayerTicket"; }
+    $if (i == 2) { $ret "LoomRpcIpcContractLayerTelemetry"; }
+    $if (i == 3) { $ret "RpcIpcContractLayerExtension"; }
+    $if (i == 4) { $ret "LoomRpcIpcContractLayer"; }
+    $ret "";
+}
+$fn:"loom_rpc_on_intercept_client"() -> int64 { $ret ERR_LOOM_RPC_FAULT; }
+$fn:"loom_rpc_on_intercept_server"() -> int64 { $ret ERR_LOOM_RPC_FAULT; }
+$fn:"loom_rpc_call_via_ipc_kernel"() -> int64 { $ret ERR_LOOM_RPC_FAULT; }
+$fn:"loom_rpc_propagate_deadline_and_cancel"() -> int64 { $ret ERR_LOOM_RPC_FAULT; }

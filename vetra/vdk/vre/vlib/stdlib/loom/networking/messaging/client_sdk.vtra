@@ -1,0 +1,42 @@
+$lang: 6;
+# client_sdk.vtra : Client-sdk / Edge-consumer / Topology-hiding & Resilient-session Engine (docs/std/loom, section 6.11): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_CLI_FAULT.
+# Functions: loom_cli_fsm_next(st, ev) -> next state or -1; loom_cli_symbol_count(); loom_cli_symbol(i); one stub per documented method.
+$import: ../../errors/codes;
+$const: int64 LOOM_CLI_CLIENTCREDENTIALFLOW_INTERACTIVEOIDCPKCE <- 0;
+$const: int64 LOOM_CLI_CLIENTCREDENTIALFLOW_HEADLESSMTLSCERT <- 1;
+$const: int64 LOOM_CLI_CLIENTCREDENTIALFLOW_SCOPEDMACHINEAPIKEY <- 2;
+$const: int64 LOOM_CLI_RESILIENTUPLOADMODE_SINGLESHOTIDEMPOTENT <- 0;
+$const: int64 LOOM_CLI_RESILIENTUPLOADMODE_RESUMABLEBYTERANGECHUNKED <- 1;
+$const: int64 LOOM_CLI_ST_UNAUTHENTICATED <- 0;
+$const: int64 LOOM_CLI_ST_SESSION_READY <- 1;
+$const: int64 LOOM_CLI_ST_CIRCUIT_BACKOFF <- 2;
+$const: int64 LOOM_CLI_ST_STREAMING_WATCH <- 3;
+$const: int64 LOOM_CLI_ST_RECONNECTING_RESUME <- 4;
+$const: int64 LOOM_CLI_EV_LOGIN_SUCCEEDED <- 0;
+$const: int64 LOOM_CLI_EV_CIRCUIT_TRIPPED <- 1;
+$const: int64 LOOM_CLI_EV_PROBE_SUCCEEDED <- 2;
+$const: int64 LOOM_CLI_EV_STREAM_DROPPED <- 3;
+$const: int64 LOOM_CLI_EV_CAUGHT_UP <- 4;
+$fn:"loom_cli_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_CLI_ST_UNAUTHENTICATED && ev == LOOM_CLI_EV_LOGIN_SUCCEEDED) { $ret LOOM_CLI_ST_SESSION_READY; }
+    $if (st == LOOM_CLI_ST_SESSION_READY && ev == LOOM_CLI_EV_CIRCUIT_TRIPPED) { $ret LOOM_CLI_ST_CIRCUIT_BACKOFF; }
+    $if (st == LOOM_CLI_ST_CIRCUIT_BACKOFF && ev == LOOM_CLI_EV_PROBE_SUCCEEDED) { $ret LOOM_CLI_ST_SESSION_READY; }
+    $if (st == LOOM_CLI_ST_STREAMING_WATCH && ev == LOOM_CLI_EV_STREAM_DROPPED) { $ret LOOM_CLI_ST_RECONNECTING_RESUME; }
+    $if (st == LOOM_CLI_ST_RECONNECTING_RESUME && ev == LOOM_CLI_EV_CAUGHT_UP) { $ret LOOM_CLI_ST_STREAMING_WATCH; }
+    $ret -1;
+}
+$fn:"loom_cli_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_cli_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_cli_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomResilientClientSdkConfig"; }
+    $if (i == 1) { $ret "LoomResilientClientSdkTicket"; }
+    $if (i == 2) { $ret "LoomResilientClientSdkTelemetry"; }
+    $if (i == 3) { $ret "ResilientClientSdkExtension"; }
+    $if (i == 4) { $ret "LoomResilientClientSdk"; }
+    $ret "";
+}
+$fn:"loom_cli_on_refresh_spki_pinset"() -> int64 { $ret ERR_LOOM_CLI_FAULT; }
+$fn:"loom_cli_run_diagnostic_self_test"() -> int64 { $ret ERR_LOOM_CLI_FAULT; }
+$fn:"loom_cli_upload_resumable_chunks"() -> int64 { $ret ERR_LOOM_CLI_FAULT; }
+$fn:"loom_cli_submit_job_idempotent"() -> int64 { $ret ERR_LOOM_CLI_FAULT; }
+$fn:"loom_cli_watch_events_reconnect_rev"() -> int64 { $ret ERR_LOOM_CLI_FAULT; }

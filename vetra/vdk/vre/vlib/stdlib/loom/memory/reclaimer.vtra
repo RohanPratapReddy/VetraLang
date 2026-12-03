@@ -1,0 +1,44 @@
+$lang: 6;
+# reclaimer.vtra : Reclaimer / Gc / Lifetime Engine (docs/std/loom, section 4.4): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_REC_FAULT.
+# Functions: loom_rec_fsm_next(st, ev) -> next state or -1; loom_rec_symbol_count(); loom_rec_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_REC_RECLAMATIONPARADIGM_EPOCHBASEDEBR <- 0;
+$const: int64 LOOM_REC_RECLAMATIONPARADIGM_HAZARDPOINTERS <- 1;
+$const: int64 LOOM_REC_RECLAMATIONPARADIGM_REFCOUNTCYCLEGC <- 2;
+$const: int64 LOOM_REC_RECLAMATIONPARADIGM_STEPDRETENTIONCHAIN <- 3;
+$const: int64 LOOM_REC_STALLEDTHREADPOLICY_WAITGRACEFUL <- 0;
+$const: int64 LOOM_REC_STALLEDTHREADPOLICY_BOUNDRETIREBACKPRESSURE <- 1;
+$const: int64 LOOM_REC_STALLEDTHREADPOLICY_FORCEPINSWEEP <- 2;
+$const: int64 LOOM_REC_STALLEDTHREADPOLICY_ESCALATEWATCHDOG <- 3;
+$const: int64 LOOM_REC_ST_COLLECTING <- 0;
+$const: int64 LOOM_REC_ST_MARKING <- 1;
+$const: int64 LOOM_REC_ST_SWEEPING <- 2;
+$const: int64 LOOM_REC_ST_HOLD_BLOCKED <- 3;
+$const: int64 LOOM_REC_ST_STALLED_EPOCH <- 4;
+$const: int64 LOOM_REC_EV_THRESHOLD_REACHED <- 0;
+$const: int64 LOOM_REC_EV_CLOSURE_COMPUTED <- 1;
+$const: int64 LOOM_REC_EV_SWEEP_FINISHED <- 2;
+$const: int64 LOOM_REC_EV_LEGAL_HOLD_RELEASED <- 3;
+$const: int64 LOOM_REC_EV_THREAD_UNPINNED <- 4;
+$fn:"loom_rec_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_REC_ST_COLLECTING && ev == LOOM_REC_EV_THRESHOLD_REACHED) { $ret LOOM_REC_ST_MARKING; }
+    $if (st == LOOM_REC_ST_MARKING && ev == LOOM_REC_EV_CLOSURE_COMPUTED) { $ret LOOM_REC_ST_SWEEPING; }
+    $if (st == LOOM_REC_ST_SWEEPING && ev == LOOM_REC_EV_SWEEP_FINISHED) { $ret LOOM_REC_ST_COLLECTING; }
+    $if (st == LOOM_REC_ST_HOLD_BLOCKED && ev == LOOM_REC_EV_LEGAL_HOLD_RELEASED) { $ret LOOM_REC_ST_SWEEPING; }
+    $if (st == LOOM_REC_ST_STALLED_EPOCH && ev == LOOM_REC_EV_THREAD_UNPINNED) { $ret LOOM_REC_ST_SWEEPING; }
+    $ret -1;
+}
+$fn:"loom_rec_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_rec_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_rec_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomLifetimeReclaimerConfig"; }
+    $if (i == 1) { $ret "LoomLifetimeReclaimerTicket"; }
+    $if (i == 2) { $ret "LoomLifetimeReclaimerTelemetry"; }
+    $if (i == 3) { $ret "LifetimeReclaimerExtension"; }
+    $if (i == 4) { $ret "LoomLifetimeReclaimer"; }
+    $ret "";
+}
+$fn:"loom_rec_on_compute_reachability"() -> int64 { $ret ERR_LOOM_REC_FAULT; }
+$fn:"loom_rec_on_crypto_shred"() -> int64 { $ret ERR_LOOM_REC_FAULT; }
+$fn:"loom_rec_layout_reference_gc"() -> int64 { $ret ERR_LOOM_REC_FAULT; }
+$fn:"loom_rec_advance_retention_step"() -> int64 { $ret ERR_LOOM_REC_FAULT; }

@@ -1,0 +1,45 @@
+$lang: 6;
+# batcher.vtra : Batcher / Coalescer / Singleflight Engine (docs/std/loom, section 2.4): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_BTC_FAULT.
+# Functions: loom_btc_fsm_next(st, ev) -> next state or -1; loom_btc_symbol_count(); loom_btc_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_BTC_FLUSHTRIGGERPOLICY_MAXITEMS <- 0;
+$const: int64 LOOM_BTC_FLUSHTRIGGERPOLICY_MAXBYTES <- 1;
+$const: int64 LOOM_BTC_FLUSHTRIGGERPOLICY_LINGERDEADLINEUS <- 2;
+$const: int64 LOOM_BTC_FLUSHTRIGGERPOLICY_EXPLICITBARRIER <- 3;
+$const: int64 LOOM_BTC_ERRORDEMUXPOLICY_PERCALLERMAPPED <- 0;
+$const: int64 LOOM_BTC_ERRORDEMUXPOLICY_ALLFAILFAST <- 1;
+$const: int64 LOOM_BTC_ERRORDEMUXPOLICY_PARTIALSUCCESSOK <- 2;
+$const: int64 LOOM_BTC_ERRORDEMUXPOLICY_RETRYABLEISOLATED <- 3;
+$const: int64 LOOM_BTC_ST_ACCUMULATING <- 0;
+$const: int64 LOOM_BTC_ST_FLUSHING <- 1;
+$const: int64 LOOM_BTC_ST_SATURATED <- 2;
+$const: int64 LOOM_BTC_ST_RECONCILING_CURSOR <- 3;
+$const: int64 LOOM_BTC_ST_CLOSED <- 4;
+$const: int64 LOOM_BTC_EV_TRIGGER_FIRED <- 0;
+$const: int64 LOOM_BTC_EV_DEMUX_DELIVERED <- 1;
+$const: int64 LOOM_BTC_EV_FLUSHES_DRAINED <- 2;
+$const: int64 LOOM_BTC_EV_CURSOR_COMMITTED <- 3;
+$const: int64 LOOM_BTC_EV_REOPENED <- 4;
+$fn:"loom_btc_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_BTC_ST_ACCUMULATING && ev == LOOM_BTC_EV_TRIGGER_FIRED) { $ret LOOM_BTC_ST_FLUSHING; }
+    $if (st == LOOM_BTC_ST_FLUSHING && ev == LOOM_BTC_EV_DEMUX_DELIVERED) { $ret LOOM_BTC_ST_ACCUMULATING; }
+    $if (st == LOOM_BTC_ST_SATURATED && ev == LOOM_BTC_EV_FLUSHES_DRAINED) { $ret LOOM_BTC_ST_ACCUMULATING; }
+    $if (st == LOOM_BTC_ST_RECONCILING_CURSOR && ev == LOOM_BTC_EV_CURSOR_COMMITTED) { $ret LOOM_BTC_ST_ACCUMULATING; }
+    $if (st == LOOM_BTC_ST_CLOSED && ev == LOOM_BTC_EV_REOPENED) { $ret LOOM_BTC_ST_ACCUMULATING; }
+    $ret -1;
+}
+$fn:"loom_btc_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_btc_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_btc_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomBatcherCoalescerConfig"; }
+    $if (i == 1) { $ret "LoomBatcherCoalescerTicket"; }
+    $if (i == 2) { $ret "LoomBatcherCoalescerTelemetry"; }
+    $if (i == 3) { $ret "BatcherCoalescerExtension"; }
+    $if (i == 4) { $ret "LoomBatcherCoalescer"; }
+    $ret "";
+}
+$fn:"loom_btc_on_flush_batch"() -> int64 { $ret ERR_LOOM_BTC_FAULT; }
+$fn:"loom_btc_on_singleflight_load"() -> int64 { $ret ERR_LOOM_BTC_FAULT; }
+$fn:"loom_btc_singleflight_do"() -> int64 { $ret ERR_LOOM_BTC_FAULT; }
+$fn:"loom_btc_enqueue_partitioned"() -> int64 { $ret ERR_LOOM_BTC_FAULT; }
+$fn:"loom_btc_hedge_on_straggler"() -> int64 { $ret ERR_LOOM_BTC_FAULT; }

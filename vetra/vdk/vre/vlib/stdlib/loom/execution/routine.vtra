@@ -1,0 +1,42 @@
+$lang: 6;
+# routine.vtra : Routine (docs/std/loom, section 1.2): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_RTN_FAULT.
+# Functions: loom_rtn_fsm_next(st, ev) -> next state or -1; loom_rtn_symbol_count(); loom_rtn_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_RTN_ROUTINEEXECMODE_SYNCHRONOUS <- 0;
+$const: int64 LOOM_RTN_ROUTINEEXECMODE_ASYNCYIELD <- 1;
+$const: int64 LOOM_RTN_ROUTINEEXECMODE_COOPERATIVEFIBER <- 2;
+$const: int64 LOOM_RTN_ROUTINEEXECMODE_PREEMPTIVESAFEPOINT <- 3;
+$const: int64 LOOM_RTN_ROUTINEEFFECTCLASS_PURECOMPUTE <- 0;
+$const: int64 LOOM_RTN_ROUTINEEFFECTCLASS_READONLY <- 1;
+$const: int64 LOOM_RTN_ROUTINEEFFECTCLASS_MUTATINGWRITE <- 2;
+$const: int64 LOOM_RTN_ROUTINEEFFECTCLASS_ADMINLIFECYCLE <- 3;
+$const: int64 LOOM_RTN_ST_READY <- 0;
+$const: int64 LOOM_RTN_ST_RUNNING <- 1;
+$const: int64 LOOM_RTN_ST_SUSPENDED <- 2;
+$const: int64 LOOM_RTN_ST_UNWINDING <- 3;
+$const: int64 LOOM_RTN_ST_COMPLETED <- 4;
+$const: int64 LOOM_RTN_EV_SCHEDULED <- 0;
+$const: int64 LOOM_RTN_EV_YIELD_SAFEPOINT <- 1;
+$const: int64 LOOM_RTN_EV_WAKER_NOTIFIED <- 2;
+$const: int64 LOOM_RTN_EV_CLEANUP_FINISHED <- 3;
+$const: int64 LOOM_RTN_EV_RESET_POOL <- 4;
+$fn:"loom_rtn_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_RTN_ST_READY && ev == LOOM_RTN_EV_SCHEDULED) { $ret LOOM_RTN_ST_RUNNING; }
+    $if (st == LOOM_RTN_ST_RUNNING && ev == LOOM_RTN_EV_YIELD_SAFEPOINT) { $ret LOOM_RTN_ST_SUSPENDED; }
+    $if (st == LOOM_RTN_ST_SUSPENDED && ev == LOOM_RTN_EV_WAKER_NOTIFIED) { $ret LOOM_RTN_ST_RUNNING; }
+    $if (st == LOOM_RTN_ST_UNWINDING && ev == LOOM_RTN_EV_CLEANUP_FINISHED) { $ret LOOM_RTN_ST_COMPLETED; }
+    $if (st == LOOM_RTN_ST_COMPLETED && ev == LOOM_RTN_EV_RESET_POOL) { $ret LOOM_RTN_ST_READY; }
+    $ret -1;
+}
+$fn:"loom_rtn_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_rtn_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_rtn_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomRoutineConfig"; }
+    $if (i == 1) { $ret "LoomRoutineTicket"; }
+    $if (i == 2) { $ret "LoomRoutineTelemetry"; }
+    $if (i == 3) { $ret "RoutineExtension"; }
+    $if (i == 4) { $ret "LoomRoutine"; }
+    $ret "";
+}
+$fn:"loom_rtn_on_run"() -> int64 { $ret ERR_LOOM_RTN_FAULT; }
+$fn:"loom_rtn_unwind_with_compensation"() -> int64 { $ret ERR_LOOM_RTN_FAULT; }

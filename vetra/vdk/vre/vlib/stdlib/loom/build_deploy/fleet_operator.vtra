@@ -1,0 +1,65 @@
+$lang: 6;
+# fleet_operator.vtra : Fleet-operator / Bare-metal-vm-provisioner / Patch-campaign & Autoscaling Engine (doc section 11.9): archetype data, typed FSM, method table, config check, part trait impl.
+$import: ../errors;
+$import: ./common;
+
+$fn:"loom_fleet_operator_error"() -> int64 { $ret ERR_LOOM_OPR_FAULT; }
+$fn:"loom_fleet_operator_pillars"() -> uint64 { $ret 12; }
+$fn:"loom_fleet_operator_tier"() -> uint64 { $ret 5; }
+$fn:"loom_fleet_operator_send"() -> bool { $ret true; }
+$fn:"loom_fleet_operator_sync"() -> bool { $ret true; }
+$fn:"loom_fleet_operator_fsm_name"() -> &[uint8] { $ret "loom_opr_fsm"; }
+$fn:"loom_fleet_operator_state_count"() -> uint64 { $ret 5; }
+$fn:"loom_fleet_operator_state_name"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "state_opr_provisioning_attested"; }
+    $if (i == 1) { $ret "state_opr_online_pooled"; }
+    $if (i == 2) { $ret "state_opr_staging_os_update"; }
+    $if (i == 3) { $ret "state_opr_breaker_tripped_halted"; }
+    $if (i == 4) { $ret "state_opr_decommissioning"; }
+    $ret "";
+}
+$fn:"loom_fleet_operator_state_index"(&[uint8] name) -> int64 {
+    $if (loom_str_eq(name, "state_opr_provisioning_attested")) { $ret 0; }
+    $if (loom_str_eq(name, "state_opr_online_pooled")) { $ret 1; }
+    $if (loom_str_eq(name, "state_opr_staging_os_update")) { $ret 2; }
+    $if (loom_str_eq(name, "state_opr_breaker_tripped_halted")) { $ret 3; }
+    $if (loom_str_eq(name, "state_opr_decommissioning")) { $ret 4; }
+    $ret 0 - 1;
+}
+$fn:"loom_fleet_operator_transition_count"() -> uint64 { $ret 5; }
+# one event from a state: sets *to, else the registered invalid transition error
+$fn:"loom_fleet_operator_step"(uint64 from, &[uint8] event, &uint64 to) -> int64 {
+    $if (from == 0 && loom_str_eq(event, "tpm_quote_verified")) { *to <- 1; $ret 0; }
+    $if (from == 1 && loom_str_eq(event, "patch_campaign_hit")) { *to <- 2; $ret 0; }
+    $if (from == 2 && loom_str_eq(event, "booted_verified")) { *to <- 1; $ret 0; }
+    $if (from == 3 && loom_str_eq(event, "admin_reset_digested")) { *to <- 1; $ret 0; }
+    $if (from == 4 && loom_str_eq(event, "destroyed")) { *to <- 0; $ret 0; }
+    $ret ERR_LOOM_FSM_INVALID_TRANSITION;
+}
+$fn:"loom_fleet_operator_method_count"() -> uint64 { $ret 6; }
+$fn:"loom_fleet_operator_method_name"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "new"; }
+    $if (i == 1) { $ret "provision_node_into_pool"; }
+    $if (i == 2) { $ret "run_rolling_os_patch_campaign"; }
+    $if (i == 3) { $ret "decommission_with_drain_proof"; }
+    $if (i == 4) { $ret "answer_scheduler_capacity_req"; }
+    $if (i == 5) { $ret "telemetry"; }
+    $ret "";
+}
+$fn:"loom_fleet_operator_method_async"(uint64 i) -> bool {
+    $if (i == 1) { $ret true; }
+    $if (i == 2) { $ret true; }
+    $if (i == 3) { $ret true; }
+    $ret false;
+}
+# typed configuration bound of the engine config: permits and deadline must be positive
+$fn:"loom_fleet_operator_validate"(uint64 max_inflight_permits, uint64 default_deadline_ms) -> int64 {
+    $if (max_inflight_permits == 0 || default_deadline_ms == 0) { $ret ERR_LOOM_INVALID_CONFIG; }
+    $ret 0;
+}
+
+$struct: LoomFleetOperatorPart { uint64 epoch; }
+$impl: LoomBuildDeployPart for LoomFleetOperatorPart {
+    $fn:"part_name"(&LoomFleetOperatorPart self) -> &[uint8] { $ret "fleet_operator"; }
+    $fn:"part_error"(&LoomFleetOperatorPart self) -> int64 { $ret ERR_LOOM_OPR_FAULT; }
+}

@@ -1,0 +1,44 @@
+$lang: 6;
+# file_catalog.vtra : File-management / Posix-webdav / Bit-packed-metadata & Inode Catalog Engine (docs/std/loom, section 8.8): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_FSC_FAULT.
+# Functions: loom_fsc_fsm_next(st, ev) -> next state or -1; loom_fsc_symbol_count(); loom_fsc_symbol(i); one stub per documented method.
+$import: ../../errors/codes;
+$const: int64 LOOM_FSC_FILELOCKGRANTKIND_SHAREDREADLEASE <- 0;
+$const: int64 LOOM_FSC_FILELOCKGRANTKIND_EXCLUSIVEWRITELEASE <- 1;
+$const: int64 LOOM_FSC_FILELOCKGRANTKIND_MANDATORYBYTERANGELOCK <- 2;
+$const: int64 LOOM_FSC_FILELOCKGRANTKIND_OPLOCKBREAKING <- 3;
+$const: int64 LOOM_FSC_FILETIERCLASS_HOTSSDSFAT <- 0;
+$const: int64 LOOM_FSC_FILETIERCLASS_WARMHDDRTAFAT <- 1;
+$const: int64 LOOM_FSC_FILETIERCLASS_COLDARCHIVETIERED <- 2;
+$const: int64 LOOM_FSC_FILETIERCLASS_MULTIPARTSTAGING <- 3;
+$const: int64 LOOM_FSC_ST_CATALOG_CLEAN <- 0;
+$const: int64 LOOM_FSC_ST_MULTIPART_STAGING <- 1;
+$const: int64 LOOM_FSC_ST_LEASE_BREAKING <- 2;
+$const: int64 LOOM_FSC_ST_TIER_MIGRATING <- 3;
+$const: int64 LOOM_FSC_ST_INVARIANT_HALTED <- 4;
+$const: int64 LOOM_FSC_EV_UPLOAD_STARTED <- 0;
+$const: int64 LOOM_FSC_EV_ASSEMBLED_ETAG <- 1;
+$const: int64 LOOM_FSC_EV_BREAK_ACKED_OR_EXP <- 2;
+$const: int64 LOOM_FSC_EV_TIER_UPDATED <- 3;
+$const: int64 LOOM_FSC_EV_REPAIRED <- 4;
+$fn:"loom_fsc_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_FSC_ST_CATALOG_CLEAN && ev == LOOM_FSC_EV_UPLOAD_STARTED) { $ret LOOM_FSC_ST_MULTIPART_STAGING; }
+    $if (st == LOOM_FSC_ST_MULTIPART_STAGING && ev == LOOM_FSC_EV_ASSEMBLED_ETAG) { $ret LOOM_FSC_ST_CATALOG_CLEAN; }
+    $if (st == LOOM_FSC_ST_LEASE_BREAKING && ev == LOOM_FSC_EV_BREAK_ACKED_OR_EXP) { $ret LOOM_FSC_ST_CATALOG_CLEAN; }
+    $if (st == LOOM_FSC_ST_TIER_MIGRATING && ev == LOOM_FSC_EV_TIER_UPDATED) { $ret LOOM_FSC_ST_CATALOG_CLEAN; }
+    $if (st == LOOM_FSC_ST_INVARIANT_HALTED && ev == LOOM_FSC_EV_REPAIRED) { $ret LOOM_FSC_ST_CATALOG_CLEAN; }
+    $ret -1;
+}
+$fn:"loom_fsc_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_fsc_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_fsc_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomFileManagementCatalogConfig"; }
+    $if (i == 1) { $ret "LoomFileManagementCatalogTicket"; }
+    $if (i == 2) { $ret "LoomFileManagementCatalogTelemetry"; }
+    $if (i == 3) { $ret "FileManagementCatalogExtension"; }
+    $if (i == 4) { $ret "LoomFileManagementCatalog"; }
+    $ret "";
+}
+$fn:"loom_fsc_on_multipart_assemble"() -> int64 { $ret ERR_LOOM_FSC_FAULT; }
+$fn:"loom_fsc_on_auto_tier_evaluate"() -> int64 { $ret ERR_LOOM_FSC_FAULT; }
+$fn:"loom_fsc_acquire_or_break_file_lease"() -> int64 { $ret ERR_LOOM_FSC_FAULT; }
+$fn:"loom_fsc_sweep_incomplete_multiparts"() -> int64 { $ret ERR_LOOM_FSC_FAULT; }

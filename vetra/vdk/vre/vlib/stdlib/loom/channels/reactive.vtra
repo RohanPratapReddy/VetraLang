@@ -1,0 +1,43 @@
+$lang: 6;
+# reactive.vtra : Reactive / Signal / Blackboard / Tuple-space Engine (docs/std/loom, section 2.8): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_RCTV_FAULT.
+# Functions: loom_rctv_fsm_next(st, ev) -> next state or -1; loom_rctv_symbol_count(); loom_rctv_symbol(i); one stub per documented method.
+$import: ../errors/codes;
+$const: int64 LOOM_RCTV_BACKPRESSURECONFLATION_LATESTVALUEWATCH <- 0;
+$const: int64 LOOM_RCTV_BACKPRESSURECONFLATION_BOUNDEDDELTASTREAM <- 1;
+$const: int64 LOOM_RCTV_BACKPRESSURECONFLATION_DROPINTERMEDIATESLOW <- 2;
+$const: int64 LOOM_RCTV_BACKPRESSURECONFLATION_REVISIONCOMPACTED <- 3;
+$const: int64 LOOM_RCTV_BLACKBOARDOPKIND_OUTTUPLE <- 0;
+$const: int64 LOOM_RCTV_BLACKBOARDOPKIND_INTAKETUPLE <- 1;
+$const: int64 LOOM_RCTV_BLACKBOARDOPKIND_RDPEEKTUPLE <- 2;
+$const: int64 LOOM_RCTV_BLACKBOARDOPKIND_STATEMENTNOTIFYSYNC <- 3;
+$const: int64 LOOM_RCTV_ST_CLEAN <- 0;
+$const: int64 LOOM_RCTV_ST_PROPAGATING <- 1;
+$const: int64 LOOM_RCTV_ST_GAP_DETECTED <- 2;
+$const: int64 LOOM_RCTV_ST_REPLAYING_HISTORY <- 3;
+$const: int64 LOOM_RCTV_ST_DISPOSED <- 4;
+$const: int64 LOOM_RCTV_EV_SIGNAL_MUTATED <- 0;
+$const: int64 LOOM_RCTV_EV_TOPO_FLUSH_DONE <- 1;
+$const: int64 LOOM_RCTV_EV_RESNAPSHOT_SENT <- 2;
+$const: int64 LOOM_RCTV_EV_HYDRATED <- 3;
+$const: int64 LOOM_RCTV_EV_REINITIALIZED <- 4;
+$fn:"loom_rctv_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_RCTV_ST_CLEAN && ev == LOOM_RCTV_EV_SIGNAL_MUTATED) { $ret LOOM_RCTV_ST_PROPAGATING; }
+    $if (st == LOOM_RCTV_ST_PROPAGATING && ev == LOOM_RCTV_EV_TOPO_FLUSH_DONE) { $ret LOOM_RCTV_ST_CLEAN; }
+    $if (st == LOOM_RCTV_ST_GAP_DETECTED && ev == LOOM_RCTV_EV_RESNAPSHOT_SENT) { $ret LOOM_RCTV_ST_CLEAN; }
+    $if (st == LOOM_RCTV_ST_REPLAYING_HISTORY && ev == LOOM_RCTV_EV_HYDRATED) { $ret LOOM_RCTV_ST_CLEAN; }
+    $if (st == LOOM_RCTV_ST_DISPOSED && ev == LOOM_RCTV_EV_REINITIALIZED) { $ret LOOM_RCTV_ST_CLEAN; }
+    $ret -1;
+}
+$fn:"loom_rctv_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_rctv_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_rctv_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomReactiveBlackboardConfig"; }
+    $if (i == 1) { $ret "LoomReactiveBlackboardTicket"; }
+    $if (i == 2) { $ret "LoomReactiveBlackboardTelemetry"; }
+    $if (i == 3) { $ret "ReactiveBlackboardExtension"; }
+    $if (i == 4) { $ret "LoomReactiveBlackboard"; }
+    $ret "";
+}
+$fn:"loom_rctv_on_statement_trigger"() -> int64 { $ret ERR_LOOM_RCTV_FAULT; }
+$fn:"loom_rctv_on_runbook_reactive_fire"() -> int64 { $ret ERR_LOOM_RCTV_FAULT; }
+$fn:"loom_rctv_resync_after_compaction_gap"() -> int64 { $ret ERR_LOOM_RCTV_FAULT; }
