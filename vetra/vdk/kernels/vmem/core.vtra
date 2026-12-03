@@ -993,7 +993,32 @@ $const: int64 SH_USED <- 16;
 $const: int64 SH_SIZE <- 24;
 $const: int64 SH_INLIST <- 32;
 $const: int64 SH_TOTAL <- 40;
+$const: int64 SH_PREV <- 48;
 $const: int64 SH_HEAD <- 64;
+# the class list of the pages with a free slot is linked both ways: a page leaves it the moment it is full or empty, so no entry of the list ever points into a frame that was given back
+$fn: vm_slab_link(int64 t, int64 cls, int64 pa) -> void {
+    $var: ptr heads <- vm_p(vm_rd(vm_tier(t), TD_SLAB_HEADS));
+    $var: ptr pg <- vm_p(pa);
+    $var: int64 h <- vm_rd(heads, cls * 8);
+    vm_wr(pg, SH_NEXT, h);
+    vm_wr(pg, SH_PREV, 0);
+    vm_wr(pg, SH_INLIST, 1);
+    $if (h != 0) { vm_wr(vm_p(h), SH_PREV, pa); vm_note_write(t, h, SH_HEAD); }
+    vm_wr(heads, cls * 8, pa);
+    vm_note_write(t, pa, SH_HEAD);
+}
+$fn: vm_slab_unlink(int64 t, int64 cls, int64 pa) -> void {
+    $var: ptr heads <- vm_p(vm_rd(vm_tier(t), TD_SLAB_HEADS));
+    $var: ptr pg <- vm_p(pa);
+    $if (vm_rd(pg, SH_INLIST) == 0) { $ret; }
+    $var: int64 next <- vm_rd(pg, SH_NEXT);
+    $var: int64 prev <- vm_rd(pg, SH_PREV);
+    $if (prev != 0) { vm_wr(vm_p(prev), SH_NEXT, next); vm_note_write(t, prev, SH_HEAD); }
+    $else { vm_wr(heads, cls * 8, next); }
+    $if (next != 0) { vm_wr(vm_p(next), SH_PREV, prev); vm_note_write(t, next, SH_HEAD); }
+    vm_wr(pg, SH_INLIST, 0);
+    vm_note_write(t, pa, SH_HEAD);
+}
 $fn: vm_slab_new_page(int64 t, int64 cls) -> int64 {
     $var: int64 addr <- vm_ad_allocate_frames(t, 1, 1, 0);
     $if (addr == 0) { $ret 0; }
@@ -1022,38 +1047,22 @@ $fn: vm_slab_new_page(int64 t, int64 cls) -> int64 {
         head <- o;
     }
     vm_wr(pg, SH_FREE, head);
-    vm_wr(pg, SH_INLIST, 1);
-    $var: ptr heads <- vm_p(vm_rd(vm_tier(t), TD_SLAB_HEADS));
-    vm_wr(pg, SH_NEXT, vm_rd(heads, cls * 8));
-    vm_wr(heads, cls * 8, addr);
+    vm_slab_link(t, cls, addr);
     vm_note_write(t, addr, VM_PAGE);
     $ret addr;
 }
 $fn: vm_slab_alloc(int64 t, int64 cls) -> int64 {
     $var: ptr heads <- vm_p(vm_rd(vm_tier(t), TD_SLAB_HEADS));
-    $loop {
-        $var: int64 pa <- vm_rd(heads, cls * 8);
-        $if (pa == 0) { pa <- vm_slab_new_page(t, cls); $if (pa == 0) { $ret 0; } }
-        $var: int64 page <- vm_page_of(t, pa);
-        $var: ptr pg <- vm_p(pa);
-        $if (vm_tier_pm(t, page) != PM_SLAB || vm_tier_cls(t, page) != cls || vm_rd(pg, SH_INLIST) != 1 || vm_rd(pg, SH_FREE) == 0) {
-            # a stale entry: drop it
-            vm_wr(heads, cls * 8, vm_rd(pg, SH_NEXT));
-            $if (vm_tier_pm(t, page) == PM_SLAB && vm_tier_cls(t, page) == cls) { vm_wr(pg, SH_INLIST, 0); }
-            $continue;
-        }
-        $var: int64 o <- vm_rd(pg, SH_FREE);
-        vm_wr(pg, SH_FREE, vm_rd(vm_p(o), 0));
-        vm_wr(pg, SH_USED, vm_rd(pg, SH_USED) + 1);
-        $if (vm_rd(pg, SH_FREE) == 0) {
-            vm_wr(heads, cls * 8, vm_rd(pg, SH_NEXT));
-            vm_wr(pg, SH_INLIST, 0);
-        }
-        vm_mem_zero(vm_p(o), vm_rd(pg, SH_SIZE));
-        vm_note_write(t, pa, SH_HEAD); vm_note_write(t, o, vm_rd(pg, SH_SIZE));
-        $ret o;
-    }
-    $ret 0;
+    $var: int64 pa <- vm_rd(heads, cls * 8);
+    $if (pa == 0) { pa <- vm_slab_new_page(t, cls); $if (pa == 0) { $ret 0; } }
+    $var: ptr pg <- vm_p(pa);
+    $var: int64 o <- vm_rd(pg, SH_FREE);
+    vm_wr(pg, SH_FREE, vm_rd(vm_p(o), 0));
+    vm_wr(pg, SH_USED, vm_rd(pg, SH_USED) + 1);
+    $if (vm_rd(pg, SH_FREE) == 0) { vm_slab_unlink(t, cls, pa); }
+    vm_mem_zero(vm_p(o), vm_rd(pg, SH_SIZE));
+    vm_note_write(t, pa, SH_HEAD); vm_note_write(t, o, vm_rd(pg, SH_SIZE));
+    $ret o;
 }
 $fn: vm_slab_free(int64 t, int64 o) -> void {
     $var: int64 page <- vm_page_of(t, o);
@@ -1064,18 +1073,13 @@ $fn: vm_slab_free(int64 t, int64 o) -> void {
     vm_wr(pg, SH_FREE, o);
     vm_wr(pg, SH_USED, vm_rd(pg, SH_USED) - 1);
     vm_note_write(t, o, 8); vm_note_write(t, pa, SH_HEAD);
-    $var: ptr heads <- vm_p(vm_rd(vm_tier(t), TD_SLAB_HEADS));
     $if (vm_rd(pg, SH_USED) == 0) {
-        # the page is empty: it goes back to the page pool (its entry in the class list becomes stale)
-        vm_wr(pg, SH_INLIST, 0);
+        # the page is empty: it leaves the class list and goes back to the page pool
+        vm_slab_unlink(t, cls, pa);
         vm_ad_free_frames(t, pa, 1);
         $ret;
     }
-    $if (vm_rd(pg, SH_INLIST) == 0) {
-        vm_wr(pg, SH_NEXT, vm_rd(heads, cls * 8));
-        vm_wr(heads, cls * 8, pa);
-        vm_wr(pg, SH_INLIST, 1);
-    }
+    $if (vm_rd(pg, SH_INLIST) == 0) { vm_slab_link(t, cls, pa); }
 }
 # the bytes behind an object address: the slab size or the pages of the run
 $fn: vm_phys_size(int64 t, int64 addr) -> int64 {
