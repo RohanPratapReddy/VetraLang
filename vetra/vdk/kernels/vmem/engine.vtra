@@ -756,6 +756,7 @@ $fn: vm_compressed_bytes(int64 id) -> int64 {
 # ---------------------------------------------------------------------------
 # the price of moving bytes from one tier to another in nanoseconds: the latency of the slower end plus the bytes over the smaller bandwidth
 $fn: vm_plan_cost(int64 src, int64 dst, int64 bytes) -> int64 {
+    $if (vm_rd(vm_ctl(), VC_AUX + 544) != 0 && ((src == 1 && dst == 2) || (src == 2 && dst == 1))) { $ret 0; }
     $var: int64 lat <- vm_max(vm_rd(vm_tier(src), TD_LATENCY), vm_rd(vm_tier(dst), TD_LATENCY));
     $var: int64 bw <- vm_max(1, vm_min(vm_rd(vm_tier(src), TD_BANDWIDTH), vm_rd(vm_tier(dst), TD_BANDWIDTH)));
     # bandwidth in megabytes per second: a byte costs 1000 / bw nanoseconds
@@ -2462,8 +2463,8 @@ $fn: vm_gc_sweep(ptr g, int64 list_off, int64 count_off, int64 young) -> int64 {
                     } $else { vm_wr(l, w * 8, h); w <- w + 1; }
                 } $else { vm_wr(l, w * 8, h); w <- w + 1; }
             } $else {
-                vm_free(0, h);
-                freed <- freed + 1;
+                $if (vm_gc_run_finalizer(h) == 1) { vm_wr(l, w * 8, h); w <- w + 1; }
+                $else { vm_free(0, h); freed <- freed + 1; }
             }
         }
         i <- i + 1;
@@ -2640,18 +2641,20 @@ $fn: vm_use_check(int64 tenant, int64 id) -> int64 {
     $var: int64 i <- 0;
     $while (i < n) {
         $var: ptr e <- vm_p(vm_rd(g, GC_MOVED_FROM) + i * 16);
-        $if (vm_rd(e, 0) == id && vm_rd(e, 8) == tenant) { $ret vm_fail(VM_E_USE_AFTER_MOVE); }
+        $if (vm_rd(e, 0) == id && (vm_rd(e, 8) & 0xFFFFFFFF) == tenant) { $if ((vm_rd(e, 8) >&s 32) == 1) { $ret vm_fail(VM_E_CHANNEL_HANDOFF); } $ret vm_fail(VM_E_USE_AFTER_MOVE); }
         i <- i + 1;
     }
     $ret vm_fail(VM_E_NOT_OWNER);
 }
 # a move of ownership: no borrow may be live; the old owner can no longer use the value
-$fn: vm_move(int64 from, int64 to, int64 id) -> int64 {
+$fn: vm_move_ex(int64 from, int64 to, int64 id, int64 reason) -> int64 {
     $var: ptr tr <- vm_tt_find(id);
     $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
     $if (vm_rd(tr, TR_TENANT) != from) { $ret vm_fail(VM_E_NOT_OWNER); }
     $if (vm_tenant_rec(to) as int64 == 0) { $ret vm_fail(VM_E_NOT_OWNER); }
     $if (vm_rd(tr, TR_PINS) > 0) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
+    $if (vm_row_has(tr, VM_F_REGION)) { $ret vm_fail(VM_E_LIFETIME); }
+    $if (vm_row_has(tr, VM_F_STATIC)) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
     $var: int64 cur <- vm_rd(tr, TR_REFHEAD);
     $while (cur != 0) {
         $var: ptr r <- vm_rr_slot(cur);
@@ -2661,7 +2664,7 @@ $fn: vm_move(int64 from, int64 to, int64 id) -> int64 {
     $var: ptr g <- vm_gc_block();
     $var: int64 n <- vm_rd(g, GC_N_MOVED);
     $var: ptr e <- vm_p(vm_rd(g, GC_MOVED_FROM) + (n & 4095) * 16);
-    vm_wr(e, 0, id); vm_wr(e, 8, from);
+    vm_wr(e, 0, id); vm_wr(e, 8, from | (reason <&s 32));
     vm_wr(g, GC_N_MOVED, n + 1);
     $var: int64 len <- vm_rd(tr, TR_LEN);
     $var: ptr tf <- vm_tenant_rec(from);
@@ -2705,6 +2708,7 @@ $fn: vm_region_alloc(int64 region, int64 len, int64 tier) -> int64 {
     $if (e as int64 == 0 || vm_rd(e, RG_OPEN) == 0) { $ret vm_fail(VM_E_POLICY_INVALID); }
     $if (vm_rd(e, RG_COUNT) >= 4096) { $ret vm_fail(VM_E_ELASTIC_ROUTE_SATURATED); }
     $var: int64 h <- vm_alloc(vm_rd(e, RG_TENANT), len, tier, 8);
+    $if (h >= 0) { $var: ptr rr <- vm_tt_find(h); vm_row_flag_set(rr, VM_F_REGION); vm_row_commit(rr); }
     $if (h < 0) { $ret h; }
     vm_wr(vm_p(vm_rd(e, RG_LIST)), vm_rd(e, RG_COUNT) * 8, h);
     vm_wr(e, RG_COUNT, vm_rd(e, RG_COUNT) + 1);
@@ -4010,3 +4014,485 @@ $fn: vm_overlay_pump(int64 budget) -> int64 {
     $ret done;
 }
 $fn: vm_overlay_count(int64 id) -> int64 { $var: ptr l <- vm_ov_find(id); $if (l as int64 == 0) { $ret 0; } $ret vm_rd(l, 8); }
+
+# ---------------------------------------------------------------------------
+# signed orders from the controller, the memory management unit and the pipeline: the wire form is the one of __vmmu__ (word = op | arg << 8 | sequence << 32, mac = SipHash-2-4
+# of word xor epoch under the order key of two words, the epoch must match, the sequence must rise); an order that fails any of the three is rejected with E9924 and changes nothing
+# ---------------------------------------------------------------------------
+$const: int64 OP_QUIESCE <- 1;
+$const: int64 OP_DRAIN <- 2;
+$const: int64 OP_RESUME <- 3;
+$const: int64 OP_RESET <- 4;
+$const: int64 OP_FREEZE <- 5;
+$const: int64 OP_THAW <- 6;
+$const: int64 OP_PRESSURE <- 7;
+$const: int64 OP_SCALE <- 8;
+$const: int64 OP_SIGNAL <- 9;
+$const: int64 OP_CHECKPOINT <- 10;
+$const: int64 OP_SCRUB <- 11;
+$const: int64 OP_COMPACT <- 12;
+$const: int64 OP_REKEY <- 13;
+$const: int64 OP_YIELD <- 14;
+$fn: vm_order_block() -> ptr {
+    $var: ptr c <- vm_ctl();
+    $var: int64 b <- vm_rd(c, VC_AUX + 536);
+    $if (b == 0) { b <- vm_map_chain(4096) as int64; vm_wr(c, VC_AUX + 536, b); }
+    $ret vm_p(b);
+}
+$fn: vm_order_set_key(int64 k0, int64 k1, int64 epoch) -> int64 {
+    $var: ptr o <- vm_order_block();
+    vm_wr(o, 0, k0); vm_wr(o, 8, k1); vm_wr(o, 16, epoch); vm_wr(o, 24, 0);
+    $ret 0;
+}
+$fn: vm_order_pack(int64 op, int64 arg, int64 seq) -> int64 { $ret (op & 255) | ((arg & 0xFFFFFF) <&s 8) | ((seq & 0xFFFFFFFF) <&s 32); }
+$fn: vm_order_mac(int64 word, int64 epoch) -> int64 {
+    $var: ptr o <- vm_order_block();
+    $ret rs_siphash_word(vm_rd(o, 0) as uint64, vm_rd(o, 8) as uint64, (word ^ epoch) as uint64) as int64;
+}
+$fn: vm_order_stat(int64 which) -> int64 { $ret vm_rd(vm_order_block(), 32 + which * 8); }
+$fn: vm_order_accept(int64 word, int64 mac, int64 epoch) -> int64 {
+    $var: ptr o <- vm_order_block();
+    $if (vm_rd(o, 0) == 0 && vm_rd(o, 8) == 0) { vm_wr(o, 40, vm_rd(o, 40) + 1); $ret vm_fail(VM_E_ORDER_REJECTED); }
+    $if (epoch != vm_rd(o, 16) || vm_order_mac(word, epoch) != mac) { vm_wr(o, 40, vm_rd(o, 40) + 1); $ret vm_fail(VM_E_ORDER_REJECTED); }
+    $var: int64 seq <- (word >&s 32) & 0xFFFFFFFF;
+    $if (seq <= vm_rd(o, 24)) { vm_wr(o, 40, vm_rd(o, 40) + 1); $ret vm_fail(VM_E_ORDER_REJECTED); }
+    vm_wr(o, 24, seq);
+    vm_wr(o, 32, vm_rd(o, 32) + 1);
+    $var: int64 op <- word & 255;
+    $var: int64 arg <- (word >&s 8) & 0xFFFFFF;
+    $if (op == OP_QUIESCE) { $ret vmem_quiesce(); }
+    $if (op == OP_DRAIN) { $ret vmem_drain(vm_max(arg, 16)); }
+    $if (op == OP_RESUME) { $ret vmem_resume(); }
+    $if (op == OP_RESET) { $ret vmem_reset(arg); }
+    $if (op == OP_FREEZE) { $ret vm_fallback_four(); }
+    $if (op == OP_THAW) { vm_unfreeze_accelerator(); $ret 0; }
+    $if (op == OP_PRESSURE) { $if (arg >= 1000) { vm_wr(vm_tier(VM_T2_DRAM), TD_PAUSED_GROWTH, 1); } $ret 0; }
+    $if (op == OP_SCALE) { $ret vm_clone_scale(arg, vm_rd(vm_ctl(), VC_NOW_MS)); }
+    $if (op == OP_SIGNAL) { $ret vmem_on_signal(arg); }
+    $if (op == OP_CHECKPOINT) { $ret vm_checkpoint_run(0); }
+    $if (op == OP_SCRUB) { $ret vm_ecc_scrub(2, 0, vm_max(arg, 1)); }
+    $if (op == OP_COMPACT) { $ret vm_ad_compact_tier(arg % VM_TIER_COUNT); }
+    $if (op == OP_REKEY) { $ret vm_rekey(); }
+    $if (op == OP_YIELD) { $var: int64 t <- 0; $while (t < VM_TIER_COUNT) { $if (vm_tier_present(t)) { vm_yield(t, vm_rd(vm_tier(t), TD_MIN)); } t <- t + 1; } $ret 0; }
+    $ret vm_fail(VM_E_POLICY_INVALID);
+}
+# once a key is set the unsigned way in (the order queue of the portable controller) is closed
+$fn: vm_order_keyed() -> bool { $var: ptr o <- vm_order_block(); $ret vm_rd(o, 0) != 0 || vm_rd(o, 8) != 0; }
+
+# ---------------------------------------------------------------------------
+# atomics on the bytes of a handle (orders: 0 relaxed, 1 acquire, 2 release, 3 acquire and release, 4 sequentially consistent); a load takes 0, 1, 4 and a store 0, 2, 4;
+# the word must be eight byte aligned (a misaligned atomic is a fault of its own kind)
+# ---------------------------------------------------------------------------
+$fn: vm_atomic_word(int64 ptrval, int64 write) -> int64 {
+    $if (ptrval % 8 != 0) { $ret vm_fault_translate(FK_MISALIGNED, ptrval, 8); }
+    $ret vm_touch(ptrval, 8, write);
+}
+$fn: vm_atomic_load(int64 ptrval, int64 order) -> int64 {
+    $if (order != 0 && order != 1 && order != 4) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: int64 a <- vm_atomic_word(ptrval, 0);
+    $if (a < 0) { $ret a; }
+    vm_wr(vm_gate_block(), 48, vm_rd(vm_gate_block(), 48) + 1);
+    $ret vm_rd(vm_p(a), 0);
+}
+$fn: vm_atomic_store(int64 ptrval, int64 v, int64 order) -> int64 {
+    $if (order != 0 && order != 2 && order != 4) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: int64 a <- vm_atomic_word(ptrval, 1);
+    $if (a < 0) { $ret a; }
+    vm_wr(vm_p(a), 0, v); vm_note_write(vm_tier_of_addr(a), a, 8);
+    $ret 0;
+}
+# fetch and add: returns the old value
+$fn: vm_atomic_add(int64 ptrval, int64 d, int64 order) -> int64 {
+    $if (order < 0 || order > 4) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: int64 a <- vm_atomic_word(ptrval, 1);
+    $if (a < 0) { $ret a; }
+    $var: int64 old <- vm_rd(vm_p(a), 0);
+    vm_wr(vm_p(a), 0, wrapping_add(old, d)); vm_note_write(vm_tier_of_addr(a), a, 8);
+    $ret old;
+}
+$fn: vm_atomic_xchg(int64 ptrval, int64 v, int64 order) -> int64 {
+    $if (order < 0 || order > 4) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: int64 a <- vm_atomic_word(ptrval, 1);
+    $if (a < 0) { $ret a; }
+    $var: int64 old <- vm_rd(vm_p(a), 0);
+    vm_wr(vm_p(a), 0, v); vm_note_write(vm_tier_of_addr(a), a, 8);
+    $ret old;
+}
+# compare and swap: returns the old value; the swap happened when it equals expected; the failure order may not be stronger than the success order and may not be a release
+$fn: vm_atomic_cas(int64 ptrval, int64 expected, int64 desired, int64 ok_order, int64 fail_order) -> int64 {
+    $if (ok_order < 0 || ok_order > 4 || fail_order < 0 || fail_order > 4 || fail_order == 2 || fail_order == 3 || (fail_order == 4 && ok_order != 4) || (fail_order == 1 && ok_order == 0)) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: int64 a <- vm_atomic_word(ptrval, 1);
+    $if (a < 0) { $ret a; }
+    $var: int64 old <- vm_rd(vm_p(a), 0);
+    $if (old == expected) { vm_wr(vm_p(a), 0, desired); vm_note_write(vm_tier_of_addr(a), a, 8); }
+    $ret old;
+}
+
+# ---------------------------------------------------------------------------
+# owner types over handles: shared with a strong and a weak count, unique that can be given as a raw pointer and taken back, cells that are checked at run time, a cell written once
+# ---------------------------------------------------------------------------
+# shared: [strong][weak] then the value; the value is dropped (zeroed) when the strong count reaches zero, the handle goes when the weak count is zero as well
+$fn: vm_shared_new(int64 tenant, int64 len) -> int64 {
+    $var: int64 h <- vm_alloc(tenant, len + 16, 2, 16);
+    $if (h < 0) { $ret h; }
+    $var: int64 p <- vm_ptr_of(h);
+    vm_atomic_store(p, 1, 4); vm_atomic_store(p + 8, 0, 4);
+    $ret h;
+}
+$fn: vm_shared_count(int64 h, int64 which) -> int64 { $ret vm_atomic_load(vm_ptr_of(h) + which * 8, 4); }
+$fn: vm_shared_clone(int64 h) -> int64 {
+    $var: int64 s <- vm_shared_count(h, 0);
+    $if (s <= 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    vm_atomic_add(vm_ptr_of(h), 1, 4);
+    $ret h;
+}
+$fn: vm_shared_drop(int64 tenant, int64 h) -> int64 {
+    $var: int64 s <- vm_shared_count(h, 0);
+    $if (s <= 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    vm_atomic_add(vm_ptr_of(h), 0 - 1, 4);
+    $if (s == 1) {
+        $var: ptr tr <- vm_tt_find(h);
+        $var: int64 len <- vm_rd(tr, TR_LEN);
+        $var: ptr z <- st_tmp(len + 16);
+        vmem_write(vm_ptr_of(h) + 16, z, len - 16);
+        st_tmp_free(z, len + 16);
+        $if (vm_shared_count(h, 1) == 0) { $ret vm_free(tenant, h); }
+    }
+    $ret 0;
+}
+$fn: vm_weak_new(int64 h) -> int64 { $var: int64 s <- vm_shared_count(h, 0); $if (s <= 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); } vm_atomic_add(vm_ptr_of(h) + 8, 1, 4); $ret h; }
+$fn: vm_weak_upgrade(int64 h) -> int64 {
+    $var: int64 s <- vm_shared_count(h, 0);
+    $if (s <= 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    vm_atomic_add(vm_ptr_of(h), 1, 4);
+    $ret h;
+}
+$fn: vm_weak_drop(int64 tenant, int64 h) -> int64 {
+    $var: int64 w <- vm_shared_count(h, 1);
+    $if (w <= 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    vm_atomic_add(vm_ptr_of(h) + 8, 0 - 1, 4);
+    $if (w == 1 && vm_shared_count(h, 0) == 0) { $ret vm_free(tenant, h); }
+    $ret 0;
+}
+# unique: into_raw gives the logical pointer and the handle is no longer accessed as an owner until from_raw takes it back
+$fn: vm_unique_into_raw(int64 tenant, int64 h) -> int64 {
+    $var: ptr tr <- vm_tt_find(h);
+    $if (tr as int64 == 0 || vm_rd(tr, TR_TENANT) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $if (vm_row_has(tr, VM_F_RAWOWNED)) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    vm_row_flag_set(tr, VM_F_RAWOWNED); vm_row_commit(tr);
+    $ret vm_ptr_of(h);
+}
+$fn: vm_unique_from_raw(int64 tenant, int64 ptrval) -> int64 {
+    $var: ptr tr <- vm_row_of_ptr(ptrval);
+    $if (tr as int64 == 0 || !vm_row_has(tr, VM_F_RAWOWNED) || vm_rd(tr, TR_TENANT) != tenant || vm_ptr_offset(ptrval) != vm_rd(tr, TR_LOGICAL)) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    vm_row_flag_clear(tr, VM_F_RAWOWNED); vm_row_commit(tr);
+    $ret vm_rd(tr, TR_ID);
+}
+$fn: vm_unique_get(int64 h) -> int64 { $var: ptr tr <- vm_tt_find(h); $if (tr as int64 == 0 || vm_row_has(tr, VM_F_RAWOWNED)) { $ret vm_fail(VM_E_POLICY_VIOLATION); } $ret vm_ptr_of(h); }
+# refcell: [state] (zero free, positive readers, minus one a writer), then the value
+$fn: vm_refcell_new(int64 tenant, int64 len) -> int64 { $var: int64 h <- vm_alloc(tenant, len + 16, 2, 16); $if (h < 0) { $ret h; } vm_atomic_store(vm_ptr_of(h), 0, 4); $ret h; }
+$fn: vm_refcell_borrow(int64 h) -> int64 {
+    $var: int64 s <- vm_atomic_load(vm_ptr_of(h), 4);
+    $if (s < 0) { $ret vm_fail(VM_E_ALIASING); }
+    vm_atomic_store(vm_ptr_of(h), s + 1, 4);
+    $ret vm_ptr_of(h) + 16;
+}
+$fn: vm_refcell_borrow_mut(int64 h) -> int64 {
+    $var: int64 s <- vm_atomic_load(vm_ptr_of(h), 4);
+    $if (s != 0) { $ret vm_fail(VM_E_ALIASING); }
+    vm_atomic_store(vm_ptr_of(h), 0 - 1, 4);
+    $ret vm_ptr_of(h) + 16;
+}
+$fn: vm_refcell_release(int64 h) -> int64 {
+    $var: int64 s <- vm_atomic_load(vm_ptr_of(h), 4);
+    $if (s == 0) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $if (s < 0) { vm_atomic_store(vm_ptr_of(h), 0, 4); } $else { vm_atomic_store(vm_ptr_of(h), s - 1, 4); }
+    $ret 0;
+}
+# a cell written once, and a lazy cell that runs its initializer on the first read
+$fn: vm_once_new(int64 tenant) -> int64 { $var: int64 h <- vm_alloc(tenant, 16, 2, 16); $if (h < 0) { $ret h; } vm_atomic_store(vm_ptr_of(h), 0, 4); $ret h; }
+$fn: vm_once_set(int64 h, int64 v) -> int64 {
+    $if (vm_atomic_cas(vm_ptr_of(h), 0, 1, 4, 0) != 0) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
+    $ret vm_atomic_store(vm_ptr_of(h) + 8, v, 4);
+}
+$fn: vm_once_get(int64 h) -> int64 { $if (vm_atomic_load(vm_ptr_of(h), 4) == 0) { $ret vm_fail(VM_E_POLICY_INVALID); } $ret vm_atomic_load(vm_ptr_of(h) + 8, 4); }
+$fn: vm_lazy_get(int64 h, $fn() -> int64 init) -> int64 {
+    $if (vm_atomic_load(vm_ptr_of(h), 4) == 0) { $var: int64 v <- init(); vm_once_set(h, v); }
+    $ret vm_atomic_load(vm_ptr_of(h) + 8, 4);
+}
+# scopes: locals are dropped in reverse order of their declaration, the fields of a struct in declaration order, temporaries at the end of the statement; a drop that fails is counted, never raised across
+$fn: vm_scope_open(int64 tenant) -> int64 {
+    $var: ptr g <- vm_gate_block();
+    $var: int64 base <- vm_rd(g, 64);
+    $if (base == 0) { base <- vm_map_chain(65536 * 8) as int64; vm_wr(g, 64, base); }
+    $var: int64 depth <- vm_rd(g, 72);
+    $if (depth >= 64) { $ret vm_fail(VM_E_STACK_OVERFLOW); }
+    vm_wr(g, 72, depth + 1);
+    vm_wr(g, 80 + depth * 16, vm_rd(g, 2000)); vm_wr(g, 88 + depth * 16, tenant);
+    $ret depth;
+}
+$fn: vm_scope_push(int64 scope, int64 id, int64 kind) -> int64 {
+    $var: ptr g <- vm_gate_block();
+    $var: int64 n <- vm_rd(g, 2000);
+    $if (scope != vm_rd(g, 72) - 1 || n >= 32768) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    vm_wr(vm_p(vm_rd(g, 64)), n * 16, id); vm_wr(vm_p(vm_rd(g, 64)), n * 16 + 8, kind);
+    vm_wr(g, 2000, n + 1);
+    $ret 0;
+}
+# kind 0 a local, 1 a field of a struct (the fields pushed together close in declaration order), 2 a temporary
+$fn: vm_scope_own(int64 scope, int64 id) -> int64 { $ret vm_scope_push(scope, id, 0); }
+$fn: vm_scope_own_field(int64 scope, int64 id) -> int64 { $ret vm_scope_push(scope, id, 1); }
+$fn: vm_scope_temp(int64 scope, int64 id) -> int64 { $ret vm_scope_push(scope, id, 2); }
+$fn: vm_scope_drop_one(int64 tenant, int64 id) -> int64 { $var: int64 r <- vm_free(tenant, id); $if (r < 0) { $ret 1; } $ret 0; }
+$fn: vm_scope_end_statement(int64 scope) -> int64 {
+    $var: ptr g <- vm_gate_block();
+    $var: int64 start <- vm_rd(g, 80 + scope * 16);
+    $var: int64 tenant <- vm_rd(g, 88 + scope * 16);
+    $var: int64 failed <- 0;
+    $var: int64 i <- vm_rd(g, 2000);
+    $var: int64 w <- start;
+    $var: int64 k <- start;
+    $var: ptr l <- vm_p(vm_rd(g, 64));
+    $while (k < i) {
+        $if (vm_rd(l, k * 16 + 8) == 2) { failed <- failed + vm_scope_drop_one(tenant, vm_rd(l, k * 16)); }
+        $else { vm_wr(l, w * 16, vm_rd(l, k * 16)); vm_wr(l, w * 16 + 8, vm_rd(l, k * 16 + 8)); w <- w + 1; }
+        k <- k + 1;
+    }
+    vm_wr(g, 2000, w);
+    $ret failed;
+}
+$fn: vm_scope_close(int64 scope) -> int64 {
+    $var: ptr g <- vm_gate_block();
+    $if (scope != vm_rd(g, 72) - 1) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: int64 start <- vm_rd(g, 80 + scope * 16);
+    $var: int64 tenant <- vm_rd(g, 88 + scope * 16);
+    $var: ptr l <- vm_p(vm_rd(g, 64));
+    $var: int64 failed <- 0;
+    $var: int64 i <- vm_rd(g, 2000);
+    $while (i > start) {
+        i <- i - 1;
+        $if (vm_rd(l, i * 16 + 8) == 1) {
+            # a group of fields: find its first entry and drop the group in declaration order
+            $var: int64 f <- i;
+            $while (f > start && vm_rd(l, (f - 1) * 16 + 8) == 1) { f <- f - 1; }
+            $var: int64 q <- f;
+            $while (q <= i) { failed <- failed + vm_scope_drop_one(tenant, vm_rd(l, q * 16)); q <- q + 1; }
+            i <- f;
+        } $else { failed <- failed + vm_scope_drop_one(tenant, vm_rd(l, i * 16)); }
+    }
+    vm_wr(g, 2000, start);
+    vm_wr(g, 72, scope);
+    $ret failed;
+}
+
+# ---------------------------------------------------------------------------
+# collector: weak references, finalizers with one resurrection, statement forms (a collection of everything, of one pool) that answer with a statistics handle
+# ---------------------------------------------------------------------------
+$var: $fn(int64) -> int64 vm_fin_a;
+$var: $fn(int64) -> int64 vm_fin_b;
+$var: $fn(int64) -> int64 vm_fin_c;
+$var: $fn(int64) -> int64 vm_fin_d;
+# a finalizer function is registered into one of four slots; an object gets a slot number
+$fn: vm_gc_fin_register(int64 slot, $fn(int64) -> int64 f) -> int64 {
+    $if (slot == 0) { vm_fin_a <- f; $ret 0; } $if (slot == 1) { vm_fin_b <- f; $ret 0; } $if (slot == 2) { vm_fin_c <- f; $ret 0; } $if (slot == 3) { vm_fin_d <- f; $ret 0; }
+    $ret vm_fail(VM_E_INDEX_BOUNDS);
+}
+$fn: vm_fin_call(int64 slot, int64 h) -> int64 {
+    $if (slot == 0) { $var: $fn(int64) -> int64 f <- vm_fin_a; $ret f(h); }
+    $if (slot == 1) { $var: $fn(int64) -> int64 f1 <- vm_fin_b; $ret f1(h); }
+    $if (slot == 2) { $var: $fn(int64) -> int64 f2 <- vm_fin_c; $ret f2(h); }
+    $if (slot == 3) { $var: $fn(int64) -> int64 f3 <- vm_fin_d; $ret f3(h); }
+    $ret 0;
+}
+# the table of finalizers and weak references: 256 finalizer entries (handle, slot + 1) at words 0.., 256 weak entries (target) after
+$fn: vm_gc_ext() -> ptr {
+    $var: ptr c <- vm_ctl();
+    $var: int64 b <- vm_rd(c, VC_AUX + 552);
+    $if (b == 0) { b <- vm_map_chain(8192) as int64; vm_wr(c, VC_AUX + 552, b); }
+    $ret vm_p(b);
+}
+$fn: vm_gc_finalizer(int64 h, int64 slot) -> int64 {
+    $var: ptr x <- vm_gc_ext();
+    $if (vm_gc_obj(h) as int64 == 0 || slot < 0 || slot > 3) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $var: int64 i <- 0;
+    $while (i < 256) { $if (vm_rd(x, i * 16) == 0) { vm_wr(x, i * 16, h); vm_wr(x, i * 16 + 8, slot + 1); $ret 0; } i <- i + 1; }
+    $ret vm_fail(VM_E_ELASTIC_ROUTE_SATURATED);
+}
+# an unmarked object with a finalizer runs it once and lives one more cycle (resurrection); the second time it is freed
+$fn: vm_gc_run_finalizer(int64 h) -> int64 {
+    $var: ptr x <- vm_gc_ext();
+    $var: int64 i <- 0;
+    $while (i < 256) {
+        $if (vm_rd(x, i * 16) == h && h != 0) {
+            $var: int64 slot <- vm_rd(x, i * 16 + 8) - 1;
+            vm_wr(x, i * 16, 0); vm_wr(x, i * 16 + 8, 0);
+            vm_fin_call(slot, h);
+            $ret 1;
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: vm_gc_weak_new(int64 target) -> int64 {
+    $var: ptr x <- vm_gc_ext();
+    $if (vm_gc_obj(target) as int64 == 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $var: int64 i <- 0;
+    $while (i < 256) { $if (vm_rd(x, 4096 + i * 8) == 0) { vm_wr(x, 4096 + i * 8, target); $ret i + 1; } i <- i + 1; }
+    $ret vm_fail(VM_E_ELASTIC_ROUTE_SATURATED);
+}
+$fn: vm_gc_weak_get(int64 w) -> int64 {
+    $var: ptr x <- vm_gc_ext();
+    $if (w < 1 || w > 256) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
+    $var: int64 t <- vm_rd(x, 4096 + (w - 1) * 8);
+    $if (t == 0 || vm_gc_obj(t) as int64 == 0) { $ret 0; }
+    $ret t;
+}
+# the statistics of the collector as a handle of words: minors, majors, freed, promoted, young, old, remembered; the collection runs first (full for a major one)
+$fn: vm_gc_collect(int64 tenant, int64 full) -> int64 {
+    $if (full != 0) { vm_gc_major(); } $else { vm_gc_minor(); }
+    $var: int64 h <- vm_alloc(tenant, 64, 2, 16);
+    $if (h < 0) { $ret h; }
+    $var: int64 p <- vm_ptr_of(h);
+    $var: int64 k <- 0;
+    $while (k < 7) { vmem_write(p + k * 8, vm_gate_tmp(vm_gc_stat(k)), 8); k <- k + 1; }
+    $ret h;
+}
+$fn: vm_gate_tmp(int64 v) -> ptr { $var: ptr g <- vm_gate_block(); vm_wr(g, 56, v); $ret g + 56; }
+# the safepoint: a routine polls it at loop heads and calls; a request (a pending cycle, a quiesce) is served in a bounded step
+$fn: vm_safepoint_request() -> void { vm_wr(vm_gate_block(), 96, 1); }
+$fn: vm_safepoint_poll() -> int64 {
+    $var: ptr g <- vm_gate_block();
+    vm_wr(g, 104, vm_rd(g, 104) + 1);
+    $if (vm_rd(g, 96) == 0 && vm_rd(vm_gc_block(), GC_PHASE) == 0) { $ret 0; }
+    vm_wr(g, 96, 0);
+    vm_gc_step(vm_max(1, vm_rd(vm_gc_block(), 208) / 10));
+    $ret 1;
+}
+$fn: vm_safepoint_count() -> int64 { $ret vm_rd(vm_gate_block(), 104); }
+
+# ---------------------------------------------------------------------------
+# platform operations that every host has in some form: cache maintenance (the portable form keeps the written state, the error correction and the clean copy in step),
+# unified memory where tier 1 is tier 2, constant tables in a region that nothing can write or free
+# ---------------------------------------------------------------------------
+$fn: vm_cache_clean(int64 ptrval, int64 n) -> int64 {
+    $var: int64 a <- vm_touch(ptrval, n, 0);
+    $if (a < 0) { $ret a; }
+    vm_note_write(vm_tier_of_addr(a), a, n);
+    vm_wr(vm_gate_block(), 112, vm_rd(vm_gate_block(), 112) + 1);
+    $ret 0;
+}
+$fn: vm_cache_flush(int64 ptrval, int64 n) -> int64 { $ret vm_cache_clean(ptrval, n); }
+$fn: vm_cache_zero(int64 ptrval, int64 n) -> int64 { $ret vmem_fill(ptrval, n, 0); }
+$fn: vm_cache_prefetch(int64 ptrval, int64 n) -> int64 {
+    $var: ptr row <- vm_row_of_ptr(ptrval);
+    $if (row as int64 == 0) { $ret 0; }
+    vm_wr(row, TR_HITS, vm_rd(row, TR_HITS) + 1);
+    $ret 0;
+}
+$fn: vm_unified_set(int64 on) -> void { vm_wr(vm_ctl(), VC_AUX + 544, on); }
+$fn: vm_unified() -> bool { $ret vm_rd(vm_ctl(), VC_AUX + 544) != 0; }
+# constant tables: the bytes are copied in, the handle is frozen and can never be freed; a reference to it is valid for the whole run
+$fn: vm_static_alloc(int64 tenant, ptr src, int64 len) -> int64 {
+    $var: int64 h <- vm_alloc_ex(tenant, len, VM_T2_DRAM, 16, VM_F_NO_COMPRESS | VM_F_NO_DEDUP, 0);
+    $if (h < 0) { $ret h; }
+    $if (len > 0) { $var: int64 w <- vmem_write(vm_ptr_of(h), src, len); $if (w < 0) { $ret w; } }
+    $var: int64 f <- vmem_freeze(tenant, h);
+    $if (f < 0) { $ret f; }
+    $var: ptr tr <- vm_tt_find(h);
+    vm_row_flag_set(tr, VM_F_STATIC); vm_row_commit(tr);
+    $ret h;
+}
+# lifetimes of regions: a outlives b when a is b or an ancestor of b; static data (region zero) outlives every region
+$fn: vm_region_outlives(int64 a, int64 b) -> bool {
+    $if (a == 0) { $ret true; }
+    $var: int64 cur <- b;
+    $var: int64 guard <- 0;
+    $while (cur != 0 && guard < 300) {
+        $if (cur == a) { $ret true; }
+        $var: ptr e <- vm_region_rec(cur);
+        $if (e as int64 == 0) { $ret false; }
+        cur <- vm_rd(e, RG_PARENT);
+        guard <- guard + 1;
+    }
+    $ret false;
+}
+
+# ---------------------------------------------------------------------------
+# the checks that the borrow checker states as diagnostics, made at run time where the program is not proved: writing a place that is borrowed, moving a value out through a reference,
+# holding a reference across a suspension while the owner can relocate, a raw dereference outside an unsafe block, a send through a channel
+# ---------------------------------------------------------------------------
+$fn: vm_diag_name(int64 code) -> ptr {
+    $if (code == 382) { $ret "E0382 use of moved value"; } $if (code == 502) { $ret "E0502 aliasing xor mutability"; } $if (code == 401) { $ret "E0401 index out of bounds"; }
+    $if (code == 2104) { $ret "E2104 use after channel handoff"; } $if (code == 8373) { $ret "ERR_BORROW_ASSIGN_BORROWED"; } $if (code == 8374) { $ret "ERR_BORROW_MOVE_OUT"; }
+    $if (code == 8366) { $ret "ERR_BORROW_DANGLING"; } $if (code == 8375) { $ret "ERR_BORROW_ACROSS_AWAIT"; } $if (code == 8370) { $ret "ERR_BORROW_NOT_SEND"; }
+    $if (code == 8376) { $ret "ERR_BORROW_NEEDS_UNSAFE"; } $if (code == 8368) { $ret "ERR_BORROW_NOT_SYNC"; }
+    $ret "unregistered";
+}
+# a place with a live borrow may not be written or moved
+$fn: vm_assign_check(int64 id) -> int64 {
+    $var: ptr tr <- vm_tt_find(id);
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_ADDR_TRANS_MISS); }
+    $var: int64 cur <- vm_rd(tr, TR_REFHEAD);
+    $while (cur != 0) {
+        $var: ptr r <- vm_rr_slot(cur);
+        $if (vm_rd(r, RR_VALID) == 1 && (vm_rd(r, RR_KIND) == BK_SHARED || vm_rd(r, RR_KIND) == BK_EXCL)) { $ret vm_fail(VM_E_ASSIGN_BORROWED); }
+        cur <- vm_rd(r, RR_NEXT);
+    }
+    $ret 0;
+}
+$fn: vm_write_checked(int64 ptrval, ptr src, int64 n) -> int64 {
+    $var: ptr row <- vm_row_of_ptr(ptrval);
+    $if (row as int64 != 0) { $var: int64 c <- vm_assign_check(vm_rd(row, TR_ID)); $if (c < 0) { $ret c; } }
+    $ret vmem_write(ptrval, src, n);
+}
+# a value cannot be moved out through a reference: the move is attempted on the referent of a borrow slot
+$fn: vm_move_through_ref(int64 slot, int64 to) -> int64 {
+    $var: ptr r <- vm_ref_get(slot);
+    $if (r as int64 == 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $ret vm_fail(VM_E_MOVE_OUT);
+}
+# a reference held across a suspension: the referent must be pinned, otherwise the owner can relocate under it
+$fn: vm_borrow_await(int64 slot) -> int64 {
+    $var: ptr r <- vm_ref_get(slot);
+    $if (r as int64 == 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $var: ptr tr <- vm_tt_find(vm_rd(r, RR_REFERENT));
+    $if (tr as int64 == 0) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
+    $if (vm_rd(tr, TR_PINS) > 0 || vm_row_has(tr, VM_F_PINNED) || vm_row_has(tr, VM_F_LOCKED)) { $ret 0; }
+    $ret vm_fail(VM_E_ACROSS_AWAIT);
+}
+$fn: vm_unsafe_enter() -> void { vm_wr(vm_gate_block(), 120, vm_rd(vm_gate_block(), 120) + 1); }
+$fn: vm_unsafe_leave() -> void { $var: ptr g <- vm_gate_block(); $if (vm_rd(g, 120) > 0) { vm_wr(g, 120, vm_rd(g, 120) - 1); } }
+# a raw dereference (a pointer made from an address) is allowed only inside an unsafe block; it is still a logical pointer and still checked
+$fn: vm_unsafe_deref(int64 ptrval, ptr buf, int64 n, int64 write) -> int64 {
+    $if (vm_rd(vm_gate_block(), 120) == 0) { $ret vm_fail(VM_E_NEEDS_UNSAFE); }
+    $ret vm_access_guarded(ptrval, buf, n, write);
+}
+# a send through a channel: the value is moved, and the sender that uses it afterwards gets the error of the channel handoff
+$fn: vm_chan_send(int64 from, int64 to, int64 id) -> int64 { $ret vm_move_ex(from, to, id, 1); }
+$fn: vm_move(int64 from, int64 to, int64 id) -> int64 { $ret vm_move_ex(from, to, id, 0); }
+
+# protection domains of tenants: a tenant enters its own domain (its colour) and any domain that the owner granted; every other domain is denied
+$fn: vm_domain_of(int64 tenant) -> int64 { $var: ptr tn <- vm_tenant_rec(tenant); $if (tn as int64 == 0) { $ret 0 - 1; } $ret vm_rd(tn, 24); }
+$fn: vm_domain_grant(int64 owner, int64 other) -> int64 {
+    $if (vm_domain_of(owner) < 0 || vm_domain_of(other) < 0) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $var: ptr g <- vm_gate_block();
+    vm_wr(g, 1200 + (owner % 64) * 8, vm_rd(g, 1200 + (owner % 64) * 8) | (1 <&s (other % 63)));
+    $ret 0;
+}
+$fn: vm_domain_enter(int64 tenant, int64 owner) -> int64 {
+    $if (vm_domain_of(tenant) < 0 || vm_domain_of(owner) < 0) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $if (tenant == owner) { $ret 0; }
+    $var: ptr g <- vm_gate_block();
+    $if (((vm_rd(g, 1200 + (owner % 64) * 8) >&s (tenant % 63)) & 1) == 1) { $ret 0; }
+    $ret vm_fail(VM_E_DOMAIN_DENIED);
+}
+
+# lifetime elision: one input lifetime is given to every elided output; with a receiver the receiver's lifetime wins; with several inputs and no receiver the output must be named (E8377);
+# with no input the output can only be static data (the result is minus two, a lifetime that never ends)
+$fn: vm_elision(int64 n_inputs, int64 has_receiver) -> int64 {
+    $if (n_inputs < 0) { $ret vm_fail(VM_E_POLICY_INVALID); }
+    $if (has_receiver != 0 && n_inputs >= 1) { $ret 0; }
+    $if (n_inputs == 1) { $ret 0; }
+    $if (n_inputs == 0) { $ret 0 - 2; }
+    $ret vm_fail(VM_E_ELISION_AMBIGUOUS);
+}

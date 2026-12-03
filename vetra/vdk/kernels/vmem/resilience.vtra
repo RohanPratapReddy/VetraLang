@@ -478,3 +478,33 @@ $fn: rs_aead_open(ptr key, ptr nonce, ptr aad, int64 alen, ptr ct, int64 n, ptr 
     rs_chacha_xor(key, nonce, 1, ct, pt, n);
     $ret 0;
 }
+
+# ---------------------------------------------------------------------------
+# the mac of a signed order: SipHash-2-4 of one word under a key of two words (the same function as the memory management unit and the controller use, so an order signed by one is
+# verified by the others)
+# ---------------------------------------------------------------------------
+$fn: rs_rotl64(uint64 x, int64 k) -> uint64 { $ret (x <&s k) | (x >&s (64 - k)); }
+$fn: rs_sip_round(ptr v) -> void {
+    $var: uint64 v0 <- load_i64(v) as uint64; $var: uint64 v1 <- load_i64(v + 8) as uint64;
+    $var: uint64 v2 <- load_i64(v + 16) as uint64; $var: uint64 v3 <- load_i64(v + 24) as uint64;
+    v0 <- wrapping_add(v0, v1); v1 <- rs_rotl64(v1, 13); v1 <- v1 ^ v0; v0 <- rs_rotl64(v0, 32);
+    v2 <- wrapping_add(v2, v3); v3 <- rs_rotl64(v3, 16); v3 <- v3 ^ v2;
+    v0 <- wrapping_add(v0, v3); v3 <- rs_rotl64(v3, 21); v3 <- v3 ^ v0;
+    v2 <- wrapping_add(v2, v1); v1 <- rs_rotl64(v1, 17); v1 <- v1 ^ v2; v2 <- rs_rotl64(v2, 32);
+    store_i64(v, v0 as int64); store_i64(v + 8, v1 as int64); store_i64(v + 16, v2 as int64); store_i64(v + 24, v3 as int64);
+}
+$fn: rs_siphash_word(uint64 k0, uint64 k1, uint64 msg) -> uint64 {
+    $var: Arr[int64:4] st;
+    $var: ptr v <- (&st) as ptr;
+    store_i64(v, (k0 ^ 0x736f6d6570736575) as int64); store_i64(v + 8, (k1 ^ 0x646f72616e646f6d) as int64);
+    store_i64(v + 16, (k0 ^ 0x6c7967656e657261) as int64); store_i64(v + 24, (k1 ^ 0x7465646279746573 ^ msg) as int64);
+    rs_sip_round(v); rs_sip_round(v);
+    store_i64(v, ((load_i64(v) as uint64) ^ msg) as int64);
+    $var: uint64 b <- 8 <&s 56;
+    store_i64(v + 24, ((load_i64(v + 24) as uint64) ^ b) as int64);
+    rs_sip_round(v); rs_sip_round(v);
+    store_i64(v, ((load_i64(v) as uint64) ^ b) as int64);
+    store_i64(v + 16, ((load_i64(v + 16) as uint64) ^ 0xff) as int64);
+    rs_sip_round(v); rs_sip_round(v); rs_sip_round(v); rs_sip_round(v);
+    $ret (load_i64(v) as uint64) ^ (load_i64(v + 8) as uint64) ^ (load_i64(v + 16) as uint64) ^ (load_i64(v + 24) as uint64);
+}

@@ -8,6 +8,10 @@ $lang: 6;
 $import: ../priority/__vmmu__/mmu;
 $import: ../priority/__vetragot__/core;
 $import: ../priority/__vetragot__/got;
+$import: ../priority/__vetragot__/plane;
+$import: ../priority/__vetragot__/exec;
+$import: ../priority/__vetragot__/residency;
+$import: ../priority/__vetragot__/adapters;
 $import: core;
 $import: engine;
 
@@ -173,7 +177,8 @@ $fn: vm_bridge_attach(int64 frames) -> int64 {
     $if (r < 0) { $ret r; }
     vm_adapter_unit_replace(vmmu_portable_allocate_frames, vmmu_portable_free_frames, vb_resize, vmmu_portable_retire_frame, vb_compact, vb_map, vb_unmap, vb_translate);
     vm_adapter_unit_replace_more(vmmu_portable_reverse_translate, vb_pin, vb_unpin, vmmu_portable_shootdown, vmmu_portable_info);
-    vm_adapter_got_replace(vgot_portable_seal, vgot_portable_unseal, vb_got_rotate, vgot_portable_dedup_lookup, vgot_portable_dedup_register, vgot_portable_dependency);
+    got_adapters_attach(vb_got, vb_gsession as uint64);
+    vm_adapter_got_replace(ad_seal, ad_unseal, ad_rotate, ad_dedup_lookup, ad_dedup_register, ad_dependency);
     vm_adapter_notify_replace(vb_notify_free);
     vb_bound <- 1;
     $ret 0;
@@ -216,3 +221,5 @@ $fn: vmem_bridge_on_signal(int64 sig) -> int64 {
     $ret r;
 }
 $fn: vm_bridge_dedup_scan(int64 budget) -> int64 { $ret dedup_scan(vb_got, budget as uint64, false) as int64; }
+$fn: vm_bridge_token() -> int64 { $ret vb_tok; }
+$fn: vm_bridge_got_handle(int64 handle) -> int64 { $ret vm_rd(vb_gmirror, handle * 8); }

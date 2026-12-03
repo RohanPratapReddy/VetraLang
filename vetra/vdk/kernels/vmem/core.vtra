@@ -128,6 +128,9 @@ $const: int64 VM_F_STORAGE_HINT <- 33554432;
 $const: int64 VM_F_MOVED <- 67108864;
 $const: int64 VM_F_DIRTY <- 134217728;
 $const: int64 VM_F_OVERLAY <- 268435456;
+$const: int64 VM_F_STATIC <- 536870912;
+$const: int64 VM_F_RAWOWNED <- 1073741824;
+$const: int64 VM_F_REGION <- 2147483648;
 
 # ---------------------------------------------------------------------------
 # controller block (offsets)
@@ -754,7 +757,7 @@ $fn: vm_tier_setup(int64 t, int64 bytes, int64 kind, int64 latency_ns, int64 ban
     $var: ptr d <- vm_tier(t);
     $var: int64 b <- vm_align_up(bytes, VM_PAGE);
     $var: ptr base <- vm_map_chain(b);
-    $if (base as int64 == 0) { vm_wr(d, TD_PRESENT, 0); vm_wr(d, TD_ABSENT_REASON, 1); $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
+    $if (base as int64 == 0) { vm_wr(d, TD_PRESENT, 0); vm_wr(d, TD_ABSENT_REASON, 1); $if ((vm_deny_mask & VM_DENY_MAP) != 0) { $ret vm_fail(VM_E_BACKEND_CALL_FAILED); } $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
     $var: int64 pages <- b / VM_PAGE;
     $var: ptr meta <- vm_map_chain(pages * 2 + 4096);
     $var: ptr cmeta <- vm_map_chain(pages + 4096);
@@ -883,11 +886,17 @@ $fn: vm_slab_new_page(int64 t, int64 cls) -> int64 {
     vm_wr(pg, SH_SIZE, sz);
     vm_wr(pg, SH_TOTAL, count);
     vm_wr(pg, SH_USED, 0);
-    $var: int64 i <- count;
+    # the free list is built in a random order (a random start and a random step that has no common factor with the count), so that the slot a new object gets is not predictable
     $var: int64 head <- 0;
-    $while (i > 0) {
-        i <- i - 1;
-        $var: int64 o <- addr + first + i * sz;
+    $var: int64 rnd <- vm_random64() & 0x7FFFFFFF;
+    $var: int64 start <- rnd % count;
+    $var: int64 step <- ((rnd >&s 8) % count) | 1;
+    $while (step > 1 && vm_gcd(step, count) != 1) { step <- step - 1; }
+    $var: int64 k <- count;
+    $while (k > 0) {
+        k <- k - 1;
+        $var: int64 idx <- (start + k * step) % count;
+        $var: int64 o <- addr + first + idx * sz;
         vm_wr(vm_p(o), 0, head);
         head <- o;
     }
@@ -1790,6 +1799,8 @@ $fn: vm_alloc_ex(int64 tenant, int64 len, int64 pref, int64 align, int64 flags, 
     $if (gate != 0) { $ret gate; }
     $var: ptr tn <- vm_tenant_rec(tenant);
     $if (tn as int64 == 0) { $ret vm_fail(VM_E_NOT_OWNER); }
+    $var: int64 tlim <- vm_tenant_limit(tenant);
+    $if (tlim > 0 && vm_rd(tn, 8) + len > tlim) { $ret vm_fail(VM_E_BUDGET_EXCEEDED); }
     $if (len < 0) { $ret vm_fail(VM_E_SIZE_OVERFLOW); }
     $var: int64 al <- align;
     $if (al == 0) { al <- 8; }
@@ -1896,6 +1907,7 @@ $fn: vm_free(int64 tenant, int64 id) -> int64 {
     $if (vm_row_has(tr, VM_F_FREED)) { $ret vm_fail(VM_E_STALE_ADDR_REF); }
     $if (tenant != 0 && vm_rd(tr, TR_TENANT) != tenant) { $ret vm_fail(VM_E_NOT_OWNER); }
     $if (vm_rd(tr, TR_PINS) > 0) { $ret vm_fail(VM_E_PINNED_RELOCATION); }
+    $if (vm_row_has(tr, VM_F_STATIC) && tenant != 0) { $ret vm_fail(VM_E_POLICY_VIOLATION); }
     $var: int64 len <- vm_rd(tr, TR_LEN);
     $var: ptr tn <- vm_tenant_rec(vm_rd(tr, TR_TENANT));
     $if (tn as int64 != 0) { vm_wr(tn, 8, vm_rd(tn, 8) - len); vm_wr(tn, 16, vm_rd(tn, 16) - 1); }
@@ -1904,6 +1916,7 @@ $fn: vm_free(int64 tenant, int64 id) -> int64 {
     # the valid bit goes first, then the epoch moves, then the frame is retired
     vm_ref_invalidate_all(tr);
     vm_row_flag_set(tr, VM_F_FREED);
+    vm_wr(tr, TR_COLOUR, (vm_rd(tr, TR_COLOUR) % 15) + 1);
     vm_wr(tr, TR_EPOCH, vm_rd(tr, TR_EPOCH) + 1);
     vm_row_commit(tr);
     vm_ad_notify_free(vm_rd(tr, TR_TENANT), id);
@@ -2758,6 +2771,7 @@ $fn: vctrl_portable_poll_order() -> int64 {
 }
 # the orders that a test (or the controller) injects
 $fn: vm_ctrl_inject_order(int64 order) -> int64 {
+    $if (vm_order_gate() != 0) { $ret vm_fail(VM_E_ORDER_REJECTED); }
     $var: ptr c <- vm_ctl();
     $var: int64 q <- vm_rd(c, VC_AUX + 224);
     $if (q == 0) { q <- vm_map_chain(4096) as int64; vm_wr(c, VC_AUX + 224, q); }
@@ -2928,7 +2942,7 @@ $fn: vm_adapter_notify_replace($fn(int64, int64) -> int64 f_free) -> void { vm_o
 $fn: vm_gate_block() -> ptr {
     $var: ptr c <- vm_ctl();
     $var: int64 b <- vm_rd(c, VC_AUX + 504);
-    $if (b == 0) { b <- vm_map_chain(4096) as int64; vm_wr(c, VC_AUX + 504, b); }
+    $if (b == 0) { b <- vm_map_chain(16384) as int64; vm_wr(c, VC_AUX + 504, b); }
     $ret vm_p(b);
 }
 $fn: vm_gate_check(int64 tier) -> int64 {
@@ -2952,3 +2966,28 @@ $fn: vm_overlay_hook_install($fn(int64) -> int64 f) -> void { vm_op_overlay_drop
 $const: int64 VM_E_CMP_ERROR_BOUND <- 8397;
 $const: int64 VM_E_CMP_MODEL_MISMATCH <- 8398;
 $const: int64 VM_E_CMP_QUOTA_EXCEEDED <- 8399;
+$const: int64 VM_E_ORDER_REJECTED <- 9924;
+$const: int64 VM_E_CHANNEL_HANDOFF <- 2104;
+$const: int64 VM_E_ASSIGN_BORROWED <- 8373;
+$const: int64 VM_E_MOVE_OUT <- 8374;
+$const: int64 VM_E_ACROSS_AWAIT <- 8375;
+$const: int64 VM_E_NEEDS_UNSAFE <- 8376;
+$const: int64 VM_E_ELISION_AMBIGUOUS <- 8377;
+$fn: vm_order_gate() -> int64 { $if (vm_ctl() as int64 == 0) { $ret 0; } $var: int64 b <- vm_rd(vm_ctl(), VC_AUX + 536); $if (b == 0) { $ret 0; } $if (vm_rd(vm_p(b), 0) != 0 || vm_rd(vm_p(b), 8) != 0) { $ret 1; } $ret 0; }
+
+$fn: vm_gcd(int64 a, int64 b) -> int64 { $var: int64 x <- a; $var: int64 y <- b; $while (y != 0) { $var: int64 t <- x % y; x <- y; y <- t; } $ret x; }
+# a limit of live bytes of one tenant (the memory limit of a process); zero removes it
+$fn: vm_tenant_limit(int64 tenant) -> int64 { $var: ptr g <- vm_gate_block(); $if (tenant < 1 || tenant > 250) { $ret 0; } $ret vm_rd(g, 4096 + tenant * 8); }
+$fn: vm_tenant_limit_set(int64 tenant, int64 bytes) -> int64 {
+    $if (vm_tenant_rec(tenant) as int64 == 0 || bytes < 0) { $ret vm_fail(VM_E_BUDGET_INVALID); }
+    vm_wr(vm_gate_block(), 4096 + tenant * 8, bytes);
+    $ret 0;
+}
+
+# a request that insists on a physical frame (a request of the kernels below, or a test): a retired or quarantined frame is refused
+$fn: vm_request_frame(int64 tier, int64 addr) -> int64 {
+    $if (!vm_tier_present(tier) || !vm_in_tier(tier, addr)) { $ret vm_fail(VM_E_ALLOCATED_SPACE_VIOLATION); }
+    $var: int64 pm <- vm_tier_pm(tier, vm_page_of(tier, addr));
+    $if (pm == PM_RETIRED) { $ret vm_fail(VM_E_QUARANTINED_BANK); }
+    $ret 0;
+}

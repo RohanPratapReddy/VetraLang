@@ -428,11 +428,7 @@ $fn: st_pair_sort(ptr arr, int64 n) -> void {
     $while (e > 1) { e <- e - 1; st_pair_swap(arr, arr + e * 16); st_sift(arr, 0, e); }
 }
 # ascending order after the sort above means "less" first; a stable reading: the sort puts the largest (by st_pair_less) last, so reverse
-$fn: st_pair_sort_rank(ptr arr, int64 n) -> void {
-    st_pair_sort(arr, n);
-    $var: int64 i <- 0;
-    $while (i < n / 2) { st_pair_swap(arr + i * 16, arr + (n - 1 - i) * 16); i <- i + 1; }
-}
+$fn: st_pair_sort_rank(ptr arr, int64 n) -> void { st_pair_sort(arr, n); }
 
 # ---------------------------------------------------------------------------
 # distinct units with counts: a hash table of 262144 entries (key + 1, count); fails above 65536 distinct values
@@ -4662,4 +4658,16 @@ $fn: st_sa_rebuild(ptr view, int64 salvage, int64 nstreams, ptr out, int64 cap, 
     }
     st_tmp_free(man, (nd + nf) * 40 + 64); st_tmp_free(paths, (nd + nf) * 4200 + 64); st_tmp_free(data, total + 64); st_tmp_free(eo, 32);
     $ret r;
+}
+
+# the dictionary of an image: the id and the hash of the dictionary that the frames were built with (zero for none); a reader that holds another dictionary is refused
+$fn: st_img_set_dict(ptr img, int64 dict_id, int64 dict_hash) -> void {
+    st_wr32(img, 36, dict_id); st_wr64(img, 40, dict_hash);
+    st_wr32(img, 60, vm_crc32c(img, 60, 0));
+}
+$fn: st_img_check_dict(ptr img, int64 n, int64 dict_id, int64 dict_hash) -> int64 {
+    $if (n < 64) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $if (st_rd32(img, 60) != vm_crc32c(img, 60, 0)) { $ret vm_fail(VM_E_CMP_CHECKSUM); }
+    $if (st_rd32(img, 36) != dict_id || st_rd64(img, 40) != dict_hash) { $ret vm_fail(VM_E_CMP_DICT_MISMATCH); }
+    $ret 0;
 }
