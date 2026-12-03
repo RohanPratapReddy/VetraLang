@@ -1656,24 +1656,28 @@ $fn: take_panic_hook() -> uint64 { $ret 0; }
 $fn: catch_unwind[T]($fn() -> T work) -> Result[T, PanicPayload] {
     $ret Result[T, PanicPayload]::Ok(work());
 }
-$fn: panic_with(AnyError err) -> void {
+$fn: _err_exit_group(int32 status) -> void { $sys_call(231, status & 255); }
+$fn: _err_panic_line(str text) -> void {
     _PANIC_COUNT += 1;
     _PANICKING_FLAG <- true;
+    $var: str head <- "panic: " + text + "\n";
+    $sys_call(1, 2, head.ptr, head.len);
+    _err_exit_group(101);
 }
-$fn: resume_unwind(PanicPayload payload) -> void {
-    _PANICKING_FLAG <- true;
-}
+$fn: panic_with(AnyError err) -> void { _err_panic_line(err.type_name + ": " + err.msg_text); }
+# a payload cannot be carried across frames without a runtime unwinder: the process ends as an unhandled panic
+$fn: resume_unwind(PanicPayload payload) -> void { _err_panic_line("resumed unwind without a handler"); }
 $fn: panicking() -> bool { $ret _PANICKING_FLAG; }
 $fn: panic_count() -> uint32 { $ret _PANIC_COUNT; }
-$fn: abort() -> void { _PANICKING_FLAG <- true; }
-$fn: exit_process(int32 status) -> void { $var: int32 _s <- status & 255; }
-$fn: quick_exit_process(int32 status) -> void { $var: int32 _s <- status & 255; }
+$fn: abort() -> void {
+    $sys_call(62, $sys_call(39), 6);
+    _err_exit_group(134);
+}
+$fn: exit_process(int32 status) -> void { _err_exit_group(status); }
+$fn: quick_exit_process(int32 status) -> void { _err_exit_group(status); }
+# handlers named by an identifier cannot be run at exit without a runtime table of functions: registration is refused (see sys::hooks and sys::runtime)
 $fn: at_exit(uint64 handler_id) -> Result[void, ErrorsLibError] {
-    $if (_AT_EXIT_COUNT >= 64) {
-        $ret Result[void, ErrorsLibError]::Err(ErrorsLibError::ERR_ERRORS_CHAIN_TOO_DEEP);
-    }
-    _AT_EXIT_COUNT += 1;
-    $ret Result[void, ErrorsLibError]::Ok(void);
+    $ret Result[void, ErrorsLibError]::Err(ErrorsLibError::ERR_ERRORS_SIGNAL_UNSUPPORTED);
 }
 
 # Hardware traps & OS signal-to-error bridge (§7)
@@ -1686,21 +1690,34 @@ $fn: run_in_trap_guard[T]($fn() -> T body) -> Result[T, HardwareFault] {
     $ret Result[T, HardwareFault]::Ok(body());
 }
 
+$fn: _err_alt_stack_failure() -> Result[void, SystemError] {
+    $ret Result[void, SystemError]::Err(SystemError {
+        message: "alternate signal stack not installed",
+        loc: SourceLocation { file_path: "<vetra>", line_no: 0, col_no: 0, function_name: "install_alt_stack" },
+        bt: Option[Backtrace]::None,
+        cause_ptr: Option[ExceptionPtr]::None,
+        context_ptr: Option[ExceptionPtr]::None,
+        suppress_ctx: false,
+        note_list: [],
+        suppressed_list: [],
+        arg_list: [],
+        registry_code: ErrorsLibError::ERR_ERRORS_ALT_STACK_FAILED as int32,
+        ec: make_error_code(Errc::InvalidArgument)
+    });
+}
+
+# maps a stack and installs it with sigaltstack; the mapping stays for the life of the thread
 $fn: install_alt_stack(uint64 bytes) -> Result[void, SystemError] {
-    $if (bytes < 4096) {
-        $ret Result[void, SystemError]::Err(SystemError {
-            message: "alt stack too small",
-            loc: SourceLocation { file_path: "<vetra>", line_no: 0, col_no: 0, function_name: "install_alt_stack" },
-            bt: Option[Backtrace]::None,
-            cause_ptr: Option[ExceptionPtr]::None,
-            context_ptr: Option[ExceptionPtr]::None,
-            suppress_ctx: false,
-            note_list: [],
-            suppressed_list: [],
-            arg_list: [],
-            registry_code: ErrorsLibError::ERR_ERRORS_ALT_STACK_FAILED as int32,
-            ec: make_error_code(Errc::InvalidArgument)
-        });
+    $var: Arr[uint64:3] record;
+    $if (bytes < 4096 || bytes > 0x40000000) { $ret _err_alt_stack_failure(); }
+    $var: int64 base <- $sys_call(9, 0, bytes, 3, 0x22, 0 - 1, 0);
+    $if (base < 0 && base > 0 - 4096) { $ret _err_alt_stack_failure(); }
+    record[0] <- base as uint64;
+    record[1] <- 0;
+    record[2] <- bytes;
+    $if ($sys_call(131, record.ptr, 0) != 0) {
+        $sys_call(11, base, bytes);
+        $ret _err_alt_stack_failure();
     }
     $ret Result[void, SystemError]::Ok(void);
 }
@@ -1710,7 +1727,7 @@ $fn: signal_stream(SignalKind kind) -> Result[$list[SignalKind], ErrorsLibError]
     $if (sig_num == 9 || sig_num == 19) {
         $ret Result[$list[SignalKind], ErrorsLibError]::Err(ErrorsLibError::ERR_ERRORS_SIGNAL_RESERVED);
     }
-    $ret Result[$list[SignalKind], ErrorsLibError]::Ok([kind]);
+    $ret Result[$list[SignalKind], ErrorsLibError]::Err(ErrorsLibError::ERR_ERRORS_SIGNAL_UNSUPPORTED);
 }
 
 $fn: signal_set($list[SignalKind] kinds) -> Result[$list[SignalKind], ErrorsLibError] {
@@ -1725,39 +1742,48 @@ $fn: signal_set($list[SignalKind] kinds) -> Result[$list[SignalKind], ErrorsLibE
     $ret Result[$list[SignalKind], ErrorsLibError]::Ok(kinds);
 }
 
-$fn: raise_signal(SignalKind kind) -> Result[void, ErrorsLibError] {
+$fn: _err_signal_call(SignalKind kind, uint64 action) -> Result[void, ErrorsLibError] {
     $var: uint16 s <- kind as uint16;
     $if (s == 9 || s == 19) {
         $ret Result[void, ErrorsLibError]::Err(ErrorsLibError::ERR_ERRORS_SIGNAL_RESERVED);
     }
+    $var: int64 r <- 0;
+    $if (action == 2) {
+        r <- $sys_call(62, $sys_call(39), s);
+    } $else {
+        # rt_sigaction with the default (0) or ignore (1) disposition
+        $var: Arr[uint64:4] act;
+        act[0] <- action; act[1] <- 0; act[2] <- 0; act[3] <- 0;
+        r <- $sys_call(13, s, act.ptr, 0, 8);
+    }
+    $if (r != 0) { $ret Result[void, ErrorsLibError]::Err(ErrorsLibError::ERR_ERRORS_SIGNAL_UNSUPPORTED); }
     $ret Result[void, ErrorsLibError]::Ok(void);
 }
 
+$fn: raise_signal(SignalKind kind) -> Result[void, ErrorsLibError] { $ret _err_signal_call(kind, 2); }
+$fn: ignore_signal(SignalKind kind) -> Result[void, ErrorsLibError] { $ret _err_signal_call(kind, 1); }
+$fn: restore_default_signal(SignalKind kind) -> Result[void, ErrorsLibError] { $ret _err_signal_call(kind, 0); }
+
+# blocks the listed signals for this thread; the guard is active only when the kernel accepted the mask
 $fn: block_signals($list[SignalKind] kinds) -> SignalMaskGuard {
-    $ret SignalMaskGuard { masked_signals: kinds, active: true };
+    $var: Arr[uint64:1] mask;
+    mask[0] <- 0;
+    $var: uint64 i <- 0;
+    $while (i < kinds.len()) {
+        $var: uint64 s <- kinds[i] as uint64;
+        $if (s >= 1 && s <= 64) { mask[0] <- mask[0] | (1 <&s (s - 1)); }
+        i += 1;
+    }
+    $var: bool ok <- $sys_call(14, 0, mask.ptr, 0, 8) == 0;
+    $ret SignalMaskGuard { masked_signals: kinds, active: ok };
 }
 
+# a fault handler needs a signal return trampoline that the runtime does not provide yet
 $fn: install_fault_handler(int32 fd) -> Result[void, ErrorsLibError] {
     $if (fd < 0) {
         $ret Result[void, ErrorsLibError]::Err(ErrorsLibError::ERR_ERRORS_ALT_STACK_FAILED);
     }
-    $ret Result[void, ErrorsLibError]::Ok(void);
-}
-
-$fn: ignore_signal(SignalKind kind) -> Result[void, ErrorsLibError] {
-    $var: uint16 s <- kind as uint16;
-    $if (s == 9 || s == 19) {
-        $ret Result[void, ErrorsLibError]::Err(ErrorsLibError::ERR_ERRORS_SIGNAL_RESERVED);
-    }
-    $ret Result[void, ErrorsLibError]::Ok(void);
-}
-
-$fn: restore_default_signal(SignalKind kind) -> Result[void, ErrorsLibError] {
-    $var: uint16 s <- kind as uint16;
-    $if (s == 9 || s == 19) {
-        $ret Result[void, ErrorsLibError]::Err(ErrorsLibError::ERR_ERRORS_SIGNAL_RESERVED);
-    }
-    $ret Result[void, ErrorsLibError]::Ok(void);
+    $ret Result[void, ErrorsLibError]::Err(ErrorsLibError::ERR_ERRORS_SIGNAL_UNSUPPORTED);
 }
 
 # ============================================================================
