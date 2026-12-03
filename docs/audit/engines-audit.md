@@ -31,6 +31,37 @@ system effect, toy cryptography), duplicate (same function as another unit).
 
 `pipe` and `re` predate f83282bf and back `_base/pipe` and `_base/re`. The other packages came with f83282bf.
 
+## After cleanup
+
+Nothing here was compiled. The line numbers in "Findings" describe the code before cleanup. `math` is not part of this
+cleanup (see "Math trees").
+
+| Package | Files | Lines | What is there now | Still missing from the design documents |
+| :--- | ---: | ---: | :--- | :--- |
+| `pipe` | 2 | 2,972 | the parser as before, without the hook and handler imitations; `*_parallel` documented as serial | parser pass hooks, fork join handling, any parallel execution |
+| `re` | 2 | 8,901 | as before; plans report a serial run, required parallelism fails | clone runtime for parallel matching |
+| `security` | 5 | 421 | X25519 and HKDF key exchange with confirmation, session state machine, attestation checks | quote signature verification (refused), the rest of the security document |
+| `dsa` | 5 | 242 | engine configuration, kernel dispatch into `_base/algorithm`, documented state graph | kernels beyond int64 sort, search and selection |
+| `cache` | 4 | 265 | slot descriptors, paged sequences with copy on write, documented state graph; policies in `_base/encoding/cache_policies` | tier movement, persistence, distributed cache |
+| `testing` | 4 | 264 | benchmark statistics and comparison, state machine coverage checks | fuzzing engine, formal verification |
+| `compression` | 5 | 222 | block classes, filters, block store over LZ4 and DEFLATE with CRC32C | neural and archive codecs, seek checkpoints, tiering |
+| `database` | 5 | 545 | log record format, versioned rows with commit checks and redo recovery, slotted pages | ART, LSM store, SQL and query execution, wire protocols, marker based SSI, locks, two phase commit, checkpoints, storage I/O |
+| `distributed` | 4 | 339 | Raft election, replication and commit handlers; Lamport clock; PN counter | snapshots, membership changes, transport, persistence |
+| `swarm_dcompute` | 3 | 255 | task lease with fencing, quorum votes, checkpoint and handoff over `stdlib/loom/sysdgn` | transport, scheduler, checkpoint data |
+| `network` | 4 | 232 | idle connection pool, crawl frontier; timer wheel in `_base/time` | reactor, TLS, HTTP engines, URL canonicalization, robots rules, DOM arena, packet ring |
+| `compilation` | 4 | 299 | straight line IR passes and x86-64 emission with linear scan allocation | control flow, spilling, other targets, front end, executable mapping |
+| `agent_orch` | 3 | 242 | task graph waves and failure propagation, capability and step guard, orchestration state machine | model and tool calls, code confinement |
+| `system_mesh` | 3 | 156 | node lifecycle with guards and timers over `stdlib/loom/sysdgn` | failure detector messaging, isolation and drain effects |
+| `agent_graph` | 4 | 246 | bulk synchronous supersteps with messages, approval pauses and checkpoints; rank fusion | persistence, graph definition and routing layer |
+| `tensor` | 4 | 327 | checked float64 matrix operations, einsum over two matrices, symmetric eigenvalues | other element types and ranks, vector or accelerator kernels |
+
+The fourteen packages added by f83282bf (all rows but `pipe` and `re`) went from 57 files and 2,905 lines to 57 files and
+4,055 lines. Supporting changes in `vlib`: `_base/encoding/cache_policies` (S3-FIFO, ARC, W-TinyLFU), copy on write in the
+paged block table of `cache_store`, and `HierarchicalTimerWheel` rewritten as a cascading wheel.
+
+A script resolved all 7,827 relative `$import` paths under `vetra` and `tests`: none is unresolved. Resolution of paths and
+names is not a type check.
+
 ## Findings
 
 ### security
