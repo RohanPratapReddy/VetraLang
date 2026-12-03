@@ -1,0 +1,91 @@
+$lang: 6;
+# streaming.vtra : streaming DMA mappings (document section 7.1).
+#   dma_phys_of(addr, identity, &phys) -> status            identity 1: the address is its own bus address (simulated devices, no IOMMU); 0: the physical address of the page from /proc/self/pagemap
+#   dma_allocator_map_single(&DeviceModel d, &DmaMaps m, addr, len, dir, identity, &bus_addr) -> status      a buffer that the device mask can address maps directly; a buffer above the mask is bounced:
+#                                                           a bounce buffer is taken from the DMA arena of the device (software IOTLB), filled with the original bytes in every direction (a device that writes only part of the buffer must not clobber the rest on copy back)
+#   dma_allocator_unmap_single(&DeviceModel d, &DmaMaps m, bus_addr, len, dir) -> status        copies the bounce buffer back for from device and bidirectional directions and frees it
+#   dma_allocator_map_scatter_gather(&IommuDomain dom, addr, len, iova_base, max_segment, identity, &[uint64] seg_iova, &[uint64] seg_len) -> segment count or the negated band code
+#                                                           every page is mapped into the domain at consecutive I/O virtual addresses from iova_base (page aligned), so the buffer is contiguous for the device and
+#                                                           is cut into segments of at most max_segment bytes; a failure unmaps what was mapped
+$import: ../errors;
+$import: ../logic;
+$import: ../model;
+$import: ../host;
+$import: ../device;
+$import: ./coherent;
+
+$struct: DmaMapEnt { uint64 used; uint64 bus; uint64 orig; uint64 len; uint64 dir; uint64 bounce; }
+$struct: DmaMaps { Arr[DmaMapEnt:8] e; uint64 maps; uint64 bounces; uint64 bounce_bytes; }
+
+$fn:"dma_phys_of"(uint64 addr, bool identity, &uint64 phys) -> int64 {
+    $var: int64 r <- 0;
+    $if (identity) { *phys <- addr; $ret 0; }
+    r <- driver_host_virt_to_phys(addr, phys);
+    $if (r < 0) { $ret ERR_DRIVER_DMA_ALLOC_FAILED; }
+    $ret 0;
+}
+$fn:"dma_copy_bytes"(uint64 dst, uint64 src, uint64 len) -> int64 {
+    $var: uint64 i <- 0; $var: &uint8 s <- 0 as &uint8; $var: &uint8 d <- 0 as &uint8;
+    $while (i < len) { s <- (src + i) as &uint8; d <- (dst + i) as &uint8; *d <- *s; i += 1; }
+    $ret 0;
+}
+$fn:"dma_allocator_map_single"(&DeviceModel d, &DmaMaps m, uint64 addr, uint64 len, uint64 dir, bool identity, &uint64 bus_addr) -> int64 {
+    $var: uint64 phys <- 0; $var: uint64 i <- 0; $var: CoherentBuf bb; $var: int64 e <- 0;
+    $if (len == 0 || dir >= DMA_DIR_NONE) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $while (i < 8 && m.e[i].used != 0) { i += 1; }
+    $if (i == 8) { $ret ERR_DRIVER_DMA_ALLOC_FAILED; }
+    e <- dma_phys_of(addr, identity, &phys);
+    $if (e != 0) { $ret e; }
+    $if (driver_dma_mask_ok(d.dma_bits, phys, len)) {
+        m.e[i].used <- 1; m.e[i].bus <- phys; m.e[i].orig <- addr; m.e[i].len <- len; m.e[i].dir <- dir; m.e[i].bounce <- 0; m.maps += 1;
+        *bus_addr <- phys; $ret 0;
+    }
+    e <- dma_allocator_alloc_coherent_in(d, len, 16, false, &bb);
+    $if (e != 0) { $ret e; }
+    dma_copy_bytes(bb.addr, addr, len);
+    fence_full();
+    m.e[i].used <- 1; m.e[i].bus <- bb.bus_addr; m.e[i].orig <- addr; m.e[i].len <- len; m.e[i].dir <- dir; m.e[i].bounce <- 1;
+    m.maps += 1; m.bounces += 1; m.bounce_bytes += len;
+    *bus_addr <- bb.bus_addr; $ret 0;
+}
+$fn:"dma_allocator_unmap_single"(&DeviceModel d, &DmaMaps m, uint64 bus_addr, uint64 len, uint64 dir) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 8) {
+        $if (m.e[i].used != 0 && m.e[i].bus == bus_addr) {
+            $if (m.e[i].len != len || m.e[i].dir != dir) { $ret ERR_DRIVER_INVALID_OFFSET; }
+            $if (m.e[i].bounce != 0) {
+                fence_full();
+                $if (dir != DMA_DIR_TO_DEVICE) { dma_copy_bytes(m.e[i].orig, bus_addr, len); }
+                dma_allocator_free_coherent(&d.dma);
+            }
+            m.e[i].used <- 0; $ret 0;
+        }
+        i += 1;
+    }
+    $ret ERR_DRIVER_DEVICE_NOT_FOUND;
+}
+$fn:"dma_allocator_map_scatter_gather"(&IommuDomain dom, uint64 addr, uint64 len, uint64 iova_base, uint64 max_segment, bool identity, &[uint64] seg_iova, &[uint64] seg_len) -> int64 {
+    $var: uint64 first <- addr & 0xFFFFFFFFFFFFF000; $var: uint64 last <- (addr + len - 1) & 0xFFFFFFFFFFFFF000; $var: uint64 pages <- 0; $var: uint64 k <- 0; $var: uint64 phys <- 0;
+    $var: int64 e <- 0; $var: uint64 start <- 0; $var: uint64 left <- 0; $var: uint64 n <- 0; $var: uint64 take <- 0;
+    $if (len == 0 || (iova_base & 4095) != 0 || max_segment == 0 || max_segment < 4096) { $ret 0 - ERR_DRIVER_INVALID_OFFSET; }
+    pages <- (last - first) // 4096 + 1;
+    $while (k < pages) {
+        e <- dma_phys_of(first + k * 4096, identity, &phys);
+        $if (e == 0) { e <- iommu_domain_map_iova(dom, iova_base + k * 4096, phys & 0xFFFFFFFFFFFFF000); }
+        $if (e != 0) {
+            $while (k > 0) { k -= 1; iommu_domain_unmap_iova(dom, iova_base + k * 4096); }
+            $ret 0 - e;
+        }
+        k += 1;
+    }
+    start <- iova_base + (addr & 4095); left <- len;
+    $while (left > 0) {
+        take <- left; $if (take > max_segment) { take <- max_segment; }
+        $if (n >= seg_iova.len || n >= seg_len.len) {
+            k <- pages; $while (k > 0) { k -= 1; iommu_domain_unmap_iova(dom, iova_base + k * 4096); }
+            $ret 0 - ERR_DRIVER_DMA_ALLOC_FAILED;
+        }
+        seg_iova[n] <- start; seg_len[n] <- take; n += 1; start += take; left -= take;
+    }
+    $ret n as int64;
+}

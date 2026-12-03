@@ -1,0 +1,156 @@
+$lang: 6;
+# usbfs.vtra : real USB access on Linux through sysfs (/sys/bus/usb/devices) and usbfs (/dev/bus/usb/BBB/DDD ioctls), x86_64 system calls.
+# Statuses are 0 or an ERR_DRIVER_* band code: EPIPE -> ERR_DRIVER_USB_STALL, EBUSY -> ERR_DRIVER_USB_BUSY, ENODEV/ESHUTDOWN/ENOENT on the node -> ERR_DRIVER_DEVICE_REMOVED, any other failure ERR_DRIVER_USB_TRANSFER.
+#   usb_host_list(&[uint8] names, &uint64 used) -> count        device directories of /sys/bus/usb/devices (not interfaces) as NUL separated names
+#   usb_host_read_descriptors(&[uint8] name, name_len, &[uint8] out) -> length   the sysfs `descriptors` file (device descriptor followed by every configuration)
+#   usb_host_read_attr(name, name_len, str attr, &[uint8] out) -> length ; usb_host_read_number(name, name_len, str attr, base16, &uint64 v)
+#   usb_host_open(vendor, product, &[uint8] serial, serial_len, &int64 fd)   opens the first device that matches (serial_len 0 = any)
+#   usb_device_control_transfer(fd, rt, req, value, index, &[uint8] data, timeout_ms, &uint64 done)
+#   usb_device_claim_interface(fd, number, detach) / usb_interface_release(fd, number) / usb_device_set_configuration(fd, value) / usb_interface_set_alt_setting(fd, number, alt)
+#   usb_device_reset(fd) / usb_device_clear_halt(fd, endpoint) / usb_interface_bulk_transfer(fd, endpoint, &[uint8] data, timeout_ms, &uint64 done) / usb_interface_interrupt_transfer(...)
+#   usb_interface_submit_async(fd, kind, endpoint, &[uint8] urb, &[uint8] data) with urb of at least 56 bytes that stays alive until usb_interface_reap_async(fd, &[uint8] urb, wait, &uint64 done, &int64 urb_status)
+$import: ../errors;
+$import: ../host/files;
+$import: ./descriptors;
+
+$const: uint64 USBFS_CONTROL <- 0xC0185500;
+$const: uint64 USBFS_BULK <- 0xC0185502;
+$const: uint64 USBFS_SETINTERFACE <- 0x80085504;
+$const: uint64 USBFS_SETCONFIGURATION <- 0x80045505;
+$const: uint64 USBFS_SUBMITURB <- 0x8038550A;
+$const: uint64 USBFS_DISCARDURB <- 0x0000550B;
+$const: uint64 USBFS_REAPURB <- 0x4008550C;
+$const: uint64 USBFS_REAPURBNDELAY <- 0x4008550D;
+$const: uint64 USBFS_CLAIMINTERFACE <- 0x8004550F;
+$const: uint64 USBFS_RELEASEINTERFACE <- 0x80045510;
+$const: uint64 USBFS_RESET <- 0x00005514;
+$const: uint64 USBFS_CLEAR_HALT <- 0x80045515;
+$const: uint64 USBFS_DISCONNECT_CLAIM <- 0x8108551B;
+$const: uint64 USB_URB_TYPE_ISO <- 0;
+$const: uint64 USB_URB_TYPE_INTERRUPT <- 1;
+$const: uint64 USB_URB_TYPE_CONTROL <- 2;
+$const: uint64 USB_URB_TYPE_BULK <- 3;
+$const: uint64 USB_URB_SIZE <- 56;
+
+# negated errno to the status band
+$fn:"usb_errno_status"(int64 r) -> int64 {
+    $if (r >= 0) { $ret 0; }
+    $if (r == 0 - 32) { $ret ERR_DRIVER_USB_STALL; }
+    $if (r == 0 - 16) { $ret ERR_DRIVER_USB_BUSY; }
+    $if (r == 0 - 19 || r == 0 - 108) { $ret ERR_DRIVER_DEVICE_REMOVED; }
+    $ret ERR_DRIVER_USB_TRANSFER;
+}
+$fn:"usb_host_list"(&[uint8] names, &uint64 used) -> int64 {
+    $var: Arr[uint8:4096] all; $var: uint64 u <- 0; $var: int64 n <- driver_host_list_names("/sys/bus/usb/devices", all[0:4096], &u);
+    $var: uint64 p <- 0; $var: uint64 w <- 0; $var: uint64 cnt <- 0; $var: uint64 l <- 0; $var: bool colon <- false; $var: uint64 k <- 0;
+    $if (n < 0) { $ret n; }
+    $while (p < u) {
+        l <- 0; colon <- false;
+        $while (all[p + l] != 0) { $if (all[p + l] == 58) { colon <- true; } l += 1; }
+        $if (!colon && w + l + 1 <= names.len) {
+            k <- 0; $while (k < l) { names[w + k] <- all[p + k]; k += 1; }
+            names[w + l] <- 0; w += l + 1; cnt += 1;
+        }
+        p += l + 1;
+    }
+    *used <- w; $ret cnt as int64;
+}
+$fn:"usb_host_read_attr"(&[uint8] name, uint64 name_len, str attr, &[uint8] out) -> int64 {
+    $var: Arr[uint8:256] path; $var: int64 n <- driver_host_join3("/sys/bus/usb/devices/", name, name_len, "/", path[0:256]); $var: uint64 i <- 0;
+    $if (n < 0 || n as uint64 + attr.len + 1 > 256) { $ret 0 - 36; }
+    $while (i < attr.len) { path[n as uint64 + i] <- attr[i]; i += 1; }
+    path[n as uint64 + i] <- 0;
+    $ret driver_host_read_text_attr_b(path[0:256], out);
+}
+$fn:"usb_host_read_descriptors"(&[uint8] name, uint64 name_len, &[uint8] out) -> int64 {
+    $var: Arr[uint8:256] path; $var: int64 n <- driver_host_join3("/sys/bus/usb/devices/", name, name_len, "/descriptors", path[0:256]);
+    $if (n < 0) { $ret n; }
+    $ret driver_host_read_file_b(path[0:256], out);
+}
+$fn:"usb_host_read_number"(&[uint8] name, uint64 name_len, str attr, bool hex, &uint64 v) -> int64 {
+    $var: Arr[uint8:64] t; $var: int64 n <- usb_host_read_attr(name, name_len, attr, t[0:64]); $var: uint64 i <- 0; $var: uint64 d <- 0; $var: uint64 c <- 0; $var: uint64 r <- 0;
+    $if (n <= 0) { $ret 0 - 22; }
+    $while (i < n as uint64 && t[i] == 32) { i += 1; }
+    $while (i < n as uint64) {
+        c <- t[i] as uint64;
+        $if (c >= 48 && c <= 57) { d <- c - 48; } $else { $if (hex && c >= 97 && c <= 102) { d <- c - 87; } $else { $ret 0 - 22; } }
+        $if (hex) { r <- r * 16 + d; } $else { r <- r * 10 + d; } i += 1;
+    }
+    *v <- r; $ret 0;
+}
+$fn:"usb_host_open"(uint64 vendor, uint64 product, &[uint8] serial, uint64 serial_len, &int64 fd) -> int64 {
+    $var: Arr[uint8:1024] names; $var: uint64 used <- 0; $var: int64 n <- usb_host_list(names[0:1024], &used); $var: uint64 p <- 0; $var: uint64 l <- 0; $var: int64 k <- 0;
+    $var: uint64 v <- 0; $var: uint64 pr <- 0; $var: uint64 bus <- 0; $var: uint64 dev <- 0; $var: Arr[uint8:64] sn; $var: int64 sl <- 0; $var: bool ok <- true; $var: uint64 j <- 0; $var: Arr[uint8:64] node; $var: int64 f <- 0;
+    $if (n < 0) { $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
+    $while (k < n) {
+        l <- 0; $while (names[p + l] != 0) { l += 1; }
+        ok <- usb_host_read_number(names[p:p + l], l, "idVendor", true, &v) == 0 && usb_host_read_number(names[p:p + l], l, "idProduct", true, &pr) == 0 && v == vendor && pr == product;
+        $if (ok && serial_len > 0) {
+            sl <- usb_host_read_attr(names[p:p + l], l, "serial", sn[0:64]);
+            $if (sl < 0 || sl as uint64 != serial_len) { ok <- false; } $else { j <- 0; $while (j < serial_len) { $if (sn[j] != serial[j]) { ok <- false; } j += 1; } }
+        }
+        $if (ok && usb_host_read_number(names[p:p + l], l, "busnum", false, &bus) == 0 && usb_host_read_number(names[p:p + l], l, "devnum", false, &dev) == 0) {
+            j <- 0;
+            $var: str pre <- "/dev/bus/usb/";
+            $while (j < pre.len) { node[j] <- pre[j]; j += 1; }
+            node[j] <- (48 + (bus // 100) % 10) as uint8; node[j + 1] <- (48 + (bus // 10) % 10) as uint8; node[j + 2] <- (48 + bus % 10) as uint8; node[j + 3] <- 47;
+            node[j + 4] <- (48 + (dev // 100) % 10) as uint8; node[j + 5] <- (48 + (dev // 10) % 10) as uint8; node[j + 6] <- (48 + dev % 10) as uint8; node[j + 7] <- 0;
+            f <- driver_host_open_b(node[0:64], DRIVER_HOST_O_RDWR);
+            $if (f < 0) { $ret usb_errno_status(f); }
+            *fd <- f; $ret 0;
+        }
+        p += l + 1; k += 1;
+    }
+    $ret ERR_DRIVER_DEVICE_NOT_FOUND;
+}
+$fn:"usb_device_control_transfer"(int64 fd, uint64 rt, uint64 req, uint64 value, uint64 index, &[uint8] data, uint64 timeout_ms, &uint64 done) -> int64 {
+    $var: Arr[uint8:24] c; $var: int64 r <- 0;
+    c[0] <- rt as uint8; c[1] <- req as uint8; driver_host_put_u16(c[0:24], 2, value); driver_host_put_u16(c[0:24], 4, index); driver_host_put_u16(c[0:24], 6, data.len);
+    driver_host_put_u32(c[0:24], 8, timeout_ms); driver_host_put_u64(c[0:24], 16, data.ptr as uint64);
+    r <- driver_host_ioctl(fd, USBFS_CONTROL, c.ptr as uint64);
+    $if (r < 0) { *done <- 0; $ret usb_errno_status(r); }
+    *done <- r as uint64; $ret 0;
+}
+$fn:"usb_device_claim_interface"(int64 fd, uint64 number, bool detach) -> int64 {
+    $var: Arr[uint8:264] dc; $var: uint64 i <- 0; $var: uint32 num <- number as uint32; $var: int64 r <- 0;
+    $if (detach) {
+        $while (i < 264) { dc[i] <- 0; i += 1; }
+        driver_host_put_u32(dc[0:264], 0, number);
+        $ret usb_errno_status(driver_host_ioctl(fd, USBFS_DISCONNECT_CLAIM, dc.ptr as uint64));
+    }
+    $ret usb_errno_status(driver_host_ioctl(fd, USBFS_CLAIMINTERFACE, &num as uint64));
+}
+$fn:"usb_interface_release"(int64 fd, uint64 number) -> int64 { $var: uint32 num <- number as uint32; $ret usb_errno_status(driver_host_ioctl(fd, USBFS_RELEASEINTERFACE, &num as uint64)); }
+$fn:"usb_device_set_configuration"(int64 fd, uint64 value) -> int64 { $var: uint32 num <- value as uint32; $ret usb_errno_status(driver_host_ioctl(fd, USBFS_SETCONFIGURATION, &num as uint64)); }
+$fn:"usb_interface_set_alt_setting"(int64 fd, uint64 number, uint64 alt) -> int64 {
+    $var: Arr[uint8:8] s; driver_host_put_u32(s[0:8], 0, number); driver_host_put_u32(s[0:8], 4, alt);
+    $ret usb_errno_status(driver_host_ioctl(fd, USBFS_SETINTERFACE, s.ptr as uint64));
+}
+$fn:"usb_device_reset"(int64 fd) -> int64 { $ret usb_errno_status(driver_host_ioctl(fd, USBFS_RESET, 0)); }
+$fn:"usb_device_clear_halt"(int64 fd, uint64 endpoint) -> int64 { $var: uint32 num <- endpoint as uint32; $ret usb_errno_status(driver_host_ioctl(fd, USBFS_CLEAR_HALT, &num as uint64)); }
+# the bulk ioctl serves interrupt endpoints too (the kernel selects the pipe type from the endpoint)
+$fn:"usb_interface_bulk_transfer"(int64 fd, uint64 endpoint, &[uint8] data, uint64 timeout_ms, &uint64 done) -> int64 {
+    $var: Arr[uint8:24] c; $var: int64 r <- 0;
+    driver_host_put_u32(c[0:24], 0, endpoint); driver_host_put_u32(c[0:24], 4, data.len); driver_host_put_u32(c[0:24], 8, timeout_ms); driver_host_put_u32(c[0:24], 12, 0); driver_host_put_u64(c[0:24], 16, data.ptr as uint64);
+    r <- driver_host_ioctl(fd, USBFS_BULK, c.ptr as uint64);
+    $if (r < 0) { *done <- 0; $ret usb_errno_status(r); }
+    *done <- r as uint64; $ret 0;
+}
+$fn:"usb_interface_interrupt_transfer"(int64 fd, uint64 endpoint, &[uint8] data, uint64 timeout_ms, &uint64 done) -> int64 { $ret usb_interface_bulk_transfer(fd, endpoint, data, timeout_ms, done); }
+$fn:"usb_interface_submit_async"(int64 fd, uint64 kind, uint64 endpoint, &[uint8] urb, &[uint8] data) -> int64 {
+    $var: uint64 i <- 0;
+    $if (urb.len < USB_URB_SIZE || kind == USB_URB_TYPE_ISO || kind > USB_URB_TYPE_BULK) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $while (i < USB_URB_SIZE) { urb[i] <- 0; i += 1; }
+    urb[0] <- kind as uint8; urb[1] <- endpoint as uint8; driver_host_put_u64(urb, 16, data.ptr as uint64); driver_host_put_u32(urb, 24, data.len); driver_host_put_u64(urb, 48, urb.ptr as uint64);
+    $ret usb_errno_status(driver_host_ioctl(fd, USBFS_SUBMITURB, urb.ptr as uint64));
+}
+# wait true blocks until an URB completes; the completed URB must be the one in `urb` (else ERR_DRIVER_USB_TRANSFER); an empty queue without waiting answers ERR_DRIVER_USB_BUSY
+$fn:"usb_interface_reap_async"(int64 fd, &[uint8] urb, bool wait, &uint64 done, &int64 urb_status) -> int64 {
+    $var: uint64 got <- 0; $var: int64 r <- 0;
+    $if (wait) { r <- driver_host_ioctl(fd, USBFS_REAPURB, &got as uint64); } $else { r <- driver_host_ioctl(fd, USBFS_REAPURBNDELAY, &got as uint64); }
+    $if (r < 0) { $if (r == 0 - 11) { $ret ERR_DRIVER_USB_BUSY; } $ret usb_errno_status(r); }
+    $if (got != urb.ptr as uint64) { $ret ERR_DRIVER_USB_TRANSFER; }
+    *done <- driver_host_get_u32(urb, 28); *urb_status <- (driver_host_get_u32(urb, 4) as uint32) as int32 as int64;
+    $ret 0;
+}
+$fn:"usb_interface_cancel_async"(int64 fd, &[uint8] urb) -> int64 { $ret usb_errno_status(driver_host_ioctl(fd, USBFS_DISCARDURB, urb.ptr as uint64)); }

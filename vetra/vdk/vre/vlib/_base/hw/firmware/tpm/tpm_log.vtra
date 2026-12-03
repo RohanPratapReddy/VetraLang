@@ -1,0 +1,78 @@
+$lang: 6;
+# tpm_log.vtra : the TCG event log (binary_bios_measurements). Trusted Computing Group PC client platform firmware profile: the first event is always in the old format (PCR index 4,
+# type 4, SHA-1 digest of 20 bytes, data size 4, data); when its data is the "Spec ID Event03" record the log is crypto agile: later events are
+# PCR index (4), type (4), digest count (4), per digest algorithm id (2) and digest of the size the Spec ID record lists for that algorithm, data size (4), data.
+# Without that record every event is in the old format.
+#   tpm_event_log_parse(log, &[uint64] out, &n)   three words per event: PCR index, event type, number of digests (1 for the old format); n events
+#   tpm_device_event_log(path, buf, &len)         read the log file (normally /sys/kernel/security/tpm0/binary_bios_measurements)
+# Corruption (a size past the end, a digest count over the declared algorithms, an unknown algorithm id) is ERR_FW_TPM_EVENT_LOG_CORRUPT; the parse never reads past the log.
+$import: ../errors;
+$import: ../host;
+
+$fn:"tpm_log_digest_size"(&[uint64] algs, &[uint64] sizes, uint64 count, uint64 alg) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < count) { $if (algs[i] == alg) { $ret sizes[i]; } i += 1; }
+    $ret 0;
+}
+
+$fn:"tpm_event_log_parse"(&[uint8] log, &[uint64] out, &uint64 n) -> int64 {
+    $var: uint64 at <- 0; $var: uint64 cnt <- 0; $var: uint64 k <- 0; $var: uint64 es <- 0; $var: uint64 i <- 0; $var: uint64 nalg <- 0; $var: uint64 alg <- 0; $var: uint64 sz <- 0;
+    $var: bool agile <- false; $var: Arr[uint64:16] algs; $var: Arr[uint64:16] sizes; $var: uint64 dc <- 0; $var: uint64 j <- 0;
+    *n <- 0;
+    $if (log.len == 0) { $ret 0; }
+    $if (!fwb_fits(log, 0, 32)) { $ret ERR_FW_TPM_EVENT_LOG_CORRUPT; }
+    # first event (old format)
+    es <- fwb_le_word(log, 28);
+    $if (!fwb_fits(log, 32, es)) { $ret ERR_FW_TPM_EVENT_LOG_CORRUPT; }
+    $if (out.len < 3) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    out[0] <- fwb_le_word(log, 0); out[1] <- fwb_le_word(log, 4); out[2] <- 1; cnt <- 1;
+    $if (es >= 24 && fwb_sig_is(log, 32, "Spec ID Event03")) {
+        nalg <- fwb_le_word(log, 32 + 24);
+        $if (nalg == 0 || nalg > 16 || 32 + 28 + nalg * 4 > 32 + es) { $ret ERR_FW_TPM_EVENT_LOG_CORRUPT; }
+        agile <- true;
+        $while (i < nalg) {
+            algs[i] <- fwb_le_half(log, 32 + 28 + 4 * i); sizes[i] <- fwb_le_half(log, 32 + 30 + 4 * i);
+            i += 1;
+        }
+    }
+    at <- 32 + es;
+    $while (at < log.len) {
+        $if (agile) {
+            $if (!fwb_fits(log, at, 12)) { $ret ERR_FW_TPM_EVENT_LOG_CORRUPT; }
+            dc <- fwb_le_word(log, at + 8);
+            $if (dc > nalg) { $ret ERR_FW_TPM_EVENT_LOG_CORRUPT; }
+            k <- at + 12; j <- 0;
+            $while (j < dc) {
+                $if (!fwb_fits(log, k, 2)) { $ret ERR_FW_TPM_EVENT_LOG_CORRUPT; }
+                alg <- fwb_le_half(log, k); sz <- tpm_log_digest_size(algs[0:16], sizes[0:16], nalg, alg);
+                $if (sz == 0 || !fwb_fits(log, k + 2, sz)) { $ret ERR_FW_TPM_EVENT_LOG_CORRUPT; }
+                k += 2 + sz; j += 1;
+            }
+            $if (!fwb_fits(log, k, 4)) { $ret ERR_FW_TPM_EVENT_LOG_CORRUPT; }
+            es <- fwb_le_word(log, k);
+            $if (!fwb_fits(log, k + 4, es)) { $ret ERR_FW_TPM_EVENT_LOG_CORRUPT; }
+            $if ((cnt + 1) * 3 > out.len) { *n <- cnt; $ret ERR_FW_BUFFER_TOO_SMALL; }
+            out[3 * cnt] <- fwb_le_word(log, at); out[3 * cnt + 1] <- fwb_le_word(log, at + 4); out[3 * cnt + 2] <- dc;
+            at <- k + 4 + es;
+        } $else {
+            $if (!fwb_fits(log, at, 32)) { $ret ERR_FW_TPM_EVENT_LOG_CORRUPT; }
+            es <- fwb_le_word(log, at + 28);
+            $if (!fwb_fits(log, at + 32, es)) { $ret ERR_FW_TPM_EVENT_LOG_CORRUPT; }
+            $if ((cnt + 1) * 3 > out.len) { *n <- cnt; $ret ERR_FW_BUFFER_TOO_SMALL; }
+            out[3 * cnt] <- fwb_le_word(log, at); out[3 * cnt + 1] <- fwb_le_word(log, at + 4); out[3 * cnt + 2] <- 1;
+            at <- at + 32 + es;
+        }
+        cnt += 1;
+    }
+    *n <- cnt;
+    $ret 0;
+}
+
+$fn:"tpm_device_event_log"(str path, &[uint8] buf, &uint64 len) -> int64 {
+    $var: Arr[uint8:256] p; $var: uint64 at <- 0; $var: int64 st <- fwio_path_new(p[0:256], &at, path);
+    *len <- 0;
+    $if (st != 0) { $ret st; }
+    st <- fwio_read_file(p[0:at + 1], buf, len);
+    $if (st == ERR_FW_HOST_UNAVAILABLE) { $ret ERR_FW_TPM_NOT_PRESENT; }
+    $ret st;
+}

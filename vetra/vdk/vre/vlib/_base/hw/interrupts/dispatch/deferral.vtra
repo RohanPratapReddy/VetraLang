@@ -1,0 +1,54 @@
+$lang: 6;
+# deferral.vtra : deferred work of the hard IRQ path. soft_irq_dispatcher_new resets the soft IRQ table. The threaded IRQ worker is a ring of event payloads that a top half fills
+# (wake_from_top_half never blocks: a full ring drops the event and counts it) and that the worker side drains with threaded_irq_worker_run; the worker closure receives the device
+# status word of each payload and answers 0 or an error code. The ring runs on whatever thread or scheduler tick calls run (the language cannot hand a closure with captured state to
+# a new thread, docs/std/language-feature-requests.md), quiesce_and_join drains the ring and closes the worker.
+$import: ../errors;
+$import: ../model;
+
+$struct: IrqEventPayload { uint64 vector_id; uint64 timestamp_ns; uint64 device_status_word; uint64 user_ctx; }
+$struct: ThreadedIrqWorker {
+    Arr[uint64:64] vec; Arr[uint64:64] ts; Arr[uint64:64] st; Arr[uint64:64] cx;
+    uint64 head; uint64 count; uint64 cap; uint64 vector; fn(uint64) -> uint64 work; bool ready; bool joined;
+    uint64 lost; uint64 wakes; uint64 ran; uint64 failed; uint64 last_err;
+}
+
+$fn:"soft_irq_dispatcher_new"(&SoftIrq s) -> int64 { s.pending <- 0; s.set <- 0; s.ran <- 0; $ret 0; }
+
+$fn:"threaded_irq_worker_spawn_for_vector"(&ThreadedIrqWorker w, uint64 vector_id, uint64 ring_cap, fn(uint64) -> uint64 work) -> int64 {
+    $if (ring_cap < 1 || ring_cap > 64 || vector_id > 0xFFFFFFFF) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    w.head <- 0; w.count <- 0; w.cap <- ring_cap; w.vector <- vector_id; w.work <- work; w.ready <- true; w.joined <- false;
+    w.lost <- 0; w.wakes <- 0; w.ran <- 0; w.failed <- 0; w.last_err <- 0;
+    $ret 0;
+}
+# top half side: true when queued, false when the ring is full or the worker is closed (the event is counted as lost)
+$fn:"threaded_irq_worker_wake_from_top_half"(&ThreadedIrqWorker w, &IrqEventPayload p) -> bool {
+    $var: uint64 slot <- 0;
+    $if (!w.ready || w.joined) { $ret false; }
+    $if (w.count == w.cap) { w.lost += 1; $ret false; }
+    slot <- (w.head + w.count) % w.cap;
+    w.vec[slot] <- p.vector_id; w.ts[slot] <- p.timestamp_ns; w.st[slot] <- p.device_status_word; w.cx[slot] <- p.user_ctx;
+    w.count += 1; w.wakes += 1;
+    $ret true;
+}
+# worker side: run at most budget queued events in arrival order, answer how many ran; a nonzero answer of the worker closure is counted and remembered
+$fn:"threaded_irq_worker_run"(&ThreadedIrqWorker w, uint64 budget) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 r <- 0; $var: fn(uint64) -> uint64 f <- w.work;
+    $while (w.ready && w.count > 0 && n < budget) {
+        f <- w.work;
+        r <- f(w.st[w.head]);
+        $if (r != 0) { w.failed += 1; w.last_err <- r; }
+        w.head <- (w.head + 1) % w.cap; w.count -= 1; w.ran += 1; n += 1;
+    }
+    $ret n;
+}
+$fn:"threaded_irq_worker_pending"(&ThreadedIrqWorker w) -> uint64 { $ret w.count; }
+# drain everything that is queued, then close: later wakes are refused. A second call answers ERR_INTR_CLOSED.
+$fn:"threaded_irq_worker_quiesce_and_join"(&ThreadedIrqWorker w) -> int64 {
+    $var: uint64 n <- 0;
+    $if (!w.ready) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (w.joined) { $ret ERR_INTR_CLOSED; }
+    n <- threaded_irq_worker_run(w, w.count);
+    w.joined <- true;
+    $ret 0;
+}

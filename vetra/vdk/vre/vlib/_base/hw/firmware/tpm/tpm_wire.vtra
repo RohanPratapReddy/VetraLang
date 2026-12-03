@@ -1,0 +1,210 @@
+$lang: 6;
+# tpm_wire.vtra : TPM 2.0 library specification part 3 (commands) and part 2 (structures), big endian. Commands are built in a caller buffer; responses are parsed with every
+# size and count checked against the buffer. A command is: tag (2), size (4), command code (4), handles, [authorization area size (4) and area], parameters.
+#   tpm_cmd_get_random(count, out, &len)                      TPM2_GetRandom 0x017B
+#   tpm_cmd_pcr_read(alg, pcr, out, &len)                     TPM2_PCR_Read 0x017E with a three byte selection bitmap
+#   tpm_cmd_pcr_extend(pcr, alg, digest, out, &len)           TPM2_PCR_Extend 0x0182 with the password session (empty authorization)
+#   tpm_cmd_extend_banks(pcr, algs, digests, count, out, &len)  the same with one digest per bank (TPML_DIGEST_VALUES of `count` entries)
+#   tpm_cmd_quote(handle, qualifying, alg, select_bits, out, &len)  TPM2_Quote 0x0158 with the null signature scheme (the key's own scheme applies)
+#   tpm_resp_header(resp, &tag, &rc)                          size field equals the buffer length, tag is one of the three response tags
+#   tpm_resp_get_random / tpm_resp_pcr_read / tpm_resp_quote   typed response readers
+# A response whose response code is not 0 is a well formed response: header returns 0 and rc carries the TPM error; the typed readers answer ERR_FW_TPM_PCR_EXTEND_FAILED then.
+$import: ../errors;
+$import: ../logic;
+$import: ../host;
+
+$const: uint64 TPM_CC_PCR_EXTEND <- 0x182;
+$const: uint64 TPM_CC_PCR_READ <- 0x17E;
+$const: uint64 TPM_CC_GET_RANDOM <- 0x17B;
+$const: uint64 TPM_CC_QUOTE <- 0x158;
+$const: uint64 TPM_ST_NO_SESSIONS <- 0x8001;
+$const: uint64 TPM_ST_SESSIONS <- 0x8002;
+$const: uint64 TPM_RS_PW <- 0x40000009;
+$const: uint64 TPM_ALG_SHA_ONE <- 4;
+$const: uint64 TPM_ALG_SHA_TWO_FIFTY_SIX <- 11;
+$const: uint64 TPM_ALG_SHA_THREE_EIGHTY_FOUR <- 12;
+$const: uint64 TPM_ALG_SHA_FIVE_TWELVE <- 13;
+$const: uint64 TPM_ALG_NULL <- 16;
+
+$fn:"tpm_put_header"(&[uint8] out, uint64 tag, uint64 code) {
+    fwb_put_be_half(out, 0, tag); fwb_put_be_word(out, 2, 0); fwb_put_be_word(out, 6, code);
+    $ret;
+}
+$fn:"tpm_seal_size"(&[uint8] out, uint64 len) { fwb_put_be_word(out, 2, len); $ret; }
+# the password authorization area: handle TPM_RS_PW, nonce size 0, attributes 0, hmac size 0 (9 bytes) preceded by its own size
+$fn:"tpm_put_password_auth"(&[uint8] out, uint64 at) -> uint64 {
+    fwb_put_be_word(out, at, 9); fwb_put_be_word(out, at + 4, TPM_RS_PW); fwb_put_be_half(out, at + 8, 0); out[at + 10] <- 0; fwb_put_be_half(out, at + 11, 0);
+    $ret at + 13;
+}
+$fn:"tpm_put_selection"(&[uint8] out, uint64 at, uint64 alg, uint64 bits) -> uint64 {
+    fwb_put_be_word(out, at, 1); fwb_put_be_half(out, at + 4, alg); out[at + 6] <- 3;
+    out[at + 7] <- (bits & 255) as uint8; out[at + 8] <- ((bits >&s 8) & 255) as uint8; out[at + 9] <- ((bits >&s 16) & 255) as uint8;
+    $ret at + 10;
+}
+
+$fn:"tpm_cmd_get_random"(uint64 count, &[uint8] out, &uint64 len) -> int64 {
+    *len <- 0;
+    $if (count == 0 || count > 0xFFFF) { $ret ERR_FW_INVALID_ARGUMENT; }
+    $if (out.len < 12) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    tpm_put_header(out, TPM_ST_NO_SESSIONS, TPM_CC_GET_RANDOM);
+    fwb_put_be_half(out, 10, count);
+    tpm_seal_size(out, 12);
+    *len <- 12;
+    $ret 0;
+}
+
+$fn:"tpm_cmd_pcr_read"(uint64 alg, uint64 pcr, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 at <- 0;
+    *len <- 0;
+    $if (!firmware_pcr_check(pcr) || firmware_digest_len(alg) == 0) { $ret ERR_FW_INVALID_ARGUMENT; }
+    $if (out.len < 20) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    tpm_put_header(out, TPM_ST_NO_SESSIONS, TPM_CC_PCR_READ);
+    at <- tpm_put_selection(out, 10, alg, 1 <&s pcr);
+    tpm_seal_size(out, at);
+    *len <- at;
+    $ret 0;
+}
+
+$fn:"tpm_cmd_pcr_extend"(uint64 pcr, uint64 alg, &[uint8] digest, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 at <- 0; $var: uint64 i <- 0; $var: uint64 dl <- firmware_digest_len(alg);
+    *len <- 0;
+    $if (!firmware_pcr_check(pcr) || dl == 0 || digest.len != dl) { $ret ERR_FW_INVALID_ARGUMENT; }
+    $if (out.len < 10 + 4 + 13 + 4 + 2 + dl) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    tpm_put_header(out, TPM_ST_SESSIONS, TPM_CC_PCR_EXTEND);
+    fwb_put_be_word(out, 10, pcr);
+    at <- tpm_put_password_auth(out, 14);
+    fwb_put_be_word(out, at, 1); fwb_put_be_half(out, at + 4, alg); at += 6;
+    $while (i < dl) { out[at + i] <- digest[i]; i += 1; }
+    at += dl;
+    tpm_seal_size(out, at);
+    *len <- at;
+    $ret 0;
+}
+
+# one digest per bank: algs holds `count` algorithm ids, digests the digests one after the other in the same order
+$fn:"tpm_cmd_extend_banks"(uint64 pcr, &[uint64] algs, &[uint8] digests, uint64 count, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 at <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 dl <- 0; $var: uint64 total <- 0; $var: uint64 src <- 0;
+    *len <- 0;
+    $if (!firmware_pcr_check(pcr) || count == 0 || count > 8 || count > algs.len) { $ret ERR_FW_INVALID_ARGUMENT; }
+    $while (i < count) {
+        dl <- firmware_digest_len(algs[i]);
+        $if (dl == 0) { $ret ERR_FW_INVALID_ARGUMENT; }
+        total += dl + 2;
+        i += 1;
+    }
+    $var: uint64 need <- 0;
+    need <- 0;
+    i <- 0; $while (i < count) { need += firmware_digest_len(algs[i]); i += 1; }
+    $if (need != digests.len) { $ret ERR_FW_INVALID_ARGUMENT; }
+    $if (out.len < 14 + 13 + 4 + total) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    tpm_put_header(out, TPM_ST_SESSIONS, TPM_CC_PCR_EXTEND);
+    fwb_put_be_word(out, 10, pcr);
+    at <- tpm_put_password_auth(out, 14);
+    fwb_put_be_word(out, at, count); at += 4;
+    i <- 0;
+    $while (i < count) {
+        dl <- firmware_digest_len(algs[i]);
+        fwb_put_be_half(out, at, algs[i]); at += 2;
+        j <- 0;
+        $while (j < dl) { out[at + j] <- digests[src + j]; j += 1; }
+        at += dl; src += dl;
+        i += 1;
+    }
+    tpm_seal_size(out, at);
+    *len <- at;
+    $ret 0;
+}
+
+$fn:"tpm_cmd_quote"(uint64 handle, &[uint8] qualifying, uint64 alg, uint64 select_bits, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 at <- 0; $var: uint64 i <- 0;
+    *len <- 0;
+    $if (qualifying.len > 64 || firmware_digest_len(alg) == 0 || (select_bits >&s 24) != 0) { $ret ERR_FW_INVALID_ARGUMENT; }
+    $if (out.len < 14 + 13 + 2 + qualifying.len + 2 + 10) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    tpm_put_header(out, TPM_ST_SESSIONS, TPM_CC_QUOTE);
+    fwb_put_be_word(out, 10, handle);
+    at <- tpm_put_password_auth(out, 14);
+    fwb_put_be_half(out, at, qualifying.len); at += 2;
+    $while (i < qualifying.len) { out[at + i] <- qualifying[i]; i += 1; }
+    at += qualifying.len;
+    fwb_put_be_half(out, at, TPM_ALG_NULL); at += 2;
+    at <- tpm_put_selection(out, at, alg, select_bits);
+    tpm_seal_size(out, at);
+    *len <- at;
+    $ret 0;
+}
+
+$fn:"tpm_resp_header"(&[uint8] resp, &uint64 tag, &uint64 rc) -> int64 {
+    *tag <- 0; *rc <- 0;
+    $if (resp.len < 10) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+    *tag <- fwb_be_half(resp, 0); *rc <- fwb_be_word(resp, 6);
+    $if (*tag != 0x8001 && *tag != 0x8002 && *tag != 0x00C4) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+    $if (fwb_be_word(resp, 2) != resp.len) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+    $ret 0;
+}
+
+$fn:"tpm_resp_body"(&[uint8] resp, &uint64 tag) -> int64 {
+    $var: uint64 rc <- 0; $var: int64 st <- tpm_resp_header(resp, tag, &rc);
+    $if (st != 0) { $ret st; }
+    $if (rc != 0) { $ret ERR_FW_TPM_PCR_EXTEND_FAILED; }
+    $ret 0;
+}
+
+$fn:"tpm_resp_get_random"(&[uint8] resp, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 tag <- 0; $var: uint64 sz <- 0; $var: uint64 i <- 0; $var: int64 st <- tpm_resp_body(resp, &tag);
+    *n <- 0;
+    $if (st != 0) { $ret st; }
+    $if (resp.len < 12) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+    sz <- fwb_be_half(resp, 10);
+    $if (sz > resp.len - 12) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+    $if (sz > out.len) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    $while (i < sz) { out[i] <- resp[12 + i]; i += 1; }
+    *n <- sz;
+    $ret 0;
+}
+
+# PCR_Read response: update counter (4), the selection actually read (count, then per entry hash 2, size 1, bitmap), then the digest list (count, then size 2 and data); the first digest is returned
+$fn:"tpm_resp_pcr_read"(&[uint8] resp, &uint64 counter, &[uint8] digest, &uint64 n) -> int64 {
+    $var: uint64 tag <- 0; $var: uint64 at <- 10; $var: uint64 cnt <- 0; $var: uint64 i <- 0; $var: uint64 sz <- 0; $var: int64 st <- tpm_resp_body(resp, &tag);
+    *counter <- 0; *n <- 0;
+    $if (st != 0) { $ret st; }
+    $if (!fwb_fits(resp, at, 8)) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+    *counter <- fwb_be_word(resp, at); at += 4;
+    cnt <- fwb_be_word(resp, at); at += 4;
+    $if (cnt > 8) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+    $while (i < cnt) {
+        $if (!fwb_fits(resp, at, 3)) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+        sz <- resp[at + 2] as uint64;
+        $if (sz > 8 || !fwb_fits(resp, at, 3 + sz)) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+        at += 3 + sz; i += 1;
+    }
+    $if (!fwb_fits(resp, at, 4)) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+    cnt <- fwb_be_word(resp, at); at += 4;
+    $if (cnt == 0) { $ret 0; }
+    $if (cnt > 8 || !fwb_fits(resp, at, 2)) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+    sz <- fwb_be_half(resp, at); at += 2;
+    $if (sz > 64 || !fwb_fits(resp, at, sz)) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+    $if (sz > digest.len) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    i <- 0;
+    $while (i < sz) { digest[i] <- resp[at + i]; i += 1; }
+    *n <- sz;
+    $ret 0;
+}
+
+# Quote response (with sessions): parameter size (4), TPM2B_ATTEST (size 2, data), TPMT_SIGNATURE (sigAlg 2, ...). Answers the attested data range and the signature algorithm.
+$fn:"tpm_resp_quote"(&[uint8] resp, &uint64 attest_off, &uint64 attest_len, &uint64 sig_alg) -> int64 {
+    $var: uint64 tag <- 0; $var: uint64 at <- 10; $var: uint64 psize <- 0; $var: int64 st <- tpm_resp_body(resp, &tag);
+    *attest_off <- 0; *attest_len <- 0; *sig_alg <- 0;
+    $if (st != 0) { $ret st; }
+    $if (tag == 0x8002) {
+        $if (!fwb_fits(resp, at, 4)) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+        psize <- fwb_be_word(resp, at); at += 4;
+        $if (psize > resp.len - at) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+    }
+    $if (!fwb_fits(resp, at, 2)) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+    *attest_len <- fwb_be_half(resp, at); at += 2;
+    $if (!fwb_fits(resp, at, *attest_len)) { *attest_len <- 0; $ret ERR_FW_TPM_RESPONSE_INVALID; }
+    *attest_off <- at; at += *attest_len;
+    $if (!fwb_fits(resp, at, 2)) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+    *sig_alg <- fwb_be_half(resp, at);
+    $ret 0;
+}

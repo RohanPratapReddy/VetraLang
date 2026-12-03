@@ -1,0 +1,87 @@
+$lang: 6;
+# version_three.vtra : GICv3 (ARM IHI 0069). Distributor GICD: CTLR 0x0000 (bit 0 EnableGrp0 or Grp1, bit 1 EnableGrp1A, bit 4 ARE, bit 31 RWP register write pending), TYPER 0x0004
+# (bits 4:0 ITLinesNumber), ISENABLER 0x0100, ICENABLER 0x0180, IPRIORITYR 0x0400 (byte per ID), ICFGR 0x0C00 (two bits per ID, bit 1 edge), IROUTER 0x6000 + 8 * ID (affinity
+# Aff3 in bits 39:32 and Aff2.Aff1.Aff0 in bits 23:0). Redistributor GICR: WAKER 0x14 (bit 1 ProcessorSleep, bit 2 ChildrenAsleep).
+# The CPU interface is a set of system registers; a RegBus address stands for the encoded register number (op0 << 14 | op1 << 11 | CRn << 7 | CRm << 3 | op2):
+# ICC_PMR_EL1 0xC230, ICC_SGI1R_EL1 0xC65D, ICC_IAR1_EL1 0xC660, ICC_EOIR1_EL1 0xC661, ICC_SRE_EL1 0xC665, ICC_IGRPEN1_EL1 0xC667. Reaching the real registers needs the
+# mrs and msr instructions (not available as language intrinsics: docs/std/language-feature-requests.md); every other step is complete and runs against any RegBus.
+$import: ../errors;
+$import: ../regbus;
+
+$const: uint64 ICC_PMR_EL1 <- 0xC230;
+$const: uint64 ICC_SGI1R_EL1 <- 0xC65D;
+$const: uint64 ICC_IAR1_EL1 <- 0xC660;
+$const: uint64 ICC_EOIR1_EL1 <- 0xC661;
+$const: uint64 ICC_SRE_EL1 <- 0xC665;
+$const: uint64 ICC_IGRPEN1_EL1 <- 0xC667;
+
+$struct: GicV3 { uint64 ids; bool ready; }
+
+$fn:"gic_v3_wait_rwp"(&RegBus gicd) -> int64 {
+    $var: uint64 c <- 0; $var: uint64 n <- 0; $var: int64 r <- 0;
+    $while (n < 1000) {
+        r <- regbus_read(gicd, 0x0000, 4, &c); $if (r != 0) { $ret r; }
+        $if ((c & 0x80000000) == 0) { $ret 0; }
+        n += 1;
+    }
+    $ret ERR_INTR_DEVICE_TIMEOUT;
+}
+# init: distributor with affinity routing (ARE) then group 1 enabled, redistributor woken (ProcessorSleep cleared, wait ChildrenAsleep clear), CPU interface (SRE, PMR 0xFF, group 1 enable)
+$fn:"gic_v3_controller_init"(&RegBus gicd, &RegBus gicr, &RegBus sys, &GicV3 g) -> int64 {
+    $var: uint64 typer <- 0; $var: uint64 w <- 0; $var: uint64 n <- 0; $var: uint64 v <- 0; $var: int64 r <- 0;
+    r <- regbus_write(gicd, 0x0000, 4, 0x10); $if (r != 0) { $ret r; }
+    r <- gic_v3_wait_rwp(gicd); $if (r != 0) { $ret r; }
+    r <- regbus_read(gicd, 0x0004, 4, &typer); $if (r != 0) { $ret r; }
+    g.ids <- ((typer & 0x1F) + 1) * 32;
+    r <- regbus_write(gicd, 0x0000, 4, 0x13); $if (r != 0) { $ret r; }
+    r <- gic_v3_wait_rwp(gicd); $if (r != 0) { $ret r; }
+    r <- regbus_update(gicr, 0x14, 4, 2, 0); $if (r != 0) { $ret r; }
+    $while (n < 1000) {
+        r <- regbus_read(gicr, 0x14, 4, &w); $if (r != 0) { $ret r; }
+        $if ((w & 4) == 0) { n <- 5000; } $else { n += 1; }
+    }
+    $if (n == 1000) { $ret ERR_INTR_DEVICE_TIMEOUT; }
+    r <- regbus_read(sys, ICC_SRE_EL1, 8, &v); $if (r != 0) { $ret r; }
+    r <- regbus_write(sys, ICC_SRE_EL1, 8, v | 1); $if (r != 0) { $ret r; }
+    r <- regbus_write(sys, ICC_PMR_EL1, 8, 0xFF); $if (r != 0) { $ret r; }
+    r <- regbus_write(sys, ICC_IGRPEN1_EL1, 8, 1); $if (r != 0) { $ret r; }
+    g.ready <- true;
+    $ret 0;
+}
+# MPIDR affinity to the IROUTER layout: Aff3 (bits 39:32 of the MPIDR) to bits 39:32, Aff2.Aff1.Aff0 (bits 23:0) unchanged
+$fn:"gic_v3_router_value"(uint64 mpidr) -> uint64 { $ret (mpidr & 0xFF00FFFFFF); }
+# enable one SPI (INTID 32 to 1019): disabled while configured, trigger edge or level, priority, route to the affinity, enable
+$fn:"gic_v3_controller_enable_spi"(&RegBus gicd, &GicV3 g, uint64 spi_id, uint64 priority, bool edge, uint64 affinity_mpidr) -> int64 {
+    $var: int64 r <- 0; $var: uint64 shift <- 0;
+    $if (!g.ready) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (spi_id < 32 || spi_id >= g.ids || spi_id > 1019 || priority > 255) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    r <- regbus_write(gicd, 0x0180 + 4 * (spi_id >&s 5), 4, 1 <&s (spi_id & 31)); $if (r != 0) { $ret r; }
+    r <- gic_v3_wait_rwp(gicd); $if (r != 0) { $ret r; }
+    shift <- (spi_id & 15) * 2;
+    r <- regbus_update(gicd, 0x0C00 + 4 * (spi_id >&s 4), 4, 3 <&s shift, (edge as uint64 * 2) <&s shift); $if (r != 0) { $ret r; }
+    r <- regbus_write(gicd, 0x0400 + spi_id, 1, priority); $if (r != 0) { $ret r; }
+    r <- regbus_write(gicd, 0x6000 + 8 * spi_id, 8, gic_v3_router_value(affinity_mpidr)); $if (r != 0) { $ret r; }
+    $ret regbus_write(gicd, 0x0100 + 4 * (spi_id >&s 5), 4, 1 <&s (spi_id & 31));
+}
+$fn:"gic_v3_controller_acknowledge_iar1"(&RegBus sys, &uint64 intid) -> int64 {
+    $var: uint64 v <- 0; $var: int64 r <- regbus_read(sys, ICC_IAR1_EL1, 8, &v);
+    $if (r != 0) { *intid <- 1023; $ret r; }
+    *intid <- v & 0xFFFFFF;
+    $ret 0;
+}
+$fn:"gic_v3_is_spurious"(uint64 intid) -> bool { $ret intid >= 1020 && intid <= 1023; }
+$fn:"gic_v3_controller_end_interrupt_eoir1"(&RegBus sys, uint64 intid) -> int64 {
+    $if (gic_v3_is_spurious(intid) || intid > 0xFFFFFF) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $ret regbus_write(sys, ICC_EOIR1_EL1, 8, intid);
+}
+# SGI: target_list_mask uses the field positions of ICC_SGI1R_EL1: bits 15:0 target list within the cluster, 23:16 Aff1, 39:32 Aff2, 55:48 Aff3
+$fn:"gic_v3_controller_send_sgi"(&RegBus sys, uint64 sgi_id, uint64 target_list_mask) -> int64 {
+    $var: uint64 m <- target_list_mask & 0x00FF00FF00FFFFFF;
+    $if (sgi_id > 15 || (target_list_mask & 0xFFFF) == 0 || m != target_list_mask) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $ret regbus_write(sys, ICC_SGI1R_EL1, 8, m | (sgi_id <&s 24));
+}
+# SGI to every other CPU (IRM bit 40)
+$fn:"gic_v3_controller_send_sgi_all_but_self"(&RegBus sys, uint64 sgi_id) -> int64 {
+    $if (sgi_id > 15) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $ret regbus_write(sys, ICC_SGI1R_EL1, 8, (1 <&s 40) | (sgi_id <&s 24));
+}

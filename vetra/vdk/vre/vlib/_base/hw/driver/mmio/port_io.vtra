@@ -1,0 +1,62 @@
+$lang: 6;
+# port_io.vtra : the port I/O bridge of the driver library. Backends: `/dev/port` (positioned read and write at offset = port number, the kernel executes in/out
+# instructions of the width of the transfer) for a real x86 host, and a simulated port file (a 4096 byte table of ports 0 to 0xFFF) for tests.
+# Port numbers are 16 bits, widths 1, 2 and 4 bytes, little endian, ports are aligned to the width like the hardware requires.
+#   port_io_open_host(&PortIo p) -> status        opens /dev/port (ERR_DRIVER_BAR_UNMAPPED when the node is absent or not permitted)
+#   port_io_open_sim(&PortIo p)                   simulated bus: reads answer the last written value of the port unless a device byte is set with port_io_sim_set
+#   port_io_in(&PortIo p, port, width, &uint64 v) / port_io_out(&PortIo p, port, width, v) / port_io_close(&PortIo p)
+#   port_io_sim_set(&PortIo p, port, v)           value a read of the port answers (sim only)
+$import: ../errors;
+$import: ../host;
+
+$struct: PortIo { int64 fd; bool sim; bool open; Arr[uint8:4096] mem; uint64 ins; uint64 outs; }
+
+$fn:"port_io_open_host"(&PortIo p) -> int64 {
+    $var: int64 fd <- driver_host_open("/dev/port", DRIVER_HOST_O_RDWR);
+    $if (fd < 0) { $ret ERR_DRIVER_BAR_UNMAPPED; }
+    p.fd <- fd; p.sim <- false; p.open <- true; p.ins <- 0; p.outs <- 0; $ret 0;
+}
+$fn:"port_io_open_sim"(&PortIo p) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 4096) { p.mem[i] <- 0; i += 1; }
+    p.fd <- 0 - 1; p.sim <- true; p.open <- true; p.ins <- 0; p.outs <- 0; $ret 0;
+}
+$fn:"port_io_check"(&PortIo p, uint64 port, uint64 width) -> int64 {
+    $if (!p.open) { $ret ERR_DRIVER_BAR_UNMAPPED; }
+    $if (width != 1 && width != 2 && width != 4) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $if (port > 65535 || port + width > 65536 || port % width != 0 || (p.sim && port + width > 4096)) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $ret 0;
+}
+$fn:"port_io_in"(&PortIo p, uint64 port, uint64 width, &uint64 v) -> int64 {
+    $var: int64 e <- port_io_check(p, port, width); $var: Arr[uint8:4] b; $var: uint64 k <- 0; $var: uint64 x <- 0; $var: int64 n <- 0;
+    $if (e != 0) { $ret e; }
+    $if (p.sim) {
+        $while (k < width) { x |= (p.mem[port + k] as uint64) <&s (8 * k); k += 1; }
+    } $else {
+        n <- driver_host_pread(p.fd, port, b[0:4]);
+        $if (n < 0 || (n as uint64) < width) { $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
+        $while (k < width) { x |= (b[k] as uint64) <&s (8 * k); k += 1; }
+    }
+    p.ins += 1; *v <- x; $ret 0;
+}
+$fn:"port_io_out"(&PortIo p, uint64 port, uint64 width, uint64 v) -> int64 {
+    $var: int64 e <- port_io_check(p, port, width); $var: Arr[uint8:4] b; $var: uint64 k <- 0; $var: int64 n <- 0;
+    $if (e != 0) { $ret e; }
+    $while (k < width) { b[k] <- ((v >&s (8 * k)) & 255) as uint8; k += 1; }
+    $if (p.sim) {
+        k <- 0; $while (k < width) { p.mem[port + k] <- b[k]; k += 1; }
+    } $else {
+        n <- driver_host_pwrite(p.fd, port, b[0:width]);
+        $if (n < 0 || (n as uint64) < width) { $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
+    }
+    p.outs += 1; $ret 0;
+}
+$fn:"port_io_sim_set"(&PortIo p, uint64 port, uint64 v) -> int64 {
+    $if (!p.sim || port > 4095) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    p.mem[port] <- (v & 255) as uint8; $ret 0;
+}
+$fn:"port_io_close"(&PortIo p) -> int64 {
+    $if (!p.open) { $ret ERR_DRIVER_BAR_UNMAPPED; }
+    $if (!p.sim) { driver_host_close(p.fd); }
+    p.open <- false; $ret 0;
+}

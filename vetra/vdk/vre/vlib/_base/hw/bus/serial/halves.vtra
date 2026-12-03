@@ -1,0 +1,35 @@
+$lang: 6;
+# halves.vtra : the full duplex split of a simulated UART channel (docs/std/systems/std-bus-library.md section 4): a receive half that only reads and a transmit half that only writes.
+# After the split the channel itself refuses direct reads and writes (ERR_BUS_WRONG_MODE); closing both halves closes the channel.
+$import: ../errors;
+$import: ../model;
+$import: ./receive;
+
+$struct: UartRx { bool alive; }
+$struct: UartTx { bool alive; }
+$fn:"uart_channel_split"(&UartCh u, &UartRx rx, &UartTx tx) -> int64 {
+    $if (!u.open) { $ret ERR_BUS_DEVICE_CLOSED; }
+    $if (u.split) { $ret ERR_BUS_WRONG_MODE; }
+    u.split <- true; rx.alive <- true; tx.alive <- true; $ret 0;
+}
+$fn:"uart_rx_read"(&UartCh u, &UartRx rx, &[uint8] out) -> BusRes[uint64] {
+    $if (!rx.alive || !u.open) { $ret BusRes[uint64]::Err(ERR_BUS_DEVICE_CLOSED); }
+    $ret BusRes[uint64]::Ok(uart_do_read(u, out));
+}
+$fn:"uart_rx_read_timeout"(&UartCh u, &UartRx rx, &[uint8] out, uint64 timeout_ms) -> BusRes[uint64] {
+    $var: uint64 got <- 0; $var: int64 e <- 0; $var: bool was <- u.split;
+    $if (!rx.alive || !u.open) { $ret BusRes[uint64]::Err(ERR_BUS_DEVICE_CLOSED); }
+    u.split <- false; e <- uart_channel_read_timeout(u, out, timeout_ms, &got); u.split <- was;
+    $if (e != 0) { $ret BusRes[uint64]::Err(e); }
+    $ret BusRes[uint64]::Ok(got);
+}
+$fn:"uart_tx_write"(&UartCh u, &UartTx tx, &[uint8] data) -> int64 {
+    $if (!tx.alive || !u.open) { $ret ERR_BUS_DEVICE_CLOSED; }
+    $ret uart_do_write(u, data);
+}
+$fn:"uart_tx_flush"(&UartCh u, &UartTx tx) -> int64 {
+    $if (!tx.alive) { $ret ERR_BUS_DEVICE_CLOSED; }
+    $ret uart_channel_flush_tx(u);
+}
+$fn:"uart_rx_close"(&UartCh u, &UartRx rx, &UartTx tx) -> int64 { rx.alive <- false; $if (!tx.alive) { u.open <- false; u.split <- false; } $ret 0; }
+$fn:"uart_tx_close"(&UartCh u, &UartRx rx, &UartTx tx) -> int64 { tx.alive <- false; $if (!rx.alive) { u.open <- false; u.split <- false; } $ret 0; }

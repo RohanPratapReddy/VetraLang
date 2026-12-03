@@ -1,0 +1,112 @@
+$lang: 6;
+# config.vtra : PCI configuration space of one function, 256 bytes or 4096 bytes with the extended space. Two backends behind the same accessors: the sysfs `config`
+# file of a real function (/sys/bus/pci/devices/<bdf>/config, positioned reads and writes, the kernel performs the config cycles) and a simulated image
+# (a byte array, optionally with the write behaviour of BARs so that BAR sizing works).
+#   pci_cfg_load_sysfs(&PciCfgX c, &[uint8] bdf, bdf_len) -> status         ERR_DRIVER_DEVICE_NOT_FOUND for a missing function or vendor 0xFFFF
+#   pci_cfg_sim(&PciCfgX c, &[uint8] image, len)                            len 64 to 4096; copy of the image, no hardware
+#   pci_cfg_sim_bar(&PciCfgX c, bar_index, writable_mask)                   dword mask of the writable bits of a BAR (0xFFFFF000 = 4 KiB memory BAR): writes keep the read-only low bits
+#   pci_cfg_read(&PciCfgX c, off, width, &uint64 v) / pci_cfg_write(&PciCfgX c, off, width, v)       width 1, 2, 4; offsets inside the readable length
+#   pci_cfg_close(&PciCfgX c)
+$import: ../errors;
+$import: ../host;
+
+$const: uint64 PCI_CFG_VENDOR <- 0x00;
+$const: uint64 PCI_CFG_DEVICE <- 0x02;
+$const: uint64 PCI_CFG_COMMAND <- 0x04;
+$const: uint64 PCI_CFG_STATUS <- 0x06;
+$const: uint64 PCI_CFG_REVISION <- 0x08;
+$const: uint64 PCI_CFG_CLASS_PROG <- 0x09;
+$const: uint64 PCI_CFG_HEADER_TYPE <- 0x0E;
+$const: uint64 PCI_CFG_BAR0 <- 0x10;
+$const: uint64 PCI_CFG_CAP_PTR <- 0x34;
+$const: uint64 PCI_CFG_INT_LINE <- 0x3C;
+$const: uint64 PCI_CFG_INT_PIN <- 0x3D;
+$const: uint64 PCI_CMD_IO <- 1;
+$const: uint64 PCI_CMD_MEM <- 2;
+$const: uint64 PCI_CMD_MASTER <- 4;
+$const: uint64 PCI_CMD_INTX_DISABLE <- 0x400;
+$const: uint64 PCI_STATUS_CAP_LIST <- 0x10;
+
+$struct: PciCfgX { Arr[uint8:4096] b; uint64 len; int64 fd; bool sim; bool open; bool sim_bars; Arr[uint64:6] bar_mask; uint64 reads; uint64 writes; Arr[uint8:32] name; uint64 name_len; Arr[uint64:8] w1c_off; Arr[uint64:8] w1c_w; uint64 nw1c; }
+
+$fn:"pci_cfg_clear"(&PciCfgX c) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 4096) { c.b[i] <- 0; i += 1; }
+    i <- 0; $while (i < 6) { c.bar_mask[i] <- 0; i += 1; }
+    c.len <- 0; c.fd <- 0 - 1; c.sim <- false; c.open <- false; c.sim_bars <- false; c.reads <- 0; c.writes <- 0; c.name_len <- 0; c.nw1c <- 0; $ret 0;
+}
+$fn:"pci_cfg_load_sysfs"(&PciCfgX c, &[uint8] bdf, uint64 bdf_len) -> int64 {
+    $var: Arr[uint8:192] p; $var: int64 n <- driver_host_join3("/sys/bus/pci/devices/", bdf, bdf_len, "/config", p[0:192]); $var: int64 fd <- 0; $var: int64 got <- 0;
+    pci_cfg_clear(c);
+    $if (n < 0) { $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
+    fd <- driver_host_open_b(p[0:192], DRIVER_HOST_O_RDWR);
+    $if (fd < 0) { fd <- driver_host_open_b(p[0:192], DRIVER_HOST_O_RDONLY); }
+    $if (fd < 0) { $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
+    got <- driver_host_pread(fd, 0, c.b[0:4096]);
+    $if (got < 64 || ((c.b[0] as uint64) == 0xFF && (c.b[1] as uint64) == 0xFF)) { driver_host_close(fd); $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
+    c.len <- got as uint64; c.fd <- fd; c.open <- true;
+    $if (bdf_len <= 32) { n <- 0; $while ((n as uint64) < bdf_len) { c.name[n as uint64] <- bdf[n as uint64]; n += 1; } c.name_len <- bdf_len; }
+    $ret 0;
+}
+$fn:"pci_cfg_sim"(&PciCfgX c, &[uint8] image, uint64 len) -> int64 {
+    $var: uint64 i <- 0;
+    $if (len < 64 || len > 4096 || image.len < len) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    pci_cfg_clear(c);
+    $while (i < len) { c.b[i] <- image[i]; i += 1; }
+    c.len <- len; c.sim <- true; c.open <- true; $ret 0;
+}
+$fn:"pci_cfg_sim_bar"(&PciCfgX c, uint64 bar, uint64 mask) -> int64 {
+    $if (!c.sim || bar > 5) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    c.bar_mask[bar] <- mask & 0xFFFFFFFF; c.sim_bars <- true; $ret 0;
+}
+$fn:"pci_cfg_check"(&PciCfgX c, uint64 off, uint64 width) -> int64 {
+    $if (!c.open) { $ret ERR_DRIVER_DEVICE_REMOVED; }
+    $if (width != 1 && width != 2 && width != 4) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $if (off > c.len || width > c.len - off || off % width != 0) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $ret 0;
+}
+$fn:"pci_cfg_read"(&PciCfgX c, uint64 off, uint64 width, &uint64 v) -> int64 {
+    $var: int64 e <- pci_cfg_check(c, off, width); $var: uint64 k <- 0; $var: uint64 x <- 0; $var: int64 n <- 0;
+    $if (e != 0) { $ret e; }
+    $if (!c.sim) {
+        n <- driver_host_pread(c.fd, off, c.b[off:off + width]);
+        $if (n < 0 || (n as uint64) < width) { $ret ERR_DRIVER_DEVICE_REMOVED; }
+    }
+    $while (k < width) { x |= (c.b[off + k] as uint64) <&s (8 * k); k += 1; }
+    c.reads += 1; *v <- x; $ret 0;
+}
+$fn:"pci_cfg_write"(&PciCfgX c, uint64 off, uint64 width, uint64 v) -> int64 {
+    $var: int64 e <- pci_cfg_check(c, off, width); $var: uint64 k <- 0; $var: uint64 old <- 0; $var: uint64 bar <- 0; $var: uint64 mask <- 0; $var: uint64 nv <- v; $var: int64 n <- 0; $var: Arr[uint8:4] t;
+    $if (e != 0) { $ret e; }
+    $if (c.sim) {
+        $if (c.sim_bars && off >= 0x10 && off < 0x28 && width == 4) {
+            bar <- (off - 0x10) // 4; mask <- c.bar_mask[bar];
+            old <- (c.b[off] as uint64) | ((c.b[off + 1] as uint64) <&s 8) | ((c.b[off + 2] as uint64) <&s 16) | ((c.b[off + 3] as uint64) <&s 24);
+            nv <- (v & mask) | (old & (mask ^ 0xFFFFFFFF));
+        }
+        k <- 0; $while (k < c.nw1c) {
+            $if (c.w1c_off[k] == off && c.w1c_w[k] == width) {
+                old <- 0; $var: uint64 j <- 0; $while (j < width) { old |= (c.b[off + j] as uint64) <&s (8 * j); j += 1; }
+                nv <- old & (v ^ 0xFFFFFFFF);
+            }
+            k += 1;
+        }
+        k <- 0; $while (k < width) { c.b[off + k] <- ((nv >&s (8 * k)) & 255) as uint8; k += 1; }
+    } $else {
+        k <- 0; $while (k < width) { t[k] <- ((v >&s (8 * k)) & 255) as uint8; k += 1; }
+        n <- driver_host_pwrite(c.fd, off, t[0:width]);
+        $if (n < 0 || (n as uint64) < width) { $ret ERR_DRIVER_DEVICE_REMOVED; }
+        n <- driver_host_pread(c.fd, off, c.b[off:off + width]);
+    }
+    c.writes += 1; $ret 0;
+}
+$fn:"pci_cfg_close"(&PciCfgX c) -> int64 {
+    $if (!c.open) { $ret ERR_DRIVER_DEVICE_REMOVED; }
+    $if (!c.sim) { driver_host_close(c.fd); }
+    c.open <- false; $ret 0;
+}
+# a simulated register of write one to clear type (status registers of AER, PM status): a write clears the bits written as one. Up to 8 registers.
+$fn:"pci_cfg_sim_w1c"(&PciCfgX c, uint64 off, uint64 width) -> int64 {
+    $if (!c.sim || c.nw1c == 8 || (width != 1 && width != 2 && width != 4)) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    c.w1c_off[c.nw1c] <- off; c.w1c_w[c.nw1c] <- width; c.nw1c += 1; $ret 0;
+}

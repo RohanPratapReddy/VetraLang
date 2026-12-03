@@ -1,0 +1,149 @@
+$lang: 6;
+# smbus.vtra : SMBus protocols over the simulated I2C devices (docs/std/systems/std-bus-library.md section 2.2), with the CRC-8 packet error code (smbus_pec).
+# Register convention of the simulated device: `command` is the register index; a block lives as a length byte at the register followed by the payload; process call and block process call are
+# answered by the device with the sum of the written and the previous word (little endian, 16 bit) and with the written block reversed. Host notify is slave initiated: a controller call answers ERR_BUS_NOT_SUPPORTED.
+# With use_pec a write is only committed when the packet error code on the wire matches; a read is only delivered when the code sent by the device matches (ERR_BUS_CRC otherwise).
+$import: ../errors;
+$import: ../logic;
+$import: ../model;
+$import: ./transfer;
+
+$const: uint64 SMBUS_QUICK_COMMAND <- 0;
+$const: uint64 SMBUS_SEND_BYTE <- 1;
+$const: uint64 SMBUS_RECEIVE_BYTE <- 2;
+$const: uint64 SMBUS_WRITE_BYTE_DATA <- 3;
+$const: uint64 SMBUS_READ_BYTE_DATA <- 4;
+$const: uint64 SMBUS_WRITE_WORD_DATA <- 5;
+$const: uint64 SMBUS_READ_WORD_DATA <- 6;
+$const: uint64 SMBUS_PROCESS_CALL <- 7;
+$const: uint64 SMBUS_BLOCK_WRITE <- 8;
+$const: uint64 SMBUS_BLOCK_READ <- 9;
+$const: uint64 SMBUS_BLOCK_PROCESS_CALL <- 10;
+$const: uint64 SMBUS_HOST_NOTIFY <- 11;
+$const: uint64 SMBUS_I2C_BLOCK_READ <- 12;
+$const: uint64 SMBUS_I2C_BLOCK_WRITE <- 13;
+$const: uint64 SMBUS_BLOCK_MAX <- 32;
+
+$fn:"smbus_reg"(&I2cBus b, uint64 di, uint64 r) -> uint64 { $ret b.d[di].reg[r] as uint64; }
+# the packet error code actually seen: the sender's code, flipped when the simulated line corrupts it
+$fn:"smbus_wire_pec"(&I2cBus b, uint64 pec) -> uint64 { $if (b.bad_pec) { $ret pec ^ 0x5A; } $ret pec; }
+
+# data: payload in for the write protocols, payload out for the read protocols (process calls: written block in, answer out in the same buffer); out_len is the number of payload bytes delivered
+$fn:"i2c_controller_smbus_transfer"(&I2cBus b, uint64 addr, uint64 protocol, uint64 command, &[uint8] data, bool use_pec, &uint64 out_len) -> int64 {
+    $var: int64 d <- 0; $var: uint64 di <- 0; $var: Arr[uint8:80] w; $var: Arr[uint8:40] t; $var: uint64 n <- 0; $var: uint64 k <- 0; $var: uint64 len <- 0; $var: uint64 aw <- (addr & 0x7F) <&s 1;
+    $var: uint64 pec <- 0; $var: uint64 word <- 0; $var: uint64 prev <- 0;
+    *out_len <- 0;
+    $if (protocol > SMBUS_I2C_BLOCK_WRITE) { $ret ERR_BUS_INVALID_CONFIG; }
+    $if (protocol == SMBUS_HOST_NOTIFY) { $ret ERR_BUS_NOT_SUPPORTED; }
+    $if (use_pec && (protocol == SMBUS_QUICK_COMMAND || protocol == SMBUS_I2C_BLOCK_READ || protocol == SMBUS_I2C_BLOCK_WRITE)) { $ret ERR_BUS_NOT_SUPPORTED; }
+    $if (command > 255) { $ret ERR_BUS_INVALID_CONFIG; }
+    d <- i2c_begin(b, addr);
+    $if (d < 0) { $ret 0 - d; }
+    di <- d as uint64;
+    $switch (protocol) {
+        $case 0: { b.xfers += 1; $ret 0; }
+        $case 1: {
+            w[0] <- aw as uint8; w[1] <- command as uint8; n <- 2;
+            $if (use_pec && smbus_wire_pec(b, smbus_pec(w[0:n])) != smbus_pec(w[0:n])) { $ret ERR_BUS_CRC; }
+            b.d[di].ptr <- command; b.xfers += 1; $ret 0;
+        }
+        $case 2: {
+            $if (data.len < 1) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+            $if (b.d[di].ptr >= 64) { $ret ERR_BUS_NACK_ON_DATA; }
+            w[0] <- (aw | 1) as uint8; w[1] <- b.d[di].reg[b.d[di].ptr]; n <- 2;
+            $if (use_pec && smbus_wire_pec(b, smbus_pec(w[0:n])) != smbus_pec(w[0:n])) { $ret ERR_BUS_CRC; }
+            data[0] <- w[1]; b.d[di].ptr += 1; *out_len <- 1; b.xfers += 1; $ret 0;
+        }
+        $case 3: {
+            $if (data.len < 1) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+            $if (command >= 64) { $ret ERR_BUS_NACK_ON_DATA; }
+            w[0] <- aw as uint8; w[1] <- command as uint8; w[2] <- data[0]; n <- 3;
+            $if (use_pec && smbus_wire_pec(b, smbus_pec(w[0:n])) != smbus_pec(w[0:n])) { $ret ERR_BUS_CRC; }
+            b.d[di].reg[command] <- data[0]; b.d[di].ptr <- command + 1; b.xfers += 1; $ret 0;
+        }
+        $case 4: {
+            $if (data.len < 1) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+            $if (command >= 64) { $ret ERR_BUS_NACK_ON_DATA; }
+            w[0] <- aw as uint8; w[1] <- command as uint8; w[2] <- (aw | 1) as uint8; w[3] <- b.d[di].reg[command]; n <- 4;
+            $if (use_pec && smbus_wire_pec(b, smbus_pec(w[0:n])) != smbus_pec(w[0:n])) { $ret ERR_BUS_CRC; }
+            data[0] <- w[3]; b.d[di].ptr <- command + 1; *out_len <- 1; b.xfers += 1; $ret 0;
+        }
+        $case 5: {
+            $if (data.len < 2) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+            $if (command + 1 >= 64) { $ret ERR_BUS_NACK_ON_DATA; }
+            w[0] <- aw as uint8; w[1] <- command as uint8; w[2] <- data[0]; w[3] <- data[1]; n <- 4;
+            $if (use_pec && smbus_wire_pec(b, smbus_pec(w[0:n])) != smbus_pec(w[0:n])) { $ret ERR_BUS_CRC; }
+            b.d[di].reg[command] <- data[0]; b.d[di].reg[command + 1] <- data[1]; b.d[di].ptr <- command + 2; b.xfers += 1; $ret 0;
+        }
+        $case 6: {
+            $if (data.len < 2) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+            $if (command + 1 >= 64) { $ret ERR_BUS_NACK_ON_DATA; }
+            w[0] <- aw as uint8; w[1] <- command as uint8; w[2] <- (aw | 1) as uint8; w[3] <- b.d[di].reg[command]; w[4] <- b.d[di].reg[command + 1]; n <- 5;
+            $if (use_pec && smbus_wire_pec(b, smbus_pec(w[0:n])) != smbus_pec(w[0:n])) { $ret ERR_BUS_CRC; }
+            data[0] <- w[3]; data[1] <- w[4]; b.d[di].ptr <- command + 2; *out_len <- 2; b.xfers += 1; $ret 0;
+        }
+        $case 7: {
+            $if (data.len < 2) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+            $if (command + 1 >= 64) { $ret ERR_BUS_NACK_ON_DATA; }
+            prev <- smbus_reg(b, di, command) | (smbus_reg(b, di, command + 1) <&s 8);
+            word <- (((data[0] as uint64) | ((data[1] as uint64) <&s 8)) + prev) & 0xFFFF;
+            w[0] <- aw as uint8; w[1] <- command as uint8; w[2] <- data[0]; w[3] <- data[1]; w[4] <- (aw | 1) as uint8; w[5] <- (word & 255) as uint8; w[6] <- (word >&s 8) as uint8; n <- 7;
+            $if (use_pec && smbus_wire_pec(b, smbus_pec(w[0:n])) != smbus_pec(w[0:n])) { $ret ERR_BUS_CRC; }
+            b.d[di].reg[command] <- data[0]; b.d[di].reg[command + 1] <- data[1];
+            data[0] <- w[5]; data[1] <- w[6]; b.d[di].ptr <- command + 2; *out_len <- 2; b.xfers += 1; $ret 0;
+        }
+        $case 8: {
+            len <- data.len;
+            $if (len < 1 || len > SMBUS_BLOCK_MAX) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+            $if (command + 1 + len > 64) { $ret ERR_BUS_NACK_ON_DATA; }
+            w[0] <- aw as uint8; w[1] <- command as uint8; w[2] <- len as uint8; k <- 0;
+            $while (k < len) { w[3 + k] <- data[k]; k += 1; }
+            n <- 3 + len;
+            $if (use_pec && smbus_wire_pec(b, smbus_pec(w[0:n])) != smbus_pec(w[0:n])) { $ret ERR_BUS_CRC; }
+            b.d[di].reg[command] <- len as uint8; k <- 0;
+            $while (k < len) { b.d[di].reg[command + 1 + k] <- data[k]; k += 1; }
+            b.d[di].ptr <- command + 1 + len; b.xfers += 1; $ret 0;
+        }
+        $case 9: {
+            $if (command >= 64) { $ret ERR_BUS_NACK_ON_DATA; }
+            len <- smbus_reg(b, di, command);
+            $if (len < 1 || len > SMBUS_BLOCK_MAX) { $ret ERR_BUS_FORM_ERROR; }
+            $if (data.len < len) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+            $if (command + 1 + len > 64) { $ret ERR_BUS_NACK_ON_DATA; }
+            w[0] <- aw as uint8; w[1] <- command as uint8; w[2] <- (aw | 1) as uint8; w[3] <- len as uint8; k <- 0;
+            $while (k < len) { w[4 + k] <- b.d[di].reg[command + 1 + k]; k += 1; }
+            n <- 4 + len;
+            $if (use_pec && smbus_wire_pec(b, smbus_pec(w[0:n])) != smbus_pec(w[0:n])) { $ret ERR_BUS_CRC; }
+            k <- 0;
+            $while (k < len) { data[k] <- w[4 + k]; k += 1; }
+            *out_len <- len; b.d[di].ptr <- command + 1 + len; b.xfers += 1; $ret 0;
+        }
+        $case 10: {
+            len <- data.len;
+            $if (len < 1 || len > SMBUS_BLOCK_MAX) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+            $if (command + 1 + len > 64) { $ret ERR_BUS_NACK_ON_DATA; }
+            w[0] <- aw as uint8; w[1] <- command as uint8; w[2] <- len as uint8; k <- 0;
+            $while (k < len) { w[3 + k] <- data[k]; t[k] <- data[len - 1 - k]; k += 1; }
+            w[3 + len] <- (aw | 1) as uint8; w[4 + len] <- len as uint8; k <- 0;
+            $while (k < len) { w[5 + len + k] <- t[k]; k += 1; }
+            n <- 5 + 2 * len;
+            $if (use_pec && smbus_wire_pec(b, smbus_pec(w[0:n])) != smbus_pec(w[0:n])) { $ret ERR_BUS_CRC; }
+            b.d[di].reg[command] <- len as uint8; k <- 0;
+            $while (k < len) { b.d[di].reg[command + 1 + k] <- t[k]; data[k] <- t[k]; k += 1; }
+            *out_len <- len; b.d[di].ptr <- command + 1 + len; b.xfers += 1; $ret 0;
+        }
+        $case 12: {
+            $if (data.len < 1 || command + data.len > 64) { $ret ERR_BUS_NACK_ON_DATA; }
+            k <- 0;
+            $while (k < data.len) { data[k] <- b.d[di].reg[command + k]; k += 1; }
+            *out_len <- data.len; b.d[di].ptr <- command + data.len; b.xfers += 1; $ret 0;
+        }
+        else: {
+            $if (data.len < 1 || command + data.len > 64) { $ret ERR_BUS_NACK_ON_DATA; }
+            k <- 0;
+            $while (k < data.len) { b.d[di].reg[command + k] <- data[k]; k += 1; }
+            b.d[di].ptr <- command + data.len; b.xfers += 1; $ret 0;
+        }
+    }
+    $ret ERR_BUS_INVALID_CONFIG;
+}

@@ -1,0 +1,107 @@
+$lang: 6;
+# uefi_boot.vtra : boot handover structures. The UEFI memory map (array of EFI_MEMORY_DESCRIPTOR) converted to firmware memory regions, the Linux runtime map files of sysfs,
+# and the x86 Linux boot protocol setup header.
+#   boot_info_descriptor_parse_uefi_handover(map, desc_size, &[uint64] out, &uint64 n)   out: base, length, kind (FW_MEM_*) per descriptor
+#   uefi_runtime_map_load(dir, &[uint64] out, &uint64 n)   /sys/firmware/efi/runtime-map: type, physical, virtual, pages, attribute per entry
+#   boot_info_descriptor_parse_linux_setup(hdr, &LinuxSetup)
+# Descriptor layout (UEFI 7.2): type u32 at 0, physical start u64 at 8, virtual start u64 at 16, pages u64 at 24, attribute u64 at 32; the stride is the firmware's descriptor
+# size (at least 40; 48 on current firmware), never sizeof of a structure.
+$import: ../errors;
+$import: ../logic;
+$import: ../host;
+
+$struct: LinuxSetup { uint64 version; uint64 loadflags; uint64 setup_sectors; uint64 kernel_alignment; uint64 cmd_line_ptr; uint64 initrd_addr_max; uint64 init_size; bool loaded_high; }
+
+# EFI memory type to FW_MEM_* kind after ExitBootServices: loader and boot services memory is free, runtime services are reserved, ACPI reclaim and NVS keep their kinds
+$fn:"uefi_memory_kind"(uint64 t) -> uint64 {
+    $if (t == 1 || t == 2 || t == 3 || t == 4 || t == 7) { $ret FW_MEM_USABLE; }
+    $if (t == 8) { $ret FW_MEM_BAD; }
+    $if (t == 9) { $ret FW_MEM_ACPI_RECLAIM; }
+    $if (t == 10) { $ret FW_MEM_ACPI_NVS; }
+    $ret FW_MEM_RESERVED;
+}
+
+$fn:"boot_info_descriptor_parse_uefi_handover"(&[uint8] map, uint64 desc_size, &[uint64] out, &uint64 n) -> int64 {
+    $var: uint64 cnt <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 off <- 0; $var: uint64 pages <- 0; $var: uint64 phys <- 0;
+    *n <- 0;
+    $if (desc_size < 40 || desc_size > 4096) { $ret ERR_FW_MEMORY_MAP_INVALID; }
+    $if (map.len % desc_size != 0) { $ret ERR_FW_MEMORY_MAP_INVALID; }
+    cnt <- map.len // desc_size;
+    $while (i < cnt) {
+        off <- i * desc_size;
+        pages <- fwb_le_quad(map, off + 24);
+        phys <- fwb_le_quad(map, off + 8);
+        $if (pages > 0x0000100000000000) { $ret ERR_FW_MEMORY_MAP_INVALID; }
+        $if ((phys & 0xFFF) != 0) { $ret ERR_FW_MEMORY_MAP_INVALID; }
+        $if (pages * 4096 > 0 - phys && phys != 0) { $ret ERR_FW_MEMORY_MAP_INVALID; }
+        $if (pages != 0) {
+            $if ((k + 1) * 3 > out.len) { *n <- k; $ret ERR_FW_BUFFER_TOO_SMALL; }
+            out[3 * k] <- phys; out[3 * k + 1] <- pages * 4096; out[3 * k + 2] <- uefi_memory_kind(fwb_le_word(map, off));
+            k += 1;
+        }
+        i += 1;
+    }
+    *n <- k;
+    $ret 0;
+}
+
+$fn:"uefi_runtime_map_load"(str dir, &[uint64] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:256] p; $var: Arr[uint8:64] v; $var: uint64 at <- 0; $var: uint64 base <- 0; $var: uint64 i <- 0; $var: uint64 got <- 0; $var: uint64 val <- 0; $var: uint64 f <- 0;
+    $var: int64 st <- 0; $var: Arr[uint8:16] nm;
+    *n <- 0;
+    $loop {
+        $if ((i + 1) * 5 > out.len) {
+            # one more entry may exist: capacity is exhausted
+            at <- 0;
+            st <- fwio_path_new(p[0:256], &at, dir);
+            $if (st == 0) { st <- fwio_path_add(p[0:256], &at, "/"); }
+            $if (st == 0) { st <- fwio_path_add_dec(p[0:256], &at, i); }
+            $if (st == 0 && fwio_exists(p[0:at + 1])) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+            $break;
+        }
+        at <- 0;
+        st <- fwio_path_new(p[0:256], &at, dir);
+        $if (st == 0) { st <- fwio_path_add(p[0:256], &at, "/"); }
+        $if (st == 0) { st <- fwio_path_add_dec(p[0:256], &at, i); }
+        $if (st != 0) { $ret st; }
+        $if (!fwio_exists(p[0:at + 1])) { $break; }
+        base <- at;
+        f <- 0;
+        $while (f < 5) {
+            at <- base;
+            $if (f == 0) { st <- fwio_path_add(p[0:256], &at, "/type"); }
+            $if (f == 1) { st <- fwio_path_add(p[0:256], &at, "/phys_addr"); }
+            $if (f == 2) { st <- fwio_path_add(p[0:256], &at, "/virt_addr"); }
+            $if (f == 3) { st <- fwio_path_add(p[0:256], &at, "/num_pages"); }
+            $if (f == 4) { st <- fwio_path_add(p[0:256], &at, "/attribute"); }
+            $if (st != 0) { $ret st; }
+            st <- fwio_read_file(p[0:at + 1], v[0:64], &got);
+            $if (st != 0) { $ret st; }
+            $if (!fwio_parse_hex(v[0:got], &val)) { $ret ERR_FW_HOST_IO; }
+            out[5 * i + f] <- val;
+            f += 1;
+        }
+        i += 1;
+    }
+    *n <- i;
+    $if (i == 0) { $ret ERR_FW_HOST_UNAVAILABLE; }
+    $ret 0;
+}
+
+# x86 Linux boot protocol (Documentation/arch/x86/boot): the setup header starts at 0x1F1 of the boot sector image; "HdrS" at 0x202, protocol version at 0x206
+$fn:"boot_info_descriptor_parse_linux_setup"(&[uint8] h, &LinuxSetup s) -> int64 {
+    s.version <- 0; s.loadflags <- 0; s.setup_sectors <- 0; s.kernel_alignment <- 0; s.cmd_line_ptr <- 0; s.initrd_addr_max <- 0; s.init_size <- 0; s.loaded_high <- false;
+    $if (h.len < 0x264) { $ret ERR_FW_INVALID_BOOT_MAGIC; }
+    $if (fwb_le_word(h, 0x202) != 0x53726448) { $ret ERR_FW_INVALID_BOOT_MAGIC; }
+    s.version <- fwb_le_half(h, 0x206);
+    $if (s.version < 0x0200) { $ret ERR_FW_INVALID_BOOT_MAGIC; }
+    s.setup_sectors <- h[0x1F1] as uint64;
+    $if (s.setup_sectors == 0) { s.setup_sectors <- 4; }
+    s.loadflags <- h[0x211] as uint64;
+    s.loaded_high <- (s.loadflags & 1) != 0;
+    $if (s.version >= 0x0202) { s.cmd_line_ptr <- fwb_le_word(h, 0x228); }
+    $if (s.version >= 0x0203) { s.initrd_addr_max <- fwb_le_word(h, 0x22C); }
+    $if (s.version >= 0x0205) { s.kernel_alignment <- fwb_le_word(h, 0x230); }
+    $if (s.version >= 0x020A) { s.init_size <- fwb_le_word(h, 0x260); }
+    $ret 0;
+}

@@ -1,0 +1,43 @@
+$lang: 6;
+# structure.vtra : structure-of-arrays access: de-interleaving loads and interleaving stores of two, three and four planes (ld2/ld3/ld4, st2/st3/st4).
+$import: ../errors;
+$import: ../logic;
+$import: ../model;
+
+$fn:"simd_mem_load_interleaved3"(&SimdVec x, &SimdVec y, &SimdVec z, &[float64] a, uint64 n) -> int64 {
+    $var: uint64 i <- 0; $var: int64 e <- simd_mem_zero(x, n);
+    $if (e != 0) { $ret e; }
+    $if (n * 3 > a.len) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    simd_mem_zero(y, n); simd_mem_zero(z, n);
+    $while (i < n) { x.l[i] <- a[3 * i]; y.l[i] <- a[3 * i + 1]; z.l[i] <- a[3 * i + 2]; i += 1; }
+    $ret 0;
+}
+$fn:"simd_mem_load_interleaved4"(&SimdVec x, &SimdVec y, &SimdVec z, &SimdVec w, &[float64] a, uint64 n) -> int64 {
+    $var: uint64 i <- 0; $var: int64 e <- simd_mem_zero(x, n);
+    $if (e != 0) { $ret e; }
+    $if (n * 4 > a.len) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    simd_mem_zero(y, n); simd_mem_zero(z, n); simd_mem_zero(w, n);
+    $while (i < n) { x.l[i] <- a[4 * i]; y.l[i] <- a[4 * i + 1]; z.l[i] <- a[4 * i + 2]; w.l[i] <- a[4 * i + 3]; i += 1; }
+    $ret 0;
+}
+$fn:"simd_mem_store_interleaved2"(&SimdVec x, &SimdVec y, &[float64] a) -> int64 {
+    $var: uint64 i <- 0;
+    $if (x.n != y.n) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $if (x.n * 2 > a.len) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $while (i < x.n) { a[2 * i] <- x.l[i]; a[2 * i + 1] <- y.l[i]; i += 1; }
+    $ret 0;
+}
+$fn:"simd_mem_store_interleaved3"(&SimdVec x, &SimdVec y, &SimdVec z, &[float64] a) -> int64 {
+    $var: uint64 i <- 0;
+    $if (x.n != y.n || x.n != z.n) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $if (x.n * 3 > a.len) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $while (i < x.n) { a[3 * i] <- x.l[i]; a[3 * i + 1] <- y.l[i]; a[3 * i + 2] <- z.l[i]; i += 1; }
+    $ret 0;
+}
+$fn:"simd_mem_store_interleaved4"(&SimdVec x, &SimdVec y, &SimdVec z, &SimdVec w, &[float64] a) -> int64 {
+    $var: uint64 i <- 0;
+    $if (x.n != y.n || x.n != z.n || x.n != w.n) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $if (x.n * 4 > a.len) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $while (i < x.n) { a[4 * i] <- x.l[i]; a[4 * i + 1] <- y.l[i]; a[4 * i + 2] <- z.l[i]; a[4 * i + 3] <- w.l[i]; i += 1; }
+    $ret 0;
+}

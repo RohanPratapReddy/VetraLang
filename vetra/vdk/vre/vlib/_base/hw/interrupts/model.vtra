@@ -1,0 +1,198 @@
+$lang: 6;
+# model.vtra : interrupt controllers and dispatch as in-memory state machines: guard, IDT, PIC, local APIC, IO-APIC, MSI-X, PLIC, NVIC, shared chain with closures, soft IRQ, custom interrupts with hooks, timers, storm breaker, IRQ domain, latency probe, IRTE table.
+$import: ./errors;
+$import: ./logic;
+
+$enum: IntrRes[T] { Ok(T), Err(int64) }
+$fn:"intr_res_or"(IntrRes[uint64] r, uint64 d) -> uint64 { $match: r { IntrRes[uint64]::Ok(v) => { $ret v; }, _ => { $ret d; } } $ret d; }
+$fn:"intr_res_code"(IntrRes[uint64] r) -> int64 { $match: r { IntrRes[uint64]::Err(e) => { $ret e; }, _ => { $ret 0; } } $ret 0; }
+
+# interrupt state: enable flag, nesting counts per context
+$struct: CpuIntr { bool enabled; uint64 hard; uint64 soft; uint64 nmi; uint64 guards; }
+$fn:"cpu_interrupts_enable"(&CpuIntr c) -> int64 { c.enabled <- true; $ret 0; }
+$fn:"cpu_interrupts_disable"(&CpuIntr c) -> int64 { c.enabled <- false; $ret 0; }
+$fn:"in_hard_irq"(&CpuIntr c) -> bool { $ret c.hard > 0; }
+$fn:"in_soft_irq"(&CpuIntr c) -> bool { $ret c.soft > 0; }
+$fn:"in_nmi"(&CpuIntr c) -> bool { $ret c.nmi > 0; }
+# guard: remembers the previous flag in the returned token (1 was enabled), nesting restores in LIFO order
+$fn:"interrupt_disable_guard_enter"(&CpuIntr c) -> uint64 { $var: uint64 t <- 0; $if (c.enabled) { t <- 1; } c.enabled <- false; c.guards += 1; $ret t; }
+$fn:"interrupt_disable_guard_drop"(&CpuIntr c, uint64 token) -> int64 { $if (c.guards == 0) { $ret ERR_INTR_SIMULATOR_MISUSE; } c.guards -= 1; $if (token != 2) { c.enabled <- token == 1; } $ret 0; }
+$fn:"interrupt_disable_guard_is_irq_enabled"(&CpuIntr c) -> bool { $ret c.enabled; }
+$fn:"interrupt_disable_guard_in_interrupt"(&CpuIntr c) -> bool { $ret c.hard + c.soft + c.nmi > 0; }
+$fn:"interrupt_disable_guard_current_context"(&CpuIntr c) -> uint64 { $if (c.nmi > 0) { $ret 3; } $if (c.hard > 0) { $ret 2; } $if (c.soft > 0) { $ret 1; } $ret 0; }
+
+# IDT: 256 gates; gate kind 1 interrupt, 2 trap, 3 user callable
+$struct: IdtGate { uint64 handler; uint64 kind; uint64 ist; bool present; }
+$struct: IdtBuilder { Arr[IdtGate:256] g; uint64 loaded; }
+$fn:"idt_builder_new"(&IdtBuilder b) -> int64 { $var: uint64 i <- 0; $while (i < 256) { b.g[i].present <- false; i += 1; } b.loaded <- 0; $ret 0; }
+$fn:"idt_builder_set_gate_kind"(&IdtBuilder b, uint64 v, uint64 handler, uint64 kind) -> int64 { $if (v >= 256 || handler == 0) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } b.g[v].handler <- handler; b.g[v].kind <- kind; b.g[v].ist <- 0; b.g[v].present <- true; $ret 0; }
+$fn:"idt_builder_set_gate"(&IdtBuilder b, uint64 v, uint64 h) -> int64 { $ret idt_builder_set_gate_kind(b, v, h, 1); }
+$fn:"idt_builder_set_trap_gate"(&IdtBuilder b, uint64 v, uint64 h) -> int64 { $ret idt_builder_set_gate_kind(b, v, h, 2); }
+$fn:"idt_builder_set_user_gate"(&IdtBuilder b, uint64 v, uint64 h) -> int64 { $ret idt_builder_set_gate_kind(b, v, h, 3); }
+$fn:"idt_builder_bind_ist_stack"(&IdtBuilder b, uint64 v, uint64 ist) -> int64 { $if (v >= 256 || !b.g[v].present || ist == 0 || ist > 7) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } b.g[v].ist <- ist; $ret 0; }
+# verify: the exception vectors 0..31 must be present; answers the first missing vector or 256
+$fn:"idt_builder_verify_wx_guards"(&IdtBuilder b) -> uint64 { $var: uint64 i <- 0; $while (i < 32) { $if (!b.g[i].present) { $ret i; } i += 1; } $ret 256; }
+$fn:"idt_builder_load_lidt"(&IdtBuilder b) -> int64 { $if (idt_builder_verify_wx_guards(b) != 256) { $ret ERR_INTR_IRQ_DOMAIN_MISSING; } b.loaded += 1; $ret 0; }
+
+# legacy PIC pair: vector offsets, masks, EOI counts
+$struct: Pic { uint64 base_master; uint64 base_slave; uint64 mask; uint64 eois; bool disabled; }
+$fn:"pic8259_remap"(&Pic p, uint64 master, uint64 slave) -> int64 { $if ((master & 7) != 0 || (slave & 7) != 0 || master < 32 || slave < 32) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } p.base_master <- master; p.base_slave <- slave; $ret 0; }
+$fn:"pic8259_disable_all_for_apic"(&Pic p) -> int64 { p.mask <- 0xFFFF; p.disabled <- true; $ret 0; }
+$fn:"pic8259_send_eoi"(&Pic p, uint64 irq) -> int64 { $if (irq >= 16) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } p.eois += 1; $if (irq >= 8) { p.eois += 1; } $ret 0; }
+$fn:"pic8259_vector_of"(&Pic p, uint64 irq) -> uint64 { $if (irq < 8) { $ret p.base_master + irq; } $ret p.base_slave + irq - 8; }
+
+# local APIC: TPR, EOI, IPI log, timer deadline
+$struct: LocalApic { uint64 tpr; uint64 eois; Arr[uint64:8] ipi; uint64 nipi; uint64 deadline; bool enabled; }
+$fn:"local_apic_init"(&LocalApic a) -> int64 { a.tpr <- 0; a.eois <- 0; a.nipi <- 0; a.deadline <- 0; a.enabled <- true; $ret 0; }
+$fn:"local_apic_eoi"(&LocalApic a) -> int64 { a.eois += 1; $ret 0; }
+$fn:"local_apic_set_tpr"(&LocalApic a, uint64 t) -> int64 { $if (t > 255) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } a.tpr <- t; $ret 0; }
+$fn:"local_apic_send_ipi"(&LocalApic a, uint64 dest, uint64 vec) -> int64 { $if (a.nipi == 8) { $ret ERR_INTR_IPI_TIMEOUT; } a.ipi[a.nipi] <- (dest <&s 8) | vec; a.nipi += 1; $ret 0; }
+$fn:"local_apic_start_tsc_deadline_timer"(&LocalApic a, uint64 deadline) -> int64 { a.deadline <- deadline; $ret 0; }
+# accept: vector priority class (vector >> 4) must exceed the TPR class
+$fn:"local_apic_accepts"(&LocalApic a, uint64 vec) -> bool { $ret (vec >&s 4) > (a.tpr >&s 4); }
+
+# IO-APIC: 24 redirection entries
+$struct: IoApic { Arr[uint64:24] vec; Arr[uint64:24] dest; Arr[uint64:24] masked; }
+$fn:"io_apic_route_gsi"(&IoApic io, uint64 gsi, uint64 vec, uint64 dest) -> int64 { $if (gsi >= 24 || vec < 32 || vec > 255) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } io.vec[gsi] <- vec; io.dest[gsi] <- dest; io.masked[gsi] <- 0; $ret 0; }
+$fn:"io_apic_mask_gsi"(&IoApic io, uint64 gsi) -> int64 { $if (gsi >= 24) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } io.masked[gsi] <- 1; $ret 0; }
+$fn:"io_apic_unmask_gsi"(&IoApic io, uint64 gsi) -> int64 { $if (gsi >= 24) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } io.masked[gsi] <- 0; $ret 0; }
+$fn:"io_apic_deliver"(&IoApic io, uint64 gsi) -> IntrRes[uint64] { $if (gsi >= 24 || io.vec[gsi] == 0) { $ret IntrRes[uint64]::Err(ERR_INTR_IRQ_DOMAIN_MISSING); } $if (io.masked[gsi] != 0) { $ret IntrRes[uint64]::Ok(0); } $ret IntrRes[uint64]::Ok(io.vec[gsi]); }
+
+# MSI-X table: 16 entries of address, data, mask
+$struct: MsixTable { Arr[uint64:16] addr; Arr[uint64:16] data; Arr[uint64:16] mask; }
+$fn:"msi_xtable_configure_entry"(&MsixTable t, uint64 idx, uint64 apic_id, uint64 vec) -> int64 { $if (idx >= 16) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } t.addr[idx] <- intr_msi_address(apic_id); t.data[idx] <- vec; t.mask[idx] <- 1; $ret 0; }
+$fn:"msi_xtable_mask_entry"(&MsixTable t, uint64 idx) -> int64 { $if (idx >= 16) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } t.mask[idx] <- 1; $ret 0; }
+$fn:"msi_xtable_unmask_entry"(&MsixTable t, uint64 idx) -> int64 { $if (idx >= 16) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } t.mask[idx] <- 0; $ret 0; }
+
+# RISC-V PLIC: priorities, enable word, threshold, claim picks the highest priority enabled pending source
+$struct: Plic { Arr[uint64:32] prio; Arr[uint64:32] pending; uint64 enable; uint64 threshold; uint64 claimed; }
+$fn:"riscv_plic_enable_source"(&Plic p, uint64 src, uint64 prio) -> int64 { $if (src == 0 || src >= 32 || prio > 7) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } p.prio[src] <- prio; p.enable |= 1 <&s src; $ret 0; }
+$fn:"riscv_plic_set_threshold"(&Plic p, uint64 t) -> int64 { $if (t > 7) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } p.threshold <- t; $ret 0; }
+$fn:"riscv_plic_claim"(&Plic p) -> IntrRes[uint64] {
+    $var: uint64 i <- 1; $var: uint64 best <- 0;
+    $while (i < 32) { $if (p.pending[i] != 0 && (p.enable & (1 <&s i)) != 0 && p.prio[i] > p.threshold && (best == 0 || p.prio[i] > p.prio[best])) { best <- i; } i += 1; }
+    $if (best == 0) { $ret IntrRes[uint64]::Ok(0); }
+    p.pending[best] <- 0; p.claimed |= 1 <&s best; $ret IntrRes[uint64]::Ok(best);
+}
+$fn:"riscv_plic_complete"(&Plic p, uint64 src) -> int64 { $if (src >= 32 || (p.claimed & (1 <&s src)) == 0) { $ret ERR_INTR_SIMULATOR_MISUSE; } p.claimed &= (1 <&s src) ^ 0xFFFFFFFF; $ret 0; }
+
+# NVIC: 64 lines in two words
+$struct: Nvic { uint64 enabled; uint64 pending; Arr[uint64:64] prio; }
+$fn:"arm_nvic_enable_irq"(&Nvic n, uint64 irq) -> int64 { $if (irq >= 64) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } n.enabled |= 1 <&s irq; $ret 0; }
+$fn:"arm_nvic_disable_irq"(&Nvic n, uint64 irq) -> int64 { $if (irq >= 64) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } n.enabled &= (1 <&s irq) ^ 0xFFFFFFFFFFFFFFFF; $ret 0; }
+$fn:"arm_nvic_set_pending"(&Nvic n, uint64 irq) -> int64 { $if (irq >= 64) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } n.pending |= 1 <&s irq; $ret 0; }
+$fn:"arm_nvic_clear_pending"(&Nvic n, uint64 irq) -> int64 { $if (irq >= 64) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } n.pending &= (1 <&s irq) ^ 0xFFFFFFFFFFFFFFFF; $ret 0; }
+$fn:"arm_nvic_set_priority"(&Nvic n, uint64 irq, uint64 p) -> int64 { $if (irq >= 64 || intr_priority_check(p) != 0) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } n.prio[irq] <- p; $ret 0; }
+
+# shared IRQ line chain: every handler closure sees the line, answers 1 when it handled it
+$struct: SharedChain { Arr[fn(uint64) -> uint64:4] h; Arr[uint64:4] id; uint64 n; uint64 next_id; uint64 spurious; }
+$fn:"shared_irq_chain_attach_handler"(&SharedChain c, fn(uint64) -> uint64 f) -> IntrRes[uint64] { $if (c.n == 4) { $ret IntrRes[uint64]::Err(ERR_INTR_IRQ_HIERARCHY_ALLOC_FAILED); } c.h[c.n] <- f; c.id[c.n] <- c.next_id; c.next_id += 1; c.n += 1; $ret IntrRes[uint64]::Ok(c.next_id - 1); }
+$fn:"shared_irq_chain_detach_handler"(&SharedChain c, uint64 id) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < c.n) { $if (c.id[i] == id) { $while (i + 1 < c.n) { c.h[i] <- c.h[i + 1]; c.id[i] <- c.id[i + 1]; i += 1; } c.n -= 1; $ret 0; } i += 1; }
+    $ret ERR_INTR_IRQ_DOMAIN_MISSING;
+}
+$fn:"shared_irq_chain_dispatch"(&SharedChain c, uint64 line) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 handled <- 0; $var: fn(uint64) -> uint64 f <- c.h[0];
+    $while (i < c.n) { f <- c.h[i]; handled += f(line); i += 1; }
+    $if (handled == 0) { c.spurious += 1; }
+    $ret handled;
+}
+
+# soft IRQ: pending bits, vector table of closures, poll with budget
+$struct: SoftIrq { Arr[fn(uint64) -> uint64:8] h; uint64 pending; uint64 set; uint64 ran; }
+$fn:"soft_irq_register"(&SoftIrq s, uint64 nr, fn(uint64) -> uint64 f) -> int64 { $if (nr >= 8) { $ret ERR_INTR_PRIORITY_OUT_OF_RANGE; } s.h[nr] <- f; s.set |= 1 <&s nr; $ret 0; }
+$fn:"soft_irq_dispatcher_raise_softirq"(&SoftIrq s, uint64 nr) -> int64 { $if (nr >= 8 || (s.set & (1 <&s nr)) == 0) { $ret ERR_INTR_IRQ_DOMAIN_MISSING; } s.pending |= 1 <&s nr; $ret 0; }
+$fn:"soft_irq_dispatcher_pending_depth"(&SoftIrq s) -> uint64 { $var: uint64 i <- 0; $var: uint64 n <- 0; $while (i < 8) { $if ((s.pending & (1 <&s i)) != 0) { n += 1; } i += 1; } $ret n; }
+$fn:"soft_irq_dispatcher_poll_budget"(&SoftIrq s, uint64 budget) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint64 r <- 0; $var: fn(uint64) -> uint64 f <- s.h[0];
+    $while (i < 8 && n < budget) {
+        $if ((s.pending & (1 <&s i)) != 0) { f <- s.h[i]; r <- f(i); s.pending &= (1 <&s i) ^ 0xFF; n += 1; s.ran += 1; }
+        i += 1;
+    }
+    $ret n;
+}
+
+# custom interrupt: armed flag, pre and post hook closures around the handler, statistics
+$struct: CustomIntr {
+    fn(uint64) -> uint64 top; fn(uint64) -> uint64 pre; fn(uint64) -> uint64 post; bool armed; bool has_pre; bool has_post; uint64 fired; uint64 trace;
+    fn(uint64) -> uint64 bottom; fn(uint64) -> uint64 errcb; bool has_bottom; bool has_err; bool registered;
+    uint64 vector; uint64 priority; uint64 affinity; uint64 ist; bool shared; uint64 coalesce; uint64 storm_hz; uint64 kind; uint64 trigger;
+    Arr[uint64:16] q; uint64 qn; uint64 dropped; Arr[uint64:16] bh; uint64 bhn; uint64 errors;
+}
+$fn:"custom_interrupt_new"(&CustomIntr c, fn(uint64) -> uint64 top) -> int64 {
+    c.top <- top; c.armed <- false; c.has_pre <- false; c.has_post <- false; c.fired <- 0; c.trace <- 0; c.has_bottom <- false; c.has_err <- false; c.registered <- true;
+    c.vector <- 0; c.priority <- 0; c.affinity <- 1; c.ist <- 0; c.shared <- false; c.coalesce <- 0; c.storm_hz <- 0; c.kind <- 9; c.trigger <- 0; c.qn <- 0; c.dropped <- 0; c.bhn <- 0; c.errors <- 0;
+    $ret 0;
+}
+$fn:"custom_interrupt_add_pre_hook"(&CustomIntr c, fn(uint64) -> uint64 f) -> int64 { c.pre <- f; c.has_pre <- true; $ret 0; }
+$fn:"custom_interrupt_add_post_hook"(&CustomIntr c, fn(uint64) -> uint64 f) -> int64 { c.post <- f; c.has_post <- true; $ret 0; }
+$fn:"custom_interrupt_arm"(&CustomIntr c) -> int64 { $if (!c.registered) { $ret ERR_INTR_NOT_INITIALIZED; } c.armed <- true; $ret 0; }
+$fn:"custom_interrupt_disarm"(&CustomIntr c) -> int64 { c.armed <- false; $ret 0; }
+$fn:"custom_interrupt_is_armed"(&CustomIntr c) -> bool { $ret c.armed; }
+# trace digits: pre hook result, top half result, post hook result appended in order
+$fn:"custom_interrupt_trigger_sync"(&CustomIntr c, uint64 arg) -> IntrRes[uint64] {
+    $var: fn(uint64) -> uint64 t <- c.top; $var: fn(uint64) -> uint64 p <- c.pre; $var: fn(uint64) -> uint64 q <- c.post; $var: uint64 r <- 0;
+    $if (!c.armed) { $ret IntrRes[uint64]::Err(ERR_INTR_SIMULATOR_MISUSE); }
+    $if (c.has_pre) { c.trace <- c.trace * 10 + p(arg); }
+    r <- t(arg); c.trace <- c.trace * 10 + r;
+    $if (r == 2 && c.has_bottom) { $if (c.bhn < 16) { c.bh[c.bhn] <- arg; c.bhn += 1; } $else { c.dropped += 1; } }
+    $if (c.has_post) { c.trace <- c.trace * 10 + q(r); }
+    c.fired += 1; $ret IntrRes[uint64]::Ok(r);
+}
+$fn:"custom_interrupt_stats"(&CustomIntr c) -> uint64 { $ret c.fired; }
+
+# timer interrupt on a virtual clock: oneshot or periodic, cancel
+$struct: TimerIntr { uint64 next; uint64 period; bool active; uint64 fires; }
+$fn:"timer_interrupt_oneshot"(&TimerIntr t, uint64 at) -> int64 { t.next <- at; t.period <- 0; t.active <- true; $ret 0; }
+$fn:"timer_interrupt_periodic"(&TimerIntr t, uint64 first, uint64 period) -> int64 { $if (period == 0) { $ret ERR_INTR_TIMER_CALIBRATION_FAILED; } t.next <- first; t.period <- period; t.active <- true; $ret 0; }
+$fn:"timer_interrupt_cancel"(&TimerIntr t) -> int64 { t.active <- false; $ret 0; }
+# advance the clock to now: answers the number of expirations since the last advance
+$fn:"timer_interrupt_advance"(&TimerIntr t, uint64 now) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (t.active && now >= t.next) { n += 1; t.fires += 1; $if (t.period == 0) { t.active <- false; } $else { t.next += t.period; } }
+    $ret n;
+}
+
+# storm breaker: a window counter masks the line when the limit is exceeded
+$struct: StormBreaker { uint64 count; uint64 limit; bool masked; uint64 trips; }
+$fn:"interrupt_storm_breaker_attach"(&StormBreaker s, uint64 limit) -> int64 { s.count <- 0; s.limit <- limit; s.masked <- false; s.trips <- 0; $ret 0; }
+$fn:"interrupt_storm_breaker_record_irq"(&StormBreaker s) -> int64 { s.count += 1; $if (intr_storm(s.count, s.limit) && !s.masked) { s.masked <- true; s.trips += 1; $ret ERR_INTR_LOST_INTERRUPT_SUSPECTED; } $ret 0; }
+$fn:"interrupt_storm_breaker_reset_and_unmask"(&StormBreaker s) -> int64 { s.count <- 0; s.masked <- false; $ret 0; }
+
+# IRQ domain: hardware irq -> virtual irq
+$struct: IrqDomain { Arr[uint64:16] hw; Arr[uint64:16] virq; Arr[uint64:16] flow; uint64 n; uint64 next; uint64 def_flow; }
+$fn:"irq_domain_create"(&IrqDomain d, uint64 first_virq) -> int64 { d.n <- 0; d.next <- first_virq; d.def_flow <- 2; $ret 0; }
+$fn:"irq_domain_map"(&IrqDomain d, uint64 hw) -> IntrRes[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < d.n) { $if (d.hw[i] == hw) { $ret IntrRes[uint64]::Ok(d.virq[i]); } i += 1; }
+    $if (d.n == 16) { $ret IntrRes[uint64]::Err(ERR_INTR_IRQ_HIERARCHY_ALLOC_FAILED); }
+    d.hw[d.n] <- hw; d.virq[d.n] <- d.next; d.flow[d.n] <- d.def_flow; d.n += 1; d.next += 1; $ret IntrRes[uint64]::Ok(d.next - 1);
+}
+$fn:"irq_domain_translate"(&IrqDomain d, uint64 hw) -> IntrRes[uint64] { $var: uint64 i <- 0; $while (i < d.n) { $if (d.hw[i] == hw) { $ret IntrRes[uint64]::Ok(d.virq[i]); } i += 1; } $ret IntrRes[uint64]::Err(ERR_INTR_IRQ_DOMAIN_MISSING); }
+
+# latency probe: samples in microseconds as float64, percentile by nearest rank
+$struct: LatencyProbe { Arr[float64:32] s; uint64 n; bool off; }
+$fn:"irq_latency_probe_record"(&LatencyProbe p, float64 us) -> int64 { $if (p.off) { $ret 0; } $if (p.n == 32) { $ret ERR_INTR_IRQ_RING_OVERFLOW; } p.s[p.n] <- us; p.n += 1; $ret 0; }
+$fn:"irq_latency_probe_worst_case"(&LatencyProbe p) -> float64 { $var: uint64 i <- 0; $var: float64 w <- 0.0; $while (i < p.n) { $if (p.s[i] > w) { w <- p.s[i]; } i += 1; } $ret w; }
+$fn:"irq_latency_probe_percentile"(&LatencyProbe p, uint64 pct) -> float64 {
+    $var: Arr[float64:32] t; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: float64 x <- 0.0; $var: uint64 rank <- 0;
+    $if (p.n == 0 || pct > 100) { $ret 0.0; }
+    $while (i < p.n) { t[i] <- p.s[i]; i += 1; }
+    i <- 1; $while (i < p.n) { x <- t[i]; j <- i; $while (j > 0 && t[j - 1] > x) { t[j] <- t[j - 1]; j -= 1; } t[j] <- x; i += 1; }
+    rank <- (pct * p.n + 99) // 100; $if (rank == 0) { rank <- 1; }
+    $ret t[rank - 1];
+}
+
+# interrupt remapping table: IRTE slots with a validity bit
+$struct: IrteTable { Arr[uint64:8] val; Arr[uint64:8] used; }
+$fn:"interrupt_remapper_alloc_irte"(&IrteTable t) -> IntrRes[uint64] { $var: uint64 i <- 0; $while (i < 8) { $if (t.used[i] == 0) { t.used[i] <- 1; $ret IntrRes[uint64]::Ok(i); } i += 1; } $ret IntrRes[uint64]::Err(ERR_INTR_IRTE_EXHAUSTED); }
+$fn:"interrupt_remapper_set_irte"(&IrteTable t, uint64 i, uint64 vec, uint64 dest) -> int64 { $if (i >= 8 || t.used[i] == 0) { $ret ERR_INTR_IRTE_EXHAUSTED; } t.val[i] <- vec | (dest <&s 8); $ret 0; }
+$fn:"interrupt_remapper_free_irte"(&IrteTable t, uint64 i) -> int64 { $if (i >= 8 || t.used[i] == 0) { $ret ERR_INTR_IRTE_EXHAUSTED; } t.used[i] <- 0; $ret 0; }
+$fn:"interrupt_remapper_compose_msi"(uint64 irte) -> uint64 { $ret 0xFEE00000 | (irte <&s 4); }
+# guard that is safe in NMI context: the hardware already masked interrupts there, so the token is 2 and nothing is touched; drop with the matching function
+$fn:"interrupt_disable_guard_enter_nmi_safe"(&CpuIntr c) -> uint64 {
+    $if (c.nmi > 0) { c.guards += 1; $ret 2; }
+    $ret interrupt_disable_guard_enter(c);
+}
+$fn:"interrupt_disable_guard_drop_nmi_safe"(&CpuIntr c, uint64 token) -> int64 { $ret interrupt_disable_guard_drop(c, token); }

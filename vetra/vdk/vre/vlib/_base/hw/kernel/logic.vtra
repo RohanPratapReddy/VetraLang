@@ -1,0 +1,87 @@
+$lang: 6;
+# logic.vtra : pure logic of $std::kernel: capability rights algebra, page table entry encoding, address splitting, EDF admission (doc sections 2 to 7).
+$import: ./errors;
+
+$const: uint64 KERNEL_RIGHT_READ <- 1;
+$const: uint64 KERNEL_RIGHT_WRITE <- 2;
+$const: uint64 KERNEL_RIGHT_EXECUTE <- 4;
+$const: uint64 KERNEL_RIGHT_GRANT <- 8;
+$const: uint64 KERNEL_RIGHT_ALL <- 15;
+$const: uint64 KERNEL_MAX_CDT_DEPTH <- 64;
+$const: uint64 KERNEL_PAGE_SHIFT <- 12;
+$const: uint64 KERNEL_PAGE_SIZE <- 4096;
+$const: uint64 KERNEL_PTE_PRESENT <- 1;
+$const: uint64 KERNEL_PTE_WRITABLE <- 2;
+$const: uint64 KERNEL_PTE_USER <- 4;
+$const: uint64 KERNEL_PTE_WRITE_THROUGH <- 8;
+$const: uint64 KERNEL_PTE_CACHE_DISABLED <- 16;
+$const: uint64 KERNEL_PTE_NO_EXECUTE <- 0x8000000000000000;
+$const: uint64 KERNEL_PTE_ADDR_MASK <- 0x000FFFFFFFFFF000;
+
+# mint: the child rights are the parent rights masked by the request; Grant on the parent is required
+$fn:"kernel_cap_mint_rights"(uint64 parent_rights, uint64 requested, uint64 parent_depth, &uint64 child_rights, &uint64 child_depth) -> int64 {
+    $if ((parent_rights & KERNEL_RIGHT_GRANT) == 0) { $ret ERR_KERNEL_GRANT_DENIED; }
+    $if (parent_depth + 1 > KERNEL_MAX_CDT_DEPTH) { $ret ERR_KERNEL_DERIVATION_DEPTH_EXCEEDED; }
+    *child_rights <- parent_rights & requested;
+    *child_depth <- parent_depth + 1;
+    $ret 0;
+}
+$fn:"kernel_cap_verify"(uint64 rights, uint64 required) -> bool { $ret (rights & required) == required; }
+# a capability value is stale when its generation differs from the slot generation
+$fn:"kernel_cap_fresh"(uint64 cap_generation, uint64 slot_generation) -> bool { $ret cap_generation == slot_generation; }
+$fn:"kernel_cap_is_subset"(uint64 child_rights, uint64 parent_rights) -> bool { $ret (child_rights & (parent_rights ^ 0xFF)) == 0; }
+
+$fn:"kernel_page_size_bytes"(uint64 kind) -> uint64 {
+    $switch (kind) {
+        $case 0: { $ret 4096; }
+        $case 1: { $ret 2097152; }
+        $case 2: { $ret 1073741824; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+$fn:"kernel_page_align_down"(uint64 a) -> uint64 { $ret a & 0xFFFFFFFFFFFFF000; }
+$fn:"kernel_page_align_up"(uint64 a) -> uint64 { $ret (a + 4095) & 0xFFFFFFFFFFFFF000; }
+$fn:"kernel_pages_for"(uint64 bytes) -> uint64 {
+    $var: uint64 n <- bytes // 4096;
+    $if (bytes % 4096 != 0) { n += 1; }
+    $ret n;
+}
+# x86-64 page table entry from fields
+$fn:"kernel_pte_encode"(uint64 frame, bool present, bool writable, bool user, bool write_through, bool cache_disabled, bool execute_disable) -> uint64 {
+    $var: uint64 e <- frame & KERNEL_PTE_ADDR_MASK;
+    $if (present) { e <- e | KERNEL_PTE_PRESENT; }
+    $if (writable) { e <- e | KERNEL_PTE_WRITABLE; }
+    $if (user) { e <- e | KERNEL_PTE_USER; }
+    $if (write_through) { e <- e | KERNEL_PTE_WRITE_THROUGH; }
+    $if (cache_disabled) { e <- e | KERNEL_PTE_CACHE_DISABLED; }
+    $if (execute_disable) { e <- e | KERNEL_PTE_NO_EXECUTE; }
+    $ret e;
+}
+$fn:"kernel_pte_frame"(uint64 e) -> uint64 { $ret e & KERNEL_PTE_ADDR_MASK; }
+$fn:"kernel_pte_present"(uint64 e) -> bool { $ret (e & KERNEL_PTE_PRESENT) != 0; }
+$fn:"kernel_pte_writable"(uint64 e) -> bool { $ret (e & KERNEL_PTE_WRITABLE) != 0; }
+$fn:"kernel_pte_executable"(uint64 e) -> bool { $ret (e & KERNEL_PTE_NO_EXECUTE) == 0; }
+# W^X policy for a mapping request
+$fn:"kernel_map_check"(bool writable, bool executable) -> int64 {
+    $if (writable && executable) { $ret ERR_KERNEL_WX_POLICY_VIOLATION; }
+    $ret 0;
+}
+# 4 level index of a virtual address: level 3 is the root (bits 47..39), level 0 the leaf table (bits 20..12)
+$fn:"kernel_vm_index"(uint64 vaddr, uint64 level) -> uint64 { $ret (vaddr >&s (12 + 9 * level)) & 0x1FF; }
+$fn:"kernel_vaddr_canonical"(uint64 v) -> bool {
+    $var: uint64 top <- v >&s 47;
+    $ret top == 0 || top == 0x1FFFF;
+}
+# fixed point utilisation in permille: wcet * 1000 / period; the set is admitted when the sum stays at or below the bound
+$fn:"kernel_edf_util_permille"(uint64 wcet, uint64 period) -> uint64 {
+    $if (period == 0) { $ret 1000000; }
+    $ret (wcet * 1000 + period - 1) // period;
+}
+$fn:"kernel_edf_admit"(uint64 current_permille, uint64 wcet, uint64 period, uint64 bound_permille) -> bool {
+    $ret current_permille + kernel_edf_util_permille(wcet, period) <= bound_permille;
+}
+# thread priority 0..255; higher runs first
+$fn:"kernel_prio_check"(uint64 prio) -> bool { $ret prio <= 255; }
+# endpoint badge match and queue bound
+$fn:"kernel_queue_full"(uint64 depth, uint64 capacity) -> bool { $ret depth >= capacity; }

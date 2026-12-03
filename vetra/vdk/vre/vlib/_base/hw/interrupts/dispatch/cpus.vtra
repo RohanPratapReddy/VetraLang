@@ -1,0 +1,280 @@
+$lang: 6;
+# cpus.vtra : per CPU services above the controllers (docs/std/systems/std-interrupts-library.md section 12).
+# IpiService keeps one mailbox per CPU (a bit per IpiKind: 0 Reschedule, 1 CallFunction, 2 CallFunctionSingle, 3 TlbShootdown, 4 StopCpu, 5 CrashDump, 6 Timer, 7 IrqWork, 8 Nmi):
+# send refuses an offline target, send_mask is all or nothing, handle is what a CPU does when it takes its interrupt (it runs the queued call function closures addressed to it and
+# acknowledges its shootdown). A CPU whose interrupts are disabled leaves its mailbox untouched until they are enabled again, so a shootdown that waits for it times out with
+# ERR_INTR_SHOOTDOWN_TIMEOUT and completes as soon as the CPU re-enables and handles it.
+# NmiWatchdog: a per CPU timestamp touched by the scheduler tick; the NMI tick (check) reports the first CPU silent for longer than the period. The sources an architecture can
+# provide are fixed (x86 perf counter, HPET and external button; AArch64 PMU overflow and external; RISC-V SBI timer and external; Cortex-M external only).
+# IrqAffinityManager: per virq policy, requested and active masks with the move at next interrupt protocol, managed vectors, isolated CPUs and the even spread of queues over CPUs.
+$import: ../errors;
+$import: ../logic;
+$import: ../model;
+$import: ../hostsig;
+$import: ../pc_hardware;
+
+$struct: TlbRange { uint64 start; uint64 end; uint64 asid; bool global; }
+$struct: IpiService {
+    uint64 ncpus; uint64 online; uint64 irq_off; Arr[uint64:64] pend; Arr[uint64:64] sent; Arr[uint64:64] tlb_start; Arr[uint64:64] tlb_end; Arr[uint64:64] tlb_flushes; uint64 tlb_pend; uint64 tlb_acks;
+    Arr[fn(uint64) -> uint64:8] fns; Arr[uint64:8] fn_arg; Arr[uint64:8] fn_targets; Arr[uint64:8] fn_used; Arr[uint64:64] fn_runs; bool ready;
+}
+
+$fn:"ipi_popcount"(uint64 m) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 x <- m;
+    $while (x != 0) { n += x & 1; x <- x >&s 1; }
+    $ret n;
+}
+$fn:"ipi_service_new"(&IpiService s, uint64 ncpus, uint64 online_mask) -> int64 {
+    $var: uint64 i <- 0;
+    $if (ncpus < 1 || ncpus > 64) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $while (i < 64) { s.pend[i] <- 0; s.sent[i] <- 0; s.tlb_start[i] <- 0; s.tlb_end[i] <- 0; s.tlb_flushes[i] <- 0; s.fn_runs[i] <- 0; i += 1; }
+    i <- 0; $while (i < 8) { s.fn_used[i] <- 0; s.fn_targets[i] <- 0; s.fn_arg[i] <- 0; i += 1; }
+    s.ncpus <- ncpus; s.online <- online_mask & ipi_cpu_mask(ncpus); s.irq_off <- 0; s.tlb_pend <- 0; s.tlb_acks <- 0; s.ready <- true;
+    $ret 0;
+}
+$fn:"ipi_cpu_mask"(uint64 ncpus) -> uint64 { $if (ncpus >= 64) { $ret 0xFFFFFFFFFFFFFFFF; } $ret (1 <&s ncpus) - 1; }
+$fn:"ipi_service_set_online"(&IpiService s, uint64 cpu, bool on) -> int64 {
+    $if (cpu >= s.ncpus) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if (on) { s.online |= 1 <&s cpu; } $else { s.online &= (1 <&s cpu) ^ 0xFFFFFFFFFFFFFFFF; }
+    $ret 0;
+}
+$fn:"ipi_service_set_irq_enabled"(&IpiService s, uint64 cpu, bool enabled) -> int64 {
+    $if (cpu >= s.ncpus) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if (enabled) { s.irq_off &= (1 <&s cpu) ^ 0xFFFFFFFFFFFFFFFF; } $else { s.irq_off |= 1 <&s cpu; }
+    $ret 0;
+}
+$fn:"ipi_service_send"(&IpiService s, uint64 cpu, uint64 kind) -> int64 {
+    $if (!s.ready) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (kind > 8 || cpu >= s.ncpus) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if ((s.online & (1 <&s cpu)) == 0) { $ret ERR_INTR_IPI_TARGET_OFFLINE; }
+    s.pend[cpu] |= 1 <&s kind; s.sent[cpu] += 1;
+    $ret 0;
+}
+$fn:"ipi_service_send_mask"(&IpiService s, uint64 cpus, uint64 kind) -> int64 {
+    $var: uint64 i <- 0;
+    $if (!s.ready) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (kind > 8 || cpus == 0 || (cpus & ipi_cpu_mask(s.ncpus)) != cpus) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if ((cpus & s.online) != cpus) { $ret ERR_INTR_IPI_TARGET_OFFLINE; }
+    $while (i < s.ncpus) { $if ((cpus & (1 <&s i)) != 0) { s.pend[i] |= 1 <&s kind; s.sent[i] += 1; } i += 1; }
+    $ret 0;
+}
+# what one CPU does on its IPI interrupt; kinds receives the mailbox bits it found (0 when interrupts are disabled on that CPU)
+$fn:"ipi_service_handle"(&IpiService s, uint64 cpu, &uint64 kinds) -> int64 {
+    $var: uint64 k <- 0; $var: uint64 i <- 0; $var: uint64 r <- 0; $var: fn(uint64) -> uint64 f <- s.fns[0];
+    $if (!s.ready) { *kinds <- 0; $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (cpu >= s.ncpus) { *kinds <- 0; $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if ((s.irq_off & (1 <&s cpu)) != 0 || (s.online & (1 <&s cpu)) == 0) { *kinds <- 0; $ret 0; }
+    k <- s.pend[cpu]; s.pend[cpu] <- 0; *kinds <- k;
+    $while (i < 8) {
+        $if (s.fn_used[i] != 0 && (s.fn_targets[i] & (1 <&s cpu)) != 0) {
+            f <- s.fns[i]; r <- f(s.fn_arg[i]);
+            s.fn_targets[i] &= (1 <&s cpu) ^ 0xFFFFFFFFFFFFFFFF; s.fn_runs[cpu] += 1;
+            $if (s.fn_targets[i] == 0) { s.fn_used[i] <- 0; }
+        }
+        i += 1;
+    }
+    $if ((s.tlb_pend & (1 <&s cpu)) != 0) {
+        s.tlb_pend &= (1 <&s cpu) ^ 0xFFFFFFFFFFFFFFFF; s.tlb_flushes[cpu] += 1; s.tlb_acks -= 1;
+    }
+    $ret 0;
+}
+$fn:"ipi_service_drive"(&IpiService s, uint64 cpus) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 k <- 0;
+    $while (i < s.ncpus) { $if ((cpus & (1 <&s i)) != 0) { ipi_service_handle(s, i, &k); } i += 1; }
+    $ret 0;
+}
+# call a function on every CPU of cpus; with wait the call drives each target to take its interrupt and fails with ERR_INTR_IPI_TIMEOUT when one cannot (interrupts disabled)
+$fn:"ipi_service_call_function"(&IpiService s, uint64 cpus, fn(uint64) -> uint64 f, uint64 arg, bool wait) -> int64 {
+    $var: uint64 slot <- 8; $var: uint64 i <- 0; $var: int64 r <- 0;
+    $if (!s.ready) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (cpus == 0 || (cpus & ipi_cpu_mask(s.ncpus)) != cpus) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if ((cpus & s.online) != cpus) { $ret ERR_INTR_IPI_TARGET_OFFLINE; }
+    $while (i < 8) { $if (s.fn_used[i] == 0 && slot == 8) { slot <- i; } i += 1; }
+    $if (slot == 8) { $ret ERR_INTR_IRQ_RING_OVERFLOW; }
+    s.fns[slot] <- f; s.fn_arg[slot] <- arg; s.fn_targets[slot] <- cpus; s.fn_used[slot] <- 1;
+    r <- ipi_service_send_mask(s, cpus, 1); $if (r != 0) { s.fn_used[slot] <- 0; $ret r; }
+    $if (wait) {
+        ipi_service_drive(s, cpus);
+        $if (s.fn_used[slot] != 0) { $ret ERR_INTR_IPI_TIMEOUT; }
+    }
+    $ret 0;
+}
+# TLB shootdown of a page aligned range on cpus: every target records the range and acknowledges when it handles its interrupt; completes when the acknowledge count reaches zero
+$fn:"ipi_service_shootdown"(&IpiService s, &TlbRange range, uint64 cpus) -> int64 {
+    $var: uint64 i <- 0; $var: int64 r <- 0;
+    $if (!s.ready) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (range.start >= range.end || (range.start & 0xFFF) != 0 || (range.end & 0xFFF) != 0) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if (cpus == 0 || (cpus & ipi_cpu_mask(s.ncpus)) != cpus) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if ((cpus & s.online) != cpus) { $ret ERR_INTR_IPI_TARGET_OFFLINE; }
+    $if (s.tlb_acks != 0) { $ret ERR_INTR_SHOOTDOWN_TIMEOUT; }
+    $while (i < s.ncpus) { $if ((cpus & (1 <&s i)) != 0) { s.tlb_start[i] <- range.start; s.tlb_end[i] <- range.end; } i += 1; }
+    s.tlb_pend <- cpus; s.tlb_acks <- ipi_popcount(cpus);
+    r <- ipi_service_send_mask(s, cpus, 3); $if (r != 0) { s.tlb_pend <- 0; s.tlb_acks <- 0; $ret r; }
+    ipi_service_drive(s, cpus);
+    $if (s.tlb_acks != 0) { $ret ERR_INTR_SHOOTDOWN_TIMEOUT; }
+    $ret 0;
+}
+
+$struct: NmiWatchdog { uint64 period_ms; uint64 source; uint64 arch; uint64 ncpus; Arr[uint64:64] last; bool enabled; uint64 checks; uint64 lockups; }
+
+$fn:"nmi_source_supported"(uint64 arch, uint64 source) -> bool {
+    $if (source == 4) { $ret true; }
+    $if (arch == INTR_ARCH_X86) { $ret source == 0 || source == 1; }
+    $if (arch == INTR_ARCH_AARCH64) { $ret source == 2; }
+    $if (arch == INTR_ARCH_RISCV) { $ret source == 3; }
+    $ret false;
+}
+$fn:"nmi_watchdog_enable"(&NmiWatchdog w, uint64 period_ms, uint64 source, uint64 arch, uint64 ncpus, uint64 now_ms) -> int64 {
+    $var: uint64 i <- 0;
+    $if (period_ms < 1 || period_ms > 3600000 || source > 4 || arch > 3 || ncpus < 1 || ncpus > 64) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if (!nmi_source_supported(arch, source)) { $ret ERR_INTR_NMI_WATCHDOG_UNSUPPORTED; }
+    $while (i < ncpus) { w.last[i] <- now_ms; i += 1; }
+    w.period_ms <- period_ms; w.source <- source; w.arch <- arch; w.ncpus <- ncpus; w.enabled <- true; w.checks <- 0; w.lockups <- 0;
+    $ret 0;
+}
+$fn:"nmi_watchdog_touch"(&NmiWatchdog w, uint64 cpu, uint64 now_ms) -> int64 {
+    $if (!w.enabled) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (cpu >= w.ncpus) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    w.last[cpu] <- now_ms; $ret 0;
+}
+# the NMI tick: the first CPU silent for more than the period is reported through cpu with ERR_INTR_HARD_LOCKUP_DETECTED
+$fn:"nmi_watchdog_check"(&NmiWatchdog w, uint64 now_ms, &uint64 cpu) -> int64 {
+    $var: uint64 i <- 0;
+    $if (!w.enabled) { $ret ERR_INTR_NOT_INITIALIZED; }
+    w.checks += 1;
+    $while (i < w.ncpus) {
+        $if (now_ms > w.last[i] && now_ms - w.last[i] > w.period_ms) { *cpu <- i; w.lockups += 1; $ret ERR_INTR_HARD_LOCKUP_DETECTED; }
+        i += 1;
+    }
+    *cpu <- 0;
+    $ret 0;
+}
+$fn:"nmi_watchdog_disable"(&NmiWatchdog w) -> int64 { w.enabled <- false; $ret 0; }
+
+$struct: AffinityMgr {
+    uint64 online; uint64 isolated; Arr[uint64:16] node_mask;
+    Arr[uint64:64] virq; Arr[uint64:64] policy; Arr[uint64:64] requested; Arr[uint64:64] active; Arr[uint64:64] managed; Arr[uint64:64] moving; uint64 n;
+}
+$fn:"irq_affinity_manager_new"(&AffinityMgr m, uint64 online_mask) -> int64 {
+    $var: uint64 i <- 0;
+    $if (online_mask == 0) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $while (i < 16) { m.node_mask[i] <- 0; i += 1; }
+    m.online <- online_mask; m.isolated <- 0; m.n <- 0;
+    $ret 0;
+}
+$fn:"irq_affinity_manager_set_node"(&AffinityMgr m, uint64 node, uint64 mask) -> int64 {
+    $if (node >= 16) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    m.node_mask[node] <- mask; $ret 0;
+}
+$fn:"affinity_slot"(&AffinityMgr m, uint64 virq) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < m.n) { $if (m.virq[i] == virq) { $ret i as int64; } i += 1; }
+    $ret 0 - 1;
+}
+# effective mask of a policy: 0 Fixed (the mask), 1 SpreadPerQueue (the mask the spread produced), 2 FollowConsumer (the consumer CPU mask), 3 NumaLocal (mask within the node),
+# 4 Balanced (mask without the isolated CPUs); always limited to the online CPUs
+$fn:"affinity_effective"(&AffinityMgr m, uint64 policy, uint64 mask, uint64 node) -> uint64 {
+    $var: uint64 e <- mask & m.online;
+    $if (policy == 3) { e <- e & m.node_mask[node & 15]; }
+    $if (policy == 4) { e <- e & (m.isolated ^ 0xFFFFFFFFFFFFFFFF); }
+    $ret e;
+}
+# apply: a managed vector cannot be turned into an unmanaged one; the new mask becomes active at once for a new vector, at the next interrupt for an existing one (complete_move)
+$fn:"irq_affinity_manager_apply"(&AffinityMgr m, uint64 virq, uint64 policy, uint64 cpu_mask, uint64 numa_node, bool managed) -> int64 {
+    $var: int64 s <- affinity_slot(m, virq); $var: uint64 e <- 0; $var: uint64 i <- 0;
+    $if (policy > 4 || (policy == 3 && numa_node >= 16)) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    e <- affinity_effective(m, policy, cpu_mask, numa_node);
+    $if (e == 0) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if (s >= 0) {
+        i <- s as uint64;
+        $if (m.managed[i] != 0 && !managed) { $ret ERR_INTR_AFFINITY_MANAGED_VIOLATION; }
+        m.policy[i] <- policy; m.requested[i] <- e; m.managed[i] <- managed as uint64;
+        m.moving[i] <- (e != m.active[i]) as uint64;
+        $ret 0;
+    }
+    $if (m.n == 64) { $ret ERR_INTR_IRQ_RING_OVERFLOW; }
+    i <- m.n; m.n += 1;
+    m.virq[i] <- virq; m.policy[i] <- policy; m.requested[i] <- e; m.active[i] <- e; m.managed[i] <- managed as uint64; m.moving[i] <- 0;
+    $ret 0;
+}
+$fn:"irq_affinity_manager_complete_move"(&AffinityMgr m, uint64 virq) -> int64 {
+    $var: int64 s <- affinity_slot(m, virq);
+    $if (s < 0) { $ret ERR_INTR_IRQ_DOMAIN_MISSING; }
+    m.active[s as uint64] <- m.requested[s as uint64]; m.moving[s as uint64] <- 0;
+    $ret 0;
+}
+$fn:"irq_affinity_manager_active"(&AffinityMgr m, uint64 virq, &uint64 mask) -> int64 {
+    $var: int64 s <- affinity_slot(m, virq);
+    $if (s < 0) { *mask <- 0; $ret ERR_INTR_IRQ_DOMAIN_MISSING; }
+    *mask <- m.active[s as uint64]; $ret 0;
+}
+$fn:"irq_affinity_manager_is_moving"(&AffinityMgr m, uint64 virq) -> bool {
+    $var: int64 s <- affinity_slot(m, virq);
+    $if (s < 0) { $ret false; }
+    $ret m.moving[s as uint64] != 0;
+}
+# spread: the online CPUs are dealt into queues groups in order, group sizes differing by at most one with the larger groups first; with more queues than CPUs the queues take one CPU each in turn
+$fn:"irq_spread_masks"(uint64 online, uint64 queues, &[uint64] out) -> int64 {
+    $var: uint64 n <- ipi_popcount(online); $var: uint64 base <- 0; $var: uint64 extra <- 0; $var: uint64 q <- 0; $var: uint64 take <- 0; $var: uint64 cpu <- 0; $var: uint64 got <- 0; $var: uint64 pick <- 0; $var: uint64 seen <- 0;
+    $if (queues < 1 || queues > 64 || n == 0 || out.len < queues) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    q <- 0; $while (q < queues) { out[q] <- 0; q += 1; }
+    $if (queues >= n) {
+        q <- 0;
+        $while (q < queues) {
+            pick <- q % n; seen <- 0; cpu <- 0;
+            $while (cpu < 64) { $if ((online & (1 <&s cpu)) != 0) { $if (seen == pick) { out[q] <- 1 <&s cpu; cpu <- 64; } $else { seen += 1; cpu += 1; } } $else { cpu += 1; } }
+            q += 1;
+        }
+        $ret 0;
+    }
+    base <- n // queues; extra <- n % queues; cpu <- 0; q <- 0;
+    $while (q < queues) {
+        take <- base; $if (q < extra) { take += 1; }
+        got <- 0;
+        $while (got < take) {
+            $if ((online & (1 <&s cpu)) != 0) { out[q] <- out[q] | (1 <&s cpu); got += 1; }
+            cpu += 1;
+        }
+        q += 1;
+    }
+    $ret 0;
+}
+$fn:"irq_affinity_manager_spread_msix"(&AffinityMgr m, &MsixCap cap, uint64 queues, uint64 numa_node, &[uint64] out) -> int64 {
+    $var: uint64 avail <- m.online & (m.isolated ^ 0xFFFFFFFFFFFFFFFF);
+    $if (!cap.found || queues > cap.count || numa_node >= 16) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if (m.node_mask[numa_node] != 0) { avail <- avail & m.node_mask[numa_node]; }
+    $ret irq_spread_masks(avail, queues, out);
+}
+$fn:"irq_affinity_manager_isolate_cpus"(&AffinityMgr m, uint64 mask) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 e <- 0;
+    $if ((m.online & (mask ^ 0xFFFFFFFFFFFFFFFF)) == 0) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    m.isolated <- m.isolated | (mask & m.online);
+    $while (i < m.n) {
+        $if (m.policy[i] == 4) {
+            e <- m.requested[i] & (m.isolated ^ 0xFFFFFFFFFFFFFFFF);
+            $if (e == 0) { e <- m.online & (m.isolated ^ 0xFFFFFFFFFFFFFFFF); }
+            m.requested[i] <- e; m.active[i] <- e; m.moving[i] <- 0;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# latency probe extras: enable resets and starts recording, disable stops it; the histogram buckets are below 1 us, then [1,2) [2,4) ... [512,1024), and 1024 us and above (12 buckets)
+$fn:"irq_latency_probe_enable"(&LatencyProbe p, bool on) -> int64 {
+    $if (on) { p.n <- 0; p.off <- false; } $else { p.off <- true; }
+    $ret 0;
+}
+$fn:"irq_latency_probe_histogram"(&LatencyProbe p, &[uint64] buckets) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 b <- 0; $var: float64 edge <- 1.0;
+    $if (buckets.len < 12) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    i <- 0; $while (i < 12) { buckets[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < p.n) {
+        b <- 0; edge <- 1.0;
+        $while (b < 11 && p.s[i] >= edge) { b += 1; edge <- edge * 2.0; }
+        buckets[b] <- buckets[b] + 1;
+        i += 1;
+    }
+    $ret 0;
+}

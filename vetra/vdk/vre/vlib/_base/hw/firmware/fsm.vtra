@@ -1,0 +1,42 @@
+$lang: 6;
+# fsm.vtra : lifecycle model of $std::firmware as data: state ids, event ids, transition function (guards are the caller's).
+# firmware_fsm_next(state, event) -> next state id, or FSM_NONE (255) when the pair has no transition.
+
+$const: uint64 FW_ST_PWR_S0_WORKING <- 0;
+$const: uint64 FW_ST_PWR_THROTTLING_DVFS <- 1;
+$const: uint64 FW_ST_PWR_S3_SUSPENDING <- 2;
+$const: uint64 FW_ST_PWR_S3_RESUMING <- 3;
+$const: uint64 FW_ST_PWR_S5_SHUTDOWN <- 4;
+$const: uint64 FW_ST_PWR_EMERGENCY_HALT <- 5;
+$const: uint64 FW_ST_PWR_S4_HIBERNATING <- 6;
+$const: uint64 FW_ST_PWR_S4_RESUMING <- 7;
+$const: uint64 FW_EV_THERMAL_BUDGET_EXCEEDED <- 0;
+$const: uint64 FW_EV_TEMP_NORMAL <- 1;
+$const: uint64 FW_EV_SUSPEND_REQUESTED <- 2;
+$const: uint64 FW_EV_WAKE_EVENT_TRIGGERED <- 3;
+$const: uint64 FW_EV_CONTEXT_RESTORED <- 4;
+$const: uint64 FW_EV_POWER_OFF_COMMAND <- 5;
+$const: uint64 FW_EV_POWER_FAIL <- 6;
+$const: uint64 FW_EV_HIBERNATE_REQUESTED <- 7;
+$const: uint64 FW_EV_IMAGE_WRITTEN_AND_FENCED <- 8;
+$const: uint64 FW_EV_IMAGE_RESTORED <- 9;
+$const: uint64 FW_EV_CRITICAL_TRIP_REACHED <- 10;
+$const: uint64 FW_FSM_NONE <- 255;
+$const: uint64 FW_FSM_STATES <- 8;
+$const: uint64 FW_FSM_EVENTS <- 11;
+
+$fn:"firmware_fsm_next"(uint64 state, uint64 event) -> uint64 {
+    $if (state == FW_ST_PWR_S0_WORKING && event == FW_EV_THERMAL_BUDGET_EXCEEDED) { $ret FW_ST_PWR_THROTTLING_DVFS; }
+    $if (state == FW_ST_PWR_THROTTLING_DVFS && event == FW_EV_TEMP_NORMAL) { $ret FW_ST_PWR_S0_WORKING; }
+    $if (state == FW_ST_PWR_S0_WORKING && event == FW_EV_SUSPEND_REQUESTED) { $ret FW_ST_PWR_S3_SUSPENDING; }
+    $if (state == FW_ST_PWR_S3_SUSPENDING && event == FW_EV_WAKE_EVENT_TRIGGERED) { $ret FW_ST_PWR_S3_RESUMING; }
+    $if (state == FW_ST_PWR_S3_RESUMING && event == FW_EV_CONTEXT_RESTORED) { $ret FW_ST_PWR_S0_WORKING; }
+    $if (state == FW_ST_PWR_S0_WORKING && event == FW_EV_POWER_OFF_COMMAND) { $ret FW_ST_PWR_S5_SHUTDOWN; }
+    $if (state == FW_ST_PWR_S0_WORKING && event == FW_EV_POWER_FAIL) { $ret FW_ST_PWR_EMERGENCY_HALT; }
+    $if (state == FW_ST_PWR_S0_WORKING && event == FW_EV_HIBERNATE_REQUESTED) { $ret FW_ST_PWR_S4_HIBERNATING; }
+    $if (state == FW_ST_PWR_S4_HIBERNATING && event == FW_EV_IMAGE_WRITTEN_AND_FENCED) { $ret FW_ST_PWR_S5_SHUTDOWN; }
+    $if (state == FW_ST_PWR_S4_RESUMING && event == FW_EV_IMAGE_RESTORED) { $ret FW_ST_PWR_S0_WORKING; }
+    $if (state == FW_ST_PWR_THROTTLING_DVFS && event == FW_EV_CRITICAL_TRIP_REACHED) { $ret FW_ST_PWR_EMERGENCY_HALT; }
+    $ret FW_FSM_NONE;
+}
+$fn:"firmware_fsm_edges"() -> uint64 { $ret 11; }

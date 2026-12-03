@@ -1,0 +1,55 @@
+$lang: 6;
+# msix.vtra : PCI MSI-X capability (PCI Local Bus Specification 3.0, section 6.8.2) parsed from a configuration space image, and the table entry programming over RegBus.
+# Capability: id 0x11 at cap, next pointer at cap + 1, message control (16 bit) at cap + 2 (bits 10:0 table size - 1, bit 14 function mask, bit 15 enable),
+# table offset and BIR (32 bit) at cap + 4 (bits 2:0 BAR index, bits 31:3 offset), PBA offset and BIR at cap + 8. The capability list starts at the pointer at config offset 0x34
+# when the status register (offset 6) bit 4 is set. A table entry is 16 bytes: address low, address high, data, vector control (bit 0 mask).
+$import: ../errors;
+$import: ../regbus;
+$import: ../logic;
+
+$struct: MsixCap { bool found; uint64 cap_off; uint64 count; uint64 table_bar; uint64 table_off; uint64 pba_bar; uint64 pba_off; bool enabled; bool function_masked; }
+
+$fn:"cfg_u8"(&[uint8] c, uint64 o) -> uint64 { $if (o >= c.len) { $ret 0; } $ret c[o] as uint64; }
+$fn:"cfg_u16"(&[uint8] c, uint64 o) -> uint64 { $ret cfg_u8(c, o) | (cfg_u8(c, o + 1) <&s 8); }
+$fn:"cfg_u32"(&[uint8] c, uint64 o) -> uint64 { $ret cfg_u16(c, o) | (cfg_u16(c, o + 2) <&s 16); }
+# walk the capability list of a configuration space image (at least 64 bytes, normally 256); a loop in the list or a pointer outside the image ends the walk
+$fn:"msi_xtable_attach_pci_cap"(&[uint8] cfg, &MsixCap out) -> int64 {
+    $var: uint64 p <- 0; $var: uint64 hops <- 0; $var: uint64 ctl <- 0; $var: uint64 t <- 0; $var: uint64 pba <- 0;
+    out.found <- false;
+    $if (cfg.len < 64) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if ((cfg_u16(cfg, 6) & 0x10) == 0) { $ret ERR_INTR_IRQ_DOMAIN_MISSING; }
+    p <- cfg_u8(cfg, 0x34) & 0xFC;
+    $while (p >= 0x40 && p + 12 <= cfg.len && hops < 48) {
+        $if (cfg_u8(cfg, p) == 0x11) {
+            ctl <- cfg_u16(cfg, p + 2); t <- cfg_u32(cfg, p + 4); pba <- cfg_u32(cfg, p + 8);
+            out.found <- true; out.cap_off <- p; out.count <- (ctl & 0x7FF) + 1;
+            out.table_bar <- t & 7; out.table_off <- t & 0xFFFFFFF8; out.pba_bar <- pba & 7; out.pba_off <- pba & 0xFFFFFFF8;
+            out.enabled <- (ctl & 0x8000) != 0; out.function_masked <- (ctl & 0x4000) != 0;
+            $ret 0;
+        }
+        p <- cfg_u8(cfg, p + 1) & 0xFC; hops += 1;
+    }
+    $ret ERR_INTR_IRQ_DOMAIN_MISSING;
+}
+# message control word to write to enable the function (enable set, function mask clear) or to mask it
+$fn:"msix_control_word"(&[uint8] cfg, &MsixCap c, bool enable, bool function_mask) -> uint64 {
+    $var: uint64 w <- cfg_u16(cfg, c.cap_off + 2) & 0x3FFF;
+    $if (enable) { w |= 0x8000; }
+    $if (function_mask) { w |= 0x4000; }
+    $ret w;
+}
+$fn:"msix_hw_configure_entry"(&RegBus table, &MsixCap c, uint64 idx, uint64 apic_id, uint64 vector) -> int64 {
+    $var: uint64 base <- c.table_off + idx * 16; $var: int64 r <- 0;
+    $if (!c.found) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (idx >= c.count || vector < 16 || vector > 255 || apic_id > 255) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    r <- regbus_write(table, base + 12, 4, 1); $if (r != 0) { $ret r; }
+    r <- regbus_write(table, base, 4, intr_msi_address(apic_id)); $if (r != 0) { $ret r; }
+    r <- regbus_write(table, base + 4, 4, 0); $if (r != 0) { $ret r; }
+    r <- regbus_write(table, base + 8, 4, vector); $if (r != 0) { $ret r; }
+    $ret regbus_write(table, base + 12, 4, 0);
+}
+$fn:"msix_hw_mask_entry"(&RegBus table, &MsixCap c, uint64 idx, bool masked) -> int64 {
+    $if (!c.found) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (idx >= c.count) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $ret regbus_update(table, c.table_off + idx * 16 + 12, 4, 1, masked as uint64);
+}

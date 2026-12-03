@@ -1,0 +1,59 @@
+$lang: 6;
+# state.vtra : tile register file: up to eight tiles of sixteen rows of sixty four bytes (8 KiB), a palette one configuration, load, store and zero.
+# The OS permission to use tile state (arch_prctl on Linux) is a flag of the state: configure without it answers ERR_SIMD_TILE_PERMISSION_DENIED.
+$import: ../errors;
+
+$struct: TileState { Arr[uint8:8192] d; Arr[uint64:8] rows; Arr[uint64:8] colsb; uint64 num; bool configured; bool permitted; }
+$fn:"matrix_tile_new"(&TileState t) -> int64 { $var: uint64 i <- 0; $while (i < 8192) { t.d[i] <- 0 as uint8; i += 1; } t.num <- 0; t.configured <- false; t.permitted <- false; $ret 0; }
+$fn:"matrix_tile_grant"(&TileState t, bool allowed) -> int64 { t.permitted <- allowed; $ret 0; }
+$fn:"matrix_tile_release"(&TileState t) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 8192) { t.d[i] <- 0 as uint8; i += 1; }
+    t.num <- 0; t.configured <- false;
+    $ret 0;
+}
+# palette 0 is the release form of the load tile configuration instruction; palette 1 gives every tile the same geometry
+$fn:"matrix_tile_configure"(&TileState t, uint64 palette, uint64 rows, uint64 colsb, uint64 num) -> int64 {
+    $var: uint64 i <- 0;
+    $if (!t.permitted) { $ret ERR_SIMD_TILE_PERMISSION_DENIED; }
+    $if (palette == 0) { $ret matrix_tile_release(t); }
+    $if (palette != 1 || rows == 0 || rows > 16 || colsb == 0 || colsb > 64 || num == 0 || num > 8) { $ret ERR_SIMD_TILE_CONFIG_INVALID; }
+    matrix_tile_release(t);
+    $while (i < num) { t.rows[i] <- rows; t.colsb[i] <- colsb; i += 1; }
+    t.num <- num; t.configured <- true;
+    $ret 0;
+}
+$fn:"matrix_tile_check"(&TileState t, uint64 tile) -> int64 { $if (!t.configured || tile >= t.num) { $ret ERR_SIMD_TILE_CONFIG_INVALID; } $ret 0; }
+$fn:"matrix_tile_zero"(&TileState t, uint64 tile) -> int64 {
+    $var: uint64 i <- 0; $var: int64 e <- matrix_tile_check(t, tile);
+    $if (e != 0) { $ret e; }
+    $while (i < 1024) { t.d[tile * 1024 + i] <- 0 as uint8; i += 1; }
+    $ret 0;
+}
+# row r of the tile is the colsb bytes at off + r * stride
+$fn:"matrix_tile_load"(&TileState t, uint64 tile, &[uint8] mem, uint64 off, uint64 stride) -> int64 {
+    $var: uint64 r <- 0; $var: uint64 c <- 0; $var: int64 e <- matrix_tile_check(t, tile);
+    $if (e != 0) { $ret e; }
+    $if (stride < t.colsb[tile] && t.rows[tile] > 1) { $ret ERR_SIMD_OVERLAP; }
+    $if (off + (t.rows[tile] - 1) * stride + t.colsb[tile] > mem.len) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $while (r < t.rows[tile]) { c <- 0; $while (c < t.colsb[tile]) { t.d[tile * 1024 + r * 64 + c] <- mem[off + r * stride + c]; c += 1; } r += 1; }
+    $ret 0;
+}
+$fn:"matrix_tile_store"(&TileState t, uint64 tile, &[uint8] mem, uint64 off, uint64 stride) -> int64 {
+    $var: uint64 r <- 0; $var: uint64 c <- 0; $var: int64 e <- matrix_tile_check(t, tile);
+    $if (e != 0) { $ret e; }
+    $if (stride < t.colsb[tile] && t.rows[tile] > 1) { $ret ERR_SIMD_OVERLAP; }
+    $if (off + (t.rows[tile] - 1) * stride + t.colsb[tile] > mem.len) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $while (r < t.rows[tile]) { c <- 0; $while (c < t.colsb[tile]) { mem[off + r * stride + c] <- t.d[tile * 1024 + r * 64 + c]; c += 1; } r += 1; }
+    $ret 0;
+}
+# little endian 32 bit word n of row r
+$fn:"matrix_tile_word"(&TileState t, uint64 tile, uint64 r, uint64 n) -> uint64 {
+    $var: uint64 p <- tile * 1024 + r * 64 + n * 4;
+    $ret (t.d[p] as uint64) | ((t.d[p + 1] as uint64) <&s 8) | ((t.d[p + 2] as uint64) <&s 16) | ((t.d[p + 3] as uint64) <&s 24);
+}
+$fn:"matrix_tile_set_word"(&TileState t, uint64 tile, uint64 r, uint64 n, uint64 w) -> int64 {
+    $var: uint64 p <- tile * 1024 + r * 64 + n * 4;
+    t.d[p] <- (w & 255) as uint8; t.d[p + 1] <- ((w >&s 8) & 255) as uint8; t.d[p + 2] <- ((w >&s 16) & 255) as uint8; t.d[p + 3] <- ((w >&s 24) & 255) as uint8;
+    $ret 0;
+}

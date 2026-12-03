@@ -1,0 +1,24 @@
+$lang: 6;
+# bytes.vtra : byte range access to guest memory. The whole range must lie inside one mapped region with the needed permission; nothing is copied when the check fails (precise).
+$import: ../errors;
+$import: ../logic;
+$import: ../model;
+
+$fn:"guest_memory_read_bytes"(&GuestMem g, uint64 addr, &[uint8] out) -> int64 {
+    $var: int64 r <- 0; $var: uint64 i <- 0;
+    $if (out.len == 0) { $ret 0; }
+    $if (addr > 512 || out.len > 512 - addr) { $ret ERR_ENGINE_MEMORY_BOUNDS_FAULT; }
+    r <- guest_memory_region(g, addr, out.len, ENGINE_PROT_R);
+    $if (r < 0) { $ret 0 - r; }
+    $while (i < out.len) { out[i] <- g.b[addr + i]; i += 1; }
+    $ret 0;
+}
+$fn:"guest_memory_write_bytes"(&GuestMem g, uint64 addr, &[uint8] src) -> int64 {
+    $var: int64 r <- 0; $var: uint64 i <- 0;
+    $if (src.len == 0) { $ret 0; }
+    $if (addr > 512 || src.len > 512 - addr) { $ret ERR_ENGINE_MEMORY_BOUNDS_FAULT; }
+    r <- guest_memory_region(g, addr, src.len, ENGINE_PROT_W);
+    $if (r < 0) { $ret 0 - r; }
+    $while (i < src.len) { g.b[addr + i] <- src[i]; i += 1; }
+    $ret 0;
+}

@@ -1,0 +1,75 @@
+$lang: 6;
+# errors.vtra : typed error codes of $std::kernel (band E10200..E10229), messages and classification.
+
+$const: int64 ERR_KERNEL_CAPABILITY_REVOKED <- 10200;
+$const: int64 ERR_KERNEL_INSUFFICIENT_RIGHTS <- 10201;
+$const: int64 ERR_KERNEL_GRANT_DENIED <- 10202;
+$const: int64 ERR_KERNEL_DERIVATION_DEPTH_EXCEEDED <- 10203;
+$const: int64 ERR_KERNEL_PAGE_ALREADY_MAPPED <- 10204;
+$const: int64 ERR_KERNEL_PAGE_NOT_MAPPED <- 10205;
+$const: int64 ERR_KERNEL_WX_POLICY_VIOLATION <- 10206;
+$const: int64 ERR_KERNEL_OUT_OF_PHYSICAL_FRAMES <- 10207;
+$const: int64 ERR_KERNEL_IPC_PORT_CLOSED <- 10208;
+$const: int64 ERR_KERNEL_IPC_TIMEOUT <- 10209;
+$const: int64 ERR_KERNEL_IPC_PAYLOAD_TOO_LARGE <- 10210;
+$const: int64 ERR_KERNEL_INVALID_TCB_STATE <- 10211;
+$const: int64 ERR_KERNEL_INVALID_CAPABILITY <- 10212;
+$const: int64 ERR_KERNEL_SLOT_OCCUPIED <- 10213;
+$const: int64 ERR_KERNEL_SLOT_EMPTY <- 10214;
+$const: int64 ERR_KERNEL_UNTYPED_EXHAUSTED <- 10215;
+$const: int64 ERR_KERNEL_INVALID_ALIGNMENT <- 10216;
+$const: int64 ERR_KERNEL_ADDRESS_OUT_OF_RANGE <- 10217;
+$const: int64 ERR_KERNEL_DEADLINE_MISSED <- 10218;
+$const: int64 ERR_KERNEL_ADMISSION_REJECTED <- 10219;
+$const: int64 ERR_KERNEL_BUDGET_EXHAUSTED <- 10220;
+$const: int64 ERR_KERNEL_INVALID_CORE <- 10221;
+$const: int64 ERR_KERNEL_IRQ_NOT_BOUND <- 10222;
+$const: int64 ERR_KERNEL_NO_REPLY_CAPABILITY <- 10223;
+$const: int64 ERR_KERNEL_TLB_SHOOTDOWN_TIMEOUT <- 10224;
+$const: int64 ERR_KERNEL_THREAD_NOT_FOUND <- 10225;
+$const: int64 ERR_KERNEL_ASID_EXHAUSTED <- 10226;
+$const: int64 ERR_KERNEL_ENDPOINT_QUEUE_FULL <- 10227;
+$const: int64 ERR_KERNEL_RETYPE_INVALID <- 10228;
+$const: int64 ERR_KERNEL_NOT_SUPPORTED_ON_ARCH <- 10229;
+
+$fn:"kernel_error_message"(int64 code) -> str {
+    $switch (code) {
+        $case 10200: { $ret "ERR_KERNEL_CAPABILITY_REVOKED"; }
+        $case 10201: { $ret "ERR_KERNEL_INSUFFICIENT_RIGHTS"; }
+        $case 10202: { $ret "ERR_KERNEL_GRANT_DENIED"; }
+        $case 10203: { $ret "ERR_KERNEL_DERIVATION_DEPTH_EXCEEDED"; }
+        $case 10204: { $ret "ERR_KERNEL_PAGE_ALREADY_MAPPED"; }
+        $case 10205: { $ret "ERR_KERNEL_PAGE_NOT_MAPPED"; }
+        $case 10206: { $ret "ERR_KERNEL_WX_POLICY_VIOLATION"; }
+        $case 10207: { $ret "ERR_KERNEL_OUT_OF_PHYSICAL_FRAMES"; }
+        $case 10208: { $ret "ERR_KERNEL_IPC_PORT_CLOSED"; }
+        $case 10209: { $ret "ERR_KERNEL_IPC_TIMEOUT"; }
+        $case 10210: { $ret "ERR_KERNEL_IPC_PAYLOAD_TOO_LARGE"; }
+        $case 10211: { $ret "ERR_KERNEL_INVALID_TCB_STATE"; }
+        $case 10212: { $ret "ERR_KERNEL_INVALID_CAPABILITY"; }
+        $case 10213: { $ret "ERR_KERNEL_SLOT_OCCUPIED"; }
+        $case 10214: { $ret "ERR_KERNEL_SLOT_EMPTY"; }
+        $case 10215: { $ret "ERR_KERNEL_UNTYPED_EXHAUSTED"; }
+        $case 10216: { $ret "ERR_KERNEL_INVALID_ALIGNMENT"; }
+        $case 10217: { $ret "ERR_KERNEL_ADDRESS_OUT_OF_RANGE"; }
+        $case 10218: { $ret "ERR_KERNEL_DEADLINE_MISSED"; }
+        $case 10219: { $ret "ERR_KERNEL_ADMISSION_REJECTED"; }
+        $case 10220: { $ret "ERR_KERNEL_BUDGET_EXHAUSTED"; }
+        $case 10221: { $ret "ERR_KERNEL_INVALID_CORE"; }
+        $case 10222: { $ret "ERR_KERNEL_IRQ_NOT_BOUND"; }
+        $case 10223: { $ret "ERR_KERNEL_NO_REPLY_CAPABILITY"; }
+        $case 10224: { $ret "ERR_KERNEL_TLB_SHOOTDOWN_TIMEOUT"; }
+        $case 10225: { $ret "ERR_KERNEL_THREAD_NOT_FOUND"; }
+        $case 10226: { $ret "ERR_KERNEL_ASID_EXHAUSTED"; }
+        $case 10227: { $ret "ERR_KERNEL_ENDPOINT_QUEUE_FULL"; }
+        $case 10228: { $ret "ERR_KERNEL_RETYPE_INVALID"; }
+        $case 10229: { $ret "ERR_KERNEL_NOT_SUPPORTED_ON_ARCH"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+$fn:"kernel_error_known"(int64 code) -> bool { $ret kernel_error_message(code) != ""; }
+
+$fn:"kernel_error_is_retryable"(int64 code) -> bool {
+    $ret code == ERR_KERNEL_IPC_TIMEOUT || code == ERR_KERNEL_ENDPOINT_QUEUE_FULL || code == ERR_KERNEL_TLB_SHOOTDOWN_TIMEOUT || code == ERR_KERNEL_OUT_OF_PHYSICAL_FRAMES;
+}

@@ -1,0 +1,91 @@
+$lang: 6;
+# logic.vtra : pure logic of $std::firmware: ACPI table checks, memory map regions, sleep state rules, watchdog and P-state arithmetic (doc sections 2 to 6).
+$import: ./errors;
+
+$const: uint64 FW_SLEEP_S_ZERO <- 0;
+$const: uint64 FW_SLEEP_S_THREE <- 3;
+$const: uint64 FW_SLEEP_S_FOUR <- 4;
+$const: uint64 FW_SLEEP_S_FIVE <- 5;
+$const: uint64 FW_SLEEP_S_ZERO_IX <- 6;
+$const: uint64 FW_ACPI_HEADER_LEN <- 36;
+$const: uint64 FW_MEM_USABLE <- 1;
+$const: uint64 FW_MEM_RESERVED <- 2;
+$const: uint64 FW_MEM_ACPI_RECLAIM <- 3;
+$const: uint64 FW_MEM_ACPI_NVS <- 4;
+$const: uint64 FW_MEM_BAD <- 5;
+
+# all bytes of an ACPI table or the RSDP first 20 bytes sum to 0 modulo 256
+$fn:"firmware_checksum"(&[uint8] b) -> uint64 {
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    $while (i < b.len) { s <- s + (b[i] as uint64); i += 1; }
+    $ret s & 0xFF;
+}
+$fn:"firmware_checksum_ok"(&[uint8] b) -> bool { $ret firmware_checksum(b) == 0; }
+$fn:"firmware_le_u32_at"(&[uint8] b, uint64 off) -> uint64 {
+    $if (off + 4 > b.len) { $ret 0; }
+    $ret (b[off] as uint64) | ((b[off + 1] as uint64) <&s 8) | ((b[off + 2] as uint64) <&s 16) | ((b[off + 3] as uint64) <&s 24);
+}
+# table signature as a little endian four character code
+$fn:"firmware_fourcc"(uint64 a, uint64 b, uint64 c, uint64 d) -> uint64 { $ret a | (b <&s 8) | (c <&s 16) | (d <&s 24); }
+# header check: length field in range, checksum over that length
+$fn:"firmware_acpi_header_check"(&[uint8] t) -> int64 {
+    $var: uint64 len <- firmware_le_u32_at(t, 4);
+    $if (t.len < FW_ACPI_HEADER_LEN || len < FW_ACPI_HEADER_LEN || len > t.len) { $ret ERR_FW_ACPI_CHECKSUM_INVALID; }
+    $if (firmware_checksum(t[0:len]) != 0) { $ret ERR_FW_ACPI_CHECKSUM_INVALID; }
+    $ret 0;
+}
+# the table payload size
+$fn:"firmware_acpi_payload_len"(&[uint8] t) -> uint64 {
+    $var: uint64 len <- firmware_le_u32_at(t, 4);
+    $if (len < FW_ACPI_HEADER_LEN) { $ret 0; }
+    $ret len - FW_ACPI_HEADER_LEN;
+}
+# XSDT entry count: 8 byte physical addresses after the header
+$fn:"firmware_xsdt_entries"(uint64 table_len) -> uint64 {
+    $if (table_len < FW_ACPI_HEADER_LEN) { $ret 0; }
+    $ret (table_len - FW_ACPI_HEADER_LEN) // 8;
+}
+$fn:"firmware_region_end"(uint64 base, uint64 len) -> uint64 { $ret base + len; }
+$fn:"firmware_region_overlaps"(uint64 base_a, uint64 len_a, uint64 base_b, uint64 len_b) -> bool {
+    $ret (base_a < base_b || base_a - base_b < len_b) && (base_b < base_a || base_b - base_a < len_a);
+}
+$fn:"firmware_region_adjacent_same"(uint64 base_a, uint64 len_a, uint64 kind_a, uint64 base_b, uint64 kind_b) -> bool {
+    $ret kind_a == kind_b && base_a + len_a == base_b;
+}
+# usable bytes of one region after trimming to page alignment
+$fn:"firmware_usable_pages"(uint64 base, uint64 len, uint64 kind, uint64 page) -> uint64 {
+    $var: uint64 lo <- (base + page - 1) // page * page;
+    $var: uint64 hi <- (base + len) // page * page;
+    $if (kind != FW_MEM_USABLE || hi <= lo) { $ret 0; }
+    $ret (hi - lo) // page;
+}
+# sleep state codes: S0 S3 S4 S5 and the modern standby S0ix
+$fn:"firmware_sleep_valid"(uint64 s) -> bool { $ret s == 0 || s == 3 || s == 4 || s == 5 || s == 6; }
+# FADT SLP_TYP value is written to PM1 control bits 12:10 with SLP_EN at bit 13
+$fn:"firmware_pm1_control"(uint64 slp_typ) -> uint64 { $ret ((slp_typ & 7) <&s 10) | (1 <&s 13); }
+# a sleep transition is legal only from S0
+$fn:"firmware_sleep_allowed"(uint64 current, uint64 target) -> bool { $ret current == 0 && target != 0 && firmware_sleep_valid(target); }
+# watchdog: kick at half the timeout
+$fn:"firmware_wdt_kick_ms"(uint64 timeout_ms) -> uint64 { $ret timeout_ms // 2; }
+$fn:"firmware_wdt_expired"(uint64 last_kick_ms, uint64 now_ms, uint64 timeout_ms) -> bool { $ret now_ms - last_kick_ms >= timeout_ms; }
+$fn:"firmware_freq_clamp"(uint64 mhz, uint64 min_mhz, uint64 max_mhz) -> uint64 {
+    $if (mhz < min_mhz) { $ret min_mhz; }
+    $if (mhz > max_mhz) { $ret max_mhz; }
+    $ret mhz;
+}
+$fn:"firmware_policy_check"(uint64 min_mhz, uint64 max_mhz) -> int64 {
+    $if (min_mhz > max_mhz) { $ret ERR_FW_INVALID_ARGUMENT; }
+    $ret 0;
+}
+# PCR index must be below 24 for a TPM 2.0 PC client; extend digest length by algorithm (sha1 20, sha256 32, sha384 48)
+$fn:"firmware_pcr_check"(uint64 pcr) -> bool { $ret pcr < 24; }
+$fn:"firmware_digest_len"(uint64 alg) -> uint64 {
+    $switch (alg) {
+        $case 4: { $ret 20; }
+        $case 11: { $ret 32; }
+        $case 12: { $ret 48; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}

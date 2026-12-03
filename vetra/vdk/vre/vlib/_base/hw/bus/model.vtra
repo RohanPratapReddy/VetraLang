@@ -1,0 +1,343 @@
+$lang: 6;
+# model.vtra : simulated buses of $std::bus: I2C register devices, SPI with device closures, UART loopback, CAN with filters, GPIO with edge callbacks, PWM (float64 duty).
+$import: ./errors;
+$import: ./logic;
+
+$enum: BusRes[T] { Ok(T), Err(int64) }
+$fn:"bus_res_or"(BusRes[uint64] r, uint64 d) -> uint64 { $match: r { BusRes[uint64]::Ok(v) => { $ret v; }, _ => { $ret d; } } $ret d; }
+$fn:"bus_res_code"(BusRes[uint64] r) -> int64 { $match: r { BusRes[uint64]::Err(e) => { $ret e; }, _ => { $ret 0; } } $ret 0; }
+
+# I2C: up to 4 devices of 64 registers each
+$struct: I2cDev { uint64 present; uint64 addr; Arr[uint8:64] reg; uint64 ptr; }
+$struct: I2cBus { Arr[I2cDev:4] d; bool open; uint64 clock_hz; uint64 xfers; bool stuck; uint64 retries; uint64 retried; uint64 arb_loss; bool stretch; bool bad_pec; uint64 rise_ns; uint64 fall_ns; uint64 stretch_us; uint64 timeout_ms; }
+$fn:"i2c_controller_open"(&I2cBus b, uint64 clock_hz) -> int64 {
+    $var: uint64 i <- 0;
+    $if (clock_hz == 0 || clock_hz > 3400000) { $ret ERR_BUS_INVALID_CONFIG; }
+    $while (i < 4) { b.d[i].present <- 0; i += 1; }
+    b.open <- true; b.clock_hz <- clock_hz; b.xfers <- 0; b.stuck <- false; b.retries <- 3; b.retried <- 0; b.arb_loss <- 0; b.stretch <- false; b.bad_pec <- false;
+    b.rise_ns <- 300; b.fall_ns <- 300; b.stretch_us <- 25000; b.timeout_ms <- 100; $ret 0;
+}
+$fn:"i2c_sim_attach"(&I2cBus b, uint64 addr, uint8 fill) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 r <- 0; $var: int64 e <- i2c_address_check(addr);
+    $if (e != 0) { $ret e; }
+    $while (i < 4 && b.d[i].present != 0) { i += 1; }
+    $if (i == 4) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+    b.d[i].present <- 1; b.d[i].addr <- addr; b.d[i].ptr <- 0; $while (r < 64) { b.d[i].reg[r] <- fill; r += 1; }
+    $ret 0;
+}
+$fn:"i2c_find"(&I2cBus b, uint64 addr) -> int64 { $var: uint64 i <- 0; $while (i < 4) { $if (b.d[i].present != 0 && b.d[i].addr == addr) { $ret i as int64; } i += 1; } $ret -1; }
+$fn:"i2c_controller_write_register"(&I2cBus b, uint64 addr, uint64 reg, uint64 val) -> int64 {
+    $var: int64 i <- 0; $var: int64 e <- i2c_address_check(addr);
+    $if (!b.open) { $ret ERR_BUS_DEVICE_CLOSED; }
+    $if (e != 0) { $ret e; }
+    $if (b.stuck) { $ret ERR_BUS_BUS_BUSY; }
+    i <- i2c_find(b, addr);
+    $if (i < 0) { $ret ERR_BUS_NO_DEVICE; }
+    $if (reg >= 64) { $ret ERR_BUS_NACK_ON_DATA; }
+    b.d[i as uint64].reg[reg] <- val as uint8; b.xfers += 1; $ret 0;
+}
+$fn:"i2c_controller_read_register"(&I2cBus b, uint64 addr, uint64 reg) -> BusRes[uint64] {
+    $var: int64 i <- 0; $var: int64 e <- i2c_address_check(addr);
+    $if (!b.open) { $ret BusRes[uint64]::Err(ERR_BUS_DEVICE_CLOSED); }
+    $if (e != 0) { $ret BusRes[uint64]::Err(e); }
+    $if (b.stuck) { $ret BusRes[uint64]::Err(ERR_BUS_BUS_BUSY); }
+    i <- i2c_find(b, addr);
+    $if (i < 0) { $ret BusRes[uint64]::Err(ERR_BUS_NO_DEVICE); }
+    $if (reg >= 64) { $ret BusRes[uint64]::Err(ERR_BUS_NACK_ON_DATA); }
+    b.xfers += 1; $ret BusRes[uint64]::Ok(b.d[i as uint64].reg[reg] as uint64);
+}
+$fn:"i2c_controller_read_register_sixteen"(&I2cBus b, uint64 addr, uint64 reg) -> BusRes[uint64] {
+    $var: BusRes[uint64] lo <- i2c_controller_read_register(b, addr, reg); $var: BusRes[uint64] hi <- i2c_controller_read_register(b, addr, reg + 1);
+    $if (bus_res_code(lo) != 0) { $ret lo; }
+    $if (bus_res_code(hi) != 0) { $ret hi; }
+    $ret BusRes[uint64]::Ok(bus_res_or(lo, 0) | (bus_res_or(hi, 0) <&s 8));
+}
+$fn:"i2c_controller_write_register_block"(&I2cBus b, uint64 addr, uint64 reg, &[uint8] data) -> int64 {
+    $var: uint64 i <- 0; $var: int64 e <- 0;
+    $while (i < data.len) { e <- i2c_controller_write_register(b, addr, reg + i, data[i] as uint64); $if (e != 0) { $ret e; } i += 1; }
+    $ret 0;
+}
+$fn:"i2c_controller_read_register_block"(&I2cBus b, uint64 addr, uint64 reg, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0; $var: BusRes[uint64] r <- BusRes[uint64]::Ok(0);
+    $while (i < out.len) { r <- i2c_controller_read_register(b, addr, reg + i); $if (bus_res_code(r) != 0) { $ret bus_res_code(r); } out[i] <- bus_res_or(r, 0) as uint8; i += 1; }
+    $ret 0;
+}
+$fn:"i2c_controller_scan_bus"(&I2cBus b) -> uint64 { $var: uint64 i <- 0; $var: uint64 n <- 0; $while (i < 4) { $if (b.d[i].present != 0) { n += 1; } i += 1; } $ret n; }
+$fn:"i2c_controller_recover_bus"(&I2cBus b) -> int64 { b.stuck <- false; $ret 0; }
+$fn:"i2c_controller_set_clock_speed"(&I2cBus b, uint64 hz) -> int64 { $if (hz == 0 || hz > 3400000) { $ret ERR_BUS_INVALID_CONFIG; } b.clock_hz <- hz; $ret 0; }
+$fn:"i2c_controller_close"(&I2cBus b) -> int64 { b.open <- false; $ret 0; }
+
+# SPI: the attached device is a closure over the shifted word
+$struct: SpiBus { bool open; uint64 mode; uint64 divisor; bool msb_first; bool cs_held; uint64 words; bool cs_active; uint64 cs_toggles; uint64 dma_transfers; }
+$fn:"spi_bus_open"(&SpiBus b, uint64 mode, uint64 clock_hz, uint64 target_hz) -> int64 {
+    $var: uint64 dv <- 0; $var: int64 e <- spi_divisor_for(clock_hz, target_hz, &dv);
+    $if (mode > 3) { $ret ERR_BUS_INVALID_CONFIG; }
+    $if (e != 0) { $ret e; }
+    b.open <- true; b.mode <- mode; b.divisor <- dv; b.msb_first <- true; b.cs_held <- false; b.words <- 0; b.cs_active <- false; b.cs_toggles <- 0; b.dma_transfers <- 0; $ret 0;
+}
+# a byte as the device sees it: unchanged for most significant bit first, bit reversed when the master shifts least significant bit first
+$fn:"spi_wire_byte"(&SpiBus b, uint64 v) -> uint64 {
+    $var: uint64 r <- 0; $var: uint64 k <- 0;
+    $if (b.msb_first) { $ret v & 255; }
+    $while (k < 8) { r <- (r <&s 1) | ((v >&s k) & 1); k += 1; }
+    $ret r;
+}
+$fn:"spi_cs_begin"(&SpiBus b) -> int64 { $if (!b.cs_active) { b.cs_active <- true; b.cs_toggles += 1; } $ret 0; }
+$fn:"spi_cs_end"(&SpiBus b) -> int64 { $if (!b.cs_held) { b.cs_active <- false; } $ret 0; }
+$fn:"spi_bus_set_config"(&SpiBus b, uint64 mode) -> int64 { $if (mode > 3) { $ret ERR_BUS_INVALID_CONFIG; } b.mode <- mode; $ret 0; }
+$fn:"spi_bus_set_bit_order"(&SpiBus b, bool msb) -> int64 { b.msb_first <- msb; $ret 0; }
+$fn:"spi_bus_hold_cs"(&SpiBus b, bool hold) -> int64 { b.cs_held <- hold; $ret 0; }
+$fn:"spi_bus_transfer_full_duplex"(&SpiBus b, &[uint8] tx, &[uint8] rx, fn(uint64) -> uint64 dev) -> int64 {
+    $var: uint64 i <- 0;
+    $if (!b.open) { $ret ERR_BUS_DEVICE_CLOSED; }
+    $if (tx.len != rx.len) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+    spi_cs_begin(b);
+    $while (i < tx.len) { rx[i] <- spi_wire_byte(b, dev(spi_wire_byte(b, tx[i] as uint64)) as uint64) as uint8; i += 1; b.words += 1; }
+    spi_cs_end(b);
+    $ret 0;
+}
+$fn:"spi_bus_write_only"(&SpiBus b, &[uint8] tx, fn(uint64) -> uint64 dev) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 sink <- 0;
+    $if (!b.open) { $ret ERR_BUS_DEVICE_CLOSED; }
+    spi_cs_begin(b);
+    $while (i < tx.len) { sink <- dev(spi_wire_byte(b, tx[i] as uint64)); i += 1; b.words += 1; }
+    spi_cs_end(b);
+    $ret 0;
+}
+$fn:"spi_bus_close"(&SpiBus b) -> int64 { b.open <- false; $ret 0; }
+
+# UART: a loopback receive ring of 32 bytes, a 32 byte transmit FIFO feeding a shifter (the shifter runs one frame per byte of virtual time, 10 bits for 8N1) and the line state.
+# A write fills the FIFO and the shifter moves the bytes to the wire (the receive ring) unless transmission is held (flow control: clear to send is low); flush_tx completes when the FIFO is empty.
+$struct: UartCh {
+    bool open; Arr[uint8:32] q; uint64 head; uint64 len; uint64 baud; uint64 clock_hz; bool rts; bool dtr; uint64 overruns;
+    Arr[uint8:32] tx; uint64 txhead; uint64 txlen; bool hold_tx; uint64 now_us; uint64 shifted; uint64 lsr; bool split;
+    Arr[uint64:16] at; Arr[uint8:16] ab; uint64 nat; uint64 frame_bits;
+}
+$const: uint64 UART_LSR_DATA_READY <- 1;
+$const: uint64 UART_LSR_OVERRUN <- 2;
+$const: uint64 UART_LSR_PARITY <- 4;
+$const: uint64 UART_LSR_FRAMING <- 8;
+$const: uint64 UART_LSR_BREAK <- 16;
+$const: uint64 UART_LSR_TX_HOLDING_EMPTY <- 32;
+$const: uint64 UART_LSR_TX_EMPTY <- 64;
+$const: uint64 UART_LSR_CLEAR_TO_SEND <- 128;
+$fn:"uart_channel_open"(&UartCh u, uint64 clock_hz, uint64 baud) -> int64 {
+    $var: uint64 dv <- 0; $var: int64 e <- uart_baud_divisor(clock_hz, baud, 16, &dv);
+    $if (e != 0) { $ret e; }
+    u.open <- true; u.head <- 0; u.len <- 0; u.baud <- baud; u.clock_hz <- clock_hz; u.rts <- false; u.dtr <- false; u.overruns <- 0;
+    u.txhead <- 0; u.txlen <- 0; u.hold_tx <- false; u.now_us <- 0; u.shifted <- 0; u.lsr <- 0; u.split <- false; u.nat <- 0; u.frame_bits <- uart_frame_bits(8, 0, 1); $ret 0;
+}
+# the shifter: every byte of the FIFO takes one frame time and lands in the receive ring; a full ring drops the byte and counts an overrun (answered ERR_BUS_OVERRUN)
+$fn:"uart_shift"(&UartCh u) -> int64 {
+    $var: int64 r <- 0; $var: uint8 x <- 0;
+    $while (!u.hold_tx && u.txlen > 0) {
+        x <- u.tx[u.txhead]; u.txhead <- (u.txhead + 1) % 32; u.txlen -= 1;
+        u.now_us += u.frame_bits * 1000000 // u.baud; u.shifted += 1;
+        $if (u.len == 32) { u.overruns += 1; u.lsr |= UART_LSR_OVERRUN; r <- ERR_BUS_OVERRUN; }
+        $else { u.q[(u.head + u.len) % 32] <- x; u.len += 1; }
+    }
+    $ret r;
+}
+$fn:"uart_do_write"(&UartCh u, &[uint8] data) -> int64 {
+    $var: uint64 i <- 0; $var: int64 r <- 0; $var: int64 s <- 0;
+    $if (!u.open) { $ret ERR_BUS_DEVICE_CLOSED; }
+    $while (i < data.len) {
+        $if (u.txlen == 32) { s <- uart_shift(u); $if (s != 0) { r <- s; } $if (u.txlen == 32) { $ret ERR_BUS_OVERRUN; } }
+        u.tx[(u.txhead + u.txlen) % 32] <- data[i]; u.txlen += 1; i += 1;
+    }
+    s <- uart_shift(u); $if (s != 0) { r <- s; }
+    $ret r;
+}
+$fn:"uart_channel_write"(&UartCh u, &[uint8] data) -> int64 {
+    $if (u.split) { $ret ERR_BUS_WRONG_MODE; }
+    $ret uart_do_write(u, data);
+}
+$fn:"uart_do_read"(&UartCh u, &[uint8] out) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (n < out.len && u.len > 0) { out[n] <- u.q[u.head]; u.head <- (u.head + 1) % 32; u.len -= 1; n += 1; }
+    $ret n;
+}
+$fn:"uart_channel_read"(&UartCh u, &[uint8] out) -> uint64 {
+    $if (u.split) { $ret 0; }
+    $ret uart_do_read(u, out);
+}
+$fn:"uart_channel_read_exact"(&UartCh u, &[uint8] out) -> int64 { $if (u.len < out.len) { $ret ERR_BUS_TIMEOUT; } uart_channel_read(u, out); $ret 0; }
+# read_until: copies through the delimiter, answers the count, or timeout when the delimiter is absent
+$fn:"uart_channel_read_until"(&UartCh u, uint8 delim, &[uint8] out) -> BusRes[uint64] {
+    $var: uint64 i <- 0; $var: uint64 k <- 0;
+    $while (i < u.len) {
+        $if (k >= out.len) { $ret BusRes[uint64]::Err(ERR_BUS_BUFFER_TOO_LARGE); }
+        out[k] <- u.q[(u.head + i) % 32]; k += 1;
+        $if (u.q[(u.head + i) % 32] == delim) { u.head <- (u.head + i + 1) % 32; u.len -= i + 1; $ret BusRes[uint64]::Ok(k); }
+        i += 1;
+    }
+    $ret BusRes[uint64]::Err(ERR_BUS_TIMEOUT);
+}
+$fn:"uart_channel_bytes_available"(&UartCh u) -> uint64 { $ret u.len; }
+$fn:"uart_channel_discard_rx"(&UartCh u) -> int64 { u.len <- 0; $ret 0; }
+# completes when the shifter is empty: the FIFO drains frame by frame (virtual time advances); with transmission held by flow control it never completes (ERR_BUS_TIMEOUT)
+$fn:"uart_channel_flush_tx"(&UartCh u) -> int64 {
+    $if (!u.open) { $ret ERR_BUS_DEVICE_CLOSED; }
+    $if (u.txlen == 0) { $ret 0; }
+    $if (u.hold_tx) { $ret ERR_BUS_TIMEOUT; }
+    uart_shift(u); $ret 0;
+}
+$fn:"uart_channel_set_baud_rate"(&UartCh u, uint64 baud) -> int64 { $var: uint64 dv <- 0; $var: int64 e <- uart_baud_divisor(u.clock_hz, baud, 16, &dv); $if (e == 0) { u.baud <- baud; } $ret e; }
+$fn:"uart_channel_set_rts"(&UartCh u, bool v) -> int64 { u.rts <- v; $ret 0; }
+$fn:"uart_channel_set_dtr"(&UartCh u, bool v) -> int64 { u.dtr <- v; $ret 0; }
+$fn:"uart_channel_close"(&UartCh u) -> int64 { u.open <- false; $ret 0; }
+# hooks of the simulated line: hold or release transmission (clear to send)
+$fn:"uart_sim_hold_tx"(&UartCh u, bool hold) -> int64 { u.hold_tx <- hold; $if (!hold) { uart_shift(u); } $ret 0; }
+
+# CAN: acceptance filters (id, mask), receive queue, error counters with bus off at 256
+$struct: CanFrame { uint64 id; uint64 len; uint64 data; uint64 flags; Arr[uint8:64] pl; }
+$struct: CanCtl { bool open; Arr[CanFrame:8] q; uint64 head; uint64 len; Arr[uint64:4] fid; Arr[uint64:4] fmask; uint64 nfilters; uint64 tec; uint64 rec; bool loopback; bool listen_only; uint64 sent; bool fd; uint64 clock_hz; uint64 brp; uint64 seg1; uint64 seg2; uint64 sjw; uint64 dbrp; uint64 dseg1; uint64 dseg2; uint64 dsjw; uint64 now_us; uint64 rx_overruns; Arr[uint64:8] at; Arr[CanFrame:8] af; uint64 nat; }
+$fn:"can_bus_controller_open"(&CanCtl c) -> int64 { c.open <- true; c.head <- 0; c.len <- 0; c.nfilters <- 0; c.tec <- 0; c.rec <- 0; c.loopback <- false; c.listen_only <- false; c.sent <- 0; c.fd <- false; c.clock_hz <- 0; c.brp <- 0; c.dbrp <- 0; c.now_us <- 0; c.rx_overruns <- 0; c.nat <- 0; $ret 0; }
+$fn:"can_bus_controller_set_filters"(&CanCtl c, uint64 id, uint64 mask) -> int64 { $if (c.nfilters == 4) { $ret ERR_BUS_BUFFER_TOO_LARGE; } c.fid[c.nfilters] <- id; c.fmask[c.nfilters] <- mask; c.nfilters += 1; $ret 0; }
+$fn:"can_bus_controller_set_loopback"(&CanCtl c, bool v) -> int64 { c.loopback <- v; $ret 0; }
+$fn:"can_bus_controller_set_listen_only"(&CanCtl c, bool v) -> int64 { c.listen_only <- v; $ret 0; }
+$fn:"can_accepts"(&CanCtl c, uint64 id) -> bool {
+    $var: uint64 i <- 0;
+    $if (c.nfilters == 0) { $ret true; }
+    $while (i < c.nfilters) { $if ((id & c.fmask[i]) == (c.fid[i] & c.fmask[i])) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn:"can_bus_controller_error_state"(&CanCtl c) -> uint64 { $if (c.tec >= 256) { $ret 2; } $if (c.tec >= 128 || c.rec >= 128) { $ret 1; } $ret 0; }
+$fn:"can_bus_controller_send_frame"(&CanCtl c, uint64 id, bool extended, uint64 len, uint64 data) -> int64 {
+    $var: uint64 dlc <- 0; $var: int64 e <- can_id_check(id, extended);
+    $if (!c.open) { $ret ERR_BUS_DEVICE_CLOSED; }
+    $if (c.listen_only) { $ret ERR_BUS_WRONG_MODE; }
+    $if (can_bus_controller_error_state(c) == 2) { $ret ERR_BUS_BUS_OFF; }
+    $if (e != 0) { $ret e; }
+    $if (can_len_to_dlc(len, &dlc) != 0 || len > 8) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+    c.sent += 1;
+    $if (c.loopback && can_accepts(c, id)) {
+        $if (c.len == 8) { $ret ERR_BUS_OVERRUN; }
+        c.q[(c.head + c.len) % 8].id <- id; c.q[(c.head + c.len) % 8].len <- len; c.q[(c.head + c.len) % 8].data <- data; c.q[(c.head + c.len) % 8].flags <- 0; c.len += 1;
+    }
+    $ret 0;
+}
+$fn:"can_bus_controller_receive_frame"(&CanCtl c, &CanFrame out) -> int64 {
+    $if (c.len == 0) { $ret ERR_BUS_TIMEOUT; }
+    $var: uint64 k <- 0;
+    out.id <- c.q[c.head].id; out.len <- c.q[c.head].len; out.data <- c.q[c.head].data; out.flags <- c.q[c.head].flags;
+    $while (k < 64) { out.pl[k] <- c.q[c.head].pl[k]; k += 1; }
+    c.head <- (c.head + 1) % 8; c.len -= 1; $ret 0;
+}
+$fn:"can_bus_controller_statistics"(&CanCtl c) -> uint64 { $ret c.sent; }
+$fn:"can_bus_controller_restart_from_bus_off"(&CanCtl c) -> int64 { c.tec <- 0; c.rec <- 0; $ret 0; }
+
+# GPIO: 32 pins, a port word, edge callbacks, drive modes, an event log of input edges and a debounce filter with virtual time (microseconds)
+$struct: GpioPort {
+    uint64 out; uint64 level; uint64 dir; uint64 claimed; Arr[fn(uint64) -> uint64:32] cb; uint64 armed; uint64 edges;
+    uint64 open_drain; uint64 open_source; Arr[uint8:32] speed; Arr[uint64:32] debounce; uint64 now_us;
+    uint64 pend_mask; uint64 pend_val; Arr[uint64:32] pend_since; uint64 glitches;
+    Arr[uint64:16] ev_pin; Arr[uint64:16] ev_level; Arr[uint64:16] ev_t; uint64 ev_head; uint64 ev_len; uint64 ev_lost;
+    Arr[uint64:16] sc_t; Arr[uint64:16] sc_pin; Arr[uint64:16] sc_v; uint64 sc_n;
+}
+$const: uint64 GPIO_EDGE_RISING <- 1;
+$const: uint64 GPIO_EDGE_FALLING <- 2;
+$const: uint64 GPIO_EDGE_BOTH <- 3;
+$const: uint64 GPIO_DRIVE_PUSH_PULL <- 0;
+$const: uint64 GPIO_DRIVE_OPEN_DRAIN <- 1;
+$const: uint64 GPIO_DRIVE_OPEN_SOURCE <- 2;
+$fn:"gpio_port_init"(&GpioPort g) -> int64 {
+    $var: uint64 i <- 0;
+    g.out <- 0; g.level <- 0; g.dir <- 0; g.claimed <- 0; g.armed <- 0; g.edges <- 0; g.open_drain <- 0; g.open_source <- 0; g.now_us <- 0; g.pend_mask <- 0; g.pend_val <- 0; g.glitches <- 0;
+    g.ev_head <- 0; g.ev_len <- 0; g.ev_lost <- 0; g.sc_n <- 0;
+    $while (i < 32) { g.speed[i] <- 0; g.debounce[i] <- 0; g.pend_since[i] <- 0; i += 1; }
+    $ret 0;
+}
+$fn:"gpio_pin_configure"(&GpioPort g, uint64 pin, bool output) -> int64 {
+    $if (pin >= 32) { $ret ERR_BUS_INVALID_CONFIG; }
+    $if ((g.claimed & (1 <&s pin)) != 0) { $ret ERR_BUS_PIN_IN_USE; }
+    g.claimed |= 1 <&s pin; $if (output) { g.dir |= 1 <&s pin; } $ret 0;
+}
+$fn:"gpio_pin_write"(&GpioPort g, uint64 pin, bool v) -> int64 {
+    $if (pin >= 32 || (g.dir & (1 <&s pin)) == 0) { $ret ERR_BUS_WRONG_MODE; }
+    $if (v) { g.out |= 1 <&s pin; } $else { g.out &= (1 <&s pin) ^ 0xFFFFFFFF; }
+    $ret 0;
+}
+$fn:"gpio_pin_set_high"(&GpioPort g, uint64 pin) -> int64 { $ret gpio_pin_write(g, pin, true); }
+$fn:"gpio_pin_set_low"(&GpioPort g, uint64 pin) -> int64 { $ret gpio_pin_write(g, pin, false); }
+$fn:"gpio_pin_toggle"(&GpioPort g, uint64 pin) -> int64 { $if (pin >= 32) { $ret ERR_BUS_INVALID_CONFIG; } $ret gpio_pin_write(g, pin, (g.out & (1 <&s pin)) == 0); }
+# the level on the line of an output pin: push-pull drives both levels, open drain drives only low and open source only high; a released line follows the external level
+$fn:"gpio_line_level"(&GpioPort g, uint64 pin) -> uint64 {
+    $var: uint64 bit <- 1 <&s pin; $var: uint64 ext <- (g.level >&s pin) & 1; $var: uint64 o <- (g.out >&s pin) & 1;
+    $if ((g.dir & bit) == 0) { $ret ext; }
+    $if ((g.open_drain & bit) != 0) { $if (o == 0) { $ret 0; } $ret ext; }
+    $if ((g.open_source & bit) != 0) { $if (o == 1) { $ret 1; } $ret ext; }
+    $ret o;
+}
+$fn:"gpio_pin_read"(&GpioPort g, uint64 pin) -> BusRes[uint64] {
+    $if (pin >= 32 || (g.claimed & (1 <&s pin)) == 0) { $ret BusRes[uint64]::Err(ERR_BUS_WRONG_MODE); }
+    $ret BusRes[uint64]::Ok(gpio_line_level(g, pin));
+}
+$fn:"gpio_pin_release"(&GpioPort g, uint64 pin) -> int64 {
+    $var: uint64 m <- (1 <&s pin) ^ 0xFFFFFFFF;
+    g.claimed &= m; g.dir &= m; g.armed &= m; g.open_drain &= m; g.open_source &= m; g.pend_mask &= m; g.speed[pin] <- 0; g.debounce[pin] <- 0; $ret 0;
+}
+$fn:"gpio_pin_attach_interrupt"(&GpioPort g, uint64 pin, fn(uint64) -> uint64 f) -> int64 { $if (pin >= 32) { $ret ERR_BUS_INVALID_CONFIG; } g.cb[pin] <- f; g.armed |= 1 <&s pin; $ret 0; }
+$fn:"gpio_pin_detach_interrupt"(&GpioPort g, uint64 pin) -> int64 { g.armed &= (1 <&s pin) ^ 0xFFFFFFFF; $ret 0; }
+# commit a level change of an input line at time t: log the edge, call the armed callback
+$fn:"gpio_apply_level"(&GpioPort g, uint64 pin, bool v, uint64 t) -> int64 {
+    $var: uint64 old <- (g.level >&s pin) & 1; $var: uint64 nv <- 0; $var: uint64 sink <- 0;
+    $if (v) { nv <- 1; }
+    $if (v) { g.level |= 1 <&s pin; } $else { g.level &= (1 <&s pin) ^ 0xFFFFFFFF; }
+    $if (old == nv) { $ret 0; }
+    $if (g.ev_len == 16) { g.ev_head <- (g.ev_head + 1) % 16; g.ev_len -= 1; g.ev_lost += 1; }
+    g.ev_pin[(g.ev_head + g.ev_len) % 16] <- pin; g.ev_level[(g.ev_head + g.ev_len) % 16] <- nv; g.ev_t[(g.ev_head + g.ev_len) % 16] <- t; g.ev_len += 1;
+    $if ((g.armed & (1 <&s pin)) != 0) { $var: fn(uint64) -> uint64 cbf <- g.cb[pin]; sink <- cbf(nv); g.edges += 1; }
+    $ret 0;
+}
+# drive an input line from outside: with a debounce time the change is only committed after the new level has been stable for that long (gpio_sim_advance), a change back before that is a rejected glitch
+$fn:"gpio_sim_drive"(&GpioPort g, uint64 pin, bool v) -> int64 {
+    $var: uint64 cur <- (g.level >&s pin) & 1; $var: uint64 nv <- 0; $var: uint64 bit <- 1 <&s pin;
+    $if (pin >= 32) { $ret ERR_BUS_INVALID_CONFIG; }
+    $if (v) { nv <- 1; }
+    $if (g.debounce[pin] == 0) { $ret gpio_apply_level(g, pin, v, g.now_us); }
+    $if ((g.pend_mask & bit) != 0) {
+        $if (((g.pend_val >&s pin) & 1) == nv) { $ret 0; }
+        g.pend_mask &= bit ^ 0xFFFFFFFF; g.glitches += 1; $ret 0;
+    }
+    $if (cur == nv) { $ret 0; }
+    g.pend_mask |= bit; g.pend_since[pin] <- g.now_us;
+    $if (v) { g.pend_val |= bit; } $else { g.pend_val &= bit ^ 0xFFFFFFFF; }
+    $ret 0;
+}
+# move the virtual time to t and commit every debounced change that has been stable long enough (the event time is the end of the debounce interval)
+$fn:"gpio_sim_advance"(&GpioPort g, uint64 t) -> int64 {
+    $var: uint64 pin <- 0; $var: uint64 done_t <- 0;
+    $while (pin < 32) {
+        $if ((g.pend_mask & (1 <&s pin)) != 0) {
+            done_t <- g.pend_since[pin] + g.debounce[pin];
+            $if (done_t <= t) { g.pend_mask &= (1 <&s pin) ^ 0xFFFFFFFF; gpio_apply_level(g, pin, ((g.pend_val >&s pin) & 1) == 1, done_t); }
+        }
+        pin += 1;
+    }
+    $if (t > g.now_us) { g.now_us <- t; }
+    $ret 0;
+}
+$fn:"gpio_port_read_all"(&GpioPort g) -> uint64 {
+    $var: uint64 pin <- 0; $var: uint64 w <- 0;
+    $while (pin < 32) { w |= gpio_line_level(g, pin) <&s pin; pin += 1; }
+    $ret w;
+}
+$fn:"gpio_port_write_masked"(&GpioPort g, uint64 mask, uint64 val) -> int64 {
+    $if ((mask & (g.dir ^ 0xFFFFFFFF)) != 0) { $ret ERR_BUS_WRONG_MODE; }
+    g.out <- (g.out & (mask ^ 0xFFFFFFFF)) | (val & mask); $ret 0;
+}
+
+# PWM: duty as a float64 ratio 0..1 over max steps
+$struct: PwmCh { bool open; bool on; float64 duty; float64 freq_hz; uint64 steps; }
+$fn:"pwm_channel_open"(&PwmCh p, float64 freq_hz, uint64 steps) -> int64 {
+    $if (freq_hz <= 0.0 || steps < 2) { $ret ERR_BUS_PWM_RANGE; }
+    p.open <- true; p.on <- false; p.duty <- 0.0; p.freq_hz <- freq_hz; p.steps <- steps; $ret 0;
+}
+$fn:"pwm_channel_set_duty"(&PwmCh p, float64 duty) -> int64 { $if (duty < 0.0 || duty > 1.0) { $ret ERR_BUS_PWM_RANGE; } p.duty <- duty; $ret 0; }
+$fn:"pwm_channel_set_frequency"(&PwmCh p, float64 f) -> int64 { $if (f <= 0.0) { $ret ERR_BUS_PWM_RANGE; } p.freq_hz <- f; $ret 0; }
+$fn:"pwm_channel_enable"(&PwmCh p) -> int64 { p.on <- true; $ret 0; }
+$fn:"pwm_channel_disable"(&PwmCh p) -> int64 { p.on <- false; $ret 0; }
+$fn:"pwm_channel_max_duty_steps"(&PwmCh p) -> uint64 { $ret p.steps; }
+# the compare register value for the current duty
+$fn:"pwm_channel_compare_value"(&PwmCh p) -> uint64 { $ret (p.duty * ((p.steps - 1) as float64)) as uint64; }

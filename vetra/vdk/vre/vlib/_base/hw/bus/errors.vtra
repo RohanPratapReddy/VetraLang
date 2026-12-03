@@ -1,0 +1,83 @@
+$lang: 6;
+# errors.vtra : typed error codes of $std::bus (band E10280..E10329), messages and classification.
+
+$const: int64 ERR_BUS_NO_DEVICE <- 10280;
+$const: int64 ERR_BUS_NACK_ON_DATA <- 10281;
+$const: int64 ERR_BUS_ARBITRATION_LOST <- 10282;
+$const: int64 ERR_BUS_CLOCK_STRETCH_TIMEOUT <- 10283;
+$const: int64 ERR_BUS_BUS_BUSY <- 10284;
+$const: int64 ERR_BUS_TIMEOUT <- 10285;
+$const: int64 ERR_BUS_OVERRUN <- 10286;
+$const: int64 ERR_BUS_UNDERRUN <- 10287;
+$const: int64 ERR_BUS_FRAMING <- 10288;
+$const: int64 ERR_BUS_PARITY <- 10289;
+$const: int64 ERR_BUS_BREAK_DETECTED <- 10290;
+$const: int64 ERR_BUS_CRC <- 10291;
+$const: int64 ERR_BUS_BIT_STUFFING <- 10292;
+$const: int64 ERR_BUS_BUS_OFF <- 10293;
+$const: int64 ERR_BUS_INVALID_ADDRESS <- 10294;
+$const: int64 ERR_BUS_INVALID_CONFIG <- 10295;
+$const: int64 ERR_BUS_BUFFER_TOO_LARGE <- 10296;
+$const: int64 ERR_BUS_PIN_IN_USE <- 10297;
+$const: int64 ERR_BUS_PERMISSION_DENIED <- 10298;
+$const: int64 ERR_BUS_NOT_SUPPORTED <- 10299;
+$const: int64 ERR_BUS_DEVICE_CLOSED <- 10300;
+$const: int64 ERR_BUS_IO <- 10301;
+$const: int64 ERR_BUS_FORM_ERROR <- 10302;
+$const: int64 ERR_BUS_ACK_ERROR <- 10303;
+$const: int64 ERR_BUS_DMA_FAULT <- 10304;
+$const: int64 ERR_BUS_SLAVE_ADDR_COLLISION <- 10305;
+$const: int64 ERR_BUS_IBI_OVERFLOW <- 10306;
+$const: int64 ERR_BUS_CS_CONFLICT <- 10307;
+$const: int64 ERR_BUS_RS485_COLLISION <- 10308;
+$const: int64 ERR_BUS_LINE_NOISE <- 10309;
+$const: int64 ERR_BUS_WRONG_MODE <- 10310;
+$const: int64 ERR_BUS_QSPI_XIP_ACTIVE <- 10311;
+$const: int64 ERR_BUS_DEVICE_REMOVED <- 10312;
+$const: int64 ERR_BUS_PWM_RANGE <- 10313;
+
+$fn:"bus_error_message"(int64 code) -> str {
+    $switch (code) {
+        $case 10280: { $ret "ERR_BUS_NO_DEVICE"; }
+        $case 10281: { $ret "ERR_BUS_NACK_ON_DATA"; }
+        $case 10282: { $ret "ERR_BUS_ARBITRATION_LOST"; }
+        $case 10283: { $ret "ERR_BUS_CLOCK_STRETCH_TIMEOUT"; }
+        $case 10284: { $ret "ERR_BUS_BUS_BUSY"; }
+        $case 10285: { $ret "ERR_BUS_TIMEOUT"; }
+        $case 10286: { $ret "ERR_BUS_OVERRUN"; }
+        $case 10287: { $ret "ERR_BUS_UNDERRUN"; }
+        $case 10288: { $ret "ERR_BUS_FRAMING"; }
+        $case 10289: { $ret "ERR_BUS_PARITY"; }
+        $case 10290: { $ret "ERR_BUS_BREAK_DETECTED"; }
+        $case 10291: { $ret "ERR_BUS_CRC"; }
+        $case 10292: { $ret "ERR_BUS_BIT_STUFFING"; }
+        $case 10293: { $ret "ERR_BUS_BUS_OFF"; }
+        $case 10294: { $ret "ERR_BUS_INVALID_ADDRESS"; }
+        $case 10295: { $ret "ERR_BUS_INVALID_CONFIG"; }
+        $case 10296: { $ret "ERR_BUS_BUFFER_TOO_LARGE"; }
+        $case 10297: { $ret "ERR_BUS_PIN_IN_USE"; }
+        $case 10298: { $ret "ERR_BUS_PERMISSION_DENIED"; }
+        $case 10299: { $ret "ERR_BUS_NOT_SUPPORTED"; }
+        $case 10300: { $ret "ERR_BUS_DEVICE_CLOSED"; }
+        $case 10301: { $ret "ERR_BUS_IO"; }
+        $case 10302: { $ret "ERR_BUS_FORM_ERROR"; }
+        $case 10303: { $ret "ERR_BUS_ACK_ERROR"; }
+        $case 10304: { $ret "ERR_BUS_DMA_FAULT"; }
+        $case 10305: { $ret "ERR_BUS_SLAVE_ADDR_COLLISION"; }
+        $case 10306: { $ret "ERR_BUS_IBI_OVERFLOW"; }
+        $case 10307: { $ret "ERR_BUS_CS_CONFLICT"; }
+        $case 10308: { $ret "ERR_BUS_RS485_COLLISION"; }
+        $case 10309: { $ret "ERR_BUS_LINE_NOISE"; }
+        $case 10310: { $ret "ERR_BUS_WRONG_MODE"; }
+        $case 10311: { $ret "ERR_BUS_QSPI_XIP_ACTIVE"; }
+        $case 10312: { $ret "ERR_BUS_DEVICE_REMOVED"; }
+        $case 10313: { $ret "ERR_BUS_PWM_RANGE"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+$fn:"bus_error_known"(int64 code) -> bool { $ret bus_error_message(code) != ""; }
+
+$fn:"bus_error_is_retryable"(int64 code) -> bool {
+    $ret code == ERR_BUS_ARBITRATION_LOST || code == ERR_BUS_BUS_BUSY || code == ERR_BUS_TIMEOUT || code == ERR_BUS_CLOCK_STRETCH_TIMEOUT || code == ERR_BUS_DMA_FAULT;
+}

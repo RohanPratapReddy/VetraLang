@@ -1,0 +1,149 @@
+$lang: 6;
+# executor.vtra : deterministic cycle model of the pipelined executor over a trace of packed instructions (the op, rd, ra, rb, imm word of model). Modes: 0 unpipelined (five cycles per instruction),
+# 1 in-order five stage (IF ID EX MEM WB: one issue per cycle, RAW stalls; with forwarding an ALU result is usable next cycle and a load result one bubble later, without forwarding three cycles after issue),
+# 2 superscalar (issue_width in-order dispatches per cycle into a reorder buffer of rob_entries, out of order issue limited by the per cycle ports, in order commit of commit_width per cycle).
+# Latencies: ALU and control 1, load 3, multiply 3, divide 8, vector 4. Ports per cycle: alu_ports for integer work, two for loads and stores, one for vector work. A wait longer than the watchdog
+# (at most 200 cycles) answers ERR_ENGINE_PIPELINE_HAZARD_TIMEOUT; a configuration outside its range answers ERR_ENGINE_REGISTER_OUT_OF_RANGE (the band has no configuration code). Registers 0..31 are the general registers, 32..39 the vector registers; the trace carries no branch outcomes (flush_speculative models a mispredict).
+$import: ../errors;
+$import: ../logic;
+$import: ../model;
+
+$struct: PipeExec {
+    uint64 mode; uint64 issue_width; bool forwarding; uint64 alu_ports; uint64 rob_entries; uint64 commit_width; uint64 penalty; uint64 watchdog;
+    uint64 cycles; uint64 retired; uint64 stalls_raw; uint64 stalls_struct; uint64 flushes; uint64 mispredicts; uint64 epoch;
+    Arr[uint64:40] ready;
+    Arr[uint64:256] tag; Arr[uint64:256] slots; Arr[uint64:256] mem; Arr[uint64:256] vec; Arr[uint64:256] alu;
+    Arr[uint64:128] rob_ret; Arr[uint64:8] commit_ret;
+    uint64 seq; uint64 disp_cycle; uint64 disp_count; uint64 last_issue; uint64 last_retire; uint64 floor;
+}
+$fn:"pipelined_vpu_executor_new"(&PipeExec p, uint64 mode, uint64 issue_width, bool forwarding, uint64 alu_ports, uint64 rob_entries, uint64 commit_width, uint64 penalty, uint64 watchdog) -> int64 {
+    $var: uint64 i <- 0;
+    $if (mode > 2 || issue_width == 0 || issue_width > 16 || alu_ports == 0 || alu_ports > 16 || rob_entries == 0 || rob_entries > 128 || commit_width == 0 || commit_width > 8 || watchdog == 0 || watchdog > 200) { $ret ERR_ENGINE_REGISTER_OUT_OF_RANGE; }
+    p.mode <- mode; p.issue_width <- issue_width; p.forwarding <- forwarding; p.alu_ports <- alu_ports; p.rob_entries <- rob_entries; p.commit_width <- commit_width; p.penalty <- penalty; p.watchdog <- watchdog;
+    p.cycles <- 0; p.retired <- 0; p.stalls_raw <- 0; p.stalls_struct <- 0; p.flushes <- 0; p.mispredicts <- 0; p.epoch <- 0;
+    i <- 0; $while (i < 40) { p.ready[i] <- 0; i += 1; }
+    i <- 0; $while (i < 256) { p.tag[i] <- 0xFFFFFFFFFFFFFFFF; p.slots[i] <- 0; p.mem[i] <- 0; p.vec[i] <- 0; p.alu[i] <- 0; i += 1; }
+    i <- 0; $while (i < 128) { p.rob_ret[i] <- 0; i += 1; }
+    i <- 0; $while (i < 8) { p.commit_ret[i] <- 0; i += 1; }
+    p.seq <- 0; p.disp_cycle <- 0; p.disp_count <- 0; p.last_issue <- 0; p.last_retire <- 0; p.floor <- 0;
+    $ret 0;
+}
+# destination and sources of an instruction word as register numbers, or -1
+$fn:"pipe_dest"(uint64 w) -> int64 {
+    $var: uint64 op <- w & 255; $var: uint64 rd <- (w >&s 8) & 255;
+    $if ((op >= 1 && op <= 5) || op == 11) { $ret rd as int64; }
+    $if (op == 13 || op == 14 || op == 15) { $ret 32 + (rd & 7) as int64; }
+    $if (op >= 128) { $ret (rd & 31) as int64; }
+    $ret 0 - 1;
+}
+$fn:"pipe_src_one"(uint64 w) -> int64 {
+    $var: uint64 op <- w & 255; $var: uint64 ra <- (w >&s 16) & 255;
+    $if ((op >= 1 && op <= 4) || op == 7 || op == 11 || op == 12) { $ret ra as int64; }
+    $if (op == 13 || op == 14) { $ret 32 + (ra & 7) as int64; }
+    $if (op >= 128) { $ret (ra & 31) as int64; }
+    $ret 0 - 1;
+}
+$fn:"pipe_src_two"(uint64 w) -> int64 {
+    $var: uint64 op <- w & 255; $var: uint64 rb <- (w >&s 24) & 255; $var: uint64 rd <- (w >&s 8) & 255;
+    $if (op >= 1 && op <= 4) { $ret rb as int64; }
+    $if (op == 12) { $ret rd as int64; }
+    $if (op == 13 || op == 14) { $ret 32 + (rb & 7) as int64; }
+    $if (op >= 128) { $ret (rb & 31) as int64; }
+    $ret 0 - 1;
+}
+$fn:"pipe_latency"(uint64 op) -> uint64 { $if (op == 3 || op == 11) { $ret 3; } $if (op == 4) { $ret 8; } $if (op == 13 || op == 14) { $ret 4; } $ret 1; }
+$fn:"pipe_ready_of"(&PipeExec p, int64 r) -> uint64 { $if (r < 0) { $ret 0; } $ret p.ready[r as uint64]; }
+$fn:"pipe_bad_word"(uint64 w) -> bool {
+    $var: uint64 op <- w & 255;
+    $if (op >= 16 && op < 128) { $ret true; }
+    $if (op < 16 && (((w >&s 8) & 255) >= 32 || ((w >&s 16) & 255) >= 32 || ((w >&s 24) & 255) >= 32)) { $ret true; }
+    $ret false;
+}
+# resource ring slot of a cycle; a stale tag resets the slot
+$fn:"pipe_slot"(&PipeExec p, uint64 cycle) -> uint64 {
+    $var: uint64 s <- cycle % 256;
+    $if (p.tag[s] != cycle) { p.tag[s] <- cycle; p.slots[s] <- 0; p.mem[s] <- 0; p.vec[s] <- 0; p.alu[s] <- 0; }
+    $ret s;
+}
+$fn:"pipe_port_free"(&PipeExec p, uint64 s, uint64 op) -> bool {
+    $if (p.slots[s] >= p.issue_width) { $ret false; }
+    $if (op == 11 || op == 12) { $ret p.mem[s] < 2; }
+    $if (op == 13 || op == 14 || op == 15) { $ret p.vec[s] < 1; }
+    $ret p.alu[s] < p.alu_ports;
+}
+$fn:"pipe_port_take"(&PipeExec p, uint64 s, uint64 op) -> int64 {
+    p.slots[s] += 1;
+    $if (op == 11 || op == 12) { p.mem[s] += 1; $ret 0; }
+    $if (op == 13 || op == 14 || op == 15) { p.vec[s] += 1; $ret 0; }
+    p.alu[s] += 1; $ret 0;
+}
+$fn:"pipelined_vpu_executor_dispatch_batch"(&PipeExec p, &[uint64] ops) -> EngRes[uint64] {
+    $var: uint64 i <- 0; $var: uint64 w <- 0; $var: uint64 op <- 0; $var: int64 d <- 0; $var: int64 s1 <- 0; $var: int64 s2 <- 0; $var: uint64 rdy <- 0; $var: uint64 t <- 0; $var: uint64 s <- 0;
+    $var: uint64 lat <- 0; $var: uint64 comp <- 0; $var: uint64 ret <- 0; $var: uint64 avail <- 0; $var: uint64 dep_t <- 0; $var: bool delayed <- false;
+    $while (i < ops.len) { $if (pipe_bad_word(ops[i])) { $ret EngRes[uint64]::Err(ERR_ENGINE_INVALID_OPCODE); } i += 1; }
+    p.epoch += 1; i <- 0;
+    $while (i < ops.len) {
+        w <- ops[i]; op <- w & 255; d <- pipe_dest(w); s1 <- pipe_src_one(w); s2 <- pipe_src_two(w); lat <- pipe_latency(op);
+        rdy <- pipe_ready_of(p, s1); $if (pipe_ready_of(p, s2) > rdy) { rdy <- pipe_ready_of(p, s2); }
+        $if (p.mode == 0) {
+            p.cycles += 5; p.retired += 1; p.seq += 1; i += 1;
+        } $else {
+            $if (p.mode == 1) {
+                $if (p.seq == 0) { t <- p.floor; } $else { t <- p.last_issue + 1; }
+                $if (t < p.floor) { t <- p.floor; }
+                dep_t <- t;
+                $if (rdy > t) { t <- rdy; p.stalls_raw += t - dep_t; }
+                $if (t - dep_t > p.watchdog) { $ret EngRes[uint64]::Err(ERR_ENGINE_PIPELINE_HAZARD_TIMEOUT); }
+                p.last_issue <- t;
+                $if (d >= 0) {
+                    $if (p.forwarding) { avail <- t + lat; $if (op == 11) { avail <- t + 2; } $if (op != 3 && op != 4 && op != 11 && op != 13 && op != 14) { avail <- t + 1; } }
+                    $else { avail <- t + 2 + lat; $if (op == 11) { avail <- t + 3; } }
+                    p.ready[d as uint64] <- avail;
+                }
+                ret <- t + 4 + (lat - 1); $if (op == 11) { ret <- t + 4; }
+                $if (ret + 1 > p.cycles) { p.cycles <- ret + 1; }
+                p.retired += 1; p.seq += 1; i += 1;
+            } $else {
+                # superscalar: in order dispatch limited by width and by the reorder buffer, out of order issue, in order commit
+                $if (p.seq >= p.rob_entries) { $var: uint64 free_at <- p.rob_ret[(p.seq - p.rob_entries) % 128]; $if (free_at > p.disp_cycle) { p.disp_cycle <- free_at; p.disp_count <- 0; } }
+                $if (p.disp_cycle < p.floor) { p.disp_cycle <- p.floor; p.disp_count <- 0; }
+                $if (p.disp_count >= p.issue_width) { p.disp_cycle += 1; p.disp_count <- 0; }
+                p.disp_count += 1;
+                t <- p.disp_cycle; $if (rdy > t) { t <- rdy; p.stalls_raw += t - p.disp_cycle; }
+                delayed <- false; s <- pipe_slot(p, t);
+                $while (!pipe_port_free(p, s, op)) { t += 1; delayed <- true; s <- pipe_slot(p, t); $if (t - p.disp_cycle > p.watchdog) { $ret EngRes[uint64]::Err(ERR_ENGINE_PIPELINE_HAZARD_TIMEOUT); } }
+                $if (delayed) { p.stalls_struct += 1; }
+                $if (t - p.disp_cycle > p.watchdog) { $ret EngRes[uint64]::Err(ERR_ENGINE_PIPELINE_HAZARD_TIMEOUT); }
+                pipe_port_take(p, s, op);
+                comp <- t + lat;
+                $if (d >= 0) { p.ready[d as uint64] <- comp; }
+                ret <- comp; $if (p.last_retire > ret) { ret <- p.last_retire; }
+                $if (p.seq >= p.commit_width) { $var: uint64 prev <- p.commit_ret[(p.seq - p.commit_width) % 8]; $if (prev + 1 > ret) { ret <- prev + 1; } }
+                p.last_retire <- ret; p.rob_ret[p.seq % 128] <- ret; p.commit_ret[p.seq % 8] <- ret;
+                $if (ret + 1 > p.cycles) { p.cycles <- ret + 1; }
+                p.retired += 1; p.seq += 1; i += 1;
+            }
+        }
+    }
+    $ret EngRes[uint64]::Ok(ops.len);
+}
+# a mispredicted branch or trap: everything not retired is squashed, the front end restarts after the penalty and registers produced by squashed work are available again immediately
+$fn:"pipelined_vpu_executor_flush_speculative"(&PipeExec p, uint64 epoch) -> int64 {
+    $var: uint64 at <- 0; $var: uint64 i <- 0;
+    $if (epoch == 0 || epoch > p.epoch) { $ret ERR_ENGINE_INVALID_SNAPSHOT; }
+    at <- p.last_retire; $if (p.last_issue > at) { at <- p.last_issue; }
+    $if (p.mode == 2) { at <- p.last_retire; }
+    at += p.penalty;
+    p.floor <- at; p.disp_cycle <- at; p.disp_count <- 0;
+    i <- 0; $while (i < 40) { $if (p.ready[i] > at) { p.ready[i] <- at; } i += 1; }
+    $if (at + 1 > p.cycles) { p.cycles <- at + 1; }
+    p.flushes += 1; p.mispredicts += 1;
+    $ret 0;
+}
+$fn:"pipelined_vpu_executor_stats"(&PipeExec p, &[uint64] out) -> int64 {
+    $if (out.len < 8) { $ret ERR_ENGINE_INVALID_SNAPSHOT; }
+    out[0] <- p.cycles; out[1] <- p.retired;
+    $if (p.cycles == 0) { out[2] <- 0; } $else { out[2] <- (p.retired * 1000) // p.cycles; }
+    out[3] <- p.stalls_raw; out[4] <- p.stalls_struct; out[5] <- p.flushes; out[6] <- p.mispredicts; out[7] <- p.epoch;
+    $ret 0;
+}

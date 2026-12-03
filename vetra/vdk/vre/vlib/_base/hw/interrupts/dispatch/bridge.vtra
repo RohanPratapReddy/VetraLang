@@ -1,0 +1,124 @@
+$lang: 6;
+# bridge.vtra : the link from CPU traps to typed faults (docs/std/systems/std-interrupts-library.md section 7).
+# translate_cpu_trap maps an architecture trap to a POSIX signal number and the registered band error: x86 by vector (Linux arch/x86/kernel/traps.c: #DE #MF #XM SIGFPE, #OF #BR #GP #PF
+# #TS #CP SIGSEGV, #UD SIGILL, #DB #BP SIGTRAP, #NP #SS #AC SIGBUS; #DF #MC and NMI are fatal and carry the error id 8205 or 8208), RISC-V by mcause code (misaligned SIGBUS, access
+# and page faults SIGSEGV, illegal SIGILL, breakpoint SIGTRAP), AArch64 by ESR_EL1 exception class (instruction and data aborts SIGSEGV, PC and SP alignment SIGBUS, FP SIGFPE, BRK SIGTRAP,
+# unknown SIGILL, SError fatal), Cortex-M by exception number (HardFault and NMI fatal, MemManage SIGSEGV, BusFault SIGBUS, UsageFault SIGILL, DebugMonitor SIGTRAP).
+# A vector the table does not know is an invalid vector. A trap guard collects the trap an entry stub reports while a guarded body runs; the body is called, never unwound (the language
+# has no way to unwind from an asynchronous fault: docs/std/language-feature-requests.md), so a guarded body reports through raise_trap.
+$import: ../errors;
+$import: ../logic;
+
+$struct: FaultInfo { uint64 signal; uint64 error_id; uint64 fault_addr; uint64 vector; uint64 arch; bool fatal; uint64 error_code; }
+$struct: TrapGuard { bool active; bool tripped; FaultInfo info; uint64 runs; }
+$struct: DeadLetters { Arr[uint64:32] vec; Arr[uint64:32] code; uint64 n; uint64 dropped; }
+
+$fn:"fault_fill"(&FaultInfo f, uint64 signal, uint64 error_id, bool fatal, uint64 arch, uint64 vector, uint64 error_code, uint64 fault_addr) -> int64 {
+    f.signal <- signal; f.error_id <- error_id; f.fatal <- fatal; f.arch <- arch; f.vector <- vector; f.error_code <- error_code; f.fault_addr <- fault_addr;
+    $ret 0;
+}
+$fn:"isr_error_bridge_translate_cpu_trap"(uint64 arch, uint64 vector, uint64 error_code, uint64 fault_addr, &FaultInfo out) -> int64 {
+    $if (arch == INTR_ARCH_X86) {
+        $switch (vector) {
+            $case 0: { $ret fault_fill(out, 8, 0, false, arch, vector, error_code, 0); }
+            $case 16: { $ret fault_fill(out, 8, 0, false, arch, vector, error_code, 0); }
+            $case 19: { $ret fault_fill(out, 8, 0, false, arch, vector, error_code, 0); }
+            $case 1: { $ret fault_fill(out, 5, 0, false, arch, vector, error_code, 0); }
+            $case 3: { $ret fault_fill(out, 5, 0, false, arch, vector, error_code, 0); }
+            $case 2: { $ret fault_fill(out, 0, 8208, true, arch, vector, error_code, 0); }
+            $case 4: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, 0); }
+            $case 5: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, 0); }
+            $case 6: { $ret fault_fill(out, 4, 0, false, arch, vector, error_code, 0); }
+            $case 8: { $ret fault_fill(out, 0, 8205, true, arch, vector, error_code, 0); }
+            $case 10: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, 0); }
+            $case 11: { $ret fault_fill(out, 7, 0, false, arch, vector, error_code, 0); }
+            $case 12: { $ret fault_fill(out, 7, 0, false, arch, vector, error_code, 0); }
+            $case 13: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, 0); }
+            $case 14: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, fault_addr); }
+            $case 17: { $ret fault_fill(out, 7, 0, false, arch, vector, error_code, 0); }
+            $case 18: { $ret fault_fill(out, 0, 8208, true, arch, vector, error_code, 0); }
+            $case 21: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, 0); }
+            else: { $ret ERR_INTR_ARGUMENT_INVALID; }
+        }
+    }
+    $if (arch == INTR_ARCH_RISCV) {
+        $switch (vector) {
+            $case 0: { $ret fault_fill(out, 7, 0, false, arch, vector, error_code, fault_addr); }
+            $case 4: { $ret fault_fill(out, 7, 0, false, arch, vector, error_code, fault_addr); }
+            $case 6: { $ret fault_fill(out, 7, 0, false, arch, vector, error_code, fault_addr); }
+            $case 1: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, fault_addr); }
+            $case 5: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, fault_addr); }
+            $case 7: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, fault_addr); }
+            $case 12: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, fault_addr); }
+            $case 13: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, fault_addr); }
+            $case 15: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, fault_addr); }
+            $case 2: { $ret fault_fill(out, 4, 0, false, arch, vector, error_code, 0); }
+            $case 3: { $ret fault_fill(out, 5, 0, false, arch, vector, error_code, 0); }
+            else: { $ret ERR_INTR_ARGUMENT_INVALID; }
+        }
+    }
+    $if (arch == INTR_ARCH_AARCH64) {
+        $switch (vector) {
+            $case 0x00: { $ret fault_fill(out, 4, 0, false, arch, vector, error_code, 0); }
+            $case 0x20: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, fault_addr); }
+            $case 0x21: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, fault_addr); }
+            $case 0x24: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, fault_addr); }
+            $case 0x25: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, fault_addr); }
+            $case 0x22: { $ret fault_fill(out, 7, 0, false, arch, vector, error_code, fault_addr); }
+            $case 0x26: { $ret fault_fill(out, 7, 0, false, arch, vector, error_code, 0); }
+            $case 0x2C: { $ret fault_fill(out, 8, 0, false, arch, vector, error_code, 0); }
+            $case 0x3C: { $ret fault_fill(out, 5, 0, false, arch, vector, error_code, 0); }
+            $case 0x2F: { $ret fault_fill(out, 0, 8208, true, arch, vector, error_code, 0); }
+            else: { $ret ERR_INTR_ARGUMENT_INVALID; }
+        }
+    }
+    $if (arch == INTR_ARCH_CORTEX_M) {
+        $switch (vector) {
+            $case 2: { $ret fault_fill(out, 0, 8208, true, arch, vector, error_code, 0); }
+            $case 3: { $ret fault_fill(out, 0, 8208, true, arch, vector, error_code, 0); }
+            $case 4: { $ret fault_fill(out, 11, 0, false, arch, vector, error_code, fault_addr); }
+            $case 5: { $ret fault_fill(out, 7, 0, false, arch, vector, error_code, fault_addr); }
+            $case 6: { $ret fault_fill(out, 4, 0, false, arch, vector, error_code, 0); }
+            $case 12: { $ret fault_fill(out, 5, 0, false, arch, vector, error_code, 0); }
+            else: { $ret ERR_INTR_ARGUMENT_INVALID; }
+        }
+    }
+    $ret ERR_INTR_ARGUMENT_INVALID;
+}
+$fn:"isr_error_bridge_guard_new"(&TrapGuard g) -> int64 { g.active <- false; g.tripped <- false; g.runs <- 0; $ret 0; }
+# called by a trap entry stub while a guard is active; the translated fault is kept in the guard. Without an active guard the trap is unhandled.
+$fn:"isr_error_bridge_raise_trap"(&TrapGuard g, uint64 arch, uint64 vector, uint64 error_code, uint64 fault_addr) -> int64 {
+    $var: int64 r <- 0;
+    $if (!g.active) { $ret ERR_INTR_SIMULATOR_MISUSE; }
+    r <- isr_error_bridge_translate_cpu_trap(arch, vector, error_code, fault_addr, &g.info);
+    $if (r != 0) { $ret r; }
+    g.tripped <- true;
+    $ret 0;
+}
+# run body(arg) with the guard active: 0 and the body result when no trap was reported, ERR_INTR_HANDLER_FAILED when one was (details in g.info, result 0). Guards do not nest.
+$fn:"isr_error_bridge_run_trap_guarded"(&TrapGuard g, fn(uint64) -> uint64 body, uint64 arg, &uint64 result) -> int64 {
+    $var: uint64 v <- 0; $var: fn(uint64) -> uint64 f <- body;
+    $if (g.active) { *result <- 0; $ret ERR_INTR_SIMULATOR_MISUSE; }
+    g.active <- true; g.tripped <- false; g.runs += 1;
+    v <- f(arg);
+    g.active <- false;
+    $if (g.tripped) { *result <- 0; $ret ERR_INTR_HANDLER_FAILED; }
+    *result <- v;
+    $ret 0;
+}
+$fn:"isr_error_bridge_emit_dead_letter"(&DeadLetters d, uint64 vector_id, uint64 code) -> int64 {
+    $if (d.n == 32) { d.dropped += 1; $ret ERR_INTR_IRQ_RING_OVERFLOW; }
+    d.vec[d.n] <- vector_id; d.code[d.n] <- code; d.n += 1;
+    $ret 0;
+}
+# supervised bottom half (one for one): run work(arg); a nonzero answer restarts it up to max_restarts times; when the last attempt fails the vector and the code go to the dead letters
+$fn:"isr_error_bridge_isolate_bottom_half"(&DeadLetters d, uint64 vector_id, fn(uint64) -> uint64 work, uint64 arg, uint64 max_restarts) -> int64 {
+    $var: uint64 attempt <- 0; $var: uint64 r <- 0; $var: fn(uint64) -> uint64 f <- work;
+    $while (attempt <= max_restarts) {
+        r <- f(arg);
+        $if (r == 0) { $ret 0; }
+        attempt += 1;
+    }
+    isr_error_bridge_emit_dead_letter(d, vector_id, r);
+    $ret ERR_INTR_HANDLER_FAILED;
+}

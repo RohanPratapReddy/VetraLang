@@ -1,0 +1,55 @@
+$lang: 6;
+# errors.vtra : typed error codes of $std::engine (band E10360..E10379), messages and classification.
+
+$const: int64 ERR_ENGINE_INVALID_OPCODE <- 10360;
+$const: int64 ERR_ENGINE_REGISTER_OUT_OF_RANGE <- 10361;
+$const: int64 ERR_ENGINE_STACK_OVERFLOW <- 10362;
+$const: int64 ERR_ENGINE_STACK_UNDERFLOW <- 10363;
+$const: int64 ERR_ENGINE_DIVISION_BY_ZERO <- 10364;
+$const: int64 ERR_ENGINE_MEMORY_BOUNDS_FAULT <- 10365;
+$const: int64 ERR_ENGINE_JIT_ALLOC_FAILED <- 10366;
+$const: int64 ERR_ENGINE_JIT_COMPILE_FAILED <- 10367;
+$const: int64 ERR_ENGINE_DEOPT_SAFEPOINT_MISSING <- 10368;
+$const: int64 ERR_ENGINE_PIPELINE_HAZARD_TIMEOUT <- 10369;
+$const: int64 ERR_ENGINE_WX_VIOLATION <- 10370;
+$const: int64 ERR_ENGINE_PRIVILEGE_VIOLATION <- 10371;
+$const: int64 ERR_ENGINE_CYCLE_LIMIT_EXCEEDED <- 10372;
+$const: int64 ERR_ENGINE_UNALIGNED_ACCESS <- 10373;
+$const: int64 ERR_ENGINE_CODE_CACHE_FULL <- 10374;
+$const: int64 ERR_ENGINE_INVALID_SNAPSHOT <- 10375;
+$const: int64 ERR_ENGINE_DEOPT_STORM <- 10376;
+$const: int64 ERR_ENGINE_IC_TABLE_FULL <- 10377;
+$const: int64 ERR_ENGINE_VERIFY_FAILED <- 10378;
+$const: int64 ERR_ENGINE_HALTED <- 10379;
+
+$fn:"engine_error_message"(int64 code) -> str {
+    $switch (code) {
+        $case 10360: { $ret "ERR_ENGINE_INVALID_OPCODE"; }
+        $case 10361: { $ret "ERR_ENGINE_REGISTER_OUT_OF_RANGE"; }
+        $case 10362: { $ret "ERR_ENGINE_STACK_OVERFLOW"; }
+        $case 10363: { $ret "ERR_ENGINE_STACK_UNDERFLOW"; }
+        $case 10364: { $ret "ERR_ENGINE_DIVISION_BY_ZERO"; }
+        $case 10365: { $ret "ERR_ENGINE_MEMORY_BOUNDS_FAULT"; }
+        $case 10366: { $ret "ERR_ENGINE_JIT_ALLOC_FAILED"; }
+        $case 10367: { $ret "ERR_ENGINE_JIT_COMPILE_FAILED"; }
+        $case 10368: { $ret "ERR_ENGINE_DEOPT_SAFEPOINT_MISSING"; }
+        $case 10369: { $ret "ERR_ENGINE_PIPELINE_HAZARD_TIMEOUT"; }
+        $case 10370: { $ret "ERR_ENGINE_WX_VIOLATION"; }
+        $case 10371: { $ret "ERR_ENGINE_PRIVILEGE_VIOLATION"; }
+        $case 10372: { $ret "ERR_ENGINE_CYCLE_LIMIT_EXCEEDED"; }
+        $case 10373: { $ret "ERR_ENGINE_UNALIGNED_ACCESS"; }
+        $case 10374: { $ret "ERR_ENGINE_CODE_CACHE_FULL"; }
+        $case 10375: { $ret "ERR_ENGINE_INVALID_SNAPSHOT"; }
+        $case 10376: { $ret "ERR_ENGINE_DEOPT_STORM"; }
+        $case 10377: { $ret "ERR_ENGINE_IC_TABLE_FULL"; }
+        $case 10378: { $ret "ERR_ENGINE_VERIFY_FAILED"; }
+        $case 10379: { $ret "ERR_ENGINE_HALTED"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+$fn:"engine_error_known"(int64 code) -> bool { $ret engine_error_message(code) != ""; }
+
+$fn:"engine_error_is_recoverable"(int64 code) -> bool {
+    $ret code == ERR_ENGINE_CYCLE_LIMIT_EXCEEDED || code == ERR_ENGINE_CODE_CACHE_FULL || code == ERR_ENGINE_IC_TABLE_FULL || code == ERR_ENGINE_DEOPT_STORM || code == ERR_ENGINE_JIT_COMPILE_FAILED;
+}

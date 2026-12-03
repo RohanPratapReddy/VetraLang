@@ -1,0 +1,65 @@
+$lang: 6;
+# snapshot.vtra : full state snapshot of the processor and its guest memory as 146 words (little endian CRC-32 of the first 145 words in the last one).
+# Layout: 0 magic, 1 version (1), 2 word count, 3 pc, 4 flags, 5 cycles, 6 budget, 7 depth, 8 max depth, 9 halted, 10 steps, 11 opcode set, 12..43 gpr, 44..51 vector registers (float64 bits),
+# 52..67 return stack, 68 region count, 69..72 base, 73..76 size, 77..80 protection, 81..144 memory (512 bytes as 64 words), 145 CRC.
+# Restore checks everything first and then applies; registered opcode closures are not part of a snapshot, so the restored opcode set is the part of the saved set that is registered now.
+$import: ../errors;
+$import: ../logic;
+$import: ../model;
+
+$const: uint64 ENGINE_SNAP_WORDS <- 146;
+$const: uint64 ENGINE_SNAP_MAGIC <- 0x5650555F534E4150;
+$fn:"engine_f64_bits"(float64 x) -> uint64 { $var: float64 v <- x; $var: &uint64 p <- (&v) as &uint64; $ret *p; }
+$fn:"engine_f64_from_bits"(uint64 b) -> float64 { $var: uint64 v <- b; $var: &float64 p <- (&v) as &float64; $ret *p; }
+# CRC-32 (IEEE, reflected, init and final xor all ones) over the little endian bytes of the words
+$fn:"engine_crc_words"(&[uint64] w, uint64 count) -> uint64 {
+    $var: uint64 crc <- 0xFFFFFFFF; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 b <- 0; $var: uint64 bit <- 0;
+    $while (i < count) {
+        k <- 0;
+        $while (k < 8) {
+            b <- (w[i] >&s (8 * k)) & 255; crc <- crc ^ b; bit <- 0;
+            $while (bit < 8) { $if ((crc & 1) != 0) { crc <- (crc >&s 1) ^ 0xEDB88320; } $else { crc <- crc >&s 1; } bit += 1; }
+            k += 1;
+        }
+        i += 1;
+    }
+    $ret (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;
+}
+$fn:"virtual_processor_snapshot_full"(&Vpu v, &GuestMem g, &[uint64] out) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 w <- 0;
+    $if (out.len < ENGINE_SNAP_WORDS) { $ret ERR_ENGINE_INVALID_SNAPSHOT; }
+    out[0] <- ENGINE_SNAP_MAGIC; out[1] <- 1; out[2] <- ENGINE_SNAP_WORDS; out[3] <- v.pc; out[4] <- v.flags; out[5] <- v.cycles; out[6] <- v.budget; out[7] <- v.depth; out[8] <- v.max_depth;
+    $if (v.halted) { out[9] <- 1; } $else { out[9] <- 0; }
+    out[10] <- v.steps; out[11] <- v.custom_set;
+    i <- 0; $while (i < 32) { out[12 + i] <- v.gpr[i]; i += 1; }
+    i <- 0; $while (i < 8) { out[44 + i] <- engine_f64_bits(v.vr[i]); i += 1; }
+    i <- 0; $while (i < 16) { out[52 + i] <- v.ret_stack[i]; i += 1; }
+    out[68] <- g.n;
+    i <- 0; $while (i < 4) { out[69 + i] <- g.base[i]; out[73 + i] <- g.size[i]; out[77 + i] <- g.prot[i]; i += 1; }
+    i <- 0;
+    $while (i < 64) { w <- 0; k <- 0; $while (k < 8) { w |= (g.b[8 * i + k] as uint64) <&s (8 * k); k += 1; } out[81 + i] <- w; i += 1; }
+    out[145] <- engine_crc_words(out, 145);
+    $ret 0;
+}
+$fn:"virtual_processor_restore_full"(&Vpu v, &GuestMem g, &[uint64] src) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 w <- 0;
+    $if (src.len < ENGINE_SNAP_WORDS) { $ret ERR_ENGINE_INVALID_SNAPSHOT; }
+    $if (src[0] != ENGINE_SNAP_MAGIC || src[1] != 1 || src[2] != ENGINE_SNAP_WORDS) { $ret ERR_ENGINE_INVALID_SNAPSHOT; }
+    $if (src[145] != engine_crc_words(src, 145)) { $ret ERR_ENGINE_INVALID_SNAPSHOT; }
+    $if (src[7] > 16 || src[8] > 16 || src[7] > src[8] || src[9] > 1 || src[68] > 4) { $ret ERR_ENGINE_INVALID_SNAPSHOT; }
+    i <- 0;
+    $while (i < src[68]) {
+        $if (src[69 + i] > 512 || src[73 + i] > 512 - src[69 + i] || engine_wx_check(src[77 + i]) != 0) { $ret ERR_ENGINE_INVALID_SNAPSHOT; }
+        i += 1;
+    }
+    v.pc <- src[3]; v.flags <- src[4]; v.cycles <- src[5]; v.budget <- src[6]; v.depth <- src[7]; v.max_depth <- src[8]; v.halted <- src[9] == 1; v.steps <- src[10];
+    v.custom_set <- src[11] & v.custom_set;
+    i <- 0; $while (i < 32) { v.gpr[i] <- src[12 + i]; i += 1; }
+    i <- 0; $while (i < 8) { v.vr[i] <- engine_f64_from_bits(src[44 + i]); i += 1; }
+    i <- 0; $while (i < 16) { v.ret_stack[i] <- src[52 + i]; i += 1; }
+    g.n <- src[68];
+    i <- 0; $while (i < 4) { g.base[i] <- src[69 + i]; g.size[i] <- src[73 + i]; g.prot[i] <- src[77 + i]; i += 1; }
+    i <- 0;
+    $while (i < 64) { w <- src[81 + i]; k <- 0; $while (k < 8) { g.b[8 * i + k] <- ((w >&s (8 * k)) & 255) as uint8; k += 1; } i += 1; }
+    $ret 0;
+}

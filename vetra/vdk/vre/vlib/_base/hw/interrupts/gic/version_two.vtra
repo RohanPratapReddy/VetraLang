@@ -1,0 +1,64 @@
+$lang: 6;
+# version_two.vtra : GICv2 (ARM IHI 0048B). Distributor GICD: CTLR 0x000 (bit 0 enable), TYPER 0x004 (bits 4:0 ITLinesNumber: 32 * (n + 1) interrupt IDs),
+# ISENABLER 0x100, ICENABLER 0x180 (one bit per ID, write 1), IPRIORITYR 0x400 (a byte per ID), ITARGETSR 0x800 (a byte per ID, SPIs only), ICFGR 0xC00 (two bits per ID, bit 1 edge),
+# SGIR 0xF00 (bits 3:0 SGI ID, 23:16 CPU target list, 25:24 target list filter). CPU interface GICC: CTLR 0x00, PMR 0x04, IAR 0x0C (bits 9:0 ID, 12:10 source CPU), EOIR 0x10.
+# IDs 1020 to 1023 are special (1023 means spurious).
+$import: ../errors;
+$import: ../regbus;
+
+$struct: GicV2 { uint64 ids; bool ready; }
+$const: uint64 GICV2_SPURIOUS <- 1023;
+
+$fn:"gic_v2_controller_init"(&RegBus gicd, &RegBus gicc, &GicV2 g) -> int64 {
+    $var: uint64 typer <- 0; $var: uint64 ids <- 0; $var: uint64 i <- 0; $var: int64 r <- 0;
+    r <- regbus_write(gicd, 0x000, 4, 0); $if (r != 0) { $ret r; }
+    r <- regbus_read(gicd, 0x004, 4, &typer); $if (r != 0) { $ret r; }
+    ids <- ((typer & 0x1F) + 1) * 32;
+    i <- 0;
+    $while (i < ids) {
+        r <- regbus_write(gicd, 0x180 + 4 * (i >&s 5), 4, 0xFFFFFFFF); $if (r != 0) { $ret r; }
+        i += 32;
+    }
+    i <- 32;
+    $while (i < ids) {
+        r <- regbus_write(gicd, 0x400 + i, 4, 0xA0A0A0A0); $if (r != 0) { $ret r; }
+        r <- regbus_write(gicd, 0x800 + i, 4, 0x01010101); $if (r != 0) { $ret r; }
+        i += 4;
+    }
+    r <- regbus_write(gicd, 0x000, 4, 1); $if (r != 0) { $ret r; }
+    r <- regbus_write(gicc, 0x04, 4, 0xFF); $if (r != 0) { $ret r; }
+    r <- regbus_write(gicc, 0x00, 4, 1); $if (r != 0) { $ret r; }
+    g.ids <- ids; g.ready <- true;
+    $ret 0;
+}
+# enable one interrupt: disabled while it is configured; priority 0..255 (lower is more urgent), edge or level, CPU target mask (SPIs, 8 CPUs)
+$fn:"gic_v2_controller_enable_irq"(&RegBus gicd, &GicV2 g, uint64 id, uint64 priority, bool edge, uint64 cpu_mask) -> int64 {
+    $var: int64 r <- 0; $var: uint64 shift <- 0;
+    $if (!g.ready) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (id >= g.ids || id >= 1020 || priority > 255 || cpu_mask > 255 || (id >= 32 && cpu_mask == 0)) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    r <- regbus_write(gicd, 0x180 + 4 * (id >&s 5), 4, 1 <&s (id & 31)); $if (r != 0) { $ret r; }
+    r <- regbus_write(gicd, 0x400 + id, 1, priority); $if (r != 0) { $ret r; }
+    $if (id >= 32) {
+        r <- regbus_write(gicd, 0x800 + id, 1, cpu_mask); $if (r != 0) { $ret r; }
+        shift <- (id & 15) * 2;
+        r <- regbus_update(gicd, 0xC00 + 4 * (id >&s 4), 4, 3 <&s shift, (edge as uint64 * 2) <&s shift); $if (r != 0) { $ret r; }
+    }
+    $ret regbus_write(gicd, 0x100 + 4 * (id >&s 5), 4, 1 <&s (id & 31));
+}
+# acknowledge: reads GICC_IAR; id is bits 9:0, cpu the source CPU of an SGI (bits 12:10). IDs of 1020 and above carry no interrupt (check with gic_v2_is_spurious).
+$fn:"gic_v2_controller_acknowledge"(&RegBus gicc, &uint64 id, &uint64 cpu) -> int64 {
+    $var: uint64 iar <- 0; $var: int64 r <- regbus_read(gicc, 0x0C, 4, &iar);
+    $if (r != 0) { *id <- 0; *cpu <- 0; $ret r; }
+    *id <- iar & 0x3FF; *cpu <- (iar >&s 10) & 7;
+    $ret 0;
+}
+$fn:"gic_v2_is_spurious"(uint64 id) -> bool { $ret id >= 1020; }
+$fn:"gic_v2_controller_end_interrupt"(&RegBus gicc, uint64 id, uint64 cpu) -> int64 {
+    $if (id >= 1020 || cpu > 7) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $ret regbus_write(gicc, 0x10, 4, id | (cpu <&s 10));
+}
+# SGI to the CPUs of target_list (bit n is CPU n)
+$fn:"gic_v2_controller_send_sgi"(&RegBus gicd, uint64 sgi_id, uint64 target_list) -> int64 {
+    $if (sgi_id > 15 || target_list == 0 || target_list > 255) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $ret regbus_write(gicd, 0xF00, 4, (target_list <&s 16) | sgi_id);
+}

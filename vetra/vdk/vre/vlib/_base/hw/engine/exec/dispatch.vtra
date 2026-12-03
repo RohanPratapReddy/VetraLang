@@ -1,0 +1,92 @@
+$lang: 6;
+# dispatch.vtra : the opcode dispatcher. Standard opcodes are 0..15, user opcodes 128..135 (eight slots). A dispatcher built by `new` knows no standard opcode, `with_standard_isa` registers all sixteen;
+# `register_opcode` fills a user slot (overwriting), `register_opcode_checked` also accepts a standard opcode but only when privileged (it then overrides that opcode with the handler).
+# Blocks are verified before they run: opcodes known, register fields below 32, branch and call targets inside the block; a failure answers ERR_ENGINE_VERIFY_FAILED and nothing executes.
+$import: ../errors;
+$import: ../logic;
+$import: ../model;
+$import: ./trap;
+
+$struct: InstrDispatcher { Arr[fn(uint64, uint64) -> uint64:8] h; uint64 set; Arr[fn(uint64, uint64) -> uint64:16] ov; uint64 ov_set; bool standard; uint64 executed; uint64 blocks; Arr[uint64:16] counts; uint64 user_count; }
+$fn:"instruction_dispatcher_new"(&InstrDispatcher d) -> int64 {
+    $var: uint64 i <- 0;
+    d.set <- 0; d.ov_set <- 0; d.standard <- false; d.executed <- 0; d.blocks <- 0; d.user_count <- 0;
+    $while (i < 16) { d.counts[i] <- 0; i += 1; }
+    $ret 0;
+}
+$fn:"instruction_dispatcher_with_standard_isa"(&InstrDispatcher d) -> int64 { instruction_dispatcher_new(d); d.standard <- true; $ret 0; }
+$fn:"instruction_dispatcher_register_opcode"(&InstrDispatcher d, uint64 opcode, fn(uint64, uint64) -> uint64 f) -> int64 {
+    $if (opcode >= 128 && opcode < 136) { d.h[opcode - 128] <- f; d.set |= 1 <&s (opcode - 128); $ret 0; }
+    $ret ERR_ENGINE_INVALID_OPCODE;
+}
+$fn:"instruction_dispatcher_register_opcode_checked"(&InstrDispatcher d, uint64 opcode, fn(uint64, uint64) -> uint64 f, bool privileged) -> int64 {
+    $if (opcode < 16) {
+        $if (!privileged) { $ret ERR_ENGINE_PRIVILEGE_VIOLATION; }
+        d.ov[opcode] <- f; d.ov_set |= 1 <&s opcode; $ret 0;
+    }
+    $if (opcode >= 128 && opcode < 136) { $ret instruction_dispatcher_register_opcode(d, opcode, f); }
+    $ret ERR_ENGINE_INVALID_OPCODE;
+}
+$fn:"instruction_dispatcher_known"(&InstrDispatcher d, uint64 op) -> bool {
+    $if (op < 16) { $ret d.standard || (d.ov_set & (1 <&s op)) != 0; }
+    $if (op >= 128 && op < 136) { $ret (d.set & (1 <&s (op - 128))) != 0; }
+    $ret false;
+}
+$fn:"instruction_dispatcher_verify"(&InstrDispatcher d, &[uint64] prog) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 w <- 0; $var: uint64 op <- 0; $var: uint64 imm <- 0;
+    $while (i < prog.len) {
+        w <- prog[i]; op <- w & 255; imm <- w >&s 32;
+        $if (!instruction_dispatcher_known(d, op)) { $ret ERR_ENGINE_VERIFY_FAILED; }
+        $if (op < 16 && (((w >&s 8) & 255) >= 32 || ((w >&s 16) & 255) >= 32 || ((w >&s 24) & 255) >= 32)) { $ret ERR_ENGINE_VERIFY_FAILED; }
+        $if ((op == 6 || op == 7 || op == 9) && imm >= prog.len) { $ret ERR_ENGINE_VERIFY_FAILED; }
+        i += 1;
+    }
+    $ret 0;
+}
+# one dispatch step: overridden opcodes call their handler with (ra value, rb value) and write rd; every other opcode goes to the processor step with the user opcode table of the dispatcher
+$fn:"instruction_dispatcher_step"(&InstrDispatcher d, &Vpu v, &GuestMem g, &[uint64] prog) -> int64 {
+    $var: uint64 w <- 0; $var: uint64 op <- 0; $var: int64 e <- 0; $var: uint64 t <- 0; $var: uint64 i <- 0;
+    $if (v.halted) { $ret ERR_ENGINE_HALTED; }
+    $if (v.pc >= prog.len) { $ret ERR_ENGINE_INVALID_OPCODE; }
+    w <- prog[v.pc]; op <- w & 255;
+    v.custom_set <- d.set;
+    i <- 0; $while (i < 8) { $if ((d.set & (1 <&s i)) != 0) { v.custom[i] <- d.h[i]; } i += 1; }
+    $if (op < 16 && (d.ov_set & (1 <&s op)) != 0) {
+        $var: uint64 rd <- (w >&s 8) & 255; $var: uint64 ra <- (w >&s 16) & 255; $var: uint64 rb <- (w >&s 24) & 255;
+        e <- engine_cycle_charge(v.cycles, 1, v.budget, &t);
+        $if (e != 0) { $ret e; }
+        $if (rd >= 32 || ra >= 32 || rb >= 32) { $ret ERR_ENGINE_REGISTER_OUT_OF_RANGE; }
+        v.cycles <- t; v.steps += 1; v.pc += 1;
+        $var: fn(uint64, uint64) -> uint64 f <- d.ov[op];
+        v.gpr[rd] <- f(v.gpr[ra], v.gpr[rb]);
+        d.counts[op] += 1; d.executed += 1;
+        $ret 0;
+    }
+    $if (op < 16 && !d.standard) { $ret ERR_ENGINE_INVALID_OPCODE; }
+    e <- virtual_processor_step_one(v, g, prog);
+    $if (e == 0) { $if (op < 16) { d.counts[op] += 1; } $else { d.user_count += 1; } d.executed += 1; }
+    $ret e;
+}
+# runs the block from the current pc until halt or the end of the block; answers the cycles executed or the error (precise trap rule and hook as in trap)
+$fn:"instruction_dispatcher_execute_block"(&InstrDispatcher d, &Vpu v, &GuestMem g, &[uint64] prog) -> EngRes[uint64] {
+    $var: int64 e <- instruction_dispatcher_verify(d, prog); $var: uint64 cy0 <- v.cycles; $var: uint64 pc0 <- 0; $var: uint64 cy1 <- 0; $var: uint64 st0 <- 0; $var: uint64 act <- 0;
+    $if (e != 0) { $ret EngRes[uint64]::Err(e); }
+    d.blocks += 1;
+    $while (!v.halted && v.pc < prog.len) {
+        pc0 <- v.pc; cy1 <- v.cycles; st0 <- v.steps;
+        e <- instruction_dispatcher_step(d, v, g, prog);
+        $if (e != 0) {
+            v.pc <- pc0; v.cycles <- cy1; v.steps <- st0;
+            $if (!v.trap_set) { $ret EngRes[uint64]::Err(e); }
+            v.traps += 1;
+            $var: fn(uint64, uint64) -> uint64 f <- v.trap;
+            act <- f(pc0, e as uint64);
+            $if (act == 0) { $ret EngRes[uint64]::Err(e); }
+            $if (act == 1) { v.halted <- true; $ret EngRes[uint64]::Err(ERR_ENGINE_HALTED); }
+            v.pc <- act - 2;
+        }
+    }
+    $ret EngRes[uint64]::Ok(v.cycles - cy0);
+}
+$fn:"instruction_dispatcher_executed"(&InstrDispatcher d) -> uint64 { $ret d.executed; }
+$fn:"instruction_dispatcher_opcode_count"(&InstrDispatcher d, uint64 op) -> uint64 { $if (op < 16) { $ret d.counts[op]; } $ret 0; }

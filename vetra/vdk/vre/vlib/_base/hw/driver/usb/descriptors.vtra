@@ -1,0 +1,159 @@
+$lang: 6;
+# descriptors.vtra : pure parsers of the USB descriptors (USB 3.2 specification chapter 9) over byte buffers: device, configuration with its interfaces and endpoints, string descriptors (UTF-16LE to UTF-8), setup packets, speed and endpoint decoding.
+# Malformed input answers ERR_DRIVER_USB_TRANSFER, a missing configuration ERR_DRIVER_DEVICE_NOT_FOUND, a full table ERR_DRIVER_DRIVER_INTERNAL, an unknown speed ERR_DRIVER_NOT_SUPPORTED.
+#   usb_device_descriptor(&[uint8] raw, &UsbDevDesc d)                       the 18 byte device descriptor at the start of raw
+#   usb_device_configuration(&[uint8] raw, index, &UsbConfigDesc c)          the index-th configuration of a device descriptor followed by its configurations (the sysfs `descriptors` file, usbfs read)
+#   usb_device_string_descriptor(&[uint8] raw, &[uint8] out) -> length       UTF-8 text of a string descriptor; usb_string_lang_ids(raw, &[uint64] out) -> count for string index 0
+#   usb_device_speed(&[uint8] text, len) -> speed code                        sysfs `speed` text in Mbit/s; usb_speed_from_bcd(bcd_usb)
+#   usb_setup_encode(&[uint8] out, rt, req, value, index, length) / usb_setup_decode(&[uint8] raw, &UsbSetup s) / usb_setup_get_descriptor(&[uint8] out, dtype, dindex, lang, length)
+$import: ../errors;
+
+$const: uint64 USB_DT_DEVICE <- 1;
+$const: uint64 USB_DT_CONFIG <- 2;
+$const: uint64 USB_DT_STRING <- 3;
+$const: uint64 USB_DT_INTERFACE <- 4;
+$const: uint64 USB_DT_ENDPOINT <- 5;
+$const: uint64 USB_SPEED_LOW <- 0;
+$const: uint64 USB_SPEED_FULL <- 1;
+$const: uint64 USB_SPEED_HIGH <- 2;
+$const: uint64 USB_SPEED_SUPER <- 3;
+$const: uint64 USB_SPEED_SUPER_PLUS <- 4;
+$const: uint64 USB_SPEED_SUPER_PLUS_TWO_BY_TWO <- 5;
+$const: uint64 USB_XFER_CONTROL <- 0;
+$const: uint64 USB_XFER_ISOCHRONOUS <- 1;
+$const: uint64 USB_XFER_BULK <- 2;
+$const: uint64 USB_XFER_INTERRUPT <- 3;
+$const: uint64 USB_REQ_GET_STATUS <- 0;
+$const: uint64 USB_REQ_CLEAR_FEATURE <- 1;
+$const: uint64 USB_REQ_SET_FEATURE <- 3;
+$const: uint64 USB_REQ_SET_ADDRESS <- 5;
+$const: uint64 USB_REQ_GET_DESCRIPTOR <- 6;
+$const: uint64 USB_REQ_SET_CONFIGURATION <- 9;
+
+$struct: UsbDevDesc { uint64 bcd_usb; uint64 dev_class; uint64 dev_subclass; uint64 dev_protocol; uint64 max_packet0; uint64 vendor; uint64 product; uint64 bcd_device; uint64 i_manufacturer; uint64 i_product; uint64 i_serial; uint64 num_configs; }
+$struct: UsbIfDesc { uint64 number; uint64 alt; uint64 num_endpoints; uint64 class; uint64 subclass; uint64 protocol; uint64 string_idx; }
+$struct: UsbEpDesc { uint64 address; uint64 attributes; uint64 max_packet; uint64 interval; uint64 if_index; }
+$struct: UsbConfigDesc { uint64 total_length; uint64 num_interfaces; uint64 value; uint64 string_idx; uint64 attributes; uint64 max_power_ma; uint64 n_if; uint64 n_ep; Arr[UsbIfDesc:16] ifs; Arr[UsbEpDesc:32] eps; }
+$struct: UsbSetup { uint64 request_type; uint64 request; uint64 value; uint64 index; uint64 length; }
+
+$fn:"usb_le16"(&[uint8] b, uint64 at) -> uint64 { $ret (b[at] as uint64) | ((b[at + 1] as uint64) <&s 8); }
+
+$fn:"usb_device_descriptor"(&[uint8] raw, &UsbDevDesc d) -> int64 {
+    $if (raw.len < 18 || raw[0] != 18 || raw[1] != 1) { $ret ERR_DRIVER_USB_TRANSFER; }
+    d.bcd_usb <- usb_le16(raw, 2); d.dev_class <- raw[4] as uint64; d.dev_subclass <- raw[5] as uint64; d.dev_protocol <- raw[6] as uint64; d.max_packet0 <- raw[7] as uint64;
+    d.vendor <- usb_le16(raw, 8); d.product <- usb_le16(raw, 10); d.bcd_device <- usb_le16(raw, 12);
+    d.i_manufacturer <- raw[14] as uint64; d.i_product <- raw[15] as uint64; d.i_serial <- raw[16] as uint64; d.num_configs <- raw[17] as uint64;
+    $ret 0;
+}
+# fill c from the configuration descriptor block raw[pos .. pos + total)
+$fn:"usb_config_walk"(&[uint8] raw, uint64 pos, &UsbConfigDesc c) -> int64 {
+    $var: uint64 total <- usb_le16(raw, pos + 2); $var: uint64 end <- pos + total; $var: uint64 p <- pos + raw[pos] as uint64; $var: uint64 l <- 0; $var: uint64 t <- 0;
+    $if (raw[pos] < 9 || total < 9 || end > raw.len) { $ret ERR_DRIVER_USB_TRANSFER; }
+    c.total_length <- total; c.num_interfaces <- raw[pos + 4] as uint64; c.value <- raw[pos + 5] as uint64; c.string_idx <- raw[pos + 6] as uint64; c.attributes <- raw[pos + 7] as uint64; c.max_power_ma <- (raw[pos + 8] as uint64) * 2; c.n_if <- 0; c.n_ep <- 0;
+    $while (p < end) {
+        l <- raw[p] as uint64; t <- raw[p + 1] as uint64;
+        $if (l < 2 || p + l > end) { $ret ERR_DRIVER_USB_TRANSFER; }
+        $if (t == USB_DT_INTERFACE) {
+            $if (l < 9) { $ret ERR_DRIVER_USB_TRANSFER; }
+            $if (c.n_if >= 16) { $ret ERR_DRIVER_DRIVER_INTERNAL; }
+            c.ifs[c.n_if].number <- raw[p + 2] as uint64; c.ifs[c.n_if].alt <- raw[p + 3] as uint64; c.ifs[c.n_if].num_endpoints <- raw[p + 4] as uint64; c.ifs[c.n_if].class <- raw[p + 5] as uint64;
+            c.ifs[c.n_if].subclass <- raw[p + 6] as uint64; c.ifs[c.n_if].protocol <- raw[p + 7] as uint64; c.ifs[c.n_if].string_idx <- raw[p + 8] as uint64; c.n_if += 1;
+        }
+        $if (t == USB_DT_ENDPOINT) {
+            $if (l < 7 || c.n_if == 0) { $ret ERR_DRIVER_USB_TRANSFER; }
+            $if (c.n_ep >= 32) { $ret ERR_DRIVER_DRIVER_INTERNAL; }
+            c.eps[c.n_ep].address <- raw[p + 2] as uint64; c.eps[c.n_ep].attributes <- raw[p + 3] as uint64; c.eps[c.n_ep].max_packet <- usb_le16(raw, p + 4); c.eps[c.n_ep].interval <- raw[p + 6] as uint64; c.eps[c.n_ep].if_index <- c.n_if - 1; c.n_ep += 1;
+        }
+        p += l;
+    }
+    $ret 0;
+}
+$fn:"usb_device_configuration"(&[uint8] raw, uint64 index, &UsbConfigDesc c) -> int64 {
+    $var: uint64 pos <- 0; $var: uint64 k <- 0; $var: uint64 total <- 0;
+    $if (raw.len < 18 || raw[0] != 18 || raw[1] != 1) { $ret ERR_DRIVER_USB_TRANSFER; }
+    pos <- raw[0] as uint64;
+    $loop {
+        $if (pos + 9 > raw.len) { $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
+        $if (raw[pos + 1] != 2) { $ret ERR_DRIVER_USB_TRANSFER; }
+        total <- usb_le16(raw, pos + 2);
+        $if (total < 9) { $ret ERR_DRIVER_USB_TRANSFER; }
+        $if (k == index) { $ret usb_config_walk(raw, pos, c); }
+        pos += total; k += 1;
+    }
+    $ret ERR_DRIVER_DEVICE_NOT_FOUND;
+}
+$fn:"usb_device_string_descriptor"(&[uint8] raw, &[uint8] out) -> int64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 2; $var: uint64 w <- 0; $var: uint64 u <- 0; $var: uint64 u2 <- 0; $var: uint64 cp <- 0;
+    $if (raw.len < 2 || raw[1] != 3 || (raw[0] as uint64) > raw.len || raw[0] < 2 || (raw[0] & 1) != 0) { $ret 0 - ERR_DRIVER_USB_TRANSFER; }
+    n <- raw[0] as uint64;
+    $while (i < n) {
+        u <- usb_le16(raw, i); i += 2;
+        $if (u >= 0xD800 && u < 0xDC00) {
+            $if (i >= n) { $ret 0 - ERR_DRIVER_USB_TRANSFER; }
+            u2 <- usb_le16(raw, i);
+            $if (u2 < 0xDC00 || u2 > 0xDFFF) { $ret 0 - ERR_DRIVER_USB_TRANSFER; }
+            i += 2; cp <- 0x10000 + ((u - 0xD800) <&s 10) + (u2 - 0xDC00);
+        } $else {
+            $if (u >= 0xDC00 && u <= 0xDFFF) { $ret 0 - ERR_DRIVER_USB_TRANSFER; }
+            cp <- u;
+        }
+        $if (cp < 0x80) {
+            $if (w + 1 > out.len) { $ret 0 - ERR_DRIVER_INVALID_OFFSET; }
+            out[w] <- cp as uint8; w += 1;
+        } $else { $if (cp < 0x800) {
+            $if (w + 2 > out.len) { $ret 0 - ERR_DRIVER_INVALID_OFFSET; }
+            out[w] <- (0xC0 | (cp >&s 6)) as uint8; out[w + 1] <- (0x80 | (cp & 0x3F)) as uint8; w += 2;
+        } $else { $if (cp < 0x10000) {
+            $if (w + 3 > out.len) { $ret 0 - ERR_DRIVER_INVALID_OFFSET; }
+            out[w] <- (0xE0 | (cp >&s 12)) as uint8; out[w + 1] <- (0x80 | ((cp >&s 6) & 0x3F)) as uint8; out[w + 2] <- (0x80 | (cp & 0x3F)) as uint8; w += 3;
+        } $else {
+            $if (w + 4 > out.len) { $ret 0 - ERR_DRIVER_INVALID_OFFSET; }
+            out[w] <- (0xF0 | (cp >&s 18)) as uint8; out[w + 1] <- (0x80 | ((cp >&s 12) & 0x3F)) as uint8; out[w + 2] <- (0x80 | ((cp >&s 6) & 0x3F)) as uint8; out[w + 3] <- (0x80 | (cp & 0x3F)) as uint8; w += 4;
+        } } }
+    }
+    $ret w as int64;
+}
+$fn:"usb_string_lang_ids"(&[uint8] raw, &[uint64] out) -> int64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 2; $var: uint64 k <- 0;
+    $if (raw.len < 2 || raw[1] != 3 || (raw[0] as uint64) > raw.len || raw[0] < 2 || (raw[0] & 1) != 0) { $ret 0 - ERR_DRIVER_USB_TRANSFER; }
+    n <- raw[0] as uint64;
+    $while (i < n && k < out.len) { out[k] <- usb_le16(raw, i); k += 1; i += 2; }
+    $ret k as int64;
+}
+$fn:"usb_device_speed"(&[uint8] t, uint64 len) -> int64 {
+    $var: uint64 v <- 0; $var: uint64 i <- 0; $var: bool dot <- false;
+    $if (len == 3 && t[0] == 49 && t[1] == 46 && t[2] == 53) { $ret USB_SPEED_LOW as int64; }
+    $while (i < len) { $if (t[i] < 48 || t[i] > 57) { $ret 0 - ERR_DRIVER_NOT_SUPPORTED; } v <- v * 10 + (t[i] - 48) as uint64; i += 1; }
+    $if (len == 0) { $ret 0 - ERR_DRIVER_NOT_SUPPORTED; }
+    $if (v == 12) { $ret USB_SPEED_FULL as int64; }
+    $if (v == 480) { $ret USB_SPEED_HIGH as int64; }
+    $if (v == 5000) { $ret USB_SPEED_SUPER as int64; }
+    $if (v == 10000) { $ret USB_SPEED_SUPER_PLUS as int64; }
+    $if (v == 20000) { $ret USB_SPEED_SUPER_PLUS_TWO_BY_TWO as int64; }
+    $ret 0 - ERR_DRIVER_NOT_SUPPORTED;
+}
+$fn:"usb_speed_from_bcd"(uint64 bcd) -> int64 {
+    $if (bcd >= 0x0320) { $ret USB_SPEED_SUPER_PLUS_TWO_BY_TWO as int64; }
+    $if (bcd >= 0x0310) { $ret USB_SPEED_SUPER_PLUS as int64; }
+    $if (bcd >= 0x0300) { $ret USB_SPEED_SUPER as int64; }
+    $if (bcd >= 0x0200) { $ret USB_SPEED_HIGH as int64; }
+    $ret USB_SPEED_FULL as int64;
+}
+$fn:"usb_endpoint_number"(uint64 address) -> uint64 { $ret address & 15; }
+$fn:"usb_endpoint_is_in"(uint64 address) -> bool { $ret (address & 0x80) != 0; }
+$fn:"usb_endpoint_transfer_type"(uint64 attributes) -> uint64 { $ret attributes & 3; }
+$fn:"usb_endpoint_packet_size"(uint64 max_packet) -> uint64 { $ret max_packet & 0x7FF; }
+$fn:"usb_endpoint_bytes_per_interval"(uint64 max_packet) -> uint64 { $ret (max_packet & 0x7FF) * (1 + ((max_packet >&s 11) & 3)); }
+$fn:"usb_setup_encode"(&[uint8] out, uint64 rt, uint64 req, uint64 value, uint64 index, uint64 length) -> int64 {
+    $if (out.len < 8) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    out[0] <- rt as uint8; out[1] <- req as uint8; out[2] <- (value & 255) as uint8; out[3] <- ((value >&s 8) & 255) as uint8;
+    out[4] <- (index & 255) as uint8; out[5] <- ((index >&s 8) & 255) as uint8; out[6] <- (length & 255) as uint8; out[7] <- ((length >&s 8) & 255) as uint8; $ret 0;
+}
+$fn:"usb_setup_decode"(&[uint8] raw, &UsbSetup s) -> int64 {
+    $if (raw.len < 8) { $ret ERR_DRIVER_USB_TRANSFER; }
+    s.request_type <- raw[0] as uint64; s.request <- raw[1] as uint64; s.value <- usb_le16(raw, 2); s.index <- usb_le16(raw, 4); s.length <- usb_le16(raw, 6); $ret 0;
+}
+$fn:"usb_setup_get_descriptor"(&[uint8] out, uint64 dtype, uint64 dindex, uint64 lang, uint64 length) -> int64 { $ret usb_setup_encode(out, 0x80, USB_REQ_GET_DESCRIPTOR, (dtype <&s 8) | dindex, lang, length); }
+$fn:"usb_setup_is_in"(uint64 rt) -> bool { $ret (rt & 0x80) != 0; }
+$fn:"usb_setup_kind"(uint64 rt) -> uint64 { $ret (rt >&s 5) & 3; }
+$fn:"usb_setup_recipient"(uint64 rt) -> uint64 { $ret rt & 31; }

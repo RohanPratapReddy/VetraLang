@@ -1,0 +1,148 @@
+$lang: 6;
+# power.vtra : PCI Express link, power state, reset and configuration save and restore (document sections 4 and 11).
+#   pci_device_ext_link_status(&PciCfgX c, &PcieLink out) -> status          speed in tenths of GT/s (25, 50, 80, 160, 320, 640), width, training, DLL active, and the capability maximums
+#   pci_cfg_pm_state(&PciCfgX c, &state) / pci_device_ext_set_power_state_d0(&PciCfgX c, settle_ms) -> status     PM Control/Status write, D3hot to D0 recovery wait, read back check (ERR_DRIVER_PM_TRANSITION)
+#   pci_device_ext_reset_flr(&PciCfgX c, pending_tries, settle_ms) -> status    waits for transactions pending to clear (ERR_DRIVER_RESET_FAILED when it never does), sets Initiate FLR, waits settle_ms,
+#                                                                              then needs the vendor word to answer again; ERR_DRIVER_NOT_SUPPORTED without the FLR capability
+#   power_manager_save_config_space(&PciCfgX c, &[uint8] out, &len) / power_manager_restore_config_space(&PciCfgX c, &[uint8] saved, len)   the whole readable space as dwords; restore writes from the highest dword down so that Command comes last
+#   power_manager_enable_wake(&PciCfgX c, on) -> status                      PME_En of the PM capability, ERR_DRIVER_NOT_SUPPORTED when the function can not signal PME from any state
+#   power_manager_enable_wake_sysfs(&[uint8] dir0, on)                       power/wakeup of a sysfs device directory (USB remote wake, PCI PME as the kernel exposes it)
+#   power_manager_aspm_policy(&PciCfgX c, policy) -> status                  0 disabled, 1 L0s, 2 L1, 3 L0s and L1, 4 L1 and the L1 substates; ERR_DRIVER_NOT_SUPPORTED when link or capability do not offer it
+$import: ../errors;
+$import: ../host;
+$import: ./config;
+$import: ./capabilities;
+
+$struct: PcieLink { uint64 speed_x10; uint64 width; bool training; bool dll_active; uint64 max_speed_x10; uint64 max_width; }
+
+$fn:"pcie_speed_x10"(uint64 code) -> uint64 {
+    $switch (code) {
+        $case 1: { $ret 25; }
+        $case 2: { $ret 50; }
+        $case 3: { $ret 80; }
+        $case 4: { $ret 160; }
+        $case 5: { $ret 320; }
+        $case 6: { $ret 640; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+$fn:"pci_device_ext_link_status"(&PciCfgX c, &PcieLink out) -> int64 {
+    $var: uint64 cap <- 0; $var: uint64 lc <- 0; $var: uint64 ls <- 0;
+    $if (pci_cfg_find_capability(c, PCI_CAP_PCIE, &cap) != 0) { $ret ERR_DRIVER_NOT_SUPPORTED; }
+    $if (pci_cfg_read(c, cap + 0x0C, 4, &lc) != 0 || pci_cfg_read(c, cap + 0x12, 2, &ls) != 0) { $ret ERR_DRIVER_DEVICE_REMOVED; }
+    out.speed_x10 <- pcie_speed_x10(ls & 15); out.width <- (ls >&s 4) & 63; out.training <- (ls & 0x800) != 0; out.dll_active <- (ls & 0x2000) != 0;
+    out.max_speed_x10 <- pcie_speed_x10(lc & 15); out.max_width <- (lc >&s 4) & 63; $ret 0;
+}
+$fn:"pci_cfg_pm_state"(&PciCfgX c, &uint64 state) -> int64 {
+    $var: uint64 cap <- 0; $var: uint64 cs <- 0;
+    $if (pci_cfg_find_capability(c, PCI_CAP_PM, &cap) != 0) { $ret ERR_DRIVER_NOT_SUPPORTED; }
+    $if (pci_cfg_read(c, cap + 4, 2, &cs) != 0) { $ret ERR_DRIVER_DEVICE_REMOVED; }
+    *state <- cs & 3; $ret 0;
+}
+$fn:"pci_device_ext_set_power_state_d0"(&PciCfgX c, uint64 settle_ms) -> int64 {
+    $var: uint64 cap <- 0; $var: uint64 cs <- 0; $var: int64 e <- 0;
+    $if (pci_cfg_find_capability(c, PCI_CAP_PM, &cap) != 0) { $ret 0; }
+    e <- pci_cfg_read(c, cap + 4, 2, &cs);
+    $if (e != 0) { $ret e; }
+    $if ((cs & 3) == 0) { $ret 0; }
+    e <- pci_cfg_write(c, cap + 4, 2, cs & 0xFFFC);
+    $if (e != 0) { $ret e; }
+    $if (settle_ms > 0) { driver_host_sleep_ms(settle_ms); }
+    e <- pci_cfg_read(c, cap + 4, 2, &cs);
+    $if (e != 0 || (cs & 3) != 0) { $ret ERR_DRIVER_PM_TRANSITION; }
+    $ret 0;
+}
+$fn:"pci_device_ext_reset_flr"(&PciCfgX c, uint64 pending_tries, uint64 settle_ms) -> int64 {
+    $var: uint64 cap <- 0; $var: uint64 dc <- 0; $var: uint64 ds <- 0; $var: uint64 ctl <- 0; $var: uint64 i <- 0; $var: uint64 v <- 0; $var: int64 e <- 0;
+    $if (pci_cfg_find_capability(c, PCI_CAP_PCIE, &cap) != 0) { $ret ERR_DRIVER_NOT_SUPPORTED; }
+    $if (pci_cfg_read(c, cap + 4, 4, &dc) != 0) { $ret ERR_DRIVER_DEVICE_REMOVED; }
+    $if ((dc & 0x10000000) == 0) { $ret ERR_DRIVER_NOT_SUPPORTED; }
+    $loop {
+        $if (pci_cfg_read(c, cap + 0x0A, 2, &ds) != 0) { $ret ERR_DRIVER_DEVICE_REMOVED; }
+        $if ((ds & 0x20) == 0) { $break; }
+        $if (i >= pending_tries) { $ret ERR_DRIVER_RESET_FAILED; }
+        $if (settle_ms > 0) { driver_host_sleep_ms(10); }
+        i += 1;
+    }
+    e <- pci_cfg_read(c, cap + 8, 2, &ctl);
+    $if (e != 0) { $ret e; }
+    e <- pci_cfg_write(c, cap + 8, 2, ctl | 0x8000);
+    $if (e != 0) { $ret e; }
+    $if (settle_ms > 0) { driver_host_sleep_ms(settle_ms); }
+    $if (pci_cfg_read(c, PCI_CFG_VENDOR, 2, &v) != 0 || v == 0xFFFF || v == 0x0001) { $ret ERR_DRIVER_RESET_FAILED; }
+    $ret 0;
+}
+$fn:"power_manager_save_config_space"(&PciCfgX c, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 k <- 0;
+    $if (out.len < c.len) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $while (i < c.len) {
+        $if (pci_cfg_read(c, i, 4, &v) != 0) { $ret ERR_DRIVER_DEVICE_REMOVED; }
+        k <- 0; $while (k < 4) { out[i + k] <- ((v >&s (8 * k)) & 255) as uint8; k += 1; }
+        i += 4;
+    }
+    *len <- c.len; $ret 0;
+}
+$fn:"power_manager_restore_config_space"(&PciCfgX c, &[uint8] saved, uint64 len) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 now <- 0; $var: uint64 k <- 0;
+    $if (len == 0 || len > c.len || saved.len < len || len % 4 != 0) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    i <- len;
+    $while (i > 0) {
+        i -= 4;
+        v <- (saved[i] as uint64) | ((saved[i + 1] as uint64) <&s 8) | ((saved[i + 2] as uint64) <&s 16) | ((saved[i + 3] as uint64) <&s 24);
+        $if (i != 0) { $if (pci_cfg_write(c, i, 4, v) != 0) { $ret ERR_DRIVER_DEVICE_REMOVED; } }
+    }
+    # the command and the BARs must read back as saved
+    i <- 4;
+    $while (i < 0x28 && i < len) {
+        v <- (saved[i] as uint64) | ((saved[i + 1] as uint64) <&s 8) | ((saved[i + 2] as uint64) <&s 16) | ((saved[i + 3] as uint64) <&s 24);
+        pci_cfg_read(c, i, 4, &now);
+        $if (i == 4) { $if ((now & 0xFFFF) != (v & 0xFFFF)) { $ret ERR_DRIVER_RESET_FAILED; } } $else { $if (now != v) { $ret ERR_DRIVER_RESET_FAILED; } }
+        i += 4;
+    }
+    $ret 0;
+}
+$fn:"power_manager_enable_wake"(&PciCfgX c, bool on) -> int64 {
+    $var: uint64 cap <- 0; $var: uint64 pmc <- 0; $var: uint64 cs <- 0; $var: int64 e <- 0;
+    $if (pci_cfg_find_capability(c, PCI_CAP_PM, &cap) != 0) { $ret ERR_DRIVER_NOT_SUPPORTED; }
+    $if (pci_cfg_read(c, cap + 2, 2, &pmc) != 0 || pci_cfg_read(c, cap + 4, 2, &cs) != 0) { $ret ERR_DRIVER_DEVICE_REMOVED; }
+    $if ((pmc & 0xF800) == 0) { $ret ERR_DRIVER_NOT_SUPPORTED; }
+    $if (on) { cs <- cs | 0x100 | 0x8000; } $else { cs <- (cs & 0xFEFF) | 0x8000; }
+    e <- pci_cfg_write(c, cap + 4, 2, cs);
+    $ret e;
+}
+$fn:"power_manager_enable_wake_sysfs"(&[uint8] dir0, bool on) -> int64 {
+    $var: Arr[uint8:256] p; $var: uint64 n <- 0; $var: int64 r <- 0; $var: int64 fd <- 0;
+    $while (n < dir0.len && dir0[n] != 0) { n += 1; }
+    $if (n == 0 || n + 14 > 256) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    r <- driver_host_join3("", dir0, n, "/power/wakeup", p[0:256]);
+    $if (r < 0) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    fd <- driver_host_open_b(p[0:256], DRIVER_HOST_O_WRONLY);
+    $if (fd < 0) { $ret ERR_DRIVER_NOT_SUPPORTED; }
+    $if (on) { r <- driver_host_pwrite(fd, 0, "enabled"); } $else { r <- driver_host_pwrite(fd, 0, "disabled"); }
+    driver_host_close(fd);
+    $if (r < 0) { $ret ERR_DRIVER_NOT_SUPPORTED; }
+    $ret 0;
+}
+$fn:"power_manager_aspm_policy"(&PciCfgX c, uint64 policy) -> int64 {
+    $var: uint64 cap <- 0; $var: uint64 lc <- 0; $var: uint64 ctl <- 0; $var: uint64 sup <- 0; $var: uint64 want <- 0; $var: uint64 l1 <- 0; $var: uint64 l1c <- 0; $var: uint64 l1ctl <- 0; $var: int64 e <- 0;
+    $if (policy > 4) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $if (pci_cfg_find_capability(c, PCI_CAP_PCIE, &cap) != 0) { $ret ERR_DRIVER_NOT_SUPPORTED; }
+    $if (pci_cfg_read(c, cap + 0x0C, 4, &lc) != 0 || pci_cfg_read(c, cap + 0x10, 2, &ctl) != 0) { $ret ERR_DRIVER_DEVICE_REMOVED; }
+    sup <- (lc >&s 10) & 3;
+    $if (policy == 0) { want <- 0; }
+    $if (policy == 1) { want <- 1; }
+    $if (policy == 2) { want <- 2; }
+    $if (policy >= 3) { want <- 3; }
+    $if (policy == 4) { want <- 2; }
+    $if ((want & sup) != want) { $ret ERR_DRIVER_NOT_SUPPORTED; }
+    $if (policy == 4) {
+        $if (pci_device_ext_find_ext_capability(c, PCI_EXT_CAP_L1SS, &l1) != 0) { $ret ERR_DRIVER_NOT_SUPPORTED; }
+        pci_cfg_read(c, l1 + 4, 4, &l1c); pci_cfg_read(c, l1 + 8, 4, &l1ctl);
+        $if ((l1c & 0x10) == 0) { $ret ERR_DRIVER_NOT_SUPPORTED; }
+        l1ctl <- (l1ctl & 0xFFFFFFF0) | (l1c & 0xF);
+        e <- pci_cfg_write(c, l1 + 8, 4, l1ctl);
+        $if (e != 0) { $ret e; }
+    }
+    $ret pci_cfg_write(c, cap + 0x10, 2, (ctl & 0xFFFC) | want);
+}

@@ -1,0 +1,84 @@
+$lang: 6;
+# access.vtra : lane memory access of the float64 lane vector (SimdVec of ../model): aligned and slice forms, broadcast load, expand load, masked and checked gather and scatter.
+# Masked-off lanes are never read or written, so a bad index or a short slice behind a clear mask bit is legal (doc section 3).
+$import: ../errors;
+$import: ../logic;
+$import: ../model;
+
+# byte scale of an index over eight byte elements: the byte offset idx * scale must be a multiple of eight and inside the slice; answers the element index or a negated error
+$fn:"simd_mem_scaled_index"(uint64 idx, uint64 scale, uint64 len) -> int64 {
+    $var: uint64 byte_off <- 0; $var: uint64 e <- 0;
+    $if (scale != 1 && scale != 2 && scale != 4 && scale != 8) { $ret 0 - (ERR_SIMD_SHUFFLE_INDEX_INVALID as int64); }
+    $if (idx > 0x1FFFFFFFFFFFFFF) { $ret 0 - (ERR_SIMD_GATHER_INDEX_OUT_OF_BOUNDS as int64); }
+    byte_off <- idx * scale;
+    $if ((byte_off & 7) != 0) { $ret 0 - (ERR_SIMD_MISALIGNED as int64); }
+    e <- byte_off >&s 3;
+    $if (e >= len) { $ret 0 - (ERR_SIMD_GATHER_INDEX_OUT_OF_BOUNDS as int64); }
+    $ret e as int64;
+}
+$fn:"simd_mem_store_aligned"(&SimdVec v, &[float64] a, uint64 off, uint64 addr) -> int64 {
+    $var: int64 e <- simd_align_check(addr, v.n * 8);
+    $if (e != 0) { $ret e; }
+    $ret simd_mem_store_unaligned(v, a, off);
+}
+# loads min(len, n) lanes, the rest take the fallback; never reads past the slice
+$fn:"simd_mem_load_slice_or"(&SimdVec v, &[float64] s, uint64 n, float64 fallback) -> int64 {
+    $var: uint64 i <- 0; $var: int64 e <- simd_mem_zero(v, n);
+    $if (e != 0) { $ret e; }
+    $while (i < n) { $if (i < s.len) { v.l[i] <- s[i]; } $else { v.l[i] <- fallback; } i += 1; }
+    $ret 0;
+}
+# stores min(len, lanes) lanes and answers the count
+$fn:"simd_mem_store_slice"(&SimdVec v, &[float64] s) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 k <- v.n;
+    $if (s.len < k) { k <- s.len; }
+    $while (i < k) { s[i] <- v.l[i]; i += 1; }
+    $ret k;
+}
+$fn:"simd_mem_load_dup_lane"(&SimdVec v, &[float64] a, uint64 off, uint64 n) -> int64 {
+    $if (off >= a.len) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $ret simd_mem_splat(v, n, a[off]);
+}
+# expand load: the selected lanes take popcount(mask) contiguous elements in order, the others come from the fallback; answers the elements consumed
+$fn:"simd_mem_expand_load"(&SimdVec v, &[float64] a, uint64 n, uint64 mask, &SimdVec fallback) -> SimdRes[uint64] {
+    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: int64 e <- 0;
+    $if (fallback.n != n) { $ret SimdRes[uint64]::Err(ERR_SIMD_LENGTH_MISMATCH); }
+    $var: Arr[float64:8] t;
+    e <- simd_mem_zero(v, n);
+    $if (e != 0) { $ret SimdRes[uint64]::Err(e); }
+    $while (i < n) {
+        $if ((mask & (1 <&s i)) != 0) { $if (k >= a.len) { $ret SimdRes[uint64]::Err(ERR_SIMD_LENGTH_MISMATCH); } t[i] <- a[k]; k += 1; } $else { t[i] <- fallback.l[i]; }
+        i += 1;
+    }
+    i <- 0; $while (i < n) { v.l[i] <- t[i]; i += 1; }
+    $ret SimdRes[uint64]::Ok(k);
+}
+$fn:"simd_mem_gather_masked"(&SimdVec v, &[float64] a, &[uint64] idx, uint64 scale, uint64 mask, &SimdVec fallback) -> int64 {
+    $var: uint64 i <- 0; $var: int64 e <- 0; $var: int64 x <- 0; $var: Arr[float64:8] t;
+    $if (idx.len != fallback.n) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    e <- simd_mem_zero(v, idx.len);
+    $if (e != 0) { $ret e; }
+    $while (i < idx.len) {
+        $if ((mask & (1 <&s i)) != 0) { x <- simd_mem_scaled_index(idx[i], scale, a.len); $if (x < 0) { $ret 0 - x; } t[i] <- a[x as uint64]; } $else { t[i] <- fallback.l[i]; }
+        i += 1;
+    }
+    i <- 0; $while (i < idx.len) { v.l[i] <- t[i]; i += 1; }
+    $ret 0;
+}
+# scatter in lane order: with equal indices the highest selected lane wins on every ISA; all indices are checked before the first store
+$fn:"simd_mem_scatter_masked"(&SimdVec v, &[float64] a, &[uint64] idx, uint64 scale, uint64 mask) -> int64 {
+    $var: uint64 i <- 0; $var: int64 x <- 0;
+    $if (idx.len != v.n) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $while (i < v.n) { $if ((mask & (1 <&s i)) != 0) { x <- simd_mem_scaled_index(idx[i], scale, a.len); $if (x < 0) { $ret 0 - x; } } i += 1; }
+    i <- 0;
+    $while (i < v.n) { $if ((mask & (1 <&s i)) != 0) { x <- simd_mem_scaled_index(idx[i], scale, a.len); a[x as uint64] <- v.l[i]; } i += 1; }
+    $ret 0;
+}
+# checked gather: every index is validated first, so a failure leaves v untouched; answers the lane count
+$fn:"simd_mem_try_gather"(&SimdVec v, &[float64] a, &[uint64] idx) -> SimdRes[uint64] {
+    $var: uint64 i <- 0;
+    $if (idx.len == 0 || idx.len > 8) { $ret SimdRes[uint64]::Err(ERR_SIMD_UNSUPPORTED_LANE_TYPE); }
+    $while (i < idx.len) { $if (idx[i] >= a.len) { $ret SimdRes[uint64]::Err(ERR_SIMD_GATHER_INDEX_OUT_OF_BOUNDS); } i += 1; }
+    simd_mem_gather(v, a, idx);
+    $ret SimdRes[uint64]::Ok(idx.len);
+}

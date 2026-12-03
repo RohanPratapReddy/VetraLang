@@ -1,0 +1,72 @@
+$lang: 6;
+# clocks.vtra : clock and reset lines of platform devices through the clocks, clock-names, resets and reset-names properties (phandle plus the cells of the provider), the rate of fixed and fixed-factor clocks, and reset line state.
+#   platform_bus_get_clock(blob, &Fdt d, node, str name, &ClockHandle c, &uint64 provider, &uint64 specifier) -> 0     name "" selects the first clock; rate from the provider: clock-frequency, or the parent rate times clock-mult over clock-div
+#   clock_handle_rate(&ClockHandle c) -> hertz
+#   platform_bus_get_reset(blob, &Fdt d, node, str name, &ResetHandle h) -> 0 ; reset_handle_assert / reset_handle_deassert / reset_handle_is_asserted
+# A provider whose rate only a hardware clock driver knows (no clock-frequency and not a fixed factor) reports a rate of zero.
+$import: ../errors;
+$import: ../model;
+$import: ../device_tree;
+
+$struct: ResetHandle { uint64 provider; uint64 line; bool asserted; }
+
+# index of `name` in the string list property `names_prop` of node (0 for the empty name)
+$fn:"platform_names_index"(&[uint8] blob, &Fdt d, uint64 node, str names_prop, str name, &uint64 index) -> int64 {
+    $var: uint64 off <- 0; $var: uint64 len <- 0; $var: uint64 p <- 0; $var: uint64 l <- 0; $var: uint64 k <- 0;
+    $if (name.len == 0) { *index <- 0; $ret 0; }
+    $if (device_tree_find_property(blob, d, node, names_prop, &off, &len) != 0) { $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
+    $while (p < len) {
+        l <- 0; $while (p + l < len && blob[off + p + l] != 0) { l += 1; }
+        $if (fdt_bytes_equal(blob, off + p, l, name)) { *index <- k; $ret 0; }
+        p += l + 1; k += 1;
+    }
+    $ret ERR_DRIVER_DEVICE_NOT_FOUND;
+}
+# entry `index` of a phandle plus cells list: provider node and the first specifier cell
+$fn:"platform_phandle_entry"(&[uint8] blob, &Fdt d, uint64 node, str prop, str cells_prop, uint64 index, &uint64 provider, &uint64 first) -> int64 {
+    $var: uint64 off <- 0; $var: uint64 len <- 0; $var: uint64 pos <- 0; $var: uint64 k <- 0; $var: int64 pn <- 0; $var: uint64 cells <- 0;
+    $if (device_tree_find_property(blob, d, node, prop, &off, &len) != 0) { $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
+    $loop {
+        $if (pos + 4 > len) { $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
+        pn <- device_tree_resolve_phandle(d, fdt_be32(blob, off + pos));
+        $if (pn < 0) { $ret ERR_DRIVER_DT_INVALID; }
+        $if (device_tree_read_u32(blob, d, pn as uint64, cells_prop, 0, &cells) != 0) { $ret ERR_DRIVER_DT_INVALID; }
+        $if (pos + 4 + cells * 4 > len) { $ret ERR_DRIVER_DT_INVALID; }
+        $if (k == index) {
+            *provider <- pn as uint64;
+            $if (cells > 0) { *first <- fdt_be32(blob, off + pos + 4); } $else { *first <- 0; }
+            $ret 0;
+        }
+        pos += 4 + cells * 4; k += 1;
+    }
+    $ret ERR_DRIVER_DEVICE_NOT_FOUND;
+}
+# rate of a clock provider node (up to four fixed factor stages)
+$fn:"platform_clock_rate"(&[uint8] blob, &Fdt d, uint64 provider, uint64 depth) -> uint64 {
+    $var: uint64 f <- 0; $var: uint64 mult <- 0; $var: uint64 div <- 0; $var: uint64 pn <- 0; $var: uint64 first <- 0; $var: uint64 parent <- 0;
+    $if (depth > 4) { $ret 0; }
+    $if (device_tree_read_u32(blob, d, provider, "clock-frequency", 0, &f) == 0) { $ret f; }
+    $if (device_tree_read_u32(blob, d, provider, "clock-mult", 0, &mult) == 0 && device_tree_read_u32(blob, d, provider, "clock-div", 0, &div) == 0 && div != 0) {
+        $if (platform_phandle_entry(blob, d, provider, "clocks", "#clock-cells", 0, &parent, &first) == 0) { $ret platform_clock_rate(blob, d, parent, depth + 1) * mult // div; }
+    }
+    $ret 0;
+}
+$fn:"platform_bus_get_clock"(&[uint8] blob, &Fdt d, uint64 node, str name, &ClockHandle c, &uint64 provider, &uint64 specifier) -> int64 {
+    $var: uint64 idx <- 0; $var: int64 e <- platform_names_index(blob, d, node, "clock-names", name, &idx);
+    $if (e != 0) { $ret e; }
+    e <- platform_phandle_entry(blob, d, node, "clocks", "#clock-cells", idx, provider, specifier);
+    $if (e != 0) { $ret e; }
+    c.on <- false; c.hz <- platform_clock_rate(blob, d, *provider, 0);
+    $ret 0;
+}
+$fn:"clock_handle_rate"(&ClockHandle c) -> uint64 { $ret c.hz; }
+$fn:"platform_bus_get_reset"(&[uint8] blob, &Fdt d, uint64 node, str name, &ResetHandle h) -> int64 {
+    $var: uint64 idx <- 0; $var: uint64 prov <- 0; $var: uint64 line <- 0; $var: int64 e <- platform_names_index(blob, d, node, "reset-names", name, &idx);
+    $if (e != 0) { $ret e; }
+    e <- platform_phandle_entry(blob, d, node, "resets", "#reset-cells", idx, &prov, &line);
+    $if (e != 0) { $ret e; }
+    h.provider <- prov; h.line <- line; h.asserted <- true; $ret 0;
+}
+$fn:"reset_handle_assert"(&ResetHandle h) -> int64 { h.asserted <- true; $ret 0; }
+$fn:"reset_handle_deassert"(&ResetHandle h) -> int64 { h.asserted <- false; $ret 0; }
+$fn:"reset_handle_is_asserted"(&ResetHandle h) -> bool { $ret h.asserted; }

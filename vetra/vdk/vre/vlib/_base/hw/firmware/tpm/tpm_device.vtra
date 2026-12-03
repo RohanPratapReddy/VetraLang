@@ -1,0 +1,127 @@
+$lang: 6;
+# tpm_device.vtra : the channel to a TPM and its sysfs description. The kernel TPM character device (/dev/tpm0, or the resource manager /dev/tpmrm0) takes one complete command in
+# one write and answers with one read; the response must start within the buffer. tpm_device_transmit_fd works on any descriptor with those semantics (tests use a socket pair).
+#   tpm_device_probe(class_dir, &version)      class_dir (normally /sys/class/tpm) holds tpm0 with tpm_version_major; ERR_FW_TPM_NOT_PRESENT otherwise
+#   tpm_device_info(class_dir, &TpmInfo)       version, the description of the device and whether the pcrs attribute exists
+#   tpm_device_transmit(device, cmd, resp, &len) / tpm_device_transmit_fd(fd, cmd, resp, &len)
+#   tpm_device_get_random / tpm_device_pcr_read / tpm_device_extend / tpm_device_extend_all_banks / tpm_device_quote   command, transmit, parse
+$import: ../errors;
+$import: ../logic;
+$import: ../host;
+$import: ./tpm_wire;
+
+$struct: TpmInfo { uint64 version; Arr[uint8:64] description; uint64 description_len; bool has_pcrs; }
+
+$fn:"tpm_class_path"(&[uint8] p, &uint64 at, str dir, str tail) -> int64 {
+    $var: int64 st <- fwio_path_new(p, at, dir);
+    $if (st == 0) { st <- fwio_path_add(p, at, "/tpm0"); }
+    $if (st == 0) { st <- fwio_path_add(p, at, tail); }
+    $ret st;
+}
+
+$fn:"tpm_device_probe"(str class_dir, &uint64 version) -> int64 {
+    $var: Arr[uint8:256] p; $var: Arr[uint8:16] v; $var: uint64 at <- 0; $var: uint64 got <- 0; $var: int64 st <- tpm_class_path(p[0:256], &at, class_dir, "/tpm_version_major");
+    *version <- 0;
+    $if (st != 0) { $ret st; }
+    st <- fwio_read_file(p[0:at + 1], v[0:16], &got);
+    $if (st == ERR_FW_HOST_UNAVAILABLE) { $ret ERR_FW_TPM_NOT_PRESENT; }
+    $if (st != 0) { $ret st; }
+    $if (!fwio_parse_dec(v[0:got], version)) { $ret ERR_FW_HOST_IO; }
+    $ret 0;
+}
+
+$fn:"tpm_device_info"(str class_dir, &TpmInfo info) -> int64 {
+    $var: Arr[uint8:256] p; $var: uint64 at <- 0; $var: uint64 got <- 0; $var: int64 st <- tpm_device_probe(class_dir, &info.version);
+    info.description_len <- 0; info.has_pcrs <- false;
+    $if (st != 0) { $ret st; }
+    st <- tpm_class_path(p[0:256], &at, class_dir, "/device/description");
+    $if (st == 0) {
+        st <- fwio_read_file(p[0:at + 1], info.description[0:64], &got);
+        $if (st == 0 || st == ERR_FW_BUFFER_TOO_SMALL) {
+            $while (got > 0 && (info.description[got - 1] == 10 || info.description[got - 1] == 0)) { got -= 1; }
+            info.description_len <- got;
+        }
+    }
+    at <- 0;
+    st <- tpm_class_path(p[0:256], &at, class_dir, "/pcrs");
+    $if (st == 0) { info.has_pcrs <- fwio_exists(p[0:at + 1]); }
+    $ret 0;
+}
+
+$fn:"tpm_device_transmit_fd"(int64 fd, &[uint8] cmd, &[uint8] resp, &uint64 len) -> int64 {
+    $var: int64 r <- 0;
+    *len <- 0;
+    $if (cmd.len < 10 || fwb_be_word(cmd, 2) != cmd.len) { $ret ERR_FW_INVALID_ARGUMENT; }
+    r <- $sys_call(FWIO_NR_WRITE, fd, cmd.ptr, cmd.len);
+    $if (r == 0 - 16) { $ret ERR_FW_TPM_LOCALITY_BUSY; }
+    $if (r < 0 || (r as uint64) != cmd.len) { $ret ERR_FW_HOST_IO; }
+    r <- $sys_call(FWIO_NR_READ, fd, resp.ptr, resp.len);
+    $if (r < 0) { $ret ERR_FW_HOST_IO; }
+    $if (r < 10) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
+    *len <- r as uint64;
+    $ret 0;
+}
+
+$fn:"tpm_device_transmit"(str device, &[uint8] cmd, &[uint8] resp, &uint64 len) -> int64 {
+    $var: Arr[uint8:256] p; $var: uint64 at <- 0; $var: int64 st <- fwio_path_new(p[0:256], &at, device); $var: int64 fd <- 0;
+    *len <- 0;
+    $if (st != 0) { $ret st; }
+    fd <- $sys_call(FWIO_NR_OPEN, p.ptr, 2, 0);
+    $if (fd < 0) {
+        $if (fwio_errno_status(fd) == ERR_FW_HOST_UNAVAILABLE) { $ret ERR_FW_TPM_NOT_PRESENT; }
+        $if (fd == 0 - 16) { $ret ERR_FW_TPM_LOCALITY_BUSY; }
+        $ret ERR_FW_HOST_IO;
+    }
+    st <- tpm_device_transmit_fd(fd, cmd, resp, len);
+    $sys_call(FWIO_NR_CLOSE, fd);
+    $ret st;
+}
+
+$fn:"tpm_device_get_random"(str device, uint64 count, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:16] c; $var: Arr[uint8:2048] r; $var: uint64 cl <- 0; $var: uint64 rl <- 0; $var: int64 st <- tpm_cmd_get_random(count, c[0:16], &cl);
+    *n <- 0;
+    $if (st != 0) { $ret st; }
+    st <- tpm_device_transmit(device, c[0:cl], r[0:2048], &rl);
+    $if (st != 0) { $ret st; }
+    $ret tpm_resp_get_random(r[0:rl], out, n);
+}
+
+$fn:"tpm_device_read"(str device, uint64 alg, uint64 pcr, &[uint8] digest, &uint64 n) -> int64 {
+    $var: Arr[uint8:32] c; $var: Arr[uint8:512] r; $var: uint64 cl <- 0; $var: uint64 rl <- 0; $var: uint64 counter <- 0; $var: int64 st <- tpm_cmd_pcr_read(alg, pcr, c[0:32], &cl);
+    *n <- 0;
+    $if (st != 0) { $ret st; }
+    st <- tpm_device_transmit(device, c[0:cl], r[0:512], &rl);
+    $if (st != 0) { $ret st; }
+    $ret tpm_resp_pcr_read(r[0:rl], &counter, digest, n);
+}
+
+$fn:"tpm_device_extend"(str device, uint64 pcr, uint64 alg, &[uint8] digest) -> int64 {
+    $var: Arr[uint8:160] c; $var: Arr[uint8:64] r; $var: uint64 cl <- 0; $var: uint64 rl <- 0; $var: uint64 tag <- 0; $var: int64 st <- tpm_cmd_pcr_extend(pcr, alg, digest, c[0:160], &cl);
+    $if (st != 0) { $ret st; }
+    st <- tpm_device_transmit(device, c[0:cl], r[0:64], &rl);
+    $if (st != 0) { $ret st; }
+    $ret tpm_resp_body(r[0:rl], &tag);
+}
+
+$fn:"tpm_device_extend_all_banks"(str device, uint64 pcr, &[uint64] algs, &[uint8] digests, uint64 count) -> int64 {
+    $var: Arr[uint8:512] c; $var: Arr[uint8:64] r; $var: uint64 cl <- 0; $var: uint64 rl <- 0; $var: uint64 tag <- 0; $var: int64 st <- tpm_cmd_extend_banks(pcr, algs, digests, count, c[0:512], &cl);
+    $if (st != 0) { $ret st; }
+    st <- tpm_device_transmit(device, c[0:cl], r[0:64], &rl);
+    $if (st != 0) { $ret st; }
+    $ret tpm_resp_body(r[0:rl], &tag);
+}
+
+$fn:"tpm_device_quote"(str device, uint64 handle, &[uint8] qualifying, uint64 alg, uint64 select_bits, &[uint8] attest, &uint64 attest_len, &uint64 sig_alg) -> int64 {
+    $var: Arr[uint8:256] c; $var: Arr[uint8:2048] r; $var: uint64 cl <- 0; $var: uint64 rl <- 0; $var: uint64 ao <- 0; $var: uint64 al <- 0; $var: uint64 i <- 0;
+    $var: int64 st <- tpm_cmd_quote(handle, qualifying, alg, select_bits, c[0:256], &cl);
+    *attest_len <- 0; *sig_alg <- 0;
+    $if (st != 0) { $ret st; }
+    st <- tpm_device_transmit(device, c[0:cl], r[0:2048], &rl);
+    $if (st != 0) { $ret st; }
+    st <- tpm_resp_quote(r[0:rl], &ao, &al, sig_alg);
+    $if (st != 0) { $ret st; }
+    $if (al > attest.len) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    $while (i < al) { attest[i] <- r[ao + i]; i += 1; }
+    *attest_len <- al;
+    $ret 0;
+}

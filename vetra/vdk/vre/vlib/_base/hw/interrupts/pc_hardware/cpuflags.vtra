@@ -1,0 +1,48 @@
+$lang: 6;
+# cpuflags.vtra : CPU feature flags without the cpuid instruction (the language has no cpuid intrinsic, docs/std/language-feature-requests.md): the flags line of /proc/cpuinfo.
+# cpu_flags_contains(text, flag) -> true when a "flags" line of text lists the exact word flag; host_cpu_flags_load(&buf) -> bytes read or a negative registered code.
+$import: ../errors;
+$import: ../../../os/services;
+
+$fn:"cpu_flag_match_at"(&[uint8] text, uint64 at, str word) -> bool {
+    $var: uint64 j <- 0;
+    $if (at + word.len > text.len) { $ret false; }
+    $while (j < word.len) { $if (text[at + j] != word[j] as uint8) { $ret false; } j += 1; }
+    $if (at + word.len < text.len && text[at + word.len] != 32 && text[at + word.len] != 10 && text[at + word.len] != 9) { $ret false; }
+    $ret true;
+}
+$fn:"cpu_flags_contains"(&[uint8] text, str flag) -> bool {
+    $var: uint64 i <- 0; $var: uint64 e <- 0; $var: uint64 j <- 0;
+    $if (flag.len == 0) { $ret false; }
+    $while (i < text.len) {
+        e <- i;
+        $while (e < text.len && text[e] != 10) { e += 1; }
+        $if (i + 5 < e && text[i] == 102 && text[i + 1] == 108 && text[i + 2] == 97 && text[i + 3] == 103 && text[i + 4] == 115 && (text[i + 5] == 32 || text[i + 5] == 9 || text[i + 5] == 58)) {
+            j <- i + 5;
+            $while (j < e && text[j] != 58) { j += 1; }
+            j += 1;
+            $while (j < e) {
+                $while (j < e && (text[j] == 32 || text[j] == 9)) { j += 1; }
+                $if (j < e && cpu_flag_match_at(text[0:e], j, flag)) { $ret true; }
+                $while (j < e && text[j] != 32 && text[j] != 9) { j += 1; }
+            }
+        }
+        i <- e + 1;
+    }
+    $ret false;
+}
+$fn:"host_cpu_flags_load"(&[uint8] buf) -> int64 {
+    $var: Arr[uint8:24] p; $var: int64 fd <- 0; $var: int64 n <- 0;
+    p[0] <- 47; p[1] <- 112; p[2] <- 114; p[3] <- 111; p[4] <- 99; p[5] <- 47; p[6] <- 99; p[7] <- 112; p[8] <- 117; p[9] <- 105; p[10] <- 110; p[11] <- 102; p[12] <- 111; p[13] <- 0;
+    fd <- os_sys_open(p[0:14], 0, 0);
+    $if (fd < 0) { $ret ERR_INTR_HOST_CALL_FAILED; }
+    n <- os_sys_read(fd, buf);
+    os_sys_close(fd);
+    $if (n < 0) { $ret ERR_INTR_HOST_CALL_FAILED; }
+    $ret n;
+}
+# FRED (flexible return and event delivery) is an optional event delivery mode; the answer is 0 when the flags list it and ERR_INTR_FRED_UNSUPPORTED otherwise
+$fn:"intr_fred_check"(&[uint8] cpuinfo_text) -> int64 {
+    $if (cpu_flags_contains(cpuinfo_text, "fred")) { $ret 0; }
+    $ret ERR_INTR_FRED_UNSUPPORTED;
+}

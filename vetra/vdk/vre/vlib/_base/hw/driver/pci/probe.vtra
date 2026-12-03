@@ -1,0 +1,31 @@
+$lang: 6;
+# probe.vtra : finding a function (document section 4: probe).
+#   pci_probe_vendor_retry(fn(uint64) -> uint64 read_vendor, tries, &uint64 vendor) -> status    the vendor id word is read until it is no longer 0x0001 (configuration request retry status of the PCIe specification,
+#                                                       up to one second in the document); 0xFFFF answers ERR_DRIVER_DEVICE_NOT_FOUND, still 0x0001 after the tries ERR_DRIVER_REGISTER_TIMEOUT
+#   pci_device_probe(&PciCfgX c, &[uint8] bdf, bdf_len, timeout_ms) -> status    opens the sysfs function and retries a CRS answer once a millisecond up to timeout_ms
+$import: ../errors;
+$import: ../host;
+$import: ./config;
+
+$fn:"pci_probe_vendor_retry"(fn(uint64) -> uint64 read_vendor, uint64 tries, &uint64 vendor) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 v <- 0;
+    $while (i < tries) {
+        v <- read_vendor(i) & 0xFFFF;
+        $if (v == 0xFFFF) { $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
+        $if (v != 0x0001) { *vendor <- v; $ret 0; }
+        i += 1;
+    }
+    $ret ERR_DRIVER_REGISTER_TIMEOUT;
+}
+$fn:"pci_device_probe"(&PciCfgX c, &[uint8] bdf, uint64 bdf_len, uint64 timeout_ms) -> int64 {
+    $var: int64 e <- pci_cfg_load_sysfs(c, bdf, bdf_len); $var: uint64 v <- 0; $var: uint64 waited <- 0;
+    $if (e != 0) { $ret e; }
+    $loop {
+        $if (pci_cfg_read(c, PCI_CFG_VENDOR, 2, &v) != 0) { $ret ERR_DRIVER_DEVICE_REMOVED; }
+        $if (v == 0xFFFF) { pci_cfg_close(c); $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
+        $if (v != 0x0001) { $ret 0; }
+        $if (waited >= timeout_ms) { pci_cfg_close(c); $ret ERR_DRIVER_REGISTER_TIMEOUT; }
+        driver_host_sleep_ms(1); waited += 1;
+    }
+    $ret 0;
+}

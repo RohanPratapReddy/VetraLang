@@ -1,0 +1,127 @@
+$lang: 6;
+# custom.vtra : buildable custom interrupts (docs/std/systems/std-interrupts-library.md section 6). VectorPool tracks which of the 256 vectors are taken (0 free, 1 taken, 2 taken
+# and open to sharing); vectors 0 to 31 are the CPU exceptions and 0xF0 to 0xFF except 0xFA belong to the execution engine and the spurious vector (docs/engines/execution-engine.md), none of them is handed out; dynamic allocation scans 48 to 238. The builder is fluent through status codes: every setter
+# The builder is fluent through status codes: every setter
+# answers its own status and the first failure is remembered, build answers it. build checks that a top half and a vector exist, that a shared line is level triggered, that the
+# vector is free (or shared on both sides), and fills a CustomIntr. Bottom halves queue when the top half answers 2 (WakeBottomHalf) and run with
+# custom_interrupt_run_bottom_half; a nonzero answer of a bottom half goes to the error callback.
+$import: ../errors;
+$import: ../model;
+
+$struct: VectorPool { Arr[uint64:256] used; }
+$struct: CustomIntrBuilder {
+    uint64 vector; bool has_vector; bool dynamic; uint64 kind; uint64 trigger; uint64 priority; uint64 affinity; uint64 ist; bool shared; uint64 coalesce; uint64 storm_hz;
+    fn(uint64) -> uint64 top; fn(uint64) -> uint64 bottom; fn(uint64) -> uint64 errcb; bool has_top; bool has_bottom; bool has_err; int64 err;
+}
+
+$fn:"vector_pool_new"(&VectorPool p) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 256) { $if (i < 32 || (i >= 240 && i != 250)) { p.used[i] <- 1; } $else { p.used[i] <- 0; } i += 1; }
+    $ret 0;
+}
+$fn:"vector_pool_alloc_dynamic"(&VectorPool p, &uint64 vector) -> int64 {
+    $var: uint64 i <- 48;
+    $while (i <= 238) { $if (p.used[i] == 0) { p.used[i] <- 1; *vector <- i; $ret 0; } i += 1; }
+    $ret ERR_INTR_IRQ_HIERARCHY_ALLOC_FAILED;
+}
+$fn:"vector_pool_release"(&VectorPool p, uint64 vector) -> int64 {
+    $if (vector < 32 || vector > 255 || p.used[vector] == 0) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    p.used[vector] <- 0; $ret 0;
+}
+
+$fn:"custom_interrupt_builder_new"(&CustomIntrBuilder b) -> int64 {
+    b.vector <- 0; b.has_vector <- false; b.dynamic <- false; b.kind <- 9; b.trigger <- 0; b.priority <- 128; b.affinity <- 1; b.ist <- 0; b.shared <- false; b.coalesce <- 0; b.storm_hz <- 0;
+    b.has_top <- false; b.has_bottom <- false; b.has_err <- false; b.err <- 0;
+    $ret 0;
+}
+$fn:"builder_note"(&CustomIntrBuilder b, int64 st) -> int64 { $if (st != 0 && b.err == 0) { b.err <- st; } $ret st; }
+$fn:"custom_interrupt_builder_vector"(&CustomIntrBuilder b, uint64 vec_id) -> int64 {
+    $if (vec_id < 32 || vec_id > 255) { $ret builder_note(b, ERR_INTR_ARGUMENT_INVALID); }
+    b.vector <- vec_id; b.has_vector <- true; b.dynamic <- false; $ret 0;
+}
+$fn:"custom_interrupt_builder_allocate_dynamic_vector"(&CustomIntrBuilder b) -> int64 { b.dynamic <- true; b.has_vector <- false; $ret 0; }
+$fn:"custom_interrupt_builder_kind"(&CustomIntrBuilder b, uint64 kind) -> int64 {
+    $if (kind > 9) { $ret builder_note(b, ERR_INTR_ARGUMENT_INVALID); }
+    b.kind <- kind; $ret 0;
+}
+$fn:"custom_interrupt_builder_trigger"(&CustomIntrBuilder b, uint64 trigger) -> int64 {
+    $if (trigger > 4) { $ret builder_note(b, ERR_INTR_ARGUMENT_INVALID); }
+    b.trigger <- trigger; $ret 0;
+}
+$fn:"custom_interrupt_builder_priority"(&CustomIntrBuilder b, uint64 prio) -> int64 {
+    $if (prio > 255) { $ret builder_note(b, ERR_INTR_PRIORITY_OUT_OF_RANGE); }
+    b.priority <- prio; $ret 0;
+}
+$fn:"custom_interrupt_builder_affinity"(&CustomIntrBuilder b, uint64 cpu_mask) -> int64 {
+    $if (cpu_mask == 0 || cpu_mask > 0xFFFFFFFF) { $ret builder_note(b, ERR_INTR_ARGUMENT_INVALID); }
+    b.affinity <- cpu_mask; $ret 0;
+}
+$fn:"custom_interrupt_builder_ist_slot"(&CustomIntrBuilder b, uint64 ist_idx) -> int64 {
+    $if (ist_idx > 7) { $ret builder_note(b, ERR_INTR_ARGUMENT_INVALID); }
+    b.ist <- ist_idx; $ret 0;
+}
+$fn:"custom_interrupt_builder_shared"(&CustomIntrBuilder b, bool enable) -> int64 { b.shared <- enable; $ret 0; }
+$fn:"custom_interrupt_builder_coalesce_budget"(&CustomIntrBuilder b, uint64 max_per_burst) -> int64 { b.coalesce <- max_per_burst; $ret 0; }
+$fn:"custom_interrupt_builder_storm_limit_hz"(&CustomIntrBuilder b, uint64 max_hz) -> int64 { b.storm_hz <- max_hz; $ret 0; }
+$fn:"custom_interrupt_builder_top_half"(&CustomIntrBuilder b, fn(uint64) -> uint64 isr) -> int64 { b.top <- isr; b.has_top <- true; $ret 0; }
+$fn:"custom_interrupt_builder_bottom_half"(&CustomIntrBuilder b, fn(uint64) -> uint64 worker) -> int64 { b.bottom <- worker; b.has_bottom <- true; $ret 0; }
+$fn:"custom_interrupt_builder_on_error"(&CustomIntrBuilder b, fn(uint64) -> uint64 err_cb) -> int64 { b.errcb <- err_cb; b.has_err <- true; $ret 0; }
+# build: the vector comes from the pool (dynamic) or is claimed in it (explicit); a failed build leaves the pool unchanged
+$fn:"custom_interrupt_builder_build"(&CustomIntrBuilder b, &VectorPool pool, &CustomIntr out) -> int64 {
+    $var: uint64 v <- 0; $var: int64 r <- 0; $var: bool took <- false;
+    $if (b.err != 0) { $ret b.err; }
+    $if (!b.has_top || (!b.has_vector && !b.dynamic)) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if (b.shared && (b.trigger == 0 || b.trigger == 1 || b.trigger == 4)) { $ret ERR_INTR_FLOW_KIND_MISMATCH; }
+    $if (b.dynamic) {
+        r <- vector_pool_alloc_dynamic(pool, &v); $if (r != 0) { $ret r; }
+        took <- true;
+        $if (b.shared) { pool.used[v] <- 2; }
+    } $else {
+        v <- b.vector;
+        $if (pool.used[v] != 0 && !(b.shared && pool.used[v] == 2)) { $ret ERR_INTR_VECTOR_COLLISION; }
+        $if (pool.used[v] == 0) { pool.used[v] <- 1; $if (b.shared) { pool.used[v] <- 2; } }
+    }
+    custom_interrupt_new(out, b.top);
+    out.vector <- v; out.priority <- b.priority; out.affinity <- b.affinity; out.ist <- b.ist; out.shared <- b.shared; out.coalesce <- b.coalesce; out.storm_hz <- b.storm_hz; out.kind <- b.kind; out.trigger <- b.trigger;
+    $if (b.has_bottom) { out.bottom <- b.bottom; out.has_bottom <- true; }
+    $if (b.has_err) { out.errcb <- b.errcb; out.has_err <- true; }
+    $ret 0;
+}
+
+# asynchronous trigger: the argument is queued (the top half runs later in custom_interrupt_drain_async); a full queue drops and counts
+$fn:"custom_interrupt_trigger_async"(&CustomIntr c, uint64 arg) -> int64 {
+    $if (!c.registered) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (!c.armed) { $ret ERR_INTR_SIMULATOR_MISUSE; }
+    $if (c.qn == 16) { c.dropped += 1; $ret ERR_INTR_IRQ_RING_OVERFLOW; }
+    c.q[c.qn] <- arg; c.qn += 1;
+    $ret 0;
+}
+# run up to budget queued triggers in order; answers how many ran
+$fn:"custom_interrupt_drain_async"(&CustomIntr c, uint64 budget) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0; $var: IntrRes[uint64] r <- IntrRes[uint64]::Ok(0);
+    $while (c.qn > 0 && n < budget) {
+        r <- custom_interrupt_trigger_sync(c, c.q[0]);
+        i <- 1; $while (i < c.qn) { c.q[i - 1] <- c.q[i]; i += 1; }
+        c.qn -= 1; n += 1;
+    }
+    $ret n;
+}
+# bottom half run: queued arguments in order, at most budget; a nonzero answer is counted and passed to the error callback when there is one
+$fn:"custom_interrupt_run_bottom_half"(&CustomIntr c, uint64 budget) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 r <- 0; $var: fn(uint64) -> uint64 f <- c.top; $var: fn(uint64) -> uint64 e <- c.top;
+    $if (!c.has_bottom) { $ret 0; }
+    $while (c.bhn > 0 && n < budget) {
+        f <- c.bottom;
+        r <- f(c.bh[0]);
+        $if (r != 0) { c.errors += 1; $if (c.has_err) { e <- c.errcb; r <- e(r); } }
+        i <- 1; $while (i < c.bhn) { c.bh[i - 1] <- c.bh[i]; i += 1; }
+        c.bhn -= 1; n += 1;
+    }
+    $ret n;
+}
+# unregister: disarm, drop hooks and every queued item; the interrupt cannot be armed again. A second call answers ERR_INTR_IRQ_DOMAIN_MISSING.
+$fn:"custom_interrupt_unregister"(&CustomIntr c) -> int64 {
+    $if (!c.registered) { $ret ERR_INTR_IRQ_DOMAIN_MISSING; }
+    c.registered <- false; c.armed <- false; c.has_pre <- false; c.has_post <- false; c.has_bottom <- false; c.has_err <- false; c.qn <- 0; c.bhn <- 0;
+    $ret 0;
+}
