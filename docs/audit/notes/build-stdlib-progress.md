@@ -146,4 +146,4 @@ TOTAL declared 21174 missing 18869 stubbed entries 558
 - _base was being renamed by its builders while this was written; references from stdlib to renamed _base functions are not re-verified. All import paths resolved to existing files at commit 3d7093ff.
 - Ported GAPS and INTERFACES references in comments point to documents that exist only on dev.
 - New backend/api code: http_semantics passes the syntax check; signed_tokens could not be checked past compiler gaps in its dependencies.
-- A generated lookup under vetra/vdk/vre/lookups/math/calculus/grad still names removed ml_dl files (not in these paths).
+- A generated lookup under vetra/vdk/lookups/math/calculus/grad still names removed ml_dl files (not in these paths).

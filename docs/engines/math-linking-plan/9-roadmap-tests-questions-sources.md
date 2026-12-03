@@ -26,7 +26,7 @@
 | M | Discrete folders, in the order number theory, discrete linear algebra, sums and finite differences, recurrences, transforms (convolution, DFT, FFT, NTT first), graph, logic, remaining | E, G, K | per folder vectors |
 | N | Whole-system adversarial and random testing (fuzz expressions, cross-method, fault injection on budgets) | all | no wrong `exact`, `enclosed` or verified stamp in any run |
 
-Ownership: stages touching `vre/engines`, `vre/lookups`, `vlib/_base/math` and `tools/adv_math_gen` must be coordinated with whoever is editing them. Changes to generated files belong in the generator.
+Ownership: stages touching `vdk/engines`, `vdk/lookups`, `vlib/_base/math` and `tools/adv_math_gen` must be coordinated with whoever is editing them. Changes to generated files belong in the generator.
 
 # 2. TEST PLAN AND REFERENCE VALUES
 

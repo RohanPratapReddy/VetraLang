@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate linked shadow-tree engines under vetra/vdk/vre/engines/math/ and cross-tree facades."""
+"""Generate linked shadow-tree engines under vetra/vdk/engines/math/ and cross-tree facades."""
 
 import argparse
 import glob
@@ -11,7 +11,7 @@ import gen_adv_math as gam
 
 REPO_ROOT = gam.REPO_ROOT
 DOCS_ROOT = os.path.join(REPO_ROOT, "docs/adv-math-calc")
-ENGINES_MATH_ROOT = os.path.join(REPO_ROOT, "vetra/vdk/vre/engines/math")
+ENGINES_MATH_ROOT = os.path.join(REPO_ROOT, "vetra/vdk/engines/math")
 LOOKUPS_MATH_ROOT = gam.LOOKUPS_MATH_ROOT
 VLIB_MATH_ROOT = gam.VLIB_MATH_ROOT
 
@@ -40,6 +40,19 @@ PHASE_MAP = {
     "transforms/hankel-transform": 66,
     "math/functional-approx": 67,
 }
+
+
+GRAD_FACADE_NOTES = """# Derivative catalog lookup (hs, cn, rs; hand written) and the generated engine (config, shadow, engine).
+# The gst and ag subpackages are imported by their own paths: gst declares its own GradShadowTree, distinct from shadow's.
+$pub $module: hs;
+$pub $module: cn;
+$pub $module: rs;
+"""
+
+GRAD_FACADE_MODULES = """$import: ./hs::{ grad_hash, grad_h2, grad_ek_find, grad_hk_find, grad_ck_find };
+$import: ./cn::{ grad_canon };
+$import: ./rs::{ GradRowRef, GradRange, grad_gid, grad_row, grad_find_expr, grad_next_same, grad_derivative_of, grad_head_range, grad_canon_range, grad_rows_using, grad_using_entry, grad_link_range };
+"""
 
 
 def find_doc_spec(rel_dir):
@@ -240,9 +253,9 @@ $export: $all;
 
     if rel_dir == "calculus/grad":
         look_imp = ("../" * (depth + 2)) + "lookups/math/calculus/grad/sy_t"
-        vlib_t = ("../" * (depth + 2)) + "vlib/_base/math/calculus/grad/t"
-        vlib_ex = ("../" * (depth + 2)) + "vlib/_base/math/calculus/grad/ex"
-        vlib_bd = ("../" * (depth + 2)) + "vlib/_base/math/calculus/grad/bd"
+        vlib_t = ("../" * (depth + 2)) + "vre/vlib/_base/math/calculus/grad/t"
+        vlib_ex = ("../" * (depth + 2)) + "vre/vlib/_base/math/calculus/grad/ex"
+        vlib_bd = ("../" * (depth + 2)) + "vre/vlib/_base/math/calculus/grad/bd"
 
         with open(os.path.join(eng_dir, "shadow.vtra"), "w") as f:
             f.write(f"""$lang: 6;
@@ -319,7 +332,7 @@ $export: $all;
 """)
     else:
         look_imp = ("../" * (depth + 2)) + f"lookups/math/{rel_dir}/vpi"
-        vlib_imp = ("../" * (depth + 2)) + f"vlib/_base/math/{rel_dir}/vpi"
+        vlib_imp = ("../" * (depth + 2)) + f"vre/vlib/_base/math/{rel_dir}/vpi"
 
         # 2. shadow.vtra
         with open(os.path.join(eng_dir, "shadow.vtra"), "w") as f:
@@ -497,17 +510,19 @@ $impl: {pascal}Engine {{
 $export: $all;
 """)
 
-    # 4. vpi.vtra
+    # 4. vpi.vtra (calculus/grad also holds the hand written derivative catalog lookup modules)
+    notes = GRAD_FACADE_NOTES if rel_dir == "calculus/grad" else ""
+    extra = GRAD_FACADE_MODULES if rel_dir == "calculus/grad" else ""
     with open(os.path.join(eng_dir, "vpi.vtra"), "w") as f:
         f.write(f"""$lang: 6;
 # ============================================================================
 # vpi ({rel_dir})
 # ============================================================================
-$import: {core_imp};
+{notes}$import: {core_imp};
 $import: ./config;
 $import: ./shadow;
 $import: ./engine;
-
+{extra}
 $export: $all;
 """)
 
@@ -553,10 +568,10 @@ $pub $module: transforms;
         write_str_arr_file(f, "A_eng_math_all_slugs", [s["slug"] for s in stats])
         f.write("$export: $all;\n")
 
-    with open(os.path.join(REPO_ROOT, "vetra/vdk/vre/engines/vpi.vtra"), "w") as f:
+    with open(os.path.join(REPO_ROOT, "vetra/vdk/engines/vpi.vtra"), "w") as f:
         f.write("""$lang: 6;
 # ============================================================================
-# VETRA ENGINES FACADE (vetra/vdk/vre/engines/vpi.vtra)
+# VETRA ENGINES FACADE (vetra/vdk/engines/vpi.vtra)
 # Implicit compiler/runtime engines available without explicit $import:
 # ============================================================================
 
@@ -578,10 +593,10 @@ $export: $all;
             write_str_arr_file(f, f"A_lk_{dom}_slugs", [s["slug"] for s in ds])
             f.write("$export: $all;\n")
 
-    with open(os.path.join(REPO_ROOT, "vetra/vdk/vre/lookups/vpi.vtra"), "w") as f:
+    with open(os.path.join(REPO_ROOT, "vetra/vdk/lookups/vpi.vtra"), "w") as f:
         f.write("""$lang: 6;
 # ============================================================================
-# VETRA LOOKUPS FACADE (vetra/vdk/vre/lookups/vpi.vtra)
+# VETRA LOOKUPS FACADE (vetra/vdk/lookups/vpi.vtra)
 # ============================================================================
 $pub $module: math;
 
