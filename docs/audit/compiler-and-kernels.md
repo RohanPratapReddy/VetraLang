@@ -17,6 +17,8 @@
 | Certificate verification: revocation not enforced, anchor not checked (sealing audit) | fixed | fails closed: `--may-certify` is required, revocation is strict unless `--revocation soft`; `--vrl`, `--revoked-key`; name_permit, path_len and product_prefixes enforced; `tests/vetrac/compl/vc_check.py` 62/0 |
 | Cryptography in the compiler: unaudited, constant time unchecked | partly | secret sharing multiplication made constant time; field, scalar, stream and authenticator code read for secret dependent branches and indices; still unaudited, timing never measured, commitment comparisons stop at the first difference |
 | Crash on a constant generic argument given for a type parameter (found by fuzzing) | fixed | refused (`E1-1202`); `lang/err_constant_type_argument` |
+| Crash when a deferred statement is followed by a `$match` whose arms all return (`vndi` providers, session and package) | fixed | `lang/defer_closed_match` |
+| `$drop call;` meaning | open document conflict | compl runs it at the end of the scope like `$defer` (decision of the exception work); library code in `vndi`, the launcher and elsewhere writes `$drop f()?;` where an immediate discard seems intended; no page defines the statement |
 | Compare and branch not fused after SSA conversion removed a store (translation audit) | fixed | the canonical form is written |
 | Entry function and `META` language byte (translation audit) | fixed | `--entry=name`, `--source-language=n` |
 | Data image relocations (translation audit) | fixed | globals hold text, `&global`, `&global[i]` and function addresses in all three containers; a global of a function type is callable; `lang/global_addresses` |

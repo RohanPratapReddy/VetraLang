@@ -8488,7 +8488,9 @@ $fn: dfr_block_end(ptr cx, int64 mark) -> void {
         $var: int64 lpad <- rd(e, 8);
         $var: int64 lend <- vir_new_label(cx);
         vir_emit(cx, VO_TRYEND | ((0) <&s 8), 0, 0, 0, 0);
-        $if (reach == 1) { dfr_run(cx, e); vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lend); }
+        # the jump is written also behind a closed end: a dead join block there must not fall into the handler
+        $if (reach == 1) { dfr_run(cx, e); }
+        vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lend);
         vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lpad);
         $var: int64 kind <- vir_def(cx, VO_CATCH | ((T_I64) <&s 8), T_I64, 0, 0, 0);
         $var: int64 ga <- vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, pay);
