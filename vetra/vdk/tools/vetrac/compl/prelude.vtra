@@ -65,6 +65,21 @@ $impl: $list[T] {
     $fn: new() -> $list[T] { $var: $list[T] l; $ret l; }
     $mtd: len() -> uint64 { $ret $cslf.count; }
     $mtd: capacity() -> uint64 { $ret $cslf.cap; }
+    # gives the storage back now; the list is empty and usable afterwards (lists are not released when their scope ends)
+    $mtd: release() -> void {
+        $if ($cslf.cap > 0) { $sys_munmap($cslf.data, ($cslf.cap * $sizeof[T]) as int64); }
+        $cslf.data <- 0 as ptr; $cslf.count <- 0; $cslf.cap <- 0;
+    }
+    # a second list with its own storage and the same elements (an element that owns storage itself is not copied deeper)
+    $mtd: clone() -> $list[T] {
+        $var: $list[T] c;
+        $if ($cslf.count == 0) { $ret c; }
+        $var: int64 r <- $sys_mmap(alloc_bytes($cslf.cap, $sizeof[T], 0) as int64);
+        $if (r < 0) { panic("out of memory", 13); $unreachable; }
+        c.data <- r as ptr; c.cap <- $cslf.cap; c.count <- $cslf.count;
+        raw_copy(c.data, $cslf.data, $cslf.count * $sizeof[T]);
+        $ret c;
+    }
     $mtd: grow() -> void {
         $var: uint64 es <- $sizeof[T];
         $var: uint64 ncap <- 8;

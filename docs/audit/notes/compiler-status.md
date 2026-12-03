@@ -30,3 +30,4 @@ b36189b2 2026-12-03 compl_stable = fixpoint: stmac guards, fn types, sqrt/fabs, 
 2b7315dc 2026-12-03 compl_stable = fixpoint: facade build list lines; lang 259/259 ssa python green fuzz 500/0
 2026-12-03 compl: nested match scrutinee fault fixed; constant time level; vfmt recovery trees; pool blob. compl_stable = res_123 (lang 271/271, layers and fuzz green).
 2026-12-03 compl: entry signatures and $main block; VF-04 (program sources), VF-06, VF-08. compl_stable = res_127 (lang 287/287, layers and fuzz green; build_front, tools and vre programs build).
+2026-12-03 compl: VF-02, VF-03, VF-05 for program sources, $list.clone/release, raw rules crash on generated modules fixed. compl_stable = res_129 (lang 300/300, layers and fuzz green).

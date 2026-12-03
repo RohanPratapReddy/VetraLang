@@ -49,7 +49,112 @@ $fn: own_event(ptr cx, int64 kind, int64 li, int64 at) -> void {
     $var: ptr lr <- loc_rec(cx, li);
     wr(e, 0, rd(cx, V_COUNT)); wr(e, 8, kind); wr(e, 16, rd(lr, 24)); wr(e, 24, at);
     wr(cx, C_OWN_NEV, n + 1);
+    $if (kind == OWN_MOVE && own_strict(cx) && bor_conflict(cx, rd(lr, 24), 1)) { diag_emit(cx, E_BORROW, at, "a borrowed value cannot be moved (E0505)"); }
 }
+# ---- rules for program sources: containers move, borrowed values stay -----------------------------------------------------------------
+# The rules below hold for program sources. The toolchain tree that holds the prelude, the prelude and seed-dialect builds are trusted (see
+# trust_root_set).
+$fn: own_strict(ptr cx) -> bool {
+    $ret rd(cx, P_MOD) != rd(cx, P_PRELUDE) && (rd(cx, C_FLAGS) & F_SEED) == 0 && !mod_trusted(cx, rd(cx, P_MOD));
+}
+# a container that owns growable storage: a second name for it would see that storage released by growth through the first
+$fn: own_is_container(ptr cx, int64 t) -> bool { $ret own_holds_container(cx, t, 0); }
+# the container itself, or a struct or array that holds one
+$fn: own_holds_container(ptr cx, int64 t, int64 depth) -> bool {
+    $if (t < T_USER || depth > 32 || ty_is_ref(cx, t)) { $ret false; }
+    $if (ty_instance_of(cx, t, "$list") || ty_instance_of(cx, t, "$dict") || ty_instance_of(cx, t, "$set")) { $ret true; }
+    $var: int64 k <- ty_kind(cx, t);
+    $if (k == TK_ARRAY) { $ret own_holds_container(cx, ty_pointee(cx, t), depth + 1); }
+    $if (k != TK_STRUCT || rd(ty_rec(cx, t), 72) != 2) { $ret false; }
+    $var: ptr f <- rd(ty_rec(cx, t), 40) as ptr;
+    $var: int64 n <- rd(ty_rec(cx, t), 48);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (own_holds_container(cx, rd(f, i * 48 + 16), depth + 1)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# is the expression that starts here a whole one that names storage somebody else owns: "*r", "a.f", "a[i]" and chains of these, without a call
+$fn: own_place(ptr cx) -> bool {
+    $if (!own_strict(cx)) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: bool part <- false;
+    $if (tok_is_op(cx, op1(42))) { part <- true; lex_next(cx); }
+    $var: bool place <- false;
+    $if (rd(cx, L_KIND) == K_IDENT || at_word(cx, "$cslf")) {
+        lex_next(cx);
+        $loop {
+            $if (tok_is_op(cx, op1(46))) {
+                lex_next(cx);
+                $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_INT) { part <- false; $break; }
+                lex_next(cx); part <- true;
+                $continue;
+            }
+            $if (tok_is_op(cx, op1(91))) {
+                $var: int64 d <- 0;
+                $loop {
+                    $if (rd(cx, L_KIND) == K_EOF) { $break; }
+                    $if (tok_is_op(cx, op1(91))) { d <- d + 1; }
+                    $if (tok_is_op(cx, op1(93))) { d <- d - 1; $if (d == 0) { lex_next(cx); $break; } }
+                    lex_next(cx);
+                }
+                part <- true;
+                $continue;
+            }
+            $break;
+        }
+        place <- part && (rd(cx, L_KIND) == K_SEMI || tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(125)));
+    }
+    lex_restore(cx, sv);
+    $ret place;
+}
+# after the value of such an expression was parsed: a container cannot be taken out of its owner
+$fn: own_place_check(ptr cx, bool place, int64 want, int64 at) -> void {
+    $if (!place || rd(cx, P_T) == T_ERR || !own_is_container(cx, rd(cx, P_T))) { $ret; }
+    $if (want >= T_USER && ty_is_ref(cx, want)) { $ret; }
+    diag_emit(cx, E_BORROW, at, "this would give a second name for the storage of a container; write .clone() for a copy or pass a reference (E0507)");
+}
+# "&a[i]" of a container local (or of a reference to one) borrows the container: the slot of that local plus one, else 0
+$fn: own_element_of(ptr cx) -> int64 {
+    $if (rd(cx, L_KIND) != K_IDENT || !own_strict(cx)) { $ret 0; }
+    $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+    $if (li < 0) { $ret 0; }
+    $var: int64 t <- rd(loc_rec(cx, li), 16);
+    $if (t >= T_USER && ty_is_ref(cx, t)) { t <- ty_pointee(cx, t); }
+    $if (!own_is_container(cx, t)) { $ret 0; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool idx <- tok_is_op(cx, op1(91));
+    lex_restore(cx, sv);
+    $if (!idx) { $ret 0; }
+    $ret rd(loc_rec(cx, li), 24) + 1;
+}
+# a method that changes the length or storage of a container, called on the local in slot base - 1
+$fn: own_mutation_check(ptr cx, int64 base, int64 t, ptr np, int64 nl, int64 at) -> void {
+    $if (base <= 0 || !own_strict(cx)) { $ret; }
+    $if (t >= T_USER && ty_is_ref(cx, t)) { t <- ty_pointee(cx, t); }
+    $if (!own_is_container(cx, t)) { $ret; }
+    $if (!(name_is(np, nl, "push") || name_is(np, nl, "pop") || name_is(np, nl, "insert") || name_is(np, nl, "remove") || name_is(np, nl, "clear")
+        || name_is(np, nl, "truncate") || name_is(np, nl, "extend") || name_is(np, nl, "append") || name_is(np, nl, "resize") || name_is(np, nl, "reserve")
+        || name_is(np, nl, "drain") || name_is(np, nl, "swap_remove") || name_is(np, nl, "retain") || name_is(np, nl, "grow") || name_is(np, nl, "release"))) { $ret; }
+    $if (bor_conflict(cx, base - 1, 1)) { diag_emit(cx, E_BORROW, at, "a container cannot grow or shrink while a reference into it is held (E0502)"); }
+}
+# "r <- &x": x must live as long as r
+$fn: own_outlive_check(ptr cx, int64 reflocal, int64 borrowed_slot, int64 at) -> void {
+    $if (borrowed_slot < 0 || !own_strict(cx)) { $ret; }
+    $var: int64 i <- rd(cx, Y_LOC_COUNT) - 1;
+    $while (i >= rd(cx, Y_LOC_BASE)) {
+        $if (rd(loc_rec(cx, i), 24) == borrowed_slot) {
+            $if (rd(loc_rec(cx, i), 40) > rd(loc_rec(cx, reflocal), 40)) { diag_emit(cx, E_BORROW, at, "the reference would outlive the variable it borrows (E0597)"); }
+            $ret;
+        }
+        i <- i - 1;
+    }
+}
+
 # was the variable in this slot declared with $own (in the function being compiled)
 $fn: own_is_owned(ptr cx, int64 slot) -> bool {
     $var: int64 i <- rd(cx, C_OWN_NEV) - 1;
@@ -62,9 +167,10 @@ $fn: own_is_owned(ptr cx, int64 slot) -> bool {
 }
 # the current token is the whole of an expression that names an owned variable of a type that is not copied: its index, else -1
 $fn: own_whole(ptr cx) -> int64 {
-    $if (rd(cx, L_KIND) != K_IDENT || rd(cx, C_OWN_NEV) == 0) { $ret 0 - 1; }
+    $if (rd(cx, L_KIND) != K_IDENT) { $ret 0 - 1; }
     $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
-    $if (li < 0 || !ty_is_aggr(cx, rd(loc_rec(cx, li), 16)) || !own_is_owned(cx, rd(loc_rec(cx, li), 24))) { $ret 0 - 1; }
+    $if (li < 0 || !ty_is_aggr(cx, rd(loc_rec(cx, li), 16))) { $ret 0 - 1; }
+    $if (!own_is_owned(cx, rd(loc_rec(cx, li), 24)) && !(own_strict(cx) && own_is_container(cx, rd(loc_rec(cx, li), 16)))) { $ret 0 - 1; }
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
     lex_next(cx);
@@ -252,13 +358,18 @@ $fn: own_moves(ptr cx, int64 ev0) -> void {
 $fn: own_escapes(ptr cx, int64 fi, int64 c0) -> void {
     $var: int64 rty <- rd(fn_rec(cx, fi), 16);
     $var: bool refret <- rty >= T_USER && ty_is_ref(cx, rty);
-    $if (rd(cx, C_NCLOS) == c0 && !refret) { $ret; }
+    $var: bool strict <- own_strict(cx);
+    $var: bool agret <- strict && rd(fn_rec(cx, fi), 112) == 1;
+    $if (rd(cx, C_NCLOS) == c0 && !refret && !agret) { $ret; }
+    $var: ptr args <- arena_alloc(cx, 64 * 16);
+    $var: int64 nargs <- 0;
     $var: int64 n <- rd(cx, V_COUNT);
     $var: int64 nt <- rd(cx, V_NTEMP) + 1;
     $var: ptr t <- arena_alloc(cx, nt * 8);
     $var: ptr region <- arena_alloc(cx, nt * 8);
     $var: ptr slot <- arena_alloc(cx, (rd(cx, V_NSLOT) + 1) * 8);
     $var: ptr held <- arena_alloc(cx, (rd(cx, V_NSLOT) + 1) * 8);
+    $var: ptr srt <- arena_alloc(cx, nt * 8);
     $var: int64 pass_no <- 0;
     $while (pass_no < 2) {
         $var: int64 i <- 0;
@@ -271,7 +382,8 @@ $fn: own_escapes(ptr cx, int64 fi, int64 c0) -> void {
             $var: int64 imm <- rd(r, 40);
             $if (op == VO_LEASLOT) { wr(region, dst * 8, imm + 1); wr(t, dst * 8, 2); }
             $else $if (op == VO_STLOC) { wr(slot, imm * 8, rd(slot, imm * 8) | rd(t, a * 8)); }
-            $else $if (op == VO_LDLOC) { wr(t, dst * 8, rd(slot, imm * 8)); }
+            $else $if (op == VO_LDLOC) { wr(t, dst * 8, rd(slot, imm * 8)); $if (agret && imm == 0) { wr(srt, dst * 8, 1); } }
+            $else $if (op == VO_ARG) { $if (strict && nargs < 64) { wr(args, nargs * 16, a); wr(args, nargs * 16 + 8, imm); nargs <- nargs + 1; } }
             $else $if (op == VO_ADD || op == VO_SUB || op == VO_COPY || op == VO_CAST || op == VO_BITCAST) {
                 wr(t, dst * 8, rd(t, a * 8));
                 $if (rd(region, a * 8) != 0) { wr(region, dst * 8, rd(region, a * 8)); }
@@ -279,16 +391,44 @@ $fn: own_escapes(ptr cx, int64 fi, int64 c0) -> void {
             $else $if (op == VO_LOAD) { $if (rd(region, a * 8) != 0) { wr(t, dst * 8, rd(held, (rd(region, a * 8) - 1) * 8)); } }
             $else $if (op == VO_STORE || op == VO_MEMCPY) {
                 $var: int64 v <- rd(t, b * 8) & 1;
+                $if (strict) { v <- rd(t, b * 8) & 3; }
                 $if (op == VO_MEMCPY) { v <- 0; $if (rd(region, b * 8) != 0) { v <- rd(held, (rd(region, b * 8) - 1) * 8); } }
+                $if (agret && pass_no == 1 && op == VO_MEMCPY && rd(srt, a * 8) == 1 && (v & 2) != 0) { diag_emit(cx, E_BORROW, rd(r, 48), "a value that holds a reference to a local variable cannot be returned (E0597)"); }
                 $if (v != 0) {
                     $if (rd(region, a * 8) != 0) { $var: int64 s <- rd(region, a * 8) - 1; wr(held, s * 8, rd(held, s * 8) | v); }
-                    $else $if (pass_no == 1) { wr(cx, V_SRCOFF, rd(r, 48)); diag_emit(cx, E_BORROW, rd(r, 48), "a closure that captures by reference leaves the variables it captured (write $lambda move)"); }
+                    $else $if (pass_no == 1 && (v & 1) != 0) { wr(cx, V_SRCOFF, rd(r, 48)); diag_emit(cx, E_BORROW, rd(r, 48), "a closure that captures by reference leaves the variables it captured (write $lambda move)"); }
                 }
             }
             $else $if (op == VO_RET && a != 0 && pass_no == 1) {
                 $if ((rd(t, a * 8) & 1) != 0) { diag_emit(cx, E_BORROW, rd(r, 48), "a closure that captures by reference leaves the variables it captured (write $lambda move)"); }
                 $if (refret && (rd(t, a * 8) & 2) != 0) { diag_emit(cx, E_BORROW, rd(r, 48), "a reference to a local variable cannot be returned"); }
             }
+            $if (op == VO_CALL) {
+                $var: ptr cr <- fn_rec(cx, imm);
+                $var: int64 crt <- rd(cr, 16);
+                $if (strict && dst > 0 && dst < nt && crt >= T_USER && ty_is_ref(cx, crt)) {
+                    $var: int64 j <- 0;
+                    $while (j < nargs) {
+                        $var: int64 pk <- rd(args, j * 16 + 8);
+                        $if (pk < rd(cr, 24) && fn_ptype(cr, pk) >= T_USER && ty_is_ref(cx, fn_ptype(cr, pk))) { wr(t, dst * 8, rd(t, dst * 8) | (rd(t, rd(args, j * 16) * 8) & 2)); }
+                        j <- j + 1;
+                    }
+                }
+                # a handle, or a struct with reference fields, made by a call may hold what was borrowed for it
+                $if (strict && rd(cr, 112) == 1 && (ty_zero_holds_ref(cx, crt, 0) || ty_instance_of(cx, crt, "$handle"))) {
+                    $var: int64 j2 <- 0;
+                    $var: int64 made <- 0;
+                    $while (j2 < nargs) { $if (rd(args, j2 * 16 + 8) == 0) { made <- rd(region, rd(args, j2 * 16) * 8); } j2 <- j2 + 1; }
+                    j2 <- 0;
+                    $while (j2 < nargs && made > 0) {
+                        $var: int64 hk <- rd(args, j2 * 16 + 8) - 1;
+                        $if (hk >= 0 && hk < rd(cr, 24) && fn_ptype(cr, hk) >= T_USER && ty_is_ref(cx, fn_ptype(cr, hk))) { wr(held, (made - 1) * 8, rd(held, (made - 1) * 8) | (rd(t, rd(args, j2 * 16) * 8) & 2)); }
+                        j2 <- j2 + 1;
+                    }
+                }
+                nargs <- 0;
+            }
+            $if (op == VO_CALLI || op == VO_SYSCALL) { nargs <- 0; }
             $if (dst > 0 && dst < nt) {
                 $var: int64 c <- c0;
                 $while (c < rd(cx, C_NCLOS)) { $if (rd(rd(cx, C_CLOS) as ptr, c * 8) == dst) { wr(t, dst * 8, rd(t, dst * 8) | 1); } c <- c + 1; }

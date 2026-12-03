@@ -2749,6 +2749,7 @@ $const: int64 OWN_DECL <- 2;
 $const: int64 CLOS_MAX <- 4096;
 $const: int64 C_OWNFULL <- 3800;
 $const: int64 OWN_STATE_MAX <- 4194304;
+$const: int64 C_ARGBOR <- 3816;
 $const: int64 DFR_MAX <- 64;
 $const: int64 FEAT_ATOMIC <- 512;
 $const: int64 FEAT_EH <- 4;
@@ -5106,6 +5107,7 @@ $fn: parse_unary(ptr cx) -> void {
         $var: int64 m <- 0;
         $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "mut")) { lex_next(cx); m <- 1; }
         $if (tok_is_op(cx, op1(91)) && rd(cx, P_WANT) >= T_USER && ty_is_ref(cx, rd(cx, P_WANT))) { wr(cx, P_WANT, ty_pointee(cx, rd(cx, P_WANT))); }
+        $var: int64 elem <- own_element_of(cx);
         parse_unary(cx);
         $var: int64 t0 <- rd(cx, P_T);
         $if (t0 == T_ERR) { $ret; }
@@ -5119,6 +5121,7 @@ $fn: parse_unary(ptr cx) -> void {
         $else $if (rd(cx, P_LKIND) == 2) { addr <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, 1, rd(cx, P_LADDR)); }
         $else { p_fail(cx, E_NOT_LVALUE, "cannot take the address of this value"); $ret; }
         $var: int64 bslot <- rd(cx, P_LOCSLOT) - 1;
+        $if (bslot < 0) { bslot <- elem - 1; }
         $if (bslot >= 0 && bor_conflict(cx, bslot, m)) { diag_emit(cx, E_BORROW, at, "the variable is already borrowed"); }
         p_set(cx, 1, ty_ref(cx, t0, m), addr);
         $if (bslot >= 0) { wr(cx, P_BSLOT, bslot + 1); wr(cx, P_BMUT, m); }
@@ -5307,6 +5310,7 @@ $fn: float_member(ptr cx, ptr np, int64 nl, int64 at) -> bool {
 }
 
 $fn: parse_member(ptr cx) -> void {
+    $var: int64 recv <- rd(cx, P_LOCSLOT);
     lex_next(cx);
     $var: bool telem <- rd(cx, L_KIND) == K_INT && rd(cx, L_SFX) == 0 && rd(cx, L_VAL) >= 0 && rd(cx, L_VAL) < 100;
     $if (rd(cx, L_KIND) != K_IDENT && !telem) { p_fail(cx, E_EXPECTED, "a member name"); $ret; }
@@ -5323,6 +5327,7 @@ $fn: parse_member(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
     $if (tok_is_op(cx, op1(40)) && (rd(cx, P_T) == T_F64 || rd(cx, P_T) == T_F32) && float_member(cx, np, nl, at)) { $ret; }
+    $if (tok_is_op(cx, op1(40))) { own_mutation_check(cx, recv, rd(cx, P_T), np, nl, at); }
     $if (!base_address(cx)) { $ret; }
     $var: int64 t <- rd(cx, P_T);
     $var: int64 addr <- rd(cx, P_V);
@@ -5667,6 +5672,9 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
     $var: ptr vals <- arena_alloc(cx, VARIADIC_MAX * 8);
     $var: int64 nv <- 0;
     $var: int64 spread <- 0;
+    wr(cx, C_ARGBOR, 0);
+    $var: ptr bors <- arena_alloc(cx, 64 * 16);
+    $var: int64 nbor <- 0;
     $if (!expect_op(cx, op1(40), "(")) { $ret 0 - 1; }
     $if (!tok_is_op(cx, op1(41))) {
         $loop {
@@ -5708,8 +5716,20 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
             }
             $var: int64 gone <- 0 - 1;
             $if (slot < n && !(rd(types, slot * 8) >= T_USER && ty_is_ref(cx, rd(types, slot * 8)))) { gone <- own_whole(cx); }
+            $var: bool placed <- own_place(cx);
             $var: int64 gone_at <- rd(cx, L_START);
             $if (slot < n) { parse_expr_want(cx, rd(types, slot * 8)); } $else { parse_expr(cx); }
+            $if (slot < n) { own_place_check(cx, placed, rd(types, slot * 8), gone_at); }
+            $var: int64 abs <- rd(cx, P_BSLOT) - 1;
+            $if (abs >= 0 && own_strict(cx) && rd(cx, P_T) != T_ERR && nbor < 64) {
+                $var: int64 abm <- rd(cx, P_BMUT);
+                $var: int64 q <- 0;
+                $while (q < nbor) {
+                    $if (rd(bors, q * 16) == abs && (abm == 1 || rd(bors, q * 16 + 8) == 1)) { diag_emit(cx, E_BORROW, gone_at, "the same variable is borrowed twice in one call, once mutably (E0499)"); }
+                    q <- q + 1;
+                }
+                wr(bors, nbor * 16, abs); wr(bors, nbor * 16 + 8, abm); nbor <- nbor + 1;
+            }
             $if (slot < n) {
                 $if (coerce(cx, rd(types, slot * 8))) {
                     $if (ty_is_aggr(cx, rd(types, slot * 8)) && rd(cx, P_T) != T_ERR) { wr(out, slot * 8, agg_copy(cx)); } $else { wr(out, slot * 8, mat(cx)); }
@@ -5722,6 +5742,8 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
         }
     }
     $if (!expect_op(cx, op1(41), ")")) { $ret 0 - 1; }
+    wr(cx, C_ARGBOR, 0);
+    $if (nbor > 0) { wr(cx, C_ARGBOR, rd(bors, (nbor - 1) * 16) + 1); }
     $if (i > n) { diag_emit(cx, E_ARG_COUNT, rd(cx, L_START), 0); $ret 0 - 1; }
     $if (vi >= 0 && (mask & (1 <&s vi)) == 0) { wr(out, vi * 8, variadic_pack(cx, rd(types, vi * 8), vals, nv)); mask <- mask | (1 <&s vi); }
     $var: int64 miss <- 0;
@@ -6948,7 +6970,12 @@ $fn: parse_struct_lit(ptr cx, int64 tid, int64 at) -> void {
         $var: int64 fi <- ty_field_find(cx, tid, np, nl);
         $if (fi >= 0) { wr(given, fi * 8, 1); }
         expect_op(cx, op1(58), ":");
+        $var: int64 lmv <- own_whole(cx);
+        $var: bool lplace <- own_place(cx);
+        $var: int64 lat <- rd(cx, L_START);
         $if (fi >= 0) { parse_expr_want(cx, rd((rd(ty_rec(cx, tid), 40) + fi * 48) as ptr, 16)); } $else { parse_expr(cx); }
+        $if (fi >= 0) { own_place_check(cx, lplace, rd((rd(ty_rec(cx, tid), 40) + fi * 48) as ptr, 16), lat); }
+        $if (lmv >= 0) { own_event(cx, OWN_MOVE, lmv, lat); }
         $if (fi < 0) { diag_emit(cx, E_UNKNOWN_FIELD, fat, 0); }
         $else $if (rd(cx, P_T) != T_ERR) {
             $var: ptr fr <- (rd(ty_rec(cx, tid), 40) + fi * 48) as ptr;
@@ -7365,6 +7392,9 @@ $fn: emit_call(ptr cx, int64 fidx, ptr regs, int64 at) -> void {
     $if (sret == 1) { dt <- T_PTR; }
     $var: int64 d <- vir_def(cx, VO_CALL | ((dt) <&s 8), dt, 0, np + sret, fidx);
     $if (sret == 1) { p_set(cx, 2, rty, raddr); } $else { p_set(cx, 1, rty, d); }
+    # a returned reference may point into whatever was borrowed for the call
+    $if (sret == 0 && rd(cx, C_ARGBOR) > 0 && rty >= T_USER && ty_is_ref(cx, rty) && own_strict(cx)) { wr(cx, P_BSLOT, rd(cx, C_ARGBOR)); wr(cx, P_BMUT, 0); }
+    wr(cx, C_ARGBOR, 0);
     sy_after_call(cx, fidx, at);
 }
 
@@ -8908,7 +8938,10 @@ $fn: stmt_ret(ptr cx) -> void {
         $if (rty != T_VOID) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "missing return value"); }
         $else { dfr_unwind(cx, rd(cx, C_DFRB)); vir_emit(cx, VO_RET | ((0) <&s 8), 0, 0, 0, 0); dfr_rearm(cx, rd(cx, C_DFRB)); }
     } $else {
+        $var: bool rplace <- own_place(cx);
+        $var: int64 rat <- rd(cx, L_START);
         parse_expr_want(cx, rty);
+        own_place_check(cx, rplace, rty, rat);
         $if (rty == T_VOID) { $if (rd(cx, P_T) != T_ERR) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "a void function returns a value"); } }
         $else $if (rd(cx, P_T) != T_ERR && coerce(cx, rty)) {
             $if (ty_is_aggr(cx, rty)) {
@@ -9012,8 +9045,11 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
         raddr <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, region);
         $if (accept_op(cx, op2(60, 45)) || (owned != 0 && accept_op(cx, op1(61)))) {
             from <- own_whole(cx);
+            $var: bool dplace <- own_place(cx);
+            $var: int64 dat <- rd(cx, L_START);
             parse_expr_want(cx, ty);
             chan_recv_op(cx, ty, at);
+            own_place_check(cx, dplace, ty, dat);
             $if (rd(cx, P_T) != T_ERR && coerce(cx, ty)) { vir_emit(cx, VO_MEMCPY, 0, raddr, mat(cx), ty_size_of(cx, ty)); }
         } $else {
             $if (is_const == 1) { diag_emit(cx, E_EXPECTED, at, "an initial value for a constant"); }
@@ -9105,6 +9141,8 @@ $fn: stmt_assign(ptr cx, ptr np, int64 nl, int64 at) -> void {
     $if (rd(lr, 32) == 1) { diag_emit(cx, E_CONST_ASSIGN, at, 0); }
     $if (bor_conflict(cx, rd(lr, 24), 1)) { diag_emit(cx, E_BORROW, at, "assignment to a borrowed variable"); }
     $var: int64 from <- own_whole(cx);
+    $var: bool aplace <- own_place(cx);
+    $var: int64 aat <- rd(cx, L_START);
     $if (is_chan_type(cx, rd(lr, 16))) {
         # "ch <- v" sends; a channel on the right is an ordinary assignment
         $var: int64 nsl <- (ty_size_of(cx, rd(lr, 16)) + 7) / 8;
@@ -9116,6 +9154,8 @@ $fn: stmt_assign(ptr cx, ptr np, int64 nl, int64 at) -> void {
     $var: int64 asg_bslot <- rd(cx, P_BSLOT) - 1;
     $var: int64 asg_bmut <- rd(cx, P_BMUT);
     $var: int64 ty <- rd(lr, 16);
+    own_place_check(cx, aplace, ty, aat);
+    $if (asg_bslot >= 0 && ty >= T_USER && ty_is_ref(cx, ty)) { own_outlive_check(cx, li, asg_bslot, aat); }
     $if (asg_bslot >= 0 && ty_is_ref(cx, ty)) { bor_add(cx, rd(lr, 24), asg_bslot, asg_bmut); }
     $if (ty != T_ERR && rd(cx, P_T) != T_ERR && coerce(cx, ty)) {
         $if (ty_is_aggr(cx, ty)) {

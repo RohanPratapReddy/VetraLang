@@ -50,7 +50,8 @@
 | Analysis limits (VF-06) | fixed | no limit on moved variables, borrow table grows, a full table or an unsettled secret fixed point is an error |
 | Raw memory and null references (VF-04) | fixed for program sources | `$unsafe` required; a reference needs a value. The toolchain tree holding the prelude (and `--seed-dialect`) is trusted until its sources are annotated. Programs and tests outside it that use `load_*`, `store_*` or integer to pointer casts must now write `$unsafe` |
 | Container size overflow (VF-08) | fixed | channel, list, dictionary and tensor sizes stop the program in both profiles |
-| Moving a borrowed value, two `&mut` of one variable, growth under references, outliving references (VF-05, VF-02, VF-03) | pending | |
+| Moving a borrowed value, two `&mut` of one variable, second names of containers, growth under element references, outliving references (VF-05, VF-02, VF-03) | fixed for program sources | containers move; `.clone()`; open: references handed out by methods, detached routines, toolchain sources |
+| Lists are not released (VF-19) | partly | `release()` added; automatic release pending |
 
 Library causes fixed: float members `to_bits()`, `is_nan()`, `is_infinite()`, `is_finite()`, `abs()`; text and byte slices convert both ways (one type in the level one B rules); `$await call()?` waits before it tries; `&function`; `$slice(pointer, count)`; `$buf[T:n]` types; `$fence(...)`; the wrapping operators `+% -% *%` and their compound forms; arguments of the numbered system call builtins take any integer.
 
