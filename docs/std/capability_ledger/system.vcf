@@ -548,31 +548,31 @@ column_names = capability | package | name | signature | sources | status | file
 @row: locale_collation | _base/encoding/text_locale | loc_str_coll | (&[uint8] a, &[uint8] b) -> int64 | java:java.text.Collator, c:string.strcoll | partial | _base/encoding/text_locale/locale.vtra | byte order only, no language tailored collation
 @row: number_formatting | _base/encoding/text_locale | loc_format_int | (&FormatSpec sp, int64 v, &[uint8] out, &uint64 n) -> bool | java:java.text.NumberFormat, javascript:Intl.NumberFormat | partial | _base/encoding/text_locale/numeric.vtra | C locale only
 @row: currency_formatting | _base/encoding/text_locale | loc_currency | (float64 val, bool symbol, bool international, &[uint8] out) -> int64 | c:monetary.strfmon | closed | _base/encoding/text_locale/numeric.vtra | no locale with currency data can be active
-@row: percent_compact_formatting | encoding/text_locale | format_compact |  | javascript:Intl.NumberFormat.compact | missing |  | 
-@row: locale_date_formatting | encoding/text_locale | format_date_locale |  | java:java.time.format.DateTimeFormatter.ofLocalizedDate, javascript:Intl.DateTimeFormat | missing |  | 
-@row: relative_time_formatting | encoding/text_locale | format_relative_time |  | javascript:Intl.RelativeTimeFormat | missing |  | 
-@row: list_formatting | encoding/text_locale | format_list |  | javascript:Intl.ListFormat | missing |  | 
+@row: percent_compact_formatting | _base/encoding/text_locale | loc_format_compact | (&LocaleStyle s, int64 v, &[uint8] out) -> int64 | javascript:Intl.NumberFormat.compact | written | _base/encoding/text_locale/presentation.vtra | English wording shipped; loc_format_percent
+@row: locale_date_formatting | _base/encoding/text_locale | loc_format_date | (&LocaleStyle s, int64 year, uint64 month, uint64 day, uint64 length, &[uint8] out) -> int64 | java:java.time.format.DateTimeFormatter.ofLocalizedDate, javascript:Intl.DateTimeFormat | written | _base/encoding/text_locale/presentation.vtra | English wording shipped
+@row: relative_time_formatting | _base/encoding/text_locale | loc_format_relative | (&LocaleStyle s, int64 seconds, &[uint8] out) -> int64 | javascript:Intl.RelativeTimeFormat | written | _base/encoding/text_locale/presentation.vtra | English wording shipped
+@row: list_formatting | _base/encoding/text_locale | loc_format_list | (&LocaleStyle s, &[str] items, bool either, &[uint8] out) -> int64 | javascript:Intl.ListFormat | written | _base/encoding/text_locale/presentation.vtra | English wording shipped
 @row: plural_rules | _base/encoding/text_locale | plural_primary | (&[uint8] e, &uint64 pos, int64 n, int64 depth) -> int64 | javascript:Intl.PluralRules, python:gettext.ngettext | present | _base/encoding/text_locale/plural.vtra | 
 @row: message_catalog | _base/encoding/text_locale | loc_tr_gettext | (&Translations t, &[uint8] msg, &[uint8] out) -> int64 | python:gettext, c:libintl.gettext | present | _base/encoding/text_locale/translations.vtra | 
-@row: message_format | encoding/text_locale | MessageFormat_format |  | java:java.text.MessageFormat | missing |  | 
+@row: message_format | _base/encoding/text_locale | loc_message_format | (&LocaleStyle s, str pattern, &[MessageArg] args, &[uint8] out) -> int64 | java:java.text.MessageFormat | written | _base/encoding/text_locale/presentation.vtra | plural categories follow the English rule
 @row: segmentation | _base/container/string | grapheme_count | (VetraStr s) -> uint64 | javascript:Intl.Segmenter, java:java.text.BreakIterator | partial | _base/container/string/string.vtra | grapheme clusters only
-@row: display_names | encoding/text_locale | display_name |  | javascript:Intl.DisplayNames | missing |  | 
+@row: display_names | encoding/text_locale | display_name |  | javascript:Intl.DisplayNames | closed |  | needs locale name data that is not in the library
 @row: codeset_information | _base/encoding/text_locale | loc_lang_info | (int64 key, &[uint8] out) -> int64 | c:langinfo.nl_langinfo | present | _base/encoding/text_locale/locale.vtra | 
 @row: charset_conversion | _base/ucf | ucf_transcode_segment | ( | c:iconv.iconv | present | _base/ucf/ucf.vtra | 
 # area unicode
-@row: general_category | encoding/text_locale | unicode_category |  | python:unicodedata.category, go:unicode | missing |  | 
+@row: general_category | _base/re/regex | re_prop_lookup | (str name) -> int64 | python:unicodedata.category, go:unicode | partial | _base/re/regex/tables.vtra | class tables of the regex module: exact for ASCII and Latin-1, approximate elsewhere
 @row: character_class_predicates | _base/container/string | char32_is_alphabetic | (uint32 c) -> bool | c:wctype.iswalpha, go:unicode.IsLetter | handed | _base/container/string/string.vtra | container string: coarse ranges only
-@row: case_conversion_full | encoding/text_locale | unicode_upper |  | go:unicode.ToUpper, javascript:String.prototype.toUpperCase | missing |  | 
+@row: case_conversion_full | encoding/text_locale | unicode_upper |  | go:unicode.ToUpper, javascript:String.prototype.toUpperCase | handed |  | structures owner: container/string
 @row: case_folding | _base/container/string | char32_casefold_full | (uint32 c) -> $list[uint32] | python:builtins.str.casefold | handed | _base/container/string/string.vtra | container string
 @row: normalization_forms | _base/container/string | nfkc | (VetraStr s) -> VetraStr | python:unicodedata.normalize, javascript:String.prototype.normalize | handed | _base/container/string/string.vtra | container string: compatibility form returns the canonical form
 @row: combining_class | _base/container/string | char32_canonical_combining_class | (uint32 c) -> uint8 | python:unicodedata.combining | handed | _base/container/string/string.vtra | container string
 @row: bidirectional_class | _base/container/string | char32_is_bidi_control | (uint32 c) -> bool | python:unicodedata.bidirectional, java:java.text.Bidi | handed | _base/container/string/string.vtra | container string: control characters only
-@row: character_names | encoding/text_locale | unicode_name |  | python:unicodedata.name | missing |  | 
-@row: numeric_value | encoding/text_locale | unicode_numeric |  | python:unicodedata.numeric | missing |  | 
-@row: scripts_and_blocks | encoding/text_locale | unicode_script |  | java:java.lang.Character.UnicodeScript | missing |  | 
+@row: character_names | encoding/text_locale | unicode_name |  | python:unicodedata.name | closed |  | needs the Unicode character database
+@row: numeric_value | encoding/text_locale | unicode_numeric |  | python:unicodedata.numeric | closed |  | needs the Unicode character database
+@row: scripts_and_blocks | _base/re/regex | re_in_table | (uint64 id, uint64 cp) -> bool | java:java.lang.Character.UnicodeScript | partial | _base/re/regex/tables.vtra | nine scripts in the regex tables, approximate; no blocks
 @row: surrogate_handling | _base/encoding/codec | enc_utf16_next | (&[uint16] d, uint64 at, &uint64 cp, &uint64 len) -> int64 | c:uchar.mbrtoc16, go:unicode/utf16 | present | _base/encoding/codec/unicode.vtra | 
 @row: code_point_iteration | _base/encoding/codec | enc_utf8_next | (&[uint8] d, uint64 at, &uint64 cp, &uint64 len) -> int64 | go:unicode/utf8.DecodeRune | present | _base/encoding/codec/unicode.vtra | 
-@row: multibyte_wide_conversion | encoding/text_locale | mbstowcs |  | c:stdlib.mbstowcs | missing |  | 
+@row: multibyte_wide_conversion | _base/encoding/codec | enc_encode_policy | (&[uint8] text, uint64 charset, uint64 policy, &[uint8] out, &uint64 written, &EncError e) -> int64 | c:stdlib.mbstowcs | present | _base/encoding/codec/codec.vtra | utf-16 and utf-32 labels
 @row: string_preparation | _base/encoding/text_locale | in_table_surrogate | (uint64 cp) -> bool | python:stringprep | present | _base/encoding/text_locale/stringprep.vtra | 
-@row: emoji_properties | encoding/text_locale | is_emoji |  | python:emoji | missing |  | 
+@row: emoji_properties | encoding/text_locale | is_emoji |  | python:emoji | closed |  | needs the Unicode emoji data
 @row: identifier_rules | _base/generics/annotationlib | ann_ident_start | (uint8 c) -> bool | go:unicode, java:java.lang.Character.isJavaIdentifierStart | present | _base/generics/annotationlib/expr.vtra | 
