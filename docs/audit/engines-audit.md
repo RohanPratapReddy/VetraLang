@@ -164,6 +164,29 @@ names is not a type check.
 - `pipe/parser.vtra:1933` `register_flowchart_parser_pass_hook` returns a handle and registers nothing; `:1942`
   `on_fork_branch_done` returns an xor of its arguments; `:1946` `flow_fork_rate_tick` returns its input. Imitations.
 
+## Engine packages under `compl` (2026-12-03, `--check` of all 88 `vpi.vtra` files under `vdk/engines`)
+
+- Every math package compiles. `calculus/grad/cn.vtra`, the autograd package and the shadow tree package were corrected for it.
+  A method is only found when its structure is declared in the module of its `$impl`, so `AutogradContext` and
+  `GradAccumulator` moved to `grad/ag/cx.vtra`.
+- `pipe` and the old `re` surface do not compile. Both import standard library modules that do not exist
+  (`encoding::unicode`, `hash::digest::sha256` under that name, `core::regex`) and use `$pl`, `$cls` and `$stmac` blocks;
+  `pipe/parser.vtra` also has 141 `$if:` lines. Repairing them is a rewrite.
+- Stopped by errors in `vlib`: `dsa` and `testing` (`_base/algorithm/sort/efficient.vtra`, the error list is cut at 100, so
+  later faults in the engines would not show), `network` (`_base/container/ds/hash/probabilistic.vtra`, and the one error in
+  `network/crawl_frontier.vtra` is the same function type mismatch), `swarm_dcompute` (`stdlib/loom/sysdgn/dcompute.vtra`).
+- The other packages report only the missing `main` of a check without a program.
+- `mvc`: every math engine file uses `str`, lists, `Result`, `Option` or `$impl`, so removing `str` alone would make none of
+  them build. Not started; it waits for the owner's decision on those types.
+
+## Key exchange (`engines/security`, VF-07)
+
+- Keys are copied on entry, never shared; the exchange gives its key to one session and wipes itself; the session performs
+  seal, open and tag operations and releases no key; a revoked or halted session refuses everything; zero keys are refused.
+- Open: structure fields stay visible (the language has no privacy); temporaries inside `vlib` primitives are not wiped
+  (VF-17); the bound report data is an HMAC over the transcript, where the design page names a hash of nonce and channel key;
+  attestation still always refuses (no signature verification); the primitives are not independently reviewed.
+
 ## Math trees
 
 `vdk/engines/math`, `vdk/lookups`, `vlib/_base/math` and `tools/adv_math_gen` are being fixed by another agent after the move;
