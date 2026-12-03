@@ -42,12 +42,6 @@ $const: uint64 FS_TIME_OMIT <- 0xFFFFFFFFFFFFFFFF;
 $const: uint64 FS_ID_KEEP <- 0xFFFFFFFF;
 $const: uint64 FS_UTIME_OMIT_NSEC <- 0x3FFFFFFE;
 
-$fn:"fs_sc_one"(uint64 nr, str path) -> int64 {
-    $var: Arr[uint8:4096] fa;
-    $var: int64 r <- io_cstr(fa[0:4096], path);
-    $if (r != 0) { $ret r; }
-    $ret $sys_call(nr, fa.ptr);
-}
 
 $fn:"fs_sc_mkdir"(str path, uint64 mode) -> int64 {
     $var: Arr[uint8:4096] fa;
@@ -56,8 +50,24 @@ $fn:"fs_sc_mkdir"(str path, uint64 mode) -> int64 {
     $ret $sys_call(FS_SC_NR_MKDIR, fa.ptr, mode);
 }
 
-$fn:"fs_sc_rmdir"(str path) -> int64 { $ret fs_sc_one(FS_SC_NR_RMDIR, path); }
-$fn:"fs_sc_unlink"(str path) -> int64 { $ret fs_sc_one(FS_SC_NR_UNLINK, path); }
+$fn:"fs_sc_rmdir"(str path) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: int64 r <- io_cstr(fa[0:4096], path);
+    $if (r != 0) { $ret r; }
+    $ret $sys_call(FS_SC_NR_RMDIR, fa.ptr);
+}
+$fn:"fs_sc_unlink"(str path) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: int64 r <- io_cstr(fa[0:4096], path);
+    $if (r != 0) { $ret r; }
+    $ret $sys_call(FS_SC_NR_UNLINK, fa.ptr);
+}
+$fn:"fs_sc_chdir"(str path) -> int64 {
+    $var: Arr[uint8:4096] fa;
+    $var: int64 r <- io_cstr(fa[0:4096], path);
+    $if (r != 0) { $ret r; }
+    $ret $sys_call(FS_SC_NR_CHDIR, fa.ptr);
+}
 
 $fn:"fs_sc_rename"(str from, str to) -> int64 {
     $var: Arr[uint8:4096] fa;

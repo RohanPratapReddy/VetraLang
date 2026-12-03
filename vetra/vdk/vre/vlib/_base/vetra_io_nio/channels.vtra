@@ -43,10 +43,9 @@ $fn:"FileChannel_write_at"(&FileChannel c, &ByteBuffer b, uint64 offset) -> int6
 $fn:"FileChannel_truncate"(&FileChannel c, uint64 size) -> int64 { $ret File_set_len(&c.file, size); }
 
 $fn:"FileChannel_force"(&FileChannel c, bool metadata) -> int64 {
-    $var: uint64 nr <- 75;
     $if (c.file.open == 0) { $ret IO_E_BADF; }
-    $if (metadata) { nr <- 74; }
-    $ret $sys_call(nr, c.file.fd);
+    $if (metadata) { $ret $sys_call(74, c.file.fd); }
+    $ret $sys_call(75, c.file.fd);
 }
 
 $fn:"FileChannel_transfer_to"(&FileChannel c, int64 target_fd, uint64 count) -> int64 {

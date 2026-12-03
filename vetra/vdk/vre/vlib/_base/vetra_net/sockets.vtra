@@ -98,17 +98,19 @@ $fn:"net_accept"(int64 fd, &SocketAddress peer, uint64 flags) -> int64 {
     $ret r;
 }
 
-$fn:"net_name_call"(uint64 nr, int64 fd, &SocketAddress a) -> int64 {
+$fn:"net_name_call"(bool peer, int64 fd, &SocketAddress a) -> int64 {
     $var: Arr[uint8:4] n;
     SocketAddress_clear(a);
     io_store_u32(n[0:4], 0, 112);
-    $var: int64 r <- $sys_call(nr, fd, a.raw.ptr, n.ptr);
+    $var: int64 r <- 0;
+    $if (peer) { r <- $sys_call(52, fd, a.raw.ptr, n.ptr); }
+    $else { r <- $sys_call(51, fd, a.raw.ptr, n.ptr); }
     $if (r >= 0) { a.len <- io_load_u32(n[0:4], 0); }
     $ret r;
 }
 
-$fn:"net_local_address"(int64 fd, &SocketAddress a) -> int64 { $ret net_name_call(51, fd, a); }
-$fn:"net_peer_address"(int64 fd, &SocketAddress a) -> int64 { $ret net_name_call(52, fd, a); }
+$fn:"net_local_address"(int64 fd, &SocketAddress a) -> int64 { $ret net_name_call(false, fd, a); }
+$fn:"net_peer_address"(int64 fd, &SocketAddress a) -> int64 { $ret net_name_call(true, fd, a); }
 
 # a closed peer answers IO_E_PIPE without raising a signal
 $fn:"net_send"(int64 fd, str data) -> int64 { $ret $sys_call(44, fd, data.ptr, data.len, NET_MSG_NOSIGNAL, 0, 0); }
