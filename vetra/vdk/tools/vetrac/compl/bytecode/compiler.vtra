@@ -1879,6 +1879,19 @@ $fn: is_facade_path(ptr p) -> bool {
     $ret n >= 9 && mem_eq(p + (n - 9), "/vpi.vtra", 9);
 }
 
+# "$module: dir/name.vtra;" is the line of a build list, not the declaration of a child
+$fn: module_line_names_file(ptr cx) -> bool {
+    $var: ptr s <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, s);
+    $var: bool r <- false;
+    $while (rd(cx, L_KIND) != K_EOF && rd(cx, L_KIND) != K_SEMI) {
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "vtra")) { r <- true; }
+        lex_next(cx);
+    }
+    lex_restore(cx, s);
+    $ret r;
+}
+
 # finds the imports of module m (and, recursively, of what it imports); fills the dependency order
 $fn: discover(ptr cx, int64 m) -> void {
     $var: ptr rec <- mod_rec(cx, m);
@@ -1895,7 +1908,7 @@ $fn: discover(ptr cx, int64 m) -> void {
         $if (rd(cx, L_KIND) == K_EOF) { $break; }
         $if (depth == 0 && (at_word(cx, "$import") || at_word(cx, "$use"))) { process_import(cx, m); skip_semis(cx); $continue; }
         # the children of a package facade: what it declares with "$module: name;" is reachable through it
-        $if (depth == 0 && facade && at_word(cx, "$module")) { process_import(cx, m); skip_semis(cx); $continue; }
+        $if (depth == 0 && facade && at_word(cx, "$module") && !module_line_names_file(cx)) { process_import(cx, m); skip_semis(cx); $continue; }
         $if (depth == 0 && at_word(cx, "$pub")) {
             # "$pub $module: name;" in a package facade: the names of the submodule are visible through the facade
             $var: ptr psv <- arena_alloc(cx, LEX_SAVE_BYTES);
