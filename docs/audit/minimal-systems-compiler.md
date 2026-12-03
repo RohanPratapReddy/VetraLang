@@ -13,15 +13,15 @@ the assembly seed).
 | B, structures, unions, arrays, volatile, atomics, assembly, attributes, tags, profiles | built |
 | C, user library and `mvc run` | built |
 | D, firmware and kernel libraries, x86-64 | built; the hardware parts have never run |
-| E, ARM64 and RISC-V 64 back ends | **not started** |
+| E, ARM64 and RISC-V 64 back ends | built: assembled and inspected with clang and llvm; **no ARM64 or RISC-V instruction has ever run** (see below) |
 | Borrow check (owner decision, added after the plan) | built; see below |
 
 ## Types
 
 Sized names and the short forms `i8..i64`, `u8..u64`, `f32`, `f64` only. C names (`char`, `int`, `long`, `double`, ...) are refused with a message
-that names the replacement. Layouts are those of the x86-64 System V ABI; ARM64 and RISC-V 64 are not generated yet.
+that names the replacement. Layouts are those of the x86-64 System V ABI and are used on ARM64 and RISC-V 64 as well.
 
-| C type | mvc spelling | size / alignment, x86-64 | ARM64, RISC-V 64 (when built) |
+| C type | mvc spelling | size / alignment, x86-64 | ARM64, RISC-V 64 |
 | :--- | :--- | :--- | :--- |
 | `signed char`, `short`, `int`, `long` | `int8`, `int16`, `int32`, `int64` | 1, 2, 4, 8 (aligned to size) | the same |
 | `unsigned char`, ... `unsigned long` | `uint8`, `uint16`, `uint32`, `uint64` | 1, 2, 4, 8 | the same |
@@ -65,7 +65,8 @@ Choices for the owner: `char8` unsigned (chosen); `float80` on x86-64 only (chos
 * No `$bypass` manifest file (`--bypass=permit` or `refuse` only).
 * Structures are not passed or returned by value and there are no structure literals.
 * No floating constant folding. Floating operations are refused inside an `@interrupt` function, but functions it calls are not checked.
-* Clobber lists of `$asm` save registers on x86-64 only, and the text of an assembly block is opaque to mvc: its errors come from the assembler.
+* Clobber lists of `$asm` save registers on x86-64 only (on the other targets a clobbered preserved register is refused), and the text of an
+  assembly block is opaque to mvc: its errors come from the assembler.
 * `~` of a literal in an unsigned context is refused (`x & ~15` with `uint64 x`): write the mask (stricter than compl).
 * There is no `+%=` (the wrapping operators have no compound form).
 
@@ -74,6 +75,29 @@ Choices for the owner: `char8` unsigned (chosen); `float80` on x86-64 only (chos
 16384 modules; 256 MiB per source file; 2,097,152 distinct names; a 16 GiB arena reserved without commitment; 200,000 temporaries in one
 statement; 1 MiB of locals per function; arrays of at most 268,435,456 bytes of elements; 1,048,576 elements in a repeated non-zero initialiser;
 8 nested sync or bypass regions. The token array of a file stays mapped for the whole compilation.
+
+## ARM64 and RISC-V 64
+
+`--target=arm64` (or `aarch64`) and `--target=riscv64` (RV64GC, `lp64d`). mvc writes assembly; `/usr/bin/clang` assembles it (`--clang=PATH`).
+There is no default linker for these targets: `-S` and `-c` work, a linked program needs `--ld=PATH`, and `mvc run` refuses. Nothing produced for
+either target has been executed: this host has no emulator. Treat both back ends as untested code until a machine or emulator has run them.
+
+* Back ends: `back/arm64/`, `back/riscv64/`, of the same simple kind as x86-64 (temporaries in the frame). Traps, shifts, division, conversions
+  and wrapping follow x86-64 when the guards are on. With a guard removed by a bypass tag or `--checks=off`, a division by zero does not fault
+  (ARM64 answers 0, RISC-V -1) and an out of range conversion from floating saturates.
+* Calls follow AAPCS64 and the RISC-V `lp64d` convention (floating values beyond `fa7` take integer registers; 32 bit values are sign
+  extended, and narrow results are extended again after every call on RISC-V).
+* `@interrupt` saves the caller saved integer registers and ends with `eret`, or with `mret` (firmware) or `sret` (kernel). The error code
+  parameter and floating operations are refused. Where the vector table points and how a cause is read is left to `$asm`.
+* `$asm`: inputs in `x0..x5` or `a0..a5`, the output from `x0` or `a0`; blocks for other targets are skipped. A `@naked` function with no block
+  for the target is refused (`unsupported_target`, on every target).
+* Named system calls use the Linux generic numbers (`$sys_open` and `$sys_mkdir` become the calls relative to the current folder); `$sys_time` is
+  refused. A number written in `$sys_call` is the program's own.
+* Libraries: `core/memory`, `registers`, `ring`, `bitmap`, `timer` and the plain parts of the kernel library build. `core/ports`,
+  `core/interrupts`, `kernel/context`, `faults`, `paging`, `privilege` and the whole user library are written for x86-64: their functions are left
+  out, a library function that needs one (the scheduler, `timer_start`) is left out with it, and a program that reaches one is refused by name.
+  Global data of those files is still emitted.
+* `float80` and `float128` are refused.
 
 ## Engines and lookups: what mvc lacks
 
@@ -204,26 +228,45 @@ array was not aligned to 16; compiler intrinsics and `assert` became run time st
 
 One fuzz case once hung and did not reproduce; the likely cause, a child assembler reading the harness's input, was closed off.
 
+### ARM64 and RISC-V pass
+
+Same day, on top of `32856fc56`; mvc built by the published compl and then by itself (fixpoint).
+
+| Check | Result |
+| :--- | :--- |
+| x86-64 assembly of mvc's own source and of the earlier run tests, checks on and off | byte identical before and after the change |
+| mvc's own source (relaxed dialect) and the portable run tests, both new targets, checks on and off | assemble with clang; `llvm-jitlink --noexec` resolves every relocation of 58 objects without loading anything to run |
+| argument places for 20 mixed arguments, including floating and 32 bit values on the stack | the same registers and stack offsets as clang 21 chooses, read from both listings, on both targets |
+| `run_tests.sh` with the new tests | 271 passed, 0 failed |
+| `run/cross_targets.vtra` | both targets, objects of the right machine, same bytes twice |
+| `run/damaged_input.vtra` (400 damaged sources, all three targets) | passes |
+
+Not checked: the behaviour of any emitted ARM64 or RISC-V instruction. Selection was reviewed by reading; assembling shows only that it is legal.
+The differential, trap and fuzz scripts were not run again for x86-64 because its output did not change.
+
 ## Not tested on this host
 
 * No image was ever booted (no emulator): firmware and kernel images are linked and inspected with `readelf`, `nm` and `objdump` only.
 * Interrupt entry on hardware, port input and output, activation of page tables, loading of the interrupt table, the change of privilege level,
   the system call entry and timer hardware have never run. The data structures behind them are tested as ordinary programs.
-* Nothing for ARM64 or RISC-V exists.
+* No ARM64 or RISC-V output has run, hosted or freestanding.
 
 ## Resume list
 
-1. Back ends for ARM64 and RISC-V 64 (assemble with clang, check by disassembly; this host has no linker or emulator for them).
-2. A `$bypass` manifest; structures by value, if the owner wants them.
-3. Run the firmware and kernel libraries under an emulator on a machine that has one.
-4. The checks that are not Vetra tests (below) need a place in the test workflow.
+1. Run the ARM64 and RISC-V back ends on an emulator or machine: the run tests (they use the x86-64 user library for output, so a small
+   target library or `$sys_call` printing is needed first), the calls to and from C, atomics, and interrupt entry.
+2. A user library for ARM64 and RISC-V 64, if the owner wants hosted programs there.
+3. A `$bypass` manifest; structures by value, if the owner wants them.
+4. Run the firmware and kernel libraries under an emulator on a machine that has one.
 
 ## Checks that are not Vetra tests
 
-The workflow runner reads `run/`, and `refuse/cases.txt`. These need other tools and stay as scripts under `tests/vdk/tools/mvc`:
-`compare/` (the same computations in C, built by clang, and calls both ways), `link/` (linker scripts and image inspection), `differential.py`
-(random programs against clang), `fuzz.py` (damaged input), `traps.py` (every trap in generated programs; `run/trap_edges.vtra` covers the edges
-in Vetra), `subset.sh` (the compl test programs against compl), `bootstrap.sh` and `run_tests.sh`.
+The workflow runner reads `run/` and `refuse/cases.txt`. The comparison with C, the linked images and the damaged input are now Vetra tests there
+(`run/compare_c.vtra` with C halves in `run/fixtures/`, `run/link_images.vtra`, `run/cross_targets.vtra`, `run/damaged_input.vtra`; they need
+clang, `ld` and `objdump`). Not rewritten in Vetra: `differential.py` (random programs against clang) and `traps.py` (every trap in generated
+programs, against exact arithmetic wider than 64 bits; `run/trap_edges.vtra` covers the edges), `subset.sh` (the compl test programs against
+compl), `bootstrap.sh` (the workflow has its own bootstrap steps). These, the `link/*.sh` scripts, `fuzz.py` and `run_tests.sh` are kept; being
+shell and Python they cannot be committed under `tests/`.
 
 ## Borrow check
 

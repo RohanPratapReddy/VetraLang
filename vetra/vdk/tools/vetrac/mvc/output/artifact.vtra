@@ -19,8 +19,11 @@ $const: int64 OUTPUT_PROGRAM <- 3;
 
 $fn: emit_assembly(ptr cx) -> ptr {
     wrp(cx, X_OUT, buf_new(cx, 1048576));
-    $if (rd(cx, X_TARGET) != TARGET_X86_64) { die("this build of mvc has no back end for the requested target"); }
-    x86_emit(cx);
+    $var: int64 target <- rd(cx, X_TARGET);
+    $if (target == TARGET_X86_64) { x86_emit(cx); }
+    $else $if (target == TARGET_ARM64) { arm_emit(cx); }
+    $else $if (target == TARGET_RISCV64) { rv_emit(cx); }
+    $else { die("this build of mvc has no back end for the requested target"); }
     $ret rdp(cx, X_OUT);
 }
 $fn: remove_file(ptr path) -> void { $sys_call(87, path); }
@@ -62,6 +65,8 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
         add_word(cx, l, "--target=riscv64-unknown-elf");
         add_word(cx, l, "-march=rv64gc");
         add_word(cx, l, "-mabi=lp64d");
+        # no relaxation marks: the object is linked as it is written
+        add_word(cx, l, "-mno-relax");
     }
     add_word(cx, l, "-c");
     add_word(cx, l, "-o");

@@ -1,0 +1,71 @@
+$lang: 6;
+# mvc: library code written for x86_64 alone. On another target those functions are not built: a program that reaches one is refused by name,
+# and a library function that reaches one is left out with it.
+
+$const: int64 X_FOREIGN <- 440;
+
+# whether the token lies in a library file that holds x86_64 instructions, tables or system call numbers while another target is built
+$fn: foreign_file(ptr cx, ptr at) -> bool {
+    $if (rd(cx, X_TARGET) == TARGET_X86_64 || !in_library(cx, at)) { $ret false; }
+    $var: ptr root <- join_text(cx, normal_path(cx, rdp(cx, X_LIBRARY)), "/");
+    $var: ptr rest <- rdp(rdp(at, TK_FILE), F_PATH) + str_len(root);
+    $if (starts_with(rest, "user/")) { $ret true; }
+    $ret str_eq(rest, "core/interrupts.vtra") || str_eq(rest, "core/ports.vtra") || str_eq(rest, "kernel/context.vtra") || str_eq(rest, "kernel/faults.vtra") || str_eq(rest, "kernel/paging.vtra") || str_eq(rest, "kernel/privilege.vtra");
+}
+$fn: foreign_add(ptr cx, ptr name) -> void { list_push(cx, rdp(cx, X_FOREIGN), name as int64); }
+$fn: foreign_name(ptr cx, ptr name) -> bool {
+    $var: ptr l <- rdp(cx, X_FOREIGN);
+    $var: int64 i <- 0;
+    $while (i < list_len(l)) {
+        $if (str_eq(list_get(l, i) as ptr, name)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the name of a left out function that this one calls or takes the address of, or null
+$fn: foreign_reference(ptr cx, ptr f) -> ptr {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $var: int64 op <- rd(i, IR_OP);
+        $if ((op == IR_CALL || op == IR_SYMBOL) && rd(i, IR_A) != 0) {
+            $if (foreign_name(cx, rd(i, IR_A) as ptr)) { $ret rd(i, IR_A) as ptr; }
+        }
+        off <- off + IR_BYTES;
+    }
+    $ret 0 as ptr;
+}
+$fn: foreign_refused(ptr cx, ptr user, ptr name) -> void {
+    $var: ptr b <- buf_new(cx, 256);
+    buf_str(cx, b, "error[unsupported_target]: ");
+    buf_str(cx, b, user);
+    buf_str(cx, b, " uses ");
+    buf_str(cx, b, name);
+    buf_str(cx, b, ", which the library provides for x86_64 only");
+    buf_byte(cx, b, 0);
+    die(buf_data(b));
+}
+# removes the library functions that reach a left out one, until none does; a function of the program that reaches one ends the build
+$fn: foreign_prune(ptr cx) -> void {
+    $if (list_len(rdp(cx, X_FOREIGN)) == 0) { $ret; }
+    $var: bool changed <- true;
+    $while (changed) {
+        changed <- false;
+        $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+        $var: ptr kept <- list_new(cx);
+        $var: int64 i <- 0;
+        $while (i < list_len(fs)) {
+            $var: ptr f <- list_get(fs, i) as ptr;
+            $var: ptr name <- foreign_reference(cx, f);
+            $if (name as int64 == 0) { list_push(cx, kept, f as int64); }
+            $else {
+                $if (rd(f, IF_LIBRARY) == 0) { foreign_refused(cx, rdp(f, IF_NAME), name); }
+                foreign_add(cx, rdp(f, IF_NAME));
+                changed <- true;
+            }
+            i <- i + 1;
+        }
+        wrp(cx, X_FUNCTIONS, kept);
+    }
+}

@@ -667,6 +667,8 @@ $fn: saved_register_bit(ptr cx, ptr at, ptr r) -> int64 {
         $if (str_eq(r, "rsp") || str_eq(r, "rbp")) { fail(cx, at, "bad_assembly", "the stack and frame pointers cannot be clobbered"); }
         $ret 0;
     }
+    # x2 is an argument register on ARM64 and the stack pointer on RISC-V
+    $if (t == TARGET_ARM64 && str_eq(r, "x2")) { $ret 0; }
     $if (starts_with(r, "x19") || starts_with(r, "x2") || starts_with(r, "s")) { fail(cx, at, "bad_assembly", "clobbering preserved registers is supported on x86_64 only"); }
     $ret 0;
 }

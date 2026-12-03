@@ -258,9 +258,11 @@ $fn: lower_function(ptr cx, ptr g) -> void {
         $ret;
     }
     $var: ptr name <- sym_text(cx, rd(decl, N_A));
+    $if (foreign_file(cx, at)) { foreign_add(cx, name); $ret; }
     $if (str_eq(name, "main") && rd(cx, X_PROFILE) == PROFILE_USER) { check_main(cx, at, t); }
     $var: ptr f <- alloc(cx, IF_BYTES);
     wrp(f, IF_NAME, name);
+    $if (in_library(cx, at)) { wr(f, IF_LIBRARY, 1); }
     wrp(f, IF_CODE, buf_new(cx, 4096));
     wrp(f, IF_ATTR, attrs);
     wrp(cx, X_FN, f);
@@ -283,6 +285,8 @@ $fn: lower_function(ptr cx, ptr g) -> void {
             lower_assembly(cx, s);
             s <- rdp(s, N_NEXT);
         }
+        # without one instruction the function would run into whatever follows it
+        $if (rdp(rdp(decl, N_D), N_A) as int64 != 0 && buf_len(rdp(f, IF_CODE)) == 0) { fail(cx, at, "unsupported_target", "no $asm block of this @naked function is written for the target"); }
         list_push(cx, rdp(cx, X_FUNCTIONS), f as int64);
         $ret;
     }
@@ -343,6 +347,7 @@ $fn: program_init(ptr cx) -> void {
     wrp(cx, X_DATA, list_new(cx));
     wrp(cx, X_SCOPE, list_new(cx));
     wrp(cx, X_UNDEFINED, list_new(cx));
+    wrp(cx, X_FOREIGN, list_new(cx));
 }
 # declares every name of the loaded modules, checks every declaration and lowers every function, in the order of the source
 $fn: lower_program(ptr cx) -> void {
@@ -368,4 +373,5 @@ $fn: lower_program(ptr cx) -> void {
         $if (rd(decl, N_KIND) == ND_FN) { lower_function(cx, global_find(cx, rd(decl, N_A))); }
         i <- i + 1;
     }
+    foreign_prune(cx);
 }

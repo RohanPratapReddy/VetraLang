@@ -1,0 +1,665 @@
+$lang: 6;
+# mvc, arm64: instruction selection for the A64 base instruction set. Every instruction loads its operands from the frame, computes in x9 to
+# x13 and stores the result. Narrow integers are kept extended to 64 bits. x16 forms far addresses and x17 holds an indirect call target.
+# Symbol names are quoted, so a symbol named like a register stays a symbol.
+
+# the function being written: record, index (for labels), bytes of the aligned local variables, frame bytes, parameter locations, arguments
+# collected for the next call
+$const: int64 AF_FN <- 0;
+$const: int64 AF_INDEX <- 8;
+$const: int64 AF_LOCALS <- 16;
+$const: int64 AF_FRAME <- 24;
+$const: int64 AF_PARAMS <- 32;
+$const: int64 AF_ARGUMENTS <- 40;
+$const: int64 AF_INTERRUPT <- 48;
+$const: int64 AF_BYTES <- 56;
+
+$fn: arm_two(ptr cx, ptr before, ptr reg, ptr after) -> void {
+    out_text(cx, before);
+    out_text(cx, reg);
+    out_line(cx, after);
+}
+# reg <- the 64 bit constant, one 16 bit part at a time
+$fn: arm_constant(ptr cx, ptr reg, int64 v) -> void {
+    $if (v >= 0 && v < 65536) { out_text(cx, "    movz "); out_text(cx, reg); out_with(cx, ", #", v, ""); $ret; }
+    $if (v < 0 && ~v < 65536) { out_text(cx, "    movn "); out_text(cx, reg); out_with(cx, ", #", ~v, ""); $ret; }
+    out_text(cx, "    movz ");
+    out_text(cx, reg);
+    out_with(cx, ", #", v & 65535, "");
+    $var: int64 k <- 1;
+    $while (k < 4) {
+        $var: int64 part <- (v >&s (16 * k)) & 65535;
+        $if (part != 0) {
+            out_text(cx, "    movk ");
+            out_text(cx, reg);
+            out_text(cx, ", #");
+            out_number(cx, part);
+            out_with(cx, ", lsl #", 16 * k, "");
+        }
+        k <- k + 1;
+    }
+}
+# x16 <- the address off bytes below the frame pointer
+$fn: arm_below(ptr cx, int64 off) -> void {
+    $if (off < 4096) { out_with(cx, "    sub x16, x29, #", off, ""); $ret; }
+    arm_constant(cx, "x16", off);
+    out_line(cx, "    sub x16, x29, x16");
+}
+# "op reg, <memory at off bytes below the frame pointer>"; op is the unscaled form used for near offsets
+$fn: arm_frame(ptr cx, ptr near, ptr far, ptr reg, int64 off) -> void {
+    $if (off > 256) { arm_below(cx, off); }
+    out_text(cx, "    ");
+    $if (off <= 256) { out_text(cx, near); } $else { out_text(cx, far); }
+    out_byte(cx, 32);
+    out_text(cx, reg);
+    $if (off <= 256) { out_with(cx, ", [x29, #-", off, "]"); }
+    $else { out_line(cx, ", [x16]"); }
+}
+$fn: arm_slot_offset(ptr af, int64 t) -> int64 { $ret rd(af, AF_LOCALS) + 8 * (t + 1); }
+$fn: arm_get(ptr cx, ptr af, int64 t, ptr reg) -> void { arm_frame(cx, "ldur", "ldr", reg, arm_slot_offset(af, t)); }
+$fn: arm_put(ptr cx, ptr af, ptr reg, int64 t) -> void { arm_frame(cx, "stur", "str", reg, arm_slot_offset(af, t)); }
+$fn: arm_local_label(ptr cx, ptr af, ptr kind, int64 n) -> void {
+    out_text(cx, ".L");
+    out_text(cx, kind);
+    out_number(cx, rd(af, AF_INDEX));
+    out_byte(cx, 95);
+    out_number(cx, n);
+}
+# a transfer to the trap of a kind under the condition of the branch "test": conditional branches reach only a short way, so the shared trap
+# block is entered by an unconditional one
+$fn: arm_trap_when(ptr cx, ptr test, int64 kind) -> void {
+    use_trap(cx, kind);
+    arm_two(cx, "    ", test, "90f");
+    out_line(cx, "    b 91f");
+    out_line(cx, "90:");
+    out_with(cx, "    b .Ltrap", kind, "");
+    out_line(cx, "91:");
+}
+# truncates x9 to the width and extends it again, into x9 or x10
+$fn: arm_extend(ptr cx, int64 w, bool into_other) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $var: ptr wide <- "x9";
+    $var: ptr narrow <- "w9";
+    $if (into_other) { wide <- "x10"; narrow <- "w10"; }
+    $if (n >= 8) { $if (into_other) { out_line(cx, "    mov x10, x9"); } $ret; }
+    $if (n == 4) {
+        $if (s) { arm_two(cx, "    sxtw ", wide, ", w9"); }
+        $else { arm_two(cx, "    mov ", narrow, ", w9"); }
+        $ret;
+    }
+    $if (n == 2) {
+        $if (s) { arm_two(cx, "    sxth ", wide, ", w9"); }
+        $else { arm_two(cx, "    uxth ", narrow, ", w9"); }
+        $ret;
+    }
+    $if (s) { arm_two(cx, "    sxtb ", wide, ", w9"); }
+    $else { arm_two(cx, "    uxtb ", narrow, ", w9"); }
+}
+# the size suffix of a narrow load or store
+$fn: arm_size(int64 n) -> ptr { $if (n == 1) { $ret "b"; } $if (n == 2) { $ret "h"; } $ret ""; }
+# "op<size> <register of the width>, [address]"; number is the register number as text
+$fn: arm_access(ptr cx, ptr op, int64 n, ptr number, ptr address) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_text(cx, arm_size(n));
+    $if (n == 8) { out_text(cx, " x"); } $else { out_text(cx, " w"); }
+    out_text(cx, number);
+    out_text(cx, ", [");
+    out_text(cx, address);
+    out_line(cx, "]");
+}
+# x9 <- the value of width w at [x9]
+$fn: arm_load_memory(ptr cx, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $if (n == 8) { out_line(cx, "    ldr x9, [x9]"); }
+    $else $if (n == 4) { $if (s) { out_line(cx, "    ldrsw x9, [x9]"); } $else { out_line(cx, "    ldr w9, [x9]"); } }
+    $else $if (n == 2) { $if (s) { out_line(cx, "    ldrsh x9, [x9]"); } $else { out_line(cx, "    ldrh w9, [x9]"); } }
+    $else { $if (s) { out_line(cx, "    ldrsb x9, [x9]"); } $else { out_line(cx, "    ldrb w9, [x9]"); } }
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+$fn: arm_divide(ptr cx, int64 op, int64 w) -> void {
+    $var: bool remainder <- op == B_REMAINDER || op == B_FLOOR_REMAINDER;
+    $var: bool floored <- op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER;
+    $if ((w & W_CHECK_DIVIDE) != 0) { arm_trap_when(cx, "cbz x10, ", TRAP_DIVIDE); }
+    $if (!signed_width(w)) {
+        out_line(cx, "    udiv x11, x9, x10");
+        $if (remainder) { out_line(cx, "    msub x9, x11, x10, x9"); } $else { out_line(cx, "    mov x9, x11"); }
+        $ret;
+    }
+    $if (!remainder && (w & W_CHECK_OVERFLOW) != 0 && size_of_width(w) == 8) {
+        # the smallest value divided by -1 does not fit; the processor answers it unchanged
+        out_line(cx, "    cmn x10, #1");
+        out_line(cx, "    b.ne 92f");
+        out_line(cx, "    negs xzr, x9");
+        arm_trap_when(cx, "b.vs ", TRAP_OVERFLOW);
+        out_line(cx, "92:");
+    }
+    out_line(cx, "    sdiv x11, x9, x10");
+    out_line(cx, "    msub x12, x11, x10, x9");
+    $if (floored) {
+        # a remainder whose sign differs from the divisor's moves the quotient down by one
+        out_line(cx, "    cbz x12, 93f");
+        out_line(cx, "    eor x13, x12, x10");
+        out_line(cx, "    tbz x13, #63, 93f");
+        out_line(cx, "    sub x11, x11, #1");
+        out_line(cx, "    add x12, x12, x10");
+        out_line(cx, "93:");
+    }
+    $if (remainder) { out_line(cx, "    mov x9, x12"); } $else { out_line(cx, "    mov x9, x11"); }
+}
+$fn: arm_shift(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool s <- signed_width(w);
+    $var: bool fill <- (w & W_SHIFT_FILL) != 0;
+    $var: bool arithmetic_right <- op == B_SHR && s;
+    $if ((w & W_CHECK_SHIFT) != 0) {
+        out_with(cx, "    cmp x10, #", bits, "");
+        arm_trap_when(cx, "b.hs ", TRAP_SHIFT);
+    } $else $if (fill && arithmetic_right) {
+        # every sign bit once the count reaches the width
+        out_line(cx, "    movz x11, #63");
+        out_with(cx, "    cmp x10, #", bits, "");
+        out_line(cx, "    csel x10, x11, x10, hs");
+    } $else $if (!fill) { out_with(cx, "    and x10, x10, #", bits - 1, ""); }
+    $if (op == B_SHL) { out_line(cx, "    lsl x9, x9, x10"); }
+    $else $if (s) { out_line(cx, "    asr x9, x9, x10"); }
+    $else { out_line(cx, "    lsr x9, x9, x10"); }
+    $if ((w & W_CHECK_SHIFT) == 0 && fill && !arithmetic_right) {
+        out_with(cx, "    cmp x10, #", bits, "");
+        out_line(cx, "    csel x9, xzr, x9, hs");
+    }
+}
+$fn: arm_binary(ptr cx, ptr af, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    arm_get(cx, af, a, "x9");
+    arm_get(cx, af, b, "x10");
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD) {
+        $if (check && n == 8) {
+            out_line(cx, "    adds x9, x9, x10");
+            $if (s) { arm_trap_when(cx, "b.vs ", TRAP_OVERFLOW); } $else { arm_trap_when(cx, "b.hs ", TRAP_OVERFLOW); }
+        } $else { out_line(cx, "    add x9, x9, x10"); }
+        arithmetic <- true;
+    } $else $if (op == B_SUB) {
+        $if (check && n == 8) {
+            out_line(cx, "    subs x9, x9, x10");
+            $if (s) { arm_trap_when(cx, "b.vs ", TRAP_OVERFLOW); } $else { arm_trap_when(cx, "b.lo ", TRAP_OVERFLOW); }
+        } $else { out_line(cx, "    sub x9, x9, x10"); }
+        arithmetic <- true;
+    } $else $if (op == B_MUL) {
+        $if (check && n == 8 && !s) {
+            out_line(cx, "    umulh x11, x9, x10");
+            out_line(cx, "    mul x9, x9, x10");
+            arm_trap_when(cx, "cbnz x11, ", TRAP_OVERFLOW);
+        } $else $if (check && n == 8) {
+            out_line(cx, "    smulh x11, x9, x10");
+            out_line(cx, "    mul x9, x9, x10");
+            out_line(cx, "    cmp x11, x9, asr #63");
+            arm_trap_when(cx, "b.ne ", TRAP_OVERFLOW);
+        } $else { out_line(cx, "    mul x9, x9, x10"); }
+        arithmetic <- true;
+    } $else $if (op == B_DIVIDE || op == B_REMAINDER || op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) {
+        arm_divide(cx, op, w);
+        arithmetic <- true;
+    } $else $if (op == B_AND) { out_line(cx, "    and x9, x9, x10"); }
+    $else $if (op == B_OR) { out_line(cx, "    orr x9, x9, x10"); }
+    $else $if (op == B_XOR) { out_line(cx, "    eor x9, x9, x10"); }
+    $else { arm_shift(cx, op, w); }
+    $if (n < 8) {
+        $if (arithmetic && check) {
+            arm_extend(cx, w, true);
+            out_line(cx, "    cmp x9, x10");
+            arm_trap_when(cx, "b.ne ", TRAP_OVERFLOW);
+        }
+        arm_extend(cx, w, false);
+    }
+    arm_put(cx, af, "x9", d);
+}
+$fn: arm_condition(int64 c, bool s) -> ptr {
+    $if (c == C_EQ) { $ret "eq"; }
+    $if (c == C_NE) { $ret "ne"; }
+    $if (c == C_LT) { $if (s) { $ret "lt"; } $ret "lo"; }
+    $if (c == C_LE) { $if (s) { $ret "le"; } $ret "ls"; }
+    $if (c == C_GT) { $if (s) { $ret "gt"; } $ret "hi"; }
+    $if (s) { $ret "ge"; }
+    $ret "hs";
+}
+$fn: arm_boolean(ptr cx, ptr af, ptr code, int64 d) -> void {
+    arm_two(cx, "    cset x9, ", code, "");
+    arm_put(cx, af, "x9", d);
+}
+
+# ---- floating ---------------------------------------------------------------------------------------------------------------------------
+# loads temporary t into the floating register number k of the size
+$fn: arm_float_get(ptr cx, ptr af, int64 t, int64 size, ptr number) -> void {
+    $var: ptr b <- buf_new(cx, 8);
+    $if (size == 4) { buf_byte(cx, b, 115); } $else { buf_byte(cx, b, 100); }
+    buf_str(cx, b, number);
+    buf_byte(cx, b, 0);
+    arm_get(cx, af, t, buf_data(b));
+}
+# temporary d <- floating register 0 of the size; the upper bits of a single are cleared
+$fn: arm_float_put(ptr cx, ptr af, int64 size, int64 d) -> void {
+    $if (size == 4) { out_line(cx, "    fmov w9, s0"); } $else { out_line(cx, "    fmov x9, d0"); }
+    arm_put(cx, af, "x9", d);
+}
+$fn: arm_float_binary(ptr cx, ptr af, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: ptr name <- "    fadd ";
+    $if (op == B_SUB) { name <- "    fsub "; }
+    $if (op == B_MUL) { name <- "    fmul "; }
+    $if (op == B_DIVIDE) { name <- "    fdiv "; }
+    arm_float_get(cx, af, a, n, "0");
+    arm_float_get(cx, af, b, n, "1");
+    $if (n == 4) { arm_two(cx, "", name, "s0, s0, s1"); } $else { arm_two(cx, "", name, "d0, d0, d1"); }
+    arm_float_put(cx, af, n, d);
+}
+# comparisons are false when an operand is not a number, except "!="
+$fn: arm_float_compare(ptr cx, ptr af, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    arm_float_get(cx, af, a, n, "0");
+    arm_float_get(cx, af, b, n, "1");
+    $if (n == 4) { out_line(cx, "    fcmp s0, s1"); } $else { out_line(cx, "    fcmp d0, d1"); }
+    $var: ptr code <- "eq";
+    $if (c == C_NE) { code <- "ne"; }
+    $if (c == C_LT) { code <- "mi"; }
+    $if (c == C_LE) { code <- "ls"; }
+    $if (c == C_GT) { code <- "gt"; }
+    $if (c == C_GE) { code <- "ge"; }
+    arm_boolean(cx, af, code, d);
+}
+# compares d0 with the double of the bit pattern
+$fn: arm_against(ptr cx, int64 pattern) -> void {
+    arm_constant(cx, "x10", pattern);
+    out_line(cx, "    fmov d1, x10");
+    out_line(cx, "    fcmp d0, d1");
+}
+# x9 <- the double in d0 truncated to the integer width; the conversion of the processor saturates, so range and number are tested first
+$fn: arm_to_integer(ptr cx, int64 w) -> void {
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $var: bool s <- signed_width(w);
+    $var: int64 n <- size_of_width(w);
+    $if (check) {
+        out_line(cx, "    fcmp d0, d0");
+        arm_trap_when(cx, "b.vs ", TRAP_CONVERSION);
+    }
+    $if (n == 8 && !s) {
+        $if (check) {
+            # 2 to the 64, and -1: what lies strictly between them truncates into range
+            arm_against(cx, 0x43F0000000000000);
+            arm_trap_when(cx, "b.ge ", TRAP_CONVERSION);
+            arm_against(cx, smallest_integer() | 0x3FF0000000000000);
+            arm_trap_when(cx, "b.ls ", TRAP_CONVERSION);
+        }
+        out_line(cx, "    fcvtzu x9, d0");
+        $ret;
+    }
+    $if (n == 8 && check) {
+        # 2 to the 63 and its negation
+        arm_against(cx, 0x43E0000000000000);
+        arm_trap_when(cx, "b.ge ", TRAP_CONVERSION);
+        arm_against(cx, smallest_integer() | 0x43E0000000000000);
+        arm_trap_when(cx, "b.mi ", TRAP_CONVERSION);
+    }
+    out_line(cx, "    fcvtzs x9, d0");
+    $if (n < 8) {
+        $if (check) {
+            arm_extend(cx, w, true);
+            out_line(cx, "    cmp x9, x10");
+            arm_trap_when(cx, "b.ne ", TRAP_CONVERSION);
+        }
+        arm_extend(cx, w, false);
+    }
+}
+$fn: arm_float_convert(ptr cx, ptr af, int64 d, int64 a, int64 from, int64 w) -> void {
+    $var: int64 fs <- size_of_width(from);
+    $var: int64 ts <- size_of_width(w);
+    $if (!float_width(from)) {
+        arm_get(cx, af, a, "x9");
+        $if (!signed_width(from) && fs == 8) { out_text(cx, "    ucvtf "); } $else { out_text(cx, "    scvtf "); }
+        $if (ts == 4) { out_line(cx, "s0, x9"); } $else { out_line(cx, "d0, x9"); }
+        arm_float_put(cx, af, ts, d);
+        $ret;
+    }
+    arm_float_get(cx, af, a, fs, "0");
+    $if (!float_width(w)) {
+        $if (fs == 4) { out_line(cx, "    fcvt d0, s0"); }
+        arm_to_integer(cx, w);
+        arm_put(cx, af, "x9", d);
+        $ret;
+    }
+    $if (fs == 4 && ts == 8) { out_line(cx, "    fcvt d0, s0"); }
+    $if (fs == 8 && ts == 4) { out_line(cx, "    fcvt s0, d0"); }
+    arm_float_put(cx, af, ts, d);
+}
+$fn: arm_float_negate(ptr cx, ptr af, int64 d, int64 a, int64 w) -> void {
+    arm_get(cx, af, a, "x9");
+    $if (size_of_width(w) == 4) { out_line(cx, "    eor x9, x9, #0x80000000"); }
+    $else { out_line(cx, "    eor x9, x9, #0x8000000000000000"); }
+    arm_put(cx, af, "x9", d);
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+$fn: arm_numbered(ptr cx, int64 letter, int64 k) -> ptr {
+    $var: ptr b <- buf_new(cx, 8);
+    $if (letter != 0) { buf_byte(cx, b, letter); }
+    buf_dec(cx, b, k);
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+# "op reg, <memory at off bytes above base>"
+$fn: arm_above(ptr cx, ptr op, ptr reg, ptr base, int64 off) -> void {
+    $if (off <= 32760) {
+        out_text(cx, "    ");
+        out_text(cx, op);
+        out_byte(cx, 32);
+        out_text(cx, reg);
+        out_text(cx, ", [");
+        out_text(cx, base);
+        out_with(cx, ", #", off, "]");
+        $ret;
+    }
+    arm_constant(cx, "x16", off);
+    arm_two(cx, "    add x16, ", base, ", x16");
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_text(cx, reg);
+    out_line(cx, ", [x16]");
+}
+$fn: arm_stack(ptr cx, ptr op, int64 bytes) -> void {
+    $if (bytes == 0) { $ret; }
+    $if (bytes < 4096) { out_text(cx, op); out_with(cx, " sp, sp, #", bytes, ""); $ret; }
+    arm_constant(cx, "x16", bytes);
+    arm_two(cx, "", op, " sp, sp, x16");
+}
+# collected arguments are pairs (temporary, width word)
+$fn: arm_call(ptr cx, ptr af, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(af, AF_ARGUMENTS);
+    $var: ptr widths <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) { list_push(cx, widths, list_get(args, i + 1)); i <- i + 2; }
+    $var: ptr out <- alloc(cx, 8);
+    $var: ptr places <- register_places(cx, widths, false, out);
+    $var: int64 stack <- rd(out, 0);
+    arm_stack(cx, "    sub", stack);
+    i <- 0;
+    $while (i < list_len(places)) {
+        $var: int64 place <- list_get(places, i);
+        $if (place // LOC_UNIT == LOC_STACK) {
+            arm_get(cx, af, list_get(args, i * 2), "x9");
+            arm_above(cx, "str", "x9", "sp", place % LOC_UNIT);
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < list_len(places)) {
+        $var: int64 place <- list_get(places, i);
+        $var: int64 kind <- place // LOC_UNIT;
+        $if (kind == LOC_GENERAL) { arm_get(cx, af, list_get(args, i * 2), arm_numbered(cx, 120, place % LOC_UNIT)); }
+        $if (kind == LOC_VECTOR) { arm_get(cx, af, list_get(args, i * 2), arm_numbered(cx, 100, place % LOC_UNIT)); }
+        i <- i + 1;
+    }
+    $if (name as int64 != 0) { arm_two(cx, "    bl \"", name, "\""); }
+    $else {
+        arm_get(cx, af, target, "x17");
+        out_line(cx, "    blr x17");
+    }
+    arm_stack(cx, "    add", stack);
+    list_cut(args, 0);
+    $if (d < 0) { $ret; }
+    $if (float_width(w)) { arm_float_put(cx, af, size_of_width(w), d); }
+    $else { arm_put(cx, af, "x0", d); }
+}
+# the temporaries are the call number and then the arguments
+$fn: arm_system_call(ptr cx, ptr af, int64 d) -> void {
+    $var: ptr args <- rdp(af, AF_ARGUMENTS);
+    $var: int64 i <- 0;
+    $while (i * 2 < list_len(args)) {
+        $var: ptr reg <- "x8";
+        $if (i > 0) { reg <- arm_numbered(cx, 120, i - 1); }
+        arm_get(cx, af, list_get(args, i * 2), reg);
+        i <- i + 1;
+    }
+    out_line(cx, "    svc #0");
+    list_cut(args, 0);
+    arm_put(cx, af, "x0", d);
+}
+# stores parameter number k into its local variable; x9 and x16 are the only registers changed, so no parameter register is lost
+$fn: arm_parameter(ptr cx, ptr af, int64 offset, int64 k, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (rd(af, AF_INTERRUPT) != 0) {
+        # the saved registers lie above the frame record
+        out_line(cx, "    add x9, x29, #16");
+        arm_frame(cx, "stur", "str", "x9", offset);
+        $ret;
+    }
+    $var: int64 place <- list_get(rdp(af, AF_PARAMS), k);
+    $var: int64 kind <- place // LOC_UNIT;
+    $var: int64 number <- place % LOC_UNIT;
+    $var: ptr source <- "9";
+    $if (kind == LOC_GENERAL) { source <- arm_numbered(cx, 0, number); }
+    $else $if (kind == LOC_VECTOR) {
+        $if (n == 4) { arm_two(cx, "    fmov w9, ", arm_numbered(cx, 115, number), ""); }
+        $else { arm_two(cx, "    fmov x9, ", arm_numbered(cx, 100, number), ""); }
+    } $else { arm_above(cx, "ldr", "x9", "x29", 16 + number); }
+    arm_below(cx, offset);
+    arm_access(cx, "str", n, source, "x16");
+}
+
+# ---- inline assembly --------------------------------------------------------------------------------------------------------------------
+$fn: arm_assembly_block(ptr cx, ptr record) -> void {
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+}
+# inputs arrive in x0 to x5, the output is taken from x0
+$fn: arm_assembly(ptr cx, ptr af, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(inputs)) { arm_get(cx, af, list_get(inputs, i), arm_numbered(cx, 120, i)); i <- i + 1; }
+    arm_assembly_block(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        arm_get(cx, af, rd(record, AS_OUT), "x9");
+        arm_access(cx, "str", size_of_width(rd(record, AS_OUT_WIDTH)), "0", "x9");
+    }
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+$fn: arm_atomic_load(ptr cx, ptr af, int64 d, int64 a, int64 order, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    arm_get(cx, af, a, "x9");
+    $if (order == MO_RELAXED) { arm_load_memory(cx, w); }
+    $else {
+        arm_access(cx, "ldar", n, "9", "x9");
+        arm_extend(cx, w, false);
+    }
+    arm_put(cx, af, "x9", d);
+}
+$fn: arm_atomic_store(ptr cx, ptr af, int64 a, int64 b, int64 order, int64 w) -> void {
+    arm_get(cx, af, a, "x9");
+    arm_get(cx, af, b, "x10");
+    $var: ptr op <- "stlr";
+    $if (order == MO_RELAXED) { op <- "str"; }
+    arm_access(cx, op, size_of_width(w), "10", "x9");
+}
+# compare and exchange with the strongest order: stores c when the value equals b, answers the value that was there
+$fn: arm_exchange_if(ptr cx, ptr af, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    arm_get(cx, af, a, "x9");
+    arm_get(cx, af, b, "x10");
+    arm_get(cx, af, c, "x11");
+    out_line(cx, "94:");
+    arm_access(cx, "ldaxr", n, "12", "x9");
+    $if (n == 1) { out_line(cx, "    cmp w12, w10, uxtb"); }
+    $else $if (n == 2) { out_line(cx, "    cmp w12, w10, uxth"); }
+    $else $if (n == 4) { out_line(cx, "    cmp w12, w10"); }
+    $else { out_line(cx, "    cmp x12, x10"); }
+    out_line(cx, "    b.ne 95f");
+    out_text(cx, "    stlxr");
+    out_text(cx, arm_size(n));
+    $if (n == 8) { out_line(cx, " w13, x11, [x9]"); } $else { out_line(cx, " w13, w11, [x9]"); }
+    out_line(cx, "    cbnz w13, 94b");
+    out_line(cx, "    b 96f");
+    out_line(cx, "95:");
+    out_line(cx, "    clrex");
+    out_line(cx, "96:");
+    out_line(cx, "    mov x9, x12");
+    arm_extend(cx, w, false);
+    arm_put(cx, af, "x9", d);
+}
+$fn: arm_fetch_add(ptr cx, ptr af, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    arm_get(cx, af, a, "x9");
+    arm_get(cx, af, b, "x10");
+    out_line(cx, "97:");
+    arm_access(cx, "ldaxr", n, "12", "x9");
+    out_line(cx, "    add x11, x12, x10");
+    out_text(cx, "    stlxr");
+    out_text(cx, arm_size(n));
+    $if (n == 8) { out_line(cx, " w13, x11, [x9]"); } $else { out_line(cx, " w13, w11, [x9]"); }
+    out_line(cx, "    cbnz w13, 97b");
+    out_line(cx, "    mov x9, x12");
+    arm_extend(cx, w, false);
+    arm_put(cx, af, "x9", d);
+}
+$fn: arm_fence(ptr cx, int64 order) -> void {
+    $if (order == MO_ACQUIRE) { out_line(cx, "    dmb ishld"); }
+    $else $if (order != MO_RELAXED) { out_line(cx, "    dmb ish"); }
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+$fn: arm_branch(ptr cx, ptr af, ptr test, int64 label) -> void {
+    # conditional branches reach one megabyte, unconditional ones further
+    $if (test as int64 != 0) {
+        arm_two(cx, "    ", test, "98f");
+    }
+    out_text(cx, "    b ");
+    arm_local_label(cx, af, "b", label);
+    out_byte(cx, 10);
+    $if (test as int64 != 0) { out_line(cx, "98:"); }
+}
+$fn: arm_instruction(ptr cx, ptr af, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $var: int64 n <- size_of_width(w);
+    $if (rd(af, AF_INTERRUPT) != 0 && (op >= IR_FLOAT_BINARY || (float_width(w) && op != IR_LOAD && op != IR_STORE))) { die("error[unsupported_construct]: floating operations are refused inside an @interrupt handler (its vector registers are not saved)"); }
+    $if (op == IR_CONST) {
+        arm_constant(cx, "x9", a);
+        arm_put(cx, af, "x9", d);
+    } $else $if (op == IR_LOCAL) {
+        arm_below(cx, a);
+        out_line(cx, "    mov x9, x16");
+        arm_put(cx, af, "x9", d);
+    } $else $if (op == IR_SYMBOL) {
+        arm_two(cx, "    adrp x9, \"", a as ptr, "\"");
+        arm_two(cx, "    add x9, x9, :lo12:\"", a as ptr, "\"");
+        arm_put(cx, af, "x9", d);
+    } $else $if (op == IR_STRING) {
+        out_with(cx, "    adrp x9, .Lstr", a, "");
+        out_with(cx, "    add x9, x9, :lo12:.Lstr", a, "");
+        arm_put(cx, af, "x9", d);
+    } $else $if (op == IR_LOAD) {
+        arm_get(cx, af, a, "x9");
+        arm_load_memory(cx, w);
+        arm_put(cx, af, "x9", d);
+    } $else $if (op == IR_STORE) {
+        arm_get(cx, af, a, "x9");
+        arm_get(cx, af, b, "x10");
+        arm_access(cx, "str", n, "10", "x9");
+    } $else $if (op == IR_COPY || op == IR_ZERO) {
+        $if (c <= 0) { $ret; }
+        arm_get(cx, af, a, "x9");
+        $if (op == IR_COPY) { arm_get(cx, af, b, "x10"); }
+        arm_constant(cx, "x11", c);
+        out_line(cx, "99:");
+        $if (op == IR_COPY) {
+            out_line(cx, "    ldrb w12, [x10], #1");
+            out_line(cx, "    strb w12, [x9], #1");
+        } $else { out_line(cx, "    strb wzr, [x9], #1"); }
+        out_line(cx, "    subs x11, x11, #1");
+        out_line(cx, "    b.ne 99b");
+    } $else $if (op == IR_BINARY) { arm_binary(cx, af, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) {
+        arm_get(cx, af, a, "x9");
+        arm_get(cx, af, b, "x10");
+        out_line(cx, "    cmp x9, x10");
+        arm_boolean(cx, af, arm_condition(c, signed_width(w)), d);
+    } $else $if (op == IR_NOT) {
+        arm_get(cx, af, a, "x9");
+        out_line(cx, "    cmp x9, #0");
+        arm_boolean(cx, af, "eq", d);
+    } $else $if (op == IR_INVERT) {
+        arm_get(cx, af, a, "x9");
+        out_line(cx, "    mvn x9, x9");
+        arm_extend(cx, w, false);
+        arm_put(cx, af, "x9", d);
+    } $else $if (op == IR_NEGATE) {
+        arm_get(cx, af, a, "x9");
+        $if ((w & W_CHECK_OVERFLOW) != 0 && n == 8) {
+            out_line(cx, "    negs x9, x9");
+            arm_trap_when(cx, "b.vs ", TRAP_OVERFLOW);
+        } $else {
+            out_line(cx, "    neg x9, x9");
+            $if ((w & W_CHECK_OVERFLOW) != 0) {
+                arm_extend(cx, w, true);
+                out_line(cx, "    cmp x9, x10");
+                arm_trap_when(cx, "b.ne ", TRAP_OVERFLOW);
+            }
+        }
+        arm_extend(cx, w, false);
+        arm_put(cx, af, "x9", d);
+    } $else $if (op == IR_EXTEND) {
+        arm_get(cx, af, a, "x9");
+        arm_extend(cx, w, false);
+        arm_put(cx, af, "x9", d);
+    } $else $if (op == IR_LABEL) {
+        arm_local_label(cx, af, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { arm_branch(cx, af, 0 as ptr, c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        arm_get(cx, af, a, "x9");
+        $if (op == IR_JUMP_ZERO) { arm_branch(cx, af, "cbnz x9, ", c); }
+        $else { arm_branch(cx, af, "cbz x9, ", c); }
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(af, AF_ARGUMENTS), a);
+        list_push(cx, rdp(af, AF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { arm_call(cx, af, d, a as ptr, b, w); }
+    $else $if (op == IR_SYSCALL) { arm_system_call(cx, af, d); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) {
+            $if (float_width(w)) { arm_float_get(cx, af, a, n, "0"); }
+            $else { arm_get(cx, af, a, "x0"); }
+        }
+        out_text(cx, "    b ");
+        arm_local_label(cx, af, "r", 0);
+        out_byte(cx, 10);
+    } $else $if (op == IR_PARAMETER) { arm_parameter(cx, af, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { arm_atomic_load(cx, af, d, a, c, w); }
+    $else $if (op == IR_ATOMIC_STORE) { arm_atomic_store(cx, af, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF) { arm_exchange_if(cx, af, d, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_ADD) { arm_fetch_add(cx, af, d, a, b, w); }
+    $else $if (op == IR_FENCE) { arm_fence(cx, c); }
+    $else $if (op == IR_BOUNDS) {
+        arm_get(cx, af, a, "x9");
+        arm_constant(cx, "x10", c);
+        out_line(cx, "    cmp x9, x10");
+        arm_trap_when(cx, "b.hs ", TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { arm_assembly(cx, af, a as ptr); }
+    $else $if (op == IR_TRAP) {
+        use_trap(cx, c);
+        out_with(cx, "    b .Ltrap", c, "");
+    } $else $if (op == IR_FLOAT_BINARY) { arm_float_binary(cx, af, d, a, b, c, w); }
+    $else $if (op == IR_FLOAT_COMPARE) { arm_float_compare(cx, af, d, a, b, c, w); }
+    $else $if (op == IR_FLOAT_CONVERT) { arm_float_convert(cx, af, d, a, b, w); }
+    $else $if (op == IR_FLOAT_NEGATE) { arm_float_negate(cx, af, d, a, w); }
+    $else { die("mvc: unknown instruction"); }
+}

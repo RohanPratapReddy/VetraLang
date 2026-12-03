@@ -1,20 +1,6 @@
 $lang: 6;
 # mvc, x86_64: functions, the program entry, trap blocks and the whole assembly text.
 
-$fn: x_section(ptr cx, ptr name, ptr attrs) -> void {
-    $var: int64 bits <- attribute_bits(attrs);
-    $var: ptr flags <- "ax";
-    $if ((bits & ATTR_USED) != 0) { flags <- "axR"; }
-    $if ((bits & ATTR_SECTION) != 0) {
-        out_text(cx, "    .section ");
-        out_text(cx, rdp(attrs, AT_SECTION));
-        out_named(cx, ",\"", flags, "\",%progbits");
-    } $else $if ((bits & ATTR_USED) != 0) {
-        out_text(cx, "    .section .text.");
-        out_text(cx, name);
-        out_named(cx, ",\"", flags, "\",%progbits");
-    } $else { out_line(cx, "    .text"); }
-}
 $fn: x_saved_register(int64 k) -> ptr {
     $if (k == 0) { $ret "%rbx"; }
     $if (k == 1) { $ret "%r12"; }
@@ -54,23 +40,11 @@ $fn: x_interrupt_register(int64 k) -> ptr {
     $if (k == 7) { $ret "%r10"; }
     $ret "%r11";
 }
-# the parameter width words of a function, in order
-$fn: parameter_widths(ptr cx, ptr f) -> ptr {
-    $var: ptr widths <- list_new(cx);
-    $var: ptr code <- rdp(f, IF_CODE);
-    $var: int64 off <- 0;
-    $while (off < buf_len(code)) {
-        $var: ptr i <- buf_data(code) + off;
-        $if (rd(i, IR_OP) == IR_PARAMETER) { list_push(cx, widths, rd(i, IR_W)); }
-        off <- off + IR_BYTES;
-    }
-    $ret widths;
-}
 $fn: x_function(ptr cx, ptr f, int64 index) -> void {
     $var: ptr name <- rdp(f, IF_NAME);
     $var: ptr attrs <- rdp(f, IF_ATTR);
     $var: int64 bits <- attribute_bits(attrs);
-    x_section(cx, name, attrs);
+    out_section(cx, name, attrs);
     $var: ptr binding <- "    .globl ";
     $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
     out_named(cx, binding, name, "");
@@ -134,16 +108,6 @@ $fn: x_function(ptr cx, ptr f, int64 index) -> void {
     out_text(cx, "    .size ");
     out_text(cx, name);
     out_named(cx, ", .-", name, "");
-}
-$fn: find_function(ptr cx, ptr name) -> ptr {
-    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
-    $var: int64 i <- 0;
-    $while (i < list_len(fs)) {
-        $var: ptr f <- list_get(fs, i) as ptr;
-        $if (str_eq(rdp(f, IF_NAME), name)) { $ret f; }
-        i <- i + 1;
-    }
-    $ret 0 as ptr;
 }
 # a hosted program starts here: argc and argv come from the stack, the result of main is the exit status
 $fn: x_entry(ptr cx) -> void {

@@ -52,9 +52,7 @@ $fn: call_of(ptr cx, ptr n, ptr fnt, ptr name, int64 target, bool extend) -> ptr
     $while (k < list_len(params)) {
         $var: ptr p <- list_get(params, k) as ptr;
         list_push(cx, temps, argument_as(cx, n, k, p));
-        $var: int64 w <- 8;
-        $if (ty_is_float(p)) { w <- width_of(p); }
-        list_push(cx, widths, w);
+        list_push(cx, widths, width_of(p));
         k <- k + 1;
     }
     emit_arguments_as(cx, at, temps, widths);
@@ -69,8 +67,9 @@ $fn: call_of(ptr cx, ptr n, ptr fnt, ptr name, int64 target, bool extend) -> ptr
     $var: int64 w <- 8;
     $if (ty_is_float(r)) { w <- width_of(r); }
     ir_emit(cx, at, IR_CALL, d, name as int64, target, list_len(params), w);
-    # a function compiled elsewhere may leave the upper bits of a narrow result undefined
-    $if (extend && !ty_is_float(r) && ty_size(r) < 8) { d <- ir_value(cx, at, IR_EXTEND, d, 0, 0, width_of(r)); }
+    # a function compiled elsewhere may leave the upper bits of a narrow result undefined; the RISC-V convention returns every 32 bit value
+    # sign extended, so there each narrow result is extended again as its type says
+    $if ((extend || rd(cx, X_TARGET) == TARGET_RISCV64) && !ty_is_float(r) && ty_size(r) < 8) { d <- ir_value(cx, at, IR_EXTEND, d, 0, 0, width_of(r)); }
     $ret temporary(cx, r, d);
 }
 $fn: call_indirect(ptr cx, ptr n, ptr v) -> ptr {
@@ -112,6 +111,30 @@ $fn: system_emit(ptr cx, ptr at, ptr temps) -> ptr {
     emit_arguments(cx, at, temps);
     $ret temporary(cx, t_i64(cx), ir_value(cx, at, IR_SYSCALL, 0, 0, list_len(temps), 8));
 }
+# the Linux number of a named call on the target, from its x86_64 number; ARM64 and RISC-V share one table
+$fn: system_number(ptr cx, int64 number) -> int64 {
+    $if (rd(cx, X_TARGET) == TARGET_X86_64) { $ret number; }
+    $if (number == 0) { $ret 63; }
+    $if (number == 1) { $ret 64; }
+    $if (number == 3) { $ret 57; }
+    $if (number == 9) { $ret 222; }
+    $if (number == 10) { $ret 226; }
+    $if (number == 91) { $ret 52; }
+    $if (number == 231) { $ret 94; }
+    $if (number == 318) { $ret 278; }
+    $ret 0 - 1;
+}
+# openat and mkdirat of the current folder stand for open and mkdir on ARM64 and RISC-V
+$fn: system_at_folder(ptr cx, ptr n, int64 number, int64 count) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    need_arguments(cx, n, count);
+    $var: ptr temps <- list_new(cx);
+    list_push(cx, temps, ir_constant(cx, at, number));
+    list_push(cx, temps, ir_constant(cx, at, 0 - 100));
+    $var: int64 k <- 0;
+    $while (k < count) { list_push(cx, temps, argument_word(cx, n, k)); k <- k + 1; }
+    $ret system_emit(cx, at, temps);
+}
 $fn: system_plain(ptr cx, ptr n, int64 number, int64 count) -> ptr {
     $var: ptr at <- rdp(n, N_TOK);
     need_arguments(cx, n, count);
@@ -125,7 +148,7 @@ $fn: system_plain(ptr cx, ptr n, int64 number, int64 count) -> ptr {
 # mmap(address, length, protection, flags, -1, 0)
 $fn: system_map(ptr cx, ptr at, int64 address, int64 length, int64 protection, int64 flags) -> ptr {
     $var: ptr temps <- list_new(cx);
-    list_push(cx, temps, ir_constant(cx, at, 9));
+    list_push(cx, temps, ir_constant(cx, at, system_number(cx, 9)));
     list_push(cx, temps, address);
     list_push(cx, temps, length);
     list_push(cx, temps, protection);
@@ -145,19 +168,27 @@ $fn: system_word(ptr cx, ptr n, ptr name) -> ptr {
         $while (k < count) { list_push(cx, temps, argument_word(cx, n, k)); k <- k + 1; }
         $ret system_emit(cx, at, temps);
     }
-    # the named calls use the Linux x86_64 numbers
-    $if (rd(cx, X_TARGET) != TARGET_X86_64) { fail(cx, at, "unsupported_target", "the named system calls are built for x86_64 only (use $sys_call with the number of the target)"); }
-    $if (str_eq(name, "$sys_read")) { $ret system_plain(cx, n, 0, 3); }
-    $if (str_eq(name, "$sys_write")) { $ret system_plain(cx, n, 1, 3); }
-    $if (str_eq(name, "$sys_open")) { $ret system_plain(cx, n, 2, 3); }
-    $if (str_eq(name, "$sys_close")) { $ret system_plain(cx, n, 3, 1); }
-    $if (str_eq(name, "$sys_mprotect")) { $ret system_plain(cx, n, 10, 3); }
-    $if (str_eq(name, "$sys_mkdir")) { $ret system_plain(cx, n, 83, 2); }
-    $if (str_eq(name, "$sys_fchmod")) { $ret system_plain(cx, n, 91, 2); }
-    $if (str_eq(name, "$sys_time")) { $ret system_plain(cx, n, 201, 1); }
-    $if (str_eq(name, "$sys_getrandom")) { $ret system_plain(cx, n, 318, 3); }
+    $var: bool native <- rd(cx, X_TARGET) == TARGET_X86_64;
+    $if (str_eq(name, "$sys_read")) { $ret system_plain(cx, n, system_number(cx, 0), 3); }
+    $if (str_eq(name, "$sys_write")) { $ret system_plain(cx, n, system_number(cx, 1), 3); }
+    $if (str_eq(name, "$sys_open")) {
+        $if (!native) { $ret system_at_folder(cx, n, 56, 3); }
+        $ret system_plain(cx, n, 2, 3);
+    }
+    $if (str_eq(name, "$sys_close")) { $ret system_plain(cx, n, system_number(cx, 3), 1); }
+    $if (str_eq(name, "$sys_mprotect")) { $ret system_plain(cx, n, system_number(cx, 10), 3); }
+    $if (str_eq(name, "$sys_mkdir")) {
+        $if (!native) { $ret system_at_folder(cx, n, 34, 2); }
+        $ret system_plain(cx, n, 83, 2);
+    }
+    $if (str_eq(name, "$sys_fchmod")) { $ret system_plain(cx, n, system_number(cx, 91), 2); }
+    $if (str_eq(name, "$sys_time")) {
+        $if (!native) { fail(cx, at, "unsupported_target", "Linux on arm64 and riscv64 has no time system call (use $sys_call with clock_gettime)"); }
+        $ret system_plain(cx, n, 201, 1);
+    }
+    $if (str_eq(name, "$sys_getrandom")) { $ret system_plain(cx, n, system_number(cx, 318), 3); }
     $if (str_eq(name, "$sys_exit")) {
-        system_plain(cx, n, 231, 1);
+        system_plain(cx, n, system_number(cx, 231), 1);
         ir_emit(cx, at, IR_TRAP, 0, 0, 0, TRAP_UNDEFINED, 0);
         $ret value(cx, V_NONE, t_void(cx), 0);
     }

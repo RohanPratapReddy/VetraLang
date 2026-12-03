@@ -4,6 +4,16 @@ $lang: 6;
 $const: int64 X_OUT <- 424;
 $const: int64 X_TRAPS <- 432;
 
+# a location of a calling convention: kind and number (register index or byte offset on the stack)
+$const: int64 LOC_GENERAL <- 1;
+$const: int64 LOC_VECTOR <- 2;
+$const: int64 LOC_STACK <- 3;
+$const: int64 LOC_UNIT <- 0x100000000;
+
+$fn: size_of_width(int64 w) -> int64 { $ret w & 255; }
+$fn: signed_width(int64 w) -> bool { $ret (w & W_SIGNED) != 0; }
+$fn: float_width(int64 w) -> bool { $ret (w & W_FLOAT) != 0; }
+
 $fn: out_text(ptr cx, ptr s) -> void { buf_str(cx, rdp(cx, X_OUT), s); }
 $fn: out_number(ptr cx, int64 v) -> void { buf_dec(cx, rdp(cx, X_OUT), v); }
 $fn: out_byte(ptr cx, int64 c) -> void { buf_byte(cx, rdp(cx, X_OUT), c); }
@@ -40,6 +50,71 @@ $fn: power_of(int64 a) -> int64 {
     $var: int64 p <- 0;
     $while ((1 <&s p) < a) { p <- p + 1; }
     $ret p;
+}
+# the section directive of a function
+$fn: out_section(ptr cx, ptr name, ptr attrs) -> void {
+    $var: int64 bits <- attribute_bits(attrs);
+    $var: ptr flags <- "ax";
+    $if ((bits & ATTR_USED) != 0) { flags <- "axR"; }
+    $if ((bits & ATTR_SECTION) != 0) {
+        out_text(cx, "    .section ");
+        out_text(cx, rdp(attrs, AT_SECTION));
+        out_named(cx, ",\"", flags, "\",%progbits");
+    } $else $if ((bits & ATTR_USED) != 0) {
+        out_text(cx, "    .section .text.");
+        out_text(cx, name);
+        out_named(cx, ",\"", flags, "\",%progbits");
+    } $else { out_line(cx, "    .text"); }
+}
+# the parameter width words of a function, in order
+$fn: parameter_widths(ptr cx, ptr f) -> ptr {
+    $var: ptr widths <- list_new(cx);
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $if (rd(i, IR_OP) == IR_PARAMETER) { list_push(cx, widths, rd(i, IR_W)); }
+        off <- off + IR_BYTES;
+    }
+    $ret widths;
+}
+$fn: find_function(ptr cx, ptr name) -> ptr {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) {
+        $var: ptr f <- list_get(fs, i) as ptr;
+        $if (str_eq(rdp(f, IF_NAME), name)) { $ret f; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+# the places of values with the given width words in the conventions of the 64 bit ARM and RISC-V targets: eight integer and eight floating
+# registers, then eight byte stack slots. With spill, a floating value that finds no floating register takes an integer register first
+# (RISC-V). out receives the stack bytes.
+$fn: register_places(ptr cx, ptr widths, bool spill, ptr out) -> ptr {
+    $var: ptr r <- list_new(cx);
+    $var: int64 general <- 0;
+    $var: int64 vector <- 0;
+    $var: int64 stack <- 0;
+    $var: int64 i <- 0;
+    $while (i < list_len(widths)) {
+        $var: bool floating <- float_width(list_get(widths, i));
+        $var: int64 place <- 0;
+        $if (floating && vector < 8) {
+            place <- LOC_VECTOR * LOC_UNIT + vector;
+            vector <- vector + 1;
+        } $else $if ((!floating || spill) && general < 8) {
+            place <- LOC_GENERAL * LOC_UNIT + general;
+            general <- general + 1;
+        } $else {
+            place <- LOC_STACK * LOC_UNIT + stack;
+            stack <- stack + 8;
+        }
+        list_push(cx, r, place);
+        i <- i + 1;
+    }
+    wr(out, 0, round_up(stack, 16));
+    $ret r;
 }
 # directive that holds an address: ".quad" or ".xword"
 $fn: out_data_record(ptr cx, ptr d, ptr address_word) -> void {
