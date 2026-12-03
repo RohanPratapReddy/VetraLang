@@ -1,0 +1,108 @@
+$lang: 6;
+# Test signals as sample lists: impulses, steps, ramps, swept tones and maximal length binary sequences.
+$import: ../../../stdlib/math/numerics/float/scalar/core;
+
+$const: float64 _SS_PI <- 3.141592653589793;
+
+# one at the delayed position, zero elsewhere; a delay outside the length gives all zeros
+$fn: source_impulse(length: uint64, delay: int64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        $var: float64 v <- 0.0;
+        $if ((i as int64) == delay) { v <- 1.0; }
+        out.push(v);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: source_step(length: uint64, delay: int64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        $var: float64 v <- 0.0;
+        $if ((i as int64) >= delay) { v <- 1.0; }
+        out.push(v);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# rises by one per sample from the delayed position
+$fn: source_ramp(length: uint64, delay: int64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        $var: float64 v <- 0.0;
+        $if ((i as int64) > delay) { v <- ((i as int64) - delay) as float64; }
+        out.push(v);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _ss_sample_count(duration: float64, rate: float64) -> uint64 {
+    $if (!(duration > 0.0 && rate > 0.0)) { $ret 0; }
+    $ret num_round(duration * rate) as uint64;
+}
+
+# a cosine whose frequency moves evenly from the first value to the second over the duration
+$fn: source_linear_sweep(from_hertz: float64, to_hertz: float64, duration: float64, rate: float64, phase: float64) -> $list[float64] {
+    $var: uint64 n <- _ss_sample_count(duration, rate);
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 t <- (i as float64) / rate;
+        $var: float64 turns <- from_hertz * t + (to_hertz - from_hertz) * t * t / (2.0 * duration);
+        out.push(num_cos(2.0 * _SS_PI * turns + phase));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# a cosine whose frequency moves by equal ratios in equal times; empty unless both frequencies are positive
+$fn: source_exponential_sweep(from_hertz: float64, to_hertz: float64, duration: float64, rate: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $if (!(from_hertz > 0.0 && to_hertz > 0.0)) { $ret out; }
+    $var: uint64 n <- _ss_sample_count(duration, rate);
+    $var: float64 growth <- num_log(to_hertz / from_hertz);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 t <- (i as float64) / rate;
+        $var: float64 turns <- from_hertz * t;
+        $if (growth != 0.0) { turns <- from_hertz * duration / growth * (num_exp(growth * t / duration) - 1.0); }
+        out.push(num_cos(2.0 * _SS_PI * turns));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# feedback positions of a primitive polynomial for each register width from two to twenty four
+$fn: _ss_feedback(width: uint64) -> uint64 {
+    $var: $list[uint64] masks <- [3, 6, 12, 20, 48, 96, 184, 272, 576, 1280, 2089, 4109, 8213, 24576, 53256, 73728, 132096, 262179, 589824, 1310720, 3145728, 4325376, 14745600];
+    $ret masks[width - 2];
+}
+
+# one full period of the maximal length sequence of a shift register, as plus and minus one. None for a width
+# outside two to twenty four or a seed whose low bits are all zero.
+$fn: source_maximal_sequence(width: uint64, seed: uint64) -> Option[$list[float64]] {
+    $if (width < 2 || width > 24) { $ret Option[$list[float64]]::None; }
+    $var: uint64 full <- (1 << width) - 1;
+    $var: uint64 state <- seed & full;
+    $if (state == 0) { $ret Option[$list[float64]]::None; }
+    $var: uint64 mask <- _ss_feedback(width);
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < full) {
+        $var: float64 v <- -1.0;
+        $if (((state >> (width - 1)) & 1) != 0) { v <- 1.0; }
+        out.push(v);
+        $var: uint64 tapped <- state & mask;
+        $var: uint64 bit <- 0;
+        $while (tapped != 0) { bit <- bit ^ (tapped & 1); tapped <- tapped >> 1; }
+        state <- ((state << 1) | bit) & full;
+        i <- i + 1;
+    }
+    $ret Option[$list[float64]]::Some(out);
+}
