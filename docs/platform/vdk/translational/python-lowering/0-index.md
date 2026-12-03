@@ -53,7 +53,7 @@ CPython **bytecode is not an input** of this pipeline. The engine lowers from th
 
 | Level | TE Section 23.1 | Meaning for Python |
 | :-: | :--- | :--- |
-| L0 | `abi_stub` | a C-ABI symbol of an extension library called directly (`ffi_direct`), no Python semantics |
+| L0 | `abi_stub` | a C-ABI symbol called directly, no Python semantics. `ffi_direct` is **not** a valid mode of a Python block (TE Section 3.1); L0 is reached only through a C block or C import of the same unit (doc 11) |
 | L1 | `typed_core` | statically typed code lowered to VBF operations on VBF types |
 | L2 | `runtime_assisted` | L1 plus calls to the closed `frt_py_*` runtime-support table for Python semantics that have no VBF operation (strings, containers, managed objects, formatting, exceptions) |
 | L3 | `sealed_payload` | a function or block kept as a CPython code object produced at build time, run by the pinned interpreter through `pay.run`; only under `$mode: vm_bridge` |

@@ -8,7 +8,7 @@
 
 | Item | Rule |
 | :--- | :--- |
-| search roots | the descriptor's source roots, then the engine's `$std` mapping (doc 12), then pinned distributions of `.venv` (only for `vm_bridge` or `ffi_direct`). `sys.path` of the host, the current directory, `.pth` files and `PYTHONPATH` are never used |
+| search roots | the descriptor's source roots, then the engine's `$std` mapping (doc 12), then pinned distributions of `.venv` (only for `vm_bridge`). `sys.path` of the host, the current directory, `.pth` files and `PYTHONPATH` are never used |
 | shadowing | a unit file named like a standard module (`random.py`) is an error `ERR_PYL_MODULE_SHADOWS_STD` |
 | packages | regular packages with `__init__.py`; namespace packages only within one root |
 | relative imports | resolved against the package |
@@ -26,7 +26,7 @@
 | :--- | :--- |
 | Vetra or translated module | `0x83` with kind 0 (module) or 1 (selective), binding 2 native transpile, section `IMPI`; payload `[pkg_slot:11 \| sym_ordinal:20]` |
 | runtime support function | `0x83_CA3318_8xxxxxxx` (dense `FRIT` row) |
-| extension symbol (`ffi_direct`) | `0x83` kind 5, binding 4, section `IMPI` |
+| C symbol from a C import of the unit | `0x83` kind 5, binding 4, section `IMPI` |
 | distribution used by a payload | `0x82_863031_ssssffff` |
 
 ### 1.3 Initialisation order

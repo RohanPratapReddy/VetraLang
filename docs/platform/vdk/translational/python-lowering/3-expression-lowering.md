@@ -189,7 +189,7 @@ Binding is done **at translation time** whenever the callee is statically known:
 | class (constructor) | allocation plus `__init__` (doc 5 Section 6) |
 | instance with `__call__` | `call` of that method |
 | builtin function | closed builtin table (Section 9) |
-| extension function (`ffi_direct`) | marshal, call the `IMP_NATIVE` symbol (doc 11) |
+| C symbol imported from a C block of the same unit | marshal, call the `IMP_NATIVE` symbol (doc 11) |
 | unknown (`Any`) | refused at L1/L2; under `vm_bridge` the whole function is L3 |
 
 A call that can raise and has cleanup or a handler in scope uses `invoke` (`…0C000006`), otherwise `call`. A call in return position is **not** turned into `tailcall`: tracebacks and recursion depth are observable.

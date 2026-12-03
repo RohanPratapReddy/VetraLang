@@ -86,9 +86,9 @@ Python uses direction `00` (foreign to VBF), format `00` (VBF) or `01` (DCVBF), 
 | Case | Mode | Fidelity | Header |
 | :--- | :-: | :-: | :-: |
 | `native_transpile` | `00` | `00` | `00300A` |
-| `jit_compile` | `01` | `00` | `04300A` |
-| `ffi_direct` | `10` | `00` | `08300A` |
 | `vm_bridge` (sealed provider required) | `11` | `11` | `0F300A` |
+
+The modes `jit_compile` (`01`) and `ffi_direct` (`10`) are not valid for a Python block (TE Section 3.1) and never appear with `lang_id` 12.
 
 Payload: `[block_id:16 | unit_or_fn_uid:16]`. A unit with more than 65,535 blocks or uids cannot be expressed in this payload (`ERR_PYL_WORD_RANGE`, proposed; gap G-PY-W3).
 
