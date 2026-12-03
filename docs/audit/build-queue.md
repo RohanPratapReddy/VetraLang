@@ -15,14 +15,15 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 ## Queued, in order
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 2 | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | Y list |
-| 3 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 4 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 8 | sealing and command line | `docs/platform/seal`, `docs/cli` | `vdk/tools/{vcmd,vetrac/encrypt,vetrac/ec}` | S list |
+| 1 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` except `build_compl.sh` | C list |
+| 2 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 3 | system libraries and library faults | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` | Y list |
+| 4 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 5 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 7 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 8 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 9 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec}` | S list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -106,12 +107,18 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Refused for lack of a facility: ldaps, StartTLS, authenticated binds, password modify, remote writes, referrals, encrypted mounts, runtime configuration.
 - Ed25519 and SHA-512 pass known answers; no independent review or constant time claim. Stored version numbers are outside the signed statement, so a writer can alter a version undetected.
 
-### S: sealing and command line (`seal-and-cli.md`)
+### S: sealing (`seal-and-cli.md`)
 - Certificate chains and the trust file are tested and connected to `vetra seal verify` (710287492; 96 library answers and 79 command checks reported passing).
 - Key store, signing, decryption, rewrap, `keys init` wait on library Argon2 (`$const_time`).
-- Stored release counters, list epochs, installation trust file need the installation key; V9, V14 (negative vector 11), V15; rematerialisation, cache, `vetra make`, rest of the command matrix.
+- Stored release counters, list epochs, installation trust file need the installation key; V9, V14 (negative vector 11), V15; rematerialisation and cache. Command line work is in list C.
 - `--org-anchor`, `--may-certify`, `--chain` are not flags in `docs/cli`.
 - Compiler: a child authority's `name_permit` is not compared with its issuer's in `vc_narrowing` (security, reading only).
+
+### C: `vetra` command line (`docs/cli`, owner 2026-12-03)
+- Build the whole documented command matrix of `vetra` on the front end in `vcmd/front` (today: `compile`, `seal verify`, `seal inspect`, `keys fingerprint`; every other command refuses).
+- Dispatch to the real tools instead of writing second copies: `compl`, `vfmt`, `vlint`, `vetradoc`, `vtest`, `var`, `vpackage`, `vmake`, `vdigest`, translation, the runtime launcher.
+- `vetra make` and the build system; configuration, flags, exit codes and diagnostics as documented; tests for every command.
+- Debug, execute and checkpoint commands wait on the virtual machine (held item A); signing, decryption and key commands wait on sealing. Each refuses until its backend is real.
 
 ## For the owner (no agent can settle these)
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
