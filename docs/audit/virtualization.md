@@ -41,8 +41,8 @@ Open, owned elsewhere:
 - System libraries: `sys_quota_path` in `quota.vtra` copies the file name into a 300 byte array without a length check of its own (the wrapper here limits names to 99 bytes); the writer reports a missing file and a refused write alike.
 - Service libraries: the tar reader takes a zero limit as unlimited, as in VF-15 (the caller here refuses zero).
 
-## Choices the owner should confirm
-- `report_data_for_key`: the document writes `SHA-512(len(pk) || pk || nonce)` without the form of the length. Here: eight bytes, little endian; nonce of at least 16 bytes.
+## Choices confirmed by the owner (2026-12-03)
+- `report_data_for_key`: the document writes `SHA-512(len(pk) || pk || nonce)` without the form of the length. Here: eight bytes, little endian; nonce of at least 16 bytes. Not yet written into `docs/non-std/virt`.
 
 ## Blockers
 1. Applying anything beyond the limit writes (groups, containers, jails, virtual machines, enclaves) needs privileges or hardware that must not be used on this host.

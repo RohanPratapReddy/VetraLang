@@ -71,7 +71,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 ### V: virtualization (`virtualization.md`)
 - Real cgroup hierarchies, kernel seccomp loading, KVM, enclaves untested; evidence parsers never checked against real quotes; quote verification and sealing unbuilt.
 - Tar reader refuses links, devices and extended headers, so most real images; compressed layers and extraction unbuilt; WASI, wasm imports and floats, other virtio devices unbuilt.
-- Owner to confirm: enclave report data encodes the key length as 8 bytes little endian, nonce at least 16 bytes.
+- Confirmed by the owner (2026-12-03): enclave report data encodes the key length as 8 bytes little endian, nonce at least 16 bytes. Next pass records it in `docs/non-std/virt`.
 - Elsewhere: `sys_quota_path` has no length check (system libraries, sent); tar reader treats a zero limit as unlimited (service libraries); lists inside structures are shared (compiler VF-02).
 
 ### Y: system libraries (running; resume list at the top of `system.vcf`)
