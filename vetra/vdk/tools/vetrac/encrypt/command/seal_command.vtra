@@ -10,7 +10,10 @@ $const: int64 RUN_REVOCATION_SET <- 32;
 $const: int64 RUN_LIST_COUNT <- 40;
 $const: int64 RUN_LISTS <- 48;              # 8 revocation list paths
 $const: int64 RUN_COUNTER_SET <- 112;
-$const: int64 RUN_SIZE <- 120;
+$const: int64 RUN_CHAIN_COUNT <- 120;
+$const: int64 RUN_CHAINS <- 128;            # 8 certificate file paths
+$const: int64 RUN_STORE_PATH <- 192;        # the trust file or 0
+$const: int64 RUN_SIZE <- 200;
 
 $fn: seal_report(ptr what, int64 code, ptr reason) -> void {
     out_str(2, what); out_str(2, ": "); out_str(2, seal_error_name(code)); out_str(2, " (E");
@@ -66,7 +69,8 @@ $fn: seal_flag(ptr cx, ptr run, ptr argv, ptr span) -> int64 {
     $if (v as int64 != 0) {
         $if (load_i64(step) == 0 || load_i64(run + RUN_REVOCATION_SET) != 0) { $ret 0 - cmd_bad_flag("--seal-revocation", "given twice or without a value"); }
         $if (cmd_is(v, "strict")) { store_i64(t + TRUST_STRICT, 1); }
-        $else $if (!cmd_is(v, "soft")) { $ret 0 - cmd_bad_flag("--seal-revocation", "expected strict or soft"); }
+        $else $if (cmd_is(v, "soft")) { store_i64(t + TRUST_SOFT_CHOSEN, 1); }
+        $else { $ret 0 - cmd_bad_flag("--seal-revocation", "expected strict or soft"); }
         store_i64(run + RUN_REVOCATION_SET, 1);
         $ret load_i64(step);
     }
@@ -77,10 +81,8 @@ $fn: seal_flag(ptr cx, ptr run, ptr argv, ptr span) -> int64 {
         store_i64(run + RUN_COUNTER_SET, 1);
         $ret load_i64(step);
     }
-    $if (cmd_value(argv, span, "--seal-trust", step) as int64 != 0) {
-        seal_report("vetra seal", SEAL_UNTRUSTED_SIGNER, "trust store files are not read; pin keys with --anchor");
-        $ret 0 - EXIT_REJECTED;
-    }
+    $var: int64 used <- seal_trust_flag(cx, run, argv, span);
+    $if (used != 0) { $ret used; }
     $if (cmd_is(a, "--plaintext-hashes")) {
         seal_report("vetra seal verify", SEAL_KEYSTORE_UNAVAILABLE, "no supported key store can open the content key");
         $ret 0 - EXIT_REJECTED;
@@ -114,7 +116,7 @@ $fn: seal_verify_result(ptr cx, ptr run, ptr box, int64 code) -> void {
     $var: ptr id <- arena_alloc(cx, 16);
     dcv_key_id(cx, (load_i64(box + BOX_PUBLISHER) + 8) as ptr, id);
     out_str(1, "{\"valid\":true,\"checks\":[\"structure\",\"scope\",\"signature\",\"trust\",\"rollback\",\"expiry\",\"stored_digests\"");
-    $if (seal_has_revocation_data(run)) { out_str(1, ",\"revocation\""); }
+    $if (seal_revocation_complete(run, box)) { out_str(1, ",\"revocation\""); }
     out_str(1, "],\"signer\":\"");
     seal_print_hex(1, id, 16);
     out_str(1, "\"}\n");
@@ -122,6 +124,13 @@ $fn: seal_verify_result(ptr cx, ptr run, ptr box, int64 code) -> void {
 $fn: seal_has_revocation_data(ptr run) -> bool {
     $var: ptr t <- load_i64(run + RUN_TRUST) as ptr;
     $ret load_i64(run + RUN_LIST_COUNT) != 0 || load_i64(t + TRUST_REVOKED_COUNT) != 0;
+}
+# whether a verified container may report revocation as checked: for a certificate chain only the strict mode proves that every
+# certificate had a current list
+$fn: seal_revocation_complete(ptr run, ptr box) -> bool {
+    $var: ptr t <- load_i64(run + RUN_TRUST) as ptr;
+    $if (seal_le16((load_i64(box + BOX_PUBLISHER) + 104) as ptr) != 0) { $ret load_i64(t + TRUST_SOFT_CHOSEN) == 0; }
+    $ret seal_has_revocation_data(run);
 }
 $fn: seal_verify_command(ptr cx, ptr run, ptr why) -> int64 {
     $var: ptr t <- load_i64(run + RUN_TRUST) as ptr;
@@ -134,8 +143,10 @@ $fn: seal_verify_command(ptr cx, ptr run, ptr why) -> int64 {
         $if (!cmd_read(cx, load_i64(run + RUN_LISTS + i * 8) as ptr, list)) { r <- seal_fail(why, SEAL_SIGNER_REVOKED, "revocation data unavailable: a list cannot be read"); $break; }
         r <- seal_load_revocation(cx, t, load_i64(list) as ptr, load_i64(list + 8), why);
         $if (r != SEAL_OK) { $break; }
+        seal_trust_list_path(t, load_i64(run + RUN_LISTS + i * 8) as ptr);
         i <- i + 1;
     }
+    $if (r == SEAL_OK) { r <- seal_load_trust_files(cx, run, why); }
     $if (r == SEAL_OK) {
         $if (!cmd_read(cx, load_i64(run + RUN_FILE) as ptr, file)) { out_str(2, "vetra seal verify: [E9262] ERR_CLI_EXEC_BINARY_INVALID the file cannot be read or is too large\n"); $ret EXIT_UNREADABLE; }
         r <- seal_verify(cx, box, file, t, why);
@@ -181,11 +192,12 @@ $fn: seal_main(ptr cx, ptr line, int64 from) -> int64 {
     $if (!verify) {
         $if (load_i64(t + TRUST_ANCHOR_COUNT) != 0 || seal_has_revocation_data(run) || load_i64(run + RUN_SCOPES_SET) != 0) { $ret cmd_bad_flag("vetra seal inspect", "takes only --json"); }
         $if (load_i64(run + RUN_REVOCATION_SET) != 0 || load_i64(run + RUN_COUNTER_SET) != 0) { $ret cmd_bad_flag("vetra seal inspect", "takes only --json"); }
+        $if (seal_trust_flags_used(run)) { $ret cmd_bad_flag("vetra seal inspect", "takes only --json"); }
     }
-    # a trust file named in the environment may restrict trust, so it is not silently ignored
-    $if (verify && cmd_environment(line, "VETRA_SEAL_TRUST") as int64 != 0) {
-        seal_report("vetra seal verify", SEAL_UNTRUSTED_SIGNER, "VETRA_SEAL_TRUST names a trust file and trust files are not read");
-        $ret EXIT_REJECTED;
+    # a certificate flag without the organization key would have no effect, so it is refused
+    $if (load_i64(t + TRUST_ORG) == 0 && (load_i64(t + TRUST_MAY) != 0 || load_i64(run + RUN_CHAIN_COUNT) != 0)) { $ret cmd_bad_flag("vetra seal verify", "--may-certify and --chain need --org-anchor"); }
+    $if (verify) {
+        $if (!seal_trust_environment(run, line)) { $ret cmd_bad_flag("VETRA_SEAL_TRUST", "names another file than --seal-trust"); }
     }
     $var: ptr env <- cmd_environment(line, "VETRA_SEAL");
     $if (env as int64 != 0 && load_i64(run + RUN_SCOPES_SET) == 0) {

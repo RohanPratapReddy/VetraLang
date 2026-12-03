@@ -1,0 +1,74 @@
+# trust_flags.vtra : the flags of `vetra seal verify` for certificate chains and the trust file, and the reading of the files they name
+
+# one of --org-anchor, --may-certify, --chain, --seal-trust at the current argument: arguments consumed, 0 if it is none of them,
+# or 0 - exit status on refusal
+$fn: seal_trust_flag(ptr cx, ptr run, ptr argv, ptr span) -> int64 {
+    $var: ptr t <- load_i64(run + RUN_TRUST) as ptr;
+    $var: ptr step <- arena_alloc(cx, 8);
+    $var: ptr v <- cmd_value(argv, span, "--org-anchor", step);
+    $if (v as int64 != 0) {
+        $var: ptr key <- arena_alloc(cx, 32);
+        $if (load_i64(step) == 0) { $ret 0 - cmd_bad_flag("--org-anchor", "needs a value"); }
+        $if (!seal_hex_exact(v, key, 32)) { $ret 0 - cmd_bad_flag("--org-anchor", "needs 64 hexadecimal digits"); }
+        $if (!seal_trust_organization(cx, t, key)) { $ret 0 - cmd_bad_flag("--org-anchor", "given twice, or not a usable public key"); }
+        $ret load_i64(step);
+    }
+    v <- cmd_value(argv, span, "--may-certify", step);
+    $if (v as int64 != 0) {
+        $if (load_i64(step) == 0 || load_i64(t + TRUST_MAY) != 0) { $ret 0 - cmd_bad_flag("--may-certify", "given twice or without a value"); }
+        $var: int64 bits <- vc_scope_list(v);
+        $if (bits == 0) { $ret 0 - cmd_bad_flag("--may-certify", "expected a comma list of certificate scope names"); }
+        store_i64(t + TRUST_MAY, bits);
+        $ret load_i64(step);
+    }
+    v <- cmd_value(argv, span, "--chain", step);
+    $if (v as int64 != 0) {
+        $var: int64 n <- load_i64(run + RUN_CHAIN_COUNT);
+        $if (load_i64(step) == 0 || n >= TRUST_CHAIN_LIMIT) { $ret 0 - cmd_bad_flag("--chain", "needs a certificate file; at most 8"); }
+        store_i64(run + RUN_CHAINS + n * 8, v as int64);
+        store_i64(run + RUN_CHAIN_COUNT, n + 1);
+        $ret load_i64(step);
+    }
+    v <- cmd_value(argv, span, "--seal-trust", step);
+    $if (v as int64 != 0) {
+        $if (load_i64(step) == 0 || load_i64(run + RUN_STORE_PATH) != 0) { $ret 0 - cmd_bad_flag("--seal-trust", "given twice or without a value"); }
+        store_i64(run + RUN_STORE_PATH, v as int64);
+        $ret load_i64(step);
+    }
+    $ret 0;
+}
+# whether any of these flags was used
+$fn: seal_trust_flags_used(ptr run) -> bool {
+    $var: ptr t <- load_i64(run + RUN_TRUST) as ptr;
+    $ret load_i64(t + TRUST_ORG) != 0 || load_i64(t + TRUST_MAY) != 0 || load_i64(run + RUN_CHAIN_COUNT) != 0 || load_i64(run + RUN_STORE_PATH) != 0;
+}
+# VETRA_SEAL_TRUST names a trust file too. Both can only narrow trust, so when it and the flag name different files, one of them
+# would be left out: that is refused
+$fn: seal_trust_environment(ptr run, ptr line) -> bool {
+    $var: ptr named <- cmd_environment(line, "VETRA_SEAL_TRUST");
+    $if (named as int64 == 0) { $ret true; }
+    $var: ptr flag <- load_i64(run + RUN_STORE_PATH) as ptr;
+    $if (flag as int64 != 0) { $ret cmd_is(flag, named); }
+    store_i64(run + RUN_STORE_PATH, named as int64);
+    $ret true;
+}
+# reads the certificate files and the trust file that were named; any failure refuses the verification
+$fn: seal_load_trust_files(ptr cx, ptr run, ptr why) -> int64 {
+    $var: ptr t <- load_i64(run + RUN_TRUST) as ptr;
+    $var: int64 i <- 0;
+    $while (i < load_i64(run + RUN_CHAIN_COUNT)) {
+        $var: ptr file <- arena_alloc(cx, 16);
+        $if (!cmd_read(cx, load_i64(run + RUN_CHAINS + i * 8) as ptr, file)) { $ret seal_fail(why, SEAL_UNTRUSTED_SIGNER, "a chain certificate cannot be read"); }
+        $if (!seal_trust_certificate(t, load_i64(file) as ptr, load_i64(file + 8))) { $ret seal_fail(why, SEAL_UNTRUSTED_SIGNER, "a chain certificate has an impossible size"); }
+        i <- i + 1;
+    }
+    $if (load_i64(run + RUN_STORE_PATH) != 0) {
+        $var: ptr file <- arena_alloc(cx, 16);
+        $if (!cmd_read(cx, load_i64(run + RUN_STORE_PATH) as ptr, file)) { $ret seal_fail(why, SEAL_UNTRUSTED_SIGNER, "the trust file cannot be read"); }
+        $var: ptr store <- store_parse(cx, load_i64(file) as ptr, load_i64(file + 8));
+        $if (store as int64 == 0) { $ret seal_fail(why, SEAL_UNTRUSTED_SIGNER, "the trust file is refused: it holds a line or value that is not understood"); }
+        store_i64(t + TRUST_STORE, store as int64);
+        out_str(2, "warning: the trust file only narrows the pinned keys; its integrity and the installation trust file are not checked\n");
+    }
+    $ret SEAL_OK;
+}

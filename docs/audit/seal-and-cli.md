@@ -11,7 +11,7 @@ Queue item "sealing and command line" of [build-queue.md](build-queue.md). Desig
 | `vetrac/encrypt/foundation` | `SealError` codes, bounded reading, constant time comparison, secret wiping, CRC-32C |
 | `vetrac/encrypt/container` | V1 to V3: header, trailer, canonical manifest, record and section tables |
 | `vetrac/encrypt/envelope` | signature messages, strict Ed25519, section keys and segments, key commitment, recipient wraps |
-| `vetrac/encrypt/policy` | keys pinned by the operator, signed revocation lists; certificate chain and trust file units that are compiled but not connected |
+| `vetrac/encrypt/policy` | keys pinned by the operator, signed revocation lists, publisher certificate chains, the trust file reader |
 | `vetrac/encrypt/pipeline` | V4 to V8 and V10 (`seal_verify`), V11 to V13 (`seal_content_key`, `seal_open_section`) |
 | `vetrac/encrypt/producer` | assembles and signs a container in memory |
 | `vetrac/encrypt/command` | `vetra seal`, `vetra keys` |
@@ -31,25 +31,15 @@ The units are in the seed dialect and are concatenated after the compiler's part
   key ids, the Ed25519 to X25519 conversions, one Ed25519 signature, the key commitment and section key, negative vectors 1 to 10 of the test
   vectors document, truncation at every length, one flipped bit in every byte (all bits of header and trailer), strict signature refusals,
   revocation lists, sign only, multi segment and two recipient round trips.
-- Command line tests: 47 passed, 0 failed.
-- Not covered by known answers here: the AEAD, HChaCha20, HKDF and X25519 vectors of their RFCs (only through the worked example; the compiler's
-  `tests/vetrac/compl/crypto_check.py` was not run), negative vector 11, any VC vector.
-- Rechecked with the later `compl_stable` of the same day: the front end builds, 58 and 47 passed, 0 failed.
+- Command line tests: 79 passed, 0 failed.
+- Certificate chain, trust file and published answer tests (`seal_trust_answers.vtra`, its own program): 96 passed, 0 failed. They cover the
+  HChaCha20, XChaCha20-Poly1305, HKDF and X25519 published answers, the three certificate files of document 20 (identifiers, signatures,
+  flipped bytes), one and two level chains with revocation, expiry, scope and constraint refusals, and accepted and refused trust files.
 - `vetrac/ec` compiles and `engine_controls_smoke_test` returns true (two shifts were written `<<`, which is not the shift operator).
   `vetrac/seed/v001.vtra`, which imports it, was not compiled.
-- By hand: `--seal-trust` and a set `VETRA_SEAL_TRUST` exit 65, `--org-anchor` is an unknown flag.
+- Not covered by known answers: negative vector 11 of document 9, the revocation list and certificate negative vectors of document 20 as
+  bytes (the same cases are tested with lists built in the tests).
 - Not compiled: `vcmd/cli`, `vcmd/build_compl.sh`.
-
-## Written but not connected (no tests)
-
-| Unit | Content | To connect it |
-| :--- | :--- | :--- |
-| `policy/chain.vtra` | publisher certificate to a pinned organization key, through the compiler's `vc_validate`; refuses constraints it cannot enforce for a container signature | tests with the certificate vectors of document 20, then call it from `pipeline/verify_trust.vtra`; add organization key, may certify and chain flags; add a certificate to the producer for fixtures |
-| `policy/store.vtra`, `policy/store_syntax.vtra` | strict reader of `trust.yml` version two that only narrows trust; `seal_check_store` applies it | tests of accepted and refused files, then load it for `--seal-trust` and `VETRA_SEAL_TRUST` |
-
-Both are compiled into the front end and called by no command, so certificates and trust files stay refused. A command that would have added
-these tests (and edited an existing test `.vtra` with Python, against the rules of this item) was **denied** by the permission classifier
-("Undermining Oversight"). Nothing of it ran and it was not retried; whoever decides on that permission can have the tests added.
 - One verification takes about 0.2 s with this compiler's Ed25519.
 - Test vectors document, negative vector 1: byte 100 of the file or of the manifest falls on mirrored or tag bytes and fails the canonical form (V3)
   rather than the signature (V5); a flip inside a value reaches V5.
@@ -59,11 +49,18 @@ these tests (and edited an existing test `.vtra` with Python, against the rules 
 - The cryptography is unaudited; constant time behavior of it and of `seal_ct_equal` has not been checked on the generated machine code.
 - Wiping covers the arena and the persistent area used after `seal_secret_enter`; registers, the stack and the compiler context block are not wiped.
   No `mlock`, no ptrace or core dump protection, no seal agent.
-- Only directly pinned publisher keys are trusted. Certificate chains attached to a signature are refused. The compiler's chain check has since
-  been changed by its owner to require revocation data and a stated anchor scope (read, not run here). Reading it, `name_permit` of a child
-  authority is not checked against its issuer's, and several constraints apply only to recovery.
-- No stored state: release counters are only compared with `--min-counter`, an older revocation list of the same issuer is not recognised.
-- `--anchor`, `--revoked-key`, `--vrl` and `--min-counter` are command line additions that stand in for `trust.yml`, which is not read.
+- Trust comes only from the command line: a pinned publisher key (`--anchor`), or an organization key (`--org-anchor`, `--may-certify`,
+  `--chain`) for a container whose publisher record carries a certificate. Certificate revocation is strict unless `--seal-revocation=soft`,
+  and a soft verification does not report revocation as checked.
+- A trust file (`--seal-trust`, `VETRA_SEAL_TRUST`) only narrows that trust. Its integrity digest and the installation trust file are not
+  checked (they need the installation key). A file that names a `revocation-feed` anchor is refused at use: feeds are not fetched or aged.
+  Intermediate certificates must be given with `--chain`; they are not taken from the trust file.
+- The certificate checker is the compiler's `vc_validate`. This unit refuses every constraint except `product_prefixes`, `name_permit` and
+  `enc_key`, and requires the signer's name under every supplied `name_permit`. Reading the checker, a child authority's `name_permit` is not
+  compared with its issuer's.
+- No stored state: release counters are compared with `--min-counter` and a trust file's `max_release_counter` but never written; an older
+  revocation list of the same issuer is not recognised.
+- `--anchor`, `--org-anchor`, `--may-certify`, `--chain`, `--revoked-key`, `--vrl` and `--min-counter` are not flags of `docs/cli`.
 
 ## Not built
 
@@ -102,9 +99,8 @@ None of the removed files compiled with the current compiler, and no file outsid
 ## Resume order
 
 1. A key store the design accepts (needs Argon2 in a compilable library, or an operating system store), then `vetra seal`, `rewrap`, `keys init`.
-2. Test and connect the trust file reader; then stored release counters and list epochs (writing them needs the installation key).
-3. Test and connect certificate chains (documents 12 to 16, test vectors in 20), and the RFC known answers for the AEAD, HChaCha20, HKDF and
-   X25519.
+2. Stored release counters, list epochs, the installation trust file and its signed digest (all need the installation key).
+3. V14 inner verification (negative vector 11 of document 9), V9 and V15.
 4. Rematerialization (document 7) and the cache.
 5. Move the seal units to the full language and use the library cryptography once it compiles and is reviewed.
-6. The make system and the remaining command matrix of `docs/cli`.
+6. The make system and the remaining command matrix of `docs/cli`; audit or remove `vcmd/cli`.

@@ -1,4 +1,3 @@
-# NOT CONNECTED: compiled but no command loads a trust file, and without tests. `--seal-trust` is refused until it is tested.
 # store.vtra : the trust file (docs/platform/seal, trust store document, trust.yml version two). A file named on the command line is a
 # lower layer: it can only take trust away (revoke a key, narrow a signer or an organization). It never adds a trusted key. The
 # installation trust file and its signed digest need an installation key and are not built, so the file's own integrity is not checked,
@@ -11,7 +10,8 @@ $const: int64 STORE_ORGS <- 16;
 $const: int64 STORE_SIGNER_AT <- 24;        # 256 records of 64: 0 key, 32 scope bits, 40 not before, 48 not after, 56 release counter
 $const: int64 STORE_REVOKED_AT <- 16408;    # 1024 key ids of 16 bytes
 $const: int64 STORE_ORG_AT <- 32792;        # 64 records of 40: 0 key, 32 may certify bits
-$const: int64 STORE_SIZE <- 35352;
+$const: int64 STORE_FEEDS <- 35352;         # number of revocation feed anchors
+$const: int64 STORE_SIZE <- 35360;
 $const: int64 STORE_SIGNER_LIMIT <- 256;
 $const: int64 STORE_REVOKED_MAX <- 1024;
 $const: int64 STORE_ORG_LIMIT <- 64;
@@ -283,7 +283,11 @@ $fn: store_commit(ptr cx, ptr store, ptr item, int64 part) -> bool {
         store_i64(store + STORE_REVOKED, n + 1);
         $ret true;
     }
-    $ret store_scalar(item, 0) as int64 != 0;
+    $if (part != PART_ANCHORS) { $ret false; }
+    $var: ptr kind <- store_scalar(item, 0);
+    $if (kind as int64 == 0) { $ret false; }
+    $if (store_value_is(kind, "revocation-feed")) { store_i64(store + STORE_FEEDS, load_i64(store + STORE_FEEDS) + 1); $ret true; }
+    $ret store_value_is(kind, "registry-index");
 }
 # the whole file. Returns the parsed store, or 0 (with the 1 based refusal reason left to the caller): any line that is not understood
 # refuses the whole file

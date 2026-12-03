@@ -1,5 +1,5 @@
-# verify_trust.vtra : V6 to V8 for the publisher. The publisher key must be pinned; a record with a certificate is refused. The trust
-# file check is written to only narrow trust, but no command loads a trust file yet.
+# verify_trust.vtra : V6 to V8 for the publisher. A publisher record without a certificate needs its key pinned; one with a certificate
+# needs a chain to the pinned organization key. A trust file, if given, only narrows both.
 
 $const: int64 SEAL_SIGN_BIT <- 1;           # the certificate and trust file scope bit that signing containers needs
 
@@ -16,6 +16,8 @@ $fn: seal_check_pinned(ptr box, ptr t, ptr why) -> int64 {
 $fn: seal_check_store(ptr cx, ptr box, ptr t, ptr why) -> int64 {
     $var: ptr store <- load_i64(t + TRUST_STORE) as ptr;
     $if (store as int64 == 0) { $ret SEAL_OK; }
+    # a feed bounds how old revocation data may be; nothing fetches or ages a feed, so a file that names one cannot be honoured
+    $if (load_i64(store + STORE_FEEDS) != 0) { $ret seal_fail(why, SEAL_SIGNER_REVOKED, "revocation data unavailable: the trust file names a revocation feed"); }
     $var: ptr key <- (load_i64(box + BOX_PUBLISHER) + 8) as ptr;
     $if (store_revokes(cx, store, key)) { $ret seal_fail(why, SEAL_SIGNER_REVOKED, "the trust file revokes the publisher key"); }
     $var: ptr signer <- store_signer(store, key);
@@ -30,9 +32,8 @@ $fn: seal_check_store(ptr cx, ptr box, ptr t, ptr why) -> int64 {
 $fn: seal_check_trust(ptr cx, ptr box, ptr t, ptr why) -> int64 {
     $var: ptr publisher <- load_i64(box + BOX_PUBLISHER) as ptr;
     $var: int64 r <- SEAL_OK;
-    # seal_check_chain (policy/chain.vtra) is written but has no tests, so it is not called: certificates stay refused
-    $if (seal_le16(publisher + 104) != 0) { $ret seal_fail(why, SEAL_UNTRUSTED_SIGNER, "attached certificate chains are not accepted"); }
-    r <- seal_check_pinned(box, t, why);
+    $if (seal_le16(publisher + 104) != 0) { r <- seal_check_chain(cx, box, t, why); }
+    $else { r <- seal_check_pinned(box, t, why); }
     $if (r != SEAL_OK) { $ret r; }
     r <- seal_check_store(cx, box, t, why);
     $if (r != SEAL_OK) { $ret r; }

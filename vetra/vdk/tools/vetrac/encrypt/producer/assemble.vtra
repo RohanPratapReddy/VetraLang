@@ -23,7 +23,9 @@ $const: int64 PLAN_RECIPIENTS <- 120;       # 32 byte Ed25519 public keys
 $const: int64 PLAN_CONTAINER_ID <- 128;     # 16 bytes
 $const: int64 PLAN_CONTENT_KEY <- 136;      # 32 bytes
 $const: int64 PLAN_EPHEMERALS <- 144;       # 32 bytes per recipient
-$const: int64 PLAN_SIZE <- 152;
+$const: int64 PLAN_CERTIFICATE <- 152;      # the publisher's certificate file or 0
+$const: int64 PLAN_CERTIFICATE_LEN <- 160;
+$const: int64 PLAN_SIZE <- 168;
 $const: int64 PLAN_SECTION_SIZE <- 48;      # 0 id, 8 kind, 16 target, 24 data, 32 length, 40 nonce prefix (16 bytes)
 
 $fn: seal_draw_random(ptr cx, ptr plan, ptr why) -> int64 {
@@ -62,6 +64,8 @@ $fn: seal_plan_bounds(ptr plan, ptr why) -> int64 {
     $if (str_len(load_i64(plan + PLAN_PRODUCT) as ptr) > 256 || str_len(load_i64(plan + PLAN_VERSION) as ptr) > 64) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "product or version too long"); }
     $if (load_i64(plan + PLAN_TOOLCHAIN) != 0) { $if (str_len(load_i64(plan + PLAN_TOOLCHAIN) as ptr) > 1024) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "toolchain id too long"); } }
     $if (load_i64(plan + PLAN_TARGETS_LEN) < 2 || load_i64(plan + PLAN_TARGETS_LEN) > 8192) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "target list out of bounds"); }
+    $var: int64 certificate <- load_i64(plan + PLAN_CERTIFICATE_LEN);
+    $if (certificate < 0 || certificate > 65416) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "certificate too large"); }
     $var: int64 i <- 0;
     $var: int64 total <- 0;
     $while (i < sections) {
@@ -164,7 +168,7 @@ $fn: seal_write_header(ptr out, ptr layout) -> void {
     wr32(out, 20, 64);
     wr32(out, 24, load_i64(layout + 16));
     wr32(out, 28, load_i64(layout + 24));
-    wr32(out, 32, 112);
+    wr32(out, 32, load_i64(layout + 64));
     wr32(out, 36, load_i64(layout + 32));
     wr32(out, 40, load_i64(layout + 40) * 104);
     wr32(out, 44, load_i64(layout + 48));
@@ -174,9 +178,14 @@ $fn: seal_write_header(ptr out, ptr layout) -> void {
     wr16(out, 56, load_i64(layout + 56));
     wr32(out, 60, seal_crc32c(out, 60));
 }
+# the publisher record: 112 bytes and the certificate padded to a multiple of eight
+$fn: seal_signature_size(ptr plan) -> int64 { $ret 112 + seal_round_up(load_i64(plan + PLAN_CERTIFICATE_LEN), 8); }
 $fn: seal_write_signature(ptr cx, ptr plan, ptr manifest, ptr record) -> void {
     $var: ptr marks <- arena_alloc(cx, 16);
-    store_u8(record, 112); store_u8(record + 2, 1); store_u8(record + 3, 1);
+    $var: int64 certificate <- load_i64(plan + PLAN_CERTIFICATE_LEN);
+    wr16(record, 0, seal_signature_size(plan)); store_u8(record + 2, 1); store_u8(record + 3, 1);
+    wr16(record, 104, certificate);
+    $if (certificate != 0) { mem_copy(record + 112, load_i64(plan + PLAN_CERTIFICATE) as ptr, certificate); }
     seal_secret_enter(cx, marks);
     $var: ptr seed <- load_i64(plan + PLAN_PUBLISHER_SEED) as ptr;
     ed25519_pub(cx, seed, record + 8);
@@ -201,9 +210,10 @@ $fn: seal_assemble(ptr cx, ptr plan, ptr result, ptr why) -> int64 {
     $var: ptr entries <- arena_alloc(cx, sections * 104 + 104);
     seal_build_sections(cx, plan, bodies, entries);
     $var: ptr manifest <- seal_build_manifest(cx, plan, entries, flags);
-    $var: ptr layout <- arena_alloc(cx, 64);
+    $var: ptr layout <- arena_alloc(cx, 72);
     $var: int64 sig_off <- 64 + seal_round_up(seal_size(manifest), 64);
-    $var: int64 wrap_off <- sig_off + 128;
+    $var: int64 wrap_off <- sig_off + seal_round_up(seal_signature_size(plan), 64);
+    store_i64(layout + 64, seal_signature_size(plan));
     $var: int64 sect_off <- wrap_off + seal_round_up(recipients * 104, 64);
     $var: int64 meta <- sect_off + seal_round_up(sections * 32, 64);
     $if (meta > SEAL_META_LIMIT) { $ret seal_fail(why, SEAL_CONTAINER_INVALID, "metadata block too large"); }

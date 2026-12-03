@@ -1,4 +1,3 @@
-# NOT CONNECTED: compiled but called by nothing, and without tests. Containers with a certificate are refused until it is tested.
 # chain.vtra : a publisher certificate attached to a container (docs/platform/seal, certificate chain documents). The attached
 # certificate never authorizes itself: it must chain to the organization key that the operator pinned, within what the operator says that
 # key may certify. Parsing, signatures, validity, narrowing and revocation are the certificate checker of the compiler (vc_validate,
@@ -94,6 +93,10 @@ $fn: seal_check_chain(ptr cx, ptr box, ptr t, ptr why) -> int64 {
         $if (e != 0) { $ret seal_chain_refused(why, "a chain certificate is malformed"); }
         r <- seal_chain_screen(cx, t, one, why);
         $if (r != SEAL_OK) { $ret r; }
+        # a trust file may narrow any supplied authority; the signer must stay inside what it allows
+        $if (store as int64 != 0) {
+            $if ((rd(leaf, 104) & ~store_may_certify(store, rd(one, 40) as ptr)) != 0) { $ret seal_chain_refused(why, "the trust file does not let a supplied authority certify the signer's scopes"); }
+        }
         # every supplied authority that restricts names must cover the signer's name
         $var: ptr permit <- vc_constraint(one, 2, lp);
         $if (permit as int64 != 0) {
