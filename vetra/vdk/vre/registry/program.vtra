@@ -1,0 +1,118 @@
+$lang: 6;
+# program.vtra : the registry tool (docs/platform/vre/10 section 10.6):
+#   verify FILE         "ok" or "error <status> <index>"
+#   dump FILE           the text view
+#   doctable FILE       the generated tables of the conventions document
+#   build SEED OUT      the registry file OUT from a text view or seed text SEED
+#   code FILE CODE      the name of the row with that code
+#   name FILE NAME      the namespace and local number of the row with that name
+# Exit status zero, one for a refusal or an absent row, two for a usage error, three for an unreadable or unwritable file.
+$import: ../../vlib/_base/errors/errors;
+$import: ../../vlib/vndi/foundation;
+$import: ../files/confined;
+$import: ../launcher/process;
+$import: ./verifier;
+$import: ./writer;
+$import: ./view;
+
+$const: uint64 VRE_REGISTRY_CEILING <- 16777216;
+
+$fn: vre_tool_say(str a, str b) -> void { vre_emit(1, a); vre_emit(1, b); vre_emit(1, "\n"); }
+
+$fn: vre_tool_refuse(str what, int64 st) -> int64 {
+    vre_emit(2, what);
+    vre_emit(2, ": status ");
+    vre_emit(2, str_from_i64(st));
+    vre_emit(2, "\n");
+    $ret 1;
+}
+
+# replaces the file at path, reached from its own directory
+$fn: vre_tool_store(str path, &$list[uint8] content) -> bool {
+    $var: uint64 cut <- path.len();
+    $while (cut > 0 && path.byte_at(cut - 1) != 47) { cut <- cut - 1; }
+    $var: str directory <- ".";
+    $if (cut > 1) { directory <- vndi_sub(path, 0, cut - 1); }
+    $if (cut == 1) { directory <- "/"; }
+    $var: int64 d <- vre_dir_open(directory);
+    $if (d < 0) { $ret false; }
+    $var: bool done <- vre_at_store(d, vndi_sub(path, cut, path.len()), content, 420);
+    vre_dir_close(d);
+    $ret done;
+}
+
+$fn: vre_tool_build(str seed, str target) -> int64 {
+    $var: $list[uint8] text;
+    $if (!vre_file_load(seed, VRE_REGISTRY_CEILING, &mut text)) { $ret 3; }
+    $var: VrgRegistryBuilder b <- VrgRegistryBuilder::new();
+    $var: uint64 line <- 0;
+    $var: int64 st <- vre_registry_seed_read(vndi_list_str(&text), &mut b, &mut line);
+    $if (st != VRG_E_OK) {
+        vre_emit(2, "seed line ");
+        vre_emit(2, str_from_u64(line));
+        vre_emit(2, ", ");
+        $ret vre_tool_refuse("refused", st);
+    }
+    $var: $list[uint8] image;
+    st <- vre_registry_build(&b, &mut image);
+    $if (st != VRG_E_OK) { $ret vre_tool_refuse("build", st); }
+    $if (!vre_tool_store(target, &image)) { $ret 3; }
+    $ret 0;
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: str command <- "";
+    $var: uint64 dropped <- 0;
+    $if (!vre_process_lines("/proc/self/cmdline", &mut command, &dropped) || dropped != 0) { $ret 2; }
+    $var: $list[str] a <- vndi_split(command, 10);
+    # the text of the arguments ends with a separator
+    $var: uint64 n <- a.len();
+    $while (n > 0 && a[n - 1].len() == 0) { n <- n - 1; }
+    $if (n < 3) { vre_emit(2, "usage: verify|dump|doctable FILE, build SEED OUT, code FILE CODE, name FILE NAME\n"); $ret 2; }
+    $var: str verb <- a[1];
+    $if (verb == "build") { $if (n != 4) { $ret 2; } $ret vre_tool_build(a[2], a[3]); }
+    $var: $list[uint8] f;
+    $if (!vre_file_load(a[2], VRE_REGISTRY_CEILING, &mut f)) { vre_emit(2, "unreadable file\n"); $ret 3; }
+    $var: VreRegistryReport r;
+    $var: int64 st <- vre_registry_verify(f, &mut r);
+    $if (verb == "verify") {
+        $if (n != 3) { $ret 2; }
+        $if (st == VRG_E_OK) { vre_tool_say("ok", ""); $ret 0; }
+        vre_emit(1, "error ");
+        vre_emit(1, str_from_i64(st));
+        vre_tool_say(" ", str_from_u64(r.at));
+        $ret 1;
+    }
+    # nothing is read from a file that fails the check
+    $if (st != VRG_E_OK) { $ret vre_tool_refuse("verify", st); }
+    $if (verb == "dump" || verb == "doctable") {
+        $if (n != 3) { $ret 2; }
+        $var: $list[uint8] out;
+        $if (verb == "dump") { st <- vre_registry_dump(f, &mut out); } $else { st <- vre_registry_document_table(f, &mut out); }
+        $if (st != VRG_E_OK) { $ret vre_tool_refuse(verb, st); }
+        $drop vndi_write_descriptor(1, &out);
+        $ret 0;
+    }
+    $if (n != 4) { $ret 2; }
+    $if (verb == "name") {
+        $var: int64 row <- vre_registry_find_name(f, a[3]);
+        $if (row < 0) { vre_tool_say("none", ""); $ret 1; }
+        $var: VreRegistryRow found <- vre_registry_row(f, row as uint64);
+        vre_emit(1, str_from_u64(found.code >&s 32));
+        vre_tool_say(" ", str_from_u64(found.code & 4294967295));
+        $ret 0;
+    }
+    $if (verb == "code") {
+        $match (vndi_parse_u64(a[3], 72057594037927935)) {
+            Some(code) => {
+                $var: int64 row <- vre_registry_find_code(f, code);
+                $if (row < 0) { vre_tool_say("none", ""); $ret 1; }
+                $var: VreRegistryRow found <- vre_registry_row(f, row as uint64);
+                vre_tool_say(found.name, "");
+                $ret 0;
+            }
+            None => { $ret 2; }
+        }
+    }
+    $ret 2;
+}

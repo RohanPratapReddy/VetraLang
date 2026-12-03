@@ -1,0 +1,227 @@
+$lang: 6;
+# view.vtra : the text view of a verified registry file (docs/platform/vre/10 section 10.4), the reading of that text back into the library's
+# builder, and the generated tables of the conventions document. Fields are separated by a tab, lines end with a line feed:
+#   H revision modules bands rows core_hash full_hash
+#   M id path rows
+#   N index start end owner status label rows
+#   R namespace local name module status severity default_action retry_class ring hot_flags exit_status category targets action priority band
+# The M, N and R lines carry what the writer needs; row counts and hashes are recomputed and not trusted on reading.
+$import: ../../vlib/_base/errors/errors;
+$import: ../../vlib/vndi/foundation;
+$import: ./verifier;
+
+$fn: vre_view_text(&mut $list[uint8] out, str s) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { out.push(s.byte_at(i)); i <- i + 1; }
+}
+
+$fn: vre_view_field(&mut $list[uint8] out, str s) -> void { out.push(9); vre_view_text(out, s); }
+
+$fn: vre_view_number(&mut $list[uint8] out, uint64 v) -> void { vre_view_field(out, str_from_u64(v)); }
+
+$fn: vre_view_label($list[uint8] f, uint64 ref) -> str {
+    $var: str s <- "";
+    $if (!vre_registry_text(f, ref, &mut s)) { $ret ""; }
+    $ret s;
+}
+
+$fn: vre_registry_dump($list[uint8] f, &mut $list[uint8] out) -> int64 {
+    $var: VreRegistryReport r;
+    $var: int64 st <- vre_registry_verify(f, &mut r);
+    $if (st != VRG_E_OK) { $ret st; }
+    $var: $list[uint8] core <- vndi_bytes_slice(&f, VRG_H_CORE_HASH, 32);
+    $var: $list[uint8] full <- vndi_bytes_slice(&f, VRG_H_FULL_HASH, 32);
+    vre_view_text(out, "H");
+    vre_view_number(out, vrg_get(f, VRG_H_REVISION, 4));
+    vre_view_number(out, r.modules);
+    vre_view_number(out, r.bands);
+    vre_view_number(out, r.rows);
+    vre_view_field(out, vndi_hex(&core));
+    vre_view_field(out, vndi_hex(&full));
+    out.push(10);
+    $var: uint64 i <- 0;
+    $while (i < r.modules) {
+        $var: uint64 at <- vrg_get(f, VRG_H_MODULE_OFF, 8) + i * VRG_MODULE_SIZE;
+        vre_view_text(out, "M");
+        vre_view_number(out, i + 1);
+        vre_view_field(out, vre_view_label(f, vrg_get(f, at + 4, 4)));
+        vre_view_number(out, vrg_get(f, at + 8, 4));
+        out.push(10);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < r.bands) {
+        $var: uint64 at <- vrg_get(f, VRG_H_BAND_OFF, 8) + i * VRG_BAND_SIZE;
+        vre_view_text(out, "N");
+        vre_view_number(out, i);
+        vre_view_number(out, vrg_get(f, at, 8));
+        vre_view_number(out, vrg_get(f, at + 8, 8));
+        vre_view_number(out, vrg_get(f, at + 16, 2));
+        vre_view_number(out, vrg_get(f, at + 18, 2));
+        vre_view_field(out, vre_view_label(f, vrg_get(f, at + 20, 4)));
+        vre_view_number(out, vrg_get(f, at + 24, 4));
+        out.push(10);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < r.rows) {
+        $var: VreRegistryRow row <- vre_registry_row(f, i);
+        vre_view_text(out, "R");
+        vre_view_number(out, row.code >&s 32);
+        vre_view_number(out, row.code & 4294967295);
+        vre_view_field(out, row.name);
+        vre_view_number(out, row.owner_module);
+        vre_view_number(out, row.status);
+        vre_view_number(out, row.severity);
+        vre_view_number(out, row.default_action);
+        vre_view_number(out, row.retry_class);
+        vre_view_number(out, row.raising_ring);
+        vre_view_number(out, row.hot_flags);
+        vre_view_number(out, row.exit_status);
+        vre_view_number(out, row.category);
+        vre_view_number(out, row.trigger_targets);
+        vre_view_number(out, row.trigger_action);
+        vre_view_number(out, row.trigger_priority);
+        vre_view_number(out, row.band);
+        out.push(10);
+        i <- i + 1;
+    }
+    $ret VRG_E_OK;
+}
+
+$fn: vre_view_value(str s, uint64 ceiling, &mut bool good) -> uint64 {
+    # the largest codes have seventeen digits
+    $match (vndi_parse_u64(s, ceiling)) {
+        Some(v) => { $ret v; }
+        None => { *good <- false; $ret 0; }
+    }
+}
+
+$fn: vre_view_row(&$list[str] f, &mut VrgRegistryBuilder b) -> int64 {
+    $if (f.len() != 17) { $ret VRG_E_SEED; }
+    $var: bool good <- true;
+    $var: VrgScannedError e;
+    e.namespace_id <- vre_view_value(f[1], VRG_NAMESPACE_MAX as uint64, &mut good) as uint32;
+    e.local_code <- vre_view_value(f[2], 4294967295, &mut good) as uint32;
+    e.name <- vndi_str_copy(f[3]);
+    $var: uint64 module <- vre_view_value(f[4], b.modules.len(), &mut good);
+    e.status <- vre_view_value(f[5], 3, &mut good) as uint8;
+    e.severity <- vre_view_value(f[6], 7, &mut good) as uint8;
+    e.default_action <- vre_view_value(f[7], 7, &mut good) as uint8;
+    e.retry_class <- vre_view_value(f[8], 3, &mut good) as uint8;
+    e.raising_ring <- vre_view_value(f[9], 3, &mut good) as uint8;
+    e.hot_flags <- vre_view_value(f[10], 15, &mut good) as uint8;
+    e.exit_status <- vre_view_value(f[11], 255, &mut good) as uint8;
+    e.category <- vre_view_value(f[12], 63, &mut good) as uint8;
+    e.trig_targets <- vre_view_value(f[13], 15, &mut good) as uint8;
+    e.trig_action <- vre_view_value(f[14], 255, &mut good) as uint8;
+    e.trig_priority <- vre_view_value(f[15], 15, &mut good) as uint8;
+    e.band_index <- vre_view_value(f[16], 65535, &mut good) as uint16;
+    $if (!good) { $ret VRG_E_SEED; }
+    e.module_path <- "";
+    $if (module > 0) { e.module_path <- vndi_str_copy(b.modules[module - 1].module_path); }
+    $var: uint64 before <- b.rows.len();
+    $var: int64 st <- b.register_error(e);
+    $if (st == VRG_E_OK && b.rows.len() == before) { $ret VRG_E_SEED; }
+    $ret st;
+}
+
+# lines of the text view into an empty builder; the library's registration refuses a repeated name or code
+$fn: vre_registry_seed_read(str text, &mut VrgRegistryBuilder b, &mut uint64 line) -> int64 {
+    $var: $list[str] lines <- vndi_split(text, 10);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        *line <- i + 1;
+        $if (lines[i].len() == 0 || lines[i].byte_at(0) == 72) { i <- i + 1; $continue; }
+        $var: $list[str] f <- vndi_split(lines[i], 9);
+        $var: bool good <- true;
+        $if (f[0] == "M") {
+            $if (f.len() < 3) { $ret VRG_E_SEED; }
+            $var: uint64 id <- vre_view_value(f[1], 65535, &mut good);
+            $if (!good || b.register_module(vndi_str_copy(f[2])) as uint64 != id) { $ret VRG_E_MODULE_REF; }
+        } $else $if (f[0] == "N") {
+            $if (f.len() < 7) { $ret VRG_E_SEED; }
+            $var: uint64 id <- vre_view_value(f[1], 65535, &mut good);
+            $var: uint64 start <- vre_view_value(f[2], 72057594037927935, &mut good);
+            $var: uint64 past <- vre_view_value(f[3], 72057594037927935, &mut good);
+            $var: uint64 owner <- vre_view_value(f[4], 65535, &mut good);
+            $var: uint64 status <- vre_view_value(f[5], 1, &mut good);
+            $if (!good || id != b.bands.len()) { $ret VRG_E_BAND_REF; }
+            b.register_band(start, past, owner as uint16, status as uint16, vndi_str_copy(f[6]));
+        } $else $if (f[0] == "R") {
+            $var: int64 st <- vre_view_row(&f, b);
+            $if (st != VRG_E_OK) { $ret st; }
+        } $else { $ret VRG_E_SEED; }
+        i <- i + 1;
+    }
+    $ret VRG_E_OK;
+}
+
+$fn: vre_view_padded(&mut $list[uint8] out, uint64 v) -> void {
+    $var: str s <- str_from_u64(v);
+    $var: uint64 n <- s.len();
+    $while (n < 4) { out.push(48); n <- n + 1; }
+    vre_view_text(out, s);
+}
+
+# the two markdown tables generated for the conventions document: the bands of the global space and the modules
+$fn: vre_registry_document_table($list[uint8] f, &mut $list[uint8] out) -> int64 {
+    $var: VreRegistryReport r;
+    $var: int64 st <- vre_registry_verify(f, &mut r);
+    $if (st != VRG_E_OK) { $ret st; }
+    vre_view_text(out, "| Band (namespace 0) | Domain | Rows | Status |\n| :-- | :-- | --: | :-- |\n");
+    $var: uint64 i <- 0;
+    $while (i < r.bands) {
+        $var: uint64 at <- vrg_get(f, VRG_H_BAND_OFF, 8) + i * VRG_BAND_SIZE;
+        $if (vrg_get(f, at, 8) >= 4294967296) { $break; }
+        vre_view_text(out, "| `E");
+        vre_view_padded(out, vrg_get(f, at, 8));
+        vre_view_text(out, "`-`E");
+        vre_view_padded(out, vrg_get(f, at + 8, 8));
+        vre_view_text(out, "` | ");
+        vre_view_text(out, vre_view_label(f, vrg_get(f, at + 20, 4)));
+        vre_view_text(out, " | ");
+        vre_view_text(out, str_from_u64(vrg_get(f, at + 24, 4)));
+        $if (vrg_get(f, at + 18, 2) == 1) { vre_view_text(out, " | reserved |\n"); } $else { vre_view_text(out, " | assigned |\n"); }
+        i <- i + 1;
+    }
+    $var: $list[uint64] total;
+    $var: $list[uint64] global;
+    $var: $list[uint64] low;
+    $var: $list[uint64] high;
+    i <- 0;
+    $while (i < r.modules) { total.push(0); global.push(0); low.push(0); high.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < r.rows) {
+        $var: VreRegistryRow row <- vre_registry_row(f, i);
+        $if (row.owner_module > 0) {
+            $var: uint64 m <- row.owner_module - 1;
+            $var: uint64 local <- row.code & 4294967295;
+            $if (total[m] == 0 || local < low[m]) { low[m] <- local; }
+            $if (local > high[m]) { high[m] <- local; }
+            $if ((row.code >&s 32) == 0) { global[m] <- global[m] + 1; }
+            total[m] <- total[m] + 1;
+        }
+        i <- i + 1;
+    }
+    vre_view_text(out, "\n| Namespace | Module | Rows | Rows in namespace 0 | Local numbers |\n| --: | :-- | --: | --: | :-- |\n");
+    i <- 0;
+    $while (i < r.modules) {
+        $var: uint64 at <- vrg_get(f, VRG_H_MODULE_OFF, 8) + i * VRG_MODULE_SIZE;
+        vre_view_text(out, "| ");
+        vre_view_text(out, str_from_u64(i + 1));
+        vre_view_text(out, " | `");
+        vre_view_text(out, vre_view_label(f, vrg_get(f, at + 4, 4)));
+        vre_view_text(out, "` | ");
+        vre_view_text(out, str_from_u64(total[i]));
+        vre_view_text(out, " | ");
+        vre_view_text(out, str_from_u64(global[i]));
+        vre_view_text(out, " | ");
+        vre_view_text(out, str_from_u64(low[i]));
+        vre_view_text(out, "-");
+        vre_view_text(out, str_from_u64(high[i]));
+        vre_view_text(out, " |\n");
+        i <- i + 1;
+    }
+    $ret VRG_E_OK;
+}

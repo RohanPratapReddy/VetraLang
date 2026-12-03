@@ -1,0 +1,207 @@
+$lang: 6;
+# writer.vtra : builds a registry file (docs/platform/vre/10 section 10.3) from the library's VrgRegistryBuilder. Rows must come in strictly
+# ascending code order. Pool order is module paths, band labels, names. The finished image passes the complete check before it is returned.
+$import: ../../vlib/_base/errors/errors;
+$import: ../integrity/digest;
+$import: ../../vlib/vndi/foundation;
+$import: ./verifier;
+
+$struct: VreNameEntry { uint64 hash; uint64 row; }
+
+$fn: vre_zeros(uint64 n) -> $list[uint8] {
+    $var: $list[uint8] z;
+    $var: uint64 i <- 0;
+    $while (i < n) { z.push(0); i <- i + 1; }
+    $ret z;
+}
+
+# a nul terminated copy of text at the end of the pool; the empty text is reference zero
+$fn: vre_pool_text(&mut $list[uint8] pool, str text) -> uint64 {
+    $if (text.len() == 0) { $ret 0; }
+    $var: uint64 at <- pool.len();
+    $var: uint64 i <- 0;
+    $while (i < text.len()) { pool.push(text.byte_at(i)); i <- i + 1; }
+    pool.push(0);
+    $ret at;
+}
+
+$fn: vre_entry_before(&VreNameEntry a, &VreNameEntry b) -> bool { $ret a.hash < b.hash || (a.hash == b.hash && a.row < b.row); }
+
+$fn: vre_entries_sort(&mut $list[VreNameEntry] e) -> void {
+    $var: uint64 gap <- e.len() // 2;
+    $while (gap > 0) {
+        $var: uint64 i <- gap;
+        $while (i < e.len()) {
+            $var: VreNameEntry held <- VreNameEntry { hash: e[i].hash, row: e[i].row };
+            $var: uint64 j <- i;
+            $while (j >= gap && vre_entry_before(&held, &e[j - gap])) {
+                e[j] <- VreNameEntry { hash: e[j - gap].hash, row: e[j - gap].row };
+                j <- j - gap;
+            }
+            e[j] <- held;
+            i <- i + 1;
+        }
+        gap <- gap // 2;
+    }
+}
+
+$fn: vre_row_code(&VrgScannedError r) -> uint64 { $ret ((r.namespace_id as uint64) <&s 32) | (r.local_code as uint64); }
+
+# every field of a row fits the bits the layout gives it
+$fn: vre_row_fits(&VrgScannedError r) -> bool {
+    $ret r.namespace_id <= VRG_NAMESPACE_MAX && r.status < 4 && r.severity < 8 && r.default_action < 8 && r.retry_class < 4 && r.raising_ring < 4
+        && r.hot_flags < 16 && r.category < 64 && r.trig_targets < 16 && r.trig_priority < 16;
+}
+
+$fn: vre_row_bytes(&VrgScannedError r, uint64 owner, uint64 name_ref) -> $list[uint8] {
+    $var: $list[uint8] b <- vre_zeros(VRG_ROW_SIZE);
+    b <- vrg_put(b, 0, 2, ((r.trig_targets as uint64) <&s 12) | ((r.trig_action as uint64) <&s 4) | (r.trig_priority as uint64));
+    b <- vrg_put(b, 2, 2, ((r.severity as uint64) <&s 13) | ((r.default_action as uint64) <&s 10) | ((r.retry_class as uint64) <&s 8)
+        | ((r.raising_ring as uint64) <&s 6) | ((r.status as uint64) <&s 4) | (r.hot_flags as uint64));
+    b <- vrg_put(b, 4, 2, owner);
+    b <- vrg_put(b, 6, 1, r.exit_status as uint64);
+    b <- vrg_put(b, 7, 1, (r.category as uint64) <&s 2);
+    b <- vrg_put(b, 8, 8, vre_row_code(r));
+    b <- vrg_put(b, 28, 2, r.band_index as uint64);
+    b <- vrg_put(b, 32, 3, name_ref);
+    # introduced in the first revision
+    b <- vrg_put(b, 60, 2, 1);
+    $ret vrg_row_seal(b, 0);
+}
+
+$fn: vre_registry_build(&VrgRegistryBuilder source, &mut $list[uint8] out) -> int64 {
+    $var: uint64 modules <- source.modules.len();
+    $var: uint64 bands <- source.bands.len();
+    $var: uint64 rows <- source.rows.len();
+    $if (rows == 0 || modules > 65535 || bands > 65535) { $ret VRG_E_COUNTS; }
+    $var: $list[uint8] pool;
+    pool.push(0);
+    $var: $list[uint64] module_refs;
+    $var: $list[uint64] band_refs;
+    $var: $list[uint64] module_rows;
+    $var: $list[uint64] band_rows;
+    $var: uint64 i <- 0;
+    $while (i < modules) {
+        $if (source.modules[i].module_id as uint64 != i + 1 || source.modules[i].module_path.len() == 0) { $ret VRG_E_MODULE_REF; }
+        module_refs.push(vre_pool_text(&mut pool, source.modules[i].module_path));
+        module_rows.push(0);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < bands) {
+        $if (source.bands[i].start_code > source.bands[i].end_code) { $ret VRG_E_BAND_RANGE; }
+        $if (source.bands[i].owner_module as uint64 > modules) { $ret VRG_E_MODULE_REF; }
+        band_refs.push(vre_pool_text(&mut pool, source.bands[i].label));
+        band_rows.push(0);
+        i <- i + 1;
+    }
+    $var: $list[uint8] table;
+    $var: $list[VreNameEntry] index;
+    $var: uint64 last <- 0;
+    i <- 0;
+    $while (i < rows) {
+        $if (!vre_row_fits(&source.rows[i])) { $ret VRG_E_SEED; }
+        $var: uint64 code <- vre_row_code(&source.rows[i]);
+        $if (i > 0 && code <= last) { $ret VRG_E_ROW_ORDER; }
+        last <- code;
+        $var: uint64 band <- source.rows[i].band_index as uint64;
+        $if (band >= bands) { $ret VRG_E_BAND_REF; }
+        band_rows[band] <- band_rows[band] + 1;
+        $var: uint64 owner <- 0;
+        $if (source.rows[i].module_path.len() > 0) {
+            $var: uint64 m <- 0;
+            $while (m < modules && source.modules[m].module_path != source.rows[i].module_path) { m <- m + 1; }
+            $if (m == modules) { $ret VRG_E_MODULE_REF; }
+            owner <- m + 1;
+            module_rows[m] <- module_rows[m] + 1;
+        }
+        $var: $list[uint8] name <- vndi_bytes_of(source.rows[i].name);
+        $var: $list[uint8] packed <- vrg_name_pack(name);
+        $if (packed.len() == 0) { $ret VRG_E_SEED; }
+        $var: uint64 ref <- pool.len();
+        vndi_bytes_append(&mut pool, &packed);
+        $if (ref > 16777215) { $ret VRG_E_CAPACITY; }
+        $var: $list[uint8] row <- vre_row_bytes(&source.rows[i], owner, ref);
+        vndi_bytes_append(&mut table, &row);
+        index.push(VreNameEntry { hash: vrg_fnv(name), row: i });
+        i <- i + 1;
+    }
+    $while (pool.len() % 8 != 0) { pool.push(0); }
+    vre_entries_sort(&mut index);
+
+    $var: $list[uint8] body;
+    i <- 0;
+    $while (i < modules) {
+        $var: $list[uint8] m <- vre_zeros(VRG_MODULE_SIZE);
+        m <- vrg_put(m, 0, 4, i + 1);
+        m <- vrg_put(m, 4, 4, module_refs[i]);
+        m <- vrg_put(m, 8, 4, module_rows[i]);
+        vndi_bytes_append(&mut body, &m);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < bands) {
+        $var: $list[uint8] b <- vre_zeros(VRG_BAND_SIZE);
+        b <- vrg_put(b, 0, 8, source.bands[i].start_code);
+        b <- vrg_put(b, 8, 8, source.bands[i].end_code);
+        b <- vrg_put(b, 16, 2, source.bands[i].owner_module as uint64);
+        b <- vrg_put(b, 18, 2, source.bands[i].status as uint64);
+        b <- vrg_put(b, 20, 4, band_refs[i]);
+        b <- vrg_put(b, 24, 4, band_rows[i]);
+        vndi_bytes_append(&mut body, &b);
+        i <- i + 1;
+    }
+    vndi_bytes_append(&mut body, &table);
+    i <- 0;
+    $while (i < rows) {
+        $var: $list[uint8] e <- vre_zeros(VRG_INDEX_SIZE);
+        e <- vrg_put(e, 0, 8, index[i].hash);
+        e <- vrg_put(e, 8, 4, index[i].row);
+        vndi_bytes_append(&mut body, &e);
+        i <- i + 1;
+    }
+
+    $var: uint64 band_at <- VRG_HEADER_SIZE + modules * VRG_MODULE_SIZE;
+    $var: uint64 row_at <- band_at + bands * VRG_BAND_SIZE;
+    $var: uint64 index_at <- row_at + rows * VRG_ROW_SIZE;
+    $var: uint64 links_at <- index_at + rows * VRG_INDEX_SIZE;
+    $var: uint64 pool_at <- links_at + VRG_SCHEMA_SIZE;
+    $var: $list[uint8] h <- vre_zeros(VRG_HEADER_SIZE);
+    h[0] <- 86; h[1] <- 82; h[2] <- 71; h[3] <- 69; h[4] <- 82; h[5] <- 82; h[6] <- 26; h[7] <- 10;
+    h <- vrg_put(h, VRG_H_REVISION, 4, VRG_REVISION);
+    h <- vrg_put(h, VRG_H_MODULES, 4, modules);
+    h <- vrg_put(h, VRG_H_BANDS, 4, bands);
+    h <- vrg_put(h, VRG_H_ROWS, 4, rows);
+    h <- vrg_put(h, VRG_H_INDEX, 4, rows);
+    h <- vrg_put(h, VRG_H_MODULE_OFF, 8, VRG_HEADER_SIZE);
+    h <- vrg_put(h, VRG_H_BAND_OFF, 8, band_at);
+    h <- vrg_put(h, VRG_H_ROW_OFF, 8, row_at);
+    h <- vrg_put(h, VRG_H_INDEX_OFF, 8, index_at);
+    h <- vrg_put(h, VRG_H_POOL_OFF, 8, pool_at);
+    h <- vrg_put(h, VRG_H_LINKS_OFF, 8, links_at);
+    h <- vrg_put(h, VRG_H_SCHEMA_OFF, 8, links_at);
+    h <- vrg_put(h, VRG_H_POOL_LEN, 8, pool.len());
+    h <- vrg_put(h, VRG_H_SCHEMA_LEN, 8, VRG_SCHEMA_SIZE);
+    # the schema table is an empty count and a spare word
+    $var: $list[uint8] schema <- vre_zeros(VRG_SCHEMA_SIZE);
+
+    $var: $list[uint8] core <- vndi_bytes_slice(&h, 0, VRG_H_CORE_HASH);
+    vndi_bytes_append(&mut core, &body);
+    $var: $list[uint8] first <- vre_digest_bytes(&core);
+    $var: $list[uint8] rest <- vndi_bytes_copy(&first);
+    vndi_bytes_append(&mut rest, &schema);
+    vndi_bytes_append(&mut rest, &pool);
+    $var: $list[uint8] second <- vre_digest_bytes(&rest);
+    i <- 0;
+    $while (i < 32) { h[VRG_H_CORE_HASH + i] <- first[i]; h[VRG_H_FULL_HASH + i] <- second[i]; i <- i + 1; }
+
+    $var: $list[uint8] image <- vndi_bytes_copy(&h);
+    vndi_bytes_append(&mut image, &body);
+    vndi_bytes_append(&mut image, &schema);
+    vndi_bytes_append(&mut image, &pool);
+    $var: VreRegistryReport report;
+    $var: int64 st <- vre_registry_verify(image, &mut report);
+    $if (st != VRG_E_OK) { $ret st; }
+    *out <- image;
+    $ret VRG_E_OK;
+}
