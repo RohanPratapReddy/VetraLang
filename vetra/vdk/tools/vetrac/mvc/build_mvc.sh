@@ -1,7 +1,13 @@
 #!/bin/sh
-# Builds mvc. Usage: sh build_mvc.sh <output> [compiler]
-# The modules named by the facades are concatenated into one unit, with the library root appended. The compiler is compl (or a compatible
-# compiler taking "build -o"); with MVC_SELF=1 the compiler is an mvc binary, which makes mvc build itself.
+# Builds mvc by a full bootstrap chain. Usage: sh build_mvc.sh <output> [compiler]
+#
+# Without a compiler the chain starts at the assembly seed (vetrac/seed, read only) and needs no published binary: the seed route of compl
+# (vcmd/build_compl.sh) builds compl, and that compiler builds the first mvc. With a compiler (compl, or any compiler taking
+# "build file -o out") the chain starts there. Either way the first mvc builds mvc, that result builds mvc again, the two must be byte
+# identical, and the last one is the output.
+#
+# Environment: MVC_STAGE=first stops after the first mvc; MVC_UNIT=FILE keeps a copy of the concatenated unit; MVC_LIBRARY_ROOT=DIR is the
+# library folder written into the binary (default: the one beside this script); TMPDIR is the scratch folder (default /root/.tmp).
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 if [ $# -lt 1 ]; then
@@ -9,7 +15,7 @@ if [ $# -lt 1 ]; then
     exit 2
 fi
 OUT=$1
-CC=${2:-/root/.tmp/compl_stable}
+CC=${2:-}
 SCRATCH=${TMPDIR:-/root/.tmp}
 WORK=$(mktemp -d "$SCRATCH/mvc-build.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
@@ -33,10 +39,22 @@ sources "$HERE" > "$WORK/list"
     while read -r file; do
         sed '/^\$lang:/d' "$file"
     done < "$WORK/list"
-    printf '$fn: library_root() -> ptr { $ret "%s/library"; }\n' "$HERE"
+    printf '$fn: library_root() -> ptr { $ret "%s"; }\n' "${MVC_LIBRARY_ROOT:-$HERE/library}"
 } > "$WORK/mvc_unit.vtra"
 
 if [ -n "${MVC_UNIT:-}" ]; then
     cp "$WORK/mvc_unit.vtra" "$MVC_UNIT"
 fi
-"$CC" build "$WORK/mvc_unit.vtra" -o "$OUT"
+if [ -z "$CC" ]; then
+    CC=$WORK/compl
+    TMPDIR=$WORK sh "$HERE/../../vcmd/build_compl.sh" "$CC"
+fi
+"$CC" build "$WORK/mvc_unit.vtra" -o "$WORK/first"
+if [ "${MVC_STAGE:-}" = first ]; then
+    cp "$WORK/first" "$OUT"
+    exit 0
+fi
+"$WORK/first" build "$WORK/mvc_unit.vtra" -o "$WORK/second"
+"$WORK/second" build "$WORK/mvc_unit.vtra" -o "$WORK/third"
+cmp -s "$WORK/second" "$WORK/third" || { echo "build_mvc.sh: mvc does not rebuild itself byte for byte" >&2; exit 1; }
+cp "$WORK/second" "$OUT"

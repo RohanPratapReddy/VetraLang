@@ -31,7 +31,7 @@ $const: int64 LC_VALUE <- 32;
 $const: int64 LC_BIG <- 40;
 $const: int64 LC_BYTES <- 48;
 
-$const: int64 SMALLEST <- 0 - 9223372036854775807 - 1;
+$fn: smallest_integer() -> int64 { $ret 0 - 9223372036854775807 - 1; }
 
 $fn: value(ptr cx, int64 mode, ptr t, int64 v) -> ptr {
     $var: ptr r <- alloc(cx, VL_BYTES);
@@ -187,7 +187,7 @@ $fn: fold(ptr cx, ptr at, int64 op, ptr t, ptr left, ptr right) -> ptr {
         r <- a *% b;
         $if (a != 0 && b != 0) {
             $if (unsign) { over <- unsigned_divide(r, a) != b; }
-            $else $if ((a == 0 - 1 && b == SMALLEST) || (b == 0 - 1 && a == SMALLEST)) { over <- true; }
+            $else $if ((a == 0 - 1 && b == smallest_integer()) || (b == 0 - 1 && a == smallest_integer())) { over <- true; }
             $else $if (b != 0 - 1) { over <- r // b != a; }
         }
     } $else $if (op == B_DIVIDE || op == B_REMAINDER || op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) {
@@ -198,7 +198,7 @@ $fn: fold(ptr cx, ptr at, int64 op, ptr t, ptr left, ptr right) -> ptr {
             q <- unsigned_divide(a, b);
             m <- unsigned_remainder(a, b);
         } $else $if (b == 0 - 1) {
-            over <- a == SMALLEST;
+            over <- a == smallest_integer();
             q <- 0 -% a;
         } $else {
             q <- a // b;
@@ -444,8 +444,8 @@ $fn: unary(ptr cx, ptr n, ptr want) -> ptr {
     $if (floating_kind(t)) { $ret float_negate(cx, at, v); }
     $if (ty_is_literal(t)) {
         $var: int64 x <- rd(v, VL_V);
-        $if (rd(v, VL_BIG) != 0 && x != SMALLEST) { fail(cx, at, "constant_out_of_range", "the negated literal does not fit 64 bits"); }
-        $if (rd(v, VL_BIG) == 0 && x == SMALLEST) { fail(cx, at, "constant_out_of_range", "the negated literal does not fit 64 bits"); }
+        $if (rd(v, VL_BIG) != 0 && x != smallest_integer()) { fail(cx, at, "constant_out_of_range", "the negated literal does not fit 64 bits"); }
+        $if (rd(v, VL_BIG) == 0 && x == smallest_integer()) { fail(cx, at, "constant_out_of_range", "the negated literal does not fit 64 bits"); }
         $ret constant(cx, t, 0 -% x, 0);
     }
     $if (!ty_is_int(t) || (!ty_signed(t) && !seed(cx))) { fail_types(cx, at, "bad_operand", "unary minus needs a signed integer", t, 0 as ptr); }
