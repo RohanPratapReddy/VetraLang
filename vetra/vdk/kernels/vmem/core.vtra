@@ -452,7 +452,7 @@ $fn: vm_is_err(int64 r) -> bool { $ret r < 0 && r > 0 - 10000; }
 # ---------------------------------------------------------------------------
 $fn: vm_crc_init() -> void {
     $if (vm_crc_ready != 0) { $ret; }
-    $var: ptr t <- vm_map(2048);
+    $var: ptr t <- vm_map(16384);
     $var: int64 i <- 0;
     $while (i < 256) {
         $var: int64 c <- i;
@@ -464,6 +464,13 @@ $fn: vm_crc_init() -> void {
         vm_wr(t, i * 8, c);
         i <- i + 1;
     }
+    # seven more tables advance the checksum by one further byte each, so that a whole word is folded in one step (the translation rows are checked at every access and rotation)
+    i <- 256;
+    $while (i < 2048) {
+        $var: int64 prev <- vm_rd(t, (i - 256) * 8);
+        vm_wr(t, i * 8, vm_rd(t, (prev & 255) * 8) ^ vm_lsr(prev, 8));
+        i <- i + 1;
+    }
     vm_crc_ready <- t as int64;
 }
 # Castagnoli CRC with init and final xor of ffffffff; a running value is passed through seed (0 to start)
@@ -472,6 +479,13 @@ $fn: vm_crc32c(ptr p, int64 n, int64 seed) -> int64 {
     $var: ptr t <- vm_p(vm_crc_ready);
     $var: int64 c <- (seed ^ 0xFFFFFFFF) & 0xFFFFFFFF;
     $var: int64 i <- 0;
+    $while (i + 8 <= n) {
+        $var: int64 w <- load_i64(p + i);
+        $var: int64 x <- c ^ (w & 0xFFFFFFFF);
+        $var: int64 y <- (w >&s 32) & 0xFFFFFFFF;
+        c <- load_i64(t + 14336 + ((x & 255) <&s 3)) ^ load_i64(t + 12288 + (((x >&s 8) & 255) <&s 3)) ^ load_i64(t + 10240 + (((x >&s 16) & 255) <&s 3)) ^ load_i64(t + 8192 + (((x >&s 24) & 255) <&s 3)) ^ load_i64(t + 6144 + ((y & 255) <&s 3)) ^ load_i64(t + 4096 + (((y >&s 8) & 255) <&s 3)) ^ load_i64(t + 2048 + (((y >&s 16) & 255) <&s 3)) ^ load_i64(t + (((y >&s 24) & 255) <&s 3));
+        i <- i + 8;
+    }
     $while (i < n) {
         c <- vm_rd(t, ((c ^ vm_u8(p + i)) & 255) * 8) ^ vm_lsr(c, 8);
         i <- i + 1;
@@ -2936,16 +2950,18 @@ $fn: vgot_portable_rotate() -> int64 {
     $var: int64 oldk <- vm_rd(got, GT_KEY);
     $var: int64 newk <- vm_random64() | 1;
     $var: int64 cap <- vm_rd(c, VC_TRANS_CAP);
-    $var: int64 i <- 0;
-    $while (i < cap) {
-        $var: ptr r <- vm_tt_slot(i);
-        $var: int64 k <- vm_rd(r, TR_ID);
+    $var: ptr base <- vm_tt_slot(0);
+    $var: int64 end <- cap * TR_SIZE;
+    $var: int64 o <- 0;
+    # the scan reads the identifier in place: most slots of the table are empty
+    $while (o < end) {
+        $var: int64 k <- load_i64(base + o + TR_ID);
         $if (k != TR_EMPTY && k != TR_DELETED) {
-            $var: int64 phys <- vm_rd(r, TR_PHYS) ^ oldk;
-            vm_wr(r, TR_PHYS, phys ^ newk);
+            $var: ptr r <- base + o;
+            vm_wr(r, TR_PHYS, vm_rd(r, TR_PHYS) ^ oldk ^ newk);
             vm_row_commit(r);
         }
-        i <- i + 1;
+        o <- o + TR_SIZE;
     }
     vm_wr(got, GT_PREV_KEY, 0);
     vm_wr(got, GT_KEY, newk);

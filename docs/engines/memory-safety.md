@@ -330,6 +330,8 @@ $fn:"split_borrow_example"($mut_ref(&mut Arr[float32:1024]) a) -> float32 {
 
 > **PENDING CONVENTION (R2-B1-01)**: borrow-checker diagnostics other than `E0382` (use after move), `E0401` (index bounds), `E0502` (aliasing XOR mutability) and `E2104` (use after channel handoff) have only symbolic ids in this document (`ERR_BORROW_*`); they need numeric codes in the `E2000`-`E2999` borrow-checker band. Proposed forms are logged in `gaps/B1.md`.
 
+> **Kernel build (2026-12-03)**: `vetra/vdk/kernels/vmem` answers the same conditions at run time and uses `E2001` (`ERR_BORROW_DOUBLE_MUT`), `E2002` (assign while borrowed), `E2003` (move out of borrow), `E2004` (dangling), `E2005` (elision ambiguous), `E2006` (across suspension), `E2007` (`Send`), `E2008` (`Sync`), `E2009` (unsafe only), in the order of the table of Section 3.7. The compile time form of these diagnostics belongs to the compiler.
+
 ## 3.7 Borrow-Checker Diagnostics Catalog
 
 | Diagnostic | Registry id | Condition | Fix-it |
@@ -1989,6 +1991,8 @@ This section maps five public vulnerability classes onto the rules of this docum
 | OI-5 | The authentication boundary of MSX-17 for `$tier3_cxl` pools shared between nodes has no specified key hierarchy. |
 | OI-6 | Capability objects for storage and mapping (MSX-18) are specified here in principle only; the standard library I/O layer still uses free functions over raw descriptors. |
 
+> **Kernel build (2026-12-03)**: OI-4: the release record is a text of lines `vmem_release 1`, `input <sha256> <relative name>`, `output <sha256> <relative name>`, `reproduced <n> of <m>`, `verified_permille <v>` (rounded down); `vm_release_*` writes it and `tests/vdk/kernels/vmem/reproducible.sh` checks two builds, scans for paths and runs the conformance programs on the direct and the container path. OI-5: pool keys are derived host master, pool, node pair, key epoch (`vm_pool_key`, `vm_pool_seal`, `vm_pool_open`). OI-6: `vm_scap_dir`, `vm_scap_narrow`, `vm_scap_map` are the capability objects of this kernel; the standard I/O layer is not part of it. OI-1 stays open. A second compiler written independently of the first does not exist yet, so the second path of MSX-21 is the back end run alone from the container.
+
 ### 18.11.8 What the fixed 64-bit container header gives, and what it does not (add-only, 2026-11-20)
 
 The unified value container ([`../conventions/unified-value-container-format.md`](../conventions/unified-value-container-format.md) Section 3) opens every value with a fixed 64-bit part: the count header (`run_meta`, `B`) and the value header (mode, domain, subtype, flags, element bit length `N`). A decoder reads those 8 bytes first, at fixed offsets, before any variable data. That has the following effects on the exploit classes of 18.11.1 to 18.11.6.
@@ -2162,3 +2166,5 @@ Fault translation table (Section 11.4) and guard classification; key domains; th
 # 22. IMPLEMENTATION MAP OF `vetra/vdk/kernels/vmem` (add-only, 2026-12-02)
 
 The few large files are the owner's explicit choice over the nested layout. `core.vtra`: controller, keys, tiers with portable backends, budget, sealed offset table, tables, allocator, pointers, adapters. `store.vtra`: frames, codecs (raw, zero, run length, lz four, rank pack, for, delta, codebook, bit vector, sparse mask, byte shuffle, xor stride, soa split, token rank, repair, rans, chain, zstd container, vlz, wavelet matrix, fm index, level order tree, balanced parentheses, graph rows, quantized forms, micro floats, context mixing coder), scan, selection. `resilience.vtra`: error correction, parity, triple words, authenticated encryption, fault injection. `engine.vtra`: API, dedup, migration, compaction, queue, budget manager, supervision, checkpoint, collector, borrows, traffic controller, faults, state machines, ladder. `bridge.vtra`: binding to `__vmmu__` and `__vetragot__`. Tests: `tests/vdk/kernels/vmem/*.vtra` with `run_tests.sh`.
+
+Added 2026-12-03 in `engine.vtra`: the library facade (`vmem_alloc` family of Section 17.8), generational collector with byte budgets, clone control law, checkpoint lifecycle with per snapshot keys, dedup tenant scope and write floor, quantized slabs, traffic controller lanes and link credits (`vm_tc_*`), completion interrupt ring (`vm_isr_*`, `vm_cont_*`), shared pins, numbered borrow checks, container growth rules, release record, pool keys, capability objects for mapping.
