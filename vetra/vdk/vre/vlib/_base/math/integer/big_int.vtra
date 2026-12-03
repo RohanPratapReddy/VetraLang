@@ -719,3 +719,106 @@ $fn: big_is_probable_prime(n: &BigInt) -> bool {
     }
     $ret true;
 }
+
+# orders the two sizes and ignores the signs
+$fn: big_compare_magnitude(a: &BigInt, b: &BigInt) -> int64 { $ret _mag_compare(&a.limbs, &b.limbs); }
+
+# the size as bytes, highest first, without leading zero bytes; zero gives no bytes and the sign is not stored
+$fn: big_to_bytes(a: &BigInt) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- a.limbs.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $var: uint64 k <- 4;
+        $while (k > 0) {
+            k <- k - 1;
+            $var: uint8 b <- ((a.limbs[i] >> (k * 8)) & 255) as uint8;
+            $if (out.len() > 0 || b != 0) { out.push(b); }
+        }
+    }
+    $ret out;
+}
+
+# a non negative number from bytes, highest first
+$fn: big_from_bytes(raw: &$list[uint8]) -> Result[BigInt, BigFault] {
+    $if (raw.len() > _BIG_MAX_LIMBS * 4) { $ret Result[BigInt, BigFault]::Err(BigFault::TooLarge); }
+    $var: $list[uint64] limbs <- [];
+    $var: uint64 end <- raw.len();
+    $while (end > 0) {
+        $var: uint64 start <- 0;
+        $if (end > 4) { start <- end - 4; }
+        $var: uint64 word <- 0;
+        $var: uint64 i <- start;
+        $while (i < end) { word <- (word << 8) | (raw[i] as uint64); i <- i + 1; }
+        limbs.push(word);
+        end <- start;
+    }
+    $ret Result[BigInt, BigFault]::Ok(_big_make(limbs, false));
+}
+
+$fn: _big_square_mod(a: &BigInt, p: &BigInt) -> BigInt {
+    $var: BigInt s <- big_multiply(a, a);
+    $ret _big_mod(&s, p);
+}
+
+$fn: _big_times_mod(a: &BigInt, b: &BigInt, p: &BigInt) -> BigInt {
+    $var: BigInt s <- big_multiply(a, b);
+    $ret _big_mod(&s, p);
+}
+
+# base to a non negative exponent modulo a positive modulus; the cases that could fault are excluded by the caller
+$fn: _big_raise_mod(base: &BigInt, exponent: &BigInt, p: &BigInt) -> BigInt {
+    $match: big_power_mod(base, exponent, p) {
+        Result[BigInt, BigFault]::Ok(v) => { $ret v; },
+        Result[BigInt, BigFault]::Err(e) => { $ret big_zero(); },
+    }
+}
+
+# a square root of value modulo an odd prime: None when there is none. A modulus that shows itself not to be an
+# odd prime is a fault, but primality is not tested; every answer is checked by squaring.
+$fn: big_square_root_mod(value: &BigInt, prime: &BigInt) -> Result[Option[BigInt], BigFault] {
+    $if (prime.negative || !big_is_odd(prime) || big_bit_length(prime) < 2) { $ret Result[Option[BigInt], BigFault]::Err(BigFault::NotInvertible); }
+    $var: BigInt a <- _big_mod(value, prime);
+    $if (big_is_zero(&a)) { $ret Result[Option[BigInt], BigFault]::Ok(Option[BigInt]::Some(a)); }
+    $var: BigInt one <- big_from_u64(1);
+    $var: BigInt less <- big_subtract(prime, &one);
+    $var: BigInt half <- big_shift_right(&less, 1);
+    $var: BigInt character <- _big_raise_mod(&a, &half, prime);
+    $if (!big_equal(&character, &one)) { $ret Result[Option[BigInt], BigFault]::Ok(Option[BigInt]::None); }
+    $var: uint64 s <- big_trailing_zeros(&less);
+    $var: BigInt q <- big_shift_right(&less, s);
+    $var: BigInt next <- big_add(&q, &one);
+    $var: BigInt exponent <- big_shift_right(&next, 1);
+    $var: BigInt root <- _big_raise_mod(&a, &exponent, prime);
+    $if (s > 1) {
+        # a number without a square root gives a generator of the two power part
+        $var: uint64 z <- 2;
+        $var: bool found <- false;
+        $var: BigInt c <- big_zero();
+        $while (z < 1000 && !found) {
+            $var: BigInt candidate <- big_from_u64(z);
+            $var: BigInt sign <- _big_raise_mod(&candidate, &half, prime);
+            $if (big_equal(&sign, &less)) { c <- _big_raise_mod(&candidate, &q, prime); found <- true; }
+            z <- z + 1;
+        }
+        $if (!found) { $ret Result[Option[BigInt], BigFault]::Err(BigFault::NotInvertible); }
+        $var: BigInt t <- _big_raise_mod(&a, &q, prime);
+        $var: uint64 m <- s;
+        $while (!big_equal(&t, &one)) {
+            $var: BigInt probe <- big_copy(&t);
+            $var: uint64 i <- 0;
+            $while (i < m && !big_equal(&probe, &one)) { probe <- _big_square_mod(&probe, prime); i <- i + 1; }
+            $if (i >= m) { $ret Result[Option[BigInt], BigFault]::Err(BigFault::NotInvertible); }
+            $var: BigInt b <- big_copy(&c);
+            $var: uint64 k <- 0;
+            $while (k + i + 1 < m) { b <- _big_square_mod(&b, prime); k <- k + 1; }
+            m <- i;
+            c <- _big_square_mod(&b, prime);
+            t <- _big_times_mod(&t, &c, prime);
+            root <- _big_times_mod(&root, &b, prime);
+        }
+    }
+    $var: BigInt check <- _big_square_mod(&root, prime);
+    $if (!big_equal(&check, &a)) { $ret Result[Option[BigInt], BigFault]::Err(BigFault::NotInvertible); }
+    $ret Result[Option[BigInt], BigFault]::Ok(Option[BigInt]::Some(root));
+}
