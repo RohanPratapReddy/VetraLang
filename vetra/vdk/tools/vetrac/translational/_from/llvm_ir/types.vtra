@@ -72,7 +72,7 @@ $fn: llt_starts(ptr l) -> bool {
     $if (k != LK_WORD) { $ret false; }
     $if (llv_is_word(l, "void") || llv_is_word(l, "ptr") || llv_is_word(l, "float") || llv_is_word(l, "double")) { $ret true; }
     $var: ptr p <- llv_text(l);
-    $if (llv_len(l) > 1 && load_u8(p) == 105 && llv_isdigit(load_u8(p + 1))) { $ret true; }
+    $if (llv_len(l) > 1 && load_u8(p) == 105 && trl_isdigit(load_u8(p + 1))) { $ret true; }
     $ret name_is(p, llv_len(l), "half") || name_is(p, llv_len(l), "bfloat") || name_is(p, llv_len(l), "fp128") || name_is(p, llv_len(l), "x86_fp80")
         || name_is(p, llv_len(l), "ppc_fp128") || name_is(p, llv_len(l), "label") || name_is(p, llv_len(l), "metadata") || name_is(p, llv_len(l), "token") || name_is(p, llv_len(l), "target") || name_is(p, llv_len(l), "x86_amx");
 }
@@ -93,10 +93,10 @@ $fn: llt_parse(ptr m, int64 depth) -> int64 {
     $if (llv_kind(l) == LK_WORD) {
         $var: ptr p <- llv_text(l);
         $var: int64 n <- llv_len(l);
-        $if (n > 1 && load_u8(p) == 105 && llv_isdigit(load_u8(p + 1))) {
+        $if (n > 1 && load_u8(p) == 105 && trl_isdigit(load_u8(p + 1))) {
             $var: int64 w <- 0;
             $var: int64 i <- 1;
-            $while (i < n) { $if (!llv_isdigit(load_u8(p + i)) || w > 100000000) { llv_error(l, LE_UNKNOWN, "not a type:"); } w <- w * 10 + (load_u8(p + i) - 48); i <- i + 1; }
+            $while (i < n) { $if (!trl_isdigit(load_u8(p + i)) || w > 100000000) { llv_error(l, LE_UNKNOWN, "not a type:"); } w <- w * 10 + (load_u8(p + i) - 48); i <- i + 1; }
             $if (w < 1 || w > 8388607) { llv_error(l, LE_TYPE, "an integer width outside the range of LLVM:"); }
             llv_advance(l);
             $ret llt_int(m, w);
@@ -153,7 +153,6 @@ $fn: llt_define(ptr m, int64 id, int64 off) -> void {
     $if (rd(llt_rec(m, def), 0) != LY_STRUCT) { trl_fail(rd(m, LM_TL) as ptr, off, LE_TYPE, "a named type that is not a structure"); }
     mem_copy(r, llt_rec(m, def), LY_REC);
 }
-$fn: llt_round(int64 v, int64 a) -> int64 { $ret (v + a - 1) / a * a; }
 # computes size and alignment; refuses types without a layout
 $fn: llt_layout(ptr m, int64 t, int64 off, int64 depth) -> void {
     $var: ptr tl <- rd(m, LM_TL) as ptr;
@@ -184,12 +183,12 @@ $fn: llt_layout(ptr m, int64 t, int64 off, int64 depth) -> void {
             $var: int64 mt <- rd(rd(r, 24) as ptr, i * 8);
             llt_layout(m, mt, off, depth + 1);
             $var: ptr e <- llt_rec(m, mt);
-            $if (rd(r, 56) == 0) { size <- llt_round(size, rd(e, 48)); $if (rd(e, 48) > al) { al <- rd(e, 48); } }
+            $if (rd(r, 56) == 0) { size <- trl_round(size, rd(e, 48)); $if (rd(e, 48) > al) { al <- rd(e, 48); } }
             size <- size + rd(e, 40);
             $if (size > LLV_MAX_OBJECT) { trl_fail(tl, off, TE_COUNT, "a type above the size limit"); }
             i <- i + 1;
         }
-        size <- llt_round(size, al);
+        size <- trl_round(size, al);
     }
     $else { trl_fail(tl, off, LE_TYPE, "a type without a size (void or opaque) is used by value"); }
     wr(r, 40, size); wr(r, 48, al);
@@ -204,7 +203,7 @@ $fn: llt_member_offset(ptr m, int64 t, int64 i, int64 off) -> int64 {
     $var: int64 k <- 0;
     $while (k <= i) {
         $var: ptr e <- llt_rec(m, rd(rd(r, 24) as ptr, k * 8));
-        $if (rd(r, 56) == 0) { at <- llt_round(at, rd(e, 48)); }
+        $if (rd(r, 56) == 0) { at <- trl_round(at, rd(e, 48)); }
         $if (k == i) { $break; }
         at <- at + rd(e, 40);
         k <- k + 1;

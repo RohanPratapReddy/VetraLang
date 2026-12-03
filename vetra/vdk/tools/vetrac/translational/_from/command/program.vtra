@@ -1,11 +1,12 @@
 # ============================================================================
 # translation lowering: the command line of the lowering program.
-#   <language> <input> -o <output.vbf> [--words <output.words>] [--recipient <hex>]
+#   <language> <input> -o <output.vbf> [--words <output.words>] [--recipient <hex>] [--tree <tree.json>]
+# llvm: the input is the textual module. c: the input is the C source and --tree names the syntax tree made from it.
 # Exit status: 0 when the output was written and verified, 1 when the input was refused (nothing is written), 2 on wrong usage.
 # ============================================================================
 $fn: trl_usage() -> void {
-    out_str(2, "usage: vtra_lower <language> <input> -o <output.vbf> [--words <file>] [--recipient <64 hex digits>]\n");
-    out_str(2, "lowered: llvm\n");
+    out_str(2, "usage: vtra_lower <language> <input> -o <output.vbf> [--words <file>] [--recipient <64 hex digits>] [--tree <tree.json>]\n");
+    out_str(2, "lowered: llvm (textual module), c (source with --tree)\n");
 }
 $fn: trl_language(ptr s) -> int64 {
     $var: int64 n <- str_len(s);
@@ -32,6 +33,7 @@ $fn: trl_run(int64 argc, ptr argv) -> int64 {
     $var: ptr output <- 0 as ptr;
     $var: ptr words <- 0 as ptr;
     $var: ptr recipient <- 0 as ptr;
+    $var: ptr tree <- 0 as ptr;
     $var: int64 i <- 3;
     $while (i < argc) {
         $var: ptr a <- load_i64(argv + i * 8) as ptr;
@@ -41,6 +43,7 @@ $fn: trl_run(int64 argc, ptr argv) -> int64 {
         $if (name_is(a, str_len(a), "-o")) { output <- next; }
         $else $if (name_is(a, str_len(a), "--words")) { words <- next; }
         $else $if (name_is(a, str_len(a), "--recipient")) { recipient <- next; }
+        $else $if (name_is(a, str_len(a), "--tree")) { tree <- next; }
         $else { trl_usage(); $ret 2; }
         i <- i + 2;
     }
@@ -50,17 +53,22 @@ $fn: trl_run(int64 argc, ptr argv) -> int64 {
     wr(tl, TL_LANG, lang);
     wr(tl, TL_PATH, input as int64);
     # only the front ends that exist are routed; every other language is refused here
-    $if (lang != TG_LLVM) { trl_fail_name(tl, 0 - 1, TE_NO_FRONT_END, "there is no lowering for this language yet:", lang_name); }
-    trl_read_input(tl, input, LLV_MAX_INPUT);
+    $if (lang != TG_LLVM && lang != TG_C) { trl_fail_name(tl, 0 - 1, TE_NO_FRONT_END, "there is no lowering for this language yet:", lang_name); }
+    $if ((lang == TG_C) != (tree as int64 != 0)) { trl_usage(); $ret 2; }
+    $var: int64 limit <- LLV_MAX_INPUT;
+    $var: int64 tool <- TG_TOOL_LLVM_DIS;
+    $if (lang == TG_C) { limit <- CF_MAX_SOURCE; tool <- TG_TOOL_CLANG; }
+    trl_read_input(tl, input, limit);
     trl_register_input(tl);
     $if (recipient as int64 != 0) { trl_request_recovery(tl, recipient); }
     $var: ptr vis_out <- arena_alloc(cx, 8);
-    $var: int64 entry <- llv_lower(tl, vis_out);
+    $var: int64 entry <- 0 - 1;
+    $if (lang == TG_C) { entry <- cf_lower(tl, tree, vis_out); } $else { entry <- llv_lower(tl, vis_out); }
     trl_finish(tl, entry);
     # the word form is derived before anything is written, so that a refusal leaves no output behind
     $var: ptr word_data <- 0 as ptr;
     $var: ptr word_len <- arena_alloc(cx, 8);
-    $if (words as int64 != 0) { word_data <- wf_module(tl, rd(vis_out, 0) as ptr, TG_TOOL_LLVM_DIS, word_len); }
+    $if (words as int64 != 0) { word_data <- wf_module(tl, rd(vis_out, 0) as ptr, tool, word_len); }
     trl_write(tl, output, rd(cx, B_FILE) as ptr, rd(cx, B_FLEN));
     $if (words as int64 != 0) { trl_write(tl, words, word_data, rd(word_len, 0)); }
     $ret 0;

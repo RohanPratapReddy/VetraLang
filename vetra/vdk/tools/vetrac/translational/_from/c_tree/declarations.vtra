@@ -1,0 +1,403 @@
+# ============================================================================
+# declarations of the tree: node access, type names, structures, enumerations, static data and constant expressions
+# ============================================================================
+$const: int64 CE_LOCAL <- 1;
+$const: int64 CE_GLOBAL <- 2;
+$const: int64 CE_FUNCTION <- 3;
+$const: int64 CE_CONSTANT <- 4;
+$const: int64 CE_EXTERN <- 5;
+$const: int64 CF_MAX_ENTITIES <- 65536;
+# entity record (40 bytes): 0 kind, 8 type, 16 value (first slot, data offset, function index or constant), 24 extra (slot count or parameter count), 32 node
+$const: int64 CE_REC <- 40;
+
+$fn: cf_kind(ptr f, ptr node, ptr kind) -> bool { $ret js_is(node, "kind", kind); }
+$fn: cf_name_of(ptr f, ptr node, ptr member) -> ptr {
+    $var: ptr len <- arena_alloc(cf_cx(f), 8);
+    $ret js_text(cf_tl(f), node, member, len);
+}
+# a text member that the node must have
+$fn: cf_required(ptr f, ptr node, ptr member) -> ptr {
+    $var: ptr s <- cf_name_of(f, node, member);
+    $if (s as int64 == 0) { cf_broken(f, "a node of the tree lacks a member that its kind has"); }
+    $ret s;
+}
+$fn: cf_kind_text(ptr f, ptr node) -> ptr { $var: ptr k <- cf_name_of(f, node, "kind"); $if (k as int64 == 0) { $ret "empty node"; } $ret k; }
+# the child nodes of a node
+$fn: cf_first(ptr node) -> ptr { $ret js_first(js_get(node, "inner")); }
+$fn: cf_child(ptr f, ptr node, int64 k) -> ptr {
+    $var: ptr c <- cf_first(node);
+    $var: int64 i <- 0;
+    $while (c as int64 != 0 && i < k) { c <- js_next(c); i <- i + 1; }
+    $if (c as int64 == 0) { cf_broken(f, "a node with fewer children than its kind has"); }
+    $ret c;
+}
+$fn: cf_children(ptr node) -> int64 { $var: ptr c <- cf_first(node); $var: int64 n <- 0; $while (c as int64 != 0) { n <- n + 1; c <- js_next(c); } $ret n; }
+# remembers the source position of a node for messages
+$fn: cf_at(ptr f, ptr node) -> void {
+    $var: ptr b <- js_get(js_get(node, "range"), "begin");
+    $var: int64 off <- js_count(b, "offset");
+    $if (off < 0) { off <- js_count(js_get(b, "expansionLoc"), "offset"); }
+    $if (off >= 0 && off <= rd(cf_tl(f), TL_LEN)) { wr(f, CF_AT, off); }
+}
+$fn: cf_is_attribute(ptr f, ptr node) -> bool {
+    $var: ptr k <- cf_kind_text(f, node);
+    $var: int64 n <- str_len(k);
+    $ret n > 4 && mem_eq(k + n - 4, "Attr", 4);
+}
+# attributes that change nothing in the result
+$fn: cf_check_attributes(ptr f, ptr node) -> void {
+    $var: ptr c <- cf_first(node);
+    $while (c as int64 != 0) {
+        $if (cf_is_attribute(f, c)) {
+            $var: ptr k <- cf_kind_text(f, c);
+            $var: int64 n <- str_len(k);
+            $if (!(name_is(k, n, "NoInlineAttr") || name_is(k, n, "AlwaysInlineAttr") || name_is(k, n, "UnusedAttr") || name_is(k, n, "PureAttr") || name_is(k, n, "ConstAttr")
+                || name_is(k, n, "NoThrowAttr") || name_is(k, n, "BuiltinAttr") || name_is(k, n, "FormatAttr") || name_is(k, n, "NonNullAttr") || name_is(k, n, "WarnUnusedResultAttr") || name_is(k, n, "NoReturnAttr"))) {
+                cf_refuse(f, "a declaration attribute", k);
+            }
+        }
+        c <- js_next(c);
+    }
+}
+
+# ---- entities ----
+$fn: cf_entity(ptr f, int64 i) -> ptr { $ret (rd(f, CF_ENTS) + i * CE_REC) as ptr; }
+$fn: cf_new_entity(ptr f, int64 kind, int64 type, int64 value, int64 extra) -> int64 {
+    $var: int64 n <- rd(f, CF_NENTS);
+    $if (n >= CF_MAX_ENTITIES) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "too many declarations"); }
+    $var: ptr r <- cf_entity(f, n);
+    wr(r, 0, kind); wr(r, 8, type); wr(r, 16, value); wr(r, 24, extra); wr(r, 32, 0);
+    wr(f, CF_NENTS, n + 1);
+    $ret n;
+}
+# names of file scope (functions and variables) and declaration identities (locals, statics, enumerators) share one table: identities start with "0x"
+$fn: cf_bind(ptr f, ptr key, int64 e) -> void {
+    $var: ptr t <- rd(f, CF_IDS) as ptr;
+    $var: ptr slot <- nt_slot(t, key, str_len(key));
+    $if (rd(slot, 0) != 0) { wr(slot, 16, e); $ret; }
+    $if (!nt_put(t, key, str_len(key), e)) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "too many declarations"); }
+}
+$fn: cf_lookup(ptr f, ptr key) -> int64 { $ret nt_get(rd(f, CF_IDS) as ptr, key, str_len(key)); }
+
+# ---- structures and type names ----
+$fn: cf_register_record(ptr f, ptr node) -> void {
+    $var: ptr id <- cf_name_of(f, node, "id");
+    $var: ptr name <- cf_name_of(f, node, "name");
+    $var: ptr tags <- rd(f, CF_TAGS) as ptr;
+    $var: int64 t <- 0 - 1;
+    $if (name as int64 != 0) { t <- nt_get(tags, name, str_len(name)); }
+    $if (t < 0) {
+        t <- ct_new(f, CT_RECORD, 0 - 1, 1, 0, 0 - 1, 0);
+        $if (name as int64 != 0 && !nt_put(tags, name, str_len(name), t)) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "too many structures"); }
+    }
+    $if (id as int64 != 0) { nt_put(tags, id, str_len(id), t); }
+    # the layout is made when the structure is first used
+    $if (js_flag(node, "completeDefinition")) { wr(ct_rec(f, t), 24, node as int64); }
+    $var: ptr c <- cf_first(node);
+    $while (c as int64 != 0) { $if (cf_kind(f, c, "RecordDecl")) { cf_register_record(f, c); } c <- js_next(c); }
+}
+$fn: ct_complete(ptr f, int64 t, int64 depth) -> void {
+    $var: ptr r <- ct_rec(f, t);
+    $if (rd(r, 0) != CT_RECORD || rd(r, 8) >= 0) { $ret; }
+    $if (rd(r, 8) == 0 - 2 || depth > 32) { cf_refuse(f, "a structure that contains itself", "struct"); }
+    $var: ptr node <- rd(r, 24) as ptr;
+    $if (node as int64 == 0) { cf_refuse(f, "a value of a structure without a definition", "struct"); }
+    wr(r, 8, 0 - 2);
+    $var: bool is_union <- js_is(node, "tagUsed", "union");
+    cf_check_attributes(f, node);
+    $var: ptr fields <- perm_alloc(cf_cx(f), CF_MAX_FIELDS * FD_REC);
+    $var: int64 n <- 0;
+    $var: int64 size <- 0;
+    $var: int64 al <- 1;
+    $var: int64 unnamed <- 0 - 1;
+    $var: ptr c <- cf_first(node);
+    $while (c as int64 != 0) {
+        $if (cf_kind(f, c, "FieldDecl")) {
+            $if (js_flag(c, "isBitfield")) { cf_refuse(f, "a bit field", cf_name_of(f, c, "name")); }
+            cf_check_attributes(f, c);
+            # a member of an unnamed structure or union has the type of the record declaration just before it
+            $var: int64 ft <- unnamed;
+            $if (!cf_names_unnamed(f, c)) { ft <- ct_of(f, c); }
+            $if (ft < 0) { cf_refuse(f, "a member of an unnamed type of this form", cf_name_of(f, c, "name")); }
+            $if (cf_names_unnamed(f, c)) {
+                $var: ptr full <- cf_name_of(f, js_get(c, "type"), "qualType");
+                nt_put(rd(f, CF_TAGS) as ptr, full, str_len(full), ft);
+                full <- cf_name_of(f, js_get(c, "type"), "desugaredQualType");
+                $if (full as int64 != 0) { nt_put(rd(f, CF_TAGS) as ptr, full, str_len(full), ft); }
+            }
+            ct_complete(f, ft, depth + 1);
+            $var: int64 fs <- ct_size(f, ft);
+            $var: int64 fa <- rd(ct_rec(f, ft), 16);
+            $if (fa > al) { al <- fa; }
+            $var: int64 at <- 0;
+            $if (is_union) { $if (fs > size) { size <- fs; } } $else { at <- trl_round(size, fa); size <- at + fs; }
+            $if (n >= CF_MAX_FIELDS || size > CF_MAX_OBJECT) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "a structure above the size limit"); }
+            wr(fields, n * FD_REC, cf_required(f, c, "id") as int64); wr(fields, n * FD_REC + 8, ft); wr(fields, n * FD_REC + 16, at);
+            n <- n + 1;
+        } $else $if (cf_kind(f, c, "RecordDecl")) {
+            $var: ptr id <- cf_name_of(f, c, "id");
+            $if (js_get(c, "name") as int64 == 0 && id as int64 != 0) { unnamed <- nt_get(rd(f, CF_TAGS) as ptr, id, str_len(id)); }
+        } $else $if (!cf_kind(f, c, "IndirectFieldDecl") && !cf_is_attribute(f, c) && !cf_kind(f, c, "FullComment")) { cf_refuse(f, "a member declaration", cf_kind_text(f, c)); }
+        c <- js_next(c);
+    }
+    wr(r, 8, trl_round(size, al)); wr(r, 16, al); wr(r, 24, fields as int64); wr(r, 32, n);
+}
+# whether the type of a member is spelled as an unnamed record (not an array or pointer of one)
+$fn: cf_names_unnamed(ptr f, ptr node) -> bool {
+    $var: ptr s <- cf_name_of(f, js_get(node, "type"), "qualType");
+    $if (s as int64 == 0) { $ret false; }
+    $var: int64 n <- str_len(s);
+    $if (n < 2 || load_u8(s + n - 1) != 41) { $ret false; }
+    $ret trl_contains(s, n, "(unnamed ") || trl_contains(s, n, "(anonymous ");
+}
+# the type that a type name stands for; the entry of the table is the typedef node
+$fn: ct_alias(ptr f, ptr name, int64 len, int64 depth) -> int64 {
+    $var: int64 at <- nt_get(rd(f, CF_ALIASES) as ptr, name, len);
+    $if (at < 0) { $ret 0 - 1; }
+    $var: ptr node <- at as ptr;
+    # a name given to an unnamed structure refers to it by identity
+    $var: ptr c <- cf_first(node);
+    $var: int64 k <- 0;
+    $while (c as int64 != 0 && k < 4) {
+        $var: ptr d <- cf_name_of(f, js_get(c, "decl"), "id");
+        $if (d as int64 != 0) { $var: int64 t <- nt_get(rd(f, CF_TAGS) as ptr, d, str_len(d)); $if (t >= 0 && js_is(js_get(c, "decl"), "name", "")) { $ret t; } }
+        c <- cf_first(c);
+        k <- k + 1;
+    }
+    $var: ptr ty <- js_get(node, "type");
+    $var: ptr s <- cf_name_of(f, ty, "desugaredQualType");
+    $if (s as int64 == 0) { s <- cf_name_of(f, ty, "qualType"); }
+    $if (s as int64 == 0) { cf_broken(f, "a type name without a type"); }
+    $ret ct_parse(f, s, depth + 1);
+}
+
+# ---- constant expressions ----
+# reduces v to the canonical form of a value of type t
+$fn: cf_fit(ptr f, int64 t, int64 v) -> int64 {
+    $if (ct_kind(f, t) == CT_BOOL) { $if (v != 0) { $ret 1; } $ret 0; }
+    $var: int64 bits <- ct_size(f, t) * 8;
+    $if (bits >= 64) { $ret v; }
+    $if (rd(ct_rec(f, t), 40) == 1) { $ret (v <&s (64 - bits)) >&s (64 - bits); }
+    $ret v & ((1 <&s bits) - 1);
+}
+$fn: cf_literal_integer(ptr f, ptr node) -> int64 {
+    $var: ptr v <- js_get(node, "value");
+    $if (v as int64 == 0) { cf_broken(f, "a literal without a value"); }
+    $var: ptr s <- rd(v, 8) as ptr;
+    $var: int64 n <- rd(v, 16);
+    $var: int64 i <- 0;
+    $var: int64 neg <- 0;
+    $if (n > 0 && load_u8(s) == 45) { neg <- 1; i <- 1; }
+    $if (n - i < 1 || n - i > 20) { cf_refuse(f, "an integer literal above 64 bits", "literal"); }
+    $var: uint64 x <- 0;
+    $while (i < n) {
+        $var: int64 d <- load_u8(s + i) - 48;
+        $if (d < 0 || d > 9 || x > (1844674407370955161 as uint64) || (x == (1844674407370955161 as uint64) && d > 5)) { cf_refuse(f, "an integer literal above 64 bits", "literal"); }
+        x <- x * 10 + (d as uint64);
+        i <- i + 1;
+    }
+    $if (neg == 1) { $ret 0 - (x as int64); }
+    $ret x as int64;
+}
+$fn: cf_constant(ptr f, ptr node, int64 depth) -> int64 {
+    cf_at(f, node);
+    $if (depth > 64) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_NESTING, "a constant expression nested too deeply"); }
+    $var: ptr k <- cf_kind_text(f, node);
+    $var: int64 n <- str_len(k);
+    $if (name_is(k, n, "IntegerLiteral") || name_is(k, n, "CharacterLiteral")) { $ret cf_fit(f, ct_of(f, node), cf_literal_integer(f, node)); }
+    $if (name_is(k, n, "ConstantExpr")) { $if (js_get(node, "value") as int64 != 0) { $ret cf_fit(f, ct_of(f, node), cf_literal_integer(f, node)); } $ret cf_constant(f, cf_child(f, node, 0), depth + 1); }
+    $if (name_is(k, n, "ParenExpr")) { $ret cf_constant(f, cf_child(f, node, 0), depth + 1); }
+    $if (name_is(k, n, "ImplicitCastExpr") || name_is(k, n, "CStyleCastExpr")) {
+        $if (!js_is(node, "castKind", "IntegralCast") && !js_is(node, "castKind", "NoOp") && !js_is(node, "castKind", "IntegralToBoolean")) { cf_refuse(f, "a conversion in a constant expression", cf_required(f, node, "castKind")); }
+        $ret cf_fit(f, ct_of(f, node), cf_constant(f, cf_child(f, node, 0), depth + 1));
+    }
+    $if (name_is(k, n, "DeclRefExpr")) {
+        $var: int64 e <- cf_lookup(f, cf_required(f, js_get(node, "referencedDecl"), "id"));
+        $if (e >= 0 && rd(cf_entity(f, e), 0) == CE_CONSTANT) { $ret cf_fit(f, ct_of(f, node), rd(cf_entity(f, e), 16)); }
+        cf_refuse(f, "a name in a constant expression", cf_name_of(f, js_get(node, "referencedDecl"), "name"));
+    }
+    $if (name_is(k, n, "UnaryExprOrTypeTraitExpr")) { $ret cf_type_trait(f, node); }
+    $if (name_is(k, n, "UnaryOperator")) {
+        $var: int64 v <- cf_constant(f, cf_child(f, node, 0), depth + 1);
+        $if (js_is(node, "opcode", "-")) { $ret cf_fit(f, ct_of(f, node), 0 - v); }
+        $if (js_is(node, "opcode", "~")) { $ret cf_fit(f, ct_of(f, node), v ^ (0 - 1)); }
+        $if (js_is(node, "opcode", "+")) { $ret v; }
+    }
+    $if (name_is(k, n, "BinaryOperator")) {
+        $var: int64 a <- cf_constant(f, cf_child(f, node, 0), depth + 1);
+        $var: int64 b <- cf_constant(f, cf_child(f, node, 1), depth + 1);
+        $var: int64 t <- ct_of(f, node);
+        $if (js_is(node, "opcode", "+")) { $ret cf_fit(f, t, a + b); }
+        $if (js_is(node, "opcode", "-")) { $ret cf_fit(f, t, a - b); }
+        $if (js_is(node, "opcode", "*")) { $ret cf_fit(f, t, a * b); }
+        $if (js_is(node, "opcode", "|")) { $ret cf_fit(f, t, a | b); }
+        $if (js_is(node, "opcode", "&")) { $ret cf_fit(f, t, a & b); }
+        $if (js_is(node, "opcode", "^")) { $ret cf_fit(f, t, a ^ b); }
+        $if (js_is(node, "opcode", "<<") && b >= 0 && b < 64) { $ret cf_fit(f, t, a <&s b); }
+    }
+    cf_refuse(f, "a constant expression of this form", k);
+    $ret 0;
+}
+$fn: cf_type_trait(ptr f, ptr node) -> int64 {
+    $var: int64 t <- 0;
+    $if (js_get(node, "argType") as int64 != 0) { t <- ct_of_member(f, node, "argType"); }
+    $else { t <- ct_of(f, cf_child(f, node, 0)); }
+    ct_complete(f, t, 0);
+    $if (js_is(node, "name", "sizeof")) { $ret ct_size(f, t); }
+    $if (js_is(node, "name", "alignof") || js_is(node, "name", "_Alignof") || js_is(node, "name", "__alignof")) { ct_size(f, t); $ret rd(ct_rec(f, t), 16); }
+    cf_refuse(f, "a type query", cf_name_of(f, node, "name"));
+    $ret 0;
+}
+$fn: cf_literal_float(ptr f, ptr node, int64 t) -> int64 {
+    $var: ptr len <- arena_alloc(cf_cx(f), 8);
+    $var: ptr s <- js_text(cf_tl(f), node, "value", len);
+    $if (s as int64 == 0 || rd(len, 0) < 1 || rd(len, 0) > 128 || !trl_isdigit(load_u8(s))) { cf_refuse(f, "a floating literal of this form", "literal"); }
+    $var: int64 fmt <- 64;
+    $if (ct_kind(f, t) == CT_FLOAT) { fmt <- 32; }
+    $ret dec_to_float_bits(cf_cx(f), s, rd(len, 0), fmt);
+}
+
+# ---- string literals: the value is the spelling in quotes, with C escapes ----
+# writes the bytes of the literal into the data image at `at`, at most room bytes
+$fn: cf_string_bytes(ptr f, ptr node, int64 at, int64 room) -> void {
+    $var: ptr len <- arena_alloc(cf_cx(f), 8);
+    $var: ptr s <- js_text(cf_tl(f), node, "value", len);
+    $var: int64 n <- rd(len, 0);
+    $if (s as int64 == 0 || n < 2 || load_u8(s) != 34 || load_u8(s + n - 1) != 34) { cf_refuse(f, "a wide or Unicode string literal", "string"); }
+    $var: ptr cx <- cf_cx(f);
+    $var: int64 i <- 1;
+    $var: int64 k <- 0;
+    $while (i < n - 1) {
+        $var: int64 c <- load_u8(s + i);
+        i <- i + 1;
+        $if (c == 92) {
+            c <- load_u8(s + i);
+            i <- i + 1;
+            $if (c == 110) { c <- 10; } $else $if (c == 116) { c <- 9; } $else $if (c == 114) { c <- 13; } $else $if (c == 97) { c <- 7; } $else $if (c == 98) { c <- 8; } $else $if (c == 102) { c <- 12; } $else $if (c == 118) { c <- 11; }
+            $else $if (c >= 48 && c <= 55) {
+                $var: int64 v <- c - 48;
+                $var: int64 q <- 1;
+                $while (q < 3 && i < n - 1 && load_u8(s + i) >= 48 && load_u8(s + i) <= 55) { v <- v * 8 + load_u8(s + i) - 48; i <- i + 1; q <- q + 1; }
+                c <- v;
+            }
+            $else $if (!(c == 34 || c == 92 || c == 39 || c == 63)) { cf_refuse(f, "an escape in a string literal", "string"); }
+        }
+        $if (k < room && c != 0) { cf_put(f, at + k, c, 1); }
+        k <- k + 1;
+    }
+}
+# room in the data image
+$fn: cf_data(ptr f, int64 size, int64 al) -> int64 {
+    $var: ptr cx <- cf_cx(f);
+    $if (al < 1 || al > 16) { cf_refuse(f, "an object aligned above 16 bytes", "alignment"); }
+    $var: int64 at <- trl_round(rd(cx, Y_GSIZE), al);
+    $var: int64 s <- size;
+    $if (s < 1) { s <- 1; }
+    $if (at + s > TRL_MAX_DATA) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "the static data is above the size limit"); }
+    $if (rd(cx, Y_GDATA) == 0) { wr(cx, Y_GDATA, perm_alloc(cx, G_CAP) as int64); }
+    wr(cx, Y_GSIZE, at + s);
+    $ret at;
+}
+$fn: cf_put(ptr f, int64 at, int64 v, int64 n) -> void {
+    $var: ptr cx <- cf_cx(f);
+    put_le(rd(cx, Y_GDATA) as ptr + at, v, n);
+    $if (at + n > rd(cx, Y_GINIT)) { wr(cx, Y_GINIT, at + n); }
+}
+# the values of an initialiser list: either its children or, when the tree names a filler for the rest, the entries after it
+$fn: cf_list_first(ptr node) -> ptr {
+    $var: ptr fill <- js_get(node, "array_filler");
+    $if (fill as int64 != 0) { $var: ptr c <- js_first(fill); $if (c as int64 != 0) { $ret js_next(c); } $ret c; }
+    $ret cf_first(node);
+}
+$fn: cf_field(ptr f, int64 t, int64 i) -> ptr { $ret (rd(ct_rec(f, t), 24) + i * FD_REC) as ptr; }
+# a static initialiser of an object of type t at data offset at
+$fn: cf_static_value(ptr f, int64 t, ptr node, int64 at, int64 depth) -> void {
+    cf_at(f, node);
+    $if (depth > 32) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_NESTING, "an initialiser nested too deeply"); }
+    ct_complete(f, t, 0);
+    $var: int64 k <- ct_kind(f, t);
+    $if (cf_kind(f, node, "ImplicitValueInitExpr")) { $ret; }
+    $if (k == CT_ARRAY && cf_kind(f, node, "StringLiteral")) { cf_string_bytes(f, node, at, ct_size(f, t)); $ret; }
+    $if (cf_kind(f, node, "InitListExpr")) {
+        $var: ptr c <- cf_list_first(node);
+        $var: int64 i <- 0;
+        $while (c as int64 != 0) {
+            $if (k == CT_ARRAY) {
+                $var: int64 e <- rd(ct_rec(f, t), 24);
+                $if (i >= rd(ct_rec(f, t), 32)) { cf_broken(f, "more initialisers than elements"); }
+                cf_static_value(f, e, c, at + i * ct_size(f, e), depth + 1);
+            } $else $if (k == CT_RECORD && js_get(node, "field") as int64 == 0) {
+                $if (i >= rd(ct_rec(f, t), 32)) { cf_broken(f, "more initialisers than members"); }
+                cf_static_value(f, rd(cf_field(f, t, i), 8), c, at + rd(cf_field(f, t, i), 16), depth + 1);
+            } $else $if (k == CT_RECORD) {
+                cf_static_value(f, ct_of(f, c), c, at, depth + 1);
+            } $else { cf_static_value(f, t, c, at, depth + 1); }
+            c <- js_next(c);
+            i <- i + 1;
+        }
+        $ret;
+    }
+    $if (k == CT_INT || k == CT_BOOL) { $var: int64 v <- cf_fit(f, t, cf_constant(f, node, 0)); $if (v != 0) { cf_put(f, at, v, ct_size(f, t)); } $ret; }
+    $if (k == CT_FLOAT || k == CT_DOUBLE) {
+        $var: ptr x <- node;
+        $var: int64 neg <- 0;
+        $loop {
+            $if (cf_kind(f, x, "ParenExpr") || (cf_kind(f, x, "ImplicitCastExpr") && js_is(x, "castKind", "NoOp"))) { x <- cf_child(f, x, 0); $continue; }
+            $if (cf_kind(f, x, "UnaryOperator") && js_is(x, "opcode", "-")) { neg <- 1 - neg; x <- cf_child(f, x, 0); $continue; }
+            $break;
+        }
+        $if (!cf_kind(f, x, "FloatingLiteral") || ct_of(f, x) != t) { cf_refuse(f, "a floating initialiser that is not a literal of the type", cf_kind_text(f, x)); }
+        $var: int64 bits <- cf_literal_float(f, x, t);
+        $if (neg == 1) { bits <- bits ^ (1 <&s (ct_size(f, t) * 8 - 1)); }
+        cf_put(f, at, bits, ct_size(f, t));
+        $ret;
+    }
+    $if (k == CT_POINTER && cf_kind(f, node, "ImplicitCastExpr") && js_is(node, "castKind", "NullToPointer")) { $ret; }
+    cf_refuse(f, "an address or computed value in a static initialiser", cf_kind_text(f, node));
+}
+# the initialiser of a variable declaration, or null
+$fn: cf_initialiser(ptr f, ptr node) -> ptr {
+    $if (js_get(node, "init") as int64 == 0) { $ret 0 as ptr; }
+    $var: ptr c <- cf_first(node);
+    $while (c as int64 != 0) { $if (!cf_is_attribute(f, c) && !cf_kind(f, c, "FullComment")) { $ret c; } c <- js_next(c); }
+    cf_broken(f, "an initialised variable without an initialiser");
+    $ret 0 as ptr;
+}
+# a variable with static storage: returns its entity
+$fn: cf_static_variable(ptr f, ptr node, int64 previous) -> int64 {
+    cf_at(f, node);
+    cf_check_attributes(f, node);
+    $if (js_get(node, "tls") as int64 != 0) { cf_refuse(f, "a thread local variable", cf_name_of(f, node, "name")); }
+    $var: int64 t <- ct_of(f, node);
+    ct_complete(f, t, 0);
+    $var: int64 e <- previous;
+    $if (e < 0 || rd(cf_entity(f, e), 0) != CE_GLOBAL) { e <- cf_new_entity(f, CE_GLOBAL, t, cf_data(f, ct_size(f, t), rd(ct_rec(f, t), 16)), 0); }
+    $var: ptr init <- cf_initialiser(f, node);
+    $if (init as int64 != 0) { cf_static_value(f, t, init, rd(cf_entity(f, e), 16), 0); }
+    $ret e;
+}
+$fn: cf_enumeration(ptr f, ptr node) -> void {
+    $var: int64 next <- 0;
+    $var: ptr c <- cf_first(node);
+    $while (c as int64 != 0) {
+        $if (cf_kind(f, c, "EnumConstantDecl")) {
+            $var: ptr x <- cf_first(c);
+            $while (x as int64 != 0 && (cf_is_attribute(f, x) || cf_kind(f, x, "FullComment"))) { x <- js_next(x); }
+            $if (x as int64 != 0) { next <- cf_constant(f, x, 0); }
+            cf_bind(f, cf_required(f, c, "id"), cf_new_entity(f, CE_CONSTANT, CI_INT, next, 0));
+            next <- next + 1;
+        }
+        c <- js_next(c);
+    }
+}
+# a declaration that only introduces types or constants
+$fn: cf_type_declaration(ptr f, ptr node) -> bool {
+    $if (cf_kind(f, node, "RecordDecl")) { cf_register_record(f, node); $ret true; }
+    $if (cf_kind(f, node, "EnumDecl")) { $if (!js_flag(node, "isImplicit")) { cf_enumeration(f, node); } $ret true; }
+    $if (cf_kind(f, node, "TypedefDecl")) {
+        $var: ptr name <- cf_name_of(f, node, "name");
+        $if (name as int64 != 0) { $var: ptr slot <- nt_slot(rd(f, CF_ALIASES) as ptr, name, str_len(name)); $if (rd(slot, 0) == 0) { nt_put(rd(f, CF_ALIASES) as ptr, name, str_len(name), node as int64); } }
+        $ret true;
+    }
+    $ret cf_kind(f, node, "StaticAssertDecl") || cf_kind(f, node, "EmptyDecl") || cf_kind(f, node, "FullComment");
+}

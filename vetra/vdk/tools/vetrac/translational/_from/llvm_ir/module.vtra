@@ -6,7 +6,6 @@ $const: int64 GK_DECL <- 2;
 $const: int64 GK_DATA <- 3;
 $const: int64 GK_EXTERN_DATA <- 4;
 $const: int64 LLV_MAX_GLOBALS <- 16384;
-$const: int64 LLV_MAX_DATA <- 16777216;
 # global record (96 bytes): 0 kind, 8 name, 16 length, 24 function index or data offset, 32 return type or value type, 40 token position of the body '{',
 # 48 parameter count, 56 visible outside, 64 parameter types, 72 variadic, 80 parameter name tokens (token positions, -1 unnamed), 88 source offset
 $const: int64 LG_REC <- 96;
@@ -104,8 +103,8 @@ $fn: llm_bytes(ptr m, int64 t, int64 at) -> void {
         $if (c == 92) {
             $if (i + 1 < n && load_u8(p + i + 1) == 92) { i <- i + 2; }
             $else {
-                $if (i + 2 >= n || !llv_ishex(load_u8(p + i + 1)) || !llv_ishex(load_u8(p + i + 2))) { llv_error(l, LE_UNKNOWN, "a bad escape in a byte string:"); }
-                c <- llv_ishexd(load_u8(p + i + 1)) * 16 + llv_ishexd(load_u8(p + i + 2)); i <- i + 3;
+                $if (i + 2 >= n || !trl_ishex(load_u8(p + i + 1)) || !trl_ishex(load_u8(p + i + 2))) { llv_error(l, LE_UNKNOWN, "a bad escape in a byte string:"); }
+                c <- trl_ishexd(load_u8(p + i + 1)) * 16 + trl_ishexd(load_u8(p + i + 2)); i <- i + 3;
             }
         } $else { i <- i + 1; }
         $if (k >= rd(r, 8)) { trl_fail(tl, llv_off(l), LE_INVALID, "a byte string longer than its array"); }
@@ -204,9 +203,9 @@ $fn: llm_variable(ptr m) -> void {
         $else { llv_advance(l); }
     }
     $if (al > 16 || al < 1 || (al & (al - 1)) != 0) { trl_report(tl, off, LE_GLOBAL, "an alignment above 16 on", name, len); }
-    $var: int64 at <- llt_round(rd(cx, Y_GSIZE), al);
-    $if (at + size > LLV_MAX_DATA) { trl_fail(tl, off, TE_COUNT, "the global variables are above the size limit"); }
-    $if (rd(cx, Y_GDATA) == 0) { wr(cx, Y_GDATA, perm_alloc(cx, LLV_MAX_DATA + 64) as int64); }
+    $var: int64 at <- trl_round(rd(cx, Y_GSIZE), al);
+    $if (at + size > TRL_MAX_DATA) { trl_fail(tl, off, TE_COUNT, "the global variables are above the size limit"); }
+    $if (rd(cx, Y_GDATA) == 0) { wr(cx, Y_GDATA, perm_alloc(cx, TRL_MAX_DATA + 64) as int64); }
     $var: int64 sz <- size;
     $if (sz == 0) { sz <- 1; }
     wr(cx, Y_GSIZE, at + sz);
@@ -310,7 +309,7 @@ $fn: llm_module(ptr m) -> void {
         $else $if (llv_eat_word(l, "target")) {
             $if (llv_eat_word(l, "triple")) {
                 llv_expect_punct(l, 61);
-                $if (llv_kind(l) != LK_STRING || llv_len(l) < 15 || !mem_eq(llv_text(l), "x86_64-", 7) || !llm_contains(llv_text(l), llv_len(l), "-linux")) { llv_error(l, LE_TARGET, "only x86-64 Linux triples are lowered, not"); }
+                $if (llv_kind(l) != LK_STRING || llv_len(l) < 15 || !mem_eq(llv_text(l), "x86_64-", 7) || !trl_contains(llv_text(l), llv_len(l), "-linux")) { llv_error(l, LE_TARGET, "only x86-64 Linux triples are lowered, not"); }
                 saw_triple <- 1;
             } $else {
                 llv_expect_word(l, "datalayout");
@@ -346,12 +345,6 @@ $fn: llm_module(ptr m) -> void {
     }
     $if (saw_triple == 0) { trl_fail(tl, 0 - 1, LE_TARGET, "the module names no target triple"); }
     $if (saw_layout == 0) { trl_fail(tl, 0 - 1, LE_LAYOUT, "the module names no data layout"); }
-}
-$fn: llm_contains(ptr p, int64 n, ptr lit) -> bool {
-    $var: int64 k <- str_len(lit);
-    $var: int64 i <- 0;
-    $while (i + k <= n) { $if (mem_eq(p + i, lit, k)) { $ret true; } i <- i + 1; }
-    $ret false;
 }
 # a metadata definition is data for debuggers and optimisers: passed over (brackets may continue over lines)
 $fn: llm_metadata(ptr m) -> void {

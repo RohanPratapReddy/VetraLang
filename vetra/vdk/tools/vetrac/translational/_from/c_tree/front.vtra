@@ -1,0 +1,166 @@
+# ============================================================================
+# C front end: the JSON tree of one translation unit (c_tree/provide_tree.sh) and the C source it was made from. The source is what
+# diagnostics point into and what recovery records; the tree is what is lowered.
+# ============================================================================
+$const: int64 CF_MAX_SOURCE <- 4194304;
+
+# the body of a function definition, or null for a declaration
+$fn: cf_function_body(ptr f, ptr node) -> ptr {
+    $var: ptr c <- cf_first(node);
+    $while (c as int64 != 0) { $if (cf_kind(f, c, "CompoundStmt")) { $ret c; } c <- js_next(c); }
+    $ret 0 as ptr;
+}
+# the name of a definition must stand in the source at the offset that the tree gives: functions made by macros or found in headers are refused
+$fn: cf_check_origin(ptr f, ptr node, ptr name) -> int64 {
+    $var: ptr tl <- cf_tl(f);
+    $var: ptr loc <- js_get(node, "loc");
+    $var: int64 off <- js_count(loc, "offset");
+    $var: int64 n <- str_len(name);
+    $if (off < 0 || js_get(loc, "includedFrom") as int64 != 0) { cf_refuse(f, "a function definition that does not stand in the source itself (a macro or a header)", name); }
+    $if (off + n > rd(tl, TL_LEN) || !mem_eq(rd(tl, TL_SRC) as ptr + off, name, n)) { cf_refuse(f, "a tree that does not belong to this source, at the function", name); }
+    $ret off;
+}
+$fn: cf_parameters(ptr f, ptr node, ptr list) -> int64 {
+    $var: int64 n <- 0;
+    $var: ptr c <- cf_first(node);
+    $while (c as int64 != 0) {
+        $if (cf_kind(f, c, "ParmVarDecl")) {
+            $if (n >= MAX_PARAMS) { cf_refuse(f, "more parameters than a function may have in", cf_name_of(f, node, "name")); }
+            wr(list, n * 8, c as int64); n <- n + 1;
+        }
+        c <- js_next(c);
+    }
+    $ret n;
+}
+# the result type of a function: the spelling of the function type up to its parameter list
+$fn: cf_result_type(ptr f, ptr node) -> int64 {
+    $var: ptr ty <- js_get(node, "type");
+    $var: ptr s <- cf_name_of(f, ty, "desugaredQualType");
+    $if (s as int64 == 0) { s <- cf_name_of(f, ty, "qualType"); }
+    $if (s as int64 == 0) { cf_broken(f, "a function without a type"); }
+    $var: int64 n <- str_len(s);
+    $var: int64 i <- 0;
+    $while (i < n && load_u8(s + i) != 40) { i <- i + 1; }
+    $if (i == n || (i + 1 < n && load_u8(s + i + 1) == 42)) { cf_refuse(f, "a function type of this form", s); }
+    $var: int64 k <- i;
+    $while (k < n) { $if (k + 2 < n && load_u8(s + k) == 46 && load_u8(s + k + 1) == 46 && load_u8(s + k + 2) == 46) { cf_refuse(f, "a variadic function", s); } k <- k + 1; }
+    $var: ptr head <- perm_alloc(cf_cx(f), i + 1);
+    mem_copy(head, s, i);
+    store_u8(head + i, 0);
+    $ret ct_parse(f, head, 0);
+}
+$fn: cf_declare_function(ptr f, ptr node, ptr vis) -> void {
+    cf_at(f, node);
+    $var: ptr tl <- cf_tl(f);
+    $var: ptr cx <- cf_cx(f);
+    $var: ptr name <- cf_required(f, node, "name");
+    $var: int64 off <- cf_check_origin(f, node, name);
+    wr(f, CF_AT, off);
+    cf_check_attributes(f, node);
+    $var: int64 rt <- cf_result_type(f, node);
+    $var: ptr list <- arena_alloc(cx, MAX_PARAMS * 8);
+    $var: int64 np <- cf_parameters(f, node, list);
+    $var: int64 exported <- 1;
+    $if (js_is(node, "storageClass", "static")) { exported <- 0; }
+    $var: ptr as_name <- name;
+    $if (name_is(name, str_len(name), "main")) { as_name <- "main.lowered_body"; exported <- 0; }
+    $var: int64 fi <- trl_declare(tl, as_name, str_len(as_name), off, ct_mach(f, rt), np);
+    store_u8(vis + fi, exported as uint8);
+    $var: int64 i <- 0;
+    $while (i < np) { $var: ptr p <- rd(list, i * 8) as ptr; cf_at(f, p); trl_param(tl, fi, i, ct_mach(f, ct_of(f, p))); i <- i + 1; }
+    $var: int64 e <- cf_new_entity(f, CE_FUNCTION, rt, fi, np);
+    wr(cf_entity(f, e), 32, node as int64);
+    cf_bind(f, name, e);
+}
+$fn: cf_define_function(ptr f, int64 e) -> void {
+    $var: ptr tl <- cf_tl(f);
+    $var: ptr cx <- cf_cx(f);
+    $var: ptr r <- cf_entity(f, e);
+    $var: ptr node <- rd(r, 32) as ptr;
+    $var: int64 fi <- rd(r, 16);
+    cf_at(f, node);
+    $var: int64 mark <- trl_body_begin(tl, fi);
+    $var: int64 rm <- ct_mach(f, rd(r, 8));
+    wr(f, CF_RET, rm); wr(f, CF_DEAD, 0); wr(f, CF_BREAK, 0); wr(f, CF_CONTINUE, 0);
+    $var: ptr list <- arena_alloc(cx, MAX_PARAMS * 8);
+    $var: int64 np <- cf_parameters(f, node, list);
+    $var: int64 i <- 0;
+    $while (i < np) {
+        $var: ptr p <- rd(list, i * 8) as ptr;
+        $var: int64 t <- ct_of(f, p);
+        $var: int64 pe <- cf_local(f, p, t);
+        $var: int64 v <- em_load_slot(f, ct_mach(f, t), i);
+        $var: int64 a <- cf_address_of_entity(f, pe);
+        em_emit(f, VO_MEMZERO, 0, a, 0, rd(cf_entity(f, pe), 24) * 8);
+        cf_store(f, a, t, v);
+        i <- i + 1;
+    }
+    cf_statement(f, cf_function_body(f, node));
+    $if (rd(f, CF_DEAD) == 0) {
+        # reaching the end: main returns zero by definition; elsewhere the value is undefined unless the function returns nothing
+        $if (rm == T_VOID) { em_emit(f, VO_RET, T_VOID, 0, 0, 0); }
+        $else { em_emit(f, VO_RET, rm, em_const(f, rm, 0), 0, 0); }
+    }
+    trl_body_end(tl, fi, mark);
+}
+$fn: cf_entry(ptr f, int64 e) -> int64 {
+    $var: ptr r <- cf_entity(f, e);
+    $var: ptr cx <- cf_cx(f);
+    $var: ptr fr <- fn_rec(cx, rd(r, 16));
+    $var: int64 np <- rd(r, 24);
+    $var: int64 rm <- ct_mach(f, rd(r, 8));
+    $if (np != 0 && !(np == 2 && fn_ptype(fr, 0) == T_I32 && fn_ptype(fr, 1) == T_PTR)) { cf_refuse(f, "a program entry function with these parameters", "main"); }
+    $if (rm != T_I32) { cf_refuse(f, "a program entry function whose result is not int", "main"); }
+    $ret trl_entry(cf_tl(f), rd(r, 16), np, rm, rd(fr, 104));
+}
+# lowers the unit; vis_out receives the address of one byte per function. Returns the entry function or -1.
+$fn: cf_lower(ptr tl, ptr tree_path, ptr vis_out) -> int64 {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: ptr root <- js_load(tl, tree_path);
+    $var: ptr f <- arena_alloc(cx, CF_SIZE);
+    wr(f, CF_TL, tl as int64); wr(f, EM_TL, tl as int64); wr(f, EM_CX, cx as int64);
+    wr(f, CF_TYPES, perm_alloc(cx, CF_MAX_TYPES * TY_C_REC) as int64);
+    wr(f, CF_IDS, nt_new(cx, CF_MAX_ENTITIES * 4) as int64);
+    wr(f, CF_ENTS, perm_alloc(cx, CF_MAX_ENTITIES * CE_REC) as int64);
+    wr(f, CF_TAGS, nt_new(cx, 32768) as int64);
+    wr(f, CF_ALIASES, nt_new(cx, 32768) as int64);
+    ct_init(f);
+    $if (!cf_kind(f, root, "TranslationUnitDecl")) { trl_fail(tl, 0 - 1, TE_SYNTAX, "the file is not the syntax tree of a translation unit"); }
+    $var: ptr vis <- perm_alloc(cx, TRL_MAX_FUNCTIONS + 8);
+    $var: ptr defined <- arena_alloc(cx, TRL_MAX_FUNCTIONS * 8 + 8);
+    $var: int64 nd <- 0;
+    $var: ptr c <- cf_first(root);
+    $while (c as int64 != 0) {
+        $if (!js_flag(c, "isImplicit")) {
+            cf_at(f, c);
+            $if (cf_kind(f, c, "FunctionDecl")) {
+                $if (cf_function_body(f, c) as int64 != 0) {
+                    cf_declare_function(f, c, vis);
+                    wr(defined, nd * 8, rd(f, CF_NENTS) - 1);
+                    nd <- nd + 1;
+                }
+            } $else $if (cf_kind(f, c, "VarDecl")) {
+                # declarations without a definition are taken only when they are used, and then refused
+                $if (!(js_is(c, "storageClass", "extern") && js_get(c, "init") as int64 == 0)) {
+                    $var: ptr name <- cf_required(f, c, "name");
+                    $var: int64 e <- cf_static_variable(f, c, cf_lookup(f, name));
+                    cf_bind(f, name, e);
+                    cf_bind(f, cf_required(f, c, "id"), e);
+                }
+            } $else $if (!cf_type_declaration(f, c)) { cf_refuse(f, "a declaration at file scope", cf_kind_text(f, c)); }
+        }
+        c <- js_next(c);
+    }
+    $var: int64 entry_entity <- 0 - 1;
+    $var: int64 i <- 0;
+    $while (i < nd) {
+        $var: int64 e <- rd(defined, i * 8);
+        cf_define_function(f, e);
+        $if (js_is(rd(cf_entity(f, e), 32) as ptr, "name", "main")) { entry_entity <- e; }
+        i <- i + 1;
+    }
+    $var: int64 entry <- 0 - 1;
+    $if (entry_entity >= 0) { entry <- cf_entry(f, entry_entity); store_u8(vis + entry, 1); }
+    wr(vis_out, 0, vis as int64);
+    $ret entry;
+}

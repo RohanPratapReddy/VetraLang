@@ -1,0 +1,197 @@
+# ============================================================================
+# bounded JSON reader for the syntax tree that clang prints. Untrusted input: size, node count and nesting depth are limited.
+# ============================================================================
+$const: int64 JS_OBJECT <- 1;
+$const: int64 JS_ARRAY <- 2;
+$const: int64 JS_STRING <- 3;
+$const: int64 JS_NUMBER <- 4;
+$const: int64 JS_TRUE <- 5;
+$const: int64 JS_FALSE <- 6;
+$const: int64 JS_NULL <- 7;
+$const: int64 JS_MAX_INPUT <- 33554432;
+$const: int64 JS_MAX_NODES <- 2097152;
+$const: int64 JS_MAX_DEPTH <- 512;
+# node (48 bytes): 0 kind, 8 text, 16 length (raw, still escaped), 24 first child, 32 next sibling, 40 key (address of the quoted key's text) | key length <<48
+$const: int64 JN_REC <- 48;
+# reader: 0 tl, 8 text, 16 length, 24 position, 32 nodes, 40 count
+$const: int64 JR_SIZE <- 64;
+
+$fn: js_bad(ptr r, ptr msg) -> void {
+    $var: ptr tl <- rd(r, 0) as ptr;
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    out_str(2, "vtra_lower: syntax tree, byte "); out_dec(cx, 2, rd(r, 24)); out_str(2, ": ");
+    trl_fail(tl, 0 - 1, TE_SYNTAX, msg);
+}
+$fn: js_space(ptr r) -> void {
+    $var: ptr s <- rd(r, 8) as ptr;
+    $var: int64 p <- rd(r, 24);
+    $while (p < rd(r, 16)) { $var: int64 c <- load_u8(s + p); $if (c != 32 && c != 10 && c != 9 && c != 13) { $break; } p <- p + 1; }
+    wr(r, 24, p);
+}
+$fn: js_peek(ptr r) -> int64 { js_space(r); $if (rd(r, 24) >= rd(r, 16)) { $ret 0; } $ret load_u8(rd(r, 8) as ptr + rd(r, 24)); }
+$fn: js_take(ptr r, int64 c) -> void { $if (js_peek(r) != c) { js_bad(r, "unexpected text"); } wr(r, 24, rd(r, 24) + 1); }
+$fn: js_node(ptr r, int64 kind) -> ptr {
+    $var: int64 n <- rd(r, 40);
+    $if (n >= JS_MAX_NODES) { trl_fail(rd(r, 0) as ptr, 0 - 1, TE_COUNT, "the syntax tree has too many nodes"); }
+    $var: ptr nd <- (rd(r, 32) + n * JN_REC) as ptr;
+    wr(nd, 0, kind); wr(nd, 8, 0); wr(nd, 16, 0); wr(nd, 24, 0); wr(nd, 32, 0); wr(nd, 40, 0);
+    wr(r, 40, n + 1);
+    $ret nd;
+}
+# the cursor is at a quote; returns the start of the text and stores its length
+$fn: js_string(ptr r, ptr len_out) -> ptr {
+    js_take(r, 34);
+    $var: ptr s <- rd(r, 8) as ptr;
+    $var: int64 start <- rd(r, 24);
+    $var: int64 p <- start;
+    $loop {
+        $if (p >= rd(r, 16)) { js_bad(r, "an unterminated string"); }
+        $var: int64 c <- load_u8(s + p);
+        $if (c == 34) { $break; }
+        $if (c < 32) { js_bad(r, "a control byte inside a string"); }
+        $if (c == 92) { p <- p + 1; }
+        p <- p + 1;
+    }
+    wr(r, 24, p + 1);
+    wr(len_out, 0, p - start);
+    $ret s + start;
+}
+$fn: js_value(ptr r, ptr len_out, int64 depth) -> ptr {
+    $if (depth > JS_MAX_DEPTH) { trl_fail(rd(r, 0) as ptr, 0 - 1, TE_NESTING, "the syntax tree is nested too deeply"); }
+    $var: int64 c <- js_peek(r);
+    $if (c == 123 || c == 91) {
+        $var: int64 kind <- JS_ARRAY;
+        $var: int64 close <- 93;
+        $if (c == 123) { kind <- JS_OBJECT; close <- 125; }
+        $var: ptr nd <- js_node(r, kind);
+        wr(r, 24, rd(r, 24) + 1);
+        $var: ptr last <- 0 as ptr;
+        $var: int64 count <- 0;
+        $if (js_peek(r) == close) { wr(r, 24, rd(r, 24) + 1); $ret nd; }
+        $loop {
+            $var: int64 key <- 0;
+            $if (kind == JS_OBJECT) {
+                $if (js_peek(r) != 34) { js_bad(r, "a key is expected"); }
+                $var: ptr k <- js_string(r, len_out);
+                $if (rd(len_out, 0) > 255) { js_bad(r, "a key that is too long"); }
+                key <- (k as int64) | (rd(len_out, 0) <&s 48);
+                js_take(r, 58);
+            }
+            $var: ptr child <- js_value(r, len_out, depth + 1);
+            wr(child, 40, key);
+            $if (last as int64 == 0) { wr(nd, 24, child as int64); } $else { wr(last, 32, child as int64); }
+            last <- child;
+            count <- count + 1;
+            $if (js_peek(r) == close) { wr(r, 24, rd(r, 24) + 1); $break; }
+            js_take(r, 44);
+        }
+        wr(nd, 16, count);
+        $ret nd;
+    }
+    $if (c == 34) {
+        $var: ptr nd <- js_node(r, JS_STRING);
+        wr(nd, 8, js_string(r, len_out) as int64);
+        wr(nd, 16, rd(len_out, 0));
+        $ret nd;
+    }
+    $var: ptr s <- rd(r, 8) as ptr;
+    $var: int64 start <- rd(r, 24);
+    $var: int64 p <- start;
+    $while (p < rd(r, 16)) { $var: int64 d <- load_u8(s + p); $if (!((d >= 48 && d <= 57) || (d >= 97 && d <= 122) || d == 45 || d == 43 || d == 46 || d == 69)) { $break; } p <- p + 1; }
+    $if (p == start) { js_bad(r, "a value is expected"); }
+    wr(r, 24, p);
+    $var: int64 kind <- JS_NUMBER;
+    $if (name_is(s + start, p - start, "true")) { kind <- JS_TRUE; }
+    $else $if (name_is(s + start, p - start, "false")) { kind <- JS_FALSE; }
+    $else $if (name_is(s + start, p - start, "null")) { kind <- JS_NULL; }
+    $var: ptr nd <- js_node(r, kind);
+    wr(nd, 8, (s + start) as int64); wr(nd, 16, p - start);
+    $ret nd;
+}
+# reads a whole file as one value
+$fn: js_load(ptr tl, ptr path) -> ptr {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { trl_fail_name(tl, 0 - 1, TE_INPUT_UNREADABLE, "cannot open the syntax tree", path); }
+    $var: ptr buf <- perm_alloc(cx, JS_MAX_INPUT + 16);
+    $var: int64 n <- 0;
+    $loop {
+        $var: int64 got <- $sys_read(fd, buf + n, JS_MAX_INPUT + 1 - n);
+        $if (got < 0) { trl_fail_name(tl, 0 - 1, TE_INPUT_UNREADABLE, "cannot read the syntax tree", path); }
+        $if (got == 0) { $break; }
+        n <- n + got;
+        $if (n > JS_MAX_INPUT) { trl_fail(tl, 0 - 1, TE_INPUT_TOO_LARGE, "the syntax tree is above the size limit"); }
+    }
+    $sys_close(fd);
+    $var: ptr r <- arena_alloc(cx, JR_SIZE);
+    wr(r, 0, tl as int64); wr(r, 8, buf as int64); wr(r, 16, n); wr(r, 24, 0); wr(r, 32, perm_alloc(cx, JS_MAX_NODES * JN_REC) as int64); wr(r, 40, 0);
+    $var: ptr len <- arena_alloc(cx, 8);
+    $var: ptr root <- js_value(r, len, 0);
+    $if (js_peek(r) != 0) { js_bad(r, "text after the tree"); }
+    $ret root;
+}
+
+# ---- access ----
+# the member of an object, or null
+$fn: js_get(ptr nd, ptr key) -> ptr {
+    $if (nd as int64 == 0 || rd(nd, 0) != JS_OBJECT) { $ret 0 as ptr; }
+    $var: ptr c <- rd(nd, 24) as ptr;
+    $while (c as int64 != 0) {
+        $var: int64 k <- rd(c, 40);
+        $if (name_is((k & 0xFFFFFFFFFFFF) as ptr, k >&s 48, key)) { $ret c; }
+        c <- rd(c, 32) as ptr;
+    }
+    $ret 0 as ptr;
+}
+$fn: js_first(ptr nd) -> ptr { $if (nd as int64 == 0) { $ret 0 as ptr; } $ret rd(nd, 24) as ptr; }
+$fn: js_next(ptr nd) -> ptr { $ret rd(nd, 32) as ptr; }
+# the string member equals the literal
+$fn: js_is(ptr nd, ptr key, ptr lit) -> bool {
+    $var: ptr v <- js_get(nd, key);
+    $ret v as int64 != 0 && rd(v, 0) == JS_STRING && name_is(rd(v, 8) as ptr, rd(v, 16), lit);
+}
+$fn: js_flag(ptr nd, ptr key) -> bool { $var: ptr v <- js_get(nd, key); $ret v as int64 != 0 && rd(v, 0) == JS_TRUE; }
+# the string member as a zero terminated, unescaped text; stores its length; null when absent. Escapes outside ASCII are refused.
+$fn: js_text(ptr tl, ptr nd, ptr key, ptr len_out) -> ptr {
+    $var: ptr v <- js_get(nd, key);
+    wr(len_out, 0, 0);
+    $if (v as int64 == 0 || rd(v, 0) != JS_STRING) { $ret 0 as ptr; }
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: ptr s <- rd(v, 8) as ptr;
+    $var: int64 n <- rd(v, 16);
+    $var: ptr out <- perm_alloc(cx, n + 8);
+    $var: int64 i <- 0;
+    $var: int64 k <- 0;
+    $while (i < n) {
+        $var: int64 c <- load_u8(s + i);
+        $if (c == 92) {
+            $var: int64 e <- load_u8(s + i + 1);
+            i <- i + 2;
+            $if (e == 110) { c <- 10; } $else $if (e == 116) { c <- 9; } $else $if (e == 114) { c <- 13; } $else $if (e == 98) { c <- 8; } $else $if (e == 102) { c <- 12; }
+            $else $if (e == 34 || e == 92 || e == 47) { c <- e; }
+            $else $if (e == 117 && i + 4 <= n) {
+                $var: int64 q <- 0;
+                c <- 0;
+                $while (q < 4) { $var: int64 h <- load_u8(s + i + q); $if (!trl_ishex(h)) { trl_fail(tl, 0 - 1, TE_SYNTAX, "a bad escape in the syntax tree"); } c <- c * 16 + trl_ishexd(h); q <- q + 1; }
+                i <- i + 4;
+                $if (c >= 128 || c == 0) { trl_fail(tl, 0 - 1, TE_UNSUPPORTED, "an escaped character outside ASCII in the syntax tree"); }
+            }
+            $else { trl_fail(tl, 0 - 1, TE_SYNTAX, "a bad escape in the syntax tree"); }
+        } $else { i <- i + 1; }
+        store_u8(out + k, c as uint8);
+        k <- k + 1;
+    }
+    store_u8(out + k, 0);
+    wr(len_out, 0, k);
+    $ret out;
+}
+# a non negative integer member, or -1
+$fn: js_count(ptr nd, ptr key) -> int64 {
+    $var: ptr v <- js_get(nd, key);
+    $if (v as int64 == 0 || rd(v, 0) != JS_NUMBER || rd(v, 16) > 18) { $ret 0 - 1; }
+    $var: ptr s <- rd(v, 8) as ptr;
+    $var: int64 i <- 0;
+    $var: int64 x <- 0;
+    $while (i < rd(v, 16)) { $var: int64 d <- load_u8(s + i) - 48; $if (d < 0 || d > 9) { $ret 0 - 1; } x <- x * 10 + d; i <- i + 1; }
+    $ret x;
+}

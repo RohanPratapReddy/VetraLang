@@ -40,12 +40,13 @@ $pub $struct: ForeignLoweringResult {
 
 # whether a front end for the language exists (as part of the lowering program)
 $pub $fn: front_end_exists(lang: uint8) -> bool {
-    $ret lang == (ForeignLanguageId::LangLlvmIr as uint8);
+    $ret lang == (ForeignLanguageId::LangLlvmIr as uint8) || lang == (ForeignLanguageId::LangC as uint8);
 }
 
 # the language argument of the lowering program, or the empty string when there is no front end
 $pub $fn: lowering_program_language(lang: uint8) -> str {
-    $if (front_end_exists(lang)) { $ret "llvm"; }
+    $if (lang == (ForeignLanguageId::LangLlvmIr as uint8)) { $ret "llvm"; }
+    $if (lang == (ForeignLanguageId::LangC as uint8)) { $ret "c"; }
     $ret "";
 }
 
@@ -73,7 +74,7 @@ $pub $fn: translate_vbf_to_foreign(lang: uint8) -> ForeignLoweringResult {
 
 $pub $fn: translational_smoke_test() -> bool {
     $var: ForeignLoweringResult known <- translate_foreign_to_vbf(ForeignLoweringRequest { lang: 33, source_text: "x" });
-    $var: ForeignLoweringResult unknown <- translate_foreign_to_vbf(ForeignLoweringRequest { lang: 1, source_text: "int main(void) { return 0; }" });
+    $var: ForeignLoweringResult unknown <- translate_foreign_to_vbf(ForeignLoweringRequest { lang: 4, source_text: "class A {}" });
     $var: ForeignLoweringResult back <- translate_vbf_to_foreign(1);
     $if (known.ok || unknown.ok || back.ok) { $ret false; }
     $if (known.cause != ERR_TRL_LOWERING_PROGRAM_REQUIRED || unknown.cause != ERR_TRL_LANGUAGE_NOT_LOWERED) { $ret false; }

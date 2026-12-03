@@ -80,7 +80,7 @@ A language set uses its own member where it has one (the LLVM front end reports 
 | Language | Input of the front end | Provider (runs outside the front end) |
 | :--- | :--- | :--- |
 | LLVM IR | canonical text as printed by the pinned `llvm-dis` | `llvm-as`, `opt -passes=verify`, `llvm-dis` ([`provide_module.sh`](../../../../vetra/vdk/tools/vetrac/translational/_from/llvm_ir/provide_module.sh)) |
-| C, C++ | JSON tree of the pinned `clang -fsyntax-only -Xclang -ast-dump=json` | pinned clang |
+| C, C++ | source and the JSON tree of the pinned `clang -fsyntax-only -Xclang -ast-dump=json` | pinned clang ([`provide_tree.sh`](../../../../vetra/vdk/tools/vetrac/translational/_from/c_tree/provide_tree.sh)) |
 | Rust | MIR | pinned rustc |
 | Java | class files | pinned javac |
 | Go | source, read by a Vetra reader and checker | `go` toolchain as judge only |

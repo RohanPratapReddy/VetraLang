@@ -1,0 +1,223 @@
+# ============================================================================
+# C types of the tree (spelled as text) and their layout on x86-64 Linux
+# ============================================================================
+$const: int64 CT_VOID <- 1;
+$const: int64 CT_BOOL <- 2;
+$const: int64 CT_INT <- 3;
+$const: int64 CT_FLOAT <- 4;
+$const: int64 CT_DOUBLE <- 5;
+$const: int64 CT_POINTER <- 6;
+$const: int64 CT_ARRAY <- 7;
+$const: int64 CT_RECORD <- 8;
+$const: int64 CF_MAX_TYPES <- 32768;
+$const: int64 CF_MAX_FIELDS <- 1024;
+$const: int64 CF_MAX_OBJECT <- 16777216;
+# type record (48 bytes): 0 kind, 8 size (-1 incomplete), 16 alignment, 24 element type or field list, 32 element or field count, 40 signed
+$const: int64 TY_C_REC <- 48;
+# field record (24 bytes): 0 identity (text address of the declaration id), 8 type, 16 offset
+$const: int64 FD_REC <- 24;
+# fixed type ids
+$const: int64 CI_VOID <- 0;
+$const: int64 CI_BOOL <- 1;
+$const: int64 CI_CHAR <- 2;
+$const: int64 CI_UCHAR <- 3;
+$const: int64 CI_SHORT <- 4;
+$const: int64 CI_USHORT <- 5;
+$const: int64 CI_INT <- 6;
+$const: int64 CI_UINT <- 7;
+$const: int64 CI_LONG <- 8;
+$const: int64 CI_ULONG <- 9;
+$const: int64 CI_FLOAT <- 10;
+$const: int64 CI_DOUBLE <- 11;
+
+# front end state: 0 tl, 8 types, 16 type count, 24 declaration table (id to entity), 32 entities, 40 entity count, 48 record table (tag to type),
+# 56 type name table (typedef name to node), 64 break label, 72 continue label, 80 no code reaches, 88 enclosing switch, 96 return type,
+# 104 source offset of the current node, 112 compiler context, 120 node nesting, 128 translation block, 136 current function name
+$const: int64 CF_TL <- 0;
+$const: int64 CF_TYPES <- 8;
+$const: int64 CF_NTYPES <- 16;
+$const: int64 CF_IDS <- 24;
+$const: int64 CF_ENTS <- 32;
+$const: int64 CF_NENTS <- 40;
+$const: int64 CF_TAGS <- 48;
+$const: int64 CF_ALIASES <- 56;
+$const: int64 CF_BREAK <- 64;
+$const: int64 CF_CONTINUE <- 72;
+$const: int64 CF_DEAD <- 80;
+$const: int64 CF_SWITCH <- 88;
+$const: int64 CF_RET <- 96;
+$const: int64 CF_AT <- 104;
+$const: int64 CF_DEPTH <- 120;
+$const: int64 CF_SIZE <- 160;
+
+$fn: cf_cx(ptr f) -> ptr { $ret rd(f, EM_CX) as ptr; }
+$fn: cf_tl(ptr f) -> ptr { $ret rd(f, CF_TL) as ptr; }
+# a refusal names the construct and the position in the C source
+$fn: cf_refuse(ptr f, ptr msg, ptr what) -> void {
+    $var: ptr w <- what;
+    $if (w as int64 == 0) { w <- "?"; }
+    trl_fail_name(cf_tl(f), rd(f, CF_AT), TE_UNSUPPORTED, msg, w);
+}
+$fn: cf_broken(ptr f, ptr msg) -> void { trl_fail(cf_tl(f), rd(f, CF_AT), TE_INVALID, msg); }
+
+$fn: ct_rec(ptr f, int64 t) -> ptr { $ret (rd(f, CF_TYPES) + t * TY_C_REC) as ptr; }
+$fn: ct_kind(ptr f, int64 t) -> int64 { $ret rd(ct_rec(f, t), 0); }
+$fn: ct_new(ptr f, int64 kind, int64 size, int64 al, int64 elem, int64 count, int64 signed_form) -> int64 {
+    $var: int64 n <- rd(f, CF_NTYPES);
+    $if (n >= CF_MAX_TYPES) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "too many types"); }
+    $var: ptr r <- ct_rec(f, n);
+    wr(r, 0, kind); wr(r, 8, size); wr(r, 16, al); wr(r, 24, elem); wr(r, 32, count); wr(r, 40, signed_form);
+    wr(f, CF_NTYPES, n + 1);
+    $ret n;
+}
+$fn: ct_init(ptr f) -> void {
+    ct_new(f, CT_VOID, 0 - 1, 1, 0, 0, 0); ct_new(f, CT_BOOL, 1, 1, 0, 0, 0);
+    ct_new(f, CT_INT, 1, 1, 0, 0, 1); ct_new(f, CT_INT, 1, 1, 0, 0, 0); ct_new(f, CT_INT, 2, 2, 0, 0, 1); ct_new(f, CT_INT, 2, 2, 0, 0, 0);
+    ct_new(f, CT_INT, 4, 4, 0, 0, 1); ct_new(f, CT_INT, 4, 4, 0, 0, 0); ct_new(f, CT_INT, 8, 8, 0, 0, 1); ct_new(f, CT_INT, 8, 8, 0, 0, 0);
+    ct_new(f, CT_FLOAT, 4, 4, 0, 0, 1); ct_new(f, CT_DOUBLE, 8, 8, 0, 0, 1);
+}
+$fn: ct_pointer(ptr f, int64 elem) -> int64 { $ret ct_new(f, CT_POINTER, 8, 8, elem, 0, 0); }
+$fn: ct_array(ptr f, int64 elem, int64 count) -> int64 {
+    ct_complete(f, elem, 0);
+    $var: ptr e <- ct_rec(f, elem);
+    $if (rd(e, 8) < 0) { cf_refuse(f, "an array of an incomplete type", "array"); }
+    $if (count < 0 || (rd(e, 8) > 0 && count > CF_MAX_OBJECT / rd(e, 8))) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "an object above the size limit"); }
+    $ret ct_new(f, CT_ARRAY, count * rd(e, 8), rd(e, 16), elem, count, 0);
+}
+$fn: ct_size(ptr f, int64 t) -> int64 {
+    $if (rd(ct_rec(f, t), 8) < 0) { cf_refuse(f, "a value of an incomplete type", "incomplete type"); }
+    $ret rd(ct_rec(f, t), 8);
+}
+$fn: ct_is_int(ptr f, int64 t) -> bool { $ret ct_kind(f, t) == CT_INT || ct_kind(f, t) == CT_BOOL; }
+$fn: ct_is_fp(ptr f, int64 t) -> bool { $ret ct_kind(f, t) == CT_FLOAT || ct_kind(f, t) == CT_DOUBLE; }
+# the machine type of a scalar C type
+$fn: ct_mach(ptr f, int64 t) -> int64 {
+    $var: ptr r <- ct_rec(f, t);
+    $var: int64 k <- rd(r, 0);
+    $if (k == CT_VOID) { $ret T_VOID; } $if (k == CT_BOOL) { $ret T_BOOL; } $if (k == CT_FLOAT) { $ret T_F32; } $if (k == CT_DOUBLE) { $ret T_F64; } $if (k == CT_POINTER) { $ret T_PTR; }
+    $if (k == CT_INT) {
+        $var: int64 s <- rd(r, 8);
+        $if (rd(r, 40) == 1) { $if (s == 1) { $ret T_I8; } $if (s == 2) { $ret T_I16; } $if (s == 4) { $ret T_I32; } $ret T_I64; }
+        $if (s == 1) { $ret T_U8; } $if (s == 2) { $ret T_U16; } $if (s == 4) { $ret T_U32; } $ret T_U64;
+    }
+    cf_refuse(f, "a value of an aggregate type where a scalar is needed", "aggregate");
+    $ret 0;
+}
+
+# ---- type spelling ----
+$fn: ct_word(ptr s, int64 n, ptr pos, ptr len_out) -> ptr {
+    $var: int64 p <- rd(pos, 0);
+    $while (p < n && load_u8(s + p) == 32) { p <- p + 1; }
+    $var: int64 q <- p;
+    $while (q < n && trl_isname(load_u8(s + q)) && load_u8(s + q) != 46 && load_u8(s + q) != 45) { q <- q + 1; }
+    wr(pos, 0, q);
+    wr(len_out, 0, q - p);
+    $ret s + p;
+}
+# the type that the spelling s denotes
+$fn: ct_parse(ptr f, ptr s, int64 depth) -> int64 {
+    $var: ptr cx <- cf_cx(f);
+    $var: int64 n <- str_len(s);
+    $if (depth > 16 || n > 4096) { cf_refuse(f, "a type spelling that is too deep or long", s); }
+    $var: int64 whole <- nt_get(rd(f, CF_TAGS) as ptr, s, n);
+    $if (n > 1 && load_u8(s + n - 1) == 41 && whole >= 0) { $ret whole; }
+    $var: ptr pos <- arena_alloc(cx, 8);
+    $var: ptr len <- arena_alloc(cx, 8);
+    $var: int64 unsigned_form <- 0;
+    $var: int64 signed_word <- 0;
+    $var: int64 longs <- 0;
+    $var: int64 shorts <- 0;
+    $var: int64 base <- 0 - 1;
+    $var: int64 plain_int <- 0;
+    $var: int64 char_word <- 0;
+    $loop {
+        $var: int64 save <- rd(pos, 0);
+        $var: ptr w <- ct_word(s, n, pos, len);
+        $var: int64 k <- rd(len, 0);
+        $if (k == 0) { $break; }
+        $if (name_is(w, k, "const") || name_is(w, k, "restrict")) { $continue; }
+        $if (name_is(w, k, "volatile") || name_is(w, k, "_Atomic")) { cf_refuse(f, "a volatile or atomic type", s); }
+        $if (name_is(w, k, "unsigned")) { unsigned_form <- 1; }
+        $else $if (name_is(w, k, "signed")) { signed_word <- 1; }
+        $else $if (name_is(w, k, "long")) { longs <- longs + 1; }
+        $else $if (name_is(w, k, "short")) { shorts <- 1; }
+        $else $if (name_is(w, k, "int")) { plain_int <- 1; }
+        $else $if (name_is(w, k, "char")) { char_word <- 1; }
+        $else $if (name_is(w, k, "void")) { base <- CI_VOID; }
+        $else $if (name_is(w, k, "_Bool") || name_is(w, k, "bool")) { base <- CI_BOOL; }
+        $else $if (name_is(w, k, "float")) { base <- CI_FLOAT; }
+        $else $if (name_is(w, k, "double")) { base <- CI_DOUBLE; }
+        $else $if (name_is(w, k, "struct") || name_is(w, k, "union")) {
+            $var: ptr tag <- ct_word(s, n, pos, len);
+            base <- nt_get(rd(f, CF_TAGS) as ptr, tag, rd(len, 0));
+            $if (base < 0) { base <- ct_alias(f, tag, rd(len, 0), depth + 1); }
+            $if (base < 0) { cf_refuse(f, "a structure or union without a usable definition", s); }
+        }
+        $else {
+            $if (base >= 0 || unsigned_form + signed_word + longs + shorts + plain_int + char_word > 0) { wr(pos, 0, save); $break; }
+            base <- ct_alias(f, w, k, depth + 1);
+            $if (base < 0) { cf_refuse(f, "a type outside the supported set", s); }
+        }
+    }
+    $if (char_word == 1) { base <- CI_CHAR; $if (unsigned_form == 1) { base <- CI_UCHAR; } }
+    $else $if (base == CI_DOUBLE && longs > 0) { cf_refuse(f, "a long double type", s); }
+    $else $if (base < 0) {
+        $if (unsigned_form + signed_word + longs + shorts + plain_int == 0) { cf_refuse(f, "a type outside the supported set", s); }
+        $if (shorts == 1) { base <- CI_SHORT; $if (unsigned_form == 1) { base <- CI_USHORT; } }
+        $else $if (longs > 0) { base <- CI_LONG; $if (unsigned_form == 1) { base <- CI_ULONG; } }
+        $else { base <- CI_INT; $if (unsigned_form == 1) { base <- CI_UINT; } }
+    }
+    # declarator part: stars (each may be qualified), then array bounds
+    $var: int64 p <- rd(pos, 0);
+    $loop {
+        $while (p < n && load_u8(s + p) == 32) { p <- p + 1; }
+        $if (p >= n || load_u8(s + p) != 42) { $break; }
+        base <- ct_pointer(f, base);
+        p <- p + 1;
+        wr(pos, 0, p);
+        $loop {
+            $var: int64 save <- rd(pos, 0);
+            $var: ptr w <- ct_word(s, n, pos, len);
+            $var: int64 k <- rd(len, 0);
+            $if (k != 0 && (name_is(w, k, "const") || name_is(w, k, "restrict"))) { $continue; }
+            $if (k != 0) { cf_refuse(f, "a qualified pointer type outside the supported set", s); }
+            wr(pos, 0, save);
+            $break;
+        }
+        p <- rd(pos, 0);
+    }
+    # `T (*)[n]`: pointers to arrays; the stars in parentheses bind after the bounds
+    $var: int64 outer <- 0;
+    $if (p + 2 < n && load_u8(s + p) == 40 && load_u8(s + p + 1) == 42) {
+        p <- p + 1;
+        $while (p < n && load_u8(s + p) == 42 && outer < 8) { outer <- outer + 1; p <- p + 1; }
+        $if (p + 1 >= n || load_u8(s + p) != 41 || load_u8(s + p + 1) != 91) { cf_refuse(f, "a function pointer or another declarator outside the supported set", s); }
+        p <- p + 1;
+    }
+    $var: ptr dims <- arena_alloc(cx, 16 * 8);
+    $var: int64 nd <- 0;
+    $while (p < n && load_u8(s + p) == 91) {
+        p <- p + 1;
+        $var: int64 v <- 0;
+        $var: int64 digits <- 0;
+        $while (p < n && trl_isdigit(load_u8(s + p))) { v <- v * 10 + load_u8(s + p) - 48; p <- p + 1; digits <- digits + 1; $if (v > CF_MAX_OBJECT) { cf_refuse(f, "an array above the size limit", s); } }
+        $if (digits == 0 || p >= n || load_u8(s + p) != 93 || nd >= 16) { cf_refuse(f, "an array without a constant bound", s); }
+        wr(dims, nd * 8, v); nd <- nd + 1;
+        p <- p + 1;
+    }
+    $while (p < n && load_u8(s + p) == 32) { p <- p + 1; }
+    $if (p != n) { cf_refuse(f, "a function pointer or another declarator outside the supported set", s); }
+    $while (nd > 0) { nd <- nd - 1; base <- ct_array(f, base, rd(dims, nd * 8)); }
+    $while (outer > 0) { outer <- outer - 1; base <- ct_pointer(f, base); }
+    $ret base;
+}
+# the type of a node: its desugared spelling when the tree gives one
+$fn: ct_of_member(ptr f, ptr node, ptr member) -> int64 {
+    $var: ptr t <- js_get(node, member);
+    $var: ptr len <- arena_alloc(cf_cx(f), 8);
+    $var: ptr s <- js_text(cf_tl(f), t, "desugaredQualType", len);
+    $if (s as int64 == 0) { s <- js_text(cf_tl(f), t, "qualType", len); }
+    $if (s as int64 == 0) { cf_broken(f, "a node without a type"); }
+    $ret ct_parse(f, s, 0);
+}
+$fn: ct_of(ptr f, ptr node) -> int64 { $ret ct_of_member(f, node, "type"); }

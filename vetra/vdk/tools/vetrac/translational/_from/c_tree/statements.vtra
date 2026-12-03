@@ -1,0 +1,264 @@
+# ============================================================================
+# statements. CF_DEAD says that no path reaches the current point: nothing is emitted there, declarations are still taken.
+# A jump target (break, continue, end of a switch) is a record of two cells: label and whether anything jumps there.
+# ============================================================================
+$const: int64 CF_MAX_CASES <- 1024;
+
+$fn: cf_target_new(ptr f) -> ptr { $var: ptr t <- arena_alloc(cf_cx(f), 16); wr(t, 0, em_label(f)); wr(t, 8, 0); $ret t; }
+$fn: cf_jump_to(ptr f, ptr t) -> void { wr(t, 8, 1); em_jump(f, rd(t, 0)); }
+# continues at the target: places it when something reaches it
+$fn: cf_join(ptr f, ptr t) -> void {
+    $if (rd(f, CF_DEAD) == 0) { cf_jump_to(f, t); }
+    $if (rd(t, 8) == 1) { em_place(f, rd(t, 0)); wr(f, CF_DEAD, 0); } $else { wr(f, CF_DEAD, 1); }
+}
+$fn: cf_local(ptr f, ptr node, int64 t) -> int64 {
+    ct_complete(f, t, 0);
+    $var: int64 size <- ct_size(f, t);
+    $var: int64 al <- rd(ct_rec(f, t), 16);
+    $if (al > 16) { cf_refuse(f, "an object aligned above 16 bytes", cf_name_of(f, node, "name")); }
+    $if (size > 262144) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "a local object above 262144 bytes"); }
+    $var: int64 n <- (size + 7) / 8;
+    $if (n < 1) { n <- 1; }
+    $if (al > 8 && n < 2) { n <- 2; }
+    $var: int64 first <- vir_new_region(cf_cx(f), n);
+    $if (first < 0) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "the function needs too many stack slots"); }
+    $var: int64 e <- cf_new_entity(f, CE_LOCAL, t, first, n);
+    cf_bind(f, cf_required(f, node, "id"), e);
+    $ret e;
+}
+# stores the initialiser of an object of type t at addr plus at (the object was cleared before)
+$fn: cf_local_value(ptr f, int64 t, ptr node, int64 addr, int64 at, int64 depth) -> void {
+    cf_at(f, node);
+    $if (depth > 32) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_NESTING, "an initialiser nested too deeply"); }
+    ct_complete(f, t, 0);
+    $var: int64 k <- ct_kind(f, t);
+    $if (cf_kind(f, node, "ImplicitValueInitExpr")) { $ret; }
+    $if (k == CT_ARRAY && cf_kind(f, node, "StringLiteral")) {
+        $var: int64 size <- ct_size(f, t);
+        $var: int64 data <- cf_data(f, size, 1);
+        cf_string_bytes(f, node, data, size);
+        $if (size > 0) { em_emit(f, VO_MEMCPY, 0, cf_displace(f, addr, at), em_def(f, VO_GADDR, T_PTR, 0, 0, data), size); }
+        $ret;
+    }
+    $if (cf_kind(f, node, "InitListExpr")) {
+        $var: ptr c <- cf_list_first(node);
+        $var: int64 i <- 0;
+        $while (c as int64 != 0) {
+            $if (k == CT_ARRAY) {
+                $var: int64 e <- rd(ct_rec(f, t), 24);
+                $if (i >= rd(ct_rec(f, t), 32)) { cf_broken(f, "more initialisers than elements"); }
+                cf_local_value(f, e, c, addr, at + i * ct_size(f, e), depth + 1);
+            } $else $if (k == CT_RECORD && js_get(node, "field") as int64 == 0) {
+                $if (i >= rd(ct_rec(f, t), 32)) { cf_broken(f, "more initialisers than members"); }
+                cf_local_value(f, rd(cf_field(f, t, i), 8), c, addr, at + rd(cf_field(f, t, i), 16), depth + 1);
+            } $else $if (k == CT_RECORD) {
+                cf_local_value(f, ct_of(f, c), c, addr, at, depth + 1);
+            } $else { cf_local_value(f, t, c, addr, at, depth + 1); }
+            c <- js_next(c);
+            i <- i + 1;
+        }
+        $ret;
+    }
+    $if (k == CT_ARRAY) { cf_refuse(f, "an array initialiser of this form", cf_kind_text(f, node)); }
+    $var: int64 v <- cf_value(f, node);
+    $var: int64 dst <- cf_displace(f, addr, at);
+    $if (k == CT_RECORD) { em_emit(f, VO_MEMCPY, 0, dst, v, ct_size(f, t)); $ret; }
+    cf_store(f, dst, t, cf_convert(f, v, ct_of(f, node), t));
+}
+$fn: cf_declaration(ptr f, ptr node) -> void {
+    $var: ptr c <- cf_first(node);
+    $while (c as int64 != 0) {
+        cf_at(f, c);
+        $if (cf_kind(f, c, "VarDecl")) {
+            $if (js_is(c, "storageClass", "extern")) { cf_refuse(f, "an external declaration inside a function", cf_name_of(f, c, "name")); }
+            $if (js_is(c, "storageClass", "static")) { cf_bind(f, cf_required(f, c, "id"), cf_static_variable(f, c, 0 - 1)); }
+            $else {
+                cf_check_attributes(f, c);
+                $var: int64 t <- ct_of(f, c);
+                $var: int64 e <- cf_local(f, c, t);
+                $if (rd(f, CF_DEAD) == 0) {
+                    $var: int64 a <- cf_address_of_entity(f, e);
+                    em_emit(f, VO_MEMZERO, 0, a, 0, rd(cf_entity(f, e), 24) * 8);
+                    $var: ptr init <- cf_initialiser(f, c);
+                    $if (init as int64 != 0) { cf_local_value(f, t, init, a, 0, 0); }
+                }
+            }
+        } $else $if (!cf_type_declaration(f, c)) { cf_refuse(f, "a declaration inside a function", cf_kind_text(f, c)); }
+        c <- js_next(c);
+    }
+}
+$fn: cf_if(ptr f, ptr node) -> void {
+    $var: int64 other <- em_label(f);
+    $var: ptr end <- cf_target_new(f);
+    $var: int64 c <- cf_condition(f, cf_child(f, node, 0));
+    em_branch(f, VO_BRZ, c, other);
+    cf_statement(f, cf_child(f, node, 1));
+    $if (rd(f, CF_DEAD) == 0) { cf_jump_to(f, end); }
+    em_place(f, other);
+    wr(f, CF_DEAD, 0);
+    $if (js_flag(node, "hasElse")) { cf_statement(f, cf_child(f, node, 2)); }
+    cf_join(f, end);
+}
+# a loop body with its own break and continue targets
+$fn: cf_body(ptr f, ptr node, ptr brk, ptr cont) -> void {
+    $var: int64 ob <- rd(f, CF_BREAK);
+    $var: int64 oc <- rd(f, CF_CONTINUE);
+    wr(f, CF_BREAK, brk as int64); wr(f, CF_CONTINUE, cont as int64);
+    cf_statement(f, node);
+    wr(f, CF_BREAK, ob); wr(f, CF_CONTINUE, oc);
+}
+$fn: cf_loop(ptr f, ptr cond, ptr step, ptr body) -> void {
+    $var: int64 head <- em_label(f);
+    $var: ptr end <- cf_target_new(f);
+    $var: ptr next <- cf_target_new(f);
+    em_jump(f, head);
+    em_place(f, head);
+    $if (cond as int64 != 0) { $var: int64 c <- cf_condition(f, cond); wr(end, 8, 1); em_branch(f, VO_BRZ, c, rd(end, 0)); }
+    cf_body(f, body, end, next);
+    cf_join(f, next);
+    $if (rd(f, CF_DEAD) == 0) { $if (step as int64 != 0) { cf_value(f, step); } em_jump(f, head); }
+    $if (rd(end, 8) == 1) { em_place(f, rd(end, 0)); wr(f, CF_DEAD, 0); } $else { wr(f, CF_DEAD, 1); }
+}
+$fn: cf_do(ptr f, ptr node) -> void {
+    $var: int64 head <- em_label(f);
+    $var: ptr end <- cf_target_new(f);
+    $var: ptr next <- cf_target_new(f);
+    em_jump(f, head);
+    em_place(f, head);
+    cf_body(f, cf_child(f, node, 0), end, next);
+    cf_join(f, next);
+    $if (rd(f, CF_DEAD) == 0) { $var: int64 c <- cf_condition(f, cf_child(f, node, 1)); em_branch(f, VO_BRNZ, c, head); cf_jump_to(f, end); }
+    $if (rd(end, 8) == 1) { em_place(f, rd(end, 0)); wr(f, CF_DEAD, 0); } $else { wr(f, CF_DEAD, 1); }
+}
+$fn: cf_for(ptr f, ptr node) -> void {
+    $if (cf_children(node) != 5) { cf_broken(f, "a loop with an unexpected shape"); }
+    $var: ptr init <- cf_child(f, node, 0);
+    $if (js_get(init, "kind") as int64 != 0) { cf_statement(f, init); }
+    $if (js_get(cf_child(f, node, 1), "kind") as int64 != 0) { cf_refuse(f, "a declaration in a loop condition", "for"); }
+    $var: ptr cond <- cf_child(f, node, 2);
+    $if (js_get(cond, "kind") as int64 == 0) { cond <- 0 as ptr; }
+    $var: ptr step <- cf_child(f, node, 3);
+    $if (js_get(step, "kind") as int64 == 0) { step <- 0 as ptr; }
+    cf_loop(f, cond, step, cf_child(f, node, 4));
+}
+$fn: cf_is_case(ptr f, ptr node) -> bool { $ret cf_kind(f, node, "CaseStmt") || cf_kind(f, node, "DefaultStmt"); }
+# the number of case and default labels below a node that belong to the same switch
+$fn: cf_count_cases(ptr f, ptr node, int64 depth) -> int64 {
+    $if (depth > JS_MAX_DEPTH) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_NESTING, "statements nested too deeply"); }
+    $var: int64 n <- 0;
+    $var: ptr c <- cf_first(node);
+    $while (c as int64 != 0) {
+        $if (!cf_kind(f, c, "SwitchStmt")) { $if (cf_is_case(f, c)) { n <- n + 1; } n <- n + cf_count_cases(f, c, depth + 1); }
+        c <- js_next(c);
+    }
+    $ret n;
+}
+# the statement behind a chain of case labels
+$fn: cf_labelled(ptr f, ptr node) -> ptr {
+    $var: ptr x <- node;
+    $while (cf_is_case(f, x)) { x <- cf_child(f, x, cf_children(x) - 1); }
+    $ret x;
+}
+$fn: cf_switch(ptr f, ptr node) -> void {
+    $if (cf_children(node) != 2) { cf_refuse(f, "a switch with a declaration", "switch"); }
+    $var: ptr cond <- cf_child(f, node, 0);
+    $var: ptr body <- cf_child(f, node, 1);
+    $if (!cf_kind(f, body, "CompoundStmt")) { cf_refuse(f, "a switch body that is not a block", cf_kind_text(f, body)); }
+    $var: int64 t <- ct_of(f, cond);
+    $var: int64 v <- cf_value(f, cond);
+    $var: ptr cx <- cf_cx(f);
+    # one label for each chain of case labels that stands directly in the block
+    $var: ptr labels <- arena_alloc(cx, CF_MAX_CASES * 16);
+    $var: int64 chains <- 0;
+    $var: int64 direct <- 0;
+    $var: ptr other <- 0 as ptr;
+    $var: ptr c <- cf_first(body);
+    $while (c as int64 != 0) {
+        $if (cf_is_case(f, c)) {
+            $if (chains >= CF_MAX_CASES) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "too many case labels"); }
+            $var: ptr target <- cf_target_new(f);
+            wr(labels, chains * 16, c as int64); wr(labels, chains * 16 + 8, target as int64);
+            $var: ptr x <- c;
+            $while (cf_is_case(f, x)) {
+                cf_at(f, x);
+                direct <- direct + 1;
+                $if (cf_kind(f, x, "DefaultStmt")) { other <- target; }
+                $else {
+                    $if (cf_children(x) != 2) { cf_refuse(f, "a case range", "case"); }
+                    $var: int64 k <- cf_const_of(f, t, cf_constant(f, cf_child(f, x, 0), 0));
+                    wr(target, 8, 1);
+                    em_branch(f, VO_BRNZ, em_cmp(f, VO_EQ, ct_mach(f, t), v, k), rd(target, 0));
+                }
+                x <- cf_child(f, x, cf_children(x) - 1);
+            }
+            chains <- chains + 1;
+        }
+        c <- js_next(c);
+    }
+    $if (cf_count_cases(f, body, 0) != direct) { cf_refuse(f, "a case label inside a nested statement of the switch", "case"); }
+    $var: ptr end <- cf_target_new(f);
+    $if (other as int64 != 0) { cf_jump_to(f, other); } $else { cf_jump_to(f, end); }
+    wr(f, CF_DEAD, 1);
+    $var: int64 ob <- rd(f, CF_BREAK);
+    wr(f, CF_BREAK, end as int64);
+    $var: int64 i <- 0;
+    c <- cf_first(body);
+    $while (c as int64 != 0) {
+        $if (cf_is_case(f, c)) {
+            cf_join(f, rd(labels, i * 16 + 8) as ptr);
+            cf_statement(f, cf_labelled(f, c));
+            i <- i + 1;
+        } $else { cf_statement(f, c); }
+        c <- js_next(c);
+    }
+    wr(f, CF_BREAK, ob);
+    cf_join(f, end);
+}
+$fn: cf_statement(ptr f, ptr node) -> void {
+    cf_at(f, node);
+    $var: ptr k <- cf_kind_text(f, node);
+    $var: int64 n <- str_len(k);
+    $if (name_is(k, n, "DeclStmt")) { cf_declaration(f, node); $ret; }
+    $if (name_is(k, n, "CompoundStmt")) { $var: ptr c <- cf_first(node); $while (c as int64 != 0) { cf_statement(f, c); c <- js_next(c); } $ret; }
+    # code that nothing reaches is not lowered
+    $if (rd(f, CF_DEAD) == 1) { $ret; }
+    $var: ptr cx <- cf_cx(f);
+    wr(cx, V_SRCOFF, rd(f, CF_AT));
+    $var: int64 mark <- 0;
+    $if (name_is(k, n, "NullStmt")) { $ret; }
+    $if (name_is(k, n, "ReturnStmt")) {
+        $if (cf_children(node) == 0) { em_emit(f, VO_RET, T_VOID, 0, 0, 0); }
+        $else {
+            $var: ptr x <- cf_child(f, node, 0);
+            $var: int64 v <- cf_value(f, x);
+            $if (ct_mach(f, ct_of(f, x)) != rd(f, CF_RET)) { cf_refuse(f, "a returned value of another type", "return"); }
+            em_emit(f, VO_RET, rd(f, CF_RET), v, 0, 0);
+        }
+        wr(f, CF_DEAD, 1);
+        $ret;
+    }
+    $if (name_is(k, n, "IfStmt")) {
+        $if (js_flag(node, "hasVar") || js_flag(node, "hasInit")) { cf_refuse(f, "a declaration in a condition", "if"); }
+        $var: int64 parts <- 2;
+        $if (js_flag(node, "hasElse")) { parts <- 3; }
+        $if (cf_children(node) != parts) { cf_broken(f, "a branch with an unexpected shape"); }
+        cf_if(f, node); $ret;
+    }
+    $if (name_is(k, n, "WhileStmt")) {
+        $if (cf_children(node) != 2) { cf_refuse(f, "a declaration in a loop condition", "while"); }
+        cf_loop(f, cf_child(f, node, 0), 0 as ptr, cf_child(f, node, 1)); $ret;
+    }
+    $if (name_is(k, n, "DoStmt")) { cf_do(f, node); $ret; }
+    $if (name_is(k, n, "ForStmt")) { cf_for(f, node); $ret; }
+    $if (name_is(k, n, "SwitchStmt")) { cf_switch(f, node); $ret; }
+    $if (name_is(k, n, "BreakStmt") || name_is(k, n, "ContinueStmt")) {
+        $var: int64 t <- rd(f, CF_BREAK);
+        $if (name_is(k, n, "ContinueStmt")) { t <- rd(f, CF_CONTINUE); }
+        $if (t == 0) { cf_broken(f, "a jump outside every loop"); }
+        cf_jump_to(f, t as ptr);
+        wr(f, CF_DEAD, 1);
+        $ret;
+    }
+    $if (js_get(node, "valueCategory") as int64 != 0) { cf_value(f, node); $ret; }
+    cf_refuse(f, "a statement", k);
+}

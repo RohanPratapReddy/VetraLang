@@ -27,11 +27,6 @@ $const: int64 LL_TOK <- 8;
 $const: int64 LL_N <- 16;
 $const: int64 LL_POS <- 24;
 
-$fn: llv_isdigit(int64 c) -> bool { $ret c >= 48 && c <= 57; }
-$fn: llv_ishex(int64 c) -> bool { $ret llv_isdigit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102); }
-$fn: llv_ishexd(int64 c) -> int64 { $if (llv_isdigit(c)) { $ret c - 48; } $if (c >= 97) { $ret c - 87; } $ret c - 55; }
-# the characters of a bare identifier: letters, digits, '$', '.', '_', '-'
-$fn: llv_isname(int64 c) -> bool { $ret llv_isdigit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 36 || c == 46 || c == 95 || c == 45; }
 
 $fn: llv_add_token(ptr l, int64 kind, int64 off, int64 len, int64 line) -> void {
     $var: int64 n <- rd(l, LL_N);
@@ -72,7 +67,7 @@ $fn: llv_lex(ptr tl) -> ptr {
             $if (c == 35 && i + 1 < n && load_u8(s + i + 1) == 100) {
                 # a debug record: #dbg_value(...), #dbg_declare(...)
                 $var: int64 d <- i + 1;
-                $while (d < n && llv_isname(load_u8(s + d))) { d <- d + 1; }
+                $while (d < n && trl_isname(load_u8(s + d))) { d <- d + 1; }
                 llv_add_token(l, LK_DEBUG, i, d - i, line);
                 i <- d; $continue;
             }
@@ -82,7 +77,7 @@ $fn: llv_lex(ptr tl) -> ptr {
                 i <- e + 1; $continue;
             }
             $var: int64 k <- i + 1;
-            $while (k < n && llv_isname(load_u8(s + k))) { k <- k + 1; }
+            $while (k < n && trl_isname(load_u8(s + k))) { k <- k + 1; }
             llv_add_token(l, kind, i + 1, k - i - 1, line);
             i <- k; $continue;
         }
@@ -98,40 +93,40 @@ $fn: llv_lex(ptr tl) -> ptr {
             i <- e + 1; $continue;
         }
         $if (c == 46 && i + 2 < n && load_u8(s + i + 1) == 46 && load_u8(s + i + 2) == 46) { llv_add_token(l, LK_ELLIPSIS, i, 3, line); i <- i + 3; $continue; }
-        $if (llv_isdigit(c) || (c == 45 && i + 1 < n && llv_isdigit(load_u8(s + i + 1)))) {
+        $if (trl_isdigit(c) || (c == 45 && i + 1 < n && trl_isdigit(load_u8(s + i + 1)))) {
             $if (c == 48 && i + 1 < n && load_u8(s + i + 1) == 120) {
                 # 0x..: the bits of a floating constant (a letter after the x selects another format)
                 $var: int64 k <- i + 2;
-                $if (k < n && !llv_ishex(load_u8(s + k))) { trl_fail(tl, i, LE_TYPE, "a floating constant of a format other than float or double"); }
-                $while (k < n && llv_ishex(load_u8(s + k))) { k <- k + 1; }
+                $if (k < n && !trl_ishex(load_u8(s + k))) { trl_fail(tl, i, LE_TYPE, "a floating constant of a format other than float or double"); }
+                $while (k < n && trl_ishex(load_u8(s + k))) { k <- k + 1; }
                 llv_add_token(l, LK_HEXFLOAT, i + 2, k - i - 2, line);
                 i <- k; $continue;
             }
             $var: int64 k <- i + 1;
-            $while (k < n && llv_isdigit(load_u8(s + k))) { k <- k + 1; }
+            $while (k < n && trl_isdigit(load_u8(s + k))) { k <- k + 1; }
             $var: int64 kind <- LK_INT;
             $if (k < n && load_u8(s + k) == 46) {
                 kind <- LK_FLOAT; k <- k + 1;
-                $while (k < n && llv_isdigit(load_u8(s + k))) { k <- k + 1; }
+                $while (k < n && trl_isdigit(load_u8(s + k))) { k <- k + 1; }
                 $if (k < n && (load_u8(s + k) == 101 || load_u8(s + k) == 69)) {
                     k <- k + 1;
                     $if (k < n && (load_u8(s + k) == 43 || load_u8(s + k) == 45)) { k <- k + 1; }
-                    $while (k < n && llv_isdigit(load_u8(s + k))) { k <- k + 1; }
+                    $while (k < n && trl_isdigit(load_u8(s + k))) { k <- k + 1; }
                 }
             }
             $if (k < n && load_u8(s + k) == 58 && kind == LK_INT && c != 45) { llv_add_token(l, LK_LABEL, i, k - i, line); i <- k + 1; $continue; }
-            $if (k < n && llv_isname(load_u8(s + k))) {
+            $if (k < n && trl_isname(load_u8(s + k))) {
                 # a label or word that starts with a digit or '-'
-                $while (k < n && llv_isname(load_u8(s + k))) { k <- k + 1; }
+                $while (k < n && trl_isname(load_u8(s + k))) { k <- k + 1; }
                 $if (k < n && load_u8(s + k) == 58) { llv_add_token(l, LK_LABEL, i, k - i, line); i <- k + 1; $continue; }
                 trl_fail(tl, i, LE_UNKNOWN, "a malformed number");
             }
             llv_add_token(l, kind, i, k - i, line);
             i <- k; $continue;
         }
-        $if (llv_isname(c)) {
+        $if (trl_isname(c)) {
             $var: int64 k <- i + 1;
-            $while (k < n && llv_isname(load_u8(s + k))) { k <- k + 1; }
+            $while (k < n && trl_isname(load_u8(s + k))) { k <- k + 1; }
             $if (k < n && load_u8(s + k) == 58) { llv_add_token(l, LK_LABEL, i, k - i, line); i <- k + 1; $continue; }
             llv_add_token(l, LK_WORD, i, k - i, line);
             i <- k; $continue;
