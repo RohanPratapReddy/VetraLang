@@ -40,18 +40,26 @@ $impl: MatEngine {
         pl.fn_idx <- di;
         $if ((kk & 16) == 0) {
             $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- mat_fn_r(di as uint64);
-            pl.is_numeric <- true;
             pl.value <- f(x, p, fs);
-            pl.status <- PlanStatus::SolvedClosedForm;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_finite(pl.value)) {
+                pl.is_numeric <- true;
+                pl.status <- PlanStatus::SolvedClosedForm;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            } $else {
+                pl.status <- PlanStatus::Undetermined;
+            }
             pl.rung_used <- 1;
         } $else {
             $var: $fn() -> MatText tf <- mat_tx_r(di as uint64);
             $var: MatText tx <- tf();
             pl.is_numeric <- false;
-            pl.text_result <- tx.text;
-            pl.status <- PlanStatus::SymbolicOnly;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_placeholder_text(tx.text)) {
+                pl.status <- PlanStatus::Unsupported;
+            } $else {
+                pl.text_result <- tx.text;
+                pl.status <- PlanStatus::SymbolicOnly;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            }
             pl.rung_used <- 1;
         }
         $ret pl;
@@ -67,18 +75,26 @@ $impl: MatEngine {
         pl.fn_idx <- di;
         $if ((kk & 16) == 0) {
             $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- mat_fn_x(di as uint64);
-            pl.is_numeric <- true;
             pl.value <- f(x, p, fs);
-            pl.status <- PlanStatus::SolvedClosedForm;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_finite(pl.value)) {
+                pl.is_numeric <- true;
+                pl.status <- PlanStatus::SolvedClosedForm;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            } $else {
+                pl.status <- PlanStatus::Undetermined;
+            }
             pl.rung_used <- 1;
         } $else {
             $var: $fn() -> MatText tf <- mat_tx_x(di as uint64);
             $var: MatText tx <- tf();
             pl.is_numeric <- false;
-            pl.text_result <- tx.text;
-            pl.status <- PlanStatus::SymbolicOnly;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_placeholder_text(tx.text)) {
+                pl.status <- PlanStatus::Unsupported;
+            } $else {
+                pl.text_result <- tx.text;
+                pl.status <- PlanStatus::SymbolicOnly;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            }
             pl.rung_used <- 1;
         }
         $ret pl;
@@ -87,17 +103,16 @@ $impl: MatEngine {
     $mtd: solve(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
         $var: str norm <- eng_norm_expr(req.norm_expr);
         $var: uint64 h <- eng_hash64(norm, EK_SEED);
-        $match: $cslf.tree.memo.get(h) {
-            Option[MemoEntry]::Some(me) => {
-                $var: EnginePlan cached <- plan_empty(EngineDomain::Math);
-                cached.status <- PlanStatus::SolvedClosedForm;
-                cached.stamp <- VerifyStamp::TableExact;
-                cached.row_id <- me.row_id;
-                cached.is_numeric <- true;
-                cached.value <- me.value;
-                $ret cached;
-            },
-            Option[MemoEntry]::None => {},
+        $var: uint64 sig <- eng_request_sig(req, p);
+        # callable arguments cannot be part of a key, so such requests are never memoised
+        $var: bool keyed <- fs.len() == 0;
+        $if (keyed) {
+            $match: $cslf.tree.memo.get(h, sig, norm) {
+                Option[MemoEntry]::Some(me) => {
+                    $ret me.plan;
+                },
+                Option[MemoEntry]::None => {},
+            }
         }
         $var: uint32 encoded <- lk_find_expr(norm);
         $if (encoded == 0) {
@@ -111,11 +126,43 @@ $impl: MatEngine {
         } $else {
             pl <- $cslf.eval_rule(row, req.x, p, fs);
         }
-        $if (pl.is_numeric) {
-            $cslf.tree.memo.put(h, encoded, pl.value, 1);
+        $if (keyed && pl.is_numeric) {
+            $cslf.tree.memo.put(h, sig, norm, pl);
         }
-        $cslf.solved_count <- $cslf.solved_count + 1;
+        $if (pl.is_numeric) { $cslf.solved_count <- $cslf.solved_count + 1; }
         $ret pl;
+    }
+
+    $mtd: solve_root_brent(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64) -> RootResult {
+        $ret num_solve_brent(f, a, b, tol, 100);
+    }
+
+    $mtd: solve_root_ridders(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64) -> RootResult {
+        $ret num_solve_ridders(f, a, b, tol, 100);
+    }
+
+    $mtd: solve_poly_aberth(c: &$list[float64]) -> $list[Complex64] {
+        $ret num_poly_roots_aberth(c, 80);
+    }
+
+    $mtd: decompose_pf_distinct(num_c: &$list[float64], poles: &$list[float64]) -> $list[PartialFracTerm] {
+        $ret alg_partial_fractions_distinct(num_c, poles);
+    }
+
+    $mtd: solve_lu(a: &$list[float64], b: &$list[float64], n: uint64) -> $list[float64] {
+        $ret num_mat_lu_solve(a, b, n);
+    }
+
+    $mtd: solve_cg(a: &$list[float64], b: &$list[float64], n: uint64, tol: float64) -> $list[float64] {
+        $ret num_mat_cg(a, b, n, tol, 200);
+    }
+
+    $mtd: solve_eigen_jacobi(a: &$list[float64], n: uint64) -> $list[float64] {
+        $ret num_eigen_jacobi_sym(a, n, 50);
+    }
+
+    $mtd: sum_series_wynn(s: &$list[float64]) -> QuadResult {
+        $ret num_series_accelerate(s);
     }
 }
 

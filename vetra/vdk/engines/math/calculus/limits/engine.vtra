@@ -5,6 +5,7 @@ $lang: 6;
 $import: ../../core/vpi;
 $import: ../../../../lookups/math/calculus/limits/vpi;
 $import: ../../../../vre/vlib/_base/math/calculus/limits/vpi;
+$import: ../../router/vpi;
 $import: ./config;
 $import: ./shadow;
 
@@ -40,18 +41,26 @@ $impl: LimEngine {
         pl.fn_idx <- di;
         $if ((kk & 16) == 0) {
             $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- lim_fn_r(di as uint64);
-            pl.is_numeric <- true;
             pl.value <- f(x, p, fs);
-            pl.status <- PlanStatus::SolvedClosedForm;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_finite(pl.value)) {
+                pl.is_numeric <- true;
+                pl.status <- PlanStatus::SolvedClosedForm;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            } $else {
+                pl.status <- PlanStatus::Undetermined;
+            }
             pl.rung_used <- 1;
         } $else {
             $var: $fn() -> LimText tf <- lim_tx_r(di as uint64);
             $var: LimText tx <- tf();
             pl.is_numeric <- false;
-            pl.text_result <- tx.text;
-            pl.status <- PlanStatus::SymbolicOnly;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_placeholder_text(tx.text)) {
+                pl.status <- PlanStatus::Unsupported;
+            } $else {
+                pl.text_result <- tx.text;
+                pl.status <- PlanStatus::SymbolicOnly;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            }
             pl.rung_used <- 1;
         }
         $ret pl;
@@ -67,18 +76,26 @@ $impl: LimEngine {
         pl.fn_idx <- di;
         $if ((kk & 16) == 0) {
             $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- lim_fn_x(di as uint64);
-            pl.is_numeric <- true;
             pl.value <- f(x, p, fs);
-            pl.status <- PlanStatus::SolvedClosedForm;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_finite(pl.value)) {
+                pl.is_numeric <- true;
+                pl.status <- PlanStatus::SolvedClosedForm;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            } $else {
+                pl.status <- PlanStatus::Undetermined;
+            }
             pl.rung_used <- 1;
         } $else {
             $var: $fn() -> LimText tf <- lim_tx_x(di as uint64);
             $var: LimText tx <- tf();
             pl.is_numeric <- false;
-            pl.text_result <- tx.text;
-            pl.status <- PlanStatus::SymbolicOnly;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_placeholder_text(tx.text)) {
+                pl.status <- PlanStatus::Unsupported;
+            } $else {
+                pl.text_result <- tx.text;
+                pl.status <- PlanStatus::SymbolicOnly;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            }
             pl.rung_used <- 1;
         }
         $ret pl;
@@ -87,21 +104,20 @@ $impl: LimEngine {
     $mtd: solve(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
         $var: str norm <- eng_norm_expr(req.norm_expr);
         $var: uint64 h <- eng_hash64(norm, EK_SEED);
-        $match: $cslf.tree.memo.get(h) {
-            Option[MemoEntry]::Some(me) => {
-                $var: EnginePlan cached <- plan_empty(EngineDomain::Calculus);
-                cached.status <- PlanStatus::SolvedClosedForm;
-                cached.stamp <- VerifyStamp::TableExact;
-                cached.row_id <- me.row_id;
-                cached.is_numeric <- true;
-                cached.value <- me.value;
-                $ret cached;
-            },
-            Option[MemoEntry]::None => {},
+        $var: uint64 sig <- eng_request_sig(req, p);
+        # callable arguments cannot be part of a key, so such requests are never memoised
+        $var: bool keyed <- fs.len() == 0;
+        $if (keyed) {
+            $match: $cslf.tree.memo.get(h, sig, norm) {
+                Option[MemoEntry]::Some(me) => {
+                    $ret me.plan;
+                },
+                Option[MemoEntry]::None => {},
+            }
         }
         $var: uint32 encoded <- lk_find_expr(norm);
         $if (encoded == 0) {
-            $ret plan_empty(EngineDomain::Calculus);
+            $ret route_limit(req, p, fs);
         }
         $var: bool is_expr <- (encoded & 2147483648) != 0;
         $var: uint32 row <- encoded & 2147483647;
@@ -111,11 +127,15 @@ $impl: LimEngine {
         } $else {
             pl <- $cslf.eval_rule(row, req.x, p, fs);
         }
-        $if (pl.is_numeric) {
-            $cslf.tree.memo.put(h, encoded, pl.value, 1);
+        $if (keyed && pl.is_numeric) {
+            $cslf.tree.memo.put(h, sig, norm, pl);
         }
-        $cslf.solved_count <- $cslf.solved_count + 1;
+        $if (pl.is_numeric) { $cslf.solved_count <- $cslf.solved_count + 1; }
         $ret pl;
+    }
+
+    $mtd: solve_limit_guarded(f: $fn(float64) -> float64, x0: float64, eps: float64) -> LimitResult {
+        $ret num_limit_guarded(f, x0, eps);
     }
 }
 

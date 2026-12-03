@@ -67,12 +67,50 @@ $fn: eng_verify_deriv(f: $fn(float64) -> float64, df_val: float64, x: float64, t
     $ret math_abs_f64(num - df_val) <= tol;
 }
 
+# Fourier conventions, relative to raw(v) = integral f(x) exp(-i v x) dx:
+#   angular non unitary F(w) = raw(w); angular unitary F(w) = raw(w) / sqrt(2 pi);
+#   ordinary frequency  F(xi) = raw(2 pi xi) with factor 1 (fourier-transforms.md).
 $fn: eng_conv_scale(conv: TransformConv) -> float64 {
     $match: conv {
         TransformConv::AngularNonUnitary => { $ret 1.0; },
         TransformConv::AngularUnitary => { $ret 1.0 / math_sqrt_f64(2.0 * MATH_PI); },
-        TransformConv::OrdinaryFreq => { $ret 1.0 / (2.0 * MATH_PI); },
+        TransformConv::OrdinaryFreq => { $ret 1.0; },
     }
+}
+
+$fn: eng_conv_freq(conv: TransformConv, w: float64) -> float64 {
+    $match: conv {
+        TransformConv::AngularNonUnitary => { $ret w; },
+        TransformConv::AngularUnitary => { $ret w; },
+        TransformConv::OrdinaryFreq => { $ret 2.0 * MATH_PI * w; },
+    }
+}
+
+$fn: eng_is_finite(v: float64) -> bool {
+    # infinity minus infinity and nan minus nan are nan
+    $ret (v - v) == 0.0;
+}
+
+# Integer power by squaring: keeps the sign for negative bases.
+$fn: eng_ipow(base: float64, n: int64) -> float64 {
+    $var: float64 r <- 1.0;
+    $var: float64 b <- base;
+    $var: int64 e <- n;
+    $if (e < 0) { e <- 0 - e; }
+    $while (e > 0) {
+        $if ((e % 2) == 1) { r <- r * b; }
+        b <- b * b;
+        e <- e / 2;
+    }
+    $if (n < 0) { $ret 1.0 / r; }
+    $ret r;
+}
+
+# True for catalog cells that name a derivative without giving it, such as d/dx[name(x)].
+$fn: eng_is_placeholder_text(s: str) -> bool {
+    $if (s.length < 9) { $ret false; }
+    $if (!s.starts_with("d/dx[")) { $ret false; }
+    $ret s.ends_with("(x)]");
 }
 
 $export: $all;

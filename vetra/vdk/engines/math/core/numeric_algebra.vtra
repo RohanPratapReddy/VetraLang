@@ -7,6 +7,7 @@ $lang: 6;
 # Conjugate Gradient (CG), Jacobi Symmetric Eigensolver + Power Iteration,
 # Wynn-Epsilon (Shanks), Aitken Delta^2, Euler series acceleration, Padé [2/2].
 $import: ./types;
+$import: ./ladder;
 $import: ./numeric_calculus;
 $import: ../../../vre/vlib/stdlib/math/core;
 
@@ -205,9 +206,39 @@ $fn: num_poly_roots_aberth(c: &$list[float64], max_iter: uint64) -> $list[Comple
 }
 
 # --- Heaviside Cover-Up Partial Fractions ---
+# num / prod(s - pole), coefficients constant term first, simple distinct real poles and
+# deg num <= number of poles (equality leaves the direct term num[n]). The empty list means
+# unsupported (repeated or clustered poles, improper input) or a failed recombination check.
+$fn: alg_pf_direct(num_c: &$list[float64], n: uint64) -> float64 {
+    $if (num_c.len() > n) { $ret num_c[n]; }
+    $ret 0.0;
+}
+
 $fn: alg_partial_fractions_distinct(num_c: &$list[float64], poles: &$list[float64]) -> $list[PartialFracTerm] {
     $var: uint64 n <- poles.len();
     $var: $list[PartialFracTerm] terms <- [];
+    $if (n == 0) { $ret terms; }
+    $var: uint64 i <- n + 1;
+    $while (i < num_c.len()) {
+        $if (num_c[i] != 0.0) { $ret terms; }
+        i <- i + 1;
+    }
+    $var: float64 scale <- 1.0;
+    i <- 0;
+    $while (i < n) {
+        $if (!eng_is_finite(poles[i])) { $ret terms; }
+        scale <- math_max_f64(scale, math_abs_f64(poles[i]));
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- i + 1;
+        $while (j < n) {
+            $if (math_abs_f64(poles[i] - poles[j]) <= 0.000001 * scale) { $ret terms; }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
     $var: uint64 k <- 0;
     $while (k < n) {
         $var: float64 rk <- poles[k];
@@ -220,6 +251,30 @@ $fn: alg_partial_fractions_distinct(num_c: &$list[float64], poles: &$list[float6
         }
         terms.push(PartialFracTerm { coeff: num_val / den_val, pole: rk, mult: 1 });
         k <- k + 1;
+    }
+    # recombination check at three points away from the poles
+    $var: float64 direct <- alg_pf_direct(num_c, n);
+    $var: $list[float64] probes <- [scale + 0.7, 0.0 - scale - 1.3, 2.0 * scale + 0.11];
+    i <- 0;
+    $while (i < 3) {
+        $var: float64 s <- probes[i];
+        $var: float64 den <- 1.0;
+        $var: float64 rhs <- direct;
+        $var: float64 mag <- math_abs_f64(direct);
+        $var: uint64 j <- 0;
+        $while (j < n) {
+            den <- den * (s - poles[j]);
+            $var: float64 part <- terms[j].coeff / (s - poles[j]);
+            rhs <- rhs + part;
+            mag <- mag + math_abs_f64(part);
+            j <- j + 1;
+        }
+        $var: float64 lhs <- num_poly_eval(num_c, s) / den;
+        $if (!(math_abs_f64(lhs - rhs) <= 0.000000001 * math_max_f64(math_max_f64(mag, math_abs_f64(lhs)), MATH_TINY_F64))) {
+            $var: $list[PartialFracTerm] failed <- [];
+            $ret failed;
+        }
+        i <- i + 1;
     }
     $ret terms;
 }
@@ -244,6 +299,10 @@ $fn: num_mat_lu_solve(a_in: &$list[float64], b_in: &$list[float64], n: uint64) -
     i <- 0;
     $while (i < n) { b.push(b_in[i]); i <- i + 1; }
 
+    $var: float64 scale <- 0.0;
+    i <- 0;
+    $while (i < n * n) { scale <- math_max_f64(scale, math_abs_f64(a_in[i])); i <- i + 1; }
+
     $var: uint64 k <- 0;
     $while (k < n) {
         $var: uint64 piv <- k;
@@ -254,6 +313,8 @@ $fn: num_mat_lu_solve(a_in: &$list[float64], b_in: &$list[float64], n: uint64) -
             $if (v > best) { best <- v; piv <- i; }
             i <- i + 1;
         }
+        # singular to working precision: no solution is returned
+        $if (!(best > 0.0000000000001 * scale)) { $ret []; }
         $if (piv != k) {
             $var: uint64 j <- k;
             $while (j < n) {
@@ -325,7 +386,8 @@ $fn: num_mat_cg(a: &$list[float64], b: &$list[float64], n: uint64, tol: float64,
             pap <- pap + p[i] * s;
             i <- i + 1;
         }
-        $if (math_abs_f64(pap) < 1.0e-18) { $break; }
+        # not positive definite along this direction: conjugate gradient does not apply
+        $if (!(pap > 0.0)) { $ret []; }
         $var: float64 alpha <- rsold / pap;
         $var: float64 rsnew <- 0.0;
         i <- 0;
@@ -344,6 +406,7 @@ $fn: num_mat_cg(a: &$list[float64], b: &$list[float64], n: uint64, tol: float64,
         rsold <- rsnew;
         it <- it + 1;
     }
+    $if (!(math_sqrt_f64(rsold) <= tol)) { $ret []; }
     $ret x;
 }
 
@@ -352,7 +415,8 @@ $fn: num_eigen_jacobi_sym(a_in: &$list[float64], n: uint64, max_sweeps: uint64) 
     $var: uint64 i <- 0;
     $while (i < n * n) { a.push(a_in[i]); i <- i + 1; }
     $var: uint64 sweep <- 0;
-    $while (sweep < max_sweeps) {
+    $var: bool done <- false;
+    $while (sweep < max_sweeps * n * n) {
         $var: uint64 p <- 0;
         $var: uint64 q <- 1;
         $var: float64 max_off <- 0.0;
@@ -366,7 +430,7 @@ $fn: num_eigen_jacobi_sym(a_in: &$list[float64], n: uint64, max_sweeps: uint64) 
             }
             i <- i + 1;
         }
-        $if (max_off < 1.0e-12) { $break; }
+        $if (max_off < 1.0e-12) { done <- true; $break; }
         $var: float64 app <- a[p * n + p];
         $var: float64 aqq <- a[q * n + q];
         $var: float64 apq <- a[p * n + q];
@@ -393,6 +457,7 @@ $fn: num_eigen_jacobi_sym(a_in: &$list[float64], n: uint64, max_sweeps: uint64) 
         }
         sweep <- sweep + 1;
     }
+    $if (!done) { $ret []; }
     $var: $list[float64] eigs <- [];
     i <- 0;
     $while (i < n) { eigs.push(a[i * n + i]); i <- i + 1; }
@@ -411,38 +476,79 @@ $fn: num_series_aitken(s: &$list[float64]) -> float64 {
     $ret s0 - ((s1 - s0) * (s1 - s0)) / d;
 }
 
-$fn: num_series_wynn_eps(s: &$list[float64]) -> float64 {
-    $var: uint64 n <- s.len();
-    $if (n < 3) { $ret s[n - 1]; }
+# One epsilon table. A column stops when a difference reaches rounding level (no artificial
+# large value is ever inserted); a constant even column is returned as it stands.
+$fn: num_wynn_table(s: &$list[float64], count: uint64) -> QuadResult {
     $var: $list[float64] prev <- [];
-    $var: $list[float64] curr <- [];
+    $var: $list[float64] cur <- [];
     $var: uint64 i <- 0;
-    $while (i < n) { prev.push(0.0); curr.push(s[i]); i <- i + 1; }
-    $var: float64 best <- s[n - 1];
+    $while (i < count) { prev.push(0.0); cur.push(s[i]); i <- i + 1; }
+    prev.push(0.0);
+    $var: float64 val <- s[count - 1];
+    $var: float64 err <- MATH_HUGE_F64;
+    $var: float64 last <- s[count - 1];
     $var: uint64 k <- 1;
-    $while (k < n) {
+    $while (k < count) {
         $var: $list[float64] nxt <- [];
-        $var: uint64 len_nxt <- n - k;
+        $var: bool stop <- false;
         i <- 0;
-        $while (i < len_nxt) {
-            $var: float64 diff <- curr[i + 1] - curr[i];
-            $var: float64 val <- 0.0;
-            $if (math_abs_f64(diff) > 1.0e-15) {
-                val <- prev[i + 1] + 1.0 / diff;
-            } $else {
-                val <- 1.0e30;
-            }
-            nxt.push(val);
+        $while (i < count - k) {
+            $var: float64 d <- cur[i + 1] - cur[i];
+            $if (math_abs_f64(d) <= 2.0 * MATH_EPS_F64 * math_max_f64(math_abs_f64(cur[i + 1]), math_abs_f64(cur[i]))) { stop <- true; $break; }
+            nxt.push(prev[i + 1] + 1.0 / d);
             i <- i + 1;
         }
-        $if ((k % 2) == 0 && len_nxt > 0) {
-            best <- nxt[len_nxt - 1];
+        $if (stop || nxt.len() == 0) { $break; }
+        prev <- cur;
+        cur <- nxt;
+        $if ((k % 2) == 0) {
+            $var: float64 c <- cur[cur.len() - 1];
+            $if (!eng_is_finite(c)) { $break; }
+            $var: float64 diff <- math_abs_f64(c - last);
+            $var: float64 spread <- 0.0;
+            $var: float64 mag <- math_max_f64(math_abs_f64(c), 1.0);
+            $if (cur.len() >= 2) {
+                i <- 1;
+                $while (i < cur.len()) { spread <- math_max_f64(spread, math_abs_f64(cur[i] - cur[i - 1])); i <- i + 1; }
+                $if (spread <= 64.0 * MATH_EPS_F64 * mag) { $ret QuadResult { value: c, err_bound: spread, evals: count, converged: true }; }
+            }
+            $if (diff < err) { err <- diff; val <- c; }
+            last <- c;
+            $if (diff <= 16.0 * MATH_EPS_F64 * mag) { $break; }
         }
-        prev <- curr;
-        curr <- nxt;
         k <- k + 1;
     }
-    $ret best;
+    $ret QuadResult { value: val, err_bound: err, evals: count, converged: false };
+}
+
+# Shanks acceleration of partial sums s. converged requires the estimate from two lengths to
+# agree to 1e-9 relative, and the terms not to be growing; summing a divergent series is a
+# summation method, not a limit, and is not done here.
+$fn: num_series_accelerate(s: &$list[float64]) -> QuadResult {
+    $var: uint64 n <- s.len();
+    $var: QuadResult none <- QuadResult { value: 0.0 / 0.0, err_bound: MATH_HUGE_F64, evals: n, converged: false };
+    $if (n < 5) { $ret none; }
+    $var: float64 sc <- math_max_f64(math_abs_f64(s[n - 1]), 1.0);
+    $var: float64 d_last <- math_abs_f64(s[n - 1] - s[n - 2]);
+    $var: float64 d_mid <- math_abs_f64(s[n / 2] - s[n / 2 - 1]);
+    $if (d_last > d_mid * 1.0000001 && d_last > 0.000000000001 * sc) { $ret none; }
+    $if (d_last <= 4.0 * MATH_EPS_F64 * sc && math_abs_f64(s[n - 2] - s[n - 3]) <= 4.0 * MATH_EPS_F64 * sc) {
+        $ret QuadResult { value: s[n - 1], err_bound: d_last, evals: n, converged: true };
+    }
+    $var: QuadResult full <- num_wynn_table(s, n);
+    $var: QuadResult shorter <- num_wynn_table(s, n - 2);
+    $var: float64 gap <- math_abs_f64(full.value - shorter.value);
+    $var: float64 err <- gap;
+    $if (!full.converged) { err <- math_max_f64(gap, full.err_bound); }
+    $var: bool ok <- eng_is_finite(full.value) && err <= 0.000000001 * math_max_f64(math_abs_f64(full.value), 1.0);
+    $ret QuadResult { value: full.value, err_bound: err, evals: n, converged: ok };
+}
+
+# The accelerated value, or nan when it is undetermined.
+$fn: num_series_wynn_eps(s: &$list[float64]) -> float64 {
+    $var: QuadResult r <- num_series_accelerate(s);
+    $if (!r.converged) { $ret 0.0 / 0.0; }
+    $ret r.value;
 }
 
 $export: $all;

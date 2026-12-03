@@ -40,18 +40,26 @@ $impl: ResEngine {
         pl.fn_idx <- di;
         $if ((kk & 16) == 0) {
             $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- res_fn_r(di as uint64);
-            pl.is_numeric <- true;
             pl.value <- f(x, p, fs);
-            pl.status <- PlanStatus::SolvedClosedForm;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_finite(pl.value)) {
+                pl.is_numeric <- true;
+                pl.status <- PlanStatus::SolvedClosedForm;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            } $else {
+                pl.status <- PlanStatus::Undetermined;
+            }
             pl.rung_used <- 1;
         } $else {
             $var: $fn() -> ResText tf <- res_tx_r(di as uint64);
             $var: ResText tx <- tf();
             pl.is_numeric <- false;
-            pl.text_result <- tx.text;
-            pl.status <- PlanStatus::SymbolicOnly;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_placeholder_text(tx.text)) {
+                pl.status <- PlanStatus::Unsupported;
+            } $else {
+                pl.text_result <- tx.text;
+                pl.status <- PlanStatus::SymbolicOnly;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            }
             pl.rung_used <- 1;
         }
         $ret pl;
@@ -67,18 +75,26 @@ $impl: ResEngine {
         pl.fn_idx <- di;
         $if ((kk & 16) == 0) {
             $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- res_fn_x(di as uint64);
-            pl.is_numeric <- true;
             pl.value <- f(x, p, fs);
-            pl.status <- PlanStatus::SolvedClosedForm;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_finite(pl.value)) {
+                pl.is_numeric <- true;
+                pl.status <- PlanStatus::SolvedClosedForm;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            } $else {
+                pl.status <- PlanStatus::Undetermined;
+            }
             pl.rung_used <- 1;
         } $else {
             $var: $fn() -> ResText tf <- res_tx_x(di as uint64);
             $var: ResText tx <- tf();
             pl.is_numeric <- false;
-            pl.text_result <- tx.text;
-            pl.status <- PlanStatus::SymbolicOnly;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_placeholder_text(tx.text)) {
+                pl.status <- PlanStatus::Unsupported;
+            } $else {
+                pl.text_result <- tx.text;
+                pl.status <- PlanStatus::SymbolicOnly;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            }
             pl.rung_used <- 1;
         }
         $ret pl;
@@ -87,17 +103,16 @@ $impl: ResEngine {
     $mtd: solve(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
         $var: str norm <- eng_norm_expr(req.norm_expr);
         $var: uint64 h <- eng_hash64(norm, EK_SEED);
-        $match: $cslf.tree.memo.get(h) {
-            Option[MemoEntry]::Some(me) => {
-                $var: EnginePlan cached <- plan_empty(EngineDomain::Calculus);
-                cached.status <- PlanStatus::SolvedClosedForm;
-                cached.stamp <- VerifyStamp::TableExact;
-                cached.row_id <- me.row_id;
-                cached.is_numeric <- true;
-                cached.value <- me.value;
-                $ret cached;
-            },
-            Option[MemoEntry]::None => {},
+        $var: uint64 sig <- eng_request_sig(req, p);
+        # callable arguments cannot be part of a key, so such requests are never memoised
+        $var: bool keyed <- fs.len() == 0;
+        $if (keyed) {
+            $match: $cslf.tree.memo.get(h, sig, norm) {
+                Option[MemoEntry]::Some(me) => {
+                    $ret me.plan;
+                },
+                Option[MemoEntry]::None => {},
+            }
         }
         $var: uint32 encoded <- lk_find_expr(norm);
         $if (encoded == 0) {
@@ -111,11 +126,15 @@ $impl: ResEngine {
         } $else {
             pl <- $cslf.eval_rule(row, req.x, p, fs);
         }
-        $if (pl.is_numeric) {
-            $cslf.tree.memo.put(h, encoded, pl.value, 1);
+        $if (keyed && pl.is_numeric) {
+            $cslf.tree.memo.put(h, sig, norm, pl);
         }
-        $cslf.solved_count <- $cslf.solved_count + 1;
+        $if (pl.is_numeric) { $cslf.solved_count <- $cslf.solved_count + 1; }
         $ret pl;
+    }
+
+    $mtd: solve_residue_cauchy(f: $fn(Complex64) -> Complex64, z0: Complex64, r: float64, n_pts: uint64) -> Complex64 {
+        $ret num_residue_cauchy(f, z0, r, n_pts);
     }
 }
 

@@ -7,6 +7,7 @@ $lang: 6;
 # RK4, Dormand-Prince RK45, BDF1/BDF2 stiff ODE, BVP shooting, Crank-Nicolson PDE,
 # guarded limits, Cauchy contour residues, and 3D vector calculus.
 $import: ./types;
+$import: ./ladder;
 $import: ../../../vre/vlib/stdlib/math/core;
 
 # --- Complex helpers using math_*_f64 ---
@@ -19,14 +20,31 @@ $fn: c_exp(a: Complex64) -> Complex64 {
     $ret Complex64 { re: r * math_cos_f64(a.im), im: r * math_sin_f64(a.im) };
 }
 
-$fn: c_sin(a: Complex64) -> Complex64 {
-    $if (math_abs_f64(a.im) < 1.0e-5) {
-        $var: float64 ch <- 1.0 + 0.5 * a.im * a.im;
-        $ret Complex64 { re: math_sin_f64(a.re) * ch, im: math_cos_f64(a.re) * a.im };
+# sinh without cancellation for small arguments, so that a tiny imaginary part survives.
+$fn: c_sinh_real(x: float64) -> float64 {
+    $if (math_abs_f64(x) < 0.5) {
+        $var: float64 x2 <- x * x;
+        $var: float64 term <- x;
+        $var: float64 sum <- x;
+        $var: uint64 n <- 1;
+        $while (n < 9) {
+            term <- term * x2 / (((2 * n) * (2 * n + 1)) $as float64);
+            sum <- sum + term;
+            n <- n + 1;
+        }
+        $ret sum;
     }
+    $ret 0.5 * (math_exp_f64(x) - math_exp_f64(0.0 - x));
+}
+
+$fn: c_cosh_real(x: float64) -> float64 {
+    $ret 0.5 * (math_exp_f64(x) + math_exp_f64(0.0 - x));
+}
+
+$fn: c_sin(a: Complex64) -> Complex64 {
     $ret Complex64 {
-        re: math_sin_f64(a.re) * math_cosh_f64(a.im),
-        im: math_cos_f64(a.re) * math_sinh_f64(a.im)
+        re: math_sin_f64(a.re) * c_cosh_real(a.im),
+        im: math_cos_f64(a.re) * c_sinh_real(a.im)
     };
 }
 
@@ -46,52 +64,185 @@ $fn: c_ln(a: Complex64) -> Complex64 {
 }
 
 # --- Guarded Differentiation ---
-$fn: num_grad_guarded(f: $fn(float64) -> float64, x0: float64, h: float64, eps: float64, delta: float64) -> DiffResult {
-    $var: float64 hh <- h;
-    $if (hh <= 0.0) { hh <- 1.0e-5; }
-    $var: float64 fx0 <- f(x0);
-    $var: float64 g1 <- (fx0 - f(x0 - hh)) / hh;
-    $var: float64 g2 <- (f(x0 + hh) - fx0) / hh;
-    $var: float64 gap <- math_abs_f64(g1 - g2);
-
-    $var: float64 h2 <- hh * 0.5;
-    $var: float64 g1_h <- (fx0 - f(x0 - h2)) / h2;
-    $var: float64 g2_h <- (f(x0 + h2) - fx0) / h2;
-    $var: float64 gap_h <- math_abs_f64(g1_h - g2_h);
-
-    $if (fx0 != fx0 || g1 != g1 || g2 != g2) {
-        $ret DiffResult { value: 0.0 / 0.0, g_left: g1, g_right: g2, gap: gap, err_bound: 1.0e30, status: DiffStatus::Indeterminate };
-    }
-    # Cusp or jump discontinuity: one-sided slopes blow up when h halves
-    $if ((math_abs_f64(g1_h) > 10.0 * math_abs_f64(g1) + 1.0e6) || (math_abs_f64(g2_h) > 10.0 * math_abs_f64(g2) + 1.0e6)) {
-        $ret DiffResult { value: 0.0 / 0.0, g_left: g1_h, g_right: g2_h, gap: gap_h, err_bound: gap_h, status: DiffStatus::CuspOrJump };
-    }
-    # Smooth: left & right agree within eps -> Richardson O(h^4) on central differences
-    $if (gap_h <= eps || gap <= eps) {
-        $var: float64 d_full <- 0.5 * (g1 + g2);
-        $var: float64 d_half <- 0.5 * (g1_h + g2_h);
-        $var: float64 rich <- (4.0 * d_half - d_full) / 3.0;
-        $ret DiffResult { value: rich, g_left: g1_h, g_right: g2_h, gap: gap_h, err_bound: math_abs_f64(d_half - d_full) / 3.0, status: DiffStatus::Smooth };
-    }
-    # Corner (non-differentiable): left & right remain separated > delta
-    $if (gap_h > delta) {
-        $ret DiffResult { value: 0.0 / 0.0, g_left: g1_h, g_right: g2_h, gap: gap_h, err_bound: gap_h, status: DiffStatus::CornerNonDiff };
-    }
-    # Borderline: return mean(g1, g2) with explicit gap as error bound
-    $var: float64 mean_g <- 0.5 * (g1_h + g2_h);
-    $ret DiffResult { value: mean_g, g_left: g1_h, g_right: g2_h, gap: gap_h, err_bound: gap_h, status: DiffStatus::Indeterminate };
+# One sided analysis of (f(x0 + sg h) - f(x0)) / h over a halving ladder of representable steps.
+# tag: 0 converged, 1 non finite, 2 jump, 3 infinite slope, 4 no limit, 5 noisy or too slow.
+$struct: DiffSide {
+    uint8   tag;
+    float64 val;
+    float64 err;
 }
 
+$fn: num_diff_side(f: $fn(float64) -> float64, x0: float64, f0: float64, sg: float64, s: float64, eta: float64) -> DiffSide {
+    $var: $list[float64] hs <- [];
+    $var: $list[float64] q <- [];
+    $var: $list[float64] nz <- [];
+    $var: $list[float64] df <- [];
+    $var: float64 step <- s * 0.0625 * 0.913;
+    $var: uint64 k <- 0;
+    $while (k < 40) {
+        $var: float64 x <- x0 + sg * step;
+        $var: float64 hh <- x - x0;
+        $if (hh == 0.0) { $break; }
+        $var: float64 v <- f(x);
+        $if (!eng_is_finite(v)) { $ret DiffSide { tag: 1, val: 0.0, err: 0.0 }; }
+        $var: float64 ah <- math_abs_f64(hh);
+        hs.push(ah);
+        q.push((v - f0) / hh);
+        df.push(math_abs_f64(v - f0));
+        nz.push(eta * (math_abs_f64(v) + math_abs_f64(f0)) / ah);
+        step <- step * 0.5;
+        k <- k + 1;
+    }
+    $var: uint64 n <- q.len();
+    $if (n < 10) { $ret DiffSide { tag: 5, val: 0.0, err: 0.0 }; }
+
+    # Neville extrapolation (a one sided quotient has every power of h); keep the entry whose
+    # disagreement with its neighbours plus amplified rounding noise is smallest.
+    $var: $list[float64] prev <- [0.0, 0.0, 0.0, 0.0, 0.0];
+    $var: float64 tot <- MATH_HUGE_F64;
+    $var: float64 val <- 0.0;
+    $var: uint64 best_k <- 1;
+    k <- 0;
+    $while (k < n) {
+        $var: $list[float64] row <- [q[k], 0.0, 0.0, 0.0, 0.0];
+        $var: uint64 top <- k;
+        $if (top > 4) { top <- 4; }
+        $var: uint64 j <- 1;
+        $while (j <= top) {
+            row[j] <- row[j - 1] + (row[j - 1] - prev[j - 1]) * hs[k] / (hs[k - j] - hs[k]);
+            j <- j + 1;
+        }
+        j <- 1;
+        $var: float64 amp <- 3.0;
+        $while (j <= top) {
+            $var: float64 e <- math_max_f64(math_abs_f64(row[j] - row[j - 1]), math_abs_f64(row[j] - prev[j - 1]));
+            $var: float64 t <- e + nz[k] * amp;
+            $if (t < tot) { tot <- t; val <- row[j]; best_k <- k; }
+            amp <- amp * 3.0;
+            j <- j + 1;
+        }
+        prev <- row;
+        k <- k + 1;
+    }
+
+    # Steady growth of the quotient over the clean levels: infinite slope, or a jump.
+    $var: $list[uint64] clean <- [];
+    k <- 0;
+    $while (k < n) {
+        $if (nz[k] < 0.01 * math_abs_f64(q[k])) { clean.push(k); }
+        k <- k + 1;
+    }
+    $var: uint64 run <- 0;
+    k <- 1;
+    $while (k < clean.len()) {
+        $var: uint64 a <- clean[k - 1];
+        $var: uint64 b <- clean[k];
+        $if (math_abs_f64(q[b]) > 1.15 * math_abs_f64(q[a]) && q[a] * q[b] > 0.0) { run <- run + 1; }
+        $else { run <- 0; }
+        k <- k + 1;
+    }
+    $if (run >= 8) {
+        $var: uint64 last <- clean[clean.len() - 1];
+        $var: uint64 back <- clean[clean.len() - 9];
+        $if (df[last] > 0.5 * df[back]) { $ret DiffSide { tag: 2, val: q[last], err: 0.0 }; }
+        $ret DiffSide { tag: 3, val: q[last], err: 0.0 };
+    }
+
+    # Probes off the geometric ladder (fixed low discrepancy sequence) resist aliasing.
+    $var: uint64 before <- best_k;
+    $if (before > 0) { before <- before - 1; }
+    $var: float64 slope <- math_abs_f64(q[before] - q[best_k]) / math_max_f64(math_abs_f64(hs[before] - hs[best_k]), MATH_TINY_F64);
+    $var: float64 shift <- 0.0;
+    $if (sg < 0.0) { shift <- 0.5; }
+    $var: uint64 i <- 1;
+    $while (i <= 12) {
+        $var: float64 frac <- (i $as float64) * 0.6180339887498949 + shift;
+        frac <- frac - math_floor_f64(frac);
+        $var: float64 t <- hs[best_k] * (1.0 + 3.0 * frac);
+        $var: float64 x <- x0 + sg * t;
+        $var: float64 hh <- x - x0;
+        $if (hh != 0.0) {
+            $var: float64 v <- f(x);
+            $if (!eng_is_finite(v)) { $ret DiffSide { tag: 1, val: 0.0, err: 0.0 }; }
+            $var: float64 ah <- math_abs_f64(hh);
+            $var: float64 allow <- 4.0 * slope * math_abs_f64(ah - hs[best_k]) + 10.0 * (tot + eta * (math_abs_f64(v) + math_abs_f64(f0)) / ah) + 8.0 * math_abs_f64(q[best_k] - val);
+            $if (math_abs_f64((v - f0) / hh - val) > allow) { $ret DiffSide { tag: 4, val: val, err: tot }; }
+        }
+        i <- i + 1;
+    }
+    $if (tot > 0.0001 * math_max_f64(math_abs_f64(val), 1.0)) { $ret DiffSide { tag: 5, val: val, err: tot }; }
+    $ret DiffSide { tag: 0, val: val, err: tot };
+}
+
+# When a ladder shows a change of behaviour, retry below it (a second, smaller scale).
+$fn: num_diff_side_scaled(f: $fn(float64) -> float64, x0: float64, f0: float64, sg: float64, s: float64) -> DiffSide {
+    $var: float64 eta <- 4.0 * 0.5 * MATH_EPS_F64;
+    $var: DiffSide r <- num_diff_side(f, x0, f0, sg, s, eta);
+    $var: float64 sc <- s;
+    $var: uint64 tries <- 0;
+    $while (tries < 2 && r.tag == 4) {
+        sc <- sc * 0.00000095367431640625;
+        $if (x0 + sg * sc * 0.00000095367431640625 == x0) { $break; }
+        $var: DiffSide again <- num_diff_side(f, x0, f0, sg, sc, eta);
+        $if (again.tag == 0) { r <- again; }
+        tries <- tries + 1;
+    }
+    $ret r;
+}
+
+$fn: num_diff_novalue(st: DiffStatus, gl: float64, gr: float64) -> DiffResult {
+    $ret DiffResult { value: 0.0 / 0.0, g_left: gl, g_right: gr, gap: math_abs_f64(gl - gr), err_bound: MATH_HUGE_F64, status: st };
+}
+
+# Differentiability gate. scale <= 0, rtol <= 0 and atol <= 0 select the defaults
+# (max(|x0|, 1), 1e-6, 1e-12). Smooth means the two one sided derivatives agree within
+# their error estimates at the sampled scales; err_bound is an estimate, not a bound.
+$fn: num_grad_guarded(f: $fn(float64) -> float64, x0: float64, scale: float64, rtol: float64, atol: float64) -> DiffResult {
+    $var: float64 rt <- rtol;
+    $if (rt <= 0.0) { rt <- 0.000001; }
+    $var: float64 at <- atol;
+    $if (at <= 0.0) { at <- 0.000000000001; }
+    $var: float64 s <- scale;
+    $if (s <= 0.0) { s <- math_max_f64(math_abs_f64(x0), 1.0); }
+    $var: float64 f0 <- f(x0);
+    $if (!eng_is_finite(f0)) { $ret num_diff_novalue(DiffStatus::Undefined, 0.0, 0.0); }
+    $var: DiffSide l <- num_diff_side_scaled(f, x0, f0, -1.0, s);
+    $var: DiffSide r <- num_diff_side_scaled(f, x0, f0, 1.0, s);
+    $if (l.tag == 1 || r.tag == 1) { $ret num_diff_novalue(DiffStatus::Indeterminate, l.val, r.val); }
+    $if (l.tag == 2 || r.tag == 2) { $ret num_diff_novalue(DiffStatus::CuspOrJump, l.val, r.val); }
+    $if (l.tag == 3 || r.tag == 3) { $ret num_diff_novalue(DiffStatus::InfiniteSlope, l.val, r.val); }
+    $if (l.tag == 4 || r.tag == 4) { $ret num_diff_novalue(DiffStatus::NoLimit, l.val, r.val); }
+    $if (l.tag == 5 || r.tag == 5) { $ret num_diff_novalue(DiffStatus::Indeterminate, l.val, r.val); }
+    $var: float64 gap <- math_abs_f64(r.val - l.val);
+    $var: float64 e <- l.err + r.err;
+    $var: float64 tol <- at + rt * math_max_f64(math_abs_f64(l.val), math_abs_f64(r.val));
+    $if (gap <= 4.0 * e + tol) {
+        $ret DiffResult { value: 0.5 * (l.val + r.val), g_left: l.val, g_right: r.val, gap: gap, err_bound: math_max_f64(e, gap), status: DiffStatus::Smooth };
+    }
+    $if (gap > 16.0 * e + 4.0 * tol) {
+        $ret DiffResult { value: 0.0 / 0.0, g_left: l.val, g_right: r.val, gap: gap, err_bound: gap, status: DiffStatus::CornerNonDiff };
+    }
+    $ret DiffResult { value: 0.5 * (l.val + r.val), g_left: l.val, g_right: r.val, gap: gap, err_bound: math_max_f64(e, gap), status: DiffStatus::Indeterminate };
+}
+
+# Requires f real analytic and built only from complex analytic operations.
 $fn: num_grad_complex_step(f: $fn(Complex64) -> Complex64, x0: float64) -> float64 {
-    $var: float64 h <- 1.0e-8;
+    $var: float64 h <- 0.000000000000000000000000000001;
     $var: Complex64 res <- f(Complex64 { re: x0, im: h });
     $ret res.im / h;
 }
 
+# Second derivative; nan when two step sizes disagree.
 $fn: num_grad2_guarded(f: $fn(float64) -> float64, x0: float64, h: float64) -> float64 {
     $var: float64 hh <- h;
-    $if (hh <= 0.0) { hh <- 1.0e-4; }
-    $ret (f(x0 + hh) - 2.0 * f(x0) + f(x0 - hh)) / (hh * hh);
+    $if (hh <= 0.0) { hh <- 0.001 * math_max_f64(math_abs_f64(x0), 1.0); }
+    $var: float64 f0 <- f(x0);
+    $var: float64 d1 <- (f(x0 + hh) - 2.0 * f0 + f(x0 - hh)) / (hh * hh);
+    $var: float64 h2 <- 0.5 * hh;
+    $var: float64 d2 <- (f(x0 + h2) - 2.0 * f0 + f(x0 - h2)) / (h2 * h2);
+    $var: float64 rich <- (4.0 * d2 - d1) / 3.0;
+    $if (!eng_is_finite(rich) || math_abs_f64(d2 - d1) > 0.001 * math_max_f64(math_abs_f64(rich), 1.0)) { $ret 0.0 / 0.0; }
+    $ret rich;
 }
 
 # --- Gauss-Kronrod G7/K15 Quadrature ---
@@ -125,17 +276,24 @@ $fn: num_quad_gk15(f: $fn(float64) -> float64, a: float64, b: float64) -> QuadRe
     }
     $var: float64 k_val <- res_k * half_len;
     $var: float64 g_val <- res_g * half_len;
-    $ret QuadResult { value: k_val, err_bound: math_abs_f64(k_val - g_val), evals: 15, converged: true };
+    $var: float64 err <- math_abs_f64(k_val - g_val);
+    $var: bool ok <- eng_is_finite(k_val) && err <= 0.0000000149 * math_max_f64(math_abs_f64(k_val), 1.0);
+    $ret QuadResult { value: k_val, err_bound: err, evals: 15, converged: ok };
 }
 
-$fn: num_quad_adaptive_rec(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64, depth: uint64) -> QuadResult {
+# depth counts down; the first forced levels of subdivision guard against a feature that
+# the 15 starting points do not see. No sampling rule can guarantee that it saw everything.
+$fn: num_quad_adaptive_rec(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64, depth: uint64, forced: uint64) -> QuadResult {
     $var: QuadResult q <- num_quad_gk15(f, a, b);
-    $if (q.err_bound <= tol || depth == 0) {
-        $ret QuadResult { value: q.value, err_bound: q.err_bound, evals: 15, converged: q.err_bound <= tol };
+    $var: bool fine <- eng_is_finite(q.value) && q.err_bound <= tol;
+    $if ((fine && forced == 0) || depth == 0) {
+        $ret QuadResult { value: q.value, err_bound: q.err_bound, evals: 15, converged: fine };
     }
     $var: float64 mid <- 0.5 * (a + b);
-    $var: QuadResult ql <- num_quad_adaptive_rec(f, a, mid, tol * 0.5, depth - 1);
-    $var: QuadResult qr <- num_quad_adaptive_rec(f, mid, b, tol * 0.5, depth - 1);
+    $var: uint64 next <- forced;
+    $if (next > 0) { next <- next - 1; }
+    $var: QuadResult ql <- num_quad_adaptive_rec(f, a, mid, tol * 0.5, depth - 1, next);
+    $var: QuadResult qr <- num_quad_adaptive_rec(f, mid, b, tol * 0.5, depth - 1, next);
     $ret QuadResult {
         value: ql.value + qr.value,
         err_bound: ql.err_bound + qr.err_bound,
@@ -145,35 +303,56 @@ $fn: num_quad_adaptive_rec(f: $fn(float64) -> float64, a: float64, b: float64, t
 }
 
 $fn: num_quad_adaptive(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64, max_depth: uint64) -> QuadResult {
-    $ret num_quad_adaptive_rec(f, a, b, tol, max_depth);
+    $var: uint64 forced <- 3;
+    $if (max_depth < forced) { forced <- max_depth; }
+    $ret num_quad_adaptive_rec(f, a, b, tol, max_depth, forced);
 }
 
 # --- Tanh-Sinh Double-Exponential Quadrature (for endpoint singularities) ---
+# Complementary form: nodes are placed by their distance to the end points, so an end point
+# singularity at 0 is sampled without cancellation. err_bound adds the difference to the
+# half density rule and an estimate of the cut off tails; converged is computed from it.
 $fn: num_quad_tanh_sinh(f: $fn(float64) -> float64, a: float64, b: float64, n_half: uint64, h: float64) -> QuadResult {
     $var: float64 mid <- 0.5 * (a + b);
     $var: float64 half <- 0.5 * (b - a);
     $var: float64 half_pi <- 0.5 * MATH_PI;
     $var: float64 sum <- f(mid) * half_pi;
+    $var: float64 sum2 <- sum;
     $var: uint64 evals <- 1;
+    $var: float64 tail_l <- 0.0;
+    $var: float64 tail_r <- 0.0;
     $var: uint64 k <- 1;
-    $while (k <= n_half) {
-        $var: float64 t <- (k as float64) * h;
-        $var: float64 sh <- math_sinh_f64(t);
-        $var: float64 ch <- math_cosh_f64(t);
-        $var: float64 u <- half_pi * sh;
-        $var: float64 cu <- math_cosh_f64(u);
-        $var: float64 xk <- math_tanh_f64(u);
-        $var: float64 wk <- (half_pi * ch) / (cu * cu);
-        $if (xk < 0.999999999999) {
-            $var: float64 f_plus <- f(mid + half * xk);
-            $var: float64 f_minus <- f(mid - half * xk);
-            sum <- sum + wk * (f_plus + f_minus);
-            evals <- evals + 2;
+    $while (k <= 4 * n_half) {
+        $var: float64 t <- (k $as float64) * h;
+        $if (t > 5.5) { $break; }
+        $var: float64 u <- half_pi * c_sinh_real(t);
+        $var: float64 cu <- c_cosh_real(u);
+        $var: float64 wk <- (half_pi * c_cosh_real(t)) / (cu * cu);
+        $var: float64 dist <- half * 2.0 / (math_exp_f64(2.0 * u) + 1.0);
+        $var: float64 term <- 0.0;
+        $var: float64 xl <- a + dist;
+        $var: float64 xr <- b - dist;
+        $if (xl != a) {
+            $var: float64 v <- f(xl);
+            term <- term + wk * v;
+            tail_l <- 2.0 * dist * math_abs_f64(v);
+            evals <- evals + 1;
         }
+        $if (xr != b) {
+            $var: float64 v <- f(xr);
+            term <- term + wk * v;
+            tail_r <- 2.0 * dist * math_abs_f64(v);
+            evals <- evals + 1;
+        }
+        sum <- sum + term;
+        $if ((k % 2) == 0) { sum2 <- sum2 + term; }
         k <- k + 1;
     }
     $var: float64 val <- half * h * sum;
-    $ret QuadResult { value: val, err_bound: h * h, evals: evals, converged: true };
+    $var: float64 coarse <- half * 2.0 * h * sum2;
+    $var: float64 err <- math_abs_f64(val - coarse) * math_abs_f64(val - coarse) / math_max_f64(math_abs_f64(val), 1.0) + tail_l + tail_r + 8.0 * MATH_EPS_F64 * math_abs_f64(val);
+    $var: bool ok <- eng_is_finite(val) && err <= 0.00000001 * math_max_f64(math_abs_f64(val), 1.0);
+    $ret QuadResult { value: val, err_bound: err, evals: evals, converged: ok };
 }
 
 # --- Romberg Quadrature ---
@@ -220,18 +399,22 @@ $fn: num_quad_romberg(f: $fn(float64) -> float64, a: float64, b: float64, max_or
 $fn: num_quad_filon_cos(f: $fn(float64) -> float64, a: float64, b: float64, omega: float64, n_panels: uint64) -> float64 {
     $var: uint64 n <- n_panels;
     $if ((n % 2) == 1) { n <- n + 1; }
+    $if (n < 2) { n <- 2; }
     $var: float64 h <- (b - a) / (n as float64);
     $var: float64 th <- omega * h;
-    $if (math_abs_f64(th) < 1.0e-4) {
-        $ret num_quad_gk15(f, a, b).value;
-    }
     $var: float64 s <- math_sin_f64(th);
     $var: float64 c <- math_cos_f64(th);
     $var: float64 th2 <- th * th;
     $var: float64 th3 <- th2 * th;
-    $var: float64 alpha <- (th2 + th * s * c - 2.0 * s * s) / th3;
-    $var: float64 beta <- (2.0 * (th * (1.0 + c * c) - 2.0 * s * c)) / th3;
-    $var: float64 gamma <- (4.0 * (s - th * c)) / th3;
+    # limit of the coefficients for a small angle: 0, 2/3, 4/3 (composite Simpson on the product)
+    $var: float64 alpha <- 0.0;
+    $var: float64 beta <- 2.0 / 3.0;
+    $var: float64 gamma <- 4.0 / 3.0;
+    $if (math_abs_f64(th) >= 0.01) {
+        alpha <- (th2 + th * s * c - 2.0 * s * s) / th3;
+        beta <- (2.0 * (th * (1.0 + c * c) - 2.0 * s * c)) / th3;
+        gamma <- (4.0 * (s - th * c)) / th3;
+    }
 
     $var: float64 c_even <- 0.5 * (f(a) * math_cos_f64(omega * a) + f(b) * math_cos_f64(omega * b));
     $var: float64 c_odd <- 0.0;
@@ -250,18 +433,22 @@ $fn: num_quad_filon_cos(f: $fn(float64) -> float64, a: float64, b: float64, omeg
 $fn: num_quad_filon_sin(f: $fn(float64) -> float64, a: float64, b: float64, omega: float64, n_panels: uint64) -> float64 {
     $var: uint64 n <- n_panels;
     $if ((n % 2) == 1) { n <- n + 1; }
+    $if (n < 2) { n <- 2; }
     $var: float64 h <- (b - a) / (n as float64);
     $var: float64 th <- omega * h;
-    $if (math_abs_f64(th) < 1.0e-4) {
-        $ret 0.0;
-    }
     $var: float64 s <- math_sin_f64(th);
     $var: float64 c <- math_cos_f64(th);
     $var: float64 th2 <- th * th;
     $var: float64 th3 <- th2 * th;
-    $var: float64 alpha <- (th2 + th * s * c - 2.0 * s * s) / th3;
-    $var: float64 beta <- (2.0 * (th * (1.0 + c * c) - 2.0 * s * c)) / th3;
-    $var: float64 gamma <- (4.0 * (s - th * c)) / th3;
+    # limit of the coefficients for a small angle: 0, 2/3, 4/3 (composite Simpson on the product)
+    $var: float64 alpha <- 0.0;
+    $var: float64 beta <- 2.0 / 3.0;
+    $var: float64 gamma <- 4.0 / 3.0;
+    $if (math_abs_f64(th) >= 0.01) {
+        alpha <- (th2 + th * s * c - 2.0 * s * s) / th3;
+        beta <- (2.0 * (th * (1.0 + c * c) - 2.0 * s * c)) / th3;
+        gamma <- (4.0 * (s - th * c)) / th3;
+    }
 
     $var: float64 s_even <- 0.5 * (f(a) * math_sin_f64(omega * a) + f(b) * math_sin_f64(omega * b));
     $var: float64 s_odd <- 0.0;
@@ -278,8 +465,8 @@ $fn: num_quad_filon_sin(f: $fn(float64) -> float64, a: float64, b: float64, omeg
 }
 
 # --- ODE Solvers: RK4, Dormand-Prince RK45, Stiff BDF1/BDF2, BVP Shooting ---
-$fn: num_ode_rk4(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64) -> OdeResult {
-    $var: float64 h <- (t1 - t0) / (n_steps as float64);
+$fn: num_ode_rk4_value(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64) -> float64 {
+    $var: float64 h <- (t1 - t0) / (n_steps $as float64);
     $var: float64 t <- t0;
     $var: float64 y <- y0;
     $var: uint64 i <- 0;
@@ -292,18 +479,39 @@ $fn: num_ode_rk4(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, 
         t <- t + h;
         i <- i + 1;
     }
-    $ret OdeResult { y_final: y, err_bound: h * h * h * h, steps: n_steps, converged: true };
+    $ret y;
 }
 
+# err_bound is the step doubling estimate of the global error of the finer run.
+$fn: num_ode_rk4(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64) -> OdeResult {
+    $if (n_steps == 0) { $ret OdeResult { y_final: y0, err_bound: MATH_HUGE_F64, steps: 0, converged: false }; }
+    $var: float64 coarse <- num_ode_rk4_value(f, t0, y0, t1, n_steps);
+    $var: float64 y <- num_ode_rk4_value(f, t0, y0, t1, 2 * n_steps);
+    $var: float64 err <- math_abs_f64(y - coarse) / 15.0;
+    $var: bool ok <- eng_is_finite(y) && err <= 0.000001 * (1.0 + math_abs_f64(y));
+    $ret OdeResult { y_final: y, err_bound: err, steps: 2 * n_steps, converged: ok };
+}
+
+# Dormand-Prince 5(4), forwards or backwards. A step that fails the error test is never
+# accepted. converged is false on step underflow, blow up or an exhausted budget; y_final is
+# then the last accepted value, not the value at t1. err_bound is the sum of local estimates.
 $fn: num_ode_rk45(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, tol: float64, max_steps: uint64) -> OdeResult {
+    $if (t1 == t0) { $ret OdeResult { y_final: y0, err_bound: 0.0, steps: 0, converged: true }; }
+    $var: float64 rtol <- tol;
+    $if (rtol <= 0.0) { rtol <- 0.00000001; }
+    $var: float64 atol <- rtol * 0.001;
+    $var: float64 dir <- 1.0;
+    $if (t1 < t0) { dir <- -1.0; }
+    $var: float64 span <- math_abs_f64(t1 - t0);
     $var: float64 t <- t0;
     $var: float64 y <- y0;
     $var: float64 h <- (t1 - t0) * 0.05;
-    $if (h == 0.0) { $ret OdeResult { y_final: y0, err_bound: 0.0, steps: 0, converged: true }; }
     $var: uint64 steps <- 0;
-    $var: float64 max_err <- 0.0;
-    $while (t < t1 && steps < max_steps) {
-        $if (t + h > t1) { h <- t1 - t; }
+    $var: float64 sum_err <- 0.0;
+    $while (steps < max_steps) {
+        steps <- steps + 1;
+        $var: bool last <- dir * (t + h - t1) >= 0.0;
+        $if (last) { h <- t1 - t; }
         $var: float64 k1 <- f(t, y);
         $var: float64 k2 <- f(t + (1.0/5.0)*h, y + (1.0/5.0)*h*k1);
         $var: float64 k3 <- f(t + (3.0/10.0)*h, y + h*((3.0/40.0)*k1 + (9.0/40.0)*k2));
@@ -314,27 +522,34 @@ $fn: num_ode_rk45(f: $fn(float64, float64) -> float64, t0: float64, y0: float64,
         $var: float64 k7 <- f(t + h, y5);
         $var: float64 y4 <- y + h*((5179.0/57600.0)*k1 + (7571.0/16695.0)*k3 + (393.0/640.0)*k4 - (92097.0/339200.0)*k5 + (187.0/2100.0)*k6 + (1.0/40.0)*k7);
         $var: float64 err <- math_abs_f64(y5 - y4);
-        $var: float64 scale <- tol * (1.0 + math_abs_f64(y5));
-        $if (err <= scale || h <= 1.0e-12) {
-            t <- t + h;
+        $var: float64 scale <- atol + rtol * math_max_f64(math_abs_f64(y), math_abs_f64(y5));
+        $var: bool usable <- eng_is_finite(y5) && eng_is_finite(err);
+        $if (usable && err <= scale) {
+            $if (last) { t <- t1; }
+            $else { t <- t + h; }
             y <- y5;
-            $if (err > max_err) { max_err <- err; }
+            sum_err <- sum_err + err;
+            $if (last) { $ret OdeResult { y_final: y, err_bound: sum_err, steps: steps, converged: true }; }
         }
-        $if (err > 0.0) {
-            $var: float64 fac <- 0.9 * math_pow_f64(scale / err, 0.2);
-            $if (fac < 0.2) { fac <- 0.2; }
-            $if (fac > 4.0) { fac <- 4.0; }
-            h <- h * fac;
-        } $else {
-            h <- h * 2.0;
+        $var: float64 fac <- 4.0;
+        $if (!usable) { fac <- 0.2; }
+        $else {
+            $if (err > 0.0) {
+                fac <- 0.9 * math_pow_f64(scale / err, 0.2);
+                $if (fac < 0.2) { fac <- 0.2; }
+                $if (fac > 4.0) { fac <- 4.0; }
+            }
         }
-        steps <- steps + 1;
+        h <- h * fac;
+        $if (math_abs_f64(h) <= 8.0 * MATH_EPS_F64 * math_max_f64(math_abs_f64(t), span)) { $break; }
+        $if (math_abs_f64(y) > MATH_HUGE_F64 * MATH_HUGE_F64) { $break; }
     }
-    $ret OdeResult { y_final: y, err_bound: max_err, steps: steps, converged: t >= t1 - 1.0e-12 };
+    $ret OdeResult { y_final: y, err_bound: MATH_HUGE_F64, steps: steps, converged: false };
 }
 
-$fn: num_ode_bdf1(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64) -> OdeResult {
+$fn: num_ode_bdf1_run(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64) -> OdeResult {
     $var: float64 h <- (t1 - t0) / (n_steps as float64);
+    $var: bool ok <- true;
     $var: float64 t <- t0;
     $var: float64 y <- y0;
     $var: uint64 i <- 0;
@@ -342,7 +557,8 @@ $fn: num_ode_bdf1(f: $fn(float64, float64) -> float64, t0: float64, y0: float64,
         $var: float64 tn <- t + h;
         $var: float64 yn <- y + h * f(t, y);
         $var: uint64 it <- 0;
-        $while (it < 10) {
+        $var: bool settled <- false;
+        $while (it < 20) {
             $var: float64 fn_v <- f(tn, yn);
             $var: float64 df_dy <- (f(tn, yn + 1.0e-6) - fn_v) / 1.0e-6;
             $var: float64 g <- yn - y - h * fn_v;
@@ -350,28 +566,43 @@ $fn: num_ode_bdf1(f: $fn(float64, float64) -> float64, t0: float64, y0: float64,
             $if (math_abs_f64(dg) < 1.0e-14) { $break; }
             $var: float64 step <- g / dg;
             yn <- yn - step;
-            $if (math_abs_f64(step) < 1.0e-12) { $break; }
+            $if (math_abs_f64(step) <= 0.0000000001 * (1.0 + math_abs_f64(yn))) { settled <- true; $break; }
             it <- it + 1;
         }
         y <- yn;
         t <- tn;
+        ok <- ok && settled && eng_is_finite(yn);
         i <- i + 1;
     }
-    $ret OdeResult { y_final: y, err_bound: h, steps: n_steps, converged: true };
+    $ret OdeResult { y_final: y, err_bound: MATH_HUGE_F64, steps: n_steps, converged: ok };
 }
 
-$fn: num_ode_bdf2(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64) -> OdeResult {
-    $if (n_steps < 2) { $ret num_ode_bdf1(f, t0, y0, t1, n_steps); }
+# Fixed step: err_bound is the difference to a run with twice the steps; converged requires
+# every Newton solve to settle and that difference to stay within one percent.
+$fn: num_ode_bdf1(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64) -> OdeResult {
+    $if (n_steps == 0) { $ret OdeResult { y_final: y0, err_bound: MATH_HUGE_F64, steps: 0, converged: false }; }
+    $var: OdeResult a <- num_ode_bdf1_run(f, t0, y0, t1, n_steps);
+    $var: OdeResult b <- num_ode_bdf1_run(f, t0, y0, t1, 2 * n_steps);
+    $var: float64 err <- math_abs_f64(b.y_final - a.y_final);
+    $var: bool ok <- a.converged && b.converged && err <= 0.01 * (1.0 + math_abs_f64(b.y_final));
+    $ret OdeResult { y_final: b.y_final, err_bound: err, steps: 2 * n_steps, converged: ok };
+}
+
+$fn: num_ode_bdf2_run(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64) -> OdeResult {
+    $if (n_steps < 2) { $ret num_ode_bdf1_run(f, t0, y0, t1, n_steps); }
     $var: float64 h <- (t1 - t0) / (n_steps as float64);
     $var: float64 y_prev <- y0;
-    $var: float64 y_curr <- num_ode_bdf1(f, t0, y0, t0 + h, 1).y_final;
+    $var: OdeResult start <- num_ode_bdf1_run(f, t0, y0, t0 + h, 1);
+    $var: float64 y_curr <- start.y_final;
+    $var: bool ok <- start.converged;
     $var: float64 t <- t0 + h;
     $var: uint64 i <- 1;
     $while (i < n_steps) {
         $var: float64 tn <- t + h;
         $var: float64 yn <- y_curr;
         $var: uint64 it <- 0;
-        $while (it < 10) {
+        $var: bool settled <- false;
+        $while (it < 20) {
             $var: float64 fn_v <- f(tn, yn);
             $var: float64 df_dy <- (f(tn, yn + 1.0e-6) - fn_v) / 1.0e-6;
             $var: float64 g <- yn - (4.0/3.0)*y_curr + (1.0/3.0)*y_prev - (2.0/3.0)*h*fn_v;
@@ -379,15 +610,27 @@ $fn: num_ode_bdf2(f: $fn(float64, float64) -> float64, t0: float64, y0: float64,
             $if (math_abs_f64(dg) < 1.0e-14) { $break; }
             $var: float64 step <- g / dg;
             yn <- yn - step;
-            $if (math_abs_f64(step) < 1.0e-12) { $break; }
+            $if (math_abs_f64(step) <= 0.0000000001 * (1.0 + math_abs_f64(yn))) { settled <- true; $break; }
             it <- it + 1;
         }
         y_prev <- y_curr;
         y_curr <- yn;
         t <- tn;
+        ok <- ok && settled && eng_is_finite(yn);
         i <- i + 1;
     }
-    $ret OdeResult { y_final: y_curr, err_bound: h * h, steps: n_steps, converged: true };
+    $ret OdeResult { y_final: y_curr, err_bound: MATH_HUGE_F64, steps: n_steps, converged: ok };
+}
+
+# Fixed step: err_bound is the difference to a run with twice the steps; converged requires
+# every Newton solve to settle and that difference to stay within one percent.
+$fn: num_ode_bdf2(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64) -> OdeResult {
+    $if (n_steps == 0) { $ret OdeResult { y_final: y0, err_bound: MATH_HUGE_F64, steps: 0, converged: false }; }
+    $var: OdeResult a <- num_ode_bdf2_run(f, t0, y0, t1, n_steps);
+    $var: OdeResult b <- num_ode_bdf2_run(f, t0, y0, t1, 2 * n_steps);
+    $var: float64 err <- math_abs_f64(b.y_final - a.y_final);
+    $var: bool ok <- a.converged && b.converged && err <= 0.01 * (1.0 + math_abs_f64(b.y_final));
+    $ret OdeResult { y_final: b.y_final, err_bound: err, steps: 2 * n_steps, converged: ok };
 }
 
 $fn: num_bvp_shoot_eval(f2: $fn(float64, float64, float64) -> float64, a: float64, alpha: float64, b: float64, slope: float64, n_steps: uint64) -> float64 {
@@ -417,6 +660,11 @@ $fn: num_bvp_shooting(f2: $fn(float64, float64, float64) -> float64, a: float64,
     $var: float64 lo <- s_lo;
     $var: float64 hi <- s_hi;
     $var: float64 flo <- num_bvp_shoot_eval(f2, a, alpha, b, lo, 64) - beta;
+    $var: float64 fhi <- num_bvp_shoot_eval(f2, a, alpha, b, hi, 64) - beta;
+    # without a sign change there is no bracket: report failure instead of bisecting
+    $if (!eng_is_finite(flo) || !eng_is_finite(fhi) || flo * fhi > 0.0) {
+        $ret OdeResult { y_final: 0.0 / 0.0, err_bound: MATH_HUGE_F64, steps: 0, converged: false };
+    }
     $var: uint64 it <- 0;
     $while (it < 50) {
         $var: float64 mid <- 0.5 * (lo + hi);
@@ -455,6 +703,7 @@ $fn: num_pde_heat_cn(u0: &$list[float64], alpha: float64, dx: float64, dt: float
         $var: float64 sub <- 0.0 - r;
         $var: float64 sup <- 0.0 - r;
         $var: float64 rhs0 <- r * u[0] + (1.0 - 2.0 * r) * u[1] + r * u[2] + r * u[0];
+        $if (m == 1) { rhs0 <- rhs0 + r * u[n - 1]; }
         cp[0] <- sup / diag;
         dp[0] <- rhs0 / diag;
         i <- 1;
@@ -480,24 +729,161 @@ $fn: num_pde_heat_cn(u0: &$list[float64], alpha: float64, dx: float64, dt: float
 }
 
 # --- Guarded Limits ---
+# One side of a limit. tag: 0 value, 1 +infinity, 2 -infinity, 3 oscillation, 4 undetermined.
+$struct: LimitSide {
+    uint8   tag;
+    float64 val;
+    float64 err;
+}
+
+$fn: num_limit_eval(num: $fn(float64) -> float64, den: $fn(float64) -> float64, quotient: bool, x: float64) -> float64 {
+    $var: float64 n <- num(x);
+    $if (!quotient) { $ret n; }
+    $var: float64 d <- den(x);
+    $if (d == 0.0) { $ret 0.0 / 0.0; }
+    $ret n / d;
+}
+
+$fn: num_limit_side(num: $fn(float64) -> float64, den: $fn(float64) -> float64, quotient: bool, x0: float64, sg: float64, tol: float64) -> LimitSide {
+    $var: $list[float64] hs <- [];
+    $var: $list[float64] v <- [];
+    $var: float64 step <- 0.0913;
+    $var: uint64 k <- 0;
+    $while (k < 34) {
+        $var: float64 x <- x0 + sg * step;
+        $if (x == x0) { $break; }
+        $var: float64 y <- num_limit_eval(num, den, quotient, x);
+        $if (y != y) { $ret LimitSide { tag: 4, val: 0.0, err: 0.0 }; }
+        hs.push(math_abs_f64(x - x0));
+        v.push(y);
+        step <- step * 0.5;
+        k <- k + 1;
+    }
+    $var: uint64 n <- v.len();
+    $if (n < 12) { $ret LimitSide { tag: 4, val: 0.0, err: 0.0 }; }
+
+    # Divergence: one sign, growing magnitude, increments that do not decay.
+    $var: bool grow <- true;
+    $var: bool steady <- true;
+    $var: float64 last_d <- 0.0;
+    k <- n - 10;
+    $while (k < n) {
+        $if (!(math_abs_f64(v[k]) > math_abs_f64(v[k - 1]) && v[k] * v[k - 1] > 0.0)) { grow <- false; }
+        $var: float64 d <- math_abs_f64(v[k] - v[k - 1]);
+        $if (d < 0.99 * last_d) { steady <- false; }
+        last_d <- d;
+        k <- k + 1;
+    }
+    $if (grow && steady) {
+        $if (v[n - 1] > 0.0) { $ret LimitSide { tag: 1, val: v[n - 1], err: 0.0 }; }
+        $ret LimitSide { tag: 2, val: v[n - 1], err: 0.0 };
+    }
+    k <- 0;
+    $while (k < n) {
+        $if (!eng_is_finite(v[k])) { $ret LimitSide { tag: 4, val: 0.0, err: 0.0 }; }
+        k <- k + 1;
+    }
+
+    # Neville table, four columns per level, stored flat.
+    $var: $list[float64] col <- [];
+    k <- 0;
+    $while (k < n) {
+        col.push(v[k]);
+        $var: uint64 j <- 1;
+        $while (j < 4) {
+            $if (j <= k) {
+                $var: float64 cur <- col[k * 4 + j - 1];
+                $var: float64 old <- col[(k - 1) * 4 + j - 1];
+                col.push(cur + (cur - old) * hs[k] / (hs[k - j] - hs[k]));
+            } $else {
+                col.push(v[k]);
+            }
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+
+    # Take the earliest level that settles (deeper levels are where cancellation lives), then
+    # confirm it closer to the point and off the ladder with a loose tolerance.
+    k <- 5;
+    $while (k + 6 < n) {
+        $var: uint64 j <- 0;
+        $while (j < 4) {
+            $var: float64 a <- col[k * 4 + j];
+            $var: float64 b <- col[(k - 1) * 4 + j];
+            $var: float64 c <- col[(k - 2) * 4 + j];
+            $var: float64 sc <- math_max_f64(math_abs_f64(a), 1.0);
+            $if (math_abs_f64(a - b) <= tol * sc && math_abs_f64(b - c) <= 4.0 * tol * sc) {
+                $var: float64 loose <- 1000.0 * tol * sc + 4.0 * math_abs_f64(v[k] - a);
+                $var: bool ok <- true;
+                $var: uint64 i <- 0;
+                $while (i < 10 && ok) {
+                    $var: float64 t <- hs[k] / 8.0;
+                    $if (i == 1) { t <- hs[k] / 64.0; }
+                    $if (i > 1) {
+                        $var: float64 frac <- ((i - 1) $as float64) * 0.6180339887498949;
+                        frac <- frac - math_floor_f64(frac);
+                        t <- hs[k] * (frac * 0.9 + 0.05);
+                    }
+                    $var: float64 y <- num_limit_eval(num, den, quotient, x0 + sg * t);
+                    $if (!(math_abs_f64(y - a) <= loose)) { ok <- false; }
+                    i <- i + 1;
+                }
+                $if (ok) { $ret LimitSide { tag: 0, val: a, err: math_max_f64(math_abs_f64(a - b), math_abs_f64(a - c)) }; }
+            }
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+
+    $var: float64 lo <- v[n - 1];
+    $var: float64 hi <- v[n - 1];
+    $var: float64 big <- 0.0;
+    $var: bool turns <- false;
+    k <- n - 12;
+    $while (k < n) {
+        lo <- math_min_f64(lo, v[k]);
+        hi <- math_max_f64(hi, v[k]);
+        big <- math_max_f64(big, math_abs_f64(v[k]));
+        $if (k + 2 < n) {
+            $if ((v[k + 2] - v[k + 1]) * (v[k + 1] - v[k]) < 0.0) { turns <- true; }
+        }
+        k <- k + 1;
+    }
+    $if (turns && hi - lo > 0.1 * math_max_f64(big, 1.0)) { $ret LimitSide { tag: 3, val: 0.0, err: hi - lo }; }
+    $ret LimitSide { tag: 4, val: 0.0, err: hi - lo };
+}
+
+$fn: num_limit_novalue(st: LimitStatus, lv: float64, rv: float64) -> LimitResult {
+    $ret LimitResult { value: 0.0 / 0.0, left_val: lv, right_val: rv, err_bound: MATH_HUGE_F64, status: st };
+}
+
+# Numeric evidence about lim num (or num / den when quotient is set) at a finite x0.
+# Exists, the divergence statuses and LeftRightDisagree are evidence, not proof.
+$fn: num_limit_core(num: $fn(float64) -> float64, den: $fn(float64) -> float64, quotient: bool, x0: float64, tol: float64) -> LimitResult {
+    $var: float64 t <- tol;
+    $if (t <= 0.0) { t <- 0.000001; }
+    $var: LimitSide l <- num_limit_side(num, den, quotient, x0, -1.0, t);
+    $var: LimitSide r <- num_limit_side(num, den, quotient, x0, 1.0, t);
+    $if (l.tag == 0 && r.tag == 0) {
+        $var: float64 gap <- math_abs_f64(l.val - r.val);
+        $var: float64 band <- t * math_max_f64(math_max_f64(math_abs_f64(l.val), math_abs_f64(r.val)), 1.0) + l.err + r.err;
+        $if (gap <= 10.0 * band) {
+            $ret LimitResult { value: 0.5 * (l.val + r.val), left_val: l.val, right_val: r.val, err_bound: math_max_f64(gap, l.err + r.err), status: LimitStatus::Exists };
+        }
+        $if (gap > 100.0 * band) { $ret num_limit_novalue(LimitStatus::LeftRightDisagree, l.val, r.val); }
+        $ret num_limit_novalue(LimitStatus::Undetermined, l.val, r.val);
+    }
+    $if (l.tag == 1 && r.tag == 1) { $ret num_limit_novalue(LimitStatus::DivergesPosInf, l.val, r.val); }
+    $if (l.tag == 2 && r.tag == 2) { $ret num_limit_novalue(LimitStatus::DivergesNegInf, l.val, r.val); }
+    $if (l.tag <= 2 && r.tag <= 2) { $ret num_limit_novalue(LimitStatus::LeftRightDisagree, l.val, r.val); }
+    $if (l.tag == 3 || r.tag == 3) { $ret num_limit_novalue(LimitStatus::Oscillatory, l.val, r.val); }
+    $ret num_limit_novalue(LimitStatus::Undetermined, l.val, r.val);
+}
+
+# eps is the relative tolerance; eps <= 0 selects 1e-6.
 $fn: num_limit_guarded(f: $fn(float64) -> float64, x0: float64, eps: float64) -> LimitResult {
-    $var: float64 h1 <- 1.0e-3;
-    $var: float64 h2 <- 5.0e-4;
-    $var: float64 l1 <- f(x0 - h1);
-    $var: float64 l2 <- f(x0 - h2);
-    $var: float64 r1 <- f(x0 + h1);
-    $var: float64 r2 <- f(x0 + h2);
-    $var: float64 lv <- 2.0 * l2 - l1;
-    $var: float64 rv <- 2.0 * r2 - r1;
-    $if (math_abs_f64(lv) > 1.0e12 && math_abs_f64(rv) > 1.0e12) {
-        $if (lv > 0.0 && rv > 0.0) { $ret LimitResult { value: 1.0e30, left_val: lv, right_val: rv, err_bound: 1.0e30, status: LimitStatus::DivergesPosInf }; }
-        $if (lv < 0.0 && rv < 0.0) { $ret LimitResult { value: -1.0e30, left_val: lv, right_val: rv, err_bound: 1.0e30, status: LimitStatus::DivergesNegInf }; }
-    }
-    $var: float64 gap <- math_abs_f64(lv - rv);
-    $if (gap > eps) {
-        $ret LimitResult { value: 0.0 / 0.0, left_val: lv, right_val: rv, err_bound: gap, status: LimitStatus::LeftRightDisagree };
-    }
-    $ret LimitResult { value: 0.5 * (lv + rv), left_val: lv, right_val: rv, err_bound: gap, status: LimitStatus::Exists };
+    $ret num_limit_core(f, f, false, x0, eps);
 }
 
 # --- Cauchy Contour Residue ---

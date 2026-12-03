@@ -31,7 +31,9 @@ $enum: VerifyStamp : uint8 {
     NumericSpotChecked <- 2,
     RoundTripVerified <- 3,
     DerivativeVerified <- 4,
-    FallbackNumeric <- 5
+    FallbackNumeric <- 5,
+    CatalogUnchecked <- 6,
+    CrossMethod <- 7
 }
 
 $enum: PlanStatus : uint8 {
@@ -41,7 +43,8 @@ $enum: PlanStatus : uint8 {
     HandOffPeer <- 3,
     SymbolicOnly <- 4,
     Unsupported <- 5,
-    BudgetExhausted <- 6
+    BudgetExhausted <- 6,
+    Undetermined <- 7
 }
 
 $enum: TransformConv : uint8 {
@@ -50,11 +53,15 @@ $enum: TransformConv : uint8 {
     OrdinaryFreq <- 2
 }
 
+# Numeric verdicts are evidence at the sampled scales, never proof.
 $enum: DiffStatus : uint8 {
     Smooth <- 0,
     CornerNonDiff <- 1,
     CuspOrJump <- 2,
-    Indeterminate <- 3
+    Indeterminate <- 3,
+    InfiniteSlope <- 4,
+    NoLimit <- 5,
+    Undefined <- 6
 }
 
 $enum: LimitStatus : uint8 {
@@ -62,7 +69,8 @@ $enum: LimitStatus : uint8 {
     LeftRightDisagree <- 1,
     DivergesPosInf <- 2,
     DivergesNegInf <- 3,
-    Oscillatory <- 4
+    Oscillatory <- 4,
+    Undetermined <- 5
 }
 
 $enum: HandoffKind : uint8 {
@@ -173,51 +181,6 @@ $struct: ShadowNode {
     uint8  status;
 }
 
-$struct: MemoEntry {
-    uint64  hash;
-    uint32  row_id;
-    float64 value;
-    uint8   stamp;
-    bool    occupied;
-}
-
-$struct: MemoCache {
-    $list[MemoEntry] entries;
-    uint64 cap;
-    uint64 hits;
-    uint64 misses;
-}
-
-$impl: MemoCache {
-    $fn: new(cap_pow2: uint64) -> MemoCache {
-        $var: $list[MemoEntry] arr <- [];
-        $var: uint64 i <- 0;
-        $while (i < cap_pow2) {
-            arr.push(MemoEntry { hash: 0, row_id: 0, value: 0.0, stamp: 0, occupied: false });
-            i <- i + 1;
-        }
-        $ret MemoCache { entries: arr, cap: cap_pow2, hits: 0, misses: 0 };
-    }
-
-    $mtd: get(h: uint64) -> Option[MemoEntry] {
-        $if ($cslf.cap == 0) { $ret Option[MemoEntry]::None; }
-        $var: uint64 slot <- h & ($cslf.cap - 1);
-        $var: MemoEntry e <- $cslf.entries[slot];
-        $if (e.occupied && e.hash == h) {
-            $cslf.hits <- $cslf.hits + 1;
-            $ret Option[MemoEntry]::Some(e);
-        }
-        $cslf.misses <- $cslf.misses + 1;
-        $ret Option[MemoEntry]::None;
-    }
-
-    $mtd: put(h: uint64, row_id: uint32, value: float64, stamp: uint8) -> void {
-        $if ($cslf.cap == 0) { $ret; }
-        $var: uint64 slot <- h & ($cslf.cap - 1);
-        $cslf.entries[slot] <- MemoEntry { hash: h, row_id: row_id, value: value, stamp: stamp, occupied: true };
-    }
-}
-
 $struct: EngineRequest {
     str           norm_expr;
     str           var_name;
@@ -272,6 +235,80 @@ $fn: request_default(expr: str, x: float64) -> EngineRequest {
         tol: 1.0e-7,
         max_steps: 64
     };
+}
+
+# The memo key is the expression text together with a signature of everything else that
+# changes an answer (point, tolerance, budgets, convention, request kind, parameters).
+# Requests with callable arguments are never memoised: functions cannot be keyed.
+$struct: MemoEntry {
+    uint64     hash;
+    uint64     sig;
+    str        norm;
+    EnginePlan plan;
+    bool       occupied;
+}
+
+$struct: MemoCache {
+    $list[MemoEntry] entries;
+    uint64 cap;
+    uint64 hits;
+    uint64 misses;
+}
+
+$impl: MemoCache {
+    $fn: new(cap_pow2: uint64) -> MemoCache {
+        $var: $list[MemoEntry] arr <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap_pow2) {
+            arr.push(MemoEntry { hash: 0, sig: 0, norm: "", plan: plan_empty(EngineDomain::Calculus), occupied: false });
+            i <- i + 1;
+        }
+        $ret MemoCache { entries: arr, cap: cap_pow2, hits: 0, misses: 0 };
+    }
+
+    $mtd: get(h: uint64, sig: uint64, norm: str) -> Option[MemoEntry] {
+        $if ($cslf.cap == 0) { $ret Option[MemoEntry]::None; }
+        $var: uint64 slot <- (h ^ sig) & ($cslf.cap - 1);
+        $var: MemoEntry e <- $cslf.entries[slot];
+        $if (e.occupied && e.hash == h && e.sig == sig && e.norm == norm) {
+            $cslf.hits <- $cslf.hits + 1;
+            $ret Option[MemoEntry]::Some(e);
+        }
+        $cslf.misses <- $cslf.misses + 1;
+        $ret Option[MemoEntry]::None;
+    }
+
+    $mtd: put(h: uint64, sig: uint64, norm: str, plan: EnginePlan) -> void {
+        $if ($cslf.cap == 0) { $ret; }
+        $var: uint64 slot <- (h ^ sig) & ($cslf.cap - 1);
+        $cslf.entries[slot] <- MemoEntry { hash: h, sig: sig, norm: norm, plan: plan, occupied: true };
+    }
+}
+
+$fn: eng_mix64(h: uint64, v: uint64) -> uint64 {
+    $ret (h ^ v) * 1099511628211;
+}
+
+$fn: eng_request_sig(req: EngineRequest, p: &$list[float64]) -> uint64 {
+    $var: uint64 h <- 14695981039346656037;
+    h <- eng_mix64(h, req.x.to_bits());
+    h <- eng_mix64(h, req.tol.to_bits());
+    h <- eng_mix64(h, req.max_steps $as uint64);
+    h <- eng_mix64(h, req.req_kind $as uint64);
+    h <- eng_mix64(h, req.conv $as uint64);
+    $var: uint64 i <- 0;
+    $while (i < req.var_name.length) {
+        h <- eng_mix64(h, req.var_name.byte_at(i) $as uint64);
+        i <- i + 1;
+    }
+    h <- eng_mix64(h, p.len());
+    i <- 0;
+    $while (i < p.len()) {
+        h <- eng_mix64(h, p[i].to_bits());
+        i <- i + 1;
+    }
+    # fold the high half down: the cache slot is taken from the low bits
+    $ret h ^ (h >&s 32);
 }
 
 $export: $all;

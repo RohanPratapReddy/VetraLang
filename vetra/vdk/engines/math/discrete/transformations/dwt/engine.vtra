@@ -40,18 +40,26 @@ $impl: DwtEngine {
         pl.fn_idx <- di;
         $if ((kk & 16) == 0) {
             $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- dwt_fn_r(di as uint64);
-            pl.is_numeric <- true;
             pl.value <- f(x, p, fs);
-            pl.status <- PlanStatus::SolvedClosedForm;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_finite(pl.value)) {
+                pl.is_numeric <- true;
+                pl.status <- PlanStatus::SolvedClosedForm;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            } $else {
+                pl.status <- PlanStatus::Undetermined;
+            }
             pl.rung_used <- 1;
         } $else {
             $var: $fn() -> DwtText tf <- dwt_tx_r(di as uint64);
             $var: DwtText tx <- tf();
             pl.is_numeric <- false;
-            pl.text_result <- tx.text;
-            pl.status <- PlanStatus::SymbolicOnly;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_placeholder_text(tx.text)) {
+                pl.status <- PlanStatus::Unsupported;
+            } $else {
+                pl.text_result <- tx.text;
+                pl.status <- PlanStatus::SymbolicOnly;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            }
             pl.rung_used <- 1;
         }
         $ret pl;
@@ -67,18 +75,26 @@ $impl: DwtEngine {
         pl.fn_idx <- di;
         $if ((kk & 16) == 0) {
             $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- dwt_fn_x(di as uint64);
-            pl.is_numeric <- true;
             pl.value <- f(x, p, fs);
-            pl.status <- PlanStatus::SolvedClosedForm;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_finite(pl.value)) {
+                pl.is_numeric <- true;
+                pl.status <- PlanStatus::SolvedClosedForm;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            } $else {
+                pl.status <- PlanStatus::Undetermined;
+            }
             pl.rung_used <- 1;
         } $else {
             $var: $fn() -> DwtText tf <- dwt_tx_x(di as uint64);
             $var: DwtText tx <- tf();
             pl.is_numeric <- false;
-            pl.text_result <- tx.text;
-            pl.status <- PlanStatus::SymbolicOnly;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_placeholder_text(tx.text)) {
+                pl.status <- PlanStatus::Unsupported;
+            } $else {
+                pl.text_result <- tx.text;
+                pl.status <- PlanStatus::SymbolicOnly;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            }
             pl.rung_used <- 1;
         }
         $ret pl;
@@ -87,17 +103,16 @@ $impl: DwtEngine {
     $mtd: solve(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {
         $var: str norm <- eng_norm_expr(req.norm_expr);
         $var: uint64 h <- eng_hash64(norm, EK_SEED);
-        $match: $cslf.tree.memo.get(h) {
-            Option[MemoEntry]::Some(me) => {
-                $var: EnginePlan cached <- plan_empty(EngineDomain::Discrete);
-                cached.status <- PlanStatus::SolvedClosedForm;
-                cached.stamp <- VerifyStamp::TableExact;
-                cached.row_id <- me.row_id;
-                cached.is_numeric <- true;
-                cached.value <- me.value;
-                $ret cached;
-            },
-            Option[MemoEntry]::None => {},
+        $var: uint64 sig <- eng_request_sig(req, p);
+        # callable arguments cannot be part of a key, so such requests are never memoised
+        $var: bool keyed <- fs.len() == 0;
+        $if (keyed) {
+            $match: $cslf.tree.memo.get(h, sig, norm) {
+                Option[MemoEntry]::Some(me) => {
+                    $ret me.plan;
+                },
+                Option[MemoEntry]::None => {},
+            }
         }
         $var: uint32 encoded <- lk_find_expr(norm);
         $if (encoded == 0) {
@@ -111,11 +126,55 @@ $impl: DwtEngine {
         } $else {
             pl <- $cslf.eval_rule(row, req.x, p, fs);
         }
-        $if (pl.is_numeric) {
-            $cslf.tree.memo.put(h, encoded, pl.value, 1);
+        $if (keyed && pl.is_numeric) {
+            $cslf.tree.memo.put(h, sig, norm, pl);
         }
-        $cslf.solved_count <- $cslf.solved_count + 1;
+        $if (pl.is_numeric) { $cslf.solved_count <- $cslf.solved_count + 1; }
         $ret pl;
+    }
+
+    $mtd: eval_fft_radix2(x: &$list[Complex64]) -> $list[Complex64] {
+        $ret num_fft_radix2(x);
+    }
+
+    $mtd: eval_fft_bluestein(x: &$list[Complex64]) -> $list[Complex64] {
+        $ret num_fft_bluestein(x);
+    }
+
+    $mtd: eval_convolve(a: &$list[float64], b: &$list[float64]) -> $list[float64] {
+        $ret num_convolve_fft(a, b);
+    }
+
+    $mtd: eval_dct2(x: &$list[float64]) -> $list[float64] {
+        $ret num_dct2(x);
+    }
+
+    $mtd: eval_fwht(x: &$list[float64]) -> $list[float64] {
+        $ret num_fwht(x);
+    }
+
+    $mtd: discover_berlekamp_massey(seq: &$list[float64]) -> $list[float64] {
+        $ret disc_berlekamp_massey(seq, 1.0e-9);
+    }
+
+    $mtd: eval_recurrence(coeffs: &$list[float64], init: &$list[float64], n: uint64) -> float64 {
+        $ret disc_linear_recurrence(coeffs, init, n);
+    }
+
+    $mtd: eval_is_prime(n: uint64) -> bool {
+        $ret disc_is_prime_mr(n);
+    }
+
+    $mtd: eval_pollard_rho(n: uint64) -> uint64 {
+        $ret disc_pollard_rho(n);
+    }
+
+    $mtd: eval_tonelli_shanks(n: uint64, p: uint64) -> int64 {
+        $ret disc_tonelli_shanks(n, p);
+    }
+
+    $mtd: eval_dijkstra(adj: &$list[float64], n: uint64, src: uint64) -> $list[float64] {
+        $ret disc_dijkstra(adj, n, src);
     }
 }
 

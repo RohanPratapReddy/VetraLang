@@ -43,7 +43,7 @@ PHASE_MAP = {
 
 
 GRAD_FACADE_NOTES = """# Derivative catalog lookup (hs, cn, rs; hand written) and the generated engine (config, shadow, engine).
-# The gst and ag subpackages are imported by their own paths: gst declares its own GradShadowTree, distinct from shadow's.
+# The gst and ag subpackages are imported by their own paths; gst/tr.vtra holds the only GradShadowTree.
 $pub $module: hs;
 $pub $module: cn;
 $pub $module: rs;
@@ -71,8 +71,8 @@ def find_doc_spec(rel_dir):
 
 def domain_fallback_methods(rel_dir):
     if rel_dir == "calculus/grad":
-        return """    $mtd: solve_guarded(f: $fn(float64) -> float64, x0: float64, h: float64, eps: float64, delta: float64) -> DiffResult {
-        $ret num_grad_guarded(f, x0, h, eps, delta);
+        return """    $mtd: solve_guarded(f: $fn(float64) -> float64, x0: float64, scale: float64, rtol: float64, atol: float64) -> DiffResult {
+        $ret num_grad_guarded(f, x0, scale, rtol, atol);
     }
 
     $mtd: solve_complex_step(f: $fn(Complex64) -> Complex64, x0: float64) -> float64 {
@@ -80,11 +80,11 @@ def domain_fallback_methods(rel_dir):
     }"""
     if rel_dir == "calculus/integral":
         return """    $mtd: solve_definite_gk15(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64) -> QuadResult {
-        $ret num_quad_adaptive(f, a, b, tol, 10);
+        $ret num_quad_adaptive(f, a, b, tol, 14);
     }
 
     $mtd: solve_singular_tanh_sinh(f: $fn(float64) -> float64, a: float64, b: float64) -> QuadResult {
-        $ret num_quad_tanh_sinh(f, a, b, 30, 0.1);
+        $ret num_quad_tanh_sinh(f, a, b, 60, 0.0625);
     }
 
     $mtd: solve_oscillatory_filon(f: $fn(float64) -> float64, a: float64, b: float64, omega: float64, n_panels: uint64) -> float64 {
@@ -127,7 +127,11 @@ def domain_fallback_methods(rel_dir):
         $ret num_div_3d(fx, fy, fz, x, y, z, h);
     }"""
     if rel_dir.startswith("transforms/"):
-        return """    $mtd: solve_inv_laplace_talbot(F: $fn(Complex64) -> Complex64, t: float64, m: uint64) -> float64 {
+        return """    $mtd: solve_inv_laplace_checked(F: $fn(Complex64) -> Complex64, t: float64, abscissa: float64, tol: float64) -> QuadResult {
+        $ret num_inv_laplace_checked(F, t, abscissa, tol);
+    }
+
+    $mtd: solve_inv_laplace_talbot(F: $fn(Complex64) -> Complex64, t: float64, m: uint64) -> float64 {
         $ret num_inv_laplace_talbot(F, t, m);
     }
 
@@ -136,13 +140,13 @@ def domain_fallback_methods(rel_dir):
     }
 
     $mtd: solve_fourier_filon(f: $fn(float64) -> float64, w: float64, conv: TransformConv, a: float64, b: float64, n_panels: uint64) -> Complex64 {
-        $var: Complex64 raw <- num_fourier_filon(f, w, a, b, n_panels);
+        $var: Complex64 raw <- num_fourier_filon(f, eng_conv_freq(conv, w), a, b, n_panels);
         $var: float64 sc <- eng_conv_scale(conv);
         $ret Complex64 { re: raw.re * sc, im: raw.im * sc };
     }
 
-    $mtd: solve_inv_z_contour(Fz: $fn(Complex64) -> Complex64, n: int64, r: float64, m: uint64) -> float64 {
-        $ret num_inv_z_contour(Fz, n, r, m);
+    $mtd: solve_inv_z_contour(Fz: $fn(Complex64) -> Complex64, n: int64, r: float64, m: uint64, tol: float64) -> QuadResult {
+        $ret num_inv_z_contour_checked(Fz, n, r, m, tol);
     }"""
     if rel_dir.startswith("math/"):
         return """    $mtd: solve_root_brent(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64) -> RootResult {
@@ -173,8 +177,8 @@ def domain_fallback_methods(rel_dir):
         $ret num_eigen_jacobi_sym(a, n, 50);
     }
 
-    $mtd: sum_series_wynn(s: &$list[float64]) -> float64 {
-        $ret num_series_wynn_eps(s);
+    $mtd: sum_series_wynn(s: &$list[float64]) -> QuadResult {
+        $ret num_series_accelerate(s);
     }"""
     # discrete/*
     return """    $mtd: eval_fft_radix2(x: &$list[Complex64]) -> $list[Complex64] {
@@ -221,12 +225,30 @@ def domain_fallback_methods(rel_dir):
         $ret disc_dijkstra(adj, n, src);
     }"""
 
+# Numeric route taken by solve() after a table miss (engines/math/router/handoff).
+ROUTES = {
+    "calculus/grad": "route_grad",
+    "calculus/integral": "route_integral",
+    "calculus/limits": "route_limit",
+    "math/series": "route_series",
+    "transforms/inv-laplacian": "route_inv_laplace",
+    "transforms/inv-z-transform": "route_inv_z",
+}
+
+
 def generate_engine(rel_dir, idx):
     slug, pascal, upper = gam.make_pkg_names(ALL_SLUGS[rel_dir])
     domain_key = rel_dir.split("/")[0]
     domain_enum = DOMAIN_ENUM[domain_key]
     depth = len(rel_dir.split("/"))
     core_imp = ("../" * depth) + "core/vpi"
+    router_imp = ("../" * depth) + "router/vpi"
+    route = ROUTES.get(rel_dir)
+    miss = f"$ret {route}(req, p, fs);" if route else f"$ret plan_empty({domain_enum});"
+    route_import = f"$import: {router_imp};\n" if route else ""
+    fallbacks = domain_fallback_methods(rel_dir)
+    # gst/tr.vtra owns the name GradShadowTree; the generated memo holder of grad has its own
+    tree_name = "GradEngineMemo" if rel_dir == "calculus/grad" else pascal + "ShadowTree"
     eng_dir = os.path.join(ENGINES_MATH_ROOT, rel_dir)
     os.makedirs(eng_dir, exist_ok=True)
 
@@ -262,15 +284,15 @@ $export: $all;
 # shadow ({rel_dir})
 $import: {core_imp};
 
-$struct: {pascal}ShadowTree {{
+$struct: {tree_name} {{
     $list[ShadowNode] nodes;
     MemoCache memo;
 }}
 
-$impl: {pascal}ShadowTree {{
-    $fn: new() -> {pascal}ShadowTree {{
+$impl: {tree_name} {{
+    $fn: new() -> {tree_name} {{
         $var: $list[ShadowNode] ns <- [];
-        $ret {pascal}ShadowTree {{ nodes: ns, memo: MemoCache::new(64) }};
+        $ret {tree_name} {{ nodes: ns, memo: MemoCache::new(64) }};
     }}
 
     $mtd: add_node(ast_id: uint32, parent_id: uint32, expr: str) -> uint64 {{
@@ -301,31 +323,44 @@ $import: {look_imp};
 $import: {vlib_t};
 $import: {vlib_ex};
 $import: {vlib_bd};
-$import: ./config;
+{route_import}$import: ./config;
 $import: ./shadow;
 
 $struct: {pascal}Engine {{
-    {pascal}ShadowTree tree;
+    {tree_name} tree;
     uint64 solved_count;
 }}
 
 $impl: {pascal}Engine {{
     $fn: new() -> {pascal}Engine {{
-        $ret {pascal}Engine {{ tree: {pascal}ShadowTree::new(), solved_count: 0 }};
+        $ret {pascal}Engine {{ tree: {tree_name}::new(), solved_count: 0 }};
     }}
 
+    # Numeric differentiation through the differentiability gate. A value is returned only
+    # when the one sided derivatives agree; the stamp says numeric fallback, nothing more.
     $mtd: solve_numeric(f: $fn(float64) -> float64, req: EngineRequest) -> EnginePlan {{
-        $var: float64 df <- eng_central_diff(f, req.x, 1.0e-6);
-        $cslf.solved_count <- $cslf.solved_count + 1;
+        $var: DiffResult d <- num_grad_guarded(f, req.x, 0.0, req.tol, 0.0);
         $var: EnginePlan pl <- plan_empty({domain_enum});
-        pl.status <- PlanStatus::SolvedNumeric;
-        pl.stamp <- VerifyStamp::DerivativeVerified;
-        pl.is_numeric <- true;
-        pl.value <- df;
-        pl.err_bound <- 1.0e-6;
         pl.rung_used <- 1;
+        pl.err_bound <- d.err_bound;
+        $if (d.status != DiffStatus::Smooth) {{
+            pl.status <- PlanStatus::Undetermined;
+            pl.value <- 0.0 / 0.0;
+            $ret pl;
+        }}
+        $cslf.solved_count <- $cslf.solved_count + 1;
+        pl.status <- PlanStatus::SolvedNumeric;
+        pl.stamp <- VerifyStamp::FallbackNumeric;
+        pl.is_numeric <- true;
+        pl.value <- d.value;
         $ret pl;
     }}
+
+    $mtd: solve(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {{
+        {miss}
+    }}
+
+{fallbacks}
 }}
 
 $export: $all;
@@ -341,15 +376,15 @@ $export: $all;
 $import: {core_imp};
 $import: {look_imp};
 
-$struct: {pascal}ShadowTree {{
+$struct: {tree_name} {{
     $list[ShadowNode] nodes;
     MemoCache memo;
 }}
 
-$impl: {pascal}ShadowTree {{
-    $fn: new() -> {pascal}ShadowTree {{
+$impl: {tree_name} {{
+    $fn: new() -> {tree_name} {{
         $var: $list[ShadowNode] ns <- [];
-        $ret {pascal}ShadowTree {{ nodes: ns, memo: MemoCache::new(64) }};
+        $ret {tree_name} {{ nodes: ns, memo: MemoCache::new(64) }};
     }}
 
     $mtd: add_node(ast_id: uint32, parent_id: uint32, expr: str) -> uint64 {{
@@ -393,17 +428,17 @@ $export: $all;
 $import: {core_imp};
 $import: {look_imp};
 $import: {vlib_imp};
-$import: ./config;
+{route_import}$import: ./config;
 $import: ./shadow;
 
 $struct: {pascal}Engine {{
-    {pascal}ShadowTree tree;
+    {tree_name} tree;
     uint64 solved_count;
 }}
 
 $impl: {pascal}Engine {{
     $fn: new() -> {pascal}Engine {{
-        $ret {pascal}Engine {{ tree: {pascal}ShadowTree::new(), solved_count: 0 }};
+        $ret {pascal}Engine {{ tree: {tree_name}::new(), solved_count: 0 }};
     }}
 
     $mtd: lookup_row(expr: str) -> uint32 {{
@@ -428,18 +463,26 @@ $impl: {pascal}Engine {{
         pl.fn_idx <- di;
         $if ((kk & 16) == 0) {{
             $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- {slug}_fn_r(di as uint64);
-            pl.is_numeric <- true;
             pl.value <- f(x, p, fs);
-            pl.status <- PlanStatus::SolvedClosedForm;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_finite(pl.value)) {{
+                pl.is_numeric <- true;
+                pl.status <- PlanStatus::SolvedClosedForm;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            }} $else {{
+                pl.status <- PlanStatus::Undetermined;
+            }}
             pl.rung_used <- 1;
         }} $else {{
             $var: $fn() -> {pascal}Text tf <- {slug}_tx_r(di as uint64);
             $var: {pascal}Text tx <- tf();
             pl.is_numeric <- false;
-            pl.text_result <- tx.text;
-            pl.status <- PlanStatus::SymbolicOnly;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_placeholder_text(tx.text)) {{
+                pl.status <- PlanStatus::Unsupported;
+            }} $else {{
+                pl.text_result <- tx.text;
+                pl.status <- PlanStatus::SymbolicOnly;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            }}
             pl.rung_used <- 1;
         }}
         $ret pl;
@@ -455,18 +498,26 @@ $impl: {pascal}Engine {{
         pl.fn_idx <- di;
         $if ((kk & 16) == 0) {{
             $var: $fn(float64, &$list[float64], &$list[$fn(float64) -> float64]) -> float64 f <- {slug}_fn_x(di as uint64);
-            pl.is_numeric <- true;
             pl.value <- f(x, p, fs);
-            pl.status <- PlanStatus::SolvedClosedForm;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_finite(pl.value)) {{
+                pl.is_numeric <- true;
+                pl.status <- PlanStatus::SolvedClosedForm;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            }} $else {{
+                pl.status <- PlanStatus::Undetermined;
+            }}
             pl.rung_used <- 1;
         }} $else {{
             $var: $fn() -> {pascal}Text tf <- {slug}_tx_x(di as uint64);
             $var: {pascal}Text tx <- tf();
             pl.is_numeric <- false;
-            pl.text_result <- tx.text;
-            pl.status <- PlanStatus::SymbolicOnly;
-            pl.stamp <- VerifyStamp::TableExact;
+            $if (eng_is_placeholder_text(tx.text)) {{
+                pl.status <- PlanStatus::Unsupported;
+            }} $else {{
+                pl.text_result <- tx.text;
+                pl.status <- PlanStatus::SymbolicOnly;
+                pl.stamp <- VerifyStamp::CatalogUnchecked;
+            }}
             pl.rung_used <- 1;
         }}
         $ret pl;
@@ -475,21 +526,20 @@ $impl: {pascal}Engine {{
     $mtd: solve(req: EngineRequest, p: &$list[float64], fs: &$list[$fn(float64) -> float64]) -> EnginePlan {{
         $var: str norm <- eng_norm_expr(req.norm_expr);
         $var: uint64 h <- eng_hash64(norm, EK_SEED);
-        $match: $cslf.tree.memo.get(h) {{
-            Option[MemoEntry]::Some(me) => {{
-                $var: EnginePlan cached <- plan_empty({domain_enum});
-                cached.status <- PlanStatus::SolvedClosedForm;
-                cached.stamp <- VerifyStamp::TableExact;
-                cached.row_id <- me.row_id;
-                cached.is_numeric <- true;
-                cached.value <- me.value;
-                $ret cached;
-            }},
-            Option[MemoEntry]::None => {{}},
+        $var: uint64 sig <- eng_request_sig(req, p);
+        # callable arguments cannot be part of a key, so such requests are never memoised
+        $var: bool keyed <- fs.len() == 0;
+        $if (keyed) {{
+            $match: $cslf.tree.memo.get(h, sig, norm) {{
+                Option[MemoEntry]::Some(me) => {{
+                    $ret me.plan;
+                }},
+                Option[MemoEntry]::None => {{}},
+            }}
         }}
         $var: uint32 encoded <- lk_find_expr(norm);
         $if (encoded == 0) {{
-            $ret plan_empty({domain_enum});
+            {miss}
         }}
         $var: bool is_expr <- (encoded & 2147483648) != 0;
         $var: uint32 row <- encoded & 2147483647;
@@ -499,12 +549,14 @@ $impl: {pascal}Engine {{
         }} $else {{
             pl <- $cslf.eval_rule(row, req.x, p, fs);
         }}
-        $if (pl.is_numeric) {{
-            $cslf.tree.memo.put(h, encoded, pl.value, 1);
+        $if (keyed && pl.is_numeric) {{
+            $cslf.tree.memo.put(h, sig, norm, pl);
         }}
-        $cslf.solved_count <- $cslf.solved_count + 1;
+        $if (pl.is_numeric) {{ $cslf.solved_count <- $cslf.solved_count + 1; }}
         $ret pl;
     }}
+
+{fallbacks}
 }}
 
 $export: $all;

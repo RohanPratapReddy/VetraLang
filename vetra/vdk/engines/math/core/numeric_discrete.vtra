@@ -6,19 +6,25 @@ $lang: 6;
 # ExtGCD / ModInv / CRT, Berlekamp-Massey recurrence discovery, matrix-exp
 # linear recurrence evaluation, Stirling2 / Bell, Euler-Maclaurin, Dijkstra.
 $import: ./types;
+$import: ./ladder;
 $import: ./numeric_calculus;
 $import: ../../../vre/vlib/stdlib/math/core;
 
+# a + b mod m for a, b < m, without overflow for any 64 bit modulus.
+$fn: disc_add_mod(a: uint64, b: uint64, m: uint64) -> uint64 {
+    $if (a >= m - b) { $ret a - (m - b); }
+    $ret a + b;
+}
+
 $fn: disc_mod_mul(a: uint64, b: uint64, m: uint64) -> uint64 {
-    # Safe 64-bit modular multiply without 128-bit overflow (Russian peasant)
     $var: uint64 res <- 0;
     $var: uint64 x <- a % m;
     $var: uint64 y <- b % m;
     $while (y > 0) {
         $if ((y & 1) != 0) {
-            res <- (res + x) % m;
+            res <- disc_add_mod(res, x, m);
         }
-        x <- (x + x) % m;
+        x <- disc_add_mod(x, x, m);
         y <- y >&s 1;
     }
     $ret res;
@@ -101,6 +107,7 @@ $fn: disc_is_prime_mr(n: uint64) -> bool {
 }
 
 $fn: disc_pollard_rho(n: uint64) -> uint64 {
+    $if (n < 4) { $ret n; }
     $if ((n % 2) == 0) { $ret 2; }
     $if (disc_is_prime_mr(n)) { $ret n; }
     $var: uint64 c <- 1;
@@ -109,9 +116,9 @@ $fn: disc_pollard_rho(n: uint64) -> uint64 {
         $var: uint64 y <- 2;
         $var: uint64 d <- 1;
         $while (d == 1) {
-            x <- (disc_mod_mul(x, x, n) + c) % n;
-            y <- (disc_mod_mul(y, y, n) + c) % n;
-            y <- (disc_mod_mul(y, y, n) + c) % n;
+            x <- disc_add_mod(disc_mod_mul(x, x, n), c % n, n);
+            y <- disc_add_mod(disc_mod_mul(y, y, n), c % n, n);
+            y <- disc_add_mod(disc_mod_mul(y, y, n), c % n, n);
             $var: uint64 diff <- 0;
             $if (x > y) { diff <- x - y; } $else { diff <- y - x; }
             d <- disc_gcd(diff, n);
@@ -123,8 +130,11 @@ $fn: disc_pollard_rho(n: uint64) -> uint64 {
 }
 
 $fn: disc_tonelli_shanks(n_in: uint64, p: uint64) -> int64 {
+    # -1 also for a composite modulus, where the method does not apply
+    $if (!disc_is_prime_mr(p)) { $ret -1; }
     $var: uint64 n <- n_in % p;
     $if (n == 0) { $ret 0; }
+    $if (p == 2) { $ret n $as int64; }
     $if (disc_mod_pow(n, (p - 1) >&s 1, p) != 1) { $ret -1; }
     $var: uint64 q <- p - 1;
     $var: uint64 s <- 0;
