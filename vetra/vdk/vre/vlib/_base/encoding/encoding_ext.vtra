@@ -204,124 +204,6 @@ $impl: RansEntropyCoder {
     }
 }
 
-$struct: S3FifoCache {
-    $list[uint64] small_q;
-    $list[uint64] main_q;
-    uint64 small_cap;
-    uint64 main_cap;
-    uint64 hits;
-}
-
-$impl: S3FifoCache {
-    $fn: new(small_cap: uint64, main_cap: uint64) -> S3FifoCache {
-        $ret S3FifoCache { small_q: [], main_q: [], small_cap: small_cap, main_cap: main_cap, hits: 0 };
-    }
-
-    $mtd: access(key: uint64) -> bool {
-        $var: uint64 i <- 0;
-        $while (i < $cslf.main_q.len()) {
-            $if ($cslf.main_q[i] == key) { $cslf.hits <- $cslf.hits + 1; $ret true; }
-            i <- i + 1;
-        }
-        $var: uint64 j <- 0;
-        $while (j < $cslf.small_q.len()) {
-            $if ($cslf.small_q[j] == key) {
-                $cslf.hits <- $cslf.hits + 1;
-                $if ($cslf.main_q.len() < $cslf.main_cap) { $cslf.main_q.push(key); }
-                $ret true;
-            }
-            j <- j + 1;
-        }
-        $if ($cslf.small_q.len() >= $cslf.small_cap && $cslf.small_cap > 0) {
-            $cslf.small_q[0] <- key;
-        } $else {
-            $cslf.small_q.push(key);
-        }
-        $ret false;
-    }
-}
-
-$struct: WTinyLfuCache {
-    $list[uint64] sketch;
-    $list[uint64] entries;
-    uint64 capacity;
-}
-
-$impl: WTinyLfuCache {
-    $fn: new(cap: uint64) -> WTinyLfuCache {
-        $ret WTinyLfuCache { sketch: [0, 0, 0, 0, 0, 0, 0, 0], entries: [], capacity: cap };
-    }
-
-    $mtd: record_and_admit(key: uint64) -> bool {
-        $var: uint64 slot <- key % 8;
-        $cslf.sketch[slot] <- $cslf.sketch[slot] + 1;
-        $if ($cslf.entries.len() < $cslf.capacity) {
-            $cslf.entries.push(key);
-            $ret true;
-        }
-        $ret $cslf.sketch[slot] > 1;
-    }
-}
-
-$struct: ArcAdaptiveCache {
-    $list[uint64] t1;
-    $list[uint64] t2;
-    uint64 p_target;
-    uint64 capacity;
-}
-
-$impl: ArcAdaptiveCache {
-    $fn: new(cap: uint64) -> ArcAdaptiveCache {
-        $ret ArcAdaptiveCache { t1: [], t2: [], p_target: cap / 2, capacity: cap };
-    }
-
-    $mtd: put_key(key: uint64) -> uint64 {
-        $var: uint64 i <- 0;
-        $while (i < $cslf.t1.len()) {
-            $if ($cslf.t1[i] == key) {
-                $cslf.t2.push(key);
-                $ret 2;
-            }
-            i <- i + 1;
-        }
-        $cslf.t1.push(key);
-        $ret 1;
-    }
-}
-
-$struct: ClockProCache {
-    $list[uint64] keys;
-    $list[bool]   ref_bits;
-    uint64 hand;
-}
-
-$impl: ClockProCache {
-    $fn: new() -> ClockProCache {
-        $ret ClockProCache { keys: [], ref_bits: [], hand: 0 };
-    }
-
-    $mtd: insert(key: uint64) -> uint64 {
-        $cslf.keys.push(key);
-        $cslf.ref_bits.push(true);
-        $ret $cslf.keys.len();
-    }
-
-    $mtd: evict_victim() -> int64 {
-        $if ($cslf.keys.len() == 0) { $ret -1; }
-        $var: uint64 steps <- 0;
-        $while (steps <= $cslf.keys.len() * 2) {
-            $var: uint64 idx <- $cslf.hand % $cslf.keys.len();
-            $cslf.hand <- ($cslf.hand + 1) % $cslf.keys.len();
-            $if (!$cslf.ref_bits[idx]) {
-                $ret $cslf.keys[idx] $as int64;
-            }
-            $cslf.ref_bits[idx] <- false;
-            steps <- steps + 1;
-        }
-        $ret $cslf.keys[0] $as int64;
-    }
-}
-
 $struct: BloomFilterCacheGuard {
     uint64 bits;
 }
@@ -349,10 +231,6 @@ $fn: encoding_encoding_ext_smoke_test() -> bool {
 
     $var: ProtobufWireCodec pb <- ProtobufWireCodec::new();
     $if (pb.encode_varint(300) != 2 || ProtobufWireCodec::zigzag_encode(-1) != 1) { $ret false; }
-
-    $var: S3FifoCache s3 <- S3FifoCache::new(4, 4);
-    s3.access(10);
-    $if (!s3.access(10) || s3.hits != 1) { $ret false; }
 
     $var: BloomFilterCacheGuard bf <- BloomFilterCacheGuard::new();
     bf.add(77);

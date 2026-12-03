@@ -4,18 +4,17 @@ $lang: 6;
 # ============================================================================
 # Error band E14600..E14699
 
-$enum: CacheError : uint16 {
+$enum: CacheEngineError : uint16 {
     Ok <- 0,
     KeyNotFound <- 14600,
     OutOfBlocks <- 14601,
     InvalidSlotDescriptor <- 14602,
-    CowViolation <- 14603
-}
-
-$enum: EvictionPolicy : uint8 {
-    S3Fifo <- 0,
-    WTinyLfu <- 1,
-    Lru <- 2
+    CowViolation <- 14603,
+    InvalidEvent <- 14604,
+    BpeBoundary <- 14605,
+    RopeSlice <- 14606,
+    Faulted <- 14607,
+    BackendTimeout <- 14608
 }
 
 $enum: SlotArchKind : uint8 {
@@ -25,17 +24,29 @@ $enum: SlotArchKind : uint8 {
 }
 
 $enum: CacheState : uint8 {
-    Idle <- 0,
-    Probing <- 1,
-    Admitted <- 2,
-    Evicting <- 3,
-    Faulted <- 4
+    ReadyLookup <- 0,
+    EvictingOrExpiring <- 1,
+    ModelPrefill <- 2,
+    ModelStep <- 3,
+    ModelCropped <- 4,
+    DmaOrDistWait <- 5,
+    Bypassed <- 6,
+    Fault <- 7
 }
 
-$struct: CacheStats {
-    uint64 hits;
-    uint64 misses;
-    uint64 evictions;
+$enum: CacheEvent : uint8 {
+    LookupHit <- 0,
+    InsertFull <- 1,
+    EvictComplete <- 2,
+    BeginPrefill <- 3,          # argument: 1 when the prefix ends on a delimiter
+    UpdateStep <- 4,
+    Crop <- 5,                  # argument: new length
+    OffloadStart <- 6,          # argument: clock in nanoseconds
+    IntrDone <- 7,              # argument: clock in nanoseconds
+    EnterBypass <- 8,
+    ExitBypass <- 9,
+    Reset <- 10,
+    FaultRaised <- 11
 }
 
 $export: $all;

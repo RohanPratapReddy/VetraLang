@@ -272,33 +272,33 @@ $struct: PagedKvBlockTable {
     uint32        block_size_tokens;
     uint32        total_blocks;
     $list[uint32] refcounts;
+    $list[uint32] free_blocks;       # stack of blocks with a zero count
 }
 
 $impl: PagedKvBlockTable {
     $fn: new(total_blocks: uint32, block_size_tokens: uint32) -> PagedKvBlockTable {
         $var: $list[uint32] rc <- [];
+        $var: $list[uint32] fb <- [];
         $var: uint32 i <- 0;
         $while (i < total_blocks) {
             rc.push(0);
+            fb.push(total_blocks - 1 - i);
             i <- i + 1;
         }
         $ret PagedKvBlockTable {
             block_size_tokens: block_size_tokens,
             total_blocks: total_blocks,
-            refcounts: rc
+            refcounts: rc,
+            free_blocks: fb
         };
     }
 
     $mtd: alloc_block() -> Result[uint32, CacheError] {
-        $var: uint64 i <- 0;
-        $while (i < $cslf.refcounts.len()) {
-            $if ($cslf.refcounts[i] == 0) {
-                $cslf.refcounts[i] <- 1;
-                $ret Result[uint32, CacheError]::Ok(i as uint32);
-            }
-            i <- i + 1;
-        }
-        $ret Result[uint32, CacheError]::Err(CacheError::ERR_CACHE_PAGE_ALLOC_EXHAUSTED);
+        $if ($cslf.free_blocks.len() == 0) { $ret Result[uint32, CacheError]::Err(CacheError::ERR_CACHE_PAGE_ALLOC_EXHAUSTED); }
+        $var: uint32 bid <- $cslf.free_blocks[$cslf.free_blocks.len() - 1];
+        $cslf.free_blocks.pop();
+        $cslf.refcounts[bid as uint64] <- 1;
+        $ret Result[uint32, CacheError]::Ok(bid);
     }
 
     $mtd: fork_cow(block_id: uint32) -> Result[uint32, CacheError] {
@@ -314,17 +314,30 @@ $impl: PagedKvBlockTable {
         $var: uint64 idx <- block_id as uint64;
         $if (idx < $cslf.refcounts.len() && $cslf.refcounts[idx] > 0) {
             $cslf.refcounts[idx] <- $cslf.refcounts[idx] - 1;
+            $if ($cslf.refcounts[idx] == 0) { $cslf.free_blocks.push(block_id); }
         }
     }
 
     $mtd: free_count() -> uint32 {
-        $var: uint32 cnt <- 0;
-        $var: uint64 i <- 0;
-        $while (i < $cslf.refcounts.len()) {
-            $if ($cslf.refcounts[i] == 0) { cnt <- cnt + 1; }
-            i <- i + 1;
+        $ret $cslf.free_blocks.len() as uint32;
+    }
+
+    # Block that the holder of `block_id` may write. An unshared block is returned unchanged. For a shared one a new
+    # block is taken and the holder's reference moves to it: when the result differs from `block_id` the caller must
+    # copy the contents before writing.
+    $mtd: writable_block(block_id: uint32) -> Result[uint32, CacheError] {
+        $var: uint64 idx <- block_id as uint64;
+        $if (idx >= $cslf.refcounts.len() || $cslf.refcounts[idx] == 0) {
+            $ret Result[uint32, CacheError]::Err(CacheError::ERR_CACHE_MISS);
         }
-        $ret cnt;
+        $if ($cslf.refcounts[idx] == 1) { $ret Result[uint32, CacheError]::Ok(block_id); }
+        $match: $cslf.alloc_block() {
+            Result[uint32, CacheError]::Ok(fresh) => {
+                $cslf.refcounts[idx] <- $cslf.refcounts[idx] - 1;
+                $ret Result[uint32, CacheError]::Ok(fresh);
+            },
+            Result[uint32, CacheError]::Err(e) => { $ret Result[uint32, CacheError]::Err(e); }
+        }
     }
 }
 

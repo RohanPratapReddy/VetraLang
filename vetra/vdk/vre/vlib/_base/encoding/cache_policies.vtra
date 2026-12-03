@@ -1,0 +1,394 @@
+$lang: 6;
+# ============================================================================
+# CACHE REPLACEMENT POLICIES (encoding/cache_policies.vtra)
+# Spec: docs/engines/cache-engine.md, docs/std/cache/std-cache-library.md
+# S3-FIFO, ARC and W-TinyLFU over uint64 keys and int64 values. The queues are lists: every operation is linear in the
+# capacity, which is meant for modest capacities and as a reference behaviour.
+# ============================================================================
+$import: ../container/ds/core::{ DataStructureError };
+$import: ../container/ds/hash/probabilistic::{ CountMinSketch };
+
+$struct: CachePolicyStats {
+    uint64 hits;
+    uint64 misses;
+    uint64 evictions;
+}
+
+# Position 0 is the oldest entry.
+$struct: CacheQueue {
+    $list[uint64] keys;
+    $list[int64]  vals;
+    $list[uint8]  freqs;
+}
+
+$impl: CacheQueue {
+    $fn: new() -> CacheQueue { $ret CacheQueue { keys: [], vals: [], freqs: [] }; }
+
+    $mtd: len() -> uint64 { $ret $cslf.keys.len(); }
+
+    # len() when the key is absent.
+    $mtd: find(key: uint64) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.keys.len()) {
+            $if ($cslf.keys[i] == key) { $ret i; }
+            i <- i + 1;
+        }
+        $ret $cslf.keys.len();
+    }
+
+    $mtd: has(key: uint64) -> bool { $ret $cslf.find(key) < $cslf.keys.len(); }
+
+    $mtd: push(key: uint64, val: int64, freq: uint8) -> void {
+        $cslf.keys.push(key);
+        $cslf.vals.push(val);
+        $cslf.freqs.push(freq);
+    }
+
+    $mtd: remove_at(at: uint64) -> void {
+        $var: uint64 i <- at;
+        $while (i + 1 < $cslf.keys.len()) {
+            $cslf.keys[i] <- $cslf.keys[i + 1];
+            $cslf.vals[i] <- $cslf.vals[i + 1];
+            $cslf.freqs[i] <- $cslf.freqs[i + 1];
+            i <- i + 1;
+        }
+        $cslf.keys.pop();
+        $cslf.vals.pop();
+        $cslf.freqs.pop();
+    }
+
+    # Moves the entry at `at` of this queue to the newest position of `to`.
+    $mtd: move_to(at: uint64, to: &mut CacheQueue) -> void {
+        $var: uint64 k <- $cslf.keys[at];
+        $var: int64 v <- $cslf.vals[at];
+        $var: uint8 f <- $cslf.freqs[at];
+        $cslf.remove_at(at);
+        to.push(k, v, f);
+    }
+
+    $mtd: renew(at: uint64) -> void {
+        $var: uint64 k <- $cslf.keys[at];
+        $var: int64 v <- $cslf.vals[at];
+        $var: uint8 f <- $cslf.freqs[at];
+        $cslf.remove_at(at);
+        $cslf.push(k, v, f);
+    }
+}
+
+# ---------------------------------------------------------------------------
+# S3-FIFO: a small queue filters one-hit keys, a main queue keeps reused ones, a ghost queue remembers keys that left
+# the small queue.
+# ---------------------------------------------------------------------------
+$struct: S3FifoCache {
+    CacheQueue small_q;
+    CacheQueue main_q;
+    CacheQueue ghost_q;
+    uint64     small_cap;
+    uint64     main_cap;
+    uint64     hits;
+    CachePolicyStats stats;
+}
+
+$impl: S3FifoCache {
+    $fn: new(small_cap: uint64, main_cap: uint64) -> S3FifoCache {
+        $var: uint64 s <- small_cap;
+        $var: uint64 m <- main_cap;
+        $if (s == 0) { s <- 1; }
+        $if (m == 0) { m <- 1; }
+        $ret S3FifoCache { small_q: CacheQueue::new(), main_q: CacheQueue::new(), ghost_q: CacheQueue::new(),
+                           small_cap: s, main_cap: m, hits: 0, stats: CachePolicyStats { hits: 0, misses: 0, evictions: 0 } };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.small_q.len() + $cslf.main_q.len(); }
+
+    $mtd: get(key: uint64) -> Option[int64] {
+        $var: uint64 i <- $cslf.small_q.find(key);
+        $if (i < $cslf.small_q.len()) {
+            $if ($cslf.small_q.freqs[i] < 3) { $cslf.small_q.freqs[i] <- $cslf.small_q.freqs[i] + 1; }
+            $cslf.hits <- $cslf.hits + 1;
+            $cslf.stats.hits <- $cslf.stats.hits + 1;
+            $ret Option[int64]::Some($cslf.small_q.vals[i]);
+        }
+        i <- $cslf.main_q.find(key);
+        $if (i < $cslf.main_q.len()) {
+            $if ($cslf.main_q.freqs[i] < 3) { $cslf.main_q.freqs[i] <- $cslf.main_q.freqs[i] + 1; }
+            $cslf.hits <- $cslf.hits + 1;
+            $cslf.stats.hits <- $cslf.stats.hits + 1;
+            $ret Option[int64]::Some($cslf.main_q.vals[i]);
+        }
+        $cslf.stats.misses <- $cslf.stats.misses + 1;
+        $ret Option[int64]::None;
+    }
+
+    $mtd: evict_main() -> void {
+        $while ($cslf.main_q.len() > 0) {
+            $if ($cslf.main_q.freqs[0] > 0) {
+                $cslf.main_q.freqs[0] <- $cslf.main_q.freqs[0] - 1;
+                $cslf.main_q.renew(0);
+            } $else {
+                $cslf.main_q.remove_at(0);
+                $cslf.stats.evictions <- $cslf.stats.evictions + 1;
+                $ret;
+            }
+        }
+    }
+
+    $mtd: evict_small() -> void {
+        $while ($cslf.small_q.len() > 0) {
+            $if ($cslf.small_q.freqs[0] > 1) {
+                $if ($cslf.main_q.len() >= $cslf.main_cap) { $cslf.evict_main(); }
+                $cslf.small_q.freqs[0] <- 0;
+                $cslf.small_q.move_to(0, &mut $cslf.main_q);
+            } $else {
+                $cslf.ghost_q.push($cslf.small_q.keys[0], 0, 0);
+                $if ($cslf.ghost_q.len() > $cslf.main_cap) { $cslf.ghost_q.remove_at(0); }
+                $cslf.small_q.remove_at(0);
+                $cslf.stats.evictions <- $cslf.stats.evictions + 1;
+                $ret;
+            }
+        }
+    }
+
+    $mtd: put(key: uint64, val: int64) -> void {
+        $var: uint64 i <- $cslf.small_q.find(key);
+        $if (i < $cslf.small_q.len()) { $cslf.small_q.vals[i] <- val; $ret; }
+        i <- $cslf.main_q.find(key);
+        $if (i < $cslf.main_q.len()) { $cslf.main_q.vals[i] <- val; $ret; }
+        $var: uint64 g <- $cslf.ghost_q.find(key);
+        $if (g < $cslf.ghost_q.len()) {
+            $cslf.ghost_q.remove_at(g);
+            $while ($cslf.main_q.len() >= $cslf.main_cap) { $cslf.evict_main(); }
+            $cslf.main_q.push(key, val, 0);
+            $ret;
+        }
+        $while ($cslf.small_q.len() >= $cslf.small_cap) { $cslf.evict_small(); }
+        $cslf.small_q.push(key, val, 0);
+    }
+
+    # True on a hit; a miss admits the key with value zero.
+    $mtd: access(key: uint64) -> bool {
+        $match: $cslf.get(key) {
+            Option[int64]::Some(_) => { $ret true; },
+            Option[int64]::None => {}
+        }
+        $cslf.put(key, 0);
+        $ret false;
+    }
+}
+
+# ---------------------------------------------------------------------------
+# ARC (Megiddo and Modha): recency list T1, frequency list T2, their ghosts B1 and B2, and the target size p of T1.
+# ---------------------------------------------------------------------------
+$struct: ArcAdaptiveCache {
+    CacheQueue t1;
+    CacheQueue t2;
+    CacheQueue b1;
+    CacheQueue b2;
+    uint64     p_target;
+    uint64     capacity;
+    CachePolicyStats stats;
+}
+
+$impl: ArcAdaptiveCache {
+    $fn: new(cap: uint64) -> ArcAdaptiveCache {
+        $var: uint64 c <- cap;
+        $if (c == 0) { c <- 1; }
+        $ret ArcAdaptiveCache { t1: CacheQueue::new(), t2: CacheQueue::new(), b1: CacheQueue::new(), b2: CacheQueue::new(),
+                                p_target: 0, capacity: c, stats: CachePolicyStats { hits: 0, misses: 0, evictions: 0 } };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.t1.len() + $cslf.t2.len(); }
+
+    $mtd: get(key: uint64) -> Option[int64] {
+        $var: uint64 i <- $cslf.t1.find(key);
+        $if (i < $cslf.t1.len()) {
+            $var: int64 v <- $cslf.t1.vals[i];
+            $cslf.t1.move_to(i, &mut $cslf.t2);
+            $cslf.stats.hits <- $cslf.stats.hits + 1;
+            $ret Option[int64]::Some(v);
+        }
+        i <- $cslf.t2.find(key);
+        $if (i < $cslf.t2.len()) {
+            $var: int64 v <- $cslf.t2.vals[i];
+            $cslf.t2.renew(i);
+            $cslf.stats.hits <- $cslf.stats.hits + 1;
+            $ret Option[int64]::Some(v);
+        }
+        $cslf.stats.misses <- $cslf.stats.misses + 1;
+        $ret Option[int64]::None;
+    }
+
+    # Frees one resident slot when the cache is full; the leaving key is remembered in the matching ghost list.
+    $mtd: replace(hit_in_b2: bool) -> void {
+        $if ($cslf.len() < $cslf.capacity) { $ret; }
+        $var: bool from_t1 <- $cslf.t1.len() > 0 && ($cslf.t1.len() > $cslf.p_target || (hit_in_b2 && $cslf.t1.len() == $cslf.p_target));
+        $if ($cslf.t2.len() == 0) { from_t1 <- true; }
+        $if (from_t1) { $cslf.t1.move_to(0, &mut $cslf.b1); } $else { $cslf.t2.move_to(0, &mut $cslf.b2); }
+        $cslf.stats.evictions <- $cslf.stats.evictions + 1;
+    }
+
+    $mtd: put(key: uint64, val: int64) -> void {
+        $var: uint64 i <- $cslf.t1.find(key);
+        $if (i < $cslf.t1.len()) { $cslf.t1.vals[i] <- val; $cslf.t1.move_to(i, &mut $cslf.t2); $ret; }
+        i <- $cslf.t2.find(key);
+        $if (i < $cslf.t2.len()) { $cslf.t2.vals[i] <- val; $cslf.t2.renew(i); $ret; }
+        i <- $cslf.b1.find(key);
+        $if (i < $cslf.b1.len()) {
+            $var: uint64 d <- $cslf.b2.len() / $cslf.b1.len();
+            $if (d == 0) { d <- 1; }
+            $cslf.p_target <- $cslf.p_target + d;
+            $if ($cslf.p_target > $cslf.capacity) { $cslf.p_target <- $cslf.capacity; }
+            $cslf.replace(false);
+            $cslf.b1.remove_at($cslf.b1.find(key));
+            $cslf.t2.push(key, val, 0);
+            $ret;
+        }
+        i <- $cslf.b2.find(key);
+        $if (i < $cslf.b2.len()) {
+            $var: uint64 d <- $cslf.b1.len() / $cslf.b2.len();
+            $if (d == 0) { d <- 1; }
+            $if ($cslf.p_target > d) { $cslf.p_target <- $cslf.p_target - d; } $else { $cslf.p_target <- 0; }
+            $cslf.replace(true);
+            $cslf.b2.remove_at($cslf.b2.find(key));
+            $cslf.t2.push(key, val, 0);
+            $ret;
+        }
+        $if ($cslf.t1.len() + $cslf.b1.len() >= $cslf.capacity) {
+            $if ($cslf.t1.len() < $cslf.capacity) {
+                $cslf.b1.remove_at(0);
+                $cslf.replace(false);
+            } $else {
+                $cslf.t1.remove_at(0);
+                $cslf.stats.evictions <- $cslf.stats.evictions + 1;
+            }
+        } $else {
+            $var: uint64 total <- $cslf.t1.len() + $cslf.t2.len() + $cslf.b1.len() + $cslf.b2.len();
+            $if (total >= $cslf.capacity) {
+                $if (total >= 2 * $cslf.capacity && $cslf.b2.len() > 0) { $cslf.b2.remove_at(0); }
+                $cslf.replace(false);
+            }
+        }
+        $cslf.t1.push(key, val, 0);
+    }
+}
+
+# ---------------------------------------------------------------------------
+# W-TinyLFU: an LRU window in front of a segmented LRU main region; a count-min sketch with periodic halving decides
+# whether the key leaving the window may displace the main victim.
+# ---------------------------------------------------------------------------
+$fn: _cpol_key_hash(k: uint64) -> uint64 { $ret k; }
+
+$struct: WTinyLfuCache {
+    CacheQueue window;
+    CacheQueue probation;
+    CacheQueue guarded;
+    CountMinSketch[uint64] sketch;
+    uint64     window_cap;
+    uint64     main_cap;
+    uint64     guarded_cap;
+    uint64     samples;
+    uint64     sample_limit;
+    CachePolicyStats stats;
+}
+
+$impl: WTinyLfuCache {
+    # `cap` below 2 is raised to 2: one window slot and one main slot.
+    $fn: new(cap: uint64) -> Result[WTinyLfuCache, DataStructureError] {
+        $var: uint64 c <- cap;
+        $if (c < 2) { c <- 2; }
+        $var: uint64 w <- c / 100;
+        $if (w == 0) { w <- 1; }
+        $var: uint64 m <- c - w;
+        $match: CountMinSketch[uint64]::with_error(2.0 / (c as float64 * 4.0), 0.02, _cpol_key_hash) {
+            Result[CountMinSketch[uint64], DataStructureError]::Ok(s) => {
+                $ret Result[WTinyLfuCache, DataStructureError]::Ok(WTinyLfuCache {
+                    window: CacheQueue::new(), probation: CacheQueue::new(), guarded: CacheQueue::new(), sketch: s,
+                    window_cap: w, main_cap: m, guarded_cap: m * 8 / 10, samples: 0, sample_limit: 10 * c,
+                    stats: CachePolicyStats { hits: 0, misses: 0, evictions: 0 } });
+            },
+            Result[CountMinSketch[uint64], DataStructureError]::Err(e) => { $ret Result[WTinyLfuCache, DataStructureError]::Err(e); }
+        }
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.window.len() + $cslf.probation.len() + $cslf.guarded.len(); }
+
+    $mtd: record(key: uint64) -> void {
+        $cslf.sketch.add(key, 1);
+        $cslf.samples <- $cslf.samples + 1;
+        $if ($cslf.samples >= $cslf.sample_limit) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.sketch.table.len()) { $cslf.sketch.table[i] <- $cslf.sketch.table[i] >&s 1; i <- i + 1; }
+            $cslf.samples <- $cslf.samples >&s 1;
+        }
+    }
+
+    $mtd: get(key: uint64) -> Option[int64] {
+        $cslf.record(key);
+        $var: uint64 i <- $cslf.window.find(key);
+        $if (i < $cslf.window.len()) {
+            $var: int64 v <- $cslf.window.vals[i];
+            $cslf.window.renew(i);
+            $cslf.stats.hits <- $cslf.stats.hits + 1;
+            $ret Option[int64]::Some(v);
+        }
+        i <- $cslf.probation.find(key);
+        $if (i < $cslf.probation.len()) {
+            $var: int64 v <- $cslf.probation.vals[i];
+            $cslf.probation.move_to(i, &mut $cslf.guarded);
+            $if ($cslf.guarded.len() > $cslf.guarded_cap) { $cslf.guarded.move_to(0, &mut $cslf.probation); }
+            $cslf.stats.hits <- $cslf.stats.hits + 1;
+            $ret Option[int64]::Some(v);
+        }
+        i <- $cslf.guarded.find(key);
+        $if (i < $cslf.guarded.len()) {
+            $var: int64 v <- $cslf.guarded.vals[i];
+            $cslf.guarded.renew(i);
+            $cslf.stats.hits <- $cslf.stats.hits + 1;
+            $ret Option[int64]::Some(v);
+        }
+        $cslf.stats.misses <- $cslf.stats.misses + 1;
+        $ret Option[int64]::None;
+    }
+
+    $mtd: put(key: uint64, val: int64) -> void {
+        $var: uint64 i <- $cslf.window.find(key);
+        $if (i < $cslf.window.len()) { $cslf.window.vals[i] <- val; $ret; }
+        i <- $cslf.probation.find(key);
+        $if (i < $cslf.probation.len()) { $cslf.probation.vals[i] <- val; $ret; }
+        i <- $cslf.guarded.find(key);
+        $if (i < $cslf.guarded.len()) { $cslf.guarded.vals[i] <- val; $ret; }
+        $cslf.record(key);
+        $cslf.window.push(key, val, 0);
+        $if ($cslf.window.len() <= $cslf.window_cap) { $ret; }
+        $if ($cslf.probation.len() + $cslf.guarded.len() < $cslf.main_cap) {
+            $cslf.window.move_to(0, &mut $cslf.probation);
+            $ret;
+        }
+        $var: uint64 cand <- $cslf.window.keys[0];
+        $var: bool in_probation <- $cslf.probation.len() > 0;
+        $var: uint64 victim <- 0;
+        $if (in_probation) { victim <- $cslf.probation.keys[0]; } $else { victim <- $cslf.guarded.keys[0]; }
+        $if ($cslf.sketch.estimate(cand) > $cslf.sketch.estimate(victim)) {
+            $if (in_probation) { $cslf.probation.remove_at(0); } $else { $cslf.guarded.remove_at(0); }
+            $cslf.window.move_to(0, &mut $cslf.probation);
+        } $else {
+            $cslf.window.remove_at(0);
+        }
+        $cslf.stats.evictions <- $cslf.stats.evictions + 1;
+    }
+}
+
+$fn: encoding_cache_policies_smoke_test() -> bool {
+    $var: S3FifoCache s3 <- S3FifoCache::new(2, 2);
+    $if (s3.access(10) || !s3.access(10) || s3.hits != 1) { $ret false; }
+    $var: ArcAdaptiveCache arc <- ArcAdaptiveCache::new(2);
+    arc.put(1, 10);
+    arc.put(2, 20);
+    $match: arc.get(1) { Option[int64]::Some(v) => { $if (v != 10) { $ret false; } }, Option[int64]::None => { $ret false; } }
+    arc.put(3, 30);
+    $if (arc.len() != 2) { $ret false; }
+    $match: arc.get(2) { Option[int64]::Some(_) => { $ret false; }, Option[int64]::None => {} }
+    $ret true;
+}
+
+$export: $all;

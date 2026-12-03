@@ -2,8 +2,11 @@ $lang: 6;
 # ============================================================================
 # engines/cache/ai_state
 # ============================================================================
-# PagedAttention KV-Cache block table, COW fork, and GeneralizedSlotDescriptor.
+# Paged model state: a sequence is a list of fixed size blocks from the shared block table of _base/encoding. A fork
+# shares every block; the first append to a shared, partly filled block takes a private copy of it.
 $import: ./types;
+$import: ../../vre/vlib/_base/encoding/cache_store::{ PagedKvBlockTable };
+$import: ../../vre/vlib/_base/encoding/core::{ CacheError };
 
 $struct: GeneralizedSlotDescriptor {
     SlotArchKind arch;
@@ -13,46 +16,102 @@ $struct: GeneralizedSlotDescriptor {
     uint32       block_tokens;
 }
 
-$struct: KvBlockTable {
-    $list[uint32] refcounts;
-    $list[uint32] free_blocks;
-    uint32        total_blocks;
+# Bytes of one block for all layers: transformer slots hold a key and a value per head, the state space slot one state
+# vector per layer.
+$fn: slot_block_bytes(d: &GeneralizedSlotDescriptor, bytes_per_element: uint32) -> Result[uint64, CacheEngineError] {
+    $if (d.num_layers == 0 || d.num_heads == 0 || d.head_dim == 0 || d.block_tokens == 0 || bytes_per_element == 0) {
+        $ret Result[uint64, CacheEngineError]::Err(CacheEngineError::InvalidSlotDescriptor);
+    }
+    $var: uint64 per_token <- (d.num_heads as uint64) * (d.head_dim as uint64) * (bytes_per_element as uint64);
+    $if (d.arch == SlotArchKind::TransformerKv) {
+        $ret Result[uint64, CacheEngineError]::Ok(2 * per_token * (d.num_layers as uint64) * (d.block_tokens as uint64));
+    }
+    $if (d.arch == SlotArchKind::SsmMamba) { $ret Result[uint64, CacheEngineError]::Ok(per_token * (d.num_layers as uint64)); }
+    # a hybrid model has a layer list that this record does not describe
+    $ret Result[uint64, CacheEngineError]::Err(CacheEngineError::InvalidSlotDescriptor);
 }
 
-$impl: KvBlockTable {
-    $fn: new(n_blocks: uint32) -> KvBlockTable {
-        $var: $list[uint32] rc <- [];
-        $var: $list[uint32] fb <- [];
-        $var: uint32 i <- 0;
-        $while (i < n_blocks) {
-            rc.push(0);
-            fb.push(n_blocks - 1 - i);
+# The block the caller must copy before it writes the appended token. `copy` is false when nothing has to be copied.
+$struct: PagedAppend {
+    uint32 block;
+    uint32 offset;
+    bool   copy;
+    uint32 copy_from;
+}
+
+$struct: PagedSequence {
+    $list[uint32] blocks;
+    uint64        tokens;
+}
+
+$impl: PagedSequence {
+    $fn: new() -> PagedSequence { $ret PagedSequence { blocks: [], tokens: 0 }; }
+
+    $mtd: append_token(t: &mut PagedKvBlockTable) -> Result[PagedAppend, CacheEngineError] {
+        $var: uint64 per <- t.block_size_tokens as uint64;
+        $if (per == 0) { $ret Result[PagedAppend, CacheEngineError]::Err(CacheEngineError::InvalidSlotDescriptor); }
+        $var: uint64 off <- $cslf.tokens % per;
+        $if (off == 0) {
+            $match: t.alloc_block() {
+                Result[uint32, CacheError]::Ok(b) => {
+                    $cslf.blocks.push(b);
+                    $cslf.tokens <- $cslf.tokens + 1;
+                    $ret Result[PagedAppend, CacheEngineError]::Ok(PagedAppend { block: b, offset: 0, copy: false, copy_from: b });
+                },
+                Result[uint32, CacheError]::Err(_) => {}
+            }
+            $ret Result[PagedAppend, CacheEngineError]::Err(CacheEngineError::OutOfBlocks);
+        }
+        $var: uint64 last <- $cslf.blocks.len() - 1;
+        $var: uint32 old <- $cslf.blocks[last];
+        $match: t.writable_block(old) {
+            Result[uint32, CacheError]::Ok(b) => {
+                $cslf.blocks[last] <- b;
+                $cslf.tokens <- $cslf.tokens + 1;
+                $ret Result[PagedAppend, CacheEngineError]::Ok(PagedAppend { block: b, offset: off as uint32, copy: b != old, copy_from: old });
+            },
+            Result[uint32, CacheError]::Err(_) => {}
+        }
+        $ret Result[PagedAppend, CacheEngineError]::Err(CacheEngineError::OutOfBlocks);
+    }
+
+    $mtd: fork(t: &mut PagedKvBlockTable) -> Result[PagedSequence, CacheEngineError] {
+        $var: $list[uint32] copy <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.blocks.len()) {
+            $match: t.fork_cow($cslf.blocks[i]) {
+                Result[uint32, CacheError]::Ok(_) => { copy.push($cslf.blocks[i]); },
+                Result[uint32, CacheError]::Err(_) => {
+                    # give back the references taken so far
+                    $var: uint64 j <- 0;
+                    $while (j < copy.len()) { t.free_block(copy[j]); j <- j + 1; }
+                    $ret Result[PagedSequence, CacheEngineError]::Err(CacheEngineError::CowViolation);
+                }
+            }
             i <- i + 1;
         }
-        $ret KvBlockTable { refcounts: rc, free_blocks: fb, total_blocks: n_blocks };
+        $ret Result[PagedSequence, CacheEngineError]::Ok(PagedSequence { blocks: copy, tokens: $cslf.tokens });
     }
 
-    $mtd: alloc_block() -> Option[uint32] {
-        $if ($cslf.free_blocks.len() == 0) { $ret Option[uint32]::None; }
-        $var: uint32 bid <- $cslf.free_blocks[$cslf.free_blocks.len() - 1];
-        $cslf.free_blocks.pop();
-        $cslf.refcounts[bid as uint64] <- 1;
-        $ret Option[uint32]::Some(bid);
-    }
-
-    $mtd: cow_fork_block(bid: uint32) -> void {
-        $if ((bid as uint64) < $cslf.refcounts.len()) {
-            $cslf.refcounts[bid as uint64] <- $cslf.refcounts[bid as uint64] + 1;
+    # Drops tokens from the end and releases the blocks that hold none of the remaining ones.
+    $mtd: crop_tail(t: &mut PagedKvBlockTable, new_tokens: uint64) -> Result[void, CacheEngineError] {
+        $var: uint64 per <- t.block_size_tokens as uint64;
+        $if (per == 0 || new_tokens > $cslf.tokens) { $ret Result[void, CacheEngineError]::Err(CacheEngineError::RopeSlice); }
+        $var: uint64 keep <- (new_tokens + per - 1) / per;
+        $while ($cslf.blocks.len() > keep) {
+            t.free_block($cslf.blocks[$cslf.blocks.len() - 1]);
+            $cslf.blocks.pop();
         }
+        $cslf.tokens <- new_tokens;
+        $ret Result[void, CacheEngineError]::Ok(void);
     }
 
-    $mtd: release_block(bid: uint32) -> void {
-        $if ((bid as uint64) < $cslf.refcounts.len() && $cslf.refcounts[bid as uint64] > 0) {
-            $cslf.refcounts[bid as uint64] <- $cslf.refcounts[bid as uint64] - 1;
-            $if ($cslf.refcounts[bid as uint64] == 0) {
-                $cslf.free_blocks.push(bid);
-            }
+    $mtd: release(t: &mut PagedKvBlockTable) -> void {
+        $while ($cslf.blocks.len() > 0) {
+            t.free_block($cslf.blocks[$cslf.blocks.len() - 1]);
+            $cslf.blocks.pop();
         }
+        $cslf.tokens <- 0;
     }
 }
 

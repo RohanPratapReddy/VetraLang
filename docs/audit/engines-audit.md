@@ -167,3 +167,11 @@ Everything removed is recoverable from f83282bf (paths there start with `vetra/v
 | `engines/dsa/graph_string.vtra` | `kruskal_mst`, `kmp_search`, `z_algorithm` | duplicates | `_base/algorithm/graph/mst_flow_matching`, `_base/algorithm/string_algo/matching` |
 | `engines/dsa/types.vtra` | `GraphEdge`, `SortPolicy` | only used by removed code; `AlgoEdge` is the same record | `AlgoEdge` in `_base/algorithm/core` |
 | `engines/dsa/fsm.vtra` | `step_exec` | counted work that was never done | `fire` with the transition graph of the design document |
+| `engines/cache/general.vtra` | `S3FifoCache`, `S3FifoEntry` | moved: better than the vlib one | `S3FifoCache` in `_base/encoding/cache_policies.vtra` |
+| `engines/cache/general.vtra` | `CountMinSketch` | duplicate | `CountMinSketch[T]` in `_base/container/ds/hash/probabilistic.vtra` |
+| `engines/cache/ai_state.vtra` | `KvBlockTable` | duplicate, no copy on write | `PagedKvBlockTable` (`_base/encoding/cache_store.vtra`, now with a free stack and `writable_block`); `PagedSequence` |
+| `engines/cache/fsm.vtra` | `transition` | allowed any transition | `fire` with the graph of the design document |
+| `engines/cache/types.vtra` | `CacheError`, `EvictionPolicy`, `CacheStats` | name clash with `_base/encoding/core` `CacheError`; unused | `CacheEngineError`, `CachePolicyStats` |
+| `vre/vlib/_base/encoding/encoding_ext.vtra` | `S3FifoCache` (old) | not the policy: no frequency, no ghost queue | `cache_policies.vtra` |
+| `vre/vlib/_base/encoding/encoding_ext.vtra` | `WTinyLfuCache`, `ArcAdaptiveCache` (old) | imitations (eight counters without admission; lists that only grow) | real versions in `cache_policies.vtra` |
+| `vre/vlib/_base/encoding/encoding_ext.vtra` | `ClockProCache` | imitation (never removes, not CLOCK-Pro), no caller | none |
