@@ -298,6 +298,15 @@ DCVBF (Dual Conversion Vetra Bytecode Format): a VBF module plus encrypted recov
 | `dcvbf/24-foreign-recovery-records.md` | kinds 68 to 71 `RFBL`, `RFMP`, `RFNM`, `RFRC`: foreign block source, spans, names, construct records (design, add-only; files 20 to 23 are listed in the DCVBF entry file) |
 | `dcvbf/25-polyglot-recovery-worked-example.md` | the records of the C and Python fused unit |
 
+## 4.8 Naming and directory set (`vndi/`, 23 files, design)
+
+VNDI (Vetra Naming and Directory Interface), the analogue of the Java Naming and Directory Interface, planned as `$std::naming` in `vetra/vdk/vre/vlib/vndi/`. Names resolve to data only: no execution path, everything ingested is untrusted. Nothing in it is implemented; ids `R17-VNDI-nn`.
+
+| File | Content |
+| :--- | :--- |
+| `vndi/0-index.md` | entry file of the set: document map, reading order, terms (names, contexts, directory and search, events, federation, providers, LDAP, errors `E1-1200..E1-1279`, CLI, mapping from JNDI, requirement ledger) |
+| `vndi/21-execution-and-ingestion-security.md` | normative: no remote code or shell, poisoned ingestion, attack table, the Log4Shell chain |
+
 ---
 
 # 5. Glossary
@@ -440,6 +449,7 @@ Each series is listed with its subjects in the file named in the last column; th
 | `R15-POLY-nn` | 01 to 08 | polyglot / translational engine expansion | [`../engines/translational-engine.md`](../engines/translational-engine.md) Part 28.6 |
 | `R11-NAME-nn` | 01 to 07 | naming conventions | [`../conventions/naming-and-identifiers.md`](../conventions/naming-and-identifiers.md) Section 13 |
 | `R12-STR-nn` | 01 to 15 | strings and encoding (std strings library) | [`../std/core/std-string-methods-library.md`](../std/core/std-string-methods-library.md) Section 30 |
+| `R17-VNDI-nn` | 01 to 25 | naming and directory set | [`vndi/19-open-questions-compiler-needs-and-status.md`](vndi/19-open-questions-compiler-needs-and-status.md) |
 
 Status of the cross-set ids: `R7-SEAL-07` (the VBF integration contract) is resolved by the VBF set; `R7-SEAL-10` and `R7-SEAL-11` are resolved for the VC parts by `seal/11` to `seal/22`; `R7-SEAL-21` is resolved for the DCVBF payload binding and the container-level recovery-wrap records and still reserved for an X.509 interoperability profile; `R7-SEAL-05` and `R10-DCV-12` (registration of `SealError`, `VcError`, `DcvbfError`) are done in the conventions; `R10-DCV-13` (CLI transcription) is done in `docs/cli` and leaves the CLI ids `R9-CLI-13` to `R9-CLI-17` pending except `R9-CLI-14` (exit status of signature, trust and revocation class `VcError`: `65`, RESOLVED); `R8-VBF-16` is partly resolved by `R11-NAME-01` to `03`.
 
