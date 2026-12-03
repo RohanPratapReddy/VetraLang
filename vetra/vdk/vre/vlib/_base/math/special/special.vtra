@@ -198,3 +198,31 @@ $fn: special_trigamma(x: float64) -> float64 {
     $var: float64 tail <- w * (0.16666666666666666 - w * (0.03333333333333333 - w * (0.023809523809523808 - w * (0.03333333333333333 - w * (0.07575757575757576 - w * 0.2531135531135531)))));
     $ret acc + (1.0 + 0.5 / z + tail) / z;
 }
+
+$fn: special_degrees(radians: float64) -> float64 { $ret radians * 57.29577951308232; }
+$fn: special_radians(degrees: float64) -> float64 { $ret degrees * 0.017453292519943295; }
+
+# whole and fractional parts, both carrying the sign of the operand
+$fn: special_split_float(x: float64) -> (float64, float64) {
+    $var: float64 whole <- num_trunc(x);
+    $if (x - x != 0.0 && x == x) { $ret (x, num_copysign(0.0, x)); }
+    $ret (whole, num_copysign(x - whole, x));
+}
+
+# the x whose complementary error function is y, accurate for y close to zero
+$fn: special_error_complement_inverse(y: float64) -> float64 {
+    $if (!(y >= 0.0 && y <= 2.0)) { $ret num_f_nan(); }
+    $if (y == 0.0) { $ret num_f_inf(); }
+    $if (y == 2.0) { $ret 0.0 - num_f_inf(); }
+    $if (y > 1.0) { $ret 0.0 - special_error_complement_inverse(2.0 - y); }
+    $var: float64 lo <- 0.0;
+    $var: float64 hi <- 27.5;
+    $var: uint64 i <- 0;
+    $while (i < 1200) {
+        $var: float64 mid <- lo + (hi - lo) * 0.5;
+        $if (mid <= lo || mid >= hi) { $break; }
+        $if (num_erfc(mid) > y) { lo <- mid; } $else { hi <- mid; }
+        i <- i + 1;
+    }
+    $ret lo + (hi - lo) * 0.5;
+}

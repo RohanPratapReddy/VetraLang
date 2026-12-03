@@ -140,3 +140,55 @@ $fn: variate_poisson(source: Fn() -> float64, rate: float64) -> Option[uint64] {
     $var: PoissonLaw law <- PoissonLaw::new(rate);
     $ret law.quantile(source());
 }
+
+# a position chosen with chance proportional to its weight; None when weights are invalid or sum to zero
+$fn: variate_weighted_index(source: Fn() -> float64, weights: &$list[float64]) -> Option[uint64] {
+    $var: float64 total <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < weights.len()) {
+        $if (!(weights[i] >= 0.0)) { $ret Option[uint64]::None; }
+        total <- total + weights[i];
+        i <- i + 1;
+    }
+    $if (!(total > 0.0) || total - total != 0.0) { $ret Option[uint64]::None; }
+    $var: float64 mark <- source() * total;
+    $var: float64 acc <- 0.0;
+    $var: uint64 last <- 0;
+    i <- 0;
+    $while (i < weights.len()) {
+        $if (weights[i] > 0.0) {
+            acc <- acc + weights[i];
+            last <- i;
+            $if (mark < acc) { $ret Option[uint64]::Some(i); }
+        }
+        i <- i + 1;
+    }
+    $ret Option[uint64]::Some(last);
+}
+
+# up to count distinct positions, each draw proportional to the remaining weights
+$fn: variate_weighted_sample(source: Fn() -> float64, weights: &$list[float64], count: uint64) -> $list[uint64] {
+    $var: $list[float64] left <- [];
+    $var: uint64 i <- 0;
+    $while (i < weights.len()) { left.push(weights[i]); i <- i + 1; }
+    $var: $list[uint64] out <- [];
+    $while (out.len() < count) {
+        $match: variate_weighted_index(source, &left) {
+            Option[uint64]::Some(at) => { out.push(at); left[at] <- 0.0; },
+            Option[uint64]::None => { $break; },
+        }
+    }
+    $ret out;
+}
+
+# k in zero to highest with chance proportional to (offset + k) raised to minus exponent
+$fn: variate_zipf(source: Fn() -> float64, exponent: float64, offset: float64, highest: uint64) -> Option[uint64] {
+    $if (!(exponent > 0.0 && offset >= 1.0) || highest > 1000000) { $ret Option[uint64]::None; }
+    $var: $list[float64] weights <- [];
+    $var: uint64 k <- 0;
+    $while (k <= highest) {
+        weights.push(num_pow(offset + (k as float64), 0.0 - exponent));
+        k <- k + 1;
+    }
+    $ret variate_weighted_index(source, &weights);
+}

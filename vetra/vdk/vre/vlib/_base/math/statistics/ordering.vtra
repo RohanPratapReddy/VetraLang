@@ -157,3 +157,32 @@ $fn: stats_ranks(values: &$list[float64], ties: TieRule) -> Result[$list[float64
         },
     }
 }
+
+# the lower or upper of the two middle values for even counts, the middle value otherwise
+$fn: stats_median_observed(values: &$list[float64], upper: bool) -> Result[float64, StatFault] {
+    $match: _stats_sorted(values) {
+        Result[$list[float64], StatFault]::Err(e) => { $ret Result[float64, StatFault]::Err(e); },
+        Result[$list[float64], StatFault]::Ok(s) => {
+            $var: uint64 at <- s.len() / 2;
+            $if (s.len() % 2 == 0 && !upper) { at <- at - 1; }
+            $ret Result[float64, StatFault]::Ok(s[at]);
+        },
+    }
+}
+
+# median of data grouped in classes of the given width centred on the observed values
+$fn: stats_median_grouped(values: &$list[float64], width: float64) -> Result[float64, StatFault] {
+    $if (!(width > 0.0)) { $ret Result[float64, StatFault]::Err(StatFault::InvalidArgument); }
+    $match: _stats_sorted(values) {
+        Result[$list[float64], StatFault]::Err(e) => { $ret Result[float64, StatFault]::Err(e); },
+        Result[$list[float64], StatFault]::Ok(s) => {
+            $var: float64 middle <- s[s.len() / 2];
+            $var: uint64 below <- 0;
+            $while (below < s.len() && s[below] < middle) { below <- below + 1; }
+            $var: uint64 end <- below;
+            $while (end < s.len() && s[end] == middle) { end <- end + 1; }
+            $var: float64 base <- middle - width * 0.5;
+            $ret Result[float64, StatFault]::Ok(base + width * ((s.len() as float64) * 0.5 - (below as float64)) / ((end - below) as float64));
+        },
+    }
+}

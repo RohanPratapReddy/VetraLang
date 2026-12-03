@@ -1,0 +1,171 @@
+$lang: 6;
+# Machine word operations the elementary package does not offer: carries, remaining checked, saturating and
+# overflow reporting forms, logarithms in any base, rounding to multiples, funnel shifts and carry-less product.
+$import: ../../../stdlib/math/elementary/int_wide;
+
+$const: int64 _INT_LOWEST <- -9223372036854775807 - 1;
+$const: int64 _INT_HIGHEST <- 9223372036854775807;
+$const: uint64 _WORD_HIGHEST <- 18446744073709551615;
+
+$struct: WordCarry {
+    uint64 value;
+    bool carry;
+}
+
+$struct: WordPair {
+    uint64 low;
+    uint64 high;
+}
+
+$fn: int_carrying_add(a: uint64, b: uint64, carry: bool) -> WordCarry {
+    $var: uint64 first <- 0;
+    $var: bool one <- math_overflowing_add_u64(a, b, &first);
+    $var: uint64 extra <- 0;
+    $if (carry) { extra <- 1; }
+    $var: uint64 second <- 0;
+    $var: bool two <- math_overflowing_add_u64(first, extra, &second);
+    $ret WordCarry { value: second, carry: one || two };
+}
+
+$fn: int_borrowing_subtract(a: uint64, b: uint64, borrow: bool) -> WordCarry {
+    $var: uint64 first <- 0;
+    $var: bool one <- math_overflowing_sub_u64(a, b, &first);
+    $var: uint64 extra <- 0;
+    $if (borrow) { extra <- 1; }
+    $var: uint64 second <- 0;
+    $var: bool two <- math_overflowing_sub_u64(first, extra, &second);
+    $ret WordCarry { value: second, carry: one || two };
+}
+
+# a * b + carry as a double word, which always fits
+$fn: int_carrying_multiply(a: uint64, b: uint64, carry: uint64) -> WordPair {
+    $var: uint64 high <- 0;
+    $var: uint64 low <- math_widening_mul_u64(a, b, &high);
+    $var: WordCarry sum <- int_carrying_add(low, carry, false);
+    $if (sum.carry) { high <- high + 1; }
+    $ret WordPair { low: sum.value, high: high };
+}
+
+$fn: int_checked_negate(a: int64) -> Option[int64] {
+    $if (a == _INT_LOWEST) { $ret Option[int64]::None; }
+    $ret Option[int64]::Some(0 - a);
+}
+
+$fn: int_checked_absolute(a: int64) -> Option[int64] {
+    $if (a >= 0) { $ret Option[int64]::Some(a); }
+    $ret int_checked_negate(a);
+}
+
+# remainder of truncating division
+$fn: int_checked_remainder(a: int64, b: int64) -> Option[int64] {
+    $if (b == 0 || (a == _INT_LOWEST && b == -1)) { $ret Option[int64]::None; }
+    $ret Option[int64]::Some(a % b);
+}
+
+$fn: int_checked_shift_left(a: uint64, bits: uint64) -> Option[uint64] {
+    $if (bits >= 64) { $ret Option[uint64]::None; }
+    $ret Option[uint64]::Some(a << bits);
+}
+
+$fn: int_checked_shift_right(a: uint64, bits: uint64) -> Option[uint64] {
+    $if (bits >= 64) { $ret Option[uint64]::None; }
+    $ret Option[uint64]::Some(a >> bits);
+}
+
+$fn: int_saturating_negate(a: int64) -> int64 {
+    $if (a == _INT_LOWEST) { $ret _INT_HIGHEST; }
+    $ret 0 - a;
+}
+
+$fn: int_saturating_absolute(a: int64) -> int64 {
+    $if (a >= 0) { $ret a; }
+    $ret int_saturating_negate(a);
+}
+
+# None only for a zero divisor
+$fn: int_saturating_divide(a: int64, b: int64) -> Option[int64] {
+    $if (b == 0) { $ret Option[int64]::None; }
+    $if (a == _INT_LOWEST && b == -1) { $ret Option[int64]::Some(_INT_HIGHEST); }
+    $ret Option[int64]::Some(a / b);
+}
+
+$fn: int_saturating_power(base: uint64, exponent: uint64) -> uint64 {
+    $var: uint64 out <- 0;
+    $if (math_checked_pow_u64(base, exponent, &out) != 0) { $ret _WORD_HIGHEST; }
+    $ret out;
+}
+
+$fn: int_saturating_power_signed(base: int64, exponent: uint64) -> int64 {
+    $var: int64 out <- 0;
+    $if (math_checked_pow_i64(base, exponent, &out) != 0) {
+        $if (base < 0 && (exponent & 1) == 1) { $ret _INT_LOWEST; }
+        $ret _INT_HIGHEST;
+    }
+    $ret out;
+}
+
+# wrapped result and whether it wrapped
+$fn: int_overflowing_negate(a: int64) -> (int64, bool) {
+    $if (a == _INT_LOWEST) { $ret (a, true); }
+    $ret (0 - a, false);
+}
+
+$fn: int_overflowing_absolute(a: int64) -> (int64, bool) {
+    $if (a >= 0) { $ret (a, false); }
+    $ret int_overflowing_negate(a);
+}
+
+# the shift count is reduced modulo the width; the flag reports that it was reduced
+$fn: int_overflowing_shift_left(a: uint64, bits: uint64) -> (uint64, bool) { $ret (a << (bits & 63), bits >= 64); }
+
+# largest k with base to the k not above value
+$fn: int_logarithm(value: uint64, base: uint64) -> Option[uint64] {
+    $if (value == 0 || base < 2) { $ret Option[uint64]::None; }
+    $var: uint64 v <- value;
+    $var: uint64 k <- 0;
+    $while (v >= base) { v <- v / base; k <- k + 1; }
+    $ret Option[uint64]::Some(k);
+}
+
+$fn: int_is_multiple(value: uint64, step: uint64) -> bool {
+    $if (step == 0) { $ret value == 0; }
+    $ret value % step == 0;
+}
+
+# smallest multiple of step not below value; None for a zero step or when it does not fit
+$fn: int_next_multiple(value: uint64, step: uint64) -> Option[uint64] {
+    $if (step == 0) { $ret Option[uint64]::None; }
+    $var: uint64 rest <- value % step;
+    $if (rest == 0) { $ret Option[uint64]::Some(value); }
+    $if (value > _WORD_HIGHEST - (step - rest)) { $ret Option[uint64]::None; }
+    $ret Option[uint64]::Some(value + (step - rest));
+}
+
+# upper word of the double word high:low shifted left, the count taken modulo the width
+$fn: int_funnel_shift_left(high: uint64, low: uint64, bits: uint64) -> uint64 {
+    $var: uint64 s <- bits & 63;
+    $if (s == 0) { $ret high; }
+    $ret (high << s) | (low >> (64 - s));
+}
+
+# lower word of the double word high:low shifted right
+$fn: int_funnel_shift_right(high: uint64, low: uint64, bits: uint64) -> uint64 {
+    $var: uint64 s <- bits & 63;
+    $if (s == 0) { $ret low; }
+    $ret (low >> s) | (high << (64 - s));
+}
+
+# product of two polynomials over the field of two elements
+$fn: int_carryless_multiply(a: uint64, b: uint64) -> WordPair {
+    $var: uint64 low <- 0;
+    $var: uint64 high <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 64) {
+        $if (((b >> i) & 1) == 1) {
+            low <- low ^ (a << i);
+            $if (i != 0) { high <- high ^ (a >> (64 - i)); }
+        }
+        i <- i + 1;
+    }
+    $ret WordPair { low: low, high: high };
+}
