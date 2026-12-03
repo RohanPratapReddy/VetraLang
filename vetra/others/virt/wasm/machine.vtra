@@ -4,6 +4,9 @@ $lang: 6;
 $import: ./errors;
 $import: ./module;
 $import: ./validate;
+$import: ./floats;
+$import: ./wasi;
+$import: ./host;
 $import: ../common/bytes;
 
 # ceilings no caller limit may pass: calls recurse on the native stack, and the operand stack and memory are host lists
@@ -28,6 +31,11 @@ $struct: WasmInstance {
     ResourceLimits limits;
     uint64 fuel;
     uint64 depth;
+    # for each import: the wasi function number, or 0 and the position in hosts
+    $list[uint64] bound_wasi;
+    $list[uint64] bound_host;
+    $list[HostFunction] hosts;
+    WasiState wasi;
 }
 
 $fn: ResourceLimits_default() -> ResourceLimits {
@@ -166,9 +174,34 @@ $fn: wasm_numeric(inst: &mut WasmInstance, op: uint64, at: uint64) -> Result[boo
     $else if (op == 0xC2) { r <- wasm_sign_extend(b, 8); }
     $else if (op == 0xC3) { r <- wasm_sign_extend(b, 16); }
     $else if (op == 0xC4) { r <- wasm_sign_extend(b, 32); }
-    $else { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_INTERNAL, at); }
+    $else if (op >= 0x5B && op <= 0x60) { $var: uint64 a <- wasm_pop(inst); r <- wasm_float_compare(op - 0x5B, a, b, 32); }
+    $else if (op >= 0x61 && op <= 0x66) { $var: uint64 a <- wasm_pop(inst); r <- wasm_float_compare(op - 0x61, a, b, 64); }
+    $else if (op >= 0x8B && op <= 0x91) { r <- wasm_float_unary(op - 0x8B, b, 32); }
+    $else if (op >= 0x92 && op <= 0x98) { $var: uint64 a <- wasm_pop(inst); r <- wasm_float_binary(op - 0x92, a, b, 32); }
+    $else if (op >= 0x99 && op <= 0x9F) { r <- wasm_float_unary(op - 0x99, b, 64); }
+    $else if (op >= 0xA0 && op <= 0xA6) { $var: uint64 a <- wasm_pop(inst); r <- wasm_float_binary(op - 0xA0, a, b, 64); }
+    $else { r <- wasm_convert(op, b, at)?; }
     inst.stack.push(r);
     $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# the float conversions, 0xA8 to 0xBF
+$fn: wasm_convert(op: uint64, b: uint64, at: uint64) -> Result[uint64, WasmFault] {
+    $if (op == 0xA8 || op == 0xA9) { $ret wasm_float_to_int(b, 32, 32, op == 0xA8, at); }
+    $if (op == 0xAA || op == 0xAB) { $ret wasm_float_to_int(b, 64, 32, op == 0xAA, at); }
+    $if (op == 0xAE || op == 0xAF) { $ret wasm_float_to_int(b, 32, 64, op == 0xAE, at); }
+    $if (op == 0xB0 || op == 0xB1) { $ret wasm_float_to_int(b, 64, 64, op == 0xB0, at); }
+    $var: uint64 r <- 0;
+    $if (op == 0xB2 || op == 0xB3) { r <- wasm_int_to_float(b, 32, op == 0xB2, 32); }
+    $else if (op == 0xB4 || op == 0xB5) { r <- wasm_int_to_float(b, 64, op == 0xB4, 32); }
+    $else if (op == 0xB6) { r <- wasm_demote(b); }
+    $else if (op == 0xB7 || op == 0xB8) { r <- wasm_int_to_float(b, 32, op == 0xB7, 64); }
+    $else if (op == 0xB9 || op == 0xBA) { r <- wasm_int_to_float(b, 64, op == 0xB9, 64); }
+    $else if (op == 0xBB) { r <- wasm_promote(b); }
+    # reinterpretation keeps the bits
+    $else if (op >= 0xBC && op <= 0xBF) { r <- b; }
+    $else { $ret Result[uint64, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_INTERNAL, at)); }
+    $ret Result[uint64, WasmFault]::Ok(r);
 }
 
 # the previous size in pages, or the i32 value -1 when the limits do not allow the growth
@@ -214,7 +247,7 @@ $fn: wasm_indirect(inst: &mut WasmInstance, type_index: uint64) -> Result[uint64
     $if (inst.table[slot] == 0) { $ret fault; }
     $var: uint64 callee <- inst.table[slot] - 1;
     $var: FuncType want <- inst.module.types[type_index];
-    $var: FuncType have <- inst.module.types[inst.module.functions[callee]];
+    $var: FuncType have <- inst.module.types[wasm_type_of(&inst.module, callee)];
     $if (!virt_bytes_equal(&want.params, &have.params) || !virt_bytes_equal(&want.results, &have.results)) { $ret fault; }
     $ret Result[uint64, WasmFault]::Ok(callee);
 }
@@ -227,8 +260,48 @@ $fn: wasm_variable_op(inst: &mut WasmInstance, op: uint64, a: uint64, base: uint
     $else { $var: uint64 v <- wasm_pop(inst); inst.globals[a] <- v; }
 }
 
+$fn: wasm_charge(inst: &mut WasmInstance, fuel: uint64, at: uint64) -> Result[bool, WasmFault] {
+    $if (fuel > inst.fuel) { inst.fuel <- 0; $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_FUEL_EXHAUSTED, at); }
+    inst.fuel <- inst.fuel - fuel;
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# calls imported function `index`: the arguments leave the stack, the host works on the guest memory and its answer is pushed
+$fn: wasm_call_host(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFault] {
+    $var: CompiledFunction f <- inst.functions[index];
+    $var: uint64 base <- inst.stack.len() - f.params.len();
+    $var: $list[uint64] args <- [];
+    $var: uint64 i <- base;
+    $while (i < inst.stack.len()) { $var: uint64 v <- inst.stack[i]; args.push(v); i <- i + 1; }
+    $while (inst.stack.len() > base) { inst.stack.pop(); }
+    wasm_charge(inst, args.len(), index)?;
+    $var: uint64 value <- 0;
+    $var: uint64 id <- inst.bound_wasi[index];
+    $if (id != 0) {
+        $var: WasiReply w <- wasi_call(&mut inst.wasi, id, &args, &mut inst.memory)?;
+        wasm_charge(inst, w.fuel, index)?;
+        value <- w.errno;
+    } $else {
+        $var: uint64 size <- inst.memory.len();
+        $var: uint64 at <- inst.bound_host[index];
+        $var: fn(&mut $list[uint64], &$list[uint64], &mut $list[uint8]) -> HostReply run <- inst.hosts[at].run;
+        $var: HostReply h <- run(&mut inst.hosts[at].state, &args, &mut inst.memory);
+        # a host function may not change the size of the memory
+        $if (h.trap || inst.memory.len() != size) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_HOST_FUNCTION_TRAP, index); }
+        wasm_charge(inst, h.fuel, index)?;
+        value <- h.value;
+    }
+    $if (f.results.len() == 1) {
+        $var: uint64 kind <- f.results[0] as uint64;
+        $if (kind == WASM_I32 || kind == WASM_F32) { value <- value & 0xFFFFFFFF; }
+        inst.stack.push(value);
+    }
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
 # calls function `index`; its parameters are on top of the stack and are replaced by its result
 $fn: wasm_execute(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFault] {
+    $if (index < inst.module.imports.len()) { $ret wasm_call_host(inst, index); }
     $if (inst.depth >= inst.limits.max_depth || inst.depth >= WASM_DEPTH_CEILING) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_CALL_STACK_OVERFLOW, index); }
     $var: CompiledFunction f <- inst.functions[index];
     $var: uint64 base <- inst.stack.len() - f.params.len();
@@ -273,7 +346,7 @@ $fn: wasm_execute(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFa
         }
         $else if (op >= 0x20 && op <= 0x24) { wasm_variable_op(inst, op, ins.a, base); }
         $else if (op >= 0x28 && op <= 0x40) { wasm_memory_op(inst, op, ins.a, ins.b)?; }
-        $else if (op == 0x41 || op == 0x42) { inst.stack.push(ins.a); }
+        $else if (op >= 0x41 && op <= 0x44) { inst.stack.push(ins.a); }
         $else { wasm_numeric(inst, op, index)?; }
     }
     $var: uint64 kept <- 0;
@@ -293,7 +366,14 @@ $fn: wasm_run(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFault]
 # decodes and validates every function; nothing of an invalid module runs
 $fn: wasm_check_module(m: &WasmModule) -> Result[$list[CompiledFunction], WasmFault] {
     $var: $list[CompiledFunction] out <- [];
+    # imports come first in the index space; their entry holds the signature only
     $var: uint64 i <- 0;
+    $while (i < m.imports.len()) {
+        $var: FuncType t <- m.types[m.imports[i].type_index];
+        out.push(CompiledFunction { params: t.params.clone(), results: t.results.clone(), locals: [], code: [], table: [] });
+        i <- i + 1;
+    }
+    i <- 0;
     $while (i < m.functions.len()) { out.push(wasm_check_function(m, i)?); i <- i + 1; }
     $ret Result[$list[CompiledFunction], WasmFault]::Ok(out);
 }
@@ -335,13 +415,56 @@ $fn: wasm_place_segments(inst: &mut WasmInstance) -> Result[bool, WasmFault] {
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
+# resolves every import against the linker; the signatures must agree exactly
+$fn: wasm_bind_imports(inst: &mut WasmInstance, linker: &Linker) -> Result[bool, WasmFault] {
+    $var: uint64 i <- 0;
+    $while (i < inst.module.imports.len()) {
+        $var: WasmImport import <- inst.module.imports[i];
+        $var: FuncType t <- inst.module.types[import.type_index];
+        $var: uint64 id <- 0;
+        $var: uint64 at <- 0;
+        $if (linker.wasi && import.module == "wasi_snapshot_preview1") {
+            id <- wasi_function(import.name);
+            $if (id == 0) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_IMPORT_UNRESOLVED, i); }
+            $var: $list[uint8] p <- wasi_params(id);
+            $var: $list[uint8] r <- wasi_results(id);
+            $if (!virt_bytes_equal(&t.params, &p) || !virt_bytes_equal(&t.results, &r)) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED, i); }
+        } $else {
+            $var: uint64 found <- linker_find(linker, import.module, import.name);
+            $if (found == linker.functions.len()) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_IMPORT_UNRESOLVED, i); }
+            $if (!virt_bytes_equal(&t.params, &linker.functions[found].params) || !virt_bytes_equal(&t.results, &linker.functions[found].results)) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED, i); }
+            at <- inst.hosts.len();
+            $var: fn(&mut $list[uint64], &$list[uint64], &mut $list[uint8]) -> HostReply run <- linker.functions[found].run;
+            inst.hosts.push(HostFunction { module: import.module, name: import.name, params: [], results: [], run: run, state: linker.functions[found].state.clone() });
+        }
+        inst.bound_wasi.push(id);
+        inst.bound_host.push(at);
+        i <- i + 1;
+    }
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# an instance with no host functions: a module with imports is refused as unresolved
 $fn: WasmInstance_new(image: $list[uint8], limits: ResourceLimits) -> Result[WasmInstance, WasmFault] {
+    $var: Linker none <- Linker_new();
+    $ret WasmInstance_link(image, limits, &none);
+}
+
+$fn: WasmInstance_link(image: $list[uint8], limits: ResourceLimits, linker: &Linker) -> Result[WasmInstance, WasmFault] {
     $if (limits.max_depth > WASM_DEPTH_CEILING || limits.max_memory_pages > WASM_PAGE_CEILING || limits.max_stack > WASM_STACK_CEILING) {
         $ret Result[WasmInstance, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, 0));
     }
     $var: WasmModule m <- wasm_decode(image)?;
     $var: $list[CompiledFunction] functions <- wasm_check_module(&m)?;
-    $var: WasmInstance inst <- WasmInstance { module: m, functions: functions, memory: [], globals: [], table: [], stack: [], limits: limits, fuel: 0, depth: 0 };
+    $var: WasiConfig config <- WasiConfig {
+        args: linker.config.args.clone(), env: linker.config.env.clone(), stdin: linker.config.stdin.clone(), deterministic: linker.config.deterministic,
+        fixed_unix_ns: linker.config.fixed_unix_ns, random_seed: linker.config.random_seed, max_output: linker.config.max_output
+    };
+    $var: WasmInstance inst <- WasmInstance {
+        module: m, functions: functions, memory: [], globals: [], table: [], stack: [], limits: limits, fuel: 0, depth: 0,
+        bound_wasi: [], bound_host: [], hosts: [], wasi: WasiState_new(config)
+    };
+    wasm_bind_imports(&mut inst, linker)?;
     $if (inst.module.memory.present) {
         $var: uint64 pages <- inst.module.memory.minimum;
         $if (pages > limits.max_memory_pages) { $ret Result[WasmInstance, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, pages)); }
@@ -359,6 +482,29 @@ $fn: WasmInstance_new(image: $list[uint8], limits: ResourceLimits) -> Result[Was
     $ret Result[WasmInstance, WasmFault]::Ok(inst);
 }
 
+# the state words of the instance's host function bound to an import, empty for none
+$fn: WasmInstance_host_state(inst: &WasmInstance, module: str, name: str) -> $list[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < inst.hosts.len()) {
+        $if (inst.hosts[i].module == module && inst.hosts[i].name == name) { $ret inst.hosts[i].state.clone(); }
+        i <- i + 1;
+    }
+    $ret [];
+}
+
+# what the guest wrote to standard output and standard error, and the code it exited with
+$fn: WasmInstance_stdout(inst: &WasmInstance) -> $list[uint8] {
+    $ret inst.wasi.stdout.clone();
+}
+
+$fn: WasmInstance_stderr(inst: &WasmInstance) -> $list[uint8] {
+    $ret inst.wasi.stderr.clone();
+}
+
+$fn: WasmInstance_exit_code(inst: &WasmInstance) -> Option[uint64] {
+    $ret inst.wasi.exit_code;
+}
+
 # calls an exported function with raw argument words (an i32 argument is taken modulo 2^32); the result word, or 0 for a function without result
 $fn: WasmInstance_call(inst: &mut WasmInstance, name: str, args: &$list[uint64]) -> Result[uint64, WasmFault] {
     $var: uint64 i <- 0;
@@ -371,7 +517,7 @@ $fn: WasmInstance_call(inst: &mut WasmInstance, name: str, args: &$list[uint64])
             $var: uint64 k <- 0;
             $while (k < args.len()) {
                 $var: uint64 v <- args[k];
-                $if (f.params[k] as uint64 == WASM_I32) { v <- v & 0xFFFFFFFF; }
+                $if (f.params[k] as uint64 == WASM_I32 || f.params[k] as uint64 == WASM_F32) { v <- v & 0xFFFFFFFF; }
                 inst.stack.push(v);
                 k <- k + 1;
             }

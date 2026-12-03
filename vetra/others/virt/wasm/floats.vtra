@@ -1,0 +1,232 @@
+$lang: 6;
+# floats.vtra : the floating point instructions over raw bit patterns (a 32 bit value zero extended into a word). Rounding to integers, conversions, widening and
+# narrowing are integer arithmetic with round to nearest, ties to even. Add, subtract, multiply, divide and square root are computed in 64 bit and, for 32 bit
+# operands, narrowed afterwards, which gives the correctly rounded 32 bit result. Every arithmetic result that is not a number is the canonical one, so results
+# do not depend on the host's choice of payload; abs, neg, copysign, loads, stores and reinterpretation keep the bits.
+$import: ./errors;
+
+$const: uint64 WASM_NAN32 <- 0x7FC00000;
+$const: uint64 WASM_NAN64 <- 0x7FF8000000000000;
+
+# mantissa and exponent widths of the format of `width` bits
+$fn: wasm_mantissa_bits(width: uint64) -> uint64 {
+    $if (width == 32) { $ret 23; }
+    $ret 52;
+}
+
+$fn: wasm_sign_bit(width: uint64) -> uint64 {
+    $ret (1 as uint64) <&s (width - 1);
+}
+
+$fn: wasm_infinity(width: uint64) -> uint64 {
+    $if (width == 32) { $ret 0x7F800000; }
+    $ret 0x7FF0000000000000;
+}
+
+$fn: wasm_is_nan(b: uint64, width: uint64) -> bool {
+    $ret (b & (wasm_sign_bit(width) - 1)) > wasm_infinity(width);
+}
+
+$fn: wasm_canonical_nan(width: uint64) -> uint64 {
+    $if (width == 32) { $ret WASM_NAN32; }
+    $ret WASM_NAN64;
+}
+
+# the value mag * 2^scale in the format of `width` bits, rounded to nearest, ties to even; too large becomes infinity
+$fn: wasm_pack_float(negative: bool, mag: uint64, scale: int64, width: uint64) -> uint64 {
+    $var: uint64 sign <- 0;
+    $if (negative) { sign <- wasm_sign_bit(width); }
+    $if (mag == 0) { $ret sign; }
+    $var: uint64 mb <- wasm_mantissa_bits(width);
+    $var: int64 bias <- 1023;
+    $if (width == 32) { bias <- 127; }
+    $var: uint64 top <- 63;
+    $while ((mag >&s top) == 0) { top <- top - 1; }
+    $var: int64 exponent <- (top as int64) + scale;
+    $var: int64 smallest <- 1 - bias;
+    $if (exponent < smallest) { exponent <- smallest; }
+    # the weight of the last kept bit, and how many low bits of mag fall below it
+    $var: int64 last <- exponent - (mb as int64);
+    $var: int64 drop <- last - scale;
+    $var: uint64 q <- 0;
+    $if (drop <= 0) {
+        q <- mag <&s ((0 - drop) as uint64);
+    } $else if (drop < 64) {
+        $var: uint64 n <- drop as uint64;
+        q <- mag >&s n;
+        $var: uint64 rest <- mag & (((1 as uint64) <&s n) - 1);
+        $var: uint64 half <- (1 as uint64) <&s (n - 1);
+        $if (rest > half || (rest == half && (q & 1) == 1)) { q <- q + 1; }
+    } $else if (drop == 64) {
+        $if (mag > 0x8000000000000000) { q <- 1; }
+    }
+    $if (q == ((1 as uint64) <&s (mb + 1))) { q <- q >&s 1; last <- last + 1; }
+    # below the leading one position: a subnormal number or zero
+    $if (q < ((1 as uint64) <&s mb)) { $ret sign | q; }
+    $var: int64 field <- last + (mb as int64) + bias;
+    $if (field >= bias + bias + 1) { $ret sign | wasm_infinity(width); }
+    $ret sign | ((field as uint64) <&s mb) | (q - ((1 as uint64) <&s mb));
+}
+
+$fn: wasm_promote(b: uint64) -> uint64 {
+    $var: uint64 sign <- (b >&s 31) <&s 63;
+    $var: uint64 field <- (b >&s 23) & 0xFF;
+    $var: uint64 m <- b & 0x7FFFFF;
+    $if (field == 0xFF) {
+        $if (m != 0) { $ret WASM_NAN64; }
+        $ret sign | 0x7FF0000000000000;
+    }
+    $if (field == 0) { $ret wasm_pack_float(sign != 0, m, 0 - 149, 64); }
+    $ret sign | ((field + 896) <&s 52) | (m <&s 29);
+}
+
+$fn: wasm_demote(b: uint64) -> uint64 {
+    $var: bool negative <- (b >&s 63) != 0;
+    $var: uint64 field <- (b >&s 52) & 0x7FF;
+    $var: uint64 m <- b & 0xFFFFFFFFFFFFF;
+    $var: uint64 sign <- 0;
+    $if (negative) { sign <- 0x80000000; }
+    $if (field == 0x7FF) {
+        $if (m != 0) { $ret WASM_NAN32; }
+        $ret sign | 0x7F800000;
+    }
+    # a 64 bit subnormal is far below the smallest 32 bit number
+    $if (field == 0) { $ret sign; }
+    $ret wasm_pack_float(negative, m | 0x10000000000000, (field as int64) - 1075, 32);
+}
+
+# any value of the given width as 64 bit bits
+$fn: wasm_wide(b: uint64, width: uint64) -> uint64 {
+    $if (width == 32) { $ret wasm_promote(b); }
+    $ret b;
+}
+
+# a 64 bit result of an arithmetic operation in the given width
+$fn: wasm_narrow(b: uint64, width: uint64) -> uint64 {
+    $if (width == 32) { $ret wasm_demote(b); }
+    $if (wasm_is_nan(b, 64)) { $ret WASM_NAN64; }
+    $ret b;
+}
+
+# round to an integral value: kind 0 up, 1 down, 2 toward zero, 3 to nearest with ties to even
+$fn: wasm_round(kind: uint64, b: uint64, width: uint64) -> uint64 {
+    $if (wasm_is_nan(b, width)) { $ret wasm_canonical_nan(width); }
+    $var: uint64 mb <- wasm_mantissa_bits(width);
+    $var: uint64 bias <- 1023;
+    $var: uint64 fields <- 0x7FF;
+    $if (width == 32) { bias <- 127; fields <- 0xFF; }
+    $var: uint64 sign <- b & wasm_sign_bit(width);
+    $var: uint64 magnitude <- b ^ sign;
+    $var: uint64 field <- (b >&s mb) & fields;
+    $if (field >= bias + mb || magnitude == 0) { $ret b; }
+    $var: uint64 one <- bias <&s mb;
+    $if (field < bias) {
+        $var: bool away <- false;
+        $if (kind == 0) { away <- sign == 0; }
+        $else if (kind == 1) { away <- sign != 0; }
+        $else if (kind == 3) { away <- magnitude > ((bias - 1) <&s mb); }
+        $if (away) { $ret sign | one; }
+        $ret sign;
+    }
+    $var: uint64 below <- mb - (field - bias);
+    $var: uint64 step <- (1 as uint64) <&s below;
+    $var: uint64 fraction <- b & (step - 1);
+    $if (fraction == 0) { $ret b; }
+    $var: uint64 cut <- b - fraction;
+    $var: bool up <- false;
+    $if (kind == 0) { up <- sign == 0; }
+    $else if (kind == 1) { up <- sign != 0; }
+    $else if (kind == 3) {
+        $var: uint64 half <- step >&s 1;
+        up <- fraction > half || (fraction == half && ((cut >&s below) & 1) == 1);
+    }
+    $if (up) { $ret cut + step; }
+    $ret cut;
+}
+
+# abs neg ceil floor trunc nearest sqrt, in opcode order
+$fn: wasm_float_unary(kind: uint64, a: uint64, width: uint64) -> uint64 {
+    $if (kind == 0) { $ret a & (wasm_sign_bit(width) - 1); }
+    $if (kind == 1) { $ret a ^ wasm_sign_bit(width); }
+    $if (kind <= 5) { $ret wasm_round(kind - 2, a, width); }
+    $var: float64 x <- __bitcast_f64__(wasm_wide(a, width));
+    $ret wasm_narrow(sqrt(x).to_bits(), width);
+}
+
+# eq ne lt gt le ge, in opcode order; a not a number compares unequal and unordered
+$fn: wasm_float_compare(kind: uint64, a: uint64, b: uint64, width: uint64) -> uint64 {
+    $var: float64 x <- __bitcast_f64__(wasm_wide(a, width));
+    $var: float64 y <- __bitcast_f64__(wasm_wide(b, width));
+    $var: bool r <- false;
+    $if (wasm_is_nan(a, width) || wasm_is_nan(b, width)) { r <- kind == 1; }
+    $else if (kind == 0) { r <- x == y; }
+    $else if (kind == 1) { r <- x != y; }
+    $else if (kind == 2) { r <- x < y; }
+    $else if (kind == 3) { r <- x > y; }
+    $else if (kind == 4) { r <- x <= y; }
+    $else { r <- x >= y; }
+    $if (r) { $ret 1; }
+    $ret 0;
+}
+
+# the smaller or larger of two values; minus zero is below plus zero
+$fn: wasm_float_pick(larger: bool, a: uint64, b: uint64, width: uint64) -> uint64 {
+    $if (wasm_is_nan(a, width) || wasm_is_nan(b, width)) { $ret wasm_canonical_nan(width); }
+    $var: uint64 below <- wasm_sign_bit(width) - 1;
+    $if ((a & below) == 0 && (b & below) == 0) {
+        $if (larger) { $ret a & b; }
+        $ret a | b;
+    }
+    $var: bool a_less <- wasm_float_compare(2, a, b, width) == 1;
+    $if (a_less == larger) { $ret b; }
+    $ret a;
+}
+
+# add sub mul div min max copysign, in opcode order
+$fn: wasm_float_binary(kind: uint64, a: uint64, b: uint64, width: uint64) -> uint64 {
+    $if (kind == 4 || kind == 5) { $ret wasm_float_pick(kind == 5, a, b, width); }
+    $if (kind == 6) { $ret (a & (wasm_sign_bit(width) - 1)) | (b & wasm_sign_bit(width)); }
+    $var: float64 x <- __bitcast_f64__(wasm_wide(a, width));
+    $var: float64 y <- __bitcast_f64__(wasm_wide(b, width));
+    $var: float64 r <- 0.0;
+    $if (kind == 0) { r <- x + y; }
+    $else if (kind == 1) { r <- x - y; }
+    $else if (kind == 2) { r <- x * y; }
+    $else { r <- x / y; }
+    $ret wasm_narrow(r.to_bits(), width);
+}
+
+# the value truncated toward zero as an integer of `bits` bits; not a number and values outside the integer type trap
+$fn: wasm_float_to_int(a: uint64, width: uint64, bits: uint64, signed: bool, at: uint64) -> Result[uint64, WasmFault] {
+    $var: Result[uint64, WasmFault] fault <- Result[uint64, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_INTEGER_OVERFLOW, at));
+    $if (wasm_is_nan(a, width)) { $ret fault; }
+    $var: uint64 w <- wasm_wide(a, width);
+    $var: bool negative <- (w >&s 63) != 0;
+    $var: uint64 field <- (w >&s 52) & 0x7FF;
+    $if (field < 1023) { $ret Result[uint64, WasmFault]::Ok(0); }
+    $var: uint64 e <- field - 1023;
+    $if (e > 63) { $ret fault; }
+    $var: uint64 m <- (w & 0xFFFFFFFFFFFFF) | 0x10000000000000;
+    $var: uint64 mag <- 0;
+    $if (e >= 52) { mag <- m <&s (e - 52); }
+    $else { mag <- m >&s (52 - e); }
+    $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF >&s (64 - bits);
+    $if (!signed) {
+        $if (negative || mag > mask) { $ret fault; }
+        $ret Result[uint64, WasmFault]::Ok(mag);
+    }
+    $var: uint64 limit <- (mask >&s 1);
+    $if (negative) { limit <- limit + 1; }
+    $if (mag > limit) { $ret fault; }
+    $if (negative) { mag <- wrapping_sub(0 as uint64, mag); }
+    $ret Result[uint64, WasmFault]::Ok(mag & mask);
+}
+
+# an integer of `bits` bits as a float of `width` bits
+$fn: wasm_int_to_float(a: uint64, bits: uint64, signed: bool, width: uint64) -> uint64 {
+    $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF >&s (64 - bits);
+    $var: uint64 v <- a & mask;
+    $var: bool negative <- signed && (v >&s (bits - 1)) != 0;
+    $if (negative) { v <- wrapping_sub(0 as uint64, v) & mask; }
+    $ret wasm_pack_float(negative, v, 0, width);
+}

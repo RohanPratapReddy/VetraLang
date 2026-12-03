@@ -75,8 +75,42 @@ $fn: wasm_count(d: &$list[uint8], c: &mut WasmCursor) -> Result[uint64, WasmFaul
     $ret Result[uint64, WasmFault]::Ok(n);
 }
 
+# whether n bytes from `at` are well formed UTF-8: shortest forms only, no surrogates, nothing above U+10FFFF
+$fn: wasm_utf8_valid(d: &$list[uint8], at: uint64, n: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 b <- d[at + i] as uint64;
+        $var: uint64 more <- 0;
+        $var: uint64 low <- 0x80;
+        $var: uint64 high <- 0xBF;
+        $if (b < 0x80) { more <- 0; }
+        $else if (b >= 0xC2 && b <= 0xDF) { more <- 1; }
+        $else if (b >= 0xE0 && b <= 0xEF) {
+            more <- 2;
+            $if (b == 0xE0) { low <- 0xA0; }
+            $if (b == 0xED) { high <- 0x9F; }
+        } $else if (b >= 0xF0 && b <= 0xF4) {
+            more <- 3;
+            $if (b == 0xF0) { low <- 0x90; }
+            $if (b == 0xF4) { high <- 0x8F; }
+        } $else { $ret false; }
+        $if (more > n - i - 1) { $ret false; }
+        $var: uint64 k <- 1;
+        $while (k <= more) {
+            $var: uint64 x <- d[at + i + k] as uint64;
+            $if (x < low || x > high) { $ret false; }
+            low <- 0x80;
+            high <- 0xBF;
+            k <- k + 1;
+        }
+        i <- i + more + 1;
+    }
+    $ret true;
+}
+
 $fn: wasm_name(d: &$list[uint8], c: &mut WasmCursor) -> Result[str, WasmFault] {
     $var: uint64 n <- wasm_count(d, c)?;
+    $if (!wasm_utf8_valid(d, c.pos, n)) { $ret Result[str, WasmFault]::Err(wasm_malformed(c.pos)); }
     $var: str s <- str_alloc(n);
     $var: uint64 i <- 0;
     $while (i < n) { store_u8(s.data + i, d[c.pos + i]); i <- i + 1; }

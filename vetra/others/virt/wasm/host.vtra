@@ -1,0 +1,79 @@
+$lang: 6;
+# host.vtra : the linker of the document's section 4: host functions offered to a module by module and field name with a signature, and the wasi preview one
+# set. A host function runs on the caller's routine with its own words of state (copied into each instance), the arguments and the guest memory; it answers one
+# word, may trap, and may charge extra fuel. It is a plain function, not a closure: the compiler does not keep a closure alive when it is stored in a list and
+# returned. Only functions can be imported.
+$import: ./errors;
+$import: ./module;
+$import: ./wasi;
+
+$const: uint64 WASM_MAX_HOST_FUNCTIONS <- 1024;
+
+$struct: HostReply {
+    bool trap;
+    uint64 value;
+    uint64 fuel;
+}
+
+$struct: HostFunction {
+    str module;
+    str name;
+    $list[uint8] params;
+    $list[uint8] results;
+    fn(&mut $list[uint64], &$list[uint64], &mut $list[uint8]) -> HostReply run;
+    $list[uint64] state;
+}
+
+$struct: Linker {
+    $list[HostFunction] functions;
+    bool wasi;
+    WasiConfig config;
+}
+
+$fn: host_reply(value: uint64) -> HostReply {
+    $ret HostReply { trap: false, value: value, fuel: 0 };
+}
+
+$fn: Linker_new() -> Linker {
+    $ret Linker { functions: [], wasi: false, config: WasiConfig_default() };
+}
+
+$fn: linker_refused(code: VirtWasmError, at: uint64) -> Result[bool, WasmFault] {
+    $ret Result[bool, WasmFault]::Err(wasm_fault(code, at));
+}
+
+$fn: linker_types_valid(t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len()) { $if (!wasm_is_value_type(t[i] as uint64)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# the position of a definition, or the number of definitions
+$fn: linker_find(l: &Linker, module: str, name: str) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < l.functions.len() && !(l.functions[i].module == module && l.functions[i].name == name)) { i <- i + 1; }
+    $ret i;
+}
+
+$fn: Linker_define_func(l: &mut Linker, module: str, name: str, params: $list[uint8], results: $list[uint8], run: fn(&mut $list[uint64], &$list[uint64], &mut $list[uint8]) -> HostReply, state: $list[uint64]) -> Result[bool, WasmFault] {
+    $if (params.len() > WASM_MAX_PARAMS || results.len() > 1 || !linker_types_valid(&params) || !linker_types_valid(&results)) { $ret linker_refused(VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED, 0); }
+    $if (l.functions.len() >= WASM_MAX_HOST_FUNCTIONS) { $ret linker_refused(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, l.functions.len()); }
+    # a definition never shadows another one
+    $var: uint64 at <- linker_find(l, module, name);
+    $if (at != l.functions.len() || (l.wasi && module == "wasi_snapshot_preview1")) { $ret linker_refused(VirtWasmError::ERR_VIRT_WASM_IMPORT_UNRESOLVED, at); }
+    l.functions.push(HostFunction { module: module, name: name, params: params, results: results, run: run, state: state });
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+$fn: Linker_define_wasi_preview1(l: &mut Linker, config: WasiConfig) -> Result[bool, WasmFault] {
+    $if (l.wasi) { $ret linker_refused(VirtWasmError::ERR_VIRT_WASM_IMPORT_UNRESOLVED, 0); }
+    $if (!WasiConfig_valid(&config)) { $ret linker_refused(VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED, 0); }
+    $var: uint64 i <- 0;
+    $while (i < l.functions.len()) {
+        $if (l.functions[i].module == "wasi_snapshot_preview1") { $ret linker_refused(VirtWasmError::ERR_VIRT_WASM_IMPORT_UNRESOLVED, i); }
+        i <- i + 1;
+    }
+    l.wasi <- true;
+    l.config <- config;
+    $ret Result[bool, WasmFault]::Ok(true);
+}
