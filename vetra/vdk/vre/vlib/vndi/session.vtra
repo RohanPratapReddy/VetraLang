@@ -68,7 +68,7 @@ $struct: naming_config {
 
 $fn: vndi_config_fault() -> naming_fault { $ret vndi_fail(vndi_error::ERR_VNDI_CONFIGURATION_INVALID); }
 
-$fn: vndi_least(uint64 a, uint64 b) -> uint64 { $if (a < b) { $ret a; } $ret b; }
+$fn: vndi_narrow(uint64 current, uint64 wanted) -> Result[uint64, naming_fault] { $if (wanted > current) { $ret Err(vndi_config_fault()); } $ret Ok(wanted); }
 
 $fn: vndi_config_u32(&yaml_document d, uint64 node, str key, uint64 least, uint64 most, &mut uint32 target) -> Result[bool, naming_fault] {
     $match (vndi_yaml_member(d, node, key)) { Some(n) => { *target <- vndi_yaml_number(d, n, least, most)? as uint32; } None => { } }
@@ -292,32 +292,36 @@ $impl: naming_config {
         $var: naming_config base <- naming_config::empty();
         $ret vndi_config_read(source, &base);
     }
-    # a higher layer: it may not add mounts, and every ceiling only moves towards the stricter value
+    # a higher layer: it may not add mounts, and a layer that widens any ceiling is refused
     $mtd: layered(str source) -> Result[naming_config, naming_fault] {
         $var: naming_config next <- vndi_config_read(source, $cslf)?;
         $if (next.mounts.len() != $cslf.mounts.len()) { $ret Err(vndi_config_fault()); }
         $var: naming_config out <- *$cslf;
-        out.deadline_ns <- vndi_least(out.deadline_ns, next.deadline_ns);
-        out.limits.count_limit <- vndi_least(out.limits.count_limit as uint64, next.limits.count_limit as uint64) as uint32;
-        out.limits.step_limit <- vndi_least(out.limits.step_limit as uint64, next.limits.step_limit as uint64) as uint32;
-        out.limits.link_depth <- vndi_least(out.limits.link_depth as uint64, next.limits.link_depth as uint64) as uint32;
-        out.limits.referral_depth <- vndi_least(out.limits.referral_depth as uint64, next.limits.referral_depth as uint64) as uint32;
-        out.limits.batch_size <- vndi_least(out.limits.batch_size as uint64, next.limits.batch_size as uint64) as uint32;
-        out.limits.max_in_flight <- vndi_least(out.limits.max_in_flight as uint64, next.limits.max_in_flight as uint64) as uint32;
-        out.limits.max_response_bytes <- vndi_least(out.limits.max_response_bytes, next.limits.max_response_bytes);
-        out.retry.attempts <- vndi_least(out.retry.attempts as uint64, next.retry.attempts as uint64) as uint32;
-        out.cache.enable <- out.cache.enable && next.cache.enable;
-        out.cache.entries <- vndi_least(out.cache.entries as uint64, next.cache.entries as uint64) as uint32;
-        out.cache.bytes <- vndi_least(out.cache.bytes, next.cache.bytes);
-        out.cache.ttl_max_ns <- vndi_least(out.cache.ttl_max_ns, next.cache.ttl_max_ns);
-        out.cache.ttl_negative_ns <- vndi_least(out.cache.ttl_negative_ns, next.cache.ttl_negative_ns);
-        out.cache.stale_on_error <- out.cache.stale_on_error && next.cache.stale_on_error;
-        out.watch_queue <- vndi_least(out.watch_queue as uint64, next.watch_queue as uint64) as uint32;
-        out.watch_max <- vndi_least(out.watch_max as uint64, next.watch_max as uint64) as uint32;
-        # security keys only move to the strict side
-        $if (next.tls == tls_mode::required) { out.tls <- tls_mode::required; }
-        $if (next.referral == referral_mode::report) { out.referral <- referral_mode::report; }
-        $if (next.audit as uint8 > out.audit as uint8) { out.audit <- next.audit; }
+        out.deadline_ns <- vndi_narrow(out.deadline_ns, next.deadline_ns)?;
+        out.limits.count_limit <- vndi_narrow(out.limits.count_limit as uint64, next.limits.count_limit as uint64)? as uint32;
+        out.limits.step_limit <- vndi_narrow(out.limits.step_limit as uint64, next.limits.step_limit as uint64)? as uint32;
+        out.limits.link_depth <- vndi_narrow(out.limits.link_depth as uint64, next.limits.link_depth as uint64)? as uint32;
+        out.limits.referral_depth <- vndi_narrow(out.limits.referral_depth as uint64, next.limits.referral_depth as uint64)? as uint32;
+        out.limits.batch_size <- vndi_narrow(out.limits.batch_size as uint64, next.limits.batch_size as uint64)? as uint32;
+        out.limits.max_in_flight <- vndi_narrow(out.limits.max_in_flight as uint64, next.limits.max_in_flight as uint64)? as uint32;
+        out.limits.max_response_bytes <- vndi_narrow(out.limits.max_response_bytes, next.limits.max_response_bytes)?;
+        out.retry.attempts <- vndi_narrow(out.retry.attempts as uint64, next.retry.attempts as uint64)? as uint32;
+        $if ((next.cache.enable && !out.cache.enable) || (next.cache.stale_on_error && !out.cache.stale_on_error)) { $ret Err(vndi_config_fault()); }
+        out.cache.enable <- next.cache.enable;
+        out.cache.entries <- vndi_narrow(out.cache.entries as uint64, next.cache.entries as uint64)? as uint32;
+        out.cache.bytes <- vndi_narrow(out.cache.bytes, next.cache.bytes)?;
+        out.cache.ttl_max_ns <- vndi_narrow(out.cache.ttl_max_ns, next.cache.ttl_max_ns)?;
+        out.cache.ttl_negative_ns <- vndi_narrow(out.cache.ttl_negative_ns, next.cache.ttl_negative_ns)?;
+        out.cache.stale_on_error <- next.cache.stale_on_error;
+        out.watch_queue <- vndi_narrow(out.watch_queue as uint64, next.watch_queue as uint64)? as uint32;
+        out.watch_max <- vndi_narrow(out.watch_max as uint64, next.watch_max as uint64)? as uint32;
+        # security keys only move to the strict side; widening refuses the whole layer
+        $if (next.tls != tls_mode::required && out.tls == tls_mode::required) { $ret Err(vndi_config_fault()); }
+        $if (next.referral != referral_mode::report && out.referral == referral_mode::report) { $ret Err(vndi_config_fault()); }
+        $if ((next.audit as uint8) < (out.audit as uint8)) { $ret Err(vndi_config_fault()); }
+        out.tls <- next.tls;
+        out.referral <- next.referral;
+        out.audit <- next.audit;
         out.consistency <- next.consistency;
         out.languages <- next.languages;
         $ret Ok(out);
@@ -1233,12 +1237,14 @@ $async $fn: vndi_read_once(&context c, uint64 mount, &composite_name provider_na
 $struct: located { uint64 mount; composite_name provider_name; provider_entry entry; freshness age; provenance origin; }
 
 # follows links inside the mount, checking the grant on every target (document three, section six)
-$async $fn: vndi_locate(&context c, uint64 mount, &composite_name start, bool follow_terminal, naming_action action, str operation, &call_budget budget) -> Result[located, naming_fault] {
+$async $fn: vndi_locate(&context c, uint64 mount, &composite_name start, bool follow_terminal, bool check, naming_action action, str operation, &call_budget budget) -> Result[located, naming_fault] {
     $var: &mut session_state st <- vndi_state(&c.session);
     $var: composite_name current <- start.copy();
     $var: uint32 followed <- 0;
     $while (true) {
-        vndi_authorize(c, mount, &current, action, operation)?;
+        $if (check) { vndi_authorize(c, mount, &current, action, operation)?; }
+        $var: str shown <- current.to_text();
+        $match (vndi_visible_name(st, mount, &current)) { Some(v) => { shown <- v.to_text(); } None => { } }
         $var: located out;
         out.mount <- mount;
         out.provider_name <- current.copy();
@@ -1274,8 +1280,8 @@ $async $fn: vndi_locate(&context c, uint64 mount, &composite_name start, bool fo
         $match (read) {
             Ok(x) => { a <- x; }
             Err(f) => {
-                $if (cacheable && f.code == vndi_error::ERR_VNDI_NAME_NOT_FOUND) { vndi_cache_put(st, key, current.to_text(), None, st.config.cache.ttl_negative_ns); }
-                $if (cacheable && st.config.cache.stale_on_error && f.code == vndi_error::ERR_VNDI_COMMUNICATION_FAILED) {
+                $if (cacheable && f.code == vndi_error::ERR_VNDI_NAME_NOT_FOUND) { vndi_cache_put(st, key, shown, None, st.config.cache.ttl_negative_ns); }
+                $if (cacheable && st.config.cache.stale_on_error && budget.consistency == read_consistency::cached && f.code == vndi_error::ERR_VNDI_COMMUNICATION_FAILED) {
                     $match (vndi_cache_find(st, key)) {
                         Some(i) => {
                             $match (st.cache[i].entry) {
@@ -1311,7 +1317,7 @@ $async $fn: vndi_locate(&context c, uint64 mount, &composite_name start, bool fo
             out.origin <- vndi_provenance(vndi_origin_unauthenticated, st.mounts[mount].entry.url.authority_text(), 0);
             $var: uint64 ttl <- out.entry.ttl_ns;
             $if (ttl > st.config.cache.ttl_max_ns) { ttl <- st.config.cache.ttl_max_ns; }
-            $if (cacheable) { vndi_cache_put(st, key, current.to_text(), Some(out.entry), ttl); }
+            $if (cacheable) { vndi_cache_put(st, key, shown, Some(out.entry), ttl); }
         } $else $if (kind == naming_scheme::file_scheme) {
             out.origin <- vndi_provenance(vndi_origin_transport, "file", 0);
         } $else {
@@ -1354,7 +1360,7 @@ $async $fn: vndi_lookup_inner(&context c, &composite_name name, bool follow_term
         out.child <- Some(vndi_child_context(c, &full));
         $ret Ok(out);
     }
-    $var: located l <- $await vndi_locate(c, r.mount, &r.provider_name, follow_terminal, naming_action::lookup_action, "lookup", &budget)?;
+    $var: located l <- $await vndi_locate(c, r.mount, &r.provider_name, follow_terminal, true, naming_action::lookup_action, "lookup", &budget)?;
     out.kind <- l.entry.value.kind;
     out.version <- l.entry.version;
     out.age <- l.age;
@@ -1399,7 +1405,7 @@ $async $fn: vndi_write_site(&context c, &composite_name name, naming_action acti
     $var: composite_name parent <- r.provider_name.prefix(r.provider_name.size() - 1).unwrap();
     $var: str leaf <- r.provider_name.parts[r.provider_name.parts.len() - 1];
     $if (parent.parts.len() > 0) {
-        $var: located l <- $await vndi_locate(c, r.mount, &parent, true, action, operation, budget)?;
+        $var: located l <- $await vndi_locate(c, r.mount, &parent, true, false, action, operation, budget)?;
         $if (l.entry.value.kind != value_kind::context_kind) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_NOT_CONTEXT)); }
         parent <- l.provider_name;
     }
@@ -1425,7 +1431,7 @@ $async $fn: vndi_commit(&context c, &write_site w, &mutation m, str operation, &
         Ok(connection) => { r <- $await vndi_provider_mutate(&connection, m, budget); }
         Err(f) => { r <- Err(f); }
     }
-    $var: composite_name above <- w.provider_name.prefix(w.provider_name.size() - 1).unwrap();
+    $var: composite_name above <- w.full.prefix(w.full.size() - 1).unwrap();
     $drop vndi_cache_drop(st, above.to_text());
     $match (r) {
         Ok(x) => {
@@ -1614,7 +1620,7 @@ $async $fn: vndi_list_bindings(&context c, &composite_name name, &page_request p
     }
     $var: composite_name target <- r.provider_name.copy();
     $if (full.size() > st.mounts[r.mount].entry.prefix.size()) {
-        $var: located l <- $await vndi_locate(c, r.mount, &r.provider_name, true, naming_action::list_action, "list", &budget)?;
+        $var: located l <- $await vndi_locate(c, r.mount, &r.provider_name, true, true, naming_action::list_action, "list", &budget)?;
         $if (l.entry.value.kind != value_kind::context_kind) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_NOT_CONTEXT)); }
         target <- l.provider_name;
     }
@@ -1717,7 +1723,7 @@ $async $fn: vndi_get_attributes(&context c, &composite_name name, &attribute_sel
     $var: composite_name full <- vndi_join_names(&c.base, name)?;
     $var: resolved_name r <- vndi_resolve(st, &full)?;
     $if (r.synthetic) { $var: attribute_set none; $ret Ok(none); }
-    $var: located l <- $await vndi_locate(c, r.mount, &r.provider_name, true, naming_action::lookup_action, "get_attributes", &budget)?;
+    $var: located l <- $await vndi_locate(c, r.mount, &r.provider_name, true, true, naming_action::lookup_action, "get_attributes", &budget)?;
     $var: naming_target t <- vndi_target_of(st, r.mount, &l.provider_name);
     $var: bool secret <- c.session.grant.permits(naming_action::read_secret_action, &t);
     $var: directory_schema rules;
@@ -1785,7 +1791,7 @@ $async $fn: vndi_run_search(&context c, &composite_name base, &search_request re
     $if (request.controls.count_limit > 0 && request.controls.count_limit < budget.count_limit) { budget.count_limit <- request.controls.count_limit; }
     $var: composite_name target <- r.provider_name.copy();
     $if (full.size() > st.mounts[r.mount].entry.prefix.size()) {
-        $var: located l <- $await vndi_locate(c, r.mount, &r.provider_name, true, naming_action::search_action, "search", &budget)?;
+        $var: located l <- $await vndi_locate(c, r.mount, &r.provider_name, true, true, naming_action::search_action, "search", &budget)?;
         target <- l.provider_name;
     }
     vndi_authorize(c, r.mount, &target, naming_action::search_action, "search")?;

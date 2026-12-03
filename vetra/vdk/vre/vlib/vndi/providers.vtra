@@ -674,7 +674,17 @@ $fn: vndi_memory_search(&memory_store s, &composite_name base, &search_request r
         }
     } $else { stack.push(w.node); names.push(here); }
     $while (stack.len() > 0) {
-        budget.check()?;
+        # a deadline or cancellation after the first hit gives a partial page with its cause
+        $match (budget.check()) {
+            Ok(_) => { }
+            Err(f) => {
+                $if (page.entries.len() == 0) { $ret Err(f); }
+                page.state <- completeness::partial;
+                page.cause <- Some(f);
+                page.next <- vndi_bytes_of(page.entries[page.entries.len() - 1].name.to_text());
+                $ret Ok(page);
+            }
+        }
         $var: uint64 node <- stack.pop().unwrap();
         $var: composite_name relative <- names.pop().unwrap();
         $if (request.controls.scope == search_scope::subtree) {
@@ -1561,7 +1571,16 @@ $fn: vndi_file_search(&file_connection c, &composite_name base, &search_request 
     stack.push(here);
     $var: uint64 visited <- 0;
     $while (stack.len() > 0) {
-        budget.check()?;
+        $match (budget.check()) {
+            Ok(_) => { }
+            Err(f) => {
+                $if (page.entries.len() == 0) { $ret Err(f); }
+                page.state <- completeness::partial;
+                page.cause <- Some(f);
+                page.next <- vndi_bytes_of(page.entries[page.entries.len() - 1].name.to_text());
+                $ret Ok(page);
+            }
+        }
         visited <- visited + 1;
         $if (visited > vndi_limit_directory_entries) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
         $var: composite_name relative <- stack.pop().unwrap();
