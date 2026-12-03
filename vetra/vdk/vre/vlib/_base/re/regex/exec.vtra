@@ -1,0 +1,279 @@
+$lang: 6;
+# exec.vtra : the matcher of the regex module: a Pike virtual machine over the Thompson NFA of parse.vtra (doc sections 12.1 and 15.1).
+# One pass over the text, every program counter at most once per position, so the time is O(text * program * captured slots) for any pattern and
+# any text: there is no backtracking and no pattern makes the work grow faster. Leftmost-first priority by default, leftmost-longest with
+# RE_FLAG_LEFTMOST_LONGEST. The text must be valid UTF-8 (unless RE_FLAG_BYTES); the API of api.vtra checks that.
+#
+#   regex_work_words(&RegexProg p, uint64 slots) -> uint64      words of scratch storage that regex_run needs for `slots` capture slots (2 per group)
+#   regex_run(&RegexProg p, str text, uint64 start, uint64 mode, &[uint64] work, &[uint64] caps) -> int64
+#         1 and caps filled (slot 2g start, 2g + 1 end, RE_NONE for a group that did not take part), 0 for no match, or 0 - code
+#         (ERR_RE_MEMORY_BUDGET_EXCEEDED: work too small; ERR_RE_INVALID_CAPTURE_GROUP: caps shorter than 2 slots).
+#         caps.len selects the slots that are tracked (at most 2 * groups): two slots make the search cheaper.
+#         mode bits: RE_MODE_ANCHORED the match starts at `start`; RE_MODE_FULL it ends at the end of text
+#   `start` is the first position tried; the text before it is still seen by ^ \b and the look-behind of word boundaries (find_at)
+
+$import: ../../encoding/codec/unicode;
+$import: ./status;
+$import: ./tables;
+$import: ./parse;
+
+$const: uint64 RE_MODE_ANCHORED <- 1;
+$const: uint64 RE_MODE_FULL <- 2;
+
+$struct:ReRun {
+    &[uint8] text;
+    &[uint64] code;
+    &[uint64] cdir;
+    &[uint64] cr;
+    &[uint64] w;
+    uint64 m;
+    uint64 ns;
+    uint64 ls;
+    uint64 cur;
+    uint64 stk;
+    uint64 start;
+    uint64 bytes;
+}
+
+$fn:"regex_work_words"(&RegexProg p, uint64 slots) -> uint64 {
+    $var: uint64 ls <- 1 + 2 * p.n + p.n * slots;
+    $ret 2 * ls + 2 * slots + 3 * (p.n + 4);
+}
+
+$fn:"re_char_at"(&ReRun r, uint64 pos, &uint64 len) -> uint64 {
+    $var: uint64 cp <- 0;
+    $var: uint64 l <- 0;
+    $if (pos >= r.text.len) { *len <- 0; $ret RE_NONE; }
+    $if (r.bytes != 0) { *len <- 1; $ret r.text[pos] as uint64; }
+    enc_utf8_next(r.text, pos, &cp, &l);
+    *len <- l;
+    $ret cp;
+}
+
+$fn:"re_char_before"(&ReRun r, uint64 pos) -> uint64 {
+    $var: uint64 j <- 0;
+    $var: uint64 l <- 0;
+    $if (pos == 0) { $ret RE_NONE; }
+    j <- pos - 1;
+    $if (r.bytes == 0) {
+        $while (j > 0 && (r.text[j] & 0xC0) == 0x80) { j -= 1; }
+    }
+    $ret re_char_at(r, j, &l);
+}
+
+$fn:"re_isw"(uint64 cp, uint64 ascii) -> bool {
+    $if (cp == RE_NONE) { $ret false; }
+    $ret re_is_word(cp, ascii == 1);
+}
+
+$fn:"re_assert"(&ReRun r, uint64 kind, uint64 ascii, uint64 pos) -> bool {
+    $var: uint64 n <- r.text.len;
+    $var: uint64 l <- 0;
+    $var: bool before <- false;
+    $var: bool after <- false;
+    $switch (kind) {
+        $case 0: { $ret pos == 0; }
+        $case 1: { $ret pos == n; }
+        $case 2: { $ret pos == 0 || r.text[pos - 1] == 10; }
+        $case 3: { $ret pos == n || r.text[pos] == 10; }
+        $case 6: { $ret pos == n || (pos + 1 == n && r.text[pos] == 10); }
+        $case 7: { $ret pos == r.start; }
+        else: { }
+    }
+    before <- re_isw(re_char_before(r, pos), ascii);
+    after <- re_isw(re_char_at(r, pos, &l), ascii);
+    $switch (kind) {
+        $case 4: { $ret before != after; }
+        $case 5: { $ret before == after; }
+        $case 8: { $ret !before && after; }
+        $case 9: { $ret before && !after; }
+        else: { }
+    }
+    $ret false;
+}
+
+$fn:"re_class_match"(&ReRun r, uint64 idx, uint64 cp) -> bool {
+    $var: uint64 s <- r.cdir[3 * idx];
+    $var: uint64 cnt <- r.cdir[3 * idx + 1];
+    $var: uint64 i <- 0;
+    $var: bool hit <- false;
+    $while (i < cnt) {
+        $if (cp >= r.cr[2 * (s + i)] && cp <= r.cr[2 * (s + i) + 1]) { hit <- true; $break; }
+        i += 1;
+    }
+    $if (r.cdir[3 * idx + 2] == 1) { $ret !hit; }
+    $ret hit;
+}
+
+# list layout at base: count, pcs[m], sparse[m], caps[m * ns]
+$fn:"re_in_list"(&ReRun r, uint64 base, uint64 pc) -> bool {
+    $var: uint64 k <- r.w[base + 1 + r.m + pc];
+    $if (k >= r.w[base]) { $ret false; }
+    $ret r.w[base + 1 + k] == pc;
+}
+
+# add pc and everything reachable without consuming a character; r.cur holds the captures of the thread
+$fn:"re_add"(&ReRun r, uint64 base, uint64 pc0, uint64 pos) {
+    $var: uint64 sp <- 0;
+    $var: uint64 pc <- 0;
+    $var: uint64 op <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 slot <- 0;
+    $var: bool live <- false;
+    r.w[r.stk] <- 0;
+    r.w[r.stk + 1] <- pc0;
+    sp <- 1;
+    $while (sp > 0) {
+        sp -= 1;
+        $if (r.w[r.stk + 3 * sp] == 1) {
+            r.w[r.cur + r.w[r.stk + 3 * sp + 1]] <- r.w[r.stk + 3 * sp + 2];
+            $continue;
+        }
+        pc <- r.w[r.stk + 3 * sp + 1];
+        live <- true;
+        $while (live) {
+            $if (re_in_list(r, base, pc)) { $break; }
+            at <- r.w[base];
+            r.w[base + 1 + at] <- pc;
+            r.w[base + 1 + r.m + pc] <- at;
+            r.w[base] <- at + 1;
+            op <- r.code[4 * pc];
+            $if (op == RE_OP_JMP) { pc <- r.code[4 * pc + 1]; $continue; }
+            $if (op == RE_OP_SPLIT) {
+                r.w[r.stk + 3 * sp] <- 0;
+                r.w[r.stk + 3 * sp + 1] <- r.code[4 * pc + 2];
+                sp += 1;
+                pc <- r.code[4 * pc + 1];
+                $continue;
+            }
+            $if (op == RE_OP_SAVE) {
+                slot <- r.code[4 * pc + 1];
+                $if (slot < r.ns) {
+                    r.w[r.stk + 3 * sp] <- 1;
+                    r.w[r.stk + 3 * sp + 1] <- slot;
+                    r.w[r.stk + 3 * sp + 2] <- r.w[r.cur + slot];
+                    sp += 1;
+                    r.w[r.cur + slot] <- pos;
+                }
+                pc += 1;
+                $continue;
+            }
+            $if (op == RE_OP_ASSERT) {
+                $if (re_assert(r, r.code[4 * pc + 1], r.code[4 * pc + 2], pos)) { pc += 1; $continue; }
+                $break;
+            }
+            k <- 0;
+            $while (k < r.ns) {
+                r.w[base + 1 + 2 * r.m + at * r.ns + k] <- r.w[r.cur + k];
+                k += 1;
+            }
+            live <- false;
+        }
+    }
+    $ret;
+}
+
+$fn:"re_load_cur"(&ReRun r, uint64 base, uint64 i) {
+    $var: uint64 k <- 0;
+    $while (k < r.ns) {
+        r.w[r.cur + k] <- r.w[base + 1 + 2 * r.m + i * r.ns + k];
+        k += 1;
+    }
+    $ret;
+}
+
+$fn:"regex_run"(&RegexProg p, str text, uint64 start, uint64 mode, &[uint64] work, &[uint64] caps) -> int64 {
+    $var: ReRun r;
+    $var: uint64 ns <- caps.len;
+    $var: uint64 cl <- 0;
+    $var: uint64 nl <- 0;
+    $var: uint64 best <- 0;
+    $var: uint64 pos <- start;
+    $var: uint64 cp <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 pc <- 0;
+    $var: uint64 op <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 k <- 0;
+    $var: bool matched <- false;
+    $var: bool ok <- false;
+    $var: bool longest <- (p.flags & RE_FLAG_LEFTMOST_LONGEST) != 0;
+    $if (ns > 2 * p.ngroups) { ns <- 2 * p.ngroups; }
+    ns <- ns // 2 * 2;
+    $if (ns < 2) { $ret 0 - (ERR_RE_INVALID_CAPTURE_GROUP as int64); }
+    $if (work.len < regex_work_words(p, ns)) { $ret 0 - (ERR_RE_MEMORY_BUDGET_EXCEEDED as int64); }
+    $if (start > text.len) { $ret 0; }
+    r.text <- text;
+    r.code <- p.code;
+    r.cdir <- p.cdir;
+    r.cr <- p.cr;
+    r.w <- work;
+    r.m <- p.n;
+    r.ns <- ns;
+    r.ls <- 1 + 2 * p.n + p.n * ns;
+    r.cur <- 2 * r.ls;
+    best <- r.cur + ns;
+    r.stk <- best + ns;
+    r.start <- start;
+    r.bytes <- 0;
+    $if ((p.flags & RE_FLAG_BYTES) != 0) { r.bytes <- 1; }
+    cl <- 0;
+    nl <- r.ls;
+    work[cl] <- 0;
+    work[nl] <- 0;
+    $while (true) {
+        $if (!matched && (pos == start || (mode & RE_MODE_ANCHORED) == 0)) {
+            k <- 0;
+            $while (k < ns) { work[r.cur + k] <- RE_NONE; k += 1; }
+            re_add(&r, cl, 0, pos);
+        }
+        $if (work[cl] == 0 && (matched || (mode & RE_MODE_ANCHORED) != 0)) { $break; }
+        cp <- re_char_at(&r, pos, &len);
+        work[nl] <- 0;
+        i <- 0;
+        $while (i < work[cl]) {
+            pc <- work[cl + 1 + i];
+            op <- p.code[4 * pc];
+            ok <- false;
+            $if (op == RE_OP_MATCH) {
+                $if ((mode & RE_MODE_FULL) == 0 || pos == text.len) {
+                    re_load_cur(&r, cl, i);
+                    $if (!longest) {
+                        k <- 0;
+                        $while (k < ns) { work[best + k] <- work[r.cur + k]; k += 1; }
+                        matched <- true;
+                        $break;
+                    }
+                    $if (!matched || work[r.cur] < work[best] || (work[r.cur] == work[best] && work[r.cur + 1] > work[best + 1])) {
+                        k <- 0;
+                        $while (k < ns) { work[best + k] <- work[r.cur + k]; k += 1; }
+                    }
+                    matched <- true;
+                }
+            } $else $if (cp != RE_NONE) {
+                $if (op == RE_OP_CHAR) { ok <- cp == p.code[4 * pc + 1] || cp == p.code[4 * pc + 2]; }
+                $else $if (op == RE_OP_ANY) { ok <- cp != 10 || p.code[4 * pc + 1] == 1; }
+                $else $if (op == RE_OP_CLASS) { ok <- re_class_match(&r, p.code[4 * pc + 1], cp); }
+                $if (ok) {
+                    re_load_cur(&r, cl, i);
+                    re_add(&r, nl, pc + 1, pos + len);
+                }
+            }
+            i += 1;
+        }
+        t <- cl;
+        cl <- nl;
+        nl <- t;
+        $if (pos >= text.len) { $break; }
+        pos += len;
+    }
+    $if (!matched) { $ret 0; }
+    k <- 0;
+    $while (k < caps.len) {
+        $if (k < ns) { caps[k] <- work[best + k]; } $else { caps[k] <- RE_NONE; }
+        k += 1;
+    }
+    $ret 1;
+}

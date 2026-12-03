@@ -1,0 +1,325 @@
+$lang: 6;
+# api.vtra : the search, iteration, split, substitution and escape functions of the regex module (doc sections 4, 5, 8) over a compiled RegexProg.
+# Positions are byte offsets; the text must be valid UTF-8 (ERR_RE_INVALID_UTF8_INPUT otherwise) unless the pattern was compiled with RE_FLAG_BYTES.
+# Statuses: 1 match, 0 no match, 0 - code on failure (see exec.vtra for the work and caps storage). `work` is regex_work_words(p, slots) words.
+#
+#   regex_is_match(&RegexProg p, str text, &[uint64] work) -> int64
+#   regex_find(&RegexProg p, str text, uint64 start, &[uint64] work, &uint64 s, &uint64 e) -> int64        leftmost match at or after start (find_at)
+#   regex_search(&RegexProg p, str text, uint64 start, &[uint64] work, &[uint64] caps) -> int64            with groups: caps has 2 slots per group wanted
+#   regex_match_prefix(p, text, work, caps), regex_fullmatch(p, text, work, caps)                          anchored at 0 / spanning the whole text
+#   $struct:RegexIter { pos last_end }; regex_iter_init(&RegexIter it, uint64 start)
+#   regex_iter_next(&RegexIter it, &RegexProg p, str text, &[uint64] work, &[uint64] caps) -> int64        non overlapping matches, the empty match rules of doc 5
+#   regex_count(&RegexProg p, str text, &[uint64] work) -> int64                                            number of matches
+#   $struct:RegexSplit { last nsplit max_split finished it }; regex_split_init(&RegexSplit st, uint64 max_split)   max_split 0: unlimited
+#   regex_split_next(&RegexSplit st, &RegexProg p, str text, &[uint64] work, &str piece) -> int64          1 and the piece, 0 after the last piece
+#   regex_sub(&RegexProg p, str template, str text, uint64 count, &[uint64] work, &[uint64] caps, &[uint8] out, &uint64 written, &uint64 replaced) -> int64
+#   regex_sub_literal(...same without template...)                                                          count 0: every match; the template is $1 ${1} ${name} $name $$
+#                                                                                                           and \1 \g<name> \g<1> \\ ; ERR_RE_INVALID_TEMPLATE, ERR_RE_INVALID_CAPTURE_GROUP,
+#                                                                                                           ERR_RE_OUTPUT_LIMIT_EXCEEDED (out too small); caps needs 2 * groups words
+#   regex_escape(str raw, &[uint8] out) -> int64                    bytes written or 0 - ERR_RE_OUTPUT_LIMIT_EXCEEDED
+
+$import: ../../encoding/codec/unicode;
+$import: ./status;
+$import: ./tables;
+$import: ./parse;
+$import: ./exec;
+
+$fn:"re_check"(&RegexProg p, str text, uint64 start) -> int64 {
+    $if ((p.flags & RE_FLAG_BYTES) != 0) { $ret 0; }
+    $if (!enc_utf8_validate(text)) { $ret 0 - (ERR_RE_INVALID_UTF8_INPUT as int64); }
+    $if (start < text.len && (text[start] & 0xC0) == 0x80) { $ret 0 - (ERR_RE_INVALID_UTF8_INPUT as int64); }
+    $ret 0;
+}
+
+$fn:"regex_search"(&RegexProg p, str text, uint64 start, &[uint64] work, &[uint64] caps) -> int64 {
+    $var: int64 r <- re_check(p, text, start);
+    $if (r < 0) { $ret r; }
+    $ret regex_run(p, text, start, 0, work, caps);
+}
+
+$fn:"regex_find"(&RegexProg p, str text, uint64 start, &[uint64] work, &uint64 s, &uint64 e) -> int64 {
+    $var: Arr[uint64:2] c;
+    $var: int64 r <- regex_search(p, text, start, work, c[0:2]);
+    $if (r == 1) { *s <- c[0]; *e <- c[1]; }
+    $ret r;
+}
+
+$fn:"regex_is_match"(&RegexProg p, str text, &[uint64] work) -> int64 {
+    $var: Arr[uint64:2] c;
+    $ret regex_search(p, text, 0, work, c[0:2]);
+}
+
+$fn:"regex_match_prefix"(&RegexProg p, str text, &[uint64] work, &[uint64] caps) -> int64 {
+    $var: int64 r <- re_check(p, text, 0);
+    $if (r < 0) { $ret r; }
+    $ret regex_run(p, text, 0, RE_MODE_ANCHORED, work, caps);
+}
+
+$fn:"regex_fullmatch"(&RegexProg p, str text, &[uint64] work, &[uint64] caps) -> int64 {
+    $var: int64 r <- re_check(p, text, 0);
+    $if (r < 0) { $ret r; }
+    $ret regex_run(p, text, 0, RE_MODE_ANCHORED | RE_MODE_FULL, work, caps);
+}
+
+$struct:RegexIter {
+    uint64 pos;
+    uint64 last_end;
+}
+
+$fn:"regex_iter_init"(&RegexIter it, uint64 start) {
+    it.pos <- start;
+    it.last_end <- RE_NONE;
+    $ret;
+}
+
+$fn:"re_scalar_len"(&RegexProg p, str text, uint64 at) -> uint64 {
+    $var: uint64 cp <- 0;
+    $var: uint64 len <- 1;
+    $if ((p.flags & RE_FLAG_BYTES) != 0 || at >= text.len) { $ret 1; }
+    enc_utf8_next(text, at, &cp, &len);
+    $ret len;
+}
+
+$fn:"regex_iter_next"(&RegexIter it, &RegexProg p, str text, &[uint64] work, &[uint64] caps) -> int64 {
+    $var: int64 r <- re_check(p, text, 0);
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $if (r < 0) { $ret r; }
+    $while (it.pos <= text.len) {
+        r <- regex_run(p, text, it.pos, 0, work, caps);
+        $if (r <= 0) { it.pos <- text.len + 1; $ret r; }
+        s <- caps[0];
+        e <- caps[1];
+        $if (s == e) {
+            $if (it.last_end == e) {
+                $if (e >= text.len) { it.pos <- text.len + 1; $ret 0; }
+                it.pos <- e + re_scalar_len(p, text, e);
+                $continue;
+            }
+            it.last_end <- e;
+            $if (e >= text.len) { it.pos <- text.len + 1; } $else { it.pos <- e + re_scalar_len(p, text, e); }
+            $ret 1;
+        }
+        it.pos <- e;
+        it.last_end <- e;
+        $ret 1;
+    }
+    $ret 0;
+}
+
+$fn:"regex_count"(&RegexProg p, str text, &[uint64] work) -> int64 {
+    $var: RegexIter it;
+    $var: Arr[uint64:2] c;
+    $var: int64 r <- 0;
+    $var: int64 n <- 0;
+    regex_iter_init(&it, 0);
+    $while (true) {
+        r <- regex_iter_next(&it, p, text, work, c[0:2]);
+        $if (r < 0) { $ret r; }
+        $if (r == 0) { $break; }
+        n += 1;
+    }
+    $ret n;
+}
+
+$struct:RegexSplit {
+    uint64 last;
+    uint64 nsplit;
+    uint64 max_split;
+    uint64 finished;
+    RegexIter it;
+}
+
+$fn:"regex_split_init"(&RegexSplit st, uint64 max_split) {
+    st.last <- 0;
+    st.nsplit <- 0;
+    st.max_split <- max_split;
+    st.finished <- 0;
+    regex_iter_init(&st.it, 0);
+    $ret;
+}
+
+$fn:"regex_split_next"(&RegexSplit st, &RegexProg p, str text, &[uint64] work, &str piece) -> int64 {
+    $var: Arr[uint64:2] c;
+    $var: int64 r <- 0;
+    $if (st.finished != 0) { $ret 0; }
+    $if (st.max_split == 0 || st.nsplit < st.max_split) {
+        r <- regex_iter_next(&st.it, p, text, work, c[0:2]);
+        $if (r < 0) { $ret r; }
+        $if (r == 1) {
+            *piece <- text[st.last:c[0]];
+            st.last <- c[1];
+            st.nsplit += 1;
+            $ret 1;
+        }
+    }
+    *piece <- text[st.last:text.len];
+    st.finished <- 1;
+    $ret 1;
+}
+
+# ---- substitution ----------------------------------------------------------------------------------------------------------------------------------
+
+$fn:"re_put"(&[uint8] out, &uint64 w, str piece) -> bool {
+    $var: uint64 i <- 0;
+    $if (*w + piece.len > out.len) { $ret false; }
+    $while (i < piece.len) { out[*w + i] <- piece[i]; i += 1; }
+    *w += piece.len;
+    $ret true;
+}
+
+$fn:"re_is_name_byte"(uint64 c) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+# group reference text -> index, or -1 when unknown
+$fn:"re_ref_index"(&RegexProg p, str name) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: bool digits <- name.len > 0;
+    $while (i < name.len) {
+        $if (name[i] < '0' || name[i] > '9') { digits <- false; $break; }
+        v <- v * 10 + (name[i] as uint64 - 48);
+        $if (v > 100000) { $ret -1; }
+        i += 1;
+    }
+    $if (digits) {
+        $if (v >= p.ngroups) { $ret -1; }
+        $ret v as int64;
+    }
+    $ret regex_group_index(p, name);
+}
+
+$fn:"re_put_group"(&RegexProg p, str text, &[uint64] caps, int64 g, &[uint8] out, &uint64 w) -> int64 {
+    $var: uint64 gi <- g as uint64;
+    $if (g < 0 || 2 * gi + 1 >= caps.len) { $ret 0 - (ERR_RE_INVALID_CAPTURE_GROUP as int64); }
+    $if (caps[2 * gi] == RE_NONE) { $ret 0; }
+    $if (!re_put(out, w, text[caps[2 * gi]:caps[2 * gi + 1]])) { $ret 0 - (ERR_RE_OUTPUT_LIMIT_EXCEEDED as int64); }
+    $ret 0;
+}
+
+$fn:"re_expand"(&RegexProg p, str template, str text, &[uint64] caps, &[uint8] out, &uint64 w) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 close <- 0;
+    $var: int64 g <- 0;
+    $var: int64 r <- 0;
+    $while (i < template.len) {
+        c <- template[i] as uint64;
+        $if (c == '$') {
+            $if (i + 1 < template.len && template[i + 1] == '$') {
+                $if (!re_put(out, w, "$")) { $ret 0 - (ERR_RE_OUTPUT_LIMIT_EXCEEDED as int64); }
+                i += 2;
+                $continue;
+            }
+            $if (i + 1 < template.len && template[i + 1] == '{') {
+                j <- i + 2;
+                $while (j < template.len && template[j] != '}') { j += 1; }
+                $if (j >= template.len || j == i + 2) { $ret 0 - (ERR_RE_INVALID_TEMPLATE as int64); }
+                g <- re_ref_index(p, template[i + 2:j]);
+                $if (g < 0) { $ret 0 - (ERR_RE_INVALID_CAPTURE_GROUP as int64); }
+                r <- re_put_group(p, text, caps, g, out, w);
+                $if (r < 0) { $ret r; }
+                i <- j + 1;
+                $continue;
+            }
+            j <- i + 1;
+            $while (j < template.len && re_is_name_byte(template[j] as uint64)) { j += 1; }
+            $if (j == i + 1) { $ret 0 - (ERR_RE_INVALID_TEMPLATE as int64); }
+            g <- re_ref_index(p, template[i + 1:j]);
+            $if (g < 0) { $ret 0 - (ERR_RE_INVALID_CAPTURE_GROUP as int64); }
+            r <- re_put_group(p, text, caps, g, out, w);
+            $if (r < 0) { $ret r; }
+            i <- j;
+            $continue;
+        }
+        $if (c == '\\') {
+            $if (i + 1 >= template.len) { $ret 0 - (ERR_RE_INVALID_TEMPLATE as int64); }
+            c <- template[i + 1] as uint64;
+            $if (c == '\\') {
+                $if (!re_put(out, w, "\\")) { $ret 0 - (ERR_RE_OUTPUT_LIMIT_EXCEEDED as int64); }
+                i += 2;
+                $continue;
+            }
+            $if (c >= '0' && c <= '9') {
+                g <- (c - 48) as int64;
+                $if (g as uint64 >= p.ngroups) { $ret 0 - (ERR_RE_INVALID_CAPTURE_GROUP as int64); }
+                r <- re_put_group(p, text, caps, g, out, w);
+                $if (r < 0) { $ret r; }
+                i += 2;
+                $continue;
+            }
+            $if (c == 'g' && i + 2 < template.len && template[i + 2] == '<') {
+                close <- i + 3;
+                $while (close < template.len && template[close] != '>') { close += 1; }
+                $if (close >= template.len || close == i + 3) { $ret 0 - (ERR_RE_INVALID_TEMPLATE as int64); }
+                g <- re_ref_index(p, template[i + 3:close]);
+                $if (g < 0) { $ret 0 - (ERR_RE_INVALID_CAPTURE_GROUP as int64); }
+                r <- re_put_group(p, text, caps, g, out, w);
+                $if (r < 0) { $ret r; }
+                i <- close + 1;
+                $continue;
+            }
+            $ret 0 - (ERR_RE_INVALID_TEMPLATE as int64);
+        }
+        $if (!re_put(out, w, template[i:i + 1])) { $ret 0 - (ERR_RE_OUTPUT_LIMIT_EXCEEDED as int64); }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"re_sub_impl"(&RegexProg p, str template, bool literal, str text, uint64 count, &[uint64] work, &[uint64] caps, &[uint8] out, &uint64 written, &uint64 replaced) -> int64 {
+    $var: RegexIter it;
+    $var: uint64 w <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 r <- 0;
+    $if (caps.len < 2 * p.ngroups) { $ret 0 - (ERR_RE_INVALID_CAPTURE_GROUP as int64); }
+    regex_iter_init(&it, 0);
+    $while (count == 0 || n < count) {
+        r <- regex_iter_next(&it, p, text, work, caps);
+        $if (r < 0) { $ret r; }
+        $if (r == 0) { $break; }
+        $if (!re_put(out, &w, text[last:caps[0]])) { $ret 0 - (ERR_RE_OUTPUT_LIMIT_EXCEEDED as int64); }
+        $if (literal) {
+            $if (!re_put(out, &w, template)) { $ret 0 - (ERR_RE_OUTPUT_LIMIT_EXCEEDED as int64); }
+        } $else {
+            r <- re_expand(p, template, text, caps, out, &w);
+            $if (r < 0) { $ret r; }
+        }
+        last <- caps[1];
+        n += 1;
+    }
+    $if (!re_put(out, &w, text[last:text.len])) { $ret 0 - (ERR_RE_OUTPUT_LIMIT_EXCEEDED as int64); }
+    *written <- w;
+    *replaced <- n;
+    $ret 0;
+}
+
+$fn:"regex_sub"(&RegexProg p, str template, str text, uint64 count, &[uint64] work, &[uint64] caps, &[uint8] out, &uint64 written, &uint64 replaced) -> int64 {
+    $ret re_sub_impl(p, template, false, text, count, work, caps, out, written, replaced);
+}
+
+$fn:"regex_sub_literal"(&RegexProg p, str replacement, str text, uint64 count, &[uint64] work, &[uint64] caps, &[uint8] out, &uint64 written, &uint64 replaced) -> int64 {
+    $ret re_sub_impl(p, replacement, true, text, count, work, caps, out, written, replaced);
+}
+
+$fn:"regex_escape"(str raw, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 c <- 0;
+    $while (i < raw.len) {
+        c <- raw[i] as uint64;
+        $if (c == '\\' || c == '.' || c == '+' || c == '*' || c == '?' || c == '(' || c == ')' || c == '|' || c == '[' || c == ']' || c == '{' || c == '}' || c == '^' || c == '$' || c == '#' || c == '&' || c == '-' || c == '~') {
+            $if (w >= out.len) { $ret 0 - (ERR_RE_OUTPUT_LIMIT_EXCEEDED as int64); }
+            out[w] <- 92;
+            w += 1;
+        }
+        $if (w >= out.len) { $ret 0 - (ERR_RE_OUTPUT_LIMIT_EXCEEDED as int64); }
+        out[w] <- c as uint8;
+        w += 1;
+        i += 1;
+    }
+    $ret w as int64;
+}

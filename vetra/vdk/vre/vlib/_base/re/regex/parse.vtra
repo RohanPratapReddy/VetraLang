@@ -1,0 +1,968 @@
+$lang: 6;
+# parse.vtra : the pattern compiler of the regex module: a recursive descent parser that emits a Thompson NFA program (doc sections 2, 3, 12.4).
+# The program is a list of instructions of four words (op, a, b, c) kept in storage that the caller provides (nothing allocates).
+#
+#   $struct:RegexProg { ... }                       the compiled program, the class tables and the group names; the caller keeps `pattern` alive
+#   regex_prog_init(&RegexProg p, &[uint64] mem) -> int64        splits mem into code, class and name storage (0, or 0 - ERR_RE_SIZE_LIMIT_EXCEEDED
+#                                                   when mem has fewer than 64 words); sets nest_limit 250, max_repeat 4294967294
+#   regex_compile(&RegexProg p, str pattern, uint64 flags) -> int64   0, or 0 - RegexError (p.err_offset is the byte offset of the offending token)
+#   regex_group_count(&RegexProg p) -> uint64       groups including group 0
+#   regex_group_index(&RegexProg p, str name) -> int64              the index, or -1
+#   regex_group_name(&RegexProg p, uint64 index) -> str             "" for an unnamed group
+#   regex_program_words(&RegexProg p) -> uint64     instructions
+# Supported syntax: literals, escapes, `.`, classes (ranges, negation, POSIX classes, \d \w \s \h \v and their negations, \p{..} of the covered tables),
+# anchors ^ $ \A \z \Z \G \b \B \b{start} \b{end}, groups (numbered, (?:), (?P<n>), (?<n>)), inline flags (?imsxaUu-imsxaUu) and (?flags:...),
+# comments (?#...), \Q..\E, alternation, * + ? {n} {n,} {n,m} greedy and lazy. A counted repetition is expanded, so the program size limit is the
+# practical bound. Back references, look-around, atomic groups, possessive quantifiers, class set operations, \X \R \K are ERR_RE_UNSUPPORTED_FEATURE.
+# Instructions: CHAR a b (scalar a or b), ANY a (a 1 = also line feed), CLASS a, ASSERT a b, SAVE a, SPLIT a b (a preferred), JMP a, MATCH.
+
+$import: ../../encoding/codec/unicode;
+$import: ./status;
+$import: ./tables;
+
+$const: uint64 RE_OP_CHAR <- 0;
+$const: uint64 RE_OP_ANY <- 1;
+$const: uint64 RE_OP_CLASS <- 2;
+$const: uint64 RE_OP_ASSERT <- 3;
+$const: uint64 RE_OP_SAVE <- 4;
+$const: uint64 RE_OP_SPLIT <- 5;
+$const: uint64 RE_OP_JMP <- 6;
+$const: uint64 RE_OP_MATCH <- 7;
+
+$const: uint64 RE_AS_TEXT_START <- 0;
+$const: uint64 RE_AS_TEXT_END <- 1;
+$const: uint64 RE_AS_LINE_START <- 2;
+$const: uint64 RE_AS_LINE_END <- 3;
+$const: uint64 RE_AS_WORD <- 4;
+$const: uint64 RE_AS_NOT_WORD <- 5;
+$const: uint64 RE_AS_TEXT_END_NL <- 6;
+$const: uint64 RE_AS_SEARCH_START <- 7;
+$const: uint64 RE_AS_WORD_START <- 8;
+$const: uint64 RE_AS_WORD_END <- 9;
+
+$const: uint64 RE_PENDING <- 0xFFFFFFFF;
+$const: uint64 RE_INF <- 0xFFFFFFFF;
+
+$struct:RegexProg {
+    &[uint64] code;
+    uint64 n;
+    uint64 cap;
+    &[uint64] cdir;
+    uint64 nclass;
+    uint64 cdircap;
+    &[uint64] cr;
+    uint64 ncr;
+    uint64 crcap;
+    &[uint64] gn;
+    uint64 ngroups;
+    uint64 gncap;
+    &[uint8] pat;
+    uint64 pos;
+    uint64 curlen;
+    uint64 flags;
+    uint64 depth;
+    uint64 nest_limit;
+    uint64 max_repeat;
+    uint64 err_offset;
+    uint64 atom_start;
+    uint64 noatom;
+}
+
+$fn:"regex_prog_init"(&RegexProg p, &[uint64] mem) -> int64 {
+    $var: uint64 w <- mem.len;
+    $var: uint64 code_w <- (w // 2) // 4 * 4;
+    $var: uint64 dir_w <- (w // 16) // 3 * 3;
+    $var: uint64 cr_w <- (w // 4) // 2 * 2;
+    $var: uint64 gn_w <- (w // 16) // 2 * 2;
+    $if (w < 64) { $ret 0 - (ERR_RE_SIZE_LIMIT_EXCEEDED as int64); }
+    p.code <- mem[0:code_w];
+    p.cap <- code_w // 4;
+    p.cdir <- mem[code_w:code_w + dir_w];
+    p.cdircap <- dir_w // 3;
+    p.cr <- mem[code_w + dir_w:code_w + dir_w + cr_w];
+    p.crcap <- cr_w // 2;
+    p.gn <- mem[code_w + dir_w + cr_w:code_w + dir_w + cr_w + gn_w];
+    p.gncap <- gn_w // 2;
+    p.nest_limit <- 250;
+    p.max_repeat <- 4294967294;
+    p.n <- 0;
+    p.nclass <- 0;
+    p.ncr <- 0;
+    p.ngroups <- 0;
+    $ret 0;
+}
+
+$fn:"regex_group_count"(&RegexProg p) -> uint64 { $ret p.ngroups; }
+$fn:"regex_program_words"(&RegexProg p) -> uint64 { $ret p.n; }
+
+$fn:"regex_group_name"(&RegexProg p, uint64 index) -> str {
+    $if (index == 0 || index >= p.ngroups) { $ret ""; }
+    $ret p.pat[p.gn[2 * index]:p.gn[2 * index] + p.gn[2 * index + 1]];
+}
+
+$fn:"regex_group_index"(&RegexProg p, str name) -> int64 {
+    $var: uint64 i <- 1;
+    $if (name.len == 0) { $ret -1; }
+    $while (i < p.ngroups) {
+        $if (p.gn[2 * i + 1] != 0 && regex_group_name(p, i) == name) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"re_fail"(&RegexProg p, uint64 code) -> int64 {
+    p.err_offset <- p.pos;
+    $ret 0 - (code as int64);
+}
+
+$fn:"re_cur"(&RegexProg p) -> uint64 {
+    $var: uint64 cp <- 0;
+    $var: uint64 len <- 0;
+    $if (p.pos >= p.pat.len) { p.curlen <- 0; $ret RE_NONE; }
+    $if ((p.flags & RE_FLAG_BYTES) != 0) { p.curlen <- 1; $ret p.pat[p.pos] as uint64; }
+    $if (enc_utf8_next(p.pat, p.pos, &cp, &len) != 0) { p.curlen <- 1; $ret 0xFFFD; }
+    p.curlen <- len;
+    $ret cp;
+}
+
+$fn:"re_adv"(&RegexProg p) {
+    re_cur(p);
+    p.pos += p.curlen;
+    $ret;
+}
+
+# the byte after the current scalar, 0 at the end
+$fn:"re_next_byte"(&RegexProg p) -> uint64 {
+    $var: uint64 at <- 0;
+    re_cur(p);
+    at <- p.pos + p.curlen;
+    $if (at >= p.pat.len) { $ret 0; }
+    $ret p.pat[at] as uint64;
+}
+
+$fn:"re_emit"(&RegexProg p, uint64 op, uint64 a, uint64 b, uint64 c) -> int64 {
+    $if (p.n >= p.cap) { $ret re_fail(p, ERR_RE_SIZE_LIMIT_EXCEEDED); }
+    p.code[4 * p.n] <- op;
+    p.code[4 * p.n + 1] <- a;
+    p.code[4 * p.n + 2] <- b;
+    p.code[4 * p.n + 3] <- c;
+    p.n += 1;
+    $ret 0;
+}
+
+$fn:"re_is_jump"(&RegexProg p, uint64 i) -> bool {
+    $var: uint64 op <- p.code[4 * i];
+    $ret op == RE_OP_SPLIT || op == RE_OP_JMP;
+}
+
+# insert one instruction at pos, shifting [pos, n) up; every jump target inside the shifted part that is at least pos moves with it
+$fn:"re_insert"(&RegexProg p, uint64 pos, uint64 op, uint64 a, uint64 b) -> int64 {
+    $var: uint64 i <- p.n;
+    $var: uint64 k <- 0;
+    $if (p.n >= p.cap) { $ret re_fail(p, ERR_RE_SIZE_LIMIT_EXCEEDED); }
+    $while (i > pos) {
+        k <- 0;
+        $while (k < 4) { p.code[4 * i + k] <- p.code[4 * (i - 1) + k]; k += 1; }
+        i -= 1;
+    }
+    p.n += 1;
+    i <- pos + 1;
+    $while (i < p.n) {
+        $if (p.code[4 * i] == RE_OP_JMP && p.code[4 * i + 1] >= pos && p.code[4 * i + 1] != RE_PENDING) { p.code[4 * i + 1] += 1; }
+        $if (p.code[4 * i] == RE_OP_SPLIT) {
+            $if (p.code[4 * i + 1] >= pos && p.code[4 * i + 1] != RE_PENDING) { p.code[4 * i + 1] += 1; }
+            $if (p.code[4 * i + 2] >= pos && p.code[4 * i + 2] != RE_PENDING) { p.code[4 * i + 2] += 1; }
+        }
+        i += 1;
+    }
+    p.code[4 * pos] <- op;
+    p.code[4 * pos + 1] <- a;
+    p.code[4 * pos + 2] <- b;
+    p.code[4 * pos + 3] <- 0;
+    $ret 0;
+}
+
+# append a copy of [s, e) with its jump targets moved
+$fn:"re_copy"(&RegexProg p, uint64 s, uint64 e) -> int64 {
+    $var: uint64 base <- p.n;
+    $var: uint64 i <- s;
+    $var: uint64 op <- 0;
+    $var: int64 r <- 0;
+    $while (i < e) {
+        op <- p.code[4 * i];
+        r <- re_emit(p, op, p.code[4 * i + 1], p.code[4 * i + 2], p.code[4 * i + 3]);
+        $if (r < 0) { $ret r; }
+        $if (op == RE_OP_JMP || op == RE_OP_SPLIT) {
+            $if (p.code[4 * i + 1] != RE_PENDING) { p.code[4 * (p.n - 1) + 1] <- p.code[4 * i + 1] + base - s; }
+        }
+        $if (op == RE_OP_SPLIT) {
+            $if (p.code[4 * i + 2] != RE_PENDING) { p.code[4 * (p.n - 1) + 2] <- p.code[4 * i + 2] + base - s; }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"re_emit_char"(&RegexProg p, uint64 cp, uint64 fl) -> int64 {
+    $var: uint64 o <- cp;
+    $if ((fl & RE_FLAG_IGNORE_CASE) != 0) { o <- re_other_case(cp); }
+    $ret re_emit(p, RE_OP_CHAR, cp, o, 0);
+}
+
+# ---- character classes -------------------------------------------------------------------------------------------------------------------------
+
+$fn:"re_cr_push"(&RegexProg p, uint64 lo, uint64 hi) -> int64 {
+    $if (p.ncr >= p.crcap) { $ret re_fail(p, ERR_RE_SIZE_LIMIT_EXCEEDED); }
+    p.cr[2 * p.ncr] <- lo;
+    p.cr[2 * p.ncr + 1] <- hi;
+    p.ncr += 1;
+    $ret 0;
+}
+
+$fn:"re_fold_rule"(&RegexProg p, uint64 lo, uint64 hi, uint64 rlo, uint64 rhi, bool up, uint64 d) -> int64 {
+    $var: uint64 a <- lo;
+    $var: uint64 b <- hi;
+    $if (a < rlo) { a <- rlo; }
+    $if (b > rhi) { b <- rhi; }
+    $if (a > b) { $ret 0; }
+    $if (up) { $ret re_cr_push(p, a + d, b + d); }
+    $ret re_cr_push(p, a - d, b - d);
+}
+
+$fn:"re_cr_add"(&RegexProg p, uint64 lo, uint64 hi, uint64 fl) -> int64 {
+    $var: int64 r <- re_cr_push(p, lo, hi);
+    $if (r < 0) { $ret r; }
+    $if ((fl & RE_FLAG_IGNORE_CASE) == 0) { $ret 0; }
+    r <- re_fold_rule(p, lo, hi, 0x41, 0x5A, true, 32);
+    $if (r < 0) { $ret r; }
+    r <- re_fold_rule(p, lo, hi, 0x61, 0x7A, false, 32);
+    $if (r < 0) { $ret r; }
+    r <- re_fold_rule(p, lo, hi, 0xC0, 0xD6, true, 32);
+    $if (r < 0) { $ret r; }
+    r <- re_fold_rule(p, lo, hi, 0xD8, 0xDE, true, 32);
+    $if (r < 0) { $ret r; }
+    r <- re_fold_rule(p, lo, hi, 0xE0, 0xF6, false, 32);
+    $if (r < 0) { $ret r; }
+    r <- re_fold_rule(p, lo, hi, 0xF8, 0xFE, false, 32);
+    $if (r < 0) { $ret r; }
+    r <- re_fold_rule(p, lo, hi, 0x391, 0x3A9, true, 32);
+    $if (r < 0) { $ret r; }
+    r <- re_fold_rule(p, lo, hi, 0x3B1, 0x3C1, false, 32);
+    $if (r < 0) { $ret r; }
+    r <- re_fold_rule(p, lo, hi, 0x3C3, 0x3C9, false, 32);
+    $if (r < 0) { $ret r; }
+    r <- re_fold_rule(p, lo, hi, 0x410, 0x42F, true, 32);
+    $if (r < 0) { $ret r; }
+    r <- re_fold_rule(p, lo, hi, 0x430, 0x44F, false, 32);
+    $if (r < 0) { $ret r; }
+    r <- re_fold_rule(p, lo, hi, 0x400, 0x40F, true, 80);
+    $if (r < 0) { $ret r; }
+    $ret re_fold_rule(p, lo, hi, 0x450, 0x45F, false, 80);
+}
+
+$fn:"re_cr_table"(&RegexProg p, uint64 id, bool negate, uint64 fl) -> int64 {
+    $var: str t <- re_table_text(id);
+    $var: uint64 at <- 0;
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 prev <- 0;
+    $var: int64 r <- 0;
+    $while (re_table_next(t, &at, &lo, &hi)) {
+        $if (!negate) {
+            r <- re_cr_add(p, lo, hi, fl);
+            $if (r < 0) { $ret r; }
+        } $else {
+            $if (lo > prev) {
+                r <- re_cr_add(p, prev, lo - 1, fl);
+                $if (r < 0) { $ret r; }
+            }
+            prev <- hi + 1;
+        }
+    }
+    $if (negate && prev <= 0x10FFFF) {
+        r <- re_cr_add(p, prev, 0x10FFFF, fl);
+        $if (r < 0) { $ret r; }
+    }
+    $ret 0;
+}
+
+# closes the class begun at range index start; returns the class index
+$fn:"re_class_end"(&RegexProg p, uint64 start, bool negated) -> int64 {
+    $if (p.nclass >= p.cdircap) { $ret re_fail(p, ERR_RE_SIZE_LIMIT_EXCEEDED); }
+    p.cdir[3 * p.nclass] <- start;
+    p.cdir[3 * p.nclass + 1] <- p.ncr - start;
+    $if (negated) { p.cdir[3 * p.nclass + 2] <- 1; } $else { p.cdir[3 * p.nclass + 2] <- 0; }
+    p.nclass += 1;
+    $ret (p.nclass - 1) as int64;
+}
+
+# the table of a perl class letter (d w s h v) for the flags, or 99
+$fn:"re_perl_table"(uint64 c, uint64 fl) -> uint64 {
+    $var: bool ascii <- (fl & RE_FLAG_ASCII_ONLY) != 0;
+    $if (c == 'd' || c == 'D') { $if (ascii) { $ret RE_TBL_ASCII_DIGIT; } $ret RE_TBL_DIGIT; }
+    $if (c == 'w' || c == 'W') { $if (ascii) { $ret RE_TBL_ASCII_WORD; } $ret RE_TBL_WORD; }
+    $if (c == 's' || c == 'S') { $if (ascii) { $ret RE_TBL_ASCII_SPACE; } $ret RE_TBL_SPACE; }
+    $if (c == 'h' || c == 'H') { $ret RE_TBL_HSPACE; }
+    $if (c == 'v' || c == 'V') { $ret RE_TBL_VSPACE; }
+    $ret 99;
+}
+
+$fn:"re_is_upper_letter"(uint64 c) -> bool { $ret c >= 'A' && c <= 'Z'; }
+
+$fn:"re_parse_hex"(&RegexProg p, &uint64 out) -> int64 {
+    $var: uint64 v <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 c <- 0;
+    $if (re_cur(p) == '{') {
+        re_adv(p);
+        $while (true) {
+            c <- re_cur(p);
+            $if (c == '}') { re_adv(p); $break; }
+            $if (c == RE_NONE || re_hexval(c | 32) > 15 || n >= 6) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+            v <- v * 16 + re_hexval(c | 32);
+            n += 1;
+            re_adv(p);
+        }
+        $if (n == 0) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+    } $else {
+        $while (n < 2) {
+            c <- re_cur(p);
+            $if (c == RE_NONE || re_hexval(c | 32) > 15) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+            v <- v * 16 + re_hexval(c | 32);
+            n += 1;
+            re_adv(p);
+        }
+    }
+    $if (v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+    *out <- v;
+    $ret 0;
+}
+
+# an escape that denotes one scalar: c is the character after the backslash, already consumed. 1 and *out for a scalar, 0 for another kind of escape
+$fn:"re_scalar_escape"(&RegexProg p, uint64 c, &uint64 out) -> int64 {
+    $var: int64 r <- 0;
+    $switch (c) {
+        $case 'n': { *out <- 10; $ret 1; }
+        $case 'r': { *out <- 13; $ret 1; }
+        $case 't': { *out <- 9; $ret 1; }
+        $case 'f': { *out <- 12; $ret 1; }
+        $case 'a': { *out <- 7; $ret 1; }
+        $case 'e': { *out <- 27; $ret 1; }
+        $case '0': { *out <- 0; $ret 1; }
+        $case 'x': { r <- re_parse_hex(p, out); $if (r < 0) { $ret r; } $ret 1; }
+        $case 'U': { r <- re_parse_hex(p, out); $if (r < 0) { $ret r; } $ret 1; }
+        else: { }
+    }
+    $if (c < 128 && !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z')) { *out <- c; $ret 1; }
+    $if (c >= 128) { *out <- c; $ret 1; }
+    $ret 0;
+}
+
+# \p{Name}, \P{Name}, \pL after the letter p or P was consumed: adds the table to the open class
+$fn:"re_prop_class"(&RegexProg p, bool upper_p, uint64 fl) -> int64 {
+    $var: uint64 start <- p.pos;
+    $var: uint64 c <- re_cur(p);
+    $var: bool neg <- upper_p;
+    $var: int64 id <- 0;
+    $var: uint64 ns <- 0;
+    $var: uint64 ne <- 0;
+    $if (c == '{') {
+        re_adv(p);
+        $if (re_cur(p) == '^') { neg <- !neg; re_adv(p); }
+        ns <- p.pos;
+        $while (re_cur(p) != '}') {
+            $if (re_cur(p) == RE_NONE) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+            re_adv(p);
+        }
+        ne <- p.pos;
+        re_adv(p);
+        id <- re_prop_lookup(p.pat[ns:ne]);
+    } $else $if (c == RE_NONE) {
+        $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR);
+    } $else {
+        ns <- p.pos;
+        re_adv(p);
+        ne <- p.pos;
+        id <- re_prop_lookup(p.pat[ns:ne]);
+    }
+    $if (id < 0) { p.pos <- start; $ret re_fail(p, ERR_RE_UNKNOWN_UNICODE_PROPERTY); }
+    $ret re_cr_table(p, id as uint64, neg, fl);
+}
+
+$fn:"re_parse_posix"(&RegexProg p, uint64 fl) -> int64 {
+    $var: bool neg <- false;
+    $var: uint64 ns <- 0;
+    $var: int64 id <- 0;
+    re_adv(p);
+    re_adv(p);
+    $if (re_cur(p) == '^') { neg <- true; re_adv(p); }
+    ns <- p.pos;
+    $while (re_cur(p) != ':') {
+        $if (re_cur(p) == RE_NONE) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+        re_adv(p);
+    }
+    id <- re_posix_lookup(p.pat[ns:p.pos]);
+    re_adv(p);
+    $if (re_cur(p) != ']') { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+    re_adv(p);
+    $if (id < 0) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+    $ret re_cr_table(p, id as uint64, neg, fl);
+}
+
+# one scalar of a class: a plain character or an escape that denotes a scalar. *is_set is 1 when the item was a class escape that was added directly
+$fn:"re_class_item"(&RegexProg p, uint64 fl, &uint64 lo, &uint64 is_set) -> int64 {
+    $var: uint64 c <- re_cur(p);
+    $var: uint64 e <- 0;
+    $var: uint64 t <- 0;
+    $var: int64 r <- 0;
+    *is_set <- 0;
+    $if (c != '\\') { re_adv(p); *lo <- c; $ret 0; }
+    re_adv(p);
+    e <- re_cur(p);
+    $if (e == RE_NONE) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+    re_adv(p);
+    t <- re_perl_table(e, fl);
+    $if (t != 99) {
+        *is_set <- 1;
+        $ret re_cr_table(p, t, re_is_upper_letter(e), fl);
+    }
+    $if (e == 'p' || e == 'P') {
+        *is_set <- 1;
+        $ret re_prop_class(p, e == 'P', fl);
+    }
+    $if (e == 'b') { *lo <- 8; $ret 0; }
+    r <- re_scalar_escape(p, e, lo);
+    $if (r < 0) { $ret r; }
+    $if (r == 1) { $ret 0; }
+    $if (e >= '1' && e <= '9') { $ret re_fail(p, ERR_RE_UNSUPPORTED_FEATURE); }
+    $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR);
+}
+
+$fn:"re_parse_class"(&RegexProg p, uint64 fl) -> int64 {
+    $var: uint64 start <- p.ncr;
+    $var: bool neg <- false;
+    $var: bool first <- true;
+    $var: uint64 c <- 0;
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 is_set <- 0;
+    $var: uint64 nb <- 0;
+    $var: int64 r <- 0;
+    re_adv(p);
+    $if (re_cur(p) == '^') { neg <- true; re_adv(p); }
+    $while (true) {
+        c <- re_cur(p);
+        $if (c == RE_NONE) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+        $if (c == ']' && !first) { re_adv(p); $break; }
+        first <- false;
+        nb <- re_next_byte(p);
+        $if ((c == '&' && nb == '&') || (c == '-' && nb == '-') || (c == '~' && nb == '~')) { $ret re_fail(p, ERR_RE_UNSUPPORTED_FEATURE); }
+        $if (c == '[' && nb == ':') {
+            r <- re_parse_posix(p, fl);
+            $if (r < 0) { $ret r; }
+            $continue;
+        }
+        $if (c == '[') { $ret re_fail(p, ERR_RE_UNSUPPORTED_FEATURE); }
+        r <- re_class_item(p, fl, &lo, &is_set);
+        $if (r < 0) { $ret r; }
+        $if (is_set == 1) { $continue; }
+        hi <- lo;
+        $if (re_cur(p) == '-' && re_next_byte(p) != ']' && re_next_byte(p) != '-' && re_next_byte(p) != 0) {
+            re_adv(p);
+            r <- re_class_item(p, fl, &hi, &is_set);
+            $if (r < 0) { $ret r; }
+            $if (is_set == 1 || hi < lo) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+        }
+        r <- re_cr_add(p, lo, hi, fl);
+        $if (r < 0) { $ret r; }
+    }
+    r <- re_class_end(p, start, neg);
+    $if (r < 0) { $ret r; }
+    $ret re_emit(p, RE_OP_CLASS, r as uint64, 0, 0);
+}
+
+# ---- escapes and atoms ---------------------------------------------------------------------------------------------------------------------------
+
+$fn:"re_emit_set_escape"(&RegexProg p, uint64 table, bool negate, uint64 fl) -> int64 {
+    $var: uint64 start <- p.ncr;
+    $var: int64 r <- re_cr_table(p, table, negate, fl);
+    $if (r < 0) { $ret r; }
+    r <- re_class_end(p, start, false);
+    $if (r < 0) { $ret r; }
+    $ret re_emit(p, RE_OP_CLASS, r as uint64, 0, 0);
+}
+
+$fn:"re_parse_escape"(&RegexProg p, uint64 fl) -> int64 {
+    $var: uint64 e <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 cp <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 ascii <- 0;
+    $var: int64 r <- 0;
+    $var: int64 id <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 ns <- 0;
+    $var: uint64 pstart <- p.pos;
+    re_adv(p);
+    e <- re_cur(p);
+    $if (e == RE_NONE) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+    re_adv(p);
+    $if ((fl & RE_FLAG_ASCII_ONLY) != 0) { ascii <- 1; }
+    t <- re_perl_table(e, fl);
+    $if (t != 99) { $ret re_emit_set_escape(p, t, re_is_upper_letter(e), fl); }
+    $switch (e) {
+        $case 'N': { $ret re_emit(p, RE_OP_ANY, 0, 0, 0); }
+        $case 'A': { $ret re_emit(p, RE_OP_ASSERT, RE_AS_TEXT_START, 0, 0); }
+        $case 'z': { $ret re_emit(p, RE_OP_ASSERT, RE_AS_TEXT_END, 0, 0); }
+        $case 'Z': { $ret re_emit(p, RE_OP_ASSERT, RE_AS_TEXT_END_NL, 0, 0); }
+        $case 'G': { $ret re_emit(p, RE_OP_ASSERT, RE_AS_SEARCH_START, 0, 0); }
+        $case 'B': { $ret re_emit(p, RE_OP_ASSERT, RE_AS_NOT_WORD, ascii, 0); }
+        $case 'b': {
+            $if (re_cur(p) == '{') {
+                re_adv(p);
+                ns <- p.pos;
+                $while (re_cur(p) != '}') {
+                    $if (re_cur(p) == RE_NONE) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+                    re_adv(p);
+                }
+                c <- p.pos;
+                re_adv(p);
+                $if (p.pat[ns:c] == "start") { $ret re_emit(p, RE_OP_ASSERT, RE_AS_WORD_START, ascii, 0); }
+                $if (p.pat[ns:c] == "end") { $ret re_emit(p, RE_OP_ASSERT, RE_AS_WORD_END, ascii, 0); }
+                p.pos <- pstart;
+                $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR);
+            }
+            $ret re_emit(p, RE_OP_ASSERT, RE_AS_WORD, ascii, 0);
+        }
+        $case 'p': { start <- p.ncr; r <- re_prop_class(p, false, fl); $if (r < 0) { $ret r; } id <- re_class_end(p, start, false); $if (id < 0) { $ret id; } $ret re_emit(p, RE_OP_CLASS, id as uint64, 0, 0); }
+        $case 'P': { start <- p.ncr; r <- re_prop_class(p, true, fl); $if (r < 0) { $ret r; } id <- re_class_end(p, start, false); $if (id < 0) { $ret id; } $ret re_emit(p, RE_OP_CLASS, id as uint64, 0, 0); }
+        $case 'Q': {
+            p.noatom <- 1;
+            $while (true) {
+                c <- re_cur(p);
+                $if (c == RE_NONE) { $break; }
+                $if (c == '\\' && re_next_byte(p) == 'E') { re_adv(p); re_adv(p); $break; }
+                last <- p.n;
+                re_adv(p);
+                r <- re_emit_char(p, c, fl);
+                $if (r < 0) { $ret r; }
+                p.noatom <- 0;
+                p.atom_start <- last;
+            }
+            $ret 0;
+        }
+        $case 'E': { p.noatom <- 1; $ret 0; }
+        $case 'k': { $ret re_fail(p, ERR_RE_UNSUPPORTED_FEATURE); }
+        $case 'K': { $ret re_fail(p, ERR_RE_UNSUPPORTED_FEATURE); }
+        $case 'R': { $ret re_fail(p, ERR_RE_UNSUPPORTED_FEATURE); }
+        $case 'X': { $ret re_fail(p, ERR_RE_UNSUPPORTED_FEATURE); }
+        else: { }
+    }
+    $if (e >= '1' && e <= '9') { $ret re_fail(p, ERR_RE_UNSUPPORTED_FEATURE); }
+    r <- re_scalar_escape(p, e, &cp);
+    $if (r < 0) { $ret r; }
+    $if (r == 1) { $ret re_emit_char(p, cp, fl); }
+    p.pos <- pstart;
+    $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR);
+}
+
+$fn:"re_skip_ext"(&RegexProg p, uint64 fl) {
+    $var: uint64 c <- 0;
+    $if ((fl & RE_FLAG_EXTENDED) == 0) { $ret; }
+    $while (true) {
+        c <- re_cur(p);
+        $if (c == 32 || (c >= 9 && c <= 13)) { re_adv(p); $continue; }
+        $if (c == '#') {
+            $while (re_cur(p) != RE_NONE && re_cur(p) != 10) { re_adv(p); }
+            $continue;
+        }
+        $break;
+    }
+    $ret;
+}
+
+$fn:"re_flag_apply"(uint64 c, bool on, &uint64 f) -> int64 {
+    $var: uint64 bit <- 0;
+    $switch (c) {
+        $case 'i': { bit <- RE_FLAG_IGNORE_CASE; }
+        $case 'm': { bit <- RE_FLAG_MULTILINE; }
+        $case 's': { bit <- RE_FLAG_DOT_ALL; }
+        $case 'x': { bit <- RE_FLAG_EXTENDED; }
+        $case 'a': { bit <- RE_FLAG_ASCII_ONLY; }
+        $case 'u': { bit <- RE_FLAG_UNICODE; }
+        $case 'U': { bit <- RE_FLAG_SWAP_GREED; }
+        else: { $ret -1; }
+    }
+    $if (on) {
+        *f <- *f | bit;
+        $if ((*f & RE_FLAG_ASCII_ONLY) != 0 && (*f & RE_FLAG_UNICODE) != 0 && (bit == RE_FLAG_ASCII_ONLY || bit == RE_FLAG_UNICODE)) { $ret -2; }
+    } $else {
+        *f <- *f & ~bit;
+    }
+    $ret 0;
+}
+
+$fn:"re_parse_name"(&RegexProg p, &uint64 ns, &uint64 nl) -> int64 {
+    $var: uint64 c <- 0;
+    $var: uint64 i <- 1;
+    *ns <- p.pos;
+    $while (true) {
+        c <- re_cur(p);
+        $if (c == '>') { $break; }
+        $if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (p.pos > *ns && c >= '0' && c <= '9'))) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+        re_adv(p);
+    }
+    *nl <- p.pos - *ns;
+    $if (*nl == 0 || *nl > 32) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+    re_adv(p);
+    i <- 1;
+    $while (i < p.ngroups) {
+        $if (p.gn[2 * i + 1] != 0 && regex_group_name(p, i) == p.pat[*ns:*ns + *nl]) { $ret re_fail(p, ERR_RE_DUPLICATE_GROUP_NAME); }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"re_parse_group"(&RegexProg p, &uint64 fl) -> int64 {
+    $var: uint64 lf <- *fl;
+    $var: uint64 c <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 ns <- 0;
+    $var: uint64 nl <- 0;
+    $var: bool on <- true;
+    $var: int64 r <- 0;
+    $var: bool capture <- true;
+    re_adv(p);
+    p.depth += 1;
+    $if (p.depth > p.nest_limit) { $ret re_fail(p, ERR_RE_NEST_LIMIT_EXCEEDED); }
+    $if (re_cur(p) == '?') {
+        re_adv(p);
+        c <- re_cur(p);
+        $if (c == ':') {
+            re_adv(p);
+            capture <- false;
+        } $else $if (c == 'P' || c == '<') {
+            $if (c == 'P') {
+                re_adv(p);
+                $if (re_cur(p) != '<') { $ret re_fail(p, ERR_RE_UNSUPPORTED_FEATURE); }
+            }
+            re_adv(p);
+            $if (re_cur(p) == '=' || re_cur(p) == '!') { $ret re_fail(p, ERR_RE_UNSUPPORTED_FEATURE); }
+            r <- re_parse_name(p, &ns, &nl);
+            $if (r < 0) { $ret r; }
+        } $else $if (c == '#') {
+            $while (re_cur(p) != ')') {
+                $if (re_cur(p) == RE_NONE) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+                re_adv(p);
+            }
+            re_adv(p);
+            p.depth -= 1;
+            p.noatom <- 1;
+            $ret 0;
+        } $else $if (c == '=' || c == '!' || c == '>' || c == '|' || c == '(' || c == 'R') {
+            $ret re_fail(p, ERR_RE_UNSUPPORTED_FEATURE);
+        } $else {
+            $while (true) {
+                c <- re_cur(p);
+                $if (c == '-') { on <- false; re_adv(p); $continue; }
+                $if (c == ')') {
+                    re_adv(p);
+                    *fl <- lf;
+                    p.depth -= 1;
+                    p.noatom <- 1;
+                    $ret 0;
+                }
+                $if (c == ':') { re_adv(p); capture <- false; $break; }
+                r <- re_flag_apply(c, on, &lf);
+                $if (r == 0 - 2) { $ret re_fail(p, ERR_RE_CONFLICTING_FLAGS); }
+                $if (r < 0) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+                re_adv(p);
+            }
+        }
+    } $else {
+        ns <- 0;
+        nl <- 0;
+    }
+    $if (capture) {
+        idx <- p.ngroups;
+        $if (idx >= p.gncap || idx >= 65534) { $ret re_fail(p, ERR_RE_SIZE_LIMIT_EXCEEDED); }
+        p.gn[2 * idx] <- ns;
+        p.gn[2 * idx + 1] <- nl;
+        p.ngroups += 1;
+        r <- re_emit(p, RE_OP_SAVE, 2 * idx, 0, 0);
+        $if (r < 0) { $ret r; }
+    }
+    r <- re_parse_alt(p, &lf);
+    $if (r < 0) { $ret r; }
+    $if (re_cur(p) != ')') { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+    re_adv(p);
+    p.depth -= 1;
+    $if (capture) { $ret re_emit(p, RE_OP_SAVE, 2 * idx + 1, 0, 0); }
+    $ret 0;
+}
+
+$fn:"re_parse_atom"(&RegexProg p, &uint64 fl) -> int64 {
+    $var: uint64 s <- p.n;
+    $var: uint64 c <- re_cur(p);
+    $var: int64 r <- 0;
+    p.noatom <- 0;
+    $switch (c) {
+        $case '(': { r <- re_parse_group(p, fl); }
+        $case '[': { r <- re_parse_class(p, *fl); }
+        $case '.': {
+            re_adv(p);
+            $if ((*fl & RE_FLAG_DOT_ALL) != 0) { r <- re_emit(p, RE_OP_ANY, 1, 0, 0); } $else { r <- re_emit(p, RE_OP_ANY, 0, 0, 0); }
+        }
+        $case '^': {
+            re_adv(p);
+            $if ((*fl & RE_FLAG_MULTILINE) != 0) { r <- re_emit(p, RE_OP_ASSERT, RE_AS_LINE_START, 0, 0); } $else { r <- re_emit(p, RE_OP_ASSERT, RE_AS_TEXT_START, 0, 0); }
+        }
+        $case '$': {
+            re_adv(p);
+            $if ((*fl & RE_FLAG_MULTILINE) != 0) { r <- re_emit(p, RE_OP_ASSERT, RE_AS_LINE_END, 0, 0); } $else { r <- re_emit(p, RE_OP_ASSERT, RE_AS_TEXT_END, 0, 0); }
+        }
+        $case '\\': { r <- re_parse_escape(p, *fl); }
+        $case '*': { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+        $case '+': { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+        $case '?': { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+        else: {
+            re_adv(p);
+            r <- re_emit_char(p, c, *fl);
+        }
+    }
+    $if (r < 0) { $ret r; }
+    $if (p.noatom == 0) { $if (c != '\\' || p.atom_start > p.n) { p.atom_start <- s; } }
+    $if (p.noatom == 0 && c != '\\') { p.atom_start <- s; }
+    $if (p.noatom == 0 && c == '\\' && p.atom_start < s) { p.atom_start <- s; }
+    $ret 0;
+}
+
+# ---- repetition ----------------------------------------------------------------------------------------------------------------------------------
+
+# the number at the cursor (decimal, underscores allowed), -1 when there is none; saturates at 4294967295
+$fn:"re_parse_number"(&RegexProg p) -> int64 {
+    $var: uint64 v <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 c <- re_cur(p);
+    $while ((c >= '0' && c <= '9') || (c == '_' && n > 0)) {
+        $if (c != '_') {
+            v <- v * 10 + (c - 48);
+            $if (v > 4294967295) { v <- 4294967295; }
+            n += 1;
+        }
+        re_adv(p);
+        c <- re_cur(p);
+    }
+    $if (n == 0) { $ret -1; }
+    $ret v as int64;
+}
+
+# emit a SPLIT whose skip edge is pending: preferred edge falls through (greedy) or is the pending one (lazy)
+$fn:"re_emit_optional"(&RegexProg p, bool lazy) -> int64 {
+    $if (lazy) { $ret re_emit(p, RE_OP_SPLIT, RE_PENDING, p.n + 1, 0); }
+    $ret re_emit(p, RE_OP_SPLIT, p.n + 1, RE_PENDING, 0);
+}
+
+$fn:"re_patch_pending"(&RegexProg p, uint64 from) {
+    $var: uint64 i <- from;
+    $while (i < p.n) {
+        $if (p.code[4 * i] == RE_OP_SPLIT) {
+            $if (p.code[4 * i + 1] == RE_PENDING) { p.code[4 * i + 1] <- p.n; }
+            $if (p.code[4 * i + 2] == RE_PENDING) { p.code[4 * i + 2] <- p.n; }
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"re_repeat"(&RegexProg p, uint64 s, uint64 min, uint64 max, bool lazy) -> int64 {
+    $var: uint64 e <- p.n;
+    $var: uint64 len <- p.n - s;
+    $var: uint64 k <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 src_s <- s;
+    $var: uint64 src_e <- e;
+    $var: uint64 copies <- 0;
+    $var: int64 r <- 0;
+    $if (max != RE_INF && max == 0) { p.n <- s; $ret 0; }
+    $if (min == 0 && max == RE_INF) {
+        r <- re_insert(p, s, RE_OP_SPLIT, s + 1, RE_PENDING);
+        $if (r < 0) { $ret r; }
+        $if (lazy) { p.code[4 * s + 1] <- RE_PENDING; p.code[4 * s + 2] <- s + 1; }
+        r <- re_emit(p, RE_OP_JMP, s, 0, 0);
+        $if (r < 0) { $ret r; }
+        re_patch_pending(p, s);
+        $ret 0;
+    }
+    $if (min == 1 && max == RE_INF) {
+        $if (lazy) { $ret re_emit(p, RE_OP_SPLIT, p.n + 1, s, 0); }
+        $ret re_emit(p, RE_OP_SPLIT, s, p.n + 1, 0);
+    }
+    $if (min == 1 && max == 1) { $ret 0; }
+    # estimated size check before any copy
+    $var: uint64 want <- max;
+    $if (max == RE_INF) { want <- min; }
+    $if (len != 0 && want > (p.cap - p.n) // len + 1) { $ret re_fail(p, ERR_RE_SIZE_LIMIT_EXCEEDED); }
+    $if (min == 0) {
+        r <- re_insert(p, s, RE_OP_SPLIT, s + 1, RE_PENDING);
+        $if (r < 0) { $ret r; }
+        $if (lazy) { p.code[4 * s + 1] <- RE_PENDING; p.code[4 * s + 2] <- s + 1; }
+        src_s <- s + 1;
+        src_e <- e + 1;
+        copies <- max - 1;
+    } $else {
+        k <- 1;
+        $while (k < min) {
+            r <- re_copy(p, src_s, src_e);
+            $if (r < 0) { $ret r; }
+            k += 1;
+        }
+        $if (max == RE_INF) {
+            t <- p.n - len;
+            $if (lazy) { $ret re_emit(p, RE_OP_SPLIT, p.n + 1, t, 0); }
+            $ret re_emit(p, RE_OP_SPLIT, t, p.n + 1, 0);
+        }
+        copies <- max - min;
+    }
+    k <- 0;
+    $while (k < copies) {
+        r <- re_emit_optional(p, lazy);
+        $if (r < 0) { $ret r; }
+        r <- re_copy(p, src_s, src_e);
+        $if (r < 0) { $ret r; }
+        k += 1;
+    }
+    re_patch_pending(p, s);
+    $ret 0;
+}
+
+$fn:"re_parse_quant"(&RegexProg p, &uint64 fl) -> int64 {
+    $var: uint64 s <- p.atom_start;
+    $var: uint64 c <- 0;
+    $var: uint64 min <- 0;
+    $var: uint64 max <- 0;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: uint64 save <- 0;
+    $var: bool lazy <- false;
+    re_skip_ext(p, *fl);
+    c <- re_cur(p);
+    $if (c == '*') { min <- 0; max <- RE_INF; re_adv(p); }
+    $else $if (c == '+') { min <- 1; max <- RE_INF; re_adv(p); }
+    $else $if (c == '?') { min <- 0; max <- 1; re_adv(p); }
+    $else $if (c == '{') {
+        save <- p.pos;
+        re_adv(p);
+        a <- re_parse_number(p);
+        $if (a < 0) { p.pos <- save; $ret 0; }
+        $if (re_cur(p) == '}') {
+            re_adv(p);
+            min <- a as uint64;
+            max <- min;
+        } $else $if (re_cur(p) == ',') {
+            re_adv(p);
+            b <- re_parse_number(p);
+            $if (re_cur(p) != '}') { p.pos <- save; $ret 0; }
+            re_adv(p);
+            min <- a as uint64;
+            $if (b < 0) { max <- RE_INF; } $else { max <- b as uint64; }
+            $if (max != RE_INF && max < min) { p.pos <- save; $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+        } $else {
+            p.pos <- save;
+            $ret 0;
+        }
+        $if (min > p.max_repeat || (max != RE_INF && max > p.max_repeat) || min >= RE_INF || (max != RE_INF && max >= RE_INF)) { p.pos <- save; $ret re_fail(p, ERR_RE_QUANTIFIER_OVERFLOW); }
+    } $else {
+        $ret 0;
+    }
+    $if (p.noatom != 0) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+    $if (re_cur(p) == '?') { lazy <- true; re_adv(p); }
+    $else $if (re_cur(p) == '+') { $ret re_fail(p, ERR_RE_UNSUPPORTED_FEATURE); }
+    $if ((*fl & RE_FLAG_SWAP_GREED) != 0) { lazy <- !lazy; }
+    a <- re_repeat(p, s, min, max, lazy);
+    $if (a < 0) { $ret a; }
+    c <- re_cur(p);
+    $if (c == '*' || c == '+' || c == '?') { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+    $ret 0;
+}
+
+# ---- sequence, alternation, entry ----------------------------------------------------------------------------------------------------------------
+
+$fn:"re_parse_concat"(&RegexProg p, &uint64 fl) -> int64 {
+    $var: uint64 c <- 0;
+    $var: int64 r <- 0;
+    $while (true) {
+        re_skip_ext(p, *fl);
+        c <- re_cur(p);
+        $if (c == RE_NONE || c == '|' || c == ')') { $break; }
+        r <- re_parse_atom(p, fl);
+        $if (r < 0) { $ret r; }
+        r <- re_parse_quant(p, fl);
+        $if (r < 0) { $ret r; }
+    }
+    $ret 0;
+}
+
+$fn:"re_parse_alt"(&RegexProg p, &uint64 fl) -> int64 {
+    $var: uint64 s <- p.n;
+    $var: uint64 j <- 0;
+    $var: int64 r <- re_parse_concat(p, fl);
+    $if (r < 0) { $ret r; }
+    $if (re_cur(p) != '|') { $ret 0; }
+    re_adv(p);
+    r <- re_insert(p, s, RE_OP_SPLIT, s + 1, RE_PENDING);
+    $if (r < 0) { $ret r; }
+    j <- p.n;
+    r <- re_emit(p, RE_OP_JMP, RE_PENDING, 0, 0);
+    $if (r < 0) { $ret r; }
+    p.code[4 * s + 2] <- p.n;
+    r <- re_parse_alt(p, fl);
+    $if (r < 0) { $ret r; }
+    p.code[4 * j + 1] <- p.n;
+    $ret 0;
+}
+
+$fn:"regex_compile"(&RegexProg p, str pattern, uint64 flags) -> int64 {
+    $var: uint64 fl <- flags;
+    $var: int64 r <- 0;
+    $var: uint64 c <- 0;
+    p.n <- 0;
+    p.nclass <- 0;
+    p.ncr <- 0;
+    p.ngroups <- 1;
+    p.gn[0] <- 0;
+    p.gn[1] <- 0;
+    p.pat <- pattern;
+    p.pos <- 0;
+    p.flags <- flags;
+    p.depth <- 0;
+    p.err_offset <- 0;
+    p.atom_start <- 0;
+    p.noatom <- 1;
+    $if ((flags & RE_FLAG_ASCII_ONLY) != 0 && (flags & RE_FLAG_UNICODE) != 0) { $ret re_fail(p, ERR_RE_CONFLICTING_FLAGS); }
+    $if ((flags & RE_FLAG_LITERAL) != 0 && (flags & RE_FLAG_EXTENDED) != 0) { $ret re_fail(p, ERR_RE_CONFLICTING_FLAGS); }
+    $if ((flags & RE_FLAG_LEFTMOST_LONGEST) != 0 && (flags & RE_FLAG_RECURRENT_MEMORY) != 0) { $ret re_fail(p, ERR_RE_CONFLICTING_FLAGS); }
+    $if (pattern.len > 1048576) { $ret re_fail(p, ERR_RE_SIZE_LIMIT_EXCEEDED); }
+    $if ((flags & RE_FLAG_BYTES) == 0 && !enc_utf8_validate(pattern)) {
+        p.pos <- enc_utf8_valid_prefix(pattern);
+        $ret re_fail(p, ERR_RE_INVALID_UTF8_INPUT);
+    }
+    r <- re_emit(p, RE_OP_SAVE, 0, 0, 0);
+    $if (r < 0) { $ret r; }
+    $if ((flags & RE_FLAG_LITERAL) != 0) {
+        $while (re_cur(p) != RE_NONE) {
+            c <- re_cur(p);
+            re_adv(p);
+            r <- re_emit_char(p, c, fl);
+            $if (r < 0) { $ret r; }
+        }
+    } $else {
+        r <- re_parse_alt(p, &fl);
+        $if (r < 0) { $ret r; }
+        $if (p.pos < p.pat.len) { $ret re_fail(p, ERR_RE_PATTERN_SYNTAX_ERROR); }
+    }
+    r <- re_emit(p, RE_OP_SAVE, 1, 0, 0);
+    $if (r < 0) { $ret r; }
+    $ret re_emit(p, RE_OP_MATCH, 0, 0, 0);
+}
