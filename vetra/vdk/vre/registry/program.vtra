@@ -103,7 +103,7 @@ $fn: vre_tool_check(str tree, str document, str registry) -> int64 {
     $var: $list[uint8] f;
     $if (!vre_tool_scan(tree, document, &mut s, &mut text) || !vre_file_load(registry, VRE_REGISTRY_CEILING, &mut f)) { vre_emit(2, "unreadable tree, document or file\n"); $ret 3; }
     $var: $list[str] findings;
-    vre_registry_check(f, &s, &text, &mut findings);
+    vre_registry_check(&f, &s, &text, &mut findings);
     $var: uint64 i <- 0;
     $while (i < findings.len()) { vre_tool_say(findings[i], ""); i <- i + 1; }
     vre_tool_say("findings ", str_from_u64(findings.len()));
@@ -127,7 +127,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $var: $list[uint8] f;
     $if (!vre_file_load(a[2], VRE_REGISTRY_CEILING, &mut f)) { vre_emit(2, "unreadable file\n"); $ret 3; }
     $var: VreRegistryReport r;
-    $var: int64 st <- vre_registry_verify(f, &mut r);
+    $var: int64 st <- vre_registry_verify(&f, &mut r);
     $if (verb == "verify") {
         $if (n != 3) { $ret 2; }
         $if (st == VRG_E_OK) { vre_tool_say("ok", ""); $ret 0; }
@@ -141,16 +141,16 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $if (verb == "dump" || verb == "doctable") {
         $if (n != 3) { $ret 2; }
         $var: $list[uint8] out;
-        $if (verb == "dump") { st <- vre_registry_dump(f, &mut out); } $else { st <- vre_registry_document_table(f, &mut out); }
+        $if (verb == "dump") { st <- vre_registry_dump(&f, &mut out); } $else { st <- vre_registry_document_table(&f, &mut out); }
         $if (st != VRG_E_OK) { $ret vre_tool_refuse(verb, st); }
         vndi_write_descriptor(1, &out);
         $ret 0;
     }
     $if (n != 4) { $ret 2; }
     $if (verb == "name") {
-        $var: int64 row <- vre_registry_find_name(f, a[3]);
+        $var: int64 row <- vre_registry_find_name(&f, a[3]);
         $if (row < 0) { vre_tool_say("none", ""); $ret 1; }
-        $var: VreRegistryRow found <- vre_registry_row(f, row as uint64);
+        $var: VreRegistryRow found <- vre_registry_row(&f, row as uint64);
         vre_emit(1, str_from_u64(found.code >&s 32));
         vre_tool_say(" ", str_from_u64(found.code & 4294967295));
         $ret 0;
@@ -158,9 +158,9 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $if (verb == "code") {
         $match (vndi_parse_u64(a[3], 72057594037927935)) {
             Some(code) => {
-                $var: int64 row <- vre_registry_find_code(f, code);
+                $var: int64 row <- vre_registry_find_code(&f, code);
                 $if (row < 0) { vre_tool_say("none", ""); $ret 1; }
-                $var: VreRegistryRow found <- vre_registry_row(f, row as uint64);
+                $var: VreRegistryRow found <- vre_registry_row(&f, row as uint64);
                 vre_tool_say(found.name, "");
                 $ret 0;
             }

@@ -20,15 +20,16 @@ $fn: vre_table_current(str document, str table) -> bool {
     $ret vndi_sub(document, from, end as uint64) == table;
 }
 
-$fn: vre_registry_check($list[uint8] f, &VreScan s, &$list[uint8] document, &mut $list[str] out) -> void {
+$fn: vre_registry_check(&$list[uint8] image, &VreScan s, &$list[uint8] document, &mut $list[str] out) -> void {
     $var: VreRegistryReport r;
-    $var: int64 st <- vre_registry_verify(f, &mut r);
+    $var: int64 st <- vre_registry_verify(image, &mut r);
     $if (st != VRG_E_OK) { vre_finding(out, "VERIFY", vre_text_join(vre_text_join(str_from_i64(st), " "), str_from_u64(r.at))); $ret; }
+    $var: $list[uint8] f <- *image;
     $var: uint64 i <- 0;
     $while (i < s.constants.len()) {
-        $var: int64 row <- vre_registry_find_name(f, s.constants[i].name);
+        $var: int64 row <- vre_registry_find_name(image, s.constants[i].name);
         $var: bool held <- false;
-        $if (row >= 0) { $var: VreRegistryRow found <- vre_registry_row(f, row as uint64); held <- (found.code & 4294967295) == s.constants[i].value; }
+        $if (row >= 0) { $var: VreRegistryRow found <- vre_registry_row(image, row as uint64); held <- (found.code & 4294967295) == s.constants[i].value; }
         $if (!held) { vre_finding(out, "MISSING", vre_place(s.constants[i].file, s.constants[i].line, vre_text_join(vre_text_join(s.constants[i].name, " "), str_from_u64(s.constants[i].value)))); }
         i <- i + 1;
     }
@@ -38,13 +39,13 @@ $fn: vre_registry_check($list[uint8] f, &VreScan s, &$list[uint8] document, &mut
     $while (i < s.wording.len()) { vre_finding(out, "LOCALCODE", s.wording[i]); i <- i + 1; }
     i <- 0;
     $while (i < r.rows) {
-        $var: VreRegistryRow row <- vre_registry_row(f, i);
+        $var: VreRegistryRow row <- vre_registry_row(image, i);
         $if ((row.code & 4294967295) == 0) { vre_finding(out, "LOCALCODE", vre_text_join(row.name, " local number zero")); }
         $var: uint64 band <- vrg_get(f, VRG_H_BAND_OFF, 8) + row.band * VRG_BAND_SIZE;
         $if (vrg_get(f, band + 18, 2) == 1 && row.status == 0) { vre_finding(out, "OUTBAND", vre_text_join(row.name, " assigned in a reserved band")); }
         i <- i + 1;
     }
     $var: $list[uint8] table;
-    st <- vre_registry_document_table(f, &mut table);
+    st <- vre_registry_document_table(image, &mut table);
     $if (st != VRG_E_OK || !vre_table_current(vndi_list_str(document), vndi_list_str(&table))) { vre_finding(out, "TABLE", "the generated tables are missing or out of date"); }
 }

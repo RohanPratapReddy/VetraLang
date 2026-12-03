@@ -174,8 +174,10 @@ $fn: vre_registry_tables($list[uint8] f, &mut VreRegistryReport r) -> int64 {
     $ret VRG_E_OK;
 }
 
-# VRG_E_OK only for a file that satisfies every rule; r.at is the failing entry of a table
-$fn: vre_registry_verify($list[uint8] f, &mut VreRegistryReport r) -> int64 {
+# VRG_E_OK only for a file that satisfies every rule; r.at is the failing entry of a table.
+# The lookups below take the file by reference: a program that passes a list by value gives it away. f names the same storage for the library calls.
+$fn: vre_registry_verify(&$list[uint8] image, &mut VreRegistryReport r) -> int64 {
+    $var: $list[uint8] f <- *image;
     r.modules <- 0; r.bands <- 0; r.rows <- 0; r.at <- 0;
     $var: int64 st <- vre_registry_layout(f);
     $if (st != VRG_E_OK) { $ret st; }
@@ -188,13 +190,14 @@ $fn: vre_registry_verify($list[uint8] f, &mut VreRegistryReport r) -> int64 {
 }
 
 # the row of a code in a verified file, -1 when absent
-$fn: vre_registry_find_code($list[uint8] f, uint64 code) -> int64 { $ret vrg_find_code(f, code); }
+$fn: vre_registry_find_code(&$list[uint8] image, uint64 code) -> int64 { $ret vrg_find_code(*image, code); }
 
 # the row of a name in a verified file, -1 when absent
-$fn: vre_registry_find_name($list[uint8] f, str name) -> int64 { $ret vrg_find_name(f, vndi_bytes_of(name)); }
+$fn: vre_registry_find_name(&$list[uint8] image, str name) -> int64 { $ret vrg_find_name(*image, vndi_bytes_of(name)); }
 
 # the fields of row i of a verified file
-$fn: vre_registry_row($list[uint8] f, uint64 i) -> VreRegistryRow {
+$fn: vre_registry_row(&$list[uint8] image, uint64 i) -> VreRegistryRow {
+    $var: $list[uint8] f <- *image;
     $var: uint64 at <- vre_registry_row_at(f, i);
     $var: uint64 first <- vrg_get(f, at, 2);
     $var: uint64 second <- vrg_get(f, at + 2, 2);

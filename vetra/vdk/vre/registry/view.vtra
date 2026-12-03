@@ -25,10 +25,11 @@ $fn: vre_view_label($list[uint8] f, uint64 ref) -> str {
     $ret s;
 }
 
-$fn: vre_registry_dump($list[uint8] f, &mut $list[uint8] out) -> int64 {
+$fn: vre_registry_dump(&$list[uint8] image, &mut $list[uint8] out) -> int64 {
     $var: VreRegistryReport r;
-    $var: int64 st <- vre_registry_verify(f, &mut r);
+    $var: int64 st <- vre_registry_verify(image, &mut r);
     $if (st != VRG_E_OK) { $ret st; }
+    $var: $list[uint8] f <- *image;
     $var: $list[uint8] core <- vndi_bytes_slice(&f, VRG_H_CORE_HASH, 32);
     $var: $list[uint8] full <- vndi_bytes_slice(&f, VRG_H_FULL_HASH, 32);
     vre_view_text(out, "H");
@@ -65,7 +66,7 @@ $fn: vre_registry_dump($list[uint8] f, &mut $list[uint8] out) -> int64 {
     }
     i <- 0;
     $while (i < r.rows) {
-        $var: VreRegistryRow row <- vre_registry_row(f, i);
+        $var: VreRegistryRow row <- vre_registry_row(image, i);
         vre_view_text(out, "R");
         vre_view_number(out, row.code >&s 32);
         vre_view_number(out, row.code & 4294967295);
@@ -165,10 +166,11 @@ $fn: vre_view_padded(&mut $list[uint8] out, uint64 v) -> void {
 }
 
 # the two markdown tables generated for the conventions document: the bands of the global space and the modules
-$fn: vre_registry_document_table($list[uint8] f, &mut $list[uint8] out) -> int64 {
+$fn: vre_registry_document_table(&$list[uint8] image, &mut $list[uint8] out) -> int64 {
     $var: VreRegistryReport r;
-    $var: int64 st <- vre_registry_verify(f, &mut r);
+    $var: int64 st <- vre_registry_verify(image, &mut r);
     $if (st != VRG_E_OK) { $ret st; }
+    $var: $list[uint8] f <- *image;
     vre_view_text(out, "| Band (namespace 0) | Domain | Rows | Status |\n| :-- | :-- | --: | :-- |\n");
     $var: uint64 i <- 0;
     $while (i < r.bands) {
@@ -193,7 +195,7 @@ $fn: vre_registry_document_table($list[uint8] f, &mut $list[uint8] out) -> int64
     $while (i < r.modules) { total.push(0); global.push(0); low.push(0); high.push(0); i <- i + 1; }
     i <- 0;
     $while (i < r.rows) {
-        $var: VreRegistryRow row <- vre_registry_row(f, i);
+        $var: VreRegistryRow row <- vre_registry_row(image, i);
         $if (row.owner_module > 0) {
             $var: uint64 m <- row.owner_module - 1;
             $var: uint64 local <- row.code & 4294967295;
