@@ -1,0 +1,50 @@
+$lang: 6;
+# crypto/os_entropy : random bytes from the kernel (getrandom, call 318). The call blocks until the pool is seeded; interruptions are repeated and short reads continue.
+# Every function answers 0 on success and the negated errno on failure; the destination is wiped when a failure follows a partial fill.
+
+$fn:"crypto_os_random"(&[uint8] dst) -> int64 {
+    $var: uint64 got <- 0;
+    $while (got < dst.len) {
+        $var: uint64 want <- dst.len - got;
+        $if (want > 0x1000000) { want <- 0x1000000; }
+        $var: int64 n <- $sys_call(318, (dst.ptr + got) as uint64, want, 0);
+        $if (n == 0 - 4) { $continue; }
+        $if (n <= 0) {
+            $var: uint64 i <- 0;
+            $while (i < got) { dst[i] <- 0; i += 1; }
+            $if (n == 0) { $ret 0 - 5; }
+            $ret n;
+        }
+        got += n as uint64;
+    }
+    $ret 0;
+}
+
+# crypto_os_random_u64(&value)
+$fn:"crypto_os_random_u64"(&uint64 value) -> int64 {
+    $var: Arr[uint8:8] raw;
+    $var: int64 st <- crypto_os_random(raw[0:8]);
+    *value <- 0;
+    $if (st != 0) { $ret st; }
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $while (i < 8) { v <- v | ((raw[i] as uint64) <&s (i * 8)); i += 1; }
+    *value <- v;
+    $ret 0;
+}
+
+# crypto_os_random_below(bound, &value) : uniform in [0, bound) by rejection
+$fn:"crypto_os_random_below"(uint64 bound, &uint64 value) -> int64 {
+    *value <- 0;
+    $if (bound == 0) { $ret 0 - 22; }
+    $var: uint64 threshold <- (0 -w bound) % bound;
+    $var: uint64 raw <- 0;
+    $loop {
+        $var: int64 st <- crypto_os_random_u64(&raw);
+        $if (st != 0) { $ret st; }
+        $if (raw >= threshold) { *value <- raw % bound; $ret 0; }
+    }
+    $ret 0;
+}
+
+$export: $all;

@@ -6,6 +6,7 @@ $lang: 6;
 # ============================================================================
 
 $import: ./core;
+$import: ./os_entropy;
 $import: ./crypto_hash_mac_kdf;
 
 $fn: _crycip_chacha_qr(s: &mut $list[uint32], a: uint64, b: uint64, c: uint64, d: uint64) -> void {
@@ -1447,6 +1448,16 @@ $struct: ChaCha20Csprng {
 }
 
 $impl: ChaCha20Csprng {
+    $fn: from_os() -> Result[ChaCha20Csprng, MathRngError] {
+        $var: Arr[uint8:32] raw;
+        $if (crypto_os_random(raw[0:32]) != 0) {
+            $ret Result[ChaCha20Csprng, MathRngError]::Err(MathRngError::ERR_MRNG_INVALID_LENGTH);
+        }
+        $var: $list[uint8] seed <- [];
+        $var: uint64 i <- 0;
+        $while (i < 32) { seed.push(raw[i]); raw[i] <- 0; i <- i + 1; }
+        $ret ChaCha20Csprng::from_seed(seed);
+    }
     $fn: from_seed(seed32: $list[uint8]) -> Result[ChaCha20Csprng, MathRngError] {
         $if (seed32.len() != 32) {
             $ret Result[ChaCha20Csprng, MathRngError]::Err(MathRngError::ERR_MRNG_INVALID_LENGTH);
