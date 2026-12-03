@@ -3,22 +3,6 @@ $lang: 6;
 $import: $std::crypto::hash::digest::sha256;
 $import: ../../vlib/vndi/foundation;
 
-# The library finish computes 56 minus the buffered count before it tests for 56 or more, which traps for those eight counts. Then the padding is
-# fed through the library update here (one byte 0x80, zeros up to 56 modulo 64, the bit length) and the state is read out; compression stays the
-# library's. This branch goes away when the library is corrected.
-$fn: vre_digest_close(&Sha256 state, &[uint8] raw) -> void {
-    $if (state.buflen < 56) { hash_sha256_finish(state, raw); $ret; }
-    $var: uint64 bits <- state.total * 8;
-    $var: uint64 fill <- 120 - state.buflen;
-    $var: Arr[uint8:72] pad;
-    $var: uint64 i <- 0;
-    pad[0] <- 128;
-    $while (i < 8) { pad[fill + i] <- ((bits >&s (56 - 8 * i)) & 255) as uint8; i <- i + 1; }
-    hash_sha256_update(state, pad[0:fill + 8]);
-    i <- 0;
-    $while (i < 32) { raw[i] <- (((state.state[i // 4] as uint64) >&s (24 - 8 * (i % 4))) & 255) as uint8; i <- i + 1; }
-}
-
 $fn: vre_digest_bytes(&$list[uint8] data) -> $list[uint8] {
     $var: Sha256 state;
     hash_sha256_init(&state);
@@ -33,7 +17,7 @@ $fn: vre_digest_bytes(&$list[uint8] data) -> $list[uint8] {
         done <- done + n;
     }
     $var: Arr[uint8:32] raw;
-    vre_digest_close(&state, raw[0:32]);
+    hash_sha256_finish(&state, raw[0:32]);
     $var: $list[uint8] out;
     $var: uint64 k <- 0;
     $while (k < 32) { out.push(raw[k]); k <- k + 1; }

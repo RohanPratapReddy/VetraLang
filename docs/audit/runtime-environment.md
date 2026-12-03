@@ -38,10 +38,9 @@ Reused: `$std::errors` (registry byte access), library SHA-256, the `vndi` found
 
 ## Compiler and library faults
 
-- `sha256.vtra` and `sha512.vtra` declare module level `$static` arrays, which the stable compiler rejects: everything importing `integrity` (also launcher, install, profiles, hosting, conformance, registry) was compiled only against a scratch mirror with `$static` rewritten to `$const`
-- `hash_sha256_finish` traps on unsigned underflow when fifty six to sixty three bytes are buffered (worked round in `integrity/digest`)
-- `vrg_fnv` traps on multiplication overflow (own wrapping copy in `registry/verifier`); `vrg_find_name` does not compare the name
-- `$std::fs::native`, `vndi` providers and facade, and `ucf.vtra` (imports a missing `$stdlib::vre::registry`) do not compile
+- resolved on staging and work-arounds removed: module level `$static`, the digest padding underflow, the name hash overflow and the uncompared name search; every facade and the launcher compile with the stable compiler and the repository prelude
+- `$std::errors` as a package no longer compiles (`_base/errors/runtime/core.vtra` compares a reference with zero); `registry` imports `_base/errors/errors` directly
+- `vndi` providers and facade, and `ucf.vtra` (imports a missing `$stdlib::vre::registry`), did not compile when last checked
 - the `vndi` Ed25519 and SHA-512 are recorded by their own audit as not independently reviewed
 
 ## Document faults and choices
@@ -53,4 +52,4 @@ Reused: `$std::errors` (registry byte access), library SHA-256, the `vndi` found
 
 ## Next
 
-registry writer and dump; correct the page four table; remove the digest and name hash copies once the library is fixed; recheck with the stock compiler once `$static` is accepted.
+registry writer and dump; correct the page four table; switch `files` to the native file system library once reviewed.

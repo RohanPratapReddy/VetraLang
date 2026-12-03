@@ -1,9 +1,8 @@
 $lang: 6;
 # verifier.vtra : the complete check of a registry file err.vrg (docs/platform/vre/10 sections 10.3 and 10.4) and the lookups of the runtime. The
-# byte access, row checksum, six bit names, shape test and code search are the library's ($std::errors); this part adds what the library
-# check leaves out: the table offsets, both hashes, reserved bytes, modules, bands, band membership, the name index, links and schema table. The
-# library name search answers with the first row of an equal hash, so the name is compared here.
-$import: $std::errors;
+# byte access, row checksum, six bit names, name hash, shape test and both searches are the library's; this part adds what the library check
+# leaves out: the table offsets, both hashes, reserved bytes, modules, bands, band membership, the name index, links and schema table.
+$import: ../../vlib/_base/errors/errors;
 $import: ../integrity/digest;
 $import: ../../vlib/vndi/foundation;
 
@@ -100,15 +99,6 @@ $fn: vre_registry_name($list[uint8] f, uint64 i) -> $list[uint8] {
     $ret vrg_name_unpack(f, pool + ref, pool + length);
 }
 
-# The name hash of the format (FNV one a, section 10.3). The library's vrg_fnv multiplies with the trapping operator and stops at the first byte
-# under the current compiler; this is the same function with the wrapping product, to be dropped when the library is corrected.
-$fn: vre_registry_name_hash(&$list[uint8] name) -> uint64 {
-    $var: uint64 h <- 14695981039346656037;
-    $var: uint64 i <- 0;
-    $while (i < name.len()) { h <- wrapping_mul(h ^ (name[i] as uint64), 1099511628211); i <- i + 1; }
-    $ret h;
-}
-
 $fn: vre_registry_tables($list[uint8] f, &mut VreRegistryReport r) -> int64 {
     $var: uint64 band_off <- vrg_get(f, VRG_H_BAND_OFF, 8);
     $var: uint64 module_off <- vrg_get(f, VRG_H_MODULE_OFF, 8);
@@ -172,7 +162,7 @@ $fn: vre_registry_tables($list[uint8] f, &mut VreRegistryReport r) -> int64 {
         $if (row >= r.rows || seen[row] != 0) { $ret VRG_E_NAME_INDEX; }
         seen[row] <- 1;
         $var: $list[uint8] named <- vre_registry_name(f, row);
-        $if (vre_registry_name_hash(&named) != hash) { $ret VRG_E_NAME_INDEX; }
+        $if (vrg_fnv(named) != hash) { $ret VRG_E_NAME_INDEX; }
         $if (i > 0) {
             $var: uint64 before <- vrg_get(f, at - VRG_INDEX_SIZE, 8);
             $if (hash < before || (hash == before && row <= vrg_get(f, at - 8, 4))) { $ret VRG_E_NAME_INDEX; }
@@ -201,25 +191,7 @@ $fn: vre_registry_verify($list[uint8] f, &mut VreRegistryReport r) -> int64 {
 $fn: vre_registry_find_code($list[uint8] f, uint64 code) -> int64 { $ret vrg_find_code(f, code); }
 
 # the row of a name in a verified file, -1 when absent
-$fn: vre_registry_find_name($list[uint8] f, str name) -> int64 {
-    $var: $list[uint8] want <- vndi_bytes_of(name);
-    $var: uint64 hash <- vre_registry_name_hash(&want);
-    $var: uint64 index_off <- vrg_get(f, VRG_H_INDEX_OFF, 8);
-    $var: uint64 rows <- vrg_get(f, VRG_H_INDEX, 4);
-    $var: uint64 low <- 0;
-    $var: uint64 high <- rows;
-    $while (low < high) {
-        $var: uint64 middle <- (low + high) // 2;
-        $if (vrg_get(f, index_off + middle * VRG_INDEX_SIZE, 8) < hash) { low <- middle + 1; } $else { high <- middle; }
-    }
-    $while (low < rows && vrg_get(f, index_off + low * VRG_INDEX_SIZE, 8) == hash) {
-        $var: uint64 row <- vrg_get(f, index_off + low * VRG_INDEX_SIZE + 8, 4);
-        $var: $list[uint8] have <- vre_registry_name(f, row);
-        $if (vndi_bytes_equal(&have, &want)) { $ret row as int64; }
-        low <- low + 1;
-    }
-    $ret -1;
-}
+$fn: vre_registry_find_name($list[uint8] f, str name) -> int64 { $ret vrg_find_name(f, vndi_bytes_of(name)); }
 
 # the fields of row i of a verified file
 $fn: vre_registry_row($list[uint8] f, uint64 i) -> VreRegistryRow {
