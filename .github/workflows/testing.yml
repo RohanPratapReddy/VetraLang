@@ -3,7 +3,7 @@
 #
 # Tests are Vetra code in tests/. Nothing else belongs there except expectation files and test data:
 #   name.vtra with `$test:` blocks   compiled with --test, must exit 0
-#   name.vtra with `main`            compiled and run, must exit 0, or the number in name.rc
+#   name.vtra with `main` or `$main` compiled and run, must exit 0, or the number in name.rc
 #   name.err                         compiling name.vtra must fail and print this text (a negative or edge case)
 #   name.prof                        compiler flags for this test; without it the test runs in the dev and the release profile
 #   name.build containing `front`    built with vcmd/build_front.sh as the unit with its own main (sealing tests)
@@ -171,7 +171,7 @@ jobs:
             flags=()
             if grep -qE '^[[:space:]]*\$test[[:space:]]*:' "$src"; then
               flags=(--test)
-            elif ! grep -qE '^[[:space:]]*\$fn:[[:space:]]*"?main"?[[:space:]]*\(' "$src" && [ ! -f "$errfile" ] && [ ! -f "$base.build" ]; then
+            elif ! grep -qE '^[[:space:]]*(\$fn:[[:space:]]*"?main"?[[:space:]]*\(|\$main([[:space:]]*\{|[[:space:]]*$))' "$src" && [ ! -f "$errfile" ] && [ ! -f "$base.build" ]; then
               helpers=$((helpers + 1)); continue
             fi
             if [ -f "$base.prof" ]; then

@@ -52,6 +52,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
 
 ### M: structures and mathematics (`structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
+- From the compiler pass: no built in `Hash`; trait impls for scalar types now work, so containers calling `key.hash()` can use a library trait.
 - Pass of 2026-12-03 (278532a9e; replaces the older counts below): 166 of 200 files compile, 34 fail; math containers check; development profile traps in the shared hashers fixed. Open: generic key hashing needs compiler support or hash functions in constructors; `sort/efficient`, `container/byte`, unqualified `Option`/`Result`, named functions as callables; about 100 more lines may trap in development builds; `docs/std/math` surfaces unbuilt.
 - Two permission denials; the owner approved both actions (2026-12-03). Regenerated catalogs and generator committed (b0656b679) after 73 of 73 files passed `--lib --check` and the `x ln x` helper test passed in dev and release.
 - `threads.vtra` line 38 fixed (uncommitted); E11202 remains at lines 44, 47, 66, 75 and blocks `algorithm/parallel`: handed to the running system libraries item.
@@ -88,6 +89,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Key tests in `tests/vdk/tools/seal_key` are uncommitted, so `release-key.yml` only warns on GitHub.
 
 ### Y: system libraries (resume list at the top of `system.vcf`)
+- From the compiler pass (32856fc56): `authentication/challenge_response.vtra` has 24 constant time errors (PBKDF2, HMAC, SHA-256 must be `$const_time`, printable check branch free); writing through `&T` is now refused in program sources only, `vlib` uses `&T` as output parameters (100+ errors in crypto) and should move to `&mut T`; `uda` and `re` fail on missing modules and an import cycle.
 - `argon2_gb` in `stdlib/crypto/primitives/hash/argon_kdf.vtra` needs wrapping add and multiply (development builds trap); Argon2 is slow (about 5 s at 19 MiB, 2 passes).
 - Fixed: Ed25519 signing in `_base/crypto` (lost carry), secp256k1 generator and reduction, stdlib Ed25519 field fold and ML-DSA hint use trapping in development builds, AES (core now checked `$const_time`; modes, key wrap, CMAC, GCM, XTS match openssl or published vectors), `_base/os/native_ffi/elf.vtra` compiles.
 - `stdlib/crypto` fails only in `authentication/challenge_response.vtra` (constant time rules: the secret password reaches `auth_printable`, PBKDF2, HMAC and SHA-256, which are not `$const_time`); this also stops `_base/ucf` (which needs `$cls` `$build` too) and `_base` encoding and vetra_net.
@@ -156,6 +158,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Not checked yet: virtual machine, executor, interpreter, debugger, most libraries, naming and network clients, kernels, sealing beyond the key tool, curve tools, the rest of the command matrix, cgroup, enclave, sandbox, hypervisor and container configuration code, seed, translation front ends, most engines, lookups, most back ends; no fuzzing.
 
 ## For the owner
+- `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do.
 - Naming: attributes and contexts are not signed (the design signs records only), so a store writer can alter or add them unnoticed. Sign them too?
 - WebAssembly: the VF-22 fix has not been run against the existing tests; running `tests/vdk/virt/wasm_test.vtra` was refused by the permission check. The compiler regression programs in `tests/vetrac/compl/lang` were likewise refused for the vulnerability pass. Run them, or allow it.
 - Sealing: move `vetrac/encrypt` to the full language (needs a review of the library cryptography and a front end build change in `vcmd`), or keep suite 1 in the seed dialect? Until then hybrid suite 2, password protection and the installation key stay out of its reach.
