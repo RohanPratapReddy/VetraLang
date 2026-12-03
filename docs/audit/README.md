@@ -8,6 +8,7 @@ name matches) and have not been recounted. **The libraries are not complete and 
 | [libraries.md](libraries.md) | `_base`, `stdlib`, `vndi`: what exists, what is missing |
 | [engines-audit.md](engines-audit.md) | `vdk/engines`: what is real, partial, imitation or duplicate; removal table |
 | [compiler-and-kernels.md](compiler-and-kernels.md) | compiler, kernels, why compiling stopped |
+| [translational-lowering.md](translational-lowering.md) | lowering of other languages into VBF and DCVBF: coverage and resume list |
 | [docs-and-data.md](docs-and-data.md) | design documents, ledger, math workbooks, work that is not in git |
 | [next-steps.md](next-steps.md) | ordered plan and open decisions |
 | [notes/](notes/) | raw progress notes and the missing-name list, as written by the builders (dated snapshots) |
